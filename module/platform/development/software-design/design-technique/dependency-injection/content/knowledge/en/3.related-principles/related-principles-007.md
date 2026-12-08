@@ -1,14 +1,14 @@
-# Phân biệt DI với Service Locator và việc chủ động tìm phụ thuộc
+# Distinguishing DI from Service Locator and Active Dependency Lookup
 
-Trong một ứng dụng Java, nhiều lớp cần dùng thành phần khác để làm việc: `CheckoutService` cần cổng thanh toán, `OrderService` cần kho lưu trữ đơn hàng, `ReportService` cần nguồn dữ liệu. Khi triển khai, câu hỏi thiết kế quan trọng không chỉ là **phụ thuộc vào interface nào**, mà còn là **ai chịu trách nhiệm tìm, tạo và lắp phụ thuộc đó**.
+In a Java application, many classes need other components to do their work: `CheckoutService` needs a payment gateway, `OrderService` needs an order store, `ReportService` needs a data source. When implementing them, an important design question is not only **which interface to depend on**, but also **who is responsible for finding, creating, and wiring that dependency**.
 
-Dependency Injection (DI) là cách **đối tượng nhận cộng tác viên từ bên ngoài**, thường qua constructor. Ngược lại, với **Service Locator**, đối tượng **chủ động yêu cầu một bộ tra cứu** trả về cộng tác viên mà nó cần. Tự gọi `new` hoặc truy cập singleton toàn cục cũng là những cách chủ động lấy phụ thuộc, dù không phải trường hợp nào cũng được gọi là Service Locator.
+Dependency Injection (DI) is the approach where **an object receives collaborators from the outside**, typically via its constructor. By contrast, with **Service Locator**, the object **actively asks a lookup registry** to return the collaborator it needs. Calling `new` directly or accessing a global singleton are also active ways of obtaining dependencies, though not every case is called a Service Locator.
 
-Hiểu sự khác biệt này giúp thực hành Inversion of Control (IoC): tách mã sử dụng phụ thuộc khỏi mã lựa chọn implementation và lắp ghép object graph. Ta sẽ bắt đầu bằng Java thuần, quan sát tác động tới khả năng kiểm thử và vòng đời đối tượng, rồi mới liên hệ với DI container.
+Understanding this difference helps practice Inversion of Control (IoC): separating code that uses dependencies from code that selects implementations and wires the object graph. We will start with plain Java, observe impacts on testability and object lifecycles, and then connect to DI containers.
 
-## 1. Phụ thuộc được đưa vào hay đối tượng tự đi tìm?
+## 1. Are dependencies pushed in, or does the object go looking for them?
 
-Xét một dịch vụ thanh toán đơn hàng có hợp đồng:
+Consider an order payment service with the contract:
 
 ```java
 interface PaymentGateway {
@@ -16,9 +16,9 @@ interface PaymentGateway {
 }
 ```
 
-Hai kiểu mã sau đều có thể sử dụng `PaymentGateway` và trả kết quả giống nhau, nhưng quan hệ giữa các thành phần khác nhau.
+Both styles below can use `PaymentGateway` and return the same result, yet the relationships between components differ.
 
-**Dependency Injection — bên ngoài đưa cộng tác viên vào:**
+**Dependency Injection — the outside pushes collaborators in:**
 
 ```java
 final class CheckoutService {
@@ -34,9 +34,9 @@ final class CheckoutService {
 }
 ```
 
-Nhìn vào constructor, caller biết ngay cần cung cấp một `PaymentGateway`. `CheckoutService` không quyết định cổng thanh toán được tạo ra bằng cách nào hay lấy từ đâu.
+Looking at the constructor, the caller immediately knows a `PaymentGateway` must be supplied. `CheckoutService` does not decide how the payment gateway is created or where it comes from.
 
-**Service Locator — chính đối tượng đi tìm cộng tác viên:**
+**Service Locator — the object itself fetches collaborators:**
 
 ```java
 final class CheckoutServiceWithLocator {
@@ -47,33 +47,33 @@ final class CheckoutServiceWithLocator {
 }
 ```
 
-Chữ ký constructor không nói `CheckoutServiceWithLocator` cần `PaymentGateway`. Nhu cầu chỉ bộc lộ khi đọc thân phương thức hoặc khi lời gọi `require` thất bại trong runtime.
+The constructor signature does not reveal that `CheckoutServiceWithLocator` needs `PaymentGateway`. The need only becomes apparent when reading the method body or when the `require` call fails at runtime.
 
-Sơ đồ so sánh:
+Comparison diagram:
 
 ```text
-DI: đưa phụ thuộc vào
-  Composition root ── tạo/chọn ──► PaymentGateway
-          │                               │
-          └── new CheckoutService(gateway)┘
+DI: dependencies are passed in
+  Composition root ── creates/selects ──► PaymentGateway
+          │                                     │
+          └── new CheckoutService(gateway) ─────┘
                          │
                          └── checkout(orderId, amount)
 
-Service Locator: tự lấy phụ thuộc
-  Composition root ── đăng ký ──► ServiceRegistry
-                                      ▲
-                                      │ require(PaymentGateway.class)
+Service Locator: fetches dependencies itself
+  Composition root ── registers ──► ServiceRegistry
+                                          ▲
+                                          │ require(PaymentGateway.class)
                                CheckoutServiceWithLocator
-                                      ▲
-                                      │ checkout(orderId, amount)
-                                    Caller
+                                          ▲
+                                          │ checkout(orderId, amount)
+                                        Caller
 ```
 
-Điểm khác nhau nằm ở **hướng điều khiển việc cung cấp phụ thuộc**: DI đưa thứ cần thiết tới đối tượng; Service Locator yêu cầu đối tượng biết cách hỏi một nơi cung cấp phụ thuộc.
+The difference lies in the **direction of control over dependency provision**: DI pushes what is needed into the object; Service Locator requires the object to know how to query a dependency provider.
 
-## 2. Ví dụ hoàn chỉnh bằng Java thuần
+## 2. Complete example in plain Java
 
-Ví dụ dưới đây chạy với Java 17 trở lên, không cần Spring, Guice hay thư viện ngoài. Lưu nguyên vẹn thành `DiVsLocatorDemo.java`:
+The example below runs on Java 17 or later, requiring no Spring, Guice, or external libraries. Save it intact as `DiVsLocatorDemo.java`:
 
 ```java
 import java.util.Map;
@@ -95,7 +95,7 @@ public final class DiVsLocatorDemo {
         }
     }
 
-    // Bộ tra cứu mẫu để minh họa Service Locator, không phải DI container.
+    // Sample lookup registry illustrating Service Locator, not a DI container.
     static final class ServiceRegistry {
         private static final Map<Class<?>, Object> services =
                 new ConcurrentHashMap<>();
@@ -124,7 +124,7 @@ public final class DiVsLocatorDemo {
         ChargeReceipt checkout(String orderId, long amountVnd) {
             validate(orderId, amountVnd);
 
-            // Phụ thuộc thật chỉ xuất hiện bên trong phương thức.
+            // The real dependency only appears inside the method.
             PaymentGateway gateway =
                     ServiceRegistry.require(PaymentGateway.class);
             return gateway.charge(orderId, amountVnd);
@@ -153,54 +153,54 @@ public final class DiVsLocatorDemo {
     public static void main(String[] args) {
         PaymentGateway gateway = new ConsolePaymentGateway();
 
-        // Cách 1: khai báo vào registry để service tự tra cứu.
+        // Approach 1: register in registry so the service looks it up itself.
         ServiceRegistry.register(PaymentGateway.class, gateway);
         var locatorBased = new CheckoutWithLocator();
         System.out.println(locatorBased.checkout("ORD-1", 120_000));
 
-        // Cách 2: composition root cấp trực tiếp vào constructor.
+        // Approach 2: composition root supplies directly into the constructor.
         var injected = new CheckoutWithDI(gateway);
         System.out.println(injected.checkout("ORD-2", 250_000));
     }
 }
 ```
 
-Chạy từ thư mục chứa file:
+Run from the directory containing the file:
 
 ```bash
 javac DiVsLocatorDemo.java
 java DiVsLocatorDemo
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 ChargeReceipt[transactionId=TX-ORD-1, amountVnd=120000]
 ChargeReceipt[transactionId=TX-ORD-2, amountVnd=250000]
 ```
 
-Cả hai đường đi đều có thể tạo kết quả nghiệp vụ đúng. Sự khác biệt quan trọng xuất hiện khi **thiếu cấu hình**, **thay implementation**, **kiểm thử độc lập** hoặc **quản lý scope**.
+Both paths can produce valid business results. Important differences emerge on **missing configuration**, **swapping implementations**, **isolated testing**, or **scope management**.
 
-- Với `CheckoutWithDI`, nơi gọi phải cung cấp `PaymentGateway` khi tạo đối tượng. Constructor biểu diễn trực tiếp yêu cầu về collaborator. Truyền `null` cũng bị từ chối ngay lúc tạo.
-- Với `CheckoutWithLocator`, `new CheckoutWithLocator()` vẫn thành công dù chưa có `PaymentGateway` trong registry. Vấn đề chỉ lộ ra khi chạy `checkout(...)` tới câu lệnh tra cứu.
-- `ServiceRegistry` ở đây dùng map toàn cục. `ConcurrentHashMap` tránh một số lỗi truy cập đồng thời vào map, **không** giải quyết việc thay giá trị giữa các kiểm thử, ownership, transaction scope hay vòng đời tài nguyên.
+- With `CheckoutWithDI`, the caller must supply `PaymentGateway` when creating the object. The constructor directly expresses the collaborator requirement. Passing `null` is also rejected immediately upon creation.
+- With `CheckoutWithLocator`, `new CheckoutWithLocator()` succeeds even if no `PaymentGateway` is registered yet. The problem only surfaces when running `checkout(...)` reaches the lookup statement.
+- `ServiceRegistry` here uses a global map. `ConcurrentHashMap` prevents certain concurrent map access bugs, yet **does not** solve swapping values between tests, ownership, transaction scopes, or resource lifecycles.
 
-## 3. Dấu hiệu nhận biết Service Locator và việc chủ động tìm phụ thuộc
+## 3. Signs of Service Locator and active dependency lookup
 
-Service Locator là một **cơ chế tra cứu các dịch vụ đã được đăng ký hoặc có thể được tạo theo yêu cầu**. Mã dùng locator thường biết một khóa hoặc kiểu (`PaymentGateway.class`, tên dịch vụ, định danh) và gọi `get`, `resolve`, `require` hay API tương tự.
+Service Locator is a **mechanism for looking up services that have been registered or can be created on demand**. Code using a locator typically knows a key or type (`PaymentGateway.class`, service name, identifier) and calls `get`, `resolve`, `require`, or a similar API.
 
-Nhưng không phải mọi cách tự lấy phụ thuộc đều là Service Locator:
+However, not every way of fetching dependencies oneself is a Service Locator:
 
-| Cách viết trong lớp nghiệp vụ | Điều đang xảy ra | Tác động đến thiết kế |
+| Pattern in business class | What is happening | Design impact |
 |---|---|---|
-| `new SqlOrderRepository(...)` | Lớp tự chọn và tạo implementation cụ thể | Gắn mã nghiệp vụ với việc khởi tạo và cấu hình phụ thuộc |
-| `Services.get(OrderRepository.class)` | Tra cứu qua Service Locator/registry | Phụ thuộc thực tế bị che sau registry |
-| `ApplicationContext.getBean(OrderRepository.class)` | Tra cứu từ DI container theo lối Service Locator | Mã nghiệp vụ biết API container và chủ động resolve |
-| `GlobalConfig.repository()` hoặc `Repository.getInstance()` | Truy cập một nguồn toàn cục | Có thể giấu phụ thuộc và tạo trạng thái chia sẻ; không nhất thiết là Service Locator tổng quát |
-| `new OrderService(repository)` | Constructor injection | Caller công khai chịu trách nhiệm cấp cộng tác viên |
-| `process(order, pricingStrategy)` | Method injection nếu `pricingStrategy` là collaborator của lần gọi | Caller lựa chọn hành vi cho đúng thao tác đó |
+| `new SqlOrderRepository(...)` | Class selects and creates concrete implementation itself | Couples business code to dependency instantiation and configuration |
+| `Services.get(OrderRepository.class)` | Lookup via Service Locator/registry | Actual dependency is hidden behind the registry |
+| `ApplicationContext.getBean(OrderRepository.class)` | Lookup from DI container in Service Locator style | Business code knows the container API and actively resolves |
+| `GlobalConfig.repository()` or `Repository.getInstance()` | Access to a global source | Can hide dependencies and create shared state; not necessarily a general Service Locator |
+| `new OrderService(repository)` | Constructor injection | Caller explicitly bears responsibility for supplying collaborator |
+| `process(order, pricingStrategy)` | Method injection if `pricingStrategy` is a per-call collaborator | Caller selects behavior for that specific operation |
 
-Ví dụ một constructor **nhận locator** vẫn chưa đưa trực tiếp các cộng tác viên thực sự vào đối tượng:
+An example where a constructor **accepts a locator** still does not push actual collaborators directly into the object:
 
 ```java
 final class OrderService {
@@ -217,27 +217,27 @@ final class OrderService {
 }
 ```
 
-Ở đây constructor chỉ công khai `ServiceLocator`, còn phụ thuộc vào `OrderRepository` bị ẩn trong phương thức `place`. Đó vẫn là **mẫu tra cứu theo Service Locator**, mặc dù bản thân locator được truyền qua constructor. Điều cần quan sát là *ai quyết định tra cứu collaborator* và *hợp đồng của service có nêu rõ collaborator đó không*.
+Here the constructor only exposes `ServiceLocator`, while the `OrderRepository` dependency remains hidden inside `place`. That is still the **Service Locator lookup pattern**, even though the locator itself is passed via constructor. What matters is *who decides to look up the collaborator* and *whether the service's contract explicitly declares that collaborator*.
 
-## 4. Những đánh đổi cần nhìn đúng bản chất
+## 4. Seeing the trade-offs accurately
 
-| Tiêu chí | Constructor Injection | Service Locator bên trong service |
+| Criterion | Constructor Injection | Service Locator inside service |
 |---|---|---|
-| Khả năng nhìn thấy collaborator bắt buộc | Rõ qua constructor | Phải đọc mã hoặc tài liệu về các lệnh tra cứu |
-| Thiết lập khi tạo đối tượng | Caller/composition root cung cấp phụ thuộc | Có thể tạo service trước, sau đó lỗi khi thiếu registration |
-| Thay implementation | Truyền implementation khác khi khởi tạo | Thay cấu hình locator, có thể ảnh hưởng nơi dùng chung |
-| Kiểm thử đơn vị | Dễ truyền stub/fake riêng cho test | Thường cần dựng, thay hoặc dọn trạng thái locator |
-| Phụ thuộc vào cơ chế hạ tầng | Service có thể chỉ biết interface nghiệp vụ | Service biết locator hoặc API container |
-| Vòng đời và scope | Lộ hơn tại nơi lắp graph; vẫn phải quản lý đúng | Có thể linh hoạt resolve theo thời điểm, nhưng việc theo dõi scope và ownership khó hơn nếu tra cứu tùy ý |
-| Đường gọi phụ thuộc | Tương đối tường minh | Có thể phát sinh phụ thuộc mới ở các nhánh runtime |
+| Visibility of required collaborators | Clear via constructor | Must read code or docs for lookup calls |
+| Setup at object creation | Caller/composition root provides dependencies | Service can be instantiated first, failing later if registration is missing |
+| Swapping implementations | Pass a different implementation at instantiation | Change locator config, potentially affecting shared consumers |
+| Unit testing | Easy to pass per-test stubs/fakes | Often requires setting up, swapping, or cleaning locator state |
+| Coupling to infrastructure mechanism | Service can know only business interfaces | Service knows locator or container API |
+| Lifecycle and scope | More visible at graph wiring site; still must be managed properly | Can resolve flexibly at call time, yet tracking scope and ownership is harder if lookups are ad hoc |
+| Dependency call paths | Relatively explicit | New dependencies can arise inside runtime branches |
 
-**Không nên hiểu “constructor injection bảo đảm ứng dụng không bao giờ lỗi runtime”.** Compiler Java kiểm tra việc caller phải truyền đối số đúng kiểu cho constructor, nhưng không xác nhận được toàn bộ cấu hình production, thông tin môi trường hoặc một DI container sẽ lắp được mọi nhánh object graph. Container thường phát hiện được một số lỗi khi khởi động, tùy cơ chế cấu hình và thời điểm tạo đối tượng.
+**Do not assume "constructor injection guarantees the application never fails at runtime."** The Java compiler checks that callers pass arguments of the right type to constructors, yet cannot validate full production configuration, environment info, or that a DI container can wire every branch of an object graph. Containers often detect certain errors at startup depending on configuration style and instantiation timing.
 
-Service Locator cũng không tự động sai trong mọi lớp. Nó có thể hữu ích tại **ranh giới tích hợp, điểm khởi động, plugin host hoặc mã hạ tầng** cần tìm thành phần theo khóa động. Vấn đề thường gặp là đưa cơ chế tra cứu tổng quát vào nhiều lớp nghiệp vụ khiến các phụ thuộc mất tính tường minh.
+Service Locator is also not automatically wrong in every layer. It can be useful at **integration boundaries, startup points, plugin hosts, or infrastructure code** that must look up components by dynamic keys. The common problem is bringing a general-purpose lookup mechanism into many business classes, making dependencies non-explicit.
 
-## 5. Kiểm thử: thay cộng tác viên mà không đụng trạng thái toàn cục
+## 5. Testing: swapping collaborators without touching global state
 
-Với phiên bản DI, có thể dùng một fake riêng cho mỗi phép thử. Lưu file `DiVsLocatorDemoCheck.java` cạnh ví dụ ở trên:
+With the DI version, each test can use its own dedicated fake. Save `DiVsLocatorDemoCheck.java` next to the example above:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -273,44 +273,44 @@ javac DiVsLocatorDemo.java DiVsLocatorDemoCheck.java
 java DiVsLocatorDemoCheck
 ```
 
-Bài kiểm tra này chứng minh service sử dụng đúng collaborator do test cấp và chuyển đúng `orderId`, `amountVnd` của một lời gọi. Không có bước đăng ký service toàn cục hoặc khôi phục registry sau test.
+This test proves the service uses the exact collaborator provided by the test and forwards `orderId` and `amountVnd` for a single call. There is no global service registration or post-test registry cleanup.
 
-Nếu dùng `CheckoutWithLocator`, test phải bảo đảm `ServiceRegistry` đang chứa đúng `PaymentGateway`, và các test khác không đổi đăng ký đó. Test nối tiếp có thể vô tình phụ thuộc thứ tự chạy; test đồng thời có thể tranh chấp cấu hình. Một locator quản lý scope và cách dọn dẹp tốt có thể giảm vấn đề này, nhưng lúc đó test phải hiểu thêm cơ chế locator thay vì chỉ nhìn constructor của đối tượng cần kiểm tra.
+If using `CheckoutWithLocator`, tests must ensure `ServiceRegistry` currently holds the right `PaymentGateway` and that other tests do not alter that registration. Sequential tests can accidentally depend on execution order; concurrent tests can contend over configuration. A well-scoped locator with proper cleanup can mitigate this, yet tests then have to understand the locator mechanism instead of just inspecting the constructor of the object under test.
 
-**Tách hai chiều thay đổi:** implementation/fake của `PaymentGateway` do nơi lắp ghép chọn; `orderId` và `amountVnd` là dữ liệu biến đổi qua từng lần gọi `checkout`. Không nên đăng ký mỗi mã đơn hàng vào DI container chỉ vì chúng xuất hiện trong cùng một use case.
+**Separating two axes of change:** the `PaymentGateway` implementation/fake is selected at the wiring site; `orderId` and `amountVnd` are data varying per `checkout` invocation. Do not register every order ID in a DI container merely because they appear in the same use case.
 
-## 6. Liên hệ giữa DI, IoC, DIP và DI container
+## 6. Relationship among DI, IoC, DIP, and DI container
 
-Các thuật ngữ này liên quan nhưng không đồng nghĩa:
+These terms are related yet not synonymous:
 
-- **Inversion of Control (IoC)** là ý tưởng rộng: chuyển một phần quyền điều phối khỏi thành phần đang được sử dụng. Với lắp ghép đối tượng, lớp nghiệp vụ không tự quyết định cách tạo cộng tác viên.
-- **Dependency Injection (DI)** là một kỹ thuật cụ thể: cung cấp collaborator từ bên ngoài qua constructor, phương thức hoặc một cơ chế injection khác. Constructor injection thường phù hợp nhất cho collaborator bắt buộc trong suốt vòng đời service.
-- **Dependency Inversion Principle (DIP)** nói về hướng phụ thuộc giữa các chính sách cấp cao và chi tiết triển khai: các thành phần nên dựa vào abstraction phù hợp. DIP và DI hỗ trợ nhau nhưng là hai khái niệm khác nhau. Có thể inject trực tiếp một class cụ thể, hoặc dùng interface nhưng vẫn tự tra cứu qua locator.
-- **DI container** là công cụ giúp cấu hình, tạo, lắp ghép và đôi khi quản lý scope của object graph. Container có thể có API `getBean`/`resolve`, nhưng việc **gọi API đó từ mã nghiệp vụ** là phong cách Service Locator. Việc **container tự cấp dependency vào constructor** là DI.
+- **Inversion of Control (IoC)** is the broad idea: transferring part of orchestration authority away from the component being used. For object wiring, business classes do not decide how collaborators are created.
+- **Dependency Injection (DI)** is a specific technique: supplying collaborators from outside via constructor, method, or another injection mechanism. Constructor injection is usually best suited for collaborators required throughout a service's lifetime.
+- **Dependency Inversion Principle (DIP)** addresses dependency direction between high-level policies and implementation details: components should rely on appropriate abstractions. DIP and DI complement each other yet are distinct concepts. One can inject a concrete class directly, or use an interface while still looking it up through a locator.
+- **DI container** is a tool helping configure, create, wire, and sometimes scope an object graph. A container may expose a `getBean`/`resolve` API, yet **calling that API from business code** is Service Locator style. Having **the container automatically supply dependencies into constructors** is DI.
 
-Ví dụ, ở **composition root**, tra cứu vẫn có thể được dùng để lấy một đối tượng đầu vào cho việc lắp ghép:
+For example, at the **composition root**, lookup may still be used to obtain an input object for wiring:
 
 ```java
-// Pseudocode tại điểm khởi động ứng dụng.
+// Pseudocode at the application startup site.
 PaymentGateway gateway = container.resolve(PaymentGateway.class);
 CheckoutService checkoutService = new CheckoutService(gateway);
 ```
 
-Ở đây việc tra cứu nằm trong mã **chịu trách nhiệm composition**; `CheckoutService` chỉ nhận `PaymentGateway`. Kể cả khi bên dưới dùng container có chức năng service lookup, lớp nghiệp vụ vẫn giữ hợp đồng constructor tường minh.
+Here the lookup sits in code **responsible for composition**; `CheckoutService` simply receives `PaymentGateway`. Even if a container with service-lookup capabilities sits underneath, the business class retains an explicit constructor contract.
 
-Ngược lại, nếu bên trong `CheckoutService.checkout(...)` liên tục gọi `container.resolve(...)`, thành phần nghiệp vụ đã biết về container và tự điều khiển việc tìm dependency. Hai trường hợp có hệ quả kiến trúc khác nhau.
+Conversely, if inside `CheckoutService.checkout(...)` it repeatedly calls `container.resolve(...)`, the business component knows about the container and controls dependency lookup itself. The two cases carry different architectural consequences.
 
-## 7. Scope và vòng đời: tra cứu theo lúc dùng có giải quyết vấn đề không?
+## 7. Scope and lifecycle: does lookup-at-use-time solve the issue?
 
-Trong ứng dụng web, một collaborator có thể sống theo cả ứng dụng, một request, hoặc một transaction. Đây là **quyết định về scope và ownership**, độc lập với câu hỏi DI hay Service Locator.
+In web applications, a collaborator may live for the whole application, a single request, or a single transaction. These are **scope and ownership decisions**, independent of DI versus Service Locator.
 
-Giả sử một `OrderService` dùng chung giữa nhiều request, nhưng connection tới cơ sở dữ liệu chỉ được phép dùng trong transaction đang mở. Nếu constructor cố giữ một connection request-scoped cho toàn bộ vòng đời service, scope có thể bị sai. **Không nên vì thế chuyển toàn bộ logic nghiệp vụ sang gọi container trực tiếp.** Có các lựa chọn rõ ràng hơn:
+Suppose a single `OrderService` is shared across requests, while a database connection may only be used during an open transaction. Trying to hold a request-scoped connection in the constructor for the service's entire lifetime gets the scope wrong. **Do not respond by switching all business logic to call the container directly.** Clearer options exist:
 
-1. Cấp `OrderService` theo scope phù hợp nếu kiến trúc hỗ trợ.
-2. Inject một abstraction như `TransactionRunner`, `UnitOfWorkFactory` hoặc `ConnectionFactory`; service yêu cầu tạo/điều phối tài nguyên cho từng thao tác, còn cơ chế mở/đóng nằm sau abstraction.
-3. Tại ranh giới request/transaction, tạo và truyền dependency tương ứng vào một đối tượng xử lý chỉ sống trong scope đó.
+1. Scope `OrderService` appropriately if the architecture supports it.
+2. Inject an abstraction such as `TransactionRunner`, `UnitOfWorkFactory`, or `ConnectionFactory`; the service requests creating/coordinating resources per operation, while opening/closing mechanics sit behind the abstraction.
+3. At the request/transaction boundary, instantiate and pass corresponding dependencies into a handler object that lives only within that scope.
 
-Ví dụ minh họa ý tưởng factory bằng Java thuần:
+Plain Java example illustrating the factory idea:
 
 ```java
 interface UnitOfWork extends AutoCloseable {
@@ -339,43 +339,43 @@ final class OrderWriter {
 }
 ```
 
-`UnitOfWorkFactory` là collaborator được inject; `orderId` là dữ liệu của lần gọi. Mỗi lần gọi `save` mở một `UnitOfWork` và đóng trong `try-with-resources`. Đây là ví dụ về **cung cấp có kiểm soát theo vòng đời**, không cần trao cho `OrderWriter` một locator tổng quát cho mọi loại dịch vụ. Ví dụ giả định `close()` giải phóng tài nguyên; việc commit/rollback giao dịch cần hợp đồng bổ sung phù hợp với hệ thống thực tế.
+`UnitOfWorkFactory` is the injected collaborator; `orderId` is per-call data. Each `save` call opens a `UnitOfWork` and closes it inside `try-with-resources`. This illustrates **lifecycle-controlled provisioning**, without handing `OrderWriter` a general-purpose locator for every service type. The example assumes `close()` releases resources; transaction commit/rollback requires an additional contract suited to the real system.
 
-Nếu chọn implementation theo loại thanh toán của từng request, có thể inject `PaymentGatewaySelector` hoặc `PaymentGatewayFactory` với API chuyên biệt như `forMethod(PaymentMethod method)`. Việc lựa chọn runtime vẫn diễn ra, nhưng contract chỉ công khai năng lực thực sự cần thay vì cấp quyền truy cập cả registry ứng dụng.
+If selecting an implementation by each request's payment method, you can inject `PaymentGatewaySelector` or `PaymentGatewayFactory` with a specialized API like `forMethod(PaymentMethod method)`. Runtime selection still occurs, yet the contract exposes only the capability actually needed instead of granting access to the entire application registry.
 
-## 8. Khi nào tra cứu dịch vụ vẫn hợp lý?
+## 8. When is service lookup still reasonable?
 
-Đôi khi chương trình *thật sự* cần tìm dịch vụ dựa trên danh sách plugin hoặc module chỉ biết tại runtime. Ví dụ host nạp bộ xử lý theo định danh trong cấu hình, kiểm tra plugin nào đang được cài hoặc chuẩn bị object graph khi startup. Một registry chuyên biệt có thể thích hợp ở **ranh giới động** đó.
+Sometimes a program *genuinely* needs to locate services based on a plugin list or modules known only at runtime. For example, a host loads handlers by identifiers in configuration, inspects installed plugins, or prepares an object graph at startup. A specialized registry can fit well at that **dynamic boundary**.
 
-Hãy phân biệt hai ý định thiết kế:
+Distinguish two design intents:
 
-**Tra cứu để lắp ghép ứng dụng**:
+**Lookup to wire the application**:
 
 ```text
 Startup/plugin host
       │
-      ├── discover implementation theo plugin key
-      ├── tạo hoặc lấy collaborator đúng scope
+      ├── discover implementation by plugin key
+      ├── create or fetch collaborator with proper scope
       └── new BusinessService(collaborator)
                          │
-                         └── xử lý nghiệp vụ
+                         └── execute business logic
 ```
 
-**Tra cứu tùy ý trong nghiệp vụ**:
+**Ad hoc lookup inside business logic**:
 
 ```text
 BusinessService
       └── Registry.get(...), Context.getBean(...),
           GlobalServices.require(...), ...
-            ├── cần cấu hình ngoài constructor
-            └── khó thấy mọi collaborator thực sự
+            ├── requires configuration outside constructor
+            └── obscures actual collaborators
 ```
 
-Để quyết định có cần locator hay không, hãy hỏi: việc tìm thành phần theo khóa động có phải **trách nhiệm chính đáng của lớp này** không, hay đơn giản lớp đang muốn sử dụng một cộng tác viên đã biết trước? Nếu collaborator đã biết và bắt buộc, constructor injection thường mang lại hợp đồng rõ hơn. Nếu việc tìm kiếm bản thân là một năng lực cần thiết, hãy cân nhắc interface chuyên biệt có phạm vi hẹp, chính sách lỗi rõ ràng và ownership minh bạch.
+To decide whether a locator is needed, ask: is looking up components by dynamic key a **legitimate responsibility of this class**, or is the class simply trying to use a known collaborator? If the collaborator is known in advance and required, constructor injection generally provides a clearer contract. If lookup itself is a needed capability, consider a narrow, purpose-built interface with clear error policies and transparent ownership.
 
-## 9. Cách refactor từ chủ động tìm phụ thuộc sang DI
+## 9. How to refactor from active lookup to DI
 
-Giả sử mã hiện tại:
+Suppose current code looks like:
 
 ```java
 final class InvoiceService {
@@ -387,15 +387,15 @@ final class InvoiceService {
 }
 ```
 
-Có thể chuyển theo các bước:
+It can be migrated in steps:
 
-1. **Xác định các collaborator thực tế.** Ở đây là `InvoiceRepository`; `invoiceId` là input từng lần gọi.
-2. **Khai báo phụ thuộc trực tiếp qua constructor.** Thay câu lệnh `GlobalServices.require` bằng field `final`, kiểm tra `null` nếu dependency bắt buộc.
-3. **Chuyển việc lắp ghép ra composition root.** Nơi khởi động tạo/cấp `InvoiceRepository` và xây `InvoiceService`.
-4. **Dùng fake trong kiểm thử.** Truyền implementation thử nghiệm riêng mà không động tới cấu hình toàn cục.
-5. **Kiểm tra scope.** Nếu repository giữ session ngắn hạn, cân nhắc scope phù hợp hoặc inject factory; không kéo dài vòng đời tài nguyên ngoài thiết kế.
+1. **Identify actual collaborators.** Here it is `InvoiceRepository`; `invoiceId` is per-call input.
+2. **Declare dependencies directly via constructor.** Replace `GlobalServices.require` with a `final` field, checking for `null` if the dependency is required.
+3. **Move wiring out to the composition root.** Startup creates/supplies `InvoiceRepository` and builds `InvoiceService`.
+4. **Use fakes in tests.** Pass a dedicated test implementation without touching global configuration.
+5. **Review scope.** If the repository holds short-lived sessions, consider an appropriate scope or inject a factory; do not extend resource lifetimes beyond design intent.
 
-Kết quả trong service:
+Result in the service:
 
 ```java
 final class InvoiceService {
@@ -411,23 +411,23 @@ final class InvoiceService {
 }
 ```
 
-Mã minh họa giả định các interface `InvoiceRepository` và kiểu `Invoice` đã tồn tại trong hệ thống. Điểm quan trọng là collaborator trở thành một phần rõ ràng của hợp đồng, còn dữ liệu của lần tra cứu tiếp tục đi qua phương thức `load`.
+The illustrative code assumes `InvoiceRepository` and `Invoice` already exist in the system. The key point is that the collaborator becomes an explicit part of the contract, while per-lookup data continues flowing through `load`.
 
-Trong ứng dụng nhiều lớp, nên lần theo **caller** để đặt composition đúng nơi. Đổi mỗi constructor mà không cập nhật đường lắp ghép sẽ chỉ chuyển lỗi từ lúc lookup sang lúc tạo đối tượng. Đừng thay một Service Locator toàn cục bằng một `ServiceLocator` instance được inject vào mọi lớp; cách này chỉ đổi vị trí cất locator.
+In multi-layered applications, trace **callers** to place composition in the right spot. Changing only the constructor without updating wiring paths merely shifts the failure from lookup time to instantiation time. Do not replace a global Service Locator with a `ServiceLocator` instance injected into every class; that merely relocates where the locator is stored.
 
-## 10. Tự kiểm tra hiểu biết
+## 10. Self-check understanding
 
-**Tình huống A:** Một lớp `PdfExporter` luôn cần `FontRenderer` và `FileStore`; mỗi lần xuất nhận `documentId` và `outputPath`. Nếu renderer và store được cấp lúc khởi tạo, còn ID và path đi qua `export(...)`, đó là DI cho hai collaborator và per-call input cho hai giá trị.
+**Scenario A:** A `PdfExporter` class always needs `FontRenderer` and `FileStore`; each export receives `documentId` and `outputPath`. If the renderer and store are supplied at instantiation while ID and path go through `export(...)`, that is DI for the two collaborators and per-call inputs for the two values.
 
-**Tình huống B:** Lớp `ReportService` nhận `ApplicationContext` trong constructor rồi gọi `context.getBean(ReportRepository.class)` mỗi lần tạo báo cáo. Mặc dù context được inject, việc lấy `ReportRepository` vẫn theo Service Locator.
+**Scenario B:** `ReportService` receives `ApplicationContext` in its constructor and then calls `context.getBean(ReportRepository.class)` on every report run. Even though the context is injected, fetching `ReportRepository` still follows Service Locator style.
 
-**Tình huống C:** Ở điểm khởi động, `main` dùng một registry để tìm `MetricsClient` rồi gọi `new AnalyticsService(metricsClient)`. `AnalyticsService` đang nhận dependency theo constructor injection; lookup chỉ xảy ra tại composition root.
+**Scenario C:** At startup, `main` uses a registry to look up `MetricsClient` and then calls `new AnalyticsService(metricsClient)`. `AnalyticsService` receives its dependency via constructor injection; lookup occurs only at the composition root.
 
-**Tình huống D:** Cùng service xử lý nhiều cách thanh toán, mỗi request chọn `paymentMethod` khác nhau. Nếu một đối tượng `PaymentGatewayFactory` được inject và chọn gateway dựa trên `paymentMethod`, ta vẫn có DI cho factory và dữ liệu per-call cho lựa chọn. Cần thêm quy tắc tạo/đóng gateway nếu nó sở hữu tài nguyên.
+**Scenario D:** The same service handles multiple payment methods, each request choosing a different `paymentMethod`. If a `PaymentGatewayFactory` object is injected and selects a gateway based on `paymentMethod`, we still have DI for the factory and per-call data for the choice. Rules for creating/closing the gateway are needed if it owns resources.
 
-### Câu hỏi thực hành
+### Practice question
 
-Cho đoạn mã:
+Given this snippet:
 
 ```java
 final class StockChecker {
@@ -438,12 +438,12 @@ final class StockChecker {
 }
 ```
 
-Hãy trả lời trước khi nhìn gợi ý: thành phần nào là collaborator, thành phần nào là dữ liệu lời gọi, và cần đổi gì để loại bỏ việc chủ động tìm phụ thuộc?
+Answer before checking the hint: which part is the collaborator, which part is call data, and what needs to change to eliminate active dependency lookup?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer hint</summary>
 
-`InventoryStore` là collaborator; `sku` và `quantity` là dữ liệu của lần kiểm tra. Chuyển `InventoryStore` vào constructor, giữ `available(sku, quantity)` và để composition root cung cấp implementation:
+`InventoryStore` is the collaborator; `sku` and `quantity` are per-check data. Move `InventoryStore` into the constructor, keep `available(sku, quantity)`, and let the composition root supply the implementation:
 
 ```java
 final class StockChecker {
@@ -459,14 +459,14 @@ final class StockChecker {
 }
 ```
 
-Ví dụ chỉ minh họa cấu trúc khi `InventoryStore` đã được định nghĩa và chính sách kiểm tra input được thực hiện ở nơi thích hợp.
+The example illustrates structure only, assuming `InventoryStore` is already defined and input validation policy is handled in the appropriate place.
 
 </details>
 
-## Ghi nhớ
+## Takeaways
 
-- **DI là đưa cộng tác viên từ ngoài vào; Service Locator là đối tượng tự tra cứu cộng tác viên từ một nơi cung cấp.** Cùng một interface sử dụng được trong cả hai, nhưng mức độ tường minh của hợp đồng khác nhau.
-- **Việc chủ động tìm phụ thuộc rộng hơn Service Locator**: tự gọi `new`, dùng singleton toàn cục hoặc gọi container trong service đều có thể gắn lớp nghiệp vụ với cách lấy dependency.
-- **Có API tra cứu trong DI container không biến mọi cách dùng container thành DI.** Quan trọng là lớp nào thực hiện việc lookup; tra cứu tại composition root có thể vẫn dẫn tới constructor injection cho service.
-- **Scope, ownership và lựa chọn implementation lúc runtime cần thiết kế riêng.** Khi cần tạo tài nguyên ngắn hạn hoặc chọn plugin động, factory/selector chuyên biệt thường biểu diễn nhu cầu rõ hơn một locator tổng quát trong business logic.
-- **Java thuần đã đủ để thực hành DI:** truyền collaborator vào constructor, thay nó bằng fake trong test, để dữ liệu của từng request vào tham số phương thức, rồi mới cân nhắc DI container khi object graph phức tạp hơn.
+- **DI pushes collaborators in from outside; Service Locator has the object look up collaborators from a provider.** Both can use the same interface, yet contract explicitness differs.
+- **Active dependency lookup is broader than Service Locator:** calling `new` directly, using global singletons, or querying a container inside a service can all couple business classes to how dependencies are obtained.
+- **Having a lookup API in a DI container does not turn every container usage into DI.** What matters is which layer performs the lookup; lookup at the composition root can still feed constructor injection into services.
+- **Scope, ownership, and runtime implementation selection require dedicated design.** When creating short-lived resources or choosing plugins dynamically, specialized factories/selectors express needs more clearly than a general locator in business logic.
+- **Plain Java is enough to practice DI:** pass collaborators via constructor, swap them with fakes in tests, keep per-request data in method parameters, and only then consider a DI container as the object graph grows more complex.

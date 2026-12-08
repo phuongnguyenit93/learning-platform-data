@@ -1,168 +1,168 @@
-# Role removal policy — Chính sách gỡ và thu hồi vai trò
+# Role removal policy
 
-## 1. Gỡ role là làm mất một nguồn thẩm quyền
+## 1. Removing a role removes an authority source
 
-**Role removal policy** xác định khi nào phải gỡ một vai trò, ai được thực hiện, nguồn cấp nào bị thu hồi, thời điểm có hiệu lực và cách hệ thống ngăn quyền cũ tiếp tục được sử dụng.
+**Role removal policy** defines when a role must be removed, who is authorized to perform it, which grant source is revoked, when it takes effect, and how the system prevents old permissions from continuing to be used.
 
-Xóa một dòng khỏi bảng gán role chưa chắc làm người dùng mất quyền ngay. Quyền có thể còn trong token, session, cache, group, role kế thừa, grant trực tiếp hoặc công việc đã được đưa vào hàng đợi.
+Deleting a row from a role-assignment table does not guarantee the user immediately loses permissions. Permissions may persist in tokens, sessions, caches, groups, inherited roles, direct grants, or already-queued jobs.
 
-Bài thuộc chương **Role Design** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Trọng tâm là thu hồi quyền mà vẫn bảo vệ business invariants, quyền theo đối tượng, state machine, transaction, idempotency và bằng chứng kiểm toán.
+This lesson belongs to the **Role Design** chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module. The focus is on revoking permissions while preserving business invariants, object-level permissions, state machines, transactions, idempotency, and audit evidence.
 
-Ví dụ xuyên suốt: An có role `PURCHASE_REVIEWER` tại project P1. Khi An chuyển nhiệm vụ, binding B1 phải được thu hồi. Hệ thống cần trả lời được:
+Running example: An holds `PURCHASE_REVIEWER` in project P1. When An changes duties, binding B1 must be revoked. The system must be able to answer:
 
-- Có đang gỡ đúng binding B1, đúng người, đúng tenant/project không?
-- An còn một đường cấp quyền approve khác tại P1 không?
-- Token và session cũ được xử lý thế nào?
-- Nếu An đang phê duyệt một đơn, thao tác đó được phép hoàn tất đến mốc nào?
-- Các quyết định trước đây và công việc đã lên lịch có còn hiệu lực không?
-- Bằng chứng nào xác nhận việc thu hồi đã thực sự được thực thi?
+- Is the exact binding B1, exact person, and exact tenant/project being removed?
+- Does An still have another approval-grant path in P1?
+- How are old tokens and sessions handled?
+- If An is currently approving an order, up to which milestone may that operation complete?
+- Do past decisions and scheduled jobs remain valid?
+- What evidence confirms the revocation was actually enforced?
 
-Mục tiêu không chỉ là cập nhật màn hình quản trị. Mục tiêu là thay đổi thẩm quyền hiệu lực theo một hợp đồng có thể kiểm chứng.
+The goal is not merely updating an admin screen. The goal is changing effective authority under a verifiable contract.
 
-## 2. Phân biệt các thao tác thường cùng bị gọi là “xóa role”
+## 2. Distinguishing operations often lumped together as “delete role”
 
-| Thao tác | Đối tượng thay đổi | Điều không tự xảy ra |
-| --- | --- | --- |
-| Thu hồi một role binding | Quan hệ cấp role cho một principal trong một scope | Không tự thu hồi mọi grant khác của principal |
-| Xóa người khỏi group | Một nguồn membership | Không tự xóa binding trực tiếp hoặc group khác |
-| Gỡ permission khỏi role definition | Capability của các holder dùng definition đó | Không nhất thiết tác động tới version definition khác hoặc grant trực tiếp |
-| Retire một role definition | Khả năng tiếp tục cấp/sử dụng một role theo policy vòng đời | Không tự hoàn tất fan-out hoặc thu hồi token ở mọi nơi |
-| Khóa principal hoặc tenant membership | Quyền tham gia hệ thống/phạm vi | Không tự hoàn tác tác dụng nghiệp vụ đã commit |
-| Logout hoặc vô hiệu session | Một hoặc nhiều phiên | Không mặc nhiên vô hiệu mọi credential ở ứng dụng khác |
-| Thu hồi token | Credential hoặc authorization grant liên quan | Không tự xác định toàn bộ quyền object hiện tại |
+| Operation | Changed target | What does not happen automatically |
+|---|---|---|
+| Revoke one role binding | Role grant link for one principal in one scope | Does not auto-revoke all other grants of that principal |
+| Remove person from group | One membership source | Does not auto-delete direct bindings or other groups |
+| Remove permission from role definition | Capabilities of holders using that definition | Does not necessarily affect other definition versions or direct grants |
+| Retire a role definition | Ability to keep granting/using a role per lifecycle policy | Does not auto-complete fan-out or revoke tokens everywhere |
+| Lock principal or tenant membership | System/scope participation rights | Does not auto-undo committed business side effects |
+| Logout or invalidate session | One or more sessions | Does not implicitly invalidate all credentials in other apps |
+| Revoke token | Related credential or authorization grant | Does not by itself determine all current object permissions |
 
-Phải ghi rõ thao tác đang làm. API `removeRole(userId, roleName)` sẽ mơ hồ nếu cùng người có role đó từ nhiều nguồn và nhiều project.
+State explicitly which operation is being performed. An API `removeRole(userId, roleName)` is ambiguous if the same user holds that role from multiple sources and multiple projects.
 
-Một API thu hồi binding nên nhận ID ổn định của binding và xác minh tenant, principal, scope từ dữ liệu server. Nếu nghiệp vụ yêu cầu “ngừng mọi khả năng approve của An tại P1”, đó là yêu cầu rộng hơn: cần xác định và xử lý mọi đường cấp phù hợp, hoặc áp dụng một lệnh cấm/khóa có semantics rõ.
+A binding-revocation API should accept the stable ID of the binding and verify tenant, principal, and scope from server data. If business requires “stop all of An's approval capability in P1,” that is a broader requirement: identify and process all matching grant paths, or apply a ban/lock with explicit semantics.
 
-### 2.1. Thu hồi nguồn không đồng nghĩa thu hồi capability hiệu lực
+### 2.1. Revoking a source does not equal revoking an effective capability
 
-An có thể nhận approve qua:
-
-```text
-B1: role reviewer được cấp trực tiếp tại P1
-B2: group FinanceReviewers được bind role tại P1
-G3: grant approve trực tiếp trên một đơn cụ thể
-```
-
-Thu hồi B1 chỉ làm B1 không còn đóng góp quyền. B2 hoặc G3 có thể vẫn cho phép cùng action. Hệ thống không được báo “đã mất mọi quyền approve” nếu mới xử lý một nguồn.
-
-Điều này không có nghĩa B2/G3 phải luôn bị xóa cùng B1. Nó có nghĩa mục tiêu thu hồi và kết quả quyền hiệu lực phải được phân biệt để tránh xử lý quá ít hoặc quá rộng.
-
-## 3. Định nghĩa chính sách trước khi triển khai
-
-### 3.1. Khi nào cần gỡ role?
-
-Các trigger thường gặp là thay đổi nhiệm vụ, chuyển project/tenant, kết thúc ủy quyền, hết thời hạn, principal bị vô hiệu, rà soát phát hiện cấp thừa hoặc phát hiện sự cố cần ngăn truy cập.
-
-Phân biệt thu hồi thông thường và thu hồi khẩn cấp. Trường hợp thông thường có thể cần chuyển giao công việc; trường hợp khẩn cấp có thể cần chặn trước rồi xử lý backlog. Không để quy tắc chuyển giao vô tình buộc phải giữ quyền nhạy cảm của một tài khoản đang bị nghi ngờ.
-
-Rà soát và thu hồi quyền không còn cần thiết giúp tránh quyền tích lũy vượt nhiệm vụ hiện tại. Đây là một phần của kiểm soát quyền tối thiểu và privilege creep được OWASP đề cập. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
-
-### 3.2. Một policy cần trả lời những gì?
-
-| Nội dung | Quyết định cần có |
-| --- | --- |
-| Mục tiêu | Thu hồi một nguồn, một capability trong scope hay khóa toàn principal? |
-| Thẩm quyền | Ai được gỡ binding nào, trong phạm vi nào, có được gỡ role của chính mình không? |
-| Thời điểm hiệu lực | Tính từ commit tại nguồn, lúc điểm thực thi quan sát thay đổi hay một mốc khác? |
-| Yêu cầu đang chạy | Kiểm tra tại lúc chấp nhận, tại điểm ghi hay cả trước tác dụng bên ngoài? |
-| Credential và cache | Cần vô hiệu gì, kiểm tra độ mới bằng cơ chế nào? |
-| Công việc tồn đọng | Reassign, hủy, tạm dừng hay tiếp tục bằng quyền service được định nghĩa riêng? |
-| Quyết định lịch sử | Giữ sự thật đã xảy ra; có cần vô hiệu quyền sử dụng kết quả chưa thực thi không? |
-| Bằng chứng | Actor, binding, lý do, version, thời điểm và trạng thái lan truyền nào được lưu? |
-| Lỗi hạ tầng | Khi không xác minh được độ mới, action nào phải dừng? |
-
-### 3.3. Mẫu invariant cho ví dụ
+An may receive approve via:
 
 ```text
-Sau khi B1 được thu hồi tại nguồn có thẩm quyền,
-B1 không được đóng góp grant cho quyết định mới
-ngoài cửa sổ độ trễ đã được policy cho phép.
-
-Với đường ghi nhạy cảm dùng cơ chế tuần tự hóa ở phần sau:
-không có transaction nghiệp vụ dựa vào B1 cũ
-commit sau transaction thu hồi B1 đã commit.
-
-Thu hồi B1 không sửa lại lịch sử quyết định đã commit.
-
-Retry cùng thao tác thu hồi không hồi sinh binding,
-không tạo thêm lần thay đổi thẩm quyền và không đổi mốc gốc.
+B1: reviewer role granted directly in P1
+B2: group FinanceReviewers bound to role in P1
+G3: direct approve grant on a specific order
 ```
 
-Invariant thứ hai chỉ áp dụng cho các operation thực sự tham gia giao thức chung. Nó không mặc nhiên bao phủ service bên ngoài, đường đọc dùng cache hoặc một tác dụng đã được chấp nhận trước đó và đang chờ giao.
+Revoking B1 only stops B1 from contributing permissions. B2 or G3 may still permit the same action. The system must not report “all approve permissions lost” after processing only one source.
 
-## 4. Xác định mốc hiệu lực và cam kết độ trễ
+This does not mean B2/G3 must always be deleted alongside B1. It means revocation targets and effective-permission outcomes must be distinguished to avoid under-revoking or over-revoking.
 
-### 4.1. Không dùng một nhãn “thành công” cho mọi giai đoạn
+## 3. Defining the policy before implementation
 
-Có ít nhất ba mốc:
+### 3.1. When must a role be removed?
 
-1. **Đã nhận yêu cầu:** hệ thống nhận lệnh thu hồi nhưng có thể chưa ghi thay đổi tại nguồn.
-2. **Đã ghi tại nguồn:** binding chuyển trạng thái và version quyền được commit bền vững.
-3. **Đã đáp ứng cam kết thực thi:** những đường truy cập thuộc hợp đồng đã chặn quyền cũ hoặc đã được xác nhận ở version phù hợp.
+Common triggers include role changes, project/tenant transfers, end of delegation, expiration, disabled principal, reviews uncovering over-provisioning, or incidents requiring access cutoff.
 
-Nếu API chỉ đưa việc thu hồi vào hàng đợi, phản hồi phải thể hiện còn chờ xử lý. Nếu API xác nhận nguồn đã cập nhật, không mô tả rộng thành mọi token và mọi node đã biết nếu chưa có cơ chế chứng minh điều đó.
+Distinguish routine revocation from emergency revocation. Routine cases may require handing off work; emergency cases may require blocking first and handling backlog afterward. Never let handoff rules force keeping sensitive permissions on a suspected compromised account.
 
-### 4.2. Hai loại cam kết phổ biến
+Reviewing and removing no-longer-needed permissions prevents access from accumulating beyond current duties. This is part of least-privilege and privilege-creep control discussed by OWASP. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-- **Có giới hạn độ trễ:** quyền cũ có thể còn được dùng trong cửa sổ tối đa đã định nghĩa, sau đó điểm thực thi phải có dữ liệu đủ mới hoặc không được tiếp tục cho phép.
-- **Tuần tự hóa với đường ghi nhạy cảm:** thu hồi và action dùng cùng hàng rào kiểm soát; thứ tự commit tạo ranh giới rõ như invariant ở phần trên.
+### 3.2. What must a policy answer?
 
-Đối với cam kết có giới hạn, một TTL đơn lẻ chưa đủ chứng minh thời gian toàn hệ thống. Cần tính các tầng token, cache, replica, phân phối event và cách xử lý khi node bị cô lập. Node vẫn cho phép bằng dữ liệu cũ vô hạn thì không có giới hạn thu hồi thực sự.
+| Topic | Decision needed |
+|---|---|
+| Target | Revoke one source, one capability within a scope, or lock the whole principal? |
+| Authority | Who may revoke which binding, in which scope, and may one revoke one's own role? |
+| Effective time | Measured from source commit, when execution points observe the change, or another milestone? |
+| In-flight requests | Checked at intake, at write point, or also before external side effects? |
+| Credentials and caches | What must be invalidated, and by what freshness mechanism? |
+| Backlog work | Reassign, cancel, pause, or continue under separately defined service permissions? |
+| Historical decisions | Preserve facts that occurred; must permission to use unexecuted outcomes be invalidated? |
+| Evidence | Which actor, binding, reason, version, timestamp, and propagation state are stored? |
+| Infrastructure errors | When freshness cannot be verified, which actions must stop? |
 
-RFC 7009 cũng nêu khả năng có propagation delay giữa các server khi token bị thu hồi. Việc thu hồi role nội bộ cần hợp đồng riêng, không tự có bảo đảm toàn cục chỉ vì có endpoint revoke token. [RFC 7009: OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1).
+### 3.3. Sample invariants for the example
 
-### 4.3. Request đến trước chưa chắc được thực thi trước
+```text
+After B1 is revoked at the authoritative source,
+B1 must not contribute grants to new decisions
+beyond the delay window permitted by policy.
 
-Một request phê duyệt đến API trước yêu cầu thu hồi nhưng còn chờ khóa không nên được cho qua chỉ nhờ timestamp đến sớm, trừ khi policy thực sự định nghĩa như vậy và có cơ chế bảo vệ tương ứng.
+For sensitive write paths using the serialization mechanism below:
+no business transaction relying on stale B1
+commits after the transaction revoking B1 has committed.
 
-Trong mô hình transaction của bài, thứ tự được quyết định bằng khóa tại nguồn quyền và commit, không dựa vào thời gian client tự khai hoặc thứ tự gói tin tới load balancer.
+Revoking B1 does not rewrite committed decision history.
 
-## 5. Token, session và cache giữ lại quyền như thế nào?
+Retrying the same revocation does not resurrect the binding,
+produce additional authority changes, or alter the original timestamp.
+```
 
-### 5.1. Credential hợp lệ chưa chắc chứa quyền hiện tại
+The second invariant applies only to operations actually participating in the shared protocol. It does not implicitly cover external services, cached read paths, or an already-accepted effect waiting for delivery.
 
-Một access token có chữ ký hợp lệ có thể chứa snapshot role tại lúc phát hành. Resource server chỉ xác minh chữ ký và hạn token sẽ không tự biết binding đã bị thu hồi sau đó.
+## 4. Defining effective milestones and delay commitments
 
-Đổi role trong database không sửa được byte của token đang nằm ở client. Cần cơ chế kiểm tra hiệu lực hoặc độ mới phù hợp, đồng thời xác định có chấm dứt session, chặn refresh hay thu hồi cả credential liên quan không.
+### 4.1. Do not use a single “success” label for every stage
 
-| Cơ chế | Tác dụng | Giới hạn cần thiết kế |
-| --- | --- | --- |
-| Vô hiệu session server-side | Chặn phiên đã được quản lý tại server đó | Không tự bao phủ mọi access token hoặc ứng dụng khác |
-| Thu hồi refresh token/grant | Ngăn tiếp tục dùng nguồn refresh đã bị thu hồi | Xử lý access token liên quan tùy cơ chế/cascade; không giả định mọi resource server tự biết |
-| Access token ngắn hạn | Giảm thời gian tồn tại của snapshot cũ nếu kiểm tra expiry đúng | Không phải thu hồi tức thì trước expiry |
-| Introspection | Hỏi trạng thái token từ authorization server | Cache có thể cũ; token active không tự chứng minh mọi role/object permission hiện tại |
-| Denylist hoặc version/epoch check | Phát hiện credential/snapshot không còn được chấp nhận | Mọi đường liên quan phải kiểm tra nguồn đủ mới |
-| Event invalidation | Làm cache biết có thay đổi sớm hơn | Có thể trễ/mất/trùng/lệch thứ tự; cần phục hồi và đối soát |
+There are at least three milestones:
 
-RFC 7662 nêu rõ cache kết quả introspection tạo đánh đổi giữa tải hệ thống và cửa sổ sử dụng thông tin token đã cũ; kết quả có `exp` không được cache vượt mốc đó. Đây vẫn không thay thế kiểm tra quyền nghiệp vụ hiện tại. [RFC 7662: Security Considerations](https://www.rfc-editor.org/rfc/rfc7662.html#section-4).
+1. **Request accepted:** the system accepted the revocation command but may not have persisted changes at the source yet.
+2. **Persisted at source:** the binding transitioned state and the authority version committed durably.
+3. **Enforcement commitment met:** access paths covered by the contract have blocked the old permission or verified against the appropriate version.
 
-### 5.2. Epoch trong token chỉ hữu ích khi được đối chiếu
+If the API merely enqueues revocation, the response must reflect pending status. If the API confirms the source updated, do not overclaim that every token and every node already knows without a mechanism proving it.
 
-Giả sử principal có `authz_epoch = 7`, sau thu hồi tăng thành 8. Token hoặc cache ghi epoch 7 chỉ bị phát hiện cũ nếu điểm thực thi so với epoch hiện tại theo cơ chế đủ tin cậy.
+### 4.2. Two common commitments
 
-Đặt thêm claim `authz_epoch` nhưng không kiểm tra, hoặc so với một bản epoch cũ không có giới hạn độ mới, không tạo ra khả năng thu hồi tức thì.
+- **Bounded delay:** old permissions may still be usable within a defined maximum window, after which execution points must have sufficiently fresh data or stop allowing.
+- **Serialized with sensitive write paths:** revocation and actions share a control barrier; commit order establishes a clear boundary like the invariant above.
 
-Epoch nên tăng đơn điệu trong phạm vi đã chọn, ví dụ principal–tenant. Không reset epoch về 0 khi xóa rồi tạo lại tài khoản, và không tái sử dụng một principal ID khiến credential cũ có thể khớp lại một thế hệ mới.
+For bounded commitments, a single TTL alone does not prove system-wide timing. Account for token layers, caches, replicas, event delivery, and isolated nodes. A node that continues allowing with stale data indefinitely has no real revocation bound.
 
-### 5.3. Xử lý event trùng và lệch thứ tự
+RFC 7009 also notes possible propagation delays between servers when tokens are revoked. Internal role revocation needs its own contract rather than assuming global guarantees just because a token-revocation endpoint exists. [RFC 7009: OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1).
 
-Một event thu hồi ở epoch 8 có thể đến sau event cấp mới ở epoch 9. Không áp dụng event cũ bằng cách ghi đè projection mới hoặc làm binding cũ sống lại.
+### 4.3. An earlier-arriving request does not necessarily execute first
 
-Có thể dùng epoch như tín hiệu vô hiệu cache rồi đọc lại snapshot quyền hiện tại. Nếu projection áp dụng delta, nó phải có thứ tự/version và cơ chế phát hiện khoảng trống. Chỉ nhận epoch lớn nhất rồi bỏ mọi delta cũ có thể làm mất một thay đổi thu hồi chưa từng được áp dụng.
+An approval request arriving at the API before a revocation request, yet waiting for a lock, should not pass merely thanks to an earlier arrival timestamp unless policy explicitly defines that and provides corresponding protections.
 
-Event và cache hỗ trợ phân phối; nguồn có thẩm quyền, tombstone và giao thức độ mới mới xác định quyền nào còn dùng được.
+In this lesson's transaction model, order is determined by locks at the authority source and commits—not by client-claimed timestamps or packet arrival order at a load balancer.
 
-## 6. Mô hình dữ liệu thu hồi có version và dấu vết
+## 5. How tokens, sessions, and caches retain permissions
 
-### 6.1. Giữ binding bị thu hồi thay vì tái sử dụng nó
+### 5.1. A valid credential does not guarantee current permissions
 
-Một binding có thể đi từ `ACTIVE` sang `REVOKED`. Nếu sau này cần cấp lại cùng role/scope, tạo binding mới với ID mới và bằng chứng cấp mới, không xóa `revoked_at` của B1 để hồi sinh nó.
+A validly signed access token can contain a snapshot of roles at issuance time. A resource server checking only signature and token expiry will not automatically learn that a binding was revoked afterward.
 
-Cách đó phân biệt được hai lần cấp, chống event cũ tác động nhầm lần cấp mới và giữ khả năng giải thích quyết định lịch sử.
+Changing roles in the database does not alter the bytes of a token held by a client. Appropriate validity or freshness checks are needed, along with deciding whether to terminate sessions, block refresh, or revoke related credentials.
 
-### 6.2. Schema PostgreSQL phần lõi
+| Mechanism | Effect | Limitation to design for |
+|---|---|---|
+| Server-side session invalidation | Blocks sessions managed by that server | Does not automatically cover all access tokens or other apps |
+| Revoke refresh token/grant | Stops continued use of revoked refresh source | Related access tokens handled per cascade; do not assume every resource server knows automatically |
+| Short-lived access tokens | Limits lifetime of stale snapshots if expiry is checked properly | Not immediate revocation prior to expiry |
+| Introspection | Queries token status from authorization server | Caches can be stale; an active token does not prove all current role/object permissions |
+| Denylist or version/epoch check | Detects credentials/snapshots no longer accepted | Every relevant path must check a sufficiently fresh source |
+| Event invalidation | Notifies caches of changes earlier | Can be delayed, lost, duplicated, or out-of-order; needs recovery and reconciliation |
+
+RFC 7662 explicitly notes that caching introspection results trades off system load against a window of using stale token info; cached results with `exp` must not be cached past that boundary. Still, this does not replace current business-permission checks. [RFC 7662: Security Considerations](https://www.rfc-editor.org/rfc/rfc7662.html#section-4).
+
+### 5.2. Epoch in a token is useful only when compared
+
+Suppose a principal has `authz_epoch = 7`, raised to 8 after revocation. A token or cache carrying epoch 7 is detected as stale only if the execution point compares it against the current epoch via a sufficiently trusted mechanism.
+
+Adding an `authz_epoch` claim without checking it—or comparing against a stale epoch copy with no freshness bound—does not provide immediate revocation.
+
+Epochs should increase monotonically within the chosen scope, e.g., principal–tenant. Never reset epoch to 0 when deleting and recreating an account, and never reuse a principal ID so old credentials can match a new generation.
+
+### 5.3. Handling duplicate and out-of-order events
+
+A revocation event at epoch 8 may arrive after a new grant event at epoch 9. Do not apply old events by overwriting a newer projection or resurrecting an old binding.
+
+Epoch can serve as a cache-invalidation signal followed by re-reading the current permission snapshot. If a projection applies deltas, it needs ordering/versioning and gap detection. Simply taking the highest epoch and dropping all older deltas can lose an unapplied revocation change.
+
+Events and caches assist distribution; authoritative sources, tombstones, and freshness protocols determine which permissions remain usable.
+
+## 6. Versioned and traceable revocation data model
+
+### 6.1. Retain revoked bindings rather than reusing them
+
+A binding can transition from `ACTIVE` to `REVOKED`. If the same role/scope must be granted again later, create a new binding with a new ID and new grant evidence rather than clearing `revoked_at` on B1 to resurrect it.
+
+This distinguishes two separate grants, prevents old events from affecting the new grant, and preserves explainability of historical decisions.
+
+### 6.2. Core PostgreSQL schema
 
 ```sql
 CREATE TABLE principal_authz_guard (
@@ -200,33 +200,33 @@ CREATE TABLE role_binding (
 );
 ```
 
-Đây là phần lõi minh họa cho binding trực tiếp trong một database; role catalog, audit, outbox và kho idempotency là thành phần bổ sung của hệ thống.
+This is an illustrative core for direct bindings in a single database; role catalog, audit, outbox, and idempotency stores are additional system components.
 
-`ACTIVE` vẫn phải được kiểm tra thời gian hiệu lực. Một binding qua `valid_until` không được dùng chỉ vì job chưa đổi trạng thái. Bảng guard phải tồn tại theo vòng đời principal và không được âm thầm tạo lại với epoch ban đầu khi thiếu dữ liệu kiểm soát.
+`ACTIVE` still requires checking validity timestamps. A binding past `valid_until` must not be used merely because a job has not updated its state. The guard table must match the principal's lifecycle and must never be silently recreated at initial epoch when control data is missing.
 
-Giới hạn quyền ghi để tài khoản ứng dụng không tùy ý xóa tombstone, đổi principal/scope của binding đã chốt hoặc sửa lịch sử thu hồi. Các constraint chỉ hỗ trợ hình dạng dữ liệu; chúng không tự xác minh người gọi có quyền gỡ binding.
+Restrict write permissions so the application account cannot arbitrarily delete tombstones, change principal/scope of locked bindings, or alter revocation history. Constraints only enforce data shape; they do not verify caller authority to remove a binding.
 
-## 7. Tuần tự hóa thu hồi với thao tác nghiệp vụ nhạy cảm
+## 7. Serializing revocation with sensitive business operations
 
-### 7.1. Một hàng rào quyền dùng chung
+### 7.1. A shared authority barrier
 
-Trong mô hình minh họa, mỗi principal–tenant có một hàng guard. Quy tắc:
+In the illustrative model, each principal–tenant has one guard row. Rules:
 
-1. Action nhạy cảm lấy **shared lock** trên guard trước khi đọc quyền hiện tại và giữ khóa đến khi transaction nghiệp vụ kết thúc.
-2. Thu hồi binding lấy **exclusive lock** trên cùng guard, sửa binding, tăng epoch, ghi audit/outbox rồi commit.
-3. Mọi thay đổi quyền nội bộ thuộc bảo đảm này phải tuân cùng giao thức. Đường nghiệp vụ đọc quyền từ nguồn có thẩm quyền sau khi giành khóa.
+1. A sensitive action acquires a **shared lock** on the guard before reading current permissions and holds it until the business transaction completes.
+2. Revoking a binding acquires an **exclusive lock** on the same guard, updates the binding, increments epoch, writes audit/outbox, and commits.
+3. Every internal permission change covered by this guarantee must follow the same protocol. The business path reads permissions from the authoritative source after acquiring the lock.
 
-Với PostgreSQL, có thể dùng:
+In PostgreSQL, this can use:
 
 ```sql
--- Đường thực thi nghiệp vụ, giữ khóa đến cuối transaction.
+-- Business execution path, holding lock until end of transaction.
 SELECT epoch
 FROM principal_authz_guard
 WHERE tenant_id = :tenant_id
   AND principal_id = :principal_id
 FOR SHARE;
 
--- Đường thu hồi, cần khóa xung đột với đường thực thi.
+-- Revocation path, requiring a lock that conflicts with execution path.
 SELECT epoch
 FROM principal_authz_guard
 WHERE tenant_id = :tenant_id
@@ -234,40 +234,40 @@ WHERE tenant_id = :tenant_id
 FOR UPDATE;
 ```
 
-`FOR SHARE` xung đột với cập nhật/khóa độc quyền liên quan ở đây; không thay bằng `FOR KEY SHARE` rồi giả định nó chặn mọi cập nhật epoch. PostgreSQL mô tả rõ các mode row lock và quan hệ xung đột. [PostgreSQL: Row-Level Locks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
+`FOR SHARE` conflicts with the relevant exclusive updates/locks here; do not replace it with `FOR KEY SHARE` assuming it blocks all epoch updates. PostgreSQL explicitly documents row-lock modes and conflict matrices. [PostgreSQL: Row-Level Locks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
 
-Ví dụ giả định `READ COMMITTED`, đọc binding/quyền ở statement sau khi đã lấy guard, dùng nguồn primary và giữ khóa qua commit. Với isolation khác cần xử lý snapshot/serialization và retry toàn operation phù hợp.
+The example assumes `READ COMMITTED`, reading bindings/permissions in a statement after acquiring the guard, reading from primary, and holding the lock through commit. Other isolation levels require handling snapshot/serialization semantics and full operation retries appropriately.
 
-### 7.2. Hai thứ tự hợp lệ
+### 7.2. Two valid orderings
 
-| Thứ tự | Kết quả |
-| --- | --- |
-| Action giữ shared lock trước | Thu hồi phải chờ. Action có thể commit theo quyền trước thu hồi; sau đó transaction thu hồi mới commit |
-| Thu hồi giữ exclusive lock trước | Action phải chờ. Sau khi thu hồi commit, action đọc quyền mới; B1 không còn được dùng làm nguồn cho phép |
+| Order | Outcome |
+|---|---|
+| Action acquires shared lock first | Revocation waits. Action may commit under pre-revocation permissions; revocation transaction commits afterward |
+| Revocation acquires exclusive lock first | Action waits. After revocation commits, action reads fresh permissions; B1 can no longer serve as an allow source |
 
-Vì shared lock được giữ đến commit, một action đã đọc quyền cũ không thể commit sau transaction thu hồi theo giao thức này: transaction thu hồi chưa lấy được exclusive lock khi action còn đang chạy.
+Because the shared lock is held until commit, an action that read old permissions cannot commit after the revocation transaction under this protocol: the revocation transaction cannot acquire the exclusive lock while the action is still running.
 
-Nếu còn B2 hợp lệ cấp cùng capability, action có thể được phép nhờ B2. Hàng rào không biến việc gỡ B1 thành lệnh cấm mọi đường cấp khác.
+If valid B2 still grants the same capability, the action can still be permitted via B2. The barrier does not turn removing B1 into a ban on every other grant path.
 
-### 7.3. Phạm vi bảo đảm và chi phí
+### 7.3. Guarantee scope and cost
 
-Transaction phải ngắn, không giữ guard trong khi chờ người dùng hoặc HTTP từ xa. Thu hồi có thể phải chờ action đang chạy; lock timeout là lỗi/chưa hoàn tất, không được báo đã thu hồi bền vững khi transaction chưa commit.
+Transactions must be short; never hold the guard while waiting on user input or remote HTTP calls. Revocation may have to wait for in-flight actions; a lock timeout is an error/incomplete state—never report durable revocation before the transaction commits.
 
-Với thay đổi ảnh hưởng nhiều principal như retire role hoặc sửa group chung, chỉ bump một guard không đủ. Cần hàng rào role/group thích hợp, khóa các phạm vi liên quan theo thứ tự thống nhất hoặc cơ chế tương đương. Fan-out còn đang chạy không được mô tả như đã thu hồi ở tất cả holder.
+For changes affecting multiple principals such as retiring a role or editing a shared group, bumping one guard is insufficient. An appropriate role/group barrier, ordered locking across affected scopes, or an equivalent mechanism is needed. An in-progress fan-out must not be reported as already revoked across all holders.
 
-Nếu một quyết định dùng nhiều guard, hệ thống cần thứ tự khóa xác định và mode mạnh nhất cho cùng một khóa để tránh deadlock. Không tự trộn giao thức khác nhau giữa đường thu hồi, gán lại và đường thực thi.
+If a decision uses multiple guards, the system needs deterministic lock ordering and the strongest mode for the same lock to avoid deadlocks. Never mix incompatible protocols across revocation, re-granting, and execution paths.
 
-## 8. Khung Java cho thao tác thu hồi binding
+## 8. Java skeleton for binding revocation
 
-Ví dụ sau dùng `TransactionTemplate` của Spring. Các dependency và kiểu kết quả là hợp đồng minh họa, chưa phải chương trình hoàn chỉnh có thể chép chạy ngay.
+The following example uses Spring's `TransactionTemplate`. Dependencies and result types are illustrative contracts, not a complete runnable program ready for copy-paste execution.
 
 ```java
 public RevocationReceipt revokeRoleBinding(
         RevokeBindingCommand cmd, TrustedActor operator) {
 
     return transactions.execute(tx -> {
-        // Shared cho operator, exclusive cho target; cùng ID thì dùng exclusive.
-        // Helper lấy các guard theo thứ tự xác định và giữ đến cuối transaction.
+        // Shared for operator, exclusive for target; if same ID, use exclusive.
+        // Helper acquires guards in deterministic order and holds until end of transaction.
         guards.lockForRoleRemoval(
             operator.tenantId(), operator.principalId(), cmd.targetPrincipalId());
 
@@ -314,144 +314,144 @@ public RevocationReceipt revokeRoleBinding(
 }
 ```
 
-Các điều kiện bắt buộc phía sau ví dụ:
+Mandatory conditions behind this example:
 
-- `TrustedActor` đến từ xác thực đã kiểm chứng. Target principal, binding và scope được đối chiếu với dữ liệu server trong tenant có thẩm quyền; client không được chọn tenant khác bằng cách sửa body.
-- `lockForRoleRemoval` giữ operator guard để các quyền quản trị nội bộ liên quan cũng có thể được kiểm tra nhất quán, đồng thời giữ target guard để ngăn action dựa trên quyền cũ. Tất cả writer trong bảo đảm này phải dùng cùng giao thức.
-- `managementPolicy` kiểm tra đúng quyền thu hồi trên binding/scope cụ thể, không chỉ `isAdmin`. Replay ở API này yêu cầu thẩm quyền quản trị hiện tại theo policy đã chọn.
-- Fingerprint gồm binding, target, version kỳ vọng và nội dung nghiệp vụ như lý do theo hợp đồng. Cùng key nhưng khác nội dung bị từ chối.
-- Nếu binding đã bị thu hồi, kết quả gốc được tra trong đúng tenant/principal đã xác minh. Thao tác lặp không tăng epoch hoặc thay mốc thu hồi gốc chỉ để phục vụ retry.
-- `revokeIfActive` kiểm tra tenant, ID, principal, state và binding version, tăng binding version một lần và phải thay đổi đúng một hàng.
-- Binding, epoch, audit/receipt, outbox và kết quả idempotency cùng transaction. Lỗi ghi bất kỳ bước nào làm rollback toàn bộ; chỉ trả thành công sau khi transaction hoàn tất.
-- Receipt xác nhận **nguồn binding đã bị thu hồi** và epoch mới. Nó không tự khẳng định mọi capability hiệu lực đã mất hoặc mọi kênh bất đồng bộ đã cập nhật.
+- `TrustedActor` comes from verified authentication. Target principal, binding, and scope are matched against server data in the authoritative tenant; the client cannot pick another tenant by editing the body.
+- `lockForRoleRemoval` holds the operator guard so relevant internal administrative permissions can also be checked consistently, while holding the target guard to block actions using stale permissions. All writers within this guarantee must follow the same protocol.
+- `managementPolicy` verifies exact revocation authority on the specific binding/scope, not merely `isAdmin`. Replay on this API requires current administrative authority per chosen policy.
+- Fingerprint includes binding, target, expected version, and business content such as reason per contract. Same key with different content is rejected.
+- If the binding is already revoked, the original result is looked up within the verified tenant/principal. Repeated calls do not increment epoch or alter the original revocation timestamp just for a retry.
+- `revokeIfActive` checks tenant, ID, principal, state, and binding version, increments binding version once, and must modify exactly one row.
+- Binding, epoch, audit/receipt, outbox, and idempotency result share the transaction. A write failure at any step rolls back everything; return success only after transaction completion.
+- The receipt confirms the **binding source was revoked** and the new epoch. It does not by itself assert that every effective capability is gone or every async channel has updated.
 
-Mô hình này không tự tạo transaction với identity provider bên ngoài. Nếu quyền operator/target còn đến từ nguồn ngoài, cần xác định độ mới và giao thức đồng bộ của nguồn đó; không chỉ dựa vào việc đã giữ một guard nội bộ.
+This model does not automatically form a transaction with an external identity provider. If operator/target permissions also come from external sources, determine freshness and sync protocols for those sources rather than relying solely on holding an internal guard.
 
-## 9. Công việc đang chờ, quyết định cũ và tác dụng bên ngoài
+## 9. Pending work, past decisions, and external effects
 
-### 9.1. Yêu cầu đang đợi reviewer
+### 9.1. Requests awaiting a reviewer
 
-Gỡ reviewer có thể làm một vòng không còn người đủ điều kiện. Quy trình cần reassign, tạm dừng hoặc kết thúc theo policy. Không tự đưa requester vào làm reviewer để “tránh kẹt”.
+Removing a reviewer may leave a round with no eligible reviewer. The workflow must reassign, pause, or terminate per policy. Never automatically insert the requester as reviewer to “avoid getting stuck.”
 
-Việc reassign là action riêng có quyền và audit. Nó không xóa maker history, không đổi nội dung đã xem và không hồi sinh quyết định cũ dưới danh tính reviewer mới.
+Reassignment is a separate action with its own permissions and audit. It does not erase maker history, change reviewed content, or resurrect old decisions under the new reviewer's identity.
 
-### 9.2. Quyết định đã commit là sự thật lịch sử
+### 9.2. Committed decisions are historical facts
 
-Nếu An duyệt hợp lệ trước khi binding bị thu hồi, đừng sửa audit thành “An chưa từng có quyền” hoặc xóa decision để phù hợp trạng thái hiện tại.
+If An validly approved before the binding was revoked, never rewrite audit to say “An never had permission” or delete the decision to match current state.
 
-Tuy nhiên, **hiệu lực tiếp tục sử dụng kết quả** có thể phụ thuộc policy:
+However, **continued usability of the outcome** may depend on policy:
 
-- Cho phép giữ kết quả đã được chấp nhận trước khi thu hồi.
-- Yêu cầu xét duyệt lại những kết quả chưa được thực thi.
-- Vô hiệu có chọn lọc nếu thu hồi do phát hiện tài khoản bị chiếm hoặc quyết định có vấn đề.
+- Allow keeping outcomes accepted before revocation.
+- Require re-review for outcomes not yet executed.
+- Selectively invalidate if revocation resulted from account compromise or questionable decisions.
 
-Nếu vô hiệu, ghi action và lý do mới, liên kết quyết định gốc, cập nhật trạng thái/projection hiệu lực. Không làm mất sự thật rằng quyết định đã từng được hệ thống chấp nhận.
+When invalidating, record a new action and reason, link the original decision, and update effective state/projections. Never erase the fact that the decision had once been accepted by the system.
 
-### 9.3. Job và outbox đã được commit trước đó
+### 9.3. Previously committed jobs and outbox entries
 
-Một action commit trước thu hồi có thể đã tạo outbox phát hành đơn. Message được gửi sau thu hồi không tự vi phạm bảo đảm thứ tự commit ở phần trước; bảo đảm đó nói về transaction chấp nhận action tại nguồn.
+An action committed before revocation may have produced an outbox entry to issue an order. Delivering that message after revocation does not violate the commit-ordering guarantee above; that guarantee applies to the transaction accepting the action at the source.
 
-Phải chọn rõ: ý định đã chấp nhận được tiếp tục bằng thẩm quyền service được giới hạn, hay phải kiểm tra lại trước tác dụng cuối. Nếu kiểm tra lại, nơi thực thi phải có nguồn quyền/hiệu lực đủ mới và cách hủy/bù trừ phù hợp.
+Explicitly decide: does the accepted intent continue under bounded service authority, or must permissions be re-checked before the final effect? If re-checked, the execution point needs sufficiently fresh permission/validity data and an appropriate cancellation/compensation path.
 
-Không biến một message chứa `requested_by = An` thành bằng chứng quyền còn hiệu lực. Cũng không bỏ qua một callback xác nhận tác dụng thật đã xảy ra chỉ vì role của An vừa bị gỡ; cần ghi nhận và đối soát sự thật đó.
+Never turn a message containing `requested_by = An` into proof that permissions remain valid. Likewise, never ignore a callback confirming a real external effect occurred merely because An's role was just removed; record and reconcile that fact.
 
-### 9.4. Không hoàn tác được mọi thứ bằng thu hồi role
+### 9.4. Not everything can be undone by revoking a role
 
-File đã tải, email đã gửi, đơn đã phát hành hoặc tác dụng ở hệ thống khác không tự biến mất khi role bị gỡ. Dừng quyền tương lai, hủy tác vụ còn chờ và bù trừ tác dụng đã xảy ra là các việc khác nhau.
+Downloaded files, sent emails, issued orders, or effects in external systems do not vanish when a role is removed. Stopping future permissions, cancelling pending tasks, and compensating completed effects are distinct tasks.
 
-Các bước bù trừ cần state machine, quyền và idempotency riêng. Retry lệnh hủy/thu hồi tài nguyên không được cộng trả tài nguyên hoặc tạo tác dụng bù trừ nhiều lần.
+Compensation steps need their own state machines, permissions, and idempotency. Retrying a resource cancellation/revocation command must not refund resources or trigger compensating effects multiple times.
 
-## 10. Trường hợp biên và quản trị vòng đời
+## 10. Edge cases and lifecycle governance
 
-### 10.1. Thu hồi quản trị viên cuối cùng
+### 10.1. Revoking the last administrator
 
-Một tenant có thể cần bảo đảm còn đường quản trị/phục hồi hợp lệ. Nếu có invariant “không mất người quản trị cuối”, phép `count(admins) > 1` ngoài transaction là chưa đủ: hai thao tác đồng thời có thể cùng thấy còn hai rồi gỡ hết.
+A tenant may need to guarantee a valid administrative/recovery path remains. If an invariant “do not lose the last admin” exists, checking `count(admins) > 1` outside a transaction is insufficient: two concurrent operations can both see two remaining and remove both.
 
-Cần tuần tự hóa trên guard quản trị chung của tenant hoặc cơ chế isolation/constraint phù hợp, và xử lý retry. Đồng thời phải có quy trình độc lập cho tình huống tài khoản cuối cùng bị xâm nhập; không biến quy tắc duy trì khả năng quản trị thành lý do bắt buộc giữ một tài khoản nguy hiểm hoạt động.
+Serialize on a shared tenant-admin guard or suitable isolation/constraints, and handle retries. At the same time, establish an independent workflow for when the last account is compromised; never turn administrative-continuity rules into a mandate to keep a dangerous account active.
 
-### 10.2. Group hoặc đồng bộ có thể cấp lại quyền
+### 10.2. Groups or sync can re-grant permissions
 
-Gỡ binding trực tiếp nhưng giữ một mapping group tự động có thể khiến role xuất hiện lại ở lượt đồng bộ kế tiếp. Cần xác định hệ thống nào là nguồn quản lý assignment và sửa đúng nguồn hoặc đặt suppression/deny theo policy rõ ràng.
+Removing a direct binding while keeping an automatic group mapping can make the role reappear on the next sync cycle. Identify which system is the source of truth for assignments and fix the right source, or place explicit suppression/deny per clear policy.
 
-Đối soát membership lồng nhau, role kế thừa, assignment theo chức danh và grant ủy quyền. Không chỉ kiểm tra đúng một bảng mà màn hình quản trị đang dùng.
+Reconcile nested memberships, inherited roles, title-based assignments, and delegation grants. Do not inspect only the single table the admin screen displays.
 
-### 10.3. Retire role definition
+### 10.3. Retiring a role definition
 
-Ngừng cấp mới, thu hồi binding hiện tại và ngừng chấp nhận role version cũ là ba việc cần phối hợp. Xóa definition trước có thể làm mất khả năng giải thích audit hoặc khiến evaluator rơi vào nhánh xử lý thiếu cấu hình không an toàn.
+Stopping new grants, revoking current bindings, and stopping acceptance of old role versions are three steps that must be coordinated. Deleting a definition prematurely can break audit explainability or drop the evaluator into an unsafe missing-config branch.
 
-Giữ định danh/version lịch sử theo chính sách lưu trữ, chặn cấp mới ở trạng thái thích hợp và migration/thu hồi holder có theo dõi. Definition không tìm thấy không được mặc định cho phép.
+Retain historical identifiers/versions per retention policy, block new grants in the appropriate state, and track migration/revocation of holders. A missing definition must never default to allow.
 
-### 10.4. Regrant là lần cấp mới
+### 10.4. Re-granting is a new grant
 
-An được giao lại nhiệm vụ sau này có binding B2 mới. Event thu hồi B1 đến trễ không được thu hồi nhầm B2 chỉ vì cùng role code. Ngược lại, event cấp B2 không được xóa tombstone của B1.
+If An is reassigned duties later with a new binding B2, a late revocation event for B1 must not mistakenly revoke B2 merely because they share the same role code. Conversely, a grant event for B2 must not erase B1's tombstone.
 
-Mọi event phải có đúng aggregate ID, version/epoch và semantics đủ để consumer không nhầm hai vòng đời cấp quyền.
+Every event must carry the exact aggregate ID, version/epoch, and semantics sufficient for consumers not to confuse two grant lifecycles.
 
-## 11. Giám sát và bằng chứng thu hồi
+## 11. Monitoring and revocation evidence
 
-Audit của thao tác gỡ role nên có operator, target principal, tenant, binding ID, role definition/version, scope, lý do, trạng thái trước/sau, epoch mới, thời điểm ghi nhận và command/correlation ID.
+Audit logs for role removal should capture operator, target principal, tenant, binding ID, role definition/version, scope, reason, before/after state, new epoch, recorded timestamp, and command/correlation ID.
 
-Đường nghiệp vụ nhạy cảm nên ghi binding/epoch đã dùng để ra quyết định. Nhờ đó có thể đối chiếu action commit trước hay sau mốc thu hồi theo dữ liệu transaction, thay vì chỉ so hai timestamp từ máy khác nhau.
+Sensitive business paths should record the binding/epoch used to reach a decision. This enables reconciling whether an action committed before or after revocation using transaction data rather than merely comparing two clocks from different machines.
 
-Những chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Điều cần xác minh |
-| --- | --- |
-| Thời gian từ yêu cầu tới commit nguồn | Có chờ khóa hoặc lỗi xử lý làm thu hồi chưa hoàn tất không? |
-| Tuổi event thu hồi chưa giao | Outbox/relay có backlog không? |
-| Epoch tại điểm thực thi so với nguồn | Kênh nào đang dựa vào dữ liệu quá cũ? |
-| Action bị chặn do quyền cũ | Có token/client/job tiếp tục thử sau khi thu hồi không? |
-| Binding/role được cấp lại bất thường | Có mapping đồng bộ hoặc đường nâng quyền chưa được xử lý không? |
-| Công việc còn gán cho người mất quyền | Quy trình có cần reassign hoặc tạm dừng không? |
+| Metric | What to check |
+|---|---|
+| Time from request to source commit | Are lock waits or errors delaying revocation completion? |
+| Age of undelivered revocation events | Does the outbox/relay have a backlog? |
+| Epoch at execution point vs source | Which channels rely on overly stale data? |
+| Actions blocked due to stale permissions | Are tokens/clients/jobs still retrying after revocation? |
+| Anomalous binding/role re-grants | Are sync mappings or unhandled escalation paths present? |
+| Work still assigned to users losing access | Does workflow need reassignment or pausing? |
 
-Một trạng thái “đã xác minh thực thi” cần dựa trên tập kênh và bằng chứng cụ thể. Không thể khẳng định mọi node đã áp dụng chỉ vì đã publish một event hoặc vì một consumer báo nhận thành công.
+A “verified enforced” state must rely on concrete channels and evidence. You cannot assert every node applied the change merely because an event was published or one consumer acked it.
 
-Không ghi token nguyên văn, bí mật hoặc thông tin scope nhạy cảm vào log mà người không có quyền đọc được. Quyền đọc audit và quyền thực hiện thu hồi cũng phải theo phạm vi tenant/đối tượng.
+Do not log raw tokens, secrets, or sensitive scope details where unauthorized readers can access them. Read access to audit logs and permission to perform revocations must also follow tenant/object scopes.
 
-## 12. Các tình huống kiểm thử cần thiết
+## 12. Essential test scenarios
 
-| Tình huống | Kết quả cần bảo đảm |
-| --- | --- |
-| Thu hồi binding đang hoạt động | Binding đổi state, epoch tăng và audit/outbox commit cùng nhau |
-| Retry cùng key sau khi response bị mất | Trả kết quả gốc, không tăng epoch hoặc tạo thu hồi mới |
-| Cùng key nhưng đổi target/binding/lý do theo fingerprint | Từ chối xung đột |
-| Gọi lại với key mới cho binding đã revoked | Không hồi sinh hoặc thay mốc thu hồi gốc |
-| Operator không có quyền trên scope hoặc tenant | Không thay đổi nguồn quyền, không lộ dữ liệu binding ngoài phạm vi |
-| Gỡ B1 nhưng B2 vẫn cấp cùng capability | Kết quả phản ánh còn nguồn hợp lệ; không báo mất mọi quyền |
-| Binding đã hết thời hạn nhưng chưa có job dọn dẹp | Không còn đóng góp quyền chỉ vì state còn ACTIVE |
-| Token cũ còn chữ ký/hạn hợp lệ | Bị xử lý đúng cơ chế độ mới/thu hồi đã cam kết |
-| Kết quả introspection hoặc cache cũ | Không vượt giới hạn stale mà policy cho phép |
-| Event thu hồi bị trễ, trùng hoặc lệch thứ tự | Không hồi sinh nguồn cũ, không mất delta mà không phục hồi |
-| Node mất kết nối nguồn quyền | Sau giới hạn đã định nghĩa, không tiếp tục action nhạy cảm bằng dữ liệu cũ vô hạn |
-| Action giữ shared guard trước thu hồi | Thu hồi chờ; nếu action commit thì commit đó đứng trước commit thu hồi |
-| Thu hồi giữ exclusive guard trước action | Action đọc quyền mới sau khi chờ, không dùng B1 cũ |
-| Lỗi sau update binding, trước epoch/audit/outbox | Rollback toàn bộ |
-| Lock timeout hoặc deadlock khi thu hồi | Không báo đã commit; retry phải đọc và kiểm tra lại từ đầu |
-| Hai người gỡ hai admin cuối đồng thời | Không phá invariant phục hồi nếu policy có yêu cầu đó |
-| Group sync hoặc role kế thừa còn đường cấp | Được phát hiện và xử lý theo đúng mục tiêu thu hồi |
-| Job được enqueue trước thu hồi, chạy sau thu hồi | Đúng policy tiếp tục/kiểm tra lại/hủy đã định nghĩa |
-| Quyết định hợp lệ đã commit trước thu hồi | Lịch sử không bị viết lại; hiệu lực sử dụng xử lý bằng action riêng nếu cần |
-| Cấp B2 mới rồi nhận event thu hồi B1 cũ | Không tác động nhầm vòng đời binding mới |
-| Xóa/tạo lại principal hoặc guard | Không reset epoch hoặc tái dùng danh tính làm credential cũ có hiệu lực lại |
+| Scenario | Guarantee to verify |
+|---|---|
+| Revoke active binding | Binding changes state, epoch increments, and audit/outbox commit together |
+| Retry with same key after lost response | Returns original result without incrementing epoch or creating new revocation |
+| Same key with altered target/binding/reason per fingerprint | Rejected as conflict |
+| Repeat call with new key for already-revoked binding | Does not resurrect or alter original revocation timestamp |
+| Operator lacks permission on scope or tenant | Does not alter permission source, does not leak out-of-scope binding data |
+| Remove B1 while B2 still grants same capability | Outcome reflects remaining valid source; does not report all access lost |
+| Expired binding with cleanup job not yet run | No longer contributes permissions merely because state is still ACTIVE |
+| Old token with valid signature/expiry | Handled per committed freshness/revocation mechanism |
+| Stale introspection result or cache | Does not exceed policy-permitted staleness bound |
+| Delayed, duplicate, or out-of-order revocation event | Does not resurrect old source, does not drop deltas without recovery |
+| Node loses connection to authority source | After defined limit, does not continue sensitive actions indefinitely on stale data |
+| Action acquires shared guard before revocation | Revocation waits; if action commits, its commit precedes revocation commit |
+| Revocation acquires exclusive guard before action | Action waits and reads fresh permissions, not using stale B1 |
+| Failure after binding update, before epoch/audit/outbox | Entire transaction rolls back |
+| Lock timeout or deadlock during revocation | Does not report committed; retry must re-read and re-check from scratch |
+| Two people concurrently remove last two admins | Does not break recovery invariant if policy requires it |
+| Group sync or role inheritance still has grant path | Detected and handled per revocation target |
+| Job enqueued before revocation, runs after revocation | Follows defined continue/re-check/cancel policy |
+| Valid decision committed before revocation | History not rewritten; usability handled via separate action if needed |
+| New B2 granted, then late B1 revocation event arrives | Does not mistakenly impact new binding lifecycle |
+| Delete/recreate principal or guard | Does not reset epoch or reuse identity allowing old credentials to reactivate |
 
-Với kiểm thử concurrency, dùng kết nối và transaction thật, chủ động giữ/nhả guard để tạo cả hai thứ tự. Quan sát trạng thái đã commit bằng kết nối khác, không chỉ xác nhận một hàm `removeRole()` đã được gọi.
+For concurrency tests, use real connections and transactions, actively holding/releasing guards to force both orderings. Inspect committed state from another connection rather than merely asserting `removeRole()` was called.
 
-Với propagation, mô phỏng consumer dừng, cache còn dữ liệu, event lệch thứ tự và node mất nguồn quyền. Đo hành vi trên từng đường đọc/ghi thuộc hợp đồng, không suy ra bảo đảm hệ thống từ một API quản trị trả thành công.
+For propagation, simulate stopped consumers, warm caches, out-of-order events, and nodes disconnected from the authority source. Measure behavior across every read/write path in the contract rather than inferring system guarantees from an admin API returning success.
 
-Các khung mã và schema trong bài là minh họa thiết kế; chúng chưa được chạy như một ứng dụng hoàn chỉnh.
+The code skeletons and schemas in this lesson are design illustrations; they have not been run as a complete application.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Một người có reviewer trực tiếp ở P1, reviewer qua group ở P2 và grant tạm thời trên một đơn P1. Người đó còn access token, session web, job xuất báo cáo và một lệnh phát hành đã nằm trong outbox. Bộ phận quản trị yêu cầu “ngừng mọi khả năng phê duyệt ở P1 ngay khi việc thu hồi được xác nhận”.
+A person has direct reviewer in P1, reviewer via a group in P2, and a temporary grant on one P1 order. They also hold an access token, web session, report-export job, and an order-issuance command already in the outbox. Administration requests “stopping all approval capability in P1 as soon as revocation is confirmed.”
 
-Hãy thiết kế:
+Design:
 
-1. Mục tiêu này khác việc gỡ một role binding cụ thể ở điểm nào? Những đường cấp nào phải kiểm tra?
-2. “Ngay khi xác nhận” là mốc nào, và những điểm thực thi nào thực sự tham gia bảo đảm đó?
-3. Dùng nguồn quyền, guard/version hoặc cơ chế nào để request đang chạy không vượt ranh giới đã cam kết?
-4. Token, session, cache và group sync được xử lý ra sao mà không gỡ thừa quyền hợp lệ ở P2?
-5. Job, outbox và quyết định cũ được tiếp tục, kiểm tra lại hay vô hiệu theo policy nào?
-6. Cách ghi audit, idempotency và tombstone nào giúp retry hoặc event đến muộn không cấp lại quyền?
-7. Kiểm thử nào chứng minh hành vi khi nguồn quyền hoặc kênh phân phối bị lỗi?
+1. How does this target differ from removing one specific role binding? Which grant paths must be checked?
+2. What milestone is “as soon as confirmed,” and which enforcement points actually participate in that guarantee?
+3. Which authority sources, guards/versions, or mechanisms keep in-flight requests from crossing the committed boundary?
+4. How are tokens, sessions, caches, and group sync handled without over-removing valid permissions in P2?
+5. Under what policy are jobs, outbox items, and past decisions continued, re-checked, or invalidated?
+6. How do audit, idempotency, and tombstones prevent retries or late events from re-granting permissions?
+7. Which tests prove behavior when the authority source or distribution channels fail?
 
-Một chính sách gỡ role đầy đủ phải xác định đúng nguồn thẩm quyền, đúng phạm vi và đúng ranh giới hiệu lực. Việc thu hồi chỉ đáng tin khi các điểm thực thi không còn sử dụng nguồn quyền cũ ngoài hợp đồng đã cam kết, trong khi lịch sử quyết định và tác dụng nghiệp vụ vẫn được giữ chính xác.
+A complete role removal policy must identify the exact authority source, exact scope, and exact validity boundary. Revocation is trustworthy only when enforcement points stop using stale permission sources outside the committed contract, while decision history and business effects remain accurately preserved.

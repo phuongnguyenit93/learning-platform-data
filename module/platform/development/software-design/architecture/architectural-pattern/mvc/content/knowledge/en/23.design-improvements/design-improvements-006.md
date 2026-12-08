@@ -1,27 +1,27 @@
-# Đưa truy cập dữ liệu về lớp có trách nhiệm
+# Moving Data Access to the Responsible Layer
 
-Trong ứng dụng MVC, Controller nhận request, kiểm tra dữ liệu ở ranh giới giao thức, gọi hành động ứng dụng rồi chọn response hoặc View. View trình bày dữ liệu đã được chuẩn bị. Model giữ trạng thái và quy tắc nghiệp vụ. Nếu Controller tự viết SQL, gọi `EntityManager`, truy cập `JpaRepository` hoặc nếu template tự tải quan hệ lazy, các trách nhiệm này bị trộn lẫn.
+In an MVC application, the Controller receives requests, validates data at the protocol boundary, invokes an application action, and selects a response or View. The View presents prepared data. The Model holds state and business rules. If the Controller writes SQL directly, calls `EntityManager`, accesses `JpaRepository`, or if templates load lazy relationships themselves, these responsibilities become mixed.
 
-Khi truy cập dữ liệu nằm rải rác trong Controller, View và Domain Model, một thay đổi về database có thể buộc sửa nhiều nơi. Khó kiểm thử nghiệp vụ mà không dựng database; transaction không có ranh giới rõ; truy vấn lặp có thể tạo N+1; và dữ liệu persistence dễ bị lộ trực tiếp ra giao diện.
+When data access is scattered across Controllers, Views, and Domain Models, a database change can force edits across many places. It becomes hard to test business logic without spinning up a database; transactions lack clear boundaries; repeated queries can cause N+1 issues; and persistence data can easily leak directly to the UI.
 
-Cải tiến thiết kế bằng cách đưa thao tác đọc/ghi về thành phần sở hữu trách nhiệm đó: Repository/DAO hoặc persistence adapter thực hiện truy cập lưu trữ; Application Service/use case điều phối nghiệp vụ và xác định transaction; Controller chuyển request thành command/query và chuyển kết quả thành response; View chỉ nhận dữ liệu trình bày. Domain Model vẫn bảo vệ bất biến và hành vi miền, nhưng không cần biết HTTP, template hay chi tiết SQL.
+Improve the design by moving read/write operations to the component that owns that responsibility: Repository/DAO or persistence adapters perform storage access; Application Services/use cases orchestrate business logic and define transactions; Controllers convert requests into commands/queries and results into responses; Views receive only presentation data. The Domain Model still protects invariants and domain behavior, without needing to know HTTP, templates, or SQL details.
 
-## Xác định đúng trách nhiệm của từng lớp
+## Defining Each Layer's Responsibility Properly
 
-Một luồng MVC có thể chia thành các trách nhiệm sau:
+An MVC flow can be divided into the following responsibilities:
 
-| Thành phần | Trách nhiệm với dữ liệu | Việc không nên làm |
+| Component | Responsibility for Data | What It Should Not Do |
 |---|---|---|
-| Controller | Nhận request, binding/validation, lấy actor từ ngữ cảnh tin cậy, gọi use case và chọn response | Viết SQL, mở transaction thủ công, chứa truy vấn phức tạp hoặc quyết định mapping database |
-| Application Service / Use Case | Điều phối thao tác đọc/ghi, kiểm tra quyền ở mức use case, xác định transaction và gọi Model/port | Tự chứa chi tiết JDBC/JPA hoặc trả entity persistence cho View |
-| Domain Model | Bảo vệ invariant, chuyển trạng thái và thực hiện quy tắc nghiệp vụ | Phụ thuộc `HttpServletRequest`, template, `EntityManager` hoặc tự mở kết nối database |
-| Repository / DAO / Persistence Adapter | Đọc, lưu, cập nhật và chuyển đổi dữ liệu qua cơ chế lưu trữ | Quyết định luồng giao diện hoặc sở hữu toàn bộ use case |
-| Query Service / Read Adapter | Tạo dữ liệu đọc phù hợp cho màn hình/API, projection, lọc và phân trang | Bỏ qua quyền truy cập hoặc tự quyết định hành vi miền khi ghi |
-| View / Template | Hiển thị DTO/View Model đã được chuẩn bị | Gọi repository, chạy SQL, tự tải dữ liệu hoặc thay đổi trạng thái miền |
+| Controller | Receive requests, bind/validate, get actor from trusted context, invoke use case, choose response | Write SQL, open transactions manually, contain complex queries, or decide database mappings |
+| Application Service / Use Case | Orchestrate read/write operations, check use-case-level permissions, define transactions, invoke Model/ports | Hold JDBC/JPA details directly or return persistence entities to the View |
+| Domain Model | Protect invariants, perform state transitions, enforce business rules | Depend on `HttpServletRequest`, templates, `EntityManager`, or open database connections itself |
+| Repository / DAO / Persistence Adapter | Read, save, update, and translate data via storage mechanisms | Decide UI flow or own the entire use case |
+| Query Service / Read Adapter | Produce read data tailored for screens/APIs, projections, filtering, and pagination | Bypass access permissions or decide domain write behavior |
+| View / Template | Display prepared DTOs/View Models | Call repositories, run SQL, fetch data itself, or mutate domain state |
 
-Không phải dự án nào cũng cần đủ mọi lớp hoặc interface. Với ứng dụng nhỏ, application service và repository cụ thể có thể đã đủ. Điều quan trọng là mỗi truy vấn và thao tác ghi có một nơi sở hữu rõ ràng, có thể kiểm thử và thay đổi độc lập.
+Not every project needs every single class or interface. In a small application, concrete application services and repositories may suffice. What matters is that every query and write operation has a clear owner that can be tested and changed independently.
 
-## Nhìn luồng dữ liệu qua MVC
+## Looking at Data Flow Through MVC
 
 ```mermaid
 flowchart TD
@@ -33,27 +33,27 @@ flowchart TD
     F --> E
     E --> C
     C -->|DTO / Result| B
-    B -->|View Model hoặc Response DTO| G[View / JSON Response]
+    B -->|View Model or Response DTO| G[View / JSON Response]
 ```
 
-Trong kiến trúc có dependency inversion, Application Service phụ thuộc vào abstraction như `TaskRepository`; adapter JPA/JDBC triển khai abstraction đó. Mũi tên gọi lúc chạy đi từ service đến adapter, nhưng source dependency của application layer không cần phụ thuộc Spring Data hoặc SQL cụ thể.
+In architectures using dependency inversion, the Application Service depends on an abstraction like `TaskRepository`; a JPA/JDBC adapter implements that abstraction. Runtime calls flow from service to adapter, yet the application layer's source dependencies do not need to depend on Spring Data or specific SQL.
 
-Với ứng dụng đơn giản, có thể để application service phụ thuộc trực tiếp vào một repository Spring Data nếu dự án chấp nhận coupling framework. Khi cần tách domain/application khỏi hạ tầng, hãy đặt port ở phía trong và adapter persistence ở phía ngoài. Không nên thêm interface chỉ để tăng số file; interface có giá trị khi nó tạo ranh giới phụ thuộc hoặc hợp đồng cần thay thế.
+For simple applications, the application service may depend directly on a Spring Data repository if the project accepts framework coupling. When domain/application must be decoupled from infrastructure, place ports on the inside and persistence adapters on the outside. Do not add interfaces merely to increase file count; an interface is valuable when it establishes a dependency boundary or a replaceable contract.
 
-## Vì sao Controller không nên truy cập database trực tiếp?
+## Why Controllers Should Not Access the Database Directly
 
-Controller là adapter của HTTP. Nhiệm vụ của nó là chuyển giao thức thành lời gọi ứng dụng. Nếu Controller truy vấn dữ liệu trực tiếp, nó thường phải biết:
+The Controller is an HTTP adapter. Its job is to translate protocol calls into application calls. If a Controller queries data directly, it typically ends up needing to know:
 
-- entity nào được lưu trong bảng nào;
-- quan hệ nào cần fetch;
-- cách phân trang và lọc của ORM;
-- transaction nào cần mở;
-- cách xử lý optimistic lock và constraint;
-- cách chuyển entity sang JSON hoặc View Model.
+- which entity is stored in which table;
+- which relationships need fetching;
+- how the ORM handles pagination and filtering;
+- which transaction needs to be opened;
+- how to handle optimistic locks and constraints;
+- how to convert entities into JSON or View Models.
 
-Những hiểu biết đó làm Controller phụ thuộc vào persistence. Một use case được gọi từ web, desktop, scheduler hoặc message consumer có thể bị triển khai lại vì logic truy vấn và điều phối đang gắn với HTTP.
+That knowledge couples the Controller to persistence. A use case invoked from web, desktop, scheduler, or message consumer could end up reimplemented because query and orchestration logic are tied to HTTP.
 
-### Ví dụ Controller truy cập Repository trực tiếp
+### Example of a Controller Accessing a Repository Directly
 
 ```java
 @Controller
@@ -82,9 +82,9 @@ public class TaskController {
 }
 ```
 
-Đoạn mã có vẻ ngắn nhưng Controller đang quyết định trạng thái lưu trữ trực tiếp. Nó có thể bỏ qua điều kiện chỉ công việc `IN_PROGRESS` mới được hoàn thành, quyền của actor, audit, domain event và transaction của use case. `findAll()` cũng có thể tải quá nhiều bản ghi hoặc trả entity chứa quan hệ lazy cho template.
+The code looks short, yet the Controller is deciding persisted state directly. It can bypass the condition that only `IN_PROGRESS` tasks can be completed, actor permissions, audits, domain events, and the use case transaction. `findAll()` can also load too many records or expose entities with lazy relationships to templates.
 
-### Chuyển truy cập dữ liệu vào use case
+### Moving Data Access into Use Cases
 
 ```java
 @Controller
@@ -115,19 +115,19 @@ public class TaskController {
             RedirectAttributes redirectAttributes) {
         completeTask.handle(new CompleteTaskCommand(
                 new TaskId(id), principal.userId()));
-        redirectAttributes.addFlashAttribute("message", "Đã hoàn thành công việc");
+        redirectAttributes.addFlashAttribute("message", "Task completed");
         return "redirect:/tasks";
     }
 }
 ```
 
-Controller không biết truy vấn được thực hiện bằng JPA, JDBC hay API khác. Nó chỉ biết hợp đồng use case. `AppPrincipal` đại diện danh tính đã xác thực; actor được lấy từ security context, không nhận `userId` tùy ý từ form. Use case vẫn phải kiểm tra người đó có quyền trên công việc.
+The Controller does not know whether queries run via JPA, JDBC, or another API. It only knows the use case contracts. `AppPrincipal` represents the authenticated identity; the actor is taken from the security context, not an arbitrary `userId` from a form. The use case must still verify the user has permission on the task.
 
-## Đưa truy vấn đọc vào Query Service hoặc Repository
+## Moving Read Queries into a Query Service or Repository
 
-Không phải mọi thao tác đọc đều cần tải aggregate đầy đủ. Màn hình danh sách thường cần vài trường để hiển thị; màn hình chi tiết có thể cần dữ liệu tổng hợp từ nhiều nguồn. Hãy thiết kế truy vấn theo nhu cầu đọc thay vì luôn gọi `findAll()` rồi để Controller hoặc View lọc.
+Not every read operation needs to load a full aggregate. List screens typically need a few display fields; detail screens may need data aggregated from multiple sources. Design queries around read needs instead of always calling `findAll()` and letting the Controller or View filter.
 
-Một query service có thể trả DTO:
+A query service can return a DTO:
 
 ```java
 public record TaskRow(
@@ -144,7 +144,7 @@ public interface ListTasksQuery {
 }
 ```
 
-Adapter đọc có thể dùng projection hoặc query trực tiếp để lấy đúng các cột:
+The read adapter can use projections or direct queries to select only the needed columns:
 
 ```java
 public interface TaskRowProjection {
@@ -174,21 +174,21 @@ public interface SpringDataTaskQueries
 }
 ```
 
-Application query handler gọi adapter, chuyển projection thành `TaskRow` và trả về Controller. Ví dụ minh họa cần điều chỉnh tên field/entity và cú pháp JPQL theo mô hình thực tế. Nếu phân quyền theo project/tenant thay vì owner, điều kiện truy vấn cần phản ánh chính sách tương ứng; không được bỏ điều kiện quyền chỉ để ví dụ ngắn hơn.
+The application query handler calls the adapter, converts projections into `TaskRow`, and returns to the Controller. This illustrative example must adapt field/entity names and JPQL syntax to the actual model. If authorization is by project/tenant rather than owner, query predicates must reflect the corresponding policy; never omit permission filters just to shorten an example.
 
-### Vì sao DTO/projection phù hợp cho màn hình đọc?
+### Why Are DTOs/Projections Suitable for Read Screens?
 
-- chỉ tải các trường cần hiển thị;
-- tránh serialize entity ORM và quan hệ lazy;
-- giảm nguy cơ lộ field nội bộ;
-- hợp đồng View/API ít phụ thuộc schema persistence;
-- có thể tổng hợp dữ liệu mà không ép domain entity mang cấu trúc của một màn hình cụ thể.
+- load only the fields needed for display;
+- avoid serializing ORM entities and lazy relationships;
+- reduce risk of exposing internal fields;
+- keep View/API contracts less coupled to persistence schemas;
+- aggregate data without forcing domain entities into the shape of a specific screen.
 
-Không cần tạo DTO cho mọi phương thức nếu kết quả chỉ là một giá trị đơn giản. Hãy tạo kiểu riêng khi nó làm rõ hợp đồng hoặc tránh rò rỉ chi tiết persistence.
+There is no need to create a DTO for every method if the result is a simple primitive or single value. Create dedicated types when they clarify contracts or prevent persistence details from leaking.
 
-## Đưa thao tác ghi vào Application Service và Domain Model
+## Moving Write Operations into Application Services and Domain Models
 
-Thao tác ghi thường có nhiều bước: tải aggregate, xác minh actor/quyền, kiểm tra điều kiện nghiệp vụ, thay đổi trạng thái và lưu kết quả. Application Service điều phối các bước; Domain Model bảo vệ invariant; Repository lưu aggregate.
+Write operations typically involve multiple steps: load the aggregate, verify actor/permissions, check business conditions, mutate state, and save results. The Application Service coordinates the steps; the Domain Model protects invariants; the Repository persists the aggregate.
 
 ```java
 public interface TaskRepository {
@@ -233,26 +233,26 @@ public class CompleteTaskService implements CompleteTaskUseCase {
 }
 ```
 
-Trong ví dụ, `Task.complete()` tự kiểm tra trạng thái miền. `TaskAccessPolicy` kiểm tra quyền của actor theo chính sách ứng dụng. `@Transactional` đặt ở ranh giới use case để việc tải, thay đổi và lưu diễn ra trong cùng transaction. Repository không quyết định một công việc có được hoàn thành hay không; nó chỉ cung cấp thao tác lưu trữ.
+In the example, `Task.complete()` checks domain state itself. `TaskAccessPolicy` checks actor permissions per application policy. `@Transactional` sits at the use case boundary so loading, mutating, and saving occur within the same transaction. The Repository does not decide whether a task can be completed; it only provides storage operations.
 
-Nếu dùng JPA, entity được quản lý trong persistence context có thể tự dirty-check và không cần gọi `save()` sau khi thay đổi; gọi `save()` vẫn có thể là một phần hợp đồng repository hoặc cần cho adapter cụ thể. Hãy thống nhất semantics của repository để không tạo cảm giác `save()` luôn là lệnh SQL ngay lập tức.
+With JPA, a managed entity in the persistence context may dirty-check automatically and not strictly require calling `save()` after mutation; calling `save()` may still be part of the repository contract or needed by specific adapters. Standardize repository semantics so `save()` does not create the false impression that it always executes SQL immediately.
 
-## Phân biệt Repository, DAO và Query Service
+## Distinguishing Repository, DAO, and Query Service
 
-Các thuật ngữ có thể được dùng khác nhau giữa dự án, nhưng có thể phân biệt theo mục tiêu:
+Terminology varies across projects, but they can be distinguished by purpose:
 
-| Thành phần | Mục tiêu chính | Ví dụ |
+| Component | Primary Goal | Example |
 |---|---|---|
-| DAO (Data Access Object) | Đóng gói thao tác truy cập một nguồn dữ liệu hoặc bảng/record | `JdbcTaskDao.findById()` |
-| Repository | Cung cấp abstraction truy xuất/lưu aggregate hoặc tập đối tượng miền | `TaskRepository.findById()` và `save()` |
-| Query Service | Phục vụ truy vấn đọc theo nhu cầu màn hình/báo cáo, thường trả projection/DTO | `ListTasksQuery.handle()` |
-| Persistence Adapter | Triển khai port bằng JPA, JDBC, document store hoặc API | `JpaTaskRepositoryAdapter` |
+| DAO (Data Access Object) | Encapsulate access operations to a data source or table/record | `JdbcTaskDao.findById()` |
+| Repository | Provide an abstraction for retrieving/saving aggregates or domain object collections | `TaskRepository.findById()` and `save()` |
+| Query Service | Serve read queries tailored for screen/report needs, usually returning projections/DTOs | `ListTasksQuery.handle()` |
+| Persistence Adapter | Implement a port using JPA, JDBC, document store, or API | `JpaTaskRepositoryAdapter` |
 
-Một dự án có thể dùng Spring Data repository trực tiếp làm DAO/repository cho ứng dụng đơn giản. Trong kiến trúc phân lớp hoặc hexagonal, interface repository thường đặt ở application/domain side và adapter nằm ở infrastructure. Không cần tranh luận tên gọi nếu trách nhiệm, transaction và dependency direction đã rõ.
+A project can use Spring Data repositories directly as DAOs/repositories in simple applications. In layered or hexagonal architectures, repository interfaces usually sit on the application/domain side while adapters sit in infrastructure. There is no need to debate naming once responsibilities, transactions, and dependency directions are clear.
 
-## Tách interface lưu trữ khỏi implementation JPA
+## Separating Storage Interfaces from JPA Implementations
 
-Khi muốn application layer không phụ thuộc Spring Data, định nghĩa port:
+When the application layer should not depend on Spring Data, define a port:
 
 ```java
 public interface TaskRepository {
@@ -261,7 +261,7 @@ public interface TaskRepository {
 }
 ```
 
-Implementation JPA sử dụng Spring Data repository và mapper:
+The JPA implementation uses a Spring Data repository and a mapper:
 
 ```java
 public interface SpringDataTaskRepository
@@ -295,24 +295,24 @@ public class JpaTaskRepositoryAdapter implements TaskRepository {
 }
 ```
 
-Đây là phác thảo. Cần quyết định mapper xử lý entity đang tồn tại thế nào để không ghi đè field không liên quan hoặc làm mất quan hệ. Với JPA, nhiều ứng dụng chọn để domain model chính là persistence entity hoặc dùng aggregate mapping có chủ đích; không bắt buộc phải tạo hai object cho mọi bảng. Nếu tách domain object và JPA entity, mapper cần bảo toàn ID, version và quan hệ theo đúng semantics.
+This is a sketch. You must decide how the mapper handles existing entities so it does not overwrite unrelated fields or drop relationships. With JPA, many applications choose to let domain models also serve as persistence entities or use deliberate aggregate mapping; creating two classes for every table is not mandatory. If separating domain objects and JPA entities, the mapper must preserve IDs, versions, and relationships with proper semantics.
 
-Điểm quan trọng là Controller không phụ thuộc `SpringDataTaskRepository`. Application service chỉ gọi port `TaskRepository`; chi tiết JPA được cô lập trong adapter.
+The key point is that the Controller does not depend on `SpringDataTaskRepository`. The application service only calls the `TaskRepository` port; JPA details are isolated inside the adapter.
 
-## Không đưa truy cập database vào View
+## Do Not Put Database Access into the View
 
-Template cần dữ liệu để render, nhưng dữ liệu đó phải được Controller/use case chuẩn bị trước. Khi View tự truy vấn hoặc chạm vào lazy relationship, thời gian và số lượng query trở nên khó dự đoán.
+Templates need data to render, but that data must be prepared beforehand by the Controller/use case. When a View queries directly or touches lazy relationships, execution time and query counts become unpredictable.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```html
-<!-- Ý tưởng sai: template gọi helper truy cập repository trong lúc render -->
+<!-- Bad idea: template calls a helper accessing a repository during rendering -->
 <span th:text="${taskService.findAssigneeName(task.id)}"></span>
 ```
 
-Mỗi hàng có thể gọi một query riêng; template không thể hiện rõ số lần truy cập dữ liệu và khó test độc lập. Hãy trả `assigneeName` ngay trong `TaskRow`/View Model bằng join hoặc query phù hợp.
+Every row can fire a separate query; the template hides data access counts and is hard to test in isolation. Return `assigneeName` directly in `TaskRow`/View Model using an appropriate join or query.
 
-### Chuẩn bị View Model trước khi render
+### Preparing the View Model Before Rendering
 
 ```java
 @GetMapping("/{id}")
@@ -327,50 +327,50 @@ public String detail(
 }
 ```
 
-Template chỉ đọc các thuộc tính của `TaskDetailsView`, không cần biết chúng đến từ một query, nhiều bảng hay cache. Việc lấy dữ liệu xảy ra trước render và có thể được đo/kiểm thử ở query service.
+The template only reads properties of `TaskDetailsView`, without needing to know whether they came from one query, multiple tables, or a cache. Data retrieval happens before rendering and can be measured/tested in the query service.
 
-## Transaction thuộc về ranh giới use case
+## Transactions Belong at the Use Case Boundary
 
-Transaction xác định một nhóm thao tác dữ liệu phải được commit hoặc rollback như một đơn vị. Với ứng dụng MVC, ranh giới thường phù hợp ở Application Service/use case vì nó biết toàn bộ hành động nghiệp vụ.
+A transaction defines a group of data operations that must commit or roll back as a unit. In MVC applications, the right boundary is usually the Application Service/use case because it knows the full business action.
 
-Ví dụ đặt `@Transactional` ở Controller làm transaction gắn với giao thức HTTP. Đặt transaction ở từng phương thức repository có thể khiến nhiều thao tác của một use case không nằm trong cùng transaction. Đặt transaction quá rộng quanh toàn bộ request có thể giữ connection trong lúc render View hoặc chờ client.
+For example, placing `@Transactional` on the Controller ties transactions to the HTTP protocol. Placing transactions on individual repository methods can leave multiple operations of one use case in separate transactions. Wrapping the entire request in an overly broad transaction can hold database connections open during View rendering or while waiting on clients.
 
-Một nguyên tắc thường hữu ích:
+A generally helpful guideline:
 
-- use case ghi dữ liệu dùng `@Transactional` ở phương thức application service;
-- query service dùng `@Transactional(readOnly = true)` nếu phù hợp với persistence provider;
-- repository thực hiện thao tác lưu trữ trong transaction do caller quản lý hoặc theo semantics đã định;
-- không giữ transaction mở trong lúc render template, stream response hoặc chờ người dùng.
+- write use cases use `@Transactional` on the application service method;
+- query services use `@Transactional(readOnly = true)` when suited to the persistence provider;
+- repositories execute storage operations within caller-managed transactions or defined semantics;
+- never keep transactions open while rendering templates, streaming responses, or waiting on users.
 
-`readOnly = true` là gợi ý/hint cho transaction manager và provider; không phải cơ chế bảo mật tuyệt đối ngăn mọi câu lệnh ghi. Cần hiểu hành vi cụ thể của database và ORM đang dùng.
+`readOnly = true` is a hint to the transaction manager and provider; it is not an absolute security mechanism preventing all write statements. Understand the specific behavior of the database and ORM in use.
 
-### Chú ý proxy và self-invocation của Spring
+### Watch Out for Spring Proxies and Self-Invocation
 
-Trong chế độ proxy mặc định, lời gọi nội bộ từ một method trong cùng bean sang method khác có `@Transactional` thường không đi qua proxy, nên annotation trên method được gọi nội bộ có thể không được áp dụng như mong đợi. Đặt transaction ở public use case boundary được gọi từ bean khác hoặc tổ chức service phù hợp. Không dùng `new` để tự tạo Spring service rồi kỳ vọng annotation hoạt động.
+In default proxy mode, internal calls from one method in the same bean to another method annotated with `@Transactional` usually bypass the proxy, so the annotation on the internally called method may not take effect as expected. Place transactions on public use case boundaries called from other beans, or organize services accordingly. Do not instantiate Spring services manually with `new` and expect annotations to work.
 
-### Không dùng transaction để che giấu mọi vấn đề nhất quán
+### Do Not Use Transactions to Mask All Consistency Issues
 
-Transaction database không tự bao gồm email, HTTP call hoặc message broker. Nếu use case lưu đơn hàng rồi gọi payment provider, giữ transaction database mở trong lúc chờ mạng có thể làm cạn connection và tăng lock time. Hãy cân nhắc outbox, saga hoặc workflow có trạng thái khi cần phối hợp nhiều hệ thống.
+Database transactions do not automatically cover emails, HTTP calls, or message brokers. If a use case saves an order and then calls a payment provider, holding the database transaction open while waiting on the network can exhaust connections and increase lock times. Consider outbox, sagas, or stateful workflows when coordinating across multiple systems.
 
-## Xử lý N+1 và lazy loading ở đúng lớp
+## Handling N+1 and Lazy Loading at the Right Layer
 
-Khi Controller lấy một danh sách entity rồi View truy cập quan hệ lazy cho từng hàng, ORM có thể tạo N+1 query. Ví dụ một query lấy 100 task, sau đó template truy cập `task.assignee.name` và phát sinh thêm 100 query.
+When a Controller fetches a list of entities and the View accesses lazy relationships per row, the ORM can trigger N+1 queries. For example, one query fetches 100 tasks, then the template accesses `task.assignee.name` and triggers 100 additional queries.
 
-Hướng xử lý:
+Remedies:
 
-- query service dùng projection DTO và join cần thiết;
-- repository dùng `EntityGraph` hoặc fetch join có chủ đích;
-- phân trang và giới hạn dữ liệu thay vì tải toàn bộ;
-- mapping DTO trong transaction nếu cần truy cập quan hệ lazy;
-- tránh serialize entity có quan hệ hai chiều gây vòng lặp hoặc tải dữ liệu ngoài ý muốn.
+- query services use projection DTOs and required joins;
+- repositories use `EntityGraph` or intentional fetch joins;
+- paginate and limit data instead of loading everything;
+- map DTOs inside a transaction when lazy relations must be accessed;
+- avoid serializing entities with bidirectional relationships that cause cycles or unintended loading.
 
-Không giải quyết N+1 bằng cách fetch join mọi quan hệ cùng lúc. Fetch nhiều collection có thể nhân số hàng, gây dữ liệu trùng, tốn bộ nhớ hoặc không tương thích với pagination. Chọn fetch plan theo use case và kiểm tra query thực tế.
+Do not solve N+1 by fetch-joining every relationship at once. Fetching multiple collections can multiply row counts, produce duplicate data, consume memory, or break pagination. Choose fetch plans per use case and inspect actual SQL queries.
 
-## Phân trang và lọc thuộc về truy vấn, không thuộc View
+## Pagination and Filtering Belong to Queries, Not Views
 
-View có thể hiển thị trang hiện tại và liên kết điều hướng, nhưng truy vấn phải giới hạn dữ liệu ở phía server. Không tải toàn bộ bảng rồi dùng Java stream hoặc template để lọc khi dữ liệu có thể tăng lớn.
+Views can display the current page and navigation links, yet queries must restrict data on the server side. Do not load entire tables and filter with Java streams or templates when data can grow large.
 
-Ví dụ application query nhận `Pageable`:
+Example application query accepting `Pageable`:
 
 ```java
 @Service
@@ -393,61 +393,61 @@ public class ListTasksQueryService implements ListTasksQuery {
 }
 ```
 
-Trong thực tế cần giới hạn cả page number/offset, allowlist sort field và xử lý trường hợp page size không hợp lệ. Không truyền nguyên chuỗi sort từ request vào SQL. Repository phải áp dụng điều kiện quyền/tenant trong truy vấn hoặc qua một cơ chế kiểm tra tương đương; Controller không nên tự lọc danh sách sau khi tải dữ liệu.
+In production, also bound page numbers/offsets, allowlist sort fields, and handle invalid page sizes. Never interpolate raw sort strings from requests into SQL. Repositories must enforce permission/tenant predicates in the query or via an equivalent check; Controllers should not filter lists manually after loading data.
 
-## Quyền truy cập dữ liệu phải được áp dụng tại server
+## Data Access Permissions Must Be Enforced on the Server
 
-Đưa truy vấn vào repository không tự động bảo đảm an toàn. Một query như `findById(id)` có thể trả về tài nguyên thuộc người dùng khác nếu use case quên kiểm tra quyền. Có thể áp dụng quyền theo hai cách bổ sung:
+Moving queries into repositories does not automatically guarantee safety. A query like `findById(id)` can return another user's resource if the use case forgets to check permissions. Permissions can be enforced in two complementary ways:
 
-- tải aggregate theo ID rồi gọi policy xác minh actor có quyền;
-- thiết kế query có điều kiện owner/tenant để chỉ trả các bản ghi actor được phép thấy.
+- load the aggregate by ID and invoke a policy verifying the actor has permission;
+- design queries with owner/tenant predicates so only records the actor is allowed to see are returned.
 
-Lựa chọn phụ thuộc nghiệp vụ và mức độ phức tạp. Với command cần thay đổi trạng thái, kiểm tra quyền và invariant trong use case/Model vẫn quan trọng ngay cả khi query đã giới hạn kết quả. Không dựa vào việc nút bị ẩn trong View hoặc ID khó đoán.
+The choice depends on business logic and complexity. For commands that mutate state, checking permissions and invariants in the use case/Model remains essential even when queries already filter results. Never rely on hidden buttons in the View or hard-to-guess IDs.
 
-### Tenant scoping
+### Tenant Scoping
 
-Trong hệ thống multi-tenant, tenant context phải đến từ danh tính/phiên đã xác thực và được kiểm tra membership. Không nhận `tenantId` từ request rồi nối vào query mà không xác minh. Có thể truyền `TenantId` tường minh vào query/repository port để điều kiện phạm vi được nhìn thấy trong hợp đồng.
+In multi-tenant systems, tenant context must come from the authenticated identity/session and have membership verified. Do not accept `tenantId` from requests and pass it into queries unverified. You can pass `TenantId` explicitly into query/repository ports so scoping conditions are visible in the contract.
 
-Ví dụ:
+Example:
 
 ```java
 Optional<Task> findByIdForTenant(TaskId id, TenantId tenantId);
 ```
 
-Hợp đồng này làm rõ rằng việc đọc cần có tenant scope. Cần có test đảm bảo tenant A không thể đọc hoặc sửa dữ liệu tenant B, kể cả khi biết ID.
+This contract makes explicit that reads require tenant scoping. Tests must verify that tenant A cannot read or modify tenant B's data, even when knowing its ID.
 
-## Khi nào Model được phép gọi Repository?
+## When Is a Model Allowed to Call a Repository?
 
-Trong một số cách hiểu MVC hoặc kiến trúc Active Record, Model có thể trực tiếp cung cấp phương thức đọc/lưu dữ liệu. Ví dụ một Active Record có `save()` hoặc `findById()`. Đây là một phong cách hợp lệ trong một số framework và ứng dụng nhỏ, nhưng nó kết hợp domain behavior với persistence.
+In some interpretations of MVC or the Active Record pattern, a Model can directly expose read/save methods. For example, an Active Record has `save()` or `findById()`. That is a valid style in certain frameworks and small applications, though it combines domain behavior with persistence.
 
-Trong Domain Model theo hướng tách biệt, entity thường không tự mở kết nối hoặc gọi repository. Application Service lấy aggregate qua repository, gọi hành vi miền, rồi lưu lại. Cách này giúp Model thuần hơn, dễ kiểm thử và không phụ thuộc database.
+In a decoupled Domain Model approach, entities usually do not open connections or call repositories themselves. The Application Service retrieves aggregates via repositories, invokes domain behavior, and persists them back. This keeps the Model purer, easier to test, and independent of the database.
 
-Không có một quy tắc đặt tên “Model tuyệt đối không được truy cập dữ liệu” cho mọi framework. Hãy phân biệt rõ:
+There is no single rule across all frameworks saying "Models must never access data." Distinguish clearly:
 
-- **Model là dữ liệu trình bày:** không nên tự truy vấn database;
-- **Domain Entity/Aggregate:** thường giữ quy tắc và trạng thái, còn repository bên ngoài quản lý persistence;
-- **Active Record Model:** có thể gộp persistence với entity theo chủ đích framework;
-- **Application Service:** điều phối use case và chọn transaction;
-- **Repository/DAO:** đóng gói thao tác lưu trữ.
+- **Model as presentation data:** should never query the database itself;
+- **Domain Entity/Aggregate:** usually holds rules and state, while external repositories manage persistence;
+- **Active Record Model:** may combine persistence with entities by framework design;
+- **Application Service:** orchestrates use cases and sets transactions;
+- **Repository/DAO:** encapsulates storage operations.
 
-Với module MVC hướng đến phân tách trách nhiệm, nên ưu tiên Controller → Application Service → Repository/Adapter → Database, và để Domain Model thực thi quy tắc nghiệp vụ.
+For MVC modules focused on separation of concerns, prefer Controller → Application Service → Repository/Adapter → Database, letting the Domain Model execute business rules.
 
-## Kiểm thử sau khi chuyển truy cập dữ liệu
+## Testing After Moving Data Access
 
-Tách truy cập dữ liệu giúp kiểm thử từng ranh giới:
+Separating data access enables testing each boundary:
 
-| Lớp | Loại test | Điều cần xác minh |
+| Layer | Test Type | What to Verify |
 |---|---|---|
-| Domain Model | Unit test | Bất biến và chuyển trạng thái không phụ thuộc database |
-| Application Service | Unit test với fake/mock port | Đúng thứ tự điều phối, actor, policy và kết quả use case |
-| Repository Adapter | Integration test với database | Mapping, query, transaction, constraint, pagination và locking |
-| Controller | MockMvc/controller test | Binding, validation, gọi đúng use case và response/redirect |
-| View | Template/component test | Render đúng DTO, escape dữ liệu và không truy vấn lưu trữ |
-| Luồng tổng thể | Integration/E2E test | Request đi qua security, use case, repository và response đúng |
+| Domain Model | Unit test | Invariants and state transitions independent of database |
+| Application Service | Unit test with fake/mock ports | Proper orchestration order, actor, policies, and use case result |
+| Repository Adapter | Integration test with database | Mapping, queries, transactions, constraints, pagination, and locking |
+| Controller | MockMvc/controller test | Binding, validation, calling the right use case, and response/redirect |
+| View | Template/component test | Renders DTO properly, escapes data, and performs no storage queries |
+| Full Flow | Integration/E2E test | Request passes through security, use case, repository, and correct response |
 
-### Unit test Application Service
+### Unit Testing Application Services
 
-Có thể dùng fake repository để kiểm tra điều phối mà không cần database:
+Fake repositories can verify orchestration without a database:
 
 ```java
 class CompleteTaskServiceTest {
@@ -472,24 +472,24 @@ class CompleteTaskServiceTest {
 }
 ```
 
-Đây là ví dụ minh họa; factory và repository trong test cần khớp API thật của dự án. Unit test này xác minh quy tắc và điều phối với repository giả. Nó không chứng minh câu SQL, mapping JPA hoặc transaction thực hoạt động đúng; các phần đó cần integration test.
+This is an illustrative example; factories and repositories in tests must match the project's real APIs. This unit test verifies rules and orchestration with a fake repository. It does not prove SQL statements, JPA mappings, or real transactions work properly; those parts require integration tests.
 
-### Integration test Repository
+### Integration Testing Repositories
 
-Với repository adapter, dùng database thử nghiệm tương thích để kiểm tra:
+For repository adapters, use a compatible test database to verify:
 
-- truy vấn trả đúng bản ghi và projection;
-- điều kiện tenant/owner không bị thiếu;
-- phân trang và sort có kết quả ổn định;
-- quan hệ được fetch theo kế hoạch;
-- constraint và optimistic locking hoạt động;
-- transaction rollback khi use case thất bại.
+- queries return expected records and projections;
+- tenant/owner predicates are not missing;
+- pagination and sorting produce stable results;
+- relationships are fetched as planned;
+- constraints and optimistic locking work;
+- transactions roll back when a use case fails.
 
-H2 có thể hữu ích cho test nhanh, nhưng khác biệt với PostgreSQL/MySQL về kiểu dữ liệu, locking, SQL dialect và execution plan. Với hành vi phụ thuộc database cụ thể, dùng Testcontainers hoặc môi trường database tương thích.
+H2 can be helpful for fast tests, yet differs from PostgreSQL/MySQL in data types, locking, SQL dialect, and execution plans. For database-specific behaviors, use Testcontainers or a compatible database environment.
 
-### Kiểm thử Controller không cần Repository thật
+### Testing Controllers Without a Real Repository
 
-MockMvc test có thể thay use case bằng mock/fake để xác minh Controller chuyển request đúng:
+MockMvc tests can replace use cases with mocks/fakes to verify the Controller forwards requests properly:
 
 ```java
 mockMvc.perform(post("/tasks/10/complete")
@@ -502,66 +502,66 @@ verify(completeTask).handle(
         new CompleteTaskCommand(new TaskId(10), new UserId(7)));
 ```
 
-Ví dụ cần cấu hình MockMvc, Spring Security test support và principal phù hợp. Test Controller không cần kiểm tra repository được gọi bao nhiêu lần; điều đó thuộc test application service/adapter. Controller test xác minh giao thức và hợp đồng gọi use case.
+The example requires configuring MockMvc, Spring Security test support, and an appropriate principal. Controller tests do not need to check how many times a repository was called; that belongs to application service/adapter tests. Controller tests verify the protocol and the contract for calling the use case.
 
-## Các lỗi thiết kế khi chuyển truy cập dữ liệu
+## Design Mistakes When Moving Data Access
 
-- **Chỉ chuyển repository field từ Controller sang một lớp `CommonService`:** trách nhiệm vẫn không rõ nếu service trở thành nơi chứa mọi query và rule. Chia theo use case hoặc capability.
-- **Repository chứa toàn bộ nghiệp vụ:** repository không nên quyết định có được hoàn thành đơn hàng hay không. Để use case/Model giữ quyết định.
-- **Domain Model tự gọi database:** entity trở nên khó tạo và kiểm thử, transaction ẩn. Đưa persistence ra repository trừ khi chủ đích dùng Active Record.
-- **View truy cập lazy relation:** render phát sinh query không dự kiến. Chuẩn bị DTO/projection trước khi render.
-- **Controller trả entity JPA:** lộ cấu trúc persistence, lazy loading và field nhạy cảm. Dùng response DTO/View Model.
-- **Dùng `findAll()` cho trang danh sách lớn:** tốn bộ nhớ và thời gian. Phân trang và truy vấn đúng trường cần thiết.
-- **Đặt transaction ở toàn bộ request:** transaction có thể kéo dài qua render hoặc chờ client. Đặt ở use case boundary.
-- **Đặt transaction ở từng repository method mà không xét use case:** nhiều thao tác ghi có thể không cùng transaction. Xác định transaction theo hành động ứng dụng.
-- **Quên điều kiện owner/tenant:** chuyển truy vấn vào repository nhưng vẫn có thể lộ dữ liệu chéo. Kiểm tra quyền trong query và use case.
-- **Tạo interface cho mọi repository nhỏ:** tăng lớp mà không tạo ranh giới. Chỉ tạo port khi có giá trị kiến trúc hoặc kiểm thử.
-- **Giả định `save()` luôn phát SQL ngay:** JPA có dirty checking và flush theo lifecycle. Hiểu semantics persistence context.
-- **Không kiểm thử query thực:** unit test service xanh không chứng minh SQL đúng. Bổ sung repository integration test.
+- **Merely moving repository fields from Controller to a `CommonService` class:** responsibilities remain unclear if the service becomes a dumping ground for every query and rule. Split by use case or capability.
+- **Repositories holding all business logic:** repositories should not decide whether an order can be completed. Leave decisions to use cases/Models.
+- **Domain Models calling the database directly:** entities become hard to construct and test, and transactions become hidden. Move persistence out to repositories unless intentionally using Active Record.
+- **Views accessing lazy relations:** rendering triggers unexpected queries. Prepare DTOs/projections before rendering.
+- **Controllers returning JPA entities:** exposes persistence structure, lazy loading, and sensitive fields. Use response DTOs/View Models.
+- **Using `findAll()` for large list pages:** wastes memory and time. Paginate and query only needed fields.
+- **Placing transactions around the entire request:** transactions can span rendering or client waits. Place them at the use case boundary.
+- **Placing transactions on individual repository methods without considering the use case:** multiple writes may fail to share one transaction. Define transactions around application actions.
+- **Forgetting owner/tenant predicates:** moving queries to repositories can still leak cross-tenant data. Enforce permissions in queries and use cases.
+- **Creating interfaces for every tiny repository:** adds layers without creating boundaries. Only introduce ports when they bring architectural or testing value.
+- **Assuming `save()` always issues SQL immediately:** JPA uses dirty checking and lifecycle flushing. Understand persistence context semantics.
+- **Not testing real queries:** green service unit tests do not prove SQL is valid. Supplement with repository integration tests.
 
-## Quy trình refactor Controller đang truy cập database
+## Process for Refactoring a Controller Accessing the Database
 
-Khi phát hiện Controller gọi repository hoặc viết query, có thể chuyển dần:
+When spotting a Controller calling repositories or writing queries, migrate gradually:
 
-1. **Xác định use case:** Controller đang phục vụ hành động đọc hay ghi nào?
-2. **Ghi rõ dữ liệu cần thiết:** xác định request, actor, kết quả và lỗi nghiệp vụ.
-3. **Tạo application port/use case:** ví dụ `ListTasksQuery` hoặc `CompleteTaskUseCase`.
-4. **Chuyển điều phối ra khỏi Controller:** tải dữ liệu, kiểm tra quyền, gọi Model và lưu trong service.
-5. **Đưa query vào repository/query adapter:** chọn aggregate, projection hoặc DTO phù hợp.
-6. **Xác định transaction boundary:** đặt transaction ở use case; tránh giữ transaction qua render.
-7. **Chuẩn bị dữ liệu trình bày:** trả DTO/View Model, không để template tự truy cập persistence.
-8. **Giữ Controller mỏng:** binding, tạo command/query, gọi use case và chọn response.
-9. **Viết test theo ranh giới:** unit test Model/service, integration test repository, controller test và regression.
-10. **Đo lại:** kiểm tra query count, latency, số bản ghi tải và phạm vi ảnh hưởng.
+1. **Identify the use case:** which read or write action is the Controller serving?
+2. **Specify required data:** identify request, actor, result, and business errors.
+3. **Create an application port/use case:** e.g., `ListTasksQuery` or `CompleteTaskUseCase`.
+4. **Move orchestration out of the Controller:** load data, check permissions, call the Model, and save inside the service.
+5. **Move queries into repository/query adapters:** choose aggregates, projections, or DTOs as appropriate.
+6. **Define transaction boundaries:** place transactions on use cases; avoid keeping transactions open across rendering.
+7. **Prepare presentation data:** return DTOs/View Models without letting templates touch persistence directly.
+8. **Keep the Controller thin:** bind, build command/query, invoke use case, and choose response.
+9. **Write tests along boundaries:** Model/service unit tests, repository integration tests, controller tests, and regressions.
+10. **Re-measure:** check query counts, latency, loaded row counts, and blast radius.
 
-Không cần refactor mọi Controller cùng lúc. Chọn một luồng có query lặp hoặc rule quan trọng, chuyển hoàn chỉnh và dùng cấu trúc đó làm mẫu cho các luồng tiếp theo.
+You do not need to refactor every Controller at once. Pick one flow with repeated queries or critical rules, migrate it cleanly, and use that structure as a pattern for subsequent flows.
 
-## Checklist review
+## Review Checklist
 
-- Controller không viết SQL/JPA query hoặc thao tác repository trực tiếp nếu kiến trúc quy định qua use case.
-- View/template không gọi repository, service truy cập dữ liệu hoặc lazy-load ngoài dự kiến.
-- Application Service có tên theo use case và điều phối đúng các bước nghiệp vụ.
-- Domain Model giữ invariant và không phụ thuộc HTTP/UI.
-- Repository/DAO/persistence adapter đóng gói truy cập lưu trữ.
-- Query đọc trả projection/DTO phù hợp với nhu cầu màn hình.
-- Entity persistence không bị trả trực tiếp ra API/View khi không phù hợp.
-- Transaction nằm ở ranh giới hành động ứng dụng.
-- Query có phân trang, giới hạn và điều kiện owner/tenant phù hợp.
-- Không có N+1 do template hoặc mapper truy cập quan hệ lazy.
-- Test phân biệt rõ unit test và integration test database.
-- Thay đổi không làm suy yếu authentication, authorization hoặc audit.
+- Controller does not write SQL/JPA queries or operate repositories directly when architecture routes through use cases.
+- Views/templates do not invoke repositories, data-access services, or unexpected lazy loads.
+- Application Services are named after use cases and orchestrate business steps properly.
+- Domain Models hold invariants and do not depend on HTTP/UI.
+- Repository/DAO/persistence adapters encapsulate storage access.
+- Read queries return projections/DTOs tailored to screen needs.
+- Persistence entities are not returned directly to APIs/Views when inappropriate.
+- Transactions sit at application action boundaries.
+- Queries include pagination, limits, and appropriate owner/tenant predicates.
+- No N+1 queries caused by templates or mappers traversing lazy relationships.
+- Tests clearly distinguish unit tests from database integration tests.
+- Changes do not weaken authentication, authorization, or auditing.
 
-## Câu hỏi tự đánh giá
+## Self-Assessment Questions
 
-1. Vì sao Controller không nên trực tiếp gọi `JpaRepository` cho mọi thao tác?
-2. Repository khác Application Service ở trách nhiệm nào?
-3. Khi nào một màn hình nên dùng projection hoặc DTO thay vì tải aggregate đầy đủ?
-4. Vì sao template truy cập quan hệ lazy có thể gây N+1 query?
-5. Transaction nên bao quanh use case hay từng request HTTP? Vì sao?
-6. `readOnly = true` có phải cơ chế ngăn mọi thao tác ghi không?
-7. Khi nào cần đặt repository port ở application/domain layer?
-8. Làm thế nào áp dụng owner/tenant scope cho truy vấn dữ liệu?
-9. Unit test service chứng minh được gì và không chứng minh được gì về SQL/JPA?
-10. Khi nào Active Record là lựa chọn có chủ đích và khi nào nên tách repository?
+1. Why should a Controller not call `JpaRepository` directly for every operation?
+2. How does a Repository differ from an Application Service in responsibility?
+3. When should a screen use projections or DTOs instead of loading full aggregates?
+4. Why can templates accessing lazy relationships cause N+1 queries?
+5. Should transactions wrap use cases or individual HTTP requests? Why?
+6. Is `readOnly = true` a mechanism that blocks all write statements?
+7. When should repository ports live in the application/domain layer?
+8. How do you enforce owner/tenant scoping on data queries?
+9. What do service unit tests prove, and what do they not prove, about SQL/JPA?
+10. When is Active Record a deliberate choice, and when should repositories be separated?
 
-Đưa truy cập dữ liệu về lớp có trách nhiệm giúp MVC giữ được ranh giới rõ: Controller chuyển request thành use case; Application Service điều phối và quản lý transaction; Domain Model bảo vệ quy tắc; Repository/DAO/adapter làm việc với database; View nhận dữ liệu trình bày đã chuẩn bị. Khi query được thiết kế theo nhu cầu đọc, thao tác ghi đi qua use case và các ranh giới được kiểm thử riêng, ứng dụng dễ thay đổi persistence, giảm truy vấn ngoài dự kiến và giữ quy tắc nghiệp vụ nhất quán giữa nhiều loại giao diện.
+Moving data access to the responsible layer keeps MVC boundaries clean: the Controller translates requests into use cases; the Application Service orchestrates and manages transactions; the Domain Model protects rules; the Repository/DAO/adapter works with the database; and the View receives prepared presentation data. When queries are designed for read needs, writes go through use cases, and boundaries are tested independently, applications can evolve persistence more easily, avoid unexpected queries, and keep business rules consistent across multiple UI channels.

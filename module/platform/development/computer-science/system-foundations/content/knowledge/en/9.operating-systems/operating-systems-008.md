@@ -1,70 +1,70 @@
-# Quyền sở hữu, vòng đời tài nguyên và rò rỉ tài nguyên
+# Ownership, Resource Lifecycles, and Resource Leaks
 
-Một tiến trình không chỉ thực hiện phép tính. Nó còn mở file, tạo socket, cấp phát bộ nhớ, giữ khóa, tạo thread, khởi chạy tiến trình con và dùng các đối tượng kernel khác. Mỗi tài nguyên đều có vòng đời: được tạo hoặc nhận quyền sử dụng, được dùng, rồi phải được giải phóng hoặc chuyển giao đúng cách.
+A process does more than compute. It opens files, creates sockets, allocates memory, holds locks, spawns threads, launches child processes, and uses other kernel objects. Every resource has a lifecycle: it is created or granted, used, and then must be properly released or transferred.
 
-Nếu chương trình quên đóng file descriptor, socket hoặc handle, số tài nguyên đang bị giữ có thể tăng dần dù công việc đã hoàn tất. Nếu quên giải phóng bộ nhớ, heap có thể phình to theo thời gian. Nếu không thu hồi tiến trình con, hệ thống có thể tích lũy zombie process. Các lỗi này thường không làm chương trình thất bại ngay lập tức; chúng xuất hiện dần dưới tải dài hạn, đến khi chạm giới hạn file descriptor, bộ nhớ, PID hoặc một tài nguyên hữu hạn khác.
+If a program forgets to close file descriptors, sockets, or handles, held resources can climb steadily even after work finishes. If it forgets to free memory, the heap can grow over time. If it fails to reap child processes, the system can accumulate zombie processes. These bugs rarely cause immediate failure; they emerge gradually under sustained load until hitting limits on file descriptors, memory, PIDs, or other finite resources.
 
-Để quản lý tốt, cần trả lời bốn câu hỏi:
+To manage them well, answer four questions:
 
-1. Ai đang sở hữu tài nguyên và chịu trách nhiệm giải phóng nó?
-2. Tài nguyên được tạo, mượn, chia sẻ hoặc chuyển giao ở thời điểm nào?
-3. Sự kiện nào kết thúc vòng đời: đóng handle, bỏ tham chiếu cuối cùng, unmap, wait hay unlink?
-4. Làm thế nào quan sát và chứng minh tài nguyên được thu hồi khi luồng xử lý thành công, lỗi hoặc bị hủy?
+1. Who owns the resource and bears responsibility for releasing it?
+2. When is the resource created, borrowed, shared, or transferred?
+3. What event ends its lifecycle: closing a handle, dropping the last reference, unmapping, waiting, or unlinking?
+4. How do you observe and verify that the resource is reclaimed on success, error, and cancellation paths?
 
-## 1. Tài nguyên là gì?
+## 1. What Is a Resource?
 
-Tài nguyên hệ thống là đối tượng hữu hạn mà chương trình cần để thực hiện công việc. Có thể chia thành hai nhóm lớn.
+A system resource is a finite object a program needs to do its work. They can be divided into two broad groups.
 
-### Tài nguyên do tiến trình quản lý
+### Process-Managed Resources
 
-- Bộ nhớ heap được cấp phát động.
-- Buffer, object, cấu trúc dữ liệu và vùng nhớ ánh xạ.
-- Thread, task và tiến trình con do ứng dụng tạo.
-- Các đối tượng thư viện như connection pool, transaction hoặc stream.
+- Dynamically allocated heap memory.
+- Buffers, objects, data structures, and mapped memory regions.
+- Application-created threads, tasks, and child processes.
+- Library objects such as connection pools, transactions, or streams.
 
-### Tài nguyên do kernel hoặc hệ điều hành quản lý
+### Kernel- or OS-Managed Resources
 
-- File descriptor trên Unix-like và HANDLE trên Windows.
-- File, directory, pipe, socket và device.
-- Shared memory, semaphore, message queue và các đối tượng IPC.
-- Lock, timer, event, process handle và thread handle.
-- Vùng nhớ ánh xạ, memory pinning và các tài nguyên kernel khác.
+- File descriptors on Unix-like systems and HANDLEs on Windows.
+- Files, directories, pipes, sockets, and devices.
+- Shared memory, semaphores, message queues, and IPC objects.
+- Locks, timers, events, process handles, and thread handles.
+- Memory mappings, pinned memory, and other kernel resources.
 
-Một số tài nguyên có nhiều lớp cùng tồn tại. Ví dụ, một socket có thể gồm object trong ứng dụng, file descriptor trong bảng của tiến trình, socket object trong kernel và trạng thái TCP trong stack mạng. Đóng một lớp không nhất thiết làm các lớp khác biến mất ngay.
+Some resources span multiple layers simultaneously. For instance, a socket may involve an application object, a file descriptor in the process table, a kernel socket object, and TCP state in the network stack. Closing one layer does not necessarily make the other layers vanish immediately.
 
-## 2. Ownership và lifetime
+## 2. Ownership and Lifetime
 
-**Ownership (quyền sở hữu)** là hợp đồng xác định thành phần nào chịu trách nhiệm quản lý vòng đời của tài nguyên. **Lifetime (vòng đời)** là khoảng thời gian tài nguyên còn hợp lệ và được phép sử dụng.
+**Ownership** is the contract defining which component is responsible for managing a resource's lifecycle. **Lifetime** is the period during which the resource remains valid and permitted for use.
 
-Một hợp đồng ownership tốt cần quy định:
+A sound ownership contract specifies:
 
-- Ai tạo hoặc nhận tài nguyên?
-- Thành phần nào được phép đóng, giải phóng hoặc hủy tài nguyên?
-- Có thể chuyển quyền sở hữu cho thành phần khác không?
-- Thành phần khác được mượn tài nguyên trong bao lâu?
-- Khi thao tác lỗi hoặc bị hủy, ai thực hiện cleanup?
-- Có nhiều tham chiếu cùng tồn tại không, và khi nào tham chiếu cuối cùng kết thúc?
+- Who creates or acquires the resource?
+- Which component may close, free, or destroy the resource?
+- Can ownership be transferred to another component?
+- How long may another component borrow the resource?
+- When an operation fails or is cancelled, who performs cleanup?
+- Can multiple references coexist, and when does the final reference end?
 
-### Một ví dụ về quyền sở hữu không rõ ràng
+### An Example of Unclear Ownership
 
-Một hàm mở file rồi trả file descriptor cho caller. Nếu tài liệu không nói caller có trách nhiệm gọi `close()` hay hàm sẽ tự đóng, cả hai bên có thể cùng cho rằng bên kia chịu trách nhiệm. Kết quả là descriptor bị rò rỉ.
+A function opens a file and returns the file descriptor to its caller. If documentation fails to state whether the caller must call `close()` or the function handles closing, both sides might assume the other is responsible. The result is a leaked descriptor.
 
-Ngược lại, nếu cả hai bên cùng nghĩ mình sở hữu file descriptor, một bên có thể đóng nó trong khi bên kia vẫn đang sử dụng. Đây là lỗi use-after-close hoặc double-close ở cấp tài nguyên.
+Conversely, if both sides assume they own the file descriptor, one might close it while the other is still using it. That causes a use-after-close or double-close bug at the resource level.
 
-### Bốn mẫu ownership phổ biến
+### Four Common Ownership Patterns
 
-| Mẫu | Ý nghĩa | Ví dụ |
+| Pattern | Meaning | Example |
 |---|---|---|
-| Exclusive ownership | Một thành phần chịu trách nhiệm giải phóng | Một đối tượng RAII sở hữu file handle. |
-| Borrowing | Thành phần khác dùng tạm, không được giải phóng | Hàm nhận file descriptor chỉ để đọc. |
-| Ownership transfer | Quyền quản lý được chuyển sang thành phần mới | Hàm trả socket mới tạo cho caller. |
-| Shared ownership | Nhiều thành phần cùng giữ tham chiếu; giải phóng khi không còn chủ sở hữu | Reference counting hoặc shared pointer. |
+| Exclusive ownership | One component is responsible for releasing | An RAII object owning a file handle. |
+| Borrowing | Another component uses it temporarily without releasing | A function taking a file descriptor solely to read from it. |
+| Ownership transfer | Responsibility is handed off to a new component | A function returning a newly created socket to its caller. |
+| Shared ownership | Multiple components hold references; freed when no owners remain | Reference counting or shared pointers. |
 
-Shared ownership cần quy tắc rõ ràng. Nếu mỗi thành phần đều nghĩ mình có thể đóng tài nguyên bất kỳ lúc nào, hệ thống dễ gặp race condition. Nếu các tham chiếu giữ nhau theo vòng tròn, tài nguyên có thể không bao giờ được giải phóng.
+Shared ownership requires strict rules. If every component thinks it can close the resource at any moment, race conditions follow. If references form cycles, the resource may never be freed.
 
-## 3. Vòng đời tổng quát của tài nguyên
+## 3. General Resource Lifecycle
 
-Một vòng đời phổ biến gồm các giai đoạn:
+A common lifecycle involves these stages:
 
 ~~~mermaid
 stateDiagram-v2
@@ -79,57 +79,57 @@ stateDiagram-v2
     Released --> [*]
 ~~~
 
-Không phải mọi loại tài nguyên đều có đúng các trạng thái trên, nhưng mô hình giúp xác định nơi cần cleanup.
+Not every resource type follows these exact states, yet the model pinpoints where cleanup is required.
 
 ### Acquire
 
-Tài nguyên được tạo hoặc nhận từ hệ điều hành:
+Resources are created or obtained from the operating system:
 
-- `open()` tạo file descriptor.
-- `socket()` tạo socket descriptor.
-- `malloc()` cấp phát vùng nhớ.
-- `pthread_create()` tạo thread.
-- `fork()` tạo tiến trình con.
-- `mmap()` ánh xạ vùng nhớ.
+- `open()` creates a file descriptor.
+- `socket()` creates a socket descriptor.
+- `malloc()` allocates a memory region.
+- `pthread_create()` spawns a thread.
+- `fork()` spawns a child process.
+- `mmap()` maps a memory region.
 
-Một lời gọi acquire có thể thất bại. Khi thất bại, chương trình phải kiểm tra giá trị trả về và không sử dụng tài nguyên chưa được tạo.
+An acquire call can fail. On failure, the program must check the return value and never use a resource that was not created.
 
-### Initialize và use
+### Initialize and Use
 
-Sau khi acquire, chương trình có thể cần khởi tạo trạng thái, kiểm tra quyền, cấu hình timeout hoặc thiết lập callback. Nếu một bước giữa chừng thất bại, mọi tài nguyên đã acquire trước đó phải được thu hồi.
+After acquiring, a program may initialize state, validate permissions, configure timeouts, or set callbacks. If an intermediate step fails, all previously acquired resources must be released.
 
-### Transfer hoặc borrow
+### Transfer or Borrow
 
-Tài nguyên có thể được chuyển quyền sở hữu hoặc chỉ cho thành phần khác mượn. Hai trường hợp này phải được phân biệt trong API và tài liệu.
+A resource may have its ownership transferred or merely be lent to another component. These two cases must be clearly distinguished in APIs and documentation.
 
 ### Release
 
-Tài nguyên được trả về hệ điều hành hoặc bộ cấp phát:
+Resources are returned to the operating system or allocator:
 
-- `close(fd)` đóng một file descriptor.
-- `free(ptr)` trả vùng nhớ đã cấp phát cho allocator.
-- `munmap()` bỏ ánh xạ vùng nhớ.
-- `pthread_join()` chờ thread kết thúc và thu hồi một số tài nguyên thread có thể join.
-- `wait()`/`waitpid()` thu thập trạng thái tiến trình con.
-- `shm_unlink()` gỡ tên đối tượng shared memory POSIX.
+- `close(fd)` closes a file descriptor.
+- `free(ptr)` returns allocated memory to the allocator.
+- `munmap()` removes a memory mapping.
+- `pthread_join()` waits for a thread to finish and reclaims joinable thread resources.
+- `wait()`/`waitpid()` collects child process exit status.
+- `shm_unlink()` removes a POSIX shared memory object name.
 
-Một lời gọi release không phải lúc nào cũng đồng nghĩa mọi dữ liệu vật lý biến mất ngay. Ví dụ, `free()` có thể đưa block về allocator để tái sử dụng; `unlink()` có thể xóa tên file nhưng inode còn tồn tại khi descriptor vẫn mở.
+Calling release does not always mean physical data disappears immediately. For instance, `free()` may return blocks to the allocator for reuse; `unlink()` may remove a filename while the inode persists as long as a descriptor stays open.
 
-## 4. File descriptor và vòng đời file
+## 4. File Descriptors and File Lifecycles
 
-Trên Unix-like, file descriptor (FD) là một số nguyên nhỏ mà tiến trình dùng để tham chiếu đến đối tượng I/O. Ba descriptor phổ biến:
+On Unix-like systems, a file descriptor (FD) is a small integer a process uses to reference an I/O object. Three standard descriptors:
 
 - `0`: standard input (`stdin`).
 - `1`: standard output (`stdout`).
 - `2`: standard error (`stderr`).
 
-Các lời gọi `open()`, `socket()`, `pipe()` và một số API khác trả về FD. Bảng FD thuộc về tiến trình, còn kernel quản lý open file description hoặc object tương ứng phía sau.
+Calls such as `open()`, `socket()`, `pipe()`, and other APIs return an FD. The FD table belongs to the process, while the kernel manages the underlying open file description or object.
 
-### Descriptor và open file description
+### Descriptors and Open File Descriptions
 
-Một FD là tham chiếu trong bảng descriptor của tiến trình. Nhiều descriptor có thể cùng trỏ tới một open file description, ví dụ sau `dup()` hoặc khi descriptor được kế thừa qua `fork()`.
+An FD is a reference in the process's descriptor table. Multiple descriptors can point to the same open file description, such as after `dup()` or when inherited across `fork()`.
 
-Open file description giữ một số trạng thái dùng chung như file offset và file status flags. Vì vậy, hai descriptor được nhân bản có thể cùng ảnh hưởng đến vị trí đọc/ghi của một file.
+The open file description maintains shared state such as file offset and file status flags. Thus, two duplicated descriptors can both affect the read/write position of a file.
 
 ~~~mermaid
 flowchart TB
@@ -140,29 +140,29 @@ flowchart TB
     O --> I["Kernel file / inode"]
 ~~~
 
-### close() làm gì?
+### What Does `close()` Do?
 
-`close(fd)` loại bỏ một tham chiếu FD khỏi bảng của tiến trình. Khi không còn tham chiếu phù hợp, kernel có thể giải phóng object liên quan. Nếu một FD khác vẫn tham chiếu cùng open file description hoặc object, tài nguyên nền có thể tiếp tục tồn tại.
+`close(fd)` removes one FD reference from the process's table. Once no relevant references remain, the kernel can free the associated object. If another FD still references the same open file description or object, the underlying resource can stay alive.
 
-Đóng FD không nhất thiết làm file bị xóa. Nó chỉ kết thúc một tham chiếu đang mở.
+Closing an FD does not necessarily delete a file. It only ends one open reference.
 
-### Xóa tên file khác với đóng file
+### Deleting a Filename Differs from Closing a File
 
-Trên POSIX, `unlink(path)` xóa directory entry. Nếu một tiến trình vẫn mở file, dữ liệu vẫn có thể được truy cập qua FD cho đến khi tham chiếu cuối cùng được đóng. Dung lượng file chỉ được thu hồi khi không còn tên và không còn tham chiếu đang mở.
+On POSIX, `unlink(path)` deletes a directory entry. If a process still has the file open, its data remains accessible through the FD until the final reference closes. Disk space is only reclaimed once no links and no open references remain.
 
-Vì vậy, `df` có thể cho thấy filesystem vẫn đầy dù `du` không tìm thấy file lớn tương ứng: một file đã bị unlink nhưng còn được tiến trình giữ mở là một nguyên nhân có thể xảy ra.
+That is why `df` can report a filesystem still full while `du` finds no corresponding large file: a file that was unlinked while still held open by a process is a common cause.
 
-### Rò rỉ FD
+### FD Leaks
 
-Nếu chương trình mở file hoặc socket trong một vòng lặp mà không đóng, số FD đang dùng tăng dần. Khi chạm giới hạn, thao tác tạo FD mới có thể thất bại với `EMFILE` (vượt giới hạn của tiến trình) hoặc `ENFILE` (hết file table toàn hệ thống).
+If a program opens files or sockets inside a loop without closing them, open FD counts grow steadily. Upon hitting limits, creating new FDs can fail with `EMFILE` (per-process limit exceeded) or `ENFILE` (system-wide file table exhausted).
 
-Một lỗi khác là quên đóng một đầu pipe. Reader có thể không nhận được EOF vì vẫn còn một writer descriptor mở ở đâu đó, dù tiến trình tạo pipe nghĩ rằng công việc đã kết thúc.
+Another bug is forgetting to close one end of a pipe. A reader may never receive EOF because a write-end descriptor remains open somewhere, even though the creating process thinks work is done.
 
-### Close-on-exec
+### Close-on-Exec
 
-Sau `fork()`, tiến trình con kế thừa các descriptor đang mở. Sau `execve()`, các descriptor không có cờ close-on-exec vẫn có thể tiếp tục mở trong chương trình mới. Điều này có thể làm rò rỉ quyền truy cập file, socket hoặc pipe sang tiến trình không cần chúng.
+After `fork()`, the child inherits open descriptors. After `execve()`, descriptors lacking the close-on-exec flag can remain open in the new program. This can leak access to files, sockets, or pipes to processes that should not have them.
 
-Sử dụng `O_CLOEXEC` khi tạo FD nếu không cần kế thừa qua exec, hoặc đặt `FD_CLOEXEC` bằng `fcntl()`. Ưu tiên cách thiết lập close-on-exec ngay khi tạo descriptor để tránh race giữa tạo FD và bật cờ trong chương trình đa luồng.
+Use `O_CLOEXEC` when creating FDs if inheritance across exec is unwanted, or set `FD_CLOEXEC` via `fcntl()`. Prefer setting close-on-exec atomically at creation time to prevent races between FD creation and flag setting in multithreaded programs.
 
 ~~~c
 int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -172,53 +172,53 @@ if (fd == -1) {
 }
 ~~~
 
-Không phải mọi API đều có cờ `O_CLOEXEC`; với API khác, hãy tìm biến thể có close-on-exec hoặc thiết lập cờ phù hợp.
+Not all APIs accept `O_CLOEXEC`; for other APIs, look for close-on-exec variants or set the appropriate flag.
 
-### Lưu ý khi close() báo lỗi
+### Note When `close()` Reports an Error
 
-Một số lỗi ghi trễ có thể chỉ được báo khi đóng file. Ứng dụng cần kiểm tra kết quả `close()` nếu độ bền dữ liệu quan trọng. Trên Linux, không nên lặp lại `close(fd)` một cách mù quáng khi nó trả `EINTR`, vì descriptor có thể đã được giải phóng và số FD có thể được tái sử dụng cho tài nguyên khác. Cách xử lý cần theo semantics nền tảng và API cụ thể.
+Certain deferred write errors may only surface when closing a file. Applications should check the result of `close()` when data durability matters. On Linux, do not blindly retry `close(fd)` when it returns `EINTR`, as the descriptor may have already been freed and its number reassigned to another resource. Handle errors according to platform and specific API semantics.
 
-## 5. Socket, TCP và trạng thái sau khi đóng
+## 5. Sockets, TCP, and Post-Close State
 
-Socket có vòng đời riêng:
+Sockets have their own lifecycle:
 
-1. `socket()` tạo endpoint.
-2. `bind()` gắn địa chỉ local nếu cần.
-3. `listen()` hoặc `connect()` thiết lập vai trò server/client.
-4. `accept()`, `send()` và `recv()` trao đổi dữ liệu.
-5. `shutdown()` có thể đóng một chiều truyền/nhận.
-6. `close()` giải phóng descriptor.
+1. `socket()` creates an endpoint.
+2. `bind()` attaches a local address if needed.
+3. `listen()` or `connect()` establishes server/client role.
+4. `accept()`, `send()`, and `recv()` exchange data.
+5. `shutdown()` can close one send/receive direction.
+6. `close()` frees the descriptor.
 
-Đóng socket descriptor không có nghĩa mọi trạng thái TCP biến mất ngay. TCP có thể giữ trạng thái như `TIME_WAIT` để xử lý gói trễ và bảo vệ việc tái sử dụng kết nối theo quy tắc giao thức.
+Closing a socket descriptor does not make all TCP state disappear immediately. TCP can retain states such as `TIME_WAIT` to handle delayed packets and protect connection reuse per protocol rules.
 
-`TIME_WAIT` thường là trạng thái trong TCP stack, không phải FD ứng dụng còn mở. Không nên kết luận có rò rỉ FD chỉ vì thấy nhiều kết nối `TIME_WAIT` trong `ss`.
+`TIME_WAIT` is typically state inside the TCP stack, not an open application FD. Do not conclude an FD leak exists solely because `ss` shows many `TIME_WAIT` connections.
 
-### Half-close và close
+### Half-Close and Close
 
-`shutdown(fd, SHUT_WR)` ngừng gửi dữ liệu theo chiều ghi nhưng vẫn có thể cho phép nhận dữ liệu. `close(fd)` loại bỏ descriptor hiện tại. Khi có nhiều descriptor tham chiếu cùng socket, socket có thể tiếp tục tồn tại đến khi các tham chiếu phù hợp được đóng.
+`shutdown(fd, SHUT_WR)` stops sending data in the write direction while still allowing reads. `close(fd)` removes the current descriptor. When multiple descriptors refer to the same socket, the socket can persist until all relevant references are closed.
 
-### Socket leak và connection pool
+### Socket Leaks and Connection Pools
 
-Một connection pool giữ socket mở có chủ đích để tái sử dụng. Đây không phải leak nếu số kết nối bị giới hạn, có timeout, health check và quy tắc đóng khi shutdown. Nó trở thành vấn đề nếu pool không giới hạn, không loại bỏ kết nối lỗi hoặc không đóng khi ứng dụng dừng.
+A connection pool intentionally keeps sockets open for reuse. That is not a leak if connection counts are bounded, timeouts and health checks exist, and shutdown closes them cleanly. It becomes a problem if the pool is unbounded, fails to evict broken connections, or fails to close on application shutdown.
 
-## 6. Bộ nhớ và vòng đời cấp phát
+## 6. Memory and Allocation Lifecycles
 
-Bộ nhớ động thường được quản lý theo cặp acquire-release:
+Dynamic memory is typically managed in acquire-release pairs:
 
-| Cấp phát | Giải phóng |
+| Allocation | Release |
 |---|---|
 | `malloc()` | `free()` |
 | `calloc()` | `free()` |
-| `realloc()` trả vùng mới | Dùng con trỏ trả về; vùng cũ được xử lý theo semantics của `realloc()`. |
+| `realloc()` returning a new region | Use the returned pointer; the old region is handled per `realloc()` semantics. |
 | `mmap()` | `munmap()` |
-| `new` trong C++ | `delete` tương ứng |
-| `new[]` trong C++ | `delete[]` tương ứng |
+| `new` in C++ | matching `delete` |
+| `new[]` in C++ | matching `delete[]` |
 
-### Memory leak
+### Memory Leaks
 
-Memory leak xảy ra khi một allocation vẫn còn tồn tại dù chương trình không còn cần dùng nó hoặc đã mất đường tham chiếu để giải phóng. Vùng nhớ có thể vẫn reachable nhưng bị giữ nhầm, hoặc đã bị mất pointer nên không thể gọi `free()` đúng cách.
+A memory leak occurs when an allocation remains live even though the program no longer needs it or has lost the reference path to free it. The region may still be reachable yet mistakenly retained, or its pointer may be lost so `free()` can never be called properly.
 
-Ví dụ C:
+C example:
 
 ~~~c
 void process_request(void) {
@@ -228,7 +228,7 @@ void process_request(void) {
     }
 
     if (load_data(buffer) < 0) {
-        return; /* Leak: thiếu free(buffer). */
+        return; /* Leak: missing free(buffer). */
     }
 
     handle_data(buffer);
@@ -236,9 +236,9 @@ void process_request(void) {
 }
 ~~~
 
-Nếu `load_data()` thất bại, hàm trả về mà không gọi `free()`. Lỗi có thể chỉ xuất hiện khi request lỗi lặp lại nhiều lần.
+If `load_data()` fails, the function returns without calling `free()`. The bug may only appear when error paths repeat often.
 
-### Sửa bằng một đường cleanup
+### Fixing with a Single Cleanup Path
 
 ~~~c
 void process_request(void) {
@@ -258,41 +258,41 @@ cleanup:
 }
 ~~~
 
-Đối với C, một nhãn cleanup hoặc cấu trúc quản lý tài nguyên có kỷ luật giúp mọi nhánh thoát đi qua đúng thao tác release. Khi có nhiều tài nguyên, cần giải phóng theo thứ tự ngược với thứ tự acquire.
+In C, a cleanup label or disciplined resource-management structure ensures all exit branches execute the proper release. With multiple resources, release them in reverse order of acquisition.
 
-### Các lỗi bộ nhớ liên quan
+### Related Memory Bugs
 
-- **Leak:** không giải phóng vùng nhớ không còn dùng.
-- **Double free:** giải phóng cùng vùng nhớ nhiều lần.
-- **Use-after-free:** truy cập vùng nhớ sau khi đã giải phóng.
-- **Invalid free:** giải phóng con trỏ không do allocator tương ứng trả về.
-- **Buffer overflow:** truy cập vượt giới hạn vùng nhớ.
-- **Fragmentation:** bộ nhớ còn trống nhưng bị chia thành các mảnh khó đáp ứng yêu cầu cấp phát.
+- **Leak:** failing to free memory no longer needed.
+- **Double free:** freeing the same memory region multiple times.
+- **Use-after-free:** accessing memory after it has been freed.
+- **Invalid free:** freeing a pointer not returned by the matching allocator.
+- **Buffer overflow:** accessing beyond the bounds of an allocated region.
+- **Fragmentation:** free memory exists yet is split into pieces unable to satisfy allocation requests.
 
-Các lỗi này có thể làm hỏng heap, gây crash hoặc tạo lỗ hổng bảo mật.
+These bugs can corrupt the heap, cause crashes, or create security vulnerabilities.
 
-### free() không nhất thiết làm RSS giảm ngay
+### `free()` Does Not Necessarily Drop RSS Immediately
 
-Allocator có thể giữ các block đã được giải phóng trong arena hoặc cache nội bộ để phục vụ lần cấp phát sau. Do đó, `free()` thành công không có nghĩa hệ điều hành lập tức thu hồi cùng lượng physical memory từ tiến trình.
+An allocator may keep freed blocks inside internal arenas or caches to serve future allocations. Thus, a successful `free()` does not mean the operating system immediately reclaims the same amount of physical memory from the process.
 
-Phân biệt:
+Distinguish:
 
-- Bộ nhớ không còn thuộc object của ứng dụng.
-- Bộ nhớ đã trả về allocator.
-- Trang nhớ đã được trả về kernel.
-- RSS hoặc memory usage quan sát từ bên ngoài.
+- Memory no longer belonging to application objects.
+- Memory returned to the allocator.
+- Memory pages returned to the kernel.
+- RSS or memory usage observed externally.
 
-Một chương trình có RSS cao chưa đủ chứng minh có memory leak. Cần quan sát xu hướng, heap profile, allocation/free và working set.
+High RSS alone is not enough to prove a memory leak. Inspect trends, heap profiles, allocation/free rates, and working set.
 
-## 7. Ownership trong các ngôn ngữ lập trình
+## 7. Ownership Across Programming Languages
 
-Các ngôn ngữ cung cấp những cách khác nhau để biểu diễn ownership, nhưng nguyên tắc hệ điều hành vẫn giống nhau: tài nguyên phải có thời điểm release rõ ràng.
+Languages provide different ways to express ownership, yet the OS principle remains the same: resources must have a well-defined release point.
 
-### C và C++
+### C and C++
 
-C thường dùng hợp đồng API và quy ước thủ công: hàm nào tạo tài nguyên, hàm nào phải giải phóng. C++ dùng RAII (Resource Acquisition Is Initialization): đối tượng sở hữu tài nguyên và giải phóng trong destructor khi đối tượng rời lifetime.
+C relies on API contracts and manual discipline: which function creates a resource and which must free it. C++ uses RAII (Resource Acquisition Is Initialization): an object owns a resource and frees it in its destructor when its lifetime ends.
 
-Ví dụ C++:
+C++ example:
 
 ~~~cpp
 #include <fstream>
@@ -306,81 +306,81 @@ void write_report(const std::string& path) {
     }
 
     file << "report data\n";
-} // Destructor đóng file khi file rời scope.
+} // Destructor closes the file when file leaves scope.
 ~~~
 
-RAII cũng áp dụng cho mutex lock, socket wrapper, memory mapping và nhiều tài nguyên khác. Cần dùng đúng kiểu sở hữu; không tạo hai wrapper độc lập cùng nghĩ mình sở hữu một raw handle nếu không có cơ chế shared ownership.
+RAII also applies to mutex locks, socket wrappers, memory mappings, and many other resources. Use the right ownership type; never create two independent wrappers thinking each owns the same raw handle unless shared ownership is explicit.
 
 ### Rust
 
-Rust biểu diễn ownership ở cấp kiểu dữ liệu. Một giá trị có một owner chính; khi owner rời scope, `Drop` chạy để giải phóng tài nguyên. Borrowing cho phép dùng tham chiếu mà không chuyển ownership; quy tắc borrow checker giúp ngăn nhiều trường hợp use-after-free và data race ở compile time.
+Rust encodes ownership in its type system. A value has a single owner; when the owner leaves scope, `Drop` runs to release the resource. Borrowing allows references without transferring ownership; borrow checker rules prevent many use-after-free and data race bugs at compile time.
 
-`Rc`/`Arc` cung cấp shared ownership bằng reference counting. `Arc` phù hợp khi cần chia sẻ giữa thread; nó không tự giải quyết deadlock, logic race hoặc reference cycle. Với cycle, cần thiết kế lại đồ thị tham chiếu hoặc dùng `Weak`.
+`Rc`/`Arc` provide shared ownership via reference counting. `Arc` suits cross-thread sharing; it does not eliminate deadlocks, logic races, or reference cycles. For cycles, redesign the reference graph or use `Weak`.
 
-### Java, Go và garbage collection
+### Java, Go, and Garbage Collection
 
-Garbage collector tự động thu hồi một số object heap khi chúng không còn reachable. Nhưng file descriptor, socket, database connection, lock và handle bên ngoài heap vẫn cần đóng theo thời điểm xác định.
+A garbage collector automatically reclaims heap objects once they become unreachable. However, file descriptors, sockets, database connections, locks, and off-heap handles still require deterministic closing.
 
-Nếu chỉ chờ GC:
+Relying solely on GC risks:
 
-- FD có thể bị giữ lâu hơn dự kiến.
-- Connection pool có thể cạn.
-- Transaction có thể giữ lock.
-- File có thể không flush/close đúng thời điểm.
-- Native memory hoặc handle ngoài heap có thể không được quản lý như object thông thường.
+- FDs staying open longer than expected.
+- Connection pools running dry.
+- Transactions holding locks.
+- Files not flushing/closing on time.
+- Native memory or off-heap handles not being managed like ordinary heap objects.
 
-Hãy dùng `try-with-resources` trong Java, `defer` trong Go hoặc context manager trong Python để đóng tài nguyên xác định.
+Use `try-with-resources` in Java, `defer` in Go, or context managers in Python to close resources deterministically.
 
-### Python context manager
+### Python Context Managers
 
 ~~~python
 with open("report.txt", "w", encoding="utf-8") as file:
     file.write("report data\n")
 ~~~
 
-Khi rời khỏi khối `with`, Python gọi giao thức cleanup của file object, kể cả khi có exception trong khối. Với nhiều tài nguyên, có thể dùng `contextlib.ExitStack` để quản lý tập tài nguyên được tạo động.
+Upon leaving the `with` block, Python invokes the file object's cleanup protocol, even if an exception occurs inside the block. For multiple dynamically acquired resources, `contextlib.ExitStack` manages cleanup cleanly.
 
-## 8. Tài nguyên chia sẻ và reference counting
+## 8. Shared Resources and Reference Counting
 
-Một tài nguyên có thể được nhiều thành phần cùng sử dụng. Ví dụ connection pool chia sẻ socket cho nhiều request, hoặc nhiều object giữ tham chiếu đến cùng buffer.
+A single resource may be used by multiple components simultaneously. For example, a connection pool shares sockets across requests, or multiple objects hold references to the same buffer.
 
-### Reference counting
+### Reference Counting
 
-Reference counting giữ một bộ đếm số tham chiếu đang sở hữu tài nguyên. Khi bộ đếm về 0, tài nguyên được giải phóng.
+Reference counting maintains a count of references owning a resource. When the count drops to 0, the resource is freed.
 
-Ưu điểm:
+Advantages:
 
-- Thời điểm giải phóng thường xác định hơn tracing GC.
-- Phù hợp với shared ownership đơn giản.
+- Release timing is usually more deterministic than tracing GC.
+- Suits simple shared ownership models.
 
-Nhược điểm:
+Disadvantages:
 
-- Mỗi thay đổi tham chiếu cần cập nhật bộ đếm.
-- Có chi phí đồng bộ khi chia sẻ giữa thread.
-- Vòng tham chiếu có thể giữ tài nguyên mãi mãi.
-- Bộ đếm sai có thể gây leak hoặc giải phóng quá sớm.
+- Every reference change must update the counter.
+- Synchronization overhead when shared across threads.
+- Reference cycles can retain resources indefinitely.
+- Mismanaged counts can leak or free prematurely.
 
-### Ownership transfer
+### Ownership Transfer
 
-Một cách giảm phức tạp là chuyển quyền sở hữu rõ ràng. Ví dụ, một hàm tạo socket và trả về wrapper sở hữu socket; caller nhận wrapper và là bên duy nhất chịu trách nhiệm đóng. Thành phần khác chỉ mượn tham chiếu trong thời gian ngắn.
+One way to cut complexity is explicit ownership transfer. For instance, a function creates a socket and returns an owning wrapper; the caller receives the wrapper and becomes the sole party responsible for closing it. Other components only borrow references briefly.
 
-### Shared resource cần một giao thức
+### Shared Resources Need a Protocol
 
-Nếu nhiều thread cùng dùng một socket hoặc file, cần quy định:
+If multiple threads share a socket or file, define:
 
-- Ai được đóng tài nguyên?
-- Khi nào không còn request nào dùng?
-- Có cần reference count, lock hoặc cancellation token không?
-- Shutdown có chờ các thao tác đang chạy không?
-- Nếu một thread lỗi, tài nguyên chia sẻ có còn hợp lệ không?
+- Who is allowed to close the resource?
+- How do we know no requests are still using it?
+- Are reference counts, locks, or cancellation tokens needed?
+- Does shutdown wait for in-flight operations?
+- If one thread fails, does the shared resource remain valid?
 
-Không nên đóng một descriptor từ thread khác chỉ để “hủy” thao tác đang chờ mà không hiểu semantics của API và khả năng descriptor number được tái sử dụng.
+Never close a descriptor from another thread merely to "cancel" a pending operation without understanding API semantics and descriptor-number reuse risks.
 
-## 9. Lock, mutex và vòng đời đồng bộ
+## 9. Locks, Mutexes, and Synchronization Lifecycles
 
-Lock cũng là tài nguyên. Nếu một thread lấy mutex rồi trả về sớm mà không unlock, các thread khác có thể chờ vô hạn.
+Locks are resources too. If a thread acquires a mutex and returns early without unlocking, other threads can block forever.
 
-Ví dụ C:
+C example:
 
 ~~~c
 pthread_mutex_lock(&mutex);
@@ -394,40 +394,40 @@ update_shared_state();
 pthread_mutex_unlock(&mutex);
 ~~~
 
-Mọi đường thoát sau khi acquire lock đều phải release đúng một lần, trừ khi lock được chuyển giao theo một giao thức đã định nghĩa.
+Every exit path after acquiring a lock must release it exactly once, unless ownership is transferred under a clearly defined protocol.
 
-### Deadlock không giống resource leak
+### Deadlock Is Not a Resource Leak
 
-- Resource leak: tài nguyên vẫn bị giữ nhưng không còn được dùng hoặc không còn đường giải phóng.
-- Deadlock: các thread giữ và chờ tài nguyên theo chu trình, không thể tiếp tục.
+- Resource leak: a resource stays held while no longer used or with no release path.
+- Deadlock: threads hold and wait for resources in a cycle, unable to proceed.
 
-Deadlock có thể khiến lock không bao giờ được giải phóng dù chương trình vẫn giữ reference hợp lệ. Một số loại lock kernel tự được giải phóng khi tiến trình kết thúc; mutex trong shared memory hoặc lock do ứng dụng quản lý có thể cần cơ chế recovery riêng.
+Deadlock can prevent a lock from ever being released even while the program still holds valid references. Certain kernel locks are automatically released when a process exits; mutexes in shared memory or application-managed locks may require custom recovery.
 
-### Lock file và process exit
+### File Locks and Process Exit
 
-Các loại file lock có semantics khác nhau:
+File lock types have different semantics:
 
-- POSIX record lock truyền thống gắn với process. Trên Linux, khi process đóng bất kỳ FD nào tham chiếu tới file đó, các record lock process-associated của process trên file có thể bị giải phóng, kể cả FD khác vẫn mở.
-- Open-file-description lock gắn với open file description và tồn tại cho đến khi tham chiếu cuối cùng tới description được đóng.
-- Trên Linux, `flock()` gắn với open file table entry; các descriptor được nhân bản chia sẻ cùng lock và lock được giải phóng khi tham chiếu cuối cùng đóng.
+- Traditional POSIX record locks are associated with a process. On Linux, when a process closes any FD referencing that file, process-associated record locks held by the process on that file can be released, even if another FD remains open.
+- Open-file-description locks are associated with an open file description and persist until the last reference to that description closes.
+- On Linux, `flock()` attaches to an open file table entry; duplicated descriptors share the same lock and it is released when the final reference closes.
 
-Không nên khái quát rằng mọi file lock đều được giải phóng theo cùng một sự kiện; hãy kiểm tra semantics của hệ điều hành và API cụ thể.
+Do not assume all file locks release on the exact same event; verify the semantics of the specific OS and API.
 
-Nếu ứng dụng dùng lock để điều phối nhiều process, hãy đọc semantics của API cụ thể và kiểm thử các tình huống `fork()`, `dup()`, `close()` và process crash.
+When using locks to coordinate multiple processes, read the exact API semantics and test `fork()`, `dup()`, `close()`, and process crashes.
 
-### Robust mutex
+### Robust Mutexes
 
-Robust mutex trên một số hệ POSIX cho phép thread nhận biết mutex owner đã chết. Thread nhận `EOWNERDEAD` có thể kiểm tra và phục hồi trạng thái chia sẻ rồi đánh dấu mutex nhất quán. Robust mutex không tự khôi phục dữ liệu; ứng dụng vẫn phải thiết kế quy trình recovery.
+Robust mutexes on some POSIX systems let a thread detect that the previous mutex owner died. A thread receiving `EOWNERDEAD` can inspect and repair shared state and then mark the mutex consistent. Robust mutexes do not automatically recover data; applications still have to implement recovery logic.
 
-## 10. Process, thread và tài nguyên con
+## 10. Processes, Threads, and Child Resources
 
-Tiến trình tạo tiến trình con bằng `fork()` hoặc API tương ứng. Parent có trách nhiệm thu thập trạng thái child bằng `wait()`, `waitpid()` hoặc cơ chế quản lý tương đương.
+A process spawns child processes via `fork()` or equivalent APIs. The parent is responsible for collecting the child's exit status with `wait()`, `waitpid()`, or equivalent management mechanisms.
 
-### Zombie process
+### Zombie Processes
 
-Khi child kết thúc, kernel giữ lại một lượng thông tin tối thiểu như PID và exit status để parent có thể thu thập. Child ở trạng thái zombie cho đến khi được `wait()` thu hồi. Zombie không tiếp tục chạy và thường không giữ toàn bộ memory hay file descriptor như một tiến trình đang hoạt động, nhưng vẫn chiếm một entry PID/process table.
+When a child terminates, the kernel retains minimal information such as PID and exit status for the parent to collect. The child stays in zombie state until reaped by `wait()`. A zombie no longer runs and typically does not hold full memory or file descriptors like an active process, yet it still occupies a PID/process-table entry.
 
-Nếu parent không wait child, zombie có thể tích lũy và góp phần cạn PID.
+If the parent fails to wait for children, zombies can accumulate and contribute to PID exhaustion.
 
 ~~~c
 pid_t pid = fork();
@@ -443,77 +443,77 @@ if (pid == 0) {
 }
 ~~~
 
-Trong server tạo nhiều child, có thể dùng vòng lặp xử lý `SIGCHLD` và gọi `waitpid(-1, ..., WNOHANG)` cho đến khi không còn child đã kết thúc cần thu hồi. Cần tránh làm công việc phức tạp không async-signal-safe bên trong signal handler; một event loop hoặc self-pipe/signalfd có thể phù hợp hơn.
+In servers spawning many children, a `SIGCHLD` handler or loop calling `waitpid(-1, ..., WNOHANG)` can reap all exited children. Avoid complex non-async-signal-safe work inside signal handlers; an event loop or self-pipe/signalfd is often safer.
 
-### Thread lifetime
+### Thread Lifetimes
 
-Thread có thể là joinable hoặc detached:
+Threads can be joinable or detached:
 
-- Joinable thread cần được `pthread_join()` để thu thập kết quả và thu hồi tài nguyên thread ở user/kernel runtime.
-- Detached thread tự giải phóng một số tài nguyên khi kết thúc, nhưng caller không thể join để lấy kết quả.
+- Joinable threads must be joined via `pthread_join()` to retrieve results and reclaim user/kernel thread resources.
+- Detached threads automatically free certain resources upon exit, though callers cannot join them for results.
 
-Nếu tạo thread liên tục mà không join hoặc detach, tài nguyên quản lý thread có thể tích lũy.
+Repeatedly spawning threads without joining or detaching leaks thread management resources.
 
-### Process exit có tự giải phóng mọi thứ không?
+### Does Process Exit Automatically Free Everything?
 
-Khi một process kết thúc, kernel thu hồi phần lớn tài nguyên gắn với process như FD, address space và nhiều kernel object. Tuy nhiên:
+When a process terminates, the kernel reclaims most per-process resources such as FDs, address spaces, and many kernel objects. However:
 
-- IPC object có thể tồn tại ngoài lifetime của process.
-- File đã unlink nhưng còn được process khác mở vẫn tồn tại.
-- Child process có thể tiếp tục chạy hoặc được reparent.
-- Tài nguyên bên ngoài kernel như lease, transaction hoặc remote session có thể cần protocol cleanup.
-- Dữ liệu chưa flush hoặc commit có thể mất.
+- IPC objects can outlive the process's lifetime.
+- Unlinked files still held open by another process remain.
+- Child processes may continue running or get reparented.
+- External resources like leases, transactions, or remote sessions may require protocol cleanup.
+- Unflushed or uncommitted data may be lost.
 
-Vì vậy, không nên dùng process exit làm chiến lược cleanup duy nhất cho ứng dụng chạy lâu dài.
+Therefore, never rely on process exit as the sole cleanup strategy for long-running services.
 
-## 11. IPC và tài nguyên tồn tại ngoài tiến trình
+## 11. IPC and Resources Outliving Processes
 
-Một số đối tượng IPC có lifetime độc lập với một process cụ thể.
+Certain IPC objects have lifetimes independent of any single process.
 
-### POSIX shared memory
+### POSIX Shared Memory
 
-`shm_open()` tạo hoặc mở đối tượng shared memory theo tên. `mmap()` ánh xạ nó vào address space. `shm_unlink()` xóa tên; vùng nhớ được thu hồi sau khi không còn mapping hoặc reference phù hợp.
+`shm_open()` creates or opens a named shared memory object. `mmap()` maps it into an address space. `shm_unlink()` removes the name; the memory is reclaimed once no relevant mappings or references remain.
 
-Nếu chỉ `munmap()` mà quên `shm_unlink()`, tên shared memory có thể còn tồn tại và chiếm tài nguyên hệ thống. Nếu unlink quá sớm, process khác có thể không mở được tên dù mapping hiện tại vẫn hoạt động.
+If you only call `munmap()` and forget `shm_unlink()`, the shared memory name persists and consumes system resources. If you unlink too early, other processes cannot open the name even though existing mappings keep working.
 
 ### System V IPC
 
-Shared memory, semaphore và message queue System V có thể tồn tại sau khi process tạo ra kết thúc cho đến khi được xóa bằng API `IPC_RMID` hoặc cơ chế quản trị hệ thống. Một ứng dụng cần có quy tắc tạo, attach, detach và remove rõ ràng.
+System V shared memory, semaphores, and message queues can persist after the creating process exits until removed via `IPC_RMID` or administrative tools. Applications need clear rules for creation, attachment, detachment, and removal.
 
-### Named semaphore
+### Named Semaphores
 
-POSIX named semaphore được mở bằng `sem_open()` và gỡ tên bằng `sem_unlink()`. `sem_close()` đóng tham chiếu của process. Hai thao tác có mục đích khác nhau: đóng handle hiện tại và xóa tên để không mở mới.
+POSIX named semaphores are opened with `sem_open()` and unlinked with `sem_unlink()`. `sem_close()` closes the process's reference. The two operations serve distinct goals: closing the current handle vs. deleting the name so new opens fail.
 
-### Pipe và EOF
+### Pipes and EOF
 
-Pipe chỉ trả EOF cho reader khi mọi file descriptor tham chiếu đầu ghi đã được đóng. Nếu process con vô tình kế thừa write end và giữ nó mở, parent có thể chờ EOF vô hạn dù writer chính đã kết thúc.
+A pipe only delivers EOF to readers when every file descriptor referring to the write end has closed. If a child process accidentally inherits the write end and keeps it open, the parent can hang forever waiting for EOF even after the main writer exits.
 
-Đây là ví dụ điển hình cho thấy một FD bị quên đóng có thể gây lỗi đồng bộ, không chỉ làm tăng số descriptor.
+This is a classic case where an unclosed FD causes a synchronization hang rather than just incrementing descriptor counts.
 
-## 12. Error path, cancellation và shutdown
+## 12. Error Paths, Cancellation, and Shutdown
 
-Rò rỉ thường xuất hiện ở nhánh lỗi vì chương trình chỉ kiểm tra cleanup trên đường thành công.
+Leaks often hide in error branches because code only exercises cleanup on the happy path.
 
-Các điểm dễ bỏ sót:
+Commonly missed spots:
 
-- Lỗi sau khi mở file nhưng trước khi parse xong.
-- Exception giữa hai lần acquire.
-- Timeout khi chờ network hoặc lock.
-- Hủy coroutine/task đang giữ socket, lock hoặc transaction.
-- Thread bị cancel khi đang giữ mutex.
-- Shutdown khi còn request đang chạy.
-- Lỗi một phần khi tạo nhiều tài nguyên theo chuỗi.
+- Errors after opening a file but before finishing parsing.
+- Exceptions between two resource acquisitions.
+- Timeouts while waiting on network or locks.
+- Cancelling a coroutine/task currently holding a socket, lock, or transaction.
+- A thread cancelled while holding a mutex.
+- Shutdown while requests are still in flight.
+- Partial failures when creating a chain of resources.
 
-### Quy tắc cleanup
+### Cleanup Rules
 
-1. Ghi nhận tài nguyên ngay sau khi acquire thành công.
-2. Nếu bước khởi tạo tiếp theo thất bại, giải phóng mọi tài nguyên đã tạo.
-3. Giải phóng theo thứ tự ngược với thứ tự acquire khi các tài nguyên phụ thuộc nhau.
-4. Cleanup phải an toàn khi được gọi nhiều lần nếu API có thể cần idempotency.
-5. Không dùng một biến trạng thái mơ hồ để biểu diễn nhiều quyền sở hữu.
-6. Shutdown phải ngừng nhận việc mới, chờ hoặc hủy việc đang chạy theo chính sách, rồi mới đóng tài nguyên dùng chung.
+1. Register resources immediately after successful acquisition.
+2. If a subsequent initialization step fails, release all previously created resources.
+3. Release dependent resources in reverse order of acquisition.
+4. Make cleanup safe if invoked multiple times when APIs require idempotency.
+5. Never use an ambiguous state variable to represent multiple ownership responsibilities.
+6. Shutdown should stop accepting new work, wait for or cancel in-flight work per policy, and only then close shared resources.
 
-### Ví dụ Python với nhiều tài nguyên
+### Python Example with Multiple Resources
 
 ~~~python
 from contextlib import ExitStack
@@ -532,67 +532,67 @@ def fetch_report(path: str, host: str, port: int) -> bytes:
         return conn.recv(4096)
 ~~~
 
-`ExitStack` ghi nhận callback cleanup ngay khi tài nguyên được acquire. Khi thoát khỏi scope, các callback được gọi theo thứ tự ngược, kể cả khi có exception. Trong code thực tế, giao thức network cần định dạng request/response và xử lý partial response phù hợp; ví dụ chỉ minh họa quản lý lifetime.
+`ExitStack` registers cleanup callbacks as soon as each resource is acquired. Upon leaving scope, callbacks run in reverse order, even if an exception occurs. In real code, network protocols must handle framing and partial responses properly; the example solely illustrates lifetime management.
 
-### Async cancellation
+### Async Cancellation
 
-Trong hệ thống async, task có thể bị cancel tại điểm `await`. Nếu task đang sở hữu socket, lock hoặc transaction, cleanup cần được bảo đảm qua `try/finally` hoặc async context manager. Không nên nuốt cancellation vô hạn hoặc giữ lock trong lúc thực hiện cleanup có thể chờ lâu.
+In async systems, a task can be cancelled at an `await` point. If the task owns a socket, lock, or transaction, guarantee cleanup using `try/finally` or async context managers. Avoid swallowing cancellation indefinitely or holding locks across cleanup operations that might block for long periods.
 
-## 13. Resource leak và các trạng thái dễ nhầm
+## 13. Resource Leaks vs. Easily Confused States
 
-Không phải mọi tài nguyên đang được giữ đều là leak.
+Not every retained resource is a leak.
 
-| Hiện tượng | Có phải leak? | Cách phân biệt |
+| Symptom | Is it a leak? | How to tell |
 |---|---|---|
-| Connection pool giữ số socket giới hạn | Không, nếu có owner và policy rõ | Số lượng ổn định, có idle timeout và shutdown cleanup. |
-| TCP `TIME_WAIT` tăng sau nhiều kết nối | Không nhất thiết | Đây là trạng thái TCP trong kernel, không chứng minh FD ứng dụng còn mở. |
-| RSS cao sau `free()` | Không nhất thiết | Allocator có thể giữ arena/cache; cần heap profile và xu hướng. |
-| File đã unlink nhưng vẫn chiếm dung lượng | Có thể là FD leak hoặc tham chiếu hợp lệ chưa đóng | Kiểm tra `lsof +L1` và process đang giữ file. |
-| Zombie process | Process chưa được wait | Kiểm tra PPID và trạng thái `Z`; không phải process còn chạy. |
-| Shared memory name còn sau shutdown | Có thể là IPC leak | Kiểm tra tên/object và quy tắc unlink/remove. |
-| Cache tăng rồi ổn định | Thường không phải leak | Dung lượng đạt plateau và được tái sử dụng/evict. |
+| Connection pool holding a bounded number of sockets | No, if owner and policy are clear | Counts stay bounded, idle timeouts and shutdown cleanup exist. |
+| TCP `TIME_WAIT` growing after many connections | Not necessarily | Kernel TCP protocol state; does not prove application FDs remain open. |
+| High RSS after `free()` | Not necessarily | Allocator may retain arenas/caches; check heap profiles and trends. |
+| Unlinked file still consuming disk space | Could be an FD leak or valid open reference | Check `lsof +L1` and which process holds the file. |
+| Zombie process | Unreaped exited process | Check PPID and `Z` state; not a running process. |
+| Shared memory name remaining after shutdown | Likely an IPC leak | Inspect names/objects and unlink/remove logic. |
+| Cache growing then plateauing | Usually not a leak | Size reaches a plateau and entries are reused/evicted. |
 
-### Định nghĩa vận hành
+### Operational Definition
 
-Một resource leak có thể nhận diện qua ba dấu hiệu:
+A resource leak can be identified by three signs:
 
-1. Tài nguyên còn bị giữ hoặc chiếm chỗ.
-2. Công việc cần tài nguyên đã kết thúc hoặc không còn chủ thể hợp lệ cần dùng nó.
-3. Không có đường giải phóng hoặc thu hồi tự động phù hợp.
+1. The resource remains held or occupies capacity.
+2. The work needing the resource has finished or no valid owner still needs it.
+3. No release path or automatic reclamation will free it appropriately.
 
-Trong thực tế, có thể khó biết một cache là chủ đích hay leak. Hãy xác định hợp đồng lifetime, giới hạn tối đa và hành vi sau khi workload giảm.
+In practice, telling an intentional cache apart from a leak can be tricky. Define lifetime contracts, maximum caps, and expected behavior after load drops.
 
-## 14. Giới hạn tài nguyên và biểu hiện khi cạn
+## 14. Resource Limits and Exhaustion Symptoms
 
-Hệ điều hành đặt nhiều giới hạn để bảo vệ process và toàn hệ thống.
+Operating systems enforce limits to protect processes and the system as a whole.
 
-Trên Linux, một số giới hạn thường gặp:
+On Linux, common limits include:
 
-- `RLIMIT_NOFILE`: số file descriptor tối đa một process có thể mở.
-- `RLIMIT_NPROC`: giới hạn số process/thread theo user trong điều kiện áp dụng.
-- `RLIMIT_AS`: giới hạn virtual address space.
-- `RLIMIT_FSIZE`: giới hạn kích thước file mà process có thể tạo.
-- `RLIMIT_CORE`: giới hạn kích thước core dump.
-- cgroup `memory.max`: giới hạn memory của cgroup.
-- cgroup `pids.max`: giới hạn số task trong cgroup.
+- `RLIMIT_NOFILE`: maximum open file descriptors for a process.
+- `RLIMIT_NPROC`: process/thread count limit per user under applicable conditions.
+- `RLIMIT_AS`: virtual address space limit.
+- `RLIMIT_FSIZE`: maximum file size a process can create.
+- `RLIMIT_CORE`: core dump size limit.
+- cgroup `memory.max`: memory limit for a cgroup.
+- cgroup `pids.max`: task count limit within a cgroup.
 
-Khi chạm giới hạn, chương trình có thể nhận lỗi như `EMFILE`, `ENOMEM`, `EAGAIN` hoặc bị OOM killer xử lý tùy loại tài nguyên và cấu hình.
+Upon hitting limits, programs may receive errors like `EMFILE`, `ENOMEM`, `EAGAIN`, or be terminated by the OOM killer depending on the resource and configuration.
 
-### Giới hạn theo process và theo cgroup
+### Per-Process Limits vs. Cgroup Limits
 
-RLIMIT thường áp dụng cho process hoặc user theo loại giới hạn; cgroups quản lý một nhóm process. Một container có thể không chạm RLIMIT_NOFILE nhưng vẫn chạm cgroup memory limit. Ngược lại, process có thể hết FD dù host còn rất nhiều descriptor trống.
+RLIMITs generally apply per process or user depending on the limit type; cgroups manage groups of processes. A container might stay well below `RLIMIT_NOFILE` yet hit its cgroup memory limit. Conversely, a process can run out of FDs even when the host has plenty of free descriptors globally.
 
-### Vì sao cần giới hạn cả pool?
+### Why Pool Limits Matter Too
 
-Nếu mỗi request tạo một kết nối và pool không giới hạn, lượng FD có thể tăng theo concurrency. Đặt connection limit, queue limit, timeout và backpressure giúp hệ thống giữ tài nguyên trong một miền có thể dự đoán.
+If every request opens a connection and pools are unbounded, FDs scale linearly with concurrency. Enforcing connection limits, queue limits, timeouts, and backpressure keeps resource consumption within predictable bounds.
 
-Giới hạn không sửa lỗi leak, nhưng giảm tốc độ cạn tài nguyên và giúp sự cố ít lan rộng hơn.
+Limits do not fix leaks, but they slow exhaustion and contain incident blast radius.
 
-## 15. Chẩn đoán rò rỉ tài nguyên trên Linux
+## 15. Diagnosing Resource Leaks on Linux
 
-Chẩn đoán bắt đầu bằng việc xác định loại tài nguyên tăng bất thường, process sở hữu và thời điểm bắt đầu.
+Diagnosis starts by identifying which resource is growing abnormally, which process owns it, and when growth begins.
 
-### File descriptor
+### File Descriptors
 
 ~~~bash
 ls /proc/<pid>/fd | wc -l
@@ -600,22 +600,22 @@ ls -l /proc/<pid>/fd
 lsof -p <pid>
 ~~~
 
-`/proc/<pid>/fd` cho biết các descriptor mà process đang giữ. `lsof` hiển thị file, socket, pipe và một số đối tượng khác. Nếu nghi file đã unlink nhưng vẫn mở:
+`/proc/<pid>/fd` shows the descriptors held by the process. `lsof` lists files, sockets, pipes, and other objects. If you suspect unlinked files held open:
 
 ~~~bash
 lsof +L1
 ~~~
 
-### Bộ nhớ
+### Memory
 
 ~~~bash
 cat /proc/<pid>/status | grep -E '^(VmRSS|VmSize|VmData|VmSwap):'
 cat /proc/<pid>/smaps_rollup
 ~~~
 
-RSS, virtual size và heap allocation đo các khía cạnh khác nhau. Dùng heap profiler, AddressSanitizer hoặc Valgrind để tìm allocation không được giải phóng; dùng `smaps` để xem mapping và phân tích bộ nhớ native/shared.
+RSS, virtual size, and heap allocations measure different aspects. Use heap profilers, AddressSanitizer, or Valgrind to locate unfreed allocations; use `smaps` to inspect mappings and analyze native/shared memory.
 
-### Process và thread
+### Processes and Threads
 
 ~~~bash
 ps -o pid,ppid,stat,cmd -p <pid>
@@ -623,9 +623,9 @@ ps -eLf | grep <process-name>
 cat /proc/<pid>/status | grep -E '^(Threads|State):'
 ~~~
 
-Đếm thread và process theo thời gian. Tìm zombie bằng trạng thái `Z`, kiểm tra PPID và xác định parent có gọi wait hay không.
+Track thread and process counts over time. Spot zombies by `Z` state, inspect PPID, and check whether the parent calls wait.
 
-### Socket và network
+### Sockets and Networking
 
 ~~~bash
 ss -tanp
@@ -633,72 +633,72 @@ ss -uanp
 lsof -i -a -p <pid>
 ~~~
 
-Phân biệt socket FD đang mở trong process với TCP state tồn tại trong kernel. `ss` có thể hiển thị `TIME_WAIT` dù không có process giữ FD tương ứng.
+Distinguish open socket FDs in processes from TCP state in the kernel. `ss` can show `TIME_WAIT` entries even when no process holds a corresponding FD.
 
-### Theo dõi system call
+### System Call Tracing
 
 ~~~bash
 strace -f -e trace=openat,close,socket,accept,connect,dup,dup2,pipe,clone,execve -p <pid>
 ~~~
 
-Tracing giúp tìm đường tạo tài nguyên mà không có release tương ứng. Không nên bật tracing nặng liên tục trên production nếu chưa đánh giá overhead và dữ liệu nhạy cảm trong trace.
+Tracing helps spot acquisition paths without matching releases. Do not leave heavy tracing running continuously in production without evaluating overhead and sensitive data exposure in traces.
 
-### Xác định xu hướng
+### Trend Analysis
 
-Đo định kỳ số FD, RSS, thread, child process, socket, queue length và số object trong pool. So sánh sau mỗi chu kỳ workload giống nhau. Một đường tăng đều không quay về plateau sau khi tải giảm là dấu hiệu cần điều tra.
+Measure FD counts, RSS, threads, child processes, sockets, queue lengths, and pool object counts periodically. Compare across identical workload cycles. A steady upward climb that fails to plateau after load subsides warrants investigation.
 
-## 16. Chẩn đoán trên Windows
+## 16. Diagnosing on Windows
 
-Windows dùng HANDLE để tham chiếu nhiều đối tượng kernel như file, process, thread, event, mutex và registry key.
+Windows uses HANDLEs to reference kernel objects such as files, processes, threads, events, mutexes, and registry keys.
 
-### Đóng handle
+### Closing Handles
 
-API tạo handle thường trả về `HANDLE`; ứng dụng phải gọi `CloseHandle()` khi không còn sử dụng. Một số API có hàm release riêng như `FindClose()`, `RegCloseKey()` hoặc `closesocket()` cho Winsock. Cần dùng đúng hàm theo loại handle; không áp dụng `CloseHandle()` cho mọi loại tài nguyên.
+APIs that create handles return a `HANDLE`; applications must call `CloseHandle()` when finished. Certain APIs use dedicated release functions such as `FindClose()`, `RegCloseKey()`, or `closesocket()` for Winsock. Always call the release function matching the handle type; do not apply `CloseHandle()` indiscriminately to every resource.
 
-### Handle inheritance
+### Handle Inheritance
 
-Handle có thể được đánh dấu cho phép kế thừa qua tạo process. Nếu child không cần handle đó, hãy tạo handle không inheritable hoặc cấu hình danh sách handle được kế thừa khi tạo process. Việc kế thừa ngoài ý muốn có thể làm file hoặc pipe tiếp tục mở sau khi parent nghĩ rằng đã đóng.
+Handles can be marked inheritable across process creation. If a child process does not need a handle, create it non-inheritable or specify the exact inherited handle list upon process creation. Unintended inheritance can keep files or pipes open after the parent thinks it closed them.
 
-### Công cụ quan sát
+### Observation Tools
 
-- Task Manager hoặc Process Explorer: xem handle count, thread count và memory.
-- Resource Monitor: quan sát file, disk, network và process.
-- Handle utility: tìm process đang giữ một file hoặc object.
-- Windows Performance Recorder/Analyzer: thu thập và phân tích trace.
-- Application Verifier hoặc công cụ debug: tìm lỗi handle và heap theo môi trường phát triển.
+- Task Manager or Process Explorer: inspect handle counts, thread counts, and memory.
+- Resource Monitor: observe file, disk, network, and process activity.
+- Handle utility: find which process holds a given file or object.
+- Windows Performance Recorder/Analyzer: collect and inspect traces.
+- Application Verifier or debugger tools: detect handle and heap errors during development.
 
-Job Object có thể nhóm process và áp dụng một số giới hạn tài nguyên/quản lý vòng đời cho process group. Nó không thay thế việc đóng handle và giải phóng object do ứng dụng sở hữu.
+Job Objects can group processes and apply resource limits/lifecycle management across process groups. They do not replace properly closing handles and freeing application-owned objects.
 
-## 17. Thiết kế API để ownership rõ ràng
+## 17. Designing APIs for Explicit Ownership
 
-API tốt cần thể hiện ownership trong tên hàm, kiểu trả về, tài liệu và hành vi lỗi.
+Good APIs make ownership clear in function names, return types, documentation, and error behavior.
 
-Ví dụ hợp đồng:
+Example contracts:
 
-| API | Hợp đồng nên nói rõ |
+| API | What the contract should state clearly |
 |---|---|
-| `open_connection()` | Trả về connection do caller sở hữu; caller phải close. |
-| `borrow_connection()` | Trả tham chiếu mượn; caller không được close. |
-| `take_connection()` | Chuyển ownership cho caller. |
-| `register_callback()` | Ai hủy đăng ký và callback có thể còn được gọi sau shutdown không? |
-| `start_worker()` | Ai stop worker, join thread và xử lý exception? |
-| `map_file()` | Ai gọi unmap và file descriptor có được giữ lại không? |
+| `open_connection()` | Returns a connection owned by the caller; caller must close it. |
+| `borrow_connection()` | Returns a borrowed reference; caller must not close it. |
+| `take_connection()` | Transfers ownership to the caller. |
+| `register_callback()` | Who unregisters it, and can callbacks fire after shutdown? |
+| `start_worker()` | Who stops the worker, joins threads, and handles exceptions? |
+| `map_file()` | Who calls unmap, and must the file descriptor remain open? |
 
-### Nguyên tắc thiết kế
+### Design Principles
 
-1. Ưu tiên kiểu dữ liệu sở hữu tài nguyên thay vì truyền raw handle không có hợp đồng.
-2. Dùng tên `take`, `adopt`, `borrow` hoặc `clone` khi chúng phản ánh đúng semantics.
-3. Không trả raw pointer/FD rồi giấu mất trách nhiệm release.
-4. Với shared ownership, xác định chính xác thời điểm owner cuối cùng kết thúc.
-5. Cleanup phải an toàn khi exception, timeout và cancellation xảy ra.
-6. API shutdown nên có thể gọi lặp lại hoặc có trạng thái rõ ràng nếu không idempotent.
-7. Đưa giới hạn pool và timeout vào cấu hình có thể quan sát.
+1. Prefer owning resource types over passing raw handles without contracts.
+2. Use names like `take`, `adopt`, `borrow`, or `clone` when they match exact semantics.
+3. Never return raw pointers/FDs while hiding release responsibility.
+4. With shared ownership, define precisely when the final owner finishes.
+5. Make cleanup safe across exceptions, timeouts, and cancellations.
+6. Make shutdown APIs safe to call repeatedly or clearly state preconditions if not idempotent.
+7. Expose pool limits and timeouts as observable configuration.
 
-## 18. Bài thực hành: tìm FD leak
+## 18. Hands-On Lab: Finding an FD Leak
 
-### Chuẩn bị
+### Setup
 
-Trên Linux, tạo một chương trình nhỏ mở file lặp lại mà cố ý không đóng để quan sát FD tăng:
+On Linux, write a small program that repeatedly opens a file without closing it to observe FD growth:
 
 ~~~python
 import time
@@ -710,15 +710,15 @@ while True:
     time.sleep(0.2)
 ~~~
 
-Chạy chương trình trong môi trường thử nghiệm. Ở terminal khác, tìm PID rồi quan sát:
+Run the program in a test environment. In another terminal, find its PID and watch:
 
 ~~~bash
 ls /proc/<pid>/fd | wc -l
 ~~~
 
-Số descriptor tăng theo thời gian. Dừng chương trình sẽ khiến kernel thu hồi descriptor gắn với process, nhưng đây không phải cách sửa lỗi trong ứng dụng chạy lâu dài.
+The descriptor count climbs over time. Stopping the program lets the kernel reclaim descriptors tied to the process, though that is no fix for long-running applications.
 
-### Sửa lỗi
+### Fix
 
 ~~~python
 import time
@@ -729,62 +729,62 @@ while True:
     time.sleep(0.2)
 ~~~
 
-Với `with`, descriptor được đóng sau mỗi vòng lặp. Chạy lại và quan sát số FD: số lượng nên ổn định, không tăng tuyến tính theo số vòng lặp.
+With `with`, the descriptor closes after each loop iteration. Run again and watch FD counts: the count should stabilize rather than climbing linearly with iterations.
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Vì sao giữ object file trong list làm descriptor tiếp tục mở?
-- Vì sao GC không nên là cơ chế duy nhất để đóng file?
-- Nếu process bị kill, vì sao descriptor được thu hồi nhưng lỗi thiết kế vẫn còn?
-- Nếu file đã bị unlink nhưng process vẫn giữ FD, dung lượng có được thu hồi ngay không?
-- Vì sao `TIME_WAIT` không đồng nghĩa socket FD leak?
-- Cần đo thêm chỉ số nào để phân biệt leak với connection pool có giới hạn?
+- Why does keeping file objects in a list keep descriptors open?
+- Why shouldn't GC be the sole mechanism for closing files?
+- If a process is killed, why are descriptors reclaimed even though the design bug remains?
+- If a file is unlinked while a process holds an open FD, is disk space freed immediately?
+- Why is `TIME_WAIT` not synonymous with a socket FD leak?
+- Which additional metrics help distinguish a leak from a bounded connection pool?
 
-## 19. Checklist quản lý vòng đời
+## 19. Lifecycle Management Checklist
 
-Trước khi đưa một thành phần vào production, hãy kiểm tra:
+Before shipping a component to production, verify:
 
-- [ ] Mỗi tài nguyên có owner rõ ràng.
-- [ ] API phân biệt ownership transfer với borrowing.
-- [ ] Mỗi acquire thành công đều có release tương ứng.
-- [ ] Mọi nhánh lỗi và cancellation đều cleanup.
-- [ ] Tài nguyên được release theo thứ tự ngược với thứ tự acquire khi có phụ thuộc.
-- [ ] File descriptor không bị kế thừa ngoài ý muốn qua exec.
-- [ ] Pipe, socket và file được đóng đúng thời điểm.
-- [ ] Thread được join hoặc detach theo đúng hợp đồng.
-- [ ] Child process được wait để thu hồi exit status.
-- [ ] IPC object có quy tắc unlink/remove rõ ràng.
-- [ ] Lock luôn được release; deadlock và owner death có kế hoạch xử lý.
-- [ ] Connection pool, queue và cache có giới hạn.
-- [ ] Có timeout và backpressure cho tài nguyên chờ.
-- [ ] Metrics theo dõi FD, memory, thread, PID, socket và pool size.
-- [ ] Có kiểm thử chạy lâu và lặp lại đường lỗi.
+- [ ] Every resource has a clear owner.
+- [ ] APIs distinguish ownership transfer from borrowing.
+- [ ] Every successful acquisition has a matching release.
+- [ ] All error and cancellation paths perform cleanup.
+- [ ] Dependent resources release in reverse order of acquisition.
+- [ ] File descriptors are not unintentionally inherited across exec.
+- [ ] Pipes, sockets, and files close at the right time.
+- [ ] Threads are joined or detached per contract.
+- [ ] Child processes are waited on to reap exit status.
+- [ ] IPC objects have clear unlink/remove rules.
+- [ ] Locks are always released; deadlocks and owner deaths have handling plans.
+- [ ] Connection pools, queues, and caches are bounded.
+- [ ] Timeouts and backpressure apply when waiting on resources.
+- [ ] Metrics track FDs, memory, threads, PIDs, sockets, and pool sizes.
+- [ ] Soak tests and repeated error-path tests are in place.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Ownership khác lifetime như thế nào?
-2. Phân biệt exclusive ownership, borrowing, ownership transfer và shared ownership.
-3. Vì sao file descriptor là tham chiếu chứ không phải chính file?
-4. `dup()` và `fork()` có thể làm nhiều descriptor cùng tham chiếu một open file description như thế nào?
-5. Vì sao `unlink()` không nhất thiết thu hồi dung lượng file ngay?
-6. `O_CLOEXEC` ngăn loại rò rỉ nào?
-7. Vì sao không nên retry `close()` một cách mù quáng sau `EINTR` trên Linux?
-8. TCP `TIME_WAIT` khác socket FD leak ra sao?
-9. Memory leak khác fragmentation và allocator caching như thế nào?
-10. Vì sao garbage collection không thay thế việc đóng socket hoặc file?
-11. RAII giúp cleanup khi exception xảy ra như thế nào?
-12. Reference cycle có thể giữ tài nguyên ra sao?
-13. Zombie process là gì và vì sao parent phải gọi `wait()`?
-14. POSIX shared memory cần `shm_unlink()` trong trường hợp nào?
-15. Vì sao quên đóng write end của pipe có thể khiến reader không nhận EOF?
-16. Lock leak khác deadlock như thế nào?
-17. `RLIMIT_NOFILE` và cgroup memory limit kiểm soát hai loại tài nguyên nào?
-18. Dùng công cụ nào để tìm FD, memory, thread, child process và socket bất thường?
+1. How does ownership differ from lifetime?
+2. Distinguish exclusive ownership, borrowing, ownership transfer, and shared ownership.
+3. Why is a file descriptor a reference rather than the file itself?
+4. How can `dup()` and `fork()` cause multiple descriptors to reference the same open file description?
+5. Why does `unlink()` not necessarily reclaim file storage space immediately?
+6. Which type of leak does `O_CLOEXEC` prevent?
+7. Why should you not blindly retry `close()` after `EINTR` on Linux?
+8. How does TCP `TIME_WAIT` differ from a socket FD leak?
+9. How do memory leaks differ from fragmentation and allocator caching?
+10. Why does garbage collection not replace closing sockets or files?
+11. How does RAII ensure cleanup when exceptions occur?
+12. How can reference cycles retain resources?
+13. What is a zombie process, and why must the parent call `wait()`?
+14. When does POSIX shared memory require `shm_unlink()`?
+15. Why can forgetting to close the write end of a pipe prevent a reader from receiving EOF?
+16. How does a lock leak differ from a deadlock?
+17. Which two resource types do `RLIMIT_NOFILE` and cgroup memory limits control?
+18. Which tools help locate abnormal FDs, memory, threads, child processes, and sockets?
 
-Nếu có thể chỉ ra owner của từng tài nguyên, xác định thời điểm acquire/release, xử lý mọi đường lỗi và chứng minh số lượng tài nguyên ổn định sau workload lặp lại, bạn đã nắm được cách quản lý vòng đời tài nguyên ở cấp hệ điều hành.
+If you can name the owner of every resource, identify acquire/release points, handle all error paths, and prove resource counts stabilize after repeated workloads, you have mastered OS-level resource lifecycle management.
 
-## Kết luận
+## Conclusion
 
-Rò rỉ tài nguyên thường bắt đầu từ một hợp đồng ownership không rõ ràng hoặc một đường xử lý quên cleanup. File descriptor, socket, bộ nhớ, lock, thread, process và IPC object đều có vòng đời riêng; thao tác release cũng có semantics khác nhau. `close()`, `free()`, `unlink()`, `wait()` và `shm_unlink()` không thể thay thế cho nhau, và một số trạng thái còn tồn tại hợp lệ sau khi ứng dụng đóng tham chiếu.
+Resource leaks usually start from an unclear ownership contract or a code path that forgets cleanup. File descriptors, sockets, memory, locks, threads, processes, and IPC objects each have distinct lifecycles, and release operations carry distinct semantics. `close()`, `free()`, `unlink()`, `wait()`, and `shm_unlink()` are not interchangeable, and certain states validly persist after an application closes its reference.
 
-Thiết kế tốt xác định owner, phân biệt mượn với chuyển giao, cleanup trên cả đường thành công lẫn lỗi, giới hạn pool và theo dõi xu hướng tài nguyên. RAII, context manager, `defer`, ownership type và reference counting giúp tự động hóa một phần hợp đồng, nhưng vẫn cần hiểu tài nguyên kernel và giao thức bên ngoài. Đo FD, memory, thread, process, socket và IPC theo thời gian sẽ giúp phân biệt leak với cache hoặc trạng thái hệ thống bình thường, từ đó tìm đúng nguyên nhân trước khi tài nguyên cạn kiệt.
+Good design establishes explicit owners, separates borrowing from transfer, cleans up across both success and failure paths, bounds pools, and tracks resource trends. RAII, context managers, `defer`, ownership types, and reference counting automate parts of the contract, yet understanding underlying kernel resources and external protocols remains essential. Measuring FDs, memory, threads, processes, sockets, and IPC over time distinguishes true leaks from caches or normal system states, helping pinpoint root causes before resources run dry.

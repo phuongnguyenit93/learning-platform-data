@@ -1,31 +1,31 @@
-# Tuần tự hóa, khôi phục cây và mã hóa nút con rỗng
+# Tree Serialization, Deserialization, and Encoding Null Child Nodes
 
-Một chương trình đọc cây từ cơ sở dữ liệu, gửi cây qua mạng hoặc lưu trạng thái để mở lại sau khi khởi động cần chuyển cấu trúc liên kết trong bộ nhớ thành một chuỗi dữ liệu có thể lưu và truyền. Việc chuyển đó gọi là **tuần tự hóa** (*serialization*). Quá trình ngược lại, dựng lại đúng cây từ chuỗi đã lưu, gọi là **khôi phục/giải tuần tự hóa** (*deserialization*).
+A program reading a tree from a database, sending a tree over a network, or saving state to reload after restart must convert an in-memory linked structure into a storable and transmittable stream of data. That conversion is called **serialization**. The reverse process, reconstructing the exact tree from the stored representation, is called **deserialization**.
 
-Chỉ ghi các giá trị nút theo thứ tự duyệt thường **không đủ** để khôi phục hình dạng cây. Nếu bỏ qua những vị trí con bị rỗng, ta có thể mất thông tin một nút là con trái hay con phải, hoặc mất ranh giới giữa các cây con. Một cách phổ biến để giữ lại hình dạng là **mã hóa cả các nút con rỗng** bằng một token riêng.
+Recording only node values in traversal order is usually **not enough** to recover the tree's shape. If empty child positions are omitted, you can lose whether a node is a left child or a right child, or lose the boundaries between subtrees. A common way to preserve shape is to **encode empty child positions explicitly** using a dedicated token.
 
-Bài học thuộc chương **Duyệt và biến đổi cây** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; nhấn mạnh bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để chọn cấu trúc phù hợp. Bài này tập trung vào **cây nhị phân**, cách thiết kế định dạng có thể khôi phục duy nhất, và cách kiểm tra dữ liệu tuần tự hóa.
+This lesson belongs to the **Tree Traversal and Transformation** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundational knowledge across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, emphasizing invariants, operations, and time/memory complexity for choosing the right structure. Here we focus on **binary trees**, designing uniquely recoverable formats, and validating serialized data.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt serialization với một lượt duyệt chỉ để in hoặc xử lý dữ liệu.
-- Giải thích vì sao phải mã hóa **nút con rỗng** để bảo toàn hình dạng cây.
-- Xây dựng định dạng **preorder có ký hiệu null** và khôi phục bằng một con trỏ đọc.
-- Tuần tự hóa/khôi phục theo **level-order (BFS)** với hàng đợi.
-- Chứng minh cây nhị phân có `n` nút có đúng `n+1` vị trí con rỗng và chuỗi preorder đầy đủ có `2n+1` token.
-- Xử lý giá trị nút trùng nhau, dấu phân cách, dữ liệu lỗi và phần tử thừa.
-- Phân tích chi phí thời gian/bộ nhớ, giới hạn đệ quy và sự khác nhau giữa cây với đồ thị có chu trình/chia sẻ nút.
+- Distinguish serialization from a traversal meant only to print or inspect data.
+- Explain why **null child nodes** must be encoded to preserve tree shape.
+- Build a **null-marked preorder** format and deserialize it with a single read pointer.
+- Serialize and deserialize in **level-order (BFS)** using a queue.
+- Prove that an `n`-node binary tree has exactly `n+1` null child slots and its full preorder encoding has `2n+1` tokens.
+- Handle duplicate node values, delimiters, malformed input, and trailing tokens.
+- Analyze time/memory costs, recursion limits, and differences between trees and graphs with cycles or shared nodes.
 
-## 1. Serialization là lưu cả giá trị lẫn cấu trúc
+## 1. Serialization Stores Both Values and Structure
 
-Một cây nhị phân có:
+A binary tree comprises:
 
-- Giá trị tại mỗi nút.
-- Liên kết đến cây con trái.
-- Liên kết đến cây con phải.
-- Một nút có thể thiếu một hoặc cả hai cây con.
+- A value at each node.
+- A link to the left subtree.
+- A link to the right subtree.
+- Any node may lack one or both subtrees.
 
-Ví dụ:
+Example:
 
 ```text
           A
@@ -35,75 +35,75 @@ Ví dụ:
           D E
 ```
 
-Cây này có 5 nút. Nút `B` **không có con trái nhưng có con phải `D`**; nút `C` **có con trái `E` nhưng không có con phải**. Nếu chỉ lưu các giá trị theo preorder, ta thu được:
+This tree has 5 nodes. Node `B` **has no left child but has right child `D`**; node `C` **has left child `E` but no right child**. Storing only preorder values yields:
 
 ```text
 A, B, D, C, E
 ```
 
-Chuỗi ấy không đủ để phân biệt cây trên với một cây có hình dạng khác nhưng cũng có preorder là `A,B,D,C,E`. Vị trí các liên kết rỗng đã bị bỏ mất.
+That sequence cannot distinguish the tree above from a differently shaped tree that happens to share the preorder `A,B,D,C,E`. Positions of missing links were discarded.
 
-### 1.1. Hai phép biến đổi cần có
+### 1.1. Two Required Transformations
 
-Gọi `T` là một cây và `S` là chuỗi token:
+Let `T` be a tree and `S` be a token sequence:
 
 - **Serialize:** `encode(T) = S`.
 - **Deserialize:** `decode(S) = T'`.
 
-Một codec đúng cần có tính chất round-trip:
+A valid codec must satisfy the round-trip property:
 
-`decode(encode(T))` phải bằng `T` về **cấu trúc và giá trị**.
+`decode(encode(T))` must equal `T` in both **structure and values**.
 
-Điều này nghĩa là gốc tương ứng có cùng giá trị; con trái tương ứng với con trái; con phải tương ứng với con phải; các vị trí rỗng cũng tương ứng. Địa chỉ bộ nhớ của nút mới không cần giống địa chỉ nút cũ.
+That means corresponding roots have equal values, left children match left children, right children match right children, and null slots match null slots. Memory addresses of newly created nodes do not need to match old ones.
 
-Với mọi chuỗi `S` hợp lệ đã được chuẩn hóa, ta còn mong muốn:
+For any valid canonical sequence `S`, we also want:
 
 `encode(decode(S)) = S`.
 
-### 1.2. Serialization khác traversal
+### 1.2. Serialization Differs from Traversal
 
-Traversal chỉ quy định **thứ tự thăm nút**: preorder, inorder, postorder hoặc level-order. Serialization phải quy định thêm:
+Traversal defines only **node visit order**: preorder, inorder, postorder, or level-order. Serialization must also specify:
 
-1. Cách biểu diễn giá trị.
-2. Cách biểu diễn nút rỗng.
-3. Cách phân tách token hoặc đóng gói token.
-4. Cách xác định điểm kết thúc một cây.
-5. Cách kiểm tra chuỗi có hợp lệ và đầy đủ hay không.
+1. How values are represented.
+2. How null nodes are represented.
+3. How tokens are delimited or framed.
+4. How the end of a tree is determined.
+5. How input validity and completeness are verified.
 
-Vì vậy, một dãy preorder chỉ chứa giá trị không mặc nhiên là một định dạng serialization có thể khôi phục.
+Hence a bare preorder value sequence is not automatically a recoverable serialization format.
 
-## 2. Vì sao phải mã hóa nút con rỗng?
+## 2. Why Encode Empty Child Nodes?
 
-Xét hai cây:
+Consider two trees:
 
 ```text
-Cây A:              Cây B:
+Tree A:             Tree B:
 
     1                   1
    /                     \
   2                       2
 ```
 
-Cả hai đều có preorder chỉ chứa giá trị là `[1,2]`. Nhưng một cây có nút `2` ở **bên trái**, cây kia ở **bên phải**. Nếu không có dấu hiệu cho biết vị trí con rỗng, decoder không thể biết cây nào là cây ban đầu.
+Both have value-only preorder `[1,2]`. Yet one places node `2` on the **left**, and the other on the **right**. Without markers showing empty child positions, the decoder cannot know which tree was originally encoded.
 
-Thêm ký hiệu `#` để biểu diễn một cây con rỗng:
+Add the symbol `#` to represent an empty subtree:
 
 ```text
-Cây A:  1, 2, #, #, #
-Cây B:  1, #, 2, #, #
+Tree A:  1, 2, #, #, #
+Tree B:  1, #, 2, #, #
 ```
 
-Hai chuỗi khác nhau, vì thế có thể khôi phục đúng hình dạng.
+The two sequences differ, allowing exact recovery of shape.
 
-### 2.1. Định nghĩa codec preorder có null
+### 2.1. Defining the Null-Marked Preorder Codec
 
-Ta dùng thứ tự **preorder**:
+We use **preorder**:
 
-1. Ghi nút hiện tại.
-2. Ghi cây con trái.
-3. Ghi cây con phải.
+1. Emit the current node.
+2. Emit the left subtree.
+3. Emit the right subtree.
 
-Quy tắc:
+Rules:
 
 ```text
 serialize(null) = #
@@ -114,18 +114,18 @@ serialize(node) =
     serialize(node.right)
 ```
 
-Ký hiệu `#` là một token riêng, không phải giá trị của nút. Dạng ngữ pháp đệ quy:
+The symbol `#` is a distinct structural token, not a node value. Recursive grammar:
 
 `Tree := # | Value Tree Tree`.
 
-Có thể đọc ngữ pháp như sau:
+Read the grammar as:
 
-- Một cây rỗng được biểu diễn bằng đúng một token `#`.
-- Một cây không rỗng được biểu diễn bằng token giá trị gốc, sau đó là **một cây con trái hoàn chỉnh**, rồi **một cây con phải hoàn chỉnh**.
+- An empty tree is represented by a single token `#`.
+- A non-empty tree is represented by the root's value token, followed by **one complete left subtree**, followed by **one complete right subtree**.
 
-### 2.2. Ví dụ preorder đầy đủ
+### 2.2. Full Preorder Example
 
-Với cây:
+For the tree:
 
 ```text
           A
@@ -135,51 +135,51 @@ Với cây:
           D E
 ```
 
-Ta tuần tự hóa:
+We serialize:
 
 ```text
-Gốc A
+Root A
   -> A
-  -> cây trái B
+  -> left subtree B
        -> B
-       -> cây trái rỗng: #
-       -> cây phải D
+       -> empty left subtree: #
+       -> right subtree D
             -> D, #, #
-  -> cây phải C
+  -> right subtree C
        -> C
-       -> cây trái E
+       -> left subtree E
             -> E, #, #
-       -> cây phải rỗng: #
+       -> empty right subtree: #
 
-Kết quả:
+Result:
 A, B, #, D, #, #, C, E, #, #, #
 ```
 
-Những token `#` không mang giá trị nghiệp vụ; chúng mang **thông tin cấu trúc**. Bỏ một token như vậy có thể khiến decoder gán nút vào nhầm phía hoặc đọc sai ranh giới cây con.
+The `#` tokens carry no business payload; they carry **structural information**. Dropping even one such token can cause the decoder to attach a node to the wrong side or misread subtree boundaries.
 
-## 3. Có bao nhiêu nút rỗng trong một cây nhị phân?
+## 3. How Many Null Nodes Are in a Binary Tree?
 
-Một kết quả hữu ích để kiểm tra định dạng: cây nhị phân có `n` nút thực có đúng **`n+1` vị trí con rỗng** nếu tính cả vị trí gốc rỗng của cây rỗng.
+A useful check for format validation: a binary tree with `n` real nodes has exactly **`n+1` null child positions**, counting the empty root of an empty tree.
 
-### 3.1. Chứng minh bằng cách đếm liên kết
+### 3.1. Proof by Counting Links
 
-Mỗi nút nhị phân có đúng hai **vị trí con**: trái và phải. Với `n` nút, tổng số vị trí con là `2n`.
+Every binary node has exactly two **child slots**: left and right. Across `n` nodes, there are `2n` total child slots.
 
-Trong cây không rỗng có `n-1` cạnh nối cha với con. Mỗi cạnh sử dụng đúng một vị trí con. Những vị trí còn lại là liên kết rỗng:
+A non-empty tree has `n-1` edges connecting parents to children. Each edge occupies exactly one child slot. The remaining slots are empty links:
 
-`số vị trí null = 2n - (n-1) = n+1`.
+`null slot count = 2n - (n-1) = n+1`.
 
-Với cây rỗng `n=0`, ta biểu diễn cả gốc bằng một token `#`; công thức cũng cho `n+1=1`.
+For an empty tree `n=0`, the root itself is represented by one `#` token; the formula also gives `n+1=1`.
 
-### 3.2. Số token preorder đầy đủ
+### 3.2. Full Preorder Token Count
 
-Mỗi nút thực tạo một token giá trị; mỗi vị trí con rỗng tạo một token null. Do đó:
+Each real node produces one value token; each null slot produces one null token. Therefore:
 
 `token count = n + (n+1) = 2n+1`.
 
-Ví dụ:
+Examples:
 
-| Số nút thực `n` | Token giá trị | Token null | Tổng token |
+| Real nodes `n` | Value tokens | Null tokens | Total tokens |
 | ---: | ---: | ---: | ---: |
 | 0 | 0 | 1 | 1 |
 | 1 | 1 | 2 | 3 |
@@ -188,21 +188,21 @@ Ví dụ:
 | 5 | 5 | 6 | 11 |
 | 7 | 7 | 8 | 15 |
 
-Đây là **kiểm tra số lượng**, chưa đủ để chứng minh một chuỗi tùy ý là preorder hợp lệ. Ví dụ chuỗi có đúng `2n+1` token nhưng sắp sai vị trí vẫn không thể khôi phục thành cây theo ngữ pháp.
+This is a **count check**, not sufficient by itself to prove an arbitrary sequence is valid preorder. A sequence with `2n+1` tokens in the wrong order still fails the grammar.
 
-### 3.3. Khái quát cho cây có tối đa `b` con
+### 3.3. Generalization to Trees with up to `b` Children
 
-Nếu mỗi nút có đúng `b` vị trí con được mã hóa (vị trí không có con cũng ghi null), với `n` nút thực thì:
+If each node explicitly encodes `b` fixed child slots (writing null for empty slots), then with `n` real nodes:
 
-`số vị trí null = b*n - (n-1) = (b-1)n+1`.
+`null slots = b*n - (n-1) = (b-1)n+1`.
 
-Tổng token là `n+(b-1)n+1 = b*n+1`. Kết quả `2n+1` ở trên là trường hợp `b=2`. Đối với cây tổng quát có số con không cố định, định dạng thường phải mã hóa thêm ranh giới hoặc số lượng con của mỗi nút.
+Total tokens are `n+(b-1)n+1 = b*n+1`. The `2n+1` result above is the `b=2` case. For general trees with variable child counts, formats typically encode delimiters or explicit child counts per node.
 
-## 4. Khôi phục preorder bằng con trỏ đọc
+## 4. Deserializing Preorder with a Read Pointer
 
-Decoder dùng một chỉ số `i` trỏ tới token tiếp theo chưa đọc.
+The decoder maintains an index `i` pointing to the next unread token.
 
-Quy tắc đệ quy:
+Recursive rule:
 
 ```text
 BUILD():
@@ -218,33 +218,33 @@ BUILD():
     return node
 ```
 
-Vì token của một nút luôn đứng trước toàn bộ hai cây con, decoder có thể khôi phục cây **mà không cần biết trước số nút hoặc chiều cao**.
+Because each node's token precedes both of its subtrees, the decoder reconstructs the tree **without knowing node count or height beforehand**.
 
-### 4.1. Mô phỏng con trỏ đọc
+### 4.1. Tracing the Read Pointer
 
-Chuỗi:
+Sequence:
 
 ```text
 A, B, #, D, #, #, C, E, #, #, #
 ```
 
-Các bước đầu:
+Initial steps:
 
-| Token được đọc | Hành động | Kết quả |
+| Token read | Action | State / result |
 | --- | --- | --- |
-| `A` | Tạo gốc A | Tiếp tục đọc cây trái của A |
-| `B` | Tạo nút B, gắn làm con trái A | Tiếp tục cây trái của B |
-| `#` | Cây trái B rỗng | Quay lại chờ cây phải B |
-| `D` | Tạo nút D, gắn làm con phải B | Đọc hai con của D |
-| `#` | Con trái D rỗng | Đọc con phải D |
-| `#` | Con phải D rỗng | Cây B hoàn tất |
-| `C` | Quay lại và tạo con phải của A | Đọc cây con của C |
+| `A` | Create root A | Proceed to read A's left subtree |
+| `B` | Create node B, attach as A's left | Proceed to read B's left subtree |
+| `#` | B's left subtree is empty | Return to read B's right subtree |
+| `D` | Create node D, attach as B's right | Read D's two children |
+| `#` | D's left child is empty | Read D's right child |
+| `#` | D's right child is empty | Subtree B complete |
+| `C` | Return and create A's right child | Read C's subtree |
 
-Sau đó decoder dựng `E` làm con trái `C`, đọc hai dấu null của `E` và một dấu null cho con phải `C`. Khi token cuối được dùng, toàn bộ cây hoàn tất.
+Next the decoder creates `E` as `C`'s left child, reads two nulls for `E`, and one null for `C`'s right child. When the last token is consumed, the entire tree is complete.
 
-### 4.2. Cài đặt Python
+### 4.2. Python Implementation
 
-Trong ví dụ, giá trị nút là số nguyên và `None` được dành riêng làm token null. Vì vậy một nút không được mang giá trị `None`; nếu dữ liệu thật cho phép giá trị đó, hãy dùng token có gắn **loại** thay vì dùng một giá trị đặc biệt trùng với dữ liệu.
+In this example, node values are integers and `None` is reserved as the null token. Thus a node may not hold `None`; if real data allows `None`, use **typed** tokens rather than colliding with a data value.
 
 ```python
 from dataclasses import dataclass
@@ -278,14 +278,14 @@ def deserialize_preorder(tokens: list[int | None]) -> Node | None:
     def build() -> Node | None:
         nonlocal index
         if index >= len(tokens):
-            raise ValueError("Chuỗi preorder bị thiếu token")
+            raise ValueError("Preorder sequence is truncated")
 
         token = tokens[index]
         index += 1
         if token is None:
             return None
         if type(token) is not int:
-            raise ValueError("Token giá trị phải là số nguyên")
+            raise ValueError("Value token must be an integer")
 
         node = Node(token)
         node.left = build()
@@ -294,7 +294,7 @@ def deserialize_preorder(tokens: list[int | None]) -> Node | None:
 
     root = build()
     if index != len(tokens):
-        raise ValueError("Chuỗi preorder còn token thừa")
+        raise ValueError("Preorder sequence has trailing tokens")
     return root
 
 
@@ -313,57 +313,57 @@ assert serialize_preorder(restored) == encoded
 assert deserialize_preorder([None]) is None
 ```
 
-### 4.3. Tại sao phải kiểm tra token thừa?
+### 4.3. Why Check for Trailing Tokens?
 
-Ví dụ:
+Example:
 
 ```python
 deserialize_preorder([1, None, None, 99])
 ```
 
-Ba token đầu đã mô tả trọn cây chỉ có gốc `1`. Token `99` không thuộc cây đó. Nếu decoder âm thầm bỏ qua token cuối, dữ liệu lỗi sẽ bị chấp nhận như thể hợp lệ; vì vậy phải yêu cầu **mọi token được tiêu thụ đúng một lần**.
+The first three tokens already describe a complete single-node tree `1`. Token `99` does not belong to that tree. If the decoder silently ignores trailing tokens, malformed input is accepted as valid; hence **every token must be consumed exactly once**.
 
-Ngược lại, chuỗi `[1,None]` bị thiếu token cho con phải của gốc. Decoder phải báo lỗi, không tự suy đoán vị trí còn thiếu trừ khi định dạng quy định rõ cơ chế mặc định.
+Conversely, `[1,None]` lacks the token for the root's right child. The decoder must raise an error instead of guessing missing positions unless the format explicitly defines defaults.
 
-## 5. Chứng minh preorder có null khôi phục duy nhất
+## 5. Proving Null-Marked Preorder Recovers Uniquely
 
-Ngữ pháp:
+The grammar:
 
 `Tree := # | Value Tree Tree`
 
-cho phép phân tích từ trái sang phải mà không cần dấu đóng ngoặc.
+is uniquely parsable from left to right without parentheses.
 
-### 5.1. Trường hợp cơ sở
+### 5.1. Base Case
 
-Nếu token đầu tiên là `#`, cây hiện tại rỗng. Nó không thể là cây có gốc vì cây có gốc phải bắt đầu bằng một token giá trị.
+If the first token is `#`, the current tree is empty. It cannot be a rooted tree because a non-empty tree must start with a value token.
 
-### 5.2. Trường hợp nút thực
+### 5.2. Non-Empty Node Case
 
-Nếu token đầu là giá trị `v`, nó bắt buộc là giá trị gốc. Theo định dạng preorder:
+If the first token is a value `v`, it must be the root's value. By the preorder definition:
 
-1. Phần token tiếp theo mô tả **đúng một cây con trái**.
-2. Ngay sau khi cây con trái hoàn tất, phần token kế tiếp mô tả **đúng một cây con phải**.
+1. The immediately following tokens describe **exactly one left subtree**.
+2. Immediately after the left subtree completes, the subsequent tokens describe **exactly one right subtree**.
 
-Bằng quy nạp, mỗi cây con cũng được phân tích duy nhất. Vì vậy toàn bộ chuỗi xác định duy nhất cây có gốc `v`.
+By induction, each subtree parses uniquely. Therefore the full sequence uniquely determines the tree rooted at `v`.
 
-### 5.3. Bất biến của bộ giải mã
+### 5.3. Decoder Invariant
 
-Trong quá trình chạy `BUILD`:
+Throughout `BUILD`:
 
-- `index` luôn chỉ vào token đầu tiên chưa tiêu thụ.
-- Mỗi lời gọi `BUILD` tiêu thụ đúng một cây hoàn chỉnh theo ngữ pháp.
-- Nếu token là null, lời gọi trả cây rỗng ngay.
-- Nếu token là giá trị, lời gọi chỉ trả về sau khi cả hai cây con đã được dựng xong.
+- `index` always points to the first unconsumed token.
+- Each call to `BUILD` consumes exactly one complete tree according to the grammar.
+- On a null token, the call immediately returns an empty tree.
+- On a value token, the call returns only after both subtrees have been constructed.
 
-Khi lời gọi ngoài cùng hoàn tất, nếu `index == len(tokens)` thì chuỗi mô tả đúng một cây hoàn chỉnh. Nếu `index < len(tokens)` có token thừa; nếu gặp cuối chuỗi khi còn thiếu token, chuỗi bị cắt cụt.
+When the outermost call finishes, `index == len(tokens)` means the sequence described exactly one complete tree. If `index < len(tokens)`, trailing tokens exist; if the end of input is reached early, the sequence is truncated.
 
-**Điểm mấu chốt:** null marker không chỉ là ký hiệu trang trí. Nó cung cấp đủ thông tin để xác định ranh giới từng cây con và giữ phân biệt trái/phải.
+**Core insight:** null markers are not decorative. They provide exact subtree boundary information and preserve left/right orientation.
 
-## 6. Tuần tự hóa và khôi phục theo level-order (BFS)
+## 6. Level-Order (BFS) Serialization and Deserialization
 
-Preorder là lựa chọn tự nhiên cho decoder đệ quy. Một định dạng khác có thể ghi cây theo **level-order**, từ trên xuống dưới và từ trái sang phải, đồng thời ghi cả các vị trí con rỗng.
+Preorder is natural for recursive decoders. An alternative format emits the tree in **level-order**, top to bottom and left to right, recording empty child positions as well.
 
-Với cây ví dụ:
+On the sample tree:
 
 ```text
           1
@@ -373,21 +373,21 @@ Với cây ví dụ:
           4 5
 ```
 
-Chuỗi BFS đầy đủ:
+Full BFS sequence:
 
 ```text
 1, 2, 3, #, 4, 5, #, #, #, #, #
 ```
 
-### 6.1. BFS serializer
+### 6.1. BFS Serializer
 
-Dùng hàng đợi chứa cả nút thực lẫn giá trị null:
+Use a queue holding both real nodes and null entries:
 
-1. Đưa gốc vào hàng đợi.
-2. Lấy phần tử đầu hàng đợi.
-3. Nếu rỗng, ghi token null và **không thêm con**.
-4. Nếu là nút thực, ghi giá trị và đưa con trái, con phải vào hàng đợi, kể cả khi chúng rỗng.
-5. Dừng khi hàng đợi hết.
+1. Enqueue `root`.
+2. Dequeue the front element.
+3. If null, emit a null token and **do not enqueue children**.
+4. If a real node, emit its value and enqueue both `left` and `right`, even if null.
+5. Stop when the queue is empty.
 
 ```python
 from collections import deque
@@ -416,30 +416,30 @@ assert serialize_level_order(tree) == [
 assert serialize_level_order(None) == [None]
 ```
 
-Không đưa hai con của một phần tử null vào hàng đợi. Nếu làm như vậy, mỗi null lại sinh thêm hai null mới và hàng đợi sẽ không bao giờ kết thúc.
+Never enqueue children for a null element. Doing so would cause every null to spawn two more nulls and the queue would never terminate.
 
-### 6.2. BFS deserializer
+### 6.2. BFS Deserializer
 
-Nếu token đầu là giá trị gốc, dùng hàng đợi các nút thực đang chờ gán con:
+When the first token is a root value, use a queue of real parent nodes awaiting children:
 
-1. Tạo gốc và đưa vào hàng đợi.
-2. Lấy một nút cha.
-3. Đọc đúng hai token kế tiếp cho con trái và con phải.
-4. Token null nghĩa là giữ liên kết tương ứng rỗng; token giá trị thì tạo nút, gắn vào cha và đưa nút mới vào hàng đợi.
-5. Kết thúc khi không còn nút cha chờ xử lý; lúc đó phải tiêu thụ hết token.
+1. Create the root and enqueue it.
+2. Dequeue a parent node.
+3. Read the next two tokens for `left` and `right`.
+4. A null token leaves that link empty; a value token allocates a node, attaches it to the parent, and enqueues the new node.
+5. Stop when no parent nodes remain waiting; all tokens must now be consumed.
 
 ```python
 def deserialize_level_order(tokens: list[int | None]) -> Node | None:
     if not tokens:
-        raise ValueError("Chuỗi level-order rỗng")
+        raise ValueError("Level-order sequence is empty")
 
     if tokens[0] is None:
         if len(tokens) != 1:
-            raise ValueError("Cây rỗng không được có token theo sau")
+            raise ValueError("Empty tree cannot have trailing tokens")
         return None
 
     if type(tokens[0]) is not int:
-        raise ValueError("Token gốc phải là số nguyên")
+        raise ValueError("Root token must be an integer")
 
     root = Node(tokens[0])
     queue = deque([root])
@@ -448,7 +448,7 @@ def deserialize_level_order(tokens: list[int | None]) -> Node | None:
     while queue:
         parent = queue.popleft()
         if index + 1 >= len(tokens):
-            raise ValueError("Thiếu token cho hai vị trí con")
+            raise ValueError("Missing tokens for two child slots")
 
         left_token = tokens[index]
         right_token = tokens[index + 1]
@@ -456,18 +456,18 @@ def deserialize_level_order(tokens: list[int | None]) -> Node | None:
 
         if left_token is not None:
             if type(left_token) is not int:
-                raise ValueError("Token con trái không hợp lệ")
+                raise ValueError("Invalid left child token")
             parent.left = Node(left_token)
             queue.append(parent.left)
 
         if right_token is not None:
             if type(right_token) is not int:
-                raise ValueError("Token con phải không hợp lệ")
+                raise ValueError("Invalid right child token")
             parent.right = Node(right_token)
             queue.append(parent.right)
 
     if index != len(tokens):
-        raise ValueError("Chuỗi level-order còn token thừa")
+        raise ValueError("Level-order sequence has trailing tokens")
     return root
 
 
@@ -477,59 +477,59 @@ assert serialize_level_order(level_restored) == level_tokens
 assert deserialize_level_order([None]) is None
 ```
 
-### 6.3. Không trộn hai định dạng
+### 6.3. Do Not Mix the Two Formats
 
-Với cùng một cây, preorder và BFS tạo hai chuỗi khác nhau. Decoder preorder mong token theo thứ tự **gốc–trái–phải**; decoder BFS mong token theo thứ tự **từng mức**. Dùng nhầm decoder có thể báo lỗi hoặc dựng ra một cây khác.
+For the same tree, preorder and BFS emit different sequences. A preorder decoder expects **root–left–right**; a BFS decoder expects **level-by-level**. Using the wrong decoder will either fail or build a wrong tree.
 
-Trong một hệ thống lưu lâu dài, nên có metadata định dạng, ví dụ:
+In persistent storage, include format metadata, such as:
 
 ```text
 codec = "binary-tree/preorder-null/v1"
 tokens = [...]
 ```
 
-hoặc:
+or:
 
 ```text
 codec = "binary-tree/level-order-null/v1"
 tokens = [...]
 ```
 
-Metadata giúp chương trình biết phải dùng decoder nào và có thể thay đổi định dạng trong phiên bản sau mà không đoán theo nội dung.
+Metadata tells the reader which decoder to invoke and allows future format evolution without guessing from payload contents.
 
-## 7. Giá trị trùng nhau, dấu phân cách và token có kiểu
+## 7. Duplicate Values, Delimiters, and Typed Tokens
 
-### 7.1. Giá trị nút trùng không gây mơ hồ nếu có null marker
+### 7.1. Duplicate Values Cause No Ambiguity with Null Markers
 
-Xét:
+Consider:
 
 ```text
-Cây A:          Cây B:
+Tree A:         Tree B:
     7               7
    /                 \
   7                   7
 ```
 
-Nếu chỉ ghi preorder, cả hai là `[7,7]`. Nếu ghi null:
+With value-only preorder, both are `[7,7]`. With null markers:
 
 ```text
-Cây A: 7, 7, #, #, #
-Cây B: 7, #, 7, #, #
+Tree A: 7, 7, #, #, #
+Tree B: 7, #, 7, #, #
 ```
 
-Vì vậy codec không yêu cầu giá trị nút **phải duy nhất**. Chính cấu trúc token xác định vị trí, còn giá trị chỉ là dữ liệu của nút.
+Thus the codec does not require node values to **be unique**. Token structure fixes the positions, while values are simply node payloads.
 
-### 7.2. Không dùng một ký hiệu null có thể trùng với dữ liệu
+### 7.2. Never Use a Null Marker That Can Collide with Data
 
-Nếu dữ liệu nút là chuỗi, ký hiệu `#` có thể cũng là một giá trị hợp lệ. Nếu chuỗi được phân tách bằng dấu phẩy, giá trị như `"New,York"` cũng làm cách tách token đơn giản bị lỗi.
+If node values are strings, `#` might also be a valid data value. If tokens are comma-separated, a value like `"New,York"` breaks naive splitting.
 
-Có ba cách thường dùng:
+Three common solutions:
 
-1. **Escape:** quy định cách mã hóa ký tự đặc biệt trong giá trị.
-2. **Length-prefix:** ghi độ dài byte/ký tự trước dữ liệu, rồi đọc đúng số lượng.
-3. **Tagged token:** mỗi token mang trường loại để phân biệt nút với null.
+1. **Escaping:** define how special characters in values are escaped.
+2. **Length-prefixing:** write byte/character length before the payload, then read exactly that length.
+3. **Tagged tokens:** give every token a type field distinguishing nodes from nulls.
 
-Ví dụ tagged token:
+Tagged-token example:
 
 ```json
 [
@@ -539,11 +539,11 @@ Ví dụ tagged token:
 ]
 ```
 
-Token đầu là một **nút có giá trị JSON null**; hai token sau là **vị trí con rỗng**. Không có nhập nhằng vì trường `type` quyết định ý nghĩa token.
+The first token is a **node whose payload is JSON null**; the next two tokens are **empty child slots**. There is no ambiguity because `type` determines token meaning.
 
-### 7.3. Dạng JSON cho một cây nhị phân
+### 7.3. Nested JSON Representation for a Binary Tree
 
-Có thể biểu diễn đệ quy trực tiếp:
+You can also represent the tree recursively:
 
 ```json
 {
@@ -568,37 +568,37 @@ Có thể biểu diễn đệ quy trực tiếp:
 }
 ```
 
-Dạng này dễ đọc nhưng lặp lại tên trường và có thể tốn dung lượng. Dạng token preorder gọn hơn khi truyền tuần tự; dạng JSON lồng nhau thuận tiện khi cần truy cập cấu trúc theo trường. Chọn theo giao thức và nhu cầu, miễn decoder có thể phân biệt nút với null.
+This form is human-readable, though repeated field names add size overhead. Flat preorder tokens are more compact on the wire; nested JSON is convenient for field-level structural access. Choose according to protocol and needs, as long as the decoder clearly separates nodes from nulls.
 
-### 7.4. Cần mã hóa chuỗi theo byte hay theo ký tự?
+### 7.4. Encode Strings by Byte Length or Character Length?
 
-Nếu dùng length-prefix cho chuỗi Unicode, phải thống nhất độ dài tính theo:
+When length-prefixing Unicode strings, agree on whether length counts:
 
-- Số byte sau khi mã hóa UTF-8.
-- Số code point Unicode.
-- Hay số đơn vị mã mà ngôn ngữ sử dụng.
+- Number of UTF-8 encoded bytes.
+- Number of Unicode code points.
+- Or code units used by a specific language.
 
-Khi đọc từ luồng byte, dùng **độ dài byte** thường dễ xác định chính xác số byte phải lấy. Không được ghi độ dài theo số ký tự rồi đọc đúng số byte nếu dữ liệu UTF-8 có ký tự nhiều byte.
+When reading from a byte stream, **byte length** makes exact framing straightforward. Never write a character count and then read that many bytes if UTF-8 contains multi-byte characters.
 
-## 8. Định dạng preorder với dấu phân cách: quy tắc và ví dụ
+## 8. Delimited Preorder Format: Rules and Example
 
-Một định dạng văn bản đơn giản có thể dùng:
+A simple text format might look like:
 
 ```text
 1,2,#,4,#,#,3,5,#,#,#
 ```
 
-Để định dạng này an toàn, hợp đồng cần nói rõ:
+To make this format safe, the contract must specify:
 
-- Dấu phẩy chỉ phân tách token.
-- `#` là null marker và **không thể là giá trị nguyên**.
-- Mỗi token giá trị phải được parse thành số nguyên hợp lệ.
-- Token không được rỗng, trừ khi quy định rõ khoảng trắng được bỏ qua.
-- Dữ liệu phải chứa đúng một cây, không thiếu và không thừa token.
+- Commas act solely as token delimiters.
+- `#` is the null marker and **cannot be an integer value**.
+- Every value token must parse as a valid integer.
+- Tokens cannot be empty, unless whitespace trimming rules are specified explicitly.
+- Input must represent exactly one tree, with no missing or trailing tokens.
 
-Nếu giá trị là chuỗi tự do, không nên dùng định dạng trên mà thiếu escape hoặc length-prefix.
+If values are arbitrary strings, do not use this format without escaping or length-prefixing.
 
-### 8.1. Mã hóa và parse chuỗi nguyên đơn giản
+### 8.1. Simple Integer Text Encoder and Parser
 
 ```python
 def encode_text(tokens: list[int | None]) -> str:
@@ -607,7 +607,7 @@ def encode_text(tokens: list[int | None]) -> str:
 
 def decode_text(data: str) -> list[int | None]:
     if data == "":
-        raise ValueError("Chuỗi token không được rỗng")
+        raise ValueError("Token string cannot be empty")
 
     result: list[int | None] = []
     for raw in data.split(","):
@@ -618,9 +618,9 @@ def decode_text(data: str) -> list[int | None]:
             try:
                 result.append(int(token))
             except ValueError as exc:
-                raise ValueError("Token số nguyên không hợp lệ") from exc
+                raise ValueError("Invalid integer token") from exc
         else:
-            raise ValueError("Token rỗng")
+            raise ValueError("Empty token")
     return result
 
 
@@ -631,81 +631,81 @@ assert serialize_preorder(
 ) == serialize_preorder(tree)
 ```
 
-Parser này phù hợp với **giá trị nguyên** và quy tắc dấu phân cách đơn giản. Nếu cần dữ liệu chuỗi có dấu phẩy hoặc ký hiệu `#`, hãy đổi định dạng chứ không mở rộng parser bằng các phép thay chuỗi tùy tiện.
+This parser fits **integer values** and simple delimiter rules. If strings containing commas or `#` are needed, change the format rather than patching the parser with ad-hoc string replacements.
 
-## 9. Dữ liệu không hợp lệ và cách decoder phải phản ứng
+## 9. Malformed Input and How the Decoder Should React
 
-Một decoder đáng tin cậy cần phân biệt **cây rỗng hợp lệ**, **cây không đầy đủ**, **token sai kiểu** và **token thừa**.
+A reliable decoder distinguishes **valid empty tree**, **incomplete tree**, **wrong token type**, and **trailing tokens**.
 
-### 9.1. Những trường hợp lỗi cơ bản
+### 9.1. Basic Error Cases
 
-| Token đầu vào (preorder) | Vấn đề | Phản ứng phù hợp |
+| Input tokens (preorder) | Issue | Expected reaction |
 | --- | --- | --- |
-| `[]` | Không có token mô tả cây | Báo định dạng rỗng/không hợp lệ theo hợp đồng |
-| `[None]` | Một cây rỗng | Trả `None` |
-| `[1,None]` | Thiếu token cho con phải của nút 1 | Báo chuỗi bị cắt cụt |
-| `[None,1]` | Cây rỗng nhưng còn token | Báo token thừa |
-| `[1,None,None,2]` | Cây gốc đã hoàn tất trước token 2 | Báo token thừa |
-| `[1,"x",None]` | Token giá trị không đúng kiểu nguyên | Báo token sai kiểu |
+| `[]` | No tokens describing a tree | Reject empty/invalid input per contract |
+| `[None]` | One empty tree | Return `None` |
+| `[1,None]` | Missing token for right child of 1 | Reject truncated sequence |
+| `[None,1]` | Empty tree followed by extra token | Reject trailing token |
+| `[1,None,None,2]` | Root tree finished before token 2 | Reject trailing token |
+| `[1,"x",None]` | Value token is not an integer | Reject wrong token type |
 
-Đối với BFS cũng phải kiểm tra:
+For BFS, also validate:
 
-- Token gốc null chỉ được đứng một mình.
-- Mỗi nút cha đang chờ phải có đủ hai token con.
-- Khi không còn nút cha mà vẫn còn token, chuỗi có dữ liệu thừa.
+- A null root token must appear alone.
+- Every queued parent node must receive two child tokens.
+- When no parent nodes remain yet tokens remain unread, reject trailing data.
 
-### 9.2. Giới hạn kích thước và độ sâu
+### 9.2. Size and Depth Limits
 
-Một chuỗi tuần tự hóa đến từ tệp hoặc mạng có thể rất lớn. Decoder nên cân nhắc:
+A serialized stream from disk or network may be huge. Decoders should consider:
 
-- Giới hạn số token/nút tối đa.
-- Giới hạn độ dài giá trị và độ dài toàn thông điệp.
-- Giới hạn độ sâu cây hoặc dùng decoder lặp thay cho đệ quy.
-- Kiểm tra kiểu dữ liệu, số nguyên tràn hoặc trường bắt buộc.
-- Báo lỗi rõ ràng thay vì dựng một cây dở dang rồi coi như hợp lệ.
+- Maximum token/node count limits.
+- Maximum value length and total message size.
+- Maximum tree depth, or using an iterative decoder instead of recursion.
+- Type checking, integer overflow, and required fields.
+- Failing explicitly rather than returning a partially constructed tree as valid.
 
-Đây là các kiểm tra về độ tin cậy của parser. Chúng không thay đổi ngữ nghĩa codec; chúng ngăn một thông điệp lỗi hoặc quá lớn làm tiêu thụ quá nhiều tài nguyên.
+These are parser reliability guards. They do not alter codec semantics; they prevent malformed or oversized inputs from exhausting resources.
 
-### 9.3. Giới hạn của decoder đệ quy
+### 9.3. Limits of Recursive Decoders
 
-Decoder preorder đệ quy dùng một lời gọi cho mỗi nút thực và mỗi null slot. Độ sâu lời gọi lớn nhất tỷ lệ với chiều cao `h` của cây. Với cây suy biến `h=n-1`, stack lời gọi có thể đạt `O(n)` và vượt giới hạn đệ quy của một số môi trường.
+A recursive preorder decoder uses one call per real node and per null slot. Maximum call depth scales with tree height `h`. For a degenerate tree `h=n-1`, the call stack reaches `O(n)` and can exceed recursion limits in some environments.
 
-Nếu dữ liệu có thể tạo cây rất sâu, dùng parser **lặp** với stack tường minh hoặc định dạng BFS với hàng đợi. Chọn cấu trúc phụ trợ theo hình dạng dữ liệu, không chỉ theo số nút.
+If inputs may form very deep trees, use an **iterative** parser with an explicit stack or a BFS format with a queue. Choose auxiliary structures based on expected data shape, not only node count.
 
-## 10. Phiên bản lặp: khôi phục preorder không dùng đệ quy
+## 10. Iterative Version: Non-Recursive Preorder Deserialization
 
-Một cách đọc preorder lặp là quản lý các **vị trí con đang chờ**. Sau khi tạo gốc, stack giữ nút cha và trạng thái vị trí kế tiếp:
+One iterative preorder decoder manages **pending child slots**. After creating the root, a stack holds each parent node and which child slot comes next:
 
-- Trạng thái 0: chờ con trái.
-- Trạng thái 1: chờ con phải.
-- Sau khi gán con phải, nút cha đã hoàn tất và được lấy khỏi stack.
-- Nếu con mới là nút thực, đưa nó lên stack để xử lý cây con của nó trước.
+- State 0: awaiting left child.
+- State 1: awaiting right child.
+- Once the right child is assigned, the parent is finished and popped.
+- If the new child is a real node, push it onto the stack to build its subtree first.
 
 ```python
 def deserialize_preorder_iterative(
     tokens: list[int | None],
 ) -> Node | None:
     if not tokens:
-        raise ValueError("Chuỗi preorder rỗng")
+        raise ValueError("Preorder sequence is empty")
 
     if tokens[0] is None:
         if len(tokens) != 1:
-            raise ValueError("Token thừa sau cây rỗng")
+            raise ValueError("Trailing tokens after empty tree")
         return None
     if type(tokens[0]) is not int:
-        raise ValueError("Token gốc không hợp lệ")
+        raise ValueError("Invalid root token")
 
     root = Node(tokens[0])
-    # Mỗi frame là (nút cha, 0: chờ trái / 1: chờ phải).
+    # Each frame is (parent node, 0: awaiting left / 1: awaiting right).
     stack: list[tuple[Node, int]] = [(root, 0)]
 
     for token in tokens[1:]:
         if not stack:
-            raise ValueError("Chuỗi preorder còn token thừa")
+            raise ValueError("Preorder sequence has trailing tokens")
 
         parent, side = stack[-1]
         if token is not None and type(token) is not int:
-            raise ValueError("Token giá trị phải là số nguyên")
+            raise ValueError("Value token must be an integer")
         child = None if token is None else Node(token)
 
         if side == 0:
@@ -719,7 +719,7 @@ def deserialize_preorder_iterative(
             stack.append((child, 0))
 
     if stack:
-        raise ValueError("Chuỗi preorder thiếu token con")
+        raise ValueError("Preorder sequence is missing child tokens")
     return root
 
 
@@ -727,16 +727,16 @@ iterative_tree = deserialize_preorder_iterative(encoded)
 assert serialize_preorder(iterative_tree) == encoded
 ```
 
-Mỗi frame lưu nút cha và phía con đang chờ. Thuật toán dùng `O(h)` frame cho đường đang dựng (trường hợp xấu `O(n)`), và mỗi token được xử lý một lần.
+Each frame stores a parent node and its pending child slot. The algorithm uses `O(h)` frames along the active build path (`O(n)` worst case) and processes every token once.
 
-## 11. C++: token null bằng std::optional
+## 11. C++: Representing Null Tokens with `std::optional`
 
-Trong C++, có thể dùng `std::optional<int>` để phân biệt một giá trị nguyên với một vị trí rỗng:
+In C++, `std::optional<int>` cleanly distinguishes an integer payload from an empty slot:
 
-- `std::nullopt`: nút con rỗng.
-- `std::optional<int>{value}`: nút thực chứa số nguyên.
+- `std::nullopt`: empty child node.
+- `std::optional<int>{value}`: real node carrying an integer.
 
-Không cần dành một số nguyên đặc biệt như `-1` làm null, vì `-1` vẫn có thể là giá trị dữ liệu hợp lệ.
+There is no need to reserve a sentinel integer like `-1` for null, since `-1` remains a valid data value.
 
 ```cpp
 #include <cassert>
@@ -806,7 +806,7 @@ int main() {
 
     std::vector<Token> tokens;
     serialize_preorder(root.get(), tokens);
-    assert(tokens.size() == 11); // 2*n + 1 với n = 5.
+    assert(tokens.size() == 11); // 2*n + 1 with n = 5.
 
     auto restored = deserialize_preorder(tokens);
     std::vector<Token> round_trip;
@@ -818,73 +818,73 @@ int main() {
 }
 ```
 
-### 11.1. Quyền sở hữu nút khi khôi phục
+### 11.1. Node Ownership After Deserialization
 
-Ví dụ dùng `std::unique_ptr`: mỗi nút có đúng một chủ sở hữu; khi cây gốc bị hủy, các cây con được giải phóng đệ quy. Điều này phù hợp với mô hình **cây không chia sẻ nút**.
+The example uses `std::unique_ptr`: each node has a single owner, and destroying the root frees subtrees recursively. That fits the **non-shared tree** model.
 
-Nếu dùng con trỏ thô, phải xác định ai chịu trách nhiệm giải phóng nút và tránh giải phóng hai lần. Nếu nhiều nhánh cùng trỏ tới một nút, đó không còn là cây sở hữu độc quyền đơn giản; cần mô hình chia sẻ như `std::shared_ptr` hoặc một định dạng đồ thị có định danh.
+If raw pointers are used, define ownership clearly to prevent double frees or leaks. If multiple branches point to the same node, it is no longer an exclusive-ownership tree; use a shared model such as `std::shared_ptr` or an ID-based graph format.
 
-### 11.2. Độ sâu đệ quy trong C++
+### 11.2. Recursion Depth in C++
 
-Hai hàm `serialize_preorder` và `build_preorder` đều đệ quy theo chiều cao cây. Cây suy biến có thể làm stack lời gọi tăng tuyến tính theo `n`. Với cây rất sâu, cần chuyển sang thuật toán lặp và cân nhắc cả cách hủy cây: chuỗi `unique_ptr` sâu cũng có thể hủy đệ quy qua destructor.
+Both `serialize_preorder` and `build_preorder` recurse proportional to tree height. Degenerate trees push call stack depth linearly in `n`. For very deep trees, switch to iterative algorithms and also consider teardown: a deep `unique_ptr` chain destructs recursively too.
 
-## 12. So sánh preorder-null và BFS-null
+## 12. Comparing Preorder-Null and BFS-Null
 
-| Tiêu chí | Preorder + null | Level-order/BFS + null |
+| Criterion | Preorder + null | Level-order/BFS + null |
 | --- | --- | --- |
-| Thứ tự ghi | Gốc, trái, phải | Từng mức từ trái sang phải |
-| Cách dựng tự nhiên | Đệ quy theo cây con | Hàng đợi nút cha |
-| Khôi phục cây | Một con trỏ đọc và hai lời gọi con | Hàng đợi, mỗi nút đọc hai token con |
-| Số token nếu ghi đủ null | `2n+1` | `2n+1` |
-| Bộ nhớ phụ khi mã hóa | `O(h)` đệ quy, hoặc stack lặp | `O(w)` hàng đợi, với `w` là độ rộng mức |
-| Bộ nhớ phụ khi khôi phục | `O(h)` stack đệ quy | `O(w)` hàng đợi |
-| Điểm dễ nhầm | Phải đọc xong cây trái trước cây phải | Phải đọc đúng hai token con cho mỗi nút cha |
+| Emission order | Root, left, right | Level by level, left to right |
+| Natural builder | Recursive by subtree | Queue of parent nodes |
+| Deserialization | One read index and two child calls | Queue, reading two child tokens per parent |
+| Token count (full nulls) | `2n+1` | `2n+1` |
+| Encoding auxiliary memory | `O(h)` recursive, or explicit stack | `O(w)` queue, where `w` is level width |
+| Decoding auxiliary memory | `O(h)` recursion stack | `O(w)` queue |
+| Common mistake | Must finish left subtree before right | Must read two child tokens for every parent |
 
-Không có codec nào tốt nhất cho mọi ứng dụng:
+Neither codec is universally best:
 
-- Preorder gọn về logic, dễ chứng minh duy nhất và thường phù hợp cho lưu cây đệ quy.
-- BFS cho thấy trực quan hình dạng theo từng mức và phù hợp với cách biểu diễn heap/complete tree.
-- Cả hai đều phải ghi null nếu muốn giữ chính xác hình dạng tổng quát bằng một chuỗi đơn.
+- Preorder is concise, easy to prove unique, and fits recursive tree serialization.
+- BFS visually reflects level-by-level layout and pairs naturally with heap / complete-tree representations.
+- Both must emit nulls to represent general tree shapes in a single stream.
 
-### 12.1. Có thể bỏ các null cuối chuỗi không?
+### 12.1. Can Trailing Nulls Be Stripped?
 
-Một số định dạng level-order bỏ các token null ở cuối để tiết kiệm dung lượng:
+Some level-order formats omit trailing null tokens to save space:
 
 ```text
-Đầy đủ:       1, 2, 3, #, 4, 5, #, #, #, #, #
-Bỏ null cuối: 1, 2, 3, #, 4, 5
+Full:             1, 2, 3, #, 4, 5, #, #, #, #, #
+Trailing omitted: 1, 2, 3, #, 4, 5
 ```
 
-Việc này **có thể** khôi phục được nếu định dạng quy định rõ:
+This **can** still be decoded if the format explicitly specifies:
 
-- Các token còn thiếu sau khi hết chuỗi được hiểu là null.
-- Thứ tự level-order và quy tắc đọc hai con của mỗi nút được cố định.
-- Không có cách hiểu khác cho một chuỗi bị cắt cụt.
+- Missing tokens after the end of the sequence are interpreted as null.
+- Level-order and two-children-per-node reading rules are fixed.
+- Truncated input cannot be interpreted differently.
 
-Tuy nhiên, khi dùng cùng một chuỗi cho cả lưu trữ và truyền mạng, **không nên tự ý bỏ null cuối** nếu decoder vẫn yêu cầu định dạng đầy đủ. Một chuỗi bị cắt cụt có thể trông giống định dạng đã lược bỏ null. Hãy dùng một phiên bản codec riêng, có metadata hoặc độ dài/kiểm tra toàn vẹn rõ ràng.
+However, when sharing a format for storage or network transport, **never arbitrarily drop trailing nulls** if the decoder expects the full encoding. A truncated stream could look identical to a trimmed encoding. Define a separate codec version with explicit metadata or length/integrity checks.
 
-## 13. Cây và đồ thị: giới hạn của codec null
+## 13. Trees vs. Graphs: Limits of Null-Marker Codecs
 
-Codec preorder-null ở trên giả định dữ liệu là **cây nhị phân đúng nghĩa**:
+The preorder-null codec above assumes the input is a **true binary tree**:
 
-- Không có chu trình.
-- Mỗi nút khác gốc có đúng một cha.
-- Không có hai nhánh cùng chia sẻ một nút con.
+- No cycles.
+- Every non-root node has exactly one parent.
+- No child node is shared between two branches.
 
-### 13.1. Nếu có chu trình
+### 13.1. If There Is a Cycle
 
-Ví dụ:
+Example:
 
 ```text
 A.left = B
 B.right = A
 ```
 
-Đây là đồ thị có chu trình, không phải cây. Hàm serialize đệ quy sẽ đi vòng lặp vô hạn hoặc vượt giới hạn stack nếu không có kiểm tra.
+This is a cyclic graph, not a tree. Recursive serialization loops infinitely or overflows the stack unless checked.
 
-### 13.2. Nếu hai nhánh chia sẻ cùng một nút
+### 13.2. If Two Branches Share the Same Node
 
-Ví dụ:
+Example:
 
 ```text
       A
@@ -894,9 +894,9 @@ Ví dụ:
       D
 ```
 
-Nếu `B.right` và `C.left` cùng trỏ đến **một đối tượng D**, cấu trúc có chia sẻ nút. Serializer dạng cây sẽ ghi `D` hai lần và decoder tạo **hai nút D độc lập**. Giá trị và hình dạng nhìn theo nhánh có thể giống, nhưng **danh tính/chia sẻ đối tượng đã mất**.
+If `B.right` and `C.left` point to the **same object `D`**, the structure shares a node. A tree serializer writes `D` twice, and the decoder creates **two independent `D` nodes**. Values and branch shapes look alike, yet **object identity/sharing is lost**.
 
-Nếu cần bảo toàn đồ thị hoặc quan hệ chia sẻ, định dạng phải có **ID nút và tham chiếu**:
+To preserve graph structure or shared references, the format needs **node IDs and references**:
 
 ```json
 {
@@ -910,35 +910,35 @@ Nếu cần bảo toàn đồ thị hoặc quan hệ chia sẻ, định dạng p
 }
 ```
 
-Khi đó decoder cần bảng `id → object`, tạo các nút rồi nối tham chiếu; nó cũng cần phát hiện ID trùng, tham chiếu không tồn tại và chu trình nếu hợp đồng không cho phép. Đó là **serialization đồ thị**, một bài toán rộng hơn serialization cây.
+The decoder then builds an `id → object` map, creates nodes, and wires references, while also checking for duplicate IDs, dangling references, and disallowed cycles. That is **graph serialization**, a broader problem than tree serialization.
 
-## 14. Kiểm thử round-trip và thuộc tính của codec
+## 14. Round-Trip Testing and Codec Properties
 
-Một cách kiểm thử hữu ích là:
+A key test property:
 
-`decode(encode(T))` phải bằng `T` về cấu trúc và giá trị.
+`decode(encode(T))` must equal `T` in structure and values.
 
-Với mọi chuỗi `S` hợp lệ chuẩn hóa:
+For any valid canonical sequence `S`:
 
 `encode(decode(S)) = S`.
 
-### 14.1. Các cây biên phải thử
+### 14.1. Boundary Trees to Test
 
-| Cấu trúc | Preorder đầy đủ | Số token |
+| Structure | Full preorder | Token count |
 | --- | --- | ---: |
-| Cây rỗng | `[#]` | 1 |
-| Một nút | `[A,#,#]` | 3 |
-| Chỉ có con trái | `[A,B,#,#,#]` | 5 |
-| Chỉ có con phải | `[A,#,B,#,#]` | 5 |
-| Hai con đều là lá | `[A,B,#,#,C,#,#]` | 7 |
-| Đường dài nhiều nút | Giá trị xen kẽ các null ở nhánh thiếu | `2n+1` |
-| Giá trị trùng | Các token giá trị có thể giống nhau | `2n+1` |
+| Empty tree | `[#]` | 1 |
+| Single node | `[A,#,#]` | 3 |
+| Left child only | `[A,B,#,#,#]` | 5 |
+| Right child only | `[A,#,B,#,#]` | 5 |
+| Two leaf children | `[A,B,#,#,C,#,#]` | 7 |
+| Multi-node chain | Values alternating with nulls on missing side | `2n+1` |
+| Duplicate values | Value tokens may repeat | `2n+1` |
 
-Hai trường hợp **chỉ có con trái** và **chỉ có con phải** đặc biệt quan trọng: chúng có cùng số nút và cùng số token nhưng chuỗi khác nhau. Nếu serializer quên ghi một vị trí null, decoder có thể biến một cây thành cây kia.
+The **left child only** and **right child only** cases are especially important: they have the same node count and token count yet different token sequences. If a serializer forgets a null slot, a decoder can turn one tree into the other.
 
-### 14.2. Kiểm thử cấu trúc bằng serializer chuẩn
+### 14.2. Structural Testing via the Canonical Serializer
 
-Thay vì chỉ so sánh giá trị preorder, có thể dùng chính codec có null để kiểm tra round-trip:
+Rather than comparing value-only preorders, use the null-marked codec itself to test round-trips:
 
 ```python
 def assert_round_trip(root: Node | None) -> None:
@@ -955,78 +955,78 @@ assert_round_trip(Node(7, Node(7), Node(7)))
 assert_round_trip(tree)
 ```
 
-Vì serializer ghi rõ null cho cả hai phía, phép so sánh token cũng kiểm tra **hình dạng** chứ không chỉ giá trị.
+Because the serializer records explicit nulls for both sides, comparing tokens verifies **shape** as well as values.
 
-### 14.3. Thuộc tính về số lượng
+### 14.3. Count Invariants
 
-Với mỗi cây nhị phân có `n` nút:
+For every `n`-node binary tree:
 
-- Có `n` token giá trị.
-- Có `n+1` token null.
-- Tổng `2n+1` token.
-- Sau deserialize, tổng số nút thực vẫn là `n`.
-- Số lá của cây dựng lại phải bằng số lá cây gốc.
+- `n` value tokens.
+- `n+1` null tokens.
+- `2n+1` tokens in total.
+- After deserializing, real node count remains `n`.
+- Leaf count of the reconstructed tree equals leaf count of the original tree.
 
-Nếu số token không đúng, có thể codec đang thiếu null, ghi thừa null hoặc lẫn lộn giữa hai quy ước.
+If token counts diverge, the codec is missing nulls, emitting extra nulls, or mixing conventions.
 
-## 15. Độ phức tạp thời gian và bộ nhớ
+## 15. Time and Memory Complexity
 
-Với `n` nút thực:
+With `n` real nodes:
 
-### 15.1. Thời gian
+### 15.1. Time
 
-Preorder có null ghi mỗi nút thực một lần và mỗi vị trí null một lần. Tổng token `2n+1`, nên thời gian serialization là **Theta(n)**; cây rỗng xử lý trong `O(1)`.
+Null-marked preorder writes each real node once and each null slot once. Total tokens are `2n+1`, so serialization time is **Theta(n)**; empty trees finish in `O(1)`.
 
-Decoder đọc mỗi token đúng một lần và tạo mỗi nút thực đúng một lần, nên thời gian deserialization là **Theta(n)**.
+The decoder reads each token once and allocates each real node once, so deserialization time is **Theta(n)**.
 
-BFS cũng có cùng cận thời gian: mỗi nút thực được đưa ra khỏi hàng đợi một lần và sinh hai token con; null token được xử lý một lần.
+BFS has the same time bound: each real node leaves the queue once and produces two child tokens; each null token is processed once.
 
-### 15.2. Bộ nhớ cho chuỗi và cây khôi phục
+### 15.2. Memory for Token Stream and Reconstructed Tree
 
-- Chuỗi token đầy đủ có `2n+1` phần tử ⇒ `O(n)` bộ nhớ.
-- Cây khôi phục có `n` nút ⇒ `O(n)` bộ nhớ.
-- Preorder đệ quy dùng stack lời gọi `O(h+1)`.
-- BFS dùng hàng đợi `O(w)`, với `w` là số nút lớn nhất trên một mức.
-- Nếu cần giữ cả chuỗi token lẫn cây mới cùng lúc, tổng bộ nhớ là `O(n)` ngoài cấu trúc phụ.
+- Full token stream has `2n+1` elements ⇒ `O(n)` memory.
+- Reconstructed tree has `n` nodes ⇒ `O(n)` memory.
+- Recursive preorder uses `O(h+1)` call stack.
+- BFS uses an `O(w)` queue, where `w` is maximum level width.
+- Holding both the token stream and the rebuilt tree simultaneously takes `O(n)` total beyond auxiliary structures.
 
-Với cây cân bằng/hoàn hảo, `h=O(log n)` và độ rộng mức cuối có thể `Theta(n)`. Với cây đường thẳng, `h=Theta(n)` nhưng `w=1`. Vì vậy preorder và BFS có đặc tính bộ nhớ phụ khác nhau tùy hình dạng.
+For balanced/perfect trees, `h=O(log n)` while bottom-level width can be `Theta(n)`. For linear chains, `h=Theta(n)` while `w=1`. Thus preorder and BFS exhibit different auxiliary space profiles depending on tree shape.
 
-### 15.3. Kích thước byte không nhất thiết là `O(n)` byte
+### 15.3. Byte Size Is Not Necessarily `O(n)` Bytes
 
-Nếu mỗi giá trị có độ dài khác nhau, tổng byte còn phụ thuộc kích thước mã hóa của giá trị. Một cây có `n` nút nhưng mỗi nút chứa chuỗi rất dài sẽ tạo thông điệp lớn hơn nhiều so với `2n+1` token đơn giản.
+If payloads vary in length, total byte size also depends on encoded value sizes. An `n`-node tree storing huge strings per node produces a much larger payload than `2n+1` simple tokens.
 
-Khi ước lượng bộ nhớ hoặc băng thông, hãy tách:
+When estimating memory or bandwidth, separate:
 
-- Số token.
-- Số byte cho marker/dấu phân cách/tag.
-- Số byte cho giá trị.
-- Metadata phiên bản và độ dài.
+- Token count.
+- Bytes for markers/delimiters/tags.
+- Bytes for payloads.
+- Version metadata and lengths.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Pitfall | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ lưu giá trị theo preorder | Mất vị trí con trái/phải và hình dạng cây | Ghi null cho mọi vị trí con rỗng |
-| Dùng null marker có thể trùng giá trị nút | Không phân biệt được dữ liệu và cấu trúc | Dùng token có tag, escape hoặc length-prefix |
-| Dùng preorder decoder cho chuỗi BFS | Đọc sai thứ tự cây con | Gắn tên/phiên bản codec vào định dạng |
-| Quên ghi con phải rỗng sau khi đọc con trái | Parser bị lệch, cây dựng sai | Mỗi nút luôn mã hóa hai vị trí con |
-| Không kiểm tra cuối chuỗi sau khi dựng gốc | Chấp nhận token thừa | Bắt buộc con trỏ đọc bằng số token |
-| Không kiểm tra thiếu token | Lỗi truy cập hoặc cây dựng dở | Kiểm tra biên trước mỗi lần đọc |
-| Xem chuỗi rỗng là cây rỗng dù codec dùng marker | Nhập nhằng giữa dữ liệu thiếu và cây rỗng | Quy định cây rỗng bằng đúng một null token |
-| Tạo con của một token null trong BFS | Hàng đợi phát sinh null vô hạn | Null chỉ ghi marker, không sinh con |
-| Bỏ null cuối mà không đổi hợp đồng decoder | Chuỗi bị cắt cụt có thể bị hiểu sai | Định nghĩa codec lược bỏ riêng hoặc giữ đầy đủ |
-| Giả định giá trị nút phải duy nhất | Loại bỏ dữ liệu trùng hợp lệ | Dùng null marker để bảo toàn cấu trúc |
-| Dùng đệ quy cho cây có chiều sâu không giới hạn | Tràn stack hoặc vượt recursion limit | Dùng parser lặp hoặc giới hạn độ sâu |
-| Serialize đồ thị có chu trình bằng codec cây | Đệ quy vô hạn | Dùng ID/reference và visited map |
-| Không phân biệt chia sẻ nút với hai bản sao cùng giá trị | Mất danh tính đối tượng khi khôi phục | Chọn codec đồ thị nếu cần bảo toàn alias |
-| So sánh hai cây chỉ bằng preorder giá trị | Hai hình dạng khác nhau có thể cho cùng chuỗi | So sánh codec có null hoặc so sánh cấu trúc trực tiếp |
-| Lưu hash code hoặc địa chỉ nút thay cho giá trị/ID ổn định | Không thể khôi phục đáng tin cậy qua tiến trình | Mã hóa dữ liệu và định danh theo hợp đồng bền vững |
+| Saving only preorder values | Loses left/right orientation and shape | Emit null for every empty child slot |
+| Using a null marker that collides with data | Cannot separate payload from structure | Use tagged tokens, escaping, or length-prefixing |
+| Passing BFS tokens to a preorder decoder | Misreads subtree order | Attach codec name/version metadata |
+| Forgetting empty right child after reading left | Parser shifts out of sync and builds wrong tree | Always encode both child slots for each node |
+| Not checking end-of-stream after root finishes | Silently accepts trailing junk | Require read pointer to equal token length |
+| Not checking for missing tokens | Out-of-bounds read or partial tree | Bounds-check before every read |
+| Treating empty string as empty tree in marker codec | Confuses missing data with empty tree | Represent empty tree with one explicit null token |
+| Generating children for null tokens in BFS | Queue spawns infinite nulls | Null emits a marker only, no children |
+| Dropping trailing nulls without updating contract | Truncated streams look valid | Define a separate trimmed codec or keep full stream |
+| Assuming node values must be unique | Rejects valid duplicate payloads | Use null markers to encode structure |
+| Using recursion on unbounded-depth trees | Stack overflow or recursion limit error | Use an iterative parser or depth limit |
+| Serializing a cyclic graph with a tree codec | Infinite recursion | Use IDs/references and a visited map |
+| Confusing shared nodes with identical value copies | Object aliasing lost on recovery | Choose a graph codec when preserving aliases |
+| Comparing two trees solely by value preorder | Differently shaped trees can look equal | Compare null-marked encodings or compare structures directly |
+| Storing hash codes or memory addresses instead of stable IDs | Fails across runs/processes | Serialize data and stable identifiers per contract |
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercises
 
-**Bài 1 — Vì sao cần null?** Vẽ hai cây khác hình dạng nhưng có cùng preorder chỉ chứa giá trị `[1,2]`. Viết chuỗi preorder có null của từng cây.
+**Exercise 1 — Why nulls?** Draw two differently shaped trees with the same value-only preorder `[1,2]`. Write the null-marked preorder for each.
 
-**Bài 2 — Tuần tự hóa.** Với cây:
+**Exercise 2 — Serialization.** For the tree:
 
 ```text
        8
@@ -1036,48 +1036,48 @@ Khi ước lượng bộ nhớ hoặc băng thông, hãy tách:
        6    14
 ```
 
-Hãy viết chuỗi preorder có null marker. Đếm số token giá trị, token null và tổng token.
+write the null-marked preorder sequence. Count value tokens, null tokens, and total tokens.
 
-**Bài 3 — Khôi phục.** Dựng cây từ chuỗi `[5,2,None,None,9,7,None,None,None]`. Vẽ cây kết quả và cho biết số nút, số lá, chiều cao theo cạnh.
+**Exercise 3 — Deserialization.** Reconstruct the tree from `[5,2,None,None,9,7,None,None,None]`. Sketch the resulting tree and state node count, leaf count, and edge height.
 
-**Bài 4 — Đếm null.** Chứng minh cây nhị phân có `n` nút thực có đúng `n+1` vị trí con rỗng. Vì sao tổng token preorder đầy đủ là `2n+1`?
+**Exercise 4 — Counting nulls.** Prove an `n`-node binary tree has exactly `n+1` empty child positions. Why does full preorder have `2n+1` tokens?
 
-**Bài 5 — Token sai.** Phân loại các chuỗi sau là hợp lệ, thiếu token hay thừa token theo preorder-null: (a) `[None]`; (b) `[1,None,None]`; (c) `[1,None]`; (d) `[None,2]`; (e) `[1,None,None,2]`.
+**Exercise 5 — Invalid tokens.** Classify the following preorder-null sequences as valid, truncated, or having trailing tokens: (a) `[None]`; (b) `[1,None,None]`; (c) `[1,None]`; (d) `[None,2]`; (e) `[1,None,None,2]`.
 
-**Bài 6 — Giá trị trùng.** Hai nút trong cây cùng có giá trị `7`. Codec có null marker có khôi phục đúng hai vị trí khác nhau không? Giải thích vì sao không cần khóa giá trị duy nhất.
+**Exercise 6 — Duplicate values.** Two nodes in a tree both have value `7`. Does a null-marked codec recover both distinct positions? Explain why unique keys are unnecessary.
 
-**Bài 7 — BFS.** Viết chuỗi level-order có null đầy đủ cho cây ở Bài 2. Mô tả cách decoder biết mỗi nút cha cần đọc bao nhiêu token con.
+**Exercise 7 — BFS.** Write the full null-marked level-order sequence for Exercise 2's tree. Explain how the decoder knows how many child tokens each parent reads.
 
-**Bài 8 — Kiểm thử parser.** Nêu ít nhất sáu trường hợp kiểm thử gồm cây rỗng, một nút, chỉ con trái, chỉ con phải, giá trị trùng, chuỗi thiếu và chuỗi thừa.
+**Exercise 8 — Parser testing.** List at least six test cases covering empty, single-node, left-only, right-only, duplicates, truncated, and trailing-token inputs.
 
-**Bài 9 — Chi phí.** Với cây `n` nút cao `h` và rộng tối đa `w`, so sánh bộ nhớ phụ của preorder đệ quy và BFS. Khi nào nên chọn parser lặp?
+**Exercise 9 — Cost.** For a tree with `n` nodes, height `h`, and max width `w`, compare auxiliary space of recursive preorder and BFS. When choose an iterative parser?
 
-**Bài 10 — Cây hay đồ thị?** Nếu hai nút cha cùng trỏ tới một đối tượng con, codec preorder-null khôi phục điều gì? Nếu cần giữ việc chia sẻ đúng một đối tượng, phải bổ sung thông tin nào?
+**Exercise 10 — Tree or graph?** If two parent nodes point to the same child object, what does a preorder-null codec reconstruct? What extra info is required to preserve sharing of a single object?
 
-**Bài 11 — Định dạng chuỗi.** Vì sao chuỗi giá trị `"New,York"` gây vấn đề nếu dùng dấu phẩy làm dấu phân cách mà không escape? Nêu hai cách giải quyết.
+**Exercise 11 — String format.** Why does value `"New,York"` cause trouble with unescaped comma delimiters? Name two fixes.
 
-**Bài 12 — Thuộc tính round-trip.** Phát biểu hai tính chất cần kiểm tra cho `serialize` và `deserialize`. Vì sao chỉ so preorder không có null là chưa đủ?
+**Exercise 12 — Round-trip properties.** State the two properties to test for `serialize` and `deserialize`. Why is comparing null-less preorders insufficient?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. Cây A có gốc 1 và con trái 2: `[1,2,#,#,#]`. Cây B có gốc 1 và con phải 2: `[1,#,2,#,#]`.
-2. Preorder: `[8,3,#,6,#,#,10,#,14,#,#]`. Có 5 token giá trị, 6 token null, tổng 11 token.
-3. Cây có gốc 5; con trái 2 là lá; con phải 9 có con trái 7. Có 4 nút, 2 lá (2 và 7), chiều cao 2 cạnh.
-4. Có `2n` vị trí con; cây không rỗng có `n-1` cạnh thật, nên null là `2n-(n-1)=n+1`. Cộng `n` token giá trị được `2n+1` token.
-5. (a) Hợp lệ, cây rỗng. (b) Hợp lệ, một nút. (c) Thiếu token cho con phải. (d) Thừa token sau cây rỗng. (e) Thừa token sau khi cây gốc đã hoàn tất.
-6. Có. Giá trị 7 được ghi ở các vị trí token khác nhau, còn null marker giữ vị trí trái/phải; equality của giá trị không quyết định cấu trúc.
-7. Với cây Bài 2: `[8,3,10,#,6,#,14,#,#,#,#]`. Mỗi nút thực được lấy khỏi queue sẽ tiêu thụ đúng hai token, một cho trái và một cho phải.
-8. Ví dụ: `[None]`; `[1,None,None]`; `[1,2,None,None,None]`; `[1,None,2,None,None]`; `[7,7,None,None,None]`; chuỗi thiếu `[1,None]`; chuỗi thừa `[None,1]`.
-9. Preorder đệ quy dùng `O(h+1)` stack; BFS dùng `O(w)` hàng đợi. Cây sâu có thể làm đệ quy tràn stack, khi đó dùng parser lặp hoặc BFS nếu giới hạn bộ nhớ hàng đợi chấp nhận được.
-10. Codec cây ghi đối tượng con hai lần và decoder tạo hai bản sao độc lập; nó không giữ alias. Cần ID nút và token tham chiếu đến ID, kèm bảng ánh xạ ID→object.
-11. Dấu phẩy trong giá trị bị hiểu nhầm là ranh giới token. Có thể escape dấu phẩy hoặc dùng length-prefix/tagged JSON.
-12. Với cây: `decode(encode(T))` phải bằng `T` về cấu trúc và giá trị. Với chuỗi hợp lệ chuẩn hóa: `encode(decode(S)) = S`. Preorder chỉ giá trị không ghi null nên hai cây trái/phải khác nhau có thể cho cùng chuỗi.
+1. Tree A (root 1, left 2): `[1,2,#,#,#]`. Tree B (root 1, right 2): `[1,#,2,#,#]`.
+2. Preorder: `[8,3,#,6,#,#,10,#,14,#,#]`. 5 value tokens, 6 null tokens, 11 total tokens.
+3. Root 5; left child 2 is a leaf; right child 9 has left child 7. 4 nodes, 2 leaves (2 and 7), edge height 2.
+4. `2n` total child slots; a non-empty tree has `n-1` real edges, leaving `2n-(n-1)=n+1` nulls. Adding `n` value tokens gives `2n+1`.
+5. (a) Valid empty tree. (b) Valid single node. (c) Truncated (missing right child). (d) Trailing token after empty tree. (e) Trailing token after completed root tree.
+6. Yes. Each `7` is written at its own token position while null markers preserve left/right placement; value equality does not determine structure.
+7. For Exercise 2's tree: `[8,3,10,#,6,#,14,#,#,#,#]`. Each real node dequeued consumes two tokens—one for left, one for right.
+8. Examples: `[None]`; `[1,None,None]`; `[1,2,None,None,None]`; `[1,None,2,None,None]`; `[7,7,None,None,None]`; truncated `[1,None]`; trailing `[None,1]`.
+9. Recursive preorder uses `O(h+1)` stack; BFS uses `O(w)` queue. Deep trees can overflow recursion stacks, favoring an iterative parser or BFS if queue width is acceptable.
+10. The tree codec writes the child twice and the decoder creates two separate copies; aliasing is lost. You need node IDs, reference tokens, and an `ID→object` map.
+11. The comma inside the value is misparsed as a token delimiter. Escape commas or use length-prefixing / tagged JSON.
+12. For trees: `decode(encode(T))` equals `T` in structure and values. For valid canonical streams: `encode(decode(S)) = S`. Value-only preorder omits nulls so differing left/right shapes can yield the same string.
 
 </details>
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-**Tuần tự hóa cây phải giữ cả giá trị và hình dạng.** Với cây nhị phân, preorder có null marker dùng quy tắc `Tree := # | Value Tree Tree`. Mỗi nút thực ghi một token giá trị, mỗi vị trí con rỗng ghi một token null; do đó cây có `n` nút tạo đúng `n+1` token null và `2n+1` token tổng cộng. Decoder dùng một con trỏ đọc để dựng cây trái rồi cây phải; khi hoàn tất phải tiêu thụ **đúng toàn bộ chuỗi**.
+**Tree serialization must preserve both values and shape.** For binary trees, null-marked preorder uses the grammar `Tree := # | Value Tree Tree`. Every real node emits one value token and every empty child slot emits one null token; hence an `n`-node tree produces `n+1` null tokens and `2n+1` tokens in total. The decoder uses one read pointer to rebuild left then right, and upon completion must consume **exactly the entire stream**.
 
-BFS cũng có thể ghi đầy đủ hai vị trí con của mỗi nút và khôi phục bằng hàng đợi, nhưng **không dùng decoder BFS cho chuỗi preorder**. Khi thiết kế định dạng thực tế, hãy xác định cách mã hóa giá trị, marker/tag, dấu phân cách, phiên bản và kiểm tra dữ liệu lỗi. Codec cây giả định không có chu trình hoặc chia sẻ nút; nếu cần giữ danh tính và tham chiếu của đồ thị, hãy dùng định dạng ID/reference phù hợp.
+BFS can likewise record both child slots of every node and reconstruct via a queue, though **never feed preorder streams to a BFS decoder**. When designing real formats, specify value encoding, markers/tags, delimiters, versioning, and validation against malformed data. Tree codecs assume no cycles or shared nodes; if graph identity and references must be preserved, use an ID/reference format.

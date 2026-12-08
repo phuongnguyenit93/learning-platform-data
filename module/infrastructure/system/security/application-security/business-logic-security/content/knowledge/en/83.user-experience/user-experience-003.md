@@ -1,69 +1,69 @@
-# Safe retry guidance: Hướng dẫn thử lại thao tác an toàn
+# Safe retry guidance
 
-Trong chương **User Experience**, hướng dẫn retry an toàn giúp người dùng tiếp tục một thao tác khi mất kết nối, timeout hoặc gặp từ chối nghiệp vụ mà không vô tình tạo thêm tác động. Với thanh toán, hoàn tiền, duyệt yêu cầu hoặc sử dụng ưu đãi, một nút “Thử lại” thiếu ngữ nghĩa có thể làm người dùng gửi nhiều lệnh khác nhau trong khi họ chỉ muốn biết kết quả của một lệnh cũ.
+In the **User Experience** chapter, safe retry guidance helps users continue an operation after a connection drop, timeout, or business rejection without accidentally creating additional effects. For payments, refunds, request approvals, or promo redemptions, a "Retry" button lacking semantics can cause users to send multiple distinct commands when they only want to know the outcome of an earlier one.
 
-Đây là vấn đề bảo mật logic nghiệp vụ. Giao diện cần phản ánh đúng trạng thái mà hệ thống biết, còn máy chủ phải bảo vệ quyền theo đối tượng, invariant, state machine, transaction và idempotency. Việc khóa nút trên màn hình chỉ hỗ trợ trải nghiệm, không thay thế những kiểm soát đó.
+This is a business logic security concern. The interface must accurately reflect the state known by the system, while the server must protect object-level permissions, invariants, the state machine, transactions, and idempotency. Disabling buttons on screen only assists UX; it does not replace those controls.
 
-Bài học tập trung vào cách xác định lúc nào được retry, retry cái gì, hướng dẫn bằng câu chữ nào và khi nào phải chuyển sang kiểm tra trạng thái hoặc xác nhận lại ý định.
+This lesson focuses on how to determine when retrying is allowed, what to retry, what wording to guide with, and when to switch to checking status or re-confirming intent.
 
-## 1. Người dùng muốn tiếp tục một ý định, không tạo thêm một lệnh
+## 1. Users want to continue one intent, not create another command
 
-Giả sử người dùng xác nhận thanh toán 250.000 đồng. Server đã thực hiện nhưng response bị mất. Giao diện hiển thị “Có lỗi, thử lại”, đồng thời tạo idempotency key mới mỗi lần bấm. Người dùng có thể bị tính tiền lần nữa dù họ chỉ muốn hoàn thành giao dịch ban đầu.
+Suppose a user confirms a payment of 250,000 VND. The server executes it, but the response is lost. The interface displays "Error, try again" while generating a new idempotency key on every click. The user may be charged again even though they only wanted to finish the original transaction.
 
-Một thiết kế an toàn cần phân biệt:
+A safe design must distinguish:
 
-| Khái niệm | Ví dụ | Vòng đời |
-| --- | --- | --- |
-| Ý định nghiệp vụ | Thanh toán cho một đơn hàng với số tiền đã xác nhận | Giữ nguyên khi chỉ đang tìm kết quả hoặc gửi lại cùng lệnh |
-| Lệnh đã gửi | Nội dung bất biến, idempotency key và phạm vi xác định | Không tự sửa giữa các lần thử |
-| Lượt gửi | Request ban đầu hoặc một lần retry | Có thể có nhiều lượt cho cùng lệnh |
-| Operation phía máy chủ | Bản ghi theo dõi thực thi và kết quả | Là nguồn tra cứu theo hợp đồng của hệ thống |
+| Concept | Example | Lifecycle |
+|---|---|---|
+| Business intent | Paying for an order with the confirmed amount | Remains unchanged when merely seeking the outcome or resending the same command |
+| Submitted command | Immutable payload, idempotency key, and defined scope | Not silently modified between attempts |
+| Submission attempt | Initial request or a retry attempt | There may be multiple attempts for the same command |
+| Server-side operation | Tracking record for execution and outcome | Serves as the lookup source per system contract |
 
-Một lần bấm lại sau timeout thường vẫn thuộc cùng ý định. Ngược lại, thay người nhận, đổi số tiền hoặc chấp nhận một báo giá mới có thể là ý định khác, cần được xem lại và định danh đúng.
+Clicking again after a timeout usually still belongs to the same intent. Conversely, changing the recipient, modifying the amount, or accepting a new quote may represent a different intent, requiring review and proper identification.
 
-Không tự kết luận hai request là cùng ý định chỉ vì chúng có số tiền giống nhau. Cũng không tự coi mỗi lần bấm là một ý định mới. Sự liên kết phải được thiết kế trong luồng thao tác và được máy chủ kiểm chứng.
+Do not automatically conclude two requests share the same intent merely because they have the same amount. Also do not treat every click as a new intent. The linkage must be designed into the workflow and verified by the server.
 
-## 2. Timeout không có nghĩa thao tác thất bại
+## 2. Timeout does not mean the operation failed
 
-Không nhận được response có thể xảy ra tại nhiều thời điểm:
+Failing to receive a response can occur at multiple points:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant UI as Giao diện
-    participant API as Dịch vụ nghiệp vụ
-    participant DB as Kho trạng thái
-    U->>UI: Xác nhận một ý định
-    UI->>API: Gửi lệnh với key K1
-    API->>DB: Commit tác động và receipt
-    API--xUI: Response không đến được client
-    UI->>UI: Chưa rõ kết quả
-    U->>UI: Kiểm tra trạng thái
-    UI->>API: Tra cứu hoặc gửi lại K1 theo hợp đồng
-    API-->>UI: Kết quả của cùng operation
-    UI-->>U: Đã hoàn tất, không tạo lệnh mới
+    participant U as User
+    participant UI as Interface
+    participant API as Business Service
+    participant DB as State Store
+    U->>UI: Confirm an intent
+    UI->>API: Send command with key K1
+    API->>DB: Commit effect and receipt
+    API--xUI: Response fails to reach client
+    UI->>UI: Outcome unknown
+    U->>UI: Check status
+    UI->>API: Look up or resend K1 per contract
+    API-->>UI: Outcome of the same operation
+    UI-->>U: Completed, no new command created
 ```
 
-Client không được suy rằng không nhận response thì server chưa làm gì. Tương tự, người dùng đóng trang hoặc client hủy chờ request không có nghĩa máy chủ đã hủy lệnh.
+The client must not infer that not receiving a response means the server did nothing. Similarly, the user closing the page or the client aborting the request wait does not mean the server cancelled the command.
 
-Cần ít nhất các trạng thái phân biệt:
+At least the following states need to be distinguished:
 
-| Trạng thái biết được | Ý nghĩa | Hướng tiếp tục |
-| --- | --- | --- |
-| Thành công đã xác nhận | Có kết quả hoàn tất đáng tin của lệnh | Hiển thị kết quả, không tạo thêm tác động |
-| Đã tiếp nhận, đang xử lý | Có operation nhưng chưa có kết quả cuối | Theo dõi trạng thái |
-| Chưa xác định kết quả | Có thể đã hoặc chưa thực hiện | Đối soát hoặc retry cùng lệnh nếu hợp đồng hỗ trợ |
-| Bị từ chối, đã xác nhận chưa áp dụng | Điều kiện nghiệp vụ không cho phép | Sửa điều kiện hợp lệ và xem lại ý định |
-| Lỗi kỹ thuật, đã xác nhận chưa áp dụng | Không có tác động trong phạm vi đã xác định | Retry theo điều kiện của lệnh |
-| Không đủ quyền truy cập | Người gọi không được tiếp tục hoặc xem kết quả | Giữ ranh giới quyền, không đoán kết quả lệnh cũ |
+| Known state | Meaning | Next step |
+|---|---|---|
+| Confirmed success | Reliable completion outcome exists for the command | Display outcome, create no further effects |
+| Accepted, processing | Operation exists without a final outcome yet | Track status |
+| Outcome undetermined | May or may not have executed | Reconcile or retry same command if contract supports it |
+| Rejected, confirmed not applied | Business conditions do not allow it | Fix valid conditions and review intent |
+| Technical error, confirmed not applied | No effect within defined scope | Retry according to command conditions |
+| Insufficient access permission | Caller is not allowed to continue or view outcome | Enforce permission boundaries, do not guess old command outcome |
 
-Một phản hồi bị từ chối quyền không chứng minh operation chưa từng thành công. Người dùng có thể vừa mất quyền trong khi lệnh cũ đã hoàn tất. Giao diện không nên chuyển trường hợp này thành lời mời thực hiện lại dưới tài khoản khác.
+A permission-denied response does not prove the operation never succeeded. The user may have just lost permission while the old command already completed. The interface should not turn this case into an invitation to re-execute under another account.
 
-## 3. Hợp đồng giữa giao diện và máy chủ
+## 3. Contract between interface and server
 
-Giao diện không thể tự suy ra retry an toàn chỉ từ HTTP status hoặc câu chữ lỗi. Máy chủ nên cung cấp mã ổn định, trạng thái thực thi nếu biết và hướng phục hồi trong phạm vi được phép.
+The interface cannot deduce safe retries solely from HTTP statuses or error wording. The server should provide stable codes, execution state if known, and recovery guidance within permitted scope.
 
-Ví dụ một operation đang chạy:
+Example of a running operation:
 
 ```json
 {
@@ -80,85 +80,85 @@ Ví dụ một operation đang chạy:
 }
 ```
 
-Đây là hợp đồng minh họa. `nextCheckAfterMs` là hướng dẫn cho việc kiểm tra trạng thái, không phải quyền thực hiện thêm một lệnh. Nếu server không có operation bền vững hoặc không biết kết quả, không nên bịa operation ID hay trạng thái đang xử lý.
+This is an illustrative contract. `nextCheckAfterMs` is guidance for status checks, not permission to execute another command. If the server lacks a durable operation or does not know the outcome, it should not fabricate an operation ID or a processing state.
 
-Có thể định nghĩa các chế độ phục hồi hữu hạn:
+Finite recovery modes can be defined:
 
-| Chế độ | Ý nghĩa |
-| --- | --- |
-| `STATUS_ONLY` | Chỉ tra cứu operation đã có, không gửi thêm lệnh ghi |
-| `SAME_COMMAND` | Được gửi lại cùng key và nội dung theo bảo đảm của API |
-| `REVIEW_REQUIRED` | Phải đọc lại thông tin và xem lại ý định trước khi tiếp tục |
-| `NO_AUTOMATIC_RETRY` | Không có retry tự động được hỗ trợ cho tình huống này |
+| Mode | Meaning |
+|---|---|
+| `STATUS_ONLY` | Only look up existing operation; send no additional write commands |
+| `SAME_COMMAND` | Permitted to resend same key and payload per API guarantees |
+| `REVIEW_REQUIRED` | Must reload information and review intent before continuing |
+| `NO_AUTOMATIC_RETRY` | No automatic retry is supported for this scenario |
 
-Các tên trên là lựa chọn thiết kế, không phải chuẩn bắt buộc. Cần công bố rõ ý nghĩa và hành vi khi client gặp mã chưa nhận diện được. Với thao tác nhạy cảm, không nên mặc định mã lạ đồng nghĩa được gửi lại.
+The names above are design choices, not mandatory standards. Publish clear meanings and behavior when the client encounters an unrecognized code. For sensitive operations, do not default unknown codes to resending.
 
-`retryMode` cũng không thay thế guard phía máy chủ. Mỗi lượt retry vẫn phải được xác thực, kiểm tra quyền theo đối tượng và giữ các invariant. Một client bị sửa có thể bỏ qua mọi hướng dẫn trên màn hình.
+`retryMode` also does not replace server-side guards. Every retry attempt must still be authenticated, checked for object-level permissions, and uphold invariants. A tampered client can ignore any on-screen guidance.
 
-## 4. Bảng quyết định: khi nào thử lại, khi nào kiểm tra trạng thái?
+## 4. Decision table: when to retry, when to check status?
 
-| Tình huống | Hành vi giao diện phù hợp | Điều cần tránh |
-| --- | --- | --- |
-| Truy vấn chỉ đọc thực sự bị lỗi tạm thời | Có thể retry có giới hạn sau khi xác thực và theo hợp đồng | Không mặc định mọi endpoint dùng GET đều không có tác động |
-| Timeout sau khi gửi lệnh ghi | Kiểm tra trạng thái; hoặc gửi lại cùng lệnh nếu API bảo đảm an toàn | Tạo key mới vì chưa thấy response |
-| Đã tiếp nhận công việc nền | Theo dõi operation | Hiển thị hoàn tất khi chỉ mới vào hàng đợi |
-| Xung đột idempotency key với payload | Dừng gửi tự động, kiểm tra liên kết key và ý định | Đổi key tự động để vượt xung đột |
-| Phiên bản đối tượng đã cũ | Đọc lại và yêu cầu xem lại thông tin liên quan | Tự tăng expected version rồi gửi lại thao tác nhạy cảm |
-| Báo giá thay đổi | Lấy báo giá mới và cho người dùng xác nhận nếu cần | Tự chấp nhận giá khác với ý định ban đầu |
-| Chưa phê duyệt | Hướng tới luồng phê duyệt nếu được phép | Thử endpoint khác hoặc thêm cờ đã duyệt |
-| Phiên đăng nhập hết hạn | Xác thực lại, xác minh cùng tài khoản và tenant, sau đó phục hồi theo trạng thái | Gửi lệnh cũ sang một ngữ cảnh danh tính khác |
-| Vượt giới hạn tần suất | Chờ theo hướng dẫn rồi tiếp tục trong ngân sách retry | Gửi từ nhiều tab hoặc sinh key mới để né giới hạn |
-| Quyền đã bị thu hồi | Thông báo phù hợp và dừng đường truy cập không được phép | Dùng receipt hoặc URL cũ để vượt quyền |
-| Đã có receipt thành công | Hiển thị kết quả của operation cũ | Hiểu replay là thất bại và gửi một ý định mới |
+| Scenario | Appropriate UI behavior | What to avoid |
+|---|---|---|
+| Truly read-only query hits transient error | May retry boundedly after auth and per contract | Do not assume every GET endpoint has no side effects |
+| Timeout after sending write command | Check status; or resend same command if API guarantees safety | Generating a new key because no response arrived |
+| Background job accepted | Track operation | Showing completed when only queued |
+| Idempotency key conflicts with payload | Stop automatic sending; check key-intent binding | Rotating keys automatically to bypass conflict |
+| Object version is stale | Reload and require reviewing relevant details | Auto-incrementing expected version and resending sensitive action |
+| Quote changed | Fetch new quote and let user confirm if needed | Silently accepting a price different from initial intent |
+| Not yet approved | Guide toward approval flow if permitted | Trying another endpoint or adding an approved flag |
+| Login session expired | Re-authenticate, verify same account and tenant, then recover by status | Sending old command into a different identity context |
+| Rate limit exceeded | Wait as guided then continue within retry budget | Sending from multiple tabs or generating new keys to evade limits |
+| Permission revoked | Show appropriate message and halt unauthorized access path | Using stale receipt or URL to bypass permissions |
+| Successful receipt already exists | Display outcome of old operation | Treating replay as failure and sending a new intent |
 
-HTTP 5xx, 429 hoặc lỗi mạng không tự chứng minh thao tác chưa áp dụng. Ngay cả khi một lượt bị chặn sớm, lệnh tương ứng cũng có thể đã được thực hiện bởi một lượt trước đó. Quyết định cần dựa trên trạng thái operation và hợp đồng của API.
+HTTP 5xx, 429, or network errors do not by themselves prove an operation was not applied. Even if one attempt is blocked early, the corresponding command might already have been executed by a previous attempt. Decisions must rely on operation state and the API contract.
 
-Đối với retry cùng lệnh, kết quả chưa rõ không bắt buộc luôn phải chờ người dùng. Nếu máy chủ có bảo đảm idempotency phù hợp và cho phép, client có thể tự gửi lại cùng key, cùng nội dung với giới hạn rõ ràng. Điều không an toàn là suy đoán bảo đảm đó khi API chưa cung cấp.
+For same-command retries, an undetermined outcome does not always require waiting for the user. If the server provides appropriate idempotency guarantees and allows it, the client can automatically resend the same key and payload within explicit bounds. What is unsafe is assuming that guarantee when the API does not provide it.
 
-## 5. Thiết kế trạng thái giao diện theo bằng chứng
+## 5. Evidence-based UI state design
 
-Một mô hình minh họa:
+An illustrative model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> REVIEW
-    REVIEW --> SUBMITTING: Xác nhận và gửi một lệnh
-    SUBMITTING --> SUCCEEDED: Có kết quả thành công
-    SUBMITTING --> PENDING: Đã tiếp nhận, chưa xong
-    SUBMITTING --> UNKNOWN: Mất phản hồi hoặc chưa rõ kết quả
-    SUBMITTING --> NOT_APPLIED: Từ chối hoặc lỗi đã xác nhận chưa áp dụng
-    PENDING --> CHECKING: Kiểm tra trạng thái
-    UNKNOWN --> CHECKING: Đối soát
-    CHECKING --> SUCCEEDED: Kết quả hoàn tất
-    CHECKING --> PENDING: Vẫn đang xử lý
-    CHECKING --> UNKNOWN: Chưa có kết luận
-    CHECKING --> NOT_APPLIED: Xác nhận chưa áp dụng
-    NOT_APPLIED --> REVIEW: Xem lại điều kiện và ý định
+    REVIEW --> SUBMITTING: Confirm and send one command
+    SUBMITTING --> SUCCEEDED: Success outcome received
+    SUBMITTING --> PENDING: Accepted, not yet finished
+    SUBMITTING --> UNKNOWN: Response lost or outcome unclear
+    SUBMITTING --> NOT_APPLIED: Rejected or error confirmed not applied
+    PENDING --> CHECKING: Check status
+    UNKNOWN --> CHECKING: Reconcile
+    CHECKING --> SUCCEEDED: Completion outcome
+    CHECKING --> PENDING: Still processing
+    CHECKING --> UNKNOWN: No conclusion yet
+    CHECKING --> NOT_APPLIED: Confirmed not applied
+    NOT_APPLIED --> REVIEW: Review conditions and intent
 ```
 
-Sơ đồ lược bỏ các nhánh quyền truy cập để dễ đọc. Nếu không được phép xem operation, giao diện cần trạng thái chặn truy cập riêng; không gán nó thành `NOT_APPLIED`.
+The diagram omits permission branches for readability. If viewing the operation is not permitted, the interface needs a dedicated access-blocked state; do not classify it as `NOT_APPLIED`.
 
-Một số nguyên tắc quan trọng:
+Important principles:
 
-- `SUBMITTING` nghĩa là đang chờ kết quả gửi, không phải đã thành công.
-- `PENDING` cần bằng chứng đã tiếp nhận; `UNKNOWN` phản ánh thiếu kết luận.
-- `SUCCEEDED` của một lệnh đã hoàn tất không bị một lỗi mạng đến muộn hạ xuống thất bại.
-- Người dùng rời trang không tự tạo chuyển tiếp hủy ở máy chủ.
-- Tỷ lệ tiến độ chỉ nên xuất hiện khi có nguồn dữ liệu thực tế; spinner không nên bị diễn giải thành phần trăm hoàn thành giả.
+- `SUBMITTING` means waiting for submission result, not succeeded.
+- `PENDING` requires evidence of acceptance; `UNKNOWN` reflects lack of conclusion.
+- `SUCCEEDED` for a completed command must not be downgraded to failure by a late-arriving network error.
+- Leaving the page does not automatically trigger a cancellation transition on the server.
+- Progress percentages should only appear when backed by real data; a spinner should not be misrepresented as a fake completion percentage.
 
-### 5.1. Response đến lệch thứ tự
+### 5.1. Out-of-order responses
 
-Giả sử lượt gửi đầu đã thành công nhưng response chậm. Lượt kiểm tra tiếp theo timeout và được giao diện xử lý trước. Khi response thành công của lượt đầu đến, đó vẫn có thể là bằng chứng hợp lệ về kết quả operation.
+Suppose the first attempt succeeds, but its response is slow. A subsequent status check times out and is processed by the UI first. When the success response from the first attempt arrives, it can still be valid evidence of the operation's outcome.
 
-Không dùng riêng số thứ tự request phía client để quyết định response nào phản ánh trạng thái nghiệp vụ mới hơn. Cần đối chiếu operation ID, ngữ cảnh, trạng thái và phiên bản trạng thái do máy chủ cấp nếu có.
+Do not rely solely on client-side request sequence numbers to decide which response reflects the newer business state. Match against operation ID, context, state, and server-issued state version if available.
 
-Nếu server cung cấp `statusVersion` tăng theo thay đổi operation, client có thể dùng nó theo hợp đồng để tránh áp dụng snapshot cũ. Nếu không có bảo đảm thứ tự như vậy, ít nhất không được hạ một kết quả cuối đã xác nhận thành “chưa rõ” chỉ do một quan sát mạng cũ hoặc kém thông tin hơn.
+If the server provides a `statusVersion` that increments with operation changes, the client can use it per contract to avoid applying stale snapshots. Without such ordering guarantees, at minimum do not downgrade a confirmed final outcome to "unknown" solely due to an older or less informative network observation.
 
-Snapshot hiện tại của đơn hàng và kết quả của lệnh cũng là hai loại dữ liệu khác nhau. Một lệnh thanh toán thành công trước đó không có nghĩa mọi trường của đơn hàng hiện tại vẫn giống thời điểm thanh toán.
+The current snapshot of an order and the outcome of a command are also two different kinds of data. A previously successful payment command does not mean every field on the current order remains identical to the time of payment.
 
-## 6. Giữ nguyên lệnh khi retry
+## 6. Keeping the command unchanged on retry
 
-Khi người dùng xác nhận một ý định, client có thể tạo một bản lệnh bất biến:
+When a user confirms an intent, the client can construct an immutable command record:
 
 ```text
 SubmittedIntent:
@@ -169,72 +169,72 @@ SubmittedIntent:
     idempotencyKey
     immutableCommand
     localCommandFingerprint
-    operationId nếu đã biết
+    operationId if known
     latestKnownOperationState
     retryBudgetState
 ```
 
-Đây là mô hình dữ liệu phía client. `localCommandFingerprint` chỉ giúp phát hiện client đã vô tình đổi nội dung; máy chủ phải tự tính fingerprint tin cậy và thực thi ràng buộc của mình.
+This is a client-side data model. `localCommandFingerprint` only helps catch accidental client-side modifications; the server must compute a trusted fingerprint independently and enforce its own constraints.
 
-### 6.1. Một ý định, một key trong phạm vi được hỗ trợ
+### 6.1. One intent, one key within supported scope
 
-Mỗi lượt gửi cùng lệnh dùng lại key và nội dung. Correlation ID của từng request có thể mới để phục vụ điều tra, nhưng không biến nó thành một lệnh nghiệp vụ mới.
+Each attempt of the same command reuses the key and payload. A per-request correlation ID can be new for investigation, without turning it into a new business command.
 
-Nếu sửa số tiền, người nhận, đối tượng hoặc expected version có ý nghĩa, không tiếp tục gửi dưới key đã ràng buộc. Trước hết xác định kết quả ý định cũ và xem thay đổi có phải một ý định mới hợp lệ hay không.
+If modifying the amount, recipient, object, or meaningful expected version, do not continue sending under the bound key. First determine the outcome of the old intent and verify whether the change constitutes a valid new intent.
 
-Trong lúc operation cũ chưa rõ kết quả, người dùng có thể được sửa một bản nháp riêng nếu sản phẩm hỗ trợ. Bản nháp không được âm thầm thay thế payload bất biến đang được retry. Việc gửi bản nháp thành lệnh mới cần tuân thủ quy tắc về operation cũ và xác nhận ý định mới.
+While the old operation's outcome is unclear, the user may be allowed to edit a separate draft if the product supports it. The draft must not silently replace the immutable payload being retried. Submitting the draft as a new command must follow rules regarding the old operation and confirm the new intent.
 
-### 6.2. Reload hoặc đóng ứng dụng không được làm mất khả năng đối soát
+### 6.2. Reloading or closing the app must not lose reconciliation capability
 
-Có thể lưu tối thiểu tham chiếu operation, key hoặc dữ liệu liên kết cần thiết để tiếp tục sau reload, phù hợp mức nhạy cảm và chính sách lưu trữ. Không mặc định lưu toàn bộ body thanh toán, dữ liệu cá nhân hay token đăng nhập trong kho lưu client.
+Minimal references such as operation reference, key, or necessary linkage data may be stored to resume after reload, aligned with sensitivity and storage policies. Do not default to storing full payment bodies, personal data, or login tokens in client storage.
 
-Nếu chỉ lưu operation ID, có thể yêu cầu xác thực và đọc lại trạng thái từ máy chủ trước khi phục hồi màn hình. Nếu cần retry lại payload, phải có cách khôi phục chính xác nội dung đã gửi; không ghép lệnh từ các trường form hiện tại đã thay đổi.
+If only the operation ID is stored, re-authentication and reading status from the server may be required before restoring the screen. If the payload must be retried, there must be a way to restore the exact submitted content; do not assemble a command from modified current form fields.
 
-Dữ liệu local có thể bị sửa hoặc mất. Nó hỗ trợ trải nghiệm, không phải nguồn cấp quyền hoặc bằng chứng duy nhất một lệnh chưa thực hiện.
+Local data can be tampered with or lost. It assists UX, not as an authority source or sole proof that a command has not executed.
 
-### 6.3. Thay tài khoản hoặc tenant phải đổi ngữ cảnh giao diện
+### 6.3. Switching accounts or tenants must switch UI context
 
-Một pending operation của tài khoản A không được tự xuất hiện với đầy đủ dữ liệu khi người dùng đăng nhập tài khoản B. Các tác vụ poll hoặc retry phải dừng hoặc bị tách khỏi ngữ cảnh hiển thị khi đổi tài khoản, tenant hay đăng xuất.
+A pending operation of account A must not automatically appear with full details when the user logs into account B. Poll or retry tasks must stop or be detached from the display context upon switching accounts, tenants, or logging out.
 
-Không gửi lại lệnh của A dưới danh tính B. Namespace idempotency có thể khác, khiến cùng key không còn bảo vệ cùng một operation. Máy chủ vẫn cần invariant nghiệp vụ, nhưng giao diện phải tránh tạo đường sai này ngay từ đầu.
+Do not resend account A's command under account B's identity. Idempotency namespaces may differ, causing the same key to no longer protect the same operation. The server still needs business invariants, but the UI must avoid creating this wrong path from the start.
 
-Khi khôi phục đúng ngữ cảnh, cần kiểm tra quyền hiện tại trước khi hiện chi tiết hoặc tiếp tục. Không xem dữ liệu đã cache là quyền đọc vĩnh viễn.
+When restoring the right context, re-verify current permissions before displaying details or continuing. Do not treat cached data as permanent read authority.
 
-## 7. Hướng dẫn bằng câu chữ và hành động cụ thể
+## 7. Guiding with concrete wording and actions
 
-Thông báo nên nói điều đã biết và đưa ra một bước tiếp theo phù hợp. Không đổ lỗi cho người dùng hoặc khẳng định thất bại khi kết quả còn mơ hồ.
+Messages should state what is known and offer an appropriate next step. Do not blame the user or assert failure when the outcome remains ambiguous.
 
-| Tình huống | Câu chữ minh họa | Hành động chính |
-| --- | --- | --- |
-| Chưa rõ kết quả thanh toán | “Chưa xác định được kết quả thanh toán. Hãy kiểm tra trạng thái trước khi gửi lệnh mới.” | Kiểm tra trạng thái |
-| Operation đã được tiếp nhận | “Yêu cầu đã được tiếp nhận và đang xử lý.” | Xem tiến độ |
-| Retry nhận lại thành công | “Thanh toán đã hoàn tất. Đây là kết quả của yêu cầu trước.” | Xem chi tiết |
-| Phiên bản đối tượng thay đổi | “Thông tin đã thay đổi. Hãy xem lại trước khi xác nhận.” | Tải thông tin mới |
-| Báo giá không còn hợp lệ | “Báo giá đã thay đổi. Hãy kiểm tra giá mới trước khi tiếp tục.” | Xem báo giá |
-| Đã xác nhận chưa thực hiện, được phép retry | “Thao tác chưa được thực hiện. Bạn có thể thử lại cùng yêu cầu.” | Thử lại yêu cầu |
-| Chưa có quyền tiếp tục | “Bạn hiện không thể tiếp tục thao tác này.” | Hướng hỗ trợ được phép |
+| Scenario | Illustrative wording | Primary action |
+|---|---|---|
+| Payment outcome unclear | "Payment outcome could not be determined. Please check status before sending a new command." | Check status |
+| Operation accepted | "Request has been received and is being processed." | View progress |
+| Retry received prior success | "Payment completed. This is the result of your previous request." | View details |
+| Object version changed | "Information has changed. Please review before confirming." | Load new info |
+| Quote no longer valid | "Quote has changed. Please check the new price before continuing." | View quote |
+| Confirmed not executed, retry permitted | "Action was not executed. You can retry the same request." | Retry request |
+| Lacks permission to continue | "You cannot continue this action right now." | Permitted support guidance |
 
-Các câu trên chỉ phù hợp khi máy chủ cung cấp căn cứ tương ứng. Không hiển thị “thao tác chưa được thực hiện” chỉ vì JavaScript nhận một lỗi kết nối.
+The sentences above are only appropriate when the server provides the corresponding basis. Do not show "action was not executed" merely because JavaScript caught a connection error.
 
-### 7.1. Nút phải mô tả đúng việc sẽ làm
+### 7.1. Buttons must accurately describe what they will do
 
-“Kiểm tra trạng thái” không được âm thầm gọi endpoint tạo thanh toán mới. “Thử lại yêu cầu” phải giữ đúng key và payload khi hợp đồng yêu cầu. “Tạo yêu cầu mới” cần thể hiện rõ đang tạo một ý định khác.
+"Check status" must not silently call an endpoint that creates a new payment. "Retry request" must preserve the exact key and payload when required by contract. "Create new request" must make clear that a distinct intent is being created.
 
-Ở màn hình xem lại, hiển thị đủ đối tượng, số tiền, người nhận hoặc phạm vi cần người dùng xác nhận. Không lấy message lỗi đã dịch rồi phân tích ngược thành số tiền cho request tiếp theo; dữ liệu lệnh phải giữ kiểu và nguồn xác định.
+On the review screen, display enough object, amount, recipient, or scope details for the user to confirm. Do not parse a translated error message back into an amount for the next request; command data must retain typed, deterministic sources.
 
-Không cần bắt người dùng xác nhận lại mọi lần truyền lại cùng lệnh đã được bảo đảm idempotency. Xác nhận lại có giá trị khi điều kiện nghiệp vụ hoặc ý định đã thay đổi, thay vì tạo thêm ma sát cho một retry kỹ thuật không đổi nội dung.
+There is no need to force users to re-confirm every retransmission of the same idempotency-protected command. Re-confirmation is valuable when business conditions or intent have changed, rather than adding friction to a technical retry with unchanged content.
 
-### 7.2. Tránh một ngõ cụt khi không thể tự đối soát
+### 7.2. Avoid dead ends when self-reconciliation is impossible
 
-Nếu không thể lấy trạng thái, giao diện nên giữ thông tin chưa rõ, cho phép kiểm tra sau và cung cấp mã tham chiếu hỗ trợ an toàn. Không biến việc hết ngân sách retry tự động thành một kết luận thất bại nghiệp vụ.
+If status cannot be retrieved, the UI should preserve the undetermined notice, allow checking later, and provide a safe support reference code. Do not turn exhausting the automatic retry budget into a business failure conclusion.
 
-Hướng hỗ trợ không nên yêu cầu người dùng gửi token, cookie hoặc dữ liệu xác thực. Correlation ID hoặc operation ID là tham chiếu; người hỗ trợ vẫn phải được cấp quyền để đọc thông tin liên quan.
+Support guidance should not ask users to send tokens, cookies, or authentication credentials. Correlation IDs or operation IDs are references; support staff must still be authorized to read the related info.
 
-## 8. Giới hạn retry tự động và tải hệ thống
+## 8. Automatic retry limits and system load
 
-Ngay cả khi retry không tạo tác động trùng, việc gửi quá nhiều vẫn có thể làm quá tải dịch vụ quyền, database và kho receipt. Cần có ngân sách cho số lượt, tổng thời gian và số request đang chạy.
+Even when retries do not create duplicate effects, sending too many can still overload authorization services, databases, and receipt stores. Budgets are needed for attempt count, total duration, and concurrent in-flight requests.
 
-Một công thức backoff minh họa:
+An illustrative backoff formula:
 
 ```text
 cap(k) = min(maxDelay, baseDelay * 2^k)
@@ -242,34 +242,34 @@ jitterDelay = random(0, cap(k))
 actualDelay = max(serverMinimumWait, jitterDelay)
 ```
 
-`k` là số lần retry đã lên lịch theo quy ước của client. Jitter giúp nhiều client không cùng gửi lại ở một thời điểm. Nếu thời gian chờ tối thiểu server đưa ra vượt ngân sách tự động còn lại, dừng tự động và thông báo bước tiếp theo; không dùng trần chờ của client để gửi sớm hơn mốc server yêu cầu.
+`k` is the number of scheduled retries per client convention. Jitter prevents many clients from resending simultaneously. If the server-supplied minimum wait exceeds the remaining automatic budget, stop automatic retries and show the next step; do not use the client cap to send earlier than the server's required wait.
 
-Các giới hạn nên bao gồm:
+Limits should include:
 
-- Số lượt gửi lại tối đa cho một lệnh theo chính sách client.
-- Tổng thời gian phục hồi tự động.
-- Tối đa một lượt gửi cùng lệnh đang chờ ở một bộ điều khiển client.
-- Nhịp poll trạng thái độc lập với retry lệnh ghi.
-- Dừng hoặc tạm hoãn khi offline, đổi ngữ cảnh hoặc hết quyền.
-- Chính sách phục hồi khi trở lại online, tránh xả đồng loạt mọi lệnh cũ.
+- Maximum retry attempts for a command per client policy.
+- Total automatic recovery duration.
+- At most one in-flight submission of the same command per client controller.
+- Status polling cadence independent of write command retries.
+- Stopping or pausing when offline, switching context, or losing permission.
+- Recovery policy when coming back online, avoiding bursting all stale commands at once.
 
-Các giới hạn phía client phục vụ trải nghiệm và giảm tải. Máy chủ vẫn cần rate limit, quota và kiểm soát chống lạm dụng vì client có thể bị sửa hoặc có nhiều thiết bị cùng gửi.
+Client-side limits serve UX and load reduction. The server still needs rate limits, quotas, and anti-abuse controls because clients can be modified or multiple devices can send concurrently.
 
-### 8.1. Tránh nhân retry qua nhiều tầng
+### 8.1. Avoid multiplying retries across layers
 
-Nếu giao diện, SDK và gateway mỗi tầng đều tạo tối đa ba lượt gửi cho một lần nhận vào, trường hợp xấu có thể tạo tới 27 lượt ở tầng sau. Dù idempotency chặn tác động lặp, chi phí xử lý vẫn bị nhân lên.
+If the UI, SDK, and gateway each attempt up to three sends per incoming call, the worst case can generate 27 attempts downstream. Even if idempotency blocks duplicate effects, processing costs multiply.
 
-Cần biết tầng nào sở hữu retry, tầng nào chỉ chuyển tiếp lỗi và ngân sách tổng thể là gì. Các retry nội bộ trong một lượt xử lý không nên được trình bày như nhiều ý định mới của người dùng.
+It must be clear which layer owns retries, which layers only forward errors, and what the overall budget is. Internal retries within one handling pass should not be presented as multiple new user intents.
 
-### 8.2. Nhiều tab hoặc nhiều thiết bị
+### 8.2. Multiple tabs or multiple devices
 
-Client có thể phối hợp giữa các tab để tránh gửi lặp, nhưng cơ chế này chỉ là hỗ trợ. Tab có thể crash, khóa local có thể hết hạn hoặc thiết bị khác vẫn gửi cùng lúc.
+Clients can coordinate across tabs to avoid duplicate sends, but this mechanism is only assistive. Tabs can crash, local locks can expire, or another device can send at the same time.
 
-Không dựa vào một biến `isSubmitting` trong trình duyệt để chứng minh thao tác chỉ thực hiện một lần. Ràng buộc key, ý định nghiệp vụ, phiên bản đối tượng và transaction ở máy chủ phải giữ đúng khi nhiều request thật sự chạy đồng thời.
+Do not rely on an `isSubmitting` variable in the browser to prove an operation executes only once. Key bindings, business intent, object versions, and server-side transactions must hold true when multiple requests genuinely run concurrently.
 
-## 9. Một bộ điều khiển retry minh họa
+## 9. An illustrative retry controller
 
-Mã giả dưới đây chỉ mô tả quyết định của client, không phải mã Java hay JavaScript hoàn chỉnh:
+The pseudocode below describes only client decisions; it is not complete Java or JavaScript code:
 
 ```text
 onRetryRequested(intent, activeContext):
@@ -309,94 +309,94 @@ onRetryRequested(intent, activeContext):
     )
 ```
 
-`immutableCommandStillMatches` chỉ ngăn lỗi client. Nó không làm dữ liệu trở nên tin cậy đối với máy chủ. Request đến nơi vẫn phải được xác thực và kiểm tra lại đầy đủ.
+`immutableCommandStillMatches` only prevents client bugs. It does not make the data trusted by the server. Incoming requests must still be authenticated and fully re-verified.
 
-Việc hết hạn retry window phải dựa trên hợp đồng hỗ trợ của server và dữ liệu theo dõi phù hợp. Nếu không biết bảo đảm còn hiệu lực không, không tự coi key là mới để thực hiện lại. Chuyển sang đối soát hoặc hướng hỗ trợ thích hợp.
+Retry window expiration must rely on server-supported contracts and appropriate tracking data. If it is unknown whether the guarantee still holds, do not treat the key as fresh to re-execute. Switch to reconciliation or appropriate support guidance.
 
-Khi nhận response, bộ điều khiển cần kiểm tra nó thuộc đúng ngữ cảnh và operation, rồi cập nhật trạng thái theo bằng chứng. Không áp dụng response của tài khoản cũ vào màn hình tài khoản mới. Cũng không bỏ mất một kết quả thành công hợp lệ chỉ vì response đó đến từ lượt gửi có số thứ tự nhỏ hơn.
+When receiving a response, the controller must verify it belongs to the right context and operation, then update state based on evidence. Do not apply an old account's response to a new account's screen. Also do not discard a valid success outcome just because it arrived from an attempt with a smaller sequence number.
 
-## 10. Hủy thao tác là một nghiệp vụ riêng
+## 10. Cancellation is a separate business operation
 
-Người dùng có thể muốn dừng chờ, rời trang hoặc hủy operation. Ba hành động này khác nhau:
+Users may want to stop waiting, leave the page, or cancel the operation. These three actions differ:
 
-| Hành động | Điều thực sự được yêu cầu |
-| --- | --- |
-| Dừng chờ ở client | Không tiếp tục chờ response tại màn hình hiện tại |
-| Rời trang | Đóng hoặc đổi giao diện |
-| Gửi lệnh hủy | Yêu cầu máy chủ chuyển operation theo quy tắc hủy |
+| Action | What is actually requested |
+|---|---|
+| Stop waiting on client | Do not continue waiting for response on current screen |
+| Leave page | Close or switch interface |
+| Submit cancel command | Request server to transition operation per cancellation rules |
 
-Chỉ hành động thứ ba mới có thể dẫn tới hủy ở hệ thống, nếu operation còn ở trạng thái cho phép. Máy chủ có thể đã qua mốc cam kết hoặc bên ngoài đã tiếp nhận tác động.
+Only the third action can lead to system cancellation, if the operation is still in an allowed state. The server may have passed the commit point or an external party may already have accepted the effect.
 
-Không hiển thị “Đã hủy” ngay khi người dùng đóng hộp thoại đang gửi. Nếu đã gửi lệnh hủy nhưng chưa có kết luận, có thể cần trạng thái “Đã yêu cầu hủy” và tiếp tục tra cứu.
+Do not display "Cancelled" immediately when the user closes a submitting dialog. If a cancel command has been sent without conclusion yet, a "Cancellation requested" state and continued lookup may be needed.
 
-Lệnh hủy cũng cần quyền theo đối tượng, chống lặp và kiểm soát phiên bản thích hợp. Trong race giữa hoàn tất và hủy, response phải phản ánh chuyển tiếp thực tế đã thắng. Không retry lệnh gốc chỉ vì lệnh hủy bị từ chối; trước hết phải xác định trạng thái operation.
+Cancel commands also need object-level permissions, anti-duplication, and appropriate version control. In a race between completion and cancellation, the response must reflect whichever transition actually won. Do not retry the original command just because the cancel command was rejected; determine the operation's state first.
 
-Nếu có bù trừ sau một tác động đã xảy ra, giao diện cần mô tả quy trình đó riêng. Đang bù trừ không đồng nghĩa chưa từng thực hiện.
+If compensation occurs after an effect has already happened, the UI needs to describe that process separately. Undergoing compensation does not mean never executed.
 
-## 11. Khả năng tiếp cận, thông tin nhạy cảm và quan sát
+## 11. Accessibility, sensitive info, and observability
 
-### 11.1. Trạng thái cần hiểu được mà không chỉ dựa vào màu
+### 11.1. Status must be understandable without relying solely on color
 
-Hiển thị trạng thái bằng văn bản rõ ràng, có nhãn hành động cụ thể và hỗ trợ cách sử dụng bằng bàn phím. Khi poll cập nhật, tránh liên tục giật focus hoặc lặp thông báo gây khó sử dụng.
+Display status in clear text, with specific action labels and keyboard support. During polling updates, avoid repeatedly stealing focus or repeating announcements that disrupt usability.
 
-Thông báo cho công cụ hỗ trợ cần phản ánh thay đổi có ý nghĩa, chẳng hạn từ đang xử lý sang hoàn tất, thay vì đọc lại cùng một câu mỗi lần poll. Không chỉ dùng màu đỏ hoặc xanh để phân biệt thất bại và thành công.
+Announcements for assistive technologies should reflect meaningful changes, such as from processing to completed, rather than re-reading the same sentence on every poll. Do not rely solely on red or green to distinguish failure and success.
 
-Ngôn ngữ message có thể thay đổi, nhưng mã trạng thái và logic client phải ổn định theo hợp đồng. Không phân nhánh bằng cách tìm từ “thử lại” trong câu tiếng Việt.
+Message wording may change, but status codes and client logic must remain stable per contract. Do not branch by searching for the word "retry" inside a localized string.
 
-### 11.2. Chỉ hiển thị thông tin trong quyền hiện tại
+### 11.2. Display only information within current permissions
 
-Màn hình phục hồi không được trở thành đường đọc lại dữ liệu đã mất quyền. Danh sách operation gần đây, thông báo đẩy, bản xem trước và dữ liệu cache đều cần được xét theo ngữ cảnh tài khoản phù hợp.
+Recovery screens must not become a backdoor to read data after permission is lost. Recent operations lists, push notifications, previews, and cached data all need to be evaluated under the appropriate account context.
 
-Operation ID là một tham chiếu, không phải bí mật cấp quyền. Không gắn token đăng nhập vào đường dẫn chia sẻ để người dùng tiện tiếp tục thao tác.
+An operation ID is a reference, not an authorization secret. Do not embed login tokens into shareable links so users can conveniently resume an operation.
 
-### 11.3. Quan sát trải nghiệm mà không biến metric thành kho định danh
+### 11.3. Observe UX without turning metrics into an identity store
 
-Có thể theo dõi các sự kiện như bắt đầu đối soát, hoàn tất bằng replay, hết ngân sách retry hoặc người dùng rời màn hình khi còn pending. Nhưng “rời màn hình” không được tính là operation đã hủy hay đã thất bại.
+Events such as starting reconciliation, completing via replay, exhausting retry budget, or users leaving the screen while pending can be tracked. However, "left screen" must not be counted as a cancelled or failed operation.
 
-Metric nên dùng chiều hữu hạn như action và nhóm trạng thái. Không đưa operation ID, user ID hoặc idempotency key vào label của mọi chuỗi thời gian. Khi cần điều tra một lượt cụ thể, dùng log hoặc trace có phân quyền và dữ liệu tối thiểu.
+Metrics should use bounded dimensions like action and status group. Do not put operation IDs, user IDs, or idempotency keys into labels of every time series. When investigating a specific attempt, use access-controlled logs or traces with minimal data.
 
-Phân biệt retry request với số tác động nghiệp vụ thành công. Một operation có năm lượt gửi nhưng chỉ một commit không phải năm giao dịch. Ngược lại, số request ít không chứng minh không có tác động trùng nếu máy chủ xử lý sai.
+Distinguish retry requests from successful business effects. One operation with five submission attempts but only one commit is not five transactions. Conversely, low request counts do not prove absence of duplicate effects if the server handles them improperly.
 
-## 12. Kiểm thử hướng dẫn retry cùng tình huống lạm dụng
+## 12. Testing retry guidance alongside abuse scenarios
 
-| Kịch bản | Kỳ vọng giao diện | Kỳ vọng máy chủ và dữ liệu |
-| --- | --- | --- |
-| Double-click trên cùng ý định | Không tạo hai ý định ngoài ý muốn | Cùng lệnh không tạo tác động hai lần |
-| Commit thành công nhưng response mất | Hiển thị chưa rõ rồi đối soát hoặc replay an toàn | Receipt liên kết tới tác động duy nhất |
-| Timeout trước khi biết kết quả | Không tuyên bố chắc chắn thất bại | Không đoán rollback thiếu căn cứ |
-| Operation đang chạy | Nút chính kiểm tra trạng thái, không tạo lệnh mới | Retry không nhân job |
-| Người dùng sửa form khi lệnh cũ chưa rõ | Tách bản nháp khỏi lệnh đã gửi | Payload retry vẫn đúng fingerprint |
-| Báo giá thay đổi | Yêu cầu xem và xác nhận giá mới nếu cần | Không chấp nhận giá client tùy ý |
-| Expected version đã cũ | Đọc lại và xem lại ý định | Không tự ghi đè phiên bản mới |
-| Chưa đủ phê duyệt | Hướng tới luồng hợp lệ trong quyền hiện tại | Không bỏ qua state machine |
-| Key cũ với payload khác | Dừng retry tự động, giải thích xung đột | Không thực hiện payload mới dưới key đã ràng buộc |
-| Đăng xuất hoặc đổi tenant khi đang poll | Dừng hoặc tách tác vụ khỏi ngữ cảnh hiện tại | Không đọc hoặc gửi lệnh chéo phạm vi |
-| Đăng nhập lại đúng tài khoản nhưng mất quyền | Hiển thị trạng thái truy cập phù hợp | Receipt không cấp lại quyền cũ |
-| Reload khi operation pending | Khôi phục tham chiếu rồi đọc trạng thái được phép | Không tạo key mới chỉ vì mất state trong bộ nhớ |
-| Response thành công cũ đến sau một timeout mới | Không hạ kết quả đã xác nhận thành thất bại | Đối chiếu đúng operation và phiên bản trạng thái |
-| Nhiều tab hoặc thiết bị cùng gửi | Giao diện không khuyến khích tạo thêm lệnh | Invariant và ràng buộc duy nhất vẫn giữ đúng |
-| Client offline rồi online | Không xả vô hạn các retry cũ | Quota, quyền và thời hạn vẫn được kiểm tra |
-| Server yêu cầu chờ lâu hơn ngân sách tự động | Dừng tự động và chỉ dẫn tiếp theo | Không gửi trước mốc chờ tối thiểu |
-| Người dùng đóng trang hoặc hủy chờ | Không tuyên bố đã hủy nghiệp vụ | Operation có thể tiếp tục theo trạng thái thực tế |
-| Hủy và hoàn tất chạy đồng thời | Hiển thị kết quả chuyển tiếp đã xác nhận | Không có hai kết luận mâu thuẫn cho cùng phiên bản |
-| Receipt vượt thời hạn replay được hỗ trợ | Chuyển sang đối soát, không tự coi là lệnh mới | Không tái thực thi vô căn cứ |
+| Scenario | UI expectation | Server and data expectation |
+|---|---|---|
+| Double-click on same intent | Does not create two unintended intents | Same command does not create effect twice |
+| Commit succeeds but response lost | Shows undetermined then reconciles or replays safely | Receipt links to single effect |
+| Timeout before knowing outcome | Does not declare definite failure | Does not guess unfounded rollback |
+| Operation running | Primary button checks status, creates no new command | Retry does not multiply jobs |
+| User edits form while old command unclear | Separates draft from submitted command | Retry payload still matches fingerprint |
+| Quote changed | Requires viewing and confirming new price if needed | Does not accept arbitrary client price |
+| Expected version is stale | Reloads and reviews intent | Does not silently overwrite newer version |
+| Insufficient approval | Guides toward valid flow within current permissions | Does not bypass state machine |
+| Old key with different payload | Stops automatic retry, explains conflict | Does not execute new payload under bound key |
+| Logout or tenant switch while polling | Stops or detaches task from current context | Does not read or send cross-scope commands |
+| Re-login to same account after losing permission | Displays appropriate access state | Receipt does not restore old permission |
+| Reload while operation pending | Restores reference and reads permitted status | Does not create new key merely due to lost in-memory state |
+| Stale success response arrives after new timeout | Does not downgrade confirmed outcome to failure | Matches right operation and state version |
+| Multiple tabs or devices submit concurrently | UI discourages creating extra commands | Invariants and unique constraints hold true |
+| Client offline then online | Does not burst stale retries unboundedly | Quotas, permissions, and deadlines still checked |
+| Server requires waiting longer than auto budget | Stops automatic retry and shows next guidance | Does not send before minimum wait threshold |
+| User closes page or aborts waiting | Does not claim business cancellation | Operation may proceed per actual state |
+| Cancel and completion run concurrently | Displays confirmed winning transition | No two conflicting conclusions for same version |
+| Receipt past supported replay window | Switches to reconciliation, does not treat as new command | Does not re-execute without basis |
 
-Các kiểm thử mạng nên đặt gián đoạn ở những ranh giới khác nhau: trước khi server nhận, sau khi tiếp nhận, sau commit và trước khi client nhận response. Cùng một biểu hiện timeout trên giao diện có thể tương ứng các kết quả nghiệp vụ khác nhau.
+Network tests should inject interruptions at different boundaries: before server receipt, after acceptance, after commit, and before client receives response. The same timeout symptom in the UI can correspond to different business outcomes.
 
-Cần kiểm tra trực tiếp số tác động, receipt, phiên bản và sự kiện nghiệp vụ. Chỉ kiểm tra nút đã bị khóa hoặc một thông báo đã hiện không chứng minh retry an toàn.
+Directly verify effect counts, receipts, versions, and business events. Only checking that a button was disabled or a message appeared does not prove retry safety.
 
-Đối với race condition ở UI, kiểm soát thứ tự response để chứng minh không có cập nhật sai ngữ cảnh hoặc hạ trạng thái cuối. Đối với concurrency máy chủ, cho request thực sự tranh cùng điều kiện ban đầu và đối chiếu invariant sau khi hoàn tất.
+For UI race conditions, control response ordering to prove no cross-context updates or downgrades of final state occur. For server concurrency, make requests genuinely contend on the same initial condition and verify invariants afterward.
 
-## 13. Tiêu chí hoàn thành thiết kế
+## 13. Design completion criteria
 
-Một hướng dẫn retry an toàn cần trả lời rõ:
+Safe retry guidance must clearly answer:
 
-- Người dùng đang tiếp tục cùng ý định hay tạo một ý định mới?
-- Hệ thống đã biết operation thành công, chưa áp dụng, đang chạy hay chưa rõ kết quả?
-- Nút được hiển thị sẽ kiểm tra trạng thái, gửi lại cùng lệnh hay bắt đầu một lệnh khác?
-- Key, payload và ngữ cảnh tài khoản có được giữ nhất quán qua reload, nhiều tab và xác thực lại không?
-- Khi giá, quyền, phê duyệt hoặc phiên bản thay đổi, có quay về bước xem lại hợp lệ không?
-- Retry tự động có giới hạn và có phối hợp với các tầng khác không?
-- Hướng dẫn trên giao diện có khớp với bảo đảm idempotency, transaction và invariant thực tế của máy chủ không?
+- Is the user continuing the same intent or creating a new one?
+- Does the system already know the operation succeeded, was not applied, is running, or has an undetermined outcome?
+- Will the displayed button check status, resend the same command, or start a different command?
+- Are key, payload, and account context kept consistent across reloads, multiple tabs, and re-authentication?
+- When price, permissions, approvals, or versions change, does it return to a valid review step?
+- Are automatic retries bounded and coordinated with other layers?
+- Does the UI guidance match actual server guarantees for idempotency, transactions, and invariants?
 
-Một trải nghiệm retry tốt giúp người dùng hiểu điều gì đã biết, tiếp tục đúng thao tác và tránh bị buộc phải đoán. Tính an toàn đến từ sự kết hợp giữa hướng dẫn rõ ràng và các ràng buộc nghiệp vụ được thực thi nhất quán ở máy chủ.
+A good retry experience helps users understand what is known, continue the right operation, and avoid being forced to guess. Safety comes from combining clear guidance with business constraints enforced consistently on the server.

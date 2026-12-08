@@ -1,34 +1,34 @@
-# Bộ đệm có giới hạn: từ chối, chờ hoặc ghi đè dữ liệu
+# Bounded Buffers: Rejecting, Blocking, or Overwriting Data
 
-## 1. Khi dữ liệu đến nhanh hơn khả năng xử lý
+## 1. When Data Arrives Faster Than It Can Be Processed
 
-Một hệ thống thu thập sự kiện nhận dữ liệu từ các thiết bị cảm biến. Bộ phận nhận sự kiện (**producer**) có lúc gửi 1.000 bản ghi mỗi giây, còn bộ phận ghi xuống ổ đĩa (**consumer**) chỉ kịp xử lý 700 bản ghi mỗi giây. Nếu mọi bản ghi đều được nối mãi vào một hàng đợi không giới hạn, số phần tử đang chờ có thể tăng liên tục, kéo theo mức sử dụng bộ nhớ và độ trễ.
+An event-collection system receives data from sensor devices. The ingestion component (**producer**) sometimes emits 1,000 records per second, whereas the disk writer (**consumer**) can only process 700 records per second. If every record is appended endlessly to an unbounded queue, the backlog grows continuously, driving up memory consumption and latency.
 
-**Bộ đệm có giới hạn** (*bounded buffer*) là một cấu trúc lưu tạm có sức chứa tối đa \(C\) phần tử. Khi bộ đệm đầy, hệ thống buộc phải đưa ra một quyết định:
+A **bounded buffer** is a temporary storage structure with a maximum capacity of \(C\) elements. When the buffer is full, the system must make a choice:
 
-1. **Từ chối dữ liệu mới** (*reject*, hoặc *drop-newest* nếu chấp nhận mất dữ liệu).
-2. **Chờ có chỗ trống** (*block/wait*), tạo áp lực ngược lên nguồn gửi.
-3. **Ghi đè dữ liệu cũ nhất** (*overwrite/drop-oldest*), ưu tiên giữ các bản ghi mới.
+1. **Reject new data** (*reject*, or *drop-newest* when data loss is acceptable).
+2. **Wait for free space** (*block/wait*), applying backpressure upstream.
+3. **Overwrite the oldest data** (*overwrite/drop-oldest*), prioritizing keeping fresher records.
 
-Không có một chính sách đúng cho mọi ứng dụng. Chọn chính sách là một phần của **đặc tả sản phẩm và hợp đồng dữ liệu**, chứ không chỉ là một tùy chọn hiệu năng.
+No single policy fits every application. Choosing a policy is part of the **product specification and data contract**, not merely a performance tweak.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, chúng ta học mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, cùng bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài thuộc chương **Hàng đợi và deque** này tập trung vào cách triển khai và vận hành một **queue/deque có sức chứa hữu hạn** trước các tình huống quá tải.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we study arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs along with their invariants, operations, and time/space complexity to select appropriate structures. This lesson in the **Queues and Deques** chapter focuses on implementing and operating a **finite-capacity queue/deque** under overload conditions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **FIFO queue**, **deque**, bộ đệm vòng và giới hạn sức chứa.
-- Giải thích rõ hậu quả của ba chính sách từ chối, chờ, ghi đè khi đầy.
-- Thiết kế các bất biến \(0\le size\le C\), chỉ số đầu/cuối và điều kiện rỗng/đầy.
-- Cài đặt queue vòng có thao tác O(1), hiểu phiên bản có/không đồng bộ.
-- Dùng đúng **queue.Queue** và **collections.deque(maxlen=...)** trong Python.
-- Phân tích throughput, độ trễ, backpressure, mất dữ liệu, bộ nhớ và tình huống đóng hàng đợi.
-- Viết kiểm thử cho bộ đệm rỗng, đầy, wrap-around và tương tác producer–consumer.
+- Distinguish **FIFO queues**, **deques**, circular buffers, and capacity limits.
+- Clearly explain the consequences of the three full-buffer policies: reject, block, and overwrite.
+- Design the invariants \(0\le size\le C\), head/tail indices, and empty/full conditions.
+- Implement an O(1)-operation circular queue and understand synchronized vs. unsynchronized variants.
+- Use **queue.Queue** and **collections.deque(maxlen=...)** properly in Python.
+- Analyze throughput, latency, backpressure, data loss, memory, and queue-closing scenarios.
+- Write tests covering empty, full, wrap-around, and producer–consumer interactions.
 
-## 2. Kiểu dữ liệu trừu tượng: queue và deque
+## 2. Abstract Data Types: Queue and Deque
 
-### 2.1. Queue FIFO
+### 2.1. FIFO Queue
 
-**Queue** tuân theo **First In, First Out (FIFO)**: bản ghi vào trước sẽ được lấy ra trước, nếu chưa bị loại bỏ bởi một chính sách quá tải.
+A **queue** obeys **First In, First Out (FIFO)**: earlier records are retrieved before later ones, unless evicted by an overload policy.
 
 ~~~text
            FRONT                 BACK
@@ -36,26 +36,26 @@ Sau bài học, bạn có thể:
              v                     v
             [A] -> [B] -> [C] -> [D]
 
-Producer thêm ở BACK: E
-Consumer lấy ở FRONT: A
-Trật tự lấy ra khi không mất dữ liệu: A, B, C, D, E
+Producer adds at BACK: E
+Consumer takes at FRONT: A
+Retrieval order when no data is lost: A, B, C, D, E
 ~~~
 
-Các thao tác:
+Operations:
 
-| Thao tác | Ý nghĩa | Chi phí với cài đặt phù hợp |
+| Operation | Meaning | Cost with a proper implementation |
 | --- | --- | --- |
-| **enqueue(x)** | Thêm x vào cuối hàng đợi | O(1) khi còn chỗ |
-| **dequeue()** | Lấy và loại phần tử đầu | O(1) |
-| **front()/peek()** | Xem phần tử đầu mà không xóa | O(1) |
-| **size()** | Số phần tử đang chờ | O(1) nếu duy trì bộ đếm |
-| **is_empty()/is_full()** | Kiểm tra trạng thái | O(1) |
+| **enqueue(x)** | Add x to the back of the queue | O(1) when space is available |
+| **dequeue()** | Retrieve and remove the front element | O(1) |
+| **front()/peek()** | Inspect the front element without removing | O(1) |
+| **size()** | Number of waiting elements | O(1) if a counter is maintained |
+| **is_empty()/is_full()** | Check buffer state | O(1) |
 
-**Điều kiện:** O(1) ở trên mô tả **công việc xử lý cấu trúc dữ liệu**; không tính thời gian chờ luồng khác, chi phí tranh chấp khóa hay ghi xuống thiết bị lưu trữ.
+**Caveat:** O(1) above measures **data-structure work**; it excludes time spent waiting on other threads, lock contention, or disk I/O.
 
-### 2.2. Deque: thao tác ở cả hai đầu
+### 2.2. Deque: Operations at Both Ends
 
-**Deque** (*double-ended queue*) cho phép thêm/xóa ở **front lẫn back**. Một queue FIFO chỉ dùng tập con thao tác **append ở back và pop ở front**; deque có thể làm queue, stack hoặc bộ đệm hai đầu.
+A **deque** (*double-ended queue*) allows adding/removing at **both front and back**. A FIFO queue uses only the subset **append at back and pop from front**; a deque can serve as a queue, stack, or double-ended buffer.
 
 ~~~text
                FRONT                   BACK
@@ -69,205 +69,205 @@ popleft():     [A, B, C, Y]
 pop():         [A, B, C]
 ~~~
 
-**Deque là giao diện thao tác hai đầu**, không tự định nghĩa phải làm gì khi bộ đệm đầy. Chính sách bounded buffer là **hợp đồng bổ sung**.
+**Deque defines a double-ended operation interface**; it does not prescribe what to do when full. Bounded-buffer behavior is an **additional contract**.
 
-### 2.3. Giới hạn sức chứa
+### 2.3. Capacity Limits
 
-Đặt \(C\) là sức chứa tối đa và \(n\) là số phần tử hiện có:
+Let \(C\) be maximum capacity and \(n\) be current element count:
 
 \[
 0\le n\le C.
 \]
 
-- **Rỗng:** \(n=0\). Thao tác lấy ra trả dấu hiệu rỗng, chờ hoặc báo lỗi theo API.
-- **Còn chỗ:** \(n<C\). Có thể nhận phần tử mới mà không loại phần tử đang chờ.
-- **Đầy:** \(n=C\). Muốn nhận thêm phải **từ chối**, **chờ** hoặc **bỏ một phần tử cũ**.
+- **Empty:** \(n=0\). Removal returns an empty signal, blocks, or raises an error per API.
+- **Space available:** \(n<C\). Can accept a new element without evicting waiting ones.
+- **Full:** \(n=C\). Accepting another element requires **rejecting**, **waiting**, or **dropping an old element**.
 
-**Giới hạn theo số phần tử không phải giới hạn chính xác theo byte.** Một queue chứa 100 tham chiếu tới các đối tượng lớn có thể tiêu thụ RAM khác hẳn queue chứa 100 số nguyên. Nếu phải giới hạn bộ nhớ nghiêm ngặt, cần tính cả kích thước payload.
+**Element-count bounds are not exact byte bounds.** A queue of 100 references to large objects consumes vastly different RAM from a queue of 100 integers. If strict memory caps are required, track payload sizes as well.
 
-## 3. Ba chính sách khi bộ đệm đầy
+## 3. Three Policies When the Buffer Is Full
 
-Giả sử \(C=3\), thứ tự dữ liệu là:
+Suppose \(C=3\), with data ordered as:
 
 ~~~text
-front [A, B, C] back       (đã đầy)
-Producer muốn thêm D.
+front [A, B, C] back       (full)
+Producer wants to add D.
 ~~~
 
-| Chính sách | Kết quả ngay khi D đến | Ai chịu hậu quả? | Ý nghĩa |
+| Policy | Immediate result when D arrives | Who bears the impact? | Meaning |
 | --- | --- | --- | --- |
-| **Từ chối** | [A, B, C]; báo D không nhận | Producer/caller | Giữ dữ liệu cũ và báo quá tải |
-| **Chờ** | [A, B, C]; producer đợi có chỗ | Producer/upstream | Không tự bỏ D, có thể tăng độ trễ |
-| **Ghi đè cũ nhất** | [B, C, D] | Consumer/dữ liệu A | Bỏ A chưa tiêu thụ, giữ dữ liệu mới |
+| **Reject** | [A, B, C]; reports D not accepted | Producer/caller | Preserves old data and signals overload |
+| **Block** | [A, B, C]; producer waits for space | Producer/upstream | Avoids dropping D; may increase latency |
+| **Overwrite oldest** | [B, C, D] | Consumer/data A | Drops unconsumed A, keeps newer data |
 
-Nếu consumer thực sự lấy A trước khi producer đang chờ thêm D, queue cũng thành **[B, C, D]**, nhưng **khác ghi đè** ở chỗ A đã được consumer nhận. Không được coi ba chính sách tương đương chỉ vì đôi khi kết quả cuối có cùng danh sách.
+If a consumer actually retrieves A before a waiting producer adds D, the queue also becomes **[B, C, D]**, yet that **differs from overwrite** because A was delivered to the consumer. Never treat the three policies as equivalent merely because the ending list looks identical in one scenario.
 
-### 3.1. Hợp đồng nên được công bố rõ
+### 3.1. The Contract Must Be Stated Explicitly
 
-Trước khi lập trình, hãy trả lời:
+Before coding, answer:
 
-1. Khi đầy, thao tác thêm **trả gì**: boolean, ngoại lệ, cấu trúc kết quả hay tự chờ?
-2. Nếu từ chối, producer được **thử lại** thế nào để tránh gửi dữ liệu trùng?
-3. Nếu chờ, có **timeout, hủy, đóng queue** và cách đánh thức lúc shutdown không?
-4. Nếu ghi đè, **phần tử nào bị bỏ**, có cần thống kê hay thông báo không?
-5. Nếu nhiều producer gửi đồng thời, quy tắc nào xác định thứ tự các phần tử được nhận?
+1. When full, what does insertion **return**: a boolean, exception, result object, or blocking wait?
+2. If rejected, how does the producer **retry** without creating duplicate work?
+3. If blocking, are **timeouts, cancellation, queue closing**, and shutdown wakeups supported?
+4. If overwriting, **which element is dropped**, and are metrics or notifications emitted?
+5. With concurrent producers, what rule determines acceptance order?
 
-Thiếu đặc tả dễ gây mất dữ liệu âm thầm hoặc chương trình treo khi quá tải.
+Missing specifications easily cause silent data loss or hung programs under load.
 
-## 4. Chính sách 1 — Từ chối dữ liệu mới
+## 4. Policy 1 — Reject New Data
 
-Với chính sách **reject**, khi queue đầy, thêm trả về **không thành công** mà không sửa các phần tử đang có:
-
-~~~text
-Trước:  front [A, B, C] back
-Thêm D: queue đầy -> trả FULL hoặc false
-Sau:    front [A, B, C] back
-~~~
-
-**Bất biến:** Nếu thao tác bị từ chối, size, chỉ số đầu/cuối và thứ tự phần tử đều **không đổi**.
-
-Chính sách này hợp lý khi:
-
-- Caller có thể **giảm tốc độ gửi**, lưu chờ nơi khác hoặc thông báo lỗi cho người dùng.
-- Không được phép **xóa bản ghi cũ đang chờ** chỉ để nhận dữ liệu mới.
-- Cần **giới hạn độ trễ** của chính lời gọi thêm: trả ngay thay vì chờ.
-- Dịch vụ công bố giới hạn lưu lượng và yêu cầu client điều tiết.
-
-### 4.1. Từ chối có báo lỗi khác bỏ âm thầm
-
-Trong **reject có báo lỗi**, producer biết D chưa được nhận. Nếu gọi hàm thêm mà **bỏ qua kết quả false**, thực tế ứng dụng đã biến reject thành **drop-newest âm thầm**. Hai hành vi có tác động nghiệp vụ khác nhau.
-
-Khi retry:
-
-- Không chạy vòng lặp bận (*busy loop*) với tốc độ tối đa.
-- Cân nhắc backoff, jitter hoặc chờ tín hiệu có chỗ.
-- Giới hạn tổng thời gian và số lần thử lại.
-- Thiết kế chống xử lý trùng nếu trạng thái gửi trước đó không chắc chắn.
-
-## 5. Chính sách 2 — Chờ chỗ trống và backpressure
-
-Với **block**, producer chỉ thêm thành công sau khi queue có chỗ, hoặc trả về theo hợp đồng **timeout, hủy, đóng queue hay lỗi**.
+Under **reject**, when the queue is full, insertion returns **failure** without modifying existing elements:
 
 ~~~text
-Thời điểm t0: queue = [A, B, C]  (đầy)
-Producer P muốn thêm D -> CHỜ
-
-Thời điểm t1: consumer lấy A, queue = [B, C]
-P được đánh thức, kiểm tra lại điều kiện rồi thêm D
-
-Thời điểm t2: queue = [B, C, D], P thành công
+Before: front [A, B, C] back
+Add D:  queue full -> returns FULL or false
+After:  front [A, B, C] back
 ~~~
 
-**Backpressure** là việc nguồn nhận chậm truyền ngược áp lực tới nguồn gửi, để producer không tiếp tục tạo hàng đợi tăng vô hạn. Blocking queue là một cơ chế backpressure **trong cùng tiến trình**; điều tiết qua mạng hoặc nhiều dịch vụ còn cần giao thức và giới hạn phù hợp ở các lớp khác.
+**Invariant:** If an insertion is rejected, `size`, head/tail indices, and element order remain **unchanged**.
 
-### 5.1. Không dùng vòng lặp bận
+This policy makes sense when:
+
+- The caller can **slow down sending**, buffer elsewhere, or return an error to the user.
+- **Deleting waiting old records** just to accept new data is prohibited.
+- The insertion call itself needs **bounded latency**: fail fast instead of blocking.
+- A service enforces rate/load limits and expects clients to back off.
+
+### 4.1. Explicit Rejection Differs from Silent Drop
+
+In **explicit reject**, the producer knows D was not accepted. If a caller invokes add and **ignores a `false` return**, the application effectively turns reject into **silent drop-newest**. These two behaviors have very different business impacts.
+
+When retrying:
+
+- Avoid tight **busy loops** spinning at maximum CPU.
+- Consider backoff, jitter, or waiting for a space-available signal.
+- Bound total retry duration and attempt counts.
+- Design idempotency/deduplication if prior delivery status is uncertain.
+
+## 5. Policy 2 — Wait for Space and Backpressure
+
+Under **block**, the producer succeeds only after space becomes available, or exits according to **timeout, cancellation, queue-closed, or error** rules.
+
+~~~text
+Time t0: queue = [A, B, C]  (full)
+Producer P wants to add D -> WAITS
+
+Time t1: consumer takes A, queue = [B, C]
+P wakes up, re-checks condition, then inserts D
+
+Time t2: queue = [B, C, D], P succeeds
+~~~
+
+**Backpressure** occurs when a slow receiver pushes resistance back onto the sender so the producer cannot grow the queue indefinitely. A blocking queue implements backpressure **within a single process**; throttling across networks or services requires appropriate protocols and limits at higher layers.
+
+### 5.1. Do Not Busy-Wait
 
 ~~~python
-# Không nên: lặp bận khi queue đầy.
+# Avoid: busy-looping while the queue is full.
 while buffer_is_full():
     pass
-# Sau đó mới định thêm dữ liệu.
+# Only then attempt to insert data.
 ~~~
 
-Việc này lãng phí CPU và còn không an toàn đa luồng: trạng thái có thể thay đổi giữa lần kiểm tra và lần ghi. Cần **mutex/lock** kết hợp **condition variable** hoặc semaphore để phối hợp cập nhật với chờ.
+This wastes CPU and is unsafe across threads: state can change between the check and the write. Use a **mutex/lock** paired with a **condition variable** or semaphore to coordinate checking, waiting, and updating.
 
-### 5.2. Chờ phải kiểm tra lại điều kiện
+### 5.2. Waiting Must Re-Check the Condition
 
 ~~~text
 lock(mutex)
 while size == capacity AND buffer_not_closed:
-    wait(not_full, mutex)    # Nhả khóa khi chờ, lấy lại trước khi trả về
+    wait(not_full, mutex)    # Releases lock while waiting; reacquires before returning
 
 if buffer_closed:
     unlock(mutex)
     return CLOSED
 
-enqueue_unchecked(item)       # Vẫn giữ khóa
+enqueue_unchecked(item)       # Still holding lock
 signal(not_empty)
 unlock(mutex)
 return SUCCESS
 ~~~
 
-**Vì sao dùng while, không chỉ if?** Một condition variable có thể thức dậy mà điều kiện chưa thỏa; hoặc một producer khác chiếm chỗ trước khi producer đang chờ lấy lại được mutex. Tín hiệu chỉ có nghĩa **hãy kiểm tra lại trạng thái**, không bảo đảm slot đã được dành riêng.
+**Why `while` instead of `if`?** A condition variable can wake up spuriously when the condition isn't satisfied, or another producer may claim the freed slot before the awakened producer reacquires the mutex. A signal only means **re-check the state**; it does not reserve a slot.
 
-Consumer cũng phải chờ trên một điều kiện tương tự **khi queue rỗng**, kiểm tra lại điều kiện sau khi được đánh thức.
+Consumers must wait on a corresponding condition **when the queue is empty**, re-checking the condition upon waking.
 
-### 5.3. Timeout, hủy và đóng queue
+### 5.3. Timeouts, Cancellation, and Closing the Queue
 
-Chờ vô hạn có thể khiến luồng xử lý request giữ tài nguyên quá lâu; producer không thể kết thúc nếu consumer đã dừng; chương trình có thể mắc kẹt khi shutdown. Một API tốt nên cho phép **timeout** và cơ chế **đóng queue** để đánh thức các bên đang chờ.
+Infinite blocking can pin request threads indefinitely, prevent producers from exiting if consumers stop, or hang shutdown. A well-designed API supports **timeouts** and a **close** mechanism to wake waiting parties.
 
-Đặc tả phải nói rõ: sau khi đóng có được nhận thêm không; các mục còn lại có được consumer lấy hết không; và điều gì xảy ra với các producer đang chờ. Với ứng dụng yêu cầu mất dữ liệu bằng 0 sau khi tiến trình chết, **blocking queue trong RAM vẫn chưa đủ**: cần log/queue bền vững hoặc cơ chế xác nhận.
+The specification must clarify: after closing, are new puts rejected, can consumers drain remaining items, and what happens to blocked producers. For zero-data-loss durability across process crashes, **an in-memory blocking queue is insufficient**: durable logs/queues or acknowledgments are required.
 
-## 6. Chính sách 3 — Ghi đè dữ liệu cũ nhất
+## 6. Policy 3 — Overwrite Oldest Data
 
-**Overwrite/drop-oldest** bỏ phần tử **đang chờ lâu nhất** để lấy chỗ cho phần tử mới:
+**Overwrite / drop-oldest** evicts the **longest-waiting element** to make room for the incoming element:
 
 ~~~text
 capacity = 3
-Thêm A, B, C:  front [A, B, C] back
-Thêm D:        front [B, C, D] back  (A bị bỏ)
-Thêm E:        front [C, D, E] back  (B bị bỏ)
+Add A, B, C:  front [A, B, C] back
+Add D:        front [B, C, D] back  (A dropped)
+Add E:        front [C, D, E] back  (B dropped)
 ~~~
 
-Các phần tử **còn lại** vẫn được lấy theo FIFO, nhưng toàn bộ chuỗi sự kiện **không còn đầy đủ**.
+**Remaining** elements are still retrieved in FIFO order, though the full event stream is **no longer complete**.
 
-### 6.1. Khi nào phù hợp?
+### 6.1. When Is This Appropriate?
 
-- **Mẫu trạng thái mới nhất** quan trọng hơn các mẫu cũ: bảng điều khiển cảm biến cập nhật liên tục.
-- **Khung hình thời gian thực** có thể bỏ khung cũ để tránh hiển thị hình ảnh quá trễ.
-- **Lịch sử log trong RAM** chỉ cần giữ cửa sổ gần nhất.
+- **Latest state samples** matter more than stale ones: live sensor dashboards.
+- **Real-time video frames** can drop older frames to avoid displaying lagging imagery.
+- **In-memory log history** only needs the most recent window.
 
-Không phù hợp với **thanh toán, lệnh phải xử lý, bản ghi kiểm toán cần đủ** hoặc dữ liệu mà mỗi mục mang ý nghĩa không thể thay thế.
+Unsuitable for **payments, mandatory commands, complete audit logs**, or items where every single entry is irreplaceable.
 
-### 6.2. Ghi đè logic khác tái sử dụng ô nhớ
+### 6.2. Logical Overwrite Differs from Physical Slot Reuse
 
-Trong **ring buffer**, ô vật lý được tái sử dụng sau khi con trỏ quay vòng. Điều đó **không đồng nghĩa chính sách overwrite**: với reject/block, ô chỉ được ghi lại **sau khi consumer đã lấy phần tử cũ**. Drop-oldest cho phép producer loại luôn **phần tử chưa được tiêu thụ**.
+In a **ring buffer**, physical slots are reused as pointers wrap around. That **does not imply an overwrite policy**: under reject/block, a slot is overwritten only **after the consumer has retrieved the old element**. Drop-oldest allows the producer to evict an **unconsumed element**.
 
-Nên ghi nhận số mục đã ghi đè và cân nhắc **sequence number** để consumer nhận biết các khoảng dữ liệu bị thiếu. Không nên để mất dữ liệu âm thầm nếu người dùng cần quan sát tính đầy đủ.
+Track overwritten counts and consider **sequence numbers** so consumers can detect missing gaps. Never drop data silently if consumers care about completeness.
 
-## 7. Mảng vòng (ring/circular buffer): biểu diễn cơ bản
+## 7. Circular Array (Ring Buffer): Basic Representation
 
-Một queue có sức chứa \(C>0\) có thể dùng mảng dài C, cùng biến **head** và **size**. Vị trí ghi thêm kế tiếp:
+A queue of capacity \(C>0\) can use an array of length C with **head** and **size**. Next write position:
 
 \[
 tail=(head+size)\bmod C.
 \]
 
-### 7.1. Bất biến
+### 7.1. Invariants
 
-| Đại lượng | Bất biến |
+| Quantity | Invariant |
 | --- | --- |
-| capacity | C nguyên dương cố định |
-| head | \(0\le head<C\); khi size > 0 là vị trí phần tử đầu |
+| capacity | Fixed positive integer C |
+| head | \(0\le head<C\); when size > 0, index of the front element |
 | size | \(0\le size\le C\) |
-| tail | \((head+size)\bmod C\), vị trí thêm khi chưa đầy |
-| Thứ tự logic | Phần tử thứ j nằm tại ô \((head+j)\bmod C\), với \(0\le j<size\) |
+| tail | \((head+size)\bmod C\), insertion index when not full |
+| Logical order | The j-th element resides at slot \((head+j)\bmod C\), for \(0\le j<size\) |
 
-Khi size = C, **tail có thể trùng head**. Không được kết luận rỗng chỉ bằng so sánh hai chỉ số; trong mô hình này **size** phân biệt đầy và rỗng. Có triển khai khác dùng hai chỉ số và dành trống một slot hoặc thêm cờ trạng thái; cách nào cũng được nếu hợp đồng nhất quán.
+When size = C, **tail coincides with head**. Never determine emptiness merely by comparing the two indices; in this model **size** distinguishes full from empty. Other implementations use two indices plus a spare slot or a status flag; any option works if applied consistently.
 
-### 7.2. Wrap-around với C = 4
+### 7.2. Wrap-Around with C = 4
 
 ~~~text
-Ban đầu:     head=0, size=0, slots=[_, _, _, _]
-Thêm A,B,C:  head=0, size=3, slots=[A, B, C, _]
-Lấy A,B:     head=2, size=1, slots=[_, _, C, _]
-Thêm D,E,F:  head=2, size=4, slots=[E, F, C, D]
+Start:       head=0, size=0, slots=[_, _, _, _]
+Add A,B,C:   head=0, size=3, slots=[A, B, C, _]
+Take A,B:    head=2, size=1, slots=[_, _, C, _]
+Add D,E,F:   head=2, size=4, slots=[E, F, C, D]
 
-Thứ tự LOGIC từ head=2: [C, D, E, F].
-Thứ tự VẬT LÝ từ index 0 không phải FIFO.
+LOGICAL order from head=2: [C, D, E, F].
+PHYSICAL order from index 0 is not FIFO.
 ~~~
 
-Phép modulo đưa chỉ số về 0 khi đạt C, nên có thể thêm/lấy ở hai đầu mà không phải dồn toàn bộ phần tử. Không duyệt queue bằng cách đọc các ô từ chỉ số 0 đến C−1 như thể đó là thứ tự logic.
+Modulo wraps indices back to 0 upon reaching C, enabling operations at both ends without shifting all elements. Never iterate from index 0 to C−1 assuming that matches logical order.
 
-## 8. Cài đặt ring buffer: reject và overwrite bằng Python
+## 8. Implementing a Ring Buffer: Reject and Overwrite in Python
 
-Ví dụ dưới đây hiện thực một **queue vòng dùng mảng cố định**. Nó dành sẵn C ô trong danh sách Python, nhưng chỉ **size** ô được coi là phần tử hợp lệ. Thao tác **try_put** từ chối khi đầy; **put_overwrite** trả về thông tin về phần tử bị loại khi đầy. Trả về cặp **(đã_ghi_đè, phần_tử_cũ)** để phân biệt rõ trường hợp phần tử cũ thực sự có giá trị None.
+The example below implements a **fixed-array circular queue**. It preallocates C slots in a Python list, with only **size** slots representing active elements. `try_put` rejects when full; `put_overwrite` reports information about the evicted element. Returning **(overwritten, old_value)** clearly distinguishes a real `None` element from no eviction.
 
 ~~~python
 class BoundedRing:
     def __init__(self, capacity: int):
         if type(capacity) is not int or capacity <= 0:
-            raise ValueError("capacity phải là số nguyên dương")
+            raise ValueError("capacity must be a positive integer")
         self.capacity = capacity
         self._slots = [None] * capacity
         self._head = 0
@@ -284,7 +284,7 @@ class BoundedRing:
         return self._size == 0
 
     def try_put(self, item):
-        """Thêm cuối nếu còn chỗ. True=nhận, False=từ chối."""
+        """Append to rear if space remains. True=accepted, False=rejected."""
         if self.is_full():
             return False
 
@@ -294,8 +294,8 @@ class BoundedRing:
         return True
 
     def put_overwrite(self, item):
-        """Thêm cuối, loại phần tử đầu nếu đầy.
-        Trả (overwritten, old_value).
+        """Append to rear, evicting front element if full.
+        Returns (overwritten, old_value).
         """
         if not self.is_full():
             self.try_put(item)
@@ -308,17 +308,17 @@ class BoundedRing:
         return (True, old)
 
     def get(self):
-        """Lấy phần tử đầu; báo lỗi khi rỗng."""
+        """Remove and return front element; raise error when empty."""
         if self.is_empty():
-            raise IndexError("buffer rỗng")
+            raise IndexError("buffer is empty")
         item = self._slots[self._head]
-        self._slots[self._head] = None  # Nhả tham chiếu cũ.
+        self._slots[self._head] = None  # Release old reference.
         self._head = (self._head + 1) % self.capacity
         self._size -= 1
         return item
 
     def snapshot(self):
-        """Liệt kê theo thứ tự logic FIFO, dùng để kiểm tra."""
+        """List elements in logical FIFO order for inspection."""
         return [
             self._slots[(self._head + j) % self.capacity]
             for j in range(self._size)
@@ -344,28 +344,28 @@ assert buf.get() == "D"
 assert buf.is_empty()
 ~~~
 
-### 8.1. Vì sao ghi đè bằng một phép ghi và tăng head?
+### 8.1. Why Does Overwrite Need Only One Write and Advancing Head?
 
-Khi **đầy**, tail tính theo công thức bằng đúng head. Ô tại head chứa **phần tử cũ nhất**. Ta thay giá trị ở ô ấy bằng phần tử mới, rồi tăng head để phần tử cũ thứ hai trở thành phần tử đầu:
+When **full**, the computed tail equals head. The slot at head holds the **oldest element**. Replacing that slot with the new element and advancing head makes the second-oldest element the new front:
 
 ~~~text
 capacity=3; head=0; slots=[A, B, C], size=3
-Ghi D vào slots[0] -> [D, B, C]
-Tăng head từ 0 thành 1; size vẫn bằng 3
-Dãy logic từ head mới: B, C, D
+Write D into slots[0] -> [D, B, C]
+Advance head from 0 to 1; size remains 3
+Logical sequence from new head: B, C, D
 ~~~
 
-Nhờ đó mỗi thao tác thêm/lấy chỉ cần một số phép tính chỉ số và gán ô cố định, chi phí **O(1)** theo mô hình thao tác mảng và phần tử có kích thước cố định. Không cần dời B và C sang trái khi loại A.
+Thus each add/remove uses a fixed number of index calculations and slot assignments, taking **O(1)** under the fixed-size element and array model. No shifting of B and C left is required when evicting A.
 
-### 8.2. Các giới hạn quan trọng của ví dụ
+### 8.2. Key Limitations of This Example
 
-- **Không thread-safe.** Nếu nhiều producer/consumer gọi đồng thời, các bước kiểm tra size, ghi ô và cập nhật head/size cần được **đồng bộ**. Không dựa vào GIL của Python để mặc định cả thao tác ghép này là nguyên tử.
-- **Không có chờ.** BoundedRing cố ý chỉ thực hiện reject hoặc overwrite; phương thức get trên queue rỗng báo lỗi.
-- **Giới hạn theo số phần tử.** Danh sách Python lưu các **tham chiếu**; payload có thể lớn hoặc thay đổi kích thước bên trong.
-- **Phần tử None hợp lệ.** Vì thế trả riêng cờ overwritten; không được dùng old is None làm dấu hiệu “không có phần tử bị ghi đè”.
-- **Bộ nhớ tham chiếu.** Sau khi get, ô được đặt thành None để không vô tình giữ đối tượng cũ sống trong vòng đệm.
+- **Not thread-safe.** If multiple producers/consumers call concurrently, checking `size`, writing slots, and updating `head/size` must be **synchronized**. Never rely on Python's GIL to make this multi-step sequence atomic.
+- **No blocking.** `BoundedRing` intentionally supports only reject or overwrite; `get` raises an error on empty.
+- **Bounded by item count.** Python lists store **references**; payloads may be large or change size internally.
+- **`None` is a valid item.** That is why a separate `overwritten` boolean is returned; never use `old is None` to mean "nothing was overwritten."
+- **Reference cleanup.** After `get`, the slot is set to `None` to avoid holding removed objects alive in the ring.
 
-### 8.3. Thử wrap-around
+### 8.3. Testing Wrap-Around
 
 ~~~python
 q = BoundedRing(4)
@@ -383,13 +383,13 @@ assert [q.get() for _ in range(4)] == ["C", "D", "E", "F"]
 assert q.snapshot() == []
 ~~~
 
-Các phép kiểm tra trên làm rõ rằng vị trí vật lý của C, D, E, F có thể không bắt đầu ở ô 0, nhưng thứ tự **dequeue** vẫn đúng FIFO.
+These assertions confirm that physical slots for C, D, E, F may not start at index 0, yet **dequeue** order remains strictly FIFO.
 
-## 9. Python queue.Queue: giới hạn và chính sách từ chối/chờ
+## 9. Python `queue.Queue`: Bounds and Reject/Block Policies
 
-Thư viện chuẩn **queue.Queue** đã cung cấp đồng bộ đa luồng và giới hạn theo phần tử. Khởi tạo **Queue(maxsize=C)** với C dương để có queue hữu hạn. **maxsize=0** theo giao diện Queue có nghĩa queue không giới hạn số mục về mặt cấu hình, **không phải queue sức chứa bằng 0**.
+The standard library **queue.Queue** provides thread synchronization and item-count bounds. Initialize **Queue(maxsize=C)** with positive C for a bounded queue. **`maxsize=0`** in `Queue` means logically unbounded capacity, **not zero-capacity**.
 
-### 9.1. Không chờ: put_nowait và ngoại lệ Full
+### 9.1. Non-Blocking: `put_nowait` and the `Full` Exception
 
 ~~~python
 from queue import Queue, Full, Empty
@@ -401,7 +401,7 @@ q.put_nowait("B")
 try:
     q.put_nowait("C")
 except Full:
-    print("Từ chối C: queue đầy")
+    print("Rejected C: queue is full")
 
 assert q.get_nowait() == "A"
 q.task_done()
@@ -411,16 +411,16 @@ q.task_done()
 try:
     q.get_nowait()
 except Empty:
-    print("Queue đang rỗng")
+    print("Queue is empty")
 
-q.join()  # Không còn mục put nào đang chờ task_done.
+q.join()  # No put items remain awaiting task_done.
 ~~~
 
-**put_nowait(x)** tương đương yêu cầu thêm không chờ. Nếu đầy, nó ném **Full**; caller phải xử lý ngoại lệ thay vì bỏ qua. **get_nowait()** ném **Empty** nếu rỗng.
+**put_nowait(x)** requests a non-blocking insert. When full, it raises **Full**; callers must handle the exception rather than ignoring it. **get_nowait()** raises **Empty** when empty.
 
-**task_done()** và **join()** là cơ chế theo dõi số công việc đã được xử lý theo giao diện Queue, **khác** với size hiện tại. Sau mỗi lần get thành công, consumer phải gọi task_done **đúng một lần** khi công việc tương ứng đã được xử lý xong; gọi thiếu làm join chờ, gọi thừa gây lỗi. **Lấy ra khỏi queue chưa có nghĩa nghiệp vụ đã xử lý xong**.
+**task_done()** and **join()** track completed work items under `Queue`'s contract, which **differs** from current queue `size`. After each successful `get`, the consumer must call `task_done` **once** upon finishing the job; missing calls stall `join`, extra calls raise an error. **Removing an item from the queue does not mean processing is finished**.
 
-### 9.2. Chờ với timeout
+### 9.2. Waiting with a Timeout
 
 ~~~python
 from queue import Queue, Full
@@ -429,36 +429,36 @@ jobs = Queue(maxsize=1)
 jobs.put_nowait("first")
 
 try:
-    # Nếu không có consumer lấy first trong 0,2 giây,
-    # queue sẽ báo Full thay vì chờ vô hạn.
+    # If no consumer takes 'first' within 0.2 seconds,
+    # the queue raises Full instead of blocking forever.
     jobs.put("second", block=True, timeout=0.2)
 except Full:
-    print("Hết thời gian chờ; second chưa được nhận")
+    print("Timed out; second was not accepted")
 
 assert jobs.get_nowait() == "first"
 jobs.task_done()
 jobs.join()
 ~~~
 
-Ở ví dụ này không có consumer chạy song song, nên second không được thêm. Trong chương trình thực tế, một consumer có thể lấy first trong thời gian chờ và producer sẽ thêm second thành công. Vì vậy kết quả của blocking put **phụ thuộc thời điểm**.
+In this single-threaded snippet there is no concurrent consumer, so `second` is never inserted. In a live program, a consumer may take `first` during the wait and allow the producer to insert `second`. Hence blocking `put` outcomes are **timing-dependent**.
 
-Với người gửi nhạy về độ trễ, cần đặt timeout phù hợp với tổng ngân sách thời gian của yêu cầu. Nếu hết thời gian chờ, việc trả lỗi hoặc retry thuộc **hợp đồng nghiệp vụ**, không thể tự xem thao tác đã thành công.
+For latency-sensitive senders, set timeouts consistent with the overall request latency budget. On timeout, returning an error or retrying belongs to the **business contract**, never assume success.
 
-### 9.3. Không dùng empty/full/qsize để bảo đảm thao tác kế tiếp
+### 9.3. Do Not Use `empty`/`full`/`qsize` to Guarantee the Next Call
 
-Trong môi trường đa luồng, **q.full()**, **q.empty()** và **q.qsize()** là ảnh chụp trạng thái tại một thời điểm. Sau đó luồng khác có thể thay đổi queue.
+In multithreaded environments, **q.full()**, **q.empty()**, and **q.qsize()** are point-in-time snapshots. Another thread may mutate the queue immediately afterward.
 
 ~~~python
-# Không đủ để bảo đảm put sẽ thành công:
+# Insufficient to guarantee put will succeed:
 if not q.full():
-    q.put_nowait(item)  # Vẫn có thể ném Full.
+    q.put_nowait(item)  # Can still raise Full.
 ~~~
 
-**Cách đúng:** trực tiếp gọi phương thức có hành vi nguyên tử theo giao diện Queue (**put_nowait** rồi bắt Full, hoặc **put** với chính sách chờ thích hợp). Đừng dùng một lần kiểm tra ngoài làm “khóa” cho thao tác tiếp theo.
+**Right approach:** call the atomic `Queue` method directly (**put_nowait** and catch `Full`, or **put** with an appropriate wait policy). Never treat an external check as a lock for the following operation.
 
-## 10. Python collections.deque(maxlen): tự bỏ phần tử cũ
+## 10. Python `collections.deque(maxlen)`: Automatic Oldest Eviction
 
-**collections.deque** hỗ trợ thao tác hai đầu. Nếu truyền **maxlen=C**, khi thêm ở một đầu mà deque đầy, một phần tử ở **đầu đối diện** bị loại tự động.
+**collections.deque** supports double-ended operations. Passing **maxlen=C** causes inserting at one end when full to automatically discard an element from the **opposite end**.
 
 ~~~python
 from collections import deque
@@ -469,82 +469,82 @@ recent.append("B")
 recent.append("C")
 assert list(recent) == ["A", "B", "C"]
 
-recent.append("D")       # Tự loại A bên trái.
+recent.append("D")       # Automatically drops A on the left.
 assert list(recent) == ["B", "C", "D"]
 
-recent.appendleft("X")   # Tự loại D bên phải.
+recent.appendleft("X")   # Automatically drops D on the right.
 assert list(recent) == ["X", "B", "C"]
 ~~~
 
-**Phân biệt đầu thêm:**
+**Distinguish insertion ends:**
 
-- Dùng **append** ở phải: phần tử **trái nhất/cũ nhất** bị loại.
-- Dùng **appendleft** ở trái: phần tử **phải nhất** bị loại.
-- Dùng **popleft** để lấy theo FIFO khi producer append ở phải.
+- **append** on right: **leftmost/oldest** element is evicted.
+- **appendleft** on left: **rightmost** element is evicted.
+- **popleft** retrieves in FIFO order when producers append on the right.
 
-Deque có maxlen rất phù hợp để **giữ N sự kiện gần nhất**. Nhưng nó **không cho biết trực tiếp phần tử nào đã bị bỏ** khi append vào deque đầy. Nếu cần thông báo mất dữ liệu, phải phối hợp cơ chế theo dõi/đóng gói thao tác an toàn theo thiết kế đồng thời.
+Bounded `deque` works well for **keeping the N most recent events**, yet it **does not directly report which element was evicted** on full append. If eviction reporting is required, add tracking and synchronize compound operations appropriately.
 
-### 10.1. Không nhầm append với insert
+### 10.1. Do Not Confuse `append` with `insert`
 
-Một số thao tác như **insert(index, value)** trên deque đã đầy có hành vi khác append tự loại đầu đối diện: nó có thể ném **IndexError** nếu không thể tăng kích thước. Không suy rằng “mọi phương thức thêm trên deque(maxlen)” đều ghi đè theo cùng một cách.
+Methods such as **insert(index, value)** on a full bounded deque behave differently from `append`: `insert` can raise **IndexError** when the deque cannot grow. Never assume "every insertion method on `deque(maxlen)` overwrites identically."
 
-### 10.2. Maxlen=0 là trường hợp đặc biệt
+### 10.2. `maxlen=0` Is a Special Case
 
-Deque có maxlen bằng 0 có thể nhận lời gọi append mà không giữ lại phần tử. Đó là chính sách **loại mọi phần tử ngay lập tức**, không tương đương với queue blocking, và thường không phải lựa chọn nên dùng trong pipeline cần xử lý dữ liệu. Trong API tự thiết kế, có thể từ chối capacity bằng 0 để tránh nhập nhằng.
+A deque with `maxlen=0` accepts `append` calls without retaining any elements. That acts as an **immediate drop-all** policy, not a blocking queue, and is rarely appropriate in processing pipelines. In custom APIs, reject capacity 0 to avoid ambiguity.
 
-### 10.3. Thread safety không phải giao dịch nhiều bước
+### 10.3. Thread Safety Does Not Mean Multi-Step Transactions
 
-Một số thao tác đơn lẻ của deque được triển khai an toàn trước các tương tác luồng trong những runtime Python cụ thể. Nhưng biểu thức **kiểm tra độ dài → lấy phần tử cũ → append → cập nhật bộ đếm** là một chuỗi nhiều bước; không được xem toàn chuỗi là một giao dịch nguyên tử. Nếu cần nhiều producer/consumer, trạng thái bổ sung, giới hạn chờ và tín hiệu đánh thức, **queue.Queue** hoặc lớp có đồng bộ riêng thường thích hợp hơn.
+Certain individual `collections.deque` operations are thread-safe in specific Python runtimes. However, a sequence like **check length → pop old item → append → update counter** is a multi-step sequence; never treat the whole sequence as atomic. When coordinating multiple producers/consumers, extra state, wait bounds, and wakeups, **queue.Queue** or an explicitly synchronized class is usually better suited.
 
-## 11. Producer–consumer: cần điều phối cả lúc đầy và lúc rỗng
+## 11. Producer–Consumer: Coordinating Both Full and Empty States
 
-Trong mô hình producer–consumer:
+In the producer–consumer pattern:
 
-- Producer cố gắng **đưa việc mới** vào queue.
-- Consumer **lấy việc ra** và xử lý.
-- Khi đầy, producer có thể bị từ chối/chờ/ghi đè tùy chính sách.
-- Khi rỗng, consumer có thể chờ hoặc nhận kết quả không có mục.
+- Producers attempt to **submit new work** into the queue.
+- Consumers **pull work** and process it.
+- When full, producers reject, wait, or overwrite per policy.
+- When empty, consumers wait or receive an empty indicator.
 
 ~~~mermaid
 flowchart LR
     P["Producer"] -->|"enqueue"| Q["Bounded queue, capacity=C"]
     Q -->|"dequeue"| W["Consumer"]
-    Q -->|"FULL"| F{"Chính sách khi đầy"}
-    F --> R["Reject: báo không nhận"]
-    F --> B["Block: chờ not_full"]
-    F --> O["Overwrite: bỏ oldest"]
-    W -->|"sau khi lấy ra"| S["Có chỗ trống"]
-    S -->|"đánh thức"| B
+    Q -->|"FULL"| F{"Policy when full"}
+    F --> R["Reject: signal not accepted"]
+    F --> B["Block: wait for not_full"]
+    F --> O["Overwrite: drop oldest"]
+    W -->|"after removal"| S["Space available"]
+    S -->|"wake up"| B
 ~~~
 
-**Bất biến an toàn (safety):** không bao giờ có hơn C phần tử trong queue; không lấy một phần tử chưa tồn tại; không đưa cùng một mục ra hai lần do lỗi tranh chấp.
+**Safety invariants:** never hold more than C items; never retrieve an item that wasn't inserted; never deliver the same item twice due to races.
 
-**Tính sống (liveness):** hệ thống không bị kẹt vô hạn khi có đủ điều kiện để tiến lên. Safety và liveness là hai vấn đề khác nhau: một queue khóa chặt không cho ai ghi có thể giữ capacity luôn đúng nhưng vẫn vô dụng.
+**Liveness:** the system does not deadlock indefinitely when conditions allow progress. Safety and liveness are orthogonal: a queue permanently locked to all writes preserves capacity bounds yet remains useless.
 
-### 11.1. Điều kiện đúng trong hệ nhiều luồng
+### 11.1. Correctness Conditions Under Multiple Threads
 
-Với nhiều producer/consumer cần đảm bảo:
+With multiple producers/consumers, ensure:
 
-1. Việc **kiểm tra còn chỗ** và **ghi phần tử** được bảo vệ cùng một cơ chế đồng bộ.
-2. Việc **kiểm tra có phần tử** và **lấy phần tử** cũng được bảo vệ phù hợp.
-3. Khi producer thêm thành công, các consumer đang chờ **not_empty** có thể được đánh thức.
-4. Khi consumer lấy xong, các producer chờ **not_full** có thể được đánh thức.
-5. Khi queue được đóng, **cả hai phía đang chờ** được đánh thức để ra quyết định kết thúc.
+1. **Checking space** and **writing the element** share the same synchronization scope.
+2. **Checking availability** and **removing the element** are likewise synchronized.
+3. Upon successful insertion, consumers waiting on **not_empty** can wake up.
+4. Upon successful removal, producers waiting on **not_full** can wake up.
+5. When the queue closes, **all waiting parties on both sides** wake up to exit cleanly.
 
-Không dùng **sleep cố định** thay cho một giao thức đồng bộ chuẩn. Sleep có thể giảm tranh chấp trong một số trường hợp nhưng không bảo đảm điều kiện trở nên đúng sau khi thức dậy.
+Never use **fixed sleeps** in place of proper synchronization primitives. Sleeping may reduce contention occasionally, yet offers zero guarantee that the condition holds upon waking.
 
-## 12. Cài đặt blocking buffer với Condition và cơ chế đóng
+## 12. Implementing a Blocking Buffer with Condition and Close Support
 
-Để hiểu hợp đồng chờ rõ hơn, ta xây dựng một **blocking FIFO buffer** nhỏ bằng Python. Ví dụ dùng **collections.deque** lưu dữ liệu và **threading.Condition** để đồng bộ producer/consumer. Mọi lần kiểm tra điều kiện và sửa deque đều diễn ra khi đang giữ cùng một condition lock.
+To clarify blocking contracts, let's build a small **blocking FIFO buffer** in Python using **collections.deque** for storage and **threading.Condition** for synchronization. Every condition check and deque mutation occurs while holding the same condition lock.
 
-Thiết kế được công bố:
+Published contract:
 
-- **Capacity** là số nguyên dương.
-- **put(item)** chờ khi đầy; **get()** chờ khi rỗng.
-- Cả hai chấp nhận timeout tính bằng **giây**, với None nghĩa là không đặt hạn chờ.
-- **close()** ngăn mọi put mới, đánh thức bên chờ và cho phép get **lấy hết các mục đã có**.
-- Sau khi queue **đã đóng và đã hết dữ liệu**, get ném **BufferClosed**.
-- **TimeoutError** có nghĩa hết thời gian chờ, không có mục được chèn/lấy ở lần gọi đó.
+- **Capacity** is a positive integer.
+- **put(item)** waits when full; **get()** waits when empty.
+- Both accept a timeout in **seconds**, where `None` means unbounded wait.
+- **close()** forbids new puts, wakes waiting threads, and lets `get()` **drain remaining items**.
+- Once **closed and drained**, `get()` raises **BufferClosed**.
+- **TimeoutError** indicates the deadline expired without inserting or removing an item on that call.
 
 ~~~python
 from collections import deque
@@ -559,7 +559,7 @@ class BufferClosed(Exception):
 class BlockingBuffer:
     def __init__(self, capacity):
         if type(capacity) is not int or capacity <= 0:
-            raise ValueError("capacity phải là số nguyên dương")
+            raise ValueError("capacity must be a positive integer")
         self._capacity = capacity
         self._items = deque()
         self._closed = False
@@ -570,13 +570,13 @@ class BlockingBuffer:
         if timeout is None:
             return None
         if timeout < 0:
-            raise ValueError("timeout phải không âm")
+            raise ValueError("timeout must be non-negative")
         return monotonic() + timeout
 
     def put(self, item, timeout=None):
         deadline = self._deadline(timeout)
         with self._cv:
-            # Phải kiểm tra lại sau mỗi lần thức dậy.
+            # Must re-check after every wakeup.
             while len(self._items) == self._capacity:
                 if self._closed:
                     raise BufferClosed()
@@ -585,14 +585,14 @@ class BlockingBuffer:
                 else:
                     remaining = deadline - monotonic()
                     if remaining <= 0:
-                        raise TimeoutError("chờ chỗ trống quá hạn")
+                        raise TimeoutError("timed out waiting for space")
                     self._cv.wait(remaining)
 
-            # Có thể close trong lúc luồng đang chờ.
+            # Buffer could have been closed while waiting.
             if self._closed:
                 raise BufferClosed()
             self._items.append(item)
-            self._cv.notify_all()  # Có thể có consumer chờ.
+            self._cv.notify_all()  # Consumers may be waiting.
 
     def get(self, timeout=None):
         deadline = self._deadline(timeout)
@@ -605,17 +605,17 @@ class BlockingBuffer:
                 else:
                     remaining = deadline - monotonic()
                     if remaining <= 0:
-                        raise TimeoutError("chờ dữ liệu quá hạn")
+                        raise TimeoutError("timed out waiting for data")
                     self._cv.wait(remaining)
 
             item = self._items.popleft()
-            self._cv.notify_all()  # Có thể có producer chờ.
+            self._cv.notify_all()  # Producers may be waiting.
             return item
 
     def close(self):
         with self._cv:
             self._closed = True
-            self._cv.notify_all()  # Đánh thức cả hai phía.
+            self._cv.notify_all()  # Wake both sides.
 
 
 buffer = BlockingBuffer(2)
@@ -625,46 +625,46 @@ assert buffer.get() == "A"
 buffer.put("C")
 buffer.close()
 
-assert buffer.get() == "B"   # Dữ liệu trước close còn được lấy.
+assert buffer.get() == "B"   # Items added before close can still be drained.
 assert buffer.get() == "C"
 try:
     buffer.get(timeout=0)
 except BufferClosed:
     pass
 else:
-    raise AssertionError("phải báo đã đóng và hết dữ liệu")
+    raise AssertionError("must report closed and empty")
 
 try:
     buffer.put("D", timeout=0)
 except BufferClosed:
     pass
 else:
-    raise AssertionError("không nhận thêm sau khi đóng")
+    raise AssertionError("must reject puts after close")
 ~~~
 
-### 12.1. Vì sao đồng bộ bằng một Condition?
+### 12.1. Why Synchronize with a Condition?
 
-Khi luồng gọi **wait**, Condition tạm **nhả khóa**, để consumer hoặc producer khác có thể thay đổi trạng thái. Khi wait kết thúc, luồng **lấy lại khóa** trước khi kiểm tra điều kiện. Đó là điểm khác biệt quyết định so với việc tự khóa rồi ngủ: nếu giữ khóa trong lúc chờ, bên còn lại không thể tiến lên, dễ tạo **deadlock**.
+When a thread calls **wait**, `Condition` temporarily **releases the lock**, allowing another consumer or producer to modify state. When `wait` returns, the thread **reacquires the lock** before re-checking the condition. That is the crucial difference from sleeping while holding a lock: holding the lock blocks the other side, causing **deadlock**.
 
-Ví dụ dùng **notify_all()** để đơn giản hóa lập luận; tất cả bên chờ sẽ thức và tự kiểm tra lại. Trong hệ tải cao, việc đánh thức quá nhiều luồng có thể tạo thêm tranh chấp. Một triển khai tối ưu có thể dùng hai condition riêng cho **not_full** và **not_empty**, hoặc notify có chọn lọc, miễn vẫn bảo đảm đúng đắn khi đóng và thức dậy bất ngờ.
+This example uses **notify_all()** to simplify reasoning; all waiting threads wake and re-check conditions. Under high load, waking too many threads increases lock contention. Optimized implementations use two separate conditions (**not_full** and **not_empty**) or selective notifications, while maintaining correctness on close and spurious wakeups.
 
-### 12.2. Đóng đúng khi queue đầy
+### 12.2. Closing Cleanly When Full
 
-Giả sử queue đã đầy và một producer đang chờ. Một luồng khác gọi **close()**. Vì close đặt cờ và **notify_all()**, producer thức dậy, thấy đã đóng và trả lỗi **BufferClosed**, chứ không phải chờ vô hạn.
+Suppose the queue is full and a producer is blocked waiting. Another thread calls **close()**. Because `close` sets the flag and calls **notify_all()**, the producer wakes up, sees the closed state, and raises **BufferClosed** instead of blocking forever.
 
-Nếu consumer đang chờ queue rỗng khi close xảy ra, nó cũng thức dậy và nhận BufferClosed. Nếu vẫn còn phần tử, consumer tiếp tục lấy hết trước khi BufferClosed xuất hiện.
+If a consumer is waiting on an empty queue when `close` happens, it also wakes up and receives `BufferClosed`. If items remain, the consumer drains them before encountering `BufferClosed`.
 
-Đây là một **chính sách đóng cụ thể**, không phải hành vi tự nhiên bắt buộc của mọi queue. Một ứng dụng khác có thể muốn hủy và bỏ toàn bộ phần tử đang chờ; nếu vậy phải thiết kế rõ tác động của việc bỏ dữ liệu.
+This is a **specific close policy**, not an inherent requirement of every queue. Another application might cancel and discard all queued items on close; if so, document the data-loss implications clearly.
 
-### 12.3. Producer–consumer chạy trên các luồng
+### 12.3. Producer–Consumer Running Across Threads
 
-Ví dụ dưới đây minh họa luồng producer chủ động đóng sau khi đã gửi hết dữ liệu. Consumer tiếp tục nhận cho tới khi hàng đợi đóng **và** rỗng:
+The snippet below shows a producer thread closing the buffer once finished sending. The consumer keeps reading until the queue is both closed **and** empty:
 
 ~~~python
 from threading import Thread
 
 shared = BlockingBuffer(3)
-processed = []   # Trong ví dụ chỉ có một consumer ghi danh sách này.
+processed = []   # Only one consumer writes to this list here.
 
 def producer():
     try:
@@ -690,170 +690,170 @@ receiver.join()
 assert processed == list(range(10))
 ~~~
 
-Với **một producer và một consumer**, các mục nhận thành công được lấy theo FIFO, nên danh sách phải chứa 0 đến 9 theo thứ tự. Với **nhiều consumer**, thứ tự bắt đầu hoặc **hoàn tất xử lý** có thể khác thứ tự lấy từ queue, dù thao tác dequeue tự nó có thứ tự xác định. Nếu cần giữ thứ tự đầu ra cuối cùng, phải có một cơ chế sắp/đồng bộ kết quả riêng.
+With **one producer and one consumer**, successfully received items are retrieved in FIFO order, so `processed` holds `0` through `9` in order. With **multiple consumers**, processing start or **completion order** can differ from queue removal order, even though `get()` itself is serialized. If final output ordering matters, add a separate ordering or synchronization stage.
 
-**Giới hạn:** Đây là ví dụ dành cho học thuật, chưa có cơ chế hủy từng producer, xử lý lỗi bất thường toàn tiến trình, đảm bảo giao hàng bền vững hoặc công bằng tuyệt đối giữa các luồng. Trong ứng dụng sản xuất, ưu tiên các thư viện queue/stream đã có cơ chế đồng bộ và theo dõi trạng thái phù hợp thay vì tự viết lại khi không cần thiết.
+**Limitations:** This is an educational example lacking per-producer cancellation, process-wide failure handling, durable delivery guarantees, or strict thread fairness. In production systems, prefer established queue/streaming libraries with mature synchronization and observability unless custom primitives are truly needed.
 
-## 13. Sức chứa không giải quyết được chênh lệch tốc độ lâu dài
+## 13. Capacity Cannot Solve Long-Term Rate Mismatch
 
-Đặt:
+Let:
 
-- \(\lambda\): tốc độ trung bình producer tạo phần tử (phần tử/giây).
-- \(\mu\): tốc độ trung bình consumer hoàn thành lấy/xử lý (phần tử/giây).
-- \(C\): sức chứa bộ đệm theo số phần tử.
-- \(n_0\): số phần tử ban đầu.
+- \(\lambda\): average producer arrival rate (items/second).
+- \(\mu\): average consumer completion rate (items/second).
+- \(C\): buffer capacity in items.
+- \(n_0\): initial item count.
 
-Nếu \(\lambda > \mu\) **liên tục**, lượng tồn chờ có xu hướng tăng. Trong mô hình tốc độ gần như đều và bỏ qua dao động, mức tăng xấp xỉ:
+If \(\lambda > \mu\) **sustained**, the backlog grows steadily. Under an approximately steady-rate model ignoring bursts, queue growth is roughly:
 
 \[
 \Delta n(t)\approx(\lambda-\mu)t.
 \]
 
-Thời gian tới đầy khi chưa chạm giới hạn:
+Time until full starting below capacity:
 
 \[
-t_{\text{đầy}}\approx
+t_{\text{full}}\approx
 \frac{C-n_0}{\lambda-\mu},\qquad \lambda>\mu.
 \]
 
-**Ví dụ:** producer tạo 80 mục/giây, consumer xử lý 50 mục/giây, queue ban đầu rỗng và C = 120. Chênh lệch là 30 mục/giây; theo mô hình liên tục, sau khoảng **4 giây** queue có thể đầy. Tăng capacity từ 120 lên 240 chỉ kéo dài thời điểm quá tải trong cùng điều kiện, **không giải quyết chênh lệch bền vững**.
+**Example:** producer emits 80 items/sec, consumer processes 50 items/sec, queue starts empty, and C = 120. The net excess is 30 items/sec; under the continuous model, the queue fills in roughly **4 seconds**. Doubling capacity from 120 to 240 only postpones overload under the same conditions—it **does not fix a sustained rate mismatch**.
 
-### 13.1. Khi tốc độ hai phía tương đối cân bằng
+### 13.1. When Long-Term Rates Are Balanced
 
-Nếu về dài hạn \(\lambda < \mu\), queue có khả năng tiêu thụ kịp các mục trung bình, nhưng vẫn có thể đầy trong **đợt burst ngắn**. Dung lượng C khi ấy giúp hấp thụ những đợt tăng nhất thời. Cần chọn C theo **phân phối lưu lượng và thời gian xử lý**, không chỉ lấy trung bình.
+If long-term \(\lambda < \mu\), the queue can keep up on average yet still fill during **short traffic bursts**. Capacity C then absorbs transient spikes. Size C based on **arrival/service distributions**, not merely averages.
 
-Trong hệ thống ổn định, **định luật Little** liên hệ số mục trung bình đang ở trong hệ thống, tốc độ đi qua và thời gian lưu trung bình: \(L=\lambda W\), với các điều kiện quan sát ổn định thích hợp. Đây là công cụ suy luận về độ trễ, **không phải công thức bảo đảm một queue chọn capacity bằng L sẽ không bao giờ đầy**.
+In stable systems, **Little's Law** relates average items in the system, throughput, and average sojourn time: \(L=\lambda W\), under appropriate steady-state assumptions. This is a tool for reasoning about latency, **not a guarantee that setting queue capacity equal to L will never fill**.
 
-### 13.2. Những lựa chọn khi producer nhanh hơn liên tục
+### 13.2. Options When Producers Are Sustainably Faster
 
-Nếu tốc độ tới luôn lớn hơn khả năng xử lý, một bộ đệm hữu hạn buộc phải làm ít nhất một trong các điều:
+If arrival rate persistently exceeds processing rate, a finite buffer must enforce at least one of:
 
-1. **Giảm tốc producer** (block, rate limit hoặc backpressure).
-2. **Từ chối một phần tải** và cho producer/client xử lý phản hồi.
-3. **Bỏ dữ liệu** có chủ đích theo độ ưu tiên hoặc theo thời điểm.
-4. **Tăng năng lực consumer**, tối ưu xử lý hoặc song song hóa.
-5. **Chuyển sang tầng lưu bền** hoặc hệ thống hàng đợi lớn hơn, nhưng ngay cả tầng đó cũng có giới hạn và cần quản lý tốc độ.
+1. **Slow down producers** (blocking, rate limiting, or backpressure).
+2. **Reject part of the load** so producers/clients handle the response.
+3. **Drop data** intentionally by priority or staleness.
+4. **Scale consumer capacity**, optimize processing, or parallelize.
+5. **Spill to durable storage** or a larger queuing tier, though even that layer has finite limits and requires rate management.
 
-Không có cách chỉ tăng kích thước bộ đệm mà giữ được dữ liệu vô hạn trong bộ nhớ hữu hạn khi tải tới cao hơn tải tiêu thụ mãi mãi.
+Increasing buffer size alone can never retain unbounded data in finite memory when arrival rate exceeds consumption rate forever.
 
-## 14. So sánh các chính sách theo yêu cầu hệ thống
+## 14. Comparing Policies by System Requirements
 
-| Tiêu chí | Reject | Block | Overwrite oldest |
+| Criterion | Reject | Block | Overwrite oldest |
 | --- | --- | --- | --- |
-| Có làm mất phần tử cũ đang chờ? | Không | Không, nếu thao tác được xử lý theo hợp đồng | Có khi đầy |
-| Phần tử mới chắc được nhận ngay? | Không | Không; có thể phải chờ | Có nếu thao tác ghi đè thành công |
-| Thời gian gọi enqueue khi đầy | Trả nhanh | Có thể chờ lâu hoặc timeout | Thường O(1) xử lý cấu trúc |
-| Có tạo backpressure trực tiếp? | Qua phản hồi để caller tự điều tiết | Có, bằng chờ | Không, thường ưu tiên dữ liệu mới |
-| Tính đầy đủ của chuỗi sự kiện | Phụ thuộc caller xử lý reject | Có thể giữ nếu không lỗi và không bỏ dữ liệu ở tầng khác | Bị mất những phần tử bị ghi đè |
-| Phù hợp dữ liệu mới nhất | Có thể mất mẫu mới nếu caller bỏ qua lỗi | Có nguy cơ nhìn dữ liệu trễ | Thường phù hợp |
-| Phù hợp lệnh không được phép mất | Chỉ khi caller xử lý từ chối an toàn | Phù hợp hơn nhưng vẫn cần lưu bền/xác nhận | Không phù hợp |
-| Quan sát cần thiết | Số lần reject, retry, lỗi client | Thời gian chờ, timeout, độ sâu queue | Số lần ghi đè, sequence gap |
+| Loses old queued items? | No | No, if operations proceed per contract | Yes when full |
+| New item guaranteed immediate acceptance? | No | No; may wait | Yes if overwrite succeeds |
+| Enqueue call duration when full | Returns fast | May block long or time out | Typically O(1) structural work |
+| Applies direct backpressure? | Indirectly via feedback to caller | Yes, by waiting | No; typically favors newest data |
+| Completeness of event stream | Depends on caller handling rejections | Preserved absent failures or drops elsewhere | Overwritten items are lost |
+| Fits "latest data" use cases | May lose fresh samples if caller drops errors | Risks serving stale data | Typically suitable |
+| Fits mandatory non-loss commands | Only if caller handles rejection safely | Better fit, though persistence/acks still needed | Unsuitable |
+| Key metrics to monitor | Rejections, retries, client errors | Wait time, timeouts, queue depth | Overwrite count, sequence gaps |
 
-**Không có một cột “tốt nhất” độc lập với bài toán.** Dữ liệu thời gian thực có thể ưu tiên **mới nhất**, còn dữ liệu giao dịch cần **đủ và đúng**. Có ứng dụng muốn kết hợp: thử chờ một khoảng ngắn, nếu vẫn đầy thì từ chối; hoặc chỉ bỏ **mục ưu tiên thấp**, thay vì luôn bỏ cũ nhất.
+**No column is universally "best" independent of the problem.** Real-time telemetry may prioritize **freshness**, while transactional commands require **completeness and accuracy**. Hybrid policies also exist: block briefly, then reject if still full; or evict only **low-priority items** rather than strictly oldest.
 
-### 14.1. Drop-newest và drop-oldest
+### 14.1. Drop-Newest vs. Drop-Oldest
 
-Khi hệ thống được phép bỏ dữ liệu, cần phân biệt:
+When data shedding is permitted, distinguish:
 
-- **Drop-newest:** từ chối/bỏ mục vừa đến, giữ các mục cũ. Dữ liệu đã xếp hàng được xử lý theo thứ tự, nhưng thiếu các sự kiện mới.
-- **Drop-oldest:** bỏ mục cũ chưa xử lý để nhận mục mới. Giữ cửa sổ dữ liệu gần hiện tại hơn nhưng có thể bỏ những sự kiện đã chờ rất lâu.
+- **Drop-newest:** reject/discard the newly arriving item, keeping older items. Queued data proceeds in order, missing newer events.
+- **Drop-oldest:** evict the oldest unconsumed item to admit the newer one. Keeps a fresher window, sacrificing events that already waited longest.
 
-Nếu producer **không được thông báo**, drop-newest là mất dữ liệu âm thầm; nếu được báo, hành vi tương đương **reject** ở tầng cấu trúc nhưng hợp đồng bên ngoài có thể khác.
+If the producer is **not notified**, drop-newest becomes silent data loss; if notified, it behaves like **reject** at the buffer level while presenting a different external contract.
 
-### 14.2. Ưu tiên không tự giải quyết tính đầy đủ
+### 14.2. Priority Alone Does Not Solve Completeness
 
-Một **priority queue** hay heap chọn mục theo độ ưu tiên, không nhất thiết theo FIFO. Nếu vẫn giữ C mục và từ chối/bỏ các mục thấp ưu tiên khi đầy, hệ thống phải mô tả **chính sách loại**, tính công bằng và khả năng mục ưu tiên thấp bị đói (*starvation*). Đổi queue FIFO sang heap có thể làm độ phức tạp thêm/lấy thành O(log C), không còn O(1) đơn giản như vòng đệm.
+A **priority queue** or heap selects items by priority rather than strict FIFO. If capped at C items and dropping/rejecting lower-priority items when full, the system must specify its **eviction policy**, fairness, and risk of low-priority **starvation**. Switching from FIFO to a heap typically turns insertion/removal into O(log C) rather than simple O(1) ring updates.
 
-## 15. Độ phức tạp thời gian, bộ nhớ và độ trễ thực tế
+## 15. Time, Space, and Practical Latency
 
-Trong mô hình mảng vòng với các thao tác được đồng bộ thích hợp và phần tử có chi phí gán/di chuyển tham chiếu O(1):
+In a circular-array model with proper synchronization and O(1) reference assignment/moves:
 
-| Thao tác | Thời gian xử lý cấu trúc | Bộ nhớ phụ mỗi thao tác | Ghi chú |
+| Operation | Structural CPU time | Extra space per call | Notes |
 | --- | --- | --- | --- |
-| Kiểm tra rỗng/đầy | O(1) | O(1) | Dùng size và capacity |
-| Thêm khi còn chỗ | O(1) | O(1) | Ghi tại tail rồi tăng size |
-| Lấy phần tử đầu | O(1) | O(1) | Đọc tại head rồi tăng head |
-| Từ chối khi đầy | O(1) | O(1) | Không thay đổi nội dung |
-| Ghi đè oldest khi đầy | O(1) | O(1) | Thay ô head, tăng head, size không đổi |
-| Thử lấy khi rỗng | O(1) | O(1) | Trả trạng thái rỗng/báo lỗi |
-| Chờ khi đầy hoặc rỗng | Không có chặn O(1) cho **thời gian chờ** | Tùy cơ chế đồng bộ | Có thể chờ vô hạn |
-| Duyệt toàn bộ n mục | O(n) | O(1) nếu xử lý từng mục | Snapshot cần O(n) bộ nhớ thêm |
-| Khởi tạo mảng C ô | O(C) nếu tạo đủ các ô | O(C) vùng chứa | Tùy runtime/cấp phát |
+| Check empty/full | O(1) | O(1) | Uses `size` and `capacity` |
+| Insert when space available | O(1) | O(1) | Write at tail, increment size |
+| Remove front element | O(1) | O(1) | Read at head, advance head |
+| Reject when full | O(1) | O(1) | Leaves contents unchanged |
+| Overwrite oldest when full | O(1) | O(1) | Replace head slot, advance head, size unchanged |
+| Try-remove when empty | O(1) | O(1) | Return empty status/error |
+| Block when full or empty | No O(1) bound on **wait time** | Depends on sync primitive | Can wait indefinitely |
+| Iterate all n items | O(n) | O(1) if streaming per item | Snapshot requires O(n) extra space |
+| Initialize C-slot array | O(C) if eagerly zeroed/filled | O(C) container space | Depends on runtime/allocator |
 
-### 15.1. Thời gian chờ không phải thời gian xử lý
+### 15.1. Wait Time Is Not Processing Time
 
-Một enqueue có thể chỉ cần O(1) công việc CPU để ghi ô, nhưng khi consumer chưa giải phóng chỗ trong **5 giây**, độ trễ thực tế của producer là khoảng 5 giây cộng chi phí xử lý. Vì vậy **O(1) cho thao tác hàng đợi không phải cam kết độ trễ O(1)** khi dùng chính sách chờ.
+An `enqueue` may take only O(1) CPU work to write a slot, yet if consumers take **5 seconds** to free a slot, actual producer latency is roughly 5 seconds plus overhead. Thus **O(1) queue operations do not guarantee O(1) latency** under a blocking policy.
 
-Timeout giới hạn thời gian chờ theo hợp đồng và điều kiện thực thi, nhưng không bảo đảm chính xác thời điểm trả về đến mili giây: hệ điều hành, lịch chạy và lock contention vẫn có ảnh hưởng.
+Timeouts bound wait duration per contract and execution conditions, yet do not guarantee millisecond-exact return times: OS scheduling and lock contention still matter.
 
-### 15.2. Bộ nhớ queue hữu hạn
+### 15.2. Bounded Queue Memory
 
-Nếu C ô chứa trực tiếp các phần tử có kích thước b byte, vùng lưu ô dữ liệu có cỡ **C × b byte**, chưa kể metadata/cấp phát. Với Python, các container thường giữ **tham chiếu tới đối tượng**; giới hạn số mục **không tự giới hạn kích thước các đối tượng được tham chiếu**.
+If C slots store fixed `b`-byte values inline, the data slots consume **C × b bytes**, excluding metadata/allocator overhead. In Python, containers hold **object references**; bounding item count **does not bound the memory size of referenced objects**.
 
-Một thiết kế giới hạn RAM nghiêm ngặt có thể kiểm soát cả **số mục C** và **tổng kích thước payload B byte**. Trong hệ nhiều producer, việc kiểm tra hai điều kiện và cập nhật bộ đếm byte phải được đồng bộ trong cùng giao dịch logic.
+Strict RAM limits may enforce both **item count C** and **total payload bytes B**. Under multiple producers, checking both limits and updating byte counters must be synchronized within the same logical transaction.
 
-### 15.3. Queue depth khác số việc chưa hoàn tất
+### 15.3. Queue Depth Differs from In-Flight Work
 
-Consumer có thể **lấy một mục ra khỏi queue** rồi mất thời gian xử lý. Mục ấy không còn chiếm slot, nhưng nghiệp vụ vẫn đang dở. Ví dụ: năm consumer đang giữ năm công việc, queue đang chứa mười công việc khác; số mục **chưa hoàn tất** là 15 dù queue depth chỉ 10.
+A consumer can **pull an item out of the queue** and spend significant time processing it. That item no longer occupies a buffer slot, yet the work remains unfinished. For instance, five consumers actively processing five jobs while ten jobs sit in the queue means **15 unfinished jobs** even though queue depth is 10.
 
-Nếu cần giới hạn **tổng việc tồn đọng**, phải kiểm soát thêm công việc **in-flight** và cơ chế xác nhận. Điều này liên quan tới task_done/join, retry và quy tắc xử lý lỗi consumer.
+To cap **total backlog**, track **in-flight** work and acknowledgments as well. This connects directly to `task_done`/`join`, retries, and consumer failure handling.
 
-## 16. Các trường hợp sử dụng thực tế
+## 16. Real-World Use Cases
 
-### 16.1. Camera thời gian thực
+### 16.1. Real-Time Camera Feeds
 
-Camera tạo frame nhanh hơn giao diện hiển thị. Nếu chờ mọi frame, hình trên màn hình có thể chậm hàng giây. Khi yêu cầu là **ảnh mới nhất càng tốt**, **drop-oldest** hoặc chỉ giữ vài frame gần nhất là hợp lý.
+A camera produces frames faster than a UI can render them. Waiting on every frame can lag the display by seconds. When **the freshest image** matters most, **drop-oldest** or keeping just the latest few frames makes sense.
 
-Nhưng nếu cũng phải **ghi đầy đủ** để điều tra, luồng lưu trữ cần hợp đồng khác, có thể sử dụng queue bền vững hoặc công bố số frame bị mất. Cùng loại dữ liệu có thể cần **hai pipeline với chính sách khác nhau**.
+However, if frames must also be **recorded completely** for forensics, the storage stream needs a different contract—such as durable queuing or explicit dropped-frame reporting. The same data stream may require **two pipelines with distinct policies**.
 
-### 16.2. Gửi email giao dịch hoặc thanh toán
+### 16.2. Transactional Emails or Payments
 
-Mỗi yêu cầu là **công việc có ý nghĩa riêng**. Tự bỏ một yêu cầu cũ khi queue đầy có thể gây mất chức năng. Thường cần **reject có thông báo**, **chờ có timeout** hoặc chuyển sang **tầng lưu bền có xác nhận**.
+Every request represents **distinct mandatory work**. Dropping an old request when the queue fills causes lost business actions. Usually **explicit reject**, **timeout blocking**, or handing off to a **durable queue with acknowledgments** is required.
 
-Nếu producer retry, phải xử lý nguy cơ **trùng yêu cầu**. “Không chủ ý làm rơi vì buffer đầy” và “xử lý đúng một lần” là hai yêu cầu độc lập; queue RAM không tự chứng minh được cả hai.
+If producers retry, guard against **duplicate requests**. "Not intentionally dropping due to full buffers" and "exactly-once processing" are independent requirements; an in-memory queue does not guarantee both by itself.
 
-### 16.3. Log chẩn đoán gần nhất
+### 16.3. Recent Diagnostic Logs
 
-Thiết bị RAM hạn chế muốn giữ **500 dòng log gần nhất**. Deque có maxlen = 500 là một lựa chọn gọn. Nếu cần biết đã mất bao nhiêu dòng, hãy lưu số thứ tự và thống kê ghi đè. Log phục vụ kiểm toán không nên bị ghi đè âm thầm.
+A memory-constrained device wants to retain the **last 500 log lines**. `deque(maxlen=500)` is a compact fit. If you must know how many lines were lost, store sequence numbers and overwrite counters. Audit logs must never be overwritten silently.
 
-### 16.4. HTTP API khi quá tải
+### 16.4. Overloaded HTTP APIs
 
-Một API nhận tác vụ vào queue nội bộ có giới hạn. Khi còn chỗ, API trả xác nhận đã nhận và ID theo dõi. Khi đầy, nó có thể trả **phản hồi quá tải** để client tự điều tiết, thay vì giữ kết nối lâu đến lúc hết tài nguyên.
+An API submits tasks to a bounded internal queue. When space exists, it acknowledges receipt with a tracking ID. When full, returning an **overload response** lets clients back off rather than holding connections open until resources exhaust.
 
-Nếu API chọn chờ ngắn trước khi từ chối, thời gian chờ phải nằm trong **ngân sách độ trễ request**, với cách dừng khi client hủy. Chính sách queue cần phù hợp với rate limiting, số worker và yêu cầu lưu bền của dịch vụ.
+If the API waits briefly before rejecting, wait duration must fit inside the **request latency budget** and abort on client cancellation. Queue policy must align with rate limiting, worker counts, and durability needs.
 
-### 16.5. Pipeline đọc file
+### 16.5. File-Reading Pipelines
 
-Một luồng đọc file phát các lô dữ liệu; một luồng khác mã hóa rồi ghi. Nếu phải xử lý **đủ mọi lô**, blocking queue giúp giảm tốc luồng đọc khi luồng ghi chưa theo kịp.
+A reader thread emits chunks; another thread encrypts and writes them. If **every chunk must be processed**, a blocking queue slows the reader when the writer falls behind.
 
-Khi kết thúc, consumer phải biết producer đã xong, còn producer không được kẹt vĩnh viễn nếu queue đầy. **Close + drain** ở mục 12 là một lựa chọn. Có thể dùng **sentinel end-of-stream**, nhưng muốn thêm sentinel vào queue đầy vẫn phải có cơ chế chờ/hủy đúng đắn.
+On completion, the consumer must know the producer finished, and the producer must never hang permanently if the queue is full. **Close + drain** from Section 12 is one clean option. An **end-of-stream sentinel** can also be used, though pushing the sentinel into a full queue still requires proper blocking/cancellation handling.
 
-## 17. Kiểm thử hành vi của bounded buffer
+## 17. Testing Bounded Buffer Behavior
 
-Một buffer hoạt động đúng không chỉ khi số phần tử ít hơn capacity:
+A buffer's correctness must hold beyond the non-full regime:
 
-| Ca kiểm thử | Điều cần xác nhận |
+| Test case | What to verify |
 | --- | --- |
-| Vừa tạo | size=0, rỗng, không lấy được mục |
-| Thêm đúng C mục | size=C, FIFO đúng |
-| Thêm C+1 với reject | Trả FULL, queue không đổi |
-| Thêm C+1 với overwrite | Oldest bị loại, size vẫn C |
-| Lấy hết | Không mất hoặc trùng mục trong chính sách giữ đủ dữ liệu |
-| Wrap-around | Đúng FIFO dù head quay qua 0 |
-| Capacity=1 | Chèn, lấy, reject, overwrite đều đúng |
-| Capacity=0 | API từ chối hoặc công bố chính sách riêng |
-| Payload None hoặc chuỗi rỗng | Không nhầm dữ liệu hợp lệ với dấu hiệu thiếu mục |
-| Nhiều producer lúc đầy | Không vượt C hoặc ghi hỏng dữ liệu do race |
-| Nhiều consumer lúc rỗng | Không hai luồng nào lấy cùng một mục |
-| Close khi producer đang chờ | Producer thoát bằng CLOSED |
-| Close khi consumer đang chờ | Consumer được đánh thức |
-| Close khi vẫn còn mục | Drain hay bỏ đúng theo hợp đồng |
-| Timeout | Thao tác thành công khi có cơ hội; báo quá hạn khi cần |
+| Freshly created | `size=0`, empty, cannot retrieve items |
+| Add exactly C items | `size=C`, FIFO preserved |
+| Add (C+1)-th with reject | Returns FULL, queue unchanged |
+| Add (C+1)-th with overwrite | Oldest evicted, size remains C |
+| Drain completely | No missing or duplicate items under lossless policies |
+| Wrap-around | FIFO intact even as head wraps past 0 |
+| Capacity=1 | Insert, get, reject, overwrite all work |
+| Capacity=0 | API rejects or documents specific policy |
+| `None` or empty-string payload | Valid data never confused with missing item |
+| Concurrent producers when full | Never exceeds C or corrupts data under races |
+| Concurrent consumers when empty | Never delivers the same item to two threads |
+| Close while producer blocked | Producer exits with CLOSED |
+| Close while consumer blocked | Consumer wakes up |
+| Close with remaining items | Drained or dropped strictly per contract |
+| Timeout | Succeeds when opportunity opens; times out when expired |
 
-### 17.1. Kiểm thử lớp BoundedRing
+### 17.1. Testing `BoundedRing`
 
 ~~~python
-# Reject không được thay đổi nội dung.
+# Reject must not alter contents.
 r = BoundedRing(1)
 assert r.try_put(None)
 before = r.snapshot()
@@ -861,14 +861,14 @@ assert not r.try_put("X")
 assert r.snapshot() == before == [None]
 assert r.get() is None
 
-# Phải có cờ riêng khi old_value hợp lệ bằng None.
+# Requires separate flag when valid old_value is None.
 assert r.try_put(None)
 overwritten, old = r.put_overwrite("Y")
 assert overwritten is True
 assert old is None
 assert r.snapshot() == ["Y"]
 
-# Kiểm tra nhiều vòng quay của chỉ số.
+# Test many wrap-around cycles of indices.
 r = BoundedRing(3)
 for round_id in range(50):
     values = [round_id * 3 + i for i in range(3)]
@@ -878,7 +878,7 @@ for round_id in range(50):
     assert [r.get() for _ in range(3)] == values
 assert r.is_empty()
 
-# Thêm nhiều hơn capacity ở chế độ overwrite.
+# Insert more than capacity in overwrite mode.
 r = BoundedRing(2)
 for value in "ABCDE":
     r.put_overwrite(value)
@@ -886,30 +886,30 @@ assert r.snapshot() == ["D", "E"]
 assert r.overwrites == 3
 ~~~
 
-### 17.2. Model-based testing
+### 17.2. Model-Based Testing
 
-Có thể dùng một danh sách nhỏ làm **mô hình tham chiếu**:
+Use a small list as a **reference model**:
 
-1. Sinh ngẫu nhiên thao tác enqueue và dequeue.
-2. Cập nhật danh sách mô hình bằng cùng quy tắc giới hạn sức chứa C.
-3. Thực hiện tương ứng trên BoundedRing.
-4. Sau **mỗi bước**, so sánh size, nội dung, thứ tự FIFO, giá trị trả về và trạng thái thành công/thất bại.
+1. Generate random enqueue and dequeue operations.
+2. Update the reference list with the exact same capacity C rules.
+3. Run the matching operation on `BoundedRing`.
+4. After **every step**, compare size, contents, FIFO order, return value, and success/failure status.
 
-Với overwrite, khi mô hình đầy thì bỏ phần tử đầu rồi thêm phần tử mới. Cần thử nhiều vòng quay, không chỉ so kết quả cuối cùng. Trong kiểm thử đa luồng, không thể đòi một lịch thực thi cố định; nên kiểm bất biến, việc không trùng/mất mục trái chính sách và khả năng kết thúc. Một lần chạy thành công không chứng minh không có race.
+For overwrite mode, when the reference model is full, pop the front before appending the new item. Run enough cycles to wrap repeatedly rather than checking only at the end. In multi-threaded tests, deterministic schedules cannot be forced; instead verify invariants, absence of unintended drops/duplicates, and clean termination. Passing once does not prove race freedom.
 
-### 17.3. Kiểm thử quá tải có chủ đích
+### 17.3. Intentional Overload Testing
 
-Hãy mô phỏng producer chạy nhanh, consumer bị làm chậm; một consumer ngừng đột ngột; nhiều producer cùng thức khi chỉ có một slot; queue bị đóng đúng lúc một luồng chờ; payload lớn; và một đợt burst rồi giảm. Các trường hợp này kiểm tra **liveness, phản hồi lỗi, xử lý shutdown và phục hồi**, không chỉ kiểm tra thứ tự FIFO.
+Simulate fast producers with slow consumers; abruptly stopped consumers; multiple producers waking when only one slot opens; closing the queue mid-wait; large payloads; and traffic bursts followed by recovery. These scenarios test **liveness, error signaling, shutdown behavior, and recovery**, not just basic FIFO ordering.
 
-## 18. Mini project: bộ đệm sự kiện cảm biến có ba chính sách
+## 18. Mini Project: Sensor Event Buffer Supporting All Three Policies
 
-**Bối cảnh:** Một gateway nhận các sự kiện dạng **(sequence, timestamp, temperature)** rồi đẩy vào bộ đệm có C = 100. Consumer lấy sự kiện để cập nhật bảng điều khiển. Hệ thống cần hỗ trợ:
+**Context:** A gateway receives events shaped as **(sequence, timestamp, temperature)** and pushes them into a buffer of capacity C = 100. A consumer reads events to update a dashboard. The system must support:
 
-- **Reject:** từ chối sự kiện mới và báo lỗi cho thiết bị gửi.
-- **Block:** chờ tối đa một khoảng thời gian rồi báo quá tải nếu vẫn chưa có chỗ.
-- **Overwrite:** bỏ sự kiện cũ nhất, giữ tối đa 100 sự kiện gần nhất.
+- **Reject:** refuse the new event and return an error to the sending device.
+- **Block:** wait up to a timeout, then report overload if still full.
+- **Overwrite:** evict the oldest event, keeping up to the 100 latest events.
 
-### 18.1. Thiết kế giao diện rõ ràng
+### 18.1. Designing an Explicit Interface
 
 ~~~text
 offer(event, policy, timeout?)
@@ -925,129 +925,125 @@ take(timeout?)
     -> CLOSED_AND_EMPTY
 ~~~
 
-Các trạng thái nên được biểu diễn bằng **enum hoặc kiểu kết quả có cấu trúc**, không chỉ bằng None; dữ liệu hợp lệ có thể chứa giá trị None. API cũng cần công bố rõ **đơn vị timeout**, cách đồng bộ và liệu việc nhận thành công đã có nghĩa lưu bền hay chưa.
+Represent states using **enums or structured result types**, never bare `None`; valid data may contain `None`. Also document **timeout units**, synchronization semantics, and whether acceptance implies durable persistence.
 
-### 18.2. Bất biến cần giữ
+### 18.2. Invariants to Maintain
 
-1. Số mục trong buffer luôn từ 0 đến C.
-2. Những phần tử đang chờ được lấy ra theo FIFO tương ứng với thứ tự nhận thành công.
-3. Ở reject, **không thay đổi queue** khi trả FULL.
-4. Ở block, **không chủ ý loại dữ liệu** do thiếu chỗ; producer không tiếp tục chờ sau khi queue đóng.
-5. Ở overwrite, mỗi lần nhận vào lúc đầy làm **mất đúng một phần tử cũ nhất**.
-6. Sequence của mục còn lại theo thứ tự hợp lệ và khi ghi đè phải báo đúng sequence bị bỏ.
-7. Đóng queue đánh thức bên chờ; không bên nào bị treo vô hạn do thiếu tín hiệu.
+1. Buffered item count always stays between 0 and C.
+2. Waiting elements are retrieved in FIFO order matching successful acceptance order.
+3. Under reject, **never modify the queue** when returning FULL.
+4. Under block, **never intentionally drop items** for lack of space; producers stop waiting after close.
+5. Under overwrite, each admission while full **evicts exactly one oldest element**.
+6. Remaining item sequences stay properly ordered, and eviction accurately reports the dropped sequence.
+7. Closing the queue wakes waiting threads; neither side hangs forever due to missed signals.
 
-### 18.3. Lộ trình thực hiện
+### 18.3. Implementation Roadmap
 
-**Bước 1 — Ring buffer không đồng thời:** dùng BoundedRing ở mục 8 cho reject và overwrite. Thử C = 1, C = 3 và wrap-around trước khi thêm luồng.
+**Step 1 — Single-threaded ring buffer:** use `BoundedRing` from Section 8 for reject and overwrite. Test `C = 1`, `C = 3`, and wrap-around before adding threads.
 
-**Bước 2 — Đồng bộ:** sử dụng Condition hoặc một queue thư viện có sẵn để biến kiểm tra điều kiện và cập nhật nội dung thành một thao tác logic an toàn giữa nhiều luồng.
+**Step 2 — Synchronization:** use a `Condition` or standard synchronized queue so condition checks and updates execute as one atomic logical step across threads.
 
-**Bước 3 — Chờ có hạn:** triển khai timeout tính theo **mốc thời gian tuyệt đối** dùng đồng hồ monotonic, tránh khởi động lại tổng thời gian chờ sau mỗi lần thức dậy.
+**Step 3 — Bounded waiting:** compute deadlines against a **monotonic clock** (`monotonic()`) so spurious wakeups don't reset the timeout budget.
 
-**Bước 4 — Thống kê:** theo dõi số mục accepted, rejected, timed out, overwritten; queue depth hiện tại, mức đầy cao nhất (**high-water mark**), tổng thời gian chờ của producer.
+**Step 4 — Metrics:** track accepted, rejected, timed out, and overwritten counts; current queue depth, **high-water mark**, and cumulative producer wait time.
 
-**Bước 5 — Thử tải:** cho consumer tạm dừng rồi chạy lại. Quan sát mục nào còn và tốc độ phục hồi với từng chính sách.
+**Step 5 — Load tests:** pause and resume the consumer. Observe which items survive and recovery speed under each policy.
 
-**Bước 6 — Phản biện:** giải thích tại sao bộ đệm “giữ dữ liệu gần nhất” phù hợp để vẽ biểu đồ nhiệt độ trực tiếp, nhưng có thể sai hoàn toàn nếu chứa **cảnh báo cháy** phải được lưu và xác nhận.
+**Step 6 — Critical reflection:** explain why a "keep latest data" buffer works for live temperature charts yet would be completely wrong for **fire alarms** that must be persisted and acknowledged.
 
-### 18.4. Tiêu chí hoàn thành
+### 18.4. Completion Criteria
 
-Bài làm đạt yêu cầu khi code bảo vệ giới hạn C, giữ đúng FIFO trong các mục không bị bỏ, báo đúng kết quả mỗi chính sách, không kẹt khi close hoặc timeout, có kiểm thử đồng thời và nêu được trade-off **bộ nhớ – độ trễ – mất dữ liệu**.
+The implementation meets requirements when code enforces capacity C, preserves FIFO among non-evicted items, accurately reports every policy outcome, never deadlocks on close or timeout, includes concurrency tests, and articulates the **memory – latency – data-loss** trade-off.
 
-## 19. Bài tập tự luyện có gợi ý
+## 19. Practice Exercises with Hints
 
-### Bài 1 — Mô phỏng ba chính sách
+### Exercise 1 — Simulating All Three Policies
 
-Một queue có C = 2, ban đầu chứa [A, B]. Producer thêm C, consumer chưa lấy gì. Hãy ghi trạng thái và kết quả theo **reject**, **block**, **overwrite-oldest**.
+A queue with C = 2 initially holds [A, B]. A producer attempts to add C while no consumer pulls anything. Write the resulting state and outcome under **reject**, **block**, and **overwrite-oldest**.
 
-**Gợi ý:** Reject giữ [A, B] và báo FULL; block giữ [A, B] và producer chờ; overwrite thành [B, C], loại A.
+**Hint:** Reject keeps [A, B] and reports FULL; block keeps [A, B] while the producer waits; overwrite becomes [B, C], dropping A.
 
-### Bài 2 — Consumer đã lấy khác với dữ liệu bị ghi đè
+### Exercise 2 — Consumer Removal vs. Overwrite
 
-Queue C = 2 chứa [A, B]. Consumer lấy A, producer thêm C. So sánh kết quả với việc producer ghi đè A để nhận C khi đầy. Vì sao queue cuối giống nhau nhưng ý nghĩa nghiệp vụ khác?
+Queue C = 2 holds [A, B]. The consumer removes A, then the producer adds C. Compare this with the producer overwriting A with C when full. Why are the final queues identical yet the business meaning different?
 
-**Gợi ý:** Cùng có [B, C]. Ở cách đầu, A đã được consumer lấy; ở cách ghi đè, A bị bỏ mà chưa được lấy.
+**Hint:** Both end with [B, C]. In the first case, A was delivered to the consumer; in overwrite mode, A was dropped unconsumed.
 
-### Bài 3 — Chỉ số vòng
+### Exercise 3 — Circular Indexing
 
-Ring C = 5 có head = 4, size = 3. Hãy chỉ ra vị trí ba phần tử logic và chỉ số thêm tiếp theo.
+A ring of C = 5 has head = 4, size = 3. Identify the slots of the three logical elements and the next write index.
 
-**Gợi ý:** Các ô 4, 0, 1; tail = (4 + 3) mod 5 = 2.
+**Hint:** Slots 4, 0, 1; `tail = (4 + 3) mod 5 = 2`.
 
-### Bài 4 — Đầy hay rỗng?
+### Exercise 4 — Full or Empty?
 
-Ring buffer có head = tail = 3. Có thể kết luận queue rỗng không? Nếu có size, hai giá trị nào phân biệt rỗng với đầy?
+A ring buffer has head = tail = 3. Can you conclude the queue is empty? If `size` is tracked, which two values distinguish empty from full?
 
-**Gợi ý:** Không thể kết luận chỉ từ head = tail. Size = 0 là rỗng; size = C là đầy.
+**Hint:** You cannot conclude from `head = tail` alone. `size = 0` is empty; `size = C` is full.
 
-### Bài 5 — Vì sao dùng while khi chờ?
+### Exercise 5 — Why Use `while` When Waiting?
 
-Hai producer đang chờ vì queue đầy. Consumer lấy đúng một mục rồi phát tín hiệu. Vì sao hai producer không được tự tin cùng thêm thành công?
+Two producers are waiting on a full queue. A consumer takes one item and sends a signal. Why can't both producers assume they can insert safely?
 
-**Gợi ý:** Chỉ có một slot. Sau khi một producer đã thêm, producer còn lại phải kiểm tra lại điều kiện. Spurious wakeup cũng đòi hỏi kiểm tra lại.
+**Hint:** Only one slot opened. Once one producer inserts, the second must re-check the condition. Spurious wakeups also require re-checking.
 
-### Bài 6 — Timeout không phải xác nhận đã nhận
+### Exercise 6 — Timeout Is Not Delivery Confirmation
 
-Producer gọi put với timeout 200 ms trên queue đầy; consumer không lấy mục nào trong thời gian đó. Hàm phải trả gì và caller có được khẳng định mục đã được nhận không?
+A producer calls `put` with a 200 ms timeout on a full queue; no consumer pulls during that window. What must the call return, and may the caller assume the item was enqueued?
 
-**Gợi ý:** Báo timeout/Full theo API. Caller không được giả định đã enqueue thành công.
+**Hint:** Report timeout/Full per API. The caller must not assume enqueue succeeded.
 
-### Bài 7 — Ước lượng thời điểm đầy
+### Exercise 7 — Estimating Time to Full
 
-Producer tạo 120 sự kiện/giây, consumer xử lý 90 sự kiện/giây. Queue rỗng có capacity 300. Theo mô hình tốc độ đều, sau bao lâu queue đầy? Tăng capacity lên 600 có loại bỏ chênh lệch không?
+A producer emits 120 events/sec and a consumer handles 90 events/sec. An empty queue has capacity 300. Under a steady-rate model, how long until full? Does raising capacity to 600 eliminate the mismatch?
 
-**Gợi ý:** Chênh lệch 30 sự kiện/giây, lần lượt khoảng 10 và 20 giây; chênh lệch tốc độ vẫn tồn tại.
+**Hint:** Net surplus is 30 events/sec, giving roughly 10 and 20 seconds respectively; the rate mismatch persists.
 
-### Bài 8 — Chọn chính sách
+### Exercise 8 — Choosing a Policy
 
-Ứng dụng A cần lưu 100 dòng log mới nhất. Ứng dụng B nhận yêu cầu thanh toán cần có phản hồi rõ ràng khi quá tải. Ứng dụng C xử lý các lô file, không được bỏ lô và có thể chờ producer giảm tốc. Chọn chính sách và API Python phù hợp.
+App A needs the 100 latest log lines. App B accepts payment requests and must report overload clearly. App C processes file chunks, cannot drop chunks, and can slow down the producer. Pick a policy and Python API for each.
 
-**Gợi ý:** A phù hợp deque(maxlen=100); B cần reject minh bạch hoặc tầng lưu bền; C phù hợp queue.Queue(maxsize=C) với put blocking/timeout.
+**Hint:** A fits `deque(maxlen=100)`; B needs explicit reject or durable storage; C fits `queue.Queue(maxsize=C)` with blocking/timeout `put`.
 
-### Bài 9 — Phát hiện khoảng dữ liệu bị ghi đè
+### Exercise 9 — Detecting Overwritten Gaps
 
-Một buffer overwrite C = 3 đang chứa các sự kiện có sequence 10, 11, 12. Tiếp tục thêm 13, 14 khi đầy. Những sequence nào còn? Làm thế nào để consumer nhận biết các sequence đã mất?
+An overwrite buffer C = 3 holds events with sequences 10, 11, 12. Events 13 and 14 arrive while full. Which sequences remain? How can consumers detect lost sequences?
 
-**Gợi ý:** Còn 12, 13, 14; dùng số thứ tự, kiểm tra khoảng thiếu và bộ đếm overwritten.
+**Hint:** 12, 13, 14 remain; use sequence numbers, gap detection, and overwrite counters.
 
-### Bài 10 — Queue rỗng nhưng công việc chưa xong
+### Exercise 10 — Empty Queue, Unfinished Work
 
-Consumer vừa lấy một công việc rồi xử lý rất lâu; queue hiện tại rỗng. Có thể kết luận hệ thống không còn việc đang dở không?
+A consumer just pulled a long-running job; the queue is currently empty. Can the system conclude no work remains in progress?
 
-**Gợi ý:** Không. Phải theo dõi **in-flight work** hoặc outstanding task, không chỉ queue depth.
+**Hint:** No. Track **in-flight work** or outstanding tasks, not just queue depth.
 
-### Bài 11 — Đóng queue khi có bên đang chờ
+### Exercise 11 — Closing While Threads Wait
 
-Producer đang chờ vì queue đầy. Một tác vụ khác gọi close. Tại sao chỉ đặt cờ closed mà không phát tín hiệu có thể khiến producer vẫn bị kẹt? Nêu thứ tự xử lý đúng.
+A producer is blocked on a full queue. Another task calls `close`. Why can setting a `closed` flag without signaling leave the producer stuck? State the proper sequence.
 
-**Gợi ý:** Đặt cờ dưới lock rồi đánh thức bên chờ. Sau khi lấy lại lock, producer phải kiểm tra closed trước khi thao tác ghi.
+**Hint:** Set the flag under the lock then notify waiting threads. After reacquiring the lock, the producer must check `closed` before attempting to write.
 
-### Bài 12 — Kiểm thử ngẫu nhiên
+### Exercise 12 — Randomized Model Testing
 
-Viết một mô hình tham chiếu bằng list rồi sinh ngẫu nhiên 1.000 thao tác put/get trên BoundedRing với capacity 1, 2, 7. So sánh kết quả sau **mỗi bước**, không chỉ ở cuối.
+Write a list-based reference model and generate 1,000 random `put/get` operations on `BoundedRing` for capacities 1, 2, and 7. Compare after **every step**, not just at the end.
 
-**Gợi ý:** Kiểm size, snapshot, kết quả reject/overwrite, FIFO và nhiều lần wrap-around.
+**Hint:** Verify size, snapshot, reject/overwrite outputs, FIFO ordering, and repeated wrap-arounds.
 
-## 20. Checklist lựa chọn và tổng kết
+## 20. Selection Checklist and Summary
 
-Trước khi đưa bounded buffer vào hệ thống, hãy tự hỏi:
+Before deploying a bounded buffer, ask:
 
-1. **Sức chứa:** C tính theo số mục, số byte hay cả hai? Đầu vào đã được xác thực?
-2. **Ý nghĩa dữ liệu:** Có được bỏ mục không? Cần dữ liệu đầy đủ hay mới nhất?
-3. **Khi đầy:** Reject, block hay overwrite? Caller nhận biết thất bại/mất dữ liệu thế nào?
-4. **Thứ tự:** FIFO cho các mục còn được giữ có được bảo đảm? Nhiều consumer có thể hoàn thành khác thứ tự không?
-5. **Độ trễ:** Có timeout và ngân sách thời gian cho yêu cầu nghiệp vụ không?
-6. **Đồng bộ:** Kiểm tra điều kiện và cập nhật dữ liệu có được bảo vệ đúng cách không?
-7. **Đóng queue:** Producer và consumer đang chờ có được đánh thức và thoát không?
-8. **Đang xử lý:** Có theo dõi in-flight, xác nhận xử lý, retry và chống trùng khi cần không?
-9. **Quan sát:** Có số reject, timeout, overwrite, queue depth, high-water mark và thời gian chờ không?
-10. **Độ phức tạp:** Đã phân biệt O(1) xử lý cấu trúc với thời gian chờ có thể rất dài?
-11. **Tốc độ:** Producer và consumer có chênh lệch lâu dài hay chỉ burst? Capacity có dựa vào tải thực tế?
-12. **Kiểm thử:** Đã thử rỗng, đầy, C=1, wrap-around, chờ, đóng và cập nhật đồng thời?
+1. **Capacity:** Is C counted in items, bytes, or both? Are inputs validated?
+2. **Data semantics:** Is dropping items allowed? Is completeness or freshness required?
+3. **When full:** Reject, block, or overwrite? How do callers learn about failures or losses?
+4. **Ordering:** Is FIFO guaranteed for retained items? Can multiple consumers finish out of order?
+5. **Latency:** Are timeouts and request latency budgets configured?
+6. **Synchronization:** Are condition checks and mutations protected together properly?
+7. **Closing:** Do blocked producers and consumers wake up and exit cleanly?
+8. **In-flight work:** Are in-flight tracking, acknowledgments, retries, and deduplication needed?
+9. **Observability:** Are rejections, timeouts, overwrites, queue depth, high-water mark, and wait times tracked?
+10. **Complexity:** Have you separated O(1) structural work from potentially long wait times?
+11. **Throughput:** Do producer and consumer have a sustained mismatch or just bursts? Is capacity sized for real load?
+12. **Testing:** Have empty, full, C=1, wrap-around, blocking, close, and concurrent mutations been tested?
 
-**Kết luận:** Một **queue hoặc deque có giới hạn** giúp giữ phần bộ nhớ của cấu trúc trong sức chứa hữu hạn, nhưng **không tự giải quyết quá tải**. **Reject** giữ dữ liệu cũ và báo không nhận mục mới; **block** tạo backpressure nhưng có thể tăng độ trễ; **overwrite** giữ dữ liệu mới hơn bằng cách bỏ phần tử cũ chưa được tiêu thụ. Với **ring buffer**, thêm/lấy và xử lý đầy có thể mất O(1) công việc trong mô hình ô nhớ cố định; các yêu cầu về **đồng bộ, timeout, shutdown, quan sát mất dữ liệu và lưu bền** vẫn phải thiết kế riêng. Hãy chọn theo **tính đầy đủ của dữ liệu, mức độ mới cần thiết, giới hạn bộ nhớ và năng lực tiêu thụ** của ứng dụng.
-
-
-
-
+**Conclusion:** A **bounded queue or deque** keeps structural memory within a finite limit, yet **does not solve overload by itself**. **Reject** preserves old data and reports refusal; **block** applies backpressure at the cost of latency; **overwrite** keeps fresher data by dropping unconsumed older items. With a **ring buffer**, insertions, removals, and full handling take O(1) structural work in fixed slots; requirements for **synchronization, timeouts, shutdown, loss observability, and durability** must still be designed explicitly. Choose based on your application's **data completeness, freshness needs, memory bounds, and consumption capacity**.

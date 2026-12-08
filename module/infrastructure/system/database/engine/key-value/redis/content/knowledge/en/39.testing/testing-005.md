@@ -1,153 +1,153 @@
-# Kiểm thử cập nhật đồng thời và tính lũy đẳng
+# Testing Concurrent Updates and Idempotency
 
-## 1. Cập nhật không mất và gửi lặp không tạo thêm tác dụng là hai hợp đồng
+## 1. No Lost Updates and No Duplicate Effects on Retries Are Two Contracts
 
-Một bộ đếm được 100 worker cập nhật. Một yêu cầu khác bị timeout rồi được gửi lại ba lần. Nếu chỉ kiểm tra “không có exception”, hệ thống có thể vừa mất cập nhật hợp lệ vừa thực hiện một nghiệp vụ nhiều lần.
+A counter is updated by 100 workers. Another request times out and gets retried three times. If tests only check "no exceptions thrown", the system can still both lose valid updates and execute a business action multiple times.
 
-Cần phân biệt:
+You must distinguish:
 
-- **An toàn khi cập nhật đồng thời:** các yêu cầu hợp lệ không làm mất thay đổi hoặc phá bất biến khi chồng lấn.
-- **Tính lũy đẳng:** thực hiện lại cùng một thao tác theo định danh và hợp đồng đã xác định không tạo thêm tác dụng nghiệp vụ ngoài lần đầu.
-- **Độ tin cậy giao nhận:** client có biết yêu cầu đã tới và được thực hiện hay chưa không?
+- **Concurrency update safety:** valid overlapping requests do not lose changes or break invariants.
+- **Idempotency:** re-executing the same operation under its defined identifier and contract produces no additional business side effects beyond the first application.
+- **Delivery reliability:** does the client know whether a request arrived and executed?
 
-`INCR` giúp một phép tăng không bị mất do chuỗi đọc–sửa–ghi ở client. Nhưng gửi hai lần `INCR` vẫn tăng hai lần. Ngược lại, `SET` cùng một value có thể giữ nội dung cuối giống nhau, nhưng `SET` kèm TTL tương đối có thể thay deadline sau mỗi lần gửi. Lũy đẳng phải được định nghĩa trên toàn bộ tác dụng mà ứng dụng quan tâm.
+`INCR` prevents an increment from being lost to a client-side read–modify–write sequence. However, sending `INCR` twice still increments twice. Conversely, repeating `SET` with the same value keeps the final contents identical, yet `SET` with a relative TTL can shift the deadline on each retry. Idempotency must be defined across all effects the application cares about.
 
-Bài này trình bày cách viết bất biến, tạo cơ hội cạnh tranh có kiểm soát, kiểm tra request gửi lặp và nhận biết giới hạn của bằng chứng test trên Redis.
+This lesson covers how to write invariants, create controlled contention, test duplicate requests, and recognize the limits of Redis test evidence.
 
-## 2. Bắt đầu bằng bất biến có thể kiểm tra
+## 2. Start with Testable Invariants
 
-Một bất biến là điều phải đúng bất kể request nào chạy trước trong các thứ tự hợp lệ.
+An invariant is a property that must hold regardless of which valid interleaving order requests execute in.
 
-| Bài toán | Bất biến chính | Bằng chứng bổ sung |
-| --- | --- | --- |
-| Counter cộng các delta hợp lệ | Tổng cuối bằng tổng đầu cộng mọi delta đã được chấp nhận một lần | Kết quả từng lượt nằm trong lịch sử hợp lệ |
-| Giữ chỗ tồn kho | Không bán vượt số lượng và không tồn kho âm | Số lượng còn lại cộng lượng đã giữ bằng số đầu |
-| Cập nhật revision | Bản cũ không ghi đè bản mới hơn đã được chấp nhận | Trạng thái từ chối/CAS đúng |
-| Xử lý message gửi lại | Một event ID không tạo tác dụng phụ thêm | Replay trả trạng thái/kết quả theo hợp đồng |
-| Idempotency key bị dùng sai | Cùng key nhưng payload khác bị từ chối hoặc xử lý theo chính sách rõ | Không âm thầm áp payload thứ hai |
+| Problem | Primary Invariant | Supporting Evidence |
+|---|---|---|
+| Counter summing valid deltas | Final total equals initial total plus every accepted delta once | Each individual reply fits a valid execution history |
+| Inventory reservation | Never oversell and never go negative | Remaining quantity plus reserved quantity equals initial stock |
+| Revisioned update | Stale versions never overwrite an already-accepted newer version | Conflict/CAS rejection statuses are accurate |
+| Retried message handling | One event ID produces no extra side effects | Replays return status/result per contract |
+| Misused idempotency key | Same key with different payload is rejected or handled per explicit policy | Second payload is never silently applied |
 
-Không chỉ kiểm tra tổng cuối nếu các response trả sai vẫn làm caller đưa ra quyết định sai. Ví dụ hai lời gọi cùng được báo “giữ chỗ thành công” nhưng tồn kho chỉ bị trừ một lần vẫn là vi phạm hợp đồng.
+Do not check only the final sum if individual responses return wrong values that mislead callers. For example, two callers both told "reservation succeeded" while stock was decremented only once still violates the contract.
 
-Cũng không ép luồng số 1 phải thắng. Với các request chồng lấn, có thể có nhiều thứ tự hợp lệ; assertion phải tập trung vào bất biến và quan hệ trước–sau được hợp đồng yêu cầu.
+Also, never force thread 1 to win. For overlapping requests, multiple serial orders can be valid; assertions must focus on invariants and any happens-before relationships required by the contract.
 
-## 3. Tái hiện lost update bằng lịch xen kẽ
+## 3. Reproducing Lost Updates with Interleaved Schedules
 
-Một triển khai Java dễ sai:
+A bug-prone Java implementation:
 
 ```java
 long before = Long.parseLong(commands.get(counterKey));
 commands.set(counterKey, Long.toString(before + 1));
 ```
 
-Với tổng ban đầu 0:
+Starting from 0:
 
-| Bước | Worker A | Worker B | Giá trị Redis |
-| --- | --- | --- | --- |
-| 1 | GET → 0 | | 0 |
-| 2 | | GET → 0 | 0 |
-| 3 | SET 1 | | 1 |
-| 4 | | SET 1 | 1 |
+| Step | Worker A | Worker B | Redis Value |
+|---|---|---|---|
+| 1 | `GET` → 0 | | 0 |
+| 2 | | `GET` → 0 | 0 |
+| 3 | `SET 1` | | 1 |
+| 4 | | `SET 1` | 1 |
 
-Hai thao tác tăng đã được yêu cầu nhưng tổng chỉ tăng một. Redis xử lý từng lệnh đúng; chuỗi lệnh ứng dụng không phải một thao tác nguyên tử.
+Two increments were requested, yet the total only increased by one. Redis executed each command properly; the application's command sequence was not atomic.
 
-Dùng một phép tăng phù hợp ở server:
+Use an appropriate server-side increment:
 
 ```java
 Long after = commands.incr(counterKey);
 ```
 
-Lệnh `INCR` hoạt động trên số nguyên lưu trong Redis String; nó không tự hiểu một JSON object hoặc object Java serialize tùy ý. Semantics và giới hạn số nguyên được mô tả tại [Redis INCR](https://redis.io/docs/latest/commands/incr/).
+`INCR` operates on integers stored as Redis Strings; it does not understand arbitrary JSON objects or serialized Java objects. Semantics and integer bounds are documented at [Redis INCR](https://redis.io/docs/latest/commands/incr/).
 
-Nếu cần “kiểm tra đủ hàng rồi trừ”, một `DECRBY` đơn không bao gồm điều kiện không âm. Cần kiểm tra và cập nhật cùng phạm vi nguyên tử, rồi test bất biến tồn kho tương ứng.
+If you need "check sufficient stock then subtract", a bare `DECRBY` does not enforce a non-negative guard. You must perform the check and update within the same atomic scope and test the corresponding inventory invariant.
 
-Để chứng minh lỗi đọc–sửa–ghi, có thể đặt một barrier **sau khi cả hai đã đọc** và trước khi ghi trong một implementation thử nghiệm. Barrier ở đầu request chỉ làm request bắt đầu gần nhau; nó chưa buộc cả hai cùng đọc một giá trị.
+To demonstrate a read–modify–write race deterministically, place a barrier **after both workers have read** and before writing in a test implementation. A barrier at the very start of the request only starts workers near the same time; it does not force both to read the same initial value.
 
-## 4. Harness đồng thời cũng phải đúng
+## 4. The Concurrency Harness Itself Must Be Correct
 
-Một test tạo 20 future rồi đọc tổng ngay có thể thất bại vì chưa đợi xong, chứ không phải do Redis mất cập nhật. Một test submit task nhưng không đọc kết quả có thể bỏ qua exception bên trong task.
+A test that submits 20 futures and reads the total immediately can fail simply because it did not wait for completion, not because Redis lost an update. A test that submits tasks without reading their results can silently miss exceptions inside tasks.
 
-Harness cần:
+A harness must:
 
-1. Chuẩn bị trạng thái trước khi mở cửa cho các tác vụ.
-2. Đưa các tác vụ tới một điểm bắt đầu được điều phối.
-3. Chờ tất cả kết quả với deadline hữu hạn.
-4. Đưa exception từ worker về test thread.
-5. Đọc trạng thái cuối sau khi các tác vụ đã kết thúc.
-6. Dừng executor và không để task chạy qua teardown/test kế tiếp.
+1. Prepare state before opening the gate to tasks.
+2. Bring tasks to a coordinated starting point.
+3. Wait for all results with a finite deadline.
+4. Propagate worker exceptions back to the test thread.
+5. Read the final state after tasks have finished.
+6. Shut down the executor so tasks cannot leak into teardown or subsequent tests.
 
-`CountDownLatch` phù hợp cho một cổng bắt đầu một lần; `CyclicBarrier` có thể phù hợp cho các điểm gặp lặp lại. Không dùng `Thread.sleep(10)` làm lời hứa rằng mọi thread chắc chắn đã sẵn sàng. Xem [CountDownLatch của Java 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CountDownLatch.html).
+`CountDownLatch` works well for a one-shot starting gate; `CyclicBarrier` can fit repeated rendezvous points. Never use `Thread.sleep(10)` as a promise that all threads are ready. See [Java 17 CountDownLatch](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CountDownLatch.html).
 
-Không tạo nhiều task đợi latch hơn số thread có thể tới latch, rồi yêu cầu mọi task đều báo ready trước khi mở cổng. Ví dụ pool 4 thread, 20 task đều phải ready sẽ kẹt ở 4 task đầu. Chọn mô hình worker hoặc kích thước nhóm phù hợp.
+Do not submit more tasks waiting at a barrier than the pool has threads able to reach it, while requiring every task to report ready before opening the gate. For instance, a 4-thread pool with 20 tasks needing all 20 to hit `ready` will deadlock after the first 4. Match the worker model or batch size accordingly.
 
-`Future.get(timeout, unit)` vừa lấy kết quả vừa làm lỗi tác vụ có thể được quan sát; không coi `isDone()` là bằng chứng task thành công. API được mô tả tại [Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html).
+`Future.get(timeout, unit)` both retrieves results and surfaces task failures; do not treat `isDone()` as proof that a task succeeded. API details are in [Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html).
 
-## 5. Hợp đồng lũy đẳng phải có phạm vi và payload
+## 5. An Idempotency Contract Needs Scope and Payload Binding
 
-Một hợp đồng request ví dụ:
+An example request contract:
 
 ```text
-Phạm vi: một counter/aggregate cụ thể
-requestId: định danh một yêu cầu nghiệp vụ, giữ nguyên khi retry
-payload: delta dương của yêu cầu đó
+Scope: a specific counter/aggregate
+requestId: business request identifier, preserved across retries
+payload: positive delta for that request
 
-Chưa gặp requestId → áp delta, lưu kết quả
-Đã gặp requestId + cùng delta → trả lại kết quả gốc, không tăng thêm
-Đã gặp requestId + delta khác → CONFLICT, không tăng thêm
+Unseen requestId -> apply delta, save result
+Seen requestId + same delta -> return original result, do not add again
+Seen requestId + different delta -> CONFLICT, do not add again
 ```
 
-Cùng payload không có nghĩa cùng nghiệp vụ. Hai khách mua cùng một món với số lượng 1 vẫn là hai yêu cầu khác nếu request ID khác. Ngược lại, retry cùng nghiệp vụ phải giữ nguyên request ID, không sinh UUID mới sau mỗi timeout.
+Identical payloads do not imply identical business operations. Two customers buying the same item with quantity 1 are two distinct requests if their request IDs differ. Conversely, retries of the same business operation must retain the same request ID rather than generating a new UUID after every timeout.
 
-Với payload nhiều field, cần một biểu diễn hoặc fingerprint chuẩn hóa gắn với ý nghĩa nghiệp vụ. Đổi thứ tự JSON field không nên vô ý tạo một request khác nếu hợp đồng coi nó là cùng payload. Phải quyết định cả tenant, resource, thao tác, version schema và đơn vị của các giá trị có thuộc phạm vi so sánh hay không.
+For multi-field payloads, define a canonical representation or fingerprint tied to business semantics. Changing JSON field ordering should not accidentally create a different request if the contract deems them equal payloads. You must also decide whether tenant, resource, operation, schema version, and value units belong in the comparison scope.
 
-Không sử dụng một request ID toàn cục do client tùy ý chọn mà bỏ qua danh tính/tenant. Test cần chứng minh hai phạm vi hợp lệ không đọc nhầm kết quả của nhau.
+Never accept an arbitrary global client-supplied request ID while ignoring identity/tenant scope. Tests should prove two valid scopes do not collide on each other's deduplication records.
 
-## 6. Vì sao một dấu SET NX chưa đủ cho mọi nghiệp vụ?
+## 6. Why a Single SET NX Marker Is Often Insufficient
 
-Một mẫu dễ thiếu bước:
+A pattern that easily misses steps:
 
 ```text
 SET request:r-42 processing NX PX ...
     ↓
-thực hiện tác dụng nghiệp vụ
+execute business side effect
     ↓
-ghi done
+write done
 ```
 
-Các cửa sổ cần kiểm tra:
+Windows to test:
 
-- Chết sau khi có dấu nhưng trước tác dụng: bản gửi lại có thể bị chặn dù chưa thực hiện gì.
-- Tác dụng thành công nhưng chết trước `done`: bản gửi lại không biết đã thành công hay chưa.
-- Lease hết hạn khi worker cũ vẫn chạy: worker mới có thể thực hiện chồng lấn.
-- Dấu bị eviction hoặc mất sau failover: hệ thống quên request đã xử lý.
+- Crash after setting the marker but before the side effect: retries may be blocked even though nothing executed.
+- Side effect succeeds but crash happens before `done`: retries cannot tell whether it succeeded.
+- Lease expires while old worker is still running: a new worker can execute concurrently.
+- Marker gets evicted or lost on failover: the system forgets the request was already processed.
 
-Một marker hữu ích cần nằm trong một giao thức trạng thái/quyền sở hữu và có kết quả/khả năng đối soát phù hợp. Không biến một response `SET NX` thành lời hứa đúng một lần cho một API thanh toán hoặc một transaction database ngoài Redis.
+A useful marker belongs inside a proper state/ownership protocol with matching result tracking and reconciliation. Never turn a `SET NX` reply into an exactly-once promise for a payment API or an external database transaction.
 
-Trong ví dụ tiếp theo, tác dụng và sổ request đều nằm trong **cùng một Hash Redis**, nên có thể kiểm tra trên một phạm vi nguyên tử nhỏ. Đây là một mô hình học tập có giới hạn rõ, không phải giải pháp tổng quát cho mọi tác dụng phụ.
+In the example below, both the side effect and the request ledger live inside **the same Redis Hash**, allowing verification over a small atomic boundary. This is an intentionally scoped learning model, not a universal solution for external side effects.
 
-## 7. Ví dụ: tổng lũy đẳng trong một Hash
+## 7. Example: Idempotent Counter Inside a Single Hash
 
-Một key của fixture:
+A fixture key:
 
 ```text
 it:{batch-7}:counter
 ```
 
-Dữ liệu bên trong:
+Stored fields:
 
 ```text
-field total          → "7"
-field request:r-42   → "7:7"
+field total          -> "7"
+field request:r-42   -> "7:7"
 ```
 
-Value `7:7` nghĩa payload delta là 7 và kết quả tổng ngay sau lần áp request đó là 7. Nếu các request khác tăng tổng lên 20, replay `r-42` vẫn trả kết quả gốc 7 theo hợp đồng; nó không giả thành một cập nhật mới ở tổng 20.
+The value `7:7` means the payload delta was 7 and the total immediately after applying that request was 7. If later requests raise the total to 20, replaying `r-42` still returns the original result `7` per contract; it does not pretend to be a fresh update at total `20`.
 
-Mô hình giới hạn delta và tổng trong một miền số nhỏ để phép tính Lua không phụ thuộc số nguyên vượt độ chính xác double. Ví dụ này không tự đặt TTL cho từng request field; phần retention được thảo luận riêng để không che mất việc hệ thống có thể quên lịch sử chống lặp.
+The model restricts deltas and totals to a small numeric range so Lua arithmetic never depends on integers exceeding double precision. This example omits per-request-field TTLs; retention is discussed separately so the possibility of forgetting deduplication history is not hidden.
 
-Script thực hiện kiểm tra trước, rồi dùng một lệnh `HSET` cuối cùng để ghi cả tổng mới và kết quả request. `HSET` hỗ trợ nhiều cặp field/value; xem [Redis HSET](https://redis.io/docs/latest/commands/hset/).
+The script performs all checks first, then uses a final `HSET` to write both the new total and the request record. `HSET` supports multiple field/value pairs; see [Redis HSET](https://redis.io/docs/latest/commands/hset/).
 
-## 8. Adapter Java và script minh họa
+## 8. Java Adapter and Illustrative Script
 
-Ví dụ dùng Java 17 và Lettuce. Dependency client cần tương thích Redis đang thử; giữ cùng codec String UTF-8 ở cả đường ghi/đọc của bài.
+The example uses Java 17 and Lettuce. Client dependencies must match the Redis version under test; keep the same UTF-8 String codec on both read and write paths.
 
 File `IdempotentCounter.java`:
 
@@ -231,25 +231,25 @@ public final class IdempotentCounter {
 }
 ```
 
-Các kết quả có nghĩa:
+Meaningful outcomes:
 
-| Status | Tác dụng | `totalAfterOriginal` |
-| --- | --- | --- |
-| APPLIED | Đã áp delta của request mới | Tổng sau lần áp đó |
-| REPLAY | Không áp thêm | Kết quả đã lưu cho request gốc |
-| CONFLICT | Từ chối payload mới cùng ID | Kết quả gốc để minh họa đối soát |
+| Status | Effect | `totalAfterOriginal` |
+|---|---|---|
+| `APPLIED` | Applied the new request's delta | Total right after that application |
+| `REPLAY` | No additional change | Stored result for the original request |
+| `CONFLICT` | Rejected differing payload with same ID | Original result for illustrative reconciliation |
 
-Trong sản phẩm, response conflict có thể không công khai kết quả gốc nếu chính sách dữ liệu không cho phép; ví dụ giả định caller được phép dùng aggregate đó.
+In production, a conflict response might withhold the original result if data policy forbids exposing it; the example assumes the caller is authorized for that aggregate.
 
-Script ngắn có thực thi nguyên tử theo nghĩa không bị lệnh client khác chen giữa, nhưng Lua không cung cấp rollback tổng quát cho các ghi đã thực hiện nếu một lệnh sau lỗi. Ví dụ dồn thay đổi dữ liệu vào HSET cuối và không có thao tác ghi tiếp sau; vẫn cần xét lỗi tài nguyên, kết quả chưa biết và mất dữ liệu của hệ thống. Các nguyên tắc scripting có tại [Redis Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
+Short scripts execute atomically in the sense that no other client commands interleave, yet Lua does not provide general rollback of writes performed before a later error. The example consolidates mutations into the final `HSET` with no subsequent writes; resource failures, unknown outcomes, and system data loss still require consideration. Scripting principles are documented at [Redis Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
 
-Không cho phép đường ghi khác tự sửa `total` hoặc xóa request field ngoài giao thức. Test chỉ chứng minh hợp đồng khi những giả định sở hữu dữ liệu đó được giữ.
+Do not allow any other write path to directly edit `total` or delete request fields outside the protocol. Tests prove the contract only while those data-ownership assumptions hold.
 
-## 9. Fixture Redis thật cho các test
+## 9. Real Redis Fixture for the Tests
 
-Bộ test dùng JUnit Jupiter, Testcontainers và Lettuce. Ví dụ có thể dùng Testcontainers 2.x với `org.testcontainers:testcontainers` và `org.testcontainers:testcontainers-junit-jupiter` cùng BOM, JUnit Jupiter và client theo dependency của dự án.
+The test suite uses JUnit Jupiter, Testcontainers, and Lettuce. Examples can use Testcontainers 2.x with `org.testcontainers:testcontainers` and `org.testcontainers:testcontainers-junit-jupiter` alongside your project's BOM, JUnit Jupiter, and client dependencies.
 
-Đoạn fixture sau và các test tiếp theo đặt trong cùng một class. Tắt execution song song của các phương thức theo cấu hình dưới; các tác vụ cạnh tranh trong từng test do harness chủ động tạo.
+The following fixture and subsequent tests live in the same class. Parallel execution of test methods is disabled as shown below; concurrent tasks within each test are explicitly driven by the harness.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -309,17 +309,17 @@ class IdempotentCounterIntegrationTest {
         }
     }
 
-    // Thêm helper và các @Test ở các phần sau vào đây.
+    // Add the helper and @Test methods from the following sections here.
 }
 ```
 
-Image được ghim cho fixture minh họa; chọn image tương ứng hợp đồng phiên bản của dự án. Container tự cấp host port, dữ liệu mỗi test dùng một key UUID riêng, không cần FLUSHDB và không dựa vào thứ tự các test.
+The image is pinned for the illustrative fixture; choose an image matching your project's version contract. The container allocates a dynamic host port, each test uses a unique UUID key, no `FLUSHDB` is needed, and tests do not rely on execution order.
 
-Không giả định cổng host là 6379 hoặc host là localhost. Lấy mapping sau khi container đã start; lifecycle và địa chỉ động được giải thích trong [Testcontainers quickstart](https://java.testcontainers.org/quickstart/junit_5_quickstart/).
+Do not assume the host port is 6379 or the host is localhost. Retrieve mappings after the container has started; lifecycles and dynamic addresses are explained in [Testcontainers quickstart](https://java.testcontainers.org/quickstart/junit_5_quickstart/).
 
-## 10. Helper khởi chạy nhóm tác vụ có deadline
+## 10. Bounded Concurrent Launch Helper
 
-Thêm helper vào class test:
+Add the helper to the test class:
 
 ```java
 private static <T> List<T> runTogether(List<Callable<T>> tasks) throws Exception {
@@ -369,13 +369,13 @@ private static <T> List<T> runTogether(List<Callable<T>> tasks) throws Exception
 }
 ```
 
-Đây là helper cho một nhóm nhỏ trong bài, không phải bộ phát tải. Các tác vụ dùng cùng adapter/connection Lettuce cho lệnh thường; nếu test cần nhiều kết nối hoặc nhiều JVM, phải thiết kế fixture tương ứng.
+This is a helper for a small task group in the lesson, not a load generator. Tasks share the same adapter/Lettuce connection for regular commands; if tests need multiple connections or multiple JVMs, design the fixture accordingly.
 
-Một deadline chung sau khi mở cổng tránh việc mỗi future được cấp thêm 10 giây làm tổng thời gian chờ kéo dài theo số tác vụ. Khi helper lỗi, cần giữ log/cause và cleanup đủ để task không chạy lẫn sang test khác.
+A single shared deadline after opening the gate avoids granting each future an extra 10 seconds that scales total wait time with task count. When the helper fails, preserve logs/causes and clean up thoroughly so tasks cannot bleed into subsequent tests.
 
-Tài nguyên và command timeout của client vẫn cần hữu hạn. `future.cancel(true)` không chứng minh một command Redis đã gửi bị hoàn tác; nó là nỗ lực dừng tác vụ ở lớp Java.
+Client resources and command timeouts must still be finite. `future.cancel(true)` does not prove an already-sent Redis command was rolled back; it only attempts to interrupt the task at the Java layer.
 
-## 11. Test các request khác nhau không mất cập nhật
+## 11. Test That Distinct Requests Lose No Updates
 
 ```java
 @Test
@@ -402,11 +402,11 @@ void distinctRequestsPreserveEveryAcceptedDelta() throws Exception {
 }
 ```
 
-Không yêu cầu `r-0` có tổng 2. Thứ tự chạy có thể khác thứ tự submit. Test kiểm tra tổng cuối và tập kết quả hợp lệ, nên có khả năng phát hiện cả lost update lẫn response không khớp cập nhật.
+Do not require `r-0` to receive total `2`. Execution order can differ from submission order. Checking both the final total and the set of valid intermediate totals can catch both lost updates and responses mismatched with actual mutations.
 
-Một biến thể counter chỉ dùng `INCRBY` cũng nên kiểm tra tổng delta và kết quả như vậy nếu hợp đồng yêu cầu trả tổng sau tăng. Với request có thể bị từ chối, tổng kỳ vọng phải dựa trên những request được chấp nhận theo mô hình, không cộng mọi yêu cầu gửi vào bất kể kết quả.
+A counter variant using only `INCRBY` should likewise verify both the sum of deltas and returned totals if the contract returns the post-increment value. When requests can be rejected, the expected total must reflect only accepted requests per the model, not blindly sum every submitted request regardless of outcome.
 
-## 12. Test cùng request gửi đồng thời chỉ áp một lần
+## 12. Test That Concurrent Copies Apply Once
 
 ```java
 @Test
@@ -427,11 +427,11 @@ void concurrentCopiesApplyOnlyOneEffectAndReplayOneResult() throws Exception {
 }
 ```
 
-Đây là hợp đồng của adapter khi không có lỗi vận hành và mọi bản sao đều hoàn tất. Một hệ thống khác có thể trả trạng thái `IN_PROGRESS` cho bản gửi lặp thay vì chờ/trả replay ngay; test của nó phải phản ánh hợp đồng đó, không sao chép số APPLIED/REPLAY của ví dụ một cách máy móc.
+This is the adapter's contract when there are no operational failures and all copies complete. Another system might return `IN_PROGRESS` for duplicates instead of waiting/replaying immediately; its tests must reflect its actual contract rather than mechanically copying the `APPLIED`/`REPLAY` counts here.
 
-Nếu chỉ kiểm tra `total == 7`, một implementation áp một lần nhưng trả 16 lần “APPLIED mới” vẫn có thể lọt. Vì vậy cần kiểm tra cả số lượt trạng thái và kết quả cho caller.
+Checking only `total == 7` could let an implementation slip through that applies once yet returns "freshly APPLIED" 16 times. Therefore, check both status counts and the values returned to callers.
 
-## 13. Test ID và payload bị sử dụng khác ý nghĩa
+## 13. Test Misused IDs and Payloads
 
 ```java
 @Test
@@ -454,18 +454,18 @@ void equalPayloadWithDifferentIdsRepresentsTwoRequests() {
 }
 ```
 
-Cần thêm biến thể hai payload khác nhau của cùng ID cạnh tranh. Một payload được áp, payload còn lại conflict; payload nào thắng không được xác định bằng số thread. Tổng cuối phải bằng delta của lượt APPLIED và không bằng tổng hai delta.
+Add a concurrent variant where two different payloads with the same ID race. One payload is applied and the other conflicts; which payload wins must not be asserted based on thread number. The final total must equal the `APPLIED` delta and not the sum of both deltas.
 
-Trong hệ có nhiều aggregate hoặc tenant, thêm test cùng request ID ở hai phạm vi hợp lệ. Nếu hợp đồng định danh là `(tenant, aggregate, requestId)`, hai phạm vi đó không được chia sẻ nhầm bản ghi chống lặp. Nếu hợp đồng cố ý toàn cục, phải test quy tắc toàn cục tương ứng.
+In systems with multiple aggregates or tenants, add a test using the same request ID across two valid scopes. If the identity contract is `(tenant, aggregate, requestId)`, those two scopes must not mistakenly share deduplication records. If the contract is intentionally global, test the global rule accordingly.
 
-## 14. Mô phỏng caller mất kết quả mà không áp thêm lần nữa
+## 14. Simulating a Caller Losing a Result Without Reapplying
 
-Một bài test ở mức giao thức ứng dụng:
+An application-protocol-level test:
 
 ```java
 @Test
 void retryAfterDiscardingTheFirstResponseKeepsTheOriginalEffect() {
-    counter.add("r-lost-response", 5); // Cố ý không dùng response đầu.
+    counter.add("r-lost-response", 5); // Intentionally discard the first response.
     counter.add("another-request", 2);
 
     IdempotentCounter.Result retry = counter.add("r-lost-response", 5);
@@ -476,124 +476,124 @@ void retryAfterDiscardingTheFirstResponseKeepsTheOriginalEffect() {
 }
 ```
 
-Test này chứng minh khi caller gửi lại cùng ID sau một lần đã áp, tổng không tăng thêm và kết quả gốc không bị thay bằng tổng hiện tại. Nó **không** tạo mất gói mạng thật hoặc kiểm tra mọi cấu hình reconnect của Lettuce.
+This test proves that when a caller resends the same ID after a previous application, the total does not increase again and the original result is not overwritten by the current total. It **does not** inject real network packet loss or test all Lettuce reconnect settings.
 
-Để kiểm tra transport, cần thêm fault injection ở vị trí có ý nghĩa: request đã tới server chưa, tác dụng đã ghi chưa và response đã tới caller chưa. Ngắt mạng trước mọi lần gửi chỉ kiểm tra đường không kết nối được, không kiểm tra cửa sổ “đã ghi nhưng mất response”.
+To test the transport layer, add fault injection at meaningful boundaries: did the request reach the server, was the side effect written, and did the response reach the caller? Dropping the network before any send only tests the unreachable path, not the "written but response lost" window.
 
-Lettuce có cơ chế gửi lại/buffer theo cấu hình khi reconnect; việc retry có thể đến từ cả client và mã nghiệp vụ. Không suy một timeout là bằng chứng lệnh chưa chạy. Các giới hạn được nêu trong [Lettuce Command Execution Reliability](https://redis.github.io/lettuce/advanced-usage/command-execution-reliability/).
+Lettuce has configurable replay/buffering behavior on reconnect; retries can originate in both the client and business code. Do not treat a timeout as proof that the command never ran. Bounds are detailed in [Lettuce Command Execution Reliability](https://redis.github.io/lettuce/advanced-usage/command-execution-reliability/).
 
-Nếu script được gọi bằng SHA trong ứng dụng thực, cần test đường script cache chưa có/NOSCRIPT theo adapter tương ứng. Việc nạp lại script không được cấp một request ID mới cho cùng nghiệp vụ.
+If scripts are invoked by SHA in production code, test the uncached/`NOSCRIPT` path through the corresponding adapter. Reloading the script must never issue a fresh request ID for the same business operation.
 
-## 15. Lưu vết từng operation để kiểm tra lịch sử mạnh hơn
+## 15. Recording Per-Operation Traces for Stronger History Checks
 
-Một tổng cuối đúng có thể che lỗi tạm thời hoặc response sai. Khi cần kiểm tra mạnh hơn, lưu history ở harness:
+A correct final total can mask transient errors or bad responses. When stronger verification is needed, record an operation history in the harness:
 
 ```text
 operationId
-requestId và payload chuẩn hóa
-thời điểm bắt đầu theo đồng hồ đơn điệu của harness
-thời điểm hoàn tất
-kết quả hoặc loại lỗi/unknown
+requestId and canonical payload
+start timestamp from the harness monotonic clock
+completion timestamp
+result or error/unknown classification
 ```
 
-**Linearizability** là yêu cầu mỗi thao tác trông như có một điểm xảy ra duy nhất giữa lúc gọi và lúc trả, đồng thời tôn trọng thứ tự thực: nếu A đã trả trước khi B bắt đầu, lịch giải thích phải đặt A trước B. Các thao tác chồng lấn có thể được sắp theo nhiều thứ tự hợp lệ.
+**Linearizability** requires each operation to appear to take effect at a single point between its invocation and return, while respecting real-time order: if A returned before B started, any valid explanatory history must place A before B. Overlapping operations may be ordered in any valid sequence.
 
-Không sort theo thời điểm submit hoặc số thread rồi so response với một thứ tự tùy ý. Một checker cần tìm được ít nhất một lịch tuần tự phù hợp mô hình và các ràng buộc thời gian; nếu không có lịch nào, test có bằng chứng vi phạm.
+Do not sort by submission time or thread number and compare responses against one arbitrary order. A checker must find at least one sequential history consistent with the model and timing constraints; if none exists, the test has proof of a violation.
 
-Đối với tác vụ bị timeout, không tự gán là chưa thực hiện khi xây mô hình. Cần đánh dấu unknown và đối soát trạng thái, hoặc đưa nó vào tập khả năng mà checker xem xét theo hợp đồng.
+For timed-out operations, do not assume they did not execute when building the model. Mark them unknown and reconcile state, or include both possibilities in the checker's allowed transitions per contract.
 
-Một nhóm test có latch chỉ tạo một phần lịch cạnh tranh. Chạy thêm lịch/ngẫu nhiên có seed giúp mở rộng bằng chứng, nhưng số lần PASS không phải chứng minh toán học cho mọi lịch và mọi lỗi hạ tầng.
+A latched test group exercises only a subset of possible concurrent schedules. Running additional seeded randomized schedules expands coverage, though passing runs still do not constitute a mathematical proof for every schedule and infrastructure fault.
 
-## 16. Kiểm thử WATCH/MULTI/EXEC khác với kiểm thử script
+## 16. Testing WATCH/MULTI/EXEC Differs from Testing Scripts
 
-Nếu implementation dùng optimistic locking:
+If the implementation uses optimistic locking:
 
-1. Theo dõi key bằng WATCH trên kết nối thuộc request đó.
-2. Đọc trạng thái và tính thay đổi.
-3. MULTI/queue/EXEC.
-4. Khi có conflict, thực hiện lại theo ngân sách và deadline.
+1. Watch keys using `WATCH` on a connection dedicated to that request.
+2. Read state and compute changes.
+3. `MULTI`/queue/`EXEC`.
+4. On conflict, retry within a configured attempt budget and deadline.
 
-Test phải kiểm tra cả conflict được phát hiện, số lần retry có giới hạn và bất biến cuối. Không dùng một connection giữ trạng thái transaction chung cho các thread rồi vô tình tuần tự hóa hoặc trộn transaction làm phép thử sai mục tiêu.
+Tests must verify conflict detection, bounded retries, and final invariants. Do not share a single connection holding transaction state across threads, which unintentionally serializes or mixes transactions and invalidates the test.
 
-`MULTI` đơn thuần không làm một phép đọc trước đó có điều kiện CAS; cần WATCH hoặc logic khác. Redis transaction cũng không có rollback tổng quát cho lỗi runtime trong một command đã được EXEC. Xem [Redis Transactions](https://redis.io/docs/latest/develop/using-commands/transactions/).
+`MULTI` alone does not make an earlier read a CAS condition; `WATCH` or alternative logic is required. Redis transactions also do not provide general rollback on runtime errors within an `EXEC` command. See [Redis Transactions](https://redis.io/docs/latest/develop/using-commands/transactions/).
 
-Với Cluster, script/transaction nhiều key phải phù hợp hash slot. Một standalone fixture không phát hiện lỗi CROSSSLOT. Cần test topology thật cho hợp đồng Cluster; xem [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
+With Cluster, multi-key scripts/transactions must satisfy hash-slot constraints. A standalone fixture will not catch `CROSSSLOT` errors. Test against a real topology for Cluster contracts; see [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
 
-## 17. Retention và mất lịch sử chống lặp là phần của hợp đồng
+## 17. Retention and Loss of Deduplication History Are Part of the Contract
 
-Ví dụ Hash trong bài giữ mọi request record và tổng cùng nhau. Điều này làm quan hệ dễ kiểm thử, nhưng lịch sử sẽ tăng theo số request; không dùng một Hash toàn cục tăng vô hạn cho mọi nghiệp vụ.
+The Hash example in this lesson keeps all request records and the total together. This makes the relationship easy to test, but history grows with request count; never use a single unbounded global Hash for all business traffic.
 
-Trong triển khai thực, phải chọn vòng đời aggregate, phân vùng dữ liệu và chính sách lưu giữ. Những câu hỏi cần có test:
+In real deployments, choose aggregate lifecycles, data partitioning, and retention policies. Questions that need tests:
 
-| Sự kiện | Cần xác định |
-| --- | --- |
-| Bản ghi chống lặp hết hạn | Request cũ có được thực hiện lại không? |
-| Key bị eviction | Hệ thống có còn chứng minh đã xử lý request không? |
-| Restore từ snapshot cũ | Kết quả hoặc request record nào có thể thiếu? |
-| Failover mất ghi gần nhất | Bản retry có thể tạo tác dụng thêm ở đâu? |
-| Dọn request record nhưng giữ tổng | Cùng request có thể cộng lại và tổng bị sai không? |
-| Dọn toàn aggregate | Nguồn nào quyết định aggregate đó đã kết thúc và không còn replay? |
+| Event | What Must Be Defined |
+|---|---|
+| Deduplication record expires | Will an old request be executed again? |
+| Key is evicted | Can the system still prove the request was processed? |
+| Restored from an older snapshot | Which results or request records may be missing? |
+| Failover drops the latest writes | Where could retries cause duplicate effects? |
+| Request records pruned while total remains | Can the same request be added again and corrupt the total? |
+| Whole aggregate cleaned up | Which source determines the aggregate is closed and replays are disallowed? |
 
-TTL chống lặp 24 giờ là một **cửa sổ** theo các điều kiện dữ liệu còn tồn tại, không phải lũy đẳng vĩnh viễn. Khi đổi từ “TTL từ lần đầu” sang “gia hạn sau mỗi replay”, thời gian giữ và bộ nhớ cũng đổi; test cần xác nhận chính sách được chọn.
+A 24-hour deduplication TTL is a **window** conditional on data remaining present, not eternal idempotency. Switching from "TTL from first write" to "extended on each replay" changes both retention duration and memory usage; tests must verify the chosen policy.
 
-Nếu request có thể được phát lại sau một thời gian dài, cần nguồn/sổ idempotency bền phù hợp với cửa sổ đó hoặc quy tắc từ chối request quá cũ. Tăng TTL rất dài mà không tính dung lượng chỉ chuyển rủi ro sang bộ nhớ.
+If requests can be replayed far later, use a durable idempotency store matching that window or a rule rejecting overly stale requests. Raising TTLs indefinitely without capacity sizing merely shifts the risk to memory exhaustion.
 
-## 18. Tác dụng ngoài Redis cần kiểm chứng riêng
+## 18. External Side Effects Need Dedicated Verification
 
-Một script Redis không thể nguyên tử cùng một email đã gửi, một API thanh toán hoặc transaction JDBC độc lập. Các kịch bản sau phải được thử với cơ chế ứng dụng thực:
+A Redis script cannot be atomic with a sent email, a payment API call, or an independent JDBC transaction. These scenarios must be tested with the real application mechanisms:
 
 ```text
-ghi idempotency → chết trước tác dụng ngoài
-đã tạo tác dụng ngoài → chết trước ghi kết quả
-đã ghi kết quả ngoài → mất response
-worker cũ tiếp tục sau khi quyền xử lý đã hết hạn
+write idempotency record -> crash before external side effect
+external side effect created -> crash before recording result
+external result recorded -> response lost
+old worker continues after lease/authority expired
 ```
 
-Nếu đích hỗ trợ idempotency key, giữ cùng key tới đích và kiểm tra số tác dụng thực ở đích. Nếu dùng database authoritative, có thể cần constraint/outbox/sổ trạng thái cùng transaction. Một mock trả thành công hai lần chưa chứng minh hệ ngoài chỉ có một tác dụng.
+If the target supports an idempotency key, propagate the same key to the target and verify actual side-effect counts there. When using an authoritative database, you may need unique constraints, outbox tables, or status ledgers inside the same transaction. A mock returning success twice does not prove the external system saw only one effect.
 
-Đối với worker Streams, gửi lại message và reclaim có thể làm cùng nghiệp vụ tới consumer khác. ACK sau tác dụng thành công vẫn có cửa sổ crash; cần test rằng event/request ID ổn định qua đường recovery và không tự biến thành nghiệp vụ mới.
+For Streams workers, redelivery and reclaim can send the same business item to another consumer. `XACK` after a successful side effect still has a crash window; verify that the event/request ID remains stable along the recovery path and never turns into a fresh business operation.
 
-## 19. Ma trận kiểm thử và dấu hiệu cần điều tra
+## 19. Test Matrix and Warning Signs to Investigate
 
-| Trường hợp | Bất biến mong đợi |
-| --- | --- |
-| N request khác nhau, delta hợp lệ | Không mất delta, response phù hợp lịch hợp lệ |
-| N bản sao cùng ID/payload | Chỉ một tác dụng, kết quả replay đúng |
-| Cùng ID khác payload | Conflict rõ, không áp thêm |
-| Cùng payload khác ID | Được xử lý như request mới theo phạm vi |
-| Replay sau request khác | Trả kết quả gốc theo hợp đồng, không tăng tổng |
-| Delta không hợp lệ hoặc vượt giới hạn | Không ghi tổng/request record mới |
-| Trạng thái key sai kiểu | Lỗi dữ liệu rõ, không bị tính thành replay hợp lệ |
-| Client timeout sau gửi | Unknown được đối soát, không mặc định áp lại vô điều kiện |
-| Hết hạn/mất dedup record | Hành vi khớp cửa sổ chống lặp đã công bố |
-| Nhiều JVM/client | Bảo vệ không phụ thuộc một khóa Java cục bộ |
+| Scenario | Expected Invariant |
+|---|---|
+| N distinct requests, valid deltas | No lost deltas, responses match a valid history |
+| N copies of same ID/payload | Single side effect, replay results accurate |
+| Same ID, different payload | Explicit conflict, no extra application |
+| Same payload, different ID | Processed as distinct requests per scope |
+| Replay after other requests | Returns original result per contract, total unchanged |
+| Invalid or out-of-range delta | No new total or request record written |
+| Wrong key type state | Clear data error, not treated as a valid replay |
+| Client timeout after send | Unknown reconciled, never unconditionally reapplied |
+| Dedup record expiry/loss | Behavior matches published deduplication window |
+| Multiple JVMs/clients | Protection does not depend on a local Java lock |
 
-Các dấu hiệu test có thể đang tạo bằng chứng yếu:
+Signs a test may be producing weak evidence:
 
-- Tất cả request dùng chung một `synchronized` bao ngoài adapter nên không có cơ hội cạnh tranh phía Redis.
-- Exception trong task bị nuốt, số request thực sự hoàn tất ít hơn số dự kiến.
-- Test chạy sau test trước và tình cờ dùng lại idempotency key.
-- Chỉ assert không âm sau khi mã đã clamp số âm về 0, bỏ qua tổng lượng đã chấp nhận.
-- Mỗi retry sinh ID mới nên phép thử không còn là duplicate retry.
-- Poll chỉ chờ một trạng thái mong muốn xuất hiện rồi bỏ qua tác vụ còn đang chạy có thể sửa nó sau đó.
+- All requests share an outer `synchronized` block around the adapter, eliminating contention at Redis.
+- Task exceptions are swallowed so fewer requests actually complete than expected.
+- A test follows an earlier test and accidentally reuses an idempotency key.
+- Assertions only check non-negativity after clamping negatives to 0, ignoring the sum of accepted amounts.
+- Every retry generates a new ID so the test no longer exercises duplicate retries.
+- Polling stops as soon as a desired state appears, leaving background tasks running that mutate it afterward.
 
-Giữ seed, payload, lịch điểm chặn và log kết quả khi test lỗi để tái lập được. Có thể lặp nhiều nhóm nhỏ thay vì một nhóm khổng lồ làm cạn thread/kết nối và che lỗi logic bằng lỗi tài nguyên.
+Save seeds, payloads, barrier schedules, and result logs on failure so bugs stay reproducible. Prefer repeating multiple small groups rather than running one massive burst that exhausts threads/connections and hides logic bugs behind resource errors.
 
-## 20. Bài thực hành và câu hỏi tự kiểm tra
+## 20. Practice Exercises and Self-Check Questions
 
-Thực hành thêm một bộ sinh request gồm nhiều ID khác nhau, mỗi ID có một delta cố định và vài bản gửi lặp. Mô hình thuần Java tính tổng theo từng ID duy nhất; sau khi mọi tác vụ hoàn tất, so Redis với mô hình và kiểm tra kết quả replay theo từng ID. Giữ seed cố định cho mỗi lần chạy lỗi.
+Practice by adding a request generator that produces multiple distinct IDs, each with a fixed delta and several duplicate retries. A pure-Java reference model computes the sum by unique ID; after all tasks finish, compare Redis against the model and verify per-ID replay outputs. Save a fixed seed whenever a run fails.
 
-Sau đó bổ sung trường hợp cùng ID khác delta, giới hạn tổng và một fixture lỗi riêng để kiểm tra unknown. Không đặt assertion dựa vào luồng nào phải thắng khi các lời gọi chồng lấn.
+Then add cases for same ID with different deltas, total limits, and a separate fault fixture to test unknown outcomes. Never write assertions relying on a specific thread winning when calls overlap.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Vì sao INCR nguyên tử chưa làm một yêu cầu gửi lại trở thành lũy đẳng?
-2. Cổng bắt đầu đồng thời khác một barrier đặt giữa GET và SET như thế nào?
-3. Vì sao tổng cuối đúng chưa đủ nếu response cho từng caller sai?
-4. Cùng payload nhưng khác request ID có luôn là trùng không?
-5. Khi replay một request cũ sau các request mới, ví dụ trả tổng gốc hay tổng hiện tại?
-6. TTL của bản ghi chống lặp giới hạn lời hứa lũy đẳng ra sao?
-7. `Future.cancel(true)` có chứng minh lệnh Redis chưa được thực hiện không?
-8. Một script giữ tổng và request record trong Redis có làm email/API ngoài Redis đúng một lần không?
+1. Why does atomic `INCR` not make a retried request idempotent?
+2. How does a concurrent starting gate differ from a barrier placed between `GET` and `SET`?
+3. Why is a correct final total insufficient if individual caller responses are wrong?
+4. Does the same payload with a different request ID always represent a duplicate?
+5. When replaying an old request after newer requests, does the example return the original total or the current total?
+6. How does a deduplication record's TTL bound the idempotency promise?
+7. Does `Future.cancel(true)` prove a Redis command was never executed?
+8. Does a script holding totals and request records in Redis make external emails/APIs execute exactly once?
 
-Một bộ test đồng thời tốt kiểm tra cả bất biến dữ liệu, kết quả cho caller và cách giữ định danh qua retry. Khi các tình huống unknown, xung đột payload và mất lịch sử chống lặp cũng được mô tả, “an toàn đồng thời” và “lũy đẳng” mới trở thành những hợp đồng có thể đánh giá thay vì các nhãn gắn cho một lệnh Redis.
+A solid concurrency test suite checks data invariants, caller outcomes, and identity preservation across retries. Once unknown outcomes, payload conflicts, and deduplication history loss are also modeled, "concurrency safety" and "idempotency" become verifiable contracts rather than labels attached to a Redis command.

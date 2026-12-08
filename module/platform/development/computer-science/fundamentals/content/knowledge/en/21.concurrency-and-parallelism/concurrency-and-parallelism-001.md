@@ -1,258 +1,258 @@
-# Đồng thời và song song giải quyết những vấn đề khác nhau
+# Concurrency and Parallelism Solve Different Problems
 
-> **Chương:** Đồng thời và song song  
-> **Trọng tâm:** Phân biệt *concurrency* (đồng thời) với *parallelism* (song song) bằng **mục tiêu**, **cách tiến triển công việc**, **tài nguyên thực thi** và **hệ quả về tính đúng/hiệu năng**. Liên hệ với thuật toán, bộ lập lịch hệ điều hành, luồng/tiến trình, lập trình bất đồng bộ, mạng và cơ sở dữ liệu.
+> **Chapter:** Concurrency and Parallelism  
+> **Focus:** Distinguish *concurrency* from *parallelism* by **goal**, **how work progresses**, **execution resources**, and **consequences for correctness/performance**. Relate to algorithms, OS schedulers, threads/processes, asynchronous programming, networking, and databases.
 
-Giả sử một dịch vụ quản lý thư viện cần thực hiện ba việc: đọc hồ sơ người mượn từ cơ sở dữ liệu, hỏi dịch vụ ngoài về tình trạng sách và tính phí mượn dựa trên các dữ liệu đã có. Hai việc đầu có thể mất nhiều thời gian **chờ I/O**, trong khi việc tính phí chủ yếu dùng **CPU**. Nếu cứ chờ từng yêu cầu mạng xong mới bắt đầu yêu cầu tiếp theo, ứng dụng có thể để CPU rảnh dù vẫn còn công việc cần tiến hành. Nhưng nếu thuật toán tính báo cáo có hàng triệu phép toán, chỉ “đổi qua đổi lại” các tác vụ trên một lõi CPU không tự khiến số phép toán hoàn tất nhanh hơn.
+Suppose a library management service needs to do three things: read a borrower's record from the database, query an external service for book availability, and compute the borrowing fee based on the retrieved data. The first two tasks can spend a lot of time **waiting for I/O**, whereas computing the fee primarily uses the **CPU**. If the application waits for each network request to finish before starting the next, it can leave the CPU idle even though there is still work to advance. However, if the report-calculation algorithm has millions of operations, merely "switching back and forth" between tasks on a single CPU core does not by itself make those operations finish faster.
 
-Đây là khác biệt nền tảng:
+This is the fundamental difference:
 
-- **Đồng thời (*concurrency*)** quan tâm đến **cách tổ chức nhiều công việc cùng tồn tại và cùng có tiến triển** trong một khoảng thời gian, kể cả khi chúng được thực thi xen kẽ trên một lõi.
-- **Song song (*parallelism*)** quan tâm đến **việc nhiều công việc thực sự được thực thi cùng một thời điểm**, chẳng hạn trên nhiều lõi CPU, đơn vị tính toán GPU hoặc máy khác nhau.
+- **Concurrency** is concerned with **how to organize multiple tasks so they coexist and make progress together** over a period of time, even when executed interleaved on a single core.
+- **Parallelism** is concerned with **multiple tasks actually executing at the exact same moment**, for example on multiple CPU cores, GPU compute units, or different machines.
 
-Một chương trình có thể **đồng thời mà không song song**, **song song và đồng thời**, hoặc thực hiện tuần tự. Hiểu đúng hai khái niệm giúp chọn mô hình thực thi phù hợp và tránh nghĩ rằng “tạo nhiều thread” luôn làm phần mềm nhanh hơn.
+A program can be **concurrent without being parallel**, **both parallel and concurrent**, or executed sequentially. Understanding both concepts properly helps you choose the right execution model and avoid thinking that "creating more threads" always makes software faster.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Định nghĩa rõ *concurrency*, *parallelism*, *sequential execution* và *asynchrony* mà không đánh đồng chúng.
-2. Đọc sơ đồ trục thời gian để nhận ra **xen kẽ trên một lõi** và **chồng lấn thật trên nhiều đơn vị thực thi**.
-3. Phân biệt mục tiêu **duy trì khả năng phản hồi, che giấu thời gian chờ** với mục tiêu **tăng thông lượng tính toán hoặc giảm thời gian hoàn tất một tác vụ có thể chia nhỏ**.
-4. Giải thích vai trò của **task, thread, process, coroutine, event loop**, bộ lập lịch và số lõi CPU.
-5. Chọn cách tiếp cận thích hợp cho tác vụ **I/O-bound**, **CPU-bound** và tác vụ hỗn hợp.
-6. Hiểu vì sao **có nhiều tác vụ chưa hoàn tất** khác với **có nhiều đoạn mã đang chạy cùng lúc**.
-7. Phân tích race condition, atomicity, lock, deadlock, starvation, fairness và tính đúng của trạng thái dùng chung.
-8. Mô tả mô hình dữ liệu bất biến, message passing, producer–consumer và backpressure.
-9. Phân biệt sự thuận tiện của `async/await` với khả năng chạy song song trên nhiều lõi; biết giới hạn và giả định của Python/CPython.
-10. Ước tính tác động của phần tuần tự, overhead và mức độ tranh chấp bằng **định luật Amdahl** và các chỉ số độ trễ/thông lượng.
-11. Thiết kế luồng xử lý request mạng và giao dịch cơ sở dữ liệu để **tận dụng đồng thời mà vẫn bảo vệ bất biến nghiệp vụ**.
-12. Đề xuất kiểm thử và đo đạc có thể tái hiện, thay vì chỉ dựa vào `sleep` và một lần đo thời gian may rủi.
+1. Clearly define *concurrency*, *parallelism*, *sequential execution*, and *asynchrony* without conflating them.
+2. Read timeline diagrams to identify **interleaving on one core** and **true overlap across multiple execution units**.
+3. Distinguish the goal of **maintaining responsiveness and hiding wait time** from the goal of **increasing compute throughput or reducing completion time of a divisible task**.
+4. Explain the roles of **task, thread, process, coroutine, event loop**, the scheduler, and CPU core count.
+5. Choose an appropriate approach for **I/O-bound**, **CPU-bound**, and mixed workloads.
+6. Understand why **having many unfinished tasks** differs from **having many code segments running at the same time**.
+7. Analyze race conditions, atomicity, locks, deadlocks, starvation, fairness, and correctness of shared state.
+8. Describe immutable data models, message passing, producer–consumer, and backpressure.
+9. Distinguish the convenience of `async/await` from the ability to run in parallel across multiple cores; know the limits and assumptions of Python/CPython.
+10. Estimate the impact of the serial portion, overhead, and contention using **Amdahl's law** and latency/throughput metrics.
+11. Design network request and database transaction flows to **leverage concurrency while protecting business invariants**.
+12. Propose reproducible tests and measurements instead of relying solely on `sleep` and a single lucky timing run.
 
-## 2. Định nghĩa chính xác: xen kẽ và thực sự cùng chạy
+## 2. Precise Definitions: Interleaved vs. Truly Simultaneous Execution
 
-Xét hai tác vụ độc lập:
+Consider two independent tasks:
 
-- A: tính tổng trong một danh sách.
-- B: đọc và phân tích một báo cáo.
+- A: compute the sum of a list.
+- B: read and analyze a report.
 
-### 2.1. Thực thi tuần tự
+### 2.1. Sequential Execution
 
-Một chương trình có thể chạy A xong rồi mới chạy B:
+A program can run A to completion and then run B:
 
 ```text
-Trục thời gian  -------------------------------------------->
-Một lõi CPU     [ A A A A A ][ B B B B B ]
+Timeline        -------------------------------------------->
+One CPU core    [ A A A A A ][ B B B B B ]
 ```
 
-Không có sự chồng lấn nào giữa hai tác vụ. Việc B phải chờ A có thể hợp lý khi B phụ thuộc vào kết quả của A, nhưng có thể lãng phí nếu hai tác vụ hoàn toàn độc lập và A còn phải chờ I/O.
+There is no overlap between the two tasks. Having B wait for A can be reasonable when B depends on A's result, but wasteful if the two tasks are completely independent and A also has to wait for I/O.
 
-### 2.2. Đồng thời bằng xen kẽ trên một lõi
+### 2.2. Concurrency via Interleaving on One Core
 
 ```text
-Trục thời gian  -------------------------------------------->
-Một lõi CPU     [ A A ][ B B ][ A A ][ B B ][ A ][ B ]
+Timeline        -------------------------------------------->
+One CPU core    [ A A ][ B B ][ A A ][ B B ][ A ][ B ]
 
-Đoạn đang chạy:       A      B      A      B     A    B
+Running slice:       A      B      A      B     A    B
 ```
 
-Tại mỗi khoảnh khắc trong sơ đồ, một lõi chỉ thực thi **một đoạn công việc**; scheduler hoặc runtime **luân phiên** A và B. Cả hai có tiến triển qua cùng một khoảng thời gian, nhưng **không có hai đoạn A/B thực thi đồng thời trên lõi duy nhất ấy**.
+At any instant in the diagram, one core executes only **one slice of work**; the scheduler or runtime **alternates** between A and B. Both make progress over the same time interval, but **no two slices of A and B execute simultaneously on that single core**.
 
-Đây là **concurrency không có parallelism** theo nghĩa thực thi tại cùng một thời điểm.
+This is **concurrency without parallelism** in the sense of executing at the exact same instant.
 
-### 2.3. Song song trên hai lõi
+### 2.3. Parallelism on Two Cores
 
 ```text
-Trục thời gian  -------------------------------------------->
-Lõi CPU 0       [ A A A A A A A A ]
-Lõi CPU 1       [ B B B B B B B B ]
+Timeline        -------------------------------------------->
+CPU core 0      [ A A A A A A A A ]
+CPU core 1      [ B B B B B B B B ]
                   ^ ^ ^ ^ ^ ^ ^ ^
-                  Nhiều đoạn cùng thời điểm
+                  Multiple slices at the same instant
 ```
 
-Ở đây A và B thực sự có thể chạy cùng lúc trên hai lõi. Việc có hai lõi **cho phép** parallelism, nhưng tốc độ thực tế còn phụ thuộc dữ liệu, bộ nhớ, quyền truy cập tài nguyên và hệ điều hành.
+Here A and B can genuinely run at the same time on two cores. Having two cores **enables** parallelism, though actual speed also depends on data, memory, resource access permissions, and the operating system.
 
-### 2.4. Đồng thời và song song không phải hai lựa chọn loại trừ
+### 2.4. Concurrency and Parallelism Are Not Mutually Exclusive
 
-Một server có thể giữ hàng nghìn kết nối mạng **đồng thời** bằng event loop, trong khi nhiều worker process xử lý những công việc tính toán **song song** trên các lõi khác nhau.
+A server can hold thousands of network connections **concurrently** using an event loop, while multiple worker processes execute compute jobs **in parallel** on different cores.
 
-Có thể xem hai câu hỏi độc lập:
+Two independent questions can be asked:
 
-| Câu hỏi | Thuộc khái niệm |
+| Question | Concept |
 | --- | --- |
-| Chúng ta quản lý được nhiều công việc đang tiến triển không? | **Concurrency**. |
-| Những công việc nào thật sự đang được thực thi cùng thời điểm? | **Parallelism**. |
-| Khi một việc chờ I/O, việc khác có thể tiến hành không? | Khả năng **che giấu thời gian chờ**, thường là mục tiêu concurrency. |
-| Có thể dùng thêm lõi để xử lý nhiều phép tính hơn không? | Khả năng **tăng năng lực tính toán**, thường là mục tiêu parallelism. |
+| Can we manage multiple tasks making progress? | **Concurrency**. |
+| Which tasks are truly executing at the same instant? | **Parallelism**. |
+| When one task waits for I/O, can another proceed? | Ability to **hide wait time**, typically a concurrency goal. |
+| Can adding cores execute more computations? | Ability to **increase compute capacity**, typically a parallelism goal. |
 
-### 2.5. “Cùng lúc” phải gắn với tầng quan sát
+### 2.5. "At the Same Time" Must Be Tied to the Observation Layer
 
-Hai thao tác có thể **cùng đang chờ kết quả I/O** mà không có hai luồng mã người dùng đang chạy. Thiết bị mạng, ổ lưu trữ và CPU có thể xử lý các phần công việc **chồng lấn trên những đơn vị phần cứng khác nhau**. Vì thế nên nói rõ ta đang hỏi “các phép tính trên CPU có chạy song song?” hay “nhiều hoạt động hệ thống có chồng lấn thời gian?”.
+Two operations can **both be waiting for I/O results** without two user-code threads running. Network interfaces, storage drives, and the CPU can handle parts of the work **overlapping across different hardware units**. Therefore, you should specify whether you are asking "do CPU computations run in parallel?" or "do multiple system activities overlap in time?".
 
-Trong bài, **parallelism tính toán** chỉ việc nhiều đơn vị thực thi thực sự tiến hành công việc cùng một thời điểm; **concurrency** là cách tổ chức những hoạt động có thể ở trạng thái chạy, sẵn sàng hoặc chờ.
+In this lesson, **computational parallelism** refers to multiple execution units actually performing work at the same instant; **concurrency** is the organization of activities that may be in running, ready, or waiting states.
 
-## 3. Hai vấn đề cần giải quyết khác nhau
+## 3. Two Different Problems to Solve
 
-### 3.1. Concurrency: không lãng phí thời gian chờ và giữ ứng dụng phản hồi
+### 3.1. Concurrency: Not Wasting Wait Time and Keeping Applications Responsive
 
-Giả sử một tác vụ:
+Suppose a task:
 
-1. Gửi truy vấn DB.
-2. Chờ DB trả kết quả.
-3. Tiếp tục xử lý.
+1. Sends a DB query.
+2. Waits for the DB to return results.
+3. Continues processing.
 
-Trong bước 2, CPU của ứng dụng có thể chưa có phép tính nào cần làm cho tác vụ đó. Nếu chương trình biết **tạm dừng công việc đang chờ** và chạy việc khác, CPU và luồng xử lý có thể được sử dụng hiệu quả hơn.
+In step 2, the application's CPU may have no computation to perform for that task. If the program knows how to **suspend the waiting task** and run another task, the CPU and processing threads can be utilized more effectively.
 
-Ví dụ ba yêu cầu độc lập mất 100 ms, 150 ms và 120 ms chủ yếu do chờ mạng. Nếu khởi động và chờ lần lượt, thời gian hoàn tất gần **370 ms cộng overhead**; nếu có cơ chế chờ chồng lấn, thời gian có thể tiến gần **150 ms cộng overhead**. Đây là minh họa lý tưởng, không phải cam kết tốc độ cho mọi mạng hay server.
+For example, three independent requests take 100 ms, 150 ms, and 120 ms mainly due to network waiting. If started and waited on sequentially, total completion time is close to **370 ms plus overhead**; if an overlapping wait mechanism is used, total time can approach **150 ms plus overhead**. This is an idealized illustration, not a speed guarantee for every network or server.
 
-**Mục tiêu ưu tiên:** throughput của hệ phục vụ nhiều yêu cầu, thời gian phản hồi dưới tải, khả năng tiếp nhận công việc khác khi một tác vụ chờ.
+**Primary goals:** throughput of a system serving many requests, response time under load, and the ability to accept other work while one task waits.
 
-### 3.2. Parallelism: rút ngắn khối lượng tính toán có thể chia
+### 3.2. Parallelism: Shortening Divisible Compute Workloads
 
-Giả sử cần mã hóa một tập dữ liệu lớn thành các phần độc lập hoặc tính tổng nhiều khối dữ liệu. Nếu có bốn lõi và thuật toán cho phép chia việc, bốn worker có thể **tính cùng lúc** trên nhiều lõi.
+Suppose we need to encrypt a large dataset in independent parts or sum many data chunks. If four cores are available and the algorithm permits splitting the work, four workers can **compute at the same time** across multiple cores.
 
-Lý tưởng hóa: 4 giây CPU cho một công việc chia đều thành bốn phần độc lập có thể tiến gần 1 giây trên bốn lõi, **nhưng thực tế luôn có chi phí** như chia/gộp kết quả, lập lịch, truyền dữ liệu và giới hạn băng thông bộ nhớ.
+Idealized: 4 seconds of CPU work split evenly into four independent parts could approach 1 second on four cores, **but in reality there are always costs** such as splitting/merging results, scheduling, data transfer, and memory bandwidth limits.
 
-**Mục tiêu ưu tiên:** rút ngắn thời gian hoàn tất tính toán hoặc tăng số phép tính xử lý được mỗi đơn vị thời gian.
+**Primary goals:** shortening compute completion time or increasing the number of computations processed per unit time.
 
-### 3.3. Vấn đề nào không được giải quyết tự động?
+### 3.3. What Problems Are Not Solved Automatically?
 
-| Kỳ vọng sai | Lý do |
+| Misconception | Reason |
 | --- | --- |
-| “Có concurrency thì mọi phép tính nhanh hơn.” | Trên một lõi, nhiều tác vụ CPU-bound chỉ chia sẻ cùng năng lực tính toán và còn có overhead. |
-| “Có parallelism thì luôn giảm thời gian chờ I/O.” | Có thêm worker vẫn có thể cùng kẹt ở một DB pool hoặc cùng một tài nguyên mạng nghẽn. |
-| “Chạy nhiều thứ cùng lúc sẽ đúng kết quả.” | Chia sẻ trạng thái có thể gây race, mất cập nhật hoặc vi phạm thứ tự nghiệp vụ. |
-| “Tăng số worker không giới hạn.” | Lõi, RAM, connection pool, khóa và thiết bị đều hữu hạn; quá tải có thể làm chậm hơn. |
+| "Concurrency makes every computation faster." | On one core, multiple CPU-bound tasks just share the same compute capacity and incur overhead. |
+| "Parallelism always reduces I/O wait time." | Adding workers can still leave them all stuck on one DB pool or one congested network resource. |
+| "Running many things at once gives the right result." | Sharing state can cause races, lost updates, or violations of business ordering. |
+| "Increase workers without limit." | Cores, RAM, connection pools, locks, and devices are finite; overload can make things slower. |
 
-## 4. Ba phép thử để phân biệt một thiết kế
+## 4. Three Tests to Distinguish a Design
 
-### 4.1. Hỏi “có nhiều tác vụ sống cùng lúc không?”
+### 4.1. Ask "Are Many Tasks Alive at the Same Time?"
 
-Một server giữ 2.000 request đang chờ kết quả DB có **2.000 công việc tồn tại đồng thời**, nhưng không cần 2.000 thread CPU đang chạy. Một số có thể ngủ, một số nằm trong hàng đợi.
+A server holding 2,000 requests waiting for DB results has **2,000 concurrently existing tasks**, without needing 2,000 running CPU threads. Some may be sleeping; some may sit in a queue.
 
-Đếm **số task chưa hoàn thành** không đo trực tiếp parallelism.
+Counting **unfinished tasks** does not directly measure parallelism.
 
-### 4.2. Hỏi “có hai đơn vị thực thi CPU đồng thời không?”
+### 4.2. Ask "Are Two CPU Execution Units Running at the Same Time?"
 
-Nếu hai worker process thực sự đang thực thi lệnh trên hai lõi riêng, chúng có **parallelism**. Nhưng nếu một CPU lõi duy nhất luân phiên giữa chúng, chỉ có concurrency theo nghĩa xen kẽ.
+If two worker processes are actually executing instructions on two separate cores, they have **parallelism**. But if a single CPU core alternates between them, there is only concurrency in the sense of interleaving.
 
-Số thread/process được tạo **không chứng minh** chúng chạy cùng thời điểm; cần xét số lõi được phép dùng, điều phối thực tế và trạng thái runnable/blocking.
+The number of threads/processes created **does not prove** they run at the same instant; you must consider allowed cores, actual scheduling, and runnable/blocking states.
 
-### 4.3. Hỏi “có quan hệ phụ thuộc giữa các bước không?”
+### 4.3. Ask "Are There Dependencies Between Steps?"
 
-Nếu B cần kết quả A:
+If B needs A's result:
 
 ```text
-A: xác thực request ---> B: tính phí ---> C: ghi DB
+A: validate request ---> B: compute fee ---> C: write DB
 ```
 
-Thường không thể đưa B chạy hoàn toàn trước khi A có kết quả mà vẫn giữ đúng nghiệp vụ. Tạo thêm worker không loại bỏ **phụ thuộc dữ liệu**.
+Usually B cannot run fully before A produces a result while preserving business correctness. Creating more workers does not remove **data dependencies**.
 
-Ngược lại hai truy vấn độc lập:
+Conversely, two independent queries:
 
 ```text
-       +--> lấy hồ sơ người dùng ------+
-Start -|                              +--> tổng hợp
-       +--> lấy danh mục sách --------+
+       +--> fetch user profile -------+
+Start -|                              +--> aggregate
+       +--> fetch book catalog -------+
 ```
 
-có thể khởi động đồng thời, sau đó chỉ tổng hợp khi cả hai hoàn tất. **Sơ đồ phụ thuộc** cho biết phần nào có thể chồng lấn và phần nào phải nối tiếp.
+can be started concurrently, and aggregated only when both finish. A **dependency graph** shows which parts can overlap and which must remain sequential.
 
-## 5. Tác vụ, luồng, tiến trình và lõi CPU
+## 5. Tasks, Threads, Processes, and CPU Cores
 
-Một trong những nguyên nhân nhầm lẫn là coi mọi “worker” hay “task” là một CPU riêng.
+One source of confusion is treating every "worker" or "task" as its own CPU.
 
-### 5.1. Task: đơn vị công việc ở mức logic
+### 5.1. Task: Logical Unit of Work
 
-Một **task** có thể là “xử lý request”, “tính tổng một khối dữ liệu” hoặc “chờ gói tin”. Tùy framework, task có thể được biểu diễn bằng coroutine, future, job, message hoặc hàm đặt vào queue.
+A **task** might be "handle a request", "sum a data chunk", or "wait for a packet". Depending on the framework, a task may be represented by a coroutine, future, job, message, or function placed in a queue.
 
-Task **không bắt buộc** có thread riêng.
+A task **does not necessarily** have its own thread.
 
-### 5.2. Thread: ngữ cảnh thực thi và bộ lập lịch
+### 5.2. Thread: Execution Context and Scheduler
 
-Một **thread** có ngăn xếp và trạng thái thực thi riêng, thường được hệ điều hành lập lịch. Các thread trong cùng tiến trình thường chia sẻ không gian địa chỉ và nhiều tài nguyên.
+A **thread** has its own stack and execution state, typically scheduled by the operating system. Threads in the same process usually share an address space and many resources.
 
-Điều đó thuận tiện để trao đổi dữ liệu, nhưng cũng tạo nguy cơ **cùng sửa một object** không được bảo vệ.
+This makes exchanging data convenient, but also creates the risk of **mutating the same object** without protection.
 
-### 5.3. Process: không gian thực thi với ranh giới tài nguyên
+### 5.3. Process: Execution Space with Resource Boundaries
 
-Một **process** thường có không gian địa chỉ ảo riêng và những tài nguyên do OS quản lý. Các process có thể chạy song song trên nhiều lõi, nhưng muốn chia sẻ dữ liệu cần cơ chế như pipe, socket, shared memory hoặc IPC khác.
+A **process** typically has its own virtual address space and OS-managed resources. Processes can run in parallel on multiple cores, but sharing data requires mechanisms such as pipes, sockets, shared memory, or other IPC.
 
-**Process isolation** có thể giảm lỗi sửa bộ nhớ chéo ngoài ý muốn nhưng **không tự** làm các cập nhật DB hay dữ liệu dùng chung trở nên nhất quán.
+**Process isolation** can reduce accidental cross-memory corruption bugs, but **does not automatically** make DB updates or shared data consistent.
 
-### 5.4. CPU core: nguồn lực thực sự thực thi lệnh
+### 5.4. CPU Core: The Resource That Actually Executes Instructions
 
-Một lõi CPU có khả năng thực hiện lệnh của task đang được lập lịch. CPU hiện đại có thể có nhiều lõi và *hardware threads* (SMT). Hai hardware threads cùng một lõi có thể có các luồng lệnh chồng lấn ở mức phần cứng nhưng **chia sẻ nhiều tài nguyên**; hiệu năng không nhất thiết bằng hai lõi vật lý độc lập.
+A CPU core is capable of executing instructions of a scheduled task. Modern CPUs may have multiple cores and *hardware threads* (SMT). Two hardware threads on the same core can overlap instruction streams at the hardware level but **share many resources**; performance does not necessarily equal two independent physical cores.
 
-Không nên dùng số **logical CPUs** như một cam kết tốc độ tuyến tính.
+You should not treat the count of **logical CPUs** as a linear speed guarantee.
 
-### 5.5. Coroutine: điểm tạm dừng do runtime điều phối
+### 5.5. Coroutine: Suspension Points Coordinated by the Runtime
 
-Một **coroutine** có thể tạm dừng, nhường quyền và tiếp tục ở những điểm được mô hình ngôn ngữ/runtime cho phép. Trong một event loop một thread, nhiều coroutine tiến triển **đồng thời** nhưng chỉ một đoạn mã Python trong thread đó được thực thi tại mỗi thời điểm.
+A **coroutine** can suspend, yield control, and resume at points permitted by the language/runtime model. In a single-threaded event loop, multiple coroutines progress **concurrently**, yet only one piece of Python code in that thread executes at any given moment.
 
-Nhiều coroutine không mặc nhiên là nhiều thread, cũng không mặc nhiên là nhiều lõi.
+Many coroutines do not imply many threads, nor do they imply many cores.
 
-### 5.6. So sánh nhanh
+### 5.6. Quick Comparison
 
-| Đơn vị | Ai thường điều phối? | Tách bộ nhớ/điểm chia sẻ | Dùng để làm gì? |
+| Unit | Who typically schedules it? | Memory isolation / sharing point | What is it used for? |
 | --- | --- | --- | --- |
-| Task/job logic | Runtime, queue hoặc ứng dụng. | Phụ thuộc cách triển khai. | Mô tả công việc, phụ thuộc, ưu tiên. |
-| Thread | Bộ lập lịch OS (với thread OS). | Thường chia sẻ address space của process. | Chồng lấn I/O, và có thể song song CPU tùy runtime/lõi. |
-| Process | OS scheduler. | Thường address space riêng. | Cô lập, chạy CPU trên nhiều lõi, dịch vụ riêng. |
-| Coroutine | Event loop/runtime. | Thường chia sẻ state của process/thread chạy nó. | Nhiều việc chờ I/O với ít thread. |
-| CPU core | Phần cứng + OS scheduler. | Cấp tài nguyên thực thi vật lý. | Thực hiện lệnh; hỗ trợ parallelism. |
+| Logical task/job | Runtime, queue, or application. | Depends on implementation. | Describing work, dependencies, priorities. |
+| Thread | OS scheduler (for OS threads). | Usually shares the process address space. | Overlapping I/O, and CPU parallelism depending on runtime/cores. |
+| Process | OS scheduler. | Usually separate address space. | Isolation, CPU work across cores, separate services. |
+| Coroutine | Event loop/runtime. | Usually shares state of its hosting process/thread. | Many I/O-waiting jobs with few threads. |
+| CPU core | Hardware + OS scheduler. | Provides physical execution resources. | Executing instructions; supporting parallelism. |
 
-## 6. Bộ lập lịch: ai thực sự được chạy?
+## 6. The Scheduler: Who Actually Gets to Run?
 
-Trong hệ điều hành đa nhiệm, một task có thể ở các trạng thái khái quát:
+In a multitasking operating system, a task can be in these general states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Ready
-    Ready --> Running: scheduler chọn
-    Running --> Ready: bị preempt hoặc nhường
-    Running --> Waiting: chờ I/O, khóa, timer
-    Waiting --> Ready: điều kiện đã sẵn sàng
-    Running --> Done: hoàn tất
+    Ready --> Running: scheduler selects
+    Running --> Ready: preempted or yields
+    Running --> Waiting: waits for I/O, lock, timer
+    Waiting --> Ready: condition becomes ready
+    Running --> Done: completes
     Done --> [*]
 ```
 
-### 6.1. Ready không có nghĩa Running
+### 6.1. Ready Does Not Mean Running
 
-Một task đã nhận được dữ liệu mạng và trở thành **ready/runnable** có thể vẫn phải chờ vì số lõi bận hoặc chính sách ưu tiên. Thời gian task chờ trong run queue góp phần vào **độ trễ lập lịch**, dù I/O đã hoàn tất.
+A task that has received network data and becomes **ready/runnable** may still wait because cores are busy or due to priority policies. The time a task waits in the run queue contributes to **scheduling latency**, even after I/O has completed.
 
-### 6.2. Preemptive và cooperative scheduling
+### 6.2. Preemptive vs. Cooperative Scheduling
 
-- **Preemptive:** hệ thống có thể thu hồi CPU từ một task tại các điểm cho phép theo chính sách OS, không cần task tự gọi hàm nhường.
-- **Cooperative:** task tự nhường tại những điểm đã định, ví dụ nhiều mô hình coroutine khi `await` một operation chưa hoàn tất.
+- **Preemptive:** the system can reclaim the CPU from a task at permitted points according to OS policy, without the task explicitly calling a yield function.
+- **Cooperative:** a task voluntarily yields at defined points, such as many coroutine models when `await`-ing an incomplete operation.
 
-Không nên nói mọi event loop là “cooperative và không bao giờ bị preempt”: thread đang chạy event loop vẫn có thể bị **OS preempt**, nhưng việc chuyển giữa các coroutine trong event loop thường theo **các điểm nhường của runtime**.
+Do not claim every event loop is "cooperative and never preempted": the thread running the event loop can still be **preempted by the OS**, even though switching between coroutines inside the event loop usually follows **runtime yield points**.
 
-### 6.3. Context switch có chi phí
+### 6.3. Context Switches Have a Cost
 
-Khi chuyển task, hệ thống có thể cần lưu/khôi phục thanh ghi, thay đổi stack, chọn address space và chịu chi phí cache/TLB khác nhau. Với coroutine trong một thread, việc chuyển thường nhẹ hơn context switch process/OS thread trong một số trường hợp, nhưng vẫn có overhead.
+When switching tasks, the system may need to save/restore registers, switch stacks, switch address spaces, and incur varying cache/TLB costs. For coroutines in one thread, switching is often lighter than a process/OS-thread context switch in some cases, yet still has overhead.
 
-**Tạo nhiều đơn vị thực thi không miễn phí.** Nếu một triệu task liên tục nhường mà không làm công việc hữu ích, scheduling overhead có thể chi phối chương trình.
+**Creating many execution units is not free.** If a million tasks constantly yield without doing useful work, scheduling overhead can dominate the program.
 
-### 6.4. CPU-bound và I/O-bound có hành vi khác
+### 6.4. CPU-Bound and I/O-Bound Behave Differently
 
-- Tác vụ **CPU-bound** dùng phần lớn thời gian làm tính toán; giới hạn chính có thể là năng lực CPU, cache/bộ nhớ và thuật toán.
-- Tác vụ **I/O-bound** dành nhiều thời gian chờ mạng, đĩa, DB hoặc tài nguyên khác; concurrency có thể giúp che giấu thời gian chờ bằng việc chạy tác vụ khác.
+- A **CPU-bound** task spends most of its time computing; primary limits can be CPU capacity, cache/memory, and algorithms.
+- An **I/O-bound** task spends much of its time waiting on network, disk, DB, or other resources; concurrency can help hide wait time by running other tasks.
 
-Đây là mô tả theo **tải đang đo**, không phải nhãn vĩnh viễn của một hàm. Một tác vụ đọc dữ liệu rồi giải mã/đếm thống kê có thể có **cả pha I/O-bound và pha CPU-bound**.
+These are descriptions of the **measured workload**, not permanent labels on a function. A task that reads data and then decodes/computes statistics can have **both an I/O-bound phase and a CPU-bound phase**.
 
-## 7. Bắt đầu từ phép đo tuần tự
+## 7. Starting from a Sequential Baseline
 
-Trước khi triển khai concurrency/parallelism, ta cần một **đường cơ sở** (*baseline*) dễ hiểu.
+Before introducing concurrency/parallelism, we need an understandable **baseline**.
 
-### 7.1. Ví dụ ba thao tác phải chờ
+### 7.1. Example of Three Operations That Must Wait
 
 ```python
 from time import sleep
 
 
 def fake_remote_lookup(item: str) -> str:
-    sleep(0.1)  # Chỉ mô phỏng thời gian chờ, không gọi mạng thật.
+    sleep(0.1)  # Simulates wait time only, no real network call.
     return f"OK:{item}"
 
 
@@ -267,25 +267,25 @@ def sequential() -> list[str]:
 assert sequential() == ["OK:BOOK", "OK:USER", "OK:FEE"]
 ```
 
-Ba lời gọi xảy ra tuần tự, nên tổng thời gian mô phỏng có thành phần chờ gần \(3\times0{,}1\) giây, cộng overhead. `sleep` chỉ minh họa **một tác vụ chờ mà CPU có thể nhường**; nó **không** mô phỏng đầy đủ DNS, độ trễ mạng, connection pool, retry hay quá tải server.
+The three calls occur sequentially, so the total simulated time has a wait component near \(3\times0.1\) seconds, plus overhead. `sleep` only illustrates **a waiting task where the CPU can yield**; it does **not** fully model DNS, network latency, connection pools, retries, or server overload.
 
-### 7.2. Vì sao baseline quan trọng?
+### 7.2. Why Is the Baseline Important?
 
-Khi thêm concurrent workers, ít nhất phải trả lời:
+When adding concurrent workers, you must at least answer:
 
-- Kết quả có còn đúng và có giữ thứ tự cần thiết không?
-- Những thao tác nào thật sự **độc lập**?
-- Thời gian nào là CPU, thời gian nào là I/O/đợi khóa?
-- Overhead tạo worker hoặc điều phối có đáng kể không?
-- Hệ thống ngoài có cho phép nhiều yêu cầu đồng thời không?
+- Is the result still correct and does it preserve any required ordering?
+- Which operations are truly **independent**?
+- Which time is CPU, and which is I/O/lock waiting?
+- Is the overhead of creating workers or coordinating them significant?
+- Does the external system allow multiple concurrent requests?
 
-Không đo baseline rất dễ “tối ưu” một đoạn ngắn mà làm toàn hệ thống chậm đi.
+Without measuring a baseline, it is easy to "optimize" a short segment while making the whole system slower.
 
-## 8. Thread để chồng lấn nhiều công việc chờ I/O
+## 8. Threads to Overlap Multiple I/O-Waiting Tasks
 
-Trong Python có thể dùng `concurrent.futures.ThreadPoolExecutor` để thực hiện nhiều lời gọi chờ độc lập qua một nhóm thread.
+In Python, `concurrent.futures.ThreadPoolExecutor` can execute multiple independent waiting calls across a pool of threads.
 
-### 8.1. Cùng bài toán bằng thread pool
+### 8.1. The Same Problem Using a Thread Pool
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
@@ -306,20 +306,20 @@ def concurrent_requests() -> list[str]:
 assert concurrent_requests() == ["OK:BOOK", "OK:USER", "OK:FEE"]
 ```
 
-Các tác vụ chờ có thể **chồng lấn**, vì một thread đang sleep/chờ I/O không cần chiếm hết CPU. Trong điều kiện mô phỏng, tổng thời gian có thể gần lần chờ dài nhất thay vì tổng của cả ba.
+Waiting tasks can **overlap**, because a sleeping/I/O-waiting thread does not need to hold the CPU. Under simulated conditions, total time can approach the longest wait rather than the sum of all three.
 
-Lưu ý `pool.map` **trả kết quả theo thứ tự input** trong ví dụ, không phải “ai xong trước trả trước”. Thứ tự **thực thi và hoàn tất nội bộ** có thể khác thứ tự danh sách kết quả.
+Note that `pool.map` **returns results in input order** in this example, not "whoever finishes first returns first." Internal **execution and completion order** may differ from the result list order.
 
-### 8.2. Khi nào thread phù hợp?
+### 8.2. When Are Threads Suitable?
 
-- Lời gọi thư viện hiện có là **blocking** và được thiết kế thread-safe theo yêu cầu.
-- Có nhiều yêu cầu I/O độc lập có thể chờ song song.
-- Số worker được giới hạn theo tài nguyên và khả năng hệ thống ngoài.
-- Mã cần dùng chung một số dữ liệu trong tiến trình và có cơ chế đồng bộ rõ ràng.
+- Existing library calls are **blocking** and designed to be thread-safe as required.
+- There are multiple independent I/O requests that can wait concurrently.
+- Worker count is bounded by resources and external system capacity.
+- Code needs to share some in-process data and has clear synchronization mechanisms.
 
-Không nên tạo **một thread vô hạn cho mọi request**. Mỗi thread có stack, scheduler overhead và một phần tài nguyên; quá nhiều thread có thể tạo contention, context switching và hết bộ nhớ.
+Do not spawn **an unbounded thread per request**. Each thread has a stack, scheduler overhead, and resource footprint; too many threads can cause contention, context switching, and out-of-memory errors.
 
-### 8.3. Một lỗi về shared mutable state
+### 8.3. A Bug with Shared Mutable State
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
@@ -335,19 +335,19 @@ with ThreadPoolExecutor(max_workers=3) as pool:
     list(pool.map(record, ("A", "B", "C")))
 ```
 
-Không nên từ đoạn này suy ra thứ tự `items` luôn là `["A","B","C"]`. Các worker có thể chạy khác thứ tự; `pool.map` giữ thứ tự **kết quả**, không cam kết thứ tự **tác dụng phụ trên list chung**. Ngay cả khi một thao tác riêng lẻ có vẻ “an toàn” trong một implementation, các **bất biến gồm nhiều bước** vẫn có thể không an toàn.
+You should not infer from this snippet that `items` is always `["A","B","C"]`. Workers can run in a different order; `pool.map` preserves **result** order, not **side-effect order on a shared list**. Even if a single operation appears "safe" in one implementation, **multi-step invariants** can still be unsafe.
 
-Nếu ứng dụng cần thứ tự theo input, cách dễ suy luận hơn là **trả kết quả từ từng task**, rồi để thread điều phối tập hợp theo thứ tự đã chọn.
+If the application needs input order, a simpler-to-reason-about approach is to **return results from each task** and let the coordinating thread collect them in the chosen order.
 
-### 8.4. Thread không tự giải quyết việc đọc/ghi cùng tài nguyên
+### 8.4. Threads Do Not Automatically Solve Concurrent Read/Write on the Same Resource
 
-Nếu cả ba worker cập nhật cùng một biến tồn kho hoặc ghi vào cùng một transaction, cần thiết kế đồng bộ và quyền sở hữu. Chồng lấn thời gian chờ **khác** việc được phép sửa dữ liệu dùng chung tùy ý.
+If all three workers update the same inventory variable or write to the same transaction, synchronization and ownership design are required. Overlapping wait times **is different from** being allowed to mutate shared data arbitrarily.
 
-## 9. Process để dùng nhiều lõi cho tính toán
+## 9. Processes to Use Multiple Cores for Computation
 
-Khi tác vụ chủ yếu tiêu thụ CPU và có thể chia thành nhiều khối độc lập, có thể dùng **nhiều process** với `ProcessPoolExecutor`.
+When tasks primarily consume CPU and can be split into independent chunks, **multiple processes** can be used via `ProcessPoolExecutor`.
 
-### 9.1. Một tác vụ CPU-bound đơn giản
+### 9.1. A Simple CPU-Bound Task
 
 ```python
 def sum_squares(start: int, stop: int) -> int:
@@ -357,18 +357,18 @@ def sum_squares(start: int, stop: int) -> int:
 assert sum_squares(0, 4) == 14
 ```
 
-Với nhiều khối không chồng lấn, ta có đẳng thức:
+With non-overlapping chunks, we have the identity:
 
 \[
 \sum_{i=0}^{N-1} i^2
 =\sum_{k=0}^{p-1}\ \sum_{i=b_k}^{b_{k+1}-1} i^2,
 \]
 
-với các mốc \(0=b_0<b_1<\cdots<b_p=N\).
+with boundaries \(0=b_0<b_1<\cdots<b_p=N\).
 
-Tức là có thể tính tổng từng khối rồi **gộp** bằng phép cộng số nguyên.
+That means each chunk's sum can be computed and then **merged** using integer addition.
 
-### 9.2. Chương trình dùng process pool
+### 9.2. Program Using a Process Pool
 
 ```python
 from concurrent.futures import ProcessPoolExecutor
@@ -380,7 +380,7 @@ def sum_squares(start: int, stop: int) -> int:
 
 def parallel_sum_squares(n: int, workers: int = 4) -> int:
     if n < 0 or workers < 1:
-        raise ValueError("n phải không âm và workers phải dương")
+        raise ValueError("n must be non-negative and workers must be positive")
 
     bounds = [(n * i) // workers for i in range(workers + 1)]
     chunks = [
@@ -400,60 +400,60 @@ if __name__ == "__main__":
     assert parallel_sum_squares(1000, 4) == sum_squares(0, 1000)
 ```
 
-Với Python chạy trên hệ dùng cơ chế khởi tạo process cần import module, hãy đặt các hàm worker **ở cấp module** và có guard `if __name__ == "__main__":` như ví dụ. Bài toán thật còn có thể bị hạn chế bởi khả năng pickle/serializable của dữ liệu, cách khởi động process và môi trường thực thi.
+When Python runs on systems using a process-start mechanism that imports the module, place worker functions **at module level** and include an `if __name__ == "__main__":` guard as shown. Real problems may also be constrained by data pickling/serializability, process startup method, and the execution environment.
 
-### 9.3. Vì sao đây là parallelism?
+### 9.3. Why Is This Parallelism?
 
-Khi OS cấp CPU cho các process trên nhiều lõi, những khối có thể được tính **cùng thời điểm**. Mỗi process có bộ nhớ riêng theo mô hình thông thường, nên không mặc nhiên sửa cùng một list Python của process cha.
+When the OS grants CPU time to processes across multiple cores, the chunks can be computed **at the same instant**. Each process has its own memory in the standard model, so it does not implicitly mutate the parent process's Python list.
 
-Tuy nhiên, **tạo process không chứng minh** chương trình sẽ nhanh hơn. Nếu `n=1000` quá nhỏ, thời gian tạo pool và truyền công việc có thể lớn hơn thời gian tính toán.
+However, **creating processes does not prove** the program will be faster. If `n=1000` is too small, pool creation and work dispatch overhead can exceed computation time.
 
-### 9.4. Chi phí chuyển và gộp dữ liệu
+### 9.4. Data Transfer and Merge Costs
 
-Nếu một bài toán cần gửi danh sách nhiều gigabyte sang từng worker rồi nhận lại dữ liệu lớn, chi phí serialization, IPC, copy và bộ nhớ có thể xóa sạch lợi ích CPU song song. Cần cân nhắc **đưa dữ liệu tới nơi tính toán**, shared memory hoặc cấu trúc chia việc khác khi phù hợp.
+If a problem requires sending multi-gigabyte lists to each worker and receiving large data back, serialization, IPC, copying, and memory costs can wipe out parallel CPU gains. Consider **moving computation to the data**, shared memory, or a different work-partitioning structure when appropriate.
 
-Trong trường hợp ví dụ, chỉ truyền **hai số nguyên mốc khối** rồi trả về một số nguyên, nên payload IPC nhỏ.
+In the example, only **two boundary integers** are sent and one integer is returned, so the IPC payload is small.
 
-### 9.5. Task phụ thuộc nhau không thể tự song song
+### 9.5. Dependent Tasks Cannot Automatically Parallelize
 
-Nếu mỗi bước tính cần kết quả bước trước (ví dụ giải một quan hệ truy hồi tuần tự không có thuật toán tách phù hợp), chia thành nhiều process không tự làm độc lập các bước ấy. Phải tìm **cấu trúc thuật toán có thể chia** trước khi chọn số process.
+If each computation step needs the previous step's result (e.g., solving a sequential recurrence without a suitable splitting algorithm), splitting into multiple processes does not make those steps independent. You must find a **divisible algorithmic structure** before choosing the process count.
 
-## 10. Python, GIL và giới hạn suy luận từ tên “thread”
+## 10. Python, the GIL, and Limits of Inferring from the Word "Thread"
 
-Một ngộ nhận phổ biến là:
+A common misconception is:
 
-> “Python có thread nên mọi Python code CPU-bound luôn chạy song song trên các lõi.”
+> "Python has threads, so all CPU-bound Python code always runs in parallel across cores."
 
-Trong **các bản CPython dùng Global Interpreter Lock (GIL) thông thường**, tại một thời điểm một interpreter thường bị giới hạn về việc thực thi **Python bytecode** bởi nhiều thread. Vì vậy nhiều thread tính toán Python thuần thường **không tăng tốc tuyến tính** cho một công việc CPU-bound.
+In **standard CPython builds using the Global Interpreter Lock (GIL)**, at a given moment one interpreter is typically constrained in executing **Python bytecode** across multiple threads. Therefore, multiple pure-Python compute threads usually **do not scale linearly** for a CPU-bound job.
 
-Nhưng cần phân biệt:
+However, important distinctions apply:
 
-1. **I/O-bound threads** vẫn có thể giúp, vì các thao tác chờ có thể nhường GIL.
-2. Một số thư viện **mã native** giải phóng GIL khi làm tính toán/đợi, có thể cho parallelism ở phần native.
-3. Các bản CPython hiện đại có **biến thể free-threaded** và các thay đổi runtime liên quan; khả năng chạy song song Python threads tùy **phiên bản, cách build, extension và cấu hình**. Không được tuyên bố “mọi Python từ trước tới nay chỉ chạy một thread” hoặc “mọi bản Python hiện tại đều không có GIL”.
-4. Các triển khai Python khác như PyPy/Jython/IronPython có quy tắc runtime riêng.
+1. **I/O-bound threads** can still help, because waiting operations can release the GIL.
+2. Some **native-code** libraries release the GIL while computing/waiting, enabling parallelism in the native portion.
+3. Modern CPython versions include **free-threaded variants** and related runtime changes; the ability to run Python threads in parallel depends on **version, build configuration, extensions, and runtime settings**. Do not claim "all Python ever only runs one thread" or "all current Python versions have no GIL."
+4. Other Python implementations such as PyPy/Jython/IronPython have their own runtime rules.
 
-### 10.1. GIL không phải khóa nghiệp vụ
+### 10.1. The GIL Is Not a Business Lock
 
-Dù trong một bản CPython có GIL, đoạn **đọc–sửa–ghi** biến dùng chung có thể cần phối hợp. GIL không thay thế lock của ứng dụng và không phải đặc tả rằng mọi nhóm phép toán Python đều atomic hoặc thứ tự giữa các thread được bảo đảm.
+Even in a CPython build with a GIL, a **read–modify–write** sequence on a shared variable may still need coordination. The GIL does not replace application locks and is not a specification that every group of Python operations is atomic or ordered across threads.
 
-Ngược lại, dùng process để có parallelism CPU cũng không tự bảo vệ **cơ sở dữ liệu**: các process khác nhau vẫn có thể cùng tạo hai phiếu mượn cho một bản sách.
+Conversely, using processes for CPU parallelism does not automatically protect the **database**: different processes can still simultaneously create two loan records for a single book copy.
 
-### 10.2. Chọn theo bottleneck được đo
+### 10.2. Choose Based on the Measured Bottleneck
 
-| Đặc điểm workload | Công cụ đáng cân nhắc | Cần xác minh |
+| Workload characteristics | Tool to consider | What to verify |
 | --- | --- | --- |
-| Nhiều lời gọi blocking I/O độc lập. | Thread pool. | Thread-safety, pool/timeout và giới hạn server. |
-| Nhiều I/O có API async và ít CPU giữa hai lần chờ. | Event loop + coroutine. | Không vô tình chặn loop, lifecycle và cancellation. |
-| Tính toán Python thuần nặng trên CPython có GIL. | Process pool hoặc thư viện native thích hợp. | Overhead IPC, dữ liệu gửi, số lõi thực được cấp. |
-| Native computation giải phóng GIL hoặc free-threaded runtime. | Thread parallelism có thể có ích. | Chính xác extension/build, race và benchmark. |
-| Nhiều máy cần phối hợp. | Phân tán công việc. | Mạng, lỗi từng phần, retry, nhất quán dữ liệu. |
+| Many independent blocking I/O calls. | Thread pool. | Thread-safety, pool/timeouts, and server limits. |
+| Many I/O calls with async APIs and little CPU between waits. | Event loop + coroutines. | Not accidentally blocking the loop, lifecycle, and cancellation. |
+| Heavy pure-Python computation on CPython with GIL. | Process pool or suitable native library. | IPC overhead, transferred data, actual allocated cores. |
+| Native computation releasing the GIL or free-threaded runtime. | Thread parallelism may help. | Exact extension/build, races, and benchmarks. |
+| Multiple machines needing coordination. | Distributed work. | Network, partial failures, retries, data consistency. |
 
-## 11. `asyncio`: nhiều việc chờ bằng coroutine
+## 11. `asyncio`: Many Waiting Tasks with Coroutines
 
-Một event loop có thể quản lý nhiều việc **đồng thời** trong một thread mà không cần tạo thread riêng cho từng request.
+An event loop can manage many tasks **concurrently** in one thread without creating a separate thread for each request.
 
-### 11.1. Hai lời gọi `await` tuần tự
+### 11.1. Two Sequential `await` Calls
 
 ```python
 import asyncio
@@ -474,9 +474,9 @@ if __name__ == "__main__":
     assert asyncio.run(sequential_async()) == ["OK:BOOK", "OK:USER"]
 ```
 
-Chỉ vì hàm được viết `async def` **không có nghĩa** hai lời gọi `await` trên tự chồng lấn: lời gọi thứ hai chỉ bắt đầu sau khi lời gọi thứ nhất trả về kết quả.
+Just because a function is written with `async def` **does not mean** the two `await` calls above overlap automatically: the second call only starts after the first returns its result.
 
-### 11.2. Khởi động hai công việc trước khi chờ kết quả
+### 11.2. Starting Two Tasks Before Awaiting Results
 
 ```python
 import asyncio
@@ -498,23 +498,23 @@ if __name__ == "__main__":
     assert asyncio.run(concurrent_async()) == ["OK:BOOK", "OK:USER"]
 ```
 
-`gather` điều phối hai coroutine cùng tiến triển; thời gian chờ từ hai `sleep` có thể chồng lấn. Trong mô hình một loop một thread, điều đó **không chứng minh** hai đoạn mã Python thực sự tính toán trên hai lõi cùng lúc.
+`gather` schedules both coroutines to progress together; the wait times from the two `sleep` calls can overlap. In a single-loop single-thread model, that **does not prove** two pieces of Python code are actually computing on two cores at once.
 
-### 11.3. `await` là điểm nhường có điều kiện
+### 11.3. `await` Is a Conditional Yield Point
 
-Khi `await` chờ một đối tượng chưa hoàn tất, coroutine có thể tạm dừng để loop chạy công việc khác. Nếu awaited operation đã có kết quả ngay, `await` không nhất thiết nhường quyền theo cùng cách.
+When `await` waits on an incomplete object, the coroutine can suspend so the loop runs other work. If the awaited operation already has an immediate result, `await` does not necessarily yield control the same way.
 
-Đừng coi mỗi `await` tương đương “OS context switch” hoặc “hardware interrupt”. Đây là cơ chế điều phối của **runtime async**, có thể dựa vào nhiều API I/O, timer và hàng đợi bên dưới.
+Do not equate every `await` to an "OS context switch" or "hardware interrupt." It is a scheduling mechanism of the **async runtime**, which may rely on various underlying I/O APIs, timers, and queues.
 
-### 11.4. `asyncio.sleep` chỉ là mô phỏng I/O
+### 11.4. `asyncio.sleep` Only Simulates I/O
 
-Trong ví dụ, `asyncio.sleep` minh họa sự chờ không chặn event loop. Một client HTTP/DB thực tế cần thư viện **có API bất đồng bộ phù hợp**; bọc một hàm blocking như `time.sleep` trong `async def` không tự biến nó thành nonblocking.
+In the example, `asyncio.sleep` illustrates waiting without blocking the event loop. A real HTTP/DB client requires a library **with an appropriate async API**; wrapping a blocking function like `time.sleep` inside `async def` does not turn it into a nonblocking call.
 
-### 11.5. Kết quả theo input hay theo thứ tự hoàn thành?
+### 11.5. Input Order vs. Completion Order for Results
 
-`asyncio.gather` giữ kết quả theo **thứ tự các awaitables được truyền vào** trong ví dụ, không phải thứ tự tác vụ hoàn tất. Nếu muốn phản ứng với kết quả đến trước, có những API/kiến trúc theo **completion order**; cần xét cancellation và cleanup trước khi dùng.
+`asyncio.gather` preserves results in the **order of the passed awaitables** in this example, not the order in which tasks finish. If you want to react to results as they arrive first, there are APIs/architectures based on **completion order**; cancellation and cleanup must be considered before using them.
 
-## 12. Một callback chặn event loop làm hỏng lợi thế concurrency
+## 12. One Callback Blocking the Event Loop Ruins Concurrency Benefits
 
 ```python
 import asyncio
@@ -522,19 +522,19 @@ import time
 
 
 async def bad_wait() -> None:
-    time.sleep(0.2)  # Chặn thread đang chạy event loop.
+    time.sleep(0.2)  # Blocks the thread running the event loop.
 
 
 async def good_wait() -> None:
-    await asyncio.sleep(0.2)  # Nhường loop trong lúc chờ timer.
+    await asyncio.sleep(0.2)  # Yields the loop while waiting on the timer.
 ```
 
-Hai đoạn trên đều được định nghĩa bằng `async def`, nhưng **cách chúng chờ hoàn toàn khác nhau**:
+Both snippets are defined with `async def`, yet **how they wait is completely different**:
 
-- `time.sleep` chặn thread gọi trong thời gian sleep; các coroutine khác cùng loop không được tiến hành trên thread đó.
-- `await asyncio.sleep` cho phép loop điều phối việc khác trong lúc đợi.
+- `time.sleep` blocks the calling thread for the sleep duration; other coroutines on the same loop cannot progress on that thread.
+- `await asyncio.sleep` allows the loop to schedule other work while waiting.
 
-### 12.1. Tác vụ CPU-bound cũng có thể chặn loop
+### 12.1. CPU-Bound Tasks Can Also Block the Loop
 
 ```python
 async def cpu_heavy(n: int) -> int:
@@ -544,19 +544,19 @@ async def cpu_heavy(n: int) -> int:
     return total
 ```
 
-Vì vòng lặp không có điểm nhường thích hợp, nó có thể giữ event loop bận cho đến khi hoàn tất. Thêm `async` vào chữ ký **không làm thuật toán chạy song song**.
+Because the loop has no suitable yield point, it can keep the event loop busy until completion. Adding `async` to the signature **does not make the algorithm run in parallel**.
 
-Có thể đưa phần tính toán nặng sang process pool hoặc worker thích hợp, hoặc chia nhỏ việc có tính toán ngắn xen kẽ các điểm nhường **nếu** điều đó đáp ứng deadline và hiệu năng.
+You can offload heavy computation to a process pool or appropriate worker, or split work into short computation chunks interleaved with yield points **if** doing so meets deadlines and performance goals.
 
-### 12.2. Chia nhỏ để phản hồi khác với tăng tốc CPU
+### 12.2. Splitting for Responsiveness Differs from CPU Speedup
 
-Nếu một phép tính dài được chia thành các đoạn nhỏ, thỉnh thoảng nhường loop để UI nhận sự kiện, ứng dụng có thể **phản hồi tốt hơn**. Nhưng trên một lõi, phép tính có thể **không hoàn tất nhanh hơn** và còn có scheduling overhead.
+If a long calculation is split into small chunks, periodically yielding to the loop so the UI receives events, the application may feel **more responsive**. Yet on a single core, the calculation may **not finish any faster** and also incurs scheduling overhead.
 
-Tính **responsive** và tính **fast completion** cần được đo tách biệt.
+**Responsiveness** and **fast completion** need to be measured separately.
 
-### 12.3. Đồng thời không đồng nghĩa an toàn dữ liệu
+### 12.3. Concurrency Does Not Imply Data Safety
 
-Ngay cả trên một event loop một thread, hai coroutine có thể xen kẽ qua `await` và tạo race đối với trạng thái mutable dùng chung:
+Even on a single-threaded event loop, two coroutines can interleave across `await` and create a race on shared mutable state:
 
 ```python
 import asyncio
@@ -575,44 +575,44 @@ async def demo() -> int:
 
 
 if __name__ == "__main__":
-    assert asyncio.run(demo()) == 1  # Cố ý minh họa lost update.
+    assert asyncio.run(demo()) == 1  # Intentionally demonstrates lost update.
 ```
 
-Trong ví dụ có chủ đích, cả hai coroutine đọc `0` trước khi nhường, sau đó cùng ghi `1`. Đây là một **lịch xen kẽ có lỗi**, dù không có hai đoạn Python phải chạy cùng lúc trên hai lõi.
+In this intentional example, both coroutines read `0` before yielding, then both write `1`. This is a **buggy interleaving**, even though no two Python slices had to run at the same time on two cores.
 
-**Kết luận:** race condition không đòi hỏi parallel execution thực sự; **interleaving không được đồng bộ** đã đủ.
+**Conclusion:** a race condition does not require true parallel execution; **unsynchronized interleaving** is enough.
 
-## 13. Tính đúng của chương trình concurrent: kết quả phụ thuộc lịch xen kẽ
+## 13. Correctness of Concurrent Programs: Results Depend on Interleaving
 
-Một chương trình tuần tự có thể được mô tả như chuỗi bước được lập trình viên xác định. Chương trình concurrent phải xét nhiều **lịch thực thi** (*interleavings/schedules*) có thể xảy ra.
+A sequential program can be described as a sequence of steps determined by the programmer. A concurrent program must consider many possible **execution schedules** (*interleavings/schedules*).
 
-Giả sử số bản sách còn lại là 1. Hai yêu cầu đều muốn mượn một bản:
+Suppose remaining book copies equal 1. Two requests both want to borrow a copy:
 
 ```text
 Request A                           Request B
 --------------------------------------------------------------
-đọc available = 1
-                                    đọc available = 1
-kiểm tra đủ hàng: đúng
-                                    kiểm tra đủ hàng: đúng
-ghi available = 0
-                                    ghi available = 0
-tạo phiếu A
-                                    tạo phiếu B
+read available = 1
+                                    read available = 1
+check sufficient stock: true
+                                    check sufficient stock: true
+write available = 0
+                                    write available = 0
+create loan A
+                                    create loan B
 ```
 
-Mỗi luồng riêng rẽ có vẻ hợp lệ, nhưng hệ thống tạo **hai phiếu** cho **một bản sách**. Đây là *race condition*: kết quả phụ thuộc vào **thứ tự thời gian và tương tác giữa các thao tác**, không chỉ đầu vào nghiệp vụ.
+Each flow individually looks valid, yet the system creates **two loans** for **one book copy**. This is a *race condition*: the outcome depends on **timing order and interaction between operations**, not only business inputs.
 
-### 13.1. Race condition khác data race theo nghĩa kỹ thuật
+### 13.1. Race Condition vs. Data Race in the Technical Sense
 
-- **Race condition:** hành vi sai hoặc không mong muốn phụ thuộc lịch xen kẽ/timing; có thể xảy ra trong coroutine, process, hệ phân tán hoặc thao tác DB.
-- **Data race:** trong những mô hình bộ nhớ cụ thể, là việc các luồng truy cập cùng vùng nhớ không được đồng bộ phù hợp, có ít nhất một thao tác ghi. Định nghĩa chính xác phụ thuộc ngôn ngữ/bộ nhớ (ví dụ C/C++ có quy tắc rất cụ thể).
+- **Race condition:** incorrect or unintended behavior depending on interleaving/timing; can occur in coroutines, processes, distributed systems, or DB operations.
+- **Data race:** in specific memory models, conflicting accesses to the same memory location by different threads without proper synchronization, where at least one is a write. The exact definition depends on the language/memory model (e.g., C/C++ has very specific rules).
 
-Hai khái niệm liên quan nhưng không đồng nghĩa. Hai transaction DB trong hai process có thể tạo **race condition nghiệp vụ** dù không có hai thread chia sẻ vùng nhớ heap trực tiếp.
+The two concepts are related but not synonymous. Two DB transactions in two processes can cause a **business race condition** without two threads directly sharing heap memory.
 
-### 13.2. Tái hiện lỗi mất cập nhật có kiểm soát bằng Barrier
+### 13.2. Reproducing Lost Updates Deterministically with a Barrier
 
-Thay vì thêm `sleep` và “hy vọng” scheduler gây ra lỗi, ta ép hai thread **đọc cùng giá trị trước khi ghi**:
+Instead of adding `sleep` and "hoping" the scheduler triggers the bug, we force two threads to **read the same value before writing**:
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
@@ -625,8 +625,8 @@ def demonstrate_lost_update() -> int:
 
     def worker() -> None:
         old = shared["count"]
-        after_read.wait()          # Cả hai thread phải đã đọc trước.
-        shared["count"] = old + 1  # Cả hai cùng ghi lại 1.
+        after_read.wait()          # Both threads must have read first.
+        shared["count"] = old + 1  # Both write 1.
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(worker) for _ in range(2)]
@@ -639,31 +639,31 @@ def demonstrate_lost_update() -> int:
 assert demonstrate_lost_update() == 1
 ```
 
-Ví dụ đúng với giao thức **hai worker, hai slot** và cả hai đều đến được Barrier. Không nên đặt Barrier yêu cầu hai bên trong một thread pool chỉ có `max_workers=1`: thread đầu có thể đợi mãi vì thread thứ hai không có cơ hội chạy.
+The example holds for a protocol with **two workers, two slots**, where both can reach the Barrier. Do not place a Barrier requiring two parties inside a thread pool with only `max_workers=1`: the first thread can wait forever because the second thread never gets a chance to run.
 
-### 13.3. Nhiều lần chạy thành công không chứng minh mọi lịch đều đúng
+### 13.3. Many Successful Runs Do Not Prove All Schedules Are Correct
 
-Một đoạn tăng biến có thể tình cờ trả đúng kết quả trong hàng nghìn lần thử. Nhưng nếu còn một lịch xen kẽ gây sai, lỗi vẫn tồn tại. Kiểm thử concurrent nên **điều khiển hoặc tạo áp lực lên các điểm xen kẽ quan trọng**, không dựa hoàn toàn vào “thử nhiều lần xem có hỏng không”.
+An increment snippet might coincidentally return the right result in thousands of trials. Yet if even one interleaving causes an error, the bug still exists. Concurrent testing should **control or stress critical interleaving points**, rather than relying purely on "running many times to see if it breaks."
 
-### 13.4. Rủi ro thứ tự nghiệp vụ
+### 13.4. Business Ordering Risks
 
-Ngay cả khi mỗi cập nhật riêng lẻ atomic, các hành động **theo thứ tự** có thể quan trọng:
+Even when each individual update is atomic, **sequential ordering** of actions can matter:
 
-- Trừ tồn kho trước khi tạo phiếu, hoặc phải có transaction bao cả hai bước.
-- Không gửi email “đặt sách thành công” trước khi commit thành công.
-- Không hoàn tiền hai lần nếu message đến lặp.
+- Deduct inventory before creating a loan, or wrap both steps in a transaction.
+- Do not send a "book reserved successfully" email before the commit succeeds.
+- Do not refund twice if a message arrives repeatedly.
 
-Đây là vấn đề **thứ tự, ranh giới transaction và bất biến**, không chỉ bảo vệ một biến đếm.
+This is a matter of **ordering, transaction boundaries, and invariants**, not merely protecting a counter.
 
-## 14. Atomicity, vùng tới hạn và khóa
+## 14. Atomicity, Critical Sections, and Locks
 
-Một thao tác **atomic** được quan sát như một bước không bị xen vào ở mức mô hình đang xét. Khái niệm atomic phải gắn với **phạm vi**: atomic trong một biến CPU, trong một vùng nhớ, hay atomic cả transaction nhiều bản ghi là các bảo đảm khác nhau.
+An **atomic** operation is observed as an uninterruptible step at the level of the model being considered. Atomicity must be tied to a **scope**: atomic on one CPU variable, in one memory region, or atomic across a multi-record transaction are different guarantees.
 
-### 14.1. Vùng tới hạn (*critical section*)
+### 14.1. Critical Section
 
-Một **vùng tới hạn** là đoạn thao tác trên trạng thái dùng chung cần được phối hợp, sao cho những invariant cần thiết không bị phá bởi thực thi đồng thời.
+A **critical section** is a sequence of operations on shared state that must be coordinated so necessary invariants are not broken by concurrent execution.
 
-Trong ví dụ số đếm:
+In the counter example:
 
 ```python
 from concurrent.futures import ThreadPoolExecutor
@@ -688,144 +688,144 @@ def increment_safely() -> int:
 assert increment_safely() == 2
 ```
 
-`with lock` bảo vệ **cặp thao tác đọc–ghi** thành một đơn vị logic trong số các thread cùng sử dụng chính lock đó.
+`with lock` protects the **read–write pair** as one logical unit among threads using that same lock.
 
-### 14.2. Khóa chỉ bảo vệ những người tuân thủ giao thức
+### 14.2. Locks Only Protect Those Who Follow the Protocol
 
-Nếu một hàm cập nhật cùng biến mà **không nhận lock**, vùng dữ liệu vẫn có thể sai. Một lock ở một nơi không tự biến mọi đối tượng trong chương trình thành thread-safe.
+If a function updates the same variable **without acquiring the lock**, the data can still become corrupted. A lock in one place does not automatically make every object in the program thread-safe.
 
-### 14.3. Phạm vi khóa quá lớn làm mất cơ hội concurrency
+### 14.3. Overly Broad Lock Scope Destroys Concurrency Opportunities
 
 ```text
-Thread A: acquire lock -> gọi HTTP chờ 2 giây -> cập nhật -> release
-Thread B: ----------- chờ lock -------------------------> cập nhật
+Thread A: acquire lock -> HTTP call waiting 2s -> update -> release
+Thread B: ----------- waiting for lock -------------------> update
 ```
 
-Nếu gọi mạng trong critical section không cần thiết, thread B phải chờ dù bản thân thao tác cập nhật chỉ tốn vài microsecond.
+If an unnecessary network call runs inside the critical section, thread B must wait even though the update itself takes only a few microseconds.
 
-Hãy cố giữ **vùng tới hạn nhỏ nhưng đủ bảo vệ bất biến**. Không được rút ngắn đến mức phá atomicity của thao tác nghiệp vụ.
+Try to keep **the critical section small yet sufficient to protect the invariant**. Never shorten it to the point of breaking atomicity of the business operation.
 
-### 14.4. Không phải mọi tài nguyên đều dùng cùng Lock
+### 14.4. Not All Resources Use the Same Lock
 
-- Với coroutine cùng event loop, có thể cần `asyncio.Lock`.
-- Với process khác nhau, `threading.Lock` trong từng process riêng **không tự bảo vệ** bộ nhớ chung/DB giữa các process.
-- Với nhiều máy, lock cục bộ hoàn toàn không đủ để bảo vệ bản ghi ở DB; cần transaction/conditional update hoặc cơ chế phối hợp phân tán tương ứng.
+- For coroutines on the same event loop, `asyncio.Lock` may be needed.
+- For separate processes, `threading.Lock` inside each individual process **does not protect** shared memory/DB across processes.
+- Across multiple machines, a local lock is completely insufficient to protect DB records; an appropriate transaction/conditional update or distributed coordination mechanism is required.
 
-**Chọn cơ chế đồng bộ ở đúng phạm vi chia sẻ.**
+**Choose synchronization mechanisms at the exact scope of sharing.**
 
-### 14.5. Atomic increment không tự bảo vệ số dư
+### 14.5. Atomic Increment Does Not Automatically Protect Balances
 
-Giả sử một API cho phép atomic decrement. Nó có thể đảm bảo mỗi lần trừ không bị “mất cập nhật”, nhưng nếu hai request đều trừ 1 từ tồn kho 1, kết quả có thể thành -1.
+Suppose an API allows atomic decrement. It may ensure each subtraction has no "lost update", yet if two requests both subtract 1 from an inventory of 1, the result can become -1.
 
-Cần một thao tác **kiểm tra và cập nhật có điều kiện** được bảo vệ cùng ranh giới:
+You need a **conditional check-and-update** protected within the same boundary:
 
 \[
-\text{Nếu available}\ge\text{quantity thì trừ; ngược lại từ chối}.
+\text{If available}\ge\text{quantity then subtract; otherwise reject}.
 \]
 
-Với dữ liệu lưu ở DB, invariant này phải được bảo vệ bằng cơ chế mà DB thực sự bảo đảm, không chỉ bằng phép trừ atomic ở ứng dụng.
+For data stored in a DB, this invariant must be protected by a mechanism the DB actually guarantees, not merely an application-level atomic subtraction.
 
-## 15. Deadlock, starvation, livelock và fairness
+## 15. Deadlock, Starvation, Livelock, and Fairness
 
-Concurrent design không chỉ có race condition. Các tác vụ còn có thể **không tiến triển** dù chương trình không crash.
+Concurrent design does not only suffer from race conditions. Tasks can also **fail to make progress** even when the program does not crash.
 
-### 15.1. Deadlock: chờ nhau thành vòng
+### 15.1. Deadlock: Waiting in a Cycle
 
 ```text
-Task A: giữ lock X, chờ lock Y
-Task B: giữ lock Y, chờ lock X
+Task A: holds lock X, waits for lock Y
+Task B: holds lock Y, waits for lock X
 
-             A --chờ Y--> B
-             ^           |
-             |---chờ X---+
+             A --waits Y--> B
+             ^             |
+             |---waits X---+
 ```
 
-Hai task có thể không bao giờ tiếp tục nếu không có timeout, hủy hoặc can thiệp phù hợp. Một biện pháp phổ biến là quy định **thứ tự nhận khóa thống nhất**.
+Two tasks may never proceed without a timeout, cancellation, or proper intervention. A common measure is enforcing a **consistent lock acquisition order**.
 
-Ví dụ: mọi luồng muốn nhận cả X và Y phải nhận **X trước, Y sau**.
+For example: every thread needing both X and Y must acquire **X first, Y second**.
 
-### 15.2. Starvation: một task không được phục vụ đủ
+### 15.2. Starvation: A Task Is Not Served Enough
 
-Một task ưu tiên thấp có thể chờ rất lâu nếu tác vụ ưu tiên cao liên tục đến. Ngay cả khi hệ thống vẫn tạo throughput tốt, một số request có thể không bao giờ được xử lý trong thời gian chấp nhận được.
+A low-priority task can wait a very long time if high-priority tasks arrive continuously. Even when the system produces high throughput, certain requests may never be processed within an acceptable time.
 
-**Fairness** là nhóm chính sách nhằm điều phối cơ hội thực thi/cấp tài nguyên hợp lý. Nó phụ thuộc yêu cầu: công bằng tuyệt đối có thể mâu thuẫn deadline thời gian thực hoặc mức ưu tiên nghiệp vụ.
+**Fairness** is the set of policies aimed at reasonably allocating execution/resource opportunities. It depends on requirements: strict fairness can conflict with real-time deadlines or business priority levels.
 
-### 15.3. Livelock: liên tục hoạt động nhưng không hoàn tất
+### 15.3. Livelock: Continuously Active Without Completing
 
-Hai task phát hiện xung đột rồi đồng thời “nhường”/retry theo cùng một mẫu, liên tục lặp lại mà không có tiến triển hữu ích. Khác deadlock (không làm gì), livelock vẫn có hành động nhưng **không hoàn tất công việc**.
+Two tasks detect a conflict and simultaneously "yield"/retry in the exact same pattern, repeating continuously without useful progress. Unlike deadlock (doing nothing), livelock still involves activity yet **completes no work**.
 
-Trong một số bài toán có thể dùng backoff ngẫu nhiên, thứ tự ưu tiên hoặc coordinator để tránh đối đầu lặp lại.
+In some problems, randomized backoff, priority ordering, or a coordinator can avoid repeated collisions.
 
-### 15.4. Priority inversion
+### 15.4. Priority Inversion
 
-Task ưu tiên cao chờ lock do task ưu tiên thấp giữ; trong khi đó task ưu tiên trung bình chiếm CPU khiến task thấp không được chạy để nhả lock. Đây là **priority inversion**.
+A high-priority task waits on a lock held by a low-priority task; meanwhile a medium-priority task occupies the CPU, preventing the low-priority task from running to release the lock. This is **priority inversion**.
 
-Một số hệ điều hành có cơ chế **priority inheritance** cho những loại mutex phù hợp, nhưng không có một cơ chế chung xóa mọi vấn đề về priority, lock và I/O.
+Some operating systems have **priority inheritance** mechanisms for suitable mutex types, though no single general mechanism eliminates every issue involving priorities, locks, and I/O.
 
-### 15.5. Timeout chỉ giúp phát hiện/chấm dứt chờ có giới hạn
+### 15.5. Timeouts Only Help Detect/Terminate Bounded Waits
 
-Thêm timeout cho một thao tác chờ có thể giúp tránh đợi vô hạn, nhưng **không tự** đưa hệ thống về trạng thái đúng. Nếu tác vụ bị hủy giữa khi đang giữ tài nguyên, phải có cleanup; nếu transaction bị hủy ở giữa, cần rollback hoặc biện pháp khôi phục theo hợp đồng.
+Adding a timeout to a wait operation helps avoid waiting forever, but **does not automatically** restore the system to a valid state. If a task is cancelled while holding resources, cleanup is required; if a transaction is cancelled midway, rollback or contract-defined recovery is needed.
 
-## 16. Quyền sở hữu và trao đổi thông điệp thay cho sửa chung tùy ý
+## 16. Ownership and Message Passing Instead of Arbitrary Shared Mutation
 
-Một chiến lược giảm lỗi là **ít chia sẻ trạng thái mutable hơn**.
+One strategy to reduce bugs is **sharing less mutable state**.
 
-### 16.1. Một owner cho một phần trạng thái
+### 16.1. One Owner for a Piece of State
 
-Thay vì nhiều worker trực tiếp sửa danh sách đơn mượn, có thể thiết kế **một owner** tiếp nhận các thông điệp:
+Instead of multiple workers directly mutating a loan list, you can design **one owner** that receives messages:
 
 ```text
 Request A ---\
-Request B ----> [Queue] ---> [Owner xử lý tuần tự] ---> [State]
+Request B ----> [Queue] ---> [Owner processes sequentially] ---> [State]
 Request C ---/
 ```
 
-Nếu owner xử lý từng command tuần tự, những cập nhật trong phạm vi state mà owner độc quyền quản lý sẽ dễ suy luận hơn. Đây là ý tưởng gần với **actor model**, message passing hoặc event-driven state machine.
+If the owner processes commands sequentially, updates within the state exclusively managed by that owner become easier to reason about. This aligns closely with the **actor model**, message passing, or event-driven state machines.
 
-### 16.2. Message passing không có nghĩa mọi vấn đề đồng bộ biến mất
+### 16.2. Message Passing Does Not Eliminate All Synchronization Issues
 
-Cần thiết kế:
+You still need to design for:
 
-- Thông điệp có thể đến trễ, sai thứ tự hoặc trùng không?
-- Queue có giới hạn không?
-- Owner bị lỗi hoặc khởi động lại thì state được khôi phục bằng cách nào?
-- Có nhiều owner cùng truy cập một DB không?
-- Một hành động có I/O dài có chặn owner xử lý thông điệp khác không?
+- Can messages arrive late, out of order, or duplicated?
+- Is the queue bounded?
+- If the owner fails or restarts, how is state recovered?
+- Do multiple owners access the same DB?
+- Does an action with long I/O block the owner from handling other messages?
 
-Message passing chuyển điểm phối hợp sang **giao thức và thứ tự thông điệp**; nó không xóa nhu cầu thiết kế chính xác.
+Message passing shifts coordination to **protocols and message ordering**; it does not eliminate the need for accurate design.
 
-### 16.3. Dữ liệu bất biến giúp chia sẻ an toàn hơn
+### 16.3. Immutable Data Makes Sharing Safer
 
-Nếu một task trả về một tuple/bản ghi bất biến, task khác có thể dùng dữ liệu mà không lo nó bị sửa tại chỗ theo giao diện đã định. Điều này giảm một lớp race do aliasing.
+If a task returns an immutable tuple/record, other tasks can use that data without worrying about in-place mutation under the defined interface. This reduces a class of aliasing-related races.
 
-Nhưng immutable object có thể chứa tham chiếu đến đối tượng mutable bên trong; ví dụ `tuple([1, 2])` chứa các phần tử số nguyên bất biến, còn `([1, 2],)` chứa một list mutable.
+However, an immutable object can hold references to mutable objects inside; e.g., `tuple([1, 2])` contains immutable integer elements, whereas `([1, 2],)` contains a mutable list.
 
-**Bất biến phải được hiểu ở độ sâu dữ liệu thực sự chia sẻ.**
+**Immutability must be understood at the full depth of the data actually shared.**
 
-### 16.4. Hàng đợi có một chủ sở hữu dữ liệu không phải tự đảm bảo thứ tự toàn hệ thống
+### 16.4. A Single-Owner Queue Does Not Automatically Guarantee System-Wide Order
 
-Nếu có hai hàng đợi riêng cho thanh toán và gửi email, hệ thống cần xác định **quan hệ thứ tự** giữa việc commit thành công và việc phát sự kiện. Một owner nội bộ chỉ đảm bảo những gì nằm trong phạm vi giao thức nó quản lý.
+If there are two separate queues for payments and sending emails, the system must define the **ordering relationship** between a successful commit and emitting an event. One internal owner only guarantees what lies within the scope of the protocol it manages.
 
-## 17. Producer–consumer và backpressure
+## 17. Producer–Consumer and Backpressure
 
-Hãy xem một luồng request vào hệ thống:
+Consider a stream of requests entering a system:
 
 ```text
 Producer (HTTP/NIC) -> Queue -> Workers -> Database
 ```
 
-Nếu producer tạo yêu cầu **nhanh hơn** tốc độ workers hoàn tất, độ dài queue tăng theo thời gian. Thêm concurrency có thể **tăng năng lực xử lý**, nhưng nếu vẫn nhỏ hơn tốc độ đến, hàng đợi vẫn sẽ tích tụ.
+If the producer generates requests **faster** than workers complete them, the queue length grows over time. Adding concurrency can **increase processing capacity**, yet if it remains below the arrival rate, the queue will still accumulate.
 
-### 17.1. Queue vô hạn gây điều gì?
+### 17.1. What Does an Unbounded Queue Cause?
 
-- Bộ nhớ cho request chờ có thể tăng.
-- Độ trễ chờ tăng, dù thời gian xử lý riêng từng request không thay đổi.
-- Những request quá cũ có thể đã hết timeout nhưng vẫn nằm trong queue.
-- Hệ thống dưới tải có thể đột ngột thất bại vì hết bộ nhớ hoặc cạn pool.
+- Memory for waiting requests can grow.
+- Wait latency increases, even if individual request processing time is unchanged.
+- Old requests may have already timed out yet remain in the queue.
+- Under load, the system can suddenly fail due to out-of-memory or pool exhaustion.
 
-**Backpressure** là cách báo hoặc áp giới hạn cho producer để lượng việc chờ không vượt quá khả năng tiếp nhận.
+**Backpressure** is a way to signal or enforce limits on the producer so pending work does not exceed intake capacity.
 
-### 17.2. Một mô hình queue có sức chứa hữu hạn
+### 17.2. A Bounded-Capacity Queue Model
 
 ```python
 from queue import Queue, Full
@@ -845,18 +845,18 @@ else:
 assert accepted is False
 ```
 
-Đây chỉ mô phỏng **giới hạn hàng đợi**; không có thread consumer. Trong hệ thống thật, policy khi queue đầy có thể là chờ có timeout, trả HTTP 429/503 theo hợp đồng, loại việc ưu tiên thấp hoặc giãn tốc độ producer.
+This only simulates a **queue limit**; there is no consumer thread. In a real system, the policy when the queue is full might be waiting with a timeout, returning HTTP 429/503 per contract, dropping low-priority work, or throttling the producer.
 
-### 17.3. Giới hạn concurrency riêng với giới hạn queue
+### 17.3. Concurrency Limits Are Separate from Queue Limits
 
-Hai giới hạn khác nhau:
+Two distinct limits:
 
-- **In-flight limit:** số công việc đang thật sự xử lý/chờ I/O với tài nguyên được cấp.
-- **Queue capacity:** số công việc được nhận nhưng chưa có slot xử lý.
+- **In-flight limit:** number of tasks actively processing/waiting for I/O with allocated resources.
+- **Queue capacity:** number of accepted tasks that do not yet have a processing slot.
 
-Nếu tăng số worker từ 10 lên 1.000 nhưng DB chỉ có 20 connection, một số worker có thể chỉ **đợi pool** và gây overhead. Một giới hạn hợp lý phải dựa trên **bottleneck thực tế**.
+Increasing workers from 10 to 1,000 when the DB only has 20 connections can leave many workers just **waiting on the pool** and creating overhead. Sensible limits must be based on the **actual bottleneck**.
 
-### 17.4. Semaphore để giới hạn số thao tác cùng lúc
+### 17.4. Semaphore to Limit Concurrent Operations
 
 ```python
 import asyncio
@@ -867,7 +867,7 @@ async def bounded_lookup(
     semaphore: asyncio.Semaphore,
 ) -> str:
     async with semaphore:
-        await asyncio.sleep(0.01)  # Mô phỏng I/O.
+        await asyncio.sleep(0.01)  # Simulates I/O.
         return f"OK:{name}"
 
 
@@ -884,23 +884,23 @@ if __name__ == "__main__":
     ]
 ```
 
-`asyncio.Semaphore(2)` giới hạn **số coroutine cùng ở trong vùng được bảo vệ**. Nó không tự giới hạn số coroutine được tạo hoặc tổng số request đã nằm trong queue. Để bảo vệ hệ thống chịu tải, cần xét cả **admission control** trước khi tạo quá nhiều task.
+`asyncio.Semaphore(2)` limits the **number of coroutines simultaneously inside the protected region**. It does not automatically limit how many coroutines are created or the total requests queued ahead. To protect a system under load, you also need **admission control** before creating too many tasks.
 
-## 18. Vòng đời task: hủy, lỗi và structured concurrency
+## 18. Task Lifecycle: Cancellation, Errors, and Structured Concurrency
 
-Một hệ thống concurrent có thể tạo nhiều công việc. Ai có trách nhiệm **chờ chúng kết thúc**, xử lý lỗi và giải phóng tài nguyên nếu một phần thất bại?
+A concurrent system can create many jobs. Who is responsible for **waiting for them to finish**, handling errors, and releasing resources if one part fails?
 
-### 18.1. Task bị bỏ quên có thể còn chạy
+### 18.1. Forgotten Tasks Can Keep Running
 
-Trong một số framework, tạo task rồi không quản lý nó có thể khiến công việc tiếp tục chạy sau khi request gốc trả response. Nó có thể giữ bộ nhớ, socket, connection lease hoặc ghi dữ liệu sai thời điểm.
+In some frameworks, spawning a task without managing it can allow work to continue after the original request has returned a response. It can hold memory, sockets, connection leases, or write data at the wrong time.
 
-Không nên dùng “fire-and-forget” cho thao tác cần kết quả/rollback mà chưa có **owner** và chính sách lỗi rõ ràng.
+Do not use "fire-and-forget" for operations requiring results/rollback without a clear **owner** and error policy.
 
-### 18.2. Structured concurrency
+### 18.2. Structured Concurrency
 
-**Structured concurrency** tổ chức vòng đời task con trong một phạm vi được kiểm soát: task cha/nhóm chịu trách nhiệm đợi chúng, xử lý thất bại và hủy/cleanup phù hợp.
+**Structured concurrency** organizes child task lifecycles inside a controlled scope: the parent task/group is responsible for awaiting them, handling failures, and cancelling/cleaning up appropriately.
 
-Python 3.11+ có `asyncio.TaskGroup`:
+Python 3.11+ has `asyncio.TaskGroup`:
 
 ```python
 import asyncio
@@ -916,7 +916,7 @@ async def main() -> tuple[str, str]:
         first = group.create_task(fetch("BOOK"))
         second = group.create_task(fetch("USER"))
 
-    # Rời TaskGroup bình thường khi các task được nhóm quản lý đã xong.
+    # Exits TaskGroup normally once tasks managed by the group finish.
     return first.result(), second.result()
 
 
@@ -924,20 +924,20 @@ if __name__ == "__main__":
     assert asyncio.run(main()) == ("OK:BOOK", "OK:USER")
 ```
 
-Khi một task ném ngoại lệ, `TaskGroup` có quy tắc hủy các task còn lại và tổng hợp lỗi theo phiên bản Python; không nên coi nhóm task là một transaction có khả năng **rollback mọi tác dụng phụ** đã thực hiện.
+When a task raises an exception, `TaskGroup` follows rules to cancel remaining tasks and aggregate errors per the Python version; you should not treat a task group as a transaction capable of **rolling back all side effects** already executed.
 
-### 18.3. Cancellation không phải “dừng mọi thứ ngay và tự hoàn tác”
+### 18.3. Cancellation Is Not "Stop Everything Immediately and Undo Automatically"
 
-Một task đang chờ `await` có thể nhận yêu cầu hủy, nhưng khả năng dừng còn phụ thuộc thư viện và việc mã xử lý cancellation. Nếu task đã gửi một HTTP request hoặc một lệnh ghi DB, việc hủy coroutine **không có nghĩa** phía server đã hủy hay hoàn tác thao tác.
+A task waiting on `await` can receive a cancellation request, yet stopping capability depends on the library and how the code handles cancellation. If the task already sent an HTTP request or a DB write, cancelling the coroutine **does not mean** the server cancelled or rolled back the operation.
 
-Nếu có tác dụng phụ quan trọng:
+When important side effects exist:
 
-- Định nghĩa thời điểm coi là thành công.
-- Thực hiện cleanup cho tài nguyên đã nhận.
-- Dùng transaction hoặc idempotency khi cần.
-- Xác định tình trạng “không rõ đã commit hay chưa” và cách truy vấn/khôi phục.
+- Define the exact point considered success.
+- Perform cleanup for acquired resources.
+- Use transactions or idempotency when needed.
+- Define the "unknown whether committed" state and how to query/recover.
 
-### 18.4. Dọn dẹp khi có ngoại lệ
+### 18.4. Cleanup on Exceptions
 
 ```python
 async def use_resource(resource):
@@ -948,238 +948,238 @@ async def use_resource(resource):
         await resource.release()
 ```
 
-Đây là **pseudocode theo API giả định**; `resource` phải định nghĩa các coroutine tương ứng. `finally` biểu diễn trách nhiệm cleanup, nhưng chính cleanup async cũng có thể lỗi hoặc chịu tác động hủy tiếp. Dùng `async with` khi thư viện cung cấp để quản lý đúng vòng đời.
+This is **pseudocode assuming a hypothetical API**; `resource` must define the corresponding coroutines. `finally` expresses cleanup responsibility, though async cleanup itself can fail or face further cancellation. Use `async with` when provided by the library to manage lifecycles properly.
 
-### 18.5. Trạng thái hoàn tất cần rõ
+### 18.5. Completion States Must Be Clear
 
-Một công việc có thể:
+A job can:
 
-1. Thành công.
-2. Thất bại với lỗi có thể báo.
-3. Bị hủy.
-4. Timeout nhưng tác dụng phụ phía hệ thống ngoài **có thể đã xảy ra**.
+1. Succeed.
+2. Fail with a reportable error.
+3. Be cancelled.
+4. Time out while side effects on an external system **may already have occurred**.
 
-Mô hình concurrent tốt không gom bốn trạng thái này thành “không có kết quả, cứ retry”, vì retry mù có thể gây **xử lý trùng**.
+A good concurrent model does not lump these four states into "no result, just retry", because blind retries can cause **duplicate processing**.
 
-## 19. Concurrency và cơ sở dữ liệu: đúng kiểu vẫn có thể ghi sai
+## 19. Concurrency and Databases: Right Types Can Still Write Wrong Data
 
-Trong hệ thống thư viện, hai request có thể được ứng dụng xử lý đồng thời trong hai coroutine, hai thread, hai process hoặc hai máy khác nhau. **Mọi tầng đều có thể cùng truy cập một cơ sở dữ liệu**, nơi giữ trạng thái có thẩm quyền.
+In the library system, two requests may be handled concurrently by two coroutines, two threads, two processes, or two different machines. **All layers can access the same database**, which holds the authoritative state.
 
-### 19.1. Lỗi kiểm tra rồi cập nhật (*check-then-act*)
+### 19.1. Check-Then-Act Bugs
 
 ```text
 R1: SELECT available FROM books WHERE id='BK-1' -> 1
 R2: SELECT available FROM books WHERE id='BK-1' -> 1
-R1: đủ hàng -> tạo phiếu, ghi available=0
-R2: đủ hàng -> tạo phiếu, ghi available=0
+R1: sufficient stock -> create loan, write available=0
+R2: sufficient stock -> create loan, write available=0
 ```
 
-Cả hai request cùng tạo phiếu mượn. Đây là lỗi **bất biến giao dịch**, không phải vì hai thread chạy không đủ nhanh hay OS lập lịch sai.
+Both requests create a loan record. This is a **transaction invariant bug**, not because the two threads ran too slowly or the OS scheduled poorly.
 
-### 19.2. Cập nhật có điều kiện ở nguồn trạng thái
+### 19.2. Conditional Updates at the Source of Truth
 
-Một chiến lược là thực hiện **kiểm tra điều kiện và thay đổi giá trị trong cùng thao tác DB**, theo khả năng của hệ quản trị:
+One strategy is performing **condition checking and value mutation in the same DB operation**, according to the DBMS's capabilities:
 
 ```sql
--- Ví dụ cú pháp SQL minh họa; tham số dùng binding, không ghép chuỗi.
+-- Illustrative SQL syntax; use parameter binding, not string concatenation.
 UPDATE book_stock
 SET available = available - :quantity
 WHERE book_id = :book_id
   AND available >= :quantity;
 ```
 
-Sau đó kiểm tra số hàng thực sự được cập nhật. Nếu không có hàng nào phù hợp, thao tác thất bại theo nghĩa nghiệp vụ (không đủ bản hoặc mã sách không tồn tại).
+Then check the number of rows actually updated. If no row matched, the operation fails in business terms (insufficient copies or non-existent book ID).
 
-**Điều kiện đúng phải được bảo vệ bởi cơ chế transaction/locking/concurrency control của DB tương ứng.** Không suy rằng mọi engine hoặc mọi isolation level có hành vi giống nhau trong mọi truy vấn phức tạp.
+**Correctness conditions must be protected by the transaction/locking/concurrency control mechanism of the respective DB.** Do not assume every engine or isolation level behaves identically across complex queries.
 
-### 19.3. Cập nhật tồn kho và tạo phiếu cần chung ranh giới
+### 19.3. Stock Update and Loan Creation Must Share a Boundary
 
 ```text
 BEGIN TRANSACTION
-    UPDATE tồn kho có điều kiện
-    nếu không cập nhật được: ROLLBACK / báo không đủ hàng
-    tạo phiếu mượn
+    conditional UPDATE on inventory
+    if no row updated: ROLLBACK / report insufficient stock
+    create loan record
 COMMIT
 ```
 
-Nếu update đã thành công nhưng tạo phiếu thất bại, transaction cần rollback phần cập nhật tồn kho. Nếu tạo phiếu nằm ngoài transaction, có thể tạo **trạng thái nửa vời**.
+If the update succeeded but loan creation fails, the transaction must roll back the inventory update. If loan creation sits outside the transaction, a **half-finished state** can occur.
 
-### 19.4. Local lock không thay thế DB transaction
+### 19.4. Local Locks Do Not Replace DB Transactions
 
-Một `threading.Lock` chỉ bảo vệ những thread trong cùng process cùng dùng đúng đối tượng lock đó. Nếu server chạy trên ba process hoặc ba máy, mỗi process có lock riêng **không có hiệu lực toàn hệ thống**.
+A `threading.Lock` only protects threads within the same process using that exact lock object. If the server runs on three processes or three machines, each process's own lock **has no system-wide effect**.
 
-Với dữ liệu có thẩm quyền trong DB, phải bảo vệ ở **ranh giới mà mọi người ghi đều đi qua**. Có thể dùng transaction isolation, conditional updates, unique constraints hoặc những cơ chế phối hợp khác theo đặc tả.
+For authoritative data in a DB, you must protect at the **boundary through which all writers pass**. You can use transaction isolation, conditional updates, unique constraints, or other coordination mechanisms per specification.
 
-### 19.5. Event đã xử lý không đồng nghĩa transaction đã commit
+### 19.5. Processed Event Does Not Mean Committed Transaction
 
-Một event loop có thể gọi handler mượn sách; handler có thể tính toán và trả kết quả tạm thời, nhưng DB commit vẫn có thể thất bại. Nếu phát thông điệp `BookBorrowed` trước commit, hệ thống khác có thể nhận một sự kiện không tương ứng với trạng thái cuối.
+An event loop might invoke a book-borrowing handler; the handler may compute and return an interim result, yet the DB commit can still fail. If a `BookBorrowed` message is published before commit, downstream systems may receive an event that does not match final state.
 
-Cần xác định **thời điểm phát sự kiện nghiệp vụ**, bảo đảm phù hợp với commit, xử lý retry và tính idempotent. Các mẫu như **transactional outbox** có thể giúp phối hợp ghi DB và phát thông điệp trong hệ thống phân tán.
+You must define **when business events are emitted**, ensuring alignment with commit, retry handling, and idempotency. Patterns like **transactional outbox** help coordinate DB writes and message publishing in distributed systems.
 
-## 20. Concurrency và mạng: giữ nhiều phiên chờ mà không nghẽn
+## 20. Concurrency and Networking: Holding Many Waiting Sessions Without Blocking
 
-Một web server phải nhận request, đọc dữ liệu, gọi dịch vụ ngoài và trả response. Những bước này có thể trùng thời gian với nhiều request khác.
+A web server must receive requests, read data, call external services, and return responses. These steps can overlap in time across many requests.
 
-### 20.1. Mô hình xử lý tuần tự đơn giản
-
-```text
-Request A: đọc -> chờ DB -> xử lý -> trả
-Request B:                              đọc -> chờ DB -> xử lý -> trả
-Request C:                                                           ...
-```
-
-Nếu server chỉ xử lý một request hoàn chỉnh tại một thời điểm và mỗi request dành phần lớn thời gian chờ DB, năng lực tiếp nhận kém mặc dù CPU rảnh phần lớn thời gian.
-
-### 20.2. Concurrency trong một event loop hoặc pool
+### 20.1. Simple Sequential Processing Model
 
 ```text
-Task A: đọc -> [chờ DB........] -> xử lý -> trả
-Task B:    đọc -> [chờ DB......] -> xử lý -> trả
-Task C:       đọc -> [chờ DB.........] -> xử lý -> trả
-            ^ nhiều tác vụ đang sống và chờ chồng lấn
+Request A: read -> wait DB -> process -> respond
+Request B:                                read -> wait DB -> process -> respond
+Request C:                                                                    ...
 ```
 
-Không nhất thiết có ba lõi CPU tính toán. Runtime có thể **điều phối chờ** để task nào sẵn sàng thì tiến hành.
+If a server handles only one complete request at a time and each request spends most of its time waiting on the DB, intake capacity is poor even while the CPU sits mostly idle.
 
-### 20.3. Một request có nhiều loại bottleneck
+### 20.2. Concurrency in an Event Loop or Pool
 
-| Giai đoạn | Bottleneck điển hình | Cách tiếp cận đáng cân nhắc |
+```text
+Task A: read -> [wait DB........] -> process -> respond
+Task B:    read -> [wait DB......] -> process -> respond
+Task C:       read -> [wait DB.........] -> process -> respond
+            ^ multiple live tasks with overlapping waits
+```
+
+Three compute CPU cores are not strictly required. The runtime can **coordinate waits** so whichever task becomes ready proceeds.
+
+### 20.3. One Request Has Multiple Types of Bottlenecks
+
+| Stage | Typical bottleneck | Approach to consider |
 | --- | --- | --- |
-| Chờ gói mạng | Độ trễ I/O, socket buffer. | Nonblocking I/O, event loop hoặc thread thích hợp. |
-| Kiểm tra JSON đơn giản | CPU nhỏ. | Xử lý trực tiếp, tránh tạo worker không cần thiết. |
-| Giải mã ảnh/file lớn | CPU và băng thông bộ nhớ. | Native library hoặc parallelism nếu workload đủ lớn. |
-| Truy vấn DB | DB CPU, khóa, disk và connection pool. | Concurrency có giới hạn và tối ưu truy vấn/index. |
-| Ghi transaction | Lock/isolation, số thao tác ghi. | Transaction ngắn, ràng buộc và phối hợp DB. |
-| Gửi response | Socket có thể chậm theo client. | Streaming/buffer/backpressure theo API. |
+| Waiting for network packets | I/O latency, socket buffers. | Nonblocking I/O, event loop, or suitable threads. |
+| Simple JSON validation | Small CPU cost. | Handle directly; avoid unnecessary worker creation. |
+| Decoding large images/files | CPU and memory bandwidth. | Native libraries or parallelism if workload is large enough. |
+| DB queries | DB CPU, locks, disk, and connection pool. | Bounded concurrency and query/index optimization. |
+| Transaction writes | Locks/isolation, number of writes. | Short transactions, constraints, and DB coordination. |
+| Sending responses | Socket may be slow depending on client. | Streaming/buffering/backpressure per API. |
 
-Không có một công cụ “đồng thời” duy nhất tối ưu mọi giai đoạn. Hệ thống thật thường kết hợp **I/O concurrency** và **CPU parallelism** ở các tầng khác nhau.
+No single "concurrency" tool optimizes every stage. Real systems often combine **I/O concurrency** and **CPU parallelism** at different layers.
 
-### 20.4. Đọc TCP và xử lý HTTP là các công việc khác nhau
+### 20.4. Reading TCP and Handling HTTP Are Different Jobs
 
-TCP là luồng byte; một lần socket readable hoặc một lần `recv` không bảo đảm có trọn một HTTP request. Một request có thể đến qua nhiều segment/lần đọc. Concurrency ở tầng transport phải đi cùng **framing, parser, timeout, giới hạn payload và kiểm soát trạng thái kết nối**.
+TCP is a byte stream; one readable socket event or one `recv` call does not guarantee a complete HTTP request. A request may arrive across multiple segments/reads. Transport-layer concurrency must pair with **framing, parsers, timeouts, payload limits, and connection state tracking**.
 
-### 20.5. Tăng concurrency mà backend không chịu nổi
+### 20.5. Increasing Concurrency When the Backend Cannot Handle It
 
-Nếu DB chỉ xử lý được 100 truy vấn/giây nhưng server phát 1.000 truy vấn đồng thời, phần lớn công việc có thể nằm trong hàng đợi, tăng timeout và làm backend chậm hơn.
+If the DB can only process 100 queries/second yet the server fires 1,000 concurrent queries, most work can sit in queues, increase timeouts, and slow the backend further.
 
-**Tăng số yêu cầu đang xử lý không đồng nghĩa tăng số yêu cầu hoàn tất.** Concurrency có ích khi nó khai thác năng lực đang rảnh; khi nguồn lực đã bão hòa, cần backpressure, giới hạn, cache, tối ưu truy vấn hoặc thêm năng lực thực tế.
+**Increasing in-flight requests does not mean increasing completed requests.** Concurrency helps when exploiting idle capacity; once resources saturate, you need backpressure, limits, caching, query optimization, or additional real capacity.
 
-### 20.6. Hủy request và tác dụng phụ đã diễn ra
+### 20.6. Request Cancellation and Side Effects Already Taken Place
 
-Client có thể ngắt HTTP sau khi server đã gửi lệnh ghi DB. Task xử lý request bị hủy không tự đảo ngược mọi thao tác ở DB. Hệ thống cần policy rõ cho:
+A client may close an HTTP connection after the server already sent a DB write command. Cancelling the request-handling task does not automatically undo DB operations. The system needs clear policies for:
 
-- Khi nào coi request **đã thành công**.
-- Khi nào rollback được.
-- Lúc nào client được phép retry.
-- Cách phát hiện **một yêu cầu đã commit** dù response bị mất.
+- When a request is considered **successful**.
+- When rollback is possible.
+- When the client is allowed to retry.
+- How to detect **a request already committed** even if the response was lost.
 
-Đây là lý do các API có tác dụng phụ quan trọng thường cần **idempotency key** và cơ chế truy vấn trạng thái kết quả.
+This is why APIs with significant side effects often need **idempotency keys** and status-query mechanisms.
 
-## 21. Task parallelism, data parallelism và pipeline
+## 21. Task Parallelism, Data Parallelism, and Pipelines
 
-Không phải mọi cách chia việc đều giống nhau.
+Not all ways of splitting work are the same.
 
-### 21.1. Task parallelism
+### 21.1. Task Parallelism
 
-Những tác vụ **khác loại** có thể chạy độc lập hoặc chồng lấn:
+Tasks of **different kinds** can run independently or overlap:
 
 ```text
-Lấy hồ sơ người dùng ----\
-                         +--> Ghép thông tin --> Trả kết quả
-Lấy thông tin sách ------/
+Fetch user profile -----\
+                         +--> Combine info --> Return result
+Fetch book details -----/
 ```
 
-Mục tiêu có thể là che giấu I/O latency, tăng throughput hoặc khai thác nhiều worker.
+The goal may be hiding I/O latency, increasing throughput, or utilizing multiple workers.
 
-### 21.2. Data parallelism
+### 21.2. Data Parallelism
 
-Cùng một phép biến đổi được áp dụng lên **các phần dữ liệu khác nhau**:
+The same transformation is applied across **different portions of data**:
 
 ```text
-                +--> Worker 1: xử lý khối A --+
-Input dữ liệu --+--> Worker 2: xử lý khối B --+--> Gộp kết quả
-                +--> Worker 3: xử lý khối C --+
+              +--> Worker 1: process chunk A --+
+Input data ---+--> Worker 2: process chunk B --+--> Merge results
+              +--> Worker 3: process chunk C --+
 ```
 
-Ví dụ tính thống kê trên một bảng dữ liệu lớn. Để gộp đúng, phải xét phép toán và thứ tự:
+For example, computing statistics over a large data table. To merge accurately, consider operations and ordering:
 
-- Cộng số nguyên trong miền không tràn theo mô hình có tính kết hợp.
-- Ghép danh sách cần giữ đúng thứ tự khối nếu thứ tự có ý nghĩa.
-- Cộng số thực có sai khác làm tròn khi thay thứ tự/gom nhóm.
-- Tính median chính xác **không** thể tùy tiện lấy trung bình các median từng khối mà không có đủ thông tin.
+- Integer addition within non-overflow bounds is associative.
+- Concatenating lists needs to preserve chunk order if order matters.
+- Floating-point addition suffers rounding differences when reordering/regrouping.
+- Computing an exact median **cannot** arbitrarily average per-chunk medians without sufficient information.
 
-### 21.3. Pipeline parallelism
+### 21.3. Pipeline Parallelism
 
-Một quá trình được chia thành các **giai đoạn**, mỗi giai đoạn xử lý một phần việc; trong khi bước sau xử lý phần tử trước, bước trước nhận phần tử tiếp theo:
+A process is split into **stages**, each processing one piece of work; while a later step processes the previous item, an earlier step accepts the next item:
 
 ```text
-Thời gian --->  t1       t2       t3       t4
+Time --->       t1       t2       t3       t4
 Stage 1        [A]      [B]      [C]      [D]
 Stage 2                 [A]      [B]      [C]
 Stage 3                          [A]      [B]
 ```
 
-Pipeline có thể tăng throughput khi đủ dữ liệu và đủ tài nguyên, nhưng **độ trễ một phần tử** còn phụ thuộc thời gian qua toàn bộ các stage. Nếu stage 2 chậm hơn các stage khác, queue trước stage 2 sẽ tăng và stage 2 trở thành **bottleneck**.
+Pipelines can increase throughput given enough data and resources, yet **single-item latency** still depends on time through all stages. If stage 2 is slower than others, the queue ahead of stage 2 grows and stage 2 becomes the **bottleneck**.
 
-### 21.4. Pipeline không nhất thiết chạy các stage song song thật
+### 21.4. A Pipeline Does Not Necessarily Run Stages Truly in Parallel
 
-Một event loop có thể xen kẽ công việc của các stage trên một thread. Nếu các stage nằm trên các worker/lõi khác nhau, có thể có parallel execution thực sự. Vì vậy phải tách **kiến trúc pipeline** khỏi **nguồn tài nguyên thực thi**.
+An event loop can interleave stage work on a single thread. If stages sit on different workers/cores, true parallel execution can occur. Hence separate **pipeline architecture** from **execution resource source**.
 
-### 21.5. Kết hợp nhiều kiểu
+### 21.5. Combining Multiple Styles
 
-Một hệ thống xử lý ảnh có thể:
+An image-processing system might:
 
-1. Nhận upload bằng I/O async.
-2. Chia ảnh thành các phần để tính toán trên nhiều process/GPU.
-3. Ghép ảnh và lưu kết quả qua I/O async.
-4. Đưa tác vụ hoàn tất tới hàng đợi thông báo.
+1. Receive uploads using async I/O.
+2. Split images into regions for computation across multiple processes/GPUs.
+3. Reassemble images and store results via async I/O.
+4. Dispatch completed tasks to a notification queue.
 
-Đó là kết hợp **concurrency, parallelism và pipeline**, mỗi kỹ thuật giải quyết một giới hạn cụ thể.
+That combines **concurrency, parallelism, and pipelining**, each addressing a specific limit.
 
-## 22. Tăng tốc tính toán và định luật Amdahl
+## 22. Compute Speedup and Amdahl's Law
 
-Một chương trình có thể có:
+A program may have:
 
-- Phần tuần tự chiếm tỷ lệ \(s\) của thời gian chạy ban đầu.
-- Phần còn lại \(1-s\) có thể chia và tăng tốc lý tưởng trên \(p\) đơn vị tính toán.
+- A serial portion occupying fraction \(s\) of initial runtime.
+- A remaining portion \(1-s\) that can be ideally divided and sped up across \(p\) compute units.
 
-Khi bỏ qua overhead và giả định phần chia được tăng tốc tuyến tính, **định luật Amdahl** cho:
+Ignoring overhead and assuming linear speedup on the divisible part, **Amdahl's law** gives:
 
 \[
 S(p)=\frac{1}{s+\frac{1-s}{p}},
 \]
 
-với \(S(p)\) là tỷ số **thời gian chạy tuần tự trên thời gian chạy sau song song hóa**.
+where \(S(p)\) is the ratio of **sequential runtime to runtime after parallelization**.
 
-### 22.1. Ví dụ phần tuần tự 20%
+### 22.1. Example with 20% Serial Fraction
 
-Giả sử \(s=0{,}2\), \(p=4\):
-
-\[
-S(4)=\frac{1}{0{,}2+\frac{0{,}8}{4}}
-=\frac{1}{0{,}4}=2{,}5.
-\]
-
-Dù có bốn đơn vị tính toán, tăng tốc lý tưởng chỉ khoảng **2,5 lần**. Vì 20% công việc vẫn phải thực hiện nối tiếp, giới hạn khi \(p\) tăng rất lớn là:
+Suppose \(s=0.2\), \(p=4\):
 
 \[
-\lim_{p\to\infty}S(p)=\frac1{0{,}2}=5.
+S(4)=\frac{1}{0.2+\frac{0.8}{4}}
+=\frac{1}{0.4}=2.5.
 \]
 
-Đây là **giới hạn của mô hình khi workload cố định**, không phải giới hạn tuyệt đối cho mọi thuật toán hay khi thay kích thước bài toán.
+Even with four compute units, ideal speedup is only about **2.5×**. Because 20% of the work must still execute sequentially, the limit as \(p\) grows very large is:
 
-### 22.2. Vì sao thực tế thường chậm hơn mô hình?
+\[
+\lim_{p\to\infty}S(p)=\frac1{0.2}=5.
+\]
 
-Ta còn có:
+This is a **limit of the fixed-workload model**, not an absolute limit for all algorithms or when problem size scales.
 
-- Thời gian tạo thread/process và lên lịch.
-- Chi phí chia công việc và gộp kết quả.
-- Serialization/IPC và truyền qua mạng.
-- Tranh chấp khóa hoặc cache coherence.
-- Băng thông bộ nhớ, I/O hoặc DB bão hòa.
-- Chênh lệch thời gian của từng khối làm một worker chờ worker khác.
+### 22.2. Why Is Reality Usually Slower Than the Model?
 
-Một mô hình tổng quát:
+There are also:
+
+- Thread/process creation and scheduling time.
+- Costs of splitting work and merging results.
+- Serialization/IPC and network transmission.
+- Lock contention or cache coherence traffic.
+- Saturated memory bandwidth, I/O, or DB.
+- Per-chunk runtime skew causing one worker to wait for another.
+
+A general model:
 
 \[
 T_p
@@ -1187,387 +1187,387 @@ T_p
 +T_{\text{coordination}}(p),
 \]
 
-trong đó \(T_{\text{coordination}}(p)\) có thể tăng theo \(p\). Không phải mọi giai đoạn chạy tách biệt tuyệt đối như phép cộng này; đây là công cụ tư duy, cần đo thực tế.
+where \(T_{\text{coordination}}(p)\) can grow with \(p\). Not all phases run strictly separated like this addition; it is a thinking tool, and real measurement is required.
 
-### 22.3. Speedup và efficiency
+### 22.3. Speedup and Efficiency
 
-Đặt:
+Define:
 
 \[
 \text{Speedup}(p)=\frac{T_1}{T_p},\qquad
 \text{Efficiency}(p)=\frac{\text{Speedup}(p)}{p}.
 \]
 
-Nếu dùng bốn lõi đạt speedup 2,5, efficiency trung bình theo định nghĩa là \(2{,}5/4=0{,}625\), tức **62,5%**. Con số không tự quy tội cho scheduler: phần tuần tự và overhead cũng có thể gây giới hạn.
+If using four cores achieves speedup 2.5, average efficiency by definition is \(2.5/4=0.625\), i.e., **62.5%**. The number does not automatically blame the scheduler: serial portions and overhead can also cause the limit.
 
-### 22.4. Parallel slowdown là có thật
+### 22.4. Parallel Slowdown Is Real
 
-Với bài toán quá nhỏ hoặc worker quá đông, \(T_p\) có thể **lớn hơn \(T_1\)**. Ví dụ chia một phép cộng vài số thành tám process sẽ tốn thời gian khởi động, trao đổi và gộp nhiều hơn chính phép tính.
+For very small problems or too many workers, \(T_p\) can be **greater than \(T_1\)**. For example, splitting an addition of a few numbers across eight processes spends more time starting up, communicating, and merging than the addition itself.
 
-**Đúng cách:** đo workload thực, thử nhiều mức worker và chọn cấu hình hiệu quả chứ không mặc định “càng nhiều càng nhanh”.
+**Right approach:** measure real workloads, test multiple worker levels, and pick an effective configuration instead of assuming "more is always faster."
 
-## 23. Latency, throughput và độ dài hàng đợi
+## 23. Latency, Throughput, and Queue Length
 
-Ba đại lượng cần phân biệt:
+Three quantities to distinguish:
 
-| Đại lượng | Ý nghĩa | Ví dụ |
+| Quantity | Meaning | Example |
 | --- | --- | --- |
-| **Latency** | Thời gian một request từ lúc bắt đầu mốc đo tới lúc hoàn tất mốc tương ứng. | Một yêu cầu mất 180 ms. |
-| **Throughput** | Số công việc hoàn tất trong một đơn vị thời gian. | 200 request/giây. |
-| **Concurrency/in-flight** | Số công việc đang được hệ thống giữ hoặc xử lý mà chưa hoàn tất. | 60 request đang chờ kết quả. |
+| **Latency** | Duration of one request from start measurement point to corresponding completion point. | One request takes 180 ms. |
+| **Throughput** | Number of jobs completed per unit time. | 200 requests/second. |
+| **Concurrency/in-flight** | Number of jobs currently held or processed by the system that have not finished. | 60 requests awaiting results. |
 
-### 23.1. Định luật Little
+### 23.1. Little's Law
 
-Trong **hệ ổn định** với những giả định phù hợp về khoảng quan sát và định nghĩa mốc, **định luật Little** liên hệ:
+In a **stable system** under suitable assumptions about the observation window and boundary definitions, **Little's law** relates:
 
 \[
 L=\lambda W,
 \]
 
-trong đó:
+where:
 
-- \(L\): số công việc trung bình có trong hệ thống.
-- \(\lambda\): tốc độ công việc trung bình hoàn tất/đến trong trạng thái ổn định.
-- \(W\): thời gian trung bình một công việc ở trong hệ thống.
+- \(L\): average number of jobs in the system.
+- \(\lambda\): average completion/arrival rate in steady state.
+- \(W\): average time a job spends in the system.
 
-Ví dụ hệ xử lý trung bình 100 request/giây, mỗi request lưu trong hệ thống trung bình 0,2 giây, thì:
+For example, if a system processes an average of 100 requests/second and each request stays in the system an average of 0.2 seconds, then:
 
 \[
-L=100\times0{,}2=20\text{ request}.
+L=100\times0.2=20\text{ requests}.
 \]
 
-Đây là **quan hệ trung bình**, không nói “một thời điểm phải đúng 20 request”. Nó không bảo đảm chất lượng dịch vụ hoặc hiệu năng khi hệ thống quá tải và queue tăng không giới hạn.
+This is an **average relationship**, not saying "there must be exactly 20 requests at every instant." It does not guarantee service quality or performance when the system overloads and queues grow unboundedly.
 
-### 23.2. Little's law không hứa tăng throughput bằng cách tăng queue
+### 23.2. Little's Law Does Not Promise Higher Throughput by Growing Queues
 
-Nếu server đã bão hòa ở 100 request/giây, nhồi thêm hàng nghìn request đang chờ có thể làm **W tăng** chứ không làm \(\lambda\) tăng tương ứng.
+If a server is already saturated at 100 requests/second, stuffing thousands more waiting requests in can raise **W** without raising \(\lambda\) proportionally.
 
-Vì vậy đo throughput chỉ có ích khi cùng xem **latency, queue depth, error rate và resource utilization**.
+Thus measuring throughput is only useful alongside **latency, queue depth, error rate, and resource utilization**.
 
-### 23.3. Tail latency quan trọng
+### 23.3. Tail Latency Matters
 
-Một dịch vụ có median 50 ms nhưng 99th percentile 3 giây có thể gây trải nghiệm rất kém với người dùng rơi vào đuôi phân bố. Khi tăng concurrency, tranh chấp khóa, GC, hàng đợi hoặc DB pool có thể làm **tail latency** tăng dù trung bình CPU utilization có vẻ hợp lý.
+A service with a 50 ms median but a 3-second 99th percentile can give users falling in the tail a very poor experience. When increasing concurrency, lock contention, GC, queues, or DB pools can raise **tail latency** even while average CPU utilization looks reasonable.
 
-Nên đo **median, p95, p99** và số timeout/lỗi dưới tải đã xác định, thay vì chỉ đo thời gian của một lời gọi may mắn.
+Measure **median, p95, p99**, and timeout/error counts under defined load, rather than timing a single lucky call.
 
-### 23.4. Không làm sai số liệu bằng mô phỏng `sleep`
+### 23.4. Do Not Distort Metrics Using `sleep` Simulations
 
-`sleep(0.1)` hữu ích để dạy ý tưởng chồng lấn thời gian chờ, nhưng không thể dùng nó thay benchmark mạng/DB thật. Hệ thống thực có retry, connection setup, server saturation, caching và phân bố độ trễ phức tạp.
+`sleep(0.1)` is useful for teaching the idea of overlapping wait times, but cannot replace real network/DB benchmarks. Real systems have retries, connection setup, server saturation, caching, and complex latency distributions.
 
-## 24. Parallelism phân tán: nhiều máy tạo thêm các loại lỗi
+## 24. Distributed Parallelism: Multiple Machines Add New Failure Modes
 
-Khi công việc được xử lý trên nhiều **máy**, ta có thể mở rộng năng lực xử lý CPU, RAM hoặc I/O. Nhưng hệ phân tán thêm những khác biệt với nhiều thread trong một process:
+When work is processed across multiple **machines**, you can scale CPU, RAM, or I/O capacity. Yet distributed systems add differences compared to multiple threads in one process:
 
-- Truyền thông qua mạng có độ trễ và có thể thất bại.
-- Không có một bộ nhớ dùng chung đơn giản cho mọi máy.
-- Đồng hồ giữa máy có thể sai lệch.
-- Một máy hoặc đường mạng có thể lỗi trong khi phần khác vẫn chạy.
-- Một request có thể hoàn tất ở server nhưng response không tới client.
-- Dữ liệu có thể được nhân bản và cần chính sách nhất quán.
+- Network communication has latency and can fail.
+- There is no simple shared memory across all machines.
+- Clocks across machines can drift.
+- One machine or network link can fail while others keep running.
+- A request may complete on the server while the response fails to reach the client.
+- Data may be replicated and require consistency policies.
 
-### 24.1. Phân tán không đồng nghĩa tự động parallel
+### 24.1. Distributed Does Not Automatically Mean Parallel
 
-Hai máy đều chờ một nguồn DB nghẽn có thể không hoàn thành nhanh hơn một máy. Ngược lại, nếu chúng xử lý các khối CPU độc lập, có thể đạt parallelism thực sự nhưng chịu chi phí phân phối/gộp.
+Two machines both waiting on one congested DB source may finish no faster than one machine. Conversely, if they process independent CPU chunks, real parallelism can be achieved while paying distribution/merge costs.
 
-### 24.2. Partial failure
+### 24.2. Partial Failure
 
-Giả sử worker A đã tính xong và gửi kết quả, worker B mất kết nối. Bộ điều phối phải quyết định:
+Suppose worker A finishes computing and sends results, while worker B loses network connectivity. The coordinator must decide:
 
-- Có retry B không?
-- B đã xử lý xong nhưng mất response hay chưa làm gì?
-- Gộp kết quả có tạo bản ghi trùng không?
-- Nếu hủy toàn bộ job, phần đã ghi ở A có được đảo ngược không?
+- Should B be retried?
+- Did B finish processing and lose the response, or do nothing?
+- Will merging results create duplicate records?
+- If cancelling the whole job, is what A wrote reversed?
 
-Đây là bài toán **fault tolerance và consistency** ngoài vấn đề bao nhiêu lõi CPU đang chạy.
+This is a **fault tolerance and consistency** problem beyond how many CPU cores are running.
 
-### 24.3. Idempotency và kết quả đúng
+### 24.3. Idempotency and Correct Outcomes
 
-Một tác vụ **idempotent** có thể thực hiện lại mà không làm thay đổi tác dụng cuối so với một lần, theo hợp đồng cụ thể. Ví dụ “đặt trạng thái của bản ghi thành ĐÃ_XỬ_LÝ với một request ID duy nhất” có thể dễ thiết kế idempotent hơn “cộng thêm 1 không có định danh”.
+An **idempotent** operation can be executed again without changing the final effect compared to once, under a specific contract. For instance, "set record status to PROCESSED with a unique request ID" is easier to design idempotently than "add 1 without an identifier."
 
-Không thể suy “nhiều worker + hàng đợi = xử lý đúng chính xác một lần”. Hệ thống phân tán cần quyết định mức đảm bảo giao nhận, deduplication và transaction tương ứng.
+Do not assume "many workers + queue = exact once processing." Distributed systems must determine delivery guarantees, deduplication, and corresponding transactions.
 
-## 25. Quy trình chọn mô hình thực thi
+## 25. Process for Choosing an Execution Model
 
-Không nên bắt đầu bằng câu “nên dùng bao nhiêu thread?”, mà nên bắt đầu bằng **mục tiêu và bằng chứng bottleneck**.
+Do not start with "how many threads should I use?", but start with **goals and bottleneck evidence**.
 
-### 25.1. Bước 1 — Đặc tả đúng kết quả trước
+### 25.1. Step 1 — Specify Correct Outcomes First
 
-Ví dụ API mượn sách cần:
+For example, a book-borrowing API needs:
 
-- Không tạo hai phiếu cho một bản duy nhất.
-- Không trừ tồn kho thành số âm.
-- Không gửi thông báo thành công trước khi giao dịch thành công.
-- Không giữ connection lease quá hạn khi request hủy.
+- Never create two loans for a single copy.
+- Never decrement inventory below zero.
+- Never send a success notification before the transaction succeeds.
+- Never hold a connection lease past expiry when a request cancels.
 
-Nếu những invariant này chưa rõ, song song hóa có thể chỉ làm bug chạy nhanh hơn.
+If these invariants are unclear, parallelization may just make bugs run faster.
 
-### 25.2. Bước 2 — Xác định dạng công việc
+### 25.2. Step 2 — Identify the Workload Type
 
-| Câu hỏi | Nếu câu trả lời là “có” | Hướng cân nhắc |
+| Question | If "yes" | Direction to consider |
 | --- | --- | --- |
-| Công việc chủ yếu chờ HTTP, DB, socket hoặc tệp? | I/O-bound. | Async I/O hoặc thread pool với giới hạn. |
-| Công việc tính toán lớn và chia thành khối độc lập được? | CPU-bound, có thể parallel. | Process, thread trên runtime phù hợp, native/GPU. |
-| Một số bước chờ, một số bước tính nặng? | Hỗn hợp. | I/O concurrency + CPU worker riêng. |
-| Có cập nhật chung một object/DB row? | Shared mutable state. | Đồng bộ đúng phạm vi hoặc chia quyền sở hữu. |
-| Có thứ tự bắt buộc giữa các bước? | Dependency graph. | Giữ thứ tự, chỉ chồng lấn nhánh độc lập. |
-| Có nhiều máy và lỗi mạng? | Phân tán. | Giao thức retry, idempotency, quan sát và recovery. |
+| Does work mainly wait on HTTP, DB, sockets, or files? | I/O-bound. | Async I/O or bounded thread pool. |
+| Is computation heavy and splittable into independent chunks? | CPU-bound, parallelizable. | Processes, threads on suitable runtimes, native/GPU. |
+| Do some steps wait and others compute heavily? | Mixed. | I/O concurrency + separate CPU workers. |
+| Are updates shared on the same object/DB row? | Shared mutable state. | Synchronize at the right scope or partition ownership. |
+| Is there mandatory ordering between steps? | Dependency graph. | Preserve order; overlap only independent branches. |
+| Are there multiple machines and network failures? | Distributed. | Retry protocols, idempotency, observability, and recovery. |
 
-### 25.3. Bước 3 — Chọn phạm vi chia sẻ dữ liệu
+### 25.3. Step 3 — Choose Data-Sharing Boundaries
 
-- **Một thread, nhiều coroutine:** dễ chia sẻ object nhưng phải kiểm soát điểm `await` và tránh chặn loop.
-- **Nhiều thread:** truyền object/queue thuận tiện; cần lock/atomic/ownership.
-- **Nhiều process:** cô lập địa chỉ; cần serialization/IPC và chính sách truyền dữ liệu.
-- **Nhiều máy:** thêm lỗi mạng, dữ liệu nhân bản và nhất quán phân tán.
+- **One thread, many coroutines:** easy to share objects, but must control `await` points and avoid blocking the loop.
+- **Many threads:** passing objects/queues is convenient; needs locks/atomics/ownership.
+- **Many processes:** address isolation; requires serialization/IPC and data transfer policies.
+- **Many machines:** adds network failures, replicated data, and distributed consistency.
 
-Không có lựa chọn nào luôn “an toàn hơn” nếu quyền sở hữu trạng thái không được thiết kế.
+No option is universally "safer" if state ownership is not designed.
 
-### 25.4. Bước 4 — Đặt giới hạn và đo
+### 25.4. Step 4 — Set Limits and Measure
 
-Chọn trước:
+Choose upfront:
 
-- Số task in-flight tối đa.
-- Số worker CPU.
-- Sức chứa queue.
-- Giới hạn connection pool.
-- Timeout và cancellation policy.
-- Các chỉ số throughput, latency, CPU, RAM, queue depth và error rate.
+- Maximum in-flight tasks.
+- CPU worker count.
+- Queue capacity.
+- Connection pool limits.
+- Timeouts and cancellation policies.
+- Throughput, latency, CPU, RAM, queue depth, and error rate metrics.
 
-Sau đó thử nghiệm theo các tải đại diện. Khi backend bắt đầu bão hòa, cần xem **số công việc hoàn tất**, không chỉ số công việc đã khởi động.
+Then test under representative loads. When the backend begins saturating, watch **completed tasks**, not just started tasks.
 
-### 25.5. Bước 5 — Giảm độ phức tạp nếu không có lợi ích
+### 25.5. Step 5 — Reduce Complexity If There Is No Benefit
 
-Nếu bài toán chỉ xử lý vài giá trị nhỏ và không có I/O chờ đáng kể, cách tuần tự thường dễ hiểu, ít overhead và dễ kiểm chứng hơn.
+If a task only processes a few small values with no significant I/O wait, sequential execution is usually easier to understand, has less overhead, and is easier to verify.
 
-**Concurrency/parallelism là công cụ để giải quyết yêu cầu cụ thể, không phải mặc định về sự chuyên nghiệp của mã.**
+**Concurrency/parallelism is a tool to solve specific requirements, not a default mark of professional code.**
 
-## 26. Kiểm thử tính đúng của chương trình concurrent
+## 26. Testing Correctness of Concurrent Programs
 
-Lỗi đồng thời thường **không tất định** khi chạy trên scheduler thực. Một lần chạy thành công không chứng minh mọi lịch hợp lệ đều đúng.
+Concurrency bugs are often **nondeterministic** on a real scheduler. One passing run does not prove every valid schedule is correct.
 
-### 26.1. Bắt đầu từ bất biến
+### 26.1. Start from Invariants
 
-Với kho sách:
+For book inventory:
 
 \[
 \text{available}\ge0
 \]
 
-và nếu có \(n\) bản vật lý được phép mượn:
+and if there are \(n\) physical copies allowed to be loaned:
 
 \[
 \text{active loans}\le n,
 \]
 
-theo quy tắc nghiệp vụ và mô hình dữ liệu đã chọn.
+according to chosen business rules and data model.
 
-Test nên kiểm tra **trạng thái cuối và tính nhất quán**, không chỉ mã HTTP mỗi request nhận được.
+Tests should check **final state and consistency**, not just the HTTP status code each request receives.
 
-### 26.2. Dùng Barrier để tạo lịch có lỗi
+### 26.2. Using a Barrier to Force Buggy Schedules
 
-Ví dụ mục 13 ép hai thread cùng đọc `count=0` trước khi ghi. Điều này tốt hơn dùng:
+The Section 13 example forces two threads to both read `count=0` before writing. This is better than using:
 
 ```python
-# Test không đáng tin để tạo race:
+# Unreliable test to trigger a race:
 # time.sleep(0.001)
 ```
 
-vì `sleep` chỉ tác động thời gian, không buộc các thao tác rơi đúng vào lịch cần thử.
+because `sleep` only affects timing and does not force operations into the exact schedule being tested.
 
-Nếu kiểm thử đồng thời bằng Barrier, phải bảo đảm **số bên tham gia phù hợp số worker khả dụng** và có timeout phù hợp cho test có thể treo vì lỗi lập lịch/thiết kế.
+When testing concurrency with a Barrier, ensure **the number of parties matches available workers** and set appropriate timeouts so tests do not hang forever due to scheduling/design errors.
 
-### 26.3. Stress test không thay thế chứng minh bất biến
+### 26.3. Stress Tests Do Not Replace Invariant Proofs
 
-Chạy 10.000 request đồng thời có thể tìm lỗi, nhưng không thể suy “không thấy lỗi” nghĩa là **không tồn tại lịch sai**.
+Running 10,000 concurrent requests can catch bugs, yet "seeing no error" does not imply **no invalid schedule exists**.
 
-Với đoạn nhỏ, có thể dùng model checking, systematic concurrency testing hoặc phân tích các lịch xen kẽ có thể xảy ra. Với hệ thống DB, cần test những tình huống isolation level, commit/rollback và xung đột thực sự.
+For small segments, you can use model checking, systematic concurrency testing, or analyze possible interleavings. For DB systems, test real isolation levels, commit/rollback, and actual contention scenarios.
 
-### 26.4. Kiểm thử exception, timeout và cancellation
+### 26.4. Testing Exceptions, Timeouts, and Cancellation
 
-Hãy thử:
+Try:
 
-- Một worker ném ngoại lệ khi các worker khác đang chạy.
-- Client hủy request giữa khi đang chờ DB.
-- Một connection bị mất sau khi gửi lệnh ghi.
-- Một task bị timeout nhưng kết quả phía server vẫn có thể commit.
-- Một queue đầy và có yêu cầu mới.
-- Một worker không trả lease về pool.
+- One worker throwing an exception while others run.
+- Client cancelling a request while waiting on the DB.
+- A connection dropping right after sending a write command.
+- A task timing out while the server result may still commit.
+- A full queue receiving new requests.
+- A worker failing to return a lease to the pool.
 
-Một hệ thống chỉ đúng trong nhánh “mọi thao tác thành công” chưa đủ tin cậy.
+A system only correct on the "everything succeeds" branch is not yet reliable.
 
-### 26.5. Không che lỗi bằng `except Exception: pass`
+### 26.5. Never Hide Errors with `except Exception: pass`
 
 ```python
-# Không nên:
+# Avoid:
 # try:
 #     await do_work()
 # except Exception:
 #     pass
 ```
 
-Bỏ qua mọi lỗi làm hệ thống khó quan sát và có thể biến thất bại thành “thành công giả”. Cần xử lý từng nhóm lỗi theo hợp đồng, ghi metrics/log thích hợp và quyết định retry/rollback rõ.
+Swallowing all errors harms observability and can turn failures into "false successes." Handle each error group per contract, record metrics/logs appropriately, and define clear retry/rollback decisions.
 
-### 26.6. Test parallel performance cần phương pháp đo
+### 26.6. Parallel Performance Tests Need Measurement Discipline
 
-Một bài benchmark nên:
+A benchmark should:
 
-1. Kiểm tra **kết quả đúng** trước.
-2. Chạy baseline tuần tự với cùng input.
-3. Đo cấu hình worker khác nhau trong điều kiện tải biết trước.
-4. Tách thời gian khởi tạo pool với thời gian xử lý ổn định, nếu đó là hai workload khác nhau.
-5. Quan sát mức CPU, RAM, GC, bandwidth, số process/thread và tình trạng I/O.
-6. Lặp lại nhiều lần, xem phân bố thay vì một số đẹp nhất.
+1. Verify **correctness** first.
+2. Run a sequential baseline on the same input.
+3. Measure different worker configurations under known load conditions.
+4. Separate pool initialization time from steady-state processing time if they represent different workloads.
+5. Observe CPU, RAM, GC, bandwidth, process/thread counts, and I/O status.
+6. Repeat multiple times and examine distributions rather than one best number.
 
-Không so một bản tuần tự đã tối ưu với bản song song chưa tối ưu rồi kết luận về “bản chất” của concurrency.
+Do not compare an unoptimized sequential version against an unoptimized parallel version (or vice versa) and draw conclusions about the "nature" of concurrency.
 
-## 27. Tình huống tổng hợp: xử lý đơn mượn sách dưới tải
+## 27. Integrated Scenario: Processing Book Loan Orders Under Load
 
-Hãy thiết kế một dịch vụ xử lý đơn mượn sách với ba yêu cầu:
+Design a service to process book loan orders with three requirements:
 
-- Trả kết quả nhanh dù phải hỏi DB và dịch vụ danh tính.
-- Tính điểm/phí cho nhiều đơn bằng thuật toán tương đối nặng.
-- Không tạo phiếu trùng hoặc cho mượn vượt tồn kho khi nhiều người gửi đồng thời.
+- Return results quickly despite querying a DB and an identity service.
+- Compute scores/fees for many orders using a relatively heavy algorithm.
+- Never create duplicate loans or lend beyond stock when multiple users submit concurrently.
 
-### 27.1. Sơ đồ luồng công việc
+### 27.1. Workflow Diagram
 
 ```mermaid
 flowchart TD
-    IN["HTTP requests"] --> ADMIT["Giới hạn in-flight / hàng đợi"]
-    ADMIT --> GATHER["Tác vụ I/O concurrent"]
-    GATHER --> AUTH["Kiểm tra danh tính"]
-    GATHER --> BOOK["Đọc thông tin đầu sách"]
-    AUTH --> JOIN["Ghép dữ liệu cần thiết"]
+    IN["HTTP requests"] --> ADMIT["In-flight / queue limit"]
+    ADMIT --> GATHER["Concurrent I/O tasks"]
+    GATHER --> AUTH["Identity check"]
+    GATHER --> BOOK["Read book metadata"]
+    AUTH --> JOIN["Combine required data"]
     BOOK --> JOIN
-    JOIN --> CPU["CPU workers tính phí/điểm"]
-    CPU --> TRAN["DB transaction cập nhật có điều kiện"]
-    TRAN --> RESULT{"Commit thành công?"}
-    RESULT -->|Không| FAIL["Báo lỗi / retry đúng chính sách"]
-    RESULT -->|Có| OUTBOX["Ghi nhận tác dụng phụ/event đáng tin cậy"]
+    JOIN --> CPU["CPU workers compute fee/score"]
+    CPU --> TRAN["DB transaction conditional update"]
+    TRAN --> RESULT{"Commit succeeded?"}
+    RESULT -->|No| FAIL["Report error / retry per policy"]
+    RESULT -->|Yes| OUTBOX["Reliably record side effects/events"]
     OUTBOX --> RESP["HTTP response"]
 ```
 
-Sơ đồ là mô hình thiết kế, không phải kiến trúc bắt buộc của mọi dịch vụ. Trong một hệ thống đơn giản, phần tính phí có thể quá nhỏ để cần pool CPU; khi đó gọi hàm trực tiếp có thể tốt hơn.
+This diagram is a design model, not a mandatory architecture for every service. In a simple system, fee calculation may be too tiny to justify a CPU pool; calling the function directly may be better.
 
-### 27.2. Phần concurrency xử lý vấn đề gì?
+### 27.2. What Problem Does the Concurrency Part Solve?
 
-Request A có thể đang chờ DB, trong khi request B đã có dữ liệu sẵn sàng và được xử lý. Giao diện mạng không phải bị chặn hoàn toàn vì một request chờ.
+Request A can be waiting on the DB while request B already has data ready and gets processed. The network interface does not stall completely just because one request is waiting.
 
-**Lợi ích:** che giấu I/O latency, tăng khả năng phục vụ nhiều request đang tiến triển và cải thiện độ phản hồi nếu backend còn dư năng lực.
+**Benefit:** hides I/O latency, increases capacity to serve multiple advancing requests, and improves responsiveness when the backend has spare capacity.
 
-### 27.3. Phần parallelism xử lý vấn đề gì?
+### 27.3. What Problem Does the Parallelism Part Solve?
 
-Nếu thuật toán tính điểm thật sự nặng và có thể chia/độc lập, nhiều worker có thể tính cho nhiều đơn trên nhiều lõi cùng thời điểm.
+If the scoring algorithm is genuinely heavy and divisible/independent, multiple workers can compute across multiple cores at the same instant for multiple orders.
 
-**Lợi ích:** tăng thông lượng CPU hoặc giảm thời gian tính những bài toán có thể chia. Chi phí chuyển dữ liệu vào worker cũng phải được tính.
+**Benefit:** increases CPU throughput or reduces computation time for divisible problems. Data transfer cost into workers must also be accounted for.
 
-### 27.4. Phần transaction xử lý vấn đề gì?
+### 27.4. What Problem Does the Transaction Part Solve?
 
-Hai request đồng thời có thể đọc cùng tồn kho cũ. Transaction và cập nhật có điều kiện ở DB quyết định **yêu cầu nào được phép thành công** và trạng thái cuối có giữ invariant không.
+Two concurrent requests can read the same stale inventory. Transactions and conditional updates in the DB decide **which request is allowed to succeed** and whether the final state preserves invariants.
 
-**Lợi ích:** bảo vệ tính đúng, không phải chỉ tăng tốc.
+**Benefit:** protects correctness, not merely speeding up execution.
 
-### 27.5. Phần backpressure xử lý vấn đề gì?
+### 27.5. What Problem Does Backpressure Solve?
 
-Nếu số request đến vượt năng lực DB hoặc CPU worker, hệ thống không được giữ hàng triệu tác vụ đang chờ vô hạn. Giới hạn queue/in-flight giúp ngăn cạn RAM và làm rõ cách từ chối/chờ khi quá tải.
+If incoming requests exceed DB or CPU worker capacity, the system must not hold millions of pending tasks unboundedly. Queue/in-flight limits prevent RAM exhaustion and clarify how to reject or defer under overload.
 
-**Lợi ích:** ổn định tải và độ trễ đuôi, dù có thể phải **từ chối hoặc hoãn** một phần yêu cầu.
+**Benefit:** stabilizes load and tail latency, even though some requests may have to be **rejected or delayed**.
 
-### 27.6. Các trạng thái kết quả cần phân biệt
+### 27.6. Result States to Distinguish
 
-| Tình huống | Phản ứng phù hợp theo hợp đồng |
+| Scenario | Appropriate response per contract |
 | --- | --- |
-| Dữ liệu request sai. | Từ chối trước khi tạo giao dịch. |
-| Danh tính không có quyền. | Từ chối và không ghi tồn kho. |
-| Không đủ sách. | Giao dịch không tạo phiếu; báo lý do nghiệp vụ. |
-| Tính điểm trong worker lỗi. | Thu thập lỗi, không coi như đã tính xong. |
-| DB commit thất bại. | Xử lý rollback/khôi phục, không báo thành công giả. |
-| Client mất kết nối sau khi DB đã commit. | Kết quả có thể đã thành công; retry cần idempotency. |
-| Pool DB đang đầy. | Áp giới hạn, chờ có timeout hoặc từ chối theo policy. |
+| Invalid request data. | Reject before starting a transaction. |
+| Identity lacks permission. | Reject and do not touch inventory. |
+| Insufficient books. | Transaction creates no loan; report business reason. |
+| Worker scoring fails. | Capture error; do not treat as scored. |
+| DB commit fails. | Handle rollback/recovery; do not report false success. |
+| Client disconnects after DB commit. | Result may have succeeded; retries need idempotency. |
+| DB pool is full. | Apply limit, wait with timeout, or reject per policy. |
 
-### 27.7. Một kiến trúc có thể đúng nhưng vẫn chậm
+### 27.7. An Architecture Can Be Correct Yet Still Slow
 
-Nếu mỗi request chỉ cần 2 ms CPU nhưng 500 ms để lấy khóa của một bản ghi DB nóng, thêm bốn lõi CPU có thể không giảm được độ trễ. Bottleneck nằm ở **cạnh tranh trên trạng thái có thẩm quyền**, không phải năng lực tính toán.
+If each request needs only 2 ms of CPU yet spends 500 ms waiting for a lock on a hot DB record, adding four CPU cores will not reduce latency. The bottleneck lies in **contention on authoritative state**, not compute capacity.
 
-Ngược lại, nếu DB rất nhanh nhưng phép tính mất 500 ms CPU trên một lõi, chỉ thêm nhiều coroutine chờ có thể không làm phép tính ấy nhanh hơn.
+Conversely, if the DB is very fast yet computation takes 500 ms of CPU on one core, simply adding more waiting coroutines will not make that computation faster.
 
-**Đo đúng bottleneck trước khi tăng concurrency hoặc parallelism.**
+**Measure the true bottleneck before increasing concurrency or parallelism.**
 
-## 28. Những ngộ nhận thường gặp
+## 28. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why it is wrong | Accurate understanding |
 | --- | --- | --- |
-| “Đồng thời và song song là từ đồng nghĩa.” | Đồng thời có thể là xen kẽ; song song là cùng thực thi. | Tách khả năng tiến triển nhiều việc khỏi việc chạy thực sự cùng lúc. |
-| “Một lõi thì không thể có concurrency.” | Scheduler/event loop có thể xen kẽ các task. | Một lõi có thể concurrent nhưng không song song CPU tại cùng thời điểm. |
-| “Có nhiều thread tức là có nhiều lõi.” | Thread là ngữ cảnh, lõi là tài nguyên. | OS có thể lập lịch nhiều thread trên một lõi. |
-| “Nhiều coroutine là nhiều thread.” | Coroutine thường được điều phối trong event loop. | Task/coroutine không tự tạo thread. |
-| “Đặt `async` trước hàm giúp CPU chạy nhanh hơn.” | Hàm CPU nặng có thể chặn loop. | Async hữu ích cho chờ nonblocking và điều phối. |
-| “Hai `await` nối tiếp chắc chắn chạy đồng thời.” | Lời gọi thứ hai có thể chỉ bắt đầu sau lời gọi đầu trả kết quả. | Khởi động tác vụ độc lập đúng cách rồi chờ kết quả. |
-| “Event loop một thread thì không có race.” | Xen kẽ qua `await` có thể gây lost update. | Bảo vệ bất biến và điểm nhường. |
-| “GIL bảo đảm mọi thao tác với biến chung đều atomic.” | GIL không phải hợp đồng đồng bộ nghiệp vụ. | Dùng lock/ownership hoặc transaction phù hợp. |
-| “Mọi Python thread đều không thể song song.” | Native code, các implementation và free-threaded build có thể khác. | Xác định đúng interpreter/build và workload. |
-| “Process pool luôn nhanh hơn vòng lặp.” | IPC, startup và gộp có thể vượt chi phí tính toán. | Benchmark với khối lượng đủ lớn. |
-| “Thread pool hoàn tất theo thứ tự được submit.” | Scheduler có thể hoàn tất khác thứ tự. | Phân biệt completion order với result order của API. |
-| “Nhiều worker sẽ làm DB nhanh hơn mãi.” | DB pool/lock/query capacity hữu hạn. | Giới hạn concurrency và tối ưu bottleneck. |
-| “Queue vô hạn tốt vì không bỏ request.” | Bộ nhớ và độ trễ có thể tăng không giới hạn. | Dùng admission control/backpressure. |
-| “Thêm lock là đủ cho mọi bug đồng thời.” | Lock sai phạm vi, thứ tự, thời gian giữ vẫn có thể sai. | Phân tích invariant, deadlock và quyền sở hữu. |
-| “Atomic increment bảo đảm tồn kho không âm.” | Trừ atomic hai lần vẫn có thể thành -1. | Dùng kiểm tra–cập nhật có điều kiện cùng ranh giới. |
-| “Lock trong process A bảo vệ cả process B.” | Không phải cùng đối tượng đồng bộ. | Đồng bộ đúng phạm vi dùng chung. |
-| “Một task hủy là mọi thay đổi ngoài hệ thống biến mất.” | DB/network có thể đã nhận yêu cầu. | Cleanup, transaction và idempotency. |
-| “Không có race khi test 100 lần nghĩa là code an toàn.” | Lịch sai có thể hiếm và khó kích hoạt. | Test có điều khiển và chứng minh/kiểm tra invariant. |
-| “Bốn lõi luôn cho speedup bốn lần.” | Có phần tuần tự và overhead. | Dùng Amdahl và đo thực tế. |
-| “Throughput cao thì latency luôn thấp.” | Queue và tranh chấp có thể làm p99 tăng. | Đo cả throughput, latency và error rate. |
-| “Data parallelism có thể gộp kết quả theo mọi thứ tự.” | Nhiều phép gộp không kết hợp/giao hoán. | Chứng minh quy tắc gộp. |
-| “Hàng đợi message tự bảo đảm exactly-once.” | Retry/lỗi mạng có thể tạo trùng. | Xác định delivery guarantee và deduplication. |
-| “Có nhiều máy thì sẽ hoàn thành nhanh hơn.” | Có thêm lỗi mạng/đồng bộ và bottleneck chung. | Phân tán chỉ khi lợi ích vượt chi phí. |
-| “Responsive đồng nghĩa fast.” | Một task tính lâu có thể nhường loop thường xuyên, UI mượt nhưng hoàn tất chậm. | Đo độ phản hồi và thời gian hoàn tất riêng. |
+| "Concurrency and parallelism are synonyms." | Concurrency can be interleaved; parallelism is simultaneous execution. | Separate the ability to progress many tasks from truly running at the same instant. |
+| "One core cannot have concurrency." | A scheduler/event loop can interleave tasks. | One core can be concurrent without CPU parallelism at the same instant. |
+| "Many threads mean many cores." | Threads are contexts; cores are resources. | The OS can schedule many threads on a single core. |
+| "Many coroutines mean many threads." | Coroutines are usually scheduled inside an event loop. | Tasks/coroutines do not create threads on their own. |
+| "Putting `async` on a function makes CPU run faster." | CPU-heavy functions can block the loop. | Async helps with nonblocking waits and coordination. |
+| "Two consecutive `await`s definitely run concurrently." | The second call may only start after the first returns. | Launch independent tasks properly before awaiting results. |
+| "A single-threaded event loop has no races." | Interleaving across `await` can cause lost updates. | Protect invariants and yield points. |
+| "The GIL guarantees all operations on shared variables are atomic." | The GIL is not a business synchronization contract. | Use appropriate locks/ownership or transactions. |
+| "No Python threads can ever run in parallel." | Native code, different implementations, and free-threaded builds can differ. | Identify the exact interpreter/build and workload. |
+| "A process pool is always faster than a loop." | IPC, startup, and merging can exceed compute cost. | Benchmark with sufficiently large workloads. |
+| "A thread pool completes in submission order." | The scheduler can finish tasks out of order. | Distinguish completion order from API result order. |
+| "More workers will always make the DB faster." | DB pools/locks/query capacity are finite. | Bound concurrency and optimize the bottleneck. |
+| "Unbounded queues are good because no requests are dropped." | Memory and latency can grow without bound. | Use admission control/backpressure. |
+| "Adding a lock fixes all concurrency bugs." | Wrong lock scope, order, or hold time can still fail. | Analyze invariants, deadlocks, and ownership. |
+| "Atomic increment guarantees non-negative stock." | Two atomic decrements can still reach -1. | Use conditional check-and-update in the same boundary. |
+| "A lock in process A protects process B too." | Not the same synchronization object. | Synchronize at the exact shared scope. |
+| "Cancelling a task makes external side effects vanish." | The DB/network may have already received the request. | Cleanup, transactions, and idempotency. |
+| "No races in 100 test runs means the code is safe." | Buggy schedules can be rare and hard to trigger. | Use controlled schedule tests and invariant proofs/checks. |
+| "Four cores always yield 4× speedup." | Serial fractions and overhead exist. | Apply Amdahl's law and measure in practice. |
+| "High throughput always means low latency." | Queues and contention can inflate p99. | Measure throughput, latency, and error rate together. |
+| "Data parallelism can merge results in any order." | Many reductions are neither associative nor commutative. | Prove the merge rules. |
+| "Message queues automatically guarantee exactly-once." | Retries/network failures can cause duplicates. | Specify delivery guarantees and deduplication. |
+| "More machines always finish faster." | Network/sync overhead and shared bottlenecks add cost. | Distribute only when benefits outweigh costs. |
+| "Responsive means fast." | A long computation yielding frequently keeps UI smooth yet finishes slowly. | Measure responsiveness and completion time separately. |
 
-## 29. Bài tập thực hành có hướng giải
+## 29. Practice Exercises with Solutions
 
-### Bài 1 — Xen kẽ hay song song?
+### Exercise 1 — Interleaved or Parallel?
 
-Một CPU một lõi chạy:
+A single-core CPU runs:
 
 ```text
 t1: A; t2: B; t3: A; t4: B
 ```
 
-Hỏi hai tác vụ có **concurrency**, **parallelism** hay cả hai?
+Do the two tasks have **concurrency**, **parallelism**, or both?
 
-**Đáp án:** có concurrency do hai tác vụ xen kẽ cùng tiến triển trong một khoảng thời gian; không có parallel execution của A và B trên một lõi ở cùng thời điểm theo mô hình này.
+**Answer:** they have concurrency because both tasks interleave and progress over a time interval; there is no parallel execution of A and B on one core at the same instant under this model.
 
-### Bài 2 — Hai lõi cùng chạy
+### Exercise 2 — Two Cores Running Together
 
-Máy có hai lõi: lõi 0 chạy A, lõi 1 chạy B trong cùng khoảng 10 ms. Đây là dạng gì?
+A machine has two cores: core 0 runs A, core 1 runs B during the same 10 ms window. What form is this?
 
-**Đáp án:** có parallelism thực sự và có thể tổ chức A/B như các tác vụ concurrent. Điều này chưa chứng minh tổng thời gian của A/B giảm đúng hai lần, vì còn phụ thuộc tải/bộ nhớ.
+**Answer:** true parallelism, and A/B can be organized as concurrent tasks. This does not prove total time of A/B drops by exactly half, as it still depends on load/memory.
 
-### Bài 3 — Chờ I/O có thể chồng lấn
+### Exercise 3 — Does Waiting for I/O Overlap?
 
-Ba request độc lập lần lượt cần 100 ms, 150 ms, 120 ms thời gian chờ mạng. Giả sử không có tính toán đáng kể, không có tranh chấp/overhead và có thể khởi động cả ba cùng lúc. Hãy ước lượng:
+Three independent requests take 100 ms, 150 ms, and 120 ms of network wait time respectively. Assume negligible computation, no contention/overhead, and all three can start at once. Estimate:
 
-- Chạy lần lượt.
-- Chạy concurrent rồi chờ tất cả.
+- Running sequentially.
+- Running concurrently and waiting for all.
 
-**Đáp án định hướng:** tuần tự gần 370 ms; concurrent lý tưởng gần 150 ms, tức thời gian chờ dài nhất. Không nên lấy mô hình lý tưởng làm SLA thực tế của một server.
+**Guided Answer:** sequential is near 370 ms; ideal concurrent is near 150 ms, the longest wait time. Do not treat the idealized model as a real server SLA.
 
-### Bài 4 — Nhiều thread nhưng một lõi
+### Exercise 4 — Many Threads on One Core
 
-Một chương trình có 20 thread CPU-bound trên máy chỉ được cấp một lõi CPU. Có thể khẳng định tính toán nhanh hơn 20 lần không?
+A program has 20 CPU-bound threads on a machine allocated only one CPU core. Can we claim computation is 20× faster?
 
-**Đáp án:** không. Các thread chia sẻ nguồn lực CPU; context switching còn có overhead. Cần đo, và tìm cơ hội dùng nhiều lõi thật nếu workload cho phép.
+**Answer:** no. Threads share CPU resources; context switching adds overhead. Measure, and look for ways to use multiple real cores if the workload allows.
 
-### Bài 5 — Nhận diện I/O-bound
+### Exercise 5 — Identifying I/O-Bound
 
-Tác vụ A dành 95% thời gian chờ DB. Tác vụ B dành 95% thời gian tính toán trong vòng lặp. Tác vụ nào thường hưởng lợi từ việc chồng lấn nhiều yêu cầu chờ?
+Task A spends 95% of its time waiting on the DB. Task B spends 95% of its time computing in a loop. Which task generally benefits from overlapping many waiting requests?
 
-**Đáp án:** A là ứng viên I/O concurrency rõ hơn; B muốn tăng tốc thường cần parallel CPU hoặc thuật toán tốt hơn, tùy môi trường và khả năng chia việc.
+**Answer:** A is the clearer candidate for I/O concurrency; speeding up B generally requires parallel CPU or a better algorithm, depending on environment and divisibility.
 
-### Bài 6 — Một task không phải một thread
+### Exercise 6 — A Task Is Not a Thread
 
-Server có 10.000 coroutine đang chờ socket, nhưng event loop chính chạy trên một thread. Có nhất thiết tồn tại 10.000 OS threads không?
+A server has 10,000 coroutines waiting on sockets, while the main event loop runs on one thread. Must there exist 10,000 OS threads?
 
-**Đáp án:** không. Coroutine/task là đơn vị logic, có thể được điều phối trong một số ít thread. Số connection và bộ nhớ vẫn là nguồn lực cần quản lý.
+**Answer:** no. Coroutines/tasks are logical units that can be scheduled across a small number of threads. Connection counts and memory remain resources to manage.
 
-### Bài 7 — Hai `await` có đồng thời không?
+### Exercise 7 — Are Two `await`s Concurrent?
 
 ```python
 async def f():
@@ -1576,11 +1576,11 @@ async def f():
     return a, b
 ```
 
-Giả sử `fetch` trả kết quả sau khi chờ mạng. Hai fetch trên đã được bắt đầu đồng thời chưa?
+Suppose `fetch` returns after waiting on the network. Have the two fetches been started concurrently?
 
-**Đáp án:** chưa; lời gọi B chỉ được thực hiện khi lời gọi A hoàn tất. Muốn chồng lấn, phải tạo/điều phối cả hai trước khi đợi từng kết quả, ví dụ dùng `asyncio.gather` cho thao tác độc lập.
+**Answer:** no; call B only executes once call A finishes. To overlap them, both must be created/scheduled before awaiting individual results, e.g., using `asyncio.gather` for independent operations.
 
-### Bài 8 — `async` nhưng blocking
+### Exercise 8 — `async` Yet Blocking
 
 ```python
 import time
@@ -1590,260 +1590,260 @@ async def f():
     time.sleep(0.5)
 ```
 
-Vì sao hàm có thể làm event loop không phản hồi?
+Why can this function make the event loop unresponsive?
 
-**Đáp án:** `time.sleep` chặn thread đang thực thi. Từ khóa `async` không tự chuyển mọi blocking call sang nonblocking. Dùng API async tương ứng, ví dụ `await asyncio.sleep` cho timer mô phỏng.
+**Answer:** `time.sleep` blocks the executing thread. The `async` keyword does not automatically turn blocking calls into nonblocking ones. Use the corresponding async API, e.g., `await asyncio.sleep` for simulated timers.
 
-### Bài 9 — Chọn thread hay process
+### Exercise 9 — Choosing Threads or Processes
 
-Một ứng dụng có hai loại việc:
+An application has two types of work:
 
-1. Đọc nhiều URL qua thư viện HTTP blocking.
-2. Tính thống kê CPU-bound bằng Python thuần trên nhiều khối dữ liệu rất lớn trong bản CPython có GIL.
+1. Reading many URLs via a blocking HTTP library.
+2. Computing pure-Python CPU-bound statistics on many very large data chunks in a CPython build with a GIL.
 
-Hãy chọn hướng thực thi cần thử nghiệm.
+Choose execution approaches to test.
 
-**Hướng giải:** (1) cân nhắc thread pool với concurrency giới hạn; (2) cân nhắc process pool hoặc native computation thích hợp để dùng nhiều lõi. Đo overhead và tốc độ thực, đặc biệt chi phí chuyển dữ liệu.
+**Guided Solution:** (1) consider a thread pool with bounded concurrency; (2) consider a process pool or suitable native computation to use multiple cores. Measure overhead and real speed, especially data transfer costs.
 
-### Bài 10 — GIL có phải lock ứng dụng?
+### Exercise 10 — Is the GIL an Application Lock?
 
-Hai thread trên CPython có GIL cùng thực hiện:
+Two threads on CPython with a GIL execute:
 
 ```python
 old = shared["count"]
 shared["count"] = old + 1
 ```
 
-Có được tuyên bố luôn không xảy ra lost update vì GIL?
+Can we claim lost updates never happen because of the GIL?
 
-**Đáp án:** không. Đó là **chuỗi thao tác**, không có bảo đảm atomic cho toàn bộ read–modify–write. Hãy dùng lock/atomic theo yêu cầu, hoặc thiết kế owner duy nhất.
+**Answer:** no. That is a **sequence of operations**, with no atomicity guarantee for the whole read–modify–write. Use a lock/atomic as required, or design a single owner.
 
-### Bài 11 — Tái hiện race bằng Barrier
+### Exercise 11 — Reproducing a Race with a Barrier
 
-Trong ví dụ mục 13, hai thread cùng đọc `count=0`, rồi đợi Barrier và ghi `old+1`. Giá trị cuối là bao nhiêu?
+In the Section 13 example, two threads read `count=0`, wait on the Barrier, and write `old+1`. What is the final value?
 
-**Đáp án:** bằng 1. Hai worker đã đọc cùng giá trị cũ rồi cùng ghi 1; đây là lỗi mất cập nhật được tạo **có chủ đích**. Sau khi dùng lock bao cả đọc và ghi, kết quả mong đợi là 2.
+**Answer:** 1. Both workers read the same old value and both wrote 1; this is an **intentionally induced** lost update bug. After wrapping both read and write in a lock, the expected result is 2.
 
-### Bài 12 — Barrier và deadlock
+### Exercise 12 — Barrier and Deadlock
 
-Một thread pool có `max_workers=1`, nhưng task đầu gọi `Barrier(2).wait()` rồi task thứ hai nằm trong queue. Chuyện gì có thể xảy ra?
+A thread pool has `max_workers=1`, while the first task calls `Barrier(2).wait()` and the second task sits in the queue. What can happen?
 
-**Đáp án:** task đầu chờ bên thứ hai, nhưng pool không còn worker để chạy bên thứ hai; có thể kẹt vô thời hạn nếu không có timeout/cơ chế hủy. Cần đủ workers cho các bên tham gia hoặc thiết kế lại đồng bộ.
+**Answer:** the first task waits for the second party, yet the pool has no worker left to run the second task; it can hang indefinitely without a timeout/cancellation mechanism. Ensure enough workers for all participants or redesign synchronization.
 
-### Bài 13 — Đọc–sửa–ghi cần bao một vùng tới hạn
+### Exercise 13 — Read–Modify–Write Needs One Critical Section
 
-Với `balance=10`, hai task lần lượt rút 7. Tại sao lock chỉ bao quanh phép **gán** `balance = new` là chưa đủ?
+With `balance=10`, two tasks attempt to withdraw 7. Why is locking only around the assignment `balance = new` insufficient?
 
-**Hướng giải:** cả hai có thể đọc 10 và cùng kết luận đủ tiền trước khi gán. Phải bảo vệ **cùng lúc điều kiện kiểm tra và cập nhật** hoặc dùng transaction ở nguồn trạng thái.
+**Guided Solution:** both can read 10 and both conclude there are sufficient funds before assigning. You must protect **both the check condition and the update together**, or use a transaction at the state source.
 
-### Bài 14 — Atomic decrement vẫn có thể âm
+### Exercise 14 — Atomic Decrement Can Still Go Negative
 
-Kho còn 1, hai tác vụ cùng thực hiện atomic decrement một đơn vị. Có thể có kết quả cuối -1 không?
+Stock is 1; two tasks both execute an atomic decrement of one unit. Can the final result be -1?
 
-**Đáp án:** có nếu không có điều kiện chặn phép trừ khi tồn kho không đủ. Atomicity của phép trừ ngăn lost update nhưng không tự bảo vệ invariant `available >= 0`.
+**Answer:** yes, if there is no condition blocking the decrement when stock is insufficient. Atomicity of subtraction prevents lost updates but does not automatically protect the invariant `available >= 0`.
 
-### Bài 15 — Local lock với nhiều process
+### Exercise 15 — Local Locks with Multiple Processes
 
-Server chạy bốn process, mỗi process có biến `lock = threading.Lock()` riêng. Cả bốn process cập nhật cùng một bảng DB. Lock ấy có ngăn các process khác ghi đồng thời không?
+A server runs four processes, each with its own `lock = threading.Lock()` variable. All four processes update the same DB table. Do those locks prevent other processes from writing concurrently?
 
-**Đáp án:** không. Các lock nằm ở những address space khác nhau, không tự phối hợp trên DB. Cần cơ chế transaction/locking ở DB hoặc phối hợp chung được thiết kế phù hợp.
+**Answer:** no. Locks reside in separate address spaces and do not coordinate on the DB. Use DB transactions/locking or an appropriately designed shared coordinator.
 
-### Bài 16 — Deadlock vì thứ tự nhận khóa
+### Exercise 16 — Deadlock from Lock Ordering
 
-Task A giữ X, chờ Y; Task B giữ Y, chờ X. Hãy đề xuất một quy tắc giảm nguy cơ.
+Task A holds X and waits for Y; Task B holds Y and waits for X. Propose a rule to reduce the risk.
 
-**Đáp án:** quy định mọi task muốn giữ cả hai phải nhận X trước rồi Y; khi tất cả tuân thủ, loại bỏ vòng chờ do thứ tự khóa trái ngược trong kịch bản này. Những deadlock khác vẫn có thể tồn tại nếu còn nhiều tài nguyên/đường chờ.
+**Answer:** mandate that every task needing both must acquire X before Y; when all follow this rule, circular waits from reversed lock order in this scenario are eliminated. Other deadlocks can still exist if other resources/wait paths remain.
 
-### Bài 17 — Starvation và fairness
+### Exercise 17 — Starvation and Fairness
 
-Scheduler luôn ưu tiên request loại VIP. Request thường liên tục nằm trong queue mà không được xử lý vì request VIP đến không ngừng. Đây là gì?
+A scheduler always prioritizes VIP requests. Normal requests keep sitting in the queue unserved because VIP requests arrive nonstop. What is this?
 
-**Đáp án:** **starvation**. Có thể dùng quota, aging, weighted fair scheduling hoặc policy tương ứng nếu cần đảm bảo thời gian phục vụ cho lớp request thường.
+**Answer:** **starvation**. Quotas, aging, weighted fair scheduling, or an appropriate policy can be used if service times must be guaranteed for normal requests.
 
-### Bài 18 — Livelock khác deadlock
+### Exercise 18 — Livelock vs. Deadlock
 
-Hai worker luôn phát hiện xung đột, đồng thời retry rồi lại va vào nhau; CPU hoạt động liên tục nhưng không hoàn tất công việc. Đây là lỗi gì?
+Two workers always detect contention, simultaneously retry, and collide again; CPU stays busy without finishing work. What bug is this?
 
-**Đáp án:** **livelock**. Khác deadlock ở chỗ vẫn có các bước hành động nhưng không có tiến triển hữu ích. Có thể cân nhắc backoff, chọn leader hoặc sắp thứ tự giao thức.
+**Answer:** **livelock**. It differs from deadlock in that actions keep happening without useful progress. Backoff, leader selection, or protocol ordering may be considered.
 
-### Bài 19 — Message queue không tự đảm bảo chính xác một lần
+### Exercise 19 — Message Queues Do Not Guarantee Exactly-Once
 
-Một worker xử lý message “tăng tồn kho lên 1” rồi mất kết nối trước khi broker nhận ACK. Broker gửi lại message. Rủi ro?
+A worker processes an "increment stock by 1" message and loses connection before the broker receives ACK. The broker redelivers the message. What is the risk?
 
-**Đáp án:** tăng tồn kho hai lần. Cần xử lý duplicate với message/request ID, idempotency hoặc transaction gắn với trạng thái đã xử lý theo thiết kế.
+**Answer:** incrementing stock twice. Handle duplicates using message/request IDs, idempotency, or transactions tied to processed state per design.
 
-### Bài 20 — Queue có giới hạn
+### Exercise 20 — Bounded Queues
 
-Producer gửi 100 việc/giây, consumer hoàn tất ổn định 80 việc/giây. Nếu không hạn chế nhận, hàng đợi có xu hướng gì?
+A producer sends 100 jobs/sec; a consumer steadily finishes 80 jobs/sec. Without intake limits, what trend does the queue exhibit?
 
-**Đáp án:** tăng trung bình khoảng 20 việc/giây trong mô hình ổn định đơn giản, nên latency và bộ nhớ chờ tăng theo thời gian. Cần giảm tốc producer, tăng năng lực thực hoặc áp backpressure/admission control.
+**Answer:** it grows by about 20 jobs/sec on average in the simple steady model, so latency and waiting memory grow over time. Slow down the producer, increase real capacity, or apply backpressure/admission control.
 
-### Bài 21 — Semaphore giới hạn điều gì?
+### Exercise 21 — What Does a Semaphore Limit?
 
-Trong `asyncio`, năm coroutine cùng được tạo và dùng chung `asyncio.Semaphore(2)` bao quanh đoạn gọi DB. Semaphore giới hạn cái gì?
+In `asyncio`, five coroutines are created and share `asyncio.Semaphore(2)` around a DB call. What does the semaphore limit?
 
-**Đáp án:** tối đa hai coroutine **đồng thời vào đoạn được bảo vệ**. Nó không tự giới hạn tổng số coroutine đã được tạo hoặc độ dài queue phía trước; phải kiểm soát admission riêng.
+**Answer:** at most two coroutines **simultaneously inside the protected section**. It does not limit total created coroutines or queue length ahead of it; admission must be controlled separately.
 
-### Bài 22 — Cancellation có rollback DB không?
+### Exercise 22 — Does Cancellation Roll Back the DB?
 
-Client HTTP ngắt kết nối trong khi server đã gửi lệnh commit DB. Coroutine xử lý request bị hủy. Có được kết luận transaction đã rollback không?
+An HTTP client disconnects while the server has already sent a DB commit command. The request-handling coroutine is cancelled. Can we conclude the transaction rolled back?
 
-**Đáp án:** không. DB có thể đã commit hoặc vẫn đang xử lý; kết quả phía client có thể **không chắc chắn**. Cần chính sách truy vấn trạng thái, idempotency key, transaction handling và cleanup.
+**Answer:** no. The DB may have committed or still be processing; client-side outcome may be **uncertain**. Status query policies, idempotency keys, transaction handling, and cleanup are needed.
 
-### Bài 23 — Độ tăng tốc Amdahl
+### Exercise 23 — Amdahl Speedup
 
-Một chương trình có 20% thời gian tuần tự và 80% có thể tăng tốc tuyến tính lý tưởng. Dùng bốn đơn vị tính toán, speedup lý tưởng bao nhiêu?
+A program has 20% sequential time and 80% ideally linearly speedable work. With four compute units, what is the ideal speedup?
 
-**Hướng giải:**
+**Guided Solution:**
 
 \[
-S(4)=\frac{1}{0{,}2+0{,}8/4}=2{,}5.
+S(4)=\frac{1}{0.2+0.8/4}=2.5.
 \]
 
-Không đạt 4 vì phần tuần tự. Đây là mô hình lý tưởng không tính overhead.
+It does not reach 4 because of the serial fraction. This is an idealized model ignoring overhead.
 
-### Bài 24 — Giới hạn Amdahl
+### Exercise 24 — Amdahl Limit
 
-Trong bài 23, nếu tăng số worker rất lớn, speedup có thể vượt 5 lần theo mô hình Amdahl cho workload cố định không?
+In Exercise 23, if the worker count grows very large, can speedup exceed 5× under Amdahl's model for a fixed workload?
 
-**Đáp án:** không. Phần tuần tự \(s=0{,}2\) tạo giới hạn \(1/s=5\). Muốn vượt cần thay thuật toán, giảm phần tuần tự hoặc thay giả định về workload.
+**Answer:** no. The serial portion \(s=0.2\) imposes a limit of \(1/s=5\). Exceeding it requires changing the algorithm, reducing the serial portion, or changing workload assumptions.
 
-### Bài 25 — Hiệu suất song song
+### Exercise 25 — Parallel Efficiency
 
-Chương trình có thời gian tuần tự 10 giây, thời gian trên bốn lõi 4 giây. Speedup và efficiency theo định nghĩa bằng bao nhiêu?
+A program takes 10 seconds sequentially and 4 seconds on four cores. What are speedup and efficiency by definition?
 
-**Đáp án:** speedup \(10/4=2{,}5\); efficiency \(2{,}5/4=0{,}625\), tức 62,5%. Chỉ số này không tự chỉ rõ overhead nằm ở đâu.
+**Answer:** speedup \(10/4=2.5\); efficiency \(2.5/4=0.625\), or 62.5%. This metric alone does not pinpoint where overhead resides.
 
-### Bài 26 — Little's law
+### Exercise 26 — Little's Law
 
-Một hệ ở trạng thái ổn định hoàn tất trung bình 100 request/giây, mỗi request ở trong hệ thống 0,2 giây. Số request trung bình đang ở trong hệ thống là bao nhiêu?
+A steady-state system completes an average of 100 requests/sec, with each request staying in the system 0.2 seconds. What is the average number of requests in the system?
 
-**Đáp án:** \(L=\lambda W=100\times0{,}2=20\). Đây là **trung bình dài hạn** theo giả định phù hợp, không phải một con số đúng ở mọi thời điểm.
+**Answer:** \(L=\lambda W=100\times0.2=20\). This is a **long-term average** under appropriate assumptions, not an exact count at every instant.
 
-### Bài 27 — Tăng concurrency khi DB đã bão hòa
+### Exercise 27 — Increasing Concurrency When DB Is Saturated
 
-DB đang đạt ngưỡng 100 truy vấn/giây; bạn tăng số request in-flight từ 100 lên 5.000. Điều gì có thể xảy ra?
+A DB is at its 100 queries/sec limit; you increase in-flight requests from 100 to 5,000. What can happen?
 
-**Hướng giải:** throughput có thể không tăng đáng kể; độ dài queue, memory, contention, timeout và p99 có thể tăng. Cần giới hạn tải, tối ưu query/index hoặc mở rộng năng lực của bottleneck.
+**Guided Solution:** throughput may not increase significantly; queue depth, memory, contention, timeouts, and p99 may spike. Load limiting, query/index optimization, or scaling the bottleneck capacity is needed.
 
-### Bài 28 — Task parallelism và data parallelism
+### Exercise 28 — Task Parallelism and Data Parallelism
 
-Phân loại:
+Classify:
 
-- Gọi đồng thời dịch vụ danh tính và dịch vụ kiểm tra sách.
-- Chia một bảng lớn thành tám khối, cùng tính tổng mỗi khối rồi gộp.
+- Concurrently calling an identity service and a book-check service.
+- Splitting a large table into eight chunks, summing each chunk together, then merging.
 
-**Đáp án:** trường hợp đầu là **task-level concurrency/parallelism** của hai việc khác chức năng; trường hợp sau là **data parallelism**. Cả hai chỉ thực sự song song CPU khi được thực thi trên những đơn vị tính toán cùng lúc.
+**Answer:** the first is **task-level concurrency/parallelism** across two distinct functions; the second is **data parallelism**. Both only achieve true CPU parallelism when executed across compute units simultaneously.
 
-### Bài 29 — Phép gộp không kết hợp
+### Exercise 29 — Non-Associative Merge Operation
 
-Một pipeline chia dãy số rồi dùng phép trừ để gộp kết quả theo dấu ngoặc tùy ý. Có đảm bảo bằng tính chất của phép trừ không?
+A pipeline splits a number sequence and uses subtraction to merge results under arbitrary parenthesization. Is this guaranteed correct by properties of subtraction?
 
-**Đáp án:** không, vì phép trừ không kết hợp. Ví dụ \((10-3)-2=5\) khác \(10-(3-2)=9\). Phải phát biểu đúng quy tắc gộp và giữ thứ tự/nhóm theo đặc tả.
+**Answer:** no, because subtraction is not associative. For instance, \((10-3)-2=5\) differs from \(10-(3-2)=9\). Merging rules must be specified correctly and ordering/grouping preserved per spec.
 
-### Bài 30 — Song song hóa tính median
+### Exercise 30 — Parallelizing Median Calculation
 
-Bạn tính median từng khối dữ liệu rồi lấy trung bình các median làm median toàn cục. Có đúng với mọi dữ liệu không?
+You compute medians of individual chunks and average those chunk medians as the global median. Is this valid for all datasets?
 
-**Đáp án:** không. Median không thể gộp bằng phép trung bình median từng khối trong mọi trường hợp; cần thuật toán và thông tin phù hợp để tính median toàn cục.
+**Answer:** no. Medians cannot be merged by averaging chunk medians in general; appropriate algorithms and sufficient information are required to compute a global median.
 
-### Bài 31 — Worker bị lỗi một phần trong hệ phân tán
+### Exercise 31 — Partial Worker Failure in Distributed Systems
 
-Worker A báo đã hoàn tất, worker B mất mạng trước khi trả kết quả. Coordinator có được giả định B chưa xử lý gì để retry mà không kiểm tra không?
+Worker A reports completion; worker B loses network connectivity before returning its result. Can the coordinator assume B processed nothing and retry without checking?
 
-**Đáp án:** không. B có thể đã xử lý xong nhưng mất response. Nếu có tác dụng phụ, retry phải dựa trên idempotency, định danh job, trạng thái đã commit hoặc giao thức khôi phục.
+**Answer:** no. B may have finished processing and lost the response. If side effects exist, retries must rely on idempotency, job identifiers, committed status checks, or recovery protocols.
 
-### Bài 32 — Thời gian hoàn tất và khả năng phản hồi
+### Exercise 32 — Completion Time vs. Responsiveness
 
-Một ứng dụng chia tính toán dài thành nhiều đoạn rồi thường xuyên nhường event loop cho UI. Tổng thời gian tính toán không giảm, nhưng giao diện mượt hơn. Đó là lợi ích của gì?
+An application splits a long computation into many segments and frequently yields the event loop to the UI. Total compute time does not decrease, yet the UI is smoother. What is this a benefit of?
 
-**Đáp án:** **concurrency/cooperative scheduling** giúp khả năng phản hồi. Không cần có CPU parallelism; rút ngắn thời gian hoàn tất phải đo riêng.
+**Answer:** **concurrency/cooperative scheduling** helping responsiveness. CPU parallelism is not required; reducing completion time must be measured separately.
 
-### Bài 33 — Khi nào chọn tuần tự?
+### Exercise 33 — When to Choose Sequential?
 
-Một hàm chỉ cộng 100 số nguyên trong bộ nhớ, không gọi I/O, không có deadline chặt và không cần thực hiện nhiều việc khác. Có nhất thiết dùng process pool?
+A function just sums 100 integers in memory, performs no I/O, has no tight deadline, and has nothing else to do concurrently. Must you use a process pool?
 
-**Đáp án:** không. Overhead khởi tạo/gửi việc/gộp có thể lớn hơn chính phép cộng. Cách tuần tự đơn giản thường phù hợp; chỉ tối ưu sau khi đo.
+**Answer:** no. Initialization/dispatch/merge overhead may exceed the addition itself. Simple sequential execution is usually appropriate; optimize only after measuring.
 
-### Bài 34 — Thread pool có làm các side effect theo thứ tự input?
+### Exercise 34 — Does a Thread Pool Run Side Effects in Input Order?
 
-`ThreadPoolExecutor.map` được gọi với A, B, C; mỗi hàm ghi một dòng vào file hoặc một list chung. Có cam kết side effect luôn xảy ra A→B→C không?
+`ThreadPoolExecutor.map` is called with A, B, C; each function writes a line to a file or a shared list. Is it guaranteed side effects always occur A→B→C?
 
-**Đáp án:** không. API có thể **trả kết quả** theo thứ tự input nhưng không bắt buộc tác vụ thực thi/hoàn tất theo thứ tự đó. Nếu cần thứ tự ghi, phải có owner hoặc cơ chế ghi tuần tự rõ.
+**Answer:** no. The API can **return results** in input order without forcing tasks to execute/finish in that order. If write order is required, use an explicit owner or sequential write mechanism.
 
-### Bài 35 — Lựa chọn mức song song CPU
+### Exercise 35 — Choosing CPU Parallelism Level
 
-Một máy có 8 logical CPUs, nhưng tiến trình bị container giới hạn 2 CPU. Có nên mặc định khởi động 8 process CPU-bound và kỳ vọng speedup 8 lần?
+A machine has 8 logical CPUs, but the process is limited by its container to 2 CPUs. Should you default to starting 8 CPU-bound processes expecting an 8× speedup?
 
-**Đáp án:** không. Cần xét **CPU quota/affinity thực sự**, SMT, memory bandwidth và workload. Dùng phép đo và giới hạn worker phù hợp thay vì chỉ đọc số lõi logic của máy vật lý.
+**Answer:** no. Consider **actual CPU quota/affinity**, SMT, memory bandwidth, and workload. Use measurements and appropriate worker caps rather than reading only host logical core count.
 
-### Bài 36 — Priority inversion
+### Exercise 36 — Priority Inversion
 
-Task ưu tiên cao chờ một mutex do task ưu tiên thấp giữ; task trung bình luôn chạy làm task thấp khó được CPU. Hãy đặt tên hiện tượng.
+A high-priority task waits on a mutex held by a low-priority task; a medium-priority task keeps running and starves the low-priority task of CPU. Name this phenomenon.
 
-**Đáp án:** **priority inversion**. Có thể cân nhắc priority inheritance hoặc chính sách đồng bộ phù hợp nếu runtime/OS hỗ trợ; không tự giải quyết chỉ bằng cách tăng concurrency.
+**Answer:** **priority inversion**. Priority inheritance or suitable synchronization policies can be considered if supported by the runtime/OS; it is not solved automatically by increasing concurrency.
 
-### Bài 37 — Functional core có giúp concurrency không?
+### Exercise 37 — Does a Functional Core Help Concurrency?
 
-Hai worker độc lập tính phí bằng một hàm thuần nhận đối số bất biến. Vì sao thường dễ chia việc hơn một hàm sửa biến global?
+Two independent workers calculate fees using a pure function taking immutable arguments. Why is this typically easier to split than a function mutating global variables?
 
-**Hướng giải:** không có shared mutable state cần phối hợp trong lõi tính toán; kết quả phụ thuộc đầu vào nên dễ chạy độc lập, thử lại hoặc kiểm thử. Tuy nhiên các worker ghi cùng DB vẫn phải bảo vệ transaction.
+**Guided Solution:** there is no shared mutable state needing coordination inside the compute core; outputs depend only on inputs, making tasks easy to run independently, retry, or test. Still, workers writing to the same DB must protect transactions.
 
-### Bài 38 — Phân loại bốn biện pháp
+### Exercise 38 — Classifying Four Measures
 
-Ghép biện pháp với mục tiêu chính:
+Match each measure to its primary goal:
 
-1. Tạo nhiều coroutine để chờ nhiều HTTP request.
-2. Chia tập dữ liệu thành nhiều khối CPU trên nhiều lõi.
-3. Dùng `UPDATE ... WHERE available >= quantity` trong transaction.
-4. Giới hạn queue 500 phần tử và trả lỗi khi quá tải.
+1. Create multiple coroutines to wait on multiple HTTP requests.
+2. Split a dataset across CPU chunks on multiple cores.
+3. Use `UPDATE ... WHERE available >= quantity` inside a transaction.
+4. Bound a queue to 500 items and return errors on overload.
 
-**Đáp án:** (1) I/O concurrency; (2) CPU parallelism; (3) **bảo vệ bất biến dữ liệu** ở DB; (4) **backpressure/admission control**. Bốn biện pháp bổ trợ nhau chứ không thay thế nhau.
+**Answer:** (1) I/O concurrency; (2) CPU parallelism; (3) **protecting data invariants** in the DB; (4) **backpressure/admission control**. The four measures complement rather than replace each other.
 
-## 30. Bảng kiểm triển khai
+## 30. Implementation Checklist
 
-| Câu hỏi | Tiêu chí cần đạt |
+| Question | Criterion to meet |
 | --- | --- |
-| Mục tiêu chính của concurrency đã rõ chưa? | Biết cần giữ responsive, che giấu I/O hay nhận nhiều công việc đang chờ. |
-| Mục tiêu chính của parallelism đã rõ chưa? | Biết cần thêm năng lực CPU và phần việc có thể chia độc lập. |
-| Có baseline tuần tự không? | Đã có thời gian, kết quả đúng, input và điều kiện đo. |
-| Đã xác định bottleneck chưa? | Phân biệt CPU, network, disk, DB, lock và queue. |
-| Mô hình task/thread/process/coroutine có đúng không? | Không suy một task tương ứng một lõi/thread. |
-| Số lõi thực được cấp có biết không? | Xét CPU quota, affinity, SMT và tải chung. |
-| Mã I/O có thật sự nonblocking không? | Không đặt blocking call vào loop rồi nghĩ nó sẽ nhường. |
-| Task phụ thuộc có được chờ đúng thứ tự không? | Không chạy bước cần dữ liệu trước khi dữ liệu sẵn sàng. |
-| Shared mutable state có owner rõ không? | Có lock, atomic, message passing hoặc cách thiết kế tránh chia sẻ. |
-| Phạm vi đồng bộ có bảo vệ toàn bộ bất biến không? | Không chỉ khóa một phép gán trong read–modify–write. |
-| Có nguy cơ deadlock/livelock/starvation không? | Quy tắc lock ordering, timeout và fairness thích hợp. |
-| Có queue/in-flight limit không? | Không nhận vô hạn công việc vượt năng lực backend. |
-| Có chính sách cancellation không? | Task bị hủy phải có cleanup và xử lý tác dụng phụ ngoài hệ thống. |
-| Có quản lý task con không? | Có owner, chờ hoàn tất, xử lý lỗi theo cấu trúc. |
-| Pool DB/network có đủ và có giới hạn không? | Không tạo worker nhiều lần hơn năng lực tài nguyên. |
-| Trạng thái DB được bảo vệ ở đâu? | Transaction/conditional update/constraint đúng phạm vi tất cả writer. |
-| Có retry/idempotency không? | Không tạo tác dụng phụ trùng sau timeout hoặc mất response. |
-| Các kết quả song song có gộp đúng không? | Xét tính kết hợp, thứ tự và độ chính xác số học. |
-| Có đo throughput và latency cùng lúc không? | Quan sát median/p95/p99, queue và error rate. |
-| Có benchmark theo số worker không? | Tính cả startup/IPC tùy kịch bản, đo nhiều lần. |
-| Có kiểm thử lịch thực thi xấu không? | Dùng Barrier/kiểm thử race có điều khiển và bất biến. |
-| Có test lỗi/hủy/tải cao không? | Kiểm tra rollback, cleanup, queue đầy và client disconnect. |
-| Có giải pháp tuần tự đơn giản hơn không? | Không dùng parallelism chỉ để thêm độ phức tạp. |
+| Is the primary goal of concurrency clear? | Know whether you need responsiveness, hiding I/O, or handling many waiting tasks. |
+| Is the primary goal of parallelism clear? | Know whether you need extra CPU capacity and have independently divisible work. |
+| Is there a sequential baseline? | Have timing, verified output, inputs, and measurement conditions. |
+| Has the bottleneck been identified? | Distinguish CPU, network, disk, DB, locks, and queues. |
+| Is the task/thread/process/coroutine model accurate? | Do not assume one task equals one core/thread. |
+| Is the actual allocated core count known? | Account for CPU quota, affinity, SMT, and shared load. |
+| Is I/O code genuinely nonblocking? | Do not place blocking calls inside a loop expecting them to yield. |
+| Are dependent tasks awaited in the right order? | Do not run steps needing data before that data is ready. |
+| Does shared mutable state have a clear owner? | Use locks, atomics, message passing, or designs avoiding sharing. |
+| Does synchronization cover the whole invariant? | Do not lock only an assignment inside a read–modify–write. |
+| Are there deadlock/livelock/starvation risks? | Apply lock ordering, timeouts, and appropriate fairness rules. |
+| Are there queue/in-flight limits? | Do not accept unbounded work beyond backend capacity. |
+| Is there a cancellation policy? | Cancelled tasks must clean up and handle external side effects. |
+| Are child tasks managed? | Have an owner, await completion, and handle errors structurally. |
+| Are DB/network pools sized and bounded? | Do not spawn far more workers than resource capacity. |
+| Where is DB state protected? | Transactions/conditional updates/constraints covering all writers. |
+| Are retry/idempotency handled? | Prevent duplicate side effects after timeouts or lost responses. |
+| Are parallel results merged properly? | Check associativity, ordering, and numerical precision. |
+| Are throughput and latency measured together? | Observe median/p95/p99, queues, and error rates. |
+| Have worker counts been benchmarked? | Include startup/IPC as applicable, across multiple runs. |
+| Are bad execution schedules tested? | Use Barriers/controlled race testing and invariant checks. |
+| Are failures/cancellations/high load tested? | Check rollback, cleanup, full queues, and client disconnects. |
+| Is a simpler sequential solution sufficient? | Do not add parallelism just to add complexity. |
 
-## 31. Tổng kết
+## 31. Summary
 
-**Đồng thời** và **song song** liên quan nhưng giải quyết những câu hỏi khác nhau:
+**Concurrency** and **parallelism** are related yet solve different questions:
 
-- **Concurrency:** “Làm sao tổ chức nhiều công việc có thể tiến triển trong cùng một khoảng thời gian, nhất là khi một việc đang chờ?” Nó có thể được thực hiện bằng xen kẽ trên một lõi với thread scheduling hoặc event loop.
-- **Parallelism:** “Làm sao thực hiện nhiều phép tính thực sự cùng thời điểm trên nhiều đơn vị tính toán?” Nó phụ thuộc phần việc có thể chia, tài nguyên thực thi và chi phí phối hợp.
-- **Asynchrony:** “Làm sao bắt đầu/đợi kết quả mà không chặn không cần thiết luồng điều phối?” Đây là kỹ thuật thường hỗ trợ concurrency, **không mặc nhiên tạo song song CPU**.
+- **Concurrency:** "How do we organize multiple tasks so they can progress over the same period, especially while one is waiting?" It can be achieved via interleaving on one core with thread scheduling or an event loop.
+- **Parallelism:** "How do we execute multiple computations at the exact same instant across multiple compute units?" It depends on divisible work, execution resources, and coordination costs.
+- **Asynchrony:** "How do we initiate/await results without unnecessarily blocking the coordinating flow?" This technique often supports concurrency and **does not automatically create CPU parallelism**.
 
-Với **I/O-bound workloads**, thread pool hoặc async I/O có thể giúp chồng lấn thời gian chờ; với **CPU-bound workloads**, cần xem khả năng chia thuật toán và các worker thực sự được chạy trên nhiều lõi. Trong Python, ảnh hưởng của GIL phải được đánh giá theo **interpreter, build và thư viện** chứ không áp một khẩu quyết cho mọi môi trường.
+For **I/O-bound workloads**, thread pools or async I/O can overlap wait times; for **CPU-bound workloads**, examine algorithm divisibility and workers actually running across multiple cores. In Python, the GIL's impact must be evaluated by **interpreter, build, and libraries**, rather than applying one blanket slogan everywhere.
 
-Điểm quan trọng không kém tốc độ là **tính đúng**:
+Equally important as speed is **correctness**:
 
-- Chỉ cần **xen kẽ** đã có thể gây lost update; không cần hai lõi thực sự chạy song song.
-- Lock, atomic operation, immutable state và message passing giúp giảm rủi ro trong phạm vi phù hợp, nhưng không thay thế **transaction DB** khi nhiều process/máy cùng cập nhật nguồn trạng thái có thẩm quyền.
-- Giới hạn queue, connection pool, worker và chính sách backpressure là điều kiện để concurrency hoạt động **ổn định dưới tải**, không chỉ trong ví dụ ít request.
-- Cancellation, timeout và retry phải được kết hợp với **quyền sở hữu tài nguyên, rollback và idempotency**, bởi một thao tác bên ngoài có thể đã hoàn tất dù caller không nhận được kết quả.
-- **Amdahl** giới hạn tăng tốc khi có phần tuần tự; **Little's law** liên hệ lượng việc đang ở trong hệ thống với throughput và thời gian chờ ở hệ ổn định. Không chỉ nhìn vào số thread, số process hoặc CPU utilization để đánh giá.
+- **Interleaving** alone can cause lost updates; two cores running simultaneously are not needed.
+- Locks, atomic operations, immutable state, and message passing reduce risk within their proper scopes, yet do not replace **DB transactions** when multiple processes/machines update an authoritative source of state.
+- Queue, connection pool, and worker limits along with backpressure policies are essential for concurrency to behave **stably under load**, not only in low-request demos.
+- Cancellation, timeouts, and retries must pair with **resource ownership, rollback, and idempotency**, since an external operation may have completed even if the caller received no response.
+- **Amdahl's law** limits speedup when a serial portion exists; **Little's law** relates work in the system to throughput and wait time in a steady system. Never evaluate using thread counts, process counts, or CPU utilization alone.
 
-Khi thiết kế một chức năng, hãy tự hỏi: **“Công việc đang bị giới hạn bởi chờ I/O hay tính toán? Có những nhánh độc lập nào thực sự chồng lấn hoặc chạy song song được? Trạng thái nào được chia sẻ và ai bảo vệ bất biến? Tài nguyên/queue có giới hạn ra sao? Tôi sẽ đo độ đúng, throughput và latency như thế nào?”**. Trả lời đúng những câu hỏi ấy giúp dùng đồng thời và song song như **hai công cụ giải quyết hai nhóm vấn đề**, thay vì nhầm chúng thành một mẹo tăng tốc chung.
+When designing a feature, ask yourself: **"Is the work limited by I/O waiting or computation? Which independent branches can actually overlap or run in parallel? What state is shared and what protects invariants? How are resources/queues bounded? How will I measure correctness, throughput, and latency?"**. Answering those questions properly lets you wield concurrency and parallelism as **two tools solving two classes of problems**, rather than mistaking them for a generic speedup trick.

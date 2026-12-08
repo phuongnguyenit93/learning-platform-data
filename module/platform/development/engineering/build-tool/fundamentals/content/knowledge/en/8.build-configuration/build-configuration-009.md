@@ -1,46 +1,46 @@
-# Tránh tác dụng phụ và công việc nặng trong giai đoạn cấu hình
+# Avoiding Side Effects and Heavy Work During the Configuration Phase
 
-Một lần chạy Gradle trải qua các giai đoạn khác nhau trước khi task action thực sự được thực thi. Trong giai đoạn cấu hình (configuration phase), Gradle đọc settings và build script, áp dụng plugin, tạo mô hình project, đăng ký và cấu hình task, rồi xác định task graph cho yêu cầu hiện tại. Sau đó, ở giai đoạn thực thi (execution phase), Gradle mới chạy action của những task được chọn.
+A Gradle invocation passes through distinct phases before task actions actually execute. During the configuration phase, Gradle reads settings and build scripts, applies plugins, creates the project model, registers and configures tasks, and determines the task graph for the current request. Only afterward, during the execution phase, does Gradle run the actions of the selected tasks.
 
-Nếu build script thực hiện tải dữ liệu, quét hàng nghìn tệp, chạy tiến trình bên ngoài hoặc ghi tệp ngay trong lúc cấu hình, những công việc đó có thể xảy ra ngay cả khi task liên quan không được yêu cầu. Điều này làm build chậm, tạo ra thay đổi khó dự đoán và cản trở việc sử dụng configuration cache.
+If a build script downloads data, scans thousands of files, launches external processes, or writes files during configuration, that work may occur even when the relevant task was not requested. This slows down the build, creates unpredictable changes, and blocks use of the configuration cache.
 
-Nguyên tắc quan trọng là: **giai đoạn cấu hình dùng để mô tả công việc; task action dùng để thực hiện công việc**. Hãy giữ cấu hình nhẹ, khai báo đầu vào và đầu ra rõ ràng, sử dụng API lazy của Gradle, rồi chuyển các thao tác tốn thời gian hoặc có tác dụng phụ vào task phù hợp.
+The guiding principle is: **the configuration phase is for describing work; task actions are for performing work**. Keep configuration lightweight, declare inputs and outputs explicitly, use Gradle's lazy APIs, and move time-consuming or side-effecting operations into appropriate tasks.
 
-## 1. Phân biệt các giai đoạn của một lần chạy Gradle
+## 1. Distinguishing the Phases of a Gradle Run
 
-Một lần chạy Gradle thường có ba giai đoạn chính:
+A Gradle run generally consists of three main phases:
 
-1. **Initialization**: Gradle đọc settings, xác định root project, các subproject và included build cần tham gia.
-2. **Configuration**: Gradle đánh giá build script, áp dụng plugin, tạo và cấu hình mô hình task, rồi xác định graph cho các task được yêu cầu.
-3. **Execution**: Gradle thực thi các task action trong graph theo quan hệ phụ thuộc và thứ tự hợp lệ.
+1. **Initialization**: Gradle reads settings and identifies the root project, subprojects, and included builds participating in the run.
+2. **Configuration**: Gradle evaluates build scripts, applies plugins, creates and configures the task model, and builds the graph for the requested tasks.
+3. **Execution**: Gradle executes task actions in the graph according to valid dependencies and ordering constraints.
 
-Có thể hình dung luồng xử lý như sau:
+You can visualize the processing flow as follows:
 
 ~~~text
-Lệnh ./gradlew build
+Command ./gradlew build
         |
         v
 Initialization
-  - Đọc settings.gradle(.kts)
-  - Xác định các project
+  - Read settings.gradle(.kts)
+  - Identify projects
         |
         v
 Configuration
-  - Đánh giá build.gradle(.kts)
-  - Áp dụng plugin
-  - Đăng ký và cấu hình task
-  - Tạo task graph
+  - Evaluate build.gradle(.kts)
+  - Apply plugins
+  - Register and configure tasks
+  - Build task graph
         |
         v
 Execution
-  - Kiểm tra đầu vào/đầu ra
-  - Chạy task action cần thiết
-  - Ghi kết quả build
+  - Check inputs/outputs
+  - Run required task actions
+  - Write build results
 ~~~
 
-Build script được đánh giá trong giai đoạn cấu hình. Vì thế, một câu lệnh Kotlin hoặc Groovy đặt trực tiếp ở cấp cao nhất của build script có thể chạy mỗi lần Gradle cần cấu hình build, kể cả khi task mà người viết định phục vụ không nằm trong task graph.
+Build scripts are evaluated during the configuration phase. Consequently, a Kotlin or Groovy statement placed directly at the top level of a build script can run every time Gradle needs to configure the build, even when the task the author intended to support is not in the task graph.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 println("Configuring project")
@@ -52,79 +52,79 @@ tasks.register("hello") {
 }
 ~~~
 
-Khi chạy một task khác trong project, dòng **Configuring project** vẫn có thể xuất hiện vì nó nằm ở cấp cấu hình. Dòng **Executing hello** chỉ xuất hiện khi task **hello** được chọn và action của nó được thực thi.
+When running a different task in the project, **Configuring project** can still appear because it sits at the configuration level. **Executing hello** appears only when the **hello** task is selected and its action executes.
 
-Cần phân biệt việc Gradle tạo hoặc cấu hình một task với việc task đó thực hiện công việc. Đăng ký task trong configuration là bình thường; chạy chương trình, tải tệp hoặc ghi kết quả trong configuration mới là điều cần tránh.
+Distinguish Gradle creating or configuring a task from that task performing work. Registering tasks during configuration is normal; running programs, downloading files, or writing results during configuration is what to avoid.
 
-## 2. Tác dụng phụ trong giai đoạn cấu hình là gì?
+## 2. What Are Side Effects During the Configuration Phase?
 
-Tác dụng phụ (side effect) là thay đổi hoặc hoạt động bên ngoài mô hình cấu hình mà build script tạo ra. Một số ví dụ:
+A side effect is any external change or activity outside the configuration model produced by a build script. Examples include:
 
-- Ghi, xóa, đổi tên hoặc sửa tệp trong source tree.
-- Gọi HTTP API, truy vấn cơ sở dữ liệu hoặc tải metadata từ máy chủ.
-- Khởi chạy chương trình bên ngoài, gọi shell hoặc thực hiện lệnh hệ điều hành.
-- Quét một cây thư mục lớn rồi đọc toàn bộ nội dung tệp.
-- Tạo kết nối mạng, mở socket, khởi động thread hoặc giữ tài nguyên lâu dài.
-- Thay đổi biến môi trường, thuộc tính hệ thống hoặc trạng thái dùng chung giữa các project.
-- Thực hiện phép tính nặng hoặc phân tích dữ liệu lớn dù task liên quan chưa được yêu cầu.
+- Writing, deleting, renaming, or modifying files in the source tree.
+- Calling HTTP APIs, querying databases, or fetching metadata from a server.
+- Launching external programs, invoking shells, or executing OS commands.
+- Scanning a large directory tree and reading all file contents.
+- Opening network connections or sockets, starting threads, or holding long-lived resources.
+- Mutating environment variables, system properties, or shared cross-project state.
+- Performing heavy computations or large data parsing even though the relevant task was not requested.
 
-Không phải mọi thao tác đọc đều có hại. Đọc một thuộc tính Gradle hoặc tạo một Provider thường rất nhẹ. Vấn đề nằm ở việc thực hiện công việc tốn thời gian hoặc thay đổi trạng thái ngay khi Gradle đang cấu hình project, thay vì để công việc đó thuộc về task có đầu vào, đầu ra và thời điểm thực thi rõ ràng.
+Not every read operation is harmful. Reading a Gradle property or creating a `Provider` is usually very cheap. The problem is doing expensive work or mutating state while Gradle is configuring the project, rather than assigning that work to a task with explicit inputs, outputs, and execution timing.
 
-Ví dụ không nên đặt ở cấp cao nhất của build script:
+Examples that should not sit at the top level of a build script:
 
 ~~~kotlin
-// Không nên: ghi tệp ngay trong configuration.
+// Avoid: writing a file during configuration.
 file("build-info.txt").writeText("Build started")
 
-// Không nên: đọc toàn bộ danh sách tệp ngay trong configuration.
+// Avoid: eagerly resolving a full file list during configuration.
 val allReports = fileTree("reports").files
 
-// Không nên: chạy chương trình bên ngoài ngay trong configuration.
+// Avoid: running an external program during configuration.
 exec {
     commandLine("python", "scripts/generate.py")
 }
 ~~~
 
-Các câu lệnh trên không được gắn với một task action. Chúng có thể chạy chỉ vì Gradle đang cấu hình project, kể cả khi người dùng chỉ muốn xem task hoặc chạy một tác vụ không liên quan.
+These statements are not attached to a task action. They can execute simply because Gradle is configuring the project, even when the user only wants to inspect tasks or run an unrelated task.
 
-## 3. Vì sao công việc nặng trong configuration gây hại?
+## 3. Why Is Heavy Work During Configuration Harmful?
 
-### Làm chậm cả những lệnh không cần công việc đó
+### Slows Down Commands That Do Not Need That Work
 
-Giả sử dự án có một đoạn build script quét 20.000 tệp để tạo báo cáo, nhưng báo cáo chỉ cần khi chạy task **generateReport**. Nếu đoạn quét nằm ở cấp cao nhất, lệnh **help**, **tasks** hoặc **test** vẫn có thể phải trả chi phí quét tệp khi cấu hình project.
+Suppose a project has build script code that scans 20,000 files to build a report, yet the report is only needed when running **generateReport**. If the scan sits at the top level, commands like **help**, **tasks**, or **test** may still pay the file-scanning cost during project configuration.
 
-Nếu chuyển việc quét vào task, Gradle chỉ cần xử lý nó khi task được chọn và cần thực hiện.
+Moving the scan into a task ensures Gradle only processes it when that task is selected and needs to run.
 
-### Làm giảm hiệu quả của configuration cache
+### Reduces Configuration Cache Effectiveness
 
-Configuration cache lưu kết quả cấu hình để Gradle có thể tái sử dụng trong lần chạy phù hợp tiếp theo. Nếu build script phụ thuộc vào trạng thái bên ngoài không được khai báo hoặc thực hiện các tác dụng phụ không phù hợp, Gradle khó bảo đảm kết quả cấu hình có thể được tái sử dụng an toàn.
+The configuration cache stores configuration results so Gradle can reuse them in matching subsequent runs. If a build script depends on undeclared external state or performs improper side effects, Gradle cannot safely guarantee that the cached configuration can be reused.
 
-### Tạo hành vi khó dự đoán
+### Creates Unpredictable Behavior
 
-Một build script ghi tệp hoặc gọi dịch vụ bên ngoài trong lúc cấu hình có thể tạo ra kết quả khác nhau giữa máy phát triển, CI và các lần chạy liên tiếp. Công việc cũng có thể xảy ra nhiều lần khi Gradle cấu hình nhiều project.
+A build script that writes files or calls external services during configuration can produce varying results across developer workstations, CI, and consecutive runs. The work can also execute repeatedly when Gradle configures multiple projects.
 
-### Làm khó việc song song và cô lập project
+### Hinders Parallelism and Project Isolation
 
-Trạng thái dùng chung có thể khiến các project phụ thuộc vào thứ tự cấu hình hoặc làm các build song song can thiệp lẫn nhau. Khi build cần hỗ trợ configuration cache hoặc các cơ chế cô lập project, việc truy cập trạng thái tùy tiện càng dễ trở thành vấn đề.
+Shared mutable state can make projects depend on configuration order or cause parallel builds to interfere with each other. When a build needs to support the configuration cache or project isolation mechanisms, arbitrary state access quickly becomes problematic.
 
-### Làm sai lệch việc đo thời gian
+### Distorts Timing Measurements
 
-Nếu một thao tác nặng nằm trong configuration, thời gian cấu hình sẽ tăng lên dù task action rất nhanh. Người phát triển có thể tưởng rằng task chậm, trong khi nguyên nhân thực tế là build script đã làm quá nhiều việc trước khi task bắt đầu.
+If a heavy operation lives in configuration, configuration time rises even when task actions themselves are fast. Developers may mistakenly think a task is slow when the real culprit is the build script doing too much work before the task even begins.
 
-## 4. Chuyển công việc vào task execution
+## 4. Moving Work into Task Execution
 
-Cách xử lý phổ biến là khai báo task trong giai đoạn cấu hình, nhưng chỉ thực hiện thao tác khi task được chạy.
+The standard approach is declaring tasks during configuration while performing operations only when tasks execute.
 
-Ví dụ, muốn gọi một script để tạo tài liệu. Không chạy script trực tiếp trong build script:
+For instance, suppose you want to run a script to generate documentation. Do not invoke the script directly in the build script:
 
 ~~~kotlin
-// Không nên: script chạy ngay khi cấu hình project.
+// Avoid: script runs immediately when configuring the project.
 exec {
     commandLine("python", "scripts/generate_docs.py")
 }
 ~~~
 
-Hãy đăng ký một task:
+Register a task instead:
 
 ~~~kotlin
 tasks.register<Exec>("generateDocs") {
@@ -140,36 +140,36 @@ tasks.register<Exec>("generateDocs") {
 }
 ~~~
 
-Khi Gradle cấu hình project, nó chỉ đăng ký task và mô tả lệnh cần chạy. Tiến trình Python chỉ được khởi chạy nếu **generateDocs** được chọn trong task graph và Gradle quyết định thực thi task đó.
+When Gradle configures the project, it only registers the task and describes the command to run. The Python process is launched only if **generateDocs** is selected in the task graph and Gradle decides to execute it.
 
-Khi cần tạo tài liệu:
+When documentation needs to be generated:
 
 ~~~bash
 ./gradlew generateDocs
 ~~~
 
-Nếu chạy một task không liên quan, chẳng hạn:
+When running an unrelated task, such as:
 
 ~~~bash
 ./gradlew help
 ~~~
 
-thì Gradle không cần thực hiện script tạo tài liệu.
+Gradle does not need to run the documentation script.
 
-Trong ví dụ, **inputs.dir** và **outputs.dir** mô tả dữ liệu task đọc và kết quả task tạo. Việc khai báo này giúp Gradle theo dõi công việc tốt hơn và có cơ sở để kiểm tra tính cập nhật. Với tác vụ thực tế, hãy khai báo đầy đủ mọi đầu vào và đầu ra có ảnh hưởng đến kết quả.
+In the example, **inputs.dir** and **outputs.dir** describe the data the task reads and the results it produces. These declarations let Gradle track the work better and enable up-to-date checks. In real tasks, declare all inputs and outputs that affect the result.
 
-Task kiểu **Exec** phù hợp khi cần gọi công cụ bên ngoài. Nếu cần logic Java hoặc Kotlin phức tạp, hãy tạo task type riêng và đặt phần xử lý trong phương thức được đánh dấu **@TaskAction**. Tránh gọi hàm xử lý nặng trực tiếp trong build script.
+The **Exec** task type is suitable for invoking external tools. For complex Java or Kotlin logic, create a custom task type and put processing inside a method annotated with **@TaskAction**. Avoid calling heavy processing functions directly in build scripts.
 
-## 5. Dùng task lazy thay vì tạo và cấu hình mọi task ngay lập tức
+## 5. Use Lazy Tasks Instead of Creating and Configuring Everything Eagerly
 
-Gradle cung cấp API lazy để trì hoãn việc tạo và cấu hình task cho đến khi cần. Đây là một trong những cách quan trọng nhất để giảm công việc trong giai đoạn cấu hình.
+Gradle provides lazy APIs to defer creating and configuring tasks until needed. This is one of the most important ways to reduce work during the configuration phase.
 
-### Đăng ký task bằng tasks.register
+### Registering Tasks with `tasks.register`
 
-Không nên tạo task ngay nếu chưa có lý do cần realization tức thì:
+Do not create tasks immediately unless there is a reason requiring immediate realization:
 
 ~~~kotlin
-// Eager: task được tạo ngay.
+// Eager: task is created immediately.
 tasks.create("makeReport") {
     doLast {
         println("Report generated")
@@ -177,10 +177,10 @@ tasks.create("makeReport") {
 }
 ~~~
 
-Dùng API lazy:
+Use the lazy API:
 
 ~~~kotlin
-// Lazy: đăng ký provider; task được tạo khi cần.
+// Lazy: registers a provider; task is created when needed.
 val makeReport = tasks.register("makeReport") {
     doLast {
         println("Report generated")
@@ -188,13 +188,13 @@ val makeReport = tasks.register("makeReport") {
 }
 ~~~
 
-**tasks.register** trả về một **TaskProvider**. Gradle có thể biết task tồn tại mà chưa phải tạo đối tượng task và chạy toàn bộ cấu hình của nó ngay lập tức.
+**tasks.register** returns a **TaskProvider**. Gradle knows the task exists without immediately instantiating the task object and running its entire configuration.
 
-Việc đăng ký task vẫn diễn ra trong configuration phase, nhưng phần cấu hình task được trì hoãn cho đến khi task được yêu cầu hoặc được truy cập theo cách cần realization.
+Task registration still occurs in the configuration phase, while task configuration is deferred until the task is requested or accessed in a way that requires realization.
 
-### Tham chiếu task bằng tasks.named
+### Referencing Tasks with `tasks.named`
 
-Nếu muốn cấu hình một task đã được plugin đăng ký, ưu tiên **tasks.named**:
+To configure a task already registered by a plugin, prefer **tasks.named**:
 
 ~~~kotlin
 tasks.named<Jar>("jar") {
@@ -202,20 +202,20 @@ tasks.named<Jar>("jar") {
 }
 ~~~
 
-Cách này lấy một provider của task có tên **jar** và thêm cấu hình theo cơ chế lazy.
+This obtains a provider for the task named **jar** and adds configuration lazily.
 
-Tránh gọi **tasks.getByName** chỉ để cấu hình task nếu không cần realization ngay:
+Avoid calling **tasks.getByName** merely to configure a task when immediate realization is unnecessary:
 
 ~~~kotlin
-// Có thể khiến task được realize sớm.
+// Can force the task to be realized early.
 tasks.getByName("jar") {
     // ...
 }
 ~~~
 
-### Cấu hình nhóm task bằng configureEach
+### Configuring Task Groups with `configureEach`
 
-Nếu muốn áp dụng cấu hình cho mọi task thuộc một loại, dùng **configureEach**:
+To apply configuration to all tasks of a given type, use **configureEach**:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -223,7 +223,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Cách viết eager thường gặp:
+Common eager pattern:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().all {
@@ -231,18 +231,18 @@ tasks.withType<JavaCompile>().all {
 }
 ~~~
 
-**configureEach** trì hoãn việc áp dụng cấu hình cho đến khi từng task được realize. Điều này giúp Gradle tránh cấu hình các task không bao giờ được sử dụng trong lần build.
+**configureEach** defers applying configuration until each individual task is realized. This prevents Gradle from configuring tasks that are never used in the build invocation.
 
-| API | Cách hoạt động | Khuyến nghị |
+| API | How It Works | Recommendation |
 |---|---|---|
-| **tasks.register** | Đăng ký task theo cơ chế lazy | Ưu tiên khi tạo task mới |
-| **tasks.named** | Lấy provider của task đã đăng ký | Ưu tiên khi cấu hình một task cụ thể |
-| **tasks.withType(...).configureEach** | Cấu hình lazy các task cùng loại | Ưu tiên khi áp dụng quy tắc theo loại |
-| **tasks.create** | Tạo task ngay | Tránh nếu không cần realization tức thì |
-| **tasks.getByName** | Lấy task bằng cách realize task | Tránh khi chỉ cần tham chiếu lazy |
-| **tasks.withType(...).all** | Áp dụng action theo cách eager | Ưu tiên thay bằng configureEach |
+| **tasks.register** | Registers a task lazily | Prefer when creating new tasks |
+| **tasks.named** | Retrieves a provider for an already-registered task | Prefer when configuring a specific task |
+| **tasks.withType(...).configureEach** | Lazily configures tasks of a given type | Prefer when applying rules by type |
+| **tasks.create** | Creates a task immediately | Avoid unless immediate realization is required |
+| **tasks.getByName** | Retrieves a task by realizing it | Avoid when only a lazy reference is needed |
+| **tasks.withType(...).all** | Applies actions eagerly | Prefer replacing with `configureEach` |
 
-Tên API có thể khác cú pháp giữa Kotlin DSL và Groovy DSL, nhưng nguyên tắc giống nhau. Trong Groovy DSL, có thể viết:
+Syntax differs between Kotlin DSL and Groovy DSL, while the principles stay the same. In Groovy DSL, you can write:
 
 ~~~groovy
 tasks.register('makeReport') {
@@ -260,11 +260,11 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-## 6. Tránh đọc dữ liệu Provider quá sớm
+## 6. Avoid Reading Provider Data Too Early
 
-Gradle có Provider API để biểu diễn một giá trị có thể được xác định sau. Provider giúp giữ dữ liệu ở dạng lazy và nối các giá trị với thuộc tính của task mà không cần tính toán ngay trong configuration.
+Gradle includes the Provider API to represent values that can be determined later. Providers keep data lazy and wire values into task properties without computing them immediately during configuration.
 
-Ví dụ, lấy phiên bản từ Gradle property:
+For example, reading a version from a Gradle property:
 
 ~~~kotlin
 val releaseVersion = providers
@@ -276,18 +276,18 @@ tasks.named<Jar>("jar") {
 }
 ~~~
 
-Có thể cung cấp giá trị khi chạy:
+A value can be supplied at runtime:
 
 ~~~bash
 ./gradlew jar -PreleaseVersion=2.4.0
 ~~~
 
-Ở đây, task nhận một Provider làm nguồn cho thuộc tính phiên bản. Không cần tự đọc tệp cấu hình hoặc truy vấn dịch vụ bên ngoài ngay khi build script được đánh giá.
+Here, the task receives a `Provider` as the source for its version property. There is no need to read config files or query external services when the build script is evaluated.
 
-Một lỗi thường gặp là gọi **get()** quá sớm:
+A common mistake is calling **get()** too early:
 
 ~~~kotlin
-// Có thể buộc Provider phải được phân giải ngay trong configuration.
+// Forces the Provider to resolve immediately during configuration.
 val version = providers.gradleProperty("releaseVersion")
     .orElse("1.0.0")
     .get()
@@ -297,17 +297,17 @@ tasks.named<Jar>("jar") {
 }
 ~~~
 
-Nếu giá trị có thể được truyền trực tiếp cho thuộc tính nhận Provider, hãy giữ nó ở dạng Provider thay vì lấy giá trị bằng **get()** trong lúc cấu hình.
+If a value can be passed directly to a property accepting a `Provider`, keep it as a `Provider` instead of calling **get()** during configuration.
 
-Một số nguồn Provider thường dùng:
+Common Provider sources:
 
-- **providers.gradleProperty("name")**: đọc Gradle property.
-- **providers.environmentVariable("NAME")**: đọc biến môi trường.
-- **layout.projectDirectory**: tham chiếu đến thư mục project.
-- **layout.buildDirectory**: tham chiếu đến thư mục build.
-- **Provider.map** và **Provider.flatMap**: biến đổi hoặc nối các giá trị lazy.
+- **providers.gradleProperty("name")**: reads a Gradle property.
+- **providers.environmentVariable("NAME")**: reads an environment variable.
+- **layout.projectDirectory**: references the project directory.
+- **layout.buildDirectory**: references the build directory.
+- **Provider.map** and **Provider.flatMap**: transform or chain lazy values.
 
-Ví dụ kết hợp property và đường dẫn đầu ra:
+Example combining a property and an output path:
 
 ~~~kotlin
 val reportName = providers
@@ -323,15 +323,15 @@ tasks.register("showReportLocation") {
 }
 ~~~
 
-Provider của đường dẫn được tạo trong configuration; giá trị được lấy trong task action. Trong task type chuyên biệt, nên dùng các thuộc tính Gradle như **RegularFileProperty**, **DirectoryProperty** và **Property<T>** để mô hình hóa dữ liệu đầu vào, đầu ra và tham số.
+The path `Provider` is created during configuration; the value is resolved inside the task action. In custom task types, use Gradle properties like **RegularFileProperty**, **DirectoryProperty**, and **Property<T>** to model inputs, outputs, and parameters.
 
-Không phải mọi lời gọi **get()** đều tự động là lỗi. Một số giá trị tĩnh, nhẹ cần được biết trong configuration. Tuy nhiên, nếu Provider có thể kích hoạt việc đọc tệp, gọi công cụ hoặc tính toán đáng kể, hãy tránh phân giải nó sớm và thiết kế để Gradle chỉ cần giá trị khi thực sự cần.
+Not every **get()** call is automatically wrong. Some static, lightweight values must be known during configuration. However, if a `Provider` could trigger file reads, tool invocations, or nontrivial computation, avoid resolving it early and design the build so Gradle only fetches the value when truly needed.
 
-## 7. Không quét và đọc toàn bộ tệp khi cấu hình
+## 7. Do Not Scan and Read All Files During Configuration
 
-Một dự án lớn có thể chứa hàng nghìn tệp. Nếu build script gọi **.files** rồi duyệt toàn bộ danh sách ở cấp cao nhất, việc liệt kê tệp sẽ diễn ra trong configuration.
+A large project can contain thousands of files. Calling **.files** and iterating over the entire collection at the top level forces file enumeration during configuration.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~kotlin
 val reportFiles = fileTree("reports") {
@@ -347,9 +347,9 @@ tasks.register("packageReports") {
 }
 ~~~
 
-Danh sách **reportFiles** đã được lấy trước khi task chạy. Vì vậy, kể cả khi **packageReports** không được chọn, Gradle vẫn phải xử lý việc liệt kê tệp lúc cấu hình.
+The **reportFiles** list is resolved before the task runs. Thus, even if **packageReports** is not selected, Gradle still has to perform file enumeration during configuration.
 
-Nếu mục tiêu là đóng gói các tệp báo cáo, hãy dùng task type phù hợp và giữ file collection ở dạng lazy:
+If the goal is packaging report files, use an appropriate task type and keep the file collection lazy:
 
 ~~~kotlin
 tasks.register<Zip>("packageReports") {
@@ -361,18 +361,18 @@ tasks.register<Zip>("packageReports") {
 }
 ~~~
 
-Task **Zip** khai báo thư mục nguồn và nơi ghi tệp ZIP. Gradle có thể theo dõi đầu vào, đầu ra và chỉ thực hiện đóng gói khi task được yêu cầu.
+The **Zip** task declares the source directory and where to write the ZIP file. Gradle can track inputs and outputs and only perform packaging when the task is requested.
 
-Khi viết task type riêng, hãy đọc danh sách tệp bên trong **@TaskAction**, sau khi task đã bước vào execution. Đồng thời khai báo tập tệp đó bằng **@InputFiles** hoặc thuộc tính đầu vào thích hợp để Gradle có thể snapshot dữ liệu và xác định khi nào task cần chạy lại.
+When writing custom task types, read the file collection inside **@TaskAction**, after the task has entered execution. Also annotate the collection with **@InputFiles** or an appropriate input annotation so Gradle can snapshot the data and determine when the task needs to re-run.
 
-## 8. Không gọi mạng hoặc dịch vụ ngoài trong configuration
+## 8. Do Not Make Network or External Service Calls During Configuration
 
-Một build script đôi khi cần phiên bản mới nhất của thư viện, metadata phát hành hoặc thông tin từ API. Nếu gọi mạng ngay trong lúc cấu hình, mọi lệnh Gradle có thể phải chờ mạng và phụ thuộc vào trạng thái dịch vụ bên ngoài.
+A build script sometimes needs the latest library version, release metadata, or API information. Making network calls during configuration forces every Gradle command to wait on the network and depend on external service state.
 
-Ví dụ không nên:
+Example to avoid:
 
 ~~~kotlin
-// Minh họa thao tác không nên thực hiện ở cấp cấu hình.
+// Illustrates an operation that should not run at the configuration level.
 val remoteMetadata = java.net.URL("https://repo.example.org/metadata").readText()
 
 tasks.register("publishMetadata") {
@@ -382,27 +382,27 @@ tasks.register("publishMetadata") {
 }
 ~~~
 
-Dù task **publishMetadata** chưa được chọn, lời gọi **readText()** vẫn xảy ra khi build script được đánh giá.
+Even when **publishMetadata** is not selected, the **readText()** call still executes when the build script is evaluated.
 
-Có thể chuyển việc tải hoặc truy vấn vào một task riêng. Task đó cần khai báo:
+You can move downloading or querying into a dedicated task. That task should declare:
 
-- Tham số hoặc URL nguồn như một input.
-- Phiên bản, checksum hoặc định danh dữ liệu để kết quả có thể tái lập.
-- Tệp hoặc thư mục đầu ra mà task tạo.
-- Chính sách lỗi, timeout và xác thực phù hợp.
-- Cơ chế tránh tải lại khi dữ liệu đầu vào không thay đổi.
+- Parameters or source URL as inputs.
+- Version, checksum, or data identifier so results are reproducible.
+- The output file or directory produced by the task.
+- Appropriate error handling, timeouts, and authentication.
+- Mechanisms to avoid re-downloading when inputs have not changed.
 
-Nếu dữ liệu từ xa được dùng để quyết định cấu hình hoặc lựa chọn dependency, hãy cân nhắc cơ chế dependency resolution và metadata của Gradle thay vì tự viết HTTP request ở build script. Gradle có các cơ chế quản lý repository, module metadata và dependency version dành cho mục đích này.
+If remote data determines dependency selection or configuration, consider Gradle's dependency resolution and metadata mechanisms instead of writing custom HTTP requests in build scripts. Gradle has repository, module metadata, and dependency version management designed for this purpose.
 
-Đối với dữ liệu bên ngoài không ổn định, không nên giả định rằng một URL luôn trả về cùng nội dung. Hãy dùng phiên bản cụ thể hoặc checksum để kết quả build có thể kiểm soát. Không đặt thông tin bí mật như token truy cập trực tiếp trong build script hoặc log.
+For unstable external data, do not assume a URL always returns identical content. Pin specific versions or checksums so build outcomes remain controllable. Never put secrets such as access tokens directly in build scripts or logs.
 
-## 9. Tránh chạy tiến trình và lệnh hệ điều hành khi cấu hình
+## 9. Avoid Running Processes and OS Commands During Configuration
 
-Các lệnh như **git**, **python**, **node**, **curl**, compiler hoặc shell script thường là công việc thực thi, không phải cấu hình. Gọi chúng trực tiếp ở cấp cao nhất của build script khiến mỗi lần configuration có thể tạo một tiến trình mới.
+Commands like **git**, **python**, **node**, **curl**, compilers, or shell scripts are typically execution work, not configuration. Invoking them directly at the top level of a build script can spawn a new process on every configuration.
 
-Nếu chỉ cần đọc một giá trị đơn giản từ Gradle property hoặc biến môi trường, hãy dùng Provider API. Nếu cần chạy công cụ để tạo đầu ra, hãy mô hình hóa nó bằng task, chẳng hạn **Exec**, hoặc task type riêng.
+If you only need a simple value from a Gradle property or environment variable, use the Provider API. If you must run a tool to generate outputs, model it with a task such as **Exec** or a custom task type.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 tasks.register<Exec>("compileSchema") {
@@ -418,15 +418,15 @@ tasks.register<Exec>("compileSchema") {
 }
 ~~~
 
-Lệnh Python chỉ chạy khi task **compileSchema** được thực thi. Các đường dẫn nguồn và đích cũng được mô tả để Gradle có thể theo dõi.
+The Python command only runs when **compileSchema** executes. Source and target paths are also described so Gradle can track them.
 
-Không dùng **doLast** như một cách để giấu mọi công việc mà không khai báo đầu vào và đầu ra. Task có thể chạy đúng thời điểm nhưng vẫn khó kiểm tra tính cập nhật, không thể tái sử dụng đầu ra và không tận dụng tốt build cache. Với công việc tạo tệp, hãy khai báo inputs/outputs hoặc dùng task type có thuộc tính tương ứng.
+Do not use **doLast** as a way to hide arbitrary work without declaring inputs and outputs. The task may run at the right time, yet remain unable to perform up-to-date checks, reuse outputs, or benefit from the build cache. For file-producing work, declare inputs/outputs or use a task type with matching properties.
 
-## 10. Dùng task type với đầu vào và đầu ra rõ ràng
+## 10. Use Task Types with Explicit Inputs and Outputs
 
-Khi logic xử lý không phù hợp với một task tích hợp sẵn như **Copy**, **Zip** hoặc **Exec**, hãy tạo task type riêng. Task type nên biểu diễn dữ liệu bằng các property của Gradle và chỉ xử lý dữ liệu trong task action.
+When processing logic does not fit a built-in task like **Copy**, **Zip**, or **Exec**, create a custom task type. The task type should model data using Gradle properties and process data only inside the task action.
 
-Ví dụ minh họa bằng Kotlin:
+Illustrative Kotlin example:
 
 ~~~kotlin
 abstract class GenerateFileList : DefaultTask() {
@@ -458,36 +458,36 @@ tasks.register<GenerateFileList>("generateFileList") {
 }
 ~~~
 
-Các điểm cần chú ý:
+Key points to note:
 
-- **@InputFiles** khai báo các tệp mà task đọc.
-- **@PathSensitive(PathSensitivity.RELATIVE)** xác định cách đường dẫn đầu vào tham gia fingerprint của task.
-- **@OutputFile** khai báo tệp mà task tạo.
-- **@TaskAction** đánh dấu phương thức chạy trong execution phase.
-- **sourceFiles.files** chỉ được truy cập trong task action, nên việc lấy danh sách tệp phục vụ xử lý diễn ra khi task thực sự được thực thi.
-- **outputFile** là một RegularFileProperty do Gradle quản lý, thay vì một đường dẫn được tính và ghi ngay trong build script.
+- **@InputFiles** declares the files the task reads.
+- **@PathSensitive(PathSensitivity.RELATIVE)** specifies how input paths contribute to the task's fingerprint.
+- **@OutputFile** declares the file the task produces.
+- **@TaskAction** marks the method executed during the execution phase.
+- **sourceFiles.files** is accessed only inside the task action, so resolving the file list for processing occurs when the task actually executes.
+- **outputFile** is a Gradle-managed `RegularFileProperty`, rather than a path computed and written immediately in the build script.
 
-Ví dụ này tập trung vào việc phân chia thời điểm cấu hình và thực thi. Nếu muốn bật build cache cho task tùy chỉnh, chỉ thêm **@CacheableTask** khi đầu ra hoàn toàn được xác định bởi các input đã khai báo, tác vụ có kết quả xác định và không tạo tác dụng phụ bên ngoài. Nếu task phụ thuộc vào thời gian hiện tại, trạng thái mạng hoặc dữ liệu không được khai báo, cần thiết kế lại inputs hoặc không đánh dấu task cacheable.
+This example focuses on separating configuration time from execution time. To enable the build cache for a custom task, add **@CacheableTask** only when outputs are completely determined by declared inputs, the task is deterministic, and it produces no external side effects. If the task depends on current time, network state, or undeclared data, redesign inputs or do not mark the task cacheable.
 
-Trong dự án thực tế, task type thường được đặt trong convention plugin hoặc plugin riêng để build script của từng module chỉ còn phần khai báo dữ liệu và kết nối task.
+In real projects, task types are typically placed in convention plugins or dedicated plugins so each module's build script contains only data declarations and task wiring.
 
-## 11. Hạn chế cấu hình hàng loạt trên toàn bộ project
+## 11. Limit Broad Configuration Across All Projects
 
-Các khối cấu hình rộng như **allprojects**, **subprojects** hoặc vòng lặp truy cập task của nhiều project có thể khiến build script khó hiểu và tạo thêm công việc cấu hình không cần thiết.
+Broad configuration blocks like **allprojects**, **subprojects**, or loops accessing tasks across many projects can make build scripts hard to understand and create unnecessary configuration work.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 subprojects {
     tasks.all {
-        // Áp dụng cấu hình ngay cho nhiều task.
+        // Applies configuration eagerly to many tasks.
     }
 }
 ~~~
 
-Cách này có thể tạo quan hệ phụ thuộc cấu hình giữa các project, làm cho một thay đổi nhỏ ảnh hưởng đến nhiều module và gây khó khăn cho configuration cache hoặc cấu hình song song.
+This approach can introduce configuration coupling between projects, causing a small change to affect many modules and hindering the configuration cache or parallel configuration.
 
-Một cách tổ chức tốt hơn là đưa quy tắc chung vào convention plugin rồi áp dụng plugin đó cho những project cần thiết. Ví dụ, plugin quy ước có thể thiết lập encoding cho Java compile task:
+A better organization is putting shared rules into convention plugins and applying them only to the projects that need them. For instance, a convention plugin can configure encoding for Java compile tasks:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -495,133 +495,133 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Sau đó mỗi module áp dụng convention plugin phù hợp. Cách này giữ cấu hình gần với project sở hữu task, giảm việc truy cập chéo và giúp quy tắc build dễ tái sử dụng.
+Each module then applies the appropriate convention plugin. This keeps configuration close to the project owning the tasks, reduces cross-project access, and makes build rules easier to reuse.
 
-Không phải mọi cấu hình đa project đều sai. Một số dự án cần cấu hình chung ở root project. Tuy nhiên, hãy tránh duyệt và realize toàn bộ task chỉ để thay đổi một thuộc tính đơn giản; dùng plugin, lazy API và Provider để giới hạn phạm vi công việc.
+Not all multi-project configuration is wrong. Some projects need shared root configuration. However, avoid iterating over and realizing every task merely to change a simple property; use plugins, lazy APIs, and `Provider`s to bound the scope of work.
 
-## 12. Dùng configuration cache đúng mục đích
+## 12. Use the Configuration Cache Properly
 
-Configuration cache lưu kết quả của giai đoạn cấu hình và task graph cho một lần gọi Gradle phù hợp. Khi lần chạy tiếp theo có cùng yêu cầu và các điều kiện đầu vào liên quan không thay đổi, Gradle có thể tái sử dụng kết quả đó và bỏ qua phần lớn công việc cấu hình.
+The configuration cache stores the results of the configuration phase and the task graph for a qualifying Gradle invocation. When a subsequent run has the same request and relevant configuration inputs are unchanged, Gradle can reuse those results and skip most configuration work.
 
-Bật configuration cache bằng:
-
-~~~bash
-./gradlew build --configuration-cache
-~~~
-
-Chạy lại cùng lệnh:
+Enable the configuration cache with:
 
 ~~~bash
 ./gradlew build --configuration-cache
 ~~~
 
-Ở lần chạy sau, nếu Gradle có thể tái sử dụng entry phù hợp, output sẽ cho biết configuration cache được dùng lại. Lần đầu thường phải cấu hình và lưu entry, nên chưa chắc nhanh hơn. Lợi ích thường rõ hơn ở các lần chạy lặp lại.
+Re-run the same command:
 
-Configuration cache khuyến khích build script có cấu trúc rõ ràng và tránh tác dụng phụ trong configuration. Một số mẫu cũ có thể không tương thích vì giữ tham chiếu đến **Project**, truy cập model ngoài phạm vi được phép hoặc phụ thuộc vào trạng thái không được khai báo. Gradle sẽ báo vấn đề khi cố lưu hoặc tái sử dụng configuration cache; hãy sửa theo hướng task action nhận dữ liệu qua property hoặc dịch vụ được hỗ trợ.
+~~~bash
+./gradlew build --configuration-cache
+~~~
 
-Configuration cache không thay thế việc khai báo task inputs và outputs. Nó lưu kết quả cấu hình, còn Gradle vẫn cần xác định task có phải chạy lại hay có thể dùng đầu ra hiện có.
+On the second run, if Gradle can reuse a matching entry, the output reports that the configuration cache was reused. The first run normally has to configure and store the entry, so it may not be faster yet. Benefits become clear on repeated runs.
 
-### Phân biệt configuration cache và build cache
+The configuration cache encourages cleanly structured build scripts free of configuration-time side effects. Legacy patterns may be incompatible because they retain references to **Project**, access models outside allowed scopes, or depend on undeclared state. Gradle reports diagnostics when attempting to store or reuse the configuration cache; fix them by passing data to task actions through properties or supported services.
 
-| Cơ chế | Lưu gì? | Có thể tránh công việc nào? |
+The configuration cache does not replace declaring task inputs and outputs. It stores configuration results, while Gradle still must determine whether tasks need to re-run or can reuse existing outputs.
+
+### Distinguishing Configuration Cache from Build Cache
+
+| Mechanism | What Does It Store? | What Work Can It Avoid? |
 |---|---|---|
-| Configuration cache | Kết quả cấu hình và task graph cho yêu cầu phù hợp | Đánh giá lại build script và cấu hình project trong lần chạy có thể tái sử dụng |
-| Build cache | Đầu ra của các task có thể cache | Thực thi lại action của task khi tìm được đầu ra phù hợp |
-| Up-to-date checking | Trạng thái đầu vào/đầu ra của task trong workspace | Chạy lại action khi đầu vào không thay đổi và đầu ra còn hợp lệ |
+| Configuration cache | Configuration results and task graph for matching requests | Re-evaluating build scripts and configuring projects when reusable |
+| Build cache | Outputs of cacheable tasks | Re-executing task actions when matching outputs are found |
+| Up-to-date checking | Input/output state of tasks in the workspace | Re-running actions when inputs are unchanged and outputs remain valid |
 
-Một build có thể tái sử dụng configuration cache nhưng vẫn phải chạy một số task. Ngược lại, task có thể **UP-TO-DATE** hoặc lấy đầu ra từ build cache trong khi configuration vẫn phải diễn ra.
+A build can reuse the configuration cache and still have to run some tasks. Conversely, tasks can be **UP-TO-DATE** or restored from the build cache while configuration still runs.
 
-Vì vậy, bật build cache không giải quyết được build script đang tải dữ liệu hoặc quét tệp ngay trong configuration. Muốn giảm thời gian cấu hình, cần giảm công việc ở configuration và thiết kế build tương thích với configuration cache.
+Therefore, enabling the build cache does not fix a build script that downloads data or scans files during configuration. To cut configuration time, reduce work during configuration and design the build to be configuration-cache compatible.
 
-## 13. Đo thời gian để xác định configuration có đang quá nặng không
+## 13. Measuring Time to Determine Whether Configuration Is Too Heavy
 
-Trước khi tối ưu, hãy đo thời gian để biết phần nào đang chiếm chi phí. Có thể dùng Gradle profiler tích hợp qua tùy chọn **--profile**:
+Before optimizing, measure timing to see where time is actually spent. You can use Gradle's built-in profiler via **--profile**:
 
 ~~~bash
 ./gradlew build --profile
 ~~~
 
-Gradle tạo báo cáo profile trong thư mục báo cáo của build, thường nằm dưới **build/reports/profile/**. Báo cáo có thể giúp quan sát thời gian cấu hình và thời gian thực thi task.
+Gradle writes a profile report inside the build's reports directory, usually under **build/reports/profile/**. The report helps observe configuration time and task execution time.
 
-Có thể so sánh hai lần chạy:
+You can compare two runs:
 
-1. Lần đầu chạy build với **--profile** để xem chi phí cấu hình ban đầu.
-2. Lần tiếp theo dùng **--configuration-cache** để quan sát khả năng tái sử dụng cấu hình.
-3. Thử chạy một task nhỏ như **help** hoặc **tasks** để nhận biết liệu configuration có quá nặng ngay cả khi không thực hiện công việc build chính.
-4. Dùng **--info** khi cần thêm thông tin về task và quyết định thực thi.
+1. First run the build with **--profile** to see initial configuration cost.
+2. Next run with **--configuration-cache** to observe configuration reuse.
+3. Try running a small task like **help** or **tasks** to see whether configuration is heavy even when no primary build work runs.
+4. Use **--info** when more detail on tasks and execution decisions is needed.
 
-Ví dụ:
+Example:
 
 ~~~bash
 ./gradlew help --profile
 ./gradlew build --configuration-cache --profile
 ~~~
 
-Khi phân tích báo cáo, hãy tách biệt thời gian cấu hình, thời gian task thực thi và thời gian chờ tiến trình bên ngoài. Nếu **help** cũng mất nhiều thời gian, nguyên nhân có thể nằm trong cấu hình build, plugin hoặc script cấp project. Nếu chỉ một task cụ thể chậm, hãy kiểm tra task action, đầu vào và công cụ mà task gọi.
+When analyzing reports, separate configuration time, task execution time, and time waiting on external processes. If **help** also takes a long time, the cause may lie in build configuration, plugins, or project-level scripts. If only a specific task is slow, inspect that task's action, inputs, and tools it invokes.
 
-Không nên tối ưu dựa trên một lần chạy đơn lẻ. Thời gian còn chịu ảnh hưởng bởi daemon, cache, ổ đĩa, mạng và trạng thái máy. Hãy so sánh nhiều lần chạy trong điều kiện tương tự và ghi rõ configuration cache đang được dùng hay chưa.
+Do not optimize based on a single isolated run. Timings are also affected by the daemon, caches, disk, network, and machine state. Compare multiple runs under similar conditions and note whether the configuration cache was used.
 
-## 14. Những mẫu nên tránh và cách thay thế
+## 14. Patterns to Avoid and Their Replacements
 
-| Mẫu dễ gây vấn đề | Vì sao không nên | Hướng thay thế |
+| Problematic Pattern | Why Avoid | Replacement |
 |---|---|---|
-| Gọi **file.writeText()** ở cấp cao nhất | Ghi tệp trong configuration, kể cả khi task liên quan không chạy | Đưa thao tác ghi vào task action và khai báo output |
-| Gọi **exec { ... }** ở cấp project | Khởi chạy tiến trình trong configuration | Đăng ký **Exec** task hoặc task type riêng |
-| Gọi HTTP hoặc đọc metadata từ mạng ở cấp cao nhất | Mọi lần cấu hình có thể phải chờ mạng và nhận kết quả thay đổi | Dùng dependency resolution hoặc task có input/output rõ ràng |
-| Gọi **fileTree(...).files** sớm | Liệt kê tệp ngay trong configuration | Giữ FileCollection/FileTree lazy và truy cập dữ liệu trong task action |
-| Dùng **tasks.create** cho mọi task | Realize task sớm | Dùng **tasks.register** |
-| Dùng **tasks.getByName** chỉ để cấu hình | Có thể buộc task realize ngay | Dùng **tasks.named** |
-| Dùng **tasks.withType(...).all** | Áp dụng cấu hình eager cho task cùng loại | Dùng **configureEach** |
-| Dùng **afterEvaluate** để trì hoãn công việc nặng | Công việc vẫn nằm trong configuration và phụ thuộc thứ tự đánh giá | Dùng Provider, plugin callback phù hợp hoặc task action |
-| Giữ trạng thái mutable dùng chung giữa các project | Tạo phụ thuộc ngầm và khó cô lập | Truyền dữ liệu qua property, task input hoặc Build Service phù hợp |
+| Calling **file.writeText()** at top level | Writes files during configuration even when the task does not run | Move the write into a task action and declare outputs |
+| Calling **exec { ... }** at project level | Launches processes during configuration | Register an **Exec** task or custom task type |
+| Making HTTP calls or reading network metadata at top level | Every configuration waits on the network and gets non-deterministic results | Use dependency resolution or a task with explicit inputs/outputs |
+| Calling **fileTree(...).files** eagerly | Enumerates files during configuration | Keep `FileCollection`/`FileTree` lazy and access data in task actions |
+| Using **tasks.create** for every task | Realizes tasks eagerly | Use **tasks.register** |
+| Using **tasks.getByName** just to configure | Can force immediate task realization | Use **tasks.named** |
+| Using **tasks.withType(...).all** | Applies configuration eagerly to tasks of that type | Use **configureEach** |
+| Using **afterEvaluate** to defer heavy work | Work still runs during configuration and depends on evaluation order | Use `Provider`s, appropriate plugin callbacks, or task actions |
+| Holding shared mutable state across projects | Creates hidden dependencies and hinders isolation | Pass data via properties, task inputs, or an appropriate Build Service |
 
-**afterEvaluate** không phải giải pháp chung cho công việc cấu hình nặng. Nó chỉ trì hoãn một đoạn cấu hình đến cuối quá trình đánh giá project; đoạn code vẫn thuộc configuration phase và vẫn có thể gây tác dụng phụ hoặc làm configuration cache khó tái sử dụng.
+**afterEvaluate** is not a general cure for heavy configuration work. It merely defers a configuration block to the end of project evaluation; the code still runs during the configuration phase and can still cause side effects or break configuration cache reuse.
 
-## 15. Quy trình chuyển một đoạn build script nặng sang thiết kế phù hợp
+## 15. Workflow for Refactoring Heavy Build Script Code
 
-Khi phát hiện build script có công việc nặng, hãy xử lý theo các bước:
+When you discover heavy work in a build script, proceed step by step:
 
-**Bước 1: Xác định thời điểm đoạn code chạy**
+**Step 1: Determine when the code runs**
 
-Kiểm tra đoạn code nằm ở cấp cao nhất của build script, trong callback cấu hình task hay bên trong task action. Một lời gọi nằm trong callback cấu hình vẫn có thể chạy trong configuration phase.
+Check whether the code sits at the top level of the build script, inside a task configuration callback, or inside a task action. Calls inside a configuration callback still run during the configuration phase.
 
-**Bước 2: Xác định công việc thực sự cần làm**
+**Step 2: Identify the actual work being performed**
 
-Ví dụ: quét tệp, tạo báo cáo, tải schema, gọi compiler hoặc xuất bản artifact. Xác định dữ liệu nào được đọc và kết quả nào được tạo.
+For example: scanning files, generating reports, fetching schemas, invoking compilers, or publishing artifacts. Identify which data is read and which results are produced.
 
-**Bước 3: Tạo task đại diện cho công việc**
+**Step 3: Create a task representing the work**
 
-Dùng task tích hợp sẵn như **Copy**, **Zip**, **JavaCompile**, **Exec** nếu phù hợp. Nếu logic riêng phức tạp, tạo task type.
+Use built-in tasks like **Copy**, **Zip**, **JavaCompile**, or **Exec** when suitable. For complex custom logic, create a task type.
 
-**Bước 4: Khai báo inputs và outputs**
+**Step 4: Declare inputs and outputs**
 
-Mọi dữ liệu ảnh hưởng đến kết quả cần được mô hình hóa thành task input. Tệp hoặc thư mục được tạo cần được khai báo thành output. Điều này giúp Gradle kiểm tra tính cập nhật và hỗ trợ cache khi task đáp ứng các điều kiện tương ứng.
+Model every piece of data affecting results as a task input. Declare generated files or directories as outputs. This enables Gradle to perform up-to-date checks and supports caching when the task meets cacheability requirements.
 
-**Bước 5: Đăng ký task theo cơ chế lazy**
+**Step 5: Register tasks lazily**
 
-Dùng **tasks.register**, cấu hình task khác bằng **tasks.named**, và áp dụng quy tắc theo loại bằng **configureEach**. Truyền Provider vào các thuộc tính thay vì lấy giá trị sớm.
+Use **tasks.register**, configure existing tasks with **tasks.named**, and apply type-wide rules with **configureEach**. Pass `Provider`s into properties instead of resolving values early.
 
-**Bước 6: Chỉ nối task vào graph khi cần**
+**Step 6: Connect the task to the graph only when needed**
 
-Dùng dependency như **dependsOn** hoặc kết nối đầu ra task với đầu vào của task tiếp theo. Không đưa công việc vào mọi build nếu chỉ một quy trình cụ thể cần nó.
+Use dependencies such as **dependsOn** or wire one task's output to the next task's input. Do not include work in every build when only a specific workflow needs it.
 
-**Bước 7: Kiểm tra configuration cache và đo lại**
+**Step 7: Test configuration cache and re-measure**
 
-Chạy build với **--configuration-cache**, quan sát việc lưu và tái sử dụng entry, rồi so sánh thời gian cấu hình trước và sau. Nếu Gradle báo vấn đề configuration cache, xử lý nguyên nhân ở cách truy cập trạng thái hoặc thiết kế task.
+Run the build with **--configuration-cache**, observe entry storage and reuse, and compare configuration times before and after. If Gradle reports configuration cache issues, address the cause in state access or task design.
 
-## 16. Ví dụ tổng hợp: từ build script làm quá nhiều việc đến task lazy
+## 16. Comprehensive Example: From an Overloaded Build Script to a Lazy Task
 
-Giả sử dự án cần gom các tệp XML trong thư mục **reports/** thành một tệp ZIP.
+Suppose a project needs to archive XML files in the **reports/** directory into a ZIP file.
 
-Cách viết không phù hợp:
+Inappropriate approach:
 
 ~~~kotlin
-// Việc liệt kê tệp diễn ra trong configuration.
+// File enumeration runs during configuration.
 val reportFiles = fileTree("reports").matching {
     include("**/*.xml")
 }.files
 
-// Task được tạo ngay.
+// Task is created eagerly.
 tasks.create("archiveReports") {
     doLast {
         reportFiles.forEach {
@@ -631,9 +631,9 @@ tasks.create("archiveReports") {
 }
 ~~~
 
-Đoạn này có hai vấn đề: danh sách tệp được materialize trước khi biết task có cần chạy hay không, và task được tạo ngay khi cấu hình.
+This snippet has two problems: the file list is materialized before knowing whether the task needs to run, and the task is created eagerly during configuration.
 
-Cách viết lazy hơn:
+Lazier approach:
 
 ~~~kotlin
 tasks.register<Zip>("archiveReports") {
@@ -645,40 +645,40 @@ tasks.register<Zip>("archiveReports") {
 }
 ~~~
 
-Với cách này:
+With this approach:
 
-- Gradle chỉ đăng ký task trong configuration.
-- File tree được giữ trong cấu hình của task, không cần lấy toàn bộ danh sách bằng **.files** ở cấp project.
-- Task khai báo nguồn và đích để Gradle theo dõi.
-- Việc tạo ZIP chỉ xảy ra khi task được chọn và cần thực thi.
+- Gradle only registers the task during configuration.
+- The file tree stays in the task configuration without resolving the entire list via **.files** at the project level.
+- The task declares sources and destination for Gradle to track.
+- ZIP creation only happens when the task is selected and needs to execute.
 
-Chạy task:
+Run the task:
 
 ~~~bash
 ./gradlew archiveReports
 ~~~
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 ./gradlew help
 ~~~
 
-thì Gradle không cần thực hiện việc tạo ZIP. Task có thể chưa được realize và task action không chạy.
+Gradle does not need to create the ZIP. The task may remain unrealized and the task action does not run.
 
-Đây là mô hình nên hướng tới: build script mô tả task và dữ liệu; Gradle quyết định thời điểm thực thi dựa trên task graph; task chịu trách nhiệm thực hiện công việc có đầu vào và đầu ra cụ thể.
+This is the target model: build scripts describe tasks and data; Gradle decides when to execute based on the task graph; tasks are responsible for performing work with explicit inputs and outputs.
 
-## 17. Những nguyên tắc cần nhớ
+## 17. Key Principles to Remember
 
-- Giữ initialization và configuration nhẹ; tránh tải dữ liệu, gọi tiến trình, ghi tệp hoặc quét dữ liệu lớn ở cấp cao nhất của build script.
-- Đăng ký task bằng **tasks.register**, cấu hình task bằng **tasks.named**, và dùng **configureEach** cho nhóm task.
-- Giữ Provider ở dạng lazy; chỉ lấy giá trị khi thực sự cần.
-- Chuyển công việc nặng vào task action hoặc task type riêng.
-- Khai báo đầy đủ task inputs và outputs để Gradle theo dõi dữ liệu, kiểm tra tính cập nhật và hỗ trợ cache.
-- Dùng task type tích hợp sẵn như **Copy**, **Zip** hoặc **Exec** khi phù hợp.
-- Tránh dùng **afterEvaluate** để che giấu công việc vẫn thuộc configuration phase.
-- Hạn chế truy cập chéo project và trạng thái mutable dùng chung; ưu tiên convention plugin và property tường minh.
-- Dùng **--profile** để đo thời gian và **--configuration-cache** để kiểm tra khả năng tái sử dụng cấu hình.
-- Phân biệt configuration cache với build cache: một cơ chế tái sử dụng kết quả cấu hình, cơ chế còn lại tái sử dụng đầu ra task.
+- Keep initialization and configuration lightweight; avoid fetching data, spawning processes, writing files, or scanning large data sets at the top level of build scripts.
+- Register tasks with **tasks.register**, configure tasks with **tasks.named**, and use **configureEach** for task groups.
+- Keep `Provider`s lazy; resolve values only when truly needed.
+- Move heavy work into task actions or custom task types.
+- Declare complete task inputs and outputs so Gradle can track data, check up-to-date status, and support caching.
+- Use built-in task types like **Copy**, **Zip**, or **Exec** when appropriate.
+- Avoid using **afterEvaluate** to disguise work that still belongs to the configuration phase.
+- Limit cross-project access and shared mutable state; prefer convention plugins and explicit properties.
+- Use **--profile** to measure timings and **--configuration-cache** to verify configuration reuse.
+- Distinguish the configuration cache from the build cache: one reuses configuration results, while the other reuses task outputs.
 
-Khi build script chỉ mô tả cấu hình và task, còn các thao tác tốn thời gian được thực hiện trong đúng task với inputs/outputs rõ ràng, Gradle có thể lựa chọn công việc chính xác hơn, giảm thời gian cấu hình cho các lệnh không liên quan và tái sử dụng kết quả cấu hình hiệu quả hơn.
+When build scripts only describe configuration and tasks, while time-consuming operations run inside proper tasks with explicit inputs and outputs, Gradle can schedule work more accurately, cut configuration time for unrelated commands, and reuse configuration results effectively.

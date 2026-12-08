@@ -1,20 +1,20 @@
-# Chọn buildfile bằng -f, -file và -buildfile
+# Selecting a buildfile with -f, -file, and -buildfile
 
-Khi chạy Apache Ant trong một dự án đơn giản, ta thường đặt file cấu hình tên `build.xml` ở thư mục gốc rồi gõ `ant`. Tuy nhiên, một repository có thể chứa nhiều file build: một file cho ứng dụng chính, một file cho từng module, một file dành cho CI hoặc một file cấu hình riêng cho môi trường phát triển. Khi đó, cần chỉ rõ Ant phải đọc file nào.
+When running Apache Ant in a simple project, we usually place a configuration file named `build.xml` in the root directory and type `ant`. However, a repository can contain multiple build files: one for the main application, one per module, one for CI, or a separate configuration file for the development environment. In those cases, you need to specify explicitly which file Ant should read.
 
-Ant cung cấp ba tùy chọn dòng lệnh `-f`, `-file` và `-buildfile` để chọn buildfile. **Cả ba là các cách viết tương đương của cùng một tùy chọn**: chúng yêu cầu Ant sử dụng file build được chỉ định thay vì file mặc định. Khác biệt chỉ nằm ở độ ngắn của cú pháp; cách Ant đọc file và thực hiện target không thay đổi.
+Ant provides three command-line options—`-f`, `-file`, and `-buildfile`—to select a buildfile. **All three are equivalent aliases of the same option**: they instruct Ant to use the specified build file instead of the default one. The only difference lies in the brevity of the syntax; how Ant reads the file and executes targets does not change.
 
-## 1. Buildfile mặc định và khi nào cần chọn file khác
+## 1. The default buildfile and when to select another file
 
-Buildfile là file XML mô tả project, target, task, property và quan hệ phụ thuộc mà Ant sẽ thực thi. Theo cách dùng thông thường, tên file là `build.xml`.
+A buildfile is an XML file describing the project, targets, tasks, properties, and dependencies that Ant will execute. By convention, the filename is `build.xml`.
 
-Nếu đứng trong thư mục chứa `build.xml` và chạy:
+If you are in the directory containing `build.xml` and run:
 
 ```bash
 ant
 ```
 
-Ant tìm buildfile mặc định trong thư mục làm việc hiện tại. Nếu file có khai báo target mặc định bằng thuộc tính `default` của phần tử `project`, Ant thực hiện target đó cùng các target phụ thuộc. Nếu muốn gọi một target cụ thể, ta ghi tên target sau lệnh:
+Ant looks for the default buildfile in the current working directory. If the file declares a default target via the `default` attribute of the `project` element, Ant executes that target along with its dependent targets. If you want to invoke a specific target, specify the target name after the command:
 
 ```bash
 ant clean
@@ -22,7 +22,7 @@ ant compile
 ant clean jar
 ```
 
-Trong thực tế, file build có thể mang tên khác hoặc nằm trong thư mục con:
+In practice, a build file may have a different name or reside in a subdirectory:
 
 ```text
 hello-ant/
@@ -38,25 +38,25 @@ hello-ant/
         └── build.xml
 ```
 
-Ở cấu trúc này, mỗi file có thể mô tả một quy trình hoặc một phạm vi build riêng. Nếu chỉ gõ `ant` tại thư mục `hello-ant`, Ant sẽ dùng `hello-ant/build.xml`; nó không tự chọn file trong `ci/`, `local/` hoặc một module con.
+In this structure, each file can describe a separate workflow or build scope. If you simply type `ant` in the `hello-ant` directory, Ant uses `hello-ant/build.xml`; it does not automatically pick a file under `ci/`, `local/`, or a submodule.
 
-Ta cần chọn buildfile tường minh khi:
+You need to select a buildfile explicitly when:
 
-- File build không có tên `build.xml`.
-- File build nằm ngoài thư mục làm việc hiện tại.
-- Có nhiều file `build.xml` và cần chọn đúng module.
-- Muốn chạy quy trình dành riêng cho CI, kiểm thử, đóng gói hoặc môi trường phát triển.
-- Script cần gọi một file build ổn định, không phụ thuộc vào việc người dùng đang đứng ở thư mục nào trong repository.
+- The build file is not named `build.xml`.
+- The build file is located outside the current working directory.
+- There are multiple `build.xml` files and you need to pick the right module.
+- You want to run a workflow dedicated to CI, testing, packaging, or the development environment.
+- A script needs to invoke a stable build file regardless of which directory in the repository the user is currently in.
 
-## 2. Ba tùy chọn -f, -file và -buildfile
+## 2. The three options -f, -file, and -buildfile
 
-Cú pháp chung của lệnh Ant có thể hình dung như sau:
+The general syntax of the Ant command can be pictured as follows:
 
 ```text
 ant [options] [target [target2 ...]]
 ```
 
-Để chọn buildfile, đặt một trong ba tùy chọn cùng đường dẫn file trước các target cần chạy:
+To select a buildfile, place one of the three options along with the file path before the targets to run:
 
 ```bash
 ant -f <buildfile> [target ...]
@@ -64,15 +64,15 @@ ant -file <buildfile> [target ...]
 ant -buildfile <buildfile> [target ...]
 ```
 
-Ý nghĩa của chúng giống nhau:
+Their meaning is identical:
 
-| Tùy chọn | Ý nghĩa | Đặc điểm |
+| Option | Meaning | Characteristics |
 |---|---|---|
-| `-f` | Dùng buildfile được chỉ định | Ngắn gọn, thuận tiện khi gõ trực tiếp hoặc viết script |
-| `-file` | Dùng buildfile được chỉ định | Tên dễ đọc, diễn đạt rõ mục đích |
-| `-buildfile` | Dùng buildfile được chỉ định | Tên đầy đủ, thường dễ hiểu khi đọc lệnh dài |
+| `-f` | Use the specified buildfile | Concise, convenient when typing directly or writing scripts |
+| `-file` | Use the specified buildfile | Readable name, clearly expresses intent |
+| `-buildfile` | Use the specified buildfile | Full name, often easier to understand when reading long commands |
 
-Ví dụ, ba lệnh dưới đây chọn cùng một file và gọi cùng target:
+For example, the three commands below select the same file and invoke the same targets:
 
 ```bash
 ant -f ci/build-ci.xml clean jar
@@ -80,115 +80,115 @@ ant -file ci/build-ci.xml clean jar
 ant -buildfile ci/build-ci.xml clean jar
 ```
 
-Nếu file build và môi trường giống nhau, kết quả thực thi của ba lệnh là tương đương. Không có một tùy chọn nào trong ba tùy chọn trên tự động bật chế độ CI, thay đổi cách biên dịch hay thay đổi thứ tự target.
+If the build file and environment are the same, the execution result of the three commands is equivalent. None of the three options automatically enables CI mode, changes compilation behavior, or alters target ordering.
 
-## 3. Ví dụ chọn buildfile trong repository
+## 3. Examples of selecting a buildfile in a repository
 
-Giả sử terminal đang đứng ở thư mục gốc `hello-ant/` và repository có cấu trúc như trên.
+Suppose the terminal is currently in the root directory `hello-ant/` and the repository has the structure shown above.
 
-### 3.1. Chọn buildfile dành cho CI
+### 3.1. Selecting a buildfile for CI
 
-Muốn chạy target `verify` trong file `ci/build-ci.xml`:
+To run the `verify` target in `ci/build-ci.xml`:
 
 ```bash
 ant -f ci/build-ci.xml verify
 ```
 
-Hoặc dùng tên tùy chọn đầy đủ:
+Or using the full option name:
 
 ```bash
 ant -buildfile ci/build-ci.xml verify
 ```
 
-Ant sẽ đọc `ci/build-ci.xml`, sau đó tìm target `verify` trong project được khai báo ở file đó. Target mặc định của `build.xml` tại thư mục gốc không được chọn trong lệnh này.
+Ant will read `ci/build-ci.xml`, then look up the `verify` target in the project declared in that file. The default target of `build.xml` in the root directory is not selected in this command.
 
-### 3.2. Chọn buildfile của một module
+### 3.2. Selecting a module's buildfile
 
-Muốn đóng gói riêng module `api`:
+To package the `api` module separately:
 
 ```bash
 ant -f modules/api/build.xml clean jar
 ```
 
-Lệnh yêu cầu Ant đọc file build của module `api`, rồi thực hiện các target `clean` và `jar` theo quy tắc của file đó. Nếu module `api` có target `jar` phụ thuộc vào `compile`, Ant vẫn xử lý quan hệ phụ thuộc được khai báo trong chính project này.
+The command instructs Ant to read the build file of the `api` module, then execute the `clean` and `jar` targets according to that file's rules. If the `api` module has a `jar` target that depends on `compile`, Ant still resolves the dependencies declared within that project.
 
-### 3.3. Chọn buildfile nhưng không chỉ rõ target
+### 3.3. Selecting a buildfile without specifying a target
 
-Có thể gọi:
+You can invoke:
 
 ```bash
 ant -f local/build-dev.xml
 ```
 
-Khi không có tên target ở cuối lệnh, Ant sử dụng target mặc định được khai báo trong phần tử `project` của `local/build-dev.xml`. Ví dụ:
+When no target name is given at the end of the command, Ant uses the default target declared in the `project` element of `local/build-dev.xml`. For example:
 
 ```xml
 <project name="hello-ant-dev" default="run-local">
     <target name="compile">
-        <!-- Biên dịch cho môi trường phát triển. -->
+        <!-- Compile for the development environment. -->
     </target>
 
     <target name="run-local" depends="compile">
-        <!-- Chạy ứng dụng trong môi trường phát triển. -->
+        <!-- Run the application in the development environment. -->
     </target>
 </project>
 ```
 
-Trong ví dụ này, `ant -f local/build-dev.xml` sẽ chọn target mặc định `run-local`. Nếu muốn chạy một target khác, hãy ghi tên target rõ ràng, chẳng hạn `ant -f local/build-dev.xml compile`.
+In this example, `ant -f local/build-dev.xml` selects the default target `run-local`. If you want to run another target, specify the target name explicitly, such as `ant -f local/build-dev.xml compile`.
 
-## 4. Chọn file bằng đường dẫn tương đối và tuyệt đối
+## 4. Selecting a file using relative and absolute paths
 
-Đối số đứng sau `-f`, `-file` hoặc `-buildfile` là đường dẫn đến file XML mà Ant cần đọc.
+The argument following `-f`, `-file`, or `-buildfile` is the path to the XML file that Ant needs to read.
 
-### 4.1. Đường dẫn tương đối
+### 4.1. Relative paths
 
-Đường dẫn tương đối được hiểu dựa trên thư mục làm việc hiện tại của tiến trình Ant, tức thư mục terminal đang đứng khi gọi lệnh.
+A relative path is resolved relative to the current working directory of the Ant process—that is, the directory the terminal is in when invoking the command.
 
-Ví dụ, terminal đang đứng tại:
+For example, the terminal is currently in:
 
 ```text
 /workspace/hello-ant
 ```
 
-và file build nằm tại:
+and the build file is located at:
 
 ```text
 /workspace/hello-ant/ci/build-ci.xml
 ```
 
-Ta có thể chạy:
+You can run:
 
 ```bash
 ant -f ci/build-ci.xml verify
 ```
 
-Đường dẫn `ci/build-ci.xml` được tính từ `/workspace/hello-ant`. Nếu chuyển terminal sang một thư mục khác mà vẫn giữ nguyên đối số tương đối, Ant có thể không tìm thấy file.
+The path `ci/build-ci.xml` is resolved from `/workspace/hello-ant`. If you move the terminal to another directory while keeping the same relative argument, Ant may not find the file.
 
-Ví dụ, nếu terminal đang đứng ở `/workspace`, lệnh tương ứng phải là:
+For example, if the terminal is in `/workspace`, the corresponding command must be:
 
 ```bash
 ant -f hello-ant/ci/build-ci.xml verify
 ```
 
-### 4.2. Đường dẫn tuyệt đối
+### 4.2. Absolute paths
 
-Đường dẫn tuyệt đối chỉ rõ vị trí file từ gốc của hệ thống file. Cách này hữu ích khi script được gọi từ nhiều thư mục khác nhau:
+An absolute path specifies the file's location from the root of the filesystem. This approach is useful when a script is invoked from many different directories:
 
 ```bash
 ant -f /workspace/hello-ant/ci/build-ci.xml verify
 ```
 
-Trên Windows, ví dụ:
+On Windows, for example:
 
 ```powershell
 ant -f 'C:\work\hello-ant\ci\build-ci.xml' verify
 ```
 
-Đường dẫn tuyệt đối giảm phụ thuộc vào thư mục hiện tại, nhưng script sẽ phụ thuộc vào vị trí checkout hoặc cách tổ chức ổ đĩa trên máy chạy. Trong CI, thường nên dựng đường dẫn từ thư mục workspace mà hệ thống CI cung cấp.
+Absolute paths reduce reliance on the current directory, but the script becomes dependent on the checkout location or disk layout of the runner machine. In CI, it is usually better to construct the path from the workspace directory provided by the CI system.
 
-### 4.3. Đường dẫn có khoảng trắng
+### 4.3. Paths with spaces
 
-Nếu đường dẫn chứa khoảng trắng, hãy đặt toàn bộ đường dẫn trong dấu nháy kép hoặc nháy đơn phù hợp với shell:
+If a path contains spaces, enclose the entire path in double or single quotes appropriate for your shell:
 
 ```powershell
 ant -f "C:\work\My Java Project\build-ci.xml" verify
@@ -198,18 +198,18 @@ ant -f "C:\work\My Java Project\build-ci.xml" verify
 ant -f "/home/dev/My Java Project/build-ci.xml" verify
 ```
 
-Không đặt dấu nháy chỉ quanh một phần của đường dẫn. Nếu bỏ dấu nháy, shell có thể tách đường dẫn thành nhiều đối số, khiến Ant hiểu sai tên file hoặc target.
+Do not place quotes around only part of the path. Without quotes, the shell may split the path into multiple arguments, causing Ant to misinterpret the filename or target.
 
-## 5. Phân biệt buildfile được chọn và thư mục làm việc
+## 5. Distinguishing the selected buildfile from the working directory
 
-Đây là điểm dễ gây nhầm khi dùng `-f`: **chọn một file build không đồng nghĩa với việc đổi thư mục làm việc của shell**.
+This is a common source of confusion when using `-f`: **selecting a build file does not mean changing the shell's working directory**.
 
-Có hai khái niệm riêng:
+There are two separate concepts:
 
-- **Thư mục làm việc hiện tại:** nơi terminal hoặc tiến trình gọi Ant đang đứng. Nó ảnh hưởng đến cách phân giải đường dẫn tương đối được truyền trên dòng lệnh, chẳng hạn `ci/build.xml`.
-- **Project basedir:** thư mục gốc mà các đường dẫn tương đối trong buildfile được tính theo. Nó được xác định bởi thuộc tính `basedir` của phần tử `project`; nếu không khai báo, Ant mặc định dùng thư mục cha của buildfile. Cấu hình property `basedir` cũng có thể tham gia điều khiển giá trị này.
+- **Current working directory:** where the terminal or the process invoking Ant is located. It affects how relative paths passed on the command line, such as `ci/build.xml`, are resolved.
+- **Project basedir:** the root directory from which relative paths inside the buildfile are calculated. It is determined by the `basedir` attribute of the `project` element; if omitted, Ant defaults to the parent directory of the buildfile. Configuring the `basedir` property can also participate in controlling this value.
 
-Ví dụ, repository có:
+For example, a repository has:
 
 ```text
 hello-ant/
@@ -219,15 +219,15 @@ hello-ant/
     └── main/java/
 ```
 
-Ta đứng ở thư mục `hello-ant` và chạy:
+We stand in the `hello-ant` directory and run:
 
 ```bash
 ant -f ci/build-ci.xml verify
 ```
 
-Đường dẫn `ci/build-ci.xml` được tìm từ thư mục làm việc `hello-ant`. Sau khi file được nạp, các đường dẫn tương đối trong build được xử lý theo project basedir. Nếu buildfile không đặt `basedir` và không có cấu hình ghi đè, basedir mặc định là thư mục chứa buildfile, tức `hello-ant/ci`.
+The path `ci/build-ci.xml` is looked up from the working directory `hello-ant`. After the file is loaded, relative paths inside the build are processed according to the project basedir. If the buildfile does not set `basedir` and no configuration overrides it, the default basedir is the directory containing the buildfile, namely `hello-ant/ci`.
 
-Nếu buildfile muốn lấy thư mục gốc repository làm basedir, có thể khai báo tường minh theo cấu trúc dự án. Ví dụ, với buildfile nằm trong thư mục `ci`:
+If the buildfile wants to use the repository root as its basedir, it can declare it explicitly according to the project structure. For example, for a buildfile inside the `ci` directory:
 
 ```xml
 <project name="hello-ant-ci" default="verify" basedir="..">
@@ -239,129 +239,129 @@ Nếu buildfile muốn lấy thư mục gốc repository làm basedir, có thể
 </project>
 ```
 
-Trong ví dụ này, `basedir=".."` đưa project basedir lên thư mục cha của `ci`, tức thư mục gốc `hello-ant`. Vì vậy, `src.dir` trỏ đến `hello-ant/src/main/java`.
+In this example, `basedir=".."` moves the project basedir up to the parent directory of `ci`, which is the `hello-ant` root directory. Therefore, `src.dir` points to `hello-ant/src/main/java`.
 
-Khi debug lỗi không tìm thấy file, hãy kiểm tra cả đường dẫn buildfile trên dòng lệnh và `basedir` của project. Hai giá trị này giải quyết hai việc khác nhau.
+When debugging file-not-found errors, check both the buildfile path on the command line and the project's `basedir`. These two values address two different things.
 
-## 6. Kết hợp tùy chọn chọn buildfile với target
+## 6. Combining the buildfile selection option with targets
 
-Chọn buildfile chỉ quyết định Ant đọc cấu hình nào. Target ở cuối lệnh quyết định công việc nào trong cấu hình đó cần chạy.
+Selecting a buildfile only determines which configuration Ant reads. The targets at the end of the command determine which work in that configuration to run.
 
-Ví dụ:
+For example:
 
 ```bash
-# Dùng target mặc định của build-ci.xml
+# Use the default target of build-ci.xml
 ant -f ci/build-ci.xml
 
-# Chỉ chạy compile
+# Run compile only
 ant -f ci/build-ci.xml compile
 
-# Chạy clean rồi jar
+# Run clean then jar
 ant -f ci/build-ci.xml clean jar
 
-# Chạy nhiều target theo thứ tự yêu cầu
+# Run multiple targets in the requested order
 ant -f ci/build-ci.xml clean test jar
 ```
 
-Khi gọi nhiều target trên cùng dòng lệnh, Ant xử lý các target theo thứ tự được yêu cầu, đồng thời thực hiện các target phụ thuộc cần thiết. Nếu nhiều target cùng phụ thuộc vào một target, Ant không nhất thiết thực hiện lại target đó nhiều lần trong cùng một lượt build.
+When invoking multiple targets on the same command line, Ant processes the targets in the requested order while executing required dependent targets. If multiple targets depend on the same target, Ant does not necessarily execute that target multiple times within the same build run.
 
-Hãy đảm bảo target tồn tại trong file build được chọn. Một target có trong `build.xml` ở thư mục gốc không tự động tồn tại trong `ci/build-ci.xml` hoặc `modules/api/build.xml`.
+Make sure the target exists in the selected build file. A target present in the root `build.xml` does not automatically exist in `ci/build-ci.xml` or `modules/api/build.xml`.
 
-Ví dụ, lệnh sau có thể thất bại nếu file CI không khai báo target `deploy`:
+For example, the following command may fail if the CI file does not declare a `deploy` target:
 
 ```bash
 ant -f ci/build-ci.xml deploy
 ```
 
-Thông báo lỗi về target không tồn tại cần được xử lý bằng cách kiểm tra đúng file build và tên target, không phải bằng cách đổi ngẫu nhiên các tùy chọn `-f`, `-file` hoặc `-buildfile`.
+An error message about a non-existent target should be resolved by checking the right build file and target name, not by randomly swapping between `-f`, `-file`, or `-buildfile`.
 
-## 7. Một buildfile trong mỗi lần gọi Ant
+## 7. One buildfile per Ant invocation
 
-Mỗi tùy chọn `-f`, `-file` hoặc `-buildfile` chọn một buildfile cho một tiến trình Ant. Ta có thể gọi nhiều target trong cùng file, nhưng không dùng một tùy chọn này để yêu cầu Ant tự động hợp nhất nhiều file build độc lập.
+Each `-f`, `-file`, or `-buildfile` option selects one buildfile for a single Ant process. You can invoke multiple targets within the same file, but you cannot use this option to tell Ant to automatically merge multiple independent build files.
 
-Nếu cần thực hiện nhiều dự án độc lập, có thể gọi Ant nhiều lần:
+If you need to execute multiple independent projects, you can invoke Ant multiple times:
 
 ```bash
 ant -f modules/api/build.xml clean jar
 ant -f modules/worker/build.xml clean jar
 ```
 
-Hoặc thiết kế một buildfile điều phối và sử dụng task phù hợp như `<ant>` hoặc `<subant>` để gọi các build con. Đó là cơ chế điều phối project từ bên trong build, khác với việc chọn buildfile đầu vào bằng tùy chọn dòng lệnh.
+Or design an orchestrating buildfile and use an appropriate task such as `<ant>` or `<subant>` to invoke sub-builds. That is a mechanism for coordinating projects from inside a build, distinct from selecting the entry buildfile via a command-line option.
 
-Trong trường hợp chỉ muốn chia sẻ các đoạn cấu hình, Ant còn có các cơ chế như `<import>` để nạp nội dung build từ file khác. Cơ chế này cũng khác với `-f`: `-f` chọn file gốc mà tiến trình bắt đầu đọc, còn `import` là chỉ thị nằm trong file build để đưa nội dung từ file khác vào project.
+In cases where you only want to share configuration fragments, Ant also has mechanisms such as `<import>` to load build content from another file. This mechanism also differs from `-f`: `-f` selects the root file the process starts reading, whereas `import` is a directive inside a build file to bring content from another file into the project.
 
-## 8. Kết hợp với các tùy chọn Ant khác
+## 8. Combining with other Ant options
 
-Tùy chọn chọn buildfile có thể dùng cùng các tùy chọn dòng lệnh khác, chẳng hạn property `-D`, mức log hoặc chế độ tiếp tục khi có lỗi.
+The buildfile selection option can be used alongside other command-line options, such as `-D` properties, log levels, or keep-going mode on error.
 
 ```bash
-# Truyền property cho file build được chọn
+# Pass a property to the selected build file
 ant -f ci/build-ci.xml -Denv=staging verify
 
-# Tăng mức thông tin khi chạy target
+# Increase verbosity when running a target
 ant -f ci/build-ci.xml -verbose verify
 
-# Tiếp tục các target độc lập khi một target thất bại
+# Continue independent targets when one target fails
 ant -f ci/build-ci.xml -keep-going build-all
 ```
 
-Trong ví dụ đầu, `${env}` trong buildfile có thể nhận giá trị `staging` nếu property chưa được thiết lập trước đó. Trong ví dụ thứ hai, `-verbose` điều chỉnh mức log. Trong ví dụ thứ ba, `-keep-going` cho phép Ant tiếp tục một số target độc lập sau lỗi để thu thập thêm kết quả; toàn bộ build vẫn có thể kết thúc thất bại.
+In the first example, `${env}` in the buildfile can receive the value `staging` if the property was not set previously. In the second example, `-verbose` adjusts the log level. In the third example, `-keep-going` allows Ant to continue some independent targets after an error to gather more results; the overall build may still end in failure.
 
-Nên đặt tùy chọn và đối số rõ ràng để người đọc nhận biết đâu là đường dẫn buildfile, đâu là property và đâu là target. Một lệnh dễ đọc cũng giúp giảm lỗi khi chuyển từ terminal sang script CI.
+Place options and arguments clearly so readers can tell which is the buildfile path, which is a property, and which is a target. A readable command also helps reduce errors when moving from a terminal to a CI script.
 
-## 9. Các lỗi thường gặp khi chọn buildfile
+## 9. Common errors when selecting a buildfile
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Không tìm thấy buildfile | Đường dẫn tương đối tính từ thư mục làm việc khác với dự kiến hoặc file không tồn tại | Kiểm tra thư mục hiện tại, đường dẫn và tên file; thử đường dẫn tuyệt đối |
-| Đã chọn đúng file nhưng không tìm thấy target | Target không được khai báo trong file đó hoặc tên target bị gõ sai | Mở đúng buildfile và kiểm tra tên target; dùng `ant -p` với cùng tùy chọn file để xem project help |
-| Lệnh chọn nhầm buildfile mặc định | Bỏ quên `-f` hoặc đặt đường dẫn sai vị trí đối số | Ghi rõ `ant -f path/to/build.xml target` |
-| Đường dẫn có khoảng trắng bị tách | Không đặt toàn bộ đối số đường dẫn trong dấu nháy | Trích dẫn đường dẫn theo cú pháp của shell |
-| File được đọc nhưng không tìm thấy source hoặc resource | Project basedir khác với giả định | Kiểm tra thuộc tính `basedir`, property `basedir` và các đường dẫn tương đối trong buildfile |
-| Chạy được ở máy cá nhân nhưng CI không tìm thấy file | Workspace CI hoặc thư mục làm việc khác | Dùng đường dẫn được tạo từ workspace của CI hoặc chuyển đến thư mục gốc trước khi gọi Ant |
-| Thay `-f` bằng `-file` nhưng lỗi vẫn còn | Ba tùy chọn là alias tương đương nên không thay đổi nguyên nhân | Kiểm tra đường dẫn, nội dung file và target được yêu cầu |
+| Buildfile not found | Relative path from the working directory differs from expected or file does not exist | Check current directory, path, and filename; try an absolute path |
+| Correct file selected but target not found | Target is not declared in that file or target name is misspelled | Open the right buildfile and check target names; run `ant -p` with the same file option to view project help |
+| Command picks the default buildfile by mistake | Forgot `-f` or placed the path in the wrong argument position | Explicitly write `ant -f path/to/build.xml target` |
+| Path with spaces gets split | Did not enclose the entire path argument in quotes | Quote the path according to shell syntax |
+| File is read but sources or resources are not found | Project basedir differs from assumption | Check the `basedir` attribute, `basedir` property, and relative paths in the buildfile |
+| Works on local machine but CI cannot find the file | CI workspace or working directory differs | Use a path built from the CI workspace or change to the root directory before invoking Ant |
+| Replaced `-f` with `-file` but the error persists | The three options are equivalent aliases so the cause does not change | Check the path, file contents, and requested target |
 
-### 9.1. Không tìm thấy file build
+### 9.1. Build file not found
 
-Giả sử nhận được lỗi cho biết Ant không thể đọc `ci/build-ci.xml`. Trước khi sửa file, hãy xác nhận:
+Suppose you get an error stating that Ant cannot read `ci/build-ci.xml`. Before editing the file, verify:
 
-1. Terminal đang đứng ở thư mục nào?
-2. Đường dẫn tương đối có được tính từ đúng thư mục đó không?
-3. Tên file và phần mở rộng có chính xác không?
-4. File có thực sự tồn tại tại vị trí đó không?
-5. Người chạy Ant có quyền đọc file không?
+1. Which directory is the terminal currently in?
+2. Is the relative path calculated from that exact directory?
+3. Are the filename and extension accurate?
+4. Does the file actually exist at that location?
+5. Does the user running Ant have read permission on the file?
 
-Nếu chưa chắc đường dẫn tương đối, hãy thử đường dẫn tuyệt đối để tách riêng vấn đề tìm file khỏi các vấn đề khác.
+If unsure about the relative path, try an absolute path to isolate the file-lookup issue from other problems.
 
-### 9.2. Không tìm thấy target
+### 9.2. Target not found
 
-Khi buildfile đã được nạp nhưng Ant báo không có target yêu cầu, kiểm tra danh sách target của chính file đó:
+When the buildfile is loaded but Ant reports that the requested target does not exist, check the target list of that exact file:
 
 ```bash
 ant -f ci/build-ci.xml -projecthelp
 ```
 
-Hoặc dạng viết tắt:
+Or the short form:
 
 ```bash
 ant -f ci/build-ci.xml -p
 ```
 
-Project help giúp xem các target có mô tả. Một số target không có mô tả có thể không xuất hiện trong phần liệt kê dễ đọc, vì vậy vẫn cần mở file build nếu cần xác nhận đầy đủ. Hãy chắc chắn target được gọi đúng chính tả và đúng project.
+Project help lets you view targets that have descriptions. Some targets without descriptions may not appear in the main readable listing, so you should still open the build file if you need complete confirmation. Make sure the target is invoked with the exact spelling and against the right project.
 
-### 9.3. File build đúng nhưng đường dẫn source sai
+### 9.3. Correct build file but wrong source paths
 
-Đây thường là lỗi nhầm giữa đường dẫn dùng để chọn buildfile và `basedir` của project. Ví dụ, Ant đã đọc được `ci/build-ci.xml`, nhưng task `javac` lại tìm source ở `ci/src` trong khi source thật ở `src` của repository.
+This is typically a mix-up between the path used to select the buildfile and the project's `basedir`. For example, Ant successfully read `ci/build-ci.xml`, but the `javac` task looks for sources in `ci/src` while the real sources are in `src` at the repository root.
 
-Hãy kiểm tra `basedir` trong phần tử `<project>` và các property `src.dir`, `resources.dir`, `build.dir`. Đường dẫn tương đối trong các thuộc tính này phải được tính theo đúng project basedir mong muốn.
+Check `basedir` in the `<project>` element and properties such as `src.dir`, `resources.dir`, and `build.dir`. Relative paths in these attributes must be resolved against the intended project basedir.
 
-## 10. Dùng -f trong script và CI/CD
+## 10. Using -f in scripts and CI/CD
 
-Trong script tự động hóa, chọn buildfile tường minh giúp lệnh dễ hiểu và ít phụ thuộc vào vị trí gọi. Tuy nhiên, script vẫn cần xác định workspace chính xác và truyền mã thoát của Ant về cho hệ thống gọi.
+In automation scripts, selecting the buildfile explicitly makes commands easy to understand and less dependent on where they are called from. However, the script still needs to determine the workspace accurately and propagate Ant's exit code back to the caller.
 
 ### 10.1. Bash
 
-Ví dụ script chạy file build dành cho CI:
+Example script running a build file for CI:
 
 ```bash
 #!/usr/bin/env bash
@@ -378,11 +378,11 @@ fi
 ant -f "$BUILD_FILE" clean verify jar
 ```
 
-Script xác định đường dẫn buildfile từ workspace, kiểm tra file tồn tại rồi gọi Ant với target cần thiết. `set -e` khiến script dừng khi lệnh thất bại trong các trường hợp thông thường; `set -u` báo lỗi khi dùng biến chưa được đặt; `pipefail` giúp bảo toàn lỗi trong pipeline. Nếu cần xử lý lỗi tùy chỉnh, có thể dùng cấu trúc `if ant ...; then ... else ... fi` để ghi nhận mã thoát.
+The script determines the buildfile path from the workspace, verifies the file exists, and then invokes Ant with the required targets. `set -e` causes the script to stop when a command fails in typical cases; `set -u` errors when using an unset variable; `pipefail` preserves errors in pipelines. If custom error handling is needed, you can use an `if ant ...; then ... else ... fi` structure to capture the exit code.
 
 ### 10.2. PowerShell
 
-Ví dụ tương tự trong PowerShell:
+Similar example in PowerShell:
 
 ```powershell
 $projectDir = if ($env:WORKSPACE) { $env:WORKSPACE } else { (Get-Location).Path }
@@ -402,18 +402,18 @@ if ($antExitCode -ne 0) {
 }
 ```
 
-Script sử dụng `Join-Path` để ghép đường dẫn, kiểm tra file trước khi gọi Ant và trả lại mã thoát của Ant nếu build thất bại. Trong PowerShell, cần đọc `$LASTEXITCODE` ngay sau chương trình native; không dùng `$?` thay cho mã số thoát.
+The script uses `Join-Path` to join path segments, checks the file before invoking Ant, and returns Ant's exit code if the build fails. In PowerShell, you must read `$LASTEXITCODE` immediately after a native program; do not use `$?` in place of the numeric exit code.
 
-### 10.3. Nguyên tắc khi đưa vào pipeline
+### 10.3. Guidelines for pipelines
 
-- Chọn rõ file build mà pipeline cần chạy; tránh dựa vào buildfile mặc định nếu repository có nhiều file.
-- Dùng đường dẫn theo workspace mà runner cung cấp, không hard-code đường dẫn chỉ tồn tại trên máy cá nhân.
-- Ghi rõ target cần chạy để log pipeline cho biết mục tiêu thực tế.
-- Bảo toàn exit code của Ant. Không để một lệnh ghi log thành công che mất lỗi build.
-- Nếu có nhiều buildfile/module, xác định rõ thứ tự và điều kiện chạy của từng lệnh.
+- Explicitly select the build file the pipeline needs to run; avoid relying on the default buildfile when the repository has multiple files.
+- Use paths based on the workspace provided by the runner; do not hard-code paths that only exist on a local machine.
+- Specify the targets to run explicitly so pipeline logs show the actual goal.
+- Preserve Ant's exit code. Do not let a succeeding logging command mask a build failure.
+- If there are multiple buildfiles or modules, clearly define the execution order and conditions for each command.
 
-## 11. Kết luận
+## 11. Conclusion
 
-`-f`, `-file` và `-buildfile` là ba cách viết tương đương để chỉ định file XML mà Ant sẽ đọc. `-f` ngắn gọn, `-file` và `-buildfile` dễ diễn đạt hơn khi đọc lệnh; cả ba đều chọn cùng một buildfile và không thay đổi cách target hoạt động.
+`-f`, `-file`, and `-buildfile` are three equivalent ways to specify the XML file that Ant will read. `-f` is concise, while `-file` and `-buildfile` are more expressive when reading commands; all three select the same buildfile and do not alter how targets behave.
 
-Khi sử dụng, hãy xác định đường dẫn từ thư mục làm việc hiện tại, đặt dấu nháy nếu đường dẫn có khoảng trắng, rồi chọn target tồn tại trong chính file build đó. Đồng thời phân biệt đường dẫn chọn buildfile với project `basedir`, vì đây là hai khái niệm ảnh hưởng đến hai nhóm đường dẫn khác nhau. Nắm rõ các điểm này giúp gọi đúng quy trình Ant khi dự án có nhiều buildfile, nhiều module hoặc nhiều môi trường thực thi.
+When using them, resolve the path from the current working directory, quote the path if it contains spaces, and select targets that exist in that specific build file. Also distinguish the path used to select the buildfile from the project `basedir`, as these two concepts affect two different sets of paths. Understanding these points helps you invoke the right Ant workflow when a project has multiple buildfiles, multiple modules, or multiple execution environments.

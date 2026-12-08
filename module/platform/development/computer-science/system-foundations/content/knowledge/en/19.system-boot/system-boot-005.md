@@ -1,47 +1,47 @@
-# Phụ thuộc dịch vụ, khởi động song song và trạng thái sẵn sàng
+# Service Dependencies, Parallel Startup, and Readiness State
 
-Khi máy tính khởi động, hệ điều hành phải đưa nhiều thành phần vào hoạt động: filesystem, mạng, dịch vụ định danh, cơ sở dữ liệu, hàng đợi thông điệp và ứng dụng. Một dịch vụ có thể cần dịch vụ khác trước khi làm việc. Ví dụ, API đơn hàng cần cơ sở dữ liệu; worker cần message broker; một ứng dụng tải cấu hình từ mạng cần giao diện mạng được cấu hình. Nếu khởi động sai thứ tự, dịch vụ có thể thất bại dù mọi chương trình đều tồn tại trên máy.
+When a computer boots, the operating system must bring many components into operation: filesystems, networking, identity services, databases, message queues, and applications. One service may require another service before it can work. For example, an orders API needs a database; a worker needs a message broker; an application fetching configuration over the network needs a configured network interface. If started in the wrong order, a service may fail even though every program exists on the machine.
 
-Một trình quản lý dịch vụ hiện đại mô hình hóa các quan hệ này thành đồ thị phụ thuộc. Những dịch vụ không có ràng buộc thứ tự có thể được khởi động song song, giúp rút ngắn thời gian boot. Tuy nhiên, “tiến trình đã được tạo” không đồng nghĩa “ứng dụng đã sẵn sàng nhận yêu cầu”. Thiết kế đúng cần phân biệt phụ thuộc kích hoạt, thứ tự khởi động, readiness, khả năng phục hồi và phụ thuộc trong thời gian chạy.
+A modern service manager models these relationships as a dependency graph. Services without ordering constraints can be started in parallel, shortening boot time. However, "the process has been created" does not mean "the application is ready to accept requests." Proper design requires distinguishing activation dependencies, startup ordering, readiness, resilience, and runtime dependencies.
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, bài học này kết nối firmware, bootloader, kernel, init system, tiến trình, mạng, filesystem và hệ phân tán. Ta sẽ mô hình hóa dependency graph, hiểu critical path, đọc các chỉ thị systemd, xây dựng unit mẫu và chẩn đoán vì sao một dịch vụ khởi động chậm hoặc báo active quá sớm.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, this lesson connects firmware, bootloaders, the kernel, the init system, processes, networking, filesystems, and distributed systems. We will model dependency graphs, understand the critical path, read systemd directives, build sample units, and diagnose why a service starts slowly or reports active too early.
 
-## 1. Các giai đoạn khởi động hệ thống
+## 1. System boot stages
 
-Một máy tính đi qua nhiều giai đoạn trước khi người dùng có thể sử dụng dịch vụ:
+A computer goes through multiple stages before users can use services:
 
-1. **Firmware:** BIOS hoặc UEFI khởi tạo phần cứng cơ bản, thực hiện kiểm tra cần thiết và chọn thiết bị khởi động.
-2. **Bootloader:** nạp kernel và thường cả initramfs/initrd, sau đó chuyển quyền điều khiển cho kernel.
-3. **Kernel:** khởi tạo CPU, bộ nhớ, driver nền tảng, scheduler và các subsystem; gắn root filesystem hoặc chuẩn bị để gắn nó.
-4. **Initramfs:** nếu được dùng, chạy môi trường user space tối thiểu để tìm và gắn root filesystem thật, giải mã volume hoặc chuẩn bị storage.
-5. **Init/system manager:** tiến trình PID 1 khởi tạo các dịch vụ, mount, socket, target và tác vụ hệ thống theo dependency graph.
-6. **Dịch vụ ứng dụng:** database, network service, agent, API và worker được kích hoạt theo nhu cầu và thứ tự cần thiết.
-7. **Readiness:** các dịch vụ hoàn tất khởi tạo nội bộ, mở tài nguyên cần thiết và thông báo có thể nhận công việc.
+1. **Firmware:** BIOS or UEFI initializes basic hardware, performs required checks, and selects the boot device.
+2. **Bootloader:** loads the kernel and usually initramfs/initrd, then transfers control to the kernel.
+3. **Kernel:** initializes the CPU, memory, platform drivers, scheduler, and subsystems; mounts the root filesystem or prepares to mount it.
+4. **Initramfs:** if used, runs a minimal user-space environment to find and mount the real root filesystem, decrypt volumes, or prepare storage.
+5. **Init/system manager:** process PID 1 initializes services, mounts, sockets, targets, and system tasks according to the dependency graph.
+6. **Application services:** databases, network services, agents, APIs, and workers are activated as needed and in the required order.
+7. **Readiness:** services complete internal initialization, open required resources, and signal they can accept work.
 
 ```mermaid
 flowchart TD
     A["Firmware BIOS/UEFI"] --> B["Bootloader"]
     B --> C["Kernel + initramfs"]
-    C --> D["Gắn root filesystem"]
+    C --> D["Mount root filesystem"]
     D --> E["Init / service manager"]
     E --> F["Mounts, sockets, targets"]
     F --> G["System services"]
     G --> H["Application services"]
-    H --> I["Readiness / hệ thống phục vụ"]
+    H --> I["Readiness / system serving"]
 ```
 
-Trình tự cụ thể phụ thuộc hệ điều hành và cấu hình. Linux thường dùng systemd làm init system, nhưng cũng có các hệ thống dùng SysV init, OpenRC, runit hoặc cơ chế khác. Những nguyên tắc về dependency, thứ tự và readiness vẫn áp dụng dù cú pháp cấu hình khác nhau.
+The exact sequence depends on the operating system and configuration. Linux commonly uses systemd as the init system, though there are systems using SysV init, OpenRC, runit, or other mechanisms. The principles of dependencies, ordering, and readiness apply even when configuration syntax differs.
 
-## 2. Phụ thuộc dịch vụ và thứ tự khởi động là hai quan hệ khác nhau
+## 2. Service dependencies and startup ordering are two distinct relationships
 
-Khi dịch vụ A cần dịch vụ B, ta phải trả lời hai câu hỏi:
+When service A needs service B, we must answer two questions:
 
-- **Activation dependency:** khi A được yêu cầu khởi động, B có cần được kích hoạt theo không?
-- **Ordering dependency:** nếu cả A và B đều được khởi động, dịch vụ nào phải bắt đầu trước?
+- **Activation dependency:** when A is requested to start, does B also need to be activated?
+- **Ordering dependency:** if both A and B are starting, which service must start first?
 
-Hai quan hệ này không đồng nhất. Trong systemd, `Wants=` hoặc `Requires=` biểu diễn quan hệ phụ thuộc kích hoạt; `After=` hoặc `Before=` biểu diễn quan hệ thứ tự. Chỉ khai báo `After=` không tự kích hoạt dịch vụ kia. Ngược lại, `Requires=` không tự bảo đảm thứ tự nếu không có quan hệ ordering phù hợp.
+These two relationships are not identical. In systemd, `Wants=` or `Requires=` expresses activation dependency; `After=` or `Before=` expresses ordering. Declaring `After=` alone does not automatically activate the other service. Conversely, `Requires=` does not automatically guarantee ordering if an appropriate ordering relationship is missing.
 
-Ví dụ, API cần database:
+For example, an API needing a database:
 
 ```ini
 [Unit]
@@ -49,28 +49,28 @@ Requires=database.service
 After=database.service
 ```
 
-`Requires=` yêu cầu systemd kéo `database.service` vào khi kích hoạt API và tạo quan hệ phụ thuộc mạnh hơn `Wants=`. `After=` yêu cầu job khởi động API được sắp sau job khởi động database nếu cả hai cùng được đưa vào transaction. Cấu hình này vẫn chưa chứng minh database đã sẵn sàng nhận truy vấn; điều đó phụ thuộc kiểu service và tín hiệu readiness của database.
+`Requires=` instructs systemd to pull `database.service` in when activating the API and creates a stronger dependency than `Wants=`. `After=` instructs the API startup job to be ordered after the database startup job if both are included in the transaction. This configuration still does not prove the database is ready to accept queries; that depends on the service type and the database's readiness signal.
 
-### Ví dụ phân biệt
+### Distinguishing examples
 
-| Cấu hình | Điều nó thể hiện | Điều nó không bảo đảm |
+| Configuration | What it expresses | What it does not guarantee |
 |---|---|---|
-| `After=database.service` | Nếu cả hai cùng khởi động, job của service hiện tại được sắp sau database | Không tự kéo database vào; không chứng minh database đã nhận truy vấn |
-| `Requires=database.service` | Kích hoạt database cùng service hiện tại; quan hệ phụ thuộc mạnh | Không tự xác định thứ tự khởi động nếu thiếu `After=` |
-| `Wants=database.service` | Thử kích hoạt database như một phụ thuộc yếu | Database thất bại không nhất thiết làm service hiện tại thất bại |
-| `Requires=` kết hợp `After=` | Vừa kéo dependency vào, vừa đặt thứ tự khởi động | Không thay thế readiness protocol ở cấp ứng dụng |
+| `After=database.service` | If both start together, this service's job is ordered after the database | Does not pull the database in; does not prove the database accepts queries |
+| `Requires=database.service` | Activates the database alongside this service; strong dependency | Does not determine startup order without `After=` |
+| `Wants=database.service` | Attempts to activate the database as a weak dependency | Database failure does not necessarily cause this service to fail |
+| `Requires=` combined with `After=` | Pulls the dependency in and sets startup ordering | Does not replace application-level readiness protocols |
 
-Một dịch vụ có thể phụ thuộc nhiều thành phần. Ví dụ API đơn hàng cần database và cấu hình mạng; worker cần broker và thư mục chứa dữ liệu. Hãy mô tả chính xác điều kiện cần thiết thay vì thêm mọi dịch vụ vào danh sách phụ thuộc một cách máy móc.
+A service can depend on multiple components. For example, an orders API needs a database and network configuration; a worker needs a broker and a data directory. Describe exact required conditions rather than mechanically adding every service to the dependency list.
 
-## 3. Dependency graph và thứ tự topo
+## 3. Dependency graphs and topological order
 
-Có thể mô hình hóa các dịch vụ thành một đồ thị có hướng. Mỗi node là một unit; cạnh thể hiện một quan hệ phụ thuộc hoặc thứ tự. Trong sơ đồ bên dưới, mũi tên đi từ prerequisite (thành phần cần có trước) đến service phụ thuộc vào nó. Nếu đồ thị không có chu trình, nó là DAG (Directed Acyclic Graph). Một thứ tự khởi động hợp lệ có thể được tạo bằng topological sort: mọi node phụ thuộc phải được xử lý trước node cần nó theo quan hệ đã khai báo.
+Services can be modeled as a directed graph. Each node is a unit; edges represent a dependency or ordering relationship. In the diagram below, arrows go from a prerequisite (component needed first) to the service that depends on it. If the graph has no cycles, it is a DAG (Directed Acyclic Graph). A valid startup order can be produced by a topological sort: every prerequisite node must be processed before the node that requires it according to the declared relationships.
 
-Ví dụ một máy chủ ứng dụng:
+Example of an application server:
 
 ```mermaid
 flowchart TD
-    K["Kernel và root filesystem"] --> N["Network configuration"]
+    K["Kernel and root filesystem"] --> N["Network configuration"]
     K --> D["Database storage / mount"]
     D --> DB["Database service"]
     N --> API["Orders API"]
@@ -78,15 +78,15 @@ flowchart TD
     N --> MQ["Message broker"]
     MQ --> W["Background worker"]
     DB --> W
-    API --> R["Readiness của ứng dụng"]
+    API --> R["Application readiness"]
     W --> R
 ```
 
-Trong đồ thị này, API phải chờ database và mạng theo nhu cầu triển khai; worker cần broker và database. API và broker có thể khởi động song song nếu không có quan hệ thứ tự giữa chúng. Database storage/mount cần sẵn sàng trước database process.
+In this graph, the API must wait for the database and networking per deployment requirements; the worker needs the broker and database. The API and broker can start in parallel if there is no ordering relationship between them. Database storage/mount must be ready before the database process.
 
-### Chu trình phụ thuộc
+### Dependency cycles
 
-Một đồ thị như sau không có thứ tự khởi động hợp lệ:
+A graph like the following has no valid startup order:
 
 ```mermaid
 flowchart LR
@@ -95,69 +95,69 @@ flowchart LR
     C --> A
 ```
 
-Nếu A là prerequisite của B, B là prerequisite của C và C là prerequisite của A, không node nào có thể thỏa điều kiện ban đầu. System manager có thể phát hiện dependency cycle và báo lỗi hoặc loại bỏ một số job khỏi transaction. Cần sửa mô hình phụ thuộc, tách bước khởi tạo hoặc chuyển một quan hệ thành phụ thuộc runtime có retry.
+If A is a prerequisite of B, B is a prerequisite of C, and C is a prerequisite of A, no node can satisfy its initial condition. The system manager may detect a dependency cycle and report an error or drop some jobs from the transaction. You must fix the dependency model, split initialization steps, or turn one relationship into a runtime dependency with retries.
 
-Không nên dùng quan hệ khởi động để biểu diễn một phụ thuộc chỉ cần khi xử lý một loại request hiếm. Điều đó làm đồ thị boot lớn hơn và có thể tạo chu trình không cần thiết.
+Do not use startup relationships to represent a dependency only needed when handling a rare type of request. Doing so enlarges the boot graph and can introduce unnecessary cycles.
 
-## 4. Khởi động song song và critical path
+## 4. Parallel startup and the critical path
 
-Nếu hai dịch vụ không có ràng buộc thứ tự, system manager có thể khởi động chúng đồng thời. Điều này giảm tổng thời gian boot so với việc khởi động tuần tự tất cả dịch vụ.
+If two services have no ordering constraints, the system manager can start them concurrently. This reduces total boot time compared to starting all services sequentially.
 
-Giả sử:
+Suppose:
 
-- Network configuration mất 4 giây.
-- Database mất 8 giây.
-- Message broker mất 5 giây.
-- API mất 3 giây sau khi network và database sẵn sàng.
-- Worker mất 2 giây sau khi database và broker sẵn sàng.
+- Network configuration takes 4 seconds.
+- Database takes 8 seconds.
+- Message broker takes 5 seconds.
+- API takes 3 seconds after network and database are ready.
+- Worker takes 2 seconds after database and broker are ready.
 
-Network, database và broker có thể bắt đầu song song. API bắt đầu sau network và database; worker bắt đầu sau database và broker. Tổng thời gian đến khi cả API và worker sẵn sàng là khoảng 11 giây theo mô hình đơn giản: database 8 giây, sau đó API cần 3 giây; worker có thể sẵn sàng sau database 8 giây nếu broker đã hoàn tất ở giây 5, nên nhánh API là critical path.
+Network, database, and broker can start in parallel. The API starts after network and database; the worker starts after database and broker. Total time until both API and worker are ready is about 11 seconds in this simple model: database takes 8 seconds, then API needs 3 seconds; worker can be ready 2 seconds after database's 8 seconds since the broker already finished at second 5, so the API branch is the critical path.
 
 ```mermaid
 gantt
-    title Ví dụ khởi động song song (đơn vị: giây)
+    title Parallel startup example (unit: seconds)
     dateFormat X
     axisFormat %s
-    section Nền tảng
+    section Infrastructure
     Network          :n1, 0, 4
     Database         :d1, 0, 8
     Message broker   :m1, 0, 5
-    section Ứng dụng
+    section Applications
     Orders API       :a1, 8, 3
     Worker           :w1, 8, 2
 ```
 
-**Critical path** là chuỗi phụ thuộc có tổng thời gian dài nhất quyết định thời điểm mục tiêu cuối cùng có thể hoàn thành. Tối ưu một dịch vụ không nằm trên critical path có thể không làm thời gian boot tổng giảm. Ngược lại, giảm thời gian khởi tạo database hoặc cho phép database sẵn sàng sớm hơn có thể rút ngắn thời gian API phục vụ.
+The **critical path** is the dependency chain with the longest total duration that determines when the final goal can complete. Optimizing a service not on the critical path may not reduce total boot time. Conversely, reducing database initialization time or allowing the database to become ready sooner can shorten the time until the API serves requests.
 
-Khởi động song song không có nghĩa là càng nhiều tiến trình cùng chạy càng tốt. Nếu hàng chục dịch vụ cùng đọc đĩa, CPU hoặc giải nén dữ liệu, chúng có thể tranh chấp I/O và CPU, làm thời gian từng dịch vụ tăng lên. Scheduler, giới hạn tài nguyên và khả năng thiết bị cũng ảnh hưởng thời gian thực tế.
+Parallel startup does not mean more concurrent processes is always better. If dozens of services read disk, use CPU, or decompress data simultaneously, they can contend for I/O and CPU, increasing individual service times. The scheduler, resource limits, and device capabilities also affect actual timing.
 
-### Đánh đổi khi tăng mức song song
+### Trade-offs when increasing parallelism
 
-- **Lợi ích:** tận dụng CPU nhiều lõi, chồng lấp I/O, giảm thời gian chờ tuần tự.
-- **Chi phí:** tranh chấp CPU, storage, lock và network; tăng peak memory; log khó đọc theo thứ tự thời gian.
-- **Rủi ro:** race condition trong script khởi tạo, nhiều dịch vụ cùng sửa một trạng thái hoặc giả định thứ tự không được khai báo.
-- **Giải pháp:** khai báo dependency thực sự, dùng transaction/lock cho trạng thái chia sẻ, đặt giới hạn tài nguyên và đo critical path.
+- **Benefits:** utilizes multi-core CPUs, overlaps I/O, reduces sequential waiting time.
+- **Costs:** CPU, storage, lock, and network contention; higher peak memory; logs harder to read chronologically.
+- **Risks:** race conditions in initialization scripts, multiple services modifying shared state, or undeclared ordering assumptions.
+- **Solutions:** declare real dependencies, use transactions/locks for shared state, set resource limits, and measure the critical path.
 
-## 5. Các kiểu dependency phổ biến trong systemd
+## 5. Common dependency types in systemd
 
-systemd có nhiều chỉ thị để mô tả quan hệ giữa unit. Những chỉ thị thường gặp trong `[Unit]` gồm:
+systemd provides many directives to describe relationships between units. Common ones in `[Unit]` include:
 
-| Chỉ thị | Ý nghĩa khái quát | Trường hợp sử dụng |
+| Directive | General Meaning | Use Case |
 |---|---|---|
-| `Wants=` | Kích hoạt các unit được liệt kê như phụ thuộc yếu | Thành phần hữu ích nhưng không bắt buộc |
-| `Requires=` | Kích hoạt unit được yêu cầu; thất bại khi khởi động có thể làm unit hiện tại không khởi động nếu thứ tự phù hợp | Phụ thuộc bắt buộc trong giai đoạn khởi động |
-| `Requisite=` | Kiểm tra unit được liệt kê đã active; không tự kích hoạt unit đó | Chỉ khởi động nếu dependency đã được đưa lên trước |
-| `BindsTo=` | Phụ thuộc mạnh hơn `Requires`; unit hiện tại bị dừng khi unit được bind biến mất hoặc dừng | Vòng đời phải gắn chặt với thiết bị hoặc unit khác |
-| `PartOf=` | Truyền thao tác stop/restart từ unit được liệt kê sang unit hiện tại | Gom vòng đời của các unit liên quan |
-| `After=` | Đặt thứ tự hiện tại sau unit được liệt kê | Điều khiển thứ tự khởi động và dừng |
-| `Before=` | Đặt thứ tự hiện tại trước unit được liệt kê | Định nghĩa thứ tự theo chiều ngược lại |
-| `Conflicts=` | Hai unit không nên active đồng thời; kích hoạt một unit có thể kéo theo stop unit xung đột | Chọn một trong nhiều chế độ/dịch vụ loại trừ nhau |
+| `Wants=` | Activates listed units as weak dependencies | Useful but optional components |
+| `Requires=` | Activates required units; startup failure can prevent the current unit from starting if ordered appropriately | Mandatory dependencies during startup |
+| `Requisite=` | Checks that listed units are already active; does not activate them automatically | Start only if the dependency was already brought up beforehand |
+| `BindsTo=` | Stronger dependency than `Requires`; the current unit is stopped if the bound unit disappears or stops | Lifecycle tightly coupled to a device or another unit |
+| `PartOf=` | Propagates stop/restart operations from listed units to the current unit | Grouping the lifecycle of related units |
+| `After=` | Orders the current unit after listed units | Controlling startup and shutdown order |
+| `Before=` | Orders the current unit before listed units | Defining ordering in the opposite direction |
+| `Conflicts=` | Two units should not be active simultaneously; activating one may stop the conflicting unit | Choosing one among mutually exclusive modes/services |
 
-`Wants=`, `Requires=`, `BindsTo=` và `PartOf=` mô tả các loại phụ thuộc với hành vi vòng đời khác nhau. `After=` và `Before=` chỉ điều khiển thứ tự. Cần đọc `man systemd.unit` của phiên bản đang chạy vì các tương tác giữa dependency, ordering, job transaction và trạng thái unit có chi tiết cụ thể.
+`Wants=`, `Requires=`, `BindsTo=`, and `PartOf=` describe dependency types with different lifecycle behaviors. `After=` and `Before=` only control ordering. Consult `man systemd.unit` for your running version because interactions between dependencies, ordering, job transactions, and unit states have specific details.
 
-### Dependency và ordering không thay thế nhau
+### Dependency and ordering do not replace each other
 
-Một cấu hình như:
+A configuration like:
 
 ```ini
 [Unit]
@@ -165,23 +165,9 @@ Wants=cache.service
 After=cache.service
 ```
 
-nghĩa là systemd thử kích hoạt cache cùng service hiện tại và sắp service hiện tại khởi động sau cache. Nếu cache không khởi động được, service hiện tại vẫn có thể khởi động vì `Wants=` là phụ thuộc yếu.
+means systemd tries to activate cache alongside the current service and orders the current service to start after cache. If cache fails to start, the current service can still start because `Wants=` is a weak dependency.
 
-Trong khi đó:
-
-```ini
-[Unit]
-Requires=database.service
-After=database.service
-```
-
-thể hiện database là phụ thuộc bắt buộc trong transaction khởi động. Nếu database không khởi động thành công và API được sắp sau database, API sẽ không được khởi động thành công theo quan hệ này. Dù vậy, database service được xem là đã start khi nào còn phụ thuộc `Type=` và readiness của chính unit đó.
-
-## 6. Thứ tự khởi động và dừng trong systemd
-
-`After=` quy định thứ tự start: unit hiện tại được start sau unit được nêu. Khi dừng, thứ tự được đảo ngược để unit hiện tại thường dừng trước dependency mà nó cần. `Before=` thiết lập quan hệ ngược lại.
-
-Ví dụ:
+Meanwhile:
 
 ```ini
 [Unit]
@@ -189,49 +175,63 @@ Requires=database.service
 After=database.service
 ```
 
-Khi khởi động, database được xử lý trước API. Khi dừng theo transaction phù hợp, API được dừng trước database để không còn client nội bộ sử dụng database trong lúc dependency bị dừng.
+expresses that the database is a mandatory dependency in the startup transaction. If the database fails to start successfully and the API is ordered after the database, the API will not start successfully under this relationship. Even so, when the database service is considered started still depends on `Type=` and that unit's own readiness.
 
-Không có `After=` thì systemd không tự suy ra thứ tự từ `Requires=`. Nếu hai unit cùng được kích hoạt và không có ordering relation, chúng có thể được start song song.
+## 6. Startup and shutdown ordering in systemd
 
-### Target và WantedBy
+`After=` specifies start order: the current unit is started after the listed unit. When stopping, the order is reversed so the current unit typically stops before the dependency it requires. `Before=` establishes the reverse relationship.
 
-Target là unit dùng để nhóm hoặc tạo mốc đồng bộ cho một tập unit. Ví dụ `multi-user.target` thường đại diện hệ thống đã vào chế độ đa người dùng với các dịch vụ nền cần thiết.
+Example:
 
-Một unit service có thể chứa:
+```ini
+[Unit]
+Requires=database.service
+After=database.service
+```
+
+During startup, the database is processed before the API. During shutdown within an appropriate transaction, the API is stopped before the database so no internal client continues using the database while the dependency is being stopped.
+
+Without `After=`, systemd does not infer ordering from `Requires=`. If two units are activated together with no ordering relation, they can be started in parallel.
+
+### Targets and WantedBy
+
+A target is a unit used to group or create a synchronization milestone for a set of units. For example, `multi-user.target` typically represents the system entering multi-user mode with required background services.
+
+A service unit may contain:
 
 ```ini
 [Install]
 WantedBy=multi-user.target
 ```
 
-`WantedBy=` là thông tin dùng khi enable unit. `systemctl enable` tạo symlink để target kéo service vào lúc target được kích hoạt; chỉ thị này không tự khởi động service ngay tại thời điểm chạy lệnh. Dùng `systemctl enable --now example.service` nếu muốn vừa enable vừa start ngay.
+`WantedBy=` is metadata used when enabling the unit. `systemctl enable` creates a symlink so the target pulls the service in when the target is activated; this directive does not automatically start the service at the moment the command is run. Use `systemctl enable --now example.service` if you want to both enable and start immediately.
 
-`Wants=` và `Requires=` là dependency được áp dụng khi unit được kích hoạt. `WantedBy=` thường tạo quan hệ ngược thông qua symlink trong thư mục `.wants/` của target.
+`Wants=` and `Requires=` are dependencies applied when a unit is activated. `WantedBy=` typically creates the reverse relationship via a symlink in the target's `.wants/` directory.
 
-## 7. Trạng thái started không đồng nghĩa readiness
+## 7. Started state does not equal readiness
 
-Một vấn đề phổ biến khi khởi động dịch vụ là nhầm lẫn giữa ba mốc:
+A common issue when starting services is confusing three milestones:
 
-1. **Process created:** tiến trình đã được tạo.
-2. **Service started:** system manager xem unit đã vượt qua điều kiện start theo `Type=`.
-3. **Application ready:** ứng dụng đã hoàn thành khởi tạo và có thể phục vụ loại công việc cần thiết.
+1. **Process created:** the process has been spawned.
+2. **Service started:** the system manager considers the unit to have passed its start condition according to `Type=`.
+3. **Application ready:** the application has completed initialization and can serve the required kind of work.
 
-Ba mốc này có thể cách nhau đáng kể. Một server có thể đã mở process nhưng còn đang đọc cấu hình, khôi phục database, chạy migration, nạp model hoặc tạo connection pool. Nếu client kết nối ngay khi socket chưa listen hoặc backend chưa sẵn sàng, request có thể thất bại.
+These three milestones can be separated by significant time. A server may already have an open process while still reading configuration, recovering a database, running migrations, loading models, or creating connection pools. If a client connects immediately while the socket is not listening yet or the backend is not ready, requests may fail.
 
-### Các loại Type= của systemd
+### systemd Type= options
 
-| `Type=` | Khi nào systemd xem service đã start | Lưu ý |
+| `Type=` | When systemd considers the service started | Notes |
 |---|---|---|
-| `simple` | Sau khi tiến trình chính được khởi chạy theo cơ chế đơn giản của systemd | Không chờ ứng dụng hoàn tất khởi tạo; lỗi `execve()` có thể khó được phát hiện sớm hơn so với `exec` |
-| `exec` | Sau khi chương trình chính đã được `execve()` thành công | Chứng minh chương trình đã được thực thi, không chứng minh ứng dụng đã sẵn sàng |
-| `forking` | Sau khi tiến trình ban đầu fork và tiến trình cha thoát theo mô hình daemon | Thường cần `PIDFile=` để systemd xác định main process rõ ràng |
-| `oneshot` | Sau khi lệnh `ExecStart=` hoàn tất thành công | Phù hợp tác vụ khởi tạo ngắn; có thể dùng `RemainAfterExit=yes` để unit ở trạng thái active sau khi lệnh kết thúc |
-| `notify` | Sau khi ứng dụng gửi thông báo readiness `READY=1` qua cơ chế sd_notify | Phù hợp ứng dụng biết chính xác thời điểm sẵn sàng |
-| `dbus` | Sau khi service có được tên bus D-Bus được cấu hình | Dùng cho dịch vụ đăng ký tên trên D-Bus |
+| `simple` | After the main process is spawned per systemd's simple mechanism | Does not wait for app initialization; `execve()` failures may be harder to detect early than with `exec` |
+| `exec` | After the main program has completed `execve()` successfully | Proves the program was executed, not that the application is ready |
+| `forking` | After the initial process forks and the parent exits in daemon style | Often needs `PIDFile=` so systemd identifies the main process unambiguously |
+| `oneshot` | After the `ExecStart=` command finishes successfully | Suits short init tasks; `RemainAfterExit=yes` can keep the unit active after the command exits |
+| `notify` | After the application sends the `READY=1` readiness notification via sd_notify | Suits applications that know exactly when they are ready |
+| `dbus` | After the service acquires the configured D-Bus bus name | Used for services registering a name on D-Bus |
 
-`Type=notify` cho phép ứng dụng báo readiness sau khi hoàn thành các bước cần thiết. Ứng dụng có thể gửi thông báo qua thư viện `sd_notify()` hoặc công cụ phù hợp. Chỉ khi ứng dụng gửi `READY=1`, systemd mới xem startup đã hoàn tất theo kiểu này.
+`Type=notify` allows an application to report readiness after completing necessary steps. The application can send notifications via the `sd_notify()` library or a suitable tool. Only when the application sends `READY=1` does systemd consider startup complete under this type.
 
-Luồng khởi tạo ở mức khái niệm:
+Conceptual initialization flow:
 
 ```text
 load_configuration()
@@ -241,38 +241,38 @@ open_listening_socket()
 sd_notify(0, "READY=1")
 ```
 
-Ứng dụng chỉ gửi `READY=1` sau khi các điều kiện bắt buộc đã được đáp ứng. Nếu dùng `WatchdogSec=`, ứng dụng còn phải gửi `WATCHDOG=1` theo chu kỳ phù hợp trong lúc hoạt động; watchdog heartbeat và readiness là hai thông báo có mục đích khác nhau.
+The application sends `READY=1` only after mandatory conditions have been met. If `WatchdogSec=` is used, the application must also send `WATCHDOG=1` periodically during operation; watchdog heartbeats and readiness are two notifications with different purposes.
 
-`Type=exec` hữu ích để phát hiện lỗi thực thi chương trình sớm hơn `simple`, nhưng vẫn không phải health check. `Type=oneshot` phù hợp migration hoặc tạo thư mục; nó không nên được dùng để giả lập một daemon lâu dài nếu lệnh đã kết thúc.
+`Type=exec` is useful for catching binary execution errors earlier than `simple`, but it is still not a health check. `Type=oneshot` suits migrations or directory creation; it should not be used to simulate a long-running daemon once the command exits.
 
-## 8. Readiness ở cấp ứng dụng
+## 8. Application-level readiness
 
-Readiness nên mô tả khả năng thực hiện công việc mà dịch vụ cam kết, không chỉ việc process còn tồn tại.
+Readiness should describe the ability to perform the work a service commits to, not merely that the process still exists.
 
-Ví dụ, một API có thể chỉ ready khi:
+For example, an API may only be ready when it has:
 
-- Đọc được cấu hình bắt buộc và secrets.
-- Kết nối được database và kiểm tra schema tương thích.
-- Khởi tạo xong connection pool.
-- Nạp xong dữ liệu hoặc model cần cho request.
-- Mở socket lắng nghe và đăng ký endpoint cần thiết.
-- Hoàn tất các bước migration hoặc kiểm tra phiên bản theo quy trình triển khai.
+- Read required configuration and secrets.
+- Connected to the database and verified schema compatibility.
+- Finished initializing connection pools.
+- Loaded data or models required for requests.
+- Opened listening sockets and registered necessary endpoints.
+- Completed migrations or version checks per deployment procedures.
 
-Một dịch vụ có thể có nhiều mức readiness. Nó có thể sẵn sàng phục vụ health endpoint nhưng chưa sẵn sàng xử lý đơn hàng vì downstream payment gateway chưa kết nối. Cần định nghĩa readiness theo hợp đồng của dịch vụ và loại request được nhận.
+A service can have multiple levels of readiness. It might be ready to serve a health endpoint yet unready to process orders because a downstream payment gateway is unreachable. Define readiness according to the service contract and the types of requests accepted.
 
-### Readiness, liveness và startup probe
+### Readiness, liveness, and startup probes
 
-Trong các nền tảng điều phối ứng dụng, thường phân biệt:
+In application orchestration platforms, three probes are commonly distinguished:
 
-- **Startup probe:** xác nhận ứng dụng đã hoàn tất giai đoạn khởi tạo ban đầu; trong lúc startup chưa thành công, hệ thống có thể trì hoãn các probe khác.
-- **Readiness probe:** xác định ứng dụng có nên nhận traffic mới hay không.
-- **Liveness probe:** xác định ứng dụng có còn hoạt động theo cách cần thiết hay nên được khởi động lại.
+- **Startup probe:** confirms the application has finished initial startup; while startup has not succeeded, the system can delay other probes.
+- **Readiness probe:** determines whether the application should receive new traffic.
+- **Liveness probe:** determines whether the application is still functioning as needed or should be restarted.
 
-Readiness thất bại không nhất thiết có nghĩa process chết. Ví dụ, API còn chạy nhưng database tạm thời không truy cập được; hệ thống có thể ngừng gửi request mới đến API trong lúc phục hồi. Liveness probe quá nhạy có thể tạo restart loop khi dependency chậm, làm tình trạng tệ hơn.
+Failing readiness does not necessarily mean the process is dead. For instance, an API may still be running while the database is temporarily unreachable; the system can stop sending new requests to the API during recovery. An overly sensitive liveness probe can cause a restart loop when a dependency is slow, making the situation worse.
 
-## 9. Ví dụ unit systemd cho một API phụ thuộc database
+## 9. Example systemd unit for a database-dependent API
 
-Ví dụ dưới đây minh họa một API cần database và muốn đợi mốc network-online trước khi khởi động. Tên unit và đường dẫn chương trình chỉ là ví dụ; phải thay theo hệ thống triển khai.
+The example below illustrates an API that needs a database and wants to wait for the network-online milestone before starting. Unit names and binary paths are examples only; adjust them to your deployment system.
 
 ```ini
 [Unit]
@@ -296,67 +296,67 @@ WatchdogSec=30s
 WantedBy=multi-user.target
 ```
 
-Giải thích:
+Explanation:
 
-- `Requires=database.service` yêu cầu database được kích hoạt cùng API.
-- `After=database.service` đặt thứ tự start API sau database.
-- `Wants=network-online.target` yêu cầu kéo target này vào như dependency yếu.
-- `After=network-online.target` đặt API sau mốc online nếu target được đưa vào transaction.
-- `Type=notify` yêu cầu ứng dụng thông báo `READY=1` khi thực sự sẵn sàng.
-- `TimeoutStartSec=60s` giới hạn thời gian chờ startup notification.
-- `Restart=on-failure` yêu cầu systemd thử khởi động lại khi service thất bại theo định nghĩa của chính sách restart.
-- `WatchdogSec=30s` bật watchdog cho service hỗ trợ gửi heartbeat; ứng dụng cần gửi thông báo watchdog định kỳ.
+- `Requires=database.service` requires the database to be activated alongside the API.
+- `After=database.service` orders the API to start after the database.
+- `Wants=network-online.target` pulls this target in as a weak dependency.
+- `After=network-online.target` orders the API after the online milestone if the target is included in the transaction.
+- `Type=notify` requires the application to signal `READY=1` when truly ready.
+- `TimeoutStartSec=60s` limits how long to wait for the startup notification.
+- `Restart=on-failure` instructs systemd to attempt restarting when the service fails as defined by the restart policy.
+- `WatchdogSec=30s` enables watchdog supervision for a service supporting heartbeats; the application must send periodic watchdog notifications.
 
-Unit này chỉ là minh họa. Nếu API không hỗ trợ sd_notify, cần dùng `Type=exec` hoặc cơ chế phù hợp và triển khai readiness bằng health check ở lớp điều phối. Không khai báo `Type=notify` nếu chương trình không gửi readiness notification, vì service có thể chờ đến `TimeoutStartSec` rồi thất bại.
+This unit is illustrative only. If the API does not support sd_notify, use `Type=exec` or an appropriate mechanism and implement readiness via health checks at the orchestration layer. Do not declare `Type=notify` if the program does not send a readiness notification, because the service may wait until `TimeoutStartSec` and fail.
 
-## 10. Network target và network-online.target
+## 10. Network target and network-online.target
 
-Hai target này thường bị hiểu nhầm:
+These two targets are often misunderstood:
 
-- `network.target` chủ yếu là mốc thứ tự cho các dịch vụ liên quan mạng. Nó không có nghĩa địa chỉ IP đã được cấu hình hoặc đường truyền Internet đã hoạt động.
-- `network-online.target` là mốc đồng bộ dành cho dịch vụ thực sự cần chờ cấu hình mạng hoàn tất. Để mốc này có ý nghĩa, cần có dịch vụ wait-online phù hợp với network manager đang dùng và được cấu hình/enable đúng.
+- `network.target` is primarily an ordering milestone for network-related services. It does not mean an IP address has been configured or Internet connectivity is working.
+- `network-online.target` is a synchronization milestone for services that truly need to wait until network configuration finishes. For this milestone to be meaningful, an appropriate wait-online service for the active network manager must exist and be properly configured/enabled.
 
-Ngay cả khi `network-online.target` đã active, nó cũng không bảo đảm DNS bên ngoài, database từ xa hoặc API đối tác có thể truy cập. Nó chỉ thể hiện điều kiện online theo cách network manager định nghĩa. Một dịch vụ phụ thuộc endpoint cụ thể vẫn cần timeout, retry và health/readiness check ở cấp ứng dụng.
+Even when `network-online.target` is active, it does not guarantee external DNS, remote databases, or partner APIs are reachable. It only reflects an online condition as defined by the network manager. A service depending on a specific endpoint still needs timeouts, retries, and application-level health/readiness checks.
 
-Không nên buộc mọi service đều chờ `network-online.target`. Việc chờ có thể làm chậm boot; nhiều dịch vụ có thể khởi động mà không cần mạng và tự kết nối khi cần. Chỉ dùng khi hợp đồng của dịch vụ thực sự yêu cầu mạng đã được cấu hình trước khi start.
+Do not force every service to wait for `network-online.target`. Waiting can slow down boot; many services can start without networking and connect when needed. Use it only when the service's contract strictly requires networking to be configured before startup.
 
-## 11. Dependency khi khởi động và dependency trong thời gian chạy
+## 11. Startup dependencies and runtime dependencies
 
-Dependency graph của system manager chủ yếu giải quyết việc kích hoạt, thứ tự và vòng đời unit. Nó không tự bảo đảm dependency luôn khỏe trong suốt thời gian ứng dụng chạy.
+A system manager's dependency graph primarily addresses activation, ordering, and unit lifecycles. It does not guarantee that a dependency stays healthy throughout the application's runtime.
 
-Ví dụ, database có thể khởi động thành công rồi gặp lỗi ổ đĩa sau 20 phút. API không thể dựa vào `After=database.service` để bảo đảm mọi truy vấn tương lai đều thành công. Ứng dụng cần xử lý runtime failure:
+For example, the database might start cleanly and then hit a disk error 20 minutes later. The API cannot rely on `After=database.service` to guarantee future queries succeed. Applications must handle runtime failures:
 
-- Thiết lập connection timeout và query timeout.
-- Retry có giới hạn và backoff cho lỗi tạm thời.
-- Reconnect pool khi connection bị đóng.
-- Circuit breaker hoặc giới hạn concurrency khi dependency quá tải.
-- Từ chối hoặc xếp hàng công việc khi không thể xử lý an toàn.
-- Cung cấp readiness/health signal để ngừng nhận traffic khi không đủ điều kiện.
+- Set connection timeouts and query timeouts.
+- Use bounded retries and backoff for transient failures.
+- Reconnect pools when connections close.
+- Use circuit breakers or concurrency limits when a dependency is overloaded.
+- Reject or queue work when it cannot be processed safely.
+- Expose readiness/health signals to stop receiving traffic when conditions are unmet.
 
-Một dependency có thể bị dừng có chủ đích trong lúc cập nhật. `BindsTo=` hoặc `PartOf=` có thể biểu diễn quan hệ vòng đời giữa unit, nhưng không thay thế logic phục hồi của ứng dụng khi kết nối mạng bị mất hoặc endpoint từ xa ngừng phản hồi.
+A dependency may also be stopped intentionally during updates. `BindsTo=` or `PartOf=` can model lifecycle coupling between units, but they do not replace application recovery logic when network links drop or remote endpoints stop responding.
 
-## 12. Failure policy, restart và giới hạn khởi động lại
+## 12. Failure policies, restarts, and restart limits
 
-Nếu dịch vụ thất bại, system manager cần quyết định có restart hay không, chờ bao lâu và khi nào ngừng thử. Một số lựa chọn systemd thường dùng:
+If a service fails, the system manager must decide whether to restart it, how long to wait, and when to stop trying. Common systemd options include:
 
-| Chỉ thị | Ý nghĩa |
+| Directive | Meaning |
 |---|---|
-| `Restart=no` | Không tự restart |
-| `Restart=on-failure` | Restart khi service thoát với lỗi, bị signal bất thường hoặc điều kiện failure tương ứng |
-| `Restart=always` | Restart sau khi service dừng, trừ một số trường hợp stop có chủ đích theo quy tắc systemd |
-| `RestartSec=` | Khoảng chờ trước lần restart tiếp theo |
-| `StartLimitIntervalSec=` | Cửa sổ thời gian dùng để đếm số lần start |
-| `StartLimitBurst=` | Số lần start tối đa trong cửa sổ trước khi bị giới hạn |
-| `TimeoutStartSec=` | Thời gian tối đa chờ unit hoàn thành startup |
-| `TimeoutStopSec=` | Thời gian tối đa chờ unit dừng trước khi áp dụng hành động kết thúc theo cấu hình |
+| `Restart=no` | Do not restart automatically |
+| `Restart=on-failure` | Restart when the service exits with an error, abnormal signal, or corresponding failure condition |
+| `Restart=always` | Restart after the service stops, except for certain intentional stop cases per systemd rules |
+| `RestartSec=` | Wait interval before the next restart attempt |
+| `StartLimitIntervalSec=` | Time window used to count start attempts |
+| `StartLimitBurst=` | Maximum start attempts within the window before rate limiting triggers |
+| `TimeoutStartSec=` | Maximum time to wait for the unit to finish startup |
+| `TimeoutStopSec=` | Maximum time to wait for the unit to stop before applying configured termination actions |
 
-Restart vô hạn với khoảng chờ quá ngắn có thể tạo crash loop, tăng tải CPU và spam log. Một service có lỗi cấu hình cố định sẽ không tự hồi phục chỉ bằng restart. Cần giới hạn tần suất, ghi lại nguyên nhân và có cách quan sát trạng thái bị start-limit.
+Unlimited restarts with an overly short delay can cause a crash loop, increasing CPU load and spamming logs. A service with a permanent configuration error will not recover through restarts alone. Rate-limit restarts, log the cause, and observe start-limited states.
 
-Với dependency từ xa, ứng dụng nên dùng retry có backoff và jitter để tránh nhiều client cùng reconnect đồng thời. Restart process không phải cách thay thế cho retry ở cấp request hoặc xử lý trạng thái chưa hoàn tất.
+For remote dependencies, applications should use retries with backoff and jitter to avoid many clients reconnecting simultaneously. Restarting a process is no substitute for request-level retries or handling incomplete state.
 
-## 13. Socket activation và lazy startup
+## 13. Socket activation and lazy startup
 
-Không phải mọi dịch vụ đều cần khởi động ngay lúc boot. systemd hỗ trợ socket activation: một `.socket` unit mở socket và lắng nghe; service tương ứng chỉ được kích hoạt khi có kết nối đến.
+Not every service needs to start right at boot. systemd supports socket activation: a `.socket` unit opens a socket and listens; the corresponding service is activated only when a connection arrives.
 
 ```ini
 # example.socket
@@ -380,27 +380,27 @@ Description=Example on-demand service
 ExecStart=/usr/local/bin/example-server
 ```
 
-Đây là cấu hình minh họa cho `Accept=no`: service cùng tên được kích hoạt và chương trình nhận listening socket qua file descriptor do systemd truyền vào. Ứng dụng cần hỗ trợ giao thức socket activation, thường dùng `sd_listen_fds()` hoặc đọc các biến môi trường `LISTEN_PID` và `LISTEN_FDS`. Với `Accept=yes`, systemd có thể tạo một service instance cho mỗi kết nối; mô hình service và cách nhận socket sẽ khác.
+This is an illustrative configuration for `Accept=no`: the service with the same name is activated and the program receives the listening socket via file descriptors passed by systemd. The application must support the socket activation protocol, typically using `sd_listen_fds()` or reading the `LISTEN_PID` and `LISTEN_FDS` environment variables. With `Accept=yes`, systemd can spawn a service instance per connection; the service model and how sockets are received will differ.
 
-Ưu điểm:
+Advantages:
 
-- Trì hoãn chi phí khởi động đến khi có nhu cầu.
-- Có thể giảm số daemon luôn chạy và lượng RAM dùng lúc boot.
-- Socket có thể được mở trước, giúp giữ yêu cầu chờ trong lúc service được khởi động theo giới hạn backlog.
+- Defers startup cost until demand arrives.
+- Can reduce the number of always-running daemons and RAM usage at boot.
+- The socket can be opened early, buffering incoming requests within the backlog limit while the service starts.
 
-Hạn chế:
+Limitations:
 
-- Request đầu tiên có thể chịu thêm startup latency.
-- Service vẫn cần readiness và timeout đúng cách.
-- Không phù hợp với dịch vụ phải thực hiện công việc nền liên tục ngay từ đầu.
+- The first request may incur additional startup latency.
+- The service still needs proper readiness and timeouts.
+- Unsuitable for services that must perform continuous background work from the start.
 
-Lazy startup chuyển chi phí từ thời điểm boot sang lần truy cập đầu tiên. Cần quyết định theo mục tiêu thời gian boot và latency của request đầu.
+Lazy startup shifts cost from boot time to first access. Decide based on boot-time goals and first-request latency requirements.
 
-## 14. Mount, filesystem và dịch vụ phụ thuộc storage
+## 14. Mounts, filesystems, and storage-dependent services
 
-Một service có thể cần thư mục dữ liệu nằm trên filesystem riêng, volume mã hóa hoặc mount mạng. Nếu service chạy trước khi mount hoàn tất, nó có thể ghi nhầm vào thư mục trống trên root filesystem hoặc thất bại vì đường dẫn chưa tồn tại.
+A service may require a data directory on a separate filesystem, encrypted volume, or network mount. If the service starts before mounting completes, it may mistakenly write to an empty directory on the root filesystem or fail because the path does not exist.
 
-systemd có các unit loại `.mount` và `.automount`. Quan hệ giữa mount và service có thể được tạo tự động theo đường dẫn, hoặc khai báo rõ trong unit bằng `RequiresMountsFor=`:
+systemd provides `.mount` and `.automount` unit types. Relationships between mounts and services can be generated automatically from paths or declared explicitly in the unit using `RequiresMountsFor=`:
 
 ```ini
 [Unit]
@@ -411,46 +411,46 @@ RequiresMountsFor=/srv/worker-data
 ExecStart=/usr/local/bin/worker
 ```
 
-`RequiresMountsFor=` thêm các dependency cần thiết để những mount chứa đường dẫn chỉ định được kích hoạt. Nó hữu ích hơn việc tự đoán tên mount unit từ đường dẫn. Nếu dữ liệu nằm trên mạng, mount có thể còn phụ thuộc network và credential; ứng dụng vẫn cần xử lý trường hợp mount bị mất sau khi service đã chạy.
+`RequiresMountsFor=` adds the necessary dependencies so mounts covering the specified paths are activated. It is safer than guessing mount unit names from paths. If data resides over the network, mounts may also depend on networking and credentials; the application still needs to handle mount loss after the service is running.
 
-## 15. Quan sát và chẩn đoán quá trình boot bằng systemd
+## 15. Observing and diagnosing boot with systemd
 
-Khi máy boot chậm hoặc unit không active, hãy xác định unit nào nằm trên critical path, unit nào thất bại và dependency nào đã được kéo vào.
+When a machine boots slowly or a unit fails to become active, identify which unit lies on the critical path, which unit failed, and which dependencies were pulled in.
 
-### Xem thời gian boot tổng thể
+### Viewing overall boot time
 
 ```bash
 systemd-analyze time
 ```
 
-Lệnh này hiển thị thời gian firmware, bootloader, kernel và userspace nếu nền tảng cung cấp các mốc tương ứng. Không phải firmware/bootloader nào cũng báo đầy đủ số liệu.
+This command shows firmware, bootloader, kernel, and user-space timings if the platform provides those milestones. Not every firmware/bootloader reports complete metrics.
 
-### Xem các unit tốn thời gian khởi động
+### Viewing time-consuming units at startup
 
 ```bash
 systemd-analyze blame
 ```
 
-`blame` sắp xếp unit theo thời gian startup mà systemd ghi nhận. Đây là manh mối, không phải bảng xếp hạng trực tiếp các nguyên nhân làm chậm boot tổng thể: nhiều unit chạy song song, nên một unit có thời gian riêng dài chưa chắc nằm trên critical path.
+`blame` sorts units by the startup duration recorded by systemd. This is a clue, not a direct ranking of what slows down total boot time: many units run in parallel, so a unit with a long individual duration may not lie on the critical path.
 
-### Xem critical chain
+### Viewing the critical chain
 
 ```bash
 systemd-analyze critical-chain
 systemd-analyze critical-chain orders-api.service
 ```
 
-Critical chain cho thấy chuỗi dependency và khoảng thời gian liên quan đến mốc đạt target/unit. Đây là điểm khởi đầu tốt để tìm nhánh quyết định thời điểm dịch vụ sẵn sàng.
+Critical chain shows the dependency chain and timing intervals leading up to reaching a target/unit. This is a good starting point for finding the branch determining when a service becomes ready.
 
-### Xuất sơ đồ boot
+### Exporting a boot timeline plot
 
 ```bash
 systemd-analyze plot > boot.svg
 ```
 
-File SVG giúp nhìn các unit chạy song song, chồng lấp và phụ thuộc theo thời gian. Cần mở file bằng trình xem ảnh/trình duyệt trên máy để quan sát.
+The SVG file lets you see units running in parallel, overlapping, and depending on each other over time. Open the file in an image viewer or browser on your machine to inspect it.
 
-### Xem dependency của unit
+### Viewing unit dependencies
 
 ```bash
 systemctl list-dependencies orders-api.service
@@ -458,13 +458,13 @@ systemctl list-dependencies --all multi-user.target
 systemctl show orders-api.service -p Wants -p Requires -p BindsTo -p PartOf -p After -p Before
 ```
 
-`list-dependencies` hiển thị cây dependency theo hướng truy vấn; `show` cho biết các thuộc tính unit đã được systemd nạp và tổng hợp. Có thể dùng `systemctl cat` để xem file unit cùng các override:
+`list-dependencies` displays the dependency tree in the queried direction; `show` reports the unit properties loaded and merged by systemd. You can use `systemctl cat` to view the unit file along with overrides:
 
 ```bash
 systemctl cat orders-api.service
 ```
 
-### Kiểm tra trạng thái và log
+### Checking status and logs
 
 ```bash
 systemctl status orders-api.service
@@ -472,9 +472,9 @@ journalctl -b -u orders-api.service
 journalctl -b -p warning
 ```
 
-`-b` giới hạn log trong lần boot hiện tại; `-u` lọc theo unit; `-p warning` lọc từ mức warning trở lên. Hãy xem log của dependency trước thời điểm API thất bại để xác định lỗi gốc.
+`-b` limits logs to the current boot; `-u` filters by unit; `-p warning` filters warning severity and higher. Check dependency logs prior to the timestamp when the API failed to find the root error.
 
-### Kiểm tra unit file trước khi áp dụng
+### Verifying unit files before applying
 
 ```bash
 systemd-analyze verify /etc/systemd/system/orders-api.service
@@ -482,41 +482,41 @@ systemctl daemon-reload
 systemctl enable --now orders-api.service
 ```
 
-`verify` kiểm tra một số lỗi cú pháp và dependency của unit file. Sau khi sửa unit, `daemon-reload` yêu cầu systemd nạp lại cấu hình. `enable --now` vừa bật tự khởi động theo install target vừa start service ngay; chỉ chạy lệnh thay đổi này khi đã hiểu ảnh hưởng của unit trên máy.
+`verify` checks certain syntax and dependency errors in a unit file. After editing a unit, `daemon-reload` instructs systemd to reload configuration. `enable --now` both enables autostart for the install target and starts the service immediately; run such state-changing commands only when you understand the unit's impact on the machine.
 
-## 16. Quy trình thiết kế dependency và readiness
+## 16. Dependency and readiness design workflow
 
-Khi đưa một dịch vụ mới vào hệ thống, hãy thực hiện theo trình tự:
+When introducing a new service to a system, follow this sequence:
 
-1. **Liệt kê tài nguyên cần có:** filesystem, secret, network, database, broker, device hoặc service khác.
-2. **Phân loại phụ thuộc:** bắt buộc khi start, tùy chọn, chỉ cần ở runtime hay chỉ cần cho một loại request.
-3. **Xác định thứ tự:** dịch vụ nào cần start trước; dịch vụ nào có thể chạy song song.
-4. **Xác định readiness:** điều kiện quan sát được nào chứng minh service có thể nhận công việc.
-5. **Chọn cơ chế thông báo:** `Type=notify`, socket activation, health endpoint hoặc giao thức readiness phù hợp.
-6. **Thiết kế failure policy:** timeout, retry, restart, start limit và hành vi khi dependency không có.
-7. **Xử lý runtime outage:** reconnect, backoff, circuit breaker, queue hoặc degraded mode.
-8. **Đo critical path:** xem unit nào thực sự quyết định thời gian boot và loại bỏ dependency thừa.
-9. **Kiểm tra dừng và restart:** bảo đảm dịch vụ phụ thuộc được dừng theo thứ tự phù hợp và không mất dữ liệu đang xử lý.
-10. **Kiểm thử lỗi:** dependency khởi động chậm, không khởi động, mất kết nối sau startup và phục hồi sau restart.
+1. **List required resources:** filesystems, secrets, networking, database, broker, devices, or other services.
+2. **Classify dependencies:** mandatory at startup, optional, runtime-only, or needed only for a single request type.
+3. **Determine ordering:** which services must start first; which services can run in parallel.
+4. **Define readiness:** which observable conditions prove the service can accept work.
+5. **Choose notification mechanism:** `Type=notify`, socket activation, health endpoints, or an appropriate readiness protocol.
+6. **Design failure policy:** timeouts, retries, restarts, start limits, and behavior when dependencies are absent.
+7. **Handle runtime outages:** reconnects, backoff, circuit breakers, queues, or degraded modes.
+8. **Measure the critical path:** see which units truly determine boot time and remove redundant dependencies.
+9. **Test stopping and restarts:** ensure dependent services stop in the right order without losing in-flight data.
+10. **Test failure modes:** slow dependency startup, non-starting dependency, post-startup connection loss, and recovery after restart.
 
-## 17. Checklist đọc một unit service
+## 17. Checklist for reviewing a service unit
 
-- [ ] Unit có `Description=` rõ ràng và đúng vai trò không?
-- [ ] Các dependency trong `Wants=` hoặc `Requires=` có thực sự cần kích hoạt cùng không?
-- [ ] Có `After=`/`Before=` để xác định thứ tự cần thiết không?
-- [ ] Có dependency nào chỉ cần ở runtime nhưng bị biến thành hard startup dependency không?
-- [ ] `Type=` có phản ánh đúng cách chương trình báo đã khởi tạo xong không?
-- [ ] Ứng dụng có thông báo readiness sau khi mở tài nguyên và hoàn thành bước bắt buộc không?
-- [ ] `TimeoutStartSec=` có đủ cho cold start nhưng vẫn giới hạn lỗi treo không?
-- [ ] Restart policy có backoff/giới hạn để tránh crash loop không?
-- [ ] `network.target` hay `network-online.target` được dùng đúng mục đích không?
-- [ ] Các mount và secret cần thiết đã sẵn sàng trước khi process đọc chưa?
-- [ ] Dịch vụ có thể chạy song song với các unit không liên quan không?
-- [ ] Có log, metric và lệnh chẩn đoán cho startup failure không?
-- [ ] Hành vi khi dependency mất sau startup đã được thiết kế chưa?
+- [ ] Does the unit have a clear `Description=` matching its role?
+- [ ] Do dependencies in `Wants=` or `Requires=` actually need to be activated together?
+- [ ] Are `After=`/`Before=` present to establish necessary ordering?
+- [ ] Was any runtime-only dependency turned into a hard startup dependency?
+- [ ] Does `Type=` accurately reflect how the program signals startup completion?
+- [ ] Does the application report readiness after opening resources and completing mandatory steps?
+- [ ] Is `TimeoutStartSec=` long enough for cold starts while still bounding hung startups?
+- [ ] Does the restart policy have backoff/limits to avoid crash loops?
+- [ ] Are `network.target` or `network-online.target` used for the right purpose?
+- [ ] Are required mounts and secrets ready before the process reads them?
+- [ ] Can the service run in parallel with unrelated units?
+- [ ] Are logs, metrics, and diagnostic commands available for startup failures?
+- [ ] Is behavior designed for when a dependency disappears after startup?
 
-## 18. Kết nối với tiến trình, mạng và độ tin cậy
+## 18. Connections to processes, networking, and reliability
 
-Khởi động hệ thống là một quá trình điều phối nhiều tiến trình và tài nguyên. Init system tạo task, kích hoạt unit, sắp thứ tự và theo dõi trạng thái. Dependency graph xác định những gì cần khởi động cùng nhau; ordering relation xác định thứ tự; scheduler và I/O subsystem quyết định thời gian thực tế; readiness protocol xác nhận ứng dụng đã hoàn thành khởi tạo.
+System boot is a process coordinating multiple processes and resources. The init system creates tasks, activates units, orders execution, and monitors status. The dependency graph determines what needs to start together; ordering relations determine sequence; the scheduler and I/O subsystem determine actual timing; readiness protocols confirm the application has finished initializing.
 
-Khởi động song song giúp tận dụng CPU và I/O, nhưng thời gian boot cuối cùng vẫn bị quyết định bởi critical path và tranh chấp tài nguyên. Dependency quá chặt làm mất cơ hội song song; dependency quá lỏng khiến ứng dụng chạy trước khi tài nguyên sẵn sàng. Một service được system manager đánh dấu active cũng chưa chắc đã phục vụ request đúng cách. Vì vậy, hãy thiết kế riêng **điều kiện kích hoạt, thứ tự, readiness và phục hồi runtime**. Bốn lớp quyết định này giúp hệ thống boot nhanh mà vẫn giữ dịch vụ đúng trạng thái khi dependency chậm hoặc gặp lỗi.
+Parallel startup leverages CPU and I/O, yet final boot time is still governed by the critical path and resource contention. Overly tight dependencies lose parallelism opportunities; overly loose dependencies let applications run before resources are ready. A service marked active by the system manager is also not guaranteed to serve requests properly. Therefore, design **activation conditions, ordering, readiness, and runtime recovery** separately. These four decision layers help systems boot quickly while keeping services healthy when dependencies are slow or fail.

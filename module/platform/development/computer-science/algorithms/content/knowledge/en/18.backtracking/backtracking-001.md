@@ -1,132 +1,132 @@
-# Cây tìm kiếm và biểu diễn một lời giải đang xây dựng
+# Search Trees and Representing a Partial Solution
 
-## 1. Cây tìm kiếm trong quay lui là gì?
+## 1. What is a Search Tree in Backtracking?
 
-**Quay lui (backtracking)** là kỹ thuật xây dựng lời giải **từng quyết định một**, thử những lựa chọn còn hợp lệ, đi sâu vào trạng thái mới và **hoàn tác** để thử nhánh khác. Quá trình ấy được mô hình hóa bằng **cây tìm kiếm (search tree)**: mỗi nút thể hiện một trạng thái lời giải **đang xây dựng**, còn mỗi cạnh là một lựa chọn.
+**Backtracking** is a technique for constructing a solution **one decision at a time**, trying valid choices, recursing deeper into a new state, and **undoing** to try another branch. This process is modeled as a **search tree**: each node represents a **partial solution** state under construction, and each edge represents a choice.
 
-Một lời giải hoàn chỉnh không nhất thiết xuất hiện tại mọi nút. Nhiều nút chỉ mô tả **lời giải từng phần (partial solution)**: chẳng hạn “đã chọn ba phần tử đầu trong một bài tổ hợp”, “đã đặt quân hậu ở hai hàng đầu” hoặc “đã đi qua bốn đỉnh của một đường đi”.
+A complete solution does not necessarily appear at every node. Many nodes only describe a **partial solution**: for example, "already selected the first three elements in a combination problem", "already placed queens on the first two rows", or "already visited four vertices of a path".
 
-Bốn thành phần quan trọng nhất:
+Four most important components:
 
-1. **Trạng thái:** biểu diễn những quyết định đã chốt và các thông tin cần thiết để xét quyết định tiếp theo.
-2. **Ứng viên:** các lựa chọn có thể thử từ trạng thái hiện tại.
-3. **Ràng buộc:** quy tắc loại bỏ ngay những lựa chọn sai hoặc không thể dẫn tới đáp án.
-4. **Hoàn tác:** khôi phục chính xác trạng thái trước khi thử ứng viên khác.
+1. **State:** represents the committed decisions and the information needed to evaluate the next decision.
+2. **Candidates:** the choices that can be tried from the current state.
+3. **Constraints:** rules that immediately eliminate invalid choices or choices that cannot lead to an answer.
+4. **Undo:** restoring the exact previous state before trying another candidate.
 
-Cây này thường là **cây khái niệm**. Chương trình không cần cấp phát đối tượng cho từng nút: một lời gọi đệ quy cùng bộ biến trạng thái và thao tác chọn/hoàn tác đã đủ để duyệt cây theo chiều sâu.
+This tree is usually a **conceptual tree**. A program does not need to allocate an object for each node: a recursive call together with state variables and choose/undo operations is sufficient to traverse the tree depth-first.
 
-Ví dụ chọn tập con từ a=[2,3] để đạt tổng 5. Tại mỗi vị trí có hai quyết định: **lấy** hoặc **bỏ**:
+For example, choosing a subset from a=[2,3] to reach sum 5. At each position there are two decisions: **take** or **skip**:
 
 ~~~text
                             index=0, sum=0, chosen=[]
                              /                   \
-                           lay 2                bo 2
+                           take 2               skip 2
                            /                       \
                   index=1, sum=2              index=1, sum=0
                     /       \                    /       \
-                 lay 3      bo 3              lay 3      bo 3
+                 take 3     skip 3            take 3     skip 3
                   /           \                  /           \
               sum=5         sum=2            sum=3         sum=0
               [0,1]          [0]               [1]           []
-              DUNG          sai               sai           sai
+              VALID         invalid          invalid       invalid
 ~~~
 
-Nút có tổng 5 chứa **một nghiệm hoàn chỉnh**: lấy các phần tử ở chỉ số 0 và 1. Các nút khác không thỏa mục tiêu. Trên cây lớn, thay vì vẽ toàn bộ các nút, chương trình duyệt bằng DFS và loại bỏ những nhánh không cần thiết.
+The node with sum 5 contains **a complete solution**: taking the elements at indices 0 and 1. The other nodes do not satisfy the target. On large trees, instead of drawing all nodes, the program traverses using DFS and prunes unnecessary branches.
 
-**Lưu ý:** quay lui là chiến lược **duyệt không gian lựa chọn có hoàn tác**, không phải cứ có đệ quy là quay lui. Một hàm tính giai thừa tự gọi lại nó không đang thử nhiều ứng viên và không cần phục hồi trạng thái để xét nhánh anh em.
+**Note:** backtracking is a strategy for **exploring a choice space with undo**, not every recursion is backtracking. A factorial function calling itself is not trying multiple candidates and does not need to restore state to examine sibling branches.
 
-## 2. Đọc cây tìm kiếm: gốc, nút, cạnh, mức và lá
+## 2. Reading a Search Tree: Root, Node, Edge, Level, and Leaf
 
-Cấu trúc cây cần được hiểu theo nghĩa thuật toán:
+The tree structure should be understood in the algorithmic sense:
 
-| Thành phần | Ý nghĩa | Ví dụ chọn/bỏ phần tử |
+| Component | Meaning | Subset take/skip example |
 | --- | --- | --- |
-| Gốc (root) | Chưa đưa ra quyết định nào | index=0, chosen=[], sum=0 |
-| Nút (node) | Một cấu hình lời giải từng phần | Đã xét 2 phần tử, chọn chỉ số [0] |
-| Cạnh (edge) | Một quyết định từ trạng thái cha | “Lấy phần tử chỉ số 2” |
-| Độ sâu (depth) | Số quyết định đã thực hiện | Độ sâu i ứng với đã xét i phần tử |
-| Nhánh (branch) | Hướng lựa chọn có thể thử | Lấy hoặc bỏ |
-| Lá (leaf) | Không còn quyết định để thử hoặc dừng sớm | i=n, hoặc đã đạt mục tiêu |
-| Nút nghiệm | Trạng thái được quy tắc đích chấp nhận | sum=target |
-| Nhánh bị cắt | Không cần xét phần tiếp theo | sum>target khi mọi a[i]>0 |
+| Root | No decisions made yet | index=0, chosen=[], sum=0 |
+| Node | A partial solution configuration | Processed 2 elements, chose index [0] |
+| Edge | A decision from the parent state | "Take element at index 2" |
+| Depth | Number of decisions made | Depth i corresponds to having processed i elements |
+| Branch | A direction of choice that can be tried | Take or skip |
+| Leaf | No more decisions to try or early stop | i=n, or target already reached |
+| Solution node | State accepted by the goal rule | sum=target |
+| Pruned branch | No need to examine further | sum>target when all a[i]>0 |
 
-Cây tìm kiếm **không nhất thiết là cây nhị phân**. Với sinh hoán vị, ở mức đầu có n phần tử để chọn, tiếp theo n-1, rồi n-2; cây có độ phân nhánh thay đổi. Với bài **N quân hậu**, mỗi hàng có thể thử nhiều cột, nhưng những cột xung đột sẽ không tạo nhánh đệ quy.
+A search tree is **not necessarily a binary tree**. For generating permutations, the first level has n elements to choose from, the next has n-1, then n-2; the tree has a varying branching factor. For the **N-Queens** problem, each row can try multiple columns, but conflicting columns do not spawn recursive branches.
 
-**Độ sâu tối đa** thường gắn với số quyết định. Với chọn/bỏ n phần tử, độ sâu tối đa n. Với đặt một quân hậu mỗi hàng, độ sâu tối đa n. Tuy nhiên, **số nút** có thể tăng rất nhanh theo độ sâu dù stack chỉ sâu O(n).
+**Maximum depth** is usually tied to the number of decisions. For taking/skipping n elements, the maximum depth is n. For placing one queen per row, the maximum depth is n. However, the **number of nodes** can grow very rapidly with depth even though the call stack is only O(n) deep.
 
-### Đếm số nút lý thuyết trước khi cắt nhánh
+### Counting Theoretical Nodes Before Pruning
 
-Nếu có n quyết định nhị phân độc lập và mọi nhánh đều được mở đến độ sâu n:
-
-~~~text
-So nut o do sau i = 2^i
-So la             = 2^n
-Tong so nut       = 1 + 2 + ... + 2^n = 2^(n+1)-1
-~~~
-
-Nếu ở mức i có tối đa n-i lựa chọn chưa dùng, số lá hoán vị n phần tử là n!, tổng số nút bị chặn bởi tổng các số chỉnh hợp P(n,i). Đây là **kích thước không gian tìm kiếm**, không phải luôn là số nút thực tế đã thăm: pruning có thể làm số nút nhỏ đi nhiều.
-
-**Cây khái niệm và đồ thị trạng thái khác nhau:** hai đường quyết định khác nhau có thể dẫn đến cùng một bộ giá trị tóm tắt (ví dụ cùng index và sum). Trong bài **đếm hoặc liệt kê nghiệm**, chúng vẫn có thể là **hai cách chọn khác nhau theo chỉ số**. Gộp những trạng thái ấy cần hiểu rõ ta muốn tìm một nghiệm, đếm nghiệm hay liệt kê tất cả.
-
-## 3. Biểu diễn một lời giải đang xây dựng cần những gì?
-
-Thiết kế trạng thái tốt có hai phần:
-
-- **Phần đường đi:** những quyết định đã chọn, thường là mảng/list path, visited[] hoặc mảng gán từng vị trí.
-- **Thông tin tóm tắt:** những giá trị hỗ trợ kiểm tra nhánh nhanh, chẳng hạn tổng hiện tại, số phần tử đã chọn, bitmask tập đã dùng hoặc các cờ xung đột.
-
-Một trạng thái tốt phải trả lời được ba câu hỏi:
-
-1. **Đã quyết định những gì?** Ví dụ đã xét a[0..i), hoặc đã đặt hậu ở các hàng 0..r-1.
-2. **Những quyết định tiếp theo nào hợp lệ?** Ví dụ chỉ số i chưa xét hoặc các cột chưa có hậu.
-3. **Khi nào lời giải được chấp nhận?** Ví dụ sum=target, hoặc đã đặt xong n quân hậu.
-
-### Mẫu chọn tập con
-
-Với một mảng a và một target, ta có thể giữ:
+If there are n independent binary decisions and every branch is expanded down to depth n:
 
 ~~~text
-nextIndex   : phan tu tiep theo can quyet dinh
-chosen      : danh sach chi so da lay, theo thu tu tang
-currentSum  : tong gia tri tai cac chi so trong chosen
-target      : tong can dat, la du lieu bat bien cua bai
+Nodes at depth i = 2^i
+Leaves           = 2^n
+Total nodes      = 1 + 2 + ... + 2^n = 2^(n+1)-1
 ~~~
 
-Nếu a=[2,3,5,7], state (nextIndex=2, chosen=[0,1], currentSum=5) có nghĩa là đã xét hai phần tử đầu, chọn cả hai, và còn các phần tử ở chỉ số 2,3 chưa quyết định. Nếu target=10, ta vẫn có thể lấy a[2]=5. Nếu target=5 và mọi phần tử còn lại **dương**, trạng thái này đã tạo một nghiệm, không thể thêm phần tử nào mà vẫn giữ tổng 5.
+If at level i there are at most n-i unused choices, the number of leaves for permuting n elements is n!, and the total number of nodes is bounded by the sum of permutations P(n,i). This is the **search space size**, not always the actual number of visited nodes: pruning can make the node count much smaller.
 
-Không nhất thiết phải tính currentSum bằng cách cộng lại cả chosen ở mỗi nút. Ta có thể **duy trì tăng dần** currentSum khi chọn, trừ đi khi quay lui hoặc truyền sum bằng giá trị mới vào lời gọi con.
+**A conceptual tree and a state graph are different:** two different decision paths can lead to the same set of summary values (for example, the same index and sum). In **counting or enumerating solutions**, they can still be **two distinct index selections**. Merging such states requires clearly understanding whether we want to find one solution, count solutions, or enumerate all of them.
 
-### Mẫu hoán vị
+## 3. What Does Representing a Partial Solution Require?
 
-Để dựng một hoán vị của n phần tử phân biệt:
+Good state design has two parts:
+
+- **Path part:** the chosen decisions, usually an array/list path, visited[], or an array assigning each position.
+- **Summary information:** values that support fast branch checking, such as the current sum, number of chosen elements, bitmask of used items, or conflict flags.
+
+A good state must answer three questions:
+
+1. **What has been decided?** For example, processed a[0..i), or placed queens on rows 0..r-1.
+2. **Which next decisions are valid?** For example, unprocessed index i or columns without a queen.
+3. **When is a solution accepted?** For example, sum=target, or all n queens have been placed.
+
+### Subset Selection Pattern
+
+Given an array a and a target, we can maintain:
 
 ~~~text
-path       : cac chi so da chon theo thu tu
-used[i]    : true neu chi so i da xuat hien trong path
-depth      : do dai path
+nextIndex   : next element to decide on
+chosen      : list of chosen indices, in increasing order
+currentSum  : sum of values at the indices in chosen
+target      : target sum, immutable input of the problem
 ~~~
 
-Mỗi bước chọn một i chưa used, đánh dấu used[i]=true, thêm i vào path; khi trở về, bỏ i khỏi path và đặt used[i]=false. Bất biến: **mỗi chỉ số xuất hiện tối đa một lần**. Nếu chỉ dùng path mà không kiểm tra used, cùng một phần tử có thể bị chọn lặp, tạo chuỗi không phải hoán vị.
+If a=[2,3,5,7], state (nextIndex=2, chosen=[0,1], currentSum=5) means the first two elements have been considered, both were chosen, and elements at indices 2,3 remain undecided. If target=10, we can still take a[2]=5. If target=5 and all remaining elements are **positive**, this state already forms a solution; no additional element can be added while keeping sum 5.
 
-### Mẫu N quân hậu
+It is not necessary to recompute currentSum by summing all of chosen at every node. We can **incrementally maintain** currentSum when choosing, subtract when backtracking, or pass the new sum by value into the child call.
 
-Nếu đặt một quân hậu trên mỗi hàng của bàn n×n:
+### Permutation Pattern
+
+To build a permutation of n distinct elements:
 
 ~~~text
-row           : hang tiep theo can dat quan
-placement[r]  : cot dat quan o hang r, neu da dat
-usedCol[c]    : cot c da co quan hay chua
-usedDiagA[d]  : duong cheo row-col+n-1 da co quan
-usedDiagB[d]  : duong cheo row+col da co quan
+path       : indices chosen in order
+used[i]    : true if index i has appeared in path
+depth      : length of path
 ~~~
 
-Để quyết định đặt ở (row,col), chỉ cần kiểm tra ba mảng xung đột. Không cần quét toàn bộ bàn cờ ở mỗi bước. Bất biến đảm bảo mọi quân ở các hàng đã quyết định đều không tấn công nhau.
+At each step choose an unused i, mark used[i]=true, append i to path; upon returning, remove i from path and set used[i]=false. Invariant: **each index appears at most once**. If using only path without checking used, the same element could be selected repeatedly, producing a sequence that is not a permutation.
 
-**Đừng lưu quá nhiều mà không cần:** nếu sum có thể tính từ path nhưng truy cập thường xuyên, lưu sum giúp kiểm tra O(1); nếu một biến hoàn toàn suy ra được từ một biến khác và không giúp giảm chi phí, có thể bỏ nó để tránh trạng thái mâu thuẫn.
+### N-Queens Pattern
 
-## 4. Chu trình chọn – đi sâu – hoàn tác
+If placing one queen on each row of an n×n board:
 
-Một khung backtracking thường có cấu trúc:
+~~~text
+row           : next row to place a queen on
+placement[r]  : column of the queen on row r, if placed
+usedCol[c]    : whether column c already has a queen
+usedDiagA[d]  : whether diagonal row-col+n-1 already has a queen
+usedDiagB[d]  : whether diagonal row+col already has a queen
+~~~
+
+To decide whether to place at (row,col), simply check the three conflict arrays. There is no need to scan the entire board at each step. The invariant guarantees that all queens on already decided rows do not attack one another.
+
+**Do not store unnecessary redundant state:** if sum can be computed from path but is accessed frequently, storing sum enables O(1) checks; if a variable is completely derived from another variable and does not reduce cost, omit it to avoid inconsistent state.
+
+## 4. The Choose – Explore – Undo Cycle
+
+A backtracking skeleton typically has this structure:
 
 ~~~text
 search(state):
@@ -146,39 +146,39 @@ search(state):
         undo(choice, state)
 ~~~
 
-**Chọn (apply):** cập nhật trạng thái như push một phần tử vào path, đánh dấu used hoặc tăng tổng.
+**Choose (apply):** update the state such as pushing an element onto path, marking used, or increasing the sum.
 
-**Đi sâu (search):** xử lý những quyết định tiếp theo trên trạng thái vừa tạo.
+**Explore (search):** handle subsequent decisions on the newly created state.
 
-**Hoàn tác (undo):** đảo đúng mọi thay đổi ở apply, để khi vòng for xét ứng viên kế tiếp, trạng thái trở về đúng như trước khi thử nhánh trước.
+**Undo (undo):** reverse every modification made in apply so that when the for loop examines the next candidate, the state is restored exactly as it was before trying the previous branch.
 
-**Ghi nghiệm:** thường phải tạo **bản sao** của path ở thời điểm nghiệm hợp lệ. Nếu chỉ lưu tham chiếu đến cùng một ArrayList rồi tiếp tục add/remove, tất cả nghiệm đã lưu có thể đổi theo trạng thái chung, cuối cùng trở thành rỗng hoặc giống nhau.
+**Recording solutions:** usually requires creating a **copy** of path at the moment the solution is valid. If only a reference to the same ArrayList is stored while add/remove continues, all saved solutions can mutate along with the shared state and end up empty or identical.
 
-### Vì sao hoàn tác là bắt buộc khi chia sẻ trạng thái?
+### Why is Undo Mandatory When Sharing State?
 
-Giả sử path ban đầu là [0]. Ta thử thêm 1, gọi search cho path=[0,1], sau đó quay về. Nếu **quên remove(1)**, nhánh kế tiếp thêm 2 sẽ thấy path=[0,1,2] thay vì [0,2]. Khi ấy cây tìm kiếm được duyệt không còn tương ứng với bài toán ban đầu: nhánh anh em bị lẫn quyết định của nhau.
+Suppose path starts as [0]. We try adding 1, call search for path=[0,1], and then return. If we **forget remove(1)**, the next branch adding 2 will see path=[0,1,2] instead of [0,2]. The search tree traversed no longer corresponds to the original problem: sibling branches contaminate each other with their decisions.
 
-Tương tự, nếu dùng used[] cho hoán vị mà quên đặt lại used[i]=false, một lựa chọn đã thử ở nhánh trước sẽ bị xem là đã dùng trong mọi nhánh sau, làm mất nghiệm hợp lệ.
+Similarly, if using used[] for permutations and forgetting to reset used[i]=false, a choice tried in an earlier branch will be treated as already used in all subsequent branches, losing valid solutions.
 
-### Hai cách quản lý trạng thái
+### Two Ways to Manage State
 
-- **Biến đổi tại chỗ + hoàn tác:** hiệu quả bộ nhớ, phổ biến trong backtracking; ví dụ ArrayList, boolean[] và đặt lại cờ.
-- **Truyền bản sao/bất biến:** mỗi lời gọi con nhận một trạng thái mới; ít nguy cơ rò rỉ thay đổi giữa nhánh nhưng tăng cấp phát và chi phí sao chép.
+- **In-place mutation + undo:** memory-efficient, common in backtracking; e.g., ArrayList, boolean[] with flag resets.
+- **Copy/immutable passing:** each child call receives a new state; low risk of leaking mutations across branches, but increases allocation and copying overhead.
 
-Có thể kết hợp: truyền **giá trị nguyên thủy** như index, sum bằng tham số mới; chỉ hoàn tác những cấu trúc mutable như path hoặc used[]. Đó là cách được dùng trong ví dụ Java bên dưới.
+They can be combined: pass **primitive values** such as index and sum as new parameters; only undo mutable structures such as path or used[]. That is the approach used in the Java example below.
 
-**Nguyên tắc cốt lõi:** sau khi lời gọi đệ quy trả về và undo hoàn tất, cha phải có **cùng trạng thái quan sát được** như ngay trước khi apply, trừ vùng kết quả đầu ra được chủ ý ghi thêm nghiệm.
+**Core principle:** after a recursive call returns and undo completes, the parent must have the **same observable state** as immediately before apply, except for output collections intentionally recording solutions.
 
-## 5. Điểm dừng, nghiệm đầy đủ và trạng thái không thể tiếp tục
+## 5. Stopping Conditions, Complete Solutions, and Dead-End States
 
-Không có một quy tắc base case chung cho mọi bài. Cần phân biệt:
+There is no single universal base-case rule for all problems. We must distinguish:
 
-1. **Nghiệm hoàn chỉnh:** các ràng buộc và điều kiện đích đã đạt; ghi lại đáp án nếu đang liệt kê.
-2. **Hết lựa chọn nhưng không thành công:** đã xét hết phần tử/hàng/vị trí mà chưa đạt mục tiêu; trở về không ghi nghiệm.
-3. **Nhánh chắc chắn bất khả thi:** cắt trước khi tới lá sâu nhất nếu có chứng minh rằng không thể có nghiệm nào dưới nhánh.
-4. **Đã đủ mục tiêu tìm kiếm:** nếu chỉ cần **một** nghiệm, có thể dừng toàn bộ tìm kiếm ngay sau khi thấy nó; nếu phải **liệt kê tất cả**, không được dừng ở nghiệm đầu tiên.
+1. **Complete solution:** constraints and goal conditions are satisfied; record the answer if enumerating.
+2. **Exhausted choices without success:** all elements/rows/positions have been considered without reaching the goal; return without recording a solution.
+3. **Provably infeasible branch:** prune before reaching the deepest leaf if there is a proof that no solution can exist under the branch.
+4. **Search goal satisfied:** if only **one** solution is needed, the entire search can stop immediately upon finding it; if **all** solutions must be enumerated, do not stop at the first solution.
 
-Ví dụ chọn tập con có **giá trị dương** và target≥0:
+Example of subset selection with **positive values** and target≥0:
 
 ~~~text
 if currentSum == target:
@@ -189,55 +189,55 @@ if nextIndex == n:
     return
 ~~~
 
-Vì mọi phần tử còn lại dương, sau khi đạt target, thêm bất kỳ phần tử nào cũng làm tổng vượt target. Do đó có thể ghi nghiệm và dừng nhánh tại đây, kể cả khi chưa xét hết n vị trí.
+Because all remaining elements are positive, after reaching target, adding any further element will cause the sum to exceed target. Thus we can record the solution and stop this branch here, even before processing all n positions.
 
-Nhưng nếu a chứa **số 0**, giả định đó không còn đúng: khi đạt target vẫn có thể chọn thêm một phần tử 0 mà không đổi tổng, tạo **một tập chỉ số khác**. Nếu mục tiêu đếm hoặc liệt kê **mọi tập con theo chỉ số**, dừng sớm tại sum==target sẽ làm mất nghiệm có thêm các số 0. Khi ấy phải tiếp tục duyệt, hoặc gộp số cách của các phần tử 0 còn lại theo công thức đã chứng minh.
+However, if a contains **zeros**, that assumption no longer holds: upon reaching target one can still select an additional zero element without changing the sum, producing **a different index set**. If the goal is to count or enumerate **all index subsets**, stopping early at sum==target will miss solutions containing extra zeros. In that case, we must continue traversing, or combine the ways of the remaining zeros using a proven formula.
 
-Nếu a có **số âm**, tổng hiện tại đã vượt target cũng có thể giảm về target về sau; không được cắt bằng quy tắc “sum>target” của bài số dương.
+If a has **negative numbers**, a current sum already exceeding target can still decrease back to target later; we must not prune using the "sum>target" rule from the positive-only problem.
 
-**Điểm dừng là một phần của chứng minh tính đúng**, không đơn thuần là câu lệnh chống tràn stack.
+**Stopping conditions are part of the correctness proof**, not merely statements to prevent stack overflow.
 
-## 6. Pruning: cắt nhánh đúng và cắt nhánh sai
+## 6. Pruning: Sound Pruning vs. Unsound Pruning
 
-**Cắt nhánh (pruning)** là việc bỏ qua một cây con khi có bằng chứng rằng **không nghiệm hợp lệ nào** nằm dưới nó. Pruning giúp giảm công việc thực tế, nhưng chỉ **đúng** nếu điều kiện cắt bảo toàn tất cả nghiệm cần tìm.
+**Pruning** is skipping a subtree when there is proof that **no valid solution** lies beneath it. Pruning reduces actual work, but is only **sound** if the pruning condition preserves all required solutions.
 
-### Ràng buộc cục bộ
+### Local Constraints
 
-Trong N quân hậu, nếu đặt một quân ở cột đã bị chiếm hoặc đường chéo đã có quân, trạng thái vừa tạo không thể là tiền tố của một nghiệm hợp lệ. Có thể loại **ngay trước khi gọi đệ quy**, vì các quân đã đặt không bị di chuyển về sau trong nhánh ấy.
+In N-Queens, if placing a queen in an occupied column or an already occupied diagonal, the resulting state cannot be a prefix of any valid solution. It can be rejected **immediately before the recursive call**, because already placed queens are not moved later in that branch.
 
-Trong hoán vị, nếu used[i]=true, không được chọn i lần nữa. Đây là pruning theo ràng buộc “mỗi phần tử chỉ dùng một lần”, hoàn toàn an toàn.
+In permutations, if used[i]=true, i cannot be chosen again. This is pruning by the "each element used at most once" constraint, completely safe.
 
-### Cận dưới/cận trên trên tổng
+### Lower/Upper Bounds on Sums
 
-Trong bài tập con với **mọi giá trị dương** và sum đang có:
+In the subset problem with **all positive values** and current sum:
 
-- Nếu sum>target, mọi phần tử thêm vào chỉ làm sum lớn hơn; cắt.
-- Gọi suffix[i] là tổng các phần tử a[i]...a[n-1] còn lại. Nếu sum+suffix[i]<target, ngay cả lấy **tất cả** phần tử còn lại cũng không đủ; cắt.
-- Nếu sum==target, có thể ghi nghiệm và dừng như đã chứng minh ở phần trước.
+- If sum>target, every added element only increases sum; prune.
+- Let suffix[i] be the sum of the remaining elements a[i]...a[n-1]. If sum+suffix[i]<target, even taking **all** remaining elements is insufficient; prune.
+- If sum==target, we can record the solution and stop as proven in the previous section.
 
 ~~~text
 suffix[n] = 0
 suffix[i] = suffix[i+1] + a[i]
 
-if sum > target:                   prune
+if sum > target:                     prune
 if sum + suffix[nextIndex] < target: prune
 ~~~
 
-**Giả thiết cần nêu:** các a[i]>0; nếu có số âm, cả hai kiểm tra có thể sai. Với số 0, cận suffix vẫn có thể đúng cho khả năng đạt target nhưng **dừng ngay khi đạt target** không đúng nếu muốn đếm mọi tập chỉ số.
+**Assumptions to state:** all a[i]>0; if negative numbers exist, both checks can be wrong. With zeros, the suffix bound can still be valid for reachability of target, but **stopping immediately upon reaching target** is wrong if counting all index subsets.
 
-Đối với một bài **tối ưu hóa**, nhánh-cận (branch and bound) có thể cắt khi cận trên tốt nhất của cây con **không vượt** nghiệm tối ưu đã biết. Nhưng cận trên phải đúng cho **mọi phần tiếp theo**, không thể dùng một dự đoán cảm tính.
+For an **optimization** problem, branch and bound can prune when the best upper bound of a subtree **does not exceed** the best known solution. However, the upper bound must hold for **all possible continuations**, never an intuitive guess.
 
-### Không phải cứ ít nhánh là đúng
+### Fewer Branches Does Not Automatically Mean Correct
 
-Ví dụ n=4, a=[2,3,5,7], target=10. Nếu một heuristic luôn thử “lấy phần tử nhỏ trước” rồi **không thử nhánh bỏ**, ta có thể tìm được [2,3,5] nhưng sẽ bỏ sót nghiệm [3,7]. Một heuristic tốt có thể **ưu tiên thứ tự** nhánh để gặp nghiệm sớm; nó **không có quyền xóa nhánh** nếu chưa chứng minh nhánh ấy vô ích đối với mục tiêu tìm kiếm.
+For example, n=4, a=[2,3,5,7], target=10. If a heuristic always tries "take smaller elements first" and **skips the branch that omits them**, we might find [2,3,5] but miss the solution [3,7]. A good heuristic may **prioritize branch ordering** to find a solution earlier; it **has no right to delete branches** without proving they are useless for the search goal.
 
-Nếu đề hỏi **một** nghiệm, dừng sau [2,3,5] có thể hợp lệ. Nếu đề hỏi **tất cả** nghiệm, phải tiếp tục cho đến khi đã xét mọi nhánh chưa bị loại an toàn.
+If the problem asks for **one** solution, stopping after [2,3,5] may be valid. If the problem asks for **all** solutions, we must continue until every branch not safely eliminated has been examined.
 
-## 7. DFS, thứ tự duyệt và cấu trúc ngăn xếp
+## 7. DFS, Traversal Order, and Stack Structure
 
-Backtracking thường dùng **depth-first search (DFS)** trên cây quyết định. Khi vào một nút, chương trình thử một ứng viên, đi sâu hết nhánh đó rồi quay lại thử ứng viên tiếp theo.
+Backtracking typically uses **depth-first search (DFS)** on the decision tree. Upon entering a node, the program tries one candidate, explores that entire branch to completion, and returns to try the next candidate.
 
-Ví dụ chọn/bỏ n phần tử theo thứ tự **lấy trước, bỏ sau**:
+Example of taking/skipping n elements in **take-first, skip-second** order:
 
 ~~~text
 dfs(i, sum, path):
@@ -247,111 +247,111 @@ dfs(i, sum, path):
     if impossible:
         return
 
-    path.add(i)           // Lay phan tu i.
+    path.add(i)           // Take element i.
     dfs(i+1, sum+a[i], path)
-    path.removeLast()     // Hoan tac.
+    path.removeLast()     // Undo.
 
-    dfs(i+1, sum, path)   // Bo phan tu i.
+    dfs(i+1, sum, path)   // Skip element i.
 ~~~
 
-Đây là giả mã. Java ArrayList có thể dùng remove(path.size()-1) để xóa cuối; chương trình Java 17 bên dưới dùng lệnh đó.
+This is pseudocode. A Java ArrayList can use remove(path.size()-1) to remove the last element; the Java 17 program below uses that call.
 
-**Thứ tự duyệt quyết định thứ tự tìm thấy nghiệm**, không nhất thiết quyết định nghiệm nào đúng hay tối ưu. Với target=10, a=[2,3,5,7] và lấy trước, kết quả được ghi theo thứ tự:
+**Traversal order determines the order in which solutions are found**, not necessarily which solutions are valid or optimal. With target=10, a=[2,3,5,7] and take-first, results are recorded in the order:
 
 ~~~text
-[0,1,2]   -> gia tri [2,3,5], tong 10
-[1,3]     -> gia tri [3,7], tong 10
+[0,1,2]   -> values [2,3,5], sum 10
+[1,3]     -> values [3,7], sum 10
 ~~~
 
-Nếu chọn bỏ trước, thứ tự nghiệm có thể đảo. Nếu đổi cách sắp phần tử, **chỉ số và thứ tự in** cũng có thể thay đổi; phải nói rõ trả chỉ số mảng gốc hay mảng đã sắp.
+If skipping first, solution order may reverse. If sorting elements differently, **printed indices and order** may also change; one must clearly specify whether original array indices or sorted array indices are returned.
 
-### Stack và bộ nhớ
+### Stack and Memory
 
-Mỗi lời gọi đệ quy giữ index, tổng, vị trí quay về và biến cục bộ của mức ấy. Nếu độ sâu tối đa n thì ngăn xếp đệ quy thường O(n); path có tối đa n phần tử. Không cần cấp phát toàn bộ cây có 2^n nút.
+Each recursive call holds index, sum, return address, and local variables for that level. If maximum depth is n, the recursion stack is typically O(n); path has at most n elements. There is no need to allocate the entire 2^n-node tree.
 
-Nếu n cực lớn, đệ quy sâu có thể gây **StackOverflowError** trong Java; có thể mô phỏng DFS bằng một stack chứa các frame với trạng thái chọn/đang quay lui. Nhưng mô phỏng phải giữ đủ thông tin “đã thử ứng viên nào”, không thể chỉ lưu một chỉ số.
+If n is extremely large, deep recursion can cause **StackOverflowError** in Java; DFS can be simulated with an explicit stack of frames holding choice/backtracking state. However, the simulation must retain sufficient information about "which candidates have been tried", not merely a single index.
 
-### Tìm một nghiệm, đếm hay liệt kê
+### Finding One Solution, Counting, or Enumerating
 
-- **Tìm một nghiệm:** có thể trả boolean hoặc một path rồi dừng ngay khi thấy nghiệm đầu. Một nhánh chứa nghiệm đủ cho yêu cầu.
-- **Đếm nghiệm:** tăng bộ đếm khi gặp nghiệm; có thể dùng memoization/DP trên trạng thái nếu bài toán có trạng thái trùng nhau và không cần liệt kê đường đi cụ thể.
-- **Liệt kê mọi nghiệm:** sao chép path ở mỗi nút nghiệm; chi phí đầu ra phụ thuộc vào số nghiệm và có thể rất lớn.
-- **Tối ưu hóa:** duy trì best và cận, hoặc dùng kỹ thuật khác nếu không gian tìm kiếm quá lớn.
+- **Find one solution:** can return boolean or a path and stop immediately upon seeing the first solution. One branch containing a solution satisfies the requirement.
+- **Count solutions:** increment a counter when encountering a solution; memoization/DP over states can be used if the problem has overlapping states and does not require listing specific paths.
+- **Enumerate all solutions:** copy path at each solution node; output cost depends on the number of solutions and can be huge.
+- **Optimization:** maintain best and bounds, or use another technique if the search space is too large.
 
-Chọn đúng mục tiêu ngay từ đầu giúp xác định thời điểm dừng và có được phép gộp trạng thái hay không.
+Choosing the right objective from the start determines stopping conditions and whether states may be merged.
 
-## 8. Ví dụ Java 17 số 1: cây chọn/bỏ để tìm các tập con theo tổng
+## 8. Java 17 Example #1: Take/Skip Tree for Subsets by Target Sum
 
-Bài toán: cho một mảng số nguyên **dương** a và một tổng target≥0, hãy liệt kê **mọi tập con theo chỉ số** có tổng đúng target, mỗi phần tử được dùng tối đa một lần.
+Problem: given an array of **positive** integers a and a target sum target≥0, list **all index subsets** summing to exactly target, using each element at most once.
 
-Ví dụ a=[2,3,5,7], target=10 có hai lời giải [0,1,2] và [1,3]. Ta chọn **lấy trước, bỏ sau**, nên thứ tự trả lời ổn định theo cây DFS.
+For example, a=[2,3,5,7], target=10 has two solutions [0,1,2] and [1,3]. We choose **take-first, skip-second**, so the output order is deterministic according to the DFS tree.
 
-Trạng thái được biểu diễn bằng:
+The state is represented by:
 
-- index: phần tử đầu tiên chưa quyết định.
-- sum: tổng giá trị của các chỉ số đã chọn.
-- chosen: danh sách chỉ số đã chọn theo thứ tự tăng.
-- suffix[index]: tổng tất cả giá trị còn lại để dùng làm cận trên khả năng đạt target.
-- answers: nơi tích lũy các bản sao nghiệm; nó **không được hoàn tác**.
+- index: the first undecided element.
+- sum: the sum of values at the chosen indices.
+- chosen: list of chosen indices in increasing order.
+- suffix[index]: sum of all remaining values to serve as an upper bound on reaching target.
+- answers: collector for solution copies; it is **never undone**.
 
-### Tại sao phải kiểm tra a[i]>0?
+### Why Check a[i]>0?
 
-Mã này dùng cả hai pruning sum>target, sum+suffix[index]<target và dừng ngay khi sum==target. Để cả ba an toàn khi **liệt kê mọi tập chỉ số**, ta ràng buộc giá trị phần tử **nghiêm ngặt dương**. Nếu đầu vào có 0 hoặc âm, chương trình **từ chối**; muốn hỗ trợ chúng phải thiết kế lại điều kiện dừng/pruning.
+This code uses both pruning conditions sum>target and sum+suffix[index]<target, and stops immediately when sum==target. For all three to be safe when **enumerating all index sets**, we constrain element values to be **strictly positive**. If the input contains 0 or negative numbers, the program **rejects** it; supporting them requires redesigning stopping/pruning conditions.
 
-Với a=[], target=0, có đúng **một** tập chỉ số đạt tổng 0: tập rỗng []. Vì thế danh sách tất cả nghiệm là **[[]]**, không phải danh sách rỗng. Với a=[], target>0, không có nghiệm, kết quả là [].
+With a=[], target=0, there is exactly **one** index subset summing to 0: the empty set []. Therefore the list of all solutions is **[[]]**, not an empty list. With a=[], target>0, there is no solution, so the result is [].
 
-Trong mã chạy độc lập ở phần tiếp theo, hàm subsetsByTarget thực hiện đúng hợp đồng ấy.
+In the standalone code in the next section, `subsetsByTarget` enforces this exact contract.
 
-## 9. Ví dụ Java 17 số 2: cây đặt N quân hậu
+## 9. Java 17 Example #2: N-Queens Placement Tree
 
-Bài toán N-Queens: đặt n quân hậu trên bàn cờ n×n sao cho **không có hai quân nào cùng hàng, cột hoặc đường chéo**. Mỗi lời giải được biểu diễn bằng một danh sách dài n:
+The N-Queens problem: place n queens on an n×n chessboard such that **no two queens share the same row, column, or diagonal**. Each solution is represented by a list of length n:
 
 ~~~text
 placement[row] = column
 
 n = 4
-[1,3,0,2]  nghia la:
-    quan tai (0,1)
-    quan tai (1,3)
-    quan tai (2,0)
-    quan tai (3,2)
+[1,3,0,2]  means:
+    queen at (0,1)
+    queen at (1,3)
+    queen at (2,0)
+    queen at (3,2)
 ~~~
 
-Ở đây chỉ số hàng/cột đều bắt đầu từ 0. Thay vì thử mọi ô trong bàn cờ, ta chọn **chính xác một cột cho mỗi hàng**, nên mọi lời giải từng phần tự động không có hai quân cùng hàng.
+Here both row and column indices start at 0. Instead of trying every square on the board, we choose **exactly one column per row**, so every partial solution automatically has no two queens in the same row.
 
-Các mảng Boolean duy trì thông tin xung đột:
+Boolean arrays maintain conflict information:
 
 ~~~text
-column[c]                   : co quan o cot c
-diagDiff[row-col+n-1]       : co quan tren duong cheo /
-diagSum[row+col]            : co quan tren duong cheo \
+column[c]                   : queen in column c
+diagDiff[row-col+n-1]       : queen on diagonal /
+diagSum[row+col]            : queen on diagonal \
 ~~~
 
-Tên hướng dấu chéo có thể khác trong tài liệu; quan trọng là **hai quân cùng đường chéo khi có cùng row-col hoặc cùng row+col**. Chỉ số row-col+n-1 nằm trong [0,2n-2]; row+col cũng vậy. Hai mảng đường chéo cần độ dài 2n-1.
+Diagonal direction names may vary across texts; what matters is that **two queens share a diagonal when they have the same row-col or the same row+col**. The index row-col+n-1 lies in [0,2n-2]; row+col does as well. Both diagonal arrays require length 2n-1.
 
-Ở hàng row, thử c từ 0 đến n-1. Nếu cả ba cờ đều false:
+At row `row`, try c from 0 to n-1. If all three flags are false:
 
-1. Đặt placement[row]=c.
-2. Đánh dấu column[c], diagDiff[d1], diagSum[d2] thành true.
-3. Gọi tìm kiếm cho row+1.
-4. Sau khi quay về, **gỡ cờ và xóa placement[row]** để thử cột khác.
+1. Set placement[row]=c.
+2. Mark column[c], diagDiff[d1], diagSum[d2] as true.
+3. Recurse for row+1.
+4. Upon returning, **clear the flags and reset placement[row]** to try another column.
 
-Nếu row==n, ta đã đặt đủ n quân, các ràng buộc được duy trì từ đầu, nên đó là một nghiệm hợp lệ; sao chép placement và lưu lại.
+If row==n, we have placed all n queens, and constraints have been maintained from the start, so it is a valid solution; copy placement and store it.
 
-Với n=4, có đúng hai nghiệm:
+For n=4, there are exactly two solutions:
 
 ~~~text
 [1,3,0,2]
 [2,0,3,1]
 ~~~
 
-Với n=2 hoặc n=3, không có nghiệm. Trong ví dụ Java, n được giới hạn từ 1 đến 12 để tránh vô ý cấp phát danh sách nghiệm khổng lồ; đây là **giới hạn minh họa**, không phải giới hạn toán học của N-Queens.
+For n=2 or n=3, there are no solutions. In the Java example, n is restricted to 1 through 12 to avoid accidentally allocating a huge list of solutions; this is an **illustrative limit**, not a mathematical limit of N-Queens.
 
-## 10. Chương trình Java 17 hoàn chỉnh: hai dạng cây tìm kiếm
+## 10. Complete Java 17 Program: Two Types of Search Trees
 
-Ví dụ bên dưới kết hợp cả cây **nhị phân lấy/bỏ** và cây **nhiều nhánh đặt hậu theo hàng** vào một tệp Java duy nhất. Các phương thức trả danh sách nghiệm thay vì chỉ in khi tìm được, giúp người dùng kiểm thử và tái sử dụng kết quả.
+The example below combines both the **binary take/skip** tree and the **multi-branch row-by-row queen placement** tree into a single Java file. The methods return lists of solutions rather than merely printing as they are found, making it easy to test and reuse results.
 
-Lưu dưới tên **BacktrackingSearchTreeDemo.java**:
+Save as **BacktrackingSearchTreeDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -361,7 +361,7 @@ import java.util.Objects;
 
 public class BacktrackingSearchTreeDemo {
 
-    // Liet ke cac TAP CHI SO, voi moi a[i] > 0 va target >= 0.
+    // Enumerate INDEX SETS, with all a[i] > 0 and target >= 0.
     static List<List<Integer>> subsetsByTarget(int[] a, long target) {
         Objects.requireNonNull(a, "a");
         if (target < 0) {
@@ -390,7 +390,7 @@ public class BacktrackingSearchTreeDemo {
             int[] a, long[] suffix,
             List<Integer> chosen, List<List<Integer>> answers) {
 
-        // An toan vi cac gia tri CHI co the duong.
+        // Safe because values can ONLY be positive.
         if (sum == target) {
             answers.add(List.copyOf(chosen));
             return;
@@ -400,18 +400,18 @@ public class BacktrackingSearchTreeDemo {
             return;
         }
 
-        // Nhanh 1: lay phan tu tai index.
+        // Branch 1: take element at index.
         chosen.add(index);
         dfsSubset(index + 1, sum + a[index], target,
                 a, suffix, chosen, answers);
-        chosen.remove(chosen.size() - 1); // Hoan tac.
+        chosen.remove(chosen.size() - 1); // Undo.
 
-        // Nhanh 2: bo phan tu tai index.
+        // Branch 2: skip element at index.
         dfsSubset(index + 1, sum, target,
                 a, suffix, chosen, answers);
     }
 
-    // Moi ket qua: cot cua quan hau o tung hang.
+    // Each result: column of the queen on each row.
     static List<List<Integer>> solveQueens(int n) {
         if (n < 1 || n > 12) {
             throw new IllegalArgumentException("n must be in [1,12]");
@@ -451,17 +451,17 @@ public class BacktrackingSearchTreeDemo {
                 continue;
             }
 
-            // Chon.
+            // Choose.
             placement[row] = col;
             usedColumn[col] = true;
             usedDiagDiff[d1] = true;
             usedDiagSum[d2] = true;
 
-            // Di sau.
+            // Explore.
             dfsQueens(row + 1, n, usedColumn, usedDiagDiff,
                     usedDiagSum, placement, answers);
 
-            // Hoan tac day du de thu cot tiep theo.
+            // Fully undo to try the next column.
             usedColumn[col] = false;
             usedDiagDiff[d1] = false;
             usedDiagSum[d2] = false;
@@ -491,14 +491,14 @@ public class BacktrackingSearchTreeDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac BacktrackingSearchTreeDemo.java
 java BacktrackingSearchTreeDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 subsets target 10 = [[0, 1, 2], [1, 3]]
@@ -509,104 +509,104 @@ queens n=2 = []
 invalid subset input: all values must be positive
 ~~~
 
-### Giải thích mã chọn tập con
+### Explaining the Subset Code
 
-**subsetsByTarget:** xác minh mảng không null, target≥0 và mọi giá trị dương. Nó xây suffix từ phải sang trái bằng long để tổng nhiều int không bị tràn int. Với mảng int[] hợp lệ, tổng các int dương không vượt giới hạn long. Hàm không sắp xếp hay sửa input, nên những chỉ số trong kết quả chính là chỉ số gốc.
+**subsetsByTarget:** verifies the array is non-null, target≥0, and all values are positive. It builds suffix from right to left using long so summing multiple ints does not overflow int. For any valid int[] array, the sum of positive ints does not exceed long limits. The function neither sorts nor mutates the input, so indices in the result are the original indices.
 
-**dfsSubset:** trước hết kiểm tra đã đạt target hay chưa. Vì giá trị còn lại đều dương, nếu đạt target thì ghi **bản sao bất biến của chosen** và dừng; không cần đưa thêm phần tử. Nếu đã hết phần tử, tổng vượt target hoặc sum+suffix[index]<target, nhánh không thể tạo nghiệm.
+**dfsSubset:** first checks whether target has been reached. Because remaining values are all positive, if target is reached it records an **immutable copy of chosen** and returns; there is no need to add further elements. If elements are exhausted, sum exceeds target, or sum+suffix[index]<target, the branch cannot produce a solution.
 
-Khi xét một index, nhánh lấy thêm index vào chosen, gọi đệ quy với sum+a[index], rồi remove phần tử cuối để khôi phục chosen. Nhánh bỏ không sửa chosen, chỉ tăng index. Do đó **mỗi tập chỉ số được tạo theo một chuỗi quyết định duy nhất**, không sử dụng lại phần tử nào.
+When considering an index, the take branch appends index to chosen, recurses with sum+a[index], and then removes the last element to restore chosen. The skip branch does not modify chosen and simply increments index. Hence **each index set is generated by a unique sequence of decisions**, without reusing any element.
 
-**List.copyOf(chosen)** cực kỳ quan trọng: nó tạo một danh sách mới với các phần tử hiện tại. Nếu answers.add(chosen) thay cho sao chép, mọi nghiệm có thể cùng trỏ đến danh sách chosen đang thay đổi, dẫn đến sai kết quả sau backtracking.
+**List.copyOf(chosen)** is critical: it creates a new list with the current elements. If using answers.add(chosen) instead of copying, all solutions would point to the mutating chosen list, yielding wrong results after backtracking.
 
-### Giải thích mã N quân hậu
+### Explaining the N-Queens Code
 
-**solveQueens:** mỗi lời giải là một danh sách n cột. Các mảng cột và đường chéo đều ban đầu false; placement được gán -1 cho những hàng chưa đặt. Mã kiểm tra giới hạn n vì liệt kê toàn bộ nghiệm có thể tốn rất nhiều bộ nhớ.
+**solveQueens:** each solution is a list of n columns. The column and diagonal arrays are initialized to false; placement is initialized to -1 for unplaced rows. The code enforces an upper bound on n because enumerating all solutions can consume large amounts of memory.
 
-**dfsQueens:** thử cột theo thứ tự 0..n-1. Cột/đường chéo xung đột bị bỏ qua trước khi đặt quân. Với cột hợp lệ, đánh dấu ba cờ, gán placement[row], đệ quy sang hàng sau; khi quay về, xóa đúng ba cờ và khôi phục placement[row]=-1.
+**dfsQueens:** tries columns in order 0..n-1. Conflicting columns/diagonals are skipped before placing a queen. For a valid column, it sets the three flags, assigns placement[row], recurses to the next row; on return, clears exactly those three flags and restores placement[row]=-1.
 
-Các mảng này là **trạng thái chia sẻ có hoàn tác** giữa các mức. Trạng thái nghiệm được tạo thành một List mới trước khi lưu, nên các phép hoàn tác không ảnh hưởng tới nghiệm đã ghi.
+These arrays are **shared state with undo** across levels. Solution state is copied into a new List before storing, so undo operations do not affect recorded solutions.
 
-### Độ phức tạp
+### Complexity
 
-| Bài | Số nhánh/mức | Thời gian trường hợp xấu | Bộ nhớ làm việc ngoài kết quả |
+| Problem | Branches/level | Worst-case time | Working memory excluding output |
 | --- | --- | --- | --- |
-| Chọn/bỏ n phần tử, chưa tính pruning | 2 lựa chọn mỗi mức | O(n×2^n) nếu sao chép mỗi nghiệm dài tới n; phần duyệt cây là O(2^n) | O(n) stack/path/suffix |
-| Hoán vị n phần tử | n,n-1,... | O(n×n!) khi sinh và sao chép n phần tử cho mỗi nghiệm | O(n) stack/path/used |
-| N quân hậu với kiểm tra O(1) | Tối đa n cột mỗi hàng, bị giảm do xung đột | Có thể chặn thô O(n×n!) lượt kiểm tra ứng viên; chi phí lưu nghiệm cộng thêm | O(n) stack/placement/cờ |
- 
-**Chi phí lưu đầu ra:** nếu có S nghiệm, mỗi nghiệm chứa tối đa n chỉ số, danh sách kết quả có thể cần O(S×n) bộ nhớ. Giới hạn này **không nằm** trong O(n) bộ nhớ làm việc đã nêu. Nếu chỉ cần đếm thay vì lưu, có thể giảm bộ nhớ đầu ra bằng cách tăng bộ đếm khi đến nghiệm, nhưng số lần duyệt vẫn có thể lớn.
+| Take/skip n elements, ignoring pruning | 2 choices per level | O(n×2^n) if copying each solution of length up to n; tree traversal itself is O(2^n) | O(n) stack/path/suffix |
+| Permutations of n elements | n,n-1,... | O(n×n!) when generating and copying n elements per solution | O(n) stack/path/used |
+| N-Queens with O(1) checks | Up to n columns per row, reduced by conflicts | Roughly bounded by O(n×n!) candidate checks; solution storage adds on top | O(n) stack/placement/flags |
 
-Các cận trên là đánh giá trường hợp xấu, không phải dự đoán chính xác số nút sau pruning. Với phần tử dương và target nhỏ, hai cận sum>target và sum+suffix<target có thể cắt nhiều nhánh, nhưng không làm thuật toán trở thành đa thức cho mọi đầu vào.
+**Output storage cost:** if there are S solutions, each containing at most n indices, the result list may need O(S×n) memory. This bound is **not included** in the stated O(n) working memory. If only counting rather than storing, output memory can be reduced by incrementing a counter upon reaching a solution, though the number of visited nodes can still be large.
 
-## 11. Chứng minh tính đúng của cây và DFS
+These upper bounds are worst-case analyses, not exact predictions of node counts after pruning. With positive elements and a small target, the two bounds sum>target and sum+suffix<target can prune many branches, but do not make the algorithm polynomial for all inputs.
 
-Cần chứng minh cả ba việc: **mọi lời giải in ra đều hợp lệ (soundness)**, **không bỏ sót lời giải (completeness)** và **không liệt kê trùng đường quyết định (uniqueness)**, trừ khi đề cho phép trùng.
+## 11. Proving Correctness of the Tree and DFS
 
-### Trường hợp chọn tập con
+Three things must be proven: **every printed solution is valid (soundness)**, **no solution is missed (completeness)**, and **no decision path is listed twice (uniqueness)**, unless duplicates are permitted by the specification.
 
-**Bất biến:** trong lời gọi dfsSubset(index,sum,...), chosen chỉ chứa các chỉ số tăng nghiêm ngặt trong [0,index), và sum bằng tổng a[j] với j thuộc chosen. Các phần tử ở vị trí index..n-1 chưa được quyết định.
+### Subset Selection Case
 
-- **Cơ sở:** ở lời gọi gốc index=0, chosen rỗng và sum=0, nên bất biến đúng.
-- **Bước nhánh lấy:** thêm index làm chosen vẫn tăng vì mọi chỉ số trước nhỏ hơn index; tăng sum theo a[index], gọi với index+1, nên bất biến giữ.
-- **Bước nhánh bỏ:** không thêm index và tăng index, nên bất biến giữ.
-- **Hoàn tác:** remove phần tử vừa thêm đưa chosen về đúng giá trị trước nhánh lấy; nhánh bỏ được bắt đầu trên trạng thái cha nguyên vẹn.
+**Invariant:** during a call `dfsSubset(index,sum,...)`, chosen contains only strictly increasing indices in [0,index), and sum equals the sum of a[j] for j in chosen. Elements at positions index..n-1 are undecided.
 
-**Soundness:** chỉ ghi chosen khi sum=target; bất biến đảm bảo các chỉ số không trùng, đều hợp lệ và tổng đúng target.
+- **Base case:** at the root call index=0, chosen is empty and sum=0, so the invariant holds.
+- **Take-branch step:** appending index keeps chosen increasing because all prior indices are smaller than index; increasing sum by a[index] and calling with index+1 preserves the invariant.
+- **Skip-branch step:** not adding index and incrementing index preserves the invariant.
+- **Undo:** removing the just-added element restores chosen to its exact value before the take branch; the skip branch begins on the intact parent state.
 
-**Completeness:** với một tập chỉ số hợp lệ bất kỳ, ở mỗi index nó hoặc chứa index (đi nhánh lấy) hoặc không (đi nhánh bỏ). Chuỗi quyết định duy nhất ấy được cây DFS thử, trừ khi bị pruning. Do mọi phần tử dương, sum>target không thể sửa bằng phần còn lại; sum+suffix[index]<target cũng không thể đạt target; đạt sum==target thì không thể thêm phần tử dương nào khác để vẫn đạt target. Vậy không pruning nào bỏ mất nghiệm.
+**Soundness:** chosen is recorded only when sum=target; the invariant guarantees indices are distinct, valid, and sum to target.
 
-**Uniqueness:** một tập chỉ số xác định chính xác một quyết định lấy/bỏ tại từng index, nên không có hai đường khác nhau tạo cùng **tập chỉ số**. Nếu hai chỉ số chứa cùng giá trị, hai tập chỉ số khác nhau vẫn được tính riêng đúng theo hợp đồng.
+**Completeness:** for any valid index subset, at each index it either contains index (take branch) or does not (skip branch). That unique decision sequence is explored by the DFS tree unless pruned. Because all elements are positive, sum>target cannot be corrected by remaining elements; sum+suffix[index]<target also cannot reach target; and reaching sum==target leaves no way to add another positive element and still equal target. Thus no pruning loses any solution.
 
-### Trường hợp N quân hậu
+**Uniqueness:** an index subset uniquely determines a take/skip decision at each index, so no two distinct paths produce the same **index subset**. If two indices hold the same value, the two distinct index subsets are still counted separately in accordance with the contract.
 
-**Bất biến:** khi dfsQueens(row,...) được gọi, mỗi hàng 0..row-1 có đúng một quân, không có hai quân trùng cột hoặc cùng đường chéo, và các mảng used phản ánh chính xác các quân ấy.
+### N-Queens Case
 
-- Ban đầu row=0 không có quân, bất biến hiển nhiên đúng.
-- Khi thử cột col, kiểm tra cột và cả hai đường chéo đảm bảo quân mới không xung đột với quân cũ; hàng mới chưa có quân do chỉ đặt một quân mỗi lời gọi.
-- Hoàn tác xóa đúng đánh dấu của quân mới, trả các mảng về trạng thái trước khi thử col.
-- Khi row=n, đã đặt n quân ở n hàng khác nhau và không có xung đột, nên lưu một lời giải hợp lệ.
-- Mọi cách đặt n quân hợp lệ có đúng một cột ở mỗi hàng; DFS thử cột ấy, và vì nó không xung đột nên không bị bỏ. Do đó không bỏ sót.
+**Invariant:** when `dfsQueens(row,...)` is called, each row 0..row-1 has exactly one queen, no two queens share a column or diagonal, and the used arrays accurately reflect those queens.
 
-**Không phụ thuộc vào “may mắn” của ví dụ:** chứng minh dựa trên cấu trúc cây, bất biến và điều kiện cắt, nên áp dụng cho mọi n nằm trong miền mà chương trình thực thi đầy đủ.
+- Initially row=0 has no queens, so the invariant holds trivially.
+- When trying column col, checking the column and both diagonals ensures the new queen does not conflict with prior queens; the new row has no queen yet because only one queen is placed per call.
+- Undo clears the exact marks of the new queen, returning the arrays to their state before trying col.
+- When row=n, n queens have been placed on n distinct rows with no conflicts, so a valid solution is saved.
+- Every valid n-queen placement has exactly one column per row; DFS tries that column, and since it does not conflict, it is not skipped. Thus none are missed.
 
-## 12. Khi có giá trị trùng nhau: tránh nghiệm trùng hay giữ theo chỉ số?
+**Independent of example "luck":** the proof relies on tree structure, invariants, and pruning conditions, so it applies to every n within the domain over which the program executes fully.
 
-Với a=[2,2,3], lựa chọn chỉ số [0,2] và [1,2] đều tạo tổng 5, nhưng có cùng **đa tập giá trị** {2,3}. Phải xác định đề bài yêu cầu gì:
+## 12. When Duplicate Values Exist: Deduplicate or Preserve by Index?
 
-- **Đếm/liệt kê các bộ chỉ số:** đây là **hai nghiệm khác nhau**; không được tự ý khử trùng.
-- **Đếm/liệt kê các tổ hợp giá trị không phân biệt chỉ số:** hai nghiệm ấy nên được gộp thành **một** tổ hợp. Cần một quy tắc sinh chuẩn tắc (canonical generation) hoặc một tập kết quả có quy tắc equality rõ ràng.
+For a=[2,2,3], index choices [0,2] and [1,2] both produce sum 5, yet have the same **value multiset** {2,3}. We must determine what the problem asks for:
 
-Với bài tổ hợp giá trị, cách phổ biến là **sắp xếp dữ liệu** rồi, tại cùng một độ sâu, bỏ qua các giá trị trùng đã thử:
+- **Count/enumerate index sets:** these are **two distinct solutions**; do not arbitrarily deduplicate.
+- **Count/enumerate value combinations disregarding indices:** these two solutions should be merged into **one** combination. A canonical generation rule or a result set with clear equality semantics is needed.
+
+For value combinations, the common approach is to **sort the data** and, at the same depth, skip duplicate values already tried:
 
 ~~~text
 for i from start to n-1:
     if i > start and values[i] == values[i-1]:
-        continue    // Chi bo trung O CUNG MUC.
+        continue    // Skip duplicates AT THE SAME LEVEL ONLY.
     choose values[i]
     search(i+1)
     undo
 ~~~
 
-Điều kiện i>start là mấu chốt. Nếu cứ bỏ mọi phần tử bằng giá trị phần tử trước ở **mọi độ sâu**, ta có thể đánh mất những tổ hợp có hai số bằng nhau như [2,2]. Quy tắc khử trùng theo độ sâu cho phép dùng nhiều bản sao ở các mức khác nhau nhưng không tạo cùng một tổ hợp giá trị bằng các nhánh tương đương tại cùng một mức.
+The condition i>start is crucial. If skipping every element equal to the previous element at **all depths**, we would lose combinations containing two equal numbers such as [2,2]. The same-depth deduplication rule allows multiple copies across different levels while preventing the same value combination from being formed via equivalent branches at the same level.
 
-**Lưu ý:** đây là giả mã cho mô hình **sinh tổ hợp không phân biệt chỉ số**. Không được áp dụng trực tiếp vào hàm subsetsByTarget ở ví dụ Java vì hàm ấy có hợp đồng **trả tập chỉ số**, và sắp xếp sẽ thay đổi mối liên hệ chỉ số với mảng gốc nếu không lưu mapping.
+**Note:** this pseudocode is for the model of **generating index-agnostic value combinations**. It must not be applied directly to `subsetsByTarget` in the Java example because that function has a contract to **return index sets**, and sorting would alter the index correspondence with the original array unless a mapping is preserved.
 
-### Tổ hợp và hoán vị khác nhau
+### Combinations vs. Permutations
 
-- Tổ hợp không xét thứ tự: dùng start tăng để tránh sinh cả [2,3] lẫn [3,2].
-- Hoán vị xét thứ tự: cần dùng used[] và cho phép các vị trí kế tiếp chọn từ nhiều chỉ số chưa dùng.
-- Nếu hoán vị có giá trị trùng, có thể cần sắp xếp và quy tắc bỏ trùng khi một bản sao đứng trước chưa được dùng; phải chứng minh quy tắc cho đúng loại kết quả.
+- Order-independent combinations: use increasing start to avoid generating both [2,3] and [3,2].
+- Order-dependent permutations: require used[] and allow subsequent positions to pick from any unused indices.
+- If permutations contain duplicate values, sorting and a rule skipping an element when an earlier identical copy is unused may be needed; the rule must be proven for the exact output type.
 
-Đây là ví dụ cho nguyên tắc lớn: **cây tìm kiếm phải sinh đúng những đối tượng mà đề bài xem là khác nhau**, không phải cứ “một đường đi” là một kết quả khác nhau về mọi tiêu chí.
+This exemplifies the broader principle: **the search tree must generate precisely the objects the problem considers distinct**, rather than assuming "one path" means a distinct result under every criterion.
 
-## 13. Tìm một nghiệm, liệt kê mọi nghiệm và tối ưu: chọn kiểu trả về
+## 13. Finding One Solution, Enumerating All, and Optimization: Choosing Return Types
 
-Cùng một cây, cách viết hàm thay đổi theo yêu cầu đầu ra.
+For the same tree, how the function is written changes with the output requirement.
 
-### Chỉ cần tìm một nghiệm
+### Finding Only One Solution
 
-Có thể viết DFS trả boolean:
+DFS can be written to return boolean:
 
 ~~~text
 boolean search(...):
@@ -617,143 +617,143 @@ boolean search(...):
     for each choice:
         apply(choice)
         if search(nextState):
-            undo(choice)  // Neu trang thai se duoc su dung tiep.
+            undo(choice)  // If state will continue to be used.
             return true
         undo(choice)
 
     return false
 ~~~
 
-Nếu cần giữ path của nghiệm cuối thì **không được vừa giữ path để trả về vừa undo nó trước khi sao chép**. Một thiết kế an toàn là sao chép nghiệm khi gặp base case hoặc trả một đối tượng nghiệm bất biến. Nếu có ngoại lệ hoặc dừng sớm, cơ chế hoàn tác nên được thiết kế sao cho mọi lối thoát giữ trạng thái nhất quán, ví dụ sử dụng finally khi thích hợp.
+If needing to keep the final solution's path, **do not simultaneously keep path to return and undo it before copying**. A safe design is to copy the solution upon reaching the base case or return an immutable solution object. If exceptions or early returns can occur, the undo mechanism should be designed so every exit path preserves consistent state, such as using `finally` where appropriate.
 
-### Đếm số nghiệm
+### Counting Solutions
 
-Thay vì answers.add(copy), ta có thể tăng count ở mỗi nút nghiệm. Nhưng nếu cần đếm số lớn hơn long, phải dùng BigInteger hoặc modulo theo yêu cầu.
+Instead of answers.add(copy), we can increment count at each solution node. However, if counts can exceed long, BigInteger or modulo arithmetic must be used as required.
 
-Nếu trạng thái con lặp lại, một bộ nhớ đệm chứa **số cách hoàn thành từ trạng thái** có thể giúp giảm tính toán. Tuy nhiên, cache key phải chứa mọi ràng buộc ảnh hưởng tương lai. Ví dụ đối với hoán vị, chỉ nhớ depth không đủ vì tập phần tử đã dùng khác nhau sẽ quyết định các ứng viên tiếp theo.
+If subproblem states repeat, a cache storing **the number of ways to complete from the state** can reduce computation. However, the cache key must capture all constraints affecting the future. For example, in permutations, caching only depth is insufficient because different sets of already-used elements determine the remaining candidates.
 
-### Tối ưu hóa
+### Optimization
 
-Giữ một nghiệm tốt nhất đã biết. Nếu cận trên của bất kỳ cây con nào **không thể vượt best**, có thể cắt nó khi chỉ cần **giá trị tối ưu** hoặc **một nghiệm tối ưu**. Nếu cần **tất cả các nghiệm cùng tối ưu**, cắt ở dấu bằng có thể làm mất nghiệm đồng tối ưu; quy tắc so sánh cận phải thay đổi theo đầu ra.
+Keep the best known solution. If the upper bound of any subtree **cannot exceed best**, it can be pruned when only the **optimal value** or **one optimal solution** is needed. If **all co-optimal solutions** are needed, pruning on equality can lose tied optimal solutions; the bound comparison rule must change according to the output requirement.
 
-Đừng lẫn **tối ưu bằng DP** với **quay lui có cận**: cả hai có thể giải một số bài tương tự, nhưng DP tận dụng trạng thái con trùng nhau, còn quay lui thường trực tiếp duyệt các quyết định và cắt nhánh không thể thành công.
+Do not confuse **DP optimization** with **branch-and-bound backtracking**: both can solve some similar problems, but DP exploits overlapping subproblem states, whereas backtracking typically traverses decisions directly and prunes branches that cannot succeed.
 
-## 14. Phân tích độ phức tạp và lựa chọn biểu diễn
+## 14. Complexity Analysis and Representation Choices
 
-Khi phân tích một lời giải quay lui, hãy tách ít nhất bốn thành phần:
+When analyzing a backtracking solution, separate at least four components:
 
-1. **Chiều sâu tối đa:** bao nhiêu quyết định cần thực hiện trước khi dừng?
-2. **Số ứng viên tại mỗi nút:** tối đa 2, n hay một số phụ thuộc trạng thái?
-3. **Chi phí kiểm tra/chuyển trạng thái:** O(1) với cờ/mảng, hay O(n) nếu quét lại dữ liệu?
-4. **Chi phí ghi nghiệm:** sao chép path có thể tốn O(n) mỗi nghiệm.
+1. **Maximum depth:** how many decisions must be made before stopping?
+2. **Candidates per node:** at most 2, n, or a state-dependent number?
+3. **Check/transition cost:** O(1) with flags/arrays, or O(n) if rescanning data?
+4. **Solution recording cost:** copying path can cost O(n) per solution.
 
-Ví dụ nếu dùng boolean[] used trong hoán vị, kiểm tra một ứng viên O(1), nhưng vòng for vẫn có thể quét n phần tử để tìm ứng viên chưa dùng. Nếu dùng cây tìm kiếm nhiều nhánh mà cứ sao chép toàn bộ path ở mọi bước, bộ nhớ và cấp phát có thể tăng đáng kể; thao tác thêm/xóa tại chỗ thường rẻ hơn khi viết đúng.
+For instance, if using `boolean[] used` in permutations, checking one candidate is O(1), yet the for loop still scans n elements to find unused candidates. If using a multi-branch search tree and copying the entire path at every step, memory and allocations can grow significantly; in-place add/remove is usually cheaper when written correctly.
 
-**Biểu diễn phần lời giải quyết định cả tốc độ kiểm tra ràng buộc.**
+**Partial solution representation determines constraint-checking speed as well.**
 
-| Bài toán | Biểu diễn đơn giản | Biểu diễn hỗ trợ kiểm tra nhanh |
+| Problem | Simple representation | Representation supporting fast checks |
 | --- | --- | --- |
-| Tập con | Danh sách chỉ số đã chọn | index, sum, suffix còn lại |
-| Hoán vị | Danh sách phần tử đã chọn | used[] hoặc bitmask |
-| N quân hậu | Bàn cờ char[][] | placement[] và cờ cột/đường chéo |
-| Đường đi trên đồ thị | Danh sách đỉnh đã đi | path cộng visited[] |
-| Điền ô theo ràng buộc | Ma trận trạng thái hiện tại | Tập ứng viên/bitset theo hàng, cột, vùng |
-| Xâu hợp lệ | Chuỗi prefix | Bộ đếm, ký tự trước, trạng thái automaton |
+| Subsets | List of chosen indices | index, sum, remaining suffix |
+| Permutations | List of chosen elements | used[] or bitmask |
+| N-Queens | char[][] board | placement[] and column/diagonal flags |
+| Graph paths | List of visited vertices | path plus visited[] |
+| Constraint grid filling | Current state matrix | Candidate sets/bitsets by row, column, region |
+| Valid strings | Prefix string | Counters, previous char, automaton state |
 
-Bitmask có thể biểu diễn tập phần tử đã dùng rất gọn khi n nhỏ: bit i bằng 1 nếu đã dùng chỉ số i. Khi chuyển, dùng mask | (1<<i); khi kiểm tra dùng (mask & (1<<i)) != 0. Trong Java, kiểu int có 32 bit, nhưng phép dịch theo int dùng số bit thấp của số dịch, nên **không được** dùng (1<<i) với i≥32 và mong tạo bit mới. Với n đủ lớn, dùng long trong giới hạn phù hợp hoặc BitSet/boolean[].
+A bitmask can represent the set of used elements very compactly when n is small: bit i is 1 if index i has been used. On transition, use `mask | (1<<i)`; on check, use `(mask & (1<<i)) != 0`. In Java, `int` has 32 bits, and shifting on `int` masks the shift distance to the lower 5 bits, so **never** use `(1<<i)` with i≥32 expecting a new bit. For sufficiently large n, use `long` within appropriate limits or `BitSet`/`boolean[]`.
 
-**Tối ưu hóa thứ tự chọn ứng viên (heuristic):** thử lựa chọn hứa hẹn trước có thể tìm một nghiệm nhanh hơn, nhưng nếu phải liệt kê mọi nghiệm thì thường không giảm được việc kiểm tra các nhánh không bị cắt. Thứ tự thử không thay thế cho điều kiện pruning có chứng minh.
+**Candidate ordering heuristics:** trying promising choices first can find one solution faster, yet if all solutions must be enumerated, it generally does not reduce checking unpruned branches. Trial ordering is no substitute for a proven pruning condition.
 
-### Tại sao backtracking vẫn hữu ích dù trường hợp xấu là hàm mũ?
+### Why is Backtracking Still Useful When Worst Case is Exponential?
 
-Nhiều bài toán tổ hợp có không gian nghiệm lớn về bản chất. Nhưng với ràng buộc mạnh, cây thực tế có thể thưa, và khả năng **kiểm tra tính khả thi từng bước** giúp loại một phần lớn nhánh trước khi chúng thành lá. Quay lui cũng cung cấp lời giải cụ thể, thuận tiện khi đề yêu cầu **danh sách cấu hình** chứ không chỉ số lượng.
+Many combinatorial problems have inherently huge solution spaces. However, with strong constraints, the actual tree can be sparse, and the ability to **check feasibility step by step** eliminates a large fraction of branches before they become leaves. Backtracking also yields concrete solutions, convenient when the problem asks for a **list of configurations** rather than just a count.
 
-Giới hạn đầu vào và yêu cầu đầu ra vẫn quyết định tính khả thi. Nếu phải liệt kê 1 triệu nghiệm dài n, riêng việc tạo và in nghiệm đã tốn tài nguyên, cho dù kiểm tra ràng buộc rất nhanh.
+Input limits and output requirements still govern feasibility. If 1 million solutions of length n must be listed, simply constructing and printing them consumes substantial resources, no matter how fast constraint checks are.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-| Lỗi | Biểu hiện | Cách xử lý |
+| Pitfall | Symptom | Fix |
 | --- | --- | --- |
-| Chưa định nghĩa rõ một nút biểu diễn gì | Trạng thái thiếu thông tin, nhánh sai | Viết hợp đồng state trước khi code |
-| Không hoàn tác path/used | Nhánh anh em nhận thay đổi của nhau | Áp dụng và đảo chính xác từng thay đổi |
-| Lưu tham chiếu mutable thay vì bản sao | Mọi nghiệm thành rỗng hoặc giống nhau | Sao chép path khi ghi nghiệm |
-| Base case đặt sai mức | Bỏ sót nghiệm hoặc ghi trạng thái chưa xong | Xác định đúng điều kiện hoàn thành |
-| Dừng sớm khi sum==target nhưng còn số 0 | Thiếu tập chỉ số hợp lệ | Chỉ dừng sớm khi còn toàn phần tử dương |
-| Cắt sum>target dù có số âm | Bỏ nghiệm mà phần sau bù lại được | Chứng minh pruning theo miền giá trị |
-| Dùng một phần tử nhiều lần | Nghiệm không phải tập con/hoán vị | Tăng index hoặc dùng used[] |
-| Không đồng bộ used với path | Kiểm tra sai ứng viên | Giữ invariant và undo tương ứng |
-| Lấy cùng giá trị là cùng chỉ số | Sai số nghiệm với phần tử trùng | Phân biệt index và value |
-| Khử trùng sai độ sâu | Mất các tổ hợp có phần tử bằng nhau | Dùng quy tắc skip chỉ tại cùng mức |
-| Không xác định cần một hay mọi nghiệm | Dừng sớm không đúng | Chốt yêu cầu đầu ra trước |
-| Đếm/ghi nghiệm ở mọi nút có vẻ tốt | Ghi cả nghiệm chưa hoàn chỉnh | Tách complete khỏi promising |
-| Không cập nhật cờ đường chéo | N-Queens nhận nghiệm bị tấn công | Dùng row-col+n-1 và row+col |
-| Cập nhật cờ rồi bỏ quên undo khi return | Những nhánh sau bị khóa | Dùng mẫu apply–dfs–undo nhất quán |
-| Tin rằng cắt nhánh luôn làm thuật toán đa thức | Dự toán tài nguyên sai | Phân tích worst case riêng |
-| Không tính bộ nhớ đầu ra | OOM khi nhiều nghiệm | Phát từng nghiệm qua callback/stream khi phù hợp |
-| Dùng mảng bit sai giới hạn n | Dịch bit quấn hoặc tràn | Kiểm tra miền dịch, dùng long/BitSet phù hợp |
+| Not clearly defining what a node represents | Missing state info, wrong branches | Write the state contract before coding |
+| Not undoing path/used | Sibling branches receive each other's changes | Apply and reverse every mutation accurately |
+| Storing mutable reference instead of a copy | All solutions end up empty or identical | Copy path when recording a solution |
+| Base case placed at wrong level | Missing solutions or recording incomplete states | Define the completion condition accurately |
+| Stopping early at sum==target when zeros remain | Missing valid index sets | Only stop early when all remaining elements are positive |
+| Pruning sum>target despite negative numbers | Missing solutions compensated by later negatives | Prove pruning against the value domain |
+| Using an element multiple times | Result is not a subset/permutation | Advance index or use used[] |
+| Desynchronizing used with path | Wrong candidate checks | Maintain invariant and matching undo |
+| Treating equal values as the same index | Wrong solution count with duplicates | Distinguish index and value |
+| Deduplicating at the wrong depth | Losing combinations with equal elements | Use the skip rule only at the same level |
+| Not clarifying one vs. all solutions | Incorrect early stopping | Lock down the output requirement upfront |
+| Counting/recording at every promising-looking node | Recording incomplete solutions | Separate complete from promising |
+| Not updating diagonal flags | N-Queens accepts attacked configurations | Use row-col+n-1 and row+col |
+| Setting flags then forgetting undo on return | Later branches get locked out | Use a consistent apply–dfs–undo pattern |
+| Believing pruning always makes the algorithm polynomial | Wrong resource estimates | Analyze worst case separately |
+| Ignoring output memory | OOM with many solutions | Stream each solution via callback/stream when appropriate |
+| Using bitmask beyond n limits | Bit shifts wrap or overflow | Check shift bounds, use long/BitSet appropriately |
 
-**Một phép thử thực dụng:** đặt một assertion rằng path.size() trước và sau khi thử mỗi ứng viên phải bằng nhau, và các cờ used/diag phải được phục hồi. Nếu sai, bug thường nằm ở nhánh return sớm hoặc quên thao tác undo.
+**A practical check:** add an assertion verifying that `path.size()` before and after trying each candidate is equal, and that used/diag flags are restored. If it fails, the bug is usually in an early return branch or a missing undo.
 
-## 16. Kiểm thử bằng tính chất và đối chứng
+## 16. Property-Based Testing and Cross-Verification
 
-### Với bài tập con theo tổng
+### For the Target-Sum Subset Problem
 
-- Mỗi danh sách chỉ số phải **tăng nghiêm ngặt**, không có chỉ số lặp và nằm trong [0,n).
-- Tổng a[i] theo mỗi nghiệm phải bằng target.
-- Không sửa mảng a do người gọi cung cấp.
-- Với mọi a[i]>0, target=0 phải có đúng một nghiệm: tập rỗng.
-- Nếu tổng tất cả a[i]<target, kết quả rỗng; nếu target<0, API từ chối.
-- Nếu có giá trị 0/âm, API minh họa phải từ chối, tránh áp dụng pruning không đúng.
-- Các nghiệm không trùng nhau **theo tập chỉ số**.
-- Với n nhỏ, duyệt toàn bộ 2^n bitmask và so **tập các bộ chỉ số** với kết quả DFS để kiểm tra đầy đủ; thứ tự xuất có thể phụ thuộc branch order.
+- Every index list must be **strictly increasing**, with no duplicate indices and within [0,n).
+- The sum of a[i] for each solution must equal target.
+- Caller's array `a` must not be modified.
+- For all a[i]>0, target=0 must have exactly one solution: the empty set.
+- If the sum of all a[i]<target, result is empty; if target<0, the API rejects it.
+- If zero/negative values are present, the demo API must reject them to avoid unsound pruning.
+- Solutions must have no duplicates **by index set**.
+- For small n, iterate over all 2^n bitmasks and compare the **set of index tuples** with DFS output to verify completeness; output order may depend on branch order.
 
-### Với N quân hậu
+### For N-Queens
 
-- Mỗi nghiệm phải có đúng n phần tử, mỗi phần tử là một cột trong [0,n).
-- Không có hai hàng trùng cột.
-- Với mọi cặp hàng r1≠r2, phải có |r1-r2|≠|col[r1]-col[r2]| để không cùng đường chéo.
-- Với n=1 có một nghiệm [0].
-- Với n=2 và n=3 không có nghiệm.
-- Với n=4 có hai nghiệm [1,3,0,2] và [2,0,3,1].
-- Nếu cần kiểm tra thêm, n=5 có 10 nghiệm, n=8 có 92 nghiệm; với n lớn hãy cẩn thận chi phí lưu và in.
-- Một nghiệm được lưu phải giữ nguyên sau khi DFS quay lui thử các nhánh khác.
+- Every solution must have exactly n elements, each a column in [0,n).
+- No two rows share the same column.
+- For all row pairs r1≠r2, `|r1-r2|≠|col[r1]-col[r2]|` so no two share a diagonal.
+- For n=1 there is one solution [0].
+- For n=2 and n=3 there are no solutions.
+- For n=4 there are two solutions [1,3,0,2] and [2,0,3,1].
+- For further checks, n=5 has 10 solutions, n=8 has 92 solutions; for large n be mindful of storage and printing costs.
+- A saved solution must remain unchanged after DFS backtracks to try other branches.
 
-### Bộ ca mẫu
+### Sample Test Suite
 
-| Đầu vào | Kết quả mong đợi |
+| Input | Expected result |
 | --- | --- |
-| a=[2,3,5,7], target=10 | Hai tập chỉ số [0,1,2], [1,3] |
+| a=[2,3,5,7], target=10 | Two index sets [0,1,2], [1,3] |
 | a=[2,3,5,7], target=1 | [] |
 | a=[], target=0 | [[]] |
 | a=[], target=2 | [] |
 | a=[5], target=5 | [[0]] |
-| a=[2,2,3], target=5 | [[0,2],[1,2]] theo thứ tự DFS lấy trước |
-| a=[2,0], target=2 | Từ chối vì có phần tử không dương |
-| a=[-2,3], target=1 | Từ chối vì có phần tử âm |
+| a=[2,2,3], target=5 | [[0,2],[1,2]] in take-first DFS order |
+| a=[2,0], target=2 | Rejected due to non-positive element |
+| a=[-2,3], target=1 | Rejected due to negative element |
 | N-Queens n=1 | [[0]] |
 | N-Queens n=2,3 | [] |
-| N-Queens n=4 | Hai nghiệm kể trên |
-| N-Queens n=0 hoặc n>12 trong demo | Từ chối theo hợp đồng |
+| N-Queens n=4 | The two solutions above |
+| N-Queens n=0 or n>12 in demo | Rejected per contract |
 
-**Đối chứng độc lập:** sinh tất cả tập chỉ số bằng bitmask cho n≤16 (để không vượt thời gian thử nghiệm), cộng giá trị và so với tập kết quả. Với N-Queens nhỏ, kiểm tra lại từng nghiệm bằng so cặp hàng/cột/đường chéo, độc lập với các mảng cờ dùng trong DFS.
+**Independent cross-check:** generate all index sets via bitmask for n≤16 (to stay within test time bounds), sum values, and compare against the result set. For small N-Queens, re-validate each solution by pairwise checking rows/columns/diagonals independently of the flag arrays used in DFS.
 
-Nếu có nhiều nghiệm cùng cấu trúc hoặc giá trị trùng nhau, hãy kiểm thử theo **chỉ số** hoặc theo **giá trị chuẩn tắc** đúng như hợp đồng, không tùy ý so tên chuỗi đã in.
+If multiple solutions share the same structure or contain duplicate values, test by **index** or **canonical value** strictly according to the contract, rather than arbitrarily comparing printed string representations.
 
-## 17. Bài tập tự luyện
+## 17. Self-Practice Exercises
 
-1. Vẽ đầy đủ cây chọn/bỏ của a=[1,2,3], ghi (index,sum,chosen) ở từng nút. Với target=3, liệt kê các đường đi cho nghiệm [0,1] và [2].
-2. Trên a=[2,3,5,7], target=10, mô phỏng DFS lấy trước, ghi từng lần add/remove, và chứng minh path luôn được phục hồi trước khi mở nhánh bỏ.
-3. Sửa yêu cầu thành **chỉ cần một nghiệm**. Viết hàm trả về Optional<List<Integer>> hoặc boolean kèm bản sao path; bảo đảm mọi lối thoát đều giữ trạng thái đúng.
-4. Đổi dữ liệu thành a=[0,2,3], target=5. Chứng minh vì sao dừng ngay ở sum==target mất một tập chỉ số. Sửa base case để liệt kê đầy đủ khi cho phép 0.
-5. Đổi dữ liệu thành a=[-4,6,3], target=2. Chỉ ra nhánh có sum>target nhưng vẫn có thể được cứu bởi phần tử âm; thiết kế lại pruning.
-6. Với hoán vị các số 1..n, viết trạng thái path+used[] và đếm số lá n!. So sánh số nút trước và sau khi thêm ràng buộc cấm hai phần tử kề nhau bằng nhau.
-7. Cho a=[2,2,3], target=5, phân biệt hai nghiệm theo chỉ số và một nghiệm theo đa tập giá trị. Viết quy tắc loại giá trị trùng **tại cùng mức**.
-8. Với N=4, vẽ cây thử cột theo từng hàng. Tìm trạng thái đầu tiên phải cắt vì xung đột đường chéo và giải thích d1=row-col+n-1, d2=row+col.
-9. Thay việc quét cả bàn cờ để kiểm tra quân hậu bằng usedColumn và hai mảng đường chéo. So sánh chi phí kiểm tra một ứng viên trước/sau.
-10. Viết bộ kiểm thử property-based: sau mỗi lần dfs trở về, xác nhận các cờ và path giống hệt snapshot trước nhánh. Thử cố tình bỏ một lệnh undo để nhìn thấy lỗi.
-11. Bổ sung bộ đếm visitedNodes và prunedNodes vào chương trình. Trên cùng a,target, đo sự thay đổi số nút khi bật/tắt cận suffix; giải thích vì sao số nút thực tế khác chặn trên lý thuyết.
-12. Nếu chỉ cần **đếm** số cách đạt target, so sánh duyệt DFS với DP theo (index,sum). Khi nào có thể memoize số cách mà không làm mất sự phân biệt của các bộ chỉ số?
-13. Mô phỏng DFS bằng stack tường minh: mỗi frame chứa depth và ứng viên tiếp theo, kèm thao tác undo tương ứng. Chứng minh kết quả giống với phiên bản đệ quy.
-14. Nêu một bài toán mà biến dùng để pruning không đủ thông tin cho quyết định tiếp theo. Hãy bổ sung trạng thái hoặc chứng minh cần mang theo lịch sử nào.
+1. Draw the full take/skip tree for a=[1,2,3], labeling (index,sum,chosen) at each node. For target=3, list the paths yielding solutions [0,1] and [2].
+2. On a=[2,3,5,7], target=10, trace take-first DFS, recording every add/remove and proving path is always restored before opening the skip branch.
+3. Change the requirement to **find only one solution**. Write a function returning Optional<List<Integer>> or boolean along with a copy of path; ensure every exit leaves state clean.
+4. Change the data to a=[0,2,3], target=5. Prove why stopping immediately at sum==target loses an index subset. Fix the base case to enumerate completely when 0 is allowed.
+5. Change the data to a=[-4,6,3], target=2. Point out a branch with sum>target that can still be rescued by a negative element; redesign the pruning.
+6. For permutations of numbers 1..n, write the state path+used[] and count the n! leaves. Compare node counts before and after adding a constraint forbidding equal adjacent elements.
+7. Given a=[2,2,3], target=5, distinguish two solutions by index and one solution by value multiset. Write the rule to skip duplicate values **at the same level**.
+8. For N=4, draw the column-trial tree row by row. Identify the first state pruned by a diagonal conflict and explain d1=row-col+n-1, d2=row+col.
+9. Replace scanning the whole board to check queens with usedColumn and two diagonal arrays. Compare the per-candidate check cost before and after.
+10. Write a property-based test: after each dfs call returns, verify that flags and path match a pre-branch snapshot. Intentionally drop one undo statement to observe the bug.
+11. Add visitedNodes and prunedNodes counters to the program. On the same a,target, measure node changes with suffix bounds enabled vs. disabled; explain why actual nodes differ from the theoretical upper bound.
+12. If only needing to **count** ways to reach target, compare DFS traversal with DP over (index,sum). When can the count of ways be memoized without losing the distinction between index sets?
+13. Simulate DFS using an explicit stack: each frame holds depth and next candidate, along with matching undo actions. Prove the output matches the recursive version.
+14. Give an example of a problem where a variable used for pruning lacks enough information for future decisions. Add the missing state or prove what history must be carried.
 
-**Kết luận:** cây tìm kiếm là bản đồ các **quyết định**, còn lời giải đang xây dựng là **trạng thái dọc một đường từ gốc tới nút hiện tại**. Quay lui đúng phải giữ bất biến của trạng thái, xét các ứng viên theo hợp đồng, loại nhánh chỉ khi có chứng minh, ghi bản sao nghiệm khi hoàn chỉnh và **hoàn tác đầy đủ** trước nhánh kế tiếp. Thiết kế trạng thái tốt quyết định cả tính đúng, khả năng pruning và hiệu quả của thuật toán.
+**Conclusion:** a search tree is a map of **decisions**, while a partial solution is the **state along a path from the root to the current node**. Correct backtracking must maintain state invariants, explore candidates per contract, prune branches only with proof, record copies of solutions when complete, and **fully undo** before the next branch. Good state design determines correctness, pruning power, and algorithm efficiency.

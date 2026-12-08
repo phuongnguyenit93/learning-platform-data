@@ -1,43 +1,43 @@
-# An toàn truy vấn và vai trò của lớp truy cập dữ liệu
+# Query Safety and the Role of the Data Access Layer
 
-Trong ứng dụng MVC, Controller tiếp nhận request, dịch vụ ứng dụng điều phối use case, Model bảo vệ quy tắc nghiệp vụ và lớp truy cập dữ liệu làm việc với cơ sở dữ liệu. Khi request chứa từ khóa tìm kiếm, bộ lọc, mã định danh hoặc trường sắp xếp, dữ liệu đó có thể ảnh hưởng trực tiếp đến câu truy vấn được thực thi. Nếu ghép dữ liệu người dùng vào chuỗi SQL hoặc JPQL, ứng dụng có nguy cơ bị SQL injection, truy cập sai phạm vi dữ liệu hoặc làm lộ thông tin.
+In an MVC application, the Controller receives requests, application services coordinate use cases, the Model protects business rules, and the data access layer interacts with the database. When requests contain search keywords, filters, identifiers, or sort fields, that data can directly influence the executed query. Concatenating user data into SQL or JPQL strings exposes the application to SQL injection, unauthorized data access, or information disclosure.
 
-Truy vấn an toàn cần nhiều lớp bảo vệ: **tham số hóa giá trị**, kiểm soát những phần cấu trúc truy vấn có thể thay đổi, giới hạn quyền của tài khoản database, ràng buộc dữ liệu theo người dùng hoặc tenant và chỉ trả về những trường cần thiết. Lớp truy cập dữ liệu (Data Access Layer, DAL) là nơi tập trung cách đọc/ghi dữ liệu và che giấu chi tiết persistence; nó hỗ trợ bảo mật nhưng không thay thế việc xác thực, phân quyền và kiểm tra quy tắc nghiệp vụ ở các tầng ứng dụng.
+Safe querying requires multiple layers of defense: **parameterizing values**, controlling which structural parts of a query may vary, restricting database account privileges, scoping data by user or tenant, and returning only needed fields. The Data Access Layer (DAL) centralizes how data is read/written and hides persistence details; it supports security without replacing authentication, authorization, and business-rule checks in upper layers.
 
-Trong MVC, Controller không nên tự nối chuỗi SQL từ request. Controller chuyển yêu cầu thành tham số hoặc query object có kiểu; application service xác định phạm vi và chính sách; repository/DAO thực thi truy vấn bằng cơ chế binding an toàn. Cách tổ chức này giúp truy vấn dễ kiểm thử, dễ thay đổi và giảm nguy cơ dữ liệu đầu vào biến thành câu lệnh.
+In MVC, Controllers must never assemble SQL strings from requests. The Controller translates requests into typed parameters or query objects; the application service defines scope and policy; and the repository/DAO executes queries via safe binding mechanisms. This structure makes queries easier to test and evolve while preventing input data from turning into executable syntax.
 
-## 1. Luồng dữ liệu từ request đến database
+## 1. Data Flow from Request to Database
 
-Một chức năng tìm kiếm công việc có thể nhận từ trình duyệt các tham số như từ khóa, trạng thái, trang hiện tại và trường sắp xếp. Các giá trị đó đi qua nhiều tầng:
+A task search feature might receive parameters from the browser such as keyword, status, current page, and sort field. Those values pass through several layers:
 
 ~~~mermaid
 flowchart TD
-    A["View: form tìm kiếm"] --> B["HTTP request"]
-    B --> C["Controller: binding và kiểm tra đầu vào"]
+    A["View: search form"] --> B["HTTP request"]
+    B --> C["Controller: binding and input validation"]
     C --> D["Query DTO / Application Service"]
     D --> E["Repository / Data Access Layer"]
     E --> F["Parameterized query"]
     F --> G["Database"]
-    G --> H["Kết quả có giới hạn"]
+    G --> H["Scoped results"]
     H --> I["DTO / ViewModel"]
-    I --> J["View hoặc API response"]
+    I --> J["View or API response"]
 ~~~
 
-Mỗi tầng có trách nhiệm riêng:
+Each layer has a clear responsibility:
 
-- **View** thu nhận dữ liệu tìm kiếm và hiển thị kết quả. Giá trị ở trình duyệt luôn có thể bị sửa.
-- **Controller** binding query parameter, kiểm tra định dạng và chuyển chúng thành kiểu dữ liệu phù hợp.
-- **Application service** áp dụng ngữ cảnh đã xác thực, chính sách truy cập và quy tắc của use case.
-- **Repository/DAO** tạo truy vấn, bind giá trị, giới hạn dữ liệu và chuyển kết quả persistence thành dạng mà tầng ứng dụng sử dụng.
-- **Database** thực thi truy vấn theo quyền của tài khoản kết nối và các ràng buộc đã cấu hình.
+- **View** collects search input and renders results. Values in the browser can always be tampered with.
+- **Controller** binds query parameters, validates formats, and converts them to appropriate types.
+- **Application service** applies the authenticated context, access policies, and use-case rules.
+- **Repository/DAO** constructs the query, binds parameters, restricts data, and maps persistence results into types used by the application layer.
+- **Database** executes queries under the connection account's privileges and configured constraints.
 
-Không nên truyền một đoạn SQL thô do client gửi lên qua Controller rồi giao cho repository thực thi. Hợp đồng đầu vào nên mô tả ý định ở mức nghiệp vụ, ví dụ trạng thái cần lọc hoặc thứ tự sắp xếp được hỗ trợ.
+Never pass a raw SQL fragment sent by the client through the Controller to the repository for execution. Input contracts should express business intent, such as filter statuses or supported sort orders.
 
-## 2. SQL injection xảy ra như thế nào?
+## 2. How Does SQL Injection Occur?
 
-SQL injection xảy ra khi dữ liệu không đáng tin cậy bị ghép vào cấu trúc câu lệnh SQL, khiến database diễn giải một phần dữ liệu đó như cú pháp truy vấn.
+SQL injection occurs when untrusted data is concatenated into the structure of an SQL statement, causing the database to interpret part of that data as query syntax.
 
-Ví dụ tìm công việc theo tên:
+Example searching tasks by title:
 
 ~~~java
 String sql =
@@ -47,31 +47,31 @@ Statement statement = connection.createStatement();
 ResultSet result = statement.executeQuery(sql);
 ~~~
 
-Nếu người dùng nhập một chuỗi chứa dấu nháy và biểu thức SQL, chuỗi được nối có thể làm thay đổi ý nghĩa câu lệnh. Một payload thường được dùng để minh họa là:
+If the user enters a string containing quotes and SQL expressions, the concatenated string can alter the statement's meaning. A common illustrative payload is:
 
 ~~~text
 ' OR '1'='1
 ~~~
 
-Khi ghép trực tiếp, phần nhập có thể làm điều kiện WHERE luôn đúng hoặc thay đổi cấu trúc truy vấn. Trong tình huống nghiêm trọng, kẻ tấn công có thể đọc dữ liệu ngoài phạm vi, sửa hoặc xóa dữ liệu nếu tài khoản database có quyền tương ứng và câu truy vấn cho phép.
+When concatenated directly, the input can make the `WHERE` condition always true or reshape the query structure. In severe cases, an attacker can read out-of-scope data, or modify/delete data if the database account holds sufficient privileges and the query permits it.
 
-SQL injection không chỉ xuất hiện trong câu lệnh SELECT. Nó có thể ảnh hưởng đến UPDATE, DELETE, INSERT, truy vấn báo cáo, bộ lọc quản trị hoặc câu truy vấn native trong ORM.
+SQL injection is not limited to `SELECT` statements. It can affect `UPDATE`, `DELETE`, `INSERT`, reporting queries, admin filters, or native queries inside an ORM.
 
-### 2.1. Vì sao kiểm tra chuỗi đầu vào chưa đủ?
+### 2.1. Why Isn't Input String Filtering Enough?
 
-Các cách như loại bỏ dấu nháy, thay thế một vài ký tự hoặc kiểm tra từ khóa SQL thường không đáng tin cậy:
+Approaches like stripping quotes, replacing a few characters, or checking for SQL keywords are unreliable:
 
-- SQL có nhiều cú pháp, cách escape và biểu diễn khác nhau theo hệ quản trị.
-- Encoding hoặc cách chuẩn hóa dữ liệu có thể làm bộ lọc hiểu khác database.
-- Một giá trị hợp lệ có thể chứa dấu nháy, dấu gạch hoặc ký tự đặc biệt.
-- Kẻ tấn công có thể dùng cú pháp chưa được bộ lọc dự kiến.
-- Quy tắc lọc tự viết thường bỏ sót một đường truy vấn khác.
+- SQL syntax, escaping rules, and representations vary across database engines.
+- Encoding or normalization mismatches can cause filters and databases to interpret strings differently.
+- Legitimate values can contain quotes, hyphens, or special characters.
+- Attackers can craft syntax not anticipated by custom filters.
+- Hand-rolled filters often miss another query path.
 
-Hãy dùng parameterized query hoặc prepared statement để tách dữ liệu khỏi cú pháp SQL. Validation vẫn cần thiết cho quy tắc đầu vào, nhưng không thay thế parameter binding.
+Use parameterized queries or prepared statements to separate data from SQL syntax. Input validation remains necessary for domain rules, yet it never substitutes for parameter binding.
 
-## 3. Parameterized query và prepared statement
+## 3. Parameterized Queries and Prepared Statements
 
-Prepared statement cho phép định nghĩa cấu trúc SQL với placeholder, sau đó truyền giá trị riêng qua API binding. Database hoặc driver xử lý giá trị như dữ liệu, không coi nó là một phần cú pháp truy vấn.
+Prepared statements let you define SQL structure with placeholders and pass values separately via binding APIs. The database or driver treats bound values strictly as data, never as query syntax.
 
 ~~~java
 String sql = "SELECT id, title FROM task WHERE title = ?";
@@ -80,19 +80,19 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 
     try (ResultSet result = statement.executeQuery()) {
         while (result.next()) {
-            // Đọc kết quả
+            // Read results
         }
     }
 }
 ~~~
 
-Dù người dùng nhập chuỗi có ký tự giống cú pháp SQL, nó vẫn được bind như một giá trị của điều kiện title. Câu truy vấn giữ nguyên cấu trúc.
+Even if a user enters strings resembling SQL syntax, they are bound as a value for the `title` condition. The query structure remains unchanged.
 
-Parameterized query giúp ngăn SQL injection qua **giá trị dữ liệu**. Nó không tự giải quyết mọi vấn đề truy cập dữ liệu: vẫn cần kiểm soát quyền, tenant, giới hạn kết quả, truy vấn động và các thao tác không được phép.
+Parameterized queries prevent SQL injection through **data values**. They do not solve every data-access concern by themselves: you still need access control, tenant scoping, result limits, safe dynamic clauses, and restriction of unauthorized operations.
 
-### 3.1. Named parameter giúp truy vấn dễ đọc
+### 3.1. Named Parameters Improve Query Readability
 
-Thay vì dùng vị trí ? theo thứ tự, có thể dùng named parameter:
+Instead of positional `?` placeholders, you can use named parameters:
 
 ~~~java
 String sql = """
@@ -120,27 +120,27 @@ List<TaskRow> rows = namedParameterJdbcTemplate.query(
 );
 ~~~
 
-NamedParameterJdbcTemplate của Spring JDBC chuyển named parameter thành placeholder mà JDBC driver hỗ trợ và bind giá trị tương ứng. Tên tham số làm câu truy vấn dễ đọc hơn, đặc biệt khi có nhiều điều kiện.
+Spring JDBC's `NamedParameterJdbcTemplate` translates named parameters into JDBC-driver placeholders and binds values accordingly. Parameter names make queries easier to read, especially with multiple conditions.
 
-Các biến tenantId, status và pattern trong ví dụ phải được tạo từ dữ liệu đã binding và ngữ cảnh tin cậy. tenantId nên lấy từ principal hoặc ngữ cảnh tenant đã xác thực, không nhận nguyên giá trị do client tự khai báo rồi coi đó là quyền truy cập.
+Variables `tenantId`, `status`, and `pattern` in the example must originate from validated binding and trusted context. `tenantId` should come from the authenticated principal or tenant context rather than trusting a raw client-declared value as an authorization claim.
 
-### 3.2. Giá trị được bind, cấu trúc SQL thì không
+### 3.2. Values Are Bound; SQL Structure Is Not
 
-Placeholder đại diện cho một giá trị, chẳng hạn chuỗi, số, ngày hoặc UUID. Nó không thể đại diện cho tên bảng, tên cột, từ khóa ASC/DESC hay một đoạn điều kiện SQL.
+Placeholders represent a data value such as a string, number, date, or UUID. They cannot represent a table name, column name, `ASC`/`DESC` keyword, or an SQL condition fragment.
 
-Ví dụ sau không hoạt động như mong muốn:
+The following does not work as intended:
 
 ~~~java
 String sql = "SELECT * FROM task ORDER BY ?";
 ~~~
 
-Tham số ? được hiểu là một giá trị, không phải tên cột. Database có thể sắp xếp theo một hằng số giống nhau cho mọi hàng, hoặc từ chối tùy driver và dialect. Không được nghĩ rằng bind tên cột sẽ biến nó thành cú pháp identifier.
+The `?` parameter is interpreted as a literal value, not a column name. The database may sort by an identical constant for every row or reject it depending on driver and dialect. Never assume binding a column name turns it into an SQL identifier.
 
-Với cấu trúc truy vấn thay đổi, hãy dùng danh sách cho phép (allowlist) hoặc API query builder an toàn. Không nối trực tiếp chuỗi do client cung cấp vào SQL.
+For variable query structure, use an allowlist or a type-safe query builder API. Never concatenate client-provided strings directly into SQL.
 
-## 4. Kiểm soát sắp xếp và lọc động
+## 4. Controlling Dynamic Sorting and Filtering
 
-Chức năng danh sách thường cho phép chọn cột sắp xếp và chiều tăng/giảm. Vì identifier không thể bind như giá trị, cần ánh xạ lựa chọn của người dùng sang một tập cột đã được định nghĩa.
+Listing features often let users choose a sort column and ascending/descending direction. Because identifiers cannot be bound as values, map the user's choice to a predefined set of columns.
 
 ~~~java
 private static final Map<String, String> SORT_COLUMNS = Map.of(
@@ -153,7 +153,7 @@ String requestedSort = request.sort();
 String column = SORT_COLUMNS.get(requestedSort);
 
 if (column == null) {
-    throw new InvalidQueryParameterException("Trường sắp xếp không hợp lệ");
+    throw new InvalidQueryParameterException("Invalid sort field");
 }
 
 String direction = request.descending() ? "DESC" : "ASC";
@@ -172,14 +172,14 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setLong(3, offset);
 
     try (ResultSet result = statement.executeQuery()) {
-        // Ánh xạ các hàng kết quả
+        // Map result rows
     }
 }
 ~~~
 
-Trong ví dụ, column chỉ có thể nhận giá trị từ map hằng do ứng dụng kiểm soát; direction chỉ nhận hai hằng ASC hoặc DESC do boolean quyết định. Các giá trị tenant, limit và offset được bind bằng PreparedStatement. Không đưa request.sort() hoặc một chuỗi direction tùy ý vào formatted().
+In this example, `column` can only hold values from an application-controlled constant map; `direction` can only be `ASC` or `DESC` chosen via a boolean. Values `tenantId`, `limit`, and `offset` are bound with `PreparedStatement`. Never pass `request.sort()` or an arbitrary direction string into `formatted()`.
 
-Một lựa chọn khác là dùng enum:
+Another option is using an enum:
 
 ~~~java
 enum TaskSort {
@@ -189,32 +189,32 @@ enum TaskSort {
 }
 ~~~
 
-Controller chuyển query parameter thành enum đã được kiểm tra. Repository ánh xạ từng enum sang identifier cố định. Cách này giúp hợp đồng API rõ và giảm việc xử lý chuỗi tự do.
+The Controller converts the query parameter into a validated enum. The repository maps each enum value to a fixed identifier. This clarifies the API contract and minimizes free-form string handling.
 
-### 4.1. Giới hạn phân trang
+### 4.1. Pagination Limits
 
-Page number và page size cũng là dữ liệu không đáng tin cậy. Cần kiểm tra:
-- page không âm.
-- size lớn hơn 0.
-- size không vượt giới hạn hợp lý.
-- phép tính offset không bị tràn số.
-- truy vấn có thứ tự ổn định khi phân trang, thường cần thêm khóa phụ duy nhất.
+Page numbers and page sizes are also untrusted data. Verify that:
+- `page` is non-negative.
+- `size` is greater than `0`.
+- `size` does not exceed a reasonable upper bound.
+- offset calculations cannot overflow.
+- paginated queries use a deterministic sort order, often adding a unique tie-breaker key.
 
-Giới hạn phân trang giúp giảm tải và tránh client yêu cầu một lượng dữ liệu quá lớn. Nó không thay thế quyền truy cập; một truy vấn phân trang vẫn phải giới hạn theo người dùng hoặc tenant.
+Pagination limits reduce load and prevent clients from requesting massive datasets. They do not replace authorization; paginated queries must still be scoped by user or tenant.
 
-## 5. Tìm kiếm LIKE và ký tự đại diện
+## 5. LIKE Searches and Wildcard Characters
 
-Dùng parameter binding cho LIKE ngăn chuỗi tìm kiếm thoát ra khỏi giá trị tham số. Tuy nhiên, ký tự % và _ vẫn có ý nghĩa wildcard của LIKE. Đây không phải SQL injection, nhưng có thể khiến tìm kiếm rộng hơn ý định của người dùng.
+Using parameter binding for `LIKE` prevents search input from breaking out of the parameter value. However, `%` and `_` still act as `LIKE` wildcards. While not SQL injection, this can make searches broader than intended.
 
-Ví dụ:
+Example:
 
 ~~~sql
 WHERE title LIKE :pattern
 ~~~
 
-Nếu pattern là %report%, database tìm các tiêu đề chứa report. Nếu người dùng nhập % đơn lẻ, nó có thể khớp rất nhiều bản ghi.
+If `pattern` is `%report%`, the database matches titles containing `report`. If a user enters a lone `%`, it can match a huge number of records.
 
-Nếu yêu cầu là tìm chuỗi literal, hãy escape ký tự wildcard theo quy tắc của database và chỉ định ký tự escape. Ví dụ dùng dấu ! làm ký tự escape:
+When literal string matching is required, escape wildcard characters according to database rules and specify an escape character. For example, using `!` as the escape character:
 
 ~~~java
 String escaped = input
@@ -229,15 +229,15 @@ String pattern = "%" + escaped + "%";
 WHERE title LIKE :pattern ESCAPE '!'
 ~~~
 
-Thứ tự thay thế quan trọng: escape ký tự escape trước, sau đó mới escape % và _. Hành vi collation, phân biệt hoa thường và Unicode còn phụ thuộc database. Nếu ứng dụng muốn wildcard do người dùng chủ động sử dụng, hãy mô tả rõ cú pháp tìm kiếm thay vì vô tình cho phép mọi ký tự điều khiển.
+Replacement order matters: escape the escape character first, then escape `%` and `_`. Collation, case sensitivity, and Unicode behavior also depend on the database. If the application intends to let users supply wildcards explicitly, document the search syntax clearly instead of accidentally enabling arbitrary control characters.
 
-## 6. An toàn truy vấn với JPA và Hibernate
+## 6. Query Safety with JPA and Hibernate
 
-ORM giúp làm việc với entity và query object, nhưng không có nghĩa mọi cách viết truy vấn đều tự động an toàn. JPQL, Criteria API và Spring Data repository hỗ trợ binding tham số; native query hoặc đoạn truy vấn được ghép chuỗi vẫn có thể mắc SQL injection.
+ORMs simplify working with entities and query objects, yet not every way of writing ORM queries is automatically safe. JPQL, Criteria API, and Spring Data repositories support parameter binding; native queries or string-concatenated queries remain vulnerable to SQL injection.
 
-### 6.1. Derived query của Spring Data
+### 6.1. Spring Data Derived Queries
 
-Spring Data JPA có thể tạo truy vấn từ tên phương thức:
+Spring Data JPA can derive queries from method names:
 
 ~~~java
 public interface TaskRepository extends JpaRepository<Task, UUID> {
@@ -248,11 +248,11 @@ public interface TaskRepository extends JpaRepository<Task, UUID> {
 }
 ~~~
 
-Spring Data tạo truy vấn dựa trên thuộc tính entity và bind tham số. Cách này phù hợp với truy vấn đơn giản, dễ đọc và có hợp đồng rõ.
+Spring Data constructs queries from entity properties and binds parameters. This suits straightforward, readable queries with clear contracts.
 
-### 6.2. JPQL với named parameter
+### 6.2. JPQL with Named Parameters
 
-Với truy vấn phức tạp hơn, có thể khai báo JPQL:
+For more complex queries, declare JPQL:
 
 ~~~java
 @Query("""
@@ -269,11 +269,11 @@ List<Task> search(
 );
 ~~~
 
-JPQL tham chiếu entity và thuộc tính Java thay vì tên bảng/cột vật lý. Named parameter giúp bind giá trị an toàn. Dữ liệu tenantId vẫn phải lấy từ ngữ cảnh được xác thực; parameter binding chỉ bảo vệ cú pháp, không tự quyết định người dùng được xem tenant nào.
+JPQL references Java entities and properties rather than physical table/column names. Named parameters bind values safely. `tenantId` must still originate from an authenticated context; parameter binding protects syntax only and does not decide which tenant a user may view.
 
-### 6.3. Native query cần được kiểm tra kỹ
+### 6.3. Native Queries Require Careful Review
 
-Native query hữu ích khi cần tính năng đặc thù của database hoặc tối ưu truy vấn. Hãy dùng placeholder và bind tham số như khi viết JDBC. Tránh tạo query bằng cách nối chuỗi từ request.
+Native queries are useful when database-specific features or query tuning are needed. Use placeholders and parameter binding just as in JDBC. Never construct queries by concatenating request strings.
 
 ~~~java
 @Query(
@@ -291,11 +291,11 @@ List<Task> findForTenant(
 );
 ~~~
 
-Tên bảng, cột và đoạn SQL trong annotation là mã nguồn do ứng dụng kiểm soát. Giá trị tenantId và status được bind. Nếu native query có phần động, phần đó phải đến từ allowlist hoặc query builder an toàn.
+Table names, columns, and SQL clauses in the annotation are application-controlled source code. Values `tenantId` and `status` are bound. If a native query has dynamic structure, that part must come from an allowlist or safe query builder.
 
-### 6.4. EntityManager và setParameter
+### 6.4. EntityManager and setParameter
 
-Nếu dùng EntityManager:
+When using `EntityManager`:
 
 ~~~java
 TypedQuery<Task> query = entityManager.createQuery(
@@ -309,11 +309,11 @@ query.setParameter("status", status);
 List<Task> tasks = query.getResultList();
 ~~~
 
-Dùng setParameter cho giá trị thay vì nối chuỗi. Với truy vấn động, có thể dùng Criteria API để xây predicate có kiểu và ghép điều kiện theo cấu trúc. Criteria API giảm nguy cơ nối chuỗi nhưng không tự áp dụng phân quyền hay tenant scope nếu người viết quên thêm điều kiện.
+Use `setParameter` for values instead of string concatenation. For dynamic queries, use the Criteria API to build typed predicates structurally. The Criteria API reduces string concatenation risk, yet it does not enforce authorization or tenant scope automatically if the author forgets to add those predicates.
 
-### 6.5. Không ghép JPQL/SQL từ đầu vào
+### 6.5. Never Concatenate JPQL/SQL from Input
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 String jpql =
@@ -323,30 +323,30 @@ String jpql =
 entityManager.createQuery(jpql, Task.class).getResultList();
 ~~~
 
-Việc sử dụng ORM không làm cách ghép chuỗi này an toàn. Hãy thay bằng named parameter và giá trị pattern đã được chuẩn hóa theo ngữ nghĩa tìm kiếm.
+Using an ORM does not make string concatenation safe. Replace it with named parameters and normalized pattern values matching search semantics.
 
-## 7. Vai trò của lớp truy cập dữ liệu
+## 7. Role of the Data Access Layer
 
-Data Access Layer là ranh giới giữa phần ứng dụng với cơ chế lưu trữ. Nó thường được tổ chức qua repository, DAO hoặc adapter persistence.
+The Data Access Layer forms the boundary between the application and storage mechanisms. It is commonly organized as repositories, DAOs, or persistence adapters.
 
-Một DAL được thiết kế tốt có thể đảm nhận:
+A well-designed DAL handles:
 
-- Đóng gói SQL, JPQL, Criteria hoặc chi tiết truy vấn.
-- Bind giá trị theo cơ chế an toàn.
-- Giới hạn kết quả, sắp xếp và phân trang theo hợp đồng.
-- Ánh xạ hàng dữ liệu hoặc entity thành đối tượng mà ứng dụng cần.
-- Che giấu chi tiết database và giúp thay đổi persistence ít ảnh hưởng tầng trên.
-- Chuyển lỗi persistence thành lỗi có ý nghĩa với ứng dụng.
-- Thực thi điều kiện tenant hoặc quyền sở hữu ở truy vấn khi phù hợp.
-- Tạo điểm kiểm thử truy vấn và hiệu năng.
+- Encapsulating SQL, JPQL, Criteria, or query details.
+- Binding values via safe mechanisms.
+- Enforcing result limits, sorting, and pagination per contract.
+- Mapping rows or entities into objects needed by the application.
+- Hiding database details so persistence changes minimally impact upper layers.
+- Translating persistence failures into meaningful application errors.
+- Enforcing tenant or ownership predicates in queries when appropriate.
+- Providing a focused seam for testing queries and performance.
 
-DAL không nên trở thành nơi chứa toàn bộ quy tắc nghiệp vụ. Ví dụ, quyết định một công việc có thể chuyển từ OPEN sang DONE thuộc Model hoặc use case; repository chỉ lưu trạng thái sau khi quy tắc được kiểm tra.
+The DAL should not absorb all business rules. For instance, deciding whether a task may move from `OPEN` to `DONE` belongs in the Model or use case; the repository persists state after rules pass.
 
-Cũng không nên coi repository là lớp duy nhất chịu trách nhiệm phân quyền. Một truy vấn an toàn về cú pháp vẫn có thể trả dữ liệu mà người dùng không được xem nếu thiếu điều kiện tenant hoặc quyền truy cập.
+Nor should the repository be viewed as the sole layer responsible for authorization. A syntactically safe query can still return data a user has no right to see if tenant or access predicates are missing.
 
-### 7.1. Repository diễn đạt ý định, không nhận SQL tùy ý
+### 7.1. Repositories Express Intent, Not Arbitrary SQL
 
-Một interface rõ:
+A clear interface:
 
 ~~~java
 public interface TaskRepository {
@@ -363,21 +363,21 @@ public interface TaskRepository {
 }
 ~~~
 
-Interface cho biết truy vấn có phạm vi tenant và trả về summary cần thiết. Application service có thể gọi phương thức có ý nghĩa thay vì truyền một chuỗi SQL tùy ý.
+The interface communicates that queries are tenant-scoped and return needed summaries. The application service calls meaningful methods instead of passing arbitrary SQL strings.
 
-Không nên thiết kế API kiểu:
+Avoid APIs shaped like:
 
 ~~~java
 List<Map<String, Object>> execute(String sql);
 ~~~
 
-rồi cho phép Controller truyền trực tiếp query string. Cách đó phá vỡ ranh giới, làm khó kiểm soát tham số, quyền truy cập và hợp đồng dữ liệu.
+allowing Controllers to forward raw query strings. That breaks architectural boundaries and makes controlling parameters, permissions, and data contracts nearly impossible.
 
-### 7.2. Trả đúng lượng dữ liệu cần thiết
+### 7.2. Returning Only the Necessary Data
 
-Không phải lúc nào repository cũng nên trả toàn bộ entity. Với màn hình danh sách, có thể dùng projection hoặc DTO chỉ chứa ID, tiêu đề, trạng thái và thời điểm cần hiển thị. Điều này giảm dữ liệu truyền qua tầng, hạn chế truy cập quan hệ ngoài ý muốn và giảm nguy cơ lộ trường nhạy cảm.
+A repository does not always need to return full entities. For list screens, use projections or DTOs holding only IDs, titles, statuses, and timestamps needed for display. This shrinks data transfer across layers, prevents unintended lazy-relation traversal, and lowers the risk of exposing internal fields.
 
-Ví dụ projection:
+Projection example:
 
 ~~~java
 public record TaskSummary(
@@ -387,13 +387,13 @@ public record TaskSummary(
 ) {}
 ~~~
 
-Truy vấn chỉ chọn các cột cần thiết. Response DTO sau đó có thể ánh xạ từ TaskSummary mà không làm lộ các trường nội bộ của entity.
+The query selects only required columns. The response DTO can then map from `TaskSummary` without exposing internal entity fields.
 
-## 8. Parameter binding không thay thế phân quyền
+## 8. Parameter Binding Does Not Replace Authorization
 
-Một truy vấn có thể hoàn toàn không có SQL injection nhưng vẫn vi phạm quyền truy cập.
+A query can be completely free of SQL injection yet still violate access permissions.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT id, title
@@ -401,20 +401,20 @@ FROM task
 WHERE id = ?
 ~~~
 
-Truy vấn này bind ID an toàn, nhưng nếu người dùng thay ID trong request sang công việc của người khác và server không kiểm tra quyền, ứng dụng vẫn mắc lỗi truy cập đối tượng trực tiếp (IDOR/BOLA).
+This query binds the ID safely, yet if a user swaps the ID in the request to another user's task and the server omits permission checks, the application still suffers from insecure direct object access (IDOR/BOLA).
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Authentication:** request thuộc về ai?
-- **Authorization:** người đó được phép thực hiện hành động nào trên tài nguyên nào?
-- **Parameter binding:** dữ liệu request có bị diễn giải thành cú pháp truy vấn hay không?
-- **Data scoping:** tập dữ liệu truy vấn có bị giới hạn đúng người dùng, tổ chức hoặc tenant không?
+- **Authentication:** who does the request belong to?
+- **Authorization:** what actions may that person perform on which resources?
+- **Parameter binding:** can request data be interpreted as query syntax?
+- **Data scoping:** is the queried dataset restricted to the right user, organization, or tenant?
 
-Đây là các kiểm soát khác nhau. Một ứng dụng cần tất cả những lớp phù hợp với mô hình dữ liệu.
+These are separate controls. An application needs all layers suited to its data model.
 
-### 8.1. Kiểm tra quyền trên tài nguyên
+### 8.1. Checking Permissions on the Resource
 
-Một cách là tải tài nguyên rồi gọi authorization policy:
+One approach loads the resource and then invokes an authorization policy:
 
 ~~~java
 public TaskDetails getTask(UUID taskId, AppPrincipal principal) {
@@ -427,11 +427,11 @@ public TaskDetails getTask(UUID taskId, AppPrincipal principal) {
 }
 ~~~
 
-Cách này rõ ràng khi chính sách quyền phức tạp và cần đối tượng nghiệp vụ. Tuy nhiên, nếu truy vấn theo ID toàn cục trước khi kiểm tra, cần bảo đảm response không làm lộ sự tồn tại của tài nguyên ngoài phạm vi theo chính sách bảo mật.
+This is explicit when policies are complex and require the domain object. However, if querying globally by ID before checking, ensure responses do not disclose the existence of out-of-scope resources contrary to security policy.
 
-### 8.2. Giới hạn truy vấn theo tenant hoặc người dùng
+### 8.2. Scoping Queries by Tenant or User
 
-Một cách khác là đưa tenant hoặc owner vào điều kiện truy vấn:
+Another approach places tenant or owner constraints directly in the query predicate:
 
 ~~~java
 Optional<Task> findByIdAndTenantId(
@@ -440,83 +440,83 @@ Optional<Task> findByIdAndTenantId(
 );
 ~~~
 
-Application service lấy tenantId từ principal hoặc context đã được xác thực, sau đó truyền vào repository. Không lấy tenantId từ query parameter rồi tin đó là phạm vi được phép.
+The application service obtains `tenantId` from the authenticated principal or context and passes it to the repository. Never take `tenantId` from a query parameter and trust it as the permitted boundary.
 
-Điều kiện tenant trong truy vấn giúp giảm nguy cơ quên lọc ở một endpoint. Tuy vậy, quyền truy cập có thể phức tạp hơn tenant membership, ví dụ chia sẻ tài nguyên hoặc vai trò theo dự án. Khi đó cần authorization policy phù hợp, và truy vấn phải phản ánh chính sách đó một cách nhất quán.
+Tenant predicates in queries reduce the chance of forgetting a filter on an endpoint. Still, access rules can be richer than tenant membership—such as shared resources or project-level roles. In those cases, pair an authorization policy with queries that reflect that policy consistently.
 
-### 8.3. Defense in depth
+### 8.3. Defense in Depth
 
-Có thể kết hợp:
-- Method security hoặc kiểm tra quyền ở application service.
-- Truy vấn có tenant/owner scope.
-- Database constraint hoặc row-level security khi phù hợp.
-- Tài khoản database có quyền tối thiểu.
-- Kiểm thử truy cập chéo tenant và truy cập theo vai trò.
+You can combine:
+- Method security or permission checks in the application service.
+- Tenant/owner-scoped queries.
+- Database constraints or row-level security where appropriate.
+- Least-privilege database accounts.
+- Tests for cross-tenant access and role-based access.
 
-Row-level security của database có thể là lớp bảo vệ bổ sung, nhưng cần quản lý session variable/tenant context và connection pool cẩn thận. Nếu connection được tái sử dụng mà tenant context không được đặt hoặc xóa đúng, nguy cơ rò rỉ dữ liệu giữa tenant vẫn tồn tại.
+Database row-level security can serve as an extra layer, though session variables/tenant context and connection pooling must be managed carefully. If pooled connections are reused without resetting or clearing tenant context properly, cross-tenant data leaks remain possible.
 
-## 9. Quyền tối thiểu của tài khoản database
+## 9. Least Privilege for Database Accounts
 
-Ứng dụng nên kết nối database bằng tài khoản chỉ có quyền cần thiết. Ví dụ, một dịch vụ chỉ đọc báo cáo có thể dùng tài khoản chỉ SELECT trên các view hoặc bảng cần thiết. Tài khoản runtime thông thường không nên có quyền tạo user, thay đổi schema hoặc quản trị database nếu không cần.
+The application should connect to the database using an account granted only necessary privileges. For instance, a read-only reporting service can use an account restricted to `SELECT` on required views or tables. Routine runtime accounts should not hold user-creation, schema-altering, or database-admin privileges unless needed.
 
-Nguyên tắc least privilege giảm tác động nếu một truy vấn bị khai thác:
-- Tách tài khoản runtime khỏi tài khoản migration/schema owner.
-- Chỉ cấp SELECT/INSERT/UPDATE/DELETE trên bảng cần thiết.
-- Hạn chế quyền truy cập schema và stored procedure.
-- Không dùng tài khoản admin trong ứng dụng.
-- Quản lý credential qua secret manager hoặc cơ chế cấu hình an toàn.
-- Luân chuyển credential theo chính sách vận hành.
+Least privilege limits blast radius if a query is ever exploited:
+- Separate runtime accounts from migration/schema-owner accounts.
+- Grant `SELECT`/`INSERT`/`UPDATE`/`DELETE` only on necessary tables.
+- Restrict access to schemas and stored procedures.
+- Never use admin accounts in application runtime.
+- Manage credentials via a secret manager or secure configuration mechanism.
+- Rotate credentials according to operational policy.
 
-Parameter binding vẫn là biện pháp chính chống injection ở truy vấn; quyền tối thiểu giới hạn hậu quả nếu có lỗ hổng khác. Hai kiểm soát bổ sung cho nhau.
+Parameter binding remains the primary defense against query injection; least privilege limits impact if another flaw exists. Both controls complement each other.
 
-## 10. Stored procedure và query builder có an toàn tuyệt đối không?
+## 10. Are Stored Procedures and Query Builders Always Safe?
 
-Stored procedure không tự động ngăn SQL injection. Nếu bên trong procedure tạo dynamic SQL bằng cách nối chuỗi đầu vào, rủi ro vẫn tồn tại. Hãy dùng tham số procedure và cơ chế bind an toàn cho dynamic statement theo khả năng của hệ quản trị.
+Stored procedures do not automatically stop SQL injection. If a procedure builds dynamic SQL by concatenating inputs inside the procedure body, the risk remains. Use procedure parameters and safe dynamic-statement binding supported by the database engine.
 
-Query builder hoặc Criteria API cũng không tự bảo đảm mọi truy vấn an toàn. Nếu thư viện cho phép chèn raw SQL fragment, hoặc ứng dụng nối identifier tùy ý, vẫn có thể tạo truy vấn nguy hiểm.
+Query builders or Criteria APIs likewise do not guarantee safety everywhere. If a library allows raw SQL fragments or the application concatenates arbitrary identifiers, dangerous queries can still be produced.
 
-Hãy đánh giá cách dữ liệu được đưa vào câu truy vấn cuối cùng, thay vì chỉ dựa vào tên công nghệ.
+Evaluate how data enters the final executed query rather than relying solely on the name of a technology.
 
-## 11. Các loại injection ngoài SQL
+## 11. Injection Beyond SQL
 
-Nếu ứng dụng dùng NoSQL hoặc search engine, nguyên tắc vẫn tương tự: không để dữ liệu người dùng trở thành cấu trúc truy vấn ngoài ý muốn.
+If the application uses NoSQL databases or search engines, the same principle applies: never let user data become unintended query structure.
 
-Ví dụ, với MongoDB, không nhận nguyên một object filter tùy ý từ client rồi truyền thẳng vào database. Một payload có thể đưa toán tử như $ne hoặc $where nếu API cho phép. Hãy binding các trường đầu vào đã định nghĩa vào query builder, kiểm tra kiểu dữ liệu và chỉ cho phép những toán tử ứng dụng hỗ trợ.
+For example, with MongoDB, never accept an arbitrary raw filter object from the client and forward it straight to the database. Payloads can inject operators like `$ne` or `$where` if the API permits them. Bind defined input fields into a typed query builder, validate types, and allow only application-supported operators.
 
-Với LDAP, shell hoặc search query language, cũng cần dùng API tham số hóa hoặc escape đúng theo ngữ cảnh. Mỗi ngôn ngữ truy vấn có quy tắc riêng; escape SQL không thể dùng thay cho escape LDAP hay shell.
+For LDAP, shell commands, or search query languages, likewise use parameterized APIs or context-specific escaping. Every query language has distinct rules; SQL escaping cannot substitute for LDAP or shell escaping.
 
-## 12. Logging và thông báo lỗi của truy vấn
+## 12. Query Logging and Error Messages
 
-Khi truy vấn thất bại, không trả nguyên SQL, tên bảng, cấu trúc schema hoặc message database cho client. Thông tin đó có thể giúp người tấn công suy luận kiến trúc và tìm điểm yếu.
+When a query fails, never return raw SQL, table names, schema details, or database messages to the client. Those details help attackers infer architecture and locate weaknesses.
 
-Log nội bộ nên:
-- Có correlation ID để liên kết request và lỗi persistence.
-- Ghi loại thao tác hoặc tên repository method, không nhất thiết ghi toàn bộ dữ liệu.
-- Không log mật khẩu, token, session cookie hoặc dữ liệu cá nhân không cần thiết.
-- Cẩn trọng với bind parameter có thể chứa thông tin nhạy cảm.
-- Phân biệt lỗi constraint dự kiến với lỗi kết nối hoặc lỗi không dự kiến.
-- Giới hạn quyền truy cập và thời gian lưu log.
+Internal logs should:
+- Include correlation IDs to link requests and persistence failures.
+- Record operation type or repository method name rather than dumping full data unnecessarily.
+- Never log passwords, tokens, session cookies, or unnecessary personal data.
+- Handle bound parameters cautiously when they may hold sensitive information.
+- Distinguish expected constraint violations from connectivity or unexpected errors.
+- Restrict access permissions and retention windows for logs.
 
-Không nên hiển thị thông báo “SQL syntax error near...” trên trang. Người dùng chỉ cần biết thao tác chưa thực hiện được và cách tiếp tục nếu có thể. Đội vận hành cần chi tiết kỹ thuật trong log có kiểm soát.
+Never display "SQL syntax error near..." on a web page. Users only need to know the operation failed and how to proceed if applicable. Operations teams need technical diagnostics inside access-controlled logs.
 
-## 13. Kiểm thử truy vấn an toàn
+## 13. Testing Query Safety
 
-Unit test cho service có thể xác minh tenantId được lấy từ principal và truyền vào repository. Tuy nhiên, để xác minh truy vấn thật được bind đúng và hành vi phù hợp với dialect, cần integration test với database tương thích môi trường triển khai.
+Service unit tests can confirm `tenantId` is taken from the principal and forwarded to the repository. However, verifying real queries bind properly and match dialect behavior requires integration tests against a database compatible with deployment.
 
-Các trường hợp nên kiểm thử:
+Cases to test:
 
-- Chuỗi có dấu nháy, dấu gạch và payload giống SQL được xử lý như dữ liệu.
-- Ký tự % và _ trong tìm kiếm được xử lý đúng ngữ nghĩa wildcard.
-- sort field chỉ nhận các giá trị allowlist.
-- sort direction chỉ là ASC hoặc DESC được ứng dụng định nghĩa.
-- page và size bị giới hạn; không thể yêu cầu truy vấn không giới hạn.
-- Request không có quyền không thể đọc tài nguyên bằng cách thay ID.
-- Người dùng tenant A không nhận bản ghi của tenant B.
-- Projection không trả password hash, token hoặc trường nội bộ.
-- Lỗi constraint được chuyển thành phản hồi phù hợp mà không lộ SQL.
-- Các truy vấn có chỉ mục và kế hoạch thực thi phù hợp với dữ liệu thực tế.
+- Strings with quotes, hyphens, and SQL-like payloads are treated strictly as data.
+- `%` and `_` in searches behave according to intended wildcard semantics.
+- Sort fields accept only allowlisted values.
+- Sort directions permit only application-defined `ASC` or `DESC`.
+- `page` and `size` are bounded; unbounded queries cannot be requested.
+- Unauthorized requests cannot read resources by swapping IDs.
+- Tenant A users cannot receive tenant B records.
+- Projections omit password hashes, tokens, or internal fields.
+- Constraint errors map to safe responses without exposing SQL.
+- Queries have appropriate indexes and execution plans on realistic data.
 
-Ví dụ test tích hợp tìm kiếm:
+Search integration test example:
 
 ~~~java
 @Test
@@ -536,15 +536,15 @@ void searchTreatsSqlLikeInputAsData() {
 }
 ~~~
 
-Test này giả định fixture của tenantAId được cô lập cho ca kiểm thử. Nó xác minh chuỗi giống payload được xem là giá trị tìm kiếm và chỉ hàng khớp literal được trả về, thay vì làm điều kiện WHERE rộng ra.
+This test assumes `tenantAId` fixtures are isolated per test case. It verifies payload-like input is treated as a search value and returns only the literal match instead of broadening the `WHERE` condition.
 
-Kiểm thử tenant isolation:
+Tenant isolation test:
 
 ~~~java
 @Test
 void repositoryDoesNotReturnAnotherTenantsTask() {
     Task task = taskRepository.save(
-        Task.create("Nội bộ tenant B", tenantBId)
+        Task.create("Tenant B internal", tenantBId)
     );
 
     Optional<Task> result =
@@ -554,46 +554,46 @@ void repositoryDoesNotReturnAnotherTenantsTask() {
 }
 ~~~
 
-Kiểm thử này nên chạy với database thực tế hoặc Testcontainers khi cần xác minh SQL, constraint và hành vi dialect. Mock repository không thể chứng minh truy vấn SQL được tham số hóa đúng.
+Run these tests against a real database or Testcontainers when verifying SQL, constraints, and dialect behavior. Mocking repositories cannot prove SQL queries are properly parameterized.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nối chuỗi request vào SQL/JPQL | SQL injection | Dùng prepared statement và parameter binding |
-| Nghĩ placeholder dùng được cho tên cột | Truy vấn sai hoặc tìm cách nối identifier không an toàn | Dùng allowlist cho identifier |
-| Chỉ lọc dấu nháy hoặc từ khóa SQL | Có thể bị vượt qua và làm hỏng dữ liệu hợp lệ | Tách dữ liệu khỏi cú pháp bằng binding |
-| Dùng ORM nên bỏ qua kiểm tra native query | Native SQL ghép chuỗi vẫn có injection | Parameterize mọi truy vấn, kể cả native |
-| Nhận nguyên filter object từ client | Client có thể chèn toán tử hoặc cấu trúc truy vấn | Map request sang query criteria được kiểm soát |
-| Bind ID an toàn nhưng không kiểm tra quyền | IDOR/BOLA và truy cập chéo tenant | Kiểm tra authorization và data scope |
-| Lấy tenantId từ client làm nguồn tin cậy | Có thể truy vấn dữ liệu tenant khác | Lấy tenant context từ danh tính đã xác thực |
-| Trả entity đầy đủ cho mọi màn hình | Lộ trường nhạy cảm và tải dữ liệu thừa | Dùng projection/DTO tối thiểu |
-| Dùng tài khoản database quyền admin | Tăng hậu quả khi bị khai thác | Least privilege |
-| Log toàn bộ SQL và tham số nhạy cảm | Rò rỉ dữ liệu qua log | Log có chọn lọc và che dữ liệu |
+| Concatenating request strings into SQL/JPQL | SQL injection | Use prepared statements and parameter binding |
+| Thinking placeholders work for column names | Broken query or unsafe identifier concatenation | Use allowlists for identifiers |
+| Filtering only quotes or SQL keywords | Can be bypassed and corrupts valid data | Separate data from syntax via binding |
+| Assuming ORM makes native queries safe | String-built native SQL still allows injection | Parameterize all queries, including native ones |
+| Accepting raw filter objects from clients | Clients can inject operators or query clauses | Map requests to controlled query criteria |
+| Binding IDs safely without authorization checks | IDOR/BOLA and cross-tenant access | Enforce authorization and data scoping |
+| Trusting client-supplied `tenantId` | Can query another tenant's data | Obtain tenant context from verified identity |
+| Returning full entities on every screen | Leaks sensitive fields and over-fetches | Use minimal projections/DTOs |
+| Using admin database accounts | Magnifies impact if exploited | Apply least privilege |
+| Logging full SQL and sensitive parameters | Leaks data via logs | Log selectively and mask sensitive values |
 
-## 15. Quy trình thiết kế một truy vấn an toàn
+## 15. Process for Designing a Safe Query
 
-Khi thêm chức năng đọc hoặc ghi dữ liệu, hãy đi theo các bước:
+When adding a data read or write feature, follow these steps:
 
-1. Xác định use case và dữ liệu người dùng được phép truy cập.
-2. Thiết kế request DTO hoặc query criteria với kiểu dữ liệu rõ ràng.
-3. Lấy user/tenant context từ nguồn xác thực ở server.
-4. Đưa điều kiện quyền sở hữu hoặc tenant vào truy vấn khi phù hợp.
-5. Viết SQL/JPQL cố định và bind mọi giá trị bằng parameter.
-6. Nếu cấu trúc truy vấn thay đổi, dùng enum, allowlist hoặc query builder có kiểu.
-7. Giới hạn page size, số lượng kết quả và các bộ lọc được hỗ trợ.
-8. Chỉ chọn các cột cần thiết cho use case.
-9. Dùng tài khoản database có quyền tối thiểu.
-10. Kiểm thử injection, truy cập chéo tenant, quyền theo vai trò và hiệu năng với database phù hợp.
+1. Identify the use case and what data the user is permitted to access.
+2. Design a request DTO or query criteria with explicit data types.
+3. Obtain user/tenant context from server-side authenticated sources.
+4. Include ownership or tenant conditions in the query when appropriate.
+5. Write fixed SQL/JPQL and bind all values with parameters.
+6. If query structure varies, use enums, allowlists, or typed query builders.
+7. Cap page size, result counts, and supported filters.
+8. Select only columns needed for the use case.
+9. Use a least-privilege database account.
+10. Test injection, cross-tenant access, role permissions, and performance against a suitable database.
 
-Nếu một truy vấn cần nhiều điều kiện động, hãy tạo query criteria có cấu trúc thay vì truyền chuỗi SQL. Nếu logic truy vấn chứa quy tắc phân quyền phức tạp, hãy phối hợp với application service hoặc authorization policy để đảm bảo mọi luồng gọi đều áp dụng cùng chính sách.
+If a query needs many dynamic predicates, build structured query criteria rather than passing SQL strings. If query logic reflects complex authorization rules, coordinate with the application service or authorization policy so all invocation paths enforce the same policy.
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key Takeaways
 
-Truy vấn an toàn bắt đầu bằng việc tách giá trị dữ liệu khỏi cấu trúc truy vấn. JDBC PreparedStatement, named parameter trong Spring JDBC, JPQL parameter binding và Criteria API giúp tránh việc dữ liệu đầu vào bị diễn giải thành cú pháp. Identifier và hướng sắp xếp không thể bind như giá trị; hãy ánh xạ chúng qua allowlist.
+Safe querying begins with separating data values from query structure. JDBC `PreparedStatement`, Spring JDBC named parameters, JPQL parameter binding, and the Criteria API prevent input data from being interpreted as syntax. Identifiers and sort directions cannot be bound as values; map them through allowlists.
 
-Lớp truy cập dữ liệu đóng gói truy vấn, parameter binding, mapping và giới hạn dữ liệu. Nó không thay thế authentication hoặc authorization. Một truy vấn không có SQL injection vẫn có thể trả dữ liệu của người khác nếu thiếu tenant scope hoặc kiểm tra quyền trên tài nguyên.
+The data access layer encapsulates queries, parameter binding, mapping, and data limits. It does not replace authentication or authorization. A query free of SQL injection can still return someone else's data if tenant scope or resource permission checks are absent.
 
-Hãy lấy danh tính và tenant từ ngữ cảnh đã xác thực, chỉ trả dữ liệu cần thiết, dùng tài khoản database quyền tối thiểu, không để raw query từ client đi vào DAL và không tiết lộ SQL trong response. Kết hợp unit test với integration test trên database phù hợp để xác minh cả cú pháp, quyền truy cập và hành vi thực tế.
+Obtain identity and tenant from verified context, return only required data, connect with a least-privilege database account, keep raw client queries out of the DAL, and never expose SQL in responses. Combine unit tests with integration tests on an appropriate database to verify syntax, access control, and runtime behavior.
 
-Một lớp truy cập dữ liệu có ranh giới rõ giúp ứng dụng MVC kiểm soát truy vấn nhất quán, giảm nguy cơ injection và ngăn các tầng giao diện vô tình quyết định cách database được truy cập.
+A Data Access Layer with clear boundaries lets an MVC application govern queries consistently, lowers injection risks, and prevents presentation layers from accidentally dictating how the database is accessed.

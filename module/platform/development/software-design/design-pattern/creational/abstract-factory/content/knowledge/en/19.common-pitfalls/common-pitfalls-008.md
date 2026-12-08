@@ -1,23 +1,23 @@
-# Đổi factory nhưng giữ sản phẩm cũ, cache sai phạm vi hoặc bỏ sót đóng tài nguyên
+# Swapping Factories While Keeping Old Products, Caching with the Wrong Scope, or Missing Resource Cleanup
 
-Trong module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — **Học về abstract factory trong design pattern** — ta sử dụng **Abstract Factory** để tạo các đối tượng thuộc một **họ sản phẩm** thống nhất. Chẳng hạn, `LightFactory` tạo `LightButton` và `LightDialog`, còn `DarkFactory` tạo bộ thành phần tương ứng của theme Dark. Thiết kế này giúp client không phụ thuộc trực tiếp vào tên lớp cụ thể.
+In the `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` module — **Learning About Abstract Factory in Design Patterns** — we use **Abstract Factory** to create objects belonging to a consistent **product family**. For example, `LightFactory` creates `LightButton` and `LightDialog`, while `DarkFactory` creates the corresponding Dark-theme components. This design prevents clients from depending directly on concrete class names.
 
-Tuy nhiên, khi ứng dụng **thay factory trong lúc chạy**, một nhóm lỗi có thể phát sinh dù cấu trúc interface hoàn toàn đúng: giữ lại sản phẩm đã được tạo bởi factory cũ, tái sử dụng cache qua sai phạm vi hoặc quên giải phóng những tài nguyên mà factory/sản phẩm sở hữu. Bài thuộc chương **Lỗi thường gặp**, tập trung vào **vòng đời và quyền sở hữu** của factory, sản phẩm và tài nguyên trong các tình huống này.
+However, when an application **swaps factories at runtime**, a set of bugs can emerge even when interface structures are completely sound: retaining products already created by the old factory, reusing a cache across the wrong scope, or forgetting to release resources owned by the factory/products. This lesson belongs to the **Common Pitfalls** chapter and focuses on **lifecycle and ownership** of factories, products, and resources in these scenarios.
 
-> Abstract Factory quy định **cách yêu cầu tạo một họ sản phẩm**. Mẫu thiết kế không tự động đổi những đối tượng đã tạo, không tự xóa cache và không tự đóng tài nguyên. Các trách nhiệm về vòng đời cần được thiết kế rõ ràng.
+> Abstract Factory specifies **how to request creation of a product family**. The pattern does not automatically replace already-created objects, invalidate caches, or close resources. Lifecycle responsibilities must be designed explicitly.
 
-## 1. Tình huống: chuyển giao diện Light sang Dark
+## 1. Scenario: Switching from Light to Dark UI
 
-Một màn hình cài đặt có hai loại sản phẩm:
+A settings screen has two product types:
 
-| Loại sản phẩm | Họ Light | Họ Dark |
+| Product Type | Light Family | Dark Family |
 | --- | --- | --- |
 | `Button` | `LightButton` | `DarkButton` |
 | `Dialog` | `LightDialog` | `DarkDialog` |
 | Factory | `LightFactory` | `DarkFactory` |
-| Tài nguyên giao diện | Icon, font, style dành cho Light | Icon, font, style dành cho Dark |
+| UI resources | Icons, fonts, styles for Light | Icons, fonts, styles for Dark |
 
-Khi khởi động, ứng dụng lấy một factory từ cấu hình và tạo màn hình:
+At startup, the application obtains a factory from configuration and builds the screen:
 
 ```java
 UiFactory factory = new LightFactory();
@@ -25,28 +25,28 @@ Button saveButton = factory.createButton();
 Dialog confirmDialog = factory.createDialog();
 ```
 
-Đến lúc người dùng đổi sang Dark, nếu chỉ thay biến `factory`:
+When the user switches to Dark, if only the `factory` variable is reassigned:
 
 ```java
-factory = new DarkFactory(); // Chỉ thay nơi tạo sản phẩm trong tương lai.
+factory = new DarkFactory(); // Changes only where future products are created.
 
-// Hai sản phẩm này vẫn được tạo từ factory Light trước đó.
-saveButton.render("Lưu");
-confirmDialog.render("Xác nhận?");
+// These two products were still created by the previous Light factory.
+saveButton.render("Save");
+confirmDialog.render("Confirm?");
 ```
 
-Ta vẫn nhìn thấy thành phần Light. Nếu factory cũ đã bị đóng tài nguyên (ví dụ bộ icon, font hoặc session native), sản phẩm Light còn giữ tham chiếu tới tài nguyên đó còn có thể **lỗi khi sử dụng**.
+We still see Light components. If the old factory's resources (such as icon sets, fonts, or native sessions) have already been closed, Light products still holding references to those resources may even **fail when used**.
 
-Chuyển factory là thay **cấu hình tạo đối tượng cho những lần tạo sau**; các object đã tồn tại không tự biến đổi thành concrete product của họ mới.
+Swapping a factory changes **the object-creation configuration for subsequent creations**; existing objects do not automatically transform into concrete products of the new family.
 
-## 2. Ba lỗi thường đi cùng nhau
+## 2. Three Pitfalls That Commonly Appear Together
 
-### 2.1. Đổi factory nhưng giữ sản phẩm cũ
+### 2.1. Swapping the Factory While Retaining Old Products
 
-Ví dụ một màn hình lưu `Button` và `Dialog` vào trường của lớp. Khi người dùng đổi theme, controller thay `currentFactory` nhưng không dựng lại màn hình:
+For example, a screen stores `Button` and `Dialog` in class fields. When the user switches themes, the controller updates `currentFactory` without rebuilding the screen:
 
 ```java
-// Phác thảo mã lỗi; giả định các lớp đã tồn tại.
+// Bug sketch; assumes classes already exist.
 class SettingsControllerWithStaleProducts {
     UiFactory currentFactory = new LightFactory();
     Button save = currentFactory.createButton();
@@ -54,19 +54,19 @@ class SettingsControllerWithStaleProducts {
 
     void switchToDark() {
         currentFactory = new DarkFactory();
-        // save và confirm vẫn là sản phẩm Light.
+        // save and confirm are still Light products.
     }
 }
 ```
 
-Hậu quả có thể là **trộn họ**: nút đã tạo sẵn vẫn thuộc Light, còn dialog được tạo sau khi chuyển factory thuộc Dark. Khi có trạng thái người dùng, việc dựng lại cần giữ dữ liệu phù hợp (ví dụ giá trị ô nhập, vị trí cuộn, focus) thay vì vô ý làm mất chúng.
+The consequence can be **mixed families**: the pre-created button remains Light, whereas a dialog created after switching the factory is Dark. When user state is present, rebuilding must preserve relevant data (such as input values, scroll position, focus) instead of accidentally losing it.
 
-### 2.2. Cache không gắn với họ hoặc vòng đời
+### 2.2. Caching Without Tying to Family or Lifecycle
 
-Giả sử một hệ thống dùng cache toàn cục cho icon:
+Suppose a system uses a global cache for icons:
 
 ```java
-// Phác thảo lỗi: cache dùng duy nhất tên icon làm khóa.
+// Bug sketch: cache uses only the icon name as its key.
 static final Map<String, Icon> ICONS = new HashMap<>();
 
 Icon getIcon(String name, Theme theme) {
@@ -75,64 +75,64 @@ Icon getIcon(String name, Theme theme) {
 }
 ```
 
-Lần đầu lấy icon `"save"` ở Light, cache chứa bản Light. Khi đổi sang Dark, yêu cầu icon `"save"` sẽ **trả lại icon Light** vì khóa không chứa theme. Đoạn phác thảo giả định đã có `Map`, `Icon`, `Theme` và hàm `loadIcon`; đây là ví dụ nhận diện lỗi, không phải chương trình độc lập.
+The first time `"save"` is fetched in Light, the cache stores the Light version. After switching to Dark, requesting `"save"` **returns the Light icon** because the key omits the theme. The sketch assumes `Map`, `Icon`, `Theme`, and `loadIcon` exist; this is an example to illustrate the bug, not a standalone program.
 
-Hai hướng sửa tùy nhu cầu:
+Two fixes depending on requirements:
 
-- **Cache trong phạm vi của factory:** mỗi `LightFactory`/`DarkFactory` có cache riêng, được đóng/xóa khi factory hết vòng đời.
-- **Cache dùng chung có khóa đầy đủ:** khóa ít nhất phải phân biệt các yếu tố tác động đến kết quả, như theme, phiên bản asset, độ phân giải và môi trường; đồng thời có cơ chế quản lý vòng đời/giải phóng thích hợp.
+- **Factory-scoped cache:** each `LightFactory`/`DarkFactory` owns its own cache, which is closed/cleared when that factory's lifecycle ends.
+- **Shared cache with a complete key:** the key must at least distinguish every factor affecting the output, such as theme, asset version, resolution, and environment, paired with proper lifecycle/eviction management.
 
-Chỉ thêm theme vào khóa **chưa đủ** nếu asset còn phụ thuộc scale, locale, quyền truy cập hoặc những yếu tố khác. Không nên chia sẻ resource native qua những phiên làm việc không tương thích.
+Adding only theme to the key **is not enough** if assets also depend on scale, locale, permissions, or other factors. Avoid sharing native resources across incompatible sessions.
 
-### 2.3. Đóng thiếu, đóng quá sớm hoặc đóng hai lần
+### 2.3. Missing Close, Closing Too Early, or Double Closing
 
-Concrete factory có thể nắm giữ một pool kết nối, bộ ảnh, font, context native, listener hoặc thread phụ trợ. Sản phẩm cũng có thể sở hữu subscription hay handle riêng. Nếu chuyển factory nhưng không đóng đối tượng cũ, tài nguyên có thể bị rò rỉ. Ngược lại, **đóng factory trước khi hoàn tất dùng/đóng các sản phẩm cũ** có thể khiến chúng truy cập tài nguyên đã bị giải phóng.
+A concrete factory may hold a connection pool, image set, fonts, native context, listeners, or helper threads. Products may also own subscriptions or handles of their own. If the factory is swapped without closing the old objects, resources can leak. Conversely, **closing the factory before finishing/closing old products** can cause those products to access already-freed resources.
 
-| Sai sót | Triệu chứng có thể gặp | Quy tắc khắc phục |
+| Mistake | Possible symptom | Remediation rule |
 | --- | --- | --- |
-| Không đóng màn hình/sản phẩm cũ | Listener vẫn nhận sự kiện, bộ nhớ hoặc handle tăng dần | Đặt điểm dọn dẹp khi màn hình kết thúc |
-| Không đóng tài nguyên factory cũ | Cache, kết nối hoặc context bị giữ lại | Xác định người sở hữu factory và đóng khi không còn dùng |
-| Đóng factory trong khi sản phẩm vẫn hoạt động | Lỗi `IllegalStateException`, handle đã đóng hoặc UI lỗi | Dừng sử dụng, đóng sản phẩm trước khi đóng tài nguyên chung |
-| Đóng tài nguyên dùng chung bởi nhiều màn hình quá sớm | Màn hình khác bị hỏng | Phạm vi sở hữu phải khớp phạm vi sử dụng, hoặc dùng cơ chế chia sẻ có quản lý |
-| Đóng nhiều lần nhưng API không hỗ trợ | Ngoại lệ hoặc thao tác giải phóng lặp | Thiết kế thao tác close idempotent khi hợp lý và quy định rõ owner |
+| Not closing old screen/products | Listeners still receive events; memory or handle count climbs | Place cleanup hooks when the screen ends |
+| Not closing old factory resources | Caches, connections, or contexts remain retained | Identify the factory owner and close when no longer used |
+| Closing factory while products are still active | `IllegalStateException`, closed handles, or UI failures | Stop using and close products before closing shared resources |
+| Closing resources shared by multiple screens too early | Other screens break | Ownership scope must match usage scope, or use managed sharing |
+| Closing multiple times when API does not support it | Exceptions or repeated release operations | Design idempotent close when reasonable and define the owner clearly |
 
-**Lưu ý:** không phải tất cả product đều cần `close()`. Đối tượng dữ liệu thuần không giữ tài nguyên có thể không cần dọn dẹp. Với tài nguyên native, network, file handle hoặc đăng ký sự kiện, cần tuân theo lifecycle của thư viện đang dùng.
+**Note:** not every product needs `close()`. Pure data objects holding no resources may need no cleanup. For native, network, file-handle, or event-subscription resources, follow the lifecycle rules of the library in use.
 
-## 3. Xác định quyền sở hữu trước khi chuyển factory
+## 3. Establish Ownership Before Swapping Factories
 
-Một thiết kế dễ kiểm tra cần trả lời: **ai tạo, ai sử dụng, ai đóng** đối với từng loại đối tượng?
+A testable design should answer: **who creates, who uses, and who closes** each kind of object?
 
-| Đối tượng | Người tạo | Người sở hữu trong ví dụ | Khi nào đóng? |
+| Object | Creator | Owner in example | When to close? |
 | --- | --- | --- | --- |
-| `UiFactory` | Controller/composition root | Controller | Khi thay factory hoặc kết thúc ứng dụng |
-| `Button`, `Dialog` | Factory tạo; màn hình nhận | Màn hình | Khi màn hình bị thay hoặc kết thúc |
-| Cache icon/style | Factory hoặc đối tượng tài nguyên của factory | Factory | Cùng vòng đời factory |
-| Trạng thái người dùng | Logic màn hình/controller | Controller hoặc state model | Giữ lại theo yêu cầu khi thay theme |
+| `UiFactory` | Controller/composition root | Controller | When swapping factories or shutting down the app |
+| `Button`, `Dialog` | Factory creates; screen receives | Screen | When the screen is replaced or closed |
+| Icon/style cache | Factory or factory's resource object | Factory | Same lifecycle as the factory |
+| User state | Screen/controller logic | Controller or state model | Preserved across theme changes as required |
 
-Trong ví dụ này, **factory tạo sản phẩm nhưng không sở hữu vòng đời từng sản phẩm** sau khi bàn giao cho màn hình. Factory **sở hữu tài nguyên dùng chung**. Vì vậy, thứ tự dọn dẹp là: **màn hình đóng sản phẩm của mình → controller đóng factory và tài nguyên chung**.
+In this example, **the factory creates products but does not own individual product lifecycles** after handing them to the screen. The factory **owns shared resources**. Hence the cleanup order is: **screen closes its products → controller closes the factory and shared resources**.
 
-Nếu cùng một factory được **nhiều màn hình chia sẻ**, không thể để một màn hình tùy ý đóng factory khi nó biến mất. Khi đó factory cần vòng đời rộng hơn các màn hình sử dụng hoặc phải dùng một cơ chế quản lý số tham chiếu/tài nguyên phù hợp.
+If the same factory is **shared across multiple screens**, no single screen can arbitrarily close the factory when it disappears. In that case, the factory needs a broader lifetime than the consuming screens or a proper reference-counting/resource-management mechanism.
 
 ```mermaid
 flowchart TD
-    A["Controller đang dùng LightFactory + LightScreen"] --> B["Người dùng yêu cầu Dark"]
-    B --> C["Tạo DarkFactory"]
-    C --> D["Tạo đầy đủ DarkScreen bằng DarkFactory"]
-    D --> E{"Tạo màn hình mới thành công?"}
-    E -->|Không| F["Đóng sản phẩm/tài nguyên Dark vừa tạo; giữ Light"]
-    E -->|Có| G["Chuyển màn hình hoạt động sang Dark"]
-    G --> H["Đóng sản phẩm thuộc LightScreen"]
-    H --> I["Đóng LightFactory và cache Light"]
-    I --> J["Tiếp tục sử dụng DarkScreen"]
+    A["Controller using LightFactory + LightScreen"] --> B["User requests Dark"]
+    B --> C["Create DarkFactory"]
+    C --> D["Build complete DarkScreen with DarkFactory"]
+    D --> E{"New screen created successfully?"}
+    E -->|No| F["Close newly created Dark products/resources; keep Light"]
+    E -->|Yes| G["Switch active screen to Dark"]
+    G --> H["Close products belonging to LightScreen"]
+    H --> I["Close LightFactory and Light cache"]
+    I --> J["Continue using DarkScreen"]
 ```
 
-Ta chuẩn bị **factory và màn hình mới trước khi hủy bản cũ**, nhờ đó nếu bước tạo mới thất bại, vẫn có thể tiếp tục dùng màn hình cũ. Trong ứng dụng GUI thật, việc chuyển cây widget và khôi phục trạng thái có thể cần được thực hiện trên **UI thread**; tùy framework sẽ có cách kích hoạt UI mới và rollback riêng.
+We prepare **the new factory and screen before tearing down the old one**, so if creating the new one fails, the old screen can remain active. In real GUI applications, swapping widget trees and restoring state may need to run on the **UI thread**; exact activation and rollback mechanics depend on the framework.
 
-## 4. Ví dụ Java hoàn chỉnh: quản lý factory, cache và cleanup
+## 4. Complete Java Example: Managing Factory, Cache, and Cleanup
 
-Ví dụ dưới đây **mô phỏng** tài nguyên giao diện bằng `ThemeResources`, cache asset bằng `Map`, và sản phẩm bằng chuỗi. Mọi thao tác giả định diễn ra tuần tự trên một luồng, nên `HashMap` và các cờ `closed` không có đồng bộ. Mục tiêu là làm rõ **quyền sở hữu** và **vòng đời**; khi dùng tài nguyên thật phải tuân thủ quy tắc thread và cách dispose của toolkit.
+The example below **simulates** UI resources with `ThemeResources`, asset caching with a `Map`, and products with strings. All operations are assumed to run sequentially on one thread, so `HashMap` and `closed` flags have no synchronization. The goal is to clarify **ownership** and **lifecycle**; with real resources, follow threading and disposal rules of the toolkit.
 
-Lưu thành `FactoryLifecyclePitfallsDemo.java`:
+Save as `FactoryLifecyclePitfallsDemo.java`:
 
 ```java
 import java.util.HashMap;
@@ -144,7 +144,7 @@ public class FactoryLifecyclePitfallsDemo {
         LIGHT, DARK
     }
 
-    // Tài nguyên chung của đúng một instance factory.
+    // Shared resources owned by exactly one factory instance.
     static final class ThemeResources implements AutoCloseable {
         private final Theme theme;
         private final Map<String, String> assetCache = new HashMap<>();
@@ -160,7 +160,7 @@ public class FactoryLifecyclePitfallsDemo {
 
         String asset(String name) {
             if (closed) {
-                throw new IllegalStateException("ThemeResources đã đóng");
+                throw new IllegalStateException("ThemeResources is closed");
             }
             return assetCache.computeIfAbsent(name,
                     key -> theme.name() + "/" + key);
@@ -175,7 +175,7 @@ public class FactoryLifecyclePitfallsDemo {
         }
     }
 
-    // Các hợp đồng sản phẩm chung.
+    // Common product contracts.
     interface UiProduct extends AutoCloseable {
         Theme theme();
         boolean isClosed();
@@ -199,7 +199,7 @@ public class FactoryLifecyclePitfallsDemo {
         void close();
     }
 
-    // Product có lifecycle riêng nhưng dùng asset từ tài nguyên factory.
+    // Product has its own lifecycle but uses assets from factory resources.
     static abstract class ProductBase implements UiProduct {
         private final ThemeResources resources;
         private boolean closed;
@@ -221,18 +221,18 @@ public class FactoryLifecyclePitfallsDemo {
 
         protected final String asset(String name) {
             if (closed) {
-                throw new IllegalStateException("Product đã đóng");
+                throw new IllegalStateException("Product is closed");
             }
             return resources.asset(name);
         }
 
         @Override
         public void close() {
-            closed = true; // Idempotent trong mô phỏng này.
+            closed = true; // Idempotent in this simulation.
         }
     }
 
-    // Concrete products của hai họ.
+    // Concrete products for both families.
     static final class LightButton extends ProductBase implements Button {
         LightButton(ThemeResources resources) {
             super(resources);
@@ -281,7 +281,7 @@ public class FactoryLifecyclePitfallsDemo {
         }
     }
 
-    // Chỉ một factory sở hữu ThemeResources của chính nó.
+    // Only one factory owns its own ThemeResources.
     static abstract class ThemeFactory implements UiFactory {
         private final ThemeResources resources;
         private boolean closed;
@@ -297,7 +297,7 @@ public class FactoryLifecyclePitfallsDemo {
 
         protected final ThemeResources resources() {
             if (closed) {
-                throw new IllegalStateException("Factory đã đóng");
+                throw new IllegalStateException("Factory is closed");
             }
             return resources;
         }
@@ -343,7 +343,7 @@ public class FactoryLifecyclePitfallsDemo {
         }
     }
 
-    // Màn hình sở hữu các sản phẩm do factory bàn giao.
+    // Screen owns the products handed over by the factory.
     static final class SettingsScreen implements AutoCloseable {
         private final Button button;
         private final Dialog dialog;
@@ -367,17 +367,17 @@ public class FactoryLifecyclePitfallsDemo {
 
         String render() {
             if (closed) {
-                throw new IllegalStateException("Screen đã đóng");
+                throw new IllegalStateException("Screen is closed");
             }
             if (button.theme() != dialog.theme()) {
                 throw new IllegalStateException(
-                        "Button và Dialog khác họ");
+                        "Button and Dialog belong to different families");
             }
-            return button.render("Lưu") + "\n"
-                    + dialog.render("Xác nhận?");
+            return button.render("Save") + "\n"
+                    + dialog.render("Confirm?");
         }
 
-        // Chỉ hỗ trợ minh họa kiểm tra vòng đời trong main.
+        // Only for illustrating lifecycle checks in main.
         Button buttonForDiagnostics() {
             return button;
         }
@@ -392,7 +392,7 @@ public class FactoryLifecyclePitfallsDemo {
         }
     }
 
-    // Controller là chủ sở hữu của factory và màn hình đang hoạt động.
+    // Controller is the owner of the active factory and screen.
     static final class ThemeController implements AutoCloseable {
         private UiFactory factory;
         private SettingsScreen screen;
@@ -404,14 +404,14 @@ public class FactoryLifecyclePitfallsDemo {
 
         void switchTo(UiFactory nextFactory) {
             if (closed) {
-                throw new IllegalStateException("Controller đã đóng");
+                throw new IllegalStateException("Controller is closed");
             }
             Objects.requireNonNull(nextFactory, "nextFactory");
             if (nextFactory == factory) {
                 return;
             }
 
-            // Chuẩn bị bộ sản phẩm mới; thất bại thì dọn tài nguyên mới.
+            // Prepare the new product set; on failure, clean up new resources.
             SettingsScreen replacement;
             try {
                 replacement = new SettingsScreen(nextFactory);
@@ -425,7 +425,7 @@ public class FactoryLifecyclePitfallsDemo {
             screen = replacement;
             factory = nextFactory;
 
-            // Đóng sản phẩm cũ trước tài nguyên chung của factory cũ.
+            // Close old products before closing old factory's shared resources.
             if (oldScreen != null) {
                 oldScreen.close();
             }
@@ -436,7 +436,7 @@ public class FactoryLifecyclePitfallsDemo {
 
         String render() {
             if (closed) {
-                throw new IllegalStateException("Controller đã đóng");
+                throw new IllegalStateException("Controller is closed");
             }
             return screen.render();
         }
@@ -469,155 +469,155 @@ public class FactoryLifecyclePitfallsDemo {
             System.out.println(controller.render());
 
             if (!oldButton.isClosed()) {
-                throw new AssertionError("Sản phẩm cũ chưa được đóng");
+                throw new AssertionError("Old product was not closed");
             }
 
             boolean rejected = false;
             try {
-                oldButton.render("Thử lại");
+                oldButton.render("Retry");
             } catch (IllegalStateException expected) {
                 rejected = true;
             }
             if (!rejected) {
                 throw new AssertionError(
-                        "Sản phẩm đã đóng vẫn còn sử dụng được");
+                        "Closed product could still be used");
             }
         }
         System.out.println(
-                "PASS: đóng sản phẩm cũ và giữ cache theo từng factory");
+                "PASS: closed old products and scoped cache per factory");
     }
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa file:
+Compile and run in the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 FactoryLifecyclePitfallsDemo.java
 java FactoryLifecyclePitfallsDemo
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
-[LIGHT] Button: Lưu [asset=LIGHT/button]
-[LIGHT] Dialog: Xác nhận? [asset=LIGHT/dialog]
-[DARK] Button: Lưu [asset=DARK/button]
-[DARK] Dialog: Xác nhận? [asset=DARK/dialog]
-PASS: đóng sản phẩm cũ và giữ cache theo từng factory
+[LIGHT] Button: Save [asset=LIGHT/button]
+[LIGHT] Dialog: Confirm? [asset=LIGHT/dialog]
+[DARK] Button: Save [asset=DARK/button]
+[DARK] Dialog: Confirm? [asset=DARK/dialog]
+PASS: closed old products and scoped cache per factory
 ```
 
-Quan sát ba kết quả quan trọng:
+Observe three key outcomes:
 
-1. **Không trộn họ khi đổi:** hai dòng mới đều thuộc Dark vì màn hình được tạo lại từ `DarkFactory`. Hai sản phẩm cũ không được tái sử dụng trong màn hình Dark.
-2. **Cache đúng phạm vi:** mỗi `ThemeResources` chứa `assetCache` của factory tương ứng. Cùng khóa `"button"` cho ra `LIGHT/button` ở Light và `DARK/button` ở Dark.
-3. **Đóng tài nguyên theo thứ tự:** controller đóng `SettingsScreen` cũ (sản phẩm) rồi đóng `LightFactory` cũ (cache/tài nguyên dùng chung). `oldButton.isClosed()` và việc gọi `oldButton.render()` sau chuyển đổi cho thấy sản phẩm cũ đã bị vô hiệu hóa.
+1. **No family mixing when switching:** both new lines are Dark because the screen was rebuilt from `DarkFactory`. Neither old product was reused in the Dark screen.
+2. **Properly scoped cache:** each `ThemeResources` holds its corresponding factory's `assetCache`. The same `"button"` key yields `LIGHT/button` in Light and `DARK/button` in Dark.
+3. **Ordered resource cleanup:** the controller closes the old `SettingsScreen` (products) before closing the old `LightFactory` (shared cache/resources). `oldButton.isClosed()` and calling `oldButton.render()` after switching demonstrate that the old product has been invalidated.
 
-Mẫu mã này **minh họa trong môi trường tuần tự, không có lỗi phát sinh từ `close()`**. Khi sử dụng tài nguyên thật, thao tác đóng có thể thất bại; cần bảo đảm cleanup tiếp tục với các tài nguyên còn lại (chẳng hạn `try/finally`, cơ chế ghi nhận lỗi và các exception bị suppressed). Với framework GUI, việc đóng widget còn phải theo luồng/lifecycle do framework yêu cầu.
+This code sample **illustrates a sequential environment with no exceptions thrown from `close()`**. With real resources, closing itself can fail; cleanup must still proceed for remaining resources (e.g., `try/finally`, error logging, and suppressed exceptions). With GUI frameworks, closing widgets must also obey framework threading/lifecycle constraints.
 
-## 5. Cache đúng phạm vi và khóa
+## 5. Scoping and Keying Caches Properly
 
-Một cách suy nghĩ hữu ích là hỏi hai câu cho **mỗi cache**: “Kết quả phụ thuộc những đầu vào nào?” và “Tài nguyên được giữ trong bao lâu?”.
+A helpful mindset is to ask two questions for **every cache**: “Which inputs does the result depend on?” and “How long should the resource be retained?”
 
-| Loại dữ liệu được cache | Phạm vi thường phù hợp | Lưu ý |
+| Cached data kind | Usually appropriate scope | Notes |
 | --- | --- | --- |
-| Icon/style chỉ dành cho một theme | Factory/theme session | Xóa hoặc đóng khi theme session kết thúc |
-| Asset bất biến dùng chung mọi theme | Cache chia sẻ theo ứng dụng | Chứng minh asset không phụ thuộc theme và không có vòng đời ngắn hơn |
-| Asset phụ thuộc theme, locale, DPI, phiên bản | Cache dùng chung với khóa đầy đủ hoặc cache từng session | Tránh khóa chỉ gồm tên; xử lý invalidation/version |
-| Widget chứa focus, listener hoặc trạng thái người dùng | Thường thuộc màn hình/thành phần sở hữu | Không xem là asset có thể dùng chung tùy ý |
-| Kết nối/pool dùng bởi nhiều client | Scope ứng dụng hoặc service quản lý riêng | Không để một màn hình đóng khi client khác còn dùng |
+| Icons/styles specific to one theme | Factory/theme session | Clear or close when the theme session ends |
+| Immutable assets shared across all themes | Application-wide shared cache | Verify assets are theme-independent and do not have a shorter lifecycle |
+| Assets depending on theme, locale, DPI, version | Shared cache with complete key, or per-session cache | Avoid name-only keys; handle invalidation/versioning |
+| Widgets holding focus, listeners, or user state | Usually owned by the screen/component | Do not treat as freely shareable assets |
+| Connections/pools used by multiple clients | Application scope or dedicated manager service | Do not let one screen close them while other clients still use them |
 
-Ví dụ một khóa cache dùng chung đầy đủ có thể là một kiểu dữ liệu riêng:
+An example of a complete shared cache key can be a dedicated data type:
 
 ```java
-// Phác thảo: một asset phụ thuộc theme và scale.
+// Sketch: an asset depending on theme and scale.
 record AssetKey(Theme theme, String name, int scale) {}
 ```
 
-`record` yêu cầu Java 16 trở lên; nếu dự án dùng Java thấp hơn, thay bằng class bất biến có `equals()` và `hashCode()` đúng. Ví dụ hoàn chỉnh ở mục 4 không dùng `record`.
+`record` requires Java 16 or later; if the project uses an earlier Java version, replace it with an immutable class having proper `equals()` and `hashCode()`. The complete example in Section 4 does not use `record`.
 
-Cũng cần tránh cache dựa trên **đối tượng factory đã đóng**. Một khóa chứa `factory` không biến một resource đã bị đóng thành hợp lệ. Nếu tài nguyên có giới hạn sử dụng hoặc phụ thuộc context, hãy cache trong scope của owner và giải phóng đúng lúc.
+Also avoid caching keyed by **a closed factory object**. Putting `factory` in a key does not make an already-closed resource valid. If a resource has bounded usage or context coupling, cache within the owner's scope and release it at the right time.
 
-## 6. Đừng để thay theme làm mất trạng thái người dùng
+## 6. Do Not Let Theme Switching Lose User State
 
-Ví dụ code chủ yếu tạo lại `Button` và `Dialog` nên chưa lưu dữ liệu tương tác. Trong ứng dụng thật, màn hình có thể có ô nhập, trạng thái checkbox, tab đang chọn hoặc vị trí cuộn. Trước khi thay factory và màn hình, cần xác định **trạng thái nào phải sống lâu hơn widget**.
+The example code mainly rebuilds `Button` and `Dialog`, so it does not store interactive data. In a real application, a screen may have text fields, checkbox states, active tabs, or scroll positions. Before replacing the factory and screen, identify **which state must outlive widgets**.
 
-Một cách thiết kế là đặt trạng thái vào model độc lập giao diện:
+One design approach is storing state in a UI-independent model:
 
 ```java
-// Minh họa cấu trúc; không nằm trong ví dụ tự chạy ở mục 4.
+// Structural illustration; not part of the runnable example in Section 4.
 final class SettingsState {
     String displayName;
     boolean notificationsEnabled;
 }
 
-// Khi đổi theme:
-// 1. Giữ SettingsState đang sử dụng.
-// 2. Tạo factory và các widget mới.
-// 3. Bind/khôi phục state cho các widget mới.
-// 4. Chuyển UI đang hiển thị, rồi dispose widget và factory cũ.
+// When switching themes:
+// 1. Keep the active SettingsState.
+// 2. Create the new factory and widgets.
+// 3. Bind/restore state onto the new widgets.
+// 4. Swap the displayed UI, then dispose old widgets and factory.
 ```
 
-Nếu UI framework hỗ trợ theme động, có thể **thay style tại chỗ** mà không cần tạo lại toàn bộ widget. Khi đó vẫn phải xác định tài nguyên style cũ có cần giải phóng không và cache có được invalidation đúng không. Abstract Factory là một phương án tổ chức **khởi tạo**, không bắt buộc mọi ứng dụng đổi theme phải hủy dựng toàn bộ màn hình.
+If the UI framework supports dynamic theming, you can **update styles in place** without recreating every widget. Even then, you must still determine whether old style resources need releasing and whether caches are invalidated properly. Abstract Factory is a strategy for organizing **instantiation**; it does not require every theme-switching application to tear down and rebuild the entire screen.
 
-## 7. Kiểm chứng vòng đời thay vì chỉ kiểm tra giao diện
+## 7. Verify Lifecycles Instead of Only Inspecting the UI
 
-Kiểm thử “nhìn có vẻ Dark” không đủ để phát hiện rò rỉ. Nên kiểm tra theo nhiều lớp:
+Testing that it “looks Dark” is not enough to catch leaks. Verify across multiple layers:
 
-| Kiểm tra | Cách thực hiện | Điều cần đạt |
+| Check | How to perform | Expected outcome |
 | --- | --- | --- |
-| Sản phẩm sau khi chuyển | Gọi factory mới và quan sát cả Button, Dialog | Mọi product của màn hình mới thuộc một họ |
-| Sản phẩm cũ | Giữ tham chiếu phục vụ test rồi thử dùng sau dispose | Theo hợp đồng lifecycle, sản phẩm đã đóng không còn hoạt động |
-| Cache | Đổi Light → Dark → Light, truy cập cùng tên asset | Asset thuộc đúng theme/phiên bản, không trả dữ liệu stale |
-| Đếm đóng/mở resource | Instrument constructor và `close()` | Số resource đang sống trở về mức dự kiến |
-| Lỗi khi tạo màn hình mới | Cố ý cho `createDialog()` ném ngoại lệ | Dọn phần mới đã tạo, giữ màn hình cũ hoạt động |
-| Lỗi khi đóng | Mô phỏng exception trong cleanup | Vẫn cố đóng các tài nguyên khác, không bỏ sót |
-| Tương tác trễ | Mô phỏng callback/task hoàn thành sau đổi theme | Callback cũ không tác động vào màn hình đã đóng |
-| Trạng thái người dùng | Nhập dữ liệu rồi đổi theme | Dữ liệu được khôi phục theo yêu cầu nghiệp vụ |
+| Products after switch | Call new factory and inspect both Button and Dialog | Every product of the new screen belongs to one family |
+| Old products | Retain a test reference and try using after disposal | Per lifecycle contract, closed products no longer operate |
+| Cache | Switch Light → Dark → Light, access same asset name | Assets match the right theme/version, no stale data |
+| Open/close resource count | Instrument constructors and `close()` | Live resource count returns to expected baseline |
+| Failure building new screen | Force `createDialog()` to throw an exception | Partially created new parts are cleaned up; old screen stays working |
+| Failure during close | Simulate exception inside cleanup | Still attempts to close remaining resources without skipping |
+| Late callbacks | Simulate a callback/task finishing after theme switch | Old callback does not touch the closed screen |
+| User state | Enter data, then switch themes | Data is restored according to business requirements |
 
-### Chú ý đến lỗi giữa chừng khi tạo sản phẩm
+### Watch Out for Mid-Creation Failures
 
-Trong `SettingsScreen` của ví dụ, nếu `createButton()` thành công nhưng `createDialog()` thất bại, constructor đóng button vừa tạo trước khi ném lại lỗi. Sau đó `ThemeController.switchTo()` đóng factory dự kiến chuyển sang, trong khi màn hình đang hoạt động **chưa bị thay**. Nếu không quản lý trường hợp này, có thể rò rỉ những sản phẩm/tài nguyên đã tạo một phần.
+In the example's `SettingsScreen`, if `createButton()` succeeds yet `createDialog()` fails, the constructor closes the newly created button before rethrowing the error. Then `ThemeController.switchTo()` closes the target factory, while the active screen **remains unreplaced**. Without handling this case, partially created products/resources can leak.
 
-Khi factory mở nhiều tài nguyên trong constructor, bản thân factory cũng phải có cách cleanup nếu khởi tạo **chưa hoàn tất**. Với GUI thật, thao tác “tạo màn hình rồi mới gắn lên cây UI” cũng cần tuân thủ giới hạn của framework.
+When a factory opens multiple resources in its constructor, the factory itself must also clean up if initialization **is incomplete**. With a real GUI, “build the screen first, then attach it to the UI tree” must also follow framework constraints.
 
-### Chú ý callback bất đồng bộ
+### Watch Out for Asynchronous Callbacks
 
-Giả sử màn hình Light gửi yêu cầu tải avatar, sau đó người dùng đổi sang Dark. Khi callback của màn hình Light chạy muộn, nó không nên cập nhật widget đã đóng hoặc giữ tham chiếu ngăn widget cũ được giải phóng. Có thể:
+Suppose the Light screen triggers an avatar load, and then the user switches to Dark. When the Light screen's callback arrives late, it must not update closed widgets or hold references preventing old widgets from being reclaimed. You can:
 
-- Hủy subscription/tác vụ liên quan trong `close()` khi API hỗ trợ.
-- Kiểm tra trạng thái đã đóng hoặc mã phiên bản (generation) trước khi cập nhật.
-- Đưa dữ liệu có vòng đời dài vào model/controller độc lập màn hình, rồi chỉ render lên widget đang hoạt động.
+- Cancel associated subscriptions/tasks in `close()` when the API supports it.
+- Check closed state or a generation token before updating.
+- Move long-lived data into a screen-independent model/controller, rendering only onto whichever widget set is currently active.
 
-Trong một hệ thống đa luồng, cần thêm đồng bộ hoặc điều phối trên một luồng thích hợp. `ThemeController` minh họa ở mục 4 **không an toàn cho truy cập đồng thời**; đừng dùng trực tiếp để quản lý widget từ nhiều thread.
+In a multithreaded system, add synchronization or dispatch onto an appropriate thread. `ThemeController` illustrated in Section 4 **is not thread-safe**; do not use it directly to manage widgets across multiple threads.
 
-## 8. Các lỗi sửa một phần và cách nhận biết
+## 8. Partial Fixes and How to Spot Them
 
-**“Chỉ cần thay tham chiếu factory.”** Cách này chỉ ảnh hưởng các lời gọi tạo sản phẩm về sau. Hãy xác định sản phẩm nào đã tồn tại và chọn cơ chế cập nhật hoặc dựng lại chúng.
+**“Just swap the factory reference.”** This affects only future product-creation calls. Identify which products already exist and pick a mechanism to update or rebuild them.
 
-**“Đặt tất cả asset trong static cache là nhanh nhất.”** Nếu khóa không đủ hoặc không có invalidation, bộ nhớ và dữ liệu từ họ cũ có thể bị giữ lại. Chỉ dùng cache toàn cục khi có cơ chế quản lý scope rõ ràng.
+**“Putting all assets in a static cache is fastest.”** If keys are insufficient or invalidation is missing, memory and data from old families can linger. Use global caches only with clear scope management.
 
-**“Đóng factory ngay sau khi createButton().”** Nếu product dùng resource do factory sở hữu, đóng ngay khiến product không còn sử dụng an toàn. Phải xác định hợp đồng ownership; thời gian sống của resource dùng chung phải bao trùm thời gian sử dụng của các product phụ thuộc.
+**“Close the factory right after `createButton()`.”** If products use resources owned by the factory, closing immediately leaves products unsafe to use. Define ownership contracts; shared resource lifetimes must cover the usage lifetime of dependent products.
 
-**“Factory phải tự đóng hết sản phẩm từng tạo.”** Không phải lúc nào cũng đúng. Nếu màn hình sở hữu product, factory không nên âm thầm đóng các object mà màn hình vẫn dùng. Nếu factory sở hữu resource chung, vẫn phải có cơ chế dừng sử dụng và giải phóng resource này khi đúng thời điểm.
+**“The factory must close every product it ever created.”** Not always true. If the screen owns its products, the factory should not silently close objects the screen is still using. If the factory owns shared resources, there must still be a mechanism to stop using and release them at the right time.
 
-**“Đã dùng `AutoCloseable` thì chắc chắn không rò rỉ.”** Interface chỉ đưa ra phương thức đóng; người sở hữu vẫn phải gọi đúng lúc. Dùng `try-with-resources` khi phạm vi lexical phù hợp, và cơ chế lifecycle của framework cho đối tượng có vòng đời phức tạp.
+**“Using `AutoCloseable` guarantees no leaks.”** The interface merely exposes a close method; the owner must still call it at the right time. Use `try-with-resources` where lexical scope fits, and framework lifecycle hooks for objects with complex lifetimes.
 
-**“Mỗi lần chuyển theme đều hủy toàn bộ ứng dụng.”** Đây có thể là xử lý quá mức. Chỉ những tài nguyên phụ thuộc theme hoặc session cũ mới cần cập nhật/đóng; resource dùng chung độc lập theme có thể tiếp tục sống nếu có người sở hữu phù hợp.
+**“Tear down the entire application on every theme switch.”** That can be overkill. Only resources tied to the old theme or session need updating/closing; theme-independent shared resources can live on if owned properly.
 
-## 9. Bài tập thực hành
+## 9. Hands-On Exercises
 
-**Bài tập 1 — Phát hiện sản phẩm cũ.** Tạo một `SettingsScreen` bằng `LightFactory`, sau đó gán biến factory mới bằng `DarkFactory` nhưng không dựng lại màn hình. Dự đoán kết quả render và giải thích sự khác nhau giữa *tham chiếu factory mới* với *product đã được tạo*.
+**Exercise 1 — Spot stale products.** Create a `SettingsScreen` with `LightFactory`, then reassign the factory variable to `DarkFactory` without rebuilding the screen. Predict the render output and explain the difference between *a new factory reference* and *already-created products*.
 
-**Bài tập 2 — Cache sai phạm vi.** Viết một cache `Map<String, String>` dùng chung cho cả Light/Dark và chỉ khóa theo tên asset. Gọi `getIcon("save", LIGHT)` rồi `getIcon("save", DARK)`, ghi nhận sai sót. Sửa bằng cache theo factory hoặc khóa có theme và kiểm tra lại.
+**Exercise 2 — Wrong-scope cache.** Write a shared `Map<String, String>` cache for both Light/Dark keyed only by asset name. Call `getIcon("save", LIGHT)` then `getIcon("save", DARK)`, and note the bug. Fix it using per-factory caching or a theme-inclusive key and re-verify.
 
-**Bài tập 3 — Đo resource leak.** Thêm bộ đếm số `ThemeResources` đang hoạt động: tăng khi tạo và giảm đúng một lần khi đóng. Lặp 100 lần chuyển Light/Dark, rồi đóng controller. Số tài nguyên còn hoạt động phải trở về 0. Tránh gọi đóng trùng khiến bộ đếm âm.
+**Exercise 3 — Measure resource leaks.** Add an active `ThemeResources` counter: increment on creation and decrement exactly once on close. Loop 100 Light/Dark switches, then close the controller. Live resource count must return to 0. Avoid double-closing causing a negative count.
 
-**Bài tập 4 — Lỗi khi tạo màn hình mới.** Tạo một factory cố ý ném exception trong `createDialog()`. Đảm bảo button mới đã tạo được đóng, factory mới được đóng và `ThemeController` vẫn render được màn hình cũ.
+**Exercise 4 — Failure creating the new screen.** Create a factory that intentionally throws an exception inside `createDialog()`. Verify that the newly created button is closed, the new factory is closed, and `ThemeController` can still render the old screen.
 
-**Bài tập 5 — Xử lý trạng thái và tác vụ trễ.** Mô phỏng một ô nhập tên và một callback tải dữ liệu hoàn thành sau khi chuyển theme. Thiết kế model độc lập widget, cơ chế hủy hoặc kiểm tra generation để callback cũ không cập nhật màn hình đã đóng.
+**Exercise 5 — Preserving state and late tasks.** Simulate a name input field and a data-loading callback completing after a theme switch. Design a widget-independent model and cancellation or generation checking so the stale callback cannot update a closed screen.
 
-**Câu hỏi tự đánh giá:** Ai là người sở hữu các product, ai sở hữu tài nguyên của factory? Thứ tự đóng nào là an toàn khi chúng phụ thuộc nhau? Khi nào cache cần chứa theme trong khóa, và khi nào nên đặt cache trong một factory? Vì sao biên dịch thành công và thay factory đúng vẫn chưa chứng minh không bị rò rỉ?
+**Self-assessment questions:** Who owns the products, and who owns the factory's resources? Which closing order is safe when they depend on one another? When does a cache need theme in its key, and when should the cache live inside a factory? Why do successful compilation and swapping the factory properly still not prove the absence of leaks?
 
-## Kết luận
+## Conclusion
 
-Ba lỗi **giữ sản phẩm cũ sau khi đổi factory**, **cache sai phạm vi** và **bỏ sót đóng tài nguyên** đều xuất phát từ việc chưa quản lý rõ **vòng đời của các đối tượng do Abstract Factory tạo ra**. Hãy xác định quyền sở hữu, chuẩn bị bộ sản phẩm mới trước khi thay thế bộ cũ, đóng sản phẩm trước tài nguyên chung mà chúng phụ thuộc, và đặt cache theo đúng khóa/phạm vi sử dụng. Khi có trạng thái người dùng hoặc tác vụ bất đồng bộ, phải bổ sung cơ chế bảo toàn dữ liệu và ngăn thao tác trễ lên đối tượng đã đóng. Abstract Factory giúp tạo đúng họ; còn **an toàn vòng đời và giải phóng tài nguyên** cần được đảm bảo bằng thiết kế và kiểm thử riêng.
+The three pitfalls — **keeping old products after swapping factories**, **wrongly scoped caches**, and **missing resource cleanup** — all stem from failing to clearly manage **the lifecycle of objects created by Abstract Factory**. Define ownership, prepare the new product set before replacing the old one, close products before the shared resources they depend on, and key/scope caches accurately. When user state or asynchronous tasks exist, add mechanisms to preserve data and prevent late operations on closed objects. Abstract Factory handles creating the right family; **lifecycle safety and resource cleanup** must be ensured through dedicated design and testing.

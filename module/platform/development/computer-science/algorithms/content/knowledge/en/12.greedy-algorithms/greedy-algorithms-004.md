@@ -1,70 +1,70 @@
-# Chứng minh bằng duy trì lợi thế qua từng bước (Staying Ahead) trong thuật toán tham lam
+# Proving Greedy Algorithms by Staying Ahead
 
-Một thuật toán **tham lam (greedy)** chọn phương án có vẻ tốt nhất ngay ở bước hiện tại mà không quay lại sửa những quyết định trước đó. Cách chọn đơn giản này có thể đem lại thuật toán nhanh, nhưng **“tốt nhất ở hiện tại” không tự chứng minh được “tối ưu ở cuối”**.
+A **greedy** algorithm picks the option that looks best right at the current step without backtracking to revise earlier decisions. This simple selection style can yield fast algorithms, yet **"best right now" does not prove "optimal at the end."**
 
-Một kỹ thuật chứng minh quan trọng là **duy trì lợi thế qua từng bước**, thường gọi là **greedy stays ahead** hoặc **staying-ahead proof**. Thay vì cố chứng minh lựa chọn đầu tiên là một phần của lời giải tối ưu, ta so sánh **trạng thái sau k lựa chọn** của thuật toán tham lam với **trạng thái sau k lựa chọn** của một lời giải khả thi bất kỳ (đặc biệt là lời giải tối ưu). Ta tìm một thước đo có ý nghĩa, rồi chứng minh bằng quy nạp rằng greedy **không bao giờ tụt lại phía sau** theo thước đo ấy.
+A key proof technique is **maintaining an advantage at every step**, commonly called **greedy stays ahead** or a **staying-ahead proof**. Instead of trying to prove the first choice belongs to an optimal solution, we compare the **state after k choices** of the greedy algorithm against the **state after k choices** of any feasible solution (in particular, an optimal solution). We find a meaningful measure and prove by induction that greedy **never falls behind** under that measure.
 
-Hai ví dụ nền tảng:
+Two foundational examples:
 
-1. **Chọn nhiều khoảng thời gian không giao nhau nhất:** sau k lựa chọn, greedy kết thúc **không muộn hơn** một lịch khả thi bất kỳ có k hoạt động.
-2. **Dùng ít đoạn nhất để phủ một trục liên tục:** sau k đoạn được chọn, greedy đã phủ tới vị trí **không ngắn hơn** một phương án hợp lệ có k đoạn.
+1. **Selecting the most non-overlapping intervals:** after k choices, greedy finishes **no later than** any feasible schedule of k activities.
+2. **Using the fewest segments to cover a continuous line segment:** after k chosen segments, greedy has covered at least **as far as** any valid plan of k segments.
 
-Hai bài có hướng bất đẳng thức khác nhau. Bản chất chung không phải là chọn “nhỏ nhất” hay “lớn nhất”, mà là chọn **lợi thế trung gian có thể được giữ và truyền sang bước tiếp theo**.
+The two problems have opposite inequality directions. The shared essence is not picking "smallest" or "largest," but choosing an **intermediate advantage that can be preserved and carried into the next step**.
 
-## 1. Mẫu lập luận: từ lựa chọn cục bộ đến tối ưu toàn cục
+## 1. Argument Pattern: From Local Choice to Global Optimum
 
-Giả sử thuật toán tham lam tạo dãy trạng thái G₀,G₁,... và một lời giải khả thi khác tạo O₀,O₁,...; chỉ số k là **số quyết định đã thực hiện**, không nhất thiết là chỉ số của phần tử dữ liệu.
+Suppose the greedy algorithm generates states G₀,G₁,... and another feasible solution generates O₀,O₁,...; index k is the **number of decisions made**, not necessarily the index of an input item.
 
-Ta định nghĩa một thước đo tiến độ **p(state)** sao cho “tốt hơn” có ý nghĩa với cơ hội thực hiện các bước tiếp theo. Ví dụ:
+We define a progress measure **p(state)** such that "better" meaningfully helps future steps. For example:
 
-- Khi cần chọn **nhiều hoạt động không chồng lấn**, kết thúc sớm hơn để lại nhiều thời gian hơn: **finish(Gₖ) ≤ finish(Oₖ)** là lợi thế.
-- Khi cần phủ xa nhất bằng **cùng số đoạn**, đạt xa hơn có lợi: **reach(Gₖ) ≥ reach(Oₖ)** là lợi thế.
-- Trong một số bài lập lịch, cần so lượng tài nguyên đã tiêu, số phần tử đã hoàn thành hoặc mức tiến triển; nhưng phải chứng minh thước đo đó thực sự giúp cho phần tiếp theo.
+- When selecting **many non-overlapping activities**, finishing earlier leaves more time: **finish(Gₖ) ≤ finish(Oₖ)** is an advantage.
+- When covering the farthest distance with the **same number of segments**, reaching farther helps: **reach(Gₖ) ≥ reach(Oₖ)** is an advantage.
+- In some scheduling problems, one compares resources consumed, items completed, or progress level; however, you must prove that the chosen measure actually aids the remainder.
 
-Một chứng minh staying ahead hoàn chỉnh cần ba phần:
+A complete staying-ahead proof requires three parts:
 
-**Bước cơ sở:** chứng minh G₁ không kém O₁ (hoặc bắt đầu từ k=0 nếu thuận tiện).
+**Base case:** prove G₁ is no worse than O₁ (or start from k=0 if convenient).
 
-**Bước quy nạp:** giả sử Gₖ₋₁ không kém Oₖ₋₁. Phải chỉ ra từ bất đẳng thức này rằng bước thứ k của phương án O **cũng là một ứng viên hợp lệ hoặc không mạnh hơn ứng viên greedy**, vì vậy lựa chọn greedy giữ được bất đẳng thức ở k.
+**Inductive step:** assume Gₖ₋₁ is no worse than Oₖ₋₁. Using this inequality, you must show that the k-th step of plan O **is also a valid candidate or no stronger than greedy's candidate**, so greedy's choice preserves the inequality at k.
 
-**Kết thúc:** dùng bất đẳng thức tại các tiền tố để suy ra **giá trị mục tiêu toàn cục**. Ví dụ, nếu có phương án chọn k+1 hoạt động còn greedy chỉ chọn k, bất đẳng thức cho thấy greedy vẫn có thể chọn hoạt động thứ k+1 — mâu thuẫn.
+**Conclusion:** use the prefix inequalities to deduce the **global objective value**. For example, if a plan picks k+1 activities while greedy picks only k, the inequality shows greedy could still pick a (k+1)-th activity — a contradiction.
 
-Không đủ nếu chỉ viết “greedy luôn chọn tốt nhất, nên tối ưu”. Ta phải chứng minh được cầu nối từ **thước đo trung gian** sang **đáp án cuối cùng**.
+Writing "greedy always picks the best, so it is optimal" is insufficient. You must prove the bridge from the **intermediate measure** to the **final answer**.
 
-## 2. Phân biệt ba tính chất thường bị trộn lẫn
+## 2. Distinguishing Three Frequently Confused Properties
 
-### Khả thi (feasibility)
+### Feasibility
 
-Mọi lựa chọn greedy phải giữ được ràng buộc đề bài: không chồng lấn thời gian, không tạo lỗ hổng chưa phủ, không vượt ngân sách hoặc không phá điều kiện hợp lệ.
+Every greedy choice must satisfy the problem constraints: no time overlap, no uncovered gaps, no budget overrun, or broken validity conditions.
 
-### Tối ưu cục bộ (local choice)
+### Local Choice
 
-Tại một trạng thái, greedy lấy ứng viên tốt nhất theo quy tắc đang xét: kết thúc sớm nhất, vươn xa nhất, chi phí thấp nhất, v.v.
+At a given state, greedy picks the best candidate under the rule being tested: earliest finish, farthest reach, lowest cost, etc.
 
-### Duy trì lợi thế (prefix dominance)
+### Prefix Dominance (Staying Ahead)
 
-Cần một **mệnh đề định lượng** đúng với **mọi** phương án so sánh sau **cùng số bước**. Đây mới là phần tạo ra chứng minh tối ưu. Một lựa chọn có kết quả cục bộ tốt không tự suy ra điều kiện này nếu nó làm mất cơ hội trong tương lai.
+We need a **quantitative statement** true against **every** competing plan after the **same number of steps**. This is what produces the optimality proof. A locally good choice fails to imply this condition if it sacrifices future options.
 
-Khi phát biểu thước đo, cần chú ý hướng bất đẳng thức:
+When stating the measure, pay attention to the direction of the inequality:
 
-| Mục tiêu | Thước đo tiền tố hữu ích | Greedy được coi là đang dẫn trước khi |
+| Objective | Useful prefix measure | Greedy is ahead when |
 | --- | --- | --- |
-| Chọn nhiều khoảng không giao nhau | Thời gian kết thúc hoạt động thứ k | finish(Gₖ) ≤ finish(Oₖ) |
-| Phủ đoạn mục tiêu bằng ít khoảng | Tọa độ phải xa nhất đã phủ sau k khoảng | reach(Gₖ) ≥ reach(Oₖ) |
-| Hoàn thành các phần việc theo một số ràng buộc | Một đại lượng tiến độ phù hợp | Phải xác định theo đúng bài |
-| Tối thiểu tổng số lựa chọn | Số lựa chọn đã dùng để đạt một mức tiến độ | Chỉ suy ra được khi quan hệ tiến độ–khả thi đã chứng minh |
+| Select most non-overlapping intervals | Finish time of k-th activity | finish(Gₖ) ≤ finish(Oₖ) |
+| Cover target segment with fewest segments | Farthest right coordinate covered after k segments | reach(Gₖ) ≥ reach(Oₖ) |
+| Complete tasks under constraints | An appropriate progress quantity | Must be determined per problem |
+| Minimize total choices | Number of choices used to reach a progress level | Deduced only once progress–feasibility link is proved |
 
-Tập trung vào **tiền tố** là điểm khác biệt so với việc chỉ so hai đáp án ở cuối.
+Focusing on **prefixes** is what distinguishes this from simply comparing two final answers.
 
-## 3. Ví dụ A — Chọn số hoạt động không giao nhau lớn nhất
+## 3. Example A — Selecting the Maximum Number of Non-Overlapping Activities
 
-Cho n hoạt động. Hoạt động i chiếm khoảng nửa mở **[sᵢ,fᵢ)** với **sᵢ < fᵢ**; hai hoạt động a rồi b tương thích nếu **s_b ≥ f_a**. Chúng có thể tiếp giáp ở cùng thời điểm, vì đầu kết thúc không nằm trong khoảng chiếm dụng.
+Given n activities. Activity i occupies half-open interval **[sᵢ,fᵢ)** with **sᵢ < fᵢ**; two activities a then b are compatible if **s_b ≥ f_a**. They may touch at the same timestamp because the end point is excluded from the occupied interval.
 
-**Mục tiêu:** chọn **số lượng hoạt động lớn nhất** sao cho các khoảng đã chọn không giao nhau.
+**Objective:** select the **largest number of activities** such that chosen intervals are pairwise disjoint.
 
-Ví dụ:
+Example:
 
-| ID | Bắt đầu | Kết thúc |
+| ID | Start | End |
 | --- | ---: | ---: |
 | A | 1 | 4 |
 | B | 3 | 5 |
@@ -78,14 +78,14 @@ Ví dụ:
 | J | 2 | 14 |
 | K | 12 | 16 |
 
-Quy tắc greedy đúng:
+The correct greedy rule:
 
-1. **Sắp tăng theo thời gian kết thúc f**.
-2. Chọn hoạt động kết thúc sớm nhất trong các hoạt động còn tương thích với lịch đã chọn.
-3. Sau mỗi lựa chọn, đặt **lastFinish** bằng thời điểm kết thúc của hoạt động mới.
-4. Tiếp tục đến khi không còn hoạt động tương thích.
+1. **Sort ascending by finish time f**.
+2. Select the earliest-finishing activity among those still compatible with the chosen schedule.
+3. After each selection, set **lastFinish** to the finish time of the newly chosen activity.
+4. Continue until no compatible activities remain.
 
-Kết quả trên ví dụ là **[A,D,H,K]**, gồm **4 hoạt động**:
+The result on the example is **[A,D,H,K]**, totaling **4 activities**:
 
 ~~~text
 A: [ 1, 4)
@@ -93,98 +93,98 @@ D:       [ 5, 7)
 H:                [ 8,11)
 K:                         [12,16)
 
-Các mốc kết thúc greedy: 4, 7, 11, 16
+Greedy finish markers: 4, 7, 11, 16
 ~~~
 
-Không phải lúc nào lịch tối ưu cũng duy nhất. Đổi H thành I có thể vẫn chọn được bốn hoạt động; mục tiêu chỉ yêu cầu **số lượng tối đa**.
+An optimal schedule is not always unique. Swapping H for I can still select four activities; the objective only asks for the **maximum count**.
 
-### Vì sao chọn hoạt động kết thúc sớm nhất?
+### Why Choose the Earliest-Finishing Activity?
 
-Sau khi chọn một hoạt động, phần thời gian từ lúc nó kết thúc trở đi là miền mà các hoạt động tiếp theo có thể bắt đầu. Một hoạt động kết thúc **không muộn hơn** để lại **ít nhất cùng nhiều cơ hội** cho phần còn lại.
+After picking an activity, the time from its finish onward is the window where subsequent activities can begin. An activity finishing **no later** leaves **at least as many opportunities** for the remainder.
 
-Điều cần chứng minh chính xác là:
+The exact statement to prove is:
 
-**Sau k lựa chọn, thời gian kết thúc của hoạt động thứ k do greedy chọn không lớn hơn thời gian kết thúc của hoạt động thứ k trong bất kỳ lịch hợp lệ nào có ít nhất k hoạt động.**
+**After k choices, the finish time of the k-th activity chosen by greedy is no greater than the finish time of the k-th activity in any valid schedule having at least k activities.**
 
-Đây là phát biểu “greedy đi trước”, không chỉ là nhận xét cảm tính về thời gian.
+This is the "greedy stays ahead" statement, not merely an intuitive remark about time.
 
-## 4. Chứng minh staying ahead đầy đủ cho chọn hoạt động
+## 4. Full Staying-Ahead Proof for Activity Selection
 
-Đặt lịch greedy theo thứ tự thời gian là:
+Write the greedy schedule in chronological order as:
 
 **G = (g₁,g₂,...,gᵣ)**.
 
-Xét một lịch hợp lệ bất kỳ có m hoạt động, được xếp theo thời gian bắt đầu/diễn ra:
+Consider any valid schedule with m activities, ordered by start/execution time:
 
 **O = (o₁,o₂,...,oₘ)**.
 
-Viết **f(x)** và **s(x)** lần lượt là thời gian kết thúc và bắt đầu. Do mỗi lịch hợp lệ không giao nhau, với j ≥ 2:
+Write **f(x)** and **s(x)** for finish and start times respectively. Since a valid schedule has no overlaps, for j ≥ 2:
 
 **s(oⱼ) ≥ f(oⱼ₋₁)**.
 
-### Mệnh đề bất biến
+### Invariant Statement
 
-Với mọi k từ 1 đến m mà greedy đã có (hoặc sẽ chứng minh có) hoạt động thứ k:
+For every k from 1 to m where greedy already has (or will be proved to have) a k-th activity:
 
 **f(gₖ) ≤ f(oₖ).**
 
-Cần chứng minh đồng thời rằng nếu O có k hoạt động thì greedy **cũng có thể chọn được ít nhất k hoạt động**.
+We must simultaneously prove that if O has k activities, greedy **can also pick at least k activities**.
 
-### Cơ sở k = 1
+### Base Case k = 1
 
-Greedy chọn hoạt động có thời gian kết thúc nhỏ nhất trong toàn bộ tập hoạt động. Vì o₁ cũng là một hoạt động của tập:
+Greedy picks the activity with the smallest finish time in the entire activity set. Since o₁ is also an activity in the set:
 
 **f(g₁) ≤ f(o₁)**.
 
-Nếu O có ít nhất một hoạt động thì greedy không thể dừng ngay trước hoạt động đầu tiên.
+If O has at least one activity, greedy cannot stop before choosing a first activity.
 
-### Bước quy nạp
+### Inductive Step
 
-Giả sử với k−1 đã có:
+Assume for k−1 we have:
 
 **f(gₖ₋₁) ≤ f(oₖ₋₁)**.
 
-Vì lịch O hợp lệ:
+Since schedule O is valid:
 
 **s(oₖ) ≥ f(oₖ₋₁)**.
 
-Kết hợp hai bất đẳng thức:
+Combining both inequalities:
 
 **s(oₖ) ≥ f(oₖ₋₁) ≥ f(gₖ₋₁)**.
 
-Vậy hoạt động **oₖ tương thích với lịch greedy đã chọn đến gₖ₋₁**. Nghĩa là khi greedy chuẩn bị chọn hoạt động thứ k, tập ứng viên **không rỗng**: ít nhất oₖ là một ứng viên tương thích.
+Thus activity **oₖ is compatible with the greedy schedule chosen up through gₖ₋₁**. That means when greedy is ready to choose its k-th activity, the candidate set is **non-empty**: at least oₖ is a compatible candidate.
 
-Greedy luôn chọn hoạt động **kết thúc sớm nhất trong các ứng viên tương thích**, nên:
+Greedy always selects the activity that **finishes earliest among compatible candidates**, so:
 
 **f(gₖ) ≤ f(oₖ)**.
 
-Bất biến tiếp tục đúng. Lưu ý: trong chứng minh này, ta không yêu cầu hoạt động của greedy giống hệt hoạt động của O; ta chỉ so **thời gian kết thúc** sau cùng số lựa chọn.
+The invariant continues to hold. Note: in this proof, greedy's activity need not match O's activity; we only compare **finish times** after the same number of selections.
 
-### Kết luận tối ưu bằng phản chứng
+### Optimality Conclusion by Contradiction
 
-Giả sử greedy chọn r hoạt động và dừng, nhưng tồn tại một lịch hợp lệ O chọn **m > r** hoạt động.
+Suppose greedy picks r activities and stops, yet there exists a valid schedule O picking **m > r** activities.
 
-Từ bất biến tại k=r:
+From the invariant at k=r:
 
 **f(gᵣ) ≤ f(oᵣ)**.
 
-Vì O vẫn có hoạt động oᵣ₊₁:
+Since O still has activity oᵣ₊₁:
 
 **s(oᵣ₊₁) ≥ f(oᵣ) ≥ f(gᵣ)**.
 
-Vậy oᵣ₊₁ **vẫn tương thích với hoạt động cuối cùng của greedy**. Greedy phải còn một hoạt động để chọn, mâu thuẫn với việc nó đã dừng ở r. Do đó không có lịch hợp lệ nào có nhiều hơn r hoạt động: **greedy tối ưu**.
+Therefore oᵣ₊₁ **is still compatible with greedy's last activity**. Greedy would still have an activity to choose, contradicting that it stopped at r. Thus no valid schedule has more than r activities: **greedy is optimal**.
 
-Nếu tập hoạt động rỗng, greedy trả 0; kết luận đúng trực tiếp, không cần đặt g₁.
+If the activity set is empty, greedy returns 0; the conclusion holds directly without invoking g₁.
 
-### Điểm cần nhớ trong chứng minh
+### Key Takeaway in the Proof
 
-Không so số lượng sau cùng ngay từ đầu; ta chứng minh trước một thước đo giúp **mở rộng lời giải**. Đó là thời gian kết thúc của **hoạt động thứ k**. Bất biến làm cho một hoạt động trong lời giải O cũng hợp lệ cho greedy ở bước tương ứng, nhờ vậy greedy **không thể hết lựa chọn sớm hơn** một lịch khác có nhiều hoạt động hơn.
+We do not compare final counts from the outset; we first prove a metric that enables **extending the solution**. That metric is the finish time of the **k-th activity**. The invariant guarantees an activity from solution O is also valid for greedy at the matching step, ensuring greedy **cannot run out of options sooner** than another schedule with more activities.
 
-## 5. Những quy tắc tham lam sai cho bài chọn hoạt động
+## 5. Flawed Greedy Rules for Activity Selection
 
-Chỉ vì một quy tắc có vẻ hợp lý không có nghĩa nó tạo được bất biến staying ahead.
+Just because a rule looks plausible does not mean it produces a staying-ahead invariant.
 
-Xét bốn khoảng:
+Consider four intervals:
 
 ~~~text
 X = [0,10)
@@ -193,18 +193,18 @@ Z = [2, 3)
 W = [3, 4)
 ~~~
 
-Nếu chọn **hoạt động bắt đầu sớm nhất**, ta lấy X và không chọn được Y,Z,W: chỉ **1 hoạt động**. Nhưng chọn Y,Z,W được **3 hoạt động**.
+If we pick the **earliest-starting** activity, we take X and cannot take Y, Z, W: only **1 activity**. Yet picking Y, Z, W yields **3 activities**.
 
-Vì sao thử chứng minh staying ahead cho “bắt đầu sớm nhất” thất bại? Bắt đầu sớm **không bảo đảm kết thúc sớm** và không bảo đảm còn nhiều cơ hội về sau. Không có bước suy luận hợp lệ từ **s(gₖ) ≤ s(oₖ)** sang “oₖ₊₁ sẽ tương thích với greedy”.
+Why does attempting a staying-ahead proof for "earliest start" fail? Starting early **does not guarantee finishing early** and does not guarantee remaining opportunities afterward. There is no valid inference from **s(gₖ) ≤ s(oₖ)** to "oₖ₊₁ will be compatible with greedy."
 
-Các quy tắc khác cũng cần xem xét bằng phản ví dụ:
+Other rules should also be tested with counterexamples:
 
-- Chọn **khoảng dài nhất** trước có thể khóa nhiều khoảng ngắn.
-- Chọn **khoảng ngắn nhất** không phải luôn tối ưu về số lượng nếu vị trí của khoảng ngắn làm cản các lựa chọn tiếp theo.
-- Chọn hoạt động **có trọng số lớn nhất** không giải được bài chọn số lượng tối đa theo cùng chứng minh.
-- Nếu mục tiêu đổi thành **tổng trọng số lớn nhất**, earliest-finish greedy cũng không còn bảo đảm tối ưu.
+- Choosing the **longest interval** first can block many short intervals.
+- Choosing the **shortest interval** is not always count-optimal if the short interval's position blocks subsequent choices.
+- Choosing the **highest-weight** activity does not solve maximum activity count under the same proof.
+- If the objective changes to **maximum total weight**, earliest-finish greedy also stops guaranteeing optimality.
 
-Ví dụ trọng số:
+Weighted example:
 
 ~~~text
 A = [0,2), weight = 1
@@ -212,17 +212,17 @@ B = [2,4), weight = 1
 C = [0,4), weight = 100
 ~~~
 
-Greedy kết thúc sớm chọn A rồi B: tổng trọng số **2**. Lời giải tối ưu cho **tổng trọng số** lại chọn C: **100**. Bất biến “kết thúc sớm hơn” chỉ chứng minh được mục tiêu **số lượng**, không phải tự động chứng minh mọi mục tiêu khác.
+Earliest-finish greedy picks A then B: total weight **2**. The optimal solution for **total weight** picks C: **100**. The "finishes earlier" invariant only proves the **count** objective, not automatically every other objective.
 
-## 6. Ví dụ B — Chọn ít đoạn nhất để phủ [0,T]
+## 6. Example B — Choosing the Fewest Segments to Cover [0,T]
 
-Cho một tập các đoạn liên tục **[lᵢ,rᵢ]** với **lᵢ < rᵢ**. Có thể chọn nhiều đoạn; các đoạn được phép **chồng lấn hoặc tiếp giáp**. Cần chọn **ít đoạn nhất** sao cho hợp của những đoạn đã chọn phủ toàn bộ đoạn đích **[0,T]**, với **T ≥ 0**.
+Given a set of continuous segments **[lᵢ,rᵢ]** with **lᵢ < rᵢ**. Multiple segments may be selected; segments are allowed to **overlap or touch**. We need to choose the **fewest segments** whose union covers the entire target interval **[0,T]**, with **T ≥ 0**.
 
-Khác với bài chọn hoạt động, ở đây hai đoạn chồng nhau **không bị cấm**; trái lại, giao nhau có thể giúp mở rộng miền phủ liên tục.
+Unlike activity selection, overlapping segments are **not forbidden** here; on the contrary, overlap can help extend continuous coverage.
 
-Ví dụ T = 10:
+Example T = 10:
 
-| Đoạn | Trái | Phải |
+| Segment | Left | Right |
 | --- | ---: | ---: |
 | P | 0 | 4 |
 | Q | 0 | 2 |
@@ -232,116 +232,116 @@ Ví dụ T = 10:
 | U | 8 | 11 |
 | V | 1 | 3 |
 
-Một cách chọn là **P → S → U**:
+One valid choice is **P → S → U**:
 
 ~~~text
-Bắt đầu: đã phủ tới 0
-Chọn P [0,4]:  đã phủ tới 4
-Chọn S [4,8]:  đã phủ tới 8
-Chọn U [8,11]: đã phủ tới 11 >= T=10
+Start: covered up to 0
+Pick P [0,4]:  covered up to 4
+Pick S [4,8]:  covered up to 8
+Pick U [8,11]: covered up to 11 >= T=10
 
-Kết quả: dùng 3 đoạn.
+Result: uses 3 segments.
 ~~~
 
-Quy tắc greedy:
+Greedy rule:
 
-1. Gọi **reach** là ranh giới phải của phần đích **[0,reach]** đã phủ liên tục.
-2. Trong mọi đoạn có **l ≤ reach** và **r > reach**, chọn đoạn có **r lớn nhất**.
-3. Cập nhật **reach = r** của đoạn vừa chọn.
-4. Lặp đến khi **reach ≥ T**; nếu không có đoạn nào mở rộng reach thì **không thể phủ [0,T]**.
+1. Let **reach** be the right boundary of the continuously covered target prefix **[0,reach]**.
+2. Among all segments with **l ≤ reach** and **r > reach**, pick the segment with the **largest r**.
+3. Update **reach = r** of the chosen segment.
+4. Repeat until **reach ≥ T**; if no segment can extend reach, **covering [0,T] is impossible**.
 
-Có thể sắp các đoạn theo l tăng dần, dùng con trỏ để quét mỗi đoạn tối đa một lần. Các đoạn đã xem nhưng không chọn **không thể trở thành lựa chọn tốt hơn về sau** nếu r của chúng không vượt reach đã đạt.
+One can sort segments by l ascending and use a pointer to scan each segment at most once. Segments already seen and not picked **cannot become better choices later** if their r does not exceed the reach already attained.
 
-### Tại sao chọn r lớn nhất, không chọn chiều dài đoạn lớn nhất?
+### Why Pick Largest r, Not Largest Segment Length?
 
-Lợi thế của bài phủ là **vươn xa nhất về bên phải trong khi không để lại lỗ hổng**, chứ không phải chiều dài tuyệt đối r−l.
+The advantage in covering is **reaching farthest to the right without leaving gaps**, not absolute length r−l.
 
-Ví dụ T=10, có các đoạn:
+Example T=10, with segments:
 
 ~~~text
-A = [-100,1]  (dài 101)
-B = [0,4]     (dài 4)
-C = [3,10]    (dài 7)
+A = [-100,1]  (length 101)
+B = [0,4]     (length 4)
+C = [3,10]    (length 7)
 ~~~
 
-Tại reach=0, nếu chọn đoạn **dài nhất** trong các đoạn bắt đầu trước reach, ta chọn A và chỉ vươn tới 1; sau đó còn cần B rồi C: **3 đoạn**. Nếu chọn **r lớn nhất**, lấy B (reach=4) rồi C (reach=10): chỉ **2 đoạn**.
+At reach=0, picking the **longest** segment starting at or before reach chooses A and only reaches 1; then B and C are still needed: **3 segments**. Picking **largest r** takes B (reach=4) then C (reach=10): only **2 segments**.
 
-Đây là một phản ví dụ cho lựa chọn “dài nhất”, đồng thời làm rõ tại sao thước đo đúng phải là **tọa độ phủ xa nhất sau k đoạn**.
+This is a counterexample to "longest segment," clarifying why the right measure is the **farthest covered coordinate after k segments**.
 
-## 7. Chứng minh staying ahead cho phủ đoạn tối thiểu
+## 7. Staying-Ahead Proof for Minimum Segment Cover
 
-Xét thuật toán greedy tạo các ranh giới:
+Consider the greedy algorithm producing boundaries:
 
 **G₀ = 0, G₁, G₂, ...**,
 
-trong đó Gₖ là vị trí xa nhất đã được greedy phủ liên tục sau k lựa chọn. Mỗi lựa chọn phải mở rộng reach, nên Gₖ > Gₖ₋₁ trong khi chưa phủ đủ T.
+where Gₖ is the farthest position continuously covered by greedy after k selections. Every selection must extend reach, so Gₖ > Gₖ₋₁ while T is not yet covered.
 
-Xét một phương án hợp lệ bất kỳ chọn các đoạn theo một **chuỗi phủ liên tục từ 0**; gọi O₀=0 và Oₖ là ranh giới phải đã phủ sau k đoạn. Mọi lời giải phủ [0,T] bằng m đoạn đều có thể sắp xếp/chọn ra một chuỗi không có lỗ hổng, dùng **không quá m đoạn**; các đoạn dư không cần cho phép chứng minh.
+Consider any valid plan selecting segments as a **continuous covering chain from 0**; let O₀=0 and Oₖ be the right boundary covered after k segments. Every solution covering [0,T] in m segments can be ordered/pruned into a gapless chain using **at most m segments**; redundant segments are not needed for the proof.
 
-### Bất biến
+### Invariant
 
-Với mọi k mà phương án so sánh đã có k bước hữu ích:
+For every k where the competing plan has made k useful steps:
 
 **Gₖ ≥ Oₖ.**
 
-Nói cách khác, **với cùng số đoạn**, greedy phủ đến ít nhất vị trí mà đối thủ đạt được.
+In other words, **with the same number of segments**, greedy covers at least as far as the adversary achieves.
 
-### Cơ sở
+### Base Case
 
-Tại k=0, cả hai bắt đầu tại **0**, nên G₀=O₀.
+At k=0, both start at **0**, so G₀=O₀.
 
-Ở bước đầu, mọi đoạn mở rộng từ 0 phải có l≤0 và r>0. Greedy chọn r lớn nhất trong tập ấy, nên G₁ ≥ O₁ nếu đối thủ chọn được một đoạn hữu ích.
+At the first step, any segment extending from 0 must have l≤0 and r>0. Greedy picks the largest r in that set, so G₁ ≥ O₁ if the adversary picks any useful segment.
 
-### Bước quy nạp
+### Inductive Step
 
-Giả sử **Gₖ₋₁ ≥ Oₖ₋₁**.
+Assume **Gₖ₋₁ ≥ Oₖ₋₁**.
 
-Đoạn thứ k của phương án đối thủ phải có **lₖ ≤ Oₖ₋₁**, để không tạo lỗ hổng, và nó đạt ít nhất Oₖ về phía phải. Vì:
+The k-th segment of the adversary's plan must have **lₖ ≤ Oₖ₋₁**, to avoid leaving a gap, and it reaches at least Oₖ on the right. Because:
 
 **lₖ ≤ Oₖ₋₁ ≤ Gₖ₋₁**,
 
-đoạn này **có điểm bắt đầu nằm trước hoặc tại ranh giới mà greedy đã phủ**.
+this segment **starts at or before the boundary greedy has already covered**.
 
-Nếu đoạn của đối thủ có rₖ > Gₖ₋₁, nó là một ứng viên hợp lệ có thể mở rộng reach của greedy, và greedy chọn đoạn có đầu phải **xa nhất**, nên:
+If the adversary's segment has rₖ > Gₖ₋₁, it is a valid candidate that can extend greedy's reach, and greedy picks the segment with the **farthest right endpoint**, so:
 
 **Gₖ ≥ rₖ ≥ Oₖ**.
 
-Nếu rₖ ≤ Gₖ₋₁, greedy đã đi xa hơn hoặc bằng đoạn ấy **trước cả bước k**. Không cần chọn đúng đoạn đó; bất biến vẫn được duy trì với những bước greedy tiếp theo. Nếu greedy đã đạt T thì đã hoàn thành và không cần xét thêm.
+If rₖ ≤ Gₖ₋₁, greedy has already gone at least as far as that segment **before step k**. Greedy does not need to pick that specific segment; the invariant still holds with greedy's subsequent steps. If greedy has already reached T, it has finished and needs no further steps.
 
-Cài đặt quét theo đầu trái có thể đã bỏ qua một đoạn đối thủ ở bước trước. Đoạn bị bỏ qua chỉ bị loại vì đầu phải của nó không vượt được reach greedy khi đó; vì reach không giảm, nó cũng không thể giúp mở rộng reach trong bước hiện tại. Do đó việc dùng con trỏ quét một chiều không phá tính đúng đắn.
+A left-sorted scan implementation might have skipped an adversary's segment at an earlier step. A skipped segment was discarded only because its right endpoint did not surpass greedy's reach at that time; since reach never decreases, it still cannot help extend reach at the current step. Therefore a one-way scan pointer does not break correctness.
 
-### Kết luận
+### Conclusion
 
-Nếu có lời giải phủ được [0,T] bằng m đoạn, từ bất biến greedy đạt **Gₘ ≥ Oₘ ≥ T** sau **không quá m** bước. Vậy greedy cũng phủ được [0,T] với không quá m đoạn. Chọn phương án đối thủ là tối ưu, ta suy ra greedy dùng **số đoạn tối thiểu**.
+If a solution covers [0,T] in m segments, by the invariant greedy reaches **Gₘ ≥ Oₘ ≥ T** in **at most m** steps. Thus greedy also covers [0,T] using at most m segments. Choosing an optimal plan as the adversary implies greedy uses the **minimum number of segments**.
 
-Ngược lại, nếu greedy đứng ở reach<T mà không còn đoạn nào có l≤reach và r>reach, mọi phương án phủ liên tục đến xa hơn reach đều phải có một đoạn vượt qua điểm reach. Không tồn tại đoạn như vậy, nên bài toán **vô nghiệm**.
+Conversely, if greedy stalls at reach<T with no segment having l≤reach and r>reach, any plan covering continuously beyond reach must contain some segment crossing the point reach. No such segment exists, so the problem has **no solution**.
 
-Đối với **T=0**, đoạn đích là một điểm và theo quy ước bài học cần **0 đoạn**; nếu đề quy định phải có một khoảng chứa điểm 0 thì đây sẽ là **một bài toán khác** và phải xử lý riêng.
+For **T=0**, the target segment is a single point and by this lesson's convention requires **0 segments**; if a problem insists on having an interval containing point 0, that is **a different problem** and must be handled separately.
 
-## 8. Đặt cạnh nhau: vì sao hai bài cần hai bất biến khác nhau?
+## 8. Side-by-Side: Why the Two Problems Need Different Invariants
 
-| Tiêu chí | Chọn hoạt động không giao nhau | Phủ [0,T] bằng ít đoạn |
+| Criterion | Maximum non-overlapping activities | Cover [0,T] with fewest segments |
 | --- | --- | --- |
-| Ràng buộc | Các khoảng được chọn không giao nhau | Các đoạn phải phủ liên tục, được chồng lấn |
-| Mục tiêu | Tối đa số hoạt động | Tối thiểu số đoạn |
-| Quy tắc greedy | Chọn hoạt động **kết thúc sớm nhất** còn tương thích | Chọn đoạn **vươn phải xa nhất** từ ranh giới đã phủ |
-| Trạng thái tiến độ | finish sau k hoạt động | reach sau k đoạn |
-| Bất biến | Gₖ.finish **≤** Oₖ.finish | Gₖ.reach **≥** Oₖ.reach |
-| Cầu nối quy nạp | Hoạt động thứ k của O cũng tương thích với greedy | Đoạn tiếp theo của O cũng bắt đầu không quá reach greedy |
-| Kết luận | Greedy không thể dừng trước một lịch có nhiều hoạt động hơn | Greedy đạt đích không muộn hơn một lời giải dùng nhiều đoạn |
-| Thời gian điển hình | O(n log n) vì sắp theo finish | O(n log n) vì sắp theo left |
+| Constraint | Chosen intervals do not intersect | Segments must cover continuously, overlap allowed |
+| Objective | Maximize count of activities | Minimize count of segments |
+| Greedy rule | Pick **earliest-finishing** compatible activity | Pick segment **reaching farthest right** from covered boundary |
+| Progress state | finish after k activities | reach after k segments |
+| Invariant | Gₖ.finish **≤** Oₖ.finish | Gₖ.reach **≥** Oₖ.reach |
+| Inductive bridge | O's k-th activity is also compatible with greedy | O's next segment also starts no farther than greedy's reach |
+| Conclusion | Greedy cannot stop earlier than a schedule with more activities | Greedy reaches target no later than a solution using more segments |
+| Typical time | O(n log n) due to sorting by finish | O(n log n) due to sorting by left |
 
-Một thước đo chỉ hữu ích nếu nó đảm bảo được **tập lựa chọn cho tương lai**. Với chọn hoạt động, finish nhỏ tốt; với phủ, reach lớn tốt. Đừng mặc định “lợi thế” luôn tương ứng với số lớn hơn.
+A measure is useful only if it guarantees **the candidate set for the future**. For activity selection, smaller finish is better; for covering, larger reach is better. Never assume "ahead" always corresponds to a larger number.
 
-## 9. Java 17+: hai thuật toán tham lam chạy độc lập
+## 9. Java 17+: Two Independent Greedy Algorithms
 
-Chương trình minh họa cả hai bài và cố ý dùng tên lớp/record riêng để phân biệt:
+The program demonstrates both problems and intentionally uses distinct record/class names to tell them apart:
 
-- **Activity** có khoảng nửa mở **[start,end)**, tương thích khi hoạt động sau bắt đầu **≥** end của hoạt động trước.
-- **Segment** mô tả đoạn đóng liên tục **[left,right]**, dùng để phủ [0,target] bằng số đoạn ít nhất.
-- Danh sách đầu vào **không bị sắp xếp trực tiếp**; chương trình tạo bản sao rồi sort.
-- Trường hợp **không thể phủ** trả **Optional.empty()**, khác với **Optional.of(List.of())** khi target=0.
-- Kiểm tra mỗi khoảng có độ dài dương; thuật toán không tự diễn giải khoảng có đầu cuối ngược chiều.
+- **Activity** has a half-open interval **[start,end)**, compatible when the next activity starts **≥** the previous one's end.
+- **Segment** represents a closed continuous segment **[left,right]**, used to cover [0,target] with the fewest segments.
+- The input list is **not sorted in place**; the program makes a copy before sorting.
+- The **impossible-to-cover** case returns **Optional.empty()**, distinct from **Optional.of(List.of())** when target=0.
+- Validates that every interval has positive length; the algorithm does not interpret intervals with reversed endpoints.
 
 ~~~java
 import java.util.ArrayList;
@@ -418,7 +418,7 @@ public class GreedyStaysAheadDemo {
             Segment best = null;
             int newReach = reach;
 
-            // Mỗi đoạn chỉ được quét một lần.
+            // Each segment is scanned at most once.
             while (index < sorted.size()
                     && sorted.get(index).left() <= reach) {
                 Segment candidate = sorted.get(index++);
@@ -428,7 +428,7 @@ public class GreedyStaysAheadDemo {
                 }
             }
 
-            // Không có đoạn bắt đầu kịp và mở rộng được reach.
+            // No segment starts in time and extends reach.
             if (best == null) {
                 return Optional.empty();
             }
@@ -495,14 +495,14 @@ public class GreedyStaysAheadDemo {
 }
 ~~~
 
-Lưu đúng tên **GreedyStaysAheadDemo.java**. Biên dịch và chạy bằng JDK 17 trở lên:
+Save with exact name **GreedyStaysAheadDemo.java**. Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac GreedyStaysAheadDemo.java
 java GreedyStaysAheadDemo
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 Scheduling: [A, D, H, K]
@@ -512,242 +512,242 @@ Gap [0,6]: impossible
 Empty target: []
 ~~~
 
-### Phân tích cài đặt và độ phức tạp
+### Implementation and Complexity Analysis
 
-**Chọn hoạt động:**
+**Activity selection:**
 
-- Sort tăng theo end, sau đó theo start và id để kết quả có thể tái lập khi có hòa: **O(n log n)** thời gian thông thường.
-- Duyệt n hoạt động một lần, mỗi hoạt động chỉ kiểm tra start ≥ lastEnd: **O(n)**.
-- Tổng thời gian: **O(n log n)**; nếu dữ liệu đã sắp theo end và được tin cậy theo đúng quy tắc, phần chọn riêng chỉ O(n).
-- Bộ nhớ phụ có thể **O(n)** cho bản sao, kết quả và không gian sort; chương trình không tự sửa danh sách đầu vào.
-- Nếu không có hoạt động nào, trả danh sách rỗng, tức số hoạt động tối ưu bằng 0.
+- Sorting ascending by end, then start and id for reproducible output on ties: **O(n log n)** time typically.
+- Scanning n activities once, each checking only start ≥ lastEnd: **O(n)**.
+- Total time: **O(n log n)**; if input is already trusted to be sorted by end, the selection part alone is O(n).
+- Auxiliary space can be **O(n)** for the copy, output, and sort space; the program does not mutate the input list.
+- If there are no activities, returns an empty list, meaning optimal count is 0.
 
-**Phủ [0,target]:**
+**Covering [0,target]:**
 
-- Sort tăng theo left: **O(n log n)**.
-- Chỉ số index đi tới trước và không lùi; mỗi đoạn được xét nhiều nhất một lần trong vòng while bên trong: **O(n)** tổng cho bước quét.
-- Số lần chọn không vượt n nếu mỗi lựa chọn phải mở rộng reach.
-- Tổng thời gian: **O(n log n)**; bộ nhớ phụ **O(n)** cho bản sao và kết quả.
-- Một đoạn chỉ có thể được chọn nếu nó bắt đầu **không sau reach hiện tại** và có điểm phải **lớn hơn reach**. Nếu không có, kết quả là **vô nghiệm**.
-- Khi target=0, theo quy ước trong chương trình không cần đoạn nào; trả danh sách rỗng **thành công**, khác với trường hợp vô nghiệm.
+- Sorting ascending by left: **O(n log n)**.
+- Index `index` advances monotonically without backing up; each segment is inspected at most once in the inner while loop: **O(n)** total for the scan step.
+- Number of selections cannot exceed n since each choice must extend reach.
+- Total time: **O(n log n)**; auxiliary space **O(n)** for the copy and result.
+- A segment can be picked only if it starts **no later than current reach** and has a right endpoint **greater than reach**. Otherwise, the result is **impossible**.
+- When target=0, by the program's convention no segment is needed; returns a **successful** empty list, distinct from the impossible case.
 
-**Các lựa chọn hòa:** Nếu hai hoạt động cùng end, chọn hoạt động nào theo quy tắc so sánh phụ không làm thay đổi **số lượng tối ưu**. Nếu hai đoạn phủ có cùng right, chọn một trong hai không thay đổi **reach** đạt được tại bước đó; các trường phụ chỉ để đầu ra ổn định.
+**Tied choices:** If two activities share the same end, picking either via the secondary comparison rule does not change the **optimal count**. If two covering segments share the same right, picking either does not change the **reach** achieved at that step; secondary fields only keep output deterministic.
 
-## 10. Phân tích một lượt chạy của hai thuật toán
+## 10. Step-by-Step Trace of Both Algorithms
 
-### Chọn hoạt động
+### Activity Selection
 
-Với bảng hoạt động ở mục 3, sau khi sort theo end:
+With the activity table from Section 3, after sorting by end:
 
 ~~~text
 A(1,4), B(3,5), C(0,6), D(5,7), E(3,9),
 F(5,9), G(6,10), H(8,11), I(8,12), J(2,14), K(12,16)
 ~~~
 
-Các thay đổi lastEnd:
+Updates to lastEnd:
 
-| Hoạt động | Quyết định | Giải thích | lastEnd |
+| Activity | Decision | Explanation | lastEnd |
 | --- | --- | --- | ---: |
-| A [1,4) | Chọn | Lịch còn trống | 4 |
-| B [3,5) | Bỏ | 3 < 4 | 4 |
-| C [0,6) | Bỏ | 0 < 4 | 4 |
-| D [5,7) | Chọn | 5 ≥ 4 | 7 |
-| E [3,9) | Bỏ | 3 < 7 | 7 |
-| F [5,9) | Bỏ | 5 < 7 | 7 |
-| G [6,10) | Bỏ | 6 < 7 | 7 |
-| H [8,11) | Chọn | 8 ≥ 7 | 11 |
-| I [8,12) | Bỏ | 8 < 11 | 11 |
-| J [2,14) | Bỏ | 2 < 11 | 11 |
-| K [12,16) | Chọn | 12 ≥ 11 | 16 |
+| A [1,4) | Select | Schedule is empty | 4 |
+| B [3,5) | Skip | 3 < 4 | 4 |
+| C [0,6) | Skip | 0 < 4 | 4 |
+| D [5,7) | Select | 5 ≥ 4 | 7 |
+| E [3,9) | Skip | 3 < 7 | 7 |
+| F [5,9) | Skip | 5 < 7 | 7 |
+| G [6,10) | Skip | 6 < 7 | 7 |
+| H [8,11) | Select | 8 ≥ 7 | 11 |
+| I [8,12) | Skip | 8 < 11 | 11 |
+| J [2,14) | Skip | 2 < 11 | 11 |
+| K [12,16) | Select | 12 ≥ 11 | 16 |
 
-Những quyết định bỏ không có nghĩa hoạt động bị loại vì “kém chất lượng tuyệt đối”. Chúng bị loại vì **không tương thích với lịch đã chọn**; tính tối ưu của việc chọn lịch trước đó đã được chứng minh bằng bất biến kết thúc sớm.
+Skipped decisions do not mean the activity was rejected for "poor absolute quality." They were rejected because they are **incompatible with the selected schedule**; the optimality of choosing the earlier schedule has been proved via the earliest-finish invariant.
 
-### Phủ đoạn
+### Segment Cover
 
-Với các đoạn P...V ở mục 6:
+With segments P...V from Section 6:
 
-| Lượt | Reach trước | Các đoạn có thể mở rộng | Chọn | Reach sau |
+| Step | Reach before | Segments able to extend | Chosen | Reach after |
 | ---: | ---: | --- | --- | ---: |
 | 1 | 0 | P [0,4], Q [0,2] | P | 4 |
-| 2 | 4 | R [2,7], S [4,8] (V [1,3] không mở rộng) | S | 8 |
+| 2 | 4 | R [2,7], S [4,8] (V [1,3] does not extend) | S | 8 |
 | 3 | 8 | T [7,10], U [8,11] | U | 11 |
 
-Đã phủ tới 11 ≥ 10 nên dừng. **Không bắt buộc điểm phải cuối cùng bằng đúng T**; vượt T vẫn được, vì mục tiêu là phủ hết [0,T].
+Covered up to 11 ≥ 10 so it stops. **The final right endpoint need not equal T exactly**; overshooting T is fine since the goal is to cover all of [0,T].
 
-Với X=[0,2] và Y=[3,6], sau X chỉ đạt reach=2, nhưng Y bắt đầu tại 3>2. Có **khoảng trống (2,3)** nên không thể phủ liên tục [0,6]. Thuật toán phải báo vô nghiệm, không được chọn Y rồi xem [0,6] đã phủ xong.
+With X=[0,2] and Y=[3,6], after X we reach only 2, while Y starts at 3>2. There is a **gap (2,3)** so [0,6] cannot be continuously covered. The algorithm must report impossible, not pick Y and treat [0,6] as covered.
 
-## 11. Staying ahead khác gì với chứng minh trao đổi?
+## 11. How Does Staying Ahead Differ from an Exchange Argument?
 
-Hai kỹ thuật thường chứng minh tính đúng của cùng một greedy nhưng đi theo cách khác nhau.
+Both techniques often prove correctness for the same greedy algorithm but take different routes.
 
-### Staying ahead
+### Staying Ahead
 
-So sánh **đại lượng của tiền tố** greedy với một phương án khả thi bất kỳ:
+Compares a **prefix metric** of greedy against an arbitrary feasible solution:
 
 ~~~text
-G_1 không kém O_1
-G_2 không kém O_2
+G_1 is no worse than O_1
+G_2 is no worse than O_2
 ...
-G_k không kém O_k
-=> không có phương án nào vượt được greedy ở mục tiêu cuối.
+G_k is no worse than O_k
+=> no plan can surpass greedy on the final objective.
 ~~~
 
-Điểm mạnh là có thể chứng minh bằng **bất biến định lượng**, không phải dựng một lời giải tối ưu mới.
+Its strength is proving via a **quantitative invariant**, without needing to construct a modified optimal solution.
 
-### Exchange argument (lập luận trao đổi)
+### Exchange Argument
 
-Bắt đầu từ một lời giải tối ưu O. Nếu lựa chọn đầu tiên của O khác greedy, thay một phần của O bằng lựa chọn của greedy sao cho:
+Starts from an optimal solution O. If O's first choice differs from greedy, replace part of O with greedy's choice so that:
 
-1. Lời giải vẫn **khả thi**.
-2. Giá trị mục tiêu **không tệ hơn**.
-3. Có thể tiếp tục chỉnh O để nó chia sẻ những lựa chọn đầu với greedy.
+1. The solution remains **feasible**.
+2. The objective value is **no worse**.
+3. We can continue adjusting O so it shares initial choices with greedy.
 
-Kết luận tồn tại một lời giải tối ưu bắt đầu bằng lựa chọn greedy, sau đó áp dụng lại cho bài toán còn lại.
+Conclude there exists an optimal solution starting with greedy's choice, then reapply to the remaining subproblem.
 
-Ví dụ chọn hoạt động: nếu O bắt đầu bằng o₁, đổi thành hoạt động g₁ kết thúc sớm nhất. Vì f(g₁)≤f(o₁), mọi hoạt động sau o₁ trong O vẫn có thể theo sau g₁. Số hoạt động không giảm. Đây là một chứng minh bằng trao đổi; còn staying ahead không yêu cầu thay đổi O, chỉ so f(gₖ) với f(oₖ).
+Activity selection example: if O starts with o₁, swap it for the earliest-finishing activity g₁. Since f(g₁)≤f(o₁), every activity after o₁ in O can still follow g₁. Activity count does not decrease. That is an exchange proof; stays ahead does not require modifying O, only comparing f(gₖ) against f(oₖ).
 
-### Khi nào chọn kỹ thuật nào?
+### When to Choose Which Technique?
 
-- Có thước đo tiền tố rõ ràng và dễ chứng minh bằng quy nạp → **staying ahead**.
-- Dễ thay lựa chọn của một lời giải tối ưu mà không giảm chất lượng → **exchange**.
-- Có thể tách bài toán còn lại thành một bài cùng dạng sau mỗi lựa chọn → cần kết hợp **greedy-choice property** và **optimal substructure**.
-- Không tìm được bất biến hoặc phép trao đổi hợp lệ → phải kiểm tra lại chiến lược greedy; không nên “ép” một chứng minh.
+- Clear prefix measure and easy induction proof → **staying ahead**.
+- Easy to swap a choice in an optimal solution without degrading quality → **exchange**.
+- Remaining problem splits into the same type after each choice → combine **greedy-choice property** and **optimal substructure**.
+- Cannot find a valid invariant or exchange → re-examine the greedy strategy; never "force" a proof.
 
-Hai kỹ thuật là công cụ **chứng minh**, không phải thuật toán thay thế cho thao tác lựa chọn.
+Both techniques are **proof tools**, not algorithms replacing the selection operation.
 
-## 12. Những sai lầm logic thường gặp khi viết chứng minh
+## 12. Common Logical Mistakes When Writing Proofs
 
-1. **Chỉ nói “chọn cục bộ tốt nhất nên toàn cục tốt nhất”.** Đây là mô tả greedy, chưa phải chứng minh.
-2. **Chọn sai thước đo lợi thế.** Bắt đầu sớm không đồng nghĩa kết thúc sớm; đoạn dài không đồng nghĩa vươn phải xa.
-3. **Không so cùng số bước.** Muốn chứng minh duy trì lợi thế phải xác định “bước k” tương đương trong hai phương án.
-4. **Bỏ qua tính hợp lệ của ứng viên đối thủ.** Bước quy nạp phải chỉ ra lựa chọn thứ k của đối thủ không bị ràng buộc greedy loại mất, hoặc greedy đã có tiến độ tốt hơn.
-5. **Không phát biểu điều kiện cơ sở.** Tập rỗng, không có hoạt động thứ nhất hoặc target=0 phải xử lý riêng.
-6. **Chỉ chứng minh một phép bất đẳng thức nhưng không suy ra mục tiêu cuối.** Bất biến chưa đủ nếu thiếu phần kết luận tối ưu hoặc phản chứng.
-7. **Áp dụng chứng minh số lượng cho mục tiêu tổng trọng số.** Thay objective có thể làm greedy cũ sai ngay.
-8. **Nhầm thời gian đóng và nửa mở.** Với [s,f), hoạt động bắt đầu tại f của hoạt động trước là tương thích. Với khoảng thời gian đóng hay quy tắc khác, phải điều chỉnh điều kiện.
-9. **Tưởng mọi đoạn phủ có thể chọn độc lập.** Không được để lại lỗ hổng rồi “nhảy” đến đoạn ở xa hơn.
-10. **Bỏ qua cách các đoạn đã xét được loại.** Khi quét theo left, cần hiểu vì sao đoạn cũ không mở rộng reach sẽ không hữu ích về sau.
-11. **Dùng trạng thái tiến độ không đủ thông tin.** Nếu hai trạng thái có cùng chỉ số nhưng năng lực tương lai khác nhau, phải bổ sung đại lượng so sánh.
-12. **Cho rằng lập luận đúng cho dữ liệu có trọng số, có thời gian chờ hay tài nguyên phụ.** Các ràng buộc mới có thể phá bước quy nạp; cần chứng minh lại.
-13. **Không xử lý hòa và tính xác định của đầu ra.** Nhiều phương án có cùng kết thúc hoặc reach có thể đều tối ưu; nếu cần một lịch cụ thể, đặt quy tắc phá hòa nhất quán.
-14. **Bỏ qua hành vi của thuật toán khi vô nghiệm.** Với bài phủ, không có đoạn mở rộng reach phải trả thất bại thay vì đưa ra danh sách chưa phủ đủ.
+1. **Merely saying "pick locally best so globally best."** That describes greedy, not a proof.
+2. **Picking the wrong advantage metric.** Starting early does not mean finishing early; a long segment does not mean reaching far right.
+3. **Failing to compare at the same step count.** To prove staying ahead, you must identify the equivalent "step k" across both plans.
+4. **Omitting validity of the adversary's candidate.** The inductive step must show the adversary's k-th choice is not ruled out by greedy's constraints, or that greedy already has better progress.
+5. **Omitting base cases.** Empty sets, no first activity, or target=0 must be handled explicitly.
+6. **Proving an inequality without deducing the final objective.** An invariant alone is incomplete without the optimality conclusion or contradiction.
+7. **Applying a count proof to a total-weight objective.** Changing the objective can immediately break the old greedy rule.
+8. **Confusing closed and half-open intervals.** With [s,f), an activity starting at f of the previous one is compatible. With closed intervals or other rules, the condition must be adjusted.
+9. **Assuming covering segments can be picked independently.** One cannot leave a gap and "jump" to a segment farther out.
+10. **Ignoring how scanned segments are discarded.** When scanning by left, you must understand why an old segment failing to extend reach cannot become useful later.
+11. **Using a progress state with insufficient information.** If two states share the same index yet differ in future capability, additional comparison quantities are needed.
+12. **Assuming the argument holds with weights, waiting times, or extra resources.** New constraints can break the inductive step; re-prove from scratch.
+13. **Ignoring ties and output determinism.** Multiple plans sharing the same finish or reach can all be optimal; if a specific schedule is needed, set consistent tie-breakers.
+14. **Ignoring algorithm behavior when infeasible.** In covering, having no segment extend reach must return failure rather than a partially covered list.
 
-## 13. Khi staying ahead không chứng minh được: bài đổi tiền
+## 13. When Staying Ahead Cannot Prove It: Coin Change
 
-Xét các mệnh giá **{1,3,4}** và số tiền cần đổi **6**, mục tiêu dùng **ít đồng nhất** (số tờ/đồng ít nhất).
+Consider denominations **{1,3,4}** and target amount **6**, aiming for the **fewest coins**.
 
-Greedy chọn mệnh giá lớn nhất không vượt tiền còn lại:
+Greedy picks the largest denomination not exceeding remaining money:
 
 ~~~text
-6 -> chọn 4, còn 2
-2 -> chọn 1, còn 1
-1 -> chọn 1, còn 0
+6 -> pick 4, 2 left
+2 -> pick 1, 1 left
+1 -> pick 1, 0 left
 
-Greedy: [4,1,1] = 3 đồng.
+Greedy: [4,1,1] = 3 coins.
 ~~~
 
-Nhưng phương án **[3,3]** dùng **2 đồng**, tốt hơn.
+However, plan **[3,3]** uses **2 coins**, which is better.
 
-Nếu chọn thước đo “tiền còn lại sau k đồng”, greedy sau đồng đầu còn 2, trong khi phương án tối ưu sau đồng đầu còn 3; greedy có vẻ **đang đi trước** về số tiền đã trả. Tuy nhiên, từ “tiền còn ít hơn” không suy ra “số đồng còn cần ít hơn”, vì khả năng tạo số dư tùy thuộc tập mệnh giá. Bước quy nạp không hợp lệ.
+If we chose "remaining money after k coins" as the metric, greedy has 2 left after the first coin while the optimal plan has 3 left; greedy appears to be **ahead** in money paid. Yet "less money remaining" does not imply "fewer coins still needed," because forming the remainder depends on the denomination set. The inductive step fails.
 
-**Bài học:** bất biến cần có cả **khả năng tiếp tục giải bài** và **liên hệ với objective**, không phải chỉ một thước đo tiến bộ có vẻ đẹp. Khi greedy sai, hãy xây phản ví dụ nhỏ thay vì cố chứng minh một quan hệ không đúng.
+**Lesson:** an invariant needs both **ability to continue solving** and **connection to the objective**, not just a nice-looking progress metric. When greedy fails, build a small counterexample instead of trying to force a false relation.
 
-## 14. Mẫu chứng minh có thể tái sử dụng
+## 14. A Reusable Proof Template
 
-Khi gặp bài toán tham lam mới, có thể dùng quy trình sau để thiết kế lời giải và chứng minh:
+When encountering a new greedy problem, use this workflow to design a solution and proof:
 
-**Bước 1 — Viết chính xác mục tiêu.** Tối đa số lượng, tối thiểu số bước, tối đa giá trị hay tối thiểu thời gian? Đừng trộn chúng.
+**Step 1 — Write the exact objective.** Maximize count, minimize steps, maximize value, or minimize time? Do not mix them.
 
-**Bước 2 — Viết rõ ràng quy tắc chọn.** Tại một trạng thái, tập ứng viên hợp lệ là gì? Greedy chọn theo thuộc tính nào? Có cần sắp xếp trước?
+**Step 2 — Write the selection rule clearly.** At a given state, what is the valid candidate set? Which attribute does greedy pick by? Is sorting needed first?
 
-**Bước 3 — Chọn đối thủ so sánh.** Lấy một lời giải khả thi bất kỳ O, hoặc một lời giải tối ưu O có các bước được sắp theo thứ tự thích hợp.
+**Step 3 — Choose the comparison adversary.** Take any feasible solution O, or an optimal solution O with steps ordered appropriately.
 
-**Bước 4 — Định nghĩa một thước đo tiền tố.** Ví dụ thời gian kết thúc sau k công việc, đoạn đã phủ sau k lựa chọn, tài nguyên còn lại sau k hành động. Nêu rõ hướng bất đẳng thức.
+**Step 4 — Define a prefix measure.** For example, finish time after k jobs, segment covered after k choices, remaining resource after k actions. State the inequality direction clearly.
 
-**Bước 5 — Viết mệnh đề mạnh đủ dùng.** Không chỉ “greedy tốt”, mà là “với mọi k mà O thực hiện, greedy cũng thực hiện được k bước và trạng thái greedy không kém theo thước đo”.
+**Step 5 — State a strong enough claim.** Not just "greedy is good," but "for every k steps O takes, greedy also takes k steps and greedy's state is no worse under the measure."
 
-**Bước 6 — Chứng minh cơ sở.** Trường hợp k=0 hoặc k=1 phải đúng theo quy tắc greedy và điều kiện đầu vào.
+**Step 6 — Prove the base case.** Cases k=0 or k=1 must follow from the greedy rule and input preconditions.
 
-**Bước 7 — Chứng minh quy nạp.** Từ bất biến tại k−1, chứng minh hành động thứ k của đối thủ **không tốt hơn lựa chọn có thể thực hiện của greedy**. Đây thường là bước khó nhất và quyết định thuật toán đúng hay sai.
+**Step 7 — Prove the inductive step.** From the invariant at k−1, prove the adversary's k-th action is **no better than an option available to greedy**. This is usually the hardest step and decides whether the algorithm is right or wrong.
 
-**Bước 8 — Kết luận tối ưu.** Nếu O tốt hơn greedy, điều gì mâu thuẫn với bất biến hoặc với điều kiện dừng? Phải chỉ ra cụ thể.
+**Step 8 — Conclude optimality.** If O beats greedy, what contradicts the invariant or termination condition? Show it explicitly.
 
-**Bước 9 — Kiểm tra phản ví dụ nhỏ.** Thử dữ liệu rỗng, trùng mốc, khoảng tiếp giáp, lỗ hổng, nhiều phương án cùng chất lượng và một mục tiêu gần giống nhưng khác.
+**Step 9 — Check small counterexamples.** Test empty input, tied timestamps, touching intervals, gaps, multiple equal-quality solutions, and a similar-looking alternative objective.
 
-**Bước 10 — Phân tích độ phức tạp.** Tách chi phí chuẩn bị (sort), duyệt/chọn, bộ nhớ và chi phí tạo kết quả. Tối ưu của greedy không nói lên thời gian chạy nếu thao tác “chọn tốt nhất” được cài đặt kém hiệu quả.
+**Step 10 — Analyze complexity.** Separate preparation (sort), scanning/selection, memory, and result construction costs. Greedy's optimality says nothing about runtime if the "pick best" operation is poorly implemented.
 
-### Khung trình bày lời giải gọn nhưng đủ chặt chẽ
+### Compact Yet Rigorous Solution Skeleton
 
 ~~~text
-1. Thuật toán:
-   - Chuẩn bị ...
-   - Ở mỗi bước, chọn ... trong tập ứng viên hợp lệ ...
-   - Cập nhật trạng thái ...
-   - Dừng khi ...
+1. Algorithm:
+   - Prepare ...
+   - At each step, select ... from the valid candidate set ...
+   - Update state ...
+   - Stop when ...
 
-2. Bất biến staying ahead:
-   - Với mọi phương án O và mọi k liên quan:
+2. Staying-ahead invariant:
+   - For every plan O and relevant k:
      measure(G_k) <= / >= measure(O_k).
 
-3. Cơ sở:
-   - Vì greedy chọn ... nên bất đẳng thức đúng ở k=1.
+3. Base case:
+   - Since greedy selects ... the inequality holds at k=1.
 
-4. Quy nạp:
-   - Giả sử đúng ở k-1.
-   - Lựa chọn k của O phải thỏa ...
-   - Do giả thiết quy nạp, lựa chọn ấy cũng ...
-   - Vì greedy chọn tốt nhất trong tập này nên ...
+4. Induction:
+   - Assume it holds at k-1.
+   - O's k-th choice must satisfy ...
+   - By the inductive hypothesis, that choice also ...
+   - Since greedy picks the best in this set, ...
 
-5. Kết luận:
-   - Nếu O có đáp án tốt hơn thì ...
-   - Mâu thuẫn với ...; greedy tối ưu.
+5. Conclusion:
+   - If O achieves a better answer, then ...
+   - Contradiction with ...; greedy is optimal.
 
-6. Độ phức tạp:
-   - Thời gian chuẩn bị + số bước chọn + bộ nhớ.
+6. Complexity:
+   - Preparation time + selection steps + memory.
 ~~~
 
-Khi lời giải không thể lấp đầy phần **“do giả thiết quy nạp, lựa chọn ấy cũng...”**, cần xem xét lại **thước đo**, **tập ứng viên** hoặc **chính quy tắc greedy**.
+Whenever a solution fails to fill in **"by the inductive hypothesis, that choice also..."**, reconsider the **measure**, **candidate set**, or the **greedy rule itself**.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Câu 1.** Trong bài chọn nhiều hoạt động không giao nhau, tại sao bất biến cần dùng **thời gian kết thúc**, không phải thời gian bắt đầu?  
-**Đáp án:** Kết thúc sớm hơn bảo đảm hoạt động tiếp theo của lịch đối thủ vẫn tương thích với lịch greedy; bắt đầu sớm không tạo bảo đảm ấy.
+**Question 1.** In selecting the most non-overlapping activities, why must the invariant use **finish time** rather than start time?  
+**Answer:** Finishing earlier guarantees the adversary's next activity stays compatible with greedy's schedule; starting early provides no such guarantee.
 
-**Câu 2.** Nếu một lịch O có k hoạt động và greedy đã chọn k−1 hoạt động với **f(gₖ₋₁)≤f(oₖ₋₁)**, hãy giải thích vì sao oₖ hợp lệ ở bước k của greedy.  
-**Đáp án:** O hợp lệ nên s(oₖ)≥f(oₖ₋₁)≥f(gₖ₋₁); do đó oₖ không chồng lấn với hoạt động cuối greedy.
+**Question 2.** If a schedule O has k activities and greedy has selected k−1 activities with **f(gₖ₋₁)≤f(oₖ₋₁)**, explain why oₖ is valid at greedy's k-th step.  
+**Answer:** O is valid so s(oₖ)≥f(oₖ₋₁)≥f(gₖ₋₁); thus oₖ does not overlap with greedy's last activity.
 
-**Câu 3.** Với các hoạt động [0,10), [1,2), [2,3), [3,4), quy tắc bắt đầu sớm nhất và kết thúc sớm nhất lần lượt chọn bao nhiêu?  
-**Đáp án:** Bắt đầu sớm nhất chọn 1; kết thúc sớm nhất chọn 3.
+**Question 3.** With activities [0,10), [1,2), [2,3), [3,4), how many do earliest-start and earliest-finish pick respectively?  
+**Answer:** Earliest-start picks 1; earliest-finish picks 3.
 
-**Câu 4.** Trong bài phủ [0,T], “đoạn dài nhất” và “đầu phải xa nhất” có phải một quy tắc không?  
-**Đáp án:** Không. Độ dài là r−l; một đoạn bắt đầu rất xa bên trái có thể dài nhưng vươn ít về phía phải, nên không tạo reach tốt nhất.
+**Question 4.** In covering [0,T], are "longest segment" and "farthest right endpoint" the same rule?  
+**Answer:** No. Length is r−l; a segment starting very far to the left can be long yet reach very little to the right, failing to achieve the best reach.
 
-**Câu 5.** Khi đang phủ tới reach=5, có các đoạn [2,6], [4,9], [6,12]. Chọn đoạn nào và reach mới bằng bao nhiêu?  
-**Đáp án:** [4,9] vì bắt đầu ≤5 và có đầu phải lớn nhất trong các ứng viên mở rộng được; reach mới = **9**. Đoạn [6,12] chưa hợp lệ vì để lại lỗ hổng (5,6).
+**Question 5.** When covered up to reach=5, with segments [2,6], [4,9], [6,12] available, which segment is picked and what is the new reach?  
+**Answer:** [4,9] because it starts ≤5 and has the largest right endpoint among extending candidates; new reach = **9**. Segment [6,12] is not yet valid because it leaves the gap (5,6).
 
-**Câu 6.** Nếu một phương án phủ bằng m đoạn đạt tới T nhưng greedy ở bước m đạt reach ≥ T, kết luận gì?  
-**Đáp án:** Greedy dùng không quá m đoạn. Khi so với một phương án tối ưu m đoạn, greedy cũng tối ưu về số đoạn.
+**Question 6.** If a plan covers up to T using m segments while greedy at step m achieves reach ≥ T, what do you conclude?  
+**Answer:** Greedy uses at most m segments. Comparing against an optimal m-segment plan, greedy is also optimal in segment count.
 
-**Câu 7.** Vì sao đổi tiền 6 bằng mệnh giá {1,3,4} là phản ví dụ cho greedy chọn mệnh giá lớn nhất trước?  
-**Đáp án:** Greedy dùng 4+1+1 = 3 đồng; tối ưu dùng 3+3 = 2 đồng. Ít tiền còn lại ở bước đầu không bảo đảm ít đồng hơn cuối cùng.
+**Question 7.** Why is making change for 6 with denominations {1,3,4} a counterexample to picking the largest denomination first?  
+**Answer:** Greedy uses 4+1+1 = 3 coins; optimal uses 3+3 = 2 coins. Less money remaining after the first step does not guarantee fewer coins at the end.
 
-**Câu 8.** Tại sao cần một phần **kết luận cuối** sau khi đã chứng minh bất biến staying ahead?  
-**Đáp án:** Bất biến chỉ so các trạng thái tiền tố. Phải chứng minh thêm rằng nó ngăn đối thủ đạt mục tiêu tốt hơn, ví dụ không thể chọn thêm hoạt động khi greedy đã dừng, hoặc không thể phủ đích bằng ít đoạn hơn greedy.
+**Question 8.** Why is a final **conclusion** section needed after proving the staying-ahead invariant?  
+**Answer:** The invariant only compares prefix states. You must also prove it prevents the adversary from achieving a better objective, such as being unable to select another activity after greedy stops, or unable to cover the target with fewer segments than greedy.
 
-**Câu 9.** Nếu thời gian kết thúc của hai hoạt động bằng nhau, chọn hoạt động nào có làm thay đổi chứng minh tối đa số lượng không?  
-**Đáp án:** Không, miễn lựa chọn hợp lệ và cùng thời gian kết thúc; bất biến về finish vẫn đúng. Chỉ cần quy tắc hòa nếu muốn đầu ra cụ thể, có thể tái lập.
+**Question 9.** If two activities have equal finish times, does choosing one over the other change the maximum-count proof?  
+**Answer:** No, provided the choice is valid and has the same finish time; the finish invariant still holds. A tie-breaking rule is only needed if you want specific, reproducible output.
 
-**Câu 10.** Nếu một đoạn phủ bắt đầu đúng tại reach hiện tại, có dùng được không?  
-**Đáp án:** Có khi các đoạn biểu diễn miền liên tục và cho phép tiếp giáp: l=reach không tạo lỗ hổng, miễn r>reach.
+**Question 10.** If a covering segment starts exactly at the current reach, can it be used?  
+**Answer:** Yes when segments represent continuous intervals and touching is allowed: l=reach leaves no gap, provided r>reach.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Chứng minh bằng duy trì lợi thế qua từng bước** là cách biến một trực giác tham lam thành một lập luận có thể kiểm chứng:
+**Proving by staying ahead** turns greedy intuition into a verifiable argument:
 
-- **Chọn đúng thước đo** phản ánh khả năng tiếp tục, không chỉ vẻ tốt của một bước hiện tại.
-- **So sánh cùng số quyết định** giữa greedy và phương án đối thủ.
-- **Chứng minh bất biến bằng quy nạp**, đặc biệt chỉ ra vì sao bước tiếp theo của đối thủ cũng không vượt được greedy.
-- **Suy ra mục tiêu cuối bằng phản chứng hoặc so tiến độ đạt đích**.
-- **Thử phản ví dụ** khi thước đo không đủ liên hệ với chất lượng lời giải.
+- **Choose the right measure** reflecting the ability to continue, not merely how good one current step looks.
+- **Compare at the same decision count** between greedy and an adversary's plan.
+- **Prove the invariant by induction**, especially showing why the adversary's next step cannot surpass greedy.
+- **Deduce the final objective by contradiction or comparing target progress**.
+- **Test counterexamples** when a measure lacks sufficient link to solution quality.
 
-Trong chọn hoạt động, greedy **kết thúc không muộn hơn** sau k lựa chọn nên chọn được số hoạt động tối đa. Trong phủ đoạn, greedy **vươn không ngắn hơn** sau k lựa chọn nên đạt đích với số đoạn tối thiểu. Đó là hai hình mẫu quan trọng của tư duy **greedy stays ahead**; hãy dùng cấu trúc chứng minh này để kiểm tra những quy tắc tham lam khác thay vì mặc định mọi lựa chọn cục bộ đều tối ưu.
+In activity selection, greedy **finishes no later** after k choices and thus picks the maximum number of activities. In segment covering, greedy **reaches no shorter** after k choices and thus reaches the target with the minimum number of segments. These are two cornerstone templates of **greedy stays ahead** thinking; use this proof structure to audit other greedy rules instead of assuming every local choice is optimal.

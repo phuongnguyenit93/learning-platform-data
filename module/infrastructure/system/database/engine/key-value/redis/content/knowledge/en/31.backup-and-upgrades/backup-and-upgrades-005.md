@@ -1,77 +1,77 @@
-# Mã hóa, lưu giữ và kiểm tra toàn vẹn bản sao lưu Redis
+# Encryption, Retention, and Integrity Verification of Redis Backups
 
-Sao lưu Redis chỉ thực sự có giá trị khi dữ liệu được **bảo vệ khỏi lộ lọt**, **không bị thay đổi hoặc xóa trái phép** và **có thể khôi phục đúng thời điểm cần thiết**. Một tệp `dump.rdb` tồn tại trên ổ đĩa chưa đủ để kết luận hệ thống có khả năng phục hồi sau sự cố.
+A Redis backup is only truly valuable when data is **protected from exposure**, **prevented from unauthorized modification or deletion**, and **recoverable at the required point in time**. A `dump.rdb` file sitting on disk is not enough to conclude the system can recover after an incident.
 
-Trong Redis, các kiểu dữ liệu String, Hash, Set, Sorted Set và Stream có thể chứa phiên đăng nhập, thông tin người dùng, khóa truy cập, trạng thái xử lý hoặc dữ liệu nghiệp vụ. RDB và AOF có thể lưu lại những giá trị đó. Vì vậy, bản sao lưu phải được bảo vệ như dữ liệu sản xuất, kể cả khi Redis ban đầu chỉ được dùng làm cache.
+In Redis, data types such as String, Hash, Set, Sorted Set, and Stream can hold login sessions, user details, access keys, processing state, or business data. RDB and AOF can persist all of those values. Therefore, backups must be protected like production data, even if Redis was initially deployed only as a cache.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt tính bí mật, toàn vẹn, xác thực và khả năng khôi phục của một bản sao lưu.
-- Chọn cách đóng gói nhất quán cho RDB, AOF một tệp và AOF nhiều phần.
-- Áp dụng mã hóa có xác thực, quản lý khóa, kiểm tra checksum/chữ ký và lưu giữ an toàn.
-- Thiết kế lịch kiểm tra phục hồi phù hợp với RPO, RTO và TTL của khóa Redis.
+- Distinguish confidentiality, integrity, authenticity, and recoverability of a backup.
+- Choose consistent packaging for RDB, single-file AOF, and multi-part AOF.
+- Apply authenticated encryption, key management, checksum/signature verification, and secure retention.
+- Design recovery testing schedules aligned with RPO, RTO, and Redis key TTLs.
 
-## 1. Hiểu đúng đối tượng cần bảo vệ
+## 1. Clearly Understand What Needs Protection
 
-Redis có hai cơ chế lưu bền phổ biến: **RDB** lưu ảnh chụp dữ liệu tại một thời điểm; **AOF** ghi lại thao tác ghi để tái tạo trạng thái. Một máy chủ có thể bật cả hai cơ chế hoặc không bật cơ chế nào. Replication và clustering giúp phân phối dữ liệu hoặc tăng sẵn sàng, nhưng **không thay thế một bản sao lưu có thể khôi phục độc lập**: lệnh xóa nhầm, lỗi ứng dụng hoặc dữ liệu hỏng vẫn có thể lan sang replica.
+Redis has two common persistence mechanisms: **RDB** saves a point-in-time dataset snapshot; **AOF** records write operations to reconstruct state. A server may enable both or neither. Replication and clustering help distribute data or improve availability, but **they do not replace an independently recoverable backup**: accidental deletes, application bugs, or corrupted data can still propagate to replicas.
 
-| Nguồn dữ liệu | Thành phần phải sao lưu | Rủi ro nếu lấy bản sao sai cách |
+| Data source | Components to back up | Risk if copied improperly |
 |---|---|---|
-| RDB | Tệp ảnh chụp hoàn chỉnh, thường là `dump.rdb` | Ảnh chụp có thể cũ hơn mốc RPO; việc `BGSAVE` chưa hoàn tất có thể khiến ta chọn nhầm bản cũ. |
-| AOF trước Redis 7 | Tệp AOF và thông tin cấu hình cần thiết | Đuôi tệp có thể chưa được ghi đầy đủ; cần kiểm tra khả năng phát lại. |
-| AOF nhiều phần từ Redis 7 | Tệp base, các tệp incremental **và manifest** tương ứng trong thư mục AOF | Thiếu một phần hoặc sao chép đúng lúc AOF rewrite có thể tạo một bộ tệp không nhất quán. |
-| Redis Cluster | Bản sao của **từng primary/shard** cùng sơ đồ node, slot và mốc sao lưu | Sao lưu một node không bao phủ các shard khác; mốc thời gian giữa các shard có thể lệch nhau. |
-| Thông tin vận hành | Phiên bản Redis, cấu hình persistence, ACL, quy trình phục hồi và thông số triển khai cần thiết | Có dữ liệu nhưng thiếu cấu hình, quyền hoặc phiên bản phù hợp nên không thể phục hồi dịch vụ. |
+| RDB | Complete snapshot file, typically `dump.rdb` | Snapshot may be older than RPO; an incomplete `BGSAVE` could cause selecting an outdated copy. |
+| Pre-Redis 7 AOF | AOF file and required configuration details | File tail may be incomplete; replayability must be verified. |
+| Multi-part AOF from Redis 7 | Base file, incremental files, **and matching manifest** in the AOF directory | Missing a part or copying mid-AOF rewrite can produce an inconsistent file set. |
+| Redis Cluster | Copies of **each primary/shard** plus node/slot map and backup timestamps | Backing up one node does not cover other shards; timestamps across shards may skew. |
+| Operational info | Redis version, persistence config, ACLs, recovery runbook, and required deployment specs | Having data without config, permissions, or matching version prevents service recovery. |
 
-Không lưu khóa bí mật, mật khẩu hay thông tin xác thực trong cùng gói có thể đọc được bởi mọi người truy cập bản sao lưu. Sao lưu cấu hình và tài liệu vận hành theo kênh được kiểm soát; giữ bí mật cần thiết trong hệ quản lý secrets riêng.
+Do not store secret keys, passwords, or credentials in the same bundle readable by everyone with backup access. Back up configs and runbooks through controlled channels; keep required secrets in a dedicated secrets manager.
 
-### RDB an toàn khi sao chép, nhưng phải đúng mốc
+### RDB Is Safe to Copy, But Must Match the Target Point
 
-Redis tạo RDB mới trong tệp tạm và chỉ thay thế tệp đích sau khi ảnh chụp hoàn thành. Vì vậy có thể sao chép tệp RDB đã hoàn chỉnh khi Redis đang chạy. Tuy nhiên, **tệp hợp lệ có thể vẫn là ảnh chụp của lần trước**. Nếu khởi chạy `BGSAVE` để lấy một mốc mới, hãy đợi tiến trình kết thúc rồi mới chọn tệp; theo dõi:
+Redis writes a new RDB to a temporary file and replaces the destination file only after the snapshot finishes. Thus, a completed RDB file can be copied while Redis is running. However, **a valid file might still be the previous snapshot**. If you trigger `BGSAVE` for a new checkpoint, wait for the process to finish before selecting the file; monitor:
 
 ```bash
 redis-cli INFO persistence
 redis-cli LASTSAVE
 ```
 
-Các trường thường hữu ích gồm `rdb_bgsave_in_progress`, `rdb_last_bgsave_status` và `rdb_last_save_time`. Ghi nhận timestamp, nguồn, phiên bản và kết quả thao tác; không coi một lần gọi `BGSAVE` được chấp nhận là bằng chứng ảnh chụp đã hoàn thành.
+Useful fields typically include `rdb_bgsave_in_progress`, `rdb_last_bgsave_status`, and `rdb_last_save_time`. Record the timestamp, source, version, and operation outcome; do not treat an accepted `BGSAVE` call as proof the snapshot completed.
 
-### AOF nhiều phần cần một bộ tệp nhất quán
+### Multi-Part AOF Requires a Consistent File Set
 
-Từ Redis 7, AOF có thể gồm tệp base, một hoặc nhiều tệp incremental và manifest. Nếu tự sao lưu thư mục AOF trực tiếp, cần ngăn AOF rewrite trong cửa sổ lấy bản sao, kiểm tra `aof_rewrite_in_progress` và sao chép trọn bộ đúng manifest. Phải có cơ chế hoàn nguyên cấu hình rewrite sau khi hoàn tất, kể cả khi quá trình sao lưu lỗi. Một lựa chọn khác là sử dụng snapshot lưu trữ nhất quán hoặc cơ chế backup được phiên bản Redis đang chạy hỗ trợ.
+From Redis 7, AOF can consist of a base file, one or more incremental files, and a manifest. If backing up the AOF directory directly, prevent AOF rewrites during the copy window, check `aof_rewrite_in_progress`, and copy the full set matching the manifest. Include a mechanism to restore the rewrite setting afterward, even if the backup fails. Another option is using consistent storage snapshots or a backup mechanism supported by the running Redis version.
 
-Từ Redis 8.10, dòng lệnh `BACKUP` (nếu được bản triển khai hỗ trợ) có thể tạo bộ backup độc lập gồm base, incremental và manifest. Luôn kiểm tra phiên bản và tính năng thực tế trước khi xây dựng quy trình tự động. Với hệ thống có nhiều shard, lên kế hoạch sao lưu từng shard và xác định mức nhất quán giữa các shard mà ứng dụng yêu cầu.
+From Redis 8.10, the `BACKUP` command family (if supported by the deployment) can create a self-contained backup set comprising base, incremental, and manifest files. Always verify the actual version and capabilities before building automation. For multi-shard systems, schedule backups per shard and define the cross-shard consistency level required by the application.
 
-## 2. Bốn thuộc tính bảo vệ bản sao lưu
+## 2. Four Protection Properties for Backups
 
-| Thuộc tính | Câu hỏi cần trả lời | Biện pháp thường dùng |
+| Property | Question to answer | Common controls |
 |---|---|---|
-| **Bí mật (confidentiality)** | Người lấy được tệp có đọc được dữ liệu Redis không? | Mã hóa tại nguồn trước khi chuyển; TLS khi truyền; mã hóa lưu trữ; phân quyền tối thiểu. |
-| **Toàn vẹn (integrity)** | Tệp có bị lỗi bit, thiếu phần hay thay đổi kể từ lúc tạo không? | SHA-256 của artifact, mã hóa có xác thực, kiểm tra cấu trúc RDB/AOF. |
-| **Xác thực (authenticity)** | Tệp và metadata có thực sự do quy trình sao lưu đáng tin cậy tạo ra không? | Chữ ký số hoặc MAC với khóa được bảo vệ riêng; xác minh bằng khóa đáng tin cậy. |
-| **Khả năng phục hồi (recoverability)** | Có thể giải mã, nạp và sử dụng dữ liệu trong giới hạn RTO/RPO không? | Restore thử trong môi trường cô lập và kiểm thử dữ liệu nghiệp vụ. |
+| **Confidentiality** | Can someone who obtains the file read Redis data? | Source-side encryption before transfer; TLS in transit; storage encryption; least-privilege access. |
+| **Integrity** | Has the file suffered bit rot, missing parts, or alteration since creation? | SHA-256 of artifacts, authenticated encryption, RDB/AOF structure checks. |
+| **Authenticity** | Were the file and metadata truly produced by a trusted backup process? | Digital signatures or MAC with separately protected keys; verify using a trusted key. |
+| **Recoverability** | Can it be decrypted, loaded, and used within RTO/RPO limits? | Test restores in an isolated environment and business data validation. |
 
-Một phép băm **không tự tạo ra tính xác thực**. Nếu kẻ tấn công thay cả tệp và `SHA256SUMS`, phép kiểm tra `sha256sum -c` vẫn có thể thành công. Chữ ký số hoặc MAC bảo vệ danh sách hash và metadata liên quan khỏi bị thay thế mà không bị phát hiện. Ngược lại, chữ ký hợp lệ không chứng minh ứng dụng khởi động được: vẫn cần thử khôi phục.
+A hash **does not establish authenticity on its own**. If an attacker replaces both the file and `SHA256SUMS`, `sha256sum -c` can still pass. Digital signatures or MACs protect the hash list and associated metadata from undetected tampering. Conversely, a valid signature does not prove the application can start: restore testing is still mandatory.
 
-## 3. Mã hóa bản sao lưu
+## 3. Backup Encryption
 
-### 3.1. Mã hóa ở đâu?
+### 3.1. Where to Encrypt?
 
-Nên mã hóa **trước khi rời vùng tin cậy của hệ thống tạo backup**; như vậy nơi lưu ngoài, tác vụ truyền tệp và tài khoản chỉ có quyền đọc object sẽ không thấy dữ liệu gốc. TLS bảo vệ kết nối truyền nhưng không mã hóa tệp sau khi đã tải xuống. Mã hóa ổ đĩa hoặc mã hóa phía dịch vụ lưu trữ bổ sung một lớp bảo vệ, nhưng không thay thế mã hóa bản sao lưu ở phía nguồn nếu mô hình rủi ro yêu cầu tách quyền.
+Encrypt **before leaving the trust boundary of the backup-producing system**; that way, external storage, transfer jobs, and accounts with only object-read access cannot see plaintext data. TLS protects the transport connection but does not encrypt the file once downloaded. Disk encryption or storage-provider encryption adds another layer, but does not replace source-side backup encryption when the threat model requires separation of duties.
 
-Ưu tiên cơ chế mã hóa **có xác thực**, ví dụ công cụ `age` hoặc giải pháp AES-256-GCM được triển khai đúng qua KMS/envelope encryption. Tránh tự thiết kế thuật toán và tránh dùng AES-CBC đơn lẻ rồi giả định dữ liệu đã có tính xác thực.
+Prefer **authenticated encryption** mechanisms, such as `age` or properly implemented AES-256-GCM via KMS/envelope encryption. Avoid rolling custom cryptography and avoid using plain AES-CBC while assuming data authenticity.
 
-### 3.2. Quản lý khóa giải mã
+### 3.2. Decryption Key Management
 
-- **Tách khóa và dữ liệu**: chỉ giữ public recipient hoặc định danh khóa KMS trong tiến trình tạo backup; private key/khả năng gọi `Decrypt` được giới hạn cho nhân sự hay dịch vụ phục hồi.
-- **Tách vai trò**: quyền ghi bản sao lưu không mặc nhiên cấp quyền xóa, thay đổi retention hoặc giải mã. Tách khóa ký và khóa mã hóa.
-- **Có khả năng cứu hộ**: duy trì quy trình khôi phục khóa ở nơi độc lập, kiểm soát nhiều người nếu cần, ghi lại lần sử dụng và thử giải mã theo lịch.
-- **Luân chuyển khóa có kế hoạch**: khi thay khóa, bản sao cũ vẫn cần khóa tương ứng cho đến khi hết thời gian lưu giữ hoặc được mã hóa lại và kiểm chứng. Nếu khóa bị lộ, đánh giá những bản sao đã được mã hóa bằng khóa đó.
-- **Không để bí mật trong script, commit, log hoặc tên tệp**. Hạn chế thời gian tồn tại của dữ liệu giải mã trong máy thử phục hồi; ưu tiên ổ tạm có mã hóa.
+- **Separate keys and data**: keep only public recipients or KMS key identifiers in the backup producer; restrict private keys or `Decrypt` permissions to recovery personnel or services.
+- **Separation of duties**: backup-write permission should not implicitly grant delete, retention-change, or decrypt permissions. Separate signing keys from encryption keys.
+- **Emergency recovery capability**: maintain a key recovery procedure in an independent location, use multi-party control if needed, log usage, and run scheduled decryption tests.
+- **Planned key rotation**: when rotating keys, older backups still need their corresponding keys until retention expires or they are re-encrypted and verified. If a key is compromised, assess all backups encrypted with it.
+- **Keep secrets out of scripts, commits, logs, and filenames**. Limit the lifetime of decrypted data on restore-test hosts; prefer encrypted temporary storage.
 
-### 3.3. Ví dụ mã hóa RDB đã tạo xong
+### 3.3. Example Encrypting a Completed RDB
 
-Giả sử một bước trước đã đưa **RDB hoàn chỉnh** đến `/srv/redis-backup-staging/dump.rdb`, môi trường Linux có `age`, `sha256sum`, `redis-check-rdb` và `minisign`, cùng các tệp khóa/recipient được quản lý an toàn. Đoạn lệnh sau minh họa việc tạo gói mã hóa và danh sách hash có chữ ký:
+Suppose a prior step placed a **completed RDB** at `/srv/redis-backup-staging/dump.rdb`, and the Linux host has `age`, `sha256sum`, `redis-check-rdb`, and `minisign`, with securely managed key/recipient files. The following commands illustrate creating an encrypted package and a signed hash list:
 
 ```bash
 set -euo pipefail
@@ -82,72 +82,72 @@ BACKUP_ID=20261129T034000Z-cache-node01
 DEST=/srv/redis-backup-output/$BACKUP_ID
 mkdir -p "$DEST"
 
-# Bước kiểm tra định dạng trên bản RDB hoàn chỉnh.
+# Format check on the completed RDB.
 redis-check-rdb "$SOURCE"
 
-# recipients.txt chứa public recipients; không chứa private key.
+# recipients.txt contains public recipients; no private keys.
 age -R /etc/redis-backup/recipients.txt \
   -o "$DEST/dump.rdb.age" "$SOURCE"
 
-# Hash được tính trên ciphertext thực sự sẽ chuyển đi.
+# Compute hash on the actual ciphertext to be transferred.
 (
   cd "$DEST"
   sha256sum dump.rdb.age > SHA256SUMS
 )
 
-# Tạo chữ ký cho danh sách hash bằng khóa ký được quản lý riêng.
+# Sign the hash list using a separately managed signing key.
 minisign -S -s /etc/redis-backup/signing.key \
   -m "$DEST/SHA256SUMS"
 ```
 
-`BACKUP_ID` chỉ là ví dụ. Trong hệ thống thật, tên bản sao nên có thời gian UTC, tên môi trường, node/shard, mã đợt chạy duy nhất và không tiết lộ dữ liệu nhạy cảm. Đây là bước **đóng gói cục bộ**; sau đó phải tải đủ ba tệp `dump.rdb.age`, `SHA256SUMS`, `SHA256SUMS.minisig` lên kho đã chọn, rồi xác minh rằng object thực sự hiện diện và đọc lại được.
+`BACKUP_ID` is just an example. In production systems, backup names should include UTC time, environment, node/shard, unique run ID, and reveal no sensitive data. This is the **local packaging** step; afterward, upload all three files—`dump.rdb.age`, `SHA256SUMS`, and `SHA256SUMS.minisig`—to the chosen storage, then verify the objects are actually present and readable.
 
-Tệp `SHA256SUMS` sau khi ký gắn checksum với khóa ký đáng tin cậy. Nếu cần xác thực cả mốc tạo, cluster, phiên bản Redis và nguồn dữ liệu, hãy đưa những thông tin này vào **manifest được ký** (hoặc một index đã ký có liên kết hash đến manifest), thay vì lưu metadata rời rạc không được bảo vệ. Không chép secret key ký lên kho sao lưu. Nếu hệ thống chạy tự động, sử dụng cơ chế ký được bảo vệ phù hợp, chẳng hạn khóa được kiểm soát tập trung.
+Signing `SHA256SUMS` binds the checksums to a trusted signing key. If you also need to authenticate the creation timestamp, cluster, Redis version, and data source, place those fields into a **signed manifest** (or a signed index linking hashes to the manifest) rather than storing unprotected loose metadata. Never upload the signing secret key to backup storage. For automated systems, use an appropriately protected signing mechanism, such as centrally controlled keys.
 
-Với AOF nhiều phần, trước tiên tạo một gói nhất quán chứa **toàn bộ bộ AOF và manifest**, rồi mã hóa gói đó. Ví dụ: sao chép tập tệp vào vùng staging nhất quán, tạo một archive, sau đó mã hóa archive bằng `age`. Không đóng gói trực tiếp một thư mục đang bị AOF rewrite thay đổi mà không có cơ chế nhất quán.
+For multi-part AOF, first create a consistent package containing **the entire AOF set and manifest**, then encrypt that package. For example: copy the file set into a consistent staging area, create an archive, and encrypt the archive with `age`. Never package a directory actively undergoing an AOF rewrite without a consistency mechanism.
 
-## 4. Lưu giữ, phân quyền và chống sửa/xóa
+## 4. Retention, Access Control, and Immutability
 
-Mục tiêu lưu giữ phải xuất phát từ yêu cầu nghiệp vụ, pháp lý và chỉ tiêu phục hồi, thay vì chỉ dựa trên dung lượng trống. Có thể tham khảo nguyên tắc **3-2-1**: ít nhất ba bản dữ liệu (bao gồm dữ liệu đang chạy), trên hai loại phương tiện hoặc miền hỏng hóc phù hợp, và có ít nhất một bản ở ngoài máy/vùng sự cố chính. Với mã độc tống tiền hoặc tài khoản quản trị bị chiếm, nên có thêm bản **immutable/WORM** hoặc kho cách ly với quyền quản trị riêng.
+Retention targets must derive from business, legal, and recovery requirements rather than merely available disk space. You can reference the **3-2-1 rule**: at least three copies of data (including live data), across two suitable storage media or failure domains, and at least one copy outside the primary host/incident region. Against ransomware or compromised admin credentials, also add **immutable/WORM** copies or an isolated vault with separate administrative permissions.
 
-Ví dụ chính sách để thảo luận, **không phải giá trị bắt buộc**:
+Example policy for discussion, **not mandatory values**:
 
-| Loại bản sao | Lịch | Thời gian giữ | Vai trò |
+| Copy tier | Schedule | Retention period | Purpose |
 |---|---|---|---|
-| RDB ngắn hạn | Mỗi giờ | 48 giờ | Khôi phục nhanh khi vừa xóa nhầm hoặc có lỗi triển khai. |
-| RDB hằng ngày | Mỗi ngày | 14 ngày | Tìm lại mốc ổn định trước khi lỗi được phát hiện. |
-| RDB hằng tuần | Mỗi tuần | 8 tuần | Mở rộng khoảng thời gian truy tìm sự cố. |
-| RDB hằng tháng | Mỗi tháng | 12 tháng | Lưu trữ theo nhu cầu kiểm toán hoặc nghiệp vụ, nếu phù hợp với quy định dữ liệu. |
+| Short-term RDB | Hourly | 48 hours | Rapid recovery after accidental deletion or deployment bugs. |
+| Daily RDB | Daily | 14 days | Recover a stable checkpoint before a delayed bug discovery. |
+| Weekly RDB | Weekly | 8 weeks | Extend the investigation window for incidents. |
+| Monthly RDB | Monthly | 12 months | Archival for audit or business needs, if compliant with data regulations. |
 
-Thời hạn phải phù hợp với quy định xóa dữ liệu và mức nhạy cảm của nội dung trong Redis. Không giữ bản sao vô thời hạn chỉ vì chi phí lưu trữ thấp. Với dữ liệu chỉ có thể tái tạo từ nguồn chính, có thể chọn lịch khác; với Redis là nguồn dữ liệu nghiệp vụ quan trọng, có thể cần RPO chặt hơn và bản sao giao dịch/incremental phù hợp.
+Retention windows must align with data deletion regulations and the sensitivity of Redis contents. Do not keep backups indefinitely just because storage is cheap. For data rebuildable from a primary source, another schedule may fit; when Redis holds critical business data, stricter RPO and suitable transactional/incremental copies may be required.
 
-Khi chọn object storage hoặc kho sao lưu, triển khai:
+When configuring object storage or a backup repository, enforce:
 
-1. **Mã hóa tại nguồn và khi truyền**; nếu có, bật thêm mã hóa at-rest do kho cung cấp, quản lý vòng đời và quyền truy cập khóa.
-2. **Phân quyền tối thiểu** cho tài khoản tạo backup: chỉ ghi vào vùng đích cần thiết, hạn chế đọc/giải mã/xóa. Quyền sửa retention và chính sách immutable thuộc nhóm độc lập.
-3. **Object versioning và retention lock** khi cần chống ghi đè/xóa; xác định rõ thời hạn và hành vi trong sự cố thay đổi chính sách.
-4. **Cách ly lỗi và tài khoản** giữa môi trường Redis đang chạy với bản lưu ngoài; một tài khoản bị chiếm không thể xóa sạch mọi bản sao.
-5. **Audit log, cảnh báo và kiểm tra dung lượng**: ghi nhận đối tượng, thời điểm, hash, phiên bản và những lần truy cập hay xóa bất thường.
-6. **Thử truy xuất từ kho lưu giữ**, không chỉ nhìn trạng thái “upload successful” tại máy tạo backup.
+1. **Encryption at source and in transit**; if available, enable storage-level encryption at rest as well, managing lifecycle and key access.
+2. **Least privilege** for the backup writer: write-only to the designated destination prefix, restricting read/decrypt/delete. Permission to alter retention and immutability policies belongs to an independent group.
+3. **Object versioning and retention lock** when protection against overwrite/deletion is needed; clearly define lock duration and policy-change behavior during incidents.
+4. **Fault and account isolation** between the live Redis environment and offsite backups; compromising one account must not allow wiping all copies.
+5. **Audit logs, alerting, and capacity checks**: log objects, timestamps, hashes, versions, and unusual access or deletion attempts.
+6. **Test retrieval from storage**, rather than only checking "upload successful" on the backup-creating host.
 
-Lưu ý: ETag của một dịch vụ object storage không phải lúc nào cũng là SHA-256 hay thậm chí MD5 của toàn bộ nội dung, đặc biệt khi dùng multipart upload. Dùng checksum đã định nghĩa rõ, đọc lại object khi cần và so sánh với giá trị đã ký.
+Note: an object storage service's ETag is not always SHA-256 or even the MD5 of the full content, especially with multipart uploads. Use explicitly defined checksums, read objects back when needed, and compare against signed values.
 
-## 5. Kiểm tra toàn vẹn theo nhiều lớp
+## 5. Multi-Layer Integrity Verification
 
-Kiểm tra nên thực hiện ngay sau khi tạo bản sao, sau khi chuyển đến kho lưu giữ và định kỳ trước khi cần khôi phục.
+Verification should run right after creation, after transfer to storage, and periodically before recovery is needed.
 
-| Lớp kiểm tra | Điều cần xác nhận | Giới hạn |
+| Verification layer | What to confirm | Limitations |
 |---|---|---|
-| **Hoàn tất tại nguồn** | Ảnh chụp/AOF đúng mốc, không thiếu tệp hoặc đang rewrite; backup job thành công | Chưa phát hiện mọi lỗi logic của dữ liệu. |
-| **Checksum ciphertext** | Các byte nhận được khớp với `SHA256SUMS` | Hash không ký có thể bị thay cùng dữ liệu. |
-| **Chữ ký** | `SHA256SUMS`/manifest xuất phát từ bên ký được tin cậy | Không xác nhận Redis có nạp được dữ liệu. |
-| **Giải mã có xác thực** | Có khóa đúng; ciphertext không bị thay đổi mà thuật toán mã hóa có xác thực bỏ qua | Không xác nhận ý nghĩa nghiệp vụ. |
-| **Kiểm tra định dạng** | RDB/AOF có cấu trúc có thể đọc theo công cụ/phiên bản phù hợp | Không thay thế việc chạy thử Redis và ứng dụng. |
-| **Khôi phục end-to-end** | Dịch vụ nạp dữ liệu, ứng dụng đọc được cấu trúc quan trọng, TTL và nghiệp vụ phù hợp | Kết quả phụ thuộc phạm vi bộ kiểm thử và thời điểm. |
+| **Completion at source** | Snapshot/AOF matches target point, no missing files or active rewrite; backup job succeeded | Does not catch all logical data errors. |
+| **Ciphertext checksum** | Received bytes match `SHA256SUMS` | An unsigned hash could be altered alongside the data. |
+| **Signature** | `SHA256SUMS`/manifest originates from a trusted signer | Does not confirm Redis can load the data. |
+| **Authenticated decryption** | Correct key available; ciphertext was not altered in a way authenticated encryption misses | Does not confirm business validity. |
+| **Format check** | RDB/AOF structure is readable by the appropriate tool/version | Does not replace running Redis and the application. |
+| **End-to-end recovery** | Service loads data, application reads critical structures, TTLs and business logic match | Results depend on test suite scope and timing. |
 
-### 5.1. Xác minh gói mã hóa trước khi nạp Redis
+### 5.1. Verifying an Encrypted Package Before Loading Redis
 
-Ví dụ sau chạy trên **máy thử phục hồi cô lập**, nơi có public key ký đáng tin cậy và private identity giải mã được cấp phép. Ba tệp đóng gói đã được tải xuống cùng một thư mục.
+The following example runs on an **isolated recovery test host** that holds the trusted signing public key and authorized decryption private identity. All three packaged files have been downloaded into the same directory.
 
 ```bash
 set -euo pipefail
@@ -159,104 +159,104 @@ mkdir -p /secure/restore-work
 
 cd "$DEST"
 
-# Xác minh chữ ký trước, rồi xác minh hash của ciphertext.
+# Verify signature first, then verify ciphertext hash.
 minisign -V -p /etc/redis-restore/signing.pub -m SHA256SUMS
 sha256sum -c SHA256SUMS
 
-# Giải mã vào vùng tạm có mã hóa, giới hạn quyền truy cập.
+# Decrypt into an encrypted temporary area with restricted permissions.
 age -d -i /etc/redis-restore/identity.txt \
   -o "$PLAIN" dump.rdb.age
 
-# Kiểm tra cú pháp/định dạng RDB trước khi thử khởi động.
+# Check RDB syntax/format before attempting startup.
 redis-check-rdb "$PLAIN"
 ```
 
-Nếu bất kỳ lệnh nào thất bại, **không đưa tệp vào môi trường sản xuất**. Kiểm tra nguồn gốc, chain chữ ký, quyền giải mã, tình trạng object hoặc lấy một bản sao khác. Không tự sửa bản gốc đang lưu giữ.
+If any command fails, **do not put the file into production**. Investigate origin, signature chain, decryption permissions, object status, or retrieve another copy. Never modify the original archived artifact directly.
 
-Đối với AOF, hãy kiểm tra đầy đủ danh sách thành phần và manifest, dùng công cụ `redis-check-aof` phù hợp với phiên bản/bố cục AOF khi có thể, rồi thử **phát lại trong Redis cô lập**. Tùy phiên bản và cấu hình, công cụ kiểm tra một tệp AOF đơn lẻ chưa đủ chứng minh bộ AOF nhiều phần có thể nạp hoàn chỉnh. Tùy chọn sửa chữa như `redis-check-aof --fix` có thể cắt bỏ dữ liệu; chỉ đánh giá trên **bản sao thử nghiệm**, không sửa artifact gốc.
+For AOF, verify the full list of components and manifest, run the `redis-check-aof` tool matching the AOF version/layout where possible, and then **replay in an isolated Redis instance**. Depending on version and configuration, checking a single AOF file is insufficient to prove a multi-part AOF set loads completely. Repair options like `redis-check-aof --fix` can truncate data; evaluate only on a **test copy**, never modifying the original artifact.
 
-### 5.2. Thử khôi phục và đánh giá nghiệp vụ
+### 5.2. Test Restore and Business Validation
 
-Sau khi xác minh tệp, khởi chạy Redis thử nghiệm với phiên bản và chế độ persistence tương thích, trong container/máy ảo cô lập mạng, không kết nối vào hệ thống ứng dụng thật. Với RDB, đặt `dump.rdb` ở đúng thư mục/filename cấu hình trước khi khởi động; với AOF nhiều phần, khôi phục trọn bộ manifest và các phần theo hướng dẫn của phiên bản Redis đang sử dụng.
+After file verification, start a test Redis instance with a compatible version and persistence mode inside a network-isolated container/VM disconnected from production systems. For RDB, place `dump.rdb` in the configured directory/filename before startup; for multi-part AOF, restore the full manifest and all parts following your Redis version's instructions.
 
-Kiểm tra ít nhất các khía cạnh sau:
+Verify at least these aspects:
 
-- Redis khởi động, tải dữ liệu thành công và log không báo lỗi RDB/AOF; xác minh bản khôi phục đúng node/shard và đúng mốc.
-- So sánh số khóa và lấy mẫu dữ liệu bằng `DBSIZE`, `SCAN`, `TYPE`, `HLEN`, `SCARD`, `ZCARD`, `XINFO` hoặc các phép kiểm tra phù hợp với từng kiểu dữ liệu. Không sử dụng `KEYS *` trên môi trường sản xuất đông dữ liệu.
-- Kiểm tra các bản ghi nghiệp vụ quan trọng, quan hệ giữa khóa, thứ tự/điểm của Sorted Set, phần tử và consumer group của Stream khi ứng dụng phụ thuộc vào chúng.
-- Kiểm tra `PTTL`/`TTL` với các khóa có hạn sử dụng. **TTL dựa trên thời điểm hết hạn thực tế**: khôi phục một bản cũ nhiều giờ/ngày sau có thể khiến một số khóa đã hết hạn và biến mất. Đây không nhất thiết là lỗi hỏng backup.
-- Đo thời gian tải artifact, kiểm tra chữ ký, giải mã, khởi động và xác nhận dịch vụ. Tổng thời gian thực tế phải được so với **RTO**; độ cũ của trạng thái phục hồi phải được so với **RPO**.
-- Với cluster, thử đủ các shard và luồng ứng dụng liên quan; không dùng thành công của một node làm bằng chứng cho cả cluster.
+- Redis starts, loads data successfully, and logs show no RDB/AOF errors; verify the restored copy matches the expected node/shard and timestamp.
+- Compare key counts and sample data using `DBSIZE`, `SCAN`, `TYPE`, `HLEN`, `SCARD`, `ZCARD`, `XINFO`, or checks suited to each data type. Never use `KEYS *` on populated production environments.
+- Inspect critical business records, relationships between keys, Sorted Set order/scores, and Stream entries and consumer groups when the application relies on them.
+- Check `PTTL`/`TTL` on expiring keys. **TTLs rely on actual expiration timestamps**: restoring an older backup hours or days later may cause some keys to have expired and disappeared. This is not necessarily backup corruption.
+- Measure time to download artifacts, verify signatures, decrypt, start up, and validate the service. Compare total actual duration against **RTO**; compare restored state age against **RPO**.
+- For a cluster, test all shards and related application flows; never use a single node's success as proof for the entire cluster.
 
-Ví dụ: hệ thống chấp nhận **RPO 15 phút** và **RTO 60 phút**. Sao lưu RDB mỗi giờ không tự đáp ứng RPO 15 phút: nếu node hỏng ngay trước lần sao lưu tiếp theo, có thể mất gần một giờ cập nhật. Cần tăng tần suất, dùng chiến lược ghi bền/incremental phù hợp hoặc điều chỉnh mục tiêu nghiệp vụ. Bản sao được giữ 90 ngày cũng không chứng minh có thể khôi phục trong 60 phút; phải đo bằng diễn tập.
+Example: a system accepts **RPO 15 minutes** and **RTO 60 minutes**. Hourly RDB backups do not meet a 15-minute RPO: if a node fails right before the next backup, nearly an hour of updates can be lost. You must increase frequency, use an appropriate durable/incremental strategy, or adjust business targets. Keeping backups for 90 days also does not prove recovery within 60 minutes; that must be measured by drills.
 
-## 6. Một quy trình sao lưu và phục hồi có thể vận hành
+## 6. An Operational Backup and Recovery Workflow
 
 ```mermaid
 flowchart TD
-    A["Xác định mốc RPO và node/shard"] --> B["Tạo RDB hoặc bộ AOF nhất quán"]
-    B --> C["Kiểm tra thành công tại nguồn"]
-    C --> D["Mã hóa có xác thực"]
-    D --> E["Tính SHA-256 và ký manifest/index"]
-    E --> F["Tải đến kho phân quyền và immutable"]
-    F --> G["Đọc lại, đối chiếu và lưu bằng chứng"]
-    G --> H["Theo lịch: tải, xác minh, giải mã"]
-    H --> I["Nạp Redis cô lập, kiểm tra nghiệp vụ"]
-    I --> J["Ghi RPO/RTO và cảnh báo sai lệch"]
+    A["Define RPO checkpoint and node/shard"] --> B["Create RDB or consistent AOF set"]
+    B --> C["Verify completion at source"]
+    C --> D["Apply authenticated encryption"]
+    D --> E["Compute SHA-256 and sign manifest/index"]
+    E --> F["Upload to access-controlled, immutable storage"]
+    F --> G["Read back, reconcile, and store evidence"]
+    G --> H["On schedule: download, verify, decrypt"]
+    H --> I["Load into isolated Redis, run business checks"]
+    I --> J["Record RPO/RTO and alert on deviations"]
 ```
 
-Một bản ghi kết quả sao lưu nên có tối thiểu:
+A backup result record should include at minimum:
 
-| Trường | Ví dụ ý nghĩa |
+| Field | Example meaning |
 |---|---|
-| `backup_id` và `created_at_utc` | Định danh duy nhất và mốc tạo. |
-| `source`, `redis_version`, `persistence_type` | Cluster/node/shard, phiên bản Redis và loại RDB/AOF. |
-| `snapshot_time` và `replication_lag` nếu dùng replica | Mốc dữ liệu thực sự có thể phục hồi, phục vụ đánh giá RPO. |
-| `artifact_list`, kích thước, `sha256` | Bộ tệp và checksum cần xác minh. |
-| `recipient_key_id`, `signature_key_id` | Định danh khóa, **không phải nội dung bí mật của khóa**. |
-| `object_location`, `retention_until` | Nơi lưu và hạn lưu giữ. |
-| `verify_status`, `last_restore_test_at` | Bằng chứng kiểm tra checksum/chữ ký và lần thử phục hồi gần nhất. |
+| `backup_id` and `created_at_utc` | Unique identifier and creation timestamp. |
+| `source`, `redis_version`, `persistence_type` | Cluster/node/shard, Redis version, and RDB/AOF type. |
+| `snapshot_time` and `replication_lag` if using replica | Actual recoverable data timestamp, used to evaluate RPO. |
+| `artifact_list`, sizes, `sha256` | File set and checksums to verify. |
+| `recipient_key_id`, `signature_key_id` | Key identifiers, **not secret key material**. |
+| `object_location`, `retention_until` | Storage location and retention deadline. |
+| `verify_status`, `last_restore_test_at` | Evidence of checksum/signature checks and latest restore test. |
 
-Manifest có metadata nhạy cảm cần được phân quyền thích hợp; nếu tính xác thực của nó quan trọng, phải ký và xác minh tương tự danh sách hash. Chỉ đánh dấu một job là hoàn thành sau khi có artifact ở đích và có bằng chứng xác minh thiết yếu.
+Manifests containing sensitive metadata must have appropriate access controls; if their authenticity matters, sign and verify them like hash lists. Only mark a job complete once artifacts exist at the destination and essential verification evidence is recorded.
 
-Gợi ý nhịp vận hành (điều chỉnh theo mức rủi ro):
+Suggested operational cadence (adjust by risk level):
 
-- **Mỗi lần sao lưu**: xác minh mốc dữ liệu, checksum/chữ ký, upload, kích thước và khả năng đọc object.
-- **Hằng ngày**: cảnh báo bản sao cuối quá tuổi, thiếu shard, thiếu khóa giải mã được cấp phép, checksum không khớp hoặc retention không đạt.
-- **Hằng tuần**: chọn ngẫu nhiên bản sao từ kho lưu xa để giải mã, kiểm tra cấu trúc và khởi động Redis thử nghiệm.
-- **Định kỳ theo yêu cầu RTO/RPO**: diễn tập khôi phục toàn bộ dịch vụ, mất một vùng lưu trữ hoặc mất quyền truy cập tài khoản backup; đo thời gian và ghi vấn đề cần khắc phục.
+- **Every backup**: verify data timestamp, checksums/signatures, upload, sizes, and object readability.
+- **Daily**: alert on stale latest backups, missing shards, missing authorized decryption keys, checksum mismatches, or retention non-compliance.
+- **Weekly**: randomly select a backup from remote storage to decrypt, verify structure, and boot a test Redis instance.
+- **Periodically per RTO/RPO requirements**: rehearse full-service recovery, loss of a storage region, or loss of backup-account access; measure durations and log remediation items.
 
-Khi chuẩn bị **nâng cấp Redis**, hãy lưu một mốc khôi phục độc lập trước thay đổi, ghi rõ phiên bản nguồn/đích, kiểm tra khả năng đọc định dạng RDB/AOF và thử phương án rollback. Không mặc định rằng dữ liệu được ghi bởi phiên bản mới luôn đọc được bằng phiên bản cũ. Sau nâng cấp, tiếp tục kiểm tra backup mới được tạo và phục hồi được trên phiên bản mục tiêu.
+When preparing a **Redis upgrade**, save an independent pre-change recovery point, document source/target versions, check RDB/AOF format readability, and test the rollback plan. Never assume data written by a newer version is always readable by an older version. After upgrading, verify new backups are created and restorable on the target version.
 
-## 7. Những lỗi thiết kế thường gặp
+## 7. Common Design Mistakes
 
-| Cách làm sai | Hậu quả | Điều chỉnh |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ chép `dump.rdb` vào bucket có quyền đọc rộng | Có thể lộ toàn bộ giá trị khóa Redis. | Mã hóa ở nguồn, siết quyền bucket, tách khóa giải mã. |
-| Lưu `SHA256SUMS` ngay cạnh tệp rồi coi đó là chống giả mạo | Kẻ tấn công có thể thay cả hai. | Ký danh sách hash/manifest, bảo vệ khóa ký và public key tin cậy. |
-| Copy một phần AOF khi rewrite đang diễn ra | Thiếu base/incremental hoặc sai manifest. | Chụp bộ tệp nhất quán, kiểm soát rewrite hoặc dùng cơ chế backup thích hợp. |
-| Đánh dấu thành công ngay sau khi lệnh upload trả về | Object có thể chưa đọc được, thiếu phần hoặc không đúng hash. | Đối chiếu ở đích, định kỳ tải về xác minh. |
-| Lưu bản sao và khóa giải mã trong cùng nơi với cùng quyền | Mất quyền kiểm soát một tài khoản có thể làm lộ cả dữ liệu lẫn khóa. | Phân tách vai trò, quyền hạn và vùng tin cậy. |
-| Giữ 12 tháng backup nhưng làm mất khóa cũ sau 30 ngày | Bản sao còn tồn tại nhưng không giải mã được. | Giữ khả năng giải mã tương ứng với vòng đời bản sao; thử restore. |
-| Chỉ kiểm tra Redis có khởi động | Dữ liệu sai, thiếu shard hoặc đã hết TTL vẫn có thể bị bỏ sót. | Kiểm tra đầy đủ dữ liệu và bất biến nghiệp vụ. |
-| Dựa vào replication để chống xóa nhầm | Lỗi ghi/xóa có thể lan sang replica. | Giữ các mốc backup độc lập, có retention và cách ly. |
+| Copying `dump.rdb` into a bucket with broad read access | Can expose all Redis key values. | Encrypt at source, tighten bucket permissions, separate decryption keys. |
+| Storing `SHA256SUMS` next to the file and treating it as tamper-proof | An attacker can replace both. | Sign the hash list/manifest; protect signing keys and trusted public keys. |
+| Copying part of an AOF while a rewrite is running | Missing base/incremental or mismatched manifest. | Capture a consistent file set, pause/coordinate rewrites, or use an appropriate backup mechanism. |
+| Marking success right after the upload command returns | Object may be unreadable, incomplete, or hash-mismatched. | Reconcile at destination; periodically download and verify. |
+| Storing backups and decryption keys together under the same permissions | Compromising one account exposes both data and keys. | Separate roles, permissions, and trust zones. |
+| Keeping 12 months of backups while losing old keys after 30 days | Backups exist but cannot be decrypted. | Retain decryption capability across the backup lifecycle; test restores. |
+| Checking only whether Redis starts | Corrupted data, missing shards, or expired TTLs can slip through. | Fully verify data and business invariants. |
+| Relying on replication against accidental deletion | Bad writes/deletes replicate to replicas. | Keep independent, isolated backup checkpoints with retention. |
 
-## 8. Bài tập áp dụng
+## 8. Applied Exercise
 
-Một ứng dụng Java dùng Redis để lưu session với TTL 24 giờ, Sorted Set cho bảng xếp hạng, và Stream để xử lý đơn hàng. Hệ thống chạy Redis Cluster ba primary, có AOF và RDB, yêu cầu RPO tối đa 30 phút, RTO 90 phút. Nhóm vận hành hiện chỉ sao lưu `dump.rdb` của một node mỗi đêm vào cùng một bucket dùng chung tài khoản admin.
+A Java application uses Redis to store sessions with a 24-hour TTL, a Sorted Set for leaderboards, and a Stream for order processing. The system runs a three-primary Redis Cluster with AOF and RDB enabled, requiring a maximum RPO of 30 minutes and an RTO of 90 minutes. Currently, the operations team only backs up `dump.rdb` from one node each night into a single bucket using a shared admin account.
 
-Hãy đề xuất cách cải thiện. Một phương án có thể kiểm chứng là:
+Propose improvements. A verifiable plan includes:
 
-1. Xác định shard nào chứa dữ liệu nào, mốc chụp nhất quán từng shard và khoảng lệch thời gian chấp nhận được; thiết kế tần suất/cơ chế lưu bền đáp ứng RPO 30 phút.
-2. Sao lưu đầy đủ ba primary cùng metadata cluster và cấu hình thiết yếu; nếu sao lưu AOF nhiều phần, lấy cả manifest, base và incremental tương ứng.
-3. Mã hóa trước upload, ghi hash và ký index/manifest; lưu object ở kho khác miền sự cố, giới hạn quyền xóa và áp dụng immutable retention phù hợp.
-4. Duy trì quyền giải mã độc lập và kiểm thử lấy bản sao từ kho xa. Restore thử cả cluster; so sánh Sorted Set, Stream/consumer group và dữ liệu đơn hàng trọng yếu. Đánh giá TTL session theo mốc thực tế.
-5. Đo thời gian tải, giải mã và nạp dữ liệu so với 90 phút; tạo cảnh báo nếu bất kỳ shard nào không được sao lưu hoặc mốc mới nhất vượt quá 30 phút.
+1. Identify which shards hold which data, consistent capture points per shard, and acceptable cross-shard skew; design backup frequency/durability to meet the 30-minute RPO.
+2. Back up all three primaries along with cluster metadata and essential config; if backing up multi-part AOF, capture the manifest, base, and corresponding incrementals.
+3. Encrypt before upload, record hashes, and sign the index/manifest; store objects outside the primary failure domain, restrict deletion permissions, and apply suitable immutable retention.
+4. Maintain independent decryption access and test retrieving copies from remote storage. Test-restore the entire cluster; compare Sorted Sets, Streams/consumer groups, and critical order data. Evaluate session TTLs against actual timestamps.
+5. Measure download, decryption, and data-load times against 90 minutes; alert if any shard lacks a backup or the newest checkpoint exceeds 30 minutes.
 
-**Tiêu chí đạt:** Một người vận hành khác có thể sử dụng tài liệu, khóa được cấp hợp lệ và những artifact đã lưu để khôi phục trong môi trường cô lập; xác minh chữ ký, checksum, định dạng và dữ liệu nghiệp vụ đều thành công. Kết quả thử phải ghi nhận RPO/RTO thực đo và các khác biệt do TTL.
+**Acceptance criteria:** Another operator can use the documentation, validly provisioned keys, and stored artifacts to restore into an isolated environment; signature, checksum, format, and business data checks all succeed. Test results must record observed RPO/RTO and TTL-related differences.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis documentation — Persistence, RDB/AOF và backup](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
-- [age — Đặc tả và cú pháp mã hóa/giải mã](https://github.com/FiloSottile/age/blob/main/doc/age.1.ronn).
-- [minisign — Ký và xác minh tệp](https://github.com/jedisct1/minisign).
+- [Redis documentation — Persistence, RDB/AOF, and backups](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
+- [age — Specification and encryption/decryption syntax](https://github.com/FiloSottile/age/blob/main/doc/age.1.ronn).
+- [minisign — File signing and verification](https://github.com/jedisct1/minisign).

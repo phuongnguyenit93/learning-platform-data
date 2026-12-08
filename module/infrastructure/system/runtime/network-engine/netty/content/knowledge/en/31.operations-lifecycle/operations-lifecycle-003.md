@@ -1,126 +1,126 @@
-# Dừng tiếp nhận kết nối mới trước khi kết thúc server
+# Stop Accepting New Connections Before Terminating the Server
 
-Một Netty server đang chạy có ít nhất hai vòng đời khác nhau: vòng đời của socket lắng nghe và vòng đời của các kết nối đã được chấp nhận. Muốn triển khai phiên bản mới hoặc tắt một instance mà hạn chế làm hỏng yêu cầu đang xử lý, phải điều khiển hai vòng đời này theo đúng thứ tự.
+A running Netty server has at least two distinct lifecycles: the lifecycle of the listening socket and the lifecycle of accepted connections. To deploy a new version or shut down an instance while minimizing disruption to in-flight requests, these two lifecycles must be controlled in the proper order.
 
-Đóng socket lắng nghe trước giúp server ngừng nhận kết nối mới. Sau đó server chuyển những kết nối hiện có sang trạng thái rút tải, chờ công việc đang xử lý hoàn tất trong một thời hạn, đóng các kết nối còn lại và cuối cùng mới kết thúc các `EventLoopGroup`.
+Closing the listening socket first ensures the server stops accepting new connections. Then the server transitions existing connections into a draining state, waits for in-flight work to finish within a deadline, closes remaining connections, and finally terminates the `EventLoopGroup`s.
 
-Bài học thuộc phần **Vận hành và vòng đời** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Trọng tâm là server TCP bất đồng bộ sử dụng Netty: phân biệt `ServerChannel` với child `Channel`, phối hợp pipeline với quá trình dừng, quản lý giới hạn chờ và tránh chặn event loop.
+This lesson belongs to the **Operations and Lifecycle** section of the `RUNTIME_NETWORK_ENGINE_NETTY` module. Its focus is asynchronous TCP servers using Netty: distinguishing `ServerChannel` from child `Channel`s, coordinating pipelines with stopping, managing wait bounds, and avoiding blocking event loops.
 
-## 1. Một socket lắng nghe và nhiều socket kết nối
+## 1. One Listening Socket and Many Connection Sockets
 
-Với server TCP dùng NIO, `ServerBootstrap.bind(...)` trả về một `ChannelFuture`. Khi bind thành công, `future.channel()` thường là `NioServerSocketChannel`. Đây là **parent channel** đại diện cho socket lắng nghe.
+For an NIO-based TCP server, `ServerBootstrap.bind(...)` returns a `ChannelFuture`. When binding succeeds, `future.channel()` is typically a `NioServerSocketChannel`. This is the **parent channel** representing the listening socket.
 
-Mỗi kết nối TCP được chấp nhận tạo một child `SocketChannel`, thường là `NioSocketChannel`. Child channel có pipeline riêng và được đăng ký với một event loop thuộc worker group.
+Each accepted TCP connection creates a child `SocketChannel`, usually a `NioSocketChannel`. The child channel has its own pipeline and is registered with an event loop belonging to the worker group.
 
 ```text
 ServerBootstrap
     |
-    +-- ServerChannel: cổng 9000, nhận kết nối mới
+    +-- ServerChannel: port 9000, accepts new connections
             |
-            +-- SocketChannel A: đang trả kết quả
-            +-- SocketChannel B: giữ kết nối, chưa có yêu cầu mới
-            +-- SocketChannel C: đang nhận một frame chưa hoàn chỉnh
+            +-- SocketChannel A: writing response
+            +-- SocketChannel B: connection open, no new request yet
+            +-- SocketChannel C: receiving an incomplete frame
 ```
 
-Trong cấu hình quen thuộc, boss group xử lý việc chấp nhận kết nối; worker group phục vụ I/O của child channel. Đây là cách bố trí thông dụng, không phải yêu cầu mọi server phải dùng đúng hai group riêng biệt.
+In the familiar configuration, the boss group handles accepting connections; the worker group serves child channel I/O. This is a common layout, not a requirement that every server must use two separate groups.
 
-| Thao tác | Tác động trực tiếp | Điều chưa được bảo đảm |
+| Operation | Direct Effect | What Is Not Guaranteed |
 |---|---|---|
-| `serverChannel.close()` | Đóng channel lắng nghe và socket tương ứng | Các child channel đã tồn tại không tự đóng theo |
-| `childChannel.close()` | Đóng một kết nối cụ thể | Những kết nối khác vẫn tồn tại |
-| `children.close()` | Yêu cầu đóng các channel trong group theo ngữ nghĩa của group | Yêu cầu nghiệp vụ đang chạy chưa chắc đã hoàn tất |
-| `workerGroup.shutdownGracefully(...)` | Bắt đầu kết thúc các event loop của group | Không tự thực hiện chính sách drain của giao thức/nghiệp vụ |
+| `serverChannel.close()` | Closes the listening channel and underlying socket | Existing child channels do not automatically close with it |
+| `childChannel.close()` | Closes a specific connection | Other connections remain open |
+| `children.close()` | Requests closing channels in the group per group semantics | Running business requests may not have completed yet |
+| `workerGroup.shutdownGracefully(...)` | Begins terminating the group's event loops | Does not automatically execute protocol/business drain policies |
 
-Vì vậy, `serverChannel.close()` là thao tác ngừng lắng nghe, không phải toàn bộ quy trình kết thúc server.
+Therefore, `serverChannel.close()` is the operation to stop listening, not the entire server termination procedure.
 
-## 2. Vì sao phải ngừng tiếp nhận trước khi chờ hoàn tất?
+## 2. Why Stop Accepting Before Waiting for Completion?
 
-Giả sử server đang có 20 yêu cầu cần thêm hai giây để hoàn tất. Nếu server vẫn nhận kết nối mới trong hai giây đó, số yêu cầu có thể tiếp tục tăng. Điều kiện “đợi đến khi không còn công việc” không có điểm kết thúc đáng tin cậy.
+Suppose the server currently has 20 requests needing another two seconds to complete. If the server continues accepting new connections during those two seconds, the request count can keep growing. The condition "wait until no work remains" has no reliable termination point.
 
-Ở chiều ngược lại, nếu kết thúc worker group ngay từ đầu, những callback cần chạy để hoàn thành yêu cầu, ghi phản hồi hoặc giải phóng tài nguyên có thể không còn cơ hội thực thi như mong muốn.
+Conversely, if the worker group is terminated right at the start, callbacks needed to complete requests, write responses, or release resources may no longer have a chance to execute as expected.
 
-Quy trình cần tách rõ ba quyết định:
+The procedure must clearly separate three decisions:
 
-1. **Không nhận thêm kết nối:** ngừng lắng nghe trên parent channel.
-2. **Không nhận thêm công việc:** áp dụng chính sách drain trên các kết nối hiện hữu.
-3. **Kết thúc thực thi:** đóng child channel và kết thúc event loop sau khi đã chờ đủ lâu.
+1. **Accept no more connections:** stop listening on the parent channel.
+2. **Accept no more work:** apply drain policy on existing connections.
+3. **Terminate execution:** close child channels and terminate event loops after waiting long enough.
 
-Điểm thứ hai đặc biệt quan trọng. Một kết nối TCP có thể chứa rất nhiều yêu cầu. Ngừng nhận kết nối mới vẫn cho phép client tiếp tục gửi yêu cầu qua kết nối keep-alive, HTTP/2 hoặc giao thức multiplexing đang mở.
+The second point is especially important. A single TCP connection can carry many requests. Stopping new connections still allows clients to keep sending requests over already-open keep-alive, HTTP/2, or multiplexing connections.
 
-## 3. Chuỗi trạng thái vận hành
+## 3. Operational State Sequence
 
 ```mermaid
 stateDiagram-v2
     [*] --> RUNNING
-    RUNNING --> DRAINING: nhận tín hiệu dừng
-    DRAINING --> LISTENER_CLOSED: đóng ServerChannel
-    LISTENER_CLOSED --> WAITING: báo drain cho kết nối hiện hữu
-    WAITING --> CLOSING_CHILDREN: hoàn tất hoặc hết hạn chờ
-    CLOSING_CHILDREN --> STOPPING_EVENT_LOOPS: đóng child channel
-    STOPPING_EVENT_LOOPS --> TERMINATED: termination futures hoàn tất
+    RUNNING --> DRAINING: receive stop signal
+    DRAINING --> LISTENER_CLOSED: close ServerChannel
+    LISTENER_CLOSED --> WAITING: signal drain to existing connections
+    WAITING --> CLOSING_CHILDREN: completed or wait deadline expired
+    CLOSING_CHILDREN --> STOPPING_EVENT_LOOPS: close child channels
+    STOPPING_EVENT_LOOPS --> TERMINATED: termination futures complete
 ```
 
-`DRAINING` nên được bật ngay khi bắt đầu dừng, trước khi đóng listener. Cờ này giúp những child channel đang trên đường đăng ký hoặc những yêu cầu vừa tới nhận ra trạng thái mới.
+`DRAINING` should be enabled as soon as stopping begins, before closing the listener. This flag lets child channels still registering or newly arriving requests recognize the new state.
 
-Một trình tự thực tế:
+A practical sequence:
 
-1. Đánh dấu instance không sẵn sàng nhận lưu lượng mới và bật cờ drain trong ứng dụng.
-2. Đóng tất cả listener phục vụ lưu lượng cần dừng, rồi chờ kết quả đóng.
-3. Báo drain cho những child channel đã có; đóng kết nối nhàn rỗi hoặc kết thúc chúng theo giao thức.
-4. Chờ các yêu cầu đã được chấp nhận hoàn tất trong drain timeout.
-5. Đóng cưỡng bức các child channel còn lại khi hết hạn.
-6. Kết thúc các `EventLoopGroup` và executor mà server sở hữu; chờ các termination future trong ngân sách cho phép.
+1. Mark the instance not ready to receive new traffic and turn on the drain flag in the application.
+2. Close all listeners serving traffic to be stopped, then wait for close completion.
+3. Signal drain to existing child channels; close idle connections or terminate them according to protocol.
+4. Wait for already-accepted requests to finish within the drain timeout.
+5. Force-close remaining child channels when the deadline expires.
+6. Terminate server-owned `EventLoopGroup`s and executors; await termination futures within the allowed budget.
 
-Nếu hệ thống có load balancer hoặc service discovery, thay đổi readiness cần thời gian lan truyền. Có thể có một khoảng chuyển tiếp có giới hạn trước khi đóng listener để giảm lỗi kết nối trong lúc định tuyến cập nhật. Khoảng này thuộc ngân sách shutdown chung. Việc rút instance khỏi định tuyến không thay thế việc đóng listener.
+If the system uses a load balancer or service discovery, readiness changes take time to propagate. A bounded transition period before closing the listener can reduce connection errors while routing updates. That period comes out of the overall shutdown budget. Removing the instance from routing does not replace closing the listener.
 
-Không nên đồng thời đổi liveness thành lỗi chỉ vì đang drain: nền tảng vận hành có thể hiểu đây là lỗi cần cưỡng bức khởi động lại, làm mất khoảng thời gian dành cho hoàn tất yêu cầu.
+Do not simultaneously flip liveness to failed solely because the server is draining: the orchestrator may treat that as a crash requiring forced restart, wiping out the time reserved for completing requests.
 
-## 4. Đóng listener đúng cách
+## 4. Closing the Listener Properly
 
-Giữ lại channel mà thao tác bind trả về:
+Retain the channel returned by the bind operation:
 
 ```java
 Channel serverChannel = bootstrap.bind(9000).sync().channel();
 
-// Chạy ở main thread hoặc một luồng quản lý vòng đời.
+// Runs on main thread or a lifecycle management thread.
 serverChannel.close().sync();
 ```
 
-`close()` là bất đồng bộ. Future trả về cho phép quan sát việc đóng channel. `serverChannel.closeFuture()` cũng có thể dùng để chờ sự kiện channel đã đóng, kể cả khi thao tác đóng được khởi tạo từ nơi khác.
+`close()` is asynchronous. The returned future lets you observe the channel close. `serverChannel.closeFuture()` can also be used to wait for the channel-closed event, even when the close was initiated elsewhere.
 
-Không chỉ gọi `close()` rồi lập tức coi listener đã dừng. Các bước phụ thuộc vào kết quả đóng nên được nối bằng listener hoặc được chờ từ luồng quản lý vòng đời.
+Do not simply call `close()` and immediately assume the listener has stopped. Steps depending on the close result should be chained with listeners or awaited from a lifecycle management thread.
 
-Không gọi `sync()`, `await()` hay một vòng đợi chặn trong callback của chính event loop cần thực hiện việc đóng. Chặn event loop có thể khiến các thao tác đang chờ không hoàn tất; một số cách chờ sẽ bị Netty phát hiện và từ chối.
+Never call `sync()`, `await()`, or a blocking wait loop inside a callback of the very event loop that needs to perform the close. Blocking the event loop can prevent pending operations from completing; some waits will be detected and rejected by Netty.
 
-Nếu muốn bắt đầu từ một handler, hãy chuyển việc điều phối chờ sang executor quản lý riêng:
+If you want to initiate shutdown from a handler, offload the wait coordination to a dedicated management executor:
 
 ```java
-// lifecycleExecutor phải do ứng dụng quản lý và không phải worker event loop.
+// lifecycleExecutor must be application-managed and not a worker event loop.
 lifecycleExecutor.execute(() -> stopServer());
 ```
 
-Một lựa chọn khác là xây toàn bộ chuỗi shutdown bằng các listener bất đồng bộ. Dù chọn cách nào, event loop vẫn phải được tự do chạy để xử lý I/O và callback.
+Another option is building the entire shutdown chain using asynchronous listeners. Either way, the event loop must remain free to run I/O and callbacks.
 
-### Đóng listener không phải một hàng rào cho mọi child channel
+### Closing the Listener Is Not a Barrier for All Child Channels
 
-Có thể xảy ra thứ tự sau:
+The following ordering can occur:
 
 ```text
-boss:   accept kết nối X -> chuyển đăng ký sang worker -> đóng listener
-worker:                              đăng ký X -> chạy child pipeline
+boss:   accept connection X -> transfer registration to worker -> close listener
+worker:                                register X -> run child pipeline
 ```
 
-Khi listener đã đóng, một child channel được chấp nhận trước đó vẫn có thể đang hoàn tất quá trình đăng ký. Vì vậy, chỉ duyệt danh sách child channel một lần sau khi listener đóng là chưa đủ để giải quyết mọi cuộc đua.
+Once the listener has closed, a previously accepted child channel may still be finishing registration. Therefore, iterating over the child channel list once after closing the listener is not enough to eliminate all races.
 
-Cần phối hợp:
+Coordinate by:
 
-- Theo dõi child channel ngay trong `ChannelInitializer`.
-- Cho handler kiểm tra trạng thái drain khi channel active và trước khi chấp nhận yêu cầu.
-- Đóng group theo chế độ ngăn channel được thêm muộn tiếp tục sống sau bước đóng cuối cùng.
+- Tracking child channels right inside `ChannelInitializer`.
+- Having handlers check the drain state when a channel becomes active and before accepting requests.
+- Closing the group in a mode that prevents late-added channels from staying alive after the final close step.
 
-## 5. Theo dõi child channel bằng `ChannelGroup`
+## 5. Tracking Child Channels with `ChannelGroup`
 
-`ChannelGroup` giúp quản lý nhiều channel mà không phải tự xây một tập hợp đồng thời và tự loại bỏ channel đã đóng.
+`ChannelGroup` helps manage many channels without having to build a concurrent set and remove closed channels manually.
 
 ```java
 AtomicBoolean draining = new AtomicBoolean(false);
@@ -142,46 +142,46 @@ bootstrap.childHandler(new ChannelInitializer<SocketChannel>() {
 });
 ```
 
-Các lớp trên thuộc những package quen thuộc của Netty: `io.netty.channel`, `io.netty.channel.group`, `io.netty.channel.socket`, `io.netty.handler.codec`, `io.netty.handler.codec.string` và `io.netty.util.concurrent`; hai kiểu Java bổ sung là `StandardCharsets` và `AtomicBoolean`.
+These classes belong to standard Netty packages: `io.netty.channel`, `io.netty.channel.group`, `io.netty.channel.socket`, `io.netty.handler.codec`, `io.netty.handler.codec.string`, and `io.netty.util.concurrent`; the two additional Java types are `StandardCharsets` and `AtomicBoolean`.
 
-Ý nghĩa của `stayClosed = true`: sau khi group được yêu cầu đóng bằng `close()`, channel được thêm vào group sau đó cũng sẽ được đóng. Tùy chọn này không khiến group đóng ngay khi vừa tạo, không tự bật drain và không tự đợi yêu cầu hoàn tất.
+The meaning of `stayClosed = true`: once the group has been instructed to close via `close()`, any channel added to the group afterward will also be closed. This option does not close the group upon creation, does not automatically enable drain, and does not automatically wait for requests to finish.
 
-`ImmediateEventExecutor.INSTANCE` ở đây phục vụ cơ chế future/listener của group; nó không thay thế event loop của từng channel. Callback gắn vào group future vẫn cần ngắn gọn và không được giả định luôn chạy trên một luồng quản lý riêng.
+`ImmediateEventExecutor.INSTANCE` here serves the group's future/listener mechanism; it does not replace each channel's event loop. Callbacks attached to the group future must still stay short and must not assume they always run on a dedicated management thread.
 
-Nên tách group child channel khỏi listener để thứ tự shutdown thể hiện rõ trong code. Nếu đưa cả parent và children vào cùng một group rồi gọi `close()`, listener và kết nối hiện hữu có thể bị đóng cùng đợt, mất giai đoạn drain mong muốn.
+Separate the child channel group from the listener so shutdown order is explicit in code. Putting both parent and children in the same group and calling `close()` can close both the listener and existing connections in the same wave, losing the desired drain phase.
 
-## 6. Drain phải được hiểu ở cấp giao thức
+## 6. Drain Must Be Defined at the Protocol Level
 
-Đối với một giao thức TCP đơn giản, có thể định nghĩa:
+For a simple TCP protocol, you can define:
 
-- Yêu cầu được chấp nhận khi handler quyết định bắt đầu xử lý nó.
-- Khi bật drain, handler không chấp nhận thêm yêu cầu.
-- Các phản hồi đã bắt đầu vẫn được phép ghi ra.
-- Khi không còn phản hồi đang chờ, channel được đóng.
+- A request is accepted when the handler decides to begin processing it.
+- Once drain is enabled, the handler accepts no more requests.
+- Responses already started are still allowed to be written out.
+- When no pending responses remain, the channel is closed.
 
-Với giao thức thực tế, cần điều chỉnh chính sách:
+For real-world protocols, adjust the policy:
 
-| Giao thức | Hướng xử lý drain |
+| Protocol | Drain Handling Approach |
 |---|---|
-| TCP request/response tự thiết kế | Định nghĩa rõ thông điệp ngừng phục vụ hoặc hành vi đóng kết nối; giữ các phản hồi đã chấp nhận đến hạn chờ |
-| HTTP/1.1 | Ngừng nhận công việc mới theo chính sách server, báo kết thúc keep-alive thích hợp; xử lý cẩn thận yêu cầu đang đọc và pipelining |
-| HTTP/2 | Dùng cơ chế graceful shutdown/GOAWAY của lớp HTTP/2; phân biệt stream đang có với stream mới |
-| WebSocket | Dùng close handshake và thời hạn chờ phù hợp; xử lý riêng thông điệp nghiệp vụ đang chạy |
-| Kết nối TLS | Nếu yêu cầu của hệ thống cần TLS shutdown có trật tự, cấu hình và kiểm tra đường đóng với `SslHandler` cùng timeout liên quan |
+| Custom request/response TCP | Define explicit stop-serving messages or connection-close behavior; keep accepted responses until deadline |
+| HTTP/1.1 | Stop accepting new work per server policy, signal end of keep-alive appropriately; handle in-flight request reads and pipelining carefully |
+| HTTP/2 | Use HTTP/2 graceful shutdown/GOAWAY mechanism; distinguish existing streams from new streams |
+| WebSocket | Use close handshake and an appropriate wait deadline; handle running business messages separately |
+| TLS connections | If the system requires orderly TLS shutdown, configure and test the close path with `SslHandler` and associated timeouts |
 
-Không thể dùng một cờ boolean để thay thế toàn bộ các quy tắc giao thức này. Cờ chỉ báo trạng thái; pipeline và lớp nghiệp vụ phải biết cách phản ứng.
+A single boolean flag cannot replace all of these protocol rules. The flag signals state; the pipeline and business layer must know how to react.
 
-### Không tắt đọc một cách máy móc
+### Do Not Blindly Disable Reads
 
-`channel.config().setAutoRead(false)` có thể ngăn vòng đọc tự động tiếp tục nhận dữ liệu. Nó không rút lại dữ liệu đã đọc, frame đã giải mã hay callback đã xếp hàng.
+`channel.config().setAutoRead(false)` can stop the automatic read loop from pulling more data. It does not retract data already read, frames already decoded, or callbacks already queued.
 
-Nếu một yêu cầu đã được chấp nhận nhưng còn cần đọc tiếp body, hoặc giao thức cần đọc thông điệp điều khiển để kết thúc có trật tự, tắt đọc quá sớm có thể ngăn chính yêu cầu đó hoàn tất. Hãy xác định ranh giới chấp nhận yêu cầu trước khi dùng cách này.
+If an already-accepted request still needs to read its body, or if the protocol needs to read control messages to close cleanly, disabling reads too early can prevent that very request from finishing. Define the request-acceptance boundary before using this technique.
 
-Với ví dụ giao thức từng dòng dưới đây, khi bắt đầu drain, server chỉ hoàn tất các phản hồi đã được handler chấp nhận. Những dòng còn dang dở không được coi là yêu cầu đã chấp nhận. Chính sách này cần được công bố cho client để client có thể xử lý kết nối kết thúc trước phản hồi.
+In the line-based protocol example below, once drain starts, the server only completes responses already accepted by the handler. Incomplete lines are not treated as accepted requests. This policy must be documented to clients so clients can handle connections closing before a response.
 
-## 7. Ví dụ handler cho giao thức từng dòng
+## 7. Example Handler for a Line-Based Protocol
 
-Ví dụ sau minh họa drain cho server trả một phản hồi ngắn với mỗi dòng. Tạo **một instance handler cho mỗi channel** vì bộ đếm là trạng thái riêng của kết nối.
+The following example illustrates drain for a server returning one short response per line. Create **one handler instance per channel** because the counters are connection-local state.
 
 ```java
 final class DrainAwareLineHandler
@@ -199,7 +199,7 @@ final class DrainAwareLineHandler
 
     @Override
     public void channelActive(ChannelHandlerContext ctx) {
-        // Bảo vệ cả child channel đăng ký muộn sau khi bắt đầu dừng.
+        // Also guards child channels that register late after stopping begins.
         if (globalDraining.get()) {
             localDraining = true;
             ctx.close();
@@ -210,13 +210,13 @@ final class DrainAwareLineHandler
 
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, String request) {
-        // Dữ liệu đã nằm trong pipeline vẫn có thể đến sau khi bật drain.
+        // Data already in the pipeline may still arrive after drain is enabled.
         if (localDraining || globalDraining.get()) {
             beginDrain(ctx);
             return;
         }
 
-        // Trong ví dụ này, đây là ranh giới chấp nhận một yêu cầu.
+        // In this example, this is the acceptance boundary for a request.
         pendingWrites++;
         ctx.writeAndFlush("OK " + request + "\n").addListener(future -> {
             pendingWrites--;
@@ -251,63 +251,63 @@ final class DrainAwareLineHandler
 
     @Override
     public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
-        // Ứng dụng thật cần ghi log/metric thích hợp tại đây.
+        // Production code should log/record metrics appropriately here.
         ctx.close();
     }
 }
 ```
 
-Các callback của handler và cập nhật `pendingWrites` trong ví dụ chạy trên event loop của channel. Nếu chuyển một phần pipeline sang executor khác hoặc hoàn thành nghiệp vụ trên thread pool, phải đưa cập nhật trạng thái liên quan trở lại executor sở hữu trạng thái đó.
+Handler callbacks and updates to `pendingWrites` in this example run on the channel's event loop. If part of the pipeline is offloaded to another executor or business logic finishes on a thread pool, route state updates back to the executor owning that state.
 
-Ví dụ đếm **write đang chờ**, phù hợp vì việc tạo phản hồi diễn ra ngay trong handler. Với truy vấn cơ sở dữ liệu hay tác vụ bất đồng bộ, cần đếm toàn bộ yêu cầu đã được chấp nhận: tăng trước khi giao việc, giảm sau khi công việc và bước ghi phản hồi kết thúc theo chính sách ứng dụng. Chỉ đếm số write sẽ bỏ sót yêu cầu đang chờ kết quả từ dịch vụ khác.
+The example counts **pending writes**, which fits because response generation happens immediately inside the handler. For database queries or asynchronous tasks, count all accepted requests: increment before dispatching work, decrement after the work and response write step finish per application policy. Counting writes alone misses requests waiting on results from another service.
 
-Cũng cần phân biệt việc hoàn tất `ChannelFuture` của write với việc client đã xử lý phản hồi. Write thành công không chứng minh rằng ứng dụng phía client đã nhận và áp dụng kết quả. Nếu nghiệp vụ cần mức xác nhận đó, giao thức phải có acknowledgment riêng.
+Also distinguish completion of a write `ChannelFuture` from the client having processed the response. A successful write does not prove the client application received and applied the result. If business logic requires that guarantee, the protocol must provide an explicit acknowledgment.
 
-Trong pipeline này, `StringDecoder` đã chuyển frame thành `String`, nên handler không giữ `ByteBuf`. Nếu handler thực tế giữ buffer để xử lý bất đồng bộ, drain và đường timeout phải vẫn thực hiện đúng quy tắc `retain()`/`release()`. Đóng channel không giải phóng thay mọi buffer mà code nghiệp vụ còn giữ.
+In this pipeline, `StringDecoder` already converts frames into `String`, so the handler does not retain `ByteBuf`s. If a real handler retains buffers for asynchronous processing, drain and timeout paths must still follow `retain()`/`release()` rules. Closing a channel does not release buffers still held by business code on its behalf.
 
-## 8. Điều phối shutdown từ luồng quản lý
+## 8. Coordinating Shutdown from a Management Thread
 
-Đoạn mã sau sử dụng các đối tượng `draining`, `children`, `serverChannel`, `bossGroup` và `workerGroup` đã khởi tạo khi server chạy. Các group này được giả định thuộc sở hữu riêng của server.
+The following snippet uses `draining`, `children`, `serverChannel`, `bossGroup`, and `workerGroup` initialized when the server started. These groups are assumed to be owned solely by the server.
 
-Gọi phương thức sau khi bind thành công, từ main thread, shutdown hook hoặc executor quản lý riêng. Trường hợp dừng đồng thời với quá trình khởi động cần một bộ điều phối vòng đời bổ sung để bảo vệ việc tạo và công bố các tài nguyên.
+Call this method after binding succeeds, from the main thread, a shutdown hook, or a dedicated management executor. Stopping concurrently with startup requires an additional lifecycle coordinator to guard resource creation and publication.
 
 ```java
 void stopServer() throws InterruptedException {
-    // Chặn hai nơi cùng khởi động một chuỗi shutdown.
+    // Prevent two callers from starting the same shutdown chain.
     if (!draining.compareAndSet(false, true)) {
         return;
     }
 
     try {
-        // Trong ứng dụng thật, cập nhật readiness ở đầu chuỗi này.
+        // In production, update readiness at the start of this sequence.
         ChannelFuture listenerClose = serverChannel.close();
         boolean listenerDone = listenerClose.await(3, TimeUnit.SECONDS);
         if (!listenerDone || !listenerClose.isSuccess()) {
             throw new IllegalStateException(
-                    "Listener chưa đóng thành công", listenerClose.cause());
+                    "Listener failed to close cleanly", listenerClose.cause());
         }
 
         for (Channel ch : children) {
-            // Chuyển việc thay đổi pipeline/trạng thái sang event loop của ch.
+            // Dispatch pipeline/state changes onto ch's event loop.
             ch.eventLoop().execute(() ->
                     ch.pipeline().fireUserEventTriggered(
                             DrainAwareLineHandler.BEGIN_DRAIN));
         }
 
-        // Đây là snapshot các channel đang có trong group lúc tạo future.
+        // Snapshot of channels currently in the group when the future is created.
         ChannelGroupFuture gracefulWait = children.newCloseFuture();
         boolean drained = gracefulWait.await(20, TimeUnit.SECONDS);
         if (!drained) {
-            // Ghi metric/log: hết thời hạn drain, sẽ đóng các channel còn lại.
+            // Log/metric: drain deadline expired, closing remaining channels.
         }
     } finally {
-        // Luôn thực hiện, kể cả khi bước chờ bị interrupt hoặc có lỗi.
-        // close() cũng kích hoạt stayClosed cho các channel thêm muộn.
+        // Always runs, even if waiting is interrupted or fails.
+        // close() also activates stayClosed for late-added channels.
         ChannelGroupFuture forcedClose = children.close();
         boolean childrenDone = forcedClose.awaitUninterruptibly(
                 3, TimeUnit.SECONDS);
         if (!childrenDone || !forcedClose.isSuccess()) {
-            // Ghi nhận kết quả đóng chưa hoàn tất hoặc có lỗi.
+            // Record incomplete or failed close result.
         }
 
         io.netty.util.concurrent.Future<?> workerEnd =
@@ -320,124 +320,124 @@ void stopServer() throws InterruptedException {
         boolean bossesDone = bossEnd.awaitUninterruptibly(
                 6, TimeUnit.SECONDS);
         if (!workersDone || !bossesDone) {
-            // Báo shutdown chưa hoàn tất; không công bố TERMINATED.
+            // Report incomplete shutdown; do not declare TERMINATED.
         }
     }
 }
 ```
 
-Các khoảng 3, 20, 3, 5 và 6 giây chỉ là giá trị minh họa. Mã này đặt giới hạn cho từng bước; hệ thống triển khai thật nên dùng một deadline tổng dựa trên đồng hồ đơn điệu như `System.nanoTime()` rồi truyền thời gian còn lại cho mỗi bước. Tránh để tổng các bước vượt thời hạn mà bộ điều phối cho phép tiến trình tồn tại.
+The intervals of 3, 20, 3, 5, and 6 seconds are illustrative values only. This code sets per-step bounds; production systems should track one overall deadline using a monotonic clock such as `System.nanoTime()` and pass remaining time into each step. Avoid letting the sum of steps exceed the lifetime budget granted by the process orchestrator.
 
-Một số điểm cần hiểu đúng về đoạn mã:
+Key details to understand correctly about this snippet:
 
-- `newCloseFuture()` không đóng channel. Nó quan sát việc đóng của tập channel trong snapshot khi future được tạo.
-- Snapshot không bao gồm mọi channel có thể xuất hiện sau đó. Cờ toàn cục trong handler và `stayClosed` ở lần `children.close()` cuối cùng xử lý phần còn lại của cuộc đua đăng ký.
-- Một channel không nhận được thông báo drain kịp thời vẫn phải được đóng khi hết hạn. Thông báo drain là tối ưu để hoàn tất có trật tự; thời hạn đóng cuối cùng là giới hạn bắt buộc.
-- Lần gọi `stopServer()` thứ hai trả về ngay trong ví dụ. Nó không đồng nghĩa lần dừng đầu tiên đã hoàn tất. Nếu nhiều nơi cần chờ, bộ điều phối nên công bố một shutdown future dùng chung.
-- `finally` bảo đảm đi vào nhánh dọn dẹp, nhưng không bảo đảm mọi thao tác dọn dẹp thành công. Ứng dụng thật phải lưu kết quả lỗi, xử lý khả năng task bị từ chối khi có thành phần khác đang shutdown và báo trạng thái kết thúc chính xác.
+- `newCloseFuture()` does not close channels. It observes the closing of the snapshot of channels present in the group when the future was created.
+- The snapshot does not cover channels that may appear afterward. The global flag in the handler and `stayClosed` on the final `children.close()` handle the remainder of the registration race.
+- A channel that did not receive the drain signal in time must still be closed at the deadline. The drain signal is an optimization for orderly completion; the final close deadline is a mandatory bound.
+- A second call to `stopServer()` returns immediately in this example. That does not imply the first stop has finished. If multiple callers need to wait, the coordinator should expose a shared shutdown future.
+- `finally` guarantees entering cleanup, not that every cleanup operation succeeds. Production code must record failure results, handle task rejections if another component is shutting down, and report final termination status accurately.
 
-### Quiet period không phải drain timeout
+### Quiet Period Is Not Drain Timeout
 
-Trong `shutdownGracefully(quietPeriod, timeout, unit)`, quiet period là một phần cơ chế kết thúc executor của Netty. Nó không biết một yêu cầu HTTP đang chờ cơ sở dữ liệu, một giao dịch đã commit hay một phản hồi đã được client xác nhận hay chưa.
+In `shutdownGracefully(quietPeriod, timeout, unit)`, the quiet period is part of Netty's executor termination mechanism. It does not know whether an HTTP request is waiting on a database, whether a transaction committed, or whether a response was acknowledged by the client.
 
-Ví dụ dùng quiet period bằng `0` sau giai đoạn drain để không cộng thêm một khoảng chờ yên lặng mặc định vào chuỗi minh họa. Điều này không có nghĩa mọi ứng dụng đều nên dùng `0`; phải xét các task còn cần hoàn tất và mô hình sở hữu executor.
+The example uses a quiet period of `0` after the drain phase so it does not add a default quiet wait onto the illustrative chain. This does not mean every application should use `0`; consider tasks that still need to finish and the executor ownership model.
 
-Timeout của executor cũng không thể cưỡng bức một handler đang chặn vô hạn quay về. Nếu code nghiệp vụ khóa event loop bằng I/O đồng bộ hoặc khóa không giới hạn, ngay cả quy trình shutdown đúng thứ tự vẫn có thể bị treo. Cần loại bỏ nguyên nhân chặn và có giới hạn cuối cùng ở tầng quản lý tiến trình.
+Executor timeouts also cannot force an infinitely blocking handler to return. If business code locks an event loop with synchronous I/O or an unbounded lock, even an properly ordered shutdown procedure can hang. Eliminate blocking causes and enforce an ultimate bound at the process management layer.
 
-Nếu worker group dùng chung cho nhiều thành phần, server chỉ đóng tài nguyên thuộc sở hữu của mình. Thành phần sở hữu group dùng chung mới được quyết định khi nào gọi `shutdownGracefully()`.
+If the worker group is shared among multiple components, the server only closes resources it owns. Only the owner of the shared group decides when to call `shutdownGracefully()`.
 
-## 9. Giới hạn chờ và công việc còn dang dở
+## 9. Wait Bounds and Unfinished Work
 
-Một ngân sách shutdown có thể được phân chia như sau:
+A shutdown budget can be divided as follows:
 
 ```text
-Tổng thời gian được phép tồn tại sau tín hiệu dừng
-  = thời gian rút khỏi định tuyến
-  + thời gian đóng listener
-  + thời gian drain yêu cầu
-  + thời gian đóng kết nối còn lại
-  + thời gian kết thúc executor và phần dự phòng
+Total allowed lifetime after stop signal
+  = routing removal time
+  + listener close time
+  + request drain time
+  + remaining connection close time
+  + executor termination time and safety margin
 ```
 
-Cần xác định rõ khi hết drain timeout:
+Clarify what happens when the drain timeout expires:
 
-- Yêu cầu nào bị hủy hoặc không còn được gửi phản hồi?
-- Công việc ngoài tiến trình có tiếp tục chạy sau khi channel đóng không?
-- Callback đến muộn còn giữ buffer, permit hoặc tài nguyên nào cần giải phóng?
-- Client được phép retry thế nào nếu không biết yêu cầu đã thành công hay chưa?
+- Which requests are canceled or no longer receive a response?
+- Does out-of-process work continue running after the channel closes?
+- What buffers, permits, or resources do late-arriving callbacks still hold that need releasing?
+- How may clients retry if they do not know whether the request succeeded?
 
-Ví dụ, một yêu cầu thanh toán có thể đã ghi kết quả vào cơ sở dữ liệu nhưng kết nối bị đóng trước khi client nhận phản hồi. Retry mù có thể tạo thao tác trùng. Idempotency key và truy vấn trạng thái giải quyết sự mơ hồ nghiệp vụ; việc đóng listener đúng thứ tự chỉ giúp giảm xác suất xảy ra, không loại bỏ hoàn toàn vấn đề này.
+For example, a payment request may have written its result to the database, yet the connection closed before the client received the response. Blind retries can produce duplicate operations. Idempotency keys and status queries resolve business ambiguity; closing the listener in the right order only lowers the probability of occurrence rather than eliminating the problem completely.
 
-Không dùng timeout quá dài để che lấp việc thiếu hủy tác vụ. Nên có deadline của từng yêu cầu và cơ chế hủy/giải phóng riêng, rồi đặt drain timeout phù hợp với những deadline đó.
+Do not use overly long timeouts to mask missing task cancellation. Have per-request deadlines and dedicated cancellation/release mechanisms, then set the drain timeout to align with those deadlines.
 
-## 10. Theo dõi để biết server thực sự đang dừng
+## 10. Monitoring to Verify the Server Is Actually Stopping
 
-Các số liệu nên trả lời được tiến trình đang mắc ở bước nào:
+Metrics should answer which step the process is stuck on:
 
-| Số liệu hoặc log | Ý nghĩa vận hành |
+| Metric or Log | Operational Meaning |
 |---|---|
-| Thời điểm bắt đầu drain | Mốc tính ngân sách shutdown |
-| Kết quả đóng từng listener | Xác nhận ngừng lắng nghe, kèm nguyên nhân nếu lỗi |
-| Số child channel đang mở | Lượng kết nối còn phải xử lý hoặc đóng |
-| Số yêu cầu đang thực thi | Lượng công việc nghiệp vụ còn chờ |
-| Số channel/yêu cầu bị kết thúc do timeout | Mức độ shutdown phải dùng biện pháp cưỡng bức |
-| Thời lượng từng giai đoạn | Phân biệt chậm do drain, close hay executor |
-| Kết quả termination future | Căn cứ công bố vòng đời đã kết thúc |
+| Drain start timestamp | Baseline for calculating the shutdown budget |
+| Close result per listener | Confirms listening stopped, with cause on failure |
+| Open child channels count | Number of connections still to be handled or closed |
+| In-flight requests count | Amount of business work still pending |
+| Channels/requests terminated due to timeout | Extent to which shutdown required forced measures |
+| Duration per phase | Distinguishes slowness due to drain, close, or executors |
+| Termination future result | Basis for declaring lifecycle terminated |
 
-Số kết nối bằng không chưa chắc số công việc nghiệp vụ bằng không: một task đã tách sang executor khác có thể tiếp tục chạy sau khi channel đóng. Ngược lại, số yêu cầu bằng không không có nghĩa mọi kết nối nhàn rỗi đã đóng.
+Zero connections does not guarantee zero business work: a task offloaded to another executor can keep running after the channel closes. Conversely, zero requests does not mean all idle connections have closed.
 
-Tránh ghi log mỗi lần duyệt một channel ở mức cao trong server có hàng trăm nghìn kết nối. Tổng hợp số lượng, thời lượng và mẫu lỗi thường giúp quan sát tốt hơn mà ít tạo thêm tải lúc shutdown.
+Avoid high-volume per-channel logging inside servers with hundreds of thousands of connections. Aggregating counts, durations, and error samples typically gives better observability with less shutdown overhead.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-### Chỉ rút instance khỏi load balancer
+### Only Removing the Instance from the Load Balancer
 
-Kết nối đã mở hoặc client kết nối trực tiếp vẫn có thể tiếp tục dùng server. Cần chính sách drain và thao tác đóng listener trong chính ứng dụng.
+Already-open connections or direct-connecting clients can keep hitting the server. Application-level drain policies and closing the listener are still required.
 
-### Chỉ gọi `serverChannel.close()`
+### Calling Only `serverChannel.close()`
 
-Không còn listener nhưng child channel có thể sống rất lâu. Với kết nối giữ lâu, tiến trình vẫn chưa kết thúc hoặc cuối cùng bị bộ điều phối cưỡng bức dừng.
+No listener remains, yet child channels can live for a long time. With long-lived connections, the process does not exit or eventually gets killed by the orchestrator.
 
-### Đóng mọi child channel ngay khi nhận tín hiệu dừng
+### Closing All Child Channels Immediately on Stop Signal
 
-Các yêu cầu đang chạy mất đường trả phản hồi. Nên dành một khoảng drain có giới hạn, sau đó mới đóng phần còn lại.
+Running requests lose their response path. Provide a bounded drain window before closing the remainder.
 
-### Gọi shutdown worker group trước
+### Calling Worker Group Shutdown First
 
-Event loop có thể bắt đầu kết thúc khi ứng dụng vẫn cần nó để đóng listener, hoàn tất write hoặc xử lý callback. Hãy giữ hạ tầng thực thi hoạt động đến khi các bước sử dụng nó đã hoàn tất hoặc đã hết ngân sách.
+Event loops may begin terminating while the application still needs them to close listeners, finish writes, or run callbacks. Keep execution infrastructure alive until steps using it finish or the budget expires.
 
-### Dùng `AUTO_READ = false` trên listener thay cho đóng listener
+### Using `AUTO_READ = false` on the Listener Instead of Closing It
 
-Thay đổi khả năng đọc của parent channel có thể tác động vòng accept, nhưng vẫn giữ socket lắng nghe và không cung cấp cùng tín hiệu vận hành với việc đóng listener. Không coi đây là sự thay thế mặc định cho bước dừng lắng nghe cuối cùng.
+Changing readability on the parent channel can affect the accept loop, but keeps the listening socket open and does not provide the same operational signals as closing the listener. Do not treat it as a default substitute for the final stop-listening step.
 
-### Coi server UDP giống server TCP
+### Treating a UDP Server Like a TCP Server
 
-UDP không có quá trình accept tạo một child channel TCP cho mỗi client. Với `DatagramChannel`, cần định nghĩa ngừng nhận datagram mới, hoàn tất datagram/tác vụ đã được chấp nhận rồi đóng channel theo mô hình UDP. Không áp dụng nguyên xi quy trình parent/children của bài này.
+UDP has no accept step creating one TCP child channel per client. For `DatagramChannel`, define how to stop receiving new datagrams, finish accepted datagrams/tasks, and close the channel according to the UDP model. Do not copy this lesson's parent/children sequence verbatim.
 
-## 12. Kịch bản kiểm thử nên có
+## 12. Recommended Test Scenarios
 
-Có thể dùng `EmbeddedChannel` để kiểm tra logic handler với một pipeline kiểm soát được: trước drain nhận yêu cầu, sau drain không tạo phản hồi nghiệp vụ mới, thông điệp không liên quan được chuyển tiếp. Tuy nhiên, `EmbeddedChannel` không tái hiện đầy đủ socket lắng nghe, accept backlog và cuộc đua boss/worker.
+`EmbeddedChannel` can be used to test handler logic with a controlled pipeline: requests are accepted before drain, no new business responses are produced after drain, and unrelated messages are forwarded. However, `EmbeddedChannel` does not fully reproduce listening sockets, accept backlogs, or boss/worker races.
 
-Để kiểm tra vòng đời server, cần thêm kiểm thử tích hợp trên TCP:
+To verify server lifecycle, add TCP integration tests:
 
-1. Mở nhiều kết nối và giữ một số kết nối nhàn rỗi; bắt đầu shutdown và kiểm tra listener thực sự đóng.
-2. Giữ một phản hồi đang chờ; xác minh phản hồi có cơ hội hoàn tất trước khi channel đóng.
-3. Thử gửi yêu cầu mới qua kết nối đã có sau khi drain bắt đầu; kiểm tra đúng hành vi mà giao thức công bố.
-4. Tạo nhiều kết nối đồng thời ngay sát thời điểm đóng listener; kiểm tra không còn child channel sống sau bước đóng cuối cùng.
-5. Giả lập client không đọc phản hồi hoặc tác vụ không hoàn tất; kiểm tra drain timeout kích hoạt và kết quả cưỡng bức được ghi nhận.
-6. Gọi shutdown từ nhiều nơi; kiểm tra chỉ có một chuỗi điều phối và các bên chờ nhận cùng kết quả nếu API yêu cầu điều đó.
-7. Kiểm tra termination future, executor nghiệp vụ và tài nguyên đã giữ; không chỉ kiểm tra cổng đã đóng.
+1. Open multiple connections and keep some idle; initiate shutdown and verify the listener actually closes.
+2. Hold a response pending; verify the response gets a chance to complete before the channel closes.
+3. Attempt to send a new request over an existing connection after drain starts; verify the exact behavior published by the protocol.
+4. Create many concurrent connections right around listener close time; verify no child channel remains alive after the final close step.
+5. Simulate a client that stops reading responses or a task that never completes; verify drain timeout triggers and forced close is recorded.
+6. Call shutdown from multiple places; verify only one coordination sequence runs and callers receive the same result if required by the API.
+7. Check termination futures, business executors, and held resources; do not only check that the port is closed.
 
-Không dựa vào một lần `connect()` thất bại ngay sau khi bắt đầu shutdown để kết luận không còn kết nối nào có thể được xử lý. Những kết nối vừa được chấp nhận trước đó vẫn có thể đang hoàn tất đăng ký. Kiểm thử nên quan sát trạng thái cuối cùng và giới hạn thời gian của toàn quy trình.
+Do not rely on a single failed `connect()` immediately after shutdown starts to conclude no further connections can be processed. Previously accepted connections may still be completing registration. Tests should observe final state and overall procedure time bounds.
 
-## 13. Tự kiểm tra kiến thức
+## 13. Self-Check Questions
 
-- Tại sao đóng `ServerChannel` không làm một phiên TCP đang mở tự đóng?
-- Vì sao không thể chỉ chờ số kết nối hoặc số yêu cầu về không trong khi server vẫn nhận thêm công việc?
-- Một child channel xuất hiện sau khi listener đóng có thể đến từ đâu?
-- `stayClosed = true` bảo vệ bước nào, và vì sao vẫn cần cờ drain trong handler?
-- Với tác vụ cơ sở dữ liệu bất đồng bộ, vì sao bộ đếm write là chưa đủ?
-- Tại sao việc chờ future phải diễn ra ngoài event loop cần thực hiện chính thao tác đó?
-- Điều gì chứng minh server đã kết thúc: cổng đóng, group rỗng hay termination future hoàn tất? Còn những executor nào khác do server sở hữu?
+- Why does closing `ServerChannel` not automatically close an open TCP session?
+- Why can you not simply wait for the connection or request count to reach zero while the server is still accepting new work?
+- Where can a child channel appearing after listener close come from?
+- Which step does `stayClosed = true` guard, and why is a drain flag still needed in handlers?
+- For asynchronous database tasks, why is a write counter insufficient?
+- Why must waiting on a future happen outside the event loop that needs to perform that very operation?
+- What proves the server has terminated: closed port, empty group, or completed termination future? What other executors does the server own?
 
-Nguyên tắc cần giữ xuyên suốt là: **ngừng nhận kết nối trước, ngừng nhận công việc mới theo giao thức, dành cơ hội hoàn tất cho phần đã chấp nhận, rồi đóng tài nguyên và kết thúc hạ tầng thực thi trong một ngân sách hữu hạn**.
+The guiding principle to maintain throughout is: **stop accepting connections first, stop accepting new work per protocol, give accepted work a chance to finish, then close resources and terminate execution infrastructure within a finite budget**.

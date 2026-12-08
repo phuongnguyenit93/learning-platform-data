@@ -1,20 +1,20 @@
-# Vòng đời đối tượng và phạm vi tồn tại (scope) của một instance
+# Object Lifecycle and Instance Scope
 
-Trong chương **Vòng đời và phạm vi** của module **Dependency Injection (DI)**, việc truyền một phụ thuộc qua constructor mới giải quyết được câu hỏi **“đối tượng này nhận cộng tác viên từ đâu?”**. Một ứng dụng hoạt động đúng còn cần trả lời: **“cộng tác viên ấy được tạo khi nào, dùng chung với ai, và ai chịu trách nhiệm kết thúc việc sử dụng nó?”**
+In the **Lifecycle and Scopes** chapter of the **Dependency Injection (DI)** module, passing a dependency through a constructor only answers the question **“where does this object receive its collaborators from?”**. A properly functioning application must also answer: **“when is that collaborator created, who shares it, and who is responsible for ending its usage?”**
 
-Khi học **Dependency Injection** và **Inversion of Control (IoC)**, ta tách mã **sử dụng** phụ thuộc khỏi mã **tạo và lắp ghép**. Nhưng nếu lắp một đối tượng mang dữ liệu riêng của một request vào service dùng chung cho mọi request, ứng dụng vẫn có thể rò trạng thái. Nếu tạo connection pool nhưng không đóng nó khi tiến trình dừng, việc inject đúng kiểu cũng không giúp tài nguyên được giải phóng. Vì vậy, **scope** và **lifecycle** là hai quyết định thiết kế đi cùng với constructor injection, composition root và kiểm thử bằng Java thuần, trước khi chuyển sang DI container.
+When learning **Dependency Injection** and **Inversion of Control (IoC)**, we separate code that **uses** dependencies from code that **creates and wires** them. However, if you wire an object carrying request-specific data into a service shared across all requests, the application can still leak state. If you create a connection pool without closing it when the process stops, injecting the right type will not release the resource. Therefore, **scope** and **lifecycle** are two design decisions that accompany constructor injection, the composition root, and plain Java testing before moving to a DI container.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **instance**, **scope**, **lifecycle**, **quyền sở hữu tài nguyên**, **khả năng truy cập (reachability)** và **phạm vi biến trong Java**.
-- Giải thích các lựa chọn dùng chung theo ứng dụng, tạo mới mỗi lần cấp, theo request, session hoặc job; hiểu vì sao tên scope phụ thuộc vào môi trường chạy.
-- Nhận ra nguy cơ khi một đối tượng sống lâu giữ tham chiếu tới đối tượng đáng lẽ chỉ sống trong một request hoặc tác vụ.
-- Tự lắp ghép và đóng các phụ thuộc tại **composition root** bằng Java thuần, đồng thời kiểm thử hành vi, tính cách ly trạng thái và đóng tài nguyên.
-- Hiểu phần DI container có thể tự động hóa và những trách nhiệm thiết kế vẫn thuộc về người viết chương trình.
+- Distinguish **instance**, **scope**, **lifecycle**, **resource ownership**, **reachability**, and **Java variable scope (lexical scope)**.
+- Explain options for application-wide sharing, creating a new instance on each provision, and scoping by request, session, or job; understand why scope names depend on the runtime environment.
+- Recognize the risk when a long-lived object holds a reference to an object that should only live for a single request or task.
+- Manually wire and close dependencies at the **composition root** in plain Java, while testing behavior, state isolation, and resource closing.
+- Understand what a DI container can automate and which design responsibilities still belong to the programmer.
 
-## 1. Phân biệt instance, scope, lifecycle và quyền sở hữu
+## 1. Distinguishing Instance, Scope, Lifecycle, and Ownership
 
-Xét ví dụ:
+Consider the example:
 
 ```java
 PricePolicy policy = new PricePolicy();
@@ -22,20 +22,20 @@ BookingService first = new BookingService(policy);
 BookingService second = new BookingService(policy);
 ```
 
-Có **một instance** `PricePolicy` và **hai instance** `BookingService`. Hai service nhận cùng một giá trị tham chiếu đến `policy`; constructor injection **không sao chép** đối tượng `PricePolicy`. Nếu thay câu lệnh tạo `policy` bằng hai lệnh `new PricePolicy()` khác nhau, mỗi service sẽ nhận một instance riêng.
+There is **one instance** of `PricePolicy` and **two instances** of `BookingService`. Both services receive the same reference value pointing to `policy`; constructor injection **does not copy** the `PricePolicy` object. If you replace the `policy` creation statement with two separate `new PricePolicy()` calls, each service will receive its own instance.
 
-Các khái niệm liên quan nhưng trả lời những câu hỏi khác nhau:
+These concepts are related but answer different questions:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Instance** | Đối tượng cụ thể nào được tạo và nhận diện tại runtime? | Đối tượng `PricePolicy` do một lần gọi `new` tạo ra |
-| **Scope** | Trong một phạm vi sử dụng, các lần yêu cầu phụ thuộc có nhận **cùng instance** hay **instance khác**? | Một `PricePolicy` cho cả ứng dụng, hay một đối tượng cho mỗi request |
-| **Lifecycle** | Đối tượng được tạo, thiết lập, dùng và kết thúc trách nhiệm sử dụng khi nào? | Tạo repository khi khởi động, dùng qua nhiều request, đóng pool lúc dừng |
-| **Ownership** | Ai chịu trách nhiệm tạo, phối hợp và đóng tài nguyên? | Composition root quản lý pool; adapter đóng connection của một transaction |
-| **Reachability** | Object còn được tham chiếu từ các điểm có thể truy cập của JVM không? | Field trên một singleton tiếp tục giữ đối tượng request sau khi request kết thúc |
-| **Lexical scope** | Tên biến Java nhìn thấy được ở đoạn mã nào? | Biến `local` chỉ truy cập được trong một khối `{ ... }` |
+| **Instance** | Which concrete object is created and identified at runtime? | The `PricePolicy` object created by a single `new` call |
+| **Scope** | Within a usage boundary, do requests for a dependency receive the **same instance** or **different instances**? | One `PricePolicy` for the whole application, or one object per request |
+| **Lifecycle** | When is an object created, initialized, used, and finished with its usage responsibility? | Creating a repository at startup, using it across requests, closing the pool on shutdown |
+| **Ownership** | Who is responsible for creating, coordinating, and closing the resource? | The composition root manages the pool; the adapter closes a transaction's connection |
+| **Reachability** | Is the object still referenced from points reachable by the JVM? | A field on a singleton continues holding a request object after the request ends |
+| **Lexical scope** | Where in the code is a Java variable name visible? | A `local` variable is only accessible inside a `{ ... }` block |
 
-**Scope trong DI không đồng nghĩa với phạm vi nhìn thấy của biến Java.** Ví dụ:
+**Scope in DI is not synonymous with Java variable visibility scope.** For example:
 
 ```java
 Object saved;
@@ -43,60 +43,60 @@ Object saved;
     Object local = new Object();
     saved = local;
 }
-// Biến local ra khỏi phạm vi nhìn thấy, nhưng saved vẫn tham chiếu
-// đến cùng đối tượng. Không thể suy ra object đã bị thu hồi.
+// The local variable goes out of lexical scope, but saved still references
+// the same object. You cannot infer that the object has been reclaimed.
 ```
 
-Một scope như “request” hoặc “application” là **quy tắc cấp và tái sử dụng instance theo ngữ cảnh**, không phải thời hạn chính xác mà JVM giữ object trên heap. Một object có thể tiếp tục được tham chiếu sau khi request kết thúc do lỗi lưu tham chiếu; ngược lại, object không còn dùng đến có thể trở thành đối tượng đủ điều kiện thu gom trước khi một scope logic kết thúc.
+A scope such as “request” or “application” is a **rule for issuing and reusing instances by context**, not the exact duration the JVM keeps the object on the heap. An object may remain referenced after a request ends due to a reference-retention bug; conversely, an unused object may become eligible for collection before a logical scope ends.
 
-## 2. Các giai đoạn điển hình của vòng đời
+## 2. Typical Lifecycle Stages
 
-Không phải mọi class đều có đầy đủ các giai đoạn dưới đây; một đối tượng dữ liệu đơn giản có thể chỉ được tạo, dùng, rồi trở nên không còn được tham chiếu. Với các service và tài nguyên có quản lý, hãy hình dung:
+Not every class goes through all the stages below; a simple data object may simply be created, used, and then become unreferenced. For managed services and resources, picture the flow as follows:
 
 ```mermaid
 flowchart LR
-    A["Chọn triển khai<br/>và cấu hình"] --> B["Tạo instance"]
-    B --> C["Truyền phụ thuộc<br/>constructor injection"]
-    C --> D["Khởi tạo tài nguyên<br/>(nếu cần)"]
-    D --> E["Sử dụng trong scope"]
-    E --> F["Ngừng tiếp nhận<br/>công việc mới"]
-    F --> G["Hoàn tất công việc<br/>và đóng tài nguyên"]
-    G --> H["Không còn tham chiếu<br/>đủ điều kiện GC"]
+    A["Select implementation<br/>and configuration"] --> B["Create instance"]
+    B --> C["Pass dependencies<br/>constructor injection"]
+    C --> D["Initialize resources<br/>(if needed)"]
+    D --> E["Use within scope"]
+    E --> F["Stop accepting<br/>new work"]
+    F --> G["Complete work<br/>and close resources"]
+    G --> H["Unreferenced<br/>eligible for GC"]
 ```
 
-Một số chi tiết cần hiểu chính xác:
+Some details to understand accurately:
 
-1. **Tạo và cấu hình:** Composition root hoặc container chọn concrete class, cấp tham số constructor và hoàn tất những bước khởi tạo cần thiết. Constructor injection cho phép công bố các phụ thuộc bắt buộc ngay từ lúc tạo.
-2. **Sẵn sàng sử dụng:** Với đối tượng có bước khởi tạo hai giai đoạn, chẳng hạn kết nối mạng hoặc đăng ký listener sau constructor, mã sở hữu phải bảo đảm không công bố object quá sớm.
-3. **Sử dụng:** Một instance có thể phục vụ một tác vụ, một request hoặc nhiều request. Scope quyết định chính sách cấp instance; mức độ dùng chung phải phù hợp với trạng thái và tính an toàn luồng.
-4. **Kết thúc sử dụng:** Cần ngừng nhận tác vụ mới, đợi hoặc hủy tác vụ đang chạy theo chính sách, rồi đóng những tài nguyên mà ứng dụng sở hữu. Thứ tự có thể quan trọng: consumer thường ngừng trước khi phụ thuộc của nó bị đóng.
-5. **Thu gom bộ nhớ:** Khi không còn reachable, object **có thể** được garbage collector thu gom vào thời điểm JVM lựa chọn. GC không hứa thực hiện ngay sau khi một scope logic kết thúc.
+1. **Creation and configuration:** The composition root or container selects the concrete class, supplies constructor arguments, and completes required initialization steps. Constructor injection lets required dependencies be declared right at creation time.
+2. **Ready for use:** For objects with two-phase initialization, such as opening a network connection or registering listeners after the constructor, the owning code must ensure the object is not published prematurely.
+3. **Usage:** An instance may serve one task, one request, or many requests. Scope determines the instance-provisioning policy; the degree of sharing must match its state and thread safety.
+4. **End of use:** New tasks must stop being accepted, in-flight tasks must be awaited or canceled according to policy, and resources owned by the application must be closed. Order can matter: a consumer typically stops before its dependencies are closed.
+5. **Memory reclamation:** Once unreachable, the object **may** be collected by the garbage collector at a time chosen by the JVM. GC does not promise to run immediately after a logical scope ends.
 
-Đặc biệt, `close()`, `shutdown()` hay callback hủy bean **không đồng nghĩa với thu gom rác**. Chúng là thao tác kết thúc **tài nguyên/hành vi** có chủ đích. Một object đã `close()` vẫn có thể còn trên heap; ngược lại, chờ GC không phải cách đáng tin cậy để đóng file, socket, connection hoặc thread pool đúng thời điểm.
+In particular, `close()`, `shutdown()`, or a bean destroy callback **is not synonymous with garbage collection**. They are intentional **resource/behavior** termination operations. An object whose `close()` has been called can still reside on the heap; conversely, waiting for GC is not a reliable way to close files, sockets, connections, or thread pools on time.
 
-## 3. Các phạm vi thường gặp và giới hạn của chúng
+## 3. Common Scopes and Their Limits
 
-Tên scope có thể khác giữa các framework. Bảng dưới đây mô tả ý tưởng phổ biến, **không phải cam kết chung của mọi DI container**.
+Scope names can differ across frameworks. The table below describes common ideas, **not a universal guarantee across all DI containers**.
 
-| Phạm vi | Quy tắc cấp instance | Phù hợp với | Điều cần chú ý |
+| Scope | Instance provisioning rule | Suitable for | Points to watch out for |
 | --- | --- | --- | --- |
-| **Application / container singleton** | Thường một instance cho một đăng ký trong **một container/ứng dụng** | Chính sách bất biến, cấu hình đã kiểm tra, service không giữ trạng thái theo request, client/pool được thiết kế để dùng chung | Không phải singleton cho toàn bộ các JVM; phải kiểm tra thread-safety và shutdown |
-| **Transient / prototype** | Thường tạo instance mới khi nơi lắp ghép yêu cầu | Đối tượng có trạng thái riêng hoặc thao tác không nên chia sẻ | Tùy framework, dependency prototype đã inject vào singleton có thể chỉ được tạo **một lần khi singleton được dựng** |
-| **Request** | Thường một instance cho một HTTP request/ngữ cảnh request | Thông tin request, unit of work, một số transaction-scoped collaborator | Chỉ tồn tại khi có request context; không nên giữ tham chiếu sau khi request kết thúc |
-| **Session** | Thường dùng chung trong một phiên người dùng | Trạng thái thật sự gắn với session | Phiên có thể kéo dài, tăng tiêu thụ bộ nhớ; nhiều request cùng session vẫn có thể đồng thời |
-| **Job / task** | Một instance cho mỗi lần xử lý message, job hoặc tác vụ | Payload, trạng thái retry, unit of work theo job | Đây có thể là **quy ước tự thiết kế**, không phải scope dựng sẵn của container |
-| **Thread** | Một instance gắn với một thread | Một số tích hợp cũ hoặc trường hợp đặc thù | Thread pool tái sử dụng thread qua nhiều request/job; thread scope **không tương đương** request/job scope |
+| **Application / container singleton** | Usually one instance per registration within **one container/application** | Immutable policies, validated configuration, services without per-request state, clients/pools designed for sharing | Not a singleton across all JVMs; must verify thread safety and shutdown |
+| **Transient / prototype** | Usually creates a new instance when requested by the wiring site | Objects with private state or operations that should not be shared | Depending on the framework, a prototype dependency injected into a singleton may be created **only once when the singleton is built** |
+| **Request** | Usually one instance per HTTP request / request context | Request info, unit of work, certain transaction-scoped collaborators | Only exists when a request context is active; should not retain references after the request ends |
+| **Session** | Usually shared within a user session | State genuinely tied to a session | Sessions can be long-lived, increasing memory usage; multiple requests in the same session can still run concurrently |
+| **Job / task** | One instance per message handling, job, or task | Payload, retry state, per-job unit of work | This may be a **self-designed convention**, not a built-in container scope |
+| **Thread** | One instance bound to a thread | Some legacy integrations or special cases | Thread pools reuse threads across many requests/jobs; thread scope **is not equivalent** to request/job scope |
 
-Một “singleton” trong DI thường có nghĩa **dùng lại một instance theo phạm vi quản lý của container hoặc một đăng ký**. Hai tiến trình hoặc hai container độc lập vẫn có thể tạo hai singleton khác nhau. Không nên coi annotation singleton là “một đối tượng duy nhất trên toàn hệ thống phân tán”.
+A “singleton” in DI usually means **reusing one instance within the management boundary of a container or registration**. Two separate processes or two independent containers can still create two different singletons. You should not treat a singleton annotation as “one unique object across the entire distributed system.”
 
-**Phân biệt scope với thời gian tồn tại vật lý:** Container có thể ngừng cấp một request-scoped instance ngay khi request xong và gọi callback cleanup; nếu mã khác còn giữ tham chiếu thì object có thể tiếp tục tồn tại trên heap. Trường hợp này thường phản ánh một **lỗi rò trạng thái hoặc ownership**, không phải tính năng hợp lệ của request scope.
+**Distinguishing scope from physical lifetime:** A container may stop issuing a request-scoped instance right when the request finishes and invoke cleanup callbacks; if other code retains a reference, the object may continue existing on the heap. This situation usually indicates a **state-leak or ownership bug**, not a valid feature of request scope.
 
-### 3.1. Một ví dụ về số lượng instance
+### 3.1. An Example of Instance Counts
 
-Giả sử có `PricingPolicy` không giữ dữ liệu request và `RequestContext` chứa request ID:
+Suppose we have a `PricingPolicy` that holds no request data and a `RequestContext` containing a request ID:
 
 ```text
-Application graph khởi động:
+Application graph at startup:
   pricingPolicy #1
   bookingService #1  ----> pricingPolicy #1
 
@@ -107,37 +107,37 @@ Request B:
   context B   -----> bookingService #1
 ```
 
-Điều này có thể an toàn khi `bookingService` **không lưu** `context A/B` vào field và `pricingPolicy` không có trạng thái có thể thay đổi nguy hiểm. Nếu biến `context` thành field của `bookingService` dùng chung, hai request có thể nhìn thấy dữ liệu của nhau.
+This can be safe when `bookingService` **does not store** `context A/B` in a field and `pricingPolicy` has no dangerously mutable state. If `context` becomes a field on the shared `bookingService`, two requests can observe each other's data.
 
-## 4. Quyết định scope theo trạng thái và hành vi
+## 4. Deciding Scope Based on State and Behavior
 
-Đừng chọn scope chỉ dựa vào tên class. Hai lớp cùng tên `Repository` có thể có cơ chế sử dụng khác nhau: một repository giữ tham chiếu đến connection pool dùng chung, repository khác giữ một connection chỉ hợp lệ trong một transaction.
+Do not choose scope solely from a class name. Two classes both named `Repository` can have different usage mechanics: one repository holds a reference to a shared connection pool, while another holds a connection valid only for a single transaction.
 
-Khi đánh giá một dependency, hãy hỏi:
+When evaluating a dependency, ask:
 
-1. **Có trạng thái thay đổi không?** Nếu có, trạng thái ấy thuộc ứng dụng, phiên người dùng, request hay một tác vụ?
-2. **Có thể gọi đồng thời không?** Nếu instance dùng chung, mọi phương thức và dependency phía dưới có chịu được nhiều thread không?
-3. **Chi phí tạo đối tượng là gì?** Một policy thuần Java rẻ hơn việc mở socket hoặc khởi tạo pool, nhưng chi phí không đủ để quyết định scope nếu việc chia sẻ tạo lỗi nghiệp vụ.
-4. **Đối tượng sở hữu tài nguyên nào?** File, HTTP connection, JDBC connection, executor, scheduler, subscription hoặc lock cần quy tắc kết thúc rõ.
-5. **Dữ liệu phụ thuộc xuất hiện lúc nào?** Cấu hình lúc khởi động có thể inject vào constructor; request ID chỉ biết khi request đến nên thường đi theo tham số phương thức hoặc request scope.
+1. **Does it have mutable state?** If so, does that state belong to the application, user session, request, or a single task?
+2. **Can it be called concurrently?** If the instance is shared, can all methods and underlying dependencies withstand multiple threads?
+3. **What is the cost of creating the object?** A plain Java policy is cheaper than opening a socket or initializing a pool, yet creation cost is not enough to dictate scope if sharing causes business bugs.
+4. **What resources does the object own?** Files, HTTP connections, JDBC connections, executors, schedulers, subscriptions, or locks need clear termination rules.
+5. **When does the dependent data appear?** Startup configuration can be injected into the constructor; a request ID is only known when the request arrives, so it usually travels as a method parameter or via request scope.
 
-Trong Java, field `final` chỉ bảo đảm **không gán lại tham chiếu** sau khi khởi tạo hợp lệ. Nó không bảo đảm đối tượng được tham chiếu bất biến hay thread-safe:
+In Java, a `final` field only guarantees **the reference is not reassigned** after valid initialization. It does not guarantee that the referenced object is immutable or thread-safe:
 
 ```java
 private final java.util.List<String> events = new java.util.ArrayList<>();
 
 void record(String event) {
-    events.add(event); // List vẫn thay đổi; ArrayList không tự an toàn đa luồng
+    events.add(event); // The List still mutates; ArrayList is not inherently thread-safe
 }
 ```
 
-Nếu cần chia sẻ một service giữa các request, ưu tiên service không giữ trạng thái riêng của request; đồng thời kiểm tra thread-safety của các adapter và tài nguyên nó dùng. Chỉ chuyển sang collection đồng bộ hay thêm lock khi có yêu cầu đồng thời cụ thể; không dùng synchronized để che một mô hình scope sai.
+If a service must be shared across requests, prefer a service that holds no per-request state; also verify the thread safety of the adapters and resources it uses. Only switch to synchronized collections or add locks when there is a specific concurrency requirement; do not use `synchronized` to mask an incorrect scope model.
 
-## 5. Ví dụ Java thuần: một graph ứng dụng, nhiều request
+## 5. Plain Java Example: One Application Graph, Multiple Requests
 
-Ví dụ sau minh họa **application scope**, **request scope tự quản lý**, **constructor injection**, **composition root** và **cleanup**. Ta tạo một repository cho cả tiến trình, một `OrderService` dùng lại, nhưng mỗi lần gọi tạo `RequestContext` riêng. Ví dụ chạy tuần tự để dễ quan sát; repository dùng `ArrayList` chỉ dành cho demo đơn luồng.
+The following example illustrates **application scope**, **self-managed request scope**, **constructor injection**, **composition root**, and **cleanup**. We create one repository for the entire process, one reusable `OrderService`, and a separate `RequestContext` per call. The example runs sequentially for easy observation; the repository uses `ArrayList` strictly for a single-threaded demo.
 
-Lưu nội dung vào `ScopeLifecycleDemo.java` (Java 17 trở lên):
+Save the content to `ScopeLifecycleDemo.java` (Java 17 or higher):
 
 ```java
 import java.util.ArrayList;
@@ -176,7 +176,7 @@ public class ScopeLifecycleDemo {
 
         @Override
         public void close() {
-            closed = true; // Mô phỏng việc kết thúc quyền sử dụng tài nguyên.
+            closed = true; // Simulates ending resource usage rights.
         }
     }
 
@@ -194,7 +194,7 @@ public class ScopeLifecycleDemo {
             if (priceCents < 0) {
                 throw new IllegalArgumentException("Negative price");
             }
-            // Phép tính đơn giản để minh họa một policy bất biến.
+            // Simple calculation to illustrate an immutable policy.
             return Math.toIntExact((long) priceCents
                     * (100 - discountPercent) / 100);
         }
@@ -227,7 +227,7 @@ public class ScopeLifecycleDemo {
         }
     }
 
-    // Composition root và chủ sở hữu tài nguyên của ứng dụng.
+    // Composition root and owner of application resources.
     static final class ApplicationGraph implements AutoCloseable {
         final InMemoryOrderRepository repository;
         final OrderService service;
@@ -247,7 +247,7 @@ public class ScopeLifecycleDemo {
         }
 
         Order handle(String requestId, String product, int priceCents) {
-            // Dữ liệu riêng của mỗi lời gọi; không giữ trong field của service.
+            // Per-call data; not stored in a service field.
             RequestContext context = new RequestContext(requestId);
             return service.place(product, priceCents, context);
         }
@@ -283,7 +283,7 @@ public class ScopeLifecycleDemo {
         System.out.println("Repository closed: "
                 + repository.isClosed());
 
-        // Kiểm thử use case bằng Java thuần, không cần DI container.
+        // Test the use case in plain Java, without a DI container.
         List<Order> stored = new ArrayList<>();
         OrderService tested = new OrderService(
                 stored::add, new DiscountPolicy(0));
@@ -297,14 +297,14 @@ public class ScopeLifecycleDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ScopeLifecycleDemo.java
 java ScopeLifecycleDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Saved orders: 2
@@ -312,25 +312,25 @@ Repository closed: true
 Pure Java test: PASS
 ```
 
-Đọc ví dụ theo scope:
+Reading the example by scope:
 
-| Đối tượng | Ai tạo? | Phạm vi logic | Ai đóng? |
+| Object | Who creates it? | Logical scope | Who closes it? |
 | --- | --- | --- | --- |
-| `DiscountPolicy` | `ApplicationGraph.create()` | Một instance cho graph ứng dụng | Không có tài nguyên cần đóng |
-| `InMemoryOrderRepository` | `ApplicationGraph.create()` | Dùng lại trong graph ứng dụng | `ApplicationGraph.close()` |
-| `OrderService` | `ApplicationGraph.create()` | Dùng lại qua các lời gọi `handle` | Không có `close` riêng |
-| `RequestContext` | `ApplicationGraph.handle()` | Một lần gọi, mang request ID riêng | Không có tài nguyên cần đóng |
-| `Order` | `OrderService.place()` | Một kết quả nghiệp vụ của lần gọi | Không có tài nguyên cần đóng |
+| `DiscountPolicy` | `ApplicationGraph.create()` | One instance for the application graph | No resources to close |
+| `InMemoryOrderRepository` | `ApplicationGraph.create()` | Reused in the application graph | `ApplicationGraph.close()` |
+| `OrderService` | `ApplicationGraph.create()` | Reused across `handle` calls | No separate `close` |
+| `RequestContext` | `ApplicationGraph.handle()` | Single call, carrying its own request ID | No resources to close |
+| `Order` | `OrderService.place()` | One business result of the call | No resources to close |
 
-Ví dụ dùng `AutoCloseable` ở repository để **mô phỏng** tài nguyên có vòng đời cần quản lý. Trong hệ thống thực, nó có thể là connection pool, HTTP client hoặc subscription. `try (graph)` bảo đảm `graph.close()` được gọi khi rời khối, kể cả khi có exception. Việc `close()` đặt cờ `closed` **không đại diện cho cách đóng database thật**; adapter thật phải giải phóng đúng tài nguyên mà nó sở hữu.
+The example uses `AutoCloseable` on the repository to **simulate** a resource with a lifecycle that must be managed. In a real system, it could be a connection pool, HTTP client, or subscription. `try (graph)` ensures `graph.close()` is called upon leaving the block, even if an exception occurs. Having `close()` set a `closed` flag **does not represent how a real database is closed**; a real adapter must properly release the resources it owns.
 
-**Lưu ý quan trọng:** Hai lần gọi `handle` ở đây không tạo một scope request từ DI container. Chúng **tự tạo** `RequestContext` trong code tại mỗi lời gọi. Điều đó đã đủ để thực hành cách ly dữ liệu bằng Java thuần trước khi sử dụng framework.
+**Important note:** The two `handle` calls here do not create a request scope from a DI container. They **explicitly create** a `RequestContext` in code on each call. That is enough to practice data isolation in plain Java before using a framework.
 
-## 6. Scope mismatch: khi đối tượng sống lâu giữ đối tượng sống ngắn
+## 6. Scope Mismatch: When a Long-Lived Object Holds a Short-Lived Object
 
-Một lỗi phổ biến là **captive dependency**: thành phần dự kiến sống lâu giữ tham chiếu tới thành phần được thiết kế để sống ngắn hơn.
+A common mistake is a **captive dependency**: a component intended to be long-lived holds a reference to a component designed to live for a shorter duration.
 
-Ví dụ xấu:
+Bad example:
 
 ```java
 final class RequestContext {
@@ -353,93 +353,93 @@ final class SharedCheckoutService {
     }
 }
 
-// Nếu SharedCheckoutService được giữ suốt đời ứng dụng,
-// nó có thể giữ userId của request đầu tiên cho các request sau.
+// If SharedCheckoutService is kept for the application's lifetime,
+// it may keep the first request's userId for subsequent requests.
 ```
 
-Không nhất thiết có lỗi biên dịch: constructor nhận đúng kiểu. Vấn đề là **lời hứa về scope bị phá vỡ**. Khi mỗi request cần một `RequestContext` riêng, ta có một số lựa chọn:
+There is not necessarily a compile error: the constructor accepts the expected type. The issue is that the **scope promise is broken**. When each request needs its own `RequestContext`, we have several options:
 
-- **Truyền dữ liệu từng request qua tham số phương thức** nếu service dùng chung không cần giữ nó. Đây thường là cách đơn giản nhất bằng Java thuần.
-- **Tạo service theo mỗi request** nếu chính service có trạng thái riêng không thể tách thành tham số.
-- **Inject factory/provider hoặc proxy có scope phù hợp** nếu consumer sống lâu cần lấy dependency ngắn hạn tại thời điểm thực thi. Cơ chế proxy và quy tắc tạo mới phụ thuộc framework; phải hiểu chính xác cách nó hoạt động.
+- **Pass per-request data via method parameters** if the shared service does not need to retain it. This is usually the simplest approach in plain Java.
+- **Create the service per request** if the service itself carries private state that cannot be separated into parameters.
+- **Inject a factory/provider or properly scoped proxy** if a long-lived consumer needs to obtain a short-lived dependency at execution time. Proxy mechanics and creation rules depend on the framework; you must understand exactly how it works.
 
-Không nên tự động sửa bằng cách đổi tất cả thành singleton. Làm vậy có thể biến dữ liệu người dùng, transaction hoặc request-local resource thành trạng thái dùng chung nguy hiểm.
+Do not automatically “fix” this by turning everything into a singleton. Doing so can turn user data, transactions, or request-local resources into dangerous shared state.
 
-### Phụ thuộc prototype cũng có thể bị “giữ lại”
+### A Prototype Dependency Can Also Be “Captured”
 
-Giả sử một container tạo một `TaskBuffer` mới mỗi khi được yêu cầu. Nếu container tạo singleton `BatchService` rồi inject một `TaskBuffer` **một lần qua constructor**, singleton vẫn giữ **chính instance đã được cấp khi nó được dựng**:
+Suppose a container creates a new `TaskBuffer` whenever requested. If the container creates a singleton `BatchService` and injects a `TaskBuffer` **once through the constructor**, the singleton still holds **the exact instance issued when it was constructed**:
 
 ```text
-Tạo BatchService một lần
-  -> inject TaskBuffer #1 vào constructor
+Create BatchService once
+  -> inject TaskBuffer #1 into constructor
 
-Lần gọi A -> BatchService dùng TaskBuffer #1
-Lần gọi B -> BatchService vẫn dùng TaskBuffer #1
+Call A -> BatchService uses TaskBuffer #1
+Call B -> BatchService still uses TaskBuffer #1
 ```
 
-Chỉ đánh dấu `TaskBuffer` là prototype không có nghĩa là field đã inject sẽ tự đổi giá trị ở mỗi lời gọi. Nếu yêu cầu là tạo buffer mới cho mỗi tác vụ, cần chuyển trách nhiệm tạo đúng thời điểm cho factory/provider hoặc tạo buffer cục bộ ngay trong phương thức khi thích hợp.
+Merely marking `TaskBuffer` as prototype does not mean the injected field will automatically change value on each call. If the requirement is a fresh buffer for every task, creation responsibility must be moved to the right moment via a factory/provider, or the buffer created locally inside the method when appropriate.
 
-## 7. Quyền sở hữu và đóng tài nguyên
+## 7. Resource Ownership and Closing
 
-Với một graph có connection pool, HTTP client và worker executor, “xong request” và “dừng ứng dụng” là hai mốc khác nhau:
+For a graph containing a connection pool, HTTP client, and worker executor, “request finished” and “application shutting down” are two different milestones:
 
 ```mermaid
 sequenceDiagram
     participant Root as Composition root
     participant Pool as Connection pool
     participant Service as Application service
-    participant Job as Một request / job
-    Root->>Pool: tạo pool
-    Root->>Service: inject repository sử dụng pool
-    loop Mỗi request / job
-        Job->>Service: gọi use case
-        Service->>Pool: mượn connection qua adapter
+    participant Job as A request / job
+    Root->>Pool: create pool
+    Root->>Service: inject repository using pool
+    loop Each request / job
+        Job->>Service: invoke use case
+        Service->>Pool: borrow connection via adapter
         Pool-->>Service: connection
-        Service->>Pool: trả connection sau thao tác
+        Service->>Pool: return connection after operation
     end
-    Root->>Service: ngừng tiếp nhận việc mới
-    Root->>Pool: đóng pool lúc ứng dụng dừng
+    Root->>Service: stop accepting new work
+    Root->>Pool: close pool at application shutdown
 ```
 
-Đừng hiểu hình trên là application service phải trực tiếp gọi API pool. Trong thiết kế thực tế, một **repository adapter/transaction manager** làm việc với pool; sơ đồ chỉ minh họa nơi tài nguyên được mượn và trả. Hợp đồng domain nên tập trung vào thao tác nghiệp vụ như `findById`, `save` hoặc `commit`, không yêu cầu consumer quản lý `Connection`.
+Do not interpret the diagram above to mean the application service should directly call the pool API. In real designs, a **repository adapter/transaction manager** interacts with the pool; the diagram merely illustrates where the resource is borrowed and returned. The domain contract should focus on business operations like `findById`, `save`, or `commit`, without requiring consumers to manage `Connection`.
 
-Nguyên tắc quản lý ownership:
+Principles for managing ownership:
 
-1. **Nơi tạo và sở hữu tài nguyên lâu dài** phải biết khi nào kết thúc nó. Composition root hoặc DI container có thể điều phối đóng client/pool/executor khi ứng dụng dừng.
-2. **Nơi mở tài nguyên cho một thao tác** phải đóng theo phạm vi thao tác, thường bằng `try-with-resources` nếu đối tượng implements `AutoCloseable`.
-3. **Đối tượng chỉ được mượn** không nên tự ý đóng tài nguyên mà caller hoặc chủ sở hữu khác còn cần. Hợp đồng cần nói rõ ai có quyền gọi `close()`.
-4. **Thứ tự shutdown quan trọng:** ngừng nhận request/job mới, xử lý công việc đang chạy theo chính sách, sau đó đóng những dependency mà chúng cần. Tránh đóng pool trong lúc job vẫn phải dùng nó.
-5. **Khởi tạo thất bại một phần** cũng cần cleanup: nếu đã tạo tài nguyên A rồi tạo B thất bại, mã lắp ghép phải xử lý đóng A; chỉ dựa vào `close` của graph tạo thành công có thể bỏ sót trường hợp này.
+1. **Whoever creates and owns a long-lived resource** must know when to terminate it. The composition root or DI container can coordinate closing clients/pools/executors when the application stops.
+2. **Whoever opens a resource for an operation** must close it within that operation's scope, typically using `try-with-resources` if the object implements `AutoCloseable`.
+3. **An object that is only borrowed** should not arbitrarily close a resource that the caller or another owner still needs. The contract must clearly state who is allowed to call `close()`.
+4. **Shutdown order matters:** stop accepting new requests/jobs, handle in-flight work according to policy, and then close the dependencies they need. Avoid closing a pool while jobs still must use it.
+5. **Partial initialization failures** also require cleanup: if resource A is created and creating B fails, the wiring code must handle closing A; relying solely on the `close` of a successfully built graph can miss this case.
 
-Ví dụ tài nguyên theo thao tác bằng Java:
+Java example of an operation-scoped resource:
 
 ```java
-// Adapter sở hữu connection được mượn trong một lần ghi:
+// The adapter owns the connection borrowed for a single write:
 // try (Connection connection = dataSource.getConnection()) {
-//     // Thực hiện thao tác JDBC theo quy tắc transaction.
+//     // Perform JDBC operations according to transaction rules.
 // }
-// dataSource/pool sống lâu hơn và có chủ sở hữu riêng.
+// The dataSource/pool lives longer and has its own owner.
 ```
 
-Khi một `Connection` từ pool được `close()`, thao tác thực tế thường là **trả connection về pool** theo hợp đồng pool, không nhất thiết đóng socket vật lý. Cách xử lý transaction/commit/rollback và ngoại lệ phải tuân theo thư viện và cấu hình hạ tầng cụ thể.
+When a pooled `Connection` has `close()` called, the actual operation is typically **returning the connection to the pool** per the pool's contract, not necessarily closing the physical socket. Transaction/commit/rollback and exception handling must follow the specific library and infrastructure configuration.
 
-## 8. Scope trong CLI, web và worker
+## 8. Scopes in CLI, Web, and Worker Applications
 
-Điểm vào ứng dụng ảnh hưởng mạnh đến scope phù hợp:
+The application entry point strongly influences appropriate scopes:
 
-| Bối cảnh | Đối tượng dài hạn | Đối tượng ngắn hạn | Mốc cleanup |
+| Context | Long-lived objects | Short-lived objects | Cleanup milestone |
 | --- | --- | --- | --- |
-| **CLI chạy một lệnh** | Cấu hình, repository, service cho lần chạy lệnh | Dữ liệu args, file handle, tác vụ con | Kết thúc lệnh hoặc batch |
-| **Web server** | HTTP client/pool, service không có trạng thái request, router/controller nếu an toàn | Request context, transaction, dữ liệu xác thực/request | Kết thúc request; tài nguyên ứng dụng đóng khi server dừng |
-| **Background worker** | Consumer/scheduler, pool, service dùng chung | Payload, retry metadata, job context, transaction của từng job | Kết thúc job; scheduler/client đóng khi worker dừng |
+| **Single-command CLI** | Config, repository, services for the command run | Argument data, file handles, subtasks | End of command or batch |
+| **Web server** | HTTP client/pool, services without request state, router/controller if safe | Request context, transaction, auth/request data | End of request; application resources close on server shutdown |
+| **Background worker** | Consumer/scheduler, pool, shared services | Payload, retry metadata, job context, per-job transaction | End of job; scheduler/client close on worker shutdown |
 
-**Request scope không nên được giả định là tồn tại trong CLI hoặc worker** nếu runtime không có request context. Với worker, một “job scope” có thể do chính ứng dụng tự tạo. Một thread của executor có thể xử lý job A rồi job B; do đó dùng `ThreadLocal` thay cho job scope mà quên `remove()` dễ làm lộ dữ liệu từ job trước sang job sau.
+**Request scope should not be assumed to exist in a CLI or worker** if the runtime has no request context. In a worker, a “job scope” can be built by the application itself. An executor thread may process job A and then job B; hence using `ThreadLocal` as a substitute for job scope and forgetting `remove()` easily leaks data from the previous job to the next.
 
-Không nên lấy `System.getenv` trong từng service hoặc tạo resource bằng `new` ngay trong use case chỉ để “cho mỗi request”. Composition root nên cấp các dependency dài hạn ổn định; adapter ở ranh giới hoặc factory theo scope cấp dữ liệu và tài nguyên ngắn hạn tại đúng thời điểm.
+Do not call `System.getenv` inside individual services or instantiate resources with `new` directly inside a use case just to make them “per request.” The composition root should supply stable long-lived dependencies; boundary adapters or scoped factories supply short-lived data and resources at the right moment.
 
-## 9. Factory/provider khi cần tạo phụ thuộc đúng lúc
+## 9. Factory/Provider When Dependencies Must Be Created On Time
 
-Constructor injection phù hợp với dependency **ổn định** trong suốt vòng đời consumer. Nếu mỗi tác vụ cần một phiên xử lý mới, constructor có thể nhận **factory** thay vì nhận một phiên dùng chung.
+Constructor injection fits dependencies that are **stable** throughout the consumer's lifetime. If each task needs a new processing session, the constructor can receive a **factory** instead of a single shared session.
 
 ```java
 interface WorkSession extends AutoCloseable {
@@ -449,7 +449,7 @@ interface WorkSession extends AutoCloseable {
 
 @FunctionalInterface
 interface WorkSessionFactory {
-    // Hợp đồng phải quy định rõ quyền sở hữu instance trả về.
+    // The contract must clearly specify ownership of the returned instance.
     WorkSession open();
 }
 
@@ -468,24 +468,24 @@ final class JobRunner {
 }
 ```
 
-`JobRunner` có thể dùng chung và giữ tham chiếu `sessions` trong field `final`, nhưng mỗi lần `run` lấy một phiên theo hợp đồng `open()` và đóng sau khi dùng. **Factory quyết định quy tắc cấp instance**; riêng tên factory, `Supplier` hay provider **không tự bảo đảm** trả đối tượng mới mỗi lần. Cần nêu rõ điều đó trong hợp đồng và kiểm thử.
+`JobRunner` can be shared and keep the `sessions` reference in a `final` field, yet each `run` obtains a session per the `open()` contract and closes it after use. **The factory decides the instance-provisioning rule**; merely naming something factory, `Supplier`, or provider **does not guarantee** returning a new object every time. That guarantee must be stated in the contract and verified by tests.
 
-Trong DI container, factory, provider hoặc scoped proxy có thể giải quyết mâu thuẫn giữa lifetime của consumer và dependency. Tuy nhiên, chúng cũng làm việc tạo tài nguyên xảy ra **muộn hơn**, nên cần kiểm tra chi phí, lỗi lúc tạo, tính đồng thời và nơi đóng tài nguyên.
+In a DI container, a factory, provider, or scoped proxy can resolve lifetime mismatches between consumer and dependency. However, they also defer resource creation until **later**, so you must check creation cost, creation-time errors, concurrency, and where resources are closed.
 
-## 10. Kiểm thử scope và lifecycle bằng Java thuần
+## 10. Testing Scope and Lifecycle in Plain Java
 
-Khi chưa dùng DI container, không cần giả lập toàn bộ framework. Hãy kiểm chứng các ràng buộc quan trọng:
+Before using a DI container, you do not need to mock an entire framework. Verify the key constraints:
 
-| Điều cần chứng minh | Cách kiểm tra |
+| What to prove | How to test |
 | --- | --- |
-| **Tái sử dụng đúng instance** | Tạo graph một lần, gọi hai use case và quan sát chúng cùng dùng repository được lắp từ root |
-| **Dữ liệu request không lẫn nhau** | Truyền hai `RequestContext` khác nhau; xác nhận kết quả tương ứng mà không có field giữ request ID |
-| **Đóng tài nguyên đúng một chủ sở hữu** | Fake resource ghi nhận `close()`, thực hiện `try-with-resources` và kiểm tra trạng thái sau khi thoát |
-| **Không dùng sau close** | Cho fake ném `IllegalStateException` nếu nhận thao tác sau khi đóng; kiểm tra chủ thể gọi không sử dụng sai |
-| **Factory cấp instance theo chính sách** | Fake factory đếm số lần `open()` và số phiên đã đóng sau mỗi job |
-| **Lỗi giữa chừng vẫn cleanup** | Làm hành vi trong `try` ném exception, xác nhận `close()` vẫn được gọi |
+| **Proper instance reuse** | Build the graph once, invoke two use cases, and observe that they share the repository wired from the root |
+| **Request data does not mix** | Pass two different `RequestContext` instances; verify corresponding results with no field holding a request ID |
+| **Resource closed by exactly one owner** | Fake resource records `close()`, run `try-with-resources`, and check state upon exit |
+| **No use after close** | Have the fake throw `IllegalStateException` if called after closing; verify callers do not misuse it |
+| **Factory supplies instances per policy** | Fake factory counts `open()` calls and sessions closed after each job |
+| **Cleanup still runs on mid-operation failure** | Have code inside `try` throw an exception and confirm `close()` is still called |
 
-Ví dụ bổ sung trong chương trình test:
+Additional test snippet:
 
 ```java
 List<String> saved = new ArrayList<>();
@@ -501,39 +501,39 @@ if (!saved.equals(List.of("R-1", "R-2"))) {
 }
 ```
 
-Đây là đoạn test bổ sung dùng các nested class từ `ScopeLifecycleDemo.java`, nên khi đặt **bên ngoài** class demo cần gọi chúng qua `ScopeLifecycleDemo.OrderService`, `ScopeLifecycleDemo.DiscountPolicy` và `ScopeLifecycleDemo.RequestContext`, đồng thời import `List`, `ArrayList`. Khi chèn **trong** `ScopeLifecycleDemo.main`, có thể dùng tên ngắn như trên.
+This is an additional test snippet using the nested classes from `ScopeLifecycleDemo.java`, so when placed **outside** the demo class it must refer to them as `ScopeLifecycleDemo.OrderService`, `ScopeLifecycleDemo.DiscountPolicy`, and `ScopeLifecycleDemo.RequestContext`, while also importing `List` and `ArrayList`. When inserted **inside** `ScopeLifecycleDemo.main`, the short names above can be used.
 
-Khi chuyển sang JUnit hoặc integration test, ta có thể kiểm tra thêm scope do container thực sự cấp, callback init/destroy, shutdown của server và quy tắc transaction. Nhưng kiểm thử logic nghiệp vụ bằng fake và constructor injection vẫn nên độc lập khỏi container khi có thể.
+When moving to JUnit or integration tests, you can additionally test actual container-managed scopes, init/destroy callbacks, server shutdown, and transaction rules. Still, testing business logic with fakes and constructor injection should remain independent of the container whenever possible.
 
-## 11. Những ngộ nhận dễ dẫn đến lỗi
+## 11. Common Misconceptions That Lead to Bugs
 
-| Ngộ nhận | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Đã dùng constructor injection thì scope được quyết định tự động.” | Constructor chỉ nhận dependency; **mã lắp ghép/container** quyết định cấp instance nào và tái sử dụng bao lâu. |
-| “Field `final` làm service singleton an toàn với nhiều thread.” | `final` bảo vệ việc gán lại field; trạng thái của object và các dependency vẫn cần kiểm tra thread-safety. |
-| “Singleton nghĩa là một instance cho cả hệ thống.” | Thường là một instance theo registration/container/graph; nhiều JVM hoặc container tạo nhiều instance riêng. |
-| “Prototype luôn mới ở mỗi lời gọi của singleton.” | Dependency đã inject vào constructor singleton thường được giữ nguyên; muốn lấy mới khi chạy cần factory/provider hoặc cơ chế tương đương. |
-| “Request scope là phạm vi của một thread.” | Thread pool có thể tái sử dụng thread; một request cũng có thể chuyển giữa nhiều thread. |
-| “Hết request thì JVM thu gom object ngay.” | Hết scope logic không quyết định thời điểm GC; tham chiếu tồn tại lâu có thể giữ object lại. |
-| “GC sẽ đóng hết file, socket, pool.” | Tài nguyên bên ngoài cần được đóng theo ownership; không dựa vào thời điểm GC. |
-| “DI container tự chọn scope tối ưu.” | Container thực thi cấu hình; người thiết kế vẫn phải xét trạng thái, đồng thời, transaction và lifecycle. |
+| “Once you use constructor injection, scope is decided automatically.” | A constructor only receives dependencies; **wiring code / the container** decides which instance is issued and how long it is reused. |
+| “A `final` field makes a singleton service thread-safe.” | `final` prevents field reassignment; the object's internal state and dependencies must still be checked for thread safety. |
+| “Singleton means one instance for the entire system.” | Usually one instance per registration/container/graph; multiple JVMs or containers create separate instances. |
+| “Prototype is always fresh on every call to a singleton.” | A dependency injected into a singleton constructor is usually retained; getting a fresh one at runtime requires a factory/provider or equivalent mechanism. |
+| “Request scope is the scope of one thread.” | Thread pools reuse threads; a single request can also hop across multiple threads. |
+| “When a request ends, the JVM collects the objects immediately.” | Ending a logical scope does not dictate GC timing; lingering references can keep objects alive. |
+| “GC will close all files, sockets, and pools.” | External resources must be closed according to ownership; do not rely on GC timing. |
+| “The DI container automatically chooses the optimal scope.” | The container executes the configuration; the designer must still analyze state, concurrency, transactions, and lifecycle. |
 
-## 12. Bài thực hành và câu hỏi tự kiểm tra
+## 12. Practice Exercises and Self-Check Questions
 
-1. **Đếm instance:** Trong `ScopeLifecycleDemo`, xác định những object được tạo một lần trong `ApplicationGraph.create` và những object được tạo hai lần khi gọi `handle` hai lần. Giải thích vì sao `OrderService` không cần tạo mới cho mỗi request trong ví dụ tuần tự.
-2. **Đổi cách lắp ghép:** Cho mỗi lệnh `handle` dùng một `InMemoryOrderRepository` riêng. So sánh kết quả với cấu hình dùng chung một repository; giải thích trường hợp nào phù hợp và ai phải đóng mỗi repository.
-3. **Phát hiện captive dependency:** Sửa một service để lưu `RequestContext` vào field, rồi mô phỏng hai user gọi xen kẽ. Nêu nguy cơ nếu instance được dùng chung toàn ứng dụng và cách sửa phù hợp.
-4. **Quyền sở hữu tài nguyên:** Giả sử repository dùng connection pool. Chỉ ra ai tạo pool, ai mượn và trả connection trong một request, và ai đóng pool khi server dừng.
-5. **Lỗi và cleanup:** Làm `OrderService.place` ném exception giữa thao tác, vẫn bảo đảm `ApplicationGraph.close` được gọi bằng `try-with-resources`; thử fake đếm số lần `close`.
-6. **Worker và thread pool:** Giả sử một thread xử lý nhiều job nối tiếp. Mô tả vì sao lưu job ID vào `ThreadLocal` mà không dọn dẹp là nguy hiểm; chọn cách truyền dữ liệu theo tham số hoặc quản lý scope theo job.
+1. **Count instances:** In `ScopeLifecycleDemo`, identify which objects are created once in `ApplicationGraph.create` and which are created twice when `handle` is called twice. Explain why `OrderService` does not need to be recreated per request in the sequential example.
+2. **Change the wiring:** Give each `handle` call its own `InMemoryOrderRepository`. Compare the result with the shared-repository setup; explain when each case fits and who must close each repository.
+3. **Spot a captive dependency:** Modify a service to store `RequestContext` in a field, then simulate two users calling alternately. State the risk if the instance is shared application-wide and the appropriate fix.
+4. **Resource ownership:** Suppose a repository uses a connection pool. Identify who creates the pool, who borrows and returns a connection during a request, and who closes the pool when the server stops.
+5. **Errors and cleanup:** Make `OrderService.place` throw an exception mid-operation while still ensuring `ApplicationGraph.close` is called via `try-with-resources`; try a fake that counts `close` calls.
+6. **Workers and thread pools:** Suppose one thread processes multiple jobs sequentially. Describe why storing a job ID in `ThreadLocal` without clearing it is dangerous; choose parameter passing or job-level scope management instead.
 
-Tự kiểm tra hiểu biết:
+Check your understanding:
 
-- Phạm vi biến Java khác scope của DI ở điểm nào?
-- Vì sao một object đã được gọi `close()` vẫn có thể tồn tại trên heap?
-- Có thể có hai application singleton trong hai tiến trình khác nhau không?
-- Vì sao một service dùng chung không nên giữ trực tiếp đối tượng chứa dữ liệu riêng của request?
-- Một factory được inject qua constructor có luôn tạo instance mới ở mỗi lần gọi không?
-- Khi bắt đầu dùng Spring, CDI hoặc container khác, trách nhiệm thiết kế scope và cleanup có biến mất không?
+- How does Java variable scope differ from DI scope?
+- Why can an object that has already had `close()` called still exist on the heap?
+- Can two application singletons exist in two separate processes?
+- Why should a shared service not directly hold an object containing per-request data?
+- Does a factory injected through a constructor always create a new instance on every call?
+- Once you start using Spring, CDI, or another container, do scope and cleanup design responsibilities disappear?
 
-Mấu chốt của **vòng đời và phạm vi** là phân tách **ai tạo**, **ai sử dụng**, **ai được dùng chung**, **ai đóng**, và **khi nào từng quyết định có hiệu lực**. Constructor injection làm dependency hiển lộ, composition root quyết định cách lắp graph, Java thuần giúp kiểm chứng hành vi và ownership, còn DI container hỗ trợ thực thi các quy tắc scope/lifecycle khi ứng dụng phát triển. Một thiết kế đúng cần phù hợp với trạng thái và tài nguyên thực tế, bất kể đang sử dụng container hay chưa.
+The crux of **lifecycle and scope** is separating **who creates**, **who uses**, **who is shared**, **who closes**, and **when each decision takes effect**. Constructor injection makes dependencies explicit, the composition root decides how the graph is wired, plain Java helps verify behavior and ownership, and a DI container helps enforce scope/lifecycle rules as the application grows. A sound design must match actual state and resources, regardless of whether a container is used yet.

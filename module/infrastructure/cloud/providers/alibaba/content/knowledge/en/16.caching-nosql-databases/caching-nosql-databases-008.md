@@ -1,164 +1,164 @@
-# Tablestore và thiết kế partition key cho dữ liệu truy cập lớn
+# Tablestore and Partition Key Design for High-Throughput Data Access
 
-## 1. Bài toán: một bảng hàng tỷ bản ghi vẫn có thể bị nghẽn tại một khóa
+## 1. The Problem: A Billion-Row Table Can Still Bottleneck on One Key
 
-Một hệ thống thương mại điện tử trên **Alibaba Cloud** lưu lịch sử sự kiện đơn hàng, hoạt động người dùng và dữ liệu cảm biến từ các kho vận. Dữ liệu tăng nhanh; chỉ riêng luồng cập nhật đơn có thể lên tới hàng chục nghìn thao tác mỗi giây trong một đợt khuyến mãi. Đội phát triển muốn dùng **Tablestore** (còn gọi Table Store/OTS) để lưu trữ dữ liệu có khóa rõ ràng, đọc nhanh từng hàng hoặc theo dải khóa, mà không phải tự vận hành cluster NoSQL.
+An e-commerce system on **Alibaba Cloud** stores order event histories, user activity, and warehouse sensor telemetry. Data grows fast; order updates alone can reach tens of thousands of operations per second during a promotion. The engineering team wants to use **Tablestore** (also called Table Store/OTS) to store well-keyed data with fast single-row or key-range reads, without operating their own NoSQL cluster.
 
-Một thiết kế sơ sài là lưu bảng theo khóa `(timestamp, orderId)`. Vì timestamp liên tục tăng, dữ liệu mới được ghi vào vùng khóa cuối. **Toàn bảng có thể rất lớn nhưng chỉ một vùng partition đang nhận tải nóng**; server tự split không nhất thiết giải quyết hiện tượng khi mọi write đều đổ về phần cuối dải khóa. Một lỗi khác là `(tenantId, eventTime, eventId)`: hầu hết tenant ít tải nhưng một tenant cực lớn có thể làm nóng **một giá trị partition key** không thể chia nhỏ hơn theo partition key đó.
+A naive design keys the table by `(timestamp, orderId)`. Because timestamps increase monotonically, every new record writes to the upper end of the key range. **The table may hold huge volume, yet a single partition absorbs the hot load**; automatic server splits do not cure this when all incoming writes target the tail end of the range. Another pitfall is `(tenantId, eventTime, eventId)`: most tenants generate modest load, yet one giant tenant can overheat **a single partition key value** that cannot split any further along that key.
 
-Bài này hướng dẫn giải quyết bằng **thiết kế khóa trước khi tạo bảng**, mô hình truy vấn, phân phối hash/bucket có tính toán, secondary indexes, capacity units, truy cập phân trang và phương án kiểm thử dữ liệu lớn.
+This lesson explains how to solve these issues through **upfront key design**, query modeling, calculated hash/bucket distribution, secondary indexes, capacity units, paginated scans, and large-scale testing.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud từ tài khoản, RAM/VPC/ECS/OSS và database tới container/serverless, tích hợp sự kiện, giám sát, bảo mật, mở rộng và kiểm soát chi phí. Nội dung thuộc chương **Cache và cơ sở dữ liệu NoSQL**: phân biệt dịch vụ lưu trữ truy cập theo khóa với cache, và thiết kế NoSQL để chịu tải không đồng đều.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud from accounts, RAM/VPC/ECS/OSS, and databases to containers/serverless, event integration, observability, security, scaling, and cost control. This lesson belongs to the **Caching and NoSQL Databases** chapter: distinguishing key-oriented persistent storage from caches, and designing NoSQL schemas to withstand skewed traffic.
 
-### Mục tiêu
+### Objectives
 
-1. Mô tả **Tablestore Wide Column model**, primary key, partition key, attribute columns và phân vùng theo *khoảng giá trị khóa*.
-2. Hiểu vì sao **cùng một partition key value không thể tách nhỏ** dù có rất nhiều hàng; phân biệt key-level hot spot với partition-level hot spot.
-3. Chọn khóa từ **access patterns**: `GetRow`, `GetRange`, truy vấn index và yêu cầu sắp xếp.
-4. Đánh giá các lựa chọn `UserId`, `DeviceId`, `OrderId`, `Timestamp`, `Status`, tenant ID, hash-prefix/salt, time bucket.
-5. Thiết kế **high-cardinality, deterministic sharding** và fan-out/merge theo thời gian, có nhận diện tradeoff.
-6. Phân biệt **local/global secondary index**, search index, read consistency và chi phí cập nhật index.
-7. Tính **read/write Capacity Units (CU)**, reserved/on-demand throughput và rủi ro throttle trên hot key.
-8. Dùng **Tablestore Java SDK** để tạo bảng, ghi/đọc một hàng, đọc dải khóa với continuation token.
-9. Xử lý burst, batch partial failure, backoff, dữ liệu trùng và thay đổi schema/partition key.
-10. Thiết kế test plan, security, monitoring, billing và runbook cho dữ liệu lớn.
+1. Describe the **Tablestore Wide Column model**, primary keys, partition keys, attribute columns, and *key-range* partitioning.
+2. Understand why **a single partition key value cannot split further** regardless of row count; distinguish key-level hotspots from partition-level hotspots.
+3. Choose keys from **access patterns**: `GetRow`, `GetRange`, index queries, and sort order requirements.
+4. Evaluate `UserId`, `DeviceId`, `OrderId`, `Timestamp`, `Status`, tenant ID, hash prefixes/salts, and time buckets.
+5. Design **high-cardinality, deterministic sharding** and time-based fan-out/merge with explicit trade-off analysis.
+6. Distinguish **local/global secondary indexes**, search indexes, read consistency, and index maintenance costs.
+7. Calculate **read/write Capacity Units (CUs)**, reserved vs. on-demand throughput, and hot-key throttling risks.
+8. Use the **Tablestore Java SDK** to create tables, write/read single rows, and paginate ranges with continuation tokens.
+9. Handle bursts, batch partial failures, backoffs, duplicate events, and schema/partition-key migrations.
+10. Build test plans, security, monitoring, billing estimates, and runbooks for large datasets.
 
-**Phạm vi:** tập trung **Wide Column model** của Tablestore, không nhầm với **Time Series model**, **Search Index** hay Redis/Tair. Các số liệu throughput và kịch bản chi phí là ví dụ tính toán, không phải kết quả benchmark hoặc quota được bảo đảm cho một instance thực tế.
+**Scope:** Focuses on Tablestore's **Wide Column model**, not **Time Series model**, **Search Index**, or Redis/Tair. Throughput numbers and cost scenarios are calculation examples, not guaranteed benchmarks or quotas for a specific live instance.
 
-## 2. Tablestore là gì và có phù hợp với bài toán này?
+## 2. What Is Tablestore and Does It Fit This Problem?
 
-**Alibaba Cloud Tablestore** là dịch vụ lưu trữ bảng NoSQL được quản lý, có các kiểu dữ liệu và khả năng truy cập phù hợp cho log nghiệp vụ, lịch sử hoạt động, IoT, hồ sơ thiết bị, dữ liệu đơn hàng và truy xuất khóa ở quy mô lớn. Ở **Wide Column model**, một hàng được nhận diện bởi **primary key gồm 1 đến 4 cột**; ngoài các cột khóa, thuộc tính có thể linh hoạt theo hàng, không cần khai báo tất cả như schema cố định của RDS.
+**Alibaba Cloud Tablestore** is a managed NoSQL table storage service offering data models and access patterns suited for business logs, activity histories, IoT, device profiles, order records, and large-scale key lookups. In the **Wide Column model**, each row is uniquely identified by a **primary key of 1 to 4 columns**; beyond key columns, attributes are flexible per row without declaring a fixed RDS-like table schema.
 
-| Dịch vụ | Nhu cầu phù hợp | Điều không nên nhầm |
+| Service | Suitable Need | Do Not Confuse With |
 | --- | --- | --- |
-| **Tablestore Wide Column** | Lưu trữ bền vững, `GetRow`/range scan, dữ liệu rất nhiều hàng, keys đã thiết kế | Không có SQL join/transaction đa partition như RDS |
-| **Tablestore Time Series model** | Chuỗi thời gian với mô hình và API chuyên biệt | Không phải mặc định mọi bảng telemetry là Wide Column |
-| **Tablestore Search Index** | Nhiều điều kiện lọc/tìm kiếm/aggregation | Là chỉ mục bổ sung, có độ trễ, storage/compute phí |
-| **ApsaraDB RDS** | Giao dịch quan hệ, join, constraints mạnh, nhiều loại query | Không scale NoSQL partition theo cùng cơ chế |
-| **Tair / Redis** | Cache nóng, counters, TTL nhanh, session/rate limit | Cache thường không phải nơi giữ toàn bộ lịch sử bền vững |
-| **OSS** | Object/file lớn, archive, ảnh/video | Không được thiết kế để đọc/ghi từng row với composite key |
+| **Tablestore Wide Column** | Durable storage, `GetRow`/range scans, massive row counts, well-designed keys | No multi-partition SQL JOINs/transactions like RDS |
+| **Tablestore Time Series model** | Time-series data with specialized model and APIs | Not all telemetry tables must default to Wide Column |
+| **Tablestore Search Index** | Multi-condition filters, full-text, aggregations | Supplementary index with sync lag and storage/compute charges |
+| **ApsaraDB RDS** | Relational transactions, JOINs, strong constraints, ad-hoc queries | Does not scale NoSQL range partitions identically |
+| **Tair / Redis** | Hot caches, counters, fast TTLs, sessions/rate limits | Caches normally shouldn't hold full durable history |
+| **OSS** | Large objects/files, archives, images/videos | Not built for single-row composite-key read/write |
 
-**Ví dụ:** lưu metadata sự kiện và chỉ số trạng thái vào Tablestore; file JSON nguồn hay ảnh gốc lưu OSS; RDS quản lý đơn hàng có transaction tài chính; Tair lưu leaderboard/cache. Không vì mục tiêu “NoSQL” mà chuyển bảng thanh toán cần multi-row ACID sang Wide Column một cách máy móc.
+**Example:** store event metadata and status metrics in Tablestore; store raw JSON blobs or original images in OSS; keep financial order transactions in RDS; keep leaderboards/caches in Tair. Never blindly force payment tables needing multi-row ACID into Wide Column just to "go NoSQL."
 
-## 3. Ba cấu trúc phải hiểu: primary key, partition key, partition
+## 3. Three Structures You Must Understand: Primary Key, Partition Key, Partition
 
-Một bảng Wide Column có khóa ví dụ:
+Example Wide Column key layout:
 
 ~~~text
-Tên bảng: device_events
+Table name: device_events
 
-Primary key columns theo đúng thứ tự:
+Primary key columns in exact order:
   1. device_id     STRING   ← partition key
   2. event_ts_ms   INTEGER  ← clustering/range key
-  3. event_id      STRING   ← tie-breaker để unique
+  3. event_id      STRING   ← tie-breaker for uniqueness
 
-Attribute columns (linh hoạt):
+Attribute columns (flexible):
   temperature_c    DOUBLE
   status           STRING
   payload_uri      STRING
 ~~~
 
-**Cột primary key đầu tiên luôn là partition key** trong Wide Column, không phải một thuộc tính có thể chọn riêng. Tablestore sắp xếp hàng theo thứ tự composite primary key; nếu cùng `device_id`, các hàng tiếp tục sắp theo `event_ts_ms`, rồi `event_id` tăng dần.
+**The first primary key column is always the partition key** in Wide Column—never a separate attribute chosen independently. Tablestore sorts rows lexicographically by the composite primary key; rows sharing `device_id` sort ascending by `event_ts_ms`, then `event_id`.
 
-| Thuật ngữ | Ý nghĩa thực tế |
+| Term | Practical Meaning |
 | --- | --- |
-| **Primary key** | Tổ hợp 1–4 cột, xác định duy nhất hàng. Cần cung cấp đầy đủ khi `GetRow` |
-| **Partition key** | **Cột đầu tiên** của primary key, dùng chia dữ liệu thành các khoảng partition |
-| **Range/sort columns** | Các cột primary key tiếp theo, xác định thứ tự hàng trong cùng prefix |
-| **Partition** | Một khoảng liên tục của giá trị partition key, được Tablestore tự chia/ghép |
-| **Partition key value** | Một giá trị cụ thể như `device-17`; các hàng cùng giá trị đó nằm trên **cùng một partition** |
-| **Attribute columns** | Giá trị ngoài primary key; không định tuyến đến partition khi ghi theo primary key |
+| **Primary key** | 1–4 columns uniquely identifying a row. Must be supplied in full for `GetRow` |
+| **Partition key** | **First column** of the primary key, used to split data into partition ranges |
+| **Range/sort columns** | Remaining primary key columns defining row order within the same prefix |
+| **Partition** | A contiguous range of partition key values automatically split/merged by Tablestore |
+| **Partition key value** | One concrete value like `device-17`; all rows sharing it live in the **same partition** |
+| **Attribute columns** | Non-primary-key values; do not route writes when keying by primary key |
 
-### 3.1. Partition không đồng nghĩa một partition key value
+### 3.1. A Partition Is Not a Single Partition Key Value
 
 ~~~mermaid
 flowchart TB
-    W["Rows với deviceId, eventTs, eventId"] --> PART{"So giá trị partition key đầu tiên"}
+    W["Rows with deviceId, eventTs, eventId"] --> PART{"Compare first partition key value"}
     PART --> A["Partition P1: device-000 ... device-099"]
     PART --> B["Partition P2: device-100 ... device-499"]
     PART --> C["Partition P3: device-500 ... device-999"]
-    B --> D["device-217: nhiều rows khác eventTs"]
-    B --> E["device-218: nhiều rows khác eventTs"]
+    B --> D["device-217: many rows with varying eventTs"]
+    B --> E["device-218: many rows with varying eventTs"]
 ~~~
 
-Đường phân vùng và khoảng giá trị **chỉ minh họa**, Tablestore quyết định cách chia thực tế. Một partition có thể chứa nhiều partition key values; **mọi hàng có cùng giá trị partition key phải cùng partition**, nên khi riêng một giá trị như `device-217` cực nóng, split range thông thường không thể chia riêng dữ liệu cùng giá trị đó sang nhiều partition.
+Split boundaries and ranges above are **illustrative only**; Tablestore manages physical splits internally. One partition can hold many partition key values; **all rows sharing the same partition key value must stay on the same partition**, so if one value like `device-217` turns ultra-hot, normal range splitting cannot spread its rows across multiple partitions.
 
-### 3.2. Partition tự split không sửa mọi hot spot
+### 3.2. Automatic Partition Splitting Does Not Cure Every Hotspot
 
-Tablestore tự động split/merge để phân bố lưu trữ và tải khi dữ liệu đủ lớn. Nhưng:
+Tablestore splits and merges partitions automatically as storage and load grow. However:
 
-- **Hot key:** một giá trị partition key duy nhất nhận phần lớn load → cần chia **logic key** bằng bucket/hash nếu access pattern cho phép.
-- **Hot range:** nhiều giá trị partition key tăng liên tục (`timestamp`, `order_number`) ở cuối dải → dùng hash prefix/dãy khóa phân tán.
-- **Hot tenant:** ít khách hàng nhưng có một tenant lớn → `tenant_id` làm partition key đơn độc có thể dồn toàn bộ tenant lên một partition.
-- **Cold partition:** dải dữ liệu cũ ít query, trong khi nhiều request chạm dữ liệu mới → reserved throughput phân phối không đều theo tải.
+- **Hot key:** one single partition key value takes most traffic → split the **logical key** via buckets/hashes if queries allow.
+- **Hot range:** monotonically increasing partition keys (`timestamp`, `order_number`) pack writes at the tail → use hash prefixes or distributed keys.
+- **Hot tenant:** few customers where one giant tenant dominates → bare `tenant_id` as partition key pins the whole tenant to one partition.
+- **Cold partition:** historical ranges receive few queries while live traffic hits new ranges → uneven reserved throughput distribution.
 
-Tài liệu Alibaba Cloud khuyến nghị **giữ dữ liệu dưới một giá trị partition key khoảng dưới 10 GB** để tránh oversized/hot key. Đây là **khuyến nghị thiết kế, không phải giới hạn kích thước cứng**. Dù chưa tới 10 GB, một partition key có 20.000 write/giây vẫn có thể thành điểm nóng.
+Alibaba Cloud docs recommend **keeping data under a single partition key value below ~10 GB** to avoid oversized/hot keys. This is a **design guideline, not a hard ceiling**. Even well under 10 GB, a single partition key taking 20,000 writes/sec still bottlenecks.
 
-## 4. Ràng buộc schema quan trọng phải quyết định ngay
+## 4. Critical Schema Constraints Decided Upfront
 
-| Thuộc tính | Giới hạn/ý nghĩa | Tác động thiết kế |
+| Property | Limit / Meaning | Design Impact |
 | --- | --- | --- |
-| Số primary key columns | **1–4 cột** | Composite key dài hơn cần gộp thông tin vào một cột |
-| Partition key | Cột primary key **đầu tiên** | Phải chọn trước khi tạo bảng |
-| Primary key data types | `STRING`, `INTEGER` (signed 64-bit), `BINARY` | Không dùng `DOUBLE` hay timestamp schema type trực tiếp làm PK |
-| Primary key value | Không được để thiếu các cột khóa | `GetRow` cần đủ khóa trong đúng thứ tự/kiểu |
-| Auto-increment PK | Có thể dùng cho **cột PK không phải partition key** | Không dùng một giá trị auto-increment làm partition key |
-| Attribute columns | Linh hoạt theo hàng, có versions/TTL | Không giống RDS schema cố định |
-| Predefined columns | Định nghĩa kiểu để dùng trong secondary/search indexes | Cần chọn trước hoặc bổ sung theo điều kiện |
-| Row order | **Ascending** theo primary key composite | Có thể thiết kế đảo timestamp để đọc mới nhất |
-| Primary key schema/order | **Không sửa trực tiếp sau tạo bảng** | Thay đổi partition key thường cần **bảng mới và migration** |
+| Primary key column count | **1–4 columns** | Longer composite keys must concatenate values into one column |
+| Partition key | **First** primary key column | Must be selected before creating the table |
+| Primary key data types | `STRING`, `INTEGER` (signed 64-bit), `BINARY` | Cannot use `DOUBLE` or schema timestamp types directly as PK |
+| Primary key completeness | No key columns may be omitted | `GetRow` requires all key columns in exact order and types |
+| Auto-increment PK | Allowed only on **non-partition PK columns** | Never use an auto-increment column as the partition key |
+| Attribute columns | Flexible per row, supports versions/TTL | Unlike fixed RDS table schemas |
+| Predefined columns | Typed columns declared for secondary/search indexes | Declare upfront or add under supported rules |
+| Row order | **Ascending** across composite primary key | Encode reversed timestamps if needing newest-first reads |
+| Primary key schema/order | **Immutable after table creation** | Changing partition keys requires a **new table and migration** |
 
-Ví dụ sai: một bảng chứa `PRIMARY KEY (timestamp_ms, device_id)` rồi đổi thứ tự thành `(device_id, timestamp_ms)` chỉ bằng update metadata. **Không thể**; phải tạo bảng mới với schema đúng, backfill, đồng bộ delta và cutover client.
+Mistake example: creating `PRIMARY KEY (timestamp_ms, device_id)` and trying to swap it to `(device_id, timestamp_ms)` via metadata update. **Impossible**; you must create a new table, backfill, sync deltas, and cut over clients.
 
-### 4.1. `orderId` đơn lẻ khác `tenantId + orderId`
+### 4.1. Single `orderId` vs. `tenantId + orderId`
 
 ~~~text
-Thiết kế A: [order_id]                    (partition key: order_id)
-Thiết kế B: [tenant_id, order_id]         (partition key: tenant_id)
-Thiết kế C: [order_bucket, tenant_id, order_id]
-                                                (partition key: order_bucket)
+Design A: [order_id]                    (partition key: order_id)
+Design B: [tenant_id, order_id]         (partition key: tenant_id)
+Design C: [order_bucket, tenant_id, order_id]
+                                        (partition key: order_bucket)
 ~~~
 
-- **A**: `GetRow` theo `orderId` tự nhiên, nhưng ID tăng đều có thể tạo *tail hotspot*.
-- **B**: thuận cho truy xuất theo tenant và range trong tenant; nhưng **tenant nóng không chia nhỏ được** bằng Tablestore auto split.
-- **C**: phân tán giao dịch một tenant theo bucket; đọc một order cần tính bucket từ ID, còn lấy *toàn bộ tenant* cần fan-out nhiều bucket hoặc index/view khác.
+- **A**: `GetRow` by `orderId` is natural, yet sequential IDs risk *tail hotspots*.
+- **B**: convenient for tenant-scoped queries and ranges, yet **a hot tenant cannot split** via Tablestore auto-splitting.
+- **C**: spreads one tenant's writes across buckets; single-order lookup computes the bucket from the ID, while *tenant-wide* queries fan out across buckets or use a separate index/view.
 
-Không có đáp án đúng mọi trường hợp; **mẫu truy vấn và phân bố lưu lượng** mới quyết định.
+No single answer fits every app; **query patterns and traffic skew** decide.
 
-## 5. Bắt đầu thiết kế từ access patterns, không từ danh sách cột
+## 5. Design from Access Patterns, Not Column Lists
 
-Với ứng dụng thương mại điện tử và IoT, nên thu thập:
+For e-commerce and IoT, list patterns upfront:
 
-| Truy vấn | Kết quả cần | Tần suất minh họa | Yêu cầu |
+| Query | Expected Output | Illustrative Frequency | Requirement |
 | --- | --- | --- | --- |
-| Q1: Xem chi tiết sự kiện theo eventId | 1 row | Cao | Tìm khóa hoàn chỉnh hoặc lookup index |
-| Q2: Lấy 100 sự kiện mới nhất của một thiết bị | Range theo `deviceId + time` | Rất cao | Đọc cùng prefix, reverse/timestamp mapping |
-| Q3: Ghi 30.000 device events/s | PutRow/batch write | Cao | Phân tán keys, retry, capacity CU |
-| Q4: Lấy lịch sử của tenant cực lớn trong một giờ | Range hoặc index | Trung bình | Không dồn một tenant vào hot partition |
-| Q5: Tra đơn theo trạng thái `PAID`/`FAILED` | Nhiều hàng | Trung bình | Secondary/Search index, **không dùng status làm partition key chính** |
-| Q6: Tổng hợp doanh số/đếm sự kiện toàn vùng | Aggregation | Định kỳ | Search Index/analytics pipeline, không quét toàn table liên tục |
-| Q7: Xóa data thô sau retention | TTL/archival | Hàng ngày | TTL, backup, index compatibility và compliance |
+| Q1: Fetch event detail by `eventId` | 1 row | High | Full primary key or lookup index |
+| Q2: Fetch 100 latest events for a device | Range by `deviceId + time` | Very high | Read same prefix, reverse/encoded timestamp |
+| Q3: Ingest 30,000 device events/s | `PutRow`/batch write | High | Distributed keys, retries, CU sizing |
+| Q4: Fetch 1-hour history of a mega-tenant | Range or index | Medium | Never funnel mega-tenant onto one hot partition |
+| Q5: Look up orders by status `PAID`/`FAILED` | Many rows | Medium | Secondary/Search index; **never use status as main partition key** |
+| Q6: Aggregate regional counts/revenue | Aggregations | Periodic | Search Index/analytics pipeline—never full-scan table continually |
+| Q7: Purge raw data post-retention | TTL/archival | Daily | TTL, backups, index compatibility, and compliance |
 
-**Nguyên tắc:** tần suất truy cập cao **và** không chấp nhận fan-out lớn thì nên có key/index/denormalized view phục vụ thẳng pattern đó. Không thiết kế chỉ cho ghi nhanh rồi bắt mọi màn hình dashboard quét toàn bảng.
+**Rule:** High-frequency queries **unable** to tolerate wide fan-outs deserve a dedicated primary key, index, or denormalized view. Never optimize solely for fast writes and force every dashboard to full-scan the table.
 
-### 5.1. Bảng quyết định cho partition key
+### 5.1. Partition Key Decision Matrix
 
-| Ứng viên | Cardinality | Phân phối tải | Điểm yếu |
+| Candidate | Cardinality | Load Distribution | Weakness |
 | --- | --- | --- | --- |
-| `userId` | Thường cao | Tốt khi số người dùng đông, phân bố tương đối đều | Một influencer/account có traffic quá lớn vẫn nóng |
-| `deviceId` | Cao nếu nhiều thiết bị | Tốt cho truy vấn lịch sử từng thiết bị | Một gateway/thiết bị cực nóng vẫn có thể nóng |
-| `tenantId` | Có thể thấp và lệch | Tốt cho multi-tenant nhỏ/vừa nếu tenant tương đối đồng đều | Một tenant doanh nghiệp lớn tạo hot value |
-| `status`/`gender` | Rất thấp | Kém | Nhiều rows chung vài giá trị |
-| `timestamp` | Cao nhưng tuần tự | **Rất kém** khi mọi write là thời điểm mới nhất | Tail hotspot |
-| `orderId` tăng liên tục | Cao nhưng tuần tự | Có nguy cơ tail hotspot | Hash prefix giúp phân tán nhưng mất contiguous scan |
-| `hash(orderId)` | Cao, phân tán | Tốt cho point lookup nếu deterministic | Global chronological scans khó hơn |
-| `bucket + tenant + time` | Bucket phân tán có kiểm soát | Tốt nếu chọn đủ buckets và tải phân đều | Query tenant cần fan-out nhiều buckets |
+| `userId` | Usually high | Good with many evenly active users | One viral influencer/account still heats up |
+| `deviceId` | High across many devices | Ideal for per-device history queries | One ultra-busy gateway/device can overheat |
+| `tenantId` | Potentially low and skewed | Good for uniform small/mid multi-tenant | One enterprise mega-tenant creates a hot value |
+| `status`/`gender` | Very low | Poor | Millions of rows pile onto a few values |
+| `timestamp` | High yet sequential | **Very poor** when writes target current time | Tail hotspot |
+| Sequential `orderId` | High yet sequential | Risk of tail hotspot | Hash prefix distributes writes, loses contiguous scan |
+| `hash(orderId)` | High, distributed | Good for deterministic point lookups | Global chronological scans are harder |
+| `bucket + tenant + time` | Controlled bucket spread | Good with enough buckets and even load | Tenant queries require multi-bucket fan-out |
 
-**Độ phân biệt cao không tự đảm bảo phân phối tốt** nếu giá trị vẫn **tăng tuần tự** hoặc traffic dồn vào một nhóm giá trị liền kề. Cần đánh giá **phân bố thứ tự khóa** và **phân bố requests**, không chỉ đếm distinct values.
+**High distinct counts do not guarantee even distribution** if keys **increase sequentially** or traffic hits a narrow key range. Evaluate **key ordering** and **request distribution**, not just distinct counts.
 
-## 6. Quy luật sắp xếp khóa: prefix và range query
+## 6. Key Ordering Rules: Prefixes and Range Queries
 
-Tablestore Wide Column sắp thứ tự hàng **theo thứ tự primary key**. Với `[device_id, event_ts_ms, event_id]`, giả sử:
+Tablestore Wide Column sorts rows **by composite primary key order**. Given `[device_id, event_ts_ms, event_id]`:
 
 ~~~text
 device-017 | 1735500000000 | e001
@@ -167,90 +167,90 @@ device-017 | 1735500002000 | e003
 device-018 | 1735500000000 | e004
 ~~~
 
-Những query có giá trị `device-017` và dải `event_ts_ms` cụ thể đọc liên tục theo prefix; trái lại, query lấy tất cả rows tại thời điểm `1735500001000` của **mọi** thiết bị không khớp prefix đầu và có thể cần nhiều range scans hoặc index.
+Queries specifying `device-017` and an `event_ts_ms` window read contiguously by prefix; conversely, querying all rows at `1735500001000` across **all** devices does not match the leading prefix and requires wide scans or an index.
 
-### 6.1. Lấy 100 events mới nhất
+### 6.1. Fetching the 100 Latest Events
 
-Hai cách:
+Two approaches:
 
-1. Giữ `event_ts_ms` tăng dần, dùng **`GetRange` reverse** theo giới hạn đầu/cuối và `limit` (SDK hỗ trợ FORWARD/BACKWARD).
-2. Dùng **reverse timestamp** làm một phần khóa, ví dụ `Long.MAX_VALUE - eventTsMs`, rồi range theo thứ tự tăng dần. Phải nhất quán cách mã hóa thời gian và tránh overflow/giá trị sai.
+1. Keep `event_ts_ms` ascending and use **reverse `GetRange`** with start/end bounds and `limit` (SDK supports `FORWARD`/`BACKWARD`).
+2. Store a **reverse timestamp** in the key, e.g., `Long.MAX_VALUE - eventTsMs`, and scan forward. Keep encoding consistent and guard against overflows or malformed values.
 
-Với request cần `eventId` để unique, để `event_id` sau timestamp. Hai event có cùng millisecond vẫn có khóa khác nhau. Nếu `eventId` không unique theo `deviceId`, hãy xác định thuật toán unique/ULID thật; dùng timestamp đơn lẻ dễ overwrite dữ liệu khi hai event đến cùng thời điểm.
+Place `event_id` after timestamp for uniqueness so two events in the same millisecond stay distinct. Ensure `eventId` is genuinely unique (e.g., ULID/UUID) per `deviceId`; relying on timestamp alone overwrites colliding events.
 
-### 6.2. GetRange không phải SQL “WHERE tùy ý”
+### 6.2. GetRange Is Not Arbitrary SQL `WHERE`
 
-`GetRange` đọc theo **khoảng primary key**, còn filter theo attribute không thay thế một secondary/search index cho truy vấn không tương ứng với khóa. Nếu backend phải đọc 1 triệu rows rồi lọc còn 100, **CU/latency có thể tính theo lượng dữ liệu đã quét**, không chỉ số rows trả về. Chọn prefix/index để giảm dữ liệu quét.
+`GetRange` scans a **primary-key interval**; attribute filters do not replace secondary/search indexes for non-key predicates. If the backend reads 1,000,000 rows to filter down to 100, **CUs and latency scale with scanned data**, not returned row count. Design prefixes/indexes to minimize scanned bytes.
 
-## 7. Bốn kiểu hot spot cần phân biệt
+## 7. Four Hotspot Patterns to Distinguish
 
 ~~~mermaid
 flowchart TB
-    W["30.000 writes/giây"] --> X{"Khóa phân bố ra sao?"}
-    X --> TS["Partition key = timestamp tăng đều"]
-    X --> LOW["Partition key = status: 4 giá trị"]
-    X --> TEN["Partition key = tenantId: 1 tenant siêu nóng"]
+    W["30,000 writes/sec"] --> X{"How are keys distributed?"}
+    X --> TS["Partition key = increasing timestamp"]
+    X --> LOW["Partition key = status: 4 values"]
+    X --> TEN["Partition key = tenantId: 1 mega-hot tenant"]
     X --> HASH["Partition key = distributed id/hash"]
     TS --> HOT["Tail hotspot"]
-    LOW --> HOT2["Low cardinality hotspot"]
+    LOW --> HOT2["Low-cardinality hotspot"]
     TEN --> HOT3["Single-value hotspot"]
-    HASH --> GOOD["Có thể phân tải khi range splitting"]
-    GOOD -. "Cần đo vì skew vẫn có thể xảy ra" .-> HOT3
+    HASH --> GOOD["Distributes load when ranges split"]
+    GOOD -. "Still measure because skew can occur" .-> HOT3
 ~~~
 
-| Tình huống | Vì sao split chưa đủ | Hướng thiết kế |
+| Scenario | Why Splitting Isn't Enough | Design Fix |
 | --- | --- | --- |
-| Timestamp tăng đều | Writes đổ về cuối dải khóa | Đưa `deviceId/userId` lên trước hoặc hash-prefix |
-| Chỉ 4 statuses | Có 4 values, không tạo đủ nguồn phân tán | Không dùng status làm partition key chính |
-| Một tenant có 80% traffic | Toàn bộ rows cùng `tenantId` không được split giữa các partitions | Tách `tenantId` theo `N` buckets theo event/order |
-| Một device tạo 5.000 writes/s | `deviceId` riêng đó là một hot value | Salt dựa trên eventId/time nếu cần, fan-out lúc đọc |
-| Nhiều hash buckets nhưng batch ghi theo một bucket | Client import vẫn dồn vào một nhóm | Interleave/parallelize writes across buckets |
+| Monotonic timestamp | Writes pile at the upper end of the keyspace | Put `deviceId/userId` first or add hash prefixes |
+| Only 4 statuses | Only 4 values; cannot spread widely | Never use status as main partition key |
+| One tenant drives 80% traffic | Rows sharing one `tenantId` never split across partitions | Salt `tenantId` into `N` buckets by event/order |
+| One device emits 5,000 writes/s | That single `deviceId` is a hot value | Salt by eventId/time if needed, fan out on read |
+| Many hash buckets yet batch writes target one bucket | Client import concentrates on one group | Interleave/parallelize writes across buckets |
 
-**Một hot partition không nhất thiết là do table thiếu tổng dung lượng.** RDS tăng CPU instance là một câu chuyện; Tablestore cần ưu tiên kiểm thiết kế partition key/access distribution và per-key bottleneck trước khi tăng reserved throughput.
+**A hot partition does not always mean the table lacks aggregate capacity.** Unlike scaling RDS CPU vertically, Tablestore requires fixing partition key design and per-key request skew before throwing reserved throughput at the problem.
 
-## 8. Kỹ thuật 1: chọn natural key phân tán và giữ range locality
+## 8. Technique 1: Pick a Distributed Natural Key Preserving Range Locality
 
-Với hàng triệu thiết bị có lưu lượng tương đối đồng đều, khóa:
+Across millions of evenly active devices, this key:
 
 ~~~text
 PK = (device_id, event_ts_ms, event_id)
 ~~~
 
-thường tốt cho:
+works well for:
 
-- Ghi telemetry từ nhiều `device_id` độc lập.
-- Lấy lịch sử của một thiết bị trong một thời gian.
-- Truy vấn 100 sự kiện mới nhất của một thiết bị (range reverse).
-- Local transaction trong phạm vi dữ liệu chung partition key nếu bật và API hỗ trợ.
+- Ingesting telemetry from many independent `device_id`s.
+- Reading one device's history over a time window.
+- Reading the latest 100 events for a device (reverse range).
+- Local transactions scoped to rows sharing one partition key (when enabled and supported by API).
 
-**Nhược điểm:** một `device_id` siêu nóng hoặc có hơn mức dung lượng khuyến nghị (khoảng 10 GB dữ liệu cùng giá trị) sẽ tạo bottleneck riêng. Khi đó chuyển sang kỹ thuật có bucket hoặc chia kỳ lưu trữ theo ngày/tháng, với chi phí fan-out/query rõ ràng.
+**Drawback:** an ultra-busy `device_id` or one exceeding the ~10 GB per-value guideline creates a hotspot. In that case, switch to bucketing or day/month partitioning, accepting explicit read fan-out trade-offs.
 
-### 8.1. Device + ngày làm khóa thứ nhất
+### 8.1. Device + Date as Leading Key
 
-Nếu lịch sử của một thiết bị tăng không ngừng, có thể ghép:
+If a single device's history grows indefinitely, combine:
 
 ~~~text
 device_day_key = deviceId + "|" + yyyyMMdd
 PK = (device_day_key, event_ts_ms, event_id)
 ~~~
 
-Thiết kế này giới hạn dữ liệu của một device trong mỗi giá trị partition key theo ngày, làm lưu trữ/TTL đơn giản hơn. **Nhưng** nếu một thiết bị nhận cực nhiều writes trong **ngày hiện tại**, cùng `device_day_key` vẫn nóng. Khi đó cần thêm bucket/hash từ eventId hoặc chia giờ tùy workload.
+This caps data per partition key value per day, simplifying storage and TTLs. **However**, if one device takes massive writes during the **current day**, today's `device_day_key` still heats up. Add eventId buckets/hashes or hourly splits if needed.
 
-## 9. Kỹ thuật 2: hash prefix cho khóa tuần tự
+## 9. Technique 2: Hash Prefixes for Sequential Keys
 
-Giả sử `orderId` tăng `000001`, `000002`, `000003`, ... và cần point lookup. Dùng một **deterministic hash** của `orderId` làm tiền tố:
+Suppose `orderId` increments `000001`, `000002`, `000003`, ... and needs point lookups. Prepend a **deterministic hash** of `orderId`:
 
 ~~~text
-orderId      hash bucket (ví dụ giả định)    partition key
-000001       11                              11#000001
-000002       03                              03#000002
-000003       14                              14#000003
-000004       06                              06#000004
+orderId      hash bucket (hypothetical)    partition key
+000001       11                            11#000001
+000002       03                            03#000002
+000003       14                            14#000003
+000004       06                            06#000004
 ~~~
 
-Không cần lưu một mapping bên ngoài để đọc lại một order: `hash(orderId) % N` luôn cho cùng bucket nếu thuật toán/encoding/version cố định.
+No external lookup mapping is needed to read an order: `hash(orderId) % N` always produces the same bucket if algorithm, encoding, and version remain fixed.
 
-### 9.1. Một hàm bucket ổn định bằng Java
+### 9.1. Deterministic Bucket Function in Java
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -265,7 +265,7 @@ public final class OtsShardKey {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(orderId.getBytes(StandardCharsets.UTF_8));
             int firstByte = digest[0] & 0xFF;
-            int bucket = firstByte % 16; // Ví dụ 16 buckets: 00..15
+            int bucket = firstByte % 16; // Example 16 buckets: 00..15
             return String.format("%02d#%s", bucket, orderId);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
@@ -274,101 +274,101 @@ public final class OtsShardKey {
 }
 ~~~
 
-**Lưu ý:** Java `String.hashCode()` cũng deterministic theo String, nhưng cách chia bucket, encoding và thay đổi số buckets cần được thiết kế ổn định. Đây là thuật toán *sharding*, **không** phải hash để bảo vệ mật khẩu.
+**Note:** Java `String.hashCode()` is also deterministic per String, yet bucket counts, encoding, and hash evolution must stay consistent across services. This is *sharding*, **not** cryptographic password hashing.
 
-### 9.2. Chọn N buckets sao cho đúng
+### 9.2. Choosing `N` Buckets Properly
 
-**Không tự khẳng định 16 buckets sẽ tạo chính xác 16 physical partitions**: Tablestore phân vùng theo dải khóa và có thể ban đầu chỉ có **một partition**. Hash prefix tạo khả năng có nhiều khoảng khóa để Tablestore split/pre-split; không tự tạo hạ tầng phân vùng độc lập. Cần đo và nếu nhập dữ liệu lớn, phối hợp **pre-splitting theo hỗ trợ**.
+**Never assume 16 buckets automatically create 16 physical partitions**: Tablestore partitions by key range and starts new tables with **one partition**. Hash prefixes simply give Tablestore split points to divide across as data/load grows; pair bulk loads with **supported pre-splitting**.
 
-Tăng N từ 16 lên 64 sau khi đã ghi dữ liệu sẽ **đổi bucket của nhiều orderId**, làm point lookup cũ sai nếu không version key hoặc migrate. Hãy lưu `shard_version` trong metadata/lookup hay sử dụng **hash prefix có không gian ổn định** từ đầu và chỉ mở rộng theo kế hoạch.
+Changing `N` from 16 to 64 after data is written **changes old `orderId` buckets**, breaking point lookups unless keys are versioned or migrated. Store `shard_version` in metadata/keys or pick a **stable hash prefix space** upfront and evolve carefully.
 
-## 10. Kỹ thuật 3: salting một tenant/device quá nóng
+## 10. Technique 3: Salting an Ultra-Hot Tenant or Device
 
-Nếu ứng dụng cần truy xuất danh sách sự kiện theo tenant nhưng một tenant chiếm phần lớn tải, dùng:
+If the app reads tenant event timelines yet one mega-tenant dominates traffic, use:
 
 ~~~text
 PK = (tenant_bucket, event_ts_ms, event_id)
 tenant_bucket = tenantId + "#" + (stableHash(eventId) % 32)
 ~~~
 
-Với tenant `t-big`, 32 bucket có thể phân bố event writes **theo eventId**. Các rows cùng `tenant_bucket` còn được sắp thứ tự theo timestamp. Cách này giải quyết **hot single tenant value**, khác việc `hash(tenantId)%32` vì hash tenantId vẫn chỉ ra **một bucket cho tenant đó**.
+For `t-big`, 32 buckets spread writes **by `eventId`**. Rows inside each `tenant_bucket` remain time-ordered. This resolves a **hot single tenant value**, unlike `hash(tenantId) % 32` which still maps that tenant into **one single bucket**.
 
-### 10.1. Đổi lại khả năng đọc
+### 10.1. Read-Side Trade-Off
 
-Để lấy **20 events mới nhất của `t-big`**, có thể phải:
+To fetch the **latest 20 events for `t-big`**, you must:
 
-1. Đọc 20 rows mới nhất từ **mỗi** trong 32 bucket (32 `GetRange` queries).
-2. Merge 32 danh sách đã sắp theo `event_ts_ms` ở application.
-3. Chọn 20 kết quả toàn cục, dùng tie-break `event_id` để thứ tự quyết định.
-4. Giữ cursor **riêng từng bucket** để phân trang tiếp.
+1. Read the latest 20 rows from **each** of the 32 buckets (32 `GetRange` calls).
+2. Merge-sort the 32 ordered lists by `event_ts_ms` in the app.
+3. Pick the top 20 globally, breaking ties deterministically with `event_id`.
+4. Track **32 independent cursors** for subsequent pagination.
 
-**Đánh đổi:** writes có thể phân tán tốt, nhưng reads có **fan-out, phí CU, latency và merge logic**. Nếu đọc tenant timeline cực thường xuyên, cân nhắc lưu thêm **materialized view**, **secondary/search index** hoặc thay access pattern, không tự động salt tất cả dữ liệu.
+**Trade-off:** writes scale cleanly, yet reads incur **fan-out, extra read CUs, latency, and merge complexity**. If tenant timeline reads are ultra-frequent, consider a **materialized view**, **secondary/search index**, or revised access pattern rather than blindly salting everything.
 
-### 10.2. Random salt khi nào được?
+### 10.2. When Is Random Salting Acceptable?
 
-Thêm số random vào partition key giúp phân bố writes khi **không cần point lookup bằng khóa logic**, ví dụ logs append-only. Nếu muốn `GetRow` theo eventId, bạn phải lưu mapping `(eventId → salt)` hoặc làm fan-out. **Salt ngẫu nhiên không thể được suy ra từ eventId sau khi ghi**; deterministic hash tốt hơn cho point lookup.
+Appending a random salt spreads writes when **point lookups by logical key are never needed**, such as append-only log ingest. If you later need `GetRow` by `eventId`, you must maintain an external `(eventId → salt)` index or fan out across every salt. **Random salts cannot be recomputed from `eventId`**; deterministic hashes are superior for point lookups.
 
-## 11. Kỹ thuật 4: time bucketing và hot/cold separation
+## 11. Technique 4: Time Bucketing and Hot/Cold Separation
 
-Dữ liệu hoạt động thường nhạy theo thời gian: 24 giờ gần nhất được truy cập liên tục, trong khi lịch sử 2 năm chỉ được đọc khi kiểm toán.
+Operational data is often time-skewed: the last 24 hours get hammered continuously while 2-year-old records are read only for audits.
 
 ~~~text
 Raw recent events:
   table: events_hot
   PK: (device_bucket, event_ts_ms, event_id)
-  TTL: ví dụ retention 30 ngày, theo điều kiện index và version
+  TTL: e.g., 30-day retention, subject to index/version limits
 
 Historical events:
   table: events_archive
   PK: (device_month, event_ts_ms, event_id)
-  TTL: theo compliance, có thể -1
+  TTL: per compliance, potentially -1
 
-Raw payload:
+Raw payloads:
   OSS path: oss://.../date/device/event.json
 ~~~
 
-**Đây là thiết kế phân lớp, không phải tính năng tự động từ GetRange.** Cần luồng export/stream/ETL, kiểm count/checksum, cơ chế replay và thời điểm xóa để tránh mất dữ liệu. Với lịch sử chỉ phục vụ analytics, OSS/MaxCompute có thể phù hợp hơn giữ toàn bộ rows nóng.
+**This is a tiered architecture, not an automatic feature of `GetRange`.** Build export/stream/ETL jobs, count/checksum verification, replay handling, and safe purge timing so no data is lost. For purely analytical history, OSS/MaxCompute often beats keeping billions of cold rows hot.
 
-### 11.1. Partition key theo ngày không tự chữa hot current day
+### 11.1. Date-First Partition Keys Still Overheat Today
 
-`(yyyyMMdd, eventId)` đặt **ngày** làm partition key có cardinality rất thấp khi hàng triệu events hôm nay dùng cùng giá trị. Tốt hơn với workload cần ghi phân tán:
+`(yyyyMMdd, eventId)` puts **date** first, giving very low cardinality when millions of today's events hit the exact same date value. Better for write-heavy global feeds:
 
 ~~~text
 PK = (bucket_day, timestamp_ms, event_id)
 bucket_day = yyyyMMdd + "#" + hash(event_id) % 64
 ~~~
 
-Nhưng đọc toàn bộ hôm nay đòi hỏi 64 range scans; trước khi chọn, cân nhắc độ thường xuyên của global timeline. Nếu phần lớn truy vấn theo thiết bị, `(device_id, timestamp)` có thể đơn giản và rẻ hơn nhiều.
+However, reading all of today's events requires 64 range scans; weigh global timeline frequency first. If most queries filter by device, `(device_id, timestamp)` is far simpler and cheaper.
 
-### 11.2. TTL và versioning
+### 11.2. TTL and Versioning
 
-Tablestore có **TTL** theo thời gian lưu trữ data versions và **maxVersions** cho attribute values. TTL không phải job xóa tức thì đúng giây. Với **secondary indexes**, tài liệu quy định base table `maxVersions=1`; TTL là **`-1` (không hết hạn)**, hoặc nếu TTL khác `-1` thì **Allow Updates = No** theo điều kiện index. Search Index cũng có yêu cầu riêng về TTL/updates.
+Tablestore supports **TTL** for attribute expiration and **`maxVersions`** for multi-versioned cells. TTL is not an instant second-accurate deletion job. With **secondary indexes**, docs require the base table to set `maxVersions=1`, and either `TTL = -1` (no expiration) or **`Allow Updates = No`** when TTL ≠ `-1`. Search Indexes also enforce specific TTL/update prerequisites.
 
-Trước khi bật TTL cho dữ liệu có thể cập nhật, xác minh index compatibility, backup, compliance và behavior SDK. Không chọn retention chỉ vì giảm phí nếu nghiệp vụ cần tra soát lâu hơn.
+Before enabling TTL on mutable tables, check index compatibility, backups, compliance, and SDK behavior. Never shorten retention purely to save money if audits require longer history.
 
-## 12. Secondary index khi primary key không phục vụ query
+## 12. Secondary Indexes When the Primary Key Doesn't Fit Every Query
 
-Primary key tối ưu `GetRow` và range theo prefix. Với dashboard cần `status='FAILED' AND tenantId='t01'`, nếu `status` chỉ là attribute, range scan có thể tốn nhiều read CU. **Secondary Index** xây thêm một bảng chỉ mục với key khác.
+Primary keys optimize `GetRow` and prefix ranges. If a dashboard queries `status='FAILED' AND tenantId='t01'` where `status` is an attribute, base range scans burn excessive read CUs. **Secondary Indexes** build separate index tables keyed differently.
 
 ~~~mermaid
 flowchart LR
     MAIN["Base table: PK=(bucket,eventTs,eventId)"] --> IDX1["Local index: same partition key"]
-    MAIN --> IDX2["Global index: partition key có thể khác"]
-    MAIN --> SEARCH["Search index: nhiều filter, full-text, aggregation"]
-    IDX1 --> CONS1["Đồng bộ, strong consistency"]
-    IDX2 --> CONS2["Bất đồng bộ, eventual consistency"]
-    SEARCH --> CONS3["Index refresh delay và phí"]
+    MAIN --> IDX2["Global index: partition key can differ"]
+    MAIN --> SEARCH["Search index: multi-filter, full-text, aggregations"]
+    IDX1 --> CONS1["Synchronous, strong consistency"]
+    IDX2 --> CONS2["Asynchronous, eventual consistency"]
+    SEARCH --> CONS3["Index refresh lag and extra fees"]
 ~~~
 
-| Loại | Partition key của index | Đồng bộ | Phù hợp |
+| Type | Index Partition Key | Sync Mode | Best For |
 | --- | --- | --- | --- |
-| **Local Secondary Index (LSI)** | **Phải giống cột partition key đầu tiên** của base table | **Đồng bộ**, đọc nhất quán mạnh theo tài liệu | Thêm sort/query dimension bên trong cùng namespace |
-| **Global Secondary Index (GSI)** | Có thể lấy một cột primary key hoặc predefined column khác | **Bất đồng bộ**, eventual consistency | Tìm theo thuộc tính khác base key |
-| **Search Index** | Không dùng như composite PK thông thường | Đồng bộ chỉ mục theo cơ chế riêng, có độ trễ | Multi-condition, text, geo, aggregation |
+| **Local Secondary Index (LSI)** | **Must match base table's first partition key column** | **Synchronous**, strong read consistency per docs | Extra sort/lookup dimensions inside same partition key |
+| **Global Secondary Index (GSI)** | Can use another primary key or predefined column | **Asynchronous**, eventual consistency | Lookups by attributes outside base partition key |
+| **Search Index** | Does not rely on composite PK ordering | Separate async index pipeline with lag | Multi-condition, full-text, geo, aggregations |
 
-Với LSI, vì đầu key phải giữ partition key, nó **không sửa hot tenant** ở base table. Với GSI, **cột đầu index** cũng cần chống hotspot: chọn `status` chỉ bốn giá trị có thể làm **hot index** dù base table phân tán.
+Because LSI shares the base partition key, it **never fixes a hot tenant** on the base table. For GSI, its **leading index column** must also avoid hotspots: picking 4-value `status` creates a **hot index** even if the base table is well distributed.
 
-### 12.1. GSI cho tra cứu theo event ID
+### 12.1. GSI for Lookup by Event ID
 
 ~~~text
 events base PK:
@@ -378,88 +378,88 @@ GSI PK:
   event_id, tenant_bucket, event_ts_ms
 ~~~
 
-GSI có thể phục vụ query `event_id` mà không biết bucket/ts; sau đó có thể đọc full row từ base table nếu index không cover đủ thuộc tính. Nhưng GSI cập nhật **asynchronously**, nên query ngay sau PutRow có thể chưa thấy event vừa ghi. Với nghiệp vụ yêu cầu read-after-write ngay, nên dựa vào primary-key path hoặc cơ chế consistency phù hợp.
+GSI resolves `event_id` without knowing bucket/ts, optionally fetching uncovered columns from the base table afterward. Because GSI syncs **asynchronously**, querying right after `PutRow` may miss newly written events. Flows requiring immediate read-after-write should stay on primary-key paths or appropriate consistency modes.
 
-### 12.2. Filter không tự làm scan rẻ
+### 12.2. Filters Do Not Make Scans Cheap
 
-Một filter `status='FAILED'` chạy sau primary key scan không thay một index. Range query vẫn tiêu thụ read CUs theo dữ liệu phải quét, với chi tiết tính theo API. Nếu query ngoài primary key xảy ra thường xuyên, tạo GSI/Search Index hoặc materialized view.
+Adding a post-scan attribute filter `status='FAILED'` does not act like an index. Range queries still consume read CUs based on scanned rows per API accounting rules. For frequent off-key queries, build a GSI, Search Index, or materialized view.
 
-### 12.3. Không tạo index cho mọi field
+### 12.3. Never Index Every Field Blindly
 
-Index làm tăng chi phí storage, update và truy vấn index; có thể tăng write amplification và phức tạp schema evolution. Chỉ tạo theo access patterns thật, theo dõi lag, storage, write latency và CU trước/sau.
+Every index adds storage, write amplification, and update charges, and complicates schema evolution. Create indexes strictly for verified access patterns while tracking lag, storage, write latency, and CUs before/after.
 
-## 13. Local transaction, secondary index và tính nhất quán
+## 13. Local Transactions, Secondary Indexes, and Consistency
 
-Tablestore Wide Column hỗ trợ **local transactions** với các rows có **cùng partition key**, khi bảng được bật local transaction và SDK/API đáp ứng điều kiện. Nó không thay RDS transaction đa partition.
+Tablestore Wide Column supports **local transactions** across rows sharing the **same partition key** when enabled on the table and supported by SDK/API. It does not replace cross-partition RDS transactions.
 
-| Tình huống | Hướng đi |
+| Scenario | Approach |
 | --- | --- |
-| Cập nhật hai rows cùng `device_id=device-17` | Có thể dùng local transaction sau khi bật và xác minh scope |
-| Di chuyển dữ liệu từ tenant-A sang tenant-B | Không kỳ vọng ACID qua nhiều partition keys; saga/idempotency/outbox |
-| Payment và inventory nhiều đơn vị | RDS transaction/thiết kế workflow bảo đảm invariant |
-| Event bus giao lặp một eventId | Conditional write trên deterministic row key |
+| Update two rows sharing `device_id=device-17` | Use local transaction after enabling and verifying scope |
+| Transfer state from tenant-A to tenant-B | Never expect cross-partition ACID; use saga/idempotency/outbox |
+| Multi-item payments and inventory | RDS transactions / invariant-enforcing workflows |
+| Event bus redelivering one `eventId` | Conditional write on a deterministic row key |
 
-**Nếu salt tenant thành nhiều buckets**, events cùng tenant nhưng khác bucket **không còn cùng partition key**; local transaction không bao phủ chúng. Đây là đánh đổi giữa throughput và phạm vi atomicity.
+**Salting one tenant into 32 buckets** separates that tenant's events across different partition keys, so local transactions can no longer span across buckets. Weigh throughput against atomicity scope.
 
-### 13.1. BatchWriteRow không phải transaction
+### 13.1. `BatchWriteRow` Is Not a Transaction
 
-Java SDK `batchWriteRow` xử lý từng row operation **độc lập**; một hàng thất bại không tự rollback hàng khác. Xem `response.isAllSucceed()` và `getFailedRows()`, retry đúng rows lỗi với idempotency. Để atomic update nhiều rows trong cùng key namespace, dùng local transaction nếu phù hợp.
+Java SDK `batchWriteRow` executes each row write **independently**; one failed row does not roll back peers. Inspect `response.isAllSucceed()` and `getFailedRows()`, retrying only failed rows idempotently. For atomic multi-row updates inside one key namespace, use local transactions where suitable.
 
-## 14. Capacity Units (CU) và sizing
+## 14. Capacity Units (CUs) and Sizing
 
-Tablestore đo read/write throughput bằng **Capacity Units (CUs)**:
+Tablestore meters throughput in **Capacity Units (CUs)**:
 
-- **1 read CU** tương ứng tổng read data tối đa khoảng **4 KB**; lớn hơn được làm tròn theo đơn vị 4 KB.
-- **1 write CU** tương ứng write row với primary-key + attribute data tối đa khoảng **4 KB**.
-- Cách tính `GetRow`, `GetRange`, `BatchGetRow`, conditional writes có khác biệt; ví dụ một range với tổng scanned data 3,3 KB có thể tiêu thụ 1 read CU theo tài liệu API.
-- **CU không tương đương QPS**: một request đọc nhiều rows có thể tốn nhiều CUs; row 7 KB tốn khoảng 2 write CUs.
+- **1 read CU** covers roughly **4 KB** of read data; larger reads round up in 4 KB increments.
+- **1 write CU** covers writing primary key + attributes up to roughly **4 KB**.
+- Exact rules vary across `GetRow`, `GetRange`, `BatchGetRow`, and conditional writes; e.g., scanning 3.3 KB in a range consumes 1 read CU per API rules.
+- **CUs do not equal QPS**: multi-row reads burn multiple CUs; a 7 KB row write burns ~2 write CUs.
 
-### 14.1. Ví dụ 30.000 writes/s
+### 14.1. 30,000 Writes/s Example
 
-Giả định **30.000 events/s**, mỗi row **2 KB** cả key + attributes, tức 1 write CU/row:
+Assume **30,000 events/s**, each row **2 KB** (key + attributes), i.e., 1 write CU/row:
 
 \[
 30{,}000 \times 1 = 30{,}000 \text{ write CU/s}.
 \]
 
-Nếu row trung bình tăng **7 KB**, cần 2 write CUs/row:
+If average row size grows to **7 KB**, needing 2 write CUs/row:
 
 \[
 30{,}000 \times 2 = 60{,}000 \text{ write CU/s}.
 \]
 
-Đây là **ước lượng**, chưa tính index writes, conditional read CUs, retries, duplicated events, variance và per-key/partition restrictions. Tổng reserved CUs của bảng cao **không chữa được** một hot key.
+This is a **rough estimate** before index writes, conditional read CUs, retries, duplicate events, traffic bursts, and per-key/partition caps. High table-wide reserved CUs **will not save** a single hot key.
 
-### 14.2. Reserved vs on-demand
+### 14.2. Reserved vs. On-Demand
 
-| Mode | Ý nghĩa | Đánh đổi |
+| Mode | Meaning | Trade-offs |
 | --- | --- | --- |
-| **Reserved read/write** | Bảo đảm CUs/s của bảng trong **high-performance instance** theo điều kiện | Có phí khi idle; cần sizing |
-| **On-demand/metered** | Actual vượt reserved hoặc không đặt reserved | Linh hoạt nhưng đơn giá CU cao hơn theo tài liệu |
-| **Capacity instance** | Mode lưu trữ/hiệu năng theo cấu hình riêng | Không hỗ trợ reserved throughput theo tài liệu |
-| **High-performance instance** | Read/write tải cao, cấu hình reserved CUs | Tính storage/index/quotas |
+| **Reserved read/write** | Guaranteed table CUs/s on **high-performance instances** per conditions | Billed even while idle; needs sizing |
+| **On-demand/metered** | Traffic above reserved or zero reserved set | Elastic, yet higher per-CU unit rate per docs |
+| **Capacity instance** | Storage/performance tier with separate config | Does not support reserved throughput per docs |
+| **High-performance instance** | High read/write throughput with configurable reserved CUs | Account for storage/index/quotas |
 
-Bảng mới có thể bắt đầu với **một partition**; khi tách ra nhiều partitions, reserved CUs được phân bố giữa chúng. Do vậy tăng reserved throughput mà không xử lý skew/hash key chưa chắc nâng khả năng xử lý tại một hot key.
+New tables may start with **one partition**; as partitions split, reserved CUs divide across them. Thus raising reserved throughput without fixing key skew often fails to unblock a hot key.
 
-### 14.3. Trường hợp single key quá nóng
+### 14.3. When One Key Runs Too Hot
 
-Tài liệu Tablestore nêu một partition key tiêu thụ **trên 10.000 CU/s** có thể gặp `OTSCapacityUnitExhausted` do on-demand capacity không ước lượng/dự trữ được cho một khóa. **Đừng coi 10.000 là hạn cố định cho cả bảng hoặc cam kết cấp đủ cho mỗi key**; còn instance mode, partition load và reserved CUs.
+Tablestore docs note a single partition key consuming **over 10,000 CU/s** can hit `OTSCapacityUnitExhausted` because on-demand capacity cannot indefinitely scale one single key. **Never treat 10,000 as a table-wide cap or guaranteed per-key SLA**; instance mode, partition load, and reserved CUs also apply.
 
-## 15. Pre-splitting trước bulk import
+## 15. Pre-Splitting Before Bulk Imports
 
-Tablestore tự chia partitions khi bảng tăng trưởng, nhưng table **mới** có thể chưa đủ partitions cho nhập dữ liệu lớn bất ngờ. Tài liệu khuyến nghị:
+Tablestore splits partitions as tables grow, yet a **brand-new** table may lack enough partitions for sudden massive ingestion. Docs recommend:
 
-1. Thiết kế partition key phân tán **trước**.
-2. Interleave data theo nhiều nhóm key, không ghi toàn bộ theo thứ tự tăng dần.
-3. Chia import thành các workers có rate limits, retries/backoff và kiểm partial failures.
-4. Với nhu cầu **pre-splitting**, kiểm CreateTable/API và phối hợp Tablestore support theo điều kiện sản phẩm, không giả định số partition tự xuất hiện.
-5. Đo CUs, error code, p95/p99, số partition/split points và chi phí.
+1. Design a distributed partition key **first**.
+2. Interleave writes across key groups rather than importing in strict ascending order.
+3. Spread imports across rate-limited workers with backoff retries and partial-failure handling.
+4. For **pre-splitting**, check `CreateTable`/API support and coordinate with Tablestore support per product terms rather than assuming partitions appear automatically.
+5. Measure CUs, error codes, p95/p99, partition counts/split points, and cost.
 
-**Pre-splitting không chia nhỏ một `tenantId=t-big` thành nhiều partitions** khi đó chỉ là một giá trị partition key.
+**Pre-splitting cannot divide a single `tenantId=t-big` value across partitions** because it is one logical key value.
 
-## 16. Java SDK: tạo bảng Wide Column với composite key
+## 16. Java SDK: Creating a Wide Column Table with Composite Key
 
-Đây là mẫu **Tablestore Java SDK** dành cho instance sandbox. Khởi tạo `SyncClient` bằng endpoint/instance và **credentials từ RAM role + STS** hoặc identity được tổ chức phê duyệt; **không** hardcode AccessKey. Tên SDK classes theo tài liệu Tablestore SDK for Java 2026:
+Sample **Tablestore Java SDK** code for a sandbox instance. Initialize `SyncClient` using the endpoint/instance and **RAM role + STS credentials** or org-approved identity—**never** hardcode AccessKeys. Class names match Tablestore SDK for Java 2026 docs:
 
 ~~~java
 import com.alicloud.openservices.tablestore.SyncClient;
@@ -476,27 +476,27 @@ public final class OtsSchemaDemo {
                 new PrimaryKeySchema("event_id", PrimaryKeyType.STRING));
 
         TableOptions options = new TableOptions();
-        options.setTimeToLive(-1);   // Không hết hạn trong lab.
-        options.setMaxVersions(1);  // Giữ một version mỗi attribute.
+        options.setTimeToLive(-1);   // Never expire in lab.
+        options.setMaxVersions(1);  // Keep one version per attribute.
 
         CreateTableRequest req = new CreateTableRequest(meta, options);
         client.createTable(req);
-        // Đợi table READY trước khi ghi: OTSTableNotReady có thể xuất hiện.
+        // Wait until table is READY before writing: OTSTableNotReady can occur.
     }
 }
 ~~~
 
-**Điều kiện trước khi chạy thật:** đã cài SDK Java có version tương thích, endpoint đúng Region, bảng chưa tồn tại và role được phép `CreateTable`. Đoạn code chỉ tạo bảng nếu gọi method; đọc bài không tạo resource. Bảng có chi phí lưu trữ/throughput theo billing.
+**Prerequisites before running:** compatible Java SDK installed, Region-matched endpoint, table does not already exist, and role holds `CreateTable` permission. Defining this method does nothing until invoked. Tables incur storage/throughput billing.
 
-### 16.1. Thứ tự schema là bất biến
+### 16.1. Schema Order Is Immutable
 
-Với `device_events_lab`, cột đầu `device_id` là partition key; hai cột sau là sort keys. Không thể tạo bảng xong đổi thành `(event_ts_ms, device_id, event_id)` bằng `UpdateTable`. Nếu muốn query theo thứ tự khác, thêm index hoặc tạo bảng mới và migration.
+In `device_events_lab`, `device_id` is the partition key and the remaining two are sort keys. You cannot mutate `(device_id, event_ts_ms, event_id)` to `(event_ts_ms, device_id, event_id)` via `UpdateTable`. New sort orders require adding indexes or migrating to a new table.
 
-### 16.2. MaxVersions và index
+### 16.2. `MaxVersions` and Indexes
 
-Nếu sẽ tạo secondary index, base table cần `maxVersions=1`, TTL theo điều kiện index và predefined columns được khai báo cho các trường cần index. Tránh nhầm thời gian version của attribute với `event_ts_ms` trong primary key: chúng là **hai khái niệm khác nhau**.
+If planning secondary indexes, set `maxVersions=1`, configure index-compatible TTLs, and declare predefined columns for indexed fields. Do not confuse attribute cell version timestamps with `event_ts_ms` in the primary key—they are **separate mechanisms**.
 
-## 17. Java SDK: PutRow và GetRow theo đầy đủ khóa
+## 17. Java SDK: `PutRow` and `GetRow` with Full Keys
 
 ~~~java
 import com.alicloud.openservices.tablestore.SyncClient;
@@ -530,15 +530,15 @@ public final class OtsRowDemo {
 }
 ~~~
 
-**GetRow cần đủ ba giá trị** primary key theo thứ tự và kiểu. Nếu caller chỉ biết `event_id`, phải dùng index/lookup table hoặc schema khác. Với `PutRow`, cùng một composite key có thể cập nhật/ghi đè attribute versions; nếu event bus giao lại event, dùng **conditional writes và idempotency**, không chỉ đặt tên method là `put`.
+**`GetRow` requires all three primary key values** in exact order and types. If callers know only `event_id`, add an index/lookup table or change the schema. Calling `PutRow` on an existing composite key updates/overwrites attribute versions; when event buses redeliver messages, use **conditional writes and idempotency** rather than blindly overwriting.
 
-### 17.1. Không đưa PII vào primary key
+### 17.1. Never Put PII in Primary Keys
 
-`device-017`, `e001` và timestamp là dữ liệu giả. Trong hệ thống thật, dùng pseudonymous ID phù hợp, định nghĩa epoch milliseconds/timezone, kiểm tra uniqueness và schema version. Khóa xuất hiện trong logs/traces có thể lộ thông tin nếu nhúng email, số điện thoại hoặc số định danh.
+`device-017`, `e001`, and timestamps are synthetic. In real systems, use pseudonymous IDs, explicit epoch milliseconds/UTC timezones, uniqueness checks, and schema versioning. Keys appear in logs and traces, so embedding emails, phone numbers, or national IDs leaks PII.
 
-## 18. Java SDK: GetRange và nextStartPrimaryKey
+## 18. Java SDK: `GetRange` and `nextStartPrimaryKey`
 
-Theo tài liệu Java SDK, một `GetRange` trả **tối đa 5.000 rows hoặc 4 MB**, điều kiện nào đến trước thì dừng. Vì thế phải lấy `nextStartPrimaryKey` để phân trang.
+Per Java SDK docs, a single `GetRange` returns **at most 5,000 rows or 4 MB**, whichever hits first. Always paginate using `nextStartPrimaryKey`.
 
 ~~~java
 import com.alicloud.openservices.tablestore.SyncClient;
@@ -565,10 +565,10 @@ public final class OtsRangeDemo {
         q.setInclusiveStartPrimaryKey(start.build());
         q.setExclusiveEndPrimaryKey(end.build());
         q.setMaxVersions(1);
-        q.setLimit(100); // 100 rows/page, không phải toàn bộ range.
+        q.setLimit(100); // 100 rows/page, not the entire range.
 
         int pages = 0;
-        while (pages < 10) { // Giới hạn lab để tránh scan vô hạn.
+        while (pages < 10) { // Lab safety cap against infinite scans.
             GetRangeResponse response = client.getRange(new GetRangeRequest(q));
             for (Row row : response.getRows()) {
                 System.out.println(row.getPrimaryKey());
@@ -582,588 +582,588 @@ public final class OtsRangeDemo {
 }
 ~~~
 
-Đây là **range forward** từ `event_ts_ms >= startTs` tới `event_ts_ms` trước endTs, cùng `device_id`, đủ ba cột PK. `event_id = INF_MIN` là ranh giới âm vô cực cho cột thứ ba, **không** phải một giá trị dữ liệu cần ghi. `limit=100` giới hạn mỗi page; số rows thực có thể ít hơn.
+This executes a **forward range** from `event_ts_ms >= startTs` up to before `endTs` for `device_id`, supplying all three PK columns. `event_id = INF_MIN` acts as a negative-infinity boundary for the third column—**not** a data value written to rows. `limit=100` caps each page, though pages may return fewer rows.
 
-**Lấy mới nhất:** `criteria.setDirection(Direction.BACKWARD)` nhưng khi scan đảo chiều, **startPrimaryKey phải lớn hơn endPrimaryKey**. Không chỉ đổi Direction mà giữ start/end forward. Nếu muốn quét nhiều device IDs, thiết kế ranh giới và phân trang phải phù hợp composite order.
+**Fetching newest first:** set `criteria.setDirection(Direction.BACKWARD)`, remembering that in backward scans, **`startPrimaryKey` must be greater than `endPrimaryKey`** (`INF_MAX` down to `INF_MIN`). Never flip Direction while keeping forward start/end bounds. Scanning across multiple device IDs requires careful composite boundary and pagination logic.
 
-### 18.1. Phân trang fan-out 32 buckets
+### 18.1. Paginating Fan-Out Across 32 Buckets
 
-Với tenant sharded thành 32 buckets, phải có **cursor riêng cho từng bucket**, query các bucket, merge theo `(timestamp,eventId)` và ghi lại cursor trong continuation token của API. Với dữ liệu mới đến giữa hai page, cần định nghĩa **snapshot cutoff và xử lý trùng**, vì không có `GetRange` đơn lẻ tạo snapshot toàn cục cho 32 buckets.
+For a tenant sharded across 32 buckets, maintain **separate cursors per bucket**, query each bucket, merge by `(timestamp, eventId)`, and encode all 32 cursors into your API continuation token. For new writes arriving mid-pagination, define **snapshot cutoffs and deduplication**, since no single `GetRange` gives a global snapshot across 32 buckets.
 
-## 19. BatchWriteRow, partial failure và idempotency
+## 19. `BatchWriteRow`, Partial Failures, and Idempotency
 
-`BatchWriteRow` giảm overhead khi ghi nhiều rows, nhưng **không là transaction**:
+`BatchWriteRow` reduces round-trip overhead for bulk writes, yet **is not a transaction**:
 
 ~~~text
-Batch request gồm 4 writes:
+Batch request with 4 writes:
   row A: SUCCESS
   row B: SUCCESS
   row C: FAILED (temporary/throttle)
   row D: SUCCESS
 
-Đánh giá:
+Check:
   response.isAllSucceed()
   response.getFailedRows()
 
-Chỉ retry C khi thích hợp, không tự rollback A/B/D.
+Retry only C when appropriate; A/B/D are not rolled back automatically.
 ~~~
 
-Đặt **bounded concurrency**, batch sizes hợp lý, exponential backoff có jitter và retry budget. Event cần có **deterministic key**, condition kiểm row tồn tại nếu là immutable event, và business idempotency để tránh ghi đè khi client mất response rồi retry.
+Enforce **bounded concurrency**, sensible batch sizes, exponential backoff with jitter, and retry budgets. Use **deterministic keys**, existence conditions for immutable events, and business idempotency so retries after lost responses never overwrite or duplicate data.
 
-| Error code | Bước xử lý | Có retry ngay? |
+| Error Code | Handling Step | Immediate Retry? |
 | --- | --- | --- |
-| `OTSTableNotReady` | Chờ table load sau create | Retry có delay |
-| `OTSPartitionUnavailable`, `OTSServerBusy`, `OTSTimeout` | Transient, kiểm server status | Retry giới hạn/backoff |
-| `OTSCapacityUnitExhausted` | Kiểm hot key, reserved/on-demand, giảm tải | **Không** giữ nguyên tốc độ retry |
-| `OTSFlowControl` | Rate limit, xem traffic pattern/quota | Không flood; cân nhắc support |
-| `OTSConditionCheckFail` | Điều kiện ghi không thỏa | Không nếu business conflict |
-| `OTSParameterInvalid` | Sai schema/type/boundary/syntax | Không, sửa request |
-| `OTSRowOperationConflict` | Concurrent write cùng row | Retry có điều kiện sau version check |
+| `OTSTableNotReady` | Wait for table load after creation | Delayed retry |
+| `OTSPartitionUnavailable`, `OTSServerBusy`, `OTSTimeout` | Transient; check service health | Bounded retry with backoff |
+| `OTSCapacityUnitExhausted` | Check hot keys, reserved/on-demand, shed load | **Never** retry at full speed |
+| `OTSFlowControl` | Rate limit; inspect traffic patterns/quotas | Do not flood; contact support if persistent |
+| `OTSConditionCheckFail` | Write precondition failed | No if business conflict |
+| `OTSParameterInvalid` | Wrong schema/type/bounds/syntax | No; fix request |
+| `OTSRowOperationConflict` | Concurrent writes hit same row | Conditional retry after version check |
 
-**Đối với batch**, luôn kiểm từng row status; một response API không ném exception vẫn có thể chứa partial failed rows.
+**In batch calls**, inspect every row status; an API call returning without throwing an exception can still contain partial row failures.
 
-### 19.1. Dữ liệu event giao lại
+### 19.1. Redelivered Events
 
-Nếu `PutRow` đã commit nhưng client timeout trước khi nhận response, retry cùng deterministic key có thể ghi vào **cùng row**, thay vì tạo duplicate row. Tuy nhiên nếu code tự sinh UUID mới mỗi lần retry thì tạo ra nhiều rows. Conditional write kiểu “row must not exist” giúp bảo vệ immutable event; condition failure khi retry cần kiểm sự kiện cũ có đúng payload không.
+If `PutRow` committed yet the client timed out before receiving the reply, retrying with the same deterministic key writes **the same row** instead of creating a duplicate. Generating a fresh UUID per retry creates duplicate rows. Conditional writes ("row must not exist") guard immutable events; on condition failure during retry, verify the existing row matches the incoming payload.
 
-## 20. Bulk import lớn: phân bố khóa trước khi tăng concurrency
+## 20. Large Bulk Imports: Distribute Keys Before Raising Concurrency
 
-Giả sử cần nhập 500 triệu events đang sắp theo timestamp tăng dần:
+Suppose you need to import 500 million events ordered by ascending timestamp:
 
 ~~~text
-Cách nhập kém:
-  worker-1 ghi 00:00 → 01:00
-  worker-2 ghi 01:00 → 02:00
+Poor import approach:
+  worker-1 writes 00:00 → 01:00
+  worker-2 writes 01:00 → 02:00
   ...
-  Mỗi worker có lúc dồn vào hot range.
+  Each worker pounds a hot range sequentially.
 
-Cách phân tán hơn:
-  chia theo hash(deviceId/eventId) hoặc buckets
-  workers interleave nhiều buckets
-  max outstanding requests, rate limits, retry/jitter
-  đo CU/s, p95, errors theo tiến trình.
+Better distributed approach:
+  partition by hash(deviceId/eventId) or buckets
+  workers interleave across multiple buckets
+  cap max outstanding requests, rate limits, retries/jitter
+  monitor CU/s, p95, and errors continuously.
 ~~~
 
-Đừng coi concurrency càng cao càng tốt; nếu một partition nóng, tăng threads chỉ làm throttling, retry amplification và chi phí tăng. Tách **attempted QPS** khỏi **successful QPS**. Với import lớn, cân nhắc **TableStoreWriter hoặc Java asynchronous SDK** và trao đổi pre-splitting với hỗ trợ sản phẩm.
+Higher concurrency is not always faster; on a hot partition, extra threads worsen throttling, retry amplification, and spend. Separate **attempted QPS** from **successful QPS**. For massive imports, consider **`TableStoreWriter` or the Java async SDK** and discuss pre-splitting with product support.
 
-### 20.1. Tính toán checkpoint cho backfill
+### 20.1. Designing Backfill Checkpoints
 
-Mỗi worker cần lưu checkpoint có thể khôi phục: `(source partition, source offset, schema version, last successful key, batch ID)`. Sau crash, replay từ checkpoint phải **idempotent**. Nếu source là Kafka/EventBridge/MNS, không ack/delete message trước khi dữ liệu đã ghi và trạng thái checkpoint bảo đảm logic *at least once*.
+Each worker should persist recoverable checkpoints: `(source partition, source offset, schema version, last successful key, batch ID)`. Post-crash replays from checkpoints must be **idempotent**. With Kafka/EventBridge/MNS, never commit/delete offsets before writes and checkpoints persist under *at-least-once* logic.
 
-## 21. Bảo mật: VPC, RAM, encryption và dữ liệu nhạy cảm
+## 21. Security: VPC, RAM, Encryption, and Sensitive Data
 
-Tablestore không thay thế các lớp kiểm soát truy cập Alibaba Cloud khác. Nên dùng:
+Tablestore works alongside Alibaba Cloud's access-control stack:
 
-| Lớp | Quyết định | Thực hành |
+| Layer | Decision | Best Practice |
 | --- | --- | --- |
-| **Region/instance** | Đặt dữ liệu ở vùng phù hợp yêu cầu dữ liệu | Chọn Region cùng ACK/ECS/FC nếu cần latency thấp |
-| **Endpoint/network** | Endpoint **VPC** khi client trong VPC; HTTPS/TLS | Không chọn public endpoint chỉ vì tiện debug |
-| **RAM roles/STS** | App identity ngắn hạn, Action/Resource scope nhỏ | Không hardcode root AccessKey trong SDK |
-| **Table permissions** | App đọc/ghi đúng bảng/operations | Tách reader/writer/admin |
-| **SSE/KMS** | Encryption at rest theo khả năng bảng/instance | Kiểm lựa chọn SSE lúc tạo; có cấu hình không đổi sau tạo |
-| **Transport security** | HTTPS endpoint và TLS verification | Không disable TLS verification |
-| **Application authorization** | Tenant isolation, chặn IDOR | RAM account-level policy không tự xác thực tenantId trong user request |
-| **Audit/logging** | Trace request IDs, CloudMonitor/SLS/ActionTrail theo hỗ trợ | Mask PII/secret/row keys nhạy cảm |
-| **Backups/retention** | TTL, export OSS, restore test | TTL không đồng nghĩa backup |
+| **Region/instance** | Co-locate data per residency rules | Match ACK/ECS/FC Region to cut latency |
+| **Endpoint/network** | **VPC** endpoint for VPC clients; HTTPS/TLS | Never use public endpoints just to ease debugging |
+| **RAM roles/STS** | Short-lived app identity, narrow Action/Resource scope | Never hardcode root AccessKeys in SDK |
+| **Table permissions** | Scope reads/writes to exact tables/ops | Separate reader/writer/admin roles |
+| **SSE/KMS** | Encryption at rest per table/instance support | Check SSE settings at creation; some cannot change later |
+| **Transport security** | HTTPS endpoints and TLS verification | Never disable TLS verification |
+| **Application auth** | Tenant isolation, block IDOR | RAM policies don't validate `tenantId` inside user HTTP requests |
+| **Audit/logging** | Trace request IDs, CloudMonitor/SLS/ActionTrail per support | Mask PII, secrets, and sensitive row keys |
+| **Backups/retention** | TTL, OSS exports, restore tests | TTL is not a backup |
 
-### 21.1. Vì sao tenant ID trong khóa không đủ cô lập tenant?
+### 21.1. Why Tenant ID in the Key Doesn't Isolate Tenants
 
-Nếu API nhận `tenant_id` trực tiếp từ HTTP query và dùng để đọc Tablestore mà không kiểm authorization, user-A có thể thử đọc dữ liệu tenant-B. Cột partition key giúp **định tuyến data**, không xác nhận người gọi. Backend phải lấy tenant identity từ session/JWT đã verify, ràng buộc với resource policy và audit.
+If an API accepts `tenant_id` straight from an HTTP query string and reads Tablestore without authorization, user A can fetch tenant B's rows. Partition keys **route data**, not caller identity. Derive tenant identity from verified sessions/JWTs, enforce resource policies, and audit access.
 
-### 21.2. RAM policy trong ứng dụng
+### 21.2. RAM Policies in Applications
 
-Tài liệu Tablestore RAM nêu system policies như `AliyunOTSFullAccess`, `AliyunOTSReadOnlyAccess` và custom policies. Với worker xử lý event chỉ cần `PutRow/BatchWriteRow` trên bảng đích, không cấp FullAccess toàn instance. Permission model thực tế cần đọc tên `Action`/`Resource` từ tài liệu, tránh tự bịa policy ARN trong bài.
+Tablestore RAM docs define system policies like `AliyunOTSFullAccess`, `AliyunOTSReadOnlyAccess`, and custom policies. Event-ingestion workers only need `PutRow`/`BatchWriteRow` on the target table—never grant instance-wide FullAccess. Always verify exact `Action` and `Resource` names in official docs rather than inventing policy ARNs.
 
-### 21.3. Khóa có dữ liệu nhạy cảm
+### 21.3. Keys Holding Sensitive Data
 
-Không dùng email/phone/identity number trực tiếp làm partition key nếu không cần. Hash/opaque ID chỉ giảm rủi ro lộ key thô; nó **không tự cung cấp encryption**. Phải có secret management, access control, retention và audit đối với payload.
+Avoid using emails, phone numbers, or national IDs directly as partition keys unless necessary. Hashing or opaque IDs reduce raw exposure, yet **do not provide encryption**. Apply secret management, access controls, retention, and payload auditing.
 
-## 22. Quan sát: làm sao nhận ra hotspot trước khi khách báo chậm?
+## 22. Observability: Spotting Hotspots Before Users Complain
 
-Một hệ thống Tablestore cần giám sát **tầng app, table, index và partition/key distribution**. Nếu console/CloudMonitor chỉ có metric cấp bảng, phải dùng thêm **application-side sampled key bucket metrics** không chứa PII để nhận biết skew.
+Monitor Tablestore across **app, table, index, and partition/key distribution**. When console/CloudMonitor metrics only show table-level aggregates, add **non-PII sampled bucket metrics** in the app to spot skew early.
 
-| Tầng | Metric/câu hỏi | Khi thấy bất thường |
+| Layer | Metric / Question | When Anomalous |
 | --- | --- | --- |
-| Client SDK | P95/P99 request latency, retries, timeouts | Kiểm retry storm, network, hot key |
-| Successful vs attempted QPS | Số request thành công và số lần thử | Attempted tăng nhưng successful đứng yên → throttling |
-| Table CU | Read/write CUs/s, reserved vs on-demand | Sai sizing, filter scans hoặc row size tăng |
-| Table errors | `OTSCapacityUnitExhausted`, `OTSFlowControl`, 5xx | Xem hot partition và capacity |
-| Key distribution | Rows/traffic theo hash bucket, top heavy tenants | Một bucket/tenant áp đảo → skew |
-| Indexes | GSI lag, index write volume, search index query latency | Query stale hoặc index bottleneck |
-| Range reads | Rows scanned vs returned, response bytes, pages | Quét quá rộng/tốn CU |
-| Data lifecycle | Storage bytes, rows, TTL/archival backlog | Tồn kho nóng quá lớn và phí |
-| Security | RAM denies, endpoint changes, auth failures | App sai quyền hoặc thay đổi chưa phê duyệt |
-| FinOps | Data storage, reserved/on-demand CUs, outbound traffic | Chi phí tăng khác dự báo |
+| Client SDK | p95/p99 latency, retries, timeouts | Check retry storms, network, hot keys |
+| Successful vs. attempted QPS | Completed vs. attempted calls | Attempted climbs while successful stalls → throttling |
+| Table CUs | Read/write CUs/s, reserved vs. on-demand | Mis-sizing, scan filters, or growing row sizes |
+| Table errors | `OTSCapacityUnitExhausted`, `OTSFlowControl`, 5xx | Inspect hot partitions and capacity |
+| Key distribution | Rows/traffic by hash bucket, top heavy tenants | One bucket/tenant dominates → skew |
+| Indexes | GSI lag, index write load, search query latency | Stale queries or index bottleneck |
+| Range reads | Rows scanned vs. returned, bytes, pages | Over-broad scans burning CUs |
+| Data lifecycle | Storage bytes, rows, TTL/archival backlogs | Hot data bloat and rising fees |
+| Security | RAM denies, endpoint changes, auth failures | Misconfigured app permissions or unauthorized edits |
+| FinOps | Data storage, reserved/on-demand CUs, outbound traffic | Spend exceeding forecast |
 
-### 22.1. Cảnh báo nên đặt
+### 22.1. Recommended Alerts
 
-- P95 read/write vượt SLO trong nhiều cửa sổ liên tiếp, không chỉ một spike.
-- Tỷ lệ `OTSCapacityUnitExhausted` hoặc `OTSFlowControl` tăng đột ngột.
-- Successful write QPS giảm dù input event rate không giảm.
-- Top 1% partition key values hoặc buckets chiếm phần lớn successful writes.
-- `GetRange` pages per request và scanned bytes tăng không tương xứng số rows trả.
-- GSI lag vượt mức nghiệp vụ chấp nhận, dẫn đến read-after-write thất bại.
-- Storage/index/throughput bill tăng vượt budget hoặc thay đổi cấu hình reserved CU bất thường.
+- Read/write p95 breaching SLO across consecutive windows, not single spikes.
+- Sudden climbs in `OTSCapacityUnitExhausted` or `OTSFlowControl`.
+- Successful write QPS drops while input event rates hold steady.
+- Top 1% of partition key values or buckets absorb most writes.
+- `GetRange` pages per request and scanned bytes rise disproportionately to returned rows.
+- GSI lag exceeds business staleness tolerance, breaking read-after-write.
+- Storage/index/CU bills overshoot budget or unexpected reserved-CU changes occur.
 
-**Không mặc định Tablestore console cung cấp metric chi tiết tới từng logical key**. Nếu cần heavy-key heatmap, hãy đo hash bucket/range trên ứng dụng qua metrics labels đã giới hạn cardinality, không gắn mọi `userId` thành metric label vì có thể làm hệ thống Prometheus/SLS quá tải.
+**Do not assume the Tablestore console shows per-key metrics automatically.** To build heavy-key heatmaps, instrument low-cardinality bucket labels in the app—never attach raw `userId` labels to Prometheus/SLS metrics.
 
-## 23. Dự toán chi phí, throughput và row size
+## 23. Cost, Throughput, and Row Size Estimation
 
-Theo tài liệu billing 2026, Tablestore tính phí theo **storage, read/write CUs, reserved throughput khi cấu hình, traffic/đặc tính index theo sử dụng**. **Pay-as-you-go không có trần tổng chi phí tự động**; traffic tăng và retry lỗi có thể làm bill tăng.
+Per 2026 billing docs, Tablestore bills by **storage, read/write CUs, configured reserved throughput, and metered index/traffic usage**. **Pay-as-you-go has no automatic spend cap**; traffic surges and error retries drive bills upward.
 
 ~~~text
-Chi phí NoSQL data tier ≈
+NoSQL data tier cost ≈
     Storage (base tables, indexes, versions)
-  + Reserved read/write CU nếu high-performance
-  + On-demand read/write CU
-  + Search index capacity/storage nếu dùng
-  + Outbound public traffic theo quy tắc
-  + OSS export / archive / pipeline
-  + Monitoring / SLS / ETL / network phụ trợ
+  + Reserved read/write CUs if high-performance
+  + On-demand read/write CUs
+  + Search index capacity/storage if used
+  + Outbound public traffic per rules
+  + OSS exports / archives / pipelines
+  + Monitoring / SLS / ETL / supporting network
 ~~~
 
-### 23.1. Ví dụ dự toán 1 ngày
+### 23.1. One-Day Estimation Example
 
-Giả sử **1.000 writes/s trung bình**, mỗi event **2 KB**, không dùng index cho phép tính thô:
+Assume **1,000 writes/s average** at **2 KB/event** with no indexes for a rough baseline:
 
 \[
 1{,}000\times86{,}400=86{,}400{,}000\text{ rows/day}.
 \]
 
-Dung lượng raw dữ liệu khoảng:
+Raw data volume:
 
 \[
 86{,}400{,}000\times 2\text{ KB}\approx 172.8\text{ GB/day},
 \]
 
-nếu dùng KB thập phân, chưa gồm overhead/index/compression/versions. Với **1 write CU/row**, đây là khoảng **86,4 triệu write CUs/day** theo mô hình đơn giản, chưa tính retry. Một hot/cold strategy có thể giảm active storage/index costs nhưng có phí ETL/OSS.
+using decimal KB, before overhead, indexes, compression, and cell versions. At **1 write CU/row**, this consumes roughly **86.4 million write CUs/day** before retries. Hot/cold tiering trims active storage/index spend at the cost of ETL/OSS operations.
 
-### 23.2. Rộng hàng là một loại chi phí
+### 23.2. Wide Rows Carry Cost Too
 
-Tài liệu table design lưu ý giá trị **một attribute column** có giới hạn kích thước (ví dụ 2 MB theo guide) và khuyến nghị **không để mỗi row có quá nhiều attribute columns** (khoảng dưới 10.000 theo best practice). Khi payload lớn, lưu OSS và chỉ giữ metadata/URI trong Tablestore; hạn chế full-row reads khi chỉ cần vài cột.
+Table design docs note per-attribute value limits (e.g., 2 MB in guides) and recommend **keeping attribute counts per row well bounded** (under ~10,000 per best practices). Keep large payloads in OSS and store only metadata/URIs in Tablestore; project only needed columns rather than full-row reads.
 
-### 23.3. Không mua reserved CU chỉ vì thấy 429
+### 23.3. Never Buy Reserved CUs Blindly on 429/Throttling
 
-Phải xem lỗi xuất phát từ **total CU pressure**, **hot logical key**, **table chưa split đủ**, **index/update workload** hay **network/client retries**. Nếu một tenant hot value không thể tách, tăng reserved throughput có thể giúp ít hoặc không giúp. Ưu tiên phân tích key distribution và access pattern trước khi thay billing mode/capacity.
+First isolate whether throttling stems from **aggregate CU pressure**, a **hot logical key**, an **unsplit new table**, **index/update amplification**, or **client retry storms**. For a single unsplittable hot tenant key, raising reserved throughput helps little or not at all. Fix key distribution and access patterns before adjusting billing capacity.
 
-## 24. Hot data cache có thể hỗ trợ nhưng không chữa hot write key
+## 24. Hot-Data Caching Helps Reads, Not Hot Write Keys
 
-Tair/Redis có thể cache `GetRow` rất nóng hoặc lưu kết quả aggregation:
+Tair/Redis can cache hot `GetRow` replies or precomputed aggregates:
 
 ~~~mermaid
 flowchart TB
     API["Spring Boot / Function Compute API"] --> CACHE{"Tair cache hit?"}
-    CACHE -->|Hit| RESP["Trả response"]
+    CACHE -->|Hit| RESP["Return response"]
     CACHE -->|Miss| OTS["Tablestore GetRow / Index Query"]
     OTS --> FILL["Cache value + TTL/jitter"]
     FILL --> RESP
     INGEST["EventBridge / IoT ingest"] --> WRITE["Tablestore PutRow/BatchWriteRow"]
 ~~~
 
-Điều này **giảm read QPS** tới hot row nhưng **không giảm write hotspot** từ event ingest. Đối với đọc nhất quán mạnh sau write, cần chiến lược invalidation/TTL/versioning để cache không trả dữ liệu cũ. Đừng tạo cache stampede: coalesce concurrent misses hoặc giới hạn refresh concurrency.
+This **cuts read QPS** on hot rows, yet **does nothing to relieve write hotspots** during event ingestion. For strong post-write reads, add invalidation/TTL/versioning so cache never serves stale values. Avoid stampedes by coalescing misses or capping refresh concurrency.
 
-## 25. Thiết kế storage/partition key qua nhiều Region và tích hợp sự kiện
+## 25. Multi-Region Storage/Key Design and Event Integration
 
-Nếu ứng dụng dùng ACK ở một Region, FC/EventBridge tại một Region khác và Tablestore ở Region chính, phải tính latency, throughput, network egress, data residency và khả năng phục hồi. Mặc định không coi mọi instance Tablestore tự sao chép xuyên Region.
+Running ACK in one Region, FC/EventBridge in another, and Tablestore in a primary Region adds latency, throughput, egress cost, residency, and recovery concerns. Never assume Tablestore instances auto-replicate across Regions by default.
 
-- Chọn **Tablestore instance endpoint** đúng Region/network (VPC endpoint khi client thuộc VPC tương ứng) và TLS/RAM authorization.
-- Với ingestion từ OSS/EventBridge/MNS, xác định **delivery semantics** của trigger; thiết kế deterministic event key, idempotent writes và dead-letter/replay.
-- Nếu cần **cross-region replication**, kiểm tính năng global table/replication được hỗ trợ và giới hạn riêng, hoặc dựng pipeline được quản lý; không tự giả định every table/index đồng bộ qua Region.
-- Global table có thể có hạn chế đối với **local/global secondary indexes, TTL, versioning và time-series model** theo product docs. Đừng dựa vào cross-region as instant strong consistency.
-- Giữ backup/export và restore tests theo RPO/RTO; replication không thay backup do lỗi xóa hoặc ghi dữ liệu sai cũng có thể lan sang replica.
+- Pick **Tablestore instance endpoints** matching Region/VPC (VPC endpoint for in-VPC clients) with TLS and RAM auth.
+- For OSS/EventBridge/MNS ingestion, check trigger **delivery semantics**; use deterministic event keys, idempotent writes, and dead-letter/replay paths.
+- For **cross-region replication**, verify Global Table features and limits or build managed sync pipelines—never assume every table/index auto-syncs cross-Region.
+- Global Tables carry restrictions on **LSI/GSI, TTL, versioning, and time-series models** per docs. Never rely on cross-region links for instant strong consistency.
+- Maintain backups/exports and restore drills per RPO/RTO; replication does not guard against accidental deletes or bad writes.
 
-## 26. Lab 1: chọn partition key từ access patterns
+## 26. Lab 1: Choosing a Partition Key from Access Patterns
 
-**Mục tiêu:** quyết định giữa `timestamp`, `deviceId` và hash bucket bằng phân tích. Bài này có thể thực hiện **không cần tài khoản Alibaba Cloud**.
+**Goal:** Decide analytically among `timestamp`, `deviceId`, and hash buckets. Requires **no Alibaba Cloud account**.
 
-### 26.1. Dữ liệu giả
+### 26.1. Hypothetical Dataset
 
-Giả định có **100.000 thiết bị**, mỗi thiết bị trung bình một event/phút; riêng một gateway tổng hợp phát **3.000 events/giây**. Dashboard dùng:
+Assume **100,000 devices**, each averaging one event/minute, plus one aggregator gateway emitting **3,000 events/second**. Dashboard mix:
 
-- 70% reads: “100 events mới nhất của deviceId”.
-- 20% reads: “Chi tiết một eventId”.
-- 10% reads: “Tất cả events trong 5 phút gần đây để tổng hợp”.
-- 90% writes là telemetry append-only.
+- 70% reads: "Latest 100 events for a `deviceId`."
+- 20% reads: "Details of one `eventId`."
+- 10% reads: "All events in the last 5 minutes for aggregation."
+- 90% writes are append-only telemetry.
 
-So sánh:
+Comparison:
 
-| Phương án | PK | Ưu điểm | Điểm yếu |
+| Option | PK | Pros | Cons |
 | --- | --- | --- | --- |
-| A | `(eventTsMs, deviceId, eventId)` | Global time range dễ đọc | Tail hotspot khi ingest hiện tại |
-| B | `(deviceId, eventTsMs, eventId)` | Đúng Q1, nhiều deviceIds phân tán | Gateway siêu nóng và một device có dữ liệu quá lớn |
-| C | `(deviceBucket, eventTsMs, eventId)` | Dùng hash(eventId)%N để chia gateway | Đọc lịch sử gateway cần fan-out, Q2 cần GSI |
-| D | `(bucketDay, eventTsMs, eventId)` | Phân tán write theo ngày và buckets | Q1 phải fan-out hoặc index/materialized view |
+| A | `(eventTsMs, deviceId, eventId)` | Easy global time-range reads | Tail hotspot on current-time ingest |
+| B | `(deviceId, eventTsMs, eventId)` | Ideal for Q1; thousands of `deviceId`s spread well | Ultra-hot gateway and oversized single-device history |
+| C | `(deviceBucket, eventTsMs, eventId)` | `hash(eventId)%N` splits gateway load | Reading gateway history needs fan-out; Q2 needs GSI |
+| D | `(bucketDay, eventTsMs, eventId)` | Spreads writes by day and buckets | Q1 requires fan-out or separate index/view |
 
-**Bài giải định hướng:** dùng **B cho phần lớn thiết bị**, nhưng giải quyết gateway 3.000 events/giây với **bucket theo eventId**, có thể là một bảng/nhánh routing riêng. Mục tiêu này tránh đẩy tất cả 100.000 thiết bị vào thiết kế fan-out phức tạp chỉ để xử lý một outlier.
+**Guided solution:** Use **B for normal devices**, while routing the 3,000 events/s gateway through **`eventId`-bucketed keys** in a separate table or routing branch. This avoids forcing all 100,000 normal devices into complex fan-out queries just for one outlier.
 
-### 26.2. Câu hỏi bổ sung
+### 26.2. Follow-Up Questions
 
-1. Nếu chọn `(deviceId, eventTs)` nhưng 2 events cùng millisecond từ một device, có mất row không? **Có nguy cơ overwrite** nếu primary key trùng; thêm eventId.
-2. Hash `deviceId` modulo 32 có chia load gateway không? **Không**: một deviceId ra một bucket duy nhất.
-3. Muốn đọc eventId khi key không bắt đầu bằng eventId? **GSI/lookup** theo eventId hoặc thiết kế key khác.
-4. Muốn lấy tất cả events theo giờ? Có thể dùng **Search Index/analytics** hoặc fan-out range theo buckets; không ép một global timestamp partition key.
+1. With `(deviceId, eventTs)` only, if 2 events arrive in the same millisecond from one device, can a row be lost? **Yes—overwrite risk** on duplicate primary key; add `eventId`.
+2. Does `hash(deviceId) % 32` split the hot gateway's load? **No**: one `deviceId` always hashes to one bucket.
+3. How do you look up `eventId` when it isn't the leading PK column? Add a **GSI/lookup** keyed on `eventId` or redesign the key.
+4. How do you aggregate all events per hour? Use **Search Index/analytics** or bucketed range fan-outs—never force a global timestamp partition key.
 
-## 27. Lab 2: tạo bảng sandbox, ghi và đọc với Java SDK
+## 27. Lab 2: Creating a Sandbox Table, Writing, and Reading with the Java SDK
 
-**Điều kiện:** Alibaba Cloud account sandbox được cấp quyền, instance Tablestore ở Region hỗ trợ, access qua VPC/HTTPS, RAM role/STSes an toàn và budget cho bảng/operations. **Chưa chạy** create/put khi chỉ đọc tài liệu. Không dùng dữ liệu production và không cần cấp FullAccess toàn tài khoản cho app.
+**Prerequisites:** Authorized Alibaba Cloud sandbox account, Tablestore instance in a supported Region, VPC/HTTPS access, secure RAM roles/STS, and approved table/CU budget. **Do not run** create/put operations while only reading. Zero production data and never grant account-wide FullAccess to apps.
 
-### 27.1. Chuẩn bị
+### 27.1. Setup
 
-1. Tạo/chọn **Tablestore instance sandbox** (capacity hoặc high-performance theo mục đích) ở Region đã chọn.
-2. Bảo đảm RAM role chỉ cho phép các hành động cần làm trong bảng lab, có quyền `CreateTable` nếu tự tạo bảng.
-3. Trong Java project của người học, thêm **Tablestore SDK for Java** tương thích, cấu hình endpoint/instance name và STS/credentials đúng cơ chế triển khai.
-4. Dùng một **SyncClient tái sử dụng** trong lifecycle ứng dụng, không tạo client TCP mới cho mọi row; đóng client khi app shutdown theo SDK.
-5. Chạy `OtsSchemaDemo.createEventsTable(client)` **một lần** trên sandbox, chờ bảng Ready.
-6. Chạy `OtsRowDemo.write(client)`, sau đó `read(client)`, xác nhận `status=ok` và `temperature_c=24.5`.
-7. Chạy `OtsRangeDemo.readDeviceRange(client)` để kiểm tra rows theo prefix và cursor; không full-scan table sản xuất.
+1. Create/select a **sandbox Tablestore instance** (capacity or high-performance per goal) in the chosen Region.
+2. Restrict the RAM role to only lab-table actions, including `CreateTable` if creating tables yourself.
+3. Add a compatible **Tablestore SDK for Java** to your Java project, configuring endpoint, instance name, and STS/credentials securely.
+4. Reuse a **singleton `SyncClient`** across the app lifecycle—never open a new TCP client per row; close on app shutdown per SDK docs.
+5. Run `OtsSchemaDemo.createEventsTable(client)` **once** in sandbox and wait for Ready.
+6. Run `OtsRowDemo.write(client)` then `read(client)`, verifying `status=ok` and `temperature_c=24.5`.
+7. Run `OtsRangeDemo.readDeviceRange(client)` to check prefix rows and pagination cursors—never full-scan production tables.
 
-### 27.2. Kiểm tra phương thức tạo khóa
+### 27.2. Testing Key Construction
 
-| Input | Composite PK | Kỳ vọng |
+| Input | Composite PK | Expected |
 | --- | --- | --- |
-| `device-017`, 1735500000000, `e001` | `(device-017, 1735500000000, e001)` | Ghi và đọc đúng row |
-| `device-017`, 1735500000000, `e002` | Timestamp trùng, eventId khác | Hai rows cùng timestamp có thể cùng tồn tại |
-| `device-018`, 1735500000000, `e001` | DeviceId khác | Row độc lập thuộc key namespace khác |
-| Chỉ `e001` | Không đủ PK | Không GetRow trực tiếp theo schema đã tạo |
+| `device-017`, 1735500000000, `e001` | `(device-017, 1735500000000, e001)` | Writes and reads exact row |
+| `device-017`, 1735500000000, `e002` | Same timestamp, different `eventId` | Both rows coexist cleanly |
+| `device-018`, 1735500000000, `e001` | Different `deviceId` | Independent row in separate key namespace |
+| `e001` alone | Incomplete PK | Cannot `GetRow` directly under this schema |
 
-**Không bật TTL ngắn** khi chưa chắc sẽ tạo secondary index; kiểm `maxVersions` và index prerequisites trước.
+**Avoid setting short TTLs** if planning secondary indexes; check `maxVersions` and index prerequisites first.
 
-### 27.3. Dọn môi trường
+### 27.3. Cleanup
 
-Chỉ sau khi ghi kết quả và xác nhận bảng lab **không chứa dữ liệu của ai khác**, DBA/platform owner có thể xóa **đúng bảng/instance sandbox** được tạo cho bài. Xóa bảng là thao tác **phá hủy dữ liệu**; không tự đưa lệnh DeleteTable vào kịch bản copy/paste không có xác nhận.
+Only after saving outputs and confirming the lab table **holds nobody else's data**, the DBA/platform owner may drop **only the sandbox table/instance** created for this lab. Dropping tables is **destructive**; never put unconfirmed `DeleteTable` commands in copy-paste scripts.
 
-## 28. Lab 3: mô phỏng hotspot bằng bảng tính, không gửi tải lớn lên cloud
+## 28. Lab 3: Modeling Hotspots via Spreadsheet Without Heavy Cloud Load
 
-Mục tiêu là định lượng **traffic skew**, không tạo 30.000 QPS thật và tốn tiền.
+Goal: quantify **traffic skew** without generating 30,000 live QPS or burning money.
 
-Giả định ingest 10.000 writes/giây, 50% dành cho một tenant, 50% phân bố cho nhiều tenant.
+Assume 10,000 writes/second: 50% from one mega-tenant, 50% spread across many tenants.
 
-### 28.1. Thiết kế A: tenantId là partition key
+### 28.1. Design A: `tenantId` as Partition Key
 
 ~~~text
-Total workload:         10.000 writes/s
-Tenant t-big:            5.000 writes/s (50%)
-Other tenants:           5.000 writes/s
+Total workload:         10,000 writes/s
+Tenant t-big:            5,000 writes/s (50%)
+Other tenants:           5,000 writes/s
 
 PK = (tenantId, ts, eventId)
-=> t-big giữ 5.000 writes/s trong cùng 1 partition key value.
+=> t-big pins 5,000 writes/s onto 1 partition key value.
 ~~~
 
-Ngay cả khi Tablestore đã split nhiều partitions cho các tenant khác, **t-big vẫn là một key value**. Với row 2 KB, minh họa cần khoảng 5.000 write CU/giây cho t-big; nếu row tăng 7 KB thì cần khoảng 10.000 write CU/giây cho cùng key trước retries/index writes.
+Even if Tablestore splits partitions for other tenants, **`t-big` remains a single key value**. At 2 KB/row, `t-big` needs ~5,000 write CU/s; at 7 KB/row, ~10,000 write CU/s on that single key before retries/index writes.
 
-### 28.2. Thiết kế B: salt theo event ID thành 16 buckets
+### 28.2. Design B: Salt by Event ID Across 16 Buckets
 
 ~~~text
 PK = (tenantId#hash(eventId)%16, ts, eventId)
 
-Nếu hash phân tán đều:
-  Tenant t-big 5.000 writes/s / 16 ≈ 312,5 writes/s/bucket
-  Mỗi bucket là một partition key value riêng.
+With uniform hash distribution:
+  Tenant t-big 5,000 writes/s / 16 ≈ 312.5 writes/s/bucket
+  Each bucket is a distinct partition key value.
 ~~~
 
-Đó là **giá trị kỳ vọng**, không phải mỗi bucket chắc chắn đúng 312,5; hash/correlation/retries/physical partitions có thể gây lệch. Tài liệu khuyên xem **physical partition split points** và đo thực tế thay vì coi 16 logical buckets là 16 nodes.
+That is an **expected average**, not a guarantee every bucket gets exactly 312.5; hash correlations, retries, and physical partition merges can skew load. Check **physical partition split points** and measure live behavior rather than treating 16 logical buckets as 16 dedicated servers.
 
-### 28.3. Đánh đổi khi đọc
+### 28.3. Read Trade-Off
 
-Giả sử màn hình lịch sử của t-big cần 100 events mới nhất:
+If `t-big`'s history screen fetches the latest 100 events:
 
-- Thiết kế A: một range scan theo tenant prefix (nếu chưa throttle).
-- Thiết kế B: tối đa 16 range scans, merge/sort để lấy 100 kết quả; cần 16 cursors cho pagination.
+- Design A: one range scan by tenant prefix (if unthrottled).
+- Design B: up to 16 range scans merged/sorted to return 100 rows, plus 16 cursors for pagination.
 
-**Bài tập:** tăng số bucket lên 64 trong mô hình, tính expected writes/s/bucket và fan-out cost. Trả lời vì sao tăng bucket không miễn phí và vì sao **N phải có version/plan migration** khi đổi thuật toán.
+**Exercise:** Raise buckets to 64 in your spreadsheet, calculate expected writes/s/bucket and fan-out cost. Explain why more buckets aren't free and why **changing `N` requires versioning and a migration plan**.
 
-## 29. Lab 4: đo CU/latency trên một workload nhỏ có giới hạn
+## 29. Lab 4: Measuring CUs and Latency Under a Bounded Workload
 
-**Điều kiện:** bảng sandbox đã có đủ vài nghìn rows giả và budget đã được duyệt. Không cố tình làm cạn CU hay generate `OTSCapacityUnitExhausted` trên tài khoản chung.
+**Prerequisites:** Sandbox table holding a few thousand dummy rows and an approved budget. Never intentionally exhaust CUs or trigger `OTSCapacityUnitExhausted` on shared accounts.
 
-1. Tạo dữ liệu giả với 100–1.000 `deviceId`, mỗi device vài chục `eventId` (không cần hàng triệu rows).
-2. Viết một lô **rate-limited**, ví dụ tối đa 20 write requests/giây trong 60 giây, ghi successful QPS, response latency và consumed CUs.
-3. Gọi `GetRow` cho keys biết trước; đo latency/CU.
-4. Gọi `GetRange` **trong một device** với `limit=100` và 1–3 trang; ghi scanned/returned row count.
-5. Gọi range rộng hơn (trong sandbox) và so CU theo kích thước dữ liệu quét.
-6. Nếu được phê duyệt tạo GSI, thử tra `eventId` qua index và ghi lag/read-after-write behavior; không dùng kết quả một lần làm bảo đảm consistency.
-7. Dùng bảng tính ước lượng khi tăng traffic lên 1.000 hoặc 30.000 QPS, **không** thực sự tăng tới mức đó.
-8. Quan sát CloudMonitor/instance usage và billing để liên hệ CU với chi phí.
+1. Seed synthetic rows across 100–1,000 `deviceId`s, tens of `eventId`s each (no need for millions).
+2. Run a **rate-limited** batch, e.g., max 20 writes/s for 60 seconds; record successful QPS, latency, and consumed CUs.
+3. Call `GetRow` on known keys; measure latency/CUs.
+4. Call `GetRange` **within one device** (`limit=100`, 1–3 pages); log scanned vs. returned counts.
+5. Call a broader range (in sandbox) and compare CUs against scanned byte size.
+6. If approved to create a GSI, look up `eventId` via index and check lag/read-after-write behavior without mistaking one run for guaranteed consistency.
+7. Extrapolate to 1,000 or 30,000 QPS on paper—**never** push live lab load that high.
+8. Inspect CloudMonitor/instance usage and billing to connect CUs to spend.
 
-**Kết quả mong đợi:** sinh được bảng số đo giữa `GetRow`, `GetRange` và index; biết rằng filter/scan rộng có thể tốn hơn đọc đúng key và có giới hạn pagination.
+**Expected outcome:** A comparative measurement table across `GetRow`, `GetRange`, and index queries demonstrating why broad scans cost more than targeted key reads and require pagination bounds.
 
-## 30. Ma trận kiểm thử partition-key design
+## 30. Partition-Key Design Test Matrix
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| K01 | Tạo PK `[deviceId,ts,eventId]` | `deviceId` là partition key, thứ tự immutable |
-| K02 | Tạo hai events cùng device/timestamp khác eventId | Hai rows không đè nhau |
-| K03 | PutRow với thiếu primary key column | Bị từ chối theo schema |
-| K04 | GetRow bằng đầy đủ PK | Trả đúng row hoặc null nếu không tồn tại |
-| K05 | GetRow chỉ bằng eventId | Không được hỗ trợ trực tiếp bởi base PK |
-| K06 | GetRange với device prefix và time boundaries | Rows theo key order, không scan tất cả device |
-| K07 | Range > limit/4 MB | Có `nextStartPrimaryKey` để tiếp tục |
-| K08 | Reverse GetRange | Đúng Direction và start>end |
-| K09 | Partition key là timestamp tăng | Dễ tạo tail hotspot, cần đổi design |
-| K10 | Partition key là tenantId có mega tenant | Hot key có thể vẫn nóng sau split |
-| K11 | Hash(eventId)%16 trong tenant bucket | Expected writes phân tán, đo physical skew |
-| K12 | Hash(tenantId)%16 trong một mega tenant | Không giải quyết single-tenant hot value |
-| K13 | Đổi N buckets từ 16 lên 64 không version | Point lookup cũ có thể sai |
-| K14 | GSI query ngay sau write | Có thể eventual, không cam kết read-after-write |
-| K15 | Local secondary index query | Read consistency theo LSI và same partition key |
-| K16 | Secondary index với maxVersions>1 | Không phù hợp prerequisite theo docs |
-| K17 | BatchWriteRow một row lỗi | Không rollback các rows thành công |
-| K18 | Conditional PutRow khi eventId đã tồn tại | Condition failure đúng business logic |
-| K19 | Local transaction trên cùng PK value | Atomic nếu enabled/đúng API |
-| K20 | Local transaction trên hai salted bucket khác nhau | Không coi là cross-partition ACID |
-| K21 | On-demand hot key vượt capacity | Có thể `OTSCapacityUnitExhausted`, điều tra key skew |
-| K22 | Permission không đủ RAM | `AccessDenied`, không sửa bằng tăng CU |
-| K23 | Cạn TTL dữ liệu cần audit | Kiểm retention/backup trước khi bật TTL |
-| K24 | App scale out 10x | CUs và successful QPS trong SLO/quotas |
-| K25 | Failover/5xx transient | Retry có backoff và idempotency |
+| K01 | Create PK `[deviceId, ts, eventId]` | `deviceId` is partition key; column order immutable |
+| K02 | Write two events with same device/ts, different `eventId` | Both rows coexist without overwriting |
+| K03 | `PutRow` omitting a PK column | Rejected per schema rules |
+| K04 | `GetRow` with full PK | Returns exact row or null if absent |
+| K05 | `GetRow` using `eventId` alone | Unsupported directly on base PK |
+| K06 | `GetRange` with device prefix and time bounds | Ordered rows without scanning other devices |
+| K07 | Range > `limit` / 4 MB | Returns `nextStartPrimaryKey` to continue |
+| K08 | Reverse `GetRange` | Uses `BACKWARD` direction with `start > end` |
+| K09 | Partition key = monotonic timestamp | Tail hotspot; requires redesign |
+| K10 | Partition key = `tenantId` with mega-tenant | Hot key persists despite table splits |
+| K11 | `hash(eventId) % 16` inside tenant bucket | Spreads writes; measure physical skew |
+| K12 | `hash(tenantId) % 16` for one mega-tenant | Does not split a single-tenant hot value |
+| K13 | Change `N` buckets 16 → 64 without versioning | Old point lookups break |
+| K14 | Query GSI right after write | Eventually consistent; read-after-write not guaranteed |
+| K15 | Query Local Secondary Index | Synchronous strong consistency within same partition key |
+| K16 | Secondary index with `maxVersions > 1` | Violates index prerequisite per docs |
+| K17 | `BatchWriteRow` with one failed row | Successful peer rows are not rolled back |
+| K18 | Conditional `PutRow` when `eventId` already exists | Fails condition cleanly per business logic |
+| K19 | Local transaction on same PK value | Atomic when enabled and API-compliant |
+| K20 | Local transaction across two salted buckets | Unsupported cross-partition ACID |
+| K21 | On-demand hot key exceeds limit | Can throw `OTSCapacityUnitExhausted`; investigate skew |
+| K22 | Insufficient RAM permissions | `AccessDenied`; raising CUs won't help |
+| K23 | TTL expires audit-required rows | Check retention/backups before enabling TTL |
+| K24 | App scales out 10× | CUs and successful QPS remain within SLO/quotas |
+| K25 | Transient failover/5xx | Bounded backoff retries + idempotency |
 
-Kết quả test phải có **timestamp UTC, Region/instance/table, primary key schema, N buckets, number of rows, row sizes, CUs, successful QPS, p95/p99, error codes và billing**. Không tuyên bố “đã đạt 30.000 QPS” chỉ vì tính toán trong bảng.
+Test reports must record **UTC timestamps, Region/instance/table, PK schema, `N` buckets, row counts, row sizes, CUs, successful QPS, p95/p99, error codes, and billing**. Never claim "achieved 30,000 QPS" solely from spreadsheet math.
 
-## 31. Runbook: đọc lỗi Tablestore đúng lớp
+## 31. Runbook: Diagnosing Tablestore Errors at the Right Layer
 
-### 31.1. Bảng triệu chứng
+### 31.1. Symptom Matrix
 
-| Triệu chứng | Khả năng cần kiểm | Bước đầu |
+| Symptom | Likely Cause | First Step |
 | --- | --- | --- |
-| `OTSCapacityUnitExhausted` | Key/partition hot, throughput chưa đủ | Xem key distribution, CU, reserved capacity và retries |
-| `OTSFlowControl` | Request rate vượt giới hạn | Giảm tốc độ, kiểm quota/traffic pattern, support nếu kéo dài |
-| `OTSPartitionUnavailable` | Partition loading/rebalancing | Bounded retry với backoff và alert |
-| `OTSServerBusy`, `OTSTimeout` | Transient server error | Retry có giới hạn, đối chiếu CloudMonitor |
-| `OTSTableNotReady` | Table mới tạo còn initializing | Chờ ready, không tạo lại hàng loạt |
-| `OTSParameterInvalid` | PK sai tên/kiểu/thứ tự, thiếu boundary hoặc column | Sửa request/schema |
-| `OTSConditionCheckFail` | Row exists/condition mismatch | Xem idempotency/business preconditions |
-| `OTSRowOperationConflict` | Concurrent writers đụng cùng row | Dùng conditional/serialization, retry có kiểm soát |
-| `OTSObjectNotExist` | Sai instance/table/index name | So Region, endpoint, resource name |
-| `AccessDenied` hoặc auth failure | RAM action/resource không cho phép, STS hết hạn | Role/session/endpoint, không mở quyền rộng |
-| `GetRow` null dù vừa ghi | Query sai composite PK, condition TTL hoặc index eventual | Kiểm toàn bộ PK và nơi query |
-| Search Index/GSI chưa có row mới | Index synchronization delay | Kiểm sync status, không dùng eventual làm strong |
-| P99 tăng khi một tenant tăng tải | Hot logical key, slow range scan, retry storm | Đếm key QPS, scanned/returned, CU per request |
-| Bill tăng dù successful writes thấp | On-demand CU, retry/read scans, storage/index | Thống kê consumed CU, traffic và index footprint |
+| `OTSCapacityUnitExhausted` | Hot key/partition or insufficient throughput | Check key distribution, CUs, reserved capacity, retries |
+| `OTSFlowControl` | Request rate hits throttling ceiling | Slow down, review quotas/traffic patterns, contact support if sustained |
+| `OTSPartitionUnavailable` | Partition loading/rebalancing | Bounded backoff retries and alert |
+| `OTSServerBusy`, `OTSTimeout` | Transient server fault | Bounded retries; cross-check CloudMonitor |
+| `OTSTableNotReady` | Newly created table still initializing | Wait for ready; avoid rapid recreate loops |
+| `OTSParameterInvalid` | Wrong PK names/types/order, missing bounds/columns | Fix request/schema |
+| `OTSConditionCheckFail` | Row existence/condition mismatch | Check idempotency/business preconditions |
+| `OTSRowOperationConflict` | Concurrent writers collide on same row | Conditional/serialized updates, controlled retries |
+| `OTSObjectNotExist` | Wrong instance/table/index name | Verify Region, endpoint, resource names |
+| `AccessDenied` / auth error | Missing RAM action/resource or expired STS | Check role/session/endpoint—never broaden permissions recklessly |
+| `GetRow` returns null right after write | Wrong composite PK, short TTL, or eventual index | Check full PK and query path |
+| Search Index / GSI missing new row | Async index propagation lag | Inspect sync status; never rely on eventual for strong reads |
+| p99 climbs as one tenant scales | Hot logical key, slow range scan, retry storm | Measure per-key QPS, scanned/returned ratios, CUs/request |
+| Bill spikes despite low successful writes | On-demand CUs, retries/scans, storage/index fees | Audit consumed CUs, traffic, and index footprint |
 
-### 31.2. Trình tự chẩn đoán đề xuất
+### 31.2. Recommended Diagnostic Sequence
 
-1. **Thu thập bằng chứng:** UTC, instance/table, request ID, API, error code, SDK version, latency, throughput attempted/success.
-2. **Kiểm truy cập:** Region/endpoint VPC và RAM/STS role; nếu lỗi `AccessDenied`, sửa permission chứ không thay partition key.
-3. **Kiểm schema:** primary key **đúng thứ tự, type và đầy đủ**, TTL/version/index prerequisites.
-4. **Kiểm row size, CU:** đối chiếu data size, read/write CU, reserved/on-demand và row scanner behavior.
-5. **Kiểm skew:** lấy mẫu đã ẩn danh key distributions; xác định một tenant/device hay *tail range* gây hầu hết traffic.
-6. **Kiểm partition stats/split points** qua DescribeTable và console theo API hỗ trợ; không tự suy 16 buckets là 16 partitions.
-7. **Kiểm app retry:** có retry storm hay backoff vô hạn khiến 403/429/503 tăng không?
-8. **Kiểm index:** GSI eventual delay, index partition key, update amplification, search index memory/cost.
-9. **Giảm tác động:** rate-limit tenant/worker, cache read nóng, giảm batch concurrency, tạm dừng import, không xóa dữ liệu.
-10. **Chữa gốc:** đổi key design, thêm salt cho mega-tenant hoặc hash prefix, dùng index/materialized view, migration khi cần.
-11. **Xác minh:** successful QPS, p95/p99, error rate, data completeness, bill trước/sau.
-12. **Ghi postmortem:** điều kiện kích hoạt, key design, guardrails, test/alert cần thêm.
+1. **Gather evidence:** UTC timestamp, instance/table, request ID, API, error code, SDK version, latency, attempted vs. successful throughput.
+2. **Check access:** VPC Region/endpoint and RAM/STS role; fix `AccessDenied` via IAM, not partition keys.
+3. **Verify schema:** primary key **order, types, completeness**, and TTL/version/index prerequisites.
+4. **Check row sizes and CUs:** data size, read/write CUs, reserved/on-demand settings, and scan behavior.
+5. **Check skew:** inspect anonymized key-distribution samples to spot hot tenants/devices or *tail ranges*.
+6. **Check partition stats/split points** via `DescribeTable` and console where supported; never assume 16 buckets equal 16 partitions.
+7. **Inspect app retries:** are infinite/tight retries amplifying 403/429/503s?
+8. **Inspect indexes:** GSI eventual lag, index partition keys, write amplification, search memory/cost.
+9. **Mitigate impact:** rate-limit hot tenants/workers, cache hot reads, reduce batch concurrency, pause imports—never delete data.
+10. **Fix root cause:** redesign keys, salt mega-tenants or add hash prefixes, add indexes/materialized views, migrate if needed.
+11. **Verify:** before/after successful QPS, p95/p99, error rate, data completeness, and bill.
+12. **Write postmortem:** trigger, key design, guardrails, missing tests/alerts.
 
-### 31.3. Vì sao không retry vô hạn?
+### 31.3. Why Never Retry Infinitely?
 
-Ví dụ một partition chỉ xử lý được một phần attempted writes. Nếu mỗi request lỗi được retry ngay **5 lần**, attempted QPS có thể gấp nhiều lần successful QPS và làm hotspot trầm trọng thêm. Giới hạn **concurrency, retry count, backoff + jitter, timeout budget**; với event bus cần DLQ/replay idempotent để không mất dữ liệu.
+If a partition only accepts a fraction of attempted writes, retrying every failed request **5× immediately** multiplies attempted QPS far above successful QPS and worsens throttling. Enforce **concurrency caps, retry limits, backoff + jitter, and timeout budgets**; use DLQs/idempotent replay on event buses to prevent data loss.
 
-## 32. Thay partition key trên bảng đã vận hành: migration an toàn
+## 32. Changing Partition Keys on a Live Table: Safe Migration
 
-**Primary key schema/order không thể sửa trực tiếp** sau khi tạo Wide Column table. Nếu muốn đổi `(timestamp, deviceId, eventId)` sang `(deviceId, timestamp, eventId)`, hoặc chia tenant bằng 64 buckets, hãy lập kế hoạch migration.
+**Primary key schemas and column order are immutable** once a Wide Column table exists. Switching `(timestamp, deviceId, eventId)` to `(deviceId, timestamp, eventId)`, or introducing 64-bucket salting, requires migrating to a new table.
 
 ~~~mermaid
 flowchart TB
-    OLD["Table cũ: hot partition key"] --> NEW["Tạo table mới với key đã duyệt"]
-    NEW --> BACK["Backfill lịch sử có checkpoint"]
-    BACK --> DUAL["Đồng bộ delta: dual-write hoặc stream/CDC theo hỗ trợ"]
-    DUAL --> VERIFY["So count/checksum, query correctness, p95/CU"]
-    VERIFY --> CANARY["Canary reads/writes bằng feature flag"]
-    CANARY --> CUT["Cutover read/write routes"]
-    CUT --> MON["Theo dõi và giữ rollback window"]
-    MON --> ARCH["Archive/retire table cũ theo approval"]
+    OLD["Old table: hot partition key"] --> NEW["Create new table with approved key"]
+    NEW --> BACK["Checkpointed historical backfill"]
+    BACK --> DUAL["Delta sync: dual-write or supported stream/CDC"]
+    DUAL --> VERIFY["Compare counts/checksums, query accuracy, p95/CUs"]
+    VERIFY --> CANARY["Canary reads/writes via feature flag"]
+    CANARY --> CUT["Cut over read/write routes"]
+    CUT --> MON["Monitor and hold rollback window"]
+    MON --> ARCH["Archive/retire old table upon approval"]
 ~~~
 
-### 32.1. Các bước không được bỏ qua
+### 32.1. Non-Skippable Steps
 
-1. Đo workload hiện tại, **access patterns** và **top heavy keys**; chọn schema mới giải quyết đúng hot spot.
-2. Định nghĩa **version của hàm shard/hash**, key encoding, separator và cách lookup dữ liệu cũ.
-3. Tạo bảng mới với `maxVersions`, TTL, index definitions, pre-split/reserved CU phù hợp.
-4. Backfill lịch sử theo nhiều key ranges, **bounded requests**, checkpoint và idempotent writes.
-5. Có **delta capture** hoặc dual-write để không mất các writes diễn ra trong lúc backfill; chú ý thứ tự update/delete, late events và retry.
-6. So count/checksum theo tenant/time bucket, xác minh **rows đã bị TTL hoặc tombstone** theo policy.
-7. Chạy shadow reads/canary, so kết quả bao gồm pagination/ordering/consistency; kiểm GSI lag nếu dùng.
-8. Khi đạt tiêu chí và business approval, cutover traffic bằng feature flag/config theo đợt; duy trì rollback window có bảo vệ dữ liệu.
-9. Không xóa bảng cũ trước khi xác nhận **no missing rows**, idempotency và RPO/RTO.
-10. Tắt dual-write/archival có kiểm soát và cập nhật billing/monitoring.
+1. Profile live workloads, **access patterns**, and **top heavy keys**; verify the new schema resolves the hotspot.
+2. Lock down **hash/shard function versions**, key encodings, separators, and legacy lookup logic.
+3. Provision the new table with proper `maxVersions`, TTLs, indexes, pre-splits, and reserved CUs.
+4. Backfill history across parallel key ranges using **rate-limited, checkpointed, idempotent writes**.
+5. Capture **deltas** via CDC or dual-writes so mutations during backfill aren't lost; handle update/delete ordering, late events, and retries.
+6. Reconcile counts/checksums per tenant/time bucket, accounting for **TTL-expired or deleted tombstones**.
+7. Run shadow reads/canaries comparing pagination, ordering, consistency, and GSI lag.
+8. With business approval, cut over progressively via feature flags while preserving a safe rollback window.
+9. Never drop the old table until **zero missing rows**, idempotency, and RPO/RTO are confirmed.
+10. Shut down dual-write/archival cleanly and update billing/monitoring.
 
-### 32.2. Phân biệt dual-write với exactly-once
+### 32.2. Dual-Write Is Not Exactly-Once
 
-Ghi cùng event tới hai tables có thể **một thành công một thất bại**. Application phải có outbox/stream/replay, unique event keys và reconcile jobs. `BatchWriteRow` không tạo transaction xuyên hai tables. Nếu bắt buộc strong consistency xuyên bảng/hệ thống, nên xem lại data ownership và transactional boundary thay vì hy vọng dual-write tự atomic.
+Writing one event to two tables can leave **one succeeding and one failing**. Use outboxes/streams/replays, unique event keys, and reconciliation jobs. `BatchWriteRow` does not provide cross-table transactions. If cross-table strong consistency is mandatory, revisit data ownership and transaction boundaries instead of hoping dual-writes stay atomic.
 
-### 32.3. Đổi từ 16 buckets sang 64 buckets
+### 32.3. Scaling from 16 Buckets to 64 Buckets
 
-Nếu code cũ dùng `hash(eventId)%16`, code mới dùng `%64`, một số keys đổi bucket. Dùng `schemaVersion/shardVersion` và lookup order ưu tiên phiên bản đúng, hoặc chuyển toàn bộ dữ liệu sang bảng mới với function mapping nhất quán. **Không** bật thay đổi hash function giữa các Pod khác phiên bản mà không có kế hoạch compatibility.
+Switching `hash(eventId)%16` to `%64` remaps existing keys. Maintain `schemaVersion`/`shardVersion` with ordered fallback lookups, or migrate all rows into a new table under a consistent hash function. **Never** roll out a hash-function change across mismatched app Pods without a compatibility plan.
 
-## 33. Case study: nhật ký logistics quy mô lớn cho doanh nghiệp bán lẻ
+## 33. Case Study: Large-Scale Retail Logistics Logs
 
-**Bối cảnh giả định:** chuỗi logistics có 50.000 thiết bị/đầu đọc, mỗi thiết bị gửi trung bình 1 event/10 giây, cộng burst khi đồng bộ dữ liệu. Một thiết bị gateway đặc biệt gửi 2.000 event/giây; API thường hỏi “100 events mới nhất của một device”, còn vận hành cần tìm các events lỗi theo trạng thái và một số đơn hàng.
+**Hypothetical scenario:** A logistics network runs 50,000 devices/scanners averaging 1 event per 10 seconds plus sync bursts. One special hub gateway emits 2,000 events/second; APIs routinely ask for "the latest 100 events for a device," while ops investigates failed deliveries by status or order ID.
 
-### 33.1. Sizing ban đầu
+### 33.1. Initial Sizing
 
-Với 50.000 thiết bị và 0,1 event/giây/thiết bị:
+Across 50,000 devices at 0.1 events/s/device:
 
 \[
-50{,}000\times0.1=5{,}000\text{ events/s bình thường}.
+50{,}000\times0.1=5{,}000\text{ events/s steady state}.
 \]
 
-Nếu mỗi row khoảng 2 KB, đây là **5.000 write CU/giây** theo mô hình đơn giản trước indexes/retries. Gateway 2.000 events/giây nằm trong tổng đó hay được cộng thêm phụ thuộc định nghĩa traffic; ở đây giả định **cộng thêm**, tổng khoảng 7.000 events/s. Peak burst cần đo riêng, không coi con số là quota được Tablestore bảo đảm.
+At ~2 KB/row, that's **5,000 write CU/s** before indexes/retries. Adding the 2,000 events/s gateway totals ~7,000 events/s. Measure peak bursts separately rather than assuming Tablestore guarantees a static number.
 
-### 33.2. Chọn hai bảng truy cập khác nhau khi cần
+### 33.2. Splitting Access Across Two Tables When Justified
 
-| Bảng / view | Primary key | Phục vụ | Điều kiện |
+| Table / View | Primary Key | Serves | Conditions |
 | --- | --- | --- | --- |
-| `device_events` | `(deviceId, eventTsMs, eventId)` | Phần lớn devices, đọc lịch sử nhanh | Device không quá nóng |
-| `gateway_events` | `(gatewayBucket, eventTsMs, eventId)` | Siêu gateway có burst writes | `gatewayBucket=gatewayId#hash(eventId)%32` |
-| `events_by_order` | `(orderIdHash, eventId)` hoặc GSI | Tìm events theo đơn | Chọn materialized view hay eventual GSI theo consistency |
-| `events_search` | Search index theo `status`, `deviceId`, `orderId`, time | Dashboard điều tra lỗi | Index delay, storage và query fees |
-| OSS archive | Object theo time/device | Dữ liệu thô/historical payload | Export/checksum/retention |
+| `device_events` | `(deviceId, eventTsMs, eventId)` | Most devices, fast per-device history | Devices stay under hot-key bounds |
+| `gateway_events` | `(gatewayBucket, eventTsMs, eventId)` | Ultra-hot gateway burst writes | `gatewayBucket=gatewayId#hash(eventId)%32` |
+| `events_by_order` | `(orderIdHash, eventId)` or GSI | Lookup events by order | Pick materialized view vs. eventual GSI by consistency needs |
+| `events_search` | Search index on `status`, `deviceId`, `orderId`, time | Ops error dashboards | Index delay, storage, and query fees |
+| OSS archive | Objects by time/device | Raw historical payloads | Export/checksum/retention |
 
-Không bắt buộc tách hai bảng nếu một schema salted có thể đáp ứng reads và chi phí. Nhưng bảng riêng giúp tránh **fan-out 32 buckets cho 49.999 thiết bị thông thường**, trong khi xử lý heavy gateway chính xác.
+Splitting into two tables isn't mandatory if a single salted schema meets read/cost targets. However, separate tables avoid forcing **32-bucket fan-outs onto 49,999 normal devices** solely for one heavy gateway.
 
-### 33.3. Luồng dữ liệu
+### 33.3. Data Flow
 
 ~~~mermaid
 flowchart TB
     DEV["Devices / gateways"] --> ING["IoT/EventBridge/MNS ingestion"]
     ING --> VALID["Validate + normalize event + idempotency key"]
-    VALID --> ROUTE{"Gateway cực nóng?"}
-    ROUTE -->|Không| NORMAL["Tablestore device_events"]
-    ROUTE -->|Có| SALT["Compute stable event hash bucket"]
+    VALID --> ROUTE{"Ultra-hot gateway?"}
+    ROUTE -->|No| NORMAL["Tablestore device_events"]
+    ROUTE -->|Yes| SALT["Compute stable event hash bucket"]
     SALT --> HOT["Tablestore gateway_events"]
     NORMAL --> SEARCH["Secondary/Search Index"]
     HOT --> SEARCH
-    NORMAL --> ARCH["OSS archive theo retention"]
+    NORMAL --> ARCH["OSS archive per retention"]
     HOT --> ARCH
-    API["Spring Boot API / ACK"] --> CACHE["Tair cache cho reads nóng"]
+    API["Spring Boot API / ACK"] --> CACHE["Tair cache for hot reads"]
     CACHE --> NORMAL
     CACHE --> HOT
     DASH["Operations dashboard"] --> SEARCH
 ~~~
 
-App logic bảo đảm event ID deterministic giữa retries và routes, track schema version, bảo vệ data privacy và chỉ đồng bộ archive theo pipeline đã có xác nhận thành công.
+App logic guarantees deterministic event IDs across retries/routes, tracks schema versions, protects data privacy, and commits archive syncs only after verification.
 
-### 33.4. Nghiệm thu thiết kế
+### 33.4. Design Acceptance Criteria
 
-- 99th-percentile write/read latency đạt SLO **trong sandbox benchmark**, không chỉ QPS lý thuyết.
-- Hot gateway có traffic chia thành nhiều logical bucket values; phân phối physical partitions được đo.
-- Đọc theo device và theo gateway có kết quả đầy đủ, ordered và pagination đúng.
-- Index cho `orderId`/`status` có độ trễ phù hợp nghiệp vụ; không đưa eventual index vào lối thanh toán cần read-after-write mạnh.
-- Batch partial failures/retries không tạo duplicate events.
-- RPS/CU/storage và chi phí phù hợp ngân sách, có alarm khi partitions hoặc CU bão hòa.
-- TTL/retention/OSS archive không xóa dữ liệu ngoài quy định.
-- Nếu một API consumer hoặc worker retry storm, rate limits không làm ảnh hưởng toàn instance.
+- 99th-percentile read/write latency meets SLO **in sandbox benchmarks**, not just theoretical QPS.
+- Hot gateway traffic splits across multiple logical bucket values with verified physical partition distribution.
+- Device and gateway reads return complete, properly ordered, accurately paginated results.
+- `orderId`/`status` index lag fits ops expectations; eventual indexes never gate payment/read-after-write flows.
+- Batch partial failures and retries create zero duplicate events.
+- RPS/CU/storage/cost fit budget with alerts on partition or CU saturation.
+- TTL/retention/OSS archiving never purges data early.
+- Rate limits prevent a retry-storming worker or API consumer from degrading the instance.
 
-## 34. Checklist trước khi triển khai production
+## 34. Pre-Production Checklist
 
-- [ ] Mô tả đủ **đọc theo point key, range, multi-condition, aggregation**, và tỷ lệ QPS từng loại.
-- [ ] Xác nhận model dùng **Wide Column**, không nhầm Time Series/Search model.
-- [ ] Có schema 1–4 PK columns, cột **đầu tiên là partition key**, các columns/kiểu hợp lệ.
-- [ ] Phân tích **số distinct values, key growth order và traffic skew**, không chỉ volume.
-- [ ] Không dùng timestamp tăng dần, status hoặc giá trị cardinality thấp làm partition key không có mitigation.
-- [ ] Có giải pháp cho **single hot tenant/device**, tính đọc fan-out và merge cursors nếu salt.
-- [ ] Quy định **hash version, bucket count, encoding, separator** và kế hoạch mở rộng.
-- [ ] Kiểm **single-value data size** (khuyến nghị khoảng dưới 10 GB) và per-key CU pressure.
-- [ ] `GetRow`/`GetRange` dùng prefix đúng, có pagination, `limit`, version/TTL và read consistency.
-- [ ] Chọn LSI/GSI/Search Index theo query và consistency, kiểm maxVersions/TTL prerequisites.
-- [ ] Đã phân biệt **BatchWriteRow partial success** với local transactions.
-- [ ] Có retry bounded, backoff, idempotency và DLQ cho ingest.
-- [ ] Ước tính row sizes, CUs, reserved/on-demand capacity, index storage và traffic costs.
-- [ ] Có chiến lược initial import/pre-split hoặc ramp-up, không bulk load tuần tự vào hot range.
-- [ ] Dùng VPC endpoint khi cần, RAM/STS least privilege, TLS và encryption/backup theo chính sách.
-- [ ] Dashboard có QPS success vs attempted, p95/p99, CU, errors, index lag, key skew và cost.
-- [ ] Có staging load test, failover/retry tests, retention và **migration plan** vì schema khóa bất biến.
+- [ ] Documented **point lookups, range scans, multi-condition filters, aggregations**, and QPS share of each.
+- [ ] Confirmed **Wide Column** model fit rather than confusing with Time Series/Search models.
+- [ ] Defined 1–4 PK columns with **partition key first** and valid column types.
+- [ ] Analyzed **distinct key counts, key ordering, and traffic skew**, not just storage GB.
+- [ ] Avoided unmitigated monotonic timestamps, statuses, or low-cardinality partition keys.
+- [ ] Handled **single hot tenants/devices**, accounting for read fan-out and merge cursors if salted.
+- [ ] Locked down **hash version, bucket count, encoding, separator**, and scaling/migration plan.
+- [ ] Checked **single-key-value size** (keep well under ~10 GB guideline) and per-key CU pressure.
+- [ ] Configured `GetRow`/`GetRange` with proper prefixes, pagination, `limit`, versions/TTL, and read consistency.
+- [ ] Selected LSI/GSI/Search Index by query and consistency needs; checked `maxVersions`/TTL rules.
+- [ ] Separated **`BatchWriteRow` partial failures** from local transactions.
+- [ ] Implemented bounded retries, backoffs, idempotency, and DLQs on ingestion.
+- [ ] Estimated row sizes, CUs, reserved/on-demand capacity, index storage, and traffic costs.
+- [ ] Planned initial import pacing/pre-splitting—no sequential bulk loading into hot tail ranges.
+- [ ] Configured VPC endpoints where needed, least-privilege RAM/STS, TLS, and encryption/backups.
+- [ ] Built dashboards for attempted vs. successful QPS, p95/p99, CUs, errors, index lag, key skew, and cost.
+- [ ] Executed staging load tests, failover/retry drills, retention checks, and **migration plans** given immutable PK schemas.
 
-## 35. Những sai lầm thường gặp
+## 35. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 | --- | --- | --- |
-| “Tablestore tự split mọi giá trị key nóng” | Một partition key value không thể split tiếp | Salt bucket hoặc đổi schema |
-| “Cứ dùng timestamp làm partition key” | Tail hotspot | Natural distributed key/hash prefix |
-| “Status FAILED có hàng triệu rows nên cardinality cao” | Status vẫn ít giá trị khác nhau | Dùng status ở index/search dimension |
-| “Hash tenantId là đã giải quyết mega tenant” | Một tenant vẫn cho một bucket | Hash eventId/orderId trong tenant |
-| “16 buckets là 16 physical partitions” | Bảng có thể chỉ một partition | Đo split points và pre-split |
-| “Salting không ảnh hưởng truy vấn” | Fan-out, cursor merge, CU/latency | Benchmark cả reads và writes |
-| “Đổi N từ 16 lên 64 không ảnh hưởng dữ liệu cũ” | Lookup key khác | Shard version/migration |
-| “GetRow chỉ cần eventId ở cột thứ ba” | Thiếu primary key prefix | GSI/lookup hoặc schema khác |
-| “GetRange một call đọc hết table” | Giới hạn 5.000 rows/4 MB | `nextStartPrimaryKey`, limit |
-| “Filter sau range là index” | Quét nhiều rows tốn CU | GSI/Search Index |
-| “GSI read ngay lập tức luôn thấy row vừa ghi” | GSI eventual consistency | Dùng primary-key path hoặc LSI khi phù hợp |
-| “LSI giải quyết hot partition key” | LSI giữ cùng partition key | Chia base logical key |
-| “BatchWriteRow là transaction” | Partial success, dữ liệu có thể thiếu | Inspect failed rows, local txn nếu đúng scope |
-| “Tăng reserved CU sẽ chữa mọi 403” | Hot single key vẫn giới hạn | Phân tích skew/CU/partition |
-| “Retry thật nhanh sẽ vượt qua throttle” | Retry amplification và phí | Rate limit, backoff/jitter |
-| “TTL = backup” | TTL xóa bản ghi; không có restore | OSS export/backup/RPO/RTO |
-| “Mọi dữ liệu phải lưu hết vào attribute” | Row lớn, đọc chậm, lưu trữ tốn | OSS cho payload lớn |
-| “Partition key là quyền truy cập tenant” | Có thể IDOR/tenant data leak | App auth + RAM policies |
-| “NoSQL serverless không cần FinOps” | On-demand CUs/index/traffic tăng phí | Quota, alerts, budgets |
+| "Tablestore auto-splits every hot key value." | One partition key value cannot split further | Salt into buckets or redesign schema |
+| "Just use timestamp as the partition key." | Tail hotspot | Distributed natural key or hash prefix |
+| "Status `FAILED` has millions of rows so cardinality is high." | Status still has only a few distinct values | Use status on secondary/search indexes |
+| "Hashing `tenantId` solves mega-tenants." | One tenant still maps to one bucket | Hash `eventId`/`orderId` within the tenant |
+| "16 buckets guarantee 16 physical partitions." | New table may still have one partition | Inspect split points and pre-split |
+| "Salting has zero impact on reads." | Fan-out, cursor merging, extra CUs/latency | Benchmark both reads and writes |
+| "Changing `N` from 16 to 64 won't affect old keys." | Point lookup hashes break | Version shards and plan migrations |
+| "`GetRow` only needs `eventId` in column 3." | Missing primary key prefix | Use GSI/lookup or redesign key |
+| "One `GetRange` call reads the whole table." | Capped at 5,000 rows / 4 MB | Paginate with `nextStartPrimaryKey` and `limit` |
+| "Attribute filter after range acts like an index." | Scans excessive rows, burning CUs | Add GSI or Search Index |
+| "GSI reads immediately after writes always show new rows." | GSI is eventually consistent | Read base PK or LSI where needed |
+| "LSI fixes a hot partition key." | LSI shares the same base partition key | Split the base logical key |
+| "`BatchWriteRow` is transactional." | Partial failures leave subsets committed | Inspect failed rows; use local txns where scoped |
+| "Raising reserved CUs cures every 403/throttle." | Hot single key remains throttled | Fix key skew/CU distribution |
+| "Retrying faster pushes through throttling." | Retry amplification and rising bills | Rate-limit, backoff with jitter |
+| "TTL = backup." | TTL deletes rows permanently | OSS export/backup aligned with RPO/RTO |
+| "Stuff every payload into attribute columns." | Oversized rows, slow reads, high cost | Store large payloads in OSS |
+| "Partition key enforces tenant security." | Risks IDOR/cross-tenant leaks | App-layer auth + RAM policies |
+| "Serverless NoSQL needs no FinOps." | On-demand CUs/indexes/traffic blow budgets | Quotas, alerts, budget tracking |
 
-## 36. Câu hỏi tự kiểm tra
+## 36. Self-Check Questions
 
-**1. Cột nào là partition key trong Tablestore Wide Column?** Cột primary key **đầu tiên**.
+**1. Which column is the partition key in Tablestore Wide Column?** The **first** primary key column.
 
-**2. Một bảng có tối đa bao nhiêu cột primary key?** Từ **1 tới 4**.
+**2. How many primary key columns can a table have?** From **1 to 4**.
 
-**3. Một partition có thể chứa nhiều partition key values không?** Có, vì partition là một khoảng giá trị của cột đầu.
+**3. Can one partition hold multiple partition key values?** Yes, because a partition covers a range of first-column values.
 
-**4. Các hàng có cùng `tenantId` làm partition key có tự chia ra nhiều partition không?** Không, cùng một partition key value là đơn vị nhỏ nhất có thể phân theo cơ chế này.
+**4. Do rows sharing the same `tenantId` partition key split across multiple partitions?** No; one partition key value is the smallest indivisible unit under range partitioning.
 
-**5. Tại sao timestamp tăng dần dễ thành hot key/range?** Writes hiện tại tập trung vào phần cuối dải khóa.
+**5. Why do monotonic timestamps easily become hot keys/ranges?** Live writes concentrate at the trailing edge of the sorted keyspace.
 
-**6. Hash tenantId modulo 32 có giải quyết mega tenant không?** Không; mega tenant vẫn gắn một bucket. Phải hash **eventId** hoặc đơn vị nhỏ hơn.
+**6. Does `hash(tenantId) % 32` solve a mega-tenant hotspot?** No; the mega-tenant still lands in one bucket. Hash **`eventId`** or a finer-grained key.
 
-**7. Salt 32 buckets làm đọc lịch sử tenant khác đi thế nào?** Thường cần fan-out 32 range scans, merge order và duy trì cursor riêng từng bucket.
+**7. How does 32-bucket salting change tenant history reads?** Typically requires fanning out 32 range scans, merge-sorting results, and managing 32 cursors.
 
-**8. 32 buckets có nghĩa service chạy 32 partitions vật lý không?** Không, Tablestore điều phối và split theo data/load.
+**8. Do 32 buckets force 32 physical partitions?** No; Tablestore allocates and splits partitions based on actual size/load.
 
-**9. Tại sao GetRow cần cả `(deviceId,ts,eventId)`?** Vì composite PK gồm đủ cả ba giá trị.
+**9. Why does `GetRow` need all of `(deviceId, ts, eventId)`?** Because the composite PK requires every column in full.
 
-**10. GSI và LSI khác nhau về đồng bộ?** LSI đồng bộ và giữ partition key của base table; GSI bất đồng bộ và có thể dùng partition key khác.
+**10. How do GSI and LSI differ in synchronization?** LSI syncs synchronously and keeps the base partition key; GSI syncs asynchronously and can pick a different partition key.
 
-**11. GSI có phù hợp với luồng yêu cầu read-after-write tức thì không?** Không mặc định; do eventual consistency.
+**11. Does GSI suit flows requiring immediate read-after-write?** Not by default, due to eventual consistency.
 
-**12. `GetRange` có giới hạn gì?** Tối đa 5.000 rows hoặc 4 MB mỗi call theo Java SDK 2026; dùng `nextStartPrimaryKey`.
+**12. What are `GetRange`'s return limits?** Up to 5,000 rows or 4 MB per call per 2026 Java SDK docs; use `nextStartPrimaryKey`.
 
-**13. BatchWriteRow có atomic cả batch không?** Không; mỗi row độc lập và phải kiểm partial failures.
+**13. Is `BatchWriteRow` atomic across the whole batch?** No; each row executes independently and partial failures must be inspected.
 
-**14. Local transaction có thể bao phủ hai bucket khác partition keys không?** Không; phạm vi local transaction được giới hạn vào cùng partition key.
+**14. Can a local transaction span two different salted buckets?** No; local transactions are bounded to rows sharing one partition key.
 
-**15. Hai KB mỗi row khoảng bao nhiêu write CU?** Khoảng **1 CU/row** theo quy tắc khối 4 KB đơn giản.
+**15. Roughly how many write CUs does a 2 KB row consume?** Roughly **1 CU/row** under the simplified 4 KB block rule.
 
-**16. Khi 50% writes dồn một tenant, tăng reserved CUs có đủ không?** Chưa chắc; phải phân tích hot key, cần salting/schema phù hợp.
+**16. If 50% of writes hit one tenant, is raising reserved CUs enough?** Not necessarily; inspect the hot key and add salting/redesign keys.
 
-**17. Tại sao đổi thứ tự primary key cần migration?** Vì schema và thứ tự PK không sửa trực tiếp sau tạo table.
+**17. Why does changing primary key column order require migration?** Because PK schemas and column order are immutable after table creation.
 
-**18. Nên dùng Tair làm gì trong kiến trúc?** Cache hot reads, không thay Tablestore lưu trữ lịch sử bền vững và không giải quyết hot writes.
+**18. What role should Tair play alongside Tablestore?** Accelerate hot reads; never replace Tablestore for durable history or cure hot writes.
 
-**19. Khi request 503 OTSPartitionUnavailable cần làm gì?** Retry có backoff/giới hạn, kiểm service status và partition loading; không gửi flood.
+**19. How should apps handle `503 OTSPartitionUnavailable`?** Bounded backoff retries while checking service health and partition loading—never flood.
 
-**20. Những thành phần nào cần giám sát cùng lúc?** Client p95/QPS, key skew, CU, errors, index lag, storage, throughput settings và phí.
+**20. What signals must be monitored together?** Client p95/QPS, key skew, CUs, errors, index lag, storage, throughput settings, and spend.
 
-## 37. Tài liệu Alibaba Cloud chính thức
+## 37. Official Alibaba Cloud Documentation
 
-Các liên kết dùng để đối chiếu **Tablestore Wide Column** và Java SDK, đa phần cập nhật trong năm **2026**. Trước khi áp dụng production, kiểm tra Region, instance type, SDK/API version, quota và tính năng index/transaction hiện hành:
+References used to verify **Tablestore Wide Column** and Java SDK behavior, mostly updated in **2026**. Before production deployment, verify Region, instance type, SDK/API versions, quotas, and index/transaction support:
 
-1. [Tablestore – Function and model overview](https://www.alibabacloud.com/help/en/tablestore/table-store-service/overview-of-tablestore-function) – mô hình serverless table, use cases và dịch vụ.
-2. [Tablestore – Wide Column model](https://www.alibabacloud.com/help/en/tablestore/overview-of-widecolumn/) – primary key 1–4 cột, partition key đầu tiên, range sort và attribute columns.
-3. [Tablestore – Primary key, partitions, partition key](https://www.alibabacloud.com/help/en/tablestore/table-store-service/support/what-are-primary-key-partition-and-partition-key) – phạm vi partition, cùng key value và local transactions.
-4. [Tablestore – Table design best practices](https://www.alibabacloud.com/help/en/tablestore/table-store-service/use-cases/table-design) – hot spot, hash prefix, device key, hot/cold separation, partition pre-splitting.
-5. [Tablestore – Table creation considerations](https://www.alibabacloud.com/help/en/tablestore/support/what-do-i-need-to-specify-when-i-create-a-table) – partition key selection, high vs low cardinality, random/calculated suffix.
-6. [Tablestore – Table operations](https://www.alibabacloud.com/help/en/tablestore/table-store-service/table-operations) – PK options, auto-increment và cấu hình bảng.
-7. [Tablestore – General limits](https://www.alibabacloud.com/help/en/tablestore/table-store-service/product-overview/general-limits-of-tablestore/) – primary key/data size, attribute constraints và quotas.
-8. [Tablestore – Basic concepts and CUs](https://www.alibabacloud.com/help/en/tablestore/table-store-service/product-overview/basic-concepts) – endpoints, 4 KB/CU, reserved/on-demand và hot key considerations.
-9. [Tablestore – Reserved read/write throughput](https://www.alibabacloud.com/help/en/tablestore/product-overview/what-is-reserved-read-or-write-throughput) – high-performance reserved CUs và chi phí.
-10. [Tablestore – Billing overview](https://www.alibabacloud.com/help/en/tablestore/table-store-service/product-overview/billing-overview/) – storage, throughput, traffic và pay-as-you-go.
-11. [Tablestore – Secondary index overview](https://www.alibabacloud.com/help/en/tablestore/table-store-service/overview-of-secondary-index/) – LSI vs GSI, consistency/synchronization, prerequisites.
+1. [Tablestore – Function and model overview](https://www.alibabacloud.com/help/en/tablestore/table-store-service/overview-of-tablestore-function) – serverless table models, use cases, and capabilities.
+2. [Tablestore – Wide Column model](https://www.alibabacloud.com/help/en/tablestore/overview-of-widecolumn/) – 1–4 PK columns, leading partition key, range sort, attribute columns.
+3. [Tablestore – Primary key, partitions, partition key](https://www.alibabacloud.com/help/en/tablestore/table-store-service/support/what-are-primary-key-partition-and-partition-key) – partition ranges, shared key values, and local transactions.
+4. [Tablestore – Table design best practices](https://www.alibabacloud.com/help/en/tablestore/table-store-service/use-cases/table-design) – hotspots, hash prefixes, device keys, hot/cold separation, pre-splitting.
+5. [Tablestore – Table creation considerations](https://www.alibabacloud.com/help/en/tablestore/support/what-do-i-need-to-specify-when-i-create-a-table) – partition key selection, high vs. low cardinality, random/calculated suffixes.
+6. [Tablestore – Table operations](https://www.alibabacloud.com/help/en/tablestore/table-store-service/table-operations) – PK options, auto-increment, and table settings.
+7. [Tablestore – General limits](https://www.alibabacloud.com/help/en/tablestore/table-store-service/product-overview/general-limits-of-tablestore/) – primary key/data sizes, attribute constraints, and quotas.
+8. [Tablestore – Basic concepts and CUs](https://www.alibabacloud.com/help/en/tablestore/table-store-service/product-overview/basic-concepts) – endpoints, 4 KB/CU, reserved/on-demand, and hot-key limits.
+9. [Tablestore – Reserved read/write throughput](https://www.alibabacloud.com/help/en/tablestore/product-overview/what-is-reserved-read-or-write-throughput) – high-performance reserved CUs and billing.
+10. [Tablestore – Billing overview](https://www.alibabacloud.com/help/en/tablestore/table-store-service/product-overview/billing-overview/) – storage, throughput, traffic, and pay-as-you-go.
+11. [Tablestore – Secondary index overview](https://www.alibabacloud.com/help/en/tablestore/table-store-service/overview-of-secondary-index/) – LSI vs. GSI, consistency/sync, prerequisites.
 12. [Tablestore – Secondary index usage](https://www.alibabacloud.com/help/en/tablestore/table-store-service/use-secondary-indexes-in-the-tablestore-console) – TTL/maxVersions, predefined/indexed columns.
-13. [Tablestore – Choosing indexes](https://www.alibabacloud.com/help/en/tablestore/use-cases/index-selection-best-practices) – secondary vs search index, access patterns, query tradeoffs.
+13. [Tablestore – Choosing indexes](https://www.alibabacloud.com/help/en/tablestore/use-cases/index-selection-best-practices) – secondary vs. search indexes, access patterns, query trade-offs.
 14. [Tablestore Java SDK – CreateTable](https://www.alibabacloud.com/help/en/tablestore/table-store-service/developer-reference/java-create-table) – composite PK, TableOptions, reserved throughput.
-15. [Tablestore Java SDK – PutRow](https://www.alibabacloud.com/help/en/tablestore/table-store-service/developer-reference/java-put-row) – RowPutChange và primary key.
-16. [Tablestore Java SDK – GetRow](https://www.alibabacloud.com/help/en/tablestore/table-store-service/developer-reference/java-get-row) – complete PK, maxVersions và returned row.
-17. [Tablestore Java SDK – GetRange](https://www.alibabacloud.com/help/en/tablestore/table-store-service/developer-reference/java-get-range) – direction, pagination, 5.000 rows/4 MB.
+15. [Tablestore Java SDK – PutRow](https://www.alibabacloud.com/help/en/tablestore/table-store-service/developer-reference/java-put-row) – `RowPutChange` and primary keys.
+16. [Tablestore Java SDK – GetRow](https://www.alibabacloud.com/help/en/tablestore/table-store-service/developer-reference/java-get-row) – full PK, maxVersions, and returned rows.
+17. [Tablestore Java SDK – GetRange](https://www.alibabacloud.com/help/en/tablestore/table-store-service/developer-reference/java-get-range) – direction, pagination, 5,000 rows/4 MB.
 18. [Tablestore Java SDK – BatchWriteRow](https://www.alibabacloud.com/help/en/tablestore/table-store-service/developer-reference/java-batch-write-row) – per-row partial failures.
-19. [Tablestore – Error codes](https://www.alibabacloud.com/help/en/tablestore/developer-reference/error-codes) – throttling, transient, schema, conflict và permission categories.
-20. [Tablestore – RAM Policy](https://www.alibabacloud.com/help/en/tablestore/tablestore-ram-policy/) – identity permissions và resource policies.
+19. [Tablestore – Error codes](https://www.alibabacloud.com/help/en/tablestore/developer-reference/error-codes) – throttling, transient, schema, conflict, and permission errors.
+20. [Tablestore – RAM Policy](https://www.alibabacloud.com/help/en/tablestore/tablestore-ram-policy/) – identity permissions and resource policies.
 
-**Tổng kết:** muốn Tablestore chịu được truy cập lớn, phải xem **partition key là lựa chọn kiến trúc**, không phải một cột kỹ thuật có thể đổi tùy ý. **Cột đầu composite primary key** quyết định phân vùng; **một logical key value không tự split**. Hãy ưu tiên key phân tán tự nhiên, nhận diện hot tenant/device, dùng hash-prefix hoặc salting có kiểm soát khi cần, chấp nhận đánh đổi fan-out/index/consistency và thiết kế sẵn migration. Đồng thời đo **successful QPS, CU, per-key skew, latency, partial failures, retry budget và chi phí** để vận hành NoSQL an toàn, thay vì chỉ tăng concurrency hoặc reserved throughput.
+**Summary:** To make Tablestore sustain high-throughput access, treat the **partition key as an architectural decision**, not a technical column you can swap later. **The first composite PK column** governs partitioning; **one logical key value never splits automatically**. Favor naturally distributed keys, identify hot tenants/devices early, apply hash prefixes or controlled salting where warranted, embrace explicit fan-out/index/consistency trade-offs, and keep migration plans ready. Measure **successful QPS, CUs, per-key skew, latency, partial failures, retry budgets, and cost** to run NoSQL safely rather than just cranking up concurrency or reserved throughput.

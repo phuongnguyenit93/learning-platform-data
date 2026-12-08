@@ -1,14 +1,14 @@
-# Phụ thuộc bên ngoài, phụ thuộc giữa mô-đun và tệp JAR cục bộ
+# External Dependencies, Inter-Module Dependencies, and Local JAR Files
 
-Một ứng dụng Java hiếm khi chỉ gồm những lớp do chính nhóm phát triển viết. Dự án thường sử dụng thư viện bên ngoài như Spring, Jackson hoặc JUnit; chia mã nguồn thành nhiều module như `app`, `domain` và `infrastructure`; đôi khi còn phải tích hợp một thư viện chỉ được cung cấp dưới dạng tệp JAR. Ba loại đầu vào này đều có thể xuất hiện trên classpath, nhưng build tool quản lý chúng theo những cách khác nhau.
+A Java application rarely consists only of classes written by the development team itself. Projects routinely use external libraries such as Spring, Jackson, or JUnit; split source code into multiple modules such as `app`, `domain`, and `infrastructure`; and occasionally have to integrate a library provided only as a JAR file. All three kinds of inputs can appear on the classpath, yet the build tool manages them in different ways.
 
-Khi khai báo phụ thuộc, cần xác định thư viện đến từ đâu, phiên bản nào được sử dụng, module nào cần nó và nó cần có ở giai đoạn biên dịch, chạy ứng dụng hay kiểm thử. Khai báo đúng giúp build tái tạo được trên máy khác, quản lý phiên bản nhất quán và tránh việc một module vô tình phụ thuộc vào thư viện mà nó không khai báo.
+When declaring dependencies, you need to determine where a library comes from, which version is used, which module needs it, and whether it is needed at compile time, application runtime, or testing. Proper declarations make builds reproducible on other machines, keep versions consistent, and prevent a module from accidentally depending on a library it did not declare.
 
-## 1. Dependency là gì?
+## 1. What Is a Dependency?
 
-Một dependency (phụ thuộc) là thành phần mà một phần của dự án cần sử dụng để thực hiện công việc. Trong Java, dependency thường là một hoặc nhiều lớp được cung cấp qua thư viện JAR hoặc qua một module khác.
+A dependency is a component that part of a project needs to use in order to do its work. In Java, a dependency is usually one or more classes provided through a JAR library or another module.
 
-Ví dụ, lớp sau sử dụng `ObjectMapper` của Jackson:
+For example, the following class uses Jackson's `ObjectMapper`:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -18,22 +18,22 @@ public class JsonReader {
 }
 ```
 
-Lệnh `import` giúp trình biên dịch nhận diện tên lớp trong mã nguồn. Nó không tự tải Jackson và cũng không tự thêm thư viện vào classpath. Build tool phải khai báo dependency để tìm được lớp `ObjectMapper` khi biên dịch và khi ứng dụng chạy.
+The `import` statement helps the compiler recognize the class name in source code. It does not download Jackson, nor does it add the library to the classpath. The build tool must declare the dependency so it can locate the `ObjectMapper` class at compile time and when the application runs.
 
-Tương tự, nếu module `app` sử dụng lớp `OrderService` do module `domain` cung cấp, `app` cần khai báo quan hệ phụ thuộc tới `domain`. Việc hai thư mục cùng nằm trong một repository không tự động tạo ra quan hệ đó.
+Similarly, if module `app` uses the `OrderService` class provided by module `domain`, `app` must declare a dependency on `domain`. Having two directories inside the same repository does not automatically create that relationship.
 
-## 2. Ba nguồn dependency thường gặp
+## 2. Three Common Sources of Dependencies
 
-| Loại dependency | Nguồn cung cấp | Cách nhận diện | Ví dụ |
+| Dependency Type | Provider Source | How It Is Identified | Example |
 |---|---|---|---|
-| Phụ thuộc bên ngoài | Repository artifact như Maven Central hoặc repository nội bộ | Tọa độ group, artifact, version | `org.springframework:spring-context:6.1.14` |
-| Phụ thuộc giữa module/project | Một project khác trong cùng build hoặc reactor | Định danh project hoặc tọa độ module | Gradle `project(':domain')`; Maven `com.example:domain:1.0.0` |
-| JAR cục bộ | Một tệp trên filesystem | Đường dẫn đến file `.jar` | `libs/vendor-sdk.jar` |
+| External dependency | Artifact repository such as Maven Central or an internal repository | Group, artifact, version coordinates | `org.springframework:spring-context:6.1.14` |
+| Inter-module/project dependency | Another project in the same build or reactor | Project identifier or module coordinates | Gradle `project(':domain')`; Maven `com.example:domain:1.0.0` |
+| Local JAR | A file on the filesystem | Path to the `.jar` file | `libs/vendor-sdk.jar` |
 
-Các loại dependency có thể cùng được dùng trong một module. Ví dụ, module `app` phụ thuộc vào module `domain`, dùng thư viện Spring từ repository và tích hợp một SDK cũ chỉ có file JAR.
+All three dependency types can be used together within one module. For example, module `app` depends on module `domain`, uses Spring libraries from a repository, and integrates a legacy SDK available only as a JAR file.
 
 ```text
-                       Repository bên ngoài
+                       External repository
                       (Spring, Jackson, JUnit)
                                |
                                v
@@ -42,33 +42,33 @@ Module app --------------> Module domain
     +--------------------> libs/vendor-sdk.jar
 ```
 
-Điều quan trọng là build tool cần biết nguồn và danh tính của từng dependency để giải quyết chúng, xác định phiên bản và đưa đúng tệp vào classpath tương ứng.
+Importantly, the build tool needs to know the source and identity of each dependency in order to resolve it, determine its version, and place the right files on the corresponding classpath.
 
-## 3. Phụ thuộc bên ngoài: tọa độ artifact và repository
+## 3. External Dependencies: Artifact Coordinates and Repositories
 
-Thư viện bên ngoài thường được phân phối dưới dạng artifact có tọa độ. Với Maven, cách viết phổ biến là:
+External libraries are typically distributed as artifacts with coordinates. In Maven, the common notation is:
 
 ```text
 groupId:artifactId:version
 ```
 
-Ví dụ:
+Example:
 
 ```text
 com.fasterxml.jackson.core:jackson-databind:2.17.2
 ```
 
-Ba thành phần có ý nghĩa:
+The three parts mean:
 
-- `groupId`: nhóm hoặc tổ chức phát hành artifact, thường phản ánh namespace của nhà cung cấp.
-- `artifactId`: tên artifact cụ thể.
-- `version`: phiên bản cần sử dụng.
+- `groupId`: the group or organization publishing the artifact, typically reflecting the provider's namespace.
+- `artifactId`: the name of the specific artifact.
+- `version`: the version to use.
 
-Repository là nơi lưu trữ và phân phối artifact. Build tool dùng tọa độ để tìm metadata và các tệp cần thiết trong repository đã khai báo. Repository có thể là dịch vụ công khai như Maven Central, repository của tổ chức hoặc một repository file-system được quản lý riêng.
+A repository is where artifacts are stored and distributed. The build tool uses coordinates to look up metadata and required files in configured repositories. A repository can be a public service such as Maven Central, an organization's repository, or a separately managed filesystem repository.
 
-### Khai báo repository trong Gradle
+### Declaring Repositories in Gradle
 
-Với Gradle, repository thường được khai báo ở cấp settings hoặc build theo chính sách của dự án. Ví dụ đơn giản trong `build.gradle`:
+In Gradle, repositories are typically declared at the settings or build level according to project policy. A simple example in `build.gradle`:
 
 ```groovy
 repositories {
@@ -76,7 +76,7 @@ repositories {
 }
 ```
 
-Khai báo repository cho biết Gradle có thể tìm artifact ở đâu. Nó không tự thêm thư viện nào vào project. Muốn sử dụng thư viện, cần khai báo dependency riêng.
+Declaring a repository tells Gradle where it can search for artifacts. It does not automatically add any libraries to the project. To use a library, you must declare a dependency separately.
 
 ```groovy
 dependencies {
@@ -84,13 +84,13 @@ dependencies {
 }
 ```
 
-Gradle đọc tọa độ, tìm metadata của artifact trong repository và giải quyết các dependency liên quan. Sau đó, các file cần thiết được đưa vào classpath của configuration tương ứng.
+Gradle reads the coordinates, finds the artifact's metadata in the repository, and resolves related dependencies. Afterward, the required files are placed onto the classpath of the corresponding configuration.
 
-Trong build nhiều project, tổ chức có thể tập trung repository ở `settings.gradle` bằng `dependencyResolutionManagement`. Khi đó, chính sách repository được quản lý ở một nơi thay vì để mỗi module khai báo tùy ý. Cách cấu hình cụ thể phụ thuộc vào quy ước của repository.
+In multi-project builds, an organization can centralize repositories in `settings.gradle` using `dependencyResolutionManagement`. That way, repository policy is managed in one place instead of letting each module declare repositories arbitrarily. The exact configuration depends on the repository's conventions.
 
-### Khai báo repository và dependency là hai việc khác nhau
+### Declaring Repositories and Dependencies Are Two Separate Tasks
 
-Hai khối sau có trách nhiệm khác nhau:
+The following two blocks have different responsibilities:
 
 ```groovy
 repositories {
@@ -102,11 +102,11 @@ dependencies {
 }
 ```
 
-`repositories` xác định nơi tìm kiếm. `dependencies` xác định module cần artifact nào. Chỉ khai báo repository không khiến thư viện tự xuất hiện trong classpath; chỉ khai báo dependency mà không có repository phù hợp có thể khiến Gradle không tìm thấy artifact.
+`repositories` defines where to search. `dependencies` defines which artifacts the module needs. Declaring only a repository does not cause a library to appear on the classpath; declaring only a dependency without an appropriate repository can prevent Gradle from finding the artifact.
 
-## 4. Phụ thuộc bên ngoài trong Maven
+## 4. External Dependencies in Maven
 
-Maven sử dụng `pom.xml` để khai báo dependency và repository. Ví dụ:
+Maven uses `pom.xml` to declare dependencies and repositories. Example:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -129,13 +129,13 @@ Maven sử dụng `pom.xml` để khai báo dependency và repository. Ví dụ:
 </project>
 ```
 
-Maven tìm artifact theo tọa độ trong các repository được cấu hình, bao gồm repository mặc định và repository bổ sung của dự án hoặc môi trường. Thông tin repository thường được quản lý trong POM hoặc `settings.xml` tùy phạm vi và chính sách của tổ chức.
+Maven looks up artifacts by coordinates in the configured repositories, including the default repository and additional project or environment repositories. Repository details are usually managed in the POM or `settings.xml` depending on organizational scope and policy.
 
-Đối với dự án thông thường, nên khai báo dependency bằng tọa độ ổn định và dùng version được quản lý rõ ràng. Không nên đưa thông tin xác thực repository vào POM được commit công khai; thông tin nhạy cảm nên được quản lý bằng cơ chế settings/credential của môi trường build.
+For typical projects, you should declare dependencies using stable coordinates and explicitly managed versions. You should not put repository authentication credentials into a POM committed publicly; sensitive information should be managed via the build environment's settings/credential mechanisms.
 
-## 5. Dependency transitive: phụ thuộc bắc cầu
+## 5. Transitive Dependencies
 
-Một thư viện có thể cần các thư viện khác để hoạt động. Ví dụ:
+A library may need other libraries to work. Example:
 
 ```text
 application
@@ -148,22 +148,22 @@ library-A
     +----> library-C
 ```
 
-Nếu module ứng dụng khai báo `library-A`, build tool có thể tự giải quyết `library-B` và `library-C` dựa trên metadata dependency của `library-A`. Những dependency được kéo theo như vậy gọi là *transitive dependencies* (phụ thuộc bắc cầu).
+If the application module declares `library-A`, the build tool can automatically resolve `library-B` and `library-C` based on `library-A`'s dependency metadata. Dependencies pulled in this way are called *transitive dependencies*.
 
-Metadata thường được lưu trong POM hoặc Gradle Module Metadata của artifact. Metadata mô tả các dependency khác, version constraint, variant và thông tin liên quan. Vì vậy, một dependency bên ngoài được lấy từ repository thường cung cấp cho build tool nhiều thông tin hơn một tệp JAR đơn lẻ.
+Metadata is usually stored in an artifact's POM or Gradle Module Metadata. Metadata describes other dependencies, version constraints, variants, and related information. Therefore, an external dependency retrieved from a repository generally provides the build tool with much more information than a standalone JAR file.
 
-Không phải mọi dependency bắc cầu đều luôn được giữ nguyên phiên bản mà thư viện gốc yêu cầu. Build tool có cơ chế giải quyết xung đột phiên bản và có thể chọn một phiên bản theo quy tắc của nó. Vì thế, khi có lỗi tương thích, cần xem dependency graph thực tế thay vì chỉ đọc một dòng khai báo trực tiếp.
+Not every transitive dependency always keeps the exact version requested by the original library. Build tools have version conflict resolution mechanisms and may choose a version according to their rules. For that reason, when compatibility errors occur, you should inspect the actual dependency graph instead of reading only a single direct declaration line.
 
-## 6. Phụ thuộc giữa các module trong Gradle
+## 6. Inter-Module Dependencies in Gradle
 
-Trong build nhiều project, các module thường được khai báo ở `settings.gradle`:
+In a multi-project build, modules are usually declared in `settings.gradle`:
 
 ```groovy
 rootProject.name = 'commerce'
 include 'app', 'domain', 'infrastructure'
 ```
 
-Cấu trúc thư mục có thể như sau:
+The directory structure might look like this:
 
 ```text
 commerce/
@@ -176,7 +176,7 @@ commerce/
     └── build.gradle
 ```
 
-Nếu `app` sử dụng lớp do `domain` cung cấp, khai báo project dependency trong `app/build.gradle`:
+If `app` uses classes provided by `domain`, declare a project dependency in `app/build.gradle`:
 
 ```groovy
 dependencies {
@@ -184,13 +184,13 @@ dependencies {
 }
 ```
 
-`project(':domain')` tham chiếu project có path `:domain` trong cùng Gradle build. Gradle có thể thiết lập quan hệ giữa các task của hai project, giải quyết artifact nội bộ và đưa đầu ra cần thiết của `domain` vào classpath của `app`.
+`project(':domain')` references the project with path `:domain` in the same Gradle build. Gradle can establish task relationships between the two projects, resolve the internal artifact, and place `domain`'s required outputs onto `app`'s classpath.
 
-Khi `app` phụ thuộc vào `domain`, build tool biết rằng `domain` là một phần của build hiện tại. Nó không cần tải một bản JAR `domain` từ repository từ xa nếu dependency được khai báo đúng dưới dạng project dependency.
+When `app` depends on `domain`, the build tool knows `domain` is part of the current build. It does not need to download a `domain` JAR from a remote repository when the dependency is properly declared as a project dependency.
 
-### Project dependency khác với import Java
+### Project Dependencies Differ from Java Imports
 
-Giả sử `domain` có lớp:
+Suppose `domain` has the class:
 
 ```java
 package com.example.domain;
@@ -208,7 +208,7 @@ public class Order {
 }
 ```
 
-Trong `app`, ta có thể viết:
+In `app`, we can write:
 
 ```java
 import com.example.domain.Order;
@@ -220,15 +220,15 @@ public class OrderController {
 }
 ```
 
-Lệnh `import` chỉ sử dụng tên lớp trong mã nguồn. Để biên dịch được, Gradle vẫn cần `app` có dependency tới `domain`. Nếu bỏ project dependency, compiler có thể báo không tìm thấy package hoặc symbol dù file `Order.java` vẫn nằm trong repository.
+The `import` statement only uses the class name in source code. To compile, Gradle still needs `app` to have a dependency on `domain`. If you omit the project dependency, the compiler may report a missing package or symbol even though `Order.java` sits in the repository.
 
-### Dependency giữa module không có nghĩa là mọi module đều phụ thuộc lẫn nhau
+### Inter-Module Dependencies Do Not Mean Every Module Depends on Every Other
 
-Nên khai báo quan hệ theo hướng sử dụng thực tế. Nếu `app` cần `domain`, khai báo `app -> domain`. Nếu `domain` không sử dụng `app`, không tạo dependency ngược lại. Một chu trình như `app -> domain -> app` thường là dấu hiệu ranh giới module chưa được thiết kế tốt và có thể gây khó khăn cho việc biên dịch, kiểm thử và tái sử dụng.
+You should declare relationships in the actual direction of usage. If `app` needs `domain`, declare `app -> domain`. If `domain` does not use `app`, do not create a reverse dependency. A cycle such as `app -> domain -> app` is usually a sign of poorly designed module boundaries and can cause difficulties in compilation, testing, and reuse.
 
-## 7. `implementation` và `api` trong Gradle
+## 7. `implementation` and `api` in Gradle
 
-Khi sử dụng plugin Java, dependency thường được khai báo qua configuration như `implementation`, `compileOnly`, `runtimeOnly` và `testImplementation`. Nếu dùng plugin `java-library`, có thêm configuration `api` để biểu diễn dependency được phơi bày trong API của thư viện.
+When using the Java plugin, dependencies are typically declared through configurations such as `implementation`, `compileOnly`, `runtimeOnly`, and `testImplementation`. If you use the `java-library` plugin, there is an additional `api` configuration to represent dependencies exposed in the library's API.
 
 ### `implementation`
 
@@ -239,13 +239,13 @@ dependencies {
 }
 ```
 
-`implementation` biểu thị dependency cần cho implementation của module. Với module thư viện, dependency này không được công bố như một phần compile API cho consumer thông qua mô hình `java-library`.
+`implementation` indicates a dependency needed for the module's implementation. For a library module, this dependency is not published as part of the compile API for consumers through the `java-library` model.
 
-Ví dụ, nếu `OrderService` dùng Jackson bên trong để đọc JSON nhưng các phương thức công khai không yêu cầu kiểu Jackson, thư viện Jackson thường nên là `implementation`.
+For example, if `OrderService` uses Jackson internally to read JSON but its public methods do not require Jackson types, the Jackson library should generally be `implementation`.
 
 ### `api`
 
-`api` thuộc plugin `java-library`:
+`api` belongs to the `java-library` plugin:
 
 ```groovy
 plugins {
@@ -257,9 +257,9 @@ dependencies {
 }
 ```
 
-Dùng `api` khi kiểu dữ liệu hoặc chữ ký API công khai của module phụ thuộc vào kiểu từ thư viện đó và consumer cần dependency trên compile classpath để biên dịch mã sử dụng API.
+Use `api` when data types or public API signatures of the module depend on types from that library and consumers need the dependency on their compile classpath to compile code using the API.
 
-Ví dụ, nếu một thư viện công khai phương thức:
+For example, if a library exposes the method:
 
 ```java
 public ImmutableList<String> names() {
@@ -267,22 +267,22 @@ public ImmutableList<String> names() {
 }
 ```
 
-và `ImmutableList` thuộc Guava, dependency Guava có thể cần được khai báo là `api` để consumer biên dịch được khi sử dụng chữ ký công khai đó.
+and `ImmutableList` belongs to Guava, the Guava dependency may need to be declared as `api` so consumers can compile when using that public signature.
 
-Không nên dùng `api` cho mọi dependency. Phơi bày quá nhiều dependency làm API của module bị gắn chặt với thư viện bên ngoài và khiến consumer nhận nhiều compile dependency hơn cần thiết.
+You should not use `api` for every dependency. Exposing too many dependencies tightly couples the module's API to external libraries and causes consumers to receive more compile dependencies than necessary.
 
-### `compileOnly`, `runtimeOnly` và dependency kiểm thử
+### `compileOnly`, `runtimeOnly`, and Test Dependencies
 
-| Configuration | Có ở compile classpath chính | Có ở runtime classpath chính | Mục đích |
+| Configuration | On main compile classpath | On main runtime classpath | Purpose |
 |---|---:|---:|---|
-| `implementation` | Có | Có | Thư viện dùng trong mã nguồn chính |
-| `api` (`java-library`) | Có và được consumer thấy qua API | Có | Dependency thuộc API công khai |
-| `compileOnly` | Có | Không mặc định | API cần khi biên dịch nhưng môi trường chạy cung cấp |
-| `runtimeOnly` | Không | Có | Thành phần chỉ cần khi chạy |
-| `testImplementation` | Không thuộc compile chính; có trong test compile | Có trong test runtime | Thư viện dùng cho mã kiểm thử |
-| `testRuntimeOnly` | Không | Có trong test runtime | Thành phần chỉ cần khi chạy kiểm thử |
+| `implementation` | Yes | Yes | Libraries used in main source code |
+| `api` (`java-library`) | Yes and visible to consumers via API | Yes | Dependencies belonging to the public API |
+| `compileOnly` | Yes | Not by default | APIs needed at compile time but supplied by the runtime environment |
+| `runtimeOnly` | No | Yes | Components needed only at runtime |
+| `testImplementation` | Not in main compile; in test compile | In test runtime | Libraries used by test code |
+| `testRuntimeOnly` | No | In test runtime | Components needed only when running tests |
 
-Ví dụ:
+Example:
 
 ```groovy
 dependencies {
@@ -294,13 +294,13 @@ dependencies {
 }
 ```
 
-Các version trong ví dụ chỉ minh họa cách khai báo. Trong dự án thật, cần chọn phiên bản tương thích với Java, framework và chính sách quản lý dependency của dự án.
+The versions in the example only illustrate declaration syntax. In a real project, you need to choose versions compatible with Java, your frameworks, and the project's dependency management policy.
 
-Chọn configuration theo nơi dependency thực sự được sử dụng. Nếu khai báo nhầm `runtimeOnly` cho một thư viện mà mã nguồn import trực tiếp, biên dịch sẽ thất bại. Nếu khai báo mọi thứ bằng `implementation`, build có thể vẫn chạy nhưng compile/runtime classpath rộng hơn cần thiết và ý nghĩa dependency không rõ.
+Choose the configuration according to where the dependency is actually used. If you mistakenly declare `runtimeOnly` for a library that source code directly imports, compilation will fail. If you declare everything with `implementation`, the build might still run, but the compile/runtime classpaths become wider than necessary and the dependency intent is unclear.
 
-## 8. Phụ thuộc giữa các module trong Maven
+## 8. Inter-Module Dependencies in Maven
 
-Maven thường biểu diễn module bằng tọa độ `groupId`, `artifactId`, `version`. Một dự án nhiều module có thể có POM gốc khai báo các module thành viên:
+Maven typically represents modules using `groupId`, `artifactId`, `version` coordinates. A multi-module project can have a root POM declaring the member modules:
 
 ```xml
 <packaging>pom</packaging>
@@ -311,7 +311,7 @@ Maven thường biểu diễn module bằng tọa độ `groupId`, `artifactId`,
 </modules>
 ```
 
-POM của `domain` có thể khai báo:
+`domain`'s POM can declare:
 
 ```xml
 <groupId>com.example</groupId>
@@ -319,7 +319,7 @@ POM của `domain` có thể khai báo:
 <version>1.0.0</version>
 ```
 
-POM của `app` khai báo dependency tới `domain` bằng tọa độ tương ứng:
+`app`'s POM declares a dependency on `domain` using the corresponding coordinates:
 
 ```xml
 <dependencies>
@@ -331,11 +331,11 @@ POM của `app` khai báo dependency tới `domain` bằng tọa độ tương �
 </dependencies>
 ```
 
-Khi chạy Maven từ reactor root có khai báo cả hai module, Maven có thể sắp xếp thứ tự build theo quan hệ dependency và sử dụng artifact module được tạo trong cùng reactor. Nếu chạy riêng `app` mà `domain` chưa có trong reactor hoặc chưa được cài vào local repository, Maven có thể không giải quyết được dependency.
+When running Maven from the reactor root that declares both modules, Maven can order the build according to dependency relationships and use module artifacts produced within the same reactor. If you run `app` on its own while `domain` is not in the reactor or not yet installed in the local repository, Maven may fail to resolve the dependency.
 
-### `dependencyManagement` không tự thêm dependency
+### `dependencyManagement` Does Not Automatically Add Dependencies
 
-Trong POM gốc, `dependencyManagement` có thể quản lý phiên bản dùng chung:
+In the root POM, `dependencyManagement` can manage shared versions:
 
 ```xml
 <dependencyManagement>
@@ -349,22 +349,22 @@ Trong POM gốc, `dependencyManagement` có thể quản lý phiên bản dùng 
 </dependencyManagement>
 ```
 
-Module con vẫn phải khai báo dependency trong phần `<dependencies>` nếu nó thực sự sử dụng Jackson. `dependencyManagement` cung cấp thông tin quản lý như version và scope mặc định; nó không tự đưa artifact vào classpath của mọi module.
+A child module still has to declare the dependency in its `<dependencies>` section if it actually uses Jackson. `dependencyManagement` supplies management information such as default version and scope; it does not automatically place the artifact on every module's classpath.
 
-## 9. Dependency scope trong Maven
+## 9. Dependency Scopes in Maven
 
-Maven dùng `scope` để mô tả dependency được sử dụng ở giai đoạn nào. Các scope phổ biến:
+Maven uses `scope` to describe at which stage a dependency is used. Common scopes:
 
-| Scope | Compile classpath | Test classpath | Runtime classpath | Ý nghĩa |
+| Scope | Compile classpath | Test classpath | Runtime classpath | Meaning |
 |---|---|---|---|---|
-| `compile` | Có | Có | Có | Mặc định, dùng cho phần lớn thư viện ứng dụng |
-| `provided` | Có | Có | Không theo runtime thông thường của ứng dụng | Môi trường triển khai cung cấp, ví dụ Servlet API trên container phù hợp |
-| `runtime` | Không thuộc compile chính | Có | Có | Chỉ cần khi chạy, ví dụ JDBC driver |
-| `test` | Không | Có | Có trong test runtime | Chỉ dùng cho kiểm thử |
-| `system` | Có | Có | Không theo runtime thông thường | Dùng đường dẫn file cục bộ, gắn với máy; thường nên tránh |
-| `import` | Không | Không | Không | Chỉ dùng để nhập BOM trong `dependencyManagement` của POM packaging |
+| `compile` | Yes | Yes | Yes | Default, used for most application libraries |
+| `provided` | Yes | Yes | Not in the normal application runtime | Provided by the deployment environment, e.g., Servlet API on a compatible container |
+| `runtime` | Not in main compile | Yes | Yes | Needed only at runtime, e.g., JDBC driver |
+| `test` | No | Yes | In test runtime | Used only for testing |
+| `system` | Yes | Yes | Not in normal runtime | Uses a local file path, tied to the machine; generally best avoided |
+| `import` | No | No | No | Used only to import a BOM inside `dependencyManagement` of a POM-packaged project |
 
-Ví dụ:
+Example:
 
 ```xml
 <dependencies>
@@ -384,13 +384,13 @@ Ví dụ:
 </dependencies>
 ```
 
-Chọn scope theo vai trò của thư viện. JUnit chỉ phục vụ kiểm thử nên dùng `test`; JDBC driver thường được nạp lúc ứng dụng chạy nên có thể dùng `runtime` nếu mã nguồn không tham chiếu trực tiếp lớp của driver.
+Choose the scope based on the library's role. JUnit serves only testing so it uses `test`; a JDBC driver is typically loaded when the application runs, so it can use `runtime` if the source code does not directly reference driver classes.
 
-## 10. Tệp JAR cục bộ là gì?
+## 10. What Is a Local JAR File?
 
-Một tệp JAR cục bộ là thư viện Java được lưu trực tiếp trong filesystem của dự án hoặc máy build, thay vì được giải quyết bằng tọa độ từ repository.
+A local JAR file is a Java library stored directly on the project's or build machine's filesystem, rather than being resolved by coordinates from a repository.
 
-Ví dụ:
+Example:
 
 ```text
 my-app/
@@ -399,11 +399,11 @@ my-app/
     └── vendor-sdk.jar
 ```
 
-JAR có thể chứa các lớp Java đã biên dịch, tài nguyên và metadata như `META-INF/MANIFEST.MF`. Khi đưa JAR vào classpath, compiler và JVM có thể tìm các lớp được đóng gói bên trong.
+A JAR can contain compiled Java classes, resources, and metadata such as `META-INF/MANIFEST.MF`. When the JAR is placed on the classpath, the compiler and JVM can find the classes packaged inside it.
 
-### Khai báo file dependency trong Gradle
+### Declaring File Dependencies in Gradle
 
-Với một JAR cụ thể:
+For a specific JAR:
 
 ```groovy
 dependencies {
@@ -411,7 +411,7 @@ dependencies {
 }
 ```
 
-Với nhiều JAR trong thư mục:
+For multiple JARs in a directory:
 
 ```groovy
 dependencies {
@@ -419,13 +419,13 @@ dependencies {
 }
 ```
 
-`files(...)` tạo file dependency từ đường dẫn cụ thể. `fileTree(...)` tạo file collection từ các tệp khớp mẫu. Những file này có thể được đưa vào classpath của configuration được chọn.
+`files(...)` creates a file dependency from specific paths. `fileTree(...)` creates a file collection from files matching a pattern. These files can be placed on the classpath of the selected configuration.
 
-Đường dẫn tương đối thường được tính từ project directory của build script. Cần bảo đảm file tồn tại trong repository hoặc được cung cấp theo một quy trình rõ ràng trên mọi máy build.
+Relative paths are typically resolved from the build script's project directory. You must ensure the file exists in the repository or is provided through a clear process on every build machine.
 
-### Khai báo JAR cục bộ trong Maven
+### Declaring Local JARs in Maven
 
-Maven có thể tham chiếu một JAR bằng scope `system` và `systemPath`, nhưng cách này thường không được khuyến khích:
+Maven can reference a JAR using `system` scope and `systemPath`, though this approach is generally discouraged:
 
 ```xml
 <dependency>
@@ -437,15 +437,15 @@ Maven có thể tham chiếu một JAR bằng scope `system` và `systemPath`, n
 </dependency>
 ```
 
-`systemPath` gắn dependency với một vị trí filesystem cụ thể. Nó không hoạt động như một artifact repository thông thường, khó chia sẻ giữa các máy, và có thể gây vấn đề khi publish metadata cho consumer. Nếu cần dùng lâu dài hoặc nhiều module cùng sử dụng, nên cài/publish JAR vào repository nội bộ với tọa độ ổn định.
+`systemPath` ties the dependency to a specific filesystem location. It does not behave like a regular repository artifact, is hard to share across machines, and can cause issues when publishing metadata for consumers. If it is needed long-term or shared by multiple modules, you should install/publish the JAR to an internal repository with stable coordinates.
 
-Một cách khác là cài JAR vào local Maven repository bằng `install:install-file` để phục vụ phát triển cục bộ. Tuy nhiên, thao tác cài trên một máy không tự đảm bảo CI hoặc máy của thành viên khác cũng có artifact đó. Repository nội bộ được quản lý chung thường phù hợp hơn cho dependency dùng trong nhóm.
+Another approach is installing the JAR into the local Maven repository with `install:install-file` for local development. However, installing on one machine does not guarantee CI or another team member's machine has that artifact. A centrally managed internal repository is usually more suitable for dependencies used across a team.
 
-## 11. Hạn chế quan trọng của JAR cục bộ
+## 11. Important Limitations of Local JARs
 
-Một file JAR đơn lẻ thường chỉ chứa bytecode và tài nguyên. Nó không nhất thiết cung cấp metadata mô tả các thư viện khác mà nó cần.
+A standalone JAR file typically contains only bytecode and resources. It does not necessarily provide metadata describing other libraries it requires.
 
-Giả sử:
+Suppose:
 
 ```text
 application
@@ -453,12 +453,12 @@ application
     v
 vendor-sdk.jar
     |
-    +---- cần library-x.jar
+    +---- needs library-x.jar
     |
-    +---- cần library-y.jar
+    +---- needs library-y.jar
 ```
 
-Nếu chỉ khai báo:
+If you only declare:
 
 ```groovy
 dependencies {
@@ -466,7 +466,7 @@ dependencies {
 }
 ```
 
-Gradle biết đường dẫn tới `vendor-sdk.jar`, nhưng không có POM hoặc Gradle Module Metadata để tự tìm `library-x.jar` và `library-y.jar`. Người phát triển phải tự cung cấp các dependency bổ sung:
+Gradle knows the path to `vendor-sdk.jar`, but has no POM or Gradle Module Metadata to automatically locate `library-x.jar` and `library-y.jar`. The developer must supply the additional dependencies manually:
 
 ```groovy
 dependencies {
@@ -476,25 +476,25 @@ dependencies {
 }
 ```
 
-Đây là khác biệt lớn giữa file dependency và module dependency lấy từ repository. Artifact repository thường có metadata để build tool giải quyết dependency bắc cầu; file JAR cục bộ không tự có thông tin đó.
+This is a major difference between file dependencies and module dependencies retrieved from a repository. Repository artifacts typically carry metadata so the build tool can resolve transitive dependencies; local JAR files do not inherently carry that information.
 
-Một JAR có thể chứa manifest hoặc metadata riêng, nhưng không nên mặc định rằng build tool sẽ hiểu mọi dependency của nó như khi đọc POM hoặc Gradle Module Metadata. Cần kiểm tra cách nhà cung cấp phân phối thư viện.
+A JAR may contain a manifest or its own metadata, but you should not assume the build tool will understand all its dependencies the way it does when reading a POM or Gradle Module Metadata. Check how the vendor distributes the library.
 
-## 12. So sánh ba cách khai báo trong Gradle
+## 12. Comparing the Three Declaration Methods in Gradle
 
-| Cách khai báo | Ví dụ | Có danh tính module | Có metadata dependency bắc cầu |
+| Declaration Method | Example | Has module identity | Has transitive dependency metadata |
 |---|---|---:|---:|
-| External module | `implementation 'g:a:1.0'` | Có | Có nếu repository cung cấp metadata |
-| Project dependency | `implementation project(':domain')` | Có, là project trong build | Có thông qua mô hình project và các dependency được công bố/khai báo |
-| File dependency | `implementation files('libs/a.jar')` | Chủ yếu là file path | Không tự có metadata module như repository artifact |
+| External module | `implementation 'g:a:1.0'` | Yes | Yes, if the repository provides metadata |
+| Project dependency | `implementation project(':domain')` | Yes, as a project in the build | Yes, via the project model and exposed/declared dependencies |
+| File dependency | `implementation files('libs/a.jar')` | Primarily a file path | No inherent module metadata like a repository artifact |
 
-Project dependency còn giúp Gradle nối task graph và sử dụng kết quả build của module nội bộ. File dependency chỉ trỏ đến file có sẵn; Gradle không biết source project nào tạo ra nó hoặc task nào cần chạy để cập nhật nó.
+A project dependency also lets Gradle connect the task graph and use the build outputs of the internal module. A file dependency only points to an existing file; Gradle does not know which source project produced it or which task needs to run to update it.
 
-Nếu JAR thực chất được tạo bởi một module trong cùng build, ưu tiên project dependency thay vì tham chiếu đường dẫn JAR nằm trong `build/libs`. Project dependency giữ quan hệ giữa các project trong build model và giúp tránh phụ thuộc vào artifact cũ còn sót lại trên ổ đĩa.
+If a JAR is actually produced by a module in the same build, prefer a project dependency instead of referencing a JAR path under `build/libs`. A project dependency preserves relationships between projects in the build model and helps avoid relying on stale artifacts left on disk.
 
-## 13. Version conflict và cách kiểm tra dependency graph
+## 13. Version Conflicts and How to Inspect the Dependency Graph
 
-Một ứng dụng có thể nhận cùng một thư viện qua nhiều đường dependency:
+An application can receive the same library through multiple dependency paths:
 
 ```text
 app
@@ -504,47 +504,47 @@ app
  +-----> library-B --> jackson-core 2.17
 ```
 
-Build tool cần chọn phiên bản phù hợp cho dependency graph. Kết quả có thể khác với suy nghĩ nếu chỉ nhìn dòng dependency trực tiếp.
+The build tool must select an appropriate version for the dependency graph. The result may differ from expectations if you only look at direct dependency lines.
 
-### Kiểm tra trong Gradle
+### Inspecting in Gradle
 
-Có thể dùng `dependencies` để xem dependency tree:
+You can use `dependencies` to view the dependency tree:
 
 ```bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat :app:dependencies --configuration runtimeClasspath
 ```
 
-Để giải thích vì sao một dependency được chọn:
+To explain why a dependency was chosen:
 
 ```bash
 ./gradlew :app:dependencyInsight --dependency jackson-core --configuration runtimeClasspath
 ```
 
-`dependencies` cho thấy cây dependency của configuration; `dependencyInsight` tập trung vào một module và lý do phiên bản được chọn. Tên configuration có thể khác tùy plugin và loại project.
+`dependencies` shows the configuration's dependency tree; `dependencyInsight` focuses on a single module and the reason its version was selected. Configuration names can vary depending on plugins and project types.
 
-### Kiểm tra trong Maven
+### Inspecting in Maven
 
 ```bash
 mvn dependency:tree
 ```
 
-Lệnh này hiển thị dependency tree của project Maven. Có thể dùng bộ lọc như `-Dincludes=groupId:artifactId` để tập trung vào một dependency cụ thể.
+This command displays the Maven project's dependency tree. You can use a filter such as `-Dincludes=groupId:artifactId` to focus on a specific dependency.
 
-Khi có xung đột, hãy xác định dependency nào kéo phiên bản vào, scope nào đang sử dụng và có cần quản lý phiên bản tập trung bằng constraint, platform/BOM hoặc `dependencyManagement` hay không.
+When a conflict occurs, identify which dependency pulls the version in, which scope is in use, and whether centralized version management is needed via constraints, a platform/BOM, or `dependencyManagement`.
 
-## 14. Quản lý phiên bản dependency nhất quán
+## 14. Managing Dependency Versions Consistently
 
-Không nên để mỗi module tự chọn một phiên bản thư viện dùng chung một cách tùy tiện. Khi nhiều module cần cùng thư viện, nên có chính sách quản lý version.
+You should not let each module arbitrarily pick its own version of a shared library. When multiple modules need the same library, there should be a version management policy.
 
-### Gradle version catalog
+### Gradle Version Catalog
 
-Gradle hỗ trợ version catalog trong `gradle/libs.versions.toml`. Ví dụ:
+Gradle supports version catalogs in `gradle/libs.versions.toml`. Example:
 
 ```toml
 [versions]
@@ -554,7 +554,7 @@ jackson = "2.17.2"
 jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
 ```
 
-Module có thể sử dụng alias:
+Modules can use the alias:
 
 ```groovy
 dependencies {
@@ -562,11 +562,11 @@ dependencies {
 }
 ```
 
-Version catalog giúp đặt tên dependency và version ở một nơi, giảm lỗi gõ tọa độ và làm cấu hình giữa module nhất quán hơn. Nó không tự thêm thư viện vào mọi module; module nào dùng vẫn cần khai báo dependency.
+A version catalog keeps dependency names and versions in one place, reduces coordinate typos, and makes configurations more consistent across modules. It does not automatically add libraries to every module; each module that uses one still needs to declare the dependency.
 
-### Maven BOM và dependencyManagement
+### Maven BOM and dependencyManagement
 
-Maven có thể nhập BOM (*Bill of Materials*) để quản lý version của một nhóm dependency:
+Maven can import a BOM (*Bill of Materials*) to manage versions for a group of dependencies:
 
 ```xml
 <dependencyManagement>
@@ -582,41 +582,41 @@ Maven có thể nhập BOM (*Bill of Materials*) để quản lý version của 
 </dependencyManagement>
 ```
 
-Sau khi version được quản lý, module có thể khai báo dependency mà không lặp lại version nếu dependency đó nằm trong BOM hoặc `dependencyManagement` tương ứng.
+Once versions are managed, modules can declare dependencies without repeating the version if those dependencies are covered by the corresponding BOM or `dependencyManagement`.
 
-Quản lý version tập trung giúp nâng cấp có chủ đích. Tuy nhiên, vẫn cần kiểm tra tương thích giữa các module, framework và phiên bản Java trước khi đổi version.
+Centralized version management enables deliberate upgrades. However, you still need to check compatibility across modules, frameworks, and Java versions before changing a version.
 
-## 15. Chọn loại dependency phù hợp
+## 15. Choosing the Right Dependency Type
 
-Có thể dùng những câu hỏi sau để chọn cách khai báo:
+You can use the following questions to choose how to declare a dependency:
 
-**Thư viện được phát hành độc lập và có tọa độ artifact?** Dùng external module dependency từ repository. Cách này phù hợp với thư viện công khai và thư viện nội bộ đã được publish.
+**Is the library published independently with artifact coordinates?** Use an external module dependency from a repository. This fits both public libraries and published internal libraries.
 
-**Mã nguồn thuộc một project trong cùng Gradle build?** Dùng project dependency. Cách này giữ quan hệ giữa các project và cho phép Gradle quản lý task graph.
+**Does the source code belong to another project in the same Gradle build?** Use a project dependency. This preserves relationships between projects and lets Gradle manage the task graph.
 
-**Mã nguồn thuộc module Maven trong cùng reactor?** Khai báo dependency theo tọa độ module và bảo đảm module được đưa vào reactor build.
+**Does the source code belong to a Maven module in the same reactor?** Declare the dependency using module coordinates and ensure the module is included in the reactor build.
 
-**Chỉ có một file JAR không có metadata?** Có thể dùng file dependency trong Gradle hoặc cơ chế tạm thời phù hợp của Maven, đồng thời khai báo rõ dependency mà JAR cần. Nếu thư viện được dùng rộng rãi, nên đưa nó vào repository nội bộ.
+**Do you only have a JAR file with no metadata?** You can use a file dependency in Gradle or an appropriate temporary Maven mechanism, while explicitly declaring any dependencies the JAR requires. If the library is used widely, publish it to an internal repository.
 
-**JAR được tạo bởi một project khác trong cùng build?** Ưu tiên project dependency thay vì tham chiếu file JAR đầu ra bằng đường dẫn cứng.
+**Is the JAR built by another project in the same build?** Prefer a project dependency instead of referencing the output JAR file with a hardcoded path.
 
-## 16. Những lỗi thường gặp
+## 16. Common Errors
 
-| Lỗi | Nguyên nhân thường gặp | Hướng xử lý |
+| Error | Common Cause | Resolution |
 |---|---|---|
-| `package ... does not exist` | Dependency thiếu trên compile classpath hoặc sai version | Kiểm tra khai báo dependency và configuration/scope |
-| `ClassNotFoundException` khi chạy | Thư viện có ở compile nhưng thiếu ở runtime | Kiểm tra `runtimeClasspath` hoặc runtime scope |
-| `NoClassDefFoundError` | Thiếu lớp lúc runtime, dependency bắc cầu hoặc phiên bản không tương thích | Xem dependency tree và metadata của artifact |
-| Module nội bộ không được tìm thấy | Project chưa được include hoặc tọa độ module không khớp | Kiểm tra `settings.gradle`/Maven reactor và project coordinates |
-| Local JAR biên dịch được nhưng chạy lỗi | JAR cần thêm thư viện mà build không tự giải quyết | Bổ sung dependency bắc cầu hoặc publish JAR kèm metadata |
-| Máy cá nhân build được, CI thất bại | JAR chỉ có trên máy cá nhân hoặc repository/credential khác nhau | Đưa artifact vào repository chung hoặc bảo đảm file được version hóa và có sẵn |
-| Hai module dùng version khác nhau | Version khai báo phân tán hoặc dependency bắc cầu xung đột | Dùng catalog, platform/BOM hoặc dependency management và kiểm tra graph |
-| Dùng `compileOnly` cho thư viện cần lúc chạy | Chọn sai configuration | Chọn `implementation` hoặc `runtimeOnly` theo cách sử dụng |
-| Dùng `api` cho dependency nội bộ không lộ ra API | Phơi bày dependency không cần thiết | Chuyển sang `implementation` khi phù hợp |
+| `package ... does not exist` | Missing dependency on compile classpath or wrong version | Check dependency declaration and configuration/scope |
+| `ClassNotFoundException` at runtime | Library present at compile time but missing at runtime | Check `runtimeClasspath` or runtime scope |
+| `NoClassDefFoundError` | Missing class at runtime, missing transitive dependency, or incompatible version | Inspect dependency tree and artifact metadata |
+| Internal module not found | Project not included or module coordinates mismatch | Check `settings.gradle`/Maven reactor and project coordinates |
+| Local JAR compiles but fails at runtime | JAR requires additional libraries that the build did not resolve automatically | Add the transitive dependencies or publish the JAR with metadata |
+| Builds locally on developer machine, fails on CI | JAR exists only on local machine or repositories/credentials differ | Put artifact in a shared repository or ensure the file is versioned and available |
+| Two modules use different versions | Versions declared scattered across modules or transitive dependency conflict | Use a catalog, platform/BOM, or dependency management and inspect the graph |
+| Using `compileOnly` for a library needed at runtime | Wrong configuration chosen | Choose `implementation` or `runtimeOnly` depending on usage |
+| Using `api` for an internal dependency not exposed in the API | Unnecessarily exposing dependency | Switch to `implementation` when appropriate |
 
-## 17. Ví dụ tổng hợp: ứng dụng có ba module
+## 17. End-to-End Example: A Three-Module Application
 
-Giả sử một ứng dụng thương mại điện tử được chia thành ba module:
+Suppose an e-commerce application is split into three modules:
 
 ```text
 commerce/
@@ -677,15 +677,15 @@ dependencies {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `domain` sử dụng Jackson từ repository bên ngoài.
-- `infrastructure` phụ thuộc vào `domain` và một JAR cục bộ.
-- `app` phụ thuộc vào hai project nội bộ.
-- Dependency giữa các project được Gradle quản lý trong cùng build.
-- `legacy-payment-sdk.jar` là file dependency; nếu nó cần thư viện khác, nhóm phải khai báo các thư viện đó riêng hoặc chuyển SDK vào repository có metadata.
+- `domain` uses Jackson from an external repository.
+- `infrastructure` depends on `domain` and a local JAR.
+- `app` depends on two internal projects.
+- Inter-project dependencies are managed by Gradle within the same build.
+- `legacy-payment-sdk.jar` is a file dependency; if it requires other libraries, the team must declare them separately or move the SDK into a repository with metadata.
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ```text
 app
@@ -698,33 +698,33 @@ app
                 domain ----> Jackson (repository)
 ```
 
-Trong thực tế, cần tránh khai báo dependency trùng không cần thiết và chỉ để `app` phụ thuộc trực tiếp vào `domain` nếu mã nguồn `app` thực sự sử dụng API của `domain`. Dependency bắc cầu có thể khiến `domain` xuất hiện trên classpath thông qua `infrastructure`, nhưng khai báo trực tiếp đôi khi vẫn cần thiết để thể hiện đúng quan hệ sử dụng và tránh phụ thuộc vào implementation detail của module trung gian.
+In practice, avoid unnecessary duplicate declarations and only make `app` directly depend on `domain` if `app`'s source code actually uses `domain`'s API. Transitive dependencies might cause `domain` to appear on the classpath through `infrastructure`, yet a direct declaration is still sometimes necessary to accurately express the usage relationship and avoid relying on an intermediate module's implementation details.
 
-## 18. Quy trình chẩn đoán khi dependency không được giải quyết
+## 18. Diagnostic Workflow When Dependencies Fail to Resolve
 
-Khi build báo không tìm thấy dependency hoặc ứng dụng thiếu lớp lúc chạy, hãy xác định lỗi thuộc loại nào:
+When the build reports a missing dependency or the application lacks a class at runtime, determine what kind of error it is:
 
-1. **Xác định nguồn dependency.** Nó là artifact từ repository, project nội bộ hay file JAR cục bộ?
-2. **Kiểm tra danh tính.** Tọa độ group/artifact/version, project path hoặc file path có đúng không?
-3. **Kiểm tra repository.** Repository đã được khai báo ở đúng phạm vi chưa? Artifact có tồn tại và môi trường build có quyền truy cập không?
-4. **Kiểm tra configuration/scope.** Dependency có mặt trên compile, runtime hay test classpath cần thiết không?
-5. **Kiểm tra dependency bắc cầu.** Artifact có metadata không? Local JAR có cần thư viện bổ sung không?
-6. **Xem dependency graph.** Phiên bản nào được chọn và dependency nào kéo nó vào?
-7. **So sánh môi trường.** Máy cá nhân và CI có cùng repository, credential, file JAR và version catalog/POM không?
+1. **Identify the dependency source.** Is it a repository artifact, an internal project, or a local JAR file?
+2. **Check the identity.** Are the group/artifact/version coordinates, project path, or file path correct?
+3. **Check repositories.** Are repositories declared at the right scope? Does the artifact exist and does the build environment have access permissions?
+4. **Check configuration/scope.** Is the dependency present on the required compile, runtime, or test classpath?
+5. **Check transitive dependencies.** Does the artifact have metadata? Does a local JAR require additional libraries?
+6. **Inspect the dependency graph.** Which version was selected and which dependency pulled it in?
+7. **Compare environments.** Do the local machine and CI share the same repositories, credentials, JAR files, and version catalog/POM?
 
-Với Gradle, bắt đầu bằng `dependencies` hoặc `dependencyInsight`. Với Maven, dùng `dependency:tree`. Những lệnh này giúp chuyển từ phỏng đoán sang bằng chứng về dependency graph thực tế.
+With Gradle, start with `dependencies` or `dependencyInsight`. With Maven, use `dependency:tree`. These commands move you from guesswork to evidence about the actual dependency graph.
 
-## 19. Những nguyên tắc nên giữ khi khai báo dependency
+## 19. Principles to Follow When Declaring Dependencies
 
-- Dùng tọa độ và version rõ ràng cho dependency bên ngoài.
-- Khai báo repository ở phạm vi được dự án quản lý thống nhất.
-- Dùng project dependency cho module thuộc cùng build thay vì trỏ vào JAR build cũ.
-- Chọn configuration/scope theo nơi thư viện thực sự được sử dụng.
-- Chỉ dùng `api` khi dependency là một phần của compile API công khai.
-- Hiểu rằng file JAR cục bộ không tự cung cấp metadata dependency bắc cầu như artifact repository.
-- Tránh phụ thuộc vào JAR chỉ tồn tại trên máy của một thành viên.
-- Quản lý version dùng chung bằng version catalog, platform/BOM hoặc `dependencyManagement` khi phù hợp.
-- Kiểm tra dependency graph khi có xung đột hoặc lỗi runtime.
-- Không dùng lệnh `import` trong Java để thay thế khai báo dependency của build tool.
+- Use explicit coordinates and versions for external dependencies.
+- Declare repositories at a scope managed consistently by the project.
+- Use project dependencies for modules belonging to the same build instead of pointing to old built JARs.
+- Choose configurations/scopes according to where the library is actually used.
+- Only use `api` when the dependency is part of the public compile API.
+- Understand that local JAR files do not automatically provide transitive dependency metadata like repository artifacts.
+- Avoid depending on JARs that exist only on a single team member's machine.
+- Manage shared versions using a version catalog, platform/BOM, or `dependencyManagement` when appropriate.
+- Inspect the dependency graph when conflicts or runtime errors occur.
+- Do not use Java `import` statements as a substitute for build tool dependency declarations.
 
-Khi phân biệt rõ artifact bên ngoài, project nội bộ và JAR cục bộ, build script thể hiện chính xác nguồn gốc của thư viện. Build tool có thể giải quyết dependency, dựng classpath và sắp xếp công việc theo đúng quan hệ, còn nhóm phát triển có thể kiểm soát phiên bản và tái tạo môi trường build trên nhiều máy.
+By clearly distinguishing external artifacts, internal projects, and local JARs, your build script accurately reflects the origins of libraries. The build tool can resolve dependencies, construct classpaths, and order work according to actual relationships, while the development team can control versions and reproduce the build environment across machines.

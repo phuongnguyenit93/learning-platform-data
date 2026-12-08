@@ -1,29 +1,29 @@
-# Xây dựng ví dụ xuyên suốt với `GUIFactory`, `Button` và `Checkbox`
+# Building a Running Example with `GUIFactory`, `Button`, and `Checkbox`
 
-## 1. Bài toán: nhiều giao diện, cùng một bộ thành phần
+## 1. Problem: multiple themes, one shared set of components
 
-Giả sử chúng ta đang xây dựng một ứng dụng Java chạy trên **Windows** và **macOS**. Màn hình cài đặt của ứng dụng có hai thành phần:
+Suppose we are building a Java application that runs on **Windows** and **macOS**. The application's settings screen has two components:
 
-- `Button`: nút **Save** để lưu cài đặt.
-- `Checkbox`: ô chọn **Enable auto-save** để bật tính năng tự động lưu.
+- `Button`: a **Save** button to save settings.
+- `Checkbox`: an **Enable auto-save** checkbox to toggle automatic saving.
 
-Hai nền tảng đều cần nút và ô chọn, nhưng mỗi nền tảng có quy tắc hiển thị riêng. Nếu tạo từng thành phần một cách tùy ý, chương trình có thể vô tình dùng nút kiểu Windows với ô chọn kiểu macOS, tạo nên giao diện thiếu nhất quán.
+Both platforms need buttons and checkboxes, yet each platform has its own rendering rules. If each component is instantiated arbitrarily, the program might accidentally mix a Windows-style button with a macOS-style checkbox, resulting in an inconsistent UI.
 
-**Abstract Factory** giải quyết bài toán này bằng cách đặt việc tạo ra **cả một họ sản phẩm liên quan** sau một giao diện nhà máy thống nhất. Trong ví dụ này:
+**Abstract Factory** solves this problem by placing the creation of **an entire family of related products** behind a unified factory interface. In this example:
 
-| Vai trò trong mẫu thiết kế | Thành phần Java | Trách nhiệm |
+| Design pattern role | Java component | Responsibility |
 | --- | --- | --- |
-| Abstract Product | `Button`, `Checkbox` | Khai báo các thao tác mà ứng dụng sử dụng, không phụ thuộc nền tảng. |
-| Concrete Product | `WindowsButton`, `WindowsCheckbox` | Cài đặt thành phần thuộc họ Windows. |
-| Concrete Product | `MacOSButton`, `MacOSCheckbox` | Cài đặt thành phần thuộc họ macOS. |
-| Abstract Factory | `GUIFactory` | Khai báo các phương thức tạo từng loại sản phẩm. |
-| Concrete Factory | `WindowsFactory`, `MacOSFactory` | Tạo trọn bộ sản phẩm của một nền tảng. |
-| Client | `Application` | Chỉ làm việc với `GUIFactory`, `Button` và `Checkbox`. |
-| Composition Root | `Main` | Chọn nhà máy phù hợp với cấu hình lúc chạy. |
+| Abstract Product | `Button`, `Checkbox` | Declares the operations used by the application, independent of platform. |
+| Concrete Product | `WindowsButton`, `WindowsCheckbox` | Implements components belonging to the Windows family. |
+| Concrete Product | `MacOSButton`, `MacOSCheckbox` | Implements components belonging to the macOS family. |
+| Abstract Factory | `GUIFactory` | Declares creation methods for each product type. |
+| Concrete Factory | `WindowsFactory`, `MacOSFactory` | Creates the full set of products for one platform. |
+| Client | `Application` | Works only with `GUIFactory`, `Button`, and `Checkbox`. |
+| Composition Root | `Main` | Selects the factory matching the runtime configuration. |
 
-> **Phạm vi mô phỏng:** Ví dụ dùng `System.out.println` để biểu diễn khác biệt về phong cách giao diện. Đây là mô hình minh họa cách tổ chức mã Java, **không tạo cửa sổ GUI thật**. Khi dùng Swing, JavaFX hay thư viện UI khác, phần hiện thực `render` sẽ được thay bằng mã xây dựng thành phần đồ họa tương ứng; cấu trúc Abstract Factory vẫn giữ nguyên.
+> **Simulation scope:** This example uses `System.out.println` to represent differences in UI style. It is a model illustrating how Java code is organized and **does not create a real GUI window**. When using Swing, JavaFX, or another UI library, the `render` implementation is replaced with code that builds the corresponding graphical components; the Abstract Factory structure remains the same.
 
-## 2. Sơ đồ các thành phần
+## 2. Component diagram
 
 ```mermaid
 classDiagram
@@ -64,16 +64,16 @@ classDiagram
     Application --> Checkbox : uses
 ```
 
-Điểm cốt lõi nằm ở cặp phương thức `createButton()` và `createCheckbox()`: chúng thuộc **cùng một `GUIFactory`**. Mỗi nhà máy cụ thể chịu trách nhiệm cung cấp hai sản phẩm tương thích về mặt giao diện.
+The core idea lies in the pair of methods `createButton()` and `createCheckbox()`: they belong to **the same `GUIFactory`**. Each concrete factory is responsible for supplying two visually compatible products.
 
-## 3. Triển khai Java hoàn chỉnh
+## 3. Complete Java implementation
 
-Để có thể sao chép và chạy ngay, toàn bộ mã dưới đây được đặt trong **một tệp `Main.java`**. Java chỉ cho phép một lớp `public` cấp cao nhất trong tệp này; các interface và lớp còn lại dùng phạm vi truy cập mặc định. Trong dự án thực tế, có thể tách mỗi kiểu ra một tệp riêng và đặt chúng trong các package phù hợp.
+To make it easy to copy and run immediately, all the code below is placed in **a single `Main.java` file**. Java allows only one top-level `public` class in this file; the remaining interfaces and classes use default package-private access. In a real project, each type can be placed in its own file within appropriate packages.
 
 ```java
 // Main.java
 
-// 1. Hai Abstract Product: ứng dụng chỉ biết những hợp đồng này.
+// 1. Two Abstract Products: the application only knows these contracts.
 interface Button {
     void render(String caption);
 }
@@ -82,14 +82,14 @@ interface Checkbox {
     void render(String caption, boolean checked);
 }
 
-// 2. Abstract Factory: định nghĩa một họ sản phẩm GUI.
+// 2. Abstract Factory: defines a family of GUI products.
 interface GUIFactory {
     Button createButton();
 
     Checkbox createCheckbox();
 }
 
-// 3. Họ sản phẩm Windows.
+// 3. Windows product family.
 final class WindowsButton implements Button {
     @Override
     public void render(String caption) {
@@ -104,7 +104,7 @@ final class WindowsCheckbox implements Checkbox {
     }
 }
 
-// 4. Họ sản phẩm macOS.
+// 4. macOS product family.
 final class MacOSButton implements Button {
     @Override
     public void render(String caption) {
@@ -119,7 +119,7 @@ final class MacOSCheckbox implements Checkbox {
     }
 }
 
-// 5. Mỗi Concrete Factory chỉ tạo sản phẩm cùng một họ.
+// 5. Each Concrete Factory creates only products from one family.
 final class WindowsFactory implements GUIFactory {
     @Override
     public Button createButton() {
@@ -144,7 +144,7 @@ final class MacOSFactory implements GUIFactory {
     }
 }
 
-// 6. Client không cần biết WindowsButton hay MacOSCheckbox.
+// 6. The client does not need to know WindowsButton or MacOSCheckbox.
 final class Application {
     private final Button saveButton;
     private final Checkbox autoSaveCheckbox;
@@ -160,7 +160,7 @@ final class Application {
     }
 }
 
-// 7. Điểm khởi chạy chọn họ GUI theo đối số dòng lệnh.
+// 7. Entry point selects the GUI family from command-line arguments.
 public class Main {
     public static void main(String[] args) {
         String platform = args.length > 0 ? args[0] : "windows";
@@ -182,46 +182,46 @@ public class Main {
 }
 ```
 
-### Chạy thử
+### Running the example
 
-Cần cài **JDK** và có lệnh `javac`, `java` trong terminal. Lưu đoạn mã thành `Main.java`, mở terminal tại thư mục chứa tệp và thực hiện:
+You need a **JDK** installed with `javac` and `java` available in the terminal. Save the code as `Main.java`, open a terminal in the folder containing the file, and run:
 
 ```bash
 javac Main.java
 java Main windows
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 Windows | Button   | [ Save ]
 Windows | Checkbox | [x] Enable auto-save
 ```
 
-Chạy với họ macOS:
+Run with the macOS family:
 
 ```bash
 java Main macos
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 macOS   | Button   | ( Save )
 macOS   | Checkbox | (x) Enable auto-save
 ```
 
-Nếu không truyền đối số, chương trình dùng mặc định `windows`. Đối số không hợp lệ, chẳng hạn `linux`, sẽ in hướng dẫn sử dụng và kết thúc; hiện tại ví dụ chưa cung cấp họ Linux.
+If no argument is passed, the program defaults to `windows`. An invalid argument, such as `linux`, prints usage instructions and exits; the example does not currently provide a Linux family.
 
-## 4. Đọc luồng hoạt động từ `Main` đến sản phẩm
+## 4. Tracing the flow from `Main` to products
 
-Khi gọi `java Main macos`, chương trình thực hiện lần lượt:
+When invoking `java Main macos`, the program executes step by step:
 
-1. `Main` đọc cấu hình `macos` rồi khởi tạo **một** `MacOSFactory`.
-2. `Main` truyền nhà máy này vào constructor của `Application` dưới kiểu `GUIFactory`.
-3. `Application` gọi `factory.createButton()` và nhận một `MacOSButton`, nhưng giữ nó trong biến kiểu `Button`.
-4. `Application` gọi `factory.createCheckbox()` và nhận một `MacOSCheckbox`, nhưng giữ nó trong biến kiểu `Checkbox`.
-5. `renderSettings()` gọi các phương thức theo hợp đồng sản phẩm; Java tự phân phối lời gọi tới bản cài đặt macOS.
+1. `Main` reads the `macos` configuration and instantiates **one** `MacOSFactory`.
+2. `Main` passes this factory to `Application`'s constructor typed as `GUIFactory`.
+3. `Application` calls `factory.createButton()` and receives a `MacOSButton`, storing it in a `Button` variable.
+4. `Application` calls `factory.createCheckbox()` and receives a `MacOSCheckbox`, storing it in a `Checkbox` variable.
+5. `renderSettings()` invokes the methods on the product contracts; Java dispatches the calls to the macOS implementations.
 
 ```mermaid
 sequenceDiagram
@@ -241,37 +241,37 @@ sequenceDiagram
     App->>Cbx: render("Enable auto-save", true)
 ```
 
-Hai chi tiết có ý nghĩa thiết kế:
+Two details are significant from a design standpoint:
 
-- **Phụ thuộc vào abstraction:** `Application` khai báo các biến `Button`, `Checkbox` và nhận `GUIFactory`; không có lệnh `new WindowsButton()` hay `new MacOSCheckbox()` trong mã client. Việc chọn sản phẩm được chuyển ra biên của hệ thống (`Main`).
-- **Nhất quán theo họ:** nếu nhận `WindowsFactory`, ứng dụng nhận cả `WindowsButton` lẫn `WindowsCheckbox`; nếu nhận `MacOSFactory`, cả hai đều thuộc họ macOS. Tính nhất quán này dựa trên việc các Concrete Factory cài đặt đúng hợp đồng: bản thân Java không ngăn người viết factory cố ý trả về sản phẩm sai họ.
+- **Depending on abstractions:** `Application` declares `Button` and `Checkbox` fields and accepts a `GUIFactory`; there is no `new WindowsButton()` or `new MacOSCheckbox()` in client code. Product selection is pushed to the boundary of the system (`Main`).
+- **Family consistency:** if given `WindowsFactory`, the application receives both `WindowsButton` and `WindowsCheckbox`; if given `MacOSFactory`, both belong to the macOS family. This consistency relies on Concrete Factories implementing the contract properly: Java itself does not prevent a factory author from intentionally returning a product from the wrong family.
 
-`Application` đang lấy sản phẩm từ factory trong constructor để lưu dùng lâu dài. Một ứng dụng khác có thể lưu `GUIFactory` rồi gọi phương thức tạo sản phẩm khi cần thêm nút/ô chọn. Cả hai cách đều phù hợp nếu các đối tượng giữ đúng vòng đời cần thiết.
+`Application` currently obtains products from the factory in its constructor to retain them for ongoing use. Another application might store the `GUIFactory` and call creation methods whenever additional buttons/checkboxes are needed. Both approaches are valid as long as objects maintain the required lifecycle.
 
-## 5. Tại sao cần `GUIFactory` thay vì tạo đối tượng trực tiếp?
+## 5. Why use `GUIFactory` instead of instantiating objects directly?
 
-Giả sử `Application` tự khởi tạo như sau:
+Suppose `Application` instantiated components itself as follows:
 
 ```java
-// Mã minh họa thiết kế phụ thuộc nền tảng, không thuộc ví dụ hoàn chỉnh.
+// Illustrates a platform-dependent design, not part of the complete example.
 Button button = new WindowsButton();
-Checkbox checkbox = new MacOSCheckbox(); // Hai phong cách bị trộn.
+Checkbox checkbox = new MacOSCheckbox(); // Two styles are mixed.
 ```
 
-Khi đó `Application` phải biết lớp cụ thể, tự lựa chọn nền tảng cho từng thành phần và dễ tạo ra một bộ GUI không đồng nhất. Khi có thêm các màn hình hoặc thêm kiểu nền tảng, các nhánh lựa chọn có thể xuất hiện ở nhiều nơi.
+In that case, `Application` would have to know concrete classes, pick the platform for each component individually, and easily produce an inconsistent GUI set. As more screens or platform variants are added, selection branches can appear in many places.
 
-Với Abstract Factory, mỗi nhóm lớp sản phẩm liên quan nằm sau một factory. Chỉ điểm khởi chạy hoặc thành phần cấu hình cần chọn `WindowsFactory` hay `MacOSFactory`; phần nghiệp vụ hiển thị tiếp tục dùng chung một lớp `Application`.
+With Abstract Factory, each group of related product classes sits behind a factory. Only the entry point or configuration component needs to select `WindowsFactory` or `MacOSFactory`; the UI presentation logic continues sharing the same `Application` class.
 
-Điều này khác với **Factory Method** ở trọng tâm thiết kế: Factory Method thường tập trung vào một phương thức tạo một loại sản phẩm, còn Abstract Factory mô tả **nhiều phương thức tạo các loại sản phẩm phối hợp thành một họ**. Trong ví dụ, cả `Button` và `Checkbox` phải thay đổi đồng bộ theo nền tảng.
+This differs from **Factory Method** in design focus: Factory Method typically centers on a single method creating one type of product, whereas Abstract Factory describes **multiple methods creating product types that work together as a family**. In this example, both `Button` and `Checkbox` must change together according to the platform.
 
-## 6. Mở rộng và cái giá của sự linh hoạt
+## 6. Extensibility and the cost of flexibility
 
-### Thêm họ sản phẩm Linux
+### Adding the Linux product family
 
-Nếu ứng dụng cần hỗ trợ Linux, ta bổ sung `LinuxButton`, `LinuxCheckbox` cùng `LinuxFactory`:
+If the application needs to support Linux, we add `LinuxButton`, `LinuxCheckbox`, and `LinuxFactory`:
 
 ```java
-// Ví dụ mở rộng (cần các interface Button, Checkbox, GUIFactory ở trên).
+// Extension example (requires the Button, Checkbox, GUIFactory interfaces above).
 final class LinuxButton implements Button {
     @Override
     public void render(String caption) {
@@ -299,42 +299,42 @@ final class LinuxFactory implements GUIFactory {
 }
 ```
 
-Sau đó thêm lựa chọn `linux` vào đoạn chọn factory trong `Main`. **Không phải sửa `Application`**, vì ứng dụng vốn chỉ dùng các interface. Đây là điểm mạnh khi cần thêm **họ sản phẩm mới**.
+Then add the `linux` option to the factory selection in `Main`. **`Application` does not need to be modified**, because it only uses the interfaces. This is a strength when adding **new product families**.
 
-### Thêm loại thành phần mới: `Slider`
+### Adding a new component type: `Slider`
 
-Khi yêu cầu sản phẩm thay đổi theo chiều ngang, ví dụ mỗi nền tảng cần thêm `Slider`, phải mở rộng hợp đồng:
+When product requirements expand horizontally—for example, every platform needs a `Slider`—the contract must be extended:
 
 ```java
 interface Slider {
     void render(int value);
 }
 
-// Bổ sung vào GUIFactory hiện có:
+// Add to existing GUIFactory:
 // Slider createSlider();
 ```
 
-Mọi factory hiện có (`WindowsFactory`, `MacOSFactory` và `LinuxFactory` nếu đã thêm) đều cần cài đặt `createSlider()` và một Concrete Product tương ứng. Với Java, nếu cập nhật `GUIFactory` mà bỏ sót bất kỳ lớp cài đặt nào, mã sẽ lỗi biên dịch. Đây là đánh đổi thường gặp: **thêm họ mới tương đối dễ, thêm loại sản phẩm mới cần sửa nhiều factory**.
+Every existing factory (`WindowsFactory`, `MacOSFactory`, and `LinuxFactory` if added) must implement `createSlider()` along with a corresponding Concrete Product. In Java, updating `GUIFactory` while missing any implementing class causes a compilation error. This is the common trade-off: **adding a new family is relatively easy, while adding a new product type requires modifying multiple factories**.
 
-## 7. Lưu ý khi áp dụng vào dự án thật
+## 7. Notes when applying in real projects
 
-| Tình huống | Cách xử lý |
+| Situation | How to handle |
 | --- | --- |
-| Dự án có nhiều họ UI hoặc nhiều bộ sản phẩm cần dùng đồng bộ. | Tạo interface cho từng loại sản phẩm và factory cho từng họ. |
-| Cần chọn giao diện theo cấu hình lúc chạy. | Chọn factory ở `Main`, bộ phận cấu hình hoặc nơi thiết lập phụ thuộc; truyền factory cho client qua constructor. |
-| Cần kiểm thử client độc lập với lớp nền tảng. | Truyền một `GUIFactory` giả lập trả về `Button`/`Checkbox` giả lập để ghi nhận các lời gọi `render`. |
-| Factory cài đặt nhầm sản phẩm khác họ. | Kiểm tra ánh xạ từng concrete factory; có thể bổ sung kiểm thử đảm bảo từng factory trả về đúng cặp sản phẩm. |
-| Chỉ có một loại sản phẩm và không có ý nghĩa phối hợp theo họ. | Xem xét dùng constructor trực tiếp hoặc Factory Method để tránh tạo thêm cấu trúc không cần thiết. |
-| Muốn thay đổi họ giao diện trong khi `Application` đang chạy. | Tạo một `Application` mới từ factory mới, hoặc thiết kế cơ chế thay thế lại các sản phẩm; vì ví dụ lưu sản phẩm từ constructor nên việc đổi biến factory bên ngoài không tự cập nhật UI đã tạo. |
+| The project has multiple UI families or product suites that must be used together consistently. | Create interfaces for each product type and a factory for each family. |
+| The UI needs to be selected from runtime configuration. | Choose the factory in `Main`, a configuration component, or dependency setup; pass the factory to the client via its constructor. |
+| The client needs to be tested independently of platform classes. | Pass a fake `GUIFactory` returning fake `Button`/`Checkbox` implementations to record `render` calls. |
+| A factory mistakenly constructs a product from a different family. | Verify the mappings in each concrete factory; add tests ensuring each factory returns the matching pair of products. |
+| There is only a single product type with no family coordination needed. | Consider using direct constructors or Factory Method to avoid unnecessary structural overhead. |
+| You want to switch UI families while `Application` is running. | Create a new `Application` from the new factory, or design a mechanism to replace the products; because this example stores products in the constructor, changing an external factory variable does not automatically update already-created UI components. |
 
-Không nên hiểu Abstract Factory là cách tự động tạo ra giao diện đẹp hoặc bảo đảm toàn bộ các quy tắc giao diện bằng hệ thống kiểu. Mẫu này giúp **tổ chức và kiểm soát điểm tạo sản phẩm liên quan**, còn tính đúng đắn của từng factory, vòng đời đối tượng và chất lượng UI vẫn do phần hiện thực quyết định.
+Abstract Factory should not be misunderstood as a way to automatically build attractive UIs or enforce all UI rules through the type system. The pattern helps **organize and control where related products are created**, while the correctness of each factory, object lifecycles, and UI quality still depend on the implementation.
 
-## 8. Tự kiểm tra hiểu biết
+## 8. Self-check exercises
 
-Hãy thử thực hiện ba thay đổi nhỏ trên ví dụ hoàn chỉnh:
+Try making three small changes to the complete example:
 
-1. Chạy `java Main windows` rồi `java Main macos`: xác nhận chỉ thay đổi factory được chọn nhưng `Application.renderSettings()` không đổi.
-2. Chuyển giá trị `checked` từ `true` sang `false`: kiểm tra cả hai kiểu `Checkbox` vẫn dùng đúng ký hiệu trạng thái của họ mình.
-3. Tạo `LinuxFactory` như phần mở rộng và thêm nhánh `linux` trong `Main`: kiểm tra nút và ô chọn cùng mang phong cách Linux.
+1. Run `java Main windows` and then `java Main macos`: confirm that only the selected factory changes while `Application.renderSettings()` stays unchanged.
+2. Change `checked` from `true` to `false`: verify that both `Checkbox` implementations still use their respective family's state symbols.
+3. Implement `LinuxFactory` as shown in the extension section and add a `linux` branch in `Main`: verify that both the button and checkbox use the Linux style.
 
-Khi hiểu được vì sao `Application` không cần biết `WindowsButton` hay `MacOSCheckbox`, cũng như vì sao một factory phải tạo **đầy đủ cặp `Button`–`Checkbox`**, bạn đã nắm được cách triển khai Abstract Factory trong Java cho bài toán nhiều họ sản phẩm tương thích.
+Once you understand why `Application` does not need to know `WindowsButton` or `MacOSCheckbox`, as well as why one factory must create **a complete `Button`–`Checkbox` pair**, you have grasped how to implement Abstract Factory in Java for problems involving multiple compatible product families.

@@ -1,83 +1,83 @@
-# Biểu diễn cùng một thuật toán bằng nhiều ngôn ngữ hoặc mô hình
+# Representing the Same Algorithm Across Multiple Languages or Models
 
-Một thuật toán không phải là một đoạn mã nguồn được viết bằng ngôn ngữ cụ thể. Nó là **phương pháp giải một lớp bài toán**, gồm các bước có quy tắc, điều kiện áp dụng và kết quả phải tạo ra. Cùng một phương pháp có thể được diễn đạt bằng lời, giả mã, lưu đồ, phương trình truy hồi, hệ chuyển trạng thái hoặc chương trình Python, JavaScript và C++. Cách biểu diễn thay đổi nhưng những thuộc tính cốt lõi của thuật toán cần được giữ nguyên.
+An algorithm is not a piece of source code written in a specific language. It is a **method for solving a class of problems**, consisting of well-defined steps, applicability conditions, and required outputs. The exact same method can be expressed in prose, pseudocode, flowcharts, recurrence equations, state-transition systems, or Python, JavaScript, and C++ programs. The representation changes, yet the core properties of the algorithm must remain intact.
 
-Trong chương **Nền tảng thuật toán**, ta sẽ dùng một bài toán tìm kiếm trên dãy đã sắp xếp làm ví dụ xuyên suốt, sau đó dùng thuật toán Euclid để so sánh mô hình lặp và đệ quy. Mục đích không chỉ là “dịch cú pháp”, mà là biết mô tả rõ **đầu vào, đầu ra, bất biến, tính dừng, điều kiện biên và chi phí tính toán**. Đây là kỹ năng kết nối logic toán học, cấu trúc dữ liệu và độ phức tạp với việc viết chương trình chạy trên những runtime, hệ điều hành và môi trường khác nhau.
+In the **Algorithm Foundations** chapter, we will use searching on a sorted sequence as a running example, then use Euclid's algorithm to compare iterative and recursive models. The goal is not merely "translating syntax," but learning to describe clearly **inputs, outputs, invariants, termination, boundary conditions, and computational cost**. This skill connects mathematical logic, data structures, and complexity to writing programs running across different runtimes, operating systems, and environments.
 
-## 1. Phân biệt bài toán, thuật toán, biểu diễn và chương trình
+## 1. Distinguishing Problem, Algorithm, Representation, and Program
 
-Bốn khái niệm thường được dùng lẫn nhau nhưng không đồng nghĩa:
+Four concepts are often used interchangeably yet are not synonymous:
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Bài toán** | Cần tính điều gì, trong miền đầu vào nào? | Tìm vị trí đầu tiên có giá trị không nhỏ hơn mục tiêu trong dãy đã sắp xếp |
-| **Thuật toán** | Dùng quy trình nào để giải? | Tìm kiếm nhị phân bằng cách thu hẹp khoảng ứng viên |
-| **Biểu diễn thuật toán** | Mô tả quy trình ấy theo ký pháp nào? | Giả mã, lưu đồ, phương trình, trạng thái chuyển |
-| **Chương trình hiện thực** | Quy trình được chạy trên nền tảng nào và xử lý dữ liệu cụ thể ra sao? | Hàm Python, JavaScript, C++ dùng mảng và các phép gán |
+| **Problem** | What must be computed, on which input domain? | Find the first position with value ≥ target in a sorted sequence |
+| **Algorithm** | Which procedure solves it? | Binary search by narrowing a candidate interval |
+| **Algorithm representation** | In what notation is that procedure described? | Pseudocode, flowchart, equations, state transitions |
+| **Program implementation** | On what platform does it run and how is concrete data handled? | Python, JavaScript, C++ function using arrays and assignments |
 
-Một **đặc tả** phải nói chính xác kết quả cần có. Từ đặc tả, ta có thể chọn nhiều thuật toán đúng. Từ một thuật toán, ta có thể viết nhiều bản hiện thực. Và một bản hiện thực có thể có những chi tiết kỹ thuật không xuất hiện trong thuật toán trừu tượng: kiểm tra kiểu, bộ nhớ, ngoại lệ, mã hóa, phạm vi số nguyên hoặc cách đọc dữ liệu.
+A **specification** must state precisely the required result. From a specification, we may choose multiple valid algorithms. From one algorithm, we may write multiple implementations. And an implementation may include technical details absent from the abstract algorithm: type checking, memory, exceptions, encoding, integer ranges, or how data is read.
 
-Ví dụ, cả quét tuyến tính và tìm kiếm nhị phân đều có thể trả cùng chỉ số cần tìm. Chúng **giải cùng bài toán**, nhưng không phải là “cùng một thuật toán” theo nghĩa cùng phương pháp: số phần tử được kiểm tra và cấu trúc các bước khác nhau. Trong khi đó, hai hàm tìm kiếm nhị phân có cùng quy tắc cập nhật khoảng tìm kiếm, chỉ khác cách viết vòng lặp, có thể xem là hai hiện thực của cùng một thuật toán.
+For example, both linear scan and binary search can return the same target index. They **solve the same problem**, yet are not "the same algorithm" in the sense of the same method: the number of inspected elements and step structure differ. Meanwhile, two binary search functions sharing the same interval-update rules and differing only in loop syntax can be viewed as two implementations of the same algorithm.
 
-### 1.1. Có nhiều mức độ “giống nhau”
+### 1.1. Multiple Levels of "Sameness"
 
-Khi nói hai chương trình tương đương, phải làm rõ tiêu chí:
+When saying two programs are equivalent, clarify the criterion:
 
-1. **Tương đương kết quả:** Với mọi đầu vào hợp lệ, chúng cho cùng đầu ra theo đặc tả.
-2. **Tương đương hành vi quan sát được:** Ngoài đầu ra, chúng có cùng hành vi quan trọng như ngoại lệ, cập nhật dữ liệu, tác dụng phụ, thứ tự trả kết quả hoặc giao thức tương tác.
-3. **Tương đương cách tính ở mức trừu tượng:** Chúng thực hiện cùng ý tưởng thuật toán, dù chia bước khác nhau.
-4. **Tương đương chi phí:** Chúng có cùng độ phức tạp theo mô hình đã chọn; điều này **không bắt buộc** từ ba điều trên.
+1. **Output equivalence:** For all valid inputs, they produce the same output per specification.
+2. **Observable behavior equivalence:** Beyond output, they share important behavior such as exceptions, data mutations, side effects, return order, or interaction protocol.
+3. **Abstract computational equivalence:** They implement the same algorithmic idea, even if split into different micro-steps.
+4. **Cost equivalence:** They share the same complexity under the chosen model; this is **not automatically implied** by the first three.
 
-Hai chương trình cùng trả 42 trên một ví dụ chưa chứng minh chúng tương đương cho mọi đầu vào. Hai chương trình cùng độ phức tạp \(O(\log n)\) cũng chưa chứng minh chúng tính cùng hàm. Và hai hiện thực cùng một thuật toán có thể khác mức dùng RAM, chi phí gọi hàm, tối ưu compiler hoặc độ trễ trên máy thực.
+Two programs both returning 42 on one example do not prove equivalence on all inputs. Two programs both having \(O(\log n)\) complexity do not prove they compute the same function. And two implementations of the same algorithm can differ in RAM usage, function-call overhead, compiler optimization, or real-machine latency.
 
-### 1.2. Thứ cần giữ khi đổi ngôn ngữ biểu diễn
+### 1.2. What Must Be Preserved When Changing Representation Language
 
-Một bản chuyển thể đáng tin cậy phải thống nhất:
+A faithful translation must agree on:
 
-- **Miền đầu vào và tiền điều kiện:** Dữ liệu thuộc kiểu nào, có được rỗng, có cần sắp xếp hay không?
-- **Đầu ra và hậu điều kiện:** Kết quả là giá trị, chỉ số, tập kết quả hay lỗi? Chỉ số bắt đầu từ 0 hay 1?
-- **Quy tắc quyết định:** Nhánh điều kiện nào dẫn tới bước nào?
-- **Trạng thái và cập nhật:** Biến nào đại diện cho thông tin gì; khi nào thay đổi?
-- **Tính dừng:** Trong những điều kiện nào vòng lặp/đệ quy chấm dứt?
-- **Bất biến:** Điều gì phải được bảo toàn qua mọi bước?
-- **Giới hạn thực thi:** Số nguyên, bộ nhớ, stack, cách so sánh, xử lý lỗi và thư viện nền tảng.
+- **Input domain and preconditions:** What data types, can it be empty, must it be sorted?
+- **Output and postconditions:** Is the result a value, index, result set, or error? Are indices 0-based or 1-based?
+- **Decision rules:** Which conditional branch leads to which step?
+- **State and updates:** Which variables represent what information; when do they change?
+- **Termination:** Under what conditions does the loop/recursion end?
+- **Invariants:** What must be preserved across every step?
+- **Execution limits:** Integers, memory, stack, comparison semantics, error handling, and underlying libraries.
 
-Nếu đổi ngôn ngữ mà làm thay đổi một yếu tố trên, bản mới có thể không còn tương đương.
+If changing languages alters any of the above, the new version may no longer be equivalent.
 
-## 2. Bài toán xuyên suốt: tìm vị trí đầu tiên không nhỏ hơn mục tiêu
+## 2. Running Problem: Finding the First Position Not Less Than Target
 
-Cho dãy số nguyên \(A=[a_0,a_1,\ldots,a_{n-1}]\) được sắp xếp **không giảm**:
+Given an integer sequence \(A=[a_0,a_1,\ldots,a_{n-1}]\) sorted in **non-decreasing** order:
 
 \[
 a_0\leq a_1\leq\cdots\leq a_{n-1}.
 \]
 
-Cho số nguyên mục tiêu \(x\). Hãy tìm chỉ số nhỏ nhất \(i\) sao cho \(a_i\geq x\). Nếu không có phần tử thỏa, trả về \(n\). Phần tử được đánh số từ 0.
+Given a target integer \(x\). Find the smallest index \(i\) such that \(a_i\geq x\). If no element satisfies this, return \(n\). Elements are 0-indexed.
 
-Có thể viết ngắn gọn:
+Written concisely:
 
 \[
 \operatorname{lowerBound}(A,x)
 =\min\bigl(\{i\mid 0\leq i<n,\ a_i\geq x\}\cup\{n\}\bigr).
 \]
 
-Đây là quy ước quen thuộc của **lower bound**. Nó khác câu hỏi “x xuất hiện ở đâu?”: lower bound trả về vị trí **có thể chèn x vào trước** mà vẫn giữ thứ tự không giảm, ngay cả khi x không có trong dãy.
+This is the standard **lower bound** convention. It differs from "where does `x` appear?": lower bound returns the position **where `x` can be inserted before** while maintaining non-decreasing order, even when `x` is absent from the sequence.
 
-### 2.1. Các trường hợp cần phân biệt
+### 2.1. Cases to Distinguish
 
-| Dãy A | x | Kết quả | Giải thích |
+| Sequence A | x | Result | Explanation |
 | --- | ---: | ---: | --- |
-| [] | 4 | 0 | Dãy rỗng, \(n=0\) |
-| [2, 4, 4, 7] | 4 | 1 | Lấy vị trí đầu tiên trong hai số 4 |
-| [2, 4, 4, 7] | 5 | 3 | Vị trí số 7, phần tử đầu tiên \(\geq5\) |
-| [2, 4, 4, 7] | 1 | 0 | Mọi phần tử đều \(\geq1\) |
-| [2, 4, 4, 7] | 9 | 4 | Không có phần tử \(\geq9\), trả \(n=4\) |
-| [3, 3, 3] | 3 | 0 | Luôn lấy chỉ số nhỏ nhất |
-| [3, 3, 3] | 4 | 3 | Tất cả đều nhỏ hơn mục tiêu |
+| [] | 4 | 0 | Empty sequence, \(n=0\) |
+| [2, 4, 4, 7] | 4 | 1 | Takes first position of the two 4s |
+| [2, 4, 4, 7] | 5 | 3 | Position of 7, first element \(\geq5\) |
+| [2, 4, 4, 7] | 1 | 0 | Every element is \(\geq1\) |
+| [2, 4, 4, 7] | 9 | 4 | No element \(\geq9\), returns \(n=4\) |
+| [3, 3, 3] | 3 | 0 | Always takes smallest index |
+| [3, 3, 3] | 4 | 3 | All elements are smaller than target |
 
-**Tiền điều kiện:** A là dãy chỉ số được từ 0 đến \(n-1\), mỗi phần tử so sánh được với x theo cùng quan hệ thứ tự toàn phần, dãy không giảm và không bị sửa trong quá trình tìm kiếm. Trong ví dụ ta giới hạn là số nguyên, tránh những trường hợp như NaN hoặc các đối tượng có bộ so sánh không nhất quán.
+**Preconditions:** `A` is an indexable sequence from 0 to \(n-1\), each element is comparable with `x` under the same total order, the sequence is non-decreasing and not mutated during search. In the example we restrict to integers, avoiding cases such as `NaN` or objects with inconsistent comparators.
 
-**Hậu điều kiện:** Trả một chỉ số \(i\) thỏa \(0\leq i\leq n\), với:
+**Postcondition:** Returns an index \(i\) satisfying \(0\leq i\leq n\), with:
 
 \[
 \left(\forall j<i,\ a_j<x\right)
@@ -85,29 +85,29 @@ Có thể viết ngắn gọn:
 \left(\forall j,\ i\leq j<n\Rightarrow a_j\geq x\right).
 \]
 
-Các lượng từ trên khoảng rỗng được coi là đúng. Vì vậy đặc tả cũng bao phủ \(i=0\) và \(i=n\) mà không cần xử lý ngoại lệ toán học.
+Quantifiers over empty ranges are considered true. Thus the specification naturally covers \(i=0\) and \(i=n\) without mathematical special cases.
 
-### 2.2. Vì sao chọn tìm kiếm nhị phân?
+### 2.2. Why Choose Binary Search?
 
-Ta có thể quét từ đầu, gặp giá trị đầu tiên \(\geq x\) thì trả chỉ số. Đó là một thuật toán đơn giản có thời gian \(O(n)\) trong trường hợp xấu.
+We could scan from the start and return the index upon seeing the first value \(\geq x\). That is a simple algorithm taking \(O(n)\) worst-case time.
 
-Vì A đã được sắp xếp, có thể làm ít bước hơn: chọn phần tử giữa và bỏ **một nửa khoảng ứng viên** sau mỗi lần so sánh. Đây là ý tưởng tìm kiếm nhị phân, có thời gian \(O(\log(n+1))\), bộ nhớ phụ \(O(1)\) với bản vòng lặp. Điều quan trọng là thuật toán khai thác **tiền điều kiện dãy đã sắp xếp**. Nếu A không được sắp xếp, việc loại nửa khoảng không còn căn cứ.
+Since `A` is sorted, fewer steps suffice: inspect the middle element and discard **half the candidate interval** after each comparison. This is the binary search idea, taking \(O(\log(n+1))\) time and \(O(1)\) auxiliary space in iterative form. Crucially, the algorithm exploits the **sorted-sequence precondition**. If `A` is unsorted, discarding half the interval has no justification.
 
-## 3. Biểu diễn bằng lời và giả mã
+## 3. Representation in Prose and Pseudocode
 
-### 3.1. Diễn đạt bằng ngôn ngữ tự nhiên
+### 3.1. Natural-Language Description
 
-Khởi tạo hai biên: biên trái bằng 0, biên phải bằng số phần tử. Khoảng chỉ số còn có thể là kết quả được biểu diễn bằng đoạn nửa mở \([lo,hi)\), nhưng biên phải \(hi\) cũng được phép nhận giá trị \(n\), đại diện vị trí chèn cuối.
+Initialize two bounds: left bound to 0, right bound to element count. The interval of indices that could still be the answer is represented as the half-open interval \([lo,hi)\), though right bound `hi` may take value `n`, representing the trailing insertion position.
 
-Khi biên trái nhỏ hơn biên phải, lấy chỉ số ở giữa khoảng. Nếu phần tử tại chỉ số giữa **nhỏ hơn** mục tiêu, mọi chỉ số từ biên trái đến chỉ số giữa đều quá nhỏ; dời biên trái sang sau chỉ số giữa. Ngược lại, phần tử giữa đã đủ lớn, nên giữ nó và các vị trí bên trái làm ứng viên; dời biên phải về chỉ số giữa. Khi hai biên gặp nhau, trả biên trái.
+While the left bound is less than the right bound, take the middle index of the interval. If the element at the middle index is **less than** the target, all indices from left bound through middle index are too small; move left bound just past middle index. Otherwise, the middle element is already large enough, so keep it and positions to its left as candidates; move right bound to middle index. When the two bounds meet, return the left bound.
 
-Diễn đạt bằng lời giúp hiểu ý tưởng, nhưng có thể mơ hồ ở những cụm như “lấy giữa”, “bỏ nửa phải” hoặc “giữ phần tử giữa”. **Giả mã** giúp chốt điều kiện và quy tắc gán mà không bị ràng buộc cú pháp của một ngôn ngữ cụ thể.
+Prose helps convey the idea, yet can be vague in phrases like "take the middle," "discard right half," or "keep middle element." **Pseudocode** locks down conditions and assignment rules without being tied to a specific language's syntax.
 
-### 3.2. Giả mã thống nhất
+### 3.2. Unified Pseudocode
 
 ~~~text
-THUẬT TOÁN LOWER_BOUND(A, x)
-    # Tiền điều kiện: A có n phần tử và sắp xếp không giảm.
+ALGORITHM LOWER_BOUND(A, x)
+    # Precondition: A has n elements and is sorted non-decreasingly.
     n <- LENGTH(A)
     lo <- 0
     hi <- n
@@ -125,31 +125,31 @@ THUẬT TOÁN LOWER_BOUND(A, x)
     RETURN lo
 ~~~
 
-Một số lựa chọn **có chủ đích**:
+Several **deliberate** choices:
 
-- Khoảng tìm kiếm dùng hai biên \(lo,hi\), với biên phải **loại trừ** (half-open interval).
-- Điều kiện vòng lặp là \(lo<hi\), không phải \(lo\leq hi\).
-- Nếu \(A[mid]=x\), ta chọn nhánh **hi = mid**, không trả mid ngay. Vì có thể còn bản sao x ở bên trái.
-- Mid là \(lo+\lfloor(hi-lo)/2\rfloor\); cách này giảm rủi ro tràn cộng hai chỉ số trong các ngôn ngữ có số nguyên cố định.
-- Trả \(lo\), có thể bằng \(n\); không giả định luôn tìm được phần tử.
+- Search interval uses two bounds \(lo,hi\), with right bound **exclusive** (half-open interval).
+- Loop condition is \(lo<hi\), not \(lo\leq hi\).
+- If \(A[mid]=x\), we take branch **hi = mid**, rather than returning `mid` immediately, because earlier duplicates of `x` might exist to the left.
+- `mid` is \(lo+\lfloor(hi-lo)/2\rfloor\); this reduces overflow risk from adding two indices in languages with fixed-width integers.
+- Returns `lo`, which can equal `n`; does not assume the element is always found.
 
-Các chi tiết đó thuộc **thuật toán**, không chỉ cách trình bày.
+Those details belong to the **algorithm**, not merely presentation style.
 
-## 4. Biểu diễn bằng lưu đồ quyết định
+## 4. Representation as a Decision Flowchart
 
-Cùng các bước có thể được chuyển thành lưu đồ để làm rõ vòng lặp và nhánh rẽ. Một sơ đồ tóm lược:
+The same steps can be drawn as a flowchart to clarify loops and branches. A compact diagram:
 
 ~~~text
               +---------------------+
-              | Bắt đầu, lo=0, hi=n |
+              | Start, lo=0, hi=n   |
               +----------+----------+
                          |
                          v
                   +-------------+
                   | lo < hi ?   |
                   +------+------+ 
-                   có     | không
-                    |     +-----------------> Trả lo và kết thúc
+                   yes    | no
+                    |     +-----------------> Return lo and exit
                     v
              mid = lo + floor((hi-lo)/2)
                     |
@@ -157,43 +157,43 @@ Cùng các bước có thể được chuyển thành lưu đồ để làm rõ 
              +--------------+
              | A[mid] < x ? |
              +------+-------+
-               có   | không
+               yes  | no
                 |   |
                 v   v
          lo=mid+1   hi=mid
                 |   |
                 +---+
                   |
-                  +--------------------> Kiểm tra lo < hi
+                  +--------------------> Check lo < hi
 ~~~
 
-Lưu đồ nhấn mạnh các điều kiện và sự quay lại vòng lặp; giả mã tiện hơn để đọc cấu trúc dữ liệu, công thức và các bước thực thi chi tiết. Nếu lưu đồ bỏ mất nhánh bằng nhau hoặc ghi \(hi=mid-1\), nó có thể đã **biểu diễn thuật toán khác** và trả sai khi dãy có phần tử trùng.
+Flowcharts emphasize conditions and loop-back paths; pseudocode is handier for reading data structures, formulas, and detailed execution steps. If a flowchart omits the equality branch or writes \(hi=mid-1\), it may already be **representing a different algorithm** that fails when the sequence has duplicate elements.
 
-### 4.1. Kiểm tra sơ đồ bằng ví dụ
+### 4.1. Verifying the Diagram with an Example
 
-Lấy \(A=[2,4,4,7]\), \(x=4\).
+Take \(A=[2,4,4,7]\), \(x=4\).
 
-| Lượt | lo | hi | mid | A[mid] | Nhánh và khoảng mới |
+| Pass | lo | hi | mid | A[mid] | Branch and New Interval |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Bắt đầu | 0 | 4 | — | — | \([0,4)\) |
+| Start | 0 | 4 | — | — | \([0,4)\) |
 | 1 | 0 | 4 | 2 | 4 | hi = 2, \([0,2)\) |
 | 2 | 0 | 2 | 1 | 4 | hi = 1, \([0,1)\) |
 | 3 | 0 | 1 | 0 | 2 | lo = 1, \([1,1)\) |
 
-Sau lượt 3, \(lo=hi=1\); trả 1. Nếu thay bằng tìm kiếm nhị phân “thấy 4 là trả ngay”, ta có thể trả 2, trái đặc tả “vị trí đầu tiên”.
+After pass 3, \(lo=hi=1\); returns 1. Replacing it with binary search that "returns immediately upon seeing 4" might return 2, violating the "first position" specification.
 
-Vết thực thi giúp đối chiếu **giả mã, lưu đồ và chương trình** ở cùng những điểm ra quyết định.
+Execution traces help cross-check **pseudocode, flowchart, and program** at the exact same decision points.
 
-## 5. Biểu diễn bằng chương trình Python
+## 5. Representation as a Python Program
 
-Python gần với giả mã, thuận tiện cho việc học bước chuyển. Dưới đây là bản vòng lặp bám sát từng biến của thuật toán:
+Python stays close to pseudocode, convenient for studying the translation step. Below is an iterative version tracking every variable of the algorithm:
 
 ~~~python
 from collections.abc import Sequence
 
 
 def lower_bound(a: Sequence[int], x: int) -> int:
-    """Chỉ số đầu tiên i có a[i] >= x, hoặc len(a)."""
+    """First index i with a[i] >= x, or len(a)."""
     lo = 0
     hi = len(a)
 
@@ -215,11 +215,11 @@ assert lower_bound([2, 4, 4, 7], 9) == 4
 assert lower_bound([3, 3, 3], 3) == 0
 ~~~
 
-Dữ liệu đầu vào được **giả định đã sắp xếp**; hàm không tự kiểm tra tiền điều kiện đó. Kiểu chú thích Sequence[int] diễn đạt ý định về loại dữ liệu, không tự ép Python kiểm tra tính sắp xếp hoặc kiểu từng phần tử khi chạy.
+Inputs are **assumed sorted**; the function does not verify that precondition itself. Type annotation `Sequence[int]` communicates intended data types without forcing Python to verify sortedness or element types at runtime.
 
-Một phần tử tại chỉ số mid chỉ được đọc khi \(lo<hi\). Với \(0\leq lo<hi\leq n\), ta có \(lo\leq mid<hi\leq n\), nên mid là chỉ số hợp lệ, kể cả khi hi bằng n. Dãy rỗng có lo=hi=0 nên không vào vòng lặp và không truy cập phần tử.
+An element at index `mid` is read only when \(lo<hi\). With \(0\leq lo<hi\leq n\), we have \(lo\leq mid<hi\leq n\), so `mid` is a valid index even when `hi` equals `n`. An empty sequence has `lo=hi=0`, never entering the loop and never accessing any element.
 
-**Thư viện chuẩn tương đương:** Python cung cấp bisect_left cho dãy đã sắp xếp:
+**Standard library equivalent:** Python provides `bisect_left` for sorted sequences:
 
 ~~~python
 from bisect import bisect_left
@@ -228,11 +228,11 @@ a = [2, 4, 4, 7]
 assert bisect_left(a, 4) == lower_bound(a, 4) == 1
 ~~~
 
-Hàm thư viện không tự làm cho một danh sách chưa sắp xếp trở thành hợp lệ, và không nên dùng trên một dãy bị sửa đồng thời khi đang tìm. Khi giải bài toán thực tế, dùng thư viện đã được kiểm thử thường là lựa chọn tốt, nhưng hiểu thuật toán vẫn quan trọng để xác định đúng tiền điều kiện, vị trí chèn và trường hợp trùng lặp.
+The library function does not make an unsorted list valid, and must not be used on a sequence mutated concurrently during search. When solving real problems, using a tested library is usually the right choice, yet understanding the algorithm remains vital for getting preconditions, insertion positions, and duplicate cases right.
 
-## 6. Biểu diễn bằng JavaScript: cùng quy tắc, khác ngữ nghĩa số
+## 6. Representation in JavaScript: Same Rules, Different Numeric Semantics
 
-Một hiện thực tương ứng trong JavaScript:
+A corresponding implementation in JavaScript:
 
 ~~~javascript
 function lowerBound(a, x) {
@@ -259,36 +259,36 @@ console.assert(lowerBound([2, 4, 4, 7], 9) === 4);
 console.assert(lowerBound([3, 3, 3], 3) === 0);
 ~~~
 
-Có thể lập bảng đối chiếu trực tiếp:
+We can map them side by side:
 
-| Vai trò thuật toán | Giả mã | Python | JavaScript |
+| Algorithmic Role | Pseudocode | Python | JavaScript |
 | --- | --- | --- | --- |
-| Độ dài dãy | LENGTH(A) | len(a) | a.length |
-| Khởi tạo | lo = 0, hi = n | lo = 0; hi = len(a) | let lo = 0; let hi = a.length |
-| Điều kiện lặp | lo < hi | while lo < hi: | while (lo < hi) |
-| Làm tròn xuống | FLOOR(...) | // 2 | Math.floor(... / 2) |
-| So sánh | A[mid] < x | a[mid] < x | a[mid] < x |
-| Thu hẹp trái | lo = mid + 1 | lo = mid + 1 | lo = mid + 1 |
-| Thu hẹp phải | hi = mid | hi = mid | hi = mid |
-| Đầu ra | RETURN lo | return lo | return lo |
+| Sequence length | LENGTH(A) | len(a) | a.length |
+| Initialization | lo = 0, hi = n | lo = 0; hi = len(a) | let lo = 0; let hi = a.length |
+| Loop condition | lo < hi | while lo < hi: | while (lo < hi) |
+| Floor division | FLOOR(...) | // 2 | Math.floor(... / 2) |
+| Comparison | A[mid] < x | a[mid] < x | a[mid] < x |
+| Narrow left | lo = mid + 1 | lo = mid + 1 | lo = mid + 1 |
+| Narrow right | hi = mid | hi = mid | hi = mid |
+| Output | RETURN lo | return lo | return lo |
 
-Đây là các **thay đổi cú pháp và phép toán thư viện**; cách cập nhật khoảng ứng viên giữ nguyên.
+These are **syntactic and library-operation translations**; candidate-interval update rules stay unchanged.
 
-### 6.1. Khác biệt quan trọng về số
+### 6.1. Important Differences in Numbers
 
-Python có số nguyên chính xác tùy ý trong phạm vi bộ nhớ cho phép. JavaScript dùng kiểu Number theo số thực dấu phẩy động nhị phân 64 bit; các giá trị nguyên được biểu diễn chính xác trong khoảng số nguyên an toàn từ \(-(2^{53}-1)\) tới \(2^{53}-1\). Nếu ứng dụng cần so sánh các mã số nguyên vượt miền này, Number có thể làm mất độ chính xác. JavaScript còn có BigInt, nhưng không thể trộn BigInt với Number trong nhiều phép toán số học.
+Python has arbitrary-precision integers within available memory. JavaScript's `Number` type uses 64-bit binary floating point; integers are represented exactly in the safe-integer range from \(-(2^{53}-1)\) to \(2^{53}-1\). If an application compares integer codes beyond that range, `Number` can lose precision. JavaScript also has `BigInt`, yet `BigInt` cannot be mixed with `Number` in many arithmetic operations.
 
-Đoạn code trên giữ ý định của thuật toán trong **miền đầu vào thích hợp**: mảng không đổi trong lúc tìm; các giá trị là số nguyên hữu hạn, so sánh nhất quán, không chứa NaN; chỉ số mảng nằm trong phạm vi Number biểu diễn chính xác. Không nên nói “cùng cú pháp so sánh là chắc chắn cùng kết quả” trên mọi giá trị của mọi kiểu.
+The code above preserves algorithmic intent within **an appropriate input domain**: array immutable during search; values are finite integers, consistently comparable, free of `NaN`; array indices within exact `Number` range. Never claim "identical comparison syntax guarantees identical results" across all values of all types.
 
-**Không dùng phép dịch bit để tính mid một cách máy móc.** Trong JavaScript, các phép toán bit trên Number thường chuyển toán hạng sang số nguyên 32 bit; biểu thức như dịch phải có thể gây lỗi đối với chỉ số lớn. Math.floor trên phép chia thể hiện đúng phép lấy phần nguyên trong miền chỉ số đang xét.
+**Do not mechanically use bit shifts to compute `mid`.** In JavaScript, bitwise operators on `Number` typically convert operands to 32-bit integers; expressions like right-shift can fail on large indices. `Math.floor` on division accurately expresses floor division in the index domain considered.
 
-### 6.2. Giữ nguyên hợp đồng lỗi
+### 6.2. Preserving Error Contracts
 
-Bản Python và JavaScript ở trên đều **không tự xác thực đầu vào**, để tập trung vào thuật toán. Nếu một API thực tế yêu cầu từ chối mảng chưa sắp xếp, giá trị null, NaN hoặc phần tử không phải số, cần thiết kế tầng kiểm tra rõ ràng. Python có thể ném TypeError khi so sánh kiểu không tương thích; JavaScript có thể ép kiểu ngầm. Vì vậy, “cùng thuật toán” không đủ để tuyên bố “cùng hành vi lỗi” nếu không bổ sung một hợp đồng đầu vào chung và kiểm thử.
+Neither the Python nor JavaScript version above **validates inputs itself**, to keep focus on the algorithm. If a production API requires rejecting unsorted arrays, `null`, `NaN`, or non-numeric items, an explicit validation layer must be designed. Python may raise `TypeError` when comparing incompatible types; JavaScript may perform implicit coercion. Hence, "same algorithm" is not enough to claim "same error behavior" without adding a shared input contract and tests.
 
-## 7. Biểu diễn bằng C++: chỉ số, kiểu và biên bộ nhớ
+## 7. Representation in C++: Indices, Types, and Memory Boundaries
 
-C++ cũng diễn đạt cùng quy tắc nhưng yêu cầu quan tâm rõ hơn tới kiểu chỉ số và giới hạn vùng nhớ:
+C++ expresses the same rules while requiring explicit attention to index types and memory bounds:
 
 ~~~cpp
 #include <cstddef>
@@ -315,15 +315,15 @@ std::size_t lower_bound_index(
 }
 ~~~
 
-Trong mã này:
+In this code:
 
-- std::size_t là kiểu số nguyên không dấu phù hợp để chứa kích thước đối tượng.
-- Vector được truyền qua tham chiếu const, ngăn hàm chỉnh sửa nội dung qua tham chiếu đó (không tự giải quyết việc luồng khác sửa dữ liệu đồng thời).
-- Dùng lo + (hi - lo) / 2 tránh phép cộng lo + hi có thể tràn.
-- Vì \(0\leq lo\leq hi\), phép trừ trên kiểu không dấu không bị âm trong trạng thái hợp lệ.
-- Trả a.size() biểu thị “không có vị trí đáp ứng”, khác với quy ước trả -1 của một số API tìm kiếm.
+- `std::size_t` is an unsigned integer type suited for object sizes.
+- The vector is passed by `const` reference, preventing the function from modifying contents through that reference (does not by itself solve concurrent modification by another thread).
+- Using `lo + (hi - lo) / 2` avoids `lo + hi` potentially overflowing.
+- Since \(0\leq lo\leq hi\), unsigned subtraction never goes negative in valid states.
+- Returning `a.size()` indicates "no qualifying position," differing from the `-1` convention of some search APIs.
 
-Thư viện C++ có std::lower_bound:
+The C++ standard library provides `std::lower_bound`:
 
 ~~~cpp
 #include <algorithm>
@@ -333,80 +333,80 @@ Thư viện C++ có std::lower_bound:
 std::vector<long long> a{2, 4, 4, 7};
 auto it = std::lower_bound(a.begin(), a.end(), 4LL);
 std::size_t index = static_cast<std::size_t>(it - a.begin());
-// index bằng 1
+// index equals 1
 ~~~
 
-Thư viện trả một **iterator** chứ không trực tiếp trả số chỉ mục; phép trừ iterator chỉ dùng được với loại iterator thích hợp như iterator của vector. Với container khác, cách lấy khoảng cách và chi phí thao tác có thể thay đổi. Không được suy rằng mọi iterator cho truy cập ngẫu nhiên hoặc mọi phép trừ iterator đều là \(O(1)\).
+The library returns an **iterator** rather than an integer index directly; iterator subtraction works only for appropriate iterator categories such as `vector` iterators. For other containers, distance calculation and operation cost can differ. Never assume all iterators provide random access or all iterator subtractions are \(O(1)\).
 
-Đối chiếu C++ với Python/JavaScript cần đặc biệt lưu ý:
+Comparing C++ against Python/JavaScript demands special care:
 
-- **Kiểu số:** long long có miền hữu hạn, còn int của Python không có một ngưỡng cố định như vậy.
-- **Chỉ số:** size_t không dấu; phép biến đổi hi - 1 khi hi = 0 sẽ tạo kết quả ngoài ý định.
-- **Tiền điều kiện:** std::lower_bound cũng yêu cầu dãy được phân hoạch phù hợp với điều kiện so sánh đối với giá trị đang tìm; dãy tăng dần là tiền điều kiện đơn giản, an toàn trong bài học.
-- **Trạng thái thay đổi:** Khi có đa luồng, việc đọc và ghi vector không đồng bộ có thể gây data race và các hậu quả nghiêm trọng, không chỉ “đôi lúc tìm sai”.
+- **Numeric types:** `long long` has a finite range, while Python `int` has no such fixed ceiling.
+- **Indices:** `size_t` is unsigned; evaluating `hi - 1` when `hi = 0` produces unintended wraparound.
+- **Preconditions:** `std::lower_bound` likewise requires the range to be partitioned with respect to the search comparison condition; ascending sort is a simple, safe precondition in this lesson.
+- **Mutable state:** Under multithreading, unsynchronized reading and writing of a vector causes data races and severe consequences, not merely "occasionally wrong searches."
 
-### 7.1. Bảng các phiên bản
+### 7.1. Comparison of Versions
 
-| Đặc điểm | Python | JavaScript | C++ |
+| Aspect | Python | JavaScript | C++ |
 | --- | --- | --- | --- |
-| Biến lo, hi | int | Number | std::size_t |
-| Chia lấy phần nguyên của hiệu không âm | // | Math.floor(... / 2) | / trên số nguyên |
-| Truy cập phần tử | a[mid] | a[mid] | a[mid] |
-| Không sửa dãy | Theo hợp đồng của hàm | Theo hợp đồng của hàm | const reference bảo vệ qua tham chiếu |
-| Hàm thư viện liên quan | bisect_left | Không có một hàm mảng chuẩn trực tiếp tương đương trong mọi runtime JS | std::lower_bound |
-| Điểm cần kiểm tra | Kiểu dữ liệu thực tế, tính sắp xếp | Number, NaN, ép kiểu, giới hạn số nguyên | Tràn số, chỉ số không dấu, iterator, lifetime |
-| Độ phức tạp của bản vòng lặp | \(O(\log(n+1))\), \(O(1)\) phụ | \(O(\log(n+1))\), \(O(1)\) phụ | \(O(\log(n+1))\), \(O(1)\) phụ |
+| Variables `lo, hi` | `int` | `Number` | `std::size_t` |
+| Non-negative difference integer division | `//` | `Math.floor(... / 2)` | `/` on integers |
+| Element access | `a[mid]` | `a[mid]` | `a[mid]` |
+| Non-mutation | By function contract | By function contract | `const` reference protects via reference |
+| Related library function | `bisect_left` | No direct standard array equivalent across all JS runtimes | `std::lower_bound` |
+| Points to verify | Runtime data types, sortedness | `Number`, `NaN`, type coercion, integer bounds | Overflow, unsigned indices, iterators, lifetime |
+| Iterative version complexity | \(O(\log(n+1))\), \(O(1)\) aux | \(O(\log(n+1))\), \(O(1)\) aux | \(O(\log(n+1))\), \(O(1)\) aux |
 
-Các độ phức tạp trên xét **mô hình mỗi lần truy cập và so sánh có chi phí hằng số**, với dãy hỗ trợ truy cập ngẫu nhiên. Một kiểu so sánh rất đắt hoặc dữ liệu được lưu trên đĩa/mạng có thể làm thời gian thực tế khác đáng kể.
+These complexities assume **a model where each access and comparison has constant cost**, on a random-access sequence. A very expensive comparison or data stored on disk/network can make real-world time differ dramatically.
 
-## 8. Diễn đạt cùng thuật toán bằng hệ chuyển trạng thái
+## 8. Expressing the Same Algorithm as a State-Transition System
 
-Giả mã và code mô tả “làm thế nào”, còn **hệ chuyển trạng thái** cho phép viết các bước như quan hệ toán học. Với A và x cố định, trạng thái có thể là:
+Pseudocode and code describe "how," while a **state-transition system** writes steps as mathematical relations. With `A` and `x` fixed, the state can be:
 
 \[
 s=(lo,hi),
 \quad 0\leq lo\leq hi\leq n.
 \]
 
-Trạng thái đầu \(s_0=(0,n)\). Đặt:
+Initial state \(s_0=(0,n)\). Let:
 
 \[
 m=lo+\left\lfloor\frac{hi-lo}{2}\right\rfloor.
 \]
 
-Quy tắc chuyển trong khi \(lo<hi\):
+Transition rule while \(lo<hi\):
 
 \[
 (lo,hi)\longrightarrow
 \begin{cases}
-(m+1,hi),&\text{nếu }a_m<x,\\
-(lo,m),&\text{nếu }a_m\geq x.
+(m+1,hi),&\text{if }a_m<x,\\
+(lo,m),&\text{if }a_m\geq x.
 \end{cases}
 \]
 
-Nếu \(lo=hi\), trạng thái kết thúc và kết quả là \(lo\). Với tập đầu vào thỏa tiền điều kiện, mỗi trạng thái đang lặp có **đúng một** trạng thái tiếp theo. Hệ này là một mô hình **tất định** ở mức trừu tượng đang xét.
+If \(lo=hi\), it is a terminal state and the result is \(lo\). On inputs satisfying the precondition, every looping state has **exactly one** next state. This system is a **deterministic** model at the chosen abstraction level.
 
-### 8.1. Giữ nguyên các bước cốt lõi, bỏ bớt cú pháp
+### 8.1. Keeping Core Steps, Dropping Syntax
 
-Mô hình chuyển trạng thái không nhắc đến dấu hai chấm của Python, dấu ngoặc nhọn của JavaScript/C++, kích thước biến hoặc cách thực thi while. Nó chỉ giữ:
+The state-transition model never mentions Python colons, JavaScript/C++ braces, variable sizes, or `while` mechanics. It preserves only:
 
-1. Hai biên ứng viên.
-2. Chỉ số giữa được tính theo quy tắc xác định.
-3. Một phép so sánh.
-4. Một cập nhật biên.
-5. Điều kiện dừng.
+1. Two candidate bounds.
+2. Middle index computed by a definite rule.
+3. One comparison.
+4. One boundary update.
+5. Termination condition.
 
-Một chương trình chạy trên máy thật có rất nhiều bước nhỏ hơn: đọc phần tử, nạp thanh ghi, thực hiện phép trừ, so sánh, nhảy điều kiện. **Một bước chuyển trừu tượng không mặc nhiên là một lệnh CPU.** Mục tiêu của mô hình này là phân tích bất biến và độ phức tạp theo bước lặp, không phải mô phỏng toàn bộ bộ xử lý.
+A program running on real hardware performs many smaller steps: reading elements, loading registers, subtracting, comparing, conditional branching. **One abstract transition step is not automatically one CPU instruction.** The goal of this model is analyzing invariants and iteration complexity, not simulating an entire processor.
 
-### 8.2. Vết thực thi và nhiều mức hạt
+### 8.2. Execution Traces and Multiple Granularities
 
-Với \(A=[2,4,4,7]\), \(x=4\), vết theo biên là:
+For \(A=[2,4,4,7]\), \(x=4\), the boundary trace is:
 
 \[
 (0,4)\to(0,2)\to(0,1)\to(1,1).
 \]
 
-Ta có thể “phóng to” mỗi bước thành các trạng thái có bộ đếm chương trình:
+We can "zoom in" on each step into states carrying a program counter:
 
 ~~~text
 (CHECK, 0,4) -> (MID,0,4)
@@ -416,15 +416,15 @@ Ta có thể “phóng to” mỗi bước thành các trạng thái có bộ đ
 ...
 ~~~
 
-Hai cách biểu diễn có số bước khác nhau nhưng có thể mô tả cùng quy trình ở hai mức trừu tượng. Khi so sánh vết, nên so sánh tại **điểm quan sát tương ứng**, ví dụ sau mỗi lượt vòng lặp, chứ không yêu cầu số lệnh máy bằng nhau.
+The two representations have different step counts yet describe the same procedure at two abstraction levels. When comparing traces, compare at **corresponding checkpoints**, such as after each loop iteration, rather than demanding equal machine-instruction counts.
 
-## 9. Chứng minh tính đúng không phụ thuộc cú pháp lập trình
+## 9. Proving Correctness Independent of Programming Syntax
 
-Nếu cả ba chương trình được xây từ cùng giả mã, ta có cơ sở tin rằng chúng tương đương. Nhưng một cách chặt chẽ hơn là **chứng minh trên thuật toán trừu tượng**, rồi đối chiếu từng bản hiện thực với các quy tắc ấy.
+If all three programs are built from the same pseudocode, we have grounds to trust they match. Yet a more rigorous way is **proving on the abstract algorithm**, then verifying each implementation against those rules.
 
-### 9.1. Bất biến của tìm kiếm nhị phân
+### 9.1. Binary Search Invariant
 
-Ở đầu mỗi lượt, ta dùng ba mệnh đề:
+At the start of each iteration, we use three assertions:
 
 \[
 0\leq lo\leq hi\leq n,
@@ -435,66 +435,66 @@ Nếu cả ba chương trình được xây từ cùng giả mã, ta có cơ s�
 \]
 
 \[
-\forall j\geq hi\ \text{với }j<n,\quad a_j\geq x.
+\forall j\geq hi\ \text{with }j<n,\quad a_j\geq x.
 \]
 
-Điều thứ hai nói rằng **mọi chỉ số bên trái lo đều bị loại vì quá nhỏ**. Điều thứ ba nói rằng **mọi chỉ số từ hi về cuối đã được xác nhận đủ lớn**. Vị trí kết quả luôn thuộc khoảng đóng các vị trí chèn từ lo đến hi.
+The second states that **every index left of `lo` was excluded as too small**. The third states that **every index from `hi` to the end is confirmed large enough**. The target position always belongs to the closed interval of insertion positions from `lo` to `hi`.
 
-**Khởi tạo:** Với lo=0 và hi=n, hai miền “trái lo” và “từ hi đến n-1” đều rỗng. Các mệnh đề đúng; \(0\leq0\leq n\leq n\).
+**Initialization:** With `lo=0` and `hi=n`, both regions "left of `lo`" and "from `hi` to `n-1`" are empty. The assertions hold; \(0\leq0\leq n\leq n\).
 
-**Bảo toàn ở nhánh a[mid] < x:** Do A không giảm, với mọi \(j\leq mid\), ta có \(a_j\leq a_{mid}<x\). Vì vậy đặt lo=mid+1 vẫn giữ mọi phần tử trước lo nhỏ hơn x. Hi không đổi, nên điều kiện bên phải giữ nguyên. Mid nằm trong \([lo,hi)\), do đó biên không vượt nhau.
+**Maintenance in branch `a[mid] < x`:** Since `A` is non-decreasing, for all \(j\leq mid\), \(a_j\leq a_{mid}<x\). Setting `lo=mid+1` still keeps all elements before `lo` less than `x`. `hi` is unchanged, so the right condition holds. `mid` lies in \([lo,hi)\), so bounds do not cross.
 
-**Bảo toàn ở nhánh a[mid] >= x:** Do A không giảm, với mọi \(j\geq mid\), ta có \(a_j\geq a_{mid}\geq x\). Vì vậy đặt hi=mid bảo toàn điều kiện bên phải. Lo không đổi, nên điều kiện bên trái vẫn đúng.
+**Maintenance in branch `a[mid] >= x`:** Since `A` is non-decreasing, for all \(j\geq mid\), \(a_j\geq a_{mid}\geq x\). Setting `hi=mid` preserves the right condition. `lo` is unchanged, so the left condition holds.
 
-**Kết thúc:** Vòng lặp dừng khi lo=hi=k. Từ bất biến:
+**Termination:** Loop stops when `lo=hi=k`. From the invariant:
 
 \[
 \forall j<k,\ a_j<x
-\quad\text{và}\quad
+\quad\text{and}\quad
 \forall j\geq k,\ a_j\geq x
 \]
 
-trong phạm vi chỉ số hợp lệ. Do đó \(k\) đúng là chỉ số đầu tiên có giá trị không nhỏ hơn x, hoặc bằng n nếu không có chỉ số nào thỏa.
+over valid indices. Thus \(k\) is exactly the first index with value not less than `x`, or equal to `n` if no such index exists.
 
-Bằng chứng này không nhắc Python, JavaScript hoặc C++; nó dựa trên **đặc tả, quan hệ thứ tự của A và quy tắc cập nhật**. Bất cứ bản hiện thực nào tuân thủ các bước ấy trong miền đầu vào hợp lệ đều thừa hưởng lập luận đúng đắn.
+This proof mentions neither Python, JavaScript, nor C++; it rests on **the specification, ordering of `A`, and update rules**. Any implementation obeying those steps on valid inputs inherits the correctness proof.
 
-### 9.2. Chứng minh dừng bằng hàm biến thiên
+### 9.2. Proving Termination via a Variant Function
 
-Đặt \(V=hi-lo\). Khi đang lặp, \(V\) là số nguyên dương.
+Let \(V=hi-lo\). While looping, \(V\) is a positive integer.
 
-- Nếu a[mid] < x, cập nhật lo'=mid+1. Vì \(mid\geq lo\), nên \(hi-lo'<hi-lo\).
-- Nếu a[mid] >= x, cập nhật hi'=mid. Vì \(mid<hi\), nên \(hi'-lo<hi-lo\).
+- If `a[mid] < x`, update `lo'=mid+1`. Since \(mid\geq lo\), \(hi-lo'<hi-lo\).
+- If `a[mid] >= x`, update `hi'=mid`. Since \(mid<hi\), \(hi'-lo<hi-lo\).
 
-Vì \(V\) không âm và giảm nghiêm ngặt sau mỗi lượt, vòng lặp **phải dừng**. Nếu bỏ dấu cộng 1 ở nhánh cập nhật lo, với khoảng chỉ còn một phần tử và mid=lo, V có thể không giảm: đó là nguồn phổ biến của vòng lặp vô hạn.
+Since \(V\) is non-negative and strictly decreases after each pass, the loop **must terminate**. Dropping `+ 1` in the `lo` update branch causes `V` to stay unchanged when the interval has one element and `mid=lo`: a classic source of infinite loops.
 
-### 9.3. Phân tích số lượt lặp
+### 9.3. Iteration Count Analysis
 
-Với \(L=hi-lo>0\), sau một bước chiều dài khoảng mới không quá \(\lceil L/2\rceil\) trong một số cách đếm, và có thể chặn mạnh hơn bằng phép đếm chính xác theo nhánh. Điều cốt lõi là khoảng ứng viên giảm theo tỉ lệ gần một nửa. Sau \(k\) bước, chiều dài giảm theo cấp số nhân, nên số bước tệ nhất có bậc:
+With \(L=hi-lo>0\), after one step the new interval length is at most \(\lceil L/2\rceil\) under certain countings, and can be bounded even more tightly by exact branch counting. The core point is that the candidate interval shrinks by roughly half. After \(k\) steps, length drops exponentially, so worst-case step count has order:
 
 \[
 T(n)=O(\log(n+1)).
 \]
 
-Mỗi bước dùng một lần truy cập A[mid], một so sánh và vài phép toán số nguyên. Với **mảng có truy cập ngẫu nhiên chi phí hằng số** và các giá trị so sánh chi phí hằng số, thời gian \(O(\log(n+1))\), bộ nhớ phụ \(O(1)\).
+Each step performs one `A[mid]` access, one comparison, and a few integer operations. On **an array with constant-cost random access** and constant-cost comparisons, time is \(O(\log(n+1))\) and auxiliary space is \(O(1)\).
 
-Điều kiện về cấu trúc dữ liệu quan trọng: nếu A là một danh sách liên kết chỉ có truy cập tuần tự, việc đến phần tử thứ mid có thể tốn \(O(n)\) thao tác di chuyển. Khi đó code giả lập truy cập chỉ số sẽ không đạt hiệu năng mong muốn dù số lượt so sánh chỉ là \(O(\log n)\).
+The data-structure assumption matters: if `A` is a singly linked list supporting only sequential access, reaching element `mid` can cost \(O(n)\) traversal steps. Then code simulating indexed access will not achieve the expected performance even though comparison count is still \(O(\log n)\).
 
-### 9.4. Phản ví dụ nếu dịch sai một dòng
+### 9.4. Counterexamples When Translating One Line Wrong
 
-| Thay đổi sai | Đầu vào phản ví dụ | Kết quả hoặc nguy cơ |
+| Wrong Change | Counterexample Input | Result or Risk |
 | --- | --- | --- |
-| Gặp a[mid] == x thì trả mid | [2,4,4,7], x=4 | Có thể trả 2 thay vì 1 |
-| Nhánh a[mid] < x lại gán lo=mid | [2], x=3 | Có thể lặp vô hạn |
-| Nhánh a[mid] >= x gán hi=mid-1 | [2,4,7], x=4 | Bỏ mất chỉ số 1, trả sai |
-| Chỉ lặp khi lo+1 < hi nhưng không điều chỉnh cách trả | [2], x=3 | Có thể trả 0 thay vì 1 |
-| Trả -1 khi không tìm thấy a[mid] == x | [2,4,7], x=5 | Sai hợp đồng lower bound: phải trả 2 |
-| Quên tiền điều kiện sắp xếp | [7,2,4], x=5 | Không thể loại nửa khoảng một cách hợp lệ |
+| Return `mid` immediately on `a[mid] == x` | `[2,4,4,7]`, `x=4` | May return 2 instead of 1 |
+| Assign `lo=mid` in `a[mid] < x` branch | `[2]`, `x=3` | Can loop infinitely |
+| Assign `hi=mid-1` in `a[mid] >= x` branch | `[2,4,7]`, `x=4` | Skips index 1, returns wrong answer |
+| Loop only while `lo+1 < hi` without adjusting return | `[2]`, `x=3` | May return 0 instead of 1 |
+| Return `-1` when `a[mid] == x` not found | `[2,4,7]`, `x=5` | Breaks lower-bound contract: must return 2 |
+| Drop sorted precondition | `[7,2,4]`, `x=5` | Cannot validly discard half the interval |
 
-Đây là khác biệt giữa **dịch cú pháp** và **bảo toàn thuật toán**: chỉ một dấu bằng hoặc một phép cập nhật cũng có thể làm sai đặc tả.
+This is the difference between **translating syntax** and **preserving an algorithm**: a single comparison sign or update expression can break the specification.
 
-## 10. Vòng lặp, đệ quy và cách viết hàm: cùng quy tắc nhưng khác bộ nhớ
+## 10. Iteration, Recursion, and Functional Style: Same Rules, Different Memory
 
-Ta có thể biểu diễn lower bound bằng đệ quy trên khoảng \([lo,hi)\):
+We can express lower bound recursively on interval \([lo,hi)\):
 
 ~~~python
 from collections.abc import Sequence
@@ -517,19 +517,19 @@ assert lower_bound_recursive([2, 4, 4, 7], 4) == 1
 assert lower_bound_recursive([], 5) == 0
 ~~~
 
-Về mặt thuật toán trừu tượng, mỗi lần gọi search ứng với **một bước thu hẹp khoảng** của bản vòng lặp. Bất biến và chứng minh đúng vẫn như cũ.
+At the abstract algorithm level, each `search` call corresponds to **one interval-narrowing step** of the iterative version. The invariant and correctness proof stay identical.
 
-Tuy nhiên, bản đệ quy giữ các lời gọi trong **ngăn xếp thực thi (call stack)**, nên thường cần \(O(\log(n+1))\) khung ngăn xếp trong mô hình thông thường, thay vì \(O(1)\) biến phụ ở bản vòng lặp. Một số ngôn ngữ hoặc trình biên dịch có thể tối ưu lời gọi đuôi, nhưng không được giả định khả năng tối ưu ấy tồn tại trên mọi runtime. Bản Python không bảo đảm loại bỏ lời gọi đuôi.
+However, the recursive version holds calls on the **call stack**, typically needing \(O(\log(n+1))\) stack frames in standard models rather than \(O(1)\) auxiliary variables in the iterative version. Some languages or compilers can optimize tail calls, yet that optimization must not be assumed present across all runtimes. Python does not guarantee tail-call elimination.
 
-### 10.1. Cách viết “hàm thuần” và trạng thái
+### 10.1. "Pure Function" Style and State
 
-Với cùng đầu vào A, x, một hàm chỉ đọc A và trả chỉ số có thể được thiết kế không tạo tác dụng phụ. Vòng lặp với biến lo, hi là **thay đổi trạng thái nội bộ** nhưng vẫn có thể được xem là “hàm thuần” ở mức hành vi quan sát được nếu nó không sửa dữ liệu ngoài, không dùng trạng thái ẩn và luôn trả kết quả như nhau cho cùng đầu vào.
+For the same inputs `A, x`, a function that only reads `A` and returns an index can be designed without side effects. A loop with `lo, hi` mutates **internal local state**, yet can still be viewed as "observably pure" if it never mutates external data, uses no hidden state, and always returns the same output for the same input.
 
-Một bản đệ quy không đồng nghĩa tự động là hàm thuần: nếu nó sửa biến toàn cục, ghi tệp hoặc gọi dịch vụ ngoài, vẫn có tác dụng phụ. Điều quyết định là **giao diện và hành vi**, không phải có dùng từ khóa while hay return.
+Conversely, a recursive implementation is not automatically a pure function: if it mutates global variables, writes files, or calls external services, it still has side effects. What decides purity is **interface and behavior**, not whether `while` or `return` is used.
 
-### 10.2. Viết dưới dạng truy hồi trên trạng thái
+### 10.2. Writing as a Recurrence Over State
 
-Có thể định nghĩa hàm kết quả \(B(lo,hi)\) bằng phương trình:
+We can define the result function \(B(lo,hi)\) by the equation:
 
 \[
 B(lo,hi)=
@@ -540,33 +540,33 @@ B(lo,mid),&lo<hi\land a_{mid}\geq x,
 \end{cases}
 \]
 
-với \(mid=lo+\lfloor(hi-lo)/2\rfloor\).
+with \(mid=lo+\lfloor(hi-lo)/2\rfloor\).
 
-Biểu diễn này ngắn gọn và gần với đệ quy, đồng thời mô tả cùng cách thu hẹp khoảng. Vết chuyển trạng thái diễn đạt từng bước của quy tắc, còn phương trình truy hồi diễn đạt giá trị trả về bằng các lời gọi con.
+This representation is concise and close to recursion while describing the exact same interval narrowing. A state-transition trace expresses each step of the rule, whereas a recurrence equation expresses the return value via sub-calls.
 
-## 11. Một ví dụ thứ hai: thuật toán Euclid dưới nhiều hình thức
+## 11. Second Example: Euclid's Algorithm in Multiple Forms
 
-Lower bound tận dụng tính có thứ tự của một dãy. Để thấy tính độc lập của thuật toán với ngôn ngữ rõ hơn, xét một quy trình số học cổ điển: **tìm ước chung lớn nhất (ƯCLN)** bằng phép chia lấy dư.
+Lower bound exploits sortedness of a sequence. To see algorithm language-independence even more clearly, consider a classic arithmetic procedure: **finding the greatest common divisor (GCD)** by modulo division.
 
-Với hai số nguyên **không âm** \(a,b\), không đồng thời bằng 0, cần tìm số nguyên dương lớn nhất chia hết cả a lẫn b. Ta chọn miền \(a,b\geq0\), \(a+b>0\) để tránh tranh cãi về cách định nghĩa \(\gcd(0,0)\) trong một số ngữ cảnh.
+Given two **non-negative** integers \(a,b\), not both 0, find the largest positive integer dividing both `a` and `b`. We choose domain \(a,b\geq0\), \(a+b>0\) to avoid debate over how \(\gcd(0,0)\) is defined in some contexts.
 
-Tính chất trọng tâm:
+Core property:
 
 \[
 \gcd(a,b)=\gcd(b,a\bmod b)\qquad (b>0).
 \]
 
-Khi \(b=0\), kết quả là \(a>0\). Từ đây sinh ra nhiều bản biểu diễn của **cùng thuật toán Euclid**.
+When \(b=0\), the result is \(a>0\). This gives rise to multiple representations of **the same Euclid's algorithm**.
 
-### 11.1. Bằng lời
+### 11.1. In Prose
 
-Lặp lại khi số thứ hai chưa bằng 0: tính phần dư khi chia số thứ nhất cho số thứ hai; chuyển số thứ hai thành số thứ nhất mới và phần dư thành số thứ hai mới. Khi số thứ hai bằng 0, trả số thứ nhất.
+Repeat while the second number is nonzero: compute the remainder when dividing the first number by the second; make the second number the new first number and the remainder the new second number. When the second number becomes 0, return the first number.
 
-### 11.2. Giả mã
+### 11.2. Pseudocode
 
 ~~~text
-THUẬT TOÁN GCD(a, b)
-    # a, b là số nguyên không âm và a+b>0.
+ALGORITHM GCD(a, b)
+    # a, b are non-negative integers and a+b>0.
     WHILE b != 0 DO
         r <- a MOD b
         a <- b
@@ -575,14 +575,14 @@ THUẬT TOÁN GCD(a, b)
     RETURN a
 ~~~
 
-Lưu ý hai phép gán cuối cần sử dụng phần dư đã tính từ **giá trị cũ** của a,b. Nếu viết theo một cách làm thay đổi a trước khi tính phần dư mà không dùng biến tạm, ta có thể tính một biểu thức khác với thuật toán gốc.
+Note that the last two assignments rely on the remainder computed from the **old values** of `a,b`. Writing it in a way that overwrites `a` before computing the remainder without a temporary variable computes a different expression from the original algorithm.
 
-### 11.3. Python: vòng lặp và đệ quy
+### 11.3. Python: Iterative and Recursive
 
 ~~~python
 def gcd_iterative(a: int, b: int) -> int:
     if a < 0 or b < 0 or (a == 0 and b == 0):
-        raise ValueError("Yêu cầu a,b >= 0 và a+b > 0")
+        raise ValueError("Require a,b >= 0 and a+b > 0")
     while b:
         a, b = b, a % b
     return a
@@ -590,7 +590,7 @@ def gcd_iterative(a: int, b: int) -> int:
 
 def gcd_recursive(a: int, b: int) -> int:
     if a < 0 or b < 0 or (a == 0 and b == 0):
-        raise ValueError("Yêu cầu a,b >= 0 và a+b > 0")
+        raise ValueError("Require a,b >= 0 and a+b > 0")
     if b == 0:
         return a
     return gcd_recursive(b, a % b)
@@ -601,15 +601,15 @@ assert gcd_recursive(48, 18) == 6
 assert gcd_iterative(0, 7) == 7
 ~~~
 
-Phép gán đồng thời a,b = b,a%b của Python đánh giá các biểu thức vế phải trước khi cập nhật các biến; đó là lý do nó giữ đúng quy tắc đổi cặp \((a,b)\to(b,a\bmod b)\).
+Python's simultaneous assignment `a,b = b,a%b` evaluates all right-hand expressions before updating variables; that is why it preserves the pair transformation \((a,b)\to(b,a\bmod b)\).
 
-### 11.4. JavaScript: cùng quy tắc chuyển
+### 11.4. JavaScript: Same Transition Rule
 
 ~~~javascript
 function gcd(a, b) {
   if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b)
       || a < 0 || b < 0 || (a === 0 && b === 0)) {
-    throw new RangeError("Yêu cầu hai số nguyên an toàn, không âm và không cùng 0");
+    throw new RangeError("Require two safe, non-negative integers not both 0");
   }
 
   while (b !== 0) {
@@ -624,37 +624,37 @@ console.assert(gcd(48, 18) === 6);
 console.assert(gcd(0, 7) === 7);
 ~~~
 
-Bản JavaScript dùng Number.isSafeInteger để tránh nhận các số đã mất tính chính xác do vượt miền số nguyên an toàn. Nếu cần tính ƯCLN cho số nguyên rất lớn, có thể dùng BigInt với các quy tắc nhất quán, nhưng **không trộn Number và BigInt**. Còn bản Python sử dụng số nguyên có độ dài tùy ý, chịu giới hạn tài nguyên của chương trình.
+The JavaScript version uses `Number.isSafeInteger` to avoid accepting numbers that already lost precision beyond safe integers. If GCD for huge integers is needed, `BigInt` can be used consistently, yet **never mix `Number` and `BigInt`**. The Python version uses arbitrary-length integers subject to program resource limits.
 
-### 11.5. Hệ chuyển trạng thái và vết
+### 11.5. State-Transition System and Trace
 
-Cấu hình tối giản là cặp \((a,b)\). Với \(b>0\), định nghĩa:
+The minimal configuration is pair \((a,b)\). For \(b>0\), define:
 
 \[
 (a,b)\longrightarrow(b,a\bmod b).
 \]
 
-Trạng thái kết thúc là mọi cặp \((a,0)\) hợp lệ; kết quả là a. Với \((48,18)\):
+Terminal states are all valid pairs \((a,0)\); result is `a`. For \((48,18)\):
 
 \[
 (48,18)\to(18,12)\to(12,6)\to(6,0).
 \]
 
-**Bất biến:** Giá trị \(\gcd(a,b)\) không đổi qua mỗi chuyển, vì mọi ước chung của a,b cũng là ước chung của b và phần dư, và ngược lại. **Tính dừng:** Khi b>0, phần dư r thỏa \(0\leq r<b\). Thành phần thứ hai giảm nghiêm ngặt theo các số nguyên không âm, nên không thể chuyển vô hạn. Ở trạng thái \((g,0)\), bất biến cho \(\gcd(a_{\mathrm{ban\ đầu}},b_{\mathrm{ban\ đầu}})=g\).
+**Invariant:** Value \(\gcd(a,b)\) is unchanged across every transition, since every common divisor of `a,b` is also a common divisor of `b` and the remainder, and vice versa. **Termination:** When `b>0`, remainder `r` satisfies \(0\leq r<b\). The second component strictly decreases in non-negative integers, so transitions cannot continue forever. At state \((g,0)\), the invariant gives \(\gcd(a_{\mathrm{initial}},b_{\mathrm{initial}})=g\).
 
-Bằng chứng này xác lập thuật toán ở cấp toán học trước khi chọn cấu trúc ngôn ngữ. Nếu một bản code cập nhật \((a,b)\) thành \((a,a\bmod b)\) thay vì \((b,a\bmod b)\), nó **không còn là thuật toán Euclid này**, dù trông gần giống.
+This proof establishes the algorithm mathematically before choosing language constructs. If a piece of code updates \((a,b)\) to \((a,a\bmod b)\) instead of \((b,a\bmod b)\), it **is no longer this Euclidean algorithm**, even though it looks similar.
 
-### 11.6. Không mở rộng miền đầu vào mà quên ngữ nghĩa modulo
+### 11.6. Do Not Widen Input Domain While Forgetting Modulo Semantics
 
-Trong các ngôn ngữ, toán tử % với số âm có thể tuân theo quy ước **phần dư theo dấu số bị chia** hoặc các quy tắc khác. Python và JavaScript không luôn cho cùng kết quả của % với các toán hạng âm. Ở đây ta tránh mơ hồ bằng tiền điều kiện **không âm** và bảo đảm b>0 khi tính phần dư. Nếu muốn hỗ trợ số âm, phải chuẩn hóa và xử lý miền biên cẩn thận; ví dụ trong một số ngôn ngữ số nguyên cố định, lấy giá trị tuyệt đối của số nguyên âm nhỏ nhất có thể gây tràn.
+Across languages, the `%` operator on negative numbers can follow **dividend-sign remainder** or other conventions. Python and JavaScript do not always give the same `%` result for negative operands. Here we avoid ambiguity via the **non-negative** precondition and ensuring `b>0` when taking remainder. To support negative numbers, normalization and boundary cases must be handled carefully; for example, in some fixed-width integer languages, taking the absolute value of the smallest negative integer can overflow.
 
-Một bài học về nhiều ngôn ngữ không chỉ là viết cú pháp tương ứng; nó còn đòi hỏi so sánh **ngữ nghĩa phép toán** tại các trường hợp biên.
+A lesson on multiple languages is not just writing matching syntax; it also requires comparing **operator semantics** at boundary cases.
 
-## 12. Khi biểu diễn bằng truy vấn khai báo, có còn “cùng thuật toán” không?
+## 12. When Expressed as a Declarative Query, Is It Still "The Same Algorithm"?
 
-Trong lập trình mệnh lệnh, ta viết **các bước thực hiện**. Trong một số mô hình như SQL, ta mô tả **kết quả muốn lấy**, còn hệ thống chọn kế hoạch thực thi. Hai cách có thể giải cùng bài toán nhưng không nhất thiết là một thuật toán.
+In imperative programming, we write **execution steps**. In some models like SQL, we describe **the desired result**, while the system picks an execution plan. Both can solve the same problem yet are not necessarily the same algorithm.
 
-Giả sử cơ sở dữ liệu có bảng dữ liệu gồm các cặp \((position,value)\). Trường position lưu chỉ số nguyên liên tiếp từ 0 tới \(n-1\), các giá trị được sắp xếp không giảm theo position. Khi ấy có thể viết ý định lower bound bằng SQL:
+Suppose a database has a table of `(position,value)` pairs. Column `position` stores consecutive integers from 0 to \(n-1\), and values are sorted non-decreasingly by `position`. Then the lower-bound intent can be written in SQL:
 
 ~~~sql
 SELECT COALESCE(MIN(position), :n) AS lower_bound
@@ -662,37 +662,37 @@ FROM sorted_items
 WHERE value >= :target;
 ~~~
 
-Trong câu truy vấn mẫu, :n và :target là tham số được truyền qua API truy vấn có hỗ trợ tham số; cần bảo đảm :n đúng bằng số hàng của tập dữ liệu tương ứng và position thực sự liên tục, duy nhất, bắt đầu từ 0. Nếu không có hàng nào thỏa, MIN trả NULL và COALESCE trả n. Với các hàng thỏa, MIN(position) lấy chỉ số nhỏ nhất.
+In this sample query, `:n` and `:target` are parameters passed through a parameterized query API; one must ensure `:n` equals the exact row count of the dataset and `position` is truly contiguous, unique, and 0-based. If no row matches, `MIN` returns `NULL` and `COALESCE` returns `n`. With matching rows, `MIN(position)` selects the smallest index.
 
-**Điều đặc biệt quan trọng:** SQL không cam kết thứ tự vật lý của các hàng nếu không yêu cầu sắp xếp phù hợp. Không được coi “hàng thứ mấy được DB đọc ra” là một chỉ số ổn định. Trường position ở đây là dữ liệu **được lưu và ràng buộc bởi hệ thống**, không phải vị trí ngầm của bản ghi trên ổ đĩa.
+**Crucial point:** SQL does not guarantee physical row order without an appropriate sort specification. Never treat "which row number the DB read out" as a stable index. Here `position` is data **explicitly stored and constrained by the system**, not an implicit record offset on disk.
 
-Truy vấn trên trả **cùng kết quả toán học** với lower bound khi thỏa điều kiện mô hình, nhưng bộ tối ưu DB có thể chọn quét bảng, đọc chỉ mục hoặc kế hoạch khác. Không có cơ sở để kết luận DB thực sự dùng thuật toán tìm kiếm nhị phân đúng như giả mã của mục 3. Tốc độ còn phụ thuộc dữ liệu, chỉ mục, thống kê, giao dịch, độ trễ I/O và cấu hình máy chủ.
+The query above returns **the same mathematical result** as lower bound when model conditions hold, yet the DB optimizer may choose a table scan, index lookup, or another plan. There is no basis to conclude the DB actually executes the exact binary search pseudocode from Section 3. Speed also depends on data, indexes, statistics, transactions, I/O latency, and server configuration.
 
-### 12.1. Cùng kết quả không đồng nghĩa cùng độ phức tạp
+### 12.1. Same Result Does Not Mean Same Complexity
 
-| Phương án | Đặc điểm | Chi phí điển hình theo mô hình đơn giản |
+| Approach | Characteristics | Typical Cost in Simple Model |
 | --- | --- | --- |
-| Quét mảng đã sắp xếp từ trái sang phải | Xem lần lượt các phần tử | \(O(n)\) thời gian, \(O(1)\) bộ nhớ phụ |
-| Tìm kiếm nhị phân trên mảng | Chọn giữa, bỏ nửa khoảng | \(O(\log(n+1))\) thời gian, \(O(1)\) bộ nhớ phụ |
-| Tìm kiếm nhị phân đệ quy | Cùng cách bỏ nửa khoảng | \(O(\log(n+1))\) thời gian, \(O(\log(n+1))\) stack |
-| Truy vấn SQL lấy MIN(position) đủ điều kiện | Khai báo kết quả cần tính | Không có một chi phí cố định; phụ thuộc kế hoạch |
-| Chỉ mục B-tree trong DB | Tổ chức truy cập theo cấu trúc cây | Thường giảm số bước truy cập cho tra cứu, nhưng chi phí cụ thể phụ thuộc hệ thống |
+| Left-to-right scan on sorted array | Inspects elements sequentially | \(O(n)\) time, \(O(1)\) auxiliary space |
+| Array binary search | Picks middle, discards half interval | \(O(\log(n+1))\) time, \(O(1)\) auxiliary space |
+| Recursive binary search | Same half-interval elimination | \(O(\log(n+1))\) time, \(O(\log(n+1))\) stack |
+| SQL query taking qualifying `MIN(position)` | Declares result to compute | No single fixed cost; plan-dependent |
+| B-tree index in DB | Organizes access via tree structure | Typically reduces lookup steps, though concrete cost is system-dependent |
 
-Các đánh giá này giả định phép so sánh và truy cập mảng có chi phí hằng số. Khi dữ liệu ở ổ đĩa, truy cập ngẫu nhiên có thể đắt hơn đọc tuần tự. Một thuật toán có ít phép so sánh hơn chưa chắc có độ trễ thực tế thấp hơn trên mọi môi trường.
+These assessments assume constant-cost comparison and array access. When data resides on disk, random access can be costlier than sequential reads. An algorithm with fewer comparisons need not have lower actual latency across all environments.
 
-### 12.2. Biểu diễn bằng mô hình dữ liệu cũng là một quyết định thiết kế
+### 12.2. Data-Model Representation Is Also a Design Decision
 
-Một mảng giữ trật tự rõ qua chỉ số; một tập hợp không có thứ tự phần tử; một bảng băm phù hợp để kiểm tra khóa tồn tại trung bình rất nhanh nhưng không hỗ trợ trực tiếp khái niệm “chỉ số đầu tiên” theo thứ tự; cây tìm kiếm cân bằng có thể tìm phần tử nhỏ nhất lớn hơn hoặc bằng mục tiêu mà không có một mảng liên tiếp.
+An array keeps explicit order via index; a set has no element order; a hash table checks key existence very fast on average yet does not directly support ordered "first index"; a balanced search tree can find the smallest element ≥ target without a contiguous array.
 
-Nếu thay cấu trúc dữ liệu, ta có thể cần thay cả thuật toán hoặc **thay đặc tả giao diện**. Ví dụ cây tìm kiếm trả **nút hoặc giá trị** thay vì chỉ số 0-based; đó là cùng ý tưởng truy tìm ngưỡng theo thứ tự, nhưng không tự nhiên tương đương với hàm trả vị trí chèn của mảng.
+Changing data structures may require changing both the algorithm and **the interface specification**. For instance, a search tree returns a **node or value** rather than a 0-based index; that is the same ordered threshold-lookup idea, yet not naturally identical to an array insertion-position function.
 
-## 13. Kiểm chứng các bản biểu diễn có đồng nhất không?
+## 13. Verifying Whether Representations Agree
 
-Một phép thử đơn lẻ chỉ kiểm tra được một trường hợp. Để tăng độ tin cậy, cần kết hợp **chứng minh bất biến**, **kiểm thử biên**, **kiểm thử dựa trên thuộc tính** và **đối chiếu nhiều bản hiện thực**.
+A single test checks only one case. To increase confidence, combine **invariant proofs**, **boundary testing**, **property-based testing**, and **cross-checking multiple implementations**.
 
-### 13.1. Xây dựng bộ dữ liệu kiểm thử chung
+### 13.1. Building a Shared Test Dataset
 
-Một bộ ca kiểm thử đơn giản có thể được lưu về mặt khái niệm dưới dạng các cặp dữ liệu và kết quả mong đợi:
+A simple test suite can be stored conceptually as input and expected-output pairs:
 
 ~~~json
 [
@@ -706,11 +706,11 @@ Một bộ ca kiểm thử đơn giản có thể được lưu về mặt khái
 ]
 ~~~
 
-Có thể cho Python, JavaScript, C++ chạy với **cùng các dữ liệu và kết quả mong đợi**. Khi truyền dữ liệu qua JSON, phải lưu ý giới hạn Number của JavaScript với các số nguyên lớn. Nếu dùng một tập dữ liệu thử chứa những số vượt \(2^{53}-1\), phải xác định quy ước chuỗi số, BigInt hoặc một định dạng có độ chính xác phù hợp; nếu không, sự sai khác có thể đến từ bước trao đổi dữ liệu chứ không phải thuật toán.
+Python, JavaScript, and C++ can all run against **the same inputs and expected outputs**. When passing test data via JSON, mind JavaScript's `Number` limits for large integers. If using a test dataset containing numbers exceeding \(2^{53}-1\), specify string-number conventions, `BigInt`, or an adequately precise format; otherwise discrepancies may stem from data interchange rather than the algorithm.
 
-### 13.2. Kiểm thử đối chiếu với một chuẩn độc lập dễ hiểu
+### 13.2. Differential Testing Against an Easy-to-Understand Independent Reference
 
-Một bản tham chiếu dùng tìm kiếm tuyến tính có logic đơn giản:
+A reference implementation using linear search has simple logic:
 
 ~~~python
 def reference_lower_bound(a: list[int], x: int) -> int:
@@ -739,22 +739,22 @@ def test_lower_bound() -> None:
 test_lower_bound()
 ~~~
 
-Ở đây hàm lower_bound là bản Python đã định nghĩa ở mục 5. Bộ thử kiểm tra nhiều mục tiêu và mẫu trùng lặp. Dùng thuật toán quét làm tham chiếu tốt hơn việc chỉ so sánh hai bản tìm kiếm nhị phân cùng có nguy cơ lặp lại **một lỗi logic**.
+Here `lower_bound` is the Python function defined in Section 5. The suite checks many targets and duplicate patterns. Using a scanning algorithm as reference is better than comparing only two binary-search implementations that risk repeating **the same logic bug**.
 
-Dù vậy, kiểm thử hữu hạn không chứng minh đúng cho mọi số nguyên và mọi dãy. Chứng minh bất biến và tính dừng ở mục 9 là bằng chứng tổng quát hơn theo tiền điều kiện đã nêu.
+Even so, finite testing does not prove correctness for all integers and all sequences. The invariant and termination proofs in Section 9 provide more general evidence under the stated preconditions.
 
-### 13.3. Kiểm thử thuộc tính
+### 13.3. Property-Based Testing
 
-Ngoài so sánh với một kết quả cho sẵn, có thể kiểm tra các **thuộc tính bắt buộc**:
+Beyond comparing against fixed expected outputs, we can check **mandatory properties**:
 
-1. Kết quả i nằm trong khoảng \(0\leq i\leq n\).
-2. Mọi phần tử trước i đều nhỏ hơn x.
-3. Mọi phần tử từ i đến cuối đều không nhỏ hơn x.
-4. Khi tăng x mà giữ nguyên A, lower bound **không thể dịch sang trái**.
-5. Khi A không thay đổi, lặp lại phép tìm trả cùng kết quả.
-6. Với mọi phần tử bằng x, kết quả phải là vị trí **đầu tiên** trong dãy.
+1. Result `i` lies within \(0\leq i\leq n\).
+2. Every element before `i` is strictly less than `x`.
+3. Every element from `i` to the end is not less than `x`.
+4. Increasing `x` while holding `A` fixed **cannot move** lower bound leftward.
+5. When `A` is unchanged, repeating the search returns the same result.
+6. For any elements equal to `x`, the result must be their **first** position in the sequence.
 
-Ví dụ kiểm tra hai điều kiện chính bằng Python:
+Example checking the two core conditions in Python:
 
 ~~~python
 def check_lower_bound_properties(a: list[int], x: int) -> None:
@@ -769,63 +769,63 @@ check_lower_bound_properties([1, 2, 2, 2, 5], 4)
 check_lower_bound_properties([], 4)
 ~~~
 
-Trong kiểm thử sinh dữ liệu tự động, cần **sinh dãy đã sắp xếp**, không phát sinh dãy tùy ý rồi coi kết quả tìm kiếm nhị phân là một lỗi khi nó không đúng. Nếu muốn kiểm tra hành vi của đầu vào sai tiền điều kiện, phải định nghĩa chính sách riêng (từ chối, kiểm tra rồi sắp xếp, hoặc không bảo đảm kết quả).
+In automated data generation tests, one must **generate sorted sequences**, rather than generating arbitrary sequences and calling binary search's output a bug when wrong. To test behavior on precondition-violating inputs, define an explicit policy (reject, check then sort, or no output guarantee).
 
-### 13.4. Dùng vết để tìm nguyên nhân sai lệch
+### 13.4. Using Traces to Diagnose Discrepancies
 
-Khi hai bản hiện thực cho kết quả khác nhau, ghi lần lượt các bộ:
+When two implementations produce different results, log tuples step by step:
 
 ~~~text
 (iteration, lo_before, hi_before, mid, a_mid,
  branch, lo_after, hi_after)
 ~~~
 
-Đối chiếu tại **cùng mỗi lần lặp**, thay vì so sánh từng lệnh máy. Nếu một bản đi nhánh khác ở lần lặp thứ hai, cần kiểm tra cách tính mid, phép so sánh và quy tắc cập nhật. Nếu bản hiện thực đúng với số nhỏ nhưng sai ở dữ liệu lớn, cần xem xét tràn số, ép kiểu, chỉ số và cấu trúc dữ liệu.
+Compare at **each matching iteration**, rather than comparing individual machine instructions. If one version branches differently on iteration two, check how `mid` is computed, the comparison, and the update rules. If an implementation passes on small numbers yet fails on large inputs, examine overflow, type coercion, indexing, and data structures.
 
-Trên hệ thống sản xuất, nên tránh ghi dữ liệu nhạy cảm trực tiếp vào log. Có thể sử dụng định danh truy vết, giá trị thống kê hoặc dữ liệu đã được bảo vệ theo chính sách ứng dụng.
+In production systems, avoid logging sensitive data directly. Use trace identifiers, summary values, or data protected according to application policy.
 
-## 14. Quy trình chuyển thuật toán từ mô hình này sang mô hình khác
+## 14. Process for Porting an Algorithm Across Models
 
-Quá trình chuyển thể nên thực hiện theo thứ tự, thay vì bắt đầu bằng việc đổi từng từ khóa:
+Porting should proceed systematically rather than starting by swapping keywords one by one:
 
-**Bước 1 — Chốt đặc tả độc lập với ngôn ngữ.** Viết miền đầu vào, đầu ra, điều kiện biên, quy tắc khi không có kết quả và yêu cầu tác dụng phụ. Ví dụ lower bound trả chỉ số từ 0 đến n, không trả -1.
+**Step 1 — Lock down a language-independent specification.** Write input domain, output, boundary conditions, no-match rules, and side-effect requirements. For instance, lower bound returns indices 0 to `n`, not `-1`.
 
-**Bước 2 — Viết giả mã ngắn gọn.** Xác định các biến trạng thái, điều kiện dừng và từng nhánh. Nếu biểu thức “giữ nửa bên trái” còn mơ hồ, làm rõ bằng chỉ số và khoảng mở/đóng.
+**Step 2 — Write concise pseudocode.** Identify state variables, stopping conditions, and every branch. If phrases like "keep the left half" are vague, clarify with indices and open/closed intervals.
 
-**Bước 3 — Chọn biểu diễn khác phù hợp mục đích.** Lưu đồ giúp trao đổi luồng điều khiển; hệ chuyển trạng thái phù hợp phân tích bước; phương trình truy hồi thuận tiện cho đệ quy; code là nơi xem xét runtime.
+**Step 3 — Choose other representations suited to the purpose.** Flowcharts aid discussing control flow; state-transition systems suit step analysis; recurrence equations suit recursion; code is where runtime is examined.
 
-**Bước 4 — Chứng minh trên mô hình trừu tượng.** Đặt bất biến, chứng minh khởi tạo–bảo toàn–kết thúc và hàm giảm. Với những bài toán có nhiều bước đúng khác nhau, xác định rõ tính phi tất định và yêu cầu cho mọi vết.
+**Step 4 — Prove in the abstract model.** State invariants, prove initialization–maintenance–termination, and give a decreasing function. For problems with multiple valid steps, clarify nondeterminism and requirements over all traces.
 
-**Bước 5 — Chọn kiểu dữ liệu có đủ miền giá trị.** Kiểm tra số nguyên âm, phép chia nguyên, modulo, NaN, overflow, độ dài mảng và kiểu so sánh. Không giả định mọi ngôn ngữ thực hiện một toán tử theo cùng quy ước.
+**Step 5 — Pick data types with adequate value ranges.** Check negative integers, integer division, modulo, `NaN`, overflow, array length, and comparison types. Never assume all languages apply an operator under the same convention.
 
-**Bước 6 — Ánh xạ từng thao tác quan trọng.** Lo, hi, mid, phép so sánh và hai phép cập nhật trong code phải tương ứng với giả mã. Có thể thêm kiểm tra đầu vào mà không đổi kết quả với đầu vào hợp lệ, nhưng phải ghi rõ hợp đồng API mới.
+**Step 6 — Map each key operation.** `lo`, `hi`, `mid`, comparisons, and both updates in code must match pseudocode. Input validation can be added without altering valid-input outputs, provided the new API contract is documented.
 
-**Bước 7 — Kiểm thử chung và phản ví dụ.** Dùng ca rỗng, một phần tử, tất cả trùng nhau, trước/sau miền, số âm, và dữ liệu lớn. So sánh cả kết quả và vết khi cần.
+**Step 7 — Run shared tests and counterexamples.** Include empty, single-element, all-equal, out-of-range low/high, negative numbers, and large data. Compare both results and traces when needed.
 
-**Bước 8 — Đánh giá lại tài nguyên trong môi trường mới.** Đệ quy có stack; C++ có kiểu số cố định; JavaScript có Number; dữ liệu trên DB có chi phí I/O; quá trình biên dịch và chạy trên hệ điều hành cũng ảnh hưởng hiệu năng.
+**Step 8 — Re-evaluate resources in the new environment.** Recursion has stack; C++ has fixed-width numeric types; JavaScript has `Number`; DB data has I/O cost; compilation and OS execution also affect performance.
 
-**Bước 9 — Ghi lại điều gì được bảo toàn.** Tách ba kết luận: cùng kết quả với đầu vào hợp lệ; cùng quy trình ở mức trừu tượng; hiệu năng đã đo trong điều kiện nêu rõ. Không suy ra kết luận thứ ba từ hai kết luận đầu.
+**Step 9 — Document what is preserved.** Separate three claims: same outputs on valid inputs; same abstract procedure; measured performance under stated conditions. Never deduce the third claim from the first two.
 
-## 15. Các hiểu nhầm và lỗi dịch thuật toán thường gặp
+## 15. Common Misconceptions and Algorithm-Translation Bugs
 
-| Hiểu nhầm | Vấn đề | Cách khắc phục |
+| Misconception | Issue | Fix |
 | --- | --- | --- |
-| Cùng tên hàm là cùng thuật toán | Tên không quyết định điều kiện và kết quả | Đọc đặc tả, bất biến và quy tắc |
-| Cùng kết quả ở một ví dụ là tương đương | Bỏ sót đầu vào biên và nhánh khác | Dùng kiểm thử đa dạng và chứng minh |
-| Dịch phép chia nguyên bằng toán tử / ở mọi ngôn ngữ | Nhiều ngôn ngữ cho kết quả dấu phẩy động | Dùng phép lấy phần nguyên đúng quy ước |
-| Thấy phần tử bằng mục tiêu thì trả ngay | Không trả vị trí đầu tiên khi có phần tử trùng | Giữ nhánh hi=mid với lower bound |
-| Chuyển while sang đệ quy không đổi chi phí bộ nhớ | Đệ quy giữ lời gọi trong call stack | Tính thêm không gian stack |
-| Big-O giống nhau nghĩa là tốc độ thực tế như nhau | Khác hằng số, cache, runtime, I/O, biểu diễn | Đo hiệu năng trong môi trường mục tiêu |
-| Chạy được trên một máy nghĩa là đúng ở mọi nền tảng | Khác kiểu số, compiler, thư viện và quyền | Ghi rõ và kiểm tra môi trường |
-| Đầu vào không hợp lệ là “lỗi thuật toán” | Có thể vi phạm tiền điều kiện đã công bố | Phân biệt lỗi gọi API, lỗi dữ liệu và lỗi thuật toán |
-| SQL có MIN nên chắc chắn chạy tìm kiếm nhị phân | SQL khai báo kết quả, DB tự chọn kế hoạch | Xem kế hoạch thực thi và chỉ mục thực tế |
-| Nhiều bản code cùng sai một chỗ là bằng chứng đúng | Kiểm thử chéo có thể chia sẻ cùng giả định sai | Dùng oracle độc lập và bất biến toán học |
+| Same function name means same algorithm | Names do not dictate conditions and outputs | Read specification, invariants, and rules |
+| Same output on one example means equivalence | Misses boundary inputs and other branches | Use diverse tests and proofs |
+| Translating integer division as `/` in every language | Many languages produce floating-point results | Use floor/integer division per language rules |
+| Returning immediately upon seeing target | Fails to return first position on duplicates | Keep `hi=mid` branch for lower bound |
+| Converting `while` to recursion keeps memory unchanged | Recursion holds calls on call stack | Count stack space too |
+| Same Big-O means identical real-world speed | Differs in constants, cache, runtime, I/O, representation | Benchmark in the target environment |
+| Running on one machine means right on all platforms | Numeric types, compilers, libraries, and permissions differ | Document and test across environments |
+| Invalid input is an "algorithm bug" | May violate published preconditions | Distinguish caller API error, data error, and algorithm bug |
+| SQL `MIN` definitely runs binary search | SQL declares output; DB chooses execution plan | Inspect actual query plan and indexes |
+| Two implementations failing the same way proves rightness | Cross-testing can share the same false assumption | Use independent oracles and mathematical invariants |
 
-## 16. Bài tập tự luyện có gợi ý
+## 16. Guided Practice Exercises
 
-### Bài tập 1 — Đọc một bản hiện thực khác
+### Exercise 1 — Reading Another Implementation
 
-Cho đoạn mã:
+Given code:
 
 ~~~python
 def search(a: list[int], x: int) -> int:
@@ -839,44 +839,44 @@ def search(a: list[int], x: int) -> int:
     return lo
 ~~~
 
-**Câu hỏi:** Nó có phải lower bound ở bài này không? Nếu không, hãy nêu đặc tả mà nó thực hiện và đưa một ví dụ phân biệt.
+**Question:** Is this the lower bound from this lesson? If not, state the specification it implements and give a distinguishing example.
 
-**Gợi ý:** Đây là **upper bound** trong điều kiện dãy được sắp xếp không giảm: chỉ số đầu tiên có phần tử **lớn hơn** x, hoặc n. Với A=[2,4,4,7], x=4, lower bound là 1 còn đoạn mã này trả 3. Việc đổi từ dấu < sang <= đã thay hậu điều kiện của thuật toán.
+**Hint:** This is **upper bound** under a non-decreasingly sorted sequence: the first index with an element **strictly greater than** `x`, or `n`. For `A=[2,4,4,7]`, `x=4`, lower bound is 1 whereas this code returns 3. Changing `<` to `<=` changed the algorithm's postcondition.
 
-### Bài tập 2 — Chứng minh dừng
+### Exercise 2 — Proving Termination
 
-Một người viết bản lặp với hai nhánh: nếu a[mid] < x thì lo=mid, ngược lại hi=mid. Hãy tìm ví dụ khiến nó không kết thúc.
+Someone writes an iterative version with two branches: if `a[mid] < x` then `lo=mid`, else `hi=mid`. Find an example where it fails to terminate.
 
-**Gợi ý:** A=[2], x=3, ban đầu lo=0,hi=1,mid=0. Vì 2<3, lo vẫn bằng 0, không có tiến triển. Hàm biến thiên hi-lo không giảm. Phải đổi thành lo=mid+1.
+**Hint:** `A=[2]`, `x=3`, initially `lo=0,hi=1,mid=0`. Since `2<3`, `lo` stays 0, making no progress. Variant `hi-lo` fails to decrease. Must change to `lo=mid+1`.
 
-### Bài tập 3 — So sánh ba bản Python
+### Exercise 3 — Comparing Three Python Versions
 
-Có ba cách: quét tuyến tính, tìm kiếm nhị phân lặp và tìm kiếm nhị phân đệ quy. Hãy điền độ phức tạp thời gian/bộ nhớ phụ trên mảng truy cập ngẫu nhiên và cho biết trường hợp nào có lợi thế trong thực tế.
+There are three methods: linear scan, iterative binary search, and recursive binary search. Fill in time/auxiliary-space complexities on a random-access array and state when each has a practical advantage.
 
-**Gợi ý:** Quét tuyến tính \(O(n)\)/\(O(1)\); nhị phân lặp \(O(\log(n+1))\)/\(O(1)\); nhị phân đệ quy \(O(\log(n+1))\)/\(O(\log(n+1))\) stack. Với dữ liệu nhỏ, quét có thể đơn giản và đủ nhanh; dữ liệu lớn đã sắp xếp và nhiều truy vấn thường có lợi từ tìm kiếm nhị phân. Không đoán thời gian thực tế chỉ từ Big-O.
+**Hint:** Linear scan \(O(n)\)/\(O(1)\); iterative binary \(O(\log(n+1))\)/\(O(1)\); recursive binary \(O(\log(n+1))\)/\(O(\log(n+1))\) stack. For small data, scanning is simple and fast enough; large sorted data with many queries usually benefits from binary search. Do not guess real runtime from Big-O alone.
 
-### Bài tập 4 — Tính một vết chuyển
+### Exercise 4 — Computing a Transition Trace
 
-Với A=[1,3,3,6,9] và x=4, hãy liệt kê các cặp (lo,hi) sau mỗi bước trong mô hình mục 8.
+For `A=[1,3,3,6,9]` and `x=4`, list the pairs `(lo,hi)` after each step in the Section 8 model.
 
-**Đáp án:** Bắt đầu (0,5), mid=2, a[2]=3<4 nên (3,5); mid=4, a[4]=9>=4 nên (3,4); mid=3, a[3]=6>=4 nên (3,3). Trả 3.
+**Answer:** Start `(0,5)`, `mid=2`, `a[2]=3<4` so `(3,5)`; `mid=4`, `a[4]=9>=4` so `(3,4)`; `mid=3`, `a[3]=6>=4` so `(3,3)`. Returns 3.
 
-### Bài tập 5 — ƯCLN và điều kiện biên
+### Exercise 5 — GCD and Boundary Conditions
 
-Viết bản đệ quy của thuật toán Euclid trên hai số nguyên không âm, không đồng thời bằng 0. Liệt kê vết của (1071,462) và giải thích vì sao thuật toán dừng.
+Write the recursive version of Euclid's algorithm on two non-negative integers not both 0. List the trace for `(1071,462)` and explain why the algorithm terminates.
 
-**Đáp án:** (1071,462) → (462,147) → (147,21) → (21,0), trả 21. Mỗi phần dư mới nhỏ hơn số chia dương trước đó; thành phần thứ hai là số nguyên không âm giảm nghiêm ngặt.
+**Answer:** `(1071,462)` → `(462,147)` → `(147,21)` → `(21,0)`, returns 21. Each new remainder is strictly smaller than the preceding positive divisor; the second component is a non-negative integer strictly decreasing.
 
-### Bài tập 6 — Lựa chọn biểu diễn
+### Exercise 6 — Choosing Representations
 
-Một nhóm phát triển cần: (a) giải thích ý tưởng cho người mới học, (b) chứng minh vòng lặp không vượt chỉ số mảng, (c) kiểm thử sự khác nhau giữa Python và JavaScript, (d) truy vấn vị trí theo thứ tự trên bảng dữ liệu.
+A development team needs to: (a) explain an idea to beginners, (b) prove a loop never exceeds array bounds, (c) test differences between Python and JavaScript, (d) query ordered positions on a database table.
 
-**Gợi ý:** (a) dùng lời và lưu đồ; (b) dùng giả mã, bất biến, hệ chuyển; (c) dùng bộ kiểm thử chung và các giới hạn kiểu số; (d) dùng SQL hoặc thuật toán qua chỉ mục thích hợp. Mỗi công cụ giúp giải một câu hỏi khác nhau, không nhất thiết là các hiện thực có cùng phương pháp tính toán.
+**Hint:** (a) use prose and flowcharts; (b) use pseudocode, invariants, transition systems; (c) use a shared test suite and numeric type limits; (d) use SQL or appropriate index-backed algorithms. Each tool answers a different question, without necessarily sharing the same computational method.
 
-## 17. Tổng kết
+## 17. Summary
 
-**Thuật toán là ý tưởng và quy tắc giải bài toán; ngôn ngữ lập trình chỉ là một cách diễn đạt và hiện thực các quy tắc ấy.** Muốn chuyển cùng một thuật toán qua giả mã, lưu đồ, ngôn ngữ lập trình và hệ chuyển trạng thái, phải thống nhất tiền điều kiện, hậu điều kiện, trạng thái, nhánh rẽ, trường hợp biên và tính dừng.
+**An algorithm is the idea and rules solving a problem; a programming language is merely one way to express and implement those rules.** To move the same algorithm across pseudocode, flowcharts, programming languages, and state-transition systems, preconditions, postconditions, state, branches, boundary cases, and termination must remain consistent.
 
-Tìm kiếm nhị phân lower bound cho thấy chỉ một dấu so sánh có thể biến thuật toán tìm vị trí đầu tiên \(\geq x\) thành thuật toán tìm vị trí đầu tiên \(>x\). Thuật toán Euclid cho thấy một quy tắc biến đổi cặp số có thể viết bằng vòng lặp, đệ quy hay hệ chuyển mà vẫn giữ bất biến toán học. Còn cách biểu diễn bằng SQL minh họa một giới hạn quan trọng: **cùng kết quả không đồng nghĩa cùng thuật toán thực thi**.
+Lower-bound binary search shows how a single comparison operator can turn an algorithm finding the first position \(\geq x\) into one finding the first position \(>x\). Euclid's algorithm shows how a pair-transformation rule can be written via loops, recursion, or state transitions while preserving the exact mathematical invariant. And SQL representation highlights a key boundary: **same output does not mean same execution algorithm**.
 
-Trong thực tế, phép kiểm tra đúng đắn phải đi cùng đánh giá mô hình dữ liệu, kiểu số, bộ nhớ, runtime, hệ điều hành và chi phí truy cập dữ liệu. Tư duy này giúp người học đọc thuật toán vượt ra ngoài một ngôn ngữ cụ thể, phân biệt sự đúng đắn với hiệu năng và chuyển thiết kế từ mô hình trừu tượng sang chương trình có thể kiểm chứng.
+In practice, correctness checks must accompany evaluation of data models, numeric types, memory, runtime, operating system, and data-access costs. This mindset helps learners read algorithms beyond one specific language, distinguish correctness from performance, and translate designs from abstract models into verifiable programs.

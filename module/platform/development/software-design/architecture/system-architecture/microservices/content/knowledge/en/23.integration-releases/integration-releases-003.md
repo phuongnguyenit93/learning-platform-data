@@ -1,129 +1,129 @@
-# Xây dựng gói bất biến và ghi nhận nguồn gốc bản dựng
+# Building Immutable Artifacts and Recording Build Provenance
 
-## 1. Vì sao microservices cần artifact bất biến?
+## 1. Why Do Microservices Need Immutable Artifacts?
 
-Một microservice thường được build nhiều lần mỗi ngày, chạy trên nhiều môi trường và được triển khai bởi các pipeline độc lập. Khi có sự cố ở production, câu hỏi đầu tiên không chỉ là “đang chạy phiên bản nào?” mà là:
+A microservice is often built multiple times a day, run across multiple environments, and deployed by independent pipelines. When a production incident occurs, the first question is not just "which version is running?" but:
 
-- **Chính xác những byte nào** đã được đưa vào môi trường?
-- Artifact đó được tạo từ commit nào, bởi pipeline và builder nào?
-- Những dependency, base image và công cụ build nào đã tham gia?
-- Có bằng chứng cho thấy artifact được kiểm thử, kiểm tra bảo mật và phê duyệt trước khi deploy?
-- Có thể chạy lại bản ổn định trước đó bằng đúng artifact đã lưu hay không?
+- **Which exact bytes** were deployed into the environment?
+- Which commit, pipeline, and builder produced that artifact?
+- Which dependencies, base images, and build tools were involved?
+- Is there evidence that the artifact passed tests, security checks, and approvals before deployment?
+- Can we re-run the previous stable release using the exact stored artifact?
 
-Nếu một image tag như `catalog-service:latest` được ghi đè, hai lần triển khai cùng tên có thể nhận nội dung khác nhau. Nếu staging và production tự build lại từ cùng nhánh Git, hai môi trường có thể sử dụng các byte khác nhau vì dependency thay đổi, công cụ build khác phiên bản hoặc input bên ngoài thay đổi.
+If an image tag such as `catalog-service:latest` is overwritten, two deployments under the same name may pull different contents. If staging and production each rebuild from the same Git branch, the two environments may run different bytes because dependencies shifted, build tools changed versions, or external inputs changed.
 
-**Artifact bất biến (immutable artifact)** là gói đầu ra của quá trình build mà nội dung được xác định bằng một định danh không phụ thuộc vào tên có thể sửa, thường là **cryptographic digest**. **Build provenance** là bản ghi có cấu trúc mô tả artifact được tạo *bởi ai/cái gì, từ nguồn nào, với các đầu vào và quy trình nào*. Hai khái niệm bổ sung cho nhau: digest xác định **cái gì**; provenance cung cấp chứng cứ về **quá trình tạo ra nó**.
+An **immutable artifact** is a build output whose content is identified by an identifier independent of mutable names—typically a **cryptographic digest**. **Build provenance** is a structured record describing *who/what built the artifact, from which source, and with which inputs and processes*. Both concepts complement each other: the digest identifies **what** was built; provenance supplies evidence of **how it was built**.
 
-Mục tiêu của bài:
-1. Phân biệt tag, version, digest, checksum, chữ ký, SBOM và provenance.
-2. Xây dựng pipeline tạo artifact một lần và promote đúng artifact qua các môi trường.
-3. Ghi nhận liên kết từ source commit tới build, artifact, test và deployment.
-4. Đặt chính sách verify provenance và chữ ký tại các điểm phát hành.
-5. Nhận biết giới hạn của tính bất biến, khả năng tái lập build và các phương thức tấn công chuỗi cung ứng phần mềm.
+Lesson objectives:
+1. Distinguish tags, versions, digests, checksums, signatures, SBOMs, and provenance.
+2. Build a pipeline that produces an artifact once and promotes that exact artifact across environments.
+3. Record the chain linking source commit to build, artifact, tests, and deployment.
+4. Establish policies to verify provenance and signatures at release gates.
+5. Recognize the limits of immutability, build reproducibility, and software supply-chain attack vectors.
 
-## 2. Các khái niệm nền tảng
+## 2. Foundational Concepts
 
-| Khái niệm | Trả lời câu hỏi | Ý nghĩa trong release |
+| Concept | Question Answered | Meaning in Releases |
 | --- | --- | --- |
-| Source revision | Mã nguồn ở trạng thái nào? | Commit SHA xác định snapshot đã build; branch name có thể dịch chuyển |
-| Version | Người dùng gọi bản này là gì? | Ví dụ `1.8.3`; thuận tiện cho phát hành và tương thích |
-| Artifact | Thứ gì được triển khai? | JAR, OCI image, package hoặc bundle được build |
-| Tag | Tên dễ nhớ đang trỏ đến đâu? | Ví dụ `catalog:1.8.3`, `catalog:stable`; nhiều registry cho phép chuyển tag |
-| Digest | Nội dung hoặc manifest có hash nào? | Ví dụ `sha256:...`; tham chiếu artifact theo nội dung |
-| Checksum | Byte có thay đổi khi truyền/lưu không? | Phát hiện sai khác nhưng một checksum không có nguồn tin cậy riêng vẫn có thể bị thay |
-| Digital signature | Ai hoặc danh tính workload nào đã ký? | Xác minh tính toàn vẹn và nguồn ký theo chính sách tin cậy |
-| Build provenance | Artifact được tạo bằng quá trình nào? | Liên kết subject digest với source, builder, invocation, dependencies |
-| SBOM | Artifact chứa thành phần nào? | Danh sách package/dependency để quản lý lỗ hổng, license và ảnh hưởng |
-| Attestation | Ai xác nhận một phát biểu có cấu trúc về artifact? | Có thể mang provenance, kết quả test hoặc nội dung kiểm tra khác |
-| Release record | Vì sao và khi nào được triển khai? | Liên kết digest, môi trường, quyết định promote, kết quả rollout |
+| Source revision | What state was the source code in? | Commit SHA pins the built snapshot; branch names can move |
+| Version | What do users call this release? | Example `1.8.3`; convenient for releases and compatibility |
+| Artifact | What is being deployed? | Built JAR, OCI image, package, or bundle |
+| Tag | Where does a human-friendly name point? | Example `catalog:1.8.3`, `catalog:stable`; many registries allow moving tags |
+| Digest | What hash represents the content or manifest? | Example `sha256:...`; references artifacts by content |
+| Checksum | Did bytes change during transfer/storage? | Detects tampering/corruption, though a checksum without a separate trust root can still be altered |
+| Digital signature | Who or which workload identity signed it? | Verifies integrity and signing origin against a trust policy |
+| Build provenance | By what process was the artifact created? | Binds subject digest to source, builder, invocation, and dependencies |
+| SBOM | What components are inside the artifact? | Inventory of packages/dependencies for managing vulnerabilities, licenses, and impact |
+| Attestation | Who vouches for a structured statement about the artifact? | Can carry provenance, test results, or other inspection claims |
+| Release record | Why and when was it deployed? | Links digest, environment, promotion decision, and rollout outcome |
 
-**Bất biến khác với tái lập được (reproducible).** Một artifact đã lưu theo digest là một đối tượng nội dung được xác định duy nhất. Tuy nhiên cùng commit có thể build thành hai artifact có digest khác nhau nếu chứa timestamp, thứ tự file không ổn định hay dependency động. Build reproducible là khả năng tạo lại đúng byte từ cùng nguồn và đầu vào đã định nghĩa; đó là thuộc tính bổ sung, có giá trị cao nhưng không phải tiền đề bắt buộc để dùng artifact bất biến.
+**Immutable differs from reproducible.** An artifact stored by digest is a uniquely identified content object. However, the same commit can yield two artifacts with different digests if builds embed timestamps, nondeterministic file ordering, or dynamic dependencies. A reproducible build is the ability to regenerate identical bytes from identical sources and defined inputs; it is a valuable complementary property, though not a prerequisite for using immutable artifacts.
 
-**Digest khác với chữ ký.** Hash khẳng định hai bản có cùng nội dung theo thuật toán hash. Chữ ký dùng danh tính và quan hệ tin cậy để trả lời liệu artifact hoặc attestation có được phát hành bởi builder/đơn vị được phép hay không. Không nên xem một tag “đã ký” là đủ nếu chữ ký không ràng buộc với digest cụ thể.
+**Digest differs from signature.** A hash proves two copies share identical bytes under a hash algorithm. A signature uses identity and trust relationships to answer whether an artifact or attestation was issued by an authorized builder or entity. Never treat a "signed" tag as sufficient if the signature is not bound to a specific digest.
 
-## 3. Mô hình chuỗi chứng cứ từ commit đến production
+## 3. Evidence Chain Model from Commit to Production
 
 ~~~mermaid
 flowchart TD
-    A[Source repository<br/>Commit SHA] --> B[CI runner có danh tính]
-    C[Toolchain và dependency<br/>được khóa] --> B
-    B --> D[Build và kiểm thử]
-    D --> E[Artifact bất biến<br/>OCI digest hoặc JAR checksum]
+    A[Source repository<br/>Commit SHA] --> B[Authenticated CI runner]
+    C[Locked toolchain and<br/>dependencies] --> B
+    B --> D[Build and test]
+    D --> E[Immutable artifact<br/>OCI digest or JAR checksum]
     D --> F[Provenance attestation]
-    D --> G[SBOM và kết quả scan]
+    D --> G[SBOM and scan results]
     E --> H[Registry/artifact repository]
     F --> H
     G --> H
     H --> I{Verify release policy}
-    I -- Không đạt --> X[Chặn promote hoặc deploy]
-    I -- Đạt --> J[Staging theo digest]
-    J --> K[Production theo cùng digest]
+    I -- Failed --> X[Block promotion or deployment]
+    I -- Passed --> J[Deploy to staging by digest]
+    J --> K[Deploy to production by same digest]
     K --> L[Release record + telemetry]
 ~~~
 
-Chuỗi liên kết cần giữ nguyên:
+Chain of custody to preserve:
 
-`repository@commit → build-run/builder → artifact digest → chứng cứ kiểm thử → quyết định promote → deployment digest`
+`repository@commit → build-run/builder → artifact digest → test evidence → promotion decision → deployment digest`
 
-Một bản ghi chỉ có “version 1.8.3” không đủ để truy nguyên. Tên version có thể được gán sai, tag có thể bị ghi đè, artifact có thể bị rebuild. Release record cần giữ cả **định danh nội dung** và **ngữ cảnh quyết định phát hành**.
+A record containing only "version 1.8.3" is insufficient for traceability. Version names can be misassigned, tags overwritten, and artifacts rebuilt. A release record must retain both the **content identifier** and the **release decision context**.
 
-Ví dụ: khi `catalog-service` gặp lỗi, hệ thống lưu:
+For example, when `catalog-service` fails, the system retains:
 
 - Source: `git.example/team/catalog`, commit `8fa12cd...`.
-- CI workflow/run: `build-catalog`, run `#1842`, builder identity của CI.
+- CI workflow/run: `build-catalog`, run `#1842`, CI builder identity.
 - Artifact: `registry.example/catalog@sha256:<digest>`.
-- Evidence: test report, provenance attestation, SBOM, kết quả scan.
-- Deploy: staging lúc 09:00, production lúc 11:00, đều cùng digest.
-- Rollout: người hoặc chính sách phê duyệt, tỷ lệ canary, metric và kết luận.
+- Evidence: test report, provenance attestation, SBOM, scan results.
+- Deploy: staging at 09:00, production at 11:00, both using the identical digest.
+- Rollout: approving person or policy, canary percentages, metrics, and outcome.
 
-Digest giả định ở trên là **chỗ điền giá trị minh họa**, không phải digest thực. Không bao giờ dùng chuỗi placeholder làm tham chiếu deploy thật.
+The placeholder digest above is an **illustrative placeholder**, not a real digest. Never use placeholder strings as real deployment references.
 
-## 4. Bốn nguyên tắc thiết kế
+## 4. Four Design Principles
 
-### Nguyên tắc 1: Build một lần, promote nhiều lần
+### Principle 1: Build Once, Promote Many Times
 
-CI tạo artifact từ một revision đã chốt. CD sử dụng chính artifact đó ở integration, staging và production. Môi trường có thể khác URL, credential hoặc resource limit, nhưng **không thay đổi byte của artifact**. Việc thay cấu hình cần có nguồn kiểm soát và release record riêng.
+CI creates an artifact from a pinned revision. CD promotes that exact artifact across integration, staging, and production. Environments may differ in URLs, credentials, or resource limits, yet **never alter the artifact's bytes**. Configuration changes require separate source control and release records.
 
-Dùng:
+Use:
 
 `registry.example/catalog-service@sha256:<verified-digest>`
 
-Thận trọng với:
+Be cautious with:
 
 `registry.example/catalog-service:latest`
 
-Câu lệnh triển khai theo tag có thể tham chiếu đến nội dung khác ở lần chạy sau. Có thể gắn tag cho khả năng đọc của con người, nhưng rollout nên khóa theo digest.
+A deployment command referencing a tag can resolve to different contents on a subsequent run. Tags can be attached for human readability, but rollouts should pin by digest.
 
-### Nguyên tắc 2: Đầu vào build phải được xác định
+### Principle 2: Build Inputs Must Be Deterministic
 
-Lưu rõ source revision, dependency lockfile hoặc resolved graph, base image digest, toolchain/JDK/Gradle version, compiler flags và build arguments ảnh hưởng đầu ra. Tránh những đầu vào tự thay đổi như `latest`, version range không khóa, `SNAPSHOT` hoặc `curl | bash` lấy script tùy thời điểm.
+Explicitly record the source revision, dependency lockfile or resolved graph, base image digest, toolchain/JDK/Gradle version, compiler flags, and build arguments affecting output. Avoid self-mutating inputs such as `latest`, unlocked version ranges, `SNAPSHOT`, or `curl | bash` fetching scripts dynamically at build time.
 
-### Nguyên tắc 3: Chứng cứ phải được tạo ở nơi có danh tính tin cậy
+### Principle 3: Evidence Must Be Generated by a Trusted Identity
 
-Provenance do CI runner được quản lý tạo và ký có giá trị hơn một tệp JSON do developer tự viết. Danh tính builder, quyền workflow, nguồn repository và branch protection phải được kiểm soát. Chữ ký chỉ có ý nghĩa khi phía verify xác nhận **đúng danh tính và đúng đối tượng**.
+Provenance generated and signed by a managed CI runner holds far more weight than a hand-written JSON file from a developer. Builder identity, workflow permissions, source repository, and branch protections must be controlled. Signatures only matter when the verifier validates **both the right identity and the right subject**.
 
-### Nguyên tắc 4: Verify trước khi cho phép triển khai
+### Principle 4: Verify Before Permitting Deployment
 
-Không chỉ sinh chứng cứ rồi lưu. Chính sách CD hoặc admission controller cần kiểm tra digest, chữ ký, provenance subject, builder identity, nguồn repository, revision cho phép và kết quả kiểm tra bắt buộc. Thất bại phải chặn phát hành hoặc đi qua quy trình ngoại lệ có thẩm quyền, được ghi lại.
+Do not merely generate evidence and archive it. CD policies or admission controllers must check the digest, signature, provenance subject, builder identity, source repository, allowed revision, and mandatory check results. Failures must block release or go through an authorized, logged exception workflow.
 
-## 5. Bảo toàn tính bất biến trong artifact registry
+## 5. Preserving Immutability in the Artifact Registry
 
-Với OCI image, digest thường là hash của một **manifest hoặc image index**. Digest của image index đa kiến trúc có thể khác digest manifest cho `linux/amd64` hay `linux/arm64`. Chính sách deploy và verification phải thống nhất loại subject đang kiểm tra. Với JAR hoặc ZIP, checksum thường tính trực tiếp trên byte của file.
+For OCI images, a digest typically hashes a **manifest or image index**. The digest of a multi-architecture image index differs from the manifest digest for `linux/amd64` or `linux/arm64`. Deployment and verification policies must agree on which subject type is inspected. For JARs or ZIPs, checksums are generally computed directly over file bytes.
 
-Tính bất biến cần được giữ ở cả lưu trữ và cách sử dụng:
+Immutability must be enforced in both storage and usage:
 
-1. Bật chính sách không ghi đè tag release khi registry hỗ trợ.
-2. Chặn thao tác xóa hoặc thay artifact trái phép; phân quyền upload, promote, delete riêng.
-3. Sử dụng digest cho deployment manifest, Helm values hoặc GitOps revision.
-4. Lưu lịch sử mapping version ↔ tag ↔ digest. Tag giúp tìm, digest mới là định danh nội dung.
-5. Có chính sách retention và garbage collection để artifact cần rollback không bị xóa khỏi registry.
-6. Phân tách bản build thử nghiệm với artifact được duyệt để phát hành production.
+1. Enable immutable release tag policies where supported by the registry.
+2. Restrict unauthorized deletes or overwrites; separate upload, promote, and delete permissions.
+3. Reference digests in deployment manifests, Helm values, or GitOps revisions.
+4. Keep historical mappings of version ↔ tag ↔ digest. Tags help lookup; digests identify content.
+5. Configure retention and garbage collection policies so artifacts needed for rollback are not purged from the registry.
+6. Separate experimental builds from artifacts approved for production release.
 
-**Lưu ý:** Digest chứng minh nội dung tham chiếu không đổi, nhưng không bảo đảm artifact sẽ còn tồn tại mãi mãi. Registry có thể xóa đối tượng do retention, lỗi vận hành hoặc mất quyền truy cập. Vì vậy kiểm tra khả năng lấy lại artifact là một phần của kế hoạch rollback.
+**Note:** A digest proves referenced content has not changed, but does not guarantee the artifact will remain stored forever. A registry might delete objects due to retention policies, operational mistakes, or lost access. Verifying artifact retrievability is part of rollback planning.
 
-## 6. Chuẩn bị môi trường build cho dịch vụ Java
+## 6. Preparing the Build Environment for a Java Service
 
-Ví dụ dịch vụ Spring Boot `catalog-service` tạo executable JAR và đóng gói OCI image. Cấu trúc đường dẫn và task Gradle dưới đây là minh họa; điều chỉnh theo module thực tế.
+Example of a Spring Boot service `catalog-service` producing an executable JAR and packaging an OCI image. The directory structure and Gradle tasks below are illustrative; adapt to your actual module layout.
 
 ~~~text
 catalog-service/
@@ -136,28 +136,28 @@ catalog-service/
     └── production/
 ~~~
 
-Ở mức dependency và toolchain:
+At the dependency and toolchain level:
 
-- Khóa Gradle Wrapper, JDK toolchain và phiên bản plugin; xác nhận chúng đến từ nguồn tin cậy.
-- Bật dependency locking cho cấu hình thực sự dùng trong build; lưu lockfile trong source control.
-- Dùng dependency verification/checksum khi phù hợp để phát hiện artifact dependency bị thay.
-- Không để `version = "+"` hoặc các version động trong đường release chính.
-- Cố định base image theo digest được kiểm chứng; chủ động cập nhật digest theo lịch thay vì âm thầm kéo “mới nhất”.
-- Làm rõ khác biệt giữa source dependency của build và runtime dependency đóng vào image.
+- Pin Gradle Wrapper, JDK toolchain, and plugin versions; verify they originate from trusted sources.
+- Enable dependency locking for configurations actually used in the build; store the lockfile in source control.
+- Use dependency verification/checksums where appropriate to detect tampered dependency artifacts.
+- Prohibit `version = "+"` or dynamic versions on main release paths.
+- Pin base images by verified digest; update digests intentionally on a schedule rather than silently pulling "latest".
+- Distinguish clearly between build-time source dependencies and runtime dependencies packaged into the image.
 
-Ví dụ dòng CI tạo JAR:
+Example CI commands producing a JAR:
 
 ~~~bash
 ./gradlew --no-daemon clean test bootJar
 sha256sum build/libs/catalog-service.jar
 ~~~
 
-Lệnh này **chỉ minh họa**: tên JAR và task có thể khác trong thực tế. Nếu JAR chứa tên phiên bản hoặc classifiers, hãy lấy output từ metadata build thay vì tự đoán tên file. Hash JAR chỉ mô tả JAR; artifact production có thể là OCI image bao gồm cả base image, runtime và cấu hình filesystem, nên cần ghi thêm digest image.
+This command is **illustrative only**: actual JAR filenames and tasks may vary. If the JAR filename includes versions or classifiers, capture the output path from build metadata rather than guessing filenames. The JAR hash describes only the JAR; the production artifact may be an OCI image bundling the base image, runtime, and filesystem configuration, so record the image digest as well.
 
-Dockerfile minh họa dùng JAR đã được tạo:
+Illustrative Dockerfile consuming the built JAR:
 
 ~~~dockerfile
-# Dùng base image đã được lựa chọn và pin theo digest trong pipeline thật.
+# Use a vetted base image pinned by digest in real pipelines.
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 COPY build/libs/catalog-service.jar /app/app.jar
@@ -165,11 +165,11 @@ USER 10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Dòng `FROM` đang dùng tag để người học dễ đọc; với release production cần thay bằng image `@sha256:<approved-base-digest>` và lưu chính digest base đó trong provenance. Không đưa secret, access token hoặc file `.env` vào build context. Nên có `.dockerignore` và quyền runtime tối thiểu. Nếu dùng multi-stage build, vẫn cần ghi nhận builder image/toolchain và đầu vào của từng stage.
+The `FROM` line uses a tag for readability; for production releases, replace it with `@sha256:<approved-base-digest>` and record that exact base digest in provenance. Never include secrets, access tokens, or `.env` files in the build context. Use a `.dockerignore` and minimal runtime privileges. If using multi-stage builds, record the builder image/toolchain and inputs for every stage.
 
-## 7. Một pipeline tham chiếu
+## 7. A Reference Pipeline
 
-Giả sử CI có quyền build từ protected branch. Các bước độc lập về ý nghĩa:
+Assume CI is authorized to build from a protected branch. Logically independent steps:
 
 ~~~yaml
 pipeline: catalog-build
@@ -194,39 +194,39 @@ stages:
     target: staging
 ~~~
 
-Đây là **mẫu mô tả**, không phải file YAML có thể thực thi trực tiếp trong GitHub Actions/GitLab/Jenkins. Chức năng publish và attest có thể được nền tảng hỗ trợ theo trình tự khác; điểm cốt lõi là attestation phải ràng buộc với **digest của artifact đã publish** và được cung cấp cùng artifact trước khi CD cho phép dùng.
+This is a **descriptive model**, not an executable YAML file for GitHub Actions, GitLab, or Jenkins. Publish and attest steps may follow different ordering depending on platform capabilities; the core point is that attestations must bind to the **published artifact's digest** and accompany the artifact before CD permits deployment.
 
-Trình tự triển khai cụ thể:
+Concrete execution sequence:
 
-1. CI checkout đúng commit, xác nhận chính sách nhánh và quyền workflow.
-2. Chạy build/test trong môi trường cô lập với dependency và toolchain được kiểm soát.
-3. Tạo JAR và OCI image, kiểm tra registry trả về digest sau push.
-4. Sinh SBOM cho artifact hoặc các thành phần trong image, liên kết với digest.
-5. Phát hành provenance attestation từ hệ thống CI có danh tính phù hợp và ràng buộc subject digest.
-6. Ký artifact/attestation theo cơ chế được tổ chức tin cậy.
-7. CD truy vấn chứng cứ của digest, verify chính sách, rồi triển khai bằng digest.
-8. Theo dõi rollout; lưu deployment digest, kết quả kiểm chứng, người duyệt và quyết định cuối.
+1. CI checks out the exact commit and verifies branch policies and workflow permissions.
+2. Runs build/tests in an isolated environment with controlled dependencies and toolchains.
+3. Builds the JAR and OCI image, capturing the registry-returned digest after pushing.
+4. Generates an SBOM for the artifact or image contents, linked to the digest.
+5. Issues a provenance attestation from an appropriately authenticated CI system bound to the subject digest.
+6. Signs the artifact/attestation via a mechanism trusted by the organization.
+7. CD queries evidence for the digest, verifies policy compliance, and deploys using the digest.
+8. Monitors the rollout; records the deployment digest, verification results, approver, and final outcome.
 
-**Không rebuild trong CD.** Nếu một biến môi trường hoặc setting thay đổi, ghi nhận version cấu hình bên cạnh artifact digest. Một release được nhận diện tốt thường là cặp `artifact digest + deployment/config revision`, vì cùng image có thể chạy khác nhau khi cấu hình khác.
+**Never rebuild in CD.** If an environment variable or setting changes, record the configuration version alongside the artifact digest. A well-identified release is typically the pair `artifact digest + deployment/config revision`, since identical images can behave differently under different configurations.
 
-## 8. Build provenance chứa những gì?
+## 8. What Does Build Provenance Contain?
 
-Một attestation provenance thường có **subject** (artifact digest) và **predicate** mô tả quá trình build. Các mô hình chuẩn như in-toto attestation và SLSA provenance giúp trao đổi dữ liệu có cấu trúc; lựa chọn trường cụ thể tùy phiên bản chuẩn và khả năng của CI.
+A provenance attestation typically contains a **subject** (artifact digest) and a **predicate** describing the build process. Standard formats like in-toto attestations and SLSA provenance enable structured data exchange; exact fields depend on the standard version and CI capabilities.
 
-Các nhóm thông tin quan trọng:
+Key information groups:
 
-| Nhóm | Nội dung cần lưu |
+| Group | Contents to Store |
 | --- | --- |
-| Subject | Tên artifact và digest thực sự đã tạo |
-| Source | Repository URI, commit SHA, thông tin nguồn đầu vào |
-| Builder | Danh tính hệ thống build, môi trường runner, loại workflow |
-| Invocation | Cách pipeline được kích hoạt, tham số build được phép tiết lộ |
-| Materials/dependencies | Base image, dependency chính, toolchain, các tài nguyên đầu vào |
-| Run metadata | Build ID, thời gian, kết quả, thông tin tái truy vấn |
-| Signature/identity | Chứng cứ người/workload ký và chính sách xác thực |
-| Link tới evidence | SBOM, test/scan reports và bản ghi phê duyệt được ràng buộc digest |
+| Subject | Artifact name and actual generated digest |
+| Source | Repository URI, commit SHA, source input metadata |
+| Builder | Build system identity, runner environment, workflow type |
+| Invocation | How the pipeline was triggered, permitted build parameters |
+| Materials/dependencies | Base image, key dependencies, toolchain, input resources |
+| Run metadata | Build ID, timestamps, status, re-query references |
+| Signature/identity | Signer/workload identity evidence and verification policy |
+| Links to evidence | SBOM, test/scan reports, and approval records bound to digest |
 
-Ví dụ **đối tượng giải thích ý nghĩa**, không đại diện chính xác cho schema SLSA/in-toto có thể đưa thẳng vào bộ verify:
+Example **illustrative object explaining concepts**, not an exact SLSA/in-toto schema ready to feed directly into a verifier:
 
 ~~~json
 {
@@ -254,32 +254,32 @@ Ví dụ **đối tượng giải thích ý nghĩa**, không đại diện chín
 }
 ~~~
 
-Không tự động cho rằng JSON như trên đáng tin. Một người có thể viết một file “provenance” bất kỳ. Giá trị chứng cứ xuất hiện khi định dạng được kiểm chứng, chữ ký/danh tính hợp lệ, dữ liệu được hệ thống build có trách nhiệm phát hành, và subject digest khớp với artifact sẽ deploy.
+Never automatically assume JSON like the above is trustworthy. Anyone can hand-craft an arbitrary "provenance" file. Evidentiary value arises only when the format is verified, signatures/identities are valid, data was emitted by an authoritative build system, and the subject digest matches the artifact being deployed.
 
-**Không ghi secret vào provenance.** Build arguments, environment variables, URI riêng tư và log có thể chứa dữ liệu nhạy cảm. Chỉ ghi metadata tối thiểu cần cho kiểm chứng và giữ bản nội bộ phù hợp quyền truy cập. Hash của secret cũng có thể tiết lộ thông tin khi không gian giá trị nhỏ; tránh đưa secret vào danh sách material.
+**Never record secrets in provenance.** Build arguments, environment variables, private URIs, and logs can expose sensitive data. Record only the minimum metadata needed for verification and keep internal copies properly access-controlled. Even hashes of secrets can leak information when the value space is small; keep secrets out of material lists.
 
-## 9. Tin cậy provenance và kiểm chứng chữ ký
+## 9. Trusting Provenance and Verifying Signatures
 
-Quá trình verify cần phân biệt bốn câu hỏi:
+Verification must distinguish four questions:
 
-1. **Integrity:** digest của artifact hoặc attestation có khớp với bản đang sử dụng?
-2. **Authenticity:** chữ ký có xác nhận danh tính builder/key/workload được tin cậy?
-3. **Authorization:** danh tính đó có quyền build và phát hành *dịch vụ này* từ *repository/branch/workflow này*?
-4. **Policy compliance:** commit, dependency, kết quả scan và loại pipeline có đáp ứng yêu cầu môi trường?
+1. **Integrity:** does the artifact or attestation digest match the copy being used?
+2. **Authenticity:** does the signature verify a trusted builder/key/workload identity?
+3. **Authorization:** is that identity authorized to build and release *this service* from *this repository/branch/workflow*?
+4. **Policy compliance:** do the commit, dependencies, scan results, and pipeline type satisfy environment requirements?
 
-Một chữ ký hợp lệ bởi một tài khoản không nằm trong allowlist **không đủ**. Một attestation hợp lệ cho digest A cũng không dùng để phát hành digest B. Khi dùng ký dựa trên danh tính ngắn hạn như OIDC, phải xác nhận issuer và identity claims theo chính sách; không chấp nhận mọi tài khoản thuộc cùng nhà cung cấp CI.
+A valid signature from an identity outside the allowlist is **insufficient**. A valid attestation for digest A cannot authorize deploying digest B. When signing via short-lived identities like OIDC, enforce exact issuer and identity claims in policy; never trust every account under the same CI provider.
 
-Các lựa chọn công nghệ thường gặp:
-- **Sigstore/Cosign:** hỗ trợ ký và xác minh OCI artifact/attestation bằng key hoặc identity; cần cấu hình trust root và policy.
-- **in-toto/DSSE:** bao gói attestation, giúp ràng buộc dữ liệu được ký với loại nội dung.
-- **SLSA provenance:** định dạng và mô hình đánh giá độ tin cậy quá trình build, không thay thế chính sách vận hành của từng tổ chức.
-- **OCI artifacts/referrers:** cách gắn các chứng cứ đi kèm image trong hệ sinh thái OCI.
+Common technology options:
+- **Sigstore/Cosign:** supports signing and verifying OCI artifacts/attestations via keys or identities; requires configuring trust roots and policies.
+- **in-toto/DSSE:** wraps attestations, binding signed payloads to specific content types.
+- **SLSA provenance:** specification and trust model for evaluating build integrity, complementing—not replacing—organizational operational policies.
+- **OCI artifacts/referrers:** attaches supporting evidence alongside images within the OCI ecosystem.
 
-Không phải mọi registry và pipeline đều hỗ trợ các cơ chế như nhau. Cần kiểm thử khả năng publish, truy vấn, duy trì và verify attestation khi image được sao chép sang registry khác. **Không nên suy ra SLSA level cụ thể chỉ từ việc có file provenance hoặc chữ ký.** Mức bảo đảm còn phụ thuộc tính cô lập và tính chống giả mạo của builder.
+Not all registries and pipelines support these mechanisms equally. Test publishing, querying, retaining, and verifying attestations when images are mirrored across registries. **Do not infer a specific SLSA level merely because a provenance file or signature exists.** Assurance levels also depend on builder isolation and tamper resistance.
 
-### Ví dụ chính sách phát hành
+### Example Release Policy
 
-Một quy tắc production có thể yêu cầu:
+A production rule might require:
 
 ~~~text
 ALLOW DEPLOY when
@@ -294,40 +294,40 @@ ALLOW DEPLOY when
 ELSE DENY
 ~~~
 
-Đây là **pseudocode chính sách**. Việc triển khai cần xác định cách đánh giá dữ liệu ký, nguồn test đáng tin, trạng thái của vulnerability database, ngoại lệ có thời hạn và hành vi khi hệ thống xác minh tạm thời không sẵn sàng. Ở production, mặc định nên chặn khi không kiểm chứng được, trừ khi tổ chức có cơ chế xử lý sự cố/ngoại lệ được cấp quyền và lưu vết.
+This is **policy pseudocode**. Implementation must specify how signed data is evaluated, trusted test sources, vulnerability database freshness, time-bound exceptions, and fail-closed behavior if verification services are temporarily unreachable. In production, the default should deny unverified artifacts unless an authorized, audited incident/exception mechanism is invoked.
 
-## 10. SBOM, provenance và kết quả scan là ba loại chứng cứ khác nhau
+## 10. SBOMs, Provenance, and Scan Results Are Three Distinct Types of Evidence
 
-**SBOM (Software Bill of Materials)** liệt kê thành phần của artifact, có thể được xuất ở dạng SPDX hoặc CycloneDX. Nó giúp trả lời: “Image catalog-service chứa thư viện nào, phiên bản nào?” SBOM không tự giải thích ai đã build hoặc có phải bản được phê duyệt.
+An **SBOM (Software Bill of Materials)** lists an artifact's components, commonly exported in SPDX or CycloneDX format. It answers: "Which libraries and versions does the catalog-service image contain?" An SBOM alone does not explain who built it or whether it was approved.
 
-**Provenance** trả lời: “Image này được tạo từ revision và builder nào?” Nó không tự khẳng định toàn bộ dependency đều an toàn.
+**Provenance** answers: "From which revision and builder was this image created?" It does not itself prove all dependencies are vulnerability-free.
 
-**Scan report** ghi kết quả đối chiếu dependency/image với tiêu chí bảo mật hoặc chính sách; trạng thái scan có thể thay đổi khi phát hiện lỗ hổng mới. Scan thành công hôm qua không bảo đảm hôm nay artifact vẫn đáp ứng chính sách.
+A **scan report** records comparisons of dependencies/images against security or policy criteria; scan status can change whenever new vulnerabilities are disclosed. Passing a scan yesterday does not guarantee the artifact still meets policy today.
 
-Một thiết kế tốt gắn cả ba với cùng digest, để:
-- Truy vết dịch vụ production đang bị ảnh hưởng khi có CVE mới.
-- Đối chiếu bản đã triển khai với source commit và build run.
-- Tránh sử dụng kết quả scan của digest khác chỉ vì hai image có cùng tag.
-- Kích hoạt rebuild/chỉnh sửa khi có lỗ hổng mới, rồi phát hành một digest mới, không ghi đè digest cũ.
+A solid design binds all three to the same digest to enable:
+- Tracing affected production services when a new CVE emerges.
+- Mapping deployed workloads back to source commits and build runs.
+- Avoiding reliance on scan results from a different digest simply because two images shared a tag.
+- Triggering rebuilds/remediation when new vulnerabilities appear, then publishing a new digest rather than overwriting the old one.
 
-Một SBOM do build tooling tạo có thể không bao phủ đầy đủ cả OS package, native binary hoặc dependency được tải động lúc runtime. Cần xác định phạm vi SBOM và kết hợp các phương pháp phát hiện phù hợp; không coi danh sách package là bảo đảm tuyệt đối.
+An SBOM generated by build tooling may omit OS packages, native binaries, or dynamically loaded runtime dependencies. Define SBOM scope clearly and combine appropriate detection methods; never treat a package list as an absolute guarantee.
 
-## 11. Build xác định, tái lập và các nguồn sai khác
+## 11. Deterministic Builds, Reproducibility, and Sources of Divergence
 
-Một nhóm muốn kiểm chứng độc lập có thể rebuild cùng source và so sánh digest đầu ra. Để khả thi, cần kiểm soát tính xác định của build:
+An independent verifier may rebuild the same source and compare output digests. To make this feasible, control build determinism:
 
-| Nguồn không xác định | Hậu quả | Hướng xử lý |
+| Nondeterministic Source | Consequence | Mitigation |
 | --- | --- | --- |
-| Timestamp trong archive/manifest | JAR khác hash dù cùng source | Cấu hình reproducible archives và chuẩn hóa timestamp hợp lệ |
-| File order không ổn định | ZIP/JAR khác byte | Sắp xếp entry và ổn định thứ tự inputs |
-| Dependency động | Build sau kéo thư viện mới | Lock dependency; verify checksum |
-| Base image theo tag | Nội dung runtime thay đổi | Pin digest và chủ động cập nhật |
-| Plugin/toolchain tự nâng cấp | Compiler/packager khác phiên bản | Pin version và nguồn phân phối |
-| Locale/time zone của runner | Output sinh mã, tài liệu hoặc test khác | Cố định locale/time zone khi có ảnh hưởng |
-| Random seed/build path | Kết quả chứa giá trị không ổn định | Khử dữ liệu môi trường khỏi artifact hoặc quản lý seed |
-| Thời điểm tải input ngoài | Resource khác giữa hai lần build | Vendor/cache và xác định checksum đầu vào |
+| Timestamps in archives/manifests | JAR hashes differ despite identical source | Configure reproducible archives and normalize timestamps |
+| Unstable file ordering | ZIP/JAR byte differences | Sort entries and stabilize input ordering |
+| Dynamic dependencies | Subsequent build pulls newer libraries | Lock dependencies; verify checksums |
+| Base image referenced by tag | Runtime contents drift | Pin digests and update deliberately |
+| Self-updating plugins/toolchains | Compiler/packager version changes | Pin versions and distribution sources |
+| Runner locale/time zone | Generated code, docs, or tests diverge | Fix locale/time zone where relevant |
+| Random seeds/build paths | Artifacts embed environment-specific values | Strip environment metadata or control seeds |
+| External input fetch timing | Resource differs between builds | Vendor/cache inputs and verify checksums |
 
-Với Gradle có thể cấu hình reproducible archive cho task liên quan; ví dụ Groovy DSL mang tính minh họa:
+In Gradle, reproducible archives can be configured on relevant tasks; illustrative Groovy DSL example:
 
 ~~~groovy
 tasks.withType(AbstractArchiveTask).configureEach {
@@ -336,45 +336,45 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ~~~
 
-Cú pháp cụ thể có thể phụ thuộc phiên bản Gradle và loại task, nên kiểm tra trong project thực tế. Ngay cả khi JAR reproducible, OCI image vẫn có thể khác hash do manifest metadata, layer ordering, builder hoặc base image. Cần xác định **đơn vị nào** đang so sánh: JAR byte, image manifest hay image index.
+Exact syntax may depend on Gradle version and task type, so verify in the actual project. Even if a JAR is reproducible, an OCI image can still produce differing hashes due to manifest metadata, layer ordering, builder versions, or base images. Clearly define **which unit** is being compared: JAR bytes, image manifest, or image index.
 
-Một build không tái lập được vẫn có thể phát hành an toàn nếu artifact cuối được kiểm chứng và giữ bất biến. Tuy nhiên sai khác không giải thích được làm giảm khả năng đối chứng độc lập, nên nên theo dõi và khắc phục dần.
+A non-reproducible build can still be released safely if the final artifact is verified and kept immutable. However, unexplained divergence undermines independent verification, so monitor and reduce nondeterminism over time.
 
-## 12. Bảo vệ chuỗi cung ứng trước các kịch bản tấn công
+## 12. Defending the Supply Chain Against Attack Scenarios
 
-### Kịch bản A: Tag bị ghi đè sau khi test
+### Scenario A: Tag Overwritten After Testing
 
-CI test `catalog:release` lúc 10:00. Lúc 11:00, kẻ có quyền push thay nội dung tag. CD chạy lúc 12:00 kéo `catalog:release` và triển khai byte chưa từng test.
+CI tests `catalog:release` at 10:00. At 11:00, someone with push rights updates the tag to point elsewhere. CD runs at 12:00, pulls `catalog:release`, and deploys untested bytes.
 
-**Cách giảm rủi ro:** release gate ràng buộc test/attestation với digest; CD deploy theo digest; registry cấm ghi đè tag phát hành và giới hạn quyền push.
+**Mitigation:** release gates bind tests/attestations to digests; CD deploys by digest; the registry prohibits overwriting release tags and restricts push permissions.
 
-### Kịch bản B: Artifact được ký bởi builder không hợp lệ
+### Scenario B: Artifact Signed by an Unauthorized Builder
 
-Một pipeline trong fork build image chứa mã độc và tự ký bằng key mà hệ thống verify vô tình tin cậy. Signature hợp lệ về mặt mật mã nhưng nguồn không được phép.
+A pipeline in a fork builds an image containing malicious code and signs it with a key the verifier mistakenly trusts. The signature is cryptographically valid, yet the source is unauthorized.
 
-**Cách giảm rủi ro:** allowlist builder identity, repository, branch/ref và workflow identity; bảo vệ quy trình CI cấp quyền; xác minh subject digest và nguồn trigger.
+**Mitigation:** allowlist builder identities, repositories, branches/refs, and workflow identities; protect privileged CI workflows; verify subject digests and trigger origins.
 
-### Kịch bản C: Dependency đầu vào bị thay
+### Scenario C: Dependency Inputs Altered
 
-Pipeline dùng dependency động hoặc script tải từ URL không pin. Một build chạy lại cùng commit nhận mã khác.
+A pipeline uses dynamic dependencies or downloads scripts from unpinned URLs. Rebuilding the same commit yields different code.
 
-**Cách giảm rủi ro:** khóa dependency, verify checksum, pin external action/tooling theo commit/digest, giữ nguồn binary được tin cậy. Provenance ghi nhận dependencies thực tế được resolve để hỗ trợ điều tra.
+**Mitigation:** lock dependencies, verify checksums, pin external actions/tooling by commit/digest, and use trusted binary sources. Provenance records resolved dependencies to aid investigations.
 
-### Kịch bản D: CD tự build lại cho production
+### Scenario D: CD Rebuilds for Production
 
-Staging đã test image A. Production build lại từ cùng branch và nhận image B do base image mới. Team tưởng đang promote bản đã duyệt.
+Staging tested image A. Production rebuilds from the same branch and receives image B due to a newer base image. The team mistakenly believes it promoted the approved build.
 
-**Cách giảm rủi ro:** pipeline promotion chỉ đọc digest A từ registry, verify A và deploy đúng A; từ chối bước rebuild trong CD.
+**Mitigation:** promotion pipelines read only digest A from the registry, verify A, and deploy exact digest A; forbid rebuild steps in CD.
 
-### Kịch bản E: Có provenance nhưng nguồn tạo provenance đã bị chiếm quyền
+### Scenario E: Provenance Exists, But the Builder Was Compromised
 
-Nếu runner bị chiếm quyền, attacker có thể tạo artifact và attestation hợp lệ theo danh tính runner đó. Có chữ ký không đồng nghĩa xây dựng từ môi trường không thể bị xâm nhập.
+If a runner is compromised, an attacker can emit valid artifacts and attestations under that runner's identity. Having a signature does not guarantee the build environment was tamper-free.
 
-**Cách giảm rủi ro:** runner cô lập, ephemeral khi có thể, quyền tối thiểu, secret ngắn hạn, kiểm soát workflow, theo dõi thay đổi CI config, chính sách phê duyệt, khả năng kiểm chứng độc lập khi cần. Mức bảo đảm provenance phụ thuộc vào bảo mật của builder.
+**Mitigation:** use isolated, ephemeral runners where possible, least privilege, short-lived secrets, workflow controls, CI config change auditing, approval policies, and independent verification when warranted. Provenance assurance is bounded by builder security.
 
-## 13. Release manifest và kiểm soát qua GitOps
+## 13. Release Manifests and GitOps Control
 
-Một release record có thể được viết và review như một thay đổi GitOps:
+A release record can be authored and reviewed as a GitOps change:
 
 ~~~yaml
 service: catalog-service
@@ -391,101 +391,101 @@ rollout:
   pauseOnSloRegression: true
 ~~~
 
-YAML chỉ là **dữ liệu minh họa**, không phải Kubernetes Deployment manifest hợp lệ. Hệ thống GitOps chuyển cấu hình đã được review thành workload spec và cần xác nhận trên cluster rằng image đang chạy khớp digest dự kiến.
+This YAML is **illustrative data**, not a valid Kubernetes Deployment manifest. GitOps translates reviewed configuration into workload specs and should verify on the cluster that the running image matches the intended digest.
 
-Tách rành mạch:
-- **Build record:** xác nhận artifact từ đâu tới.
-- **Release decision:** xác nhận ai/điều gì cho phép triển khai digest đó.
-- **Deployment record:** xác nhận môi trường thực sự chạy digest nào.
-- **Runtime evidence:** xác nhận release vận hành như mong đợi.
+Separate clearly:
+- **Build record:** proves where the artifact came from.
+- **Release decision:** proves who/what authorized deploying that digest.
+- **Deployment record:** proves which digest the environment is actually running.
+- **Runtime evidence:** proves the release is operating as expected.
 
-Trong Kubernetes, deployment theo image digest cùng với admission policy có thể ngăn image chưa được phê duyệt. Cũng cần xử lý sidecar, init container, admission mutation và image mirror để biết chính xác các thành phần runtime. Ghi metadata bằng annotations/labels hữu ích cho quan sát, nhưng nhãn không thay thế kiểm chứng digest và attestation.
+In Kubernetes, deploying by image digest paired with admission policies prevents unapproved images from running. Account for sidecars, init containers, admission mutations, and image mirrors to know exact runtime components. Recording metadata via annotations/labels aids observability, but labels never replace cryptographic digest and attestation verification.
 
-## 14. Promote, rollback và thời hạn lưu artifact
+## 14. Promotion, Rollback, and Artifact Retention
 
-Chiến lược promote thường vận hành như sau:
-1. Dev/integration xác nhận artifact digest X cùng chứng cứ kiểm thử.
-2. Staging triển khai X, chạy smoke và test nghiệp vụ.
-3. Production verify lại X và provenance; canary một phần traffic.
-4. Khi tín hiệu đạt điều kiện, mở rộng traffic mà vẫn dùng X.
-5. Nếu cần quay lại, triển khai lại digest Y đã được lưu và phê duyệt trước đó.
+A typical promotion strategy works as follows:
+1. Dev/integration verifies artifact digest X alongside test evidence.
+2. Staging deploys X and runs smoke and business tests.
+3. Production re-verifies X and its provenance; starts a canary on a fraction of traffic.
+4. Once signals meet criteria, expands traffic while keeping digest X.
+5. If rollback is needed, redeploys previously stored and approved digest Y.
 
-Khi rollback, **không rebuild lại version cũ** bằng source cũ vì kết quả có thể khác Y. Hãy sử dụng artifact Y đã lưu, kiểm tra chữ ký/provenance và tương thích với schema dữ liệu hiện tại. Một rollback image không phục hồi tự động migration phá hủy, sự kiện đã phát hay tác động bên ngoài. Có thể cần roll forward hoặc tắt feature flag.
+During rollback, **never rebuild the old version** from old source because outputs may differ from Y. Deploy the stored artifact Y, verify its signature/provenance, and confirm compatibility with the current data schema. Rolling back an image does not automatically undo destructive migrations, emitted events, or external side effects; rolling forward or disabling a feature flag may be required.
 
-Chính sách retention nên bao gồm:
-- Các digest đang chạy ở mọi môi trường quan trọng.
-- Một tập bản ổn định gần nhất đủ cho rollback.
-- Artifact/attestation dùng cho điều tra và yêu cầu kiểm toán.
-- Metadata mapping từ bản phát hành sang chứng cứ.
-- Quy trình thu hồi và gỡ artifact bị xác định là độc hại.
+Retention policies should cover:
+- Digests currently running across all critical environments.
+- A sufficient set of recent stable releases for rollback.
+- Artifacts/attestations required for investigations and audit compliance.
+- Metadata mapping releases to evidence.
+- Procedures to revoke and quarantine artifacts identified as malicious.
 
-Nếu sao chép image sang registry khác, digest manifest thường có thể giữ nguyên khi các byte và cấu trúc không đổi, nhưng không nên giả định mọi công cụ copy giữ nguyên manifest, signature hoặc attestation. Hãy **verify lại** sau khi mirror/promote.
+When copying images to another registry, manifest digests can generally be preserved if bytes and structure remain unchanged, though never assume every copy tool preserves manifests, signatures, or attestations. **Re-verify** after mirroring or promoting.
 
-## 15. Thiết kế phân quyền và ranh giới trách nhiệm
+## 15. Designing Permissions and Responsibility Boundaries
 
-| Vai trò | Có thể thực hiện | Không nên được cấp mặc định |
+| Role | Permitted Actions | Should Not Be Granted by Default |
 | --- | --- | --- |
-| Developer | Thay đổi mã, đề xuất PR, xem build evidence | Ghi đè artifact release hoặc deploy thẳng production |
-| CI build identity | Checkout nguồn được phép, build, test, push artifact, phát hành attestation | Sửa policy production hoặc xóa các release đã chốt |
-| CD identity | Đọc artifact, verify policy, deploy digest đã duyệt | Chỉnh source/provenance hoặc tự build lại |
-| Security/platform | Quản lý trust policy, registry, secret/identity và audit | Sửa mã nghiệp vụ âm thầm |
-| Service owner | Chịu trách nhiệm chất lượng, rollout, SLO và sự cố | Bỏ qua gate bắt buộc khi không có quy trình ngoại lệ |
+| Developer | Modify code, open PRs, view build evidence | Overwrite release artifacts or deploy directly to production |
+| CI build identity | Check out allowed sources, build, test, push artifacts, issue attestations | Edit production policies or delete finalized releases |
+| CD identity | Read artifacts, verify policies, deploy approved digests | Edit source/provenance or rebuild artifacts |
+| Security/platform | Manage trust policies, registries, secrets/identities, and audits | Silently modify business code |
+| Service owner | Own quality, rollouts, SLOs, and incidents | Bypass mandatory gates without an exception process |
 
-Các quyền cụ thể tùy nền tảng nhưng nguyên tắc chung là **tách quyền xây dựng, xác nhận và triển khai** ở mức phù hợp rủi ro. Khi dùng CI runner chung cho nhiều service, cần đảm bảo credential của catalog không có quyền publish hoặc deploy order-service.
+Exact permissions depend on the platform, but the universal principle is **separating build, verification, and deployment privileges** proportional to risk. When sharing CI runners across services, ensure catalog credentials cannot publish or deploy order-service.
 
-Ghi dấu vết đầy đủ khi dùng quyền override. Một emergency release có thể cần luồng nhanh, nhưng vẫn phải xác định digest, owner, lý do, thời hạn ngoại lệ và kế hoạch kiểm chứng bổ sung.
+Maintain full audit trails for overrides. An emergency release may require an expedited path, yet must still identify the digest, owner, justification, exception expiration, and follow-up verification plan.
 
-## 16. Lộ trình triển khai từng bước
+## 16. Step-by-Step Implementation Roadmap
 
-**Giai đoạn 1 — Nhìn thấy đúng artifact:** mọi build sinh commit SHA, build ID và digest; CD deploy theo digest; release history lưu digest đang chạy.
+**Phase 1 — Gain artifact visibility:** every build produces a commit SHA, build ID, and digest; CD deploys by digest; release history records running digests.
 
-**Giai đoạn 2 — Ổn định đầu vào:** pin base image và toolchain, khóa dependency, chuẩn hóa archive, triển khai retention và rollback theo digest.
+**Phase 2 — Stabilize inputs:** pin base images and toolchains, lock dependencies, normalize archives, and implement retention and digest-based rollbacks.
 
-**Giai đoạn 3 — Thêm chứng cứ:** tạo SBOM, scan report, provenance attestation; liên kết tất cả với subject digest; bật ký và kiểm tra chữ ký ở staging.
+**Phase 3 — Attach evidence:** generate SBOMs, scan reports, and provenance attestations; link all to subject digests; enable signing and signature checks in staging.
 
-**Giai đoạn 4 — Chặn phát hành không hợp lệ:** đưa verify vào production deployment/admission; ràng buộc builder identity, source, workflow, test results và quyền phê duyệt.
+**Phase 4 — Block invalid releases:** enforce verification in production deployment/admission; bind builder identity, source, workflow, test results, and approval authority.
 
-**Giai đoạn 5 — Vận hành liên tục:** đánh giá khả năng khôi phục, kiểm tra trust root, tình huống thất lạc attestation, các image đã mirror; rà soát policy khi có chuỗi cung ứng hoặc builder mới.
+**Phase 5 — Continuous operations:** test recovery capabilities, audit trust roots, handle missing attestations and mirrored images; review policies as new supply-chain threats or builders emerge.
 
-Không nên triển khai policy ở production trước khi biết pipeline hiện tại xuất đầy đủ dữ liệu verify và có quy trình khắc phục trường hợp bị chặn. Việc rollout enforcement nên có môi trường thử và mức quan sát rõ ràng.
+Never enforce blocking policies in production before confirming pipelines reliably emit complete verification data and an exception remediation path exists. Roll out enforcement with dry-run testing and clear observability.
 
-## 17. Chỉ số để xác nhận giải pháp hoạt động
+## 17. Metrics to Confirm the Solution Works
 
-Một số câu hỏi đo được:
+Measurable questions:
 
-- Bao nhiêu phần trăm deployment production tham chiếu **digest** thay vì tag?
-- Bao nhiêu artifact có provenance/attestation và SBOM ràng buộc đúng digest?
-- Bao nhiêu release được kiểm tra builder identity và source revision trước deploy?
-- Có deployment nào chạy digest không nằm trong release record?
-- Có thể truy từ pod/container production về commit, build run và kết quả test trong bao lâu?
-- Một lần rollback có lấy lại chính artifact đã phê duyệt trước đó không?
-- Có bao nhiêu lần policy chặn được artifact sai nguồn, thiếu chứng cứ hoặc sai digest?
-- Tỷ lệ build cùng source và đầu vào cho ra digest giống nhau là bao nhiêu trong phạm vi kiểm thử tái lập?
+- What percentage of production deployments reference **digests** instead of tags?
+- How many artifacts carry provenance/attestations and SBOMs bound to the correct digest?
+- How many releases verify builder identity and source revision prior to deploy?
+- Are any deployments running digests absent from release records?
+- How quickly can a production pod/container be traced back to its commit, build run, and test results?
+- Does a rollback retrieve the exact previously approved artifact?
+- How many times have policies blocked artifacts from invalid sources, missing evidence, or mismatched digests?
+- In reproducibility tests, what percentage of builds from identical sources and inputs yield identical digests?
 
-Đừng tối ưu chỉ để tăng số lượng attestation. Chất lượng đến từ việc chứng cứ được tạo ở builder đáng tin, gắn đúng subject và được verify tại điểm có thể ngăn một deployment rủi ro.
+Do not optimize solely for attestation volume. Quality comes from evidence generated on trusted builders, bound to exact subjects, and verified at gates capable of stopping risky deployments.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercise
 
-Giả sử hệ thống có `catalog-service`, `checkout-service` và `payment-service`. Pipeline của catalog hiện dùng `catalog:latest` để deploy, staging build từ branch `main`, production build lại từ `main`, và báo cáo test chỉ ghi “catalog build succeeded”.
+Suppose a system includes `catalog-service`, `checkout-service`, and `payment-service`. Catalog's pipeline currently deploys `catalog:latest`, staging builds from `main`, production rebuilds from `main`, and test reports state only "catalog build succeeded".
 
-**Yêu cầu:**
-1. Vẽ lại pipeline để mỗi commit tạo đúng một image bất biến và capture image digest sau khi publish.
-2. Đề xuất các trường bắt buộc của build provenance, tối thiểu gồm subject digest, commit, builder identity, build run và input cơ bản.
-3. Phân biệt SBOM với provenance và xác định chỗ lưu/đối chiếu từng loại.
-4. Thiết kế release gate từ chối artifact có digest không khớp subject, ký sai danh tính hoặc source ngoài allowlist.
-5. Viết một release manifest staging/production dùng **cùng digest** và hai bản ghi deployment riêng.
-6. Mô tả phương án rollback khi image trước vẫn tồn tại nhưng cơ sở dữ liệu đã thực hiện migration không đảo ngược.
+**Requirements:**
+1. Redesign the pipeline so each commit produces exactly one immutable image and captures the image digest after publishing.
+2. Propose mandatory build provenance fields, including at least subject digest, commit, builder identity, build run, and core inputs.
+3. Distinguish SBOM from provenance and specify where each is stored and verified.
+4. Design a release gate that rejects artifacts with mismatched subject digests, invalid signer identities, or unauthorized sources.
+5. Write a staging/production release manifest using the **same digest** and two separate deployment records.
+6. Describe a rollback plan when the previous image still exists but the database has already executed an irreversible migration.
 
-**Tình huống bổ sung:** ngày hôm sau, một build khác từ cùng commit sinh digest mới. Hãy chỉ ra những input có thể gây khác biệt và cách điều tra. Không suy luận “có mã độc” chỉ vì digest khác: cần kiểm tra toolchain, base image, dependency và metadata archive trước khi kết luận.
+**Follow-up scenario:** the next day, another build from the same commit produces a new digest. Identify potential inputs causing the difference and how to investigate. Never assume "malware" solely because digests differ: check toolchains, base images, dependencies, and archive metadata before drawing conclusions.
 
-Một kết quả đạt yêu cầu phải cho thấy chuỗi truy vết đầy đủ `commit → build-run → digest → attestation → release decision → deployed digest` và giải thích được vì sao promotion bằng digest loại bỏ rủi ro build lại giữa staging và production.
+A strong solution demonstrates the complete traceability chain `commit → build-run → digest → attestation → release decision → deployed digest` and explains why digest promotion eliminates rebuild drift between staging and production.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- **Version/tag là nhãn; digest xác định nội dung artifact.** Release phải liên kết với digest.
-- **Build một lần, promote cùng artifact** để môi trường kiểm thử và production dùng đúng các byte đã chấp thuận.
-- **Provenance ghi nguồn gốc và quy trình build**, còn SBOM ghi thành phần; chữ ký và verify policy khiến chứng cứ có giá trị.
-- **Builder identity, source revision và subject digest** phải được đối chiếu cùng nhau. Chữ ký hợp lệ của sai builder không đủ để cho phép phát hành.
-- **Tái lập được là mục tiêu bổ sung**, khác với việc giữ artifact bất biến sau khi tạo.
-- **Rollback cần artifact cũ còn tồn tại và dữ liệu còn tương thích**; không xem rebuild lại tag cũ là rollback.
-- Sự tự chủ của từng microservice mạnh hơn khi mỗi nhóm có pipeline riêng nhưng cùng sử dụng chuẩn supply-chain security và release evidence đáng tin.
+- **Versions/tags are labels; digests identify artifact content.** Releases must bind to digests.
+- **Build once, promote the exact artifact** so test environments and production execute identical approved bytes.
+- **Provenance records build origin and process**, while SBOMs record components; signatures and verification policies give evidence teeth.
+- **Builder identity, source revision, and subject digest** must be verified together. A valid signature from the wrong builder is insufficient to authorize a release.
+- **Reproducibility is a complementary goal**, distinct from keeping an artifact immutable after creation.
+- **Rollbacks require retained legacy artifacts and compatible data**; rebuilding an old tag is not a rollback.
+- Microservice autonomy grows stronger when each team operates its own pipeline while sharing reliable supply-chain security and release evidence standards.

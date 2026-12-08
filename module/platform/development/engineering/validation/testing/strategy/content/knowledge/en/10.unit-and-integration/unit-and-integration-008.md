@@ -1,389 +1,389 @@
-# Đánh giá sai lệch giữa thành phần thay thế với môi trường thực tế
+# Assessing Divergence Between Substitutes and Real Environments
 
-Kiểm thử đơn vị và kiểm thử tích hợp thường sử dụng các thành phần thay thế để cô lập chức năng, tạo dữ liệu có thể kiểm soát và nhận phản hồi nhanh. Cách làm này giúp kiểm tra logic mà không cần khởi động mọi dịch vụ hoặc phụ thuộc bên ngoài. Tuy nhiên, một stub, mock, fake hoặc môi trường giả lập chỉ mô phỏng một phần hành vi. Nếu phần mô phỏng khác đáng kể so với dịch vụ thật, kiểm thử có thể đạt trong môi trường phát triển nhưng thất bại khi tích hợp hoặc triển khai.
+Unit and integration tests frequently use substitutes to isolate functionality, create controllable data, and get fast feedback. This approach allows verifying logic without starting every service or external dependency. However, a stub, mock, fake, or simulated environment models only part of the real behavior. If the simulation differs significantly from the real service, tests may pass in development yet fail during integration or deployment.
 
-Vì vậy, chiến lược kiểm thử cần đánh giá **mức độ khác biệt có ảnh hưởng đến hành vi giữa thành phần thay thế và phụ thuộc thực tế**. Mục tiêu không phải làm cho mọi fake giống hệt hệ thống thật, mà là hiểu rõ phần nào đang được mô phỏng, rủi ro nào chưa được kiểm tra và cần loại bằng chứng nào để bù đắp khoảng trống.
+Therefore, a testing strategy must assess **behavior-impacting divergence between substitutes and real dependencies**. The goal is not to make every fake identical to the real system, but to understand clearly what is simulated, which risks remain untested, and what evidence is needed to close the gaps.
 
-## 1. Thành phần thay thế trong kiểm thử là gì?
+## 1. What Are Substitutes in Testing?
 
-Thành phần thay thế (test double) là một đối tượng hoặc dịch vụ được đưa vào thay cho phụ thuộc mà phần mềm thường sử dụng. Nó giúp kiểm soát đầu vào, phản hồi, trạng thái hoặc tương tác trong một kiểm thử.
+A substitute (test double) is an object or service introduced in place of a dependency that software normally uses. It helps control inputs, responses, state, or interactions within a test.
 
-Ví dụ, khi kiểm tra dịch vụ đặt hàng, nhóm có thể thay cổng thanh toán thật bằng một đối tượng trả về kết quả thành công hoặc thất bại theo kịch bản. Khi kiểm tra logic truy vấn, nhóm có thể dùng repository giả lưu dữ liệu trong bộ nhớ thay cho cơ sở dữ liệu thật.
+For example, when testing an ordering service, the team may replace the real payment gateway with an object returning success or failure per scenario. When testing query logic, the team may use an in-memory fake repository instead of a real database.
 
-Các test double phổ biến gồm:
+Common test doubles include:
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 |---|---|---|
-| Dummy | Được truyền vào để đáp ứng chữ ký hàm nhưng không được sử dụng | Một đối tượng context không được đọc trong kiểm thử |
-| Stub | Trả về phản hồi đã định trước khi được gọi | Cổng thanh toán trả về APPROVED hoặc DECLINED |
-| Fake | Có triển khai đơn giản nhưng hoạt động được trong phạm vi kiểm thử | Repository lưu bản ghi trong bộ nhớ, thay cho cơ sở dữ liệu |
-| Spy | Ghi nhận cách đối tượng được gọi, có thể chuyển tiếp hành vi thật | Ghi lại số lần gửi thông báo |
-| Mock | Thiết lập kỳ vọng về tương tác và xác minh kỳ vọng đó | Xác minh dịch vụ gửi đúng một yêu cầu hoàn tiền với mã giao dịch tương ứng |
+| Dummy | Passed in to satisfy a function signature but never used | A context object not read during the test |
+| Stub | Returns predefined responses when called | Payment gateway returning APPROVED or DECLINED |
+| Fake | Has a simple working implementation within test scope | Repository storing records in memory instead of a database |
+| Spy | Records how an object was called, optionally forwarding to real behavior | Recording how many times notifications were sent |
+| Mock | Defines interaction expectations and verifies those expectations | Verifying the service sends exactly one refund request with matching transaction ID |
 
-Các thư viện có thể hỗ trợ tạo spy hoặc mock từ cùng một đối tượng. Điều quan trọng là hiểu mục tiêu của test double đang dùng: cung cấp phản hồi, mô phỏng một phụ thuộc có thể hoạt động, ghi nhận tương tác hay xác minh một hợp đồng tương tác.
+Libraries may support creating spies or mocks from the same object. What matters is understanding the role of the test double in use: supplying responses, emulating a working dependency, recording interactions, or verifying an interaction contract.
 
-Không nên gọi mọi test double là mock. Cách gọi chính xác giúp người đọc biết kiểm thử đang xác minh kết quả nghiệp vụ hay xác minh cách các thành phần giao tiếp.
+Do not call every test double a mock. Accurate terminology tells readers whether a test verifies business outcomes or how components communicate.
 
-## 2. Vì sao dùng thành phần thay thế?
+## 2. Why Use Substitutes?
 
-Thành phần thay thế có ích khi phụ thuộc thật khó khởi tạo, chậm, tốn phí, không ổn định hoặc không thể tạo ra một tình huống hiếm theo cách an toàn.
+Substitutes are helpful when real dependencies are hard to initialize, slow, costly, unstable, or unable to produce a rare scenario safely.
 
-Những mục đích phổ biến:
+Common purposes:
 
-- **Cô lập logic:** kiểm tra một đơn vị mà không cần khởi động cơ sở dữ liệu, hàng đợi hoặc dịch vụ bên ngoài.
-- **Kiểm soát phản hồi:** chủ động tạo thành công, thất bại, timeout, dữ liệu sai hoặc phản hồi bất thường.
-- **Tăng tốc:** chạy kiểm thử nhanh và thường xuyên trong quá trình phát triển.
-- **Tính xác định:** giảm ảnh hưởng của mạng, thời gian, trạng thái dùng chung và dịch vụ bên ngoài.
-- **Tạo tình huống hiếm:** mô phỏng lỗi khó tái hiện như mất kết nối đúng thời điểm, callback đến lặp hoặc dịch vụ phản hồi sai thứ tự.
-- **Giảm chi phí và rủi ro:** tránh gọi dịch vụ tính phí, gửi thông báo thật hoặc tạo giao dịch tài chính khi kiểm thử.
+- **Isolating logic:** testing one unit without starting databases, queues, or external services.
+- **Controlling responses:** deliberately producing success, failure, timeouts, invalid data, or abnormal responses.
+- **Speeding up execution:** running tests rapidly and frequently during development.
+- **Determinism:** reducing interference from networks, time, shared state, and external services.
+- **Reproducing rare scenarios:** simulating hard-to-reproduce faults such as timely connection drops, duplicate callbacks, or out-of-order responses.
+- **Reducing cost and risk:** avoiding calling billable services, sending real notifications, or creating real financial transactions during testing.
 
-Những lợi ích này đi kèm một giới hạn: test double chỉ thực hiện những hành vi mà người viết đã đưa vào. Nó có thể không thể hiện hết quy tắc, giới hạn, độ trễ, thứ tự sự kiện hoặc lỗi của phụ thuộc thật.
+These benefits carry a limitation: test doubles only exhibit behaviors put in by their authors. They may omit real rules, limits, latency, event ordering, or failure modes of the real dependency.
 
-## 3. Sai lệch giữa thành phần thay thế và môi trường thực tế
+## 3. Divergence Between Substitutes and Real Environments
 
-Sai lệch xuất hiện khi hành vi mà kiểm thử giả định khác với hành vi của phụ thuộc hoặc môi trường thật theo cách có thể làm thay đổi kết quả, mức độ tin cậy hoặc quyết định phát hành.
+Divergence occurs when the behavior assumed by tests differs from the real dependency or environment in ways that can alter test outcomes, confidence levels, or release decisions.
 
-### 3.1. Sai lệch về giao diện và hợp đồng
+### 3.1. Interface and Contract Divergence
 
-Test double có thể dùng sai tên trường, kiểu dữ liệu, mã trạng thái, định dạng ngày giờ, header, schema hoặc quy tắc tương thích phiên bản.
+Test doubles may use wrong field names, data types, status codes, date formats, headers, schemas, or version compatibility rules.
 
-Ví dụ, stub trả về một trường luôn có giá trị, trong khi API thật có thể bỏ trường đó, trả về null hoặc thay đổi schema theo phiên bản. Kiểm thử đơn vị vẫn đạt nhưng bộ phân tích phản hồi có thể lỗi khi gặp dữ liệu thực tế.
+For example, a stub always returns a populated field, whereas the real API may omit it, return null, or alter schemas across versions. Unit tests pass, yet the response parser may crash on real payloads.
 
-### 3.2. Sai lệch về ngữ nghĩa nghiệp vụ
+### 3.2. Business Semantics Divergence
 
-Hai thành phần có thể dùng cùng cấu trúc dữ liệu nhưng hiểu kết quả khác nhau. Một stub có thể coi HTTP 200 là thanh toán thành công, trong khi dịch vụ thật chỉ xác nhận đã tiếp nhận yêu cầu và kết quả cuối cùng đến qua webhook.
+Two components may share identical data structures while interpreting outcomes differently. A stub might treat HTTP 200 as payment success, whereas the real service only confirms request acceptance and delivers final outcomes via webhook.
 
-Các khác biệt thường gặp:
+Common differences:
 
-- Đã tiếp nhận yêu cầu so với đã hoàn tất nghiệp vụ.
-- Thành công một phần so với thành công toàn bộ.
-- Thời điểm ghi nhận so với thời điểm đối soát.
-- Giá trị mặc định, làm tròn, múi giờ hoặc đơn vị đo.
-- Thứ tự ưu tiên của quy tắc và cách xử lý ngoại lệ.
+- Request accepted vs. business process completed.
+- Partial success vs. full success.
+- Recording time vs. settlement/reconciliation time.
+- Default values, rounding, time zones, or measurement units.
+- Rule precedence and exception handling.
 
-### 3.3. Sai lệch về trạng thái và tính nhất quán
+### 3.3. State and Consistency Divergence
 
-Fake thường giữ trạng thái đơn giản trong bộ nhớ. Dịch vụ thật có thể lưu trạng thái phân tán, cập nhật bất đồng bộ, có độ trễ nhất quán hoặc cần đối soát giữa nhiều hệ thống.
+Fakes typically hold simple state in memory. Real services may store distributed state, update asynchronously, have eventual consistency lag, or require reconciliation across systems.
 
-Một fake có thể trả về dữ liệu vừa ghi ngay lập tức, trong khi hệ thống thật có thể cần thời gian để dữ liệu xuất hiện ở bản đọc hoặc dịch vụ phụ thuộc. Nếu kiểm thử không mô phỏng được trạng thái trung gian, lỗi về thứ tự hoặc đồng bộ có thể bị bỏ sót.
+A fake may return newly written data immediately, while the real system takes time before data appears in read replicas or dependent services. If tests never model intermediate states, ordering or synchronization defects can be missed.
 
-### 3.4. Sai lệch về lỗi và khả năng phục hồi
+### 3.4. Error and Resilience Divergence
 
-Stub thường chỉ trả về vài lỗi đã định trước. Dịch vụ thật có thể trả về nhiều loại lỗi với cách xử lý khác nhau:
+Stubs usually return only a few predefined errors. Real services can return many failure modes requiring distinct handling:
 
-- Lỗi xác thực hoặc phân quyền.
-- Lỗi giới hạn tốc độ, hạn mức hoặc quota.
-- Timeout trước khi nhận phản hồi.
-- Kết nối bị đóng sau khi yêu cầu đã được xử lý.
-- Lỗi tạm thời cần retry và lỗi vĩnh viễn không nên retry.
-- Phản hồi không đúng schema hoặc không thể phân tích.
-- Callback lặp, đến muộn hoặc sai thứ tự.
+- Authentication or authorization errors.
+- Rate limits, quota, or throttling errors.
+- Timeouts before receiving responses.
+- Connections closed after the request was already processed.
+- Transient errors needing retries vs. permanent errors that should not be retried.
+- Malformed or unparseable responses.
+- Duplicate, late, or out-of-order callbacks.
 
-Một khác biệt đặc biệt nguy hiểm là không biết yêu cầu đã được xử lý hay chưa khi kết nối bị ngắt. Nếu hệ thống gửi lại mà không có cơ chế idempotency, giao dịch hoặc tác động phụ có thể bị lặp.
+An especially dangerous difference is ambiguity over whether a request was processed when the connection drops. Resending without idempotency mechanisms can duplicate transactions or side effects.
 
-### 3.5. Sai lệch về thời gian và đồng thời
+### 3.5. Timing and Concurrency Divergence
 
-Fake có thể thực thi mọi thao tác tuần tự và tức thời. Hệ thống thật có độ trễ mạng, xử lý song song, tranh chấp cập nhật, khóa, giới hạn thời gian và thứ tự thông điệp không cố định.
+Fakes may run every operation sequentially and instantaneously. Real systems exhibit network latency, parallel execution, update contention, locks, timeouts, and non-fixed message ordering.
 
-Các vấn đề dễ bị bỏ sót:
+Issues easily missed:
 
-- Hai yêu cầu cập nhật cùng một bản ghi cùng lúc.
-- Callback đến trước khi luồng tạo giao dịch hoàn tất.
-- Retry xảy ra khi yêu cầu đầu tiên vẫn đang được xử lý.
-- Một tác vụ hết hạn trong khi tác vụ khác đang cập nhật trạng thái.
-- Hàng đợi gửi thông điệp theo thứ tự khác với thứ tự tạo.
+- Two requests updating the same record simultaneously.
+- A callback arriving before the transaction-creation flow finishes.
+- A retry firing while the first request is still executing.
+- A task expiring while another task updates state.
+- A queue delivering messages in a different order than creation order.
 
-### 3.6. Sai lệch về dữ liệu và ràng buộc
+### 3.6. Data and Constraint Divergence
 
-Dữ liệu giả thường sạch, nhỏ và hợp lệ. Dữ liệu thực có thể có bản ghi cũ, giá trị thiếu, ký tự đặc biệt, dữ liệu trùng, giới hạn kích thước, ràng buộc khóa ngoại, độ chính xác số hoặc quy tắc mã hóa khác nhau.
+Fake data is typically clean, small, and valid. Real data may contain legacy records, missing values, special characters, duplicates, size limits, foreign key constraints, numeric precision issues, or differing encodings.
 
-Fake repository có thể chấp nhận hai bản ghi có cùng mã định danh, trong khi cơ sở dữ liệu thật từ chối do unique constraint. Một fake cũng có thể không mô phỏng transaction, rollback, isolation level hoặc hành vi khi deadlock.
+A fake repository might accept two records sharing the same ID while the real database rejects them via a unique constraint. A fake may also omit transactions, rollbacks, isolation levels, or deadlock behavior.
 
-### 3.7. Sai lệch về cấu hình, bảo mật và quyền truy cập
+### 3.7. Configuration, Security, and Permission Divergence
 
-Môi trường giả lập có thể dùng thông tin xác thực đơn giản, bỏ qua TLS, chữ ký, phân quyền hoặc chính sách mạng. Môi trường thật có thể áp dụng certificate, token hết hạn, giới hạn IP, secret rotation, firewall và quyền theo vai trò.
+Simulated environments may use simplified credentials and bypass TLS, signatures, permissions, or network policies. Real environments enforce certificates, token expiration, IP restrictions, secret rotation, firewalls, and role-based permissions.
 
-Một kiểm thử thành công với tài khoản quản trị trong môi trường giả lập không chứng minh rằng dịch vụ hoạt động đúng với quyền tối thiểu ở môi trường triển khai.
+A test passing with an admin account in a simulated environment does not prove the service works under least-privilege permissions in the deployed environment.
 
-### 3.8. Sai lệch về hiệu năng và tài nguyên
+### 3.8. Performance and Resource Divergence
 
-Test double chạy trong cùng tiến trình thường nhanh hơn nhiều so với gọi qua mạng hoặc truy cập dịch vụ thật. Nó không phản ánh đầy đủ thông lượng, độ trễ, giới hạn kết nối, kích thước payload, quota, tiêu thụ bộ nhớ hoặc chi phí tài nguyên.
+In-process test doubles run vastly faster than network calls or real services. They do not accurately reflect throughput, latency, connection limits, payload sizes, quotas, memory usage, or resource costs.
 
-Do đó, kiểm thử dùng fake không thể thay thế đánh giá hiệu năng của hệ thống tích hợp trong điều kiện tải đại diện.
+Consequently, fake-based tests cannot replace performance evaluation of the integrated system under representative load.
 
-## 4. Phân biệt test double với môi trường giả lập
+## 4. Distinguishing Test Doubles from Simulated Environments
 
-Test double thường thay thế một đối tượng hoặc một phụ thuộc ở ranh giới cụ thể. Môi trường giả lập có thể thay thế một hệ thống hoặc nhóm dịch vụ lớn hơn, ví dụ sandbox của nhà cung cấp thanh toán, giả lập cloud, database container hoặc môi trường staging.
+A test double typically replaces a single object or dependency at a specific boundary. A simulated environment may replace a broader system or group of services—such as a payment provider sandbox, cloud emulator, database container, or staging environment.
 
-| Hình thức | Phần được thay thế | Giá trị | Khoảng trống thường còn lại |
+| Form | What Is Replaced | Value | Typical Remaining Gaps |
 |---|---|---|---|
-| Stub/mock trong kiểm thử đơn vị | Một đối tượng hoặc cổng giao tiếp | Kiểm tra logic nhanh, kiểm soát tình huống | Không xác minh giao thức và hành vi thật |
-| Fake repository | Lớp truy cập dữ liệu | Kiểm tra logic sử dụng repository | Không phản ánh đầy đủ SQL, transaction và ràng buộc DB |
-| Service virtualization | Một dịch vụ hoặc API bên ngoài | Mô phỏng giao tiếp và nhiều phản hồi | Độ trung thực phụ thuộc mô hình và dữ liệu được cấu hình |
-| Sandbox nhà cung cấp | Hệ thống thử nghiệm của bên thứ ba | Xác minh giao thức gần với dịch vụ thật | Có thể khác dữ liệu, quota, tải, cấu hình và quy trình production |
-| Staging hoặc môi trường tiền sản xuất | Một phần lớn kiến trúc triển khai | Kiểm tra tích hợp và cấu hình gần thực tế | Không hoàn toàn giống dữ liệu, tải, quyền và hạ tầng production |
+| Stub/mock in unit tests | An object or communication port | Fast logic checks, scenario control | Does not verify real protocols or behaviors |
+| Fake repository | Data access layer | Testing logic that uses repositories | Does not fully reflect SQL, transactions, or DB constraints |
+| Service virtualization | An external service or API | Simulates communication and varied responses | Fidelity depends on modeled rules and configured data |
+| Vendor sandbox | Third-party test system | Verifies protocols close to real service | May differ in data, quotas, load, configs, and production flows |
+| Staging or pre-production | Large portion of deployment architecture | Verifies integration and configs near reality | Not identical to production data, load, permissions, or infrastructure |
 
-Không có một cấp mô phỏng duy nhất phù hợp cho mọi rủi ro. Nhóm cần hiểu chính xác điều gì được thay thế và điều gì vẫn được giữ thật trong mỗi môi trường.
+No single simulation tier fits every risk. Teams must understand precisely what is substituted and what stays real in each environment.
 
-## 5. Đánh giá mức độ sai lệch một cách có hệ thống
+## 5. Systematically Assessing Divergence
 
-### Bước 1: Lập danh mục phụ thuộc và điểm thay thế
+### Step 1: Inventory Dependencies and Substitution Points
 
-Liệt kê các phụ thuộc được thay thế trong từng bộ kiểm thử: cơ sở dữ liệu, API, hàng đợi, đồng hồ hệ thống, dịch vụ thanh toán, kho tệp, dịch vụ gửi email hoặc hệ thống nhận dạng.
+List dependencies replaced in each suite: databases, APIs, queues, system clocks, payment services, file stores, email services, or identity systems.
 
-Với mỗi phụ thuộc, ghi:
+For each dependency, record:
 
-- Thành phần hoặc dịch vụ thật.
-- Test double hoặc môi trường thay thế đang dùng.
-- Bộ kiểm thử nào phụ thuộc vào nó.
-- Hợp đồng, phiên bản và chủ sở hữu của phụ thuộc.
-- Các hành vi đã mô phỏng và các hành vi chưa mô phỏng.
+- The real component or service.
+- The test double or substitute environment in use.
+- Which suites rely on it.
+- Contracts, versions, and owners of the dependency.
+- Behaviors simulated and behaviors omitted.
 
-### Bước 2: Xác định rủi ro nếu mô phỏng sai
+### Step 2: Identify Risks of Faulty Simulation
 
-Đánh giá tác động của sai lệch theo nghiệp vụ, dữ liệu, bảo mật, độ tin cậy, hiệu năng và khả năng vận hành. Ưu tiên phụ thuộc có thể gây giao dịch lặp, mất dữ liệu, sai số tiền, lộ thông tin hoặc gián đoạn dịch vụ.
+Assess divergence impacts across business, data, security, reliability, performance, and operability. Prioritize dependencies that could cause duplicate transactions, data loss, wrong monetary amounts, data exposure, or service outages.
 
-Không cần mô phỏng mọi chi tiết của phụ thuộc thật. Chỉ cần nhận diện những khác biệt có thể làm thay đổi kết luận kiểm thử hoặc quyết định phát hành.
+You do not need to simulate every detail of the real dependency. Identify differences capable of changing test conclusions or release decisions.
 
-### Bước 3: Xác định hợp đồng và hành vi chuẩn
+### Step 3: Establish Authoritative Contracts and Expected Behavior
 
-Chọn nguồn có thẩm quyền để mô tả:
+Select authoritative sources describing:
 
-- Endpoint, phương thức, schema, header và phiên bản.
-- Mã phản hồi và ý nghĩa nghiệp vụ.
-- Quy tắc xác thực, phân quyền và chữ ký.
-- Trạng thái, sự kiện, callback và thứ tự xử lý.
-- Timeout, retry, idempotency và giới hạn tốc độ.
-- Điều kiện dữ liệu, ràng buộc và quy tắc chuyển đổi.
+- Endpoints, methods, schemas, headers, and versions.
+- Response codes and business semantics.
+- Authentication, authorization, and signature rules.
+- States, events, callbacks, and processing order.
+- Timeouts, retries, idempotency, and rate limits.
+- Data conditions, constraints, and conversion rules.
 
-Nguồn chuẩn có thể là OpenAPI, schema sự kiện, tài liệu nhà cung cấp, tiêu chí chấp nhận, chính sách nghiệp vụ hoặc hợp đồng đã được các nhóm phê duyệt.
+Authoritative sources may include OpenAPI specs, event schemas, vendor docs, acceptance criteria, business policies, or team-approved contracts.
 
-### Bước 4: So sánh cùng một tình huống trên các cấp môi trường
+### Step 4: Compare Identical Scenarios Across Environment Tiers
 
-Chọn một tập tình huống đại diện và kiểm tra hành vi của test double, sandbox và phụ thuộc thật ở nơi an toàn. So sánh theo hợp đồng và kết quả nghiệp vụ, không chỉ so sánh nội dung phản hồi từng byte.
+Pick a representative scenario set and check behavior across test doubles, sandboxes, and real dependencies in safe settings. Compare by contract and business outcomes rather than byte-for-byte payloads.
 
-Ví dụ, cả stub và nhà cung cấp thật có thể trả về mã khác nhau nhưng cùng thể hiện trạng thái nghiệp vụ đã được định nghĩa. Ngược lại, hai phản hồi HTTP giống nhau có thể mang ý nghĩa khác nhau nếu một bên mới tiếp nhận còn bên kia đã hoàn tất giao dịch.
+For instance, a stub and a real provider might return different codes that map to the same defined business state. Conversely, two identical HTTP responses can carry different meanings if one means queued while the other means settled.
 
-### Bước 5: Phân loại sai lệch và quyết định xử lý
+### Step 5: Classify Divergence and Decide Remediation
 
-Phân biệt:
+Distinguish:
 
-- Sai lệch không ảnh hưởng đến hành vi hoặc nằm ngoài mục tiêu kiểm thử.
-- Sai lệch có thể chấp nhận nếu được ghi rõ giới hạn.
-- Sai lệch cần cập nhật test double hoặc hợp đồng.
-- Sai lệch cần bổ sung kiểm thử tích hợp với phụ thuộc thật.
-- Sai lệch nghiêm trọng cần xử lý trước khi phát hành.
+- Divergence with no behavioral impact or outside test goals.
+- Acceptable divergence when limitations are documented.
+- Divergence requiring updates to test doubles or contracts.
+- Divergence requiring additional integration tests with real dependencies.
+- Critical divergence requiring resolution before release.
 
-Ghi rõ người chịu trách nhiệm, mức ưu tiên, bằng chứng cần có và điều kiện đóng phát hiện.
+Record owners, priority, required evidence, and closure criteria.
 
-### Bước 6: Duy trì mô hình thay thế
+### Step 6: Maintain Substitute Models
 
-Khi API, schema, chính sách hoặc phiên bản phụ thuộc thay đổi, cập nhật test double, dữ liệu và kiểm thử hợp đồng. Nên có chủ sở hữu và quy trình rà soát thay đổi để tránh việc mô hình thay thế trở nên lỗi thời.
+When APIs, schemas, policies, or dependency versions change, update test doubles, data, and contract tests. Maintain ownership and change-review processes to prevent substitute models from going stale.
 
-## 6. Các kỹ thuật phát hiện sai lệch
+## 6. Techniques for Detecting Divergence
 
-### 6.1. Kiểm thử hợp đồng (contract testing)
+### 6.1. Contract Testing
 
-Kiểm thử hợp đồng xác minh rằng bên cung cấp và bên sử dụng tuân thủ một thỏa thuận giao tiếp. Hợp đồng có thể mô tả endpoint, cấu trúc thông điệp, kiểu dữ liệu, trạng thái, quy tắc tương thích và ý nghĩa phản hồi.
+Contract testing verifies that providers and consumers adhere to an agreed communication spec. Contracts can describe endpoints, message structures, data types, states, compatibility rules, and response meanings.
 
-Trong mô hình consumer-driven contract, bên sử dụng ghi lại những tương tác mà nó cần; bên cung cấp xác minh rằng phiên bản dịch vụ đáp ứng các tương tác đó. Cách này giúp phát hiện sớm sai lệch giữa stub do consumer dùng và API do provider cung cấp.
+In consumer-driven contracts, consumers record needed interactions; providers verify their implementation satisfies those interactions. This detects early drift between consumer stubs and provider APIs.
 
-Kiểm thử hợp đồng hữu ích nhưng không chứng minh toàn bộ hành vi nghiệp vụ, tải, bảo mật hoặc khả năng phục hồi. Nó cần được kết hợp với kiểm thử tích hợp và các hoạt động khác theo rủi ro.
+Contract tests are valuable yet do not prove full business logic, load, security, or resilience. Combine them with integration tests and other risk-based checks.
 
-### 6.2. Kiểm thử tích hợp với phụ thuộc thật
+### 6.2. Integration Testing with Real Dependencies
 
-Thay thế một phần phụ thuộc bằng dịch vụ hoặc hạ tầng thật trong môi trường kiểm thử có kiểm soát. Ví dụ:
+Replace selected substitutes with real services or infrastructure in controlled test environments. For example:
 
-- Chạy với database thật trong container để xác minh SQL, constraint và transaction.
-- Gọi API sandbox của nhà cung cấp để xác minh xác thực, schema và callback.
-- Dùng message broker thật để kiểm tra retry, acknowledgement và thứ tự xử lý.
-- Kiểm tra hệ thống nhận dạng với token, scope và thời hạn thực tế.
+- Run against a real database in a container to verify SQL, constraints, and transactions.
+- Call vendor sandbox APIs to verify auth, schemas, and callbacks.
+- Use a real message broker to check retries, acknowledgements, and processing order.
+- Test identity systems with real tokens, scopes, and expirations.
 
-Không nhất thiết phải dùng toàn bộ hệ thống production. Chọn đúng ranh giới cần xác minh và cô lập dữ liệu để có thể chạy an toàn, lặp lại.
+You do not need the entire production stack. Choose the exact boundary to verify and isolate data so runs remain safe and repeatable.
 
-### 6.3. Kiểm thử so sánh (differential testing)
+### 6.3. Differential Testing
 
-Chạy cùng đầu vào qua hai cách triển khai hoặc hai môi trường và so sánh kết quả theo những thuộc tính đã xác định. Cách này có thể phát hiện khác biệt giữa fake và dịch vụ thật, hoặc giữa phiên bản cũ và mới.
+Run identical inputs through two implementations or environments and compare results on defined properties. This detects differences between fakes and real services, or between old and new versions.
 
-Kết quả cần được chuẩn hóa trước khi so sánh. Có thể bỏ qua trường thời gian, mã định danh ngẫu nhiên hoặc thứ tự không có ý nghĩa; vẫn phải so sánh những thuộc tính nghiệp vụ như số tiền, trạng thái, quyền và tác động dữ liệu.
+Normalize outputs before comparison. Ignore timestamps, random IDs, or insignificant ordering while still comparing business properties such as amounts, states, permissions, and data side effects.
 
-Không nên giả định một bên luôn đúng. Khi có khác biệt, cần xác định oracle hoặc nguồn hợp đồng có thẩm quyền để quyết định bên nào sai.
+Never assume one side is always right. When differences surface, consult an authoritative oracle or contract to decide which side is defective.
 
-### 6.4. Kiểm thử lỗi và khả năng phục hồi
+### 6.4. Fault and Resilience Testing
 
-Chủ động tạo timeout, mất kết nối, lỗi tạm thời, phản hồi sai định dạng, callback lặp và lỗi giữa chừng. Xác minh retry, backoff, idempotency, rollback hoặc bù trừ.
+Deliberately inject timeouts, dropped connections, transient errors, malformed payloads, duplicate callbacks, and mid-flight failures. Verify retries, backoff, idempotency, rollbacks, or compensation.
 
-Test double rất hữu ích để tạo lỗi hiếm một cách xác định. Sau đó, cần xác minh một số trường hợp đại diện với dịch vụ hoặc hạ tầng thật vì cách ngắt kết nối, giữ kết nối và xử lý yêu cầu có thể khác.
+Test doubles excel at triggering rare faults deterministically. Follow up with representative cases on real services or infrastructure, as connection drops, keep-alives, and request handling can differ.
 
-### 6.5. Môi trường staging và kiểm tra gần production
+### 6.5. Staging and Production-Adjacent Checks
 
-Staging giúp xác minh cấu hình, quyền, mạng, triển khai và tích hợp trong một kiến trúc gần production. Cần ghi nhận khác biệt về phiên bản, dữ liệu, secret, quota, vùng triển khai và tải.
+Staging verifies configuration, permissions, networking, deployment, and integration in a near-production architecture. Document differences in versions, data, secrets, quotas, regions, and traffic.
 
-Nếu có kiểm thử trên lưu lượng thật, cần dùng cơ chế an toàn như canary, synthetic transaction hoặc shadow traffic chỉ đọc. Không gửi lại yêu cầu có thể tạo thanh toán, hoàn tiền, gửi thông báo hoặc thay đổi dữ liệu thật nếu chưa có cơ chế cô lập tác động.
+If testing against live traffic, use safe mechanisms such as canaries, synthetic transactions, or read-only shadow traffic. Never replay requests that can trigger charges, refunds, notifications, or real data mutations without impact isolation.
 
-## 7. Ví dụ: stub cổng thanh toán và nhà cung cấp thật
+## 7. Example: Payment Gateway Stub vs. Real Provider
 
-Giả sử dịch vụ đơn hàng gọi cổng thanh toán. Trong kiểm thử đơn vị, nhóm dùng stub với hai phản hồi:
+Suppose an order service calls a payment gateway. In unit tests, the team uses a stub with two responses:
 
-- APPROVED: giao dịch thành công.
-- DECLINED: giao dịch bị từ chối.
+- APPROVED: transaction succeeded.
+- DECLINED: transaction rejected.
 
-Kiểm thử xác minh đơn chuyển sang trạng thái phù hợp. Tuy nhiên, nhà cung cấp thật có thể xử lý bất đồng bộ: yêu cầu ban đầu trả về ACCEPTED, sau đó webhook mới thông báo kết quả cuối cùng.
+Tests verify the order transitions to the expected state. However, the real provider processes asynchronously: the initial call returns ACCEPTED, and a webhook later delivers the final outcome.
 
-### 7.1. Những sai lệch có thể xuất hiện
+### 7.1. Divergences That Can Emerge
 
-| Khía cạnh | Stub đơn giản | Nhà cung cấp thật | Rủi ro |
+| Aspect | Simple Stub | Real Provider | Risk |
 |---|---|---|---|
-| Thời điểm phản hồi | Trả kết quả cuối ngay lập tức | Trả ACCEPTED rồi gửi webhook | Đơn bị xác nhận quá sớm |
-| Trạng thái | Chỉ có APPROVED/DECLINED | Có PENDING, AUTHORIZED, CAPTURED, FAILED, REVERSED | Xử lý thiếu trạng thái trung gian |
-| Callback | Không có hoặc chỉ gọi một lần | Có thể lặp, đến muộn hoặc sai thứ tự | Cập nhật trạng thái hoặc ghi nhận tiền trùng |
-| Xác thực | Bỏ qua chữ ký | Yêu cầu kiểm tra chữ ký và timestamp | Chấp nhận callback giả |
-| Timeout | Trả lỗi cố định | Có thể timeout sau khi giao dịch đã được xử lý | Retry tạo giao dịch trùng |
-| Dữ liệu | Trả về một schema đơn giản | Có trường tùy chọn, mã lỗi và phiên bản | Lỗi phân tích phản hồi |
-| Giới hạn | Không giới hạn số yêu cầu | Có quota và rate limit | Thất bại khi tải hoặc gọi quá nhanh |
-| Đối soát | Không mô phỏng | Có quy trình đối soát và hoàn tất sau đó | Trạng thái nội bộ không khớp số liệu nhà cung cấp |
+| Response timing | Returns final result immediately | Returns ACCEPTED, then sends webhook | Orders confirmed prematurely |
+| States | Only APPROVED/DECLINED | Includes PENDING, AUTHORIZED, CAPTURED, FAILED, REVERSED | Missing handling for intermediate states |
+| Callbacks | None or called once | Can repeat, arrive late, or arrive out of order | Duplicate state updates or payment recording |
+| Authentication | Skips signatures | Requires verifying signatures and timestamps | Accepting spoofed callbacks |
+| Timeouts | Returns fixed error | May time out after transaction was already processed | Retries create duplicate charges |
+| Data | Returns simplified schema | Has optional fields, error codes, and versions | Response parsing failures |
+| Limits | Unlimited calls | Has quotas and rate limits | Failures under load or burst calls |
+| Reconciliation | Not simulated | Has post-transaction settlement and reconciliation | Internal states mismatch provider reports |
 
-### 7.2. Bổ sung bằng chứng theo từng cấp
+### 7.2. Supplementing Evidence Across Levels
 
-**Kiểm thử đơn vị:** tiếp tục dùng stub để kiểm tra logic đơn hàng với các kết quả thành công, thất bại, timeout và trạng thái chờ. Bổ sung callback lặp, phản hồi sai schema và retry.
+**Unit tests:** continue using stubs to check order logic across success, failure, timeout, and pending states. Add duplicate callbacks, malformed responses, and retries.
 
-**Kiểm thử hợp đồng:** xác minh adapter thanh toán gửi đúng request, đọc đúng response, kiểm tra chữ ký webhook và tương thích với schema được công bố.
+**Contract tests:** verify the payment adapter sends accurate requests, parses responses properly, checks webhook signatures, and conforms to published schemas.
 
-**Kiểm thử tích hợp sandbox:** gửi giao dịch thử, nhận callback, kiểm tra trạng thái bất đồng bộ, xác thực chữ ký và xử lý trường hợp timeout hoặc gửi lại theo khả năng sandbox hỗ trợ.
+**Sandbox integration tests:** submit test transactions, receive callbacks, check async states, validate signatures, and test timeouts or resends as supported by the sandbox.
 
-**Kiểm thử gần production:** xác minh cấu hình secret, TLS, mạng, log, cảnh báo và quy trình đối soát trong môi trường triển khai đại diện. Dùng giao dịch thử hoặc cơ chế cô lập được nhà cung cấp cho phép.
+**Near-production checks:** verify secret configuration, TLS, networking, logs, alerts, and reconciliation workflows in a representative deployment environment. Use test transactions or provider-approved isolation mechanisms.
 
-### 7.3. Điều kiện kết luận
+### 7.3. Conditions for Drawing Conclusions
 
-Không thể kết luận tích hợp thanh toán đáng tin cậy chỉ vì các test case dùng stub đều đạt. Cần có bằng chứng rằng adapter tuân thủ hợp đồng, callback được xác thực, giao dịch lặp không tạo tác động lặp và trạng thái cuối có thể đối soát. Mức kiểm tra cần thiết phụ thuộc vào rủi ro tài chính và khả năng hỗ trợ của sandbox.
+You cannot conclude payment integration is reliable just because stub-based test cases pass. Evidence is needed that the adapter obeys the contract, callbacks are authenticated, retried transactions do not duplicate effects, and final states reconcile properly. Necessary verification depth depends on financial risk and sandbox capabilities.
 
-## 8. Chọn mức độ thay thế theo rủi ro
+## 8. Choosing Substitution Levels by Risk
 
-Không phải phụ thuộc nào cũng cần kiểm thử với môi trường thật ở mọi lần chạy. Có thể phân bổ như sau:
+Not every dependency needs real-environment testing on every run. Effort can be allocated as follows:
 
-| Mức rủi ro/phụ thuộc | Cách tiếp cận phù hợp | Tần suất gợi ý |
+| Risk / Dependency Level | Suitable Approach | Suggested Cadence |
 |---|---|---|
-| Logic nội bộ, phụ thuộc đơn giản | Unit test với stub/fake/mock phù hợp | Mỗi thay đổi mã |
-| Adapter hoặc API có hợp đồng ổn định | Unit test cộng contract test | Mỗi pull request hoặc khi hợp đồng thay đổi |
-| Database, broker hoặc dịch vụ nội bộ quan trọng | Integration test với hạ tầng thật trong môi trường kiểm soát | CI, theo lịch hoặc trước phát hành |
-| Nhà cung cấp bên ngoài có tác động tài chính hoặc dữ liệu | Contract test, sandbox và kiểm thử luồng đại diện | Khi adapter, cấu hình hoặc phiên bản thay đổi; trước phát hành |
-| Rủi ro vận hành, hiệu năng hoặc bảo mật cao | Môi trường gần production, kiểm thử chuyên biệt và theo dõi sau triển khai | Theo kế hoạch phát hành và mức rủi ro |
+| Internal logic, simple dependencies | Unit tests with appropriate stubs/fakes/mocks | Every code change |
+| Adapters or APIs with stable contracts | Unit tests plus contract tests | Every pull request or when contracts change |
+| Critical databases, brokers, or internal services | Integration tests with real infra in controlled environments | CI, scheduled runs, or pre-release |
+| External providers with financial or data impact | Contract tests, sandboxes, and representative flow checks | When adapters, configs, or versions change; pre-release |
+| High operational, performance, or security risk | Near-production environments, specialized testing, and post-deploy monitoring | Per release plan and risk level |
 
-Đây là gợi ý, không phải lịch cố định. Nhóm nên cân bằng độ tin cậy, chi phí, tốc độ phản hồi và giới hạn của môi trường thử nghiệm.
+This is a guide, not a fixed schedule. Teams should balance confidence, cost, feedback speed, and test environment limits.
 
-## 9. Thiết kế test double có độ trung thực phù hợp
+## 9. Designing Test Doubles with Appropriate Fidelity
 
-Một test double tốt không cần tái tạo toàn bộ hệ thống thật. Nó cần mô phỏng chính xác những đặc điểm liên quan đến mục tiêu kiểm thử.
+A good test double does not need to rebuild the entire real system. It must accurately simulate the aspects relevant to the test goal.
 
-Khi thiết kế, hãy:
+When designing them:
 
-- Dùng cùng interface hoặc schema với phụ thuộc thật.
-- Tái sử dụng mô hình dữ liệu và kiểu dữ liệu được chia sẻ khi phù hợp.
-- Biểu diễn các trạng thái và lỗi có ý nghĩa nghiệp vụ.
-- Mô phỏng bất đồng bộ, retry hoặc callback nếu chúng thuộc rủi ro cần kiểm tra.
-- Đặt hành vi mặc định rõ ràng; tránh trả thành công cho mọi yêu cầu.
-- Cho phép kiểm thử tạo tình huống lỗi một cách xác định.
-- Ghi rõ hành vi nào chưa được mô phỏng.
-- Đặt tên test double theo vai trò và kịch bản để người đọc không nhầm với dịch vụ thật.
+- Share the same interface or schema as the real dependency.
+- Reuse shared data models and types where appropriate.
+- Represent business-meaningful states and errors.
+- Model async behavior, retries, or callbacks if part of the risk under test.
+- Set clear default behaviors; avoid returning success for every request.
+- Allow tests to trigger fault conditions deterministically.
+- Document which behaviors are not simulated.
+- Name test doubles by role and scenario so readers do not confuse them with real services.
 
-Không nên sao chép toàn bộ mã triển khai của phụ thuộc vào fake. Hai bản sao cùng chứa một lỗi sẽ không giúp phát hiện sai lệch. Fake nên đơn giản, tập trung vào hợp đồng cần thiết và được kiểm tra độc lập bằng ví dụ chuẩn.
+Do not copy the full implementation code of a dependency into a fake. Two copies sharing the same bug will not expose divergence. Keep fakes simple, focused on needed contracts, and independently checked against reference examples.
 
-## 10. Quản lý dữ liệu và môi trường so sánh
+## 10. Managing Comparison Data and Environments
 
-Khi so sánh test double với môi trường thật, phải bảo đảm khác biệt về dữ liệu hoặc cấu hình không làm sai lệch kết luận.
+When comparing test doubles against real environments, ensure data or configuration differences do not skew conclusions.
 
-Những điều cần kiểm soát:
+Items to control:
 
-- Dùng cùng bộ đầu vào hoặc dữ liệu tương đương về ngữ nghĩa.
-- Ghi phiên bản API, schema, cấu hình và thư viện adapter.
-- Kiểm soát thời gian, múi giờ, locale và dữ liệu ngẫu nhiên.
-- Tách biệt dữ liệu của từng lần chạy để tránh trạng thái cũ ảnh hưởng.
-- Làm sạch hoặc reset dữ liệu giữa các kiểm thử khi cần.
-- Không dùng dữ liệu cá nhân hoặc bí mật production nếu chưa được phép và bảo vệ phù hợp.
-- Ghi nhận giới hạn sandbox như quota, dữ liệu mô phỏng hoặc tính năng không được hỗ trợ.
+- Use the same input sets or semantically equivalent data.
+- Record API versions, schemas, configurations, and adapter libraries.
+- Control time, time zones, locales, and random inputs.
+- Separate data per run so stale state does not interfere.
+- Clean up or reset data between tests when needed.
+- Never use personal data or production secrets without authorization and proper safeguards.
+- Document sandbox limits such as quotas, mock data, or unsupported features.
 
-Nếu môi trường thật không thể reset, dùng định danh giao dịch duy nhất, tài khoản thử nghiệm, dữ liệu có thể đối soát và quy trình dọn dẹp an toàn. Không để một lần chạy ảnh hưởng kết quả của lần tiếp theo.
+If a real environment cannot be reset, use unique transaction IDs, test accounts, reconcilable data, and safe cleanup procedures. Never let one run corrupt the next.
 
-## 11. Ghi nhận sai lệch và quyết định xử lý
+## 11. Recording Divergence and Remediation Decisions
 
-Mỗi phát hiện nên có bản ghi đủ để nhóm hiểu khoảng trống và theo dõi hành động:
+Each finding should have a record sufficient for the team to understand the gap and track follow-up actions:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Phụ thuộc | Tên dịch vụ, database, broker hoặc thành phần |
-| Thành phần thay thế | Stub, fake, mock, service virtualization hoặc sandbox |
-| Phiên bản/hợp đồng | Phiên bản API, schema, tài liệu và cấu hình |
-| Tình huống so sánh | Đầu vào, trạng thái ban đầu và điều kiện |
-| Kết quả từ test double | Phản hồi và tác động quan sát được |
-| Kết quả từ môi trường thật | Phản hồi và tác động quan sát được |
-| Mô tả sai lệch | Khác biệt về giao diện, ngữ nghĩa, trạng thái, lỗi hoặc thời gian |
-| Tác động/rủi ro | Hậu quả nếu không phát hiện |
-| Hành động | Sửa double, bổ sung contract/integration test, cập nhật adapter hoặc chấp nhận giới hạn |
-| Owner và bằng chứng đóng | Người chịu trách nhiệm, thời hạn và kết quả xác minh |
+| Dependency | Name of service, database, broker, or component |
+| Substitute | Stub, fake, mock, service virtualization, or sandbox |
+| Version/contract | API version, schema, documentation, and configuration |
+| Comparison scenario | Inputs, initial state, and conditions |
+| Result from test double | Observed response and side effects |
+| Result from real environment | Observed response and side effects |
+| Divergence description | Differences in interface, semantics, state, errors, or timing |
+| Impact/risk | Consequences if undetected |
+| Action | Fix double, add contract/integration tests, update adapter, or accept limitation |
+| Owner and closure evidence | Responsible person, due date, and verification outcome |
 
-Một sai lệch có thể được chấp nhận nếu không ảnh hưởng đến rủi ro đang kiểm tra và được ghi rõ. Tuy nhiên, không nên dùng cụm từ "đã kiểm thử đầy đủ" khi còn những khác biệt quan trọng chưa được xác minh.
+A divergence can be accepted if it does not impact the risk under test and is explicitly documented. However, never use phrases like "fully tested" when significant differences remain unverified.
 
-## 12. Đo lường độ tin cậy của thành phần thay thế
+## 12. Measuring Substitute Reliability
 
-Có thể theo dõi:
+You can track:
 
-- Số sai lệch hợp đồng được phát hiện giữa double và provider.
-- Số lỗi chỉ xuất hiện trong kiểm thử tích hợp hoặc sandbox.
-- Số sự cố production bắt nguồn từ hành vi chưa được mô phỏng.
-- Tỷ lệ test double được cập nhật khi hợp đồng thay đổi.
-- Tỷ lệ kiểm thử thất bại do môi trường hoặc dữ liệu không ổn định.
-- Thời gian từ lúc phát hiện sai lệch đến khi cập nhật double và kiểm thử liên quan.
-- Số phụ thuộc quan trọng chưa có kiểm thử hợp đồng hoặc tích hợp thật.
+- Contract discrepancies detected between doubles and providers.
+- Defects surfacing only in integration tests or sandboxes.
+- Production incidents originating from unsimulated behaviors.
+- Rate at which test doubles are updated when contracts change.
+- Rate of test failures caused by unstable environments or data.
+- Time from detecting divergence to updating doubles and related tests.
+- Count of critical dependencies lacking contract or real integration tests.
 
-Các chỉ số này nên được xem cùng mức rủi ro và mức độ nghiêm trọng. Số lượng sai lệch thấp không tự chứng minh độ trung thực cao nếu nhóm chưa có đủ tình huống so sánh.
+View these metrics alongside risk levels and severity. A low discrepancy count does not prove high fidelity if the team has not run enough comparative scenarios.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Tin rằng kiểm thử với mock đạt nghĩa là tích hợp sẽ đạt:** mock chỉ xác minh hành vi được mô phỏng. Cần contract test và kiểm thử tích hợp cho ranh giới quan trọng.
-- **Dùng một stub luôn trả thành công:** bỏ qua lỗi, trạng thái chờ, timeout, retry và phản hồi bất thường.
-- **Fake quá đơn giản so với rủi ro:** không mô phỏng transaction, constraint, trạng thái hoặc tính nhất quán cần thiết.
-- **Sao chép logic thật vào fake:** hai bản sao có thể cùng chứa một lỗi và cho kết quả giống nhau nhưng sai.
-- **Không quản lý phiên bản hợp đồng:** test double tiếp tục dùng schema cũ sau khi provider thay đổi.
-- **Chỉ so sánh mã HTTP:** bỏ qua ý nghĩa nghiệp vụ, trạng thái cuối và tác động dữ liệu.
-- **Chỉ kiểm thử sandbox:** giả định sandbox giống production về tải, dữ liệu, quota và cấu hình.
-- **Chạy kiểm thử thật gây tác động ngoài ý muốn:** tạo giao dịch, gửi thông báo hoặc sửa dữ liệu không được cô lập.
-- **Không ghi nhận giới hạn:** người đọc hiểu nhầm phần chưa được mô phỏng là đã được xác minh.
-- **Loại bỏ mọi test double:** kiểm thử sẽ chậm và khó kiểm soát; cần chọn đúng mức thay thế theo mục tiêu.
+- **Believing passing mock tests means integration will pass:** mocks verify only simulated behavior. Contract and integration tests are needed for key boundaries.
+- **Using stubs that always return success:** overlooks errors, pending states, timeouts, retries, and malformed responses.
+- **Over-simplifying fakes relative to risk:** omits necessary transactions, constraints, state, or consistency semantics.
+- **Copying real logic into fakes:** two copies can share the exact same bug and produce matching wrong results.
+- **Failing to version contracts:** test doubles keep using outdated schemas after providers change.
+- **Comparing HTTP status codes only:** overlooks business semantics, final states, and data side effects.
+- **Testing only in sandboxes:** assuming sandboxes match production in load, data, quotas, and configuration.
+- **Running real tests with unintended side effects:** creating live transactions, sending notifications, or mutating un-isolated data.
+- **Failing to document limits:** readers mistake unsimulated areas as verified.
+- **Eliminating all test doubles:** tests become slow and hard to control; pick the right substitution level per goal.
 
-## 14. Checklist trước khi dựa vào kết quả kiểm thử
+## 14. Checklist Before Relying on Test Results
 
-- [ ] Đã xác định phụ thuộc nào được thay thế và vì sao.
-- [ ] Loại test double và hành vi nó mô phỏng được ghi rõ.
-- [ ] Interface, schema và hợp đồng đang dùng đúng phiên bản.
-- [ ] Các khác biệt về ngữ nghĩa nghiệp vụ và trạng thái đã được xem xét.
-- [ ] Lỗi, timeout, retry, callback lặp và hành vi bất đồng bộ được kiểm tra khi phù hợp.
-- [ ] Dữ liệu, ràng buộc, transaction và tính nhất quán đã được đánh giá.
-- [ ] Cấu hình, quyền truy cập, chữ ký và secret được xác minh ở cấp phù hợp.
-- [ ] Phụ thuộc rủi ro cao có contract test hoặc kiểm thử tích hợp với hệ thống thật.
-- [ ] Sandbox và staging có giới hạn được ghi nhận.
-- [ ] Kiểm thử môi trường thật không tạo tác động không mong muốn.
-- [ ] Sai lệch, owner và hành động xử lý được ghi lại.
-- [ ] Test double được cập nhật khi hợp đồng hoặc hành vi phụ thuộc thay đổi.
+- [ ] Which dependencies are substituted and why is documented.
+- [ ] Test double types and simulated behaviors are stated clearly.
+- [ ] Interfaces, schemas, and contracts are at the right versions.
+- [ ] Differences in business semantics and state have been reviewed.
+- [ ] Errors, timeouts, retries, duplicate callbacks, and async behavior are tested where relevant.
+- [ ] Data, constraints, transactions, and consistency have been evaluated.
+- [ ] Configuration, access permissions, signatures, and secrets are verified at appropriate levels.
+- [ ] High-risk dependencies have contract tests or integration tests with real systems.
+- [ ] Sandbox and staging limitations are documented.
+- [ ] Real-environment testing causes no unintended side effects.
+- [ ] Divergences, owners, and remediation actions are logged.
+- [ ] Test doubles are updated when contracts or dependency behaviors change.
 
-## 15. Mối liên hệ giữa test double và bằng chứng thực tế
+## 15. Relationship Between Test Doubles and Real Evidence
 
 ~~~mermaid
 flowchart TD
-    A["Xác định phụ thuộc và rủi ro"]
-    B["Mô tả hợp đồng và hành vi chuẩn"]
-    C["Thiết kế test double cho phản hồi nhanh"]
-    D["Chạy unit test"]
-    E["Contract test"]
-    F["Integration test với phụ thuộc thật hoặc sandbox"]
-    G["Kiểm thử gần production và theo dõi"]
-    H["So sánh, phân loại sai lệch và cập nhật"]
+    A["Identify dependencies and risks"]
+    B["Describe contracts and standard behaviors"]
+    C["Design test doubles for fast feedback"]
+    D["Run unit tests"]
+    E["Contract tests"]
+    F["Integration tests with real dependencies or sandboxes"]
+    G["Near-production checks and monitoring"]
+    H["Compare, classify divergence, and update"]
     A --> B --> C --> D
     B --> E --> F --> G
     D --> H
     E --> H
     F --> H
     G --> H
-    H -. "Cập nhật hợp đồng và test double" .-> B
+    H -. "Update contracts and test doubles" .-> B
 ~~~
 
-Thành phần thay thế giúp nhóm kiểm tra nhanh và có kiểm soát, còn môi trường thực tế cung cấp bằng chứng về giao thức, trạng thái, dữ liệu và điều kiện vận hành mà mô phỏng có thể bỏ sót. Khi nhóm ghi rõ giới hạn của từng test double, xác minh hợp đồng và bổ sung kiểm thử tích hợp theo rủi ro, kết quả kiểm thử đơn vị và tích hợp sẽ đáng tin cậy hơn và phản ánh đúng hơn hành vi khi triển khai.
+Substitutes give the team fast and controlled testing, while real environments supply evidence on protocols, states, data, and operating conditions that simulations may miss. When teams document each test double's limits, verify contracts, and add risk-based integration tests, unit and integration results become far more trustworthy and better reflect post-deployment behavior.

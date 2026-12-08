@@ -1,40 +1,40 @@
-# Secret injection không ghi vào log
+# Secret Injection Without Logging
 
-Trong chương **Deployment và runtime** của module `SECURITY_API_SECURITY`, secret phải được đưa vào ứng dụng tại thời điểm chạy mà không xuất hiện trong log, trace, metric, output của pipeline hay công cụ chẩn đoán. Secret có thể là database password, API key, signing key, private key, access token, webhook secret hoặc credential dùng giữa các service. Chỉ cần một lần ghi nhầm vào log tập trung, console CI/CD hay support bundle, secret có thể bị sao chép và lưu lâu hơn nhiều so với vòng đời của tiến trình.
+In the **Deployment and Runtime** chapter of the `SECURITY_API_SECURITY` module, secrets must be delivered to the application at runtime without appearing in logs, traces, metrics, pipeline outputs, or diagnostic tools. Secrets can include database passwords, API keys, signing keys, private keys, access tokens, webhook secrets, or service-to-service credentials. A single accidental write to centralized logs, CI/CD consoles, or support bundles can cause a secret to be copied and retained far longer than the lifetime of the process.
 
-**Secret injection** là cách cung cấp giá trị bí mật cho workload khi triển khai hoặc khi chạy, thường thông qua workload identity, secret manager, environment variable, file mount, CSI driver hoặc sidecar. Injection giải quyết việc phân phối secret; nó không tự bảo đảm secret được giữ kín sau khi ứng dụng nhận được. Ứng dụng, thư viện, shell script, agent, runtime diagnostics và hệ thống quan sát đều có thể vô tình làm lộ giá trị.
+**Secret injection** is the method of supplying secret values to a workload at deployment or runtime, typically via workload identity, secret managers, environment variables, file mounts, CSI drivers, or sidecars. Injection solves secret distribution; it does not by itself guarantee that secrets remain confidential once received by the application. Applications, libraries, shell scripts, agents, runtime diagnostics, and observability systems can all accidentally leak values.
 
-Nguyên tắc cần giữ xuyên suốt là: **chỉ đọc secret tại thành phần cần sử dụng, chỉ giữ trong phạm vi và thời gian cần thiết, và không đưa giá trị secret vào bất kỳ kênh log/telemetry nào.** Không dựa vào một bộ lọc che chuỗi ở cuối pipeline để thay thế việc kiểm soát từ nguồn.
+The guiding principle throughout is: **read secrets only in the component that needs them, retain them only for the required scope and duration, and never emit secret values into any log or telemetry channel.** Do not rely on a string-masking filter at the end of a pipeline as a substitute for controlling leaks at the source.
 
-## Secret có thể bị lộ ở đâu?
+## Where Can Secrets Leak?
 
-Secret thường không xuất hiện trong log nghiệp vụ có chủ đích, nhưng có thể lọt vào các kênh phụ:
+Secrets rarely appear in intentional business logs, yet they frequently slip into side channels:
 
-| Điểm phát sinh | Ví dụ rủi ro |
+| Origin point | Risk example |
 |---|---|
-| Build và CI/CD | `echo $DB_PASSWORD`, shell tracing `set -x`, command line chứa secret, debug output của task |
-| Container image | Secret nằm trong `Dockerfile ARG/ENV`, layer, build cache hoặc file cấu hình được copy vào image |
-| Deployment manifest | Secret literal trong Helm values, manifest, ConfigMap, annotation hoặc output của template rendering |
-| Startup | Ứng dụng in toàn bộ environment, config object, datasource URL hoặc security properties |
-| Application logging | Ghi request header, exception, object `toString()`, cấu hình hoặc payload chứa credential |
-| HTTP/database client | Wire logging, debug mode hoặc lỗi kết nối chứa Authorization header/connection string |
-| Shell và entrypoint | `set -x`, `env`, `printenv`, `curl -v`, tham số command line hoặc script echo biến |
-| Health/diagnostics | Endpoint environment/configuration, heap dump, thread dump, support bundle hoặc crash report |
-| Observability | Trace attribute, baggage, span event, metric label hoặc log enrichment chứa secret |
-| Sidecar/agent | Secret bị in trong log khi fetch, refresh, mount, template hoặc báo lỗi |
-| Broker và event | Secret được copy vào message, dead-letter queue, retry payload hoặc audit event |
+| Build and CI/CD | `echo $DB_PASSWORD`, shell tracing `set -x`, command lines containing secrets, task debug output |
+| Container image | Secrets placed in `Dockerfile ARG/ENV`, layers, build cache, or configuration files copied into the image |
+| Deployment manifest | Literal secrets in Helm values, manifests, ConfigMaps, annotations, or template rendering output |
+| Startup | Application printing the entire environment, config objects, datasource URLs, or security properties |
+| Application logging | Logging request headers, exceptions, `toString()` objects, configurations, or payloads containing credentials |
+| HTTP/database client | Wire logging, debug mode, or connection errors containing `Authorization` headers or connection strings |
+| Shell and entrypoint | `set -x`, `env`, `printenv`, `curl -v`, command-line arguments, or scripts echoing variables |
+| Health/diagnostics | Environment/configuration endpoints, heap dumps, thread dumps, support bundles, or crash reports |
+| Observability | Trace attributes, baggage, span events, metric labels, or log enrichment containing secrets |
+| Sidecar/agent | Secrets printed in logs when fetching, refreshing, mounting, templating, or reporting errors |
+| Broker and events | Secrets copied into messages, dead-letter queues, retry payloads, or audit events |
 
-Một secret đã được che trong giao diện CI vẫn có thể tồn tại trong artifact, raw job log, command arguments, cache hoặc log của subprocess. Masking là lớp giảm thiểu hữu ích, nhưng không phải ranh giới bảo vệ đáng tin cậy duy nhất.
+A secret masked in a CI UI may still exist in artifacts, raw job logs, command arguments, caches, or subprocess logs. Masking is a useful mitigation layer, not a reliable standalone security boundary.
 
-## Thiết kế đường đi của secret
+## Designing the Secret Path
 
-Trước khi chọn cách injection, hãy xác định secret nào được workload nào sử dụng, mục đích, quyền cần thiết, thời gian tồn tại và cách thu hồi. Không phân phối một credential dùng chung cho cả môi trường nếu từng service chỉ cần một phần quyền.
+Before choosing an injection method, identify which workload uses which secret, its purpose, required permissions, lifetime, and revocation mechanism. Do not distribute a single shared credential across an entire environment if individual services need only a subset of permissions.
 
-### 1. Ưu tiên workload identity và credential ngắn hạn
+### 1. Prefer workload identity and short-lived credentials
 
-Nếu nền tảng hỗ trợ, ưu tiên workload identity, managed identity hoặc cơ chế xác thực workload để ứng dụng lấy credential ngắn hạn từ secret manager. Cách này giảm việc lưu secret dài hạn trong manifest và cho phép cấp quyền theo service/environment.
+When supported by the platform, prefer workload identity, managed identity, or workload authentication mechanisms so the application fetches short-lived credentials from a secret manager. This reduces storing long-lived secrets in manifests and allows scoping access by service/environment.
 
-Ví dụ luồng:
+Example flow:
 
 ```mermaid
 flowchart TD
@@ -47,13 +47,13 @@ flowchart TD
     G --> C
 ```
 
-Workload identity vẫn cần được giới hạn theo namespace, service account, audience, environment và resource. Không cấp quyền đọc mọi secret trong project chỉ vì workload cần một database password.
+Workload identities must still be scoped by namespace, service account, audience, environment, and resource. Do not grant permission to read every secret in a project simply because a workload needs one database password.
 
-### 2. Ưu tiên file mount read-only khi ứng dụng hỗ trợ
+### 2. Prefer read-only file mounts when supported by the application
 
-File mount thường giúp tránh đưa secret vào command line và giảm một số rủi ro của environment variable. Có thể mount file trong thư mục chỉ ứng dụng đọc được, với quyền filesystem tối thiểu và chế độ read-only.
+File mounts generally avoid placing secrets on command lines and reduce several risks associated with environment variables. Files can be mounted into a directory readable only by the application, with minimal filesystem permissions and read-only mode.
 
-Ví dụ Kubernetes dùng Secret volume:
+Kubernetes example using a Secret volume:
 
 ```yaml
 apiVersion: v1
@@ -81,15 +81,15 @@ spec:
             path: password
 ```
 
-Manifest trên chỉ tham chiếu Secret object, không chứa giá trị credential. Trong Kubernetes, Secret volume được kubelet cung cấp qua vùng lưu trữ trong bộ nhớ; cần xác minh hành vi của nền tảng và node runtime đang dùng. Kubernetes Secret mặc định được mã hóa base64 khi biểu diễn API, điều đó không tương đương mã hóa bảo mật. Cần cấu hình encryption at rest cho datastore control plane, RBAC least privilege, bảo vệ node và giới hạn quyền đọc Secret.
+The manifest above only references the Secret object; it contains no credential values. In Kubernetes, Secret volumes are provisioned by kubelet via in-memory storage; verify the behavior of the platform and node runtime in use. Kubernetes Secrets are base64-encoded by default in API representations, which is not equivalent to secure encryption. Configure encryption at rest for the control plane datastore, least-privilege RBAC, node protection, and restricted Secret read access.
 
-Kiểm tra UID/GID thực tế của container và quyền thư mục cha. `0400` chỉ phù hợp nếu process chạy đúng owner; nếu dùng group access, cấu hình quyền tối thiểu cần thiết và xác minh không container khác nào có thể đọc mount. Tránh mount secret vào toàn bộ container hoặc shared volume dùng chung nhiều workload.
+Check the actual UID/GID of the container and parent directory permissions. `0400` works only if the process runs as the matching owner; if group access is used, configure minimal required permissions and verify no other container can read the mount. Avoid mounting secrets into all containers or shared volumes accessible to multiple workloads.
 
-### 3. Environment variable chỉ là lựa chọn có điều kiện
+### 3. Environment variables are a conditional option only
 
-Một số nền tảng và thư viện chỉ hỗ trợ cấu hình qua environment variable. Khi phải dùng, hãy inject đúng key cần thiết từ secret reference, không dump environment và không truyền biến qua nhiều subprocess không cần thiết.
+Some platforms and libraries only support configuration via environment variables. When required, inject only the exact needed keys from secret references, never dump the environment, and avoid passing variables unnecessarily across subprocesses.
 
-Ví dụ Kubernetes tham chiếu một key cụ thể:
+Kubernetes example referencing a specific key:
 
 ```yaml
 env:
@@ -100,50 +100,50 @@ env:
         key: password
 ```
 
-Environment variable có thể bị lộ qua process inspection, `/proc`, crash dump, diagnostic bundle, child process hoặc log khi script bật tracing. Mức độ truy cập phụ thuộc OS, user, container runtime và quyền trên node; không giả định rằng chỉ process chính mới có thể đọc. Nếu dùng environment variable, giảm quyền truy cập process, tắt core dump khi không cần, giới hạn quyền exec/debug vào container và tránh chạy ứng dụng cùng user với tiến trình không tin cậy.
+Environment variables can leak through process inspection, `/proc`, crash dumps, diagnostic bundles, child processes, or logs when scripts enable tracing. Accessibility depends on the OS, user, container runtime, and node permissions; do not assume only the main process can read them. If using environment variables, restrict process access, disable core dumps when unnecessary, limit `exec`/debug access into containers, and avoid running the application under the same user as untrusted processes.
 
-Không đặt secret trong command arguments như `--password=...`; command line thường dễ bị quan sát qua process list và diagnostic tooling. Không ghi secret vào annotation, label, pod name, URL, JVM system property hiển thị trong diagnostics hoặc shell history.
+Never place secrets in command-line arguments such as `--password=...`; command lines are easily observable via process lists and diagnostic tooling. Do not put secrets in annotations, labels, pod names, URLs, JVM system properties exposed in diagnostics, or shell history.
 
-### 4. Cân nhắc CSI driver, agent và sidecar
+### 4. Considering CSI drivers, agents, and sidecars
 
-Secrets Store CSI Driver hoặc agent có thể lấy secret trực tiếp từ secret manager và mount vào workload. Cách này giảm việc ghi giá trị vào manifest, nhưng tạo thêm một thành phần có quyền truy cập secret.
+A Secrets Store CSI Driver or agent can fetch secrets directly from a secret manager and mount them into the workload. This reduces writing values into manifests, but introduces another component with access to secrets.
 
-- Chỉ cho provider/agent đọc đúng secret cần thiết.
-- Giới hạn service account và node/plugin permissions.
-- Không bật debug log chứa response từ secret manager hoặc file content.
-- Kiểm tra log khi mount, refresh, rotation và khi provider lỗi.
-- Quy định secret được cache ở đâu, trong bao lâu và cách xóa khi pod kết thúc.
-- Nếu sidecar ghi file vào shared volume, chỉ chia sẻ với container thực sự cần đọc.
+- Grant the provider/agent read access only to the exact required secrets.
+- Restrict service account and node/plugin permissions.
+- Do not enable debug logs containing secret manager responses or file contents.
+- Inspect logs during mounting, refreshing, rotation, and provider errors.
+- Define where secrets are cached, for how long, and how they are removed when the pod terminates.
+- If a sidecar writes files to a shared volume, share it only with the container that strictly needs to read them.
 
-Init container copy secret vào image layer hoặc volume lâu dài có thể làm tăng số bản sao và kéo dài vòng đời dữ liệu. Nếu cần chuyển đổi định dạng, thực hiện trong vùng nhớ hoặc volume tạm thời được bảo vệ; không copy vào writable image layer hay thư mục dùng chung rộng hơn nhu cầu.
+Init containers copying secrets into image layers or persistent volumes can multiply copies and extend data lifetime. If format conversion is necessary, perform it in memory or a protected temporary volume; never copy secrets into writable image layers or overly broad shared directories.
 
-## Không đưa secret vào build artifact hoặc deployment output
+## Keep Secrets Out of Build Artifacts and Deployment Outputs
 
-Secret runtime không được đóng gói vào image hoặc artifact. Tránh các cách sau:
+Runtime secrets must never be baked into images or artifacts. Avoid patterns like:
 
 ```dockerfile
-# Không an toàn: giá trị có thể tồn tại trong image metadata/layer.
+# Unsafe: the value may persist in image metadata/layers.
 ARG DB_PASSWORD
 ENV DB_PASSWORD=$DB_PASSWORD
 ```
 
-Không truyền secret bằng build argument thông thường, vì build history, metadata, cache hoặc log builder có thể lưu lại giá trị. Với secret cần cho bước build, dùng cơ chế BuildKit secret mount hoặc secret store tương đương, chỉ cấp cho đúng build step và không copy giá trị vào artifact cuối.
+Do not pass secrets via standard build arguments, because build history, metadata, caches, or builder logs may retain values. For secrets needed during a build step, use BuildKit secret mounts or an equivalent secret store, scoped solely to the relevant build step without copying values into the final artifact.
 
-Các nguồn cần kiểm tra:
+Sources to inspect:
 
-- Dockerfile, build args, image config, image history và layer.
-- Helm values, Kustomize overlay, rendered manifest và GitOps diff.
-- CI variables, command output, artifact, cache và test report.
-- Terraform state, plan output và state backup.
-- Container registry, SBOM/build provenance và support bundle.
+- Dockerfiles, build args, image configs, image histories, and layers.
+- Helm values, Kustomize overlays, rendered manifests, and GitOps diffs.
+- CI variables, command outputs, artifacts, caches, and test reports.
+- Terraform state, plan outputs, and state backups.
+- Container registries, SBOM/build provenance, and support bundles.
 
-Không dùng ConfigMap, label hoặc annotation cho secret. Không commit secret literal vào repository rồi dựa vào việc xóa commit mới; lịch sử Git, fork, cache và clone có thể vẫn chứa giá trị. Nếu secret đã bị lộ, thu hồi/rotate trước rồi mới xử lý bản sao lịch sử theo quy trình.
+Never use ConfigMaps, labels, or annotations for secrets. Never commit literal secrets to a repository and rely on deleting them in a later commit; Git history, forks, caches, and clones may still hold the values. If a secret is exposed, revoke/rotate it first before cleaning up historical copies per procedure.
 
-## Đọc secret trong ứng dụng mà không ghi log
+## Reading Secrets in the Application Without Logging
 
-Ứng dụng chỉ nên đọc secret ở thành phần cần dùng, sau khi runtime đã cấp đúng quyền. Không serialize configuration object hoặc in giá trị để xác nhận injection thành công.
+Applications should read secrets only in the component that needs them, after the runtime grants appropriate permissions. Never serialize configuration objects or print values to confirm injection succeeded.
 
-Ví dụ Java đọc credential từ file mount:
+Java example reading a credential from a file mount:
 
 ```java
 import java.io.IOException;
@@ -162,198 +162,198 @@ final class RuntimeSecrets {
             }
             return value;
         } catch (IOException ex) {
-            // Không log path chứa secret hoặc exception message từ provider.
+            // Do not log paths containing secrets or exception messages from providers.
             throw new IllegalStateException("Required runtime credential is unavailable");
         }
     }
 }
 ```
 
-Ứng dụng có thể ghi một event không nhạy cảm như `credential_load=success`, `secret_ref=billing-db-password`, `version=v42` hoặc `credential_load=failed`, nếu các metadata đó được duyệt. Không ghi nội dung file, giá trị, độ dài, prefix/suffix hoặc hash không cần thiết. Tên secret và version cũng có thể tiết lộ topology; chỉ ghi khi có mục đích vận hành rõ ràng.
+Applications may emit non-sensitive events such as `credential_load=success`, `secret_ref=billing-db-password`, `version=v42`, or `credential_load=failed` if that metadata is approved. Never log file contents, values, lengths, prefixes/suffixes, or unnecessary hashes. Secret names and versions can also reveal topology; log them only when there is a clear operational purpose.
 
-Với Spring Boot, có thể dùng cấu hình dạng config tree trỏ tới thư mục mount, ví dụ `spring.config.import=optional:configtree:/run/secrets/`. Property binding giúp ứng dụng nhận giá trị từ file, nhưng cần kiểm tra kỹ actuator, startup diagnostics và logging để tránh in toàn bộ configuration properties. Không expose `/actuator/env`, `/actuator/configprops` hoặc endpoint tương tự ra mạng không tin cậy; tắt hoặc bảo vệ chúng theo yêu cầu vận hành.
+With Spring Boot, config-tree configuration pointing to a mount directory can be used, such as `spring.config.import=optional:configtree:/run/secrets/`. Property binding lets the application consume values from files, but check actuators, startup diagnostics, and logging carefully to avoid printing all configuration properties. Never expose `/actuator/env`, `/actuator/configprops`, or similar endpoints to untrusted networks; disable or protect them per operational requirements.
 
-### Tránh ghi secret qua object và exception
+### Avoiding secret leaks via objects and exceptions
 
-Các pattern dễ làm lộ secret:
+Patterns prone to leaking secrets:
 
 ```java
-// Không an toàn: in cả cấu hình có thể chứa password.
+// Unsafe: prints the whole configuration that may contain passwords.
 log.info("Database config: {}", dataSourceProperties);
 
-// Không an toàn: URL có thể chứa user/password.
+// Unsafe: URL may contain username/password.
 log.debug("Connecting to {}", jdbcUrl);
 
-// Không an toàn: request headers có thể có Authorization/Cookie.
+// Unsafe: request headers may include Authorization/Cookie.
 log.debug("Outbound request: {}", request);
 ```
 
-Thay bằng metadata đã allowlist:
+Replace with allowlisted metadata:
 
 ```java
 log.info("Database connection initialized: component={}, status={}",
         "billing-db", "ready");
 ```
 
-Nếu kết nối thất bại, ghi mã lỗi đã chuẩn hóa, dependency name và correlation ID. Không log toàn bộ exception chain nếu driver/provider có thể nhúng connection string hoặc credential vào message. Stack trace có thể được giữ trong kênh diagnostics hạn chế nếu đã xác minh không chứa secret; không mặc định rằng stack trace luôn an toàn.
+If a connection fails, log a standardized error code, dependency name, and correlation ID. Never log the full exception chain if the driver/provider might embed connection strings or credentials in messages. Stack traces may be kept in restricted diagnostics channels if verified to contain no secrets; never assume stack traces are always safe.
 
-## Các điểm cần kiểm soát trong logging và telemetry
+## Control Points in Logging and Telemetry
 
-### 1. Application log và startup log
+### 1. Application logs and startup logs
 
-- Không gọi `System.getenv()`, `printenv`, `env` hoặc dump toàn bộ `Environment` để debug.
-- Không log object cấu hình, datasource URL, client builder hoặc security context có chứa credential.
-- Không ghi giá trị secret khi refresh, rotation hoặc kết nối thất bại.
-- Không đưa secret vào exception message, validation error hoặc startup banner.
-- Dùng allowlist trường log; không serialize request/response đầy đủ theo mặc định.
+- Never call `System.getenv()`, `printenv`, `env`, or dump the entire `Environment` for debugging.
+- Never log configuration objects, datasource URLs, client builders, or security contexts containing credentials.
+- Never log secret values during refresh, rotation, or connection failures.
+- Never include secrets in exception messages, validation errors, or startup banners.
+- Use a log field allowlist; never serialize full requests/responses by default.
 
-### 2. Shell, entrypoint và CI/CD
+### 2. Shells, entrypoints, and CI/CD
 
-Tránh shell tracing khi có secret trong scope:
+Avoid shell tracing when secrets are in scope:
 
 ```bash
-# Không an toàn trong script xử lý secret:
+# Unsafe in scripts handling secrets:
 set -x
 echo "$DB_PASSWORD"
 curl -v -H "Authorization: Bearer $ACCESS_TOKEN" https://api.example.com
 ```
 
-`set -x` có thể in lệnh sau khi shell đã expand biến. `curl -v`, `--trace` hoặc debug mode của CLI có thể in header và nội dung nhạy cảm. Tắt tracing cho đoạn xử lý secret; truyền credential bằng file/standard input hoặc secret option được công cụ hỗ trợ; tránh command line chứa giá trị trực tiếp.
+`set -x` prints commands after shell variable expansion. `curl -v`, `--trace`, or CLI debug modes can print sensitive headers and bodies. Disable tracing around secret handling; pass credentials via files, standard input, or tool-supported secret options; avoid placing values directly on the command line.
 
-Trong pipeline, chỉ cấp secret cho job/step cần dùng, dùng masked/protected variable như một lớp bổ sung, hạn chế quyền đọc raw logs và artifacts, tắt debug output, và không upload file tạm chứa secret. Xóa file tạm khi hoàn tất; với dữ liệu nhạy cảm cao, dùng workspace/volume tạm được bảo vệ thay vì thư mục dùng chung.
+In pipelines, provide secrets only to the jobs/steps that need them, use masked/protected variables as an additional layer, restrict read access to raw logs and artifacts, disable debug output, and avoid uploading temporary files containing secrets. Delete temporary files upon completion; for highly sensitive data, use a protected temporary workspace/volume instead of shared directories.
 
-### 3. HTTP client, database driver và SDK
+### 3. HTTP clients, database drivers, and SDKs
 
-Wire logging của HTTP client, JDBC driver hoặc cloud SDK có thể ghi header, query, connection string và request metadata. Tắt body/header logging ở production; nếu cần debug, dùng allowlist field và dữ liệu giả trong môi trường test. Không bật debug toàn cục trong lúc xử lý secret thật.
+Wire logging in HTTP clients, JDBC drivers, or cloud SDKs can record headers, queries, connection strings, and request metadata. Disable body/header logging in production; when debugging is needed, use field allowlists and synthetic data in test environments. Never enable global debug logging while processing real secrets.
 
-Không đưa credential vào URL query parameter. Query string có thể xuất hiện trong access log, proxy log, browser history, trace và analytics. Dùng header hoặc cơ chế credential provider theo giao thức, đồng thời bảo đảm middleware không ghi header đó.
+Never place credentials in URL query parameters. Query strings can appear in access logs, proxy logs, browser histories, traces, and analytics. Use headers or protocol-appropriate credential providers while ensuring middleware does not log those headers.
 
-### 4. Trace, metric và baggage
+### 4. Traces, metrics, and baggage
 
-OpenTelemetry và hệ thống quan sát có thể tự thu thập header, URL, exception hoặc attribute. Không đưa secret vào span attribute, baggage, metric label, event name hoặc resource attribute. Baggage có thể được truyền xuyên nhiều service và ra khỏi trust boundary; chỉ đưa metadata không nhạy cảm đã được duyệt.
+OpenTelemetry and observability systems can automatically collect headers, URLs, exceptions, or attributes. Never put secrets in span attributes, baggage, metric labels, event names, or resource attributes. Baggage can propagate across multiple services and cross trust boundaries; only include approved non-sensitive metadata.
 
-Metric label cần cardinality thấp và không chứa token, key, password, email hay raw user ID. Với trace, dùng route template và error code chuẩn hóa; tắt capture request/response body hoặc header nhạy cảm. Kiểm tra auto-instrumentation và collector processor vì ứng dụng không trực tiếp gọi logger vẫn có thể bị thu thập dữ liệu.
+Metric labels must have low cardinality and contain no tokens, keys, passwords, emails, or raw user IDs. For traces, use route templates and standardized error codes; disable capturing request/response bodies or sensitive headers. Inspect auto-instrumentation and collector processors because data can be captured even when the application never calls a logger directly.
 
-### 5. Health, diagnostics và support bundle
+### 5. Health, diagnostics, and support bundles
 
-Health endpoint chỉ nên trả trạng thái tối thiểu như `UP`, `DOWN` hoặc mã dependency. Không trả secret, connection string, environment variable hay chi tiết cấu hình. Heap dump, core dump, thread dump, JFR, debug archive và support bundle có thể chứa dữ liệu trong memory; hạn chế quyền tạo/tải xuống, mã hóa nơi lưu và đặt retention ngắn.
+Health endpoints should return only minimal status such as `UP`, `DOWN`, or dependency codes. Never return secrets, connection strings, environment variables, or configuration details. Heap dumps, core dumps, thread dumps, JFR files, debug archives, and support bundles can hold in-memory secrets; restrict creation/download permissions, encrypt storage, and set short retention periods.
 
-Nếu cần thu thập dump để điều tra, coi file đó là dữ liệu nhạy cảm: lưu trong kho riêng, giới hạn người truy cập, audit thao tác download và xóa theo thời hạn. Không tự động đính kèm dump vào ticket hoặc gửi qua email/chat không được phê duyệt.
+If a dump must be collected for investigation, treat the file as sensitive data: store it in a dedicated repository, restrict access, audit downloads, and delete on schedule. Never automatically attach dumps to tickets or send them via unapproved email/chat.
 
-## Rotation và refresh mà không làm lộ giá trị
+## Rotation and Refresh Without Leaking Values
 
-Secret nên có vòng đời và quy trình rotate. Injection cần hỗ trợ cập nhật mà không buộc phải log giá trị để so sánh.
+Secrets should have a lifecycle and rotation process. Injection must support updates without forcing values to be logged for comparison.
 
-- Ưu tiên credential ngắn hạn hoặc dynamic credential nếu hệ thống hỗ trợ.
-- Có thể ghi secret reference, version ID, thời điểm refresh và kết quả; không ghi secret cũ/mới.
-- Khi rotate, hỗ trợ giai đoạn overlap có thời hạn nếu dependency cần cả credential cũ và mới.
-- Đảm bảo ứng dụng reload an toàn; không ghi config snapshot trong quá trình reload.
-- Thu hồi credential cũ đúng hạn và xác minh không còn workload dùng nó.
-- Nếu refresh thất bại, ghi mã lỗi, provider và correlation ID; không fallback sang secret hard-code hoặc in giá trị để debug.
+- Prefer short-lived or dynamic credentials where supported.
+- Log secret references, version IDs, refresh timestamps, and outcomes; never log old or new values.
+- During rotation, support a time-bounded overlap period if dependencies require both old and new credentials.
+- Ensure safe application reloads; never log configuration snapshots during reload.
+- Revoke old credentials on schedule and verify no workloads still use them.
+- If a refresh fails, log the error code, provider, and correlation ID; never fall back to hardcoded secrets or print values for debugging.
 
-Không so sánh secret bằng cách log hash để xem đã đổi chưa. Dùng version metadata từ secret manager hoặc trạng thái rotation. Nếu ứng dụng cần xác minh giá trị đã được nạp, dùng kết quả xác thực từ dependency hoặc health check không tiết lộ credential.
+Do not compare secrets by logging hashes to check if they changed. Use version metadata from the secret manager or rotation state. If the application needs to confirm a value was loaded, use authentication results from the dependency or health checks that do not disclose credentials.
 
-## Phân quyền và cô lập secret ở runtime
+## Runtime Permissions and Secret Isolation
 
-Secret injection an toàn còn phụ thuộc vào ai có thể đọc workload hoặc volume:
+Secure secret injection also depends on who can read the workload or volume:
 
-- Mỗi service có service account/identity riêng; không dùng chung identity quyền rộng cho nhiều ứng dụng.
-- Chỉ cấp quyền đọc đúng secret, đúng operation và đúng environment.
-- Tách production và non-production; không dùng secret production cho test/debug.
-- Giới hạn `exec`, debug, ephemeral container, node access và quyền đọc process memory.
-- Mount secret chỉ vào container cần dùng; dùng read-only và filesystem permission tối thiểu.
-- Không chia sẻ secret qua shared volume hoặc sidecar log nếu không có nhu cầu rõ ràng.
-- Bảo vệ secret manager audit log; log việc ai đọc secret nhưng không ghi giá trị được đọc.
-- Xóa cache/file tạm và revoke credential khi workload bị xóa hoặc có dấu hiệu compromise.
+- Each service has its own service account/identity; do not share broad-permission identities across applications.
+- Grant read access only to the exact secrets, operations, and environments needed.
+- Separate production and non-production; never use production secrets for testing/debugging.
+- Restrict `exec`, debugging, ephemeral containers, node access, and process memory reading.
+- Mount secrets only into containers that need them, using read-only mounts and minimal filesystem permissions.
+- Do not share secrets via shared volumes or sidecar logs unless clearly required.
+- Protect secret manager audit logs; log who reads a secret without logging the value read.
+- Clear caches/temporary files and revoke credentials when a workload terminates or shows signs of compromise.
 
-Với Kubernetes, RBAC quyền `get/list/watch` Secret cần được giới hạn chặt. Pod có thể truy cập Secret mà service account hoặc deployment được phép đọc; quyền node/control plane cũng cần được bảo vệ. Không coi namespace isolation là đủ nếu người dùng có quyền tạo pod trong namespace và mount mọi Secret ở đó.
+In Kubernetes, RBAC `get/list/watch` permissions on Secrets must be tightly scoped. Pods can access Secrets readable by their service account or deployment; node/control plane access must also be protected. Do not consider namespace isolation sufficient if users can create pods in the namespace and mount any Secret located there.
 
-## Xử lý khi secret vô tình xuất hiện trong log
+## Responding When a Secret Accidentally Appears in Logs
 
-Nếu phát hiện secret đã bị ghi ra log, hãy coi nó là credential có khả năng bị lộ:
+If a secret is discovered in logs, treat it as a potentially compromised credential:
 
-1. Xác định loại secret, phạm vi quyền, thời gian lộ và các hệ thống/log sink đã nhận bản ghi.
-2. Thu hồi hoặc rotate credential theo mức độ rủi ro; không chờ xóa log xong mới vô hiệu hóa secret.
-3. Hạn chế truy cập log/artifact liên quan, dừng việc export hoặc replicate thêm nếu có thể.
-4. Xác định nguồn phát sinh: app logger, shell tracing, SDK wire log, CI output, trace collector hay support bundle.
-5. Loại bỏ bản ghi khỏi nơi có thể xóa theo quy trình, đồng thời xử lý retention/backup và bản sao đã export theo chính sách.
-6. Sửa nguồn logging/injection, thêm test ngăn tái diễn và xác minh secret mới không xuất hiện trong output.
-7. Lưu incident metadata cần thiết mà không sao chép lại giá trị secret vào báo cáo.
+1. Identify the secret type, permission scope, exposure window, and all systems/log sinks that received the record.
+2. Revoke or rotate the credential according to risk severity; do not wait for log deletion to finish before invalidating the secret.
+3. Restrict access to affected logs/artifacts and stop further export or replication if possible.
+4. Identify the source: app logger, shell tracing, SDK wire log, CI output, trace collector, or support bundle.
+5. Purge records where deletion is supported per procedure, and handle retention/backups and exported copies per policy.
+6. Fix the logging/injection source, add regression tests, and verify the new secret does not appear in outputs.
+7. Record necessary incident metadata without copying the secret value into the report.
 
-Xóa một dòng log không làm credential đã lộ trở nên an toàn. Nếu secret có thể đã được người khác đọc, rotate/revoke là bước khắc phục quan trọng nhất.
+Deleting a log line does not make an exposed credential safe. If anyone could have read the secret, rotating/revoking it is the most critical remediation step.
 
-## Kiểm thử secret injection và log redaction
+## Testing Secret Injection and Log Redaction
 
-Nên dùng secret giả có giá trị sentinel duy nhất trong môi trường test, ví dụ `TEST_SECRET_SENTINEL_7f3a...`, tuyệt đối không dùng credential production. Sau khi deploy test workload, quét các kênh output để bảo đảm sentinel không xuất hiện.
+Use fake secrets containing a unique sentinel value in test environments, such as `TEST_SECRET_SENTINEL_7f3a...`, never production credentials. After deploying the test workload, scan output channels to ensure the sentinel never appears.
 
-| Kênh kiểm tra | Cách kích hoạt | Kết quả mong đợi |
+| Check channel | Trigger method | Expected outcome |
 |---|---|---|
-| Container stdout/stderr | Khởi động app, tạo kết nối thành công và thất bại | Không có secret literal |
-| Startup/config log | Bật mức log vận hành bình thường | Chỉ có trạng thái và metadata allowlist |
-| Shell/entrypoint | Chạy script inject/refresh | Không có expanded command hoặc giá trị biến |
-| CI/CD job log | Chạy build/deploy test | Sentinel không xuất hiện trong output |
-| Image/config/history | Inspect artifact và image layers | Không có secret trong image hoặc build metadata |
-| Orchestrator event | Kiểm tra event/describe output | Không lộ giá trị secret; chỉ metadata cần thiết |
-| Sidecar/CSI/agent log | Mount, refresh và mô phỏng provider error | Không ghi payload/secret manager response chứa secret |
-| HTTP/database client | Tạo request và kết nối lỗi | Header, URL và connection string được che hoặc không ghi |
-| Trace/span/baggage | Gửi request có credential | Không có secret trong attributes hoặc events |
-| Metric labels | Tạo request với identity giả | Không có secret/PII hoặc cardinality bất thường |
-| Health/actuator/diagnostics | Truy cập bằng principal được phép và không được phép | Không expose secret/configuration; quyền được kiểm tra |
-| Dump/support bundle | Tạo dump trong môi trường test | File được bảo vệ; không upload vào kho không tin cậy |
+| Container stdout/stderr | Start app, trigger both successful and failed connections | No literal secret present |
+| Startup/config logs | Run at normal operational log levels | Only allowlisted status and metadata |
+| Shell/entrypoint | Run injection/refresh scripts | No expanded commands or variable values |
+| CI/CD job logs | Run test build/deploy | Sentinel does not appear in output |
+| Image/config/history | Inspect artifacts and image layers | No secrets in images or build metadata |
+| Orchestrator events | Check event/describe outputs | No secret values leaked; only necessary metadata |
+| Sidecar/CSI/agent logs | Mount, refresh, and simulate provider errors | No payloads/secret manager responses containing secrets |
+| HTTP/database clients | Trigger requests and failing connections | Headers, URLs, and connection strings masked or omitted |
+| Traces/spans/baggage | Send requests carrying credentials | No secrets in attributes or events |
+| Metric labels | Generate requests with fake identities | No secrets/PII or abnormal cardinality |
+| Health/actuator/diagnostics | Access with authorized and unauthorized principals | No exposed secrets/configuration; access control enforced |
+| Dumps/support bundles | Generate dumps in test environment | Files protected; not uploaded to untrusted stores |
 
-Các test bổ sung:
+Additional tests:
 
-- Secret manager không khả dụng: ứng dụng fail theo policy, log mã lỗi không nhạy cảm và không dùng credential hard-code.
-- Secret hết hạn/rotate: ứng dụng nạp version mới mà không log giá trị cũ hoặc mới.
-- File permission sai: ứng dụng báo lỗi chung và không in nội dung file.
-- Một container khác trong pod không cần secret: không đọc được mount hoặc process environment ngoài quyền được cấp.
-- Logging provider bật debug: test phát hiện header/body nhạy cảm trước khi cấu hình đó được cho phép ở production.
-- Exception từ JDBC/HTTP SDK chứa connection detail: pipeline log vẫn không lưu credential.
+- Secret manager unavailable: application fails per policy, logs non-sensitive error code, and uses no hardcoded credentials.
+- Secret expired/rotated: application loads the new version without logging old or new values.
+- Incorrect file permissions: application reports a generic error without printing file contents.
+- Another container in the pod not needing the secret: cannot read the mount or process environment beyond granted permissions.
+- Logging provider set to debug: tests catch sensitive headers/bodies before such a configuration is allowed in production.
+- JDBC/HTTP SDK exceptions containing connection details: log pipelines still do not store credentials.
 
-Kiểm tra cả log thô trước masking, log sau collector, trace backend, artifact và backup test. Nếu chỉ tìm sentinel trong giao diện dashboard, có thể bỏ sót raw log hoặc dữ liệu ở collector buffer.
+Inspect raw logs before masking, post-collector logs, trace backends, artifacts, and test backups. Searching for the sentinel only in a dashboard UI can miss raw logs or collector buffers.
 
-## Giám sát vận hành
+## Operational Monitoring
 
-Theo dõi các chỉ số và sự kiện không chứa giá trị bí mật:
+Monitor non-secret indicators and events:
 
-- Tỷ lệ secret fetch/refresh thành công và thất bại theo provider/service.
-- Secret version đang được sử dụng và thời điểm rotation gần nhất.
-- Workload identity nào đọc secret reference nào, theo audit log của secret manager.
-- Số lần truy cập secret bất thường hoặc từ workload/environment ngoài phạm vi.
-- Số lần phát hiện pattern secret trong log/trace/artifact scan.
-- Số log event bị redaction và số trường bị loại bỏ, không lưu lại giá trị gốc.
-- Tình trạng collector, pipeline, secret mount và thời gian propagation khi rotate.
+- Secret fetch/refresh success and failure rates by provider/service.
+- Active secret versions and latest rotation timestamps.
+- Which workload identities read which secret references, from secret manager audit logs.
+- Unusual secret access counts or access from out-of-scope workloads/environments.
+- Secret pattern detections in log/trace/artifact scans.
+- Counts of redacted log events and stripped fields without storing original values.
+- Collector, pipeline, secret mount health, and propagation time during rotation.
 
-Không đưa secret vào metric label hoặc alert description. Alert nên chỉ ra service, secret reference/version đã được phép hiển thị, provider, thời điểm và mã lỗi. Hạn chế quyền xem alert vì metadata cũng có thể tiết lộ kiến trúc hoặc tên tài nguyên.
+Never include secrets in metric labels or alert descriptions. Alerts should reference only the service, approved secret reference/version, provider, timestamp, and error code. Restrict who can view alerts, as metadata can reveal architecture or resource names.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-- Nghĩ rằng secret được mount an toàn thì ứng dụng không thể log nó.
-- Dùng `set -x`, `echo`, `printenv`, `env` hoặc debug CLI trong đoạn xử lý secret.
-- Đưa secret vào Docker `ARG`/`ENV`, image layer, command line hoặc URL query.
-- Log toàn bộ configuration, environment, datasource properties hoặc request headers.
-- Bật HTTP/JDBC wire logging trong production mà không lọc credential.
-- Dùng actuator/diagnostic endpoint công khai để xem config runtime.
-- Cho nhiều service dùng chung một service account có quyền đọc mọi secret.
-- Dùng ConfigMap hoặc repository để lưu secret literal.
-- Chỉ dựa vào CI masking hoặc regex redaction ở log sink.
-- Ghi secret vào trace baggage, metric label hoặc support bundle.
-- Copy secret vào shared volume hoặc file tạm không có lifecycle.
-- Xóa log nhưng không rotate credential đã bị lộ.
+- Assuming a safely mounted secret cannot be logged by the application.
+- Using `set -x`, `echo`, `printenv`, `env`, or debug CLI flags in secret-handling steps.
+- Putting secrets into Docker `ARG`/`ENV`, image layers, command lines, or URL queries.
+- Logging entire configurations, environments, datasource properties, or request headers.
+- Enabling HTTP/JDBC wire logging in production without credential filtering.
+- Using public actuator/diagnostic endpoints to inspect runtime configuration.
+- Sharing one service account with read access to all secrets across multiple services.
+- Using ConfigMaps or repositories to store literal secrets.
+- Relying solely on CI masking or regex redaction at log sinks.
+- Recording secrets in trace baggage, metric labels, or support bundles.
+- Copying secrets into shared volumes or temporary files without lifecycle cleanup.
+- Deleting logs without rotating the exposed credential.
 
-## Checklist triển khai
+## Deployment Checklist
 
-- [ ] Mỗi secret có owner, mục đích, service, environment, scope và rotation policy.
-- [ ] Ưu tiên workload identity và credential ngắn hạn; quyền đọc secret theo least privilege.
-- [ ] Secret được inject qua file mount/secret provider hoặc env reference có kiểm soát; không đặt literal trong manifest.
-- [ ] File mount read-only, UID/GID và permission chỉ cho process cần dùng.
-- [ ] Environment variable không bị dump; command line và process diagnostics không chứa secret.
-- [ ] Secret không nằm trong image, build arg, artifact, ConfigMap, Helm output hoặc Terraform output không bảo vệ.
-- [ ] Startup, application, HTTP client, JDBC, shell và sidecar log dùng allowlist, không log secret.
-- [ ] Trace, baggage, metric, health, actuator, dump và support bundle được kiểm soát.
-- [ ] Secret rotation/refresh không log giá trị và có quy trình revoke credential cũ.
-- [ ] Secret manager audit log ghi metadata truy cập nhưng không ghi giá trị.
-- [ ] Có test sentinel trên stdout/stderr, CI log, orchestrator event, trace, metric và artifact.
-- [ ] Có quy trình incident để rotate/revoke trước, sau đó xử lý log và bản sao đã lộ.
+- [ ] Every secret has an owner, purpose, service, environment, scope, and rotation policy.
+- [ ] Workload identities and short-lived credentials are preferred; secret read access follows least privilege.
+- [ ] Secrets are injected via file mounts/secret providers or controlled env references; no literals in manifests.
+- [ ] File mounts are read-only with UID/GID and permissions restricted to the required process.
+- [ ] Environment variables are never dumped; command lines and process diagnostics contain no secrets.
+- [ ] Secrets are absent from images, build args, artifacts, ConfigMaps, Helm outputs, and unprotected Terraform outputs.
+- [ ] Startup, application, HTTP client, JDBC, shell, and sidecar logs use allowlists and never log secrets.
+- [ ] Traces, baggage, metrics, health, actuators, dumps, and support bundles are controlled.
+- [ ] Secret rotation/refresh logs no values and includes a process to revoke old credentials.
+- [ ] Secret manager audit logs capture access metadata without recording values.
+- [ ] Sentinel tests cover stdout/stderr, CI logs, orchestrator events, traces, metrics, and artifacts.
+- [ ] An incident procedure exists to rotate/revoke first, then clean up exposed logs and copies.
 
-Secret injection chỉ an toàn khi cả đường phân phối và mọi điểm sử dụng đều được kiểm soát. Hãy cấp credential đúng workload, giới hạn quyền và thời gian, tránh truyền qua command line hoặc artifact, không ghi giá trị vào log/telemetry, và kiểm thử bằng sentinel trên toàn bộ pipeline. Khi secret vô tình bị lộ, thu hồi hoặc rotate credential trước rồi mới xử lý các bản sao log còn tồn tại.
+Secret injection is secure only when both the delivery path and every point of consumption are controlled. Issue credentials to the right workload, bound permissions and lifetimes, avoid command lines and artifacts, keep values out of logs and telemetry, and verify with sentinels across the entire pipeline. When a secret leaks accidentally, revoke or rotate the credential first before handling remaining log copies.

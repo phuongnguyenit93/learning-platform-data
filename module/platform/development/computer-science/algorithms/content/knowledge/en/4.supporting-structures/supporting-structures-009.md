@@ -1,50 +1,50 @@
-# Bitset và biểu diễn tập bằng các bit
+# Bitsets and Bit-Level Set Representation
 
-> **Chủ đề:** Computer Science Algorithms → Cấu trúc hỗ trợ.  
-> **Mục tiêu:** Hiểu cách ánh xạ một tập hữu hạn thành các bit, thực hiện phép toán tập hợp đúng và nhanh, chọn giữa `long`, `BitSet`, `BigInteger` và cấu trúc khác trong Java 17+, đồng thời vận dụng bitset vào duyệt tập con, đồ thị và quy hoạch động.
+> **Topic:** Computer Science Algorithms → Supporting Structures.  
+> **Objective:** Understand how to map a finite set onto bits, perform set operations accurately and quickly, choose among `long`, `BitSet`, `BigInteger`, and other structures in Java 17+, and apply bitsets to subset enumeration, graphs, and dynamic programming.
 
-## 1. Bitset giải quyết bài toán gì?
+## 1. What problem does a bitset solve?
 
-Giả sử ta cần lưu một tập các phần tử khác nhau trong **vũ trụ hữu hạn** `U = {0, 1, ..., n-1}`. Thay vì giữ danh sách các chỉ số thuộc tập, ta gán cho mỗi phần tử `i` **một bit**:
+Suppose we want to store a set of distinct elements drawn from a **finite universe** `U = {0, 1, ..., n-1}`. Instead of keeping a list of indices belonging to the set, we assign **one bit** to each element `i`:
 
-- Bit thứ `i` bằng `1` ⇔ phần tử `i` thuộc tập.
-- Bit thứ `i` bằng `0` ⇔ phần tử `i` không thuộc tập.
+- Bit `i` is `1` ⇔ element `i` is in the set.
+- Bit `i` is `0` ⇔ element `i` is not in the set.
 
-Đây là **bitset** (tập biểu diễn bằng bit). Nếu toàn bộ vũ trụ nhỏ, các bit có thể nằm trong một số nguyên 32/64 bit gọi là **bitmask**. Nếu vũ trụ lớn, bitset dùng nhiều từ máy liên tiếp. Hai cách cùng biểu diễn tập hợp; khác ở khả năng mở rộng và API.
+This is a **bitset** (a set represented by bits). When the entire universe is small, the bits fit into a single 32- or 64-bit integer called a **bitmask**. For larger universes, a bitset spans multiple consecutive machine words. Both represent sets conceptually; they differ in scalability and API.
 
-Với `U={0,1,2,3,4,5,6,7}`, tập `A={1,3,5}` có bit 1, 3, 5 bật:
+With `U = {0, 1, 2, 3, 4, 5, 6, 7}`, the set `A = {1, 3, 5}` has bits `1, 3, 5` set:
 
 ```text
-Chỉ số bit:   7 6 5 4 3 2 1 0
-Trạng thái A: 0 0 1 0 1 0 1 0
-Nhị phân:     00101010
-Giá trị số:   2^5 + 2^3 + 2^1 = 42
+Bit index:    7 6 5 4 3 2 1 0
+State of A:   0 0 1 0 1 0 1 0
+Binary:       00101010
+Numeric val:  2^5 + 2^3 + 2^1 = 42
 ```
 
-Bit `0` là bit thấp nhất (bên phải khi viết nhị phân). Cần thống nhất quy ước đánh số; nhầm hướng bit thường dẫn đến kết quả sai dù biểu thức `&` hoặc `|` có vẻ hợp lệ.
+Bit `0` is the least significant bit (rightmost in binary notation). Keep bit numbering conventions consistent; flipping bit direction causes bugs even when `&` or `|` expressions look right.
 
-**Ý nghĩa thuật toán:** các phép hợp, giao, hiệu và hiệu đối xứng trên tập có thể được thực hiện trên **nhiều phần tử cùng lúc** nhờ các phép toán bit của CPU. Với vũ trụ lớn nhưng không quá thưa, đây là một cấu trúc hỗ trợ rất hữu ích.
+**Algorithmic significance:** union, intersection, difference, and symmetric difference on sets execute across **many elements simultaneously** via CPU bitwise instructions. For large universes that are not overly sparse, this is a highly effective supporting structure.
 
-**Điều kiện mô hình hóa:** bitset thông thường chỉ biểu diễn **tư cách thành viên**, không biểu diễn số lần xuất hiện. Nếu một giá trị xuất hiện 5 lần, đặt bit của nó vẫn chỉ cho biết “có xuất hiện”. Muốn lưu tần suất, dùng mảng đếm, map hoặc cấu trúc khác.
+**Modeling constraint:** a standard bitset encodes only **membership**, not multiplicity. If a value appears 5 times, setting its bit still only records "present." To store counts, use frequency arrays, maps, or another structure.
 
-## 2. Tập hợp tương ứng với phép toán bit
+## 2. Set operations mapped to bitwise operations
 
-Gọi `A` và `B` là hai tập trên **cùng vũ trụ và cùng cách đánh số**. Những phép toán sau đúng theo từng bit:
+Let `A` and `B` be two sets over the **same universe and bit numbering**. The following correspondences hold bit by bit:
 
-| Phép tập hợp | Biểu thức bit | Ý nghĩa đối với phần tử `i` |
+| Set operation | Bitwise expression | Meaning for element `i` |
 |---|---|---|
-| Hợp `A ∪ B` | `a | b` | Thuộc `A` **hoặc** `B` |
-| Giao `A ∩ B` | `a & b` | Thuộc **cả hai** |
-| Hiệu `A \ B` | `a & ~b` | Thuộc `A`, không thuộc `B` |
-| Hiệu đối xứng `A △ B` | `a ^ b` | Thuộc đúng **một** trong hai |
-| Phần bù `U \ A` | `~a & universeMask` | Không thuộc `A` nhưng nằm trong `U` |
-| Kiểm tra rời nhau | `(a & b) == 0` | Không có phần tử chung |
-| Kiểm tra tập con | `(a & ~b) == 0` | Mọi phần tử của `A` đều thuộc `B` |
-| Kiểm tra bằng nhau | `a == b` | Các bit thành viên tương ứng bằng nhau |
+| Union `A ∪ B` | `a | b` | In `A` **or** `B` |
+| Intersection `A ∩ B` | `a & b` | In **both** |
+| Difference `A \ B` | `a & ~b` | In `A`, not in `B` |
+| Symmetric difference `A △ B` | `a ^ b` | In **exactly one** of the two |
+| Complement `U \ A` | `~a & universeMask` | Not in `A`, within `U` |
+| Disjointness check | `(a & b) == 0` | No elements in common |
+| Subset check | `(a & ~b) == 0` | Every element of `A` is in `B` |
+| Equality check | `a == b` | Corresponding membership bits match |
 
-Trong bảng, `a`, `b` là **bitmask của tập**, không phải số lượng phần tử. Biểu thức bitwise `&`, `|`, `^`, `~` khác các toán tử logic ngắn mạch `&&`, `||` dùng cho giá trị `boolean`.
+In the table, `a` and `b` are **set bitmasks**, not element counts. Bitwise operators `&`, `|`, `^`, `~` differ from short-circuit logical operators `&&`, `||` used for `boolean` values.
 
-Ví dụ:
+Example:
 
 ```text
 A = {1,3,5}       00101010
@@ -56,53 +56,53 @@ A & ~B            00100010 = {1,5}
 A ^ B             00110010 = {1,4,5}
 ```
 
-### 2.1. Vì sao các phép toán này đúng?
+### 2.1. Why are these operations correct?
 
-Chỉ cần xét **một bit bất kỳ** vì các vị trí bit hoạt động độc lập. Đặt `a_i` và `b_i` là hai bit tương ứng:
+It suffices to check **an arbitrary single bit**, because bit positions operate independently. Let `a_i` and `b_i` be the two corresponding bits:
 
-- `a_i | b_i` bằng `1` khi ít nhất một trong hai bit là `1` → đúng định nghĩa hợp.
-- `a_i & b_i` bằng `1` khi cả hai là `1` → đúng định nghĩa giao.
-- `a_i & ~b_i` bằng `1` khi `a_i=1`, `b_i=0` → đúng định nghĩa hiệu.
-- `a_i ^ b_i` bằng `1` khi hai bit khác nhau → đúng định nghĩa hiệu đối xứng.
+- `a_i | b_i` equals `1` when at least one bit is `1` → matches union.
+- `a_i & b_i` equals `1` when both bits are `1` → matches intersection.
+- `a_i & ~b_i` equals `1` when `a_i = 1`, `b_i = 0` → matches set difference.
+- `a_i ^ b_i` equals `1` when the two bits differ → matches symmetric difference.
 
-Vì lập luận đúng cho mọi vị trí `i`, toàn bộ bitset biểu diễn đúng phép tập hợp. Đây cũng là cách chứng minh các tối ưu hóa bitset: **kiểm tra tương đương theo từng bit** thay vì chỉ thử vài giá trị số.
+Since the reasoning holds for every position `i`, the full bitset accurately computes set operations. This is also how to prove bitset optimizations: **verify bit-by-bit equivalence** rather than testing only a few numeric examples.
 
-### 2.2. Phần bù luôn cần vũ trụ
+### 2.2. Complements always require a universe bound
 
-`~a` lật **mọi bit của kiểu dữ liệu**, kể cả những bit không đại diện phần tử hợp lệ. Nếu `U={0,...,5}` thì phần bù của `{1,3,5}` phải là `{0,2,4}`. Với một `long`, `~a` còn lật cả bit 6..63. Cần giữ lại sáu bit thấp bằng một `universeMask`.
+`~a` flips **every bit in the integer type**, including bits beyond valid universe elements. If `U = {0, ..., 5}`, the complement of `{1, 3, 5}` must be `{0, 2, 4}`. On a `long`, `~a` also flips bits `6..63`. You must mask down to the lowest six bits using a `universeMask`.
 
-Với `0 <= n < 64` có thể dùng `(1L << n) - 1`. **Trường hợp `n=64` phải xử lý riêng** bằng `-1L`, vì Java che số bước dịch bằng 6 bit: `1L << 64` tương đương `1L << 0`, không phải số có 65 bit. Tập rỗng `n=0` có universe mask bằng `0`.
+For `0 <= n < 64`, `(1L << n) - 1` works. **The case `n = 64` must be handled separately** as `-1L`, because Java masks shift counts to 6 bits for `long`: `1L << 64` evaluates to `1L << 0`, not a 65-bit number. An empty universe `n = 0` has universe mask `0`.
 
-## 3. Bitmask trong Java 17: `int` và `long`
+## 3. Bitmasks in Java 17: `int` and `long`
 
-Java cung cấp toán tử bit trên số nguyên:
+Java provides integer bitwise operators:
 
-- `&`, `|`, `^`, `~`: giao/hợp/XOR/đảo bit.
-- `<<`: dịch trái; `1L << i` tạo bit đơn tại vị trí `i`, khi `0<=i<64`.
-- `>>`: dịch phải **giữ dấu**; bit dấu được sao chép khi dịch.
-- `>>>`: dịch phải **không giữ dấu**; các bit cao mới điền bằng `0`.
-- `Integer.bitCount(x)`, `Long.bitCount(x)`: đếm số bit `1`.
-- `Long.numberOfTrailingZeros(x)`: số bit `0` liên tiếp từ bit thấp; với `x != 0`, đó là vị trí bit `1` thấp nhất.
+- `&`, `|`, `^`, `~`: AND / OR / XOR / bitwise NOT.
+- `<<`: left shift; `1L << i` creates a single bit at index `i` for `0 <= i < 64`.
+- `>>`: **signed** right shift; preserves the sign bit.
+- `>>>`: **unsigned** right shift; fills high bits with `0`.
+- `Integer.bitCount(x)`, `Long.bitCount(x)`: count set (`1`) bits.
+- `Long.numberOfTrailingZeros(x)`: count consecutive trailing `0` bits from LSB; for `x != 0`, this gives the lowest set bit's index.
 
-`int` có **32 bit**, `long` có **64 bit**. Viết `1 << i` thực hiện phép dịch trên `int`; viết `1L << i` mới dùng `long`. Với một tập có đến 64 phần tử đánh số `0..63`, dùng `long` là hợp lý, nhưng giá trị số có thể **âm** khi bit 63 bật. Điều đó **không có nghĩa tập rỗng hoặc dữ liệu sai**: các bit thành viên vẫn hợp lệ.
+`int` has **32 bits**; `long` has **64 bits**. Writing `1 << i` shifts an `int`; only `1L << i` shifts a `long`. For a set of up to 64 elements indexed `0..63`, `long` works cleanly, though the numeric value becomes **negative** when bit `63` is set. That **does not indicate an empty set or invalid data**: membership bits remain valid.
 
-### 3.1. Các thao tác trên một phần tử
+### 3.1. Single-element operations
 
-Với `long mask` và chỉ số hợp lệ `i`:
+Given `long mask` and valid index `i`:
 
 ```java
-long bit = 1L << i;          // Bit đơn cho phần tử i
-mask |= bit;                 // Thêm i
-mask &= ~bit;                // Xóa i
-mask ^= bit;                 // Đảo trạng thái i
-boolean exists = (mask & bit) != 0L; // Kiểm tra có i
+long bit = 1L << i;          // Single bit for element i
+mask |= bit;                 // Add i
+mask &= ~bit;                // Remove i
+mask ^= bit;                 // Toggle i
+boolean exists = (mask & bit) != 0L; // Check membership of i
 ```
 
-Các thao tác trên `long` có chi phí `O(1)` theo mô hình từ máy cố định. Khi giải bài toán có `n>64`, không thể chỉ dịch vượt 63 để có thêm vị trí mới; cần nhiều từ máy hoặc `BitSet`.
+Operations on `long` cost `O(1)` under the fixed-word machine model. When `n > 64`, you cannot simply shift past `63` to gain extra positions; use multiple machine words or `BitSet`.
 
-### 3.2. Ví dụ chạy được: các phép tập hợp
+### 3.2. Runnable example: set operations
 
-Lưu thành **BitMaskSetDemo.java**:
+Save as **BitMaskSetDemo.java**:
 
 ```java
 import java.util.StringJoiner;
@@ -156,14 +156,14 @@ public class BitMaskSetDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 BitMaskSetDemo.java
 java BitMaskSetDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 A = {1, 3, 5}
@@ -178,51 +178,51 @@ A count = 3
 Bit 63 count = 1
 ```
 
-`Long.bitCount(bit(63))` bằng `1` dù số `long` tạo ra mang dấu âm. Vì thế không dùng biểu thức `mask > 0` để hỏi tập có rỗng không; dùng `mask != 0L`.
+`Long.bitCount(bit(63))` equals `1` even though the `long` value is negative. Therefore never write `mask > 0` to test non-emptiness; use `mask != 0L`.
 
-**Lưu ý về giới hạn:** hàm `asSet` quét từ `0` tới `universeSize-1`, nên mất `O(n)` để **in** ra biểu diễn. Bản thân các phép `|`, `&`, `^`, `~` của `long` vẫn là `O(1)`.
+**Bound note:** `asSet` loops from `0` to `universeSize - 1`, taking `O(n)` to **format** the set. The bitwise `|`, `&`, `^`, `~` operations on `long` themselves remain `O(1)`.
 
-## 4. Java `BitSet`: tập lớn hơn một từ máy
+## 4. Java `BitSet`: sets larger than one machine word
 
-`java.util.BitSet` là cấu trúc bit có khả năng **mở rộng khi cần**. Một phần tử được xác định bằng chỉ số `int` không âm. `BitSet` thích hợp khi vũ trụ hàng trăm, hàng nghìn hoặc hàng triệu chỉ số có miền đủ đặc để dùng bitset hiệu quả.
+`java.util.BitSet` is a bit container that **grows on demand**. Elements are identified by non-negative `int` indices. `BitSet` fits universes of hundreds, thousands, or millions of indices that are dense enough for bit representation.
 
-Các thao tác thông dụng:
+Common methods:
 
-| API | Tác dụng | Ghi chú |
+| API | Effect | Notes |
 |---|---|---|
-| `set(i)` | Bật bit `i` | Có thể làm vùng lưu trữ mở rộng |
-| `get(i)` | Trả `true` nếu bit `i` bật | Chỉ số không âm |
-| `clear(i)` | Tắt bit `i` | Không đồng nghĩa xóa một phần tử khỏi danh sách có thứ tự |
-| `flip(i)` | Đảo bit `i` | Từ 0→1 hoặc 1→0 |
-| `set(from,to)` | Bật các bit trong `[from,to)` | Biên phải **không** bao gồm |
-| `clear(from,to)` / `flip(from,to)` | Xóa/đảo một đoạn bit | Cũng dùng đoạn nửa mở |
-| `or(other)` | Hợp | **Biến đổi đối tượng nhận** |
-| `and(other)` | Giao | **Biến đổi đối tượng nhận** |
-| `andNot(other)` | Hiệu tập hợp | **Biến đổi đối tượng nhận** |
-| `xor(other)` | Hiệu đối xứng | **Biến đổi đối tượng nhận** |
-| `cardinality()` | Đếm bit `1` | Số phần tử của tập |
-| `nextSetBit(start)` | Vị trí bit `1` tiếp theo | Trả `-1` nếu không có |
-| `nextClearBit(start)` | Vị trí bit `0` tiếp theo | Không tự giới hạn ở vũ trụ của bài |
-| `length()` | Chỉ số bit bật cao nhất + 1 | Trả `0` khi mọi bit bằng `0` |
-| `size()` | Số bit của dung lượng lưu trữ hiện tại | **Không** phải số phần tử tập |
-| `clone()` | Sao chép bitset | Hữu ích khi không muốn sửa dữ liệu gốc |
+| `set(i)` | Set bit `i` | May expand backing storage |
+| `get(i)` | Return `true` if bit `i` is set | Non-negative index |
+| `clear(i)` | Clear bit `i` | Does not shift indices as in an ordered list |
+| `flip(i)` | Toggle bit `i` | `0 → 1` or `1 → 0` |
+| `set(from, to)` | Set bits in `[from, to)` | Right endpoint **excluded** |
+| `clear(from, to)` / `flip(from, to)` | Clear/toggle a range of bits | Also uses half-open intervals |
+| `or(other)` | Union | **Mutates the receiver object** |
+| `and(other)` | Intersection | **Mutates the receiver object** |
+| `andNot(other)` | Set difference | **Mutates the receiver object** |
+| `xor(other)` | Symmetric difference | **Mutates the receiver object** |
+| `cardinality()` | Count `1` bits | Number of elements in the set |
+| `nextSetBit(start)` | Index of next `1` bit | Returns `-1` if none exists |
+| `nextClearBit(start)` | Index of next `0` bit | Not bounded by problem universe automatically |
+| `length()` | Highest set bit index + 1 | Returns `0` when all bits are `0` |
+| `size()` | Allocated storage capacity in bits | **Not** the set's element count |
+| `clone()` | Copy the bitset | Useful when avoiding mutation of source data |
 
-`new BitSet(1000)` chỉ cung cấp *gợi ý dung lượng ban đầu*; nó **không bật 1000 bit**. `length()`, `size()` và `cardinality()` trả các khái niệm khác nhau; trong thực hành đếm phần tử bằng `cardinality()`.
+`new BitSet(1000)` only provides an *initial capacity hint*; it **does not set 1,000 bits**. `length()`, `size()`, and `cardinality()` measure different concepts; use `cardinality()` to count elements.
 
-### 4.1. Tính đột biến (*mutation*) của các phép toán
+### 4.1. Mutability of operations
 
-Các phương thức `a.or(b)`, `a.and(b)`, `a.andNot(b)` và `a.xor(b)` **thay đổi trực tiếp `a`**. Nếu còn cần dùng `a` về sau, phải sao chép trước:
+`a.or(b)`, `a.and(b)`, `a.andNot(b)`, and `a.xor(b)` **mutate `a` in place**. If `a` is still needed afterward, clone it first:
 
 ```java
 BitSet union = (BitSet) a.clone();
 union.or(b);
 ```
 
-Nếu viết `BitSet union = a;`, `union` và `a` là **cùng một đối tượng**; chỉnh `union` làm `a` đổi theo. Đây là nguồn lỗi phổ biến khi một bitset đóng vai trò cache/trạng thái có thể được tái sử dụng.
+Writing `BitSet union = a;` makes `union` and `a` point to the **same object**; modifying `union` mutates `a`. This is a frequent bug when a bitset acts as a reusable cache or state.
 
-### 4.2. Ví dụ chạy được: hợp, giao, hiệu và phần bù có giới hạn
+### 4.2. Runnable example: union, intersection, difference, and bounded complement
 
-Lưu thành **BitSetOperationsDemo.java**:
+Save as **BitSetOperationsDemo.java**:
 
 ```java
 import java.util.BitSet;
@@ -237,7 +237,7 @@ public class BitSetOperationsDemo {
     }
 
     public static void main(String[] args) {
-        int universe = 12; // Các phần tử hợp lệ: 0..11.
+        int universe = 12; // Valid elements: 0..11.
         BitSet a = of(1, 3, 8);
         BitSet b = of(3, 9);
 
@@ -270,14 +270,14 @@ public class BitSetOperationsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 BitSetOperationsDemo.java
 java BitSetOperationsDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 A: {1, 3, 8}
@@ -292,11 +292,11 @@ A length: 9
 Next bit from 4: 8
 ```
 
-`flip(0, universe)` đảo đúng các bit nằm trong **vũ trụ được khai báo**. Chỉ dùng cách này để lấy phần bù nếu `a` vốn không chứa phần tử ngoài vũ trụ; nếu không, cần chuẩn hóa hoặc kiểm tra miền chỉ số trước.
+`flip(0, universe)` flips only the bits inside the **declared universe**. Use this for complement only when `a` contains no elements outside the universe; otherwise normalize or validate index bounds first.
 
-### 4.3. Duyệt các phần tử đã bật
+### 4.3. Iterating over set bits
 
-Có thể duyệt toàn bộ vũ trụ bằng `get(i)`, nhưng khi tập khá thưa, `nextSetBit` tránh kiểm tra từng vị trí không có phần tử:
+You can scan the entire universe with `get(i)`, yet for sparse sets `nextSetBit` skips unset positions:
 
 ```java
 for (int i = bits.nextSetBit(0);
@@ -306,20 +306,20 @@ for (int i = bits.nextSetBit(0);
 }
 ```
 
-Đoạn trên minh họa với vũ trụ nhỏ có `universeSize` hợp lệ. Nếu có thể bật bit tại `Integer.MAX_VALUE`, `i + 1` bị tràn; cần thoát vòng trước khi tăng `i` ở giá trị đó. Trong ứng dụng thông thường, kiểm tra chỉ số cực đại theo miền dữ liệu thực tế.
+This snippet illustrates a small valid `universeSize`. If `Integer.MAX_VALUE` could ever be set, `i + 1` would overflow; exit the loop before incrementing at `Integer.MAX_VALUE`. In ordinary applications, enforce max index bounds against the problem domain.
 
-`BitSet` không có phương thức `shiftLeft` giống số nguyên hay `BigInteger`; đừng nhầm `get(from,to)` (lấy đoạn bit và đổi chỉ số về 0) với thao tác dịch toàn bộ bitset theo nghĩa cộng vào các vị trí.
+`BitSet` has no `shiftLeft` method like integer types or `BigInteger`; do not confuse `get(from, to)` (which extracts a bit slice re-indexed to `0`) with shifting an entire bitset upward.
 
-## 5. Duyệt bit đang bật nhanh hơn quét toàn bộ 64 vị trí
+## 5. Iterating set bits faster than scanning all 64 positions
 
-Với `long mask`, có hai mẹo hữu ích:
+For a `long mask`, two bit tricks are useful:
 
-- `mask & -mask` lấy **bit `1` thấp nhất** (dưới dạng một bit đơn).
-- `mask & (mask - 1)` xóa **bit `1` thấp nhất**.
+- `mask & -mask` isolates the **lowest set bit** (as a single-bit mask).
+- `mask & (mask - 1)` clears the **lowest set bit**.
 
-Lý do: trong biểu diễn bù hai, phép trừ `1` làm các bit thấp bên dưới bit `1` thấp nhất đổi trạng thái và làm chính bit đó tắt; AND với mask gốc giữ lại tất cả bit `1` cao hơn, bỏ đi bit thấp nhất. Đặc tính vẫn đúng khi `long` có bit dấu bật.
+Why: in two's complement, subtracting `1` flips all trailing zeros below the lowest `1` bit and clears that lowest `1` bit; ANDing with the original `mask` preserves all higher `1` bits while clearing the lowest one. This holds even when the sign bit of `long` is set.
 
-Lưu thành **BitIterationDemo.java**:
+Save as **BitIterationDemo.java**:
 
 ```java
 public class BitIterationDemo {
@@ -349,88 +349,88 @@ Set bit: 2
 Set bit: 63
 ```
 
-Vòng lặp có đúng `k` bước với `k` là số bit bật, nên tốn `O(k)` thay vì phải quét 64 vị trí. Với tập số bit cố định, cả hai đều có chặn hằng nhưng kỹ thuật này đặc biệt hữu ích trong duyệt trạng thái và mặt nạ thưa.
+The loop runs exactly `k` steps where `k` is the number of set bits, taking `O(k)` instead of scanning all 64 positions. For fixed-width bitmasks both are constant-bounded, yet this technique is particularly helpful in state traversal and sparse masks.
 
-**Không gọi `Long.numberOfTrailingZeros(0L)` để suy ra vị trí phần tử:** Java trả `64` cho đầu vào `0`, không phải chỉ số của một bit tồn tại. Kiểm tra `remaining != 0L` trước khi lấy chỉ số.
+**Never call `Long.numberOfTrailingZeros(0L)` to obtain an element index:** Java returns `64` for `0`, not a valid element index. Always check `remaining != 0L` before reading the index.
 
-## 6. Duyệt tập con và trạng thái tổ hợp
+## 6. Enumerating subsets and combinatorial states
 
-Một mặt nạ `mask` đại diện một tập con của `n` phần tử. Nếu `n` đủ nhỏ để duyệt hết, số trạng thái là `2^n`.
+A `mask` represents a subset of `n` elements. When `n` is small enough for exhaustive traversal, there are `2^n` states.
 
-### 6.1. Duyệt mọi tập con của n phần tử
+### 6.1. Iterating all subsets of `n` elements
 
-Với `0 <= n <= 20` trong ví dụ thực tế (n lớn hơn phải đánh giá lại thời gian và bộ nhớ):
+With `0 <= n <= 20` in practical demos (larger `n` requires re-evaluating time and space):
 
 ```java
 int n = 4;
 int limit = 1 << n;
 for (int mask = 0; mask < limit; mask++) {
-    // Từng mask đại diện đúng một tập con của {0,1,2,3}.
+    // Each mask represents a unique subset of {0,1,2,3}.
 }
 ```
 
-Bởi mỗi phần tử có hai lựa chọn “chọn” hoặc “không chọn”, ánh xạ giữa tập con và chuỗi `n` bit là một-một. Vòng trên liệt kê chính xác `2^n` trạng thái. Nếu kiểm tra từng bit cho mỗi mask thì tổng chi phí `O(n · 2^n)`; nếu xử lý mask trong `O(1)` thì riêng vòng lặp tốn `O(2^n)`.
+Because each element has two choices ("include" or "exclude"), the mapping between subsets and `n`-bit strings is one-to-one. The loop enumerates all `2^n` states. Checking every bit inside each mask takes `O(n · 2^n)`; processing each mask in `O(1)` takes `O(2^n)`.
 
-**Cẩn thận:** `1 << n` dùng 32 bit; với `n>=31`, giới hạn có thể âm hoặc sai. `1L << n` tăng miền dịch lên 64 bit nhưng không làm thời gian `2^n` trở nên khả thi cho `n` lớn. Java giới hạn số bước dịch `int` bằng 5 bit và `long` bằng 6 bit, nên `1 << 32` có cùng kết quả với `1 << 0`.
+**Caution:** `1 << n` is a 32-bit `int` shift; for `n >= 31`, `limit` overflows or becomes negative. `1L << n` extends shifts to 64 bits, though it does not make `2^n` time feasible for large `n`. Java masks shift counts to 5 bits for `int` and 6 bits for `long`, so `1 << 32` equals `1 << 0`.
 
-### 6.2. Duyệt các tập con của một mặt nạ cho trước
+### 6.2. Iterating all submasks of a given mask
 
-Với `mask` có `k` bit bật, tất cả **tập con** của mask có thể duyệt như sau:
+Given a `mask` with `k` set bits, all **subsets** of `mask` can be enumerated via:
 
 ```java
-int mask = 0b10110; // Tập {1,2,4}.
+int mask = 0b10110; // Set {1,2,4}.
 for (int sub = mask; ; sub = (sub - 1) & mask) {
-    // Xử lý sub: sub là một tập con của mask, gồm cả mask và 0.
+    // Process sub: sub is a subset of mask, including mask and 0.
     if (sub == 0) {
         break;
     }
 }
 ```
 
-Công thức `(sub-1)&mask` đi lần lượt qua các tập con theo thứ tự giá trị giảm. Kiểm tra `sub==0` **sau khi xử lý** để vẫn tính cả tập rỗng; nếu quên dừng, `(0-1)&mask` quay lại `mask`.
+`(sub - 1) & mask` visits submasks in strictly descending numeric order. Check `sub == 0` **after processing** so the empty subset is included; forgetting to break causes `(0 - 1) & mask` to wrap back to `mask`.
 
-Với `mask = 0b10110` (ba bit bật), thứ tự là:
+For `mask = 0b10110` (three set bits), the order is:
 
 ```text
 10110, 10100, 10010, 10000, 00110, 00100, 00010, 00000
 ```
 
-Có đúng `2^k` tập con. Nếu phải lặp trên **mọi mask** của `n` phần tử và duyệt tất cả `sub ⊆ mask`, số cặp `(mask,sub)` là `3^n`: mỗi phần tử hoặc không thuộc mask, hoặc thuộc mask nhưng không thuộc sub, hoặc thuộc cả hai.
+There are `2^k` submasks. Looping over **all masks** of `n` elements and all `sub ⊆ mask` visits `3^n` `(mask, sub)` pairs: each element is either outside `mask`, in `mask` but not `sub`, or in both.
 
 ### 6.3. Bitmask DP
 
-Nhiều bài toán tối ưu trạng thái theo tập đã chọn: `dp[mask]` có thể là chi phí nhỏ nhất sau khi chọn đúng tập `mask`. Khi còn cần biết phần tử cuối, dùng `dp[mask][last]`.
+Many optimization problems index DP state by chosen set: `dp[mask]` stores the minimum cost after selecting subset `mask`. When the last chosen element matters too, use `dp[mask][last]`.
 
-Ví dụ kinh điển là bài toán người du lịch phiên bản DP theo tập con (*Held–Karp*): `mask` xác định các thành phố đã ghé, `last` xác định thành phố hiện tại. Một cách cài đặt thông dụng dùng `O(n·2^n)` trạng thái và `O(n²·2^n)` phép chuyển, nên thực tế chỉ phù hợp khi `n` tương đối nhỏ.
+A classic example is subset DP for the Traveling Salesperson Problem (*Held–Karp*): `mask` tracks visited cities and `last` tracks the current city. A standard implementation has `O(n · 2^n)` states and `O(n² · 2^n)` transitions, making it practical only for relatively small `n`.
 
-**Điều quan trọng:** bitmask nén biểu diễn trạng thái; nó **không tự giảm số trạng thái `2^n`**. Lợi ích nằm ở việc kiểm tra/thêm/xóa thành viên và lưu trạng thái gọn, nhanh, chính xác.
+**Key takeaway:** a bitmask compresses state representation; it **does not reduce the `2^n` state count by itself**. Its advantage lies in fast, compact, exact membership tests, additions, and removals.
 
-## 7. Bitset trong bài toán tổng tập con (*subset sum*)
+## 7. Bitsets in the Subset Sum problem
 
-Cho các trọng lượng nguyên không âm `w1, ..., wn`; mỗi phần tử được sử dụng **tối đa một lần**. Ta cần biết các tổng nào có thể tạo được.
+Given non-negative integer weights `w1, ..., wn`, each usable **at most once**, determine which sums are achievable.
 
-Ý tưởng: bit thứ `s` bật ⇔ có một tập con đã xét có tổng đúng `s`. Ban đầu chỉ tổng `0` có thể đạt, nên bitset chứa duy nhất bit `0`:
+Idea: bit `s` is set ⇔ some subset of processed items sums to `s`. Initially only sum `0` is reachable, so only bit `0` is set:
 
 ```text
-reachable = ...00001      (bit 0 bật)
+reachable = ...00001      (bit 0 set)
 ```
 
-Khi xét một món có trọng lượng `w`, các tổng mới gồm:
+When considering an item of weight `w`, the new reachable sums are:
 
-1. **Không chọn món:** những tổng cũ, biểu diễn bằng `reachable`.
-2. **Chọn món:** mỗi tổng cũ `s` tạo tổng `s+w`, biểu diễn bằng `reachable << w`.
+1. **Skip the item:** existing sums, represented by `reachable`.
+2. **Take the item:** every prior sum `s` produces `s + w`, represented by `reachable << w`.
 
-Vậy bước chuyển là:
+Hence the transition is:
 
 `newReachable = reachable OR (reachable << w)`.
 
-Phép OR phải được thực hiện với **trạng thái trước khi thêm món**, nếu không có thể vô tình dùng một món nhiều lần.
+The OR must use the **state before adding the item**, otherwise the same item could accidentally be reused multiple times.
 
-### 7.1. Java 17: dùng `BigInteger` để dịch bit
+### 7.1. Java 17: using `BigInteger` for bit shifting
 
-`BigInteger` cung cấp `shiftLeft`, `or`, `testBit`; đối tượng là **bất biến**, rất phù hợp để minh họa công thức trên. Khi chỉ dùng số không âm, bit thứ `s` tương ứng trực tiếp với tổng `s`.
+`BigInteger` provides `shiftLeft`, `or`, and `testBit`; its instances are **immutable**, making it clean for expressing the recurrence above. With non-negative numbers only, bit `s` maps directly to sum `s`.
 
-Lưu thành **SubsetSumBitsDemo.java**:
+Save as **SubsetSumBitsDemo.java**:
 
 ```java
 import java.math.BigInteger;
@@ -438,7 +438,7 @@ import java.math.BigInteger;
 public class SubsetSumBitsDemo {
     public static void main(String[] args) {
         int[] weights = {3, 5, 8};
-        BigInteger reachable = BigInteger.ONE; // Chỉ tổng 0.
+        BigInteger reachable = BigInteger.ONE; // Only sum 0.
 
         for (int weight : weights) {
             if (weight < 0) {
@@ -471,37 +471,37 @@ java SubsetSumBitsDemo
 16 -> true
 ```
 
-Các tập con của `{3,5,8}` tạo những tổng `0,3,5,8,11,13,16`; tổng `8` có thể đến từ `{8}` hoặc `{3,5}`, nhưng bit `8` chỉ cần bật một lần.
+Subsets of `{3, 5, 8}` produce sums `0, 3, 5, 8, 11, 13, 16`; sum `8` can arise from `{8}` or `{3, 5}`, yet bit `8` simply stays `1`.
 
-### 7.2. Vì sao bước chuyển đúng?
+### 7.2. Why is the transition correct?
 
-Giả sử trước khi xét món mới, `reachable` mô tả **chính xác** tập các tổng đạt được bằng những món đã xét (giả thiết quy nạp). Bất kỳ tập con của những món sau khi thêm `w` đều thuộc đúng một trong hai trường hợp:
+Assume inductively that before processing the next item, `reachable` encodes the **exact** set of sums achievable from prior items. Any subset formed after adding `w` falls into one of two cases:
 
-- Không chứa `w` → tổng là một bit đã bật trước đó.
-- Chứa `w` → bỏ `w` còn một tập con của món cũ với tổng `s`, nên tổng mới là `s+w`, nằm trong phần dịch trái.
+- Excludes `w` → its sum is an already-set bit.
+- Includes `w` → removing `w` leaves a subset of prior items summing to `s`, so the new sum `s + w` appears in the left-shifted mask.
 
-Hai trường hợp bao phủ mọi khả năng và không tạo tổng không hợp lệ; OR cho tập tổng mới chính xác. Đây là ví dụ bitset **hỗ trợ quy hoạch động**, không phải một kỹ thuật độc lập thay thế chứng minh DP.
+Both cases cover all possibilities without creating invalid sums; ORing produces the exact new reachable set. This shows a bitset **accelerating dynamic programming**, not an independent trick replacing a DP correctness proof.
 
-### 7.3. Độ phức tạp và ranh giới áp dụng
+### 7.3. Complexity and applicability limits
 
-Gọi `W` là tổng tất cả trọng lượng, `n` là số món và `wordBits` là số bit mỗi từ lưu trữ (thường xét ở mức 32 hoặc 64). Trên mô hình thao tác theo từ máy, OR/dịch bit của một bitset dài tới `W+1` có chi phí cỡ `O(W/wordBits)` mỗi món, tổng `O(n·W/wordBits)` phép xử lý từ và `O(W/wordBits)` từ lưu trữ, chưa kể chi phí cấp phát bản sao trong thư viện.
+Let `W` be the sum of all weights, `n` the item count, and `wordBits` the machine word width (typically 32 or 64). Under a word-parallel model, OR/shifting a bitset of length up to `W + 1` takes roughly `O(W / wordBits)` word operations per item, totaling `O(n · W / wordBits)` word operations and `O(W / wordBits)` words of storage, aside from library copy-allocation costs.
 
-Đây là thuật toán **giả đa thức** theo giá trị `W`: nếu trọng lượng rất lớn nhưng viết bằng ít chữ số, số bit cần có cũng rất lớn. `BigInteger` không phải lựa chọn tốt cho mọi bộ dữ liệu.
+This is a **pseudo-polynomial** algorithm in the value of `W`: if weights are huge despite having few digits, the required bit length becomes huge too. `BigInteger` is not optimal for every dataset.
 
-Với `BitSet` Java, không có lệnh dịch toàn bộ bitset dựng sẵn. Có thể tự hiện thực bước chuyển hoặc dùng `BigInteger` như trên. Nếu cập nhật một mảng `boolean[]` hoặc `BitSet` **tại chỗ** cho phiên bản 0/1, duyệt tổng `s` **giảm dần** để tránh tái sử dụng món đang xét. Với bài toán dùng mỗi món không giới hạn, thứ tự chuyển khác.
+Java's `BitSet` lacks a built-in full-bitset shift. You can implement word-level shifting yourself or use `BigInteger` as above. If updating a `boolean[]` or `BitSet` **in place** for 0/1 subset sum, iterate sum `s` in **descending order** to avoid reusing the current item. Unbounded item variants use a different loop direction.
 
-## 8. Ứng dụng trong đồ thị, lọc dữ liệu và giao tập
+## 8. Applications in graphs, filtering, and set intersections
 
-### 8.1. Danh sách kề dạng bitset
+### 8.1. Bitset adjacency lists
 
-Với đồ thị có `V` đỉnh đánh số `0..V-1`, đặt `neighbors[u]` là bitset của các đỉnh kề với `u`. Khi đó:
+For a graph with `V` vertices numbered `0..V-1`, let `neighbors[u]` be the bitset of vertices adjacent to `u`. Then:
 
-- Kiểm tra có cạnh `u → v`: `neighbors[u].get(v)` (truy xuất một bit).
-- Lấy các hàng xóm chung của `u` và `v`: sao chép bitset rồi `and`.
-- Đếm số hàng xóm chung: lấy `cardinality()` sau phép giao.
-- Gộp tập đỉnh đã thăm hoặc tập ứng viên: dùng `or`/`andNot`.
+- Check edge `u → v`: `neighbors[u].get(v)` (single bit read).
+- Find common neighbors of `u` and `v`: clone bitset then `and`.
+- Count common neighbors: call `cardinality()` after intersection.
+- Combine visited or candidate sets: use `or`/`andNot`.
 
-Mã minh họa phần **giao hàng xóm** (đây là đoạn bổ trợ, không phải chương trình độc lập):
+Snippet illustrating **common-neighbor intersection** (helper fragment, not a standalone program):
 
 ```java
 BitSet common = (BitSet) neighbors[u].clone();
@@ -509,138 +509,138 @@ common.and(neighbors[v]);
 int numberOfCommonNeighbors = common.cardinality();
 ```
 
-Nếu đồ thị **dày**, bitset cạnh có thể tiết kiệm so với việc duyệt nhiều phần tử riêng lẻ khi giao hàng xóm. Nếu đồ thị **rất thưa** và số đỉnh lớn, danh sách kề hoặc tập băm có thể tốn ít bộ nhớ hơn.
+On **dense** graphs, bitset adjacency saves work compared to scanning individual list elements when intersecting neighborhoods. On **very sparse** graphs with large `V`, adjacency lists or hash sets use far less memory.
 
-Một ma trận kề kiểu bitset cần tới cỡ `V²` bit để biểu diễn mọi cặp đỉnh, chưa kể overhead đối tượng. Biểu diễn danh sách kề cho đồ thị thưa có chi phí theo số đỉnh và cạnh, nên cần so sánh theo dữ liệu thực tế.
+A bitset adjacency matrix takes roughly `V²` bits to cover all vertex pairs, excluding object overhead. Sparse adjacency lists scale with vertices and edges, so choose based on actual data density.
 
-### 8.2. Lọc điều kiện trên tập ID
+### 8.2. Attribute filtering over ID sets
 
-Giả sử mỗi thuộc tính của một đối tượng tương ứng một bitset chỉ số các ID thỏa thuộc tính đó. Truy vấn:
+Suppose each object attribute has a bitset of IDs possessing that attribute. A query:
 
-> “Có thuộc tính X và Y, nhưng không có Z”
+> "Has attributes X and Y, but not Z"
 
-có thể biểu diễn bằng `X AND Y AND NOT Z`. Bitset hỗ trợ kết hợp nhiều điều kiện hàng loạt và đếm số kết quả bằng phép đếm bit. Tuy vậy, mỗi đối tượng phải có **chỉ số ổn định**; nếu ID là chuỗi hoặc số cực lớn, cần ánh xạ ID → vị trí 0-based qua từ điển hoặc nén tọa độ.
+can be computed as `X AND Y AND NOT Z`. Bitsets combine multi-condition filters in bulk and count matches via bit population counts. However, every object requires a **stable index**; if IDs are strings or huge integers, map ID → 0-based index via a dictionary or coordinate compression.
 
-### 8.3. Những bài toán thường được lợi
+### 8.3. Problems that commonly benefit
 
-- Sàng Eratosthenes: đánh dấu số nguyên là nguyên tố/hợp số bằng bitset.
-- Tìm tập phần tử chung giữa nhiều danh sách có vũ trụ xác định.
-- Quy hoạch động theo tập đã chọn, kiểm tra trùng trạng thái.
-- Biểu diễn các trạng thái `visited` khi vũ trụ nhỏ.
-- Xử lý đồ thị có bitset hàng xóm, đếm/giao các tập đỉnh.
-- Lọc hàng loạt theo điều kiện boolean khi các chỉ số đủ đặc.
+- Sieve of Eratosthenes: marking integers as prime/composite with a bitset.
+- Finding common elements across multiple lists over a known universe.
+- Subset DP and duplicate state tracking.
+- Compact `visited` states over small universes.
+- Graph algorithms using neighbor bitsets for intersection/counting.
+- Bulk boolean filtering when indices are sufficiently dense.
 
-Các ứng dụng này vẫn yêu cầu phân tích **cả thuật toán**, không thể kết luận tổng thời gian `O(1)` chỉ vì có một phép `&` trên mỗi bước.
+These applications still require **analyzing the full algorithm**; never conclude total time is `O(1)` merely because each step uses an `&` operation.
 
-## 9. Chi phí: bitset có thực sự tiết kiệm?
+## 9. Cost analysis: is a bitset truly more efficient?
 
-Gọi:
+Let:
 
-- `U` là số phần tử có thể có trong vũ trụ.
-- `k` là số phần tử thực sự thuộc tập, `0<=k<=U`.
-- `w` là số bit trên một từ máy (thường 64 trong phân tích lý thuyết).
+- `U` be the universe size.
+- `k` be the actual number of elements in the set, `0 <= k <= U`.
+- `w` be bits per machine word (typically 64 in theoretical analysis).
 
-| Cấu trúc | Lưu trữ ý tưởng | Truy vấn thành viên | Hợp/giao hai tập |
+| Structure | Conceptual space | Membership query | Union/intersection of two sets |
 |---|---|---|---|
-| `long` (U ≤ 64) | 64 bit | `O(1)` | `O(1)` |
-| Bitset nhiều từ | Khoảng `U` bit + overhead | `O(1)` cho bit trong vùng đã cấp phát; có thể mở rộng khi `set` | `O(ceil(U/w))` cho quét toàn miền |
-| `boolean[U]` | Một phần tử boolean cho mỗi chỉ số, dung lượng JVM phụ thuộc cài đặt | `O(1)` | `O(U)` thao tác phần tử thông thường |
-| `HashSet<Integer>` | Bộ nhớ theo `k` phần tử và overhead băm/đối tượng | Kỳ vọng `O(1)` | Thường xét/tìm theo số phần tử được duyệt |
-| Danh sách chỉ số có thứ tự | Theo `k` | Tìm nhị phân `O(log k)` | Trộn hai danh sách đã sắp xếp `O(kA+kB)` |
+| `long` (`U ≤ 64`) | 64 bits | `O(1)` | `O(1)` |
+| Multi-word bitset | ~`U` bits + overhead | `O(1)` within allocated words; `set` may grow storage | `O(ceil(U / w))` for full scan |
+| `boolean[U]` | One boolean slot per index; JVM size varies | `O(1)` | `O(U)` element-wise work |
+| `HashSet<Integer>` | Proportional to `k` + hash/object overhead | Expected `O(1)` | Typically iterates/probes by element count |
+| Sorted index list | Proportional to `k` | Binary search `O(log k)` | Merge two sorted lists `O(kA + kB)` |
 
-Các độ phức tạp ở bảng là mức **thuật toán**; thời gian cụ thể phụ thuộc việc cấp phát bộ nhớ, số từ máy đã sử dụng và cách thư viện triển khai. `BitSet` có thể nở khi bật bit ở chỉ số lớn; vì vậy một thao tác `set(i)` vượt dung lượng hiện tại có thể cần cấp phát/sao chép, không phải mọi thao tác có chặn xấu nhất cố định.
+Table entries reflect **algorithmic** complexity; real runtime depends on allocation, active word count, and library implementation. `BitSet` expands dynamically when high bits are set; a `set(i)` beyond current capacity may allocate and copy, so not every call has a fixed worst-case bound.
 
-**Ví dụ về dữ liệu thưa:** tập `{7, 1_000_000_000}` có chỉ hai phần tử nhưng vũ trụ rất lớn. Dùng một `BitSet` trực tiếp trên chỉ số hàng tỷ tốn nhiều bộ nhớ; `HashSet<Integer>` hoặc nén tọa độ thành `{0,1}` có thể phù hợp hơn.
+**Sparse data example:** the set `{7, 1_000_000_000}` has only two elements yet spans a huge universe. Indexing directly into a `BitSet` at one billion wastes vast memory; `HashSet<Integer>` or coordinate compression to `{0, 1}` is far better.
 
-**Không nhầm tốc độ với bộ nhớ:** bitset thường nhanh khi kết hợp nhiều tập vì sử dụng song song các bit trong mỗi từ; nhưng nếu chỉ hỏi vài ID trên một vũ trụ rất rộng và thưa, chi phí biểu diễn có thể vượt lợi ích.
+**Do not confuse speed with memory:** bitsets are often fast when combining dense sets via word-level parallelism, yet for a few queries on a vast sparse universe, representation overhead outweighs the gains.
 
-## 10. Những lỗi Java thường gặp
+## 10. Common Java pitfalls
 
-### 10.1. Dịch sai kiểu và sai chỉ số
+### 10.1. Wrong shift type and invalid shift counts
 
 ```java
-long wrong = 1 << 40;  // Phép dịch diễn ra trên int: 40 & 31 = 8.
-long right = 1L << 40; // Phép dịch đúng trên long, chỉ số 40.
+long wrong = 1 << 40;  // Shift runs on int: 40 & 31 = 8.
+long right = 1L << 40; // Proper long shift, bit index 40.
 ```
 
-Java sử dụng 5 bit thấp của số bước dịch với `int` và 6 bit thấp với `long`. Vì vậy `1L << 64` bằng `1L`, còn `1 << 32` bằng `1`. Phải xác thực chỉ số hợp lệ trước khi dịch.
+Java uses only the lowest 5 bits of the shift distance for `int` and the lowest 6 bits for `long`. Hence `1L << 64` equals `1L`, and `1 << 32` equals `1`. Validate indices before shifting.
 
-### 10.2. Nhầm bit dấu với lỗi dữ liệu
+### 10.2. Mistaking the sign bit for invalid data
 
-`1L << 63` là một giá trị `long` âm, nhưng **chính xác** là mặt nạ của bit 63. Các phép `&`, `|`, `^`, `Long.bitCount` vẫn hoạt động theo bit. Nếu cần so sánh **thứ tự không dấu** của hai mask, cân nhắc `Long.compareUnsigned`; nếu chỉ cần kiểm tra có phần tử hay không, dùng `mask != 0L`.
+`1L << 63` produces a negative `long`, yet it is **precisely** the mask for bit `63`. Bitwise `&`, `|`, `^`, and `Long.bitCount` still operate bitwise. If comparing two masks in **unsigned order**, use `Long.compareUnsigned`; if merely testing non-emptiness, use `mask != 0L`.
 
-### 10.3. Lật tất cả bit mà không chặn vũ trụ
+### 10.3. Flipping all bits without masking the universe
 
-`~mask` lật cả bit nằm ngoài `0..U-1`. Khi chỉ có `n` phần tử hợp lệ, dùng `(~mask) & universeMask(n)` cho `long` hoặc `bitset.flip(0,n)` với BitSet đã được giới hạn miền.
+`~mask` flips bits outside `0..U-1` as well. When only `n` elements are valid, use `(~mask) & universeMask(n)` for `long`, or `bitset.flip(0, n)` for domain-bounded `BitSet`.
 
-### 10.4. Đánh đồng phép gán tham chiếu và sao chép
+### 10.4. Confusing reference assignment with cloning
 
 ```java
 BitSet a = new BitSet();
 BitSet alias = a;
-alias.set(3); // a cũng có bit 3 vì alias và a là cùng đối tượng.
+alias.set(3); // a also gets bit 3 because alias and a reference the same object.
 ```
 
-Muốn hai đối tượng độc lập, dùng `(BitSet) a.clone()`.
+For two independent objects, use `(BitSet) a.clone()`.
 
-### 10.5. Nhầm `size`, `length`, `cardinality`
+### 10.5. Confusing `size`, `length`, and `cardinality`
 
-- `cardinality()` là số bit `1`.
-- `length()` là chỉ số bit `1` cao nhất cộng một, hoặc `0` nếu tập rỗng.
-- `size()` là dung lượng lưu trữ theo số bit, có thể lớn hơn `length()` và thường khác `cardinality()`.
+- `cardinality()` is the number of `1` bits.
+- `length()` is the highest set bit index plus one, or `0` if empty.
+- `size()` is the allocated storage capacity in bits, which can exceed `length()` and usually differs from `cardinality()`.
 
-Dùng `cardinality()` để đếm phần tử tập.
+Use `cardinality()` to count set elements.
 
-### 10.6. Mất thông tin khi cần tần suất hoặc thứ tự
+### 10.6. Losing frequency or order information
 
-Bitset chỉ biểu diễn **có/không**, không giữ nguyên thứ tự thêm vào, không giữ số lần xuất hiện. Nếu bài toán cần “xuất hiện 3 lần” hoặc thứ tự duyệt nguồn, phải lưu thêm dữ liệu.
+A bitset stores only **presence/absence**; it retains neither insertion order nor multiplicity. If a problem requires "appeared 3 times" or source traversal order, store additional metadata.
 
-### 10.7. Sai khi ghép các hệ đánh số
+### 10.7. Mixing incompatible index mappings
 
-Nếu bit `5` trong tập A biểu diễn “Khách hàng X” nhưng bit `5` trong tập B biểu diễn “Khách hàng Y”, phép `A & B` không có nghĩa tập hợp hợp lệ. Cần dùng cùng một từ điển ánh xạ phần tử → chỉ số.
+If bit `5` in set `A` means "Customer X" while bit `5` in set `B` means "Customer Y", `A & B` is semantically invalid. Maintain a single consistent dictionary mapping elements to indices.
 
-### 10.8. Chia sẻ `BitSet` có thể sửa giữa nhiều luồng
+### 10.8. Sharing a mutable `BitSet` across threads
 
-`BitSet` không tự cung cấp bảo đảm an toàn luồng cho các thao tác ghi đồng thời. Nếu nhiều luồng sửa hoặc đọc trong khi sửa, cần đồng bộ hóa, phân vùng dữ liệu hoặc thiết kế snapshot bất biến phù hợp.
+`BitSet` provides no thread-safety guarantees for concurrent writes. If multiple threads read or mutate concurrently, add synchronization, partition data, or publish immutable snapshots.
 
-## 11. Kiểm tra bằng bài tập nhỏ
+## 11. Practice checks with short exercises
 
-**Bài 1.** Trong vũ trụ `U={0,...,7}`, cho `X={0,2,5}` và `Y={2,6}`. Tính hợp, giao, hiệu `X\Y` và hiệu đối xứng.
+**Exercise 1.** In universe `U = {0, ..., 7}`, let `X = {0, 2, 5}` and `Y = {2, 6}`. Compute union, intersection, `X \ Y`, and symmetric difference.
 
-**Đáp án:** `X∪Y={0,2,5,6}`; `X∩Y={2}`; `X\Y={0,5}`; `X△Y={0,5,6}`.
+**Answer:** `X ∪ Y = {0, 2, 5, 6}`; `X ∩ Y = {2}`; `X \ Y = {0, 5}`; `X △ Y = {0, 5, 6}`.
 
-**Bài 2.** Phần bù của `X={0,2,5}` trong `U={0,...,7}` là gì?
+**Exercise 2.** What is the complement of `X = {0, 2, 5}` in `U = {0, ..., 7}`?
 
-**Đáp án:** `{1,3,4,6,7}`. Nếu chỉ viết `~maskX` bằng một `long` mà không chặn vũ trụ, đáp án bao gồm các bit không thuộc U và bị sai.
+**Answer:** `{1, 3, 4, 6, 7}`. Writing `~maskX` on a `long` without masking the universe incorrectly flips bits outside `U`.
 
-**Bài 3.** `mask=0b10110` có bao nhiêu tập con, kể cả tập rỗng?
+**Exercise 3.** How many subsets does `mask = 0b10110` have, including the empty set?
 
-**Đáp án:** `mask` có ba bit `1` (vị trí 1, 2, 4), nên có `2^3=8` tập con. Đoạn duyệt submask ở phần 6 liệt kê đủ 8 tập con.
+**Answer:** `mask` has three `1` bits (positions `1, 2, 4`), so there are `2^3 = 8` subsets. The submask loop in Section 6 enumerates all 8.
 
-**Bài 4.** `new BitSet(1024)` có `cardinality()` và `length()` ban đầu bằng bao nhiêu?
+**Exercise 4.** What are the initial `cardinality()` and `length()` of `new BitSet(1024)`?
 
-**Đáp án:** đều bằng `0`, vì chưa bật bit nào. `size()` biểu diễn dung lượng hiện tại, không phải số bit đã bật.
+**Answer:** both are `0`, because no bits are set. `size()` reflects allocated capacity, not set bits.
 
-**Bài 5.** Vì sao công thức `reachable |= reachable << w` không thể dùng nguyên xi với `BitSet` trong Java?
+**Exercise 5.** Why can't `reachable |= reachable << w` be written verbatim using Java's `BitSet`?
 
-**Đáp án:** `BitSet` không có toán tử dịch toàn bộ bitset, cũng không hỗ trợ trực tiếp `|=` như toán tử trên số nguyên. Cần dùng `BigInteger` bất biến như ví dụ hoặc tự triển khai thao tác dịch/OR, đồng thời bảo đảm mỗi món chỉ được sử dụng một lần.
+**Answer:** `BitSet` has neither a full-bitset shift operator nor a `|=` operator like integers. Use immutable `BigInteger` as shown or implement custom word-level shift/OR, ensuring each item is applied only once.
 
-**Bài 6.** Có `V=100_000` đỉnh nhưng chỉ vài trăm cạnh. Có nên tạo `V` bitset, mỗi bitset có khả năng chứa `V` bit để biểu diễn toàn ma trận kề?
+**Exercise 6.** You have `V = 100_000` vertices but only a few hundred edges. Should you allocate `V` bitsets of size `V` to store the full adjacency matrix?
 
-**Gợi ý:** cân nhắc danh sách kề vì đồ thị rất thưa. Nếu bật nhiều bit cao rải rác, dung lượng bitset sẽ tăng đáng kể; riêng ma trận đầy đủ cần cỡ `V²` bit (khoảng 1,25 GB chưa tính overhead), thường không đáng với vài trăm cạnh.
+**Hint:** consider an adjacency list because the graph is extremely sparse. Setting scattered high bits expands bitsets significantly; a full matrix requires roughly `V²` bits (~1.25 GB before object overhead), unjustified for a few hundred edges.
 
-## 12. Quy trình chọn cấu trúc và kiểm chứng
+## 12. Selection and verification checklist
 
-Khi thấy bài toán liên quan đến tập phần tử hoặc trạng thái boolean, hỏi tuần tự:
+When encountering a problem involving sets of elements or boolean states, ask sequentially:
 
-1. **Vũ trụ là gì?** Mỗi phần tử có thể ánh xạ ổn định đến chỉ số không âm không?
-2. **Vũ trụ có nhỏ hoặc đủ đặc không?** Tối đa 64 phần tử có thể dùng `long`; lớn hơn dùng `BitSet`, hoặc cấu trúc thưa nếu cần.
-3. **Phép toán chính là gì?** Nếu nhiều lần hợp/giao/hiệu/đếm thành viên, bitset thường đáng xem xét. Nếu chỉ có vài thành viên rải rác, `HashSet` hay danh sách có thể phù hợp.
-4. **Có tính chất tập hợp thật không?** Cần tần suất, thứ tự hoặc giá trị gắn theo mỗi phần tử thì một bitset đơn thuần chưa đủ.
-5. **Có ranh giới chỉ số và vũ trụ rõ ràng không?** Kiểm tra `n=0`, `n=64`, vị trí bit 63, phần bù, chỉ số ngoài miền.
-6. **Có dùng lại đối tượng không?** Với `BitSet`, các phép toán gộp thường sửa đối tượng nhận; cần clone nếu muốn giữ nguyên dữ liệu nguồn.
-7. **Đếm chi phí theo miền đúng:** phân biệt số phần tử thực có `k`, độ rộng vũ trụ `U`, số từ máy `ceil(U/w)` và số trạng thái `2^n`.
-8. **Chứng minh tính đúng:** xét phép toán theo từng bit; với DP bitset, chứng minh hai trường hợp chọn/không chọn bao phủ mọi nghiệm.
-9. **Thử các ca biên:** tập rỗng, tập đầy, hai tập rời nhau, trùng hoàn toàn, phần tử 0, phần tử cao nhất, vũ trụ cực lớn nhưng thưa.
+1. **What is the universe?** Can every element map stably to a non-negative index?
+2. **Is the universe small or dense enough?** Up to 64 elements can use `long`; larger dense universes can use `BitSet`, or sparse structures if needed.
+3. **What are the primary operations?** Heavy unions/intersections/differences/membership counts favor bitsets. A few scattered elements favor `HashSet` or lists.
+4. **Is it truly a plain set?** If frequencies, ordering, or per-element payloads are needed, a bitset alone is insufficient.
+5. **Are index and universe bounds explicit?** Check `n = 0`, `n = 64`, bit `63`, complements, and out-of-range indices.
+6. **Are objects reused?** On `BitSet`, combining methods mutate the receiver; clone when source data must stay intact.
+7. **Account for costs in the right domain:** distinguish actual element count `k`, universe width `U`, machine word count `ceil(U / w)`, and state count `2^n`.
+8. **Prove correctness:** argue bit-by-bit for set operations; for bitset DP, prove include/exclude cases cover every solution.
+9. **Test boundary cases:** empty set, full universe, disjoint sets, identical sets, element `0`, highest element, and huge sparse universes.
 
-**Ghi nhớ:** Bitset là **cách biểu diễn và thao tác tập hữu hạn bằng các bit**, giúp tận dụng phép toán theo từ máy. Nó mạnh khi số chỉ số có giới hạn rõ ràng và cần xử lý nhiều quan hệ thành viên cùng lúc; chọn đúng cấu trúc còn phụ thuộc vào độ lớn, độ thưa, yêu cầu lưu thông tin và tính đúng của thuật toán bao quanh.
+**Takeaway:** A bitset is a **bit-level representation and manipulation of finite sets** that exploits machine-word parallelism. It excels when indices have clear bounds and bulk membership operations dominate; choosing the right structure still depends on scale, sparsity, metadata needs, and correctness of the enclosing algorithm.

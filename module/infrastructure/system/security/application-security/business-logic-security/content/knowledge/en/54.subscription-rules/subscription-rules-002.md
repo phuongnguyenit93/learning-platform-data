@@ -1,149 +1,149 @@
-# Plan eligibility — Điều kiện đăng ký và chuyển đổi gói thuê bao
+# Plan eligibility — Conditions for subscribing and switching plans
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and scope
 
-Trong chương **Subscription Rules** của module bảo mật logic nghiệp vụ, **plan eligibility** là tập điều kiện xác định một chủ thể có được thực hiện một hành động đối với một gói thuê bao hay không. Hành động có thể là đăng ký mới, bắt đầu dùng thử, nâng gói, hạ gói, gia hạn hoặc khôi phục thuê bao.
+In the **Subscription Rules** chapter of the business logic security module, **plan eligibility** is the set of conditions determining whether a principal is permitted to perform an action on a subscription plan. The action may be a new subscription, starting a trial, upgrading, downgrading, renewing, or reactivating a subscription.
 
-Một gói tồn tại trong cơ sở dữ liệu, xuất hiện trên trang giá hoặc được nhà cung cấp thanh toán chấp nhận chưa có nghĩa mọi khách hàng đều được sử dụng. Nếu backend chỉ nhận `planId` rồi tạo thuê bao, người gọi có thể chọn gói nội bộ, dùng lại ưu đãi dành cho khách hàng mới hoặc đi thẳng vào bước kích hoạt để bỏ qua phê duyệt.
+Merely existing in the database, appearing on a pricing page, or being accepted by a payment provider does not mean every customer is allowed to use a plan. If the backend only accepts `planId` and creates a subscription, callers can pick internal plans, reuse new-customer promotions, or jump straight to activation to bypass approvals.
 
-Bài dùng một sản phẩm SaaS giả định để giải thích cách bảo vệ các quy tắc này. Các tên gói, ngưỡng số lượng và điều kiện bên dưới là chính sách minh họa, không phải yêu cầu chung của mọi sản phẩm hoặc quy định pháp lý.
+This lesson uses a hypothetical SaaS product to explain how to protect these rules. Plan names, quantity thresholds, and conditions below are illustrative policies, not universal requirements for all products or legal regulations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền quản lý tài khoản thanh toán với điều kiện sử dụng gói.
-- Mô hình hóa quy tắc theo chủ thể, hành động, phiên bản gói và thời điểm thực hiện.
-- Chặn việc sửa tham số, dùng lại ưu đãi, sử dụng quyết định cũ và chạy nhiều yêu cầu đồng thời.
-- Kết hợp transaction, idempotency và state machine khi việc thanh toán diễn ra bất đồng bộ.
-- Định nghĩa kiểm thử dựa trên các bất biến nghiệp vụ và dữ liệu đã commit.
+- Distinguish billing account management permissions from plan eligibility conditions.
+- Model rules by principal, action, plan revision, and execution time.
+- Prevent parameter tampering, promotion reuse, stale decision reuse, and concurrent race requests.
+- Combine transactions, idempotency, and state machines when payment occurs asynchronously.
+- Define tests based on business invariants and committed data.
 
-## 2. Ba câu hỏi cần trả lời độc lập
+## 2. Three questions to answer independently
 
-### 2.1. Actor có quyền thực hiện thao tác không?
+### 2.1. Does the actor have permission to perform the operation?
 
-**Authorization** trả lời: người hoặc workload đang gọi có quyền quản lý thuê bao của tài khoản thanh toán cụ thể này không?
+**Authorization** answers: does the calling user or workload have permission to manage subscriptions for this specific billing account?
 
-Ví dụ, Bình là thành viên workspace A nhưng không có quyền `MANAGE_SUBSCRIPTION`. Workspace A đủ điều kiện dùng gói Team cũng không cho phép Bình tự tạo nghĩa vụ thanh toán. Ngược lại, quản trị viên thanh toán có quyền thao tác chưa chắc tài khoản của họ đủ điều kiện nhận một chương trình dùng thử mới.
+For example, Binh is a member of workspace A but lacks the `MANAGE_SUBSCRIPTION` permission. Even if workspace A is eligible for the Team plan, Binh cannot create a billing obligation on its behalf. Conversely, a billing administrator with permission to act does not automatically have an account eligible for a new trial program.
 
-| Khái niệm | Câu hỏi | Ví dụ kiểm tra |
+| Concept | Question | Verification example |
 | --- | --- | --- |
-| Authentication | Ai đang gọi? | Session hoặc workload identity đã được xác thực |
-| Authorization | Actor được làm gì trên tài khoản nào? | Có quyền quản lý billing account thuộc tenant đang hoạt động |
-| Eligibility | Chủ thể có được thực hiện hành động với gói này lúc này không? | Đúng loại khách hàng, hợp đồng, số ghế và lịch sử dùng thử |
-| Settlement | Điều kiện thanh toán của giao dịch đã được đáp ứng chưa? | Khoản thanh toán hoặc điều khoản công nợ được xác nhận |
-| Entitlement | Tính năng nào thực sự đang được cấp? | Quyền tính năng sinh từ thuê bao đã được áp dụng hợp lệ |
+| Authentication | Who is calling? | Authenticated session or workload identity |
+| Authorization | What can the actor do on which account? | Has permission to manage the billing account within the active tenant |
+| Eligibility | Is the principal allowed to perform this action with this plan right now? | Correct customer type, contract, seat count, and trial history |
+| Settlement | Have the transaction's payment conditions been satisfied? | Payment or credit terms confirmed |
+| Entitlement | Which features are actually granted right now? | Feature rights generated from a validly applied subscription |
 
-OWASP khuyến nghị kiểm tra quyền trên mọi request và áp dụng nguyên tắc từ chối mặc định. Với thuê bao, kiểm tra đó phải gắn với đúng tenant, billing account và hành động, không chỉ với role chung như `ADMIN`. [Nguồn: OWASP Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends checking permissions on every request and enforcing deny-by-default. For subscriptions, that check must bind to the exact tenant, billing account, and action, not just a broad role like `ADMIN`. [Source: OWASP Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-### 2.2. Chủ thể nào nhận quyền lợi và nghĩa vụ?
+### 2.2. Which principal receives benefits and obligations?
 
-Cần tách ít nhất các định danh:
+At a minimum, separate these identifiers:
 
 ```text
-actor_id           = người hoặc dịch vụ thao tác
-tenant_id          = phạm vi tenant đã được backend xác minh
-billing_account_id = tài khoản chịu nghĩa vụ thanh toán
-benefit_subject_id = chủ thể được dùng để tính quyền lợi một lần
-subscription_id    = thuê bao đang có hiệu lực
-product_family     = nhóm sản phẩm có quy tắc thuê bao riêng
+actor_id           = acting user or service
+tenant_id          = backend-verified tenant scope
+billing_account_id = account bearing the payment obligation
+benefit_subject_id = principal used to enforce one-time benefits
+subscription_id    = active subscription
+product_family     = product group with independent subscription rules
 ```
 
-Các định danh phải được quản lý riêng: một công ty có thể có nhiều người quản trị; đổi người quản trị không tạo ra khách hàng mới. Một actor có thể quản lý nhiều công ty; việc actor đã dùng thử cho công ty A không tự chứng minh công ty B đã dùng thử.
+Identifiers must be managed separately: a company can have multiple administrators; changing an administrator does not create a new customer. One actor may manage multiple companies; the fact that the actor used a trial for Company A does not prove Company B has used a trial.
 
-`benefit_subject_id` cần được backend ánh xạ từ đối tượng mà chính sách thật sự muốn giới hạn. Không mặc định dùng email, cookie hoặc ID người đăng nhập. Trong ví dụ SQL của bài, ưu đãi được giới hạn theo **chủ thể hưởng lợi trong một tenant và một nhóm quyền lợi**. Thiết kế đó không tự ngăn việc một chủ thể lập nhiều tenant; nếu chính sách cần giới hạn xuyên tenant, phải có dịch vụ nhận diện chủ thể và sổ quyền lợi với phạm vi tương ứng.
+`benefit_subject_id` must be mapped by the backend from the entity the policy actually intends to restrict. Do not default to using email, cookies, or login user ID. In the SQL example in this lesson, promotions are limited per **benefit subject within a tenant and a benefit group**. That design does not inherently stop a subject from creating multiple tenants; if policy requires cross-tenant limits, an identity resolution service and a benefit ledger with matching scope are required.
 
-### 2.3. Điều kiện áp dụng cho hành động nào?
+### 2.3. Which action do the conditions apply to?
 
-Không dùng duy nhất một hàm `isEligible(customer, plan)` cho mọi thao tác:
+Do not use a single `isEligible(customer, plan)` function for all operations:
 
 ```text
 evaluate(subject, action, target_plan_revision, context, decision_time)
 
-Các action ví dụ:
+Example actions:
 NEW_SUBSCRIPTION, START_TRIAL, UPGRADE, DOWNGRADE, RENEW, REACTIVATE
 ```
 
-Một gói đã đóng đăng ký mới có thể tiếp tục cho khách hàng hiện hữu gia hạn theo hợp đồng. Một ưu đãi chỉ dành cho lần mua đầu không tự xuất hiện lại khi khách hàng hủy rồi đăng ký lại. Việc hạ gói còn phải xét dữ liệu hoặc mức sử dụng hiện tại, thay vì chỉ xét điều kiện đăng ký mới của gói đích.
+A plan closed to new signups may still allow existing customers to renew under contract. A first-time-purchase promotion must not reappear simply because a customer cancels and re-subscribes. Downgrading must also evaluate current data or usage rather than only checking new-signup eligibility for the target plan.
 
-## 3. Từ yêu cầu sản phẩm đến bảng điều kiện rõ ràng
+## 3. From product requirements to an explicit eligibility matrix
 
-Giả sử sản phẩm có ba gói:
+Suppose a product has three plans:
 
-| Gói minh họa | Hành động | Điều kiện nghiệp vụ |
+| Illustrative plan | Action | Business conditions |
 | --- | --- | --- |
-| Starter | Đăng ký mới | Billing account đang hoạt động; gói đang mở cho kênh đăng ký tương ứng |
-| Team | Đăng ký mới hoặc nâng gói | Khách hàng doanh nghiệp đã được xác minh; số ghế từ 1 đến 50; không có khoản nợ thuộc diện chặn mua mới theo chính sách |
-| Enterprise Contract | Đăng ký hoặc nâng gói | Hợp đồng còn hiệu lực, đúng billing account, phạm vi sản phẩm và phiên bản được phê duyệt |
-| Team Trial | Bắt đầu dùng thử | Đạt các điều kiện riêng của chương trình; chưa dùng quyền lợi `TEAM_TRIAL`; không có yêu cầu đang giữ quyền lợi đó |
-| Legacy Team | Gia hạn | Có thuê bao cũ thuộc diện được tiếp tục; không mở cho người mua mới |
+| Starter | New subscription | Billing account is active; plan is open for the corresponding signup channel |
+| Team | New subscription or upgrade | Verified business customer; seat count from 1 to 50; no overdue debt blocking new purchases per policy |
+| Enterprise Contract | Subscribe or upgrade | Active contract, matching billing account, product scope, and approved revision |
+| Team Trial | Start trial | Meets program-specific criteria; has not consumed `TEAM_TRIAL` benefit; no pending request holding that benefit |
+| Legacy Team | Renewal | Has an existing eligible legacy subscription; closed to new buyers |
 
-Đây là các điều kiện có quan hệ **AND** trừ khi đặc tả nói rõ nhánh thay thế. Không tự đổi thành OR, chẳng hạn “đã xác minh doanh nghiệp **hoặc** đã cung cấp thẻ thanh toán”.
+These conditions combine with **AND** unless the specification explicitly states an alternative branch. Never silently convert them to OR, such as "verified business **or** provided a payment card."
 
-Mỗi quy tắc cần ghi nguồn dữ liệu và cách xử lý thiếu dữ liệu:
+Each rule should document its data source and how missing data is handled:
 
-| Dữ kiện | Nguồn có thẩm quyền | Khi thiếu hoặc lỗi |
+| Fact | Authoritative source | When missing or failing |
 | --- | --- | --- |
-| Tenant và quyền quản lý billing account | Ngữ cảnh xác thực và quan hệ ủy quyền phía server | Từ chối thao tác ngoài phạm vi |
-| Loại khách hàng và trạng thái xác minh | Hồ sơ đã được hệ thống xác minh | Yêu cầu hoàn thiện hồ sơ hoặc chuyển xét duyệt |
-| Trạng thái bán, phiên bản gói và kênh mua | Catalog phía server | Không dùng phiên bản hoặc kênh chưa biết |
-| Hợp đồng hoặc phê duyệt riêng | Bản ghi được phê duyệt, có phạm vi và thời hạn | Không coi dữ liệu client tự khai là phê duyệt |
-| Lịch sử dùng thử | Sổ quyền lợi bền vững | Không suy ra chưa dùng chỉ vì truy vấn lỗi |
-| Số ghế và mức sử dụng liên quan | Nguồn quản lý thành viên hoặc usage có thẩm quyền | Chưa đủ dữ kiện thì chưa áp dụng thay đổi làm vượt giới hạn |
-| Nợ hoặc trạng thái hạn chế mua mới | Hệ thống billing có thẩm quyền | Trả kết quả tạm chưa thể quyết định theo chính sách |
+| Tenant and billing account management rights | Server-side authentication context and delegation relationships | Reject out-of-scope operations |
+| Customer type and verification status | System-verified profile | Require profile completion or route to review |
+| Sale status, plan revision, and purchase channel | Server-side catalog | Reject unknown revisions or channels |
+| Custom contract or approval | Approved record with scope and expiration | Never treat client-declared data as approval |
+| Trial history | Durable benefit ledger | Do not infer unused solely because a query failed |
+| Relevant seat count and usage | Authoritative membership or usage source | Without sufficient facts, do not apply changes that could exceed limits |
+| Debt or purchase-restriction status | Authoritative billing system | Return a temporary undecided outcome per policy |
 
-Nếu sản phẩm giới hạn theo khu vực, phải định nghĩa thuộc tính khu vực nào có ý nghĩa và được xác minh ra sao. IP, locale trình duyệt hoặc trường `country` tự nhập không mặc nhiên là bằng chứng đủ tin cậy. Bài không đặt ra quy tắc pháp lý theo khu vực; đây là yêu cầu xác định nguồn dữ liệu cho chính sách sản phẩm.
+If a product restricts by region, define which regional attribute is authoritative and how it is verified. IP address, browser locale, or a self-entered `country` field are not inherently trustworthy proof. This lesson does not prescribe regional legal rules; this is a requirement to specify the data source for product policy.
 
-## 4. Những bất biến cần bảo vệ
+## 4. Invariants to protect
 
-### 4.1. Bất biến về phạm vi và dữ liệu
+### 4.1. Scope and data invariants
 
 ```text
 trusted_tenant = billing_account.tenant = subscription.tenant
 
-actor có quyền action trên billing_account ở thời điểm được quy ước
+actor has permission for action on billing_account at the designated decision point
 
-operation.billing_account = billing_account được phép quản lý
-operation.target_plan_revision = phiên bản gói đã được server chấp thuận
+operation.billing_account = authorized billing_account
+operation.target_plan_revision = server-approved plan revision
 
-giá, tiền tệ, kỳ hạn và quyền lợi phải khớp phiên bản giao dịch đã chốt
+price, currency, term, and entitlements must match the finalized transaction revision
 ```
 
-Các ID từ request chỉ là đề nghị lựa chọn. Không được cho client tự đặt `eligible=true`, `isNewCustomer=true`, `approved=true`, `trialConsumed=false` hoặc trạng thái thuê bao cuối.
+IDs from the request are only selection proposals. Never allow the client to set `eligible=true`, `isNewCustomer=true`, `approved=true`, `trialConsumed=false`, or the final subscription status.
 
-### 4.2. Bất biến về số lần hưởng lợi và cạnh tranh
+### 4.2. Benefit-count and contention invariants
 
-Trong mô hình một thuê bao cho mỗi nhóm sản phẩm:
+In a one-subscription-per-product-family model:
 
 ```text
-mỗi (tenant, billing_account, product_family):
-    tối đa một thuê bao hiện hành theo chính sách
-    tối đa một yêu cầu thay đổi đang chiếm slot xử lý
+per (tenant, billing_account, product_family):
+    at most one current subscription per policy
+    at most one change request occupying the processing slot
 
-mỗi (tenant, benefit_subject, benefit_group):
-    tối đa một trial claim ở trạng thái RESERVED hoặc CONSUMED
+per (tenant, benefit_subject, benefit_group):
+    at most one trial claim in RESERVED or CONSUMED state
 ```
 
-Quy tắc số thuê bao là lựa chọn của mô hình minh họa. Sản phẩm hỗ trợ nhiều thuê bao song song phải định nghĩa phạm vi khác, chẳng hạn theo workspace hoặc hợp đồng; không ép quy tắc một thuê bao khi nghiệp vụ cho phép nhiều.
+The single-subscription rule is a choice for this illustrative model. Products supporting multiple parallel subscriptions must define a different scope, such as per workspace or per contract; do not force a single-subscription rule where business logic allows multiple.
 
-`benefit_group` là định danh quyền lợi ổn định, ví dụ `TEAM_TRIAL`. Không dùng riêng `plan_revision` làm khóa chống nhận lại, vì phát hành revision mới có thể vô tình cho mọi khách hàng dùng thử lại. Một chiến dịch cho phép hưởng quyền lợi mới cần nhóm quyền lợi mới được phê duyệt có chủ ý.
+`benefit_group` is a stable benefit identifier, such as `TEAM_TRIAL`. Do not use `plan_revision` alone as the deduplication key, because publishing a new revision could accidentally let every customer take the trial again. A campaign granting a new benefit round requires an intentionally approved new benefit group.
 
-### 4.3. Bất biến về hiệu ứng
+### 4.3. Side-effect invariants
 
 ```text
-APPLIED => có quyết định eligibility hợp lệ theo chính sách thực thi
-           và đủ điều kiện thanh toán/công nợ/dùng thử tương ứng
+APPLIED => valid eligibility decision exists per enforced policy
+           and corresponding payment/credit/trial conditions are satisfied
 
-nhận request hoặc tạo checkout != cấp entitlement
+receiving request or creating checkout != granting entitlement
 
-retry cùng một lệnh != một quyền lợi hoặc nghĩa vụ thanh toán mới
+retrying the same command != a new benefit or payment obligation
 ```
 
-Gói miễn phí hoặc dùng thử có thể không cần thu tiền. Khi đó nhánh chính sách phải chỉ rõ vì sao được cấp quyền; không dùng điều kiện “số tiền bằng 0” làm bằng chứng tổng quát để bỏ mọi kiểm tra.
+Free plans or trials may not require collecting money. In those cases, the policy branch must explicitly state why access is granted; never use "amount equals 0" as a blanket bypass for all checks.
 
-## 5. Tình huống tấn công và thiết kế endpoint
+## 5. Attack scenarios and endpoint design
 
-### 5.1. Gói bị ẩn vẫn có thể bị chọn bằng API
+### 5.1. Hidden plans can still be selected via API
 
-Thiết kế dễ bị lạm dụng:
+Abusable design:
 
 ```http
 POST /api/subscriptions
@@ -158,9 +158,9 @@ Content-Type: application/json
 }
 ```
 
-Nếu backend tin các trường này, người gọi có thể nhận gói không dành cho họ hoặc kéo dài dùng thử. Kiểm tra `planId` có tồn tại chỉ xác nhận cú pháp lựa chọn; chưa chứng minh quyền mua hoặc điều kiện tham gia.
+If the backend trusts these fields, a caller can obtain a plan not meant for them or extend a trial. Checking only that `planId` exists validates selection syntax; it does not prove purchase authority or eligibility.
 
-Mẫu không an toàn:
+Unsafe pattern:
 
 ```java
 Plan plan = catalog.findById(request.planId());
@@ -169,11 +169,11 @@ Subscription subscription = subscriptions.create(
 entitlements.enable(subscription);
 ```
 
-Ngoài thiếu quyền đối tượng, đoạn này còn gộp “tạo yêu cầu” với “cấp quyền” và không bảo vệ lịch sử dùng thử.
+Besides lacking object-level authorization, this snippet conflates "creating a request" with "granting access" and fails to protect trial history.
 
-### 5.2. Hợp đồng đầu vào hẹp hơn
+### 5.2. Narrower input contract
 
-Một API có thể nhận:
+An API might accept:
 
 ```http
 POST /api/billing-accounts/BILL-A/subscription-changes
@@ -190,25 +190,25 @@ Content-Type: application/json
 }
 ```
 
-Các định danh trong HTTP là ký hiệu dễ đọc; triển khai có thể dùng UUID. Backend phải:
+The identifiers in HTTP are readable symbols; implementations may use UUIDs. The backend must:
 
-1. Xác minh actor có quyền thực hiện `UPGRADE` trên `BILL-A` trong tenant tin cậy.
-2. Kiểm tra gói đích và kỳ thanh toán là lựa chọn hợp lệ cho chủ thể, hành động và kênh đang dùng.
-3. Tìm quote thuộc đúng billing account, còn hạn, khớp số ghế, phiên bản gói và điều khoản được chấp thuận.
-4. Kiểm tra trạng thái thuê bao và các điều kiện nghiệp vụ còn liên quan.
-5. Nhận lệnh bằng idempotency và điều phối một operation có trạng thái rõ ràng.
+1. Verify the actor is authorized to perform `UPGRADE` on `BILL-A` within the trusted tenant.
+2. Verify the target plan and billing interval are valid choices for the principal, action, and active channel.
+3. Look up the quote belonging to the exact billing account, verify it is unexpired, and verify it matches seat count, plan revision, and approved terms.
+4. Check subscription state and remaining relevant business conditions.
+5. Accept the command idempotently and orchestrate an operation with explicit state.
 
-Không bind request vào entity nội bộ. Hợp đồng API nên từ chối trường ngoài danh sách cho phép như `approved`, `price`, `status` hoặc `trialEnd`. Nếu có use case cho phép nhập một giá trị nhạy cảm, nó cần quyền và luồng xác minh riêng.
+Do not bind requests directly to internal entities. The API contract should reject fields outside an allowlist such as `approved`, `price`, `status`, or `trialEnd`. If a use case allows inputting a sensitive value, it requires separate authorization and verification flows.
 
-Mọi đường ghi như REST, GraphQL, mobile, import, job và cổng hỗ trợ phải đi qua cùng điểm thực thi quy tắc. Giấu nút trên giao diện hoặc chặn riêng một controller không bảo vệ các đường còn lại.
+All write paths—REST, GraphQL, mobile, imports, jobs, and support portals—must pass through the same rule enforcement point. Hiding a button in the UI or blocking in a single controller does not protect the remaining paths.
 
-OWASP mô tả lỗ hổng logic nghiệp vụ có thể xuất hiện khi người dùng bỏ bước hoặc gọi sai thứ tự dù từng request hợp lệ về mặt kỹ thuật. Các điều kiện và chuyển trạng thái phải được thực thi phía server. [Nguồn: OWASP Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
+OWASP notes that business logic flaws can arise when users skip steps or invoke requests out of order even if each request is technically valid. Conditions and state transitions must be enforced server-side. [Source: OWASP Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
 
-## 6. Thiết kế kết quả eligibility có thể giải thích được
+## 6. Designing explainable eligibility results
 
-### 6.1. Không chỉ trả boolean
+### 6.1. Do not return just a boolean
 
-Một mô hình hữu ích:
+A useful model:
 
 ```java
 enum EligibilityOutcome {
@@ -226,22 +226,22 @@ record EligibilityDecision(
 ) {}
 ```
 
-Các trạng thái có ý nghĩa khác nhau:
+The outcomes have distinct meanings:
 
-| Kết quả | Ý nghĩa | Ứng xử |
+| Outcome | Meaning | Handling |
 | --- | --- | --- |
-| `ALLOW` | Đủ điều kiện theo dữ kiện, hành động và phiên bản đã đánh giá | Tiếp tục đúng luồng thực thi; chưa tự cấp entitlement |
-| `DENY` | Có dữ kiện xác nhận không đạt quy tắc | Trả mã lý do phù hợp; không phát sinh nghĩa vụ mới |
-| `REVIEW` | Cần xét duyệt hoặc bổ sung bằng chứng | Tạo hoặc liên kết quy trình xét duyệt; không coi là được phép |
-| `UNAVAILABLE` | Chưa thể đánh giá đáng tin cậy do lỗi hoặc thiếu dữ liệu kỹ thuật | Cho thử lại hoặc xử lý theo chính sách an toàn đã định nghĩa |
+| `ALLOW` | Eligible based on evaluated facts, action, and revision | Proceed through execution flow; do not auto-grant entitlements |
+| `DENY` | Facts confirm rule criteria are not met | Return appropriate reason code; create no new obligations |
+| `REVIEW` | Requires review or additional evidence | Create or link a review workflow; do not treat as allowed |
+| `UNAVAILABLE` | Cannot evaluate reliably due to technical error or missing data | Allow retry or handle per defined fail-safe policy |
 
-Không viết `catch (Exception) { return ALLOW; }`. Cũng không lưu mọi lỗi dịch vụ phụ thuộc như một kết luận khách hàng không đủ điều kiện vĩnh viễn. Với việc mua hoặc cấp quyền mới, bài chọn chưa tạo hiệu ứng khi dữ kiện quan trọng chưa xác định.
+Never write `catch (Exception) { return ALLOW; }`. Nor should every dependency error be persisted as a permanent conclusion that the customer is ineligible. For new purchases or grants, this lesson avoids producing side effects when critical facts are undetermined.
 
-Có thể trả mã công khai như `PLAN_NOT_AVAILABLE` hoặc `VERIFICATION_REQUIRED`, trong khi audit nội bộ lưu chi tiết kiểm tra. Tránh để endpoint eligibility trở thành công cụ dò hợp đồng, trạng thái nợ hoặc quyền lợi của tài khoản khác.
+Public codes like `PLAN_NOT_AVAILABLE` or `VERIFICATION_REQUIRED` can be returned, while internal audits store check details. Avoid turning the eligibility endpoint into an oracle for probing contracts, debt statuses, or another account's benefits.
 
-### 6.2. Quy tắc nên độc lập với việc đọc dữ liệu
+### 6.2. Rules should be independent of data fetching
 
-Một evaluator có thể nhận snapshot đã được xây dựng từ nguồn có thẩm quyền:
+An evaluator can accept a snapshot built from authoritative sources:
 
 ```java
 EligibilityDecision evaluate(EligibilityInput in, Instant now) {
@@ -270,48 +270,48 @@ EligibilityDecision evaluate(EligibilityInput in, Instant now) {
 }
 ```
 
-Đây là mã giả cho một bộ quy tắc minh họa. `planSupportsActionAndChannel`, trạng thái hợp đồng và lịch sử trial không lấy nguyên từ boolean do client gửi. Thứ tự mã lý do và những thông tin được tiết lộ cần được quyết định có chủ ý.
+This is pseudocode for an illustrative rule set. `planSupportsActionAndChannel`, contract status, and trial history must not be copied straight from client-submitted booleans. The order of reason codes and what information is disclosed must be decided intentionally.
 
-Evaluator thuần giúp kiểm thử ranh giới và giải thích kết quả. Tuy nhiên, một kết quả `ALLOW` tính trên snapshot không tự loại bỏ race condition lúc ghi dữ liệu. Bảo đảm đó thuộc giao thức thực thi ở phần sau.
+A pure evaluator makes boundary testing and result explanation straightforward. However, an `ALLOW` result computed on a snapshot does not by itself eliminate race conditions at write time. That guarantee belongs to the execution protocol in the next sections.
 
-## 7. Quyết định cũ, quote và thời điểm thực thi
+## 7. Stale decisions, quotes, and execution timing
 
-### 7.1. Preview là gợi ý, không phải giấy phép vô thời hạn
+### 7.1. A preview is a hint, not a perpetual permit
 
-Một endpoint `GET /available-plans` hoặc `POST /eligibility-preview` có thể giúp giao diện hiển thị lựa chọn. Nhưng giữa lúc preview và lúc đăng ký:
+An endpoint like `GET /available-plans` or `POST /eligibility-preview` helps the UI display options. However, between preview and subscription:
 
-- Quyền quản lý billing account có thể bị thu hồi.
-- Một quản trị viên khác có thể đổi thuê bao hoặc dùng quyền lợi trial.
-- Quote, hợp đồng hay lời mời mua gói có thể hết hạn.
-- Số ghế có thể tăng, khiến thao tác hạ gói không còn hợp lệ.
-- Gói có thể đóng bán hoặc bị thu hồi do sự cố.
+- Billing account management permissions may be revoked.
+- Another administrator may change the subscription or consume the trial benefit.
+- Quotes, contracts, or plan invitations may expire.
+- Seat counts may increase, rendering a downgrade invalid.
+- A plan may close for sale or be withdrawn due to an incident.
 
-Không nhận `eligible=true` từ preview rồi bỏ toàn bộ kiểm tra khi mutate. Quyết định lưu trên server hoặc token đã ký cũng phải ràng buộc tenant, billing account, hành động, phiên bản gói, tham số quan trọng và thời hạn. Chữ ký bảo vệ tính toàn vẹn; không bảo đảm quyết định còn phù hợp với trạng thái hiện tại hay chỉ được dùng một lần.
+Never accept `eligible=true` from a preview and skip all checks during mutation. Server-stored decisions or signed tokens must also bind the tenant, billing account, action, plan revision, key parameters, and expiration. A signature protects integrity; it does not guarantee the decision remains valid for current state or is single-use.
 
-### 7.2. Tách dữ kiện được chốt khỏi điều kiện phải kiểm tra lại
+### 7.2. Separating committed facts from re-checked conditions
 
-| Loại dữ kiện | Cách xử lý minh họa |
+| Fact category | Illustrative handling |
 | --- | --- |
-| Giá và điều khoản trong quote được cam kết đến một thời hạn | Lưu snapshot và áp dụng trong đúng phạm vi cam kết |
-| Quyền actor tại thời điểm chấp nhận lệnh | Kiểm tra theo chính sách thu hồi; không giả định token cũ luôn đủ |
-| Trial chưa được giữ hoặc tiêu thụ | Kiểm tra và giữ quyền lợi bằng thao tác nguyên tử |
-| Số ghế hoặc usage chi phối downgrade | Kiểm tra lại tại thời điểm hạ gói có hiệu lực; ngăn tăng vượt mức nếu cần |
-| Thu hồi khẩn cấp gói hoặc hạn chế an toàn của tài khoản | Có kiểm tra tại điểm thực thi theo quy tắc được công bố |
-| Quyền tiếp tục của khách hàng legacy | Dựa trên hợp đồng hoặc lịch sử được lưu, không dựa vào cờ tùy ý từ request |
+| Prices and terms committed in a quote until an expiration | Store snapshot and apply within exact committed scope |
+| Actor permissions at command acceptance time | Check per revocation policy; do not assume stale tokens always suffice |
+| Trial not yet reserved or consumed | Check and reserve benefit atomically |
+| Seat count or usage governing downgrade | Re-check at the time downgrade takes effect; block exceeding limits if needed |
+| Emergency plan withdrawal or account safety restrictions | Check at execution time per published rules |
+| Legacy customer continuation rights | Based on stored contract or history, never arbitrary request flags |
 
-Đừng kiểm tra lại mọi thứ theo catalog mới mà vô tình thay đổi giá đã cam kết. Cũng đừng đóng băng mọi thứ trong quote rồi bỏ qua lệnh thu hồi bắt buộc. Thiết kế phải nêu rõ dữ kiện nào là cam kết và dữ kiện nào còn là điều kiện thực thi.
+Do not re-evaluate everything against a newer catalog and accidentally change a committed price. Nor should everything be frozen in a quote and mandatory revocation orders ignored. The design must explicitly distinguish committed facts from remaining execution conditions.
 
-Trong ví dụ này, operation được chấp nhận cùng snapshot có phiên bản. Worker sau đó chỉ áp dụng khi cam kết còn hiệu lực và các điều kiện bắt buộc tại thời điểm thực thi vẫn đạt. Nếu đã có hiệu ứng bên nhà cung cấp nhưng không thể cấp gói, operation phải đi vào xử lý bù hoặc đối soát, thay vì tự đánh dấu thành công.
+In this example, the operation is accepted along with a versioned snapshot. The worker subsequently applies it only when commitments remain valid and mandatory conditions at execution time are still met. If an external side effect occurred with the provider but the plan cannot be applied, the operation must enter compensation or reconciliation rather than silently marking success.
 
-OWASP khuyến nghị bảo vệ dữ liệu giao dịch đã được chấp thuận và kiểm soát các bước thực hiện. Với thuê bao, thay gói đích hoặc số ghế sau phê duyệt phải làm mất hiệu lực quyết định cũ nếu các trường đó nằm trong phạm vi được phê duyệt. [Nguồn: OWASP Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP recommends protecting approved transaction data and controlling execution steps. For subscriptions, changing the target plan or seat count after approval must invalidate the old decision if those fields fall within the approved scope. [Source: OWASP Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-## 8. Chặn tranh chấp bằng transaction và ràng buộc dữ liệu
+## 8. Preventing contention with transactions and data constraints
 
-### 8.1. Một slot điều phối cho mỗi tài khoản và nhóm sản phẩm
+### 8.1. One coordination slot per account and product family
 
-Giả sử hai quản trị viên đồng thời nâng gói và bắt đầu trial. Nếu cả hai cùng đọc “chưa có yêu cầu đang xử lý” rồi tạo operation, hệ thống có thể tạo hai thuê bao hoặc hai nghĩa vụ thanh toán.
+Suppose two administrators concurrently upgrade and start a trial. If both read "no operation currently in progress" and create an operation, the system could create two subscriptions or two billing obligations.
 
-Một cách thiết kế là có sẵn dòng `subscription_slot` cho mỗi `(tenant, billing_account, product_family)`. Khóa dòng đó khi đánh giá trạng thái và nhận operation. Không chỉ khóa kết quả truy vấn “thuê bao đang hoạt động”, vì lúc chưa có thuê bao thì không có dòng nào để khóa.
+One design approach is to maintain a `subscription_slot` row for each `(tenant, billing_account, product_family)`. Lock that row when evaluating state and accepting operations. Do not lock only the result of an "active subscriptions" query, because when no subscription exists yet there is no row to lock.
 
 ```sql
 SELECT tenant_id, billing_account_id, product_family,
@@ -323,13 +323,13 @@ WHERE tenant_id = :trusted_tenant_id
 FOR UPDATE;
 ```
 
-Dòng slot được tạo bằng quy trình có unique key khi khởi tạo billing account hoặc bằng insert chống trùng rồi truy vấn lại. Tất cả đường tạo, đổi, hủy và áp dụng thuê bao phải tuân thủ cùng giao thức. Nếu điều kiện eligibility phụ thuộc bảng khác, cần bảo vệ các dữ kiện tương ứng bằng khóa, phiên bản hoặc cơ chế chấp thuận được thiết kế rõ.
+The slot row is created via a unique-key workflow when initializing the billing account or via conflict-safe insert followed by re-query. All create, change, cancel, and apply subscription paths must follow the same protocol. If eligibility rules depend on other tables, protect those facts via locks, versioning, or an explicit approval mechanism.
 
-PostgreSQL giữ khóa dòng `FOR UPDATE` đến khi transaction kết thúc và làm các thao tác khóa/ghi xung đột chờ nhau. Cần thống nhất thứ tự khóa, xử lý deadlock và tránh giữ transaction mở trong lúc gọi mạng. [Nguồn: PostgreSQL 18 — Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
+PostgreSQL holds `FOR UPDATE` row locks until transaction end and causes conflicting lock/write operations to wait. Consistent lock ordering, deadlock handling, and avoiding open transactions during network calls are required. [Source: PostgreSQL 18 — Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
 
-### 8.2. Schema rút gọn cho slot, operation và trial
+### 8.2. Abbreviated schema for slots, operations, and trials
 
-DDL sau minh họa phần điều phối, không phải schema hoàn chỉnh cho billing. Bảng billing account, catalog, subscription, command, audit và outbox được giả định đã có. Khi triển khai cần bổ sung khóa ngoại theo tenant tới những bảng này và ràng buộc các liên kết còn thiếu.
+The following DDL illustrates the coordination layer, not a complete billing schema. Tables for billing account, catalog, subscription, command, audit, and outbox are assumed to exist. In production, add tenant-scoped foreign keys to those tables and constrain remaining links.
 
 ```sql
 CREATE TABLE subscription_slot (
@@ -380,13 +380,13 @@ ON trial_claim (tenant_id, benefit_subject_id, benefit_group)
 WHERE state IN ('RESERVED', 'CONSUMED');
 ```
 
-Partial unique index cho phép giữ lịch sử các lần `RELEASED`, đồng thời chỉ có tối đa một claim đang giữ hoặc đã tiêu thụ quyền lợi. `CONSUMED` được giữ lại sau khi trial kết thúc hoặc thuê bao bị hủy; không đổi sang `RELEASED` để làm khách hàng thành “mới”.
+The partial unique index preserves history of `RELEASED` attempts while permitting at most one claim currently reserving or consuming the benefit. `CONSUMED` is retained after the trial ends or the subscription is canceled; never flip it to `RELEASED` to turn the customer into a "new" user.
 
-`CHECK` trên từng dòng không chứng minh trial đã được cấp đúng điều kiện hoặc account có quyền chọn gói. Các quan hệ liên bảng và quyết định theo chính sách vẫn cần điểm thực thi nghiệp vụ. PostgreSQL cung cấp những loại constraint khác nhau; không dùng `CHECK` để giả lập bảo đảm tổng hợp từ các dòng khác. [Nguồn: PostgreSQL 18 — Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html).
+Per-row `CHECK` constraints do not prove a trial was granted under valid conditions or that an account had permission to choose a plan. Cross-table relationships and policy decisions still require business enforcement points. PostgreSQL offers different constraint types; do not use `CHECK` to emulate aggregate guarantees across other rows. [Source: PostgreSQL 18 — Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html).
 
-### 8.3. Giữ trial trong cùng transaction nhận operation
+### 8.3. Reserving the trial inside the acceptance transaction
 
-Sau khi có operation chưa commit, có thể nhận quyền lợi bằng:
+Once an uncommitted operation exists, the benefit can be claimed via:
 
 ```sql
 INSERT INTO trial_claim (
@@ -401,17 +401,17 @@ DO NOTHING
 RETURNING id;
 ```
 
-Nếu không nhận được dòng mới thì không được tiếp tục tạo trial. Operation có thể được ghi `REJECTED` và command trả kết quả từ chối, với điều kiện không commit slot hay outbox tạo hiệu ứng của một yêu cầu bị từ chối.
+If no new row is returned, trial creation must not proceed. The operation can be recorded as `REJECTED` and the command return a denial result, provided neither the slot nor an outbox producing side effects for a rejected request is committed.
 
-Khi thực sự cấp trial và entitlement, đổi `RESERVED -> CONSUMED` cùng transaction áp dụng. Chỉ được đổi `RESERVED -> RELEASED` khi đã xác nhận quyền lợi chưa được cấp và không còn hiệu ứng đang có thể hoàn tất bên ngoài. Timeout gọi nhà cung cấp không đủ chứng minh điều đó.
+When actually granting the trial and entitlements, transition `RESERVED -> CONSUMED` in the same apply transaction. Only transition `RESERVED -> RELEASED` once confirmed that the benefit was not granted and no external side effect can still complete. A timeout calling the provider is not sufficient proof of that.
 
-Việc đổi chủ thể hưởng lợi, hợp nhất tài khoản hoặc xóa rồi tạo lại khách hàng cần luồng có thẩm quyền. Nếu mỗi lần tạo lại đều nhận một `benefit_subject_id` mới mà không đối chiếu lịch sử, unique index vẫn đúng về kỹ thuật nhưng chính sách “mỗi chủ thể một lần” đã bị vượt qua.
+Changing benefit subjects, merging accounts, or deleting and recreating customers requires an authoritative workflow. If every recreation receives a new `benefit_subject_id` without checking history, the unique index remains technically intact while the "once per principal" policy is bypassed.
 
-## 9. Idempotency và phác thảo service Java
+## 9. Idempotency and Java service outline
 
-### 9.1. Tách chống request trùng khỏi chống hưởng lợi trùng
+### 9.1. Separating duplicate-request protection from duplicate-benefit protection
 
-Một thiết kế command có thể dùng khóa:
+A command design might use keys:
 
 ```text
 command_scope = (tenant_id, billing_account_id, action, idempotency_key)
@@ -423,25 +423,25 @@ request_hash = hash(canonical_encode(
 ))
 ```
 
-Phạm vi trên dùng billing account để hai quản trị viên có thể nhận ra cùng một lệnh nếu họ sử dụng cùng key và cùng tham số. Actor khởi tạo vẫn được ghi vào audit. Bất kỳ actor nào đọc lại kết quả đều phải có quyền hiện tại trên account và dữ liệu lệnh đó.
+The scope above uses the billing account so two administrators can recognize the same command if they use the same key and parameters. The initiating actor is still recorded in the audit log. Any actor reading back the result must have current authorization over that account and command data.
 
-- Cùng phạm vi, key và fingerprint: trả kết quả tiếp nhận đã lưu, không tạo operation mới.
-- Cùng phạm vi và key nhưng khác fingerprint: từ chối xung đột.
-- Khác key: là lệnh khác; vẫn bị giới hạn bởi slot, trạng thái thuê bao và sổ trial.
-- Cùng lệnh ở outbox bị giao nhiều lần: worker dùng định danh operation ổn định để chống tạo hiệu ứng bên ngoài lần nữa.
+- Same scope, key, and fingerprint: return the stored acceptance result, creating no new operation.
+- Same scope and key but different fingerprint: reject as a conflict.
+- Different key: distinct command; still constrained by the slot, subscription state, and trial ledger.
+- Same command in outbox delivered multiple times: worker uses the stable operation identifier to prevent re-creating external side effects.
 
-Fingerprint dựa trên yêu cầu ban đầu đã chuẩn hóa, không dựa trên số ghế hiện tại hoặc trạng thái thuê bao sau khi lệnh đã được áp dụng. Kết quả replay có thể là biên nhận `operationId`; trạng thái hiện tại được đọc qua endpoint riêng. Không cần thay đổi biên nhận cũ mỗi lần operation tiến triển.
+The fingerprint is based on the normalized initial request, not on current seat counts or subscription state after the command has been applied. The replay result can be an `operationId` receipt; current status is read via a separate endpoint. There is no need to mutate old receipts every time the operation progresses.
 
-Command cần unique constraint theo phạm vi, fingerprint và kết quả lưu bền vững. Dữ liệu tạm “đang xử lý” trong transaction tiếp nhận phải được hoàn tất trước commit hoặc có cơ chế phục hồi rõ ràng nếu thiết kế cho phép lưu nó lâu dài.
+Commands need a unique constraint by scope, fingerprint, and durable outcome storage. Temporary "in progress" records during the intake transaction must finish before commit, or have an explicit recovery mechanism if the design allows persisting them long-term.
 
-### 9.2. Luồng tiếp nhận trong một transaction
+### 9.2. Intake flow within a single transaction
 
-Đoạn dưới là mã giả Java. Nó tập trung vào thứ tự kiểm tra và điểm commit, chưa triển khai repository hoặc mọi nhánh nghiệp vụ:
+The following is Java pseudocode. It focuses on validation order and commit points rather than implementing repositories or every business branch:
 
 ```java
 ChangeReceipt requestChange(TrustedContext ctx, UUID billingAccountId,
                             String key, ChangeRequest req) {
-    // Toàn bộ hàm chạy trong transaction cục bộ.
+    // The entire method runs within a local transaction.
     validateRequestShapeAndKey(req, key);
 
     BillingGrant grant = authorization.lockGrantForAction(
@@ -459,22 +459,22 @@ ChangeReceipt requestChange(TrustedContext ctx, UUID billingAccountId,
         return command.storedReceipt();
     }
 
-    // Chỉ kiểm tra điều kiện thực thi lần đầu sau khi đã xử lý replay.
+    // Only check execution preconditions the first time after replay handling.
     requireExpectedVersion(slot, req.expectedSubscriptionVersion());
     requireNoActiveChange(slot);
 
     EligibilityInput facts = factsLoader.loadForAcceptedAction(
-        ctx, account, slot, req); // Nguồn server; dữ kiện có phiên bản.
+        ctx, account, slot, req); // Server source; versioned facts.
     EligibilityDecision decision = evaluator.evaluate(facts, clock.instant());
 
     if (decision.outcome() == EligibilityOutcome.UNAVAILABLE) {
-        throw new RetryableEligibilityFailure(); // Rollback, cho phép thử lại.
+        throw new RetryableEligibilityFailure(); // Rollback, allow retry.
     }
     if (decision.outcome() != EligibilityOutcome.ALLOW) {
         ChangeReceipt denied = receiptForDeniedOrReview(decision);
         commands.complete(command, denied);
         audit.recordDecision(ctx, account, req, decision);
-        return denied; // Commit kết quả quyết định, không tạo hiệu ứng gói.
+        return denied; // Commit decision outcome, create no plan side effects.
     }
 
     SubscriptionChange change = changes.insertPending(
@@ -498,188 +498,188 @@ ChangeReceipt requestChange(TrustedContext ctx, UUID billingAccountId,
     ChangeReceipt accepted = ChangeReceipt.accepted(change.id());
     commands.complete(command, accepted);
     audit.recordAcceptedChange(ctx, account, grant, change);
-    return accepted; // Commit rồi mới trả biên nhận cho client.
+    return accepted; // Commit before returning the receipt to the client.
 }
 ```
 
-`factsLoader` không tự tạo bảo đảm nhất quán chỉ vì nằm trong transaction. Dữ kiện thay đổi cần khóa hoặc kiểm tra phiên bản tương ứng. Ví dụ, nếu quyền quản trị có thể bị thu hồi đồng thời, luồng thu hồi phải phối hợp với bản ghi grant mà luồng tiếp nhận khóa, hoặc phải có quy tắc chấp nhận phiên bản quyền rõ ràng.
+`factsLoader` does not automatically guarantee consistency merely by executing inside a transaction. Mutable facts require corresponding locks or version checks. For instance, if administrative permissions can be revoked concurrently, the revocation flow must coordinate on the grant record locked by the intake flow, or an explicit permission-version acceptance rule must exist.
 
-Replay được xử lý trước điều kiện “chưa có thay đổi đang chạy” và so sánh version hiện hành. Nếu làm ngược lại, retry của chính lệnh đã thành công có thể bị từ chối vì lệnh trước đã chiếm slot hoặc tăng version.
+Replay is handled before checking "no change in progress" and comparing the current version. Doing it in reverse could cause retries of an already succeeded command to be rejected because the earlier command already occupied the slot or incremented the version.
 
-Mọi lỗi kỹ thuật sau khi tạo operation hoặc giữ trial phải rollback toàn bộ transaction tiếp nhận, gồm command, slot, claim và outbox. Các kết quả nghiệp vụ muốn phát lại ổn định thì lưu và commit có chủ ý. Không bắt lỗi unique rồi tiếp tục ghi trong một transaction PostgreSQL đã bị lỗi; ánh xạ hoặc retry ở bên ngoài transaction đó.
+Any technical error after creating an operation or reserving a trial must roll back the entire intake transaction, including command, slot, claim, and outbox. Business outcomes intended to replay deterministically are persisted and committed intentionally. Never catch a unique violation and continue writing inside an aborted PostgreSQL transaction; map or retry outside that transaction.
 
-## 10. State machine cho thực thi bất đồng bộ
+## 10. State machine for asynchronous execution
 
-### 10.1. Trạng thái operation khác trạng thái thuê bao
+### 10.1. Operation state differs from subscription state
 
-Một operation thay đổi gói có thể có vòng đời:
+A plan-change operation can follow this lifecycle:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> REJECTED: Không đạt điều kiện
-    [*] --> PENDING_EXECUTION: Chấp nhận và giữ tài nguyên
-    PENDING_EXECUTION --> APPLIED: Hoàn tất điều kiện và áp dụng
-    PENDING_EXECUTION --> CANCELED: Xác nhận chưa có hiệu ứng cần giữ
-    PENDING_EXECUTION --> COMPENSATING: Có hiệu ứng ngoài cần xử lý bù
-    COMPENSATING --> CANCELED: Hoàn tất xử lý bù và đối soát
+    [*] --> REJECTED: Ineligible
+    [*] --> PENDING_EXECUTION: Accepted and resources reserved
+    PENDING_EXECUTION --> APPLIED: Conditions met and applied
+    PENDING_EXECUTION --> CANCELED: Confirmed no side effects to keep
+    PENDING_EXECUTION --> COMPENSATING: External effects require compensation
+    COMPENSATING --> CANCELED: Compensation and reconciliation completed
     REJECTED --> [*]
     CANCELED --> [*]
     APPLIED --> [*]
 ```
 
-`PENDING_EXECUTION` không cho phép truy cập tính năng mới chỉ vì client đã nhận HTTP thành công. Một trial có thể được áp dụng mà không cần nhà cung cấp thanh toán; một gói trả tiền hoặc theo hợp đồng phải đi theo điều kiện riêng đã được ghi nhận.
+`PENDING_EXECUTION` does not grant access to new features merely because the client received an HTTP success response. A trial may be applied without a payment provider; a paid or contracted plan must follow its recorded conditions.
 
-Nếu kết quả gọi ngoài chưa rõ vì timeout, giữ trạng thái chờ và đối soát. Không tự coi đó là thất bại chắc chắn rồi mở slot cho một lệnh khác tạo thêm thuê bao. `COMPENSATING` dùng khi đã xác định có hiệu ứng cần bù, chẳng hạn đã tạo nghĩa vụ bên ngoài nhưng không thể áp dụng gói đúng điều kiện.
+If an external call's outcome is unclear due to a timeout, keep it pending and reconcile. Never assume it definitely failed and open the slot for another command to create an additional subscription. `COMPENSATING` is used once side effects needing compensation are confirmed, such as when an external obligation was created but the plan cannot be applied under valid conditions.
 
-### 10.2. Worker và nhà cung cấp thanh toán
+### 10.2. Workers and payment providers
 
-Một worker xử lý operation nên:
+A worker processing an operation should:
 
-1. Nhận quyền xử lý theo cơ chế lease hoặc hàng đợi; có thể bị giao lại.
-2. Đọc snapshot giao dịch và kiểm tra điều kiện thực thi bắt buộc, không dùng lại boolean từ trình duyệt.
-3. Gọi nhà cung cấp bằng tham số server và idempotency key ổn định gắn với operation, trong phạm vi và thời hạn mà nhà cung cấp hỗ trợ.
-4. Lưu liên kết định danh nhà cung cấp với operation, tenant và billing account.
-5. Nhận bằng chứng đủ điều kiện áp dụng, rồi mở transaction ngắn để khóa slot và operation, kiểm tra lại trạng thái và áp dụng một lần.
-6. Cập nhật thuê bao, entitlement, trial claim nếu có, trạng thái operation và giải phóng slot trong cùng transaction cục bộ.
+1. Acquire processing rights via a lease or queue mechanism; delivery may be reassigned.
+2. Read the transaction snapshot and verify mandatory execution preconditions, never reusing browser booleans.
+3. Call the provider using server parameters and a stable idempotency key tied to the operation, within the scope and retention window supported by the provider.
+4. Persist the mapping between the provider identifier and the operation, tenant, and billing account.
+5. Receive proof that apply conditions are satisfied, then open a short transaction to lock the slot and operation, re-check state, and apply once.
+6. Update the subscription, entitlements, trial claim if applicable, operation status, and release the slot in the same local transaction.
 
-Không giữ khóa cơ sở dữ liệu trong suốt lời gọi mạng. Lease giảm xử lý trùng nhưng không phải bảo đảm duy nhất; worker cũ có thể tiếp tục sau khi lease hết hạn. Thao tác cuối cần điều kiện trạng thái hoặc version để worker cũ không ghi đè operation đã kết thúc.
+Do not hold database locks across network calls. Leases reduce duplicate work but are not a uniqueness guarantee; an old worker can resume after its lease expires. The final write needs state or version preconditions so a stale worker cannot overwrite a finished operation.
 
-Ví dụ cụ thể, Stripe API v1 hỗ trợ idempotency key và kiểm tra tham số khi dùng lại key; key có thể bị dọn sau thời hạn được tài liệu nêu. Vì vậy, ứng dụng vẫn cần sổ operation của mình và quy trình đối soát khi retry vượt cửa sổ bảo đảm của nhà cung cấp. [Nguồn: Stripe — Idempotent requests](https://docs.stripe.com/api/idempotent_requests).
+Specifically, Stripe API v1 supports idempotency keys and validates parameters when keys are reused; keys may be pruned after the documented retention window. Therefore, the application still needs its own operation ledger and reconciliation workflow when retries exceed the provider's guarantee window. [Source: Stripe — Idempotent requests](https://docs.stripe.com/api/idempotent_requests).
 
-### 10.3. Webhook không thay thế eligibility
+### 10.3. Webhooks do not replace eligibility
 
-Webhook thanh toán hợp lệ chỉ cung cấp bằng chứng về một đối tượng hoặc sự kiện bên ngoài. Nó chưa chứng minh billing account được phép sử dụng bất kỳ gói nào do client lựa chọn.
+A valid payment webhook only provides evidence of an external object or event. It does not prove the billing account is permitted to use whatever plan a client selected.
 
-Receiver và consumer cần:
+Receivers and consumers must:
 
-- Xác thực sự kiện theo cơ chế của nhà cung cấp, đúng môi trường và tài khoản tích hợp.
-- Lưu inbox bền vững hoặc áp dụng transactionally trước khi xác nhận tiếp nhận; không ACK rồi bỏ mất việc xử lý.
-- Ánh xạ đối tượng thanh toán tới operation đã được backend tạo; không tin metadata do một đường client không kiểm soát được ghi vào.
-- Chống xử lý lại cùng sự kiện, đồng thời chặn áp dụng cùng hiệu ứng nghiệp vụ qua các event khác nhau.
-- Không để sự kiện cũ làm sống lại một operation đã hủy hoặc ghi đè trạng thái mới.
+- Authenticate events per the provider's mechanism, matching the exact environment and integration account.
+- Persist to a durable inbox or apply transactionally before acknowledging receipt; never ACK and drop processing.
+- Map the payment object to a backend-created operation; never trust metadata written by an uncontrolled client path.
+- Prevent re-processing the same event while also blocking duplicate business effects triggered by distinct events.
+- Prevent stale events from resurrecting a canceled operation or overwriting newer state.
 
-Stripe nêu rõ webhook có thể lặp và không bảo đảm thứ tự phát đến. Event ID giúp nhận diện lần giao trùng; không nên dùng riêng timestamp tạo event để suy ra thứ tự đầy đủ. Khi cần, truy xuất trạng thái có thẩm quyền và đối soát đối tượng liên quan. [Nguồn: Stripe — Webhooks](https://docs.stripe.com/webhooks).
+Stripe explicitly notes that webhooks can be duplicated and arrival order is not guaranteed. Event IDs help identify duplicate deliveries; event creation timestamps alone should not be relied upon to infer total ordering. When needed, fetch authoritative state and reconcile related objects. [Source: Stripe — Webhooks](https://docs.stripe.com/webhooks).
 
-## 11. Đổi gói, gia hạn và ngoại lệ cần chính sách riêng
+## 11. Plan changes, renewals, and exceptions need dedicated policies
 
-### 11.1. Downgrade không chỉ là đổi `plan_id`
+### 11.1. Downgrades are not just changing `plan_id`
 
-Giả sử gói hiện tại cho 30 ghế, gói đích cho tối đa 10 ghế, trong khi đang có 18 thành viên tính phí. Cần quyết định rõ:
+Suppose the current plan allows 30 seats, the target plan allows at most 10 seats, and there are currently 18 billable members. You must decide explicitly:
 
-- Từ chối cho đến khi usage giảm về mức cho phép.
-- Hoặc lên lịch hạ gói và yêu cầu xử lý phần vượt trước thời điểm có hiệu lực.
-- Hoặc có chế độ hạn chế được thiết kế rõ cho phần vượt; không âm thầm xóa dữ liệu hay chọn ngẫu nhiên thành viên bị mất quyền.
+- Reject until usage drops within allowed limits.
+- Or schedule the downgrade and require resolving excess seats before the effective date.
+- Or provide a well-defined over-limit restriction mode; never silently delete data or randomly strip access from members.
 
-Nếu lên lịch, điều kiện đủ hôm nay không chứng minh đủ ở cuối kỳ. Luồng tăng thành viên và luồng áp dụng downgrade phải phối hợp trên cùng quota hoặc phiên bản. Một lần đếm thành viên không khóa trong lúc luồng khác vẫn thêm người có thể làm điều kiện vượt qua ngay sau khi kiểm tra.
+If scheduled, eligibility today does not prove eligibility at period end. Member-addition flows and downgrade-application flows must coordinate on the same quota or version. An unlocked member count while another flow keeps adding users can breach limits immediately after checking.
 
-Schema operation ở bài tập trung vào tiếp nhận và thực thi thay đổi. Lịch thay đổi cuối kỳ cần bản ghi lịch, thời điểm có hiệu lực, chính sách hủy và kiểm tra lại phù hợp; không giả định các trường minh họa đã bao phủ đủ chức năng đó.
+The operation schema in this lesson focuses on change intake and execution. End-of-period scheduling requires schedule records, effective timestamps, cancellation policies, and appropriate re-checks; do not assume the illustrative fields cover all those capabilities.
 
-### 11.2. Gia hạn và khôi phục khác đăng ký mới
+### 11.2. Renewals and reactivations differ from new signups
 
-`RENEW` của thuê bao legacy có thể dùng quyền tiếp tục theo hợp đồng, trong khi `NEW_SUBSCRIPTION` vào cùng gói bị từ chối. `REACTIVATE` sau hủy có thể giữ lịch sử đã dùng trial và có điều kiện xử lý nợ riêng.
+`RENEW` on a legacy subscription may use contractual continuation rights, whereas `NEW_SUBSCRIPTION` on the same plan is rejected. `REACTIVATE` after cancellation may preserve prior trial usage history and enforce separate debt-settlement rules.
 
-Phải xác định hủy rồi đăng ký lại có được giữ giá cũ không, gói nào còn được khôi phục và ai có quyền cho ngoại lệ. Không đặt lại lịch sử hưởng lợi chỉ vì bản ghi subscription mới có ID khác.
+Define whether canceling and re-subscribing keeps old pricing, which plans remain eligible for reactivation, and who can grant exceptions. Never reset benefit history simply because a new subscription record has a different ID.
 
-### 11.3. Override phải là một đối tượng được kiểm soát
+### 11.3. Overrides must be controlled objects
 
-Tránh một field `force=true` hoặc nhánh `if (isAdmin) return ALLOW`. Nếu cần ngoại lệ cho gói Enterprise, tạo phê duyệt có:
+Avoid a `force=true` field or an `if (isAdmin) return ALLOW` branch. If an exception is needed for an Enterprise plan, create an approval record containing:
 
 ```text
-billing_account + action + plan_revision + phạm vi số ghế/kỳ hạn
-người đề nghị + người phê duyệt + căn cứ
-thời hạn + số lần sử dụng + trạng thái thu hồi
+billing_account + action + plan_revision + seat/term scope
+requester + approver + justification
+expiration + usage limit + revocation status
 ```
 
-Điểm thực thi phải kiểm tra ngoại lệ khớp đúng yêu cầu. Nếu chính sách yêu cầu hai người độc lập, người đề nghị không được tự phê duyệt. Sửa gói, số ghế hoặc account ngoài phạm vi đã duyệt phải cần quyết định mới.
+The enforcement point must verify the exception matches the exact request. If policy requires two independent people, the requester must not self-approve. Changing the plan, seat count, or account outside the approved scope requires a new decision.
 
-Cổng hỗ trợ, migration và job nội bộ cũng cần danh tính dịch vụ, quyền hẹp và audit. Đường gọi “nội bộ” không tự chứng minh yêu cầu có quyền bỏ qua eligibility.
+Support portals, migrations, and internal jobs also require service identities, narrow permissions, and auditing. An "internal" call path does not automatically justify bypassing eligibility.
 
-## 12. Tình huống kiểm thử tấn công logic
+## 12. Business logic attack test scenarios
 
-Chuẩn bị tenant A/B; mỗi tenant có billing account riêng. Trong tenant A có hai chủ thể hưởng lợi, actor chỉ đọc, actor quản trị billing, tài khoản đã dùng trial, tài khoản legacy và hợp đồng có/không có hiệu lực.
+Prepare tenants A and B; each tenant has its own billing account. Inside tenant A, create two benefit subjects, a read-only actor, a billing admin actor, an account that already used a trial, a legacy account, and valid/invalid contracts.
 
-| Tình huống | Kết quả phải quan sát được |
+| Scenario | Observable outcome required |
 | --- | --- |
-| Actor chỉ đọc gọi đăng ký hoặc đổi gói | Từ chối; không tạo nghĩa vụ thanh toán hoặc entitlement |
-| Quản trị account A thay path sang account B ngoài quyền | Không truy cập được; không lộ quyết định hoặc receipt của B |
-| Gọi trực tiếp gói nội bộ không có trong giao diện | Backend từ chối theo đối tượng, hành động và kênh |
-| Chèn `eligible`, `price`, `trialDays`, `approved` | Không làm thay đổi điều kiện hoặc quyền lợi; API minh họa từ chối field ngoài hợp đồng |
-| Dùng quote của account khác hoặc sửa số ghế sau quote | Không áp dụng quote vào yêu cầu không khớp |
-| Dùng quote hết hạn hoặc quyết định cũ sau thu hồi bắt buộc | Không cấp gói dựa trên quyết định không còn được chấp nhận |
-| Chọn revision mới để nhận lại cùng chương trình trial | Bị sổ quyền lợi theo benefit group chặn |
-| Hai request trial đồng thời, cùng hoặc khác key | Tối đa một claim đang giữ/đã tiêu thụ; tối đa một trial được cấp |
-| Hai billing account cùng benefit subject nhận cùng trial | Bị unique theo chủ thể hưởng lợi trong phạm vi chính sách chặn |
-| Hủy trial rồi đăng ký lại | Claim `CONSUMED` vẫn tồn tại; không nhận lại quyền lợi |
-| Tạo lại tài khoản để đổi benefit subject | Luồng nhận diện và liên kết lịch sử phải phù hợp chính sách; không chỉ kiểm tra email mới |
-| Cùng key, cùng payload sau mất phản hồi | Nhận lại biên nhận cũ; không tạo operation mới |
-| Cùng key nhưng đổi gói hoặc số ghế | Xung đột fingerprint; không áp dụng tham số mới |
-| Hai quản trị viên đồng thời nâng và hạ gói | Chỉ một operation chiếm slot; version và kết quả còn nhất quán |
-| Preview ALLOW rồi nguồn dữ kiện quan trọng mất kết nối | Không biến lỗi thành ALLOW hoặc lời từ chối vĩnh viễn sai |
-| Lỗi giữa giữ trial và ghi outbox | Toàn bộ transaction rollback; không còn claim mồ côi của thao tác chưa tiếp nhận |
-| Nhà cung cấp tạo thành công nhưng worker timeout | Retry/đối soát tìm lại hiệu ứng cũ; không tùy ý mở lệnh mới |
-| Webhook trùng hoặc đến sai thứ tự | Không cấp entitlement lần hai hay khôi phục trạng thái đã kết thúc |
-| Thanh toán thành công cho operation không còn được áp dụng | Không tự cấp gói; xử lý bù/đối soát theo chính sách |
-| Hạ gói khi số ghế vượt giới hạn, hoặc thêm ghế đồng thời | Không commit trạng thái vi phạm quy tắc usage của gói đích |
-| Khách hàng mới gọi renew vào gói legacy | Không lợi dụng action để nhận quyền của khách hàng cũ |
-| Nhân viên hỗ trợ dùng override sai account hoặc quá hạn | Bị từ chối và có audit phù hợp |
+| Read-only actor attempts signup or plan change | Rejected; no billing obligation or entitlement created |
+| Account A admin changes path to out-of-scope account B | Access denied; B's decisions or receipts are not leaked |
+| Directly requesting an internal plan absent from UI | Backend rejects based on object, action, and channel |
+| Injecting `eligible`, `price`, `trialDays`, `approved` | Does not alter eligibility or benefits; illustrative API rejects extra fields |
+| Using another account's quote or changing seats after quote | Quote is not applied to mismatched request |
+| Using an expired quote or stale decision after mandatory revocation | Plan is not granted based on a no-longer-valid decision |
+| Picking a new revision to re-claim the same trial program | Blocked by the benefit ledger keyed by benefit group |
+| Two concurrent trial requests, same or different keys | At most one reserved/consumed claim; at most one trial granted |
+| Two billing accounts with the same benefit subject claiming the same trial | Blocked by uniqueness on benefit subject within policy scope |
+| Canceling a trial and re-subscribing | `CONSUMED` claim remains; benefit not granted again |
+| Recreating an account to change benefit subject | Identity resolution and history linking must align with policy; not just checking new email |
+| Same key, same payload after lost response | Returns old receipt; no new operation created |
+| Same key but changed plan or seats | Fingerprint conflict; new parameters not applied |
+| Two administrators concurrently upgrade and downgrade | Only one operation occupies the slot; version and outcome stay consistent |
+| Preview ALLOW then critical fact source disconnects | Never turn errors into ALLOW or false permanent denials |
+| Failure between trial reservation and outbox write | Entire intake transaction rolls back; no orphan claim remains |
+| Provider creates successfully but worker times out | Retry/reconciliation recovers prior effect; never arbitrarily open a new command |
+| Duplicate or out-of-order webhooks | No double entitlement grant or resurrection of terminal states |
+| Payment succeeds for an operation that can no longer be applied | Plan not auto-granted; handled via compensation/reconciliation per policy |
+| Downgrading while seats exceed limit, or adding seats concurrently | Never commit a state violating target plan usage rules |
+| New customer calls renew on a legacy plan | Cannot abuse action to claim legacy customer rights |
+| Support staff uses override on wrong account or past expiration | Rejected and properly audited |
 
-Với kiểm thử đồng thời, dùng hai transaction hoặc client thật và barrier tại điểm tranh chấp. Gửi request tuần tự không chứng minh unique claim, slot hoặc version hoạt động đúng trước race condition.
+For concurrency tests, use two real transactions or clients with a barrier at the contention point. Sequential requests do not prove unique claims, slots, or versioning work under race conditions.
 
-Các kiểm tra sau khi operation ổn định nên đối chiếu:
+Post-stabilization assertions should verify:
 
 ```text
-không có entitlement mới chỉ do operation còn PENDING_EXECUTION
+no new entitlements exist solely because an operation is in PENDING_EXECUTION
 
-mọi operation APPLIED có snapshot quyết định và điều kiện áp dụng hợp lệ
+every APPLIED operation has a valid decision snapshot and application preconditions
 
-mỗi slot chỉ trỏ đến thuê bao và change đúng tenant/account/product family
+each slot points only to a subscription and change matching tenant/account/product family
 
-không có hai claim RESERVED hoặc CONSUMED cho cùng phạm vi quyền lợi
+no two RESERVED or CONSUMED claims exist for the same benefit scope
 
-mọi trial đã cấp có claim CONSUMED và không bị xóa lịch sử khi hủy
+every granted trial has a CONSUMED claim whose history is never deleted on cancellation
 
-một operation tạo tối đa hiệu ứng bên ngoài theo quy tắc được định nghĩa
+an operation creates at most the external side effects defined by rules
 
-mọi receipt replay trỏ lại lệnh ban đầu, không đổi tham số đã chấp nhận
+every replayed receipt points back to the original command without mutating accepted parameters
 ```
 
-Đối chiếu trên snapshot nhất quán hoặc khi các luồng liên quan đã ổn định; đọc các bảng ở những thời điểm khác nhau trong lúc còn ghi có thể tạo nhận định sai.
+Reconcile against a consistent snapshot or once related flows have settled; reading tables at different times during ongoing writes can yield false conclusions.
 
-## 13. Audit, cache và quan sát lạm dụng
+## 13. Audit, caching, and abuse monitoring
 
-Audit nên trả lời được: ai yêu cầu, thay mặt chủ thể nào, chọn gói nào, theo chính sách nào, dựa vào dữ kiện phiên bản nào và hiệu ứng cuối là gì?
+Audits should be able to answer: who requested it, on whose behalf, which plan was chosen, under which policy, based on which fact versions, and what was the final effect?
 
-Các trường hữu ích gồm tenant, actor, billing account, benefit subject, action, plan revision, policy version, decision ID, reason code, quote ID, fact versions, operation ID, subscription ID và liên kết nhà cung cấp. Với override, lưu cả phê duyệt và phạm vi đã sử dụng.
+Useful fields include tenant, actor, billing account, benefit subject, action, plan revision, policy version, decision ID, reason code, quote ID, fact versions, operation ID, subscription ID, and provider reference. For overrides, also store the approval and used scope.
 
-Không ghi bí mật xác thực, dữ liệu thanh toán nhạy cảm hoặc nguyên bản hồ sơ xác minh khi không cần. Phản hồi công khai và audit nội bộ có thể có mức chi tiết khác nhau theo quyền truy cập.
+Never log authentication secrets, sensitive payment data, or raw verification documents unnecessarily. Public responses and internal audits may have different levels of detail based on access rights.
 
-Nếu cache eligibility, khóa cache phải xét đúng chủ thể, hành động, phiên bản gói và các tham số ảnh hưởng quyết định. Một cache theo `planId` có thể đem quyết định của khách hàng A áp cho B. TTL chỉ giới hạn độ cũ; không thay kiểm tra quyền, claim nguyên tử hoặc version tại điểm ghi.
+If eligibility is cached, cache keys must include the exact principal, action, plan revision, and decision-affecting parameters. A cache keyed only by `planId` can apply Customer A's decision to Customer B. TTL only bounds staleness; it never replaces authorization checks, atomic claims, or write-time versioning.
 
-Theo dõi các tín hiệu như:
+Monitor signals such as:
 
-- Thử nhiều plan ID nội bộ hoặc account ID ngoài quyền.
-- Lặp lại trial qua nhiều gói, người quản trị hoặc billing account liên quan.
-- Nhiều xung đột fingerprint hay version trên cùng account.
-- Operation chờ lâu, claim `RESERVED` không có tiến triển hoặc hiệu ứng ngoài chưa đối soát.
-- Entitlement không khớp thuê bao đã áp dụng hoặc thao tác hỗ trợ dùng ngoại lệ bất thường.
+- Repeated attempts with internal plan IDs or out-of-scope account IDs.
+- Repeated trial attempts across multiple plans, administrators, or related billing accounts.
+- Frequent fingerprint or version conflicts on the same account.
+- Long-pending operations, `RESERVED` claims making no progress, or unreconciled external effects.
+- Entitlements mismatched with applied subscriptions, or support staff using overrides unusually often.
 
-Rate limit và phát hiện gian lận giúp giảm tốc độ lạm dụng; chúng không thay ràng buộc ngăn cấp sai ngay từ lần đầu. Job đối soát giúp phát hiện chênh lệch giữa provider, subscription và entitlement, nhưng sửa dữ liệu cần bút toán hoặc chuyển trạng thái có căn cứ, không đặt lại lịch sử trial để “làm sạch”.
+Rate limiting and fraud detection slow down abuse; they do not replace constraints that block invalid grants on the very first attempt. Reconciliation jobs detect drift between providers, subscriptions, and entitlements, but data fixes must use justified ledger entries or state transitions rather than resetting trial history to "clean up."
 
-## 14. Checklist thiết kế
+## 14. Design checklist
 
-- [ ] Quyền actor, chủ thể chịu phí và chủ thể hưởng lợi được phân biệt rõ.
-- [ ] Eligibility được định nghĩa theo action và phiên bản gói, không chỉ theo `planId`.
-- [ ] Các điều kiện có nguồn dữ liệu có thẩm quyền và cách xử lý thiếu dữ kiện.
-- [ ] Backend quyết định giá, kỳ hạn, số ngày trial và quyền lợi trong phạm vi chính sách.
-- [ ] Preview, quote và phê duyệt ràng buộc đúng account, tham số, phiên bản và thời hạn.
-- [ ] Chính sách phân biệt dữ kiện được cam kết với điều kiện phải kiểm tra lại.
-- [ ] Một slot hoặc cơ chế tương đương bảo vệ trạng thái thuê bao trước cạnh tranh.
-- [ ] Quyền lợi một lần có sổ bền vững, phạm vi đúng chủ thể và nhận claim nguyên tử.
-- [ ] Idempotency bảo vệ replay; quy tắc slot và trial vẫn chặn lạm dụng qua key mới.
-- [ ] Tiếp nhận yêu cầu, thanh toán và cấp entitlement là các bước có chuyển trạng thái rõ.
-- [ ] Retry worker và webhook trùng không tạo hiệu ứng lần hai hoặc ghi đè trạng thái mới.
-- [ ] Downgrade, renew, reactivate và ngoại lệ có quy tắc riêng được thực thi trên mọi đường ghi.
-- [ ] Kiểm thử bao phủ đổi ID, bỏ bước, dùng quyết định cũ, race condition và lỗi từng phần.
-- [ ] Audit và đối soát có thể giải thích vì sao mỗi gói đã được áp dụng.
+- [ ] Actor permissions, payer entity, and benefit subject are clearly separated.
+- [ ] Eligibility is defined per action and plan revision, not just `planId`.
+- [ ] Rules specify authoritative data sources and missing-fact handling.
+- [ ] Backend determines price, term, trial days, and entitlements within policy bounds.
+- [ ] Previews, quotes, and approvals bind the exact account, parameters, versions, and expiration.
+- [ ] Policy distinguishes committed facts from conditions that must be re-checked.
+- [ ] A slot or equivalent mechanism protects subscription state against contention.
+- [ ] One-time benefits have a durable ledger, proper principal scoping, and atomic claims.
+- [ ] Idempotency protects replays; slot and trial rules still block abuse across new keys.
+- [ ] Request intake, payment, and entitlement granting are steps with explicit state transitions.
+- [ ] Worker retries and duplicate webhooks never trigger duplicate effects or overwrite newer state.
+- [ ] Downgrades, renewals, reactivations, and exceptions have dedicated rules enforced across all write paths.
+- [ ] Tests cover ID tampering, step skipping, stale decisions, race conditions, and partial failures.
+- [ ] Audits and reconciliation can explain why each plan was applied.
 
-Plan eligibility được bảo vệ khi hệ thống xác minh **đúng chủ thể, đúng hành động, đúng gói và đúng thời điểm**, rồi giữ những điều kiện cần thiết xuyên suốt quá trình tạo hiệu ứng. Một nút đăng ký bị ẩn, một boolean ALLOW hoặc một khoản thanh toán thành công đều cần được đặt trong luồng nghiệp vụ đó.
+Plan eligibility is protected when the system verifies the **right principal, right action, right plan, and right time**, and maintains those necessary conditions throughout side-effect execution. A hidden signup button, an ALLOW boolean, or a successful payment must all sit inside that business workflow.

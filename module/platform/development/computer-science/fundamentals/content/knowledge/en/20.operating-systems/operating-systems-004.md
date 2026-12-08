@@ -1,336 +1,336 @@
-# Lập lịch, chuyển ngữ cảnh và chia sẻ CPU
+# Scheduling, Context Switching, and CPU Sharing
 
-Trên một máy tính, bạn có thể vừa nghe nhạc, gõ mã nguồn, tải tệp qua mạng, vừa để ứng dụng đồng bộ dữ liệu chạy nền. Nếu CPU chỉ có một lõi thực thi, làm sao nhiều công việc vẫn có vẻ tiến triển cùng lúc? Điều gì quyết định tác vụ nào được chạy trước, tác vụ nào phải đợi, và chuyện gì xảy ra khi hệ điều hành tạm ngừng một chương trình để chuyển CPU cho chương trình khác?
+On a computer, you can listen to music, type source code, download files over the network, and run a background data-sync app at the same time. If a CPU has only one execution core, how do multiple tasks still seem to progress simultaneously? What decides which task runs first, which must wait, and what happens when the operating system pauses one program to hand the CPU to another?
 
-Câu trả lời nằm ở **lập lịch CPU** (*CPU scheduling*) và **chuyển ngữ cảnh** (*context switching*). Hệ điều hành quản lý những đơn vị thực thi, chọn ai được sử dụng CPU tại từng thời điểm, lưu trạng thái cần thiết của đơn vị đang bị ngừng rồi khôi phục trạng thái của đơn vị tiếp theo. Trên nhiều lõi, nó còn phân phối các tác vụ để tận dụng năng lực xử lý song song mà không gây chi phí di chuyển và tranh chấp tài nguyên quá lớn.
+The answer lies in **CPU scheduling** and **context switching**. The operating system manages execution units, chooses who gets to use the CPU at each moment, saves necessary state for the paused unit, and restores state for the next one. Across multiple cores, it also distributes tasks to harness parallel capacity without causing excessive migration and resource contention costs.
 
-Lập lịch không chỉ là “chia CPU thật đều”. Một ứng dụng tương tác cần phản hồi nhanh; tác vụ tính toán dài muốn thông lượng; hệ thống thời gian thực quan tâm đến **hạn chót**; tác vụ đang chờ ổ đĩa hoặc mạng cần được đánh thức khi dữ liệu sẵn sàng. Các mục tiêu có thể xung đột, nên mọi chính sách đều có **đánh đổi**.
+Scheduling is not merely "dividing the CPU evenly." An interactive application needs quick responsiveness; a long compute job wants throughput; a real-time system cares about **deadlines**; tasks waiting on disk or network must wake up when data is ready. Goals conflict, so every policy involves **tradeoffs**.
 
-Bài thuộc chương **Hệ điều hành** của module **COMPUTER_SCIENCE_FUNDAMENTALS**. Kiến thức được nối với mô hình chương trình, trạng thái, thuật toán, hàng đợi, độ phức tạp, quản lý bộ nhớ, thiết bị I/O, mạng và cơ sở dữ liệu để giải thích hành vi quan sát được của một hệ thống thực.
+This lesson belongs to the **Operating Systems** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** module. Its concepts connect to program models, states, algorithms, queues, complexity, memory management, I/O devices, networking, and databases to explain the observable behavior of a real system.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **chương trình**, **tiến trình**, **luồng** và **đơn vị được lập lịch**.
-2. Mô tả các trạng thái **running, ready, blocked/waiting, terminated** và nguyên nhân chuyển trạng thái.
-3. Giải thích sự khác nhau giữa **đa nhiệm hợp tác** và **đa nhiệm có quyền thu hồi CPU** (*preemptive multitasking*).
-4. Mô tả **scheduler, dispatcher, run queue, quantum, timer interrupt** và vai trò của kernel.
-5. Nêu những gì cần lưu/khôi phục trong một lần chuyển ngữ cảnh và tại sao việc này có chi phí.
-6. Tính **waiting time, turnaround time, response time**, nhận biết **throughput** và **CPU utilization** với giả định rõ.
-7. Lần vết và so sánh **FCFS, SJF, SRTF, Round Robin, priority scheduling** bằng biểu đồ Gantt.
-8. Giải thích **starvation, aging, fairness, convoy effect, priority inversion**, cùng các đánh đổi của MLFQ.
-9. Phân biệt **concurrency** và **parallelism**, làm rõ tác động của I/O, đa lõi, affinity, cache và NUMA.
-10. Liên hệ lập lịch với **độ trễ API, xử lý nền, deadline, container quota, đồng bộ** và những phương pháp quan sát hiệu năng.
-11. Viết một mô phỏng nhỏ để kiểm tra cách lập lịch mà **không nhầm mô phỏng với scheduler thực của hệ điều hành**.
+1. Distinguish **programs**, **processes**, **threads**, and **schedulable units**.
+2. Describe **running, ready, blocked/waiting, and terminated** states and transition causes.
+3. Explain the difference between **cooperative multitasking** and **preemptive multitasking**.
+4. Describe the **scheduler, dispatcher, run queue, quantum, timer interrupts**, and the kernel's role.
+5. List what is saved/restored during a context switch and why it carries cost.
+6. Compute **waiting time, turnaround time, and response time**, and identify **throughput** and **CPU utilization** under explicit assumptions.
+7. Trace and compare **FCFS, SJF, SRTF, Round Robin, and priority scheduling** using Gantt charts.
+8. Explain **starvation, aging, fairness, convoy effect, priority inversion**, along with MLFQ tradeoffs.
+9. Distinguish **concurrency** from **parallelism**, and clarify the impact of I/O, multiple cores, affinity, caches, and NUMA.
+10. Connect scheduling to **API latency, background jobs, deadlines, container quotas, synchronization**, and performance observation methods.
+11. Write a small simulation to test scheduling policies without **confusing a simulation with a real OS scheduler**.
 
-## 1. Chương trình, tiến trình, luồng: cái gì thực sự dùng CPU?
+## 1. Program, Process, Thread: What Actually Uses the CPU?
 
-Một **chương trình** (*program*) là mã và dữ liệu mô tả công việc, thường được lưu trong tệp hay một biểu diễn phần mềm. **Tiến trình** (*process*) là một thực thể thực thi được hệ điều hành quản lý, có những tài nguyên và trạng thái như không gian địa chỉ, các handle tệp, thông tin bảo mật và một hoặc nhiều luồng.
+A **program** is code and data describing work, typically stored as a file or software artifact. A **process** is an execution entity managed by the operating system, owning resources and state such as an address space, file handles, security attributes, and one or more threads.
 
-**Luồng** (*thread*) là một luồng điều khiển có thể thực thi instruction: nó có trạng thái thanh ghi, vị trí instruction và ngăn xếp thực thi của mình theo mô hình hệ thống.
+A **thread** is an execution control flow capable of executing instructions: it maintains its register state, instruction pointer, and execution stack according to the system model.
 
-| Đối tượng | Nội dung đặc trưng | Vai trò đối với lịch CPU |
+| Object | Typical Contents | Role in CPU Scheduling |
 | --- | --- | --- |
-| **Tệp chương trình** | Mã máy/bytecode, metadata và dữ liệu | Không tự “chiếm CPU” khi chỉ nằm trên đĩa |
-| **Tiến trình** | Không gian địa chỉ, tài nguyên, thông tin quản lý | Ranh giới tài nguyên/bảo vệ thường gặp |
-| **Luồng kernel** | Trạng thái thực thi, stack và thông tin lập lịch | Thường là đơn vị được scheduler OS lựa chọn |
-| **Coroutine/user-space task** | Trạng thái tác vụ do runtime/thư viện quản lý | Có thể chạy trên một hoặc nhiều luồng OS; không nhất thiết được kernel lập lịch riêng |
-| **Lõi CPU/hardware thread** | Khả năng thực thi instruction của phần cứng | Tài nguyên mà các đơn vị thực thi cạnh tranh sử dụng |
+| **Program file** | Machine code/bytecode, metadata, and data | Does not consume CPU while simply sitting on disk |
+| **Process** | Address space, resources, management info | Common boundary for resources and protection |
+| **Kernel thread** | Execution state, stack, scheduling metadata | Typically the unit selected by the OS scheduler |
+| **Coroutine / user-space task** | Task state managed by runtime/library | Runs atop one or more OS threads; not necessarily scheduled individually by the kernel |
+| **CPU core / hardware thread** | Hardware instruction-execution capacity | Physical resource that execution units compete to use |
 
-Trong nhiều hệ điều hành hiện đại, scheduler lựa chọn **luồng hoặc tác vụ cấp kernel**, chứ không đơn thuần chọn “toàn bộ tiến trình” như một khối duy nhất. Một tiến trình có thể có nhiều luồng và một số luồng có thể chạy song song trên các lõi khác nhau.
+In many modern operating systems, the scheduler selects **kernel-level threads or tasks**, rather than simply picking "an entire process" as one monolithic block. One process can contain many threads, and several threads can run in parallel across different cores.
 
-### 1.1. Một tiến trình có nhiều luồng
+### 1.1. One Process with Multiple Threads
 
-Ví dụ một ứng dụng xử lý ảnh:
+Consider an image-editing application:
 
 ~~~text
 Process: image-editor
     |
-    +-- Thread A: nhận thao tác UI
-    +-- Thread B: giải mã ảnh
-    +-- Thread C: thực hiện phép lọc
-    +-- Thread D: ghi dữ liệu ra đĩa
+    +-- Thread A: handle UI input
+    +-- Thread B: decode image
+    +-- Thread C: apply filter
+    +-- Thread D: write data to disk
 ~~~
 
-Các luồng có thể chia sẻ nhiều dữ liệu trong không gian địa chỉ của tiến trình, nhưng **mỗi luồng có ngữ cảnh thực thi riêng**. Sự chia sẻ này tiện lợi nhưng đòi hỏi đồng bộ khi cùng sửa dữ liệu.
+Threads can share data inside the process address space, yet **each thread has its own execution context**. Sharing is convenient, but demands synchronization when mutating shared state.
 
-### 1.2. Không phải mọi luồng phần mềm đều chạy song song
+### 1.2. Not All Software Threads Run in Parallel
 
-Nếu chỉ có một lõi logic đang được phép chạy chúng, các luồng được **xen kẽ thời gian**, không có nghĩa hai instruction từ hai luồng đang đồng thời chạy trên hai lõi vật lý. Nếu có nhiều lõi/hardware thread, hệ điều hành có thể cho nhiều luồng tiến triển đồng thời theo năng lực và trạng thái tài nguyên.
+If only one logical core is permitted to run them, threads are **time-interleaved**, meaning two instructions from two threads are not executing simultaneously on two physical cores. When multiple cores/hardware threads are available, the OS can advance multiple threads concurrently according to capacity and resource states.
 
-**Đừng đồng nhất** số luồng đã tạo với số luồng đang thực sự sử dụng CPU đúng lúc ấy.
+**Never equate** the number of spawned threads with the number of threads actively executing on CPUs at a given moment.
 
-## 2. Vì sao cần lập lịch CPU?
+## 2. Why Is CPU Scheduling Needed?
 
-Một lõi có khả năng thực thi hữu hạn. Nhiều tác vụ cùng muốn sử dụng lõi đó, trong khi:
+A core has finite execution capacity. Many tasks want that core at the same time, while:
 
-- Tác vụ A đang **tính toán**.
-- Tác vụ B chờ người dùng **nhấn phím**.
-- Tác vụ C chờ **dữ liệu mạng**.
-- Tác vụ D vừa được đánh thức vì **ổ đĩa hoàn tất I/O**.
-- Tác vụ E cần chạy trước **deadline**.
+- Task A is **computing**.
+- Task B waits for a user **keystroke**.
+- Task C waits for **network data**.
+- Task D just woke up because **disk I/O finished**.
+- Task E must run before a **deadline**.
 
-Không nên để lõi CPU ngồi rảnh chỉ vì tác vụ B đang chờ bàn phím. Hệ điều hành phải chọn một tác vụ **sẵn sàng chạy** khác.
+The CPU core should not sit idle merely because Task B is waiting on a keyboard. The operating system must select another **runnable** task.
 
-### 2.1. Khái niệm chia sẻ CPU theo thời gian
+### 2.1. Time-Sharing the CPU
 
-Giả sử một lõi, ba tác vụ A/B/C, mỗi ô thời gian dưới đây là một khoảng có thể do chính sách tạo ra:
+Suppose one core, three tasks A, B, and C, each slot below representing an interval produced by a scheduling policy:
 
 ~~~text
-Thời gian:  0    1    2    3    4    5    6
+Time:       0    1    2    3    4    5    6
 CPU:        | A  | B  | C  | A  | B  | A  |
 ~~~
 
-Tại từng đoạn có **một** tác vụ dùng lõi; nhưng trong toàn khoảng cả ba đều có thể tiến triển. Người dùng có thể có cảm giác “cùng chạy” nếu hệ điều hành chuyển đủ thường xuyên và các tác vụ đáp ứng kịp thời.
+At any given slice **one** task holds the core; across the whole window all three make progress. Users perceive "running together" if the OS switches frequently enough and tasks respond promptly.
 
-### 2.2. Concurrency khác parallelism
+### 2.2. Concurrency Differs from Parallelism
 
-**Concurrency** là quản lý nhiều công việc cùng đang tiến triển về mặt hệ thống, có thể luân phiên và tương tác khi một việc chờ. **Parallelism** là thực thi công việc đồng thời trên nhiều đơn vị xử lý.
+**Concurrency** means managing multiple tasks making progress together at the system level, interleaving and coordinating when one waits. **Parallelism** means executing operations genuinely simultaneously across multiple processing units.
 
 ~~~text
-Một lõi:
+One core:
     A A | B B | A | C C
-    (xen kẽ, không đồng thời trên hai lõi)
+    (interleaved, not simultaneous on two cores)
 
-Hai lõi:
+Two cores:
 Core 0: A A A A
 Core 1: B B B B
-    (A và B có thể thực thi song song)
+    (A and B can execute in parallel)
 ~~~
 
-Trên CPU có **SMT/hardware multithreading**, hai hardware thread có thể chia sẻ nhiều tài nguyên vật lý trong một lõi. Vì vậy “hai CPU logic” không đồng nghĩa hai lõi vật lý độc lập với hiệu năng gấp đôi.
+On CPUs with **SMT / hardware multithreading**, two hardware threads share significant physical execution resources inside one core. Thus "two logical CPUs" does not equal two independent physical cores with double the throughput.
 
-## 3. Các trạng thái thực thi của một tác vụ
+## 3. Task Execution States
 
-Mô hình học thuật cơ bản có bốn trạng thái:
+A foundational textbook model has four states:
 
-- **Ready**: có thể thực thi nhưng chưa được cấp CPU.
-- **Running**: đang sử dụng CPU.
-- **Blocked/Waiting**: chưa thể tiếp tục tới khi sự kiện/điều kiện nào đó xảy ra.
-- **Terminated**: đã hoàn tất hoặc bị kết thúc.
+- **Ready**: eligible to execute, waiting to be assigned a CPU.
+- **Running**: actively executing on a CPU.
+- **Blocked/Waiting**: unable to proceed until some event/condition occurs.
+- **Terminated**: finished or killed.
 
-Có thể thêm **New**, **Suspended** hoặc những trạng thái chuyên biệt tùy hệ điều hành.
+OSes may add **New**, **Suspended**, or specialized sub-states.
 
 ~~~mermaid
 flowchart LR
     N["New"] --> R["Ready"]
     R -->|"Dispatch"| U["Running"]
-    U -->|"Hết quantum / bị thu hồi"| R
-    U -->|"Chờ I/O, lock, event"| W["Blocked"]
-    W -->|"Sự kiện hoàn tất"| R
-    U -->|"Hoàn tất / exit"| T["Terminated"]
+    U -->|"Quantum expired / preempted"| R
+    U -->|"Wait for I/O, lock, event"| W["Blocked"]
+    W -->|"Event completed"| R
+    U -->|"Finished / exit"| T["Terminated"]
 ~~~
 
-Sơ đồ biểu diễn **trạng thái khái niệm**, không phải tên trạng thái nguyên văn của mọi kernel.
+This diagram shows **conceptual states**, not verbatim state names in every kernel.
 
-### 3.1. Ready không phải blocked
+### 3.1. Ready Is Not Blocked
 
-Một luồng **ready** có đủ điều kiện chạy nhưng phải **đợi CPU**; nó cạnh tranh trong run queue hay cấu trúc tương đương.
+A **ready** thread has everything it needs to execute except a CPU; it competes inside a run queue or equivalent structure.
 
-Một luồng **blocked** đang đợi sự kiện, chẳng hạn dữ liệu socket, kết quả ổ đĩa hoặc mutex; cấp CPU ngay **không làm nó tự có dữ liệu**. Hệ điều hành thường không chọn nó để chạy cho tới khi điều kiện chờ được thỏa hoặc tác vụ được đánh thức vì lý do khác.
+A **blocked** thread awaits an external condition—socket bytes, disk completion, or a mutex; giving it a CPU immediately **does not magically produce that data**. The OS normally skips it until the awaited condition is satisfied or another wakeup triggers.
 
-### 3.2. Một ví dụ I/O
+### 3.2. An I/O Example
 
 ~~~text
-t = 0: Process A đang chạy, gọi read() khi chưa có dữ liệu
-t = 1: A bị blocked, scheduler chọn B
-t = 5: Thiết bị/kết nối báo dữ liệu sẵn sàng, A được wakeup
-t = 5: A chuyển sang ready, KHÔNG mặc nhiên running ngay
-t = 7: Scheduler chọn A, A tiếp tục xử lý kết quả read()
+t = 0: Process A is running, calls read() when no data is ready
+t = 1: A becomes blocked, scheduler picks B
+t = 5: Device/connection signals data ready, A wakes up
+t = 5: A moves to ready, NOT automatically running immediately
+t = 7: Scheduler picks A, A resumes processing read() result
 ~~~
 
-Việc A được đánh thức ở t=5 **không bảo đảm nó lập tức chạy ở t=5**, vì còn chính sách lập lịch, mức ưu tiên, các tác vụ khác và số lõi có sẵn.
+Waking A at `t=5` **does not guarantee it runs instantly at `t=5`**, because scheduling policy, priorities, competing tasks, and available cores still apply.
 
-### 3.3. Chuyển trạng thái có thể do nhiều nguyên nhân
+### 3.3. Transitions Have Multiple Causes
 
-- **Running → Ready**: quantum hết, tác vụ ưu tiên cao hơn xuất hiện, hoặc một chính sách thu hồi CPU khác.
-- **Running → Blocked**: chờ điều kiện, tệp, mạng, khóa.
-- **Blocked → Ready**: điều kiện chờ được thỏa, timeout hoặc tín hiệu theo quy tắc.
-- **Running → Terminated**: kết thúc bình thường hoặc bị hủy.
+- **Running → Ready**: quantum expired, higher-priority task arrived, or another preemption rule.
+- **Running → Blocked**: waiting on condition, file, network, lock.
+- **Blocked → Ready**: awaited condition met, timeout, or signal per rules.
+- **Running → Terminated**: normal exit or termination.
 
-Một chương trình cũng có thể **tự nhường CPU** (*yield*) thay vì chờ bị thu hồi.
+A program can also **voluntarily yield the CPU** rather than waiting to be preempted.
 
-## 4. Scheduler, dispatcher và run queue
+## 4. Scheduler, Dispatcher, and Run Queue
 
-Ba khái niệm cần phân biệt:
+Three distinct concepts:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| **Scheduler** | Quyết định tác vụ ready nào có quyền sử dụng CPU theo chính sách |
-| **Dispatcher** | Thực hiện công việc chuyển quyền thực thi cho tác vụ đã được chọn |
-| **Run queue** | Cấu trúc quản lý những tác vụ đủ điều kiện chạy theo cách của scheduler |
+| **Scheduler** | Decides which ready task receives the CPU according to policy |
+| **Dispatcher** | Performs the mechanics of switching execution to the chosen task |
+| **Run queue** | Structure tracking tasks eligible to run per the scheduler's design |
 
-Một hệ điều hành có thể có **nhiều lớp/chính sách lập lịch** hoặc nhiều hàng đợi cho các lõi; không phải lúc nào cũng tồn tại một queue FIFO duy nhất cho toàn máy.
+An operating system may maintain **multiple scheduling classes/policies** or per-core queues; there is not always one single machine-wide FIFO queue.
 
-### 4.1. Vì sao không chọn ngẫu nhiên?
+### 4.1. Why Not Pick at Random?
 
-Nếu chọn ngẫu nhiên, tác vụ tương tác có thể chờ quá lâu trong khi chương trình chạy nền nhận nhiều lượt CPU. Một thuật toán lập lịch cần phản ánh mục tiêu:
+Random selection could starve interactive tasks while background jobs hog CPU turns. A scheduling algorithm reflects system objectives:
 
-- **Đáp ứng nhanh** cho thao tác người dùng.
-- **Thông lượng tốt** cho công việc batch.
-- **Fairness** khi nhiều tác vụ cùng tranh CPU.
-- **Giới hạn deadline** khi được yêu cầu và có khả năng bảo đảm.
-- **Tài nguyên và ưu tiên** theo quy định của hệ thống.
+- **Fast responsiveness** for interactive work.
+- **High throughput** for batch jobs.
+- **Fairness** when tasks compete for CPU.
+- **Deadline guarantees** when required and feasible.
+- **Resource limits and priorities** per system policy.
 
-### 4.2. Scheduler phải đủ nhẹ
+### 4.2. The Scheduler Must Be Lightweight
 
-Mỗi lần cần chọn tác vụ, hệ điều hành cũng tiêu tốn CPU để cập nhật queue, cân nhắc độ ưu tiên và chuyển thực thi. Một scheduler lý tưởng về toán học nhưng tốn quá nhiều thời gian quyết định sẽ **làm giảm thời gian còn lại cho công việc hữu ích**.
+Every time it picks a task, the OS spends CPU cycles updating queues, evaluating priorities, and switching execution. A mathematically optimal scheduler that burns excessive decision time **steals CPU away from useful work**.
 
-Vì vậy hiệu quả của dữ liệu cấu trúc run queue, ví dụ hàng đợi, heap ưu tiên, cây cân bằng hoặc cấu trúc chuyên dụng, cũng là một phần của thiết kế OS.
+Therefore run-queue data structures—queues, priority heaps, balanced trees, or specialized bitmaps—are central to OS design.
 
-## 5. Đa nhiệm hợp tác và đa nhiệm có quyền thu hồi
+## 5. Cooperative vs. Preemptive Multitasking
 
-### 5.1. Cooperative scheduling
+### 5.1. Cooperative Scheduling
 
-Trong mô hình **hợp tác** (*cooperative*), tác vụ thường giữ quyền chạy cho tới khi **tự nhường**, chờ I/O hoặc hoàn tất.
+Under **cooperative** scheduling, a task keeps the CPU until it **voluntarily yields**, blocks on I/O, or finishes.
 
-Ưu điểm có thể có:
+Potential advantages:
 
-- Ít điểm chuyển thực thi bất ngờ trong một mô hình đơn giản.
-- Có thể giảm overhead ở những hệ được kiểm soát chặt.
+- Fewer unexpected preemption points in a simple runtime model.
+- Lower switching overhead in tightly controlled environments.
 
-Nhược điểm:
+Disadvantages:
 
-- Nếu một tác vụ không yield và chạy vòng lặp dài, các tác vụ khác có thể **không tiến triển**.
-- Khó đảm bảo đáp ứng khi chạy code không tin cậy hoặc nhiều chương trình độc lập.
+- If one task fails to yield and runs a long loop, other tasks can **stop making progress**.
+- Hard to guarantee responsiveness when running untrusted code or independent programs.
 
-### 5.2. Preemptive scheduling
+### 5.2. Preemptive Scheduling
 
-Trong mô hình **có quyền thu hồi CPU** (*preemptive*), hệ điều hành có cơ chế tạm ngừng một tác vụ ngay cả khi nó không chủ động yield, nhằm cho tác vụ khác sử dụng CPU.
+Under **preemptive** scheduling, the OS can forcibly pause a running task even without an explicit yield, handing the CPU to another task.
 
-Một nguồn thường gặp là **timer interrupt**, nhưng tác vụ có thể bị thu hồi vì nhiều sự kiện và chính sách khác. Kernel phải đảm bảo việc chuyển diễn ra tại những điểm an toàn theo cơ chế đồng bộ của nó.
+A common trigger is a **timer interrupt**, though preemption can arise from wakeups and priority rules too. The kernel ensures transitions occur at safe points under its internal synchronization model.
 
-### 5.3. Time slice/quantum
+### 5.3. Time Slice / Quantum
 
-**Time quantum** là một khoảng CPU mà một chính sách như Round Robin thường cho tác vụ sử dụng trước khi xét chuyển lượt.
+A **time quantum** is the CPU interval a policy like Round Robin allocates to a task before considering switching turns.
 
-Ví dụ:
+Example:
 
 ~~~text
 Quantum q = 2 ms
-A chạy tối đa một lượt q nếu không block hoặc hoàn tất sớm
-Sau lượt: tác vụ chưa xong có thể được đưa về hàng đợi ready
+A runs up to one turn q unless it blocks or finishes early
+After the turn: if unfinished, A can return to the ready queue
 ~~~
 
-Không nên suy rằng **mọi** scheduler thực cấp cho mọi tiến trình đúng 2 ms hoặc mọi timer interrupt đều dẫn tới context switch. Quantum là tham số của **mô hình chính sách cụ thể**, không phải chu kỳ thực thi chung của CPU.
+Never assume **every** real scheduler gives every process exactly 2 ms or that every timer interrupt triggers a context switch. A quantum is a parameter of a **specific policy model**, not a universal CPU execution tick.
 
-## 6. Chuyển ngữ cảnh (*context switch*) thực sự là gì?
+## 6. What Is a Context Switch Actually?
 
-Chuyển ngữ cảnh là quá trình hệ thống chuyển khả năng thực thi từ một tác vụ/luồng sang tác vụ khác, bảo toàn đủ **trạng thái kiến trúc và quản lý** để tác vụ cũ có thể tiếp tục đúng từ nơi nó bị dừng.
+A context switch transfers execution from one task/thread to another while preserving enough **architectural and management state** so the paused task resumes cleanly right where it stopped.
 
-Những thành phần có thể cần lưu/khôi phục:
+Components that may be saved/restored include:
 
-- **Program counter/instruction pointer**.
-- **Stack pointer** và những thanh ghi tổng quát.
-- **Thanh ghi trạng thái** theo cơ chế CPU, trạng thái floating-point/SIMD khi cần.
-- Thông tin scheduler, trạng thái thread/kernel stack.
-- **Địa chỉ không gian nhớ/MMU context** nếu chuyển sang tiến trình dùng không gian địa chỉ khác.
-- Một số trạng thái an ninh hoặc bộ xử lý chuyên dụng tùy kiến trúc.
+- **Program counter / instruction pointer**.
+- **Stack pointer** and general-purpose registers.
+- **Status/flags registers** per CPU architecture, plus floating-point/SIMD state when needed.
+- Scheduler metadata, thread state, and kernel stack.
+- **Address space / MMU context** if switching to a process with a different address space.
+- Architecture-specific security or coprocessor state.
 
-### 6.1. Sơ đồ chuyển giữa hai luồng
+### 6.1. Switching Between Two Threads
 
 ~~~mermaid
 flowchart TB
-    A["Luồng A đang thực thi"] --> S["Kernel lưu trạng thái cần giữ của A"]
-    S --> Q["Cập nhật trạng thái A và run queue"]
-    Q --> D["Scheduler chọn luồng B"]
-    D --> R["Khôi phục ngữ cảnh B"]
-    R --> B["B tiếp tục tại instruction đã lưu"]
+    A["Thread A executing"] --> S["Kernel saves A's required state"]
+    S --> Q["Update A's state and run queue"]
+    Q --> D["Scheduler selects Thread B"]
+    D --> R["Restore B's context"]
+    R --> B["B resumes at saved instruction"]
 ~~~
 
-**Chú ý:** đây là sơ đồ logic. Trình tự thực hiện bên trong kernel, việc gọi scheduler hay mã switch thực tế khác giữa OS/kiến trúc.
+**Note:** this is a logical flow. Internal kernel sequences, scheduler invocation points, and switch assembly vary across OSes and CPU architectures.
 
-### 6.2. Chuyển ngữ cảnh không phải sao chép toàn bộ RAM
+### 6.2. Context Switching Does Not Copy All RAM
 
-Một lần switch **không thông thường sao chép tất cả trang nhớ của tiến trình A sang nơi khác rồi sao chép trang của B trở lại**. Bộ nhớ của mỗi tiến trình vẫn được quản lý bởi OS; CPU chỉ cần thay đổi trạng thái thích hợp để **tham chiếu đúng không gian địa chỉ** khi cần.
+Switching **does not normally copy all memory pages of Process A out and copy Process B's pages in**. Each process's memory remains managed in place by the OS; the CPU simply updates relevant control state to **reference the right address space** when needed.
 
-Việc thay không gian địa chỉ có thể ảnh hưởng **TLB** hoặc bộ nhớ cache, nhưng tính chất đó còn phụ thuộc phần cứng và tối ưu. Không phải mọi lần chuyển luồng đều cần flush toàn bộ TLB.
+Changing address spaces can affect the **TLB** and CPU caches, depending on hardware features and optimizations such as ASIDs/PCIDs. Not every switch flushes the entire TLB.
 
-### 6.3. Stack của các luồng
+### 6.3. Thread Stacks
 
-Mỗi luồng thường có **stack riêng** để lưu trạng thái lời gọi của mình. Khi CPU chuyển sang luồng khác, nó khôi phục stack pointer phù hợp; stack cũ **không bị xóa chỉ vì luồng đang tạm dừng**.
+Each thread typically owns a **private stack** storing call frames. When switching to another thread, the CPU switches the stack pointer; the old stack **is not erased merely because the thread paused**.
 
-Vì thế một hàm đang chạy dở có thể được tiếp tục sau nhiều lần preemption với biến cục bộ, địa chỉ trả về và trạng thái điều khiển vẫn được bảo toàn theo ngôn ngữ/ABI.
+Hence an interrupted function resumes cleanly after arbitrary preemptions with local variables, return addresses, and control flow preserved per language/ABI rules.
 
-## 7. Interrupt, syscall, đổi chế độ và context switch không đồng nghĩa
+## 7. Interrupts, Syscalls, Mode Switches, and Context Switches Are Not Synonyms
 
-Các cơ chế sau liên quan nhưng khác nhau:
+These mechanisms interact yet remain distinct:
 
-| Sự kiện | Bản chất | Có chắc đổi sang tác vụ khác? |
+| Event | Nature | Guaranteed Switch to Another Task? |
 | --- | --- | --- |
-| **Timer interrupt** | Phần cứng báo sự kiện thời gian | **Không**; kernel có thể cho tác vụ cũ chạy tiếp |
-| **System call** | Tác vụ yêu cầu dịch vụ kernel | **Không**; syscall có thể trả về cùng tác vụ |
-| **Page fault** | Điều kiện liên quan ánh xạ/quyền bộ nhớ | **Không**; có thể xử lý rồi tiếp tục hoặc phát lỗi |
-| **Yield** | Tác vụ chủ động nhường | Không nhất thiết; có thể được chọn lại |
-| **Task/context switch** | CPU đổi đơn vị thực thi đang dùng | **Có** theo định nghĩa switch sang tác vụ khác |
-| **User ↔ kernel mode** | Đổi mức đặc quyền thực thi | Không nhất thiết đổi tác vụ |
+| **Timer interrupt** | Hardware signals a timing tick | **No**; kernel may resume the same task |
+| **System call** | Task requests a kernel service | **No**; syscall may return to the same task |
+| **Page fault** | Memory mapping/permission event | **No**; may resolve and resume or error |
+| **Yield** | Task voluntarily gives up CPU | Not guaranteed; same task might be re-picked |
+| **Task/context switch** | CPU swaps active execution unit | **Yes**, by definition switching to another task |
+| **User ↔ kernel mode** | Changing CPU privilege level | Does not necessarily switch tasks |
 
-### 7.1. Một ví dụ syscall không gây switch
+### 7.1. Syscall Without a Task Switch
 
 ~~~text
-Thread A ở user mode
-    -> thực hiện syscall ngắn
-    -> kernel xử lý và trả kết quả
-    -> Thread A tiếp tục user mode
+Thread A in user mode
+    -> invokes short syscall
+    -> kernel handles and returns result
+    -> Thread A continues in user mode
 ~~~
 
-Trong đường đi này, **mức đặc quyền thay đổi** nhưng kernel không cần chọn luồng B để thay A.
+Here **privilege level changes**, yet the kernel never switches away from Thread A to Thread B.
 
-### 7.2. Một ví dụ syscall gây block
+### 7.2. Syscall That Blocks
 
 ~~~text
-Thread A gọi read() trên nguồn chưa có dữ liệu
-    -> kernel đưa A vào trạng thái chờ
-    -> scheduler chọn B đang ready
-    -> B sử dụng CPU
+Thread A calls read() on an empty source
+    -> kernel marks A waiting
+    -> scheduler selects ready Thread B
+    -> B runs on CPU
 ~~~
 
-Ở đây có thể có **context switch** vì A không tiếp tục được.
+Here a **context switch** occurs because A cannot proceed.
 
-### 7.3. Chuyển luồng trong cùng tiến trình và chuyển tiến trình
+### 7.3. Same-Process vs. Cross-Process Thread Switching
 
-Hai luồng cùng tiến trình thường dùng chung không gian địa chỉ; đổi giữa chúng **không nhất thiết** phải đổi toàn bộ thông tin bảng trang. Hai luồng thuộc hai tiến trình có không gian địa chỉ riêng có thể cần đổi context bộ nhớ.
+Two threads in the same process share an address space, so switching between them **need not swap full page-table contexts**. Two threads in separate processes may require an address-space context change.
 
-Tuy nhiên **không thể kết luận chính xác chi phí** nếu không biết OS, ISA, cache/TLB, mức độ chia sẻ dữ liệu và tải máy thực tế.
+Still, **never state fixed cost ratios** without knowing the OS, ISA, cache/TLB behavior, sharing patterns, and live load.
 
-## 8. Chi phí của context switching
+## 8. The Cost of Context Switching
 
-Chuyển ngữ cảnh cung cấp **tính công bằng/khả năng đáp ứng** nhưng tiêu tốn tài nguyên:
+Context switching delivers **fairness and responsiveness**, yet spends resources:
 
-1. Kernel thực hiện xử lý timer/trap nếu cần.
-2. Scheduler cập nhật cấu trúc quản lý và chọn luồng tiếp theo.
-3. Lưu/khôi phục register và những trạng thái liên quan.
-4. Có thể làm mất lợi thế của dữ liệu/instruction đang nóng trong cache.
-5. Có thể gây ảnh hưởng TLB, branch predictor hoặc tính cục bộ.
+1. Kernel handles timer/trap entry if applicable.
+2. Scheduler updates queues and picks the next thread.
+3. Saving/restoring CPU registers and related state.
+4. Possible eviction/cooling of hot cache lines and instructions.
+5. Potential TLB, branch predictor, and locality penalties.
 
-### 8.1. Overhead trực tiếp và gián tiếp
+### 8.1. Direct vs. Indirect Overhead
 
-- **Trực tiếp**: instruction của kernel dùng để quản lý switch.
-- **Gián tiếp**: cache miss và khôi phục working set sau khi chuyển.
+- **Direct**: kernel instructions spent saving/restoring and scheduling.
+- **Indirect**: cache misses and working-set warm-up after switching.
 
-Overhead không phải một **hằng số cố định chung** cho mọi CPU hoặc mọi lần switch. Đo trong benchmark cụ thể mới có ý nghĩa thực tế.
+Overhead is not a **universal constant** across CPUs or switches. Only measurements in specific benchmarks reflect real cost.
 
-### 8.2. Quantum quá nhỏ hay quá lớn
+### 8.2. Quantum Too Small vs. Too Large
 
-| Quantum | Lợi ích tiềm năng | Rủi ro |
+| Quantum | Potential Benefit | Risk |
 | --- | --- | --- |
-| **Rất nhỏ** | Các tác vụ chờ CPU ít lâu hơn trong RR lý tưởng | Nhiều lần switch, overhead cao |
-| **Rất lớn** | Ít switch, tận dụng cache thuận lợi hơn | Tác vụ tương tác có thể đợi lâu |
-| **Vừa phải** | Cân bằng đáp ứng và overhead | Vẫn phụ thuộc workload, ưu tiên và chính sách |
+| **Very small** | Ready tasks wait less in ideal RR | Frequent switches, high overhead |
+| **Very large** | Fewer switches, better cache warmth | Interactive tasks wait longer |
+| **Balanced** | Balances responsiveness and overhead | Still depends on workload, priorities, and policy |
 
-Nếu q = 1 ms nhưng một lần switch và hệ quả trực tiếp/gián tiếp đáng kể, phần trăm thời gian tiêu cho việc quản lý có thể tăng. Nhưng không nên dùng một con số overhead giả định để kết luận quantum chuẩn cho toàn bộ OS.
+If `q = 1 ms` while each switch plus cache refill costs meaningfully, management overhead steals significant CPU share. Yet never derive a "universal OS quantum" from assumed numbers.
 
-## 9. Các thước đo khi đánh giá thuật toán lập lịch
+## 9. Metrics for Evaluating Scheduling Algorithms
 
-Xét một **mô hình CPU đơn**, không có I/O và không tính chi phí chuyển ngữ cảnh, với các đại lượng cho tiến trình i:
+Consider a **single-CPU model** with no I/O and zero context-switch overhead, with per-process metrics for process \(i\):
 
-- \(a_i\): **arrival time** — thời điểm tiến trình đến hàng đợi ready.
-- \(b_i\): **CPU burst** — tổng thời gian cần CPU.
-- \(s_i\): **first start time** — thời điểm được cấp CPU lần đầu.
-- \(c_i\): **completion time** — thời điểm hoàn tất.
+- \(a_i\): **arrival time** — when the process enters the ready queue.
+- \(b_i\): **CPU burst** — total CPU execution needed.
+- \(s_i\): **first start time** — when it first receives the CPU.
+- \(c_i\): **completion time** — when it finishes.
 
-Ta định nghĩa:
+We define:
 
 \[
 \begin{aligned}
@@ -340,87 +340,87 @@ Ta định nghĩa:
 \end{aligned}
 \]
 
-với **Waiting** là tổng thời gian ready nhưng không được chạy trong mô hình chỉ có CPU burst. Nếu có thời gian blocked chờ I/O, không được dùng công thức cuối một cách máy móc khi chưa trừ các thành phần thời gian chờ không thuộc run queue.
+where **Waiting** is total time spent ready without running in this pure CPU-burst model. If I/O blocking time exists, never apply the last formula blindly without subtracting non-run-queue blocked time.
 
-### 9.1. Ý nghĩa
+### 9.1. Meaning of Each Metric
 
-| Metric | Câu hỏi | Mong muốn chung |
+| Metric | Question | Typical Goal |
 | --- | --- | --- |
-| **Turnaround** | Từ lúc đến tới lúc xong mất bao lâu? | Thấp đối với batch/job |
-| **Response** | Từ lúc đến tới lần được chạy đầu tiên là bao lâu? | Thấp đối với tương tác |
-| **Waiting** | Tổng thời gian sẵn sàng chạy mà phải chờ CPU? | Thấp, không để đói tài nguyên |
-| **Throughput** | Hoàn tất bao nhiêu job mỗi đơn vị thời gian? | Cao, nhưng tính theo chất lượng/công việc tương đương |
-| **CPU utilization** | CPU làm việc trong bao nhiêu phần của cửa sổ đo? | Cao khi cần làm việc, nhưng không phải mục tiêu tuyệt đối |
-| **Fairness** | Những tác vụ cạnh tranh có được chia CPU theo chính sách? | Không bỏ đói tác vụ hợp lệ |
-| **Deadline miss rate** | Có bao nhiêu công việc trễ hạn? | Theo mục tiêu thời gian thực |
+| **Turnaround** | How long from arrival to completion? | Low for batch/jobs |
+| **Response** | How long from arrival to first execution? | Low for interactive work |
+| **Waiting** | Total ready time spent waiting for CPU? | Low, without starving tasks |
+| **Throughput** | How many jobs complete per unit time? | High, normalized by equivalent work |
+| **CPU utilization** | Fraction of window CPU is busy? | High when loaded, never an end in itself |
+| **Fairness** | Do competing tasks receive CPU per policy? | Avoid starving eligible work |
+| **Deadline miss rate** | How many jobs miss deadlines? | Zero/bounded per real-time spec |
 
-### 9.2. Response không phải thời gian hoàn tất
+### 9.2. Response Differs from Turnaround
 
-Một job được bắt đầu ngay khi đến có **response time = 0**, nhưng nếu cần CPU 30 giây thì **turnaround** của nó vẫn có thể là 30 giây hoặc hơn. Ngược lại, một job ngắn bị xếp cuối có response cao dù CPU burst rất nhỏ.
+A job starting immediately upon arrival has **response time = 0**, yet if it needs 30 seconds of CPU its **turnaround** stays at least 30 seconds. Conversely, a tiny job queued behind long jobs suffers high response time despite its tiny burst.
 
-### 9.3. Thông lượng và sử dụng CPU
+### 9.3. Throughput and CPU Utilization
 
-Trong một cửa sổ có độ dài T:
+Over an observation window of duration \(T\):
 
 \[
-\text{Throughput}=\frac{\text{số job hoàn tất}}{T},
+\text{Throughput}=\frac{\text{completed jobs}}{T},
 \quad
-\text{Utilization}=\frac{\text{thời gian CPU bận theo định nghĩa đo}}{T}.
+\text{Utilization}=\frac{\text{busy CPU time per metric definition}}{T}.
 \]
 
-Khi làm việc với nhiều lõi, cần nêu rõ đang xét **một lõi, tổng core-time hay tỷ lệ chuẩn hóa trên số lõi**. CPU utilization cao không chứng minh người dùng nhận phản hồi nhanh: máy có thể bận 100% xử lý việc ít ưu tiên và khiến giao diện giật.
+On multicore systems, always clarify whether utilization measures **one core, total core-time, or percentage normalized across all cores**. High CPU utilization never proves fast user response: a machine at 100% CPU running low-priority batch jobs can make the UI stutter.
 
-## 10. Bộ dữ liệu thống nhất để so sánh các thuật toán
+## 10. A Shared Dataset to Compare Algorithms
 
-Ta xét **một CPU**, mỗi tiến trình chỉ có **một CPU burst**, không I/O, không chuyển ngữ cảnh mất thời gian, không ưu tiên khác nhau và không có tiến trình mới ngoài bảng:
+Consider **one CPU**, each process having **one CPU burst**, no I/O, zero switch cost, equal base priority, and no additional arrivals outside the table:
 
-| Tiến trình | Thời điểm đến \(a\) | CPU burst \(b\) |
+| Process | Arrival Time \(a\) | CPU Burst \(b\) |
 | --- | ---: | ---: |
 | **P1** | 0 | 8 |
 | **P2** | 1 | 4 |
 | **P3** | 2 | 2 |
 
-Tổng CPU burst:
+Total CPU burst:
 
 \[
 8+4+2=14.
 \]
 
-Nếu CPU luôn có tác vụ ready, thời điểm hoàn tất cuối cùng trong mô hình này là t=14. Điểm cần so sánh là **ai được chạy khi nào, thời gian chờ và thời điểm từng tiến trình hoàn thành**.
+Since the CPU always has ready work once P1 arrives, final completion is at `t=14`. Let us compare **who runs when, waiting times, and completion times**.
 
-### 10.1. Cách đọc biểu đồ Gantt
+### 10.1. Reading a Gantt Chart
 
 ~~~text
 0      8     12    14
 |  P1  | P2  | P3  |
 ~~~
 
-Các mốc là **thời điểm**, không phải chỉ số thứ tự hàng. Chiều rộng ký tự trên màn hình **chỉ minh họa**, nên khi tính toán phải dựa vào các mốc số ghi trong biểu đồ.
+Numbers mark **timestamps**, not array indices. Character widths on screen are **purely visual**, so compute using the numeric labels on the chart.
 
-### 10.2. Quy tắc xử lý trường hợp hòa
+### 10.2. Tie-Breaking Rules
 
-Để kết quả tái lập, ta quy định:
+For reproducibility, we specify:
 
-- Khi nhiều tác vụ đủ điều kiện và mọi tiêu chí chính ngang nhau, ưu tiên **thời điểm đến sớm hơn**, rồi **ID tiến trình** nếu cần.
-- Với Round Robin, ở **mốc hết quantum**, những tiến trình đã đến **tại hoặc trước mốc đó** được đưa vào queue trước khi tiến trình đang chạy được đặt lại cuối queue.
-- Mọi thời điểm được xét theo đơn vị tùy ý, có thể hiểu là ms trong mô hình; không rút kết luận về độ chính xác timer của OS thật.
+- When multiple eligible tasks tie on primary criteria, prefer **earlier arrival time**, then **process ID** if still tied.
+- For Round Robin, at a **quantum boundary**, processes arriving **at or before that timestamp** enter the ready queue **before** the currently preempted process is appended to the tail.
+- Timestamps use arbitrary units (you may think of them as ms in the model); draw no conclusions about real OS timer precision.
 
-Quy tắc hòa **không phổ quát**: đổi quy tắc đưa vào queue có thể đổi thứ tự và một số metric dù tên thuật toán không thay đổi.
+Tie-breaking rules are **not universal**: changing queue insertion order alters schedules and metrics even under the same algorithm name.
 
-## 11. FCFS — đến trước phục vụ trước
+## 11. FCFS — First-Come, First-Served
 
-**First-Come, First-Served (FCFS)** phục vụ theo thứ tự đến hàng đợi ready, không tự thu hồi CPU trong khi một CPU burst đang chạy.
+**First-Come, First-Served (FCFS)** runs jobs in ready-queue arrival order without preemption during a CPU burst.
 
-Với bảng đầu vào:
+Using the dataset:
 
 ~~~text
 t=0         t=8       t=12    t=14
 |    P1      |   P2     |  P3   |
 ~~~
 
-P1 đến trước nên chạy từ 0 tới 8. P2 đã tới lúc 1 nên chạy từ 8 tới 12; P3 chạy từ 12 tới 14.
+P1 arrives first and runs 0 to 8. P2 arrived at 1 so runs 8 to 12; P3 runs 12 to 14.
 
-### 11.1. Tính metric
+### 11.1. Computing Metrics
 
 | Job | Start | Complete | Waiting = complete − arrival − burst | Turnaround | Response |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -429,35 +429,35 @@ P1 đến trước nên chạy từ 0 tới 8. P2 đã tới lúc 1 nên chạy 
 | P3 | 12 | 14 | 10 | 12 | 10 |
 
 \[
-\overline W_{\mathrm{FCFS}}=\frac{0+7+10}{3}=\frac{17}{3}\approx5{,}67.
+\overline W_{\mathrm{FCFS}}=\frac{0+7+10}{3}=\frac{17}{3}\approx5.67.
 \]
 
 \[
-\overline T_{\mathrm{FCFS}}=\frac{8+11+12}{3}=\frac{31}{3}\approx10{,}33.
+\overline T_{\mathrm{FCFS}}=\frac{8+11+12}{3}=\frac{31}{3}\approx10.33.
 \]
 
-### 11.2. Ưu và nhược
+### 11.2. Pros and Cons
 
-**Ưu:** dễ hiểu, chi phí quản lý hàng đợi thấp, thứ tự đến được bảo toàn trong mô hình.
+**Pros:** simple, low queue overhead, preserves arrival order in the model.
 
-**Nhược:** một job dài ở đầu queue giữ CPU khiến nhiều job ngắn phía sau phải đợi, thường gọi là **convoy effect**. Nó có thể gây thời gian đáp ứng kém cho tương tác.
+**Cons:** one long job upfront blocks short jobs behind it, causing the **convoy effect** and poor interactive responsiveness.
 
-**Lưu ý:** FCFS không phải là chính sách hoàn chỉnh mô tả scheduler của mọi OS hiện đại. Đây là mô hình nền tảng để phân tích các đánh đổi.
+**Note:** FCFS is not a complete description of modern OS schedulers. It is a baseline model for analyzing tradeoffs.
 
-## 12. SJF — ưu tiên CPU burst ngắn nhất trong số đã sẵn sàng
+## 12. SJF — Shortest Ready CPU Burst First
 
-**Shortest Job First (SJF)** trong dạng **không thu hồi CPU** chọn tác vụ có CPU burst ngắn nhất trong các job **đã đến và đang ready** khi CPU trở nên rảnh.
+Non-preemptive **Shortest Job First (SJF)** selects the ready job with the smallest CPU burst among jobs **already arrived** whenever the CPU becomes idle.
 
-Vì tại t=0 chỉ có P1, scheduler **không thể chọn P3 chưa đến**. Kết quả:
+At `t=0`, only P1 has arrived, so the scheduler **cannot pick P3 yet**. Result:
 
 ~~~text
 t=0           t=8    t=10       t=14
 |      P1      | P3  |    P2     |
 ~~~
 
-Tại t=8, P2 cần 4 đơn vị còn P3 cần 2 đơn vị, nên P3 đi trước.
+At `t=8`, P2 needs 4 units while P3 needs 2 units, so P3 runs next.
 
-### 12.1. Tính metric
+### 12.1. Computing Metrics
 
 | Job | Start | Complete | Waiting | Turnaround | Response |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -470,33 +470,33 @@ Tại t=8, P2 cần 4 đơn vị còn P3 cần 2 đơn vị, nên P3 đi trướ
 \]
 
 \[
-\overline T_{\mathrm{SJF}}=\frac{8+13+8}{3}=\frac{29}{3}\approx9{,}67.
+\overline T_{\mathrm{SJF}}=\frac{8+13+8}{3}=\frac{29}{3}\approx9.67.
 \]
 
-### 12.2. Điều khó ở SJF
+### 12.2. Practical Difficulties with SJF
 
-Hệ điều hành thường **không biết chính xác** một tác vụ sẽ cần CPU bao lâu trước khi nó chạy. Có thể dùng dự đoán dựa vào lịch sử CPU burst, nhưng dự đoán sai ảnh hưởng kết quả.
+An OS rarely **knows exact future CPU bursts** before a task runs. Historical burst estimation can help, yet mispredictions degrade behavior.
 
-Nếu các job ngắn liên tục đến, job dài có thể bị **starvation** khi chính sách không có bảo vệ. SJF chỉ cho kết quả tối ưu trong những **mô hình và điều kiện nhất định**, không được tuyên bố là scheduler tốt nhất cho mọi workload thực.
+If short jobs arrive continuously, long jobs risk **starvation** unless protected. SJF is optimal only under **specific modeling assumptions**, never across all real workloads.
 
-## 13. SRTF — còn ít CPU nhất được chạy trước
+## 13. SRTF — Shortest Remaining Time First
 
-**Shortest Remaining Time First (SRTF)** là biến thể **có thu hồi CPU** của chọn burst ngắn: khi job mới đến, nếu thời gian CPU còn lại của nó ngắn hơn tác vụ đang chạy theo quy tắc hòa, scheduler có thể chuyển CPU.
+**Shortest Remaining Time First (SRTF)** is the **preemptive** counterpart: upon arrival of a new job, if its remaining burst is strictly shorter than the running job's remaining time (or per tie rule), the scheduler preempts.
 
-Theo bộ dữ liệu:
+Tracing the dataset:
 
-1. **0–1:** P1 chạy một đơn vị; còn 7.
-2. **1–2:** P2 đến, burst 4 nhỏ hơn 7 của P1, nên P2 chạy; còn 3.
-3. **2–4:** P3 đến, burst 2 nhỏ hơn 3 của P2, nên P3 chạy hết.
-4. **4–7:** P2 còn 3 nhỏ hơn 7 của P1, nên P2 hoàn tất.
-5. **7–14:** P1 hoàn tất 7 đơn vị còn lại.
+1. **0–1:** P1 runs 1 unit; 7 remain.
+2. **1–2:** P2 arrives with burst 4 < 7, so P2 runs; 3 remain.
+3. **2–4:** P3 arrives with burst 2 < 3, so P3 runs to completion.
+4. **4–7:** P2 has 3 left < P1's 7, so P2 finishes.
+5. **7–14:** P1 completes its remaining 7 units.
 
 ~~~text
 0    1    2       4        7             14
 | P1 | P2 |  P3   |   P2   |      P1      |
 ~~~
 
-### 13.1. Tính metric
+### 13.1. Computing Metrics
 
 | Job | First start | Complete | Waiting | Turnaround | Response |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -505,42 +505,42 @@ Theo bộ dữ liệu:
 | P3 | 2 | 4 | 0 | 2 | 0 |
 
 \[
-\overline W_{\mathrm{SRTF}}=\frac{6+2+0}{3}=\frac83\approx2{,}67.
+\overline W_{\mathrm{SRTF}}=\frac{6+2+0}{3}=\frac83\approx2.67.
 \]
 
 \[
-\overline T_{\mathrm{SRTF}}=\frac{14+6+2}{3}=\frac{22}{3}\approx7{,}33.
+\overline T_{\mathrm{SRTF}}=\frac{14+6+2}{3}=\frac{22}{3}\approx7.33.
 \]
 
-### 13.2. Vì sao SRTF có thể cải thiện trung bình?
+### 13.2. Why SRTF Lowers Averages
 
-Job ngắn được hoàn tất sớm, nên các chỉ số turnaround/waiting trung bình trong ví dụ giảm. Nhưng P1 bị trì hoãn đến cuối; khi liên tục có những job ngắn mới, một job dài có thể chờ rất lâu.
+Short jobs finish right away, lowering average turnaround/waiting in this example. Yet P1 gets pushed to the end; continuous streams of short jobs can delay a long job severely.
 
-Hơn nữa, SRTF có thể tạo **nhiều lần preemption** và cần ước lượng thời gian còn lại. Nếu tính overhead thực tế, thứ tự tối ưu theo mô hình lý tưởng có thể không còn cho độ trễ tốt nhất.
+Furthermore, SRTF increases **preemptions** and assumes exact remaining-time knowledge. Once real switch overhead enters, ideal shortest-remaining ordering may no longer yield best latency.
 
-## 14. Round Robin — chia theo lượt thời gian
+## 14. Round Robin — Time-Sliced Turns
 
-**Round Robin (RR)** dùng hàng đợi ready dạng vòng: mỗi tác vụ được chạy tối đa một **quantum q**; nếu chưa xong và không block, nó được đặt lại cuối queue.
+**Round Robin (RR)** cycles through a circular ready queue: each task runs up to **quantum \(q\)**; if unfinished and unblocked, it returns to the queue tail.
 
-Chọn **q = 2** và quy tắc hòa đã công bố tại phần 10:
+Choosing **`q = 2`** with our tie-breaking rule from Section 10:
 
 ~~~text
 0    2    4    6    8   10   12   14
 | P1 | P2 | P3 | P1 | P2 | P1 | P1 |
 ~~~
 
-Giải thích:
+Step-by-step:
 
-- P1 chạy 0–2, còn 6; P2 đến t=1, P3 đến đúng t=2. Queue tại t=2 có P2, P3 rồi P1.
-- P2 chạy 2–4, còn 2; sau đó xếp cuối.
-- P3 chạy 4–6 và hoàn tất.
-- P1 chạy 6–8, còn 4.
-- P2 chạy 8–10 và hoàn tất.
-- P1 chạy 10–12, còn 2, rồi chạy tiếp 12–14 vì không có job khác ready.
+- P1 runs 0–2, 6 left; P2 arrived at `t=1`, P3 at `t=2`. At `t=2`, queue has P2, P3, then P1.
+- P2 runs 2–4, 2 left; re-enqueued.
+- P3 runs 4–6 and completes.
+- P1 runs 6–8, 4 left.
+- P2 runs 8–10 and completes.
+- P1 runs 10–12, 2 left, then runs 12–14 with no other ready job.
 
-**Hai đoạn P1 liên tiếp cuối** là hai lượt quantum trên biểu đồ khái niệm. Nếu không có tác vụ khác cần CPU, một triển khai có thể tiếp tục cho P1 chạy mà **không cần context switch sang một tiến trình khác rồi quay lại**.
+**The final two P1 slices** are drawn as two conceptual quanta. In reality, with no competing ready tasks, implementations continue running P1 **without switching out and back in**.
 
-### 14.1. Tính metric
+### 14.1. Computing Metrics
 
 | Job | First start | Complete | Waiting | Turnaround | Response |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -549,7 +549,7 @@ Giải thích:
 | P3 | 4 | 6 | 2 | 4 | 2 |
 
 \[
-\overline W_{\mathrm{RR}}=\frac{6+5+2}{3}=\frac{13}{3}\approx4{,}33.
+\overline W_{\mathrm{RR}}=\frac{6+5+2}{3}=\frac{13}{3}\approx4.33.
 \]
 
 \[
@@ -560,192 +560,192 @@ Giải thích:
 \overline R_{\mathrm{RR}}=\frac{0+1+2}{3}=1.
 \]
 
-### 14.2. Vì sao RR thường giúp tương tác?
+### 14.2. Why RR Aids Responsiveness
 
-Khi nhiều job luôn ready, một job không nhất thiết phải đợi job trước chạy **hết cả burst dài** mới có lượt đầu. RR có thể cải thiện response so với FCFS trong tình huống tương tác.
+When many jobs stay ready, a newly arrived job does not wait for a preceding long job's **entire burst** before getting its first turn. RR improves response time over FCFS in interactive scenarios.
 
-RR **không tự biết deadline hay độ ưu tiên nghiệp vụ**. Và RR không luôn tối ưu waiting/turnaround trung bình: trong bộ dữ liệu trên, SRTF đạt trung bình thấp hơn.
+RR **does not know business deadlines or priorities**. Nor does RR minimize average waiting/turnaround: here SRTF achieved lower averages.
 
-### 14.3. Quantum ảnh hưởng mạnh đến hành vi
+### 14.3. Quantum Choice Shapes Behavior Strongly
 
-Nếu q rất lớn so với mọi burst, RR có thể gần với FCFS. Nếu q quá nhỏ, số lần scheduler cần quản lý lượt tăng và **chi phí switch** có thể chiếm tỷ trọng đáng kể.
+If `q` exceeds every burst, RR behaves like FCFS. If `q` is tiny, frequent turns amplify **context-switch overhead**.
 
-**Chọn quantum là đánh đổi**, không có một q lý tưởng cho mọi máy và mọi workload.
+**Choosing `q` is a tradeoff**, with no single ideal `q` across all hardware and workloads.
 
-## 15. Đặt kết quả các thuật toán cạnh nhau
+## 15. Comparing Algorithms Side by Side
 
-Trong đúng **mô hình giả định không I/O và không có overhead**:
+Inside this **idealized model with no I/O and zero overhead**:
 
-| Thuật toán | Thứ tự/lược đồ | Waiting TB | Turnaround TB | Response TB |
+| Algorithm | Schedule / Order | Avg Waiting | Avg Turnaround | Avg Response |
 | --- | --- | ---: | ---: | ---: |
-| **FCFS** | P1 → P2 → P3 | 5,67 | 10,33 | 5,67 |
-| **SJF, nonpreemptive** | P1 → P3 → P2 | 5,00 | 9,67 | 5,00 |
-| **SRTF** | P1 → P2 → P3 → P2 → P1 | **2,67** | **7,33** | **0,00** |
-| **RR, q=2** | P1 → P2 → P3 → P1 → P2 → P1 | 4,33 | 9,00 | 1,00 |
+| **FCFS** | P1 → P2 → P3 | 5.67 | 10.33 | 5.67 |
+| **SJF, nonpreemptive** | P1 → P3 → P2 | 5.00 | 9.67 | 5.00 |
+| **SRTF** | P1 → P2 → P3 → P2 → P1 | **2.67** | **7.33** | **0.00** |
+| **RR, q=2** | P1 → P2 → P3 → P1 → P2 → P1 | 4.33 | 9.00 | 1.00 |
 
-Các giá trị làm tròn tới hai chữ số thập phân. Ở đây:
+Values are rounded to two decimal places. Here:
 
-- CPU luôn có công việc, hoàn tất cả ba tại t=14.
-- **Tổng CPU tính toán** đều là 14.
-- Không có thời gian dành cho context switch, interrupt hoặc lập lịch.
-- SRTF biết thời gian CPU còn lại, một điều khó đảm bảo trong thực tế.
-- RR ở hàng cuối có hai quantum liên tiếp cho P1, biểu diễn gộp trong tên thứ tự.
+- The CPU stays busy until all three finish at `t=14`.
+- **Total CPU compute** is 14 in every case.
+- Zero time is charged for context switches, interrupts, or scheduling.
+- SRTF assumes exact remaining CPU times, unavailable in real life.
+- RR's last row combines two consecutive P1 quanta into the order summary.
 
-**Không kết luận “SRTF luôn thắng RR trong mọi hệ thống”.** Bảng chỉ đo một vài chỉ tiêu cho ba job với giả định rất cụ thể. Fairness, deadline, thay đổi tải, độ dài CPU burst chưa biết và chi phí chuyển ngữ cảnh có thể làm quyết định khác.
+**Never conclude "SRTF always beats RR in every system."** This table compares only averages on three jobs under strict assumptions. Fairness, deadlines, dynamic load, unknown bursts, and context-switch overhead change real-world choices.
 
-## 16. Lập lịch theo mức ưu tiên (*priority scheduling*)
+## 16. Priority Scheduling
 
-Một scheduler có thể gán **priority** cho tác vụ; những tác vụ được xem là quan trọng hơn được ưu tiên sử dụng CPU khi đủ điều kiện. Priority có thể:
+A scheduler can assign a **priority** to each task; higher-priority ready tasks take precedence for CPU time. Priorities can be:
 
-- Được đặt cố định theo chính sách.
-- Thay đổi động theo việc sử dụng CPU, loại tác vụ, thời gian chờ hoặc cơ chế fairness.
-- Kết hợp với deadline hay một lớp lịch khác.
+- Assigned statically by policy.
+- Adjusted dynamically based on CPU usage, task type, wait time, or fairness rules.
+- Combined with deadlines or separate scheduling classes.
 
-**Đừng giả định** số priority càng lớn luôn ưu tiên cao hơn: quy tắc mã hóa mức ưu tiên khác nhau giữa các API/hệ điều hành.
+**Never assume** larger numeric values mean higher priority: priority encoding conventions vary across APIs and OSes.
 
-### 16.1. Preemptive và nonpreemptive priority
+### 16.1. Preemptive vs. Nonpreemptive Priority
 
-Nếu tác vụ ưu tiên cao tới trong lúc tác vụ thấp đang chạy:
+When a higher-priority task arrives while a lower-priority task runs:
 
-- Chính sách **preemptive** có thể thu hồi CPU và chuyển sang tác vụ cao.
-- Chính sách **nonpreemptive** thường chờ tác vụ hiện tại hết CPU burst hoặc chủ động nhường.
+- **Preemptive** policy can preempt immediately and switch to the higher-priority task.
+- **Nonpreemptive** policy waits until the current task finishes its burst or yields.
 
 ### 16.2. Starvation
 
-Nếu tác vụ ưu tiên cao liên tục sẵn sàng, tác vụ thấp có thể không bao giờ được chạy, gây **starvation (bỏ đói)**.
+If high-priority tasks keep arriving ready, low-priority tasks may never run, suffering **starvation**.
 
-Một cách giảm rủi ro là **aging**: dần nâng mức ưu tiên hiệu dụng của tác vụ chờ lâu. Nhưng mức tăng và tác động chính xác phải được định nghĩa trong thuật toán, không có quy tắc phổ quát.
+A mitigation is **aging**: gradually boosting the effective priority of tasks waiting too long. Exact boost rates and formulas must be specified by the algorithm rather than treated as universal rules.
 
-### 16.3. Priority không thay thế phân quyền
+### 16.3. Priority Does Not Override Permissions
 
-Priority quyết định **cơ hội dùng CPU**, không có nghĩa tác vụ ưu tiên cao được tự ý đọc bộ nhớ tiến trình khác, bỏ qua xác thực hay ghi DB không có quyền. Điều khiển tài nguyên và **an ninh** là những lớp khác của hệ điều hành.
+Priority governs **CPU scheduling order**, never letting a high-priority task read another process's RAM, bypass auth, or mutate unauthorized DB rows. Resource scheduling and **security boundaries** are distinct OS layers.
 
-## 17. MLFQ — hàng đợi nhiều cấp có phản hồi
+## 17. MLFQ — Multilevel Feedback Queue
 
-**Multilevel Feedback Queue (MLFQ)** là họ chính sách dùng **nhiều mức queue**, thường liên hệ mức ưu tiên với hành vi sử dụng CPU và lịch sử chờ.
+**Multilevel Feedback Queue (MLFQ)** is a family of policies using **multiple priority queues**, adapting priority from observed CPU usage and waiting history.
 
-Một thiết kế minh họa có thể quy định:
+An illustrative MLFQ design:
 
-- Queue Q0 có ưu tiên cao và quantum nhỏ.
-- Queue Q1 có ưu tiên trung bình và quantum lớn hơn.
-- Queue Q2 có ưu tiên thấp và quantum dài hơn.
-- Một job mới bắt đầu ở Q0.
-- Nếu dùng hết quantum mà vẫn cần CPU, job có thể bị chuyển xuống cấp thấp hơn.
-- Nếu job chờ quá lâu, có thể được nâng cấp/đưa về mức cao hơn.
+- Queue Q0 has high priority and a small quantum.
+- Queue Q1 has medium priority and a larger quantum.
+- Queue Q2 has low priority and a longer quantum.
+- New jobs start in Q0.
+- Exhausting a quantum demotes the job to a lower queue.
+- Waiting too long periodically promotes/boosts jobs back up.
 
 ~~~mermaid
 flowchart TB
-    N["Job mới"] --> Q0["Q0: ưu tiên cao, quantum ngắn"]
-    Q0 -->|"Dùng hết quantum theo chính sách"| Q1["Q1: ưu tiên giữa"]
-    Q1 -->|"Tiếp tục CPU-bound"| Q2["Q2: ưu tiên thấp"]
-    Q2 -->|"Aging/boost định kỳ"| Q0
-    Q1 -->|"Boost theo luật"| Q0
+    N["New job"] --> Q0["Q0: high priority, short quantum"]
+    Q0 -->|"Quantum exhausted per policy"| Q1["Q1: medium priority"]
+    Q1 -->|"Remains CPU-bound"| Q2["Q2: low priority"]
+    Q2 -->|"Periodic aging/boost"| Q0
+    Q1 -->|"Rule-based boost"| Q0
 ~~~
 
-Sơ đồ này chỉ là **một ví dụ MLFQ**, không phải đặc tả scheduler của mọi hệ điều hành.
+This diagram illustrates **one example MLFQ**, not the exact scheduler spec of every OS.
 
-### 17.1. Tại sao MLFQ được quan tâm?
+### 17.1. Why MLFQ Is Influential
 
-Một tác vụ tương tác thường có những đợt CPU **ngắn**, sau đó chờ phím, mạng hoặc ổ đĩa. Một tác vụ batch CPU-bound có thể **dùng hết lượt** nhiều lần. Một MLFQ có thể dựa vào hành vi quan sát được để ưu tiên những tác vụ cần đáp ứng nhanh mà **không phải biết trước tổng burst**.
+Interactive tasks typically run **short CPU bursts** before blocking on keys, network, or disk. Batch CPU-bound tasks repeatedly **burn full quanta**. MLFQ infers behavior from past slices to favor interactive responsiveness **without needing future burst lengths upfront**.
 
-### 17.2. Những rủi ro và quyết định khó
+### 17.2. Risks and Hard Tradeoffs
 
-- Nếu nâng hạng liên tục cho tác vụ hay yield sớm, một ứng dụng có thể hưởng lợi bất công theo quy tắc cũ.
-- Nếu hạ tác vụ CPU-bound quá sâu và không có boost/aging, job dài có thể starvation.
-- Nếu có nhiều cấp và tham số, hành vi phụ thuộc workload và phức tạp hơn RR đơn giản.
-- Một tác vụ I/O-bound cũng có thể tiêu nhiều CPU theo đợt; phân loại không bao giờ hoàn hảo.
+- Gaming behavior if processes repeatedly yield right before quantum expiry under naive rules.
+- Starving long jobs if CPU-bound tasks drop down with no aging boost.
+- Tuning many parameters and queue levels behaves unpredictably compared to plain RR.
+- I/O-bound tasks can also have heavy CPU phases; classification is never perfect.
 
-Vì vậy MLFQ là **một họ phương pháp thích nghi**, không phải thuật toán có duy nhất một bảng kết quả.
+Hence MLFQ is an **adaptive design family**, not one fixed algorithm with a single universal parameter table.
 
-## 18. Fairness: chia CPU công bằng nghĩa là gì?
+## 18. Fairness: What Does Sharing the CPU Fairly Mean?
 
-“Công bằng” có nhiều nghĩa:
+"Fairness" carries multiple definitions:
 
-1. **Equal share**: hai tác vụ cùng đủ điều kiện được nhận thời gian CPU gần như ngang nhau trong cửa sổ dài.
-2. **Weighted share**: tác vụ có trọng số cao nhận phần CPU lớn hơn.
-3. **No starvation**: tác vụ hợp lệ không bị chặn vô hạn chỉ vì liên tục có tác vụ khác.
-4. **Isolation**: nhóm người dùng hoặc container không thể chiếm hết tài nguyên của nhóm khác.
-5. **Deadline fairness**: những công việc có ràng buộc thời gian được đối xử theo chính sách thời gian thực, không chỉ chia đều.
+1. **Equal share**: two eligible tasks receive roughly equal CPU time over a sufficiently long window.
+2. **Weighted share**: higher-weight tasks receive proportionally larger CPU shares.
+3. **No starvation**: legitimate runnable tasks are never stalled indefinitely by competing tasks.
+4. **Isolation**: one user group or container cannot monopolize CPU away from another group.
+5. **Deadline fairness**: time-constrained real-time work follows deadline rules rather than equal slicing.
 
-### 18.1. Chia có trọng số
+### 18.1. Weighted Shares
 
-Giả sử hai tác vụ A và B đều CPU-bound, luôn ready, trọng số lần lượt:
+Suppose tasks A and B are both CPU-bound and always ready with weights:
 
 \[
 w_A=3,\quad w_B=1.
 \]
 
-Trong một mô hình chia CPU theo tỷ lệ trọng số lý tưởng:
+Under ideal proportional CPU sharing:
 
 \[
 \text{share}_A=\frac{3}{3+1}=\frac34,\qquad
 \text{share}_B=\frac{1}{3+1}=\frac14.
 \]
 
-Điều này không yêu cầu cứ mỗi 4 ms phải chính xác 3 ms cho A và 1 ms cho B. Hệ thống thường cần xem **khoảng thời gian đủ dài** và những điều kiện như tác vụ thực sự ready, giới hạn nhóm hoặc tác vụ khác xuất hiện.
+This does not demand exact 3 ms for A and 1 ms for B inside every tiny 4 ms tick. Fairness holds over an **appropriate time window** subject to readiness, group caps, and arrivals.
 
-### 18.2. Thời gian CPU ảo
+### 18.2. Virtual CPU Time
 
-Một họ scheduler công bằng dùng khái niệm **thời gian chạy ảo/đã chuẩn hóa** (*virtual runtime*): tác vụ nhận nhiều CPU so với trọng số có thể giảm ưu tiên tương đối để tác vụ khác bắt kịp.
+Fair-share schedulers often track normalized **virtual runtime**: a task consuming more CPU relative to its weight drops in relative eligibility so lagging tasks catch up.
 
-Đây là ý tưởng minh họa. **Không đồng nhất một công thức giáo khoa với thuật toán nội bộ của mọi phiên bản Linux**: chi tiết scheduler, cấu trúc dữ liệu và cơ chế chọn tác vụ thay đổi theo kernel và chính sách lập lịch.
+This is an illustrative concept. **Never equate one textbook formula with the exact internal scheduler across every Linux kernel version**: algorithms, data structures, and selection rules evolve across kernel releases.
 
-### 18.3. Công bằng trung bình và latency phần đuôi
+### 18.3. Average Fairness vs. Tail Latency
 
-Hai tác vụ có thể được chia 50/50 trong một phút nhưng một tác vụ phải **đợi liên tục 20 giây** trước khi nhận phần của nó. Vì vậy fairness tổng thời gian không tự bảo đảm **response latency**. Cần quan sát cả khoảng chờ tối đa, p95/p99 latency và những điều kiện phục vụ của hệ thống.
+Two tasks might split CPU 50/50 over one minute yet one task waits **20 seconds straight** before getting its half. Total-time fairness does not automatically guarantee **low response latency**. Always inspect max wait, p95/p99 latencies, and service targets.
 
-## 19. CPU-bound, I/O-bound và các đợt thực thi
+## 19. CPU-Bound, I/O-Bound, and Execution Bursts
 
-**CPU-bound**: thời gian chủ yếu tiêu vào tính toán mà CPU phải thực hiện. Ví dụ một thuật toán duyệt, nén hoặc mã hóa có ít thời gian chờ ngoại vi.
+**CPU-bound**: time is dominated by CPU computation—sorting, compression, encryption with minimal external waiting.
 
-**I/O-bound**: tiến độ công việc thường bị giới hạn bởi đĩa, mạng, cơ sở dữ liệu hoặc thiết bị thay vì tốc độ tính toán nội bộ.
+**I/O-bound**: progress is paced by disk, network, database, or device waits rather than CPU arithmetic speed.
 
-Nhiều chương trình **xen kẽ** các đoạn CPU burst và I/O wait:
+Many programs **alternate** between CPU bursts and I/O waits:
 
 ~~~text
-Tác vụ A:
-    CPU 2 ms -> Chờ mạng 10 ms -> CPU 1 ms
-                (blocked)       (sẵn sàng/running sau wake)
+Task A:
+    CPU 2 ms -> Network wait 10 ms -> CPU 1 ms
+                (blocked)             (ready/running after wakeup)
 
-Tác vụ B:
-    CPU 12 ms liên tục (CPU-bound trong ví dụ)
+Task B:
+    CPU 12 ms continuously (CPU-bound in this example)
 ~~~
 
-### 19.1. Tại sao scheduler cần biết ready/blocked?
+### 19.1. Why the Scheduler Distinguishes Ready vs. Blocked
 
-Nếu A chờ mạng trong 10 ms, việc cho A quyền CPU liên tục không làm gói tin đến sớm hơn. Scheduler nên chọn **một tác vụ ready khác**, chẳng hạn B, để CPU vẫn hữu ích trong lúc A blocked.
+While A waits 10 ms on the network, keeping A on CPU will not make packets arrive sooner. The scheduler picks **another ready task**, such as B, keeping CPU busy productively.
 
-Khi sự kiện mạng hoàn tất, A có thể chuyển sang ready. Độ trễ từ lúc A được wake tới lúc được chạy gọi chung là **scheduler/run-queue latency** trong nhiều phép đo, nhưng cách đo cụ thể còn tùy công cụ.
+When networking completes, A returns to ready. The delay between wakeup and resuming on CPU is often called **scheduler / run-queue latency**, though exact tool definitions vary.
 
-### 19.2. Waiting time với I/O
+### 19.2. Waiting Time with I/O
 
-Xét A đến t=0, chạy CPU 0–2, blocked vì I/O 2–7, rồi chạy CPU 7–8 và hoàn tất. Nếu không có tác vụ khác khiến A chờ CPU:
+Suppose A arrives at `t=0`, runs CPU `0–2`, blocks on I/O `2–7`, runs CPU `7–8`, and completes. Assuming no competing task delayed A on CPU:
 
 - Total turnaround = 8.
 - Total CPU time = 3.
 - Total blocked I/O time = 5.
 - **Ready waiting time = 0**.
 
-Nếu áp công thức của phần 9 `turnaround − CPU burst` một cách máy móc, ta sẽ nhận `8 − 3 = 5`, nhưng **5 ở đây là thời gian chờ I/O**, không phải thời gian chờ trong run queue. Với mô hình nhiều đoạn CPU/I/O, cần ghi riêng các thành phần thời gian.
+Mechanically applying Section 9's `turnaround − CPU burst` gives `8 − 3 = 5`, yet **5 here is I/O block time**, not run-queue wait time. Multi-phase CPU/I/O models must account for blocked time separately.
 
-### 19.3. CPU utilization cao không phải luôn tốt
+### 19.3. High CPU Utilization Is Not Always Good
 
-Một API chờ DB thường xuyên có thể tiêu rất ít CPU nhưng trả lời chậm. Tăng số thread tới mức CPU đạt 100% có thể làm tăng **tranh chấp khóa, bộ nhớ và latency** mà không nâng throughput.
+A DB-bound API can consume tiny CPU yet respond slowly. Spawning threads until CPU hits 100% can inflate **lock contention, memory footprint, and latency** without raising throughput.
 
-**Thước đo phải bám nút thắt và mục tiêu người dùng**: latency, request/giây, số kết nối chờ, DB time, queue depth và CPU utilization nên được quan sát cùng nhau.
+**Metrics must track the real bottleneck and user goal**: monitor latency, requests/second, waiting connections, DB time, queue depth, and CPU utilization together.
 
-## 20. Chặn, đánh thức và đợi sự kiện
+## 20. Blocking, Wakeup, and Event Waiting
 
-Một tác vụ không có công việc tính toán có thể:
+A task lacking compute work may:
 
-- **Chặn trên I/O**: chờ tệp, socket hoặc thiết bị.
-- **Chặn trên đồng bộ**: chờ mutex/condition variable/semaphore.
-- **Ngủ theo timer**: chỉ đủ điều kiện lại sau mốc thời gian.
-- **Chờ tiến trình/luồng khác**: join, wait, message.
+- **Block on I/O**: waiting for a file, socket, or device.
+- **Block on synchronization**: waiting on a mutex, condition variable, or semaphore.
+- **Sleep on a timer**: eligible again only after a time point.
+- **Wait on another thread/process**: `join`, `wait`, message receive.
 
-Hệ điều hành cần kết nối **sự kiện hoàn tất** với thao tác **wakeup**.
+The OS connects **completion events** with **wakeup** operations.
 
-### 20.1. Mô hình chờ socket
+### 20.1. Socket Wait Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -753,37 +753,37 @@ sequenceDiagram
     participant K as Kernel
     participant B as Thread B
     A->>K: recv(socket)
-    Note over A: Blocked nếu chưa có dữ liệu và chế độ chặn
-    K-->>B: Dispatcher chọn B ready
-    Note over B: Dùng CPU thực hiện việc khác
-    K-->>A: Socket có dữ liệu, wakeup A
-    Note over A: Ready, chờ tới khi scheduler chọn
-    K-->>A: A tiếp tục thực thi
+    Note over A: Blocked if empty and blocking mode
+    K-->>B: Dispatcher selects ready B
+    Note over B: Uses CPU for other work
+    K-->>A: Socket readable, wakes A
+    Note over A: Ready, waits until scheduler selects A
+    K-->>A: A resumes execution
 ~~~
 
-Sơ đồ mô tả một **blocking socket** trong trường hợp chưa có dữ liệu. Với **nonblocking socket** hoặc API bất đồng bộ, hành vi có thể khác: syscall có thể trả ngay với trạng thái “chưa sẵn sàng” và một event loop quản lý việc đợi.
+This depicts a **blocking socket** when empty. With **nonblocking sockets** or async APIs, the syscall returns "not ready yet" immediately and an event loop handles waiting.
 
-### 20.2. Spinning và blocking
+### 20.2. Spinning vs. Blocking
 
-Một luồng có thể liên tục kiểm tra:
+A thread could poll in a loop:
 
 ~~~python
-# Mã minh họa thiết kế KHÔNG NÊN dùng để chờ sự kiện lâu.
+# Anti-pattern: DO NOT use for long event waits.
 # while not condition_ready():
 #     pass
 ~~~
 
-Đây là **busy waiting**: luồng vẫn tiêu CPU dù chưa có việc hữu ích. Một cơ chế **blocking wait** để kernel đưa luồng ra khỏi ready/running thường tiết kiệm CPU hơn khi thời gian chờ đáng kể.
+This is **busy waiting**: burning CPU while waiting. A **blocking wait** letting the kernel remove the thread from ready/running saves CPU whenever waits are non-trivial.
 
-Tuy vậy **spinlock** có thể hợp lý trong một số đường đi kernel/ngắn, khi ngủ gây chi phí lớn hoặc không được phép. Không thể kết luận mọi vòng spin đều sai; phải xét ngữ cảnh, độ dài chờ và chính sách tiền nhiệm.
+Even so, **spinlocks** can make sense in very short kernel critical paths where sleeping costs more or is forbidden. Never declare all spin loops wrong unconditionally; context, wait duration, and preemption rules matter.
 
-### 20.3. Wakeup không bảo đảm quyền chạy tức thì
+### 20.3. Wakeup Does Not Guarantee Immediate Execution
 
-Khi I/O kết thúc, luồng có thể mới chỉ được chuyển tới ready. Nếu CPU đang chạy tác vụ có độ ưu tiên cao hơn hoặc bị quota giới hạn, luồng vừa wake vẫn có thể đợi. Vì vậy **I/O latency** và **CPU scheduling latency** là hai thành phần khác nhau.
+Upon I/O completion, a thread only becomes ready. If higher-priority work holds the CPU or quota throttles the group, the woken thread still waits. Thus **I/O latency** and **CPU scheduling latency** are separate contributors.
 
-## 21. Event loop, async và coroutine không thay thế scheduler kernel
+## 21. Event Loops, Async, and Coroutines Do Not Replace the Kernel Scheduler
 
-Một ứng dụng có thể chạy hàng nghìn tác vụ bất đồng bộ trên một hoặc vài **luồng OS**. Ví dụ một web server async xử lý nhiều request:
+An application can run thousands of async tasks on one or a few **OS threads**. For instance, an async web handler:
 
 ~~~python
 import asyncio
@@ -806,22 +806,22 @@ if __name__ == "__main__":
     asyncio.run(main())
 ~~~
 
-Trong ví dụ, `asyncio.sleep` **nhường quyền điều khiển cho event loop** để tác vụ khác tiến triển; nó không cố chiếm CPU và không đồng nghĩa tạo hai luồng OS.
+Here `asyncio.sleep` **yields control to the event loop** so other tasks run; it neither busy-waits on CPU nor spawns two OS threads.
 
-### 21.1. Hai tầng lập lịch
+### 21.1. Two Layers of Scheduling
 
 ~~~text
 Kernel scheduler
-    chọn: OS Thread X
+    selects: OS Thread X
         |
         v
-User-space event loop chạy trên X
-    chọn coroutine A hoặc B đang sẵn sàng
+User-space event loop running on X
+    selects ready coroutine A or B
 ~~~
 
-Kernel thường không trực tiếp nhìn thấy từng coroutine như một luồng schedulable riêng. Nó lập lịch **luồng mang event loop**; còn event loop/thư viện quyết định coroutine nào được tiếp tục tại điểm `await`.
+The kernel does not normally see each coroutine as an individually scheduled kernel thread. It schedules **the thread hosting the event loop**, while the event loop picks which coroutine resumes at `await` points.
 
-### 21.2. CPU-bound làm nghẽn event loop
+### 21.2. CPU-Bound Loops Starve the Event Loop
 
 ~~~python
 async def bad_cpu_task() -> int:
@@ -831,221 +831,221 @@ async def bad_cpu_task() -> int:
     return total
 ~~~
 
-Một hàm `async` **không tự nhường CPU** khi chạy vòng lặp không có `await`. Trong event loop đơn luồng, nó có thể làm những coroutine khác không được tiến triển kịp thời.
+An `async` function **never yields the CPU automatically** during loops lacking `await`. On a single-threaded event loop, it stalls all other coroutines.
 
-Có thể:
+Mitigations:
 
-- Chuyển tính toán nặng sang **process pool** hoặc worker phù hợp.
-- Dùng thư viện native có cơ chế thực thi khác theo runtime.
-- Chia việc thành những đoạn ngắn có nhường quyền hợp lý khi semantics cho phép.
+- Offload heavy compute to a **process pool** or dedicated worker.
+- Use native extensions with appropriate release/parallel mechanisms.
+- Yield periodically in short slices where semantics permit.
 
-**Không nhầm** `async` với **song song đa lõi**. Concurrency ở mức ứng dụng và parallelism vật lý là những khái niệm riêng.
+**Never confuse** `async` with **multicore parallelism**. Application concurrency and hardware parallelism remain distinct.
 
-### 21.3. Thread, process và coroutine có chi phí khác nhau
+### 21.3. Threads, Processes, and Coroutines Have Different Costs
 
-Một thread OS thường cần stack và metadata kernel; process có thêm ranh giới địa chỉ/tài nguyên; coroutine có thể có trạng thái nhỏ hơn và được quản lý trong user space. Nhưng các con số overhead cụ thể phụ thuộc runtime, kích thước stack, tối ưu và môi trường.
+An OS thread needs stack space and kernel metadata; a process adds address-space and resource isolation; a coroutine typically maintains compact user-space state. Exact numbers vary by runtime, stack size, optimizations, and OS.
 
-Chọn mô hình đồng thời theo workload, khả năng cách ly và correctness, không chỉ theo số lượng task hỗ trợ trên quảng cáo.
+Choose your concurrency model for workload shape, isolation, and correctness—not marketing benchmarks about max task counts.
 
-## 22. Lập lịch trên nhiều lõi CPU
+## 22. Scheduling Across Multiple CPU Cores
 
-Khi có nhiều lõi, scheduler còn phải quyết định **tác vụ nào chạy trên lõi nào**.
+With multiple cores, the scheduler also decides **which task runs on which core**.
 
 ~~~text
-Thời gian:    0      2      4      6
+Time:         0      2      4      6
 Core 0:       |  A   |  A   |  C   |
 Core 1:       |  B   |  B   |  D   |
 ~~~
 
-Hai lõi có thể làm việc song song, nhưng việc phân phối chưa chắc đơn giản như “đẩy một nửa số thread sang lõi bên kia”.
+Two cores run in parallel, yet placement is subtler than "split half the threads onto the other core."
 
-### 22.1. Load balancing
+### 22.1. Load Balancing
 
-Nếu Core 0 có 20 tác vụ ready, Core 1 không có gì, có thể chuyển một số tác vụ sang Core 1 để tận dụng tài nguyên. Nhưng việc di chuyển có chi phí:
+If Core 0 has 20 ready tasks and Core 1 sits idle, migrating tasks balances capacity. Yet migration has costs:
 
-- Warm cache và locality bị ảnh hưởng.
-- Dữ liệu có thể nằm gần một NUMA node hơn node khác.
-- Hai lõi có thể không có cùng năng lực hoặc mức tải.
-- Một số tác vụ bị ràng buộc CPU affinity.
+- Warm caches and data locality are disrupted.
+- Memory may sit closer to one NUMA node than another.
+- Cores may have asymmetric capacity or thermal load.
+- Some tasks enforce CPU affinity constraints.
 
-Scheduler phải cân bằng **sử dụng tài nguyên** và **chi phí migration**.
+The scheduler must balance **core utilization** against **migration overhead**.
 
-### 22.2. Global queue và per-CPU run queue
+### 22.2. Global Queue vs. Per-CPU Run Queues
 
-Hai kiểu thiết kế khái niệm:
+Two conceptual designs:
 
-| Kiểu | Ý tưởng | Đánh đổi |
+| Design | Idea | Tradeoffs |
 | --- | --- | --- |
-| **Global ready queue** | Nhiều lõi lấy tác vụ từ một cấu trúc chung | Dễ hình dung fairness, nhưng có thể tăng contention |
-| **Per-CPU run queue** | Mỗi lõi quản lý nhóm ready riêng, có cân bằng tải | Có thể cải thiện locality nhưng cần cơ chế migration/cân bằng |
+| **Global ready queue** | All cores pull tasks from one shared queue | Easy fairness model, higher lock contention |
+| **Per-CPU run queue** | Each core manages its own ready queue with balancing | Better cache locality, needs load migration |
 
-Hệ điều hành hiện đại có thể kết hợp nhiều cấu trúc và **lớp lập lịch**. Đây là những **mô hình thiết kế**, không phải tuyên bố một OS cụ thể chỉ có một queue đơn giản.
+Modern operating systems combine hierarchical queues and **scheduling classes**. These are **design patterns**, not claims that any specific OS runs a single naive queue.
 
-### 22.3. Work stealing
+### 22.3. Work Stealing
 
-Trong một số runtime/thread pool, worker rảnh có thể **lấy việc** từ hàng đợi của worker khác. Đây là ý tưởng **work stealing** ở mức runtime hoặc scheduler; không đồng nghĩa mọi kernel dùng cùng thuật toán cho các luồng OS.
+In some runtimes/thread pools, idle workers **steal work** from busy workers' queues. **Work stealing** appears in runtimes and specialized schedulers, without meaning every OS kernel uses it for all OS threads.
 
-Work stealing giúp cân bằng công việc khi độ dài task khó dự đoán, nhưng có chi phí khóa, locality và quản lý thứ tự tác vụ.
+Work stealing balances unpredictable task sizes at the cost of extra locking, locality shifts, and task reordering.
 
-### 22.4. CPU logic, core vật lý và SMT
+### 22.4. Logical CPUs, Physical Cores, and SMT
 
-Nếu một CPU có 8 lõi và hỗ trợ 2 hardware thread mỗi lõi, OS có thể thấy 16 logical CPUs. Tuy nhiên, hai logical CPUs trên cùng lõi có thể chia sẻ execution units và cache. Vì vậy không thể lấy số CPU logic nhân thẳng với hiệu năng một lõi để dự đoán thông lượng.
+An 8-core CPU with 2-way SMT reports 16 logical CPUs to the OS. However, sibling hardware threads share execution units and caches inside the same physical core. Never multiply single-core throughput linearly by logical CPU count.
 
-## 23. CPU affinity, cache locality và NUMA
+## 23. CPU Affinity, Cache Locality, and NUMA
 
-**CPU affinity** là chính sách ràng buộc hoặc ưu tiên tác vụ chạy trên một tập CPU nhất định theo khả năng và giao diện của OS.
+**CPU affinity** restricts or biases a task to run on a specific set of CPUs per OS APIs.
 
-### 23.1. Tại sao không di chuyển luồng liên tục?
+### 23.1. Why Not Migrate Threads Constantly?
 
-Một luồng đang xử lý mảng lớn có thể có dữ liệu nằm trong cache của lõi mà nó vừa chạy. Nếu liên tục chuyển sang lõi khác, có thể cần **nạp lại dữ liệu** hoặc chịu chi phí liên kết bộ nhớ. Giữ luồng gần vị trí trước đó đôi khi giúp hiệu năng tốt hơn.
+A thread scanning a big array keeps hot lines in its current core's cache. Bouncing across cores forces **cache misses and coherence traffic**. Keeping threads sticky often boosts speed.
 
-Nhưng **affinity quá chặt** có thể làm một lõi quá tải trong khi lõi khác rảnh. Không thể chọn “luôn pin” hoặc “luôn di chuyển” cho mọi workload.
+However, **overly rigid affinity** can overload one core while siblings sit idle. Neither "always pin" nor "always migrate" wins every workload.
 
 ### 23.2. NUMA
 
-Trong hệ thống **Non-Uniform Memory Access (NUMA)**, chi phí truy cập bộ nhớ có thể khác nhau giữa vùng bộ nhớ gắn gần một nhóm CPU và vùng xa hơn.
+On **Non-Uniform Memory Access (NUMA)** systems, memory access latency differs between memory attached to a CPU socket's local node and remote nodes.
 
 ~~~text
 NUMA Node 0: CPU group A + memory A
 NUMA Node 1: CPU group B + memory B
 
-Thread trên CPU group A:
-    đọc memory A có thể nhanh hơn đọc memory B
-    (tùy cấu hình và loại truy cập)
+Thread on CPU group A:
+    reading memory A can be faster than reading memory B
+    (depending on topology and access pattern)
 ~~~
 
-Scheduler và bộ quản lý bộ nhớ cần phối hợp để giữ **task/data locality**, nhất là với ứng dụng dùng nhiều RAM hoặc có băng thông bộ nhớ cao.
+Schedulers and memory allocators coordinate to preserve **task/data locality**, especially for high-RAM, high-bandwidth workloads.
 
-### 23.3. Cache coherence và false sharing
+### 23.3. Cache Coherence and False Sharing
 
-Hai luồng trên hai lõi sửa hai biến khác nhau nhưng nằm **cùng cache line** có thể gây cache line liên tục di chuyển giữa các lõi, gọi là **false sharing** trong tình huống phù hợp.
+Two threads on separate cores mutating two unrelated variables residing on **the same cache line** trigger continuous cache-line bouncing, known as **false sharing**.
 
-Vì thế tổng CPU utilization cao chưa chắc throughput tốt. Có thể cần thay đổi **layout dữ liệu, đồng bộ và phân công tác vụ**, chứ không chỉ đổi mức priority.
+Thus high CPU utilization does not guarantee high throughput. You may need to adjust **data layout, padding, synchronization, and partitioning**, not just thread priorities.
 
-## 24. Lock, scheduling và priority inversion
+## 24. Locks, Scheduling, and Priority Inversion
 
-**Priority inversion** xảy ra khi một tác vụ ưu tiên cao bị trì hoãn vì tài nguyên đang do tác vụ ưu tiên thấp giữ, trong khi những tác vụ mức trung bình có thể làm tác vụ thấp không có cơ hội tiếp tục để nhả tài nguyên.
+**Priority inversion** happens when a high-priority task is delayed by a resource held by a low-priority task while medium-priority tasks keep preempting the low-priority holder.
 
-Ví dụ:
+Example:
 
-- **L**: ưu tiên thấp, đã khóa mutex M.
-- **H**: ưu tiên cao, cần mutex M nên phải chờ L.
-- **M**: ưu tiên trung bình, không cần mutex M nhưng liên tục ready.
+- **L**: low priority, holds mutex M.
+- **H**: high priority, needs mutex M so blocks waiting on L.
+- **M**: medium priority, doesn't touch M yet keeps running CPU-bound.
 
 ~~~text
-L giữ lock M
-H thức dậy, cần lock M -> blocked
-M chạy và tranh CPU, có thể thu hồi CPU của L
-L không được chạy để nhả lock M
-H dù ưu tiên cao vẫn bị kẹt vì lock M
+L holds lock M
+H wakes up, needs M -> blocks
+M becomes runnable and preempts L
+L never gets CPU to release M
+H stalls despite highest priority
 ~~~
 
-### 24.1. Vì sao đây không chỉ là starvation thông thường?
+### 24.1. Why This Is Not Ordinary Starvation
 
-H không thiếu CPU trực tiếp vì scheduler luôn chọn M thay H: H đang **blocked trên lock do L giữ**. Vấn đề nằm ở **quan hệ phụ thuộc qua tài nguyên** và cách ưu tiên tác động tới việc L được tiến triển.
+H is not missing CPU simply because the scheduler prefers M over H directly: H is **blocked on a lock owned by L**. Resource dependency couples L's progress to H's deadline.
 
-### 24.2. Priority inheritance
+### 24.2. Priority Inheritance
 
-Một cơ chế giảm inversion là **priority inheritance**: trong một số tình huống lock, tác vụ L đang giữ lock có thể tạm **thừa hưởng mức ưu tiên cao của H** để được chạy và giải phóng tài nguyên sớm hơn.
+A mitigation is **priority inheritance**: under supported mutex protocols, L **temporarily inherits H's higher priority** while holding M so it finishes its critical section promptly and releases M.
 
-Cơ chế không tự xử lý:
+Priority inheritance does **not** solve:
 
-- Deadlock do khóa nhiều tài nguyên sai thứ tự.
-- Mọi dạng chờ phụ thuộc ngoài giao thức lock được hỗ trợ.
-- Mọi trường hợp tranh chấp hoặc mất deadline.
+- Deadlocks from inconsistent lock ordering.
+- Arbitrary wait dependencies outside supported lock protocols.
+- All contention or missed-deadline scenarios.
 
-Nó là một kỹ thuật được thiết kế cho **mô hình đồng bộ và scheduler cụ thể**.
+It targets **specific synchronization and scheduler models**.
 
-### 24.3. Mutex, spinlock và condition variable
+### 24.3. Mutexes, Spinlocks, and Condition Variables
 
-| Primitive | Ý tưởng | Điều cần chú ý |
+| Primitive | Idea | Watchouts |
 | --- | --- | --- |
-| **Mutex** | Cho phép một owner vào critical section | Khi tranh chấp có thể block; phải unlock đúng |
-| **Spinlock** | Liên tục chờ ngắn khi lock bận | Tốn CPU trong lúc quay; không phù hợp chờ dài |
-| **Condition variable** | Đợi một điều kiện thay đổi phối hợp với mutex | Dùng vòng lặp kiểm tra lại điều kiện, xử lý wakeup đúng |
-| **Semaphore** | Đồng bộ bằng số lượng quyền/suất | Cần định nghĩa tài nguyên và cách release |
+| **Mutex** | Exclusive ownership of a critical section | May sleep on contention; must unlock cleanly |
+| **Spinlock** | Brief busy-wait when contended | Wastes CPU spinning; unsuitable for long waits |
+| **Condition variable** | Wait for state predicate changes paired with a mutex | Re-check predicate in a loop; handle spurious wakeups |
+| **Semaphore** | Synchronization via permit counts | Define resource invariants and release ownership |
 
-Một scheduler “công bằng” không tự làm chương trình tránh race condition hoặc deadlock. **Tính đúng đồng thời** cần được thiết kế riêng.
+A "fair" scheduler never eliminates race conditions or deadlocks. **Concurrent correctness** must be engineered explicitly.
 
-## 25. Lập lịch thời gian thực: deadline khác response nhanh
+## 25. Real-Time Scheduling: Deadlines Differ from Average Responsiveness
 
-**Hệ thống thời gian thực** không nhất thiết có thời gian thực thi trung bình ngắn nhất; điều quan trọng là **đáp ứng giới hạn thời gian** đã được đặc tả.
+A **real-time system** prioritizes **meeting specified time bounds**, rather than merely achieving lowest average execution time.
 
-Ví dụ:
+Examples:
 
-- Điều khiển động cơ cần cập nhật mỗi 5 ms.
-- Bộ thu âm cần cung cấp buffer trước khi thiết bị phát hết.
-- Một bộ giám sát có deadline phát cảnh báo.
+- Motor control updating every 5 ms.
+- Audio playback filling hardware DMA buffers before underrun.
+- Safety monitors raising alerts within strict deadlines.
 
-### 25.1. Hard và soft real-time
+### 25.1. Hard vs. Soft Real-Time
 
-- **Hard real-time**: bỏ lỡ deadline có thể vi phạm yêu cầu an toàn/đúng đắn nghiêm trọng.
-- **Soft real-time**: trễ deadline làm giảm chất lượng trải nghiệm hoặc hiệu suất, nhưng hệ thống có thể tiếp tục vận hành theo chính sách.
+- **Hard real-time**: missing a deadline breaks system safety or core correctness critically.
+- **Soft real-time**: occasional missed deadlines degrade quality/throughput while operation continues per policy.
 
-Ranh giới giữa các loại phải dựa vào **yêu cầu ứng dụng**; không suy chỉ từ việc ứng dụng “nghe nhạc” hay “nhúng”.
+Classify based on **application requirements**, not labels like "audio" or "embedded."
 
 ### 25.2. EDF — Earliest Deadline First
 
-**EDF** thường chọn job sẵn sàng có **deadline tuyệt đối sớm nhất**. Khi một job có deadline sớm hơn xuất hiện, scheduler có thể thu hồi CPU từ job đang chạy theo chính sách EDF preemptive.
+**EDF** selects the ready job with the **earliest absolute deadline**. Under preemptive EDF, a newly ready job with an earlier deadline can preempt the running job.
 
 ~~~text
 Job A: deadline t=10
 Job B: deadline t=7
-Nếu cả hai ready và không có ràng buộc khác:
-    EDF ưu tiên B
+If both ready with no other constraints:
+    EDF prioritizes B
 ~~~
 
-Trong **một số mô hình đơn bộ xử lý có khả năng preempt, job độc lập và chi phí lập lịch/khóa được bỏ qua**, EDF có những tính chất tối ưu về khả năng đáp ứng deadline. Không được suy rộng thành “EDF luôn bảo đảm mọi deadline trên mọi phần cứng và mọi tải”.
+Under **ideal uniprocessor preemptive models with independent jobs and zero scheduling/lock overhead**, EDF has strong deadline-schedulability optimality. Never claim "EDF guarantees every deadline on all hardware and loads."
 
 ### 25.3. Rate-Monotonic Scheduling (RMS)
 
-Đối với những tác vụ **định kỳ**, một chiến lược *fixed-priority* là ưu tiên tác vụ có **chu kỳ ngắn hơn** cao hơn, theo những giả định tiêu chuẩn.
+For **periodic** tasks, *fixed-priority* RMS assigns higher priority to tasks with **shorter periods** under standard assumptions.
 
-Gọi:
+Let:
 
-- \(C_i\): thời gian CPU cần trong mỗi kỳ.
-- \(T_i\): chu kỳ phát hành.
+- \(C_i\): CPU execution needed per period.
+- \(T_i\): release period.
 
-Mức tải CPU lý tưởng:
+Ideal CPU utilization:
 
 \[
 U=\sum_{i=1}^{n}\frac{C_i}{T_i}.
 \]
 
-Ví dụ A cần 1 ms mỗi 5 ms, B cần 2 ms mỗi 10 ms:
+For instance, A needs 1 ms every 5 ms and B needs 2 ms every 10 ms:
 
 \[
-U=\frac15+\frac2{10}=0{,}4.
+U=\frac15+\frac2{10}=0.4.
 \]
 
-Số 0,4 chỉ cho thấy **tổng nhu cầu CPU bằng 40%** trong mô hình. Nó **không tự chứng minh** đáp ứng tất cả deadline khi có blocking, interrupt, cache miss, jitter hoặc deadline khác chu kỳ.
+`0.4` only shows **40% total ideal CPU utilization**. It **does not prove** all deadlines hold under blocking, interrupts, cache misses, jitter, or arbitrary deadlines.
 
-### 25.4. Phân tích khả năng đáp ứng lịch
+### 25.4. Schedulability Analysis
 
-Với công việc thời gian thực cần xác định:
+Real-time verification requires specifying:
 
-- Deadline tương đối và tuyệt đối.
-- Worst-case execution time (**WCET**) với điều kiện đo/phân tích.
-- Chu kỳ, jitter phát hành, thời điểm phóng thích.
-- Thời gian blocked trên lock/I/O.
-- Overhead interrupt, context switching và tác vụ hệ thống.
-- Số lõi, mức ưu tiên và những cơ chế ngân sách CPU.
+- Relative and absolute deadlines.
+- Worst-case execution time (**WCET**) under defined conditions.
+- Periods, release jitter, and arrival times.
+- Maximum blocking on locks/I/O.
+- Interrupt, context-switch, and OS background overhead.
+- Core count, priorities, and CPU budget enforcement.
 
-Sự kiện CPU đạt 40% utilization **không đồng nghĩa** mọi job chạy trong hạn nếu bất ngờ có critical section dài hoặc job không được đánh thức kịp.
+A 40% average CPU utilization **never guarantees deadlines** if a rare critical section stalls 20 ms or a wakeup arrives late.
 
-## 26. Jitter, độ trễ wakeup và trải nghiệm người dùng
+## 26. Jitter, Wakeup Latency, and User Experience
 
-**Jitter** là sự thay đổi không mong muốn của thời điểm/sự kiện theo một đại lượng đã định, chẳng hạn:
+**Jitter** is unwanted variance in event timing relative to expected cadence, such as:
 
-- Khoảng thực tế giữa những lần callback chạy.
-- Thời điểm một luồng được chạy so với thời điểm dự kiến.
-- Khoảng trễ so với deadline định kỳ.
+- Intervals between timer callbacks.
+- Delay between wakeup and actual execution.
+- Variance against periodic deadlines.
 
-Trong audio, buffer phải được điền đủ trước lúc phần cứng cần; một lần trễ lớn có thể gây tiếng giật dù **latency trung bình** của ứng dụng thấp.
+In audio playback, buffers must fill before hardware drains them; one late spike causes audible glitches even when **average latency** looks low.
 
-### 26.1. Phân rã độ trễ
+### 26.1. Latency Breakdown
 
-Một yêu cầu có thể trải qua:
+A request experiences:
 
 \[
 \begin{aligned}
@@ -1058,57 +1058,57 @@ T_{\text{other}}.
 \end{aligned}
 \]
 
-Đây là phép phân rã **khái niệm**: các thành phần có thể chồng lấp trong hệ bất đồng bộ, và “queue” có thể là queue của ứng dụng, kernel, DB hoặc nhiều tầng.
+This is a **conceptual decomposition**: components overlap in async systems, and "queue" spans app, kernel, DB, and network queues.
 
-### 26.2. p95/p99 quan trọng khi nào?
+### 26.2. When p95/p99 Matters
 
-Một API có thời gian trả lời trung bình 20 ms nhưng 1% request mất 2 giây có thể tạo trải nghiệm rất khác API có mọi request gần 25 ms. Các percentile như p95/p99 giúp nhìn phần **đuôi phân bố**, nhưng cần đủ mẫu, cửa sổ đo phù hợp và phân biệt lỗi timeout.
+An API averaging 20 ms where 1% of requests take 2 seconds feels vastly worse than one holding steady near 25 ms. Percentiles like p95/p99 reveal **tail latency**, provided sample sizes, time windows, and timeout accounting are sound.
 
-Khi một request chậm, không nên đổ ngay lỗi cho scheduler kernel. Có thể phần lớn thời gian nằm ở **connection pool, lock, DB query hoặc mạng**.
+When requests lag, never blame the kernel scheduler blindly: time often sits in **connection pools, locks, DB queries, or network stalls**.
 
-## 27. Container, máy ảo và ngân sách CPU
+## 27. Containers, Virtual Machines, and CPU Budgets
 
-Trong hệ thống cloud, ứng dụng có thể chạy trong **container** hoặc **virtual machine**. Điều này bổ sung các lớp điều phối:
+In cloud deployments, applications run inside **containers** or **virtual machines**, adding scheduling layers:
 
-- **Host kernel scheduler** chọn các luồng có quyền chạy trên CPU host.
-- **Cgroup/container policy** có thể giới hạn hoặc quy định trọng số CPU cho nhóm tác vụ, tùy OS.
-- **Hypervisor** (nếu có) lập lịch virtual CPU lên CPU vật lý.
-- **Guest OS** trong VM có thể tự lập lịch thread lên vCPU mà nó nhìn thấy.
+- **Host kernel scheduler** dispatches runnable threads onto host CPUs.
+- **Cgroup/container policies** cap CPU quotas or assign weights to task groups depending on the OS.
+- **Hypervisor** (when present) schedules virtual CPUs (vCPUs) onto physical cores.
+- **Guest OS** inside a VM schedules guest threads across its visible vCPUs.
 
-### 27.1. Một vCPU không đồng nghĩa một lõi vật lý dành riêng
+### 27.1. A vCPU Is Not Necessarily a Dedicated Physical Core
 
-Tùy loại máy ảo và chính sách nhà cung cấp, vCPU có thể **chia sẻ tài nguyên** với các VM khác hoặc được gắn với tài nguyên vật lý theo cấu hình khác nhau. Không thể suy “8 vCPU = 8 lõi vật lý độc quyền” nếu hợp đồng hạ tầng không nói như vậy.
+Depending on VM class and cloud provider policies, vCPUs may **share underlying physical cores** across VMs or map differently. Never assume "8 vCPUs = 8 dedicated physical cores" unless your infrastructure contract explicitly guarantees it.
 
-### 27.2. CPU quota và throttling
+### 27.2. CPU Quotas and Throttling
 
-Ví dụ một container được giới hạn tổng CPU time theo **quota trong kỳ**. Nếu nó dùng hết quota trước khi kỳ kết thúc, nó có thể bị **throttled** dù host còn những CPU logic chưa bận theo quan sát tổng.
+If a container has a **per-period CPU quota** and burns its budget early in that period, it gets **throttled** until the next period even while host logical CPUs sit idle overall.
 
 ~~~text
-Host còn khả năng CPU
-    nhưng
-Container A đã dùng hết ngân sách trong kỳ
-    -> một số task A không được chạy ngay
-    -> latency tăng dù ứng dụng muốn tiến triển
+Host still has spare CPU capacity
+    yet
+Container A exhausted its period budget
+    -> A's runnable tasks wait until next period
+    -> latency spikes even though A has work ready
 ~~~
 
-Các trường hợp cụ thể phụ thuộc cơ chế cgroup, cấu hình và phiên bản OS. Không nên suy mọi độ trễ trong container đều do quantum của Round Robin.
+Exact behavior depends on cgroup version, settings, and OS. Never blame all container latency on Round Robin quanta.
 
-### 27.3. “CPU 100%” cần biết mẫu số
+### 27.3. "100% CPU" Needs a Clear Denominator
 
-100% trong biểu đồ của ứng dụng có thể là:
+"100%" in monitoring can mean:
 
-- Một logical CPU bận hoàn toàn.
-- Toàn bộ quota dành cho container đã được dùng.
-- Tỷ lệ chuẩn hóa trên tổng số lõi host.
-- Tổng thời gian core-time của nhiều luồng theo công cụ.
+- One logical CPU saturated.
+- Container's full CPU quota consumed.
+- Normalized total across all host cores.
+- Combined core-time across multiple threads per tool convention.
 
-Không so các con số CPU% từ hai nguồn đo nếu chưa biết **cách chúng chuẩn hóa**.
+Never compare CPU% numbers from two tools without knowing **their denominators**.
 
-## 28. CPU scheduling không thay thế lựa chọn thuật toán
+## 28. CPU Scheduling Never Replaces Algorithm Choice
 
-Một chương trình chạy thuật toán O(n²) với n lớn có thể tiêu CPU rất lâu. Scheduler có thể **chia thời gian CPU** công bằng hơn, nhưng không biến O(n²) thành O(n) chỉ bằng cách cho chương trình nhiều lượt chạy hơn.
+Code running an \(O(n^2)\) algorithm on large inputs burns huge CPU. The scheduler can **share CPU fairly**, yet cannot turn \(O(n^2)\) into \(O(n)\) merely by giving the program more slices.
 
-### 28.1. Một ví dụ
+### 28.1. An Example
 
 ~~~python
 def count_matching_pairs(values: list[int]) -> int:
@@ -1120,7 +1120,7 @@ def count_matching_pairs(values: list[int]) -> int:
     return count
 ~~~
 
-Đoạn mã có **O(n²)** phép so sánh trong trường hợp tổng quát. Nếu mục tiêu chỉ là đếm **số cặp bằng nhau**, ta có thể cân nhắc đếm tần suất rồi tính tổng \(\binom{c_v}{2}\) cho các giá trị v:
+This performs **\(O(n^2)\)** comparisons in general. If the goal is simply counting **equal pairs**, count frequencies and sum \(\binom{c_v}{2}\):
 
 ~~~python
 from collections import Counter
@@ -1135,76 +1135,76 @@ assert count_matching_pairs([1, 1, 2, 2, 2]) == 4
 assert count_matching_pairs_fast([1, 1, 2, 2, 2]) == 4
 ~~~
 
-Với giá trị có thể băm và thao tác hash có chi phí giả định O(1) trung bình, cách thứ hai có thể đạt **O(n) thời gian kỳ vọng** và O(u) bộ nhớ bổ sung cho u giá trị phân biệt.
+With hashable elements and expected \(O(1)\) hash lookups, the second approach achieves **expected \(O(n)\) time** and \(O(u)\) extra memory for \(u\) distinct values.
 
-### 28.2. Độ phức tạp và scheduler giải những câu hỏi khác nhau
+### 28.2. Complexity and Scheduling Solve Different Questions
 
-- **Thuật toán**: để hoàn thành bài toán cần bao nhiêu phép toán khi n tăng?
-- **Scheduler**: những tác vụ cạnh tranh được chia cơ hội thực thi CPU thế nào?
-- **Microarchitecture**: mỗi lệnh/mỗi đoạn xử lý có tốc độ thực tế thế nào?
-- **Hệ thống**: bao nhiêu thời gian bị mất do I/O, khóa, mạng và bộ nhớ?
+- **Algorithm**: how many operations does the problem need as \(n\) grows?
+- **Scheduler**: how do competing tasks share CPU execution opportunities?
+- **Microarchitecture**: how fast does each instruction/loop run?
+- **System**: how much time goes to I/O, locks, networking, and memory?
 
-Khi một API chậm, cần **profile và đo thành phần thời gian** trước khi tăng priority, tăng số thread hoặc viết lại thuật toán.
+When an API lags, **profile and break down time components** before tuning priorities, adding threads, or rewriting algorithms blindly.
 
-## 29. Lập lịch và hàng đợi trong kiến trúc dịch vụ
+## 29. Scheduling and Queues Across Service Architectures
 
-Trong ứng dụng web hay hệ thống dữ liệu, từ “scheduler” có thể chỉ nhiều lớp khác nhau:
+In web backends and data systems, "scheduler" spans distinct layers:
 
-| Tầng | Đơn vị lập lịch | Ví dụ |
+| Layer | Scheduled Unit | Example |
 | --- | --- | --- |
-| **Kernel CPU scheduler** | Luồng/tác vụ OS sẵn sàng thực thi | Thread của web server nhận CPU |
-| **Runtime event loop** | Coroutine/callback đang ready | Task tiếp tục sau I/O |
-| **Thread/process pool** | Việc trong hàng đợi worker | Chấm bài hoặc nén ảnh |
-| **Message broker/queue consumer** | Thông điệp cần xử lý | Job báo cáo, gửi thông báo |
-| **Job scheduler** | Công việc có lịch thời gian | Chạy batch hằng đêm |
-| **Database query scheduler** | Truy vấn/tác vụ trong DB engine | Phân bổ worker và tài nguyên truy vấn |
+| **Kernel CPU scheduler** | Runnable OS thread/task | Web server thread receives CPU |
+| **Runtime event loop** | Ready coroutine/callback | Task resumes after I/O |
+| **Thread/process pool** | Queued worker job | Grading or image resizing |
+| **Message broker / consumer** | Pending message | Report generation, notification job |
+| **Job scheduler** | Time-triggered job | Nightly batch pipeline |
+| **Database query scheduler** | Query/task inside DB engine | Worker and resource allocation per query |
 
-### 29.1. Đừng coi các hàng đợi này là cùng một queue
+### 29.1. Do Not Merge All These Queues Mentally
 
-Một HTTP request có thể đang:
+One HTTP request may wait sequentially in:
 
-1. Chờ trong load balancer.
-2. Đợi được worker ứng dụng nhận.
-3. Đợi một **luồng OS** có CPU.
-4. Đợi kết nối DB trong pool.
-5. Đợi DB thực hiện query.
-6. Đợi phản hồi về client qua mạng.
+1. The load balancer.
+2. Application worker accept queue.
+3. OS run queue for a **thread's CPU**.
+4. DB connection pool.
+5. DB engine query execution.
+6. Network transmit buffer back to client.
 
-Chỉ **bước 3** trực tiếp nói về kernel CPU scheduling, mặc dù CPU cũng có liên quan tới xử lý của những tầng khác.
+Only **step 3** directly represents kernel CPU scheduling, even though CPU affects work in other layers too.
 
-### 29.2. Tăng số worker không luôn cải thiện throughput
+### 29.2. Adding Workers Does Not Always Boost Throughput
 
-Nếu một DB chỉ phục vụ được M truy vấn/giây theo cấu hình, thêm 1.000 worker API có thể khiến hàng đợi DB dài hơn, tăng context switching và dùng thêm RAM. Có lúc **giới hạn concurrency** và **backpressure** đem lại độ trễ ổn định hơn.
+If a DB handles at most \(M\) queries/second, adding 1,000 API workers lengthens DB wait queues, raises context-switching overhead, and wastes RAM. **Concurrency limits** and **backpressure** often stabilize latency much better.
 
-### 29.3. Bản đồ nguyên nhân khi latency tăng
+### 29.3. Latency Root-Cause Map
 
 ~~~mermaid
 flowchart TD
-    A["API latency tăng"] --> B{"CPU của ứng dụng có bão hòa?"}
-    B -- "Có" --> C["Profile code, quota, run queue, contention"]
-    B -- "Không" --> D["Đo I/O, network, DB, locks, app queue"]
-    C --> E["Xác định nút thắt thực tế"]
+    A["API latency rises"] --> B{"Is app CPU saturated?"}
+    B -- "Yes" --> C["Profile code, quotas, run queue, contention"]
+    B -- "No" --> D["Measure I/O, network, DB, locks, app queues"]
+    C --> E["Identify true bottleneck"]
     D --> E
-    E --> F["Đổi thuật toán / tài nguyên / giới hạn hoặc lịch"]
-    F --> G["Đo lại cùng workload"]
+    E --> F["Adjust algorithm / resources / limits / schedule"]
+    F --> G["Re-measure on identical workload"]
 ~~~
 
-Sơ đồ chỉ minh họa **cách đặt giả thuyết**. Ngay cả khi CPU tổng không bão hòa, một core đơn hoặc một event loop vẫn có thể quá tải, nên cần quan sát đúng granularity.
+This flowchart only illustrates **hypothesis framing**. Even when total host CPU looks low, one core or one event loop can still be saturated, so inspect at the right granularity.
 
-## 30. Mô phỏng FCFS và Round Robin bằng Python
+## 30. Simulating FCFS and Round Robin in Python
 
-Để hiểu rõ quyết định lập lịch, ta có thể **mô phỏng thời gian**. Mô phỏng dưới đây:
+To solidify scheduling mechanics, we can **simulate discrete time**. This simulation:
 
-- Dùng **thời gian nguyên**, mỗi đơn vị tượng trưng cho một đơn vị CPU.
-- Có **một CPU**, mọi job chỉ cần CPU và không blocked trên I/O.
-- Không có chi phí chuyển ngữ cảnh và không có interrupt bất thường.
-- FCFS chạy hết burst một job trước khi sang job tiếp theo.
-- Round Robin có quantum số nguyên dương; job mới đến trong lượt chạy được đưa vào cuối queue theo thứ tự arrival/ID **trước khi job đang chạy bị đưa lại vào queue** tại mốc hết lượt.
-- Kết quả là **các đoạn thực thi** và metric cho từng job.
+- Uses **integer time units**, each unit representing one CPU unit.
+- Models **one CPU**, pure CPU bursts with no I/O blocking.
+- Omits context-switch cost and unexpected interrupts.
+- FCFS completes one job's full burst before starting the next.
+- Round Robin uses positive integer `quantum`; newly arriving jobs enter the ready queue tail (ordered by arrival/ID) **before the expiring running job is re-enqueued** at quantum end.
+- Outputs **execution segments** and per-job metrics.
 
-Đây là **một mô hình học thuật**, không phải mã cài đặt scheduler kernel và không dùng để đo trực tiếp hiệu năng CPU thực.
+This is an **educational model**, not a kernel scheduler implementation or a benchmark of real CPU speed.
 
-### 30.1. Kiểu dữ liệu đầu vào và kiểm tra hợp đồng
+### 30.1. Input Types and Contract Validation
 
 ~~~python
 from collections import deque
@@ -1227,35 +1227,35 @@ JOBS = [
 
 def validate_jobs(jobs: list[Job]) -> list[Job]:
     if not jobs:
-        raise ValueError("Cần ít nhất một job")
+        raise ValueError("At least one job is required")
 
     names = set()
     for job in jobs:
         if not isinstance(job, Job):
-            raise TypeError("Mỗi phần tử phải là Job")
+            raise TypeError("Every element must be a Job")
         if not job.name or job.name in names:
-            raise ValueError("Tên job phải khác rỗng và duy nhất")
+            raise ValueError("Job name must be non-empty and unique")
         if type(job.arrival) is not int or job.arrival < 0:
-            raise ValueError("arrival phải là số nguyên không âm")
+            raise ValueError("arrival must be a non-negative integer")
         if type(job.burst) is not int or job.burst <= 0:
-            raise ValueError("burst phải là số nguyên dương")
+            raise ValueError("burst must be a positive integer")
         names.add(job.name)
 
     return sorted(jobs, key=lambda j: (j.arrival, j.name))
 ~~~
 
-**Giải thích thiết kế:** `Job` chứa những thuộc tính bắt buộc, còn `validate_jobs` từ chối thời điểm âm, burst bằng 0 và tên trùng. Dùng `type(... ) is int` tránh nhận giá trị Boolean của Python như số nguyên.
+**Design note:** `Job` holds mandatory attributes while `validate_jobs` rejects negative arrivals, zero bursts, and duplicate names. Checking `type(...) is int` rejects Python `bool` values acting as `int` subclasses.
 
-### 30.2. Tính metric từ một lịch đã hoàn tất
+### 30.2. Summarizing Metrics from a Completed Schedule
 
-Một đoạn lịch có dạng:
+Each schedule segment has form:
 
 ~~~text
 (start, end, job_name)
-Ví dụ: (0, 2, "P1")
+Example: (0, 2, "P1")
 ~~~
 
-Hàm sau nhận các đoạn và tính các chỉ số trong mô hình một CPU burst không có I/O:
+The function below computes metrics in the single-burst, no-I/O model:
 
 ~~~python
 def summarize(jobs: list[Job], segments):
@@ -1266,9 +1266,9 @@ def summarize(jobs: list[Job], segments):
 
     for start, end, name in segments:
         if name not in by_name or end <= start:
-            raise ValueError("Segment không hợp lệ")
+            raise ValueError("Invalid segment")
         if start < by_name[name].arrival:
-            raise ValueError("Job chạy trước khi đến")
+            raise ValueError("Job ran before arrival")
         first_start.setdefault(name, start)
         completion[name] = end
         cpu_used[name] += end - start
@@ -1276,9 +1276,9 @@ def summarize(jobs: list[Job], segments):
     metrics = {}
     for job in jobs:
         if job.name not in completion:
-            raise ValueError("Job chưa hoàn tất")
+            raise ValueError("Job did not finish")
         if cpu_used[job.name] != job.burst:
-            raise ValueError("CPU time không khớp burst")
+            raise ValueError("CPU time does not match burst")
 
         turnaround = completion[job.name] - job.arrival
         waiting = turnaround - job.burst
@@ -1293,9 +1293,9 @@ def summarize(jobs: list[Job], segments):
     return metrics
 ~~~
 
-Hàm này giả định **lịch đầu vào đã được tạo theo thứ tự hợp lệ**. Nó không kiểm tra mọi lỗi như hai segment chồng lấn trên một CPU hoặc mỗi job chạy đồng thời. Để xác thực mô phỏng nghiêm ngặt hơn, cần thêm kiểm tra `start >= end` của segment trước, thời điểm không âm và các điều kiện của chính sách.
+This function assumes the **input schedule was emitted in valid chronological order**. It does not check every invariant such as overlapping segments on one CPU. A stricter validator would enforce `start >= prev_end`, non-negative timestamps, and policy rules.
 
-### 30.3. Bộ lập lịch FCFS
+### 30.3. FCFS Scheduler
 
 ~~~python
 def schedule_fcfs(jobs: list[Job]):
@@ -1304,7 +1304,7 @@ def schedule_fcfs(jobs: list[Job]):
     segments = []
 
     for job in ordered:
-        # Nếu chưa có job ready, CPU có thể rảnh.
+        # If no job is ready yet, the CPU idles.
         time = max(time, job.arrival)
         end = time + job.burst
         segments.append((time, end, job.name))
@@ -1313,15 +1313,15 @@ def schedule_fcfs(jobs: list[Job]):
     return segments, summarize(ordered, segments)
 ~~~
 
-Khi chỉ có một CPU, FCFS phải đợi job mới đến nếu queue rỗng; do đó `time = max(time, job.arrival)` cho phép xuất hiện khoảng **idle** giữa các job.
+On one CPU, FCFS waits if the queue empties; `time = max(time, job.arrival)` explicitly leaves **idle** gaps between jobs.
 
-### 30.4. Bộ lập lịch Round Robin
+### 30.4. Round Robin Scheduler
 
 ~~~python
 def schedule_rr(jobs: list[Job], quantum: int):
     ordered = validate_jobs(jobs)
     if type(quantum) is not int or quantum <= 0:
-        raise ValueError("quantum phải là số nguyên dương")
+        raise ValueError("quantum must be a positive integer")
 
     remaining = {job.name: job.burst for job in ordered}
     ready = deque()
@@ -1342,9 +1342,9 @@ def schedule_rr(jobs: list[Job], quantum: int):
 
     while completed < total:
         if not ready:
-            # Khi không ai ready, tiến thẳng tới job sẽ đến tiếp.
+            # When nobody is ready, advance directly to next arrival.
             if next_index >= total:
-                raise AssertionError("Không còn job để chạy")
+                raise AssertionError("No jobs remaining to run")
             time = max(time, ordered[next_index].arrival)
             enqueue_arrivals(time)
 
@@ -1355,7 +1355,7 @@ def schedule_rr(jobs: list[Job], quantum: int):
         remaining[name] -= used
         time = end
 
-        # Xếp job mới đến TRƯỚC job vừa dùng xong quantum.
+        # Enqueue new arrivals BEFORE the job whose quantum just expired.
         enqueue_arrivals(time)
         if remaining[name] > 0:
             ready.append(name)
@@ -1365,9 +1365,9 @@ def schedule_rr(jobs: list[Job], quantum: int):
     return segments, summarize(ordered, segments)
 ~~~
 
-Hàm `enqueue_arrivals` thêm những job có `arrival <= time` theo thứ tự đã sắp. Khi một lượt kết thúc, chương trình thêm arrivals trước rồi mới requeue job đang chạy. Đây chính là **quy tắc hòa** đã công bố cho RR.
+`enqueue_arrivals` pushes jobs with `arrival <= time` in sorted order. At quantum end, arrivals enter before re-enqueuing the running job, matching our stated **RR tie-breaking rule**.
 
-### 30.5. Đối chiếu với bảng Gantt
+### 30.5. Checking Against the Gantt Tables
 
 ~~~python
 fcfs_segments, fcfs_stats = schedule_fcfs(JOBS)
@@ -1399,25 +1399,25 @@ assert [rr_stats[name]["response"] for name in ("P1", "P2", "P3")] == [
 assert sum(job.burst for job in JOBS) == 14
 ~~~
 
-Các `assert` là **mã để người học chạy và mở rộng**, không phải tuyên bố rằng bài viết đã chạy kiểm thử tự động. Kết quả được suy ra thủ công từ timeline và hợp đồng của mô hình.
+These `assert` checks are **code for learners to run and extend**, derived directly from the timeline and model contract.
 
-### 30.6. Độ phức tạp của mô phỏng
+### 30.6. Simulation Complexity
 
-Giả sử có n job và tổng số lượt quantum được cấp là k:
+With `n` jobs and `k` total quantum slices issued:
 
-- Sắp xếp arrivals: **O(n log n)**.
-- FCFS sau sắp xếp: **O(n)**.
-- RR sau sắp xếp: **O(n + k)** cho các thao tác queue trong mô hình có `deque` O(1) khấu hao cho append/popleft.
-- Bộ nhớ quản lý job: **O(n)**, chưa tính danh sách lưu kết quả.
-- Ghi lại từng đoạn `segments`: **O(k)** dung lượng trong RR.
+- Sorting arrivals: **\(O(n \log n)\)**.
+- FCFS after sorting: **\(O(n)\)**.
+- RR after sorting: **\(O(n + k)\)** using amortized `O(1)` `deque` append/popleft.
+- Job tracking memory: **\(O(n)\)** excluding output segments.
+- Recording segments: **\(O(k)\)** space in RR.
 
-Nếu q rất nhỏ, k có thể lớn so với n. Độ phức tạp của **mô phỏng** không đồng nghĩa độ phức tạp chính xác của một scheduler kernel sản xuất; hệ thống thật có nhiều mức ưu tiên, core, timeout, wakeup và những cấu trúc dữ liệu khác.
+If `q` is tiny, `k` grows large relative to `n`. **Simulation complexity** differs from production kernel schedulers handling priorities, multiple cores, timeouts, wakeups, and specialized data structures.
 
-## 31. Các trường hợp biên của mô phỏng
+## 31. Simulation Edge Cases
 
-Không chỉ thử bộ dữ liệu P1/P2/P3. Một công cụ học thuật nên kiểm tra thêm:
+Test beyond P1/P2/P3. An educational simulator should handle:
 
-### 31.1. Một job duy nhất
+### 31.1. A Single Job
 
 ~~~python
 one = [Job("A", 0, 5)]
@@ -1431,9 +1431,9 @@ assert stats["A"]["waiting"] == 0
 assert stats["A"]["response"] == 0
 ~~~
 
-Trong một hệ thật, nếu không ai khác ready, có thể **không cần context switch sang tác vụ khác** ở mỗi ranh giới quantum dù mô phỏng vẫn tách thành các đoạn.
+In a real OS, with no other ready tasks, the CPU continues without **switching to another task** at each slice boundary even though this simulation emits discrete segments.
 
-### 31.2. CPU có khoảng rảnh
+### 31.2. Idle CPU Gaps
 
 ~~~python
 late = [
@@ -1446,9 +1446,9 @@ assert stats["A"]["waiting"] == 0
 assert stats["B"]["waiting"] == 0
 ~~~
 
-CPU rảnh ở 0–3 và 5–10. Nếu đo utilization trong khoảng **0–11** thì CPU bận 3/11; nếu đo trên cửa sổ 3–11 thì con số khác. **Luôn công bố cửa sổ đo**.
+The CPU idles during `0–3` and `5–10`. Measured over `0–11`, CPU utilization is `3/11`; over `3–11` it differs. **Always state your measurement window.**
 
-### 31.3. Quantum không hợp lệ
+### 31.3. Invalid Quantum
 
 ~~~python
 try:
@@ -1456,336 +1456,334 @@ try:
 except ValueError:
     pass
 else:
-    raise AssertionError("Quantum 0 phải bị từ chối")
+    raise AssertionError("Quantum 0 must be rejected")
 ~~~
 
-### 31.4. Có arrivals đúng lúc hết quantum
+### 31.4. Arrival Exactly at Quantum Expiry
 
-Trong bộ dữ liệu gốc, P3 đến t=2 **đúng khi quantum của P1 kết thúc**. Nếu đưa P1 về cuối queue **trước** khi thêm P3, lịch RR có thể khác. Khi viết mô phỏng hay giải bài thi, phải chỉ rõ **chính sách xử lý sự kiện đồng thời**.
+In our baseline dataset, P3 arrives at `t=2` **right when P1's quantum expires**. Re-enqueuing P1 **before** inserting P3 produces a different RR schedule. Always specify **simultaneous event ordering** in exams or simulators.
 
-### 31.5. Không có định nghĩa tuyệt đối cho “thời điểm hoàn thành”
+### 31.5. Half-Open Completion Intervals
 
-Trong mô hình, một job chạy từ t=10 tới t=12 hoàn thành tại **t=12**. Thời lượng là 2, không phải 3. Nhầm đoạn thời gian nửa mở \([10,12)\) với việc đếm cả hai đầu mút sẽ tạo lỗi tính burst.
+In the model, a job running from `t=10` to `t=12` finishes at **`t=12`**. Duration is `2`, not `3`. Confusing half-open intervals \([10,12)\) with inclusive endpoint counting causes off-by-one burst bugs.
 
-### 31.6. Cần kiểm tra những gì trước khi tin một bộ mô phỏng?
+### 31.6. Simulator Validation Checklist
 
-- Không cho job chạy trước arrival.
-- Một CPU chỉ chạy **một** job tại một thời điểm.
-- Tổng thời gian mỗi job được cấp CPU bằng burst.
-- Mọi job hoàn tất hoặc có điều kiện phát hiện deadlock/không thể tiến triển.
-- Không có đoạn có thời lượng âm/0 ngoài ý muốn.
-- Có chính sách rõ khi arrival/quantum trùng thời điểm.
-- Xử lý khoảng idle nếu không có job ready.
-- Kết quả tính metric không đếm thời gian blocked như waiting ready.
+- Never run a job before its arrival time.
+- At most **one** job holds a CPU at any instant.
+- Each job receives total CPU equal to its burst.
+- Every job finishes or deadlocks/stalls are caught explicitly.
+- Zero negative or zero-length segments.
+- Explicit simultaneous arrival/quantum tie-breaking.
+- Idle periods handled when ready queue empties.
+- Blocked I/O time excluded from ready waiting metrics.
 
-## 32. Case study: API học tập chậm dù CPU không đầy
+## 32. Case Study: Slow Learning API Despite Non-Saturated CPU
 
-Một dịch vụ nhận bài nộp có các bước:
+A submission service runs these steps:
 
 ~~~text
-HTTP nhận request
-  -> xác thực
-  -> kiểm tra JSON
-  -> truy vấn DB xem bài còn mở
-  -> ghi submission
-  -> trả response
+HTTP receives request
+  -> authenticate
+  -> validate JSON
+  -> query DB to check assignment open
+  -> write submission
+  -> return response
 ~~~
 
-Giả sử:
+Suppose:
 
-- CPU ứng dụng chỉ dùng 30% theo một cách đo nhất định.
-- p99 latency tăng từ 100 ms lên 2 giây.
-- Nhiều request chờ kết nối DB.
+- App CPU measures only 30% under its metric.
+- p99 latency spikes from 100 ms to 2 seconds.
+- Requests pile up waiting on DB connections.
 
-### 32.1. Điều không nên làm đầu tiên
+### 32.1. What Not to Do First
 
-Không nên kết luận ngay “scheduler đang chia CPU không tốt” rồi tăng priority của ứng dụng hoặc tạo thêm hàng nghìn thread. Nếu nút thắt là **connection pool/DB**, việc thêm concurrency có thể tăng hàng đợi và dùng nhiều RAM mà **không làm DB nhanh hơn**.
+Do not immediately conclude "the scheduler is dividing CPU poorly" and crank up app priority or spawn thousands more threads. If the bottleneck is the **DB connection pool / database**, adding concurrency lengthens queues and wastes RAM without **making the database faster**.
 
-### 32.2. Điều cần đo
+### 32.2. What to Measure
 
-| Vị trí | Metric gợi ý | Câu hỏi |
+| Location | Suggested Metric | Question |
 | --- | --- | --- |
-| Web server | Request queue depth, pending tasks | Job đợi ở tầng ứng dụng bao lâu? |
-| Kernel/CPU | Run queue delay, per-core utilization | Luồng ready có được CPU kịp không? |
-| Runtime | Event loop lag, thread pool utilization | Có task CPU-bound chặn loop không? |
-| DB pool | Wait time, số connection đang dùng | Có hết connection rảnh không? |
-| Database | Query latency, lock wait, I/O wait | Query nào chậm, có lock contention? |
-| Network | RTT, retransmission, timeout | Trễ có nằm ngoài tiến trình không? |
+| Web server | Request queue depth, pending tasks | How long do requests wait at the app queue? |
+| Kernel / CPU | Run queue delay, per-core utilization | Do ready threads get CPU promptly? |
+| Runtime | Event loop lag, thread pool utilization | Is CPU-bound work blocking the loop? |
+| DB pool | Acquire wait time, active connections | Are free connections exhausted? |
+| Database | Query latency, lock waits, I/O waits | Which queries lag; is lock contention happening? |
+| Network | RTT, retransmissions, timeouts | Is delay outside the process? |
 
-### 32.3. Một hướng khắc phục có căn cứ
+### 32.3. Evidence-Based Remediation
 
-Nếu đo cho thấy phần lớn thời gian ở DB:
+If measurements show time sits in the DB:
 
-- Tối ưu câu truy vấn và chỉ mục phù hợp.
-- Giảm số round-trip qua mạng.
-- Đặt giới hạn concurrency và cơ chế backpressure.
-- Điều chỉnh pool theo năng lực thực tế của DB.
-- Kiểm tra giao dịch giữ lock quá lâu.
+- Optimize slow queries and add proper indexes.
+- Reduce network round-trips.
+- Enforce concurrency caps and backpressure.
+- Size pools to true DB capacity.
+- Audit transactions holding locks too long.
 
-Sau thay đổi, đo lại **cùng workload**. Chỉ khi thấy thời gian chờ CPU tăng đáng kể mới cân nhắc sâu chính sách CPU, quota hoặc cách chia worker theo core.
+Re-measure on the **exact same workload** after each change. Tune OS CPU policies, quotas, or worker pinning only when run-queue wait times actually show CPU starvation.
 
-## 33. Case study: audio real-time bị giật dù độ trễ trung bình thấp
+## 33. Case Study: Real-Time Audio Stuttering Despite Low Average Latency
 
-Một ứng dụng phát audio cần chuẩn bị buffer mỗi 10 ms. Giả sử:
+An audio engine fills buffers every 10 ms. Suppose:
 
-- Thời gian xử lý CPU trung bình một buffer chỉ 1 ms.
-- Thi thoảng thread audio phải đợi lock lâu, bị wake trễ hoặc bị cạnh tranh CPU.
-- Một vài buffer tới thiết bị sau deadline, gây tiếng giật.
+- Average CPU time per buffer is only 1 ms.
+- Occasionally the audio thread waits on a lock, wakes late, or faces CPU contention.
+- A few buffers arrive late, producing audible dropouts.
 
-### 33.1. Vì sao chỉ đo “CPU 10%” chưa đủ?
+### 33.1. Why "10% CPU" Is Not Enough
 
-CPU trung bình thấp không bảo đảm thread được **chạy đúng thời điểm**. Một lần chậm 15 ms có thể vi phạm deadline 10 ms dù 99 lần khác chạy rất nhanh.
+Low average CPU never guarantees the thread runs **on time**. One 15 ms stall breaks a 10 ms deadline even if 99 other frames run fast.
 
-### 33.2. Hướng thiết kế
+### 33.2. Design Direction
 
-- Giảm hoặc loại blocking I/O trong đường đi quan trọng.
-- Tránh lock không có giới hạn thời gian chờ trong audio callback.
-- Ưu tiên cấu trúc dữ liệu và vùng cấp phát có latency dự đoán được.
-- Kiểm soát số task chạy nền và tình trạng CPU throttling.
-- Đo **jitter, wakeup latency và deadline misses** theo phần cứng thực.
-- Dùng cơ chế lập lịch thời gian thực **chỉ khi hệ thống cho phép và đội ngũ hiểu rủi ro**; ưu tiên cao có thể làm tác vụ hệ thống khác thiếu CPU nếu dùng sai.
+- Eliminate or minimize blocking I/O on the critical path.
+- Avoid unbounded-wait locks inside audio callbacks.
+- Prefer data structures and allocators with predictable latency.
+- Control background load and CPU throttling.
+- Measure **jitter, wakeup latency, and deadline misses** on target hardware.
+- Enable real-time scheduling **only where supported and well understood**; careless high priorities can starve vital system tasks.
 
-### 33.3. Lập lịch và dữ liệu âm thanh
+### 33.3. Scheduling vs. Audio Data Integrity
 
-Ngay cả khi deadline đạt, dữ liệu audio sai định dạng hoặc thiếu mẫu vẫn gây lỗi. Lập lịch là **một phần** của tính đúng; dữ liệu, buffering, đồng bộ và thiết bị cũng phải được thiết kế phù hợp.
+Even when deadlines hold, malformed audio formats or buffer underruns still break sound. Scheduling is **one piece** of correctness; data pipelines, buffering, synchronization, and drivers must fit too.
 
-## 34. Quy trình điều tra vấn đề lập lịch trong thực tế
+## 34. Practical Investigation Workflow for Scheduling Issues
 
-Khi ứng dụng chậm hoặc giật, nên theo một trình tự có bằng chứng:
+When an app lags or stutters, follow an evidence-first workflow:
 
-1. **Xác định hiện tượng người dùng thấy:** độ trễ, tốc độ batch, frame drop, deadline miss.
-2. **Xác định phạm vi:** một tiến trình, một luồng, một core, một container hay cả host?
-3. **Ghi cửa sổ thời gian:** lúc tải cao, lúc khởi động hay sau khi chạy lâu.
-4. **Phân rã thời gian:** CPU running, ready waiting, blocked I/O, lock waiting, application queue.
-5. **Kiểm tra per-core utilization và quota:** tránh đọc nhầm CPU% tổng.
-6. **Kiểm tra tác vụ CPU-bound:** profiler, thuật toán, vòng lặp, event loop.
-7. **Kiểm tra blocking:** DB, disk, network, lock, condition variable.
-8. **Kiểm tra migration/cache/NUMA** nếu workload lớn và dữ liệu nhạy locality.
-9. **Kiểm tra priority/deadline** nếu vấn đề liên quan tác vụ nhạy thời gian.
-10. **Thay một giả định hoặc một tham số có kiểm soát**, rồi đo lại.
-11. **Lưu rõ bản cấu hình và bằng chứng**, tránh quy kết từ một biểu đồ CPU duy nhất.
+1. **Define the user-visible symptom:** high latency, batch slowdown, dropped frames, missed deadlines.
+2. **Define scope:** one thread, one process, one core, one container, or whole host?
+3. **Record the time window:** peak load, startup, or after long uptime?
+4. **Decompose time:** CPU running, ready waiting, blocked I/O, lock waits, app queue waits.
+5. **Check per-core utilization and quotas:** avoid trusting a single aggregate CPU%.
+6. **Check CPU-bound execution:** profilers, algorithms, tight loops, event loop stalls.
+7. **Check blocking:** DB, disk, network, locks, condition variables.
+8. **Check migration/cache/NUMA** on large locality-sensitive workloads.
+9. **Check priorities/deadlines** for timing-sensitive tasks.
+10. **Adjust one assumption or parameter systematically**, then re-measure.
+11. **Record configuration and evidence**, avoiding conclusions from a lone CPU graph.
 
-### 34.1. Phân biệt những chỉ số nghe giống nhau
+### 34.1. Distinguishing Similar-Sounding Metrics
 
-| Thuật ngữ | Đo cái gì? | Không nên hiểu là |
+| Term | What It Measures | What It Should NOT Be Mistaken For |
 | --- | --- | --- |
-| **CPU time** | Tổng thời gian thực sự được CPU thực hiện theo định nghĩa công cụ | Wall-clock latency của request |
-| **Wall time** | Thời gian trôi qua giữa hai mốc | Chỉ thời gian CPU bận |
-| **Run-queue wait** | Thời gian ready mà chưa được cấp CPU | Thời gian chờ mạng/DB |
-| **I/O wait** | Thời gian chờ ngoại vi theo công cụ/định nghĩa | Luôn là CPU bị lỗi |
-| **Context switches** | Số lần chuyển theo loại đo | Mọi lần timer interrupt |
-| **Thread count** | Số luồng được tạo/tồn tại | Số lõi đang chạy song song |
-| **Load average** | Chỉ số tải theo định nghĩa OS, thường tổng hợp nhiều trạng thái | Luôn đúng bằng số tác vụ đang running |
-| **CPU throttling** | Hạn chế chạy do budget/quota | Chắc chắn vì máy vật lý hết CPU |
+| **CPU time** | Time actually executing on CPU per tool definition | Request wall-clock latency |
+| **Wall time** | Elapsed real-world time between two timestamps | Active CPU busy time alone |
+| **Run-queue wait** | Time spent ready waiting for a CPU | Network or DB wait time |
+| **I/O wait** | External wait time per tool/definition | Automatically a broken CPU |
+| **Context switches** | Switch counts by category measured | Equal to every timer interrupt |
+| **Thread count** | Total created/live threads | Cores running in parallel |
+| **Load average** | OS load metric often combining runnable and uninterruptible tasks | Exact count of threads actively on CPU |
+| **CPU throttling** | Execution paused by budget/quota | Physical machine exhausting hardware CPU |
 
-### 34.2. Công cụ chỉ có ý nghĩa trong môi trường cụ thể
+### 34.2. Tools Only Make Sense in Context
 
-Trên hệ điều hành khác nhau, những nguồn thông tin có thể gồm:
+Across OSes, telemetry sources include:
 
-- System monitor/task manager và profiler.
-- Tracing kernel/performance counters theo quyền được cấp.
-- Runtime profiler cho thread, lock, coroutine và GC.
-- Metrics container/orchestrator.
-- Tracing phân tán qua các tầng API và DB.
+- System monitors / task managers and profilers.
+- Kernel tracing / hardware performance counters where permitted.
+- Language/runtime profilers for threads, locks, coroutines, and GC.
+- Container/orchestrator metrics.
+- Distributed tracing across API and DB boundaries.
 
-Không cần ghi nhớ một câu lệnh duy nhất để hiểu bài. Quan trọng là **biết đại lượng muốn đo, công cụ đo ở tầng nào và giả định nào đi kèm số liệu**.
+You do not need to memorize one command to understand this lesson. Know **what quantity you want to measure, which layer the tool observes, and what denominator/assumptions apply**.
 
-## 35. Những ngộ nhận thường gặp
+## 35. Common Misconceptions
 
-| Ngộ nhận | Điều cần sửa |
+| Misconception | Correction |
 | --- | --- |
-| “Có nhiều tiến trình thì chúng đều chạy cùng lúc trên một lõi” | Một lõi thông thường xen kẽ các tác vụ; parallelism cần tài nguyên thực thi đồng thời |
-| “Một chương trình tương đương một luồng” | Tiến trình có thể có nhiều luồng; runtime có coroutine |
-| “Blocked cũng nằm ready chờ CPU” | Blocked chờ một sự kiện; ready mới đủ điều kiện cạnh tranh CPU |
-| “Mọi timer interrupt đều context switch” | Kernel có thể cho tác vụ cũ tiếp tục |
-| “Mọi syscall đều chuyển sang tiến trình khác” | Có thể vào kernel rồi trả về cùng luồng |
-| “Context switch là copy toàn bộ RAM” | Chủ yếu lưu/khôi phục trạng thái cần thiết; không gian địa chỉ vẫn được quản lý |
-| “Quantum = tần số CPU” | Quantum là khoảng cấp CPU, clock frequency là chu kỳ phần cứng |
-| “RR luôn cho turnaround trung bình thấp nhất” | Phụ thuộc dữ liệu; SRTF thường có ưu thế trong một số mô hình biết burst |
-| “SJF chọn được job chưa đến” | Chỉ được xét job đã ready |
-| “SRTF biết trước CPU burst thật” | OS thực thường phải dự đoán hoặc dùng heuristic |
-| “Mọi thuật toán ưu tiên đều công bằng” | Có thể starvation, priority inversion |
-| “Wakeup đồng nghĩa running ngay” | Thường wakeup chỉ đưa task về ready |
-| “Async tự động tạo nhiều lõi CPU” | Coroutine có thể chia một luồng OS |
-| “Nhiều thread luôn làm throughput tăng” | Có thể tăng contention, context switches và RAM |
-| “Hai vCPU là hai lõi vật lý độc quyền” | Tùy hạ tầng và chính sách cấp phát |
-| “CPU tổng 50% nghĩa mọi core còn rảnh một nửa” | Có thể một core đã bão hòa và core khác rảnh |
-| “CPU utilization cao bảo đảm API nhanh” | Latency còn phụ thuộc queue, I/O, lock và lịch |
-| “Priority cao có quyền truy cập dữ liệu cao hơn” | Lập lịch và phân quyền là hai cơ chế riêng |
-| “Có atomic thì mọi race/deadlock biến mất” | Tính đúng đồng thời cần xem cả bất biến và thứ tự |
-| “EDF luôn đảm bảo deadline nếu CPU dưới 100%” | Chỉ có tính chất xác định dưới các giả định về task, WCET, blocking, overhead |
-| “Cứ tăng priority là giải được audio dropout” | Có thể do lock, I/O, GC, quota hoặc phần cứng |
-| “Context switch count cao chắc chắn là lỗi” | Phải xét workload, thời gian, chính sách và chi phí thực tế |
-| “Tăng số worker giúp DB trả nhanh hơn” | Có thể làm tăng hàng đợi và contention nếu DB là nút thắt |
+| "Multiple processes all run simultaneously on one core" | One core interleaves tasks; parallelism needs concurrent execution units |
+| "One program equals one thread" | Processes can hold multiple threads; runtimes also multiplex coroutines |
+| "Blocked tasks sit in ready waiting for CPU" | Blocked awaits an event/I/O; only ready tasks compete for CPU |
+| "Every timer interrupt causes a context switch" | The kernel may resume the same running task |
+| "Every syscall switches to another process" | Syscalls often enter kernel and return to the same thread |
+| "A context switch copies all RAM" | It saves/restores CPU context and mapping state; RAM stays managed in place |
+| "Quantum = CPU clock frequency" | Quantum is a scheduling time slice; clock frequency is hardware cycle rate |
+| "RR always gives the lowest average turnaround" | Depends on workload; SRTF wins in known-burst single-CPU averages |
+| "SJF can select a job that hasn't arrived yet" | Only ready, arrived jobs are eligible |
+| "SRTF knows true future CPU bursts" | Real OSes rely on estimates or heuristics |
+| "Every priority scheduler is fair" | Risks starvation and priority inversion |
+| "Wakeup means immediate execution" | Wakeup normally moves a task to ready |
+| "Async automatically creates multiple CPU cores" | Coroutines often multiplex atop one OS thread |
+| "More threads always raise throughput" | Can worsen lock contention, switches, and RAM |
+| "Two vCPUs equal two dedicated physical cores" | Depends on hypervisor and host allocation policy |
+| "50% total CPU means every core is half idle" | One core or event loop may be 100% saturated while others idle |
+| "High CPU utilization guarantees fast APIs" | Latency still depends on queues, I/O, locks, and scheduling |
+| "Higher priority grants higher data access rights" | CPU scheduling and security authorization are separate layers |
+| "Using atomics eliminates all races/deadlocks" | Concurrent correctness still depends on invariants and ordering |
+| "EDF always guarantees deadlines if CPU < 100%" | Optimality requires strict task, WCET, no-blocking, and low-overhead assumptions |
+| "Just raising priority fixes audio dropouts" | Dropouts can stem from locks, I/O, GC, quotas, or drivers |
+| "High context switch count is always a bug" | Interpret alongside workload, I/O rate, policy, and actual overhead |
+| "Adding workers makes the DB respond faster" | Can worsen DB queues and lock contention if the DB is the bottleneck |
 
-## 36. Bài tập tự luyện
+## 36. Self-Practice Exercises
 
-### Bài 1 — Phân biệt ba khái niệm
+### Exercise 1 — Distinguish Three Concepts
 
-Giải thích sự khác nhau giữa chương trình trên đĩa, tiến trình đang chạy và luồng. Một tiến trình có thể có nhiều luồng không? Kernel thường chọn đơn vị nào để cấp CPU?
+Explain the difference between a program on disk, a running process, and a thread. Can one process have multiple threads? Which unit does the kernel scheduler typically pick for CPU?
 
-### Bài 2 — Trạng thái ready và blocked
+### Exercise 2 — Ready vs. Blocked State
 
-Một tác vụ đang chờ đọc từ socket, một tác vụ vừa được đánh thức vì dữ liệu mạng đến và một tác vụ đang chạy phép nhân ma trận. Hãy phân loại trạng thái và giải thích cái nào đang cạnh tranh CPU.
+Consider a task waiting to read from a socket, a task just woken up because network data arrived, and a task multiplying matrices. Classify their states and explain which ones compete for CPU.
 
-### Bài 3 — Timer và context switch
+### Exercise 3 — Timers and Context Switches
 
-Vì sao timer interrupt không luôn tạo chuyển ngữ cảnh sang tác vụ khác? Hãy cho tình huống kernel có thể cho thread đang chạy tiếp tục.
+Why doesn't every timer interrupt switch to another task? Give a situation where the kernel lets the running thread continue.
 
-### Bài 4 — Lần vết FCFS
+### Exercise 4 — Tracing FCFS
 
-Với P1(0,8), P2(1,4), P3(2,2), hãy lập biểu đồ Gantt FCFS và tính waiting/turnaround/response từng job trước khi đối chiếu phần 11.
+Given `P1(0,8)`, `P2(1,4)`, `P3(2,2)`, draw the FCFS Gantt chart and compute waiting/turnaround/response per job before checking Section 11.
 
-### Bài 5 — SJF và thời điểm đến
+### Exercise 5 — SJF and Arrival Times
 
-Vì sao SJF không thể chọn P3 ở t=0 dù P3 có CPU burst ngắn nhất? Nếu cả ba job đều đến tại t=0, lịch SJF sẽ đổi như thế nào?
+Why couldn't SJF pick P3 at `t=0` even though P3 has the shortest CPU burst? If all three jobs arrived at `t=0`, how would the SJF schedule change?
 
-### Bài 6 — SRTF
+### Exercise 6 — SRTF
 
-Hãy chỉ ra các mốc **1, 2, 4 và 7** trong lịch SRTF. Tại sao P1 bị preempt ở t=1 và P2 bị preempt ở t=2?
+Identify events at **`t=1, 2, 4, and 7`** in the SRTF timeline. Why was P1 preempted at `t=1` and P2 preempted at `t=2`?
 
-### Bài 7 — RR với quantum 2
+### Exercise 7 — RR with Quantum 2
 
-Tự vẽ queue ready sau từng mốc t=2,4,6,8,10,12. Vì sao P3 đến đúng t=2 được xếp trước P1 vừa hết quantum theo quy tắc của bài?
+Trace the ready queue at `t=2, 4, 6, 8, 10, 12`. Why is P3 (arriving right at `t=2`) placed ahead of P1 whose quantum just expired under this lesson's rule?
 
-### Bài 8 — So sánh hai quantum
+### Exercise 8 — Comparing Two Quanta
 
-Giữ nguyên ba job, hãy thử RR với q=1 và q=4. Tính số lần job thay đổi giữa các đoạn liên tiếp và các metric. Khi q lớn hơn mọi burst, RR tiến gần chính sách nào?
+Keep the same three jobs and trace RR with `q=1` and `q=4`. Count task transitions across adjacent slices and recompute metrics. When `q` exceeds every burst, which policy does RR approach?
 
-### Bài 9 — FCFS convoy effect
+### Exercise 9 — FCFS Convoy Effect
 
-Một job CPU burst 100 đến t=0, theo sau bởi 10 job mỗi job burst 1. Giải thích vì sao FCFS có thể cho response time kém với các job ngắn.
+One job with CPU burst 100 arrives at `t=0`, followed closely by 10 jobs each with burst 1. Explain why FCFS gives poor response time to the short jobs.
 
-### Bài 10 — Phản ví dụ cho công thức waiting đơn giản
+### Exercise 10 — Counterexample to Simple Waiting Formula
 
-Tác vụ A chạy CPU 0–2, blocked chờ I/O 2–7 rồi chạy CPU 7–8. Tính turnaround, CPU time, blocked time và ready waiting. Vì sao `turnaround − CPU time` không tự bằng ready waiting?
+Task A runs CPU `0–2`, blocks on I/O `2–7`, then runs CPU `7–8`. Compute turnaround, CPU time, blocked time, and ready waiting time. Why doesn't `turnaround − CPU time` equal ready waiting here?
 
-### Bài 11 — Metric không giống nhau
+### Exercise 11 — Distinct Metrics
 
-Một job chạy ngay khi đến nhưng hoàn tất sau 30 đơn vị. Response time bằng bao nhiêu? Turnaround time bằng bao nhiêu? Vì sao không thể gọi cả hai là “thời gian phản hồi” một cách mơ hồ?
+A job starts immediately upon arrival yet finishes 30 time units later. What is its response time? What is its turnaround time? Why shouldn't you casually call both "response time"?
 
-### Bài 12 — Starvation và aging
+### Exercise 12 — Starvation and Aging
 
-Hãy tạo ví dụ những job ưu tiên cao liên tục đến khiến job ưu tiên thấp chờ rất lâu. Mô tả một cơ chế aging có thể giảm rủi ro và một giới hạn của nó.
+Construct an example where incoming high-priority jobs starve a low-priority job indefinitely. Describe an aging mechanism reducing that risk and one limitation of it.
 
-### Bài 13 — MLFQ
+### Exercise 13 — MLFQ
 
-Trong MLFQ giả định với quantum Q0=1, Q1=2, Q2=4, hãy mô tả số lần một CPU-bound job có thể dùng hết quantum trước khi xuống Q2. Một task thường yield sớm có thể được hưởng lợi theo những cách nào?
+In an illustrative MLFQ with quanta Q0=1, Q1=2, Q2=4, how many full quanta does a pure CPU-bound job burn before reaching Q2? In what ways can an interactive task yielding early benefit?
 
-### Bài 14 — Fairness có trọng số
+### Exercise 14 — Weighted Fairness
 
-Hai job luôn ready có trọng số 3 và 1. Trong mô hình lý tưởng, sau khi phân chia 40 ms CPU thì lượng CPU kỳ vọng của mỗi job là bao nhiêu? Điều này có đảm bảo mỗi khoảng 4 ms cũng đúng tỷ lệ 3:1 không?
+Two always-ready jobs carry weights 3 and 1. Under ideal proportional sharing over 40 ms of CPU, how much CPU is expected for each? Does that guarantee every 4 ms interval splits strictly 3:1?
 
-*Đối chiếu:* Tổng 40 ms cho A=30 ms và B=10 ms trong mô hình chia tỷ lệ lý tưởng dài hạn; không bảo đảm phân bố đúng từng khoảng ngắn.
+*Check:* Over 40 ms ideally A=30 ms and B=10 ms in the long-run proportional model; short intervals are not strictly bound to 3:1.
 
-### Bài 15 — Concurrency vs parallelism
+### Exercise 15 — Concurrency vs. Parallelism
 
-Một event loop dùng một thread chạy 1.000 coroutine có phải 1.000 thread OS không? Tại sao một vòng lặp tính toán dài không có điểm `await` có thể làm các coroutine khác chậm?
+An event loop running 1,000 coroutines on one thread—is that 1,000 OS threads? Why does one long compute loop lacking `await` slow all other coroutines?
 
-### Bài 16 — Lập lịch đa lõi
+### Exercise 16 — Multicore Scheduling
 
-Một core có 20 tác vụ ready, core khác rảnh. Đưa một nửa tác vụ sang core rảnh có thể lợi gì và hại gì? Hãy nêu **load balancing**, **affinity**, **cache locality**.
+One core has 20 ready tasks while another sits idle. What are benefits and costs of moving half the tasks to the idle core? Mention **load balancing**, **affinity**, and **cache locality**.
 
-### Bài 17 — NUMA
+### Exercise 17 — NUMA
 
-Tại sao chạy một luồng trên core xa vùng RAM chứa dữ liệu của nó có thể làm tăng latency? Có nên pin mọi luồng vào một core để tránh migration không?
+Why can running a thread on a core far from the RAM node holding its data increase latency? Should you pin every thread to one core permanently to prevent migration?
 
-### Bài 18 — Priority inversion
+### Exercise 18 — Priority Inversion
 
-Mô tả thứ tự L giữ mutex, H cần mutex, M chạy CPU. Vì sao H có ưu tiên cao nhưng vẫn chờ lâu? Priority inheritance giúp gì và không giúp gì?
+Describe the scenario where L holds a mutex, H needs it, and M runs on CPU. Why does high-priority H stall? What does priority inheritance solve, and what does it not solve?
 
-### Bài 19 — Deadline định kỳ
+### Exercise 19 — Periodic Deadlines
 
-Tác vụ A cần 1 ms mỗi 5 ms và B cần 2 ms mỗi 10 ms. Tính \(U\). Vì sao kết quả 0,4 không tự chứng minh an toàn thời gian thực nếu một lock có thể bị giữ trong 20 ms?
+Task A needs 1 ms every 5 ms and B needs 2 ms every 10 ms. Compute \(U\). Why doesn't `0.4` alone prove real-time deadline safety if a lock can be held for 20 ms?
 
-### Bài 20 — Thông lượng và latency
+### Exercise 20 — Throughput vs. Latency
 
-Hai server có throughput 100 request/giây như nhau nhưng server A có p99=100 ms, server B có p99=2 s. Điều gì khiến trải nghiệm khác? Chỉ metric CPU utilization đã đủ chưa?
+Two servers sustain 100 requests/second, yet Server A has `p99=100 ms` while Server B has `p99=2 s`. Why do user experiences differ? Is CPU utilization alone enough to diagnose this?
 
-### Bài 21 — Container quota
+### Exercise 21 — Container Quotas
 
-Một container hết quota CPU trong kỳ nhưng host tổng thể chưa bão hòa. Ứng dụng có thể bị trì hoãn không? Hãy phân biệt **CPU throttling** và **thread bị blocked trên DB**.
+A container exhausts its period CPU quota while the host machine still has spare CPU overall. Can the app stall? Distinguish **CPU throttling** from **threads blocked on DB**.
 
-### Bài 22 — Tối ưu sai lớp
+### Exercise 22 — Optimizing the Wrong Layer
 
-Một API có thời gian CPU 5 ms nhưng thời gian đợi DB 300 ms. Nếu tăng priority của thread API, liệu latency giảm nhiều không? Những chỉ số cần đo trước khi kết luận?
+An API spends 5 ms on CPU and 300 ms waiting on DB queries. Will raising the API thread's priority slash latency? Which metrics should you inspect first?
 
-### Bài 23 — Độ phức tạp thuật toán và lịch CPU
+### Exercise 23 — Algorithm Complexity vs. CPU Scheduling
 
-Đoạn code so sánh mọi cặp trong một danh sách có O(n²) thao tác. RR có thể thay đổi bậc độ phức tạp thành O(n) không? Kể tên một cách giảm bậc thao tác cho bài đếm cặp bằng nhau.
+Code comparing every pair in a list takes \(O(n^2)\) steps. Can RR reduce its asymptotic complexity to \(O(n)\)? Name an algorithmic way to count matching pairs faster.
 
-### Bài 24 — Hoàn thiện simulator
+### Exercise 24 — Extending the Simulator
 
-Bổ sung `schedule_srtf` cho chương trình Python ở phần 30. Cho mỗi bước thời gian nguyên, chọn job ready có **remaining burst nhỏ nhất**, tie theo arrival/ID; gộp các đoạn liên tiếp cùng job khi lưu lịch. Đối chiếu:
+Implement `schedule_srtf` for Section 30's Python code. At each integer time step, choose the ready job with the **smallest remaining burst**, tie-breaking by arrival/ID; merge adjacent identical-job slices when emitting segments. Check against:
 
 ~~~text
 [(0,1,P1),(1,2,P2),(2,4,P3),(4,7,P2),(7,14,P1)]
 ~~~
 
-và waiting `[6,2,0]` cho P1/P2/P3. Ghi rõ giới hạn của mô phỏng theo đơn vị thời gian nguyên.
+and waiting `[6,2,0]` for P1/P2/P3. State the limits of unit-step integer simulation.
 
-### Bài 25 — Kiểm tra trường hợp rảnh
+### Exercise 25 — Checking Idle Time
 
-Với A đến 3, burst 2 và B đến 10, burst 1, vẽ Gantt có đoạn idle. CPU bận bao nhiêu phần trăm trong cửa sổ t=0 tới t=11? Nếu chỉ đo từ t=3 tới t=11 thì kết quả có khác không?
+With A arriving at 3 (burst 2) and B arriving at 10 (burst 1), draw the Gantt chart including idle intervals. What fraction of `t=0..11` is CPU busy? Does measuring `t=3..11` change the utilization?
 
-*Đối chiếu:* CPU busy=3, utilization cửa sổ 0–11 là \(3/11\approx27{,}27\%\); cửa sổ 3–11 là \(3/8=37{,}5\%\).
+*Check:* Busy=3; utilization over `0–11` is \(3/11\approx 27.27\%\); over `3–11` is \(3/8=37.5\%\).
 
-### Bài 26 — Chọn chính sách
+### Exercise 26 — Policy Selection
 
-Đề xuất phương pháp lập lịch phù hợp hơn cho ba trường hợp khác nhau: một máy tính để bàn có tác vụ tương tác; một hệ thống batch có burst gần như biết trước; một bộ điều khiển có deadline. Nêu **giả định**, điều cần đo và vì sao không có một lựa chọn tối ưu cho tất cả.
+Propose suitable scheduling approaches for three environments: an interactive desktop, a batch cluster with predictable job bursts, and a deadline-bound controller. State **assumptions**, metrics to watch, and why no single policy fits all three.
 
-### Bài 27 — Phân tích quan sát vận hành
+### Exercise 27 — Operational Investigation
 
-Một biểu đồ báo “CPU 100%” và “latency cao”. Hãy đặt ít nhất sáu câu hỏi về **mẫu số CPU%, run-queue wait, blocked I/O, lock, quota, per-core load** trước khi đề xuất tăng số worker.
+A dashboard shows "100% CPU" and "high latency." Formulate at least six diagnostic questions covering **CPU% denominator, run-queue wait, blocked I/O, locks, quotas, and per-core load** before suggesting more workers.
 
-### Bài 28 — Thiết kế phản ví dụ
+### Exercise 28 — Designing Counterexamples
 
-Hãy bác bỏ từng nhận định bằng một tình huống cụ thể:
+Refute each claim with a concrete scenario:
 
-1. “Bị wakeup thì chắc chắn chạy ngay.”
-2. “Chạy nhiều thread luôn nhanh hơn.”
-3. “Quantum càng nhỏ càng tốt.”
-4. “Có atomic increment là mọi giao dịch đúng.”
-5. “CPU utilization cao đồng nghĩa ứng dụng đáp ứng tốt.”
+1. "Waking up means executing immediately."
+2. "More threads always means faster."
+3. "Smaller quanta are always better."
+4. "Atomic increments make multi-step transactions safe."
+5. "High CPU utilization means responsive software."
 
-## 37. Checklist ghi nhớ và áp dụng
+## 37. Memory & Application Checklist
 
-1. **Tác vụ nào được lập lịch?** Process, kernel thread hay coroutine thuộc runtime?
-2. **Có bao nhiêu lõi/hardware thread?** Đang xét một CPU hay nhiều CPU?
-3. **Task đang ready, running hay blocked?** Đừng tính thời gian I/O wait thành ready wait.
-4. **Ai chọn tác vụ?** Kernel scheduler, event loop, worker pool hay job queue?
-5. **Chính sách có preemption không?** Khi nào task nhường hoặc bị thu hồi?
-6. **Quantum và tie-breaking là gì?** Có arrivals đúng mốc hết lượt không?
-7. **Context switch lưu gì?** Register, PC, stack pointer, memory context khi cần; không sao chép toàn RAM.
-8. **Có phân biệt interrupt/syscall/mode switch với task switch không?**
-9. **Metric nào đang tối ưu?** Waiting, turnaround, response, throughput, fairness hay deadline?
-10. **Có ghi các giả định không?** Một CPU, CPU burst, I/O, overhead, cách tính thời gian?
-11. **Có vẽ Gantt với mốc số cụ thể không?** Không dựa vào chiều rộng ký tự.
-12. **Có kiểm tra công thức metric cho mỗi job không?** `complete − arrival − burst` chỉ đúng với mô hình tương ứng.
-13. **Có rủi ro starvation không?** Priority, SJF/SRTF và biện pháp aging/boost.
-14. **Có priority inversion hoặc deadlock do lock không?** Scheduler không thay thế đồng bộ.
-15. **Đã xét I/O-bound và CPU-bound chưa?** Giảm busy waiting, xử lý wakeup và backpressure.
-16. **Async có đang block event loop không?** Coroutine không tự tạo đa lõi CPU.
-17. **Đa lõi có locality và migration cost không?** Affinity, cache, NUMA, SMT.
-18. **Deadline được phân tích với WCET và blocking chưa?** Không suy chỉ từ CPU average.
-19. **Container/VM có quota hoặc contention không?** CPU% phải có mẫu số rõ.
-20. **Nút thắt thật là CPU hay DB/network/lock?** Profile trước khi chỉnh priority và worker count.
-21. **Có kiểm thử từng chính sách trên cùng workload không?** Sự khác nhau phải có bằng chứng.
-22. **Có tách kết luận mô phỏng khỏi hệ điều hành thực không?** Chính sách scheduler thay đổi theo OS và phiên bản.
+1. **What unit is scheduled?** Process, kernel thread, or runtime coroutine?
+2. **How many cores/hardware threads exist?** Single-CPU or multicore?
+3. **Is the task ready, running, or blocked?** Never count I/O wait as ready wait.
+4. **Who makes scheduling decisions?** Kernel scheduler, event loop, worker pool, or job queue?
+5. **Is policy preemptive?** When does a task yield or get preempted?
+6. **What are quantum and tie-breaking rules?** Do arrivals land on quantum boundaries?
+7. **What does context switching save?** Registers, PC, stack pointer, memory context when needed—not copying all RAM.
+8. **Did you separate interrupts/syscalls/mode switches from task switches?**
+9. **Which metric matters most?** Waiting, turnaround, response, throughput, fairness, or deadlines?
+10. **Did you state assumptions?** Core count, pure CPU bursts, I/O, switch overhead, timing rules?
+11. **Did your Gantt chart label exact numbers?** Never rely on character widths.
+12. **Did you verify per-job metric formulas?** `complete − arrival − burst` only holds in pure CPU-burst models.
+13. **Is there starvation risk?** Check priority, SJF/SRTF, and aging/boost safeguards.
+14. **Could priority inversion or lock deadlocks arise?** Schedulers do not replace synchronization.
+15. **Did you account for CPU-bound vs. I/O-bound traits?** Avoid busy-waiting, track wakeups and backpressure.
+16. **Is async work blocking the event loop?** Coroutines do not synthesize multiple cores.
+17. **Does multicore scale suffer locality/migration costs?** Check affinity, caches, NUMA, SMT.
+18. **Were deadlines analyzed with WCET and blocking?** Never infer real-time safety from average CPU%.
+19. **Are containers/VMs throttled by quotas or contention?** Always clarify the CPU% denominator.
+20. **Is the real bottleneck CPU or DB/network/locks?** Profile before tweaking priorities or worker counts.
+21. **Were policies tested on identical workloads?** Claims require measured evidence.
+22. **Did you separate simulation lessons from real OS schedulers?** Kernel policies vary by OS and version.
 
-## Ghi nhớ
+## Takeaways
 
-- **Lập lịch CPU** quyết định đơn vị thực thi **ready** nào được sử dụng CPU; **chuyển ngữ cảnh** bảo toàn và khôi phục trạng thái cần thiết để nhiều tác vụ có thể tiến triển. Không phải mọi interrupt hoặc syscall đều gây chuyển tác vụ.
-- **Ready khác blocked**. Tác vụ ready chờ CPU, tác vụ blocked chờ điều kiện/I/O. Wakeup thường chuyển blocked sang ready, **không bảo đảm chạy tức thì**.
-- **Concurrency khác parallelism**: một lõi có thể xen kẽ các tác vụ; nhiều lõi mới tạo khả năng chạy song song. Coroutine user-space và kernel thread còn là hai cấp lập lịch khác nhau.
-- **FCFS, SJF, SRTF, RR, priority và MLFQ** có mục tiêu và đánh đổi khác nhau. Không có thuật toán tối ưu mọi mặt; SRTF có thể giảm chờ trung bình trong mô hình biết burst nhưng thiếu fairness và thông tin chính xác ngoài đời thực.
-- **Waiting, turnaround, response, throughput, utilization, fairness và deadline** đo những điều khác nhau. Cần khai báo mô hình, điều kiện I/O, cửa sổ thời gian và cách xử lý quantum.
-- **Quantum nhỏ** có thể giúp đáp ứng nhưng tăng overhead; quantum lớn giảm số lượt switch nhưng có thể tạo độ trễ cho job tương tác. Chi phí switch không chỉ gồm lưu/khôi phục register mà còn có ảnh hưởng cache và locality.
-- **Priority, aging và priority inheritance** giải quyết những vấn đề khác nhau; scheduler không tự xử lý deadlock, race condition hoặc tính nhất quán dữ liệu.
-- Trên hệ nhiều lõi và cloud, **load balancing, CPU affinity, NUMA, SMT, quota và throttling** làm việc chia CPU phức tạp hơn mô hình một hàng đợi.
-- Đối với **hệ thời gian thực**, điều quan trọng là giới hạn thời gian và độ trễ xấu nhất theo giả định chặt chẽ, không chỉ thời gian trung bình hay CPU% thấp.
-- Trong sản phẩm thật, một request có thể chờ **ứng dụng, DB, mạng, lock hoặc CPU**. Phải đo đúng tầng trước khi thay đổi chính sách lập lịch, số thread hoặc thuật toán.
+- **CPU scheduling** chooses which **ready** execution unit gets the CPU; **context switching** saves and restores necessary state so tasks progress cleanly. Not every interrupt or syscall switches tasks.
+- **Ready differs from blocked**. Ready waits for CPU; blocked waits for events/I/O. Wakeups typically move tasks from blocked to ready, **not guaranteed instant execution**.
+- **Concurrency differs from parallelism**: one core interleaves tasks; multiple cores allow parallel execution. User-space coroutines and kernel threads live at distinct scheduling layers.
+- **FCFS, SJF, SRTF, RR, priority, and MLFQ** trade off competing objectives. No algorithm wins every metric; SRTF lowers averages under known bursts at the expense of fairness and real-world feasibility.
+- **Waiting, turnaround, response, throughput, utilization, fairness, and deadlines** measure distinct dimensions. Specify models, I/O behavior, measurement windows, and quantum tie-breakers.
+- **Small quanta** improve interactivity at higher switch overhead; **large quanta** cut switches yet hurt interactive delays. Switch costs include both direct state save/restore and indirect cache/locality loss.
+- **Priority, aging, and priority inheritance** solve specific scheduling hazards; schedulers never fix application deadlocks, data races, or consistency bugs.
+- Across multicore hardware and cloud containers, **load balancing, CPU affinity, NUMA, SMT, quotas, and throttling** add layers far beyond a single ready queue.
+- In **real-time systems**, worst-case bounds and jitter under strict assumptions matter far more than averages or low CPU%.
+- In production software, requests wait across **apps, DBs, networks, locks, and CPUs**. Measure the right layer before touching scheduling policies, thread counts, or algorithms.
 
-**Câu hỏi tự kiểm tra:** Một API có CPU tổng 35%, p99 latency 2 giây và 200 thread, trong khi một container xử lý ảnh có CPU 100% so với quota. Bạn sẽ phân biệt **ready waiting**, **blocked I/O**, **application queue**, **CPU throttling** và **context switch overhead** bằng những quan sát nào? Khi nào cần tối ưu thuật toán, khi nào cần giảm concurrency và khi nào chính sách lập lịch CPU thực sự là điều cần chỉnh?
-
-
+**Self-check question:** An API shows 35% aggregate CPU, 2-second p99 latency, and 200 threads, while an image-processing container hits 100% of its CPU quota. What telemetry separates **ready waiting**, **blocked I/O**, **application queuing**, **CPU throttling**, and **context-switch overhead**? When should you optimize the algorithm, reduce concurrency, or adjust CPU scheduling policies?

@@ -1,350 +1,350 @@
-# Ưu tiên các thuộc tính chất lượng khi có đánh đổi
+# Prioritizing Quality Attributes Under Trade-offs
 
-**Chương:** Mục tiêu chất lượng  
-**Phạm vi module:** `VALIDATION_TESTING_STRATEGY`
+**Chapter:** Quality Objectives  
+**Module Scope:** `VALIDATION_TESTING_STRATEGY`
 
-Một sản phẩm phần mềm hiếm khi có thể tối đa hóa mọi thuộc tính chất lượng cùng lúc. Tăng mức bảo vệ có thể làm quy trình đăng nhập phức tạp hơn; bổ sung dự phòng có thể làm tăng chi phí; tối ưu hiệu năng có thể khiến mã khó bảo trì hơn. Vì vậy, xác định mục tiêu chất lượng không chỉ là liệt kê những điều mong muốn. Nhóm cần hiểu thuộc tính nào quan trọng nhất trong bối cảnh cụ thể, mức chất lượng nào là bắt buộc, những đánh đổi nào có thể chấp nhận và cách kiểm chứng quyết định đó.
+A software product can rarely maximize every quality attribute simultaneously. Increasing protection may complicate the login flow; adding redundancy can raise costs; optimizing performance may make code harder to maintain. Therefore, defining quality objectives is not merely listing desirable traits. The team must understand which attributes matter most in a specific context, which quality levels are mandatory, which trade-offs are acceptable, and how to verify those decisions.
 
-Bài học này trình bày cách ưu tiên các thuộc tính chất lượng khi nguồn lực, thời gian hoặc yêu cầu có xung đột. Trọng tâm là đưa ra quyết định có căn cứ và chuyển quyết định thành tiêu chí có thể kiểm thử.
+This lesson explains how to prioritize quality attributes when resources, time, or requirements conflict. The focus is on making grounded decisions and turning those decisions into testable criteria.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện các thuộc tính chất lượng liên quan đến mục tiêu và rủi ro của sản phẩm.
-- Phân biệt yêu cầu bắt buộc, mục tiêu mong muốn và giới hạn chấp nhận được.
-- So sánh mức độ quan trọng của các thuộc tính bằng kịch bản và tiêu chí có thể đo lường.
-- Phân tích hệ quả của một lựa chọn và ghi nhận lý do đánh đổi.
-- Chuyển ưu tiên chất lượng thành hoạt động kiểm thử và bằng chứng phù hợp.
+- Identify quality attributes relevant to product goals and risks.
+- Distinguish mandatory requirements, desired objectives, and acceptable limits.
+- Compare the importance of attributes using scenarios and measurable criteria.
+- Analyze the consequences of an option and document trade-off rationales.
+- Translate quality priorities into appropriate testing activities and evidence.
 
-## 1. Vì sao phải ưu tiên thuộc tính chất lượng?
+## 1. Why Must Quality Attributes Be Prioritized?
 
-Thuộc tính chất lượng mô tả những đặc điểm quyết định phần mềm hoạt động tốt đến mức nào trong một bối cảnh sử dụng. Chúng thường bao gồm:
+Quality attributes describe characteristics that determine how well software operates within a usage context. They typically include:
 
-- **Tính phù hợp chức năng:** chức năng có đáp ứng đúng nhu cầu và quy tắc nghiệp vụ không.
-- **Hiệu năng và hiệu quả:** thời gian phản hồi, thông lượng, khả năng mở rộng và mức sử dụng tài nguyên.
-- **Độ tin cậy:** khả năng hoạt động ổn định, chịu lỗi, phục hồi và duy trì dịch vụ.
-- **Bảo mật:** khả năng bảo vệ dữ liệu, danh tính, tài nguyên và hoạt động khỏi truy cập hoặc sử dụng trái phép.
-- **Khả năng sử dụng và khả năng tiếp cận:** mức dễ học, dễ thao tác, dễ hiểu và phù hợp với nhiều nhóm người dùng.
-- **Khả năng tương thích:** khả năng phối hợp với hệ thống khác và hoạt động trên các môi trường được hỗ trợ.
-- **Khả năng bảo trì:** mức dễ hiểu, sửa đổi, kiểm thử, mở rộng và vận hành phần mềm.
-- **Tính di động:** mức dễ triển khai hoặc chuyển phần mềm giữa các môi trường và nền tảng.
+- **Functional suitability:** whether features meet business needs and rules accurately.
+- **Performance and efficiency:** response time, throughput, scalability, and resource utilization.
+- **Reliability:** capability to operate stably, tolerate faults, recover, and sustain service.
+- **Security:** capability to protect data, identities, resources, and operations from unauthorized access or use.
+- **Usability and accessibility:** ease of learning, operating, understanding, and suitability for diverse user groups.
+- **Compatibility:** capability to interoperate with other systems and operate across supported environments.
+- **Maintainability:** ease of understanding, modifying, testing, extending, and operating the software.
+- **Portability:** ease of deploying or transferring software across environments and platforms.
 
-Danh sách và cách phân nhóm có thể khác nhau tùy mô hình chất lượng mà tổ chức sử dụng. Không phải sản phẩm nào cũng cần ưu tiên mọi thuộc tính ở mức cao nhất. Ví dụ, một hệ thống xử lý giao dịch tài chính có thể đặt độ tin cậy, bảo mật và tính đúng đắn lên hàng đầu; một ứng dụng trình diễn tương tác có thể chú trọng độ trễ, khả năng sử dụng và tương thích thiết bị.
+Lists and groupings may vary depending on the quality model an organization uses. Not every product needs to prioritize every attribute at the highest level. For example, a financial transaction system may place reliability, security, and correctness first; an interactive presentation app may focus on latency, usability, and device compatibility.
 
-Các thuộc tính thường ảnh hưởng lẫn nhau. Một thay đổi có thể cải thiện một thuộc tính, làm suy giảm thuộc tính khác hoặc cải thiện đồng thời nhiều thuộc tính. Tác động còn phụ thuộc kiến trúc, công nghệ, quy mô tải, người dùng và môi trường triển khai. Vì vậy, không nên mặc định rằng hai thuộc tính luôn xung đột hoặc có thể quy đổi trực tiếp thành một điểm số chung.
+Attributes often influence one another. One change can improve one attribute, degrade another, or improve several simultaneously. Impacts also depend on architecture, technology, load scale, users, and deployment environments. Thus, never assume two attributes always conflict or can be directly collapsed into a single composite score.
 
-## 2. Phân biệt yêu cầu bắt buộc, mục tiêu và giới hạn
+## 2. Distinguishing Mandatory Requirements, Objectives, and Limits
 
-Trước khi xếp hạng, hãy xác định mỗi phát biểu chất lượng thuộc loại nào. Ba loại sau có vai trò khác nhau:
+Before ranking, identify which category each quality statement belongs to. The following three categories serve distinct roles:
 
-| Loại | Ý nghĩa | Ví dụ |
+| Category | Meaning | Example |
 |---|---|---|
-| Ràng buộc bắt buộc | Điều kiện phải đáp ứng do luật, hợp đồng, chính sách, an toàn hoặc kiến trúc đã cam kết | Chỉ người có quyền mới được xem thông tin thanh toán; dữ liệu nhạy cảm phải được bảo vệ theo chính sách |
-| Mục tiêu chất lượng | Mức mong muốn để tạo trải nghiệm hoặc năng lực cạnh tranh tốt | 95% yêu cầu xem giỏ hàng phản hồi trong tối đa 300 ms ở tải mục tiêu |
-| Giới hạn chấp nhận | Ngưỡng thấp nhất hoặc mức rủi ro tối đa mà bên liên quan đồng ý | Trong một sự cố đơn lẻ, dịch vụ có thể gián đoạn tối đa 5 phút trước khi phải kích hoạt phương án phục hồi |
+| Mandatory constraint | Condition that must be met due to law, contract, policy, safety, or committed architecture | Only authorized users may view payment information; sensitive data must be protected per policy |
+| Quality objective | Desired level to create a good user experience or competitive capability | 95% of cart view requests respond within at most 300 ms at target load |
+| Acceptable limit | Lowest threshold or maximum risk level stakeholders agree to tolerate | During a single incident, the service may experience at most 5 minutes of downtime before triggering recovery |
 
-Ràng buộc bắt buộc thường là điều kiện đạt/không đạt. Không nên để một điểm số tổng hợp cao bù trừ cho việc vi phạm quy định hoặc yêu cầu an toàn. Mục tiêu chất lượng giúp so sánh các phương án và đánh giá kết quả. Giới hạn chấp nhận xác định điểm mà tại đó rủi ro hoặc suy giảm chất lượng không còn được chấp nhận.
+Mandatory constraints are typically pass/fail conditions. Never let a high composite score compensate for violating regulations or safety requirements. Quality objectives help compare options and evaluate results. Acceptable limits define the point where risk or quality degradation is no longer acceptable.
 
-Một phát biểu như “hệ thống phải nhanh, an toàn và dễ dùng” chưa đủ để làm căn cứ thiết kế hoặc kiểm thử. Hãy diễn đạt thành tình huống cụ thể, xác định điều kiện xảy ra và kết quả có thể quan sát.
+A statement like "the system must be fast, secure, and easy to use" is insufficient as a basis for design or testing. Express it as concrete scenarios, specifying triggering conditions and observable outcomes.
 
-## 3. Dùng kịch bản chất lượng để làm rõ ưu tiên
+## 3. Using Quality Scenarios to Clarify Priorities
 
-Kịch bản chất lượng mô tả cách hệ thống cần phản ứng trước một tình huống có ý nghĩa đối với bên liên quan. Một kịch bản hữu ích thường xác định sáu thành phần:
+A quality scenario describes how the system must respond to a situation meaningful to stakeholders. A useful scenario typically defines six components:
 
-1. **Nguồn kích thích:** ai hoặc thành phần nào tạo ra sự kiện.
-2. **Kích thích:** sự kiện hoặc yêu cầu xảy ra là gì.
-3. **Bối cảnh:** điều kiện vận hành khi sự kiện xảy ra, chẳng hạn tải bình thường, tải cao hoặc khi một dịch vụ phụ thuộc gặp lỗi.
-4. **Đối tượng chịu tác động:** hệ thống, thành phần hoặc dữ liệu nào cần phản ứng.
-5. **Phản hồi mong đợi:** hệ thống cần làm gì.
-6. **Thước đo phản hồi:** ngưỡng định lượng hoặc tiêu chí quan sát để xác định đáp ứng.
+1. **Source of stimulus:** who or what component generates the event.
+2. **Stimulus:** what event or request occurs.
+3. **Context:** operating conditions when the event occurs, such as normal load, high load, or when a dependent service fails.
+4. **Artifact affected:** which system, component, or data must react.
+5. **Expected response:** what the system needs to do.
+6. **Response measure:** quantitative threshold or observable criteria determining compliance.
 
-Ví dụ, “trang thanh toán phải nhanh” chưa cho biết nhanh là bao nhiêu, trong điều kiện nào và đo ở đâu. Một kịch bản rõ hơn là:
+For instance, "the checkout page must be fast" does not say how fast, under what conditions, or where it is measured. A clearer scenario is:
 
-> Khi có 1.000 phiên mua hàng đồng thời trong giờ cao điểm, 95% yêu cầu xác nhận giỏ hàng phải hoàn tất trong 500 ms, tính từ lúc máy chủ nhận yêu cầu đến khi gửi phản hồi; tỷ lệ lỗi do quá tải không vượt quá ngưỡng đã thống nhất.
+> When 1,000 concurrent shopping sessions occur during peak hours, 95% of cart confirmation requests must complete within 500 ms, measured from when the server receives the request until it sends the response; overload error rates must not exceed the agreed threshold.
 
-Kịch bản này làm rõ tải, hành vi cần đo và điều kiện đánh giá. Ngưỡng 1.000 phiên và 500 ms chỉ là ví dụ; dự án cần xác định con số từ dữ liệu sử dụng, mục tiêu kinh doanh và năng lực hạ tầng thực tế.
+This scenario clarifies load, measured behavior, and evaluation conditions. Thresholds of 1,000 sessions and 500 ms are examples only; projects must set numbers from actual usage data, business goals, and infrastructure capacity.
 
-### 3.1. Viết kịch bản cho nhiều thuộc tính
+### 3.1. Writing Scenarios for Multiple Attributes
 
-Với cùng một chức năng thanh toán, có thể xây dựng các kịch bản khác nhau:
+For the same checkout feature, different scenarios can be constructed:
 
-| Thuộc tính | Tình huống | Phản hồi và thước đo minh họa |
+| Attribute | Situation | Illustrative Response and Measure |
 |---|---|---|
-| Hiệu năng | Tải tăng mạnh trong đợt khuyến mãi | 95% yêu cầu tạo đơn hoàn tất trong 800 ms ở mức tải đã xác định |
-| Độ tin cậy | Dịch vụ thanh toán bên ngoài mất kết nối tạm thời | Đơn hàng không chuyển sang trạng thái đã thanh toán khi chưa có xác nhận hợp lệ; yêu cầu được xử lý lại an toàn |
-| Bảo mật | Người dùng thử truy cập giao dịch của tài khoản khác | Yêu cầu bị từ chối; không tiết lộ dữ liệu giao dịch; sự kiện được ghi nhận theo chính sách |
-| Khả năng sử dụng | Người mua lần đầu thanh toán trên điện thoại | Người dùng hoàn thành luồng chính mà không cần trợ giúp; tỷ lệ hoàn thành đạt mục tiêu thử nghiệm |
-| Khả năng bảo trì | Nhóm cần thay đổi quy tắc tính phí | Thay đổi có thể được triển khai và kiểm thử trong thời gian mục tiêu, không làm hỏng các quy tắc hiện có |
+| Performance | Traffic surges during a promotion | 95% of order creation requests complete within 800 ms at defined load |
+| Reliability | External payment service temporarily loses connectivity | Order does not transition to paid without valid confirmation; request is safely retried |
+| Security | User attempts to access another account's transaction | Request is rejected; transaction data is not disclosed; event is logged per policy |
+| Usability | First-time buyer checks out on mobile | User completes primary flow without assistance; completion rate meets trial target |
+| Maintainability | Team needs to change fee calculation rules | Change can be deployed and tested within target time without breaking existing rules |
 
-Các ngưỡng phải được thống nhất trước khi kiểm thử. Nếu không có ngưỡng, nhóm có thể đo và quan sát nhưng khó kết luận kết quả có đạt mục tiêu hay không.
+Thresholds must be agreed upon before testing. Without thresholds, the team can measure and observe, but it is hard to conclude whether the results meet objectives.
 
-### 3.2. Ưu tiên theo bối cảnh sử dụng
+### 3.2. Prioritizing by Usage Context
 
-Một thuộc tính không nhất thiết có cùng mức ưu tiên ở mọi nơi. Chẳng hạn:
+An attribute does not necessarily hold the same priority everywhere. For example:
 
-- Với thao tác xem nội dung công khai, một khoảng trễ ngắn có thể chấp nhận được; với xác nhận giao dịch, độ trễ và tính nhất quán có thể ảnh hưởng trực tiếp đến quyết định của người dùng.
-- Với dữ liệu công khai, yêu cầu bảo mật vẫn tồn tại nhưng mức độ kiểm soát có thể khác dữ liệu cá nhân hoặc thông tin thanh toán.
-- Với ứng dụng chỉ chạy trên một nền tảng đã xác định, khả năng di động có thể ít quan trọng hơn khả năng tiếp cận và ổn định trên nền tảng đó.
-- Với hệ thống được duy trì nhiều năm, khả năng bảo trì và khả năng thay đổi có thể có tác động lớn hơn một tối ưu hiệu năng nhỏ trong ngắn hạn.
+- For viewing public content, a brief delay may be tolerable; for transaction confirmation, latency and consistency can directly affect user decisions.
+- For public data, security requirements still exist, though control levels may differ from personal data or payment details.
+- For an application running only on one defined platform, portability may matter less than accessibility and stability on that platform.
+- For a system maintained over many years, maintainability and modifiability may carry greater impact than a minor short-term performance optimization.
 
-Do đó, hãy ưu tiên theo kịch bản, người dùng, rủi ro và vòng đời của hệ thống thay vì gán một thứ hạng cố định cho từng thuộc tính.
+Therefore, prioritize by scenario, users, risk, and system lifecycle instead of assigning a fixed rank to each attribute.
 
-## 4. Quy trình ưu tiên các thuộc tính chất lượng
+## 4. Process for Prioritizing Quality Attributes
 
-Có thể dùng quy trình sau trong buổi làm rõ yêu cầu, lập chiến lược kiểm thử hoặc đánh giá một thay đổi kiến trúc.
+The following process can be used during requirements clarification, testing strategy design, or evaluating an architectural change.
 
 ```mermaid
 flowchart TD
-    A[ Xác định mục tiêu sản phẩm và bên liên quan ] --> B[ Thu thập rủi ro và kịch bản chất lượng ]
-    B --> C[ Xác định ràng buộc bắt buộc và ngưỡng chấp nhận ]
-    C --> D[ Đánh giá tác động và mức quan trọng ]
-    D --> E[ So sánh phương án và hệ quả đánh đổi ]
-    E --> F[ Chốt mục tiêu, biện pháp giảm thiểu và cách đo ]
-    F --> G[ Đưa vào kế hoạch và hoạt động kiểm thử ]
-    G --> H[ Theo dõi kết quả, xem xét lại khi bối cảnh đổi ]
-    H -. phản hồi .-> B
+    A[Identify product goals and stakeholders] --> B[Gather risks and quality scenarios]
+    B --> C[Identify mandatory constraints and acceptable thresholds]
+    C --> D[Assess impact and importance]
+    D --> E[Compare options and trade-off consequences]
+    E --> F[Finalize objectives, mitigations, and metrics]
+    F --> G[Incorporate into test plan and testing activities]
+    G --> H[Monitor results and revisit when context changes]
+    H -. feedback .-> B
 ```
 
-### Bước 1: Xác định mục tiêu sản phẩm và bên liên quan
+### Step 1: Identify Product Goals and Stakeholders
 
-Làm rõ sản phẩm phục vụ ai, hỗ trợ hoạt động nào và điều gì tạo ra giá trị. Thu thập quan điểm từ người dùng, chủ sản phẩm, vận hành, phát triển, bảo mật, hỗ trợ khách hàng và các bên có trách nhiệm tuân thủ.
+Clarify who the product serves, which activities it supports, and what creates value. Gather perspectives from users, product owners, operations, development, security, customer support, and compliance stakeholders.
 
-Các bên liên quan có thể đánh giá chất lượng khác nhau. Người dùng quan tâm thao tác nhanh và dễ hiểu; vận hành quan tâm khả năng quan sát và phục hồi; bộ phận bảo mật quan tâm kiểm soát truy cập; chủ sản phẩm quan tâm chi phí và thời điểm phát hành. Cần ghi nhận khác biệt và xác định người có quyền quyết định khi lợi ích xung đột.
+Stakeholders may evaluate quality differently. Users care about fast, clear interactions; operations care about observability and recovery; security teams care about access control; product owners care about cost and release timing. Document differing perspectives and identify who holds decision-making authority when interests conflict.
 
-### Bước 2: Thu thập rủi ro và kịch bản chất lượng
+### Step 2: Gather Risks and Quality Scenarios
 
-Xác định những sự cố hoặc điều kiện có thể làm giảm chất lượng: tải đột biến, mất kết nối, dữ liệu không hợp lệ, hành vi lạm dụng, thiết bị cũ, thay đổi yêu cầu hoặc thiếu nguồn lực vận hành. Với mỗi rủi ro, mô tả tác động đến người dùng, dữ liệu, doanh thu, vận hành và uy tín.
+Identify incidents or conditions that could degrade quality: traffic spikes, connection drops, invalid data, abusive behavior, legacy devices, requirement changes, or limited operational capacity. For each risk, describe impacts on users, data, revenue, operations, and reputation.
 
-Đừng chỉ ghi tên thuộc tính. “Độ tin cậy” là một nhãn rộng; “đơn hàng không bị ghi nhận đã thanh toán khi cổng thanh toán chưa xác nhận” là rủi ro có thể phân tích và kiểm chứng.
+Do not list attribute names alone. "Reliability" is a broad label; "an order must not be marked paid before the payment gateway confirms" is a risk that can be analyzed and verified.
 
-### Bước 3: Xác định ràng buộc và ngưỡng chấp nhận
+### Step 3: Identify Constraints and Acceptance Thresholds
 
-Đánh dấu yêu cầu bắt buộc từ luật, hợp đồng, chính sách bảo mật, an toàn và cam kết dịch vụ. Sau đó xác định các ngưỡng chất lượng mà sản phẩm cần đạt hoặc mức suy giảm tối đa có thể chấp nhận.
+Flag mandatory requirements from laws, contracts, security policies, safety rules, and service commitments. Then define the quality thresholds the product must reach or the maximum tolerable degradation.
 
-Nếu chưa thể thống nhất ngưỡng, ghi rõ người chịu trách nhiệm và thời điểm cần quyết định. Không tự biến một con số giả định thành cam kết kỹ thuật.
+If thresholds cannot yet be agreed upon, record the accountable person and decision deadline. Never turn an assumed number into an official engineering commitment.
 
-### Bước 4: Đánh giá tác động và mức quan trọng
+### Step 4: Assess Impact and Importance
 
-Với mỗi kịch bản, đánh giá ít nhất các khía cạnh:
+For each scenario, evaluate at least these dimensions:
 
-- **Mức độ ảnh hưởng:** hậu quả nếu kịch bản xảy ra hoặc mục tiêu không đạt.
-- **Khả năng xảy ra hoặc mức phơi nhiễm:** tần suất dự kiến, số người dùng hoặc thành phần có thể bị ảnh hưởng.
-- **Khả năng phát hiện và phục hồi:** nhóm có nhận ra sự cố kịp thời và khôi phục được không.
-- **Mức cấp thiết:** thời điểm cần đạt chất lượng, chẳng hạn trước khi mở rộng người dùng hoặc trước một đợt phát hành.
-- **Chi phí và độ khó:** nguồn lực, thời gian và độ phức tạp cần thiết để đạt mục tiêu.
+- **Impact severity:** consequences if the scenario occurs or the objective is missed.
+- **Likelihood or exposure:** expected frequency, number of users, or components potentially affected.
+- **Detectability and recoverability:** whether the team can notice the incident promptly and recover.
+- **Urgency:** when the quality level must be met, such as before scaling user count or before a release wave.
+- **Cost and difficulty:** resources, time, and complexity needed to achieve the objective.
 
-Không phải mọi yếu tố đều cần chuyển thành điểm số. Một cuộc thảo luận có cấu trúc, có bằng chứng và người chịu trách nhiệm đôi khi hữu ích hơn một phép tính phức tạp.
+Not every factor needs conversion into a numeric score. A structured discussion backed by evidence and clear ownership is sometimes more useful than complex scoring math.
 
-### Bước 5: So sánh phương án và hệ quả đánh đổi
+### Step 5: Compare Options and Trade-off Consequences
 
-Liệt kê các phương án khả thi. Với mỗi phương án, nêu thuộc tính được cải thiện, thuộc tính có thể suy giảm, chi phí phát sinh và rủi ro còn lại. Tìm phương án đáp ứng các ràng buộc bắt buộc trước, sau đó so sánh các phương án theo mục tiêu quan trọng nhất.
+List feasible options. For each option, state improved attributes, potentially degraded attributes, incremental costs, and residual risks. Find options satisfying mandatory constraints first, then compare options against the highest-priority objectives.
 
-### Bước 6: Chốt mục tiêu, biện pháp giảm thiểu và cách đo
+### Step 6: Finalize Objectives, Mitigations, and Measurement Methods
 
-Ghi lại quyết định, ngưỡng cần đạt, phần đánh đổi được chấp nhận, biện pháp giảm thiểu và người phê duyệt. Xác định cách thu thập số liệu hoặc bằng chứng để kiểm chứng sau khi triển khai.
+Record decisions, target thresholds, accepted trade-offs, mitigation measures, and approvers. Define how metrics or evidence will be collected to verify outcomes after deployment.
 
-### Bước 7: Đưa ưu tiên vào kiểm thử và xem xét lại
+### Step 7: Embed Priorities into Testing and Revisit
 
-Điều chỉnh chiến lược, cách tiếp cận và kế hoạch kiểm thử để tập trung vào các kịch bản có ưu tiên cao. Theo dõi kết quả thực tế và xem xét lại khi có thay đổi đáng kể về tải, người dùng, dữ liệu, kiến trúc, quy định hoặc mục tiêu kinh doanh.
+Adjust testing strategy, approach, and plans to focus on high-priority scenarios. Monitor real-world outcomes and revisit priorities whenever significant shifts occur in load, users, data, architecture, regulations, or business goals.
 
-## 5. Kỹ thuật hỗ trợ xếp hạng
+## 5. Techniques Supporting Ranking
 
-Không có một công thức duy nhất phù hợp với mọi dự án. Có thể kết hợp đánh giá định tính với phương pháp chấm điểm để giúp cuộc thảo luận minh bạch hơn.
+No single formula fits every project. Qualitative assessments can be combined with scoring methods to make discussions more transparent.
 
-### 5.1. Ma trận tác động và khả năng xảy ra
+### 5.1. Impact and Likelihood Matrix
 
-Ma trận rủi ro giúp nhận diện kịch bản cần chú ý trước. Một cách đơn giản là đánh giá khả năng xảy ra và mức tác động theo thang 1–5.
+A risk matrix helps spotlight scenarios needing attention first. A simple approach scores likelihood and impact on a 1–5 scale.
 
-| Điểm | Khả năng xảy ra | Mức tác động |
+| Score | Likelihood | Impact Level |
 |---|---|---|
-| 1 | Hiếm | Không đáng kể, dễ khắc phục |
-| 2 | Ít gặp | Ảnh hưởng nhỏ đến một nhóm nhỏ |
-| 3 | Có thể xảy ra | Làm gián đoạn một luồng hoặc cần xử lý đáng kể |
-| 4 | Dễ xảy ra | Ảnh hưởng lớn đến nhiều người dùng hoặc hoạt động chính |
-| 5 | Rất thường xuyên hoặc gần như chắc chắn | Gây tổn thất nghiêm trọng, mất dữ liệu hoặc vi phạm nghĩa vụ |
+| 1 | Rare | Negligible, easy to fix |
+| 2 | Unlikely | Minor effect on a small group |
+| 3 | Possible | Disrupts a flow or requires significant remediation |
+| 4 | Likely | Major effect on many users or core operations |
+| 5 | Very frequent or almost certain | Causes severe loss, data loss, or compliance breach |
 
-Có thể dùng tích của hai điểm để sắp xếp sơ bộ. Ví dụ, khả năng 4 và tác động 5 cho điểm rủi ro 20. Điểm này là tín hiệu để thảo luận, không phải xác suất thống kê hay bằng chứng rằng rủi ro có thể so sánh chính xác với rủi ro khác. Cần xem xét riêng các nghĩa vụ bắt buộc, rủi ro hiếm nhưng có hậu quả thảm khốc và khả năng phát hiện.
+Multiplying the two scores provides a rough preliminary sorting. For example, likelihood 4 and impact 5 yield a risk score of 20. This score is a prompt for discussion, not a statistical probability or proof that one risk compares precisely to another. Evaluate mandatory obligations, rare catastrophic risks, and detectability separately.
 
-### 5.2. Ma trận trọng số
+### 5.2. Weighted Matrix
 
-Khi có nhiều kịch bản cần so sánh, nhóm có thể dùng bảng trọng số. Mỗi tiêu chí được gán trọng số theo tầm quan trọng, mỗi phương án hoặc kịch bản được chấm theo cùng một thang điểm. Tổng điểm có thể giúp nhìn ra xu hướng, nhưng phải ghi rõ giả định và không để điểm tổng che khuất ràng buộc bắt buộc.
+When comparing multiple options or scenarios, teams can use a weighted matrix. Each criterion receives a weight according to importance, and each option or scenario is scored on the same scale. Total scores highlight trends, though assumptions must be stated and total scores must never obscure mandatory constraints.
 
-Ví dụ minh họa cho một dịch vụ thanh toán:
+Illustrative example for a payment service:
 
-| Tiêu chí | Trọng số | Phương án A: tăng dự phòng | Phương án B: tối ưu chi phí |
+| Criterion | Weight | Option A: Increase Redundancy | Option B: Optimize Cost |
 |---|---:|---:|---:|
-| Độ tin cậy và phục hồi | 5 | 5 | 2 |
-| Bảo mật và kiểm soát | 5 | 4 | 4 |
-| Hiệu năng ở tải cao | 3 | 4 | 3 |
-| Chi phí vận hành | 2 | 2 | 5 |
-| **Tổng điểm có trọng số** |  | **61** | **49** |
+| Reliability and recovery | 5 | 5 | 2 |
+| Security and control | 5 | 4 | 4 |
+| Performance under high load | 3 | 4 | 3 |
+| Operational cost | 2 | 2 | 5 |
+| **Total weighted score** |  | **61** | **49** |
 
-Điểm tổng được tính bằng tổng của `trọng số × điểm phương án` cho từng tiêu chí. Điểm cao hơn của phương án A trong ví dụ chỉ phản ánh trọng số giả định của nhóm. Nếu phương án B vi phạm một yêu cầu bảo mật bắt buộc thì phương án B phải bị loại, bất kể tổng điểm. Trước khi sử dụng bảng, các bên cần thống nhất ý nghĩa thang điểm, trọng số và dữ liệu dùng để chấm.
+Total score equals the sum of `weight × option score` for each criterion. Option A's higher score in this example merely reflects the team's assumed weights. If Option B violates a mandatory security requirement, Option B must be disqualified regardless of total score. Before using a matrix, stakeholders must agree on the scale meaning, weights, and scoring data.
 
-### 5.3. So sánh theo cặp
+### 5.3. Pairwise Comparison
 
-Khi khó xếp hạng nhiều thuộc tính cùng lúc, hãy so sánh từng cặp trong cùng một bối cảnh:
+When ranking many attributes at once feels difficult, compare them pairwise within the same context:
 
-- Nếu chỉ có thể cải thiện một thuộc tính trước đợt phát hành này, thuộc tính nào giảm rủi ro lớn hơn?
-- Nếu hai thuộc tính xung đột, hậu quả của việc không đạt từng thuộc tính là gì?
-- Có phương án kiến trúc hoặc biện pháp vận hành nào giảm mức xung đột không?
-- Quyết định nào có thể trì hoãn, và quyết định nào sẽ tốn kém nếu sửa muộn?
+- If only one attribute could be improved before this release, which one reduces greater risk?
+- If two attributes conflict, what are the consequences of failing each one?
+- Is there an architectural option or operational measure that reduces the conflict?
+- Which decision can be deferred, and which becomes costly if fixed late?
 
-So sánh theo cặp giúp làm rõ lý do và phát hiện bất đồng. Nếu kết quả thay đổi theo người tham gia, hãy tìm hiểu giả định hoặc mục tiêu khác nhau thay vì chỉ lấy đa số.
+Pairwise comparison surfaces rationale and uncovers disagreements. If results vary by participant, examine differing assumptions or goals rather than merely taking a majority vote.
 
-## 6. Các đánh đổi thường gặp
+## 6. Common Trade-offs
 
-Đánh đổi cần được đánh giá theo hệ thống cụ thể. Những ví dụ dưới đây cho thấy các câu hỏi nên đặt ra, không phải quy tắc rằng hai thuộc tính luôn đối nghịch.
+Trade-offs must be evaluated for the specific system. The examples below show questions to ask, not rigid rules that two attributes always oppose each other.
 
-### 6.1. Bảo mật và khả năng sử dụng
+### 6.1. Security vs. Usability
 
-Xác thực nhiều bước, thời gian phiên ngắn hoặc quy trình xác nhận bổ sung có thể giảm nguy cơ chiếm đoạt tài khoản nhưng cũng làm tăng số thao tác. Nếu giảm kiểm soát để thao tác thuận tiện hơn, rủi ro truy cập trái phép có thể tăng.
+Multi-step authentication, short session timeouts, or extra confirmation steps reduce account takeover risk but increase user steps. Reducing controls for convenience can raise unauthorized access risk.
 
-Có thể giảm xung đột bằng cách áp dụng xác thực tăng cường theo mức rủi ro, hỗ trợ phương thức xác thực dễ tiếp cận, giữ phiên hợp lý trên thiết bị đáng tin cậy và giải thích rõ lý do cần xác minh bổ sung. Các yêu cầu pháp lý và chính sách bảo vệ dữ liệu vẫn là ràng buộc bắt buộc.
+Conflict can be softened by applying risk-based step-up authentication, supporting accessible authentication methods, maintaining reasonable sessions on trusted devices, and clearly explaining why extra verification is needed. Legal requirements and data protection policies remain mandatory constraints.
 
-### 6.2. Hiệu năng và độ tin cậy
+### 6.2. Performance vs. Reliability
 
-Cache, xử lý bất đồng bộ hoặc giảm số lần gọi dịch vụ có thể cải thiện tốc độ. Tuy nhiên, dữ liệu cache cũ, hàng đợi bị đầy hoặc xử lý không đúng thứ tự có thể làm kết quả sai lệch.
+Caching, asynchronous processing, or reducing service calls can boost speed. However, stale cached data, full queues, or out-of-order processing can produce incorrect results.
 
-Nhóm cần xác định dữ liệu nào được phép cũ trong bao lâu, thao tác nào cần nhất quán ngay lập tức, cách xử lý khi hàng đợi hoặc cache gặp lỗi và cách đối soát sau phục hồi. Với thanh toán, không được đánh đổi tính đúng đắn giao dịch chỉ để giảm thời gian phản hồi.
+Teams must define which data may be stale and for how long, which operations need immediate consistency, how queue or cache failures are handled, and how reconciliation works post-recovery. For payments, never trade off transaction correctness just to shave response time.
 
-### 6.3. Độ tin cậy và chi phí
+### 6.3. Reliability vs. Cost
 
-Máy chủ dự phòng, nhiều vùng triển khai, sao lưu thường xuyên và giám sát chuyên sâu có thể tăng khả năng phục hồi nhưng làm tăng chi phí hạ tầng và vận hành. Cần so sánh chi phí với tổn thất dự kiến khi ngừng dịch vụ, thời gian phục hồi mục tiêu và lượng dữ liệu có thể chấp nhận mất.
+Redundant servers, multi-region deployments, frequent backups, and deep monitoring increase resilience but raise infrastructure and operational costs. Compare costs against projected outage losses, recovery time objectives, and acceptable data loss.
 
-Một dịch vụ nội bộ ít quan trọng có thể chấp nhận thời gian phục hồi dài hơn dịch vụ xử lý đơn hàng. Mức dự phòng nên tương xứng với tác động kinh doanh và cam kết dịch vụ.
+A low-criticality internal service may tolerate longer recovery times than an order-processing service. Redundancy levels should match business impact and service commitments.
 
-### 6.4. Khả năng bảo trì và tốc độ phát hành
+### 6.4. Maintainability vs. Release Speed
 
-Một giải pháp viết nhanh có thể đáp ứng thời hạn trước mắt nhưng làm tăng độ phức tạp, lặp mã hoặc phụ thuộc khó thay đổi. Đầu tư vào cấu trúc, kiểm thử tự động và tài liệu có thể làm tăng thời gian ban đầu nhưng giảm chi phí thay đổi về sau.
+A quick workaround may hit immediate deadlines while increasing complexity, duplicated code, or brittle couplings. Investing in clean structure, automated tests, and documentation takes more time initially while lowering future change costs.
 
-Nhóm cần cân nhắc vòng đời dự kiến, tần suất thay đổi, mức độ quan trọng của thành phần và chi phí sửa lỗi. Nếu phải chọn giải pháp tạm thời, hãy ghi rõ giới hạn, người sở hữu và thời điểm xem xét loại bỏ.
+Teams must weigh expected lifespan, change frequency, component criticality, and bug-fixing costs. If choosing a temporary solution, document limits, owner, and review date for removal.
 
-### 6.5. Khả năng di động và tối ưu theo nền tảng
+### 6.5. Portability vs. Platform-Specific Optimization
 
-Dùng tính năng riêng của một nền tảng có thể tạo hiệu năng hoặc trải nghiệm tốt hơn, nhưng làm tăng công sức hỗ trợ các môi trường khác. Nếu người dùng tập trung trên một nền tảng, tối ưu riêng có thể hợp lý; nếu sản phẩm cần triển khai rộng, tính di động và chi phí duy trì nhiều biến thể trở nên quan trọng.
+Using platform-native features can improve performance or experience while raising effort to support other environments. If users concentrate on one platform, native optimization makes sense; if the product must deploy broadly, portability and cost of maintaining variants become crucial.
 
-Nhóm nên xác định danh sách môi trường được hỗ trợ, mức tương đương cần đạt và phần khác biệt nào được chấp nhận.
+Teams should define supported environments, required parity levels, and acceptable differences.
 
-## 7. Ví dụ thực hành: ưu tiên chất lượng cho thanh toán trực tuyến
+## 7. Practical Example: Prioritizing Quality for Online Payments
 
-Giả sử một cửa hàng trực tuyến chuẩn bị mở rộng số lượng người dùng. Nhóm có nguồn lực giới hạn và phải quyết định việc nào cần đầu tư trước.
+Suppose an online store is preparing to scale up its user base. The team has limited resources and must decide what to invest in first.
 
-### 7.1. Bối cảnh và rủi ro
+### 7.1. Context and Risks
 
-- Thanh toán là luồng tạo doanh thu cốt lõi.
-- Giao dịch trùng lặp có thể khiến khách hàng bị thu tiền nhiều lần.
-- Tải tăng vào các đợt khuyến mãi.
-- Dịch vụ thanh toán bên ngoài có thể phản hồi chậm hoặc tạm thời không truy cập được.
-- Người dùng cần hoàn tất giao dịch trên điện thoại và máy tính.
+- Checkout is the core revenue-generating flow.
+- Duplicate transactions can double-charge customers.
+- Traffic surges during promotional campaigns.
+- External payment services can respond slowly or become temporarily unreachable.
+- Users need to complete transactions across mobile and desktop devices.
 
-### 7.2. Thứ tự ưu tiên ban đầu
+### 7.2. Initial Priority Order
 
-| Mức ưu tiên | Thuộc tính và lý do | Mục tiêu hoặc ràng buộc minh họa |
+| Priority Level | Attribute and Rationale | Illustrative Objective or Constraint |
 |---|---|---|
-| Ràng buộc | Bảo mật và quyền riêng tư: dữ liệu giao dịch và tài khoản cần được bảo vệ | Không cho phép truy cập trái quyền; tuân thủ chính sách và nghĩa vụ áp dụng |
-| Rất cao | Tính đúng đắn và độ tin cậy: tránh ghi nhận sai hoặc trùng giao dịch | Mỗi yêu cầu thanh toán chỉ tạo tối đa một giao dịch có hiệu lực; trạng thái đơn hàng phải dựa trên xác nhận hợp lệ |
-| Cao | Hiệu năng: luồng thanh toán phải phản hồi trong thời gian chấp nhận được | Đặt mục tiêu độ trễ theo phân vị ở tải cao điểm đã đo |
-| Cao | Khả năng phục hồi: xử lý lỗi từ dịch vụ bên ngoài | Có thể tiếp tục hoặc đối soát an toàn sau sự cố; có mục tiêu thời gian phục hồi |
-| Trung bình đến cao | Khả năng sử dụng và tiếp cận: giảm bỏ dở trong luồng mua hàng | Người dùng hoàn thành luồng chính trên các thiết bị được hỗ trợ |
-| Theo vòng đời | Khả năng bảo trì: quy tắc phí và phương thức thanh toán có thể thay đổi | Có kiểm thử hồi quy và cấu trúc đủ rõ để thay đổi an toàn |
+| Constraint | Security and privacy: transaction and account data must be protected | Zero unauthorized access permitted; comply with applicable policies and obligations |
+| Very high | Correctness and reliability: avoid misrecording or duplicating transactions | Each payment request creates at most one valid transaction; order status relies on valid confirmation |
+| High | Performance: checkout flow must respond within acceptable time | Set percentile latency targets at measured peak load |
+| High | Recoverability: handle failures from external services | Able to resume or safely reconcile post-incident; has recovery time targets |
+| Medium to high | Usability and accessibility: reduce abandonment in the purchase flow | Users complete core flow on supported devices |
+| Lifecycle-driven | Maintainability: fee rules and payment methods may evolve | Has regression tests and structure clear enough for safe changes |
 
-Đây là thứ tự ban đầu dựa trên bối cảnh giả định. Sau khi có dữ liệu sử dụng, phân tích rủi ro, nghĩa vụ cụ thể và chi phí, nhóm cần điều chỉnh thứ tự và xác định ngưỡng đo lường.
+This is an initial ranking based on an assumed context. Once real usage data, risk analysis, specific obligations, and costs arrive, the team must refine rankings and set measurable thresholds.
 
-### 7.3. Chọn phương án và kiểm chứng
+### 7.3. Selecting Options and Verifying
 
-Nhóm quyết định giữ xác thực và kiểm soát truy cập theo chính sách, sử dụng khóa định danh yêu cầu để chống tạo giao dịch trùng, ghi nhận trạng thái giao dịch rõ ràng và bổ sung cơ chế thử lại có giới hạn. Để cải thiện hiệu năng, nhóm tối ưu các truy vấn đọc và tách một số tác vụ không cần phản hồi tức thời khỏi luồng chính. Các thao tác ảnh hưởng đến kết quả thanh toán vẫn cần xác nhận có thẩm quyền trước khi cập nhật trạng thái đơn hàng.
+The team decides to keep authentication and access controls per policy, use request idempotency keys to prevent duplicate transactions, log explicit transaction states, and add bounded retries. To improve performance, the team optimizes read queries and decouples non-immediate tasks from the main flow. Operations affecting payment outcomes still require authoritative confirmation before updating order status.
 
-Các kiểm thử ưu tiên có thể gồm:
+Priority tests can include:
 
-- Kiểm thử bảo mật cho xác thực, phân quyền, truy cập dữ liệu giao dịch và quản lý phiên.
-- Kiểm thử tích hợp cho phản hồi thành công, thất bại, hết thời gian chờ và phản hồi đến muộn từ cổng thanh toán.
-- Kiểm thử lặp yêu cầu với cùng khóa để xác minh không tạo giao dịch trùng.
-- Kiểm thử lỗi và phục hồi khi dịch vụ thanh toán hoặc hàng đợi bị gián đoạn.
-- Kiểm thử tải để đo độ trễ theo phân vị, thông lượng và tỷ lệ lỗi ở các mức tải đã thống nhất.
-- Kiểm thử khả năng sử dụng trên các thiết bị và trình duyệt nằm trong phạm vi hỗ trợ.
-- Kiểm thử hồi quy cho quy tắc tính tiền, phí, trạng thái đơn hàng và các phương thức thanh toán.
+- Security tests for authentication, authorization, transaction data access, and session management.
+- Integration tests for success, failure, timeout, and delayed responses from the payment gateway.
+- Repeat request tests using the same key to verify zero duplicate transactions are created.
+- Fault and recovery tests when payment services or queues are disrupted.
+- Load tests measuring percentile latency, throughput, and error rates at agreed load levels.
+- Usability tests across supported devices and browsers.
+- Regression tests for pricing, fee calculation, order status, and payment methods.
 
-Như vậy, ưu tiên chất lượng dẫn đến lựa chọn kỹ thuật, tiêu chí chấp nhận và thứ tự kiểm thử cụ thể. Kết quả kiểm thử sẽ cung cấp bằng chứng để nhóm quyết định có cần thay đổi phương án hay không.
+Thus, quality priorities drive technical choices, acceptance criteria, and test sequencing. Test results then supply evidence for the team to decide whether the approach needs adjustment.
 
-## 8. Chuyển ưu tiên thành chiến lược và kế hoạch kiểm thử
+## 8. Turning Priorities into Testing Strategy and Plans
 
-Một ưu tiên chỉ có giá trị vận hành khi nhóm biết sẽ kiểm tra nó như thế nào. Với mỗi kịch bản quan trọng, hãy xác định:
+A priority has operational value only when the team knows how to test it. For each critical scenario, define:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to Answer |
 |---|---|
-| Mục tiêu | Thuộc tính hoặc rủi ro nào cần kiểm chứng? |
-| Điều kiện | Hệ thống, tải, dữ liệu và môi trường ở trạng thái nào? |
-| Phương pháp | Cần kiểm thử chức năng, hiệu năng, bảo mật, phục hồi, khả năng sử dụng hay kết hợp? |
-| Thước đo | Đo thời gian, tỷ lệ lỗi, mức mất dữ liệu, tỷ lệ hoàn thành hay kết quả kiểm tra nào? |
-| Ngưỡng | Điều kiện đạt và không đạt là gì? |
-| Bằng chứng | Log, báo cáo tải, bản ghi giao dịch, ảnh chụp, kết quả phân tích hoặc báo cáo lỗi nào được lưu? |
-| Trách nhiệm | Ai theo dõi kết quả, xử lý sai lệch và chấp nhận rủi ro còn lại? |
+| Objective | Which attribute or risk needs verification? |
+| Conditions | What state are the system, load, data, and environment in? |
+| Method | Does it need functional, performance, security, recovery, usability testing, or a combination? |
+| Measure | Which time, error rate, data loss, completion rate, or check result is measured? |
+| Threshold | What are the pass and fail conditions? |
+| Evidence | Which logs, load reports, transaction records, screenshots, analysis outputs, or bug reports are saved? |
+| Responsibility | Who monitors results, resolves discrepancies, and accepts residual risk? |
 
-Không cần chạy mọi loại kiểm thử với cùng độ sâu. Kịch bản có tác động lớn hoặc nghĩa vụ bắt buộc cần được kiểm chứng kỹ hơn. Các thuộc tính ít quan trọng hơn vẫn cần mức kiểm tra phù hợp với phạm vi và rủi ro.
+Not every test type needs equal depth. High-impact scenarios or mandatory obligations demand deeper verification. Lower-priority attributes still require testing depth suited to their scope and risk.
 
-Ví dụ, nếu độ tin cậy là ưu tiên cao, chiến lược kiểm thử có thể yêu cầu kiểm tra lỗi phụ thuộc và khả năng phục hồi. Cách tiếp cận xác định dùng kiểm thử tích hợp, kiểm thử chịu lỗi và kiểm thử khôi phục. Kế hoạch xác định môi trường, dữ liệu, lịch, người phụ trách và điều kiện kết thúc. Ca kiểm thử mô tả một tình huống cụ thể như cổng thanh toán phản hồi sau thời hạn chờ.
+For example, if reliability is a high priority, the testing strategy may require testing dependency failures and recoverability. The test approach specifies integration testing, fault injection, and recovery testing. The test plan defines environments, data, schedule, owners, and exit criteria. Test cases describe concrete situations such as the payment gateway responding after timeout.
 
-## 9. Ghi nhận quyết định đánh đổi
+## 9. Documenting Trade-off Decisions
 
-Những quyết định ảnh hưởng đáng kể đến kiến trúc, rủi ro hoặc cam kết chất lượng nên được ghi lại để người khác hiểu và đánh giá về sau. Có thể dùng một bản ghi quyết định ngắn với các mục:
+Decisions significantly impacting architecture, risk, or quality commitments should be documented so others can understand and evaluate them later. A short decision record can cover these items:
 
-1. **Bối cảnh:** mục tiêu, người dùng, rủi ro và giới hạn nguồn lực.
-2. **Vấn đề cần quyết định:** những thuộc tính chất lượng đang cạnh tranh.
-3. **Ràng buộc:** điều kiện bắt buộc không được vi phạm.
-4. **Các phương án:** lựa chọn đã cân nhắc cùng ưu và nhược điểm.
-5. **Quyết định:** phương án được chọn và lý do.
-6. **Đánh đổi được chấp nhận:** thuộc tính nào có thể suy giảm, suy giảm đến mức nào và trong điều kiện nào.
-7. **Biện pháp giảm thiểu:** kiểm soát, giám sát, dự phòng hoặc kế hoạch khôi phục.
-8. **Cách kiểm chứng:** chỉ số, kiểm thử và bằng chứng cần thu thập.
-9. **Người chịu trách nhiệm và thời điểm xem xét lại:** ai chấp nhận rủi ro và sự kiện nào sẽ kích hoạt việc đánh giá lại.
+1. **Context:** goals, users, risks, and resource limits.
+2. **Decision problem:** which quality attributes are competing.
+3. **Constraints:** mandatory conditions that must not be violated.
+4. **Options:** considered alternatives with pros and cons.
+5. **Decision:** selected option and rationale.
+6. **Accepted trade-off:** which attribute may degrade, by how much, and under what conditions.
+7. **Mitigations:** controls, monitoring, backups, or recovery plans.
+8. **Verification method:** metrics, tests, and evidence to collect.
+9. **Owner and review trigger:** who accepts the risk and which events trigger re-evaluation.
 
-Ví dụ, nhóm có thể chấp nhận độ trễ cao hơn một chút trong luồng xác minh thanh toán để thực hiện kiểm tra chống gian lận bổ sung. Bản ghi cần nêu rõ mức tăng độ trễ cho phép, cách đo, nhóm người dùng bị ảnh hưởng, cơ chế theo dõi và điều kiện xem xét lại nếu tỷ lệ bỏ dở tăng.
+For example, a team might accept slightly higher latency in the payment verification flow to run extra anti-fraud checks. The record should state the allowable latency increase, measurement method, affected user group, monitoring mechanism, and review trigger if abandonment rates rise.
 
-Việc ghi lại quyết định giúp tránh tình trạng một đánh đổi tạm thời trở thành mặc định lâu dài mà không ai nhớ lý do. Nó cũng giúp nhóm mới hiểu bối cảnh khi thay đổi kiến trúc hoặc yêu cầu.
+Documenting decisions prevents temporary trade-offs from silently becoming permanent defaults that nobody remembers the reason for. It also helps new team members understand context when changing architecture or requirements.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Pitfalls
 
-### 10.1. Đặt mọi thuộc tính ở mức ưu tiên cao nhất
+### 10.1. Setting Every Attribute to Highest Priority
 
-Nếu mọi thứ đều quan trọng như nhau, nhóm không có cơ sở phân bổ nguồn lực. Hãy xác định ràng buộc, xếp hạng theo rủi ro và nói rõ thuộc tính nào cần đạt trước.
+If everything is equally important, the team has no basis for allocating resources. Identify constraints, rank by risk, and state clearly which attributes come first.
 
-### 10.2. Dùng từ định tính mà không có thước đo
+### 10.2. Using Qualitative Labels Without Measures
 
-“Nhanh”, “ổn định”, “an toàn” và “dễ dùng” có thể được hiểu khác nhau. Hãy bổ sung bối cảnh, đối tượng, điều kiện và ngưỡng đánh giá.
+"Fast," "stable," "secure," and "easy to use" can be interpreted differently. Add context, subject, conditions, and evaluation thresholds.
 
-### 10.3. Chỉ nhìn vào điểm tổng
+### 10.3. Looking Only at Total Scores
 
-Điểm số có thể giúp so sánh nhưng không thể thay thế phán đoán. Một vi phạm bảo mật bắt buộc hoặc một rủi ro an toàn nghiêm trọng không thể được bù bằng điểm cao ở hiệu năng hay chi phí.
+Scores aid comparison but cannot replace judgment. A mandatory security breach or severe safety risk cannot be offset by high scores on performance or cost.
 
-### 10.4. Chỉ đánh giá chi phí ban đầu
+### 10.4. Evaluating Only Upfront Costs
 
-Một giải pháp rẻ lúc triển khai có thể tạo chi phí vận hành, khắc phục sự cố và thay đổi cao hơn về sau. Hãy xét toàn bộ vòng đời và hậu quả khi chất lượng không đạt.
+A solution cheap to implement may create higher operational, incident response, and maintenance costs later. Evaluate the full lifecycle and consequences of unmet quality.
 
-### 10.5. Không xem xét các thuộc tính tương tác
+### 10.5. Ignoring Attribute Interactions
 
-Tối ưu riêng từng thành phần có thể làm chất lượng tổng thể xấu đi. Ví dụ, cache có thể cải thiện hiệu năng nhưng làm dữ liệu hiển thị cũ; cần đánh giá đồng thời tính nhất quán và độ tin cậy.
+Optimizing components in isolation can worsen overall quality. For instance, caching boosts performance while potentially serving stale data; evaluate consistency and reliability concurrently.
 
-### 10.6. Không cập nhật ưu tiên khi bối cảnh thay đổi
+### 10.6. Failing to Update Priorities When Context Changes
 
-Khi lượng người dùng, loại dữ liệu, quy định, kiến trúc hoặc mô hình kinh doanh thay đổi, thứ tự ưu tiên cũ có thể không còn phù hợp. Hãy xác định sự kiện kích hoạt việc xem xét lại.
+When user volume, data types, regulations, architecture, or business models shift, old priority rankings may no longer fit. Define events that trigger re-evaluation.
 
-## 11. Danh sách rà soát trước khi chốt ưu tiên
+## 11. Pre-Finalization Priority Review Checklist
 
-Trước khi phê duyệt mục tiêu chất lượng hoặc đưa chúng vào chiến lược kiểm thử, hãy kiểm tra:
+Before approving quality objectives or incorporating them into the testing strategy, verify:
 
-- [ ] Mục tiêu sản phẩm và nhóm người dùng chính đã rõ.
-- [ ] Các bên liên quan và người có quyền chấp nhận rủi ro đã được xác định.
-- [ ] Rủi ro chất lượng được mô tả bằng tình huống cụ thể.
-- [ ] Ràng buộc bắt buộc được tách khỏi mục tiêu mong muốn.
-- [ ] Các mục tiêu có bối cảnh, thước đo và ngưỡng đánh giá.
-- [ ] Các phương án và hệ quả đánh đổi đã được xem xét.
-- [ ] Điểm số hoặc trọng số (nếu dùng) có giả định rõ ràng và không che khuất ràng buộc.
-- [ ] Biện pháp giảm thiểu và rủi ro còn lại được ghi nhận.
-- [ ] Mỗi ưu tiên quan trọng được liên kết với phương pháp kiểm thử và bằng chứng.
-- [ ] Có người chịu trách nhiệm và thời điểm xem xét lại quyết định.
+- [ ] Product goals and primary user groups are clear.
+- [ ] Stakeholders and authorities empowered to accept risks are identified.
+- [ ] Quality risks are described using concrete scenarios.
+- [ ] Mandatory constraints are separated from desired objectives.
+- [ ] Objectives include context, measures, and evaluation thresholds.
+- [ ] Alternatives and trade-off consequences have been examined.
+- [ ] Scores or weights (if used) state assumptions clearly and do not obscure constraints.
+- [ ] Mitigations and residual risks are recorded.
+- [ ] Each critical priority links to testing methods and evidence.
+- [ ] An accountable owner and review trigger/schedule are defined.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Ưu tiên thuộc tính chất lượng là quyết định dựa trên bối cảnh, mục tiêu và rủi ro. Nhóm cần xác định điều kiện bắt buộc trước, mô tả các kịch bản quan trọng bằng thước đo cụ thể, so sánh phương án và ghi lại hệ quả của lựa chọn. Các kỹ thuật chấm điểm có thể hỗ trợ thảo luận nhưng không thay thế việc đánh giá nghĩa vụ, tác động và rủi ro nghiêm trọng.
+Prioritizing quality attributes is a decision grounded in context, goals, and risk. Teams must identify mandatory conditions first, describe key scenarios with concrete measures, compare options, and document consequences of choices. Scoring techniques can assist discussion but never replace assessing obligations, impacts, and severe risks.
 
-Khi ưu tiên được chuyển thành mục tiêu đo lường, tiêu chí chấp nhận và hoạt động kiểm thử, nhóm có thể kiểm chứng quyết định bằng bằng chứng thực tế. Khi bối cảnh thay đổi, các ưu tiên và đánh đổi cũng cần được xem xét lại.
+When priorities are converted into measurable objectives, acceptance criteria, and testing activities, teams can validate decisions with real evidence. Whenever context shifts, priorities and trade-offs must also be revisited.

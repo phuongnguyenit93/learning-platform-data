@@ -1,16 +1,16 @@
-# Một thư viện xuất hiện qua nhiều đường phụ thuộc
+# When a Library Appears Through Multiple Dependency Paths
 
-Trong một dự án Java, một thư viện có thể được đưa vào build qua nhiều dependency khác nhau. Ví dụ, ứng dụng phụ thuộc vào thư viện giao diện; thư viện giao diện lại phụ thuộc vào thư viện logging. Đồng thời, một thư viện HTTP khác cũng phụ thuộc vào cùng thư viện logging nhưng yêu cầu một phiên bản khác. Khi đó, thư viện logging xuất hiện qua nhiều đường trong đồ thị phụ thuộc.
+In a Java project, a library can be introduced into the build through multiple different dependencies. For example, an application depends on a UI library, which in turn depends on a logging library. At the same time, an HTTP library also depends on that same logging library, but requests a different version. In that situation, the logging library appears through multiple paths in the dependency graph.
 
-Đây là tình huống phụ thuộc bắc cầu (transitive dependency) và thường được gọi là xung đột phiên bản (dependency version conflict). Công cụ build phải quyết định phiên bản nào được dùng trên classpath, đồng thời phải bảo đảm các thành phần được biên dịch và chạy với một tập thư viện tương thích.
+This is a transitive dependency scenario and is commonly referred to as a dependency version conflict. The build tool must decide which version is placed on the classpath while ensuring that components are compiled and executed with a compatible set of libraries.
 
-Hiểu cách một thư viện xuất hiện qua nhiều đường giúp giải thích vì sao một phiên bản được chọn, cách kiểm tra cây phụ thuộc, cách quản lý phiên bản tập trung và khi nào cần loại trừ một dependency. Không nên chỉ nhìn tên thư viện trong POM hoặc build script; cần xem toàn bộ đường đi dẫn đến thư viện đó.
+Understanding how a library appears through multiple paths explains why a particular version is chosen, how to inspect the dependency tree, how to manage versions centrally, and when to exclude a dependency. Do not look solely at the library name in a POM or build script; examine every path leading to that library.
 
-## 1. Phụ thuộc trực tiếp và phụ thuộc bắc cầu
+## 1. Direct dependencies and transitive dependencies
 
-Một dependency là trực tiếp khi dự án khai báo sử dụng nó. Dependency bắc cầu được đưa vào thông qua một dependency khác.
+A dependency is direct when the project declares that it uses it. A transitive dependency is introduced through another dependency.
 
-Ví dụ, ứng dụng khai báo:
+For example, the application declares:
 
     <dependencies>
         <dependency>
@@ -25,7 +25,7 @@ Ví dụ, ứng dụng khai báo:
         </dependency>
     </dependencies>
 
-Giả sử hai thư viện có dependency như sau:
+Suppose the two libraries have the following dependencies:
 
     reporting-client:2.1.0
         +----> com.example:shared-utils:1.8
@@ -33,7 +33,7 @@ Giả sử hai thư viện có dependency như sau:
     http-adapter:1.4.0
         +----> com.example:shared-utils:2.0
 
-Ứng dụng không khai báo trực tiếp shared-utils, nhưng thư viện này được yêu cầu qua cả reporting-client và http-adapter. Cây phụ thuộc có dạng:
+The application does not declare `shared-utils` directly, yet the library is requested via both `reporting-client` and `http-adapter`. The dependency tree looks like:
 
     application
        |----> reporting-client:2.1.0
@@ -42,51 +42,51 @@ Giả sử hai thư viện có dependency như sau:
        +----> http-adapter:1.4.0
                   +----> shared-utils:2.0
 
-Hai đường dẫn cùng dẫn tới module có tọa độ groupId và artifactId giống nhau nhưng yêu cầu hai version khác nhau. Công cụ build cần áp dụng quy tắc phân giải để xác định version dùng chung.
+Both paths lead to a module with the same `groupId` and `artifactId` coordinates, but they request two different versions. The build tool must apply resolution rules to determine the shared version.
 
-## 2. Nhận diện một module trong đồ thị phụ thuộc
+## 2. Identifying a module in the dependency graph
 
-Trong Maven, một artifact thường được xác định bằng:
+In Maven, an artifact is typically identified by:
 
-- **groupId:** nhóm hoặc tổ chức sở hữu artifact.
-- **artifactId:** tên artifact.
-- **version:** phiên bản.
-- **type/packaging:** loại artifact, chẳng hạn jar hoặc pom.
-- **classifier:** biến thể bổ sung nếu có.
+- **groupId:** the group or organization that owns the artifact.
+- **artifactId:** the artifact name.
+- **version:** the version.
+- **type/packaging:** the artifact type, such as `jar` or `pom`.
+- **classifier:** an additional variant qualifier, if any.
 
-Trong Gradle, một module bên ngoài thường được nhận diện bởi group, name và version. Khi phân tích xung đột, trước tiên cần xác định các đường dẫn có thực sự yêu cầu cùng một module hay không.
+In Gradle, an external module is typically identified by `group`, `name`, and `version`. When analyzing conflicts, first determine whether the paths actually request the same module.
 
-Hai thư viện có tên gần giống nhau chưa chắc là cùng module. Ví dụ:
+Two libraries with similar names are not necessarily the same module. For example:
 
     org.example:json-core
     org.example:json-adapter
 
-là hai artifact khác nhau. Ngược lại, các yêu cầu:
+are two different artifacts. Conversely, the requests:
 
     com.example:shared-utils:1.8
     com.example:shared-utils:2.0
 
-đều nhắm đến cùng module com.example:shared-utils nhưng khác version.
+both target the same module `com.example:shared-utils` at different versions.
 
-Nếu groupId hoặc artifactId khác nhau, quy tắc chọn version cho cùng một module không tự động áp dụng giữa chúng, dù hai thư viện có thể cung cấp chức năng tương tự hoặc cùng tên lớp Java.
+If `groupId` or `artifactId` differs, version selection rules for the same module do not automatically apply between them, even if the two libraries provide similar functionality or contain Java classes with the same names.
 
-## 3. Vì sao một thư viện có thể xuất hiện qua nhiều đường?
+## 3. Why can a library appear through multiple paths?
 
-Các thư viện được xây dựng theo tầng. Một thư viện công khai API của nó thường cần những thư viện khác để thực hiện công việc. Khi dự án sử dụng thư viện đó, các dependency được công bố có thể được kéo vào theo.
+Libraries are built in layers. A library exposing its API often relies on other libraries to perform its work. When a project uses that library, its published dependencies can be pulled in along with it.
 
-Một số nguyên nhân phổ biến:
+Common causes include:
 
-### Nhiều thư viện dùng chung một nền tảng
+### Multiple libraries share a common foundation
 
-Các thư viện logging, JSON, HTTP, annotation, collections hoặc utility thường được nhiều thành phần sử dụng. Mỗi thành phần có thể được phát triển ở thời điểm khác nhau và khai báo version khác nhau.
+Logging, JSON, HTTP, annotation, collections, or utility libraries are frequently used by many components. Each component may have been developed at a different time and declare a different version.
 
-### Thư viện được nâng cấp không đồng bộ
+### Libraries are upgraded out of sync
 
-Một thư viện A đã nâng dependency lên version mới, trong khi thư viện B chưa cập nhật và vẫn yêu cầu version cũ. Khi ứng dụng dùng cả A và B, đồ thị có thể chứa nhiều yêu cầu cho cùng module.
+Library A has upgraded a dependency to a newer version, while library B has not updated yet and still requests an older version. When an application uses both A and B, the graph can contain multiple requests for the same module.
 
-### Dependency bắc cầu nhiều tầng
+### Multi-level transitive dependencies
 
-Xung đột không nhất thiết nằm ngay dưới dependency trực tiếp. Một thư viện có thể xuất hiện ở tầng thứ ba hoặc thứ tư:
+Conflicts do not necessarily sit immediately beneath direct dependencies. A library may appear at the third or fourth level:
 
     application
        +----> client-a
@@ -97,17 +97,17 @@ Xung đột không nhất thiết nằm ngay dưới dependency trực tiếp. M
                   +----> transport
                              +----> shared-core:2.1
 
-Nếu chỉ đọc các dependency trực tiếp trong POM, ta sẽ không thấy shared-core được yêu cầu bởi những đường dẫn nào.
+If you read only direct dependencies in the POM, you will not see which paths request `shared-core`.
 
-### Dependency được khai báo từ nhiều module nội bộ
+### Dependencies declared by multiple internal modules
 
-Trong build nhiều module, module web và module batch có thể cùng phụ thuộc vào một thư viện nền tảng. Khi đóng gói ứng dụng tổng hợp, các đường phụ thuộc có thể gặp nhau và cần được phân giải theo quy tắc của công cụ build.
+In a multi-module build, a web module and a batch module may both depend on a foundational library. When packaging the combined application, dependency paths can converge and must be resolved according to the build tool's rules.
 
-## 4. Cách Maven chọn phiên bản: nearest definition
+## 4. How Maven selects a version: nearest definition
 
-Maven dùng quy tắc mediation để giải quyết trường hợp cùng artifact được yêu cầu với nhiều version. Quy tắc cơ bản là **nearest definition**: phiên bản được khai báo ở đường dẫn gần dependency gốc nhất thường được chọn.
+Maven uses dependency mediation to resolve cases where the same artifact is requested at multiple versions. The core rule is **nearest definition**: the version declared on the shortest path from the root project is generally chosen.
 
-Ví dụ:
+For example:
 
     application
        +----> client-a
@@ -117,19 +117,19 @@ Ví dụ:
                   +----> transport
                              +----> shared-core:2.1
 
-Nếu application không khai báo shared-core trực tiếp, đường qua client-a có độ sâu 2, còn đường qua client-b và transport có độ sâu 3. Theo quy tắc nearest definition, Maven chọn shared-core:1.6 vì nó xuất hiện ở độ sâu gần hơn.
+If `application` does not declare `shared-core` directly, the path through `client-a` has depth 2, while the path through `client-b` and `transport` has depth 3. Under the nearest definition rule, Maven chooses `shared-core:1.6` because it appears at a shallower depth.
 
-Điều này có thể gây bất ngờ: version số lớn hơn không nhất thiết được chọn. Maven ưu tiên khoảng cách trong đồ thị theo quy tắc mediation, không đơn giản chọn version mới nhất.
+This can be surprising: the higher version number is not necessarily chosen. Maven prioritizes graph distance under its mediation rules rather than simply picking the newest version.
 
-### Khi hai version ở cùng độ sâu
+### When two versions are at the same depth
 
-Nếu hai yêu cầu có cùng độ sâu, Maven chọn dependency được khai báo đầu tiên theo thứ tự trong POM khai báo ở cùng mức. Vì vậy, việc thay đổi thứ tự dependency có thể ảnh hưởng kết quả phân giải trong tình huống hòa về độ sâu.
+If two requests are at the same depth, Maven chooses the dependency declared first in declaration order within the POM at that level. Therefore, changing dependency order can alter the resolution outcome when depths are tied.
 
-Không nên dựa vào thứ tự khai báo để quản lý version lâu dài. Cách rõ ràng hơn là chỉ định version mong muốn bằng dependencyManagement hoặc khai báo dependency trực tiếp khi ứng dụng cần kiểm soát version đó.
+Do not rely on declaration order for long-term version management. A clearer approach is to specify the desired version with `dependencyManagement` or declare the dependency directly when the application needs to control that version.
 
-### Khai báo trực tiếp để điều khiển version
+### Declaring directly to control the version
 
-Nếu ứng dụng khai báo trực tiếp:
+If the application directly declares:
 
     <dependency>
         <groupId>com.example</groupId>
@@ -137,15 +137,15 @@ Nếu ứng dụng khai báo trực tiếp:
         <version>2.1</version>
     </dependency>
 
-thì dependency trực tiếp ở độ sâu 1 gần hơn các yêu cầu bắc cầu. Maven thường chọn version 2.1 cho shared-core trong đồ thị đó.
+then the direct dependency at depth 1 is closer than transitive requests. Maven will normally select version `2.1` for `shared-core` in that graph.
 
-Đây là cách điều khiển mediation, nhưng nó cũng có nghĩa ứng dụng chủ động chịu trách nhiệm về tính tương thích của version đã chọn với các thư viện phụ thuộc.
+This is a way to steer mediation, but it also means the application actively takes responsibility for the compatibility of the selected version with dependent libraries.
 
-## 5. Quản lý phiên bản bằng dependencyManagement
+## 5. Managing versions with dependencyManagement
 
-Maven cho phép quản lý version tập trung bằng phần **dependencyManagement**. Cấu hình này định nghĩa version và các thuộc tính dependency mà dự án muốn áp dụng khi dependency tương ứng được khai báo hoặc được kéo vào.
+Maven allows centralized version management via the **dependencyManagement** section. This configuration defines the versions and dependency attributes the project wants applied when the corresponding dependencies are declared or pulled in.
 
-Ví dụ:
+For example:
 
     <dependencyManagement>
         <dependencies>
@@ -157,18 +157,18 @@ Ví dụ:
         </dependencies>
     </dependencyManagement>
 
-Điểm quan trọng: dependencyManagement tự nó không thêm shared-core vào classpath. Nó cung cấp quy tắc quản lý cho dependency khi dependency đó được khai báo trực tiếp hoặc xuất hiện qua cây phụ thuộc.
+Important point: `dependencyManagement` by itself does not add `shared-core` to the classpath. It provides management rules for the dependency when that dependency is declared directly or appears through the dependency tree.
 
-Khi dependency bắc cầu có tọa độ phù hợp với mục được quản lý, Maven có thể áp dụng version được quản lý để kiểm soát version được phân giải. Cách này hữu ích khi nhiều module cần dùng cùng một version của thư viện nền tảng.
+When a transitive dependency has coordinates matching a managed entry, Maven can apply the managed version to control the resolved version. This is useful when multiple modules need to use the same version of a foundational library.
 
-### Khác biệt giữa dependencies và dependencyManagement
+### Difference between dependencies and dependencyManagement
 
-| Phần POM | Vai trò |
+| POM Section | Role |
 | --- | --- |
-| **dependencies** | Khai báo dependency mà project thực sự cần. |
-| **dependencyManagement** | Quản lý version và thuộc tính dependency, thường được kế thừa hoặc áp dụng cho dependency được khai báo ở nơi khác. |
+| **dependencies** | Declares dependencies that the project actually needs. |
+| **dependencyManagement** | Manages versions and dependency attributes, typically inherited or applied to dependencies declared elsewhere. |
 
-Ví dụ, POM cha có thể quản lý version:
+For example, a parent POM may manage the version:
 
     <dependencyManagement>
         <dependencies>
@@ -180,7 +180,7 @@ Ví dụ, POM cha có thể quản lý version:
         </dependencies>
     </dependencyManagement>
 
-POM của module con vẫn cần khai báo dependency nếu mã nguồn module đó sử dụng trực tiếp:
+A child module's POM still needs to declare the dependency if that module's source code uses it directly:
 
     <dependencies>
         <dependency>
@@ -189,13 +189,13 @@ POM của module con vẫn cần khai báo dependency nếu mã nguồn module �
         </dependency>
     </dependencies>
 
-Version có thể được lấy từ dependencyManagement được kế thừa.
+The version can be inherited from `dependencyManagement`.
 
-## 6. Dùng BOM để quản lý một nhóm version
+## 6. Using a BOM to manage a group of versions
 
-BOM (Bill of Materials) là một POM đóng vai trò tập hợp quy tắc quản lý version cho nhiều dependency liên quan. Dùng BOM giúp các module chia sẻ một bộ version đã được kiểm soát.
+A BOM (Bill of Materials) is a POM that acts as a collection of version management rules for multiple related dependencies. Using a BOM helps modules share a controlled set of versions.
 
-Ví dụ:
+For example:
 
     <dependencyManagement>
         <dependencies>
@@ -209,7 +209,7 @@ Ví dụ:
         </dependencies>
     </dependencyManagement>
 
-Sau khi import BOM, project có thể khai báo các dependency do BOM quản lý mà không cần lặp lại version:
+After importing the BOM, the project can declare dependencies managed by the BOM without repeating their versions:
 
     <dependencies>
         <dependency>
@@ -222,15 +222,15 @@ Sau khi import BOM, project có thể khai báo các dependency do BOM quản l�
         </dependency>
     </dependencies>
 
-BOM không tự thêm tất cả thư viện vào ứng dụng. Nó cung cấp version và metadata quản lý. Project vẫn khai báo những dependency thực sự cần sử dụng.
+A BOM does not automatically add every library to the application. It supplies versions and management metadata. The project still declares the dependencies it actually needs to use.
 
-Khi nhiều module cùng import một BOM tương thích, việc nâng phiên bản nền tảng có thể được thực hiện tập trung, giúp giảm tình trạng mỗi module chọn một version khác nhau.
+When multiple modules import a compatible BOM, upgrading the platform version can be done centrally, reducing the chance of each module picking a different version.
 
-## 7. Exclusion: loại bỏ dependency trên một đường dẫn
+## 7. Exclusion: removing a dependency on a path
 
-Đôi khi một thư viện kéo vào một dependency không cần thiết hoặc gây xung đột. Maven hỗ trợ **exclusions** để loại một dependency bắc cầu khỏi một dependency cụ thể.
+Sometimes a library pulls in an unnecessary or conflicting dependency. Maven supports **exclusions** to remove a transitive dependency from a specific dependency.
 
-Ví dụ:
+For example:
 
     <dependency>
         <groupId>com.example</groupId>
@@ -244,9 +244,9 @@ Ví dụ:
         </exclusions>
     </dependency>
 
-Exclusion được áp dụng trên đường đi qua reporting-client. Nếu shared-core vẫn được kéo vào qua http-adapter, dependency đó vẫn có thể xuất hiện trong cây.
+The exclusion applies to the path through `reporting-client`. If `shared-core` is still pulled in through `http-adapter`, that dependency can still appear in the tree.
 
-Sau khi loại bỏ, nếu ứng dụng cần shared-core, hãy khai báo version tương thích một cách rõ ràng:
+After excluding it, if the application needs `shared-core`, explicitly declare a compatible version:
 
     <dependencies>
         <dependency>
@@ -256,42 +256,42 @@ Sau khi loại bỏ, nếu ứng dụng cần shared-core, hãy khai báo versio
         </dependency>
     </dependencies>
 
-Không nên dùng exclusion chỉ để làm cây phụ thuộc ngắn hơn. Trước khi loại dependency, cần xác nhận thư viện cha có thể hoạt động mà không cần dependency đó, hoặc dependency được thay thế bằng một version tương thích khác. Exclusion sai có thể gây lỗi NoClassDefFoundError hoặc NoSuchMethodError lúc chạy.
+Do not use exclusions solely to shorten the dependency tree. Before removing a dependency, verify that the parent library can function without it, or that the dependency is replaced by another compatible version. Incorrect exclusions can cause `NoClassDefFoundError` or `NoSuchMethodError` at runtime.
 
-## 8. Dependency scope ảnh hưởng đến classpath
+## 8. Dependency scope affects the classpath
 
-Một dependency có thể được chọn về version nhưng vẫn không xuất hiện trên mọi classpath. Maven scope xác định dependency được dùng ở những giai đoạn nào và có được truyền tiếp hay không.
+A dependency may have its version selected yet still not appear on every classpath. Maven scope determines which phases a dependency is used in and whether it is propagated transitively.
 
-Một số scope phổ biến:
+Common scopes include:
 
-| Scope | Biên dịch mã nguồn chính | Chạy ứng dụng | Kiểm thử | Truyền tiếp |
+| Scope | Main source compilation | Running the application | Testing | Transitive propagation |
 | --- | --- | --- | --- | --- |
-| **compile** | Có | Có | Có | Có |
-| **provided** | Có | Thường do môi trường cung cấp | Có | Không truyền như compile thông thường |
-| **runtime** | Không dùng cho biên dịch mã chính | Có | Có | Có |
-| **test** | Không | Không | Có | Không truyền |
+| **compile** | Yes | Yes | Yes | Yes |
+| **provided** | Yes | Usually provided by environment | Yes | Not propagated like regular compile |
+| **runtime** | Not used for main compilation | Yes | Yes | Yes |
+| **test** | No | No | Yes | Not propagated |
 
-Ví dụ, một thư viện logging có thể được kéo vào qua dependency runtime. Nếu chỉ kiểm tra compile classpath, bạn có thể không thấy nó dù nó có mặt trong runtime dependency graph.
+For example, a logging library might be pulled in via a `runtime` dependency. If you inspect only the compile classpath, you may not see it even though it is present in the runtime dependency graph.
 
-Khi điều tra xung đột, cần xem cả version được chọn và scope của dependency. Hai đường phụ thuộc có thể khác scope; công cụ build áp dụng quy tắc kết hợp scope riêng. Không nên kết luận rằng một thư viện không được dùng chỉ vì nó không có mặt trên compile classpath.
+When investigating conflicts, examine both the selected version and the dependency scope. Two dependency paths may have different scopes; build tools apply specific scope combination rules. Do not conclude that a library is unused simply because it is absent from the compile classpath.
 
-## 9. Xem cây phụ thuộc Maven
+## 9. Viewing the Maven dependency tree
 
-Lệnh quan trọng để điều tra dependency bắc cầu là:
+The essential command for investigating transitive dependencies is:
 
     mvn dependency:tree
 
-Lệnh hiển thị cấu trúc dependency theo từng đường dẫn. Khi cần tập trung vào một thư viện:
+This command displays the dependency structure along each path. When focusing on a specific library:
 
     mvn dependency:tree -Dincludes=com.example:shared-core
 
-Có thể yêu cầu Maven hiển thị thêm thông tin:
+You can ask Maven to display additional details:
 
     mvn dependency:tree -Dverbose
 
-Tùy phiên bản Maven Dependency Plugin, chế độ verbose có thể cho thấy các node bị loại do conflict và giải thích vì sao một version không được chọn.
+Depending on the Maven Dependency Plugin version, verbose mode can reveal nodes omitted due to conflict and explain why a version was not selected.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
     application
     +- reporting-client:2.1.0
@@ -299,64 +299,64 @@ Ví dụ rút gọn:
     - http-adapter:1.4.0
        - shared-core:2.0
 
-Khi xem kết quả, hãy chú ý:
+When reading the output, note:
 
-- Đường dẫn nào kéo thư viện vào.
-- Version nào được yêu cầu ở mỗi đường.
-- Version nào được chọn.
-- Node nào bị loại do conflict.
-- Scope của từng dependency.
-- Có dependency nào bị loại do exclusion hoặc profile không.
+- Which path pulls the library in.
+- Which version is requested on each path.
+- Which version is selected.
+- Which nodes are omitted due to conflict.
+- The scope of each dependency.
+- Whether any dependencies are omitted due to exclusions or profiles.
 
-Có thể lưu kết quả ra tệp để so sánh giữa các lần build:
+You can save the output to a file to compare across builds:
 
     mvn dependency:tree -DoutputFile=dependency-tree.txt
 
-Đây là cách hữu ích để xem một nâng cấp thư viện làm thay đổi cây phụ thuộc như thế nào.
+This is a useful way to see how a library upgrade changes the dependency tree.
 
-## 10. Phân giải xung đột trong Gradle
+## 10. Conflict resolution in Gradle
 
-Gradle cũng tạo đồ thị dependency và có cơ chế giải quyết nhiều version của cùng một module. Theo hành vi mặc định, Gradle thường chọn version cao nhất trong các version được yêu cầu cho cùng module, có xét đến version constraint, rule và metadata cấu hình.
+Gradle also builds a dependency graph and has mechanisms to resolve multiple versions of the same module. By default behavior, Gradle typically picks the highest version among the requested versions for the same module, taking version constraints, rules, and configured metadata into account.
 
-Ví dụ, ứng dụng có hai dependency:
+For example, an application has two dependencies:
 
     dependencies {
         implementation 'com.example:shared-core:1.8'
         implementation 'com.example:http-adapter:2.0'
     }
 
-Giả sử http-adapter kéo shared-core:2.1 vào. Gradle mặc định có thể chọn shared-core:2.1 khi giải quyết module đó.
+Suppose `http-adapter` pulls in `shared-core:2.1`. By default, Gradle can select `shared-core:2.1` when resolving that module.
 
-Điều này khác với quy tắc nearest definition của Maven. Không nên áp dụng suy luận Maven cho một build Gradle hoặc ngược lại. Cần xem quy tắc của công cụ đang sử dụng.
+This differs from Maven's nearest definition rule. Do not apply Maven reasoning to a Gradle build or vice versa. Check the rules of the tool in use.
 
-### Xem dependency tree trong Gradle
+### Viewing the dependency tree in Gradle
 
-Gradle cung cấp task dependencies:
+Gradle provides the `dependencies` task:
 
     ./gradlew dependencies
 
-Để xem một configuration cụ thể:
+To inspect a specific configuration:
 
     ./gradlew dependencies --configuration runtimeClasspath
 
-Để giải thích vì sao một module được chọn:
+To explain why a module was selected:
 
     ./gradlew dependencyInsight --dependency shared-core --configuration runtimeClasspath
 
-Trên Windows, thay ./gradlew bằng gradlew.bat.
+On Windows, replace `./gradlew` with `gradlew.bat`.
 
-Task dependencyInsight thường hiển thị version được yêu cầu, version được chọn và nguyên nhân như conflict resolution, constraint hoặc rule. Đây là công cụ hữu ích khi một thư viện xuất hiện qua nhiều đường.
+The `dependencyInsight` task typically displays requested versions, the selected version, and reasons such as conflict resolution, constraints, or rules. It is a useful tool when a library appears through multiple paths.
 
-### Ép version và version constraint
+### Forcing versions and version constraints
 
-Gradle có nhiều cơ chế để định hướng phiên bản:
+Gradle has multiple mechanisms to guide versions:
 
-- **constraints:** thêm yêu cầu hoặc giới hạn version cho module.
-- **platform/BOM:** đồng bộ các version thuộc một nền tảng.
-- **strictly:** giới hạn version được phép theo constraint nghiêm ngặt.
-- **resolutionStrategy:** tùy chỉnh cách giải quyết dependency trong những trường hợp đặc biệt.
+- **constraints:** add version requirements or limits for a module.
+- **platform/BOM:** align versions belonging to a platform.
+- **strictly:** strictly restrict allowed versions under a constraint.
+- **resolutionStrategy:** customize dependency resolution in special cases.
 
-Ví dụ dùng platform:
+Example using a platform:
 
     dependencies {
         implementation platform('com.example:platform-bom:5.2.0')
@@ -364,40 +364,40 @@ Ví dụ dùng platform:
         implementation 'com.example:http-client'
     }
 
-Platform đưa các dependency constraints từ BOM vào quá trình giải quyết. Các module được BOM quản lý có thể được đồng bộ về một bộ version tương thích.
+The platform introduces dependency constraints from the BOM into the resolution process. Modules managed by the BOM can be aligned to a compatible set of versions.
 
-Không nên dùng force một version chỉ để làm mất thông báo conflict. Version bị ép có thể không tương thích với một thư viện yêu cầu API khác. Hãy xác nhận compatibility và kiểm thử trước khi áp dụng.
+Do not force a version merely to silence a conflict notice. A forced version may be incompatible with a library expecting a different API. Confirm compatibility and run tests before applying it.
 
-## 11. Chọn version không đồng nghĩa với bảo đảm tương thích
+## 11. Selecting a version does not guarantee compatibility
 
-Quy tắc mediation chỉ xác định version được đưa vào classpath. Nó không chứng minh rằng version đó tương thích với mọi thư viện phụ thuộc.
+Mediation rules only determine which version is placed on the classpath. They do not prove that the version is compatible with every dependent library.
 
-Ví dụ, reporting-client được biên dịch với shared-core:1.x và gọi phương thức:
+For example, `reporting-client` was compiled against `shared-core:1.x` and calls the method:
 
     sharedCore.legacyFormat()
 
-Ứng dụng chọn shared-core:2.x, nhưng phiên bản mới đã xóa phương thức đó. Build có thể vẫn biên dịch nếu mã nguồn ứng dụng không trực tiếp gọi phương thức bị xóa. Khi chạy reporting-client, JVM có thể phát sinh:
+The application selects `shared-core:2.x`, yet the newer version removed that method. The build may still compile if the application's source code does not directly call the removed method. When `reporting-client` executes, the JVM can throw:
 
     java.lang.NoSuchMethodError
 
-Các lỗi liên quan đến không tương thích có thể gồm:
+Incompatibility-related errors can include:
 
-- **NoSuchMethodError:** phương thức mà bytecode cần không tồn tại trong lớp được nạp.
-- **NoClassDefFoundError:** lớp cần thiết không có trên runtime classpath hoặc không thể nạp.
-- **AbstractMethodError:** triển khai không cung cấp phương thức trừu tượng mà mã đang gọi yêu cầu.
-- **ClassCastException:** các kiểu runtime không tương thích với phép ép kiểu.
+- **NoSuchMethodError:** a method required by bytecode does not exist in the loaded class.
+- **NoClassDefFoundError:** a needed class is absent from the runtime classpath or cannot be loaded.
+- **AbstractMethodError:** an implementation does not provide an abstract method required by the calling code.
+- **ClassCastException:** runtime types are incompatible with a type cast.
 
-Vì vậy, sau khi thay version được chọn, cần chạy các kiểm thử phù hợp, đặc biệt là integration test hoặc kiểm thử đường đi sử dụng thư viện bị ảnh hưởng.
+Therefore, after changing the selected version, run appropriate tests, especially integration tests or tests exercising code paths that use the affected library.
 
-## 12. Ngăn nhiều version ngoài ý muốn
+## 12. Preventing unintended multiple versions
 
-Một cây phụ thuộc có thể hợp lệ về mặt phân giải nhưng vẫn chứa những version không mong muốn. Dự án nên có chính sách phát hiện và ngăn xung đột quan trọng.
+A dependency tree can be valid from a resolution standpoint yet still contain unwanted versions. Projects should have a policy to detect and prevent critical conflicts.
 
 ### Maven Enforcer Plugin
 
-Maven Enforcer Plugin có rule **dependencyConvergence** để phát hiện trường hợp cùng dependency được yêu cầu với các version khác nhau trong cây.
+The Maven Enforcer Plugin has a **dependencyConvergence** rule to detect cases where the same dependency is requested at different versions in the tree.
 
-Ví dụ:
+For example:
 
     <build>
         <plugins>
@@ -422,35 +422,35 @@ Ví dụ:
         </plugins>
     </build>
 
-Khi rule được kích hoạt trong lifecycle, build có thể thất bại nếu phát hiện version không hội tụ theo quy tắc. Nhóm cần quyết định có nên cho phép một số trường hợp ngoại lệ và cách xử lý chúng.
+When the rule is enabled in the lifecycle, the build can fail if non-convergent versions are detected under the rule. The team must decide whether to permit certain exceptions and how to handle them.
 
-### Gradle kiểm tra xung đột
+### Gradle conflict checking
 
-Gradle thường giải quyết conflict bằng cách chọn version theo quy tắc mặc định. Nếu muốn build thất bại khi có xung đột thay vì tự chọn, có thể cấu hình:
+Gradle normally resolves conflicts by selecting a version under default rules. If you want the build to fail when a conflict occurs instead of automatically picking a version, you can configure:
 
     configurations.configureEach {
         resolutionStrategy.failOnVersionConflict()
     }
 
-Thiết lập này có thể hữu ích trong dự án muốn yêu cầu version nhất quán và buộc người phát triển xử lý xung đột rõ ràng. Cần đánh giá phạm vi áp dụng vì một số hệ sinh thái dependency được thiết kế để Gradle chọn version cao hơn theo quy tắc mặc định.
+This setting can be useful in projects that want strict version consistency and want developers to handle conflicts explicitly. Evaluate its scope carefully because some dependency ecosystems are designed expecting Gradle to pick the higher version under default rules.
 
-## 13. Quy trình xử lý khi một thư viện xuất hiện qua nhiều đường
+## 13. Workflow when a library appears through multiple paths
 
-Khi phát hiện cùng module được yêu cầu ở nhiều version, có thể xử lý theo trình tự:
+When you detect the same module requested at multiple versions, you can proceed in sequence:
 
-1. **Xác định module:** so sánh groupId/artifactId hoặc group/name để chắc chắn các node là cùng một module.
-2. **Xem toàn bộ đường dẫn:** dùng dependency:tree hoặc dependencyInsight để biết thư viện đến từ những dependency nào.
-3. **Ghi nhận version được yêu cầu:** không chỉ ghi version cuối cùng được chọn.
-4. **Hiểu quy tắc công cụ:** Maven dùng nearest definition; Gradle mặc định thường chọn version cao nhất, có xét constraints và rules.
-5. **Kiểm tra compatibility:** xem release note, API thay đổi và yêu cầu version của các thư viện phụ thuộc.
-6. **Chọn cách quản lý:** dùng dependencyManagement/BOM, platform/constraints hoặc khai báo version trực tiếp khi phù hợp.
-7. **Chỉ exclusion khi cần:** loại đường phụ thuộc không mong muốn và bảo đảm dependency cần thiết vẫn được cung cấp.
-8. **Kiểm thử:** chạy compile, unit test và integration test liên quan đến thư viện được thay version.
-9. **Giữ chính sách lâu dài:** thêm rule kiểm tra convergence hoặc quy trình review dependency nếu xung đột thường xuyên tái diễn.
+1. **Identify the module:** compare `groupId`/`artifactId` or `group`/`name` to be sure the nodes represent the same module.
+2. **Inspect all paths:** use `dependency:tree` or `dependencyInsight` to see which dependencies pull the library in.
+3. **Record requested versions:** do not record only the final selected version.
+4. **Understand tool rules:** Maven uses nearest definition; Gradle defaults to selecting the highest version while considering constraints and rules.
+5. **Check compatibility:** review release notes, API changes, and version requirements of dependent libraries.
+6. **Choose management approach:** use `dependencyManagement`/BOM, platform/constraints, or direct version declaration when appropriate.
+7. **Exclude only when needed:** remove unwanted dependency paths and ensure required dependencies remain provided.
+8. **Test:** run compile, unit tests, and integration tests related to the library whose version changed.
+9. **Maintain long-term policy:** add convergence checks or a dependency review process if conflicts recur frequently.
 
-## 14. Ví dụ tổng hợp: điều tra shared-core
+## 14. Combined example: investigating shared-core
 
-Giả sử ứng dụng có dependency tree:
+Suppose the application has the following dependency tree:
 
     application
     +- com.example:reporting-client:2.1.0
@@ -458,9 +458,9 @@ Giả sử ứng dụng có dependency tree:
     - com.example:http-adapter:1.4.0
        - com.example:shared-core:2.0
 
-Với Maven, nếu hai đường có cùng độ sâu, thứ tự khai báo dependency có thể quyết định version được chọn. Nếu một đường ngắn hơn, nearest definition sẽ ưu tiên version trên đường gần hơn.
+With Maven, if both paths have equal depth, dependency declaration order can determine the selected version. If one path is shorter, nearest definition prioritizes the version on the closer path.
 
-Nhóm quyết định dùng shared-core:2.0. Có thể khai báo version trực tiếp hoặc quản lý bằng dependencyManagement:
+The team decides to use `shared-core:2.0`. This version can be declared directly or managed via `dependencyManagement`:
 
     <dependencyManagement>
         <dependencies>
@@ -472,41 +472,41 @@ Nhóm quyết định dùng shared-core:2.0. Có thể khai báo version trực 
         </dependencies>
     </dependencyManagement>
 
-Sau khi cập nhật, chạy:
+After updating, run:
 
     mvn dependency:tree -Dincludes=com.example:shared-core
     mvn clean verify
 
-Kiểm tra cây cho thấy version nào thực sự được phân giải và verify thực hiện các bước kiểm tra đã cấu hình. Nếu reporting-client không tương thích với 2.0, cần nâng reporting-client lên version tương thích hoặc chọn một version shared-core mà cả hai thư viện hỗ trợ. Chỉ ép 2.0 không tự sửa được sự không tương thích API.
+Checking the tree shows which version actually resolved, and `verify` executes configured verification steps. If `reporting-client` is incompatible with `2.0`, upgrade `reporting-client` to a compatible version or choose a `shared-core` version supported by both libraries. Simply forcing `2.0` does not fix an API incompatibility.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-### Nghĩ rằng Maven luôn chọn version cao nhất
+### Assuming Maven always selects the highest version
 
-Maven dùng nearest definition, không phải quy tắc chọn số version cao nhất. Hãy xem độ sâu đường dẫn và dependency tree.
+Maven uses nearest definition, not a highest-version-number rule. Inspect path depth and the dependency tree.
 
-### Nghĩ rằng Gradle và Maven phân giải giống nhau
+### Assuming Gradle and Maven resolve identically
 
-Hai công cụ có quy tắc mặc định khác nhau. Hãy dùng đúng công cụ kiểm tra và đọc lý do version được chọn.
+The two tools have different default rules. Use the right inspection tool and read the version selection reasons.
 
-### Chỉ xem dependency trực tiếp
+### Inspecting only direct dependencies
 
-Xung đột thường nằm sâu trong dependency bắc cầu. Dùng cây phụ thuộc hoặc dependencyInsight để tìm đường dẫn đầy đủ.
+Conflicts often lie deep inside transitive dependencies. Use the dependency tree or `dependencyInsight` to find full paths.
 
-### Thêm exclusion mà không thay thế dependency cần thiết
+### Adding an exclusion without replacing a needed dependency
 
-Loại một node khỏi một đường có thể làm mất lớp cần thiết ở runtime. Kiểm tra mọi đường còn lại và khai báo dependency thay thế nếu ứng dụng cần nó.
+Removing a node from one path can cause missing classes at runtime. Check all remaining paths and declare a replacement dependency if the application needs it.
 
-### Ép version mà không kiểm tra API
+### Forcing a version without checking APIs
 
-Một version duy nhất không đồng nghĩa với tương thích. Kiểm tra release note và chạy test sau khi thay đổi.
+A single version does not equal compatibility. Check release notes and run tests after making changes.
 
-### Nhầm dependencyManagement với dependencies
+### Confusing dependencyManagement with dependencies
 
-dependencyManagement chỉ quản lý version và thuộc tính; nó không tự thêm thư viện vào project.
+`dependencyManagement` only manages versions and attributes; it does not automatically add libraries to the project.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Khi một thư viện xuất hiện qua nhiều đường phụ thuộc, đồ thị build chứa nhiều yêu cầu cho cùng một module. Maven và Gradle áp dụng quy tắc phân giải để xác định version được dùng, nhưng quy tắc mặc định của hai công cụ khác nhau. Maven ưu tiên nearest definition; Gradle mặc định thường chọn version cao nhất trong các yêu cầu, có xét version constraints và rules.
+When a library appears through multiple dependency paths, the build graph contains multiple requests for the same module. Maven and Gradle apply resolution rules to determine the version used, but the two tools' default rules differ. Maven prioritizes nearest definition; Gradle defaults to selecting the highest version among requests, accounting for version constraints and rules.
 
-Dependency tree và dependencyInsight giúp tìm nguồn của từng yêu cầu. dependencyManagement, BOM, platform và constraints giúp quản lý version nhất quán; exclusions giúp loại bỏ một đường phụ thuộc cụ thể khi có lý do rõ ràng. Sau khi giải quyết xung đột, cần kiểm tra tương thích API và chạy kiểm thử phù hợp, vì việc chọn được một version không tự chứng minh rằng mọi thư viện đều hoạt động đúng với version đó.
+Dependency tree and `dependencyInsight` help trace the source of each request. `dependencyManagement`, BOMs, platforms, and constraints help manage versions consistently; exclusions remove a specific dependency path when there is a clear reason. After resolving a conflict, check API compatibility and run relevant tests, because successfully selecting a single version does not by itself prove that every library works properly with that version.

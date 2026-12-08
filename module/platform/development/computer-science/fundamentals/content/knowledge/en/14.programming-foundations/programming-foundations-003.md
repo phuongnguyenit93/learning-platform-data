@@ -1,78 +1,78 @@
-# Rẽ nhánh, điều kiện kết hợp và cách tránh logic khó theo dõi
+# Branching, Compound Conditions, and Avoiding Hard-to-Follow Logic
 
-Một nền tảng học tập cần quyết định có cho phép người học đăng ký khóa học hay không. Người học phải đăng nhập, tài khoản không bị khóa, khóa học còn mở, đã hoàn tất các bài tiên quyết và vẫn còn chỗ. Nếu viết mọi yêu cầu vào một biểu thức `if` dài, chương trình có thể chạy được nhưng khó trả lời: **điều kiện nào không thỏa, điều kiện nào được kiểm tra trước, và có trường hợp nào vô tình được phép đăng ký không?**
+A learning platform needs to decide whether to allow a learner to enroll in a course. The learner must be logged in, the account must not be locked, the course must be open, prerequisite lessons must be completed, and seats must still be available. If all requirements are stuffed into a single long `if` expression, the program might run, yet it becomes hard to answer: **which condition failed, which condition is checked first, and is there any case accidentally allowed to enroll?**
 
-Rẽ nhánh (*branching*) giúp chương trình thực hiện những hành động khác nhau tùy theo trạng thái và dữ liệu. Nhưng rẽ nhánh đúng không chỉ là đặt `if`, `elif` và `else` đúng cú pháp. Ta phải chuyển yêu cầu thành **mệnh đề logic**, xét **mọi tổ hợp đầu vào quan trọng**, quản lý **thứ tự đánh giá** và tổ chức mã để người khác kiểm chứng được điều kiện nào dẫn đến kết quả nào.
+*Branching* lets a program take different actions depending on state and data. Yet branching correctly is not merely placing `if`, `elif`, and `else` with valid syntax. We must translate requirements into **logical propositions**, consider **all important input combinations**, manage **evaluation order**, and organize code so others can verify which conditions lead to which outcomes.
 
-Bài học thuộc chương **Nền tảng lập trình** của nền tảng khoa học máy tính. Các ví dụ chủ yếu dùng **Python 3** để tập trung vào tư duy, nhưng nguyên tắc áp dụng rộng cho Java, JavaScript, C#, SQL và các ngôn ngữ khác nếu lưu ý sự khác biệt về toán tử, kiểu dữ liệu và cách đánh giá biểu thức.
+This lesson belongs to the **Programming Foundations** chapter of the computer science fundamentals platform. Examples primarily use **Python 3** to focus on reasoning, though the principles apply broadly to Java, JavaScript, C#, SQL, and other languages once differences in operators, data types, and expression evaluation are accounted for.
 
-Sau bài học, bạn có thể giải thích và áp dụng các kỹ thuật:
+After this lesson, you will be able to explain and apply these techniques:
 
-1. Chuyển quy tắc nghiệp vụ thành biểu thức Boolean đúng.
-2. Phân biệt các nhánh độc lập, loại trừ nhau và thứ tự ưu tiên.
-3. Dùng `and`, `or`, `not`, dấu ngoặc và đánh giá ngắn mạch một cách an toàn.
-4. Giảm độ sâu lồng nhau bằng **guard clause**, tên điều kiện có nghĩa và bảng quyết định.
-5. Kiểm thử trường hợp biên, các tổ hợp điều kiện và chính sách từ chối.
-6. Phân biệt logic trong chương trình với những ràng buộc thực tế của dữ liệu, cơ sở dữ liệu và hệ thống đồng thời.
+1. Translate business rules into accurate Boolean expressions.
+2. Distinguish independent branches, mutually exclusive branches, and priority order.
+3. Safely use `and`, `or`, `not`, parentheses, and short-circuit evaluation.
+4. Reduce nesting depth using **guard clauses**, meaningful condition names, and decision tables.
+5. Test boundary cases, condition combinations, and rejection policies.
+6. Distinguish in-program logic from real-world constraints of data, databases, and concurrent systems.
 
-## 1. Rẽ nhánh điều khiển luồng thực thi như thế nào?
+## 1. How Does Branching Control Execution Flow?
 
-Chương trình không nhất thiết chạy mọi câu lệnh theo một đường thẳng. Một **câu lệnh điều kiện** quyết định thực thi hoặc bỏ qua một nhánh tùy theo kết quả đánh giá điều kiện.
+A program does not necessarily execute every statement in a straight line. A **conditional statement** decides whether to execute or skip a branch based on the evaluation result of a condition.
 
 ~~~python
 completed_lessons = 8
 
 if completed_lessons >= 5:
-    print("Đủ điều kiện nhận chứng nhận")
+    print("Eligible for certificate")
 else:
-    print("Chưa đủ điều kiện")
+    print("Not eligible yet")
 ~~~
 
-Với dữ liệu mẫu, chương trình in thông báo đủ điều kiện. Khi `completed_lessons = 4`, nhánh `else` được thực thi.
+With the sample data, the program prints the eligible message. When `completed_lessons = 4`, the `else` branch executes.
 
-Sơ đồ đơn giản:
+Simple diagram:
 
 ~~~text
              [completed_lessons >= 5?]
                         |
               +---------+---------+
               |                   |
-             Đúng                Sai
+             True               False
               |                   |
-       [Đủ điều kiện]     [Chưa đủ điều kiện]
+         [Eligible]        [Not eligible]
               |                   |
               +---------+---------+
                         |
-                     Tiếp tục
+                    Continue
 ~~~
 
-### 1.1. Điều kiện phải được định nghĩa từ đặc tả
+### 1.1. Conditions Must Be Defined from the Specification
 
-Tại sao là **5** bài học? Điều kiện dùng `>=` hay `>`? Có tính những bài đang học dở không? Đây là câu hỏi **đặc tả bài toán**, không phải câu hỏi cú pháp.
+Why **5** lessons? Should the condition use `>=` or `>`? Are partially completed lessons counted? These are **problem-specification** questions, not syntax questions.
 
-Nếu yêu cầu là “hoàn thành **ít nhất** 5 bài”, phép so sánh đúng là:
+If the requirement is "complete **at least** 5 lessons," the correct comparison is:
 
 \[
 completed\_lessons\ge5.
 \]
 
-Nếu dùng `> 5`, người đã hoàn thành đúng 5 bài sẽ bị từ chối. Một ký tự khác nhau trong toán tử có thể làm sai cả quy tắc nghiệp vụ.
+If `> 5` is used, someone who has completed exactly 5 lessons will be rejected. A single character difference in an operator can break the entire business rule.
 
-### 1.2. Điều kiện không nhất thiết chỉ là phép so sánh số
+### 1.2. Conditions Do Not Have to Be Numeric Comparisons
 
-Điều kiện có thể dựa vào:
+Conditions can be based on:
 
-- Giá trị Boolean: `is_active`.
-- Quan hệ so sánh: `score >= 80`.
-- Tính thuộc tập: `role in allowed_roles`.
-- Sự tồn tại của dữ liệu: `lesson is not None`.
-- Kết quả gọi hàm kiểm tra: `has_completed_prerequisites(user, course)`.
+- Boolean values: `is_active`.
+- Relational comparisons: `score >= 80`.
+- Set membership: `role in allowed_roles`.
+- Data presence: `lesson is not None`.
+- Results of predicate function calls: `has_completed_prerequisites(user, course)`.
 
-Điểm chung là điều kiện phải được diễn giải thành **đúng hoặc sai** theo quy tắc của ngôn ngữ. Đừng đồng nhất “biểu thức có thể dùng trong `if`” với “biểu thức đã được thiết kế đúng về mặt nghiệp vụ”.
+What they have in common is that the condition must evaluate to **true or false** under the language's rules. Do not equate "an expression usable in an `if`" with "an expression designed accurately for business logic."
 
-## 2. `if`, `elif`, `else` và các nhánh độc lập
+## 2. `if`, `elif`, `else`, and Independent Branches
 
-Trong Python, chuỗi:
+In Python, the chain:
 
 ~~~python
 if condition_a:
@@ -83,15 +83,15 @@ else:
     action_default()
 ~~~
 
-có nghĩa:
+means:
 
-1. Kiểm tra `condition_a`. Nếu đúng, chạy `action_a()` và **không kiểm tra** `condition_b` của cùng chuỗi.
-2. Nếu A sai, kiểm tra B. Nếu B đúng, chạy `action_b()`.
-3. Nếu tất cả điều kiện trước đều sai, chạy nhánh `else`.
+1. Check `condition_a`. If true, run `action_a()` and **do not check** `condition_b` in the same chain.
+2. If A is false, check B. If B is true, run `action_b()`.
+3. If all prior conditions are false, run the `else` branch.
 
-**Tối đa một nhánh** trong một chuỗi `if/elif/else` được chọn. Điều đó khác với **nhiều câu lệnh `if` độc lập**.
+**At most one branch** in an `if/elif/else` chain is chosen. This differs from **multiple independent `if` statements**.
 
-### 2.1. Hai điều kiện độc lập có thể cùng đúng
+### 2.1. Two Independent Conditions Can Both Be True
 
 ~~~python
 is_student = True
@@ -108,41 +108,41 @@ if has_discount_code:
 assert benefits == ["student", "coupon"]
 ~~~
 
-Hai `if` riêng biệt đều có thể chạy. Nếu thay `if` thứ hai bằng `elif`, điều kiện mã giảm giá sẽ bị **bỏ qua khi `is_student` đã đúng**.
+Both separate `if` statements can run. If you replace the second `if` with `elif`, the discount-code check will be **skipped whenever `is_student` is already true**.
 
-Vì vậy:
+Therefore:
 
-- Dùng **các `if` độc lập** khi nhiều quy tắc có thể được áp dụng cùng lúc.
-- Dùng **`if/elif/else`** khi cần chọn **một nhánh trong số nhiều lựa chọn theo thứ tự ưu tiên**.
+- Use **independent `if` statements** when multiple rules can apply at the same time.
+- Use **`if/elif/else`** when you need to choose **one branch out of several options by priority order**.
 
-Nếu các hành động có tác động cộng dồn (giảm giá, cấp huy hiệu, ghi log), còn phải xác định **chúng có được kết hợp hay không**. Việc chuyển `if` sang `elif` không chỉ là thay đổi cách trình bày; nó có thể làm thay đổi kết quả.
+If actions have cumulative effects (discounts, awarding badges, logging), you must also determine **whether they are allowed to combine**. Changing `if` to `elif` is not just formatting; it can change the result.
 
-### 2.2. `else` là phần còn lại, không phải một điều kiện mới
+### 2.2. `else` Is the Remainder, Not a New Condition
 
 ~~~python
 if score >= 80:
-    level = "Giỏi"
+    level = "Excellent"
 elif score >= 50:
-    level = "Đạt"
+    level = "Pass"
 else:
-    level = "Chưa đạt"
+    level = "Fail"
 ~~~
 
-Nhánh `else` có nghĩa “**không thỏa bất kỳ điều kiện nào ở trên**”. Trong phạm vi `score` là điểm số hợp lệ, trường hợp đó tương ứng `score < 50`.
+The `else` branch means "**none of the above conditions held**." Within the domain of valid scores, that corresponds to `score < 50`.
 
-Nếu đầu vào có thể là `None` hoặc chuỗi không chuyển được sang số, phép so sánh có thể **ném lỗi trước khi tới `else`**. `else` không tự xử lý mọi dữ liệu không hợp lệ.
+If input can be `None` or a string not convertible to a number, the comparison may **raise an error before reaching `else`**. `else` does not automatically handle all invalid data.
 
-## 3. Đại số Boolean: nền tảng để kết hợp điều kiện
+## 3. Boolean Algebra: The Foundation for Combining Conditions
 
-Một **mệnh đề Boolean** có hai giá trị logic: **True** và **False**. Các phép toán cơ bản:
+A **Boolean proposition** has two logical values: **True** and **False**. The basic operations:
 
-- \(A\land B\): “A **và** B”, đúng khi cả hai đúng.
-- \(A\lor B\): “A **hoặc** B”, đúng khi ít nhất một trong hai đúng.
-- \(\neg A\): “**không** A”, đảo giá trị đúng/sai.
+- \(A\land B\): "A **and** B", true when both are true.
+- \(A\lor B\): "A **or** B", true when at least one of the two is true.
+- \(\neg A\): "**not** A", flips true/false.
 
-Trong Python, chúng thường được viết bằng `and`, `or` và `not`.
+In Python, they are typically written using `and`, `or`, and `not`.
 
-### 3.1. Bảng chân trị
+### 3.1. Truth Table
 
 | A | B | `A and B` | `A or B` | `not A` |
 | --- | --- | --- | --- | --- |
@@ -151,31 +151,31 @@ Trong Python, chúng thường được viết bằng `and`, `or` và `not`.
 | True | False | False | True | False |
 | True | True | True | True | False |
 
-Điểm cần nhớ:
+Key points to remember:
 
-**AND** yêu cầu **cả hai** điều kiện.
-
-\[
-\text{được đăng ký}=
-\text{đã đăng nhập}\land\text{còn chỗ}.
-\]
-
-**OR** chỉ yêu cầu **ít nhất một** điều kiện.
+**AND** requires **both** conditions.
 
 \[
-\text{được xem tài liệu}=
-\text{đã mua}\lor\text{được cấp quyền miễn phí}.
+\text{enrolled}=
+\text{logged in}\land\text{seats available}.
 \]
 
-**NOT** phủ định một điều kiện.
+**OR** requires **at least one** condition.
 
 \[
-\text{bị khóa}=\neg\text{đang hoạt động}.
+\text{can view material}=
+\text{purchased}\lor\text{granted free access}.
 \]
 
-Với điều kiện nghiệp vụ, cần kiểm tra xem từ “hoặc” trong ngôn ngữ tự nhiên có thật sự là **OR bao hàm** (cả A và B cùng đúng vẫn chấp nhận) hay muốn **đúng một trong hai** (*exclusive OR*, XOR).
+**NOT** negates a condition.
 
-### 3.2. “Hoặc” bao hàm và XOR
+\[
+\text{locked}=\neg\text{active}.
+\]
+
+For business conditions, check whether the word "or" in natural language truly means **inclusive OR** (both A and B true is still accepted) or **exactly one of the two** (*exclusive OR*, XOR).
+
+### 3.2. Inclusive "Or" and XOR
 
 ~~~python
 has_email = True
@@ -188,40 +188,40 @@ assert either_contact is True
 assert exactly_one_contact is False
 ~~~
 
-Ví dụ “người dùng cung cấp email **hoặc** số điện thoại” cần làm rõ:
+For example, "the user provides an email **or** a phone number" requires clarification:
 
-- **Ít nhất một phương thức:** `email_present or phone_present`.
-- **Đúng một phương thức:** `email_present != phone_present` khi cả hai là Boolean thực sự.
+- **At least one method:** `email_present or phone_present`.
+- **Exactly one method:** `email_present != phone_present` when both are true Booleans.
 
-Không thể suy ra ý nghĩa XOR chỉ từ chữ “hoặc” trong một mô tả chưa được xác nhận.
+You cannot infer XOR meaning solely from the word "or" in an unconfirmed description.
 
-### 3.3. Phép kéo theo trong yêu cầu nghiệp vụ
+### 3.3. Implication in Business Requirements
 
-Quy tắc “nếu tài khoản là giáo viên thì phải xác minh danh tính” có dạng:
+The rule "if the account is a teacher, then identity must be verified" has the form:
 
 \[
 is\_teacher\Rightarrow is\_verified.
 \]
 
-Mệnh đề này tương đương:
+This proposition is equivalent to:
 
 \[
 \neg is\_teacher\lor is\_verified.
 \]
 
-Điều đó **không** có nghĩa “chỉ giáo viên mới được xác minh”. Người không phải giáo viên có thể đã được xác minh; khi đó quy tắc vẫn đúng.
+It **does not** mean "only teachers may be verified." A non-teacher may also be verified; the rule still holds.
 
-Phân biệt **điều kiện cần**, **điều kiện đủ** và **hai chiều tương đương** giúp tránh viết những nhánh chặn sai người dùng.
+Distinguishing **necessary condition**, **sufficient condition**, and **biconditional equivalence** helps avoid writing branches that block the wrong users.
 
-## 4. Thứ tự ưu tiên toán tử và dấu ngoặc
+## 4. Operator Precedence and Parentheses
 
-Trong Python, khi chỉ xét ba phép logic này, thứ tự ưu tiên từ cao xuống thấp là:
+In Python, considering only these three logical operators, precedence from highest to lowest is:
 
 1. `not`.
 2. `and`.
 3. `or`.
 
-Ví dụ:
+Example:
 
 ~~~python
 is_teacher = False
@@ -235,7 +235,7 @@ assert a is False  # False or (True and False)
 assert b is False  # (False or True) and False
 ~~~
 
-Ví dụ trên tình cờ cho cùng kết quả; để thấy khác biệt, đổi `is_teacher=True`:
+The example above happens to give the same result; to see the difference, change `is_teacher=True`:
 
 ~~~python
 is_teacher = True
@@ -249,7 +249,7 @@ assert a is True
 assert b is False
 ~~~
 
-Hai biểu thức có **ngữ nghĩa khác nhau**:
+The two expressions have **different semantics**:
 
 \[
 A\lor(B\land C)
@@ -257,25 +257,25 @@ A\lor(B\land C)
 (A\lor B)\land C
 \]
 
-trong tổng quát.
+in general.
 
-### 4.1. Đặt ngoặc để thể hiện ý nghĩa, không chỉ để làm đúng cú pháp
+### 4.1. Place Parentheses to Express Meaning, Not Just Valid Syntax
 
-Nếu quy tắc là “giáo viên **hoặc** quản trị viên, **và** khóa học phải đang mở”, hãy viết:
+If the rule is "teacher **or** administrator, **and** the course must be open," write:
 
 ~~~python
 can_access = (is_teacher or is_admin) and course_is_open
 ~~~
 
-Nếu quy tắc là “giáo viên luôn được quyền truy cập; quản trị viên chỉ được vào khi khóa học mở”, biểu thức là:
+If the rule is "teachers always have access; administrators only get in when the course is open," the expression is:
 
 ~~~python
 can_access = is_teacher or (is_admin and course_is_open)
 ~~~
 
-Trước khi thêm dấu ngoặc, cần xác định **quy tắc thực tế**. Dấu ngoặc không thể sửa một yêu cầu nghiệp vụ chưa rõ.
+Before adding parentheses, determine **the actual rule**. Parentheses cannot fix an unclear business requirement.
 
-### 4.2. Một số toán tử so sánh
+### 4.2. Some Comparison Operators
 
 ~~~python
 score = 75
@@ -285,31 +285,31 @@ assert score >= 50 and score < 80
 assert not (score < 50 or score >= 80)
 ~~~
 
-Python cho phép **so sánh nối chuỗi** như `0 <= score <= 100`. Đây không phải phép so từng phần rồi so `True` với 100. Nó là một cách diễn đạt hai điều kiện liên tiếp, với ngữ nghĩa đánh giá riêng của so sánh nối chuỗi.
+Python allows **chained comparisons** like `0 <= score <= 100`. This is not pairwise comparison followed by comparing `True` to 100. It is a way of expressing two consecutive conditions with the specific evaluation semantics of chained comparisons.
 
-Không nên sao chép cú pháp nối chuỗi sang ngôn ngữ khác mà chưa kiểm tra: không phải ngôn ngữ nào cũng hỗ trợ hoặc hiểu như Python.
+Do not copy chained comparison syntax into another language without checking: not every language supports it or interprets it like Python.
 
-### 4.3. So sánh không đồng nghĩa với phép gán
+### 4.3. Comparison Is Not Assignment
 
-Trong Python:
+In Python:
 
-- `x = 5`: gán giá trị cho biến.
-- `x == 5`: kiểm tra bằng nhau.
-- `x != 5`: kiểm tra khác nhau.
-- `x is None`: kiểm tra danh tính với đối tượng đơn nhất `None`.
+- `x = 5`: assigns a value to a variable.
+- `x == 5`: tests equality.
+- `x != 5`: tests inequality.
+- `x is None`: checks identity with the singleton `None`.
 
-Nhầm phép gán và phép so sánh là lỗi cổ điển trong nhiều ngôn ngữ. Một số ngôn ngữ cho phép phép gán trong biểu thức điều kiện, nên kiểm tra kiểu, cảnh báo compiler và review mã rất quan trọng.
+Confusing assignment and comparison is a classic bug across many languages. Some languages allow assignment inside conditional expressions, making type checks, compiler warnings, and code reviews essential.
 
-## 5. Đánh giá ngắn mạch: `and` và `or` không luôn tính cả hai vế
+## 5. Short-Circuit Evaluation: `and` and `or` Do Not Always Evaluate Both Sides
 
-Python đánh giá các toán hạng của `and` và `or` theo thứ tự từ trái sang phải và **dừng khi đã xác định được kết quả theo tính đúng/sai**:
+Python evaluates the operands of `and` and `or` left-to-right and **stops as soon as the truth outcome is determined**:
 
-- Với `A and B`: nếu A sai, B **không được đánh giá**.
-- Với `A or B`: nếu A đúng, B **không được đánh giá**.
+- For `A and B`: if A is false, B **is not evaluated**.
+- For `A or B`: if A is true, B **is not evaluated**.
 
-Đó là **short-circuit evaluation** (đánh giá ngắn mạch).
+This is **short-circuit evaluation**.
 
-### 5.1. Dùng short-circuit để kiểm tra an toàn
+### 5.1. Using Short-Circuiting for Safe Checks
 
 ~~~python
 def first_item_or_none(values):
@@ -323,15 +323,15 @@ assert first_item_or_none([]) is None
 assert first_item_or_none([7, 8]) == 7
 ~~~
 
-Điều kiện `len(values) > 0` chỉ được đánh giá khi `values is not None` đúng. Đảo thứ tự có thể gây lỗi:
+The condition `len(values) > 0` is only evaluated when `values is not None` holds. Reversing the order can fail:
 
 ~~~python
-# Có thể ném TypeError nếu values là None:
+# May raise TypeError if values is None:
 # if len(values) > 0 and values is not None:
 #     ...
 ~~~
 
-Một cách tổ chức an toàn khác là dùng guard clause:
+Another safe way to structure this is with guard clauses:
 
 ~~~python
 def first_item_or_none(values):
@@ -342,31 +342,31 @@ def first_item_or_none(values):
     return values[0]
 ~~~
 
-### 5.2. Đánh giá ngắn mạch và chi phí
+### 5.2. Short-Circuit Evaluation and Cost
 
-Giả sử `is_cached(key)` rẻ, còn `fetch_remote(key)` cần gọi dịch vụ mạng. Điều kiện:
+Suppose `is_cached(key)` is cheap while `fetch_remote(key)` requires a network service call. The condition:
 
 ~~~python
 if is_cached(key) or fetch_remote(key):
     ...
 ~~~
 
-có thể tránh gọi mạng khi dữ liệu cache đủ để cho giá trị đúng theo logic **đã định nghĩa**. Nhưng biểu thức này thường là dấu hiệu cần rà soát: `fetch_remote` có thể trả dữ liệu chứ không trả Boolean, có thể gây lỗi, và **cache hit** không nhất thiết nghĩa là được phép bỏ mọi bước kiểm tra khác.
+can avoid a network call when cached data suffices to produce True under the **defined logic**. Yet such expressions are often a sign to review: `fetch_remote` might return data rather than a Boolean, might raise errors, and a **cache hit** does not necessarily mean all other checks can be skipped.
 
-Đừng tối ưu thứ tự điều kiện mà vô tình thay đổi **quy tắc bảo mật, dữ liệu hoặc tác động phụ**.
+Do not optimize condition order in a way that accidentally changes **security rules, data rules, or side effects**.
 
-### 5.3. Python `and` và `or` trả về toán hạng, không luôn trả bool
+### 5.3. Python `and` and `or` Return Operands, Not Always `bool`
 
 ~~~python
-value = "" or "Mặc định"
-assert value == "Mặc định"
+value = "" or "Default"
+assert value == "Default"
 
 result = 0 and 123
 assert result == 0
 assert type(result) is int
 ~~~
 
-Trong Python, `A or B` trả toán hạng có tính chân trị (*truthiness*) đầu tiên là đúng, hoặc toán hạng cuối; `A and B` trả toán hạng đầu tiên có tính chân trị sai, hoặc toán hạng cuối. Vì vậy:
+In Python, `A or B` returns the first operand with true *truthiness*, or the last operand; `A and B` returns the first operand with false truthiness, or the last operand. Therefore:
 
 ~~~python
 requested_limit = 0
@@ -374,7 +374,7 @@ limit = requested_limit or 100
 assert limit == 100
 ~~~
 
-Đoạn trên **làm mất giá trị 0 hợp lệ** nếu 0 có nghĩa “không trả kết quả”. Khi muốn dùng mặc định **chỉ khi thiếu giá trị**:
+The code above **loses the valid value 0** if 0 means "return no results." When you want a default **only when the value is missing**:
 
 ~~~python
 requested_limit = 0
@@ -382,7 +382,7 @@ limit = 100 if requested_limit is None else requested_limit
 assert limit == 0
 ~~~
 
-### 5.4. Đừng dựa vào tác dụng phụ bị ngắn mạch bỏ qua
+### 5.4. Do Not Rely on Side Effects That Short-Circuiting Skips
 
 ~~~python
 calls = []
@@ -397,45 +397,45 @@ if True or record_second():
 assert calls == []
 ~~~
 
-Nếu chương trình cần ghi log, đo lường hoặc thay đổi dữ liệu, không nên giấu thao tác đó ở vế phải của một biểu thức Boolean mà **không chắc nó sẽ được thực hiện**.
+If the program needs to log, measure, or modify data, do not hide that operation on the right-hand side of a Boolean expression where **you cannot be sure it will execute**.
 
-Tốt hơn: tách **kiểm tra điều kiện** khỏi **hành động có tác dụng phụ**, trừ khi ngắn mạch chính là hợp đồng được thiết kế và kiểm thử.
+Better: separate **checking conditions** from **actions with side effects**, unless short-circuiting itself is the designed and tested contract.
 
-## 6. Giá trị Boolean thực sự và truthiness
+## 6. True Booleans and Truthiness
 
-Python cho phép nhiều giá trị không phải `bool` xuất hiện trong câu lệnh `if`:
+Python allows many non-`bool` values to appear in `if` statements:
 
-| Giá trị | Kết quả khi dùng làm điều kiện |
+| Value | Result when used as a condition |
 | --- | --- |
-| `False` | Sai |
-| `None` | Sai |
-| `0`, `0.0` | Sai |
-| `""` | Sai |
-| `[]`, `{}`, `set()` | Sai |
-| Số khác 0 | Đúng |
-| Chuỗi không rỗng | Đúng |
-| Danh sách/tập hợp không rỗng | Đúng |
+| `False` | False |
+| `None` | False |
+| `0`, `0.0` | False |
+| `""` | False |
+| `[]`, `{}`, `set()` | False |
+| Non-zero numbers | True |
+| Non-empty strings | True |
+| Non-empty lists/collections | True |
 
-Điều này được gọi là **truthiness**. Nó rất tiện khi kiểm tra dữ liệu rỗng, nhưng có thể làm mất những **khác biệt nghiệp vụ**.
+This is called **truthiness**. It is convenient for checking empty data, yet can erase **business distinctions**.
 
-### 6.1. “Thiếu”, “rỗng” và “không” có thể khác nhau
+### 6.1. "Missing", "Empty", and "Zero" Can Differ
 
-Giả sử API có trường `comment`:
+Suppose an API has a `comment` field:
 
-- Không truyền trường: không đổi ghi chú hiện tại.
-- Truyền `""`: xóa nội dung ghi chú.
-- Truyền một chuỗi khác: cập nhật ghi chú.
+- Field omitted: keep current comment unchanged.
+- `""` passed: clear the comment contents.
+- Another string passed: update the comment.
 
-Nếu viết:
+If written as:
 
 ~~~python
 if payload.get("comment"):
     update_comment(payload["comment"])
 ~~~
 
-thì chuỗi rỗng sẽ bị bỏ qua, khiến thao tác **xóa ghi chú không bao giờ diễn ra**.
+the empty string is ignored, so **clearing the comment never happens**.
 
-Một cách xử lý rõ ràng:
+A clear approach:
 
 ~~~python
 MISSING = object()
@@ -452,89 +452,89 @@ def requested_comment_update(payload: dict):
 
 assert requested_comment_update({})[0] == "NO_CHANGE"
 assert requested_comment_update({"comment": ""}) == ("UPDATE", "")
-assert requested_comment_update({"comment": "Mới"}) == ("UPDATE", "Mới")
+assert requested_comment_update({"comment": "New"}) == ("UPDATE", "New")
 ~~~
 
-Khi dữ liệu phân biệt **thiếu**, **null**, **rỗng** và **giá trị cụ thể**, cần mô hình hóa từng trạng thái thay vì gộp tất cả dưới `if not value`.
+When data distinguishes **missing**, **null**, **empty**, and **specific values**, model each state explicitly instead of collapsing everything under `if not value`.
 
-### 6.2. Kiểu tường minh cho quy tắc quan trọng
+### 6.2. Explicit Types for Important Rules
 
-Nếu một trường “đã xác minh” bắt buộc là Boolean, đừng giả định chuỗi `"false"` có nghĩa là False:
+If a "verified" field must be a Boolean, do not assume the string `"false"` means False:
 
 ~~~python
 assert bool("false") is True
 assert bool("") is False
 ~~~
 
-Chuỗi không rỗng có truthiness đúng. Với dữ liệu JSON, form hay biến môi trường, phải **parse và kiểm tra kiểu** theo hợp đồng trước khi dùng trong nhánh điều kiện. Python type hints không tự động biến dữ liệu bên ngoài thành đúng kiểu.
+Non-empty strings have true truthiness. For JSON, form data, or environment variables, **parse and type-check** according to the contract before using them in conditional branches. Python type hints do not automatically coerce external data into the right type.
 
-## 7. Các nhánh chồng lấn và thứ tự ưu tiên
+## 7. Overlapping Branches and Priority Order
 
-Xét việc phân loại điểm:
+Consider grading classification:
 
 ~~~python
 def classify_wrong(score: int) -> str:
     if score >= 50:
-        return "Đạt"
+        return "Pass"
     elif score >= 80:
-        return "Giỏi"
-    return "Chưa đạt"
+        return "Excellent"
+    return "Fail"
 ~~~
 
-Nhánh `score >= 80` **không bao giờ được chọn**: mọi điểm từ 80 trở lên đều đã thỏa `score >= 50` và quay về ở nhánh đầu.
+The branch `score >= 80` **is never chosen**: every score of 80 or above already satisfies `score >= 50` and returns in the first branch.
 
-Sửa lại:
+Fixed:
 
 ~~~python
 def classify_score(score: int) -> str:
     if not 0 <= score <= 100:
-        raise ValueError("Điểm phải thuộc [0, 100]")
+        raise ValueError("Score must be in [0, 100]")
     if score >= 80:
-        return "Giỏi"
+        return "Excellent"
     elif score >= 50:
-        return "Đạt"
-    return "Chưa đạt"
+        return "Pass"
+    return "Fail"
 
 
-assert classify_score(100) == "Giỏi"
-assert classify_score(80) == "Giỏi"
-assert classify_score(79) == "Đạt"
-assert classify_score(50) == "Đạt"
-assert classify_score(49) == "Chưa đạt"
+assert classify_score(100) == "Excellent"
+assert classify_score(80) == "Excellent"
+assert classify_score(79) == "Pass"
+assert classify_score(50) == "Pass"
+assert classify_score(49) == "Fail"
 ~~~
 
-### 7.1. Thứ tự là một phần của đặc tả
+### 7.1. Order Is Part of the Specification
 
-Chuỗi nhánh có thể mô tả một **ưu tiên**:
+A chain of branches can express a **priority**:
 
-1. Từ chối dữ liệu không hợp lệ.
-2. Xử lý trường hợp đặc biệt nghiêm trọng.
-3. Xử lý các trường hợp ưu tiên thấp hơn.
-4. Có nhánh mặc định.
+1. Reject invalid data.
+2. Handle high-severity special cases.
+3. Handle lower-priority cases.
+4. Provide a default branch.
 
-Đổi thứ tự có thể đổi kết quả khi **nhiều điều kiện cùng đúng**. Nếu không chủ ý ưu tiên, nên thiết kế các điều kiện **loại trừ lẫn nhau** hoặc tách những thao tác độc lập thành các `if` riêng.
+Changing the order can change the result when **multiple conditions hold simultaneously**. If priority is not intentional, design conditions to be **mutually exclusive** or separate independent actions into distinct `if` statements.
 
-### 7.2. Khoảng giá trị: hiểu rõ đầu mút
+### 7.2. Value Intervals: Know Your Endpoints
 
-Đối với điểm số nguyên trong \([0,100]\):
+For integer scores in \([0,100]\):
 
-| Khoảng | Kết quả |
+| Interval | Result |
 | --- | --- |
-| \(80\le score\le100\) | Giỏi |
-| \(50\le score<80\) | Đạt |
-| \(0\le score<50\) | Chưa đạt |
+| \(80\le score\le100\) | Excellent |
+| \(50\le score<80\) | Pass |
+| \(0\le score<50\) | Fail |
 
-Viết rành mạch các khoảng giúp tránh:
+Writing intervals explicitly avoids:
 
-- **Khe hở:** điểm nào đó không thuộc nhánh nào.
-- **Chồng lấn ngoài ý muốn:** một điểm thỏa nhiều nhánh nhưng thứ tự che giấu.
-- **Sai biên:** điểm đúng bằng 50 hoặc 80 bị xử lý sai.
+- **Gaps:** some score falls into no branch.
+- **Unintended overlap:** a score satisfies multiple branches while ordering hides it.
+- **Boundary errors:** exact scores of 50 or 80 get handled wrongly.
 
-Nếu điểm là số thực, cần định nghĩa xử lý **NaN**, vô hạn hoặc giá trị làm tròn. Trong Python, so sánh lớn/nhỏ với NaN có thể đều cho kết quả False, khiến một chuỗi nhánh rơi xuống `else` một cách khó nhận ra.
+If scores are floating-point numbers, define handling for **NaN**, infinity, or rounding. In Python, greater-than/less-than comparisons with NaN can all evaluate to False, causing a branch chain to fall through to `else` unnoticed.
 
-## 8. Logic lồng sâu và guard clause
+## 8. Deeply Nested Logic and Guard Clauses
 
-Một biểu hiện mã khó theo dõi là **mũi tên lồng nhau** (*arrow code*): mỗi quy tắc lại mở thêm một mức thụt lề.
+One symptom of hard-to-follow code is **arrow code**: each rule opens another level of indentation.
 
 ~~~python
 def may_start_course_nested(user, course):
@@ -548,9 +548,9 @@ def may_start_course_nested(user, course):
     return False
 ~~~
 
-Mã này có thể đáp ứng một số điều kiện, nhưng để biết “tại sao bị từ chối” phải lần qua nhiều cấp. Nó cũng chưa xét điều kiện tiên quyết hoặc đã đăng ký nếu nghiệp vụ yêu cầu.
+This code may satisfy certain conditions, yet to see "why it was rejected" you have to trace through many levels. It also does not yet check prerequisites or existing enrollment if business rules require them.
 
-**Guard clause** (nhánh chặn sớm) xử lý từng điều kiện không thỏa rồi **kết thúc đường đi hiện tại**:
+A **guard clause** handles each unsatisfied condition and **exits the current path**:
 
 ~~~python
 def may_start_course(user, course):
@@ -569,11 +569,11 @@ def may_start_course(user, course):
     return True
 ~~~
 
-Các nhánh gần như **phẳng**, dễ đọc từng điều kiện và dễ bổ sung lý do từ chối.
+The branches become nearly **flat**, making each condition easy to read and rejection reasons easy to add.
 
-### 8.1. Guard clause không phải “luôn return càng sớm càng tốt”
+### 8.1. Guard Clauses Do Not Mean "Always Return as Early as Possible"
 
-Nhiều điểm `return` phù hợp nếu mỗi điểm có ý nghĩa rõ và không cần chung bước dọn dẹp. Nhưng với tài nguyên cần giải phóng, giao dịch hoặc thao tác phải chạy chắc chắn, cần dùng cơ chế như `try/finally`, context manager hoặc transaction thay vì để nhánh sớm bỏ qua công việc bắt buộc.
+Multiple `return` points work well when each point has a clear meaning and no shared cleanup is needed. However, for resources that must be released, transactions, or operations that must run reliably, use mechanisms such as `try/finally`, context managers, or transactions instead of letting early exits skip mandatory work.
 
 ~~~python
 def load_lines(path):
@@ -585,17 +585,17 @@ def load_lines(path):
     return [line.strip() for line in lines]
 ~~~
 
-Context manager xử lý việc đóng tệp theo hợp đồng, kể cả khi có ngoại lệ trong khối. **Cấu trúc dễ đọc** phải đi cùng **quản lý tài nguyên đúng**, không chỉ ít thụt lề.
+The context manager handles closing the file by contract, even if an exception occurs inside the block. **Readable structure** must go together with **proper resource management**, not just shallow indentation.
 
-### 8.2. Khi vẫn nên giữ một nhánh lồng?
+### 8.2. When Should You Keep a Nested Branch?
 
-Nếu hai điều kiện cùng tạo một **ngữ cảnh**, ví dụ “chỉ khi xác thực thành công mới thực hiện nhiều thao tác phụ thuộc quyền”, việc đặt các thao tác trong một khối có thể làm ý nghĩa rõ hơn.
+If two conditions together establish a **context**—for example, "only when authentication succeeds do we perform multiple permission-dependent actions"—placing those actions in one block can make the meaning clearer.
 
-Mục tiêu không phải **xóa sạch mọi `if` lồng nhau**, mà là giảm những mức lồng khiến người đọc phải nhớ quá nhiều điều kiện cùng lúc.
+The goal is not **erasing every nested `if`**, but reducing nesting levels that force readers to keep too many conditions in mind at once.
 
-## 9. Đặt tên điều kiện để chương trình diễn đạt quy tắc
+## 9. Naming Conditions So Programs Express Rules
 
-So sánh hai cách:
+Compare two styles:
 
 ~~~python
 if (user is not None and user.active and
@@ -605,7 +605,7 @@ if (user is not None and user.active and
     ...
 ~~~
 
-và:
+and:
 
 ~~~python
 authenticated = user is not None and user.active
@@ -621,11 +621,11 @@ if prerequisites_met and account_allowed:
     ...
 ~~~
 
-Phiên bản đặt tên giúp bộc lộ các khái niệm, nhưng đoạn minh họa trên có một chi tiết quan trọng: `user.active` chưa chắc đồng nghĩa **đã xác thực**. Tên `authenticated` chỉ đúng nếu đó là **quy tắc hệ thống đã định nghĩa**. Nếu không, tên đẹp vẫn có thể che giấu một kiểm tra sai.
+The named version reveals the concepts, yet this illustration contains an important detail: `user.active` does not necessarily mean **authenticated**. The name `authenticated` is only accurate if that is the **defined system rule**. Otherwise, a nice name can disguise a wrong check.
 
-### 9.1. Tên điều kiện nên trả lời câu hỏi nghiệp vụ
+### 9.1. Condition Names Should Answer Business Questions
 
-Ưu tiên:
+Prefer:
 
 - `is_authenticated`.
 - `has_active_subscription`.
@@ -633,19 +633,19 @@ Phiên bản đặt tên giúp bộc lộ các khái niệm, nhưng đoạn minh
 - `can_view_private_material`.
 - `course_has_capacity`.
 
-Hạn chế các tên như:
+Avoid names like:
 
 - `flag1`, `check2`, `ok`.
 - `is_not_unavailable`.
-- `status_valid_flag` nếu không nói rõ “valid” theo tiêu chí nào.
+- `status_valid_flag` if it does not specify what "valid" means.
 
-Tên có nghĩa làm mã giống một **bản dịch có thể kiểm tra của yêu cầu**.
+Meaningful names make code read like a **testable translation of the requirements**.
 
-### 9.2. Tách điều kiện dài thành hàm nhỏ
+### 9.2. Extracting Long Conditions into Small Functions
 
 ~~~python
 def has_required_lessons(completed_ids, required_ids):
-    """Mọi bài tiên quyết đều đã hoàn thành."""
+    """All prerequisite lessons have been completed."""
     return set(required_ids).issubset(completed_ids)
 
 
@@ -654,49 +654,49 @@ required = {"L01", "L03"}
 assert has_required_lessons(completed, required)
 ~~~
 
-Hàm có tên rõ giúp tái sử dụng logic và kiểm thử độc lập. Nhưng **không nên trích xuất mỗi phép so sánh đơn giản thành một hàm** khiến mã nhảy qua nhiều tệp chỉ để hiểu một điều kiện.
+Well-named functions support logic reuse and independent testing. However, **do not extract every simple comparison into a function** that forces readers to jump across multiple files just to understand one condition.
 
-### 9.3. Điều kiện thuần (pure predicate) dễ suy luận
+### 9.3. Pure Predicates Are Easy to Reason About
 
-Một **predicate** nên ưu tiên nhận dữ liệu và trả kết quả mà **không tự cập nhật dữ liệu hoặc gọi dịch vụ không cần thiết**.
+A **predicate** should prefer taking data and returning a result **without mutating data or making unnecessary service calls**.
 
 ~~~python
 def is_passing(score: int) -> bool:
     return score >= 50
 ~~~
 
-Với cùng đầu vào, hàm này trả cùng kết quả, dễ kiểm thử và dùng trong biểu thức kết hợp.
+With the same input, this function returns the same result, is easy to test, and composes cleanly in combined expressions.
 
-Ngược lại, một hàm tên `has_capacity()` mà đồng thời **giảm số chỗ còn lại** sẽ làm điều kiện thay đổi trạng thái và trở nên nguy hiểm nếu được gọi hai lần. Tách **kiểm tra** khỏi **thao tác cập nhật** là mặc định tốt, nhưng khi cần bảo đảm nguyên tử trong hệ thống đồng thời, thao tác cập nhật phải kết hợp kiểm tra tại nơi lưu trữ có thẩm quyền.
+Conversely, a function named `has_capacity()` that simultaneously **decrements remaining seats** causes the condition to mutate state and becomes dangerous if called twice. Separating **checking** from **updating** is a good default, though when atomicity is required in concurrent systems, the update operation must combine the check at the authoritative data store.
 
-## 10. Bảng quyết định: nhìn đủ tổ hợp thay vì đọc một biểu thức dài
+## 10. Decision Tables: Seeing All Combinations Instead of Reading One Long Expression
 
-Khi có nhiều điều kiện, **decision table** (bảng quyết định) mô tả kết quả cho những tình huống có ý nghĩa.
+When multiple conditions exist, a **decision table** describes the outcome for meaningful scenarios.
 
-Ví dụ hệ thống cho đăng ký khóa học khi:
+For example, a system allows course enrollment when:
 
-- Người dùng đã đăng nhập.
-- Tài khoản không bị khóa.
-- Khóa học đang mở.
-- Đã hoàn thành bài tiên quyết.
-- Còn chỗ.
+- The user is logged in.
+- The account is not locked.
+- The course is open.
+- Prerequisites are completed.
+- Seats are available.
 
-Một bảng **ưu tiên kiểm tra** có thể như sau:
+A **priority-ordered** table might look like:
 
-| Thứ tự | Đăng nhập | Bị khóa | Khóa mở | Đạt tiên quyết | Còn chỗ | Kết quả |
+| Order | Logged in | Locked | Course open | Prereq met | Seats | Outcome |
 | ---: | --- | --- | --- | --- | --- | --- |
-| 1 | Không | * | * | * | * | `UNAUTHENTICATED` |
-| 2 | Có | Có | * | * | * | `ACCOUNT_LOCKED` |
-| 3 | Có | Không | Không | * | * | `COURSE_CLOSED` |
-| 4 | Có | Không | Có | Không | * | `PREREQUISITES_MISSING` |
-| 5 | Có | Không | Có | Có | Không | `COURSE_FULL` |
-| 6 | Có | Không | Có | Có | Có | `ALLOWED` |
+| 1 | No | * | * | * | * | `UNAUTHENTICATED` |
+| 2 | Yes | Yes | * | * | * | `ACCOUNT_LOCKED` |
+| 3 | Yes | No | No | * | * | `COURSE_CLOSED` |
+| 4 | Yes | No | Yes | No | * | `PREREQUISITES_MISSING` |
+| 5 | Yes | No | Yes | Yes | No | `COURSE_FULL` |
+| 6 | Yes | No | Yes | Yes | Yes | `ALLOWED` |
 
-Ký hiệu `*` nghĩa là **giá trị không cần xét cho hàng đó** vì một quy tắc có ưu tiên cao hơn đã quyết định kết quả.
+The `*` symbol means **the value does not matter for that row** because a higher-priority rule already decided the outcome.
 
-Đây là **bảng theo thứ tự ưu tiên**, không phải bảng chân trị liệt kê đủ \(2^5=32\) tổ hợp. Bảng đã nén các trường hợp bằng quy tắc **first match wins** (hàng khớp đầu tiên quyết định).
+This is a **priority-ordered table**, not a truth table enumerating all \(2^5=32\) combinations. The table compresses cases using the **first match wins** rule.
 
-### 10.1. Một triển khai thuần để tính quyết định
+### 10.1. A Pure Implementation to Compute the Decision
 
 ~~~python
 from dataclasses import dataclass
@@ -745,35 +745,35 @@ locked = EnrollmentFacts(True, True, False, False, False)
 assert decide_enrollment(locked) is EnrollmentDecision.ACCOUNT_LOCKED
 ~~~
 
-Mã trên trả một **kết quả quyết định có tên rõ ràng**. Các nhánh được sắp đúng thứ tự bảng; trường hợp người dùng bị khóa và khóa học cũng đóng sẽ trả `ACCOUNT_LOCKED` trước theo ưu tiên đã định.
+This code returns a **clearly named decision result**. The branches follow the table's exact order; when a user is locked and the course is also closed, it returns `ACCOUNT_LOCKED` first according to the defined priority.
 
-### 10.2. Vì sao dùng `Enum` thay vì chuỗi tùy tiện?
+### 10.2. Why Use `Enum` Instead of Arbitrary Strings?
 
-Nếu một nơi trả `"COURSE_FULL"`, nơi khác kiểm tra `"FULL"`, mã dễ phát sinh lỗi đánh máy khó phát hiện. Một tập kết quả được định nghĩa tập trung giúp kiểm tra những trạng thái hợp lệ và hỗ trợ kiểm thử.
+If one place returns `"COURSE_FULL"` and another checks `"FULL"`, code easily suffers from hard-to-spot typos. A centrally defined set of outcomes helps validate legal states and supports testing.
 
-Tuy nhiên, kiểu liệt kê cũng cần **quy tắc tương thích** khi dữ liệu được lưu hoặc truyền qua API. Khi thêm một lý do từ chối mới, ứng dụng khách cũ có thể chưa biết cách hiển thị nó.
+However, enum types also need **compatibility rules** when data is persisted or sent over APIs. When adding a new rejection reason, older client apps might not yet know how to display it.
 
-### 10.3. Quy tắc ưu tiên phải được xác nhận
+### 10.3. Priority Rules Must Be Confirmed
 
-Không có quy luật phổ quát rằng “tài khoản bị khóa” phải được báo trước “khóa học đóng”. Sản phẩm có thể quyết định **không tiết lộ sự tồn tại của khóa học** cho người chưa xác thực; hoặc cần một mã lỗi chung để không làm lộ thông tin.
+There is no universal law saying "account locked" must be reported before "course closed." A product might decide **not to reveal the existence of a course** to unauthenticated users, or require a generic error code to avoid leaking information.
 
-**Bảng quyết định phản ánh chính sách đã chọn**. Nó không tự quyết định chính sách thay người thiết kế.
+**Decision tables reflect the chosen policy.** They do not decide policy on behalf of the designer.
 
-## 11. Tránh tổ hợp điều kiện bùng nổ
+## 11. Avoiding Combinatorial Condition Explosion
 
-Với \(k\) điều kiện Boolean độc lập, có:
+With \(k\) independent Boolean conditions, there are:
 
 \[
 2^k
 \]
 
-tổ hợp giá trị. Mười điều kiện đã tạo tối đa **1.024 tổ hợp**; hai mươi điều kiện tạo hơn một triệu.
+value combinations. Ten conditions already create up to **1,024 combinations**; twenty conditions create over a million.
 
-Không thể mặc định mỗi tổ hợp đều hợp lệ hoặc đều cần một hành động riêng. Một số tổ hợp là **trạng thái không thể có** theo bất biến hệ thống, số khác cho cùng kết quả.
+You cannot assume every combination is valid or requires a distinct action. Some combinations are **impossible states** under system invariants, while others lead to the same outcome.
 
-### 11.1. Nhóm điều kiện theo ý nghĩa
+### 11.1. Grouping Conditions by Meaning
 
-Thay vì một chuỗi 15 điều kiện:
+Instead of one chain of 15 conditions:
 
 ~~~text
 is_logged_in
@@ -784,7 +784,7 @@ and course_open
 and ...
 ~~~
 
-có thể chia thành các nhóm:
+you can split them into groups:
 
 ~~~text
 access_allowed
@@ -798,34 +798,34 @@ enrollment_allowed
       AND duplicate_enrollment_absent
 ~~~
 
-Mỗi nhóm cần một **hợp đồng rõ và kiểm thử riêng**. Không nên sử dụng nhóm mang tên chung chung như `all_ok` mà không biết nó bảo đảm điều gì.
+Each group needs a **clear contract and separate tests**. Avoid using generic group names like `all_ok` without knowing what they guarantee.
 
-### 11.2. Phân tách quyết định và thực thi
+### 11.2. Separating Decision and Execution
 
-Một cách tổ chức hữu ích:
+A useful way to organize this:
 
 ~~~text
-Đầu vào đã kiểm tra kiểu
+Type-checked input
           |
           v
-Thu thập các sự kiện/trạng thái cần thiết
+Gather required facts/state
           |
           v
-Tính quyết định (pure decision)
+Compute decision (pure decision)
           |
-          +-- từ chối --> lý do / kết quả API
+          +-- reject --> reason / API response
           |
-          +-- cho phép --> thực thi thao tác có kiểm soát
-                                |
-                                v
-                         kiểm tra ràng buộc khi ghi
+          +-- allow  --> execute controlled operation
+                               |
+                               v
+                         check constraints on write
 ~~~
 
-Việc tách bước quyết định giúp dễ kiểm thử, nhưng không thay thế **ràng buộc nguyên tử** tại thời điểm cập nhật dữ liệu dùng chung. Một quyết định hợp lệ tại \(t_1\) có thể không còn hợp lệ tại \(t_2\).
+Separating the decision step aids testing, but does not replace **atomic constraints** when updating shared data. A decision valid at \(t_1\) may no longer be valid at \(t_2\).
 
-## 12. Các nhánh đầy đủ và loại trừ lẫn nhau
+## 12. Exhaustive and Mutually Exclusive Branches
 
-Với một biến trạng thái chỉ có vài giá trị hợp lệ, các nhánh nên bao phủ **mọi trạng thái được phép** và không vô tình xử lý một trạng thái bằng hai hành động mâu thuẫn.
+When a state variable has only a few valid values, branches should cover **every permitted state** and not accidentally handle one state with two conflicting actions.
 
 ~~~python
 from enum import Enum
@@ -839,61 +839,61 @@ class LessonState(Enum):
 
 def label_for_state(state: LessonState) -> str:
     if state is LessonState.DRAFT:
-        return "Bản nháp"
+        return "Draft"
     if state is LessonState.PUBLISHED:
-        return "Đã phát hành"
+        return "Published"
     if state is LessonState.ARCHIVED:
-        return "Lưu trữ"
-    raise ValueError("Trạng thái chưa được hỗ trợ")
+        return "Archived"
+    raise ValueError("Unsupported state")
 ~~~
 
-Nhánh lỗi cuối giúp tránh coi một trạng thái mới, chưa được xử lý, là “bản nháp” hoặc “đã phát hành” một cách im lặng.
+The final error branch prevents silently treating a new, unhandled state as "draft" or "published."
 
-### 12.1. `match/case` và nhóm giá trị
+### 12.1. `match/case` and Value Groups
 
-Từ Python 3.10, `match/case` có thể diễn đạt nhiều lựa chọn theo cấu trúc:
+From Python 3.10 onward, `match/case` can express structural choices:
 
 ~~~python
 def status_label(state: str) -> str:
     match state:
         case "draft":
-            return "Bản nháp"
+            return "Draft"
         case "published":
-            return "Đã phát hành"
+            return "Published"
         case "archived":
-            return "Lưu trữ"
+            return "Archived"
         case _:
-            raise ValueError("Trạng thái không hợp lệ")
+            raise ValueError("Invalid state")
 
 
-assert status_label("draft") == "Bản nháp"
+assert status_label("draft") == "Draft"
 ~~~
 
-`match` phù hợp cho một số loại lựa chọn theo **mẫu dữ liệu**, nhưng không làm biến mất nhu cầu đặc tả và kiểm tra đầy đủ. Một chuỗi `if/elif` ngắn có thể rõ hơn nếu chỉ có hai quy tắc Boolean.
+`match` works well for certain kinds of **data-pattern** selection, though it does not eliminate the need for specification and complete checks. A short `if/elif` chain can be clearer if there are only two Boolean rules.
 
-**Lưu ý:** `match/case` của Python là **structural pattern matching**, không chỉ là “switch” so sánh giá trị giống nhau trong mọi ngôn ngữ. Những mẫu phức tạp cần được học và kiểm thử riêng.
+**Note:** Python's `match/case` is **structural pattern matching**, not merely a value-comparing "switch" as in other languages. Complex patterns must be learned and tested separately.
 
-### 12.2. Khi các điều kiện không loại trừ nhau
+### 12.2. When Conditions Are Not Mutually Exclusive
 
-Với các huy hiệu thành tích:
+For achievement badges:
 
 ~~~python
 badges = []
 if completed_lessons >= 10:
-    badges.append("Chăm chỉ")
+    badges.append("Diligent")
 if passed_final_exam:
-    badges.append("Vượt qua bài thi")
+    badges.append("Exam Passed")
 if contributed_examples:
-    badges.append("Đóng góp")
+    badges.append("Contributor")
 ~~~
 
-Một người có thể nhận **nhiều huy hiệu**. Ép đoạn này thành `elif` làm mất kết quả. Việc **liệt kê các giá trị trạng thái loại trừ nhau** và việc **tích lũy nhiều đặc tính đồng thời** là hai dạng bài toán rẽ nhánh khác nhau.
+One person can earn **multiple badges**. Forcing this into `elif` loses results. **Enumerating mutually exclusive state values** and **accumulating multiple concurrent properties** are two different kinds of branching problems.
 
-## 13. Rút gọn biểu thức: De Morgan và các quy tắc logic
+## 13. Simplifying Expressions: De Morgan and Logical Laws
 
-Các phép tương đương Boolean giúp kiểm tra và đơn giản hóa điều kiện.
+Boolean equivalences help check and simplify conditions.
 
-**Định luật De Morgan:**
+**De Morgan's Laws:**
 
 \[
 \neg(A\land B)\equiv(\neg A)\lor(\neg B),
@@ -903,7 +903,7 @@ Các phép tương đương Boolean giúp kiểm tra và đơn giản hóa đi�
 \neg(A\lor B)\equiv(\neg A)\land(\neg B).
 \]
 
-Ví dụ:
+Example:
 
 ~~~python
 not_allowed = not (is_authenticated and account_active)
@@ -911,15 +911,15 @@ same_meaning = (not is_authenticated) or (not account_active)
 assert not_allowed == same_meaning
 ~~~
 
-### 13.1. Phủ định đúng một khoảng
+### 13.1. Properly Negating an Interval
 
-Điều kiện điểm nằm trong khoảng:
+Condition for a score to lie in the interval:
 
 \[
 0\le score\le100.
 \]
 
-Phủ định:
+Negation:
 
 \[
 score<0\quad\lor\quad score>100.
@@ -930,47 +930,47 @@ def invalid_score(score: int) -> bool:
     return score < 0 or score > 100
 ~~~
 
-**Sai thường gặp:** viết `score < 0 and score > 100`. Không có một số thực thông thường nào vừa nhỏ hơn 0 vừa lớn hơn 100, nên điều kiện này gần như luôn sai và không phát hiện được dữ liệu ngoài miền.
+**Common mistake:** writing `score < 0 and score > 100`. No ordinary real number is simultaneously less than 0 and greater than 100, so this condition is almost always false and fails to catch out-of-range data.
 
-### 13.2. Tính phân phối
+### 13.2. Distributivity
 
-Với Boolean:
+For Booleans:
 
 \[
 A\land(B\lor C)
 \equiv(A\land B)\lor(A\land C).
 \]
 
-Về logic, cả hai biểu thức tương đương. Nhưng trong chương trình thực tế, nếu các toán hạng **có tác dụng phụ, ném ngoại lệ hoặc đọc trạng thái có thể thay đổi**, hai cách viết có thể gọi hàm khác số lần hoặc khác thứ tự.
+Logically, both expressions are equivalent. In real programs, however, if operands **have side effects, raise exceptions, or read mutable state**, the two forms can call functions different numbers of times or in different orders.
 
-Ví dụ, vế A bên phải có thể bị đánh giá **hai lần**, còn ở vế trái chỉ một lần. Với những điều kiện phụ thuộc I/O hoặc dữ liệu thay đổi, đừng biến đổi đại số một cách máy móc.
+For instance, A on the right-hand side may be evaluated **twice**, whereas on the left-hand side only once. For conditions involving I/O or mutable data, do not transform expressions algebraically by rote.
 
-### 13.3. Tương đương logic không thay thế đặc tả kiểu
+### 13.3. Logical Equivalence Does Not Replace Type Specification
 
-Các phép biến đổi trên giả định \(A,B,C\) là **mệnh đề Boolean thuần**. Trong Python, `and`/`or` có thể trả chính **toán hạng**, không nhất thiết là `bool`. Nếu mã phụ thuộc **giá trị trả về** thay vì chỉ truthiness, biến đổi biểu thức còn phải giữ đúng ngữ nghĩa của ngôn ngữ.
+These transformations assume \(A,B,C\) are **pure Boolean propositions**. In Python, `and`/`or` can return the **operand** itself, not necessarily `bool`. If code relies on the **return value** rather than truthiness alone, transforming an expression must also preserve the language's semantics.
 
-Với các số dấu phẩy động đặc biệt như NaN, hoặc dữ liệu thiếu, những luật về quan hệ thứ tự cần giả thiết bổ sung; không được coi mọi phép so sánh số máy là thứ tự toàn phần chuẩn.
+For special floating-point values like NaN, or missing data, ordering laws require extra assumptions; do not treat every machine numeric comparison as a standard total order.
 
-## 14. Nhánh điều kiện và chứng minh tính đúng chương trình
+## 14. Conditional Branches and Program Correctness Proofs
 
-Một thuật toán có thể được mô tả bằng:
+An algorithm can be described by:
 
-- **Tiền điều kiện**: đầu vào được phép như thế nào.
-- **Các nhánh**: mỗi nhánh bảo đảm điều gì.
-- **Hậu điều kiện**: khi kết thúc, kết quả phải thỏa quy tắc nào.
+- **Precondition**: what inputs are allowed.
+- **Branches**: what each branch guarantees.
+- **Postcondition**: upon completion, what rules the result must satisfy.
 
-Xét hàm:
+Consider the function:
 
 ~~~python
 def shipping_fee(weight_kg: float) -> int:
-    """Đơn vị tiền tùy định nghĩa nghiệp vụ.
+    """Currency unit depends on business definition.
 
-    0 < weight <= 1  -> phí 10
-    1 < weight <= 5  -> phí 20
-    5 < weight <= 20 -> phí 40
+    0 < weight <= 1  -> fee 10
+    1 < weight <= 5  -> fee 20
+    5 < weight <= 20 -> fee 40
     """
     if not (0 < weight_kg <= 20):
-        raise ValueError("Khối lượng không hợp lệ")
+        raise ValueError("Invalid weight")
     if weight_kg <= 1:
         return 10
     if weight_kg <= 5:
@@ -978,29 +978,29 @@ def shipping_fee(weight_kg: float) -> int:
     return 40
 ~~~
 
-Với tiền điều kiện \(0<w\le20\), ba nhánh:
+With precondition \(0<w\le20\), the three branches:
 
 1. \(0<w\le1\).
 2. \(1<w\le5\).
 3. \(5<w\le20\).
 
-**Loại trừ nhau** và **phủ hết miền hợp lệ**. Vì hàm trả theo đúng bảng phí, hậu điều kiện được đáp ứng.
+are **mutually exclusive** and **cover the entire valid domain**. Since the function returns according to the fee table, the postcondition is satisfied.
 
-### 14.1. Cần chứng minh từng nhánh và tính đầy đủ
+### 14.1. Prove Each Branch and Completeness
 
-Một lập luận có cấu trúc:
+A structured argument:
 
-1. Sau bước kiểm tra đầu vào, \(w\) thuộc \((0,20]\).
-2. Nếu \(w\le1\), nhánh đầu trả đúng 10.
-3. Nếu nhánh đầu không chạy, suy ra \(w>1\). Nếu thêm \(w\le5\), trả đúng 20.
-4. Nếu hai nhánh đầu không chạy, suy ra \(w>5\). Từ tiền điều kiện \(w\le20\), nhánh cuối trả đúng 40.
-5. Không còn miền hợp lệ nào chưa được xử lý.
+1. After the input check, \(w\) lies in \((0,20]\).
+2. If \(w\le1\), the first branch returns 10 accurately.
+3. If the first branch does not run, it follows that \(w>1\). If additionally \(w\le5\), it returns 20 accurately.
+4. If the first two branches do not run, it follows that \(w>5\). From precondition \(w\le20\), the final branch returns 40 accurately.
+5. No valid region remains unhandled.
 
-Đây là **chứng minh bằng phân trường hợp**, kết nối trực tiếp với logic mệnh đề và tính đúng chương trình.
+This is a **proof by case analysis**, connecting directly to propositional logic and program correctness.
 
-### 14.2. Xử lý NaN và dữ liệu bất thường
+### 14.2. Handling NaN and Abnormal Data
 
-Trong Python, `float("nan")` không thỏa các phép so sánh thứ tự thông thường, nên `not (0 < weight_kg <= 20)` là True và hàm từ chối NaN. Tuy vậy, nếu đặc tả yêu cầu chỉ nhận số hữu hạn, nên kiểm tra rõ:
+In Python, `float("nan")` does not satisfy ordinary ordering comparisons, so `not (0 < weight_kg <= 20)` is True and the function rejects NaN. Still, if the specification requires finite numbers only, check explicitly:
 
 ~~~python
 import math
@@ -1015,19 +1015,19 @@ assert not valid_weight(float("inf"))
 assert not valid_weight(0.0)
 ~~~
 
-Đây là ví dụ việc **làm rõ miền giá trị** giúp cả mã và chứng minh chính xác hơn.
+This illustrates how **clarifying the value domain** makes both code and proofs more precise.
 
-## 15. Quy tắc bảo mật: tránh nhánh “cho phép” ngoài ý muốn
+## 15. Security Rules: Avoiding Unintended "Allow" Branches
 
-Trong các thao tác nhạy cảm, một lỗi logic có thể biến thành **lỗ hổng cấp quyền**.
+In sensitive operations, a logic error can turn into an **authorization vulnerability**.
 
-Giả sử dữ liệu tiến độ riêng tư chỉ được xem khi:
+Suppose private progress data may only be viewed when:
 
-- Người gọi đã được **xác thực**.
-- Người gọi thuộc **đúng tổ chức (tenant)**.
-- Người gọi là **chủ dữ liệu** hoặc có **vai trò quản trị được phép**.
+- The caller is **authenticated**.
+- The caller belongs to **the same organization (tenant)**.
+- The caller is **the data owner** or has an **authorized admin role**.
 
-Biểu thức đúng theo quy tắc đó:
+The expression matching that rule:
 
 \[
 authenticated
@@ -1056,10 +1056,10 @@ assert not can_view_progress(True, False, True, True)
 assert not can_view_progress(True, True, False, False)
 ~~~
 
-### 15.1. Một dấu ngoặc sai có thể vượt qua kiểm tra bắt buộc
+### 15.1. One Wrong Parenthesis Can Bypass Mandatory Checks
 
 ~~~python
-# SAI so với đặc tả nêu trên:
+# WRONG relative to the specification above:
 allowed = (
     authenticated
     and same_tenant
@@ -1068,18 +1068,18 @@ allowed = (
 )
 ~~~
 
-Vì `and` có ưu tiên cao hơn `or`, biểu thức sai tương đương:
+Because `and` has higher precedence than `or`, the wrong expression is equivalent to:
 
 ~~~text
 (authenticated AND same_tenant AND is_owner)
 OR is_authorized_admin
 ~~~
 
-Khi `is_authorized_admin=True`, chương trình có thể cho phép dù `authenticated=False` hoặc `same_tenant=False`. Đây là kiểu lỗi **bỏ qua một kiểm tra bắt buộc** vì thiếu dấu ngoặc.
+When `is_authorized_admin=True`, the program can allow access even if `authenticated=False` or `same_tenant=False`. This is a **mandatory-check bypass** caused by missing parentheses.
 
-### 15.2. Fail closed
+### 15.2. Fail Closed
 
-Đối với quyền truy cập, một nguyên tắc an toàn là **từ chối mặc định** (*fail closed*): chỉ cho phép khi tất cả điều kiện cần đã được chứng minh đúng theo nguồn dữ liệu đáng tin.
+For access control, a safe principle is **deny by default** (*fail closed*): allow only when all necessary conditions have been proven true from trusted data sources.
 
 ~~~python
 def authorize(request, record):
@@ -1097,17 +1097,17 @@ def authorize(request, record):
     )
 ~~~
 
-Ví dụ này minh họa **cấu trúc nhánh**, không phải hệ thống xác thực hoàn chỉnh. Trường `authenticated` và vai trò quản trị phải được xác lập bởi **cơ chế xác thực/ủy quyền phía máy chủ**, không tin trực tiếp giá trị do client gửi lên.
+This example illustrates **branch structure**, not a complete authentication system. The `authenticated` field and admin roles must be established by **server-side authentication/authorization mechanisms**, never trusting values sent directly by the client.
 
-### 15.3. Kiểm tra quyền không phải chỉ so ID
+### 15.3. Authorization Checks Are Not Just Comparing IDs
 
-Client có thể đưa vào URL một `learner_id` bất kỳ. So sánh nó với giá trị trong request không chứng minh **người gọi có quyền truy cập**; cần xác định danh tính người gọi qua cơ chế tin cậy và kiểm tra quyền với tài nguyên đích.
+A client can pass an arbitrary `learner_id` in a URL. Comparing it with a value in the request does not prove **the caller has permission to access it**; you must identify the caller via a trusted mechanism and check permissions against the target resource.
 
-Nếu dữ liệu riêng tư nằm ở nhiều dịch vụ, việc kiểm tra quyền còn phải gắn với **phạm vi tenant, chính sách chia sẻ và nơi thực thi có thẩm quyền**.
+If private data spans multiple services, authorization checks must also tie into **tenant scope, sharing policies, and the authoritative enforcement point**.
 
-## 16. Từ nhiều cờ Boolean sang mô hình trạng thái
+## 16. From Multiple Boolean Flags to a State Model
 
-Một đối tượng bài học có thể bị mô tả bởi các cờ:
+A lesson object might be described using flags:
 
 ~~~text
 is_draft
@@ -1115,9 +1115,9 @@ is_published
 is_archived
 ~~~
 
-Ba Boolean cho phép \(2^3=8\) tổ hợp. Nhưng có thể hệ thống chỉ chấp nhận **một trạng thái duy nhất tại mỗi thời điểm**. Những tổ hợp như cả `is_draft` và `is_published` đều True sẽ gây mâu thuẫn.
+Three Booleans permit \(2^3=8\) combinations. Yet the system may allow **only a single state at any moment**. Combinations where both `is_draft` and `is_published` are True create contradictions.
 
-Nếu miền nghiệp vụ thực sự có ba trạng thái loại trừ nhau, nên mô hình hóa một biến:
+If the domain truly has three mutually exclusive states, model them with one variable:
 
 ~~~python
 from enum import Enum
@@ -1129,27 +1129,27 @@ class PublicationState(Enum):
     ARCHIVED = "archived"
 ~~~
 
-Khi đó chỉ có ba trạng thái được định nghĩa, thay vì tám tổ hợp cờ.
+Then only three states are defined, rather than eight flag combinations.
 
-### 16.1. State machine: quyết định phụ thuộc trạng thái hiện tại
+### 16.1. State Machine: Decisions Depend on Current State
 
-Giả sử quy trình:
+Suppose the workflow is:
 
 ~~~text
 DRAFT ------publish------> PUBLISHED
   ^                            |
   |                            | archive
   |                            v
-  +------- (không hỗ trợ) ---- ARCHIVED
+  +------- (unsupported) ----- ARCHIVED
 ~~~
 
-Hãy định nghĩa các chuyển trạng thái hợp lệ:
+Define the valid state transitions:
 
-| Trạng thái hiện tại | Hành động | Trạng thái kế tiếp |
+| Current state | Action | Next state |
 | --- | --- | --- |
 | `DRAFT` | `publish` | `PUBLISHED` |
 | `PUBLISHED` | `archive` | `ARCHIVED` |
-| Mọi trường hợp khác | Bất kỳ hành động không được liệt kê | Từ chối |
+| Any other case | Any unlisted action | Reject |
 
 ~~~python
 def transition(state: PublicationState, action: str):
@@ -1157,7 +1157,7 @@ def transition(state: PublicationState, action: str):
         return PublicationState.PUBLISHED
     if state is PublicationState.PUBLISHED and action == "archive":
         return PublicationState.ARCHIVED
-    raise ValueError("Chuyển trạng thái không được phép")
+    raise ValueError("State transition not allowed")
 
 
 assert transition(
@@ -1165,58 +1165,58 @@ assert transition(
 ) is PublicationState.PUBLISHED
 ~~~
 
-Mô hình **máy trạng thái hữu hạn** giúp nhìn các nhánh theo **trạng thái và sự kiện**, đặc biệt hữu ích với đơn hàng, quy trình học, giao dịch, kết nối mạng và hệ thống có nhiều bước.
+A **finite state machine** model frames branches in terms of **state and events**, especially useful for orders, learning workflows, transactions, network connections, and multi-step systems.
 
-### 16.2. Cờ độc lập vẫn có chỗ dùng
+### 16.2. Independent Flags Still Have Their Place
 
-Không nên biến mọi Boolean thành Enum. Ví dụ **đã xác thực** và **đã bật thông báo** có thể là hai thuộc tính **độc lập**; một người có thể vừa có vừa không có từng thuộc tính theo mọi tổ hợp hợp lệ.
+Do not turn every Boolean into an Enum. For example, **verified** and **notifications enabled** may be two **independent** attributes; a person can have or lack each independently in all combinations.
 
-Chỉ gộp thành trạng thái đơn khi có **ràng buộc loại trừ hoặc quy trình chuyển rõ ràng**.
+Merge into a single state only when there are **mutual-exclusion constraints or explicit transition workflows**.
 
-## 17. Logic điều kiện và dữ liệu nhiều giá trị
+## 17. Conditional Logic and Multi-Valued Data
 
-Không phải mọi dữ liệu đầu vào đều có đúng hai trạng thái.
+Not every input has exactly two states.
 
-### 17.1. `None` khác `False` và `0`
+### 17.1. `None` Differs from `False` and `0`
 
 ~~~python
 progress = None
 
 if progress is None:
-    message = "Chưa có dữ liệu tiến độ"
+    message = "No progress data yet"
 elif progress == 0:
-    message = "Đã bắt đầu nhưng chưa hoàn thành bài nào"
+    message = "Started but no lessons completed yet"
 else:
-    message = "Đã có tiến độ"
+    message = "Has progress"
 ~~~
 
-Nếu thay bằng `if not progress`, hai trường hợp **không có dữ liệu** và **tiến độ bằng 0** sẽ bị gộp.
+Replacing this with `if not progress` conflates **no data** and **progress equal to 0**.
 
-Khi biến là số nguyên không âm, còn nên kiểm tra số âm hoặc kiểu không phù hợp tại ranh giới đầu vào thay vì mặc định mọi giá trị khác 0 là một tiến độ hợp lệ.
+When the variable is a non-negative integer, also check for negative numbers or invalid types at the input boundary rather than assuming every non-zero value is valid progress.
 
-### 17.2. SQL có logic ba giá trị
+### 17.2. SQL Uses Three-Valued Logic
 
-Trong SQL, biểu thức so sánh với `NULL` có thể cho kết quả **UNKNOWN**, không đơn giản giống Boolean `False` của Python.
+In SQL, comparison expressions involving `NULL` can evaluate to **UNKNOWN**, not simply Python's Boolean `False`.
 
 ~~~sql
--- Không dùng phép bằng để kiểm tra NULL:
+-- Do not use equality to check for NULL:
 SELECT id
 FROM lessons
 WHERE published_at = NULL;
 
--- Kiểm tra NULL theo cú pháp SQL:
+-- Check NULL using SQL syntax:
 SELECT id
 FROM lessons
 WHERE published_at IS NULL;
 ~~~
 
-Trong mệnh đề `WHERE`, những hàng mà biểu thức kết quả là `UNKNOWN` không được chọn như hàng có điều kiện `TRUE`.
+In a `WHERE` clause, rows where the expression evaluates to `UNKNOWN` are not selected as rows satisfying `TRUE`.
 
-Nếu chuyển một quy tắc từ Python sang SQL, không thể giả định `None`/`NULL` và `not`/`NOT` có cùng bảng chân trị trong mọi trường hợp. Cần kiểm tra ngữ nghĩa của nơi thực thi, đặc biệt với ràng buộc duy nhất và phép so sánh chứa dữ liệu thiếu.
+When translating a rule from Python to SQL, never assume `None`/`NULL` and `not`/`NOT` share the same truth table in all cases. Check the execution engine's semantics, especially with unique constraints and comparisons involving missing data.
 
-### 17.3. So chuỗi và chuẩn hóa
+### 17.3. String Comparison and Normalization
 
-Với mã bài học, có thể phải phân biệt:
+For lesson codes, you may need to distinguish:
 
 ~~~text
 "cs-101"
@@ -1224,39 +1224,39 @@ Với mã bài học, có thể phải phân biệt:
 "CS-101 "
 ~~~
 
-Nếu hệ thống cho rằng chúng là cùng một mã, quy tắc chuẩn hóa phải rõ và nhất quán từ **API** đến **cơ sở dữ liệu**. Nếu mã phân biệt hoa/thường hoặc khoảng trắng có ý nghĩa, chuẩn hóa tự ý có thể làm gộp nhầm dữ liệu.
+If the system treats them as the same code, normalization rules must be clear and consistent from **API** to **database**. If codes are case-sensitive or whitespace is meaningful, ad-hoc normalization can accidentally merge distinct records.
 
-Điều kiện `code == requested_code` chỉ đúng theo **quy tắc bằng nhau của kiểu chuỗi đang dùng**, không tự mang nghĩa “hai mã nghiệp vụ tương đương”.
+The condition `code == requested_code` is only true under **the string type's equality rules**, and does not automatically mean "two business codes are equivalent."
 
-## 18. Rẽ nhánh trong hệ thống có dữ liệu thay đổi đồng thời
+## 18. Branching in Systems with Concurrently Changing Data
 
-Rẽ nhánh đơn thuần không ngăn hai yêu cầu cùng vượt qua một kiểm tra khi trạng thái có thể bị thay đổi giữa lúc kiểm tra và lúc cập nhật.
+Branching alone does not stop two requests from passing the same check when state can change between check time and update time.
 
-Xét khóa học còn **một chỗ**:
+Consider a course with **one seat** left:
 
 ~~~text
-Request A: đọc seats=1 -> thấy còn chỗ
-Request B: đọc seats=1 -> thấy còn chỗ
-Request A: đăng ký thành công
-Request B: đăng ký thành công
+Request A: read seats=1 -> sees seat available
+Request B: read seats=1 -> sees seat available
+Request A: enrolls successfully
+Request B: enrolls successfully
 
-Kết quả: có thể vượt sức chứa nếu thao tác cập nhật thiếu đồng bộ.
+Result: capacity may be exceeded if the update lacks synchronization.
 ~~~
 
-Điều kiện:
+The condition:
 
 ~~~python
 if seats_available:
     enroll_user()
 ~~~
 
-có thể đúng tại thời điểm kiểm tra, nhưng **không đủ bảo đảm** hành động phía sau được thực thi trên **cùng một trạng thái nhất quán**.
+may be true at check time, yet **gives no guarantee** that the subsequent action executes on **the same consistent state**.
 
 ### 18.1. TOCTOU: Time Of Check to Time Of Use
 
-Đây là dạng lỗi **kiểm tra rồi mới sử dụng** (*time-of-check to time-of-use*). Khi dữ liệu dùng chung thay đổi, sự thật của điều kiện ở thời điểm \(t_1\) không nhất thiết còn đúng ở \(t_2\).
+This is a **time-of-check to time-of-use** bug. When shared data mutates, the truth of a condition at time \(t_1\) does not necessarily hold at \(t_2\).
 
-Với sức chứa, có thể cần thao tác cập nhật có điều kiện trong giao dịch:
+For capacity, a conditional update inside a transaction may be needed:
 
 ~~~sql
 UPDATE courses
@@ -1265,23 +1265,23 @@ WHERE course_id = :course_id
   AND remaining_seats > 0;
 ~~~
 
-Ứng dụng phải kiểm tra số dòng được cập nhật và thực hiện ràng buộc đăng ký người học trong **giao dịch/thiết kế nhất quán phù hợp**. Đoạn SQL riêng lẻ chưa giải quyết mọi vấn đề như đăng ký trùng, rollback, chính sách khóa và phản hồi lỗi.
+The application must verify the updated row count and enforce learner enrollment constraints within an **appropriate transaction/consistency design**. A standalone SQL snippet does not solve all issues such as duplicate enrollments, rollbacks, locking policies, and error responses.
 
-### 18.2. Tách logic đơn luồng và hợp đồng hệ thống
+### 18.2. Separating Single-Threaded Logic from System Contracts
 
-Hàm `decide_enrollment` ở phần 10 hữu ích để tính một quyết định **trên snapshot dữ liệu**. Nhưng phép ghi cuối cùng phải tuân thủ các **ràng buộc đang có tại nguồn lưu trữ có thẩm quyền**.
+`decide_enrollment` in Section 10 is useful for computing a decision **on a data snapshot**. However, the final write must obey the **constraints enforced at the authoritative store**.
 
-Phân biệt:
+Distinguish:
 
-- **Logic điều kiện:** quyết định nào đúng trên một bộ dữ kiện?
-- **Độ đúng dưới đồng thời:** nhiều tiến trình có thể thay đổi những dữ kiện ấy thế nào?
-- **Tính toàn vẹn dữ liệu:** ràng buộc nào phải luôn đúng sau mọi giao dịch?
+- **Conditional logic:** which decision is right given a set of facts?
+- **Correctness under concurrency:** how can multiple processes change those facts?
+- **Data integrity:** which invariants must hold after every transaction?
 
-Không nên coi việc thêm nhiều `if` là cách thay thế giao dịch, khóa hoặc cập nhật nguyên tử.
+Do not treat adding more `if` statements as a substitute for transactions, locks, or atomic updates.
 
-## 19. Rẽ nhánh và độ phức tạp chương trình
+## 19. Branching and Program Complexity
 
-Số lượng câu lệnh `if` không tự cho biết độ phức tạp thời gian của một thuật toán.
+The number of `if` statements does not by itself tell you an algorithm's time complexity.
 
 ~~~python
 def choose_result(values, use_sorted_copy):
@@ -1290,13 +1290,13 @@ def choose_result(values, use_sorted_copy):
     return list(values)
 ~~~
 
-Với \(n\) phần tử:
+With \(n\) elements:
 
-- Nhánh `sorted(values)` có thể cần \(O(n\log n)\) trong trường hợp xấu nhất theo mô hình sắp xếp so sánh thông dụng.
-- Nhánh `list(values)` cần \(O(n)\) để tạo bản sao một danh sách cỡ \(n\).
-- Đánh giá điều kiện `use_sorted_copy` chỉ là phần nhỏ; **chi phí nằm ở công việc trong nhánh**.
+- The `sorted(values)` branch can take \(O(n\log n)\) in the worst case under standard comparison-based sorting models.
+- The `list(values)` branch takes \(O(n)\) to copy a list of size \(n\).
+- Evaluating `use_sorted_copy` is minor; **the cost lies in the work inside the branch**.
 
-Vì vậy, phân tích thời gian phải xét:
+Thus time analysis must consider:
 
 \[
 T_{\text{worst}}(n)
@@ -1304,68 +1304,68 @@ T_{\text{worst}}(n)
 +\max(T_{\text{branch1}}(n),T_{\text{branch2}}(n))
 \]
 
-trong mô hình có đúng một trong hai nhánh được thực thi và các cận phù hợp.
+in a model where exactly one of the two branches executes with appropriate bounds.
 
-### 19.1. Điều kiện cũng có thể đắt
+### 19.1. Conditions Themselves Can Be Expensive
 
 ~~~python
 if course_id in all_course_ids:
     ...
 ~~~
 
-Chi phí của phép `in` phụ thuộc cấu trúc dữ liệu:
+The cost of `in` depends on the data structure:
 
-- Với `list` dài \(n\), tìm kiếm trường hợp xấu nhất thường \(O(n)\) nếu so khóa có chi phí hằng.
-- Với `set`/`dict`, tra cứu thường có chi phí kỳ vọng \(O(1)\) theo giả thiết hàm băm phù hợp.
-- Với truy vấn database hoặc dịch vụ mạng, chi phí còn có I/O, độ trễ và điều kiện môi trường.
+- For a `list` of length \(n\), worst-case lookup is typically \(O(n)\) assuming constant-cost key comparisons.
+- For a `set`/`dict`, lookup typically has expected cost \(O(1)\) under suitable hash-function assumptions.
+- For database queries or network calls, cost also includes I/O, latency, and environmental conditions.
 
-Một nhánh điều kiện “ngắn một dòng” vẫn có thể làm nhiều công việc.
+A "one-line" conditional branch can still perform substantial work.
 
-### 19.2. Sắp điều kiện theo chi phí hay độ ưu tiên?
+### 19.2. Order Conditions by Cost or Priority?
 
-Short-circuit có thể giúp đặt kiểm tra **rẻ và thường từ chối** ở trước để giảm công việc kỳ vọng. Nhưng điều này chỉ an toàn nếu:
+Short-circuiting allows placing **cheap and frequently failing** checks first to reduce expected work. However, this is only safe if:
 
-1. Các điều kiện có cùng ý nghĩa khi đổi thứ tự.
-2. Không có tác dụng phụ hoặc yêu cầu bắt buộc về thứ tự.
-3. Việc không thực hiện những kiểm tra phía sau không vi phạm bảo mật, ghi nhận, tuân thủ hoặc nhất quán.
-4. Người đọc vẫn thấy rõ quy tắc nghiệp vụ.
+1. The conditions have the same meaning when reordered.
+2. There are no side effects or mandatory ordering requirements.
+3. Skipping later checks does not violate security, auditing, compliance, or consistency.
+4. Business rules remain clear to readers.
 
-Ưu tiên **độ đúng và dễ kiểm chứng trước**; chỉ tối ưu thứ tự nếu đã hiểu và đo được chi phí.
+Prioritize **correctness and verifiability first**; only optimize order once you understand and measure the cost.
 
-### 19.3. Độ phức tạp luồng điều khiển khác Big-O
+### 19.3. Control-Flow Complexity Differs from Big-O
 
-**Cyclomatic complexity** là một chỉ số liên quan đến số đường đi độc lập trong đồ thị luồng điều khiển. Nhiều điểm quyết định và nhiều toán tử Boolean có thể làm việc kiểm thử, review và chứng minh khó hơn.
+**Cyclomatic complexity** is a metric related to the number of linearly independent paths through a control-flow graph. Many decision points and Boolean operators can make testing, reviewing, and proving harder.
 
-Nhưng cyclomatic complexity **không phải** độ phức tạp thời gian \(O(f(n))\). Một hàm có một nhánh nhưng chứa vòng lặp bậc hai vẫn có thể chạy chậm; một hàm có nhiều nhánh đơn giản vẫn có thể chạy trong thời gian hằng số đối với kích thước đầu vào.
+However, cyclomatic complexity **is not** time complexity \(O(f(n))\). A function with one branch containing a quadratic loop can still run slowly; a function with many simple branches can still run in constant time with respect to input size.
 
-Các thước đo về **độ khó hiểu mã** và **chi phí thực thi** trả lời những câu hỏi khác nhau.
+Measures of **code comprehension difficulty** and **execution cost** answer different questions.
 
-## 20. Kiểm thử nhánh và điều kiện kết hợp
+## 20. Testing Branches and Compound Conditions
 
-Kiểm thử một đường chạy thành công chưa đủ để biết các điều kiện từ chối có hoạt động đúng hay không.
+Testing a single happy path is not enough to know whether rejection conditions work properly.
 
-### 20.1. Boundary value analysis: kiểm thử đầu mút
+### 20.1. Boundary Value Analysis
 
-Với phân loại điểm ở phần 7, các giá trị quan trọng:
+For the grade classification in Section 7, important values are:
 
 ~~~text
-  -1  -> không hợp lệ
-   0  -> Chưa đạt
-  49  -> Chưa đạt
-  50  -> Đạt
-  79  -> Đạt
-  80  -> Giỏi
- 100  -> Giỏi
- 101  -> không hợp lệ
+  -1  -> invalid
+   0  -> Fail
+  49  -> Fail
+  50  -> Pass
+  79  -> Pass
+  80  -> Excellent
+ 100  -> Excellent
+ 101  -> invalid
 ~~~
 
-Thử **ngay dưới, đúng bằng và ngay trên** mỗi ngưỡng rất hiệu quả để phát hiện nhầm `>` với `>=` hoặc `<` với `<=`.
+Testing **just below, right at, and just above** each threshold is very effective at catching `>` vs. `>=` or `<` vs. `<=` mistakes.
 
-### 20.2. Kiểm thử bảng quyết định
+### 20.2. Decision-Table Testing
 
-Với `decide_enrollment`, cần ít nhất một tình huống cho mỗi nhánh:
+For `decide_enrollment`, you need at least one case per branch:
 
-| Ca | Auth | Locked | Open | Prereq | Seats | Kỳ vọng |
+| Case | Auth | Locked | Open | Prereq | Seats | Expected |
 | --- | --- | --- | --- | --- | --- | --- |
 | A | False | False | True | True | True | `UNAUTHENTICATED` |
 | B | True | True | True | True | True | `ACCOUNT_LOCKED` |
@@ -1374,9 +1374,9 @@ Với `decide_enrollment`, cần ít nhất một tình huống cho mỗi nhánh
 | E | True | False | True | True | False | `COURSE_FULL` |
 | F | True | False | True | True | True | `ALLOWED` |
 
-Cần thêm các trường hợp **nhiều điều kiện thất bại đồng thời** để kiểm tra thứ tự ưu tiên, ví dụ tài khoản bị khóa **và** khóa học đóng.
+Also add cases where **multiple conditions fail simultaneously** to verify priority order, such as account locked **and** course closed.
 
-### 20.3. Kiểm thử tự động một hàm quyết định
+### 20.3. Automated Testing of a Decision Function
 
 ~~~python
 from dataclasses import replace
@@ -1407,11 +1407,11 @@ assert decide_enrollment(
 ) is EnrollmentDecision.COURSE_FULL
 ~~~
 
-Đoạn kiểm thử này dựa trên `EnrollmentFacts`, `EnrollmentDecision` và `decide_enrollment` đã định nghĩa ở phần 10. Mỗi ca thay đổi **một điều kiện** để biết điều kiện đó có ảnh hưởng trực tiếp đến kết quả hay không.
+This test suite builds on `EnrollmentFacts`, `EnrollmentDecision`, and `decide_enrollment` defined in Section 10. Each case changes **one condition** to verify that the condition directly affects the result.
 
-### 20.4. Branch coverage không đồng nghĩa đã thử đủ điều kiện
+### 20.4. Branch Coverage Does Not Mean Conditions Are Fully Tested
 
-Với:
+With:
 
 ~~~python
 if is_authenticated and is_admin:
@@ -1420,72 +1420,72 @@ else:
     deny()
 ~~~
 
-Hai ca:
+Two cases:
 
 ~~~text
 auth=True, admin=True  -> allow
 auth=False, admin=True -> deny
 ~~~
 
-đã đi qua cả nhánh True và False. Nhưng chưa kiểm tra `auth=True, admin=False`, nên có thể chưa phát hiện lỗi ở cách xử lý riêng điều kiện `is_admin`.
+already exercise both the True and False branches. Yet `auth=True, admin=False` has not been tested, so an error in handling the `is_admin` condition alone could go undetected.
 
-**Branch coverage** cho biết đã thực thi các nhánh hay chưa, chứ không chứng minh mọi **điều kiện con** được xử lý đúng.
+**Branch coverage** tells you whether branches executed, not that every **subcondition** is handled accurately.
 
-### 20.5. MC/DC ở mức khái niệm
+### 20.5. MC/DC Conceptually
 
-**Modified Condition/Decision Coverage (MC/DC)** là cách kiểm tra sao cho mỗi điều kiện nguyên tử có thể được chứng minh ảnh hưởng **độc lập** đến quyết định tổng thể trong những cặp ca phù hợp.
+**Modified Condition/Decision Coverage (MC/DC)** is a testing criterion requiring each atomic condition to be shown to **independently** affect the overall decision in appropriate pairs of test cases.
 
-Với \(D=A\land B\), có thể dùng:
+For \(D=A\land B\), you can use:
 
-| A | B | D | Vai trò |
+| A | B | D | Role |
 | --- | --- | --- | --- |
-| True | True | True | Mốc chấp nhận |
-| False | True | False | Đổi riêng A làm đổi D |
-| True | False | False | Đổi riêng B làm đổi D |
+| True | True | True | Acceptance baseline |
+| False | True | False | Changing A alone flips D |
+| True | False | False | Changing B alone flips D |
 
-Ba ca thể hiện ý tưởng ảnh hưởng độc lập cho hai điều kiện này. Với những biểu thức nhiều toán tử, điều kiện lặp lại hoặc ngắn mạch, việc thiết kế ca MC/DC đầy đủ phức tạp hơn; cần tuân theo định nghĩa/tiêu chuẩn kiểm thử đang áp dụng.
+Three cases demonstrate the idea of independent effect for these two conditions. For expressions with more operators, repeated conditions, or short-circuiting, designing full MC/DC suites is more complex; follow the applicable testing definition/standard.
 
-### 20.6. Kiểm thử thuộc tính
+### 20.6. Property Testing
 
-Một số quy tắc nên luôn đúng:
+Certain rules should always hold:
 
-- Nếu `authenticated=False`, kết quả **không bao giờ** là `ALLOWED`.
-- Nếu `account_locked=True` và người dùng đã xác thực, kết quả **không bao giờ** là `ALLOWED`.
-- Nếu không còn chỗ, dù các điều kiện khác đúng, kết quả không được là `ALLOWED`.
-- Tăng điểm từ 79 lên 80 không được hạ phân loại từ “Giỏi” xuống “Đạt”.
+- If `authenticated=False`, the outcome is **never** `ALLOWED`.
+- If `account_locked=True` and the user is authenticated, the outcome is **never** `ALLOWED`.
+- If no seats remain, even if all other conditions are true, the outcome cannot be `ALLOWED`.
+- Raising a score from 79 to 80 must not downgrade the classification from "Excellent" to "Pass."
 
-Có thể sinh nhiều tổ hợp dữ liệu và kiểm tra những thuộc tính này tự động. Tuy nhiên, **kiểm thử không thay thế chứng minh logic tổng quát**, và việc lập trình viên cùng mắc một sai lầm trong cả hàm lẫn kiểm thử vẫn có thể khiến bộ kiểm thử xanh nhưng sản phẩm sai.
+Many data combinations can be generated to check these properties automatically. However, **testing does not replace general logical proof**, and a programmer making the same mistake in both implementation and tests can still end up with green tests and a broken product.
 
-## 21. Các dấu hiệu mã rẽ nhánh khó bảo trì
+## 21. Signs of Hard-to-Maintain Branching Code
 
-| Dấu hiệu | Vì sao gây khó | Hướng cải thiện |
+| Sign | Why it causes trouble | Improvement direction |
 | --- | --- | --- |
-| Nhiều mức `if` lồng sâu | Phải ghi nhớ hàng loạt tiền điều kiện khi đọc nhánh sâu | Guard clause, tách nhóm kiểm tra. |
-| Điều kiện dài trộn `and`/`or` không có ngoặc | Khó xác định thứ tự ưu tiên và ý nghĩa nghiệp vụ | Đặt ngoặc, đặt tên các predicate. |
-| Tên `flag`, `ok`, `x1` | Không truyền đạt điều kiện thực sự | Đặt tên theo câu hỏi nghiệp vụ. |
-| Nhiều điều kiện vừa kiểm tra vừa ghi dữ liệu | Thứ tự đánh giá thành tác động nghiệp vụ | Tách bước quyết định và thao tác có tác dụng phụ. |
-| `elif` sau một điều kiện đã bao phủ hết | Nhánh sau không bao giờ chạy | Sắp từ đặc biệt tới tổng quát; kiểm tra tính đạt tới. |
-| `else` bắt tất cả rồi im lặng | Dữ liệu/trạng thái không hợp lệ bị coi như hợp lệ | Từ chối hoặc báo lỗi tường minh. |
-| Dùng `if not value` cho dữ liệu có 0/False/rỗng hợp lệ | Gộp các trạng thái cần phân biệt | Kiểm tra `is None`, kiểu hoặc sentinel. |
-| Chỉ thử đường thành công | Không xác nhận các nhánh từ chối và ưu tiên | Bảng quyết định, thử biên và thử tổ hợp. |
-| Phép kiểm tra quyền thiếu một điều kiện bắt buộc | Có thể cho phép trái phép | Fail closed, so đúng nhóm điều kiện và kiểm thử độc lập. |
-| Dùng nhiều cờ mô tả một trạng thái duy nhất | Xuất hiện tổ hợp cờ mâu thuẫn | Enum hoặc state machine nếu phù hợp. |
-| Đổi thứ tự kiểm tra để “tối ưu” mà không kiểm tra ngữ nghĩa | Short-circuit có thể bỏ qua tác dụng phụ hoặc kiểm tra quan trọng | Tách pure predicate, xác nhận thứ tự. |
-| Kiểm tra rồi cập nhật dữ liệu đồng thời bằng hai bước tách rời | Race condition/TOCTOU | Giao dịch hoặc cập nhật có điều kiện nguyên tử. |
+| Deeply nested `if` levels | Readers must remember a stack of preconditions in deep branches | Guard clauses, extract check groups. |
+| Long conditions mixing `and`/`or` without parentheses | Hard to tell precedence and business meaning | Add parentheses, name predicates. |
+| Names like `flag`, `ok`, `x1` | Do not convey the actual condition | Name after business questions. |
+| Conditions that both check and write data | Evaluation order becomes a business side effect | Separate decision step from side-effect operations. |
+| `elif` after a condition that already covers it | Subsequent branch never runs | Order from specific to general; check reachability. |
+| Catch-all `else` that stays silent | Invalid data/state treated as valid | Reject or raise errors explicitly. |
+| Using `if not value` where 0/False/empty is valid | Conflates distinct states | Check `is None`, type, or sentinel. |
+| Testing only the happy path | Fails to verify rejection branches and priority | Decision tables, boundary tests, and combination tests. |
+| Permission check missing a mandatory requirement | Can permit unauthorized access | Fail closed, verify condition grouping, test independently. |
+| Multiple flags describing a single state | Contradictory flag combinations appear | Enum or state machine if appropriate. |
+| Reordering checks to "optimize" without checking semantics | Short-circuiting may skip side effects or key checks | Separate pure predicates, verify ordering. |
+| Checking then updating concurrent data in two separate steps | Race condition / TOCTOU | Transactions or atomic conditional updates. |
 
-### 21.1. Một quy trình refactor an toàn
+### 21.1. A Safe Refactoring Workflow
 
-Khi gặp một hàm có logic khó theo dõi:
+When encountering a function with hard-to-follow logic:
 
-1. **Viết ra đặc tả hiện có**, kể cả thứ tự ưu tiên và các ngoại lệ.
-2. **Xây bộ kiểm thử hành vi** đang được kỳ vọng, nhất là các nhánh lỗi.
-3. **Lập bảng quyết định** để phát hiện khoảng thiếu hoặc nhánh chồng.
-4. **Tách điều kiện thuần và đặt tên**; giữ nguyên thứ tự đánh giá cần thiết.
-5. **Giảm lồng nhau** bằng guard clause khi thích hợp.
-6. **Đối chiếu kết quả cũ–mới** trên các tổ hợp quan trọng.
-7. **Rà soát tác dụng phụ, lỗi và tài nguyên** trước khi coi hai phiên bản tương đương.
+1. **Write down the existing specification**, including priority order and exceptions.
+2. **Build behavioral tests** for expected outcomes, especially error branches.
+3. **Construct a decision table** to spot missing gaps or overlapping branches.
+4. **Extract and name pure conditions**; preserve necessary evaluation order.
+5. **Flatten nesting** using guard clauses where helpful.
+6. **Compare old and new outputs** on key combinations.
+7. **Review side effects, errors, and resources** before treating the two versions as equivalent.
 
-Đừng chỉ thay:
+Do not simply replace:
 
 ~~~python
 if A:
@@ -1493,73 +1493,73 @@ if A:
         action()
 ~~~
 
-bằng:
+with:
 
 ~~~python
 if A and B:
     action()
 ~~~
 
-mà không xét **A/B có tác dụng phụ hay ném lỗi không**. Với các predicate Boolean thuần, hai cách có ý nghĩa tương đương; với hành vi quan sát được khác, phép biến đổi cần kiểm tra thêm.
+without examining **whether A/B have side effects or raise errors**. For pure Boolean predicates, the two are equivalent; when other observable behavior exists, the transformation requires extra verification.
 
-## 22. Bài tập thực hành có lời giải gợi ý
+## 22. Practice Exercises with Guided Solutions
 
-### Bài 1 — Phân biệt nhiều `if` và `elif`
+### Exercise 1 — Multiple `if`s vs. `elif`
 
-**Đề:** Người dùng có thể đồng thời nhận huy hiệu “hoàn thành 10 bài” và “đạt bài thi cuối”. Nên dùng hai `if` độc lập hay `if/elif`?
+**Prompt:** Users can simultaneously earn both the "completed 10 lessons" and "passed final exam" badges. Should you use two independent `if` statements or `if/elif`?
 
-**Gợi ý giải:** hai `if` độc lập, vì **cả hai điều kiện có thể đúng và cả hai hành động đều cần thực hiện**. `elif` làm bỏ qua kiểm tra thứ hai khi điều kiện đầu đúng.
+**Solution hint:** two independent `if` statements, because **both conditions can be true and both actions need to run**. `elif` skips the second check when the first condition holds.
 
-### Bài 2 — Thứ tự ưu tiên
+### Exercise 2 — Priority Order
 
-**Đề:** Hàm sau có lỗi gì?
+**Prompt:** What is wrong with this function?
 
 ~~~python
 def rating(score):
     if score >= 50:
-        return "Đạt"
+        return "Pass"
     elif score >= 80:
-        return "Giỏi"
-    return "Chưa đạt"
+        return "Excellent"
+    return "Fail"
 ~~~
 
-**Gợi ý giải:** nhánh `score >= 80` bị che bởi `score >= 50`. Cần kiểm tra mốc **cao nhất trước**, rồi mốc thấp hơn. Nếu điểm chỉ hợp lệ trong \([0,100]\), nên xử lý dữ liệu ngoài miền trước.
+**Solution hint:** the `score >= 80` branch is shadowed by `score >= 50`. Check the **highest threshold first**, then lower thresholds. If scores are only valid in \([0,100]\), handle out-of-range values first.
 
-### Bài 3 — Ngoặc thay đổi ý nghĩa
+### Exercise 3 — Parentheses Change Meaning
 
-**Đề:** So sánh:
+**Prompt:** Compare:
 
 \[
 A\lor(B\land C)
-\quad\text{và}\quad
+\quad\text{and}\quad
 (A\lor B)\land C.
 \]
 
-Tìm một bộ giá trị khiến kết quả khác.
+Find a truth assignment that makes the results differ.
 
-**Gợi ý giải:** chọn \(A=True\), \(B=False\), \(C=False\). Biểu thức thứ nhất đúng do A đúng; biểu thức thứ hai sai vì C sai.
+**Solution hint:** choose \(A=True\), \(B=False\), \(C=False\). The first expression is true because A is true; the second is false because C is false.
 
-### Bài 4 — Phủ định một khoảng
+### Exercise 4 — Negating an Interval
 
-**Đề:** Viết điều kiện một số nguyên `age` **không thuộc** đoạn \([18,65]\).
+**Prompt:** Write the condition that an integer `age` **does not lie in** \([18,65]\).
 
-**Gợi ý giải:** `age < 18 or age > 65`, tương đương `not (18 <= age <= 65)` với kiểu số được giả định. Dùng `and` giữa hai vế sẽ sai.
+**Solution hint:** `age < 18 or age > 65`, equivalent to `not (18 <= age <= 65)` under the assumed numeric type. Using `and` between the two inequalities is wrong.
 
-### Bài 5 — Short-circuit tránh lỗi
+### Exercise 5 — Short-Circuiting Prevents Errors
 
-**Đề:** Vì sao `if record is not None and record["active"]:` có thể an toàn hơn đặt phép truy cập từ điển ở vế trái?
+**Prompt:** Why can `if record is not None and record["active"]:` be safer than putting the dictionary lookup on the left?
 
-**Gợi ý giải:** khi `record is None`, vế sau không được đánh giá. Tuy nhiên, nếu `record` là từ điển nhưng thiếu khóa `"active"`, vẫn có thể xảy ra `KeyError`. Cần thêm quy tắc xử lý khóa thiếu, ví dụ kiểm tra kiểu hoặc dùng `get` nếu đúng yêu cầu.
+**Solution hint:** when `record is None`, the right side is not evaluated. However, if `record` is a dictionary missing the `"active"` key, `KeyError` can still occur. Add missing-key handling rules, such as type checks or `get` if the requirement allows.
 
-### Bài 6 — Default sai với 0
+### Exercise 6 — Wrong Default with 0
 
-**Đề:** Tham số `limit=0` có nghĩa là “không trả dòng nào”. Vì sao `limit = user_limit or 50` là sai?
+**Prompt:** A parameter `limit=0` means "return zero rows." Why is `limit = user_limit or 50` wrong?
 
-**Gợi ý giải:** số 0 có truthiness sai nên bị thay bằng 50. Nếu chỉ muốn mặc định khi không cung cấp giá trị, hãy dùng `50 if user_limit is None else user_limit` hoặc sentinel khi cần phân biệt nhiều trạng thái thiếu/rỗng.
+**Solution hint:** 0 has false truthiness and gets replaced by 50. If you only want a default when no value is provided, use `50 if user_limit is None else user_limit` or a sentinel when multiple missing/empty states must be distinguished.
 
-### Bài 7 — Tách guard clause
+### Exercise 7 — Extracting Guard Clauses
 
-**Đề:** Refactor:
+**Prompt:** Refactor:
 
 ~~~python
 def access(user, resource):
@@ -1571,85 +1571,85 @@ def access(user, resource):
     return False
 ~~~
 
-**Gợi ý giải:** kiểm tra lần lượt `user is None`, `not user.authenticated`, `resource is None`, `not resource.published` rồi trả False, cuối cùng trả True. Nếu đây là tài nguyên riêng tư, ví dụ còn **thiếu quy tắc ủy quyền**; refactor chỉ làm mã rõ hơn, không tự bổ sung bảo mật.
+**Solution hint:** check in order `user is None`, `not user.authenticated`, `resource is None`, `not resource.published` and return False, then finally return True. If this were a private resource, the example would still be **missing authorization rules**; refactoring only clarifies code and does not automatically add security.
 
-### Bài 8 — Bảng quyết định
+### Exercise 8 — Decision Table
 
-**Đề:** Đăng ký được phép khi đã xác thực, tài khoản không bị khóa và còn chỗ. Hãy liệt kê bốn trường hợp tối thiểu để kiểm tra từng điều kiện ảnh hưởng độc lập đến việc cho phép.
+**Prompt:** Enrollment is allowed when authenticated, account is not locked, and seats are available. List the minimum four cases to test that each condition independently affects permission.
 
-**Gợi ý giải:** (True, False, True) → cho phép; (False, False, True) → từ chối; (True, True, True) → từ chối; (True, False, False) → từ chối. Thử thêm các tổ hợp nhiều điều kiện thất bại nếu cần xác minh **lý do từ chối ưu tiên**.
+**Solution hint:** (True, False, True) → allow; (False, False, True) → deny; (True, True, True) → deny; (True, False, False) → deny. Test additional combinations where multiple conditions fail if you need to verify **priority rejection reasons**.
 
-### Bài 9 — Kiểm tra biên
+### Exercise 9 — Boundary Testing
 
-**Đề:** Điểm từ 0 đến 100; từ 80 là Giỏi, từ 50 là Đạt. Nêu các giá trị biên nên thử.
+**Prompt:** Scores range from 0 to 100; 80+ is Excellent, 50+ is Pass. List the boundary values to test.
 
-**Gợi ý giải:** `-1, 0, 49, 50, 79, 80, 100, 101`. Nếu cho phép điểm thực, thêm giá trị sát ngưỡng như `49.9`, `79.9` và kiểm tra cách làm tròn đã được đặc tả.
+**Solution hint:** `-1, 0, 49, 50, 79, 80, 100, 101`. If floating-point scores are allowed, add values right near thresholds like `49.9`, `79.9` and check the specified rounding rule.
 
-### Bài 10 — Dữ liệu ba trạng thái
+### Exercise 10 — Three-State Data
 
-**Đề:** `progress=None` nghĩa là chưa có dữ liệu; `progress=0` nghĩa là chưa hoàn thành bài nào; giá trị dương là số bài đã hoàn thành. Viết nhánh phân biệt.
+**Prompt:** `progress=None` means no data yet; `progress=0` means no lessons completed yet; positive values are completed lesson counts. Write the distinguishing branches.
 
-**Gợi ý giải:** kiểm tra `progress is None` trước, sau đó `progress == 0`, sau đó `progress > 0`. Dữ liệu âm hoặc không phải số cần bị từ chối nếu ngoài miền. Tránh dùng `if not progress` gộp None và 0.
+**Solution hint:** check `progress is None` first, then `progress == 0`, then `progress > 0`. Negative or non-numeric data should be rejected if out of domain. Avoid `if not progress`, which conflates None and 0.
 
-### Bài 11 — Bảo mật và dấu ngoặc
+### Exercise 11 — Security and Parentheses
 
-**Đề:** Quy tắc: “đã xác thực **và** cùng tenant **và** (chủ tài nguyên **hoặc** quản trị hợp lệ)”. Biểu thức `authenticated and same_tenant and is_owner or is_admin` có đúng không?
+**Prompt:** Rule: "authenticated **and** same tenant **and** (resource owner **or** valid admin)." Is `authenticated and same_tenant and is_owner or is_admin` correct?
 
-**Gợi ý giải:** không. Biểu thức đó cho phép `is_admin=True` bỏ qua kiểm tra xác thực/tenant. Cần `authenticated and same_tenant and (is_owner or is_admin)`. Các giá trị xác thực và vai trò phải từ nguồn đáng tin của server.
+**Solution hint:** no. That expression lets `is_admin=True` bypass authentication/tenant checks. You need `authenticated and same_tenant and (is_owner or is_admin)`. Authentication status and roles must come from trusted server-side sources.
 
-### Bài 12 — Nhánh kết thúc trong Enum
+### Exercise 12 — Terminal Branch in an Enum
 
-**Đề:** Trạng thái bài học gồm `DRAFT`, `PUBLISHED`, `ARCHIVED`. Vì sao nên có nhánh lỗi khi nhận trạng thái ngoài tập?
+**Prompt:** Lesson states are `DRAFT`, `PUBLISHED`, `ARCHIVED`. Why should there be an error branch when receiving a state outside this set?
 
-**Gợi ý giải:** nếu im lặng rơi về một nhãn mặc định, trạng thái mới hoặc dữ liệu lỗi có thể bị hiển thị như trạng thái hợp lệ. Nhánh lỗi tường minh buộc phía gọi xử lý và giúp phát hiện thiếu trường hợp trong thiết kế.
+**Solution hint:** if it silently falls back to a default label, a new state or corrupted data could be displayed as a valid state. An explicit error branch forces callers to handle it and helps catch missing cases in the design.
 
-### Bài 13 — Không nhầm tính đúng đơn luồng với tính đúng đồng thời
+### Exercise 13 — Do Not Confuse Single-Threaded Correctness with Concurrent Correctness
 
-**Đề:** Hai người cùng thấy khóa học còn một chỗ. Cả hai thực thi `if seats > 0: enroll()`. Vì sao đoạn này có thể sai?
+**Prompt:** Two users simultaneously see one seat left in a course. Both execute `if seats > 0: enroll()`. Why can this fail?
 
-**Gợi ý giải:** giữa bước kiểm tra và bước ghi, dữ liệu có thể thay đổi. Cần áp dụng các ràng buộc và cập nhật có điều kiện **trong giao dịch hoặc cơ chế nguyên tử phù hợp**, đồng thời xử lý đăng ký trùng, rollback và lỗi giao dịch.
+**Solution hint:** between the check step and the write step, data can change. Enforce constraints and conditional updates **inside an appropriate transaction or atomic mechanism**, and handle duplicate enrollments, rollbacks, and transaction failures.
 
-### Bài 14 — Phép biến đổi logic và tác dụng phụ
+### Exercise 14 — Logical Transformations and Side Effects
 
-**Đề:** Vì sao biến đổi `A and (B or C)` thành `(A and B) or (A and C)` có thể thay đổi hành vi chương trình khi A là hàm có tác dụng phụ?
+**Prompt:** Why can transforming `A and (B or C)` into `(A and B) or (A and C)` change program behavior when A is a function with side effects?
 
-**Gợi ý giải:** cách thứ hai có thể đánh giá A **hơn một lần**, còn cách đầu thường chỉ đánh giá A một lần. Hai biểu thức tương đương về Boolean thuần nhưng không nhất thiết tương đương khi điều kiện đọc/sửa trạng thái, ghi log hoặc ném lỗi.
+**Solution hint:** the second form can evaluate A **more than once**, whereas the first typically evaluates A once. The two expressions are equivalent over pure Booleans, not necessarily when conditions read/mutate state, log, or raise errors.
 
-### Bài 15 — Độ phức tạp của điều kiện
+### Exercise 15 — Complexity of a Condition
 
-**Đề:** `if target in values:` có luôn \(O(1)\) vì chỉ là một dòng không?
+**Prompt:** Is `if target in values:` always \(O(1)\) just because it is one line?
 
-**Gợi ý giải:** không. Với `values` là `list` dài \(n\), phép tìm kiếm phần tử có trường hợp xấu nhất \(O(n)\) trong mô hình so sánh hằng. Với `set`, chi phí kỳ vọng thường \(O(1)\) trong các giả thiết phù hợp. Phải phân tích **thao tác được thực thi**, không phải đếm dòng mã.
+**Solution hint:** no. If `values` is a `list` of length \(n\), element search has worst-case \(O(n)\) under a constant-time comparison model. For a `set`, expected cost is typically \(O(1)\) under suitable assumptions. Analyze **the operations executed**, not line count.
 
-### Bài 16 — Rẽ nhánh so với máy trạng thái
+### Exercise 16 — Branching vs. State Machines
 
-**Đề:** Vì sao mô tả một bài học bằng ba cờ `is_draft`, `is_published`, `is_archived` có thể khó hơn dùng một `state`?
+**Prompt:** Why can describing a lesson with three flags `is_draft`, `is_published`, `is_archived` be harder than using one `state`?
 
-**Gợi ý giải:** ba cờ sinh tối đa 8 tổ hợp, trong khi miền chỉ có ba trạng thái loại trừ nhau. Một `Enum` và bảng chuyển trạng thái giúp loại các tổ hợp mâu thuẫn và xác định hành động nào được phép trong từng trạng thái.
+**Solution hint:** three flags generate up to 8 combinations, whereas the domain has only three mutually exclusive states. An `Enum` and transition table eliminate contradictory combinations and clarify which actions are allowed in each state.
 
-## 23. Khung kiểm tra nhanh trước khi gửi mã
+## 23. Quick Pre-Submission Checklist
 
 ~~~text
-[ ] Tôi đã chuyển yêu cầu thành điều kiện có thể kiểm chứng.
-[ ] Tôi biết các điều kiện là độc lập hay loại trừ nhau.
-[ ] Tôi đã dùng if/elif/else đúng với thứ tự ưu tiên.
-[ ] Tôi không để nhánh sau bị điều kiện trước che hoàn toàn.
-[ ] Tôi đặt ngoặc khi kết hợp AND và OR để làm rõ nghĩa.
-[ ] Tôi hiểu short-circuit và các tác dụng phụ có thể bị bỏ qua.
-[ ] Tôi không nhầm giá trị thiếu với 0, False hoặc chuỗi rỗng.
-[ ] Tôi đã kiểm tra đầu vào không hợp lệ và các giá trị đặc biệt.
-[ ] Tôi dùng tên predicate mang nghĩa nghiệp vụ.
-[ ] Tôi đã giảm lồng sâu bằng guard clause khi có ích.
-[ ] Tôi có bảng quyết định cho quy tắc nhiều điều kiện.
-[ ] Mọi trạng thái hợp lệ đều có nhánh xử lý, trạng thái lỗi rõ ràng.
-[ ] Tôi đã thử biên và các tổ hợp điều kiện quan trọng.
-[ ] Tôi không coi branch coverage là đủ bảo đảm logic.
-[ ] Các điều kiện xác thực/ủy quyền bắt buộc không thể bị bỏ qua.
-[ ] Tôi không dùng if đơn thuần thay giao dịch khi dữ liệu đổi đồng thời.
-[ ] Tôi có kiểm thử bảo vệ hành vi trước và sau refactor.
-[ ] Tôi đã xét chi phí thực sự của điều kiện và thao tác trong nhánh.
+[ ] I have translated requirements into testable conditions.
+[ ] I know whether conditions are independent or mutually exclusive.
+[ ] I used if/elif/else consistent with priority order.
+[ ] I did not let an earlier condition completely shadow a later branch.
+[ ] I placed parentheses when combining AND and OR to clarify meaning.
+[ ] I understand short-circuiting and side effects that may be skipped.
+[ ] I did not confuse missing values with 0, False, or empty strings.
+[ ] I checked invalid inputs and special values.
+[ ] I used predicate names with business meaning.
+[ ] I reduced deep nesting with guard clauses where helpful.
+[ ] I built a decision table for multi-condition rules.
+[ ] Every valid state has a handling branch, with explicit error states.
+[ ] I tested boundaries and important condition combinations.
+[ ] I did not treat branch coverage as sufficient proof of logic.
+[ ] Mandatory authentication/authorization checks cannot be bypassed.
+[ ] I did not use plain if statements in place of transactions on concurrent data.
+[ ] I have tests protecting behavior before and after refactoring.
+[ ] I considered the true cost of conditions and branch operations.
 ~~~
 
-**Kết luận:** Rẽ nhánh là công cụ biến **logic mệnh đề** thành **luồng điều khiển có thể thực thi**. `and`, `or`, `not` giúp kết hợp các quy tắc, nhưng ý nghĩa thật phụ thuộc vào **đặc tả, thứ tự đánh giá, kiểu dữ liệu và tác dụng phụ**. Viết điều kiện đúng cú pháp chỉ là bước đầu; bước quan trọng là chứng minh **không bỏ sót, không cho phép nhầm, không từ chối nhầm**, và mọi trường hợp biên đều được xử lý theo chính sách.
+**Conclusion:** Branching is the tool that turns **propositional logic** into **executable control flow**. `and`, `or`, and `not` help combine rules, yet real meaning depends on **specifications, evaluation order, data types, and side effects**. Writing syntactically valid conditions is only the first step; the crucial step is proving **nothing is missed, nothing is wrongly allowed, nothing is wrongly denied**, and every boundary case is handled according to policy.
 
-Để tránh logic khó theo dõi, hãy **đặt tên điều kiện, tách kiểm tra thuần, dùng guard clause có chủ đích, xây bảng quyết định và kiểm thử từng nhánh quan trọng**. Khi chương trình hoạt động trong hệ điều hành, mạng và cơ sở dữ liệu, còn phải tính tới **dữ liệu thiếu, trạng thái đồng thời, giao dịch và quyền truy cập**. Một hệ thống đáng tin cậy cần cả **điều kiện dễ đọc** lẫn **ràng buộc đúng ở nơi dữ liệu thực sự được cập nhật**.
+To avoid hard-to-follow logic, **name conditions, extract pure checks, use guard clauses purposefully, build decision tables, and test every important branch**. When programs run across operating systems, networks, and databases, also account for **missing data, concurrent state, transactions, and access control**. A reliable system requires both **readable conditions** and **proper constraints where data is actually updated**.

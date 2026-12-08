@@ -1,325 +1,325 @@
-# Phát hiện lỗi bằng timeout và các khả năng nghi ngờ sai
+# Failure Detection Using Timeouts and False Suspicion Possibilities
 
-Trong hệ thống phân tán, một máy chủ có thể ngừng hoạt động, một tiến trình có thể bị treo, hoặc mạng có thể làm chậm thông điệp. Khi một dịch vụ gửi yêu cầu nhưng không nhận được phản hồi đúng hạn, nó phải quyết định có nên xem thành phần ở đầu bên kia là không hoạt động hay tiếp tục chờ.
+In a distributed system, a server may stop operating, a process may hang, or the network may delay messages. When a service sends a request and does not receive a response on time, it must decide whether to treat the component on the other end as non-operational or continue waiting.
 
-Hệ thống thường dùng **timeout** (thời hạn chờ) để phát hiện tình huống không có phản hồi trong một khoảng thời gian. Tuy nhiên, timeout không chứng minh tiến trình từ xa đã hỏng. Nó chỉ cho biết hệ thống chưa quan sát được phản hồi trước thời hạn đã đặt. Một máy chủ vẫn có thể đang chạy nhưng bị quá tải, tạm dừng do garbage collection, mất gói tin hoặc bị phân vùng mạng. Vì vậy, phát hiện lỗi trong hệ thống phân tán thường là quá trình **đưa ra nghi ngờ dựa trên bằng chứng không đầy đủ**, rồi điều chỉnh quyết định khi có thông tin mới.
+Systems commonly use a **timeout** to detect situations where no response arrives within a given duration. However, a timeout does not prove that the remote process has failed. It only indicates that the system has not observed a response before the set deadline. A server may still be running while overloaded, paused by garbage collection, experiencing packet loss, or isolated by a network partition. Therefore, failure detection in distributed systems is usually a process of **forming suspicions based on incomplete evidence**, then adjusting decisions when new information arrives.
 
-Chủ đề này giúp phân biệt lỗi thực sự với độ trễ, hiểu cách chọn timeout và cách giảm tác động của nghi ngờ sai. Đây là nền tảng để xây dựng dịch vụ chịu lỗi, bộ điều phối cụm, cơ chế health check và giao thức phối hợp giữa các nút.
+This topic helps distinguish real failures from latency, understand how to choose timeouts, and reduce the impact of false suspicion. It is foundational for building fault-tolerant services, cluster orchestrators, health-check mechanisms, and coordination protocols across nodes.
 
-## 1. Timeout cho biết điều gì?
+## 1. What does a timeout tell us?
 
-**Timeout** là giới hạn thời gian mà một thao tác được phép chờ trước khi hệ thống kết luận thao tác không hoàn tất đúng hạn. Ví dụ, dịch vụ A gửi yêu cầu đến dịch vụ B và đặt timeout 2 giây. Nếu sau 2 giây A chưa nhận được phản hồi, lời gọi có thể trả về lỗi timeout.
+A **timeout** is the time limit an operation is allowed to wait before the system concludes that the operation did not complete on time. For example, service A sends a request to service B with a 2-second timeout. If A has not received a response after 2 seconds, the call may return a timeout error.
 
-Timeout cho biết:
+A timeout tells us:
 
-- Phản hồi chưa đến nơi gọi trong thời hạn quy định.
-- Yêu cầu có thể đã bị mất, bị trì hoãn, hoặc đang được xử lý lâu hơn dự kiến.
-- Thành phần từ xa có thể đã dừng, bị treo, quá tải hoặc không thể truy cập.
+- The response has not arrived at the caller within the specified deadline.
+- The request may have been lost, delayed, or is taking longer than expected to process.
+- The remote component may have stopped, hung, become overloaded, or become unreachable.
 
-Timeout **không tự chứng minh**:
+A timeout **does not by itself prove**:
 
-- Tiến trình từ xa đã kết thúc.
-- Máy chủ từ xa đã mất điện.
-- Yêu cầu chưa được thực thi.
-- Dữ liệu chưa được ghi hoặc giao dịch chưa được commit.
+- That the remote process has terminated.
+- That the remote server has lost power.
+- That the request was not executed.
+- That data was not written or the transaction was not committed.
 
-Điểm cuối cùng đặc biệt quan trọng. Một yêu cầu có thể đã được dịch vụ B xử lý và ghi dữ liệu thành công, nhưng phản hồi bị mất trên đường về. A hết thời gian chờ nên không biết thao tác đã thành công hay chưa. Nếu A gửi lại một yêu cầu tạo đơn hàng mà không có cơ chế chống trùng lặp, B có thể tạo hai đơn hàng.
+The last point is especially important. A request may have already been processed and written to storage by service B, yet the response was lost on the way back. A times out and thus does not know whether the operation succeeded. If A resends an order-creation request without deduplication, B might create two orders.
 
-Do đó, timeout là một quan sát về thời gian và khả năng liên lạc. Nó là tín hiệu để kích hoạt chính sách xử lý lỗi, không phải bằng chứng tuyệt đối về trạng thái nội bộ của thành phần từ xa.
+Therefore, a timeout is an observation about time and reachability. It is a signal to trigger error-handling policies, not absolute proof of the remote component's internal state.
 
-## 2. Vì sao hệ thống phân tán khó xác định một nút đã hỏng?
+## 2. Why is it hard for distributed systems to determine whether a node has failed?
 
-Trong một chương trình chạy trên một máy, hệ điều hành có thể cung cấp thông tin về tiến trình và trạng thái tài nguyên. Trong hệ thống phân tán, các nút chỉ trao đổi thông điệp qua mạng. Một nút thường không thể trực tiếp quan sát CPU, bộ nhớ hoặc trạng thái tiến trình của nút khác.
+In a program running on a single machine, the operating system can provide information about processes and resource states. In a distributed system, nodes exchange messages solely over the network. One node usually cannot directly inspect the CPU, memory, or process state of another node.
 
-Giả sử nút A gửi thông điệp đến nút B nhưng không nhận được phản hồi. Có nhiều khả năng:
+Suppose node A sends a message to node B and receives no response. There are many possibilities:
 
-1. B đã dừng hoặc bị lỗi phần cứng.
-2. B còn chạy nhưng quá tải nên chưa xử lý được yêu cầu.
-3. B đã gửi phản hồi nhưng gói tin bị mất.
-4. Mạng giữa A và B bị gián đoạn hoặc phân vùng.
-5. B đang tạm dừng lâu do garbage collection, swapping, snapshot máy ảo hoặc cơ chế điều phối.
-6. A bị chậm hoặc bị tạm dừng, khiến nó không xử lý được phản hồi đúng hạn.
-7. Đường truyền hoặc một thành phần trung gian như proxy, load balancer đang gặp sự cố.
+1. B has stopped or suffered a hardware failure.
+2. B is still running but overloaded and has not yet processed the request.
+3. B sent a response, but the packet was lost.
+4. The network between A and B is disrupted or partitioned.
+5. B is experiencing a long pause due to garbage collection, swapping, VM snapshots, or scheduling.
+6. A is slow or paused, preventing it from processing the response on time.
+7. The link or an intermediate component such as a proxy or load balancer is having an issue.
 
-Từ góc nhìn của A, một số tình huống trên tạo ra cùng một biểu hiện: không có phản hồi trước timeout. Nếu hệ thống không có giới hạn trên đáng tin cậy cho độ trễ mạng và thời gian xử lý, A không thể luôn phân biệt một B đã chết với một B chỉ đang chậm.
+From A's perspective, several of the above situations produce the exact same symptom: no response before the timeout. If the system lacks reliable upper bounds on network latency and processing time, A cannot always distinguish a dead B from a slow B.
 
-Trong mô hình hệ thống bất đồng bộ (*asynchronous system*), thông điệp có thể bị trì hoãn không giới hạn và tiến trình có thể chạy chậm tùy ý. Khi đó, không có timeout hữu hạn nào có thể vừa bảo đảm luôn phát hiện mọi lỗi trong thời gian hữu hạn, vừa bảo đảm không bao giờ nghi ngờ nhầm một nút còn sống. Các hệ thống thực tế phải chọn mức đánh đổi dựa trên giả định vận hành và mục tiêu dịch vụ.
+In an *asynchronous system* model, messages can be delayed arbitrarily long and processes can run arbitrarily slowly. Under that model, no finite timeout can simultaneously guarantee detecting every failure in finite time and never falsely suspecting a live node. Real-world systems must choose trade-offs based on operational assumptions and service objectives.
 
-## 3. Phát hiện lỗi bằng timeout
+## 3. Failure detection with timeouts
 
-Một bộ phát hiện lỗi đơn giản có thể hoạt động theo trình tự:
+A simple failure detector can operate in the following sequence:
 
-1. Nút A gửi yêu cầu hoặc thông điệp kiểm tra đến nút B.
-2. A ghi nhận thời điểm bắt đầu và chờ phản hồi.
-3. Nếu phản hồi đến trước thời hạn, A xem B đang có khả năng giao tiếp tại thời điểm đó.
-4. Nếu thời hạn hết mà chưa có phản hồi, A đánh dấu B là nghi ngờ không hoạt động (*suspected*).
-5. Hệ thống áp dụng chính sách phù hợp, chẳng hạn gửi lại yêu cầu, chuyển lưu lượng sang nút khác hoặc thu thập thêm bằng chứng.
-6. Nếu B phản hồi lại, hệ thống có thể xóa trạng thái nghi ngờ hoặc điều chỉnh đánh giá.
+1. Node A sends a request or probe message to node B.
+2. A records the start time and waits for a response.
+3. If a response arrives before the deadline, A considers B reachable at that moment.
+4. If the deadline expires without a response, A marks B as *suspected*.
+5. The system applies an appropriate policy, such as retrying the request, shifting traffic to another node, or gathering more evidence.
+6. If B responds later, the system can clear the suspicion state or revise its assessment.
 
-    Nút A                                      Nút B
+    Node A                                     Node B
       |                                          |
       |---------- Probe / Request -------------->|
       |                                          |
-      |             chờ phản hồi                 |
+      |             wait for response            |
       |                                          |
       |<------------- Response ------------------|
       |
-      | Nếu phản hồi đến trước deadline: reachable
-      | Nếu hết deadline: suspected
+      | If response arrives before deadline: reachable
+      | If deadline expires: suspected
 
-Phản hồi thành công chỉ chứng minh B có thể giao tiếp tại thời điểm phản hồi; nó không bảo đảm B sẽ tiếp tục hoạt động trong tương lai. Ngược lại, timeout chỉ tạo nghi ngờ, và nghi ngờ đó có thể cần được cập nhật khi có thông điệp mới.
+A successful response only proves B was reachable at the moment of response; it does not guarantee B will stay healthy in the future. Conversely, a timeout only creates a suspicion, and that suspicion may need to be updated when new messages arrive.
 
-### Timeout trong yêu cầu và phản hồi
+### Timeouts in request and response
 
-Với giao tiếp request-response, timeout thường bao gồm nhiều thành phần:
+For request-response communication, a timeout typically spans multiple components:
 
-- Thời gian chờ kết nối hoặc thiết lập phiên.
-- Thời gian gửi yêu cầu.
-- Thời gian yêu cầu nằm trong hàng đợi.
-- Thời gian dịch vụ xử lý.
-- Thời gian gửi phản hồi về.
-- Thời gian phía gọi nhận và xử lý phản hồi.
+- Time spent waiting to establish a connection or session.
+- Time spent sending the request.
+- Time the request sits in queues.
+- Time spent by the service processing it.
+- Time spent sending the response back.
+- Time for the caller to receive and process the response.
 
-Nếu một ứng dụng chỉ đặt timeout cho một phần của thao tác, tổng thời gian chờ thực tế có thể dài hơn dự kiến. Vì vậy cần phân biệt timeout theo từng giai đoạn với deadline tổng thể của yêu cầu.
+If an application only sets a timeout for part of the operation, the actual total wait time may be longer than expected. Thus, per-stage timeouts must be distinguished from the overall request deadline.
 
 ### Heartbeat
 
-**Heartbeat** là thông điệp định kỳ để một nút báo rằng nó vẫn đang hoạt động hoặc vẫn có thể liên lạc. Ví dụ, nút B gửi heartbeat cho nút giám sát A mỗi giây. Nếu A không nhận được heartbeat trong một khoảng thời gian, A có thể đánh dấu B là nghi ngờ.
+A **heartbeat** is a periodic message sent by a node to signal that it is still alive or reachable. For example, node B sends a heartbeat to monitoring node A every second. If A does not receive a heartbeat within a given window, A can mark B as suspected.
 
-Heartbeat có thể là thông điệp riêng hoặc được gộp vào lưu lượng trao đổi bình thường. Nó giúp phát hiện sự im lặng của một nút, nhưng cũng có hạn chế:
+Heartbeats can be dedicated messages or piggybacked onto normal traffic. They help detect node silence, but also have limitations:
 
-- Heartbeat có thể bị mất hoặc trì hoãn dù B vẫn hoạt động.
-- B có thể gửi heartbeat thành công nhưng dịch vụ ứng dụng bên trong B đã bị treo.
-- Một heartbeat nhỏ có thể đi qua trong khi đường truyền dữ liệu lớn hoặc một phụ thuộc khác đang lỗi.
-- Nếu hệ thống gửi heartbeat quá thường xuyên, chính lưu lượng kiểm tra có thể làm tăng tải.
+- Heartbeats can be lost or delayed even while B is still operating.
+- B may send heartbeats successfully while the application service inside B is hung.
+- A small heartbeat may get through while large data transfers or another dependency are failing.
+- If the system sends heartbeats too frequently, the probing traffic itself can increase load.
 
-Vì vậy, heartbeat nên phản ánh đúng thành phần cần giám sát. Nếu mục tiêu là kiểm tra toàn bộ khả năng phục vụ, chỉ kiểm tra tiến trình còn sống là chưa đủ; cần health check ở mức ứng dụng hoặc kiểm tra một thao tác đại diện.
+Therefore, a heartbeat should reflect the component that actually needs monitoring. If the goal is to check overall serving capability, checking only that the process is alive is insufficient; application-level health checks or representative operation checks are needed.
 
-## 4. Chọn timeout: nhanh hay ít nghi ngờ sai?
+## 4. Choosing a timeout: fast detection or fewer false suspicions?
 
-Timeout ngắn giúp hệ thống phản ứng nhanh khi nút thật sự hỏng, nhưng dễ nghi ngờ nhầm khi mạng hoặc dịch vụ chỉ chậm tạm thời. Timeout dài giảm số lần nghi ngờ sai nhưng làm chậm việc phát hiện lỗi và chuyển hướng công việc.
+Short timeouts help the system react quickly when a node genuinely fails, but easily trigger false suspicions when the network or service is merely temporarily slow. Long timeouts reduce false suspicions but delay failure detection and work rerouting.
 
-| Cách chọn | Lợi ích | Rủi ro |
+| Choice | Benefit | Risk |
 |---|---|---|
-| Timeout rất ngắn | Phát hiện nhanh tình huống không phản hồi | Nhạy với jitter, tải tăng đột biến và độ trễ mạng |
-| Timeout dài | Ít nghi ngờ nhầm hơn khi có độ trễ thông thường | Phát hiện lỗi và phục hồi chậm |
-| Timeout thích nghi | Có thể theo kịp thay đổi của độ trễ | Cần thống kê tốt, giới hạn an toàn và tránh học theo trạng thái quá tải kéo dài |
+| Very short timeout | Quickly detects non-responsive situations | Sensitive to jitter, traffic spikes, and network latency |
+| Long timeout | Fewer false suspicions under normal latency variations | Slow failure detection and recovery |
+| Adaptive timeout | Can track changes in latency | Requires solid statistics, safety bounds, and avoiding learning from prolonged overload |
 
-Không có một giá trị timeout phù hợp cho mọi hệ thống. Khi chọn cần xem xét:
+No single timeout value fits every system. When choosing one, consider:
 
-- Phân bố thời gian phản hồi thực tế, không chỉ giá trị trung bình.
-- Độ trễ mạng giữa các vùng hoặc trung tâm dữ liệu.
-- Mức tải và thời gian xử lý cực đại hợp lý của dịch vụ.
-- Mục tiêu thời gian phục hồi (*recovery time objective*).
-- Tần suất có thể chấp nhận của nghi ngờ sai.
-- Số lượng yêu cầu đồng thời và chi phí của việc gửi lại.
+- The actual response-time distribution, not just the mean.
+- Network latency across zones or data centers.
+- Load levels and reasonable peak service processing times.
+- The *recovery time objective*.
+- The acceptable frequency of false suspicions.
+- Concurrency levels and the cost of retries.
 
-Một cách khởi đầu là đo độ trễ trong điều kiện bình thường và khi tải cao, sau đó chọn timeout có khoảng đệm so với phân vị độ trễ phù hợp (chẳng hạn p99 hoặc p99.9 tùy mục tiêu). Tuy nhiên, phân vị quá khứ không bảo đảm độ trễ tương lai; hệ thống vẫn cần giám sát và điều chỉnh.
+A starting approach is to measure latency under normal conditions and high load, then pick a timeout with headroom above an appropriate latency percentile (such as p99 or p99.9 depending on goals). However, past percentiles do not guarantee future latency; the system still requires monitoring and tuning.
 
-Timeout phải được xem cùng ngân sách thời gian của toàn bộ yêu cầu. Nếu client chờ tối đa 3 giây, việc mỗi tầng dịch vụ lại chờ 3 giây có thể khiến tổng thời gian vượt xa deadline của client.
+Timeouts must be considered alongside the time budget of the entire request. If the client waits at most 3 seconds, having every service layer wait 3 seconds can push total time far past the client's deadline.
 
-## 5. Nghi ngờ sai (false suspicion)
+## 5. False suspicion
 
-**Nghi ngờ sai** xảy ra khi bộ phát hiện lỗi đánh dấu một nút là không hoạt động hoặc không đáng tin cậy trong khi nút đó vẫn còn sống và có thể tiếp tục phục vụ. Đây là hệ quả tự nhiên khi quyết định được đưa ra từ timeout trong môi trường có độ trễ không chắc chắn.
+**False suspicion** occurs when a failure detector marks a node as down or unreliable while that node is still alive and capable of serving. It is a natural consequence of making decisions from timeouts in environments with uncertain latency.
 
-Ví dụ:
+Example:
 
-1. B vẫn hoạt động nhưng CPU đang quá tải.
-2. Heartbeat từ B bị trì hoãn trong hàng đợi mạng.
-3. A không nhận heartbeat trước timeout và đánh dấu B là suspected.
-4. Bộ điều phối loại B khỏi danh sách nút phục vụ.
-5. Một lúc sau heartbeat hoặc phản hồi của B đến nơi; B thực tế chưa từng dừng.
+1. B is still operating, but its CPU is overloaded.
+2. Heartbeats from B are delayed in network queues.
+3. A misses the heartbeat before timeout and marks B as suspected.
+4. The orchestrator removes B from the serving pool.
+5. Shortly afterward, B's heartbeat or response arrives; B never actually stopped.
 
-Nghi ngờ sai có thể gây hậu quả đáng kể:
+False suspicion can have significant consequences:
 
-- Lưu lượng bị chuyển sang các nút khác, khiến chúng quá tải theo.
-- Một nút bị loại khỏi cụm rồi được thêm lại liên tục, gây dao động membership.
-- Hệ thống tạo bản sao hoặc thực hiện failover không cần thiết.
-- Nếu quyết định ghi dữ liệu hoặc bầu leader không được bảo vệ, có thể xuất hiện hai thành phần cùng nghĩ mình có quyền điều phối (*split brain*).
-- Việc retry đồng loạt có thể tạo thêm tải đúng lúc hệ thống đang suy giảm.
+- Traffic shifts to other nodes, overloading them in turn.
+- A node is repeatedly removed from and re-added to the cluster, causing membership flapping.
+- The system creates unnecessary replicas or executes unneeded failovers.
+- If write permissions or leader election are unprotected, two components may both believe they hold coordination authority (*split brain*).
+- Simultaneous retries can generate additional load right when the system is degraded.
 
-Nghi ngờ sai không chỉ là vấn đề hiển thị trạng thái. Nó có thể biến một chậm trễ tạm thời thành sự cố lan rộng nếu hệ thống phản ứng quá mạnh.
+False suspicion is not just a status display issue. It can turn a temporary slowdown into a widespread outage if the system overreacts.
 
-### Phân biệt trạng thái nghi ngờ và trạng thái đã xác nhận lỗi
+### Distinguishing suspected state from confirmed failure state
 
-Một thiết kế thận trọng có thể dùng nhiều trạng thái:
+A cautious design can use multiple states:
 
-| Trạng thái | Ý nghĩa | Hành động thường gặp |
+| State | Meaning | Common action |
 |---|---|---|
-| Healthy / Alive | Có bằng chứng gần đây cho thấy nút đang đáp ứng | Tiếp tục sử dụng theo chính sách |
-| Suspected | Không nhận được tín hiệu đúng hạn hoặc có dấu hiệu bất thường | Tăng giám sát, hạn chế giao việc mới tùy mức rủi ro |
-| Unreachable | Không thể liên lạc qua đường kiểm tra hiện tại | Chuyển lưu lượng có kiểm soát, thử đường thay thế |
-| Failed / Removed | Chính sách cụm đã quyết định loại nút khỏi membership | Thực hiện phục hồi hoặc tái phân bổ có kiểm soát |
+| Healthy / Alive | Recent evidence shows the node is responsive | Continue using per policy |
+| Suspected | Signal missed on time or abnormal signs observed | Increase monitoring, limit new work depending on risk |
+| Unreachable | Cannot be reached over the current check path | Shift traffic in a controlled manner, try alternate paths |
+| Failed / Removed | Cluster policy decided to remove the node from membership | Perform controlled recovery or rebalancing |
 
-Tên và số lượng trạng thái khác nhau giữa các hệ thống. Điều quan trọng là không biến một timeout đơn lẻ thành quyết định không thể đảo ngược nếu thao tác có thể gây mất dữ liệu hoặc chia đôi quyền điều phối.
+State names and counts vary across systems. What matters is not turning a single timeout into an irreversible decision if the action could cause data loss or split coordination authority.
 
-## 6. Các cách giảm nghi ngờ sai
+## 6. Ways to reduce false suspicions
 
-### 6.1. Dùng timeout có khoảng đệm và dựa trên số liệu
+### 6.1. Use metric-based timeouts with headroom
 
-Đo thời gian phản hồi ở nhiều mức tải, nhiều vùng mạng và trong các tình huống có độ trễ cao. Chọn timeout dựa trên phân bố thay vì chỉ dùng một giá trị trung bình. Cần cập nhật số liệu định kỳ nhưng không để một đợt quá tải kéo dài khiến timeout tự tăng vô hạn.
+Measure response times across multiple load levels, network zones, and high-latency scenarios. Choose timeouts based on distributions rather than just averages. Update metrics periodically, but prevent prolonged overload periods from causing timeouts to grow without bound.
 
-### 6.2. Xác nhận qua nhiều lần kiểm tra
+### 6.2. Confirm across multiple checks
 
-Thay vì loại nút ngay sau một lần timeout, hệ thống có thể yêu cầu nhiều lần kiểm tra liên tiếp thất bại hoặc đợi thêm một khoảng xác nhận. Cách này giảm tác động của mất gói đơn lẻ nhưng làm chậm phát hiện lỗi thật.
+Instead of removing a node after a single timeout, the system can require several consecutive failed checks or wait an extra confirmation period. This reduces the impact of isolated packet loss, though it slows detection of true failures.
 
-Có thể kết hợp các tín hiệu:
+Signals can be combined:
 
-- Heartbeat định kỳ.
-- Probe chủ động từ một hoặc nhiều nút khác.
-- Health check ở mức ứng dụng.
-- Quan sát lỗi kết nối và thời gian phản hồi của yêu cầu thật.
-- Thông tin từ bộ điều phối hoặc hệ thống giám sát hạ tầng.
+- Periodic heartbeats.
+- Active probes from one or more other nodes.
+- Application-level health checks.
+- Connection errors and response times observed on real requests.
+- Information from the orchestrator or infrastructure monitoring.
 
-Nhiều lần kiểm tra không hoàn toàn độc lập nếu tất cả đi qua cùng một liên kết mạng hoặc cùng một thành phần trung gian. Vì vậy, tăng số lần probe không tự động loại bỏ mọi nghi ngờ sai.
+Multiple checks are not truly independent if they all traverse the same network link or intermediate component. Therefore, increasing probe counts does not automatically eliminate all false suspicions.
 
-### 6.3. Dùng nhiều người quan sát
+### 6.3. Use multiple observers
 
-Nếu chỉ một nút A không liên lạc được với B, có thể đường mạng A–B gặp lỗi riêng. Nếu nhiều nút độc lập cùng không liên lạc được với B, bằng chứng B gặp sự cố mạnh hơn.
+If only node A cannot reach B, the A–B network path might have an isolated fault. If multiple independent nodes all fail to reach B, the evidence that B is experiencing an incident is stronger.
 
-Một hệ thống membership có thể trao đổi thông tin nghi ngờ theo kiểu gossip. Nút A thông báo rằng nó nghi ngờ B; các nút khác có thể kiểm tra B từ đường mạng của chúng và gửi kết quả. Cách này giúp giảm phụ thuộc vào một người quan sát duy nhất, nhưng cũng cần xử lý thông tin cũ, thông điệp đến trễ và các quan sát mâu thuẫn.
+A membership system can exchange suspicion information via gossip. Node A announces that it suspects B; other nodes can probe B from their own network paths and report results. This reduces reliance on a single observer, though stale information, delayed messages, and conflicting observations must still be handled.
 
-### 6.4. Cho phép trạng thái nghi ngờ được đảo ngược
+### 6.4. Allow suspicion state to be refuted
 
-Nếu một nút bị nghi ngờ nhưng sau đó gửi được heartbeat hợp lệ, hệ thống có thể phục hồi trạng thái của nó. Cần xác định rõ thứ tự sự kiện và phiên bản membership để một thông điệp cũ không vô tình ghi đè quyết định mới.
+If a suspected node later sends a valid heartbeat, the system can restore its status. Event ordering and membership versions must be clearly defined so stale messages do not accidentally overwrite newer decisions.
 
-Một số hệ thống dùng epoch, generation number hoặc incarnation number. Khi nút khởi động lại hay làm mới trạng thái, số thế hệ tăng lên. Thông tin gắn với thế hệ cũ có thể bị bỏ qua để tránh nhầm thông điệp cũ với trạng thái hiện tại.
+Some systems use an epoch, generation number, or incarnation number. When a node restarts or refreshes its state, its generation number increases. Information tagged with older generations can be ignored to avoid confusing old messages with current state.
 
-### 6.5. Giới hạn hành động sau timeout
+### 6.5. Limit actions taken after a timeout
 
-Khi timeout xảy ra, hành động đầu tiên có thể chỉ là ngừng gửi yêu cầu mới đến nút đó trong thời gian ngắn, đồng thời tiếp tục kiểm tra. Với thao tác ghi hoặc thay đổi membership, cần thêm cơ chế đồng thuận, lease, fencing token hoặc kiểm tra phiên bản để tránh hai nút cùng hành động như leader.
+When a timeout occurs, the initial action may simply be to stop sending new requests to that node briefly while continuing to check it. For writes or membership changes, add consensus protocols, leases, fencing tokens, or version checks to prevent two nodes from acting as leader at the same time.
 
-Việc chuyển lưu lượng cũng cần tránh dồn tất cả yêu cầu sang một nút còn lại. Cần có giới hạn tải, cân bằng tải và cơ chế từ chối có kiểm soát khi hệ thống không còn đủ năng lực.
+Traffic shifting must also avoid dumping all requests onto one remaining node. Load limits, load balancing, and controlled rejection are needed when remaining capacity is insufficient.
 
-## 7. Timeout thích nghi và bộ phát hiện lỗi phi tích lũy
+## 7. Adaptive timeouts and phi accrual failure detectors
 
-Một timeout cố định có thể không phù hợp khi độ trễ thay đổi theo tải hoặc thời gian trong ngày. Một số hệ thống dùng bộ phát hiện lỗi thích nghi (*adaptive failure detector*) để đánh giá mức độ bất thường của khoảng thời gian không nhận được heartbeat.
+A fixed timeout may be unsuitable when latency varies by load or time of day. Some systems use an *adaptive failure detector* to evaluate how abnormal a heartbeat silence interval is.
 
-Một ví dụ là **phi accrual failure detector**. Thay vì chỉ trả về alive hoặc failed, bộ phát hiện tính một giá trị phi biểu thị mức độ nghi ngờ tăng theo thời gian không nhận heartbeat.
+One example is the **phi accrual failure detector**. Rather than simply returning alive or failed, the detector computes a phi value representing suspicion level that rises as time passes without a heartbeat.
 
-Giả sử bộ phát hiện thu thập khoảng thời gian giữa các heartbeat trước đó và ước lượng hàm phân phối tích lũy F(t). Nếu đã trôi qua khoảng thời gian Δ kể từ heartbeat gần nhất, giá trị nghi ngờ có thể được tính khái quát:
+Suppose the detector collects intervals between previous heartbeats and estimates a cumulative distribution function F(t). If time Δ has elapsed since the last heartbeat, the suspicion value can be expressed conceptually as:
 
     phi(Δ) = -log10(1 - F(Δ))
 
-Trong đó F(Δ) biểu thị xác suất một khoảng thời gian heartbeat bình thường không vượt quá Δ theo mô hình đã ước lượng. Khi Δ càng lớn so với phân bố quan sát, xác suất đuôi 1 - F(Δ) càng nhỏ và phi càng tăng.
+Here F(Δ) represents the probability that a normal heartbeat interval does not exceed Δ under the estimated model. As Δ grows larger relative to the observed distribution, the tail probability 1 - F(Δ) shrinks and phi increases.
 
-Hệ thống có thể chọn ngưỡng phi để quyết định khi nào chuyển sang trạng thái suspected. Ngưỡng cao làm bộ phát hiện ít nhạy hơn với độ trễ nhưng phát hiện lỗi chậm hơn; ngưỡng thấp phản ứng nhanh hơn nhưng dễ nghi ngờ sai.
+The system can choose a phi threshold to decide when to transition to the suspected state. A high threshold makes the detector less sensitive to latency spikes but slower to detect failures; a low threshold reacts faster but increases false suspicions.
 
-Phi accrual không biến phát hiện lỗi thành phép đo chắc chắn. Nó chỉ cung cấp mức nghi ngờ có điều kiện theo mô hình thống kê và dữ liệu đã quan sát. Nếu mạng thay đổi đột ngột hoặc dữ liệu lịch sử không đại diện cho điều kiện hiện tại, đánh giá vẫn có thể sai.
+Phi accrual does not turn failure detection into a certainty. It only provides a conditional suspicion score based on a statistical model and observed data. If the network changes abruptly or historical data does not represent current conditions, the assessment can still be wrong.
 
-## 8. Retry, backoff và tính an toàn của yêu cầu
+## 8. Retry, backoff, and request safety
 
-Sau timeout, client thường cân nhắc gửi lại yêu cầu. Retry có thể giúp vượt qua mất gói hoặc lỗi tạm thời, nhưng gửi lại không đúng cách có thể làm hệ thống quá tải hoặc thực hiện một thao tác nhiều lần.
+After a timeout, a client often considers resending the request. Retries can overcome packet loss or transient errors, but improper retries can overload the system or execute an operation multiple times.
 
-### 8.1. Không phải timeout nào cũng có nghĩa yêu cầu chưa chạy
+### 8.1. Not every timeout means the request did not run
 
-Giả sử client gửi yêu cầu chuyển 100.000 đồng:
+Suppose a client sends a request to transfer 100,000 VND:
 
-1. Server nhận yêu cầu và ghi giao dịch thành công.
-2. Server gửi phản hồi thành công.
-3. Phản hồi bị mất trên mạng.
-4. Client hết timeout và không biết giao dịch đã được ghi hay chưa.
+1. The server receives the request and records the transaction successfully.
+2. The server sends a success response.
+3. The response is lost on the network.
+4. The client times out and does not know whether the transaction was recorded.
 
-Nếu client gửi lại một yêu cầu mới, server có thể ghi giao dịch lần thứ hai. Đây là lý do các thao tác có tác động phụ cần được thiết kế để xử lý retry an toàn.
+If the client sends a new request, the server may record the transaction a second time. This is why operations with side effects must be designed to handle retries safely.
 
 ### 8.2. Idempotency key
 
-Một cách phổ biến là client gửi một **idempotency key** duy nhất cho một ý định nghiệp vụ. Server lưu kết quả gắn với key đó. Khi nhận lại yêu cầu có cùng key, server trả kết quả đã lưu hoặc xác định yêu cầu đã được xử lý, thay vì thực hiện tác động phụ lần nữa.
+A common approach is for the client to send a unique **idempotency key** for a single business intent. The server stores the result associated with that key. When receiving another request with the same key, the server returns the stored result or recognizes that the request was already processed instead of repeating the side effect.
 
-Ví dụ:
+Example:
 
     POST /payments
     Idempotency-Key: order-2026-00042
 
     { "amount": 100000, "currency": "VND" }
 
-Khóa phải được tạo và lưu theo phạm vi phù hợp, có thời hạn lưu trữ và quy tắc xử lý khi hai yêu cầu cùng key đến đồng thời. Chỉ gửi cùng một chuỗi key mà server không lưu hoặc không kiểm tra thì chưa tạo được tính idempotent.
+The key must be generated and stored in an appropriate scope, with a retention period and rules for handling two concurrent requests carrying the same key. Sending the same key string without the server storing or checking it does not achieve idempotency.
 
-### 8.3. Exponential backoff và jitter
+### 8.3. Exponential backoff and jitter
 
-Nếu nhiều client cùng retry ngay sau một sự cố, chúng có thể tạo một đợt tải mới lên dịch vụ vừa phục hồi. **Exponential backoff** tăng khoảng chờ sau mỗi lần thất bại, thường theo cấp số nhân và có giới hạn tối đa.
+If many clients retry immediately after an outage, they can create a new load spike on the newly recovering service. **Exponential backoff** increases the wait interval after each failure, typically exponentially up to a maximum cap.
 
-Ví dụ, thời gian chờ cơ sở có thể tăng từ 200 ms lên 400 ms, 800 ms rồi 1.600 ms, nhưng dừng ở một giới hạn cấu hình. **Jitter** thêm yếu tố ngẫu nhiên vào thời gian chờ để các client không đồng loạt gửi lại ở cùng thời điểm.
+For example, the base wait time can grow from 200 ms to 400 ms, 800 ms, and 1,600 ms, stopping at a configured cap. **Jitter** adds randomness to the wait time so clients do not all retry at the exact same moment.
 
-Một dạng full jitter thường dùng:
+A commonly used full jitter formula:
 
     delay = random(0, min(cap, base * 2^attempt))
 
-Retry cần có giới hạn số lần, deadline tổng thể và phân loại lỗi. Không nên retry vô hạn hoặc retry mọi lỗi, chẳng hạn lỗi xác thực hay yêu cầu không hợp lệ. Với lỗi quá tải, retry dày đặc có thể làm tình hình nặng hơn.
+Retries need a limit on attempts, an overall deadline, and error classification. Infinite retries or retrying every error—such as authentication errors or invalid requests—should be avoided. For overload errors, aggressive retries can make things worse.
 
-## 9. Deadline và timeout ở nhiều tầng
+## 9. Multi-layer deadlines and timeouts
 
-Trong kiến trúc nhiều dịch vụ, một yêu cầu có thể đi qua API gateway, dịch vụ A, dịch vụ B và cơ sở dữ liệu. Nếu mỗi tầng tự đặt timeout độc lập mà không biết deadline của yêu cầu ban đầu, tổng thời gian xử lý có thể vượt giới hạn mà người dùng chấp nhận.
+In a multi-service architecture, a request may traverse an API gateway, service A, service B, and a database. If each layer sets an independent timeout without knowing the original request's deadline, total processing time can exceed what the user tolerates.
 
-**Deadline** là thời điểm cuối cùng mà toàn bộ thao tác cần hoàn tất. Mỗi tầng nên dùng thời gian còn lại đến deadline để quyết định có tiếp tục công việc, chờ phụ thuộc hoặc retry hay không.
+A **deadline** is the final point in time by which the entire operation must complete. Each layer should use the remaining time until the deadline to decide whether to continue work, wait on dependencies, or retry.
 
-Ví dụ, nếu yêu cầu ban đầu có deadline 3 giây và A đã dùng 1 giây để xử lý, A chỉ còn khoảng 2 giây cho B và các bước tiếp theo. Nếu B đặt timeout 3 giây riêng, B có thể tiếp tục chạy sau khi client đã bỏ cuộc.
+For example, if the original request has a 3-second deadline and A has spent 1 second processing, A only has about 2 seconds left for B and subsequent steps. If B sets its own 3-second timeout, B may keep running after the client has already given up.
 
-Nên phân biệt:
+We should distinguish:
 
-- **Connection timeout:** thời gian tối đa để thiết lập kết nối.
-- **Read/response timeout:** thời gian tối đa chờ dữ liệu hoặc phản hồi.
-- **Idle timeout:** thời gian kết nối không có hoạt động.
-- **Request timeout:** thời gian tối đa cho một yêu cầu.
-- **Overall deadline:** giới hạn thời gian cho toàn bộ chuỗi công việc.
+- **Connection timeout:** maximum time to establish a connection.
+- **Read/response timeout:** maximum time to wait for data or a response.
+- **Idle timeout:** time a connection remains without activity.
+- **Request timeout:** maximum time for a single request.
+- **Overall deadline:** time limit for the entire chain of work.
 
-Không phải thư viện nào cũng định nghĩa các timeout này giống nhau. Cần đọc đúng ngữ nghĩa của API và truyền deadline qua các dịch vụ nếu giao thức hỗ trợ.
+Not all libraries define these timeouts identically. Always verify exact API semantics and propagate deadlines across services when the protocol supports it.
 
-Đo thời gian nên dựa trên đồng hồ đơn điệu (*monotonic clock*) khi tính khoảng thời gian trong một tiến trình. Đồng hồ lịch (*wall clock*) có thể bị chỉnh bởi đồng bộ NTP hoặc thao tác quản trị, khiến phép trừ thời điểm bị sai lệch. Deadline truyền qua mạng cần được biểu diễn và diễn giải theo giao thức thống nhất; không nên mặc định đồng hồ các máy được đồng bộ tuyệt đối.
+Time measurements within a process should rely on a *monotonic clock* when calculating elapsed intervals. A *wall clock* can be adjusted by NTP synchronization or administrative changes, skewing timestamp subtraction. Deadlines transmitted over the network must be represented and interpreted under a consistent protocol; one should not assume machine clocks are perfectly synchronized.
 
-## 10. Network partition và nguy cơ split brain
+## 10. Network partitions and split-brain risk
 
-**Network partition** là tình huống mạng bị chia thành các nhóm nút không thể trao đổi thông điệp với nhau, dù các nút trong mỗi nhóm vẫn có thể hoạt động. Khi đó, hai phía có thể đưa ra quan sát khác nhau về trạng thái của cùng một nút.
+A **network partition** is a situation where the network splits into groups of nodes unable to exchange messages with each other, even though nodes within each group remain operational. The two sides may then form conflicting observations about the state of the same node.
 
-Ví dụ, cụm có ba nút A, B và C. A không liên lạc được với B nhưng B vẫn liên lạc được với C. A có thể nghi ngờ B đã hỏng, trong khi C vẫn nhận heartbeat từ B. Đây là khác biệt về khả năng quan sát, không nhất thiết là lỗi tiến trình B.
+For example, a cluster has three nodes A, B, and C. A cannot reach B, but B can still reach C. A may suspect B has failed, while C still receives heartbeats from B. This is a difference in observability, not necessarily a process failure on B.
 
-Nếu cả hai phía đều tự bầu leader mới và cho phép ghi dữ liệu độc lập, hệ thống có thể rơi vào **split brain**. Khi kết nối được khôi phục, hai nhánh có thể có lịch sử ghi mâu thuẫn.
+If both sides elect a new leader and allow independent writes, the system can fall into **split brain**. When connectivity is restored, the two branches may have conflicting write histories.
 
-Để giảm rủi ro:
+To reduce this risk:
 
-- Dùng quorum hoặc giao thức đồng thuận để chỉ phía có đủ phiếu mới được thực hiện quyết định quan trọng.
-- Dùng epoch, term hoặc fencing token để ngăn leader cũ tiếp tục ghi sau khi quyền điều phối đã chuyển.
-- Phân biệt nút không thể liên lạc với nút đã được xác nhận loại khỏi membership.
-- Xác định rõ chính sách nhất quán và khả năng phục vụ khi mạng bị phân vùng.
+- Use a quorum or consensus protocol so only a side with enough votes can make critical decisions.
+- Use epochs, terms, or fencing tokens to prevent an old leader from continuing to write after leadership has moved.
+- Distinguish an unreachable node from a node confirmed removed from membership.
+- Define clear consistency and availability policies during network partitions.
 
-Quorum không phải lúc nào cũng đồng nghĩa với đa số đơn giản; cách tính phiếu, cấu hình thành viên và cơ chế xử lý thay đổi membership phụ thuộc giao thức. Điều cốt yếu là không để một timeout cục bộ tự trao quyền ghi độc quyền cho hai phía cùng lúc.
+A quorum does not always mean a simple majority; vote counting, member configuration, and membership change handling depend on the protocol. The key principle is never allowing a local timeout to grant exclusive write authority to two sides simultaneously.
 
-## 11. Ví dụ tổng hợp: giám sát một dịch vụ trong cụm
+## 11. Synthesis example: monitoring a service in a cluster
 
-Giả sử cụm có ba nút chạy cùng một dịch vụ. Mỗi nút gửi heartbeat định kỳ đến các nút còn lại. Nếu một nút không nhận heartbeat từ B trong thời gian cấu hình, nó chuyển B sang trạng thái suspected.
+Suppose a cluster has three nodes running the same service. Each node sends periodic heartbeats to the remaining nodes. If a node does not receive a heartbeat from B within the configured window, it transitions B to the suspected state.
 
-Một quy trình thận trọng có thể diễn ra như sau:
+A cautious workflow can proceed as follows:
 
-1. A không nhận heartbeat từ B trước deadline và ghi nhận nghi ngờ.
-2. A gửi probe bổ sung hoặc hỏi một nút khác xem họ có liên lạc được với B không.
-3. Nếu C vẫn nhận heartbeat từ B, hệ thống xem xét khả năng lỗi đường mạng riêng giữa A và B.
-4. Nếu nhiều nút cùng không liên lạc được với B, mức nghi ngờ tăng lên.
-5. Membership protocol hoặc bộ điều phối quyết định có loại B khỏi nhóm phục vụ hay không, theo chính sách đã định.
-6. Nếu cần bầu leader hoặc chuyển quyền ghi, hệ thống dùng quorum và epoch để ngăn hai leader cùng hoạt động.
-7. Nếu B kết nối lại, hệ thống kiểm tra incarnation/epoch và đồng bộ dữ liệu trước khi đưa B trở lại phục vụ.
+1. A does not receive a heartbeat from B before the deadline and records a suspicion.
+2. A sends additional probes or asks another node whether it can reach B.
+3. If C still receives heartbeats from B, the system considers the possibility of an isolated network path fault between A and B.
+4. If multiple nodes cannot reach B, the suspicion level rises.
+5. The membership protocol or coordinator decides whether to remove B from the serving group according to defined policy.
+6. If leader election or write-authority transfer is needed, the system uses quorum and epochs to prevent two leaders from operating simultaneously.
+7. When B reconnects, the system checks its incarnation/epoch and synchronizes data before returning B to service.
 
-Quy trình này tách việc **phát hiện dấu hiệu bất thường** khỏi việc **quyết định hành động có ảnh hưởng đến dữ liệu và quyền điều phối**. Tách hai việc giúp hệ thống có cơ hội xác minh thêm trước khi thực hiện hành động khó đảo ngược.
+This workflow separates **detecting anomaly signals** from **making decisions that affect data and coordination authority**. Separating the two gives the system a chance to gather more verification before taking hard-to-reverse actions.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common misconceptions
 
-- **Timeout không chứng minh tiến trình đã chết.** Nó chỉ cho biết phản hồi chưa đến trước thời hạn.
-- **Không nhận heartbeat không đồng nghĩa dịch vụ ứng dụng đã hỏng.** Heartbeat có thể đi qua trong khi chức năng nghiệp vụ lỗi, hoặc heartbeat bị mất trong khi dịch vụ vẫn hoạt động.
-- **Tăng số lần probe không loại bỏ hoàn toàn nghi ngờ sai.** Các probe có thể cùng chịu ảnh hưởng của một lỗi mạng hoặc một thành phần trung gian.
-- **Retry không bảo đảm yêu cầu chỉ được thực hiện một lần.** Phản hồi có thể bị mất sau khi tác động phụ đã hoàn tất.
-- **Timeout ở mỗi tầng không thay thế deadline tổng thể.** Các tầng cần phối hợp ngân sách thời gian của cùng một yêu cầu.
-- **Nhiều nút cùng nghi ngờ chưa chắc chứng minh nút đích đã chết.** Các nút có thể cùng nằm sau một đường mạng hoặc hạ tầng bị lỗi.
-- **Nghi ngờ sai có thể gây sự cố thứ cấp.** Loại nút nhầm, retry đồng loạt hoặc bầu leader không an toàn có thể làm hệ thống suy giảm nghiêm trọng hơn.
+- **A timeout does not prove the process is dead.** It only shows that a response did not arrive before the deadline.
+- **Missing a heartbeat does not mean the application service is broken.** Heartbeats may pass while business logic is failing, or heartbeats may be lost while the service still runs.
+- **Increasing probe count does not completely eliminate false suspicions.** Probes can share the same faulty network path or intermediary component.
+- **Retrying does not guarantee an operation executes only once.** A response can be lost after the side effect has already completed.
+- **Per-layer timeouts do not replace an overall deadline.** Layers must coordinate the time budget of the same request.
+- **Multiple nodes suspecting a target does not necessarily prove the target node is dead.** Those nodes may sit behind a shared faulty network path or infrastructure layer.
+- **False suspicions can trigger secondary outages.** Wrongly removing nodes, simultaneous retries, or unsafe leader elections can degrade the system much more severely.
 
-## 13. Tự kiểm tra
+## 13. Self-check
 
-1. Timeout chứng minh được điều gì và không chứng minh được điều gì về nút từ xa?
-2. Hãy nêu ba nguyên nhân khiến một nút còn sống nhưng không gửi được phản hồi trước timeout.
-3. Vì sao timeout ngắn có thể tăng tốc phát hiện lỗi nhưng cũng làm tăng false suspicion?
-4. Heartbeat khác health check ở mức ứng dụng như thế nào?
-5. Phi accrual failure detector dùng thông tin nào để tăng mức nghi ngờ?
-6. Vì sao retry một yêu cầu thanh toán sau timeout có thể tạo giao dịch trùng?
-7. Idempotency key, exponential backoff và jitter giải quyết những vấn đề nào?
-8. Network partition có thể dẫn đến split brain ra sao, và quorum hoặc fencing token giúp giảm rủi ro như thế nào?
-9. Vì sao các dịch vụ trong một chuỗi xử lý nên chia sẻ deadline tổng thể?
+1. What does a timeout prove, and what does it fail to prove about a remote node?
+2. State three reasons why a live node might fail to send a response before timeout.
+3. Why can a short timeout speed up failure detection while also increasing false suspicions?
+4. How does a heartbeat differ from an application-level health check?
+5. What information does a phi accrual failure detector use to raise suspicion levels?
+6. Why can retrying a payment request after a timeout create a duplicate transaction?
+7. What problems do idempotency keys, exponential backoff, and jitter solve?
+8. How can a network partition lead to split brain, and how do quorums or fencing tokens reduce that risk?
+9. Why should services in a processing chain share an overall deadline?
 
-Khi trả lời được các câu hỏi này, người học có thể giải thích timeout như một tín hiệu nghi ngờ thay vì bằng chứng tuyệt đối, lựa chọn chính sách phát hiện lỗi phù hợp, nhận diện nguyên nhân nghi ngờ sai và thiết kế retry, membership cùng cơ chế điều phối an toàn hơn trong hệ thống phân tán.
+When you can answer these questions, you can explain timeouts as suspicion signals rather than absolute proof, choose appropriate failure-detection policies, identify causes of false suspicion, and design safer retries, membership, and coordination mechanisms in distributed systems.

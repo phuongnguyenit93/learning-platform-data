@@ -1,91 +1,91 @@
-# Kiểm thử script trước khi dùng trong cập nhật hoặc xếp hạng
+# Testing Scripts Before Using Them in Updates or Ranking
 
-## 1. Vì sao cần kiểm thử Painless trước khi chạy?
+## 1. Why Test Painless Before Running?
 
-Elasticsearch dùng Painless cho nhiều tác vụ: cập nhật document, tính runtime field, lọc kết quả và tùy chỉnh điểm relevance. Một script ngắn có thể ảnh hưởng đến hàng nghìn document hoặc làm thay đổi thứ hạng của toàn bộ kết quả tìm kiếm.
+Elasticsearch uses Painless for many tasks: updating documents, computing runtime fields, filtering results, and customizing relevance scores. A short script can affect thousands of documents or alter the ranking of all search results.
 
-Ví dụ một script cập nhật giá có thể nhân nhầm tỷ lệ giảm giá; script tính điểm có thể chia cho 0 hoặc trả về số âm; script đọc field không tồn tại có thể gây lỗi khi chạy trên một số document. Những lỗi này thường chỉ xuất hiện khi dữ liệu thật có giá trị thiếu, kiểu dữ liệu khác dự kiến hoặc nhiều giá trị trong cùng field.
+For instance, a price-update script might apply the wrong discount rate; a scoring script might divide by zero or return a negative number; a script reading a nonexistent field can throw errors on certain documents. These bugs often surface only when real data contains missing values, unexpected data types, or multiple values in the same field.
 
-Elasticsearch cung cấp **Painless execute API** để chạy thử script trong một số context với dữ liệu mẫu. Với script cập nhật, cần kiểm thử thêm trên index thử nghiệm vì execute API không cung cấp update context. Với script xếp hạng, có thể kiểm tra bằng score context rồi chạy truy vấn tìm kiếm thực tế trên dữ liệu đại diện.
+Elasticsearch provides the **Painless execute API** to test scripts in certain contexts against sample data. For update scripts, additional testing on an isolated test index is required because the execute API does not provide an update context. For ranking scripts, you can verify logic using the `score` context and then run live search queries over representative data.
 
-Bài học thuộc chương **Script và trường tính toán** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java hoặc Spring Data Elasticsearch. Bài này tập trung vào quy trình kiểm thử Painless trước khi dùng trong thao tác cập nhật hoặc xếp hạng.
+This lesson belongs to the **Scripting and Computed Fields** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches indexing, full-text search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, query optimization, security, backup, and Java or Spring Data Elasticsearch integration. This lesson focuses on workflows for testing Painless before using scripts in update or ranking operations.
 
-Sau bài học, bạn có thể phân biệt các Painless context, dùng `_scripts/painless/_execute` để kiểm tra logic và script score, kiểm thử update trên index cách ly, xác minh kết quả và triển khai thay đổi theo từng bước có thể kiểm soát.
+After this lesson, you will be able to distinguish Painless contexts, use `_scripts/painless/_execute` to validate logic and script scores, test updates on an isolated index, verify outcomes, and roll out changes in controlled stages.
 
-## 2. Painless context quyết định script được phép làm gì
+## 2. Painless Contexts Determine What a Script Can Do
 
-Painless không chạy với cùng một tập biến trong mọi thao tác. **Context** xác định:
+Painless does not run with the same set of variables across all operations. The **context** defines:
 
-- Những biến script được phép truy cập.
-- Dữ liệu document được cung cấp theo cách nào.
-- Script có thể đọc hay sửa dữ liệu.
-- Kiểu kết quả mà script phải trả về.
+- Which variables the script is permitted to access.
+- How document data is exposed.
+- Whether the script may read or modify data.
+- The result type the script must return.
 
-Ví dụ:
+Examples:
 
-| Context | Biến thường dùng | Kết quả hoặc tác động |
+| Context | Common Variables | Result or Effect |
 |---|---|---|
-| `painless_test` | `params` | Trả về giá trị biểu thức; kết quả được chuyển thành chuỗi. |
-| `filter` | `doc`, `params` | Trả về boolean để quyết định document có khớp hay không. |
-| `score` | `doc`, `params`, `_score` | Trả về điểm số dạng double. |
-| Runtime field | `doc`, `params`, `emit()` | Phát ra một hoặc nhiều giá trị của field tính toán. |
-| `update` | `ctx`, `params` | Thay đổi `ctx._source` hoặc chọn thao tác qua `ctx.op`. |
-| `ingest` | `ctx`, `params` | Thay đổi document trong pipeline ingest. |
+| `painless_test` | `params` | Returns expression value; result is converted to a string. |
+| `filter` | `doc`, `params` | Returns a boolean determining whether the document matches. |
+| `score` | `doc`, `params`, `_score` | Returns a `double` score. |
+| Runtime field | `doc`, `params`, `emit()` | Emits one or more values for a computed field. |
+| `update` | `ctx`, `params` | Mutates `ctx._source` or selects operation via `ctx.op`. |
+| `ingest` | `ctx`, `params` | Mutates documents inside an ingest pipeline. |
 
-Không thể lấy script của update context rồi dán nguyên xi vào score context. Ví dụ `ctx._source.price` hợp lệ trong update context, nhưng score context dùng `doc['price']` để đọc giá trị qua doc values.
+You cannot take an update-context script and paste it directly into a score context. For example, `ctx._source.price` is valid in an update context, whereas a score context uses `doc['price']` to read values via doc values.
 
-Trước khi kiểm thử, hãy xác định script sẽ được gọi từ API hoặc tính năng nào. Nếu script dùng sai context, kết quả kiểm thử có thể không phản ánh hành vi lúc chạy thật.
+Before testing, determine which API or feature will call the script. If the script runs in the wrong context during testing, test results will not reflect production behavior.
 
-## 3. Quy trình kiểm thử theo mức độ rủi ro
+## 3. Risk-Based Testing Workflow
 
-Một quy trình thực tế nên tăng dần mức độ gần với production:
+A practical workflow increases proximity to production step by step:
 
-1. **Kiểm tra biểu thức độc lập**: truyền các giá trị qua `params` và xác minh kết quả.
-2. **Kiểm tra context có document**: dùng `filter`, `score` hoặc runtime field context cùng document mẫu.
-3. **Kiểm thử tích hợp**: chạy script cập nhật trên index thử nghiệm có mapping và dữ liệu gần với thực tế.
-4. **Kiểm tra truy vấn thật**: đo kết quả, thứ hạng và thời gian phản hồi trên tập dữ liệu đại diện.
-5. **Triển khai có kiểm soát**: giới hạn phạm vi, theo dõi lỗi và xác minh kết quả sau khi chạy.
+1. **Test standalone expressions**: pass values via `params` and verify results.
+2. **Test document-aware contexts**: use `filter`, `score`, or runtime field contexts with sample documents.
+3. **Integration testing**: run update scripts on a test index with realistic mappings and data.
+4. **Live query verification**: measure results, ranking, and response latency on a representative dataset.
+5. **Controlled rollout**: limit scope, monitor errors, and verify results after execution.
 
 ```mermaid
 flowchart TD
-    A["Xác định context và mục tiêu"] --> B["Kiểm tra logic với params"]
-    B --> C["Kiểm tra document/context"]
-    C --> D{"Script có ghi dữ liệu?"}
-    D -->|Không, chỉ đọc hoặc tính điểm| E["Chạy query trên dữ liệu thử"]
-    D -->|Có, update document| F["Chạy trên index cách ly"]
-    E --> G["Đánh giá kết quả và hiệu năng"]
+    A["Identify context and goal"] --> B["Test logic with params"]
+    B --> C["Test document/context"]
+    C --> D{"Does script write data?"}
+    D -->|No, read-only or scoring| E["Run query on test data"]
+    D -->|Yes, update documents| F["Run on isolated index"]
+    E --> G["Evaluate results and performance"]
     F --> G
-    G --> H["Triển khai giới hạn và xác minh"]
+    G --> H["Limited rollout and verification"]
 ```
 
-Mỗi giai đoạn cần có dữ liệu đầu vào, kết quả mong đợi và tiêu chí dừng. Một script chạy không báo lỗi chưa chắc đã đúng nghiệp vụ.
+Each stage should have defined input data, expected outputs, and stop criteria. A script running without errors is not guaranteed to be business-correct.
 
-## 4. Painless execute API
+## 4. Painless Execute API
 
-Endpoint dùng để chạy thử Painless:
+The endpoint for testing Painless scripts:
 
 ```http
 POST /_scripts/painless/_execute
 ```
 
-API nhận script, context và dữ liệu thiết lập context nếu cần. Nó chạy script trong môi trường thực thi cô lập để trả kết quả. Với filter, score và runtime field context, có thể truyền một document mẫu cùng index có mapping tương thích.
+The API accepts a script, a context, and optional context setup data. It runs the script in an isolated execution environment and returns the result. For `filter`, `score`, and runtime field contexts, you can supply a sample document along with an index having a compatible mapping.
 
-API này hữu ích khi cần kiểm tra cú pháp hoặc logic mà không phải ghi document lên index thật. Tuy nhiên, tài liệu API hiện hành đánh dấu Painless execute API là technical preview/experimental. Hãy kiểm tra trạng thái của đúng phiên bản Elasticsearch đang dùng và không phụ thuộc API preview như một giao diện ổn định bắt buộc cho quy trình production.
+This API is useful for checking syntax or logic without indexing documents into real indices. However, current API documentation marks the Painless execute API as technical preview/experimental. Check the status for your exact Elasticsearch version and do not depend on a preview API as a mandatory stable interface for production pipelines.
 
-Các context được API hỗ trợ gồm:
+Supported API contexts include:
 
-- `painless_test`: context mặc định, chỉ có `params`.
-- `filter`: chạy như script query.
-- `score`: chạy như script_score.
-- Các context runtime field như `boolean_field`, `date_field`, `double_field`, `geo_point_field`, `ip_field`, `keyword_field`, `long_field` và `composite_field`.
+- `painless_test`: the default context, exposing only `params`.
+- `filter`: runs like a script query.
+- `score`: runs like `script_score`.
+- Runtime field contexts such as `boolean_field`, `date_field`, `double_field`, `geo_point_field`, `ip_field`, `keyword_field`, `long_field`, and `composite_field`.
 
-Danh sách context có thể thay đổi theo phiên bản. Đọc API reference đúng phiên bản trước khi dùng.
+The list of contexts may vary across versions. Consult the API reference for your exact version before use.
 
-## 5. Kiểm tra biểu thức độc lập bằng painless_test
+## 5. Testing Standalone Expressions with painless_test
 
-Context mặc định là `painless_test`. Nó chỉ cung cấp `params`, nên phù hợp với các phép tính không cần truy cập document.
+The default context is `painless_test`. It provides only `params`, making it suitable for calculations that do not access documents.
 
-Ví dụ tính giá sau giảm:
+Example computing discounted price:
 
 ```http
 POST /_scripts/painless/_execute
@@ -100,7 +100,7 @@ POST /_scripts/painless/_execute
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```json
 {
@@ -108,23 +108,23 @@ Kết quả mong đợi:
 }
 ```
 
-Trong `painless_test`, kết quả được chuyển thành chuỗi. Đừng so sánh kiểu dữ liệu của response này với kiểu trả về của filter context hoặc score context.
+In `painless_test`, the result is converted to a string. Do not compare this response's data type with the return types of `filter` or `score` contexts.
 
-Có thể kiểm tra các trường hợp biên bằng cách thay đổi params:
+Edge cases can be tested by varying `params`:
 
-| Trường hợp | Input | Kết quả cần xác minh |
+| Case | Input | Result to Verify |
 |---|---|---|
-| Không giảm giá | `discount = 0` | Giá sau giảm bằng giá gốc. |
-| Giảm toàn bộ | `discount = 1` | Giá bằng 0 nếu nghiệp vụ cho phép. |
-| Giảm vượt mức | `discount > 1` | Phải bị từ chối hoặc được xử lý theo quy tắc nghiệp vụ. |
-| Giá âm | `price < 0` | Phải bị từ chối nếu giá âm không hợp lệ. |
-| Giá rất lớn | Giá gần giới hạn kiểu dữ liệu | Kiểm tra overflow hoặc sai số số thực. |
+| No discount | `discount = 0` | Discounted price equals original price. |
+| Full discount | `discount = 1` | Price equals 0 if permitted by business rules. |
+| Excessive discount | `discount > 1` | Must be rejected or handled per business rules. |
+| Negative price | `price < 0` | Must be rejected if negative prices are invalid. |
+| Very large price | Price near type limit | Check for overflow or floating-point rounding errors. |
 
-Không chỉ thử một ví dụ “đẹp”. Hãy thử cả dữ liệu sai, thiếu và ở biên.
+Do not test only a single "happy path" example. Test invalid, missing, and boundary data as well.
 
-## 6. Kiểm tra filter script với document mẫu
+## 6. Testing Filter Scripts with Sample Documents
 
-Chuẩn bị một index có mapping cho các field được dùng ở các ví dụ filter, runtime field và score:
+Prepare an index with mappings for the fields used in the `filter`, runtime field, and `score` examples:
 
 ```http
 PUT /products-test
@@ -148,16 +148,16 @@ PUT /products-test/_doc/product-001?refresh=wait_for
 }
 ```
 
-Index này là môi trường thử nghiệm cho các ví dụ tiếp theo. 
+This index serves as the test environment for the following examples.
 
-Khi script đọc field của document, chọn `filter` context. API cần:
+When a script reads document fields, select the `filter` context. The API requires:
 
 - `context: "filter"`.
-- `context_setup.index`: index có mapping tương thích.
-- `context_setup.document`: document mẫu tạm thời dùng cho lần chạy script.
-- `params`: các tham số nghiệp vụ.
+- `context_setup.index`: an index with a compatible mapping.
+- `context_setup.document`: a temporary sample document used for this script execution.
+- `params`: business parameters.
 
-Ví dụ kiểm tra tồn kho có đủ để nhận đơn hay không:
+Example checking whether stock is sufficient to fulfill an order:
 
 ```http
 POST /_scripts/painless/_execute
@@ -178,7 +178,7 @@ POST /_scripts/painless/_execute
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```json
 {
@@ -186,15 +186,15 @@ Kết quả mong đợi:
 }
 ```
 
-Script kiểm tra field có giá trị trước khi đọc `value`. Nếu field không tồn tại hoặc không có doc value, biểu thức trả về false thay vì truy cập một giá trị rỗng.
+The script verifies the field has a value before reading `value`. If the field does not exist or lacks doc values, the expression returns `false` instead of accessing an empty value.
 
-Index trong `context_setup` phải tồn tại và có mapping tương thích với document mẫu. Document được cung cấp chỉ được index tạm trong bộ nhớ cho lần thực thi, không được ghi thành document thật trong index.
+The index in `context_setup` must exist and have a mapping compatible with the sample document. The supplied document is only indexed temporarily in memory for that execution and is not persisted as a real document in the index.
 
-## 7. Kiểm thử runtime field bằng emit
+## 7. Testing Runtime Fields with emit
 
-Runtime field script phát giá trị qua hàm `emit()`. Kiểu dữ liệu của runtime field quyết định chữ ký của emit.
+A runtime field script emits values via `emit()`. The runtime field's data type determines the emit signature.
 
-Ví dụ tạo giá sau thuế dưới dạng double:
+Example producing tax-inclusive price as a `double`:
 
 ```http
 POST /_scripts/painless/_execute
@@ -215,22 +215,22 @@ POST /_scripts/painless/_execute
 }
 ```
 
-Kết quả là danh sách giá trị double được phát ra. Nếu không có giá trị đầu vào, script không gọi `emit`.
+The result is a list of emitted `double` values. If no input value exists, the script does not call `emit`.
 
-Các nguyên tắc:
+Principles:
 
-- `emit(null)` không hợp lệ.
-- Script có thể gọi `emit` nhiều lần để phát nhiều giá trị.
-- Runtime field context phải khớp kiểu field khai báo.
-- Thứ tự kết quả trong các field context không được bảo đảm.
+- `emit(null)` is invalid.
+- A script can call `emit` multiple times to emit multiple values.
+- The runtime field context must match the declared field type.
+- Result ordering across field contexts is not guaranteed.
 
-Hãy thử cả document thiếu field và document có nhiều giá trị để xác nhận logic xử lý đúng.
+Test both documents missing fields and multi-valued documents to confirm logic behaves properly.
 
-## 8. Kiểm thử script_score bằng score context
+## 8. Testing script_score with the score Context
 
-Score context mô phỏng script chạy trong `script_score`. Script có thể đọc `doc`, `params` và `_score`. Giá trị trả về phải là điểm số hợp lệ.
+The `score` context simulates scripts executed inside `script_score`. The script can read `doc`, `params`, and `_score`. The returned value must be a valid score.
 
-Ví dụ tính điểm từ mức phổ biến của sản phẩm:
+Example computing a score from product popularity:
 
 ```http
 POST /_scripts/painless/_execute
@@ -251,7 +251,7 @@ POST /_scripts/painless/_execute
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```json
 {
@@ -259,7 +259,7 @@ Kết quả mong đợi:
 }
 ```
 
-Đây là điểm thành phần từ field popularity. Khi chạy search thật, script có thể kết hợp với `_score` từ query con:
+This is a component score from `popularity`. When running real searches, the script can combine it with `_score` from the sub-query:
 
 ```painless
 double baseScore = _score;
@@ -269,27 +269,27 @@ double popularity = doc['popularity'].size() == 0
 return baseScore * (1.0 + popularity / params.max_popularity);
 ```
 
-Không được giả định rằng score context có cùng biến với update context. `ctx._source` không phải cách đọc field trong script_score; dùng `doc['field']`.
+Do not assume the `score` context shares variables with the `update` context. `ctx._source` is not how fields are read in `script_score`; use `doc['field']`.
 
-## 9. Kiểm tra các điều kiện điểm số hợp lệ
+## 9. Checking Valid Score Conditions
 
-Điểm cuối cùng của `script_score` không được âm. Các phép tính có thể tạo giá trị không hợp lệ:
+The final score of `script_score` must not be negative. Calculations that can yield invalid values include:
 
-- Chia cho 0.
-- `Math.log(0)` hoặc log của số âm.
-- Phép tính tạo `NaN`.
-- Tràn số tạo vô cực.
-- Dữ liệu thiếu làm phép tính nhận giá trị không mong muốn.
+- Division by 0.
+- `Math.log(0)` or log of a negative number.
+- Operations producing `NaN`.
+- Overflow producing infinity.
+- Missing data causing calculations to produce unintended values.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```painless
 return Math.log(doc['price'].value) * doc['rating'].value;
 ```
 
-Nếu `price` bằng 0, `Math.log(0)` trả về âm vô cực. Nếu giá âm, kết quả là NaN. Cả hai đều có thể làm script score lỗi hoặc trả điểm không hợp lệ.
+If `price` is 0, `Math.log(0)` returns negative infinity. If `price` is negative, the result is `NaN`. Either can cause `script_score` to fail or return invalid scores.
 
-Phiên bản có kiểm tra:
+Guarded version:
 
 ```painless
 if (doc['price'].size() == 0 || doc['rating'].size() == 0) {
@@ -310,11 +310,11 @@ if (Double.isNaN(score) || Double.isInfinite(score)) {
 return Math.max(0.0, score);
 ```
 
-Chọn fallback như 0.0 phải phù hợp nghiệp vụ. Có trường hợp dữ liệu thiếu cần loại document bằng filter thay vì cho điểm 0. Hãy quyết định rõ trước khi triển khai.
+Choosing a fallback such as `0.0` must fit business rules. In some cases, documents missing data should be excluded by a filter rather than given a score of `0`. Decide explicitly before deployment.
 
-## 10. Chạy script_score trên truy vấn thật
+## 10. Running script_score on Live Queries
 
-Sau khi script vượt qua score context, chạy trên index thử nghiệm để kiểm tra tương tác với query, mapping và tập document.
+Once a script passes `score`-context checks, run it on a test index to inspect interactions with queries, mappings, and document sets.
 
 ```http
 GET /products-test/_search
@@ -351,26 +351,26 @@ GET /products-test/_search
 }
 ```
 
-`explain: true` giúp đọc giải thích điểm số của kết quả. Dùng nó khi chẩn đoán trên tập nhỏ; không nên bật tùy tiện cho mọi truy vấn production vì response có thể lớn và việc tính giải thích làm tăng chi phí.
+`explain: true` helps inspect score explanations for results. Use it when diagnosing on small sets; avoid enabling it indiscriminately on all production queries because responses grow large and computing explanations adds overhead.
 
-Script score được tính cho các document do query con trả về. Vì vậy, hãy thu hẹp tập ứng viên bằng filter/query trước khi chạy phép tính tốn kém.
+Script scores are computed for documents returned by the sub-query. Therefore, narrow the candidate set with filters/queries before executing costly calculations.
 
-## 11. Kiểm thử update context cần một bước riêng
+## 11. Testing the Update Context Requires a Separate Step
 
-Painless execute API hiện liệt kê các context như `painless_test`, `filter`, `score` và runtime field contexts. Nó không cung cấp `update` context để mô phỏng trực tiếp thao tác sửa `ctx._source`.
+The Painless execute API currently lists contexts such as `painless_test`, `filter`, `score`, and runtime field contexts. It does not provide an `update` context to directly simulate mutating `ctx._source`.
 
-Vì vậy, kiểm tra công thức trong `painless_test` chỉ xác nhận phần tính toán thuần. Nó không xác nhận rằng:
+Therefore, testing a formula in `painless_test` only verifies pure math. It does not verify that:
 
-- Field nguồn tồn tại trong `ctx._source`.
-- Kiểu dữ liệu thực tế có thể chuyển đổi đúng.
-- `ctx.op` được thiết lập đúng.
-- Update script tương tác đúng với mapping, version và document thực tế.
+- Source fields exist in `ctx._source`.
+- Actual data types convert cleanly.
+- `ctx.op` is configured properly.
+- The update script interacts properly with mappings, versions, and real documents.
 
-Để kiểm thử update, hãy dùng một index cách ly có mapping tương thích và dữ liệu đại diện. Chạy đúng API update trên index đó, sau đó đọc document để xác minh thay đổi.
+To test updates, use an isolated index with a compatible mapping and representative data. Run the actual Update API on that index, then read the document back to verify changes.
 
-## 12. Tạo index thử nghiệm cho update
+## 12. Creating a Test Index for Updates
 
-Tạo index riêng để không tác động dữ liệu ứng dụng:
+Create a dedicated index to avoid impacting application data:
 
 ```http
 PUT /orders-script-test
@@ -397,7 +397,7 @@ PUT /orders-script-test
 }
 ```
 
-Index document mẫu:
+Index a sample document:
 
 ```http
 PUT /orders-script-test/_doc/order-001?refresh=wait_for
@@ -409,17 +409,17 @@ PUT /orders-script-test/_doc/order-001?refresh=wait_for
 }
 ```
 
-Đọc lại dữ liệu trước khi cập nhật:
+Read back the data before updating:
 
 ```http
 GET /orders-script-test/_doc/order-001
 ```
 
-Xác nhận document có giá trị đầu vào như mong đợi. Nếu script phụ thuộc field khác, bổ sung field đó vào mapping và document mẫu để kiểm thử.
+Confirm the document holds the expected input values. If the script relies on other fields, add them to the mapping and sample document for testing.
 
-## 13. Thực thi update script trên index thử nghiệm
+## 13. Executing an Update Script on the Test Index
 
-Ví dụ áp dụng giảm giá 10% và thêm cờ xác nhận:
+Example applying a 10% discount and setting a confirmation flag:
 
 ```http
 POST /orders-script-test/_update/order-001?refresh=wait_for
@@ -442,42 +442,42 @@ POST /orders-script-test/_update/order-001?refresh=wait_for
 }
 ```
 
-Đọc lại document:
+Read the document back:
 
 ```http
 GET /orders-script-test/_doc/order-001
 ```
 
-Kết quả mong đợi:
+Expected result:
 
-- `discounted_price` bằng 225000.0.
-- `discount_applied` bằng true.
-- `price` vẫn giữ nguyên 250000.0.
-- `status` vẫn là pending.
+- `discounted_price` equals `225000.0`.
+- `discount_applied` equals `true`.
+- `price` remains `250000.0`.
+- `status` remains `pending`.
 
-Script dùng `ctx._source` vì đây là update context. Nếu không có `price`, script đặt `ctx.op = 'none'` để bỏ qua thao tác cập nhật document đơn lẻ. Hãy kiểm tra cả nhánh có dữ liệu và nhánh thiếu dữ liệu.
+The script uses `ctx._source` because this is the update context. If `price` is absent, the script sets `ctx.op = 'none'` to skip updating the individual document. Test both the data-present branch and the missing-data branch.
 
-## 14. Kiểm tra noop, delete và upsert
+## 14. Testing noop, delete, and upsert
 
-Trong update context, `ctx.op` quyết định hành động:
+In the update context, `ctx.op` determines the action:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `index` | Hành vi mặc định: ghi document sau khi script xử lý. |
-| `none` | Không thực hiện thao tác trong Update API. |
-| `delete` | Xóa document hiện tại. |
+| `index` | Default behavior: write the document after the script executes. |
+| `none` | Perform no operation in the Update API. |
+| `delete` | Delete the current document. |
 
-Với Update by Query, các thao tác được hỗ trợ là `index`, `noop` và `delete`. Không giả định mọi giá trị `ctx.op` có cùng semantics ở mọi API.
+With Update by Query, supported operations are `index`, `noop`, and `delete`. Do not assume every `ctx.op` value has identical semantics across all APIs.
 
-Nếu dùng upsert, kiểm tra riêng các trường hợp document đã tồn tại và chưa tồn tại. `scripted_upsert` quyết định script có chạy khi document chưa tồn tại hay không. Đừng đưa logic upsert vào production khi chưa thử cả hai nhánh.
+If using upsert, test both existing-document and non-existing-document cases separately. `scripted_upsert` controls whether the script runs when a document does not yet exist. Never deploy upsert logic to production without testing both branches.
 
-Một script cập nhật tốt phải có hành vi xác định khi dữ liệu thiếu hoặc đã ở trạng thái đích. Điều này giúp tránh update lặp không cần thiết.
+A well-written update script should have deterministic behavior when data is missing or already in the target state. This prevents unnecessary repeated updates.
 
-## 15. Kiểm tra update_by_query trước khi chạy hàng loạt
+## 15. Testing update_by_query Before Bulk Execution
 
-`_update_by_query` áp dụng script cho các document khớp query. Đây là thao tác ghi dữ liệu hàng loạt, không có chế độ dry-run bảo đảm chỉ mô phỏng mà không thay đổi document.
+`_update_by_query` applies a script to documents matching a query. It is a bulk write operation with no guaranteed dry-run mode that merely simulates without modifying documents.
 
-Trước khi chạy, thực hiện chính query lọc bằng `_search`:
+Before running it, execute the exact filter query via `_search`:
 
 ```http
 POST /orders/_search
@@ -508,9 +508,9 @@ POST /orders/_search
 }
 ```
 
-Đọc số lượng, phân bố giá trị và các document mẫu. Query preview giúp xác nhận phạm vi chọn dữ liệu, nhưng không chạy script trên từng document. Vẫn cần kiểm thử script trên index thử nghiệm.
+Inspect document counts, value distributions, and sample documents. A query preview confirms the selection scope, but does not execute the script on documents. You still must test the script on a test index.
 
-Sau khi xác minh trên staging, có thể chạy batch có giới hạn:
+After validating on staging, you can run a bounded batch:
 
 ```http
 POST /orders/_update_by_query?conflicts=abort
@@ -550,21 +550,21 @@ POST /orders/_update_by_query?conflicts=abort
 }
 ```
 
-`max_docs` là giới hạn số document được xử lý, không phải chế độ dry-run. `conflicts=abort` là hành vi mặc định và khiến tác vụ dừng khi gặp version conflict. Chỉ dùng `conflicts=proceed` khi nghiệp vụ chấp nhận bỏ qua các document xung đột và đã có quy trình xử lý chúng.
+`max_docs` limits how many documents are processed; it is not a dry-run mode. `conflicts=abort` is the default behavior and halts the task upon encountering a version conflict. Use `conflicts=proceed` only when business requirements allow skipping conflicting documents and a follow-up handling process exists.
 
-Update by Query xử lý theo batch. Nếu một batch gặp lỗi, những cập nhật đã thành công trước đó vẫn được giữ; toàn bộ request không được rollback như một transaction duy nhất. Hãy cân nhắc snapshot/backup, staging và kế hoạch phục hồi trước khi chạy trên tập dữ liệu lớn.
+Update by Query processes in batches. If a later batch fails, earlier successful updates remain persisted; the entire request does not roll back as a single transaction. Consider snapshots/backups, staging verification, and recovery plans before running across large datasets.
 
-## 16. Kiểm tra optimistic concurrency khi cập nhật một document
+## 16. Testing Optimistic Concurrency When Updating a Single Document
 
-Update API hỗ trợ `if_seq_no` và `if_primary_term`. Hai giá trị này giúp chỉ cập nhật document nếu nó chưa bị thay đổi kể từ lúc ứng dụng đọc dữ liệu.
+The Update API supports `if_seq_no` and `if_primary_term`. These two values ensure a document is updated only if it has not been modified since the application read it.
 
-Đọc document và lấy `_seq_no`, `_primary_term`:
+Read the document and extract `_seq_no` and `_primary_term`:
 
 ```http
 GET /orders-script-test/_doc/order-001
 ```
 
-Sau đó gửi hai giá trị trả về vào query parameter:
+Then pass both returned values as query parameters:
 
 ```http
 POST /orders-script-test/_update/order-001?if_seq_no=SEQ_NO_VALUE&if_primary_term=PRIMARY_TERM_VALUE
@@ -578,31 +578,31 @@ POST /orders-script-test/_update/order-001?if_seq_no=SEQ_NO_VALUE&if_primary_ter
 }
 ```
 
-Thay các placeholder bằng giá trị thực từ response GET. Nếu document đã thay đổi, Elasticsearch trả version conflict thay vì áp dụng update dựa trên dữ liệu cũ.
+Replace the placeholders with actual values from the `GET` response. If the document has changed, Elasticsearch returns a version conflict instead of applying the update over stale data.
 
-Cơ chế này không thay thế kiểm thử logic. Nó bảo vệ tính nhất quán khi nhiều tiến trình cùng cập nhật một document.
+This mechanism does not replace logic testing. It protects consistency when multiple processes update the same document concurrently.
 
-## 17. Kiểm thử script trên dữ liệu biên
+## 17. Testing Scripts on Boundary Data
 
-Một bộ test hữu ích nên có ít nhất các nhóm:
+A useful test suite should cover at least these categories:
 
-| Nhóm dữ liệu | Ví dụ | Điều cần kiểm tra |
+| Data Category | Example | What to Verify |
 |---|---|---|
-| Bình thường | Field đủ, đúng kiểu | Kết quả theo công thức. |
-| Thiếu field | Không có `price` hoặc `popularity` | Không truy cập `value` khi field rỗng. |
-| Null | Source chứa giá trị null | Nhánh fallback hoặc noop đúng. |
-| Rỗng | Danh sách không có phần tử | Không giả định có phần tử đầu tiên. |
-| Nhiều giá trị | Field có nhiều giá trị | Xác định dùng phần tử đầu hay xử lý toàn bộ. |
-| Biên số | 0, số âm, số rất lớn | Không chia cho 0, NaN, Infinity hoặc overflow. |
-| Biên thời gian | Đúng thời điểm bắt đầu/kết thúc | Xác định rõ timezone và inclusive/exclusive. |
-| Kiểu dữ liệu lạ | Chuỗi thay vì số | Mapping và dữ liệu nguồn phải nhất quán. |
-| Chạy lặp | Script chạy lại trên document đã xử lý | Không cộng/trừ hoặc nhân lặp ngoài ý muốn. |
+| Normal | Complete fields, right types | Result matches formula. |
+| Missing field | Missing `price` or `popularity` | Never accesses `value` when field is empty. |
+| Null | Source contains `null` | Fallback or noop branch behaves properly. |
+| Empty | Empty list | Never assumes a first element exists. |
+| Multi-valued | Field holds multiple values | Explicitly handles first element vs. all values. |
+| Numeric boundaries | 0, negative, very large numbers | No division by 0, `NaN`, `Infinity`, or overflow. |
+| Time boundaries | Exact start/end timestamps | Explicit timezone and inclusive/exclusive handling. |
+| Unexpected types | String instead of number | Mappings and source data stay consistent. |
+| Repeated runs | Re-running script on already-processed docs | Does not add, subtract, or multiply twice unintentionally. |
 
-Với script update, hãy xác minh cả source trước và sau. Với script score, hãy kiểm tra điểm của các document đại diện và thứ tự xếp hạng, không chỉ kiểm tra một giá trị script trả về.
+For update scripts, verify both before and after `_source`. For score scripts, inspect scores of representative documents and ranking order, not just a single returned script value.
 
-## 18. Đánh giá script xếp hạng và giải thích điểm
+## 18. Evaluating Ranking Scripts and Explaining Scores
 
-Sau khi kiểm tra bằng score context, chạy query trên tập dữ liệu thử và bật `explain` khi cần phân tích:
+After verifying in the `score` context, run the query against a test dataset and enable `explain` when analysis is needed:
 
 ```http
 GET /products-test/_search
@@ -632,32 +632,32 @@ GET /products-test/_search
 }
 ```
 
-So sánh:
+Compare:
 
-- Document nào được query con chọn.
-- Điểm BM25 ban đầu trong `_score`.
-- Giá trị field dùng để boost.
-- Điểm cuối sau khi chạy script.
-- Document nào đổi vị trí và vì sao.
+- Which documents the sub-query selected.
+- Initial BM25 scores in `_score`.
+- Field values used for boosting.
+- Final scores after script execution.
+- Which documents changed rank and why.
 
-Nếu một document đứng đầu chỉ vì giá trị popularity cực lớn, hãy kiểm tra giới hạn và cách chuẩn hóa field. Xếp hạng cần phản ánh mục tiêu tìm kiếm, không chỉ làm một tín hiệu áp đảo các tín hiệu khác.
+If one document ranks at the top solely due to an extreme `popularity` value, check capping and field normalization. Ranking should serve search goals rather than allowing one signal to overwhelm all others.
 
-## 19. Hiệu năng và cache script
+## 19. Performance and Script Caching
 
-Elasticsearch cache compiled script để tránh biên dịch lại cùng một source trong nhiều lần chạy. Hãy giữ source ổn định và truyền giá trị thay đổi qua `params`.
+Elasticsearch caches compiled scripts to avoid recompiling identical sources across executions. Keep sources stable and pass varying values via `params`.
 
-Nên:
+Do:
 
-- Dùng cùng script source cho nhiều request.
-- Truyền ngưỡng, tỷ lệ hoặc trọng số qua `params`.
-- Thu hẹp tập document bằng query/filter trước khi dùng script score.
-- Tránh vòng lặp lớn và thao tác tốn kém trên từng document.
-- Ưu tiên query, field value factor hoặc decay function dựng sẵn khi chúng đáp ứng nghiệp vụ.
-- Đo latency và CPU trên dữ liệu đại diện.
+- Reuse the same script source across requests.
+- Pass thresholds, rates, or weights through `params`.
+- Narrow the document set using queries/filters before running script scores.
+- Avoid large loops and costly per-document operations.
+- Prefer built-in queries, field value factors, or decay functions when they satisfy business needs.
+- Measure latency and CPU on representative data.
 
-Không nên tạo source string mới cho từng giá trị người dùng. Điều đó làm tăng số script phải compile và có thể giảm hiệu quả cache.
+Do not generate a new `source` string for every user value. That increases script compilations and degrades cache efficiency.
 
-Ví dụ tốt:
+Good example:
 
 ```json
 {
@@ -670,7 +670,7 @@ Ví dụ tốt:
 }
 ```
 
-Ví dụ kém:
+Poor example:
 
 ```text
 source = "doc['price'].value * 1.1"
@@ -678,111 +678,110 @@ source = "doc['price'].value * 1.2"
 source = "doc['price'].value * 1.3"
 ```
 
-Giữ source cố định và thay đổi `factor` qua params giúp tái sử dụng compiled script.
+Keeping `source` fixed and varying `factor` via `params` allows reusing the compiled script.
 
-## 20. Bảo mật khi kiểm thử và triển khai script
+## 20. Security When Testing and Deploying Scripts
 
-Painless có sandbox và giới hạn API được phép, nhưng điều đó không làm mọi script trở nên an toàn về nghiệp vụ hoặc chi phí.
+Painless has a sandbox and API allowlists, yet that does not make every script business-safe or cheap.
 
-Các nguyên tắc:
+Principles:
 
-- Không nhận nguyên văn Painless source tùy ý từ người dùng cuối.
-- Chỉ cho phép các template/script đã được review.
-- Truyền dữ liệu qua `params`, không ghép chuỗi đầu vào vào source.
-- Giới hạn quyền ghi index cho tài khoản thực thi update.
-- Tách quyền đọc/kiểm thử script khỏi quyền chạy cập nhật production.
-- Không ghi token, secret hoặc dữ liệu cá nhân vào params hay log.
-- Kiểm tra script context và allowlist theo chính sách cluster.
-- Theo dõi lỗi compile, runtime và thời gian thực thi.
+- Never accept arbitrary raw Painless source from end users.
+- Allow only reviewed templates/scripts.
+- Pass data via `params`; never concatenate input strings into source.
+- Restrict index write permissions for accounts executing updates.
+- Separate read/script-testing permissions from production update permissions.
+- Never log tokens, secrets, or personal data inside `params` or logs.
+- Check script contexts and allowlists against cluster policies.
+- Monitor compile errors, runtime errors, and execution times.
 
-Script update có thể sửa hoặc xóa document nếu dùng `ctx.op`. Script score có thể ảnh hưởng đến thứ hạng mà người dùng nhìn thấy. Hãy review cả quyền thực thi và kết quả nghiệp vụ.
+Update scripts can modify or delete documents via `ctx.op`. Score scripts affect rankings visible to users. Review both execution permissions and business outcomes.
 
-## 21. Checklist trước khi đưa script vào production
+## 21. Pre-Production Checklist for Scripts
 
-| Kiểm tra | Tiêu chí đạt |
+| Check | Passing Criterion |
 |---|---|
-| Context | Script được kiểm thử trong context đúng hoặc có bước tích hợp bù. |
-| Mapping | Field và kiểu dữ liệu khớp với script. |
-| Field thiếu | Có xử lý rõ khi field không tồn tại hoặc không có giá trị. |
-| Params | Tên, kiểu và giới hạn tham số được xác định. |
-| Kết quả số | Không tạo điểm âm, NaN, Infinity hoặc phép chia 0. |
-| Update | Đã chạy trên index thử và đọc lại source. |
-| Bulk update | Query phạm vi đã được preview bằng search; đã kiểm thử script trên staging. |
-| Version conflict | Có chính sách abort/proceed và concurrency phù hợp. |
-| Performance | Đã đo trên dữ liệu đại diện và giới hạn candidate/document. |
-| Security | Source không đến trực tiếp từ user; quyền index phù hợp. |
-| Rollback | Có snapshot/backup hoặc phương án khôi phục được kiểm chứng. |
-| Observability | Có thể theo dõi lỗi, số update/noop và latency. |
+| Context | Script tested in the proper context or via compensating integration tests. |
+| Mapping | Fields and data types match the script. |
+| Missing fields | Explicit handling when fields are absent or have no values. |
+| Params | Parameter names, types, and bounds are defined. |
+| Numeric results | Cannot produce negative scores, `NaN`, `Infinity`, or division by 0. |
+| Update | Executed on a test index and `_source` read back to verify. |
+| Bulk update | Scope query previewed with search; script tested on staging. |
+| Version conflict | Appropriate `abort`/`proceed` policy and concurrency control in place. |
+| Performance | Measured on representative data and candidates/documents bounded. |
+| Security | Source never comes directly from users; index permissions scoped. |
+| Rollback | Verified snapshot/backup or recovery plan available. |
+| Observability | Errors, update/noop counts, and latency are tracked. |
 
-Không đánh dấu script là sẵn sàng chỉ vì nó compile thành công. Cần xác minh cả logic, context, dữ liệu, side effect và chi phí thực thi.
+Never mark a script ready merely because it compiles successfully. Verify logic, context, data, side effects, and execution cost.
 
-## 22. Lỗi thường gặp
+## 22. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `Unknown variable [ctx]` | Đang chạy update script trong context không có `ctx`. | Dùng đúng API update hoặc tách logic thuần để test bằng params. |
-| `Unknown variable [doc]` | Dùng biến doc trong context không hỗ trợ document. | Chọn filter/score/runtime context thích hợp. |
-| `No field found for [x]` | Index context không có mapping field cần thiết. | Kiểm tra mapping của index trong `context_setup`. |
-| Lỗi khi đọc `.value` | Field không có giá trị trong document. | Kiểm tra `doc['field'].size()` trước khi đọc. |
-| Script score bị từ chối | Điểm âm, NaN, vô cực hoặc giá trị không hợp lệ. | Kiểm tra miền dữ liệu và bảo đảm score hữu hạn, không âm. |
-| Update chạy nhưng source không đổi | Script chọn noop hoặc gán lại giá trị cũ. | Kiểm tra `ctx.op`, nhánh điều kiện và response update. |
-| Update by query thất bại giữa chừng | Version conflict hoặc lỗi một batch. | Đọc `failures`; nhớ rằng cập nhật thành công trước đó vẫn được giữ. |
-| Painless execute trả kết quả dạng chuỗi | Đang dùng `painless_test` context. | Đây là hành vi mặc định; các context khác có kiểu kết quả riêng. |
-| Query script chậm | Script chạy trên quá nhiều document hoặc source phức tạp. | Thu hẹp query, dùng doc values và cân nhắc field/function dựng sẵn. |
-| Script compile liên tục | Source thay đổi theo từng request. | Giữ source ổn định, chuyển biến đổi sang params. |
+| `Unknown variable [ctx]` | Running an update script in a context without `ctx`. | Use the right Update API or extract pure logic to test with `params`. |
+| `Unknown variable [doc]` | Using `doc` in a context without document access. | Pick an appropriate `filter`/`score`/runtime context. |
+| `No field found for [x]` | Context index lacks required field mapping. | Inspect the mapping of the index in `context_setup`. |
+| Error reading `.value` | Field has no value in the document. | Check `doc['field'].size()` before reading. |
+| Script score rejected | Negative score, `NaN`, infinity, or invalid value. | Check data bounds and ensure finite, non-negative scores. |
+| Update runs but source unchanged | Script chose `noop` or reassigned the old value. | Inspect `ctx.op`, conditional branches, and update response. |
+| Update by query fails mid-way | Version conflict or batch error. | Inspect `failures`; remember earlier successful updates remain persisted. |
+| Painless execute returns string | Using `painless_test` context. | Default behavior; other contexts return their own types. |
+| Slow script query | Script runs on too many documents or complex source. | Narrow query, use doc values, consider built-in fields/functions. |
+| Script compiles continuously | Source varies per request. | Keep source stable; move variations into `params`. |
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-**Bài 1 — Context.** Vì sao script dùng `ctx._source.price` không thể chạy nguyên trạng trong score context?
+**Exercise 1 — Context.** Why cannot a script using `ctx._source.price` run unchanged in a score context?
 
-*Đáp án:* Update context cung cấp `ctx` để sửa source; score context cung cấp `doc`, `params` và `_score` để đọc field và trả điểm.
+*Answer:* Update context provides `ctx` to mutate source; score context provides `doc`, `params`, and `_score` to read fields and return a score.
 
-**Bài 2 — Test API.** Context mặc định của `_scripts/painless/_execute` là gì và biến nào có sẵn?
+**Exercise 2 — Test API.** What is the default context of `_scripts/painless/_execute`, and which variable is available?
 
-*Đáp án:* `painless_test`; chỉ có `params`. Kết quả được chuyển thành chuỗi.
+*Answer:* `painless_test`; only `params` is available. The result is converted to a string.
 
-**Bài 3 — Filter.** Vì sao cần kiểm tra `doc['stock'].size()` trước khi đọc `.value`?
+**Exercise 3 — Filter.** Why must `doc['stock'].size()` be checked before reading `.value`?
 
-*Đáp án:* Field có thể không có giá trị trong document. Kiểm tra size giúp tránh truy cập giá trị không tồn tại.
+*Answer:* A document may lack a value for the field. Checking size prevents accessing a nonexistent value.
 
-**Bài 4 — Update.** Painless execute API có mô phỏng trực tiếp `ctx._source` trong update context không?
+**Exercise 4 — Update.** Does the Painless execute API directly simulate `ctx._source` in the update context?
 
-*Đáp án:* Không. API hiện liệt kê test, filter, score và runtime field contexts; update cần kiểm thử tích hợp trên index thử nghiệm.
+*Answer:* No. The API currently lists test, filter, score, and runtime field contexts; updates require integration testing on a test index.
 
-**Bài 5 — Score.** Vì sao `Math.log(price)` có thể làm script_score lỗi khi price bằng 0?
+**Exercise 5 — Score.** Why can `Math.log(price)` cause `script_score` to fail when `price` equals 0?
 
-*Đáp án:* Logarit của 0 là âm vô cực. Score cuối phải không âm và hữu hạn.
+*Answer:* The logarithm of 0 is negative infinity. Final scores must be non-negative and finite.
 
-**Bài 6 — Runtime field.** Có được gọi `emit(null)` không?
+**Exercise 6 — Runtime field.** Is calling `emit(null)` allowed?
 
-*Đáp án:* Không. Phải bỏ qua emit nếu field nguồn không có giá trị.
+*Answer:* No. Skip calling `emit` if the source field has no value.
 
-**Bài 7 — Bulk update.** `max_docs: 10` trong update_by_query có phải dry-run không?
+**Exercise 7 — Bulk update.** Is `max_docs: 10` in `update_by_query` a dry-run?
 
-*Đáp án:* Không. Nó giới hạn số document được xử lý; những document đó vẫn bị cập nhật.
+*Answer:* No. It caps the number of processed documents; those documents are still updated.
 
-**Bài 8 — Partial failure.** Nếu update_by_query gặp lỗi sau khi một số batch đã thành công, Elasticsearch có rollback toàn bộ không?
+**Exercise 8 — Partial failure.** If `update_by_query` fails after some batches succeed, does Elasticsearch roll back everything?
 
-*Đáp án:* Không. Những update đã thành công vẫn được giữ. Cần kế hoạch phục hồi trước khi chạy bulk update.
+*Answer:* No. Updates that already succeeded remain persisted. A recovery plan is needed before running bulk updates.
 
-**Bài 9 — Cache.** Vì sao nên truyền tỷ lệ giảm giá qua params thay vì ghép trực tiếp vào script source?
+**Exercise 9 — Cache.** Why pass discount rates via `params` instead of concatenating them directly into the script source?
 
-*Đáp án:* Giữ source ổn định giúp tái sử dụng compiled script và giảm số lần compile.
+*Answer:* Keeping source stable allows reusing compiled scripts and reduces compilation counts.
 
-**Bài 10 — Ranking.** Cách nào giúp hiểu thành phần điểm của một kết quả khi kiểm tra script_score?
+**Exercise 10 — Ranking.** How can you inspect score components for a result when testing `script_score`?
 
-*Đáp án:* Chạy truy vấn với `explain: true` trên tập thử nghiệm và so sánh điểm query con với điểm sau script.
+*Answer:* Run the query with `explain: true` on a test set and compare sub-query scores with post-script scores.
 
-## 24. Tài liệu tham khảo
+## 24. References
 
-- [Elastic — Run a script API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-scripts-painless-execute): endpoint kiểm thử Painless, context, context setup và kết quả.
-- [Elastic — Painless execute API examples](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-api-examples): test, filter, score và runtime field contexts; trạng thái technical preview.
-- [Elastic — Painless contexts](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-contexts): biến và quyền truy cập theo từng context.
-- [Elastic — Update context](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-update-context): `ctx._source`, `ctx.op` và hành vi update script.
-- [Elastic — Update a document](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/update-document): scripted update, noop, upsert và optimistic concurrency.
-- [Elastic — Update by query API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-update-by-query): query, script, max_docs, conflicts, batch và response failures.
-- [Elastic — Script score query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-script-score-query): script score, field access và yêu cầu score không âm.
-- [Elastic — Debug script score calculation errors](https://www.elastic.co/docs/explore-analyze/scripting/painless-script-score-calculation-errors): lỗi NaN, Infinity, logarit và chia cho 0.
+- [Elastic — Run a script API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-scripts-painless-execute): Painless test endpoint, contexts, context setup, and results.
+- [Elastic — Painless execute API examples](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-api-examples): test, filter, score, and runtime field contexts; technical preview status.
+- [Elastic — Painless contexts](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-contexts): variables and access permissions by context.
+- [Elastic — Update context](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-update-context): `ctx._source`, `ctx.op`, and update script behavior.
+- [Elastic — Update a document](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/update-document): scripted updates, noop, upsert, and optimistic concurrency.
+- [Elastic — Update by query API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-update-by-query): queries, scripts, `max_docs`, conflicts, batches, and response failures.
+- [Elastic — Script score query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-script-score-query): script scores, field access, and non-negative score requirement.
+- [Elastic — Debug script score calculation errors](https://www.elastic.co/docs/explore-analyze/scripting/painless-script-score-calculation-errors): `NaN`, `Infinity`, logarithm, and division-by-zero errors.
 
-**Ghi nhớ:** Hãy xác định đúng Painless context trước khi kiểm thử. `_scripts/painless/_execute` giúp thử logic, filter, score và runtime field mà không ghi document; nó không mô phỏng update context. Script cập nhật cần được chạy trên index cách ly và xác minh source sau thao tác. Với `_update_by_query`, query preview không phải dry-run, `max_docs` vẫn ghi dữ liệu và các batch đã thành công không tự rollback khi request gặp lỗi.
-
+**Key takeaway:** Identify the proper Painless context before testing. `_scripts/painless/_execute` helps test logic, filters, scores, and runtime fields without writing documents; it does not simulate the update context. Update scripts must be run on an isolated index with `_source` verified afterward. With `_update_by_query`, query previews are not dry-runs, `max_docs` still writes data, and successful batches do not automatically roll back if the request encounters an error.

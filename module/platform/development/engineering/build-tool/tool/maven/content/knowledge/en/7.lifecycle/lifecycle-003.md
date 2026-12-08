@@ -1,10 +1,10 @@
-# Chuỗi validate, initialize và chuẩn bị đầu vào trong Maven
+# The validate, initialize, and Input Preparation Chain in Maven
 
-## 1. Vì sao build Maven phải đi qua các pha đầu?
+## 1. Why Must a Maven Build Go Through the Early Phases?
 
-Maven tổ chức việc xây dựng một dự án bằng **lifecycle (vòng đời)**, **phase (giai đoạn)** và **plugin goal (công việc thực thi)**. Khi yêu cầu `mvn package`, Maven không nhảy thẳng tới đóng gói JAR. Trong **default lifecycle**, nó đi lần lượt qua các pha trước đó, bao gồm `validate`, `initialize` và các pha chuẩn bị nguồn/tài nguyên.
+Maven structures building a project using **lifecycles**, **phases**, and **plugin goals** (executable units of work). When requesting `mvn package`, Maven does not jump straight to JAR packaging. In the **default lifecycle**, it proceeds sequentially through the preceding phases, including `validate`, `initialize`, and the source/resource preparation phases.
 
-Trật tự cần nắm:
+Order to grasp:
 
 ~~~text
 validate
@@ -17,53 +17,53 @@ validate
   -> ... -> test -> package -> verify -> install -> deploy
 ~~~
 
-**validate** hướng tới xác nhận tính hợp lệ và điều kiện của project. **initialize** là chỗ khởi tạo trạng thái build cần cho bước sau. Các pha **generate/process** chuẩn bị đầu vào mà compiler hoặc trình đóng gói cần sử dụng. **compile** mới biên dịch mã nguồn sản phẩm.
+**validate** aims to confirm the validity and conditions of the project. **initialize** is where build state needed for subsequent steps is initialized. The **generate/process** phases prepare inputs that the compiler or packager needs to use. **compile** is what compiles production source code.
 
-**Điều quan trọng nhất:** phase xác định **thứ tự**, còn **plugin goal** thực hiện công việc. Một phase có thể không thực thi goal nào nếu dự án chưa gắn plugin vào đó. Vì vậy, không được mặc định rằng cứ chạy `mvn initialize` thì Maven tự tạo tất cả thư mục, tải mọi tài nguyên, sinh code hoặc kiểm tra hết các yêu cầu của dự án.
+**Most important point:** a phase defines **order**, while **plugin goals** do the work. A phase may execute no goals if the project has not bound a plugin to it. Therefore, never assume that simply running `mvn initialize` causes Maven to automatically create all directories, download all resources, generate code, or verify all project requirements.
 
-## 2. Phân biệt công việc trước lifecycle và công việc ở validate
+## 2. Distinguishing Pre-Lifecycle Work from Work at validate
 
-Trước khi thực thi goals của default lifecycle, Maven cần khởi động và xác định project:
+Before executing goals of the default lifecycle, Maven must start up and resolve the project:
 
-1. Nếu chạy bằng **Maven Wrapper** (`./mvnw` hoặc `mvnw.cmd`), Wrapper chuẩn bị Maven distribution thích hợp trước khi Maven xử lý project.
-2. Maven đọc **pom.xml**, xử lý parent POM, Super POM, active profiles và thông tin cấu hình cần thiết, rồi lập kế hoạch các project trong reactor và các goals phải thực thi.
-3. Maven bắt đầu các phase của lifecycle được yêu cầu, bắt đầu bằng **validate** đối với default lifecycle.
+1. If running via **Maven Wrapper** (`./mvnw` or `mvnw.cmd`), the Wrapper prepares the appropriate Maven distribution before Maven processes the project.
+2. Maven reads **pom.xml**, processes parent POMs, Super POM, active profiles, and required configuration info, then plans the projects in the reactor and the goals to execute.
+3. Maven begins the phases of the requested lifecycle, starting with **validate** for the default lifecycle.
 
-Hệ quả:
+Consequences:
 
-- XML POM sai định dạng hoặc parent POM không thể phân giải có thể khiến Maven thất bại **trước khi goal gắn ở validate chạy**.
-- Mạng có thể đã được truy cập để tải Maven Wrapper, parent POM hoặc plugin; `mvn validate` không bảo đảm chạy hoàn toàn offline.
-- `mvn -version` chủ yếu kiểm tra Maven/JDK đang chạy. Nó không phải một lần chạy default lifecycle và không chạy các executions của project ở validate/initialize.
-- `clean` thuộc **clean lifecycle** riêng. `mvn clean package` yêu cầu thực thi clean rồi mới thực thi default lifecycle tới package, không phải `clean` là pha nằm giữa validate và initialize.
+- Malformed POM XML or an unresolvable parent POM can cause Maven to fail **before any goal bound at validate runs**.
+- The network may already be accessed to download the Maven Wrapper, parent POMs, or plugins; `mvn validate` is not guaranteed to run completely offline.
+- `mvn -version` primarily checks the running Maven/JDK. It is not a default lifecycle run and does not run project executions at validate/initialize.
+- `clean` belongs to a separate **clean lifecycle**. `mvn clean package` requests executing clean and then executing the default lifecycle up to package, not that `clean` is a phase located between validate and initialize.
 
-## 3. Cấu trúc của vòng đời: phase khác plugin goal
+## 3. Structure of a Lifecycle: Phase vs. Plugin Goal
 
-| Thuật ngữ | Ví dụ | Ý nghĩa |
+| Term | Example | Meaning |
 | --- | --- | --- |
-| **Lifecycle** | **default**, **clean**, **site** | Chuỗi phase có thứ tự phục vụ một mục tiêu tổng thể |
-| **Phase** | **validate**, **initialize**, **compile** | Mốc trong lifecycle; Maven đi qua theo thứ tự |
-| **Plugin** | **maven-enforcer-plugin**, **maven-compiler-plugin** | Thành phần cung cấp các công việc cụ thể |
-| **Goal** | **enforcer:enforce**, **compiler:compile** | Đơn vị thực thi thực tế của plugin |
-| **Execution** | **<execution><phase>validate</phase>...</execution>** | Quy tắc gắn một hoặc nhiều goals vào phase |
-| **Default binding** | **resources:resources** ở **process-resources** khi **packaging=jar** | Maven tự liên kết một số goals do kiểu đóng gói |
+| **Lifecycle** | **default**, **clean**, **site** | An ordered sequence of phases serving an overall purpose |
+| **Phase** | **validate**, **initialize**, **compile** | A milestone in a lifecycle; Maven traverses them in order |
+| **Plugin** | **maven-enforcer-plugin**, **maven-compiler-plugin** | Component providing concrete tasks |
+| **Goal** | **enforcer:enforce**, **compiler:compile** | Actual unit of execution of a plugin |
+| **Execution** | **<execution><phase>validate</phase>...</execution>** | Rule binding one or more goals to a phase |
+| **Default binding** | **resources:resources** at **process-resources** when **packaging=jar** | Maven automatically links certain goals due to packaging type |
 
-Ví dụ `mvn validate` yêu cầu Maven chạy default lifecycle **tới phase validate**; `mvn enforcer:enforce` gọi **goal của plugin trực tiếp**, không đồng nghĩa chạy cả lifecycle đến validate. Muốn kiểm tra plugin nào chạy trong giai đoạn nào, cần xem **build/plugins/executions**, default bindings, parent POM và **effective POM**, không chỉ nhìn vào tên lệnh.
+For example, `mvn validate` asks Maven to run the default lifecycle **up to the validate phase**; `mvn enforcer:enforce` invokes a **plugin goal directly**, which is not synonymous with running the entire lifecycle up to validate. To inspect which plugin runs in which stage, check **build/plugins/executions**, default bindings, parent POM, and **effective POM**, rather than looking only at the command name.
 
-Với dự án Maven **packaging=jar** thông thường, default bindings chủ yếu bắt đầu có việc ở **process-resources**, **compile**, rồi các pha test/đóng gói. **validate** và **initialize** có thể đi qua mà không có goal nào do Maven mặc định gắn sẵn.
+For a typical Maven **packaging=jar** project, default bindings mainly begin having work at **process-resources**, **compile**, and then test/packaging phases. **validate** and **initialize** can pass without any goals bound by Maven by default.
 
-## 4. validate: kiểm tra điều kiện, thất bại sớm khi cần
+## 4. validate: Checking Conditions, Failing Early When Needed
 
-Apache Maven mô tả **validate** là kiểm tra dự án có hợp lệ và các thông tin cần thiết sẵn sàng hay không. Trên thực tế, nhiều nhóm gắn Maven Enforcer Plugin hoặc những checker khác vào đây để kiểm tra:
+Apache Maven describes **validate** as checking whether the project is valid and all necessary information is available. In practice, many teams bind Maven Enforcer Plugin or other checkers here to verify:
 
-- Phiên bản Maven đáp ứng yêu cầu của dự án.
-- Phiên bản JDK phù hợp.
-- Dependency, repository hoặc rule được tổ chức cho phép.
-- Property, cấu hình bắt buộc và một số điều kiện của môi trường build.
-- Những ràng buộc có thể xác nhận trước khi compile và test.
+- The Maven version meets project requirements.
+- The JDK version is appropriate.
+- Dependencies, repositories, or rules are permitted by the organization.
+- Properties, mandatory configurations, and certain build environment conditions.
+- Constraints that can be verified before compile and test.
 
-**Đây không phải các kiểm tra tự động có đầy đủ trong mọi POM.** Một điều kiện chỉ thực sự được kiểm tra nếu có goal/rule thích hợp được kích hoạt và không bị skip.
+**These are not automatic checks included in every POM.** A condition is only actually checked if an appropriate goal/rule is activated and not skipped.
 
-Ví dụ plugin configuration (đặt trong **<build><plugins>** của một POM):
+Plugin configuration example (placed inside **<build><plugins>** of a POM):
 
 ~~~xml
 <plugin>
@@ -92,22 +92,22 @@ Ví dụ plugin configuration (đặt trong **<build><plugins>** của một POM
 </plugin>
 ~~~
 
-Hai rule trên yêu cầu Maven từ **3.9** và Java/JDK từ **17**. Nếu điều kiện không đạt, Enforcer thất bại ở đầu build và các goal phía sau không được thực thi. Nếu điều kiện đạt, việc vượt qua validate **chưa** chứng minh code biên dịch, test pass hay artifact chạy được; các công việc đó diễn ra sau.
+The two rules above require Maven from **3.9** and Java/JDK from **17**. If conditions are not met, Enforcer fails at the start of the build and subsequent goals are not executed. If conditions pass, passing validate **does not yet** prove code compiles, tests pass, or the artifact runs; those tasks happen later.
 
-Một lỗi do Maven từ chối cấu hình POM ngay khi dựng project model khác với lỗi của **enforcer:enforce**. Khi gỡ lỗi phải phân biệt thông báo nào xuất hiện đầu tiên.
+An error where Maven rejects the POM configuration while constructing the project model is different from an error from **enforcer:enforce**. When debugging, distinguish which message appears first.
 
-## 5. initialize: khởi tạo trạng thái phục vụ các bước tiếp theo
+## 5. initialize: Initializing State for Subsequent Steps
 
-**initialize** nằm ngay sau **validate**, trước **generate-sources**. Những công việc có thể được gắn ở initialize:
+**initialize** sits immediately after **validate**, before **generate-sources**. Tasks that can be bound at initialize:
 
-- Tạo thư mục để plugin generator sử dụng sau đó.
-- Chuẩn bị file dữ liệu đầu vào hoặc metadata nhất quán cho build.
-- Tạo điều kiện ban đầu mà plugin phía sau cần.
-- Thiết lập trạng thái/các thông số được plugin hỗ trợ đọc ở thời điểm thực thi.
+- Creating directories for generator plugins to use afterward.
+- Preparing input data files or consistent metadata for the build.
+- Creating initial conditions needed by downstream plugins.
+- Setting state/parameters supported plugins read at execution time.
 
-Nếu dự án không cấu hình goal nào tại initialize, phase này không tự sinh ra thư mục hoặc file tùy ý.
+If a project does not configure any goals at initialize, this phase does not spontaneously create arbitrary directories or files.
 
-Mảnh cấu hình dùng **maven-antrun-plugin** để tạo file dưới thư mục build:
+Configuration fragment using **maven-antrun-plugin** to create a file under the build directory:
 
 ~~~xml
 <plugin>
@@ -133,39 +133,39 @@ Mảnh cấu hình dùng **maven-antrun-plugin** để tạo file dưới thư m
 </plugin>
 ~~~
 
-Sau `mvn initialize` thành công, file này nằm ở **target/generated-resources/bootstrap/bootstrap.txt** nếu cấu hình output directory là mặc định. Trong file có **READY**. Các lệnh Ant trong ví dụ cho thấy khả năng khởi tạo cụ thể; với dự án lớn, ưu tiên plugin chuyên dụng thay vì nhét quá nhiều scripting vào POM.
+After `mvn initialize` succeeds, this file resides at **target/generated-resources/bootstrap/bootstrap.txt** if the output directory configuration is the default. Inside the file is **READY**. The Ant commands in the example demonstrate concrete initialization capability; for large projects, prefer dedicated plugins over stuffing too much scripting into the POM.
 
-File dưới **target/** là **đầu ra do build sinh**, có thể bị `mvn clean` xóa và phải tái tạo được. Không nên ghi đè file do người viết quản lý ở **src/** chỉ để thực hiện phase initialize.
+Files under **target/** are **build-generated outputs**, can be deleted by `mvn clean`, and must be reproducible. Do not overwrite human-authored files in **src/** just to carry out the initialize phase.
 
-## 6. Bảng so sánh validate và initialize
+## 6. Comparison Table: validate vs. initialize
 
-| Tiêu chí | validate | initialize |
+| Criterion | validate | initialize |
 | --- | --- | --- |
-| Thứ tự | Pha đầu default lifecycle | Sau validate |
-| Trọng tâm | Kiểm tra mô hình/ràng buộc project và môi trường | Khởi tạo dữ liệu/trạng thái cho các phase sau |
-| Goal minh họa | **enforcer:enforce** | **antrun:run** |
-| Nếu không có goal được gắn | Có thể không thực thi hành động cụ thể | Tương tự |
-| Đã biên dịch Java? | Chưa | Chưa |
-| Đã đóng gói JAR? | Chưa | Chưa |
-| Có thể truy cập mạng? | Có thể, khi cần phân giải POM/plugin | Có thể, tùy goal |
-| Có thể làm build thất bại? | Có, nếu model/goal/rule lỗi | Có, nếu goal chuẩn bị lỗi |
-| `mvn initialize` có đi qua validate trước? | Có | Có |
+| Order | First phase of default lifecycle | After validate |
+| Focus | Checking project model/constraints and environment | Initializing data/state for subsequent phases |
+| Illustrative goal | **enforcer:enforce** | **antrun:run** |
+| If no goal is bound | May execute no concrete action | Same |
+| Java compiled yet? | No | No |
+| JAR packaged yet? | No | No |
+| Can access network? | Possibly, when resolving POM/plugins | Possibly, depending on goal |
+| Can fail the build? | Yes, if model/goal/rule fails | Yes, if preparation goal fails |
+| Does `mvn initialize` pass through validate first? | Yes | Yes |
 
-Cách đọc đơn giản: **validate quyết định “có đủ điều kiện để tiếp tục không?”**, **initialize chuẩn bị “trạng thái ban đầu để tiếp tục”**. Đây là mục đích được kỳ vọng; tác dụng quan sát được vẫn phụ thuộc vào plugin goals của từng POM.
+A simple way to read it: **validate decides “are conditions sufficient to proceed?”**, **initialize prepares “initial state to proceed”**. This is the intended purpose; observable effects still depend on each POM's plugin goals.
 
-## 7. Chuỗi chuẩn bị đầu vào trước compile
+## 7. Input Preparation Chain Before compile
 
-Các phase sau initialize cho phép tách việc tạo file ra khỏi việc đưa file vào classpath/biên dịch:
+The phases after initialize allow separating file generation from placing files onto the classpath/compilation:
 
-| Phase | Mục đích | Ví dụ |
+| Phase | Purpose | Example |
 | --- | --- | --- |
-| **generate-sources** | Sinh mã nguồn cho compiler | Sinh Java từ schema/protobuf/OpenAPI |
-| **process-sources** | Xử lý source trước compile | Xử lý nguồn theo quy tắc dự án |
-| **generate-resources** | Sinh hoặc đăng ký resource roots | Sinh metadata hoặc đăng ký thư mục resource đã tạo |
-| **process-resources** | Sao chép/lọc resources sang output | Maven Resources Plugin đưa file vào **target/classes/** |
-| **compile** | Biên dịch mã Java chính | Maven Compiler Plugin tạo **.class** |
+| **generate-sources** | Generate source code for the compiler | Generate Java from schema/protobuf/OpenAPI |
+| **process-sources** | Process sources before compile | Process sources per project rules |
+| **generate-resources** | Generate or register resource roots | Generate metadata or register created resource directories |
+| **process-resources** | Copy/filter resources to output | Maven Resources Plugin puts files into **target/classes/** |
+| **compile** | Compile main Java code | Maven Compiler Plugin creates **.class** |
 
-**Nguồn khác đầu ra**:
+**Sources differ from outputs**:
 
 ~~~text
 src/main/java/*.java
@@ -182,28 +182,28 @@ target/classes/*
 
 target/generated-resources/bootstrap/bootstrap.txt
      |
-     | phải đăng ký resource root trước
+     | must register resource root first
      | process-resources
      v
 target/classes/bootstrap.txt
 ~~~
 
-Đối với `jar`, các goals **resources:resources** và **compiler:compile** có default binding đến các pha tương ứng. Nhưng **generate-sources** hoặc **generate-resources** có thể không có hành động nếu chưa khai báo generator.
+For `jar`, the goals **resources:resources** and **compiler:compile** have default bindings to their respective phases. However, **generate-sources** or **generate-resources** may have no action if no generator is declared.
 
-**Có file sinh ra trên đĩa không đồng nghĩa compiler/resources plugin biết đến file ấy.** Nếu generator tạo Java dưới **target/generated-sources/**, nó thường phải đăng ký compile source root. Nếu generator tạo resource dưới thư mục ngoài **src/main/resources/**, cần đăng ký resource root hoặc cấu hình resources plugin để thư mục đó được xử lý.
+**Having a generated file on disk does not mean the compiler/resources plugin knows about that file.** If a generator creates Java under **target/generated-sources/**, it normally must register a compile source root. If a generator creates resources under a directory outside **src/main/resources/**, it is necessary to register a resource root or configure the resources plugin so that directory gets processed.
 
-## 8. Ví dụ đầy đủ với Maven 3.9+ và Java 17
+## 8. Complete Example with Maven 3.9+ and Java 17
 
-Ví dụ sau minh họa tuần tự ba lớp công việc và cho kết quả chạy Java cụ thể:
+The following example illustrates three layers of work in sequence and yields concrete Java execution results:
 
-1. **validate**: Enforcer kiểm tra Maven/JDK.
-2. **initialize**: AntRun tạo **bootstrap.txt**.
-3. **generate-resources**: Build Helper đăng ký thư mục chứa file đó thành một resource root.
-4. **process-resources**: Maven Resources Plugin sao chép file vào **target/classes**.
-5. **compile**: Compiler Plugin biên dịch **App.java**.
-6. **package**: JAR Plugin đóng gói class và resource.
+1. **validate**: Enforcer checks Maven/JDK.
+2. **initialize**: AntRun creates **bootstrap.txt**.
+3. **generate-resources**: Build Helper registers the directory containing that file as a resource root.
+4. **process-resources**: Maven Resources Plugin copies the file into **target/classes**.
+5. **compile**: Compiler Plugin compiles **App.java**.
+6. **package**: JAR Plugin packages classes and resources.
 
-### 8.1. Cấu trúc dự án trước khi build
+### 8.1. Project Structure Before Build
 
 ~~~text
 lifecycle-initialization/
@@ -215,9 +215,9 @@ lifecycle-initialization/
                 └── App.java
 ~~~
 
-**Không cần tạo thủ công target/** hoặc **bootstrap.txt**. Plugin ở initialize sẽ tạo những file build-owned này.
+**No need to manually create target/** or **bootstrap.txt**. The plugin in initialize will create these build-owned files.
 
-### 8.2. POM hoàn chỉnh
+### 8.2. Complete POM
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -336,20 +336,20 @@ lifecycle-initialization/
 </project>
 ~~~
 
-**Đọc POM theo các pha:**
+**Reading the POM by phase:**
 
-- Enforcer **enforce** được gắn vào **validate** với hai rule kiểm tra môi trường.
-- AntRun **run** được gắn vào **initialize**; nó sinh file text **READY** dưới **target/**.
-- Build Helper **add-resource** ở **generate-resources** thêm thư mục vừa tạo vào các resource roots của Maven.
-- Resources Plugin ở **process-resources** đưa resource đến **target/classes/**.
-- Compiler Plugin ở **compile** biên dịch Java 17.
-- JAR Plugin ở **package** đưa file trong **target/classes/** vào JAR chính.
+- Enforcer **enforce** is bound to **validate** with two environment-checking rules.
+- AntRun **run** is bound to **initialize**; it generates the text file **READY** under **target/**.
+- Build Helper **add-resource** at **generate-resources** adds the newly created directory to Maven's resource roots.
+- Resources Plugin at **process-resources** delivers the resource to **target/classes/**.
+- Compiler Plugin at **compile** compiles Java 17.
+- JAR Plugin at **package** includes the files in **target/classes/** into the main JAR.
 
-Các phiên bản plugin được pin để tránh phụ thuộc tùy tiện vào mặc định của một Maven installation. Nếu parent POM thực tế quản lý plugin versions, hãy điều chỉnh phù hợp với chính sách của project.
+Plugin versions are pinned to avoid arbitrary reliance on defaults from a given Maven installation. If a real parent POM manages plugin versions, adjust according to project policy.
 
-### 8.3. Mã Java chạy được
+### 8.3. Runnable Java Code
 
-Tạo **src/main/java/com/example/lifecycle/App.java**:
+Create **src/main/java/com/example/lifecycle/App.java**:
 
 ~~~java
 package com.example.lifecycle;
@@ -379,73 +379,73 @@ public final class App {
 }
 ~~~
 
-Class dùng **getResourceAsStream("/bootstrap.txt")** để đọc resource từ classpath root. Java 17 hỗ trợ các API được dùng. **App** độc lập với Maven khi đã có file class/resource trên classpath.
+The class uses **getResourceAsStream("/bootstrap.txt")** to read the resource from the classpath root. Java 17 supports the APIs used. **App** is independent of Maven once class/resource files are on the classpath.
 
-### 8.4. Quan sát từng mốc
+### 8.4. Observing Each Milestone
 
-Từ thư mục chứa **pom.xml**:
+From the directory containing **pom.xml**:
 
 ~~~bash
 mvn -version
 mvn clean validate
 ~~~
 
-Ở lượt này, **clean** dọn đầu ra cũ và Enforcer kiểm tra môi trường. **initialize chưa chạy**, nên chưa kỳ vọng file **bootstrap.txt** được tạo bởi AntRun.
+In this run, **clean** clears old outputs and Enforcer checks the environment. **initialize has not run yet**, so do not expect **bootstrap.txt** to have been created by AntRun.
 
-Tiếp theo:
+Next:
 
 ~~~bash
 mvn initialize
 ~~~
 
-**validate** tiếp tục được đi qua, sau đó AntRun tạo:
+**validate** continues to be traversed, after which AntRun creates:
 
 ~~~text
 target/generated-resources/bootstrap/bootstrap.txt
 ~~~
 
-Nội dung file là:
+The file content is:
 
 ~~~text
 READY
 ~~~
 
-Ở giai đoạn này **chưa đến process-resources**, nên không được mặc định file đã có ở **target/classes**.
+At this stage **process-resources has not been reached**, so do not assume the file is already in **target/classes**.
 
-Tiếp theo:
+Next:
 
 ~~~bash
 mvn generate-resources
 ~~~
 
-Maven đi qua validate, initialize rồi đến generate-resources. Build Helper đăng ký resource root chứa **bootstrap.txt**. Việc **đăng ký** thư mục không phải là hành động copy file sang output.
+Maven passes through validate, initialize, and then reaches generate-resources. Build Helper registers the resource root containing **bootstrap.txt**. **Registering** a directory is not the action of copying files to output.
 
-Tiếp theo:
+Next:
 
 ~~~bash
 mvn process-resources
 ~~~
 
-Maven Resources Plugin nhận resource root và sao chép file sang:
+Maven Resources Plugin picks up the resource root and copies the file to:
 
 ~~~text
 target/classes/bootstrap.txt
 ~~~
 
-Lệnh **process-resources** chưa yêu cầu biên dịch Java. Để biên dịch và chạy class:
+The **process-resources** command does not yet request compiling Java. To compile and run the class:
 
 ~~~bash
 mvn compile
 java -cp target/classes com.example.lifecycle.App
 ~~~
 
-Stdout của lệnh Java:
+Stdout of the Java command:
 
 ~~~text
 Prepared: READY
 ~~~
 
-Bây giờ có **target/classes/com/example/lifecycle/App.class** và **target/classes/bootstrap.txt**. Khi đóng gói:
+Now **target/classes/com/example/lifecycle/App.class** and **target/classes/bootstrap.txt** exist. When packaging:
 
 ~~~bash
 mvn clean package
@@ -453,26 +453,26 @@ jar tf target/lifecycle-initialization-1.0.0.jar
 java -cp target/lifecycle-initialization-1.0.0.jar com.example.lifecycle.App
 ~~~
 
-JAR chính phải chứa class **App.class** và file **bootstrap.txt**. Lệnh Java cuối in:
+The main JAR should contain **App.class** and **bootstrap.txt**. The final Java command prints:
 
 ~~~text
 Prepared: READY
 ~~~
 
-POM này chưa cấu hình **Main-Class** trong manifest nên **java -jar** không phải lệnh chạy được bảo đảm. Chạy bằng **java -cp** và tên class đầy đủ như ví dụ là đủ vì không có dependency ngoài.
+This POM does not configure **Main-Class** in the manifest so **java -jar** is not a guaranteed invocation. Running with **java -cp** and the fully qualified class name as in the example suffices because there are no external dependencies.
 
-**Lưu ý:** mỗi lệnh Maven trên là một **invocation mới**, các pha trước lại được thực thi. Trong pipeline bình thường, không cần lần lượt gọi từng lệnh để “tiếp tục” từ pha trước; một lệnh **mvn clean package** đã đi qua những pha cần thiết.
+**Note:** each Maven command above is a **new invocation**, so preceding phases are executed again. In a normal pipeline, there is no need to invoke each command one by one to “continue” from the previous phase; a single **mvn clean package** command already passes through the required phases.
 
-## 9. Vì sao sinh file trong initialize chưa có nghĩa đã chuẩn bị đủ đầu vào?
+## 9. Why Generating a File in initialize Does Not Mean Inputs Are Fully Prepared
 
-Ví dụ dùng ba hành động độc lập:
+The example uses three independent actions:
 
 ~~~text
 initialize:
     producer -> target/generated-resources/bootstrap/bootstrap.txt
 
 generate-resources:
-    register -> khai báo thư mục đó là resource root
+    register -> declare that directory as a resource root
 
 process-resources:
     consumer -> target/classes/bootstrap.txt
@@ -481,40 +481,40 @@ compile:
     App.java -> target/classes/com/example/lifecycle/App.class
 
 package:
-    đóng gói target/classes vào JAR
+    package target/classes into the JAR
 ~~~
 
-Nếu bỏ **build-helper:add-resource**, file dưới **target/generated-resources** vẫn có thể tồn tại nhưng Maven Resources Plugin không tự suy ra mọi thư mục generated đều phải đưa vào classpath. Nếu không chạy đến **process-resources**, bước copy chưa được yêu cầu. Nếu không chạy đến **compile**, class **App** chưa được tạo bởi vòng build mới.
+If you remove **build-helper:add-resource**, the file under **target/generated-resources** may still exist, but Maven Resources Plugin does not automatically infer that every generated directory must be placed on the classpath. If you do not run up to **process-resources**, the copy step has not been requested. If you do not run up to **compile**, **App** class has not been created by the new build cycle.
 
-Cùng nguyên lý áp dụng với generated Java source:
+The same principle applies to generated Java sources:
 
-- Generator tạo **.java** trước compile, thường ở **target/generated-sources/**.
-- Source root sinh ra phải được đăng ký đúng cách (nhiều generator plugins làm việc này; nếu không có thể dùng helper phù hợp).
-- Compiler chỉ biên dịch những source directories nó được cấu hình nhận.
+- Generators create **.java** before compile, typically in **target/generated-sources/**.
+- Generated source roots must be properly registered (many generator plugins do this; if not, a suitable helper can be used).
+- The compiler only compiles source directories it is configured to recognize.
 
-Mốc quan trọng là **file producer đã sinh dữ liệu và consumer đã biết nơi đọc dữ liệu**, không chỉ là tên thư mục bắt đầu bằng “generated”.
+The crucial milestone is that **the file producer has generated the data and the consumer knows where to read the data**, not merely that a directory name starts with “generated”.
 
-## 10. Khi nào gắn công việc vào phase nào?
+## 10. When to Bind Work to Which Phase?
 
-| Nhiệm vụ | Phase thường phù hợp | Giải thích |
+| Task | Typically Suitable Phase | Explanation |
 | --- | --- | --- |
-| Kiểm tra Maven/JDK versions, một số build policies | **validate** | Fail sớm trước các công việc build nặng |
-| Tạo workspace con, trạng thái build hoặc metadata nền | **initialize** | Chuẩn bị điều kiện sử dụng cho các phase sau |
-| Sinh mã Java từ schema | **generate-sources** | Đảm bảo code sẵn trước compile |
-| Tiền xử lý source theo tool phù hợp | **process-sources** | Chạy sau generate-sources |
-| Sinh resource hoặc đăng ký resource roots | **generate-resources** | Chuẩn bị đầu vào của resource processor |
-| Sao chép/lọc resource vào output | **process-resources** | File sẵn trong target/classes trước đóng gói |
-| Biên dịch Java | **compile** | Tạo class sản phẩm |
-| Sinh fixture test | **generate-test-resources** | Tách dữ liệu test khỏi resource production |
-| Copy fixture test | **process-test-resources** | Chuẩn bị target/test-classes |
+| Check Maven/JDK versions, certain build policies | **validate** | Fail early before heavy build tasks |
+| Create sub-workspaces, build state, or baseline metadata | **initialize** | Prepare conditions used by subsequent phases |
+| Generate Java code from schemas | **generate-sources** | Ensure code is ready before compile |
+| Preprocess sources with an appropriate tool | **process-sources** | Runs after generate-sources |
+| Generate resources or register resource roots | **generate-resources** | Prepare inputs for the resource processor |
+| Copy/filter resources into output | **process-resources** | Files ready in target/classes before packaging |
+| Compile Java | **compile** | Produce production classes |
+| Generate test fixtures | **generate-test-resources** | Separate test data from production resources |
+| Copy test fixtures | **process-test-resources** | Prepare target/test-classes |
 
-Dự án Maven sử dụng **packaging=jar** có binding mặc định với Compiler/Resources; không nên hiểu các phase **generate-*** đều có generator gắn sẵn.
+A Maven project using **packaging=jar** has default bindings with Compiler/Resources; do not assume **generate-*** phases have generators bound by default.
 
-Cấu hình Maven chịu ảnh hưởng bởi **parent POM**, **pluginManagement**, **active profiles** và properties. Một plugin chỉ được đặt ở **pluginManagement** thường chỉ cung cấp version/configuration cho plugin khi plugin thực sự được dùng; nó không tự gắn một goal tùy ý vào lifecycle.
+Maven configuration is influenced by **parent POM**, **pluginManagement**, **active profiles**, and properties. A plugin placed only in **pluginManagement** normally only provides version/configuration for the plugin when the plugin is actually used; it does not automatically bind an arbitrary goal to the lifecycle.
 
-## 11. Đừng nhầm với phases dành cho test và đóng gói
+## 11. Do Not Confuse With Phases for Testing and Packaging
 
-Sau **compile**, default lifecycle tiếp tục qua những pha quan trọng khác:
+After **compile**, the default lifecycle continues through other important phases:
 
 ~~~text
 ... compile
@@ -533,67 +533,67 @@ Sau **compile**, default lifecycle tiếp tục qua những pha quan trọng kh�
  -> deploy
 ~~~
 
-**process-test-resources** khác **process-resources**: nó chuẩn bị tài nguyên kiểm thử trong **target/test-classes**, không mặc định đưa chúng vào JAR sản phẩm. **test-compile** biên dịch test classes. **test** thường chạy qua Surefire; **package** đóng gói artifact.
+**process-test-resources** differs from **process-resources**: it prepares test resources in **target/test-classes** and does not include them in the production JAR by default. **test-compile** compiles test classes. **test** typically runs via Surefire; **package** packages the artifact.
 
-Đừng đưa test fixtures, mật khẩu thử nghiệm hoặc các source test vào resource root của sản phẩm ở **initialize/generate-resources** chỉ vì chúng cần thiết cho test. Dùng đúng các pha/resource roots của test để giữ ranh giới runtime.
+Do not place test fixtures, test passwords, or test sources into production resource roots at **initialize/generate-resources** just because tests need them. Use the proper test phases/resource roots to preserve runtime boundaries.
 
-## 12. Trình tự thực thi thực tế và reactor đa module
+## 12. Actual Execution Order and Multi-Module Reactor
 
-Giả sử nhiều goals thuộc cùng một phase. Maven có quy tắc để sắp xếp execution, phụ thuộc vào lifecycle bindings, vị trí khai báo và project model hiệu lực. Khi có parent inheritance hoặc nhiều plugin tương tác, không nên dựa vào thứ tự ngầm giữa hai goals cùng phase nếu chúng có quan hệ producer/consumer. Cách dễ kiểm chứng hơn là đặt các bước ở **phase có thứ tự rõ ràng** và quan sát log.
+Suppose multiple goals belong to the same phase. Maven has rules to order executions, depending on lifecycle bindings, declaration position, and the effective project model. When parent inheritance or multiple plugins interact, do not rely on an implicit order between two goals in the same phase if they have a producer/consumer relationship. A more verifiable approach is placing steps in **phases with explicit order** and inspecting logs.
 
-Với **multi-module build**, Maven reactor quyết định trình tự module theo những quan hệ phù hợp. Không được suy ra rằng `mvn package` sẽ chạy **validate của tất cả module trước**, sau đó mới đến **initialize của tất cả module**. Reactor lập kế hoạch thực thi theo module; chạy song song với `-T` còn làm log giữa các module đan xen. Nếu một module cần đầu ra của module khác, phải biểu diễn dependency thực sự trong POM/chu trình build.
+With a **multi-module build**, the Maven reactor determines module order based on appropriate relationships. Do not deduce that `mvn package` will run **validate of all modules first**, and only then **initialize of all modules**. The reactor plans execution per module; parallel execution with `-T` also interleaves logs across modules. If one module needs the output of another module, represent the actual dependency in the POM/build cycle.
 
-**Plugin gắn vào initialize của một module** không có nghĩa mọi module khác sẽ có sẵn file đó ở cùng thời điểm. Phải xác định ownership và nơi tiêu thụ dữ liệu.
+**A plugin bound to initialize of one module** does not mean every other module will have that file available at the same time. Ownership and data consumption locations must be identified.
 
-## 13. Profiles, properties và đầu vào cấu hình
+## 13. Profiles, Properties, and Configuration Inputs
 
-Một số bước chuẩn bị chỉ chạy khi profile active. Ví dụ project có thể có profile phục vụ integration environment hoặc chính sách CI.
+Some preparation steps only run when a profile is active. For example, a project might have a profile for an integration environment or CI policy.
 
-Các nguồn dữ liệu cần phân biệt:
+Data sources to distinguish:
 
-- **pom.xml** và parent POM cung cấp project/plugin configuration.
-- **-Dkey=value** cung cấp user properties cho lần gọi Maven.
-- **profiles** có thể thay đổi phần model và executions đang active.
-- **settings.xml** thường ảnh hưởng kho artifact, mirror, proxy và thông tin xác thực.
-- Biến môi trường có thể được plugin cụ thể đọc nếu plugin hỗ trợ.
+- **pom.xml** and parent POMs provide project/plugin configuration.
+- **-Dkey=value** provides user properties for the Maven invocation.
+- **profiles** can modify parts of the model and active executions.
+- **settings.xml** typically affects artifact repositories, mirrors, proxies, and authentication details.
+- Environment variables may be read by specific plugins if the plugin supports them.
 
-Ví dụ:
+Example:
 
 ~~~bash
 mvn -Dbuild.mode=ci validate
 ~~~
 
-Lệnh trên chỉ tạo property **build.mode**; Maven không tự hiểu chuỗi **ci** rồi đổi quy trình, trừ khi cấu hình project/plugin thực sự sử dụng property ấy.
+The command above only creates the **build.mode** property; Maven does not automatically interpret the string **ci** and alter its workflow unless the project/plugin configuration actually uses that property.
 
-Cẩn thận với việc đặt một property ở **initialize** rồi kỳ vọng nó thay đổi hồi tố toàn bộ **effective POM** vốn đã được xây dựng trước lifecycle. Một số plugins đọc properties khi goal chạy; những nơi khác nội suy cấu hình sớm hơn. Nếu cần trạng thái runtime, hãy dùng cơ chế được plugin hỗ trợ và kiểm tra ở consumer; ví dụ sinh file trong bài này tránh phụ thuộc các mốc nội suy property phức tạp.
+Be careful about setting a property in **initialize** and expecting it to retroactively alter the entire **effective POM** which was constructed before the lifecycle. Some plugins read properties when the goal runs; other places interpolate configuration earlier. If runtime state is needed, use mechanisms supported by the plugin and verify at the consumer; for example, writing a file in this lesson avoids relying on complex property interpolation timings.
 
-Dùng Help Plugin để kiểm tra:
+Use Help Plugin to inspect:
 
 ~~~bash
 mvn help:effective-pom
 mvn help:active-profiles
 ~~~
 
-Help Plugin có thể phải tải từ repository; hai lệnh không tự chứng minh mọi goal ở validate/initialize đã chạy vì chúng là các plugin goals riêng.
+Help Plugin may need to be downloaded from a repository; the two commands do not by themselves prove all goals in validate/initialize ran because they are separate plugin goals.
 
-## 14. Phân biệt lỗi ở validate, initialize và chuẩn bị resources
+## 14. Distinguishing Errors in validate, initialize, and Resource Preparation
 
-| Triệu chứng | Khả năng cao | Cách xác định |
+| Symptom | High Probability | How to Identify |
 | --- | --- | --- |
-| **Malformed POM**, **Non-resolvable parent POM** | Lỗi đọc/xây project model trước khi chạy goal của validate | Xem XML, parent coordinates, relativePath, repo |
-| **Enforcer rule failed** | Goal ở validate đang từ chối môi trường/cấu hình | Đọc rule, Maven/JDK versions và effective POM |
-| `mvn validate` thành công nhưng `mvn compile` lỗi | Validate chưa kiểm tra code Java | Xem compiler error/source/dependency |
-| `mvn initialize` không tạo file | Execution chưa bind hoặc profile chưa active, task không chạy/skip | Xem **build/plugins/executions** và log |
-| File sinh dưới **target/generated-resources** nhưng không có trong JAR | Thiếu resource root hoặc bước copy | Kiểm tra Build Helper, **target/classes**, JAR |
-| `mvn process-resources` thấy file nhưng `mvn compile` lỗi | Resource processing đã chạy; compiler có lỗi độc lập | Kiểm tra source Java, JDK, compiler release |
-| `mvn clean` làm mất file chuẩn bị | Clean xóa build output | Chạy lại lifecycle tới phase cần thiết |
-| `mvn validate` cần mạng | Cần resolve plugin/POM/dependency metadata | Xem repo, plugin cache và settings |
-| `mvn initialize` chạy hai lần khi gọi hai lệnh riêng | Mỗi lệnh Maven bắt đầu lifecycle từ đầu | Gộp bằng `mvn clean package` khi phù hợp |
-| **BUILD SUCCESS** nhưng chưa có JAR | Chỉ chạy validate/initialize/compile | Gọi package và kiểm tra artifact thực tế |
-| Plugin ở pluginManagement mà không chạy | Management không tự kích hoạt goal | Xem plugin binding, executions, effective POM |
-| CI và máy local ra đầu ra khác nhau | Profile/env/inputs/cache không đồng nhất | Chạy clean build, in versions và active profiles |
+| **Malformed POM**, **Non-resolvable parent POM** | Error reading/building the project model before running validate goals | Inspect XML, parent coordinates, relativePath, repo |
+| **Enforcer rule failed** | Goal at validate is rejecting environment/configuration | Read rule, Maven/JDK versions, and effective POM |
+| `mvn validate` succeeds but `mvn compile` fails | Validate does not check Java code yet | Inspect compiler error/source/dependency |
+| `mvn initialize` does not create file | Execution not bound or profile inactive, task skipped/not run | Inspect **build/plugins/executions** and log |
+| File generated under **target/generated-resources** but missing from JAR | Missing resource root or copy step | Check Build Helper, **target/classes**, JAR |
+| `mvn process-resources` sees file but `mvn compile` fails | Resource processing ran; compiler has an independent error | Check Java source, JDK, compiler release |
+| `mvn clean` removes prepared files | Clean deletes build output | Re-run lifecycle to the needed phase |
+| `mvn validate` needs network | Needs to resolve plugin/POM/dependency metadata | Inspect repo, plugin cache, and settings |
+| `mvn initialize` runs twice when invoking two separate commands | Each Maven command starts the lifecycle from the beginning | Combine with `mvn clean package` when appropriate |
+| **BUILD SUCCESS** but no JAR yet | Only ran validate/initialize/compile | Invoke package and inspect actual artifact |
+| Plugin in pluginManagement does not run | Management does not automatically trigger goals | Check plugin bindings, executions, effective POM |
+| CI and local machine produce different outputs | Inconsistent profiles/env/inputs/cache | Run a clean build, print versions and active profiles |
 
-Trong log Maven, dòng goal thường có dạng:
+In Maven logs, goal lines typically look like:
 
 ~~~text
 --- maven-enforcer-plugin:3.5.0:enforce (check-environment) @ lifecycle-initialization ---
@@ -603,9 +603,9 @@ Trong log Maven, dòng goal thường có dạng:
 --- maven-compiler-plugin:3.13.0:compile (default-compile) @ lifecycle-initialization ---
 ~~~
 
-Các dòng trên minh họa hình thức log, **không phải stdout chính xác hoặc bắt buộc của một invocation**. Những dòng thuộc phase sau không xuất hiện khi lệnh dừng ở phase trước.
+The lines above illustrate log format, **not exact or mandatory stdout of an invocation**. Lines belonging to later phases do not appear when the command stops at an earlier phase.
 
-Có thể dùng:
+You can use:
 
 ~~~bash
 mvn -X validate
@@ -613,23 +613,23 @@ mvn -X initialize
 mvn -X process-resources
 ~~~
 
-Log **-X** có thể nhiều và có thông tin môi trường; lọc dữ liệu nhạy cảm trước khi chia sẻ.
+**-X** logs can be verbose and contain environment info; filter sensitive data before sharing.
 
-## 15. Làm giai đoạn chuẩn bị ổn định và có thể tái tạo
+## 15. Making the Preparation Stage Stable and Reproducible
 
-**Phân biệt dữ liệu nguồn với đầu ra:** source và POM do con người quản lý trong Git; file sinh dưới **target/** do build tạo và có thể bị xóa. Không phụ thuộc vào một file tạo thủ công còn sót từ build cũ trên laptop.
+**Separate source data from outputs:** sources and POM are human-managed in Git; files generated under **target/** are build-created and can be deleted. Do not depend on a manually created file left over from an old build on a laptop.
 
-**Idempotence:** chạy lại validate/initialize nên cho kết quả ổn định. Ví dụ AntRun dùng echo ghi **READY** vào một file cụ thể, không append thêm một dòng mới mỗi lần; sau `mvn clean package` cùng đầu vào, nội dung được tái tạo.
+**Idempotence:** re-running validate/initialize should yield stable results. For example, AntRun uses echo to write **READY** into a specific file rather than appending a new line each time; after `mvn clean package` with the same inputs, the content is reproduced.
 
-**Không có side effect gây bất ngờ:** tránh tự động xóa database, deploy lên môi trường ngoài hoặc gọi API có tác động lâu dài từ `validate`/`initialize`. Những tác vụ đó cần goal/lệnh có ý nghĩa và quyền thực thi rõ ràng.
+**No unexpected side effects:** avoid automatically wiping databases, deploying to external environments, or calling long-lived APIs from `validate`/`initialize`. Such tasks need meaningful goals/commands and clear execution permissions.
 
-**Chọn thời điểm thích hợp:** việc kiểm tra điều kiện nên được đặt sớm; việc sinh code/resource phải hoàn tất trước consumer; kiểm thử và packaging thuộc các phase phía sau. Không dồn toàn bộ tác vụ vào initialize chỉ vì nó được gọi trước compile.
+**Choose the right timing:** condition checks should be placed early; code/resource generation must finish before consumers; testing and packaging belong to later phases. Do not cram all tasks into initialize just because it runs before compile.
 
-**Khả năng lặp lại trên CI:** pin phiên bản Maven/JDK và plugin phù hợp; chuẩn bị mirror/cache khi môi trường không có Internet; dùng secret manager cho token; ghi nhận input và output. Test bằng một runner sạch để phát hiện dependency vào file cũ ngoài source control.
+**Repeatability on CI:** pin appropriate Maven/JDK and plugin versions; prepare mirrors/caches when the environment has no Internet; use a secret manager for tokens; record inputs and outputs. Test on a clean runner to catch dependencies on stale files outside source control.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-Giả sử POM hợp lệ có hai executions:
+Suppose a valid POM has two executions:
 
 ~~~xml
 <execution>
@@ -647,32 +647,32 @@ Giả sử POM hợp lệ có hai executions:
 </execution>
 ~~~
 
-Các execution nằm trong plugins phù hợp và có đầy đủ cấu hình.
+The executions are placed inside suitable plugins with complete configurations.
 
-**Câu 1:** `mvn validate` có chạy `prepare-bootstrap-file` không? **Không.** Nó chưa tới phase initialize.
+**Question 1:** Does `mvn validate` run `prepare-bootstrap-file`? **No.** It has not reached the initialize phase.
 
-**Câu 2:** `mvn initialize` có đi qua validate trước không? **Có.** Nếu goal validate thất bại, initialize không được tiếp tục.
+**Question 2:** Does `mvn initialize` pass through validate first? **Yes.** If the validate goal fails, initialize does not proceed.
 
-**Câu 3:** Nếu file được tạo ở initialize, nó đã nằm trong JAR chưa? **Chưa chắc.** Cần đăng ký input root, copy/process resources và thực thi package.
+**Question 3:** If a file is created in initialize, is it already inside the JAR? **Not necessarily.** It needs input root registration, resource copying/processing, and package execution.
 
-**Câu 4:** Nếu `mvn validate` pass nhưng `mvn compile` fail vì Java thiếu class, có mâu thuẫn không? **Không.** Validate không mặc định compile hoặc kiểm tra mọi lỗi mã Java.
+**Question 4:** If `mvn validate` passes but `mvn compile` fails because Java is missing a class, is there a contradiction? **No.** Validate does not compile or check all Java code errors by default.
 
-**Câu 5:** Chạy `mvn clean package` có bỏ qua validate vì đã clean không? **Không.** Clean là lifecycle riêng được thực thi theo yêu cầu; default lifecycle tới package vẫn đi qua validate và initialize.
+**Question 5:** Does running `mvn clean package` skip validate because clean ran? **No.** Clean is a separate lifecycle executed as requested; the default lifecycle up to package still traverses validate and initialize.
 
-## 17. Checklist đọc một POM về vòng đời khởi đầu
+## 17. Checklist for Reading a POM on Early Lifecycle Stages
 
-1. Xác định **packaging**, Maven/JDK và parent/effective POM.
-2. Tìm goals gắn **validate**: rule gì, điều kiện fail gì?
-3. Tìm goals gắn **initialize**: tạo file/thư mục/trạng thái nào?
-4. Tìm generator ở **generate-sources** hoặc **generate-resources**; file sinh ở đâu?
-5. Tìm cơ chế **đăng ký** source/resource roots.
-6. Tìm consumer ở **process-resources** và **compile**; file đi đến output nào?
-7. Chạy từng phase trong môi trường thử nghiệm nếu cần chẩn đoán, sau đó **clean build** toàn tuyến.
-8. Kiểm tra file đã có trong **target/classes** và JAR cuối hay chưa.
-9. Quan sát log plugin goal và các active profiles; không chỉ dựa vào tên phase.
-10. Kiểm tra bước đầu build có thể tái tạo, an toàn và không phụ thuộc thao tác thủ công ở máy người dùng.
+1. Identify **packaging**, Maven/JDK, and parent/effective POM.
+2. Find goals bound to **validate**: what rules, what failure conditions?
+3. Find goals bound to **initialize**: what files/directories/states are created?
+4. Find generators at **generate-sources** or **generate-resources**; where are generated files written?
+5. Find the mechanism **registering** source/resource roots.
+6. Find consumers at **process-resources** and **compile**; which output do files go to?
+7. Run individual phases in a test environment if diagnostics are needed, then **clean build** end-to-end.
+8. Verify whether files exist in **target/classes** and the final JAR.
+9. Observe plugin goal logs and active profiles; do not rely solely on phase names.
+10. Verify early build steps are reproducible, safe, and independent of manual actions on a user's machine.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven — POM Reference](https://maven.apache.org/pom.html)

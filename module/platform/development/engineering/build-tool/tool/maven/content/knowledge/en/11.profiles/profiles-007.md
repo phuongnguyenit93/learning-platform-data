@@ -1,71 +1,71 @@
-# Ảnh hưởng của profile khi kế thừa mô hình dự án trong Maven
+# How Profiles Affect Project Model Inheritance in Maven
 
-Một dự án Maven có thể kế thừa cấu hình từ **parent POM** và đồng thời dùng **build profiles** để thay đổi cách build theo môi trường, lệnh chạy hoặc điều kiện kích hoạt. Khi kết hợp hai cơ chế, câu hỏi quan trọng là: **profile được định nghĩa trong parent có truyền xuống dự án con hay không, và nếu có thì truyền cái gì?**
+A Maven project can inherit configuration from a **parent POM** while simultaneously using **build profiles** to alter how it builds depending on environment, invocation flags, or activation conditions. When combining both mechanisms, a crucial question arises: **are profiles defined in the parent passed down to child projects, and if so, what gets passed down?**
 
-**Quy tắc trọng tâm của Maven:** *Bản thân các khai báo `<profile>` không được kế thừa như những profile của child. Maven kích hoạt và áp dụng (inject) profile vào model nơi profile được định nghĩa từ sớm; sau đó **những hiệu ứng cấu hình của profile đang active** có thể được kế thừa qua parent–child theo quy tắc inheritance thông thường.*
+**Maven's core rule:** *`<profile>` declarations themselves are not inherited as profiles of the child. Maven activates and injects profiles early into the model where they are defined; afterward, **the configuration effects of active profiles** can be inherited along the parent–child chain under normal inheritance rules.*
 
-Điều này có nghĩa:
+This means:
 
-- Parent có profile `strict-quality` nhưng **không active**: phần cấu hình chỉ nằm bên trong profile đó không tự trở thành cấu hình build của child.
-- Parent có profile `strict-quality` **active**: các property, plugin execution, dependency management hoặc dependency mà profile thêm vào mô hình parent có thể xuất hiện trong **effective POM** của child.
-- Child **không nhận bản sao profile** để có thể xử lý như một khai báo profile cục bộ của riêng nó. Không được nhầm “kế thừa hiệu ứng đã áp dụng” với “kế thừa định nghĩa profile”.
-- Profile cùng `id` ở parent, child hoặc settings không mặc nhiên là một profile duy nhất. Đặc biệt, **điều kiện kích hoạt ngầm (implicit activation)** chỉ áp dụng trong ngữ cảnh chứa khai báo profile ấy.
+- Parent has profile `strict-quality` and it is **inactive**: configurations inside that profile do not automatically become build configurations of the child.
+- Parent has profile `strict-quality` **active**: properties, plugin executions, dependency management, or dependencies added by the profile to the parent model can appear in the child's **effective POM**.
+- The child **does not receive a copy of the profile** to treat as its own local profile declaration. Do not confuse "inheriting applied effects" with "inheriting profile definitions".
+- Profiles sharing the same `id` in parent, child, or settings are not automatically a single profile. In particular, **implicit activation** applies only within the context containing that profile declaration.
 
-## 1. Phân biệt inheritance, profile activation và effective POM
+## 1. Distinguishing Inheritance, Profile Activation, and Effective POM
 
-Maven dùng **POM model** để mô tả build. Parent POM có thể quản lý các giá trị dùng chung: version thư viện, version/configuration plugin, properties, repositories và một số metadata. Child chỉ định parent qua `<parent>`.
+Maven uses the **POM model** to describe a build. A parent POM can manage shared values: library versions, plugin versions/configurations, properties, repositories, and certain metadata. A child specifies its parent via `<parent>`.
 
-Build profile là một **cấu hình có điều kiện** bên trong `<profiles>`. Khi điều kiện profile được thỏa mãn hoặc người dùng kích hoạt trực tiếp, Maven đưa những phần được khai báo trong profile vào model của POM tương ứng.
+A build profile is a **conditional configuration** inside `<profiles>`. When a profile's condition is met or a user activates it directly, Maven injects the elements declared in that profile into the corresponding POM model.
 
-**Effective POM** là cấu hình kết quả Maven dùng sau các bước quan trọng như đọc Super POM, parent inheritance, profile injection, merge và interpolation. Khi đánh giá một build, effective POM thường hữu ích hơn việc chỉ đọc từng `pom.xml` bằng mắt.
+The **effective POM** is the resulting configuration Maven uses after key steps such as reading the Super POM, parent inheritance, profile injection, merging, and interpolation. When evaluating a build, the effective POM is usually far more informative than reading individual `pom.xml` files by eye.
 
-Diễn giải rút gọn:
+Simplified illustration:
 
 ```text
 Parent pom.xml
-  ├── phần cấu hình chung (properties, build, ...)
+  ├── shared configuration (properties, build, ...)
   └── <profiles>
        └── strict-quality
             ├── activation
             ├── properties
             └── build/plugins/executions
                   |
-             Maven xét kích hoạt profile ở parent
+             Maven evaluates profile activation on parent
                   |
        +----------+-----------+
        |                      |
-     Không active            Active
+    Inactive                Active
        |                      |
-   model parent có          model parent được
-   cấu hình chung           thêm hiệu ứng profile
+  parent model has       parent model receives
+  shared config          profile effects
        |                      |
        +----------+-----------+
                   |
-          Maven áp dụng inheritance
+          Maven applies inheritance
                   |
              Child effective POM
-             (child có thể override/merge)
+             (child can override/merge)
 ```
 
-Sơ đồ nhấn mạnh **thứ tự khái niệm**, không mô tả toàn bộ các pha nội bộ của Maven Model Builder. Điều kiện profile và cơ chế merge được đánh giá theo ngữ cảnh model, phiên bản Maven và cấu hình thực tế.
+The diagram emphasizes **conceptual ordering**, not all internal phases of the Maven Model Builder. Profile conditions and merge behavior are evaluated according to model context, Maven version, and actual configuration.
 
-### Bảng đối chiếu
+### Comparison Table
 
-| Câu hỏi | Kết luận |
+| Question | Conclusion |
 | --- | --- |
-| Parent có `<profile id="ci">`, child có thấy nguyên thẻ profile này như khai báo cục bộ không? | **Không.** Profile definition không tự được inherited |
-| Parent profile đã active và đặt một property | Property sau injection thường được inherited, trừ khi child override hoặc có cấu hình ưu tiên khác |
-| Parent profile active và thêm plugin execution ở `<build><plugins>` | Plugin/execution có thể được inherited; vẫn xét `inherited` và quy tắc merge |
-| Parent profile không active nhưng khai báo dependency | Dependency trong profile không được đưa vào model parent cho lượt build đó |
-| Child tự định nghĩa profile trùng ID | Đó là profile được khai báo trong child; implicit activation của profile này không tự kích hoạt profile parent |
-| Parent đồng thời là aggregator chứa `<modules>` | Aggregation là cơ chế riêng; không thay thế inheritance |
-| Settings kích hoạt profile | Settings có thể góp properties/repositories; không cung cấp toàn bộ cấu trúc POM profile |
+| Parent has `<profile id="ci">`; does child see that profile element as a local declaration? | **No.** Profile definitions are not automatically inherited |
+| Parent profile is active and sets a property | The injected property is normally inherited unless child overrides it or higher-precedence config exists |
+| Parent profile is active and adds a plugin execution in `<build><plugins>` | The plugin/execution can be inherited; `inherited` and merge rules still apply |
+| Parent profile is inactive yet declares a dependency | Dependencies in that profile are not added to the parent model for that build |
+| Child defines its own profile with the same ID | That profile is declared in the child; its implicit activation does not activate the parent profile |
+| Parent is also an aggregator listing `<modules>` | Aggregation is a separate mechanism; it does not replace inheritance |
+| Settings activates a profile | Settings can contribute properties/repositories; it does not provide full POM profile capabilities |
 
-## 2. Những gì từ profile đang active có thể ảnh hưởng đến child?
+## 2. What from an Active Profile Can Affect the Child?
 
 ### 2.1. Properties
 
-Một profile ở parent có thể đặt property dùng bởi plugin hoặc resource filtering:
+A profile in the parent can set properties used by plugins or resource filtering:
 
 ```xml
 <profiles>
@@ -84,24 +84,24 @@ Một profile ở parent có thể đặt property dùng bởi plugin hoặc res
 </profiles>
 ```
 
-Đây là **đoạn XML đặt trong parent POM**, chưa phải một POM độc lập. Khi Maven được gọi với property CLI:
+This is an **XML snippet placed in the parent POM**, not a standalone POM. When Maven is invoked with the CLI property:
 
 ```bash
 mvn -Dorg.quality=strict verify
 ```
 
-điều kiện kích hoạt của profile trong parent được thỏa mãn. Property `training.quality.mode=strict` được đưa vào model trước khi child kế thừa. Nếu child không ghi đè property cùng tên, child có thể dùng giá trị này trong cấu hình build.
+the activation condition of the profile in the parent is satisfied. The property `training.quality.mode=strict` is injected into the model before the child inherits from it. If the child does not override the property with the same name, the child can use this value in its build configuration.
 
-Không đồng nhất hai property:
+Do not conflate the two properties:
 
-- `org.quality=strict`: **cờ đầu vào** được truyền qua CLI để kích hoạt profile.
-- `training.quality.mode=strict`: **giá trị đầu ra của profile** được inject vào model; plugin hoặc resource có thể đọc nó.
+- `org.quality=strict`: **input flag** passed via CLI to activate the profile.
+- `training.quality.mode=strict`: **profile output value** injected into the model; plugins or resources can read it.
 
-Không nên dựa vào nội suy property vừa được định nghĩa trong POM để làm điều kiện profile cùng cấp một cách tùy tiện, vì Maven xét profile activation rất sớm. Dùng system/user property, JDK/OS hoặc điều kiện được tài liệu Maven cho phép.
+Do not arbitrarily rely on interpolating a property just defined in the POM to trigger a sibling profile condition, because Maven evaluates profile activation very early. Use system/user properties, JDK/OS, or conditions permitted by Maven documentation.
 
-### 2.2. dependencyManagement khác dependencies
+### 2.2. dependencyManagement vs. dependencies
 
-Giả sử parent profile có:
+Suppose a parent profile contains:
 
 ```xml
 <dependencyManagement>
@@ -115,46 +115,46 @@ Giả sử parent profile có:
 </dependencyManagement>
 ```
 
-Nếu profile active, child có thể nhận cấu hình quản lý version JUnit. Nhưng **dependencyManagement không tự đưa JUnit vào dependency graph**. Child chỉ thực sự dùng JUnit khi có `<dependency>` trong `<dependencies>` (hoặc nhận dependency trực tiếp qua inheritance từ nơi khác). Nếu profile không active và child không khai báo version ở chỗ khác, Maven có thể báo thiếu version cho dependency đó.
+If the profile is active, the child can receive JUnit version management. However, **dependencyManagement does not automatically add JUnit to the dependency graph**. The child only uses JUnit if it declares `<dependency>` in `<dependencies>` (or inherits a direct dependency declared elsewhere). If the profile is inactive and the child does not specify a version elsewhere, Maven may fail reporting a missing version for that dependency.
 
-Nếu parent profile khai báo **`<dependencies>`** thay vì management, dependency có thể được inherited và làm thay đổi classpath của các child. Đây là ảnh hưởng lớn hơn nhiều: có thể kéo theo thư viện bắc cầu, xung đột version, rủi ro bảo mật hoặc licensing.
+If the parent profile declares **`<dependencies>`** instead of management, the dependency can be inherited and alter the classpath of child modules. That has a much broader impact: it can pull in transitive libraries, version conflicts, security risks, or licensing issues.
 
-### 2.3. pluginManagement khác plugins
+### 2.3. pluginManagement vs. plugins
 
-Một profile có thể thêm:
+A profile can add:
 
-- `<build><pluginManagement>`: quản lý version/cấu hình plugin khi plugin được sử dụng; không phải mọi goal tự chạy chỉ vì được quản lý.
-- `<build><plugins>` và `<executions>`: có thể gắn goal vào lifecycle. Khi hiệu ứng đó được inherited, child có thể phải chạy thêm kiểm tra mới ở `validate`, `verify` hoặc phase khác.
+- `<build><pluginManagement>`: manages plugin version/configuration when the plugin is used; goals do not automatically run merely by being managed.
+- `<build><plugins>` and `<executions>`: can bind goals to lifecycle phases. When that effect is inherited, children may run extra checks in `validate`, `verify`, or other phases.
 
-Ví dụ parent có profile thêm Maven Enforcer Plugin vào phase `validate`. Khi profile active, child chạy `mvn verify` sẽ đi qua `validate` và thực thi Enforcer goal. Khi không active, execution này không đến từ profile đó.
+For example, the parent has a profile adding the Maven Enforcer Plugin in the `validate` phase. When the profile is active, a child running `mvn verify` passes through `validate` and executes the Enforcer goal. When inactive, that execution does not come from that profile.
 
-Một execution có thể khai báo `<inherited>false</inherited>` hoặc chịu ảnh hưởng cơ chế merge plugin, nên không khẳng định mọi cấu hình plugin trong profile luôn truyền nguyên xi đến mọi child. **Hãy kiểm tra effective POM và log execution.**
+An execution can specify `<inherited>false</inherited>` or be affected by plugin merge rules, so do not assume every plugin configuration in a profile always propagates unchanged to every child. **Inspect the effective POM and execution logs.**
 
-### 2.4. Repositories, profiles và ảnh hưởng môi trường
+### 2.4. Repositories, Profiles, and Environment Impact
 
-Profile đang active cũng có thể bổ sung repositories hoặc pluginRepositories. Child sau đó có thể resolve dependency/plugin từ nguồn khác với môi trường bình thường. Tuy nhiên, việc có một repository không làm xuất hiện dependency mới nếu không có khai báo hoặc cơ chế resolve liên quan.
+An active profile can also add repositories or pluginRepositories. Children can then resolve dependencies/plugins from sources different from the normal environment. However, merely having a repository does not introduce new dependencies unless there is a corresponding declaration or resolution request.
 
-Nên hạn chế đặt repository nội bộ đặc thù trong parent profile nếu khiến builds phụ thuộc mạng công ty và khó tái lập bên ngoài. Ở tổ chức có Maven repository manager, có thể cấu hình mirror/credentials qua `settings.xml` được quản lý an toàn.
+Avoid putting organization-specific internal repositories in parent profiles if it ties builds to a corporate network and prevents external reproducibility. In organizations with a Maven repository manager, mirrors/credentials can be managed securely via `settings.xml`.
 
-**Điểm quan trọng:** inheritance áp dụng cho **phần cấu hình parent sau khi profile đã được xử lý**; Maven không copy nguyên danh sách profile parent sang child.
+**Key point:** inheritance applies to **the parent configuration after profiles have been processed**; Maven does not copy the parent's profile list verbatim to the child.
 
-## 3. Profile được kích hoạt ở parent bằng cách nào?
+## 3. How Are Profiles Activated in the Parent?
 
-### 3.1. Kích hoạt tường minh với -P
+### 3.1. Explicit Activation with -P
 
-`-P` chọn profile theo ID:
+`-P` selects profiles by ID:
 
 ```bash
 mvn -Pstrict-quality verify
 ```
 
-Lệnh này kích hoạt những profile có ID phù hợp trong những ngữ cảnh Maven xét đến, bao gồm parent khi model được xây dựng. Tuy nhiên, không nên suy luận từ việc cùng ID rằng parent và child đã hợp nhất profile: chúng vẫn là các khai báo riêng biệt.
+This command activates profiles with matching IDs across contexts Maven evaluates, including the parent during model construction. Still, do not assume matching IDs mean parent and child merged into one profile: they remain distinct declarations.
 
-Từ Maven 4 trở đi, các profile ID không resolve được có thể bị coi là lỗi thay vì âm thầm bỏ qua; nếu cố ý dùng một profile không tồn tại ở mọi module, tài liệu Maven 4 cho phép cú pháp optional như `-P?optional-profile`. Với tài liệu/lệnh CI muốn chạy cả Maven 3 và 4, nên giữ danh sách profile được định nghĩa nhất quán và tránh các ID nhập nhằng.
+Starting in Maven 4, unresolvable profile IDs may be treated as errors rather than silently ignored; if intentionally referencing a profile absent in some modules, Maven 4 provides optional syntax like `-P?optional-profile`. For CI commands/docs targeting both Maven 3 and 4, keep defined profile IDs consistent and avoid ambiguous IDs.
 
-### 3.2. Kích hoạt theo property: dễ kiểm soát trong CI
+### 3.2. Property Activation: Easy to Control in CI
 
-Ví dụ:
+Example:
 
 ```xml
 <activation>
@@ -165,19 +165,19 @@ Ví dụ:
 </activation>
 ```
 
-Chạy:
+Run:
 
 ```bash
 mvn -Dorg.quality=strict clean verify
 ```
 
-Property từ CLI hiện diện khi Maven xét profile activation, nên một parent profile dùng điều kiện này có thể active dù child không có thẻ `<profile>` tương ứng. Cách này hữu ích khi nhiều service kế thừa chung parent.
+Because the CLI property is present when Maven evaluates profile activation, a parent profile using this condition can activate even though the child has no `<profile>` tag. This is useful when multiple services inherit from a shared parent.
 
-**Không nên đặt mật khẩu hoặc dữ liệu bí mật vào `-D...`** nếu lệnh được ghi lại ở CI log hoặc lịch sử shell. Chỉ dùng property cho tín hiệu cấu hình không nhạy cảm.
+**Do not put passwords or secret data in `-D...`** if commands are recorded in CI logs or shell history. Only use properties for non-sensitive configuration signals.
 
-### 3.3. Kích hoạt ngầm theo JDK, OS, file
+### 3.3. Implicit Activation by JDK, OS, and File
 
-Maven còn hỗ trợ profile activation theo JDK đang chạy Maven, hệ điều hành, file tồn tại/không tồn tại và các property được cho phép. Ví dụ:
+Maven also supports profile activation based on the JDK running Maven, operating system, file presence/absence, and eligible properties. Example:
 
 ```xml
 <activation>
@@ -185,11 +185,11 @@ Maven còn hỗ trợ profile activation theo JDK đang chạy Maven, hệ đi�
 </activation>
 ```
 
-Một profile như vậy active dựa trên **phiên bản JDK được Maven sử dụng**, không phải chỉ dựa trên giá trị `maven.compiler.release` trong POM. Nếu CI dùng JDK khác máy dev, parent có thể đưa những hiệu ứng khác xuống child.
+Such a profile activates based on the **JDK version used by Maven**, not simply on `maven.compiler.release` in the POM. If CI uses a different JDK than a developer's machine, the parent may pass different effects down to children.
 
-Kích hoạt theo file dễ gây khác biệt giữa checkout parent và child: đường dẫn/giá trị khả dụng khi profile được xét phụ thuộc model và ngữ cảnh. Theo tài liệu Maven, nội suy cho file activation bị giới hạn; không mặc định rằng mọi property của POM đã được nội suy sẵn. Với các dự án độc lập tham chiếu parent đã publish, cần đặc biệt kiểm tra điều kiện file ở đúng môi trường child.
+File-based activation can easily cause differences between parent and child checkouts: which paths/values are available during profile evaluation depends on the model and context. Per Maven documentation, interpolation for file activation is restricted; do not assume all POM properties are already interpolated. For standalone projects referencing a published parent, test file conditions carefully in the actual child environment.
 
-### 3.4. activeByDefault có điều kiện, không có nghĩa luôn active
+### 3.4. activeByDefault Is Conditional, Not Always Active
 
 ```xml
 <activation>
@@ -197,20 +197,20 @@ Kích hoạt theo file dễ gây khác biệt giữa checkout parent và child: 
 </activation>
 ```
 
-Profile có `activeByDefault` sẽ tự active trong **ngữ cảnh khai báo** khi không có profile khác ở cùng POM được kích hoạt bằng những cơ chế tương ứng. Một profile khác được active trong **chính POM đó** có thể làm các profile `activeByDefault` ở đó bị tắt.
+A profile with `activeByDefault` activates automatically within its **declaring context** when no other profile in the same POM is activated through applicable mechanisms. Another profile active in **that same POM** can cause `activeByDefault` profiles there to turn off.
 
-**Tránh bẫy:** child tự có một profile riêng được bật không tự động chứng minh profile `activeByDefault` ở parent sẽ bị tắt, vì các điều kiện implicit activation được xét trong từng container POM. Hãy nhìn effective POM, không kết luận dựa trên tên profile giống nhau giữa module.
+**Avoid the trap:** a child enabling its own profile does not automatically prove an `activeByDefault` profile in the parent will turn off, because implicit activation is evaluated per container POM. Inspect the effective POM rather than drawing conclusions from similar profile names across modules.
 
-## 4. Ví dụ Java 17 hoàn chỉnh: profile trong parent thay đổi build của child
+## 4. Complete Java 17 Example: A Parent Profile Changing a Child's Build
 
-Mục tiêu ví dụ:
+Example goals:
 
-1. Parent luôn quản lý Java 17, JUnit và các Maven plugin version.
-2. Parent có profile `strict-quality` **không active mặc định**.
-3. Khi gọi Maven với `-Dorg.quality=strict`, parent profile đặt property `training.quality.mode=strict` và thêm **Maven Enforcer goal ở phase validate**.
-4. Child **không khai báo profile** nhưng vẫn nhận hiệu ứng của parent profile active; child chạy unit test và tạo JAR.
+1. The parent always manages Java 17, JUnit, and Maven plugin versions.
+2. The parent defines a `strict-quality` profile that is **not active by default**.
+3. When invoking Maven with `-Dorg.quality=strict`, the parent profile sets `training.quality.mode=strict` and adds a **Maven Enforcer goal in the validate phase**.
+4. The child **declares no profiles** yet receives the effects of the active parent profile; the child runs unit tests and builds a JAR.
 
-### 4.1. Cấu trúc thư mục
+### 4.1. Directory Structure
 
 ```text
 workspace/
@@ -223,9 +223,9 @@ workspace/
         └── test/java/vn/example/orders/AppTest.java
 ```
 
-Hai thư mục đứng cạnh nhau để `orders-app/pom.xml` có thể dùng `relativePath` đến parent. Parent **không có `<modules>`** nên không đóng vai trò aggregator cho child.
+The two directories sit side by side so `orders-app/pom.xml` can point to the parent via `relativePath`. The parent **has no `<modules>`** and therefore does not act as an aggregator for the child.
 
-### 4.2. Parent POM đầy đủ: organization-parent/pom.xml
+### 4.2. Complete Parent POM: organization-parent/pom.xml
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -336,16 +336,16 @@ Hai thư mục đứng cạnh nhau để `orders-app/pom.xml` có thể dùng `r
 </project>
 ```
 
-**Giải thích parent:**
+**Parent explanation:**
 
-- `packaging=pom` cho biết parent là artifact POM, không phải bản JAR ứng dụng.
-- Property `training.quality.mode=standard` luôn tồn tại. Khi profile `strict-quality` active, profile override thành `strict` trong model parent.
-- `dependencyManagement` quản lý JUnit version nhưng **không tự thêm dependency JUnit** cho child.
-- `pluginManagement` quản lý versions của plugin được gọi trong lifecycle JAR.
-- Maven Enforcer Plugin được khai báo trong **`<build><plugins>` của profile**, với execution ở `validate`. Vì không nằm trong cấu hình ngoài profile, nó chỉ xuất hiện từ chính profile này khi active.
-- Enforcer kiểm tra JDK tối thiểu 17 và Maven tối thiểu 3.9 **trong ví dụ**. Dùng Maven 3.9.x và JDK 17+ để thực hành. Parent POM này có thể tải Maven Enforcer Plugin từ repository ở lần chạy strict đầu tiên.
+- `packaging=pom` indicates the parent is a POM artifact, not an application JAR.
+- Property `training.quality.mode=standard` always exists. When `strict-quality` is active, the profile overrides it to `strict` in the parent model.
+- `dependencyManagement` manages the JUnit version but **does not automatically add JUnit as a dependency** to children.
+- `pluginManagement` manages versions of plugins called in the JAR lifecycle.
+- The Maven Enforcer Plugin is declared inside **`<build><plugins>` of the profile**, with an execution at `validate`. Since it is not outside the profile, it only comes from this profile when active.
+- Enforcer requires at least JDK 17 and Maven 3.9 **in the example**. Use Maven 3.9.x and JDK 17+ to practice. This parent POM may download the Maven Enforcer Plugin from the repository on the first strict run.
 
-### 4.3. Child POM đầy đủ: orders-app/pom.xml
+### 4.3. Complete Child POM: orders-app/pom.xml
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -377,13 +377,13 @@ Hai thư mục đứng cạnh nhau để `orders-app/pom.xml` có thể dùng `r
 </project>
 ```
 
-Child không chứa `<profiles>`, cũng không khai báo trực tiếp `training.quality.mode` hay Maven Enforcer Plugin. Nó vẫn kế thừa cấu hình bình thường từ parent: Java 17/UTF-8, managed JUnit version và managed plugin versions.
+The child contains no `<profiles>`, nor does it directly declare `training.quality.mode` or the Maven Enforcer Plugin. It still inherits standard configurations from the parent: Java 17/UTF-8, managed JUnit version, and managed plugin versions.
 
-`<relativePath>../organization-parent/pom.xml</relativePath>` trỏ đến POM parent cục bộ. Nếu các dự án được lưu trong những repository khác nhau và parent đã publish vào Maven repository, child có thể dùng `<relativePath/>` để Maven resolve parent từ local/remote repository thay vì tìm `../pom.xml` theo mặc định.
+`<relativePath>../organization-parent/pom.xml</relativePath>` points to the local parent POM. If projects live in separate repositories and the parent is published to a Maven repository, the child can use `<relativePath/>` so Maven resolves the parent from the local/remote repository instead of checking `../pom.xml` by default.
 
-Child khai báo `groupId` và `version` riêng nên version artifact ứng dụng **không bị buộc** trùng version parent về mặt cơ chế, dù chúng cùng là 1.0.0 trong ví dụ. `packaging=jar` khiến lifecycle có goal đóng JAR.
+The child declares its own `groupId` and `version`, so the application artifact version **is not mechanically forced** to match the parent version, even though both happen to be `1.0.0` in the example. `packaging=jar` gives the lifecycle the JAR packaging goal.
 
-### 4.4. Java và unit test
+### 4.4. Java Code and Unit Test
 
 File `orders-app/src/main/java/vn/example/orders/App.java`:
 
@@ -420,11 +420,11 @@ class AppTest {
 }
 ```
 
-Đây là Java 17+ có thể biên dịch. Test dùng JUnit Jupiter version được quản lý bởi parent; Surefire Plugin thực thi unit test trong lifecycle JAR theo cấu hình kế thừa.
+This is compilable Java 17+. The test uses the JUnit Jupiter version managed by the parent; the Surefire Plugin executes unit tests during the JAR lifecycle via inherited configuration.
 
-### 4.5. Build khi parent profile không active
+### 4.5. Building When the Parent Profile Is Inactive
 
-Từ thư mục `workspace/orders-app`, với Maven 3.9.x và JDK 17+:
+From `workspace/orders-app`, with Maven 3.9.x and JDK 17+:
 
 ```bash
 java -version
@@ -433,74 +433,74 @@ mvn -B clean verify
 java -cp target/orders-app-1.0.0.jar vn.example.orders.App
 ```
 
-Lệnh Java cuối cùng in **chính xác**:
+The final Java command prints **exactly**:
 
 ```text
 Profile inheritance demo OK
 ```
 
-Vì `org.quality` chưa được đặt thành `strict` (và không dùng `-Pstrict-quality`), profile trong parent **không active**, nên:
+Because `org.quality` was not set to `strict` (and `-Pstrict-quality` was not used), the profile in the parent is **inactive**, so:
 
-- Giá trị `training.quality.mode` được inherited từ phần parent ngoài profile: `standard`.
-- Execution `require-approved-build-toolchain` của Enforcer **không được thêm bởi profile đó**.
-- Các plugin/compiler/JUnit version thuộc cấu hình parent ngoài profile vẫn có tác dụng.
+- `training.quality.mode` is inherited from the parent section outside profiles: `standard`.
+- Enforcer execution `require-approved-build-toolchain` **is not added by that profile**.
+- Plugin/compiler/JUnit versions from the non-profile parent configuration still take effect.
 
-Lưu ý: `mvn verify` thành công không chứng minh profile strict đã chạy. Cần kiểm tra log, hiệu ứng hoặc effective POM.
+Note: `mvn verify` succeeding does not prove the strict profile ran. You must inspect logs, effects, or the effective POM.
 
-### 4.6. Build khi parent profile active
+### 4.6. Building When the Parent Profile Is Active
 
-Vẫn tại `workspace/orders-app`:
+Still inside `workspace/orders-app`:
 
 ```bash
 mvn -B -Dorg.quality=strict clean verify
 java -cp target/orders-app-1.0.0.jar vn.example.orders.App
 ```
 
-Với Maven 3.9.x, JDK 17+ và plugins có thể resolve, build phải đi qua execution Enforcer ở phase `validate` trước khi compile/test/package. File JAR và stdout chương trình Java vẫn như trên, vì source Java không phụ thuộc property quality mode.
+With Maven 3.9.x, JDK 17+, and resolvable plugins, the build passes through the Enforcer execution at the `validate` phase before compile/test/package. The JAR file and Java program stdout remain the same because the Java source does not depend on the quality mode property.
 
-Nhưng **mô hình build đã khác**:
+However, **the build model has changed**:
 
-- `training.quality.mode` trở thành `strict` trong effective model của child.
-- `maven-enforcer-plugin` cùng execution `require-approved-build-toolchain` được đưa vào build của child như **hiệu ứng profile parent đang active**.
-- Nếu runtime Maven/JDK không đáp ứng quy tắc Enforcer, build có thể thất bại sớm ở `validate` khi plugin được giải quyết và thực thi. Đây là thay đổi hành vi build, không phải thay đổi mã Java.
+- `training.quality.mode` becomes `strict` in the child's effective model.
+- `maven-enforcer-plugin` with execution `require-approved-build-toolchain` is injected into the child build as **an effect of the active parent profile**.
+- If the Maven/JDK runtime fails Enforcer rules, the build can fail early at `validate` when the plugin is resolved and executed. That is a change in build behavior, not a change in Java code.
 
-Các log Maven do plugin in ra có thể khác theo phiên bản, màu terminal và flags; không giả định một chuỗi log cố định. Tập trung xác nhận plugin Enforcer được gọi và execution tương ứng xuất hiện.
+Maven logs printed by plugins may vary by version, terminal colors, and flags; do not assume a fixed log string. Focus on verifying that the Enforcer plugin is invoked and the corresponding execution appears.
 
-### 4.7. Chứng minh bằng effective POM thay vì đoán
+### 4.7. Proving via Effective POM Instead of Guessing
 
-Sau khi `target` đã có (do `clean verify`), chạy hai lệnh và **giữ hai file khác nhau**:
+After `target` exists (from `clean verify`), run two commands and **keep two separate files**:
 
 ```bash
 mvn help:effective-pom -Doutput=target/effective-standard.xml
 mvn -Dorg.quality=strict help:effective-pom -Doutput=target/effective-strict.xml
 ```
 
-Lưu ý: `help:effective-pom` cần Maven Help Plugin có thể resolve; nếu mạng bị chặn và plugin chưa cache, lệnh có thể lỗi độc lập với chất lượng parent/child POM.
+Note: `help:effective-pom` requires the Maven Help Plugin to be resolvable; if network access is blocked and the plugin is not cached, the command can fail independently of parent/child POM correctness.
 
-So sánh:
+Compare:
 
-| Điều cần tìm | effective-standard.xml | effective-strict.xml |
+| Item to Check | effective-standard.xml | effective-strict.xml |
 | --- | --- | --- |
 | `training.quality.mode` | `standard` | `strict` |
-| Enforcer execution `require-approved-build-toolchain` đến từ parent profile | Không | Có |
+| Enforcer execution `require-approved-build-toolchain` from parent profile | No | Yes |
 | `maven.compiler.release` | `17` | `17` |
-| JUnit version được quản lý bởi parent ngoài profile | `5.11.0` | `5.11.0` |
-| Artifact child | `vn.example.app:orders-app:1.0.0` | Như cũ |
+| JUnit version managed by parent outside profiles | `5.11.0` | `5.11.0` |
+| Child artifact | `vn.example.app:orders-app:1.0.0` | Unchanged |
 
-Có thể xem giá trị property bằng Help Plugin:
+You can inspect the property value with the Help Plugin:
 
 ```bash
 mvn -q help:evaluate -Dexpression=training.quality.mode -DforceStdout
 mvn -q -Dorg.quality=strict help:evaluate -Dexpression=training.quality.mode -DforceStdout
 ```
 
-Giá trị mong đợi lần lượt là `standard` và `strict`. Lệnh Help Plugin có thể thêm log/ANSI tùy runtime; hãy kiểm tra giá trị, không yêu cầu stdout trên mọi môi trường phải trùng từng byte.
+Expected values are `standard` and `strict` respectively. The Help Plugin command may add log/ANSI output depending on the runtime; check the evaluated value rather than requiring byte-for-byte identical stdout across all environments.
 
-**Điểm học được:** child vẫn không chứa khai báo `<profile id="strict-quality">`, nhưng effective POM và lifecycle của child thay đổi theo việc profile **ở parent** có active hay không.
+**Lesson learned:** the child still contains no `<profile id="strict-quality">` declaration, yet its effective POM and lifecycle change depending on whether the profile **in the parent** is active.
 
-## 5. Cùng ID profile ở parent và child không đồng nghĩa cùng profile
+## 5. Same Profile ID in Parent and Child Does Not Mean the Same Profile
 
-Giả sử parent có:
+Suppose the parent has:
 
 ```xml
 <profile>
@@ -517,7 +517,7 @@ Giả sử parent có:
 </profile>
 ```
 
-Child lại có một profile `ci`:
+And the child has a `ci` profile:
 
 ```xml
 <profile>
@@ -534,55 +534,55 @@ Child lại có một profile `ci`:
 </profile>
 ```
 
-Hai đoạn này phải đặt dưới `<profiles>` trong hai POM tương ứng và chỉ để **minh họa ý nghĩa ID/activation**; không phải hai file POM hoàn chỉnh.
+These two snippets must be placed under `<profiles>` in their respective POMs and only **illustrate ID/activation semantics**; they are not complete POM files.
 
-Nếu chỉ chạy `-Dchild.ci=true`, điều kiện profile child có thể đúng, nhưng điều kiện `parent.ci=true` ở parent vẫn không được thỏa mãn. Implicit activation của một profile không lan sang profile khác chỉ vì trùng ID. Ngược lại, `-Dparent.ci=true` có thể làm parent profile active và child nhận hiệu ứng `quality.source`, trong khi profile child vẫn inactive.
+If you only run `-Dchild.ci=true`, the child profile condition can match, yet `parent.ci=true` in the parent remains unsatisfied. Implicit activation of one profile does not propagate to another profile just because they share an ID. Conversely, `-Dparent.ci=true` can activate the parent profile so the child inherits `quality.source`, while the child profile itself remains inactive.
 
-Tuy nhiên, `-Pci` là **explicit activation theo ID** và có thể kích hoạt những profile ID `ci` phù hợp trong các POM Maven xét tới, nên hai ngữ cảnh có thể cùng active. Vì vậy, khi cùng một ID xuất hiện ở nhiều POM, phải phân biệt rõ **cơ chế explicit activation** với implicit activation tại từng container.
+However, `-Pci` is **explicit activation by ID** and can activate matching `ci` profiles in the POMs Maven evaluates, so both contexts can become active together. Therefore, when the same ID appears in multiple POMs, clearly distinguish **explicit activation** from per-container implicit activation.
 
-**Khuyến nghị:** dùng profile ID đủ mô tả ý nghĩa và điều kiện kích hoạt rõ ràng. Tránh tái sử dụng cùng một ID cho những mục đích không tương thích giữa parent và child, nhất là khi pipeline sử dụng `-Pci`.
+**Recommendation:** choose descriptive profile IDs and clear activation conditions. Avoid reusing the same ID for incompatible purposes between parent and child, especially when pipelines use `-Pci`.
 
-## 6. Parent inheritance khác aggregation và settings profiles
+## 6. Parent Inheritance vs. Aggregation and Settings Profiles
 
-### 6.1. Parent không phải aggregator
+### 6.1. A Parent Is Not an Aggregator
 
-Trong Maven:
+In Maven:
 
-- **Inheritance** xảy ra khi child khai báo `<parent>`, bất kể parent có quản lý modules hay không.
-- **Aggregation** xảy ra khi một aggregator POM `<packaging>pom</packaging>` liệt kê `<modules>`, giúp Maven build nhiều module trong cùng reactor.
+- **Inheritance** happens when a child declares `<parent>`, regardless of whether the parent manages modules.
+- **Aggregation** happens when an aggregator POM (`<packaging>pom</packaging>`) lists `<modules>`, letting Maven build multiple modules in the same reactor.
 
-Một root aggregator có thể đồng thời là parent, nhưng không bắt buộc. **Chạy `mvn verify` ở một parent độc lập không chứa `<modules>` sẽ không tự build hàng chục child repositories**. Ngược lại, chỉ khai báo module trong aggregator cũng không làm module đó tự kế thừa POM aggregator.
+A root aggregator can simultaneously be a parent, though it is not required. **Running `mvn verify` on a standalone parent containing no `<modules>` will not automatically build dozens of child repositories**. Conversely, merely listing a module in an aggregator does not make that module inherit from the aggregator POM.
 
-Với multi-module reactor, mỗi module có POM riêng, có thể có profiles riêng và inheritance riêng. Vì vậy, việc root build `-Pci` không chứng minh mọi module có cùng cấu hình; cần kiểm tra effective POM của từng module bị ảnh hưởng.
+In a multi-module reactor, each module has its own POM and may have its own profiles and inheritance chain. Thus, running a root build with `-Pci` does not prove every module has the same configuration; inspect the effective POM of each affected module.
 
-### 6.2. Settings profile không thay thế POM profile
+### 6.2. Settings Profiles Do Not Replace POM Profiles
 
-Profiles trong `~/.m2/settings.xml` hoặc global settings chủ yếu hỗ trợ:
+Profiles in `~/.m2/settings.xml` or global settings primarily support:
 
-- `properties` cho môi trường;
-- `repositories` và `pluginRepositories`;
-- điều kiện activation trong phạm vi settings.
+- `properties` for the environment;
+- `repositories` and `pluginRepositories`;
+- activation conditions within settings scope.
 
-Chúng **không được dùng để khai báo tùy ý** các `<build><plugins><executions>` hay dependencies của project như một POM profile. Một settings profile đang active có thể góp properties/repositories vào effective model hoặc thay đổi tuyến tải plugin/dependency, nhưng không phải một parent POM thực sự.
+They **cannot be used to arbitrarily declare** `<build><plugins><executions>` or project dependencies like a POM profile. An active settings profile can contribute properties/repositories into the effective model or alter plugin/dependency download routes, but it is not a true parent POM.
 
-Cần xem thêm sự ưu tiên của settings khi có properties/profiles cùng tên. Tránh dựa vào “tên profile giống nhau” để kết luận source được áp dụng; dùng `help:active-profiles` và `help:effective-pom` trên môi trường thực tế.
+Consider settings precedence when properties/profiles share names. Avoid relying on "matching profile names" to guess which source applies; run `help:active-profiles` and `help:effective-pom` in the real environment.
 
-## 7. Tương tác giữa các profile: thứ tự và override
+## 7. Profile Interactions: Ordering and Overrides
 
-Một dự án con có thể nhận cùng tên property hoặc plugin configuration từ:
+A child project can receive the same property name or plugin configuration from:
 
-1. Super POM và những giá trị mặc định;
-2. parent POM ngoài profile;
-3. **những profile parent đã active và được inject**;
-4. child POM ngoài profile;
-5. **những profile của child đang active**;
-6. settings properties, system/user properties hoặc CLI options có ảnh hưởng.
+1. Super POM and default values;
+2. Parent POM outside profiles;
+3. **Active and injected parent profiles**;
+4. Child POM outside profiles;
+5. **Active child profiles**;
+6. Settings properties, system/user properties, or relevant CLI options.
 
-Đây là **danh sách nguồn cấu hình**, không phải một thứ tự ưu tiên tuyến tính tuyệt đối cho mọi phần tử. Maven có những quy tắc merge riêng cho properties, dependencies, plugins, execution IDs và các cơ chế profile; kết quả cuối phải xem effective POM.
+This is a **list of configuration sources**, not an absolute linear precedence order for every element. Maven uses specific merge rules for properties, dependencies, plugins, execution IDs, and profile mechanisms; check the effective POM for the final result.
 
-### Child có thể override hiệu ứng của parent
+### Child Can Override Parent Effects
 
-Ví dụ parent profile active đặt:
+For example, an active parent profile sets:
 
 ```xml
 <properties>
@@ -590,7 +590,7 @@ Ví dụ parent profile active đặt:
 </properties>
 ```
 
-Child có thể khai báo:
+The child can declare:
 
 ```xml
 <properties>
@@ -598,42 +598,42 @@ Child có thể khai báo:
 </properties>
 ```
 
-Trong tình huống này, giá trị child có thể thắng qua inheritance/merge, khiến các module chạy Java 17 thay vì 21. Đây là lý do một parent tổ chức không tự động bảo đảm mọi child tuân thủ policy chỉ bằng property.
+In this situation, the child value can win through inheritance/merge, causing modules to target Java 17 instead of 21. This is why an organization parent cannot automatically enforce policy on every child using properties alone.
 
-Nếu đây là yêu cầu bắt buộc, tổ chức cần cơ chế kiểm soát thích hợp (ví dụ Enforcer rules, CI checks và test dự án), đồng thời quy định rõ những cấu hình child được override.
+If a requirement is mandatory, the organization needs proper enforcement mechanisms (such as Enforcer rules, CI checks, and project tests), while clearly specifying which child overrides are permitted.
 
-### Nhiều profile active trong cùng POM
+### Multiple Active Profiles in the Same POM
 
-Khi nhiều profile trong **cùng POM hoặc một external settings** cùng active và thay cùng một trường, Maven có các quy tắc merge/override; tài liệu Maven mô tả profile khai báo sau có thể có ưu tiên với trường trùng (các collection có thể được mở rộng thay vì chỉ ghi đè).
+When multiple profiles in the **same POM or an external settings file** are active simultaneously and modify the same field, Maven applies merge/override rules; Maven documentation notes that a profile declared later can take precedence for overlapping fields (while collections may be extended rather than strictly overwritten).
 
-Điều này làm cho “`-Pfirst,second` thì first luôn thắng” trở thành giả định sai. Nên tránh nhiều profile chồng chéo tự sửa cùng dependency/plugin execution nếu thứ tự và hành vi chưa được kiểm chứng.
+This makes "`-Pfirst,second` means first always wins" an incorrect assumption. Avoid overlapping profiles that modify the same dependency/plugin execution unless ordering and behavior have been verified.
 
-### Bẫy activeByDefault
+### The activeByDefault Trap
 
-Nếu POM có profile `local` activeByDefault và profile `ci` được kích hoạt trong **chính POM đó**, `local` có thể tự bị tắt. Khi parent và child khai báo `activeByDefault` riêng, không nên coi tất cả profile mặc định như một pool toàn cục duy nhất.
+If a POM has a `local` profile with `activeByDefault` and a `ci` profile is activated in **that same POM**, `local` can turn off automatically. When parent and child declare separate `activeByDefault` profiles, do not treat all default profiles as a single global pool.
 
-## 8. Khi profile thay đổi phụ thuộc hoặc plugin: các rủi ro thực tế
+## 8. When Profiles Modify Dependencies or Plugins: Real-World Risks
 
-| Thay đổi từ profile parent đang active | Ảnh hưởng có thể thấy ở child | Cách kiểm tra |
+| Change from Active Parent Profile | Observable Impact on Child | How to Check |
 | --- | --- | --- |
-| Đổi `maven.compiler.release` | Source/target Java khác, build fail nếu JDK không phù hợp | Effective POM, Java/Maven version, compile |
-| Thêm `dependencyManagement` | Version dependency của child có thể thay đổi | `dependency:tree`, dependency convergence |
-| Thêm `<dependencies>` | Child nhận classpath mới và dependency bắc cầu | Dependency tree, unit/integration tests |
-| Thêm plugin Enforcer vào `validate` | Build fail sớm vì policy mới | Log `validate`, effective POM |
-| Thêm plugin vào `verify` | Build chậm, thêm quality gate | Test/CI pipeline và plugin reports |
-| Thêm repositories/pluginRepositories | Nguồn tải artifact và policy bảo mật thay đổi | Effective POM/settings, repository trace |
-| Đặt profile theo JDK/OS | Developer và CI khác nhau dù cùng source | `mvn --version`, `help:active-profiles` |
-| Kích hoạt profile bằng settings trên CI | Build CI khác local nếu settings thiếu tương đương | `help:effective-settings` và effective POM |
+| Changes `maven.compiler.release` | Different Java source/target; build fails if JDK is incompatible | Effective POM, Java/Maven versions, compile |
+| Adds `dependencyManagement` | Managed dependency versions in child can change | `dependency:tree`, dependency convergence |
+| Adds `<dependencies>` | Child receives new classpath and transitive dependencies | Dependency tree, unit/integration tests |
+| Adds Enforcer plugin to `validate` | Build fails early due to new policies | `validate` logs, effective POM |
+| Adds plugin to `verify` | Slower build, additional quality gate | Test/CI pipeline and plugin reports |
+| Adds repositories/pluginRepositories | Artifact download sources and security policies change | Effective POM/settings, repository trace |
+| Uses JDK/OS-based profile | Developer machines and CI diverge on the same source | `mvn --version`, `help:active-profiles` |
+| Activates profile via settings on CI | CI builds differ from local if settings lack an equivalent | `help:effective-settings` and effective POM |
 
-**Chi phí tổ chức:** một thay đổi trong profile parent có thể tạo ra hàng loạt lỗi ở child **khi chúng kích hoạt profile tương ứng**. Với parent release được pin version cụ thể, phát hành parent phiên bản mới **không tự động cập nhật toàn bộ child**; child phải nâng tọa độ parent hoặc có cơ chế giải quyết version khác. Nếu parent là SNAPSHOT hoặc đang được thay đổi cục bộ, cần thận trọng hơn về tính tái lập.
+**Organizational cost:** a change in a parent profile can trigger widespread failures across children **when they activate the corresponding profile**. With a pinned parent release version, publishing a new parent release **does not automatically update all children**; children must bump the parent coordinates or use another version resolution mechanism. If the parent is a SNAPSHOT or edited locally, be even more careful about reproducibility.
 
-**Ví dụ rủi ro:** parent profile `ci` bổ sung `maven-surefire-plugin` execution mới. Nếu version/config không phù hợp với JUnit hoặc module không có tests, child có thể fail ngay cả khi source không đổi. Nên chạy kiểm thử đại diện cho các loại child trước khi phát hành parent mới.
+**Risk example:** a parent `ci` profile adds a new `maven-surefire-plugin` execution. If its version/config is incompatible with JUnit or a module has no tests, the child can fail even with unchanged source code. Test against representative child project types before releasing a new parent.
 
-## 9. Quy trình chẩn đoán khi child build khác kỳ vọng
+## 9. Diagnostic Workflow When Child Builds Differ from Expectations
 
-### 9.1. Xác định POM và parent thật sự dùng
+### 9.1. Identify the POM and Parent Actually Used
 
-Trong child project:
+In the child project:
 
 ```bash
 mvn --version
@@ -641,97 +641,97 @@ mvn help:effective-pom -Doutput=target/effective-pom.xml
 mvn help:active-profiles
 ```
 
-Nếu Maven Help Plugin chưa có ở local repository hoặc mạng không truy cập được, các lệnh `help:*` có thể thất bại do plugin resolution. Điều đó không tự chứng minh POM sai.
+If the Maven Help Plugin is not in the local repository or the network is unreachable, `help:*` commands can fail due to plugin resolution. That alone does not prove the POM is broken.
 
-Kiểm tra trong effective POM:
+Check in the effective POM:
 
-- `groupId/artifactId/version` và parent coordinates, version parent thật.
-- Những properties đã được inject/override.
-- `dependencyManagement`, dependencies và plugin execution.
-- Plugin version/phase được dùng thực tế.
-- Những profile đang active và nguồn khai báo của chúng nếu công cụ/log cung cấp.
+- `groupId/artifactId/version`, parent coordinates, and actual parent version.
+- Which properties were injected/overridden.
+- `dependencyManagement`, dependencies, and plugin executions.
+- Actual plugin versions and phases used.
+- Which profiles are active and their declared sources if reported by the tool/log.
 
-### 9.2. So sánh tắt/bật một điều kiện
+### 9.2. Compare Toggling One Condition Off and On
 
 ```bash
-# Không đặt org.quality=strict
+# Without org.quality=strict
 mvn help:effective-pom -Doutput=target/without-strict.xml
 
-# Kích hoạt profile parent trong ví dụ
+# Activating the parent profile in the example
 mvn -Dorg.quality=strict help:effective-pom -Doutput=target/with-strict.xml
 ```
 
-Không ghi đè cùng một file output khi muốn diff. Đừng so sánh chỉ số dòng đơn thuần: hãy tìm những giá trị hoặc goal tạo khác biệt như Enforcer execution và `training.quality.mode`.
+Do not overwrite the same output file when you want to diff. Avoid comparing raw line counts: look for the values or goals creating the difference, such as the Enforcer execution and `training.quality.mode`.
 
-### 9.3. Phân biệt ba câu hỏi
+### 9.3. Distinguish Three Questions
 
-1. **Profile được định nghĩa ở đâu?** Parent POM, child POM hay settings?
-2. **Profile có active trong lượt build này không?** Do `-P`, `-D`, JDK/OS/file, `activeByDefault` hay settings?
-3. **Tác dụng nào đã vào effective model và còn sau inheritance?** Property, dependency, plugin, execution hay repository?
+1. **Where is the profile defined?** Parent POM, child POM, or settings?
+2. **Is the profile active in this build?** Via `-P`, `-D`, JDK/OS/file, `activeByDefault`, or settings?
+3. **Which effects entered the effective model and survived inheritance?** Properties, dependencies, plugins, executions, or repositories?
 
-Bỏ qua câu hỏi thứ ba rất dễ dẫn tới nhận định sai kiểu “active thì chắc chắn Enforcer chạy”: một plugin/execution có thể bị disable, override hoặc không bind vào phase chạy.
+Skipping the third question easily leads to false conclusions like "active means Enforcer definitely ran": a plugin/execution might be disabled, overridden, or unbound to any executed phase.
 
-### 9.4. Đừng chẩn đoán nhầm Maven model với artifact
+### 9.4. Do Not Confuse the Maven Model with the Artifact
 
-Một Java class in cùng thông báo ở cả hai lượt build **không chứng minh effective POM giống nhau**. Profile có thể thay test plugin, compiler flags hoặc repository nhưng ứng dụng vẫn in cùng chuỗi. Muốn xác nhận profile inheritance, phải kiểm tra model/lifecycle, không chỉ stdout Java.
+A Java class printing the same message across two builds **does not prove the effective POMs are identical**. A profile can alter test plugins, compiler flags, or repositories while the application still prints the same string. To verify profile inheritance, inspect the model/lifecycle, not just Java stdout.
 
-Tương tự, `mvn -Pci package` có thể thành công dù một profile trong parent không active nếu ID, settings hoặc môi trường không đúng; đọc danh sách profile active, effective POM và log goal cụ thể.
+Similarly, `mvn -Pci package` can succeed even if a parent profile failed to activate due to mismatched ID, settings, or environment; read the active profile list, effective POM, and specific goal logs.
 
-## 10. Thiết kế profile trong parent cho dễ bảo trì
+## 10. Designing Maintainable Profiles in a Parent POM
 
-1. **Giữ đường build chuẩn đơn giản.** Parent ngoài profile chứa compiler release, encoding và các plugin/dependency versions ổn định. Profile chỉ chứa khác biệt thực sự cần điều kiện.
-2. **Không dùng profile để giấu dependency quan trọng của ứng dụng.** Dependency thiết yếu nên rõ trong POM/parent hoặc được quản lý bằng BOM; chỉ dùng profile để thay dependency khi thực sự có nhu cầu môi trường rõ ràng.
-3. **Đặt tên profile mô tả tác dụng.** Ví dụ `strict-quality`, `integration-tests`, `release-signing`, tránh `foo` hay dùng `ci` cho nhiều ý nghĩa khác nhau.
-4. **Làm rõ điều kiện kích hoạt.** Ưu tiên `-P` hoặc property `-D...` minh bạch trong CI đối với chính sách quan trọng; hạn chế phụ thuộc kích hoạt ngầm theo file/JDK/OS khi mục tiêu là build tái lập.
-5. **Pin plugin versions và parent version.** Phát hành parent release mới thay vì sửa release cũ; nâng child theo đợt có test và kế hoạch rollback.
-6. **Kiểm thử nhiều loại child.** Ứng dụng JAR/WAR, library, module có annotation processor, module không có test và project đa module có thể bị ảnh hưởng khác nhau.
-7. **Hạn chế plugin executions áp lên mọi child.** Xác định mục tiêu nào bắt buộc, mục tiêu nào opt-in. Dùng `<inherited>false</inherited>` khi phù hợp với mong muốn và kiểm chứng hành vi.
-8. **Tách bảo mật khỏi profile nguồn.** Secrets, proxy và tài khoản repository nên ở settings/CI secrets, không commit trong parent POM.
-9. **Lưu bằng chứng.** Với mỗi phiên bản parent/profile quan trọng, ghi effective POM, active profiles, logs, Maven/JDK version và kết quả test của child đại diện.
-10. **Tài liệu hóa các override được phép.** Nếu child thay `maven.compiler.release` hoặc plugin configuration, tổ chức phải biết khi nào đó là cấu hình hợp lệ hay vi phạm chính sách.
+1. **Keep the standard build path simple.** Outside profiles, the parent holds compiler release, encoding, and stable plugin/dependency versions. Profiles contain only genuinely conditional differences.
+2. **Do not use profiles to hide critical application dependencies.** Essential dependencies belong clearly in the POM/parent or managed via a BOM; use profiles to swap dependencies only for clear environment requirements.
+3. **Name profiles after their effects.** For example, `strict-quality`, `integration-tests`, `release-signing`; avoid `foo` or overloading `ci` with different meanings.
+4. **Keep activation conditions explicit.** Prefer `-P` or transparent `-D...` properties in CI for important policies; limit implicit file/JDK/OS activations when reproducible builds are the goal.
+5. **Pin plugin versions and parent versions.** Publish a new parent release rather than mutating old releases; upgrade children in batches with tests and a rollback plan.
+6. **Test across diverse child types.** JAR/WAR apps, libraries, annotation-processor modules, testless modules, and multi-module projects can be affected differently.
+7. **Limit plugin executions applied to every child.** Decide which goals are mandatory and which are opt-in. Use `<inherited>false</inherited>` where appropriate and verify behavior.
+8. **Separate security from source profiles.** Secrets, proxies, and repository credentials belong in settings/CI secrets, not committed in the parent POM.
+9. **Keep evidence.** For important parent/profile versions, record effective POMs, active profiles, logs, Maven/JDK versions, and test outcomes of representative children.
+10. **Document permitted overrides.** If a child changes `maven.compiler.release` or plugin configuration, the organization must know whether that is valid configuration or a policy violation.
 
-Mục tiêu của parent profile không phải làm mọi dự án “giống hệt nhau”, mà là chia sẻ những biến thể build có kiểm soát, dễ kích hoạt, dễ kiểm chứng và không gây khác biệt ngầm giữa laptop và CI.
+The goal of parent profiles is not making every project "identical", but sharing controlled build variants that are easy to activate, easy to verify, and free of hidden differences between laptops and CI.
 
-## 11. Những hiểu nhầm cần tránh
+## 11. Misconceptions to Avoid
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Parent có profile thì child kế thừa nguyên profile đó.” | Child kế thừa **hiệu ứng được inject từ profile parent active**, không copy định nghĩa profile |
-| “Chỉ có profile cùng ID thì implicit activation lan từ parent sang child.” | Implicit activation chỉ xét nơi profile được khai báo |
-| “`-Pci` và `-Dci=true` luôn tương đương.” | `-P` chọn ID; `-D` chỉ ảnh hưởng nếu activation có điều kiện property tương ứng |
-| “Profile parent inactive vẫn thêm plugin Enforcer.” | Các mục chỉ có trong profile inactive không được inject |
-| “Có `dependencyManagement` trong profile active thì child tự tải thư viện.” | Management chỉ quản lý khi dependency được sử dụng; không tự thêm dependency |
-| “Khai báo plugin trong pluginManagement khiến goal chạy.” | Plugin management không tự bind mọi goal; phải có lifecycle binding/actual plugin execution |
-| “Child không có `<profiles>` nên parent profiles không thể ảnh hưởng.” | Parent profile active vẫn có thể thay đổi model con qua inheritance |
-| “`activeByDefault` nghĩa là luôn active trên mọi dự án.” | Nó có điều kiện và thuộc ngữ cảnh POM nơi khai báo |
-| “Mọi child trong aggregator kế thừa cấu hình root.” | Aggregation và inheritance là cơ chế riêng; child phải khai báo parent |
-| “Maven settings profile có thể chứa build plugins như POM profile.” | Settings profiles có tập cấu phần giới hạn |
-| “Ứng dụng in cùng stdout nghĩa là profile không ảnh hưởng.” | Profile có thể thay plugin/test/dependencies mà stdout ứng dụng không đổi |
-| “Đã sửa parent release thì mọi child lập tức nhận cấu hình mới.” | Child pin version release cũ không tự nâng sang parent version mới |
+| "If parent has a profile, child inherits that profile verbatim." | Child inherits **effects injected by active parent profiles**, not a copy of the profile definition |
+| "Sharing the same ID propagates implicit activation from parent to child." | Implicit activation only checks the POM where the profile is declared |
+| "`-Pci` and `-Dci=true` are always equivalent." | `-P` selects ID; `-D` only takes effect if activation has a matching property condition |
+| "An inactive parent profile still adds the Enforcer plugin." | Items inside an inactive profile are not injected |
+| "Having `dependencyManagement` in an active profile makes child download libraries automatically." | Management only supplies metadata when a dependency is used; it adds no dependencies by itself |
+| "Declaring a plugin in pluginManagement makes goals run." | Plugin management does not bind goals; lifecycle binding or an actual plugin execution is required |
+| "Child has no `<profiles>`, so parent profiles cannot affect it." | Active parent profiles can still alter the child model via inheritance |
+| "`activeByDefault` means always active across all projects." | It is conditional and scoped to the POM where it is declared |
+| "All children in an aggregator inherit root configuration." | Aggregation and inheritance are separate mechanisms; children must declare `<parent>` |
+| "Maven settings profiles can contain build plugins like POM profiles." | Settings profiles have a limited set of allowed elements |
+| "Application prints the same stdout so the profile had no effect." | Profiles can alter plugins/tests/dependencies without changing application stdout |
+| "Updating a parent release immediately updates all children." | Children pinned to an older parent release version do not automatically upgrade |
 
-## 12. Câu hỏi luyện tập và đáp án
+## 12. Practice Questions and Answers
 
-**Câu 1.** Parent có profile `strict-quality` được kích hoạt bởi property `org.quality=strict`. Child không có phần `<profiles>`. Lệnh `mvn -Dorg.quality=strict verify` tại child có thể dùng plugin execution do profile parent thêm không?
+**Question 1.** Parent has profile `strict-quality` activated by property `org.quality=strict`. Child has no `<profiles>` section. Can `mvn -Dorg.quality=strict verify` on the child execute the plugin execution added by the parent profile?
 
-**Đáp án:** Có, nếu parent profile được kích hoạt, execution có thể được inject vào model parent và inherited vào child (trừ khi có quy định không kế thừa/override phù hợp). Lệnh `verify` chạy qua phase `validate`, nên Enforcer goal bound vào `validate` có thể chạy.
+**Answer:** Yes, if the parent profile is activated, the execution can be injected into the parent model and inherited by the child (unless prevented by inheritance/override rules). `verify` runs through the `validate` phase, so the Enforcer goal bound to `validate` can execute.
 
-**Câu 2.** Parent và child đều có profile ID `ci` nhưng điều kiện property khác nhau. Chỉ kích hoạt property dành cho child có tự kích hoạt profile parent không?
+**Question 2.** Both parent and child have a profile with ID `ci`, but with different property conditions. Does activating only the child's property automatically activate the parent profile?
 
-**Đáp án:** Không. Implicit activation theo property của một profile chỉ xét điều kiện profile đó, không lan sang profile cùng ID ở POM khác. Tuy nhiên, explicit `-Pci` có thể kích hoạt những khai báo ID `ci` phù hợp.
+**Answer:** No. Property-based implicit activation of a profile checks only that profile's condition and does not propagate to profiles sharing the ID in another POM. However, explicit `-Pci` can activate matching `ci` declarations across applicable contexts.
 
-**Câu 3.** Parent active profile thêm JUnit version vào `dependencyManagement`. Child không khai báo JUnit trong `dependencies`. Child có JUnit test classpath tự động không?
+**Question 3.** An active parent profile adds a JUnit version to `dependencyManagement`. Child does not declare JUnit in `dependencies`. Does the child automatically get JUnit on its test classpath?
 
-**Đáp án:** Không. `dependencyManagement` quản lý metadata/version; child phải có dependency thực tế, hoặc nhận dependency trực tiếp đã được khai báo ở nơi khác qua inheritance.
+**Answer:** No. `dependencyManagement` manages metadata/versions; the child must declare an actual dependency or inherit a direct dependency declared elsewhere.
 
-**Câu 4.** CI build với JDK 21 và laptop với JDK 17. Một profile parent được kích hoạt bằng `<jdk>[21,)</jdk>`. Vì sao hai effective POM có thể khác?
+**Question 4.** CI builds with JDK 21 and a laptop with JDK 17. A parent profile activates with `<jdk>[21,)</jdk>`. Why can the two effective POMs differ?
 
-**Đáp án:** Điều kiện kích hoạt dựa vào Java runtime dùng để chạy Maven. Profile active ở CI JDK 21 nhưng không active ở laptop JDK 17, nên các property/plugin/dependency từ profile được inject khác nhau.
+**Answer:** Activation depends on the Java runtime executing Maven. The profile is active on CI's JDK 21 but inactive on the laptop's JDK 17, so properties/plugins/dependencies from the profile are injected differently.
 
-**Câu 5.** Parent đã publish version 2.0.0 với profile mới, còn child vẫn pin parent 1.9.0. Khi chạy lại build không đổi POM, child có tự nhận profile mới không?
+**Question 5.** Parent published version `2.0.0` with a new profile, while the child still pins parent `1.9.0`. When re-running the build without editing the POM, does the child automatically receive the new profile?
 
-**Đáp án:** Không với các parent release bất biến và repository giải quyết đúng tọa độ. Muốn nhận thay đổi từ parent 2.0.0, child phải đổi parent version và kiểm thử lại.
+**Answer:** No, for immutable parent releases resolved accurately by coordinates. To receive changes from parent `2.0.0`, the child must update its parent version and re-test.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html)
 - [Apache Maven — Introduction to the POM: POM inheritance, aggregation](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)

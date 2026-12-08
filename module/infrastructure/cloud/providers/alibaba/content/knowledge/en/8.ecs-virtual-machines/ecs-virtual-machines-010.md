@@ -1,131 +1,131 @@
-# Thay đổi cấu hình, dừng máy và ảnh hưởng đến ứng dụng trên Alibaba Cloud ECS
+# Configuration Changes, Stopping Instances, and Application Impact on Alibaba Cloud ECS
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong vận hành **Elastic Compute Service (ECS)** của Alibaba Cloud, một lệnh tưởng đơn giản như **Stop**, **Restart** hoặc **Change Instance Type** có thể làm API ngừng nhận request, mất phiên đăng nhập, gián đoạn kết nối cơ sở dữ liệu hoặc thay đổi địa chỉ public. Ngược lại, giữ ECS không sử dụng ở trạng thái Running có thể làm tăng chi phí không cần thiết. Vì vậy quản lý cấu hình ECS phải kết hợp giữa hiểu trạng thái tài nguyên, khả năng phục vụ ứng dụng, bảo toàn dữ liệu và cơ chế tính phí.
+When operating **Elastic Compute Service (ECS)** on Alibaba Cloud, an apparently simple command like **Stop**, **Restart**, or **Change Instance Type** can stop an API from accepting requests, drop user sessions, break database connections, or alter public IP addresses. Conversely, leaving idle ECS instances Running adds unnecessary cost. Therefore, managing ECS configurations requires combining an understanding of resource states, application availability, data preservation, and billing mechanics.
 
-Bài học thuộc chương **Máy chủ ảo ECS** của mô-đun **CLOUD_PROVIDERS_ALIBABA**, trong lộ trình xây dựng và vận hành ứng dụng trên Alibaba Cloud từ quyền truy cập, VPC, ECS, OSS, RDS đến container, serverless và tích hợp sự kiện. Trọng tâm ở đây là **thay đổi cấu hình, dừng máy và ảnh hưởng đến ứng dụng**, bao gồm lựa chọn phương án thay đổi an toàn, chuẩn bị trước, kiểm tra sau và khôi phục khi gặp lỗi.
+This lesson belongs to the **ECS Virtual Machines** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, along the path of building and operating applications on Alibaba Cloud from access control, VPC, ECS, OSS, and RDS to containers, serverless, and event integration. The focus here is **configuration changes, stopping instances, and application impact**, including selecting safe change methods, pre-change preparation, post-change validation, and recovery upon failure.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt trạng thái **Running, Stopping, Stopped, Starting** với **sức khỏe ứng dụng**.
-2. Phân biệt **Restart**, **Stop/Start**, **Force Stop**, **Release** và thay thế instance bằng máy mới.
-3. Giải thích tác động của việc đổi instance type (vCPU/RAM), băng thông, cloud disk và image/OS.
-4. Chọn **Standard Mode** hoặc **Economical Mode** có cân nhắc khả năng khởi động lại, địa chỉ IP và hóa đơn.
-5. Lập kế hoạch thay đổi ECS có yêu cầu backup, kiểm tra quota, drain traffic, rollback và kiểm chứng.
-6. Phân tích tác động tới Spring Boot API, RDS, OSS, ALB, Auto Scaling và những workload stateful.
-7. Thực hiện lab thay cấu hình và stop/start trong sandbox, ghi nhận metric, trạng thái và chi phí.
+1. Distinguish **Running, Stopping, Stopped, and Starting** states from **application health**.
+2. Distinguish **Restart**, **Stop/Start**, **Force Stop**, **Release**, and replacing an instance with a new machine.
+3. Explain the impact of changing instance type (vCPU/RAM), bandwidth, cloud disks, and image/OS.
+4. Choose between **Standard Mode** and **Economical Mode**, accounting for restart availability, IP addresses, and billing.
+5. Plan ECS changes with backups, quota checks, traffic draining, rollback, and verification.
+6. Analyze impacts on Spring Boot APIs, RDS, OSS, ALB, Auto Scaling, and stateful workloads.
+7. Perform sandbox labs for configuration changes and stop/start while recording metrics, states, and costs.
 
-## 2. Nhận diện đúng tài nguyên ECS và các lớp trạng thái
+## 2. Identifying ECS Resources and State Layers Properly
 
-Một ECS instance là sự kết hợp của instance type (vCPU, RAM và năng lực I/O), image/OS, system disk, có thể có data disk, cấu hình mạng vSwitch/ENI/Security Group, private/public IP, metadata, role và phương thức thanh toán.
+An ECS instance combines an instance type (vCPU, RAM, and I/O capacity), image/OS, system disk, optional data disks, network settings (vSwitch/ENI/Security Group), private/public IPs, metadata, role, and billing method.
 
-Không nên xem một ECS là toàn bộ ứng dụng. Dịch vụ có thể còn phụ thuộc vào RDS, Redis, OSS, DNS, ALB và các dịch vụ mạng. Trạng thái **Running** chỉ cho thấy instance đã chạy ở lớp hạ tầng; ứng dụng vẫn có thể lỗi khi JVM chưa khởi động, database không reachable, certificate hết hạn hoặc readiness check không đạt.
+Never equate a single ECS with the entire application. Services may depend on RDS, Redis, OSS, DNS, ALB, and network services. The **Running** state only indicates the instance is running at the infrastructure layer; the application can still fail if the JVM has not started, the database is unreachable, certificates expired, or readiness checks fail.
 
-| Lớp | Trạng thái/tín hiệu | Câu hỏi cần trả lời |
+| Layer | State / Signal | Question to Answer |
 |---|---|---|
-| Điều khiển ECS | Running, Stopping, Stopped, Starting | Instance hiện có nhận lệnh quản trị được không? |
-| Hệ điều hành | boot, kernel, filesystem, network agent | Máy đã khởi động và nhận đủ thiết bị chưa? |
-| Ứng dụng | process, systemd, HTTP health, readiness | Service đã chấp nhận request chưa? |
-| Dữ liệu | filesystem mount, DB kết nối, transaction | Dữ liệu và phụ thuộc có sẵn không? |
-| Mạng | private IP, EIP, Security Group, route, DNS | Người dùng và các service khác có truy cập đúng máy không? |
-| Khả dụng | ALB backend healthy, tỷ lệ 5xx, latency | Khách hàng thực tế có hoàn thành giao dịch không? |
-| Chi phí | instance type, disk, EIP, snapshot, data transfer | Khi thay trạng thái, thành phần nào vẫn bị tính phí? |
+| ECS control plane | Running, Stopping, Stopped, Starting | Can the instance currently accept management commands? |
+| Operating system | boot, kernel, filesystem, network agent | Has the OS booted and initialized all devices? |
+| Application | process, systemd, HTTP health, readiness | Is the service accepting requests yet? |
+| Data | filesystem mount, DB connections, transactions | Are data and dependencies available? |
+| Network | private IP, EIP, Security Group, routes, DNS | Can users and services reach the right machine? |
+| Availability | ALB backend healthy, 5xx rate, latency | Can real users complete transactions? |
+| Cost | instance type, disks, EIP, snapshots, data transfer | When state changes, which components still accrue charges? |
 
-### 2.1. Vòng đời đơn giản hóa
+### 2.1. Simplified Lifecycle
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Pending: Tạo ECS
+    [*] --> Pending: Create ECS
     Pending --> Starting
-    Starting --> Running: Boot thành công
+    Starting --> Running: Boot succeeded
     Running --> Stopping: Stop
-    Stopping --> Stopped: Tắt xong
+    Stopping --> Stopped: Shutdown complete
     Stopped --> Starting: Start
-    Running --> Running: Restart / thay đổi chạy lại
+    Running --> Running: Restart / change-induced reboot
     Stopped --> [*]: Release
-    Running --> [*]: Release theo điều kiện API
+    Running --> [*]: Release per API conditions
 ~~~
 
-Sơ đồ mang tính khái quát để học vòng đời; ECS có thêm trạng thái/điều kiện API và quy trình release riêng. **Restart không phải chuyển trạng thái không gián đoạn**: node vẫn ngừng nhận request trong thời gian hệ điều hành được reboot. Một lệnh API hoàn tất việc nhận yêu cầu cũng chưa bảo đảm máy đã Running hoặc HTTP health đã thành công.
+This diagram is simplified for learning lifecycle concepts; ECS includes additional states, API conditions, and specific release workflows. **Restart is not a zero-downtime state transition**: the node stops serving requests while the OS reboots. An API call returning accepted also does not guarantee the machine is Running or passing HTTP health checks yet.
 
-### 2.2. So sánh các thao tác dễ nhầm
+### 2.2. Comparing Easily Confused Operations
 
-| Thao tác | ECS còn tồn tại? | Ứng dụng có gián đoạn? | Dữ liệu cloud disk thông thường | Điểm cần lưu ý |
+| Operation | ECS Still Exists? | Application Interrupted? | Normal Cloud Disk Data | Key Notes |
 |---|---|---|---|---|
-| Restart bình thường | Có | Có | Giữ nguyên, nhưng phải shutdown/flush an toàn | Dùng khi cần reboot OS hoặc áp dụng thay đổi |
-| Force Restart | Có | Có, có thể đột ngột | Có nguy cơ mất dữ liệu chưa ghi và lỗi filesystem | Chỉ dùng khi bình thường không đáp ứng |
-| Stop Standard | Có | Có cho đến khi Start | Cloud disk được giữ | Compute vẫn bị tính phí theo chế độ áp dụng |
-| Stop Economical | Có | Có cho đến khi Start | Cloud disk và private IP giữ | Compute được thu hồi, có thể khó Start lại, static public IP bị thu hồi |
-| Start | Có | Service cần thời gian khởi động | Dữ liệu còn trên các đĩa đã giữ | Cần health check sau boot; startup có thể thất bại |
-| Change Instance Type | Có | Thường cần Stop/Restart | Thường giữ image, app, dữ liệu | Cần tương thích family/zone, quota, driver |
-| Release | Không | Ngừng vĩnh viễn trên instance đó | Tùy thuộc đĩa nào xóa cùng instance; local disk bị mất | Không thể lấy lại instance đã release |
+| Normal Restart | Yes | Yes | Preserved, though must flush/shut down cleanly | Use to reboot OS or apply changes |
+| Force Restart | Yes | Yes, potentially abrupt | Risk of losing unflushed data and corrupting filesystems | Use only when normal restart fails |
+| Stop Standard | Yes | Yes, until Start | Cloud disks retained | Compute continues billing per active model |
+| Stop Economical | Yes | Yes, until Start | Cloud disks and private IP retained | Compute reclaimed; Start may fail, static public IP released |
+| Start | Yes | Service needs startup time | Data intact on retained disks | Requires post-boot health checks; startup can fail |
+| Change Instance Type | Yes | Usually requires Stop/Restart | Usually preserves image, app, data | Requires family/zone compatibility, quotas, drivers |
+| Release | No | Permanently stopped on that instance | Depends on which disks delete with instance; local disks lost | Cannot recover a released instance |
 
-**Release không tương đương Stop.** Khi chỉ cần tạm ngưng workload, phải quyết định chế độ dừng. Khi dự án kết thúc, phải lên kế hoạch thu hồi cả instance lẫn các nguồn lực tính phí còn lại.
+**Release is not equivalent to Stop.** When temporarily pausing a workload, choose a stop mode. When a project ends, plan to clean up both the instance and any remaining billable resources.
 
-## 3. Thay đổi instance type: vCPU và RAM
+## 3. Changing Instance Type: vCPU and RAM
 
-Một **instance type** là tổ hợp được định nghĩa sẵn, ví dụ một dòng general-purpose có 2 vCPU và 8 GiB RAM hoặc dòng khác có tỷ lệ CPU/RAM, hiệu năng mạng/đĩa khác. Theo thiết kế ECS, **không thể tự tăng riêng 1 vCPU mà giữ nguyên mọi thành phần**: phải chọn một instance type được hỗ trợ.
+An **instance type** is a predefined combination, such as a general-purpose type with 2 vCPUs and 8 GiB RAM, or another family with different CPU/RAM ratios and network/disk performance. By ECS design, **you cannot add 1 vCPU alone while leaving everything else unchanged**: you must select a supported instance type.
 
-### 3.1. Khi nào đổi cấu hình?
+### 3.1. When Should You Change Configurations?
 
-| Dấu hiệu | Giả thuyết | Thao tác nên cân nhắc |
+| Signal | Hypothesis | Action to Consider |
 |---|---|---|
-| CPU thường xuyên trên ngưỡng, latency tăng | Thiếu năng lực tính toán | Profile ứng dụng, tối ưu hoặc nâng instance type |
-| Memory gần cạn, OOM killer/JVM crash | Thiếu RAM hoặc memory leak | Phân tích heap, sửa leak; tăng RAM nếu cần |
-| IOPS/băng thông đĩa bị giới hạn | Disk hoặc instance I/O cap thấp | Đo giới hạn cả disk và instance; đổi disk/type phù hợp |
-| Không dùng hết tài nguyên dài hạn | Provision quá lớn | Đo theo giờ cao điểm, đổi xuống size nhỏ hơn |
-| Nhiều request không xử lý kịp, một máy là điểm lỗi duy nhất | Hạn chế scale dọc và tính sẵn sàng | Cân nhắc thêm ECS/ALB/Auto Scaling thay vì chỉ tăng size |
+| CPU consistently above threshold, latency rising | Compute bottleneck | Profile app, optimize, or upgrade instance type |
+| Memory near exhaustion, OOM killer/JVM crash | Insufficient RAM or memory leak | Analyze heap, fix leaks; increase RAM if needed |
+| Disk IOPS/bandwidth capped | Low disk or instance I/O cap | Measure both disk and instance caps; switch disk/type |
+| Resources consistently underutilized | Over-provisioned | Measure peak hours and downsize to smaller type |
+| Too many requests, single machine is a SPOF | Limits of vertical scaling and availability | Consider adding ECS + ALB/Auto Scaling instead of just resizing |
 
-Việc tăng vCPU/RAM **không tự động giải quyết** bottleneck ở database, external API, locking, thread pool hoặc memory leak. Đọc CloudMonitor, log ứng dụng và đo P95/P99 latency trước khi quyết định.
+Increasing vCPU/RAM **does not automatically resolve** bottlenecks in databases, external APIs, locking, thread pools, or memory leaks. Inspect CloudMonitor, application logs, and p95/p99 latency before deciding.
 
-### 3.2. Pay-as-you-go và subscription khác nhau
+### 3.2. Pay-as-you-go vs. Subscription Differences
 
-| Điểm | Pay-as-you-go | Subscription |
+| Aspect | Pay-as-you-go | Subscription |
 |---|---|---|
-| Quy trình đổi type | Thường dừng instance rồi thay type và khởi động lại | Có luồng upgrade/downgrade và yêu cầu restart để hiệu lực |
-| Tình trạng hợp lệ | Running hoặc Stopped theo điều kiện; không phải Spot cho hướng dẫn thông thường | Running hoặc Stopped, có giới hạn family, kỳ thanh toán và khuyến mại |
-| Phí sau thay đổi | Theo type mới từ thời điểm tính phí áp dụng | Có phần chênh lệch, kỳ hạn, quy tắc nâng/hạ và ưu đãi |
-| Tính sẵn sàng tài nguyên | Type mới phải khả dụng ở zone, đúng family | Type mới phải nằm trong danh sách được hỗ trợ, đúng điều kiện đơn hàng |
-| Rủi ro gián đoạn | Stop/Start trong khi thay đổi | Có restart để kích hoạt, một số thao tác được lên lịch |
+| Type change workflow | Usually stop instance, change type, and start again | Has upgrade/downgrade workflow requiring restart to take effect |
+| Valid states | Running or Stopped per rules; excludes Spot for standard workflows | Running or Stopped; subject to family, term, and promotion rules |
+| Post-change billing | Billed at new type rate from effective billing moment | Price difference, term, upgrade/downgrade rules, and discounts |
+| Resource availability | New type must be in stock in the zone and compatible family | New type must appear on supported list and satisfy order terms |
+| Disruption risk | Stop/Start during the change | Restart required to activate; some operations can be scheduled |
 
-**Quy tắc:** xác nhận type đang dùng, family, zone, billing method và trạng thái trước khi mở Console. Danh sách lựa chọn trên giao diện cấu hình là nguồn kiểm tra khả dụng tại thời điểm thao tác. Không giả định mọi type có thể chuyển chéo mọi thế hệ, mọi zone hoặc mọi phương thức thanh toán.
+**Rule:** confirm current type, family, zone, billing method, and state before opening the Console. The console's configuration selector reflects real-time availability. Never assume every type can switch across any generation, zone, or billing method.
 
-### 3.3. Các ràng buộc tương thích
+### 3.3. Compatibility Constraints
 
-Khi đổi thế hệ ECS (ví dụ từ loại dùng Virtio sang instance thế hệ có thiết bị NVMe), tên disk trong hệ điều hành có thể đổi. Các cấu hình **/etc/fstab**, script bootstrap hoặc ứng dụng trỏ cố định **/dev/vdb** có thể thất bại sau reboot. Thay vì ghi cứng device name, nên dùng **filesystem UUID** hoặc cơ chế định danh ổn định phù hợp.
+When changing ECS generations (for instance, from Virtio-based types to newer NVMe-based instances), OS disk names may change. Configurations in **`/etc/fstab`**, bootstrap scripts, or apps hardcoding **`/dev/vdb`** can fail after reboot. Instead of hardcoding device names, use **filesystem UUIDs** or stable identifiers.
 
-Cần kiểm tra thêm:
+Also verify:
 
-- Image và OS có hỗ trợ target instance type, driver hoặc kiến trúc CPU không?
-- Ứng dụng có ràng buộc license theo core, NIC, hardware ID hay không?
-- Instance type mới có khác giới hạn network bandwidth, PPS, kết nối, disk IOPS không?
-- GPU/local disk/kiến trúc bare metal có giới hạn riêng không?
-- Security Group, ENI, private IP, metadata/role và gắn data disk có giữ nguyên theo chuyển đổi cụ thể không?
-- Thay đổi này có khiến Terraform/IaC dự kiến **replace** instance thay vì in-place modification không?
+- Does the image and OS support the target instance type, drivers, or CPU architecture?
+- Does application licensing bind to core counts, NICs, or hardware IDs?
+- Does the new instance type change network bandwidth, PPS, connection, or disk IOPS limits?
+- Do GPUs, local disks, or bare-metal architectures impose special constraints?
+- Do Security Groups, ENIs, private IPs, metadata/roles, and data disk attachments remain intact under the specific transition?
+- Will this change cause Terraform/IaC to **replace** the instance rather than modify it in place?
 
-**Đừng dùng thay instance type như cách mặc định để đổi region.** Việc di chuyển qua region hoặc account thường yêu cầu tạo nguồn lực mới và chuyển image/dữ liệu, với kế hoạch network/DNS riêng.
+**Never use instance type changes as a way to change regions.** Moving across regions or accounts requires provisioning new resources and migrating images/data with separate networking/DNS plans.
 
-## 4. Đổi cloud disk: dung lượng khác với filesystem và hiệu năng
+## 4. Changing Cloud Disks: Capacity vs. Filesystem and Performance
 
-ECS thường có **system disk** chứa OS và **data disk** chứa dữ liệu ứng dụng. Mở rộng dung lượng disk không đồng nghĩa Linux/Windows thấy ngay dung lượng sử dụng được.
+ECS instances typically have a **system disk** for the OS and **data disks** for application data. Increasing cloud disk capacity does not mean Linux/Windows can immediately use the new space.
 
-### 4.1. Hai lớp phải mở rộng
+### 4.1. Two Layers Must Expand
 
-1. **Cloud disk capacity**: tăng dung lượng trong ECS Console/API (ví dụ 40 GiB → 80 GiB). Disk loại thông thường **chỉ hỗ trợ tăng**, không thể thu nhỏ trực tiếp.
-2. **Partition + filesystem**: sau khi ECS có disk lớn hơn, OS vẫn có phân vùng/filesystem kích cỡ cũ cho đến khi được mở rộng. Có thể dùng Cloud Assistant trên OS được hỗ trợ hoặc thao tác có kiểm soát bằng công cụ quản trị disk.
+1. **Cloud disk capacity:** increase capacity in the ECS Console/API (e.g., 40 GiB → 80 GiB). Standard cloud disks **only support expansion**, not direct shrinking.
+2. **Partition + filesystem:** once ECS exposes a larger disk, the OS still sees the old partition/filesystem size until expanded. Cloud Assistant can assist on supported OSes, or administrators can expand manually with disk tools.
 
 ~~~mermaid
 flowchart LR
-    D["ECS Cloud Disk\n40 GiB"] --> EXPAND["Resize disk trên Console\n80 GiB"]
-    EXPAND --> P["OS: phân vùng có thể vẫn 40 GiB"]
-    P --> FS["Mở rộng partition / LVM / filesystem"]
-    FS --> DONE["Ứng dụng dùng được dung lượng mới"]
+    D["ECS Cloud Disk\n40 GiB"] --> EXPAND["Resize disk in Console\n80 GiB"]
+    EXPAND --> P["OS: partition may still be 40 GiB"]
+    P --> FS["Expand partition / LVM / filesystem"]
+    FS --> DONE["App can use new capacity"]
 ~~~
 
-Trước khi resize: xác nhận disk ID, phân vùng đúng, loại filesystem, LVM/RAID, snapshot đầy đủ và ảnh hưởng đến workload. Không chạy lệnh chỉnh phân vùng khi chưa nhận diện chắc chắn thiết bị.
+Before resizing: verify Disk ID, exact partition, filesystem type, LVM/RAID, complete a snapshot, and assess workload impact. Never run partitioning commands without positively identifying the device.
 
-Ví dụ **chỉ đọc để khảo sát** trên Linux:
+**Read-only inspection** examples on Linux:
 
 ~~~bash
 lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINT,UUID
@@ -134,154 +134,155 @@ findmnt
 sudo blkid
 ~~~
 
-Nếu hệ thống dùng ext4, XFS, LVM hoặc partition NVMe, cách mở rộng khác nhau. Một số kernel/OS cũ yêu cầu **offline resize** hoặc restart. Với Windows, cần rescan disk và **Extend Volume** trong Disk Management khi phân vùng phù hợp.
+Depending on ext4, XFS, LVM, or NVMe partitions, expansion commands differ. Some older kernels/OSes require **offline resizing** or restarts. On Windows, rescan disks and run **Extend Volume** in Disk Management when partition layout allows.
 
-### 4.2. Tăng dung lượng chưa chắc tăng tốc độ
+### 4.2. More Capacity Does Not Automatically Mean Faster Disk Speed
 
-Hiệu năng I/O phụ thuộc **loại disk, performance level, dung lượng, giới hạn IOPS/throughput của instance type** và ứng dụng. Nếu instance type giới hạn IOPS thấp hơn khả năng disk, chỉ nâng ESSD level chưa chắc giúp nhanh hơn. Đo latency I/O, queue depth, throughput và mức cap thực tế trước khi tăng cấu hình.
+I/O performance depends on **disk category, performance level, capacity, instance type IOPS/throughput caps**, and the application. If the instance type caps IOPS below the disk's capability, raising ESSD PL alone may not speed up the app. Measure I/O latency, queue depth, throughput, and actual caps before upgrading.
 
-**Snapshot trước resize** giúp khôi phục một trạng thái gần thời điểm thao tác, nhưng không phải cơ chế đảm bảo tính nhất quán transaction của một cơ sở dữ liệu đang ghi liên tục. Với dữ liệu quan trọng, cần backup ứng dụng hoặc cơ chế DB-aware backup và xác minh khôi phục.
+**A pre-resize snapshot** allows recovery to near the operation time, yet does not guarantee transactional consistency for an actively writing database. For critical data, take application/DB-aware backups and test restores.
 
-## 5. Thay image hoặc hệ điều hành có rủi ro lớn hơn đổi CPU
+## 5. Changing Image or Operating System Carries Higher Risk Than Changing CPU
 
-Một thay đổi image/OS có thể là **OS migration**, **replace system disk** hoặc **re-initialize disk**; không nên gộp chúng thành cùng một thao tác.
+Changing an image or OS may involve **OS migration**, **replacing the system disk**, or **re-initializing a disk**; do not lump them together as the same operation.
 
-| Thao tác | Dữ liệu system disk | Dữ liệu data disk | Ảnh hưởng |
+| Operation | System Disk Data | Data Disk Data | Impact |
 |---|---|---|---|
-| Đổi instance type | Thông thường giữ | Thông thường giữ | Cần reboot và xác minh driver/dịch vụ |
-| OS migration theo công cụ được hỗ trợ | Mục tiêu là giữ dữ liệu theo điều kiện migration | Phụ thuộc kịch bản | Cần kiểm chứng OS/app trước/sau |
-| Replace system disk / Replace Operating System | **System disk cũ được release, dữ liệu bị xóa** | Thường giữ nhưng cần remount và đánh giá tương thích | Phải redeploy app, backup trước |
-| Re-initialize system disk | Khôi phục về trạng thái image ban đầu, mất thay đổi sau tạo | Thường giữ | Không thể coi là restart |
+| Change instance type | Normally preserved | Normally preserved | Requires reboot and driver/service checks |
+| OS migration via supported tools | Aims to preserve data per migration rules | Scenario-dependent | Verify OS/app before and after |
+| Replace system disk / Replace Operating System | **Old system disk released; data erased** | Usually retained, though requires remount and compatibility check | Must redeploy app; back up beforehand |
+| Re-initialize system disk | Restored to initial image state; post-creation changes lost | Usually retained | Cannot be treated as a simple restart |
 
-Ví dụ máy Java lưu tệp upload ở **/var/uploads** trên system disk. Nếu replace system disk mà chưa chuyển sang OSS/data disk hoặc chưa backup, tệp có thể mất vĩnh viễn. Snapshot system disk trước thay OS là điều kiện chuẩn bị quan trọng; snapshot cũ không được dùng như nút rollback trực tiếp lên system disk mới trong mọi trường hợp.
+For example, suppose a Java server stores uploads at **`/var/uploads`** on the system disk. Replacing the system disk without moving uploads to OSS/a data disk or taking backups will permanently lose those files. Taking a system disk snapshot before OS changes is vital preparation; an old snapshot is not always usable as a direct rollback button onto a brand-new system disk.
 
-**Nguyên tắc vận hành:** cấu hình OS và ứng dụng nên được tái tạo từ script/image/IaC; dữ liệu nghiệp vụ quan trọng nên nằm trên dịch vụ lưu trữ có backup và chính sách retention riêng, chẳng hạn RDS, OSS hoặc cloud disk được quản lý đúng vòng đời.
-## 6. Dừng ECS: Standard Mode và Economical Mode
+**Operational principle:** OS and application configurations should be reproducible from scripts/images/IaC; important business data belongs on storage services with independent backups and retention policies, such as RDS, OSS, or properly managed cloud disks.
 
-Khi chọn **Stop** trên ECS Console, Alibaba Cloud cho phép chọn phương thức dừng và, với instance đủ điều kiện, **Stop Mode**. Đây là hai quyết định khác nhau:
+## 6. Stopping ECS: Standard Mode vs. Economical Mode
 
-- **Stopped By = Stop**: yêu cầu hệ điều hành tắt theo quy trình bình thường.
-- **Stopped By = Force Stop**: ngắt máy cưỡng bức, tương tự cắt nguồn; có nguy cơ mất dữ liệu chưa flush và hỏng filesystem.
-- **Stop Mode = Standard Mode**: giữ lại tài nguyên compute trong khi dừng; vẫn tính phí tương ứng theo hợp đồng/loại tài nguyên.
-- **Stop Mode = Economical Mode** (trước đây có tên *No Fees for Stopped Instances*): thu hồi một số tài nguyên tính toán để giảm chi phí, nhưng tạo rủi ro về capacity và public IP.
+When selecting **Stop** in the ECS Console, Alibaba Cloud lets you choose a stop method and, for eligible instances, a **Stop Mode**. These are two separate choices:
 
-### 6.1. So sánh tài nguyên giữ lại khi dừng
+- **Stopped By = Stop:** requests a graceful OS shutdown.
+- **Stopped By = Force Stop:** cuts power abruptly, akin to pulling the plug; risks losing unflushed data and corrupting filesystems.
+- **Stop Mode = Standard Mode:** keeps compute resources reserved while stopped; corresponding charges continue per contract/resource type.
+- **Stop Mode = Economical Mode** (formerly *No Fees for Stopped Instances*): reclaims certain compute resources to cut costs, introducing capacity and public IP risks.
 
-| Thành phần | Standard Mode | Economical Mode đủ điều kiện |
+### 6.1. Comparing Retained Resources When Stopped
+
+| Component | Standard Mode | Eligible Economical Mode |
 |---|---|---|
-| ECS instance ID | Giữ | Giữ |
-| vCPU/RAM/GPU/FPGA capacity | Giữ quyền sử dụng capacity | Thu hồi; khi Start phải xin lại |
-| Private IP | Giữ | Giữ |
-| Static/system-assigned public IP | Giữ | **Thu hồi**; Start có thể cấp IP khác |
-| EIP liên kết | Giữ và có thể còn tính phí | Giữ và có thể còn tính phí |
-| System/data cloud disks | Giữ và tính phí theo thuộc tính | Giữ và tiếp tục tính phí |
-| Snapshots | Giữ theo retention | Giữ theo retention, phí riêng |
-| Image license | Có thể tiếp tục tính phí | Một số phí license dừng theo chính sách |
-| Dịch vụ ứng dụng | Ngừng phục vụ | Ngừng phục vụ |
-| Tính chắc chắn Start lại | Compute được giữ, ít rủi ro hết capacity | **Có thể không có capacity đúng type khi Start** |
+| ECS instance ID | Retained | Retained |
+| vCPU/RAM/GPU/FPGA capacity | Capacity allocation kept | Reclaimed; must be reallocated on Start |
+| Private IP | Retained | Retained |
+| Static/system-assigned public IP | Retained | **Released**; Start may assign a new IP |
+| Associated EIP | Retained and may continue billing | Retained and may continue billing |
+| System/data cloud disks | Retained and billed per attributes | Retained and billing continues |
+| Snapshots | Retained per retention | Retained per retention, billed separately |
+| Image license | Billing may continue | Certain license charges pause per policy |
+| Application service | Stops serving | Stops serving |
+| Restart certainty | Compute kept, low risk of capacity failure | **May fail to Start if type stock is exhausted** |
 
-**Economical Mode chỉ hỗ trợ các instance thuộc loại/điều kiện cho phép**, điển hình pay-as-you-go VPC, kể cả một số Spot instance; các loại máy dùng local disk hoặc persistent memory có thể không hỗ trợ. Phải xác minh trên Console và tài liệu của instance type đang dùng.
+**Economical Mode supports only eligible instances**, typically pay-as-you-go VPC instances, including certain Spot instances; machines with local disks or persistent memory may be ineligible. Verify in the Console and documentation for your exact instance type.
 
-### 6.2. Tác động đối với địa chỉ mạng
+### 6.2. Impact on Network Addresses
 
-**Private IP** trên VPC vẫn được giữ qua stop/start thông thường theo tài liệu ECS. Tuy nhiên, nếu ECS dùng **static public IPv4 được hệ thống gán trực tiếp**, dừng bằng Economical Mode sẽ giải phóng địa chỉ này. Lần Start sau có thể nhận **public IPv4 khác**.
+VPC **private IPs** are preserved across normal stop/start cycles per ECS documentation. However, if an ECS uses a **system-assigned static public IPv4**, Economical Mode releases that address. The next Start may assign a **different public IPv4**.
 
-Hệ quả:
+Consequences:
 
-1. Một DNS A record trỏ trực tiếp public IP cũ sẽ trỏ sai.
-2. Đối tác whitelist public IP cũ có thể từ chối kết nối.
-3. Script hoặc client gắn cứng public IP sẽ không tìm được server.
-4. Monitoring/alert nếu gắn trực tiếp IP có thể phát cảnh báo sai.
-5. Chuyển IP không thay thế việc kiểm tra Security Group, route, TLS và ứng dụng sau Start.
+1. DNS A records pointing to the old public IP will break.
+2. Partners whitelisting the old public IP will reject connections.
+3. Scripts or clients hardcoding the public IP will fail to reach the server.
+4. IP-targeted monitoring/alerts may raise false alarms.
+5. An IP change does not remove the need to verify Security Groups, routes, TLS, and apps after Start.
 
-Với workload cần địa chỉ public có thể quản lý ổn định, cân nhắc **Elastic IP Address (EIP)**. EIP là tài nguyên riêng nên vẫn có thể phát sinh phí khi ECS dừng. Với ứng dụng nhiều node, nên đưa public traffic qua **ALB/NLB**, không cho client trỏ trực tiếp một ECS duy nhất.
+For workloads needing a stable public address, consider an **Elastic IP Address (EIP)**. Because EIPs are standalone resources, they can still incur fees while ECS is stopped. For multi-node apps, route public traffic through **ALB/NLB** rather than pointing clients at a single ECS.
 
-### 6.3. Dừng bằng lệnh trong hệ điều hành có giống Economical Mode không?
+### 6.3. Is Shutting Down Inside the OS the Same as Economical Mode?
 
-Không. Chạy lệnh **shutdown** bên trong Linux/Windows không tự động kích hoạt Economical Mode. Để áp dụng chế độ tính phí này, phải chọn Stop Mode qua **ECS Console**, API hoặc cơ chế tự động hóa được hỗ trợ.
+No. Running a **shutdown** command inside Linux/Windows does not automatically trigger Economical Mode. To apply that billing mode, initiate Stop via the **ECS Console**, API, or supported automation tools.
 
-Ví dụ lệnh bên trong OS:
+Example command inside the OS:
 
 ~~~bash
-# Linux: kiểm tra tình trạng dịch vụ trước khi ra lệnh dừng.
+# Linux: check service status before issuing shutdown.
 systemctl status shop-api.service
 sudo shutdown -h now
 ~~~
 
-Lệnh này chỉ minh họa cách tắt OS. Không chạy trên máy production khi chưa có lịch bảo trì hoặc phương án xử lý request đang chạy. Muốn tiết kiệm compute pay-as-you-go theo Economical Mode, dùng thao tác dừng được ECS hỗ trợ và xác nhận lựa chọn chế độ tại thời điểm gọi.
+This command only illustrates OS shutdown. Do not run on production without a maintenance window and handling for in-flight requests. To save pay-as-you-go compute costs with Economical Mode, use ECS-supported stop actions and confirm the selected mode at invocation.
 
-### 6.4. Điều kiện không thể bỏ qua khi muốn tiết kiệm chi phí
+### 6.4. Non-Negotiable Conditions When Saving Costs
 
-Economical Mode giải phóng vCPU/RAM, nên một ECS có thể **không Start lại được do hết loại máy trong zone**, chẳng hạn lỗi **OperationDenied.NoStock**. Vì vậy không chọn chế độ này cho workload không có phương án khôi phục hoặc cần bảo đảm khởi động ngay tại một thời điểm cố định.
+Because Economical Mode releases vCPU/RAM, an ECS may **fail to Start due to zone stock depletion**, such as **`OperationDenied.NoStock`**. Therefore, avoid this mode for workloads without recovery plans or needing guaranteed startup at a fixed time.
 
-Các trường hợp phù hợp hơn:
+Better-suited cases:
 
-- Máy dev/staging chỉ chạy giờ làm việc.
-- Máy thử nghiệm dài ngày và thời gian Start linh hoạt.
-- Worker stateless có thể tạo lại bằng image/IaC nếu type thiếu hàng.
-- Sandbox có lịch dừng ban đêm và người chịu trách nhiệm xử lý lỗi Start.
+- Dev/staging servers running only during business hours.
+- Long-term test machines with flexible startup windows.
+- Stateless workers rebuildable via images/IaC if a type goes out of stock.
+- Sandboxes scheduled to stop overnight with an owner responsible for handling Start failures.
 
-Các trường hợp cần cân nhắc kỹ:
+Cases requiring caution:
 
-- API production chỉ có một node.
-- Máy lưu phiên, file hoặc hàng đợi quan trọng chỉ trong RAM/local disk.
-- Dịch vụ đối tác yêu cầu public IP ổn định nhưng dùng system-assigned IP.
-- Hệ thống cần hồi phục trong vài phút với RTO nghiêm ngặt.
+- Single-node production APIs.
+- Machines holding critical sessions, files, or queues solely in RAM/local disks.
+- Partner integrations requiring stable public IPs while using system-assigned IPs.
+- Systems with strict multi-minute RTO SLAs.
 
-## 7. Tính phí sau Restart, Stop và Release
+## 7. Billing After Restart, Stop, and Release
 
-**Không đồng nhất trạng thái Stopped với hết tính phí.** Chi phí ECS thường gồm instance type, system/data disk, public bandwidth/EIP, image license, snapshot, lưu lượng và các dịch vụ gắn kèm.
+**Do not equate Stopped state with zero charges.** ECS bills typically encompass instance type, system/data disks, public bandwidth/EIP, image licenses, snapshots, traffic, and attached services.
 
-| Thành phần chi phí | Running | Stop Standard | Stop Economical | Release |
+| Cost Component | Running | Stop Standard | Stop Economical | Release |
 |---|---|---|---|---|
-| Compute pay-as-you-go | Có | Thường vẫn có | **Dừng tính phí compute** theo điều kiện | Không còn tính cho instance đã release |
-| Subscription ECS | Đã trả theo kỳ | Kỳ hạn không thay đổi | Không dùng theo mô hình tương tự pay-as-you-go | Theo chính sách hết hạn/hủy, không hoàn phí mặc định |
-| System/data disk được giữ | Có | Có | Có | Disk giữ lại vẫn có phí; disk xóa theo instance thì không còn |
-| EIP độc lập | Có theo cấu hình | Có thể vẫn có | Có thể vẫn có | EIP giữ lại vẫn có phí |
-| Snapshot | Theo dung lượng lưu | Vẫn có | Vẫn có | Snapshot giữ lại vẫn có phí |
-| Public outbound traffic | Có khi sử dụng | Thường không có vì máy dừng | Không có từ máy dừng | Không có từ instance đã release |
+| Pay-as-you-go compute | Billed | Usually still billed | **Compute billing pauses** per eligibility | Stops billing for released instance |
+| Subscription ECS | Paid upfront by term | Term does not pause | Not applicable like pay-as-you-go | Per expiration/cancel rules; no default refund |
+| Retained system/data disks | Billed | Billed | Billed | Retained disks still billed; deleted disks stop |
+| Standalone EIP | Billed per config | May still be billed | May still be billed | Retained EIPs still billed |
+| Snapshots | Billed by stored size | Still billed | Still billed | Retained snapshots still billed |
+| Public outbound traffic | Billed on usage | Usually none while stopped | None while stopped | None from released instance |
 
-Chi tiết phụ thuộc billing method, region, cấu hình EIP, disk và chính sách thanh toán hiện hành. Đối với pay-as-you-go, **Stop Standard** giữ compute và phí liên quan; **Economical** có thể dừng phí compute/image license và system-assigned public bandwidth, nhưng **disk/EIP/snapshot vẫn còn phí**. Dừng subscription instance không làm kỳ hạn đã trả ngắn lại.
+Exact details depend on billing method, region, EIP/disk configuration, and current billing policies. For pay-as-you-go, **Stop Standard** keeps compute and related fees running; **Economical** can pause compute/eligible image licenses and system-assigned public bandwidth, while **disks/EIPs/snapshots still accrue fees**. Stopping a subscription instance does not extend its paid term.
 
-### 7.1. Tại sao sau Release vẫn có hóa đơn?
+### 7.1. Why Do Bills Still Arrive After Release?
 
-Khi release ECS, một số tài nguyên liên quan có vòng đời độc lập:
+Upon releasing an ECS, several associated resources have independent lifecycles:
 
-- **Independent data disk** không chọn xóa cùng instance có thể được detach và giữ.
-- **EIP** có thể disassociate và vẫn tồn tại.
-- **Manual snapshots** có retention riêng.
-- **OSS bucket**, RDS, SLS, ALB, NAT Gateway, DNS và các dịch vụ khác không bị xóa chỉ vì ECS hết tồn tại.
-- Một số bản ghi hóa đơn có độ trễ nên cần so sánh thời gian tiêu thụ với kỳ hiển thị, không kết luận toàn bộ charges là mới phát sinh.
+- **Independent data disks** not set to delete with the instance detach and remain.
+- **EIPs** disassociate and persist.
+- **Manual snapshots** follow their own retention.
+- **OSS buckets**, RDS, SLS, ALB, NAT Gateways, DNS, and other services are not deleted just because an ECS is released.
+- Billing records can lag, so compare consumption timestamps against invoice periods before assuming charges are newly generated.
 
-Luồng kiểm tra là **instance ID → disk IDs → EIP allocation ID → snapshots → các dịch vụ phụ thuộc → billing details**. Ghi rõ thứ nào được giữ vì nhu cầu backup và ai chịu phí lưu giữ.
+Audit sequence: **instance ID → disk IDs → EIP allocation IDs → snapshots → dependent services → billing details**. Document which items are kept for backups and who owns their ongoing storage charges.
 
-## 8. Restart và Force Restart: bảo đảm dữ liệu và ứng dụng
+## 8. Restart and Force Restart: Protecting Data and Applications
 
-**Restart ECS** có thể cần để áp dụng instance type mới, hostname hoặc một số thay đổi hạ tầng. Theo tài liệu ECS, **reboot bên trong OS không tương đương Restart từ Console/API** khi thay đổi nền tảng chưa được kích hoạt. Cần thực hiện phương pháp mà chính thao tác cấu hình yêu cầu.
+An **ECS Restart** may be required to activate a new instance type, hostname, or infrastructure changes. Per ECS documentation, **rebooting inside the OS is not equivalent to Restart from the Console/API** when platform changes await activation. Use whichever method the specific configuration change requires.
 
-### 8.1. Rủi ro khi restart
+### 8.1. Risks During Restart
 
-- Mọi request đang xử lý trên ECS có thể bị ngắt.
-- Kết nối TCP, WebSocket, gRPC stream và session ở RAM mất hiệu lực.
-- Job nền, lịch chạy và message consumer có thể bị dừng ở giữa giao dịch.
-- Dữ liệu còn trong buffer/cache bộ nhớ chưa ghi xuống disk có thể mất nếu restart cưỡng bức.
-- Ứng dụng cần thời gian boot, kết nối RDS/Redis và warm up trước khi healthy.
-- Nếu hệ thống chỉ có một ECS, sự kiện restart là downtime cho toàn bộ dịch vụ.
+- In-flight requests on the ECS may be aborted.
+- Active TCP, WebSocket, gRPC streams, and in-RAM sessions are lost.
+- Background jobs, scheduled tasks, and message consumers may stop mid-transaction.
+- Buffered/cached memory not yet flushed to disk can be lost during a forced restart.
+- Applications take time to boot, connect to RDS/Redis, and warm up before becoming healthy.
+- On a single-ECS system, a restart means total service downtime.
 
-### 8.2. Shutdown có trật tự
+### 8.2. Graceful Shutdown Sequence
 
 ~~~mermaid
 flowchart TD
-    NOTICE["Xác nhận change window và người chịu trách nhiệm"] --> DRAIN["Ngừng nhận request mới / drain ALB backend"]
-    DRAIN --> WAIT["Đợi request, job và transaction đang chạy hoàn tất"]
-    WAIT --> SAVE["Flush log, checkpoint, xác nhận backup"]
-    SAVE --> STOP["Restart / Stop ECS qua đúng phương thức"]
-    STOP --> BOOT["Start / chờ Running và OS boot"]
-    BOOT --> APP["Xác minh app ready, DB, filesystem, metrics"]
-    APP --> TRAFFIC["Cho backend nhận traffic lại"]
+    NOTICE["Confirm change window and owner"] --> DRAIN["Stop new requests / drain ALB backend"]
+    DRAIN --> WAIT["Wait for in-flight requests, jobs, and transactions to finish"]
+    WAIT --> SAVE["Flush logs, checkpoint, verify backups"]
+    SAVE --> STOP["Restart / Stop ECS via proper method"]
+    STOP --> BOOT["Start / wait for Running and OS boot"]
+    BOOT --> APP["Verify app ready, DB, filesystem, metrics"]
+    APP --> TRAFFIC["Return backend to traffic"]
 ~~~
 
-Ở ứng dụng Java/Spring Boot dùng systemd, nên cấu hình tự khởi động:
+For Java/Spring Boot applications managed by systemd, configure automatic startup:
 
 ~~~ini
 [Unit]
@@ -302,9 +303,9 @@ TimeoutStopSec=60
 WantedBy=multi-user.target
 ~~~
 
-Đây là mẫu tối giản, cần điều chỉnh runtime, JVM options, secret, user và security hardening cho môi trường thật. **systemd enabled** giúp process tự khởi động nhưng chưa đảm bảo RDS đã sẵn sàng hoặc API healthy. Nên kết hợp readiness check và retry có giới hạn.
+This is a minimal template; adjust runtime, JVM flags, secrets, user, and security hardening for production. **`systemd` enabled** ensures the process starts at boot, but does not prove RDS is reachable or the API is healthy. Pair with readiness checks and bounded retries.
 
-Nếu dùng Spring Boot, có thể bật **graceful shutdown** để cho các request đang xử lý có thời gian hoàn tất:
+In Spring Boot, enable **graceful shutdown** so active requests finish cleanly:
 
 ~~~properties
 server.shutdown=graceful
@@ -313,207 +314,208 @@ management.endpoints.web.exposure.include=health,info
 management.endpoint.health.probes.enabled=true
 ~~~
 
-Tuy nhiên timeout trong ứng dụng, systemd và load balancer phải tương thích; một cấu hình TimeoutStopSec quá ngắn sẽ cắt ngang thời gian graceful shutdown. Với job/consumer, cần bảo đảm retry/idempotency và xác nhận message sau khi xử lý thành công, tránh mất hoặc xử lý trùng.
+Timeouts across the app, systemd, and load balancer must align; a `TimeoutStopSec` shorter than the app's graceful shutdown cuts it off mid-request. For jobs/consumers, ensure retries/idempotency and commit acknowledgments only after processing succeeds to avoid lost or duplicate work.
 
-### 8.3. Phân biệt Normal và Force
+### 8.3. Normal vs. Force Operations
 
-**Normal Restart/Stop** cho OS và service cơ hội giải phóng tài nguyên, flush disk, đóng transaction. **Force Restart/Stop** tương tự cúp điện: dùng khi OS treo và phương thức bình thường không thể thực hiện sau khi đã cân nhắc rủi ro.
+**Normal Restart/Stop** gives the OS and services time to free resources, flush disks, and close transactions. **Force Restart/Stop** acts like a sudden power loss: use it only when the OS hangs and normal methods fail after weighing the risks.
 
-Không dùng Force như “mẹo tăng tốc triển khai”. Trước khi chọn Force trên máy stateful cần đánh giá backup, corruption recovery và thời gian khôi phục. Sau Force, kiểm tra journal/filesystem, DB integrity, application logs và transaction.
+Never use Force as a "trick to speed up deployments." Before forcing a stateful machine, evaluate backups, corruption recovery, and recovery duration. Afterward, inspect journal/filesystems, DB integrity, application logs, and transactions.
 
-## 9. Tác động lên dịch vụ và kiến trúc xung quanh
+## 9. Impact on Surrounding Services and Architecture
 
-### 9.1. ECS chạy web/API một node
+### 9.1. Single-Node Web/API ECS
 
-Client trỏ trực tiếp vào một ECS có nghĩa reboot/stop gây **mất endpoint** trong khoảng thời gian ngừng và boot. DNS vẫn có thể phân giải, nhưng TCP/HTTP sẽ timeout hoặc connection refused; một số client có retry gây trùng thao tác nếu API không idempotent.
+Clients pointing directly at one ECS experience an **endpoint outage** during stop and boot. DNS still resolves, yet TCP/HTTP calls time out or return connection refused; retrying clients can trigger duplicate actions if APIs are not idempotent.
 
-Nếu mục tiêu giảm downtime:
+To minimize downtime:
 
-- Chạy **ít nhất hai instance ở các zone phù hợp**, đặt sau ALB/NLB với health check.
-- Dùng **rolling change**: nâng cấp node A sau khi drain, xác minh rồi mới đổi node B.
-- Với thay đổi instance type lớn hoặc rủi ro cao, **tạo node mới** từ image/IaC, chuyển traffic rồi retire node cũ.
-- Tránh đặt state người dùng chỉ trong RAM từng node; dùng store bên ngoài hoặc session strategy phù hợp.
-- Cấu hình health check kiểm tra khả năng xử lý thật, không chỉ “cổng TCP đang mở”.
+- Run **at least two instances across appropriate zones** behind an ALB/NLB with health checks.
+- Perform **rolling changes**: drain and upgrade node A, verify, then change node B.
+- For major or risky instance type changes, **provision a new node** from image/IaC, cut traffic over, then retire the old node.
+- Avoid storing user state solely in node RAM; use an external store or proper session design.
+- Ensure health checks validate real processing readiness rather than just "TCP port open."
 
-### 9.2. ECS và ALB
+### 9.2. ECS and ALB
 
-Khi ECS là backend của ALB:
+When ECS serves as an ALB backend:
 
-1. Xác định ECS hoặc IP nào nằm trong server group.
-2. Ngừng phân phối request mới tới backend cần bảo trì bằng quy trình drain/disable.
-3. Đợi connection draining hoặc thời gian hoàn tất request.
-4. Thực hiện Stop/Restart/Resize.
-5. Khi node Running, kiểm tra service listening, readiness và ALB backend healthy.
-6. Chỉ đưa node trở lại nhận traffic sau khi mọi kiểm tra đạt.
+1. Identify which ECS instances or IPs belong to the server group.
+2. Stop routing new requests to the target node via drain/disable.
+3. Wait for connection draining or in-flight request completion.
+4. Execute Stop/Restart/Resize.
+5. Once Running, verify port listening, readiness, and ALB backend healthy status.
+6. Re-enable traffic only after all checks pass.
 
-Không giả định ALB tự bảo đảm zero downtime nếu chỉ có một backend, cấu hình health check quá lỏng hoặc các backend đều bị dừng cùng lúc.
+Never assume ALB guarantees zero downtime if there is only one backend, health checks are too lenient, or all backends are stopped simultaneously.
 
-### 9.3. ECS, RDS và dữ liệu stateful
+### 9.3. ECS, RDS, and Stateful Data
 
-Thay đổi ECS app không làm RDS tự động dừng, nhưng ứng dụng bị ngắt giữa giao dịch có thể gây:
+Changing an application ECS does not stop RDS, though abruptly terminating the app mid-transaction can cause:
 
-- transaction rollback ở database;
-- connection pool cũ bị mất, cần tạo lại;
-- job đang chạy bị xử lý lại hoặc mất nếu không có cơ chế durable queue;
-- file tạm trong OS không được đồng bộ;
-- trạng thái application cache chưa được flush.
+- Database transaction rollbacks;
+- Broken connection pools requiring re-establishment;
+- In-flight jobs being reprocessed or lost without durable queues;
+- Unsynced temporary OS files;
+- Unflushed in-app cache state.
 
-Thiết kế đúng là dùng transaction, idempotency key, durable queue/outbox khi cần, timeout và cơ chế retry có backoff. Nếu ECS **chính là máy chứa database tự quản trị**, phải có backup và quy trình nhất quán DB riêng trước khi snapshot/restart, cùng kế hoạch khôi phục.
+Proper design uses transactions, idempotency keys, durable queues/outboxes where needed, timeouts, and retries with backoff. If the ECS **itself hosts a self-managed database**, follow DB-consistent backup procedures before snapshots/restarts and maintain a recovery plan.
 
-### 9.4. ECS, OSS, container, Auto Scaling và sự kiện
+### 9.4. ECS, OSS, Containers, Auto Scaling, and Events
 
-- **OSS** độc lập với ECS; object đã ghi và xác nhận hoàn tất vẫn tồn tại khi ECS dừng. Upload đang dang dở hoặc job xử lý ảnh đang chạy có thể bị gián đoạn, nên lưu tiến độ/checkpoint.
-- **ACK container** chạy trên worker ECS: dừng một node ảnh hưởng mọi pod đang đặt trên node đó. Nên drain node qua cơ chế Kubernetes, xét PodDisruptionBudget, replica, persistent volume và khả năng lịch lại pod.
-- **Auto Scaling Group** có thể phát hiện instance không healthy và thay thế; thao tác stop thủ công có thể làm instance bị đưa khỏi nhóm hoặc kích hoạt chính sách bổ sung. Cần phối hợp thao tác bảo trì với nhóm Auto Scaling và cooldown/lifecycle hook.
-- **Event-driven workers**: message đang xử lý phải có cơ chế retry và idempotency. Tắt ECS chỉ dừng consumer, không nhất thiết làm queue hoặc event source dừng nhận message.
-- **EIP và NAT**: thay đổi public IP có thể làm đối tác mất whitelist; các workload outbound phụ thuộc IP cố định cần kế hoạch kiểm soát egress.
+- **OSS** is independent of ECS; committed objects remain intact when ECS stops. In-flight uploads or image jobs may abort, so persist progress/checkpoints.
+- **ACK containers** running on worker ECS nodes: stopping a node disrupts every pod scheduled on it. Drain the node via Kubernetes, respecting PodDisruptionBudgets, replicas, persistent volumes, and pod rescheduling capacity.
+- **Auto Scaling Groups** may detect an unhealthy instance and replace it; manually stopping an instance can cause it to be removed from the group or trigger replacement policies. Coordinate maintenance with Auto Scaling, cooldowns, and lifecycle hooks.
+- **Event-driven workers:** in-flight messages need retries and idempotency. Stopping ECS stops only the consumer, not the queue or event source receiving messages.
+- **EIP and NAT:** changing public IPs can break partner whitelists; workloads requiring fixed outbound IPs need controlled egress designs.
 
-### 9.5. Ma trận ảnh hưởng theo loại workload
+### 9.5. Workload Impact Matrix
 
-| Workload | Restart/Stop tác động | Chuẩn bị tối thiểu |
+| Workload | Restart/Stop Impact | Minimum Preparation |
 |---|---|---|
-| Stateless HTTP API có nhiều replica | Một backend tạm không healthy | Drain, còn đủ replica, readiness |
-| HTTP API duy nhất | Toàn hệ thống ngừng nhận request | Maintenance window hoặc tạo node thứ hai |
-| Batch worker đọc queue | Dở dang job, retry | Checkpoint, ack sau commit, idempotent |
-| Database chạy trực tiếp trên ECS | Gián đoạn ghi và nguy cơ corruption nếu Force | DB-aware backup, graceful shutdown, recovery plan |
-| ACK worker node | Pod bị ảnh hưởng, phải reschedule | Drain, PDB, capacity đủ |
-| Bastion/management host | Mất đường quản trị đang dùng | Đường truy cập thay thế, kiểm tra IAM/VPC |
-| Máy dev/staging | Người dùng phát triển tạm ngưng | Thông báo, Economical Mode nếu phù hợp |
-| ECS với IP public tĩnh | Có thể đổi IP khi Economical Stop | EIP hoặc thông báo thay DNS/allowlist |
-## 10. Runbook thay đổi cấu hình ECS an toàn
+| Multi-replica stateless HTTP API | One backend temporarily unhealthy | Drain, keep sufficient replicas, verify readiness |
+| Single HTTP API | Entire service stops accepting traffic | Maintenance window or add a second node |
+| Queue-reading batch worker | In-flight jobs interrupted, retried | Checkpoints, ack-after-commit, idempotency |
+| Self-managed database on ECS | Write outage and corruption risk if Forced | DB-aware backup, graceful shutdown, recovery plan |
+| ACK worker node | Pods impacted, must reschedule | Drain, PDBs, sufficient cluster capacity |
+| Bastion/management host | Active admin path lost | Alternate admin path, verify IAM/VPC |
+| Dev/staging server | Developers temporarily paused | Notify users, Economical Mode if suitable |
+| ECS with static public IP | IP may change on Economical Stop | Use EIP or announce DNS/allowlist updates |
 
-Đối với production, thay đổi ECS phải được quản lý như một **change** có thể kiểm tra. Bản kế hoạch cần nêu rõ rủi ro, thời gian, tác động và cách khôi phục trước khi bấm nút trên Console.
+## 10. Safe ECS Configuration Change Runbook
 
-### 10.1. Bước 1 — Xác nhận phạm vi
+In production, ECS changes must be managed as auditable **changes**. The plan must specify risks, timing, impact, and recovery steps before clicking Console buttons.
 
-Thu thập thông tin:
+### 10.1. Step 1 — Confirm Scope
 
-| Trường | Ví dụ | Vì sao cần |
+Gather:
+
+| Field | Example | Why Needed |
 |---|---|---|
-| Ticket và owner | CHG-2026-108, team-commerce | Truy vết phê duyệt |
-| Instance ID | i-xxxx (minh họa) | Tránh thao tác nhầm máy |
-| Region, zone | ap-southeast-1, zone được hỗ trợ | Chọn đúng tài nguyên, kiểm tra khả dụng type |
-| Billing method | Pay-as-you-go | Chọn đúng cách đổi type và Stop Mode |
-| Type hiện tại và đích | 2 vCPU/4 GiB → 4 vCPU/8 GiB | Xác định hiệu quả và phí |
-| Disks | System disk, data disk IDs | Xác định backup và dữ liệu |
-| Network | VPC, vSwitch, private IP, public IP/EIP | Đánh giá DNS/allowlist |
-| Liên kết | ALB server group, RDS, OSS, queue | Xác định dependency và drain |
-| Downtime | 5–15 phút là kỳ vọng nội bộ, cần đo lại | Thống nhất service window, không cam kết thời lượng máy sẽ restart |
-| Rollback | Type cũ còn available; image/snapshot; blue/green | Phục hồi nếu lỗi |
-| Chỉ số xác minh | 5xx, health, latency, CPU/RAM, error logs | Kết luận thay đổi thành công |
+| Ticket and owner | `CHG-2026-108`, `team-commerce` | Approval traceability |
+| Instance ID | `i-xxxx` (illustrative) | Prevent acting on the wrong host |
+| Region, zone | `ap-southeast-1`, supported zone | Target right resource, check type availability |
+| Billing method | Pay-as-you-go | Choose proper resize flow and Stop Mode |
+| Current and target type | 2 vCPU/4 GiB → 4 vCPU/8 GiB | Determine effect and cost |
+| Disks | System disk, data disk IDs | Plan backups and data safety |
+| Network | VPC, vSwitch, private IP, public IP/EIP | Assess DNS/allowlists |
+| Dependencies | ALB server group, RDS, OSS, queues | Plan draining and dependency checks |
+| Downtime | 5–15 min internal estimate, must measure | Align maintenance window; never treat as Alibaba Cloud SLA |
+| Rollback | Old type still available; image/snapshot; blue/green | Recover if change fails |
+| Verification metrics | 5xx, health, latency, CPU/RAM, error logs | Determine change success |
 
-**Không sử dụng thời lượng restart trong bảng như SLA của Alibaba Cloud.** Thực tế phụ thuộc OS, workload, cấu hình, image và trạng thái tài nguyên.
+**Never treat the restart duration in the table as an Alibaba Cloud SLA.** Actual time depends on OS, workload, configuration, image, and resource state.
 
-### 10.2. Bước 2 — Chẩn đoán nguyên nhân cần thay đổi
+### 10.2. Step 2 — Diagnose the Reason for Changing
 
-Trước khi tăng kích cỡ, thu thập dữ liệu trong giờ bình thường và cao điểm:
+Before scaling up, collect baseline and peak metrics:
 
-- CloudMonitor: CPU, memory (nếu agent/metric hỗ trợ), disk IOPS/latency, network throughput.
-- Ứng dụng: RPS, p95/p99, JVM GC pause, heap, error rate, thread pool saturation.
-- RDS: connection usage, query latency, slow query, lock contention.
-- ALB: backend healthy, target response time, 4xx/5xx.
-- Chi phí: giờ sử dụng, instance/disk/bandwidth, budget còn lại.
+- CloudMonitor: CPU, memory (if agent/metrics supported), disk IOPS/latency, network throughput.
+- Application: RPS, p95/p99, JVM GC pauses, heap, error rate, thread pool saturation.
+- RDS: connection usage, query latency, slow queries, lock contention.
+- ALB: backend health, target response time, 4xx/5xx.
+- Cost: runtime hours, instance/disk/bandwidth spend, remaining budget.
 
-Ví dụ thấy CPU 20%, RAM 90% nhưng heap có leak thì nâng cả CPU/RAM có thể chỉ trì hoãn lỗi. Nếu CPU 85% trong 10 phút vào cuối ngày nhưng latency vẫn tốt, chưa chắc cần nâng ngay. Một thay đổi tốt có **giả thuyết đo được**, ví dụ “tăng RAM để tránh OOM khi lượng truy cập đạt 300 RPS” và một chỉ số để xác minh giả thuyết.
+For instance, if CPU is 20% and RAM is 90% due to a heap leak, upgrading CPU/RAM only postpones the crash. If CPU hits 85% for 10 minutes at end-of-day while latency remains healthy, an immediate upgrade may be unnecessary. Good changes state a **measurable hypothesis**, e.g., "increase RAM to prevent OOM at 300 RPS," with a metric to verify it.
 
-### 10.3. Bước 3 — Chuẩn bị backup và khả năng phục hồi
+### 10.3. Step 3 — Prepare Backups and Recovery
 
-1. Xác định dữ liệu nằm ở cloud disk, local disk, OSS, RDS hoặc bộ nhớ.
-2. Kiểm tra **snapshot mới** của system/data disk theo yêu cầu, có phí và thời gian hoàn tất.
-3. Với database hoặc file đang ghi, thực hiện backup nhất quán ứng dụng và đánh giá khả năng restore; không chỉ dựa vào snapshot ở thời điểm ghi.
-4. Lưu cấu hình IaC, image, package/application version, cấu hình service và secrets trong hệ thống an toàn.
-5. Xác nhận target instance type thực sự có thể chọn, đủ quota và tương thích OS/driver.
-6. Xác nhận đường quản trị thay thế, ví dụ ECS Workbench hoặc Session Manager được ủy quyền.
-7. Lập phương án dừng và khôi phục traffic, thời điểm rollback, người quyết định.
+1. Identify where data resides: cloud disks, local disks, OSS, RDS, or memory.
+2. Verify **fresh snapshots** of system/data disks per policy, accounting for fees and completion time.
+3. For active databases or files, perform application-consistent backups and verify restore ability rather than relying solely on live snapshots.
+4. Store IaC definitions, image IDs, package/app versions, service configs, and secrets securely.
+5. Confirm the target instance type is selectable, within quotas, and OS/driver-compatible.
+6. Confirm an alternate admin channel, such as authorized ECS Workbench or Session Manager.
+7. Define traffic halt/restore procedures, rollback triggers, and decision owners.
 
-### 10.4. Bước 4 — Thực hiện thay đổi
+### 10.4. Step 4 — Execute the Change
 
-Ví dụ **đổi instance type của pay-as-you-go ECS** bằng Console:
+Example **changing instance type on a pay-as-you-go ECS** via Console:
 
-1. Vào **ECS Console → Instances**, chọn đúng region và instance ID.
-2. Chọn **All Actions → Upgrade/Downgrade → Change Instance Type** (tên menu có thể đổi).
-3. Chọn type đích nằm trong danh sách tương thích và xem chi phí dự kiến.
-4. Nếu ECS đang Running, sau khi drain ứng dụng, thực hiện **Stop** theo luồng được giao diện yêu cầu; với thay instance type thường chọn **Standard Mode** để giữ compute và giảm rủi ro không Start được do thiếu capacity.
-5. Xác nhận instance chuyển về **Stopped**, thực hiện thay type theo hướng dẫn.
-6. Chọn **Start**, đợi trạng thái **Running**, kiểm tra OS, device, disk mount và application.
-7. Chạy smoke test, xem health/metric và chỉ trả traffic về node khi kiểm tra đạt.
+1. Open **ECS Console → Instances**, select the right region and instance ID.
+2. Choose **All Actions → Upgrade/Downgrade → Change Instance Type** (menu labels may vary).
+3. Pick a compatible target type and review estimated pricing.
+4. If Running, drain the app first, then perform **Stop** as prompted; for type changes, usually pick **Standard Mode** to keep compute and minimize capacity-shortage risk on Start.
+5. Confirm the instance reaches **Stopped**, apply the type change per prompts.
+6. Click **Start**, wait for **Running**, and verify OS, devices, disk mounts, and application.
+7. Run smoke tests, inspect health/metrics, and restore traffic only once checks pass.
 
-Với **subscription ECS**, Console có thể cho đặt lịch restart hoặc yêu cầu stop và start tùy thao tác nâng/hạ cấu hình; phí và thời điểm hiệu lực khác pay-as-you-go. Chọn đúng luồng tương ứng, lưu xác nhận đơn hàng và sự kiện yêu cầu restart. Theo tài liệu, có thay đổi chỉ có hiệu lực sau khi Restart ECS qua Console/API; reboot nội bộ OS có thể không áp dụng đầy đủ thay đổi nền tảng.
+For **subscription ECS**, the Console may schedule a restart or require stop/start depending on upgrade/downgrade rules; pricing and effective timing differ from pay-as-you-go. Follow the matching flow, save order confirmations, and track restart-required events. Per documentation, some changes take effect only after an ECS Console/API Restart; an in-OS reboot may not apply underlying platform changes.
 
-### 10.5. Bước 5 — Xác minh sau thay đổi
+### 10.5. Step 5 — Post-Change Verification
 
-Không kết thúc chỉ vì giao diện ghi **Running**. Một bảng kiểm nên gồm:
+Never stop checking simply because the Console reads **Running**. A verification checklist should include:
 
-| Kiểm tra | Cách kiểm tra | Thành công khi |
+| Check | How to Verify | Pass Criterion |
 |---|---|---|
-| ECS status | Console/DescribeInstanceStatus | Running và không còn tác vụ thay đổi |
-| CPU/RAM | lscpu, free -h, Get-CimInstance trên Windows | OS nhận cấu hình dự kiến |
-| Disk | lsblk, df -hT, Disk Management | Disk, partition, filesystem đúng và mount được |
-| Network | ip addr, route, DNS, EIP, SG | Đường truy cập giữ đúng theo thiết kế |
-| App process | systemctl/Task Manager, log ứng dụng | Process ổn định, không crash loop |
-| Health | GET readiness hoặc ALB health | Backend healthy |
-| Data dependencies | Kết nối RDS, OSS API, queue | Các chức năng nghiệp vụ thiết yếu chạy |
-| User journey | Smoke test login, xem sản phẩm, tạo đơn giả lập | Không lỗi 5xx/corruption, không gửi giao dịch thật |
-| Performance | CPU/RAM, p95 latency, GC, RPS | Đạt tiêu chí thay đổi |
-| Billing | Trang chi phí theo instance ID/resource | Type/phí mới phù hợp dự toán |
+| ECS status | Console/`DescribeInstanceStatus` | Running with no pending modification tasks |
+| CPU/RAM | `lscpu`, `free -h`, `Get-CimInstance` on Windows | OS sees expected specs |
+| Disks | `lsblk`, `df -hT`, Disk Management | Disks, partitions, filesystems intact and mounted |
+| Network | `ip addr`, routes, DNS, EIP, SG | Network paths match design |
+| App process | `systemctl`/Task Manager, app logs | Process stable, no crash loops |
+| Health | GET readiness or ALB health | Backend healthy |
+| Data dependencies | RDS, OSS API, queue connectivity | Core business operations work |
+| User journey | Smoke test login, browse, simulated order | Zero 5xx/corruption, no real live transactions |
+| Performance | CPU/RAM, p95 latency, GC, RPS | Meets change goals |
+| Billing | Cost page by instance ID/resource | New type/charges align with estimate |
 
-Một ECS có type mới nhưng **/etc/fstab sai device name** có thể không boot thành công. Một ECS đã boot nhưng Java process không có tự khởi động sẽ trả lỗi ứng dụng. Các kiểm tra phải đi từ hạ tầng đến nghiệp vụ.
+An ECS with a new type but a **broken device name in `/etc/fstab`** may fail to boot. An ECS that boots without the Java service auto-starting will return application errors. Checks must span from infrastructure up to business journeys.
 
-### 10.6. Bước 6 — Quan sát và đóng change
+### 10.6. Step 6 — Monitor and Close the Change
 
-Theo dõi trong khoảng thời gian hợp lý sau khi bật traffic: error rate, latency, CPU/RAM, I/O, network, bộ nhớ JVM, database connection, log và chi phí. Khi lỗi vượt ngưỡng đã định, áp dụng rollback/khắc phục theo runbook. Chỉ đánh dấu **Completed** khi tiêu chí đo được thỏa mãn và nhóm vận hành nhận bàn giao.
+Observe for an appropriate soak window after enabling traffic: error rates, latency, CPU/RAM, I/O, network, JVM memory, database connections, logs, and billing. If errors cross agreed thresholds, execute rollback/remediation per runbook. Mark the change **Completed** only when measurable criteria pass and operations signs off.
 
-## 11. Quy trình tạm dừng và khởi động lại môi trường dev/staging
+## 11. Workflow for Pausing and Restarting Dev/Staging Environments
 
-Tình huống: một ECS pay-as-you-go chạy bản staging, chỉ cần hoạt động từ 09:00 đến 18:00 các ngày làm việc. Nhóm muốn tiết kiệm chi phí nhưng không mất dữ liệu.
+Scenario: a pay-as-you-go staging ECS only needs to run from 09:00 to 18:00 on weekdays. The team wants to cut costs without losing data.
 
-### 11.1. Đánh giá trước khi dùng Economical Mode
+### 11.1. Pre-Checks Before Using Economical Mode
 
-- ECS thuộc VPC, type hỗ trợ mode và không bị ràng buộc local disk/persistent memory.
-- Dữ liệu quan trọng nằm trên cloud disk/OSS/RDS, đã có backup.
-- Không có user production phụ thuộc thời gian Start chính xác.
-- Public endpoint không dựa vào system-assigned public IP sẽ thay đổi khi Start lại.
-- Có chiến lược xử lý **NoStock** hoặc đổi sang một type hợp lệ khác.
-- Không có job cố định chạy ban đêm sẽ bị bỏ lỡ.
-- Các thành phần tính phí khác như RDS, EIP, snapshot, ALB, OSS vẫn được tính riêng.
+- ECS is in a VPC, type supports the mode, and has no local-disk/persistent-memory blockers.
+- Critical data lives on cloud disks/OSS/RDS with backups.
+- No production users depend on exact Start timing.
+- Public endpoints do not rely on a system-assigned public IP that changes on Start.
+- Fallback plan exists for **`NoStock`** or switching to another valid type.
+- No critical overnight jobs will be missed.
+- Other billable items such as RDS, EIPs, snapshots, ALB, and OSS still bill independently.
 
-### 11.2. Chạy dừng máy có kiểm soát
+### 11.2. Controlled Shutdown
 
-1. Thông báo người dùng staging về giờ gián đoạn; vô hiệu hóa pipeline test đang chạy.
-2. Xác minh backup, ứng dụng hoàn thành request đang xử lý và ghi log.
-3. Trong ECS Console, chọn **Stop → Normal Stop → Economical Mode** khi đủ điều kiện.
-4. Theo dõi chuyển **Running → Stopping → Stopped**.
-5. Xác nhận compute không còn được tính theo mode được áp dụng, đồng thời ghi danh sách disk/EIP/snapshot vẫn tính phí.
-6. Cấu hình task khởi động dự kiến và kênh cảnh báo nếu Start lỗi.
+1. Notify staging users of downtime; disable running test pipelines.
+2. Verify backups, let the app finish in-flight requests, and flush logs.
+3. In the ECS Console, select **Stop → Normal Stop → Economical Mode** if eligible.
+4. Watch transition **Running → Stopping → Stopped**.
+5. Confirm compute billing pauses under the applied mode, while listing disks/EIPs/snapshots that continue billing.
+6. Configure scheduled startup tasks and alerts if Start fails.
 
-Alibaba Cloud **CloudOps Orchestration Service (OOS)** hỗ trợ lịch bật/tắt ECS có nhãn tag nhất định. Có thể đặt lịch vận hành cho môi trường không production, nhưng cần kiểm tra múi giờ của task, quyền RAM, danh sách instance được chọn và điều kiện Stop Mode.
+Alibaba Cloud **CloudOps Orchestration Service (OOS)** supports scheduled Start/Stop for tagged ECS instances. You can schedule non-production environments, verifying task timezones, RAM permissions, target tag filters, and Stop Mode settings.
 
-### 11.3. Quy trình Start lại
+### 11.3. Restart Procedure
 
-1. Gọi Start qua Console/OOS/API; nếu lỗi NoStock, kiểm tra capacity/type tại zone và phương án thay thế.
-2. Đợi Running, đăng nhập OS, xác nhận systemd service đã start.
-3. Kiểm tra private IP và public IP; cập nhật DNS/allowlist chỉ khi cấu hình yêu cầu.
-4. Chạy health/readiness và smoke test staging.
-5. Chỉ mở lại pipeline test khi đạt tiêu chí và log đã về nơi giám sát.
+1. Trigger Start via Console/OOS/API; if `NoStock` occurs, check zone capacity/types and fallback options.
+2. Wait for Running, log into the OS, and confirm systemd services started.
+3. Inspect private IP and public IP; update DNS/allowlists only if required by setup.
+4. Run health/readiness and staging smoke tests.
+5. Re-open test pipelines only after criteria pass and logs flow to monitoring.
 
-**Kịch bản dự phòng:** nếu chưa thể Start do không đủ tài nguyên, không lặp retry vô hạn. Chuyển sang phương án instance type khả dụng hoặc tạo máy thay thế từ image/backup theo kế hoạch, và thông báo thay đổi endpoint.
+**Fallback scenario:** if unable to Start due to resource shortage, avoid infinite retry loops. Switch to an available compatible instance type or rebuild a replacement from image/backups per plan, and notify stakeholders of endpoint changes.
 
-## 12. Tự động hóa và API: đừng coi lệnh gửi thành công là thao tác đã kết thúc
+## 12. Automation and APIs: Submitted Command != Completed Action
 
-Các API ECS thường có dạng bất đồng bộ:
+ECS APIs are typically asynchronous:
 
-| API/thao tác | Mục đích | Kiểm tra sau lệnh |
+| API / Operation | Purpose | Post-Call Verification |
 |---|---|---|
-| DescribeInstances / DescribeInstanceStatus | Đọc trạng thái và thông tin instance | Instance đúng ID/region và trạng thái |
-| StopInstance / StopInstances | Dừng máy, có thể chọn mode | Poll tới Stopped |
-| StartInstance / StartInstances | Bật máy | Poll tới Running rồi application health |
-| RebootInstance / RebootInstances | Reboot ECS | Đợi trạng thái, OS và app ổn định |
-| ModifyInstanceSpec | Đổi type/thuộc tính hỗ trợ | Kiểm tra áp dụng sau Stop/Restart phù hợp |
-| ResizeDisk | Tăng cloud disk capacity | Xác nhận disk rồi mở rộng filesystem |
-| CreateSnapshot | Sao lưu snapshot cloud disk | Đợi snapshot hoàn tất và kiểm tra recovery plan |
-| DeleteInstance | Release ECS | Đảm bảo mục tiêu, backup và resource retention trước khi xóa |
+| `DescribeInstances` / `DescribeInstanceStatus` | Read instance state and metadata | Confirm exact ID/region and status |
+| `StopInstance` / `StopInstances` | Stop machine, optionally choosing mode | Poll until `Stopped` |
+| `StartInstance` / `StartInstances` | Start machine | Poll until `Running`, then app health |
+| `RebootInstance` / `RebootInstances` | Reboot ECS | Wait for stable state, OS, and app |
+| `ModifyInstanceSpec` | Change type/supported specs | Verify activation after required Stop/Restart |
+| `ResizeDisk` | Increase cloud disk capacity | Verify disk size, then grow filesystem |
+| `CreateSnapshot` | Create cloud disk snapshot | Wait for completion and verify recovery plan |
+| `DeleteInstance` | Release ECS | Verify target, backups, and resource retention first |
 
-Ví dụ giả mã điều phối, **không phải lệnh API copy/paste**:
+Orchestration pseudocode—**not copy-paste API commands**:
 
 ~~~text
 instance = describe_instance(account, region, instance_id)
@@ -546,162 +548,163 @@ else:
     execute_prepared_rollback()
 ~~~
 
-Trong triển khai thật phải thêm timeout, giới hạn retry, logging, chống thao tác trùng, scope RAM tối thiểu, điều kiện billing/type/OS/region và lịch tác động người dùng. **Không retry lệnh tạo, xóa hoặc sửa instance chỉ vì request HTTP timeout**, trước khi kiểm tra trạng thái thực tế của yêu cầu trước đó.
+Real implementations need timeouts, retry limits, logging, idempotency against duplicate runs, least-privilege RAM scopes, billing/type/OS/region checks, and user-impact schedules. **Never retry create, delete, or modify commands solely on an HTTP timeout** without first checking the actual state of the previous request.
 
-## 13. Rollback và thay máy an toàn
+## 13. Safe Rollback and Instance Replacement
 
-### 13.1. Đổi instance type không đáp ứng mong đợi
+### 13.1. New Instance Type Underperforms or Fails
 
-Nếu type mới khởi động nhưng ứng dụng không khỏe:
+If the new type boots yet the application is unhealthy:
 
-1. Dừng traffic tới node lỗi; ghi log để xác định nguyên nhân.
-2. Kiểm tra OS driver, disk naming, systemd, JVM, memory flags, networking và kết nối phụ thuộc.
-3. Nếu type mới không tương thích, chọn lại type trước đó khi có thể và theo đúng billing/change flow; đây là **một thay đổi mới có thể phát sinh phí**.
-4. Khởi động và thực hiện lại toàn bộ health/smoke test.
-5. Nếu vẫn lỗi, tạo instance thay thế từ image/backup hoặc chuyển traffic sang node khỏe có sẵn.
+1. Stop routing traffic to the faulty node; capture logs to find root cause.
+2. Check OS drivers, disk naming, systemd, JVM, memory flags, networking, and dependency connectivity.
+3. If incompatible, revert to the previous type if available and supported by billing/change rules; note this is **a new modification that may incur charges**.
+4. Boot and re-run full health/smoke tests.
+5. If still broken, launch a replacement instance from image/backup or shift traffic to healthy available nodes.
 
-Không xem việc đổi type ngược lại là thao tác rollback tức thời luôn thành công: type cũ có thể không còn hàng, thay đổi có thể yêu cầu stop/reboot và phí có thể thay đổi.
+Do not treat reverting instance type as an instant guaranteed rollback: the old type may be out of stock, require stop/reboot, or carry different billing.
 
-### 13.2. Rollback disk hoặc OS
+### 13.2. Rolling Back Disk or OS
 
-Rollback cloud disk bằng snapshot có thể đưa **toàn bộ disk về trạng thái ở thời điểm chụp**, làm mất dữ liệu mới ghi sau snapshot. Với system disk, một số cấu hình OS có thể quay về giá trị cũ. Chỉ thực hiện khi đã quyết định dữ liệu nào được phép mất hoặc đã có backup ứng dụng mới hơn.
+Rolling back a cloud disk via snapshot restores the **entire disk to the snapshot timestamp**, losing any writes made afterward. On a system disk, certain OS settings revert too. Do this only after deciding which data can be discarded or confirming newer application backups exist.
 
-Nếu chỉ cần lấy lại một vài file, cân nhắc tạo **disk tạm từ snapshot**, gắn vào máy cứu hộ rồi sao chép các file cần thiết. Cách này tránh hoàn nguyên toàn bộ disk chứa dữ liệu cập nhật mới.
+If you only need a few files, consider creating a **temporary disk from the snapshot**, attaching it to a rescue machine, and copying the needed files. That avoids reverting the entire disk containing newer updates.
 
-Với thay OS bằng replace system disk, **system disk cũ đã release**; phải chuẩn bị cách phục hồi từ snapshot/image và triển khai lại ứng dụng, không dựa vào nút undo.
+When replacing an OS via replace system disk, the **old system disk is released**; prepare recovery from snapshots/images and app redeployment rather than expecting an undo button.
 
-### 13.3. Blue/green thay vì đổi trực tiếp máy
+### 13.3. Blue/Green Instead of Modifying Live Machines Directly
 
 ~~~mermaid
 flowchart LR
-    LB["ALB"] --> BLUE["Blue: ECS cấu hình cũ"]
-    LB -. "Chuyển lưu lượng sau kiểm tra" .-> GREEN["Green: ECS type/image mới"]
-    BLUE --> DB["RDS/OSS chung"]
+    LB["ALB"] --> BLUE["Blue: old-config ECS"]
+    LB -. "Shift traffic after checks" .-> GREEN["Green: new type/image ECS"]
+    BLUE --> DB["Shared RDS/OSS"]
     GREEN --> DB
     GREEN --> HC["Readiness / Smoke test"]
 ~~~
 
-Tạo một ECS mới từ image và cấu hình mong muốn, kết nối dịch vụ phụ thuộc, chạy test, sau đó chuyển backend/traffic qua ALB. Nếu lỗi, chuyển traffic về ECS cũ đang healthy. Phương pháp này giảm thời gian gián đoạn do resize máy đơn lẻ, đổi lại chi phí vận hành song song và yêu cầu quản lý dữ liệu/schema tương thích.
+Launch a fresh ECS with the target image and configuration, connect dependencies, run tests, and shift backend/traffic at the ALB. On failure, route traffic back to the healthy Blue ECS. This minimizes single-machine resize downtime, at the trade-off of parallel runtime cost and requiring compatible data/schema handling.
 
-Nếu ứng dụng có thay đổi schema DB không tương thích backward, rollback traffic không tự động phục hồi dữ liệu/schema. Cần thiết kế migration có tính tương thích và quy trình rollback database riêng.
-## 14. Đổi cấu hình mạng và băng thông cũng ảnh hưởng ứng dụng
+If the release includes backward-incompatible DB schema changes, rolling back traffic will not restore the database/schema. Design backward-compatible migrations and separate database rollback plans.
 
-Thay instance type không phải thay đổi cấu hình duy nhất trên ECS. Các thay đổi **public bandwidth, EIP, private IP, Security Group hoặc ENI** có thể làm kết nối đứt ngay cả khi OS không restart.
+## 14. Network and Bandwidth Changes Also Affect Applications
 
-| Thao tác | Tác động có thể xảy ra | Kiểm tra quan trọng |
+Changing instance type is not the only configuration change on ECS. Edits to **public bandwidth, EIP, private IP, Security Group, or ENI** can drop connections even without an OS restart.
+
+| Operation | Possible Impact | Key Verification |
 |---|---|---|
-| Tăng/giảm public bandwidth | Thay giới hạn outbound/chi phí; giảm quá mức làm timeout | Lưu lượng đỉnh, billing và SLA đối tác |
-| Chuyển static public IP thành EIP | Đổi cách quản lý địa chỉ public và hóa đơn | DNS, whitelist, route, security |
-| Unbind/rebind EIP | Mất kết nối public tạm thời | Kế hoạch chuyển, IP/port, TTL DNS |
-| Sửa Security Group | Có thể chặn SSH, API hoặc RDS ngay | So sánh allowlist và quyền quản trị dự phòng |
-| Sửa vSwitch/ENI hoặc route | Có thể đổi đường đi và nguồn IP của ứng dụng | Connectivity hai chiều, DNS, NAT/ALB |
-| Sửa DNS record hoặc hostname | Cache DNS khiến client trỏ địa chỉ cũ | TTL, certificate, service discovery |
-| Đổi private IP theo chức năng được hỗ trợ | Ảnh hưởng service endpoint và phụ thuộc nội bộ | Ràng buộc ứng dụng, DB allowlist, discovery |
+| Increase/decrease public bandwidth | Changes outbound limit/cost; cutting too low causes timeouts | Peak traffic, billing, partner SLAs |
+| Convert static public IP to EIP | Changes public address lifecycle and billing | DNS, whitelists, routes, security |
+| Unbind/rebind EIP | Temporary loss of public connectivity | Cutover plan, IP/ports, DNS TTL |
+| Edit Security Group | Can instantly cut off SSH, APIs, or RDS | Cross-check allowlists and backup admin access |
+| Edit vSwitch/ENI or routes | Can alter routing and outbound source IP | Bidirectional connectivity, DNS, NAT/ALB |
+| Edit DNS records or hostname | DNS caching keeps clients on old address | TTL, certificates, service discovery |
+| Change private IP (where supported) | Breaks service endpoints and internal consumers | App configs, DB allowlists, discovery |
 
-Không nên làm nhiều thay đổi mạng cùng lúc với resize CPU/RAM trừ khi đó là một migration đã thiết kế. Khi xảy ra lỗi, sự tách biệt giúp xác định nguyên nhân. Với ECS dùng private IP làm endpoint trực tiếp, hãy ưu tiên service discovery hoặc ALB khi thích hợp thay vì ghi cứng IP ở nhiều dịch vụ.
+Avoid combining multiple network edits with CPU/RAM resizing unless executing a single designed migration. Isolating changes makes root cause clear if errors arise. For ECS instances referenced by private IP, prefer service discovery or ALB over hardcoding IPs across services.
 
-### 14.1. Giới hạn giữa mức hạ tầng và mức ứng dụng
+### 14.1. Boundary Between Infrastructure and Application Layers
 
-Việc tăng băng thông public không giúp database truy vấn nhanh hơn nếu bottleneck ở SQL. Việc thay instance type mạnh hơn không sửa được Security Group chặn cổng tới RDS. Lựa chọn thay đổi đúng dựa vào kết quả đo **latency, throughput, CPU/RAM, disk và network** theo từng lớp.
+Increasing public bandwidth will not speed up slow SQL queries. Upgrading to a stronger instance type will not fix a Security Group blocking RDS ports. Choose the right modification from measured **latency, throughput, CPU/RAM, disk, and network** metrics at each layer.
 
-## 15. Giám sát, sự kiện hệ thống và bảng xử lý lỗi
+## 15. Monitoring, System Events, and Troubleshooting Table
 
-### 15.1. Tín hiệu cần theo dõi
+### 15.1. Signals to Track
 
-| Tín hiệu | Nguồn kiểm tra | Phản ứng |
+| Signal | Source | Response |
 |---|---|---|
-| ECS status Stopping/Stopped/Starting | ECS Console/API | Kiểm tra tiến trình và trạng thái mục tiêu |
-| CPU, memory, network throughput | CloudMonitor/agent | Đánh giá type mới và lỗi tài nguyên |
-| Disk IOPS, latency, space, mount | CloudMonitor, OS tools | Kiểm tra bottleneck và resize filesystem |
-| Application 5xx, p95 latency | SLS/APM/app logs/ALB | Xác nhận người dùng bị ảnh hưởng |
-| ALB backend unhealthy | ALB console/health check | Drain, giữ traffic ngoài node lỗi |
-| OOM, kernel panic, filesystem error | OS journal/serial console | Đánh giá tương thích và nguyên nhân boot |
-| Event bảo trì ECS | ECS system events/notifications | Dự kiến restart, cấu hình maintenance behavior |
-| ActionTrail thay đổi instance | ActionTrail | Truy vết người hoặc automation gây thay đổi |
-| Chi phí compute, disk, EIP | Billing/Cost Analysis | Đối chiếu phí trước và sau thay đổi |
+| ECS status Stopping/Stopped/Starting | ECS Console/API | Track progress and target state |
+| CPU, memory, network throughput | CloudMonitor/agent | Evaluate new type and resource faults |
+| Disk IOPS, latency, space, mounts | CloudMonitor, OS tools | Detect bottlenecks and resize filesystems |
+| Application 5xx, p95 latency | SLS/APM/app logs/ALB | Confirm user-facing impact |
+| ALB backend unhealthy | ALB console/health check | Drain, keep traffic off faulty nodes |
+| OOM, kernel panic, filesystem errors | OS journal/serial console | Check compatibility and boot failures |
+| ECS maintenance events | ECS system events/notifications | Plan restarts and configure maintenance behavior |
+| ActionTrail instance edits | ActionTrail | Trace who or what triggered changes |
+| Compute, disk, EIP costs | Billing/Cost Analysis | Compare pre- and post-change charges |
 
-Alibaba Cloud có **system events** cho một số thao tác cấu hình và bảo trì. Ví dụ sự kiện yêu cầu restart để thay đổi instance spec có thể cung cấp thông tin thời gian/tiến độ. Theo tài liệu, một số thay đổi có thời hạn restart và có thể bị áp dụng theo chính sách dịch vụ khi quá hạn; vì vậy không giả định có thể để restart pending vô thời hạn. Theo dõi cả các cảnh báo scheduled maintenance và đường liên hệ vận hành.
+Alibaba Cloud generates **system events** for certain configuration and maintenance actions. For example, an event requiring restart to activate a spec change shows timing/progress. Per documentation, some pending restarts have deadlines and may be enforced by service policy afterward; do not assume a pending restart can sit indefinitely. Watch scheduled maintenance alerts and operational contacts.
 
-### 15.2. Ma trận xử lý sự cố
+### 15.2. Troubleshooting Matrix
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution Direction |
 |---|---|---|
-| Không thấy instance type mong muốn trong Console | Family không tương thích, zone thiếu capacity, billing restriction | Kiểm tra danh sách type hỗ trợ, zone, image, quota |
-| Instance type đã đổi nhưng OS vẫn thấy CPU/RAM cũ | Thay đổi chưa có hiệu lực do chưa Restart ECS | Đọc trạng thái task, restart bằng Console/API đúng quy trình |
-| ECS không Start sau Economical Stop | Capacity bị giải phóng, NoStock, quá hạn thanh toán | Xem lỗi API, cân nhắc type khác hoặc chờ availability theo kế hoạch |
-| Public endpoint mất sau khi Start | Static public IP đổi sau Economical Stop | Kiểm tra IP mới, DNS/allowlist; cân nhắc EIP |
-| ECS báo Running nhưng API 502/503 | Java service không start, readiness lỗi, dependency RDS/OSS | Kiểm tra systemd, log, ALB health, network và DB |
-| ECS Stop bị kẹt ở Stopping | OS shutdown chậm, I/O, update hoặc lỗi kernel | Kiểm tra screenshot/console, logs, chờ hợp lý và chỉ Force khi bắt buộc |
-| Sau đổi thế hệ, máy không boot hoặc disk không mount | Driver/NVMe device name, fstab hoặc OS không hỗ trợ | Dùng console cứu hộ, sửa định danh disk theo UUID, rollback có kiểm soát |
-| Cloud disk đã tăng nhưng df -h không đổi | Partition/filesystem chưa được mở rộng | Kiểm tra lsblk, filesystem và quy trình mở rộng phù hợp |
-| Truy cập SSH/RDP lỗi sau sửa mạng | SG, route, public IP, OS firewall, service chưa start | Kiểm tra lớp mạng đến OS; dùng đường quản trị dự phòng |
-| Ứng dụng lỗi dữ liệu sau Force | Cache chưa flush, DB transaction hoặc filesystem bị lỗi | Khôi phục theo backup và kiểm tra integrity |
-| Chi phí vẫn cao khi ECS Stopped | Standard Mode hoặc disk/EIP/snapshot còn phí | Xác minh stop mode và tách từng hạng mục billing |
-| ECS đã Release nhưng còn hóa đơn | EIP, disk, snapshot và dịch vụ phụ trợ còn lại | Đối soát resource inventory với billing và retention |
-| Auto Scaling tạo máy khác khi bảo trì | Instance bị đánh giá unhealthy hoặc ASG action | Phối hợp ASG lifecycle hook, instance protection và maintenance plan |
+| Target instance type missing in Console | Incompatible family, zone out of stock, billing restriction | Check supported types, zone, image, quotas |
+| Instance type changed, OS still shows old CPU/RAM | Change not active until ECS Restart | Check task state; restart via Console/API per workflow |
+| ECS won't Start after Economical Stop | Compute reclaimed, `NoStock`, overdue payment | Check API error; try another type or wait per plan |
+| Public endpoint lost after Start | Static public IP changed after Economical Stop | Check new IP, update DNS/allowlists; consider EIP |
+| ECS Running, API returns 502/503 | Java service didn't start, readiness fails, RDS/OSS broken | Check systemd, logs, ALB health, network, and DB |
+| ECS stuck in Stopping | Slow OS shutdown, I/O, OS updates, or kernel hang | Check screenshot/console and logs; wait reasonably; Force only if necessary |
+| After generation upgrade, won't boot or disk missing | Drivers/NVMe device names, `fstab`, unsupported OS | Use rescue console, switch `fstab` to UUID, controlled rollback |
+| Cloud disk grew, `df -h` unchanged | Partition/filesystem not expanded | Check `lsblk`, filesystem type, run proper grow steps |
+| SSH/RDP fails after network edit | SG, routes, public IP, OS firewall, stopped service | Inspect network-to-OS path; use backup admin path |
+| App data corrupted after Force Stop | Unflushed cache, DB transactions, or filesystem error | Restore from backup and verify integrity |
+| Bill remains high while ECS Stopped | Standard Mode or ongoing disk/EIP/snapshot fees | Verify stop mode and break down billing line items |
+| ECS Released, bills continue | Remaining EIPs, disks, snapshots, supporting services | Reconcile resource inventory with billing and retention |
+| Auto Scaling replaces node during maintenance | Instance marked unhealthy or ASG action fired | Coordinate ASG lifecycle hooks, instance protection, and maintenance plan |
 
-### 15.3. Phương pháp tìm nguyên nhân theo thứ tự
+### 15.3. Ordered Root-Cause Approach
 
-1. **Xác nhận instance ID, account và region**; tránh điều tra nhầm máy.
-2. Xem **ECS status, task và system event** để biết đang ở bước nào.
-3. Kiểm tra **OS boot, disk mount, network interface**.
-4. Kiểm tra **systemd/process, log và readiness**.
-5. Kiểm tra **ALB, RDS, OSS, queue và các dependency**.
-6. So sánh **metric trước/sau** với giả thuyết ban đầu.
-7. Chỉ rollback/Force/restore khi hiểu tác động dữ liệu và đã ghi nhận quyết định.
+1. **Confirm instance ID, account, and region** to avoid investigating the wrong host.
+2. Inspect **ECS status, tasks, and system events** to see what step is active.
+3. Inspect **OS boot, disk mounts, and network interfaces**.
+4. Inspect **systemd/processes, logs, and readiness**.
+5. Inspect **ALB, RDS, OSS, queues, and dependencies**.
+6. Compare **before/after metrics** against your original hypothesis.
+7. Execute rollback/Force/restore only after understanding data impact and recording the decision.
 
-Ví dụ: nếu **HTTP 503** bắt đầu sau thay type, node đã Running nhưng Java không khởi động thì xử lý systemd/JVM trước. Nếu ECS không có public IP sau Economical Mode, đừng đổi RAM hoặc disk để chữa lỗi mạng.
+Example: if **HTTP 503** begins after a type change and the node is Running while Java failed to start, troubleshoot systemd/JVM first. If an ECS lacks a public IP after Economical Mode, do not change RAM or disks to fix a network issue.
 
-## 16. Bài toán thực tế: nâng cấu hình shop-api từ 2 lên 4 vCPU
+## 16. Practical Scenario: Upgrading `shop-api` from 2 to 4 vCPUs
 
-Một dịch vụ Spring Boot nhận khoảng 150 request/giây, chạy trên hai ECS sau ALB. Mỗi node dùng 2 vCPU/4 GiB RAM. CPU giờ cao điểm đạt 90%, p95 latency tăng, RDS còn dư capacity. Đội muốn thử type 4 vCPU/8 GiB.
+A Spring Boot service handles ~150 requests/second on two ECS instances behind an ALB. Each node has 2 vCPUs/4 GiB RAM. Peak CPU hits 90%, p95 latency rises, and RDS has spare capacity. The team wants to test 4 vCPUs/8 GiB.
 
-### 16.1. Phương án được chọn
+### 16.1. Selected Approach
 
-- Thay type từng ECS để giữ một backend còn phục vụ.
-- Ưu tiên khởi động lại bằng phương thức ECS để cấu hình có hiệu lực.
-- Giữ phiên ứng dụng ở store dùng chung, không phụ thuộc memory của node.
-- Chạy smoke test một node trước khi nâng node thứ hai.
-- Theo dõi số lượng backend healthy để tránh giảm tổng capacity dưới ngưỡng tối thiểu.
-- Xác nhận nếu một backend còn lại không chịu đủ lưu lượng thì cần thêm node tạm hoặc giảm tải trước, không cứ thế dừng một nửa cụm.
+- Upgrade one ECS at a time so one backend remains serving.
+- Prefer ECS-level restart mechanisms so hardware changes take effect.
+- Store application sessions in a shared store, independent of node memory.
+- Run smoke tests on the first node before touching the second node.
+- Monitor healthy backend counts to stay above minimum capacity.
+- Verify that if the remaining single backend cannot handle live load, add a temporary node or shed load first instead of taking half the cluster offline.
 
 ~~~mermaid
 flowchart TD
-    METRIC["Đo CPU / p95 / 5xx trước thay đổi"] --> CHECK["Backup, kiểm tra quota, type và rollback"]
-    CHECK --> A["Drain ECS-A khỏi ALB"]
+    METRIC["Measure CPU / p95 / 5xx pre-change"] --> CHECK["Back up, check quotas, type, and rollback"]
+    CHECK --> A["Drain ECS-A from ALB"]
     A --> AUP["Stop/Change Type/Start ECS-A"]
-    AUP --> AHEALTH{"A healthy và metric ổn?"}
-    AHEALTH -->|Không| ROLL["Giữ A ngoài traffic, sửa hoặc rollback"]
-    AHEALTH -->|Có| BACK["Đưa ECS-A lại ALB"]
-    BACK --> B["Drain và đổi cấu hình ECS-B"]
-    B --> BHEALTH{"B healthy?"}
-    BHEALTH -->|Không| ROLL
-    BHEALTH -->|Có| MON["Theo dõi p95, CPU, lỗi, chi phí"]
+    AUP --> AHEALTH{"Is A healthy and metrics stable?"}
+    AHEALTH -->|No| ROLL["Keep A out of traffic, fix or roll back"]
+    AHEALTH -->|Yes| BACK["Return ECS-A to ALB"]
+    BACK --> B["Drain and resize ECS-B"]
+    B --> BHEALTH{"Is B healthy?"}
+    BHEALTH -->|No| ROLL
+    BHEALTH -->|Yes| MON["Monitor p95, CPU, errors, costs"]
 ~~~
 
-**Kịch bản thất bại:** ECS-A sau đổi type báo Running nhưng JVM bị OOM vì JVM flags/heap không phù hợp hoặc driver IO không tương thích. Không lập tức dừng ECS-B. Giữ ECS-B phục vụ, xem log, sửa hoặc rollback ECS-A, chỉ tiếp tục khi có bằng chứng A ổn định.
+**Failure scenario:** after resizing, ECS-A reports Running yet the JVM hits OOM due to mismatched JVM flags/heap or an incompatible I/O driver. Do not immediately stop ECS-B. Keep ECS-B serving, inspect logs, fix or roll back ECS-A, and proceed only with proof that A is stable.
 
-### 16.2. Dùng dữ liệu để đánh giá kết quả
+### 16.2. Evaluating Results with Data
 
-| Chỉ số | Trước (giả định) | Ngưỡng sau thay đổi (giả định) | Ý nghĩa |
+| Metric | Before (Assumed) | Post-Change Target (Assumed) | Meaning |
 |---|---|---|---|
-| CPU cao điểm mỗi node | 90% | Dưới 70% trong cùng tải | Type mới có dư địa tính toán |
-| p95 latency | 900 ms | Dưới 450 ms | Cải thiện trải nghiệm |
-| HTTP 5xx | 0,8% | Dưới 0,2% | Chất lượng dịch vụ |
-| Healthy backends | 2 | Không dưới mức đã phê duyệt trong bảo trì | Kiểm soát availability |
-| Chi phí compute/ngày | Theo bill hiện tại | Trong budget đã duyệt | Đánh đổi hiệu năng/phí |
+| Peak CPU per node | 90% | Under 70% at identical load | New type provides compute headroom |
+| p95 latency | 900 ms | Under 450 ms | Improved user experience |
+| HTTP 5xx | 0.8% | Under 0.2% | Service quality |
+| Healthy backends | 2 | Never below approved maintenance floor | Availability control |
+| Daily compute cost | Current bill | Within approved budget | Performance/cost trade-off |
 
-Đây là **dữ liệu giả định**, không phải benchmark Alibaba Cloud. Khi đánh giá thực tế, phải so sánh trong cùng tải/khung thời gian, xem khả năng database/network ảnh hưởng số liệu và ghi nhận phần tăng chi phí.
+These are **hypothetical numbers**, not Alibaba Cloud benchmarks. In real evaluations, compare under matching load and time windows, account for database/network influence, and document the added cost.
 
-## 17. Bài thực hành sandbox: Stop, Start và thay cấu hình
+## 17. Sandbox Lab: Stop, Start, and Configuration Changes
 
-**Điều kiện:** ECS pay-as-you-go trong tài khoản thử nghiệm, sử dụng VPC, cloud disk thông thường, không chứa dữ liệu thật, có budget, owner và quyền phù hợp. Nếu không có tài khoản thử nghiệm thì hoàn thành phần thiết kế, dự đoán và đối chiếu qua Console mô phỏng thay vì tạo nguồn lực có phí.
+**Prerequisites:** Pay-as-you-go ECS in a sandbox account using VPC and standard cloud disks, holding no real data, with a budget, owner, and proper permissions. If no sandbox account is available, complete the design, predictions, and Console walkthrough on paper without creating billable resources.
 
-### Phần A — Kiểm kê ban đầu
+### Part A — Initial Inventory
 
-1. Ghi region, zone, instance ID, type, billing method, RAM role, VPC, vSwitch, private IP, static public IP/EIP nếu có.
-2. Ghi system/data disk ID, dung lượng, có hay không tùy chọn release-with-instance.
-3. Trên Linux, ghi kết quả các lệnh chỉ đọc:
+1. Record region, zone, instance ID, type, billing method, RAM role, VPC, vSwitch, private IP, and static public IP/EIP if any.
+2. Record system/data disk IDs, sizes, and whether release-with-instance is enabled.
+3. On Linux, record output from read-only commands:
 
 ~~~bash
 uname -a
@@ -714,84 +717,84 @@ ip route
 systemctl --failed
 ~~~
 
-4. Nếu có ứng dụng mẫu, ghi HTTP health và process đang chạy.
-5. Đặt tiêu chí phục hồi: instance Running, service tự start, dữ liệu mẫu còn đúng, IP/route phù hợp.
+4. If a sample app runs, record HTTP health and active processes.
+5. Define recovery criteria: instance Running, service auto-started, sample data intact, IP/routes valid.
 
-### Phần B — So sánh Stop Standard và Economical
+### Part B — Comparing Stop Standard and Economical
 
-1. Ghi dự đoán thành phần nào còn phí và địa chỉ nào được giữ trong hai mode.
-2. Tạo **snapshot** theo chính sách lớp hoặc kiểm tra dữ liệu đã backup.
-3. Thực hiện **Stop Standard** bằng Console, theo dõi trạng thái đến Stopped, thử truy cập HTTP và ghi nhận không còn phục vụ.
-4. Start lại, kiểm tra OS, app health, IP và tình trạng disk.
-5. Nếu type hỗ trợ và không có dữ liệu/phụ thuộc quan trọng, lặp thử bằng **Stop Economical**.
-6. Quan sát khác biệt giữa private IP, static public IP và EIP, đồng thời ghi nhận phí disk/snapshot/EIP vẫn có thể chạy.
-7. Nếu Start lỗi NoStock, ghi nguyên nhân và kế hoạch giải quyết, không dùng Force/release máy để sửa vô cớ.
+1. Predict which components keep billing and which addresses persist in both modes.
+2. Create a **snapshot** per class policy or verify data backups.
+3. Perform **Stop Standard** via Console, watch transition to Stopped, test HTTP, and confirm it stops serving.
+4. Start again; check OS, app health, IPs, and disk status.
+5. If the type supports it and no critical data/dependencies exist, repeat with **Stop Economical**.
+6. Observe differences across private IP, static public IP, and EIP, noting disk/snapshot/EIP charges can still continue.
+7. If Start fails with `NoStock`, record the error and mitigation plan rather than Force-stopping or releasing needlessly.
 
-### Phần C — Thay instance type trong phạm vi cho phép
+### Part C — Changing Instance Type Within Scope
 
-1. Chọn target instance type tương thích trong Console, xem giá mới.
-2. Đọc trước quy trình, tạo backup và chọn maintenance window.
-3. Stop Standard khi cần, xác nhận Stopped, đổi type, Start lại.
-4. So sánh lscpu/free -h và metric trước/sau; kiểm tra systemd, network, filesystem.
-5. Ghi time window gián đoạn và tình huống nếu type cũ không còn có thể chọn khi muốn rollback.
+1. Pick a compatible target instance type in the Console and inspect new pricing.
+2. Review the workflow, take backups, and pick a maintenance window.
+3. Stop Standard if required, confirm Stopped, change type, and Start again.
+4. Compare `lscpu`/`free -h` and metrics before/after; verify systemd, networking, and filesystems.
+5. Record the downtime window and what happens if the old type is unavailable during rollback.
 
-**Không cần chứng minh bằng thao tác Force Stop**: chỉ phân tích rủi ro và mô phỏng trên giấy. Force không cung cấp giá trị học tập tương xứng với nguy cơ mất dữ liệu.
+**Do not demonstrate Force Stop live**: analyze the risks and model on paper. Force Stop adds no learning benefit worth the data-loss risk.
 
-### Phần D — Thực hành lập kế hoạch resize disk
+### Part D — Disk Resize Planning Exercise
 
-Nếu được cấp một cloud disk thử nghiệm đã backup, xem trước thao tác tăng dung lượng trong Console. Ghi nhận hai bước **ResizeDisk** và **Expand partition/filesystem**. Dùng lsblk/df -hT để chứng minh vì sao tăng dung lượng cloud disk chưa đồng nghĩa filesystem lớn hơn.
+If provided a backed-up test cloud disk, preview the capacity resize action in the Console. Document the two steps **`ResizeDisk`** and **Expand partition/filesystem**. Use `lsblk`/`df -hT` to prove why growing a cloud disk does not automatically grow the filesystem.
 
-Chỉ thực hiện lệnh chỉnh phân vùng khi giảng viên đã xác nhận disk ID, filesystem, bản backup và phương án restore. Không định dạng lại một disk đang có dữ liệu chỉ để hoàn thành bài.
+Run partitioning commands only once an instructor confirms Disk ID, filesystem, backup, and restore path. Never reformat a populated disk just to finish an exercise.
 
-### Phần E — Thu hồi và đối soát
+### Part E — Release and Reconciliation
 
-1. Dừng ứng dụng và bảo đảm dữ liệu thử nghiệm không cần giữ hoặc đã backup.
-2. Kiểm tra resource phụ thuộc; release ECS theo đúng quyền và chính sách thử nghiệm.
-3. Ghi những disk, snapshot, EIP, OSS object hoặc dịch vụ khác còn tồn tại.
-4. Kiểm tra hóa đơn theo region/resource ID sau chu kỳ cập nhật billing.
-5. Đánh dấu tài nguyên đã thu hồi và người chịu trách nhiệm cho những bản backup còn giữ.
+1. Stop the application and ensure test data is either disposable or backed up.
+2. Check dependent resources; release the ECS per sandbox permissions and policy.
+3. List remaining disks, snapshots, EIPs, OSS objects, or other services.
+4. Inspect billing by region/resource ID after the billing cycle updates.
+5. Mark resources released and assign owners for any retained backups.
 
-**Tiêu chí đạt:** phân biệt Stop Standard/Economical/Release; giải thích tác động IP và tính phí; chứng minh instance type mới được OS nhận sau restart; ghi nhận downtime và app health; chỉ ra quy trình rollback; xác nhận disk và các khoản phí còn lại.
+**Pass criteria:** distinguish Stop Standard/Economical/Release; explain IP and billing impacts; prove the OS detects the new instance type after restart; log downtime and app health; document rollback steps; and reconcile remaining disks and charges.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. ECS Running và ứng dụng healthy khác nhau ở điểm nào?
-2. Restart từ ECS Console/API khác reboot bên trong Linux như thế nào khi áp dụng instance type mới?
-3. Tại sao đổi vCPU thường đồng thời thay RAM theo instance type?
-4. Những điều kiện cần kiểm tra trước khi chuyển instance type khác family/architecture?
-5. Tăng cloud disk từ 40 lên 80 GiB xong mà df -h vẫn cho 40 GiB, nguyên nhân là gì?
-6. Vì sao snapshot cloud disk chưa chắc là backup ứng dụng/DB nhất quán?
-7. Standard Stop giữ gì và tính phí như thế nào?
-8. Economical Stop giải phóng tài nguyên gì? Vì sao ECS có thể Start lỗi NoStock?
-9. Private IP, static public IP và EIP có thay đổi giống nhau khi Economical Stop không?
-10. Vì sao phải drain node khỏi ALB trước khi Restart?
-11. Nếu ECS chạy batch consumer, cần xử lý message đang làm dở và retry ra sao?
-12. Force Stop nguy hiểm thế nào so với Normal Stop?
-13. Release khác Stop ở tác động tới instance ID, system disk và chi phí?
-14. Vì sao sau Release vẫn có thể phát sinh hóa đơn EIP/snapshot/data disk?
-15. Nếu hai ECS cùng phục vụ API, tại sao cần nâng từng node và giữ capacity dự phòng?
-16. Làm gì nếu type mới đã kích hoạt nhưng ứng dụng không healthy?
-17. Tại sao hệ thống cần backup/rollback plan trước khi thay image/OS?
-18. Có thể dùng Economical Stop cho production một node cần RTO vài phút không? Cần xem điều kiện nào?
+1. How do ECS Running and application healthy differ?
+2. How does Restart from the ECS Console/API differ from rebooting inside Linux when applying a new instance type?
+3. Why does changing vCPUs usually change RAM simultaneously via instance types?
+4. Which checks are needed before switching to an instance type in a different family/architecture?
+5. After resizing a cloud disk from 40 to 80 GiB, why does `df -h` still show 40 GiB?
+6. Why isn't a cloud disk snapshot automatically an application/DB-consistent backup?
+7. What does Standard Stop retain, and how is it billed?
+8. What does Economical Stop release? Why can Start fail with `NoStock`?
+9. Do private IP, static public IP, and EIP behave the same during Economical Stop?
+10. Why drain a node from the ALB before restarting?
+11. If an ECS runs a batch consumer, how should in-flight messages and retries be handled?
+12. How is Force Stop riskier than Normal Stop?
+13. How does Release differ from Stop regarding instance ID, system disk, and cost?
+14. Why can bills still appear after Release for EIPs/snapshots/data disks?
+15. With two ECS instances serving an API, why upgrade one node at a time and keep spare capacity?
+16. What should you do if a new type activates yet the app is unhealthy?
+17. Why does a system need a backup/rollback plan before changing images/OS?
+18. Can Economical Stop be used for a single-node production service needing a multi-minute RTO? Which constraints must be checked?
 
-**Gợi ý:** (1) trạng thái máy so với khả năng xử lý nghiệp vụ; (2) chỉ ECS reboot áp dụng một số thay đổi hạ tầng; (3) chọn một bộ thông số type; (4) zone, driver/NVMe, OS, license, quotas; (5) phân vùng/filesystem chưa mở rộng; (6) dữ liệu đang ghi có thể thiếu transaction consistency; (7) giữ compute và thường tiếp tục phí; (8) thu hồi compute và static public IP, Start phụ thuộc capacity; (9) private IP/EIP được giữ còn static public IP có thể đổi; (10) tránh cắt request; (11) checkpoint, idempotency và ack sau commit; (12) mất buffer và có thể lỗi filesystem; (13) release xóa tài nguyên theo lựa chọn; (14) vòng đời phí độc lập; (15) giữ dịch vụ còn phục vụ; (16) drain, log, rollback hoặc node thay thế; (17) replace system disk xóa dữ liệu cũ; (18) rủi ro NoStock/IP và cần phương án phục hồi đáp ứng RTO.
+**Hints:** (1) infrastructure state vs. business request readiness; (2) only ECS-layer restarts activate certain platform changes; (3) fixed type bundles; (4) zone, drivers/NVMe, OS, licenses, quotas; (5) partition/filesystem unexpanded; (6) active writes may lack transactional consistency; (7) retains compute and usually keeps billing; (8) reclaims compute and static public IP, Start depends on stock; (9) private IP/EIP kept while static public IP may change; (10) avoid dropping active requests; (11) checkpoints, idempotency, ack-after-commit; (12) lost buffers and possible FS corruption; (13) release deletes resources per options; (14) independent billing lifecycles; (15) keep service available; (16) drain, logs, rollback or replacement node; (17) replacing system disk wipes old data; (18) `NoStock`/IP risks and needing an RTO-compliant recovery path.
 
-## 19. Tài liệu chính thức Alibaba Cloud
+## 19. Official Alibaba Cloud Documentation
 
-Các tài liệu dưới đây là tham khảo để xác minh chức năng, hạn chế và quy trình theo phiên bản Alibaba Cloud ECS. Điều kiện vùng, instance family, loại disk, billing và Console có thể thay đổi. Khi triển khai thật, xác nhận theo resource và ngày thao tác.
+The documents below serve as references to verify features, limits, and procedures for your Alibaba Cloud ECS version. Regional availability, instance families, disk types, billing, and Console UI may change. In live deployments, verify against the exact resource and operation date.
 
-- [ECS configuration change overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-of-instance-configuration-changes): đổi instance type, băng thông, giới hạn và thời điểm hiệu lực.
-- [Change the instance type of a pay-as-you-go ECS instance](https://www.alibabacloud.com/help/en/ecs/user-guide/change-the-instance-type-of-a-pay-as-you-go-instance): Stop Standard, thay type, khởi động lại.
-- [Upgrade or downgrade a subscription ECS instance](https://www.alibabacloud.com/help/en/ecs/user-guide/change-the-instance-types-of-subscription-instances): thay type theo kỳ hạn, restart và khoản phí.
-- [Stop an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/stop-an-instance): Normal/Force, Standard/Economical và tác động.
-- [Economical mode](https://www.alibabacloud.com/help/en/ecs/user-guide/economical-mode): tài nguyên bị release, IP, phí và nguy cơ không Start lại.
-- [Restart an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/restart-instances): restart thông thường và cưỡng bức, yêu cầu áp dụng cấu hình.
-- [Release an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/release-an-instance): disk/EIP/snapshot, phí và release protection.
-- [Resize a disk (Linux)](https://www.alibabacloud.com/help/en/ecs/user-guide/resize-linux-cloud-disks) và [Resize a disk (Windows)](https://www.alibabacloud.com/help/en/ecs/user-guide/resize-windows-cloud-disks): tăng dung lượng disk và mở rộng filesystem.
-- [Block storage performance](https://www.alibabacloud.com/help/en/ecs/user-guide/block-storage-performance): IOPS, throughput, giới hạn instance/disk.
-- [Replace the operating system (system disk)](https://www.alibabacloud.com/help/en/ecs/user-guide/replace-the-operating-system-of-an-instance): mất dữ liệu system disk và khôi phục.
-- [ECS system events](https://www.alibabacloud.com/help/en/ecs/user-guide/summary): sự kiện bảo trì và restart.
-- [Reduce costs with scheduled startup and shutdown](https://www.alibabacloud.com/help/en/ecs/user-guide/use-the-scheduled-startup-or-shutdown-feature-to-reduce-costs): OOS và lịch Stop/Start.
-- [Instance overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-52): trạng thái, thay cấu hình và vòng đời ECS.
+- [ECS configuration change overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-of-instance-configuration-changes): changing instance type, bandwidth, limits, and effective timing.
+- [Change the instance type of a pay-as-you-go ECS instance](https://www.alibabacloud.com/help/en/ecs/user-guide/change-the-instance-type-of-a-pay-as-you-go-instance): Stop Standard, resize, restart.
+- [Upgrade or downgrade a subscription ECS instance](https://www.alibabacloud.com/help/en/ecs/user-guide/change-the-instance-types-of-subscription-instances): term-based resize, restart, and fee rules.
+- [Stop an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/stop-an-instance): Normal/Force, Standard/Economical, and impacts.
+- [Economical mode](https://www.alibabacloud.com/help/en/ecs/user-guide/economical-mode): released resources, IPs, billing, and Start failure risks.
+- [Restart an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/restart-instances): normal vs. forced restart, applying configuration changes.
+- [Release an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/release-an-instance): disks/EIP/snapshots, billing, and release protection.
+- [Resize a disk (Linux)](https://www.alibabacloud.com/help/en/ecs/user-guide/resize-linux-cloud-disks) and [Resize a disk (Windows)](https://www.alibabacloud.com/help/en/ecs/user-guide/resize-windows-cloud-disks): increasing disk capacity and expanding filesystems.
+- [Block storage performance](https://www.alibabacloud.com/help/en/ecs/user-guide/block-storage-performance): IOPS, throughput, instance/disk limits.
+- [Replace the operating system (system disk)](https://www.alibabacloud.com/help/en/ecs/user-guide/replace-the-operating-system-of-an-instance): system disk data loss and recovery.
+- [ECS system events](https://www.alibabacloud.com/help/en/ecs/user-guide/summary): maintenance and restart events.
+- [Reduce costs with scheduled startup and shutdown](https://www.alibabacloud.com/help/en/ecs/user-guide/use-the-scheduled-startup-or-shutdown-feature-to-reduce-costs): OOS and Stop/Start schedules.
+- [Instance overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-52): states, configuration changes, and ECS lifecycle.
 
-Để vận hành an toàn, mỗi thay đổi ECS cần gắn với **mục tiêu đo được, người chịu trách nhiệm, phương án gián đoạn, backup, kiểm chứng ứng dụng và đối soát chi phí**. Stop, Restart và Release là ba thao tác có hậu quả khác nhau; hãy chọn chúng dựa trên yêu cầu về dữ liệu, tính sẵn sàng và khả năng khôi phục của workload.
+To operate safely, tie every ECS change to a **measurable goal, designated owner, downtime plan, backup, application verification, and cost reconciliation**. Stop, Restart, and Release carry distinct consequences; choose based on your workload's data, availability, and recovery requirements.

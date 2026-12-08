@@ -1,145 +1,145 @@
-# Khởi tạo với tác dụng phụ khó kiểm soát hoặc làm rò rỉ `this`
+# Construction with uncontrolled side effects or leaking `this`
 
-## 1. Constructor nên thiết lập trạng thái hợp lệ, không âm thầm vận hành hệ thống
+## 1. Constructors should establish valid state, not silently run the system
 
-Trong **Dependency Injection (DI)**, các phụ thuộc được cung cấp cho đối tượng từ bên ngoài, thường qua **constructor injection**. **Composition root** là nơi chọn implementation, tạo và nối object graph, xác định scope và quản lý tài nguyên. Cách làm này thể hiện **Inversion of Control (IoC)**: tách trách nhiệm *sử dụng* collaborator khỏi việc *tạo và lắp ghép* nó.
+In **Dependency Injection (DI)**, dependencies are supplied to an object from the outside, typically via **constructor injection**. The **composition root** chooses implementations, creates and wires the object graph, determines scopes, and manages resources. This expresses **Inversion of Control (IoC)**: separating the responsibility of *using* collaborators from *creating and wiring* them.
 
-Một lỗi thiết kế quan trọng xuất hiện khi **constructor thực hiện tác dụng phụ khó kiểm soát**, hoặc **đưa tham chiếu `this` ra ngoài trước khi khởi tạo xong**. Ví dụ:
+A major design error occurs when **a constructor performs uncontrolled side effects**, or **exposes the `this` reference externally before initialization finishes**. Examples include:
 
-- Tự kết nối database, gọi HTTP, ghi file, gửi email ngay trong constructor.
-- Tự đăng ký listener với event bus toàn cục.
-- Khởi động thread, lịch chạy job hoặc bất đồng bộ xử lý rồi truyền `this` vào callback.
-- Gọi phương thức có thể bị lớp con override trong constructor.
-- Đưa `this` vào registry, static field, collection được chia sẻ hoặc collaborator đang hoạt động.
-- Xuất bản sự kiện khiến callback quay lại chính đối tượng còn đang khởi tạo.
+- Connecting to a database, making HTTP calls, writing files, or sending emails right inside a constructor.
+- Subscribing itself as a listener on a global event bus.
+- Starting a thread, scheduled job, or async task and passing `this` into the callback.
+- Calling a method that subclasses can override from inside a constructor.
+- Inserting `this` into a registry, static field, shared collection, or active collaborator.
+- Publishing an event that causes a callback to re-enter the still-constructing object.
 
-Các hành vi này có thể khiến instance được sử dụng **khi trạng thái chưa hoàn tất**, tạo tài nguyên không rõ chủ sở hữu, làm lỗi xảy ra giữa chừng và khó kiểm thử.
+These actions can let an instance be used **while its state is incomplete**, create resources with unclear owners, trigger mid-construction failures, and hamper testing.
 
-Điều cần nhớ không phải “constructor tuyệt đối không được gọi phương thức nào hoặc dùng `new`”. Constructor vẫn cần **kiểm tra tham số**, tính toán giá trị, thiết lập bất biến, sao chép phòng vệ và có thể tạo đối tượng dữ liệu nội bộ. Lỗi nằm ở việc đưa **tác động bên ngoài** hoặc **quyền điều khiển chưa kiểm soát** vào giai đoạn đối tượng chưa sẵn sàng.
+The point is not "a constructor must never call any method or use `new`." Constructors still need to **validate parameters**, compute derived values, establish invariants, make defensive copies, and optionally create internal data objects. The mistake is introducing **external side effects** or **uncontrolled control flow** while the object is not yet ready.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt khởi tạo trạng thái thuần túy với khởi tạo có tác dụng phụ ngoài phạm vi đối tượng.
-2. Giải thích `this escape`, kể cả trường hợp callback đồng bộ chưa cần nhiều thread.
-3. Nhận diện việc gọi phương thức override từ constructor và rủi ro quan sát trạng thái chưa hoàn chỉnh.
-4. Tách **construct → assemble → start/subscribe → serve → stop/close** bằng Java thuần.
-5. Viết test với fake để phát hiện callback đến sớm, registration bị giữ lại và lỗi startup không được rollback.
-6. Xác định giới hạn về thread safety, safe publication, scope và lifecycle trước khi dùng DI container.
+1. Distinguish pure state initialization from initialization with side effects outside the object's boundary.
+2. Explain `this` escape, including synchronous-callback cases before multiple threads are even involved.
+3. Recognize calling overridable methods from constructors and the risk of observing incomplete state.
+4. Separate **construct → assemble → start/subscribe → serve → stop/close** in plain Java.
+5. Write fake-based tests to detect premature callbacks, leftover registrations, and unrolled-back startup failures.
+6. Identify limits around thread safety, safe publication, scope, and lifecycle before using a DI container.
 
-## 2. Những tác dụng phụ nào nên tránh trong constructor?
+## 2. Which side effects should be avoided in constructors?
 
-### 2.1. Phân loại theo mức độ ảnh hưởng
+### 2.1. Categorizing by impact
 
-| Hành động | Trong constructor có hợp lý không? | Lý do |
+| Action | Reasonable in constructor? | Reason |
 | --- | --- | --- |
-| Gán trường `final`, `Objects.requireNonNull`, kiểm tra invariant | **Thường hợp lý** | Thiết lập trạng thái hợp lệ, không chuyển quyền điều khiển cho hệ thống ngoài. |
-| Sao chép `List` đầu vào, tạo value object, tạo collection nội bộ | **Thường hợp lý** | Dữ liệu do chính đối tượng quản lý; cần kiểm tra chi phí và độ lớn. |
-| Đọc cấu hình đã được truyền sẵn, tính giá trị dẫn xuất | **Thường hợp lý** nếu không có side effect | Không làm constructor phụ thuộc vào dịch vụ ngoài khi không cần. |
-| Mở socket, kết nối DB, gọi REST API, tải secret từ mạng | **Cần cân nhắc mạnh** | Có thể chậm, lỗi giữa chừng, có retry/timeout và tài nguyên phải được đóng. |
-| Gửi email, thanh toán, ghi audit hoặc cập nhật trạng thái ngoài | **Thường không phù hợp** | Hành vi nghiệp vụ có side effect xảy ra chỉ vì gọi `new`. |
-| Đăng ký event listener, timer hoặc shutdown hook | **Rủi ro** | Công bố `this`, tạo subscription tồn tại ngoài constructor. |
-| Gọi `Thread.start()` hoặc submit task bắt `this` | **Rủi ro cao** | Thread/callback có thể chạy trước khi mọi field được khởi tạo. |
-| Gọi phương thức có thể bị override trong constructor | **Rủi ro cao** | Lớp con chưa chạy initializer/constructor khi override được gọi. |
+| Assigning `final` fields, `Objects.requireNonNull`, validating invariants | **Usually reasonable** | Establishes valid state without handing control to external systems. |
+| Copying an input `List`, building value objects, creating internal collections | **Usually reasonable** | Data owned by the object itself; check cost and size. |
+| Reading already-passed config, computing derived values | **Usually reasonable** if side-effect-free | Does not make construction depend unnecessarily on external services. |
+| Opening sockets, connecting to DB, calling REST APIs, fetching network secrets | **Strongly reconsider** | Can be slow, fail mid-way, involve retries/timeouts, and resources must be closed. |
+| Sending emails, charging payments, writing audits, updating external state | **Usually inappropriate** | Business behavior with side effects occurs merely by calling `new`. |
+| Registering event listeners, timers, or shutdown hooks | **Risky** | Publishes `this` and creates subscriptions outliving the constructor. |
+| Calling `Thread.start()` or submitting tasks capturing `this` | **High risk** | Thread/callback may run before all fields are initialized. |
+| Calling an overridable method inside a constructor | **High risk** | Subclass field initializers/constructors have not run when the override executes. |
 
-**Ngoại lệ có chủ đích:** một kiểu đại diện trực tiếp cho tài nguyên, như một stream hoặc client có constructor mở resource theo API thư viện, có thể cấp phát trong quá trình tạo. Khi đó **composition root hoặc factory phải quản lý ownership**, và chính constructor/factory phải xử lý tài nguyên đã cấp phát nếu khởi tạo thất bại. Không nên suy từ đó rằng mọi lớp nghiệp vụ được phép mở tài nguyên ngầm.
+**Deliberate exception:** a type directly representing a resource—such as a stream or client whose constructor opens a resource per library API—may allocate during creation. Even then, **the composition root or factory must manage ownership**, and the constructor/factory itself must clean up allocated resources if construction fails. Do not extrapolate from that to allow arbitrary business classes to open resources implicitly.
 
-### 2.2. Ba loại chi phí bị giấu
+### 2.2. Three hidden costs
 
-1. **Chi phí thời gian:** `new Service(...)` có thể bất ngờ chờ kết nối hoặc timeout; thời gian startup/test phụ thuộc mạng.
-2. **Chi phí tài nguyên:** constructor có thể mở thread pool, socket, listener hoặc file handle; lỗi giữa chừng làm mất chỗ gọi `close()`.
-3. **Chi phí hành vi:** đăng ký sự kiện hoặc chạy job là một hành vi quan sát được; test tạo object để kiểm tra một phương thức đơn giản lại vô tình kích hoạt hệ thống khác.
+1. **Time cost:** `new Service(...)` can unexpectedly block waiting on connections or timeouts; startup and test times depend on the network.
+2. **Resource cost:** a constructor can open thread pools, sockets, listeners, or file handles; a failure mid-way loses any handle on which to call `close()`.
+3. **Behavioral cost:** subscribing to events or running jobs is an observable side effect; tests constructing the object just to check one simple method inadvertently trigger other systems.
 
-Constructor injection giúp đưa việc **chọn dependency** ra khỏi lớp sử dụng. Tuy nhiên, nếu implementation của dependency tự khởi động thread hoặc đăng ký callback trong constructor, DI **không tự sửa lỗi vòng đời đó**. Cần kiểm tra cả cách tạo adapter cụ thể và chính sách bootstrap.
+Constructor injection moves **selecting dependencies** out of the consuming class. Still, if a dependency implementation itself starts threads or registers callbacks inside its constructor, DI **does not automatically fix that lifecycle bug**. Inspect concrete adapter construction and bootstrap policies too.
 
-## 3. `this escape` thực chất là gì?
+## 3. What is `this` escape really?
 
-**`this escape`** xảy ra khi **tham chiếu tới đối tượng đang được xây dựng** trở nên khả dụng cho code bên ngoài trước khi constructor hoàn tất. “Bên ngoài” không nhất thiết phải là thread khác; một collaborator có thể gọi callback **đồng bộ ngay trong lúc đăng ký**, làm đối tượng bị sử dụng quá sớm.
+**`this` escape** happens when **a reference to the object under construction** becomes accessible to external code before the constructor completes. "External" does not require another thread; a collaborator can invoke a callback **synchronously right during registration**, causing the object to be used prematurely.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 final class PriceListener implements EventListener {
     private final String label;
 
     PriceListener(EventBus bus) {
-        bus.subscribe(this);       // Đưa this ra ngoài quá sớm.
-        this.label = "READY";      // Field chưa được gán lúc subscribe.
+        bus.subscribe(this);       // Exposes this externally too early.
+        this.label = "READY";      // Field not yet assigned during subscribe.
     }
 
     @Override
     public void onEvent(String event) {
-        System.out.println(label); // Có thể quan sát null.
+        System.out.println(label); // May observe null.
     }
 }
 ```
 
-`EventBus` và `EventListener` ở đây là các hợp đồng minh họa; phiên bản đầy đủ sẽ có ở mục 5. Nếu `subscribe` gọi `onEvent` trước khi trả về, `label` **chưa được gán** và callback nhìn thấy giá trị mặc định `null`. Java không cấm việc gọi method của instance từ constructor, vì vậy code vẫn có thể biên dịch dù gây lỗi runtime.
+`EventBus` and `EventListener` here are illustrative contracts; the complete version appears in Section 5. If `subscribe` calls `onEvent` before returning, `label` **has not yet been assigned**, and the callback sees the default `null`. Java does not forbid calling instance methods or passing `this` from a constructor, so the code compiles cleanly despite causing runtime bugs.
 
-### 3.1. Những đường thoát tham chiếu phổ biến
+### 3.1. Common reference-escape paths
 
 ```java
-// Ví dụ độc lập về ý tưởng, không phải file chạy hoàn chỉnh.
+// Standalone conceptual snippets, not a complete runnable file.
 
-// 1. Chèn vào registry được nơi khác truy cập.
+// 1. Inserting into a registry accessed elsewhere.
 globalRegistry.add(this);
 
-// 2. Đăng ký callback tham chiếu trực tiếp đến đối tượng.
+// 2. Registering a callback referencing the object directly.
 eventBus.subscribe(this);
 
-// 3. Lambda chụp this gián tiếp qua instance method.
+// 3. Lambda capturing this implicitly via an instance method.
 executor.execute(() -> this.process());
 
-// 4. Cho thread truy cập this trước khi constructor kết thúc.
+// 4. Giving a thread access to this before the constructor finishes.
 new Thread(this::runLoop).start();
 
-// 5. Truyền this vào collaborator có thể lưu lại hoặc gọi ngược.
+// 5. Passing this to a collaborator that may store it or call back.
 otherComponent.bind(this);
 ```
 
-Các ví dụ trên có mức rủi ro khác nhau tùy collaborator có lưu tham chiếu hay gọi callback ngay. Tuy nhiên, **constructor không kiểm soát được tất cả hành vi của code nhận `this`**, nhất là khi collaborator có thread hoặc queue riêng.
+These examples carry varying risk depending on whether the collaborator stores the reference or invokes callbacks right away. However, **a constructor cannot control everything done by code receiving `this`**, especially when collaborators own separate threads or queues.
 
-Một lambda không nhất thiết chứa chữ `this` vẫn có thể capture instance:
+A lambda need not contain the keyword `this` to capture the instance:
 
 ```java
 executor.execute(() -> handleEvent());
 ```
 
-Khi `handleEvent()` là instance method, lambda cần tham chiếu tới đối tượng hiện tại. Việc trì hoãn chạy lambda **không bảo đảm** nó sẽ chạy sau constructor: executor có thể lập lịch ngay.
+Because `handleEvent()` is an instance method, the lambda captures a reference to the current object. Deferring execution to an executor **does not guarantee** it runs after the constructor finishes: the executor can schedule it immediately.
 
-### 3.2. Đây không chỉ là vấn đề đa luồng
+### 3.2. This is not purely a multi-threading issue
 
-Giả sử event bus cho phép subscriber nhận một sự kiện `SUBSCRIBED` **ngay khi đăng ký**. Dòng thời gian:
+Suppose an event bus delivers a `SUBSCRIBED` event to subscribers **immediately upon registration**. Timeline:
 
 ```text
 new Listener(bus)
      |
      v
-constructor bắt đầu
+constructor begins
      |
      v
-bus.subscribe(this) ------> bus gọi onEvent("SUBSCRIBED")
+bus.subscribe(this) ------> bus calls onEvent("SUBSCRIBED")
      |                               |
      |                               v
-     |                       đọc field chưa gán
+     |                       reads unassigned field
      |
      v
-gán field còn lại
+remaining fields assigned
      |
      v
-constructor trả về
+constructor returns
 ```
 
-Sự cố xảy ra ngay trên **cùng một thread**. Không cần race condition để thấy trạng thái `null` hoặc invariant chưa được thiết lập.
+The failure occurs on **the exact same thread**. No race condition is needed to observe `null` state or unestablished invariants.
 
-### 3.3. Trên nhiều thread: liên hệ với Java Memory Model
+### 3.3. Across multiple threads: relation to the Java Memory Model
 
-Khi `this` thoát ra trước khi đối tượng được xây dựng hoàn chỉnh, thread khác có thể quan sát trạng thái chưa khởi tạo, dữ liệu cũ hoặc việc công bố không có đồng bộ đúng. Những bảo đảm đặc biệt của trường `final` gắn với **đối tượng được xây dựng đúng cách** (không để tham chiếu thoát trong quá trình xây dựng). Nếu `this` thoát sớm, không nên dựa vào các bảo đảm đó để coi đối tượng đã được công bố an toàn.
+When `this` escapes before the object is fully constructed, other threads can observe uninitialized state, stale values, or unsafe publication without proper synchronization. Special guarantees for `final` fields apply only to **properly constructed objects** (where no reference escapes during construction). Once `this` escapes early, you can no longer rely on those guarantees for safe publication.
 
-Không phải mọi lần rò `this` đều chắc chắn gây bug; điều nguy hiểm là **hợp đồng khởi tạo và tính an toàn khi công bố không còn được bảo đảm**. Đổi field thành `volatile` hay thêm `synchronized` ở một nơi không tự giải quyết việc callback được gọi trước khi dữ liệu hợp lệ tồn tại.
+Not every `this` leak is guaranteed to trigger a visible bug on every run; the danger is that **initialization contracts and safe-publication guarantees no longer hold**. Marking fields `volatile` or adding `synchronized` in one place does not solve callbacks firing before valid data even exists.
 
-## 4. Gọi phương thức overridable trong constructor: một rủi ro liên quan
+## 4. Calling overridable methods in constructors: a related risk
 
-Một dạng khác không nhất thiết làm `this` thoát ra registry nhưng cũng **cho phép logic của đối tượng chưa hoàn chỉnh chạy quá sớm** là gọi phương thức có thể bị override từ constructor lớp cha.
+Another pattern—without necessarily leaking `this` into a registry—that **lets incomplete object logic run too early** is calling an overridable method from a superclass constructor.
 
 ```java
 import java.util.ArrayList;
@@ -147,7 +147,7 @@ import java.util.List;
 
 abstract class BaseWorker {
     BaseWorker() {
-        onReady(); // Virtual dispatch đến override của lớp con.
+        onReady(); // Virtual dispatch to subclass override.
     }
 
     abstract void onReady();
@@ -158,28 +158,28 @@ final class ChildWorker extends BaseWorker {
 
     @Override
     void onReady() {
-        // Trong constructor BaseWorker, initializer của ChildWorker
-        // chưa chạy, nên messages vẫn có thể bằng null.
+        // Inside BaseWorker's constructor, ChildWorker's initializer
+        // has not run yet, so messages can still be null.
         System.out.println(messages == null ? "NOT_READY" : "READY");
     }
 }
 ```
 
-Nếu chạy `new ChildWorker()`, ví dụ in `NOT_READY`. Thứ tự khởi tạo ở đây có ý nghĩa: constructor của superclass chạy trước phần khởi tạo instance fields và constructor body của subclass.
+Running `new ChildWorker()` prints `NOT_READY`. Initialization order matters here: the superclass constructor runs before subclass instance-field initializers and constructor bodies.
 
-**Cách tránh:** constructor không gọi method overridable để “hoàn tất cấu hình” hoặc “thông báo đã sẵn sàng”. Giữ các bước thiết lập invariant trong method `private`/`final` phù hợp hoặc constructor; chuyển phần mở rộng hành vi sang bước `start()` do composition root gọi **sau khi** object graph đã xây xong.
+**How to avoid:** never call overridable methods in a constructor to "finish configuration" or "signal readiness." Keep invariant setup in appropriate `private`/`final` methods or constructors; move behavioral extension to a `start()` step invoked by the composition root **after** the object graph has finished constructing.
 
-Cần phân biệt rõ: **gọi method overridable trong constructor** là lỗi về dispatch tới subclass chưa khởi tạo; **`this escape`** là xuất bản tham chiếu đối tượng chưa hoàn chỉnh. Hai lỗi có liên quan nhưng không hoàn toàn đồng nhất.
+Distinguish clearly: **calling overridable methods in a constructor** is a bug of dispatching into an uninitialized subclass; **`this` escape** is publishing a reference to an incomplete object. The two are related yet not identical.
 
-## 5. Ví dụ chạy được: listener bị đăng ký khi constructor chưa xong
+## 5. Runnable example: listener registered before constructor finishes
 
-Để quan sát sự cố có tính xác định, ta tạo một event bus **giả lập, đồng bộ**, có hành vi gọi listener ngay khi `subscribe`. Sau đó so sánh:
+To observe the bug deterministically, let us create a **simulated, synchronous** event bus that invokes listeners immediately inside `subscribe`. Then compare:
 
-- **`UnsafeReceiver`** tự đăng ký `this` bên trong constructor, trước khi gán `name`.
-- **`SafeReceiver`** chỉ nhận dependency và hoàn tất trạng thái trong constructor.
-- **`SafeAssembly`** thuộc vùng lắp ghép: tạo receiver, đăng ký **sau khi constructor trả về**, giữ token đăng ký và đóng ở cuối scope.
+- **`UnsafeReceiver`** registers `this` inside its constructor before assigning `name`.
+- **`SafeReceiver`** receives dependencies and finishes establishing state inside its constructor.
+- **`SafeAssembly`** sits at the assembly boundary: instantiates the receiver, subscribes **after the constructor returns**, holds the registration token, and closes it at scope end.
 
-Lưu tất cả vào `ConstructorEscapeDemo.java`:
+Save everything into `ConstructorEscapeDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -195,8 +195,8 @@ interface Registration extends AutoCloseable {
     void close();
 }
 
-// Bus giả lập: subscribe gọi callback đồng bộ với event "SUBSCRIBED".
-// Chỉ dùng tuần tự; không phải bus thread-safe cho production.
+// Simulated bus: subscribe invokes callback synchronously with "SUBSCRIBED".
+// Sequential use only; not a thread-safe production bus.
 final class DemoEventBus {
     private final List<EventListener> listeners = new ArrayList<>();
 
@@ -205,14 +205,14 @@ final class DemoEventBus {
         listeners.add(listener);
 
         try {
-            // Callback có thể chạy trước khi subscribe trả về.
+            // Callback may run before subscribe returns.
             listener.onEvent("SUBSCRIBED");
         } catch (RuntimeException | Error failure) {
             listeners.remove(listener);
             throw failure;
         }
 
-        // Một registration token sở hữu quyền hủy đúng lần đăng ký này.
+        // A registration token owning the right to cancel this subscription.
         return new Registration() {
             private boolean closed;
 
@@ -228,7 +228,7 @@ final class DemoEventBus {
 
     void publish(String event) {
         Objects.requireNonNull(event, "event");
-        // Snapshot giúp ví dụ không phụ thuộc sửa List trong callback.
+        // Snapshot ensures example does not break on list modification during callbacks.
         for (EventListener listener : new ArrayList<>(listeners)) {
             listener.onEvent(event);
         }
@@ -239,7 +239,7 @@ final class DemoEventBus {
     }
 }
 
-// Hợp đồng ghi nhận để dễ thay bằng fake trong test.
+// Recording contract so tests can easily swap in a fake.
 interface EventRecorder {
     void record(String entry);
 }
@@ -257,8 +257,8 @@ final class ListEventRecorder implements EventRecorder {
     }
 }
 
-// PHẢN VÍ DỤ: constructor đăng ký this trước khi gán name.
-// Ngoài ra nó không giữ registration token để có thể hủy.
+// COUNTER-EXAMPLE: constructor registers this before assigning name.
+// Also drops the registration token, preventing clean unsubscription.
 final class UnsafeReceiver implements EventListener {
     private final EventRecorder recorder;
     private final String name;
@@ -275,7 +275,7 @@ final class UnsafeReceiver implements EventListener {
     }
 }
 
-// ĐÚNG HƯỚNG: constructor chỉ nhận dependency và dựng invariant.
+// RIGHT DIRECTION: constructor only accepts dependencies and builds invariants.
 final class SafeReceiver implements EventListener {
     private final String name;
     private final EventRecorder recorder;
@@ -294,7 +294,7 @@ final class SafeReceiver implements EventListener {
     }
 }
 
-// Vùng lắp ghép/lifecycle: chỉ công bố receiver sau khi new kết thúc.
+// Assembly/lifecycle boundary: publishes receiver only after new completes.
 final class SafeAssembly implements AutoCloseable {
     private final DemoEventBus bus;
     private final Registration registration;
@@ -349,7 +349,7 @@ public class ConstructorEscapeDemo {
             app.publish("RUN");
         }
 
-        // Sau khi đóng registration, callback không còn nhận event.
+        // After closing registration, callback no longer receives events.
         safeBus.publish("AFTER_CLOSE");
 
         System.out.println("SAFE=" + safeEvents.snapshot());
@@ -358,14 +358,14 @@ public class ConstructorEscapeDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ConstructorEscapeDemo.java
 java ConstructorEscapeDemo
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 UNSAFE=[null:SUBSCRIBED, UNSAFE:RUN]
@@ -374,33 +374,33 @@ SAFE=[SAFE:SUBSCRIBED, SAFE:RUN]
 SAFE_LISTENERS=0
 ```
 
-### 5.1. Vì sao nhánh `UNSAFE` in `null`?
+### 5.1. Why does the `UNSAFE` branch print `null`?
 
-Khi constructor `UnsafeReceiver` gọi `bus.subscribe(this)`, event bus gọi `onEvent("SUBSCRIBED")` **ngay lập tức**. Trường `recorder` đã được gán, nhưng trường `name` **chưa được gán**. Vì vậy `String.valueOf(name)` ghi `"null"` vào log.
+When `UnsafeReceiver`'s constructor calls `bus.subscribe(this)`, the event bus invokes `onEvent("SUBSCRIBED")` **immediately**. `recorder` is already assigned, yet `name` **is not yet assigned**. Consequently `String.valueOf(name)` logs `"null"`.
 
-Sau khi constructor kết thúc, `name` là `"UNSAFE"`; event `RUN` được xử lý như bình thường. Điều này làm lỗi khó phát hiện: các lần gọi về sau có thể đều đúng, chỉ callback đến sớm tạo dấu vết sai.
+After the constructor finishes, `name` becomes `"UNSAFE"`; the `RUN` event works normally. That makes the bug deceptive: subsequent calls all succeed while only early callbacks leave corrupted traces.
 
-`UNSAFE_LISTENERS=1` còn chỉ ra một vấn đề riêng: constructor **bỏ qua registration token** nên caller không có chỗ rõ ràng để hủy đăng ký. Bus tiếp tục giữ listener và mọi dependency mà listener tham chiếu.
+`UNSAFE_LISTENERS=1` also highlights a separate issue: the constructor **discarded the registration token**, leaving the caller no clean handle to unsubscribe. The bus continues retaining the listener and everything the listener references.
 
-### 5.2. Vì sao nhánh `SAFE` đúng hơn?
+### 5.2. Why is the `SAFE` branch better?
 
-`SafeReceiver` được khởi tạo **hoàn chỉnh** trước khi `bus.subscribe(receiver)` diễn ra. Vì thế ngay cả callback đồng bộ `SUBSCRIBED` cũng nhìn thấy `name` hợp lệ. `SafeAssembly` giữ registration token và hủy bằng `close()`; sau khi đóng, bus không còn giữ listener.
+`SafeReceiver` finishes initializing **completely** before `bus.subscribe(receiver)` executes. Even the synchronous `SUBSCRIBED` callback observes a valid `name`. `SafeAssembly` retains the registration token and cancels it via `close()`; once closed, the bus no longer holds the listener.
 
-`SafeAssembly` thể hiện một dạng **composition/lifecycle boundary**. Trong ứng dụng thực, composition root có thể tự quản lý các token đăng ký hoặc dùng một lớp bootstrap khác; tên lớp không phải phần quan trọng. Quan trọng là **quyền đăng ký, bắt đầu phục vụ và hủy đăng ký nằm ngoài constructor của đối tượng nghiệp vụ**.
+`SafeAssembly` represents a **composition/lifecycle boundary**. In real applications, the composition root might manage registration tokens itself or delegate to another bootstrap class; the class name is unimportant. What matters is that **subscription, starting service, and unsubscription live outside the business object's constructor**.
 
-### 5.3. Những giới hạn cố ý của ví dụ
+### 5.3. Intentional limitations of the example
 
-- Bus và `SafeAssembly` **không thread-safe**; cờ `closed`, `ArrayList` và các callback được dùng tuần tự.
-- `DemoEventBus.subscribe` chủ động rollback việc thêm listener nếu callback ném `RuntimeException` hoặc `Error`. Đây là **hợp đồng của bus giả lập**, không phải bảo đảm của mọi event bus.
-- Sau khi một subscriber được hủy, một callback đã bắt đầu chạy trên thread khác (trong hệ thống thực) vẫn có thể tiếp tục. `unsubscribe` không tự đồng nghĩa với **drain toàn bộ callback đang chạy**.
-- Bus giả lập không xử lý duplicate registration, retry, queue, timeout hay durability như hạ tầng production.
-- Ví dụ minh họa sai lầm của constructor; không nên sao chép `UnsafeReceiver` vào mã sản phẩm.
+- The bus and `SafeAssembly` are **not thread-safe**; `closed`, `ArrayList`, and callbacks run sequentially.
+- `DemoEventBus.subscribe` explicitly rolls back adding the listener if the callback throws `RuntimeException` or `Error`. That is **a contract of the simulated bus**, not a guarantee of every event bus.
+- After a subscriber unsubscribes, a callback already running on another thread (in a real system) can still continue executing. `unsubscribe` does not automatically equal **draining all in-flight callbacks**.
+- The simulated bus omits duplicate registration handling, retries, queues, timeouts, and durability found in production infrastructure.
+- The example demonstrates a constructor pitfall; never copy `UnsafeReceiver` into production code.
 
-## 6. Kiểm thử bằng fake: callback đến sớm, rollback và cleanup
+## 6. Testing with fakes: early callbacks, rollback, and cleanup
 
-Không cần framework mock hoặc DI container để bắt lỗi `this escape`. Ta dùng event bus có hành vi đồng bộ đã biết và recorder trong bộ nhớ để xác minh **thứ tự khởi tạo và đăng ký**.
+No mock framework or DI container is needed to catch `this` escape. We use an event bus with known synchronous behavior and an in-memory recorder to verify **initialization and subscription order**.
 
-Lưu `ConstructorEscapeTest.java` cạnh file demo:
+Save `ConstructorEscapeTest.java` beside the demo file:
 
 ```java
 import java.util.Arrays;
@@ -420,7 +420,7 @@ public class ConstructorEscapeTest {
     }
 
     public static void main(String[] args) {
-        // Phản ví dụ: listener nhận callback trước khi name được gán.
+        // Counter-example: listener receives callback before name is assigned.
         DemoEventBus badBus = new DemoEventBus();
         ListEventRecorder badLog = new ListEventRecorder();
 
@@ -430,7 +430,7 @@ public class ConstructorEscapeTest {
         check(badBus.listenerCount() == 1,
                 "Phản ví dụ chưa cho thấy đăng ký bị giữ lại");
 
-        // Phiên bản sửa: new hoàn tất rồi mới subscribe.
+        // Fixed version: new finishes completely before subscribe.
         DemoEventBus bus = new DemoEventBus();
         ListEventRecorder log = new ListEventRecorder();
         SafeAssembly app = SafeAssembly.start(bus, log, "GOOD");
@@ -443,7 +443,7 @@ public class ConstructorEscapeTest {
                 "GOOD:SUBSCRIBED", "GOOD:NEXT");
 
         app.close();
-        app.close(); // Theo hợp đồng ví dụ, close không lặp tác dụng phụ.
+        app.close(); // Per example contract, close is idempotent.
 
         check(bus.listenerCount() == 0, "Chưa hủy registration");
         bus.publish("AFTER");
@@ -458,7 +458,7 @@ public class ConstructorEscapeTest {
         }
         check(rejectedAfterStop, "Đã dừng nhưng vẫn phục vụ");
 
-        // Constructor sai tham số phải lỗi trước bước đăng ký.
+        // Invalid constructor args must fail before registration.
         DemoEventBus invalidBus = new DemoEventBus();
         boolean invalidRejected = false;
         try {
@@ -469,8 +469,8 @@ public class ConstructorEscapeTest {
         check(invalidRejected && invalidBus.listenerCount() == 0,
                 "Khởi tạo sai vẫn giữ registration");
 
-        // subscribe gọi callback đồng bộ; nếu callback lỗi,
-        // bus demo phải rollback phần đăng ký đã thực hiện.
+        // subscribe calls callback synchronously; if callback fails,
+        // the demo bus must roll back the registration it just added.
         DemoEventBus failingBus = new DemoEventBus();
         EventRecorder failingRecorder = entry -> {
             throw new IllegalStateException("SIMULATED_FAILURE");
@@ -491,28 +491,28 @@ public class ConstructorEscapeTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ConstructorEscapeDemo.java ConstructorEscapeTest.java
 java ConstructorEscapeTest
 ```
 
-Kết quả mong đợi: `PASS`.
+Expected output: `PASS`.
 
-Bài test này xác minh:
+This test verifies:
 
-1. Callback `SUBSCRIBED` của bus chạy **ngay trong constructor** ở nhánh sai và đọc được `name == null`.
-2. Cấu hình đúng công bố receiver sau khi constructor hoàn tất.
-3. `close()` hủy registration, không để callback mới nhận event sau khi đóng trong mô hình tuần tự.
-4. Lỗi tham số được phát hiện trước khi có bất kỳ đăng ký nào.
-5. Khi callback ném exception trong `subscribe`, bus giả lập rollback registration thay vì giữ một listener mà root không sở hữu được.
+1. The bus's `SUBSCRIBED` callback runs **inside the constructor** in the flawed branch and reads `name == null`.
+2. The proper setup publishes the receiver only after its constructor finishes.
+3. `close()` cancels registration so new events do not reach the callback after closing in the sequential model.
+4. Invalid arguments fail before any subscription happens.
+5. When a callback throws inside `subscribe`, the simulated bus rolls back registration rather than keeping an unowned listener.
 
-Bài test **không chứng minh** thread safety, shutdown đúng khi callback đang chạy trên nhiều thread, hay hành vi của event bus production. Muốn xác minh các đặc tính đó cần **integration/concurrency test** theo contract của thư viện sự kiện thực.
+This test **does not prove** thread safety, safe shutdown while callbacks run concurrently, or the behavior of a production event bus. Verifying those properties requires **integration/concurrency tests** against the real event library's contract.
 
-## 7. Tách `construct`, `start` và `close` như thế nào?
+## 7. How to separate `construct`, `start`, and `close`
 
-Một hướng thiết kế có thể biểu diễn thành:
+A clean design flow can be represented as:
 
 ```text
               COMPOSITION ROOT
@@ -545,16 +545,16 @@ Một hướng thiết kế có thể biểu diễn thành:
              and resources
 ```
 
-**Bước khởi tạo thuần túy** đặt các invariant vào trạng thái hợp lệ. **Bước start/registration** tác động tới hạ tầng sau khi graph đã hoàn chỉnh. **Bước close/stop** giải phóng các thứ được đăng ký hoặc tạo bởi vùng lắp ghép.
+**Pure initialization** establishes valid invariants. The **start/registration phase** touches infrastructure once the graph is complete. The **close/stop phase** releases everything registered or created by the assembly boundary.
 
-Không nhất thiết mọi lớp đều cần `start()` và `close()`. Những lớp chỉ tính toán, không sở hữu resource hay callback, thường chỉ cần constructor và phương thức nghiệp vụ. Chỉ các thành phần **thực sự có vòng đời** mới nên mang API lifecycle tương ứng.
+Not every class needs `start()` and `close()`. Pure calculation classes owning no resources or callbacks usually need only constructors and business methods. Only components that **genuinely have a lifecycle** should carry lifecycle APIs.
 
-### 7.1. Nếu một service cần `start()`
+### 7.1. If a service needs `start()`
 
-Có thể thiết kế một vòng đời có kiểm soát:
+You can design a controlled lifecycle:
 
 ```java
-// Pseudocode minh họa, không phải file độc lập.
+// Illustrative pseudocode, not a standalone file.
 final class MessagePoller implements AutoCloseable {
     private State state = State.NEW;
 
@@ -564,87 +564,87 @@ final class MessagePoller implements AutoCloseable {
     }
 
     void start() {
-        // Chỉ NEW -> STARTING -> READY khi mở listener thành công.
-        // Rollback registration nếu bước mở thất bại.
+        // Only NEW -> STARTING -> READY when listener opens successfully.
+        // Roll back registration if the open step fails.
     }
 
     @Override
     public void close() {
-        // Ngừng nhận việc -> drain -> đóng tài nguyên do lớp sở hữu.
+        // Stop accepting work -> drain -> close resources owned by the class.
     }
 }
 ```
 
-`State`, `Client` và `Handler` được lược bỏ vì đoạn này chỉ giới thiệu cấu trúc. Khi triển khai thật, phải quy định **có cho gọi `start` hai lần không**, **close khi chưa start làm gì**, **close khi đang start làm gì**, và **lỗi cleanup được báo thế nào**.
+`State`, `Client`, and `Handler` are omitted because this snippet only shows structure. In a real implementation, specify **whether calling `start` twice is allowed**, **what `close` before `start` does**, **what `close` during `start` does**, and **how cleanup errors are reported**.
 
-Việc có method `start()` **không tự tạo thread safety**. Một state machine đúng cần đồng bộ hóa hoặc cơ chế phối hợp phù hợp khi nhiều thread có thể đồng thời gọi start/stop.
+Having a `start()` method **does not create thread safety by itself**. A sound state machine requires synchronization or coordination when multiple threads can call start/stop concurrently.
 
-### 7.2. Không công bố READY quá sớm
+### 7.2. Do not publish READY too early
 
-Việc mọi constructor trả về **chưa chứng minh** database, listener, queue hay HTTP client đã sẵn sàng. Nếu bootstrap yêu cầu các dependency hoạt động, root có thể thực hiện readiness checks sau khi lắp graph, rồi mới cho nhận traffic.
+Every constructor returning **does not prove** databases, listeners, queues, or HTTP clients are ready. If bootstrap requires live dependencies, the root can perform readiness checks after assembling the graph before accepting traffic.
 
-Nếu `start()` kích hoạt callback ngay lập tức, receiver cần đã hoàn chỉnh; nếu callback xử lý yêu cầu thật, cần đảm bảo những dependency khác của graph cũng sẵn sàng. **Ready là một điều kiện vận hành được xác định**, không chỉ một nhãn gắn sau `new`.
+If `start()` triggers callbacks immediately, receivers must already be complete; if callbacks handle live requests, the graph's other dependencies must be ready too. **Ready is a defined operational condition**, not just a label attached after `new`.
 
-## 8. Tác dụng phụ trong constructor và khởi động thất bại giữa chừng
+## 8. Side effects in constructors and mid-startup failures
 
-Xét một lớp tự mở kết nối rồi đăng ký listener:
+Consider a class that opens a connection and subscribes a listener itself:
 
 ```java
-// Anti-pattern minh họa; các lớp không phải API Java thực.
+// Illustrative anti-pattern; classes are not real Java APIs.
 final class UnsafePaymentWatcher {
     UnsafePaymentWatcher(Config config, EventBus bus) {
         Connection connection = connect(config);
         bus.subscribe(this);
-        // Nếu subscribe ném exception, ai đóng connection?
+        // If subscribe throws an exception, who closes connection?
     }
 }
 ```
 
-Nếu constructor ném lỗi sau khi mở connection, **caller không nhận được instance** để đóng. Constructor/factory phải tự cleanup phần tài nguyên đã tạo, hoặc tốt hơn chuyển việc tạo và đăng ký về một composition root/lifecycle manager có khả năng rollback rõ ràng.
+If the constructor throws after opening `connection`, **the caller never receives an instance** to close. Either the constructor/factory must clean up allocated resources itself, or better yet, move creation and subscription to a composition root/lifecycle manager capable of explicit rollback.
 
-### 8.1. Khởi động có rollback tại composition root
+### 8.1. Startup with rollback at the composition root
 
 ```java
-// Mã minh họa có cấu trúc Java thuần;
-// các type ManagedClient, EventBus, Handler, Registration là giả định.
+// Plain Java structural code;
+// ManagedClient, EventBus, Handler, and Registration are hypothetical types.
 try (ManagedClient client = createClient(config)) {
-    Handler handler = new Handler(client);  // Chỉ gán dependency.
+    Handler handler = new Handler(client);  // Only assigns dependency.
 
     try (Registration listener = bus.subscribe(handler)) {
-        // Chỉ phục vụ khi cả client và registration hợp lệ.
+        // Serve only when both client and registration are valid.
         runApplication(handler);
-    } // Đóng listener trước khi đóng client.
-} // Đóng client ngay cả khi subscribe/runApplication lỗi.
+    } // Close listener before closing client.
+} // Close client even if subscribe/runApplication fails.
 ```
 
-Nếu `subscribe` ném exception, `ManagedClient` vẫn được đóng nhờ `try-with-resources`. Nếu `subscribe` tự đăng ký một phần trước khi ném lỗi, **chính API subscribe phải có chính sách rollback**, vì caller chưa có registration token để đóng. Ở ví dụ mục 5, `DemoEventBus` chủ động xóa listener khi callback ném exception.
+If `subscribe` throws, `ManagedClient` is still closed via `try-with-resources`. If `subscribe` partially registers before throwing, **the `subscribe` API itself must have a rollback policy**, because the caller does not yet hold a registration token to close. In Section 5, `DemoEventBus` explicitly removed the listener when the callback threw.
 
-**Lưu ý:** `try-with-resources` chỉ áp dụng trực tiếp cho kiểu `AutoCloseable`/`Closeable`; nó không tự đóng mọi resource tùy ý. Cũng không bảo đảm các callback bất đồng bộ đã hoàn tất. Hệ thống đồng thời phải **stop/drain** trước khi đóng client mà callback vẫn đang sử dụng.
+**Note:** `try-with-resources` applies directly only to `AutoCloseable`/`Closeable` types; it does not automatically close arbitrary resources. Nor does it ensure async callbacks have finished. Concurrent systems must **stop/drain** before closing a client that callbacks are still using.
 
-### 8.2. Vì sao constructor có side effect làm khó rollback?
+### 8.2. Why do side effects in constructors make rollback hard?
 
-| Tình huống | Khi side effect nằm trong constructor | Khi quản lý tại bootstrap/lifecycle |
+| Scenario | When side effect is inside constructor | When managed at bootstrap/lifecycle |
 | --- | --- | --- |
-| Mở resource A thành công, tạo B thất bại | Caller có thể chưa nhận instance sở hữu A. | Root lưu quyền sở hữu A, có thể đóng A khi B lỗi. |
-| Đăng ký event listener | Khó biết ai giữ token, có thể bị callback ngay. | Root đăng ký sau khi receiver hoàn chỉnh và giữ token. |
-| Bắt đầu thread | Thread có thể sử dụng trường chưa gán; khó dừng nếu constructor lỗi. | Root khởi động sau khi wiring hoàn thành và định nghĩa stop/join. |
-| Khởi tạo trong unit test | Tạo object có thể chạm mạng, gửi event, làm test chậm. | Test tạo object thuần, inject fake; chủ động quyết định start hay không. |
-| Shutdown | Không rõ ai phải hủy listener/resource. | Owner rõ ràng đóng theo thứ tự hợp đồng. |
+| Opening resource A succeeds; creating B fails | Caller may never receive an instance owning A. | Root holds ownership of A and can close A if B fails. |
+| Registering an event listener | Unclear who holds the token; callbacks may fire immediately. | Root subscribes after receiver is complete and retains the token. |
+| Starting a thread | Thread may read unassigned fields; hard to stop if constructor fails. | Root starts after wiring finishes and defines stop/join. |
+| Instantiating in unit tests | Constructing the object may hit network or emit events, slowing tests. | Tests create pure objects, inject fakes, and control whether to start. |
+| Shutdown | Unclear who must cancel listeners/resources. | Explicit owner closes in contract order. |
 
-Mấu chốt là **ownership gắn với quá trình tạo và đăng ký**, không được ẩn bên trong một constructor của service chỉ nên dùng dependency.
+The key is that **ownership is tied to creation and registration**, never hidden inside a service constructor that ought to merely accept dependencies.
 
-## 9. Các kiểu rò `this` phức tạp hơn trong hệ thống thực
+## 9. Subtler `this`-escape patterns in real systems
 
-### 9.1. Đăng ký với global registry hoặc event dispatcher
+### 9.1. Registering with a global registry or event dispatcher
 
-Một registry/static collection có thể giữ listener sống lâu hơn request hoặc component. Nếu listener giữ reference đến user/session context, lỗi còn có thể khiến dữ liệu của request trước còn tồn tại sau khi request kết thúc.
+A registry/static collection can keep a listener alive longer than the request or component. If the listener retains references to user/session context, the leak can also retain prior request data after the request ends.
 
-Cần định nghĩa **scope của subscription**: application, request, session hay task. Khi scope kết thúc, owner phải unsubscribe; có thể cần dừng những callback đang chạy trước khi giải phóng dependency.
+Define the **subscription scope**: application, request, session, or task. When the scope ends, the owner must unsubscribe; in-flight callbacks may need to finish before releasing dependencies.
 
-### 9.2. `Thread.start()` và executor trong constructor
+### 9.2. `Thread.start()` and executors in constructors
 
 ```java
-// Anti-pattern: worker có thể gọi run() khi constructor chưa xong.
+// Anti-pattern: worker may invoke run() before the constructor finishes.
 final class UnsafeWorker implements Runnable {
     private final String workerId;
 
@@ -655,92 +655,92 @@ final class UnsafeWorker implements Runnable {
 
     @Override
     public void run() {
-        // workerId chưa chắc đã được gán khi chạy tới đây.
+        // workerId is not guaranteed to be assigned yet here.
     }
 }
 ```
 
-`loadWorkerId()` là hàm minh họa. Thread có thể bắt đầu sau constructor trong nhiều lần chạy và khiến bug khó tái hiện, nhưng **không có bảo đảm** về thứ tự đó. Hơn nữa, thread được tạo ngầm không có owner rõ để shutdown, join hay xử lý exception.
+`loadWorkerId()` is an illustrative helper. The thread might happen to start after the constructor on many runs, making the bug hard to reproduce, yet **there is no guarantee** of that ordering. Moreover, an implicitly spawned thread has no clear owner to shut down, join, or handle exceptions.
 
-Hướng sửa là tạo worker hoàn chỉnh rồi để composition root/executor có quản lý lifecycle chủ động chạy nó. Nếu task cần state theo request, hãy truyền dữ liệu cần thiết và snapshot có kiểm soát; không capture nguyên `RequestContext` của request sắp kết thúc.
+The fix is constructing the worker completely and letting a lifecycle-managed composition root/executor run it explicitly. If the task needs per-request state, pass the necessary data as a controlled snapshot rather than capturing an entire expiring `RequestContext`.
 
-### 9.3. Đăng ký callback trong superclass constructor
+### 9.3. Registering callbacks in a superclass constructor
 
-Nếu lớp cha đăng ký `this` trước khi constructor lớp con chạy, callback có thể gọi override của lớp con lúc trạng thái lớp con còn mặc định. Cách tránh là **không công bố `this` trong constructor lớp cha** và tránh virtual method dispatch trong quá trình khởi tạo.
+If a superclass registers `this` before the subclass constructor executes, callbacks can invoke subclass overrides while subclass state still holds default values. Avoid this by **never publishing `this` in superclass constructors** and avoiding virtual method dispatch during construction.
 
-### 9.4. Đưa `this` qua factory/collaborator không rõ semantics
+### 9.4. Passing `this` to a factory/collaborator with unclear semantics
 
-Một constructor có thể gọi `factory.attach(this)`. Dù factory tên là “factory”, nếu nó lưu object vào cache toàn cục hoặc đăng ký callback, tham chiếu đã thoát. **Tên interface không chứng minh API là an toàn**; cần đọc contract về việc collaborator có giữ hay sử dụng tham chiếu ngay không.
+A constructor might call `factory.attach(this)`. Even though it is named "factory," if it caches the object globally or registers a callback, the reference has escaped. **An interface name does not prove an API is safe**; inspect the contract for whether the collaborator retains or immediately invokes the reference.
 
-### 9.5. Cẩn thận với lifecycle hook của DI container
+### 9.5. Beware DI container lifecycle hooks
 
-DI container có thể cung cấp post-construction callback, bean lifecycle hook hoặc cơ chế publish event. Chúng hỗ trợ chuyển side effect khỏi constructor, nhưng vẫn cần kiểm tra **thời điểm hook chạy so với toàn graph, thứ tự start, scope, callback đồng thời và destroy hook**.
+A DI container may provide post-construction callbacks, bean lifecycle hooks, or event-publishing mechanisms. These help move side effects out of constructors, yet you still must verify **when hooks execute relative to the entire graph, start ordering, scopes, concurrent callbacks, and destroy hooks**.
 
-Nếu một hook bắt đầu nhận request trước khi các dependency cần thiết sẵn sàng, vẫn có lỗi vòng đời dù đã bỏ `this` khỏi constructor. Container không tự bảo đảm việc tắt có drain đúng, hay một resource do ứng dụng tự tạo sẽ được đóng nếu không khai báo ownership.
+If a hook starts accepting requests before required dependencies are ready, a lifecycle bug persists even after removing `this` from constructors. The container does not automatically ensure shutdown drains properly, nor close application-created resources unless ownership is declared.
 
-## 10. Khi nào có thể có công việc đáng kể trong constructor?
+## 10. When can significant work happen in a constructor?
 
-Cần phân biệt **tính toán nội bộ** với **tác dụng phụ bên ngoài** và cân nhắc chi phí:
+Distinguish **internal computation** from **external side effects**, and weigh costs:
 
-- Tạo defensive copy của `List`, chuẩn hóa cấu hình thuần túy, dựng giá trị bất biến hoặc kiểm tra tham số thường hợp lý.
-- Khởi tạo bảng tra nội bộ lớn có thể tốn CPU/bộ nhớ nhưng chưa chắc có side effect ngoài; hãy đo chi phí khởi động và cân nhắc factory/lazy nếu cần.
-- Constructor của một adapter resource có thể mở kết nối nếu đó là contract công khai, nhưng phải có cách dọn tài nguyên khi constructor thất bại và chủ sở hữu rõ ràng.
-- Một cache in-memory nội bộ có thể được tạo trong constructor; điều quan trọng là nó không công bố `this`, không chạy thread ngầm và có chính sách size/scope phù hợp.
-- Nếu thao tác phụ thuộc thời gian, mạng, filesystem, scheduler hoặc hệ thống bên ngoài, cân nhắc **tách thành bước start/open** để caller kiểm soát lỗi và ownership.
+- Making defensive copies of `List`s, normalizing pure configuration, building immutable values, or validating parameters is generally appropriate.
+- Building a large internal lookup table may consume CPU/memory without external side effects; measure startup cost and consider a factory/lazy loading if needed.
+- A resource adapter's constructor may open a connection if that is its public contract, provided it cleans up on constructor failure and has a clear owner.
+- An internal in-memory cache can be allocated in a constructor, provided it never publishes `this`, starts no background threads, and has clear size/scope bounds.
+- Whenever an operation depends on time, network, filesystem, schedulers, or external systems, consider **separating it into a start/open step** so callers control failures and ownership.
 
-Một nguyên tắc thực tế: **constructor nên làm rõ trạng thái tối thiểu để đối tượng hợp lệ; các hành động có thể kích hoạt bên ngoài nên có entry point và lifecycle có tên rõ ràng**.
+A practical rule: **a constructor should establish the minimal state for an object to be valid; actions that trigger external work should have explicitly named entry points and lifecycles**.
 
-## 11. Checklist rà soát lỗi thiết kế
+## 11. Design-error review checklist
 
-| Câu hỏi khi review | Cách kiểm tra |
+| Review question | How to check |
 | --- | --- |
-| Constructor có gọi API mạng, file, queue hoặc database không? | Tách việc mở tài nguyên về factory/root khi phù hợp; xác định rollback khi lỗi giữa chừng. |
-| Có `register(this)`, `bind(this)`, `addListener(this)` không? | Kiểm tra callback có thể chạy ngay; chuyển đăng ký sau constructor và giữ token. |
-| Có lambda/method reference capture instance trong constructor? | Kiểm tra executor có thể chạy ngay và callback có thể quan sát field chưa gán. |
-| Constructor lớp cha có gọi method overridable? | Tránh virtual dispatch trước khi subclass hoàn tất khởi tạo. |
-| Nếu constructor lỗi giữa chừng, tài nguyên nào đã được tạo? | Viết startup failure test, kiểm tra rollback/close. |
-| Ai sở hữu subscription, thread, timer và client? | Bảo đảm có chủ sở hữu cụ thể, scope đúng và cleanup trong `close`/lifecycle. |
-| Có cho xử lý request trước trạng thái READY không? | Định nghĩa readiness sau khi wiring/start thành công. |
-| `close` có thể chạy đồng thời với callback đang xử lý không? | Thiết kế stop/drain, đồng bộ và timeout theo yêu cầu. |
-| Test có phát hiện callback sớm và đăng ký còn sót không? | Dùng fake gọi callback **ngay lúc subscribe**, ghi sự kiện và đếm listener. |
-| Có dùng `final` để ngầm kết luận đã an toàn đa luồng? | Kiểm tra object có thoát trong constructor không và cách công bố an toàn. |
+| Does the constructor call network, file, queue, or database APIs? | Move resource opening to factory/root where fitting; define mid-failure rollback. |
+| Are there calls like `register(this)`, `bind(this)`, or `addListener(this)`? | Check if callbacks can fire immediately; move registration after construction and retain the token. |
+| Does a lambda/method reference capture the instance in the constructor? | Check whether the executor can run immediately and see unassigned fields. |
+| Does a superclass constructor call an overridable method? | Avoid virtual dispatch before subclass initialization completes. |
+| If the constructor fails mid-way, which resources were already created? | Write a startup-failure test verifying rollback/close. |
+| Who owns subscriptions, threads, timers, and clients? | Ensure a specific owner, proper scope, and cleanup in `close`/lifecycle. |
+| Can requests be processed before READY state? | Define readiness after wiring/start succeeds. |
+| Can `close` run concurrently with active callbacks? | Design stop/drain, synchronization, and timeouts as required. |
+| Do tests catch early callbacks and leftover registrations? | Use a fake that fires callbacks **immediately inside subscribe**, logs events, and counts listeners. |
+| Are you assuming `final` alone guarantees thread safety? | Check whether the object escapes during construction and how it is safely published. |
 
-## 12. Bài tập thực hành: refactor một worker nhận sự kiện
+## 12. Practice exercise: refactor an event-consuming worker
 
-**Bối cảnh:** một ứng dụng đặt hàng có `ShipmentListener`, `ShipmentService` và `MessageConsumer`. Constructor hiện tại tự tạo client, đăng ký callback và khởi động worker:
+**Context:** an ordering app has `ShipmentListener`, `ShipmentService`, and `MessageConsumer`. The current constructor creates the client, registers the callback, and starts the worker itself:
 
 ```java
-// Pseudocode anti-pattern: những lớp phụ thuộc chưa được định nghĩa.
+// Anti-pattern pseudocode: dependent classes are undefined.
 final class UnsafeShipmentListener {
     private final ShipmentService service;
     private final MessageConsumer consumer;
 
     UnsafeShipmentListener(Config config) {
         consumer = new MessageConsumer(config);
-        consumer.onMessage(msg -> handle(msg)); // Lambda capture this.
+        consumer.onMessage(msg -> handle(msg)); // Lambda captures this.
         consumer.start();
-        service = new ShipmentService();       // Gán sau khi start!
+        service = new ShipmentService();       // Assigned after start!
     }
 
     void handle(Message message) {
-        service.process(message); // Có thể chưa được gán.
+        service.process(message); // May still be unassigned.
     }
 }
 ```
 
-Hãy hoàn thành:
+Complete the following:
 
-1. **Nhận diện side effect:** nêu những thao tác trong constructor có thể gây I/O hoặc chuyển quyền điều khiển ra bên ngoài.
-2. **Phân tích `this escape`:** lambda nào capture instance, callback có thể đến khi `service` ở trạng thái nào, và vì sao không cần nhiều thread vẫn có thể lỗi nếu `onMessage` gọi callback đồng bộ?
-3. **Thiết kế dependency tường minh:** viết `ShipmentListener(ShipmentService service)` hoặc một handler thuần chỉ nhận service; không tự tạo consumer hoặc client trong nghiệp vụ.
-4. **Viết composition root:** tạo `ShipmentService` và các adapter cần thiết, rồi tạo listener; sau đó đăng ký callback và gọi `start()` của consumer khi graph sẵn sàng.
-5. **Thiết kế ownership:** ai giữ registration token, ai đóng `MessageConsumer`, ai dừng worker khi ứng dụng shutdown?
-6. **Xử lý lỗi startup:** nếu consumer khởi động lỗi sau khi client đã mở, hãy nêu thứ tự rollback, giữ lỗi gốc và cleanup những resource đã tạo.
-7. **Viết fake test đồng bộ:** ngay khi đăng ký, consumer giả gửi một message thử; kiểm tra handler đã có service hợp lệ và không ném lỗi do field chưa gán.
-8. **Kiểm thử đóng:** sau khi hủy registration/stop, consumer không gọi handler mới; nếu callback đã bắt đầu xử lý, cần thêm bảo đảm nào để shutdown không đóng dependency quá sớm?
-9. **Phân tích scope:** một handler dùng chung có nên giữ `RequestContext` của request đã tạo job không? Đề xuất payload dành riêng cho task và cách tạo task graph.
-10. **Chuyển sang DI container:** sẽ xác minh lifecycle hook, thứ tự READY và quyền sở hữu consumer như thế nào thay vì giả định framework làm đúng?
+1. **Identify side effects:** list operations in the constructor that perform I/O or hand control outside.
+2. **Analyze `this` escape:** which lambda captures the instance, what state `service` can be in when a callback arrives, and why a single thread can still fail if `onMessage` dispatches synchronously?
+3. **Design explicit dependencies:** write `ShipmentListener(ShipmentService service)` or a pure handler receiving only the service; do not create consumers or clients inside business logic.
+4. **Write the composition root:** instantiate `ShipmentService` and needed adapters, then create the listener; register the callback and call `consumer.start()` only once the graph is ready.
+5. **Design ownership:** who retains the registration token, who closes `MessageConsumer`, and who stops the worker on shutdown?
+6. **Handle startup failure:** if starting the consumer fails after opening the client, state the rollback order, preserve the original exception, and clean up created resources.
+7. **Write a synchronous fake test:** right on registration, the fake consumer delivers a test message; assert the handler already has a valid service and throws no unassigned-field error.
+8. **Test closing:** after cancelling registration/stopping, the consumer delivers no new messages to the handler; if a callback is already mid-execution, what extra guarantee is needed so shutdown does not close dependencies prematurely?
+9. **Analyze scope:** should a shared handler keep the `RequestContext` of the request that enqueued a job? Propose a task-specific payload and how to construct the task graph.
+10. **Moving to a DI container:** how would you verify lifecycle hooks, READY ordering, and consumer ownership rather than assuming the framework gets it right?
 
-**Gợi ý tự đối chiếu:** service và handler cần được khởi tạo hoàn chỉnh trước khi callback có thể thấy chúng; việc tạo client, đăng ký, start và close nên do composition root/lifecycle manager kiểm soát. Test giả gọi callback ngay khi subscribe sẽ phơi bày lỗi mà test chỉ gửi event sau constructor thường bỏ sót. Bảo vệ `this` trong constructor không thay thế test đồng thời, xử lý in-flight và shutdown đúng trong hệ thống thật.
+**Self-check hints:** the service and handler must finish initializing completely before callbacks can see them; client creation, registration, start, and close belong to the composition root/lifecycle manager. A fake test firing callbacks right inside subscribe exposes bugs missed by tests that only emit events after construction. Protecting `this` in constructors does not replace concurrency testing, in-flight draining, and proper shutdown in real systems.
 
-**Điểm cần nhớ:** Constructor injection làm dependency rõ ràng, nhưng **constructor có side effect hoặc để `this` thoát sớm vẫn có thể tạo object graph không an toàn**. Hãy giữ constructor tập trung vào invariant, công bố đối tượng sau khi hoàn chỉnh, đăng ký/start ở ranh giới lifecycle có owner và rollback, rồi kiểm thử thứ tự bằng Java thuần. Đây là nền tảng trước khi giao việc wiring và quản lý vòng đời cho DI container.
+**Key takeaway:** Constructor injection makes dependencies explicit, yet **a constructor with side effects or early `this` escape can still produce an unsafe object graph**. Keep constructors focused on invariants, publish objects only once complete, subscribe/start at lifecycle boundaries with clear owners and rollback, and verify ordering in plain Java. This is the foundation before delegating wiring and lifecycle management to a DI container.

@@ -1,52 +1,52 @@
-# Phân biệt dịch vụ cộng tác với dữ liệu đầu vào của một lần gọi
+# Distinguishing Collaborating Services From Per-Call Input Data
 
-Khi thiết kế một lớp trong Java, ta thường thấy cả `CustomerRepository`, `PaymentGateway`, `customerId` và `amount` xuất hiện trong chữ ký phương thức hoặc constructor. Chúng đều liên quan đến công việc của lớp, nhưng **không giữ cùng một vai trò**:
+When designing a class in Java, you often see `CustomerRepository`, `PaymentGateway`, `customerId`, and `amount` all appearing in method or constructor signatures. They all relate to the class's work, yet **they do not play the same role**:
 
-- **Dịch vụ cộng tác (collaborator)** cung cấp một năng lực hoặc hành vi mà đối tượng cần để thực hiện công việc: truy vấn dữ liệu, gửi thông báo, tính giá theo chính sách, lấy thời gian hiện tại...
-- **Dữ liệu đầu vào của một lần gọi (per-call input)** mô tả *công việc cụ thể lần này*: mã khách hàng cần tìm, số tiền cần thanh toán, địa chỉ giao hàng, thời điểm người dùng lựa chọn...
+- A **collaborating service (collaborator)** provides a capability or behavior the object needs to perform its work: querying data, sending notifications, calculating prices by policy, getting the current time...
+- **Per-call input data** describes *the specific work for this invocation*: the customer ID to look up, the amount to pay, the delivery address, the timestamp chosen by the user...
 
-Trong Dependency Injection (DI), ta thường **đưa cộng tác viên bắt buộc vào constructor** và **đưa dữ liệu của thao tác vào tham số phương thức**. Cách tách này cho phép một đối tượng dịch vụ dùng lại được cho nhiều yêu cầu, trong khi việc tạo và lắp ghép các cộng tác viên được chuyển về *composition root* theo tinh thần Inversion of Control (IoC).
+In Dependency Injection (DI), we typically **pass required collaborators into the constructor** and **pass operation data as method parameters**. This separation lets a single service object be reused across many requests, while creating and wiring collaborators is moved to the *composition root* in the spirit of Inversion of Control (IoC).
 
-> Quy tắc trên là điểm bắt đầu để thiết kế, không phải phép phân loại dựa vào kiểu Java: một `String` có thể là cấu hình sống cùng đối tượng, còn một đối tượng triển khai interface có thể được chọn riêng cho từng lần gọi. Phải xét **vai trò và vòng đời thực tế**.
+> The rule above is a design starting point, not a classification based on Java types: a `String` can be configuration living alongside the object, while an object implementing an interface may be chosen separately per call. You must examine the **actual role and lifecycle**.
 
-## 1. Hai vai trò trong một lời gọi
+## 1. Two Roles in One Call
 
-Giả sử hệ thống cần báo giá vận chuyển:
+Suppose the system needs to generate a shipping quote:
 
 ```text
-                        Lắp ghép khi khởi động
+                        Wired at startup
                   ┌─────────────────────────────┐
                   │ Composition root            │
                   │ new StandardRatePolicy()    │
                   │ new ShippingQuoteService(…) │
                   └──────────────┬──────────────┘
-                                 │ tiêm cộng tác viên
+                                 │ injects collaborator
                                  ▼
                       ┌──────────────────────┐
 QuoteRequest A ──────►│ ShippingQuoteService │──────► Quote A
 QuoteRequest B ──────►│                      │──────► Quote B
                       └──────────┬───────────┘
-                                 │ gọi hành vi
+                                 │ calls behavior
                                  ▼
                           RatePolicy
 ```
 
-`ShippingQuoteService` cần một `RatePolicy` để tính giá. Đây là quan hệ cộng tác: dịch vụ sử dụng hành vi do chính sách cung cấp, còn quyết định dùng triển khai nào nằm ở nơi lắp ghép. Ngược lại, vùng nhận hàng và khối lượng kiện hàng thay đổi theo từng yêu cầu; đó là dữ liệu của lời gọi `quote(...)`.
+`ShippingQuoteService` needs a `RatePolicy` to calculate rates. That is a collaboration relationship: the service uses behavior provided by the policy, while deciding which implementation to use lies at the wiring site. By contrast, delivery zone and package weight change with each request; those are data for the `quote(...)` call.
 
-| Câu hỏi | Dịch vụ cộng tác | Dữ liệu của lần gọi |
+| Question | Collaborating service | Per-call input data |
 |---|---|---|
-| Nó trả lời điều gì? | **Thực hiện bằng cách nào / nhờ năng lực nào?** | **Thực hiện cho trường hợp nào / với giá trị nào?** |
-| Ví dụ | `RatePolicy`, `OrderRepository`, `Clock` | `QuoteRequest`, `orderId`, `requestedAt` |
-| Thường do ai cung cấp? | Composition root, factory hoặc phạm vi (scope) quản lý đối tượng | Caller của thao tác, thường từ request hoặc use case phía trên |
-| Thường đặt ở đâu? | Trường `private final`, nhận qua constructor nếu cần trong suốt vòng đời đối tượng | Biến cục bộ và tham số của phương thức |
-| Thời gian tồn tại | Theo vòng đời của collaborator và đối tượng sử dụng nó | Trong một lần xử lý cụ thể |
-| Cách thay đổi ở kiểm thử | Truyền một fake/stub khác để kiểm soát hành vi | Truyền các giá trị đầu vào khác nhau để kiểm tra trường hợp |
+| What does it answer? | **How / using which capability should it be done?** | **For which case / with which values should it be done?** |
+| Examples | `RatePolicy`, `OrderRepository`, `Clock` | `QuoteRequest`, `orderId`, `requestedAt` |
+| Who usually provides it? | Composition root, factory, or an object-managing scope | Caller of the operation, usually from an upstream request or use case |
+| Where is it usually placed? | `private final` field, received via constructor if needed across the object's lifecycle | Local variables and method parameters |
+| Lifetime | Follows the lifecycle of the collaborator and the object using it | Within one specific invocation |
+| How it varies in tests | Pass a different fake/stub to control behavior | Pass different input values to test cases |
 
-Từ “phụ thuộc” có hai tầng nghĩa dễ gây nhầm: ở nghĩa rộng, hàm cũng phụ thuộc vào dữ liệu đầu vào để tính kết quả; nhưng khi nói về **dependency injection giữa các thành phần**, ta chủ yếu bàn về việc cung cấp các cộng tác viên hoặc tài nguyên cần thiết từ bên ngoài. Không vì một đối tượng là tham số mà mặc định phải đăng ký nó trong DI container.
+The word "dependency" has two easily confused meanings: broadly, a function also depends on its input data to compute a result; however, when discussing **dependency injection between components**, we mainly talk about supplying required collaborators or resources from outside. Just because an object is a parameter does not mean it should by default be registered in a DI container.
 
-## 2. Ví dụ Java thuần: tiêm hành vi, truyền dữ liệu
+## 2. Plain Java Example: Injecting Behavior, Passing Data
 
-Ví dụ sau chỉ dùng Java 17 trở lên. Lưu toàn bộ vào `ShippingQuoteDemo.java`:
+The following example uses Java 17 or later. Save everything in `ShippingQuoteDemo.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -54,7 +54,7 @@ import java.util.Objects;
 
 public final class ShippingQuoteDemo {
 
-    // Dữ liệu riêng cho từng yêu cầu báo giá.
+    // Data specific to each quote request.
     record QuoteRequest(String zone, int weightGrams) {
         QuoteRequest {
             Objects.requireNonNull(zone, "zone");
@@ -66,7 +66,7 @@ public final class ShippingQuoteDemo {
 
     record Quote(BigDecimal amount, String currency) {}
 
-    // Hợp đồng của cộng tác viên: cung cấp hành vi tính cước.
+    // Collaborator contract: provides rate calculation behavior.
     @FunctionalInterface
     interface RatePolicy {
         BigDecimal calculate(String zone, int weightGrams);
@@ -89,12 +89,12 @@ public final class ShippingQuoteDemo {
     static final class ShippingQuoteService {
         private final RatePolicy ratePolicy;
 
-        // Constructor injection: nhận cộng tác viên bắt buộc một lần.
+        // Constructor injection: receives required collaborator once.
         ShippingQuoteService(RatePolicy ratePolicy) {
             this.ratePolicy = Objects.requireNonNull(ratePolicy, "ratePolicy");
         }
 
-        // Dữ liệu thay đổi theo từng lời gọi.
+        // Data that changes per call.
         Quote quote(QuoteRequest request) {
             Objects.requireNonNull(request, "request");
             BigDecimal amount =
@@ -104,7 +104,7 @@ public final class ShippingQuoteDemo {
     }
 
     public static void main(String[] args) {
-        // Composition root tối giản: nơi tạo và lắp các đối tượng.
+        // Minimal composition root: creates and wires the objects.
         RatePolicy policy = new StandardRatePolicy();
         ShippingQuoteService service = new ShippingQuoteService(policy);
 
@@ -114,34 +114,34 @@ public final class ShippingQuoteDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ShippingQuoteDemo.java
 java ShippingQuoteDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Quote[amount=12500, currency=VND]
 Quote[amount=23750, currency=VND]
 ```
 
-Để đọc đúng ý nghĩa thiết kế, hãy lần theo ba ranh giới:
+To read the design intent accurately, trace the three boundaries:
 
-1. **`main` chọn cách triển khai chính sách.** Nó tạo `StandardRatePolicy` và truyền vào constructor. `ShippingQuoteService` chỉ biết hợp đồng `RatePolicy`, không cần biết cách tạo chính sách.
-2. **`quote(request)` nhận tình huống cần xử lý.** Hai lời gọi dùng *cùng một* `ShippingQuoteService`, nhưng có `QuoteRequest` khác nhau. Dịch vụ không giữ `zone` và `weightGrams` thành trạng thái của đối tượng.
-3. **`Quote` là dữ liệu kết quả.** Nó được tạo riêng cho từng lời gọi; kết quả không cần được inject trở lại dịch vụ.
+1. **`main` chooses the policy implementation.** It creates `StandardRatePolicy` and passes it to the constructor. `ShippingQuoteService` knows only the `RatePolicy` contract and does not need to know how the policy is created.
+2. **`quote(request)` receives the scenario to process.** Two calls use *the same* `ShippingQuoteService`, yet have different `QuoteRequest`s. The service does not store `zone` and `weightGrams` as object state.
+3. **`Quote` is output data.** It is created separately for each call; the result does not need to be injected back into the service.
 
-Ở ví dụ này, `StandardRatePolicy` không giữ trạng thái và có thể dùng chung. Điều đó phù hợp với implementation hiện tại, nhưng **“collaborator” không đồng nghĩa “singleton”**: repository, unit of work hay tài nguyên khác có thể cần scope ngắn hơn. Scope phải tuân theo an toàn truy cập và quyền sở hữu tài nguyên.
+In this example, `StandardRatePolicy` holds no state and can be shared. That suits the current implementation, yet **"collaborator" does not mean "singleton"**: a repository, unit of work, or other resource may require a shorter scope. Scope must follow access safety and resource ownership.
 
-## 3. Vì sao không đưa dữ liệu từng lời gọi vào constructor của dịch vụ dùng chung?
+## 3. Why Not Put Per-Call Data Into a Shared Service's Constructor?
 
-Một thiết kế kém phù hợp là bắt `ShippingQuoteService` giữ yêu cầu đang xử lý:
+A poorly suited design forces `ShippingQuoteService` to store the request currently being processed:
 
 ```java
-// Ví dụ cần tránh nếu service được dùng lại giữa nhiều request.
+// Pattern to avoid if the service is reused across multiple requests.
 final class ProblematicQuoteService {
     private final RatePolicy ratePolicy;
     private QuoteRequest currentRequest;
@@ -162,28 +162,28 @@ final class ProblematicQuoteService {
 }
 ```
 
-Trong một service được chia sẻ, hai luồng có thể ghi đè `currentRequest` của nhau. Ngay cả khi chương trình chạy tuần tự, trường này vẫn tạo ra trạng thái không cần thiết và làm khó việc suy luận một lời gọi có phụ thuộc lời gọi trước hay không.
+In a shared service, two threads can overwrite each other's `currentRequest`. Even when the program runs sequentially, this field introduces unnecessary state and makes it harder to reason about whether one call depends on the previous call.
 
-Một biến thể khác là tạo `ShippingQuoteService(policy, request)` cho **mỗi lần báo giá** rồi gọi `quote()`. Cách đó không tự động sai: có thể phù hợp cho *command object* được thiết kế cố ý chỉ sống một lần. Tuy nhiên, nếu mục tiêu là một **dịch vụ nghiệp vụ tái sử dụng**, việc truyền `request` vào `quote(request)` diễn đạt hợp đồng rõ hơn và không buộc tạo lại service.
+Another variant is creating `ShippingQuoteService(policy, request)` for **each quote** and then calling `quote()`. That is not automatically wrong: it can fit a *command object* intentionally designed to live only once. However, if the goal is a **reusable business service**, passing `request` to `quote(request)` expresses the contract more clearly and avoids recreating the service.
 
-Ở chiều ngược lại, tự tạo cộng tác viên bên trong mỗi lần xử lý cũng làm mất quyền kiểm soát từ bên ngoài:
+Conversely, creating the collaborator inside each invocation also removes external control:
 
 ```java
 Quote quote(QuoteRequest request) {
-    RatePolicy policy = new StandardRatePolicy(); // Cố định implementation.
+    RatePolicy policy = new StandardRatePolicy(); // Hardcoded implementation.
     return new Quote(
         policy.calculate(request.zone(), request.weightGrams()), "VND"
     );
 }
 ```
 
-Đoạn mã này vẫn cho kết quả đúng với yêu cầu đơn giản, nhưng khi đổi cách tính phí hoặc cần stub trong kiểm thử, ta phải sửa hoặc đi vòng qua mã sản xuất. Nếu `RatePolicy` là một phụ thuộc bắt buộc và ổn định của dịch vụ, constructor injection là lựa chọn dễ hiểu hơn.
+This snippet still produces the right result for a simple requirement, but when the pricing formula changes or a stub is needed in tests, you have to modify or bypass production code. If `RatePolicy` is a required, stable dependency of the service, constructor injection is the clearer choice.
 
-## 4. Kiểm thử hai khía cạnh độc lập, không cần DI container
+## 4. Testing Both Aspects Independently Without a DI Container
 
-Vì `ShippingQuoteService` nhận `RatePolicy` qua constructor, có thể thay implementation bằng stub để kiểm tra *đường truyền dữ liệu*, không phụ thuộc công thức giá thật.
+Because `ShippingQuoteService` receives `RatePolicy` via its constructor, the implementation can be replaced with a stub to verify *data flow*, independently of the real pricing formula.
 
-Lưu đoạn sau vào `ShippingQuoteServiceCheck.java` cùng thư mục với file ví dụ:
+Save the following in `ShippingQuoteServiceCheck.java` in the same directory as the example file:
 
 ```java
 import java.math.BigDecimal;
@@ -218,76 +218,76 @@ javac ShippingQuoteDemo.java ShippingQuoteServiceCheck.java
 java ShippingQuoteServiceCheck
 ```
 
-Kiểm thử này xác nhận hai điều riêng biệt:
+This check verifies two distinct things:
 
-- Stub được **inject** làm cộng tác viên và quyết định giá trả về; service không âm thầm tạo một `StandardRatePolicy` khác.
-- `zone` và `weightGrams` từ **lời gọi hiện tại** được chuyển đúng tới cộng tác viên, không bị cố định trong constructor hoặc lấy từ trạng thái của lời gọi trước.
+- The stub is **injected** as a collaborator and determines the returned rate; the service does not silently instantiate a separate `StandardRatePolicy`.
+- `zone` and `weightGrams` from the **current call** are forwarded properly to the collaborator, rather than being hardcoded in the constructor or taken from a prior call's state.
 
-Để kiểm tra thuật toán tính cước thật, hãy kiểm thử riêng `StandardRatePolicy` với các vùng và khối lượng biên. Khi tách hành vi khỏi dữ liệu theo cách này, mỗi kiểm thử có một đối tượng trách nhiệm rõ ràng.
+To test the actual shipping rate algorithm, test `StandardRatePolicy` separately with boundary zones and weights. When separating behavior from data this way, each test has a clear subject of responsibility.
 
-## 5. Các trường hợp dễ phân loại nhầm
+## 5. Cases Commonly Misclassified
 
-| Thành phần | Cách hiểu theo vai trò | Cách truyền thường phù hợp |
+| Component | Role-based interpretation | Typically suitable way to pass |
 |---|---|---|
-| `CustomerRepository` truy vấn khách hàng | Cộng tác viên cung cấp hành vi truy vấn | Constructor của service dùng repository |
-| `customerId` của khách đang xem | Dữ liệu xác định đối tượng thao tác lần này | `findCustomer(customerId)` |
-| `Clock` để xác định thời điểm “bây giờ” | Cộng tác viên cung cấp nguồn thời gian, thay được khi kiểm thử | Constructor nếu service cần nguồn thời gian |
-| `Instant requestedAt` do client gửi | Dữ liệu thời điểm thuộc yêu cầu cụ thể | Tham số phương thức hoặc DTO |
-| `EmailSender` | Cộng tác viên thực hiện gửi | Constructor, hoặc cơ chế cung cấp theo scope |
-| `emailAddress`, `messageBody` | Dữ liệu của lần gửi | `send(address, body)` |
-| `Locale` chọn theo HTTP request | Dữ liệu ngữ cảnh của lần gọi | DTO/tham số của request |
-| `Locale` cố định cho một service cấu hình riêng | Giá trị cấu hình của đối tượng | Constructor là hợp lý, dù không phải service hành vi |
-| `Connection` hoặc một unit of work | Cộng tác viên/tài nguyên có vòng đời giới hạn | Cấp theo scope hoặc factory, đóng đúng chủ sở hữu |
-| `Comparator` được người gọi chọn riêng cho thao tác | Hành vi được cung cấp *theo lần gọi* | Có thể truyền trực tiếp vào phương thức |
+| `CustomerRepository` querying customers | Collaborator providing query behavior | Constructor of the service using the repository |
+| `customerId` of the customer being viewed | Data identifying the target of this operation | `findCustomer(customerId)` |
+| `Clock` determining "now" | Collaborator providing a time source, swappable in tests | Constructor if the service needs a time source |
+| `Instant requestedAt` sent by client | Timestamp data belonging to a specific request | Method parameter or DTO |
+| `EmailSender` | Collaborator performing delivery | Constructor, or a scoped provisioning mechanism |
+| `emailAddress`, `messageBody` | Data for a single send operation | `send(address, body)` |
+| `Locale` selected per HTTP request | Contextual data of the call | Request DTO/parameter |
+| `Locale` fixed for a specially configured service | Configuration value of the object | Constructor is reasonable, even though it is not a behavioral service |
+| `Connection` or a unit of work | Collaborator/resource with bounded lifetime | Provided by scope or factory, closed by the proper owner |
+| `Comparator` chosen by caller for a specific operation | Behavior supplied *per call* | Can be passed directly to the method |
 
-**Không dựa vào dấu hiệu bề ngoài** như “interface là service, record là dữ liệu”, “đối tượng thì inject, primitive thì truyền tham số”, hoặc “thứ có thể mock luôn phải đưa vào constructor”. Một `Predicate` là hành vi nhưng có thể là chiến lược riêng cho từng truy vấn; một cấu hình bất biến là dữ liệu nhưng có thể phải truyền khi tạo đối tượng.
+**Do not rely on superficial cues** such as "interfaces are services, records are data", "objects are injected, primitives are parameters", or "anything mockable must always go into the constructor". A `Predicate` is behavior, yet it can be a per-query strategy; an immutable configuration is data, yet it may need to be passed at object creation.
 
-Một câu hỏi hữu ích là: **Ai có quyền lựa chọn giá trị hoặc implementation này, và lựa chọn ấy có được kỳ vọng thay đổi giữa hai lời gọi liên tiếp của cùng service không?**
+A helpful question is: **Who has the authority to choose this value or implementation, and is that choice expected to change between two consecutive calls on the same service?**
 
-- Nếu composition root chọn implementation để service dựa vào lâu dài, constructor injection thường diễn đạt đúng ý định.
-- Nếu caller chọn thông tin cụ thể của thao tác hiện tại, hãy truyền thông tin đó theo lời gọi.
-- Nếu caller thực sự chọn một **chiến lược hành vi** cho từng lời gọi, method injection (truyền collaborator như tham số phương thức) cũng có thể đúng. Không cần ép mọi collaborator vào constructor.
-- Nếu một tài nguyên chỉ hợp lệ trong request hoặc transaction, cần bảo đảm vòng đời của service sử dụng không vượt quá vòng đời tài nguyên, hoặc dùng provider/factory lấy tài nguyên ở đúng thời điểm.
+- If the composition root chooses an implementation for the service to rely on long-term, constructor injection usually expresses that intent well.
+- If the caller chooses information specific to the current operation, pass that information with the call.
+- If the caller genuinely chooses a **behavioral strategy** per call, method injection (passing a collaborator as a method parameter) can also be right. There is no need to force every collaborator into the constructor.
+- If a resource is only valid within a request or transaction, ensure the consuming service's lifetime does not exceed the resource's lifetime, or use a provider/factory to obtain the resource at the right moment.
 
-## 6. Liên hệ với IoC, composition root và scope
+## 6. Relation to IoC, Composition Root, and Scope
 
-**Inversion of Control** ở đây nằm ở việc `ShippingQuoteService` không quyết định cách khởi tạo `RatePolicy`. Trong ứng dụng nhỏ, `main` đóng vai trò composition root; trong ứng dụng lớn, composition root có thể dùng DI container để lắp *object graph*. Việc dùng container không thay đổi sự khác biệt giữa cộng tác viên và dữ liệu của mỗi request.
+**Inversion of Control** here lies in the fact that `ShippingQuoteService` does not decide how to instantiate `RatePolicy`. In a small app, `main` acts as the composition root; in a larger app, the composition root may use a DI container to assemble the *object graph*. Using a container does not change the distinction between collaborators and per-request data.
 
-Có thể hình dung hai luồng thông tin:
+You can picture two information flows:
 
 ```text
-Luồng lắp ghép (thường ít thay đổi)
+Wiring flow (usually changes infrequently)
   composition root ──► RatePolicy ──► ShippingQuoteService
 
-Luồng thực thi (lặp lại theo từng request)
+Execution flow (repeats per request)
   caller ──► QuoteRequest ──► ShippingQuoteService.quote(…) ──► Quote
 ```
 
-Nếu mỗi HTTP request cung cấp một `QuoteRequest` mới, **không cần đăng ký từng `QuoteRequest` như bean singleton**. Bản thân request có thể là dữ liệu bất biến và đi qua các lời gọi liên quan. Trường hợp bắt buộc dùng request-scoped component là một quyết định riêng về cơ sở hạ tầng và vòng đời; nó không biến mọi trường dữ liệu của request thành service.
+If each HTTP request provides a new `QuoteRequest`, **there is no need to register `QuoteRequest` as a singleton bean**. The request itself can be immutable data flowing through the relevant calls. Needing a request-scoped component is a separate infrastructure and lifecycle decision; it does not turn every request data field into a service.
 
-Đặc biệt, hãy tránh inject một đối tượng có vòng đời ngắn vào service có vòng đời dài rồi giữ trực tiếp để dùng sau khi scope kết thúc. Ví dụ, một connection gắn với transaction có thể không còn hợp lệ ở lời gọi tiếp theo. Lúc đó cần thiết kế lại scope hoặc inject factory/provider để lấy connection trong phạm vi thao tác, đồng thời đóng tài nguyên theo đúng cơ chế sở hữu. Chi tiết scope khác nhau giữa Java thuần và từng container, nhưng nguyên tắc vòng đời này giữ nguyên.
+In particular, avoid injecting a short-lived object into a long-lived service and storing it directly for use after its scope ends. For instance, a transaction-bound connection may no longer be valid on the next call. In that case, redesign the scope or inject a factory/provider to obtain the connection within the operation's boundary, while closing the resource according to its ownership rules. Scope mechanics differ between plain Java and specific containers, yet this lifecycle principle stays the same.
 
-## 7. Cách tự ra quyết định khi thiết kế API
+## 7. How to Decide Yourself When Designing an API
 
-Khi một lớp cần một giá trị `X`, hãy trả lời lần lượt:
+When a class needs a value `X`, answer in order:
 
-1. **`X` cung cấp hành vi/tài nguyên hay mô tả yêu cầu cụ thể?** Nếu là ID, số lượng, nội dung request hoặc bộ lọc do caller chọn, bắt đầu bằng tham số của thao tác.
-2. **Ai chọn `X`?** Nếu thành phần lắp ghép chọn implementation, ưu tiên đưa từ bên ngoài; nếu người gọi chọn theo nghiệp vụ từng lần, giữ quyền chọn ở caller.
-3. **`X` có thay đổi giữa hai lời gọi của cùng đối tượng không?** Nếu có, lưu nó vào field của service dùng chung thường làm phức tạp trạng thái và đồng thời.
-4. **`X` sống được bao lâu và ai chịu trách nhiệm giải phóng?** Nếu là tài nguyên ngắn hạn, thiết kế scope/factory hoặc truyền tham số có kiểm soát; không mặc định singleton.
-5. **Kiểm thử cần thay cái gì?** Muốn thay hành vi truy vấn/tính toán/gửi, inject fake phù hợp. Muốn kiểm tra nhiều trường hợp nghiệp vụ, thay các giá trị input.
+1. **Does `X` provide behavior/a resource or describe a specific request?** If it is an ID, quantity, request payload, or caller-chosen filter, start with an operation parameter.
+2. **Who chooses `X`?** If the wiring component chooses the implementation, prefer supplying it from outside; if the caller chooses per business invocation, keep the choice with the caller.
+3. **Does `X` change between two calls on the same object?** If so, storing it in a field of a shared service usually complicates state and concurrency.
+4. **How long does `X` live and who is responsible for releasing it?** If it is a short-lived resource, design a scope/factory or controlled parameter passing; do not default to singleton.
+5. **What do tests need to vary?** To swap query/calculation/sending behavior, inject an appropriate fake. To test multiple business cases, vary input values.
 
-### Bài tập ngắn
+### Short Exercise
 
-Xét chữ ký:
+Consider the signature:
 
 ```java
 final class OrderService {
-    // TODO: thiết kế constructor và phương thức đặt hàng.
+    // TODO: design the constructor and order placement method.
 }
 ```
 
-Chức năng đặt hàng cần `InventoryGateway` để kiểm tra tồn kho, `Clock` để ghi thời điểm tạo, `customerId`, `sku` và `quantity` từ lần đặt hàng hiện tại. Một phương án hợp lý:
+Placing an order needs `InventoryGateway` to check stock, `Clock` to record creation time, plus `customerId`, `sku`, and `quantity` from the current order. One reasonable design:
 
 ```java
 final class OrderService {
@@ -300,18 +300,18 @@ final class OrderService {
     }
 
     OrderReceipt place(String customerId, String sku, int quantity) {
-        // Kiểm tra dữ liệu đầu vào và tồn kho, tạo đơn theo clock.instant().
-        // Trả về thông tin của đơn hàng vừa tạo.
+        // Validate input data and stock, create the order using clock.instant().
+        // Return the details of the newly created order.
         throw new UnsupportedOperationException("Exercise");
     }
 }
 ```
 
-`InventoryGateway` và `Clock` là cộng tác viên; `customerId`, `sku`, `quantity` là dữ liệu của lời gọi. Đoạn trên chỉ minh họa **chữ ký và vị trí của phụ thuộc**, chưa phải implementation xử lý đặt hàng. Với một yêu cầu chọn `InventoryGateway` theo từng marketplace, cũng có thể cân nhắc factory hoặc method injection thay vì mặc định dùng một gateway cố định.
+`InventoryGateway` and `Clock` are collaborators; `customerId`, `sku`, and `quantity` are per-call data. The snippet above illustrates only **the signature and placement of dependencies**, not the order-processing implementation. For a requirement that picks `InventoryGateway` per marketplace, you could also consider a factory or method injection instead of assuming one fixed gateway.
 
-## Ghi nhớ
+## Takeaways
 
-- **Collaborator** trả lời “cần năng lực nào để xử lý?”; **per-call input** trả lời “xử lý yêu cầu cụ thể nào?”.
-- Constructor injection phù hợp cho cộng tác viên bắt buộc được lựa chọn khi lắp ghép; tham số phương thức phù hợp cho dữ liệu thay đổi theo lời gọi.
-- Scope và vòng đời là quyết định độc lập: cộng tác viên không nhất thiết là singleton, còn input không nhất thiết là primitive hoặc DTO.
-- Có thể kiểm chứng thiết kế bằng Java thuần: thay collaborator bằng stub, thay input theo từng trường hợp, quan sát rằng service vẫn dùng lại và không giữ trạng thái request không cần thiết.
+- A **collaborator** answers "which capability is needed to process?"; **per-call input** answers "which specific request is being processed?".
+- Constructor injection fits required collaborators chosen at wiring time; method parameters fit data that varies per call.
+- Scope and lifecycle are independent decisions: a collaborator is not necessarily a singleton, and an input is not necessarily a primitive or DTO.
+- You can verify the design in plain Java: replace collaborators with stubs, vary inputs per test case, and observe that the service remains reusable without holding unnecessary request state.

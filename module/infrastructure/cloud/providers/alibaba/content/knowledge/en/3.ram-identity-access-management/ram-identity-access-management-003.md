@@ -1,55 +1,55 @@
-# Cấu trúc RAM policy: Action, Resource, Effect và Condition
+# RAM policy structure: Action, Resource, Effect, and Condition
 
-## 1. Policy dùng để quyết định điều gì?
+## 1. What are policies used to decide?
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học sẽ triển khai ứng dụng trên Alibaba Cloud với VPC, ECS, OSS, cơ sở dữ liệu, container, serverless và dịch vụ sự kiện. Một yêu cầu nền tảng xuyên suốt là mỗi con người hoặc ứng dụng chỉ được thực hiện các thao tác cần thiết. **Resource Access Management (RAM)** cung cấp cơ chế quản lý danh tính và quyền truy cập phục vụ yêu cầu này.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners will deploy applications on Alibaba Cloud with VPC, ECS, OSS, databases, containers, serverless, and event services. A foundational cross-cutting requirement is that each person or application should perform only the operations they need. **Resource Access Management (RAM)** provides identity and access management mechanisms to serve this requirement.
 
-Bài học nằm trong chương **Danh tính và phân quyền RAM**, tập trung vào **cấu trúc policy**: cách một câu lệnh cấp hoặc từ chối quyền mô tả *hành động nào*, *trên tài nguyên nào*, *với hiệu lực gì* và *trong điều kiện nào*.
+This lesson sits in the **RAM Identity and Access Management** chapter, focusing on **policy structure**: how a statement granting or denying permissions describes *what action*, *on which resource*, *with what effect*, and *under what conditions*.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Đọc và tự viết tài liệu JSON của một RAM policy với các trường **Version**, **Statement**, **Action**, **Resource**, **Effect** và **Condition**.
-- Phân biệt việc chính sách **cho phép** một hành động với việc chủ thể thực tế **có thể** thực hiện hành động đó.
-- Chọn đúng phạm vi action và resource, tránh cấp quyền rộng hoặc tưởng rằng đã giới hạn quyền khi thực tế chưa giới hạn.
-- Giải thích vì sao một yêu cầu được cho phép, bị từ chối tường minh hoặc bị từ chối do không có quyền phù hợp.
-- Sử dụng điều kiện phù hợp với ngữ cảnh yêu cầu và nhận ra giới hạn của các policy chỉ chứa điều kiện cho phép.
-- Kiểm tra policy bằng các tình huống mô phỏng trước khi gắn cho RAM user hoặc RAM role.
+- Read and write the JSON document of a RAM policy with the fields **Version**, **Statement**, **Action**, **Resource**, **Effect**, and **Condition**.
+- Distinguish between a policy **allowing** an action and a principal actually **being able** to perform that action.
+- Choose the right action and resource scope, avoiding over-broad permissions or believing permissions are restricted when they are not.
+- Explain why a request is allowed, explicitly denied, or denied due to lacking matching permissions.
+- Use conditions appropriate to the request context and recognize the limitations of policies containing only conditional allows.
+- Validate policies with simulated scenarios before attaching them to a RAM user or RAM role.
 
-**Phạm vi:** Bài tập trung vào chính sách quyền của RAM. Việc tạo RAM user, cấu hình role trust policy, liên kết danh tính doanh nghiệp, xử lý AccessKey và các chính sách ở tầng dịch vụ được nhắc đến khi cần để hiểu luồng kiểm soát. Cú pháp cụ thể của action, resource và condition phải được đối chiếu với tài liệu ủy quyền của **từng dịch vụ và API** tại thời điểm áp dụng.
+**Scope:** This lesson focuses on RAM permission policies. Creating RAM users, configuring role trust policies, enterprise identity federation, handling AccessKeys, and service-layer policies are mentioned as needed to understand the control flow. Exact syntax for actions, resources, and conditions must be verified against the authorization documentation of **each service and API** at the time of application.
 
-## 2. Đặt policy đúng vị trí trong mô hình quyền truy cập
+## 2. Placing policies correctly in the access model
 
-Một **RAM user** là danh tính do tổ chức quản lý trong tài khoản Alibaba Cloud. **RAM role** là vai trò mà chủ thể được phép có thể đảm nhận để sử dụng quyền được gắn với vai trò. Một **permission policy** mô tả những thao tác được cho phép hoặc bị từ chối; tài liệu policy không tự trở thành một danh tính và không tự tạo ra phiên truy cập.
+A **RAM user** is an identity managed by the organization within an Alibaba Cloud account. A **RAM role** is a role that authorized principals can assume to use the permissions attached to the role. A **permission policy** describes the operations that are allowed or denied; a policy document does not become an identity on its own and does not create an access session by itself.
 
-Ví dụ, một ứng dụng xử lý ảnh cần tải ảnh đầu vào từ OSS và ghi ảnh đã xử lý vào một prefix kết quả. Ứng dụng cần một danh tính/role thích hợp, policy được gắn đúng đối tượng, thông tin xác thực còn hợp lệ và các điều kiện truy cập khác của hệ thống đều được đáp ứng. Chỉ soạn một JSON hợp lệ chưa đủ để ứng dụng truy cập được tài nguyên.
+For example, an image-processing application needs to download input images from OSS and write processed images to an output prefix. The application needs an appropriate identity/role, the policy attached to the right target, still-valid credentials, and all other system access conditions satisfied. Writing valid JSON alone is not enough for the application to access resources.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng / ứng dụng"] --> B["Danh tính RAM hoặc phiên role"]
-    B --> C["Gửi yêu cầu tới API Alibaba Cloud"]
-    C --> D["Đối chiếu policy và các kiểm soát liên quan"]
-    D --> E{"Yêu cầu có được cấp quyền?"}
-    E -->|Có| F["Dịch vụ tiếp tục kiểm tra và xử lý"]
-    E -->|Không| G["Từ chối truy cập"]
-    F --> H["Thực hiện thao tác nếu các điều kiện dịch vụ thỏa mãn"]
+    A["User / application"] --> B["RAM identity or role session"]
+    B --> C["Send request to Alibaba Cloud API"]
+    C --> D["Evaluate policies and related controls"]
+    D --> E{"Is request authorized?"}
+    E -->|Yes| F["Service continues checks and processing"]
+    E -->|No| G["Access denied"]
+    F --> H["Execute operation if service conditions are met"]
 ~~~
 
-**Từ vựng quan trọng:**
+**Key vocabulary:**
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Principal / chủ thể | Danh tính hoặc phiên đang yêu cầu truy cập | RAM user, phiên đảm nhận RAM role |
-| Action / hành động | Thao tác API được yêu cầu | Đọc đối tượng OSS |
-| Resource / tài nguyên | Đối tượng được thao tác | Một object trong bucket OSS |
-| Request context / ngữ cảnh | Thuộc tính của yêu cầu để đối chiếu điều kiện | Địa chỉ IP nguồn |
-| Permission policy | Tập các phát biểu cấp/từ chối quyền | Quy tắc chỉ đọc một prefix OSS |
-| Policy attachment / gắn policy | Liên kết policy với đối tượng được hỗ trợ | Gắn custom policy cho RAM role |
+| Principal | The identity or session requesting access | RAM user, assumed RAM role session |
+| Action | The requested API operation | Reading an OSS object |
+| Resource | The target object operated upon | An object in an OSS bucket |
+| Request context | Attributes of the request evaluated against conditions | Source IP address |
+| Permission policy | A set of statements granting/denying permissions | Rule to read only one OSS prefix |
+| Policy attachment | Linking a policy to a supported target | Attaching a custom policy to a RAM role |
 
-Một policy do người quản trị tự định nghĩa thường được gọi là **custom policy**. Alibaba Cloud cũng có các **system policy** được nhà cung cấp quản lý. Bài này ưu tiên custom policy để thấy rõ tác động của từng trường. Khi đánh giá quyền thực tế, phải xét tất cả các chính sách và cơ chế kiểm soát áp dụng cho yêu cầu.
+A policy defined by an administrator is typically called a **custom policy**. Alibaba Cloud also has provider-managed **system policies**. This lesson prioritizes custom policies to show the impact of each field clearly. When evaluating effective permissions, all policies and control mechanisms applying to the request must be considered.
 
-## 3. Khung JSON của một RAM permission policy
+## 3. JSON skeleton of a RAM permission policy
 
-Ví dụ dưới đây cho phép đọc các object có tên khóa bắt đầu bằng **public/** trong bucket OSS **learning-materials**. Đây là ví dụ giảng dạy; bucket và các quyền truy cập phải tồn tại và phù hợp môi trường khi sử dụng thật.
+The example below allows reading objects whose key names start with **public/** in the OSS bucket **learning-materials**. This is an instructional example; the bucket and access permissions must exist and match your environment in real usage.
 
 ~~~json
 {
@@ -68,41 +68,41 @@ Ví dụ dưới đây cho phép đọc các object có tên khóa bắt đầu 
 }
 ~~~
 
-Các phần chính:
+Main parts:
 
-| Trường | Kiểu và vai trò | Bắt buộc trong ví dụ cơ bản? |
+| Field | Type and role | Required in basic example? |
 | --- | --- | --- |
-| **Version** | Chuỗi xác định phiên bản ngôn ngữ policy, thường là **"1"** trong tài liệu RAM hiện hành | Có |
-| **Statement** | Danh sách các phát biểu quyền; mỗi phát biểu được xét theo hành động, tài nguyên và điều kiện | Có |
-| **Effect** | **"Allow"** hoặc **"Deny"** cho phát biểu | Có trong mỗi phát biểu |
-| **Action** | Tên API/hành động; thường là chuỗi hoặc danh sách chuỗi | Có trong phát biểu cơ bản |
-| **Resource** | Định danh tài nguyên hoặc các tài nguyên; có thể là chuỗi hoặc danh sách chuỗi | Có trong phát biểu cơ bản |
-| **Condition** | Các điều kiện bổ sung dựa vào thuộc tính của yêu cầu | Tùy chọn |
+| **Version** | String identifying the policy language version, typically **"1"** in current RAM docs | Yes |
+| **Statement** | List of permission statements; each evaluated by action, resource, and condition | Yes |
+| **Effect** | **"Allow"** or **"Deny"** for the statement | Yes in every statement |
+| **Action** | API/action name(s); usually a string or list of strings | Yes in basic statements |
+| **Resource** | Resource identifier(s); can be a string or list of strings | Yes in basic statements |
+| **Condition** | Additional conditions based on request attributes | Optional |
 
-**Version** là phiên bản cú pháp policy, không phải phiên bản đang triển khai của tài nguyên và không phải số lần chỉnh sửa policy. **Statement** có thể chứa một hoặc nhiều phát biểu. Một phát biểu thiếu **Condition** sẽ không bị giới hạn bởi condition trong chính phát biểu đó; quyền thực tế vẫn có thể bị hạn chế bởi các chính sách hoặc quy tắc khác.
+**Version** is the policy syntax version, not the deployed version of a resource and not the revision count of policy edits. **Statement** can contain one or more statements. A statement lacking **Condition** is not restricted by conditions within that statement itself; effective permissions may still be restricted by other policies or rules.
 
-Tài liệu policy là **JSON**: tên trường và giá trị như **"Allow"** cần đúng chính tả; không được đặt chú thích bằng dấu gạch chéo, dùng dấu phẩy thừa hoặc để biến chưa thay thế trong JSON đưa vào hệ thống. Một mẫu có cấu trúc đẹp vẫn có thể không có tác dụng nếu tên action hoặc định dạng resource không được dịch vụ hỗ trợ.
+Policy documents are **JSON**: field names and values like **"Allow"** must be spelled accurately; slash comments, trailing commas, or unsubstituted template variables must not be submitted to the system. A well-formatted template can still have no effect if the action name or resource format is not supported by the service.
 
-## 4. Action — yêu cầu muốn thực hiện thao tác gì?
+## 4. Action — what operation does the request want to perform?
 
-**Action** mô tả hành động mà request cần được cấp quyền, thường theo dạng:
+**Action** describes the operation the request needs authorized, typically in the form:
 
 ~~~text
-<tên-dịch-vụ>:<tên-hành-động>
+<service-name>:<action-name>
 ~~~
 
-Ví dụ với OSS:
+Examples with OSS:
 
-| Action | Ý nghĩa khái quát | Điều cần cân nhắc |
+| Action | General meaning | Considerations |
 | --- | --- | --- |
-| **oss:GetObject** | Lấy nội dung object | Đọc object không mặc nhiên cho phép liệt kê bucket |
-| **oss:PutObject** | Ghi object | Có thể tạo hoặc ghi đè key thuộc phạm vi được cấp, tùy điều kiện dịch vụ |
-| **oss:DeleteObject** | Xóa object | Tác động phá hủy dữ liệu, cần giới hạn chặt |
-| **oss:ListObjects** | Liệt kê các object trong bucket | Phạm vi tài nguyên cho hành động liệt kê có thể khác phạm vi của hành động trên object |
+| **oss:GetObject** | Retrieve object content | Reading objects does not automatically allow listing buckets |
+| **oss:PutObject** | Write an object | Can create or overwrite keys within the granted scope, subject to service conditions |
+| **oss:DeleteObject** | Delete an object | Destructive data impact; requires tight restriction |
+| **oss:ListObjects** | List objects in a bucket | Resource scope for listing may differ from that of object operations |
 
-Phạm vi áp dụng của một action phải được tra ở tài liệu **RAM authorization** của dịch vụ. Tên operation trên SDK, giao diện quản trị và action cần cấp quyền không phải lúc nào cũng được suy ra bằng cách nối tên thủ công.
+The applicable scope of an action must be looked up in the service's **RAM authorization** documentation. SDK operation names, management console labels, and the action requiring authorization cannot always be guessed by manually concatenating names.
 
-Một phát biểu có thể chứa nhiều action cùng cần quyền trên một tập tài nguyên:
+A single statement can contain multiple actions needing permission on the same set of resources:
 
 ~~~json
 {
@@ -117,35 +117,35 @@ Một phát biểu có thể chứa nhiều action cùng cần quyền trên m�
 }
 ~~~
 
-Phát biểu trên không cấp quyền xóa object vì không có **oss:DeleteObject**. Tuy nhiên, **PutObject** có thể ghi đè object đã tồn tại; vì vậy “không được xóa” không đồng nghĩa “không thể làm thay đổi dữ liệu”.
+The statement above does not grant object deletion permission because **oss:DeleteObject** is absent. However, **PutObject** can overwrite existing objects; therefore "cannot delete" does not mean "cannot alter data."
 
-### 4.1. Wildcard trong Action
+### 4.1. Wildcards in Action
 
-Ví dụ:
+Examples:
 
-- **"oss:GetObject"**: chỉ một action cụ thể.
-- **"oss:*"**: phạm vi rộng, biểu thị các action trong namespace OSS phù hợp với quy tắc khớp của hệ thống.
-- **"*"**: biểu thức action rộng nhất, có thể bao phủ các dịch vụ/hành động ngoài dự kiến nếu các điều kiện khác cũng cho phép.
+- **"oss:GetObject"**: only one specific action.
+- **"oss:*"**: broad scope, representing actions in the OSS namespace matching the system's matching rules.
+- **"*"**: the broadest action expression, which may cover unintended services/actions if other conditions also allow them.
 
-Wildcard thuận tiện cho thử nghiệm nhưng nguy hiểm nếu được gắn cho danh tính sản xuất. Hãy bắt đầu từ danh sách thao tác mà workflow thực sự cần và chỉ mở rộng khi có bằng chứng thiếu quyền. Không xem wildcard trong **Action** là “an toàn” chỉ vì **Resource** đang có vẻ hẹp: một số API không hỗ trợ giới hạn tài nguyên ở mức mong muốn.
+Wildcards are convenient for testing but dangerous if attached to production identities. Start from the list of operations the workflow truly needs and expand only when there is evidence of missing permissions. Do not treat wildcards in **Action** as "safe" merely because **Resource** looks narrow: some APIs do not support resource-level restrictions at the expected granularity.
 
-### 4.2. Action là quyền kỹ thuật, không phải vai trò nghiệp vụ
+### 4.2. Actions are technical permissions, not business roles
 
-Một RAM policy không hiểu trực tiếp các yêu cầu như “nhân viên chỉ xem báo cáo tháng này” hay “ứng dụng chỉ được ghi dữ liệu đã được phê duyệt”. Những yêu cầu đó cần được chuyển thành tập API, tài nguyên, điều kiện được hỗ trợ và kiểm soát bổ sung trong ứng dụng/quy trình.
+A RAM policy does not directly understand requirements like "employees can only view this month's reports" or "the app can only write approved data." Those requirements must be translated into APIs, resources, supported conditions, and supplementary controls in the application/workflow.
 
-**Ví dụ:** Nhu cầu “dịch vụ chỉ đọc ảnh đầu vào” tương ứng với **GetObject** trên prefix đầu vào. Nếu ứng dụng còn cần khám phá danh sách ảnh, thao tác liệt kê là quyền **riêng biệt** và phải được đánh giá theo mô hình resource/condition mà OSS hỗ trợ.
+**Example:** The requirement "the service only reads input images" corresponds to **GetObject** on the input prefix. If the application also needs to discover the list of images, listing is a **separate** permission and must be evaluated according to the resource/condition model supported by OSS.
 
-## 5. Resource — hành động được phép trên đối tượng nào?
+## 5. Resource — which objects is the action permitted on?
 
-**Resource** thu hẹp phạm vi tài nguyên mà một phát biểu áp dụng. Trong hệ thống RAM, nhiều tài nguyên dùng định danh **Alibaba Cloud Resource Name (ACS)**, với cấu trúc khái quát:
+**Resource** narrows the scope of resources to which a statement applies. In RAM, many resources use **Alibaba Cloud Resource Name (ACS)** identifiers with the general structure:
 
 ~~~text
 acs:<service>:<region>:<account>:<resource>
 ~~~
 
-Cấu trúc cụ thể của phần **resource** phụ thuộc dịch vụ. Không tự suy ra đường dẫn ACS từ URL Console hoặc từ tên hiển thị tài nguyên. Một số API hỗ trợ phân quyền đến bucket/object, instance hoặc các cấp cụ thể; một số thao tác chỉ hỗ trợ **Resource: "*"**.
+The specific structure of the **resource** portion depends on the service. Do not guess ACS paths from Console URLs or resource display names. Some APIs support authorization down to buckets/objects, instances, or specific levels; some operations only support **Resource: "*"**.
 
-Ví dụ OSS:
+OSS examples:
 
 ~~~text
 acs:oss:*:*:learning-materials
@@ -153,19 +153,19 @@ acs:oss:*:*:learning-materials/public/*
 acs:oss:*:*:learning-materials/uploads/*
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- Định danh kết thúc ở **learning-materials** đại diện cho tài nguyên bucket theo quy tắc OSS.
-- Định danh kết thúc ở **public/** kèm dấu **\*** biểu thị các object có key bắt đầu bằng **public/**.
-- Định danh kết thúc ở **uploads/** kèm dấu **\*** biểu thị các object trong phạm vi key **uploads/**.
+- The identifier ending in **learning-materials** represents the bucket resource under OSS rules.
+- The identifier ending in **public/** followed by **\*** represents objects whose keys start with **public/**.
+- The identifier ending in **uploads/** followed by **\*** represents objects within the **uploads/** key scope.
 
-OSS là object storage. “Thư mục” trong Console chủ yếu phản ánh **tiền tố (prefix) của object key**; đừng mặc định đó là một đối tượng thư mục với quyền riêng như trong hệ thống tệp truyền thống.
+OSS is object storage. "Folders" in the Console primarily reflect **object key prefixes**; do not assume they are folder objects with separate permissions like in a traditional filesystem.
 
-### 5.1. Action và Resource phải tương thích
+### 5.1. Action and Resource must be compatible
 
-Một lỗi phổ biến là cấp action đúng nhưng dùng resource sai loại. Ví dụ, quyền lấy object thường cần tham chiếu đến **object ARN**, còn quyền liệt kê danh sách object thường áp dụng ở **bucket ARN**.
+A common mistake is granting the right action but using the wrong resource type. For instance, retrieving an object usually requires referencing an **object ARN**, whereas listing objects usually applies at the **bucket ARN**.
 
-Ví dụ hai phát biểu được viết riêng để thể hiện hai cấp tài nguyên:
+Example of two separate statements reflecting two resource levels:
 
 ~~~json
 {
@@ -193,55 +193,55 @@ Ví dụ hai phát biểu được viết riêng để thể hiện hai cấp t�
 }
 ~~~
 
-**Giới hạn của ví dụ:** Phát biểu **ListObjects** ở cấp bucket có thể cho phép liệt kê các key ngoài prefix **public/**, tùy action và điều kiện cụ thể được dịch vụ hỗ trợ. Phát biểu **GetObject** chỉ cấp đọc nội dung object trong prefix đã nêu. Không được hiểu rằng giới hạn của **GetObject** tự động thu hẹp kết quả **ListObjects**. Nếu yêu cầu nghiệp vụ là chỉ thấy tên object thuộc một prefix, phải nghiên cứu quyền và **Condition** dành cho API liệt kê hoặc chọn cơ chế thiết kế bucket tách biệt.
+**Limitation of the example:** The bucket-level **ListObjects** statement may allow listing keys outside the **public/** prefix, depending on the specific action and conditions supported by the service. The **GetObject** statement only grants reading object contents in the stated prefix. Do not assume the **GetObject** restriction automatically narrows **ListObjects** results. If the business requirement is to only see object names under one prefix, research the permissions and **Condition** for the listing API or choose a separate-bucket design.
 
-### 5.2. Dùng dấu sao có ý nghĩa gì?
+### 5.2. What does using an asterisk mean?
 
-Hai cặp sau khác nhau rất lớn:
+These pairs differ enormously:
 
-| Action | Resource | Diễn giải sơ bộ |
+| Action | Resource | Preliminary interpretation |
 | --- | --- | --- |
-| `oss:GetObject` | `acs:oss:*:*:learning-materials/public/*` | Đọc object trong một prefix cụ thể |
-| `oss:GetObject` | `acs:oss:*:*:learning-materials/*` | Đọc object khắp bucket |
-| `oss:GetObject` | `*` | Có thể đọc object trên phạm vi rộng hơn nhiều nếu các kiểm soát khác cho phép |
-| `oss:*` | `*` | Cấp quyền OSS rất rộng, không phù hợp để dùng mặc định trong sản xuất |
+| `oss:GetObject` | `acs:oss:*:*:learning-materials/public/*` | Read objects in one specific prefix |
+| `oss:GetObject` | `acs:oss:*:*:learning-materials/*` | Read objects across the entire bucket |
+| `oss:GetObject` | `*` | May read objects across a much broader scope if other controls permit |
+| `oss:*` | `*` | Grants very broad OSS permissions; unsuitable for default use in production |
 
-Dấu **\*** trong các phần region/account của ví dụ là wildcard theo cú pháp ACS tương ứng, không phải bằng chứng mọi loại tài nguyên đều hỗ trợ mọi kiểu wildcard. Hãy kiểm tra tài liệu ủy quyền của action và scope tài khoản thực tế.
+The **\*** characters in the region/account segments of the example are wildcards under the corresponding ACS syntax, not proof that every resource type supports every wildcard pattern. Check the authorization documentation for the action and actual account scope.
 
-### 5.3. Không phải mọi thao tác đều có resource chi tiết
+### 5.3. Not all operations have granular resources
 
-Các thao tác kiểu **Describe**, **List**, khám phá metadata hoặc quản lý toàn cục của một số dịch vụ có thể yêu cầu **"Resource": "*"** vì API chưa hỗ trợ resource-level authorization. Khi đó, cần giảm phạm vi bằng **Action**, **Condition** được hỗ trợ, cách phân tách tài khoản, thiết kế vai trò và cơ chế kiểm soát khác.
+Operations like **Describe**, **List**, metadata discovery, or global management of certain services may require **"Resource": "*"** because the API does not yet support resource-level authorization. In such cases, reduce scope via **Action**, supported **Condition** keys, account separation, role design, and other controls.
 
-Đừng “chữa” lỗi AccessDenied bằng cách đổi cả **Action** lẫn **Resource** thành **"*"** rồi giữ lại cấu hình đó. Trước hết hãy tìm hành động thực sự bị từ chối, xem tài liệu hỗ trợ resource của nó và kiểm tra sự tương thích.
+Do not "fix" an AccessDenied error by changing both **Action** and **Resource** to **"*"** and leaving that configuration in place. First find the action actually being denied, check its resource support documentation, and verify compatibility.
 
-## 6. Effect — Allow, Deny và từ chối ngầm định
+## 6. Effect — Allow, Deny, and implicit deny
 
-**Effect** có hai giá trị cốt lõi:
+**Effect** has two core values:
 
-- **"Allow"**: phát biểu có thể cấp quyền cho yêu cầu phù hợp với **Action**, **Resource** và **Condition**.
-- **"Deny"**: phát biểu có thể từ chối tường minh yêu cầu phù hợp với **Action**, **Resource** và **Condition**.
+- **"Allow"**: the statement can grant permission for a request matching **Action**, **Resource**, and **Condition**.
+- **"Deny"**: the statement can explicitly reject a request matching **Action**, **Resource**, and **Condition**.
 
-Cách suy luận cơ bản cho một yêu cầu trong hệ thống phân quyền:
+Basic reasoning for a request in the authorization system:
 
-1. Nếu một phát biểu **Deny** áp dụng, yêu cầu bị từ chối tường minh.
-2. Nếu không có Deny áp dụng và có ít nhất một phát biểu **Allow** phù hợp, yêu cầu có thể được cấp quyền ở tầng chính sách đang xét.
-3. Nếu không có Allow phù hợp, yêu cầu bị **từ chối ngầm định** (*implicit deny*).
+1. If a **Deny** statement applies, the request is explicitly denied.
+2. If no Deny applies and at least one matching **Allow** statement exists, the request can be authorized at the policy layer under evaluation.
+3. If no matching Allow exists, the request is **implicitly denied** (*implicit deny*).
 
-Đây là mô hình lý giải cốt lõi; quyền thực tế còn chịu tác động của các chính sách khác, loại danh tính, quan hệ tin cậy của role, chính sách tài nguyên, biện pháp bảo mật và quy tắc của từng dịch vụ. **Allow trong một phát biểu không phải lời hứa API sẽ luôn thành công.**
+This is the core reasoning model; effective permissions are also influenced by other policies, identity type, role trust relationships, resource policies, security measures, and service-specific rules. **An Allow in one statement is not a promise that the API will always succeed.**
 
 ~~~mermaid
 flowchart TD
-    R["Yêu cầu: principal + action + resource + context"] --> D{"Có Deny áp dụng?"}
-    D -->|Có| X["Từ chối tường minh"]
-    D -->|Không| A{"Có Allow phù hợp?"}
-    A -->|Không| I["Từ chối ngầm định"]
-    A -->|Có| C["Tiếp tục các kiểm tra ủy quyền và điều kiện dịch vụ"]
-    C --> S["Thành công nếu mọi kiểm tra cần thiết đều đạt"]
+    R["Request: principal + action + resource + context"] --> D{"Does a Deny apply?"}
+    D -->|Yes| X["Explicit deny"]
+    D -->|No| A{"Is there a matching Allow?"}
+    A -->|No| I["Implicit deny"]
+    A -->|Yes| C["Continue authorization checks and service conditions"]
+    C --> S["Succeed if all required checks pass"]
 ~~~
 
-### 6.1. Ví dụ Deny có độ ưu tiên cao
+### 6.1. Example of high-priority Deny
 
-Chính sách dưới đây cho phép đọc, ghi và xóa object trong **uploads/** nhưng từ chối xóa object trong **uploads/locked/**:
+The policy below allows reading, writing, and deleting objects in **uploads/**, while denying deletion of objects in **uploads/locked/**:
 
 ~~~json
 {
@@ -271,31 +271,31 @@ Chính sách dưới đây cho phép đọc, ghi và xóa object trong **uploads
 }
 ~~~
 
-| Yêu cầu | Phát biểu phù hợp | Kết quả ở mô hình policy trên |
+| Request | Matching statements | Result in the policy model above |
 | --- | --- | --- |
-| Lấy object **uploads/a.jpg** | Allow GetObject | Được phép ở tầng policy |
-| Xóa object **uploads/a.jpg** | Allow DeleteObject | Được phép ở tầng policy |
-| Xóa object **uploads/locked/a.jpg** | Cả Allow và Deny | **Bị từ chối tường minh** |
-| Ghi object **uploads/locked/a.jpg** | Allow PutObject, không có Deny tương ứng | Có thể được phép ghi/ghi đè |
-| Xóa object **archive/a.jpg** | Không có Allow phù hợp | **Bị từ chối ngầm định** |
+| Get object **uploads/a.jpg** | Allow GetObject | Permitted at policy layer |
+| Delete object **uploads/a.jpg** | Allow DeleteObject | Permitted at policy layer |
+| Delete object **uploads/locked/a.jpg** | Both Allow and Deny | **Explicitly denied** |
+| Write object **uploads/locked/a.jpg** | Allow PutObject, no corresponding Deny | Can be permitted to write/overwrite |
+| Delete object **archive/a.jpg** | No matching Allow | **Implicitly denied** |
 
-Bài học từ hàng thứ tư: **chặn xóa chưa đồng nghĩa chống sửa đổi dữ liệu**. Muốn bảo vệ nội dung trong khu vực **locked/** phải thiết kế thêm hạn chế **PutObject** và các thao tác khác có khả năng thay đổi dữ liệu. Các tính năng như versioning hoặc retention của OSS, nếu sử dụng, có thể đóng vai trò phòng vệ bổ sung nhưng cần cấu hình riêng.
+Lesson from the fourth row: **blocking deletion does not prevent data modification**. To protect content in the **locked/** area, you must also design restrictions on **PutObject** and other operations capable of altering data. Features such as OSS versioning or retention, if used, can serve as additional defense but must be configured separately.
 
-### 6.2. Vì sao policy Deny cần được quản lý cẩn thận?
+### 6.2. Why Deny policies must be managed carefully
 
-Một Deny quá rộng có thể chặn cả quản trị viên khỏi tác vụ cần thiết, kể cả khi có Allow ở policy khác. Trước khi triển khai Deny trên tài khoản quan trọng, phải hiểu đầy đủ action/resource bị ảnh hưởng, kịch bản phục hồi và cách kiểm thử không gây khóa quyền.
+An overly broad Deny can lock out even administrators from necessary tasks, even when Allow exists in another policy. Before deploying a Deny on critical accounts, fully understand affected actions/resources, recovery scenarios, and how to test without causing a lockout.
 
-Deny phù hợp để mô tả rào chắn rõ ràng; không nên thêm Deny như phản xạ cho mọi action chưa cần dùng, vì **không cấp Allow** đã dẫn đến từ chối ngầm định trong mô hình thông thường.
+Deny is well suited to express explicit guardrails; do not reflexively add Deny for every unused action, because **not granting Allow** already results in implicit deny in the standard model.
 
-## 7. Condition — quyền chỉ có hiệu lực khi nào?
+## 7. Condition — when are permissions in effect?
 
-**Condition** mô tả điều kiện mà ngữ cảnh của yêu cầu phải thỏa mãn thì phát biểu mới áp dụng. Một điều kiện thường có ba thành phần:
+**Condition** describes criteria the request context must satisfy for a statement to apply. A condition typically has three components:
 
-1. **Toán tử điều kiện**, ví dụ **IpAddress** cho kiểm tra dải địa chỉ IP.
-2. **Condition key**, ví dụ **acs:SourceIp**, cung cấp thuộc tính của yêu cầu.
-3. **Giá trị mong đợi**, ví dụ dải IP mà tổ chức kiểm soát.
+1. **Condition operator**, for example **IpAddress** for checking IP address ranges.
+2. **Condition key**, for example **acs:SourceIp**, providing an attribute of the request.
+3. **Expected value**, for example an IP range controlled by the organization.
 
-Ví dụ chỉ cấp đọc object trong prefix **team/** khi yêu cầu xuất phát từ dải IP minh họa:
+Example granting object reads in prefix **team/** only when the request originates from an illustrative IP range:
 
 ~~~json
 {
@@ -321,108 +321,108 @@ Ví dụ chỉ cấp đọc object trong prefix **team/** khi yêu cầu xuất 
 }
 ~~~
 
-**203.0.113.0/24** là dải địa chỉ dành cho ví dụ tài liệu; cần thay bằng dải nguồn thực tế đã xác nhận nếu áp dụng. Trong môi trường có NAT, VPN hoặc proxy, địa chỉ IP mà Alibaba Cloud nhìn thấy có thể là địa chỉ egress công khai, khác IP cục bộ của máy người dùng.
+**203.0.113.0/24** is a documentation-reserved address range; replace it with the actual confirmed source range if applied. In environments with NAT, VPN, or proxies, the IP address seen by Alibaba Cloud may be the public egress address, differing from the local IP of the user's machine.
 
-Ví dụ minh họa cách đọc kết hợp bốn thành phần:
+Example illustrating how to read all four components together:
 
-> **Effect = Allow** thao tác **Action = oss:GetObject** trên **Resource = object thuộc team/**, nhưng chỉ khi **Condition = IP nguồn nằm trong dải được chỉ định**.
+> **Effect = Allow** operation **Action = oss:GetObject** on **Resource = objects under team/**, but only when **Condition = source IP lies within the specified range**.
 
-### 7.1. Condition là phép lọc cho một phát biểu
+### 7.1. Condition is a filter on a single statement
 
-Nếu yêu cầu không thỏa mãn Condition trong phát biểu **Allow**, phát biểu đó **không cấp quyền**. Điều này rất khác với một phát biểu **Deny** được kích hoạt.
+If a request does not satisfy the Condition in an **Allow** statement, that statement simply **does not grant permission**. This is very different from an activated **Deny** statement.
 
-Giả sử cùng một RAM user còn có policy khác cho phép **oss:GetObject** trên toàn bộ bucket mà không có điều kiện IP. Khi đó policy **Allow + Condition** ở ví dụ **không tạo được giới hạn IP toàn cục**. Quyền có thể vẫn đến từ Allow còn lại. Nếu mục tiêu là ràng buộc toàn bộ đường truy cập, cần xem xét tổng thể các Allow, cơ chế Deny thích hợp và các kiểm soát đi kèm.
+Suppose the same RAM user also has another policy allowing **oss:GetObject** across the entire bucket without an IP condition. Then the **Allow + Condition** policy in the example **does not establish a global IP restriction**. Permission can still come from the remaining Allow. If the goal is to constrain all access paths, evaluate the overall set of Allows, appropriate Deny mechanisms, and accompanying controls.
 
-### 7.2. Condition key phụ thuộc dữ liệu và khả năng hỗ trợ
+### 7.2. Condition keys depend on data and supportability
 
-Không phải dịch vụ/API nào cũng cung cấp cùng một tập condition key hoặc áp dụng chúng giống nhau. Một condition key không tồn tại trong ngữ cảnh có thể làm kết quả so khớp khác dự tính, tùy toán tử và quy tắc đánh giá. Vì thế:
+Not every service/API provides the same set of condition keys or applies them identically. A condition key absent from the context can cause matching outcomes different from expectations, depending on the operator and evaluation rules. Therefore:
 
-- Chọn condition key từ tài liệu của **RAM** hoặc tài liệu **authorization** chính thức cho action cụ thể.
-- Kiểm tra loại giá trị: chuỗi, số, boolean, thời gian, IP và danh sách không thể thay thế nhau tùy tiện.
-- Xác nhận cách hệ thống xử lý **nhiều giá trị**, **nhiều condition key**, key không có trong yêu cầu và toán tử phủ định trước khi triển khai.
-- Kiểm thử cả tình huống điều kiện **đúng**, **sai** và **thiếu dữ liệu** nếu phù hợp.
-- Xác nhận nguồn dữ liệu phản ánh điều định kiểm soát: IP public, tag, thời gian, thông tin MFA hoặc thuộc tính khác chỉ khi dịch vụ hỗ trợ.
+- Choose condition keys from **RAM** documentation or the official **authorization** documentation for the specific action.
+- Check value types: strings, numbers, booleans, timestamps, IPs, and lists cannot be substituted arbitrarily.
+- Confirm how the system handles **multiple values**, **multiple condition keys**, missing keys in a request, and negation operators before deploying.
+- Test **true**, **false**, and **missing-data** condition cases when appropriate.
+- Confirm the data source reflects what you intend to control: public IP, tags, time, MFA info, or other attributes only when supported by the service.
 
-Không nên tự phát minh tên condition key hay giả định điều kiện theo prefix, tag hoặc MFA đều được hỗ trợ cho mọi action.
+Do not invent condition key names or assume prefix, tag, or MFA conditions are supported for every action.
 
-### 7.3. So sánh các cách kiểm soát cùng mục tiêu
+### 7.3. Comparing control approaches for the same goal
 
-Mục tiêu “chỉ cho nhân sự trực ca tải báo cáo” có thể cần nhiều lớp:
+The goal "allow only on-duty staff to download reports" may require multiple layers:
 
-| Yêu cầu | Công cụ phù hợp | Giới hạn cần nhận biết |
+| Requirement | Appropriate tool | Limitations to recognize |
 | --- | --- | --- |
-| Chỉ được đọc | **Action: oss:GetObject** | Không tự hạn chế đường dẫn hoặc thời gian |
-| Chỉ đọc object thuộc báo cáo | **Resource** theo bucket và prefix | Không tự hạn chế liệt kê thông tin |
-| Chỉ đọc từ mạng doanh nghiệp | **Condition** dùng key IP phù hợp | Có thể bị Allow khác vượt qua nếu không thiết kế tổng thể |
-| Chỉ nhân sự trực ca truy cập | RAM user/role, nhóm, quy trình cấp và thu hồi | Policy không tự biết lịch trực khi không có ngữ cảnh hỗ trợ |
-| Ngăn công khai dữ liệu | OSS bucket policy/ACL, chặn public và các cấu hình liên quan | Cần kiểm tra cùng với chính sách RAM |
+| Read only | **Action: oss:GetObject** | Does not restrict paths or time by itself |
+| Read only report objects | **Resource** by bucket and prefix | Does not restrict listing info by itself |
+| Read only from corporate network | **Condition** using appropriate IP key | Can be bypassed by another Allow if not designed holistically |
+| Only on-duty staff access | RAM user/role, groups, grant and revoke workflow | Policies do not automatically know shift schedules without supporting context |
+| Prevent public data exposure | OSS bucket policy/ACL, block public access, and related settings | Must be checked alongside RAM policies |
 
-**Condition** giúp biểu đạt yêu cầu theo ngữ cảnh, nhưng không thể thay thế toàn bộ cơ chế quản trị danh tính, xác thực và quản lý vòng đời dữ liệu.
+**Condition** helps express context-based requirements, but cannot replace comprehensive identity governance, authentication, and data lifecycle management.
 
-## 8. Cách hệ thống so khớp một request với policy
+## 8. How the system matches a request against a policy
 
-Để đọc hoặc rà lỗi policy, mô tả một request bằng bộ bốn:
+To read or debug policies, describe a request as a four-tuple:
 
 ~~~text
 Request = (principal, action, resource, context)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
-principal: RAM role mà worker xử lý ảnh đang sử dụng
+principal: RAM role used by the image-processing worker
 action:    oss:GetObject
 resource:  acs:oss:*:*:learning-materials/team/img-001.png
 context:   acs:SourceIp = 203.0.113.42
 ~~~
 
-Khi phân tích ví dụ ở mục 7, thực hiện từng bước:
+When analyzing the example in section 7, walk through step by step:
 
-1. **Chủ thể:** xác nhận ứng dụng đang dùng đúng RAM role hoặc phiên được ủy quyền, policy đã gắn đúng nơi.
-2. **Action:** đối chiếu action của API với **oss:GetObject**.
-3. **Resource:** object **team/img-001.png** phù hợp tiền tố **team/** của ARN được cấp.
-4. **Condition:** địa chỉ **203.0.113.42** thuộc dải **203.0.113.0/24** của ví dụ.
-5. **Effect:** phát biểu phù hợp cho phép yêu cầu trong phạm vi policy đó.
-6. **Kiểm tra còn lại:** kiểm tra các policy/giới hạn áp dụng khác, xác thực, tồn tại của object và điều kiện hoạt động dịch vụ.
+1. **Principal:** confirm the application is using the right RAM role or authorized session, and the policy is attached in the right place.
+2. **Action:** match the API action against **oss:GetObject**.
+3. **Resource:** object **team/img-001.png** matches the **team/** prefix of the granted ARN.
+4. **Condition:** address **203.0.113.42** falls within the example's **203.0.113.0/24** range.
+5. **Effect:** the matching statement allows the request within the scope of that policy.
+6. **Remaining checks:** check other applicable policies/restrictions, authentication, object existence, and service operating conditions.
 
-Nếu đổi **action** thành **oss:DeleteObject**, phát biểu không còn phù hợp. Nếu đổi **resource** sang **archive/img-001.png**, phát biểu cũng không phù hợp. Nếu giữ action và resource nhưng đổi IP nguồn ra ngoài dải, điều kiện không phù hợp.
+If **action** changes to **oss:DeleteObject**, the statement no longer matches. If **resource** changes to **archive/img-001.png**, the statement also no longer matches. If action and resource remain the same but the source IP moves outside the range, the condition does not match.
 
-### 8.1. Bảng quyết định của ví dụ theo IP
+### 8.1. Decision table for the IP-based example
 
-Giả định duy nhất policy ở mục 7 đang tạo Allow và không có các kiểm soát khác làm thay đổi kết quả:
+Assuming only the policy in section 7 produces Allow and no other controls alter the outcome:
 
-| Action | Object key | IP nguồn | Kết luận |
+| Action | Object key | Source IP | Conclusion |
 | --- | --- | --- | --- |
-| oss:GetObject | team/img-001.png | 203.0.113.42 | Allow phù hợp |
-| oss:GetObject | team/img-001.png | 198.51.100.42 | Không có Allow phù hợp |
-| oss:PutObject | team/img-001.png | 203.0.113.42 | Không có Allow phù hợp |
-| oss:GetObject | private/img-001.png | 203.0.113.42 | Không có Allow phù hợp |
+| oss:GetObject | team/img-001.png | 203.0.113.42 | Matching Allow |
+| oss:GetObject | team/img-001.png | 198.51.100.42 | No matching Allow |
+| oss:PutObject | team/img-001.png | 203.0.113.42 | No matching Allow |
+| oss:GetObject | private/img-001.png | 203.0.113.42 | No matching Allow |
 
-Các IP **198.51.100.0/24** và **203.0.113.0/24** ở đây chỉ là IP minh họa trong tài liệu kỹ thuật. Bảng dùng để học đánh giá policy, không phải minh chứng rằng một API thật đã được gọi thành công hoặc bị từ chối.
+The IPs **198.51.100.0/24** and **203.0.113.0/24** here are merely illustrative documentation IPs. The table is for learning policy evaluation, not proof that a real API call succeeded or was denied.
 
-### 8.2. Ba kiểu kết quả cần tách bạch
+### 8.2. Three outcomes to keep distinct
 
-- **Có Allow phù hợp:** Có thể đi tiếp các kiểm tra ủy quyền/điều kiện khác.
-- **Không có Allow phù hợp:** Thiếu quyền ở tầng policy đang xem; thường dẫn tới AccessDenied.
-- **Có Deny phù hợp:** Bị từ chối tường minh; một Allow thông thường khác không làm mất hiệu lực Deny.
+- **Matching Allow:** Can proceed to other authorization/condition checks.
+- **No matching Allow:** Lacks permission at the policy layer under inspection; typically leads to AccessDenied.
+- **Matching Deny:** Explicitly denied; another ordinary Allow cannot override Deny.
 
-Ngoài ra, API có thể thất bại vì object không tồn tại, sai region, endpoint không hợp lệ, thông tin xác thực hết hạn, bucket policy hoặc cấu hình dịch vụ khác. Không quy mọi lỗi API thành lỗi cú pháp RAM policy.
+Additionally, an API can fail because the object does not exist, wrong region, invalid endpoint, expired credentials, bucket policy, or other service configurations. Do not attribute every API failure to a RAM policy syntax error.
 
-## 9. Thiết kế policy theo nguyên tắc quyền tối thiểu
+## 9. Designing policies by the principle of least privilege
 
-Giả sử một hệ thống trên Alibaba Cloud có luồng:
+Suppose a system on Alibaba Cloud has the following flow:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng tải ảnh lên"] --> O1["OSS: incoming/"]
-    O1 --> W["Worker xử lý ảnh"]
+    U["User uploads image"] --> O1["OSS: incoming/"]
+    O1 --> W["Image-processing worker"]
     W --> O2["OSS: processed/"]
-    W --> L["Dịch vụ giám sát/log"]
+    W --> L["Monitoring/log service"]
 ~~~
 
-Worker cần **đọc ảnh đầu vào** và **ghi ảnh đầu ra** trong cùng bucket **image-workflow**. Không có nhu cầu xóa ảnh, thay đổi chính sách bucket hay quản trị ECS.
+The worker needs to **read input images** and **write output images** in the same bucket **image-workflow**. It has no need to delete images, modify bucket policies, or administer ECS.
 
-Một custom RAM permission policy minh họa:
+An illustrative custom RAM permission policy:
 
 ~~~json
 {
@@ -450,118 +450,118 @@ Một custom RAM permission policy minh họa:
 }
 ~~~
 
-**Quyền đã cấp:** đọc object trong prefix **incoming/**, ghi object trong prefix **processed/**. Quyền **không** được cấp trong chính sách này: xóa object, đọc object thuộc prefix ngoài **incoming/**, thay đổi bucket hoặc gọi các API ECS/VPC.
+**Granted permissions:** read objects under prefix **incoming/**, write objects under prefix **processed/**. Permissions **not** granted in this policy: delete objects, read objects in prefixes outside **incoming/**, modify the bucket, or call ECS/VPC APIs.
 
-**Giới hạn phải đánh giá riêng:**
+**Limitations to evaluate separately:**
 
-- Nếu worker cần duyệt danh sách object, policy này chưa có action liệt kê. Có thể thiết kế luồng sự kiện để worker nhận chính xác object key và tránh cần liệt kê, hoặc cấp quyền liệt kê theo cơ chế hỗ trợ.
-- Nếu worker phải giải mã object bằng một dịch vụ quản lý khóa, có thể cần quyền bổ sung đối với dịch vụ đó.
-- Nếu SDK dùng các API bổ sung, phải phân tích hành động thực sự được gọi thay vì mở rộng bừa.
-- Nên gắn policy cho **RAM role** được workload đảm nhận theo cơ chế hỗ trợ; quản lý thông tin xác thực ngắn hạn và giới hạn truy cập phù hợp.
-- Worker không nên cần mật khẩu hoặc AccessKey dài hạn của chủ tài khoản Alibaba Cloud.
+- If the worker needs to browse a list of objects, this policy lacks a listing action. You can design an event-driven flow so the worker receives the exact object key and avoids needing to list, or grant listing permissions through a supported mechanism.
+- If the worker must decrypt objects using a key management service, additional permissions for that service may be needed.
+- If the SDK uses supplementary APIs, analyze the actions actually called rather than broadening blindly.
+- Attach the policy to a **RAM role** assumed by the workload via a supported mechanism; manage short-lived credentials and restrict access appropriately.
+- The worker should not need passwords or long-term AccessKeys of the Alibaba Cloud account owner.
 
-### 9.1. Viết yêu cầu nghiệp vụ thành bảng quyền
+### 9.1. Translating business requirements into a permission table
 
-| Thành phần | Nhu cầu | Action dự kiến | Resource dự kiến |
+| Component | Need | Planned Action | Planned Resource |
 | --- | --- | --- | --- |
-| Worker | Đọc ảnh mới | oss:GetObject | image-workflow/incoming/* |
-| Worker | Lưu ảnh đã xử lý | oss:PutObject | image-workflow/processed/* |
-| Worker | Xóa ảnh đầu vào | Không có nhu cầu | Không cấp |
-| Worker | Xóa hoặc sửa bucket | Không có nhu cầu | Không cấp |
-| Worker | Liệt kê tất cả bucket trong tài khoản | Không có nhu cầu | Không cấp |
+| Worker | Read new images | oss:GetObject | image-workflow/incoming/* |
+| Worker | Save processed images | oss:PutObject | image-workflow/processed/* |
+| Worker | Delete input images | No need | Do not grant |
+| Worker | Delete or modify bucket | No need | Do not grant |
+| Worker | List all buckets in account | No need | Do not grant |
 
-Bảng này là một **hợp đồng quyền truy cập** để lập trình viên và người vận hành kiểm tra chéo. Nếu yêu cầu thay đổi, trước tiên cập nhật nhu cầu và bằng chứng kỹ thuật, sau đó mới sửa policy.
+This table is a **permission contract** for developers and operators to cross-check. If requirements change, first update the requirements and technical evidence, then modify the policy.
 
-### 9.2. Tách policy theo trách nhiệm
+### 9.2. Separating policies by responsibility
 
-Nếu một workload vừa xử lý object vừa tự quản trị quyền truy cập OSS, chính sách sẽ khó kiểm soát. Nên tách vai trò:
+If one workload both processes objects and manages OSS access permissions, policies become hard to govern. Separate roles:
 
-- **Runtime role:** chỉ quyền đọc/ghi dữ liệu cần cho ứng dụng.
-- **Deployment role:** quyền triển khai tài nguyên trong phạm vi pipeline.
-- **Security/operations role:** quyền xem cấu hình, kiểm tra nhật ký hoặc xử lý sự cố theo trách nhiệm.
+- **Runtime role:** only data read/write permissions needed by the application.
+- **Deployment role:** permissions to deploy resources within the pipeline's scope.
+- **Security/operations role:** permissions to view configurations, inspect logs, or handle incidents per responsibilities.
 
-Việc tách vai trò cần đi cùng quy trình assume role, giới hạn phiên, MFA nơi phù hợp và kiểm tra tích hợp. Không tự động cho rằng chỉ vì tên vai trò là **readonly** thì nó không có quyền ghi; nội dung policy gắn thực tế mới quyết định.
+Role separation must go hand in hand with assume role workflows, session limits, MFA where applicable, and integration testing. Do not automatically assume that simply because a role is named **readonly**, it has no write permissions; the actual attached policy content determines it.
 
-## 10. Quy trình tạo và kiểm tra custom policy
+## 10. Process for creating and testing a custom policy
 
-Khi thực hành trên tài khoản được phép sử dụng, có thể đi theo trình tự sau. Giao diện RAM Console và tên nút có thể thay đổi theo thời gian; hãy đối chiếu hướng dẫn sản phẩm hiện hành.
+When practicing on an authorized account, follow this sequence. RAM Console UI and button names may change over time; consult current product guides.
 
-### Bước 1 — Xác định tài nguyên và thao tác
+### Step 1 — Identify resources and operations
 
-Mô tả đầu vào bằng câu nghiệp vụ, ví dụ “worker cần đọc object từ incoming/ và ghi object vào processed/”. Liệt kê bucket, prefix, region, chủ tài khoản, service và endpoint liên quan. Phân biệt các thao tác **cần ngay** với thao tác **có thể cần sau**.
+Describe the input as a business statement, e.g., "worker needs to read objects from incoming/ and write objects to processed/." List relevant buckets, prefixes, regions, account owner, services, and endpoints. Separate operations **needed immediately** from operations **possibly needed later**.
 
-### Bước 2 — Tra tài liệu ủy quyền
+### Step 2 — Consult authorization documentation
 
-Với từng API, xác nhận:
+For each API, confirm:
 
-- Tên RAM **Action** chính xác.
-- Resource type, mẫu ACS và khả năng resource-level authorization.
-- Condition key và toán tử được hỗ trợ.
-- Các action bổ sung hoặc quyền phụ thuộc nếu API cần.
-- Các hạn chế đặc thù của dịch vụ và hình thức xác thực.
+- Exact RAM **Action** name.
+- Resource type, ACS pattern, and resource-level authorization support.
+- Supported condition keys and operators.
+- Additional actions or dependent permissions if required by the API.
+- Service-specific limitations and authentication formats.
 
-Đây là bước quyết định để tránh mẫu policy nhìn hợp lý nhưng không thực thi như dự định.
+This is the decisive step to avoid a policy template that looks plausible but does not execute as intended.
 
-### Bước 3 — Viết JSON nhỏ nhất
+### Step 3 — Write the minimal JSON
 
-Bắt đầu bằng **Allow** với danh sách action cụ thể và resource hẹp. Gộp các action vào một statement khi chúng thực sự có cùng phạm vi resource/condition; tách statement khi khác nhau. Chỉ thêm Condition hoặc Deny khi đã xác định rõ mục tiêu và khả năng tương thích.
+Start with **Allow** using specific actions and narrow resources. Group actions into one statement when they genuinely share the same resource/condition scope; split statements when they differ. Add Condition or Deny only when the goal and compatibility are clearly established.
 
-### Bước 4 — Xác minh cú pháp và giới hạn policy
+### Step 4 — Verify syntax and policy limits
 
-Dùng trình soạn thảo JSON hoặc chức năng tạo/kiểm tra policy của RAM Console để kiểm tra định dạng. Một JSON parse được chưa chứng minh tên action, ARN hoặc condition đúng. Khi tạo policy trong Console/API, phân biệt **tên chính sách** với nội dung tài liệu **PolicyDocument**.
+Use a JSON editor or the RAM Console policy creation/validation feature to check formatting. Valid JSON parsing does not prove action names, ARNs, or conditions are right. When creating a policy in Console/API, distinguish the **policy name** from the **PolicyDocument** content.
 
-### Bước 5 — Gắn cho danh tính thử nghiệm
+### Step 5 — Attach to a test identity
 
-Ưu tiên môi trường dev/sandbox và RAM user/role chuyên dụng, có phạm vi giới hạn. Không thử với khóa truy cập chủ tài khoản. Kiểm tra role trust/việc đảm nhận role nếu dùng RAM role. Áp dụng cùng phương thức thông tin xác thực mà ứng dụng dự kiến sử dụng.
+Prefer dev/sandbox environments and dedicated, narrowly scoped RAM users/roles. Do not test with account owner access keys. Verify role trust/assumption if using a RAM role. Apply the same credential method the real application is expected to use.
 
-### Bước 6 — Kiểm thử cả trường hợp được và không được
+### Step 6 — Test both allowed and disallowed cases
 
-Ví dụ với policy worker ở mục 9:
+Example with the worker policy in section 9:
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| Đọc incoming/a.png | Được phép nếu các kiểm soát khác không chặn |
-| Ghi processed/a.png | Được phép nếu các kiểm soát khác không chặn |
-| Đọc processed/a.png | Không được policy này cấp |
-| Ghi incoming/a.png | Không được policy này cấp |
-| Xóa incoming/a.png | Không được policy này cấp |
-| Gọi thao tác quản trị bucket | Không được policy này cấp |
+| Read incoming/a.png | Permitted if other controls do not block |
+| Write processed/a.png | Permitted if other controls do not block |
+| Read processed/a.png | Not granted by this policy |
+| Write incoming/a.png | Not granted by this policy |
+| Delete incoming/a.png | Not granted by this policy |
+| Call bucket admin operations | Not granted by this policy |
 
-Lưu ý: khi tài khoản thử nghiệm còn các policy khác, kết quả có thể khác kỳ vọng từ **một** policy riêng lẻ. Trước khi kết luận policy đúng, đối chiếu toàn bộ quyền hiệu lực và log/diagnostic phù hợp.
+Note: when the test account has other policies, results may differ from expectations based on **one** individual policy. Before concluding a policy is right, verify all effective permissions and relevant logs/diagnostics.
 
-### Bước 7 — Triển khai, theo dõi và rà soát
+### Step 7 — Deploy, monitor, and review
 
-Ghi lại mục đích, người sở hữu, ứng dụng được dùng, những action/resource đã cấp và ngày rà soát. Khi workflow hoặc nhân sự đổi, thu hẹp hoặc thu hồi quyền không còn cần. Dịch vụ giám sát, nhật ký thao tác và cảnh báo có thể giúp phát hiện sử dụng quyền bất thường; phạm vi ghi nhận cần cấu hình theo dịch vụ và chính sách lưu trữ.
+Document purpose, owner, consuming application, granted actions/resources, and review date. When workflows or personnel change, narrow or revoke unneeded permissions. Monitoring services, operation logs, and alerts can help detect unusual permission usage; logging scope must be configured per service and retention policy.
 
-## 11. Những lỗi đọc policy dễ dẫn tới phân quyền sai
+## 11. Policy reading mistakes that lead to wrong authorization
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng **oss:GetObject** và cho rằng đã được **ListObjects** | Giao diện/SDK không liệt kê được đối tượng | Xác định API liệt kê cần dùng và chính sách phù hợp |
-| Dùng bucket ARN cho action thao tác trên object | Resource không khớp, AccessDenied | Dùng object ARN theo định dạng của OSS |
-| Gộp action với resource không tương thích | Một phần hành động không được cấp đúng | Tách statement theo resource type |
-| Dùng **Resource: "*"** để sửa lỗi vội | Mở rộng quyền ngoài phạm vi cần thiết | Tra API authorization, chỉ dùng wildcard khi bắt buộc |
-| Tưởng **Allow + Condition** sẽ cấm mọi truy cập ngoài điều kiện | Allow khác vẫn có thể cấp quyền | Rà soát toàn bộ policy, thiết kế giới hạn tổng thể |
-| Chặn **DeleteObject** nhưng vẫn cho **PutObject** mọi nơi | Vẫn có thể thay đổi nội dung object | Mô hình hóa cả ghi đè và các thao tác thay đổi dữ liệu |
-| Chỉ đọc một policy của user | Bỏ sót quyền từ policy khác, nhóm, role hoặc tầng dịch vụ | Kiểm tra quyền hiệu lực trong toàn bộ ngữ cảnh |
-| Dùng condition key không được hỗ trợ | Điều kiện không có hiệu lực như kỳ vọng | Xác minh tài liệu service authorization và kiểm thử |
-| Cho RAM role quyền đúng nhưng cấu hình trust sai | Workload không đảm nhận được role | Tách kiểm tra trust policy và permission policy |
-| Gắn policy rộng cho production để tiết kiệm thời gian | Tăng tác động khi thông tin xác thực bị lộ | Tách quyền theo công việc, ghi nhận và rà soát định kỳ |
+| Using **oss:GetObject** and assuming **ListObjects** is included | UI/SDK cannot list objects | Identify needed list API and appropriate policy |
+| Using bucket ARN for object-level actions | Resource mismatch, AccessDenied | Use object ARN following OSS format |
+| Mixing actions with incompatible resources | Some actions are not granted properly | Split statements by resource type |
+| Using **Resource: "*"** as a quick fix | Expands permissions beyond needed scope | Look up API authorization, use wildcard only if required |
+| Thinking **Allow + Condition** blocks all access outside the condition | Other Allows may still grant access | Review all policies, design holistic restrictions |
+| Blocking **DeleteObject** while still allowing **PutObject** everywhere | Object contents can still be altered | Model overwrites and all data-modifying operations |
+| Reading only one policy of a user | Misses permissions from other policies, groups, roles, or service layers | Check effective permissions across the whole context |
+| Using an unsupported condition key | Condition does not take effect as expected | Verify service authorization docs and test |
+| Giving RAM role right permissions but wrong trust config | Workload cannot assume the role | Check trust policy and permission policy separately |
+| Attaching broad policies to production to save time | Increases blast radius if credentials leak | Separate permissions by job, document, and review periodically |
 
-Một số hành vi sai quyền không phát sinh lỗi ngay: ví dụ cho phép liệt kê bucket rộng hơn yêu cầu có thể vẫn chạy “thành công”, nhưng vô tình để lộ tên object nhạy cảm. Vì vậy kết quả kiểm thử phải bao gồm cả **điều không được phép xảy ra**, không chỉ các ca chạy thành công.
+Some permission errors do not raise immediate errors: for instance, allowing broader bucket listing than needed may still run "successfully," yet accidentally expose sensitive object names. Therefore test results must include **what must not happen**, not just cases that succeed.
 
-## 12. Phân biệt permission policy và role trust policy
+## 12. Distinguishing permission policy and role trust policy
 
-Cả hai có thể dùng cấu trúc JSON và có từ **Statement**, **Effect**, **Action**, nhưng trả lời hai câu hỏi khác nhau:
+Both can use JSON structure and contain keywords **Statement**, **Effect**, and **Action**, yet they answer two different questions:
 
-- **Permission policy:** Sau khi có danh tính hoặc phiên hợp lệ, chủ thể được gọi API nào trên tài nguyên nào? Đây là loại chính sách chính của bài học.
-- **Role trust policy:** Ai được phép đảm nhận vai trò? Phần này có thể sử dụng cấu trúc liên quan **Principal** và hành động như **sts:AssumeRole**, theo quy tắc RAM role.
+- **Permission policy:** Once a valid identity or session exists, which APIs can the principal call on which resources? This is the main policy type in this lesson.
+- **Role trust policy:** Who is allowed to assume the role? This part may use constructs involving **Principal** and actions like **sts:AssumeRole**, per RAM role rules.
 
-Một role có permission policy cho **oss:GetObject** vẫn không sử dụng được nếu workload không thể đảm nhận role. Ngược lại, đảm nhận role thành công không có nghĩa role có quyền truy cập mọi bucket. Không sao chép nguyên xi mẫu permission policy vào trust policy hoặc ngược lại; hai loại policy có mục đích và trường cú pháp riêng.
+A role with a permission policy for **oss:GetObject** still cannot be used if the workload cannot assume the role. Conversely, successfully assuming a role does not mean the role has permission to access every bucket. Do not copy a permission policy template verbatim into a trust policy or vice versa; the two policy types serve different purposes and have distinct syntax fields.
 
-## 13. Bài thực hành: phân tích và sửa policy
+## 13. Practice exercise: analyze and fix a policy
 
-**Bối cảnh:** Nhóm phát triển quản lý bucket OSS **training-reports**. Ứng dụng báo cáo chỉ cần đọc các object trong prefix **daily/** và không được xóa hoặc sửa nội dung. Một thành viên đề xuất:
+**Context:** The development team manages OSS bucket **training-reports**. The reporting application only needs to read objects under prefix **daily/** and must not delete or modify content. A team member proposes:
 
 ~~~json
 {
@@ -580,17 +580,17 @@ Một role có permission policy cho **oss:GetObject** vẫn không sử dụng 
 }
 ~~~
 
-**Yêu cầu thực hành:**
+**Practice requirements:**
 
-1. Chỉ ra vì sao policy trên vượt xa nhu cầu nghiệp vụ.
-2. Viết một policy giới hạn việc đọc object trong **training-reports/daily/**.
-3. Giải thích ứng dụng có liệt kê được danh sách object từ policy vừa viết hay không.
-4. Xét tình huống bổ sung: chỉ cho đọc từ một dải IP nguồn. Đặt **Condition** ở đâu, và vì sao phải rà soát các policy khác?
-5. Nêu các ca kiểm thử tích cực và tiêu cực để bảo đảm yêu cầu chỉ đọc.
+1. Point out why the policy above far exceeds business needs.
+2. Write a policy restricting object reads to **training-reports/daily/**.
+3. Explain whether the application can list objects with the policy just written.
+4. Consider an additional scenario: allow reading only from one source IP range. Where should **Condition** be placed, and why must other policies be reviewed?
+5. List positive and negative test cases to ensure the read-only requirement.
 
-### Gợi ý lời giải
+### Suggested solution
 
-Policy quyền tối thiểu theo yêu cầu “biết chính xác object key và chỉ cần đọc”:
+Least-privilege policy for the requirement "know exact object keys and only need to read":
 
 ~~~json
 {
@@ -609,27 +609,27 @@ Policy quyền tối thiểu theo yêu cầu “biết chính xác object key v�
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- **Action** chỉ có quyền đọc object; không có thao tác ghi, xóa hoặc quản trị.
-- **Resource** chỉ khớp object key bắt đầu bằng **daily/** trong bucket được chọn.
-- **Effect = Allow** xác lập quyền được cấp nếu request khớp.
-- **Condition** vắng mặt vì yêu cầu cơ bản chưa có ràng buộc theo ngữ cảnh.
+- **Action** has only object-read permission; no write, delete, or administrative operations.
+- **Resource** matches only object keys starting with **daily/** in the chosen bucket.
+- **Effect = Allow** establishes the granted permission if the request matches.
+- **Condition** is absent because the basic requirement has no contextual constraints yet.
 
-Policy này **không tự cấp quyền liệt kê object**. Nếu ứng dụng cần ListObjects, phải bổ sung action với bucket resource và kiểm tra liệu có thể giới hạn phạm vi liệt kê như yêu cầu hay không. Một lựa chọn kiến trúc khác là truyền object key trực tiếp từ luồng sự kiện thay vì cấp quyền liệt kê toàn bucket.
+This policy **does not implicitly grant object-listing permission**. If the application needs ListObjects, you must add the action with a bucket resource and check whether listing scope can be restricted as required. Another architectural option is passing object keys directly from an event stream instead of granting bucket-wide listing permissions.
 
-Khi thêm giới hạn IP, có thể bổ sung **Condition** dạng **IpAddress/acs:SourceIp** như ví dụ ở mục 7. Khi đó policy chỉ tạo **Allow có điều kiện**, không tự động thu hồi Allow mà RAM user/role nhận từ nơi khác.
+When adding IP restrictions, a **Condition** in the form of **IpAddress/acs:SourceIp** can be added as in section 7. In that case the policy creates only a **conditional Allow**; it does not automatically revoke Allows that the RAM user/role receives elsewhere.
 
-**Ca thử tích cực:** lấy **daily/2026-11-29.json** bằng danh tính và thông tin xác thực thử nghiệm hợp lệ. **Ca thử tiêu cực:** thử đọc **private/summary.json**, ghi **daily/test.json**, xóa **daily/test.json**, và truy cập từ IP không thỏa Condition khi sử dụng biến thể có điều kiện. Chỉ kiểm thử trên dữ liệu thử nghiệm hoặc quyền đã được phê duyệt, tránh gây ảnh hưởng dữ liệu sản xuất.
+**Positive test case:** retrieve **daily/2026-11-29.json** using a valid test identity and credentials. **Negative test cases:** try reading **private/summary.json**, writing **daily/test.json**, deleting **daily/test.json**, and accessing from an IP that does not satisfy the Condition when using the conditional variant. Test only on test data or with approved permissions to avoid impacting production data.
 
-## 14. Từ bài policy đến vận hành Alibaba Cloud
+## 14. From policies to Alibaba Cloud operations
 
-Một policy tốt nối kết trực tiếp thiết kế hệ thống với kiểm soát bảo mật và chi phí:
+A good policy directly connects system design with security and cost control:
 
-- **VPC và ECS:** xác định API tạo/sửa/xóa mạng và máy chủ, tránh cấp quyền quản trị hạ tầng cho runtime application.
-- **OSS và cơ sở dữ liệu:** phân định quyền đọc, ghi, liệt kê và quản trị; không suy ra quyền của dịch vụ này từ cú pháp dịch vụ khác.
-- **Container và serverless:** thiết kế quyền cho workload/role để runtime chỉ gọi các API cần thiết, ưu tiên thông tin xác thực tạm thời khi nền tảng hỗ trợ.
-- **Tích hợp sự kiện:** phân biệt quyền tạo/cấu hình luồng sự kiện với quyền xử lý dữ liệu của consumer.
-- **Giám sát và kiểm soát chi phí:** giới hạn ai có thể xem log, tạo tài nguyên hoặc điều chỉnh cấu hình tính phí; theo dõi quyền nhạy cảm và hoạt động bất thường.
+- **VPC and ECS:** identify APIs that create/modify/delete networks and servers; avoid granting infrastructure admin permissions to runtime applications.
+- **OSS and databases:** separate read, write, list, and administrative permissions; do not infer one service's permissions from another service's syntax.
+- **Containers and serverless:** design permissions for workloads/roles so runtimes call only needed APIs, preferring temporary credentials when supported by the platform.
+- **Event integration:** separate permissions to create/configure event flows from consumer data-processing permissions.
+- **Monitoring and cost control:** limit who can view logs, create resources, or adjust billing settings; watch sensitive permissions and anomalous activity.
 
-Khi xem một policy bất kỳ, hãy đọc theo trình tự: **Ai được gắn policy? Action nào? Resource nào? Effect gì? Condition nào? Các policy và lớp kiểm soát khác là gì?**. Trả lời đủ các câu hỏi đó mới có thể đánh giá liệu RAM policy thực sự áp dụng nguyên tắc quyền tối thiểu cho ứng dụng Alibaba Cloud.
+When reading any policy, follow the sequence: **Who is attached to the policy? Which Action? Which Resource? What Effect? What Condition? What are the other policies and control layers?** Only by answering all of these questions can you evaluate whether a RAM policy genuinely enforces least privilege for an Alibaba Cloud application.

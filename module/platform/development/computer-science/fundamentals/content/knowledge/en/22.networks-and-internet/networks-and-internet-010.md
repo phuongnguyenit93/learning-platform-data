@@ -1,74 +1,74 @@
-# TLS, chứng chỉ và thiết lập kênh truyền được bảo vệ
+# TLS, Certificates, and Establishing a Protected Channel
 
-Khi học viên mở `https://learn.example.com` để nộp bài, trình duyệt cần gửi tài khoản, cookie phiên và nội dung bài nộp qua những mạng mà người dùng không kiểm soát. Nếu chỉ truyền dữ liệu rõ (*plaintext*), người nghe lén trên đường đi có thể đọc nội dung; kẻ đứng giữa có thể sửa kết quả hoặc giả làm máy chủ. Tuy nhiên, nhìn thấy biểu tượng khóa trong trình duyệt **không** tự chứng minh máy chủ đáng tin về mặt nghiệp vụ, cũng không có nghĩa tất cả metadata của kết nối đã được ẩn.
+When a learner opens `https://learn.example.com` to submit an assignment, the browser sends account credentials, session cookies, and submission files across networks the user does not control. If transmitted as *plaintext*, eavesdroppers along the path can read payloads, and active intermediaries can alter scores or impersonate the server. Still, seeing a browser padlock icon **does not** prove the site is trustworthy in business terms, nor does it hide all connection metadata.
 
-**TLS (*Transport Layer Security*)** là giao thức mật mã thiết lập **kênh truyền được bảo vệ** giữa các thực thể giao tiếp. Trong mô hình dùng phổ biến trên web, TLS cung cấp:
+**TLS (*Transport Layer Security*)** is a cryptographic protocol that establishes a **protected communication channel** between endpoints. In standard web usage, TLS provides:
 
-- **Bảo mật nội dung (confidentiality):** người ngoài không đọc được dữ liệu ứng dụng trong bản ghi TLS được mã hóa, nếu thuật toán và khóa được bảo vệ.
-- **Toàn vẹn và xác thực bản ghi (integrity/authenticity):** phát hiện sửa đổi, giả mạo các bản ghi được bảo vệ theo cơ chế của TLS.
-- **Xác thực điểm cuối (authentication):** client kiểm chứng máy chủ theo chứng chỉ, tên miền và chuỗi tin cậy; xác thực client chỉ có khi có cơ chế bổ sung như mTLS.
-- **Thiết lập khóa phiên:** các bên xác lập khóa đối xứng dùng cho phiên mà không gửi khóa phiên bí mật dưới dạng rõ trên mạng.
+- **Confidentiality:** outsiders cannot read application payloads inside encrypted TLS records as long as keys and algorithms remain secure.
+- **Record integrity and authenticity:** tampering or forgery of protected records is detected per TLS verification rules.
+- **Endpoint authentication:** the client verifies the server's certificate, domain name, and chain of trust; client authentication happens only when configured via mechanisms like mTLS.
+- **Session key establishment:** both sides agree on symmetric session keys without transmitting secret traffic keys in plaintext across the wire.
 
-TLS là nền tảng cho **HTTPS**, nhiều kết nối tới cơ sở dữ liệu, email, API nội bộ và những giao thức khác. Bài thuộc chương **Mạng và Internet** của module **COMPUTER_SCIENCE_FUNDAMENTALS**, hướng tới xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp, rồi kết nối với hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế. Các ví dụ thực hành sử dụng **Python 3** và lệnh kiểm tra TLS; chúng chỉ là mẫu tham khảo, **không phải kết quả đã chạy**.
+TLS underpins **HTTPS**, many database connections, email transport, internal APIs, and more. This lesson belongs to the **Networks and the Internet** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, building computer science foundations across computational thinking, data representation, logic, algorithms, data structures, and complexity before tying them to operating systems, networks, databases, and real-world systems. The **Python 3** snippets and CLI inspection commands serve as **reference examples, not captured live runs**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt rõ **HTTP, HTTPS, TLS, TCP, QUIC và DNS** theo nhiệm vụ của từng tầng.
-2. Nêu được mục tiêu và **giới hạn bảo vệ** của TLS trước nghe lén, sửa dữ liệu và giả mạo điểm cuối.
-3. Giải thích vai trò của **mã hóa đối xứng, AEAD, khóa công khai/riêng, chữ ký số, ECDHE và HKDF** ở mức khái niệm.
-4. Mô tả trình tự **TLS 1.3 full handshake** phổ biến và các thông điệp `ClientHello`, `ServerHello`, `Certificate`, `CertificateVerify`, `Finished`.
-5. Hiểu thế nào là **chứng chỉ X.509**, danh tính trong **Subject Alternative Name (SAN)**, **CA**, **chain of trust** và **trust store**.
-6. Phân biệt **xác thực chữ ký/chứng chỉ** với **khớp tên máy chủ**; nhận diện lỗi tên miền, hạn hiệu lực, CA và chain.
-7. Giải thích **forward secrecy**, session resumption, **0-RTT** và nguy cơ **replay**.
-8. Hiểu vai trò **SNI, ALPN, mTLS, HSTS**, và những gì TLS **không bảo vệ** như máy chủ đã bị xâm nhập hoặc logic nghiệp vụ sai.
-9. Viết client Python sử dụng `ssl.create_default_context()` đúng cách, tránh vô hiệu hóa kiểm tra chứng chỉ.
-10. Đọc dấu hiệu lỗi TLS và thực hiện quy trình chẩn đoán có hệ thống mà không bỏ qua xác thực để “chạy được”.
-11. Áp dụng TLS trong kiến trúc reverse proxy, microservice và kết nối cơ sở dữ liệu, bảo vệ cả những đoạn kết nối bên trong.
-12. Phân biệt điều TLS bảo đảm ở **tầng truyền tải** với authentication, authorization và bảo vệ dữ liệu **ở tầng ứng dụng**.
+1. Clearly distinguish **HTTP, HTTPS, TLS, TCP, QUIC, and DNS** by each layer's role.
+2. State the guarantees and **protection limits** of TLS against eavesdropping, tampering, and endpoint spoofing.
+3. Explain conceptually the roles of **symmetric encryption, AEAD, asymmetric public/private keys, digital signatures, ECDHE, and HKDF**.
+4. Trace a standard **TLS 1.3 full handshake**, including `ClientHello`, `ServerHello`, `Certificate`, `CertificateVerify`, and `Finished`.
+5. Explain **X.509 certificates**, **Subject Alternative Name (SAN)** identities, **CAs**, **chains of trust**, and **trust stores**.
+6. Distinguish **signature/chain verification** from **hostname verification**; diagnose domain mismatches, expiration, untrusted CAs, and broken chains.
+7. Explain **forward secrecy**, session resumption, **0-RTT** early data, and **replay** risks.
+8. Explain **SNI, ALPN, mTLS, and HSTS**, along with what TLS **never prevents** (compromised origin servers or buggy app logic).
+9. Write Python clients using `ssl.create_default_context()` properly without disabling certificate verification.
+10. Read TLS error symptoms and run systematic diagnostics without bypassing verification just to "make it work."
+11. Apply TLS across reverse proxies, microservices, and database connections so internal legs stay protected too.
+12. Distinguish what TLS guarantees at the **transport security layer** from **application-layer** authentication, authorization, and data safety.
 
-## 2. Bài toán an ninh: đường mạng không mặc định đáng tin
+## 2. The Security Problem: Networks Are Untrusted by Default
 
-Một yêu cầu từ trình duyệt có thể đi qua router gia đình, điểm truy cập Wi-Fi, ISP, các mạng trung gian và thiết bị phân phối tải trước khi tới ứng dụng. Những thành phần trung gian không nhất thiết thuộc quyền kiểm soát của hai điểm cuối.
+A browser request crosses home routers, Wi-Fi access points, ISPs, transit networks, and load balancers before reaching an application—none of which are necessarily controlled by both endpoints.
 
-### 2.1. Ba kiểu rủi ro cơ bản
+### 2.1. Three Core Network Threat Classes
 
-| Rủi ro | Ví dụ | TLS xử lý trong phạm vi nào? |
+| Threat | Example | How TLS Addresses It (Within Scope) |
 | --- | --- | --- |
-| **Nghe lén thụ động** | Đọc token và bài nộp từ gói tin | Mã hóa nội dung bản ghi TLS |
-| **Sửa dữ liệu trên đường** | Đổi giá trị điểm hoặc nội dung request | Xác thực và phát hiện chỉnh sửa bản ghi |
-| **Giả mạo máy chủ / MITM** | Dẫn người dùng tới endpoint giả | Xác minh chứng chỉ, danh tính tên miền và transcript handshake |
+| **Passive eavesdropping** | Sniffing tokens and submissions on the wire | Encrypts TLS record payloads |
+| **In-transit tampering** | Altering grades or request payloads | Authenticates and detects tampered records |
+| **Server spoofing / MITM** | Redirecting users to an attacker endpoint | Verifies certificate chain, hostname SAN, and handshake transcript |
 
-**MITM (*man-in-the-middle*)** là bên trung gian chủ động xen vào giao tiếp. Để chống MITM, **mã hóa một mình là chưa đủ**: client còn phải xác nhận khóa và danh tính của máy chủ mà nó đang giao tiếp.
+A **MITM (*man-in-the-middle*)** actively intercepts communication. Stopping MITM requires **more than encryption alone**: the client must cryptographically verify the identity and keys of the intended server.
 
-### 2.2. Không bảo vệ được mọi thứ
+### 2.2. What TLS Cannot Solve
 
-TLS không tự:
+TLS by itself does **not**:
 
-- Ngăn một máy chủ hợp lệ cố tình cung cấp nội dung độc hại.
-- Chữa lỗi SQL injection, XSS, CSRF, phân quyền sai hoặc mật khẩu yếu.
-- Mã hóa nội dung sau khi nó đã **được giải mã tại điểm kết thúc TLS**.
-- Ẩn hoàn toàn địa chỉ IP đích, thời điểm/kích cỡ lưu lượng và mọi metadata mạng.
-- Bảo đảm dữ liệu đã được ghi bền vững vào cơ sở dữ liệu.
-- Chứng minh người dùng đang truy cập đúng *tổ chức về mặt pháp lý* chỉ từ biểu tượng khóa.
+- Stop a legitimate server from intentionally serving malicious content.
+- Fix SQL injection, XSS, CSRF, broken authorization, or weak passwords.
+- Protect data *after* it is **decrypted at a TLS termination point**.
+- Hide destination IP addresses, connection timing, payload sizes, or all network metadata.
+- Guarantee data was durably committed to a database.
+- Prove a site represents a *legitimate legal organization* solely from a padlock icon.
 
-Nói cách khác, **TLS bảo vệ một kênh truyền theo hợp đồng mật mã**, còn ứng dụng cần thêm các lớp an ninh và kiểm soát dữ liệu khác.
+In short, **TLS protects a communication channel under cryptographic rules**, while applications still require strong software security and access controls.
 
-### 2.3. Threat model
+### 2.3. Threat Modeling
 
-Trước khi lựa chọn biện pháp, hãy xác định:
+Before selecting controls, define:
 
-1. **Tài sản cần bảo vệ:** mật khẩu, cookie phiên, bài nộp, API key, dữ liệu điểm.
-2. **Đối thủ có quyền gì:** nghe lén mạng, sửa DNS, điều khiển proxy, truy cập thiết bị client hay đánh cắp khóa server?
-3. **Ranh giới tin cậy:** trình duyệt, reverse proxy, service, DB, CA, hệ điều hành và kho khóa.
-4. **Cam kết cần có:** bí mật nội dung, xác thực máy chủ, xác thực client, chống replay hay audit?
+1. **Assets:** passwords, session cookies, submissions, API keys, grades.
+2. **Adversary capabilities:** network sniffing, DNS tampering, rogue proxies, compromised client devices, or stolen server keys?
+3. **Trust boundaries:** browsers, reverse proxies, microservices, DBs, CAs, OSes, and key stores.
+4. **Required guarantees:** confidentiality, server auth, client auth, replay protection, and auditability.
 
-TLS 1.3 mạnh vẫn không bù được tình huống **private key và máy chủ đều bị chiếm quyền**, hoặc client đã bị cài phần mềm đánh cắp dữ liệu trước khi mã hóa.
+Even strong TLS 1.3 cannot protect data if **the server and its private key are compromised**, or if malware on the client captures plaintext before encryption.
 
-## 3. TLS nằm ở đâu trong ngăn xếp mạng?
+## 3. Where Does TLS Sit in the Network Stack?
 
-Với HTTPS qua TCP, cách hình dung đơn giản:
+For HTTPS over TCP, a simple view is:
 
 ```text
 ┌──────────────────────────────────┐
@@ -76,185 +76,180 @@ Với HTTPS qua TCP, cách hình dung đơn giản:
 ├──────────────────────────────────┤
 │ TLS: handshake + protected data  │
 ├──────────────────────────────────┤
-│ TCP: luồng byte tin cậy          │
+│ TCP: reliable byte stream        │
 ├──────────────────────────────────┤
-│ IP: chuyển gói, định tuyến       │
+│ IP: packet forwarding & routing  │
 ├──────────────────────────────────┤
-│ Liên kết: Ethernet / Wi-Fi ...   │
+│ Link: Ethernet / Wi-Fi / ...     │
 └──────────────────────────────────┘
 ```
 
-Trong HTTPS, phần HTTP được mã hóa trong **TLS application data**. TCP bên dưới chỉ chuyển các byte; nó không tự biết các byte đó là HTTP hay nội dung đã mã hóa.
+In HTTPS, HTTP messages travel encrypted inside **TLS application data**. TCP underneath simply ferries opaque bytes without knowing whether they are plaintext HTTP or ciphertext.
 
-### 3.1. HTTP khác HTTPS
+### 3.1. HTTP vs. HTTPS
 
-- **HTTP** định nghĩa giao thức ứng dụng: method, URL path, header, status code và body.
-- **HTTPS** dùng HTTP trên một kênh bảo vệ bằng TLS (hoặc cơ chế tích hợp TLS tương ứng như trong HTTP/3/QUIC).
-- **TLS** không quyết định người dùng được phép xem điểm học viên nào; đây là việc của ứng dụng.
+- **HTTP** defines application semantics: methods, URL paths, headers, status codes, and bodies.
+- **HTTPS** runs HTTP inside a TLS-protected channel (or integrated TLS inside HTTP/3/QUIC).
+- **TLS** never decides which student's grades a user may view—that is application authorization.
 
-Port **443** là mặc định thông dụng của HTTPS nhưng **không phải điều kiện tạo nên TLS**. TLS cũng có thể chạy trên port khác, tùy giao thức và cấu hình.
+Port **443** is the standard default for HTTPS, yet **port numbers do not create TLS**—TLS can run on any configured port.
 
-### 3.2. TLS 1.3 và QUIC/HTTP/3
+### 3.2. TLS 1.3 and QUIC / HTTP/3
 
-HTTP/3 chạy trên **QUIC**, vốn dùng **UDP ở tầng chuyển gói**, tích hợp handshake **TLS 1.3** vào cơ chế thiết lập khóa và xác thực của QUIC. Nó **không** đóng gói các TLS record y hệt HTTPS qua TCP.
+HTTP/3 runs atop **QUIC** over **UDP**, embedding the **TLS 1.3 handshake** directly into QUIC's connection setup and key schedule rather than encapsulating standard TLS-over-TCP records.
 
-Do đó câu “HTTPS luôn là TLS trên TCP” không còn đúng cho mọi phiên bản HTTP; cần phân biệt **HTTP/1.1 hoặc HTTP/2 qua TCP+TLS** với **HTTP/3 qua QUIC**.
+Thus "HTTPS always means TLS over TCP" is outdated—distinguish **HTTP/1.1 or HTTP/2 over TCP+TLS** from **HTTP/3 over QUIC**.
 
-### 3.3. Một kết nối có thể có nhiều đoạn TLS
+### 3.3. A Single Request Can Span Multiple TLS Legs
 
 ```text
 Browser --TLS A--> CDN/Reverse proxy --TLS B--> App server --TLS C--> DB
                           |
-                          +-- nếu HTTP plaintext ở đoạn giữa:
-                              dữ liệu không được TLS bảo vệ trên đoạn đó
+                          +-- if plaintext HTTP in the middle:
+                              data has zero TLS protection on that leg
 ```
 
-TLS thường bảo vệ **giữa từng cặp endpoint nơi TLS được kết thúc**. Nếu CDN/proxy giải mã rồi mở một kết nối mới tới backend, dữ liệu ở proxy tồn tại ở dạng rõ trong bộ nhớ và quyền kiểm soát của proxy. Không nên gọi đó là mã hóa đầu cuối tuyệt đối từ trình duyệt tới DB.
+TLS secures **between each pair of endpoints where TLS terminates**. If a CDN/proxy decrypts traffic and opens a new backend socket, plaintext exists inside that proxy's memory and trust domain—never call that pure browser-to-DB end-to-end encryption.
 
-## 4. Những thành phần mật mã cần hiểu trước
+## 4. Cryptographic Building Blocks to Understand First
 
-TLS kết hợp nhiều thành phần mật mã với **vai trò khác nhau**. Nhầm chúng dễ dẫn tới hiểu sai về chứng chỉ và cách thiết lập khóa.
+TLS combines specialized cryptographic primitives with **distinct roles**. Confusing them muddles certificates and key exchange.
 
-| Thành phần | Công dụng chính | Ví dụ khái niệm |
+| Primitive | Primary Purpose | Conceptual Examples |
 | --- | --- | --- |
-| **Mã hóa đối xứng** | Dùng khóa bí mật chung để mã hóa dữ liệu hiệu quả | AES |
-| **AEAD** | Mã hóa kèm kiểm tra tính toàn vẹn/xác thực bản ghi | AES-GCM, ChaCha20-Poly1305 |
-| **Mật mã bất đối xứng** | Cặp khóa công khai/riêng với các phép toán đặc thù | RSA, khóa đường cong elliptic |
-| **Chữ ký số** | Chứng minh dữ liệu được ký bởi khóa riêng phù hợp | RSA-PSS, ECDSA, EdDSA tùy hỗ trợ |
-| **Trao đổi khóa ECDHE** | Thỏa thuận bí mật chung từ khóa tạm thời | X25519 hoặc nhóm elliptic phù hợp |
-| **KDF/HKDF** | Dẫn xuất các khóa cụ thể từ shared secret và transcript | HKDF trong key schedule TLS 1.3 |
-| **Hash mật mã** | Tạo bản tóm tắt chống va chạm theo giả định thuật toán | SHA-256, SHA-384 |
+| **Symmetric encryption** | Fast bulk payload encryption with shared secret key | AES |
+| **AEAD** | Encryption combined with integrity/authentication tag | AES-GCM, ChaCha20-Poly1305 |
+| **Asymmetric cryptography** | Public/private key pairs with mathematical traps | RSA, elliptic-curve keys |
+| **Digital signatures** | Proves data was signed by matching private key | RSA-PSS, ECDSA, EdDSA where supported |
+| **ECDHE key exchange** | Derives shared secret from ephemeral public shares | X25519 or standard elliptic curves |
+| **KDF / HKDF** | Derives scoped session keys from shared secrets & transcript | HKDF in TLS 1.3 key schedule |
+| **Cryptographic hash** | Produces collision-resistant digests | SHA-256, SHA-384 |
 
-### 4.1. Tại sao dùng mã hóa đối xứng cho dữ liệu?
+### 4.1. Why Use Symmetric Encryption for Bulk Data?
 
-Sau handshake, hai bên có thể mã hóa các bản ghi bằng **khóa đối xứng phiên**, vốn phù hợp cho lượng dữ liệu lớn. Chứng chỉ của máy chủ **không phải khóa trực tiếp dùng mã hóa từng byte HTTP response**.
+After the handshake, peers encrypt records using **symmetric session keys**, far faster for bulk payloads than public-key math. The server's certificate is **never the key directly encrypting every HTTP response byte**.
 
-Trong TLS 1.3, các cipher suite thường chọn **AEAD và hash**; cơ chế trao đổi khóa và thuật toán chữ ký được thương lượng bằng các tham số/extension riêng, chứ không ghép tất cả thành cùng tên cipher suite kiểu TLS cũ.
+In TLS 1.3, cipher suites select **AEAD + hash**, while key exchange groups and signature algorithms are negotiated via dedicated extensions rather than bundled into legacy TLS 1.2 cipher names.
 
-### 4.2. AEAD bảo vệ cả nội dung và tính toàn vẹn
+### 4.2. AEAD Protects Confidentiality and Integrity Together
 
-**Authenticated Encryption with Associated Data (AEAD)** vừa mã hóa nội dung vừa tạo **authentication tag**. Bên nhận xác minh tag trước khi tin dữ liệu. Một bit ciphertext bị sửa theo đường đi có xác suất rất cao làm kiểm tra thất bại theo mức bảo mật của thuật toán.
+**Authenticated Encryption with Associated Data (AEAD)** encrypts plaintext while producing an **authentication tag**. Receivers validate the tag before trusting decrypted bytes—flipping even one ciphertext bit in transit causes verification to fail.
 
-AEAD còn có thể xác thực **associated data** không được mã hóa nhưng phải giữ nguyên; cách TLS dựng nonce, số thứ tự bản ghi và associated data do đặc tả TLS quy định. **Không tự chế cách dùng nonce** khi triển khai giao thức.
+AEAD also authenticates unencrypted **associated data** using strict TLS-defined nonces and record sequence numbers. **Never invent custom nonce schemes** when using TLS or AEAD APIs.
 
-### 4.3. Khóa công khai và riêng không thể hoán đổi vai trò tùy tiện
+### 4.3. Public and Private Keys Are Not Interchangeable
 
-Máy chủ sở hữu một **private key** cho danh tính chứng chỉ; certificate công bố **public key**. Client kiểm chứng máy chủ có quyền dùng private key phù hợp thông qua **chữ ký trên handshake transcript** theo giao thức.
+A server holds a secret **private key** matching the **public key** published inside its certificate. Clients verify the server owns that private key via a **digital signature over the handshake transcript**.
 
-Private key phải được bảo vệ và không bao giờ xuất hiện trong response hay bản thân file chứng chỉ công khai. Việc công khai certificate là bình thường.
+Private keys must remain strictly secret—never include them in responses or public certificates (whereas sharing certificates publicly is completely normal).
 
-### 4.4. ECDHE dùng để tạo shared secret
+### 4.4. ECDHE Establishes the Shared Secret
 
-Trong một full TLS 1.3 handshake thông dụng, client và server trao đổi **khóa công khai ECDHE tạm thời**. Mỗi bên giữ phần bí mật riêng, thực hiện phép toán để thu được shared secret tương ứng. Kẻ nghe lén các khóa công khai không thể dễ dàng suy ra secret nếu giả định mật mã được bảo đảm.
+In a standard TLS 1.3 full handshake, client and server exchange **ephemeral ECDHE public shares**. Each combines the peer's public share with its own ephemeral private secret to derive an identical shared secret without exposing secrets to passive wire sniffers.
 
-**Không gửi “khóa phiên chung” dưới dạng plaintext.** Khóa thực dùng bảo vệ bản ghi được **dẫn xuất** từ những secret và transcript qua key schedule.
+**Traffic keys are never transmitted in plaintext on the wire**—they are **derived** via HKDF from shared secrets and handshake transcripts.
 
-### 4.5. Chữ ký và ECDHE làm hai việc khác nhau
+### 4.5. Signatures and ECDHE Serve Different Jobs
 
-- **Chữ ký của server:** chứng minh sự hiện diện của private key danh tính đã được tin cậy.
-- **Trao đổi khóa ECDHE:** giúp tạo bí mật chung dùng bảo vệ phiên và hỗ trợ forward secrecy.
+- **Server signature:** proves possession of the certified identity's private key.
+- **ECDHE exchange:** establishes an ephemeral shared secret providing forward secrecy.
 
-Một chữ ký hợp lệ từ một **chứng chỉ không được tin cậy hoặc sai hostname** vẫn không đủ để xác thực server mà client định kết nối.
+A valid signature from an **untrusted certificate or mismatched hostname** still fails authentication.
 
-## 5. TLS 1.2 và TLS 1.3: cần xác định phiên bản
+## 5. TLS 1.2 vs. TLS 1.3: Always Check the Version
 
-Tên “TLS” bao gồm các phiên bản có thiết kế handshake khác nhau. Với hệ thống mới, **TLS 1.3** là lựa chọn hiện đại khi cả hai đầu hỗ trợ; TLS 1.2 vẫn được nhiều hệ thống sử dụng với cấu hình an toàn phù hợp. Các phiên bản SSL cũ, TLS 1.0 và TLS 1.1 không nên được chọn cho hệ thống web mới.
+"TLS" spans versions with different handshake flows. Prefer **TLS 1.3** for modern deployments when supported; well-configured **TLS 1.2** remains widely supported; legacy **SSL, TLS 1.0, and TLS 1.1** must never be used on modern web systems.
 
-### 5.1. Khác biệt khái quát
+### 5.1. High-Level Comparison
 
-| Đặc điểm | TLS 1.2 | TLS 1.3 |
+| Feature | TLS 1.2 | TLS 1.3 |
 | --- | --- | --- |
-| Full handshake phổ biến | Thường có nhiều lượt trao đổi hơn | Full handshake thường thiết lập bảo vệ trong ~1 RTT |
-| Bộ thuật toán | Có nhiều kiểu trao đổi khóa/cipher suite lịch sử | Tập thuật toán gọn hơn, AEAD hiện đại |
-| Static RSA key transport | Có trong một số cấu hình TLS 1.2 lịch sử; không nên dùng | Không có kiểu trao khóa static RSA đó |
-| Forward secrecy | Phụ thuộc trao đổi khóa được chọn | Full handshake ECDHE thông dụng có forward secrecy |
-| Chứng chỉ server | Truyền trước khi hoàn tất bảo vệ handshake theo dạng TLS 1.2 điển hình | Certificate được gửi trong **handshake đã mã hóa** sau ServerHello |
-| Resumption | Session ID/ticket và biến thể theo giao thức | PSK/ticket và key schedule TLS 1.3 |
-| 0-RTT application data | Không theo cùng cơ chế TLS 1.3 | Có thể hỗ trợ khi PSK và chính sách cho phép; có replay risk |
+| Standard full handshake | Typically more round-trips | Establishes protection in ~1 RTT |
+| Cipher suites | Broad legacy set (many deprecated) | Streamlined modern AEAD suites only |
+| Static RSA key transport | Exists in legacy configs (avoid) | Removed completely |
+| Forward secrecy | Depends on chosen key exchange | Built into standard ECDHE handshakes |
+| Server certificate | Sent plaintext during typical handshake | Sent **encrypted** inside handshake after `ServerHello` |
+| Resumption | Session IDs / session tickets | PSK / tickets via TLS 1.3 key schedule |
+| 0-RTT early data | Not via TLS 1.3 PSK mechanism | Optional with PSK + policy; carries replay risk |
 
-### 5.2. Không trộn thông điệp từ hai phiên bản
+### 5.2. Never Mix Messages Across Versions
 
-Ví dụ **`ServerKeyExchange`** là một tên thông điệp của các luồng handshake TLS 1.2 nhất định; **TLS 1.3** tổ chức key share vào `ClientHello`/`ServerHello` và có transcript/key schedule khác. Không nên mô tả TLS 1.3 bằng cách chép nguyên trình tự TLS 1.2 rồi thay số phiên bản.
+For instance, **`ServerKeyExchange`** belongs to certain TLS 1.2 flows; **TLS 1.3** embeds key shares inside `ClientHello`/`ServerHello` with a redesigned transcript and key schedule. Never explain TLS 1.3 simply by copying a TLS 1.2 diagram and bumping the version label.
 
-### 5.3. Chuyện gì khi hai đầu hỗ trợ khác nhau?
+### 5.3. Incompatible Versions/Algorithms
 
-Client gửi khả năng phiên bản/thuật toán và server lựa chọn phương án phù hợp theo giao thức và chính sách. Nếu **không có tổ hợp tương thích và được phép**, handshake thất bại; việc “bật mọi phiên bản cũ” để tránh lỗi có thể làm giảm bảo mật.
+Clients advertise supported versions/suites and servers pick an intersection per policy. If **no mutually allowed combination exists**, the handshake fails—never solve compatibility bugs by re-enabling insecure legacy protocols.
 
-## 6. Bắt tay TLS 1.3: nhìn toàn cảnh
+## 6. TLS 1.3 Full Handshake Overview
 
-Một full handshake TLS 1.3 **không dùng PSK, không có client authentication và không cần HelloRetryRequest** có thể được mô tả như sau:
+A standard TLS 1.3 full handshake (**no PSK, no client cert auth, no `HelloRetryRequest`**) flows conceptually as:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    C->>S: ClientHello: phiên bản, thuật toán, key_share, SNI, ALPN ...
-    S-->>C: ServerHello: lựa chọn, key_share
-    Note over C,S: Hai bên dẫn xuất handshake traffic secrets
+    C->>S: ClientHello: versions, suites, key_share, SNI, ALPN ...
+    S-->>C: ServerHello: chosen params, key_share
+    Note over C,S: Both derive handshake traffic secrets
     S-->>C: {EncryptedExtensions}
     S-->>C: {Certificate: chain}
     S-->>C: {CertificateVerify: signature}
     S-->>C: {Finished}
-    Note over C: Kiểm chứng chain, tên, chữ ký, Finished
+    Note over C: Verify chain, hostname, signature, Finished
     C->>S: {Finished}
-    Note over C,S: Hoàn tất xác thực/kỹ thuật khóa theo trình tự
+    Note over C,S: Handshake authentication & key derivation complete
     C->>S: [Encrypted Application Data]
     S-->>C: [Encrypted Application Data]
 ```
 
-Trong sơ đồ, dấu **`{...}`** diễn đạt các thông điệp handshake được bảo vệ sau `ServerHello`; dấu **`[...]`** diễn đạt dữ liệu ứng dụng được mã hóa/xác thực. Đây là mô hình giáo khoa: key schedule thực tế có nhiều loại secret, và khả năng một phía gửi dữ liệu phụ thuộc **trạng thái handshake và API**.
+Here `{...}` denotes handshake messages encrypted under handshake keys after `ServerHello`, and `[...]` denotes AEAD-protected application data. Actual TLS 1.3 schedules derive multiple secrets, and sending early data depends on state and API rules.
 
-### 6.1. “1-RTT” nghĩa là gì?
+### 6.1. What Does "1-RTT" Mean?
 
-Trong mô hình mạng, **round-trip time (RTT)** là khoảng trao đổi đi-về. Full TLS 1.3 handshake có thể thiết lập kết nối sau khoảng một RTT ở tầng TLS khi không có lần thử lại đặc biệt. Nhưng **TCP connection establishment**, DNS, HTTP, proxy, packet loss và thời gian xử lý server có thể làm tổng thời gian của lần truy cập HTTPS lớn hơn nhiều.
+In networking, **RTT (round-trip time)** is one client-to-server-and-back cycle. A TLS 1.3 full handshake establishes TLS keys in roughly 1 TLS RTT when `key_share` matches—yet **TCP setup**, DNS, HTTP, proxies, packet loss, and server processing make total HTTPS page load take longer than 1 RTT.
 
-Không kết luận trang web phản hồi sau đúng một RTT chỉ vì dùng TLS 1.3.
+### 6.2. `HelloRetryRequest`
 
-### 6.2. HelloRetryRequest
+If the client guesses the wrong curve in its initial `key_share`, the server replies with **`HelloRetryRequest`** asking for a matching `key_share`, adding an extra round-trip.
 
-Nếu client chưa đưa `key_share` phù hợp lựa chọn của server trong một số trường hợp, server có thể dùng **`HelloRetryRequest`** theo giao thức để yêu cầu ClientHello khác. Luồng handshake và latency khi đó khác ví dụ đơn giản.
+### 6.3. Encrypted Channel ≠ Verified Identity
 
-### 6.3. Kết nối được mã hóa chưa đồng nghĩa hostname đã đúng
+After `ServerHello`, both peers already compute handshake keys, yet the client **still must verify the certificate chain and hostname** before trusting the server. Having working encryption keys is different from talking to the right server.
 
-Sau `ServerHello`, hai phía có thể dẫn xuất khóa handshake, nhưng client vẫn phải **kiểm tra chứng chỉ và danh tính** trước khi chấp nhận server làm điểm cuối đáng tin cậy. **Khóa dùng được** khác với **khóa thuộc đúng bên mong muốn**.
+## 7. `ClientHello`: Client Proposes Capabilities
 
-## 7. `ClientHello`: client đề xuất khả năng
+Clients open handshakes with `ClientHello` containing:
+- Client random and session fields.
+- Supported cipher suites.
+- `supported_versions` (including TLS 1.3).
+- `supported_groups` and initial **`key_share`**.
+- **SNI** (*Server Name Indication*) when connecting by hostname.
+- **ALPN** (*Application-Layer Protocol Negotiation*), e.g., `h2`, `http/1.1`.
+- Optional PSK/resumption extensions.
 
-Client bắt đầu handshake bằng `ClientHello` với các trường/extension theo phiên bản:
+### 7.1. Why Send `key_share` Upfront?
 
-- Random và những dữ liệu handshake cần thiết.
-- Danh sách cipher suite được hỗ trợ.
-- `supported_versions`, trong đó có TLS 1.3 nếu hỗ trợ.
-- `supported_groups` và `key_share` dùng cho trao đổi khóa.
-- **SNI** (*Server Name Indication*) khi thích hợp.
-- **ALPN** (*Application-Layer Protocol Negotiation*) cho giao thức ứng dụng như HTTP/2.
-- Các extension khác, ví dụ cơ chế PSK/resumption nếu được sử dụng.
+Sending an ephemeral public key share in `ClientHello` lets the server compute the shared secret in one turn without knowing any client secret.
 
-### 7.1. Tại sao cần key share?
+### 7.2. Why Is SNI Needed?
 
-Client gửi một giá trị công khai của trao đổi khóa tạm thời để server có thể phối hợp tạo shared secret mà **không biết trước bí mật riêng của client**.
+One IP address frequently hosts many domain names (`learn.example.com`, `api.example.com`). SNI tells the server/proxy **which certificate and virtual host** to serve.
 
-### 7.2. Tại sao cần SNI?
+**SNI is a routing hint, never proof of identity.** Clients still verify the returned certificate's SAN matches the target hostname.
 
-Một IP có thể phục vụ nhiều hostname. SNI giúp server hoặc reverse proxy chọn **chứng chỉ/cấu hình virtual host** phù hợp, ví dụ `learn.example.com` và `api.example.com` cùng một địa chỉ IP.
+### 7.3. Is SNI Always Encrypted?
 
-**SNI là gợi ý để server lựa chọn cấu hình, không thay thế kiểm tra hostname.** Client vẫn phải xác minh certificate trả về khớp với hostname định truy cập.
+In traditional TLS 1.2 and standard TLS 1.3, the hostname inside `ClientHello` SNI is visible in plaintext on the wire. **Encrypted ClientHello (ECH)** protects ClientHello metadata (including SNI) where both client, DNS/HTTPS records, and server support it.
 
-### 7.3. SNI có luôn được mã hóa không?
+**Never claim all TLS 1.3 automatically hides SNI.** Even with ECH, IP addresses, timing, and packet sizes remain observable.
 
-Trong TLS truyền thống, tên máy chủ trong SNI của `ClientHello` thường có thể bị quan sát trên đường mạng. **Encrypted ClientHello (ECH)** là cơ chế hiện đại giúp bảo vệ thêm phần thông tin ClientHello, bao gồm tên riêng được che, trong những triển khai có hỗ trợ và cấu hình phù hợp.
+## 8. `ServerHello` and Handshake Key Derivation
 
-**Không được khẳng định mọi TLS 1.3 mặc định đã ẩn SNI.** Ngay cả khi có ECH, metadata khác như địa chỉ IP, timing và traffic patterns vẫn có thể bị quan sát.
+The server selects parameters and sends `ServerHello` with its ephemeral `key_share`. Both compute the **shared secret**.
 
-## 8. `ServerHello` và dẫn xuất khóa handshake
+### 8.1. Traffic Keys Never Travel on the Wire
 
-Server chọn tham số phù hợp, gửi `ServerHello` kèm key share của mình trong trường hợp ECDHE phổ biến. Hai phía dùng bí mật riêng của mình và thông tin công khai của phía kia để tạo **shared secret**.
-
-### 8.1. Khóa traffic không gửi trên dây
-
-Thay vì gửi `server_write_key` hay `client_write_key` trực tiếp, TLS 1.3 sử dụng **HKDF-based key schedule** để dẫn xuất nhiều secret/khóa từ những nguồn đầu vào của handshake.
-
-Sơ đồ trực giác:
+Rather than sending keys directly, TLS 1.3 runs an **HKDF key schedule** driven by handshake inputs and transcript hashes:
 
 ```text
 Client ephemeral secret + server public share
@@ -268,91 +263,82 @@ Server ephemeral secret + client public share
                  |
           Application traffic secrets
                  |
-     Khóa và IV theo từng hướng truyền
+     Directional keys and IVs
 ```
 
-Sơ đồ là **đơn giản hóa**: TLS 1.3 còn có early secret, handshake secret, master secret, các nhãn HKDF và transcript hashes theo đặc tả. Cũng có thể có PSK, hoặc chế độ trao đổi khóa khác theo những extension/cấu hình phù hợp.
+This diagram is simplified (omitting early secrets, master secrets, and HKDF labels), yet illustrates why shared traffic keys stay invisible on the network.
 
-### 8.2. Vì sao cần transcript hash?
+### 8.2. Why Bind Keys to Transcript Hashes?
 
-TLS ràng buộc quá trình xác thực và dẫn xuất khóa với **chuỗi thông điệp handshake** mà hai bên đã thấy. Nếu kẻ tấn công sửa các tham số quan trọng trên đường đi, bước kiểm tra transcript và chữ ký/Finished có thể phát hiện sự không nhất quán theo cơ chế bảo mật.
+By hashing all prior handshake messages into key derivation and signatures, any tampering with `ClientHello` or `ServerHello` breaks `CertificateVerify`/`Finished` verification cleanly.
 
-**Không phải chỉ cần dùng cùng phép toán ECDHE là chống được mọi MITM.** Xác thực bằng certificate và kiểm tra transcript là phần thiết yếu để gắn khóa với đúng server.
+**ECDHE alone never defeats MITM**—certificate signatures and transcript hashes anchor keys to the real server.
 
-## 9. `EncryptedExtensions`, certificate và xác thực server
+## 9. `EncryptedExtensions`, `Certificate`, and Server Authentication
 
-Sau `ServerHello`, server gửi các thông điệp handshake đã mã hóa theo khóa handshake trong full TLS 1.3 thông dụng.
+After `ServerHello`, TLS 1.3 encrypts subsequent handshake flights under handshake traffic keys.
 
 ### 9.1. `EncryptedExtensions`
 
-Thông điệp này chứa một số thông số mở rộng được thương lượng sau `ServerHello`. Ví dụ **ALPN selection** có thể nằm ở đây, giúp hai bên nhất trí giao thức ứng dụng sẽ dùng trong kết nối TLS.
+Carries post-`ServerHello` extensions such as the negotiated **ALPN** application protocol (`h2` vs. `http/1.1`).
 
 ### 9.2. `Certificate`
 
-Server gửi thông tin chứng chỉ (thường là certificate của chính nó và các **intermediate certificates** cần thiết). Chứng chỉ chứa **public key danh tính** và những thuộc tính được CA/chủ thể chứng thực theo cơ chế X.509.
-
-Không phải server phải gửi mọi root CA: **root** thường đã có trong trust store của client. Chuỗi có thể được xây từ chứng chỉ server gửi cộng chứng chỉ client đã biết hoặc tải theo chính sách, nên không thể mặc định mọi client sẽ tự động tìm được intermediate còn thiếu.
+Delivers the server's leaf certificate plus needed **intermediate CA certificates** (typically omitting the root CA already sitting in client trust stores). Never rely on clients magically downloading missing intermediates on their own.
 
 ### 9.3. `CertificateVerify`
 
-Server ký thông tin handshake theo định dạng giao thức bằng **private key tương ứng với chứng chỉ**. Client xác minh chữ ký qua public key của certificate đã nhận.
-
-Việc này chứng minh server có khả năng sử dụng private key phù hợp **trong handshake hiện tại**, nhưng không thay thế yêu cầu **certificate chain hợp lệ và hostname đúng**.
+The server signs the handshake transcript hash using its **leaf private key**. The client verifies the signature against the leaf certificate's public key—proving the peer actually controls the certified private key right now.
 
 ### 9.4. `Finished`
 
-Thông điệp `Finished` cung cấp kiểm tra mật mã đối với transcript handshake dưới khóa được dẫn xuất thích hợp, giúp phát hiện thay đổi hoặc sự không nhất quán của quá trình bắt tay.
+Exchanged by both peers, `Finished` verifies an HMAC/MAC over the entire handshake transcript under derived keys, sealing handshake integrity before sending sensitive application payloads.
 
-Client cũng gửi `Finished` sau khi xử lý các bước cần thiết. **Các bên phải hoàn thành những bước xác minh bắt buộc trước khi tin kết nối để gửi dữ liệu nhạy cảm.**
+## 10. Transitioning to Application Data
 
-## 10. Từ khóa handshake sang application data
+Once `Finished` verifies, both peers switch to **application traffic keys**.
 
-Sau những bước xác thực và dẫn xuất khóa theo state machine của TLS 1.3, các bên trao đổi **application data** được bảo vệ bằng **application traffic keys**, phân biệt với handshake traffic keys.
+### 10.1. Directional Keys
 
-### 10.1. Khóa theo từng hướng
+Client->server and server->client flows use distinct keys/IVs and sequence counters managed inside the TLS library per AEAD rules.
 
-TLS dẫn xuất material riêng cho luồng **client → server** và **server → client**. Việc dùng khóa/IV theo hướng và trình tự bản ghi giúp bảo vệ thông điệp theo cơ chế AEAD; cách xây nonce và quản lý số thứ tự do thư viện TLS thực hiện.
+### 10.2. What Is a TLS Record?
 
-### 10.2. Record là gì?
+The **TLS record layer** encrypts stream slices into framed records whose borders **do not align** with application `send` calls or HTTP messages.
 
-**TLS record layer** chia dữ liệu thành các bản ghi được bảo vệ. Ranh giới record TLS **không nhất thiết trùng** ranh giới lệnh `send` của ứng dụng hoặc ranh giới HTTP message.
+Calling `recv(4096)` on a TLS-wrapped socket can still return short chunks—always frame HTTP/app payloads properly (`Content-Length`, chunked, HTTP/2 frames).
 
-Một `recv(4096)` ở API socket bảo vệ TLS vẫn có thể nhận **ít dữ liệu hơn mong đợi**. Ứng dụng phải đọc theo đúng giao thức framing (Content-Length, chunked framing, HTTP/2 frames v.v.) thay vì suy “mỗi lần đọc là một thông điệp hoàn chỉnh”.
+### 10.3. Never Hand-Roll TLS Cryptography
 
-### 10.3. Không tự viết lại TLS crypto
+Vetted TLS libraries manage state machines, nonces, record sequences, constant-time checks, and version negotiation. Custom "mini-TLS" wrappers almost always break subtle identity, nonce, or error-oracle guarantees.
 
-Thư viện TLS đã xử lý trạng thái handshake, key schedule, số thứ tự record, nonce, authentication tag, phát hiện lỗi và tương thích phiên bản. Tự ghép các hàm AES, ECDHE và chữ ký để tạo “TLS rút gọn” là nguy cơ lớn vì rất dễ sai **xác thực danh tính, replay, nonce và thông điệp lỗi**.
+## 11. What Is an X.509 Certificate?
 
-## 11. Chứng chỉ X.509 là gì?
+An X.509 **digital certificate** is a signed structure binding a **public key** to an **identity and attested attributes** under a trust policy.
 
-**Chứng chỉ số** trong TLS dựa trên định dạng X.509 là một cấu trúc dữ liệu được ký số, dùng để liên kết **khóa công khai** với **danh tính và những thuộc tính được chứng thực** theo một chính sách tin cậy.
+It is **not**:
+- A secret password clients must hide.
+- The server's private key.
+- Proof the web app has zero bugs or malware.
+- A blank permission slip for arbitrary URLs.
 
-Nó không phải:
+### 11.1. Common Fields and Extensions
 
-- Một mật khẩu bí mật mà client cần giữ kín.
-- Khóa riêng của server.
-- Bằng chứng chắc chắn ứng dụng không bị xâm nhập.
-- Giấy phép tự động cho mọi URL hoặc mọi mục đích sử dụng.
-
-### 11.1. Các trường thường gặp
-
-| Trường hoặc extension | Vai trò |
+| Field / Extension | Role |
 | --- | --- |
-| **Subject** | Thông tin chủ thể của certificate |
-| **Issuer** | Tên chủ thể phát hành/ký certificate |
-| **Subject Public Key Info** | Khóa công khai và thông tin thuật toán |
-| **Serial Number** | Số định danh certificate trong phạm vi CA phát hành |
-| **Not Before / Not After** | Khoảng hiệu lực được ghi trong certificate |
-| **Subject Alternative Name (SAN)** | Danh tính được phép, thường là DNS names hoặc IP addresses |
-| **Key Usage** | Những cách dùng khóa được phép theo extension |
-| **Extended Key Usage (EKU)** | Mục đích mở rộng, ví dụ server authentication |
-| **Basic Constraints** | Certificate có được dùng như CA hay không, và giới hạn đường CA |
-| **Authority/Subject Key Identifier** | Gợi ý liên kết khóa, hỗ trợ xây dựng chain |
-| **Signature Algorithm / Signature** | Thuật toán và chữ ký của bên phát hành |
+| **Subject** | Certificate subject name metadata |
+| **Issuer** | Issuing CA identifier |
+| **Subject Public Key Info** | Certified public key and algorithm |
+| **Serial Number** | Unique serial within issuing CA |
+| **Not Before / Not After** | Validity period timestamps |
+| **Subject Alternative Name (SAN)** | Authorized DNS names or IP addresses |
+| **Key Usage** | Permitted cryptographic operations |
+| **Extended Key Usage (EKU)** | Usage scope (e.g., server authentication) |
+| **Basic Constraints** | Whether cert is a CA (`CA:TRUE`/`FALSE`) & pathlen |
+| **Authority / Subject Key ID** | Key identifiers assisting chain building |
+| **Signature Algorithm / Value** | Issuer's digital signature |
 
-Tên và nghĩa chính xác do đặc tả/profile của X.509 và cách client kiểm chứng quy định. Không phải mọi trường đều bắt buộc có trong mọi certificate hoặc được mọi ứng dụng sử dụng giống nhau.
-
-### 11.2. Chứng chỉ máy chủ và khóa riêng
+### 11.2. Server Certificate vs. Private Key
 
 ```text
 certificate.pem (public):
@@ -363,24 +349,22 @@ certificate.pem (public):
 
 private-key.pem (secret):
   Private key = K_priv
-  Chỉ người/chương trình có thẩm quyền được dùng
+  Accessible only to authorized server processes
 ```
 
-Tên tệp ở đây chỉ minh họa. Một hệ thống có thể dùng PEM, DER, PKCS#12, keystore hoặc HSM. **Không đưa private key vào kho mã nguồn công khai, log, ticket hỗ trợ hoặc tài liệu học tập.**
+Store private keys safely (restricted permissions, keystores, HSMs, secret managers)—**never commit private keys to repos, logs, support tickets, or docs**.
 
-### 11.3. Chứng chỉ khác certificate request
+### 11.3. Certificate vs. CSR
 
-**CSR (*Certificate Signing Request*)** là yêu cầu chứa public key và những thuộc tính cần chứng thực, kèm cơ chế chứng minh kiểm soát khóa. CSR **không tự là certificate được một CA tin cậy cấp**.
+A **CSR (*Certificate Signing Request*)** bundles a public key and requested identity signed by the requester's private key to ask a CA for a certificate. A CSR itself is **not** a trusted CA-issued certificate.
 
-Khi phát hành, CA có thể xác minh quyền kiểm soát tên miền và áp chính sách trước khi ký certificate. Certificate có hạn sử dụng và cần được cấp/đổi theo quy trình vận hành.
+## 12. SAN, Hostnames, and Target Verification
 
-## 12. SAN, hostname và cách xác thực đích cần kết nối
+When visiting `https://learn.example.com`, the client verifies the **hostname `learn.example.com`**, not merely whatever IP DNS happened to return.
 
-Giả sử client mở `https://learn.example.com`. **Danh tính mà client muốn xác minh** thông thường là `learn.example.com`, không chỉ là địa chỉ IP vừa được DNS trả về hoặc tên của server trong một log.
+### 12.1. `SAN` Is the Authoritative Hostname List
 
-### 12.1. SAN là nguồn danh tính tên miền quan trọng
-
-Ví dụ certificate có:
+Suppose a certificate lists:
 
 ```text
 Subject Alternative Name:
@@ -388,301 +372,249 @@ Subject Alternative Name:
     DNS: api.example.com
 ```
 
-Client kết nối tới `learn.example.com` có thể khớp SAN phù hợp; kết nối tới `grades.example.com` **không được tự coi là hợp lệ** nếu tên đó không thuộc danh sách hoặc mẫu SAN hợp lệ.
+It matches `learn.example.com` and `api.example.com`, **never `grades.example.com`**.
 
-**Common Name (CN) trong Subject không phải thay thế chung đáng tin cậy cho SAN** trong kiểm chứng hostname HTTPS hiện đại. Hãy phát hành certificate có SAN đúng, thay vì trông chờ cơ chế fallback của client cũ.
+**Subject `CN` (Common Name) is not a reliable modern fallback for HTTPS SAN checks.** Always issue certificates with complete `SAN` entries.
 
-### 12.2. Wildcard không khớp vô hạn cấp tên miền
-
-Một mẫu:
+### 12.2. Wildcards Match One Label Level Only
 
 ```text
 DNS: *.example.com
 ```
 
-thường có thể khớp `api.example.com` và `learn.example.com` theo quy tắc kiểm chứng hostname tương ứng, nhưng **không có nghĩa** khớp `example.com` hoặc `a.b.example.com`. Những trường hợp wildcard còn có ràng buộc đối với vị trí wildcard và IDN theo thư viện/profile áp dụng.
+matches `api.example.com` and `learn.example.com`, **not bare `example.com` or multi-level `a.b.example.com`**. Never write naive checks like `hostname.endswith("example.com")`, which accepts `attackerexample.com`!
 
-Không tự xây bộ so tên miền bằng cách kiểm tra `hostname.endswith("example.com")`. Biểu thức đó có thể chấp nhận `attackerexample.com` hoặc tên nguy hiểm khác.
+### 12.3. Connecting by IP Literal
 
-### 12.3. Truy cập bằng IP
+Visiting `https://192.0.2.10` checks **IP address SANs**—a DNS SAN never matches a raw IP URL (`192.0.2.10` is documentation-only here). Prefer hostnames cleanly when designing services.
 
-Nếu ứng dụng truy cập trực tiếp `https://192.0.2.10`, danh tính đích có thể là **địa chỉ IP**. Certificate cần có SAN kiểu **IP address** phù hợp theo quy tắc client; một SAN kiểu DNS cho `server.example.com` không tự khớp địa chỉ IP đó.
+### 12.4. IDNs and Normalization
 
-Địa chỉ `192.0.2.10` thuộc khối tài liệu minh họa, không phải đích mạng để thử kết nối thực. Có thể chọn truy cập bằng hostname hợp lệ thay vì IP khi thiết kế dịch vụ.
+Use standard TLS/IDNA libraries for Unicode/Punycode hostname matching to avoid homograph vulnerabilities rather than ad-hoc string comparisons.
 
-### 12.4. IDN và chuẩn hóa tên
+## 13. CAs, Intermediates, and Chains of Trust
 
-Tên miền quốc tế hóa có thể có dạng Unicode hiển thị và biểu diễn ASCII tương ứng (IDNA). Trình duyệt/thư viện TLS xử lý chuẩn hóa và so khớp theo chính sách. **Không tự thay thế chuẩn hostname validation bằng so chuỗi Unicode tự viết**, đặc biệt với tên gần giống nhau về hình dạng (*homograph*).
-
-## 13. CA, intermediate và chuỗi tin cậy
-
-**Certificate Authority (CA)** là thực thể có quyền phát hành/ký certificate theo một chính sách. Trong hệ PKI thường gặp, certificate server không đứng độc lập mà có **certificate chain** dẫn tới một **trust anchor** mà client đã chấp nhận.
+A **Certificate Authority (CA)** signs certificates per policy. Web certificates link up through a **certificate chain** to a client-trusted **trust anchor**:
 
 ```mermaid
 flowchart TB
-    ROOT["Root CA: trust anchor trong client store"]
-    INT["Intermediate CA: được Root hoặc CA cao hơn ký"]
+    ROOT["Root CA: trust anchor in client store"]
+    INT["Intermediate CA: signed by Root or higher CA"]
     LEAF["Leaf certificate: learn.example.com"]
-    ROOT -->|Chứng thực khả năng phát hành| INT
-    INT -->|Ký leaf| LEAF
-    LEAF --> APP["Kênh TLS của dịch vụ"]
+    ROOT -->|Certifies issuing authority| INT
+    INT -->|Signs leaf| LEAF
+    LEAF --> APP["Service TLS channel"]
 ```
 
-Sơ đồ là chuỗi đơn giản; PKI thực có thể có cross-signing, nhiều đường xây chain và chính sách tin cậy khác nhau. **Một self-signed root chỉ đáng tin nếu client thực sự tin trust anchor đó**.
+Real PKI adds cross-signing and multiple candidate chains, yet **a self-signed root is trusted solely because the client explicitly configured it as a trust anchor**.
 
 ### 13.1. Root CA
 
-Root certificate thường tự ký và được **cấu hình là trust anchor** trong hệ điều hành, trình duyệt hoặc ứng dụng. Tính tin cậy của root **đến từ chính sách tin cậy của client**, không phải vì chữ ký tự ký có phép màu.
-
-Một certificate tự ký của kẻ tấn công vẫn có thể có chữ ký toán học hoàn toàn hợp lệ nhưng **không** đáng tin trên máy client.
+Root certificates are self-signed trust anchors pre-installed in OSes, browsers, or app trust bundles. Trust stems from **client trust store policy**, not self-signing math.
 
 ### 13.2. Intermediate CA
 
-Nhiều hệ thống không dùng trực tiếp root key để ký mọi leaf certificate; thay vào đó có **intermediate CA** được root hoặc CA khác ký. Intermediate thường cần có các extension CA phù hợp như `CA:TRUE`, key usage cho ký certificate và những ràng buộc đường chain.
+CAs isolate offline roots by signing **intermediate CAs** (`CA:TRUE`, keyCertSign) that issue day-to-day leaf certs.
 
-### 13.3. Leaf certificate
+### 13.3. Leaf Certificate
 
-Certificate máy chủ (*end-entity/leaf*) thường gắn public key với hostname. Trong web PKI, nó phải đáp ứng các điều kiện về **SAN, hiệu lực, mục đích sử dụng và chuỗi hợp lệ**.
+Server (*end-entity*) certificates bind a public key to `SAN` hostnames/IPs with serverAuth EKU. Never serve a broad CA cert directly as a website leaf cert.
 
-Không nên đem một certificate CA với quyền cấp phát quá rộng gắn làm certificate phục vụ web chỉ vì “cũng có public key”.
+### 13.4. Why Servers Must Send Intermediate Certificates
 
-### 13.4. Tại sao server thường gửi intermediate?
+Clients carry root CAs, **not every intermediate CA**. Serving the full chain (leaf + intermediates) ensures reliable verification across every client.
 
-Client có root trust anchor nhưng có thể **không lưu mọi intermediate**. Server gửi intermediate cần thiết giúp client xây chain. Nếu thiếu intermediate, một số client có thể thất bại dù leaf và root có vẻ bình thường.
+## 14. Certificate Verification Is a Multi-Step Pipeline
 
-Một số hệ có thể tải intermediate qua URI hoặc cache, nhưng **không thể dựa vào khả năng đó cho mọi client**.
+A properly configured TLS client performs:
 
-## 14. Kiểm chứng certificate là một chuỗi bước, không phải một phép so chữ ký
+1. Determine expected **target hostname/IP**.
+2. Receive leaf + intermediate certificates.
+3. Build a **valid path to a trusted root anchor**.
+4. Verify **all signatures, `Basic Constraints`, `Key Usage`/`EKU`, and chain policies**.
+5. Check **validity window (`Not Before` / `Not After`)**.
+6. Match **requested hostname/IP against `SAN`** per standard rules.
+7. Apply **revocation / Certificate Transparency** checks per client policy.
+8. Verify `CertificateVerify` and `Finished` before trusting the socket.
 
-Một client được cấu hình an toàn thông thường cần:
+**Never implement custom path validation** by comparing `issuer == subject` or naive signature checks—rely on audited TLS/X.509 stacks.
 
-1. Xác định **hostname/danh tính đích** mà chương trình muốn liên lạc.
-2. Nhận certificate và chứng chỉ trung gian khi có.
-3. Xây **đường chứng thực hợp lệ tới trust anchor** được cấu hình.
-4. Kiểm tra **chữ ký, basic constraints, key usage/EKU**, chính sách và những ràng buộc đường chain theo profile.
-5. Kiểm tra **thời hạn hiệu lực** tại thời điểm và chính sách tương ứng.
-6. Kiểm tra **SAN khớp danh tính đích**, với quy tắc hostname/IP chuẩn.
-7. Thực hiện kiểm tra **revocation/CT** nếu client và môi trường yêu cầu; cách xử lý khác nhau theo stack.
-8. Xác minh các thông điệp handshake gắn public key với private key và transcript, rồi mới dùng kết nối như điểm cuối được tin cậy.
+### 14.1. Valid Signature, Wrong Hostname
 
-**Không tự cài lại certificate path validation trong mã ứng dụng** chỉ bằng so `issuer == subject`, so một chuỗi PEM hoặc “xác nhận signature là đủ”. Hãy dùng thư viện TLS/X.509 đáng tin cậy cùng chính sách được kiểm chứng.
+A valid CA-signed cert for `api.example.com` must be **rejected** when connecting to `learn.example.com`.
 
-### 14.1. Đúng chữ ký nhưng sai hostname
+### 14.2. Right Hostname, Untrusted CA
 
-Một server có certificate hợp lệ cho `api.example.com`, còn client đang cần `learn.example.com`. **CA signature hợp lệ chưa đủ**: client phải từ chối nếu certificate không có SAN phù hợp với `learn.example.com`.
+An attacker's self-signed cert listing `SAN: learn.example.com` must be **rejected** because no trusted anchor signs it. Never "fix" this by disabling verification.
 
-### 14.2. Đúng hostname nhưng CA không đáng tin
+### 14.3. Expired Certificates
 
-Một kẻ tấn công có thể tự tạo certificate chứa SAN `learn.example.com` và tự ký. Tên đúng **chưa đủ**; client phải tìm được đường tin cậy tới trust anchor được phép. Không được “sửa” lỗi bằng cách tắt verify.
+Expired certificates (`Not After` passed) fail verification. Renew certificates proactively and verify system clocks—**never turn system clocks backward as a workaround**.
 
-### 14.3. Certificate hết hạn
+### 14.4. Deprecated Algorithms
 
-Ngay cả khi tên và chữ ký đúng, certificate ngoài khoảng hiệu lực có thể bị từ chối. Cần xem thời gian hệ thống của client, hạn certificate, cách triển khai và điều kiện phát hành/gia hạn.
+Weak signatures (e.g., SHA-1), undersized RSA keys, or disallowed parameters fail modern client verification even when names match.
 
-**Không chỉnh lùi đồng hồ hệ thống để dùng certificate hết hạn**, vì có thể gây rối loạn những kiểm tra thời gian khác.
+## 15. Trust Stores: Why Two Devices Disagree
 
-### 14.4. Thuật toán và cấu hình
+A **trust store** holds accepted root anchors and policy, managed by:
+- Operating systems.
+- Browsers (independent or OS-backed).
+- Language runtimes / CA bundles (`certifi`, container OS packages).
+- Enterprise device policies adding private internal CAs.
 
-Certificate còn có yêu cầu về thuật toán/chỉ số an ninh theo chính sách của client và phiên bản TLS. Một certificate dùng thuật toán đã bị cấm hoặc cấu hình server không có thuật toán giao tiếp tương thích có thể thất bại dù tên đúng.
+### 15.1. One Server, Different Outcomes
 
-## 15. Trust store: tại sao hai thiết bị có thể quyết định khác nhau?
+An enterprise laptop trusting an internal corporate root validates an internal cert cleanly; a personal phone without that root fails verification. Fix via controlled CA deployment or public CA usage—**never by disabling verification**.
 
-**Trust store** là tập trust anchor và chính sách mà client sử dụng để xác minh certificate chain. Nó có thể do:
+### 15.2. Installing a Root CA Is a High-Privilege Decision
 
-- Hệ điều hành quản lý.
-- Trình duyệt có bộ tin cậy riêng hoặc phối hợp với hệ điều hành.
-- Runtime/ứng dụng đóng gói CA bundle riêng.
-- Tổ chức cấp thêm internal CA theo chính sách.
+Any trusted root CA can issue certificates for websites trusted by that machine—distribute internal roots carefully with scoped trust where possible.
 
-### 15.1. Một server, hai kết quả
+### 15.3. Outdated Trust Stores
 
-Giả sử certificate của máy chủ được ký bởi **CA nội bộ của doanh nghiệp**:
+Unpatched containers or legacy OSes lack modern roots and keep distrusted legacy roots—updating CA bundles/runtimes often fixes unexpected failures cleanly.
 
-- Laptop doanh nghiệp đã cài internal root CA → có thể xây chain tin cậy.
-- Máy cá nhân không tin root nội bộ → xác minh thất bại.
+## 16. Self-Signed Certificates and Private CAs
 
-Đây không nhất thiết là lỗi kỹ thuật TLS ở server; có thể là **mô hình tin cậy khác nhau**. Để khắc phục, cần triển khai trust anchor bằng quy trình có kiểm soát hoặc dùng CA phù hợp với đối tượng client, **không tắt certificate validation**.
+A **self-signed certificate** signs itself with its own private key. It still performs **TLS encryption**—the gap is **lacking an external trust anchor proving identity**.
 
-### 15.2. Root CA trong máy là một quyết định bảo mật
+### 16.1. Controlled Labs
 
-Thêm một root CA vào trust store có thể trao cho thực thể đó khả năng phát hành certificate mà client tin cho những tên và mục đích tương ứng theo chính sách. Đây là thao tác **nhạy cảm**, cần phân phối qua quản trị cấu hình và giới hạn phạm vi tin cậy khi có thể.
+In local labs, configure clients to trust that specific cert or lab CA explicitly—never train users to click past browser cert warnings in real apps.
 
-### 15.3. Trust store lỗi thời
+### 16.2. Private PKI for Internal Infrastructure
 
-Thiết bị không cập nhật có thể không biết root mới, vẫn tin root đã bị loại khỏi chương trình tin cậy hoặc thiếu những chính sách xác thực hiện đại. Vì vậy **cập nhật CA bundle/runtime/OS** có thể quan trọng khi khắc phục lỗi, nhưng cần làm đúng quy trình thay vì chấp nhận mọi certificate.
+Organizations operate **private CAs** for internal services, DBs, and mTLS—enforcing strict issuance permissions, key protection, rotation, revocation, and distinct `serverAuth`/`clientAuth` roles.
 
-## 16. Certificate tự ký và CA riêng: sử dụng đúng phạm vi
+### 16.3. Public CA vs. Self-Signed
 
-**Self-signed certificate** là certificate tự ký bằng khóa riêng của chính nó. Điều này **không tự nghĩa “không mã hóa”**: TLS vẫn có thể tạo kênh mã hóa. Vấn đề là **client có lý do xác thực danh tính đó không**.
+Public WebPKI CAs undergo strict domain validation and CT logging for global browser trust (still never guaranteeing business honesty), whereas private CAs serve bounded internal domains.
 
-### 16.1. Phòng thí nghiệm nội bộ
+## 17. Certificate Revocation: CRL, OCSP, and Real Limits
 
-Trong môi trường thử nghiệm, có thể tạo một certificate tự ký và **cấu hình client tin trực tiếp certificate/CA được biết trước**. Khi ấy việc xác thực có thể đúng theo mô hình tin cậy hẹp đó, miễn danh tính và điều kiện khác đều được kiểm tra.
-
-Không nên gửi người dùng đại trà hướng dẫn “bỏ qua cảnh báo chứng chỉ” như một giải pháp triển khai sản phẩm.
-
-### 16.2. Private PKI cho mạng nội bộ
-
-Tổ chức có thể vận hành **private CA** để cấp certificate cho những hostname nội bộ, máy chủ DB hoặc service mTLS. Cần chính sách:
-
-- Ai được yêu cầu certificate cho tên nào.
-- Bảo vệ khóa root/intermediate.
-- Phát hành, gia hạn, thu hồi và audit.
-- Phân phối trust anchor tới đúng client.
-- Tách mục đích sử dụng giữa serverAuth và clientAuth khi cần.
-
-### 16.3. Self-signed khác certificate public CA phát hành
-
-Certificate public CA được phát hành theo quy trình xác minh và root policy được nhiều client phổ thông tin cậy. Điều đó giúp tương tác rộng, nhưng **không bảo đảm ứng dụng an toàn về nghiệp vụ**. Certificate riêng phù hợp với internal trust domain nhưng không tự được mọi trình duyệt trên Internet chấp nhận.
-
-## 17. Thu hồi chứng chỉ: CRL, OCSP và giới hạn thực tế
-
-Một certificate có thể vẫn còn hạn nhưng **không còn nên được tin** vì khóa riêng bị lộ, tên miền đổi chủ hoặc lý do vận hành khác. PKI có cơ chế biểu diễn **revocation**.
+A valid-looking unexpired cert must sometimes be distrusted early (key compromise, domain transfer) via **revocation**:
 
 ### 17.1. CRL
 
-**Certificate Revocation List (CRL)** là danh sách certificate bị thu hồi do CA ký, thường dựa vào số serial và các thuộc tính. Client có thể cần tải hoặc dùng thông tin CRL đã cache theo chính sách.
+**Certificate Revocation Lists (CRLs)** are CA-signed lists of revoked certificate serials downloaded/cached per client policy.
 
-### 17.2. OCSP
+### 17.2. OCSP and OCSP Stapling
 
-**Online Certificate Status Protocol (OCSP)** cho phép hỏi trạng thái certificate; **OCSP stapling** có thể để server gửi chứng cứ trạng thái được ký trong handshake theo khả năng giao thức/stack.
+**Online Certificate Status Protocol (OCSP)** queries cert status; **OCSP stapling** lets the server attach a fresh CA-signed status proof directly during the TLS handshake.
 
-### 17.3. Không giả định mọi client kiểm tra revocation theo cùng cách
+### 17.3. Clients Vary Widely on Revocation Checking
 
-Chính sách và triển khai khác nhau:
+Many clients use **soft-fail** when OCSP endpoints time out, or rely on browser-pushed CRL sets rather than live per-handshake queries. Never assume unexpired means unrevoked, nor assume every client blocks revoked certs instantaneously.
 
-- Có client dùng CRL/OCSP, có client dùng cơ chế hoặc danh sách khác.
-- Có client **soft-fail** khi không truy vấn trạng thái được.
-- Có client hoặc môi trường không kiểm tra online trong mọi kết nối.
-- TLS 1.3 và các tầng chứng chỉ/trình duyệt có thể dùng cách phân phối dữ liệu trạng thái khác.
+### 17.4. Compromised Private Key Response
 
-Vì vậy “certificate chưa hết hạn” không bảo đảm nó **chưa bị thu hồi**, nhưng cũng không thể khẳng định **mọi client chắc chắn từ chối ngay certificate bị thu hồi** trong mọi tình huống mạng.
-
-### 17.4. Khi private key bị lộ
-
-Chỉ thu hồi certificate **không đủ** nếu ứng dụng hoặc client không dùng chính sách kiểm tra thu hồi đáng tin cậy. Quy trình cần bao gồm:
-
-1. Cô lập và điều tra phạm vi sự cố.
-2. Tạo **khóa riêng mới**, không dùng lại khóa bị lộ.
-3. Phát hành certificate mới và triển khai.
-4. Thu hồi certificate cũ khi phù hợp.
-5. Thu hồi những phiên/token hoặc credential khác có thể đã bị ảnh hưởng.
-6. Kiểm tra log, certificate deployment và client trust policy.
+Revocation alone is insufficient without rotating everything:
+1. Isolate incident scope.
+2. Generate **brand-new private keys** (never reuse leaked keys).
+3. Issue and deploy fresh certificates.
+4. Revoke compromised certificates.
+5. Rotate exposed tokens/sessions.
+6. Audit logs, deployments, and trust stores.
 
 ## 18. Certificate Transparency (CT)
 
-**Certificate Transparency** là một hệ thống nhật ký có thể kiểm toán việc phát hành certificate công khai, giúp người sở hữu tên miền và cộng đồng phát hiện những certificate được phát hành ngoài mong đợi.
+**Certificate Transparency (CT)** logs public WebPKI certificates in append-only auditable public logs so domain owners spot unexpected issuances.
 
-### 18.1. CT cung cấp điều gì?
+### 18.1. What CT Provides
 
-Nhật ký CT lưu các cam kết/bằng chứng về việc certificate đã được đưa vào log theo cấu trúc có thể kiểm toán. Một số chương trình tin cậy/trình duyệt yêu cầu **bằng chứng CT** thích hợp cho certificate public TLS.
+Browsers often require SCT CT proofs on public certs. Still, CT **never replaces chain/SAN checks** and **never proves a logged website isn't phishing**.
 
-CT **không** thay thế việc kiểm tra chữ ký, SAN, chain hoặc quyền truy cập. Một certificate xuất hiện trong CT log **không tự chứng minh** website thực sự đáng tin hoặc không có hành vi lừa đảo.
+### 18.2. Detecting CA Misissuance
 
-### 18.2. CT và CA phát hành sai
+CT improves rapid detection via log monitoring rather than blocking every unauthorized issuance instantaneously.
 
-Giả sử CA phát hành certificate cho tên không đúng chủ thể mong muốn. CT giúp tăng khả năng **phát hiện** khi giám sát nhật ký, nhưng không tự ngăn một client đã tin certificate chấp nhận kết nối trong mọi điều kiện. Cần kết hợp chính sách CA, kiểm tra chứng chỉ, giám sát và xử lý sự cố.
+### 18.3. Internal Certificates
 
-### 18.3. Chứng chỉ nội bộ
+Private enterprise certs stay outside public CT logs so internal hostnames aren't leaked globally.
 
-Private PKI nội bộ có thể dùng một mô hình transparency/audit riêng; **không mặc định certificate nội bộ sẽ xuất hiện trong CT công khai**.
+## 19. Certificate Lifecycle: Issuance, Renewal, and Key Rotation
 
-## 19. Vòng đời certificate: phát hành, gia hạn và thay khóa
+Certificates expire. Unautomated systems go down on renewal day.
 
-Certificate có thời hạn. Một hệ thống hoạt động tốt hôm nay có thể mất kết nối vào ngày certificate hết hạn nếu thiếu quy trình tự động hóa.
-
-### 19.1. Chu trình cơ bản
+### 19.1. Basic Lifecycle
 
 ```mermaid
 flowchart LR
-    K["Tạo cặp khóa phù hợp"] --> CSR["Tạo CSR / yêu cầu cấp"]
-    CSR --> V["Xác minh quyền kiểm soát tên"]
-    V --> ISSUE["CA phát hành certificate"]
-    ISSUE --> DEPLOY["Triển khai chain và khóa đúng"]
-    DEPLOY --> MON["Giám sát thời hạn/chứng chỉ đang phục vụ"]
-    MON --> RENEW["Gia hạn/đổi khóa trước hạn"]
+    K["Generate key pair"] --> CSR["Create CSR / issuance request"]
+    CSR --> V["Verify domain control"]
+    V --> ISSUE["CA issues certificate"]
+    ISSUE --> DEPLOY["Deploy full chain & key"]
+    DEPLOY --> MON["Monitor live expiry & serving chain"]
+    MON --> RENEW["Renew / rotate before expiry"]
     RENEW --> DEPLOY
 ```
 
 ### 19.2. ACME
 
-**Automated Certificate Management Environment (ACME)** là giao thức tự động hóa phát hành/quản lý certificate từ CA hỗ trợ. Nó có thể dùng các **challenge** để xác minh quyền kiểm soát tên miền theo phương thức được CA cho phép.
+**ACME (Automated Certificate Management Environment)** automates domain validation challenges and certificate renewal cleanly, keeping server private keys local to the requester.
 
-Không nên tự động gửi private key của server cho dịch vụ bên ngoài; luồng chuẩn thường sử dụng khóa riêng tại phía requester và chứng minh quyền kiểm soát theo giao thức.
+### 19.3. Renewal Is More Than Copying a File
 
-### 19.3. Gia hạn không bằng thay file bất kỳ
+Verify:
+- New cert matches configured **private key**.
+- `SAN` covers all served domains.
+- Intermediate chain is complete and ordered properly.
+- Live server processes **reloaded** the new cert in RAM.
+- Separate CDN/LB vs. origin certs are updated appropriately.
+- No stale instances serve expired certs.
 
-Khi thay certificate, cần kiểm tra:
+### 19.4. Monitor the Live Serving Endpoint
 
-- Certificate mới khớp **private key** được cấu hình.
-- SAN bao phủ đúng danh tính đang phục vụ.
-- Intermediate chain hợp lệ và đúng thứ tự/định dạng theo server.
-- Process thật đã **reload** hoặc nhận cấu hình mới, không chỉ có tệp mới trên đĩa.
-- Load balancer/CDN/ingress và backend có thể dùng certificate **khác nhau**.
-- Không còn instance cũ phục vụ certificate hết hạn.
+Checking `.crt` files on disk misses un-reloaded nginx/proxy workers—always probe **live TLS endpoints with real SNI** for expiry, chain, and SAN coverage.
 
-### 19.4. Giám sát cả “certificate đang phục vụ”
+## 20. SNI and ALPN: Sharing One IP Across Hostnames and Protocols
 
-Giám sát chỉ một file `server.crt` trên đĩa không chứng minh proxy đã nạp file đó. Cần có phép kiểm tra **qua endpoint và SNI thực tế**, theo từng host hoặc tuyến dịch vụ, đồng thời giám sát hạn, chain, hostname và các cảnh báo xác thực.
-
-## 20. SNI và ALPN: một IP, nhiều hostname và nhiều giao thức
-
-### 20.1. SNI để chọn virtual host
+### 20.1. SNI Selects Virtual Hosts
 
 ```text
-IP công khai 203.0.113.10:443
+Public IP 203.0.113.10:443
    |
-   +-- SNI learn.example.com -> certificate learn.example.com
+   +-- SNI learn.example.com -> learn.example.com cert
    |
-   +-- SNI api.example.com   -> certificate api.example.com
+   +-- SNI api.example.com   -> api.example.com cert
 ```
 
-`203.0.113.10` là địa chỉ tài liệu, không phải endpoint được yêu cầu thử. Máy chủ cũng có thể dùng một certificate chứa nhiều SAN thay vì một certificate riêng cho từng tên.
+(`203.0.113.10` is documentation-only.) Servers can also serve one multi-SAN cert across related hosts.
 
-### 20.2. SNI và Host/:authority là hai tầng
+### 20.2. SNI vs. HTTP `Host` / `:authority`
 
-SNI nằm trong giao thức TLS; HTTP `Host` hoặc HTTP/2/3 `:authority` là thông tin định tuyến **ở tầng ứng dụng**. Một server/proxy cần xử lý sự không nhất quán giữa SNI và host header theo chính sách an toàn; không được đồng nhất hai trường.
+SNI sits inside TLS; `Host`/`:authority` sits inside HTTP. Proxies must guard against mismatches (**domain fronting / routing confusion**) rather than treating both as guaranteed identical.
 
-### 20.3. ALPN chọn giao thức ứng dụng
+### 20.3. ALPN Selects the Application Protocol
 
-ALPN cho phép thương lượng giao thức ứng dụng trên một kết nối, ví dụ các giá trị thông dụng:
+ALPN negotiates `http/1.1` or `h2` inside TLS (`h3` for HTTP/3 over QUIC). ALPN negotiates framing—it never authenticates identities.
 
-- `http/1.1`
-- `h2` cho HTTP/2 qua TLS.
+## 21. TLS Session Resumption
 
-HTTP/3 dùng cơ chế QUIC/TLS và ALPN tương ứng như `h3`; nó không “thêm HTTP/3 vào chính kết nối TLS/TCP h2” theo cách đơn giản.
+Repeated client connections avoid full handshakes via **session resumption**.
 
-ALPN **không xác thực danh tính**. Nó chỉ thương lượng giao thức mà hai phía dự kiến dùng sau khi thiết lập bảo vệ.
+### 21.1. PSK and Session Tickets
 
-## 21. TLS resumption: kết nối lại mà không làm mọi thứ từ đầu
+In TLS 1.3, servers issue encrypted **session tickets** letting returning clients resume via **PSK (pre-shared key)** without re-transmitting full cert chains. Manage ticket encryption keys and lifetimes strictly.
 
-Một client có thể kết nối nhiều lần tới cùng dịch vụ. Thay vì full handshake độc lập cho từng lần, TLS có cơ chế **session resumption** để giảm chi phí latency/crypto.
+### 21.2. ECDHE Resumption vs. PSK-Only
 
-### 21.1. PSK và session ticket
+TLS 1.3 commonly combines PSK with fresh **ECDHE** shares (`psk_dhe_ke`) to preserve forward secrecy—unlike PSK-only mode (`psk_ke`).
 
-Trong TLS 1.3, server có thể gửi **session ticket** để client tái sử dụng thông tin thích hợp ở lần sau theo chính sách. Lần kết nối mới sử dụng **pre-shared key (PSK)** được thiết lập theo cơ chế resumption, thay vì nhất thiết phải lặp lại chứng chỉ và trao đổi khóa y hệt lần đầu.
+### 21.3. Ticket Keys Are Sensitive Secrets
 
-Resumption vẫn đòi hỏi xử lý **trạng thái, tuổi thọ ticket, ràng buộc tham số và bảo mật kho khóa**. Ticket không phải “certificate mới” và không tự cho phép bỏ qua mọi điều kiện chính sách.
+Stealing shared session ticket encryption keys compromises confidentiality across resumed sessions—rotate ticket keys regularly.
 
-### 21.2. Resumption với ECDHE và PSK-only
+## 22. 0-RTT Early Data: Lower Latency vs. Replay Risk
 
-TLS 1.3 có khả năng dùng PSK kết hợp **ECDHE** hoặc theo chế độ chỉ PSK khi được thương lượng và cho phép. Khả năng **forward secrecy của phiên được nối lại** phụ thuộc phương án và giả thiết bảo mật, nên không tuyên bố mọi dạng resumption đều có tính chất giống full ECDHE handshake.
+Some TLS 1.3 resumptions let clients send **0-RTT early application data** alongside `ClientHello` before the server completes a new handshake.
 
-### 21.3. Ticket keys là tài sản nhạy cảm
+### 22.1. Security Limits of 0-RTT
 
-Nếu hệ thống dùng session tickets, cần quản lý **khóa và vòng đời ticket**, đặc biệt khi nhiều node chia sẻ khả năng resumption. Việc rò rỉ bí mật liên quan ticket có thể ảnh hưởng đến bảo mật các phiên, tùy cơ chế và loại dữ liệu.
+Even though encrypted, **0-RTT early data lacks fresh ECDHE forward secrecy and is vulnerable to replay attacks** on the wire unless bounded—and servers may reject early data, forcing standard retries.
 
-## 22. 0-RTT early data: nhanh hơn nhưng có rủi ro replay
-
-Trong một số lần resumption TLS 1.3, client có thể gửi **early application data (0-RTT)** trước khi full handshake mới hoàn tất. Đây là một tối ưu latency có **giới hạn bảo mật đặc thù**.
-
-### 22.1. 0-RTT không giống dữ liệu ứng dụng sau full handshake
-
-0-RTT có thể được mã hóa, nhưng **dữ liệu early có nguy cơ bị replay** theo mô hình tấn công của giao thức và không có cùng tính chất forward secrecy như application data sau một full ECDHE handshake. Server cũng có thể **từ chối early data**, buộc client gửi lại ở thời điểm phù hợp theo API/giao thức.
-
-### 22.2. Replay nghĩa là gì?
-
-Giả sử client gửi sớm:
+### 22.2. What Does Replay Mean?
 
 ```http
 POST /api/submit
@@ -691,56 +623,50 @@ Idempotency-Key: request-123
 {"lesson":"net-010","action":"award-point"}
 ```
 
-Nếu cùng thông điệp bị xử lý hai lần, một thao tác kiểu “cộng 10 điểm” có thể cộng điểm trùng, dù nội dung vẫn **được mã hóa**.
+If an attacker replays the encrypted 0-RTT packet twice, a naive non-idempotent endpoint awards points twice **despite TLS encryption**.
 
-**Mã hóa không tự là chống phát lại ở tầng nghiệp vụ.**
+### 22.3. Mitigations
 
-### 22.3. Cách giảm rủi ro
+- Allow 0-RTT **only for replay-safe/read-only** operations.
+- Enable stack anti-replay caches (noting multi-node synchronization limits).
+- Reject/disable 0-RTT on state-mutating endpoints or require strict app idempotency.
 
-- Chỉ cho 0-RTT đối với những thao tác **an toàn trước replay** theo chính sách ứng dụng/giao thức.
-- Cấu hình cơ chế anti-replay của TLS stack/server nếu hỗ trợ, hiểu giới hạn khi nhiều node và cache phân tán.
-- Đối với thao tác có side effect, thường **tắt/không chấp nhận 0-RTT** hoặc yêu cầu cơ chế idempotency và chống replay đủ mạnh.
-- Kiểm tra cách HTTP server/proxy truyền thông tin early data tới ứng dụng để không xử lý nhầm.
+### 22.4. Even "Idempotent" Reads Can Have Side Effects
 
-### 22.4. Đừng đồng nhất idempotent với “không cần nghĩ về replay”
+Expensive analytics, rate-limit triggers, or heavy DB searches replayed via 0-RTT still impact backends—evaluate actual side effects carefully.
 
-Ngay cả một yêu cầu đọc cũng có thể tạo side effect gián tiếp như ghi log, đo quota hoặc kích hoạt hoạt động tốn chi phí. Phải đánh giá **hợp đồng thực tế** và replay risk, không chỉ nhìn HTTP method.
+## 23. Forward Secrecy (FS)
 
-## 23. Forward secrecy: bảo vệ các phiên quá khứ trước rò khóa danh tính về sau
+**Forward secrecy** ensures later compromise of a server's **long-term identity private key** cannot decrypt previously recorded sessions, assuming ephemeral ECDHE secrets were erased properly.
 
-**Forward secrecy (FS)** là tính chất theo đó việc **lộ khóa dài hạn của danh tính** ở thời điểm sau không đủ để giải mã những phiên đã ghi lại trước đó trong mô hình bảo mật tương ứng, giả sử secret tạm thời đã được hủy và những giả định khác giữ đúng.
-
-### 23.1. ECDHE và khóa tạm thời
+### 23.1. ECDHE Ephemeral Keys
 
 ```text
-Ngày 1:
-  Client A  <--- ECDHE ephemeral ---> Server
-  Hai phía tạo traffic keys cho phiên ngày 1
-  Kẻ nghe lén ghi lại ciphertext
+Day 1:
+  Client A <--- ECDHE ephemeral ---> Server
+  Both derive Day 1 traffic keys
+  Eavesdropper records ciphertext
 
-Ngày 30:
-  Khóa riêng của certificate server bị lộ
+Day 30:
+  Server certificate private key is stolen
 
-Nếu phiên ngày 1 dùng ECDHE phù hợp, ephemeral secret đã được
-bảo vệ/hủy, thì chỉ có khóa certificate bị lộ không đủ
-để tái tạo khóa giải mã ciphertext ngày 1.
+Because Day 1 used ephemeral ECDHE whose secrets were discarded,
+the stolen identity key alone cannot reconstruct Day 1 traffic keys.
 ```
 
-### 23.2. FS không chống lại mọi loại lộ bí mật
+### 23.2. Limits of Forward Secrecy
 
-Nếu kẻ tấn công đã chiếm máy chủ **trong lúc phiên hoạt động**, lấy được traffic secret, dữ liệu plaintext hoặc kho session/resumption secrets, FS **không** che giấu những dữ liệu đã bị lấy. Nếu phía client bị kiểm soát, dữ liệu có thể lộ trước hoặc sau TLS.
+FS does not protect traffic if an attacker compromises the live server during Day 1, dumps TLS session keys, steals ticket keys, or compromises the client endpoint.
 
-### 23.3. Static RSA và bài học lịch sử
+### 23.3. Lesson from Legacy Static RSA Key Transport
 
-Một số cấu hình TLS 1.2 cũ dùng cơ chế **RSA key transport** không có FS theo cùng cách: lộ private key server có thể tạo nguy cơ cho các phiên đã ghi trong điều kiện phù hợp. **TLS 1.3 loại bỏ static RSA key transport** và full ECDHE handshake hiện đại hướng tới FS.
+Legacy TLS 1.2 static RSA key exchange lacked FS because stolen server cert keys unlocked years of recorded traffic. **TLS 1.3 removed static RSA key transport**, keeping RSA strictly for signatures.
 
-Nên phân biệt **RSA chữ ký certificate** với **RSA key transport**: TLS 1.3 vẫn có thể dùng khóa RSA cho chữ ký phù hợp trong certificate authentication, dù không dùng RSA để trực tiếp chuyển premaster secret kiểu cũ.
+## 24. Mutual TLS (mTLS): Authenticating Clients Too
 
-## 24. Mutual TLS (mTLS): xác thực cả client
+Standard HTTPS authenticates only the server in TLS while authenticating users via cookies/tokens. **Mutual TLS (mTLS)** requires and verifies a **client certificate** too.
 
-Trong HTTPS thông dụng, **client xác thực server**, còn người dùng đăng nhập qua tài khoản/token/cookie ở tầng ứng dụng. Với **mutual TLS (mTLS)**, server còn yêu cầu và xác minh **certificate phía client**.
-
-### 24.1. Luồng khái quát
+### 24.1. Conceptual Flow
 
 ```mermaid
 sequenceDiagram
@@ -750,161 +676,160 @@ sequenceDiagram
     S-->>C: ServerHello, EncryptedExtensions
     S-->>C: CertificateRequest
     S-->>C: Certificate, CertificateVerify, Finished
-    Note over C: Xác thực server
+    Note over C: Verify server identity
     C->>S: Client Certificate, CertificateVerify, Finished
-    Note over S: Xác minh certificate client và chính sách
+    Note over S: Verify client certificate & policy
     C->>S: Application Data
     S-->>C: Application Data
 ```
 
-Sơ đồ chỉ nêu **các bước khái niệm**; trong TLS 1.3 full handshake, `CertificateRequest` thông thường được gửi trong phần handshake được mã hóa **trước `Certificate` của server**, và client trả lời theo state machine sau flight phía server. Không dùng vị trí sơ đồ thay cho thứ tự gói chính xác trong đặc tả.
+(*Conceptual sequence only:* in actual TLS 1.3, `CertificateRequest` arrives encrypted right before the server's `Certificate`.)
 
-### 24.2. Khi nào dùng mTLS?
+### 24.2. Common Uses
 
-- Service-to-service nội bộ khi muốn xác thực danh tính workload.
-- Client doanh nghiệp/thiết bị được cấp certificate bởi private CA.
-- Môi trường cần ràng buộc danh tính máy/ứng dụng trước khi chấp nhận kết nối.
+- Service-to-service workload identity inside clusters/microservices.
+- Managed corporate devices/IoT endpoints with private CA certs.
 
-### 24.3. mTLS không tự hoàn tất phân quyền nghiệp vụ
+### 24.3. mTLS Does Not Replace App Authorization
 
-Certificate client có thể chứng minh **service A** đang kết nối, nhưng API vẫn cần quyết định service A có được đọc điểm lớp B hay không. Nếu mTLS kết thúc ở reverse proxy, backend còn phải tin và kiểm tra **thông tin danh tính được chuyển tiếp qua kênh đáng tin**; không tin tùy tiện header do client tự gửi.
+Verifying Service A's cert proves **who Service A is**, not whether Service A may delete Class B's records—still enforce authorization policies.
 
-### 24.4. Vòng đời certificate client
+### 24.4. Client Certificate Lifecycles
 
-Client certificate cũng cần phát hành, gia hạn, bảo vệ private key, thu hồi và xác minh chain/usage. Nếu một private key client bị lộ, phải xử lý **thu hồi quyền truy cập** chứ không chỉ đổi tên người dùng trong log.
+Manage client cert issuance, renewal, key secrecy, and revocation carefully.
 
-## 25. TLS bảo vệ kết nối, ứng dụng vẫn phải bảo vệ phiên người dùng
+## 25. TLS Protects the Connection; the Application Must Still Protect User Sessions
 
-Ví dụ người dùng mở trang nộp bài:
+Suppose a user opens a submission page:
 
 ```text
-Trình duyệt
-  ├── TLS: xác thực hostname và bảo vệ byte trên kênh
+Browser
+  ├── TLS: authenticates hostname and protects wire bytes
   └── HTTP:
-       Cookie phiên / Authorization header
-       Kiểm tra CSRF, quyền học viên, input và transaction
+       Session cookie / Authorization header
+       CSRF checks, learner permissions, input validation, and transactions
               |
               v
 Web server / reverse proxy / app
 ```
 
-**Server certificate** giúp trình duyệt xác thực máy chủ theo hostname và hệ CA/trust của nó; certificate đó **không tự xác thực học viên**. Ứng dụng thường dùng mật khẩu/MFA và cookie/token để xác định người dùng.
+A **server certificate** lets the browser authenticate the server against its hostname and CA/trust system; that certificate **does not authenticate the learner**. Applications typically use passwords/MFA and cookies/tokens to establish user identity.
 
-### 25.1. Cookie cần thuộc tính bảo vệ riêng
+### 25.1. Cookies Need Their Own Security Attributes
 
-Với session cookie quan trọng:
+For sensitive session cookies:
 
-- **`Secure`:** browser chỉ gửi cookie qua những kết nối phù hợp cơ chế bảo mật theo chính sách.
-- **`HttpOnly`:** ngăn JavaScript thông thường đọc giá trị cookie; không ngăn mọi hình thức XSS gây tác động.
-- **`SameSite`:** một lớp giảm rủi ro gửi cookie trong một số request chéo site; không thay thế mọi bảo vệ CSRF.
-- **Scope Domain/Path và thời hạn:** giới hạn nơi cookie được gửi/lưu theo hợp đồng trình duyệt.
+- **`Secure`:** browser sends the cookie only over connections meeting security policy.
+- **`HttpOnly`:** blocks routine JavaScript from reading the cookie value; does not stop every impact of XSS.
+- **`SameSite`:** reduces cross-site cookie transmission risk in certain requests; does not replace all CSRF defenses.
+- **Domain/Path scope and expiry:** limits where cookies are sent/stored per browser rules.
 
-Đặt thuộc tính cookie phải phù hợp kiến trúc domain, SSO và luồng đăng nhập; TLS **không** tự thêm các thuộc tính này.
+Cookie attributes must match domain architecture, SSO, and login flows; TLS **does not** add these attributes automatically.
 
-### 25.2. XSS có thể vượt qua bảo vệ của TLS
+### 25.2. XSS Can Bypass TLS Protections
 
-Nếu một trang HTTPS chứa lỗi XSS, script độc hại có thể chạy **trong origin hợp lệ** và phát request với quyền của người dùng theo cơ chế browser, dù TLS bảo vệ mọi byte trên đường.
+If an HTTPS page suffers an XSS vulnerability, malicious script runs **inside the legitimate origin** and issues requests with the user's browser privileges, even though TLS encrypts every byte on the wire.
 
-TLS chống nghe lén/sửa thông điệp **trên mạng**, không chứng minh mã JavaScript tại endpoint là an toàn.
+TLS prevents eavesdropping/tampering **in transit**, not malicious JavaScript running at the endpoint.
 
-### 25.3. DNS và TLS có nhiệm vụ khác
+### 25.3. DNS and TLS Have Separate Jobs
 
-**DNS** ánh xạ hostname tới địa chỉ hoặc dữ liệu định tuyến cần thiết, nhưng địa chỉ IP trả về không tự là chứng minh danh tính TLS. Ngay cả khi kẻ tấn công thao túng DNS, client xác minh certificate đúng hostname có thể **phát hiện và chặn** một endpoint không có chứng chỉ hợp lệ tương ứng.
+**DNS** maps hostnames to IP addresses or routing data, yet a returned IP does not prove TLS identity. Even if an attacker manipulates DNS, a client validating certificates properly for the intended hostname **detects and blocks** an endpoint lacking a matching valid certificate.
 
-**DNSSEC** giúp xác thực dữ liệu DNS trong những tình huống hỗ trợ; nó không thay thế mặc định certificate validation của HTTPS. **CAA** là chính sách DNS hạn chế CA được phép phát hành theo cơ chế web PKI, không tự bảo đảm kết nối tới đúng host. **DANE/TLSA** có mô hình ràng buộc khác và cần client/giao thức hỗ trợ riêng.
+**DNSSEC** authenticates DNS records where supported; it does not replace default HTTPS certificate validation. **CAA** is a DNS policy restricting which CAs may issue under WebPKI rules, without guaranteeing connections hit the legitimate host. **DANE/TLSA** uses a distinct binding model requiring explicit client/protocol support.
 
 ## 26. HTTP Strict Transport Security (HSTS)
 
-**HSTS** là cơ chế trong trình duyệt cho phép một origin HTTPS khai báo rằng browser nên truy cập qua HTTPS trong khoảng thời gian quy định, giúp hạn chế một số tình huống **downgrade sang HTTP**.
+**HSTS** lets an HTTPS origin tell browsers to access it over HTTPS for a configured window, curbing certain **HTTP downgrade** attacks.
 
-Ví dụ header:
+Example header:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-### 26.1. HSTS giải quyết bài toán nào?
+### 26.1. What Problem Does HSTS Solve?
 
-Nếu người dùng gõ URL dạng `http://...`, kẻ tấn công có thể thử giữ kết nối ở HTTP để nghe lén hoặc đổi hướng. Khi browser đã có HSTS policy hợp lệ cho hostname đó, browser sẽ áp dụng quy tắc HTTPS theo chính sách.
+If a user types `http://...`, an attacker can intercept that HTTP connection to snoop or redirect. Once the browser stores a valid HSTS policy for that hostname, the browser enforces HTTPS per policy rules.
 
-### 26.2. First-visit problem
+### 26.2. The First-Visit Problem
 
-Nếu browser **chưa từng nhận HSTS qua HTTPS và hostname không có trong preload list**, lần truy cập HTTP đầu tiên vẫn có nguy cơ bị can thiệp. **HSTS preload** có thể giải quyết một phần vấn đề đó đối với các hostname được browser phân phối chính sách sẵn, nhưng cần đáp ứng điều kiện và vận hành cẩn thận.
+If a browser **has never seen HSTS over HTTPS and the hostname is absent from preload lists**, the very first HTTP visit remains exposed to interception. **HSTS preloading** mitigates this partly for hostnames baked into browser distributions, though it demands strict prerequisites and careful operations.
 
-### 26.3. Cảnh báo `includeSubDomains` và preload
+### 26.3. Warnings on `includeSubDomains` and Preload
 
-Việc áp `includeSubDomains` yêu cầu các subdomain liên quan được cấu hình HTTPS hợp lệ. Thiết lập quá rộng rồi mất khả năng triển khai certificate cho một subdomain có thể khiến nó không truy cập được từ trình duyệt tuân thủ chính sách.
+Enabling `includeSubDomains` requires valid HTTPS on every related subdomain. Rolling it out broadly and losing certificate coverage on one subdomain can lock compliant browsers out of that subdomain.
 
-Không bật HSTS/preload cho một miền tổ chức khi chưa có **kế hoạch vòng đời certificate và khả năng hỗ trợ mọi subdomain liên quan**.
+Never enable HSTS/preload for an organizational domain without a **certificate lifecycle plan covering all affected subdomains**.
 
-### 26.4. Redirect HTTP sang HTTPS
+### 26.4. HTTP-to-HTTPS Redirects
 
-Một reverse proxy thường redirect HTTP sang HTTPS, nhưng **redirect đơn lẻ không bảo vệ nội dung request đầu tiên gửi bằng HTTP** trước mọi kiểu MITM. Với dữ liệu nhạy cảm, client nên dùng URL HTTPS ngay từ đầu và trình duyệt nên áp chính sách HSTS thích hợp.
+Reverse proxies commonly redirect HTTP to HTTPS, yet **a redirect alone never protects the first plaintext HTTP request** against MITM interception. For sensitive workflows, start clients on HTTPS URLs directly and deploy appropriate HSTS policy.
 
-## 27. Mixed content, HTTP resources và giới hạn toàn trang
+## 27. Mixed Content, HTTP Resources, and Page-Wide Limits
 
-Một trang HTTPS có thể cố tải một số resource qua HTTP. Trình duyệt hiện đại có chính sách **mixed content** để chặn hoặc nâng cấp những request nhất định, nhưng cách xử lý khác nhau theo loại resource và phiên bản browser.
+An HTTPS page might attempt to fetch subresources over plain HTTP. Modern browsers enforce **mixed content** rules to block or upgrade certain requests, varying by resource type and browser version.
 
-### 27.1. Vì sao một ảnh HTTP cũng đáng quan tâm?
+### 27.1. Why Even an HTTP Image Matters
 
-Những resource không được bảo vệ có thể bị đổi trên đường; tùy loại resource và cách nó được sử dụng, điều này ảnh hưởng tính toàn vẹn trang hoặc trải nghiệm người dùng. Script tải không an toàn đặc biệt nguy hiểm vì có thể thực thi trong bối cảnh trang.
+Unprotected resources can be altered in flight; depending on resource type and usage, that impacts page integrity or user trust. Insecurely loaded scripts are especially severe because they execute inside the page context.
 
-### 27.2. Kiểm tra dependency ngoài domain
+### 27.2. Audit External Dependencies
 
-HTTPS của trang chính **không tự bảo đảm** mọi request từ:
+HTTPS on the main document **never automatically ensures** requests to:
 
-- CDN tải script.
-- API phân tích.
-- Widget bên thứ ba.
-- Font/ảnh hoặc dữ liệu media.
-- WebSocket.
+- Script CDNs.
+- Analytics APIs.
+- Third-party widgets.
+- Fonts, images, or media assets.
+- WebSockets.
 
-đều được cấu hình an toàn. Cần kiểm soát endpoint và origin policy, Content Security Policy (CSP) khi phù hợp, Subresource Integrity (SRI) cho một số tài nguyên tĩnh và giảm dependency không cần thiết.
+are securely configured. Enforce endpoint and origin policies, Content Security Policy (CSP) where appropriate, Subresource Integrity (SRI) for static assets, and trim unnecessary third-party dependencies.
 
-TLS bảo vệ **đường truyền của từng request**, không phải chứng thực toàn bộ chuỗi cung ứng phần mềm.
+TLS protects **individual request transport paths**, not the entire software supply chain.
 
-## 28. Reverse proxy, CDN và TLS termination
+## 28. Reverse Proxies, CDNs, and TLS Termination
 
-Trong hệ thống web thực tế, client thường không kết nối trực tiếp tới application process.
+In production web systems, clients rarely connect straight to the application process.
 
 ```mermaid
 flowchart LR
-    B["Browser / Mobile"] -->|TLS public| CDN["CDN / Edge / Load balancer"]
-    CDN -->|TLS nội bộ hoặc plaintext theo kiến trúc| PX["Reverse proxy / ingress"]
-    PX -->|TLS hoặc plaintext theo chính sách| APP["App service"]
-    APP -->|TLS DB protocol| DB["Database"]
+    B["Browser / Mobile"] -->|Public TLS| CDN["CDN / Edge / Load balancer"]
+    CDN -->|Internal TLS or plaintext per architecture| PX["Reverse proxy / ingress"]
+    PX -->|TLS or plaintext per policy| APP["App service"]
+    APP -->|DB TLS protocol| DB["Database"]
 ```
 
-### 28.1. TLS termination nghĩa là gì?
+### 28.1. What Does TLS Termination Mean?
 
-**Termination** là nơi kênh TLS đến đó được giải mã và kết thúc. Proxy có thể xem HTTP path, header và body để định tuyến hoặc kiểm tra rồi gửi lại trên một kết nối khác.
+**Termination** is the point where a TLS session is decrypted and ended. The proxy inspects HTTP paths, headers, and bodies to route or filter traffic before sending requests along another connection.
 
-Nếu người dùng thấy certificate của CDN, nó xác thực **endpoint TLS phía client** theo trust policy; không chứng minh tự động kết nối CDN→origin hoặc origin→DB được mã hóa.
+Seeing a CDN's certificate authenticates the **client-facing TLS endpoint** per trust policy; it proves nothing automatically about encryption on CDN→origin or origin→DB hops.
 
-### 28.2. Re-encryption
+### 28.2. Re-Encryption
 
-Trong mô hình **TLS re-encryption**, proxy mở TLS mới tới backend và **xác minh danh tính backend**. Nếu proxy cấu hình `verify=false` ở chặng sau, kênh vẫn có thể mã hóa nhưng **dễ bị MITM trên mạng phía backend**.
+Under **TLS re-encryption**, the proxy opens a fresh TLS session to the backend and **verifies backend identity**. Setting `verify=false` on that backend hop leaves traffic encrypted yet **vulnerable to MITM inside backend networks**.
 
-Cần xác định rõ:
+Specify explicitly:
 
-- Hostname/identity nào được kiểm tra ở từng chặng.
-- Trust store nào được dùng (public CA hay private CA).
-- Quyền và certificate client nếu dùng mTLS.
-- Proxy có cơ chế định tuyến dựa trên SNI/ALPN/HTTP host như thế nào.
+- Which hostname/identity is checked on each hop.
+- Which trust store applies (public CA vs. private CA).
+- Which client identities/certs apply under mTLS.
+- How the proxy routes via SNI, ALPN, or HTTP `Host`.
 
-### 28.3. Forwarded headers và danh tính client
+### 28.3. Forwarded Headers and Client Identity
 
-Proxy có thể chuyển metadata như IP client hoặc thông tin xác thực mTLS qua header. **Backend không được tin những header mà client Internet tự có thể đặt vào request**. Chỉ chấp nhận header sau khi proxy đáng tin đã **xóa/ghi đè và truyền qua chặng được bảo vệ** theo kiến trúc.
+Proxies can pass client IPs or mTLS identity metadata via headers. **Backends must never trust headers arbitrary Internet clients can inject**. Accept forwarded headers only after trusted proxies **strip/overwrite them and forward over protected internal hops** per architecture.
 
-### 28.4. Chứng chỉ có thể khác nhau ở các chặng
+### 28.4. Certificates Can Differ Across Hops
 
-Certificate công khai của `learn.example.com` không nhất thiết dùng cho tên nội bộ `api.svc.cluster.local`. Nội bộ có thể dùng private CA và SAN tương ứng; mỗi client phải xác minh **tên thực mà nó yêu cầu** theo policy nội bộ.
+A public cert for `learn.example.com` need not cover internal service name `api.svc.cluster.local`. Internal legs can use private CAs and internal SANs; each client must verify the **actual target name it dialed** per internal policy.
 
-## 29. Client Python: kết nối HTTPS/TLS với kiểm chứng mặc định
+## 29. Python Clients: Connecting Over HTTPS/TLS with Default Verification
 
-Module chuẩn `ssl` của Python bọc thư viện TLS của nền tảng/build. Với client, cách khởi đầu phù hợp là **`ssl.create_default_context()`**, vốn thiết lập chính sách kiểm chứng phù hợp cho mục đích server authentication.
+Python's built-in `ssl` module wraps the platform/build TLS library. For clients, the right starting point is **`ssl.create_default_context()`**, which configures sensible server-authentication defaults.
 
-### 29.1. Ví dụ kết nối tới một hostname
+### 29.1. Example: Connecting to a Hostname
 
 ```python
 import socket
@@ -916,19 +841,19 @@ def inspect_https_server(
     port: int = 443,
     timeout_seconds: float = 5.0,
 ) -> dict[str, object]:
-    # Dùng trust store/cấu hình mặc định của Python/OpenSSL build.
+    # Uses the default trust store/config of the Python/OpenSSL build.
     context = ssl.create_default_context()
 
-    # Chỉ thương lượng HTTP/1.1 trong ví dụ; không bắt buộc cho mọi TLS.
+    # Negotiates HTTP/1.1 in this example only; not required for all TLS.
     context.set_alpn_protocols(["http/1.1"])
 
-    # Không gửi mật khẩu/secret trong lời gọi thăm dò.
+    # Never send passwords or secrets in exploratory probes.
     with socket.create_connection(
         (hostname, port), timeout=timeout_seconds
     ) as tcp_socket:
         with context.wrap_socket(
             tcp_socket,
-            server_hostname=hostname,  # SNI + tên cần kiểm chứng.
+            server_hostname=hostname,  # SNI + hostname to verify.
         ) as tls_socket:
             peer_certificate = tls_socket.getpeercert()
             return {
@@ -941,49 +866,49 @@ def inspect_https_server(
 
 
 if __name__ == "__main__":
-    # Ví dụ có truy cập mạng; chỉ chạy khi có quyền và kết nối phù hợp.
+    # Connects over network; run only with permission and suitable connectivity.
     result = inspect_https_server("example.com")
     print(result)
 ```
 
-**Quan trọng:**
+**Important:**
 
-- `server_hostname` giúp TLS stack gửi SNI (khi thích hợp) và kiểm tra tên server theo cấu hình context.
-- `ssl.create_default_context()` cho client thường bật **`CERT_REQUIRED`** và **`check_hostname=True`**.
-- `getpeercert()` trả về thông tin certificate sau handshake đã qua xác minh của context; dữ liệu trả có cấu trúc phụ thuộc phiên bản Python/SSL.
-- Ví dụ không thực hiện một **HTTP request**; nó chỉ thiết lập TLS rồi đọc thông tin kết nối.
-- `example.com` là domain minh họa công khai, không hứa dịch vụ lúc nào cũng hỗ trợ cùng cipher/ALPN hoặc mạng hiện tại cho phép truy cập.
+- `server_hostname` lets the TLS stack send SNI (when appropriate) and verify the server name per context settings.
+- `ssl.create_default_context()` for clients normally enables **`CERT_REQUIRED`** and **`check_hostname=True`**.
+- `getpeercert()` returns certificate info after a context-verified handshake; exact structure varies across Python/SSL versions.
+- This example sends no **HTTP request**; it only establishes TLS and inspects connection metadata.
+- `example.com` is an illustrative public domain; there is no guarantee every network reaches it or negotiates identical ciphers/ALPN.
 
-### 29.2. Vì sao không dùng `ssl._create_unverified_context()`?
+### 29.2. Why Not Use `ssl._create_unverified_context()`?
 
-Một context không xác minh certificate có thể tạo **kênh được mã hóa tới nhầm máy chủ**. Kẻ đứng giữa có thể đưa certificate do mình tạo và client vẫn kết nối, làm mất mục tiêu server authentication.
+An unverified context creates an **encrypted channel to potentially the wrong server**. An on-path attacker can present a self-minted certificate and the client still connects, defeating server authentication.
 
-**Không dùng unverified context để sửa lỗi TLS trong sản phẩm.** Cần sửa chain, SAN, thời hạn, trust store hoặc proxy phù hợp nguyên nhân.
+**Never ship unverified contexts to silence TLS errors in production.** Fix the certificate chain, SANs, expiration, trust store, or proxy per root cause.
 
-### 29.3. Đặt phiên bản thấp nhất phù hợp chính sách
+### 29.3. Setting a Minimum Protocol Version Per Policy
 
-Ở một số dịch vụ có chính sách chỉ chấp nhận TLS 1.2+:
+When services require TLS 1.2+:
 
 ```python
 import ssl
 
 context = ssl.create_default_context()
 context.minimum_version = ssl.TLSVersion.TLSv1_2
-# Nếu hạ tầng chính sách hỗ trợ TLS 1.3 đầy đủ:
+# If policy and infrastructure fully support TLS 1.3:
 # context.minimum_version = ssl.TLSVersion.TLSv1_3
 ```
 
-**Không chủ động ép mọi ứng dụng TLS 1.3 chỉ bằng một dòng** khi chưa đánh giá tương thích và yêu cầu triển khai. Thư viện/OS còn có chính sách phiên bản an toàn mặc định; quản trị môi trường cần biết chính sách thực tế của build.
+**Do not blindly force TLS 1.3 across all apps with one line** before checking compatibility and deployment requirements. Platforms/OSes also enforce baseline protocol minimums; know your build's actual policy.
 
-### 29.4. Không cần tự chọn cipher suite khi không có lý do
+### 29.4. Avoid Hardcoding Cipher Suites Without Good Reason
 
-Các thư viện TLS hiện đại thường cung cấp lựa chọn cipher an toàn phù hợp. Cố tự viết danh sách cipher bằng tên cấu hình cũ có thể gây lỗi tương thích hoặc làm yếu chính sách.
+Modern TLS libraries choose safe cipher defaults automatically. Hand-writing legacy cipher strings risks breakage or downgrades.
 
-Trong Python/OpenSSL, cấu hình cipher suite của TLS 1.3 và TLS 1.2 **không nhất thiết đi qua cùng API**. `SSLContext.set_ciphers()` không phải cách tổng quát để đặt trực tiếp toàn bộ TLS 1.3 cipher suites.
+In Python/OpenSSL, TLS 1.3 and TLS 1.2 cipher suite configuration **need not go through the same API**. `SSLContext.set_ciphers()` is not a universal knob for setting TLS 1.3 cipher suites directly.
 
-## 30. Python: dùng CA nội bộ đúng cách
+## 30. Python: Using a Private CA Properly
 
-Khi dịch vụ có certificate được ký bởi CA nội bộ, client cần được cung cấp **trust anchor phù hợp**.
+When services present certificates signed by an internal CA, clients need the **appropriate trust anchor**.
 
 ```python
 import socket
@@ -995,7 +920,7 @@ def connect_private_service(
     ca_bundle_path: str,
     port: int = 443,
 ) -> str | None:
-    # Cấu hình mặc định vẫn xác minh certificate và hostname.
+    # Default configuration still enforces cert and hostname verification.
     context = ssl.create_default_context(cafile=ca_bundle_path)
 
     with socket.create_connection((hostname, port), timeout=5.0) as raw:
@@ -1003,17 +928,17 @@ def connect_private_service(
             return tls.version()
 ```
 
-### 30.1. Trust thêm đúng CA, không bỏ xác thực
+### 30.1. Trust the Right CA—Do Not Bypass Verification
 
-File `ca_bundle_path` phải chứa CA certificate được cấp phép dùng trong môi trường tin cậy. Không nên lấy **leaf certificate tùy ý** từ kết nối đang bị cảnh báo rồi thêm làm trust anchor mà không kiểm tra nguồn gốc và phạm vi tin cậy.
+`ca_bundle_path` must hold the authorized CA certificate for that trust scope. Never grab an **arbitrary leaf cert** off a warning connection and trust it blindly without verifying provenance and scope.
 
-### 30.2. Không nhầm private CA với private key
+### 30.2. Never Confuse a Private CA Certificate with Its Private Key
 
-`cafile` chứa certificate công khai của CA được tin, **không phải file private key của CA**. Giao private key CA cho client là vi phạm nghiêm trọng mô hình an toàn của PKI.
+`cafile` contains the public certificate of the trusted CA, **not the CA's private key**. Handing a CA private key to clients catastrophically compromises PKI security.
 
-### 30.3. Khi service dùng mTLS
+### 30.3. Configuring Client Certificates for mTLS
 
-Client mTLS có thể dùng certificate và private key riêng của nó:
+An mTLS client loads its own certificate and private key:
 
 ```python
 import ssl
@@ -1024,15 +949,15 @@ context.load_cert_chain(
     keyfile="client-private-key.pem",
 )
 
-# Sau đó wrap_socket(..., server_hostname="service.internal")
-# và để context xác minh chứng chỉ server.
+# Then call wrap_socket(..., server_hostname="service.internal")
+# so the context verifies the server certificate.
 ```
 
-Đoạn mã **chỉ mô tả cấu hình**, chưa thực hiện kết nối; hai đường dẫn phải trỏ tới tài sản đã được cấp/kiểm soát quyền trong môi trường thử. Việc client tải certificate không có nghĩa server tự động yêu cầu hoặc xác minh nó; server còn phải được **cấu hình mTLS và client CA policy** tương ứng.
+This snippet **illustrates configuration only** and makes no connection; paths must reference tightly controlled test assets. Having a client load a certificate does not force the server to request or validate it; the server also requires **mTLS and client-CA configuration**.
 
-## 31. Python: phía server cần certificate và private key phù hợp
+## 31. Python: Servers Need Matching Certificates and Private Keys
 
-Một server TLS cần nạp chain và private key danh tính theo policy:
+A TLS server loads its certificate chain and identity private key per policy:
 
 ```python
 import ssl
@@ -1044,18 +969,18 @@ server_context.load_cert_chain(
     keyfile="server-private-key.pem",
 )
 
-# Đây chỉ là SSLContext config.
-# Server thực tế cần bind/listen, wrap_socket/accept,
-# timeout, xử lý handshake errors và dọn resource.
+# SSLContext configuration only.
+# A real server still needs bind/listen, accept/wrap_socket,
+# timeouts, handshake error handling, and resource cleanup.
 ```
 
-### 31.1. Quyền file private key
+### 31.1. Private Key File Permissions
 
-File private key cần có quyền truy cập tối thiểu cho process server hoặc được quản lý qua keystore/HSM/secret manager. Không lưu khóa trong cấu hình được commit công khai hoặc bật log nội dung khóa.
+Private key files need least-privilege OS permissions restricted to the server process, or management via keystore/HSM/secret manager. Never commit keys into source configs or print key contents in logs.
 
-### 31.2. Server mTLS
+### 31.2. mTLS Servers
 
-Trong trường hợp yêu cầu certificate client:
+When requiring client certificates:
 
 ```python
 import ssl
@@ -1068,22 +993,21 @@ server_context.load_cert_chain(
 server_context.load_verify_locations(cafile="trusted-client-ca.pem")
 server_context.verify_mode = ssl.CERT_REQUIRED
 
-# Sau handshake phải xác định và phân quyền danh tính
-# client theo certificate/policy ứng dụng, không chỉ
-# dựa vào việc handshake hoàn thành.
+# After handshake, extract identity and enforce app authorization
+# from certificate fields/policy rather than trusting handshake success alone.
 ```
 
-**Cảnh báo:** tin một CA client có phạm vi rất rộng có thể cho nhiều certificate không mong muốn vượt qua bước xác thực chain. Ứng dụng/proxy cần thêm **policy xác định service identity**, EKU, SAN và quyền truy cập phù hợp; cấu hình mTLS hoàn chỉnh phụ thuộc sản phẩm.
+**Warning:** trusting an overly broad client CA lets unintended certificates pass chain validation. Applications/proxies need **explicit service-identity checks** across EKU, SAN, and permissions; complete mTLS setup depends on the specific product.
 
-### 31.3. Ngăn mTLS thành “mọi ai có certificate đều là admin”
+### 31.3. Prevent mTLS from Turning into "Any Valid Cert Is Admin"
 
-Xác thực client qua certificate chỉ xác định một danh tính theo chính sách, không tự gán quyền xóa điểm/đăng bài. **Authorization** vẫn phải kiểm tra role, service account và tài nguyên đích.
+Client certificate authentication only establishes an identity under policy; it never grants blanket rights to edit grades or post content. **Authorization** must still verify roles, service accounts, and target resources.
 
-## 32. OpenSSL: kiểm tra certificate và handshake từ dòng lệnh
+## 32. OpenSSL: Inspecting Certificates and Handshakes from the CLI
 
-Các lệnh sau là **công cụ chẩn đoán minh họa**. Chúng chỉ nên được chạy đối với hệ thống mà người học được phép kiểm tra; ví dụ đọc từ mạng/certificate, **không** tạo hoặc ghi khóa riêng.
+The commands below are **illustrative diagnostic tools**. Run them only against targets you are authorized to inspect; these examples read certs/connections and **never generate or overwrite private keys**.
 
-### 32.1. Kết nối với SNI và yêu cầu hostname verification
+### 32.1. Connecting with SNI and Hostname Verification Enabled
 
 ```bash
 openssl s_client \
@@ -1094,28 +1018,28 @@ openssl s_client \
   -showcerts </dev/null
 ```
 
-Giải thích:
+Explanation:
 
-- `-connect` chọn host/port ở tầng TCP.
-- `-servername` cung cấp SNI để máy chủ chọn cấu hình/certificate.
-- `-verify_hostname` yêu cầu kiểm tra hostname theo chức năng OpenSSL hỗ trợ.
-- `-verify_return_error` yêu cầu xử lý lỗi kiểm chứng chain thay vì cứ tiếp tục để hiện thông tin.
-- `-showcerts` hiển thị certificates được phía server gửi, **không tự chứng minh đó là một chain đã xác thực hợp lệ**.
+- `-connect` specifies TCP target host/port.
+- `-servername` sends SNI so the server picks the right vhost/cert.
+- `-verify_hostname` checks the hostname using OpenSSL's verification support.
+- `-verify_return_error` fails on verification errors rather than continuing just to dump output.
+- `-showcerts` prints certificates sent by the server, **which does not by itself prove the chain validated cleanly**.
 
-**Tùy phiên bản OpenSSL, trust store, build và flags, kết quả hiển thị và mã thoát có thể khác.** Hãy đọc **trạng thái xác minh và lỗi cụ thể**, không chỉ thấy một connection được mở rồi tuyên bố tất cả an toàn.
+**Output and exit behavior vary across OpenSSL versions, trust stores, builds, and flags.** Read the **actual verification status and specific error messages**, instead of seeing an open TCP stream and declaring everything secure.
 
-### 32.2. Xem thông tin một certificate được cung cấp sẵn
+### 32.2. Inspecting an Existing Certificate File
 
 ```bash
 openssl x509 -in leaf.pem -noout -text
 openssl x509 -in leaf.pem -noout -dates -subject -issuer
 ```
 
-Các lệnh trên chỉ đọc file `leaf.pem` người học đã có và **không chứng minh file đã được cấp bởi CA tin cậy**, vì xem text khác với xây và kiểm tra chain.
+These commands merely parse a local `leaf.pem` file you possess and **do not verify trusted CA issuance**, since dumping text differs from building and verifying a trust chain.
 
-### 32.3. Kiểm tra chain với trust anchor được chọn
+### 32.3. Verifying a Chain Against a Chosen Trust Anchor
 
-Ví dụ một môi trường thử đã có đúng ba certificate:
+Suppose a test environment holds three specific certs:
 
 ```bash
 openssl verify \
@@ -1125,114 +1049,114 @@ openssl verify \
   leaf.pem
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `-CAfile` là trust anchor theo **quyết định chủ động của người kiểm thử**.
-- `-untrusted` cung cấp intermediate cho quá trình xây chain, không có nghĩa tự tin intermediate như root.
-- `-verify_hostname` xác minh danh tính theo tên được yêu cầu.
+- `-CAfile` sets the trust anchor explicitly chosen by **the tester**.
+- `-untrusted` supplies the intermediate for path building without promoting it to a trusted root.
+- `-verify_hostname` checks identity against the expected target name.
 
-Để kết luận phù hợp môi trường triển khai, còn cần xét policy extension, mục đích sử dụng, thời gian/revocation và hành vi TLS stack thực tế.
+Real deployment validation also weighs policy extensions, key usages, time/revocation checks, and live TLS stack behavior.
 
-### 32.4. Điều cần nhìn thay vì chỉ tìm chuỗi “Verify return code: 0”
+### 32.4. What to Check Instead of Stopping at "Verify return code: 0"
 
-- Hostname mà client yêu cầu là gì?
-- Server trả đúng certificate theo SNI không?
-- Chain dẫn tới đúng CA được phép không?
-- Certificate đang ở trong thời gian hiệu lực không?
-- Thuật toán, key usage/EKU và phiên bản TLS có phù hợp không?
-- Có proxy đang thay endpoint TLS không?
+- Which hostname did the client actually request?
+- Did the server return the right certificate for that SNI?
+- Does the chain lead to an authorized CA?
+- Is the certificate within its validity window?
+- Are algorithms, key usage/EKU, and TLS version compliant?
+- Did an intercepting proxy swap the TLS endpoint?
 
-**Một kết quả “OK” ở một công cụ và một thời điểm không thay thế việc xác minh kết nối thực của ứng dụng** có trust store hoặc policy khác.
+**An "OK" result in one CLI tool at one moment never substitutes for verifying real application behavior**, which may use a different trust store or policy.
 
-## 33. Lỗi TLS thường gặp: triệu chứng và hướng điều tra
+## 33. Common TLS Errors: Symptoms and Diagnostics
 
-| Triệu chứng khái quát | Những nguyên nhân cần kiểm tra | Không nên làm |
+| General symptom | Causes to check | Avoid doing |
 | --- | --- | --- |
-| **Certificate verify failed: unable to get local issuer** | Thiếu intermediate hoặc trust anchor, CA bundle sai | Tắt verify |
-| **Hostname mismatch** | SAN thiếu tên, kết nối bằng IP thay vì DNS, SNI sai | Bỏ `check_hostname` |
-| **Certificate expired/not yet valid** | Hết hạn, chưa tới ngày hiệu lực, đồng hồ sai | Đổi lùi đồng hồ hoặc bỏ qua lỗi |
-| **Unknown CA** | Private CA chưa được cấp tin cậy cho client | Tin bừa certificate lấy từ mạng |
-| **No shared cipher / protocol version** | Chính sách phiên bản, cấu hình TLS không giao nhau | Bật vô điều kiện TLS cũ |
-| **Handshake failure** | Nhiều khả năng: mTLS, SNI, extension, cipher, proxy | Kết luận chỉ từ một mã lỗi chung |
-| **Client certificate required** | Server cấu hình mTLS nhưng client không có credential phù hợp | Gửi private key vào log hoặc URL |
-| **Connection reset / timeout** | Network, firewall, proxy, dịch vụ, middlebox, policy | Tự kết luận certificate lỗi |
-| **Kết nối OK nhưng HTTP 401/403** | Xác thực hoặc phân quyền ứng dụng | Thay TLS certificate để sửa logic auth |
-| **Kết nối TLS thành công, dữ liệu vẫn lộ** | Endpoint bị xâm nhập, logging, proxy termination, client malware | Xem TLS như bảo mật toàn hệ |
+| **Certificate verify failed: unable to get local issuer** | Missing intermediate or trust anchor, wrong CA bundle | Disabling verify |
+| **Hostname mismatch** | Missing SAN, dialing raw IP without IP SAN, wrong SNI | Turning off `check_hostname` |
+| **Certificate expired/not yet valid** | Expired cert, future start date, skewed system clock | Rolling clock back or skipping checks |
+| **Unknown CA** | Private CA not installed in client's trust store | Blindly trusting certs off the wire |
+| **No shared cipher / protocol version** | Non-overlapping TLS versions or policy settings | Re-enabling weak legacy TLS |
+| **Handshake failure** | Many candidates: mTLS, SNI, extensions, ciphers, proxy | Guessing from one generic alert |
+| **Client certificate required** | Server demands mTLS but client lacks credentials | Logging or putting private keys in URLs |
+| **Connection reset / timeout** | Network, firewall, proxy, service down, middlebox, policy | Assuming certificate fault |
+| **Connection OK yet HTTP 401/403** | App authentication or authorization denial | Replacing TLS certs to fix auth logic |
+| **TLS handshake succeeds yet data leaks** | Compromised endpoint, unsafe logging, proxy termination, client malware | Treating TLS as whole-system security |
 
-### 33.1. Những tín hiệu gợi ý khi debug
+### 33.1. High-Value Signals When Debugging
 
-1. **Tên đích và port** thực tế ứng dụng dùng.
-2. Kết quả DNS và route, nhưng không đồng nhất DNS với identity.
-3. **SNI** được gửi nếu có.
-4. Certificate server **thực sự trả trong handshake**.
-5. **Trust store của ứng dụng**, không chỉ của laptop kỹ sư.
-6. TLS phiên bản/ALPN đã thương lượng.
-7. Thời gian hiệu lực, intermediate chain.
-8. Proxy, VPN, TLS interception và mTLS policy.
-9. Log lỗi chi tiết và phiên bản thư viện TLS/runtime.
+1. Exact **target hostname and port** used by the app.
+2. DNS and route results—without confusing DNS with cryptographic identity.
+3. **SNI** transmitted, if any.
+4. Certificate the server **actually sent during handshake**.
+5. **The app's runtime trust store**, not just the developer's laptop store.
+6. Negotiated TLS version and ALPN.
+7. Validity dates and intermediate chains.
+8. Proxies, VPNs, TLS interception, and mTLS rules.
+9. Detailed error logs alongside TLS library/runtime versions.
 
-### 33.2. Vì sao máy dev chạy được nhưng container thất bại?
+### 33.2. Why Does It Work on a Dev Laptop Yet Fail in a Container?
 
-Một số nguyên nhân thường gặp:
+Common culprits:
 
-- Container thiếu hoặc có CA bundle khác host.
-- Đồng hồ/môi trường khác hoặc image rất cũ.
-- Proxy và biến cấu hình mạng khác.
-- Client gọi hostname nội bộ không có SAN trong cert.
-- Có trust anchor doanh nghiệp chỉ cài trên máy dev.
-- Runtime/OpenSSL khác version và chính sách thuật toán.
+- Container lacks CA certificates or uses a different CA bundle.
+- Skewed container clock or ancient base image.
+- Different proxy env vars or container networking.
+- App calls an internal service hostname omitted from cert SANs.
+- Corporate root CA installed on the dev laptop is missing from the container.
+- Different OpenSSL build version or stricter algorithm policies.
 
-Giải pháp là **làm rõ trust và cấu hình ở container** hoặc cấp certificate đúng phạm vi, không tắt xác thực cho toàn bộ image.
+Fix this by **provisioning proper container trust bundles and scoped certs**, not disabling verification across the image.
 
-### 33.3. Mã lỗi và vị trí lỗi
+### 33.3. Error Codes vs. Layer Location
 
-TLS handshake failure thường xảy ra **trước khi có HTTP request**. HTTP 401/403/404/500 chỉ xuất hiện khi tầng HTTP đã được trao đổi theo cách phù hợp; nó không tự là lỗi certificate.
+TLS handshake failures happen **before any HTTP request transfers**. HTTP `401/403/404/500` responses appear only after TLS succeeds and HTTP traffic flows; they are not certificate failures.
 
-Một kết nối TLS hợp lệ tới **máy chủ giả đang được CA client tin do root bị chèn** vẫn có thể bị MITM theo trust model đó. Vì vậy an toàn của **trust store và thiết bị đầu cuối** là một phần của mô hình bảo vệ.
+Even a valid TLS connection to a **fake server trusted via an injected root CA** remains vulnerable to MITM under that trust model. Thus safeguarding **client trust stores and endpoints** forms part of your security boundary.
 
-## 34. TLS interception ở môi trường doanh nghiệp
+## 34. TLS Interception in Corporate Environments
 
-Một số mạng doanh nghiệp có proxy được cấu hình để **giải mã HTTPS và mã hóa lại** với certificate do CA doanh nghiệp cấp. Client được quản trị có thể tin CA đó, khiến kết nối đi qua proxy hoàn thành kiểm chứng theo trust store hiện tại.
+Some enterprise networks configure outbound proxies to **decrypt HTTPS and re-encrypt** using certificates signed by a corporate CA. Managed company devices trust that corporate CA, so proxied traffic passes client trust-store validation.
 
-### 34.1. Điều đó ảnh hưởng gì?
+### 34.1. What Does That Affect?
 
 ```text
-Ứng dụng --TLS 1--> Proxy doanh nghiệp --TLS 2--> Website
-                   ^ có thể xem plaintext tại proxy
+Application --TLS 1--> Corporate proxy --TLS 2--> Website
+                    ^ proxy can observe plaintext
 ```
 
-Đây không phải **end-to-end cryptographic confidentiality** giữa client và website. Nó có thể là một chính sách quản trị được tổ chức cho phép, nhưng quyền truy cập dữ liệu tại proxy và niềm tin vào root CA cần được đánh giá.
+This is not **end-to-end cryptographic confidentiality** between app and origin website. Even when authorized by corporate IT policy, plaintext visibility at the proxy and broad root-CA power must be audited carefully.
 
-### 34.2. Vì sao phải phân biệt proxy và kẻ tấn công?
+### 34.2. Why Distinguish Authorized Proxies from Attackers?
 
-Về kỹ thuật, cả hai có thể kết thúc một kênh TLS và mở kênh khác; khác biệt nằm ở **ủy quyền, trust store, chính sách, minh bạch, kiểm soát và mục đích**. Khi client tin CA proxy, thư viện TLS có thể xác minh certificate của proxy theo chính sách đó mà **không tự biết** người dùng có mong muốn giám sát hay không.
+Mechanically, both terminate one TLS leg and open another; the difference lies in **authorization, trust-store governance, policy, transparency, oversight, and intent**. Once a device trusts a proxy CA, the TLS stack accepts the proxy's cert without knowing human intent automatically.
 
-### 34.3. Đừng chấp nhận certificate lạ theo cảm tính
+### 34.3. Never Trust Unknown Certificates Impulsively
 
-Nếu certificate đang thấy khác certificate công khai dự kiến, cần đối chiếu cấu hình proxy và tài liệu quản trị. **Không đưa root CA không rõ nguồn vào trust store chỉ để làm cảnh báo biến mất.**
+If the observed cert mismatches expected public PKI chains, check proxy configuration and IT documentation. **Never insert unknown root CAs into trust stores merely to make warnings disappear.**
 
-## 35. Certificate pinning: đánh đổi giữa bảo mật và khả năng vận hành
+## 35. Certificate Pinning: Trading Security Against Operability
 
-**Certificate/public-key pinning** là cơ chế bổ sung mà ứng dụng ràng buộc những khóa/certificate cụ thể dự kiến, thay vì chỉ dựa hoàn toàn vào hệ CA rộng. Nó có thể giảm một số rủi ro trust anchor bị lạm dụng, nhưng đi kèm **chi phí vận hành và khả năng tự làm gián đoạn dịch vụ**.
+**Certificate/public-key pinning** adds checks binding an application to expected specific certs/keys rather than trusting any CA in the trust store. While reducing impact from rogue-CA compromises, it introduces **high operational cost and self-inflicted outage risks**.
 
-### 35.1. Nguy cơ triển khai sai
+### 35.1. Common Pinning Failure Modes
 
-- Pin một leaf cert duy nhất rồi quên kế hoạch thay/rotate → hết hạn hoặc đổi key khiến ứng dụng không kết nối được.
-- Ứng dụng không có đường cập nhật pin khi đổi hạ tầng/CDN.
-- Pin vào thứ không đúng phạm vi hostname/dịch vụ.
-- Phát hành bản cập nhật ứng dụng chậm hơn nhu cầu đổi certificate khi có sự cố.
+- Pinning one leaf cert without rotation plans → expiry or key rotation locks out all clients.
+- Lacking pin update channels when migrating CDNs or infrastructure.
+- Pinning the wrong scope across hostnames/services.
+- Slow app store release cycles unable to push emergency new pins quickly.
 
-### 35.2. Pinning không phải yêu cầu mặc định cho mọi ứng dụng
+### 35.2. Pinning Is Not a Default Requirement for Every App
 
-Với browser web phổ thông, các cơ chế như **HTTP Public Key Pinning (HPKP)** từng tồn tại nhưng đã bị loại khỏi trình duyệt lớn vì rủi ro vận hành và lạm dụng. Ứng dụng mobile/desktop có thể áp pinning theo mô hình riêng khi có **kênh cập nhật, backup pins và quy trình xử lý sự cố**, nhưng không thay thế hostname/chain validation.
+On general web browsers, **HTTP Public Key Pinning (HPKP)** was removed from major browsers due to operational hazards and abuse vectors. Mobile/desktop apps may still apply pinning selectively using **update channels, backup pins, and recovery playbooks**, without replacing standard hostname/chain checks.
 
-### 35.3. Không dùng pinning để che sai cấu hình PKI
+### 35.3. Never Mask Misconfigured PKI with Pinning
 
-Chứng chỉ hết hạn, sai SAN hoặc chain thiếu vẫn nên được sửa đúng. Một thiết kế pinning cần có chủ đích và hiểu đầy đủ **rủi ro mất khả năng truy cập**, không phải workaround cho trust store sai.
+Expired certs, wrong SANs, and incomplete chains must be fixed directly. Pinning requires deliberate threat modeling and full awareness of **lockout risks**, never acting as a crutch for broken trust stores.
 
-## 36. Case study: bảo vệ hệ thống học tập có CDN, API và database
+## 36. Case Study: Securing a Learning Platform Across CDN, API, and Database
 
-Xét một nền tảng học tập có kiến trúc:
+Consider an architecture:
 
 ```text
 Browser
@@ -1241,7 +1165,7 @@ Browser
    v
 CDN / WAF / Edge
    |
-   | TLS hoặc một chặng được bảo vệ khác theo policy
+   | TLS or another protected leg per policy
    v
 API gateway (api.internal)
    |
@@ -1249,325 +1173,325 @@ API gateway (api.internal)
    v
 Grade service
    |
-   | TLS cho kết nối database
+   | TLS for database connections
    v
 Database
 ```
 
-Học viên đăng nhập, lấy danh sách bài và nộp câu trả lời. TLS cần được **định nghĩa riêng cho mỗi chặng**.
+Students log in, fetch lesson lists, and submit answers. TLS must be **defined explicitly for every hop**.
 
 ### 36.1. Browser → CDN
 
-- Người dùng mở hostname `learn.example.com` bằng HTTPS.
-- CDN phục vụ certificate có SAN phù hợp, được browser tin qua PKI.
-- Trình duyệt xác thực hostname và handshake, sau đó truyền cookie/token trong kênh TLS.
-- CDN có quyền truy cập plaintext HTTP khi TLS kết thúc tại đó.
+- Users visit `learn.example.com` over HTTPS.
+- CDN presents a WebPKI cert with a matching SAN trusted by browsers.
+- Browsers verify hostname and handshake, then send session cookies/tokens over the encrypted channel.
+- The CDN sees HTTP plaintext wherever TLS terminates there.
 
-**Rủi ro:** certificate hết hạn, gửi sai certificate do SNI/vhost, trust store client lỗi hoặc domain gần giống bị phishing.
+**Risks:** expired cert, wrong cert served via SNI/vhost mixup, outdated client trust stores, or lookalike phishing domains.
 
-### 36.2. CDN → API gateway
+### 36.2. CDN → API Gateway
 
-Nếu CDN mở chặng **TLS mới** tới gateway, CDN phải xác minh certificate của gateway theo **tên phù hợp và CA được phép**, không chỉ mã hóa. Nếu chặng này là HTTP plaintext, dữ liệu nội bộ ở đoạn đó không có TLS; phải chấp nhận rủi ro theo kiến trúc hoặc sửa thiết kế.
+If the CDN opens a **fresh TLS hop** to the gateway, it must verify the gateway cert's **matching identity and authorized CA** rather than merely encrypting bytes. If the leg uses plain HTTP, traffic inside that segment lacks TLS—accept that explicitly per network risk policy or enable TLS.
 
-**Rủi ro:** một tùy chọn “ignore origin certificate errors” có thể che tình trạng sai hostname hoặc chứng chỉ giả mạo.
+**Risk:** toggles like “ignore origin certificate errors” silently mask wrong hostnames or spoofed origins.
 
-### 36.3. API gateway → Grade service
+### 36.3. API Gateway → Grade Service
 
-Mạng nội bộ không mặc định đáng tin. Có thể dùng mTLS để:
+Internal networks are not inherently trustworthy. mTLS can enable:
 
-1. Gateway xác thực service bằng certificate server.
-2. Grade service xác thực gateway qua certificate client được phép.
-3. Phân quyền **API nào gateway được gọi** theo workload identity và policy.
+1. Gateway authenticating the backend service via server cert.
+2. Grade service authenticating the gateway via authorized client cert.
+3. Authorizing **which endpoints the gateway may call** by workload identity and policy.
 
-Một certificate hợp lệ của một workload không tự cho nó quyền gọi **mọi endpoint**.
+A valid workload cert does not automatically permit access to **every endpoint**.
 
-### 36.4. Grade service → Database
+### 36.4. Grade Service → Database
 
-Driver DB có thể hỗ trợ TLS và hostname verification, nhưng cách cấu hình phụ thuộc loại database. Cần đảm bảo:
+Database drivers often support TLS and hostname checks with vendor-specific options. Ensure:
 
-- Driver thực sự yêu cầu TLS, không âm thầm fallback sang plaintext.
-- Certificate DB khớp hostname server theo quy tắc driver.
-- CA nội bộ/khóa trust được phân phối đúng.
-- Nếu dùng client certificate, DB kiểm tra danh tính và phân quyền DB riêng.
+- The driver mandates TLS strictly without silent plaintext fallback.
+- The DB cert matches server hostname per driver verification rules.
+- Private CAs/trust bundles are provisioned cleanly.
+- If client certs are used, DB accounts and permissions bind properly.
 
-**Kênh TLS tới DB không thay thế SQL parameterization, quyền tài khoản DB hoặc transaction.**
+**Database TLS never replaces parameterized SQL, least-privilege DB accounts, or transactions.**
 
-### 36.5. Khi một chặng bị lỗi chứng chỉ
+### 36.5. When an Internal Hop Breaks Certificate Validation
 
-Nếu browser→CDN hợp lệ nhưng CDN→gateway có certificate sai SAN, browser có thể chỉ thấy **HTTP 502/503** từ CDN; việc handshake thất bại ở đoạn sau xuất hiện trong log của CDN/gateway, không phải warning certificate của browser.
+If Browser→CDN succeeds while CDN→gateway fails SAN checks, users may see **HTTP 502/503** from the CDN; the real TLS failure appears in CDN/gateway logs, not browser certificate warnings.
 
-Đây là lý do chẩn đoán TLS phải xác định **cặp endpoint gây lỗi**, thay vì kiểm tra ngẫu nhiên certificate của trang đầu tiên.
+Always identify **which specific hop** failed rather than inspecting only the public edge cert.
 
-### 36.6. Khi private key CDN bị lộ
+### 36.6. Responding to a CDN Private-Key Compromise
 
-Cần thay private key và certificate, xử lý điều kiện thu hồi/rotation, kiểm tra log và hệ thống phân phối secret. Đối với **phiên TLS 1.3 ECDHE trước đó**, lộ riêng private key danh tính về sau không đủ giải mã nếu secret tạm thời và các giả định FS được bảo vệ; nhưng nếu kẻ tấn công đã chiếm CDN hoặc lưu session secrets thì thông tin có thể đã lộ.
+Rotate private keys and certificates, manage revocation, audit access logs, and harden secret distribution. For **past TLS 1.3 ECDHE sessions**, leaking the identity private key alone cannot decrypt past traffic if ephemeral secrets and forward-secrecy guarantees held; however, full CDN compromise exposing live memory or ticket keys can compromise captured sessions.
 
-## 37. Một phòng thực hành kiểm tra TLS có kiểm soát
+## 37. A Controlled TLS Inspection Lab
 
-Mục tiêu là phân biệt **mã hóa, xác thực danh tính và trạng thái chứng chỉ**, không thực hiện thử nghiệm tấn công hay vô hiệu hóa bảo mật trên máy thật.
+Goal: separate **encryption, identity authentication, and certificate validation states** safely without offensive testing or disabling checks on production hosts.
 
-### 37.1. Thí nghiệm A — Client kiểm tra certificate thật
+### 37.1. Experiment A — Client Inspecting Real Certificates
 
-Sử dụng hàm `inspect_https_server` ở mục 29 với một hostname HTTPS công khai mà bạn được phép kết nối, hoặc một service thử nghiệm được cấp sẵn.
+Use `inspect_https_server` from Section 29 against an authorized public HTTPS domain or provisioned test host.
 
-Ghi lại:
+Record:
 
-| Quan sát | Cần điền |
+| Observation | Field to fill |
 | --- | --- |
-| Hostname được yêu cầu | Tên cụ thể đã dùng |
-| TLS version | Theo `SSLSocket.version()` |
-| Cipher | Theo `SSLSocket.cipher()` |
-| ALPN | Theo `selected_alpn_protocol()` |
-| SAN | Danh tính trả về từ certificate |
-| Kết quả hostname validation | Thành công hoặc exception |
+| Requested hostname | Exact hostname used |
+| TLS version | From `SSLSocket.version()` |
+| Cipher | From `SSLSocket.cipher()` |
+| ALPN | From `selected_alpn_protocol()` |
+| SAN | Identities returned in cert |
+| Hostname validation result | Succeeded or exception |
 
-**Không có kết quả đã được đo sẵn trong bài.** Những giá trị này thay đổi theo server, OS và phiên bản thư viện. Chỉ chạy trên endpoint hợp lệ mà bạn được phép thử.
+**No pre-measured output is baked into this lesson.** Observed values vary by server, OS, and library builds. Only test hosts you are authorized to contact.
 
-### 37.2. Thí nghiệm B — Thay tên yêu cầu nhưng giữ đích kết nối
+### 37.2. Experiment B — Changing Requested Hostname While Keeping the Same Target
 
-Trong phòng lab sở hữu nhiều hostname/certificate, cấu hình client yêu cầu **hostname không nằm trong SAN** của certificate được trình bày. Với client kiểm chứng đúng, kết nối phải **thất bại xác thực danh tính**, dù server có certificate còn hạn và chữ ký hợp lệ.
+In a lab holding multiple hostnames/certs, configure a client to expect a **hostname absent from the cert's SAN**. A properly validating client must **fail identity validation**, even though the server cert has a valid signature and unexpired dates.
 
-Không cần dùng certificate giả hoặc mạng của bên thứ ba để rút ra nguyên tắc. Có thể kiểm chứng bằng **unit test giả lập** với API hostname validation của thư viện hoặc endpoint lab nội bộ.
+You need neither fake certs nor third-party targets to observe this: **unit tests** against hostname verification helpers or local lab services prove it cleanly.
 
-### 37.3. Thí nghiệm C — So sánh trust store
+### 37.3. Experiment C — Comparing Trust Stores
 
-Với một CA nội bộ do lớp học quản lý:
+Using a class-managed internal CA:
 
-1. Cấu hình service thử có certificate do CA đó cấp.
-2. Client mặc định chưa được cấp trust anchor sẽ từ chối theo chính sách phù hợp.
-3. Client được cấu hình đúng CA và hostname có thể kiểm chứng thành công.
-4. Kiểm tra rằng **không** cần tắt `check_hostname` hay `verify_mode`.
+1. Serve a lab endpoint with a cert issued by that private CA.
+2. Confirm a default client lacking that trust anchor rejects it per policy.
+3. Pass that CA and correct hostname explicitly and confirm validation succeeds.
+4. Confirm you **never** need to disable `check_hostname` or `verify_mode`.
 
-**Không cài root CA lab vào trust store toàn hệ thống trên thiết bị dùng chung**, trừ khi có quyền và kế hoạch gỡ bỏ được quản trị chấp thuận. Cấu hình CA theo **từng process/test context** giúp giới hạn phạm vi.
+**Never install lab root CAs into system-wide trust stores on shared machines** without permission and cleanup plans. Passing `cafile` per **process/context** keeps scope isolated.
 
-### 37.4. Thí nghiệm D — Dò nguyên nhân trên các tầng
+### 37.4. Experiment D — Layer-by-Layer Root Cause Checklist
 
-Giả sử trình duyệt hiển thị lỗi certificate, hãy xếp những giả thuyết theo cách kiểm tra:
+Suppose a browser flags a cert error; walk hypotheses systematically:
 
 ```text
-1. URL và hostname chính xác?
-2. DNS/proxy có dẫn tới endpoint bất ngờ?
-3. Server gửi certificate nào theo SNI này?
-4. SAN có khớp?
-5. Chain tới trust anchor của client?
-6. NotBefore/NotAfter, giờ hệ thống?
-7. Thuật toán / mục đích sử dụng?
-8. Revocation / policy trình duyệt nếu có?
-9. Chặng nào thực sự lỗi?
+1. Are the URL and hostname exact?
+2. Did DNS or a proxy route to an unexpected host?
+3. Which certificate did the server return for this SNI?
+4. Does a SAN match cleanly?
+5. Does the chain reach a trusted anchor in this client?
+6. Are NotBefore/NotAfter and system clock valid?
+7. Are key usages/EKUs and algorithms accepted?
+8. Did revocation or browser policy trigger?
+9. Which exact network hop failed?
 ```
 
-Đừng nhảy thẳng tới “disable verify”; đó là **thay đổi mục tiêu bảo vệ**, không phải chẩn đoán.
+Never leap straight to “disable verify”—that **removes the security property**, not the bug.
 
-## 38. Bài tập vận dụng có đáp án
+## 38. Applied Exercises with Answers
 
-### Bài 1 — Mục tiêu của TLS
+### Exercise 1 — Goals of TLS
 
-**Đề:** TLS thường cung cấp ba nhóm bảo đảm quan trọng nào cho dữ liệu truyền qua kênh?
+**Prompt:** Which three main security guarantees does TLS typically provide for channel traffic?
 
-**Đáp án:** **Bí mật nội dung**, **toàn vẹn/xác thực bản ghi** và **xác thực điểm cuối** theo chứng chỉ/chính sách khi được cấu hình đúng. Xác thực client có thể không xảy ra trong HTTPS thông thường.
+**Answer:** **Confidentiality**, **record integrity/authenticity**, and **endpoint authentication** per certificates/policy when configured properly. Client auth is optional in standard HTTPS.
 
-### Bài 2 — HTTPS khác HTTP
+### Exercise 2 — HTTPS vs. HTTP
 
-**Đề:** Vì sao một request HTTP chứa mật khẩu qua Wi-Fi công cộng nguy hiểm hơn HTTPS được kiểm chứng đúng?
+**Prompt:** Why is submitting passwords over HTTP on public Wi-Fi far riskier than properly verified HTTPS?
 
-**Đáp án:** HTTP plaintext dễ bị nghe lén/sửa trên đường. HTTPS dùng TLS mã hóa, xác thực bản ghi và xác thực hostname của server theo chính sách, giảm những rủi ro đó. **HTTPS không chữa lỗi ứng dụng**.
+**Answer:** Plaintext HTTP leaks passwords and allows tampering in transit. Verified HTTPS encrypts, authenticates records, and verifies server hostname per policy, mitigating those risks. **HTTPS still does not fix app-layer flaws.**
 
-### Bài 3 — TLS và TCP
+### Exercise 3 — TLS and TCP
 
-**Đề:** HTTP/3 luôn chạy TLS record trên TCP không?
+**Prompt:** Does HTTP/3 always run TLS records over TCP?
 
-**Đáp án:** **Không.** HTTP/3 sử dụng **QUIC trên UDP** với TLS 1.3 tích hợp cho handshake và khóa, không phải dạng TLS record chạy trên TCP như HTTPS truyền thống.
+**Answer:** **No.** HTTP/3 runs over **QUIC on UDP** with integrated TLS 1.3 handshake/keys, rather than classic TLS records over TCP.
 
-### Bài 4 — Mã hóa nhưng sai máy chủ
+### Exercise 4 — Encrypted Yet Wrong Server
 
-**Đề:** Một client mã hóa dữ liệu thành công nhưng bỏ qua hostname validation. Có đủ chống MITM không?
+**Prompt:** A client negotiates encryption cleanly while skipping hostname verification. Is that safe against MITM?
 
-**Đáp án:** Không. Có thể tạo kênh mã hóa tới kẻ tấn công; cần **xác thực certificate chain và tên server**.
+**Answer:** No. The encrypted link can connect directly to an attacker holding a valid cert for a different domain; **chain and hostname verification** are mandatory.
 
-### Bài 5 — Chứng chỉ chứa khóa nào?
+### Exercise 5 — Which Key Lives in the Certificate?
 
-**Đề:** Certificate web được phép công bố khóa riêng của server không?
+**Prompt:** Does a public web cert publish the server's private key?
 
-**Đáp án:** Không. Certificate chứa **public key** và dữ liệu chứng thực; **private key** là bí mật phải được bảo vệ, không nằm trong certificate công khai.
+**Answer:** No. Certificates publish the **public key** and attested metadata; the **private key** stays strictly secret.
 
-### Bài 6 — Vai trò của AEAD
+### Exercise 6 — Role of AEAD
 
-**Đề:** Vì sao không dùng mã hóa không xác thực để chống cả sửa nội dung trên đường?
+**Prompt:** Why isn't unauthenticated encryption enough to stop tampering in transit?
 
-**Đáp án:** Mã hóa chỉ để giấu dữ liệu chưa đủ phát hiện sửa đổi theo hợp đồng an toàn. TLS dùng **AEAD** để kiểm tra authentication tag và tính toàn vẹn/xác thực bản ghi.
+**Answer:** Encryption hides bytes without necessarily detecting forged ciphertexts safely. TLS uses **AEAD** to verify authentication tags protecting record integrity and authenticity.
 
-### Bài 7 — ECDHE và chữ ký
+### Exercise 7 — ECDHE vs. Digital Signatures
 
-**Đề:** ECDHE và CertificateVerify làm cùng một việc không?
+**Prompt:** Do ECDHE and `CertificateVerify` perform the same function?
 
-**Đáp án:** **Không.** ECDHE tạo secret chung tạm thời; **CertificateVerify** cung cấp chữ ký chứng minh quyền dùng private key danh tính và gắn vào transcript. Cả hai phối hợp để tạo kênh vừa bí mật vừa xác thực.
+**Answer:** **No.** ECDHE establishes an ephemeral shared secret; **`CertificateVerify`** proves ownership of the identity private key across the handshake transcript. Together they provide both secrecy and authentication.
 
-### Bài 8 — Khóa phiên có gửi rõ không?
+### Exercise 8 — Are Session Keys Sent in Cleartext?
 
-**Đề:** Trong TLS 1.3 full handshake thông dụng, server có gửi trực tiếp traffic key bí mật tới client bằng plaintext không?
+**Prompt:** In a standard TLS 1.3 full handshake, does the server send secret traffic keys directly in plaintext?
 
-**Đáp án:** Không. Hai bên dẫn xuất traffic keys từ secret trao đổi khóa và key schedule HKDF; những giá trị công khai trong `key_share` không tự là traffic key.
+**Answer:** No. Both peers derive traffic keys independently via HKDF from shared exchange secrets and handshake transcripts; public `key_share` values alone are not traffic keys.
 
-### Bài 9 — ClientHello
+### Exercise 9 — `ClientHello`
 
-**Đề:** Kể ba thông tin ClientHello có thể chứa?
+**Prompt:** Name three pieces of information `ClientHello` can contain.
 
-**Đáp án:** Chẳng hạn **supported_versions**, **cipher_suites**, **key_share**, **SNI**, **ALPN**. Chúng phục vụ thương lượng/định tuyến và thiết lập khóa theo giao thức.
+**Answer:** For example: **supported_versions**, **cipher_suites**, **key_share**, **SNI**, and **ALPN**, supporting negotiation, routing, and key setup.
 
-### Bài 10 — ServerHello
+### Exercise 10 — `ServerHello`
 
-**Đề:** ServerHello có ý nghĩa gì trong TLS 1.3?
+**Prompt:** What role does `ServerHello` play in TLS 1.3?
 
-**Đáp án:** Server lựa chọn các tham số handshake phù hợp và cung cấp key share khi dùng ECDHE; sau đó hai phía có thể dẫn xuất handshake traffic secrets. **Client còn phải xác thực server**.
+**Answer:** The server confirms chosen handshake parameters and supplies its ECDHE `key_share` so both sides derive handshake traffic secrets. **The client must still authenticate the server afterward.**
 
-### Bài 11 — Chứng chỉ được gửi khi nào?
+### Exercise 11 — When Is the Certificate Sent?
 
-**Đề:** Certificate trong full TLS 1.3 thông dụng có được gửi ở dạng plaintext như ClientHello không?
+**Prompt:** In standard TLS 1.3 full handshakes, is the server's `Certificate` message sent in cleartext like `ClientHello`?
 
-**Đáp án:** Không. **Certificate của server** thường nằm trong các thông điệp handshake **được mã hóa** sau `ServerHello`. Những khác biệt với TLS 1.2 cần phân biệt theo phiên bản.
+**Answer:** No. The **server's `Certificate`** travels inside handshake messages **encrypted** after `ServerHello` (differing from TLS 1.2's plaintext certificate phase).
 
-### Bài 12 — SAN
+### Exercise 12 — SAN
 
-**Đề:** Client mở `learn.example.com`, certificate chỉ có SAN `DNS:api.example.com`. Có hợp lệ cho hostname client yêu cầu không?
+**Prompt:** Client dials `learn.example.com`, while the cert lists only SAN `DNS:api.example.com`. Is it valid for the requested hostname?
 
-**Đáp án:** **Không**, nếu không có SAN khác khớp theo quy tắc. Chữ ký CA hợp lệ không sửa được **hostname mismatch**.
+**Answer:** **No**, unless another rule-compliant SAN matches. Valid CA signatures never excuse a **hostname mismatch**.
 
-### Bài 13 — Wildcard
+### Exercise 13 — Wildcards
 
-**Đề:** Certificate `*.example.com` có tự bao phủ `example.com` và `a.b.example.com` không?
+**Prompt:** Does `*.example.com` automatically match `example.com` and `a.b.example.com`?
 
-**Đáp án:** Theo quy tắc wildcard DNS hostname phổ biến, **không**. Mẫu thường bao phủ một cấp label như `api.example.com`, không tự bao phủ apex hoặc nhiều cấp label.
+**Answer:** Under standard DNS hostname wildcard rules, **no**. It typically matches one single label such as `api.example.com`, neither the apex domain nor multi-level subdomains.
 
-### Bài 14 — IP address
+### Exercise 14 — IP Addresses
 
-**Đề:** Truy cập TLS bằng địa chỉ IP nhưng certificate chỉ có DNS SAN, không có IP SAN tương ứng. Phải kiểm tra gì?
+**Prompt:** A client connects directly via an IP address, yet the cert contains only DNS SANs and zero matching IP SANs. What must be verified?
 
-**Đáp án:** Phải xác minh **danh tính đích theo IP SAN** khi địa chỉ IP là identity cần kiểm tra; DNS SAN không tự khớp IP. Có thể thiết kế client truy cập hostname phù hợp nếu hợp đồng dịch vụ cho phép.
+**Answer:** Verify identity via a matching **IP SAN** whenever connecting by IP literal; DNS SANs do not match IP literals automatically. Prefer connecting via an authorized hostname when architecture permits.
 
-### Bài 15 — CA chain
+### Exercise 15 — CA Chains
 
-**Đề:** Leaf certificate do intermediate CA ký, intermediate do root CA ký. Client phải tìm yếu tố tin cậy nào?
+**Prompt:** Leaf cert is signed by an intermediate CA, which is signed by a root CA. What must the client establish?
 
-**Đáp án:** Đường chứng thực hợp lệ tới **trust anchor** mà client tin, cùng ràng buộc chữ ký, thời hạn, key usage và hostname. Root không cần xuất hiện trong mọi chuỗi server gửi nếu client đã có nó.
+**Answer:** A valid certification path ending at a client-trusted **trust anchor**, satisfying signature, date, key-usage, and hostname checks. Servers need not send the root cert if the client already trusts it locally.
 
-### Bài 16 — Chữ ký hợp lệ nhưng CA sai
+### Exercise 16 — Valid Math, Untrusted CA
 
-**Đề:** Một certificate tự ký có chữ ký toán học đúng và SAN khớp tên. Trình duyệt công khai có bắt buộc tin không?
+**Prompt:** A self-signed cert has a mathematically valid signature and matching SAN. Must public browsers trust it?
 
-**Đáp án:** **Không.** Thiếu trust anchor/cấu hình tin cậy phù hợp. Chữ ký đúng không tự tạo chính sách tin cậy.
+**Answer:** **No.** It lacks a configured trust anchor. Valid math does not confer trust policy.
 
-### Bài 17 — Certificate hết hạn
+### Exercise 17 — Expired Certificate
 
-**Đề:** Chữ ký đúng, SAN đúng, nhưng `NotAfter` đã qua. Có nên bỏ qua lỗi cho người dùng truy cập?
+**Prompt:** Signature and SAN are fine, yet `NotAfter` passed. Should users bypass the warning?
 
-**Đáp án:** Không. Cần **gia hạn và triển khai certificate hợp lệ**, xác minh giờ và chain; bỏ qua lỗi làm suy yếu kiểm chứng server.
+**Answer:** No. **Renew and deploy a valid cert**, checking system clocks and chains; ignoring expiry weakens server authentication.
 
-### Bài 18 — Trust store
+### Exercise 18 — Trust Stores
 
-**Đề:** Máy doanh nghiệp tin private CA, máy cá nhân không tin. Tại sao cùng một server có kết quả khác?
+**Prompt:** Corporate laptops trust an internal CA cert while personal phones reject it. Why do identical endpoints yield different outcomes?
 
-**Đáp án:** Hai client có **trust store khác nhau**. Client chỉ chấp nhận chain đến trust anchor được policy của nó cho phép.
+**Answer:** The two clients hold **different trust stores**. Each accepts chains only back to anchors enabled by its own policy.
 
-### Bài 19 — Thiếu intermediate
+### Exercise 19 — Missing Intermediate
 
-**Đề:** Server có leaf và root trust anchor tồn tại trên client, nhưng quên gửi intermediate cần thiết. Mọi client vẫn chắc chắn kết nối được không?
+**Prompt:** Server holds its leaf cert and the client holds the root anchor, yet the server omits the intermediate CA cert. Will every client connect cleanly?
 
-**Đáp án:** Không. Một số client không tải được intermediate thiếu; cần cấu hình server cung cấp **chain đầy đủ thích hợp**.
+**Answer:** No. Many clients fail chain building without intermediate certs; configure servers to serve the **complete required chain**.
 
-### Bài 20 — SNI
+### Exercise 20 — SNI
 
-**Đề:** Hai hostname cùng trỏ về một IP nhưng server trả sai certificate cho một hostname. SNI giúp gì?
+**Prompt:** Two hostnames share one IP, and the server serves the wrong cert for one hostname. How does SNI help?
 
-**Đáp án:** Client gửi **server name** để server/proxy chọn vhost/certificate; sau đó client vẫn phải **kiểm tra SAN**. SNI không thay thế hostname validation.
+**Answer:** The client sends the **requested server name** so the server/proxy picks the matching virtual host and cert; clients still enforce **SAN validation**, which SNI never replaces.
 
-### Bài 21 — ALPN
+### Exercise 21 — ALPN
 
-**Đề:** ALPN dùng để xác định CA có đáng tin không?
+**Prompt:** Does ALPN decide whether a CA is trustworthy?
 
-**Đáp án:** Không. ALPN thương lượng **giao thức ứng dụng** như `h2`/`http/1.1`, không xác thực CA.
+**Answer:** No. ALPN negotiates **application protocols** such as `h2` or `http/1.1`, not CA trust.
 
-### Bài 22 — Forward secrecy
+### Exercise 22 — Forward Secrecy
 
-**Đề:** Kẻ tấn công ghi lại TLS 1.3 full ECDHE ciphertext ngày 1; tới ngày 30 lấy được private key certificate của server. Có chắc giải mã được traffic ngày 1 không?
+**Prompt:** An attacker records TLS 1.3 full ECDHE traffic on Day 1, then steals the server's cert private key on Day 30. Can they automatically decrypt Day 1 traffic?
 
-**Đáp án:** **Không.** Nếu ECDHE và FS được bảo vệ đúng, chỉ có private key danh tính bị lộ sau đó **không đủ** tái tạo traffic keys quá khứ. Nếu traffic/ephemeral secrets từng bị lộ, kết luận khác.
+**Answer:** **No.** Assuming proper ECDHE and forward-secrecy protections, stealing the long-term identity private key later is **insufficient** to reconstruct past traffic keys (unlike stealing live traffic/ephemeral/ticket secrets).
 
-### Bài 23 — Resumption
+### Exercise 23 — Session Resumption
 
-**Đề:** Ticket resumption có đồng nghĩa một certificate mới do CA phát hành không?
+**Prompt:** Does ticket resumption mean a brand-new CA-signed certificate was issued?
 
-**Đáp án:** Không. Ticket/PSK là cơ chế khôi phục khả năng kết nối với chi phí handshake giảm theo policy; nó không phải leaf certificate hoặc root trust anchor.
+**Answer:** No. Tickets/PSK resume connections with lower handshake overhead per TLS policy; they are neither leaf certs nor root anchors.
 
-### Bài 24 — 0-RTT
+### Exercise 24 — 0-RTT
 
-**Đề:** Một lệnh cộng điểm được gửi qua TLS 1.3 0-RTT. Vì sao vẫn phải lo bảo mật dù bytes đã mã hóa?
+**Prompt:** A score-increment command rides inside TLS 1.3 0-RTT data. Why stay cautious even though wire bytes are encrypted?
 
-**Đáp án:** Early data có **replay risk**; kẻ tấn công có thể khiến một yêu cầu được xử lý lặp trong các điều kiện phù hợp. Không gửi tác động không an toàn qua 0-RTT nếu thiếu chính sách chống replay/idempotency đúng.
+**Answer:** Early data carries **replay risk**; attackers can cause valid replay processing under certain conditions. Never transmit non-idempotent state mutations over 0-RTT without strict anti-replay/idempotency protections.
 
-### Bài 25 — mTLS
+### Exercise 25 — mTLS
 
-**Đề:** mTLS xác thực thành công client service A. Có tự cho A quyền xóa toàn bộ kết quả học viên không?
+**Prompt:** mTLS authenticates client Service A cleanly. Does that grant A authority to wipe all student records?
 
-**Đáp án:** Không. mTLS xác thực danh tính kết nối; **authorization ứng dụng** còn phải kiểm tra role/phạm vi truy cập.
+**Answer:** No. mTLS authenticates transport/connection identity; **application authorization** must enforce roles and resource scope.
 
-### Bài 26 — Kết thúc TLS tại CDN
+### Exercise 26 — Terminating TLS at a CDN
 
-**Đề:** Browser→CDN có TLS hợp lệ. Có thể kết luận CDN→backend cũng được mã hóa không?
+**Prompt:** Browser→CDN runs verified TLS. Does that imply CDN→backend is encrypted too?
 
-**Đáp án:** Không. Cần xem **TLS termination và origin protocol** cho từng chặng. Có thể là TLS mới hoặc plaintext tùy cấu hình.
+**Answer:** No. Inspect **TLS termination and backend leg policies** separately; internal legs may use new TLS or plaintext depending on configuration.
 
-### Bài 27 — HSTS
+### Exercise 27 — HSTS
 
-**Đề:** Chỉ redirect HTTP sang HTTPS có luôn bảo vệ lần truy cập HTTP đầu tiên khỏi MITM không?
+**Prompt:** Do HTTP-to-HTTPS redirects alone protect every initial HTTP request from MITM?
 
-**Đáp án:** Không. Redirect trên kết nối HTTP đầu có thể bị can thiệp; HSTS đã biết hoặc preload khi phù hợp giảm một số rủi ro downgrade.
+**Answer:** No. Initial cleartext HTTP requests can be intercepted before redirecting; cached or preloaded HSTS policy reduces downgrade exposure.
 
-### Bài 28 — Revocation
+### Exercise 28 — Revocation
 
-**Đề:** Certificate còn hạn thì có chắc chưa bị thu hồi không?
+**Prompt:** Does an unexpired cert guarantee it has not been revoked?
 
-**Đáp án:** Không. Revocation và validity là hai điều kiện khác; client policy quyết định cách kiểm tra/ứng xử với CRL, OCSP hoặc dữ liệu khác.
+**Answer:** No. Validity dates and revocation are separate checks; client policies govern CRL, OCSP, or other revocation behavior.
 
-### Bài 29 — CT
+### Exercise 29 — Certificate Transparency (CT)
 
-**Đề:** Một certificate được ghi trong Certificate Transparency log có chứng minh website đó không phải phishing không?
+**Prompt:** Does presence in a CT log prove a website is not phishing?
 
-**Đáp án:** Không. CT hỗ trợ **khả năng phát hiện/kiểm toán phát hành**, không chứng minh nội dung website hoặc dịch vụ nghiệp vụ an toàn.
+**Answer:** No. CT aids **issuance detection and auditing**, without verifying website legitimacy or app security.
 
-### Bài 30 — Sửa lỗi `CERTIFICATE_VERIFY_FAILED`
+### Exercise 30 — Fixing `CERTIFICATE_VERIFY_FAILED`
 
-**Đề:** Ứng dụng Python kết nối nội bộ thất bại vì CA không được tin. Cách sửa tốt hơn `verify=False`?
+**Prompt:** An internal Python app fails verification because its private CA is untrusted. What beats `verify=False`?
 
-**Đáp án:** Xác nhận nguồn gốc CA nội bộ, phân phối **trust anchor đúng phạm vi**, cấu hình `ssl.create_default_context(cafile=...)` và kiểm chứng **server_hostname/SAN**, không tắt verify.
+**Answer:** Verify the internal CA's provenance, supply the **scoped trust anchor** via `ssl.create_default_context(cafile=...)`, and validate **`server_hostname`/SAN** instead of disabling verification.
 
-## 39. Hiệu năng: TLS handshake có chi phí nhưng không nên bỏ bảo mật để tăng tốc
+## 39. Performance: TLS Handshakes Have Costs—Never Disable Security for Speed
 
-TLS cần các phép toán mật mã, thông điệp handshake và kiểm tra certificate. Chi phí có thể gồm:
+TLS requires cryptographic operations, handshake messages, and certificate validation. Costs span:
 
-- **Latency mạng** khi gửi ClientHello, nhận ServerHello và hoàn thành xác thực.
-- **CPU** cho ECDHE, chữ ký, kiểm chứng chain và xử lý AEAD.
-- **Truyền dữ liệu** certificate chain, extensions và các thông điệp TLS.
-- **Phân bổ/bộ nhớ** của thư viện TLS, buffer socket và trạng thái phiên.
-- **Vận hành** certificate, secret rotation, health check và các proxy trên đường.
+- **Network latency:** sending `ClientHello`, receiving `ServerHello`, and completing auth.
+- **CPU:** ECDHE, signatures, chain checks, and AEAD framing.
+- **Wire bytes:** certificate chains, extensions, and handshake records.
+- **Memory/allocations:** TLS library state, socket buffers, and session caches.
+- **Operations:** certificates, secret rotation, health checks, and proxy legs.
 
-### 39.1. Mô hình tổng thời gian mở kết nối HTTPS mới
+### 39.1. Conceptual Latency Model for New HTTPS Connections
 
-Một sơ đồ khái niệm:
+Conceptual flow:
 
 ```text
-Phân giải hostname (nếu chưa cache)
+Hostname resolution (if uncached)
      |
      v
-Thiết lập kết nối transport (TCP hoặc QUIC)
+Transport connection setup (TCP or QUIC)
      |
      v
-TLS handshake / xác thực
+TLS handshake / authentication
      |
      v
-Gửi HTTP request -> server xử lý -> nhận response
+Send HTTP request -> server work -> receive response
 ```
 
-Với một kết nối HTTPS **TCP mới** không có thông tin đã cache, có thể hình dung tổng thời gian chịu ảnh hưởng:
+For a **cold TCP HTTPS** connection without cached info, total initial latency reflects:
 
 \[
 T_{\text{first response}}\approx
@@ -1576,154 +1500,154 @@ T_{\text{TLS handshake}}+
 T_{\text{server work}}+T_{\text{response delivery}}.
 \]
 
-Đây là **mô hình cộng đơn giản** để lập ngân sách; trong triển khai thật các giai đoạn có thể overlap, có cache, reuse, proxy, packet loss hoặc QUIC, nên **không dùng công thức này như phép đo chính xác cho mọi request**.
+This is a **simple additive budgeting model**; real pipelines overlap stages, reuse connections, cache entries, pass proxies, experience loss, or use QUIC—so **never apply it as an exact per-request predictor**.
 
-### 39.2. Giảm chi phí bằng tái sử dụng kết nối
+### 39.2. Cut Overhead via Connection Reuse
 
-Một client HTTP có connection pool có thể gửi nhiều request trên **kết nối TLS đã xác thực**, tránh lặp full handshake cho từng request. Với HTTP/2 và HTTP/3, nhiều stream/request có thể dùng chung một kết nối theo hợp đồng giao thức; điều này giảm overhead so với tạo vô số kết nối mới.
+HTTP connection pools fire many requests over **already-authenticated TLS sessions**, avoiding repeated full handshakes. HTTP/2 and HTTP/3 share single connections across multiplexed streams per protocol rules, trimming handshake overhead dramatically.
 
-Không đồng nghĩa một kết nối dùng chung sẽ luôn tối ưu: có ảnh hưởng từ flow control, multiplexing, giới hạn server/proxy và tình huống network loss.
+One shared socket is not always optimal: flow control, multiplexing caps, proxy limits, and packet loss still apply.
 
-### 39.3. Resumption và 0-RTT là tối ưu có điều kiện
+### 39.3. Conditional Optimizations: Resumption and 0-RTT
 
-- **Resumption** giúp giảm một số chi phí handshake.
-- **0-RTT** có thể giảm latency gửi dữ liệu sớm cho những thao tác đủ an toàn.
-- **Tắt xác minh certificate** có thể làm việc kiểm tra nhanh hơn trong một số thí nghiệm nhưng đánh đổi mất thuộc tính bảo mật cốt lõi, nên **không phải tối ưu hợp lệ** cho ứng dụng cần xác thực server.
+- **Resumption** trims handshake round-trips and crypto work.
+- **0-RTT** cuts early-data latency for strictly replay-safe operations.
+- **Disabling cert verification** may make synthetic loops look slightly faster while stripping core authentication—**never an acceptable optimization** where server identity matters.
 
-### 39.4. TLS không bảo đảm HTTP request hoàn thành đúng một lần
+### 39.4. TLS Does Not Make HTTP Calls Execute Exactly Once
 
-Khi TLS đã gửi bytes thành công, server vẫn có thể crash trước khi commit, hoặc commit xong nhưng client timeout. Hệ thống cần **idempotency, trạng thái yêu cầu và transaction** nếu muốn xử lý lại an toàn.
+Even after TLS delivers bytes cleanly, servers can crash pre-commit or commit right before client timeouts. Preserve business correctness using **idempotency, operation states, and transactions**.
 
-### 39.5. Benchmark có kiểm soát
+### 39.5. Controlled TLS Benchmarking
 
-Để đánh giá ảnh hưởng của TLS:
+To evaluate real TLS impact:
 
-1. Xác định phép đo: **full handshake latency**, request trên kết nối đang mở hay throughput nhiều kết nối?
-2. Ghi phiên bản TLS, cipher, nhóm ECDHE, certificate chain và phần cứng.
-3. Tách thời gian **DNS, TCP/QUIC, TLS, server, DB** nếu công cụ hỗ trợ.
-4. So sánh **kết nối mới** với **kết nối được tái sử dụng**.
-5. Đo nhiều lần, báo phân vị và độ biến động; kiểm soát cache/resumption.
-6. Không tắt certificate/hostname verification để “so sánh công bằng” nếu như vậy làm thay đổi hợp đồng bảo mật.
-7. Đo cả CPU, bộ nhớ và latency khi tải cao.
+1. Define the target metric: **full handshake latency**, steady-state reused requests, or connection churn throughput?
+2. Record TLS versions, ciphers, ECDHE groups, certificate chains, and hardware.
+3. Break timings into **DNS, TCP/QUIC, TLS, app, and DB** where tooling permits.
+4. Measure **fresh connections** separately from **pooled connections**.
+5. Run repeated trials reporting percentiles and variance while controlling cache/resumption state.
+6. Never drop cert/hostname verification for "fair comparisons" that change the security contract.
+7. Track CPU, memory, and latency under high concurrency.
 
-Kết quả benchmark nên chỉ nói **hiệu năng trong cấu hình đã đo**, không kết luận chung “TLS luôn tăng độ trễ X ms” trên mọi mạng.
+Report benchmark numbers strictly for **the exact measured configuration**, avoiding sweeping generalizations like "TLS always adds X ms everywhere."
 
-## 40. Các hiểu nhầm thường gặp
+## 40. Common Misconceptions
 
-| Hiểu nhầm | Vì sao chưa đúng? | Cách hiểu đúng |
+| Misconception | Why it is wrong | Correct understanding |
 | --- | --- | --- |
-| HTTPS nghĩa là website uy tín | Certificate chỉ gắn danh tính theo CA policy | Phải xét nội dung, chủ thể và bảo mật ứng dụng |
-| Có biểu tượng khóa là không thể bị lừa | Phishing site cũng có thể dùng HTTPS hợp lệ | Kiểm tra hostname thực và nguồn đáng tin |
-| TLS mã hóa mọi thứ trên Internet | Metadata IP/timing vẫn có thể lộ | TLS bảo vệ nội dung theo scope, không ẩn mọi metadata |
-| TLS 1.3 mặc định giấu SNI | Không phải mọi client/server có ECH | SNI truyền thống thường lộ; ECH có điều kiện |
-| HTTP/3 chạy trên TLS/TCP | HTTP/3 dựa trên QUIC/UDP | TLS 1.3 được tích hợp theo cơ chế QUIC |
-| Chỉ có AES là đủ chống MITM | Thiếu xác thực danh tính và key exchange | Cần certificate chain, hostname và transcript |
-| Certificate chứa private key | Certificate công khai chứa public key | Private key phải giữ bí mật |
-| Chữ ký certificate hợp lệ là đủ | Có thể sai SAN hoặc CA không được tin | Cần đầy đủ path/hostname validation |
-| Self-signed không thể mã hóa | Có thể thiết lập mã hóa với khóa đó | Vấn đề là trust anchor và danh tính |
-| Trust root tự ký vì vậy luôn đáng tin | Tự ký không tự cấp niềm tin | Trust store/client policy quyết định |
-| Có `CN=learn.example.com` thì đủ | HTTPS hiện đại dựa vào SAN | Phát hành SAN đúng hostname |
-| Wildcard bao trùm mọi subdomain | Quy tắc wildcard có giới hạn | `*.example.com` không tự khớp nhiều cấp |
-| Truy cập bằng IP dùng DNS SAN là đủ | IP cần identity match theo quy tắc riêng | Cần IP SAN phù hợp hoặc dùng hostname |
-| Server luôn gửi root CA | Root thường đã ở client store | Server thường gửi leaf + intermediate cần thiết |
-| Certificate còn hạn thì chưa bị thu hồi | Validity và revocation khác nhau | Xét CRL/OCSP/policy khi cần |
-| CT chứng minh website an toàn | CT giúp phát hiện/kiểm toán phát hành | Không thay kiểm tra identity và ứng dụng |
-| TLS 1.3 không có RSA ở đâu cả | Có thể dùng RSA **để ký** | TLS 1.3 loại bỏ **static RSA key transport** |
-| Dùng ECDHE là khỏi cần certificate | ECDHE một mình không xác thực peer | Cần ký/chứng chỉ hoặc cơ chế auth khác |
-| Forward secrecy bảo vệ mọi dữ liệu sau khi server bị hack | Nếu endpoint/plaintext/traffic secrets bị lấy thì vẫn lộ | FS có threat model cụ thể |
-| Resumption chính là full handshake mới | PSK/ticket và bước khác | Đánh giá FS và policy theo mode |
-| 0-RTT đã mã hóa nên không replay | Early data có replay risk | Chỉ dùng với thao tác an toàn/phòng replay |
-| mTLS tự cho phép mọi hành động | mTLS xác thực client | Authorization nghiệp vụ là bước riêng |
-| HSTS là certificate hoặc mã hóa | HSTS là chính sách browser dùng HTTPS | Vẫn cần TLS certificate hợp lệ |
-| Redirect HTTP là đủ chống mọi downgrade | Lần đầu HTTP có thể bị sửa | HSTS đã biết hoặc preload hỗ trợ |
-| CDN HTTPS làm mọi đoạn backend an toàn | CDN có thể kết thúc TLS | Bảo vệ và verify từng chặng |
-| Dữ liệu HTTPS không thể thấy ở proxy | Điểm termination thấy plaintext | Xác định trust boundary và quyền proxy |
-| `verify=False` chỉ bỏ cảnh báo | Bỏ xác thực server, tăng MITM risk | Sửa root, intermediate, SAN hoặc thời hạn |
-| `-showcerts` chứng minh chain hợp lệ | Nó hiển thị chain được gửi | Cần chạy validation và hostname checking |
-| OpenSSL OK trên máy dev nên mọi client OK | Trust store và policy có thể khác | Kiểm tra tại runtime/container thực |
-| TLS bảo đảm API request chỉ xử lý một lần | Timeout/retry ở ứng dụng vẫn có thể trùng | Idempotency và transaction |
-| Thêm root CA vào máy luôn vô hại | Trao thêm phạm vi tin cậy lớn | Quản trị root với quyền tối thiểu |
-| Pinning lúc nào cũng cần | Có nguy cơ outage khi rotate | Chỉ dùng khi có threat model và vận hành tốt |
-| TLS luôn quá chậm nên bỏ cho nội bộ | Nhiều tối ưu reuse/acceleration tồn tại | Đo hiệu năng; bảo vệ chặng nội bộ theo rủi ro |
+| HTTPS means a trustworthy business | Certs bind domains under CA policy, not morality | Inspect content, operator, and app security |
+| A padlock icon stops phishing | Phishing domains also obtain valid HTTPS certs | Verify exact hostnames and trusted sources |
+| TLS hides everything on the network | IP, sizes, timing remain observable | TLS protects payload content per scope, not all metadata |
+| TLS 1.3 hides SNI automatically | ECH is not universal yet | Classic SNI stays visible unless ECH is active |
+| HTTP/3 runs TLS on TCP | HTTP/3 runs on QUIC/UDP | TLS 1.3 integrates cleanly inside QUIC |
+| AES alone stops MITM | Lacks identity authentication and key exchange | Need cert chains, hostnames, and transcript signatures |
+| Certificates hold private keys | Public certs carry public keys only | Private keys remain guarded secrets |
+| Valid CA signature suffices alone | Wrong SAN or untrusted anchor breaks validity | Validate both path and hostname |
+| Self-signed certs cannot encrypt | They encrypt normally using their keys | Lack of external trust anchor is the distinction |
+| Self-signed certs are inherently trustworthy | Self-signing creates no external trust | Client policy/trust store governs acceptance |
+| Setting `CN=learn.example.com` suffices | Modern HTTPS inspects SANs | Issue certs with proper SAN entries |
+| Wildcards cover every subdomain | Wildcards span one label only | `*.example.com` misses multi-level names |
+| IP connections work with DNS SANs | IP literals follow IP SAN matching rules | Include IP SANs or dial matching hostnames |
+| Servers send root CA certs | Clients already hold trusted roots | Servers send leaf + required intermediates |
+| Unexpired cert means unrevoked | Dates and revocation differ | Enforce CRL/OCSP/policy where appropriate |
+| CT proves websites are honest | CT logs issuance publicly for auditing | Never replaces identity or app security |
+| TLS 1.3 purged RSA everywhere | RSA still works for **signing** | TLS 1.3 removed **static RSA key transport** |
+| ECDHE eliminates certificates | ECDHE alone does not prove peer identity | Pair with signatures/certs or explicit auth |
+| Forward secrecy guards a live-hacked host | Compromised live plaintext/tickets still leak | Understand FS threat models carefully |
+| Resumption is another full handshake | PSK/tickets follow lighter flows | Evaluate FS and ticket key rotation rules |
+| 0-RTT cannot be replayed because encrypted | Replay attacks resend valid ciphertexts | Restrict 0-RTT to replay-safe operations |
+| mTLS automatically permits every action | mTLS proves identity only | Enforce backend authorization rules |
+| HSTS is a cert or cipher | HSTS is a browser HTTPS enforcement policy | Still requires valid TLS certificates |
+| HTTP redirects prevent first-hop MITM | First cleartext request precedes redirect | Use preloaded/cached HSTS and HTTPS URLs |
+| CDN HTTPS guarantees backend encryption | CDNs often terminate client TLS | Verify and encrypt internal hops explicitly |
+| Proxies cannot inspect HTTPS content | Termination exposes HTTP plaintext | Define trust boundaries and proxy access carefully |
+| `verify=False` only hides annoying warnings | Disables server checks, enabling MITM | Fix roots, intermediates, SANs, or expiry |
+| `-showcerts` validates the chain | It merely prints server-supplied certificates | Perform chain and hostname verification |
+| OpenSSL OK on laptop guarantees prod works | Containers hold different trust stores/policies | Test inside actual runtime environments |
+| TLS makes API retries exactly-once | App timeouts/retries still risk duplicates | Enforce idempotency and DB transactions |
+| Installing extra root CAs is harmless | Grants wide impersonation trust globally | Limit trusted roots under least privilege |
+| Every app needs cert pinning | High risk of self-inflicted outages | Pin only with strict threat model & rotation paths |
+| Internal TLS is too slow, always skip it | Pooling and modern crypto keep costs modest | Benchmark before deciding based on risk |
 
-## 41. Checklist triển khai và chẩn đoán TLS
+## 41. TLS Deployment and Diagnostics Checklist
 
-### 41.1. Thiết kế
+### 41.1. Design
 
-1. Đã xác định **đúng endpoint/hostname** muốn xác thực ở từng chặng chưa?
-2. Có những chặng nào: browser→edge, edge→origin, service→service, service→DB?
-3. Chặng nào TLS **kết thúc và được giải mã**?
-4. Client dùng **trust store** nào và root nào được phép?
-5. Server certificate có **SAN đúng** với hostname/IP mà client yêu cầu?
-6. Server có gửi **intermediate chain** thích hợp?
-7. Certificate có **key usage/EKU và thời hạn** phù hợp không?
-8. Private key có được giữ bí mật, phân quyền, rotate và backup theo policy?
-9. Server/client có dùng **phiên bản TLS hiện đại** và thuật toán an toàn?
-10. Có chính sách **gia hạn tự động, cảnh báo hết hạn và kiểm tra endpoint đang phục vụ**?
-11. Nếu có mTLS, **client CA trust và service identity** được giới hạn đủ hẹp chưa?
-12. Ứng dụng còn có authentication, authorization, CSRF/validation và transaction cần thiết?
-13. Nếu dùng 0-RTT, đã phân loại replay-safe operations và chính sách anti-replay?
-14. Nếu dùng HSTS/preload, tất cả subdomain liên quan có sẵn HTTPS hợp lệ?
-15. Có điểm giao tiếp plaintext hoặc header truyền danh tính qua chặng không đáng tin?
+1. Identified **exact hostnames/endpoints** verified at each hop?
+2. Mapped all hops: browser→edge, edge→origin, service→service, service→DB?
+3. Documented where TLS **terminates and decrypts**?
+4. Defined client **trust stores** and approved roots?
+5. Verified server cert **SANs match** exact dialed hostnames/IPs?
+6. Configured servers to serve full **intermediate chains**?
+7. Verified **key usages/EKUs and lifetimes**?
+8. Secured private keys with least-privilege permissions, rotation, and backups?
+9. Enabled **modern TLS versions** and safe cipher suites?
+10. Automated **renewal, expiration alerts, and live endpoint checks**?
+11. Scoped **mTLS client CAs and service identities** narrowly?
+12. Preserved app auth, authorization, CSRF/validation, and DB transactions?
+13. Restricted **0-RTT** solely to replay-safe/anti-replay routes?
+14. Verified valid HTTPS across **all subdomains** before HSTS/preload?
+15. Audited plaintext segments or forwarded identity headers across untrusted links?
 
-### 41.2. Khi kết nối thất bại
+### 41.2. When Connections Fail
 
-1. Xác định lỗi xảy ra ở **DNS/TCP/QUIC/TLS/HTTP** hay tầng ứng dụng.
-2. Lấy hostname, SNI, port và thông điệp lỗi chính xác.
-3. Kiểm tra certificate **đang được trả về** theo hostname đó.
-4. Kiểm tra **SAN, chain, thời hạn, trust anchor, hostname verification**.
-5. Xem client có CA bundle khác server/máy dev/container không.
-6. Kiểm tra mTLS, TLS version, ALPN và cipher compatibility.
-7. Tìm proxy/TLS interception hoặc load balancer cấp certificate khác.
-8. Phân biệt HTTP 401/403/502 và lỗi handshake trước HTTP.
-9. **Không** tắt `verify_mode`/`check_hostname` để che lỗi.
-10. Chỉ triển khai lại sau khi xác định nguyên nhân và kiểm tra cả kết nối thực lẫn policy.
+1. Isolate failure layer: **DNS / TCP / QUIC / TLS / HTTP / app**.
+2. Capture exact target hostname, SNI, port, and verbatim error message.
+3. Inspect the certificate **actually served** for that SNI.
+4. Check **SAN, chain, validity window, trust anchor, and hostname verification**.
+5. Compare client CA bundle against container/laptop differences.
+6. Check mTLS requirements, TLS version, ALPN, and cipher overlap.
+7. Check for intercepting proxies or load balancers returning alternate certs.
+8. Separate HTTP `401/403/502` from pre-HTTP TLS handshake errors.
+9. **Never** disable `verify_mode`/`check_hostname` to silence failures.
+10. Redeploy only after confirming both root cause and live end-to-end tests.
 
-### 41.3. Khi đánh giá bảo mật và vận hành lâu dài
+### 41.3. Long-Term Security and Operations Review
 
-1. Giám sát chứng chỉ sắp hết hạn và certificate lạ được phát hành (theo CT khi phù hợp).
-2. Xác minh quy trình cấp, đổi khóa, thu hồi và ứng phó rò private key.
-3. Giới hạn quyền đọc private key và quyền thay cấu hình TLS.
-4. Không ghi password, cookie, traffic keys hoặc private key vào log.
-5. Đo **full handshake** và **reused connection** riêng để tối ưu hiệu năng.
-6. Kiểm tra chính sách resumption/ticket và rotation.
-7. Đảm bảo endpoint/proxy không chấp nhận fallback giao thức yếu ngoài policy.
-8. Tách kết quả “mã hóa hợp lệ” khỏi “dịch vụ/người dùng được phân quyền”.
-9. Kiểm tra mỗi thay đổi bằng kết nối client thật, không chỉ kiểm tra file certificate.
-10. Ghi rõ những **bảo đảm đã kiểm chứng** và những threat model nằm ngoài phạm vi TLS.
+1. Monitor upcoming expirations and unexpected cert issuance (via CT logs where useful).
+2. Practice issuance, key rotation, revocation, and compromise response workflows.
+3. Lock down read permissions on private keys and write access to TLS configs.
+4. Exclude passwords, cookies, traffic secrets, and private keys from logs.
+5. Benchmark **full handshakes** separately from **pooled connections**.
+6. Review ticket/PSK resumption settings and session-key rotation schedules.
+7. Block weak legacy protocol fallbacks at proxies and endpoints.
+8. Separate "encrypted connection established" from "authorized user/service."
+9. Verify configuration updates via live client connections, not static cert files alone.
+10. Document verified security guarantees alongside threat models outside TLS scope.
 
-### Bảng ghi nhớ
+### Quick Reference Table
 
-| Khái niệm | Ý nghĩa cốt lõi |
+| Concept | Core Meaning |
 | --- | --- |
-| **TLS** | Giao thức thiết lập kênh truyền mã hóa, toàn vẹn và xác thực theo policy |
-| **HTTPS** | HTTP được bảo vệ bởi TLS/QUIC+TLS theo giao thức |
-| **AEAD** | Mã hóa và xác thực bản ghi |
-| **ECDHE** | Thỏa thuận bí mật chung tạm thời |
-| **HKDF** | Dẫn xuất các khóa/secret cho từng mục đích |
-| **Certificate (X.509)** | Public key, danh tính và thuộc tính được chứng thực |
-| **SAN** | Danh tính DNS/IP mà certificate bao phủ |
-| **CA** | Thực thể phát hành/ký certificate theo policy |
-| **Trust anchor** | Gốc tin cậy do client cấu hình/chấp nhận |
-| **Certificate chain** | Đường chứng thực từ leaf tới trust anchor |
-| **Hostname verification** | So danh tính yêu cầu với certificate theo quy tắc |
-| **SNI** | Tên gợi ý để server chọn vhost/certificate |
-| **ALPN** | Thương lượng giao thức ứng dụng |
-| **CertificateVerify** | Chứng minh dùng private key danh tính trong handshake |
-| **Finished** | Kiểm tra tính nhất quán/xác thực transcript handshake |
-| **Forward secrecy** | Rò khóa dài hạn về sau không đủ giải mã các phiên cũ theo giả định |
-| **PSK/resumption** | Tái sử dụng bí mật/phiên theo cơ chế TLS để giảm chi phí |
-| **0-RTT** | Gửi dữ liệu sớm với nguy cơ replay |
-| **mTLS** | Hai phía xác thực bằng certificate theo chính sách |
-| **HSTS** | Chính sách browser ưu tiên/bắt buộc HTTPS cho hostname |
-| **CT** | Nhật ký minh bạch hỗ trợ giám sát certificate public |
-| **OCSP/CRL** | Một số cơ chế tra cứu/biểu diễn thu hồi certificate |
-| **TLS termination** | Điểm giải mã và kết thúc một chặng TLS |
+| **TLS** | Protocol establishing encrypted, integrity-checked, authenticated channels per policy |
+| **HTTPS** | HTTP protected over TLS or QUIC+TLS per specification |
+| **AEAD** | Authenticated encryption verifying record confidentiality and integrity |
+| **ECDHE** | Ephemeral Diffie-Hellman key agreement |
+| **HKDF** | Key derivation function generating purpose-specific traffic secrets |
+| **Certificate (X.509)** | Signed attestation binding public key, identity, and constraints |
+| **`SAN`** | Subject Alternative Name DNS/IP identities covered by a certificate |
+| **CA** | Authority issuing/signing certificates under policy |
+| **Trust anchor** | Root authority explicitly trusted by client policy |
+| **Certificate chain** | Verification path from leaf certificate back to trust anchor |
+| **Hostname verification** | Matching dialed target identity against certificate rules |
+| **SNI** | Client hostname hint helping server select vhost/certificate |
+| **ALPN** | Application-layer protocol negotiation extension |
+| **`CertificateVerify`** | Signature proving possession of leaf private key during handshake |
+| **`Finished`** | Integrity MAC authenticating the entire handshake transcript |
+| **Forward secrecy** | Future long-term key compromise alone cannot decrypt prior sessions |
+| **PSK/resumption** | Reusing prior session state/tickets to reduce handshake cost |
+| **0-RTT** | Sending early resumed data trading replay protection for lower latency |
+| **mTLS** | Mutual certificate authentication of server and client per policy |
+| **HSTS** | Browser policy prioritizing/enforcing HTTPS for a hostname |
+| **CT** | Public append-only Certificate Transparency logs aiding issuance audits |
+| **OCSP/CRL** | Revocation checking status/list mechanisms for certificates |
+| **TLS termination** | Endpoint where a TLS channel decrypts and ends |
 
-## 42. Kết luận
+## 42. Conclusion
 
-**TLS tạo một kênh truyền được bảo vệ, nhưng độ an toàn của kênh phụ thuộc cả mã hóa lẫn xác thực đúng điểm cuối.** Trong TLS 1.3, các bên dùng những thành phần như **ECDHE, HKDF, AEAD và chữ ký số**, kết hợp quá trình bắt tay và kiểm tra transcript để thiết lập khóa và xác nhận máy chủ. **Chứng chỉ X.509** liên kết public key với danh tính; client cần xây **chuỗi tin cậy tới CA được phép**, kiểm tra hiệu lực, ràng buộc sử dụng và đặc biệt là **SAN/hostname** mà người dùng thực sự muốn truy cập.
+**TLS establishes a protected channel, yet channel security relies on both encryption and accurate endpoint authentication.** In TLS 1.3, primitives like **ECDHE, HKDF, AEAD, and digital signatures** pair with handshake transcripts to derive keys and authenticate servers. **X.509 certificates** bind public keys to identities; clients validate **trust chains up to authorized CAs**, dates, usage extensions, and especially the exact **SAN/hostname** intended.
 
-Những cơ chế như **SNI, ALPN, session resumption, 0-RTT, forward secrecy, mTLS, HSTS, revocation và CT** giải quyết những vấn đề khác nhau, không thể thay thế nhau. Ví dụ SNI giúp chọn certificate nhưng không xác thực hostname; 0-RTT giảm latency nhưng có replay risk; mTLS nhận diện workload nhưng không tự trao quyền nghiệp vụ; CT tăng khả năng giám sát phát hành nhưng không chứng minh nội dung website đáng tin.
+Mechanisms such as **SNI, ALPN, session resumption, 0-RTT, forward secrecy, mTLS, HSTS, revocation, and CT** solve distinct problems and cannot substitute for each other: SNI chooses certs without proving hostname validity; 0-RTT cuts latency while introducing replay risk; mTLS identifies workloads without replacing business authorization; CT audits issuance without guaranteeing content honesty.
 
-Khi triển khai, hãy dùng **thư viện TLS đã được kiểm chứng**, giữ certificate/private key đúng vòng đời, **không tắt xác minh để che lỗi**, và bảo vệ **từng chặng thực sự** từ trình duyệt qua proxy tới service/database. Đồng thời phân biệt rõ **bảo mật đường truyền** với bảo mật ứng dụng, giao dịch và quản lý dữ liệu sau khi giải mã. Đó là nền tảng để xây dựng các hệ thống mạng và Internet vừa có tính bảo mật, vừa vận hành được trong điều kiện thực tế.
+In production, rely on **vetted TLS libraries**, manage cert/private-key lifecycles cleanly, **never disable verification to hide errors**, and secure **every genuine hop** from browser through proxies to services and databases—keeping transport encryption clearly separated from application authorization, transaction logic, and post-decryption data handling. This is the foundation for building networked and Internet systems that remain both secure and operable in real-world deployments.

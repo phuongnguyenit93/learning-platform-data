@@ -1,191 +1,191 @@
-# Truy vấn nhiều nguồn, nhiều đích và toàn bộ các cặp
+# Multi-Source, Multi-Target, and All-Pairs Queries
 
-Bài toán **đường đi ngắn nhất (shortest path)** thường được dạy trước tiên dưới dạng: “Cho một đỉnh s, hãy tìm khoảng cách ngắn nhất từ s tới mọi đỉnh khác”. Nhưng trong ứng dụng thực tế, bộ dữ liệu có thể cần trả **hàng nghìn cặp nguồn–đích**, tìm **điểm gần nhất trong nhiều nguồn**, hoặc tính **khoảng cách giữa mọi cặp đỉnh**. Những yêu cầu này có quan hệ nhưng **không tương đương**, vì vậy lựa chọn thuật toán và lượng tiền xử lý cần dựa vào đúng hình thức truy vấn.
+The **shortest path** problem is usually taught first as: “Given a vertex `s`, find the shortest distance from `s` to every other vertex.” Yet in real applications, datasets may need to answer **thousands of source–target pairs**, find the **nearest point among multiple sources**, or compute **distances between all pairs of vertices**. These requirements are related yet **not equivalent**, so algorithm choice and preprocessing depend on the exact query pattern.
 
-Bài thuộc nhóm **Đường đi ngắn nhất** trong Computer Science Algorithms, tập trung vào **“Truy vấn nhiều nguồn, nhiều đích và toàn bộ các cặp”**. Ta sẽ phân biệt các kiểu bài; xét tính có hướng, cạnh không âm/âm, đỉnh không thể tới và chu trình âm; sử dụng **BFS, Dijkstra, Bellman–Ford, Floyd–Warshall và Johnson** đúng giả thiết; tận dụng **đảo chiều cạnh** cho nhiều nguồn–một đích; dùng **nhiều nguồn khởi tạo cùng lúc** khi chỉ cần khoảng cách tới nguồn gần nhất; và chọn phương án xử lý nhiều truy vấn theo số nguồn/đích phân biệt.
+This lesson belongs to **Shortest Paths** in Computer Science Algorithms, focusing on **“Multi-Source, Multi-Target, and All-Pairs Queries”**. We will distinguish query types; consider directedness, nonnegative/negative edges, unreachable vertices, and negative cycles; apply **BFS, Dijkstra, Bellman–Ford, Floyd–Warshall, and Johnson** under valid assumptions; leverage **edge reversal** for many-sources–one-target; use **simultaneous multi-source initialization** when only distance to the nearest source is needed; and choose query-batching strategies by distinct source/target counts.
 
-Mã Java 17+ độc lập ở cuối bài thực hiện bốn hướng xử lý: **Floyd–Warshall**, **Johnson**, **multi-source Dijkstra**, và **gom truy vấn theo nguồn hoặc theo đích trên đồ thị đảo cạnh**. Code có truy vết đường đi của Floyd–Warshall và bộ kiểm thử đối chiếu độc lập trên **4.113 đồ thị nhỏ vét cạn** cùng **700 đồ thị có seed**.
+The standalone Java 17+ code at the end implements four approaches: **Floyd–Warshall**, **Johnson**, **multi-source Dijkstra**, and **grouping queries by source or by target on the reversed graph**. The code includes Floyd–Warshall path reconstruction and an independent verification suite over **4,113 exhaustive small graphs** and **700 seeded graphs**.
 
-## 1. Mô hình đồ thị và câu hỏi cần trả lời
+## 1. Graph Model and Questions to Answer
 
-Đặt G=(V,E) là đồ thị có n=|V| đỉnh, m=|E| cạnh. Mỗi cạnh (u,v,w) có trọng số w; khi **đồ thị có hướng**, ta chỉ được đi từ u tới v. Đường đi từ s tới t có tổng trọng số là tổng w của các cạnh trên đường.
+Let `G=(V,E)` be a graph with `n=|V|` vertices and `m=|E|` edges. Each edge `(u,v,w)` has weight `w`; when the **graph is directed**, one can only traverse from `u` to `v`. A path from `s` to `t` has total weight equal to the sum of `w` along its edges.
 
-Ký hiệu d(s,t) là **chi phí nhỏ nhất** trong các đường từ s tới t:
+Denote `d(s,t)` as the **minimum cost** among paths from `s` to `t`:
 
-- Nếu s=t và không có chu trình âm ảnh hưởng, d(s,s)=0 (đường đi rỗng).
-- Nếu không có đường từ s tới t, d(s,t)=**INF** (không thể đến).
-- Nếu có thể đi từ s tới một **chu trình âm**, lặp nó tùy ý rồi vẫn đến t, không có khoảng cách hữu hạn nhỏ nhất; giá trị lý thuyết giảm vô hạn về −∞.
+- If `s=t` and no negative cycle affects it, `d(s,s)=0` (empty path).
+- If no path exists from `s` to `t`, `d(s,t)=INF` (unreachable).
+- If one can go from `s` to a **negative cycle**, loop around it arbitrarily, and still reach `t`, no finite minimum distance exists; theoretically the value drops unboundedly toward `−∞`.
 
-**Trước khi code**, phân biệt ít nhất năm yêu cầu:
+**Before coding**, distinguish at least five query types:
 
-| Kiểu truy vấn | Đầu vào thường có | Kết quả |
+| Query Type | Typical Input | Result |
 | --- | --- | --- |
-| Một nguồn, nhiều đích (SSSP) | s, toàn bộ V hoặc một số đích | d(s,v) theo v |
-| Nhiều nguồn, **nguồn gần nhất** | Tập S | min với s thuộc S của d(s,v) cho mỗi v |
-| Nhiều nguồn, một đích cố định | Nhiều s, một t | d(s,t) theo từng s |
-| Nhiều cặp tùy ý | Q cặp (s_i,t_i) | Q giá trị d(s_i,t_i) theo thứ tự truy vấn |
-| Toàn bộ các cặp (APSP) | Mọi s,t thuộc V | Ma trận D[s][t]=d(s,t) kích thước n×n |
+| Single source, many targets (SSSP) | `s`, all `V` or select targets | `d(s,v)` per `v` |
+| Many sources, **nearest source** | Set `S` | `min` over `s` in `S` of `d(s,v)` for each `v` |
+| Many sources, one fixed target | Multiple `s`, one `t` | `d(s,t)` per `s` |
+| Many arbitrary pairs | `Q` pairs `(s_i,t_i)` | `Q` values `d(s_i,t_i)` in query order |
+| All pairs (APSP) | All `s,t` in `V` | Matrix `D[s][t]=d(s,t)` of size `n×n` |
 
-**Bẫy quan trọng:** multi-source Dijkstra với tất cả nguồn khởi tạo bằng 0 cho **một khoảng cách nhỏ nhất** tới nguồn gần nhất, **không** trả đủ d(s,v) cho từng s. Nếu đề yêu cầu một ma trận khoảng cách của k nguồn, thường phải chạy SSSP riêng cho từng nguồn hoặc xử lý APSP.
+**Major trap:** multi-source Dijkstra with all sources initialized to 0 gives **a single minimum distance** to the nearest source; it **does not** return separate `d(s,v)` for each `s`. If a problem asks for a distance matrix of `k` sources, you usually must run SSSP separately per source or compute APSP.
 
-## 2. Kiểu trọng số quyết định thuật toán
+## 2. Weight Types Dictate the Algorithm
 
-| Tình huống | Công cụ tự nhiên | Điều kiện và nhận xét |
+| Scenario | Natural Tool | Conditions and Remarks |
 | --- | --- | --- |
-| Mọi cạnh có giá bằng nhau, thường 1 | BFS | O(n+m), không cần heap |
-| Trọng số chỉ bằng 0 hoặc 1 | 0–1 BFS | Dùng deque, O(n+m) |
-| Trọng số **không âm** bất kỳ | Dijkstra + priority queue | O((n+m)log n) theo cận heap đơn giản |
-| Có cạnh **âm** nhưng không có chu trình âm liên quan | Bellman–Ford | O(nm) cho mỗi nguồn, xử lý cạnh âm |
-| APSP, đồ thị tương đối nhỏ hoặc dày | Floyd–Warshall | O(n³), O(n²), chấp nhận cạnh âm nếu không có chu trình âm |
-| APSP, đồ thị thưa, cạnh âm có thể có | Johnson | Bellman–Ford lấy potential rồi n lần Dijkstra |
-| Rất nhiều truy vấn từ ít nguồn | Cache các lần chạy SSSP | Chỉ tính lại khi xuất hiện nguồn mới |
-| Rất nhiều nguồn tới ít đích | Đảo cạnh và SSSP từ từng đích | Khai thác d_G(s,t)=d_reverse(t,s) |
+| All edges share equal cost, typically 1 | BFS | `O(n+m)`, no heap needed |
+| Weights only 0 or 1 | 0–1 BFS | Uses deque, `O(n+m)` |
+| Arbitrary **nonnegative** weights | Dijkstra + priority queue | `O((n+m)log n)` in simple heap bound |
+| **Negative** edges, no relevant negative cycles | Bellman–Ford | `O(nm)` per source, handles negative edges |
+| APSP, relatively small or dense graph | Floyd–Warshall | `O(n³)`, `O(n²)`, accepts negative edges without negative cycles |
+| APSP, sparse graph, negative edges possible | Johnson | Bellman–Ford for potentials, then `n` Dijkstra runs |
+| Very many queries from few sources | Cache SSSP runs | Recompute only when a new source appears |
+| Very many sources to few targets | Reverse edges and SSSP from each target | Exploits `d_G(s,t)=d_reverse(t,s)` |
 
-Không dùng Dijkstra trực tiếp khi có trọng số âm. Nếu đồ thị vô hướng có một **cạnh âm** và cho phép đi qua cạnh hai chiều, việc đi u→v→u có tổng 2w âm tạo chu trình âm theo cách tính đường đi kiểu walk, nên bài ngắn nhất tổng quát có thể trở nên không xác định hữu hạn. Java demo xử lý **đồ thị có hướng**; để biểu diễn cạnh vô hướng, thêm **hai cạnh có hướng** tương ứng, nhưng cần chú ý cảnh báo cạnh âm nêu trên.
+Never run Dijkstra directly when negative weights exist. If an undirected graph has a **negative edge** and traversing an edge in both directions is allowed, going `u→v→u` totals `2w<0`, creating a negative cycle in walk semantics, so general shortest-walk distances may lack finite bounds. The Java demo handles **directed graphs**; to represent an undirected edge, add **two directed edges**, while heeding the negative-edge warning above.
 
-## 3. Một nguồn → nhiều đích: tái sử dụng một lần SSSP
+## 3. One Source → Many Targets: Reusing One SSSP Run
 
-Nếu các truy vấn là (s,t1),(s,t2),... từ **cùng s**, không nên chạy lại Dijkstra từ s mỗi lần hỏi một đích. Chạy **một lần** và giữ mảng:
+If queries are `(s,t1),(s,t2),...` from **the same `s`**, do not re-run Dijkstra from `s` for each target. Run **once** and keep array:
 
 ~~~text
 dist[v] = d(s,v).
 
-Mỗi truy vấn (s,t):
-    trả dist[t] trong O(1).
+Each query (s,t):
+    return dist[t] in O(1).
 ~~~
 
-Trên đồ thị cạnh không âm, Dijkstra với heap nhị phân và danh sách kề đạt O((n+m)log n) cho một lượt trong cách phân tích cận trên đơn giản. Với Q truy vấn cùng nguồn, tổng O((n+m)log n + Q), thay vì Q lần làm việc gần như giống hệt.
+On a nonnegative-weight graph, Dijkstra with a binary heap and adjacency lists achieves `O((n+m)log n)` for one pass in the simple upper-bound analysis. For `Q` queries sharing a source, total time is `O((n+m)log n + Q)`, instead of repeating nearly identical work `Q` times.
 
-Với cạnh âm không có chu trình âm từ nguồn, dùng Bellman–Ford hoặc phương pháp phù hợp hơn thay vì “cố dùng Dijkstra rồi sửa”. Cần lưu ý **chu trình âm chỉ là vấn đề cho các cặp có thể đi qua nó**; một yêu cầu APSP hữu hạn thường phải kiểm tra toàn đồ thị và từ chối khi có chu trình âm ở bất cứ thành phần nào.
+With negative edges and no negative cycles from the source, use Bellman–Ford or a suitable method rather than “trying to patch Dijkstra.” Note that **a negative cycle only matters for pairs that can pass through it**; a finite APSP requirement typically checks the whole graph and rejects if a negative cycle exists in any component.
 
-## 4. Nhiều nguồn → nguồn gần nhất: khởi tạo đồng thời
+## 4. Many Sources → Nearest Source: Simultaneous Initialization
 
-Cho tập S={s1,s2,...,sk}; yêu cầu là:
+Given set `S={s1,s2,...,sk}`; the requirement is:
 
 ~~~text
-nearest[v] = min_{s thuộc S} d(s,v).
+nearest[v] = min_{s in S} d(s,v).
 ~~~
 
-Đối với trọng số không âm, **multi-source Dijkstra** chỉ khác bản một nguồn ở bước khởi tạo:
+For nonnegative weights, **multi-source Dijkstra** differs from the single-source version only at initialization:
 
 ~~~text
-dist[v] = INF cho mọi v.
+dist[v] = INF for every v.
 
 for s in S:
     dist[s] = 0
-    push (distance=0, vertex=s) vào priority queue.
+    push (distance=0, vertex=s) into priority queue.
 
-while queue chưa rỗng:
-    lấy đỉnh u với khoảng cách nhỏ nhất
-    relax mọi cạnh u -> v như Dijkstra thông thường.
+while queue is not empty:
+    pop vertex u with smallest distance
+    relax every edge u -> v as in standard Dijkstra.
 ~~~
 
-Cách hiểu chính xác là ta thêm một **siêu nguồn q** và cạnh q→s trọng số 0 cho mọi s thuộc S, sau đó chạy Dijkstra từ q. Mọi đường q→v bắt buộc bắt đầu bằng một nguồn nào đó trong S, nên d(q,v)=min_s d(s,v). Để tránh cấp thêm đỉnh/cạnh thật, ta đưa tất cả nguồn vào heap với khoảng cách 0 từ đầu.
+The exact interpretation is adding a **virtual super-source `q`** with weight-0 edges `q→s` for every `s` in `S`, then running Dijkstra from `q`. Every `q→v` path must start via some source in `S`, so `d(q,v)=min_s d(s,v)`. To avoid allocating an extra vertex/edges, push all sources into the heap at distance 0 upfront.
 
-**Ví dụ:**
+**Example:**
 
 ~~~text
-Nguồn được chọn S = {0,2}.
-Từ 0 có d(0,4)=7.
-Từ 2 có d(2,4)=6.
+Chosen sources S = {0,2}.
+From 0, d(0,4)=7.
+From 2, d(2,4)=6.
 
 nearest[4] = min(7,6) = 6.
 ~~~
 
-Nếu S rỗng, không có nguồn nào để đi từ đó: theo quy ước của mã minh họa, mọi phần tử nearest[v] giữ nguyên INF. Nguồn trùng lặp không thay đổi kết quả. Trường hợp muốn biết **nguồn nào gần nhất**, hãy truyền nhãn origin qua mỗi lần relax và quy định rõ tie-break khi có nhiều nguồn hòa.
+If `S` is empty, there is no source to start from: per the demo code's convention, every `nearest[v]` stays `INF`. Duplicate sources do not alter the result. If you also need **which source is nearest**, propagate an `origin` label on each relaxation and specify tie-breaking when sources tie.
 
-**Đừng áp dụng cho bài yêu cầu từng nguồn:** khoảng cách tới nguồn gần nhất làm mất các giá trị còn lại. Ví dụ nearest[4]=6 **không** nói d(0,4)=7 nếu chỉ lưu nearest.
+**Do not use for per-source queries:** distance to the nearest source discards the remaining values. For instance, `nearest[4]=6` **does not** tell you `d(0,4)=7` if only `nearest` is stored.
 
-## 5. Nhiều nguồn tới cùng một đích: đảo hướng cạnh
+## 5. Many Sources to One Fixed Target: Reversing Edges
 
-Trong đồ thị **có hướng**, giả sử nhiều truy vấn hỏi d(s,t) với **t cố định** và s thay đổi. Thay vì chạy một lần SSSP cho mỗi s, dựng đồ thị đảo chiều G^R bằng cách đổi **mỗi cạnh**:
+In a **directed** graph, suppose many queries ask for `d(s,t)` with **fixed `t`** and varying `s`. Rather than running SSSP for every `s`, build the reversed graph `G^R` by flipping **each edge**:
 
 ~~~text
-G:   (u -> v, trọng số w)
-G^R: (v -> u, trọng số w)
+G:   (u -> v, weight w)
+G^R: (v -> u, weight w)
 ~~~
 
-Mỗi đường s→...→t trong G tương ứng chính xác với đường đảo t→...→s trong G^R, với **cùng tổng trọng số**. Vì vậy:
+Every path `s→...→t` in `G` corresponds one-to-one with a reversed path `t→...→s` in `G^R`, with the **same total weight**. Hence:
 
 ~~~text
 d_G(s,t) = d_(G^R)(t,s).
 ~~~
 
-Chỉ cần **một lần Dijkstra từ t trên G^R** nếu trọng số không âm, ta có toàn bộ khoảng cách từ mọi s tới t trong G.
+With **one Dijkstra run from `t` on `G^R`** when weights are nonnegative, we obtain distances from all `s` to `t` in `G`.
 
-Lưu ý phải đảo **cạnh**, không chỉ đổi chỗ các tham số nguồn/đích trên cùng đồ thị. Trong đồ thị có hướng thường d(s,t) khác d(t,s), thậm chí một chiều có đường nhưng chiều kia không có. Với đồ thị vô hướng, G^R thực chất là chính G nếu hai hướng mang cùng trọng số.
+Remember to reverse **edges**, not merely swap source/target arguments on the original graph. In directed graphs `d(s,t)` generally differs from `d(t,s)`; one direction may have a path while the other has none. For undirected graphs, `G^R` is essentially `G` itself if both directions carry equal weight.
 
-Nếu trọng số âm, phép tương ứng đường đi khi đảo cạnh vẫn đúng, nhưng thuật toán SSSP trên đồ thị đảo vẫn phải xử lý cạnh âm bằng Bellman–Ford hoặc cách phù hợp; **đảo cạnh không biến cạnh âm thành không âm**.
+If weights are negative, path correspondence under edge reversal still holds, yet SSSP on the reversed graph still requires Bellman–Ford or an appropriate method; **reversing edges does not make negative edges nonnegative**.
 
-## 6. Q truy vấn (s,t): gom theo nguồn hoặc theo đích
+## 6. `Q` Queries `(s,t)`: Grouping by Source or by Target
 
-Giả sử có Q cặp truy vấn, nhưng chỉ **S nguồn phân biệt** và **T đích phân biệt**. Với trọng số không âm, có hai chiến lược đơn giản:
+Suppose there are `Q` query pairs, yet only **`S` distinct sources** and **`T` distinct targets**. With nonnegative weights, two simple strategies exist:
 
-**A. Cache theo nguồn:**
-
-~~~text
-Mỗi nguồn s xuất hiện lần đầu:
-    chạy Dijkstra từ s trên G -> distFrom[s].
-
-Trả query(s,t) bằng distFrom[s][t].
-~~~
-
-Chi phí thời gian khoảng O(S·(n+m)log n + Q), bộ nhớ lưu cache O(Sn) số khoảng cách.
-
-**B. Cache theo đích:**
+**A. Cache by source:**
 
 ~~~text
-Đảo G thành G^R một lần.
-Mỗi đích t xuất hiện lần đầu:
-    chạy Dijkstra từ t trên G^R -> distTo[t].
+Each time a source s appears for the first time:
+    run Dijkstra from s on G -> distFrom[s].
 
-Trả query(s,t) bằng distTo[t][s].
+Answer query(s,t) with distFrom[s][t].
 ~~~
 
-Chi phí thời gian O(n+m + T·(n+m)log n + Q); cache O(Tn).
+Time is roughly `O(S·(n+m)log n + Q)`, cache memory `O(Sn)` distances.
 
-Nếu S≤T, bản theo nguồn thường rẻ hơn; nếu T<S, bản theo đích thường rẻ hơn. Chương trình Java dùng **đúng quy tắc lựa chọn theo số nguồn/đích phân biệt**, tính kết quả theo thứ tự truy vấn gốc. Nó không tự giải quyết truy vấn trên đồ thị có cạnh âm bằng Dijkstra.
+**B. Cache by target:**
 
-**Ghi nhớ:** Q có thể rất lớn nhưng S hoặc T nhỏ. Lúc đó thời gian xử lý không tỷ lệ với Q lần thuật toán đồ thị, mà với số **đầu mối khác nhau** đã gom. Nếu Q nhỏ, thậm chí một lần SSSP cho một vài truy vấn là đủ; không cần tốn O(n²) bộ nhớ để dựng toàn bộ ma trận APSP.
+~~~text
+Reverse G into G^R once.
+Each time a target t appears for the first time:
+    run Dijkstra from t on G^R -> distTo[t].
 
-## 7. Khi nào nên tính toàn bộ các cặp?
+Answer query(s,t) with distTo[t][s].
+~~~
 
-**All-Pairs Shortest Paths (APSP)** yêu cầu n×n khoảng cách:
+Time is `O(n+m + T·(n+m)log n + Q)`; cache `O(Tn)`.
+
+If `S≤T`, caching by source is usually cheaper; if `T<S`, caching by target is usually cheaper. The Java program applies **that exact selection rule based on distinct source/target counts**, producing answers in the original query order. It does not handle negative-edge queries via Dijkstra.
+
+**Takeaway:** `Q` can be huge while `S` or `T` is small. Processing time then scales not with `Q` graph runs, but with the number of **distinct endpoints** grouped. When `Q` is small, a few direct SSSP runs suffice; there is no need to spend `O(n²)` memory building a full APSP matrix.
+
+## 7. When Should All Pairs Be Computed?
+
+**All-Pairs Shortest Paths (APSP)** asks for `n×n` distances:
 
 ~~~text
 D[i][j] = d(i,j).
 ~~~
 
-Kết quả có n² phần tử, vì vậy nếu lưu toàn bộ ma trận dày đặc, **bộ nhớ ít nhất Ω(n²)**. Ngay cả với thuật toán rất nhanh, việc **xuất tất cả n² giá trị** cũng cần Ω(n²) thời gian riêng cho đầu ra.
+The result has `n²` entries, so storing the full dense matrix requires **at least `Ω(n²)` memory**. Even with a very fast algorithm, **outputting all `n²` values** takes `Ω(n²)` time for output alone.
 
-Có ba lựa chọn điển hình:
+Three standard choices:
 
-1. **Chạy SSSP từ mọi đỉnh:** nếu trọng số không âm, n lần Dijkstra; thích hợp đồ thị thưa khi heap hoạt động hiệu quả.
-2. **Floyd–Warshall:** quy hoạch động ba vòng for, O(n³) thời gian, O(n²) bộ nhớ; thường thuận tiện khi n không lớn, đồ thị dày, hoặc cần xử lý cạnh âm (không có chu trình âm).
-3. **Johnson:** chạy Bellman–Ford một lần để đổi trọng số sang không âm, rồi chạy Dijkstra n lần; hữu ích với đồ thị thưa có cạnh âm nhưng **không có chu trình âm**.
+1. **SSSP from every vertex:** if weights are nonnegative, `n` Dijkstra runs; suited to sparse graphs where heaps perform well.
+2. **Floyd–Warshall:** three-loop dynamic programming, `O(n³)` time, `O(n²)` memory; convenient when `n` is moderate, the graph is dense, or negative edges exist (with no negative cycles).
+3. **Johnson:** run Bellman–Ford once to reweight edges nonnegative, then run Dijkstra `n` times; useful for sparse graphs with negative edges and **no negative cycles**.
 
-Nếu chỉ một phần nhỏ trong ma trận được hỏi, tính tất cả có thể lãng phí. Nếu sau tiền xử lý có hàng triệu truy vấn mọi cặp và n vừa phải, ma trận APSP cho phép trả d(s,t) **O(1) mỗi truy vấn**, đổi lại tiền xử lý và bộ nhớ lớn.
+If only a small subset of pairs is queried, computing all pairs can be wasteful. If millions of all-pair queries follow preprocessing and `n` is moderate, an APSP matrix answers `d(s,t)` in **`O(1)` per query**, trading preprocessing time and memory for lookup speed.
 
-## 8. Floyd–Warshall: trạng thái quy hoạch động
+## 8. Floyd–Warshall: Dynamic Programming State
 
-Đánh số đỉnh từ 0 tới n−1. Đặt D^(k)[i][j] là chi phí đường đi nhỏ nhất từ i tới j mà các đỉnh **trung gian** được phép lấy từ tập {0,...,k}; đỉnh đầu/cuối không chịu ràng buộc đó.
+Number vertices `0` to `n−1`. Let `D^(k)[i][j]` be the minimum path cost from `i` to `j` whose **intermediate** vertices are drawn from `{0,...,k}`; endpoints are not constrained by that set.
 
-Khởi tạo trước khi cho phép đỉnh trung gian:
+Initialization before allowing intermediates:
 
 ~~~text
 dist[i][i] = 0.
-dist[u][v] = min(trọng số các cạnh trực tiếp u->v).
-dist[i][j] = INF nếu không có cạnh và i!=j.
+dist[u][v] = min(weights of direct edges u->v).
+dist[i][j] = INF if no edge and i!=j.
 ~~~
 
-Nếu có nhiều cạnh song song u→v, phải lấy **trọng số nhỏ nhất** làm cạnh trực tiếp tốt nhất; không được để cạnh nhập sau ghi đè cạnh rẻ hơn.
+If multiple parallel edges `u→v` exist, keep the **minimum weight** as the best direct edge; do not let a later edge overwrite a cheaper one.
 
-Tại bước k, một đường tốt nhất hoặc:
+At step `k`, a best path either:
 
-- **Không đi qua k ở vai trò trung gian**: giữ dist[i][j] cũ.
-- **Có đi qua k**: chia thành đường i→k và k→j, cho ứng viên dist[i][k]+dist[k][j].
+- **Does not pass through `k` as an intermediate**: keeps old `dist[i][j]`.
+- **Passes through `k`**: splits into paths `i→k` and `k→j`, giving candidate `dist[i][k]+dist[k][j]`.
 
-Vì vậy công thức:
+Hence the recurrence:
 
 ~~~text
 dist[i][j] = min(dist[i][j],
@@ -194,112 +194,112 @@ dist[i][j] = min(dist[i][j],
 for k = 0..n-1:
     for i = 0..n-1:
         for j = 0..n-1:
-            nếu hai phần dist[i][k] và dist[k][j] khác INF:
+            if both dist[i][k] and dist[k][j] are not INF:
                 relax dist[i][j].
 ~~~
 
-Phải đặt vòng **k ngoài cùng** để bất biến “chỉ cho phép thêm đỉnh trung gian k” được duy trì. Nếu đổi k thành vòng trong cùng, ta không còn áp dụng trực tiếp chứng minh quy hoạch động chuẩn, và một số thứ tự vòng có thể trả sai.
+Loop **`k` must be outermost** to preserve the invariant “allowing one more intermediate vertex `k`.” Moving `k` innermost breaks direct application of the standard DP proof, and some loop orders return wrong results.
 
-Trong cài đặt in-place, cập nhật khi k cố định là hợp lệ nếu không có chu trình âm, vì những đường tốt nhất không cần lặp đỉnh trung gian k; trạng thái D^(k−1) và D^(k) được sử dụng phù hợp qua bất biến.
+In the in-place implementation, updating with fixed `k` is valid when there are no negative cycles, because best paths need not repeat intermediate `k`; states `D^(k−1)` and `D^(k)` remain consistent through the invariant.
 
-## 9. Chứng minh Floyd–Warshall bằng quy nạp
+## 9. Proof of Floyd–Warshall by Induction
 
-**Cơ sở:** trước k=0, đường hợp lệ không có đỉnh trung gian là đường rỗng i=j hoặc một cạnh trực tiếp i→j. Khởi tạo d=0 trên đường chéo, min trọng số các cạnh song song, INF nếu không có đường là đúng.
+**Base case:** before `k=0`, valid paths with zero intermediates are the empty path `i=j` or a direct edge `i→j`. Initializing `0` on the diagonal, min weight among parallel edges, and `INF` for absent edges is exact.
 
-**Bước quy nạp:** giả sử dist lưu đáp án tối ưu với đỉnh trung gian thuộc {0,...,k−1}. Xét đường tối ưu với tập được mở rộng thêm k:
+**Inductive step:** assume `dist` stores optimal answers with intermediates in `{0,...,k−1}`. Consider an optimal path with the set extended by `k`:
 
-- Nếu không dùng k ở giữa, chi phí không nhỏ hơn trạng thái cũ và có ứng viên chính dist[i][j].
-- Nếu dùng k, trong trường hợp không có chu trình âm có thể xét một đường ngắn nhất không cần lặp k làm đỉnh trung gian; chia đường tại k thành i→k và k→j, mỗi nửa chỉ cần những đỉnh trung gian cũ. Tổng chi phí chính là ứng viên dist[i][k]+dist[k][j] theo giả thiết quy nạp.
+- If `k` is not used in the middle, the cost is no smaller than the prior state and equals candidate `dist[i][j]`.
+- If `k` is used, without negative cycles there exists a shortest path not repeating `k` as an intermediate; split it at `k` into `i→k` and `k→j`, each half needing only earlier intermediates. Total cost equals candidate `dist[i][k]+dist[k][j]` by the inductive hypothesis.
 
-Vì lấy min của **hai trường hợp phủ hết** các đường hợp lệ, kết quả sau k là tối ưu. Sau k=n−1, mọi đỉnh đều được phép làm trung gian; ta có d(i,j) cho toàn bộ các cặp nếu không có chu trình âm.
+Taking the min over **two exhaustive cases** yields the optimal result after `k`. After `k=n−1`, every vertex is allowed as an intermediate; we obtain `d(i,j)` for all pairs if no negative cycles exist.
 
-Khi có chu trình âm, ý nghĩa “độ dài ngắn nhất hữu hạn” có thể mất, và công thức không được dùng để tự nhận giá trị hữu hạn cho cặp bị ảnh hưởng. Code **từ chối toàn bộ bài APSP** nếu phát hiện một đỉnh v với dist[v][v]<0 sau khi xử lý.
+When a negative cycle exists, the notion of “finite shortest length” can fail, and the formula must not be used to claim finite values for affected pairs. The code **rejects the entire APSP task** if any vertex `v` has `dist[v][v]<0` afterward.
 
-## 10. Floyd–Warshall: khôi phục đường đi với next
+## 10. Floyd–Warshall: Path Reconstruction with `next`
 
-Nếu chỉ cần khoảng cách, bảng dist là đủ. Khi cần in một đường đi tối ưu, duy trì bảng **next[i][j]**, tức đỉnh tiếp theo cần tới khi bắt đầu từ i để đi tới j theo đường ngắn nhất đang biết.
+If only distances are needed, `dist` suffices. When printing an optimal path is needed, maintain **`next[i][j]`**, the next vertex to visit when starting from `i` toward `j` along the currently known shortest path.
 
-Khởi tạo:
+Initialization:
 
 ~~~text
 next[i][i] = i.
-Có cạnh trực tiếp i->j rẻ nhất: next[i][j] = j.
-Không có đường: next[i][j] = -1.
+Cheapest direct edge i->j: next[i][j] = j.
+No path: next[i][j] = -1.
 ~~~
 
-Khi một đường qua k **cải thiện nghiêm ngặt** dist[i][j], cập nhật:
+When a path through `k` **strictly improves** `dist[i][j]`, update:
 
 ~~~text
 dist[i][j] = dist[i][k] + dist[k][j].
 next[i][j] = next[i][k].
 ~~~
 
-Để khôi phục đường từ s tới t, bắt đầu tại s, liên tục lấy next[current][t] cho đến t. Nếu d(s,t)=INF, trả danh sách rỗng. Nếu s=t và không có chu trình âm, đường rỗng có thể được biểu diễn bằng danh sách một đỉnh [s].
+To reconstruct the path from `s` to `t`, start at `s` and repeatedly follow `next[current][t]` until `t`. If `d(s,t)=INF`, return an empty list. If `s=t` and there is no negative cycle, the empty path can be represented as the single-vertex list `[s]`.
 
-Ví dụ:
+Example:
 
 ~~~text
-Các cạnh:
-0->1 trọng số 2; 0->2 trọng số 9;
-1->2 trọng số -3; 1->3 trọng số 4;
-2->3 trọng số 2; 3->4 trọng số 1;
-0->4 trọng số 20.
+Edges:
+0->1 weight 2; 0->2 weight 9;
+1->2 weight -3; 1->3 weight 4;
+2->3 weight 2; 3->4 weight 1;
+0->4 weight 20.
 
-Đường ngắn nhất 0->4:
+Shortest path 0->4:
 0 -> 1 -> 2 -> 3 -> 4
-Tổng = 2 + (-3) + 2 + 1 = 2.
+Total = 2 + (-3) + 2 + 1 = 2.
 ~~~
 
-Bảng next chỉ có ý nghĩa sau khi xác nhận không có chu trình âm theo hợp đồng demo. Trong code, hàm path giới hạn số bước truy vết; nếu một lỗi logic làm truy vết vòng lặp, hàm ném AssertionError thay vì lặp vô hạn.
+The `next` table is meaningful only after confirming no negative cycles per the demo's contract. In code, `path` caps backtracking steps; if a logic bug creates a reconstruction loop, it throws `AssertionError` instead of looping infinitely.
 
-## 11. INF, cặp không thể đến và chu trình âm
+## 11. `INF`, Unreachable Pairs, and Negative Cycles
 
-Có ba khái niệm **không được trộn**:
+Three concepts **must not be mixed**:
 
-- **Khoảng cách hữu hạn:** tồn tại đường đi tốt nhất với tổng trọng số xác định.
-- **Không thể đến (INF):** không tồn tại đường từ s tới t.
-- **Chu trình âm liên quan (−∞):** tồn tại đường s tới một chu trình tổng trọng số âm và từ chu trình vẫn tới t, nên có thể đi quanh chu trình nhiều lần để giảm tổng không giới hạn.
+- **Finite distance:** a best path exists with a well-defined total weight.
+- **Unreachable (`INF`):** no path exists from `s` to `t`.
+- **Relevant negative cycle (`−∞`):** a path exists from `s` to a negative-weight cycle and from the cycle to `t`, allowing repeated loops to decrease the total unboundedly.
 
-**INF không phải một cạnh có trọng số rất lớn.** Nó là trạng thái “không có đường”. Vì vậy trong Floyd–Warshall cần bỏ qua phép cộng nếu một vế INF; phép cộng INF+w có thể tràn số hoặc tạo kết quả vô nghĩa.
+**`INF` is not an edge with a very large weight.** It is the “no path” status. Thus in Floyd–Warshall, skip addition if either term is `INF`; `INF+w` can overflow or yield nonsense.
 
-Để tìm chu trình âm bằng Floyd, sau khi chạy xét các phần tử đường chéo: nếu có dist[v][v]<0, có một đường đi đóng âm liên quan tới v. APSP hữu hạn cho **tất cả** cặp không tồn tại theo cách thông thường; chương trình minh họa ném IllegalArgumentException cho cả kết quả APSP.
+To find negative cycles with Floyd, inspect diagonal entries afterward: if any `dist[v][v]<0`, a negative closed walk involving `v` exists. Finite APSP for **all** pairs does not exist in the usual sense; the demo program throws `IllegalArgumentException` for the whole APSP result.
 
-Trong những bài truy vấn s,t riêng lẻ, một chu trình âm nằm ở thành phần không thể đi tới từ s hoặc không tới được t **không nhất thiết ảnh hưởng** d(s,t). Khi đó cần thuật toán kiểm tra ảnh hưởng theo từng nguồn/đích, chứ không buộc mọi API phải từ chối tất cả cặp. Chính sách code trong bài là chính sách rõ ràng của **APSP toàn cục**.
+In individual `s,t` queries, a negative cycle in a component unreachable from `s` or unable to reach `t` **need not affect** `d(s,t)`. Those cases need per-source/target impact checks rather than forcing every API to reject all pairs. The policy in this lesson's code is the clear policy of **global APSP**.
 
-## 12. Johnson: tái trọng số để dùng Dijkstra
+## 12. Johnson: Reweighting to Use Dijkstra
 
-Johnson giải APSP trong đồ thị có thể có cạnh âm **nhưng không có chu trình âm**.
+Johnson solves APSP on graphs that may have negative edges **yet no negative cycles**.
 
-Bước 1: thêm **siêu nguồn q** với cạnh q→v trọng số 0 cho mọi v, rồi chạy Bellman–Ford từ q. Đặt h[v]=d(q,v). Vì q nối tới mọi đỉnh, mọi h[v] hữu hạn; nếu Bellman–Ford phát hiện chu trình âm thì không dùng Johnson.
+Step 1: add a **super-source `q`** with weight-0 edges `q→v` for every `v`, then run Bellman–Ford from `q`. Set `h[v]=d(q,v)`. Because `q` connects to every vertex, all `h[v]` are finite; if Bellman–Ford detects a negative cycle, Johnson cannot proceed.
 
-Bước 2: với mỗi cạnh u→v trọng số w, định nghĩa trọng số mới:
+Step 2: for each edge `u→v` of weight `w`, define new weight:
 
 ~~~text
 w'(u,v) = w(u,v) + h[u] - h[v].
 ~~~
 
-Từ bất đẳng thức đường ngắn nhất:
+From the shortest-path inequality:
 
 ~~~text
 h[v] <= h[u] + w(u,v)
 => w(u,v) + h[u] - h[v] >= 0.
 ~~~
 
-Do đó **mọi trọng số mới đều không âm**, điều kiện Dijkstra cần.
+Hence **every new weight is nonnegative**, the condition Dijkstra requires.
 
-Bước 3: chạy Dijkstra trên đồ thị tái trọng số từ **mọi nguồn s**. Nếu khoảng cách mới là d'(s,t), đổi về khoảng cách cũ bằng:
+Step 3: run Dijkstra on the reweighted graph from **every source `s`**. If the new distance is `d'(s,t)`, restore the original distance via:
 
 ~~~text
 d(s,t) = d'(s,t) - h[s] + h[t].
 ~~~
 
-Nếu t không tới được từ s, vẫn trả INF. Việc tái trọng số không tạo hoặc hủy đường đi; nó chỉ đổi trọng số của từng cạnh.
+If `t` is unreachable from `s`, still return `INF`. Reweighting neither creates nor destroys paths; it only changes individual edge weights.
 
-**Hiện thực Java:** thay vì xây thật đỉnh q, khởi tạo h[v]=0 cho mọi v. Điều này tương đương Bellman–Ford với siêu nguồn q có cạnh 0 tới tất cả đỉnh, vì ban đầu mỗi đỉnh đã có khoảng cách 0. Sau đó dùng dijkstraCore trên trọng số tái tính từ potential.
+**Java implementation:** rather than constructing vertex `q`, initialize `h[v]=0` for all `v`. This is equivalent to Bellman–Ford from a super-source `q` with weight-0 edges to all vertices, since every vertex starts at distance 0. Then run `dijkstraCore` on weights adjusted by potentials.
 
-## 13. Chứng minh Johnson bảo toàn đường đi ngắn nhất
+## 13. Proof That Johnson Preserves Shortest Paths
 
-Xét đường P: s=v0→v1→...→vk=t. Tổng trọng số tái định nghĩa:
+Consider path `P: s=v0→v1→...→vk=t`. Its redefined total weight:
 
 ~~~text
 w'(P)
@@ -308,32 +308,32 @@ w'(P)
 = w(P) + h[s] - h[t].
 ~~~
 
-Các h ở đỉnh nội bộ **triệt tiêu từng cặp**. Với s,t cố định, phần chênh h[s]−h[t] là **hằng số đối với mọi đường** từ s tới t. Vì vậy đường nào nhỏ nhất theo w cũng nhỏ nhất theo w', và ngược lại.
+Potentials at internal vertices **cancel pairwise**. For fixed `s,t`, the difference `h[s]−h[t]` is a **constant across all paths** from `s` to `t`. Thus whichever path is smallest under `w` is also smallest under `w'`, and vice versa.
 
-Bởi mọi cạnh w' không âm, Dijkstra tính được d'(s,t) chính xác. Đảo phép biến đổi cho d(s,t). Bellman–Ford trên siêu nguồn bảo đảm h hợp lệ và phát hiện chu trình âm toàn cục trước khi chạy Dijkstra.
+Since all `w'` are nonnegative, Dijkstra computes `d'(s,t)` accurately. Inverting the shift yields `d(s,t)`. Bellman–Ford from the super-source ensures `h` is valid and detects global negative cycles before running Dijkstra.
 
-**Nếu quên phục hồi h:** kết quả trả sẽ là khoảng cách của đồ thị tái trọng số, không phải khoảng cách gốc. **Nếu bỏ Bellman–Ford:** có thể tồn tại w' âm, khiến Dijkstra không còn được bảo đảm đúng.
+**If you forget to restore `h`:** the returned results are distances on the reweighted graph, not original distances. **If you skip Bellman–Ford:** negative `w'` can remain, stripping Dijkstra of its correctness guarantee.
 
-## 14. Phân tích thời gian Floyd, Johnson và lặp Dijkstra
+## 14. Time Analysis of Floyd, Johnson, and Repeated Dijkstra
 
-| Phương án | Thời gian tiền xử lý toàn bộ | Bộ nhớ để lưu toàn bộ kết quả |
+| Approach | Full Preprocessing Time | Memory to Store All Results |
 | --- | --- | --- |
-| Floyd–Warshall | O(n³) | O(n²) |
-| n lần Dijkstra, w≥0 | O(n(n+m)log n) với heap nhị phân | O(n²) |
-| Johnson, không có chu trình âm | O(nm + n(n+m)log n) | O(n²) |
-| SSSP từ S nguồn phân biệt | O(S(n+m)log n) nếu w≥0 | O(Sn) nếu cache mọi hàng |
-| SSSP đảo từ T đích phân biệt | O(n+m + T(n+m)log n) nếu w≥0 | O(Tn) nếu cache |
-| Multi-source nearest, w≥0 | O((n+m)log n) một lượt | O(n+m) gồm đồ thị và kết quả |
+| Floyd–Warshall | `O(n³)` | `O(n²)` |
+| `n` Dijkstra runs, `w≥0` | `O(n(n+m)log n)` with binary heap | `O(n²)` |
+| Johnson, no negative cycles | `O(nm + n(n+m)log n)` | `O(n²)` |
+| SSSP from `S` distinct sources | `O(S(n+m)log n)` if `w≥0` | `O(Sn)` if caching rows |
+| Reversed SSSP from `T` distinct targets | `O(n+m + T(n+m)log n)` if `w≥0` | `O(Tn)` if caching |
+| Multi-source nearest, `w≥0` | `O((n+m)log n)` single pass | `O(n+m)` including graph and result |
 
-Các công thức thời gian với Dijkstra dùng cách cài heap binary có thể chứa nhiều bản ghi của cùng đỉnh và bỏ bản ghi cũ; cận O((n+m)log n) là đủ cho mục đích chọn hướng giải trong miền n,m thông thường.
+Time formulas with Dijkstra assume binary-heap implementations that may hold multiple records per vertex and discard stale records; `O((n+m)log n)` suffices for choosing strategies within typical `n,m` bounds.
 
-**Chọn theo mật độ:** với đồ thị dày có m≈n² và n vừa phải, Floyd O(n³) thường hấp dẫn hơn Johnson cài Dijkstra n lần với yếu tố log. Với đồ thị thưa m≈n và cần APSP có cạnh âm, Johnson cho phép tận dụng heap sau một lần Bellman–Ford. Với Q nhỏ, chạy trực tiếp hoặc gom các truy vấn hiếm khi cần toàn bộ ma trận.
+**Choosing by density:** on dense graphs with `m≈n²` and moderate `n`, Floyd `O(n³)` is often more attractive than Johnson running Dijkstra `n` times with log factors. On sparse graphs `m≈n` needing APSP with negative edges, Johnson leverages heaps after a single Bellman–Ford run. When `Q` is small, running directly or grouping queries rarely requires the full matrix.
 
-Đừng bỏ quên bộ nhớ O(n²): ngay cả khi thuật toán xử lý cạnh thưa, **ma trận APSP đầy đủ** vẫn có n² giá trị. Nếu chỉ cần một vài cặp, cache các hàng cần thiết sẽ tiết kiệm hơn nhiều.
+Do not overlook **`O(n²)` memory**: even if an algorithm processes sparse edges efficiently, a **full APSP matrix** still has `n²` values. If only a few pairs are needed, caching just the needed rows is far more economical.
 
-## 15. Hai ví dụ để tránh nhầm nguồn và đích
+## 15. Two Examples to Avoid Confusing Source and Target
 
-**Ví dụ A — có cạnh âm nhưng không có chu trình âm**:
+**Example A — negative edges without negative cycles**:
 
 ~~~text
 0 -> 1:  2
@@ -345,53 +345,53 @@ Các công thức thời gian với Dijkstra dùng cách cài heap binary có th
 0 -> 4: 20
 ~~~
 
-Đồ thị có hướng này không có chu trình. Floyd–Warshall và Johnson cùng cho hàng nguồn 0:
+This directed graph is acyclic. Floyd–Warshall and Johnson both produce row 0:
 
 ~~~text
 d(0,*) = [0, 2, -1, 1, 2].
-Đường 0->4: [0,1,2,3,4], tổng trọng số 2.
-Đường từ 4 về 0 không tồn tại => INF.
+Path 0->4: [0,1,2,3,4], total weight 2.
+Path from 4 back to 0 does not exist => INF.
 ~~~
 
-Việc có cạnh 1→2 trọng số −3 **không làm một đường đi âm trở thành vô hiệu**; chỉ **chu trình âm** mới gây vấn đề không có cực tiểu hữu hạn. Dijkstra trực tiếp không được dùng ở đây vì có cạnh âm.
+Having edge `1→2` of weight `−3` **does not invalidate a negative path**; only **negative cycles** prevent finite minima. Direct Dijkstra must not be used here because of the negative edge.
 
-**Ví dụ B — tất cả trọng số không âm**, các cạnh:
+**Example B — all nonnegative weights**, edges:
 
 ~~~text
 0->1:4, 0->2:1, 2->1:2,
 1->3:1, 2->3:7, 3->4:3, 2->4:20.
 ~~~
 
-Từ nguồn 0, đường rẻ nhất tới 4 là 0→2→1→3→4 với tổng 1+2+1+3=7. Từ nguồn 2 tới 4 là 2→1→3→4, tổng 2+1+3=6.
+From source 0, the cheapest path to 4 is `0→2→1→3→4` totaling `1+2+1+3=7`. From source 2 to 4 it is `2→1→3→4`, totaling `2+1+3=6`.
 
-Nếu tập nguồn S={0,2}, multi-source nearest cho:
+If source set `S={0,2}`, multi-source nearest gives:
 
 ~~~text
 nearest(*) = [0, 2, 0, 3, 6].
 ~~~
 
-Nếu nhiều người hỏi đến cùng đích 4, chạy Dijkstra từ 4 trên **đồ thị đảo** cho:
+If many queries ask to the same target 4, running Dijkstra from 4 on the **reversed graph** gives:
 
 ~~~text
 d(*,4) = [7, 4, 6, 3, 0].
 ~~~
 
-Hai mảng trên có ý nghĩa **hoàn toàn khác nhau**. Đặc biệt nearest[1]=2 còn d(1,4)=4; không được lấy mảng thứ nhất để trả câu hỏi thứ hai.
+The two arrays have **completely different meanings**. In particular `nearest[1]=2` while `d(1,4)=4`; never use the first array to answer the second question.
 
-## 16. Java 17+: bốn chiến lược trong một chương trình hoàn chỉnh
+## 16. Java 17+: Four Strategies in One Complete Program
 
-Lưu mã dưới đây vào **ManyShortestPaths.java**. Chương trình thực hiện:
+Save the code below in **ManyShortestPaths.java**. The program implements:
 
-- **floydWarshall(Graph):** ma trận khoảng cách và bảng next để khôi phục một đường đi.
-- **johnson(Graph):** tính potential bằng Bellman–Ford kiểu siêu nguồn, tái trọng số và chạy Dijkstra từ mọi đỉnh.
-- **multiSourceNearest(Graph,int[]):** đưa nhiều nguồn vào heap với dist=0, trả min từ bất kỳ nguồn.
-- **distancesToTarget(Graph,int):** đảo cạnh và chạy Dijkstra từ đích.
-- **answerQueries(Graph,List<Query>):** đếm số nguồn và đích phân biệt; cache theo phía ít phần tử hơn.
-- **verify():** đối chiếu nhiều đồ thị nhỏ với Bellman–Ford theo từng nguồn, kiểm tra Floyd và Johnson về chu trình âm, kiểm tra đường khôi phục và các truy vấn.
+- **`floydWarshall(Graph)`:** distance matrix and `next` table to reconstruct one path.
+- **`johnson(Graph)`:** computes potentials via super-source-style Bellman–Ford, reweights, and runs Dijkstra from all vertices.
+- **`multiSourceNearest(Graph,int[])`:** pushes multiple sources into the heap with `dist=0`, returning min from any source.
+- **`distancesToTarget(Graph,int)`:** reverses edges and runs Dijkstra from the target.
+- **`answerQueries(Graph,List<Query>)`:** counts distinct sources and targets; caches along the smaller side.
+- **`verify()`:** cross-checks many small graphs against per-source Bellman–Ford, tests Floyd and Johnson on negative cycles, verifies reconstructed paths, and checks queries.
 
-**Phạm vi của code:** đồ thị **có hướng**, tối đa 500 đỉnh, trọng số nguyên trong [−1.000.000,1.000.000] để các phép tính trung gian của ví dụ nằm xa giới hạn của long và sentinel INF=Long.MAX_VALUE/4. Đầu vào ngoài hợp đồng bị từ chối. Trong bản production không có giới hạn miền số tương tự, cần phân tích cẩn thận bound cho mọi đường đi hoặc dùng số học phù hợp hơn; **không được tự coi Long.MAX_VALUE là vô cực toán học**.
+**Code scope:** **directed** graphs, up to 500 vertices, integer weights in `[−1,000,000, 1,000,000]` so intermediate calculations stay far from `long` limits and sentinel `INF=Long.MAX_VALUE/4`. Inputs outside the contract are rejected. In production code without similar numeric bounds, carefully bound all paths or use wider arithmetic; **never treat `Long.MAX_VALUE` itself as mathematical infinity**.
 
-Các API Dijkstra và truy vấn theo nguồn/đích **từ chối cạnh âm**, kể cả khi cạnh âm không nằm trên đường truy vấn, vì đó là hợp đồng đơn giản và rõ ràng của bản minh họa. Floyd và Johnson chấp nhận cạnh âm nếu không có chu trình âm; cả hai từ chối khi phát hiện một chu trình âm bất kỳ.
+The Dijkstra and source/target query APIs **reject negative edges**, even when negative edges do not lie on queried paths, as a simple and clear contract for the demo. Floyd and Johnson accept negative edges if no negative cycle exists; both reject upon detecting any negative cycle.
 
 ~~~java
 import java.util.ArrayList;
@@ -982,14 +982,14 @@ public final class ManyShortestPaths {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac ManyShortestPaths.java
 java ManyShortestPaths
 ~~~
 
-**Stdout chính xác** của chương trình:
+**Exact stdout** of the program:
 
 ~~~text
 Negative-edge Floyd row 0: [0, 2, -1, 1, 2]
@@ -1005,131 +1005,131 @@ Verified 700 seeded directed graphs: PASS
 Path, multi-source and query checks: PASS
 ~~~
 
-Kết quả trình bày rõ cả truy vấn một cặp không thể tới (INF), đường cụ thể 0→4, multi-source nearest, distances-to-target, và một danh sách câu hỏi pha trộn. Nếu thay đổi thứ tự các cạnh có cùng trọng số, **đường đi được truy vết** có thể khác nhưng khoảng cách ngắn nhất phải giữ nguyên.
+The output clearly shows an unreachable pair query (`INF`), concrete path `0→4`, multi-source nearest, distances-to-target, and a mixed query list. If edge ordering among equal-weight edges changes, the **reconstructed path** may differ while shortest distances must stay invariant.
 
-## 17. Đối chiếu độc lập với Bellman–Ford theo nguồn
+## 17. Independent Cross-Check Against Per-Source Bellman–Ford
 
-Để kiểm chứng Floyd và Johnson, mã không chỉ so chúng với **nhau**. Khi đồ thị **không có chu trình âm**, chương trình còn tính một mảng tham chiếu cho từng nguồn bằng Bellman–Ford:
+To verify Floyd and Johnson, the code does not merely compare them against **each other**. When a graph **has no negative cycles**, the program also computes a reference array per source using Bellman–Ford:
 
 ~~~text
-dist[s] = 0; dist[v khác s] = INF.
-Lặp tối đa n-1 lượt:
-    với mỗi cạnh u->v trọng số w:
-        nếu dist[u] hữu hạn:
+dist[s] = 0; dist[v != s] = INF.
+Repeat up to n-1 passes:
+    for each edge u->v weight w:
+        if dist[u] finite:
             dist[v] = min(dist[v], dist[u]+w).
 ~~~
 
-Với không có chu trình âm, mọi cặp reachable đều có đường đi ngắn nhất đơn, dùng nhiều nhất n−1 cạnh. Sau n−1 vòng relax, Bellman–Ford khôi phục đúng giá trị; đối chiếu **từng phần tử** với hàng tương ứng của Floyd và Johnson.
+Without negative cycles, every reachable pair has a simple shortest path using at most `n−1` edges. After `n−1` relaxation rounds, Bellman–Ford recovers exact values; compare **element by element** with the corresponding rows of Floyd and Johnson.
 
-Để tìm chu trình âm ở **bất kỳ thành phần nào**, bộ thử còn thực hiện bước Bellman–Ford với mọi dist[v]=0 (tương đương một siêu nguồn nối tới tất cả đỉnh). Nếu lượt thứ n vẫn relax được một cạnh, đồ thị có chu trình âm; khi đó kiểm tra **cả Floyd và Johnson đều từ chối**, thay vì buộc chúng trả một ma trận hữu hạn sai.
+To detect negative cycles in **any component**, the test suite also runs a Bellman–Ford pass with all `dist[v]=0` (equivalent to a super-source connected to all vertices). If the `n`-th pass still relaxes an edge, the graph has a negative cycle; it then verifies **both Floyd and Johnson reject**, rather than forcing them to return a wrong finite matrix.
 
-Kiểm thử cụ thể còn xem **mỗi đường truy vết bằng next** có bắt đầu và kết thúc đúng đỉnh, các bước có cạnh thật, tổng chi phí bằng dist, và không đi vào vòng lặp giả. Đây là kiểm thử **chứng cứ thực tế**, không chỉ kiểm tra một giá trị số.
+Specific path verification checks whether **every path reconstructed via `next`** starts and ends at the right vertices, uses actual edges, sums to `dist`, and avoids spurious loops. This tests **actual witnesses**, not merely a numeric distance.
 
-## 18. Kiểm thử vét cạn 4.113 đồ thị có hướng nhỏ
+## 18. Exhaustive Testing on 4,113 Small Directed Graphs
 
-Bộ kiểm thử sinh các đồ thị có n=1,2,3; với mỗi cung có hướng u→v, u khác v, có **4 khả năng**:
+The test suite generates graphs with `n=1,2,3`; for each directed arc `u→v`, `u≠v`, there are **4 choices**:
 
 ~~~text
-0: không có cạnh.
-1: có cạnh trọng số -2.
-2: có cạnh trọng số 0.
-3: có cạnh trọng số 3.
+0: no edge.
+1: edge of weight -2.
+2: edge of weight 0.
+3: edge of weight 3.
 ~~~
 
-Có n(n−1) cặp có hướng u≠v, nên số cấu hình theo từng n:
+There are `n(n−1)` ordered pairs `u≠v`, so the number of configurations per `n` is:
 
 ~~~text
 n=1: 4^0 =    1
 n=2: 4^2 =   16
 n=3: 4^6 = 4096
 
-Tổng = 1+16+4096 = 4113 đồ thị.
+Total = 1+16+4096 = 4113 graphs.
 ~~~
 
-Các trường hợp bao gồm cạnh âm, cạnh bằng 0, không liên thông, chu trình âm, và nhiều đường có cùng chi phí. Với từng đồ thị:
+Cases include negative edges, weight-0 edges, disconnected components, negative cycles, and multiple equal-cost paths. For each graph:
 
-1. Kiểm tra sự tồn tại chu trình âm bằng oracle Bellman–Ford kiểu siêu nguồn.
-2. Nếu có chu trình âm: cả Floyd và Johnson phải từ chối.
-3. Nếu không có chu trình âm: so **mọi d(s,t)** giữa Floyd, Johnson và Bellman–Ford từ từng s.
-4. Kiểm tra tính hợp lệ và chi phí của các đường đi mà Floyd trả.
-5. Nếu mọi cạnh không âm: so thêm Dijkstra, multi-source nearest và cả hai hướng cache truy vấn.
+1. Check negative-cycle existence using the super-source Bellman–Ford oracle.
+2. If a negative cycle exists: both Floyd and Johnson must reject.
+3. If no negative cycle exists: compare **every `d(s,t)`** across Floyd, Johnson, and per-source Bellman–Ford.
+4. Check validity and cost of paths returned by Floyd.
+5. If all edges are nonnegative: additionally compare Dijkstra, multi-source nearest, and both query-caching directions.
 
-Như vậy mã được kiểm tra trên đủ **tổ hợp đồ thị nhỏ**, không chỉ một vài ví dụ đẹp.
+Thus the code is checked across all **small graph combinations**, not just a few clean examples.
 
-## 19. Kiểm thử ngẫu nhiên 700 đồ thị có seed
+## 19. Seeded Random Testing on 700 Graphs
 
-Sau phần vét cạn, chương trình sinh 100 đồ thị cho mỗi kích cỡ n từ 2 tới 8, tổng:
+After exhaustive testing, the program generates 100 graphs for each size `n` from 2 to 8, totaling:
 
 ~~~text
-7 kích cỡ x 100 lượt = 700 đồ thị có hướng.
+7 sizes x 100 trials = 700 directed graphs.
 ~~~
 
-Với seed Random(2962026L), số cạnh được chọn trong [0,2n+2], hai đầu là những đỉnh độc lập (vì thế có **self-loop và cạnh song song**), trọng số nguyên từ −3 tới 5. Các chu trình âm được nhận ra và từ chối bởi Floyd/Johnson; các đồ thị không có chu trình âm được so với Bellman–Ford.
+With seed `Random(2962026L)`, edge count is chosen in `[0,2n+2]`, endpoints are independent vertices (thus producing **self-loops and parallel edges**), and integer weights range from `−3` to `5`. Negative cycles are detected and rejected by Floyd/Johnson; graphs without negative cycles are compared against Bellman–Ford.
 
-Bộ thử còn xử lý một đồ thị rỗng n=0, một chu trình âm 0→1 trọng số −2 và 1→0 trọng số +1, từ chối Dijkstra khi có cạnh âm, và từ chối chỉ số nguồn vượt n−1.
+The suite also checks an empty graph `n=0`, a negative cycle `0→1` weight `−2` and `1→0` weight `+1`, Dijkstra rejecting negative edges, and rejecting source index exceeding `n−1`.
 
-**Lưu ý về phạm vi:** 4.113+700=4.813 cấu hình được sinh theo hai nhóm, ngoài một số ca biên. Các kết quả PASS không thay thế chứng minh của Floyd, Johnson hoặc tính chất đảo cạnh; chúng giúp phát hiện lỗi hiện thực, off-by-one, sentinel, mất trường hợp INF, hoặc cập nhật next sai.
+**Scope note:** `4,113+700=4,813` configurations are generated across the two suites, besides boundary cases. Passing tests does not replace proofs of Floyd, Johnson, or edge reversal; they help catch implementation bugs, off-by-one errors, sentinels, missing `INF` handling, or wrong `next` updates.
 
-## 20. Lựa chọn thuật toán theo bài toán thực tế
+## 20. Choosing an Algorithm for Real Problems
 
-Một quy trình lựa chọn ngắn gọn:
+A concise selection workflow:
 
-1. **Xác định hướng cạnh:** directed hay undirected; có phải thêm cả hai hướng không?
-2. **Xác định miền trọng số:** 1, {0,1}, không âm, có âm, có khả năng chu trình âm?
-3. **Xác định đầu ra:** một cặp; một nguồn; nhiều nguồn gần nhất; nhiều nguồn nhưng cần từng mảng; một đích; nhiều cặp; hay APSP?
-4. **Đếm số nguồn/đích phân biệt** trong Q truy vấn.
-5. Nếu chỉ cần min tới một tập nguồn và w≥0, dùng **một lần multi-source Dijkstra**.
-6. Nếu nhiều nguồn cùng tới một đích và w≥0, dùng **Dijkstra trên đồ thị đảo**.
-7. Nếu truy vấn có ít nguồn phân biệt, cache các hàng SSSP; nếu ít đích phân biệt, cache trên đồ thị đảo.
-8. Nếu cần tất cả n² cặp, chọn **n lần SSSP**, **Floyd** hoặc **Johnson** theo độ thưa, trọng số và bộ nhớ.
-9. Nếu có cạnh âm, **không dùng Dijkstra trực tiếp**; nếu có chu trình âm ảnh hưởng, cần chính sách rõ về −∞ hoặc từ chối APSP.
-10. Nếu cần xuất đường đi, lưu **parent/predecessor** trong SSSP hoặc **next** trong Floyd; giá trị khoảng cách không đủ tự tái hiện đường.
-11. Kiểm tra trường hợp **không thể tới**, nhiều cạnh song song, đường đi có trọng số 0, self-loop và tràn số.
-12. Dùng oracle nhỏ để đối chiếu nhiều kiểu truy vấn trước khi tối ưu số lần chạy.
+1. **Determine edge orientation:** directed or undirected; must both directions be added?
+2. **Determine weight domain:** 1, `{0,1}`, nonnegative, negative possible, negative cycles possible?
+3. **Determine output:** single pair; single source; nearest of many sources; per-source arrays; single target; many pairs; or APSP?
+4. **Count distinct sources/targets** in `Q` queries.
+5. If only min to a set of sources is needed and `w≥0`, run **multi-source Dijkstra once**.
+6. If many sources lead to one target and `w≥0`, run **Dijkstra on the reversed graph**.
+7. If queries have few distinct sources, cache SSSP rows; if few distinct targets, cache on the reversed graph.
+8. If all `n²` pairs are needed, pick **`n` SSSP runs**, **Floyd**, or **Johnson** based on sparsity, weights, and memory.
+9. If negative edges exist, **never run Dijkstra directly**; if an affecting negative cycle exists, establish clear policy for `−∞` or APSP rejection.
+10. If paths must be output, store **`parent`/`predecessor`** in SSSP or **`next`** in Floyd; distances alone cannot reconstruct paths.
+11. Test **unreachable** cases, parallel edges, weight-0 paths, self-loops, and overflow.
+12. Use small oracles to cross-check query modes before optimizing run counts.
 
-**Đừng tối ưu nhầm bài toán:** câu hỏi “từ các kho hàng gần nhất tới mọi điểm” chỉ cần min qua kho, còn câu hỏi “mỗi kho tới mọi điểm” cần giữ nhãn của từng kho. Một phép khởi tạo nhiều nguồn cùng 0 chỉ giải bài thứ nhất.
+**Do not optimize the wrong problem:** asking “from the nearest warehouse to every location” needs only the min across warehouses, whereas asking “from each warehouse to every location” requires preserving each warehouse's labels. Initializing multiple sources at 0 solves only the first question.
 
-## 21. Những lỗi phổ biến
+## 21. Common Mistakes
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Chạy multi-source Dijkstra rồi coi là từng hàng nguồn | Đã lấy min và làm mất danh tính nguồn | Chạy SSSP mỗi nguồn hoặc APSP |
-| Đảo nguồn và đích mà không đảo cạnh | Trong đồ thị có hướng, d(s,t) thường khác d(t,s) | Dựng đồ thị đảo G^R |
-| Dùng Dijkstra với cạnh âm | Điều kiện chốt đỉnh không còn bảo đảm | Bellman–Ford / Johnson / Floyd |
-| Chạy Johnson mà không tính potential | Cạnh tái trọng số có thể âm | Bellman–Ford từ siêu nguồn |
-| Quên đổi d' về d sau Dijkstra | Trả chi phí của đồ thị đổi trọng số | d = d' - h[s] + h[t] |
-| Đảo thứ tự vòng Floyd tùy tiện | Mất bất biến đỉnh trung gian | Để k là vòng ngoài |
-| Không khởi tạo dist[i][i]=0 | Làm sai đường đi rỗng | Điền 0 trên đường chéo |
-| Không min các cạnh song song | Có thể giữ cạnh trực tiếp đắt hơn | Lấy min khi nhập cạnh |
-| Cộng INF như số thường | Tràn/ra kết quả giả | Chỉ cộng khi hai phần hữu hạn |
-| Bỏ qua kiểm tra chu trình âm | Không còn d hữu hạn cho các cặp bị ảnh hưởng | Xét dist[v][v]<0 hoặc Bellman–Ford |
-| Cache theo mọi truy vấn riêng lẻ | Lặp lại cùng một nguồn/đích nhiều lần | Gom theo đầu mối phân biệt |
-| Không giữ next/parent nhưng đòi in đường | Chỉ có số khoảng cách | Lưu thông tin truy vết |
-| Đếm thiếu chi phí trả n² kết quả APSP | Output bản thân có n² số | Dành bộ nhớ/thời gian Ω(n²) |
-| Nhầm directed với undirected | Thiếu hoặc thừa cạnh ngược | Mô hình đúng theo đề |
-| Cho rằng đồ thị có cạnh âm luôn sai | Cạnh âm không đồng nghĩa chu trình âm | Dùng thuật toán hỗ trợ cạnh âm |
-| Không thử n=0, đỉnh cô lập, cạnh 0 | Có thể lỗi chỉ số hoặc INF | Kiểm tra hợp đồng và ca biên |
+| Running multi-source Dijkstra and treating it as per-source rows | Taking the min discards source identity | Run SSSP per source or APSP |
+| Swapping source and target without reversing edges | In directed graphs, `d(s,t)` usually differs from `d(t,s)` | Build reversed graph `G^R` |
+| Using Dijkstra with negative edges | Vertex-settling condition fails | Bellman–Ford / Johnson / Floyd |
+| Running Johnson without computing potentials | Reweighted edges may still be negative | Bellman–Ford from super-source |
+| Forgetting to restore `d'` back to `d` after Dijkstra | Returns costs on the reweighted graph | `d = d' - h[s] + h[t]` |
+| Swapping Floyd loop order arbitrarily | Breaks intermediate-vertex invariant | Keep `k` outermost |
+| Not initializing `dist[i][i]=0` | Breaks empty walks | Fill `0` on the diagonal |
+| Not taking min across parallel edges | May retain a more expensive direct edge | Take min when ingesting edges |
+| Adding `INF` like a regular number | Overflow/spurious results | Add only when both parts are finite |
+| Skipping negative-cycle check | No finite `d` exists for affected pairs | Check `dist[v][v]<0` or Bellman–Ford |
+| Caching per individual query | Repeats work for the same source/target | Group by distinct endpoints |
+| Not storing `next`/`parent` yet needing paths | Leaves only distance numbers | Record backtracking metadata |
+| Underestimating cost of returning `n²` APSP entries | Output itself has `n²` numbers | Budget `Ω(n²)` memory/time |
+| Confusing directed with undirected | Missing or extra reverse edges | Model accurately per specification |
+| Assuming graphs with negative edges are always invalid | Negative edges do not imply negative cycles | Use algorithms supporting negative edges |
+| Not testing `n=0`, isolated vertices, 0-edges | Index or `INF` bugs | Verify contracts and boundary cases |
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-**Bài 1 — Phân biệt hai nghĩa nhiều nguồn:** với đồ thị có hướng 0→1 giá 4, 0→2 giá 1, 2→1 giá 2, 1→3 giá 1, 2→3 giá 7, 3→4 giá 3, 2→4 giá 20, hãy tính d(0,*) và d(2,*). Sau đó tính nearest(*) với S={0,2}. Giải thích vì sao chỉ mảng nearest chưa đủ để trả mọi câu hỏi từ nguồn 0.
+**Exercise 1 — Distinguishing two multi-source meanings:** on directed graph `0→1:4`, `0→2:1`, `2→1:2`, `1→3:1`, `2→3:7`, `3→4:3`, `2→4:20`, compute `d(0,*)` and `d(2,*)`. Then compute `nearest(*)` with `S={0,2}`. Explain why `nearest` alone cannot answer every query from source 0.
 
-**Bài 2 — Một đích cố định:** dùng đồ thị bài 1, dựng tất cả cạnh của G^R rồi chạy Dijkstra từ 4. Kiểm tra d_G(0,4)=7, d_G(1,4)=4, d_G(2,4)=6.
+**Exercise 2 — Fixed target:** using Exercise 1's graph, construct all edges of `G^R` and run Dijkstra from 4. Verify `d_G(0,4)=7`, `d_G(1,4)=4`, `d_G(2,4)=6`.
 
-**Bài 3 — Quyết định cache:** cho 20.000 truy vấn nhưng chỉ có 7 nguồn và 600 đích phân biệt. Viết biểu thức thời gian cache theo nguồn; đổi giả thiết thành 600 nguồn và 7 đích, chứng minh vì sao đảo cạnh thường hợp lý hơn khi w≥0.
+**Exercise 3 — Caching decision:** given 20,000 queries with only 7 distinct sources and 600 distinct targets. Write the time expression for source caching; swap the assumption to 600 sources and 7 targets, and prove why reversing edges is usually better when `w≥0`.
 
-**Bài 4 — Floyd theo từng k:** với ba đỉnh và cạnh 0→1 giá 2, 1→2 giá −3, 0→2 giá 9, khởi tạo dist; chạy vòng k=0,1,2; ghi thay đổi ở dist[0][2] và dựng đường [0,1,2].
+**Exercise 4 — Floyd step by `k`:** with three vertices and edges `0→1:2`, `1→2:−3`, `0→2:9`, initialize `dist`; trace loops `k=0,1,2`; record changes to `dist[0][2]` and reconstruct path `[0,1,2]`.
 
-**Bài 5 — Johnson tái trọng số:** trên một đồ thị có cạnh âm không có chu trình âm, tự tính h bằng siêu nguồn, tính từng w' và kiểm chứng w'≥0. Tính d'(s,t) rồi đổi lại bằng d=d'−h[s]+h[t].
+**Exercise 5 — Johnson reweighting:** on a graph with negative edges and no negative cycles, compute `h` via super-source, compute each `w'`, and verify `w'≥0`. Compute `d'(s,t)` and convert back via `d=d'−h[s]+h[t]`.
 
-**Bài 6 — Chu trình âm và INF:** xây một đồ thị có một chu trình âm nằm trong thành phần không liên thông với s. Phân biệt câu hỏi d(s,t) riêng lẻ với yêu cầu APSP hữu hạn cho toàn bộ cặp; giải thích chính sách từ chối toàn cục của code.
+**Exercise 6 — Negative cycles and `INF`:** build a graph with a negative cycle in a component disconnected from `s`. Distinguish individual `d(s,t)` queries from a finite APSP requirement for all pairs; explain the code's global rejection policy.
 
-**Bài 7 — Truy vết:** bổ sung predecessor khi chạy Dijkstra, dựng một đường từ s tới t, kiểm chứng tổng các trọng số trên đường bằng dist[t]. Nếu có nhiều đường hòa, hãy định nghĩa quy tắc chọn đường ổn định.
+**Exercise 7 — Path reconstruction:** add `predecessor` during Dijkstra, build a path from `s` to `t`, verify the sum of edge weights along the path equals `dist[t]`. If multiple paths tie, define a deterministic selection rule.
 
-**Bài 8 — Đồ thị vô hướng:** chuyển bài 1 sang vô hướng bằng cách thêm hai cạnh có hướng cho mỗi cạnh vật lý. So sánh ma trận d(s,t) có còn bất đối xứng không. Thử đưa một cạnh âm và lý giải vì sao có thể tạo chu trình âm do đi hai chiều.
+**Exercise 8 — Undirected graphs:** convert Exercise 1 to undirected by adding two directed edges per physical edge. Check whether the `d(s,t)` matrix can still be asymmetric. Try introducing one negative edge and explain why it can form a negative cycle via two-way traversal.
 
-**Bài 9 — Benchmark:** sinh đồ thị thưa m≈n và dày m≈n² cho các n vừa phải. Đo chi phí Floyd, n lần Dijkstra và Johnson (khi không có chu trình âm). Đừng quên thời gian dựng đồ thị và bộ nhớ n² của APSP.
+**Exercise 9 — Benchmark:** generate sparse graphs `m≈n` and dense graphs `m≈n²` for moderate `n`. Measure Floyd, `n` Dijkstra runs, and Johnson (when acyclic of negative cycles). Do not omit graph-building time and `n²` APSP memory.
 
-**Bài 10 — Trường hợp biên:** thử đồ thị không cạnh; hai cạnh song song cùng hướng nhưng trọng số khác nhau; self-loop bằng 0; đường đi rỗng s=t; danh sách nguồn rỗng; và truy vấn không thể tới. Mỗi trường hợp phải có kết quả được xác định trước khi chạy code.
+**Exercise 10 — Boundary cases:** test an edgeless graph; two parallel edges in the same direction with differing weights; a 0-weight self-loop; an empty path `s=t`; an empty source list; and an unreachable query. Each case must have its expected result determined before running code.
 
-**Kết luận:** giải **nhiều nguồn, nhiều đích và toàn bộ các cặp** không phải một phép lặp vô điều kiện của Dijkstra. Nếu chỉ cần nguồn gần nhất, khởi tạo nhiều nguồn; nếu cần nhiều nguồn tới một đích, đảo cạnh; nếu có nhiều cặp, cache theo số nguồn/đích phân biệt; nếu cần APSP, cân nhắc Floyd–Warshall, n lần Dijkstra hoặc Johnson theo mật độ và trọng số. Điều kiện **không âm**, **chu trình âm**, **INF**, bộ nhớ n² và khả năng **truy vết đường đi** là các yếu tố quyết định thuật toán đúng với đề và hoạt động đáng tin.
+**Conclusion:** solving **multi-source, multi-target, and all-pairs** queries is not an unconditional loop around Dijkstra. If only the nearest source is needed, initialize multiple sources; if many sources go to one target, reverse edges; if many pairs are queried, cache by distinct sources/targets; if APSP is needed, weigh Floyd–Warshall, `n` Dijkstra runs, or Johnson by density and weights. **Nonnegativity**, **negative cycles**, **`INF`**, `n²` memory, and **path reconstruction** determine which algorithm matches the specification and behaves reliably.

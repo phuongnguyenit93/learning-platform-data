@@ -1,38 +1,38 @@
-# Translog durability, acknowledgement và kịch bản mất dữ liệu
+# Translog Durability, Acknowledgement, and Data Loss Scenarios
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goal and Context
 
-Bài thuộc chương **Tính đúng đắn** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Khi ứng dụng gửi lệnh index, update, delete hoặc bulk tới Elasticsearch, câu hỏi quan trọng không chỉ là request có trả về thành công hay không. Ta cần biết operation đã được ghi ở đâu, những shard copy nào đã xử lý nó, thời điểm nào dữ liệu được xác nhận bền vững, khi nào có thể tìm thấy bằng search và điều gì xảy ra nếu node hoặc ổ đĩa gặp sự cố.
+This lesson belongs to the **Correctness** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. When an application sends an index, update, delete, or bulk request to Elasticsearch, the key question is not merely whether the request returned success. We need to know where the operation was written, which shard copies processed it, when the data was confirmed durable, when it becomes searchable, and what happens if a node or disk fails.
 
-Elasticsearch dùng **translog** (transaction log) để bảo vệ các thao tác mới sau Lucene commit gần nhất. Mỗi shard copy duy trì translog riêng. Primary shard điều phối write và replication; các replica trong tập **in-sync copies** phải xử lý operation trước khi primary xác nhận thành công. Cấu hình translog durability quyết định Elasticsearch chờ fsync sau mỗi request hay đồng bộ theo chu kỳ nền.
+Elasticsearch uses a **translog** (transaction log) to protect recent operations after the latest Lucene commit. Each shard copy maintains its own translog. The primary shard coordinates writes and replication; replicas in the **in-sync copies** set must process the operation before the primary acknowledges success. The translog durability configuration determines whether Elasticsearch waits for fsync after every request or syncs periodically in the background.
 
-Bài học tập trung vào mối quan hệ giữa translog durability, write acknowledgement, replication và các failure window có thể gây mất dữ liệu.
+This lesson focuses on the relationship between translog durability, write acknowledgement, replication, and failure windows that can cause data loss.
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích vai trò của translog trong quá trình ghi và phục hồi shard.
-2. Phân biệt ghi vào translog, fsync, Lucene commit, flush và refresh.
-3. Hiểu hai chế độ **request** và **async** của **index.translog.durability**.
-4. Mô tả write path qua coordinating node, primary và in-sync replicas.
-5. Đọc acknowledgement cùng trường **_shards** trong response.
-6. Phân biệt **wait_for_active_shards** với replication acknowledgement.
-7. Phân tích lỗi node, replica, primary, ổ đĩa, timeout và mất toàn bộ shard copies.
-8. Thiết kế retry idempotent khi client không biết request đã được áp dụng hay chưa.
-9. Dùng sequence number, primary term và optimistic concurrency control.
-10. Thiết lập monitoring, snapshot, recovery và kiểm thử failure scenario.
-11. Tích hợp write acknowledgement vào Java/Spring Boot.
+1. Explain the role of the translog in shard writing and recovery.
+2. Distinguish translog writes, fsync, Lucene commits, flushes, and refreshes.
+3. Understand the two modes—**request** and **async**—of **index.translog.durability**.
+4. Describe the write path through the coordinating node, primary, and in-sync replicas.
+5. Interpret the acknowledgement alongside the **_shards** field in the response.
+6. Distinguish **wait_for_active_shards** from replication acknowledgement.
+7. Analyze node, replica, primary, disk, timeout, and total shard-copy loss failures.
+8. Design idempotent retries when the client does not know whether a request was applied.
+9. Use sequence numbers, primary terms, and optimistic concurrency control.
+10. Set up monitoring, snapshots, recovery, and failure scenario testing.
+11. Integrate write acknowledgements into Java/Spring Boot.
 
-> **Nguyên tắc:** Với dữ liệu quan trọng, giữ **index.translog.durability: request**, triển khai replica trên các failure domain độc lập, kiểm tra kết quả từng item của bulk, thiết kế retry idempotent và duy trì snapshot ngoài cluster. Acknowledgement, khả năng search và backup là ba cam kết khác nhau.
+> **Principle:** For critical data, keep **index.translog.durability: request**, deploy replicas across independent failure domains, check per-item bulk results, design idempotent retries, and maintain off-cluster snapshots. Acknowledgement, searchability, and backups are three separate guarantees.
 
-## 2. Các lớp dữ liệu trong một shard
+## 2. Data Layers Inside a Shard
 
-Để hiểu durability, cần tách ba thành phần thường bị gọi chung là “dữ liệu đã ghi”.
+To understand durability, separate the three components often lumped together as "written data".
 
-- **Indexing buffer:** vùng bộ nhớ Elasticsearch/Lucene dùng để gom thay đổi trước khi tạo segment.
-- **Lucene segments và commit point:** dữ liệu được tổ chức thành segment bất biến; commit point xác định tập segment thuộc trạng thái đã commit của shard.
-- **Translog:** nhật ký operation của shard, giữ các thao tác cần thiết để phục hồi trạng thái sau commit point gần nhất.
+- **Indexing buffer:** the memory area Elasticsearch/Lucene uses to accumulate changes before creating segments.
+- **Lucene segments and commit point:** data is organized into immutable segments; a commit point identifies the set of segments belonging to the committed state of the shard.
+- **Translog:** the shard's operation log, holding the operations needed to recover state after the most recent commit point.
 
-Khi một document được index, Elasticsearch cập nhật trạng thái Lucene nội bộ và ghi operation vào translog. Các thao tác mới có thể chưa nằm trong Lucene commit point cuối cùng, nhưng vẫn có thể được phục hồi bằng cách replay translog.
+When a document is indexed, Elasticsearch updates the internal Lucene state and appends the operation to the translog. Recent operations may not yet be in the latest Lucene commit point, yet they can still be recovered by replaying the translog.
 
 ~~~mermaid
 flowchart TD
@@ -49,72 +49,72 @@ flowchart TD
     TRANSLOG --> RECOVERY["Replay after last commit during recovery"]
 ~~~
 
-Một operation có thể đã được xác nhận nhưng chưa được đưa vào Lucene commit point. Điều đó không đồng nghĩa operation bị mất: với translog durability phù hợp, Elasticsearch có thể replay nó khi shard phục hồi.
+An operation can be acknowledged before it is included in a Lucene commit point. That does not mean the operation is lost: with proper translog durability, Elasticsearch can replay it when the shard recovers.
 
-## 3. Translog hoạt động như write-ahead log
+## 3. Translog Operates as a Write-Ahead Log
 
-Translog là nhật ký theo từng shard copy. Nó ghi nhận các operation index/delete/update cần thiết để đưa shard về trạng thái nhất quán sau khi khởi động lại.
+The translog is a per-shard-copy log. It records the index/delete/update operations required to bring a shard back to a consistent state after a restart.
 
-Quy trình khái quát:
+General workflow:
 
-1. Request được định tuyến tới primary shard của replication group.
-2. Primary kiểm tra và thực hiện operation.
-3. Operation được ghi vào translog của shard copy.
-4. Operation được chuyển tới các replica thuộc in-sync copies.
-5. Các shard copy xử lý operation và đồng bộ translog theo durability setting.
-6. Khi điều kiện replication/durability của request được đáp ứng, primary trả acknowledgement.
-7. Sau này, flush tạo Lucene commit point mới và bắt đầu translog generation mới.
-8. Khi phục hồi, Elasticsearch nạp Lucene commit point gần nhất rồi replay những operation còn cần thiết trong translog.
+1. The request is routed to the primary shard of the replication group.
+2. The primary validates and executes the operation.
+3. The operation is written to the shard copy's translog.
+4. The operation is forwarded to replicas in the in-sync copies set.
+5. Shard copies process the operation and sync the translog according to the durability setting.
+6. Once the request's replication/durability conditions are satisfied, the primary returns an acknowledgement.
+7. Later, a flush creates a new Lucene commit point and starts a new translog generation.
+8. During recovery, Elasticsearch loads the latest Lucene commit point and replays the necessary operations from the translog.
 
-Translog giúp Elasticsearch không phải thực hiện Lucene commit sau mỗi document. Lucene commit tương đối tốn kém; translog cho phép ghi nhận operation thường xuyên hơn và replay chúng khi cần.
+The translog avoids performing a Lucene commit after every single document. Lucene commits are relatively expensive; the translog lets operations be recorded more cheaply and replayed when needed.
 
-### 3.1. Mỗi shard copy có translog riêng
+### 3.1. Each Shard Copy Has Its Own Translog
 
-Primary và mỗi replica duy trì trạng thái dữ liệu cục bộ, gồm translog của shard copy đó. Replication truyền operation để các bản sao áp dụng cùng thay đổi.
+The primary and each replica maintain local data state, including that shard copy's translog. Replication transmits operations so copies apply the same changes.
 
-Replica không đơn giản nhận một bản sao file translog từ primary trong mỗi request. Nó xử lý operation trên shard copy của mình và duy trì translog tương ứng.
+Replicas do not simply receive a file copy of the primary's translog on every request. Each replica processes the operation on its own shard copy and maintains its corresponding translog.
 
-### 3.2. Translog không phải backup
+### 3.2. Translog Is Not a Backup
 
-Translog phục vụ durability và recovery của shard. Nó không thay thế snapshot, không phải bản lưu trữ độc lập ngoài cluster và không phải cơ chế khôi phục khi toàn bộ shard copies cùng bị mất.
+The translog serves shard durability and recovery. It does not replace snapshots, is not an independent off-cluster archive, and cannot recover data if all shard copies are lost simultaneously.
 
-Nếu mọi bản sao của shard cùng mất hoặc storage bị hỏng không thể phục hồi, cần snapshot hoặc nguồn dữ liệu có thể replay để khôi phục.
+If all copies of a shard are lost or storage is damaged beyond recovery, a snapshot or a replayable source of truth is required to restore data.
 
-## 4. Fsync và ý nghĩa của durability
+## 4. Fsync and What Durability Means
 
-Ghi byte vào buffer hoặc gọi write() chưa đồng nghĩa dữ liệu đã được bảo đảm trên thiết bị lưu trữ. Hệ điều hành có thể giữ dữ liệu trong page cache. **fsync** yêu cầu hệ điều hành đồng bộ dữ liệu cùng metadata cần thiết xuống storage theo semantics của filesystem.
+Writing bytes to a buffer or calling `write()` does not guarantee the data has reached the storage device. The operating system may keep data in the page cache. **fsync** instructs the OS to flush data and necessary metadata to storage according to filesystem semantics.
 
-Elasticsearch chỉ coi translog đã được đồng bộ bền vững sau khi translog được fsync và commit theo cơ chế của nó. Nếu JVM, OS hoặc phần cứng dừng trước lần sync, dữ liệu chỉ còn trong vùng chưa được bảo đảm có thể bị mất.
+Elasticsearch considers the translog durably synced only after it is fsynced and committed by its mechanism. If the JVM, OS, or hardware halts before a sync, data residing only in unsynced buffers can be lost.
 
-Cần phân biệt:
+Distinguish these terms:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Write vào buffer | Dữ liệu đã được chuyển tới buffer của tiến trình hoặc filesystem |
-| Append translog | Operation đã được ghi vào transaction log của shard |
-| Fsync translog | Yêu cầu đồng bộ translog xuống storage |
-| Translog commit | Hoàn tất commit của translog generation theo cơ chế Elasticsearch |
-| Lucene commit | Tạo commit point cho các segment Lucene |
-| Refresh | Mở segment để search có thể nhìn thấy thay đổi |
+| Write to buffer | Data has been passed to a process or filesystem buffer |
+| Append translog | Operation has been written to the shard's transaction log |
+| Fsync translog | Request to sync the translog down to storage |
+| Translog commit | Completes committing the translog generation per Elasticsearch's mechanism |
+| Lucene commit | Creates a commit point for Lucene segments |
+| Refresh | Opens segments so search can see changes |
 
-Fsync phụ thuộc storage stack thực hiện đúng cam kết. Một thiết bị hoặc controller báo hoàn tất khi dữ liệu vẫn nằm trong volatile cache có thể làm suy yếu durability. Thiết kế production cần storage được hỗ trợ, filesystem phù hợp và cache protection theo yêu cầu nền tảng.
+Fsync relies on the storage stack honoring its guarantees. A device or controller that reports completion while data still sits in volatile cache can undermine durability. Production designs require supported storage, an appropriate filesystem, and cache protection per platform requirements.
 
-## 5. Hai chế độ index.translog.durability
+## 5. Two Modes of `index.translog.durability`
 
-Setting **index.translog.durability** có hai giá trị chính:
+The **index.translog.durability** setting has two primary values:
 
-| Chế độ | Cách đồng bộ | Hành vi khi có sự cố |
+| Mode | Sync behavior | Behavior on failure |
 |---|---|---|
-| **request** | Fsync và commit translog sau mỗi index, delete, update hoặc bulk request | Operation đã được acknowledge được bảo vệ khỏi các crash thông thường theo cam kết fsync của storage |
-| **async** | Fsync và commit translog nền theo **index.translog.sync_interval** | Operation được acknowledge sau lần sync gần nhất có thể mất nếu crash xảy ra trước lần sync kế tiếp |
+| **request** | Fsyncs and commits translog after every index, delete, update, or bulk request | Acknowledged operations are protected against typical crashes per storage fsync guarantees |
+| **async** | Fsyncs and commits translog in the background at **index.translog.sync_interval** | Operations acknowledged after the last sync can be lost if a crash occurs before the next sync |
 
-**request** là mặc định. Với **async**, **index.translog.sync_interval** mặc định là 5 giây; giá trị nhỏ hơn 100 ms không được chấp nhận theo tài liệu setting hiện hành.
+**request** is the default. With **async**, **index.translog.sync_interval** defaults to 5 seconds; values below 100 ms are not accepted per current setting documentation.
 
-### 5.1. Chế độ request
+### 5.1. `request` Mode
 
-Với **request**, Elasticsearch chỉ trả thành công cho index/delete/update/bulk request sau khi translog đã được fsync và commit trên primary cùng các replica liên quan theo cơ chế replication.
+With **request**, Elasticsearch returns success for index/delete/update/bulk requests only after the translog is fsynced and committed on the primary and relevant replicas per the replication mechanism.
 
-Ví dụ cấu hình tường minh:
+Explicit configuration example:
 
 ~~~http
 PUT /orders/_settings
@@ -123,11 +123,11 @@ PUT /orders/_settings
 }
 ~~~
 
-Đây là lựa chọn phù hợp cho dữ liệu đơn hàng, thanh toán, trạng thái workflow hoặc dữ liệu mà mất một operation đã xác nhận là không chấp nhận được.
+This is the appropriate choice for orders, payments, workflow state, or any data where losing an acknowledged operation is unacceptable.
 
-### 5.2. Chế độ async
+### 5.2. `async` Mode
 
-Với **async**, Elasticsearch xác nhận request mà không chờ fsync translog cho từng request. Translog được đồng bộ theo chu kỳ nền.
+With **async**, Elasticsearch acknowledges requests without waiting for a translog fsync per request. The translog is synced on a background schedule.
 
 ~~~http
 PUT /telemetry/_settings
@@ -137,28 +137,28 @@ PUT /telemetry/_settings
 }
 ~~~
 
-Nếu node hoặc shard gặp crash trước lần sync tiếp theo, các operation được acknowledge sau lần sync gần nhất có thể bị mất khi shard phục hồi.
+If a node or shard crashes before the next sync, operations acknowledged since the previous sync can be lost when the shard recovers.
 
-**async** có thể giảm chi phí fsync trên workload ghi lớn, nhưng đổi lại là một cửa sổ mất dữ liệu. Chỉ sử dụng khi nghiệp vụ chấp nhận rõ ràng RPO đó, có nguồn dữ liệu replay hoặc có cơ chế khôi phục khác.
+**async** can reduce fsync overhead on heavy write workloads, in exchange for a data-loss window. Use it only when the business explicitly accepts that RPO, has a replayable data source, or has another recovery mechanism.
 
-### 5.3. Không suy ra chính xác RPO chỉ từ sync_interval
+### 5.3. Do Not Infer Exact RPO Solely from `sync_interval`
 
-Với **sync_interval: 5s**, có thể hình dung cửa sổ rủi ro xấp xỉ khoảng thời gian kể từ lần sync gần nhất. Tuy nhiên, không nên coi 5 giây là cam kết chính xác rằng mọi failure chỉ mất tối đa đúng 5 giây dữ liệu. Thời điểm sync thực tế, in-flight requests, tình trạng node và storage đều có ảnh hưởng.
+With **sync_interval: 5s**, you can roughly picture the risk window as approximately the time since the last sync. However, do not treat 5 seconds as a strict guarantee that any failure loses at most 5 seconds of data. Actual sync timing, in-flight requests, node state, and storage all play a role.
 
-Nếu yêu cầu RPO nghiêm ngặt, dùng **request** và kiểm chứng trên kiến trúc storage/replication thật.
+If strict RPO is required, use **request** and validate against real storage and replication architecture.
 
-## 6. Write acknowledgement và replication model
+## 6. Write Acknowledgement and the Replication Model
 
-Mỗi index operation được định tuyến tới replication group của shard, thông thường dựa trên document ID. Coordinating node chuyển request tới primary shard.
+Each index operation is routed to the shard's replication group, typically based on the document ID. The coordinating node forwards the request to the primary shard.
 
-Primary thực hiện các bước:
+The primary performs these steps:
 
-1. Validate operation và document.
-2. Áp dụng operation lên primary.
-3. Forward operation tới các replica thuộc tập in-sync copies.
-4. Chờ các bản sao trong tập này xử lý và phản hồi.
-5. Nếu một replica gặp lỗi, primary yêu cầu master loại shard copy đó khỏi in-sync set; chỉ sau khi thay đổi này được xác nhận, primary mới có thể acknowledge operation mà không vi phạm invariant.
-6. Khi điều kiện đã đáp ứng, primary trả kết quả về client.
+1. Validate the operation and document.
+2. Apply the operation on the primary.
+3. Forward the operation to replicas in the in-sync copies set.
+4. Wait for copies in that set to process and respond.
+5. If a replica fails, the primary asks the master to remove that shard copy from the in-sync set; only after this change is confirmed can the primary acknowledge the operation without violating invariants.
+6. Once conditions are met, the primary returns the result to the client.
 
 ~~~mermaid
 sequenceDiagram
@@ -176,7 +176,7 @@ sequenceDiagram
     P-->>C: Acknowledge
 ~~~
 
-Khi một replica không phản hồi, luồng xử lý có thêm bước cập nhật in-sync set:
+When a replica fails to respond, the flow adds a step to update the in-sync set:
 
 ~~~mermaid
 sequenceDiagram
@@ -192,21 +192,21 @@ sequenceDiagram
     M->>M: Schedule replacement shard copy
 ~~~
 
-Điểm quan trọng: acknowledgement dựa trên invariant của in-sync copies, không có nghĩa mọi replica đã cấu hình từ trước luôn phải online trong suốt vòng đời request. Một replica bị lỗi có thể bị loại khỏi in-sync set trước khi operation được xác nhận; khi đó redundancy giảm cho tới khi replica mới được dựng lại.
+Key takeaway: acknowledgement is based on the in-sync copies invariant; it does not mean every previously configured replica stayed online throughout the request lifecycle. A failed replica can be removed from the in-sync set before the operation is acknowledged, reducing redundancy until a replacement replica is built.
 
-Tài liệu Elastic mô tả write acknowledgement sau khi các in-sync copies đã xử lý operation: <https://www.elastic.co/docs/deploy-manage/distributed-architecture/reading-and-writing-documents>.
+Elastic's documentation describes write acknowledgement after in-sync copies have processed an operation: <https://www.elastic.co/docs/deploy-manage/distributed-architecture/reading-and-writing-documents>.
 
-## 7. Acknowledgement không đồng nghĩa search visibility
+## 7. Acknowledgement Does Not Mean Search Visibility
 
-Một write request có thể được acknowledge trước khi document xuất hiện trong kết quả search. Đây là hành vi bình thường vì Elasticsearch là near-real-time search engine.
+A write request can be acknowledged before the document appears in search results. This is normal behavior because Elasticsearch is a near-real-time search engine.
 
-Sau write:
+After a write:
 
-- GET theo ID thường có thể đọc trạng thái mới qua real-time GET.
-- Search chỉ thấy document sau refresh.
-- Acknowledgement xác nhận write path và durability theo cấu hình, không phải tín hiệu refresh.
+- GET by ID can typically read the new state via real-time GET.
+- Search sees the document only after a refresh.
+- Acknowledgement confirms the write path and configured durability, not a refresh signal.
 
-Ví dụ:
+Example:
 
 ~~~http
 PUT /orders/_doc/ORD-7001
@@ -216,7 +216,7 @@ PUT /orders/_doc/ORD-7001
 }
 ~~~
 
-Request có thể trả thành công nhưng search ngay sau đó chưa tìm thấy document. Nếu use case cần search thấy dữ liệu trước khi response trả về:
+The request can return success while an immediate search does not yet find the document. If a use case needs search to see the data before the response returns:
 
 ~~~http
 PUT /orders/_doc/ORD-7001?refresh=wait_for
@@ -226,35 +226,35 @@ PUT /orders/_doc/ORD-7001?refresh=wait_for
 }
 ~~~
 
-**refresh=wait_for** chờ refresh tự nhiên làm thay đổi visible cho search. **refresh=true** buộc refresh ngay và có thể tạo nhiều segment nhỏ, tăng chi phí indexing, search và merge. Không dùng refresh=true cho mọi write chỉ để tạo cảm giác dữ liệu được lưu an toàn hơn.
+**refresh=wait_for** waits for a natural refresh to make changes visible to search. **refresh=true** forces an immediate refresh and can create many small segments, increasing indexing, search, and merge costs. Do not use `refresh=true` on every write just to feel that data is saved more safely.
 
-## 8. Refresh, flush và translog sync khác nhau
+## 8. Refresh, Flush, and Translog Sync Are Different
 
-Ba thao tác này giải quyết ba vấn đề khác nhau:
+These three operations solve different problems:
 
-| Cơ chế | Mục đích | Có làm dữ liệu searchable? | Có tạo Lucene commit point? | Có đồng bộ translog? |
+| Mechanism | Purpose | Makes data searchable? | Creates Lucene commit point? | Syncs translog? |
 |---|---|---:|---:|---:|
-| Refresh | Mở segment mới cho search | Có | Không | Không phải mục đích |
-| Flush | Lucene commit và tạo translog generation mới | Segment đã flush có thể search sau refresh | Có | Flush hoàn tất trạng thái translog/Lucene |
-| Translog fsync | Bảo đảm operation log được đồng bộ xuống storage | Không | Không | Có |
+| Refresh | Opens new segments for search | Yes | No | Not its purpose |
+| Flush | Lucene commit and starts a new translog generation | Flushed segments are searchable after refresh | Yes | Flush finalizes translog/Lucene state |
+| Translog fsync | Ensures the operation log is synced to storage | No | No | Yes |
 
-Refresh không phải backup và không thay thế fsync. Flush không cần gọi thủ công sau từng request để bảo đảm write acknowledgement; Elasticsearch tự flush theo heuristic nhằm giới hạn translog và chi phí recovery. Manual flush thường không cần thiết trong vận hành bình thường.
+Refresh is not a backup and does not replace fsync. Flush does not need to be called manually after every request to ensure write acknowledgement; Elasticsearch flushes automatically using heuristics to bound translog size and recovery time. Manual flushes are rarely needed in normal operation.
 
-Ví dụ API flush:
+Example Flush API call:
 
 ~~~http
 POST /orders/_flush
 ~~~
 
-Chỉ dùng API này khi có lý do vận hành cụ thể và hiểu tác động. Không gọi flush sau mỗi document hoặc mỗi bulk.
+Use this API only with a specific operational reason and a clear understanding of its impact. Do not call flush after every document or every bulk request.
 
-Tài liệu:
+References:
 - <https://www.elastic.co/docs/reference/elasticsearch/rest-apis/refresh-parameter>
 - <https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-flush>
 
-## 9. Đọc write response và kiểm tra acknowledgement
+## 9. Reading the Write Response and Checking Acknowledgement
 
-Một response index thành công thường có các trường:
+A successful index response typically contains these fields:
 
 ~~~json
 {
@@ -272,20 +272,20 @@ Một response index thành công thường có các trường:
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **result**: operation tạo mới, cập nhật hoặc không thay đổi theo loại API.
-- **_shards.total**: số shard copies được tính trong kết quả replication.
-- **_shards.successful**: số shard copies xử lý thành công.
-- **_shards.failed**: số shard copies báo lỗi.
-- **_seq_no**: sequence number do primary cấp cho operation.
-- **_primary_term**: primary term dùng để phân biệt thế hệ primary.
+- **result**: whether the operation created, updated, or resulted in no change depending on API type.
+- **_shards.total**: number of shard copies counted in the replication result.
+- **_shards.successful**: number of shard copies that succeeded.
+- **_shards.failed**: number of shard copies that reported failure.
+- **_seq_no**: sequence number assigned by the primary to the operation.
+- **_primary_term**: primary term distinguishing the primary generation.
 
-Không chỉ kiểm tra HTTP status. Với write response, hãy kiểm tra result, _shards và error details nếu có. Với bulk, còn phải kiểm tra từng item.
+Do not check only the HTTP status. For write responses, inspect `result`, `_shards`, and error details if present. For bulk, inspect every individual item as well.
 
-### 9.1. Bulk có thể thành công một phần
+### 9.1. Bulk Can Partially Succeed
 
-Bulk API có thể trả HTTP 200 trong khi một số item thất bại. Trường **errors** ở cấp response cho biết có item error hay không; mỗi item chứa status và error riêng.
+The Bulk API can return HTTP 200 while some items fail. The top-level **errors** field indicates whether any item errored; each item has its own `status` and `error`.
 
 ~~~http
 POST /orders/_bulk
@@ -295,9 +295,9 @@ POST /orders/_bulk
 {"status":"paid","amount_minor":"not-a-number"}
 ~~~
 
-Nếu mapping của amount_minor yêu cầu số, item thứ hai có thể thất bại trong khi item thứ nhất thành công. Ứng dụng phải đọc errors và từng item response, sau đó retry hoặc đưa item lỗi vào dead-letter flow theo nguyên nhân.
+If the mapping for `amount_minor` requires a number, the second item can fail while the first succeeds. The application must read `errors` and each item response, then retry or send failed items to a dead-letter flow depending on the cause.
 
-Ví dụ response rút gọn:
+Abbreviated example response:
 
 ~~~json
 {
@@ -324,19 +324,19 @@ Ví dụ response rút gọn:
 }
 ~~~
 
-Trong ứng dụng, chỉ retry item có lỗi tạm thời. Item lỗi mapping cần được sửa dữ liệu hoặc mapping; gửi lại nguyên payload sẽ tiếp tục thất bại.
+In the application, retry only items with transient errors. Items with mapping errors require fixing the data or mapping; resending the same payload will continue to fail.
 
-### 9.2. Write success nhưng shard failed
+### 9.2. Write Success with Shard Failure
 
-Trong replication failure, response có thể chứa thông tin shard failure dù operation đã được primary xử lý và lỗi replica được xử lý bằng cập nhật in-sync set. Hãy quan sát _shards, cluster health và allocation để biết redundancy hiện tại.
+During a replication failure, a response can contain shard failure details even though the primary processed the operation and handled the replica error by updating the in-sync set. Observe `_shards`, cluster health, and allocation to see current redundancy.
 
-Không suy luận rằng result=created có nghĩa mọi replica được cấu hình đều đã nhận operation.
+Do not infer that `result=created` means every configured replica received the operation.
 
-## 10. wait_for_active_shards không phải acknowledgement policy
+## 10. `wait_for_active_shards` Is Not an Acknowledgement Policy
 
-Tham số **wait_for_active_shards** xác định số shard copies cần active trước khi write bắt đầu. Mặc định là **1**, tức primary shard.
+The **wait_for_active_shards** parameter specifies how many shard copies must be active before a write starts. The default is **1**, i.e., the primary shard.
 
-Ví dụ yêu cầu primary và một replica phải active trước khi bắt đầu:
+Example requiring the primary and one replica to be active before starting:
 
 ~~~http
 PUT /orders/_doc/ORD-7004?wait_for_active_shards=2
@@ -346,64 +346,64 @@ PUT /orders/_doc/ORD-7004?wait_for_active_shards=2
 }
 ~~~
 
-Có thể dùng **wait_for_active_shards=all** để yêu cầu tất cả shard copies đã cấu hình phải active trước khi request bắt đầu.
+You can use **wait_for_active_shards=all** to require all configured shard copies to be active before the request begins.
 
-Tuy nhiên, đây là precondition tại thời điểm bắt đầu. Trong lúc operation chạy, replica vẫn có thể lỗi; Elasticsearch có thể loại replica đó khỏi in-sync set sau khi master xác nhận và tiếp tục xử lý write. Do đó, wait_for_active_shards=all không phải distributed transaction và không bảo đảm tất cả replica sẽ luôn online trong suốt request.
+However, this is a precondition at start time. While the operation runs, a replica can still fail; Elasticsearch can remove that replica from the in-sync set after master confirmation and continue processing the write. Thus, `wait_for_active_shards=all` is not a distributed transaction and does not guarantee all replicas remain online throughout the request.
 
-| Cơ chế | Câu hỏi nó trả lời |
+| Mechanism | Question it answers |
 |---|---|
-| wait_for_active_shards | Trước khi bắt đầu, có đủ shard copies active không? |
-| In-sync replication acknowledgement | Các bản sao còn thuộc in-sync set đã xử lý operation chưa? |
-| index.translog.durability | Translog được fsync theo từng request hay theo chu kỳ? |
-| refresh | Khi nào search nhìn thấy thay đổi? |
+| `wait_for_active_shards` | Before starting, are enough shard copies active? |
+| In-sync replication acknowledgement | Have the copies remaining in the in-sync set processed the operation? |
+| `index.translog.durability` | Is the translog fsynced per request or periodically? |
+| `refresh` | When does search see the changes? |
 
-Nếu index có một replica, **wait_for_active_shards=2** yêu cầu cả primary và replica active trước write. Nếu một replica không active, request chờ cho tới khi có đủ shard hoặc timeout.
+If an index has one replica, **wait_for_active_shards=2** requires both primary and replica active before writing. If a replica is inactive, the request waits until enough shards are available or times out.
 
-Tài liệu API: <https://www.elastic.co/docs/api/elasticsearch/operation/operation-index>.
+API reference: <https://www.elastic.co/docs/api/elasticsearch/operation/operation-index>.
 
-## 11. Kịch bản mất dữ liệu theo failure window
+## 11. Data Loss Scenarios by Failure Window
 
-Điểm mấu chốt là phân biệt request đã được acknowledge hay chưa, durability đang ở chế độ nào và bao nhiêu shard copies còn tồn tại.
+The crucial distinction is whether the request was acknowledged, which durability mode is active, and how many shard copies remain.
 
-| Tình huống | request durability | async durability | Điều client nên làm |
+| Scenario | `request` durability | `async` durability | What the client should do |
 |---|---|---|---|
-| JVM/OS crash trước fsync | Request chưa được acknowledge; kết quả operation có thể chưa rõ với client | Operation chưa sync có thể mất dù request đã được acknowledge | Xem kết quả là unknown nếu mất response; retry idempotent |
-| Node crash sau acknowledgement | Operation đã fsync theo cam kết trên các shard copies liên quan | Operation sau lần sync gần nhất vẫn có thể mất | Kiểm tra recovery và dữ liệu bằng ID |
-| Primary mất trong lúc replication | Elasticsearch xử lý failover; response có thể timeout hoặc operation được retry nội bộ | Tương tự, nhưng còn thêm cửa sổ async chưa sync | Không đoán kết quả từ timeout; dùng idempotency key |
-| Replica mất | Replica có thể bị loại khỏi in-sync set sau khi master xác nhận; redundancy giảm | Tương tự, cộng thêm rủi ro async | Theo dõi shard allocation và phục hồi replica |
-| Toàn bộ shard copies bị mất | Không có replica để phục hồi; cần snapshot hoặc replay nguồn ngoài | Có thể mất thêm acknowledged writes chưa sync | Khôi phục từ snapshot/nguồn dữ liệu |
-| Storage không thực hiện đúng fsync | Cam kết durability bị suy yếu | Cam kết durability bị suy yếu | Dùng storage stack được hỗ trợ và kiểm thử failure thực tế |
+| JVM/OS crash before fsync | Request not acknowledged; operation outcome may be unknown to client | Unsynced operations can be lost even if request was acknowledged | Treat outcome as unknown if response was lost; retry idempotently |
+| Node crash after acknowledgement | Operation fsynced as guaranteed on involved shard copies | Operations since the last sync can still be lost | Verify recovery and check data by ID |
+| Primary lost during replication | Elasticsearch handles failover; response may time out or operation may be retried internally | Similar, plus the unsynced async window | Do not guess outcome from timeout; use an idempotency key |
+| Replica lost | Replica can be removed from in-sync set after master confirms; redundancy drops | Same, plus async risk | Monitor shard allocation and recover replica |
+| All shard copies lost | No replica to recover from; needs snapshot or external replay | May lose additional unsynced acknowledged writes | Restore from snapshot or source of truth |
+| Storage does not honor fsync | Durability guarantees are weakened | Durability guarantees are weakened | Use a supported storage stack and test real failures |
 
-### 11.1. Crash trước khi response tới client
+### 11.1. Crash Before the Response Reaches the Client
 
-Client timeout không chứng minh Elasticsearch chưa ghi document. Có thể:
+A client timeout does not prove Elasticsearch did not write the document. Possibly:
 
-- Request chưa tới primary.
-- Primary đã áp dụng operation nhưng chưa replicate xong.
-- Operation đã được acknowledge nội bộ nhưng response bị mất trên network.
-- Client nhận timeout trong khi server vẫn đang xử lý.
+- The request never reached the primary.
+- The primary applied the operation but did not finish replicating.
+- The operation was acknowledged internally, but the response was lost on the network.
+- The client timed out while the server was still processing.
 
-Đây là **ambiguous outcome**: ứng dụng không biết chắc operation đã được áp dụng hay chưa. Không retry bằng cách tạo ID ngẫu nhiên mới nếu điều đó có thể tạo duplicate business event.
+This is an **ambiguous outcome**: the application does not know for sure whether the operation was applied. Do not retry by generating a new random ID if doing so can create duplicate business events.
 
-### 11.2. Mất primary sau khi operation được acknowledge
+### 11.2. Losing the Primary After Acknowledgement
 
-Với request durability và replica in-sync được triển khai trên node/storage độc lập, operation đã acknowledge có thể được phục hồi từ replica nếu primary mất. Cluster sẽ bầu/promote một shard copy phù hợp và phục hồi replication group.
+With `request` durability and an in-sync replica deployed on an independent node/storage, an acknowledged operation can be recovered from the replica if the primary is lost. The cluster elects/promotes an eligible shard copy and restores the replication group.
 
-Nếu index không có replica hoặc replica duy nhất nằm cùng failure domain với primary, khả năng chịu lỗi vật lý giảm đáng kể.
+If the index has no replicas or the only replica sits in the same failure domain as the primary, tolerance against physical failures drops sharply.
 
-### 11.3. Mất replica
+### 11.3. Losing a Replica
 
-Primary vẫn có thể tiếp tục write sau khi shard copy lỗi được loại khỏi in-sync set theo quy trình của cluster. Tuy nhiên, trong thời gian chưa tạo lại replica, shard chỉ còn ít bản sao hơn và dễ tổn thương hơn nếu xảy ra thêm sự cố.
+The primary can continue serving writes after a failed shard copy is removed from the in-sync set per cluster procedure. However, until a replacement replica is built, the shard has fewer copies and is more vulnerable if another failure occurs.
 
-### 11.4. Mất toàn bộ bản sao
+### 11.4. Losing All Copies
 
-Translog request không bảo vệ trước việc tất cả bản sao và storage cùng mất. Ví dụ xóa nhầm index, hỏng cả vùng lưu trữ, lỗi thao tác vận hành hoặc thảm họa vùng có thể vượt quá phạm vi bảo vệ của replication.
+`request` durability on the translog does not protect against losing all copies and storage simultaneously. For example, accidental index deletion, storage-wide corruption, operator error, or a regional disaster can exceed what replication protects against.
 
-Cần snapshot định kỳ ở repository ngoài cluster và kiểm thử restore. Với dữ liệu quan trọng, giữ nguồn event/database gốc để có thể replay khi phù hợp.
+Maintain scheduled snapshots in an off-cluster repository and test restores. For critical data, keep the original event/database source so you can replay when appropriate.
 
-## 12. Recovery sau crash
+## 12. Recovery After a Crash
 
-Khi shard khởi động lại, Elasticsearch sử dụng Lucene commit point gần nhất làm nền, sau đó replay các operation cần thiết từ translog.
+When a shard restarts, Elasticsearch uses the latest Lucene commit point as a baseline, then replays the needed operations from the translog.
 
 ~~~mermaid
 flowchart TD
@@ -417,27 +417,27 @@ flowchart TD
     FAIL --> SNAPSHOT["Restore snapshot if no usable copy"]
 ~~~
 
-Nếu translog bị hỏng hoặc checksum không hợp lệ, Elasticsearch có thể từ chối allocate shard copy đó và phục hồi từ replica khác nếu có. Không tự xóa file translog, chỉnh file shard trên disk hoặc copy thủ công translog giữa các node để chữa lỗi.
+If the translog is corrupted or fails checksum validation, Elasticsearch may refuse to allocate that shard copy and recover from another replica if available. Do not manually delete translog files, edit shard files on disk, or copy translog files between nodes to fix errors.
 
-### 12.1. Replica recovery
+### 12.1. Replica Recovery
 
-Khi một replica quay lại sau thời gian offline, Elasticsearch có thể đồng bộ operation history nếu retention/soft deletes và trạng thái shard cho phép; nếu không, có thể phải thực hiện file-based recovery. Việc giữ đủ lịch sử operation giúp recovery hiệu quả hơn, nhưng không thay thế replica đang hoạt động.
+When a replica returns after being offline, Elasticsearch can sync operation history if retention/soft deletes and shard state permit; otherwise, it may need to perform file-based recovery. Retaining sufficient operation history makes recovery more efficient, though it does not replace an active replica.
 
-### 12.2. Snapshot recovery
+### 12.2. Snapshot Recovery
 
-Snapshot là bản backup ở repository ngoài cluster. Snapshot có thể phục hồi index sau khi xóa nhầm hoặc mất hạ tầng; nó cũng có thể bảo vệ cluster state và feature state theo phạm vi snapshot.
+A snapshot is a backup stored in an off-cluster repository. Snapshots can restore indices after accidental deletion or infrastructure loss; they can also back up cluster state and feature state depending on snapshot scope.
 
-Snapshot có RPO theo lịch chạy. Nếu snapshot cuối cách thời điểm sự cố một giờ, các thay đổi sau snapshot có thể cần replay từ nguồn khác. Không coi snapshot là thay thế request durability.
+Snapshots have an RPO determined by their schedule. If the latest snapshot is an hour before an incident, changes after that snapshot may need to be replayed from another source. Do not treat snapshots as a replacement for `request` durability.
 
-Tài liệu: <https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore>.
+Documentation: <https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore>.
 
-## 13. Retry an toàn và idempotency
+## 13. Safe Retries and Idempotency
 
-Khi client mất kết nối sau khi gửi write, kết quả có thể unknown. Retry là cần thiết cho lỗi tạm thời, nhưng retry không an toàn có thể tạo duplicate hoặc ghi đè dữ liệu mới hơn.
+When a client loses its connection after sending a write, the outcome can be unknown. Retrying is necessary for transient errors, yet unsafe retries can create duplicates or overwrite newer data.
 
-### 13.1. Dùng ID ổn định cho event
+### 13.1. Use Stable IDs for Events
 
-Nếu một business event có ID duy nhất, dùng ID đó làm document ID:
+If a business event has a unique ID, use that ID as the document ID:
 
 ~~~http
 PUT /payments/_doc/payment-event-2026-000123
@@ -449,11 +449,11 @@ PUT /payments/_doc/payment-event-2026-000123
 }
 ~~~
 
-Retry cùng request sẽ nhắm tới cùng document ID thay vì tạo document mới với ID ngẫu nhiên. Tuy nhiên, Index API ghi lại toàn bộ document; retry một payload cũ có thể ghi đè thay đổi mới hơn nếu có writer khác. Chọn semantics phù hợp với nghiệp vụ.
+Retrying the same request targets the same document ID instead of creating a new document with a random ID. However, the Index API overwrites the entire document; retrying an old payload can overwrite newer changes if another writer exists. Choose semantics that fit the business logic.
 
-### 13.2. Dùng create để chống ghi đè
+### 13.2. Use `create` to Prevent Overwrites
 
-Nếu chỉ muốn tạo event một lần, dùng Create API:
+If an event should only be created once, use the Create API:
 
 ~~~http
 PUT /payments/_create/payment-event-2026-000123
@@ -464,28 +464,28 @@ PUT /payments/_create/payment-event-2026-000123
 }
 ~~~
 
-Lần đầu tạo mới sẽ thành công. Retry khi document đã tồn tại trả HTTP 409. Ứng dụng có thể GET theo ID và so sánh event identity/payload để xác nhận đó là lần gửi lặp của cùng event.
+The first creation succeeds. Retrying when the document already exists returns HTTP 409. The application can GET by ID and compare the event identity/payload to confirm it was a duplicate delivery of the same event.
 
-Không coi mọi 409 là success: conflict có thể do một event khác đã dùng ID đó.
+Do not treat every 409 as success: a conflict could be caused by a different event using that ID.
 
-### 13.3. Retry theo loại lỗi
+### 13.3. Retrying by Error Type
 
-| Lỗi | Hành động gợi ý |
+| Error | Recommended action |
 |---|---|
-| 429 / quá tải tạm thời | Retry có exponential backoff và jitter |
-| 502/503/504 hoặc network timeout | Kết quả có thể unknown; kiểm tra bằng ID rồi retry idempotent |
-| Mapping/parsing 400 | Không retry cùng payload; sửa dữ liệu hoặc schema |
-| 409 create conflict | GET theo ID và xác minh event identity |
-| Version conflict 409 | Đọc lại trạng thái và áp dụng business merge/retry |
-| Authentication/authorization | Sửa credential/quyền; không retry liên tục |
+| 429 / transient overload | Retry with exponential backoff and jitter |
+| 502/503/504 or network timeout | Outcome may be unknown; verify by ID then retry idempotently |
+| 400 mapping/parsing | Do not retry the same payload; fix data or schema |
+| 409 create conflict | GET by ID and verify event identity |
+| 409 version conflict | Re-read state and apply business merge/retry |
+| Authentication/authorization | Fix credentials/permissions; do not retry continuously |
 
-Giới hạn số lần retry và tổng deadline. Ghi lại event ID, request ID và loại lỗi để có thể đối soát.
+Cap retry attempts and total deadline. Log event ID, request ID, and error type for reconciliation.
 
-## 14. Sequence number và primary term
+## 14. Sequence Number and Primary Term
 
-Elasticsearch cấp **_seq_no** cho từng operation và **_primary_term** cho thế hệ primary. Hai giá trị này hỗ trợ optimistic concurrency control, giúp tránh ghi đè thay đổi mới hơn bằng một request dựa trên trạng thái cũ.
+Elasticsearch assigns **_seq_no** to each operation and **_primary_term** to the primary generation. These two values support optimistic concurrency control, helping prevent overwriting newer changes with a request based on stale state.
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -496,7 +496,7 @@ Ví dụ response:
 }
 ~~~
 
-Ứng dụng đọc document, giữ seq_no/primary_term rồi gửi update có điều kiện:
+The application reads the document, keeps `seq_no`/`primary_term`, and sends a conditional update:
 
 ~~~http
 PUT /payments/_doc/PAY-9001?if_seq_no=362&if_primary_term=2
@@ -507,32 +507,32 @@ PUT /payments/_doc/PAY-9001?if_seq_no=362&if_primary_term=2
 }
 ~~~
 
-Nếu document đã được thay đổi sau lần đọc, Elasticsearch trả version conflict thay vì âm thầm ghi đè.
+If the document was modified after the read, Elasticsearch returns a version conflict instead of silently overwriting.
 
-Phân biệt hai mục đích:
+Distinguish the two purposes:
 
-- **Idempotency key/document ID:** chống tạo cùng business event nhiều lần.
-- **if_seq_no + if_primary_term:** chống lost update khi nhiều writer sửa cùng document.
+- **Idempotency key / document ID:** prevents applying the same business event multiple times.
+- **`if_seq_no` + `if_primary_term`:** prevents lost updates when multiple writers modify the same document.
 
-Chúng bổ trợ nhau nhưng không thay thế nhau.
+They complement each other rather than replacing one another.
 
-Tài liệu: <https://www.elastic.co/docs/reference/elasticsearch/rest-apis/optimistic-concurrency-control>.
+Documentation: <https://www.elastic.co/docs/reference/elasticsearch/rest-apis/optimistic-concurrency-control>.
 
-## 15. Cấu hình và kiểm tra translog durability
+## 15. Configuring and Checking Translog Durability
 
-Đọc setting hiện tại cùng default:
+Read current settings along with defaults:
 
 ~~~http
 GET /orders/_settings?include_defaults=true
 ~~~
 
-Tìm các thuộc tính:
+Look for these properties:
 
 - **index.translog.durability**
 - **index.translog.sync_interval**
 - **index.translog.flush_threshold_size**
 
-Đặt durability về request:
+Set durability to `request`:
 
 ~~~http
 PUT /orders/_settings
@@ -541,7 +541,7 @@ PUT /orders/_settings
 }
 ~~~
 
-Nếu có lý do nghiệp vụ để dùng async, cấu hình rõ và ghi nhận RPO:
+If there is a business justification for using `async`, configure it explicitly and document the RPO:
 
 ~~~http
 PUT /telemetry/_settings
@@ -551,71 +551,71 @@ PUT /telemetry/_settings
 }
 ~~~
 
-Các setting này được cập nhật động theo index trong Elasticsearch. Thay đổi durability không phải thao tác sửa dữ liệu cũ; nó thay đổi cách các write request tiếp theo được đồng bộ.
+These settings are dynamically updatable per index in Elasticsearch. Changing durability does not rewrite old data; it changes how subsequent write requests are synced.
 
-Không thay request bằng async chỉ để tăng throughput khi chưa đo tác động tới RPO, chưa có nguồn replay và chưa được chủ sở hữu dữ liệu chấp nhận.
+Do not switch `request` to `async` solely for throughput without measuring the RPO impact, confirming a replay source, and getting sign-off from the data owner.
 
-## 16. Thiết kế replica và failure domains
+## 16. Designing Replicas and Failure Domains
 
-Durability phụ thuộc cả translog lẫn vị trí các bản sao.
+Durability depends on both the translog and copy placement.
 
-- Đặt primary và replica trên node khác nhau.
-- Với cluster nhiều rack/zone, dùng allocation awareness để phân bố shard copies qua failure domains.
-- Đảm bảo node có đủ disk, CPU, heap và network để recovery.
-- Theo dõi trạng thái yellow/red và unassigned replicas.
-- Không coi tăng number_of_replicas là đủ nếu các replica vẫn nằm cùng một vùng rủi ro.
-- Kiểm thử node loss và replica recovery trước khi tuyên bố RPO/RTO.
+- Place primary and replicas on different nodes.
+- For multi-rack/multi-zone clusters, use allocation awareness to spread shard copies across failure domains.
+- Ensure nodes have enough disk, CPU, heap, and network capacity for recovery.
+- Monitor yellow/red status and unassigned replicas.
+- Do not assume increasing `number_of_replicas` is enough if replicas still live in the same risk domain.
+- Test node loss and replica recovery before claiming an RPO/RTO.
 
-Một replica đang active có thể bảo vệ khi node primary mất. Nhưng nếu toàn bộ node cùng zone, rack hoặc storage backend gặp sự cố, các bản sao có thể cùng mất.
+An active replica protects against losing the primary node. But if all nodes in the same zone, rack, or storage backend fail, all copies can be lost together.
 
-### 16.1. Cluster health
+### 16.1. Cluster Health
 
-- **Green:** primary và tất cả replica shard đã được allocate.
-- **Yellow:** primary đã allocate nhưng còn replica chưa allocate.
-- **Red:** ít nhất một primary shard chưa allocate.
+- **Green:** primary and all replica shards are allocated.
+- **Yellow:** primary shards are allocated, but some replicas are unassigned.
+- **Red:** at least one primary shard is unassigned.
 
-Yellow không có nghĩa dữ liệu chắc chắn đã mất, nhưng redundancy đang giảm. Red nghĩa một phần dữ liệu không thể phục vụ đầy đủ vì primary shard unavailable; cần điều tra nguyên nhân và phục hồi.
+Yellow does not mean data was definitely lost, but redundancy is degraded. Red means part of the data cannot be served properly because a primary shard is unavailable; investigate and recover immediately.
 
-## 17. Snapshot, backup và replay nguồn dữ liệu
+## 17. Snapshots, Backups, and Source Replay
 
-Một chiến lược bảo vệ dữ liệu có nhiều lớp:
+A data protection strategy has multiple layers:
 
-| Lớp | Bảo vệ trước | Không thay thế |
+| Layer | Protects against | Does not replace |
 |---|---|---|
-| Translog request | Crash thông thường của node/shard copy theo fsync | Backup ngoài cluster |
-| Replica | Mất một node/shard copy khi replica còn hợp lệ | Mất toàn bộ failure domain |
-| Snapshot repository | Xóa nhầm, hỏng cluster, phục hồi sang cluster khác | Replay các event mới hơn snapshot nếu cần RPO thấp |
-| Source database/event log | Tái tạo dữ liệu từ hệ thống nguồn | Snapshot cấu hình và trạng thái toàn bộ Elastic Stack |
+| Translog `request` | Typical node/shard-copy crashes via fsync | Off-cluster backups |
+| Replicas | Loss of a node/shard copy while valid replicas remain | Loss of an entire failure domain |
+| Snapshot repository | Accidental deletion, cluster failure, restoring to another cluster | Replaying events newer than the snapshot when low RPO is required |
+| Source database/event log | Rebuilding data from the source system | Snapshotting configuration and full Elastic Stack state |
 
-Dùng Snapshot Lifecycle Management (SLM) để lên lịch snapshot, đặt retention và thường xuyên kiểm thử restore. Snapshot nên nằm ở storage độc lập với cluster cần bảo vệ.
+Use Snapshot Lifecycle Management (SLM) to schedule snapshots, set retention, and regularly test restores. Snapshots should reside on storage independent of the cluster being protected.
 
-Đặt mục tiêu:
-- **RPO:** chấp nhận mất tối đa bao nhiêu dữ liệu theo thời gian.
-- **RTO:** cần bao lâu để phục hồi dịch vụ.
-- **Retention:** giữ bao nhiêu phiên bản backup.
-- **Restore test:** ai thực hiện, tần suất và tiêu chí xác nhận.
+Define targets:
+- **RPO:** maximum acceptable data loss over time.
+- **RTO:** how quickly service must be restored.
+- **Retention:** how many backup versions to keep.
+- **Restore test:** who performs it, how often, and verification criteria.
 
-Đừng chỉ kiểm tra snapshot job trả success. Hãy thử restore vào môi trường khác, kiểm tra số document, mapping, alias, template và pipeline.
+Do not just verify that snapshot jobs report success. Restore into another environment and verify document counts, mappings, aliases, templates, and pipelines.
 
-## 18. Monitoring và chẩn đoán
+## 18. Monitoring and Diagnostics
 
-Theo dõi cả durability, replication và trạng thái cluster.
+Monitor durability, replication, and cluster status together.
 
-### 18.1. Index stats
+### 18.1. Index Stats
 
 ~~~http
 GET /orders/_stats/translog,flush,indexing?level=shards
 ~~~
 
-Các nhóm số liệu hữu ích:
+Useful metrics groups:
 
-- Translog operations và translog size.
-- Số lần flush.
-- Tổng thời gian flush.
-- Indexing operations và thời gian indexing.
-- Chênh lệch giữa shard copies khi có sự cố.
+- Translog operations and translog size.
+- Flush count.
+- Total flush time.
+- Indexing operations and indexing time.
+- Divergence between shard copies during incidents.
 
-### 18.2. Cluster và shard allocation
+### 18.2. Cluster and Shard Allocation
 
 ~~~http
 GET /_cluster/health/orders?level=shards
@@ -625,41 +625,41 @@ GET /_cluster/health/orders?level=shards
 GET /_cat/shards/orders?v
 ~~~
 
-Dùng các API này để kiểm tra primary/replica đang ở node nào, shard có unassigned không và cluster đang green/yellow/red.
+Use these APIs to check which nodes hold primary and replica shards, whether any shards are unassigned, and whether the cluster is green/yellow/red.
 
-### 18.3. Alert nên có
+### 18.3. Recommended Alerts
 
-- Replica unassigned kéo dài.
-- Cluster chuyển yellow/red.
-- Write rejection, timeout hoặc bulk item error tăng.
-- Disk watermark hoặc disk gần đầy.
-- Translog size/recovery time tăng bất thường.
-- Node restart hoặc shard recovery lặp lại.
-- Snapshot thất bại hoặc quá hạn.
-- Replica recovery không hoàn tất trong SLA.
+- Prolonged unassigned replicas.
+- Cluster transitioning to yellow/red.
+- Rising write rejections, timeouts, or bulk item errors.
+- Disk watermarks or nearly full disks.
+- Unusual spikes in translog size or recovery time.
+- Repeated node restarts or shard recoveries.
+- Failed or overdue snapshots.
+- Replica recovery failing to finish within SLA.
 
-Không đặt alert chỉ dựa vào HTTP 5xx. Một bulk response HTTP 200 vẫn có thể chứa item errors; phải theo dõi lỗi ở cấp item.
+Do not alert solely on HTTP 5xx. An HTTP 200 bulk response can still contain item errors; monitor errors at the item level.
 
-## 19. Hiệu năng và trade-off
+## 19. Performance and Trade-Offs
 
-**request** durability có thêm chi phí fsync và replication acknowledgement trên write path. **async** gom sync theo chu kỳ, có thể tăng throughput nhưng mở cửa sổ mất dữ liệu.
+`request` durability adds fsync and replication acknowledgement overhead on the write path. `async` batches syncs periodically, which can improve throughput while opening a window of potential data loss.
 
-Một số cách tối ưu ít ảnh hưởng tới durability:
+Ways to optimize with minimal impact on durability:
 
-- Dùng bulk để gom nhiều document trong một request.
-- Đặt batch size phù hợp, tránh bulk quá lớn gây áp lực heap và network.
-- Dùng replica ở failure domain độc lập và đủ tài nguyên.
-- Giữ refresh interval theo nhu cầu search visibility; không ép refresh sau mọi write.
-- Tránh flush thủ công liên tục.
-- Dùng connection pooling và retry có backoff ở client.
-- Đo P50/P95/P99 write latency, throughput, fsync/flush time và replication lag theo workload.
-- Tách index có SLA durability khác nhau nếu business domain thực sự khác nhau.
+- Use Bulk to group multiple documents into one request.
+- Size batches appropriately, avoiding overly large bulk requests that pressure heap and network.
+- Place replicas across independent failure domains with adequate resources.
+- Keep `refresh_interval` aligned with search visibility needs; do not force refreshes after every write.
+- Avoid frequent manual flushes.
+- Use connection pooling and backoff retries in clients.
+- Measure P50/P95/P99 write latency, throughput, fsync/flush times, and replication lag under realistic load.
+- Separate indices with different durability SLAs when business domains genuinely differ.
 
-Không nên chọn async chỉ vì một benchmark nhỏ nhanh hơn. Hãy chạy benchmark với failure test, workload production-like và chấp nhận RPO bằng văn bản.
+Do not choose `async` simply because a micro-benchmark looks faster. Run benchmarks with failure tests, production-like workloads, and written RPO sign-off.
 
-## 20. Tích hợp Java API Client
+## 20. Java API Client Integration
 
-Ví dụ gửi một index request và đọc metadata trả về:
+Example of sending an index request and inspecting returned metadata:
 
 ~~~java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -682,8 +682,8 @@ public class OrderWriteService {
         int failedCopies = response.shards().failed();
 
         if (failedCopies > 0) {
-            // Ghi nhận trạng thái replication và cảnh báo theo policy.
-            // Không tự kết luận operation chưa được áp dụng.
+            // Record replication status and alert per policy.
+            // Do not assume the operation was not applied.
         }
 
         return new WriteReceipt(
@@ -707,11 +707,11 @@ public class OrderWriteService {
 }
 ~~~
 
-Kiểu response và builder có thể khác nhẹ giữa các phiên bản **elasticsearch-java**; hãy dùng đúng dependency version của dự án. Khi tích hợp, lưu document ID, seq_no, primary_term và thông tin shard response đủ để đối soát.
+Response types and builders may vary slightly across **elasticsearch-java** versions; use your project's exact dependency version. During integration, persist enough of the document ID, `seq_no`, `primary_term`, and shard response details for reconciliation.
 
-### 20.1. Gửi request chờ shard copies active
+### 20.1. Waiting for Active Shard Copies
 
-REST API minh họa:
+Illustrative REST API:
 
 ~~~http
 PUT /orders/_doc/ORD-8001?wait_for_active_shards=2
@@ -720,25 +720,25 @@ PUT /orders/_doc/ORD-8001?wait_for_active_shards=2
 }
 ~~~
 
-Nếu Java API Client version đang dùng expose waitForActiveShards, có thể cấu hình tương ứng trong request builder. Hãy kiểm tra generated API của dependency hiện tại thay vì giả định mọi version có cùng method signature.
+If your Java API Client version exposes `waitForActiveShards`, configure it in the request builder accordingly. Check the generated API of your current dependency instead of assuming all versions share identical method signatures.
 
-### 20.2. Bulk response
+### 20.2. Bulk Response
 
-Với bulk, kiểm tra errors() trước, sau đó duyệt từng item để lấy status, ID và error. Không coi bulk request thành công ở cấp HTTP là tất cả document đã được index.
+For bulk requests, check `errors()` first, then iterate through each item to inspect status, ID, and error. Do not treat an HTTP-level bulk success as meaning all documents were indexed.
 
-## 21. Thiết kế retry trong Spring Boot
+## 21. Designing Retries in Spring Boot
 
-Một service production nên tách việc gửi write khỏi quyết định retry:
+A production service should separate sending writes from retry decisions:
 
-1. Tạo business event ID ổn định.
-2. Dùng ID đó làm document ID hoặc idempotency key.
-3. Gửi request với timeout phù hợp.
-4. Nếu nhận response, lưu result và seq_no/primary_term.
-5. Nếu timeout/network reset, đánh dấu outcome unknown.
-6. GET theo ID hoặc dùng create semantics để xác định event đã tồn tại chưa.
-7. Retry lỗi tạm thời với exponential backoff và jitter.
-8. Đưa lỗi dữ liệu hoặc mapping vào dead-letter flow.
-9. Ghi metric cho success, duplicate, conflict, unknown outcome và exhausted retries.
+1. Generate a stable business event ID.
+2. Use that ID as the document ID or idempotency key.
+3. Send the request with an appropriate timeout.
+4. If a response arrives, save `result` and `seq_no`/`primary_term`.
+5. On timeout/network reset, mark the outcome as unknown.
+6. Use GET by ID or create semantics to determine whether the event already exists.
+7. Retry transient errors with exponential backoff and jitter.
+8. Route data or mapping errors to a dead-letter flow.
+9. Emit metrics for success, duplicate, conflict, unknown outcome, and exhausted retries.
 
 Pseudo-code:
 
@@ -756,152 +756,152 @@ public WriteOutcome writeWithRetry(OrderEvent event) {
 }
 ~~~
 
-Đây là cấu trúc minh họa; exception type cụ thể phụ thuộc HTTP transport và Java API Client version. verifyExistingEvent cần so sánh event ID và nội dung nghiệp vụ, không chỉ kiểm tra document tồn tại.
+This structure is illustrative; exact exception types depend on the HTTP transport and Java API Client version. `verifyExistingEvent` must compare both the event ID and business content, not merely check whether the document exists.
 
-### 21.1. Retry không đồng nghĩa exactly-once
+### 21.1. Retry Does Not Mean Exactly-Once
 
-Network có thể làm mất response sau khi server đã áp dụng operation. Client không thể suy ra trạng thái commit chỉ từ việc không nhận được response.
+The network can drop the response after the server has applied the operation. The client cannot infer commit state solely from missing a response.
 
-Exactly-once ở cấp business thường được xây dựng bằng:
-- ID/idempotency key ổn định.
-- Create hoặc conditional update.
-- Kiểm tra duplicate.
+Business-level exactly-once is usually built using:
+- Stable IDs / idempotency keys.
+- Create or conditional updates.
+- Duplicate verification.
 - Optimistic concurrency control.
-- Outbox/inbox hoặc event log ở hệ thống nguồn.
-- Quy trình reconciliation cho trạng thái unknown.
+- Outbox/inbox or an event log in the source system.
+- Reconciliation workflows for unknown states.
 
-## 22. Kiểm thử failure scenario
+## 22. Testing Failure Scenarios
 
-Không kiểm thử mất dữ liệu bằng cách kill node production. Dùng môi trường lab có snapshot/seed data và kịch bản lặp lại.
+Do not test data loss by killing production nodes. Use a lab environment with snapshots/seed data and repeatable scenarios.
 
-| Thử nghiệm | Cách thực hiện trong lab | Điều cần quan sát |
+| Test | How to perform in lab | What to observe |
 |---|---|---|
-| Node restart bình thường | Restart một node có shard | Shard recovery và translog replay |
-| Primary node loss | Dừng node đang giữ primary | Promotion, request retry, cluster health |
-| Replica node loss | Dừng node replica | In-sync set, shard allocation, redundancy |
-| Network timeout | Giới hạn hoặc ngắt network có kiểm soát | Ambiguous outcome, retry theo ID |
-| Bulk partial failure | Gửi một item sai mapping | errors và từng item response |
-| async durability window | Chạy write liên tục rồi dừng node trong lab trước sync | Operation được acknowledge nhưng có thể mất |
-| Snapshot restore | Tạo snapshot rồi restore sang index/cluster lab | RPO, số document, mapping và alias |
+| Normal node restart | Restart a node holding shards | Shard recovery and translog replay |
+| Primary node loss | Stop the node holding the primary | Promotion, request retries, cluster health |
+| Replica node loss | Stop a replica node | In-sync set, shard allocation, redundancy |
+| Network timeout | Introduce controlled network throttling or drops | Ambiguous outcome, ID-based retry |
+| Bulk partial failure | Send one item with bad mapping | `errors` and per-item responses |
+| `async` durability window | Run continuous writes and stop a lab node before sync | Operations may be acknowledged yet lost |
+| Snapshot restore | Take a snapshot and restore to a lab index/cluster | RPO, document count, mapping, and aliases |
 
-### 22.1. So sánh GET và Search
+### 22.1. Comparing GET and Search
 
-Sau khi index document mà không refresh:
+After indexing a document without a refresh:
 
-- GET theo ID có thể trả document mới ngay.
-- Search có thể chưa thấy document.
-- Sau refresh, Search mới thấy document.
+- GET by ID can return the new document immediately.
+- Search may not yet see the document.
+- After a refresh, Search sees the document.
 
-Thử nghiệm này chứng minh visibility khác durability. Đừng kết luận document chưa được lưu chỉ vì search chưa thấy.
+This test proves visibility differs from durability. Do not conclude a document was not saved simply because search does not show it yet.
 
-### 22.2. Kiểm tra dữ liệu sau recovery
+### 22.2. Verifying Data After Recovery
 
-Dùng deterministic IDs để đối chiếu:
-- Số event nguồn.
-- Số document Elasticsearch.
-- Event ID bị thiếu hoặc duplicate.
-- Sequence/version mới nhất.
-- Bulk item failures và retry queue còn tồn.
+Use deterministic IDs to reconcile:
+- Source event count.
+- Elasticsearch document count.
+- Missing or duplicate event IDs.
+- Latest sequence/version.
+- Bulk item failures and remaining retry queue items.
 
-Ghi lại thời điểm request, response, timeout và node failure để tái dựng timeline.
+Record timestamps of requests, responses, timeouts, and node failures to reconstruct the timeline.
 
-## 23. Các lỗi thường gặp
+## 23. Common Mistakes
 
-| Nhầm lẫn | Hậu quả | Cách hiểu đúng |
+| Misconception | Consequence | Correct understanding |
 |---|---|---|
-| HTTP 200 nghĩa mọi bulk item thành công | Bỏ sót document lỗi | Kiểm tra errors và từng item |
-| Acknowledged nghĩa Search thấy ngay | Báo sai dữ liệu chưa searchable | Refresh kiểm soát search visibility |
-| Refresh đồng nghĩa fsync | Đánh giá sai durability | Refresh mở segment; translog fsync là việc khác |
-| Flush sau mỗi write sẽ an toàn hơn | Tăng chi phí và tạo overhead | Dùng durability request; để Elasticsearch tự flush |
-| wait_for_active_shards=all là transaction | Nghĩ tất cả replica chắc chắn sống suốt write | Đây là precondition trước request |
-| Có replica là không thể mất dữ liệu | Bỏ qua correlated failure và mất toàn bộ copies | Bổ sung failure domains và snapshot |
-| async chỉ tăng latency nhẹ | Không tính acknowledged writes có thể mất | Chấp nhận RPO và nguồn replay rõ ràng |
-| Timeout nghĩa write thất bại | Retry tạo duplicate | Xem outcome là unknown và xác minh theo ID |
-| Retry PUT luôn an toàn | Payload cũ có thể ghi đè bản mới | Dùng ID ổn định, OCC hoặc create semantics |
-| seq_no thay thế idempotency key | Không chống duplicate business event | OCC và idempotency giải quyết hai vấn đề khác nhau |
-| Snapshot thay translog | Bỏ lỡ thay đổi sau snapshot | Snapshot là backup theo lịch, translog là recovery log |
-| Replica cùng rack vẫn đủ an toàn | Một sự cố rack có thể mất mọi copies | Phân bố qua failure domains |
+| HTTP 200 means all bulk items succeeded | Failed documents go unnoticed | Check `errors` and every item |
+| Acknowledged means Search sees it immediately | Falsely reporting data as missing | Refresh controls search visibility |
+| Refresh equals fsync | Misjudging durability | Refresh opens segments; translog fsync is separate |
+| Flushing after every write is safer | Adds overhead and cost | Use `request` durability; let Elasticsearch manage flushes |
+| `wait_for_active_shards=all` is a transaction | Assuming all replicas stay alive during the write | It is a pre-request precondition |
+| Having replicas prevents any data loss | Ignoring correlated failures and total copy loss | Add failure domains and snapshots |
+| `async` only slightly alters latency | Failing to account for possible loss of acknowledged writes | Require explicit RPO acceptance and replay source |
+| Timeout means write failed | Retries create duplicates | Treat outcome as unknown and verify by ID |
+| Retrying PUT is always safe | Old payloads can overwrite newer versions | Use stable IDs, OCC, or create semantics |
+| `seq_no` replaces an idempotency key | Fails to block duplicate business events | OCC and idempotency solve different problems |
+| Snapshots replace the translog | Missing changes after the snapshot | Snapshots are scheduled backups; translog is recovery log |
+| Replicas in the same rack are safe enough | One rack failure can lose all copies | Spread across failure domains |
 
-## 24. Quy trình vận hành đề xuất
+## 24. Recommended Operational Workflow
 
-Khi thiết kế một index có yêu cầu correctness:
+When designing an index with correctness requirements:
 
-1. **Phân loại dữ liệu:** xác định dữ liệu có thể replay, dữ liệu quan trọng và dữ liệu không được mất.
-2. **Đặt RPO/RTO:** thống nhất mục tiêu với owner nghiệp vụ.
-3. **Chọn durability:** mặc định request cho dữ liệu quan trọng; chỉ dùng async khi chấp nhận loss window.
-4. **Thiết kế replicas:** phân bố primary/replica trên failure domains độc lập.
-5. **Chọn active-shard precondition:** quyết định có cần chờ một hay nhiều shard copies trước write.
-6. **Thiết kế ID và retry:** deterministic ID, create semantics hoặc OCC tùy use case.
-7. **Xử lý bulk:** kiểm tra từng item và tách lỗi dữ liệu khỏi lỗi tạm thời.
-8. **Thiết lập refresh:** chỉ chờ search visibility khi use case cần.
-9. **Thiết lập snapshot:** repository ngoài cluster, retention và restore test.
-10. **Theo dõi:** shard health, translog, flush, indexing latency, rejected writes và snapshot status.
-11. **Diễn tập sự cố:** node loss, timeout, replica failure, recovery và reconciliation.
+1. **Classify data:** distinguish replayable data, critical data, and zero-loss-tolerance data.
+2. **Set RPO/RTO:** align targets with the business owner.
+3. **Choose durability:** default to `request` for critical data; use `async` only when a loss window is acceptable.
+4. **Design replicas:** distribute primary and replicas across independent failure domains.
+5. **Choose active-shard precondition:** decide whether to wait for one or more shard copies before writing.
+6. **Design IDs and retries:** deterministic IDs, create semantics, or OCC as appropriate.
+7. **Handle bulk:** inspect every item and separate data errors from transient errors.
+8. **Configure refresh:** wait for search visibility only when the use case requires it.
+9. **Configure snapshots:** off-cluster repository, retention, and restore tests.
+10. **Monitor:** shard health, translog, flushes, indexing latency, rejected writes, and snapshot status.
+11. **Practice failure drills:** node loss, timeouts, replica failures, recovery, and reconciliation.
 
-## 25. Bài tập thực hành
+## 25. Practice Exercises
 
-### Bài 1 — Quan sát translog settings
+### Exercise 1 — Inspecting Translog Settings
 
-Tạo index lab và đọc settings với include_defaults=true. Ghi lại durability, sync_interval và flush_threshold_size.
+Create a lab index and read settings with `include_defaults=true`. Record `durability`, `sync_interval`, and `flush_threshold_size`.
 
-### Bài 2 — So sánh request và async
+### Exercise 2 — Comparing `request` and `async`
 
-Chạy cùng workload với hai cấu hình. Đo throughput và P95 write latency. Trong lab, thử restart node ở các thời điểm khác nhau và đối chiếu các operation đã acknowledge.
+Run the same workload under both configurations. Measure throughput and P95 write latency. In the lab, test restarting a node at different moments and reconcile acknowledged operations.
 
-### Bài 3 — Acknowledgement và replica
+### Exercise 3 — Acknowledgement and Replicas
 
-Tạo index có một replica. Gửi write khi cả hai copies active, sau đó tắt replica trong lab. Theo dõi response, _shards, in-sync copies và cluster health.
+Create an index with one replica. Send writes while both copies are active, then shut down the replica in the lab. Observe responses, `_shards`, in-sync copies, and cluster health.
 
-### Bài 4 — wait_for_active_shards
+### Exercise 4 — `wait_for_active_shards`
 
-Thử wait_for_active_shards=1, 2 và all khi replica active/unassigned. Ghi nhận request chờ, timeout và giới hạn của precondition.
+Test `wait_for_active_shards=1`, `2`, and `all` when the replica is active vs. unassigned. Record request waiting, timeouts, and precondition limits.
 
-### Bài 5 — Refresh và GET
+### Exercise 5 — Refresh and GET
 
-Index document không refresh. So sánh GET by ID và search; sau đó thử refresh=wait_for và refresh thủ công.
+Index a document without refreshing. Compare GET by ID and search; then test `refresh=wait_for` and manual refresh.
 
-### Bài 6 — Bulk partial failure
+### Exercise 6 — Bulk Partial Failure
 
-Gửi bulk gồm document hợp lệ và document sai mapping. Viết client kiểm tra top-level errors và từng item response.
+Send a bulk request containing valid documents and a document with invalid mapping. Write a client that checks top-level `errors` and each item response.
 
-### Bài 7 — Idempotent retry
+### Exercise 7 — Idempotent Retry
 
-Mô phỏng timeout sau khi gửi request. Retry cùng event ID bằng create semantics; xử lý 409 bằng GET và so sánh payload.
+Simulate a timeout after sending a request. Retry the same event ID using create semantics; handle `409` with GET and payload comparison.
 
-### Bài 8 — Optimistic concurrency
+### Exercise 8 — Optimistic Concurrency
 
-Đọc seq_no/primary_term, cập nhật document từ hai client. Xác minh request dùng token cũ nhận version conflict.
+Read `seq_no`/`primary_term`, then update the document from two clients. Verify the request using the stale token receives a version conflict.
 
-### Bài 9 — Snapshot và restore
+### Exercise 9 — Snapshot and Restore
 
-Tạo snapshot, xóa index lab và restore. Kiểm tra document count, mapping, alias, template và thời gian phục hồi.
+Take a snapshot, delete the lab index, and restore it. Verify document count, mapping, aliases, templates, and restore duration.
 
-### Bài 10 — Failure drill
+### Exercise 10 — Failure Drill
 
-Viết runbook cho primary loss, replica loss, network timeout và toàn bộ shard copies unavailable. Mỗi tình huống phải có cách xác định dữ liệu đã acknowledge, cách phục hồi và bước reconciliation.
+Write a runbook for primary loss, replica loss, network timeout, and all shard copies unavailable. Each scenario must specify how to determine acknowledged data, recovery steps, and reconciliation.
 
-## 26. Kiến thức cần ghi nhớ
+## 26. Key Takeaways
 
-- Translog ghi operation cần thiết để phục hồi shard sau Lucene commit point gần nhất.
-- Mỗi shard copy có translog riêng.
-- Fsync translog là mốc durability; append vào buffer chưa đồng nghĩa dữ liệu đã được đồng bộ xuống storage.
-- index.translog.durability=request là mặc định và chờ fsync/commit sau mỗi write request.
-- async sync theo index.translog.sync_interval; operation đã acknowledge sau lần sync gần nhất có thể mất khi crash.
-- sync_interval mặc định là 5 giây; không coi đó là RPO chính xác trong mọi failure.
-- Write acknowledgement dựa trên primary và in-sync copies; replica lỗi có thể bị loại khỏi in-sync set sau khi master xác nhận.
-- wait_for_active_shards kiểm tra số shard copies active trước khi write bắt đầu.
-- Acknowledgement không đồng nghĩa document đã searchable; refresh kiểm soát search visibility.
-- Flush tạo Lucene commit point và translog generation mới; thường để Elasticsearch tự quản lý.
-- Bulk có thể trả HTTP 200 nhưng một số item thất bại.
-- Timeout có thể là ambiguous outcome; dùng ID ổn định và retry idempotent.
-- if_seq_no cùng if_primary_term bảo vệ cập nhật cạnh tranh; chúng không thay thế idempotency key.
-- Replica giúp chịu lỗi node; snapshot ngoài cluster giúp khôi phục khi mất toàn bộ shard copies.
-- Monitoring cần bao gồm shard health, translog, flush, write errors, timeouts, recovery và snapshot.
-- Correctness là kết hợp durability, replication, retry, backup và reconciliation.
+- The translog records operations needed to recover a shard after the latest Lucene commit point.
+- Each shard copy has its own translog.
+- Translog fsync is the durability milestone; appending to a buffer does not mean data has been synced to storage.
+- `index.translog.durability=request` is the default and waits for fsync/commit after every write request.
+- `async` syncs on `index.translog.sync_interval`; operations acknowledged since the last sync can be lost on crash.
+- Default `sync_interval` is 5 seconds; do not treat it as an exact RPO across all failures.
+- Write acknowledgement relies on the primary and in-sync copies; a failed replica can be removed from the in-sync set after master confirmation.
+- `wait_for_active_shards` checks the number of active shard copies before the write starts.
+- Acknowledgement does not mean the document is searchable; refresh controls search visibility.
+- Flush creates a Lucene commit point and a new translog generation; normally let Elasticsearch manage it automatically.
+- Bulk can return HTTP 200 while some items fail.
+- Timeouts can produce an ambiguous outcome; use stable IDs and idempotent retries.
+- `if_seq_no` with `if_primary_term` protects concurrent updates; they do not replace idempotency keys.
+- Replicas provide node fault tolerance; off-cluster snapshots enable recovery when all shard copies are lost.
+- Monitoring should cover shard health, translog, flush, write errors, timeouts, recovery, and snapshots.
+- Correctness combines durability, replication, retries, backups, and reconciliation.
 
-Translog bảo vệ các operation mới trong vòng đời của shard; acknowledgement xác định khi nào Elasticsearch có thể xác nhận write theo replication và durability policy; refresh quyết định khi nào search nhìn thấy thay đổi. Hiểu riêng từng mốc và kiểm thử failure window giúp ứng dụng tránh mất dữ liệu, duplicate event và kết luận sai khi request timeout.
+The translog protects recent operations in a shard's lifecycle; acknowledgement defines when Elasticsearch confirms writes under its replication and durability policy; refresh determines when search sees changes. Understanding each milestone separately and testing failure windows helps applications prevent data loss, duplicate events, and wrong conclusions after request timeouts.
 
-## 27. Tài liệu tham khảo
+## 27. References
 
 - [Translog settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/translog)
 - [Reading and writing documents](https://www.elastic.co/docs/deploy-manage/distributed-architecture/reading-and-writing-documents)

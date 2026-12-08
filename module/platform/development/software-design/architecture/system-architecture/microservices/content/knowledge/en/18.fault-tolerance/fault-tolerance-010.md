@@ -1,25 +1,25 @@
-# Kiểm thử khả năng phục hồi bằng giả lập sự cố có mục tiêu
+# Verifying Resilience Through Targeted Fault Injection
 
-Một hệ thống microservices có thể hoạt động tốt trong điều kiện bình thường nhưng thất bại dây chuyền khi một dịch vụ chậm, một kết nối bị ngắt hoặc một phiên bản ứng dụng vừa khởi động lại. **Kiểm thử khả năng phục hồi bằng giả lập sự cố có mục tiêu** (targeted fault injection) là cách chủ động tạo ra một kiểu lỗi đã chọn, trong một phạm vi được kiểm soát, để quan sát hệ thống phát hiện, cô lập, xử lý và phục hồi như thế nào.
+A microservices system may operate smoothly under normal conditions yet fail in a cascade when one service slows down, a connection drops, or an application instance restarts. **Targeted fault injection** is the practice of deliberately introducing a chosen failure mode within a controlled scope to observe how the system detects, isolates, handles, and recovers from it.
 
-Mục đích không phải tạo ra nhiều sự cố nhất có thể. Mục đích là kiểm chứng một giả thuyết cụ thể về khả năng chịu lỗi bằng bằng chứng đo được: người dùng bị ảnh hưởng ra sao, dịch vụ khác có bị kéo theo hay không, dữ liệu có còn đúng và hệ thống có trở lại trạng thái ổn định sau khi bỏ tác nhân lỗi hay không.
+The goal is not to break as many things as possible. The goal is to test a specific fault-tolerance hypothesis with measurable evidence: how users are affected, whether other services get dragged down, whether data stays accurate, and whether the system returns to steady state once the fault is removed.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Chọn một rủi ro thực tế của luồng nghiệp vụ và chuyển nó thành một thí nghiệm giả lập sự cố có mục tiêu.
-- Phân biệt **fault** (tác nhân gây lỗi), **failure** (hành vi dịch vụ không đáp ứng yêu cầu) và **recovery** (quá trình phục hồi).
-- Xác định phạm vi ảnh hưởng, điều kiện dừng và phương án khôi phục trước khi tiêm lỗi.
-- Đo tỷ lệ lỗi, độ trễ, lượng yêu cầu tồn đọng, tác động nghiệp vụ và tính toàn vẹn dữ liệu.
-- Diễn giải kết quả để cải thiện timeout, retry, circuit breaker, bulkhead, graceful degradation và cơ chế tự phục hồi.
+- Turn a real business-flow risk into a targeted fault-injection experiment.
+- Distinguish **fault** (injected trigger), **failure** (service behavior violating requirements), and **recovery** (return to normal operation).
+- Define blast radius, abort conditions, and rollback steps before injecting any fault.
+- Measure error rates, latency, queued backlogs, business impact, and data integrity.
+- Interpret results to improve timeouts, retries, circuit breakers, bulkheads, graceful degradation, and self-healing.
 
-## 2. Vì sao cần chủ động giả lập sự cố?
+## 2. Why Proactively Inject Faults?
 
-Trong kiến trúc phân tán, một request thường đi qua nhiều thành phần. Ví dụ:
+In distributed architectures, a request typically spans multiple components. For example:
 
 ~~~text
-Khách hàng
+Customer
     |
     v
 API Gateway
@@ -34,143 +34,143 @@ Inventory Service        Payment Service
 Inventory DB             Payment Provider
 ~~~
 
-Một số lỗi chỉ xuất hiện khi các thành phần tương tác:
+Some bugs only surface when components interact:
 
-- Inventory phản hồi chậm khiến thread hoặc connection pool tại Checkout bị chiếm hết.
-- Checkout retry đồng loạt sau timeout khiến Inventory càng quá tải.
-- Payment trả kết quả không rõ ràng làm ứng dụng thu tiền hai lần.
-- Một pod bị xóa nhưng load balancer vẫn gửi request vào pod đang dừng.
-- Circuit breaker đã mở nhưng không quay lại hoạt động bình thường sau khi dịch vụ phụ thuộc phục hồi.
-- Request thất bại, nhưng hàng đợi, reservation hoặc transaction trung gian không được dọn dẹp.
+- Inventory responds slowly, exhausting Checkout's thread or connection pool.
+- Checkout retries simultaneously after timeouts, pushing Inventory deeper into overload.
+- Payment returns an ambiguous result, causing the app to charge twice.
+- A pod is terminated, yet the load balancer keeps routing requests to the terminating pod.
+- A circuit breaker opens, yet fails to return to normal operation after the dependent service recovers.
+- Requests fail, yet queues, reservations, or intermediate transactions are never cleaned up.
 
-Unit test cho một hàm timeout có thể đúng, nhưng chưa chứng minh toàn bộ luồng nghiệp vụ sẽ phục hồi. Fault injection tạo ra điều kiện bất lợi có chủ đích để kiểm chứng các tương tác đó.
+A unit test for a timeout function may pass without proving the end-to-end business flow recovers. Fault injection deliberately creates adverse conditions to verify those interactions.
 
-**Phân biệt với thử nghiệm gây lỗi ngẫu nhiên:** Trong targeted fault injection, ta xác định trước thành phần, kiểu lỗi, cường độ, thời lượng, nhóm traffic, số liệu quan sát và ngưỡng dừng. Chaos engineering có thể bao gồm các thí nghiệm như vậy, nhưng không đồng nghĩa với việc gây lỗi tùy ý trên production.
+**Contrast with random chaos testing:** In targeted fault injection, you predefine the target component, fault type, intensity, duration, traffic slice, observed metrics, and abort thresholds. Chaos engineering can encompass such experiments, yet never means breaking production arbitrarily.
 
-## 3. Các khái niệm nền tảng
+## 3. Core Concepts
 
-| Khái niệm | Ý nghĩa trong thí nghiệm |
+| Concept | Meaning in an Experiment |
 |---|---|
-| Fault | Độ trễ mạng, HTTP 503, mất kết nối, pod bị dừng, CPU tăng đột ngột... được chủ động tạo ra. |
-| Failure | Hành vi quan sát được vi phạm hợp đồng: request lỗi, xử lý quá lâu, dữ liệu sai hoặc hành động nghiệp vụ không hoàn thành. |
-| Steady state | Trạng thái vận hành ổn định trước khi tiêm lỗi, được mô tả bằng số liệu thay vì cảm nhận. |
-| Hypothesis | Dự đoán có thể kiểm chứng về hành vi hệ thống khi fault xuất hiện. |
-| Blast radius | Tập người dùng, request, pod, vùng mạng hoặc dịch vụ có thể bị ảnh hưởng bởi thí nghiệm. |
-| Recovery | Khả năng phục hồi cả traffic lẫn trạng thái nghiệp vụ sau khi dừng fault. |
-| Abort condition | Ngưỡng buộc phải dừng thử nghiệm ngay khi mức ảnh hưởng vượt dự kiến. |
-| SLI / SLO | Chỉ số đo chất lượng dịch vụ / mục tiêu chất lượng đã định; giúp đặt giả thuyết và ngưỡng dừng. |
+| Fault | Network latency, HTTP 503, dropped connections, stopped pod, CPU spike, etc. deliberately introduced. |
+| Failure | Observable behavior breaking the contract: failed requests, excessive latency, corrupted data, or incomplete business actions. |
+| Steady state | Normal baseline operating state prior to injection, quantified by metrics rather than intuition. |
+| Hypothesis | Testable prediction about system behavior when the fault occurs. |
+| Blast radius | Set of users, requests, pods, network zones, or services potentially affected by the experiment. |
+| Recovery | Ability to restore both traffic handling and business state after removing the fault. |
+| Abort condition | Threshold requiring immediate termination of the experiment if impact exceeds expectations. |
+| SLI / SLO | Service Level Indicator / Service Level Objective; guides hypothesis targets and abort limits. |
 
-Một fault không nhất thiết dẫn đến failure. Chẳng hạn, một instance chết nhưng các instance khác vẫn phục vụ đủ tải; người dùng có thể không nhận thấy gián đoạn. Ngược lại, một fault nhỏ có thể gây lỗi dây chuyền nếu timeout, retry và giới hạn tài nguyên không phù hợp.
+A fault does not necessarily cause a failure. For instance, one instance dies while remaining instances absorb the load; users notice no disruption. Conversely, a small fault can trigger cascading failure if timeouts, retries, and resource bounds are poorly configured.
 
-## 4. Chọn loại sự cố có mục tiêu
+## 4. Choosing a Targeted Fault
 
-Bắt đầu từ **một đường phụ thuộc quan trọng** và **một cơ chế chịu lỗi cần chứng minh**, thay vì thử tất cả lỗi cùng lúc.
+Start from **one critical dependency path** and **one fault-tolerance mechanism to verify**, rather than injecting every fault at once.
 
-| Tác nhân tiêm lỗi | Phạm vi mục tiêu phù hợp | Cơ chế cần kiểm chứng | Điều cần quan sát |
+| Fault Trigger | Appropriate Target Scope | Mechanism to Verify | What to Observe |
 |---|---|---|---|
-| Tăng latency phản hồi | Một dependency hoặc tỷ lệ nhỏ request | Timeout, deadline, hủy request | p95/p99, request treo, pool kết nối |
-| Trả HTTP 503 có kiểm soát | Một endpoint của downstream | Retry có giới hạn, fallback, circuit breaker | Retry amplification, tỷ lệ trả lỗi đúng |
-| Reset hoặc từ chối kết nối | Kết nối Checkout → Inventory | Fail fast, phát hiện lỗi, chuyển hướng | Thời gian phát hiện lỗi và phục hồi |
-| Dừng một pod | Một instance không phải toàn bộ cụm | Readiness, load balancing, self-healing | Request in-flight, pod replacement |
-| Giới hạn CPU hoặc memory | Một container trong staging | Bulkhead, autoscaling, backpressure | Saturation, queue, OOM, lan truyền lỗi |
-| Tăng lỗi một message consumer | Một topic/consumer group thử nghiệm | Retry queue, dead-letter queue, idempotency | Lag, poison message, xử lý trùng |
-| Tạm ngắt database của một service | Môi trường dữ liệu dùng cho thử nghiệm | Circuit breaker, transaction boundary | Connection pool, rollback, dữ liệu dang dở |
+| Inject response latency | One dependency or small traffic slice | Timeouts, deadlines, cancellation | p95/p99, hanging requests, connection pools |
+| Controlled HTTP 503 | One downstream endpoint | Bounded retries, fallbacks, circuit breakers | Retry amplification, proper error rates |
+| Connection reset or refusal | Checkout → Inventory link | Fail fast, error detection, rerouting | Detection and recovery time |
+| Terminate one pod | Single instance, not whole cluster | Readiness, load balancing, self-healing | In-flight requests, pod replacement |
+| Constrain CPU or memory | One staging container | Bulkheads, autoscaling, backpressure | Saturation, queues, OOM, fault spread |
+| Increase consumer errors | Test topic / consumer group | Retry queues, dead-letter queues, idempotency | Lag, poison messages, duplicates |
+| Sever a service's database | Dedicated test data environment | Circuit breakers, transaction boundaries | Connection pools, rollbacks, partial state |
 
-Không cần tất cả thí nghiệm chạy trên production. Bài học nên bắt đầu bằng unit/integration test với fake hoặc proxy, tiếp tục ở staging gần giống thực tế. Chỉ cân nhắc production khi có kiểm soát đủ chặt, quyền vận hành phù hợp và nhu cầu kiểm chứng hành vi thực tế.
+Not every experiment belongs in production. Start with unit/integration tests using fakes or proxies, then move to production-like staging. Only consider production when strict isolation, proper operational authority, and genuine verification needs align.
 
-## 5. Từ rủi ro đến giả thuyết đo được
+## 5. From Risk to a Measurable Hypothesis
 
-Xét nghiệp vụ đặt hàng:
+Consider an ordering flow:
 
-1. Checkout nhận request với khóa idempotency của đơn hàng.
-2. Checkout yêu cầu Inventory giữ hàng.
-3. Khi giữ hàng thành công, Checkout mới tiếp tục bước thanh toán.
-4. Checkout xác nhận kết quả hoặc trả trạng thái cho phép khách hàng kiểm tra sau.
+1. Checkout receives a request carrying an order idempotency key.
+2. Checkout asks Inventory to reserve stock.
+3. Only after reservation succeeds does Checkout proceed to payment.
+4. Checkout confirms the result or returns a status allowing the customer to check later.
 
-**Rủi ro:** Inventory trả HTTP 503 trong một khoảng ngắn. Nếu Checkout retry vô hạn, request có thể chất đống, làm cạn connection pool và tạo lượng gọi lớn bất thường sang Inventory. Nếu xử lý lỗi sai, người dùng có thể thấy đơn hàng thành công dù chưa giữ được hàng.
+**Risk:** Inventory returns HTTP 503 briefly. If Checkout retries unboundedly, requests pile up, draining connection pools and hammering Inventory. If errors are mishandled, users might see a confirmed order without reserved stock.
 
-**Giả thuyết kiểm thử:**
+**Test hypothesis:**
 
-> Khi 10% lời gọi giữ hàng từ nhóm traffic thử nghiệm nhận HTTP 503 trong 3 phút, Checkout sẽ thất bại nhanh với thông báo phù hợp cho các đơn bị ảnh hưởng, không ghi nhận đơn đã xác nhận khi chưa giữ được hàng, không tạo thanh toán trùng; các luồng không thuộc nhóm thử nghiệm tiếp tục đáp ứng SLO, và các chỉ số trở lại đường cơ sở trong vòng 60 giây sau khi bỏ fault.
+> When 10% of reservation calls from the test traffic cohort receive HTTP 503 for 3 minutes, Checkout will fail fast with an appropriate error for affected orders, confirm zero orders without stock reservations, create zero duplicate charges, keep non-test cohorts meeting their SLO, and return metrics to baseline within 60 seconds after fault removal.
 
-Đây là **ví dụ về ngưỡng chấp nhận**, không phải SLA dùng chung cho mọi hệ thống. Các con số phải được điều chỉnh theo baseline, mục tiêu kinh doanh và khả năng chịu tải của môi trường.
+This is an **example acceptance threshold**, not a universal SLA. Numbers must be tuned to your baseline, business goals, and environment capacity.
 
-Một bộ tiêu chí giả định cho staging có thể là:
+A hypothetical staging criteria table:
 
-| Chỉ tiêu | Trước khi tiêm lỗi | Khi tiêm lỗi | Sau khi gỡ lỗi |
+| Criterion | Before Injection | During Injection | After Removal |
 |---|---|---|---|
-| Lưu lượng thử nghiệm | 30 request/giây, ổn định | Giữ nguyên tải | Giữ nguyên tải 2 phút |
-| Latency p95 của Checkout | Dưới 400 ms | Không vượt 1.500 ms | Quay lại dưới 400 ms trong 60 giây |
-| Request không thuộc nhóm lỗi | Tỷ lệ thành công ít nhất 99,5% | Không giảm dưới 99,5% | Ổn định như baseline |
-| Retry từ Checkout sang Inventory | Gần 1 call mỗi thao tác | Không quá 2 lần thử mỗi thao tác | Về mức bình thường |
-| Đơn xác nhận khi chưa giữ hàng | 0 | 0 | 0 |
-| Thanh toán trùng cho cùng khóa idempotency | 0 | 0 | 0 |
-| Backlog hàng đợi liên quan | Ổn định | Không tăng vượt ngưỡng thử nghiệm | Được xử lý về mức baseline |
+| Test traffic rate | 30 requests/s, steady | Hold steady load | Hold steady load 2 min |
+| Checkout p95 latency | Under 400 ms | Does not exceed 1,500 ms | Returns below 400 ms within 60 s |
+| Non-targeted requests | Success rate >= 99.5% | Does not drop below 99.5% | Steady at baseline |
+| Retries from Checkout to Inventory | ~1 call per operation | At most 2 attempts per operation | Returns to normal |
+| Confirmed orders lacking reservation | 0 | 0 | 0 |
+| Duplicate charges per idempotency key | 0 | 0 | 0 |
+| Related queue backlogs | Steady | Stay within test threshold | Drain back to baseline |
 
-Lưu ý: nếu Inventory không đáp ứng, kết quả **trả lỗi có kiểm soát** có thể là hành vi đúng. Không được dùng một tỷ lệ HTTP 2xx cao để che giấu việc xác nhận đơn hàng sai hoặc bỏ qua kiểm tra tồn kho.
+Note: when Inventory is unavailable, **returning a controlled error** can be the correct behavior. Never use a high HTTP 2xx rate to disguise wrongly confirmed orders or skipped inventory checks.
 
-## 6. Thiết kế phạm vi tác động và rào chắn an toàn
+## 6. Designing Blast Radius and Safety Guardrails
 
-Một thí nghiệm tốt trả lời được năm câu hỏi trước khi bắt đầu:
+A good experiment answers five questions upfront:
 
-**Tiêm ở đâu?** Ví dụ: đường gọi Checkout → Inventory, không phải toàn bộ mạng của cluster.
+**Where to inject?** E.g., the Checkout → Inventory link, not the entire cluster network.
 
-**Tiêm cho ai?** Nhóm request có header thử nghiệm và tenant/dataset dành riêng cho staging; hoặc một canary được xác định rõ.
+**Who is affected?** Requests carrying a test header and dedicated staging tenant/dataset, or a clearly scoped canary.
 
-**Tiêm cái gì, bao lâu, với cường độ nào?** Ví dụ: HTTP 503 trên 10% request đã chọn trong 3 phút. Chỉ một biến lỗi chính được thay đổi mỗi lần.
+**What fault, how long, what intensity?** E.g., HTTP 503 on 10% of targeted requests for 3 minutes. Change only one primary fault variable at a time.
 
-**Dừng khi nào?** Dừng ngay nếu nhóm không thử nghiệm bị ảnh hưởng, độ trễ vượt ngưỡng, lỗi tăng ngoài phạm vi, tài nguyên có dấu hiệu cạn hoặc phát hiện nguy cơ sai dữ liệu.
+**When to abort?** Abort immediately if non-targeted cohorts degrade, latency breaches thresholds, errors spill outside scope, resources near exhaustion, or data integrity risks appear.
 
-**Khôi phục thế nào?** Gỡ rule của proxy, dừng job injection hoặc đưa service test về bản cấu hình ban đầu; xác minh đường gọi, hàng đợi và dữ liệu trở lại bình thường.
+**How to restore?** Remove proxy rules, stop the injection job, or revert the test service config; confirm call paths, queues, and data return to normal.
 
-Các điều kiện vận hành tối thiểu:
+Minimum operational prerequisites:
 
-- Có baseline gần nhất, dashboard và trace truy vết được request thử nghiệm.
-- Có quyền dừng fault ngay, biết chính xác đối tượng chịu tác động và người chịu trách nhiệm thao tác.
-- Tách dữ liệu thử nghiệm khỏi dữ liệu có giá trị thực; dùng thanh toán giả lập cho thí nghiệm checkout.
-- Giới hạn thời lượng tự động (time-to-live), số request bị ảnh hưởng và tải sinh ra; không để rule lỗi tiếp tục hoạt động vì quên tắt.
-- Không thực hiện đồng thời deploy, migration, load test lớn và fault injection trên cùng đối tượng: sẽ rất khó quy trách nhiệm cho kết quả.
-- Xác nhận cơ chế quan sát vẫn hoạt động khi đường phụ thuộc gặp lỗi; metric và log phải đủ để phân biệt lỗi chủ động với lỗi phát sinh tự nhiên.
+- Recent baseline, dashboards, and tracing capable of isolating test requests.
+- Authority to halt the fault immediately, knowing exact targets and owning operators.
+- Test data separated from real production value; use simulated payment providers for checkout tests.
+- Automatic time-to-live (TTL), affected-request caps, and load caps so a forgotten fault rule never lingers active.
+- Never overlap deployments, migrations, large load tests, and fault injection on the same target: attributing results becomes impossible.
+- Verify observability remains intact while the dependency fails; metrics and logs must distinguish injected faults from organic incidents.
 
-**Blast radius** cần nhỏ ngay từ thiết kế. Một thí nghiệm trả 503 trên 10% request có nhãn riêng dễ khống chế hơn thí nghiệm chặn toàn bộ traffic đến Inventory. Nếu không thể chứng minh cách cô lập một fault, nên thực hiện trong môi trường chuyên dụng trước.
+Keep **blast radius** small by design. Injecting 503 on 10% of tagged requests is far safer to contain than blocking all traffic to Inventory. If you cannot prove how a fault will be isolated, run it in a dedicated isolated environment first.
 
-## 7. Quy trình chạy thí nghiệm từ đầu đến cuối
+## 7. End-to-End Experiment Workflow
 
-### Bước 1 — Chọn một luồng nghiệp vụ
+### Step 1 — Pick One Business Flow
 
-Chọn hành vi có giá trị đối với người dùng: tạo đơn, thanh toán, đăng nhập, đọc dữ liệu hoặc xử lý message. Ghi lại đường gọi và các dependency chính. Không chọn một endpoint kỹ thuật đơn lẻ nếu nó không đại diện cho hành vi nghiệp vụ.
+Pick a user-meaningful flow: order creation, payment, login, data lookup, or message processing. Document the call path and primary dependencies. Avoid picking an isolated technical endpoint unrepresentative of real business behavior.
 
-### Bước 2 — Chụp đường cơ sở (baseline)
+### Step 2 — Capture the Baseline
 
-Trong một cửa sổ đủ ổn định, đo request rate, lỗi, p50/p95/p99, CPU, memory, connection pool, queue depth và chỉ số nghiệp vụ. Ghi lại phiên bản ứng dụng, số replica và tải. Không so sánh thí nghiệm tải 30 request/giây với baseline tải 3 request/giây mà kết luận chỉ do fault.
+During a stable window, measure request rates, errors, p50/p95/p99, CPU, memory, connection pools, queue depth, and business metrics. Record application versions, replica counts, and traffic load. Never compare a 30 requests/s test run against a 3 requests/s baseline and attribute differences solely to the fault.
 
-### Bước 3 — Viết giả thuyết và điều kiện dừng
+### Step 3 — Formulate Hypothesis and Abort Conditions
 
-Ví dụ: “Nếu Inventory trả 503 cho 10% lời gọi giữ hàng thuộc nhóm thử nghiệm, Checkout sẽ trả lỗi rõ ràng trong tối đa 1,5 giây; không xác nhận đơn sai; traffic ngoài nhóm vẫn ổn định.” Đặt trước ngưỡng cho độ trễ, tài nguyên và tính đúng đắn của dữ liệu.
+For example: "If Inventory returns 503 for 10% of targeted reservation calls, Checkout will return an explicit error within 1.5 seconds, confirm zero invalid orders, and leave non-targeted traffic steady." Predefine limits for latency, resources, and data correctness.
 
-### Bước 4 — Chuẩn bị cơ chế tiêm lỗi
+### Step 4 — Prepare the Fault Mechanism
 
-Có thể dùng fake ở integration test, proxy điều khiển lỗi giữa hai service, công cụ network fault hoặc job chaos trên nền tảng orchestration. Chọn vị trí tiêm sát đường phụ thuộc cần kiểm chứng. Bảo đảm có một lệnh hoặc thao tác để tắt ngay và không để rule tồn tại vô thời hạn.
+Use fakes in integration tests, a fault-injecting proxy between services, network-fault tools, or orchestration chaos jobs. Inject close to the dependency boundary being tested. Ensure a single command or action stops the fault immediately and rules cannot persist indefinitely.
 
-### Bước 5 — Chạy ở mức nhỏ trước
+### Step 5 — Start Small
 
-Ví dụ: bắt đầu với 1% request thử nghiệm trong 30 giây, quan sát. Nếu hành vi đúng và ổn định, mới tăng tới cường độ đã định. Việc tăng dần giúp phát hiện các hiệu ứng không dự kiến trước khi mở rộng tác động.
+For instance, start with 1% of test requests for 30 seconds and observe. Only once behavior looks right and stable, step up to the target intensity. Ramping reveals unexpected side effects before impact widens.
 
-### Bước 6 — Quan sát trong lúc fault còn hoạt động
+### Step 6 — Observe While the Fault Is Active
 
-Đối chiếu metric, trace và trạng thái dữ liệu. Kiểm tra cả nhóm bị tiêm lỗi và nhóm không bị tiêm lỗi. Phân biệt request thất bại có kiểm soát với request treo, lỗi lan truyền hoặc trạng thái nghiệp vụ sai.
+Inspect metrics, traces, and data state. Check both the injected cohort and control cohort. Separate controlled rejections from hanging requests, cascading failures, or corrupted business state.
 
-### Bước 7 — Dừng fault và kiểm tra phục hồi
+### Step 7 — Remove the Fault and Verify Recovery
 
-Gỡ rule injection và giữ traffic thử nghiệm chạy thêm một khoảng. Quan sát circuit breaker chuyển về trạng thái bình thường, queue backlog được xử lý, pool kết nối hồi phục và không còn tác vụ đang “kẹt” gây hiệu ứng muộn. **Gỡ fault chưa có nghĩa hệ thống đã phục hồi hoàn toàn.**
+Clear injection rules and keep test traffic running for a cooldown period. Watch circuit breakers return to normal, queue backlogs drain, connection pools recover, and confirm no "stuck" tasks trigger delayed side effects. **Removing the fault does not mean the system has fully recovered.**
 
-### Bước 8 — Ghi kết quả và hành động kỹ thuật
+### Step 8 — Record Outcomes and Engineering Actions
 
-Đối chiếu từng tiêu chí đã đề ra: đạt, chưa đạt hoặc thiếu bằng chứng. Ghi rõ phạm vi, thời gian, biểu đồ liên quan, trace mẫu, ảnh hưởng nghiệp vụ và nguyên nhân nghi ngờ. Nếu một giả thuyết không đúng, tạo công việc cải thiện cơ chế chịu lỗi rồi lặp lại thí nghiệm để xác nhận thay đổi.
+Evaluate each planned criterion: pass, fail, or inconclusive. Record scope, timestamps, relevant charts, sample traces, business impact, and suspected causes. When a hypothesis fails, file engineering work to strengthen fault tolerance and re-run the same experiment to verify fixes.
 
-## 8. Ví dụ tiêm lỗi ở ranh giới dịch vụ
+## 8. Example: Fault Injection at a Service Boundary
 
-Giả sử Checkout gọi Inventory thông qua interface ứng dụng sau:
+Suppose Checkout calls Inventory through this application interface:
 
 ~~~java
 public interface InventoryGateway {
@@ -178,10 +178,10 @@ public interface InventoryGateway {
 }
 ~~~
 
-Trong integration test, có thể thay implementation thật bằng một **test double có điều khiển**. Ví dụ giả mã Java sau minh họa chèn lỗi chính xác tại bước gọi Inventory:
+In integration tests, wrap the real implementation with a **controlled test double**. The Java pseudocode below illustrates injecting faults cleanly at the Inventory boundary:
 
 ~~~java
-// Pseudocode: chỉ sử dụng trong test profile, không đưa vào production bean.
+// Pseudocode: test profile only; never wire into production beans.
 final class InjectingInventoryGateway implements InventoryGateway {
     private final InventoryGateway delegate;
     private final Set<String> targetedOrderIds;
@@ -204,91 +204,91 @@ final class InjectingInventoryGateway implements InventoryGateway {
 }
 ~~~
 
-Các lớp Reservation và InventoryUnavailableException trong ví dụ là kiểu minh họa của ứng dụng. Để kiểm thử ở mức HTTP thật, đặt proxy test giữa Checkout và Inventory và cấu hình proxy trả 503 hoặc thêm độ trễ cho đúng endpoint/nhóm request. Không biến việc chèn lỗi thành nhánh nghiệp vụ mặc định trên production.
+`Reservation` and `InventoryUnavailableException` are illustrative application types. To test over real HTTP, place a test proxy between Checkout and Inventory configured to return 503 or inject latency for the specific endpoint/cohort. Never leave fault-injection branches inside production business logic.
 
-Thí nghiệm ở lớp ứng dụng trả lời câu hỏi: **Checkout xử lý phản hồi lỗi như thế nào?** Nó không chứng minh Kubernetes có chuyển traffic khỏi pod bị chết hay network mesh xử lý reset kết nối đúng. Muốn kiểm chứng hạ tầng, phải tiêm lỗi ở lớp hạ tầng tương ứng.
+Application-layer injection answers: **how does Checkout handle error responses?** It does not prove Kubernetes stops routing to a dead pod or that a service mesh handles TCP resets properly. Infrastructure resilience must be tested at the corresponding infrastructure layer.
 
-Ví dụ dùng một pod trong **namespace staging cô lập** để kiểm thử self-healing:
+Example using a single pod in an **isolated staging namespace** to test self-healing:
 
 ~~~text
-1. Xác định chính xác một pod Inventory thử nghiệm đang Ready.
-2. Đo phân phối traffic và số replica trước sự cố.
-3. Cho pod đó dừng theo thao tác có kiểm soát.
-4. Theo dõi readiness, routing, replacement pod và request đang xử lý.
-5. Dừng thí nghiệm nếu lỗi lan ngoài phạm vi đã đặt.
-6. Xác minh số replica, traffic và độ trễ trở lại baseline.
+1. Identify one specific Ready Inventory test pod.
+2. Measure traffic distribution and replica count beforehand.
+3. Terminate that pod in a controlled operation.
+4. Watch readiness, routing, replacement pod startup, and in-flight requests.
+5. Abort if errors spread beyond the allowed scope.
+6. Confirm replica counts, traffic split, and latency return to baseline.
 ~~~
 
-Không xóa tất cả pod bằng selector rộng khi mục tiêu chỉ là hỏng một instance. Cũng không dùng pod deletion để thay thế cho kịch bản kiểm tra lỗi logic trả HTTP 503: hai thử nghiệm chứng minh hai cơ chế khác nhau.
+Never delete all pods with a broad selector when intending to fail one instance. Nor should pod deletion substitute for testing HTTP 503 application logic: each test verifies a different mechanism.
 
-## 9. Cần quan sát những gì?
+## 9. What Should You Observe?
 
-Một dashboard chỉ cho biết số pod đang chạy là chưa đủ. Tối thiểu nên kết hợp bốn lớp tín hiệu:
+A dashboard showing only running pod counts is inadequate. Combine at least four signal layers:
 
-| Lớp tín hiệu | Ví dụ | Câu hỏi cần trả lời |
+| Signal Layer | Examples | Questions to Answer |
 |---|---|---|
-| Trải nghiệm người dùng | Success rate theo hành vi, lỗi nghiệp vụ, latency p95/p99 | Người dùng nhận kết quả gì, có chờ quá lâu không? |
-| Đường gọi giữa service | Timeout, HTTP status, retry count, circuit breaker state, dependency latency | Lỗi được chặn tại ranh giới nào, có khuếch đại không? |
-| Tài nguyên và hàng đợi | CPU, memory, connection/thread pool, queue lag, saturation | Có tài nguyên chung nào bị chiếm hết hoặc nghẽn không? |
-| Tính đúng đắn dữ liệu | Đơn đã xác nhận, stock reservation, payment attempts, idempotency key | Có side effect trùng hoặc trạng thái nửa chừng không? |
+| User experience | Behavior success rate, business errors, p95/p99 latency | What outcomes did users see, and did they wait too long? |
+| Inter-service call path | Timeouts, HTTP statuses, retry count, circuit breaker state, dependency latency | At which boundary was the fault contained, and did it amplify? |
+| Resources and queues | CPU, memory, connection/thread pools, queue lag, saturation | Was any shared resource exhausted or congested? |
+| Data correctness | Confirmed orders, stock reservations, payment attempts, idempotency keys | Were duplicate side effects or half-finished states created? |
 
-**Metrics:** Gắn nhãn service, dependency, route và fault experiment ID để so sánh nhóm thí nghiệm với nhóm đối chứng. Giữ cardinality ở mức hợp lý; không đẩy mọi orderId vào metric label.
+**Metrics:** Tag by service, dependency, route, and `fault_experiment_id` to compare test and control cohorts. Keep cardinality bounded; never push raw `orderId` into metric labels.
 
-**Traces:** Theo dõi một request từ Gateway đến Checkout, Inventory và Payment. Các span cần thể hiện latency, mã lỗi, lần thử lại và trạng thái kết thúc. Với thao tác bất đồng bộ, liên hệ trace/request ID với message xử lý sau.
+**Traces:** Follow a request from Gateway through Checkout, Inventory, and Payment. Spans should capture latency, error codes, retries, and final status. For async flows, correlate trace/request IDs with downstream messages.
 
-**Logs:** Ghi trạng thái fault được bật/tắt và thời điểm tương ứng; có correlation ID để truy nguyên. Không đưa secret, thông tin thanh toán hoặc dữ liệu cá nhân vào log thí nghiệm.
+**Logs:** Log fault enable/disable events with timestamps and correlation IDs for traceability. Never log secrets, payment credentials, or personal data in experiment logs.
 
-**Business invariants:** Đây là những điều phải đúng ngay cả khi một số request thất bại. Ví dụ: một khóa idempotency không tạo hai lần charge; một order không được xác nhận khi reserve thất bại; một message thất bại không mất dấu khi chuyển dead-letter queue.
+**Business invariants:** Properties that must hold even when requests fail. For example: one idempotency key never produces two charges; an order is never confirmed if reservation failed; a failing message is never lost when moved to a dead-letter queue.
 
-Không nên chỉ nhìn tổng HTTP error rate. Trong trường hợp chủ động trả 503 cho một nhóm nhỏ, error rate tăng trong nhóm đó là dự kiến; vấn đề là **mức độ lan truyền, thời gian phản hồi, hiệu ứng phụ và khả năng phục hồi**.
+Do not inspect only overall HTTP error rates. When intentionally injecting 503 on a small cohort, higher errors in that cohort are expected; what matters is **propagation, response timing, side effects, and recovery**.
 
-## 10. Những cơ chế chịu lỗi cần kiểm chứng
+## 10. Fault-Tolerance Mechanisms to Verify
 
-### Timeout và deadline
+### Timeouts and Deadlines
 
-Nếu Checkout cho phép request tối đa 1,5 giây nhưng một lần gọi Inventory có timeout 5 giây, Checkout không thể giữ deadline tổng. Thiết kế timeout cần xét ngân sách thời gian còn lại và chi phí mỗi bước.
+If Checkout has a 1.5-second overall request cap while one Inventory call has a 5-second timeout, Checkout cannot uphold its total deadline. Timeout design must consider remaining time budgets and per-step costs.
 
-Tiêm độ trễ 2 giây vào Inventory để xem Checkout có hủy lời gọi đúng hạn, giải phóng connection và trả phản hồi có thể dự đoán hay không. Một timeout ở tầng API nhưng downstream vẫn tiếp tục làm việc vô hạn là dấu hiệu cần điều tra.
+Inject 2 seconds of latency into Inventory to verify Checkout aborts on time, frees connections, and responds predictably. An API-layer timeout while the downstream keeps working indefinitely signals missing cancellation propagation.
 
-### Retry có giới hạn
+### Bounded Retries
 
-Retry chỉ hợp lý với lỗi tạm thời, operation phù hợp và ngân sách thời gian còn lại. Mỗi request thử lại tăng tải lên dependency đang gặp khó khăn.
+Retries make sense only for transient errors, appropriate operations, and remaining time budget. Every retry adds load to a struggling dependency.
 
-Nếu 100 request/giây ban đầu, mỗi request thử tối đa 3 lần, tải lý thuyết ở đường phụ thuộc có thể vọt lên gần 300 lời gọi/giây khi mọi lần đều thất bại. Phải đo số lần thử thực tế, đặt backoff có jitter và tôn trọng idempotency. Không retry mù một thao tác thanh toán không xác định trạng thái.
+With 100 initial requests/second and 3 max attempts per request, theoretical downstream load can approach 300 calls/second when every attempt fails. Measure actual attempt counts, apply backoff with jitter, and enforce idempotency. Never blindly retry a payment call whose status is unknown.
 
-### Circuit breaker
+### Circuit Breakers
 
-Khi lỗi vượt ngưỡng, circuit breaker cho phép fail fast để tránh tiếp tục chờ dependency. Fault injection nên chứng minh cả ba giai đoạn: phát hiện lỗi để mở circuit, bảo vệ tài nguyên khi circuit mở, và thử hồi phục có giới hạn khi dependency khỏe trở lại.
+When errors exceed thresholds, circuit breakers fail fast to stop waiting on the dependency. Fault injection should verify all three phases: detecting faults to open the circuit, protecting resources while open, and testing recovery under limits once the dependency heals.
 
-Nếu breaker mở quá nhạy, lượng request bị từ chối có thể cao hơn cần thiết. Nếu nó không tự đóng sau khi dependency khỏe, hệ thống vẫn gián đoạn dù fault đã bị gỡ.
+If a breaker trips too aggressively, valid traffic gets rejected unnecessarily. If it fails to close after the dependency recovers, service remains disrupted even after the fault ends.
 
-### Bulkhead và giới hạn tài nguyên
+### Bulkheads and Resource Limits
 
-Một dependency chậm không được chiếm toàn bộ thread, worker hoặc connection của các endpoint khác. Tạo độ trễ chỉ trên lời gọi Inventory rồi đo latency của các tuyến không liên quan để kiểm chứng cô lập. Nếu một lỗi downstream làm mọi endpoint cùng chậm, cần xem xét pool chia sẻ, queue không giới hạn hoặc concurrency cap.
+A slow dependency must not consume all threads, workers, or connections needed by other endpoints. Inject latency on Inventory calls alone and measure unrelated route latency to verify isolation. If one slow downstream slows down every endpoint, examine shared pools, unbounded queues, or missing concurrency caps.
 
-### Graceful degradation và fail closed
+### Graceful Degradation and Fail Closed
 
-Không phải luồng nào cũng được phép “phục vụ dữ liệu cũ”. Trang gợi ý sản phẩm có thể dùng cache cũ; xác nhận tồn kho hoặc chuyển tiền có thể cần **fail closed** và trả trạng thái chưa thể xử lý. Một fallback chỉ được coi là đúng khi bảo toàn hợp đồng nghiệp vụ.
+Not every flow may "serve stale data." Product recommendations can use cached results; stock reservation or money movement may need to **fail closed** and report inability to process. A fallback is only correct when it upholds the business contract.
 
-### Idempotency, queue và bù trừ
+### Idempotency, Queues, and Compensation
 
-Thử nghiệm network timeout có thể tạo kết quả không rõ: thao tác upstream đã hoàn tất nhưng response bị mất. Dùng idempotency key để ngăn side effect trùng và cơ chế truy vấn trạng thái để hòa giải. Với Saga, phải quan sát bước bù trừ và trạng thái cuối, không chỉ HTTP response của bước đầu.
+Network timeout experiments can yield ambiguous results: the upstream operation finished yet the response vanished. Use idempotency keys to stop duplicate side effects and status queries to reconcile. For Sagas, verify compensating actions and final state—not just the initial HTTP response.
 
-## 11. Đọc kết quả: thành công, thất bại và tín hiệu bất ngờ
+## 11. Interpreting Results: Success, Failure, and Unexpected Signals
 
-**Trường hợp A — Chịu lỗi đúng:** Inventory trả 503 cho nhóm thử nghiệm; Checkout từ chối đơn bị ảnh hưởng trong giới hạn thời gian; các endpoint khác ổn định; retry được khống chế; sau khi bỏ fault, các chỉ số trở về baseline. Điều này hỗ trợ giả thuyết trong *phạm vi đã kiểm thử*, không chứng minh hệ thống chịu được mọi loại lỗi.
+**Case A — Proper fault tolerance:** Inventory returns 503 for the test slice; Checkout rejects impacted orders within time bounds; unrelated endpoints stay steady; retries remain capped; after fault removal, metrics return to baseline. This supports the hypothesis *within the tested scope*, though it does not prove immunity to all failure modes.
 
-**Trường hợp B — Lỗi khuếch đại:** Chỉ 10% request bị tiêm 503 nhưng hầu hết request Checkout trở nên chậm. Metrics cho thấy connection pool cạn và số retry tăng đột biến. Hướng xử lý: timeout chặt hơn, giới hạn retry theo deadline, concurrency cap/bulkhead và backpressure; sau sửa cần lặp lại cùng thí nghiệm để so sánh.
+**Case B — Fault amplification:** Only 10% of requests receive 503, yet nearly all Checkout requests turn slow. Metrics show exhausted connection pools and spiking retries. Next steps: tighter timeouts, deadline-aware retry limits, concurrency caps/bulkheads, and backpressure; afterward, re-run the same experiment to compare.
 
-**Trường hợp C — Hồi phục bề mặt:** HTTP success rate quay lại bình thường ngay sau khi gỡ fault, nhưng queue lag vẫn tăng, pending reservation tồn tại hoặc Payment nhận lệnh xử lý trùng. Thí nghiệm chưa đạt tiêu chí phục hồi nghiệp vụ; cần kiểm tra asynchronous worker, transaction và idempotency.
+**Case C — Superficial recovery:** HTTP success rates bounce back immediately after fault removal, yet queue lag keeps climbing, pending reservations linger, or Payment receives duplicate commands. The experiment failed business recovery criteria; inspect async workers, transactions, and idempotency.
 
-**Trường hợp D — Không đủ bằng chứng:** Metric không phân biệt nhóm test và nhóm đối chứng, hoặc không có trace tại bước Inventory. Không được kết luận “pass” chỉ vì dashboard tổng có vẻ ổn; cần bổ sung observability và thử lại.
+**Case D — Insufficient evidence:** Metrics fail to separate test and control cohorts, or traces omit the Inventory span. Never declare "pass" just because top-level dashboards look fine; fix observability and retest.
 
-Khi kết quả không phù hợp, tìm nguyên nhân theo đường đi của request và thời điểm fault xuất hiện. Không mặc định mọi thay đổi metric đều do thí nghiệm: deploy, thay đổi tải và sự cố nền có thể gây nhiễu.
+When outcomes deviate, trace along the request path and fault timeline. Do not assume every metric shift came from the experiment: concurrent deploys, traffic shifts, or background incidents can confound results.
 
-## 12. Mẫu bản ghi thí nghiệm hoàn chỉnh
+## 12. Complete Experiment Record Template
 
-Dưới đây là một **biên bản minh họa** để thấy kết quả cần có; các số liệu là giả định, không phải dữ liệu đo từ một hệ thống thật.
+Below is an **illustrative log** showing required fields; numbers are hypothetical, not measurements from a real system.
 
 ~~~yaml
 experiment:
@@ -318,39 +318,39 @@ outcome: hypothesis-supported-in-tested-scope
 follow_up: re-run with latency injection and lost-response scenario
 ~~~
 
-Một biên bản thật nên liên kết đến biểu đồ theo mốc thời gian, trace đại diện, cấu hình injection, phiên bản triển khai và kết quả kiểm tra dữ liệu. Nếu phát hiện lỗi, kèm nguyên nhân và việc khắc phục có người phụ trách. Nội dung có thể lưu trong kho tài liệu thí nghiệm hoặc issue tracker mà nhóm đang sử dụng.
+A real record should link to timeline charts, representative traces, injection configuration, deployed versions, and data-integrity checks. If defects appear, include root cause and remediation owners. Store records in your team's experiment repository or issue tracker.
 
-## 13. Các sai lầm thường gặp
+## 13. Common Mistakes
 
-1. **Tắt ngẫu nhiên nhiều service cùng lúc.** Không xác định được fault nào gây ra triệu chứng. Hãy bắt đầu với một biến độc lập và mở rộng dần.
-2. **Không có giả thuyết trước khi chạy.** Sau sự cố chỉ còn ảnh chụp metric mà không biết thế nào là đạt. Hãy mô tả hành vi mong đợi và ngưỡng cụ thể.
-3. **Chỉ đo availability.** Dịch vụ còn trả HTTP 200 nhưng đơn hàng, tồn kho hoặc thanh toán sai. Hãy thêm business invariants.
-4. **Coi retry là giải pháp cho mọi lỗi.** Retry có thể gây retry storm và trùng side effect. Hãy xác định lỗi nào retry được, giới hạn số lần và bảo đảm idempotency.
-5. **Quên quan sát thời gian sau khi gỡ lỗi.** Queue và tác vụ bất đồng bộ có thể tiếp tục thất bại. Hãy đo recovery window đủ dài.
-6. **Để rule tiêm lỗi lan ra ngoài phạm vi.** Một nhãn chọn traffic hoặc selector sai có thể ảnh hưởng hệ thống khác. Hãy cô lập namespace, tenant, endpoint hoặc canary rõ ràng.
-7. **Kiểm thử mỗi lần một kiểu tải khác nhau.** Không so sánh được p95 hay saturation. Hãy cố định profile tải hoặc ghi lại khác biệt.
-8. **Dùng dữ liệu thực cho kịch bản có thể gây side effect.** Tình huống payment/order cần provider giả lập hoặc dataset dùng riêng.
-9. **Chứng minh một fault rồi suy diễn cho mọi fault.** HTTP 503, TCP reset, timeout và phản hồi bị mất có các ngữ nghĩa khác nhau; thiết kế bộ thí nghiệm theo từng rủi ro.
-10. **Không lặp lại sau khi sửa.** Một cải tiến chỉ đáng tin khi cùng giả thuyết được kiểm chứng với điều kiện tương đương.
+1. **Killing multiple random services at once.** Impossible to tell which fault caused which symptom. Start with one independent variable and expand gradually.
+2. **Running without a hypothesis.** Afterwards you only have metric screenshots with no pass/fail criteria. Define expected behavior and concrete thresholds upfront.
+3. **Measuring availability alone.** Services return HTTP 200 while orders, stock, or payments are wrong. Always add business invariants.
+4. **Treating retries as a cure-all.** Retries can cause retry storms and duplicate side effects. Define retryable errors, bound attempts, and enforce idempotency.
+5. **Forgetting to monitor post-removal recovery.** Queues and async tasks can keep failing. Observe an adequate recovery window.
+6. **Letting injection rules leak out of scope.** A loose traffic label or selector can hit unintended systems. Isolate namespaces, tenants, endpoints, or canaries strictly.
+7. **Testing under different load shapes each time.** Makes p95 or saturation incomparable. Hold a steady load profile or document changes.
+8. **Using live production data for side-effecting tests.** Payment/order scenarios require simulated providers or isolated datasets.
+9. **Proving one fault and extrapolating to all faults.** HTTP 503, TCP resets, timeouts, and dropped responses carry different semantics; design experiments per risk.
+10. **Failing to retest after fixes.** An improvement is only trustworthy once the same hypothesis passes under equivalent conditions.
 
-## 14. Bài thực hành có hướng dẫn
+## 14. Guided Practice Labs
 
-**Bài 1 — Tối ưu ranh giới timeout**
+**Lab 1 — Tightening timeout boundaries**
 
-Cho Checkout có deadline tổng 1.000 ms. Inventory thỉnh thoảng chậm 1.800 ms. Hãy thiết kế thí nghiệm tiêm latency chỉ vào đường Checkout → Inventory ở staging: đặt baseline và ngưỡng dừng, quan sát p95, connection pool và request đang chạy. Kỳ vọng: Checkout fail fast trước deadline tổng; request không thử nghiệm vẫn ổn định; sau khi ngừng fault, tài nguyên được giải phóng. Nếu lớp HTTP timeout nhưng lời gọi bên trong còn chạy, hãy xác định điểm cần truyền deadline hoặc cancellation.
+Suppose Checkout has a 1,000 ms overall deadline. Inventory occasionally stalls for 1,800 ms. Design a staging latency-injection experiment targeting only Checkout → Inventory: capture baseline and abort limits, and track p95, connection pools, and in-flight requests. Expected: Checkout fails fast before the overall deadline; non-test requests stay steady; after removing the fault, resources release cleanly. If the HTTP layer times out while inner work keeps running, locate where deadlines or cancellation must be propagated.
 
-**Bài 2 — Mất response sau side effect**
+**Lab 2 — Lost response after side effect**
 
-Giả lập Payment đã chấp nhận charge nhưng response về Checkout bị cắt trước khi người gọi nhận được. Sau đó Checkout retry cùng khóa idempotency. Thiết kế assertion nghiệp vụ: tổng charge cho một đơn không vượt một; trạng thái thanh toán truy vấn được; nếu outcome chưa rõ, Checkout không tự tạo charge mới với khóa khác. Quan sát trace, payment attempts và thao tác hòa giải. Bài này kiểm chứng tính đúng đắn phân tán sâu hơn một trường hợp HTTP 503 thông thường.
+Simulate Payment accepting a charge while the response back to Checkout drops before arrival. Checkout then retries with the same idempotency key. Write business assertions: total charges per order never exceed one; payment status is queryable; on unknown outcome, Checkout never creates a new charge with a different key. Inspect traces, payment attempts, and reconciliation flows. This tests deeper distributed correctness than a standard HTTP 503 test.
 
-**Bài 3 — Một instance bị dừng**
+**Lab 3 — Terminating one instance**
 
-Trong staging có nhiều replica Inventory. Dừng một instance xác định và đo tỷ lệ lỗi request đang xử lý, tốc độ load balancer loại instance không còn Ready, khả năng tạo replica thay thế và mức độ ảnh hưởng đến các endpoint khác. Đặt điều kiện dừng nếu traffic ngoài nhóm thử nghiệm giảm mạnh hoặc cụm không còn khả năng phục vụ đủ tải. Sau khi hệ thống phục hồi, so sánh baseline trước và sau thử nghiệm.
+In staging with multiple Inventory replicas, terminate one specific instance and measure in-flight request error rate, load balancer eviction speed for non-Ready instances, replacement pod startup, and impact on other endpoints. Set abort triggers if control traffic degrades or the cluster loses capacity to serve load. After recovery, compare pre- and post-experiment baselines.
 
-Các bài thực hành có thể thực hiện riêng biệt. Mỗi bài trả lời một câu hỏi khác nhau: giới hạn thời gian, bảo vệ side effect hoặc tự phục hồi ở tầng hạ tầng.
+These labs can run independently. Each answers a distinct question: time bounds, side-effect safety, or infrastructure self-healing.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Khả năng phục hồi không được xác định chỉ bằng số replica, sự hiện diện của retry hay việc đã cấu hình circuit breaker. Nó cần được **chứng minh bằng thí nghiệm có mục tiêu**: chọn một rủi ro cụ thể, phát biểu giả thuyết, khoanh vùng fault, đo trải nghiệm và dữ liệu, dừng an toàn, rồi kiểm tra trạng thái sau phục hồi.
+Resilience is not proven by replica counts, having retries enabled, or configuring a circuit breaker. It must be **verified through targeted experiments**: pick a specific risk, state a hypothesis, contain the fault, measure user experience and data integrity, abort safely when needed, and verify post-recovery state.
 
-Một thí nghiệm có giá trị khi nó tạo ra kết luận đủ rõ để quyết định kỹ thuật tiếp theo: cơ chế chịu lỗi đang hoạt động trong phạm vi nào, còn lỗ hổng ở đâu và cần thử lại kịch bản nào sau khi cải thiện hệ thống.
+An experiment is valuable when it yields clear evidence for the next engineering decision: where fault tolerance holds, where gaps remain, and which scenario to retest after fixing the system.

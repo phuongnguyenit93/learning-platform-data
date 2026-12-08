@@ -1,422 +1,422 @@
-# Phân biệt epic, user story, task, bug và spike
+# Distinguishing Epic, User Story, Task, Bug, and Spike
 
-## 1. Vì sao cần phân biệt năm loại hạng mục?
+## 1. Why Distinguish Five Types of Work Items?
 
-Một Product Backlog trong phát triển phần mềm có thể chứa nhu cầu lớn cần nghiên cứu, chức năng đủ nhỏ để giao cho người dùng, việc kỹ thuật cần làm, lỗi phải khắc phục và câu hỏi chưa có lời giải. Nếu tất cả được ghi như nhau dưới tên “task”, nhóm rất dễ đánh mất **giá trị cần đạt**, ước lượng thiếu nhất quán, triển khai nhiều việc cùng lúc nhưng ít kết quả hoàn chỉnh.
+A Product Backlog in software development can hold large needs requiring exploration, capabilities small enough to ship to users, technical implementation steps, defects to fix, and unanswered questions. If everything is recorded identically under the label "task," the team easily loses sight of **the value to achieve**, estimates inconsistently, and starts many items in parallel while finishing few complete outcomes.
 
-Ví dụ, một nền tảng học trực tuyến nhận yêu cầu “Cải thiện việc học viên đăng ký và bắt đầu khóa học”. Trong cuộc họp, nhiều người đề xuất:
+For example, an online learning platform receives a request: "Improve how learners enroll in and start courses." During a meeting, people propose:
 
-- Xây toàn bộ hệ thống đăng ký khóa học.
-- Cho học viên đăng ký một khóa miễn phí.
-- Tạo API ghi danh và thêm ràng buộc dữ liệu chống đăng ký trùng.
-- Sửa lỗi người học được báo đăng ký thành công nhưng chưa có quyền học.
-- Thử xem dịch vụ thanh toán đang dùng có hỗ trợ xác nhận giao dịch bất đồng bộ không.
+- Build the entire course registration system.
+- Let learners enroll in a free course.
+- Create an enrollment API and add a uniqueness constraint to prevent duplicate registrations.
+- Fix a bug where learners are told enrollment succeeded yet still lack access to lessons.
+- Check whether the current payment provider supports asynchronous transaction confirmation.
 
-Đó là năm kiểu công việc có mục đích khác nhau. Nhóm cần biết mục nào thể hiện **mục tiêu lớn**, mục nào bàn giao **giá trị sử dụng**, mục nào là **bước triển khai**, mục nào xử lý **sai lệch hiện có**, và mục nào tạo **thông tin cho quyết định**.
+These are five types of work with distinct purposes. The team needs to know which states a **large goal**, which delivers **usable value**, which is an **implementation step**, which addresses an **existing discrepancy**, and which generates **information for a decision**.
 
-Trong phạm vi Agile, việc phân biệt giúp nhóm nối một nhu cầu với user story và các quyết định ưu tiên; phối hợp qua Scrum hoặc Kanban; dùng thực hành kỹ thuật XP để giữ chất lượng; cuối cùng quan sát **phản hồi sớm**, **sản phẩm tăng dần** và **luồng công việc** để cải tiến liên tục.
+Within Agile, distinguishing these helps connect a need to user stories and prioritization decisions; coordinate via Scrum or Kanban; apply XP engineering practices to protect quality; and observe **early feedback**, **incremental product delivery**, and **workflow** for continuous improvement.
 
-> **Lưu ý:** Epic, user story, task, bug và spike là các khái niệm/quy ước lập kế hoạch rất phổ biến, **không phải năm loại hạng mục bắt buộc do Scrum Guide định nghĩa**. Trong Scrum, *Product Backlog Item* (PBI) là thuật ngữ bao quát; nhóm có thể dùng nhãn phù hợp để quản lý công việc. Tránh biến cách phân loại của một công cụ quản lý dự án thành “quy định bắt buộc của Agile”.
+> **Note:** Epic, user story, task, bug, and spike are widely used planning concepts and conventions, **not five mandatory item types defined by the Scrum Guide**. In Scrum, *Product Backlog Item* (PBI) is the overarching term; teams can use labels suited to managing their work. Avoid turning a project-management tool's taxonomy into a "mandatory Agile rule."
 
-## 2. Bảng phân biệt nhanh
+## 2. Quick Comparison Table
 
-| Loại hạng mục | Câu hỏi chính | Đầu ra mong đợi | Ví dụ với nền tảng học |
+| Item Type | Core Question | Expected Output | Learning Platform Example |
 | --- | --- | --- | --- |
-| **Epic** | Mục tiêu/nhóm nhu cầu lớn nào cần được giải quyết qua nhiều lát? | Phạm vi giá trị được chia thành các phần có thể ưu tiên và bàn giao | “Học viên có thể ghi danh và quản lý các khóa học của mình” |
-| **User story** | Ai cần khả năng nào để đạt lợi ích gì? | Hành vi người dùng có thể kiểm chứng trong increment hoàn chỉnh | “Là học viên, tôi muốn đăng ký khóa miễn phí để bắt đầu học” |
-| **Task** | Cần thực hiện bước cụ thể nào để hoàn thành công việc? | Một phần việc triển khai/kiểm thử/thiết kế đã thực hiện | “Tạo ràng buộc duy nhất cho đăng ký hiệu lực” |
-| **Bug (defect)** | Hành vi thực tế sai so với điều đã được thống nhất ở đâu? | Sai lệch được sửa và có bằng chứng xác nhận | “Nhấn hai lần tạo hai đăng ký hiệu lực cho cùng khóa” |
-| **Spike** | Cần giải đáp bất định nào trước khi cam kết thiết kế hoặc ước lượng? | Kết luận, bằng chứng, khuyến nghị và rủi ro còn lại | “Kiểm tra cách xử lý callback thanh toán gửi lặp” |
+| **Epic** | What large goal or cluster of needs requires multiple slices? | Value scope broken into prioritizable, deliverable parts | "Learners can enroll in and manage their courses" |
+| **User story** | Who needs what capability to achieve what benefit? | Verifiable user behavior in a finished increment | "As a learner, I want to enroll in a free course to start learning" |
+| **Task** | What concrete step is needed to complete the work? | A finished piece of coding, testing, or design | "Add uniqueness constraint for active enrollments" |
+| **Bug (defect)** | Where does actual behavior violate agreed expectations? | Discrepancy fixed with verification evidence | "Double-clicking creates two active enrollments for the same course" |
+| **Spike** | What uncertainty must be resolved before committing to a design or estimate? | Findings, evidence, recommendations, and remaining risks | "Test how payment callbacks handle duplicate webhook delivery" |
 
-Một hạng mục có thể **đổi trạng thái hoặc được phân rã** khi nhóm hiểu rõ hơn. Epic có thể được chia thành story; story có task; một bug có thể phát hiện trong quá trình làm story; một spike có thể dẫn tới story mới hoặc khiến nhóm hủy một phương án. Các mối quan hệ đó hữu ích nhưng không tạo thành cây phân cấp tuyệt đối cho mọi trường hợp.
+An item can **change state or be decomposed** as the team learns more. An epic can split into stories; stories have tasks; a bug might surface while building a story; a spike might yield new stories or lead the team to drop an option. These relationships are helpful, yet do not form a rigid hierarchy for every case.
 
-### Đừng dùng “độ lớn” làm tiêu chí duy nhất
+### Do Not Use "Size" as the Only Criterion
 
-Epic thường lớn hơn một user story, nhưng hai hạng mục cùng tốn ba ngày vẫn có thể khác loại: một story mang lại hành vi sử dụng mới; một spike dùng ba ngày để kiểm tra tính khả thi; một bug dùng ba ngày để phục hồi hành vi đã hứa. **Mục đích và tiêu chí hoàn tất** quan trọng hơn tên gọi và số giờ.
+Epics are usually larger than user stories, yet two items each taking three days can still be different types: a story delivers new user behavior; a spike spends three days checking feasibility; a bug spends three days restoring promised behavior. **Purpose and completion criteria** matter more than labels and hour counts.
 
-## 3. Epic: phạm vi giá trị lớn cần chia thành những lát nhỏ
+## 3. Epic: Large Value Scope Needing Smaller Slices
 
-**Epic** mô tả một mục tiêu hoặc tập hợp nhu cầu quá rộng để thực hiện, kiểm chứng và bàn giao như một hạng mục nhỏ. Nó thường tồn tại qua nhiều lần lập kế hoạch hoặc nhiều đợt phát hành. Epic giúp liên kết các story với một **kết quả sản phẩm**, tránh để backlog trở thành danh sách chức năng rời rạc.
+An **Epic** describes a goal or set of needs too broad to implement, verify, and deliver as a single small item. It often spans multiple planning cycles or releases. Epics help connect stories to a **product outcome**, preventing the backlog from turning into a disconnected list of features.
 
-**Ví dụ epic:**
+**Example epic:**
 
-> “Giúp học viên tự đăng ký, xem và quản lý quyền học đối với các khóa của mình, giảm nhu cầu liên hệ hỗ trợ để xác nhận ghi danh.”
+> "Enable learners to self-enroll, view, and manage access to their courses, reducing support inquiries for enrollment confirmation."
 
-Một epic hữu ích có thể ghi mục tiêu, nhóm người dùng chịu ảnh hưởng, bằng chứng ban đầu, ranh giới và các giả thuyết còn cần kiểm chứng. Epic không nhất thiết là cam kết phải xây tất cả khả năng được liệt kê lúc đầu. Khi hành vi thực tế thay đổi, nội dung hoặc thứ tự các story thuộc epic có thể được điều chỉnh.
+A useful epic may note the goal, affected user groups, initial evidence, boundaries, and hypotheses still needing validation. An epic is not automatically a commitment to build every capability listed upfront. As real user behavior shifts, the contents or order of stories inside an epic can be adjusted.
 
-### Chia epic theo giá trị sử dụng
+### Splitting an Epic by Usable Value
 
-Ví dụ các lát giá trị ứng viên cho epic trên:
+Candidate value slices for the epic above:
 
-1. Học viên đã đăng nhập ghi danh được vào **khóa miễn phí đang mở** và mở bài đầu.
-2. Học viên xem được **danh sách khóa đã ghi danh** và quay lại học.
-3. Học viên đủ điều kiện **hủy ghi danh** và thấy rõ hệ quả theo chính sách.
-4. Học viên **đăng ký khóa có phí** sau khi giao dịch được xác nhận hợp lệ.
+1. Logged-in learners enroll in an **open free course** and open the first lesson.
+2. Learners view their **enrolled courses list** and resume learning.
+3. Eligible learners **cancel enrollment** and see clear consequences per policy.
+4. Learners **enroll in paid courses** after a valid transaction is confirmed.
 
-Các lát này có thể mang lại giá trị riêng và có thể kiểm chứng; không nhất thiết phải phát triển theo đúng thứ tự nêu trên. Product Owner và nhóm dùng mức độ giá trị, rủi ro, phụ thuộc và phản hồi để ưu tiên.
+These slices deliver distinct, verifiable value and do not strictly have to be built in the order listed. The Product Owner and team use value, risk, dependencies, and feedback to prioritize.
 
-**Cách chia kém hiệu quả:** “Epic đăng ký” được tách thành “Story database”, “Story backend”, “Story frontend”, mỗi story chỉ được xem là xong khi các story khác hoàn thành. Đây thực chất là phân công theo tầng kỹ thuật. Nếu không có người dùng nào sử dụng được sau từng story, nhóm chưa nhận được lợi ích của bàn giao tăng dần.
+**Ineffective split:** Splitting "Registration Epic" into "Database Story," "Backend Story," and "Frontend Story," where each story is only truly done when the others finish. That is actually splitting by technical layer. If no user can use anything after each individual story, the team has not gained the benefit of incremental delivery.
 
-### Khi nào đóng một epic?
+### When Should an Epic Be Closed?
 
-Không nhất thiết chờ hoàn thành 100% các ý tưởng từng được ghi. Một epic có thể được xem là đáp ứng mục tiêu khi các outcome cần thiết đã được kiểm chứng và phần công việc còn lại không còn đáng ưu tiên; hoặc có thể bị dừng do bằng chứng mới. Quy định “đóng epic” là chính sách quản lý của nhóm/tổ chức, cần được diễn đạt minh bạch.
+You do not need to finish 100% of ideas ever attached to it. An epic can be considered fulfilled when target outcomes are verified and remaining ideas are no longer worth prioritizing, or it may be stopped based on new evidence. Rules for "closing an epic" are a team/organizational management policy and should be stated clearly.
 
-## 4. User story: nhu cầu nhỏ đủ để trao đổi và kiểm chứng giá trị
+## 4. User Story: A Need Small Enough to Discuss and Verify Value
 
-**User story** mô tả một khả năng từ góc nhìn người nhận giá trị. Mẫu phổ biến:
+A **User story** describes a capability from the beneficiary's viewpoint. Common template:
 
-> Là **[vai trò/người hưởng lợi]**, tôi muốn **[khả năng]**, để **[lợi ích hoặc kết quả mong muốn]**.
+> As a **[role/beneficiary]**, I want **[capability]**, so that **[desired benefit or outcome]**.
 
-Ví dụ:
+Example:
 
-> “Là học viên đã đăng nhập, tôi muốn ghi danh vào một khóa miễn phí đang mở để có thể bắt đầu học ngay từ trang chi tiết.”
+> "As a logged-in learner, I want to enroll in an open free course so that I can start learning right from the course details page."
 
-Story nhấn mạnh **ai** và **vì sao**. Câu một dòng không tự động là yêu cầu đầy đủ. Nhóm cần trao đổi các quy tắc và ví dụ quan trọng: điều kiện ghi danh, quyền truy cập, hành vi khi bấm lại, phản hồi khi khóa đã đóng.
+A story emphasizes **who** and **why**. A one-line sentence is not automatically a complete requirement. The team still must discuss key rules and examples: eligibility, permissions, repeated clicks, and feedback when a course is closed.
 
-### Mô hình 3C giúp hoàn thiện story
+### 3C Completes the Story
 
-- **Card:** mô tả ngắn nhu cầu để tạo điểm bắt đầu.
-- **Conversation:** trao đổi giữa người hiểu nghiệp vụ, sản phẩm, thiết kế, lập trình và kiểm thử.
-- **Confirmation:** xác định tiêu chí chấp nhận và ví dụ để biết đã đáp ứng đúng nhu cầu.
+- **Card:** short description of the need to start things off.
+- **Conversation:** discussion among business, product, design, engineering, and testing.
+- **Confirmation:** acceptance criteria and examples proving the right need is met.
 
-Một story tốt là **lời mời trao đổi về kết quả**. Nhóm có thể thay đổi cách triển khai nếu tìm ra phương án dễ dùng hơn, an toàn hơn hoặc ít tốn kém hơn, miễn đáp ứng các điều kiện đã thống nhất.
+A good story is **an invitation to discuss outcomes**. The team can change the implementation if they discover a simpler, safer, or cheaper option, provided it satisfies agreed conditions.
 
-### Ví dụ tiêu chí chấp nhận
+### Sample Acceptance Criteria
 
-Với story ghi danh khóa miễn phí:
+For the free-course enrollment story:
 
 ~~~gherkin
-Feature: Ghi danh khóa học miễn phí
+Feature: Free course enrollment
 
-  Scenario: Ghi danh thành công
-    Given học viên đã đăng nhập
-    And khóa học miễn phí đang nhận ghi danh
-    And học viên chưa có đăng ký hiệu lực cho khóa đó
-    When học viên xác nhận ghi danh
-    Then hệ thống ghi nhận đúng một đăng ký hiệu lực
-    And học viên có thể mở nội dung được phép học
-    And hệ thống hiển thị xác nhận thành công
+  Scenario: Successful enrollment
+    Given a learner is logged in
+    And the free course is open for enrollment
+    And the learner has no active enrollment for that course
+    When the learner confirms enrollment
+    Then the system records exactly one active enrollment
+    And the learner can open authorized lesson content
+    And the system displays confirmation of success
 
-  Scenario: Người học gửi yêu cầu lặp lại
-    Given học viên đã có đăng ký hiệu lực
-    When học viên gửi lại yêu cầu ghi danh cùng khóa
-    Then hệ thống không tạo đăng ký hiệu lực trùng
-    And hiển thị trạng thái phù hợp
+  Scenario: Learner submits repeated request
+    Given the learner already has an active enrollment
+    When the learner resubmits enrollment for the same course
+    Then the system does not create a duplicate active enrollment
+    And displays the appropriate status
 
-  Scenario: Khóa không còn nhận ghi danh
-    Given khóa học đã đóng ghi danh
-    When học viên yêu cầu ghi danh
-    Then hệ thống từ chối tạo đăng ký mới
-    And không cấp thêm quyền học
+  Scenario: Course is no longer open for enrollment
+    Given the course enrollment is closed
+    When the learner requests enrollment
+    Then the system rejects creating a new enrollment
+    And grants no additional learning access
 ~~~
 
-Đây là tiêu chí theo một **chính sách minh họa**. Trong dự án thật, Product Owner hoặc người có thẩm quyền nghiệp vụ cần xác nhận các từ “đang nhận”, “đăng ký hiệu lực” và cách xử lý đăng ký lại. Không tự suy quy tắc từ cách đặt tên bảng hay từ trải nghiệm của sản phẩm khác.
+These criteria reflect an **illustrative policy**. In a real project, the Product Owner or authorized domain owner must confirm definitions of "open," "active enrollment," and re-enrollment rules. Never infer business rules solely from table names or habits from other products.
 
-### Gợi ý INVEST để rà soát story
+### Reviewing Stories with INVEST
 
-| Chữ | Ý nghĩa | Câu hỏi kiểm tra |
+| Letter | Meaning | Check Question |
 | --- | --- | --- |
-| **I – Independent** | Ít phụ thuộc | Có thể đưa đến Done mà không phải đợi toàn bộ epic hoàn tất không? |
-| **N – Negotiable** | Có thể thương lượng | Nhóm còn lựa chọn được cách triển khai, phạm vi và xử lý chi tiết không? |
-| **V – Valuable** | Có giá trị | Ai nhận lợi ích cụ thể khi story hoàn tất? |
-| **E – Estimable** | Đủ rõ để ước lượng | Nhóm có hiểu việc cần làm và các rủi ro chính không? |
-| **S – Small** | Đủ nhỏ | Có thể hoàn thành trọn vẹn trong nhịp làm việc ngắn phù hợp không? |
-| **T – Testable** | Kiểm thử được | Có thể quan sát hành vi thành công và thất bại không? |
+| **I – Independent** | Few dependencies | Can it reach Done without waiting for the entire epic to finish? |
+| **N – Negotiable** | Open to negotiation | Do we still have choices on implementation, scope, and detail handling? |
+| **V – Valuable** | Valuable | Who receives a concrete benefit when the story is finished? |
+| **E – Estimable** | Clear enough to estimate | Does the team understand the work and main risks? |
+| **S – Small** | Small enough | Can it be finished end-to-end within an appropriate short cadence? |
+| **T – Testable** | Testable | Can we observe both passing and failing behaviors? |
 
-INVEST là công cụ gợi ý, không phải bài kiểm tra bắt buộc. Một số phụ thuộc kỹ thuật có thể không tránh được; mục tiêu là làm chúng đủ rõ và giảm phạm vi để có thể giao giá trị sớm.
+INVEST is a guiding tool, not a mandatory exam. Some technical dependencies are unavoidable; the aim is making them explicit and narrowing scope to deliver value early.
 
-## 5. Task: bước thực hiện cụ thể để đưa story đến Done
+## 5. Task: Concrete Steps to Bring a Story to Done
 
-**Task** là công việc mà nhóm cần làm để tạo ra kết quả của một story hoặc đáp ứng một mục tiêu kỹ thuật/vận hành cụ thể. Task thường được diễn đạt bằng hành động: triển khai, cấu hình, thiết kế, kiểm thử, rà soát, cập nhật tài liệu.
+A **Task** is work the team performs to build a story's outcome or satisfy a specific technical/operational goal. Tasks are typically phrased as actions: implement, configure, design, test, review, update docs.
 
-Ví dụ, để hoàn thành story “Ghi danh khóa miễn phí”, nhóm có thể tự chia thành:
+For example, to finish the "Free course enrollment" story, the team might break out:
 
-- Thiết kế thông báo thành công và lỗi phù hợp với hành vi người học.
-- Triển khai endpoint ghi danh và kiểm tra quyền phía máy chủ.
-- Thêm quy tắc/ràng buộc dữ liệu chống tạo đăng ký hiệu lực trùng.
-- Tích hợp nút ghi danh với trạng thái thật của hệ thống.
-- Viết kiểm thử cho đăng ký thành công, khóa đóng và yêu cầu gửi lặp.
-- Chuẩn bị khả năng theo dõi lỗi ghi danh sau phát hành.
+- Design success and error messages suited to learner actions.
+- Implement the enrollment endpoint and server-side permission checks.
+- Add data rules/constraints preventing duplicate active enrollments.
+- Connect the enroll button to real system state.
+- Write tests for successful enrollment, closed course, and repeated requests.
+- Set up post-release enrollment error monitoring.
 
-**Điều quan trọng:** đánh dấu từng task “Done” chưa đồng nghĩa story đã hoàn tất. Chỉ khi hành trình sử dụng được tích hợp, thỏa acceptance criteria và Definition of Done phù hợp thì nhóm mới có một increment có thể đánh giá.
+**Crucial point:** marking individual tasks "Done" does not mean the story is complete. Only when the user flow is integrated and passes acceptance criteria plus the appropriate Definition of Done does the team have an evaluable increment.
 
-### Task có nhất thiết phải nằm dưới user story?
+### Must Every Task Sit Under a User Story?
 
-Không. Có thể tồn tại công việc bảo trì, vận hành, nâng cấp công cụ, cải thiện pipeline hoặc chuẩn bị môi trường không gắn trực tiếp vào một story của người dùng. Nhóm nên gắn task với **mục đích cụ thể và điều kiện hoàn tất**, ví dụ “Bổ sung cảnh báo khi hàng đợi sự kiện thanh toán vượt ngưỡng để vận hành kịp xử lý”.
+No. Maintenance, operations, tool upgrades, pipeline improvements, or environment prep may exist without tying directly to one user story. Teams should attach tasks to **a concrete purpose and completion condition**, such as "Add alerts when the payment event queue exceeds threshold so ops can respond promptly."
 
-Việc dùng task độc lập hay biến công việc đó thành PBI phụ thuộc mức tác động, cách quản lý backlog và chính sách của nhóm. **Không cần bịa ra vai trò người dùng** cho một nhiệm vụ thuần kỹ thuật để hợp thức hóa nó thành user story.
+Whether to track it as a standalone task or elevate it to a PBI depends on impact, backlog management style, and team policy. **Never invent a fake user role** for purely technical work just to legitimize it as a user story.
 
-### Phân biệt task và story qua một câu hỏi
+### Distinguishing Task and Story with One Question
 
-Nếu chỉ hoàn thành hạng mục đó, người dùng hoặc bên nhận giá trị **có thể làm được việc có ý nghĩa nào**? Nếu câu trả lời là “chưa, còn phải hoàn thiện nhiều thành phần khác”, nó có thể là task triển khai hơn là một story có giá trị độc lập.
+If only that item is finished, **what meaningful action can a user or beneficiary perform**? If the answer is "none yet; many other pieces still need building," it is likely an implementation task rather than an independently valuable story.
 
-## 6. Bug: sai lệch giữa hành vi thực tế và kỳ vọng đã xác lập
+## 6. Bug: Discrepancy Between Actual Behavior and Agreed Expectations
 
-**Bug (defect)** là lỗi khiến phần mềm hoạt động không đúng với hành vi hoặc chất lượng cần đáp ứng. Căn cứ có thể đến từ acceptance criteria, quy tắc nghiệp vụ, hợp đồng API, yêu cầu bảo mật, ràng buộc dữ liệu hay đặc tính vốn phải có của hệ thống.
+A **Bug (defect)** is a flaw causing software to behave improperly relative to expected functionality or quality. Expectations may come from acceptance criteria, business rules, API contracts, security requirements, data invariants, or baseline system properties.
 
-Ví dụ:
+Example:
 
-> Học viên nhấn “Ghi danh” hai lần do mạng chậm. Hệ thống tạo hai bản ghi đăng ký hiệu lực trong khi chính sách chỉ cho phép một đăng ký hiệu lực cho mỗi học viên–khóa.
+> A learner clicks "Enroll" twice due to a slow network. The system creates two active enrollment records even though policy permits at most one active enrollment per learner–course pair.
 
-Đây là bug vì hành vi thực tế **vi phạm quy tắc đã thống nhất**, khác với một đề xuất chức năng mới “Cho phép học viên đăng ký nhiều khóa cùng lúc”.
+This is a bug because actual behavior **violates an agreed rule**, unlike a new feature request such as "Let learners enroll in multiple cohorts simultaneously."
 
-### Tách bug khỏi thay đổi nhu cầu
+### Separating Bugs from Requirement Changes
 
-| Tình huống | Phân loại thường phù hợp | Vì sao |
+| Situation | Usually Classified As | Why |
 | --- | --- | --- |
-| Hệ thống đã cam kết chỉ tạo một đăng ký nhưng tạo hai | **Bug** | Hành vi vi phạm kỳ vọng hiện có |
-| Người học muốn thêm chức năng hủy đăng ký, trước đây chưa hỗ trợ | **User story mới** | Năng lực/nghiệp vụ mới cần được ưu tiên |
-| Người dùng nói “Màu nút chưa đẹp” nhưng chưa có yêu cầu/tiêu chí rõ | **Phản hồi hoặc đề xuất cải tiến** | Chưa đủ căn cứ gọi là defect |
-| Trang ghi danh bị lỗi phân quyền, người A thấy dữ liệu người B | **Bug quan trọng về bảo mật** | Vi phạm quyền truy cập cần được khắc phục |
-| Chưa biết vì sao endpoint chậm bất thường sau tăng tải | **Điều tra bug/sự cố, có thể cần spike giới hạn** | Có dấu hiệu sai lệch, cần tìm nguyên nhân trước khi chọn cách sửa |
-| Cần tăng khả năng tải lên mức kinh doanh mới yêu cầu, hệ thống hiện đạt mức cũ | **Yêu cầu cải tiến/technical work**, tùy cam kết | Thay đổi ngưỡng không luôn là bug của hành vi hiện tại |
+| System promised at most one enrollment yet creates two | **Bug** | Violates existing agreed expectation |
+| Learners want a cancel-enrollment feature never supported before | **New user story** | New capability/business need requiring prioritization |
+| User says "button color isn't pretty" with no clear spec | **Feedback or improvement proposal** | Insufficient grounds to call it a defect |
+| Enrollment page leaks permissions; User A sees User B's data | **Critical security bug** | Access-control violation requiring remediation |
+| Endpoint is unusually slow after traffic growth; cause unknown | **Bug/incident investigation, possibly timeboxed spike** | Sign of anomaly; find root cause before choosing fix |
+| Need higher throughput for new business targets; system meets old targets | **Enhancement / technical work**, depending on SLA | Changed thresholds are not always bugs in current behavior |
 
-Phân loại phụ thuộc **hợp đồng sản phẩm và bối cảnh**, không chỉ vào mức độ khó chịu của người dùng.
+Classification depends on **product agreements and context**, not merely how annoyed users are.
 
-### Bug phát hiện khi story chưa Done
+### Bugs Found Before a Story Is Done
 
-Giả sử lập trình viên và kiểm thử đang làm story “Ghi danh khóa miễn phí”, nhưng kiểm thử phát hiện yêu cầu gửi lặp tạo đăng ký trùng. Nếu đây là tiêu chí chấp nhận chưa đạt, story **chưa được xem là Done**. Nhóm sửa sai lệch trong cùng phạm vi story; có thể tạo ticket bug con để tiện theo dõi, nhưng không được đánh dấu story hoàn thành rồi coi lỗi còn lại là việc tương lai nếu nó vi phạm Definition of Done.
+Suppose developers and testers are working on "Free course enrollment," and testing reveals repeated requests create duplicate enrollments. Since this violates an acceptance criterion, the story **cannot be marked Done**. The team fixes the discrepancy within the story's scope; they may log a child bug ticket for tracking, yet must never mark the story complete and push remaining broken criteria to the future if it violates the Definition of Done.
 
-### Bug phát hiện sau khi đã bàn giao
+### Bugs Found After Delivery
 
-Nếu tính năng đã hoàn thành và người dùng gặp lỗi trong vận hành, nhóm nên ghi bug có đủ dữ liệu để tái hiện và đánh giá tác động. Bug này có thể là PBI được Product Owner ưu tiên, hoặc đi qua cơ chế xử lý sự cố riêng nếu khẩn cấp. Không có quy định mọi bug đều phải chờ Sprint sau; sự cố ảnh hưởng bảo mật, dữ liệu hoặc dịch vụ cần xử lý theo mức độ rủi ro và quy trình đã thống nhất.
+If a completed feature exhibits an error in production, record a bug with enough data to reproduce and assess impact. This bug can become a PBI prioritized by the Product Owner, or go through a dedicated incident process if urgent. There is no rule forcing every bug to wait for the next Sprint; security, data, or service-impacting incidents should be handled per risk level and agreed processes.
 
-### Mẫu báo bug có thể hành động
+### Template for an Actionable Bug Report
 
 ~~~text
-Tiêu đề: Bấm Ghi danh lặp tạo hai đăng ký hiệu lực
-Bối cảnh: Khóa miễn phí đang mở, học viên đã đăng nhập
-Các bước tái hiện:
-  1. Mở trang chi tiết khóa chưa ghi danh
-  2. Gửi hai yêu cầu ghi danh gần như đồng thời
-Kết quả thực tế: Có hai đăng ký hiệu lực cho một học viên–khóa
-Kết quả mong đợi: Có tối đa một đăng ký hiệu lực theo quy tắc
-Ảnh hưởng: Dữ liệu sai; có thể ảnh hưởng báo cáo/quyền học
-Môi trường và phiên bản: <thông tin thực tế>
-Bằng chứng: <log hoặc yêu cầu đã được ẩn thông tin nhạy cảm>
-Trạng thái/ưu tiên: <do nhóm đánh giá sau khi xác minh>
+Title: Repeated Enroll click creates two active enrollments
+Context: Free course open, learner logged in
+Steps to reproduce:
+  1. Open course details page for an unenrolled course
+  2. Send two enrollment requests nearly simultaneously
+Actual result: Two active enrollments exist for one learner–course pair
+Expected result: At most one active enrollment per rule
+Impact: Corrupt data; may affect reporting and learning access
+Environment and version: <actual info>
+Evidence: <redacted logs or requests without sensitive info>
+Status / priority: <assessed by team after verification>
 ~~~
 
-Đừng đưa mật khẩu, token, dữ liệu học viên hoặc thông tin nhạy cảm vào ticket để chứng minh lỗi. Cần cung cấp bằng chứng đủ để tái hiện mà vẫn tuân thủ quy tắc bảo vệ dữ liệu.
+Never put passwords, tokens, student PII, or sensitive data into tickets as proof. Provide enough evidence to reproduce while respecting data-protection rules.
 
-### Severity khác priority
+### Severity vs. Priority
 
-- **Severity (mức nghiêm trọng):** tác động của lỗi lên chức năng, dữ liệu, an toàn, bảo mật, số người chịu ảnh hưởng.
-- **Priority (mức ưu tiên):** lỗi cần được giải quyết sớm đến đâu trong bối cảnh mục tiêu, rủi ro, chi phí và phụ thuộc hiện tại.
+- **Severity:** the defect's impact on functionality, data, safety, security, and number of affected users.
+- **Priority:** how soon the defect needs fixing given current goals, risks, costs, and dependencies.
 
-Lỗi có tác động nghiêm trọng thường cần ưu tiên cao, nhưng hai khái niệm không phải một. Chẳng hạn, lỗi thẩm mỹ xuất hiện ở trang chủ trước một chiến dịch quan trọng có thể được ưu tiên sửa sớm dù không gây mất dữ liệu; ngược lại, một lỗi hiếm gặp cần được thẩm định mức rủi ro trước khi chọn thứ tự xử lý. Ưu tiên xử lý sự cố có thể được điều chỉnh nhanh khi xuất hiện bằng chứng mới.
+High-severity bugs usually receive high priority, yet the two are not identical. For example, a cosmetic flaw on the homepage right before a major campaign might be prioritized quickly despite zero data loss; conversely, a rare edge-case bug needs risk assessment before deciding its fix order. Incident priority can shift rapidly as new evidence emerges.
 
-## 7. Spike: công việc học hỏi để giảm bất định
+## 7. Spike: Learning Work to Reduce Uncertainty
 
-**Spike** là hoạt động nghiên cứu, thử nghiệm hoặc chứng minh khái niệm được **giới hạn rõ câu hỏi và thời gian**, nhằm giúp nhóm ra quyết định phát triển. Spike thường xuất hiện khi chưa đủ thông tin để chọn cách triển khai, ước lượng hoặc đánh giá rủi ro.
+A **Spike** is a research, experimentation, or proof-of-concept activity with **a clearly defined question and timebox**, aimed at helping the team make a development decision. Spikes usually arise when there is insufficient information to choose an approach, estimate, or assess risk.
 
-Ví dụ, trước khi triển khai khóa trả phí, nhóm chưa biết dịch vụ thanh toán hiện có xử lý ra sao nếu callback gửi lặp hoặc đến sai thứ tự. Một spike hợp lý có thể là:
+For instance, before building paid courses, the team does not know how the current payment gateway handles duplicate or out-of-order callbacks. A sound spike might be:
 
-> “Trong tối đa hai ngày làm việc, xác minh hành vi callback lặp/đảo thứ tự của dịch vụ thanh toán trên môi trường thử nghiệm; đối chiếu tài liệu và đưa ra khuyến nghị xử lý tính idempotent kèm rủi ro còn lại.”
+> "Within at most two working days, test duplicate/out-of-order callback behavior of the payment gateway in sandbox; compare with docs and recommend an idempotency strategy along with remaining risks."
 
-**Đầu ra của spike** không nhất thiết là tính năng sản phẩm. Nó có thể là bảng kết quả thử nghiệm, mã mẫu giới hạn, quyết định thiết kế, danh sách rủi ro, một ước lượng được cập nhật hoặc kết luận “chưa đủ dữ liệu, cần đổi phương án”.
+**A spike's output** is not necessarily a production feature. It might be test findings, constrained sample code, a design decision, a risk list, a revised estimate, or the conclusion "insufficient support; switch approaches."
 
-### Spike tốt nên có cấu trúc
+### Good Spikes Have Structure
 
-| Thành phần | Ví dụ |
+| Component | Example |
 | --- | --- |
-| **Câu hỏi** | Callback giao dịch lặp có thể được xử lý an toàn bằng cơ chế nào? |
-| **Lý do quan trọng** | Nếu sai, học viên có thể được cấp quyền nhiều lần hoặc trạng thái thanh toán không nhất quán |
-| **Phạm vi** | Thử webhook trên sandbox với sự kiện lặp, thiếu, đến trễ |
-| **Giới hạn thời gian** | Tối đa hai ngày; đánh giá lại nếu chưa giải đáp |
-| **Đầu ra** | Bằng chứng thử, lựa chọn khuyến nghị, phụ thuộc, rủi ro còn lại |
-| **Quyết định sau spike** | Chọn phương án triển khai, chia user story hoặc hoãn tích hợp |
+| **Question** | Which mechanism safely handles duplicate payment callbacks? |
+| **Why it matters** | If wrong, learners could get double access or inconsistent payment states |
+| **Scope** | Test sandbox webhooks with duplicate, missing, and delayed events |
+| **Timebox** | Maximum two days; re-evaluate if unanswered |
+| **Output** | Test evidence, recommended option, dependencies, remaining risks |
+| **Post-spike decision** | Choose implementation approach, split user stories, or defer integration |
 
-Một spike có thể là **technical spike** (chủ yếu kiểm tra tính khả thi kỹ thuật) hoặc **functional/knowledge spike** (làm rõ nghiệp vụ, quy tắc, dữ liệu hoặc tính khả dụng). Điều quan trọng là câu hỏi chưa rõ và cách biết khi nào đã học đủ.
+A spike can be a **technical spike** (mainly checking technical feasibility) or a **functional/knowledge spike** (clarifying business rules, data, or usability). What matters is the specific unknown and knowing when enough has been learned.
 
-### Ba điều spike không phải
+### Three Things a Spike Is Not
 
-1. **Không phải cái cớ cho nghiên cứu vô hạn.** Nếu không có câu hỏi và giới hạn, hoạt động dễ kéo dài mà không tạo quyết định.
-2. **Không mặc nhiên là user story mang giá trị sử dụng.** Nó giúp giảm rủi ro, nhưng mã thử nghiệm chưa được kiểm thử/tích hợp theo DoD không nên được gọi là increment đã bàn giao.
-3. **Không thay thế việc thực hiện story.** Sau khi quyết định phương án, nhóm vẫn cần công việc triển khai, kiểm thử và bàn giao khả năng thật.
+1. **Not an excuse for open-ended research.** Without a question and timebox, research drags on without yielding decisions.
+2. **Not automatically a value-delivering user story.** It reduces risk, yet unverified prototype code not integrated per DoD must not be called a delivered increment.
+3. **Not a substitute for building the story.** After choosing an approach, the team still needs real implementation, testing, and delivery work.
 
-Nếu một đoạn mã trong spike hữu ích, nhóm có thể tái sử dụng **sau khi đánh giá và bổ sung chất lượng cần thiết**. Không nên tự động đưa mã thử nghiệm lên production chỉ vì kết quả nghiên cứu đã trả lời câu hỏi.
+If prototype code from a spike proves useful, the team can reuse it **only after reviewing and bringing it up to required quality**. Never push experimental spike code straight to production just because the research answered the question.
 
-## 8. Mối quan hệ giữa các loại hạng mục trong một ví dụ
+## 8. Relationships Among Item Types in One Example
 
 ~~~mermaid
 flowchart TD
-    A["Epic: Học viên tự quản lý việc ghi danh"] --> B["Story 1: Ghi danh khóa miễn phí"]
-    A --> C["Story 2: Xem các khóa của tôi"]
-    A --> D["Ứng viên story 3: Đăng ký khóa trả phí"]
-    B --> E["Task: API + kiểm tra quyền"]
-    B --> F["Task: UI + xử lý trạng thái"]
-    B --> G["Task: Kiểm thử tích hợp"]
-    E -. "Kiểm thử thấy sai lệch" .-> H["Bug: Ghi danh lặp tạo bản ghi trùng"]
-    D -. "Chưa rõ hợp đồng thanh toán" .-> I["Spike: Kiểm tra callback lặp"]
-    I -. "Kết luận và rủi ro" .-> D
+    A["Epic: Learners self-manage enrollments"] --> B["Story 1: Enroll in free course"]
+    A --> C["Story 2: View my courses"]
+    A --> D["Candidate Story 3: Enroll in paid course"]
+    B --> E["Task: API + permission checks"]
+    B --> F["Task: UI + status handling"]
+    B --> G["Task: Integration tests"]
+    E -. "Testing finds defect" .-> H["Bug: Duplicate clicks create two records"]
+    D -. "Payment contract unclear" .-> I["Spike: Test duplicate callbacks"]
+    I -. "Findings and risks" .-> D
 ~~~
 
-Sơ đồ mô tả **quan hệ minh họa**, không bắt buộc bug nằm dưới task hoặc spike luôn nằm dưới story. Một bug ảnh hưởng nhiều story có thể được theo dõi độc lập; một spike khám phá có thể thực hiện trước khi nhóm quyết định có tạo story hay không.
+The diagram shows **illustrative relationships**, not a mandate that bugs sit under tasks or spikes always sit under stories. A bug affecting multiple stories can be tracked independently; an exploratory spike can happen before the team even decides whether to create a story.
 
-### Một backlog có thể ghi năm loại hạng mục ra sao?
+### How One Backlog Might Capture All Five Types
 
-| ID minh họa | Loại | Tóm tắt | Tiêu chí hoàn tất phù hợp |
+| Sample ID | Type | Summary | Appropriate Completion Criteria |
 | --- | --- | --- | --- |
-| EP-01 | Epic | Học viên tự ghi danh và quản lý khóa | Outcome liên quan được đánh giá; các lát cần thiết được bàn giao hoặc có quyết định dừng |
-| US-01 | User story | Học viên ghi danh khóa miễn phí | Chạy luồng thật, thỏa acceptance criteria và DoD |
-| TASK-01 | Task | Bổ sung kiểm tra quyền và ràng buộc dữ liệu | Thay đổi được tích hợp, được kiểm tra theo công việc |
-| BUG-01 | Bug | Ghi danh lặp tạo dữ liệu trùng | Lỗi được tái hiện, sửa, kiểm thử hồi quy và xác minh |
-| SPIKE-01 | Spike | Kiểm tra callback thanh toán gửi lặp | Có bằng chứng, khuyến nghị và quyết định tiếp theo trong timebox |
+| EP-01 | Epic | Learners self-enroll and manage courses | Target outcomes evaluated; needed slices delivered or decision made to stop |
+| US-01 | User story | Learner enrolls in a free course | Real flow works, meets acceptance criteria and DoD |
+| TASK-01 | Task | Add permission check and data constraint | Change integrated and verified within work scope |
+| BUG-01 | Bug | Duplicate enrollment creates twin records | Bug reproduced, fixed, regression-tested, and verified |
+| SPIKE-01 | Spike | Check duplicate payment webhook callbacks | Evidence, recommendation, and next decision delivered within timebox |
 
-Không nên so sánh “năm hạng mục Done” trong bảng như năm đơn vị giá trị tương đương. Mỗi loại có bản chất và đầu ra khác nhau.
+Do not compare "five items Done" in this table as five equal units of value. Each type has a distinct nature and output.
 
-## 9. Cách quyết định loại hạng mục khi nhận một yêu cầu
+## 9. How to Decide Item Type When Receiving a Request
 
-Khi một yêu cầu xuất hiện, thử hỏi theo thứ tự:
+When a request arrives, try asking in order:
 
-1. **Có hành vi nào đã thống nhất nhưng hệ thống làm sai không?** Nếu có, ghi nhận và xác minh **bug**; xác định mức tác động/khẩn cấp.
-2. **Vấn đề chính là chưa biết điều gì quan trọng để lựa chọn không?** Nếu có, tạo một **spike có giới hạn** hoặc hoạt động discovery tương ứng.
-3. **Mục tiêu quá rộng, gồm nhiều hành vi có thể bàn giao độc lập không?** Nếu có, dùng **epic** để gom phạm vi và tách story.
-4. **Có một hành vi có giá trị, đủ nhỏ và có thể kiểm chứng từ góc nhìn người hưởng lợi không?** Nếu có, mô tả **user story** cùng tiêu chí chấp nhận.
-5. **Đây là bước thực hiện cụ thể để hoàn thành một kết quả đã rõ?** Nếu có, tạo **task** phù hợp.
+1. **Is agreed behavior broken in the system?** If yes, log and verify a **bug**; determine impact and urgency.
+2. **Is the main obstacle a critical unknown blocking a choice?** If yes, create a **timeboxed spike** or matching discovery activity.
+3. **Is the goal too broad, spanning multiple independently deliverable behaviors?** If yes, use an **epic** to frame scope and split stories.
+4. **Is there a valuable, small, verifiable behavior from a beneficiary's perspective?** If yes, describe a **user story** with acceptance criteria.
+5. **Is this a concrete implementation step toward an already clear outcome?** If yes, create a fitting **task**.
 
-Các câu hỏi này là **gợi ý phân tích**, không phải thuật toán cứng. Một sự cố có thể đồng thời cần bug để theo dõi sai lệch và spike để tìm nguyên nhân khó; kết quả spike có thể dẫn đến task và kiểm thử mới.
+These questions are **analytical prompts**, not a rigid algorithm. An incident may simultaneously need a bug to track the flaw and a spike to diagnose a tricky root cause; spike results can lead to new tasks and tests.
 
-### Ví dụ phân loại những câu thường gặp
+### Classifying Common Requests
 
-| Yêu cầu nhận được | Loại thường phù hợp | Lý do |
+| Request Received | Usually Fits | Reason |
 | --- | --- | --- |
-| “Xây toàn bộ khả năng học viên tự quản lý khóa.” | Epic | Phạm vi lớn, nhiều hành vi người dùng |
-| “Là học viên, tôi muốn xem khóa đã đăng ký để quay lại học.” | User story | Có đối tượng, lợi ích và hành vi kiểm chứng được |
-| “Viết integration test cho luồng ghi danh.” | Task | Một bước để hoàn thành/đảm bảo chất lượng |
-| “Mỗi lần tải lại trang, tiến độ bài học bị mất.” | Bug nếu đã có cam kết lưu tiến độ | Sai hành vi đã mong đợi, cần xác minh |
-| “Thử ba phương án cache xem có đáp ứng tải dự kiến không.” | Spike | Trả lời bất định về kỹ thuật |
-| “Tăng độ tin cậy và hiệu năng hệ thống.” | Epic/initiative hoặc mục tiêu kỹ thuật cần phân rã | Quá rộng, cần nêu tiêu chí và các lát cụ thể |
-| “Tạo bảng mới để hỗ trợ chức năng ghi danh.” | Task | Chi tiết triển khai, không tự nó là lợi ích người dùng |
-| “Thêm chức năng đặt lịch học theo múi giờ.” | User story hoặc epic tùy phạm vi | Nhu cầu mới; chia theo kết quả và biến thể |
-| “Không biết dịch vụ nhắc học có bị giới hạn tốc độ gửi.” | Spike | Cần đo/tra cứu giới hạn trước khi thiết kế |
-| “Lỗi tải trang sau bản phát hành hôm qua.” | Bug/sự cố cần triage | Hệ thống hiện hoạt động sai; mức khẩn cần xác định |
-| “Xem học viên muốn điểm thưởng hay nhắc học.” | Hoạt động discovery/spike có câu hỏi rõ | Đang kiểm chứng nhu cầu, chưa đủ căn cứ cam kết tính năng |
+| "Build full learner self-management for courses." | Epic | Large scope, multiple user behaviors |
+| "As a learner, I want to see enrolled courses to resume studying." | User story | Has actor, benefit, and verifiable behavior |
+| "Write integration tests for the enrollment flow." | Task | A step toward finishing/assuring quality |
+| "Lesson progress disappears on every page reload." | Bug if saving progress was promised | Violates expected behavior; verify first |
+| "Test three caching options to see if they meet expected load." | Spike | Resolves technical uncertainty |
+| "Improve system reliability and performance." | Epic/initiative or technical goal needing breakdown | Too broad; needs concrete criteria and slices |
+| "Create a new table to support enrollment." | Task | Implementation detail, not a user benefit by itself |
+| "Add study scheduling by time zone." | User story or epic depending on scope | New need; split by outcomes and variants |
+| "Unclear whether reminder service has rate limits." | Spike | Needs measurement/lookup before designing |
+| "Page-load errors after yesterday's release." | Bug/incident needing triage | System currently misbehaving; gauge urgency |
+| "Check whether learners prefer reward points or study reminders." | Discovery activity / focused spike | Validating demand; not yet grounds to commit a feature |
 
-**Phản ví dụ:** “Spike xây module thanh toán hoàn chỉnh trong ba tháng” không phải spike tốt vì chưa nêu câu hỏi cần học và phạm vi gần bằng cả dự án. “Story tạo API” có thể hợp lý khi khách hàng sử dụng sản phẩm chính là nhà phát triển tích hợp API, nhưng cần nói rõ hành vi và giá trị đối với họ; chỉ có tên endpoint chưa đủ.
+**Counterexample:** "Spike to build the complete payment module in three months" is not a good spike because it states no learning question and spans nearly an entire project. "API story" can make sense when the primary product users are partner developers integrating the API, yet it still needs clear behavior and value for them; an endpoint name alone is insufficient.
 
-## 10. Sắp xếp ưu tiên và ước lượng: đừng trộn các đơn vị
+## 10. Prioritizing and Estimating: Do Not Mix Units
 
-Product Owner hoặc người chịu trách nhiệm sản phẩm cần xem xét **giá trị, rủi ro, mức khẩn cấp, phụ thuộc và công sức** khi ưu tiên. Không thể suy từ tên loại hạng mục rằng “bug luôn trước story” hoặc “epic có giá trị cao hơn spike”. Ví dụ:
+The Product Owner or product lead must weigh **value, risk, urgency, dependencies, and effort** when prioritizing. You cannot deduce from item type names that "bugs always precede stories" or "epics outrank spikes." For example:
 
-- Bug lộ dữ liệu cá nhân có thể cần xử lý ngay theo quy trình sự cố.
-- Spike ngắn giúp tránh cam kết sai một kiến trúc đắt tiền có thể có giá trị thực hiện rất sớm.
-- Story có giá trị sử dụng rõ ràng có thể được ưu tiên trước một epic tham vọng nhưng chưa có bằng chứng.
-- Task dọn tài liệu nội bộ có thể được gộp vào việc hoàn tất story hoặc đưa vào công việc cải tiến theo mức tác động.
+- A bug leaking personal data may require immediate incident response.
+- A short spike that prevents committing to an expensive wrong architecture can be highly valuable early on.
+- A story with clear usage value may outrank an ambitious epic lacking evidence.
+- Internal doc cleanup can be folded into finishing a story or scheduled as improvement work based on impact.
 
-### Ước lượng theo mục đích
+### Estimate According to Purpose
 
-**Epic** thường dùng đánh giá tương đối để hiểu phạm vi và quyết định đầu tư; đừng giả vờ có ước lượng chính xác khi các story còn chưa được khám phá. **User story** có thể được ước lượng tương đối hoặc dự báo theo throughput/cycle time của nhóm. **Task** có thể chia để phối hợp và xác định rủi ro; không nhất thiết cần story point riêng. **Bug** cần đánh giá tác động và độ khó sau khi đủ dữ liệu. **Spike** nên có timebox và đầu ra học hỏi trước khi dùng kết quả để lập kế hoạch chi tiết.
+**Epics** typically use rough relative sizing to gauge scope and investment decisions; do not pretend to have exact estimates when underlying stories remain unexplored. **User stories** can use relative estimation or forecasting via team throughput/cycle time. **Tasks** can be broken out for coordination and risk spotting; they do not necessarily need separate story points. **Bugs** require impact and complexity evaluation once enough data exists. **Spikes** should have a timebox and learning output before using findings for detailed planning.
 
-Nếu nhóm có dùng story point, không nên coi “1 point của bug = 1 point của story” như một đơn vị giá trị; story point cũng **không phải số giờ cố định** và không phù hợp để xếp hạng năng suất cá nhân giữa nhóm.
+If a team uses story points, do not treat "1 bug point = 1 story point" as a unit of value; story points are **not fixed hour equivalents** and are unfit for ranking individual productivity across a team.
 
-### Đo dòng công việc đúng cách
+### Measuring Workflow Properly
 
-Kanban giúp thấy trạng thái công việc và giới hạn Work in Progress (WIP). Những chỉ số như **throughput**, **cycle time**, **work item age** và **WIP** có ích để tìm tắc nghẽn, nhưng cần biết các loại hạng mục có kích thước và đầu ra khác nhau.
+Kanban makes work status visible and limits Work in Progress (WIP). Metrics like **throughput**, **cycle time**, **work item age**, and **WIP** help locate bottlenecks, yet remember that item types vary in size and output.
 
-Ví dụ, một tuần nhóm hoàn tất 12 task kỹ thuật nhưng không story nào đạt DoD; con số “12 việc Done” chưa chứng minh đã giao được giá trị mới. Ngược lại, một spike hoàn tất và giúp loại bỏ một giải pháp có nguy cơ cao có thể tạo giá trị ra quyết định dù không phát hành tính năng.
+For instance, a team might finish 12 technical tasks in a week while zero stories reach DoD; "12 items Done" proves no new user value was delivered. Conversely, finishing a spike that rules out a risky approach delivers strong decision value even without releasing a feature.
 
-Khi so sánh xu hướng, nhóm có thể phân biệt loại công việc, định nghĩa điểm bắt đầu/kết thúc nhất quán và xem cùng chất lượng/outcome. Các số liệu dùng để cải thiện hệ thống công việc, không phải làm bảng xếp hạng lập trình viên.
+When comparing trends, differentiate work types, define start/end boundaries consistently, and inspect quality and outcomes alongside flow. Metrics exist to improve the work system, not to serve as developer leaderboards.
 
-## 11. Sử dụng trong Scrum, Kanban và XP
+## 11. Using These Types in Scrum, Kanban, and XP
 
-### Scrum: Product Backlog Item không phụ thuộc một hệ thống nhãn cố định
+### Scrum: Product Backlog Items Do Not Depend on One Fixed Label System
 
-Product Backlog là danh sách công việc cần thiết để cải thiện sản phẩm, do Product Owner chịu trách nhiệm quản lý và sắp xếp thứ tự. Scrum không bắt buộc phần mềm quản lý có đúng năm loại Epic/Story/Task/Bug/Spike. Điều quan trọng là hạng mục đủ minh bạch, có thể được chọn và thực hiện để hướng tới Product Goal.
+The Product Backlog is an ordered list of what is needed to improve the product, managed and ordered by the Product Owner. Scrum does not require tracking tools to use the exact five types Epic/Story/Task/Bug/Spike. What matters is that items are transparent enough to be selected and worked toward the Product Goal.
 
-- **Product Backlog refinement:** làm rõ, chia nhỏ và ước lượng hạng mục cần thiết; xử lý điều chưa biết, xác nhận giá trị và rủi ro.
-- **Sprint Planning:** Scrum Team thống nhất Sprint Goal và chọn công việc dựa trên ưu tiên và năng lực hiện có; có thể xem xét story, bug hoặc công việc kỹ thuật cần cho mục tiêu.
-- **Sprint Backlog:** Developers có thể phân rã hạng mục đã chọn thành task và thích ứng kế hoạch trong Sprint.
-- **Definition of Done:** một PBI góp phần tạo increment chỉ được xem là hoàn tất khi increment đạt mức chất lượng cần thiết. Các tiêu chí chấp nhận của story bổ sung, không thay thế DoD.
-- **Sprint Review:** xem increment, phản hồi của stakeholder và điều chỉnh Product Backlog, không chỉ kiểm đếm ticket.
+- **Product Backlog refinement:** clarify, split, and estimate items as needed; tackle unknowns, verify value and risk.
+- **Sprint Planning:** the Scrum Team agrees on a Sprint Goal and picks work based on priority and capacity; this can include stories, bugs, or technical work needed for the goal.
+- **Sprint Backlog:** Developers can decompose selected items into tasks and adapt their plan during the Sprint.
+- **Definition of Done:** a PBI contributing to an increment is only complete when the increment meets the required quality bar. Story acceptance criteria supplement, never replace, DoD.
+- **Sprint Review:** inspect the increment, gather stakeholder feedback, and adapt the Product Backlog rather than counting tickets.
 
-Một bug phát hiện trong story trước khi DoD là vấn đề phải xử lý để hoàn tất story. Với sự cố mới khẩn cấp trong Sprint, nhóm trao đổi về ảnh hưởng tới Sprint Goal và điều chỉnh theo thực tế, thay vì mặc định “Scrum cấm làm bug trong Sprint”.
+A bug discovered inside a story before DoD must be addressed to finish the story. For urgent new incidents mid-Sprint, the team discusses impact on the Sprint Goal and adapts pragmatically rather than claiming "Scrum forbids fixing bugs in a Sprint."
 
-### Kanban: làm rõ loại việc, chính sách luồng và mức ưu tiên
+### Kanban: Make Work Types, Flow Policies, and Priority Explicit
 
-Một bảng Kanban có thể phân biệt story, bug, spike hoặc các loại dịch vụ khác bằng nhãn và chính sách rõ. Chẳng hạn, nhóm có thể có quy tắc xử lý **expedite** cho sự cố khẩn cấp, hạn chế WIP cho nghiên cứu, và chính sách review trước khi một story được tính là hoàn thành.
+A Kanban board can distinguish stories, bugs, spikes, or other service classes using clear labels and policies. For example, a team can define an **expedite** policy for critical incidents, limit WIP for research, and enforce review policies before a story counts as finished.
 
-Không cần tạo năm bảng riêng nếu điều đó làm mất khả năng nhìn toàn bộ luồng. Điều quan trọng là quan sát **công việc bị chặn, tuổi công việc đang làm và khả năng bàn giao**, rồi điều chỉnh chính sách khi có bằng chứng.
+There is no need to create five separate boards if doing so destroys visibility of the overall flow. What matters is watching **blocked items, work item age, and delivery capability**, then refining policies based on evidence.
 
-### XP: giữ khả năng phát hiện và sửa lỗi sớm
+### XP: Keep Early Detection and Fixing Cheap
 
-Các thực hành như kiểm thử tự động, tích hợp liên tục, refactoring, pair programming khi phù hợp và thiết kế đơn giản giúp:
+Practices such as automated testing, continuous integration, refactoring, pair programming where helpful, and simple design help ensure:
 
-- Story hoàn tất với hành vi có thể kiểm thử.
-- Bug được phát hiện sớm và có kiểm thử hồi quy để hạn chế tái diễn.
-- Kết quả spike được biến thành thiết kế/triển khai đáng tin cậy nếu được chọn.
-- Nhóm có thể tiếp tục chia nhỏ và thay đổi theo phản hồi mà không tích lũy quá nhiều rủi ro kỹ thuật.
+- Stories finish with testable behavior.
+- Bugs are caught early and covered by regression tests to curb recurrence.
+- Spike findings turn into reliable design/implementation when selected.
+- The team can keep splitting and adapting to feedback without accumulating excessive technical risk.
 
-**Framework hay công cụ không quyết định được chất lượng phân loại.** Chất lượng đến từ việc nhóm hiểu rõ mục đích của từng hạng mục, cách xác nhận hoàn tất và mối liên hệ với kết quả sản phẩm.
+**No framework or tool guarantees classification quality.** Quality comes from the team understanding each item's purpose, completion criteria, and link to product outcomes.
 
-## 12. Những lỗi phân loại thường gặp
+## 12. Common Classification Mistakes
 
-| Phản mẫu | Vấn đề | Điều chỉnh |
+| Anti-Pattern | Problem | Adjustment |
 | --- | --- | --- |
-| Gọi mọi ticket là user story | Không phân biệt nhu cầu với việc triển khai hoặc khám phá | Dùng nhãn theo mục đích; giữ rõ outcome của story |
-| Epic chỉ là một story viết dài | Không có cách chia và ưu tiên bàn giao | Tách theo hành vi người dùng có thể kiểm chứng |
-| Story “Là developer, tôi muốn tạo bảng dữ liệu” khi không ai trực tiếp hưởng lợi từ bảng | Story kỹ thuật giả tạo, giá trị mơ hồ | Xem là task trong story phù hợp hoặc công việc kỹ thuật có lý do rõ |
-| Đóng story dù acceptance criteria chưa đạt | Increment chưa thực sự hoàn chỉnh, lỗi bị đẩy về sau | Giữ story chưa Done và sửa lỗi bắt buộc |
-| Mọi đề nghị thay đổi đều bị coi là bug | Backlog lỗi phình lên và khó đánh giá sai lệch thật | Kiểm tra hành vi đã cam kết; nhu cầu mới nên được ưu tiên như thay đổi |
-| Bug không có bước tái hiện và ảnh hưởng | Tốn thời gian đoán, khó ưu tiên | Ghi bối cảnh, thực tế, mong đợi và bằng chứng phù hợp |
-| Spike không có câu hỏi/timebox | Nghiên cứu kéo dài không sinh quyết định | Chỉ rõ bất định, đầu ra và giới hạn |
-| Mã prototype của spike được dùng ngay trong production | Bỏ qua chất lượng, vận hành, bảo mật | Chuyển thành công việc delivery và đáp ứng DoD |
-| Chia task theo tầng rồi gọi từng task là “increment” | Không có hành vi người dùng hoàn chỉnh để học sớm | Hoàn thiện lát dọc xuyên các tầng |
-| Đánh giá hiệu suất theo tổng ticket Done | Khuyến khích chia nhỏ hình thức và né việc khó | Kết hợp outcome, chất lượng và số liệu luồng có bối cảnh |
+| Calling every ticket a user story | Confuses user needs with implementation or discovery | Label by purpose; keep story outcomes clear |
+| Treating an epic as just a long story | No way to slice and prioritize delivery | Split by verifiable user behavior |
+| Writing "As a developer, I want to create a table" when nobody directly benefits from the table | Fake technical story with vague value | Track as a task inside a fitting story or justified technical item |
+| Closing a story with failing acceptance criteria | Increment is incomplete; defects get pushed down the road | Keep story not Done and fix mandatory issues |
+| Calling every change request a bug | Bug backlog bloats and obscures real defects | Check agreed behavior; prioritize new needs as changes |
+| Bugs lacking repro steps and impact | Wastes time guessing; hard to prioritize | Record context, actual vs. expected, and safe evidence |
+| Spikes with no question or timebox | Research drags on without yielding decisions | Specify uncertainty, output, and time limit |
+| Pushing spike prototype code straight to production | Skips quality, operability, and security | Turn into proper delivery work meeting DoD |
+| Splitting tasks by layer and calling each an "increment" | No complete user behavior for early learning | Deliver vertical slices across layers |
+| Measuring performance by total tickets Done | Incentivizes artificial splitting and avoiding hard work | Combine outcomes, quality, and contextual flow metrics |
 
-## 13. Bài thực hành: phân loại và thiết kế backlog
+## 13. Practice Exercise: Classifying and Structuring a Backlog
 
-**Tình huống:** Nền tảng học trực tuyến muốn hỗ trợ người học trả phí. Hiện hệ thống chỉ có khóa miễn phí. Đội kỹ thuật chưa biết dịch vụ thanh toán mới hỗ trợ callback gửi lặp hay không. Đồng thời, bản hiện tại có lỗi đôi khi tạo đăng ký trùng cho khóa miễn phí.
+**Scenario:** An online learning platform wants to support paid learners. Currently only free courses exist. Engineering does not yet know whether the new payment gateway handles duplicate callbacks. Meanwhile, the current version occasionally creates duplicate enrollments for free courses.
 
-Hãy phân loại những mục sau và nêu lý do:
+Classify each item below and explain why:
 
-1. “Cho phép học viên mua khóa, theo dõi trạng thái thanh toán và xử lý hoàn tiền theo chính sách.”
-2. “Là học viên, tôi muốn biết giao dịch đã được xác nhận trước khi truy cập khóa trả phí.”
-3. “Triển khai endpoint nhận webhook thanh toán kèm kiểm tra chữ ký.”
-4. “Ghi danh khóa miễn phí tạo hai bản ghi hiệu lực khi gửi đồng thời.”
-5. “Trong tối đa một ngày, thử xem dịch vụ thanh toán xử lý callback gửi lặp/đến trễ như thế nào và ghi đề xuất idempotency.”
-6. “Thêm chức năng xem lịch sử giao dịch cho học viên ở lần phát hành sau.”
+1. "Allow learners to buy courses, track payment status, and process refunds per policy."
+2. "As a learner, I want to know my payment is confirmed before accessing a paid course."
+3. "Implement payment webhook endpoint with signature verification."
+4. "Free-course enrollment creates two active records on concurrent requests."
+5. "Within at most one day, test how the payment provider handles duplicate/delayed callbacks and document idempotency recommendations."
+6. "Add transaction history viewing for learners in a future release."
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-| Mục | Loại gợi ý | Giải thích |
+| Item | Suggested Type | Explanation |
 | --- | --- | --- |
-| 1 | **Epic** | Bao gồm nhiều hành vi và quy tắc nghiệp vụ, khó hoàn tất trong một lát nhỏ |
-| 2 | **User story** | Có người hưởng lợi, kết quả và khả năng kiểm chứng; cần làm rõ trạng thái giao dịch |
-| 3 | **Task** | Công việc kỹ thuật để hỗ trợ một story/increment đã chọn |
-| 4 | **Bug** | Sai lệch so với quy tắc không tạo đăng ký hiệu lực trùng |
-| 5 | **Spike** | Mục tiêu là giảm bất định, có thời hạn và đầu ra là bằng chứng/khuyến nghị |
-| 6 | **User story ứng viên** | Có thể tạo giá trị sử dụng, nhưng cần mô tả vai trò, lợi ích và tiêu chí chấp nhận trước khi ưu tiên |
+| 1 | **Epic** | Covers multiple behaviors and business rules; hard to finish in one small slice |
+| 2 | **User story** | Has beneficiary, outcome, and testability; needs clarification of transaction states |
+| 3 | **Task** | Technical work supporting a selected story/increment |
+| 4 | **Bug** | Deviates from rule preventing duplicate active enrollments |
+| 5 | **Spike** | Aims to reduce uncertainty; timeboxed with evidence/recommendation output |
+| 6 | **Candidate user story** | Can create usable value, yet needs role, benefit, and acceptance criteria before prioritizing |
 
-Sau khi phân loại, hãy tự làm thêm:
+After classifying, continue practicing:
 
-- Viết **ba tiêu chí chấp nhận** cho mục 2, trong đó có trường hợp giao dịch được xác nhận, còn đang chờ và bị từ chối.
-- Chia mục 1 thành **hai hoặc ba lát dọc** có thể bàn giao và kiểm chứng độc lập.
-- Chọn mức ưu tiên giữa mục 4 và mục 5 dựa trên **tác động lỗi hiện tại**, rủi ro dữ liệu và thời điểm cần quyết định tích hợp; giải thích vì sao không thể chỉ nhìn loại ticket để xếp thứ tự.
-- Nêu điều kiện kết thúc mục 5: **bằng chứng nào đủ để chọn thiết kế** và điều gì phải được triển khai/kiểm thử riêng sau đó?
+- Write **three acceptance criteria** for item 2, covering confirmed, pending, and declined transactions.
+- Split item 1 into **two or three vertical slices** that can be delivered and verified independently.
+- Prioritize between item 4 and item 5 based on **current defect impact**, data risk, and when the integration decision is needed; explain why you cannot order items by ticket type alone.
+- Define completion criteria for item 5: **what evidence suffices to choose a design**, and what must still be built and tested separately afterward?
 
-### Ví dụ một cách chia epic thanh toán
+### Example Split for the Payments Epic
 
-**Lát A – Tra cứu trạng thái đơn hàng:** học viên có một đơn đã tạo có thể xem trạng thái có ý nghĩa; hệ thống phân quyền và không báo “đã thanh toán” nếu chưa có xác nhận hợp lệ.
+**Slice A – Check order status:** learners with an existing order can see meaningful status; the system enforces permissions and never shows "paid" without valid confirmation.
 
-**Lát B – Thanh toán bằng một phương thức:** học viên tạo giao dịch, được ghi nhận theo trạng thái thật, quyền học chỉ cấp sau xác nhận hợp lệ; xử lý retry và callback trùng an toàn.
+**Slice B – Pay with one method:** learners initiate a transaction, real state is recorded, course access is granted only after valid confirmation; retries and duplicate callbacks are handled safely.
 
-**Lát C – Lịch sử và xử lý ngoại lệ:** học viên tra cứu giao dịch trước đó; bộ phận hỗ trợ có công cụ xác minh trường hợp cần can thiệp theo quyền được cấp.
+**Slice C – History and exception handling:** learners look up past transactions; support staff have authorized tools to inspect edge cases needing intervention.
 
-Đây chỉ là **các lát ứng viên**; không được xem Lát A đã tạo khả năng mua khóa nếu chưa có phương thức thanh toán vận hành. Thứ tự phát hành phụ thuộc hệ thống hiện có, chính sách tài chính, quy trình đối soát và khả năng thử nghiệm với người dùng. Mỗi lát được chọn để thực hiện phải có tiêu chí chất lượng và tính toàn vẹn phù hợp.
+These are **candidate slices** only; do not pretend Slice A enables buying courses before a working payment method exists. Release order depends on existing systems, finance policies, reconciliation workflows, and user-testing feasibility. Every selected slice must uphold fitting quality and integrity standards.
 
-## 14. Checklist trước khi tạo hoặc đổi loại ticket
+## 14. Checklist Before Creating or Changing a Ticket Type
 
-- [ ] Hạng mục thể hiện **mục tiêu lớn**, **hành vi có giá trị**, **bước triển khai**, **sai lệch** hay **câu hỏi cần học**?
-- [ ] Nếu là **epic**, đã mô tả outcome và các lát có thể kiểm chứng?
-- [ ] Nếu là **user story**, đã nêu người hưởng lợi, giá trị và ví dụ chấp nhận?
-- [ ] Nếu là **task**, đã biết nó phục vụ kết quả nào và điều kiện hoàn tất?
-- [ ] Nếu là **bug**, có đủ bối cảnh, hành vi thực tế, mong đợi, ảnh hưởng và bằng chứng?
-- [ ] Nếu bug xuất hiện trước khi story Done, đã giữ đúng tiêu chuẩn chất lượng của story?
-- [ ] Nếu là **spike**, có câu hỏi cụ thể, timebox, đầu ra và quyết định cần hỗ trợ?
-- [ ] Các hạng mục có được **ưu tiên theo giá trị/rủi ro** thay vì chỉ theo tên loại?
-- [ ] Nhóm biết khi nào có **increment thực sự hoàn tất** và khi nào mới có **kiến thức mới**?
-- [ ] Dữ liệu về flow và phản hồi sản phẩm có được dùng để **cải tiến backlog và cách làm**?
+- [ ] Does the item represent a **large goal**, **valuable behavior**, **implementation step**, **defect**, or **learning question**?
+- [ ] If an **epic**, are target outcomes and verifiable slices described?
+- [ ] If a **user story**, are beneficiary, value, and acceptance examples stated?
+- [ ] If a **task**, is it clear which outcome it serves and what completion looks like?
+- [ ] If a **bug**, are context, actual vs. expected behavior, impact, and safe evidence included?
+- [ ] If a bug appears before a story is Done, are story quality standards preserved?
+- [ ] If a **spike**, are the specific question, timebox, output, and decision to inform clearly stated?
+- [ ] Are items **prioritized by value and risk** rather than solely by type label?
+- [ ] Does the team distinguish when it has a **truly complete increment** versus **newly learned knowledge**?
+- [ ] Are flow data and product feedback used to **improve the backlog and ways of working**?
 
-**Ghi nhớ:** Epic giúp nhìn **mục tiêu và phạm vi lớn**; user story giúp mô tả **giá trị có thể bàn giao**; task giúp tổ chức **các bước thực hiện**; bug giúp xử lý **hành vi sai**; spike giúp giảm **điều chưa biết**. Phân biệt đúng năm loại giúp nhóm phối hợp hiệu quả hơn, nhưng mục tiêu cuối vẫn là tạo phần mềm có chất lượng, nhận phản hồi sớm và thích ứng liên tục với nhu cầu thực tế.
+**Key takeaway:** Epics show **big goals and broad scope**; user stories describe **deliverable value**; tasks organize **execution steps**; bugs address **broken behavior**; spikes reduce **unknowns**. Distinguishing these five types helps teams coordinate better, yet the real goal remains building quality software, getting early feedback, and adapting continuously to real needs.

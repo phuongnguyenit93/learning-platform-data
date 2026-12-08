@@ -1,68 +1,68 @@
-# Chỉ mục, kế hoạch truy vấn và chi phí đọc, ghi
+# Indexes, Query Plans, and Read/Write Costs
 
-Một truy vấn tìm một bản ghi trong bảng có hàng triệu dòng đôi khi chỉ mất vài mili giây, nhưng cũng có truy vấn chậm dù chỉ trả về một vài kết quả. Khác biệt không chỉ đến từ tốc độ CPU hay ổ đĩa. **Cấu trúc chỉ mục (index)**, **kế hoạch thực thi truy vấn (query execution plan)**, khả năng **tái sử dụng dữ liệu trong bộ nhớ đệm**, kiểu lọc, sắp xếp và số hàng thực sự phải đọc đều ảnh hưởng trực tiếp đến chi phí.
+A query looking up a single record in a table with millions of rows sometimes takes only a few milliseconds, yet another query can be slow even when it returns only a handful of results. The difference does not come solely from CPU or disk speed. **Index structures**, **query execution plans**, **cache reuse**, filter types, sorting, and the number of rows actually read all directly affect cost.
 
-Đổi lại, mỗi chỉ mục không phải một “bản tăng tốc miễn phí”: nó chiếm dung lượng, tiêu tốn bộ nhớ đệm và thường phải được cập nhật khi bản ghi thay đổi. Một bảng có quá nhiều chỉ mục có thể đọc nhanh một số câu hỏi nhưng **ghi chậm, tốn tài nguyên và khó bảo trì**. Muốn tối ưu đúng, phải hỏi đồng thời: **dữ liệu được tổ chức thế nào, người dùng hỏi gì, cơ sở dữ liệu dự định thực hiện ra sao và thực tế đã đọc/ghi bao nhiêu?**
+In return, every index is not a "free speedup": it occupies storage space, consumes cache memory, and usually must be updated when records change. A table with too many indexes may serve some read queries quickly while **writing slowly, consuming resources, and becoming hard to maintain**. To optimize properly, you must ask simultaneously: **how is the data organized, what is the user asking, how does the database intend to execute it, and how much did it actually read/write?**
 
-Bài thuộc chương **Dữ liệu bền vững** của **COMPUTER_SCIENCE_FUNDAMENTALS**. Mục tiêu của module là xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp, rồi kết nối tới cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế. Các ví dụ SQL chủ yếu sử dụng **PostgreSQL** để có một hệ quy chiếu nhất quán; đặc điểm của SQLite, MySQL, SQL Server, cơ sở dữ liệu NoSQL hoặc từng phiên bản có thể khác.
+This lesson belongs to the **Persistent Data** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. The module's goal is to build a computer science foundation through computational thinking, information representation, logic, algorithms, data structures, and complexity, and then connect them to how programs operate on operating systems, networks, databases, and real-world problems. The SQL examples primarily use **PostgreSQL** for a consistent frame of reference; the characteristics of SQLite, MySQL, SQL Server, NoSQL databases, or specific versions may differ.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **bảng dữ liệu, hàng, khóa, trang lưu trữ, chỉ mục và bộ nhớ đệm**.
-2. Giải thích tại sao một truy vấn có thể chọn **sequential scan**, **index scan** hoặc **bitmap scan**.
-3. Hiểu các dạng chỉ mục như **B-tree, hash, GIN, GiST, BRIN** và phạm vi ứng dụng điển hình.
-4. Phân biệt **primary key, unique constraint, foreign key và index**.
-5. Phân tích **selectivity, cardinality và phân phối dữ liệu** thay vì chỉ đếm số hàng trong bảng.
-6. Thiết kế chỉ mục ghép theo **điều kiện lọc, thứ tự và các truy vấn cần hỗ trợ**.
-7. Nêu tác động của **LIKE, toán tử, hàm trên cột, NULL và kiểu dữ liệu** đối với khả năng dùng index.
-8. Giải thích **covering/index-only scan** và lý do đôi khi vẫn cần đọc bảng.
-9. Đọc các thành phần chính của kế hoạch **EXPLAIN** và sự khác nhau giữa chi phí ước lượng với thời gian đo thực.
-10. Hiểu những dạng **join** như nested loop, hash join và merge join.
-11. Phân tích chi phí **sort, group, aggregate, pagination và truy vấn N+1**.
-12. Phân biệt **logical I/O, physical I/O, page cache, shared buffers và dữ liệu trên ổ lưu trữ**.
-13. Hiểu **read amplification, write amplification, index maintenance, WAL và MVCC** ở mức nền tảng.
-14. Giải thích vì sao thêm một chỉ mục có thể khiến **INSERT, UPDATE, DELETE** và công việc bảo trì tốn hơn.
-15. Dùng **EXPLAIN (ANALYZE, BUFFERS)** có kiểm soát để kiểm tra giả thuyết hiệu năng.
-16. Áp dụng chiến lược đo **trước – thay đổi – đo sau** với dữ liệu và điều kiện thực tế.
-17. Phân tích chi phí dữ liệu và đường truy vấn của một nền tảng học tập.
-18. Đề xuất cách giảm tải **CPU, RAM, ổ lưu trữ và mạng** mà vẫn duy trì tính đúng và độ bền dữ liệu.
-19. Nhận diện các trường hợp index không có lợi hoặc dữ liệu thống kê làm planner dự đoán sai.
-20. Giải thích lựa chọn và đánh đổi bằng bằng chứng thay vì quy tắc “cứ thêm index là nhanh”.
+1. Distinguish **data tables, rows, keys, storage pages, indexes, and caches**.
+2. Explain why a query might choose a **sequential scan**, **index scan**, or **bitmap scan**.
+3. Understand index types such as **B-tree, hash, GIN, GiST, and BRIN** and their typical scopes of application.
+4. Distinguish **primary key, unique constraint, foreign key, and index**.
+5. Analyze **selectivity, cardinality, and data distribution** instead of merely counting rows in a table.
+6. Design composite indexes according to **filter conditions, ordering, and the queries to be supported**.
+7. State the impact of **LIKE, operators, functions on columns, NULL, and data types** on index usability.
+8. Explain **covering/index-only scans** and why table reads are sometimes still necessary.
+9. Read the main components of an **EXPLAIN** plan and the difference between estimated cost and actual measured time.
+10. Understand **join** strategies such as nested loop, hash join, and merge join.
+11. Analyze the costs of **sort, group, aggregate, pagination, and N+1 queries**.
+12. Distinguish **logical I/O, physical I/O, page cache, shared buffers, and data on storage drives**.
+13. Understand **read amplification, write amplification, index maintenance, WAL, and MVCC** at a foundational level.
+14. Explain why adding an index can make **INSERT, UPDATE, DELETE**, and maintenance work more expensive.
+15. Use **EXPLAIN (ANALYZE, BUFFERS)** in a controlled way to test performance hypotheses.
+16. Apply a **measure before – change – measure after** strategy with realistic data and conditions.
+17. Analyze the data costs and query paths of a learning platform.
+18. Propose ways to reduce load on **CPU, RAM, storage, and network** while preserving correctness and data durability.
+19. Recognize cases where an index brings no benefit or where statistics cause the planner to mispredict.
+20. Explain choices and trade-offs with evidence rather than a rule of thumb like "just add an index to make it fast."
 
-## 2. Dữ liệu bền vững khác dữ liệu trong RAM
+## 2. Persistent Data Differs from Data in RAM
 
-**Dữ liệu bền vững (persistent data)** thường được lưu ở một hệ thống lưu trữ có khả năng tồn tại qua việc chương trình dừng và khởi động lại, chẳng hạn các tệp trên SSD/HDD được hệ quản trị cơ sở dữ liệu sử dụng.
+**Persistent data** is typically stored on a storage system capable of surviving program stops and restarts, such as files on SSD/HDD managed by a database management system (DBMS).
 
-RAM của tiến trình và bộ nhớ đệm hệ điều hành có thể giữ **bản sao đang hoạt động** của dữ liệu, nhưng không thay thế toàn bộ cơ chế bảo đảm độ bền.
+Process RAM and operating system caches may hold **active working copies** of the data, but they do not replace the full durability mechanism.
 
 ~~~mermaid
 flowchart LR
-    APP["Ứng dụng / API"] --> DB["Database engine"]
+    APP["Application / API"] --> DB["Database engine"]
     DB <--> CACHE["Buffer pool / shared buffers"]
-    CACHE <--> DISK["Tệp dữ liệu và chỉ mục trên SSD/HDD"]
+    CACHE <--> DISK["Data and index files on SSD/HDD"]
     DB --> WAL["Transaction log / WAL"]
     WAL --> DISK
 ~~~
 
-Đây là sơ đồ khái niệm. Một DBMS có thể tương tác thêm với **page cache** của OS, direct I/O, checkpoint, hệ thống lưu trữ phân tán hoặc cơ chế riêng.
+This is a conceptual diagram. A DBMS may also interact with the OS **page cache**, direct I/O, checkpoints, distributed storage systems, or its own mechanisms.
 
-### 2.1. Bảng không đồng nghĩa một mảng Python trong RAM
+### 2.1. A Table Is Not Equivalent to a Python Array in RAM
 
-Một bảng lớn có thể gồm nhiều trang lưu trên thiết bị. Cơ sở dữ liệu đưa những trang cần thiết vào bộ đệm khi truy vấn hoặc cập nhật.
+A large table may consist of many pages stored on a device. The database brings the required pages into buffers when querying or updating.
 
-### 2.2. Chỉ mục cũng là dữ liệu bền vững
+### 2.2. An Index Is Also Persistent Data
 
-Index không chỉ là bộ từ điển ở RAM: nó thường có **cấu trúc lưu trữ riêng**, được DBMS cập nhật, ghi log và phục hồi theo cơ chế tương ứng.
+An index is not merely a dictionary in RAM: it typically has its **own storage structure**, updated, logged, and recovered by the DBMS according to its corresponding mechanism.
 
-### 2.3. Sự khác nhau quan trọng
+### 2.3. An Important Difference
 
-Một phép tra trong dictionary Python đang ở RAM thường có bối cảnh chi phí rất khác với tra B-tree rồi lấy dữ liệu từ SSD qua nhiều tầng bộ đệm và transaction.
+A lookup in a Python dictionary already in RAM generally has a very different cost context from traversing a B-tree and fetching data from an SSD across multiple buffer layers and transactions.
 
-## 3. Mô hình bảng, hàng và khóa
+## 3. Table, Row, and Key Model
 
-Ví dụ một nền tảng học tập lưu thông tin khóa học:
+Example of a learning platform storing course information:
 
 ~~~sql
 CREATE TABLE courses (
@@ -75,35 +75,35 @@ CREATE TABLE courses (
 );
 ~~~
 
-Các thành phần:
+Components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| Bảng courses | Tập những bản ghi khóa học |
-| Hàng (row) | Một khóa học |
-| Cột id | Định danh nội bộ |
-| Cột slug | Định danh dễ đọc, không được trùng |
-| Khóa chính | Xác định duy nhất một hàng theo schema |
-| Unique | Ngăn một số dạng dữ liệu trùng theo quy tắc của DBMS |
-| created_at | Thời điểm tạo theo kiểu dữ liệu thời gian có múi giờ |
+| Table `courses` | Collection of course records |
+| Row | A single course |
+| Column `id` | Internal identifier |
+| Column `slug` | Human-readable identifier, must not duplicate |
+| Primary key | Uniquely identifies a row per the schema |
+| Unique | Prevents certain kinds of duplicate data per DBMS rules |
+| `created_at` | Creation timestamp using a timezone-aware temporal data type |
 
-### 3.1. Primary key có liên quan tới chỉ mục
+### 3.1. Primary Key Relates to Indexes
 
-Trong PostgreSQL, khai báo **PRIMARY KEY** hoặc **UNIQUE** điển hình tạo một unique B-tree index tương ứng để thực thi ràng buộc.
+In PostgreSQL, declaring a **PRIMARY KEY** or **UNIQUE** typically creates a corresponding unique B-tree index to enforce the constraint.
 
-Điều này **không có nghĩa mọi hệ quản trị lưu bảng theo thứ tự khóa chính**. Chẳng hạn PostgreSQL thông thường không tự tổ chức heap table theo thứ tự vật lý của primary key.
+This **does not mean every DBMS stores the table ordered by the primary key**. For example, PostgreSQL normally does not physically organize heap tables in primary key order.
 
-### 3.2. Foreign key không đồng nghĩa tự tạo index ở phía tham chiếu
+### 3.2. A Foreign Key Does Not Imply Automatic Index Creation on the Referencing Side
 
-PostgreSQL không tự động tạo index cho **cột foreign key ở bảng tham chiếu** chỉ vì có ràng buộc FK. Với các truy vấn hoặc thao tác xóa/cập nhật ở bảng cha, index thích hợp trên FK có thể rất quan trọng.
+PostgreSQL does not automatically create an index on a **foreign key column in the referencing table** merely because an FK constraint exists. For queries or delete/update operations on the parent table, an appropriate index on the FK can be very important.
 
-### 3.3. Ràng buộc là tính đúng; index là cấu trúc truy cập
+### 3.3. Constraints Are About Correctness; Indexes Are Access Structures
 
-Unique constraint yêu cầu **không vi phạm tính duy nhất**; index được engine dùng để thực thi hoặc tăng tốc theo kiến trúc. Đừng xem việc thêm một index không unique là thay thế cho unique constraint.
+A unique constraint requires **no violation of uniqueness**; an index is used by the engine to enforce or accelerate access according to its architecture. Do not treat adding a non-unique index as a replacement for a unique constraint.
 
-## 4. Một truy vấn SQL được xử lý như thế nào?
+## 4. How Is an SQL Query Processed?
 
-Xem câu lệnh:
+Consider the statement:
 
 ~~~sql
 SELECT id, title
@@ -113,14 +113,14 @@ ORDER BY created_at DESC
 LIMIT 20;
 ~~~
 
-Các giai đoạn khái niệm:
+Conceptual stages:
 
-1. **Parse:** phân tích cú pháp SQL.
-2. **Validate/bind:** xác định bảng, cột, kiểu và quyền.
-3. **Rewrite/transform:** áp dụng những biến đổi ngữ nghĩa phù hợp.
-4. **Optimize/plan:** tạo hoặc so sánh các phương án thực thi.
-5. **Execute:** đọc dữ liệu, lọc, join, sort và tạo kết quả.
-6. **Return:** serialize dữ liệu trả về qua giao thức kết nối database.
+1. **Parse:** parse the SQL syntax.
+2. **Validate/bind:** resolve tables, columns, types, and permissions.
+3. **Rewrite/transform:** apply appropriate semantic transformations.
+4. **Optimize/plan:** generate or compare execution plans.
+5. **Execute:** read data, filter, join, sort, and produce results.
+6. **Return:** serialize output data over the database connection protocol.
 
 ~~~mermaid
 flowchart TD
@@ -128,33 +128,33 @@ flowchart TD
     PARSE --> OPT["Query planner / optimizer"]
     OPT --> PLAN["Execution plan"]
     PLAN --> EXEC["Executor"]
-    EXEC --> IO["Buffer/cache và storage"]
+    EXEC --> IO["Buffer/cache and storage"]
     EXEC --> OUT["Result rows"]
 ~~~
 
-### 4.1. SQL mô tả kết quả, không nhất thiết mô tả đường đi
+### 4.1. SQL Describes the Result, Not Necessarily the Path
 
-Câu SQL nói **cần những hàng nào**, còn engine thường tự quyết định quét bảng, dùng index, sắp xếp hoặc cách thực hiện join.
+The SQL statement states **which rows are needed**, while the engine typically decides whether to scan the table, use an index, sort, or how to perform a join.
 
-### 4.2. Kế hoạch là một lựa chọn có điều kiện
+### 4.2. A Plan Is a Conditional Choice
 
-Cùng một câu SQL có thể được thực hiện bằng kế hoạch khác nhau khi số hàng, thống kê, tham số, index, cấu hình hoặc trạng thái hệ thống thay đổi.
+The same SQL statement may be executed with different plans as row counts, statistics, parameters, indexes, configuration, or system state change.
 
-### 4.3. Chi phí có nhiều thành phần
+### 4.3. Cost Has Multiple Components
 
-- CPU đánh giá predicate, so sánh khóa, hash và serialize.
-- RAM cho buffer, hash table và sort.
-- I/O đọc những trang chưa ở cache, ghi log và các tệp tạm.
-- Truyền kết quả qua mạng.
-- Chờ lock/transaction hoặc chờ pool kết nối.
+- CPU evaluating predicates, comparing keys, hashing, and serializing.
+- RAM for buffers, hash tables, and sorts.
+- I/O reading uncached pages, writing logs, and temporary files.
+- Transmitting results over the network.
+- Waiting on locks/transactions or connection pools.
 
-Không nên coi thời gian thực thi chỉ là “thời gian CPU chạy SQL”.
+Execution time should not be treated solely as "CPU time running SQL."
 
-## 5. Trang dữ liệu và số lượng I/O
+## 5. Data Pages and I/O Count
 
-DBMS thường tổ chức dữ liệu theo **page/block**. PostgreSQL thường dùng block 8 KiB trong những bản dựng thông dụng, nhưng kích thước có thể phụ thuộc cấu hình bản dựng và hệ quản trị.
+DBMSs typically organize data into **pages/blocks**. PostgreSQL commonly uses 8 KiB blocks in standard builds, though the size may depend on build configuration and the DBMS.
 
-Ví dụ đọc một hàng không có sẵn trong cache có thể cần đọc cả **trang dữ liệu** chứa hàng đó.
+For example, reading a single row that is not already in cache may require reading the entire **data page** containing that row.
 
 ~~~text
 Page 1: [row A][row B][row C] ...
@@ -162,21 +162,21 @@ Page 2: [row D][row E] ...
 Page 3: [row F][row G] ...
 ~~~
 
-### 5.1. Đọc một cột không nhất thiết chỉ đọc byte của cột ấy
+### 5.1. Reading One Column Does Not Necessarily Read Only That Column's Bytes
 
-Khi truy cập dữ liệu row-oriented, engine thường phải lấy những trang liên quan; truy cập từng trường có thể bao gồm overhead tuple, metadata và cơ chế lưu giá trị lớn.
+When accessing row-oriented data, the engine typically must fetch the relevant pages; accessing individual fields may include tuple overhead, metadata, and large-value storage mechanisms.
 
-### 5.2. Page cache quan trọng
+### 5.2. Page Cache Matters
 
-Nếu trang đã nằm trong bộ đệm database hoặc cache của hệ điều hành, lần truy cập tiếp theo có thể tránh được một lượt đọc SSD vật lý.
+If the page is already in the database buffer or the operating system cache, subsequent accesses may avoid a physical SSD read.
 
-### 5.3. Physical I/O khác logical I/O
+### 5.3. Physical I/O Differs from Logical I/O
 
-Một truy vấn có thể “đọc” nhiều page ở mức logic nhưng phần lớn được phục vụ từ RAM. Vì thế cần đo cả **buffer hits/reads** và thời gian, không suy trực tiếp “1000 page accesses = 1000 SSD reads”.
+A query may "read" many pages logically while most are served from RAM. Therefore, you must measure both **buffer hits/reads** and time, rather than directly inferring "1000 page accesses = 1000 SSD reads."
 
-## 6. Sequential scan: đọc theo bảng
+## 6. Sequential Scan: Scanning the Table
 
-**Sequential scan** quét tuần tự những trang/hàng của bảng theo đường truy cập của engine rồi đánh giá predicate.
+A **sequential scan** scans the table's pages/rows sequentially along the engine's access path and evaluates the predicate.
 
 ~~~sql
 SELECT COUNT(*)
@@ -184,64 +184,64 @@ FROM courses
 WHERE status = 'published';
 ~~~
 
-Nếu phần lớn bảng có status published, quét tuần tự có thể hợp lý.
+If most of the table has status `published`, scanning sequentially may be reasonable.
 
-### 6.1. Ưu điểm của sequential scan
+### 6.1. Advantages of Sequential Scan
 
-- Đọc nhiều dữ liệu có tính tuần tự.
-- Tránh một số lượt tìm ngẫu nhiên qua index và heap.
-- Có thể phù hợp khi predicate ít chọn lọc.
-- Không phụ thuộc vào việc phải có một index cho mọi trường.
+- Reads large amounts of data sequentially.
+- Avoids numerous random lookups through an index and heap.
+- Can be suitable when the predicate has low selectivity.
+- Does not depend on having an index for every field.
 
-### 6.2. Nhược điểm
+### 6.2. Disadvantages
 
-Nếu bảng có 50 triệu hàng và chỉ cần một hàng theo định danh, quét toàn bảng có thể đọc quá nhiều trang.
+If a table has 50 million rows and only one row is needed by identifier, scanning the whole table may read far too many pages.
 
-### 6.3. Không gọi Seq Scan là dấu hiệu sai tuyệt đối
+### 6.3. Do Not Call Seq Scan an Absolute Sign of Error
 
-Một **Seq Scan** trên bảng vài chục hàng hoặc khi cần gần như toàn bộ bảng có thể rẻ hơn đường đi qua index. Planner có quyền chọn Seq Scan ngay cả khi index tồn tại.
+A **Seq Scan** on a table of a few dozen rows or when nearly the whole table is needed can be cheaper than going through an index. The planner is entitled to choose Seq Scan even when an index exists.
 
-### 6.4. Một mô hình Big-O đơn giản
+### 6.4. A Simple Big-O Model
 
-Với N hàng và chi phí đánh giá hằng số theo mô hình giản lược, số hàng phải xem có thể là O(N). Nhưng **thời gian thực** phụ thuộc số trang, cache, độ rộng hàng, vectorization, I/O và năng lực song song.
+With $N$ rows and constant evaluation cost in a simplified model, the number of rows examined may be $O(N)$. However, **actual runtime** depends on page count, cache, row width, vectorization, I/O, and parallelism.
 
-## 7. Chỉ mục (index) là gì?
+## 7. What Is an Index?
 
-Index là một cấu trúc dữ liệu phụ giúp engine **tìm hoặc truy cập những hàng liên quan mà không nhất thiết quét toàn bộ bảng**.
+An index is an auxiliary data structure that helps the engine **locate or access relevant rows without necessarily scanning the entire table**.
 
-Một cách hình dung:
+One way to visualize it:
 
 ~~~text
-Bảng:
+Table:
 [id=7, slug="cs-basic", ...]
 [id=8, slug="networks", ...]
 [id=9, slug="os-intro", ...]
 
-Index trên slug (minh họa):
-"cs-basic" -> vị trí hàng liên quan
-"networks" -> vị trí hàng liên quan
-"os-intro" -> vị trí hàng liên quan
+Index on slug (illustrative):
+"cs-basic" -> relevant row location
+"networks" -> relevant row location
+"os-intro" -> relevant row location
 ~~~
 
-### 7.1. Index là đường đi, không phải bản sao toàn bảng luôn đủ dùng
+### 7.1. An Index Is an Access Path, Not Always a Sufficient Copy of the Whole Table
 
-Index có thể chứa khóa, con trỏ tới vị trí hàng và những dữ liệu bổ sung. Nếu câu truy vấn cần cột không có trong index, engine có thể phải lấy thêm dữ liệu ở heap/table.
+An index can store keys, pointers to row locations, and additional data. If a query needs columns not present in the index, the engine may have to fetch additional data from the heap/table.
 
-### 7.2. Đánh đổi cơ bản
+### 7.2. Fundamental Trade-offs
 
-- **Đọc:** tìm nhanh hơn với một số truy vấn.
-- **Ghi:** phải bảo trì cấu trúc khi dữ liệu thay đổi.
-- **Dung lượng:** có thêm dữ liệu và metadata.
-- **Buffer:** index cạnh tranh RAM với những trang dữ liệu khác.
-- **Vận hành:** rebuild/reindex, thống kê, giám sát và backup có thể bị ảnh hưởng.
+- **Reads:** faster lookup for certain queries.
+- **Writes:** must maintain the structure when data changes.
+- **Storage:** adds extra data and metadata.
+- **Buffers:** the index competes for RAM with other data pages.
+- **Operations:** rebuild/reindex, statistics, monitoring, and backups may be affected.
 
-### 7.3. Không có index “cho mọi query”
+### 7.3. There Is No Index "for Every Query"
 
-Một index trên slug không tự tối ưu điều kiện tìm theo category, ORDER BY created_at hoặc truy vấn full-text.
+An index on `slug` does not automatically optimize filtering by `category`, `ORDER BY created_at`, or full-text search queries.
 
-## 8. B-tree: cấu trúc chỉ mục thông dụng
+## 8. B-tree: A Common Index Structure
 
-**B-tree** là họ cây tìm kiếm cân bằng dùng các node chứa nhiều khóa và nhánh, phù hợp với dữ liệu lưu trên trang.
+A **B-tree** is a family of balanced search trees using nodes that hold multiple keys and branches, well suited to page-based storage.
 
 ~~~text
                     [M]
@@ -251,40 +251,40 @@ Một index trên slug không tự tối ưu điều kiện tìm theo category, 
         ...  ...  ...  ...  ...  ...
 ~~~
 
-Đây là sơ đồ ý tưởng, không phải biểu diễn format page của PostgreSQL.
+This is a conceptual diagram, not a representation of PostgreSQL's page format.
 
-### 8.1. Vì sao node có nhiều khóa?
+### 8.1. Why Do Nodes Have Many Keys?
 
-Một trang có thể chứa nhiều khóa và tham chiếu, nên chỉ cần một số cấp cây nhỏ để định vị dữ liệu trong tập rất lớn. Điều này giúp giảm số lượt truy cập trang theo chiều cao cây.
+A single page can hold many keys and references, so only a small number of tree levels is needed to locate data in a very large collection. This reduces the number of page accesses along the tree height.
 
-### 8.2. Những thao tác thường hỗ trợ
+### 8.2. Commonly Supported Operations
 
-B-tree phù hợp cho nhiều kiểu điều kiện:
+B-trees suit many types of conditions:
 
-- Bằng: **id = 42**.
-- So sánh khoảng: **created_at >= timestamp**.
-- Tìm theo tiền tố của khóa tổng hợp.
-- Hỗ trợ một số ORDER BY theo thứ tự index.
-- Tìm min/max hoặc giới hạn một số hàng đầu theo thiết kế.
+- Equality: **id = 42**.
+- Range comparisons: **created_at >= timestamp**.
+- Prefix lookup on a composite key.
+- Supporting certain `ORDER BY` clauses aligned with index order.
+- Finding min/max or limiting the top few rows depending on design.
 
-### 8.3. Chi phí Big-O chỉ là mô hình
+### 8.3. Big-O Cost Is Only a Model
 
-Với N khóa và chiều cao h, tìm kiếm trong B-tree thường có số cấp O(log N). Nhưng thời gian thực còn phụ thuộc số trang cần chạm, cache, số hàng khớp và có cần truy cập bảng hay không.
+With $N$ keys and height $h$, searching in a B-tree typically has tree depth $O(\log N)$. Actual time, however, also depends on pages touched, cache, matching row count, and whether table access is required.
 
-### 8.4. Index không chỉ có công việc tìm khóa
+### 8.4. An Index Does More Than Just Locate Keys
 
-Một truy vấn trả 500.000 hàng vẫn phải chuyển hoặc xử lý nhiều hàng ngay cả khi điểm bắt đầu được xác định nhanh nhờ B-tree.
+A query returning 500,000 rows still has to transfer or process many rows even if the starting point is located quickly via a B-tree.
 
-## 9. Index scan và heap fetch
+## 9. Index Scan and Heap Fetch
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE INDEX courses_created_at_idx
 ON courses (created_at);
 ~~~
 
-Câu truy vấn:
+Query:
 
 ~~~sql
 SELECT id, title
@@ -292,35 +292,35 @@ FROM courses
 WHERE created_at >= TIMESTAMPTZ '2026-01-01 00:00:00+00';
 ~~~
 
-Planner có thể cân nhắc **Index Scan** nếu chỉ một phần nhỏ bảng phù hợp.
+The planner may consider an **Index Scan** if only a small fraction of the table matches.
 
 ~~~text
 B-tree index
-  -> tìm vùng created_at phù hợp
-  -> lấy thông tin tham chiếu hàng
-  -> tới trang heap nếu cần id, title hoặc kiểm tra visibility
-  -> trả kết quả
+  -> find matching created_at range
+  -> obtain row reference info
+  -> visit heap pages if id, title, or visibility checks are needed
+  -> return results
 ~~~
 
-### 9.1. Vì sao index scan có thể phải đọc nhiều nơi?
+### 9.1. Why Might an Index Scan Read Many Places?
 
-Nếu các hàng khớp nằm rải rác trên nhiều heap pages, engine có thể phải thực hiện nhiều lượt truy cập trang với tính cục bộ kém.
+If matching rows are scattered across many heap pages, the engine may have to perform many page accesses with poor locality.
 
-### 9.2. Chọn lọc cao hay thấp?
+### 9.2. High or Low Selectivity?
 
-Nếu predicate chỉ lấy **10 hàng trong 10 triệu**, index thường có lợi. Nếu lấy **9 triệu trong 10 triệu**, quét tuần tự có thể rẻ hơn.
+If a predicate retrieves only **10 rows out of 10 million**, an index is usually beneficial. If it retrieves **9 million out of 10 million**, a sequential scan can be cheaper.
 
-Đây là **nguyên tắc định tính**, không phải ngưỡng cố định như “dưới 10% mới dùng index”.
+This is a **qualitative principle**, not a fixed threshold such as "use an index only below 10%."
 
-### 9.3. Heap tuple và MVCC
+### 9.3. Heap Tuples and MVCC
 
-PostgreSQL thường cần xác định phiên bản hàng có **visible** với snapshot của truy vấn hay không. Một số đường truy cập có thể cần kiểm tra trang heap vì visibility, kể cả khi index đã tìm thấy khóa.
+PostgreSQL often needs to determine whether a row version is **visible** to the query's snapshot. Some access paths may need to inspect heap pages for visibility even when the index already found the key.
 
-## 10. Bitmap index scan và bitmap heap scan
+## 10. Bitmap Index Scan and Bitmap Heap Scan
 
-Với lượng kết quả trung bình hoặc nhiều điều kiện, PostgreSQL có thể chọn đường **Bitmap Index Scan → Bitmap Heap Scan**.
+For moderate result sizes or multiple conditions, PostgreSQL may choose a **Bitmap Index Scan → Bitmap Heap Scan** path.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT id, title
@@ -329,92 +329,92 @@ WHERE category = 'development'
   AND created_at >= TIMESTAMPTZ '2026-01-01 00:00:00+00';
 ~~~
 
-Một kế hoạch có thể:
+A plan might:
 
-1. Dùng index tìm các vị trí hàng phù hợp.
-2. Tạo bitmap những trang/vị trí liên quan.
-3. Đọc heap pages theo cách gom nhóm tốt hơn.
-4. Kiểm tra predicate và visibility để trả hàng.
+1. Use indexes to locate matching row positions.
+2. Build a bitmap of relevant pages/positions.
+3. Read heap pages in a better-grouped order.
+4. Check predicates and visibility to return rows.
 
-### 10.1. Bitmap giúp gì?
+### 10.1. What Does a Bitmap Help With?
 
-Thay vì truy cập heap theo thứ tự các index entries phân tán, engine có thể **gom các trang cần đọc** và giảm một phần I/O ngẫu nhiên.
+Instead of visiting the heap in the order of scattered index entries, the engine can **group the pages to read** and reduce some random I/O.
 
-### 10.2. BitmapAnd và BitmapOr
+### 10.2. BitmapAnd and BitmapOr
 
-PostgreSQL có thể kết hợp kết quả nhiều index thông qua các bitmap operations cho điều kiện AND/OR thích hợp.
+PostgreSQL can combine results from multiple indexes via bitmap operations for suitable `AND`/`OR` conditions.
 
-### 10.3. Không tự kết luận bitmap luôn nhanh
+### 10.3. Do Not Assume Bitmap Is Always Faster
 
-Bitmap có chi phí tạo bitmap, sử dụng bộ nhớ và đọc heap; một index scan trực tiếp hoặc seq scan có thể tốt hơn theo số hàng và điều kiện.
+Bitmaps incur bitmap construction cost, memory usage, and heap reads; a direct index scan or seq scan can be better depending on row counts and conditions.
 
-## 11. Độ chọn lọc (selectivity) và cardinality
+## 11. Selectivity and Cardinality
 
-**Cardinality** thường liên quan số lượng phần tử/hàng hoặc số giá trị phân biệt trong một tập dữ liệu, tùy ngữ cảnh.
+**Cardinality** typically refers to the number of elements/rows or the number of distinct values in a dataset, depending on context.
 
-**Selectivity** mô tả tỷ lệ hàng thỏa một điều kiện. Một mô hình:
+**Selectivity** describes the proportion of rows satisfying a condition. One model:
 
 \[
-s=\frac{\text{số hàng thỏa điều kiện}}{\text{tổng số hàng}}.
+s=\frac{\text{number of rows matching the condition}}{\text{total number of rows}}.
 \]
 
-Ví dụ bảng có 1.000.000 hàng:
+For a table with 1,000,000 rows:
 
-- id = 42 trả một hàng → \(s\approx 10^{-6}\).
-- status = published trả 850.000 hàng → \(s=0.85\).
+- `id = 42` returns one row → \(s \approx 10^{-6}\).
+- `status = 'published'` returns 850,000 rows → \(s = 0.85\).
 
-### 11.1. Vì sao ảnh hưởng planner?
+### 11.1. Why Does This Affect the Planner?
 
-Công cụ tối ưu cần ước lượng **số hàng đầu ra** để so sánh chi phí giữa index scan, seq scan, join hay sort.
+The optimizer needs to estimate **output row counts** to compare the costs of index scans, seq scans, joins, or sorts.
 
-### 11.2. Phân phối không đồng đều
+### 11.2. Skewed Distributions
 
-Giả sử 95% bản ghi thuộc status published và 5% draft. Giả định “hai giá trị nên mỗi bên 50%” sẽ sai nghiêm trọng.
+Suppose 95% of records have status `published` and 5% `draft`. Assuming "two values so 50% each" would be severely wrong.
 
-### 11.3. Null và giá trị phân biệt
+### 11.3. NULLs and Distinct Values
 
-Số lượng NULL, số giá trị phân biệt và tần suất của các giá trị phổ biến ảnh hưởng khả năng planner ước lượng.
+The number of `NULL`s, number of distinct values, and frequencies of common values affect the planner's ability to estimate.
 
-### 11.4. Selectivity không quyết định mọi thứ
+### 11.4. Selectivity Does Not Decide Everything
 
-Một query lấy 1% hàng nhưng cần fetch các cột lớn nằm rải rác vẫn có thể đắt hơn kỳ vọng. Ngược lại, một query quét nhiều index entries mà không cần heap có thể rẻ.
+A query retrieving 1% of rows that must fetch large scattered columns can still be more expensive than expected. Conversely, a query scanning many index entries without needing the heap can be cheap.
 
-## 12. Thống kê của bộ tối ưu
+## 12. Optimizer Statistics
 
-Planner thường sử dụng thông tin thống kê về dữ liệu để dự đoán số hàng và chi phí.
+The planner typically uses statistical information about the data to predict row counts and costs.
 
-Trong PostgreSQL:
+In PostgreSQL:
 
 ~~~sql
 ANALYZE courses;
 ~~~
 
-Lệnh này cập nhật thống kê planner theo cơ chế phù hợp. Thực tế PostgreSQL còn có **autovacuum/analyze** và cơ chế thống kê tự động.
+This command updates planner statistics via the appropriate mechanism. In practice, PostgreSQL also has **autovacuum/analyze** and automatic statistics mechanisms.
 
-### 12.1. Thống kê có thể chứa gì?
+### 12.1. What Might Statistics Contain?
 
-Tùy DBMS và loại cột:
+Depending on DBMS and column type:
 
-- Số hàng ước lượng.
-- Số giá trị phân biệt.
-- Tỷ lệ NULL.
-- Tần suất những giá trị phổ biến.
-- Phân phối/histogram các giá trị.
-- Thông tin tương quan giữa thứ tự cột và thứ tự lưu trữ.
+- Estimated row count.
+- Number of distinct values.
+- Fraction of `NULL`s.
+- Frequencies of most common values.
+- Distribution/histogram of values.
+- Correlation between column order and physical storage order.
 
-### 12.2. Tại sao planner có thể chọn sai?
+### 12.2. Why Can the Planner Choose Poorly?
 
-- Bảng vừa tăng nhanh nhưng thống kê chưa cập nhật.
-- Phân phối dữ liệu bị lệch.
-- Hai cột có tương quan mạnh nhưng planner giả định độc lập.
-- Tham số truy vấn thay đổi selectivity.
-- Một số predicate/hàm khó ước lượng.
+- The table grew rapidly and statistics have not been updated yet.
+- Data distribution is skewed.
+- Two columns are strongly correlated, yet the planner assumes independence.
+- Query parameters change selectivity.
+- Some predicates/functions are hard to estimate.
 
-### 12.3. Extended statistics
+### 12.3. Extended Statistics
 
-PostgreSQL hỗ trợ các loại **extended statistics** cho nhóm cột trong một số trường hợp, giúp planner ước lượng tốt hơn khi các cột có quan hệ.
+PostgreSQL supports **extended statistics** across groups of columns in certain cases, helping the planner estimate better when columns are related.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE STATISTICS courses_category_status_stats
@@ -424,22 +424,22 @@ FROM courses;
 ANALYZE courses;
 ~~~
 
-Đây là ví dụ khả năng. Lợi ích phụ thuộc truy vấn, loại thống kê và phiên bản PostgreSQL.
+This illustrates the capability. Benefits depend on queries, statistic types, and PostgreSQL version.
 
-### 12.4. Không chỉ tạo index rồi bỏ mặc
+### 12.4. Do Not Just Create an Index and Forget It
 
-Nếu số hàng ước lượng sai nhiều, cần kiểm tra thống kê và dạng truy vấn trước khi thêm chỉ mục.
+If row estimates are far off, inspect statistics and query shape before adding indexes.
 
-## 13. Chỉ mục một cột
+## 13. Single-Column Indexes
 
-Một chỉ mục đơn giản:
+A simple index:
 
 ~~~sql
 CREATE INDEX courses_status_idx
 ON courses (status);
 ~~~
 
-Câu truy vấn:
+Query:
 
 ~~~sql
 SELECT id, title
@@ -447,23 +447,23 @@ FROM courses
 WHERE status = 'draft';
 ~~~
 
-Nếu draft hiếm, index có thể giúp.
+If `draft` is rare, the index may help.
 
-### 13.1. Khi nào ít ích lợi?
+### 13.1. When Is It of Little Benefit?
 
-Nếu **status='published'** chiếm gần toàn bộ bảng, planner có thể không dùng index trên status vì đường vào heap tốn hơn quét tuần tự.
+If **status='published'** accounts for nearly the entire table, the planner may not use the index on `status` because heap lookups cost more than a sequential scan.
 
-### 13.2. Cột ít giá trị phân biệt
+### 13.2. Low-Cardinality Columns
 
-Một cột boolean hoặc status hai giá trị có thể có selectivity thấp ở những giá trị phổ biến. Điều đó không có nghĩa **mọi chỉ mục trên boolean đều vô dụng**; index một phần hoặc query cụ thể vẫn có thể có giá trị.
+A boolean or two-value status column can have low selectivity on common values. That does not mean **every index on a boolean is useless**; a partial index or specific query can still be valuable.
 
-### 13.3. Tránh thêm index theo cảm tính
+### 13.3. Avoid Adding Indexes by Intuition
 
-Nếu ứng dụng không có truy vấn lọc theo status hoặc bảng rất nhỏ, chỉ mục có thể làm tăng chi phí ghi mà không giúp hiệu năng đáng kể.
+If the application has no queries filtering by `status` or the table is tiny, the index may increase write cost without meaningful performance gains.
 
-## 14. Chỉ mục ghép (composite/multicolumn index)
+## 14. Composite (Multicolumn) Indexes
 
-Giả sử người học thường xem khóa học đã xuất bản theo category, mới nhất trước:
+Suppose learners commonly browse published courses by category, newest first:
 
 ~~~sql
 SELECT id, title, created_at
@@ -474,36 +474,36 @@ ORDER BY created_at DESC
 LIMIT 20;
 ~~~
 
-Một index ứng viên:
+A candidate index:
 
 ~~~sql
 CREATE INDEX courses_feed_idx
 ON courses (category, status, created_at DESC);
 ~~~
 
-### 14.1. Thứ tự cột quan trọng
+### 14.1. Column Order Matters
 
-B-tree index trên **(category, status, created_at)** có thứ tự khóa theo category trước, rồi status, rồi created_at.
+A B-tree index on **(category, status, created_at)** orders keys by `category` first, then `status`, then `created_at`.
 
-Điều kiện equality trên các cột đầu và range/order ở cột tiếp theo thường có thể giúp index scan hiệu quả.
+Equality conditions on the leading columns and a range/order on the next column can typically enable an efficient index scan.
 
-### 14.2. Quy tắc leftmost prefix là mô hình cơ bản
+### 14.2. The Leftmost Prefix Rule Is a Basic Model
 
-Với (A, B, C), các điều kiện trên **A** thường tận dụng tốt phần đầu của index; điều kiện chỉ trên C thường khó khai thác đường tìm trực tiếp tương tự.
+For `(A, B, C)`, conditions on **A** usually leverage the leading part of the index well; conditions only on `C` generally have a harder time exploiting a similar direct lookup path.
 
-Tuy nhiên khả năng của planner, **skip scan**, bitmap và phiên bản PostgreSQL có thể làm tình huống phức tạp hơn. Không nên biến “leftmost prefix” thành luật tuyệt đối rằng mọi truy vấn thiếu A không thể dùng index.
+However, planner capabilities, **skip scan**, bitmaps, and PostgreSQL versions can complicate situations. Do not turn "leftmost prefix" into an absolute law claiming no query missing `A` can ever use the index.
 
-### 14.3. Equality trước, range sau: một heuristic
+### 14.3. Equality First, Range Later: A Heuristic
 
-Thường đặt các điều kiện bằng nhau ở đầu, sau đó là range/order phù hợp. Nhưng cấu trúc tối ưu cuối cùng còn phụ thuộc **điều kiện truy vấn, ORDER BY, phân phối dữ liệu và các index sẵn có**.
+Typically place equality conditions first, followed by suitable range/order columns. Still, the final optimal structure depends on **query predicates, ORDER BY, data distribution, and existing indexes**.
 
-### 14.4. Không có quy tắc cứng “cột chọn lọc nhất luôn đứng trước”
+### 14.4. There Is No Rigid Rule That "Most Selective Column Always Goes First"
 
-Nếu truy vấn luôn có equality trên cả A và B, lựa chọn thứ tự còn phụ thuộc các truy vấn khác, ORDER BY và khả năng tái sử dụng prefix. Nên so sánh kế hoạch thật.
+If queries always have equality on both `A` and `B`, ordering also depends on other queries, `ORDER BY`, and prefix reuse. Compare actual plans.
 
-## 15. Index hỗ trợ ORDER BY và LIMIT
+## 15. Indexes Supporting ORDER BY and LIMIT
 
-Truy vấn:
+Query:
 
 ~~~sql
 SELECT id, title, created_at
@@ -513,22 +513,22 @@ ORDER BY created_at DESC
 LIMIT 20;
 ~~~
 
-Index ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX courses_category_created_idx
 ON courses (category, created_at DESC);
 ~~~
 
-Với một category cố định, index có thể cung cấp những hàng đầu theo thời gian giảm dần mà không cần sort toàn bộ kết quả.
+For a fixed `category`, the index can yield the top rows in descending time order without sorting all matching results.
 
-### 15.1. LIMIT thay đổi bài toán
+### 15.1. LIMIT Changes the Problem
 
-Nếu chỉ cần 20 hàng đầu, engine có thể **dừng sớm** khi đường index cung cấp đúng thứ tự và điều kiện.
+If only the top 20 rows are needed, the engine can **stop early** when an index path supplies the right order and filter condition.
 
-### 15.2. ORDER BY nhiều cột
+### 15.2. Multi-Column ORDER BY
 
-Để kết quả ổn định giữa các hàng có cùng created_at, thêm tie-breaker:
+For deterministic results among rows with identical `created_at`, add a tie-breaker:
 
 ~~~sql
 SELECT id, title, created_at
@@ -538,24 +538,24 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-Một index ứng viên:
+A candidate index:
 
 ~~~sql
 CREATE INDEX courses_category_page_idx
 ON courses (category, created_at DESC, id DESC);
 ~~~
 
-### 15.3. Index không xóa mọi chi phí sắp xếp
+### 15.3. An Index Does Not Eliminate Every Sort Cost
 
-Nếu query ORDER BY biểu thức khác, điều kiện trên prefix không phù hợp, hoặc planner ước lượng quét quá nhiều hàng, sort vẫn có thể cần thiết.
+If a query uses `ORDER BY` on a different expression, lacks suitable prefix predicates, or the planner estimates scanning too many rows, a sort may still be necessary.
 
-### 15.4. Phải quan sát cả độ rộng row
+### 15.4. Also Watch Row Width
 
-LIMIT 20 nhưng mỗi row chứa một JSON blob rất lớn vẫn có thể tốn đáng kể để đọc và truyền. Hãy chọn cột cần thiết.
+`LIMIT 20` where each row contains a huge JSON blob can still be expensive to read and transfer. Select only needed columns.
 
-## 16. Chỉ mục với điều kiện phạm vi
+## 16. Indexes with Range Conditions
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT id, created_at
@@ -564,11 +564,11 @@ WHERE created_at >= TIMESTAMPTZ '2026-01-01 00:00:00+00'
   AND created_at < TIMESTAMPTZ '2027-01-01 00:00:00+00';
 ~~~
 
-Một B-tree index trên created_at có thể giúp giới hạn vùng khóa cần đọc.
+A B-tree index on `created_at` can help narrow the key range to read.
 
-### 16.1. Tránh lọc bằng cách biến đổi không cần thiết trên cột
+### 16.1. Avoid Filtering by Unnecessarily Transforming the Column
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT id
@@ -576,26 +576,26 @@ FROM courses
 WHERE EXTRACT(YEAR FROM created_at) = 2026;
 ~~~
 
-Biểu thức trên có thể khiến index thông thường trên created_at **không được khai thác để giới hạn range** theo cách đơn giản, trừ khi có expression index phù hợp hoặc planner có biến đổi tương đương.
+This expression can prevent an ordinary index on `created_at` from being **exploited for simple range narrowing**, unless a suitable expression index exists or the planner applies an equivalent transformation.
 
-### 16.2. Dùng khoảng nửa mở
+### 16.2. Use Half-Open Intervals
 
-Cách lọc:
+Filtering as:
 
 ~~~sql
 WHERE created_at >= TIMESTAMPTZ '2026-01-01 00:00:00+00'
   AND created_at < TIMESTAMPTZ '2027-01-01 00:00:00+00'
 ~~~
 
-giúp biểu diễn khoảng thời gian liên tục mà không cần giả định “thời điểm cuối cùng” của ngày/giây. Thời gian và múi giờ cần đúng hợp đồng dữ liệu.
+represents contiguous time intervals without assuming the "last instant" of a day or second. Timestamps and timezones must match the data contract.
 
-### 16.3. Một index có thể phục vụ nhiều khoảng
+### 16.3. One Index Can Serve Multiple Range Bounds
 
-Điều kiện >, >=, <, <= và BETWEEN thường có đường truy cập phù hợp với B-tree, nhưng độ lớn khoảng quyết định lợi ích.
+Conditions with `>`, `>=`, `<`, `<=`, and `BETWEEN` generally have suitable B-tree access paths, though interval width determines the benefit.
 
-## 17. Index đa cột và điều kiện vừa equality vừa range
+## 17. Multicolumn Indexes with Both Equality and Range Conditions
 
-Ví dụ có bảng enrollments:
+Suppose we have an `enrollments` table:
 
 ~~~sql
 CREATE TABLE enrollments (
@@ -608,7 +608,7 @@ CREATE TABLE enrollments (
 );
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~sql
 SELECT course_id, enrolled_at
@@ -619,28 +619,28 @@ WHERE student_id = 123
 ORDER BY enrolled_at DESC;
 ~~~
 
-Index ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX enrollments_student_state_time_idx
 ON enrollments (student_id, state, enrolled_at DESC);
 ~~~
 
-### 17.1. Vì sao không thêm index trên mọi cột riêng?
+### 17.1. Why Not Add Separate Indexes on Every Column?
 
-Ba chỉ mục đơn cột có thể hỗ trợ một số kế hoạch bitmap, nhưng một index ghép sắp theo đúng prefix có thể giảm công việc lọc/sort cho **mẫu truy vấn mục tiêu**.
+Three single-column indexes might support some bitmap plans, but a composite index ordered along the exact prefix can reduce filtering/sorting work for the **target query pattern**.
 
-### 17.2. Unique index sẵn có cũng cần tính
+### 17.2. Account for Existing Unique Indexes Too
 
-Ràng buộc UNIQUE(student_id, course_id) thường đã có một index tương ứng. Thêm index ghép khác cần chứng minh lợi ích đủ lớn để bù chi phí lưu/ghi.
+The `UNIQUE(student_id, course_id)` constraint already creates a corresponding index. Adding another composite index must prove enough benefit to offset storage/write overhead.
 
-### 17.3. Một index hỗ trợ một workload, không phải một câu lệnh duy nhất
+### 17.3. An Index Serves a Workload, Not a Single Statement
 
-Nên nhóm các truy vấn thường gặp để tìm ít index nhất mà đạt mục tiêu, thay vì thêm index mới cho từng truy vấn một cách máy móc.
+Group frequent queries to find the fewest indexes that achieve the goal, instead of mechanically adding a new index for every individual query.
 
-## 18. Covering index, INCLUDE và index-only scan
+## 18. Covering Indexes, INCLUDE, and Index-Only Scans
 
-Một truy vấn:
+A query:
 
 ~~~sql
 SELECT id, title
@@ -648,35 +648,35 @@ FROM courses
 WHERE slug = 'cs-basic';
 ~~~
 
-Nếu index chỉ chứa slug, engine có thể cần tới heap để lấy title.
+If the index only contains `slug`, the engine may need to visit the heap to retrieve `title`.
 
-PostgreSQL hỗ trợ **INCLUDE** để giữ một số cột không thuộc khóa tìm kiếm trong index:
+PostgreSQL supports **INCLUDE** to store non-key columns in the index:
 
 ~~~sql
 CREATE INDEX courses_slug_covering_idx
 ON courses (slug) INCLUDE (id, title);
 ~~~
 
-### 18.1. Key column khác included column
+### 18.1. Key Columns vs. Included Columns
 
-- **slug** là khóa định vị/thứ tự của B-tree.
-- **id, title** là những giá trị đi kèm có thể phục vụ phần trả kết quả.
+- **slug** is the B-tree lookup/ordering key.
+- **id, title** are payload values available to satisfy the output projection.
 
-### 18.2. Không bảo đảm index-only scan trong mọi lần chạy
+### 18.2. Index-Only Scan Is Not Guaranteed on Every Run
 
-PostgreSQL dùng MVCC. Dù đủ cột trong index, engine có thể vẫn cần truy cập heap để xác định **visibility** nếu trạng thái trang chưa cho phép bỏ qua bước ấy. Visibility map là một yếu tố quan trọng.
+PostgreSQL uses MVCC. Even when all required columns are in the index, the engine may still need to access the heap to verify **visibility** if page state does not yet permit skipping that step. The visibility map is an important factor.
 
-### 18.3. INCLUDE có chi phí
+### 18.3. INCLUDE Has Costs
 
-Included columns làm index to hơn, ảnh hưởng dung lượng, cache và thao tác ghi. Một cột text rất lớn có thể không phù hợp vì giới hạn kích thước index tuple/page và hiệu quả lưu trữ.
+Included columns enlarge the index, affecting storage, cache, and write operations. A very large text column may be unsuitable due to index tuple/page size limits and storage efficiency.
 
-### 18.4. Tránh tạo index trùng vô ích
+### 18.4. Avoid Useless Duplicate Indexes
 
-Trong schema mẫu, slug đã là UNIQUE và thường có một index. Thêm một index khác trùng prefix cần cân nhắc: có thể thay thế hoặc thiết kế lại index/ràng buộc nếu phù hợp, **không tự xóa unique index do constraint sở hữu** mà chưa xử lý ràng buộc.
+In the sample schema, `slug` is already `UNIQUE` and typically has an index. Adding another index with an overlapping prefix requires consideration: you might replace or redesign the index/constraint if appropriate, **never blindly dropping a constraint-owned unique index** without handling the constraint.
 
-## 19. Partial index: chỉ đánh chỉ mục phần dữ liệu cần thiết
+## 19. Partial Indexes: Indexing Only the Necessary Subset of Data
 
-Nếu đa số bản ghi enrollment đã kết thúc, nhưng ứng dụng thường tìm những enrollment **đang active**, có thể cân nhắc **partial index**:
+If most enrollment records are finished, yet the application frequently searches for **currently active** enrollments, consider a **partial index**:
 
 ~~~sql
 CREATE INDEX enrollments_active_student_time_idx
@@ -684,15 +684,15 @@ ON enrollments (student_id, enrolled_at DESC)
 WHERE state = 'active';
 ~~~
 
-Index này chỉ chứa các hàng thỏa predicate **state = 'active'** theo cơ chế DBMS.
+This index contains only rows satisfying **state = 'active'** per DBMS mechanics.
 
-### 19.1. Lợi ích
+### 19.1. Benefits
 
-- Kích thước có thể nhỏ hơn index toàn bảng.
-- Tập khóa quan trọng cho query mục tiêu có thể dễ nằm trong RAM.
-- Giảm một phần chi phí bảo trì cho những hàng không thuộc predicate.
+- Can be smaller than a full-table index.
+- The hot key set for target queries fits more easily in RAM.
+- Reduces some maintenance cost for rows outside the predicate.
 
-### 19.2. Query phải phù hợp predicate
+### 19.2. Queries Must Match the Predicate
 
 ~~~sql
 SELECT id, course_id
@@ -702,19 +702,19 @@ WHERE student_id = 123
 ORDER BY enrolled_at DESC;
 ~~~
 
-Planner có thể sử dụng partial index nếu suy ra query đáp ứng điều kiện index. Query thiếu state='active' có thể không được phục vụ đầy đủ bằng index này.
+The planner can use the partial index if it deduces that the query satisfies the index condition. A query omitting `state = 'active'` may not be fully served by this index.
 
-### 19.3. Parameter hóa và khả năng suy luận
+### 19.3. Parameterization and Inference
 
-Với prepared statement chứa **state = $1**, planner có thể không chứng minh được điều kiện phù hợp partial index trong một số dạng **generic plan**. Cần đo với kiểu lập kế hoạch và tham số thực tế.
+With a prepared statement containing **state = $1**, the planner may be unable to prove the partial index predicate holds in some **generic plans**. Measure with actual planning behavior and parameters.
 
-### 19.4. Rủi ro thay đổi trạng thái
+### 19.4. State Transition Risks
 
-Khi bản ghi đổi từ active sang completed, index entries có thể cần thay đổi. Partial index không miễn phí cho UPDATE làm hàng đi vào hoặc rời khỏi predicate.
+When a record changes from `active` to `completed`, index entries may need updating. Partial indexes are not free for `UPDATE`s that move rows into or out of the predicate.
 
-## 20. Expression index và những predicate dùng hàm
+## 20. Expression Indexes and Function-Based Predicates
 
-Một truy vấn tìm người dùng không phân biệt hoa/thường có thể dùng:
+A case-insensitive user lookup might use:
 
 ~~~sql
 SELECT id
@@ -722,61 +722,61 @@ FROM users
 WHERE lower(email) = lower('Student@Example.com');
 ~~~
 
-Với một bảng users có cột email, một **expression index** phù hợp trong PostgreSQL có thể là:
+For a `users` table with an `email` column, a suitable **expression index** in PostgreSQL might be:
 
 ~~~sql
 CREATE INDEX users_lower_email_idx
 ON users (lower(email));
 ~~~
 
-### 20.1. Vì sao index thường có thể chưa đủ?
+### 20.1. Why Might a Regular Index Not Suffice?
 
-Index thông thường trên **email** sắp theo giá trị email gốc. Điều kiện truy vấn trên **lower(email)** dùng một biểu thức khác; optimizer không mặc nhiên coi nó tương đương một range đơn giản trên email.
+A regular index on **email** is ordered by the original email value. A query predicate on **lower(email)** uses a different expression; the optimizer does not automatically treat it as equivalent to a simple range on `email`.
 
-### 20.2. Expression index lưu kết quả biểu thức
+### 20.2. Expression Indexes Store the Expression Result
 
-Engine duy trì kết quả biểu thức trong index theo định nghĩa DBMS; khi dữ liệu cột nguồn đổi, chi phí đánh giá và bảo trì cũng có thể tăng.
+The engine maintains the expression result in the index per DBMS rules; when source column data changes, evaluation and maintenance costs can also rise.
 
-### 20.3. Điều kiện đối với biểu thức
+### 20.3. Requirements on Expressions
 
-PostgreSQL có yêu cầu về tính chất các hàm dùng trong index expression/predicate, chẳng hạn tính **immutable** khi phù hợp. Không thể đưa bất kỳ hàm phụ thuộc thời điểm hoặc trạng thái ngoài nào vào index một cách tùy ý.
+PostgreSQL imposes requirements on functions used in index expressions/predicates, such as being **immutable** where applicable. You cannot arbitrarily place functions that depend on current time or external state into an index.
 
-### 20.4. Cân nhắc chuẩn hóa dữ liệu
+### 20.4. Consider Data Normalization
 
-Với email, username hoặc mã định danh, cần định nghĩa chính xác semantics case-folding/collation và chính sách uniqueness. **lower() không tự giải quyết mọi quy tắc Unicode, quốc tế hóa hay xác minh email**.
+For emails, usernames, or identifiers, define exact case-folding/collation semantics and uniqueness policies. **`lower()` does not by itself solve every Unicode, internationalization, or email validation rule**.
 
-## 21. LIKE, tiền tố và tìm kiếm toàn văn
+## 21. LIKE, Prefixes, and Full-Text Search
 
-Không phải mọi tìm kiếm chuỗi có cùng cấu trúc truy cập.
+Not every string search shares the same access structure.
 
 ~~~sql
--- Truy vấn theo tiền tố:
+-- Prefix query:
 SELECT id FROM courses WHERE title LIKE 'Data%';
 
--- Truy vấn chứa ở bất kỳ vị trí:
+-- Substring query at any position:
 SELECT id FROM courses WHERE title LIKE '%Data%';
 ~~~
 
-### 21.1. Tiền tố có thể khai thác B-tree trong điều kiện phù hợp
+### 21.1. Prefixes Can Leverage B-trees Under Suitable Conditions
 
-Với cấu hình collation và operator class phù hợp, truy vấn dạng **'Data%'** có thể sử dụng một range/index phù hợp.
+With appropriate collation and operator class configuration, a query like **'Data%'** can use a suitable range/index.
 
-Trong PostgreSQL, tùy collation và yêu cầu, có thể xét operator class như **text_pattern_ops**:
+In PostgreSQL, depending on collation and requirements, you might consider an operator class such as **text_pattern_ops**:
 
 ~~~sql
 CREATE INDEX courses_title_pattern_idx
 ON courses (title text_pattern_ops);
 ~~~
 
-### 21.2. Leading wildcard thường khó dùng B-tree như range
+### 21.2. Leading Wildcards Usually Cannot Use B-trees as Ranges
 
-Truy vấn **LIKE '%Data%'** không xác định tiền tố cố định để tìm range trong B-tree theo cách thông thường.
+A query **`LIKE '%Data%'`** specifies no fixed prefix for a standard B-tree range search.
 
-### 21.3. Tìm kiếm chứa từ hoặc fuzzy search
+### 21.3. Substring or Fuzzy Search
 
-PostgreSQL có extension **pg_trgm**, thường được dùng với GIN/GiST cho tìm kiếm mẫu hoặc tương tự chuỗi trong những điều kiện thích hợp.
+PostgreSQL has the **pg_trgm** extension, commonly used with GIN/GiST for pattern matching or string similarity under appropriate conditions.
 
-Ví dụ minh họa tính năng, không tự động chạy nếu extension chưa được quản trị cho phép:
+Illustrative example (will not run automatically unless permitted by an administrator):
 
 ~~~sql
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
@@ -785,29 +785,29 @@ CREATE INDEX courses_title_trgm_idx
 ON courses USING GIN (title gin_trgm_ops);
 ~~~
 
-### 21.4. Full-text search có ngữ nghĩa riêng
+### 21.4. Full-Text Search Has Its Own Semantics
 
-Tìm từ, stemming và ngôn ngữ có thể cần **tsvector/tsquery** hoặc công cụ tìm kiếm chuyên biệt. B-tree, trigram và full-text index **không có cùng loại matching**, nên không thay thế nhau máy móc.
+Word matching, stemming, and language rules may require **tsvector/tsquery** or a dedicated search engine. B-tree, trigram, and full-text indexes **do not perform the same kind of matching**, so they are not mechanical drop-in replacements for one another.
 
-## 22. Các loại index khác và mục tiêu truy cập
+## 22. Other Index Types and Access Goals
 
-PostgreSQL hỗ trợ nhiều **index access methods**, mỗi loại có điểm mạnh và giới hạn riêng.
+PostgreSQL supports multiple **index access methods**, each with distinct strengths and limitations.
 
-| Loại | Điểm mạnh/ý tưởng | Ví dụ thường gặp |
+| Type | Strengths / Concept | Common Examples |
 | --- | --- | --- |
-| **B-tree** | So sánh equality, range, ordering | ID, thời gian, mã |
-| **Hash** | Tra equality theo cơ chế hash | Một số workload equality đặc biệt |
-| **GIN** | Inverted index cho nhiều khóa trên một đối tượng | Array, jsonb, full-text |
-| **GiST** | Framework chỉ mục cho các predicate đặc biệt | Không gian, range, tương tự |
-| **SP-GiST** | Cấu trúc phân vùng không gian/trie theo operator class | Một số loại dữ liệu phân bố phù hợp |
-| **BRIN** | Tóm tắt dải trang vật lý | Bảng lớn theo thời gian có tính tương quan |
-| **Bloom extension** | Chỉ mục xác suất theo extension | Một số tổ hợp điều kiện, với false positives |
+| **B-tree** | Equality, range, ordering comparisons | IDs, timestamps, codes |
+| **Hash** | Hash-based equality lookup | Certain specialized equality workloads |
+| **GIN** | Inverted index for multiple keys per item | Arrays, `jsonb`, full-text |
+| **GiST** | Index framework for specialized predicates | Spatial, ranges, similarity |
+| **SP-GiST** | Space-partitioned / trie structures per operator class | Certain suited data distributions |
+| **BRIN** | Summarizes physical page ranges | Large time-correlated tables |
+| **Bloom extension** | Probabilistic extension index | Certain multi-column combinations, with false positives |
 
-### 22.1. Không chỉ nhìn tên loại index
+### 22.1. Do Not Look Only at the Index Type Name
 
-Việc loại index có hỗ trợ toán tử cụ thể phụ thuộc **operator class**, kiểu dữ liệu và phiên bản hệ thống.
+Whether an index type supports a given operator depends on the **operator class**, data type, and system version.
 
-### 22.2. GIN cho JSON/array
+### 22.2. GIN for JSON/Arrays
 
 ~~~sql
 CREATE TABLE lesson_events (
@@ -819,15 +819,15 @@ CREATE INDEX lesson_events_payload_gin_idx
 ON lesson_events USING GIN (payload);
 ~~~
 
-Index này có thể giúp những truy vấn **jsonb operators** phù hợp. Không được giả định mọi phép so sánh JSON hoặc mọi cách truy cập khóa nested đều dùng index giống nhau.
+This index can help queries using appropriate **`jsonb` operators**. Do not assume every JSON comparison or every nested key access uses the index in the same way.
 
-### 22.3. Hash index không đương nhiên ưu việt hơn B-tree cho equality
+### 22.3. Hash Indexes Are Not Automatically Superior to B-trees for Equality
 
-B-tree cũng hỗ trợ equality hiệu quả và thường linh hoạt hơn cho range/ordering. Cần benchmark trước khi chọn hash index chỉ vì bài toán có dấu bằng.
+B-trees also support equality efficiently and are generally more versatile for ranges/ordering. Benchmark before choosing a hash index merely because a query uses `=`.
 
-## 23. BRIN: index nhỏ cho dữ liệu lớn có tương quan vị trí
+## 23. BRIN: Small Indexes for Large Position-Correlated Data
 
-Giả sử bảng event append theo thời gian, hàng cũ được lưu gần các hàng có timestamp tương tự.
+Suppose an append-only event table stores records over time, so older rows sit near rows with similar timestamps.
 
 ~~~sql
 CREATE TABLE access_events (
@@ -837,77 +837,77 @@ CREATE TABLE access_events (
 );
 ~~~
 
-Một index ứng viên:
+A candidate index:
 
 ~~~sql
 CREATE INDEX access_events_time_brin_idx
 ON access_events USING BRIN (occurred_at);
 ~~~
 
-### 23.1. Cách nghĩ về BRIN
+### 23.1. How to Think About BRIN
 
-Thay vì lưu một entry chi tiết cho từng hàng như B-tree thông dụng, BRIN lưu **thông tin tóm tắt theo các dải block**, như min/max phù hợp với operator class.
+Instead of storing a detailed entry per row like a typical B-tree, BRIN stores **summary metadata for ranges of blocks**, such as min/max according to the operator class.
 
-### 23.2. Khi nào có lợi?
+### 23.2. When Is It Useful?
 
-- Bảng cực lớn.
-- Dữ liệu có thứ tự vật lý tương quan tốt với cột lọc.
-- Query tìm khoảng thời gian vừa đủ hẹp.
-- Muốn index nhỏ và chi phí cập nhật tương đối thấp theo đặc tính của BRIN.
+- Very large tables.
+- Physical storage order correlates well with the filter column.
+- Queries search sufficiently narrow time intervals.
+- You want a small index and relatively low update overhead per BRIN's characteristics.
 
-### 23.3. Tại sao có thể còn phải đọc nhiều trang?
+### 23.3. Why Might Many Pages Still Be Read?
 
-BRIN là **lossy** theo nghĩa các dải block được chọn có thể chứa hàng không thỏa predicate; executor cần đọc/kiểm tra lại dữ liệu.
+BRIN is **lossy** in the sense that selected block ranges may still contain rows failing the predicate; the executor must read and recheck data.
 
-### 23.4. Khi dữ liệu phân tán ngẫu nhiên
+### 23.4. When Data Is Randomly Scattered
 
-Nếu timestamp gần như ngẫu nhiên trên mọi block, tóm tắt min/max có thể rất rộng, BRIN ít giúp loại bỏ trang. B-tree có thể phù hợp hơn.
+If timestamps are nearly random across all blocks, min/max summaries can be very wide, so BRIN eliminates few pages. A B-tree may be more suitable.
 
-## 24. Hash, B-tree và LSM-tree ở cấp thiết kế lưu trữ
+## 24. Hash, B-tree, and LSM-tree at the Storage Design Level
 
-Không phải cơ sở dữ liệu nào cũng có cùng cấu trúc cho mọi hoạt động đọc/ghi.
+Not all databases use the same structures for all read/write operations.
 
 ### 24.1. B-tree
 
-Cây cân bằng lưu khóa có thứ tự, hỗ trợ truy vấn phạm vi và truy cập theo thứ tự.
+Balanced tree storing ordered keys, supporting range queries and ordered access.
 
-### 24.2. Hash-based access
+### 24.2. Hash-Based Access
 
-Tra khóa equality với hash, hữu ích trong những ngữ cảnh nhất định nhưng không tự hỗ trợ **range scan theo thứ tự** như B-tree.
+Equality key lookup via hashing, useful in specific contexts but does not natively support **ordered range scans** like a B-tree.
 
 ### 24.3. LSM-tree
 
-**Log-Structured Merge-tree (LSM-tree)** là họ thiết kế thường dùng trong một số hệ key-value/NoSQL. Ghi mới có thể được thu nhận vào cấu trúc bộ nhớ/log, rồi được **flush và compact** thành những run trên thiết bị lưu trữ.
+**Log-Structured Merge-tree (LSM-tree)** is a design family commonly used in some key-value/NoSQL systems. New writes may be absorbed into an in-memory structure/log and later **flushed and compacted** into runs on storage.
 
 ~~~text
-Ghi -> Memtable / write log
-           |
-           v
-       Flush to disk
-           |
-           v
-       SSTable runs
-           |
-           v
-        Compaction
+Write -> Memtable / write log
+            |
+            v
+        Flush to disk
+            |
+            v
+        SSTable runs
+            |
+            v
+         Compaction
 ~~~
 
-### 24.4. Đánh đổi của LSM
+### 24.4. LSM Trade-offs
 
-- Có thể hấp thụ ghi tuần tự tốt cho một số workload.
-- Đọc có thể cần kiểm tra nhiều tầng/run hoặc filter.
-- **Compaction** gây write amplification và sử dụng I/O nền.
-- Xóa thường cần tombstone và có tác động tới việc thu hồi dữ liệu.
+- Can absorb sequential writes well for certain workloads.
+- Reads may need to check multiple levels/runs or filters.
+- **Compaction** causes write amplification and consumes background I/O.
+- Deletes typically require tombstones and affect space reclamation.
 
-### 24.5. Không suy mọi DBMS đều dùng LSM
+### 24.5. Do Not Assume Every DBMS Uses LSM
 
-PostgreSQL truyền thống có heap table và các loại index như B-tree. RocksDB là ví dụ nổi tiếng về engine LSM. Đừng mô tả thuật toán compaction LSM như cách PostgreSQL tự động bảo trì mọi B-tree index.
+Traditional PostgreSQL uses heap tables and index types like B-tree. RocksDB is a well-known LSM engine example. Do not describe LSM compaction as how PostgreSQL automatically maintains every B-tree index.
 
-## 25. Query plan: một cây toán tử
+## 25. Query Plan: A Tree of Operators
 
-Một execution plan thường là **cây hoặc đồ thị toán tử**, gồm scan, filter, join, sort, aggregate và limit.
+An execution plan is typically a **tree or graph of operators**, including scans, filters, joins, sorts, aggregates, and limits.
 
-Ví dụ truy vấn:
+Example query:
 
 ~~~sql
 SELECT id, title
@@ -917,7 +917,7 @@ ORDER BY created_at DESC
 LIMIT 20;
 ~~~
 
-Một kế hoạch khái niệm có thể là:
+A conceptual plan might be:
 
 ~~~text
 Limit (20)
@@ -926,7 +926,7 @@ Limit (20)
        Output: id, title
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 Limit (20)
@@ -935,21 +935,21 @@ Limit (20)
             Filter: category = 'development'
 ~~~
 
-### 25.1. Plan không phải lệnh SQL thực thi từng dòng theo thứ tự văn bản
+### 25.1. A Plan Is Not SQL Executed Line by Line in Text Order
 
-Executor có thể **đẩy filter xuống**, kết hợp toán tử và dùng các thuật toán vật lý khác theo tối ưu.
+The executor can **push filters down**, combine operators, and use other physical algorithms chosen by optimization.
 
-### 25.2. Một plan có thể cần memory lớn
+### 25.2. A Plan Can Require Large Memory
 
-Sort hoặc hash join có thể dùng nhiều bộ nhớ; nếu vượt giới hạn, có thể phát sinh tệp tạm trên đĩa.
+Sorts or hash joins can consume significant memory; if limits are exceeded, temporary disk files may be created.
 
-### 25.3. Kế hoạch tốt phụ thuộc mục tiêu thực
+### 25.3. A Good Plan Depends on the True Objective
 
-Có thể tồn tại kế hoạch tối ưu **time-to-first-row** khác kế hoạch tối ưu **total runtime** cho toàn bộ kết quả. LIMIT và cách client đọc kết quả ảnh hưởng lựa chọn.
+A plan optimizing **time-to-first-row** may differ from one optimizing **total runtime** for the entire result. `LIMIT` and how clients consume rows affect the choice.
 
-## 26. EXPLAIN: xem planner dự định làm gì
+## 26. EXPLAIN: Viewing What the Planner Intends to Do
 
-Trong PostgreSQL:
+In PostgreSQL:
 
 ~~~sql
 EXPLAIN
@@ -958,32 +958,32 @@ FROM courses
 WHERE slug = 'cs-basic';
 ~~~
 
-Kết quả có thể chứa:
+Output might include:
 
 ~~~text
 Index Scan using courses_slug_key on courses
   Index Cond: (slug = 'cs-basic'::text)
 ~~~
 
-Đây là **ví dụ dạng đầu ra**, không phải kết quả chắc chắn của một database cụ thể. Planner có thể chọn cách khác nếu bảng nhỏ, chi phí khác hoặc dữ liệu khác.
+This is an **illustrative output format**, not a guaranteed result for a specific database. The planner may choose differently if the table is tiny, costs differ, or data differs.
 
-### 26.1. EXPLAIN thường không thực hiện truy vấn để đo kết quả
+### 26.1. EXPLAIN Usually Does Not Execute the Query to Measure Results
 
-**EXPLAIN** thông thường cho thấy **kế hoạch dự kiến cùng chi phí/ước lượng**; nó không chạy truy vấn chính như **EXPLAIN ANALYZE**.
+Plain **EXPLAIN** shows the **projected plan along with costs/estimates**; it does not run the query itself like **EXPLAIN ANALYZE**.
 
-### 26.2. Estimated cost không phải milliseconds
+### 26.2. Estimated Cost Is Not Milliseconds
 
-Các số **cost=startup..total** trong EXPLAIN là đơn vị chi phí tương đối của planner, dựa trên mô hình tham số và thống kê, **không phải thời gian thực tính bằng ms**.
+The numbers **cost=startup..total** in `EXPLAIN` are relative planner cost units based on parameter models and statistics, **not wall-clock milliseconds**.
 
-### 26.3. Rows ước lượng
+### 26.3. Estimated Rows
 
-**rows=N** trong plan thường là số hàng đầu ra được planner ước lượng cho node. Nếu sai nhiều, các toán tử downstream có thể bị chọn không phù hợp.
+**rows=N** in a plan is typically the output row count estimated by the planner for that node. If badly wrong, downstream operators may be poorly chosen.
 
-### 26.4. Width ước lượng
+### 26.4. Estimated Width
 
-**width** là kích thước trung bình dự đoán của hàng đầu ra theo byte trong mô hình planner. Nó liên quan chi phí sort, hash và truyền dữ liệu giữa các node.
+**width** is the predicted average output row size in bytes in the planner model. It affects sort, hash, and inter-node data transfer costs.
 
-## 27. EXPLAIN ANALYZE: đo thực thi
+## 27. EXPLAIN ANALYZE: Measuring Execution
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -992,38 +992,38 @@ FROM courses
 WHERE slug = 'cs-basic';
 ~~~
 
-Khi ANALYZE được bật, PostgreSQL **thực sự thực thi câu lệnh** để lấy số đo.
+When `ANALYZE` is enabled, PostgreSQL **actually executes the statement** to gather measurements.
 
-Các trường thường gặp:
+Common fields:
 
-- **actual time:** thời gian quan sát ở node theo định dạng plan.
-- **actual rows:** số hàng thực tế mỗi lượt thực thi node.
-- **loops:** số lần node được chạy.
-- **Buffers: shared hit/read/dirtied/written:** thống kê truy cập block/cache theo cách PostgreSQL định nghĩa.
-- **Planning Time** và **Execution Time**: thời gian lập kế hoạch và thực thi theo công cụ đo.
+- **actual time:** observed time at the node per plan format.
+- **actual rows:** actual rows per execution of the node.
+- **loops:** number of times the node was executed.
+- **Buffers: shared hit/read/dirtied/written:** block/cache access statistics as defined by PostgreSQL.
+- **Planning Time** and **Execution Time**: planning and execution durations reported by the measurement facility.
 
-### 27.1. Cảnh báo quan trọng với câu lệnh ghi
+### 27.1. Crucial Warning for Write Statements
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
 DELETE FROM enrollments WHERE state = 'cancelled';
 ~~~
 
-Lệnh trên **có thể thực sự DELETE dữ liệu**. Không chạy EXPLAIN ANALYZE trên câu lệnh ghi trong production khi chưa biết tác dụng.
+The command above **can actually DELETE data**. Never run `EXPLAIN ANALYZE` on write statements in production without knowing the effects.
 
-Nếu cần phân tích có kiểm soát, có thể dùng transaction rồi ROLLBACK cho những thử nghiệm phù hợp, nhưng **side effects ngoài database, sequence increments, trigger gọi dịch vụ ngoài, lock và chi phí I/O** không nhất thiết đều được hoàn tác hoàn toàn.
+If controlled analysis is needed, you can wrap suitable experiments in a transaction and `ROLLBACK`, though **external side effects, sequence increments, triggers calling external services, locks, and I/O costs** are not necessarily rolled back completely.
 
-### 27.2. Vì sao actual rows cần xét loops?
+### 27.2. Why Must `actual rows` Be Considered Alongside `loops`?
 
-Một inner node của nested loop có thể chạy hàng trăm lần. Số **actual rows** thường được trình bày theo số hàng trung bình **mỗi lần node chạy** trong định dạng PostgreSQL; phải xét **loops** trước khi suy tổng số hàng.
+An inner node of a nested loop may execute hundreds of times. **actual rows** is typically presented as the average rows **per iteration of the node** in PostgreSQL's format; you must factor in **loops** before inferring total rows.
 
-### 27.3. Plan tự nó có overhead đo
+### 27.3. Measurement Itself Has Overhead
 
-EXPLAIN ANALYZE thêm instrumentation, nên execution time có thể khác thời gian ứng dụng bình thường. Cần kết hợp benchmark end-to-end khi ra quyết định.
+`EXPLAIN ANALYZE` adds instrumentation, so execution time can differ from normal application timing. Combine it with end-to-end benchmarks when making decisions.
 
-## 28. Đọc một EXPLAIN: estimated vs actual
+## 28. Reading an EXPLAIN Plan: Estimated vs. Actual
 
-Ví dụ mô phỏng:
+Simulated example:
 
 ~~~text
 Nested Loop  (cost=0.50..250.00 rows=20 width=32)
@@ -1034,31 +1034,31 @@ Nested Loop  (cost=0.50..250.00 rows=20 width=32)
                            (actual rows=1 loops=2000)
 ~~~
 
-### 28.1. Chênh lệch cần chú ý
+### 28.1. Discrepancies to Watch
 
-Node đầu ước lượng 20 hàng nhưng thực tế trả 2000 hàng, sai gần **100 lần**. Một join algorithm lựa chọn dựa vào đầu ra nhỏ có thể hoạt động kém hơn khi số hàng lớn hơn dự kiến.
+The first node estimated 20 rows but actually returned 2000 rows—an error of nearly **100x**. A join algorithm chosen assuming a small output may perform poorly when row counts are larger than expected.
 
-### 28.2. Tìm nguồn chênh lệch sớm nhất
+### 28.2. Find the Earliest Source of Misestimation
 
-Quan sát nơi **estimated rows** và **actual rows** bắt đầu lệch mạnh trong các node thấp của plan. Có thể cần:
+Look at where **estimated rows** and **actual rows** begin diverging sharply in the lower nodes of the plan. You may need to:
 
-- Cập nhật ANALYZE.
-- Kiểm tra predicate và phân phối dữ liệu.
-- Kiểm tra correlation giữa cột.
-- Xem kiểu tham số và generic plan.
-- Xem statistics target hoặc extended statistics khi có lý do.
+- Run `ANALYZE`.
+- Check predicates and data distributions.
+- Check correlation between columns.
+- Check parameter types and generic plans.
+- Inspect statistics targets or extended statistics where warranted.
 
-### 28.3. Không chỉ tập trung node có actual time lớn nhất
+### 28.3. Do Not Focus Only on the Node with the Largest `actual time`
 
-Một node có thể được gọi **rất nhiều lần**; chi phí tích lũy từ nhiều lượt nhỏ có thể là nguyên nhân quan trọng. Đồng thời thời gian của các node cha/con có thể lồng nhau, không thể cộng mọi thời gian tùy ý.
+A node may be called **many times**; cumulative cost across many small iterations can be a major factor. Also, parent and child node timings are nested, so you cannot arbitrarily add all timings together.
 
-### 28.4. Chỉ số buffer cũng cần ngữ cảnh
+### 28.4. Buffer Metrics Also Need Context
 
-**shared hit** là hit trong shared buffer của PostgreSQL, không có nghĩa hit trong CPU cache. **shared read** có thể được phục vụ qua cache của hệ điều hành, không khẳng định thiết bị đã đọc vật lý từ SSD.
+**shared hit** means a hit in PostgreSQL's shared buffers, not a CPU cache hit. **shared read** may be served from the OS page cache rather than confirming a physical SSD read.
 
-## 29. Nested loop join
+## 29. Nested Loop Join
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT e.student_id, c.title
@@ -1067,7 +1067,7 @@ JOIN courses AS c ON c.id = e.course_id
 WHERE e.student_id = 123;
 ~~~
 
-**Nested Loop Join** lặp qua những hàng của một bên, tìm các hàng phù hợp từ bên còn lại.
+**Nested Loop Join** iterates over rows from one side and looks up matching rows from the other side.
 
 ~~~text
 for each enrollment of student 123:
@@ -1075,25 +1075,25 @@ for each enrollment of student 123:
     emit joined row
 ~~~
 
-### 29.1. Khi nào tốt?
+### 29.1. When Is It Good?
 
-Nếu bên ngoài có ít hàng và bên trong có index theo khóa join, mỗi lượt tìm có thể nhanh.
+If the outer side has few rows and the inner side has an index on the join key, each lookup can be fast.
 
-### 29.2. Khi nào đắt?
+### 29.2. When Is It Expensive?
 
-Nếu bên ngoài có hàng trăm nghìn hàng mà bên trong phải quét lớn mỗi lượt, tổng chi phí có thể rất cao.
+If the outer side has hundreds of thousands of rows and the inner side requires a large scan per iteration, total cost can be very high.
 
-### 29.3. Độ phức tạp giả định
+### 29.3. Assumed Complexity
 
-Trong mô hình đơn giản không index, nested loop có thể tới O(NM) phép so sánh cho hai tập N và M. Với index tìm kiếm O(log M) theo mô hình, chi phí có thể gần O(N log M) cộng chi phí đọc/ghi thực.
+In a simple model without indexes, nested loop can reach $O(NM)$ comparisons for two sets of size $N$ and $M$. With an index lookup of $O(\log M)$ in the model, cost may be closer to $O(N \log M)$ plus actual read/write costs.
 
-### 29.4. Không suy thuật toán join chỉ từ SQL JOIN
+### 29.4. Do Not Infer the Join Algorithm from the SQL `JOIN` Keyword Alone
 
-Cùng cú pháp **JOIN** có thể được thực hiện bằng nested loop, hash join hoặc merge join tùy optimizer.
+The same `JOIN` syntax can be executed via nested loop, hash join, or merge join depending on the optimizer.
 
-## 30. Hash join
+## 30. Hash Join
 
-**Hash Join** thường xây một bảng băm từ một bên của phép nối rồi dùng khóa của bên kia để tra.
+**Hash Join** typically builds a hash table from one side of the join and uses keys from the other side to probe it.
 
 ~~~text
 Build:  rows A -> hash table keyed by join_key
@@ -1101,28 +1101,28 @@ Probe:  rows B -> look up matching join_key
 Output: matched rows
 ~~~
 
-### 30.1. Khi nào phù hợp?
+### 30.1. When Is It Suitable?
 
-Những phép nối equality với số hàng đủ lớn có thể hưởng lợi vì không phải tìm qua B-tree cho từng hàng bên ngoài.
+Equality joins on sufficiently large row sets can benefit because they avoid traversing a B-tree for every outer row.
 
-### 30.2. Chi phí tài nguyên
+### 30.2. Resource Costs
 
-- RAM cho hash table.
-- CPU tính hash và so sánh.
-- Có thể spill sang tệp tạm nếu dữ liệu vượt ngân sách bộ nhớ.
-- Phụ thuộc phân phối khóa và số hàng thực tế.
+- RAM for the hash table.
+- CPU for hashing and comparisons.
+- May spill to temporary files if data exceeds memory budget.
+- Depends on key distribution and actual row counts.
 
-### 30.3. Không phải mọi join condition dùng hash join
+### 30.3. Not Every Join Condition Uses Hash Join
 
-Hash join phù hợp với những điều kiện có toán tử equality/hashability thích hợp. Những predicate như **a.value < b.value** không tự có cùng cơ chế hash join.
+Hash join suits conditions with appropriate equality/hashable operators. Predicates like **a.value < b.value** do not naturally use the same hash join mechanism.
 
-### 30.4. Build side quan trọng
+### 30.4. The Build Side Matters
 
-Planner thường cố lựa chọn bên tạo hash table phù hợp chi phí/số hàng ước lượng. Ước lượng sai có thể làm vượt bộ nhớ hoặc tăng I/O tạm.
+The planner tries to choose the appropriate side for building the hash table based on estimated cost/rows. Misestimates can cause memory exceedance or extra temporary I/O.
 
-## 31. Merge join và tính thứ tự
+## 31. Merge Join and Ordering
 
-**Merge Join** có thể thực hiện khi hai nguồn được sắp theo khóa join phù hợp:
+**Merge Join** can be executed when two inputs are sorted on a compatible join key:
 
 ~~~text
 Source A sorted by course_id
@@ -1132,29 +1132,29 @@ Advance pointers over sorted keys
 Emit matching groups
 ~~~
 
-### 31.1. Ưu điểm
+### 31.1. Advantages
 
-Khi các nguồn đã có thứ tự phù hợp, phép nối có thể được xử lý theo kiểu streaming với mức chi phí hợp lý.
+When inputs are already suitably ordered, the join can proceed in a streaming fashion at reasonable cost.
 
-### 31.2. Khi nào phải sort?
+### 31.2. When Is Sorting Needed?
 
-Nếu dữ liệu chưa được sắp, planner có thể cần **Sort** trước merge join. Chi phí sort có thể lấn át lợi ích.
+If inputs are not already sorted, the planner may need a **Sort** before the merge join. Sort cost can outweigh the benefit.
 
-### 31.3. Không chỉ nhìn tên index
+### 31.3. Do Not Look Only at Index Names
 
-Có index theo khóa join không nhất thiết làm Merge Join tối ưu; planner phải cân đối số hàng, khả năng quét index theo thứ tự, selectivity và các toán tử khác.
+Having an index on the join key does not automatically make Merge Join optimal; the planner must balance row counts, ordered index scan efficiency, selectivity, and other operators.
 
-### 31.4. So sánh tổng quát
+### 31.4. General Comparison
 
-| Thuật toán | Lợi thế thường gặp | Điểm cần đề phòng |
+| Algorithm | Common Advantage | What to Watch Out For |
 | --- | --- | --- |
-| Nested Loop | Bên ngoài nhỏ, lookup bên trong nhanh | Nhiều vòng lặp khi ước lượng sai |
-| Hash Join | Nối equality trên tập lớn | RAM và spill |
-| Merge Join | Nguồn đã/sẽ được sắp theo khóa | Chi phí sort và độ dài nhóm trùng khóa |
+| Nested Loop | Small outer side, fast inner lookup | Many iterations under misestimation |
+| Hash Join | Equality join on large sets | RAM and disk spill |
+| Merge Join | Inputs already/naturally sorted on key | Sort cost and duplicate-key group size |
 
-## 32. Sort, LIMIT và work_mem
+## 32. Sort, LIMIT, and `work_mem`
 
-Nếu truy vấn phải ORDER BY mà không có index cung cấp thứ tự phù hợp, engine có thể tạo **Sort** node.
+If a query must `ORDER BY` without an index supplying the needed order, the engine may create a **Sort** node.
 
 ~~~sql
 SELECT id, title
@@ -1163,31 +1163,31 @@ ORDER BY created_at DESC
 LIMIT 20;
 ~~~
 
-### 32.1. Full sort vs top-N
+### 32.1. Full Sort vs. Top-N
 
-Với LIMIT nhỏ, planner/executor có thể dùng chiến lược **top-N heapsort** hoặc kỹ thuật khác để không phải sắp toàn bộ hàng theo cách đầy đủ.
+With a small `LIMIT`, the planner/executor may use a **top-N heapsort** strategy or similar technique so it does not have to fully sort all rows.
 
-### 32.2. Mô hình độ phức tạp
+### 32.2. Complexity Model
 
-- Sort so sánh tổng quát có chi phí thường O(N log N).
-- Giữ top k trong heap có thể O(N log k) theo mô hình phù hợp.
-- Index scan sẵn thứ tự có thể giảm công việc sort.
+- General comparison sort typically costs $O(N \log N)$.
+- Keeping the top $k$ in a heap can be $O(N \log k)$ under an appropriate model.
+- An already-ordered index scan can reduce sorting work.
 
-Nhưng **kết quả thực còn phụ thuộc đọc dữ liệu, predicate, độ rộng row và buffer**.
+Still, **actual results depend on data reads, predicates, row width, and buffers**.
 
-### 32.3. work_mem trong PostgreSQL
+### 32.3. `work_mem` in PostgreSQL
 
-**work_mem** thường là ngân sách cơ sở cho một số thao tác sort/hash, không phải toàn bộ RAM tối đa của cả phiên kết nối. Một query có thể có **nhiều node** dùng bộ nhớ, và nhiều query có thể chạy song song.
+**work_mem** is typically a base budget per sort/hash operation, not the maximum total RAM for an entire connection session. One query can have **multiple nodes** allocating memory, and many queries can run concurrently.
 
-Tăng work_mem tùy tiện trên server có nhiều kết nối có thể làm **áp lực RAM/OOM**.
+Raising `work_mem` carelessly on a server with many connections can cause **RAM pressure / OOM**.
 
-### 32.4. External sort
+### 32.4. External Sort
 
-Khi dữ liệu lớn hơn khả năng bộ nhớ được cấp, sort có thể dùng tệp tạm trên đĩa; EXPLAIN có thể cho thấy sort method và disk usage.
+When data exceeds allocated memory, sorting may use temporary disk files; `EXPLAIN` can show the sort method and disk usage.
 
-## 33. GROUP BY và aggregate
+## 33. GROUP BY and Aggregates
 
-Ví dụ đếm lượt ghi danh theo khóa học:
+Example counting enrollments per course:
 
 ~~~sql
 SELECT course_id, COUNT(*)
@@ -1196,33 +1196,33 @@ WHERE state = 'active'
 GROUP BY course_id;
 ~~~
 
-Một DBMS có thể dùng:
+A DBMS may use:
 
-- **HashAggregate** để duy trì nhóm qua hash table.
-- **GroupAggregate** trên đầu vào đã có thứ tự phù hợp.
-- Các bước partial/final aggregate khi thực thi song song phù hợp.
+- **HashAggregate** to maintain groups via a hash table.
+- **GroupAggregate** on suitably pre-sorted input.
+- Partial/final aggregate steps when parallel execution applies.
 
-### 33.1. Chi phí phụ thuộc số nhóm
+### 33.1. Cost Depends on Group Count
 
-Nếu có rất ít course_id, hash table cho nhóm có thể nhỏ. Nếu mỗi hàng thuộc một nhóm khác nhau, bộ nhớ cần có thể lớn.
+If there are very few distinct `course_id` values, the group hash table can be small. If almost every row belongs to a different group, required memory can be large.
 
-### 33.2. Index không thay mọi phép đếm
+### 33.2. Indexes Do Not Replace Every Count
 
-Một index trên (state, course_id) có thể giúp trong một số tình huống, nhưng không tự làm COUNT(*) trên lượng dữ liệu rất lớn thành O(1) theo mọi transaction snapshot.
+An index on `(state, course_id)` can help in some situations, yet it does not automatically turn `COUNT(*)` over massive datasets into $O(1)$ across arbitrary transaction snapshots.
 
-### 33.3. Materialized summary
+### 33.3. Materialized Summaries
 
-Với dashboard yêu cầu cùng aggregate liên tục, có thể xét:
+For dashboards repeatedly requesting the same aggregates, consider:
 
-- Bảng tổng hợp được cập nhật có kiểm soát.
-- Materialized view và refresh policy.
-- Cache với TTL và invalidation phù hợp.
+- Controlled summary tables.
+- Materialized views and refresh policies.
+- Caching with suitable TTL and invalidation.
 
-Đánh đổi là **độ tươi của số liệu, chi phí ghi và độ phức tạp đồng bộ**.
+The trade-offs are **metric freshness, write cost, and synchronization complexity**.
 
-## 34. Pagination: OFFSET và keyset
+## 34. Pagination: OFFSET vs. Keyset
 
-API danh sách thường dùng:
+List APIs often use:
 
 ~~~sql
 SELECT id, title, created_at
@@ -1232,13 +1232,13 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20 OFFSET 100000;
 ~~~
 
-### 34.1. Vì sao OFFSET lớn có thể chậm?
+### 34.1. Why Can Large OFFSET Be Slow?
 
-Để trả trang sâu, engine thường phải xét/bỏ qua nhiều hàng trước khi lấy 20 hàng, ngay cả khi có index cung cấp thứ tự.
+To return a deep page, the engine typically must inspect/discard many preceding rows before taking 20 rows, even when an index supplies the ordering.
 
-### 34.2. Keyset pagination
+### 34.2. Keyset Pagination
 
-Nếu client có khóa cuối của trang trước là \((t,id)\):
+If the client holds the last key of the previous page \((t, id)\):
 
 ~~~sql
 SELECT id, title, created_at
@@ -1252,7 +1252,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-Một index ứng viên:
+A candidate index:
 
 ~~~sql
 CREATE INDEX courses_published_keyset_idx
@@ -1260,34 +1260,34 @@ ON courses (created_at DESC, id DESC)
 WHERE status = 'published';
 ~~~
 
-### 34.3. Điều kiện đúng
+### 34.3. Correctness Conditions
 
-- Trật tự phải **ổn định và xác định**; id là tie-breaker.
-- Cursor phải lưu cùng tập thông tin tạo thứ tự.
-- Query cần nhất quán về filter và collation.
-- Dữ liệu thay đổi đồng thời vẫn có thể ảnh hưởng những trang tiếp theo; keyset không tự tạo snapshot nhiều request.
+- The order must be **stable and deterministic**; `id` acts as a tie-breaker.
+- The cursor must store the same set of fields defining the sort order.
+- Queries must keep filters and collations consistent.
+- Concurrent data changes can still affect subsequent pages; keyset pagination does not by itself create a multi-request snapshot.
 
-### 34.4. Không dùng cursor do client chỉnh sửa mà không kiểm tra
+### 34.4. Do Not Trust Unvalidated Client-Modified Cursors
 
-Cursor là dữ liệu đầu vào. Có thể cần validate kiểu, phiên bản, quyền và chữ ký nếu nó chứa thông tin không được sửa.
+A cursor is user input. Validate types, versions, permissions, and signatures if it carries tamper-sensitive state.
 
-## 35. N+1 query: chi phí từ tầng ứng dụng
+## 35. N+1 Queries: Application-Layer Costs
 
-Một endpoint lấy 100 khóa học rồi truy vấn riêng số người ghi danh cho từng khóa:
+An endpoint fetches 100 courses and then queries enrollment counts separately for each course:
 
 ~~~text
-1 query: lấy 100 khóa học
-100 query: mỗi khóa lấy enrollment count
-= 101 lượt yêu cầu database
+1 query: fetch 100 courses
+100 queries: fetch enrollment count for each course
+= 101 database requests
 ~~~
 
-### 35.1. Vì sao đắt?
+### 35.1. Why Is It Expensive?
 
-Dù mỗi query có index tốt, số **round-trip**, parse/plan overhead và áp lực connection pool vẫn tăng.
+Even if every query has a good index, **round-trips**, parse/plan overhead, and connection pool pressure accumulate.
 
-### 35.2. Cách gộp bằng GROUP BY
+### 35.2. Batching with GROUP BY
 
-Một dạng SQL:
+An SQL form:
 
 ~~~sql
 SELECT course_id, COUNT(*) AS active_count
@@ -1297,406 +1297,406 @@ WHERE state = 'active'
 GROUP BY course_id;
 ~~~
 
-Trong PostgreSQL, **$1** là tham số array được truyền theo API của driver; cần chuẩn bị tham số đúng kiểu để tránh ghép chuỗi SQL.
+In PostgreSQL, **$1** is an array parameter passed via the driver API; prepare typed parameters properly rather than concatenating SQL strings.
 
-### 35.3. Kết hợp ở ứng dụng
+### 35.3. Combining in the Application
 
-Lấy danh sách course IDs, truy vấn tổng hợp một lần, rồi ghép kết quả bằng dictionary. Đây là ví dụ kết nối **cấu trúc dữ liệu hash map** với giảm chi phí mạng/DB.
+Fetch the list of course IDs, run one aggregate query, and merge results using a dictionary. This connects **hash map data structures** directly to reducing network/DB overhead.
 
-### 35.4. Không phải một query khổng lồ luôn tốt hơn
+### 35.4. One Giant Query Is Not Always Better
 
-Một câu SQL rất phức tạp join nhiều quan hệ có thể tạo tích Descartes lớn hoặc nhiều hàng trùng. Phải so sánh **số row thực chuyển, plan, latency và độ phức tạp**.
+A huge SQL query joining many relations can create large Cartesian intermediates or many duplicate rows. Compare **actual rows transferred, plans, latency, and complexity**.
 
-## 36. Read amplification: đọc nhiều hơn dữ liệu cần
+## 36. Read Amplification: Reading More Data Than Needed
 
-**Read amplification** là hiện tượng hệ thống phải đọc/xử lý nhiều dữ liệu hơn lượng thông tin hữu ích mà truy vấn cuối cùng yêu cầu, theo cách đo cụ thể.
+**Read amplification** occurs when a system must read or process far more data than the useful information ultimately requested by the query, under a specific measurement.
 
-Ví dụ muốn lấy 20 course IDs nhưng query buộc:
+For example, wanting 20 course IDs yet forcing the query to:
 
-- Quét hàng triệu hàng.
-- Đọc toàn bộ cột mô tả lớn.
-- Sort một tập trung gian rộng.
-- Trả 20 rows.
+- Scan millions of rows.
+- Read entire large description columns.
+- Sort a wide intermediate set.
+- Return 20 rows.
 
-### 36.1. Các nguyên nhân
+### 36.1. Common Causes
 
-- Không có index phù hợp.
-- Index có selectivity thấp.
-- Truy vấn SELECT * lấy cột không cần thiết.
-- Join làm nhân số hàng trung gian.
-- OFFSET sâu.
-- Predicate không sargable.
-- Dữ liệu phân mảnh hoặc cache không đủ.
+- Missing suitable indexes.
+- Low-selectivity indexes.
+- `SELECT *` fetching unnecessary columns.
+- Joins multiplying intermediate row counts.
+- Deep `OFFSET`.
+- Non-sargable predicates.
+- Fragmented data or insufficient cache.
 
-### 36.2. Giảm read amplification
+### 36.2. Reducing Read Amplification
 
-- Lọc sớm theo query phù hợp.
-- Chỉ chọn cột cần dùng.
-- Chọn index cho đường truy cập hay dùng.
-- Pagination và streaming có giới hạn.
-- Tránh N+1.
-- Xem lại schema hoặc dữ liệu tổng hợp.
+- Filter early with appropriate predicates.
+- Project only needed columns.
+- Choose indexes for frequent access paths.
+- Bounded pagination and streaming.
+- Avoid N+1 queries.
+- Review schema or summary structures.
 
-### 36.3. Đừng chỉ đo số byte kết quả
+### 36.3. Do Not Measure Only Result Bytes
 
-Một response 2 KiB có thể tốn hàng GB đọc nội bộ; cần đo **blocks accessed, rows examined, temp I/O và time**.
+A 2 KiB response can cost gigabytes of internal reads; measure **blocks accessed, rows examined, temp I/O, and time**.
 
-## 37. Write amplification: ghi nhiều hơn một bản ghi
+## 37. Write Amplification: Writing More Than One Record
 
-Khi sửa một hàng, engine có thể phải thay đổi nhiều cấu trúc:
+When modifying one row, the engine may have to alter multiple structures:
 
 ~~~text
 UPDATE enrollment
-  -> Thay đổi phiên bản bản ghi / trang dữ liệu
-  -> Cập nhật một số index entries
-  -> Ghi WAL hoặc log giao dịch
-  -> Đánh dấu trang dirty
-  -> Checkpoint / flush về sau
-  -> Vacuum / compaction / bảo trì
+  -> Create/update row version / data page
+  -> Update several index entries
+  -> Write WAL or transaction log
+  -> Mark pages dirty
+  -> Checkpoint / flush later
+  -> Vacuum / compaction / maintenance
 ~~~
 
-### 37.1. Vì sao không thể chỉ đếm một lần ghi?
+### 37.1. Why Can't You Count Just One Write?
 
-Một lệnh SQL UPDATE có thể sinh nhiều **logical writes** và các lượt ghi lưu trữ theo chính sách durability/MVCC. Dữ liệu cuối cùng trên SSD có thể được tổ chức khác hoàn toàn một hàng liên tục.
+One SQL `UPDATE` can generate multiple **logical writes** and storage writes under durability/MVCC policies. Final layout on SSD may look completely different from one contiguous row.
 
-### 37.2. Chỉ mục làm tăng write amplification
+### 37.2. Indexes Increase Write Amplification
 
-INSERT thường phải thêm dữ liệu cho bảng và những index liên quan; UPDATE trên cột indexed có thể đòi thay index entries; DELETE có thể để lại các phiên bản/trạng thái cần thu hồi theo cơ chế MVCC.
+`INSERT` typically adds entries to the table and relevant indexes; `UPDATE` on indexed columns may require updating index entries; `DELETE` can leave old versions/states requiring MVCC cleanup.
 
-### 37.3. LSM còn có compaction
+### 37.3. LSM Also Has Compaction
 
-Trong engine LSM, dữ liệu có thể được ghi nhiều lần giữa các tầng do compaction, tạo thêm write amplification. Cách này **khác với cơ chế chính của PostgreSQL heap + B-tree**.
+In LSM engines, data may be rewritten across levels by compaction, adding further write amplification. This **differs from PostgreSQL's primary heap + B-tree mechanism**.
 
-### 37.4. Không suy “một câu UPDATE = một lần ghi SSD”
+### 37.4. Do Not Assume "One UPDATE Statement = One SSD Write"
 
-Tầng WAL, buffer, filesystem, thiết bị lưu trữ và transaction scheduling quyết định I/O vật lý; cần đo theo DBMS và workload.
+WAL, buffers, filesystems, storage devices, and transaction scheduling determine physical I/O; measure according to your DBMS and workload.
 
-## 38. INSERT, UPDATE, DELETE và chi phí bảo trì index
+## 38. INSERT, UPDATE, DELETE, and Index Maintenance Costs
 
-Một bảng có 8 index có thể giúp nhiều loại truy vấn, nhưng mỗi lần dữ liệu thay đổi, engine phải xét những index nào cần bảo trì.
+A table with 8 indexes can accelerate many read queries, but whenever data changes, the engine must determine which indexes need maintenance.
 
-| Thao tác | Dữ liệu bảng | Index | Ghi chú |
+| Operation | Table Data | Indexes | Notes |
 | --- | --- | --- | --- |
-| **INSERT** | Thêm phiên bản hàng/trang | Thêm entries phù hợp | Kiểm tra unique/constraint |
-| **UPDATE indexed column** | Tạo/thay phiên bản theo cơ chế DBMS | Thường cần cập nhật các index liên quan | Tăng log/khả năng bloat |
-| **UPDATE non-indexed column** | Cập nhật dữ liệu bảng | Có thể tránh một số index updates | Phụ thuộc điều kiện HOT và engine |
-| **DELETE** | Đánh dấu/hủy khả năng nhìn thấy hàng theo MVCC | Entries có thể cần dọn sau | Vacuum/bảo trì liên quan |
-| **UPSERT** | Có thể insert hoặc update | Kiểm tra conflict và cập nhật theo nhánh | Khóa/unique contention |
+| **INSERT** | Add row version/page | Insert relevant entries | Check unique/constraints |
+| **UPDATE indexed column** | Create/modify version per DBMS mechanics | Usually update affected indexes | Increases log/potential bloat |
+| **UPDATE non-indexed column** | Update table data | May skip some index updates | Depends on HOT and engine |
+| **DELETE** | Mark/expire row visibility per MVCC | Entries may require later cleanup | Related to vacuum/maintenance |
+| **UPSERT** | May insert or update | Check conflicts and update matching branch | Lock/unique contention |
 
-### 38.1. Chỉ mục làm INSERT chậm thế nào?
+### 38.1. How Do Indexes Slow Down INSERT?
 
-Mỗi index duy trì cấu trúc và có thể phải sửa page, chia node, ghi WAL hoặc chờ lock/latch theo implementation. Không phải chi phí luôn tuyến tính đúng với số index, nhưng **thêm index thường tăng công việc cho ghi**.
+Each index maintains its structure and may modify pages, split nodes, emit WAL, or wait on locks/latches depending on implementation. Cost is not strictly linear in index count, but **adding indexes generally increases write work**.
 
-### 38.2. Chi phí khi UPDATE cột không đổi
+### 38.2. Cost When Unindexed Columns Are Updated
 
-Trong PostgreSQL, một UPDATE về mặt MVCC thường tạo phiên bản hàng mới. Dù cột indexed không đổi, khả năng tránh sửa index phụ thuộc cơ chế **Heap-Only Tuple (HOT)** và điều kiện về các index có liên quan.
+In PostgreSQL, an `UPDATE` under MVCC typically creates a new row version. Even if indexed columns do not change, avoiding index updates depends on **Heap-Only Tuple (HOT)** mechanics and involved indexes.
 
-### 38.3. Ghi ít cũng có thể tranh chấp
+### 38.3. Even Small Writes Can Contend
 
-Nếu nhiều request cùng cập nhật một bản ghi hoặc một khóa duy nhất, lock contention có thể chi phối latency. Thêm index chưa chắc giải quyết.
+If many requests update the same row or unique key concurrently, lock contention can dominate latency. Adding indexes will not necessarily solve it.
 
-### 38.4. Chính sách index cho write-heavy
+### 38.4. Indexing Policy for Write-Heavy Tables
 
-Ưu tiên **những index hỗ trợ truy vấn/constraint có giá trị thực**, kiểm tra index trùng, cân nhắc partial index, partitioning hoặc dữ liệu tổng hợp khi hợp lý; đừng xóa index bảo vệ ràng buộc nghiệp vụ chỉ để làm nhanh INSERT.
+Prioritize **indexes supporting high-value queries/constraints**, audit duplicate indexes, and consider partial indexes, partitioning, or summary tables where justified; never drop indexes enforcing business constraints solely to speed up `INSERT`.
 
-## 39. MVCC: nhiều phiên bản và snapshot
+## 39. MVCC: Multiple Versions and Snapshots
 
-**Multiversion Concurrency Control (MVCC)** là họ cơ chế cho phép nhiều giao dịch quan sát những phiên bản dữ liệu phù hợp với snapshot và mức cô lập.
+**Multiversion Concurrency Control (MVCC)** is a family of mechanisms allowing concurrent transactions to observe data versions consistent with their snapshots and isolation levels.
 
-Trong PostgreSQL, một UPDATE thường không chỉ ghi đè in-place một tuple và làm mất mọi khả năng nhìn thấy phiên bản cũ ngay lập tức. Các phiên bản hàng cùng metadata giúp engine quyết định phiên bản nào **visible** với giao dịch.
+In PostgreSQL, an `UPDATE` typically does not overwrite a tuple in place and immediately erase visibility of the old version. Row versions and metadata allow the engine to decide which version is **visible** to a given transaction.
 
 ~~~text
-Hàng logical enrollment #123
-  ├── Phiên bản trước: state='pending'
-  └── Phiên bản mới:   state='active'
+Logical row enrollment #123
+  ├── Prior version: state='pending'
+  └── New version:   state='active'
 
-Transaction T1 có snapshot cũ có thể còn thấy phiên bản trước.
-Transaction T2 mới hơn có thể thấy phiên bản mới.
+Transaction T1 with an older snapshot may still see the prior version.
+Newer transaction T2 may see the new version.
 ~~~
 
-Sơ đồ không có nghĩa mọi phiên bản luôn tồn tại trên ổ vô hạn; engine phải thu hồi những phiên bản không còn cần.
+This diagram does not imply versions remain on disk forever; the engine must reclaim versions no longer needed.
 
-### 39.1. MVCC giúp gì?
+### 39.1. What Does MVCC Help With?
 
-- Hỗ trợ nhiều hoạt động đọc/ghi đồng thời.
-- Cung cấp ngữ nghĩa snapshot theo mức cô lập.
-- Giảm một số dạng chặn đọc bởi ghi so với thiết kế khóa toàn bảng đơn giản.
+- Supports high concurrency for readers and writers.
+- Provides snapshot semantics according to isolation level.
+- Reduces writer-blocking-reader stalls compared to coarse table-wide locking.
 
-### 39.2. MVCC không loại bỏ mọi lock
+### 39.2. MVCC Does Not Eliminate All Locks
 
-Ghi cùng hàng, ràng buộc unique, DDL và thao tác giao dịch vẫn có thể chờ lock hoặc phát sinh conflict.
+Concurrent writes to the same row, unique constraints, DDL, and transaction operations can still block on locks or raise conflicts.
 
-### 39.3. Phiên bản cũ có chi phí
+### 39.3. Old Versions Have a Cost
 
-Những row versions không còn cần có thể chiếm dung lượng và làm tăng công việc quét/thu hồi, tùy cơ chế của hệ quản trị.
+No-longer-needed row versions occupy space and increase scanning/reclamation work depending on the DBMS.
 
-### 39.4. Chọn mức cô lập
+### 39.4. Choosing Isolation Levels
 
-READ COMMITTED, REPEATABLE READ, SERIALIZABLE có quy tắc khác nhau trong PostgreSQL. **Một truy vấn dùng index tốt không tự ngăn lost update hoặc write skew**; phải dùng transaction, ràng buộc và mức cô lập phù hợp.
+`READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE` have different rules in PostgreSQL. **A well-indexed query does not by itself prevent lost updates or write skew**; you must use proper transactions, constraints, and isolation levels.
 
-## 40. HOT update và chi phí sửa chỉ mục trong PostgreSQL
+## 40. HOT Updates and Index Modification Costs in PostgreSQL
 
-**HOT (Heap-Only Tuple)** là tối ưu hóa của PostgreSQL cho phép một số UPDATE tránh thêm entries mới vào index khi các điều kiện liên quan được đáp ứng.
+**HOT (Heap-Only Tuple)** is a PostgreSQL optimization allowing certain `UPDATE`s to avoid inserting new index entries when relevant conditions are met.
 
-### 40.1. Điều kiện ý tưởng
+### 40.1. Conceptual Conditions
 
-- Các cột quan trọng đối với index không thay đổi theo quy tắc HOT.
-- Có chỗ thích hợp trên heap page để đặt phiên bản mới.
-- Những điều kiện khác của engine được đáp ứng.
+- Index-relevant columns do not change according to HOT rules.
+- Sufficient free space exists on the heap page to store the new version.
+- Other engine conditions are satisfied.
 
-### 40.2. Tại sao cần nghĩ tới HOT?
+### 40.2. Why Think About HOT?
 
-Nếu một bảng có nhiều index và một cột thường xuyên thay đổi, chi phí UPDATE có thể khác lớn giữa trường hợp HOT khả thi và trường hợp buộc sửa index entries.
+If a table has many indexes and one frequently updated column, `UPDATE` cost can differ greatly between cases where HOT applies and cases forcing index entry updates.
 
-### 40.3. Index INCLUDE cũng có thể ảnh hưởng
+### 40.3. `INCLUDE` Indexes Also Affect This
 
-Một cột trong **INCLUDE** là dữ liệu lưu trong index; cập nhật nó có thể khiến việc sửa index không thể bỏ qua như một cột không liên quan tới index.
+An **INCLUDE** column is stored inside the index; updating it can prevent skipping index maintenance unlike a column completely outside all indexes.
 
 ### 40.4. Fillfactor
 
-PostgreSQL hỗ trợ **fillfactor** cho bảng/index theo cơ chế phù hợp. Để khoảng trống trên heap page có thể tăng cơ hội HOT trong một số workload, đổi lại dung lượng/cách bố trí.
+PostgreSQL supports **fillfactor** on tables/indexes via appropriate settings. Leaving free space on heap pages can improve HOT chances in some workloads, trading off storage density and layout.
 
-### 40.5. Không cố tối ưu HOT khi chưa đo
+### 40.5. Do Not Optimize for HOT Without Measuring
 
-Chỉnh fillfactor ảnh hưởng dung lượng và read locality; cần quan sát số HOT updates, update frequency, index size và workload thật thay vì áp một cấu hình cho mọi bảng.
+Tuning `fillfactor` affects disk footprint and read locality; observe actual HOT update rates, update frequency, index sizes, and real workloads rather than applying one setting everywhere.
 
-## 41. VACUUM, dead tuples và bloat
+## 41. VACUUM, Dead Tuples, and Bloat
 
-Trong PostgreSQL, **VACUUM** giúp xử lý các row versions không còn cần theo MVCC, làm những vùng lưu trữ có thể được tái sử dụng và cập nhật thông tin liên quan.
+In PostgreSQL, **VACUUM** handles row versions no longer needed under MVCC, making storage space reusable and updating related metadata.
 
 ### 41.1. Autovacuum
 
-PostgreSQL có **autovacuum** để tự động duy trì bảng và thống kê theo điều kiện/cấu hình. Không nên mặc định tắt autovacuum chỉ vì công việc nền tiêu tốn I/O.
+PostgreSQL runs **autovacuum** to automatically maintain tables and statistics per settings/thresholds. Do not disable autovacuum by default merely because background maintenance consumes I/O.
 
-### 41.2. Chỉ mục cũng cần bảo trì
+### 41.2. Indexes Also Need Maintenance
 
-Dữ liệu thay đổi nhiều có thể tạo index bloat hoặc những entries cần cleanup. Tác động tùy loại index, mức churn và cơ chế vacuum.
+Heavy data churn can create index bloat or entries needing cleanup. Impact varies by index type, churn rate, and vacuum behavior.
 
-### 41.3. Một giao dịch lâu có thể giữ phiên bản cũ
+### 41.3. A Long Transaction Can Pin Old Versions
 
-Nếu snapshot/giao dịch vẫn cần nhìn dữ liệu cũ, hệ thống có thể chưa thu hồi được những row versions liên quan; long-running transaction có thể tăng bloat và rủi ro vận hành.
+If an open snapshot/transaction still needs to see older data, the system may be unable to reclaim associated row versions; long-running transactions can worsen bloat and operational risk.
 
-### 41.4. VACUUM và ANALYZE khác mục tiêu
+### 41.4. VACUUM and ANALYZE Have Different Goals
 
-- **VACUUM:** xử lý khả năng thu hồi/duy trì lưu trữ và những nhiệm vụ liên quan.
-- **ANALYZE:** cập nhật thống kê phục vụ planner.
-- **VACUUM ANALYZE:** kết hợp các công việc trong một lệnh theo quy tắc.
+- **VACUUM:** handles space reclamation/storage maintenance and related tasks.
+- **ANALYZE:** updates statistics for the planner.
+- **VACUUM ANALYZE:** combines both tasks in one command per rules.
 
-### 41.5. Không tự chạy VACUUM FULL lúc cao điểm
+### 41.5. Do Not Run `VACUUM FULL` Arbitrarily During Peak Traffic
 
-**VACUUM FULL** có cơ chế rewrite/lock và yêu cầu tài nguyên khác VACUUM thường. Cần kế hoạch bảo trì phù hợp, không coi nó là thao tác “vô hại” cho mọi hệ thống production.
+**VACUUM FULL** rewrites tables with stronger locks and different resource requirements from normal `VACUUM`. Plan maintenance windows carefully rather than treating it as "harmless" in production.
 
-## 42. WAL và độ bền của thao tác ghi
+## 42. WAL and Durability of Writes
 
-**Write-Ahead Logging (WAL)** là cơ chế ghi những thông tin phục hồi cần thiết vào log trước những thay đổi trang dữ liệu tương ứng theo thiết kế DBMS.
+**Write-Ahead Logging (WAL)** writes necessary recovery information to a log before corresponding data page changes per DBMS design.
 
 ~~~mermaid
 flowchart TD
-    TX["Transaction thay đổi dữ liệu"] --> LOG["Tạo WAL records"]
-    LOG --> COMMIT["Điều kiện commit/durability"]
-    TX --> BUF["Data/index pages trong RAM"]
-    BUF --> FLUSH["Checkpoint/flush vào lưu trữ"]
-    COMMIT --> ACK["Phản hồi ứng dụng theo hợp đồng"]
+    TX["Transaction modifies data"] --> LOG["Generate WAL records"]
+    LOG --> COMMIT["Commit / durability condition"]
+    TX --> BUF["Data/index pages in RAM"]
+    BUF --> FLUSH["Checkpoint / flush to storage"]
+    COMMIT --> ACK["Acknowledge client per contract"]
 ~~~
 
-Sơ đồ chỉ biểu diễn quan hệ khái niệm. Thứ tự chi tiết flush, group commit, WAL writer, checkpoint và bảo đảm ACK tùy cấu hình/DBMS.
+This diagram illustrates conceptual relationships only. Exact flush order, group commit, WAL writer, checkpoints, and ACK guarantees depend on configuration and DBMS.
 
-### 42.1. Vì sao WAL giúp phục hồi?
+### 42.1. Why Does WAL Aid Recovery?
 
-Khi một số data pages chưa được ghi về vị trí cuối mà hệ thống lỗi, log phù hợp có thể cung cấp thông tin để **phục hồi trạng thái giao dịch đã được chấp nhận** theo hợp đồng durability.
+When some data pages have not yet been written to their final locations before a crash, the log can supply information to **recover committed transaction state** per the durability contract.
 
-### 42.2. Commit không đồng nghĩa mọi trang dữ liệu được ghi xong ngay
+### 42.2. Commit Does Not Mean All Data Pages Were Flushed Immediately
 
-DBMS có thể dùng **WAL flush/group commit**, còn data pages được ghi vào thời điểm khác. Đây là một phần của chiến lược hiệu năng/độ bền.
+A DBMS can rely on **WAL flush / group commit**, while dirty data pages are written later. This is part of performance/durability design.
 
-### 42.3. Không đồng nhất fsync với backup
+### 42.3. Do Not Equate `fsync` with Backups
 
-Ngay cả hệ thống có WAL và fsync vẫn có thể mất dữ liệu do xóa nhầm, lỗi nghiệp vụ, storage corruption, malware hoặc thiên tai. **Backup và kiểm tra phục hồi** giải quyết những rủi ro khác.
+Even systems with WAL and `fsync` can lose data due to accidental deletion, business logic bugs, storage corruption, malware, or disasters. **Backups and restore tests** address different risks.
 
-### 42.4. Cấu hình durability có đánh đổi
+### 42.4. Durability Settings Involve Trade-offs
 
-Những lựa chọn như synchronous commit, replication và thiết bị lưu trữ thay đổi độ trễ/khả năng phục hồi theo mức cam kết cụ thể. Không thể tuyên bố **mọi COMMIT đều an toàn trước mọi sự cố** mà không xét cấu hình.
+Options such as synchronous commit, replication, and storage hardware alter latency/recoverability under specific guarantees. You cannot claim **every COMMIT survives all failures** without examining configuration.
 
-## 43. Tính nguyên tử và chi phí của transaction
+## 43. Atomicity and Transaction Cost
 
-Một giao dịch nghiệp vụ ghi danh có thể cần:
+An enrollment business transaction might need to:
 
-1. Kiểm tra khóa học còn chỗ.
-2. Tạo enrollment không trùng.
-3. Cập nhật số chỗ đã dùng.
-4. Ghi sự kiện vào outbox.
-5. Commit cùng nhau.
+1. Check that the course still has seats.
+2. Create a non-duplicate enrollment.
+3. Update seat count used.
+4. Write an outbox event.
+5. Commit atomically.
 
-### 43.1. Index giúp tìm, constraint giúp đúng
+### 43.1. Indexes Help Locate; Constraints Enforce Correctness
 
-Index trên khóa liên quan có thể giảm số hàng phải quét để tìm course/enrollment. Nhưng **unique constraint** và **transaction có cô lập phù hợp** mới giúp giữ bất biến qua nhiều yêu cầu đồng thời.
+Indexes on relevant keys reduce rows scanned to locate a course/enrollment. However, **unique constraints** and **transactions with suitable isolation** uphold invariants across concurrent requests.
 
-### 43.2. Không kiểm tra rồi ghi ngoài transaction
+### 43.2. Do Not Check-Then-Write Outside a Transaction
 
 ~~~text
-A: kiểm tra còn 1 chỗ
-B: kiểm tra còn 1 chỗ
-A: ghi danh
-B: ghi danh
+A: checks 1 seat left
+B: checks 1 seat left
+A: enrolls
+B: enrolls
 ~~~
 
-Dù bước kiểm tra được index scan cực nhanh, cuộc đua vẫn có thể làm vượt sức chứa nếu không có ràng buộc và cập nhật đồng bộ ở nơi có thẩm quyền.
+Even with a blazing-fast index scan on the check step, race conditions can oversubscribe capacity without authoritative constraints and atomic updates.
 
-### 43.3. Transaction lâu gây chi phí
+### 43.3. Long Transactions Incur Cost
 
-Giữ transaction mở khi chờ mạng hoặc yêu cầu người dùng có thể kéo dài lock/snapshot, cản vacuum và tăng contention. Nên thiết kế ranh giới transaction **ngắn nhưng đủ bao trùm những thay đổi phải nhất quán**.
+Holding a transaction open while waiting on networks or user input extends locks/snapshots, blocks vacuum, and increases contention. Keep transaction boundaries **short yet wide enough to encompass changes that must be atomic**.
 
-### 43.4. Không gọi HTTP API trong SQL transaction trừ khi có lý do rất rõ
+### 43.4. Avoid Calling HTTP APIs Inside an SQL Transaction Without Strong Justification
 
-Gọi một dịch vụ ngoài đang chậm khi giữ row locks làm tăng nguy cơ timeout. Đối với side effects như gửi email, có thể dùng **transactional outbox** và worker riêng với retry/idempotency.
+Calling a slow external service while holding row locks increases timeout risk. For side effects like sending emails, consider a **transactional outbox** and a separate worker with retries and idempotency.
 
-## 44. Chi phí ngẫu nhiên và tuần tự trên thiết bị lưu trữ
+## 44. Random vs. Sequential Cost on Storage Devices
 
-Một HDD cơ học có chi phí di chuyển đầu đọc và chờ quay, nên nhiều lượt đọc ngẫu nhiên nhỏ có thể đắt hơn đọc tuần tự một đoạn dài.
+Mechanical HDDs incur head seek and rotational latency, making many small random reads much slower than scanning a long sequential run.
 
-SSD không cần di chuyển đầu đọc cơ học và thường xử lý random I/O tốt hơn, nhưng vẫn có giới hạn về:
+SSDs eliminate mechanical seeks and handle random I/O better, yet still have constraints regarding:
 
-- Độ trễ đọc/ghi.
+- Read/write latency.
 - IOPS.
-- Băng thông.
+- Bandwidth.
 - Queue depth.
-- Bộ điều khiển, nhiệt và mức ghi duy trì.
-- Chi phí ghi và wear management.
+- Controller, thermals, and sustained write rates.
+- Write amplification and wear management.
 
-### 44.1. Một mô hình chi phí giản lược
+### 44.1. A Simplified Cost Model
 
-Giả sử:
+Suppose:
 
-- Quét tuần tự 50.000 trang, chi phí đơn vị \(c_s\).
-- Index tìm và lấy 200 trang phân tán, chi phí ngẫu nhiên đơn vị \(c_r\).
-- Bỏ qua CPU và cache để minh họa.
+- Sequentially scanning 50,000 pages at unit cost \(c_s\).
+- Index lookup retrieving 200 scattered pages at random unit cost \(c_r\).
+- Ignoring CPU and cache for illustration.
 
-So sánh:
+Compare:
 
 \[
-C_{\text{scan}}\approx50{,}000c_s,
+C_{\text{scan}}\approx 50{,}000 c_s,
 \]
 
 \[
-C_{\text{index}}\approx h\,c_r+200c_r,
+C_{\text{index}}\approx h\,c_r + 200 c_r,
 \]
 
-với h là số cấp/đọc index cần thiết theo mô hình.
+where $h$ is the index levels/reads required in the model.
 
-Nếu \(c_r\) rất lớn so với \(c_s\), index kém hấp dẫn hơn khi số heap pages khớp tăng. Nếu dữ liệu đã ở RAM, những chi phí này thay đổi.
+If \(c_r\) is much larger than \(c_s\), an index becomes less attractive as matching heap pages grow. If data is already in RAM, these costs change.
 
-### 44.2. Không gán con số ms cố định cho mọi page
+### 44.2. Do Not Assign Fixed Millisecond Numbers to Every Page
 
-Cache hit có thể không cần I/O vật lý; SSD khác HDD; đọc nhiều page có thể được gom; CPU có thể overlap I/O. Công thức chỉ cho thấy **vì sao planner phải cân nhắc số trang và kiểu truy cập**.
+Cache hits may require no physical I/O; SSDs differ from HDDs; multi-page reads can coalesce; CPU can overlap I/O. The formulas simply show **why the planner weighs page counts and access patterns**.
 
-### 44.3. Không tối ưu theo thông số quảng cáo của ổ
+### 44.3. Do Not Optimize Around Advertised Sequential Drive Specs
 
-Một SSD báo băng thông tuần tự cao không bảo đảm workload database với **4 KiB random reads, fsync, nhiều connection** sẽ nhanh tương ứng.
+An SSD boasting high sequential throughput does not guarantee a database workload with **4 KiB random reads, `fsync`, and high concurrency** scales proportionally.
 
-## 45. Cost model trong query planner
+## 45. Cost Model in the Query Planner
 
-Planner ước lượng chi phí bằng **mô hình tương đối** thay vì đo mọi phương án thực thi trước khi chọn.
+The planner estimates cost using a **relative model** rather than benchmarking every candidate plan before choosing.
 
-PostgreSQL có những tham số như:
+PostgreSQL exposes parameters such as:
 
 - **seq_page_cost**.
 - **random_page_cost**.
 - **cpu_tuple_cost**.
 - **cpu_index_tuple_cost**.
 - **cpu_operator_cost**.
-- Những tham số về concurrency, parallelism và bộ nhớ khác.
+- Parameters covering concurrency, parallelism, and memory.
 
-### 45.1. Ý nghĩa
+### 45.1. Meaning
 
-Nếu hệ thống giả định random page access đắt hơn sequential access, planner có thể thiên về seq scan khi predicate trả nhiều hàng.
+If the model assumes random page access is more expensive than sequential access, the planner leans toward sequential scan when a predicate returns many rows.
 
-### 45.2. Không tùy tiện đổi global cost
+### 45.2. Do Not Arbitrarily Tweak Global Cost Parameters
 
-Nếu đặt random_page_cost quá thấp chỉ để ép dùng index, planner có thể chọn sai cho nhiều query khác. Cần có bằng chứng về **thiết bị, cache, workload và benchmark**.
+Setting `random_page_cost` excessively low just to force an index can make the planner choose poorly on many other queries. Back any change with evidence about **hardware, cache, workload, and benchmarks**.
 
-### 45.3. Cost không so trực tiếp giữa các query tùy ý
+### 45.3. Costs Cannot Be Compared Arbitrarily Across Different Queries
 
-Giá trị cost có ý nghĩa chủ yếu để so sánh phương án cho **một truy vấn dưới cùng mô hình**. Không được kết luận “query A có cost 200 nên thời gian bằng nửa query B cost 400”.
+Cost figures primarily compare alternative plans for **a single query under the same model**. Never conclude "query A costs 200 so it takes half as long as query B costing 400."
 
-### 45.4. Cấu hình không sửa logic SQL
+### 45.4. Configuration Does Not Fix Bad SQL Logic
 
-Nếu query kéo 1 triệu hàng qua mạng rồi lọc ở ứng dụng, điều chỉnh planner cost không giải quyết được thiết kế trả quá nhiều dữ liệu.
+If a query pulls 1 million rows across the network only to filter them in application code, tuning planner costs will not fix over-fetching.
 
-## 46. Buffer cache, OS page cache và benchmark nóng/lạnh
+## 46. Buffer Cache, OS Page Cache, and Warm/Cold Benchmarks
 
-Một truy vấn vừa chạy có thể đưa nhiều data/index pages vào RAM. Lần chạy sau có thể nhanh hơn vì **cache warmed**.
+A query that just ran can bring many data/index pages into RAM. Subsequent runs may be faster because the **cache is warmed**.
 
 ~~~text
-Lần đầu: cache miss -> storage -> buffer -> executor
-Lần sau: buffer hit -> executor
+First run:  cache miss -> storage -> buffer -> executor
+Next runs:  buffer hit -> executor
 ~~~
 
-### 46.1. Nhiều tầng cache
+### 46.1. Multiple Cache Layers
 
-- **CPU cache** của phần cứng.
-- **Database buffer pool/shared buffers**.
-- **OS page cache** khi đường I/O có sử dụng.
-- **Application cache** và CDN nếu có.
+- Hardware **CPU cache**.
+- **Database buffer pool / shared buffers**.
+- **OS page cache** when the I/O path uses it.
+- **Application cache** and CDN if present.
 
-### 46.2. Đừng đánh đồng hit/read trong EXPLAIN với SSD I/O
+### 46.2. Do Not Equate `hit/read` in EXPLAIN with SSD I/O
 
-Trong PostgreSQL, shared hit/read phản ánh những truy cập ở mức buffer manager. Một shared read có thể lấy dữ liệu từ OS cache, không nhất thiết đọc thiết bị vật lý.
+In PostgreSQL, `shared hit/read` reflects buffer manager activity. A `shared read` can come from the OS page cache rather than a physical disk read.
 
-### 46.3. Benchmark phải ghi trạng thái
+### 46.3. Benchmarks Must Record State
 
-- Data set size và độ rộng row.
-- Cache nóng/lạnh.
-- Số query đồng thời.
-- Số lần lặp và phân phối latency.
-- Các thao tác ghi đang chạy.
-- Loại thiết bị và giới hạn I/O.
-- Phiên bản database và config.
+- Dataset size and row width.
+- Warm/cold cache state.
+- Concurrency level.
+- Iteration count and latency distribution.
+- Concurrent write workload.
+- Storage class and I/O limits.
+- Database version and configuration.
 
-### 46.4. Không xóa cache hệ thống trên production để “đo cho sạch”
+### 46.4. Never Drop System Caches in Production to "Measure Cleanly"
 
-Đây có thể là thao tác gây gián đoạn nghiêm trọng và làm sai các đặc điểm workload thực. Dùng môi trường benchmark phù hợp hoặc thiết kế thử nghiệm có kiểm soát.
+Doing so can be severely disruptive and distort real workload characteristics. Use a dedicated benchmark environment or controlled experiment design.
 
-## 47. Khi bảng, index hoặc statistic phình to
+## 47. When Tables, Indexes, or Statistics Bloat
 
-Sau một thời gian vận hành, dữ liệu và index có thể thay đổi:
+Over time in production, data and indexes change:
 
-- Số hàng tăng.
-- Phân phối trạng thái/khóa bị lệch.
-- Index entries trở nên ít hiệu quả do churn.
-- MVCC versions chưa thu hồi.
-- Thống kê planner cũ.
-- Các index trùng lặp xuất hiện sau nhiều lần tối ưu.
+- Row counts grow.
+- Status/key distributions skew.
+- Index entries become fragmented from churn.
+- Unreclaimed MVCC versions accumulate.
+- Planner statistics go stale.
+- Duplicate indexes pile up after piecemeal tuning.
 
 ### 47.1. Bloat
 
-**Bloat** là cách gọi mức lãng phí dung lượng/khó sử dụng hiệu quả bên trong bảng hoặc index theo một thước đo nào đó. Chỉ nhìn dung lượng file lớn không đủ kết luận có bloat: có thể dữ liệu đơn giản là tăng thật.
+**Bloat** refers to wasted space or reduced storage efficiency within a table or index by some metric. Seeing a large file size alone does not prove bloat: data may simply have grown legitimately.
 
-### 47.2. Thao tác bảo trì có giá
+### 47.2. Maintenance Operations Have a Cost
 
-REINDEX hoặc tạo lại index có thể tiêu thụ CPU/I/O, dung lượng đĩa tạm và gây lock tùy cách thực hiện.
+`REINDEX` or rebuilding indexes can consume CPU/I/O, temporary disk space, and hold locks depending on the method.
 
-### 47.3. CREATE INDEX CONCURRENTLY
+### 47.3. `CREATE INDEX CONCURRENTLY`
 
-PostgreSQL có:
+PostgreSQL provides:
 
 ~~~sql
 CREATE INDEX CONCURRENTLY courses_category_time_idx
 ON courses (category, created_at DESC);
 ~~~
 
-Cơ chế này giảm một số dạng blocking với thao tác ghi trong khi xây index, nhưng có overhead và giới hạn riêng; **không được chạy trong một transaction block thông thường** theo hợp đồng PostgreSQL.
+This reduces certain forms of write blocking while building the index, but introduces its own overhead and restrictions; **it cannot run inside a regular transaction block** per PostgreSQL's contract.
 
-### 47.4. Index build thất bại cần xử lý
+### 47.4. Failed Index Builds Need Cleanup
 
-Một concurrent index build bị lỗi có thể để lại index **invalid** cần được xử lý; phải kiểm tra trạng thái sau migration thay vì chỉ tin script đã chạy một phần.
+A failed concurrent index build can leave behind an **invalid** index that requires handling; check index state after migrations rather than trusting partial script execution.
 
-### 47.5. Không tự ý drop index trong production
+### 47.5. Do Not Blindly Drop Indexes in Production
 
-Một index có vẻ ít được dùng hôm nay có thể phục vụ các truy vấn hiếm nhưng rất quan trọng, kiểm tra constraint hoặc batch hàng tháng. Cần quan sát đủ workload trước khi xóa.
+An index that appears unused today may serve rare but critical queries, constraint checks, or monthly batch jobs. Observe a full workload cycle before dropping.
 
-## 48. Truy vấn tham số, prepared statements và generic plan
+## 48. Parameterized Queries, Prepared Statements, and Generic Plans
 
-Ứng dụng thường dùng tham số:
+Applications typically parameterize queries:
 
 ~~~sql
 SELECT id, title
@@ -1705,37 +1705,37 @@ WHERE category = $1
   AND status = $2;
 ~~~
 
-### 48.1. Vì sao phải parameterize?
+### 48.1. Why Parameterize?
 
-- Giúp tránh SQL injection khi dùng binding đúng.
-- Giúp driver truyền kiểu dữ liệu và giá trị tách khỏi cú pháp SQL.
-- Có thể hỗ trợ tái sử dụng parse/plan theo cơ chế hệ quản trị.
+- Helps prevent SQL injection when bound properly.
+- Lets drivers pass typed values separate from SQL syntax.
+- Can support parse/plan reuse depending on DBMS mechanisms.
 
-### 48.2. Giá trị tham số ảnh hưởng selectivity
+### 48.2. Parameter Values Affect Selectivity
 
-Với category='common' có 90% hàng và category='rare' chỉ 0,1%, kế hoạch tốt có thể khác nhiều.
+With `category = 'common'` matching 90% of rows versus `category = 'rare'` matching 0.1%, the best plan can differ greatly.
 
-### 48.3. Generic vs custom plan
+### 48.3. Generic vs. Custom Plans
 
-PostgreSQL có cơ chế lựa chọn **generic/custom plan** cho một số prepared statements. Generic plan không dựa vào giá trị tham số cụ thể theo cùng cách custom plan, nên đôi khi kém phù hợp với phân phối lệch.
+PostgreSQL supports choosing **generic/custom plans** for certain prepared statements. A generic plan does not specialize on specific parameter values the way a custom plan does, so it can underperform on skewed distributions.
 
-### 48.4. Chẩn đoán trước khi chỉnh
+### 48.4. Diagnose Before Tuning
 
-Nếu cùng câu SQL có latency rất khác giữa các giá trị, xem:
+If the same SQL statement exhibits wildly different latencies across parameter values, inspect:
 
-- Kế hoạch tương ứng.
-- Số hàng thực.
-- Thống kê phân phối.
-- Loại prepared plan.
-- Sự thay đổi cache và data skew.
+- Corresponding plans.
+- Actual row counts.
+- Distribution statistics.
+- Prepared plan type.
+- Cache variations and data skew.
 
-Không coi parameterization là nguyên nhân gây chậm mặc định; **giữ an toàn SQL injection** là bắt buộc.
+Do not blame parameterization by default; **maintaining SQL injection safety** is mandatory.
 
-## 49. Partitioning: chia vùng dữ liệu khi có lý do
+## 49. Partitioning: Splitting Data Ranges When Justified
 
-Một bảng event rất lớn có thể được **partition** theo thời gian, ví dụ tháng hoặc năm.
+A huge event table can be **partitioned** by time, such as monthly or yearly.
 
-### 49.1. Ý tưởng
+### 49.1. Idea
 
 ~~~text
 access_events
@@ -1744,78 +1744,78 @@ access_events
   └── events_2027
 ~~~
 
-Planner có thể **prune** những partition không liên quan khi predicate và cấu hình cho phép.
+The planner can **prune** irrelevant partitions when predicates and settings allow.
 
-### 49.2. Partitioning không thay index
+### 49.2. Partitioning Does Not Replace Indexes
 
-Trong một partition được chọn, query vẫn có thể cần index, sort hoặc join. Partitioning giảm phạm vi scan một số query, không tự biến mọi tìm kiếm thành O(1).
+Inside a selected partition, queries may still need indexes, sorts, or joins. Partitioning narrows the scan scope for certain queries rather than turning every lookup into $O(1)$.
 
-### 49.3. Chi phí vận hành
+### 49.3. Operational Overhead
 
-- Nhiều bảng/index vật lý.
-- Quy tắc ràng buộc và khóa/unique theo partition key.
-- Migrations và retention.
-- Thống kê planner cho partition.
-- Quá nhiều partition làm tăng overhead.
+- More physical tables/indexes.
+- Constraint and primary/unique key rules involving the partition key.
+- Migrations and retention management.
+- Planner statistics across partitions.
+- Too many partitions increase planning/management overhead.
 
-### 49.4. Khi nào hữu ích?
+### 49.4. When Is It Helpful?
 
-- Dữ liệu rất lớn tăng theo thời gian.
-- Thường truy vấn/xóa theo các khoảng rõ.
-- Cần retention theo partition.
-- Planner có thể loại bỏ nhiều partition theo predicate.
+- Very large tables growing over time.
+- Frequent queries/deletions over well-defined ranges.
+- Partition-based retention dropping old slices cleanly.
+- Predicates allowing the planner to prune many partitions.
 
-Một bảng nhỏ hoặc truy vấn không lọc theo partition key thường không cần cấu trúc này.
+Small tables or queries not filtering on the partition key generally do not benefit from this complexity.
 
-## 50. Chọn index bằng workload thay vì một query lẻ
+## 50. Selecting Indexes by Workload Rather Than Isolated Queries
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Thu thập** những query thực, tần suất và latency.
-2. **Phân nhóm** theo mẫu predicate, join, ORDER BY và số hàng cần trả.
-3. **Kiểm tra** unique/primary/foreign-key index đã tồn tại.
-4. **Đọc EXPLAIN** để tìm scan/sort/join tốn kém.
-5. **Đo** số hàng thực, buffer usage, latency và tỷ lệ gọi.
-6. **Đề xuất** một index có giá trị cho nhiều truy vấn ưu tiên.
-7. **Ước lượng chi phí ghi** và dung lượng index bổ sung.
-8. **Thử nghiệm** trong dữ liệu và tải tương tự thực tế.
-9. **So sánh trước/sau** cả đọc lẫn ghi, query nhanh lẫn query chậm.
-10. **Triển khai có kiểm soát**, quan sát và có khả năng rollback migration khi cần.
+1. **Collect** real queries, frequencies, and latencies.
+2. **Group** by predicate patterns, joins, `ORDER BY`, and returned row counts.
+3. **Check** existing unique/primary/foreign-key indexes.
+4. **Read EXPLAIN** to spot expensive scans/sorts/joins.
+5. **Measure** actual rows, buffer usage, latency, and call rates.
+6. **Propose** an index valuable across multiple high-priority queries.
+7. **Estimate write cost** and extra index storage.
+8. **Test** on realistic data volumes and load.
+9. **Compare before/after** for both reads and writes, fast and slow queries.
+10. **Roll out carefully**, monitor, and keep a safe rollback migration path.
 
-### 50.1. Công thức ưu tiên mang tính tư duy
+### 50.1. A Mental Prioritization Formula
 
-Một cách sắp xếp công việc:
+One way to prioritize work:
 
 \[
-\text{Ảnh hưởng tổng}\approx
-\text{tần suất}\times\text{chi phí mỗi lần}.
+\text{Total impact}\approx
+\text{frequency}\times\text{cost per execution}.
 \]
 
-Một query tốn 20 ms và gọi 1000 lần/giây có thể quan trọng hơn query tốn 5 giây nhưng chỉ chạy mỗi tháng một lần, trừ khi query thứ hai ảnh hưởng SLA/nghiệp vụ đặc biệt.
+A 20 ms query called 1,000 times/sec can matter more than a 5-second query run once a month, unless the latter governs a critical SLA/business rule.
 
-### 50.2. Index selectivity không phải chỉ số đơn nhất
+### 50.2. Selectivity Is Not the Only Metric
 
-Cần xét:
+Consider:
 
-- Số hàng khớp.
-- Thứ tự cần trả.
-- Số cột cần đọc.
-- Độ rộng row.
-- Tần suất write.
-- Kích thước index.
-- Cache và thiết bị.
-- Độ lệch dữ liệu.
-- Concurrency và transaction isolation.
+- Matching row count.
+- Output ordering requirements.
+- Number of columns read.
+- Row width.
+- Write frequency.
+- Index size.
+- Cache and hardware profile.
+- Data skew.
+- Concurrency and transaction isolation.
 
-### 50.3. Có thể đổi SQL thay vì thêm index
+### 50.3. Changing the SQL Can Beat Adding an Index
 
-Giảm số hàng/cột trả, tránh N+1, thay OFFSET sâu bằng keyset, tách workload báo cáo và sửa predicate có thể có lợi hơn thêm index.
+Fetching fewer rows/columns, eliminating N+1 queries, replacing deep `OFFSET` with keyset pagination, separating reporting workloads, and fixing predicates can yield greater gains than adding indexes.
 
-## 51. Ví dụ thực hành bằng SQLite và Python tiêu chuẩn
+## 51. Hands-On Example Using SQLite and Standard Python
 
-Để quan sát **có index/không index** mà không cần cài PostgreSQL, có thể dùng SQLite của Python. Ví dụ tạo một cơ sở dữ liệu **tệp tạm** rồi so sánh những kế hoạch truy vấn.
+To observe **indexed vs. unindexed** plans without installing PostgreSQL, you can use Python's built-in SQLite. The example creates a **temporary file** database and compares query plans.
 
-**Lưu ý:** Đây là bài thực hành SQLite, không phải mô phỏng các lệnh EXPLAIN ANALYZE/BUFFERS hoặc MVCC của PostgreSQL.
+**Note:** This is an SQLite exercise, not a simulation of PostgreSQL's `EXPLAIN ANALYZE/BUFFERS` or MVCC.
 
 ~~~python
 import sqlite3
@@ -1887,94 +1887,94 @@ with tempfile.TemporaryDirectory() as tmp:
     connection.close()
 ~~~
 
-### 51.1. Vì sao dùng tempfile?
+### 51.1. Why Use `tempfile`?
 
-Ví dụ vẫn sử dụng **database dạng tệp**, nhưng tự dọn sau khi thử nghiệm. Nó không sửa bất kỳ cơ sở dữ liệu thật nào của người học.
+The example still uses a **file-backed database**, yet cleans up automatically after the experiment. It modifies none of the learner's real databases.
 
-### 51.2. Kết quả cần quan sát
+### 51.2. What to Observe
 
-- Kế hoạch trước có thể dùng **SCAN** và cấu trúc sort tạm.
-- Sau tạo index có thể dùng **SEARCH ... USING INDEX ...**.
-- Kết quả hai lần phải giống nhau nếu dữ liệu không đổi.
-- Latency có thể khác theo máy và trạng thái cache; không hứa một mức tăng tốc cụ thể.
+- The earlier plan may show a **SCAN** and temporary sorting step.
+- After index creation, it may show **SEARCH ... USING INDEX ...**.
+- Both runs must return identical results if data did not change.
+- Latency varies by machine and cache state; no specific speedup factor is guaranteed.
 
-### 51.3. Vì sao không coi đây là benchmark chuẩn?
+### 51.3. Why Is This Not a Rigorous Benchmark?
 
-Chỉ đo một lần là không đủ. Cần lặp nhiều lần, warm-up, thử nhiều quy mô dữ liệu, phân phối category, số lần ghi và contention. SQLite cũng có **planner, cache và lưu trữ** khác PostgreSQL.
+A single run is insufficient. You need warm-ups, repeated trials, multiple dataset scales, varied category distributions, write load, and contention. SQLite also differs from PostgreSQL in **planner, caching, and storage**.
 
-### 51.4. Điểm nối với cấu trúc dữ liệu
+### 51.4. Connection to Data Structures
 
-Index trên **(category, created_at DESC)** tổ chức khóa theo category rồi theo thời gian, kết hợp predicate equality và ORDER BY/LIMIT thành một đường truy cập có ý nghĩa.
+The index on **(category, created_at DESC)** organizes keys by category and then timestamp, uniting equality filtering and `ORDER BY`/`LIMIT` into a single coherent access path.
 
-## 52. Thử nghiệm thay đổi index một cách có kiểm soát
+## 52. Controlled Experimentation When Changing Indexes
 
-Giả sử query có p95 latency 180 ms và nhiều lần ghi bị chậm. Bạn nghi thiếu index trên (student_id, enrolled_at).
+Suppose a query has a p95 latency of 180 ms and writes are slowing down. You suspect a missing index on `(student_id, enrolled_at)`.
 
-### 52.1. Đo baseline
+### 52.1. Measure Baseline
 
-Ghi:
+Record:
 
-- Số hàng bảng và phân phối student_id.
-- Tần suất query và số hàng trả.
-- EXPLAIN (ANALYZE, BUFFERS) trong môi trường an toàn.
+- Table row count and `student_id` distribution.
+- Query rate and rows returned.
+- `EXPLAIN (ANALYZE, BUFFERS)` in a safe environment.
 - p50/p95/p99 latency.
-- INSERT/UPDATE throughput, WAL volume và lock wait.
-- Kích thước bảng/index.
-- Cache nóng/lạnh, số query đồng thời.
+- `INSERT`/`UPDATE` throughput, WAL volume, and lock waits.
+- Table/index sizes.
+- Warm/cold cache state and query concurrency.
 
-### 52.2. Tạo index thử nghiệm
+### 52.2. Create the Trial Index
 
 ~~~sql
 CREATE INDEX enrollments_student_time_idx
 ON enrollments (student_id, enrolled_at DESC);
 ~~~
 
-Đảm bảo chưa có một index tương đương được tạo qua ràng buộc hoặc migration trước đó.
+Ensure no equivalent index already exists from prior constraints or migrations.
 
-### 52.3. Kiểm tra sau thay đổi
+### 52.3. Inspect After the Change
 
-- Plan có sử dụng index không?
-- Số page hits/reads thay đổi?
-- Sort còn cần thiết?
-- Thời gian thực thay đổi ở cả tải thấp và tải cao?
-- Chi phí INSERT/UPDATE thay đổi?
-- Index mới có tăng cache pressure lên những query khác không?
+- Does the plan use the index?
+- Did page hits/reads change?
+- Is a Sort node still required?
+- Did real latency improve under both low and high load?
+- How did `INSERT`/`UPDATE` costs change?
+- Did the new index increase cache pressure on other queries?
 
-### 52.4. Kết luận bằng số đo
+### 52.4. Decide Using Measurements
 
-Nếu query nhanh hơn nhưng throughput ghi giảm quá nhiều, có thể cần đổi thứ tự/kiểu index, partial index, thay SQL hoặc chấp nhận một đánh đổi theo SLO.
+If reads speed up but write throughput drops too sharply, consider changing column order/index type, using a partial index, rewriting SQL, or accepting a trade-off aligned with SLOs.
 
-### 52.5. Không so sánh hai lần đo không cùng điều kiện
+### 52.5. Do Not Compare Runs Taken Under Different Conditions
 
-Nếu baseline chạy trên cache lạnh còn sau thay đổi trên cache nóng, phần cải thiện quan sát được không thể quy hoàn toàn cho index.
+If baseline ran on a cold cache and post-change ran on a warm cache, the observed improvement cannot be credited solely to the index.
 
-## 53. Case study: dashboard của nền tảng học tập
+## 53. Case Study: Learning Platform Dashboard
 
-Một API trả 20 khóa học mới nhất trong category cùng số lượng người ghi danh.
+An API returns the 20 newest courses in a category along with active enrollment counts.
 
-Phiên bản ngây thơ:
+Naive version:
 
 ~~~text
-1. Query courses SELECT * rồi lọc status ở ứng dụng
-2. Sort hàng trăm nghìn rows trong Python
-3. Chọn 20 rows
-4. Với mỗi row: chạy SELECT COUNT(*) trên enrollments
-5. Serialize JSON trả client
+1. Query courses with SELECT * and filter status in application code
+2. Sort hundreds of thousands of rows in Python
+3. Take 20 rows
+4. For each row: run SELECT COUNT(*) on enrollments
+5. Serialize JSON to return to client
 ~~~
 
-### 53.1. Nút thắt tiềm năng
+### 53.1. Potential Bottlenecks
 
-| Bước | Rủi ro | Hướng cải thiện |
+| Step | Risk | Improvement Direction |
 | --- | --- | --- |
-| Truy vấn nhiều courses | Đọc quá nhiều row/page | Lọc ở SQL, index phù hợp |
-| SELECT * | Đọc/đưa qua mạng cột không cần | Projection đúng nhu cầu |
-| Sort trong Python | Tốn RAM/CPU và transfer | ORDER BY + LIMIT trong DB |
-| 20 count queries | N+1 và round-trip | Batch aggregate |
-| Đếm trên enrollment lớn | Quét hàng loạt | Index phù hợp, summary nếu cần |
-| Response lớn | Network/time to first byte | Giới hạn fields/size |
-| Read replicas/cache | Dữ liệu có thể stale | Hợp đồng freshness và invalidation |
+| Querying many courses | Reading too many rows/pages | Filter in SQL, suitable index |
+| `SELECT *` | Reading/sending unused columns | Project only needed columns |
+| Sorting in Python | Wasted RAM/CPU and transfer | `ORDER BY` + `LIMIT` in DB |
+| 20 count queries | N+1 and round-trips | Batch aggregate |
+| Counting large enrollments | Massive scans | Suitable index, summary if needed |
+| Large response | Network / time-to-first-byte | Bound fields and payload size |
+| Read replicas/cache | Data may be stale | Freshness contract and invalidation |
 
-### 53.2. Truy vấn lấy courses
+### 53.2. Query to Fetch Courses
 
 ~~~sql
 SELECT id, title, created_at
@@ -1985,7 +1985,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-Index ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX courses_published_feed_idx
@@ -1993,9 +1993,9 @@ ON courses (category, created_at DESC, id DESC)
 WHERE status = 'published';
 ~~~
 
-### 53.3. Truy vấn count theo batch
+### 53.3. Batch Count Query
 
-Sau khi lấy 20 course IDs, ứng dụng gửi một câu SQL tương tự:
+After fetching the 20 course IDs, the application issues an SQL query such as:
 
 ~~~sql
 SELECT course_id, COUNT(*) AS active_count
@@ -2005,7 +2005,7 @@ WHERE course_id = ANY($1::bigint[])
 GROUP BY course_id;
 ~~~
 
-Index ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX enrollments_active_course_idx
@@ -2013,242 +2013,241 @@ ON enrollments (course_id)
 WHERE state = 'active';
 ~~~
 
-### 53.4. Tại sao không nhất thiết một query là tốt nhất?
+### 53.4. Why Is a Single Query Not Necessarily Better?
 
-Có thể viết query với JOIN/LATERAL/subquery, nhưng plan phải được đo. Hai query theo batch đôi khi đơn giản và nhanh hơn một query tạo nhiều dòng trung gian; ngược lại một join thiết kế tốt có thể tiết kiệm round-trip.
+You could combine everything using `JOIN`/`LATERAL`/subqueries, but plans must be measured. Two batched queries are sometimes simpler and faster than one query generating large intermediate rows; conversely, a well-designed join can save a round-trip.
 
-### 53.5. Snapshot giữa hai query
+### 53.5. Snapshot Between Two Queries
 
-Nếu enrollment thay đổi giữa lúc lấy courses và đếm, hai kết quả có thể phản ánh những thời điểm khác nhau. Nếu dashboard chỉ cần số gần đúng, có thể chấp nhận; nếu cần nhất quán, dùng transaction/snapshot phù hợp hoặc một cơ chế dữ liệu tổng hợp nhất quán.
+If enrollments change between fetching courses and counting, the two results can reflect slightly different moments. If the dashboard tolerates approximate counts, that may be fine; if strict consistency is required, use an appropriate transaction/snapshot or a consistent summary mechanism.
 
-### 53.6. Ghi liên tục
+### 53.6. Continuous Writes
 
-Nền tảng có nhiều enrollment updates. Mỗi index mới trên enrollments gây chi phí ghi, MVCC maintenance và WAL; cần đo cả đường POST ghi danh, không chỉ GET dashboard.
+The platform sees frequent enrollment updates. Every new index on `enrollments` adds write overhead, MVCC maintenance, and WAL; measure the enrollment `POST` path too, not just dashboard `GET`.
 
-### 53.7. Chỉ số nghiệm thu
+### 53.7. Acceptance Metrics
 
-- p95 latency API danh sách.
-- Thời gian và số rows/blocks ở query plan.
-- Số query DB mỗi request.
-- INSERT/UPDATE TPS của enrollment.
-- Index size và buffer hit ratio.
-- Lock waits/transaction errors.
-- Độ tươi của số liệu count nếu dùng cache.
+- List API p95 latency.
+- Execution time and rows/blocks in query plans.
+- DB query count per request.
+- Enrollment `INSERT`/`UPDATE` TPS.
+- Index sizes and buffer hit ratios.
+- Lock waits / transaction errors.
+- Freshness of counts if cached.
 
-## 54. Những nhầm lẫn phổ biến
+## 54. Common Misconceptions
 
-| Nhầm lẫn | Vì sao chưa đúng | Cách hiểu hợp lý |
+| Misconception | Why It Is Wrong | Reasonable Understanding |
 | --- | --- | --- |
-| “Cứ có index thì DB sẽ dùng” | Planner có thể thấy seq scan rẻ hơn | Kiểm tra plan và dữ liệu |
-| “Seq Scan luôn sai” | Bảng nhỏ hoặc nhiều hàng khớp | So chi phí thực |
-| “B-tree tìm O(log N) nên query luôn nhanh” | Có thể fetch rất nhiều hàng | Tính cả I/O và kết quả |
-| “Index trên cột A luôn hỗ trợ ORDER BY B” | Cần thứ tự khóa phù hợp | Thiết kế theo WHERE + ORDER BY |
-| “Cột chọn lọc nhất phải đứng đầu mọi composite index” | Query prefix/order và workload khác | Đo toàn bộ workload |
-| “Partial index dùng cho mọi giá trị tham số” | Predicate phải được chứng minh phù hợp | Xem generic/custom plan |
-| “Index-only scan không đọc heap” | PostgreSQL có MVCC visibility | Xem visibility map/heap fetches |
-| “INCLUDE không có chi phí ghi” | Vẫn làm index lớn và phải bảo trì | Dùng cột include có chọn lọc |
-| “LIKE '%x%' luôn dùng B-tree hiệu quả” | Không có tiền tố cố định | Xem trigram/full-text |
-| “Mỗi foreign key tự có index” | Phụ thuộc DBMS; PostgreSQL không tự tạo ở phía tham chiếu | Xem workload và schema |
-| “EXPLAIN cost là milliseconds” | Cost là đơn vị tương đối | Xem ANALYZE/time thực |
-| “EXPLAIN ANALYZE an toàn với DELETE” | Nó thực sự chạy câu lệnh | Chỉ đo có kiểm soát |
-| “Buffers read là đọc SSD chắc chắn” | Có thể OS cache | Phân biệt tầng đo |
-| “Actual rows luôn là tổng qua mọi loops” | Node có thể được gọi nhiều lần | Đọc cùng loops |
-| “Nested Loop luôn kém Hash Join” | Bên ngoài nhỏ và index tốt thì rất nhanh | Chọn theo số hàng/chi phí |
-| “OFFSET chỉ bỏ 20 hàng mỗi trang” | Có thể phải đi qua hàng sâu | Dùng keyset khi phù hợp |
-| “N+1 không sao vì mỗi query có index” | Round-trip và pool wait tích lũy | Batch/aggregate |
-| “Thêm index không ảnh hưởng INSERT” | Index entries, WAL và contention | Đo read/write tradeoff |
-| “VACUUM = ANALYZE” | Mục tiêu bảo trì khác | Hiểu từng công cụ |
-| “WAL nghĩa không cần backup” | WAL không chống xóa nhầm/mất toàn bộ | Backup + restore test |
-| “DB cache hit = CPU cache hit” | Hai tầng hoàn toàn khác | Đọc đúng metrics |
-| “LSM và B-tree cùng cơ chế ghi” | Compaction khác maintenance B-tree | Phân biệt storage engine |
-| “Index tạo thành công ở mọi môi trường” | Có lock, disk, giới hạn migration | Kế hoạch triển khai/rollback |
-| “Transaction nhanh vì có index là an toàn concurrency” | Index không thay ràng buộc và cô lập | Transaction/constraints |
-| “Một benchmark nhanh chứng minh luôn nhanh” | Cache/tải/phân phối thay đổi | Thử nghiệm nhiều điều kiện |
+| "If an index exists, the DB will use it" | Planner may find seq scan cheaper | Inspect plans and data |
+| "Seq Scan is always bad" | Small tables or high match fractions | Compare actual costs |
+| "B-tree lookup is $O(\log N)$ so queries are always fast" | May still fetch massive row sets | Account for I/O and output size |
+| "An index on A always supports ORDER BY B" | Requires matching key order | Design for `WHERE` + `ORDER BY` |
+| "Most selective column must lead every composite index" | Prefixes, ordering, and workloads vary | Measure full workload |
+| "Partial indexes work for every parameter value" | Predicate satisfaction must be provable | Check generic/custom plans |
+| "Index-only scans never read the heap" | PostgreSQL checks MVCC visibility | Check visibility map / heap fetches |
+| "INCLUDE adds zero write cost" | Still enlarges index and needs maintenance | Include columns selectively |
+| "`LIKE '%x%'` always uses B-trees efficiently" | No fixed leading prefix | Consider trigram / full-text |
+| "Every foreign key automatically gets an index" | Depends on DBMS; PostgreSQL does not auto-index referencing FK | Inspect workload and schema |
+| "EXPLAIN cost is in milliseconds" | Cost uses relative planner units | Check `ANALYZE`/real timings |
+| "EXPLAIN ANALYZE is safe on DELETE" | It actually executes the statement | Measure only in controlled settings |
+| "`Buffers read` definitely means SSD reads" | Could hit OS cache | Distinguish measurement layers |
+| "`Actual rows` is always the total across all loops" | Nodes can execute multiple times | Multiply/interpret alongside `loops` |
+| "Nested Loop is always worse than Hash Join" | Fast with small outer and inner index | Choose by row counts and cost |
+| "`OFFSET` only skips 20 rows per page" | Must traverse/skip deep prefixes | Use keyset when appropriate |
+| "N+1 is harmless because each query is indexed" | Round-trips and pool waits add up | Batch / aggregate |
+| "Adding indexes never hurts INSERT" | Index entries, WAL, and contention | Measure read/write trade-offs |
+| "`VACUUM` = `ANALYZE`" | Different maintenance goals | Understand each tool |
+| "WAL means backups aren't needed" | WAL does not prevent accidental deletes/loss | Backups + restore testing |
+| "DB cache hit = CPU cache hit" | Two completely different layers | Read metrics accurately |
+| "LSM and B-tree share the same write path" | Compaction differs from B-tree maintenance | Distinguish storage engines |
+| "Indexes always build cleanly everywhere" | Locks, disk, and migration limits exist | Plan rollout/rollback |
+| "Fast indexed transactions guarantee concurrency safety" | Indexes do not replace constraints or isolation | Use transactions/constraints |
+| "One quick benchmark proves it's always fast" | Caches, load, and distributions vary | Test across varied conditions |
 
-## 55. Bài tập vận dụng
+## 55. Applied Exercises
 
-### Bài 1 — Vì sao index tồn tại?
+### Exercise 1 — Why Do Indexes Exist?
 
-Một bảng có một triệu khóa học. GET /courses/42 cần một hàng theo id. Vì sao B-tree index có thể giảm công việc so với seq scan?
+A table has one million courses. `GET /courses/42` needs one row by `id`. Why can a B-tree index reduce work compared to a sequential scan?
 
-### Bài 2 — Chọn lọc
+### Exercise 2 — Selectivity
 
-Bảng có 2.000.000 hàng, 1.900.000 hàng status=published. Tính selectivity và giải thích vì sao index trên status có thể không có lợi cho predicate ấy.
+A table has 2,000,000 rows, of which 1,900,000 have `status = 'published'`. Compute selectivity and explain why an index on `status` may not help that predicate.
 
-### Bài 3 — Trang dữ liệu
+### Exercise 3 — Data Pages
 
-Một query trả 20 hàng nhưng phải đọc 1000 heap pages. Vì sao không thể suy nó chỉ cần 20 lượt I/O rất nhỏ?
+A query returns 20 rows yet reads 1,000 heap pages. Why can't we assume it only needed 20 tiny I/O operations?
 
-### Bài 4 — Composite index
+### Exercise 4 — Composite Index
 
-Một truy vấn có WHERE category='development' AND status='published' ORDER BY created_at DESC LIMIT 20. Đề xuất index ứng viên và giải thích thứ tự cột.
+A query has `WHERE category = 'development' AND status = 'published' ORDER BY created_at DESC LIMIT 20`. Propose a candidate index and explain column order.
 
-### Bài 5 — Chọn index khác
+### Exercise 5 — Choosing Another Index
 
-Một query chỉ có WHERE created_at >= t, không lọc category/status. Index (category, status, created_at) có nhất thiết là giải pháp tốt nhất không?
+A query only has `WHERE created_at >= t`, without filtering `category`/`status`. Is an index `(category, status, created_at)` necessarily the best solution?
 
-### Bài 6 — Partial index
+### Exercise 6 — Partial Index
 
-Bảng enrollments có 90% state='completed', 10% state='active'. Query luôn tìm active theo student_id. Hãy đề xuất partial index và nêu một giới hạn.
+The `enrollments` table is 90% `state = 'completed'` and 10% `state = 'active'`. Queries always look up active rows by `student_id`. Propose a partial index and note one limitation.
 
-### Bài 7 — Expression index
+### Exercise 7 — Expression Index
 
-Vì sao WHERE lower(email)='a@example.com' có thể không tận dụng index thường trên email? Có lựa chọn gì?
+Why might `WHERE lower(email) = 'a@example.com'` fail to leverage an ordinary index on `email`? What options exist?
 
-### Bài 8 — LIKE
+### Exercise 8 — LIKE
 
-So sánh khả năng dùng B-tree với LIKE 'Data%' và LIKE '%Data%'. Có thể dùng công cụ gì cho tìm kiếm chứa từ?
+Compare B-tree usability for `LIKE 'Data%'` versus `LIKE '%Data%'`. What tools can be used for substring matching?
 
-### Bài 9 — Index-only scan
+### Exercise 9 — Index-Only Scan
 
-Vì sao dù index có đủ cột SELECT, PostgreSQL vẫn có thể đọc heap pages?
+Why might PostgreSQL still read heap pages even when an index contains all columns in `SELECT`?
 
-### Bài 10 — EXPLAIN
+### Exercise 10 — EXPLAIN
 
-Phân biệt EXPLAIN và EXPLAIN (ANALYZE, BUFFERS). Có nên chạy ANALYZE trên DELETE production chỉ để kiểm tra plan không?
+Distinguish `EXPLAIN` and `EXPLAIN (ANALYZE, BUFFERS)`. Should you run `ANALYZE` on a production `DELETE` just to check the plan?
 
-### Bài 11 — Ước lượng sai
+### Exercise 11 — Misestimation
 
-Planner dự đoán 50 hàng nhưng node thực tế trả 50.000 hàng. Nêu ba nguyên nhân và hai hướng kiểm tra.
+The planner predicts 50 rows, yet the node actually returns 50,000 rows. Name three causes and two diagnostic steps.
 
-### Bài 12 — Join
+### Exercise 12 — Joins
 
-Khi bên ngoài có 5 hàng và bên trong có index theo khóa join, thuật toán join nào có thể phù hợp? Khi hai tập lớn dùng equality join, thuật toán nào đáng cân nhắc?
+When the outer side has 5 rows and the inner side has an index on the join key, which join algorithm might fit? For two large inputs with an equality join, which algorithm is worth considering?
 
-### Bài 13 — Sort spill
+### Exercise 13 — Sort Spill
 
-Một query ORDER BY nhiều triệu hàng và xuất hiện temp disk I/O. Điều này có thể đến từ đâu? Nêu hai cách giảm chi phí.
+A query sorts millions of rows with `ORDER BY` and triggers temporary disk I/O. Where can this come from? Name two ways to reduce the cost.
 
-### Bài 14 — OFFSET và keyset
+### Exercise 14 — OFFSET and Keyset
 
-Vì sao LIMIT 20 OFFSET 500000 có thể chậm? Với ORDER BY created_at DESC, id DESC, keyset pagination cần lưu thông tin nào?
+Why can `LIMIT 20 OFFSET 500000` be slow? With `ORDER BY created_at DESC, id DESC`, what information must keyset pagination track?
 
-### Bài 15 — N+1
+### Exercise 15 — N+1
 
-Ứng dụng lấy 200 courses rồi chạy một COUNT enrollment cho mỗi course. Có bao nhiêu query? Nêu một cách giảm.
+An application fetches 200 courses and then runs one `COUNT` enrollment query per course. How many queries run? Propose a way to reduce this.
 
-### Bài 16 — Read/write tradeoff
+### Exercise 16 — Read/Write Trade-off
 
-Tại sao thêm năm index có thể giúp GET nhưng làm INSERT/UPDATE chậm hơn? Ngoài thời gian, những tài nguyên nào tăng?
+Why can adding five indexes speed up `GET` while slowing down `INSERT`/`UPDATE`? Besides latency, what other resources increase?
 
-### Bài 17 — WAL và MVCC
+### Exercise 17 — WAL and MVCC
 
-Giải thích vai trò khác nhau của WAL, row versions theo MVCC và VACUUM trong PostgreSQL.
+Explain the distinct roles of WAL, MVCC row versions, and `VACUUM` in PostgreSQL.
 
-### Bài 18 — Cache benchmark
+### Exercise 18 — Cache Benchmarking
 
-Một query chậm 200 ms lần đầu nhưng 20 ms lần sau. Vì sao không thể kết luận index vừa làm query nhanh gấp 10 nếu không biết điều kiện đo?
+A query takes 200 ms on the first run and 20 ms on the second. Why can't you conclude a new index made it 10x faster without knowing measurement conditions?
 
-### Bài 19 — BRIN và LSM
+### Exercise 19 — BRIN and LSM
 
-Khi nào BRIN có thể phù hợp với event table? LSM-tree có đánh đổi đọc/ghi nào khác với B-tree?
+When can BRIN suit an event table? What read/write trade-offs does an LSM-tree have compared to a B-tree?
 
-### Bài 20 — Case study
+### Exercise 20 — Case Study
 
-Một dashboard lấy 20 khóa học mới nhất thuộc category, có status published, kèm số enrollment active mỗi khóa. Hãy đề xuất SQL/index, cách tránh N+1, chỉ số nghiệm thu và một rủi ro tính nhất quán.
+A dashboard retrieves the 20 newest `published` courses in a category along with each course's active enrollment count. Propose SQL/indexes, how to avoid N+1, acceptance metrics, and one consistency risk.
 
-## 56. Gợi ý lời giải
+## 56. Solution Hints
 
-**Bài 1.** B-tree hỗ trợ tìm khóa theo chiều cao cây thường O(log N) trong mô hình đơn giản, trong khi seq scan có thể xét O(N) hàng. Nhưng thời gian còn phụ thuộc cache, số pages và truy cập heap; không phải mọi query luôn nhanh hơn cùng tỷ lệ.
+**Exercise 1.** A B-tree supports key lookup along tree height, typically $O(\log N)$ in a simplified model, whereas sequential scan can inspect $O(N)$ rows. Actual time still depends on caches, page count, and heap accesses; not every query speeds up by the same ratio.
 
-**Bài 2.** Selectivity là 1.900.000/2.000.000 = **0,95** hay 95%. Vì phần lớn bảng khớp, lấy hàng qua index có thể làm nhiều heap fetch; seq scan có thể hiệu quả hơn.
+**Exercise 2.** Selectivity is 1,900,000 / 2,000,000 = **0.95** or 95%. Because most of the table matches, fetching rows via the index can cause heavy heap lookups; a sequential scan may be more efficient.
 
-**Bài 3.** Dữ liệu nằm trong các pages; index có thể dẫn tới các heap pages phân tán, và một page còn chứa nhiều hàng không cần. Phải phân biệt logical page access với physical I/O/OS cache.
+**Exercise 3.** Data resides in pages; an index may point to scattered heap pages, and each page holds many unneeded rows. You must also distinguish logical page accesses from physical SSD I/O or OS cache hits.
 
-**Bài 4.** Ví dụ B-tree trên **(category, status, created_at DESC)**. Hai cột đầu phục vụ equality prefix, cột cuối hỗ trợ trả theo thời gian giảm dần. Cần đo với phân phối thật và xem các query khác.
+**Exercise 4.** For example, a B-tree on **(category, status, created_at DESC)**. The first two columns handle the equality prefix, and the last supports descending time order. Measure against actual distributions and check other queries.
 
-**Bài 5.** Không nhất thiết. Khi thiếu điều kiện trên prefix, index ghép có thể không hiệu quả như index trên **created_at** hoặc cách quét khác. Cần EXPLAIN, xét planner/version và selectivity.
+**Exercise 5.** Not necessarily. Without prefix filters, the composite index may be less effective than an index on **created_at** or another scan strategy. Check `EXPLAIN`, planner/version behavior, and selectivity.
 
-**Bài 6.** Ví dụ **CREATE INDEX ... ON enrollments (student_id) WHERE state='active';**. Query phải phù hợp predicate; một prepared generic plan với state=$1 có thể không chứng minh được điều kiện sử dụng index; index vẫn có chi phí bảo trì.
+**Exercise 6.** Example: **CREATE INDEX ... ON enrollments (student_id) WHERE state = 'active';**. Queries must match the predicate; a prepared generic plan with `state = $1` may fail to prove the predicate; the index still incurs maintenance costs.
 
-**Bài 7.** Index thường sắp theo email gốc, còn query đánh giá lower(email). Có thể tạo **expression index ON users(lower(email))**, hoặc thiết kế cột/kiểu dữ liệu chuẩn hóa phù hợp và bảo đảm ngữ nghĩa case-insensitive.
+**Exercise 7.** An ordinary index orders by raw `email`, whereas the query evaluates `lower(email)`. You can create an **expression index ON users(lower(email))**, or design a normalized column/type ensuring consistent case-insensitive semantics.
 
-**Bài 8.** Tiền tố cố định 'Data%' có thể dùng B-tree với collation/operator class phù hợp; '%Data%' không tạo range tiền tố B-tree thông thường. Có thể xét **pg_trgm/GIN/GiST** hoặc full-text search tùy yêu cầu matching.
+**Exercise 8.** Fixed prefix `'Data%'` can use a B-tree under matching collation/operator class; `'%Data%'` does not define a standard B-tree prefix range. Consider **pg_trgm/GIN/GiST** or full-text search depending on matching semantics.
 
-**Bài 9.** PostgreSQL cần xác minh visibility của tuple theo MVCC. Khi trang không có trạng thái all-visible thích hợp, index-only scan có thể vẫn cần heap fetch; xem EXPLAIN và visibility map.
+**Exercise 9.** PostgreSQL must verify tuple visibility under MVCC. When pages are not marked all-visible, an index-only scan may still require heap fetches; inspect `EXPLAIN` and the visibility map.
 
-**Bài 10.** EXPLAIN thường lập kế hoạch, **ANALYZE thực thi truy vấn và thu đo đạc**; BUFFERS bổ sung số liệu buffer. Không chạy DELETE với EXPLAIN ANALYZE trên dữ liệu production không được phép thay đổi; hãy dùng môi trường an toàn và hiểu side effects.
+**Exercise 10.** `EXPLAIN` generates a plan, while **ANALYZE actually executes the query and collects measurements**; `BUFFERS` adds buffer statistics. Do not run `DELETE` under `EXPLAIN ANALYZE` on production data you cannot modify; test in a safe environment and understand side effects.
 
-**Bài 11.** Có thể thống kê cũ, dữ liệu lệch mạnh, cột tương quan, tham số generic plan hoặc predicate khó ước lượng. Kiểm tra **ANALYZE/statistics**, so estimated/actual rows và xem phân phối/correlation hoặc extended stats.
+**Exercise 11.** Possible causes: stale statistics, heavily skewed data, correlated columns, generic plan parameters, or hard-to-estimate predicates. Check **`ANALYZE`/statistics**, compare estimated vs. actual rows, and inspect distributions/correlations or extended stats.
 
-**Bài 12.** Bên ngoài có 5 hàng và bên trong có index tìm nhanh → **Nested Loop** có thể tốt. Với hai tập lớn và equality join → **Hash Join** đáng cân nhắc, tùy RAM và số hàng. Nếu nguồn đã sắp phù hợp thì Merge Join cũng có thể tốt.
+**Exercise 12.** With 5 outer rows and an indexed inner lookup → **Nested Loop** can work well. For two large inputs with an equality join → **Hash Join** is worth considering depending on RAM and row counts. If inputs are already suitably sorted, Merge Join may also work well.
 
-**Bài 13.** Sort hoặc hash operation vượt ngân sách bộ nhớ có thể phải dùng temp files. Giảm số hàng/cột trước sort, hỗ trợ ORDER BY bằng index phù hợp, hoặc điều chỉnh memory có kiểm soát khi đủ RAM và đo theo concurrency.
+**Exercise 13.** A sort or hash operation exceeding its memory budget can spill to temporary disk files. Filter rows/columns earlier before sorting, support `ORDER BY` with a suitable index, or tune memory carefully where RAM allows under concurrency measurements.
 
-**Bài 14.** Engine có thể phải duyệt/bỏ qua rất nhiều hàng trước khi lấy 20 hàng. Với keyset cần lưu **created_at và id của bản ghi cuối**, cùng những filter/thứ tự nhất quán.
+**Exercise 14.** The engine may have to scan/skip huge numbers of rows before taking 20. Keyset pagination needs to store **`created_at` and `id` of the last record**, along with consistent filters and sort order.
 
-**Bài 15.** Có **201 query** (1 lấy courses + 200 COUNT). Dùng một aggregate **GROUP BY course_id WHERE course_id IN/ANY(...)** theo batch, hoặc một join thiết kế tốt và đo số rows trả.
+**Exercise 15.** That executes **201 queries** (1 for courses + 200 `COUNT`s). Use a batched **`GROUP BY course_id WHERE course_id IN/ANY(...)`** aggregate or a well-designed join, measuring returned rows.
 
-**Bài 16.** Mỗi INSERT/UPDATE có thể cần bảo trì nhiều index entries, WAL và pages. Dung lượng disk, buffer pressure, CPU, I/O, transaction latency và công việc VACUUM/maintenance đều có thể tăng.
+**Exercise 16.** Every `INSERT`/`UPDATE` may need to maintain multiple index entries, WAL, and pages. Disk footprint, buffer pressure, CPU, I/O, transaction latency, and `VACUUM`/maintenance work can all rise.
 
-**Bài 17.** **WAL** hỗ trợ durability/recovery của thay đổi; **MVCC** giữ nhiều versions để cung cấp visibility theo transaction snapshots; **VACUUM** thu hồi/duy trì những versions không còn cần và các nhiệm vụ liên quan. Chúng khác mục đích nhưng phối hợp.
+**Exercise 17.** **WAL** supports durability and recovery of changes; **MVCC** retains multiple versions to provide snapshot visibility across transactions; **VACUUM** reclaims/maintains unneeded versions and related metadata. They serve different roles that work together.
 
-**Bài 18.** Lần sau có thể hưởng database buffer hoặc OS cache; scheduler, network và dữ liệu nóng/lạnh có thể khác. Phải giữ điều kiện tương đương, lặp đo và so plan/buffer metrics trước khi quy cải thiện cho index.
+**Exercise 18.** The second run may benefit from database buffers or OS page cache; scheduling, network, and hot/cold data may also differ. Keep conditions comparable, repeat trials, and inspect plans and buffer metrics before attributing gains to an index.
 
-**Bài 19.** BRIN phù hợp khi cột thời gian tương quan tốt với vị trí vật lý trong bảng lớn và query lọc range. LSM có thể tối ưu đường ingest/ghi qua memtable/flush nhưng trả chi phí **compaction/write amplification**, đọc có thể phải xét nhiều levels/runs; B-tree có cấu trúc và đánh đổi khác.
+**Exercise 19.** BRIN suits large tables where a timestamp column correlates closely with physical row location and queries filter ranges. LSM engines can optimize write ingestion via memtables/flushes at the cost of **compaction / write amplification**, while reads may check multiple levels/runs; B-trees make different structural trade-offs.
 
-**Bài 20.** Query courses: WHERE category=$1 AND status='published' ORDER BY created_at DESC,id DESC LIMIT 20; index ứng viên **(category,created_at DESC,id DESC) WHERE status='published'**. Lấy 20 IDs rồi **một GROUP BY** trên enrollments active với index **(course_id) WHERE state='active'** hoặc join phù hợp; tránh N+1. Đo p95 API, EXPLAIN rows/BUFFERS, DB query count, INSERT/UPDATE cost và index size. Hai query có thể đọc snapshots khác nhau khi dữ liệu ghi danh đổi; nếu cần nhất quán, dùng transaction/snapshot phù hợp.
+**Exercise 20.** Courses query: `WHERE category = $1 AND status = 'published' ORDER BY created_at DESC, id DESC LIMIT 20`; candidate index **(category, created_at DESC, id DESC) WHERE status = 'published'**. Fetch 20 IDs, then run **one `GROUP BY`** on active enrollments with index **(course_id) WHERE state = 'active'** or a suitable join; avoid N+1. Measure API p95, `EXPLAIN` rows/`BUFFERS`, DB query count, `INSERT`/`UPDATE` cost, and index size. Running two queries can observe different snapshots during concurrent enrollment changes; if strict consistency is required, use an appropriate transaction/snapshot.
 
-## 57. Checklist thực hành
+## 57. Practice Checklist
 
-### Đọc và cấu trúc dữ liệu
+### Reading and Data Layout
 
-- [ ] Phân biệt data page, buffer cache và SSD I/O?
-- [ ] Hiểu B-tree khác hash/GIN/GiST/BRIN/LSM?
-- [ ] Xác định được query cần key lookup, range scan hay aggregation?
-- [ ] Có biết truy vấn nào cần ordered results và LIMIT?
-- [ ] Có hiểu cardinality, selectivity và data skew?
-- [ ] Có xem index mà primary/unique constraint đã tạo?
+- [ ] Can distinguish data pages, buffer cache, and SSD I/O?
+- [ ] Understand how B-tree differs from hash/GIN/GiST/BRIN/LSM?
+- [ ] Can tell whether a query needs key lookup, range scan, or aggregation?
+- [ ] Know which queries need ordered results and `LIMIT`?
+- [ ] Understand cardinality, selectivity, and data skew?
+- [ ] Checked existing indexes created by primary/unique constraints?
 
-### Thiết kế chỉ mục
+### Index Design
 
-- [ ] Index theo WHERE, JOIN và ORDER BY của workload thực?
-- [ ] Composite index có prefix/thứ tự phù hợp?
-- [ ] Cân nhắc partial/expression index khi có lý do?
-- [ ] Có tránh duplicate indexes và INCLUDE cột rất lớn?
-- [ ] Có xem khả năng index-only scan và MVCC visibility?
-- [ ] Biết foreign key không tự tạo index ở bảng tham chiếu trong PostgreSQL?
-- [ ] Có đo chi phí INSERT/UPDATE/DELETE và dung lượng sau khi thêm index?
+- [ ] Designed indexes around `WHERE`, `JOIN`, and `ORDER BY` of real workloads?
+- [ ] Verified composite index prefix and column ordering?
+- [ ] Considered partial/expression indexes when justified?
+- [ ] Avoided duplicate indexes and including huge columns?
+- [ ] Considered index-only scans and MVCC visibility?
+- [ ] Remembered that foreign keys do not auto-create indexes on referencing tables in PostgreSQL?
+- [ ] Measured `INSERT`/`UPDATE`/`DELETE` cost and storage footprint after adding indexes?
 
-### Kế hoạch truy vấn
+### Query Plans
 
-- [ ] Đọc được Seq Scan, Index Scan, Bitmap Heap Scan?
-- [ ] Hiểu Nested Loop, Hash Join, Merge Join?
-- [ ] Có phân biệt estimate cost với actual time?
-- [ ] Kiểm tra actual rows/loops/width và BUFFERS?
-- [ ] Biết EXPLAIN ANALYZE có thể **thực thi DELETE/UPDATE**?
-- [ ] Có xem statistics và distribution khi plan sai?
-- [ ] Có kiểm tra sort spill, temp I/O và work_mem?
+- [ ] Can read `Seq Scan`, `Index Scan`, and `Bitmap Heap Scan`?
+- [ ] Understand `Nested Loop`, `Hash Join`, and `Merge Join`?
+- [ ] Distinguished estimated cost from actual time?
+- [ ] Checked actual rows, loops, width, and `BUFFERS`?
+- [ ] Remembered that `EXPLAIN ANALYZE` can **execute `DELETE`/`UPDATE`**?
+- [ ] Checked statistics and distributions when plans go wrong?
+- [ ] Checked sort spills, temp I/O, and `work_mem`?
 
-### Tối ưu ứng dụng
+### Application Optimization
 
-- [ ] Tránh SELECT * khi không cần?
-- [ ] Tránh N+1 DB requests?
-- [ ] Có giới hạn pagination và cân nhắc keyset cho deep pages?
-- [ ] Có kiểm tra transaction/concurrency, không chỉ tốc độ?
-- [ ] Có xác định cache freshness và dữ liệu stale chấp nhận được?
-- [ ] Có dùng parameter binding để ngăn SQL injection?
-- [ ] Không nhầm index với ràng buộc bảo đảm tính đúng?
+- [ ] Avoided `SELECT *` when unnecessary?
+- [ ] Avoided N+1 DB requests?
+- [ ] Bounded pagination and considered keyset pagination for deep pages?
+- [ ] Checked transactions/concurrency rather than raw speed alone?
+- [ ] Defined cache freshness and acceptable staleness?
+- [ ] Used parameter binding to prevent SQL injection?
+- [ ] Never confused indexes with constraints enforcing correctness?
 
-### Độ bền và vận hành
+### Durability and Operations
 
-- [ ] Phân biệt WAL, MVCC và VACUUM?
-- [ ] Có hiểu index bloat và chi phí index migration?
-- [ ] Đã theo dõi long-running transactions/lock waits?
-- [ ] Không tắt autovacuum hoặc tăng work_mem vô căn cứ?
-- [ ] Có backup và thử phục hồi, không coi WAL là backup?
-- [ ] Có đo trên data size, cache và concurrency tương tự production?
-- [ ] Có kế hoạch theo dõi sau rollout và khả năng rollback an toàn?
+- [ ] Distinguished WAL, MVCC, and `VACUUM`?
+- [ ] Understood index bloat and index migration costs?
+- [ ] Monitored long-running transactions and lock waits?
+- [ ] Avoided disabling autovacuum or raising `work_mem` blindly?
+- [ ] Maintained backups and restore tests rather than treating WAL as backup?
+- [ ] Measured with production-like data sizes, cache states, and concurrency?
+- [ ] Planned post-rollout monitoring and safe rollback paths?
 
-## 58. Tổng kết
+## 58. Summary
 
-**Chỉ mục** là một cấu trúc dữ liệu phụ giúp cơ sở dữ liệu tìm và truy cập hàng cần thiết hiệu quả hơn cho những mẫu truy vấn phù hợp. **B-tree** thường hữu ích với equality, range và một số đường ORDER BY; **GIN, GiST, BRIN, expression và partial index** phục vụ những cấu trúc hoặc predicate khác nhau. Không tồn tại một index luôn tối ưu cho mọi workload.
+An **index** is an auxiliary data structure that helps a database locate and access needed rows more efficiently for suited query patterns. **B-trees** generally serve equality, range, and some `ORDER BY` paths; **GIN, GiST, BRIN, expression, and partial indexes** serve distinct structures or predicates. No single index is optimal for every workload.
 
-**Kế hoạch truy vấn** biến câu SQL mô tả kết quả thành những toán tử thực thi như Seq Scan, Index Scan, Bitmap Scan, Nested Loop, Hash Join, Sort hoặc Aggregate. Planner dựa trên **thống kê, ước lượng số hàng và mô hình chi phí** để lựa chọn; EXPLAIN giúp hiểu dự định, còn **EXPLAIN ANALYZE và BUFFERS** cung cấp quan sát thực tế khi được sử dụng an toàn. Cost là đơn vị tương đối, không phải đồng hồ đo milliseconds.
+A **query plan** turns declarative SQL describing results into execution operators such as Seq Scan, Index Scan, Bitmap Scan, Nested Loop, Hash Join, Sort, or Aggregate. The planner relies on **statistics, row estimates, and a cost model**; `EXPLAIN` reveals intent, while **`EXPLAIN ANALYZE` and `BUFFERS`** provide real execution observations when used safely. Cost is a relative unit, not a millisecond clock.
 
-**Chi phí đọc** không chỉ là số hàng trả về: nó bao gồm trang dữ liệu, cache miss, heap fetch, sort, join, network và những lượt truy cập không cần thiết. **Chi phí ghi** không chỉ là thay một ô trong bảng: còn có index maintenance, MVCC row versions, WAL, flush, lock contention và vacuum hoặc compaction tùy engine. Vì vậy một chỉ mục giúp GET nhanh hơn có thể khiến INSERT/UPDATE tốn hơn.
+**Read cost** is more than returned row count: it encompasses data pages, cache misses, heap fetches, sorts, joins, network transfer, and wasted work. **Write cost** is more than modifying one cell in a table: it involves index maintenance, MVCC row versions, WAL, flushes, lock contention, and vacuum or compaction depending on the engine. Therefore, an index that speeds up `GET` can make `INSERT`/`UPDATE` more expensive.
 
-Khi tối ưu hệ thống thực tế, hãy bắt đầu bằng truy vấn có ảnh hưởng lớn, đo baseline, phân tích WHERE/JOIN/ORDER BY, chọn index hoặc chỉnh SQL đúng mục tiêu, rồi đo lại **cả read latency lẫn write throughput** dưới tải tương tự thực. Hãy nhớ rằng **index không thay unique constraint, transaction hay chính sách bảo vệ dữ liệu**.
+When optimizing real systems, start with high-impact queries, measure a baseline, analyze `WHERE`/`JOIN`/`ORDER BY`, choose targeted indexes or SQL fixes, and re-measure **both read latency and write throughput** under realistic load. Remember that **an index does not replace unique constraints, transactions, or data-protection policies**.
 
-Câu hỏi cốt lõi là: **“Cơ sở dữ liệu phải đọc những trang nào, vì sao planner chọn đường đi đó, có cách giảm lượng công việc không, và index mới sẽ làm mỗi lần ghi tốn thêm những tài nguyên gì?”** Trả lời bằng kế hoạch và số đo là cách kết nối thuật toán, cấu trúc dữ liệu và độ phức tạp với một hệ thống dữ liệu bền vững hoạt động đáng tin cậy.
-
+The core question is: **"Which pages must the database read, why did the planner choose that path, can we reduce total work, and what extra resources will a new index cost on every write?"** Answering with plans and measurements connects algorithms, data structures, and complexity directly to a reliable persistent data system.

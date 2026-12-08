@@ -1,60 +1,60 @@
-# Biến hoặc trường tạm làm kéo dài trạng thái không cần thiết
+# Temporary Variables or Fields Extending State Unnecessarily
 
-Một phương thức cần tính tổng đơn hàng và phí vận chuyển. Thay vì giữ các kết quả trung gian trong biến cục bộ, lập trình viên đặt chúng vào những **trường của đối tượng** để các phương thức nhỏ khác cùng đọc và sửa. Mã có thể chạy đúng ở lần gọi đầu, nhưng từ thời điểm ấy, đối tượng luôn phải mang theo những giá trị chỉ có ý nghĩa **trong lúc tính**. Khi một yêu cầu khác chạy xen vào hoặc một ngoại lệ xảy ra giữa chừng, các trường có thể phản ánh dữ liệu của yêu cầu trước, trạng thái chưa hoàn tất hoặc nhiều yêu cầu bị trộn với nhau.
+A method needs to calculate an order subtotal and shipping fee. Instead of keeping intermediate results in local variables, a developer places them into **object fields** so other small methods can read and modify them together. The code may run properly on the first call, yet from that moment on, the object always carries values that only have meaning **during calculation**. When another request interleaves or an exception occurs midway, the fields can reflect data from the previous request, an incomplete state, or mixed requests.
 
-Trong chương **Mùi mã** của module **CODE_QUALITY_FUNDAMENTALS**, chủ đề này giúp nhận diện những biểu hiện khiến mã nguồn khó tin cậy, khó hiểu và khó thay đổi. **Mùi mã** (*code smell*) không phải một lỗi được chứng minh chỉ bằng cách nhìn tên trường. Nó là tín hiệu cho thấy thiết kế có thể đang đặt dữ liệu ở **phạm vi sống dài hơn mức cần thiết**, làm tăng số trạng thái mà người đọc và chương trình phải quản lý.
+In the **Code Smells** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, this topic helps recognize symptoms that make source code unreliable, hard to understand, and hard to change. A **code smell** is not a bug proven merely by looking at a field name. It is a signal that the design may be placing data in a **longer lifetime than necessary**, increasing the number of states readers and the program must manage.
 
-Nguyên tắc cốt lõi:
+Core principle:
 
-> Dữ liệu chỉ cần trong một phép tính nên tồn tại trong phạm vi của phép tính đó. Chỉ lưu trong trường đối tượng khi giá trị thực sự là một phần trạng thái có ý nghĩa qua các lần gọi.
+> Data needed only for a single computation should live within the scope of that computation. Store a value in an object field only when it is genuinely part of meaningful state across calls.
 
-## 1. Phân biệt biến cục bộ, trường tạm và trạng thái thực sự
+## 1. Distinguishing Local Variables, Temporary Fields, and Real State
 
-Trong Java, **biến cục bộ** (*local variable*) được khai báo bên trong phương thức hoặc khối lệnh. **Trường** (*field*) là thành viên của lớp và tồn tại theo vòng đời của đối tượng hoặc, với **static field**, theo thời gian tồn tại của lớp trong class loader liên quan.
+In Java, a **local variable** is declared inside a method or block. A **field** is a class member and lives for the object's lifecycle or, for a **static field**, for the lifetime of the class in the relevant class loader.
 
-| Dạng dữ liệu | Ví dụ | Phạm vi sống điển hình | Thường hợp lý khi |
+| Data Form | Example | Typical Lifetime | Usually Reasonable When |
 | --- | --- | --- | --- |
-| Biến cục bộ | **long subtotalVnd** trong **calculate()** | Trong một lượt thực thi phương thức | Giá trị trung gian chỉ phục vụ lượt tính đó |
-| Tham số | **boolean vip** | Trong lời gọi, theo hợp đồng tham số | Đầu vào được cung cấp từ bên gọi |
-| Trường tạm đáng nghi | **this.currentSubtotal** chỉ được gán khi **quote()** chạy | Lâu bằng đối tượng, dù ý nghĩa chỉ tồn tại trong **quote()** | Thường nên chuyển về local hoặc đối tượng tính toán ngắn hạn |
-| Trường trạng thái hợp lệ | **accountBalanceVnd** của một thực thể số dư | Qua nhiều thao tác có kiểm soát | Giá trị biểu diễn trạng thái nghiệp vụ lâu dài |
-| Trường cấu hình | **final PricingPolicy policy** | Qua nhiều lời gọi | Phụ thuộc/cấu hình dùng chung được cấp vào khi tạo đối tượng |
-| Cache được quản lý | Bảng tra cứu kết quả đã tính | Qua nhiều lời gọi | Có lý do đo được, khóa cache và quy tắc vô hiệu hóa rõ |
+| Local variable | **long subtotalVnd** in **calculate()** | Within a single method execution | Intermediate value serving only that calculation pass |
+| Parameter | **boolean vip** | During the call, per parameter contract | Input supplied by the caller |
+| Suspicious temporary field | **this.currentSubtotal** assigned only when **quote()** runs | As long as the object, even though meaning exists only inside **quote()** | Usually should become a local or short-lived calculation object |
+| Valid state field | **accountBalanceVnd** of a balance entity | Across multiple controlled operations | Value represents long-lived business state |
+| Configuration field | **final PricingPolicy policy** | Across many calls | Shared dependency/configuration supplied at object creation |
+| Managed cache | Lookup table of computed results | Across many calls | Backed by measurable reason, cache key, and clear invalidation rules |
 
-**Không phải cứ có biến “tạm” là xấu.** Biến cục bộ có tên rõ như **subtotalVnd**, **discountVnd** hay **isEligible** thường giúp mã dễ đọc. Mùi mã xuất hiện khi **dữ liệu ngắn hạn bị đẩy lên vùng lưu trữ dài hạn**, tạo ra mối quan hệ về thời gian mà người đọc không nhận thấy từ chữ ký phương thức.
+**Not every "temporary" variable is bad.** Clearly named local variables like **subtotalVnd**, **discountVnd**, or **isEligible** usually make code easier to read. The smell appears when **short-lived data is promoted to long-lived storage**, creating temporal relationships readers cannot see from the method signature.
 
-### 1.1. Cách nhận diện trường tạm
+### 1.1. How to Spot Temporary Fields
 
-Một trường đáng xem xét khi có một hoặc nhiều dấu hiệu:
+A field warrants inspection when it exhibits one or more signs:
 
-- Chỉ được gán và đọc trong một **lượt tính toán** hoặc một nhóm phương thức luôn được gọi theo trình tự.
-- Không đại diện cho trạng thái mà nghiệp vụ cần lưu **giữa hai lần gọi**.
-- Phải đặt lại về **null**, **0**, **false** hoặc xóa thủ công trước hoặc sau mỗi lượt.
-- Chỉ hợp lệ trong một giai đoạn của xử lý; phần còn lại của vòng đời đối tượng trường đó vô nghĩa.
-- Một phương thức phụ chỉ hoạt động đúng sau khi phương thức khác đã gán trường.
-- Kết quả của lượt gọi hiện tại có thể phụ thuộc phần dữ liệu còn sót từ lần gọi trước.
-- Các lời gọi trên cùng đối tượng không an toàn nếu diễn ra đồng thời.
+- Assigned and read only within a single **computation pass** or a group of methods always called in sequence.
+- Does not represent state the business needs to preserve **between two calls**.
+- Must be reset to **null**, **0**, **false**, or manually cleared before or after each pass.
+- Valid only during one processing phase; during the rest of the object's lifecycle that field is meaningless.
+- A helper method works properly only after another method has assigned the field.
+- The current call's result can depend on leftover data from a previous call.
+- Calls on the same object are unsafe if executed concurrently.
 
-Những dấu hiệu trên là **gợi ý để điều tra**, không phải quy tắc tự động yêu cầu xóa mọi trường. Một cache, một state machine có vòng đời rõ hoặc một object builder đang được xây dựng từng bước có thể cần trường thay đổi.
+These signs are **prompts for investigation**, not automatic rules demanding deletion of every field. A cache, a state machine with a clear lifecycle, or an object builder assembled step by step may legitimately need mutable fields.
 
-## 2. Vì sao kéo dài trạng thái làm mã phức tạp hơn?
+## 2. Why Extending State Lifetime Complicates Code
 
-### 2.1. Tăng số điều kiện phải ghi nhớ
+### 2.1. Increasing Conditions to Keep in Mind
 
-Nếu một phương thức chỉ dùng ba biến cục bộ, người đọc có thể theo dõi chúng trong phạm vi phương thức ấy. Khi chúng thành ba trường, người đọc phải tự hỏi:
+If a method uses only three local variables, readers can track them within that method's scope. Once they become three fields, readers must ask:
 
-1. Phương thức nào có thể sửa từng trường?
-2. Giá trị hiện tại là của lần gọi nào?
-3. Trường nào đã được gán, trường nào vẫn mang giá trị cũ?
-4. Có phương thức nào đọc chúng trước khi khởi tạo không?
-5. Đối tượng này có được dùng chung giữa các thread không?
-6. Sau khi có ngoại lệ, trạng thái còn hợp lệ không?
+1. Which methods can modify each field?
+2. Which call does the current value belong to?
+3. Which fields have been assigned, and which still hold stale values?
+4. Does any method read them before initialization?
+5. Is this object shared across threads?
+6. After an exception, is the state still valid?
 
-Mỗi câu hỏi là một phần **gánh nặng nhận thức**. Phạm vi sống dài hơn cũng tạo thêm nhiều **đường chuyển trạng thái** cần kiểm tra.
+Every question adds **cognitive load**. A longer lifetime also creates more **state transition paths** to verify.
 
-### 2.2. Phụ thuộc vào thứ tự gọi (*temporal coupling*)
+### 2.2. Dependency on Call Order (*Temporal Coupling*)
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class ReportDraft {
@@ -75,47 +75,47 @@ public final class ReportDraft {
 }
 ~~~
 
-Nếu **render()** được gọi trước hai bước chuẩn bị, kết quả có thể chứa chữ **null**. Nếu đối tượng được dùng lại cho báo cáo tiếp theo nhưng chỉ cập nhật một trường, báo cáo mới có thể chứa nội dung từ báo cáo trước.
+If **render()** is called before both preparation steps, the output can contain literal **null**. If the object is reused for the next report while updating only one field, the new report can contain content from the previous report.
 
-API yêu cầu một **trình tự ngầm** mà kiểu dữ liệu và chữ ký không thể hiện đầy đủ. Nếu bản thảo thật sự là một đối tượng có vòng đời nhiều bước, cần mô hình trạng thái, validation và hợp đồng rõ. Nếu mục tiêu chỉ là định dạng một lần, việc giữ **title** và **content** trong trường có thể không cần thiết.
+The API requires an **implicit sequence** that types and signatures do not fully express. If a draft genuinely has a multi-step lifecycle, it needs explicit state modeling, validation, and clear contracts. If the goal is merely one-shot formatting, keeping **title** and **content** in fields may be unnecessary.
 
-### 2.3. Trạng thái cũ và cập nhật một phần
+### 2.3. Stale State and Partial Updates
 
-Giả sử một lượt xử lý đi qua các bước:
+Suppose a processing pass goes through these steps:
 
 ~~~text
-Gán subtotal của yêu cầu A
+Set subtotal for request A
        |
        v
-Tính shippingFee của A
+Calculate shippingFee for A
        |
        v
-Tạo kết quả A
+Build result A
 ~~~
 
-Nếu bước hai ném ngoại lệ, trường **subtotal** có thể đã đổi trong khi **shippingFee** còn từ lần trước. Đối tượng lúc ấy chứa một tổ hợp không còn đại diện cho bất kỳ báo giá hoàn chỉnh nào.
+If step two throws an exception, **subtotal** may already have changed while **shippingFee** remains from the previous call. The object then holds a combination representing no complete quote at all.
 
-Ngay cả khi tầng gọi không truy cập các trường này trực tiếp, một phương thức mới được thêm trong tương lai có thể vô tình dựa vào trạng thái dang dở. Việc sửa lỗi sẽ trở nên khó vì **đường lỗi và trạng thái còn sót** không được thể hiện ở kết quả trả về.
+Even if callers do not access these fields directly, a new method added in the future may accidentally rely on the half-updated state. Debugging becomes difficult because **error paths and leftover state** do not appear in return values.
 
-### 2.4. Nguy cơ với lời gọi đồng thời và tái nhập (*reentrancy*)
+### 2.4. Risks with Concurrent Calls and Reentrancy
 
-Một service được dùng lại cho nhiều yêu cầu có thể chạy nhiều phương thức trên **cùng một instance**. Nếu kết quả trung gian nằm trong trường, các lời gọi có thể ghi đè lẫn nhau.
+A service reused across multiple requests may execute multiple methods on **the same instance**. If intermediate results live in fields, calls can overwrite each other.
 
-Không chỉ đa luồng mới gây vấn đề. Một phương thức có thể gọi callback; callback lại gọi chính đối tượng khi lượt xử lý trước chưa xong. Đó là **tái nhập** và có thể gây lỗi tương tự khi trường đang chứa giá trị tạm.
+Multithreading is not the only hazard. A method may invoke a callback; that callback calls back into the same object before the earlier pass completes. That is **reentrancy** and can trigger similar bugs when fields hold temporary values.
 
-Việc dùng **volatile**, **synchronized** hoặc **ThreadLocal** đôi khi thay đổi đặc tính truy cập, nhưng không tự trả lời câu hỏi cơ bản: **giá trị ấy có thực sự cần được lưu trong đối tượng không?**
+Using **volatile**, **synchronized**, or **ThreadLocal** alters access properties, yet does not answer the fundamental question: **does that value truly need to be stored in the object?**
 
-## 3. Ví dụ Java: báo giá dùng trường trung gian
+## 3. Java Example: Quoting with Intermediate Fields
 
-Giả sử cửa hàng có chính sách minh họa:
+Suppose a store has an illustrative policy:
 
-- Đơn giá và số lượng dòng hàng phải hợp lệ; tổng được tính bằng số nguyên VND.
-- Khách VIP miễn phí vận chuyển nếu tổng tiền hàng từ **300.000 VND** trở lên.
-- Mọi khách miễn phí nếu tổng từ **500.000 VND** trở lên.
-- Các đơn còn lại trả **30.000 VND** phí vận chuyển.
-- Ví dụ chỉ tính báo giá; không truy vấn DB, không thực hiện thanh toán hoặc áp dụng giảm giá.
+- Line item unit prices and quantities must be valid; totals are integer VND.
+- VIP customers get free shipping when subtotal is **300,000 VND** or more.
+- All customers get free shipping when subtotal is **500,000 VND** or more.
+- Remaining orders pay a **30,000 VND** shipping fee.
+- The example only computes a quote; it performs no DB queries, payments, or discounts.
 
-### 3.1. Phiên bản có mùi mã
+### 3.1. Version with the Code Smell
 
 ~~~java
 import java.util.List;
@@ -163,41 +163,41 @@ public final class StatefulShippingCalculator {
 }
 ~~~
 
-Ở mức tuần tự, khi một lượt tính hoàn thành bình thường và không có ai sửa dữ liệu đầu vào, kết quả có thể đúng. Nhưng ba trường **subtotalVnd**, **shippingFeeVnd** và **vip** chỉ là dữ liệu của **một lần quote**. Chúng vẫn tồn tại sau khi phương thức kết thúc, mặc dù không có khái niệm “báo giá đang được lưu trong calculator” trong hợp đồng.
+Sequentially, when one pass completes normally and nobody mutates input data, the result may be right. Yet the three fields **subtotalVnd**, **shippingFeeVnd**, and **vip** belong only to **a single quote call**. They persist after the method finishes, even though "a quote currently stored inside the calculator" is not part of the contract.
 
-### 3.2. Một lịch chạy có thể tạo kết quả sai
+### 3.2. An Execution Schedule That Can Produce Wrong Results
 
-Giả sử cùng một **StatefulShippingCalculator** được hai request sử dụng:
+Suppose the same **StatefulShippingCalculator** is used by two requests:
 
-| Thời điểm | Request A: VIP, tổng 400.000 VND | Request B: khách thường, tổng 200.000 VND |
+| Time | Request A: VIP, subtotal 400,000 VND | Request B: Regular, subtotal 200,000 VND |
 | --- | --- | --- |
-| T1 | Đặt **vip = true** và **subtotalVnd = 400.000** | Chưa chạy |
-| T2 | Tạm dừng trước khi tính phí | Đặt **vip = false**, đặt lại subtotal và tính thành **200.000** |
-| T3 | Tiếp tục, đọc **vip = false** và **subtotalVnd = 200.000**, tính phí **30.000** | Có thể tiếp tục tính |
-| T4 | Trả tổng dựa trên trường bị ghi đè, có thể **230.000** | Kết quả B tùy lịch chạy |
+| T1 | Sets **vip = true** and **subtotalVnd = 400,000** | Not started |
+| T2 | Pauses before computing fee | Sets **vip = false**, resets subtotal and computes **200,000** |
+| T3 | Resumes, reads **vip = false** and **subtotalVnd = 200,000**, computes fee **30,000** | May continue computing |
+| T4 | Returns total from overwritten fields, possibly **230,000** | B's result depends on scheduling |
 
-Theo hợp đồng, kết quả đúng của A phải là **400.000 VND**, vì khách VIP được miễn phí từ 300.000 VND. Lịch chạy minh họa cho thấy một kết quả có thể sai **không phải vì công thức nghiệp vụ**, mà vì dữ liệu trung gian bị chia sẻ giữa các lượt gọi.
+Per contract, A's right answer must be **400,000 VND**, because VIP gets free shipping from 300,000 VND. The schedule illustrates how an error can arise **not from the business formula**, but from intermediate data shared across calls.
 
-Đây là **một lịch chạy có thể xảy ra**, không phải khẳng định mỗi lần chạy đa luồng đều tạo đúng kết quả 230.000. Trong Java, truy cập đồng thời không được đồng bộ vào các trường mutable còn tạo **data race**; vấn đề tính hiển thị bộ nhớ và interleaving khiến việc suy luận càng khó.
+This is **one possible execution schedule**, not a claim that every multithreaded run produces 230,000. In Java, unsynchronized concurrent access to mutable fields also creates a **data race**; memory visibility and interleaving issues make reasoning even harder.
 
-### 3.3. Vì sao đặt lại trường đầu phương thức chưa đủ?
+### 3.3. Why Resetting Fields at Method Start Is Not Enough
 
-Phiên bản trên đã đặt **subtotalVnd = 0** mỗi lần và cập nhật **vip** từ đầu vào. Nhưng:
+The version above already resets **subtotalVnd = 0** each time and updates **vip** from input. Yet:
 
-- Hai lượt gọi vẫn có thể xen nhau và ghi đè.
-- **shippingFeeVnd** có thể còn từ lần trước khi một lượt mới thất bại giữa chừng.
-- Việc bổ sung phương thức phụ đọc trường sau này có thể lộ trạng thái dang dở.
-- Người review phải bảo đảm tất cả đường đi đều đặt lại mọi trường, kể cả khi quy tắc được mở rộng.
+- Two calls can still interleave and overwrite each other.
+- **shippingFeeVnd** can remain from a previous call if a new pass fails midway.
+- Adding a helper method later that reads fields can expose half-finished state.
+- Reviewers must verify all paths reset all fields, even as rules expand.
 
-**Đặt lại trạng thái tạm** chỉ giảm một số lỗi tuần tự, không loại bỏ nguyên nhân là **phạm vi sống và chia sẻ sai**.
+**Resetting temporary state** only reduces some sequential bugs; it does not eliminate the root cause of **wrong lifetime and wrong sharing**.
 
-## 4. Refactor: chuyển dữ liệu về phạm vi một phép tính
+## 4. Refactor: Move Data Into the Scope of One Computation
 
-Cách đơn giản nhất thường là **Replace Temporary Field with Local Variable**: thay các trường không có vai trò dài hạn bằng biến cục bộ hoặc các giá trị được truyền giữa phương thức.
+The simplest approach is usually **Replace Temporary Field with Local Variable**: replace fields lacking a long-term role with local variables or values passed between methods.
 
-### 4.1. Phiên bản không lưu trạng thái tạm trong đối tượng
+### 4.1. Version Without Storing Temporary State in the Object
 
-Tệp **ShippingQuoteCalculator.java**, dùng JDK 17 trở lên:
+File **ShippingQuoteCalculator.java**, using JDK 17 or newer:
 
 ~~~java
 import java.util.List;
@@ -254,18 +254,18 @@ public final class ShippingQuoteCalculator {
 }
 ~~~
 
-Điểm thay đổi chính:
+Key changes:
 
-1. **subtotalVnd**, **getsFreeShipping**, **shippingFeeVnd** và **totalVnd** chỉ tồn tại trong một lượt thực thi.
-2. **vip** là tham số và không cần lưu thành trường.
-3. Hàm trả một **Quote** có tên trường thể hiện rõ kết quả. Bên gọi không cần truy cập trạng thái bên trong calculator.
-4. Các ngưỡng và mức phí là **static final** không thay đổi, không phải dữ liệu của một request.
-5. **List.copyOf** tạo một snapshot danh sách phần tử theo cấu trúc; các phần tử **Line** là record chỉ chứa kiểu nguyên thủy, nên không bị sửa trong khi tính. Giả định dữ liệu đầu vào không bị sửa đồng thời trong lúc tạo bản sao.
-6. **Math.addExact** và **Math.multiplyExact** báo lỗi tràn số thay vì lặng lẽ làm sai kết quả.
+1. **subtotalVnd**, **getsFreeShipping**, **shippingFeeVnd**, and **totalVnd** exist only within one execution pass.
+2. **vip** is a parameter and needs no field storage.
+3. The function returns a **Quote** whose field names clearly express the result. Callers do not inspect internal calculator state.
+4. Thresholds and fee constants are immutable **static final**, not per-request data.
+5. **List.copyOf** creates a structural snapshot of the element list; **Line** elements are records holding only primitives, so they cannot mutate during calculation. This assumes input is not mutated concurrently while copying.
+6. **Math.addExact** and **Math.multiplyExact** report overflow instead of silently producing wrong numbers.
 
-**Giới hạn của ví dụ:** chính sách chỉ dựa trên tổng tiền hàng và cờ VIP. Không có thuế, ưu đãi, trọng lượng, giao dịch hoặc dữ liệu thay đổi từ hệ thống khác. Việc trả về một record mới **không tự bảo vệ** khỏi race condition ở DB hoặc tác dụng phụ của quy trình thanh toán.
+**Example limitations:** the policy relies solely on item subtotal and VIP flag. There are no taxes, discounts, weight, transactions, or changing data from external systems. Returning a new record **does not automatically guard** against DB race conditions or payment workflow side effects.
 
-### 4.2. Ví dụ sử dụng và kết quả
+### 4.2. Usage Example and Output
 
 ~~~java
 import java.util.List;
@@ -285,24 +285,24 @@ public final class ShippingExample {
 }
 ~~~
 
-Đầu ra mong đợi:
+Expected output:
 
 ~~~text
 400000
 430000
 ~~~
 
-Hai lần gọi dùng cùng một danh sách đầu vào **bất biến theo hợp đồng** nhưng không chia sẻ biến trung gian. Việc gọi lần VIP không để lại trạng thái khiến lần thường bị ảnh hưởng.
+Both calls use the same **contractually immutable** input list yet share no intermediate variables. The VIP call leaves no state behind to affect the regular call.
 
-### 4.3. Độ ngắn không phải mục đích
+### 4.3. Brevity Is Not the Goal
 
-Phiên bản mới có thể dài hơn vì thêm **Quote**, tên biến và validation. Lợi ích không phải giảm số dòng mà là **giảm số trạng thái toàn cục theo vòng đời đối tượng**, giảm phụ thuộc vào thứ tự lời gọi và giúp kiểm thử quy tắc độc lập.
+The new version may be longer due to adding **Quote**, variable names, and validation. The benefit is not fewer lines, but **fewer object-lifetime global states**, less dependency on call order, and independent testability of rules.
 
-Không cần tạo một lớp mới cho mỗi biến trung gian. Các biến cục bộ có tên rõ ràng là lựa chọn tốt khi chúng phản ánh những bước của cùng một phép tính.
+There is no need to create a new class for every intermediate variable. Clearly named local variables are a good choice when they reflect steps of one computation.
 
-## 5. Khi tách phương thức, đừng vô tình chuyển local thành field
+## 5. When Splitting Methods, Do Not Accidentally Turn Locals Into Fields
 
-Một lý do thường gặp khiến dữ liệu tạm bị đưa thành trường là muốn tách phương thức dài:
+A common reason temporary data gets promoted to fields is wanting to split a long method:
 
 ~~~java
 public final class InvoiceRenderer {
@@ -327,9 +327,9 @@ public final class InvoiceRenderer {
 }
 ~~~
 
-Hai helper **appendHeader()** và **appendBody()** ngắn, nhưng đọc/ghi **buffer** và **title** mà chữ ký không thể hiện. Một người chỉ nhìn helper không biết nó phải được gọi sau bước nào. Nếu renderer được dùng chung cho các yêu cầu, hai lượt render có thể trộn nội dung.
+Both helpers **appendHeader()** and **appendBody()** are short, yet read/write **buffer** and **title** without showing that in their signatures. Someone reading only a helper cannot tell which step must precede it. If the renderer is shared across requests, two render passes can mix contents.
 
-### 5.1. Giữ quan hệ dữ liệu hiển thị qua tham số
+### 5.1. Keep Data Relationships Explicit Through Parameters
 
 ~~~java
 public final class InvoiceRenderer {
@@ -354,15 +354,15 @@ public final class InvoiceRenderer {
 }
 ~~~
 
-Phiên bản mới **vẫn dùng một đối tượng mutable StringBuilder**, nhưng quyền sở hữu của nó chỉ nằm trong **một lần render**. Các helper nhận rõ đối tượng đang sửa thay vì bí mật phụ thuộc trường của renderer.
+The new version **still uses a mutable StringBuilder**, yet its ownership stays inside **one render pass**. Helpers explicitly receive the object they modify instead of secretly relying on renderer fields.
 
-Điều quan trọng không phải loại bỏ mọi giá trị mutable. Trong trường hợp này, **StringBuilder là dữ liệu cục bộ** hữu ích cho việc xây chuỗi. Nó không bị lưu làm trường và không được công bố cho bên ngoài trước khi hoàn thành.
+What matters is not eliminating every mutable value. Here, **StringBuilder is local data** useful for building strings. It is neither stored in a field nor published externally before completion.
 
-**Giả định ví dụ:** rawTitle và body không null, dữ liệu là văn bản trong một định dạng minh họa, chưa có chính sách escape đầu ra hoặc giới hạn kích thước. Nếu kết quả được xuất ra HTML hay Markdown cho người dùng cuối, cần xem xét ngữ cảnh hiển thị và dữ liệu không đáng tin.
+**Example assumptions:** rawTitle and body are non-null, data is text in an illustrative format, with no output-escaping policy or size limits yet. If output renders as HTML or Markdown for end users, consider display context and untrusted input.
 
-### 5.2. Khi nào helper cần nhận tham số và trả kết quả?
+### 5.2. When Should a Helper Take Parameters and Return a Value?
 
-Một helper **thuần** có thể chỉ nhận dữ liệu cần thiết và trả một giá trị:
+A **pure** helper can simply accept needed inputs and return a value:
 
 ~~~java
 private static long shippingFeeVnd(
@@ -374,13 +374,13 @@ private static long shippingFeeVnd(
 }
 ~~~
 
-Phương thức này thể hiện đầy đủ phụ thuộc trong hai tham số. Nó có thể được kiểm thử độc lập nếu thực sự là một quy tắc nghiệp vụ đáng tách.
+This method states all dependencies in two parameters. It can be tested independently if it is genuinely a business rule worth separating.
 
-Nếu helper cần quá nhiều tham số vì một phép tính thực sự có nhiều đầu vào gắn bó, có thể cân nhắc **một đối tượng dữ liệu có tên rõ nghĩa** thay vì đẩy tham số thành trường của service. Tuy nhiên, tránh tạo “context object” khổng lồ chứa dữ liệu không liên quan chỉ để giảm số tham số.
+If a helper needs too many parameters because a calculation genuinely has many cohesive inputs, consider **a clearly named data object** rather than turning parameters into service fields. However, avoid creating a giant "context object" holding unrelated data just to lower parameter counts.
 
-## 6. Cả biến cục bộ cũng nên có phạm vi vừa đủ
+## 6. Local Variables Should Also Have Tight-Enough Scope
 
-Không chỉ trường đối tượng, **biến cục bộ được khai báo quá sớm** cũng có thể khiến người đọc phải theo dõi một giá trị lâu hơn cần thiết:
+Not only object fields — **local variables declared too early** can also force readers to track a value longer than necessary:
 
 ~~~java
 public void sendSummary(Order order) {
@@ -394,7 +394,7 @@ public void sendSummary(Order order) {
 }
 ~~~
 
-Nếu **customerLabel** chỉ cần ở bước cuối, khai báo nó gần nơi dùng hơn có thể làm mục đích rõ ràng:
+If **customerLabel** is only needed at the final step, declaring it closer to its use can clarify purpose:
 
 ~~~java
 public void sendSummary(Order order) {
@@ -407,18 +407,18 @@ public void sendSummary(Order order) {
 }
 ~~~
 
-Tuy nhiên, hai đoạn **không đương nhiên tương đương về hành vi**. Nếu **validateOrder**, **reserveInventory** hoặc **recordOrder** có thể sửa tên khách hàng, hoặc nếu **customerName()** có tác dụng phụ, việc chuyển dòng khai báo sẽ đổi giá trị hoặc thời điểm lỗi.
+However, the two snippets are **not automatically behaviorally equivalent**. If **validateOrder**, **reserveInventory**, or **recordOrder** can modify customer name, or if **customerName()** has side effects, moving the declaration changes the value or error timing.
 
-Vì vậy, khi thu hẹp phạm vi biến:
+Therefore, when narrowing variable scope:
 
-- Xác định giá trị có cần được chụp lại **trước** một thao tác thay đổi trạng thái hay không.
-- Kiểm tra thứ tự ném ngoại lệ và các tác dụng phụ quan trọng.
-- Đặt biến ở vị trí **gần nơi dùng nhưng đúng thời điểm nghiệp vụ**.
-- Không đổi thứ tự thực thi chỉ để đạt một quy tắc trình bày.
+- Check whether the value must be captured **before** a state-mutating operation.
+- Check exception-throwing order and important side effects.
+- Place the variable **near its use yet at the right business moment**.
+- Do not alter execution order solely to satisfy a formatting rule.
 
-Một khối **if**, **for** hoặc **try** có phạm vi nhỏ thường là nơi tốt để khai báo giá trị tạm. Dù vậy, phạm vi lexical ngắn hơn **không bảo đảm** máy ảo Java sẽ thu gom đối tượng ngay khi ra khỏi khối; thời điểm thu gom còn phụ thuộc khả năng truy cập đối tượng và cơ chế JVM. Lợi ích chắc chắn hơn là **giảm phạm vi suy luận của lập trình viên**.
+A narrow **if**, **for**, or **try** block is often a good place to declare temporary values. Still, a shorter lexical scope **does not guarantee** the JVM collects the object right upon exiting the block; collection timing depends on reachability and JVM mechanics. The surer benefit is **reducing the developer's reasoning scope**.
 
-### 6.1. Đừng nhầm “biến trung gian” với “trạng thái thừa”
+### 6.1. Do Not Confuse "Intermediate Variables" with "Excess State"
 
 ~~~java
 long subtotalVnd = calculateSubtotal(lines);
@@ -426,15 +426,15 @@ long discountVnd = calculateDiscount(subtotalVnd, member);
 long payableVnd = Math.subtractExact(subtotalVnd, discountVnd);
 ~~~
 
-Ba biến cục bộ làm rõ **các bước nghiệp vụ** và có thể dễ đọc hơn một biểu thức lồng nhiều lời gọi. Không có lý do để xóa hết chúng chỉ vì tên “biến tạm”.
+Three local variables clarify **business steps** and can be easier to read than a deeply nested call expression. There is no reason to eliminate them just because they are "temporary variables".
 
-Mùi mã cần giải quyết là **dữ liệu sống quá lâu, khó biết ai sở hữu hoặc tạo phụ thuộc thời gian**, không phải mọi phép tính có bước trung gian.
+The smell to fix is **data living too long, unclear ownership, or temporal coupling**, not every calculation with intermediate steps.
 
-## 7. Field thực sự có ý nghĩa khi nào?
+## 7. When Are Fields Genuinely Meaningful?
 
-Không nên hiểu bài học thành “Java class càng ít field càng tốt”. Object-oriented design cần trường để lưu **danh tính, cấu hình, mối quan hệ và trạng thái nghiệp vụ có vòng đời**.
+Do not read this lesson as "the fewer fields a Java class has, the better." Object-oriented design needs fields to store **identity, configuration, relationships, and business state with a lifecycle**.
 
-### 7.1. Trạng thái nghiệp vụ kéo dài giữa các lời gọi
+### 7.1. Business State Persisting Across Calls
 
 ~~~java
 public final class Reservation {
@@ -466,11 +466,11 @@ public final class Reservation {
 }
 ~~~
 
-Trong ví dụ, **status** là một phần trạng thái có ý nghĩa của đặt chỗ qua các bước nghiệp vụ. Nó không phải dữ liệu trung gian chỉ có ích trong lúc một phương thức tính toán chạy. **reservationId** cũng là thuộc tính lâu dài của đối tượng.
+In this example, **status** is a meaningful part of reservation state across business steps. It is not intermediate scratch data useful only while one calculation method runs. **reservationId** is likewise a long-lived attribute of the object.
 
-Ví dụ này chỉ minh họa mô hình trong bộ nhớ, không tự bảo đảm an toàn khi nhiều thread cùng thao tác hoặc khi lưu vào DB. Hệ thống thực cần kiểm soát chuyển trạng thái cạnh tranh và đồng bộ với nơi lưu trữ phù hợp.
+This example illustrates an in-memory model only and does not automatically ensure safety across concurrent threads or database persistence. Real systems must guard concurrent state transitions and synchronize with the persistence store appropriately.
 
-### 7.2. Cấu hình và phụ thuộc được chia sẻ
+### 7.2. Shared Configuration and Dependencies
 
 ~~~java
 public final class PricingService {
@@ -485,32 +485,32 @@ public final class PricingService {
 }
 ~~~
 
-**PricingPolicy** và **PriceRepository** là các kiểu phụ thuộc minh họa. Trường **final** chứa phụ thuộc được sử dụng qua nhiều lượt gọi không phải “temporary field”. Dù vậy, phải xem chính đối tượng phụ thuộc có an toàn để dùng chung hay không; **final** cố định tham chiếu, **không** làm đối tượng được tham chiếu tự động bất biến hoặc thread-safe.
+**PricingPolicy** and **PriceRepository** are illustrative dependency types. **final** fields holding dependencies used across many calls are not "temporary fields". Even so, verify whether the referenced dependencies themselves are safe to share; **final** fixes the reference, **not** automatically making the referenced object immutable or thread-safe.
 
-### 7.3. Builder hoặc phiên làm việc có vòng đời rõ
+### 7.3. Builders or Sessions with Clear Lifecycles
 
-Một builder có thể giữ các giá trị người dùng cung cấp qua nhiều lệnh **with...** rồi dùng **build()** để tạo đối tượng cuối cùng. Đây có thể là chủ đích nếu:
+A builder may hold user-supplied values across several **with...** calls and then use **build()** to create the final object. This can be intentional if:
 
-- Builder được tạo mới cho **một lần xây dựng**, không dùng chung bừa bãi.
-- Mỗi trạng thái của builder có quy tắc dễ hiểu.
-- **build()** kiểm tra đầy đủ trường bắt buộc và tạo kết quả hợp lệ.
-- Tài liệu nói rõ builder có thể dùng lại hay không và có thread-safe không.
+- The builder is newly created for **one build**, not shared indiscriminately.
+- Every builder state follows understandable rules.
+- **build()** validates all required fields and produces a valid result.
+- Documentation states clearly whether the builder is reusable or thread-safe.
 
-Trái lại, một singleton service vừa làm builder cho nhiều request vừa lưu các trường như **currentCustomer** thường là dấu hiệu nguy hiểm.
+By contrast, a singleton service acting simultaneously as a builder for multiple requests and storing fields like **currentCustomer** is usually a dangerous sign.
 
-### 7.4. Phân biệt bằng câu hỏi về vòng đời
+### 7.4. Distinguishing via Lifecycle Questions
 
-| Câu hỏi | Dấu hiệu trường hợp lý | Dấu hiệu trường tạm |
+| Question | Sign of a Legitimate Field | Sign of a Temporary Field |
 | --- | --- | --- |
-| Giá trị có ý nghĩa sau khi phương thức kết thúc? | Có, ví dụ trạng thái đặt chỗ | Không, chỉ phục vụ tính tổng một lượt |
-| Lần gọi sau có chủ đích cần kết quả trước? | Có, theo hợp đồng | Không, mỗi lần phải độc lập |
-| Ai được phép sửa giá trị? | Có phương thức chuyển trạng thái kiểm soát | Nhiều helper ghi tùy thứ tự |
-| Cần reset trước mỗi lượt? | Không, hoặc reset chính là nghiệp vụ có hợp đồng | Có, chỉ để tránh nhiễm dữ liệu cũ |
-| Có ý nghĩa khi dùng chung instance? | Được thiết kế và đồng bộ phù hợp | Nguy cơ trộn trạng thái các request |
+| Does the value have meaning after the method ends? | Yes, e.g. reservation status | No, only served summing one pass |
+| Does the next call intentionally need the previous result? | Yes, per contract | No, every call must be independent |
+| Who is allowed to modify the value? | Controlled state-transition methods | Various helpers writing in arbitrary order |
+| Must it reset before each pass? | No, or resetting itself is contracted domain behavior | Yes, solely to prevent stale-data pollution |
+| Does it make sense on a shared instance? | Designed and synchronized appropriately | Risk of mixing state across requests |
 
-## 8. Trạng thái dẫn xuất và cache: hai trường hợp dễ nhầm
+## 8. Derived State and Caches: Two Easily Confused Cases
 
-### 8.1. Lưu cả dữ liệu gốc lẫn tổng tính lại
+### 8.1. Storing Both Source Data and a Recomputed Total
 
 ~~~java
 public final class MutableCart {
@@ -524,14 +524,14 @@ public final class MutableCart {
 }
 ~~~
 
-**Line** là kiểu minh họa có phương thức **amountVnd()**. Cấu trúc này cố giữ **totalVnd** đồng bộ với **lines**. Nếu bước cập nhật danh sách thành công nhưng **Math.addExact** ném ngoại lệ do tràn số, danh sách đã đổi còn tổng có thể chưa được cập nhật. Nếu sau này có hàm xóa/sửa dòng mà quên cập nhật tổng, hai nguồn dữ liệu mâu thuẫn.
+**Line** is an illustrative type with **amountVnd()**. This structure tries to keep **totalVnd** synchronized with **lines**. If updating the list succeeds yet **Math.addExact** throws on overflow, the list changed while the total did not update. If a future remove/edit method forgets to update the total, the two data sources contradict each other.
 
-Có hai hướng:
+Two options:
 
-1. **Tính tổng từ dữ liệu gốc khi cần** nếu số phần tử nhỏ và chi phí phù hợp.
-2. **Duy trì tổng dẫn xuất có kiểm soát** nếu có lý do hiệu năng hoặc nghiệp vụ, nhưng cần thứ tự cập nhật an toàn, bất biến và kiểm thử khi thao tác thất bại.
+1. **Compute the total from source data when needed** if element count is small and cost is acceptable.
+2. **Maintain a controlled derived total** if performance or domain rules justify it, with safe update order, invariants, and failure-path tests.
 
-Ví dụ một cách tính từ dữ liệu gốc:
+Example computing from source data:
 
 ~~~java
 public long totalVnd(List<Line> lines) {
@@ -543,35 +543,35 @@ public long totalVnd(List<Line> lines) {
 }
 ~~~
 
-Việc tránh lưu tổng dài hạn giúp giảm nhu cầu **đồng bộ hai biểu diễn của cùng một sự thật**. Tuy nhiên, không nên áp dụng cách tính lại vô điều kiện nếu dữ liệu lớn và tính tổng quá tốn kém; cần đánh giá chi phí thật.
+Avoiding long-lived derived totals reduces the need to **keep two representations of one truth synchronized**. However, do not apply recomputation unconditionally if data is huge and summing is expensive; measure real cost.
 
-### 8.2. Cache có thể là ngoại lệ hợp lệ
+### 8.2. Caches Can Be a Valid Exception
 
-Cache qua nhiều lời gọi có thể hợp lý khi dữ liệu được dùng lại và chi phí tính toán lớn. Nhưng cần trả lời:
+Caching across calls can make sense when data is reused and computation cost is high. Yet answer:
 
-- **Khóa cache** bao gồm đủ dữ kiện quyết định kết quả chưa?
-- Khi dữ liệu nguồn đổi, cache được **vô hiệu hóa** lúc nào?
-- Cache có giới hạn số phần tử, bộ nhớ hoặc thời gian sống không?
-- Có bị lẫn dữ liệu giữa khách hàng, tenant hoặc quyền truy cập không?
-- Khi nhiều thread cùng đọc/ghi, có cơ chế đồng thời phù hợp không?
-- Nếu cache lỗi hoặc hết hạn, hành vi dự phòng là gì?
+- Does the **cache key** include all facts determining the result?
+- When source data changes, when is the cache **invalidated**?
+- Does the cache bound entry count, memory, or time-to-live?
+- Can data leak across customers, tenants, or access permissions?
+- When multiple threads read/write simultaneously, is there proper concurrency control?
+- If the cache fails or expires, what is the fallback behavior?
 
-**Cache có chính sách rõ** là trạng thái được thiết kế. Một trường **lastResult** chỉ được thêm để tránh truyền kết quả từ phương thức này sang phương thức khác thường chỉ là **trường tạm bị kéo dài vòng đời**.
+A **cache with a clear policy** is designed state. A **lastResult** field added solely to avoid passing a return value from one method to another is usually just a **temporary field with an overextended lifetime**.
 
-### 8.3. Lazy initialization cần hợp đồng riêng
+### 8.3. Lazy Initialization Needs Its Own Contract
 
-Một trường chỉ được tính khi lần đầu sử dụng có thể hợp lý nếu kết quả ổn định và chia sẻ giữa các lượt gọi. Nhưng lazy initialization còn cần xử lý:
+A field computed only on first use can be reasonable if the result is stable and shared across calls. Yet lazy initialization must still address:
 
-- Khởi tạo thất bại rồi thử lại hay ghi nhớ lỗi?
-- Hai thread cùng khởi tạo có tạo hai instance không?
-- Đối tượng kết quả có mutable và được chia sẻ an toàn không?
-- Khi dữ liệu nền thay đổi, giá trị cũ có trở nên sai không?
+- If initialization fails, does it retry or remember the error?
+- Can two threads initializing concurrently create two instances?
+- Is the result object mutable and safely shared?
+- When underlying data changes, does the cached value turn stale?
 
-Không nên gọi mọi trường được gán muộn là code smell. Khác biệt chính là **giá trị có vai trò lâu dài theo hợp đồng không**.
+Do not label every lazily assigned field a code smell. The key difference is **whether the value has a long-lived contractual role**.
 
-## 9. Những cách “sửa nhanh” chưa xử lý nguyên nhân
+## 9. "Quick Fixes" That Miss the Root Cause
 
-### 9.1. Reset trường ở cuối hoặc trong finally
+### 9.1. Resetting Fields at the End or Inside `finally`
 
 ~~~java
 try {
@@ -582,50 +582,50 @@ try {
 }
 ~~~
 
-**calculateUsingFields** và **currentOrder** là thành phần minh họa. **finally** có thể giúp dọn một số trạng thái sau lỗi, nhưng trong thời gian **calculateUsingFields()** chạy, một thread khác vẫn có thể đọc hoặc ghi các trường tạm. Ngoài ra, một callback tái nhập cùng đối tượng có thể làm hai lượt xử lý chồng nhau trước khi reset.
+**calculateUsingFields** and **currentOrder** are illustrative components. **finally** can clean up some state after errors, yet while **calculateUsingFields()** runs, another thread can still read or write those temporary fields. Moreover, a reentrant callback on the same object can overlap two passes before reset runs.
 
-**finally** là công cụ đúng cho việc giải phóng tài nguyên hoặc hoàn nguyên một trạng thái tạm **thực sự phải được thiết lập**, nhưng không phải lý do để duy trì các trường lẽ ra có thể trở thành biến cục bộ.
+**finally** is the right tool for releasing resources or reverting temporary state **that genuinely had to be set**, not an excuse to keep fields that could have been local variables.
 
-### 9.2. Đánh dấu phương thức synchronized
+### 9.2. Marking the Method `synchronized`
 
 ~~~java
 public synchronized Quote calculate(Order order) {
-    // Vẫn lưu dữ liệu một request trong các field.
+    // Still stores one request's data inside fields.
     // ...
 }
 ~~~
 
-Đồng bộ hóa có thể ngăn hai thread cùng chạy **phương thức này trên một instance**, nếu mọi truy cập liên quan đều tuân thủ cùng cơ chế. Nhưng nó:
+Synchronization can stop two threads from running **this method concurrently on one instance**, provided all related accesses follow the same lock. Yet it:
 
-- Có thể làm các request phải chờ nhau và giảm khả năng xử lý song song.
-- Không xử lý việc **các phương thức khác** đọc/ghi trường mà không đồng bộ tương ứng.
-- Không xóa trạng thái còn sót sau một lượt thất bại.
-- Không khiến một trường chỉ có ý nghĩa trong một phép tính trở thành trạng thái nghiệp vụ hợp lý.
+- Forces requests to wait on each other and reduces concurrency.
+- Does not protect **other methods** reading/writing those fields without matching synchronization.
+- Does not clear leftover state after a failed pass.
+- Does not turn a field meaningful only during one calculation into legitimate domain state.
 
-Nếu dữ liệu trung gian có thể giữ trong local, **không tạo chia sẻ ngay từ đầu** thường đơn giản hơn việc dùng khóa để điều phối chia sẻ không cần thiết.
+If intermediate data can stay local, **not sharing it in the first place** is usually simpler than using locks to coordinate unnecessary sharing.
 
-### 9.3. Biến các trường thành volatile
+### 9.3. Making Fields `volatile`
 
-**volatile** hỗ trợ những bảo đảm nhất định về khả năng nhìn thấy và thứ tự bộ nhớ đối với một biến. Nó **không biến chuỗi nhiều thao tác** như “đặt subtotal, tính shipping, trả tổng” thành một giao dịch nguyên tử. Hai request vẫn có thể ghi đè nhau qua nhiều trường.
+**volatile** provides certain visibility and memory-ordering guarantees for a single variable. It **does not turn a multi-step sequence** like "set subtotal, compute shipping, return total" into an atomic transaction. Two requests can still overwrite one another across multiple fields.
 
-Đừng sửa code smell chia sẻ state bằng cách thêm **volatile** trên mọi trường rồi coi như thread-safe.
+Do not fix a shared-state code smell by slapping **volatile** on every field and assuming thread safety.
 
-### 9.4. Dùng ThreadLocal cho dữ liệu request
+### 9.4. Using `ThreadLocal` for Request Data
 
-**ThreadLocal** tạo vùng giá trị gắn với thread. Nó có thể có chỗ dùng trong một số cơ chế ngữ cảnh luồng, nhưng không nên là giải pháp mặc định khi dữ liệu hoàn toàn có thể truyền qua tham số:
+**ThreadLocal** provides thread-bound storage. It has uses in certain thread-context mechanisms, yet should not be the default when data can simply be passed as parameters:
 
-- Thread pool **tái sử dụng thread**, nên giá trị cũ có thể còn lại nếu không remove đúng.
-- Luồng xử lý bất đồng bộ có thể chuyển sang **thread khác**; ngữ cảnh không tự truyền theo yêu cầu trong mọi mô hình.
-- Rò rỉ ngữ cảnh có thể gây trộn dữ liệu hoặc vấn đề bảo mật.
-- Code khó thấy dữ liệu phụ thuộc vào đâu vì không xuất hiện ở chữ ký.
+- Thread pools **reuse threads**, so stale values can persist if not removed properly.
+- Asynchronous flows can hop across **different threads**; context does not propagate automatically in every model.
+- Context leaks can mix data or cause security issues.
+- Code hides its data dependencies because they do not appear in signatures.
 
-Khi cần cơ chế ngữ cảnh theo thread, hãy làm rõ quyền sở hữu, phạm vi, cleanup trong finally và cách truyền ngữ cảnh qua task; không coi ThreadLocal là thay thế tự nhiên cho biến cục bộ.
+When thread-scoped context is needed, clarify ownership, scope, cleanup in `finally`, and propagation across tasks; do not treat ThreadLocal as a drop-in replacement for local variables.
 
-## 10. Khi phép tính quá phức tạp để chứa hoàn toàn trong một phương thức
+## 10. When a Calculation Is Too Complex for One Method
 
-Có những thuật toán cần nhiều bước và nhiều dữ liệu trung gian, nên việc truyền mười tham số qua hàng loạt helper sẽ gây nhiễu. Hai giải pháp vẫn có thể tránh trường sống lâu trong service.
+Some algorithms require many steps and intermediate values, where passing ten parameters across many helpers becomes noisy. Two solutions still avoid long-lived fields on a service.
 
-### 10.1. Dùng đối tượng kết quả trung gian bất biến
+### 10.1. Use Immutable Intermediate Result Objects
 
 ~~~java
 public record Totals(
@@ -641,13 +641,13 @@ public record Totals(
 }
 ~~~
 
-Một bước tính có thể tạo **Totals** rồi chuyển nó sang bước tiếp theo. Dữ liệu cùng thuộc một khái niệm được gom lại, nhưng **không nằm trong trường của service dùng chung cho nhiều request**.
+One step can produce **Totals** and pass it to the next step. Related data belonging to one concept is grouped, yet **does not sit in fields of a service shared across requests**.
 
-Việc tạo record không tự bảo đảm mọi tổ hợp trường đều hợp lệ; nếu **discountVnd** không được phép vượt subtotal, nên thêm validation tại constructor hoặc factory theo hợp đồng.
+Creating a record does not guarantee every field combination is valid; if **discountVnd** cannot exceed subtotal, add validation in the constructor or factory per contract.
 
-### 10.2. Tạo đối tượng tính toán dùng một lượt (*method object*)
+### 10.2. Create a Single-Use Calculation Object (*Method Object*)
 
-Nếu thuật toán thực sự cần rất nhiều trạng thái trung gian để điều phối các bước, có thể đóng gói chúng trong một object ngắn hạn **được tạo mới cho mỗi lượt tính**:
+If an algorithm genuinely needs substantial intermediate state to coordinate steps, encapsulate it inside a short-lived object **created fresh for each calculation pass**:
 
 ~~~java
 public final class QuoteUseCase {
@@ -659,17 +659,17 @@ public final class QuoteUseCase {
 }
 ~~~
 
-Đây là **pseudocode Java ở mức thiết kế**: **Quote**, **QuoteRequest** và **QuoteCalculation** là các kiểu chưa được khai báo trong đoạn. Điểm quan trọng là mỗi lượt tạo một **QuoteCalculation riêng**, và không lưu đối tượng này vào trường của service.
+This is **design-level Java pseudocode**: **Quote**, **QuoteRequest**, and **QuoteCalculation** are undeclared types here. The key point is that each pass constructs its own **QuoteCalculation**, and never stores that object in a service field.
 
-Một method object vẫn có trường mutable, nên bản thân nó **không thuần** và không tự an toàn đa luồng. Lợi ích là **thu hẹp vòng đời và chủ sở hữu trạng thái**. Giải pháp này nên là ngoại lệ có lý do khi cấu trúc local/helper thông thường không diễn đạt được thuật toán rõ ràng.
+A method object still has mutable fields, so it is **not pure** and not automatically thread-safe by itself. Its benefit is **narrowing state lifetime and ownership**. This solution should be a reasoned exception when standard locals/helpers cannot express the algorithm clearly.
 
-## 11. Kiểm thử hành vi sau khi refactor
+## 11. Testing Behavior After Refactoring
 
-Việc chuyển field về local nhìn có vẻ đơn giản, nhưng vẫn cần kiểm tra **hợp đồng hiện có**: giá trị biên, ngoại lệ, thứ tự tác dụng phụ và những trường hợp đầu vào không hợp lệ.
+Moving fields to locals looks simple, yet still requires checking the **existing contract**: boundary values, exceptions, side-effect order, and invalid inputs.
 
-### 11.1. Kiểm thử JUnit 5 với đầu vào rõ ràng
+### 11.1. JUnit 5 Tests with Explicit Inputs
 
-Đây là ví dụ kiểm thử cho **ShippingQuoteCalculator** ở phần 4. JUnit Jupiter và JUnit Jupiter Params là dependency kiểm thử ngoài JDK:
+Here is a test example for **ShippingQuoteCalculator** from section 4. JUnit Jupiter and JUnit Jupiter Params are external test dependencies beyond the JDK:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -737,96 +737,96 @@ class ShippingQuoteCalculatorTest {
 }
 ~~~
 
-Các ca biên được suy ra từ chính sách: VIP **300.000** được miễn phí, khách thường **500.000** được miễn phí. Kiểm thử cũng cho thấy hai lượt tính liên tiếp không làm thay đổi kết quả trả về trước đó.
+Boundary cases derive from policy: VIP **300,000** is free, regular **500,000** is free. Tests also verify two consecutive calls do not alter earlier returned results.
 
-**Giới hạn của bằng chứng:** một kiểm thử tuần tự xanh không chứng minh rằng mọi mã dùng chung instance đều an toàn đồng thời. Phiên bản mới được thiết kế với biến trung gian cục bộ và **record Line bất biến**, nên việc không chia sẻ trạng thái tính toán có thể được lập luận trực tiếp từ cấu trúc mã. Nếu có cache, I/O hoặc đối tượng mutable khác được thêm vào, cần kiểm tra lại.
+**Limits of the evidence:** a passing sequential test does not prove all shared-instance code is concurrency-safe. The new version is designed with local intermediate variables and **immutable Line records**, so non-sharing of calculation state can be reasoned directly from code structure. If caches, I/O, or other mutable objects are added, re-verify.
 
-### 11.2. Kiểm thử đồng thời khi có rủi ro thật
+### 11.2. Concurrency Testing When Real Risk Exists
 
-Với một service thực sự được nhiều thread gọi, nên có kiểm thử hoặc điều phối chạy xen nhau ở những điểm chia sẻ nhạy cảm. Ví dụ:
+For a service actually called by multiple threads, add tests or coordinated interleavings at sensitive shared spots. For example:
 
-- Hai yêu cầu sử dụng cùng một instance nhưng khác cờ VIP và tổng tiền.
-- Một yêu cầu ném lỗi giữa chừng, yêu cầu khác bắt đầu ngay sau đó.
-- Một callback gọi lại service trước khi lời gọi trước hoàn thành.
-- Nhiều request cùng dùng kết nối, cache hoặc collection được chia sẻ.
+- Two requests sharing one instance with different VIP flags and subtotals.
+- One request throwing midway while another begins right after.
+- A callback invoking the service again before the earlier call finishes.
+- Multiple requests sharing connections, caches, or collections.
 
-Có thể dùng **CountDownLatch**, **CyclicBarrier** hoặc hạ tầng kiểm thử thích hợp để tạo lịch chạy quan trọng. Tuy nhiên, kiểm thử concurrency có thể không liệt kê được mọi interleaving. **Thiết kế loại bỏ chia sẻ không cần thiết** thường mang lại bằng chứng mạnh hơn việc chỉ chạy nhiều vòng test ngẫu nhiên.
+**CountDownLatch**, **CyclicBarrier**, or suitable test harnesses can drive critical interleavings. However, concurrency tests cannot exhaustively enumerate every interleaving. **Designs that eliminate unnecessary sharing** usually offer stronger evidence than merely running many random test loops.
 
-### 11.3. Cẩn trọng với thay đổi hành vi khi refactor
+### 11.3. Guarding Against Behavior Changes During Refactoring
 
-Chuyển field sang local đôi khi làm lộ một **phụ thuộc ngầm mà hệ thống đang dựa vào**. Trước khi sửa, phải kiểm tra:
+Moving fields to locals sometimes exposes an **implicit dependency the system was relying on**. Before editing, check:
 
-1. Có API nào đọc giá trị **lastComputedTotal** sau khi tính không?
-2. Có callback hoặc hook dùng trạng thái nội bộ trong lúc phương thức chạy không?
-3. Có phương thức nào cần dữ liệu của lượt trước theo hợp đồng không?
-4. Có thao tác I/O hoặc kiểm tra lỗi bị đổi thứ tự không?
-5. Có đối tượng mutable nào được chia sẻ qua tham số hoặc kết quả không?
+1. Does any API read **lastComputedTotal** after calculation?
+2. Do callbacks or hooks inspect internal state while the method runs?
+3. Does any method contractually require data from the previous call?
+4. Do any I/O operations or error checks change order?
+5. Are any mutable objects shared through parameters or return values?
 
-Nếu **lastComputedTotal** thật sự là tính năng công khai, phải thiết kế hợp đồng cho nó: giá trị thuộc request nào, được lưu bao lâu, có thể được cập nhật đồng thời không? Không được xóa trường và coi mọi thay đổi là “refactor thuần túy” khi nó có thể phá hành vi bên gọi.
+If **lastComputedTotal** is genuinely a public feature, design a clear contract for it: which request it belongs to, how long it lives, and whether concurrent updates are possible. Do not delete a field and label the change "pure refactoring" if it can break callers.
 
-## 12. Quy trình thực hành khi gặp temporary field
+## 12. Practical Workflow When Encountering Temporary Fields
 
-Một cách xử lý có kiểm soát:
+A controlled approach:
 
-1. **Ghi lại hợp đồng hiện tại:** đầu vào, kết quả, lỗi, tác dụng phụ và quan hệ giữa các lời gọi.
-2. **Tìm nơi gán/đọc trường:** trường được dùng ở những phương thức nào, có được đọc ngoài một lượt tính không?
-3. **Xác định vòng đời đúng:** chỉ một biểu thức, một phương thức, một request hay toàn bộ vòng đời thực thể?
-4. **Tìm những giả định thời gian:** helper có cần gọi sau bước chuẩn bị không, có reset ở đầu/cuối không?
-5. **Ưu tiên thay bằng local:** nếu dữ liệu chỉ có ý nghĩa trong một lời gọi, đưa về local rồi truyền qua tham số/giá trị trả về.
-6. **Tách những quy tắc có tên rõ:** đừng biến service thành tập helper phụ thuộc vào field bí mật.
-7. **Cân nhắc object ngắn hạn khi cần:** tạo riêng cho một lượt thao tác, nêu rõ quyền sở hữu và không chia sẻ bừa bãi.
-8. **Kiểm tra trạng thái dẫn xuất:** có cần lưu lại không, hay nên tính từ nguồn dữ liệu gốc?
-9. **Chạy kiểm thử liên quan:** trường hợp thường, biên, lỗi, nhiều lượt gọi và đồng thời nếu có dùng chung instance.
-10. **Review kết quả:** số trường giảm có giúp cách dùng API rõ hơn và giảm đường trạng thái không hợp lệ không?
+1. **Record the current contract:** inputs, outputs, errors, side effects, and cross-call relationships.
+2. **Locate field reads and writes:** which methods use the field, and is it read outside one calculation pass?
+3. **Determine the right lifetime:** one expression, one method, one request, or the entity's entire lifecycle?
+4. **Spot temporal assumptions:** must helpers run after a setup step, or reset at start/end?
+5. **Prefer locals first:** if data only makes sense within one call, move it to locals and pass via parameters/return values.
+6. **Extract clearly named rules:** do not turn a service into a set of helpers relying on hidden fields.
+7. **Consider short-lived objects when needed:** construct per pass, make ownership clear, and avoid sharing carelessly.
+8. **Audit derived state:** must it persist, or should it be computed from source data?
+9. **Run relevant tests:** normal, boundary, error, multi-call, and concurrent cases if instances are shared.
+10. **Review outcome:** did fewer fields clarify API usage and reduce invalid state paths?
 
-**Tiêu chí thành công** không phải “xóa được nhiều field”, mà là: mỗi giá trị được lưu **đúng nơi có trách nhiệm**, các phụ thuộc được thể hiện rõ và các lượt xử lý không vô tình tác động lẫn nhau.
+**Success criterion** is not "how many fields were deleted", but that every value lives **in its rightful owner**, dependencies are explicit, and passes cannot accidentally interfere with one another.
 
-## 13. Dấu hiệu để reviewer và công cụ cùng hỗ trợ
+## 13. Signals for Reviewers and Tools Together
 
-### 13.1. Checklist code review
+### 13.1. Code Review Checklist
 
-| Câu hỏi | Tín hiệu nên xem lại |
+| Question | Signal to Re-Examine |
 | --- | --- |
-| Trường có được khởi tạo lại ở đầu mọi request? | Có thể chỉ là biến cục bộ bị đẩy lên cấp lớp |
-| Có cần đặt trường về null sau mỗi lần dùng? | Vòng đời giá trị có thể ngắn hơn vòng đời đối tượng |
-| Helper có tham số trống nhưng đọc nhiều field mutable? | Có phụ thuộc ngầm và temporal coupling |
-| Một service có tên trường currentX/lastX nhưng không có hợp đồng lưu lịch sử? | Có thể giữ dữ liệu của request trước |
-| Có trường lưu kết quả tính được hoàn toàn từ trường khác? | Cần xem bất biến và cơ chế cập nhật |
-| Instance có được dùng chung nhiều request/thread? | Trạng thái request-scoped trong field có nguy cơ race |
-| Có constructor hoặc method phải gọi theo thứ tự bí mật? | API có thể biểu diễn thiếu trạng thái |
-| Có nhiều reset, cleanup hoặc cờ “initialized” thủ công? | Khả năng lưu trạng thái quá lâu |
+| Is the field re-initialized at the start of every request? | May simply be a local variable promoted to class level |
+| Must the field be nulled out after each use? | Value lifetime may be shorter than object lifetime |
+| Do parameterless helpers read multiple mutable fields? | Hidden dependencies and temporal coupling |
+| Does a service have fields named currentX/lastX with no history contract? | May retain previous request's data |
+| Does a field hold a value fully computable from other fields? | Check invariants and update mechanisms |
+| Is the instance shared across requests/threads? | Request-scoped state in fields risks data races |
+| Must constructors or methods be called in an undocumented order? | API may be under-representing state |
+| Are there manual resets, cleanups, or "initialized" flags? | Likely holding state too long |
 
-### 13.2. Phân tích tĩnh có thể giúp tới đâu?
+### 13.2. How Far Static Analysis Can Help
 
-Một công cụ có thể phát hiện **trường được ghi trong một phương thức rồi chỉ đọc ở một số nơi**, biến không được dùng, lớp có quá nhiều trường mutable hoặc một số mẫu truy cập thiếu đồng bộ. Nhưng không phải công cụ nào cũng suy luận chính xác **vòng đời nghiệp vụ**.
+A tool can flag **fields written in one method and read in only a few spots**, unused variables, classes with too many mutable fields, or unsynchronized access patterns. Yet not every tool can accurately infer **business lifecycles**.
 
-Ví dụ, một trường lưu **reservationStatus** có thể được sửa rất ít lần nhưng vẫn là trạng thái thực sự; một trường **currentInvoice** được gán trong mọi request lại có thể là temporary field dù được dùng ở nhiều helper.
+For example, a **reservationStatus** field may change rarely yet still be real state; a **currentInvoice** field assigned on every request may still be a temporary field even if read across many helpers.
 
-Vì vậy, cảnh báo về code smell là **đầu vào cho review**, không phải mệnh lệnh refactor tự động. Muốn đánh giá đúng phải kết hợp **phân tích sử dụng**, **hợp đồng API**, **cách triển khai object scope** và **kiểm thử**.
+Therefore, code smell warnings are **review inputs**, not automated refactoring commands. Accurate assessment requires combining **usage analysis**, **API contracts**, **object-scope deployment**, and **testing**.
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common Misconceptions
 
-**“Mọi biến tạm đều xấu.”** Biến cục bộ đặt tên cho một bước nghiệp vụ thường giúp người đọc hiểu mã hơn. Vấn đề là **phạm vi sống không cần thiết**, đặc biệt khi dữ liệu request bị lưu thành trường.
+**"All temporary variables are bad."** Local variables naming a business step usually improve readability. The problem is **unnecessary lifetime**, especially when request data is stored in fields.
 
-**“Cứ reset trường mỗi lần là an toàn.”** Reset không ngăn các lượt gọi đan xen, không bảo vệ trạng thái sau ngoại lệ và không làm rõ các phụ thuộc ngầm giữa helper.
+**"Resetting fields each time makes it safe."** Resetting does not stop interleaved calls, does not protect state after exceptions, and does not clarify hidden dependencies among helpers.
 
-**“Đặt synchronized sẽ xử lý xong thiết kế.”** Khóa có thể bảo vệ một số đường truy cập, nhưng vẫn làm chia sẻ trạng thái không cần thiết trở thành một vấn đề cần quản lý.
+**"Adding synchronized fixes the design."** Locking may guard some access paths, yet still leaves unnecessary shared state as something to manage.
 
-**“Đánh dấu final thì đối tượng bất biến.”** Một trường final có thể tham chiếu đến **List**, **Map** hoặc đối tượng mutable. Final không tự sao chép hoặc khóa trạng thái của đối tượng tham chiếu.
+**"Marking final makes an object immutable."** A final field can point to a mutable **List**, **Map**, or object. Final does not copy or freeze the referenced object's state.
 
-**“Dùng ThreadLocal là cách chuẩn cho mọi dữ liệu request.”** ThreadLocal gắn với thread, không tự gắn với toàn bộ request bất đồng bộ; cần cleanup và propagation đúng. Truyền dữ liệu rõ qua tham số thường đơn giản hơn.
+**"Using ThreadLocal is standard for all request data."** ThreadLocal binds to threads, not automatically to full async requests; it needs cleanup and propagation. Passing data explicitly as parameters is usually simpler.
 
-**“Một class không có mutable field chắc chắn thread-safe.”** Còn phải xét static state, dependency được chia sẻ, các đối tượng input/output và tác dụng phụ bên ngoài.
+**"A class with no mutable fields is automatically thread-safe."** You must still consider static state, shared dependencies, input/output objects, and external side effects.
 
-**“Cache là temporary field nên phải xóa.”** Cache có hợp đồng, giới hạn và invalidation rõ ràng có thể là tối ưu hợp lệ; cần đánh giá theo rủi ro và chi phí thực.
+**"Caches are temporary fields so delete them."** A cache with a clear contract, bounds, and invalidation can be a valid optimization; evaluate against real risk and cost.
 
-**“Tách nhiều helper không tham số làm code sạch hơn.”** Nếu helper phụ thuộc những trường vừa được gán ở bước trước, phương thức ngắn vẫn có thể che giấu temporal coupling.
+**"Splitting into many parameterless helpers makes code cleaner."** If helpers rely on fields assigned in an earlier step, short methods can still hide temporal coupling.
 
-**“Chỉ cần test happy path sau refactor.”** Cần các ca biên, ngoại lệ và tình huống gọi lặp hoặc đồng thời để phát hiện sự phụ thuộc không mong muốn vào trạng thái cũ.
+**"Testing the happy path after refactoring is enough."** Boundary, error, repeated-call, and concurrent cases are needed to catch unwanted reliance on old state.
 
-## 15. Tình huống luyện tập
+## 15. Practice Exercise
 
-Một ứng dụng tạo email thông báo đơn hàng dùng service sau:
+An application generating order notification emails uses the following service:
 
 ~~~java
 public final class OrderEmailComposer {
@@ -845,28 +845,28 @@ public final class OrderEmailComposer {
     }
 
     private void appendGreeting() {
-        body.append("Xin chào, ").append(customerName).append('\n');
+        body.append("Hello, ").append(customerName).append('\n');
     }
 
     private void appendTotal() {
-        body.append("Tổng tiền: ").append(totalVnd).append(" VND");
+        body.append("Total: ").append(totalVnd).append(" VND");
     }
 }
 ~~~
 
-Giả sử **Order** có các phương thức đọc dữ liệu ổn định và **OrderEmailComposer** có thể được nhiều yêu cầu sử dụng chung.
+Assume **Order** has stable accessor methods and **OrderEmailComposer** can be shared across multiple requests.
 
-### Câu hỏi
+### Questions
 
-1. Ba trường nào chỉ có ý nghĩa trong một lần **compose**?
-2. Nếu hai request gọi **compose** trên cùng một instance, những giá trị nào có thể bị trộn?
-3. Nếu **order.customerName()** ném ngoại lệ sau khi **body** đã được đặt lại, trạng thái của composer còn nhất quán không?
-4. Tại sao thêm **synchronized** hoặc reset field trong **finally** chưa phải giải pháp đơn giản nhất?
-5. Hãy viết lại bằng các biến cục bộ và các helper nhận tham số.
-6. Nêu ít nhất ba ca kiểm thử cho văn bản trả về, gọi nhiều lần và đầu vào không hợp lệ theo hợp đồng.
-7. Nếu sau này cần thêm cache template email, cache nào là trạng thái hợp lệ và cần quy tắc nào?
+1. Which three fields only have meaning within a single **compose** call?
+2. If two requests call **compose** on the same instance, which values can get mixed?
+3. If **order.customerName()** throws an exception after **body** was reset, is the composer's state still consistent?
+4. Why are adding **synchronized** or resetting fields in **finally** not the simplest solution?
+5. Rewrite using local variables and parameter-taking helpers.
+6. Name at least three test cases covering returned text, repeated calls, and invalid inputs per contract.
+7. If an email template cache is needed later, what cache would be valid state and what rules would it need?
 
-### Một cách refactor tham khảo
+### One Reference Refactoring
 
 ~~~java
 public final class OrderEmailComposer {
@@ -882,26 +882,26 @@ public final class OrderEmailComposer {
 
     private static void appendGreeting(
             StringBuilder body, String customerName) {
-        body.append("Xin chào, ")
+        body.append("Hello, ")
                 .append(customerName)
                 .append('\n');
     }
 
     private static void appendTotal(
             StringBuilder body, long totalVnd) {
-        body.append("Tổng tiền: ")
+        body.append("Total: ")
                 .append(totalVnd)
                 .append(" VND");
     }
 }
 ~~~
 
-**Gợi ý đối chiếu:** **body**, **customerName** và **totalVnd** đều là dữ liệu của một lần tạo email, không cần sống lâu trong composer. Bản refactor giữ **StringBuilder** mutable nhưng chỉ trong lời gọi hiện tại. Nếu service được dùng nhiều thread, các biến cục bộ tách biệt theo từng lời gọi nên không bị trộn bởi chính composer. Tuy nhiên, ví dụ **không tự kiểm tra null** của order/name hoặc các yêu cầu bảo mật khi gửi nội dung qua HTML; đó là những hợp đồng phải được xác định riêng. Nếu template được cache, cần phân biệt nội dung mẫu bất biến dùng chung với dữ liệu khách hàng của từng request và có quy tắc cập nhật cache rõ.
+**Comparison notes:** **body**, **customerName**, and **totalVnd** all belong to a single email-composition pass and do not need to live inside the composer. The refactored version keeps a mutable **StringBuilder**, yet only within the current call. If the service is used across threads, local variables stay isolated per call so the composer itself cannot mix them. However, the example **does not check for null** order/name or HTML security requirements; those contracts must be defined separately. If templates are cached, distinguish shared immutable template content from per-request customer data and establish clear cache-update rules.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- **Temporary field** là trường chỉ có ý nghĩa trong một giai đoạn ngắn nhưng lại tồn tại theo vòng đời đối tượng; nó có thể tạo **trạng thái cũ, temporal coupling, cập nhật một phần và lỗi đồng thời**.
-- **Biến cục bộ** không tự là mùi mã. Hãy dùng phạm vi nhỏ, tên rõ và truyền kết quả qua tham số hoặc giá trị trả về khi phù hợp.
-- Các cách sửa như **reset, synchronized, volatile, ThreadLocal** có thể giải quyết một vấn đề cụ thể nhưng không tự loại bỏ sự chia sẻ trạng thái không cần thiết.
-- **Trạng thái nghiệp vụ có vòng đời rõ, dependency, builder hoặc cache có kiểm soát** là những trường hợp field có thể hợp lý.
-- Refactor tốt giữ đúng hợp đồng, kiểm thử biên/lỗi và làm cho **ai sở hữu giá trị, giá trị sống bao lâu, khi nào có thể thay đổi** trở nên dễ hiểu.
+- A **temporary field** is a field meaningful only during a brief phase yet living for the object's lifetime; it can cause **stale state, temporal coupling, partial updates, and concurrency bugs**.
+- **Local variables** are not a code smell by themselves. Keep scope small, use clear names, and pass results via parameters or return values when appropriate.
+- Fixes like **reset, synchronized, volatile, and ThreadLocal** address specific issues yet do not eliminate unnecessary state sharing by themselves.
+- **Business state with a clear lifecycle, dependencies, builders, or controlled caches** are cases where fields can be appropriate.
+- Good refactoring preserves contracts, tests boundaries and errors, and makes **who owns a value, how long it lives, and when it can change** easy to understand.

@@ -1,113 +1,113 @@
-# Bên tiêu thụ chậm trong một luồng dùng chung
+# Slow Consumers in a Shared Stream
 
-Một luồng nóng có thể phát sự kiện theo nhịp riêng, trong khi nhiều subscriber cùng nhận dữ liệu. Các subscriber không nhất thiết xử lý nhanh như nhau: một bên cập nhật giao diện gần như tức thì, một bên ghi dữ liệu xuống kho lưu trữ, còn một bên gọi dịch vụ bên ngoài và thường xuyên bị chậm. Khi tốc độ phát cao hơn tốc độ xử lý của một subscriber, dữ liệu có thể tích tụ, bị bỏ, làm chậm cả nhóm hoặc khiến subscriber đó gặp lỗi.
+A hot stream can emit events at its own pace while multiple subscribers receive the data simultaneously. Subscribers do not necessarily process at the same speed: one updates the UI almost instantaneously, one writes data to a storage repository, and another calls an external service and frequently experiences latency. When the emission rate exceeds a subscriber's processing speed, data can accumulate, get dropped, slow down the entire group, or cause that subscriber to fail with an error.
 
-Đây là vấn đề quan trọng khi dùng hot publisher và multicast trong Reactive Programming. Với Java Reactor, cần hiểu nhu cầu của từng subscriber, vị trí đặt toán tử backpressure và chính sách dành cho dữ liệu đến nhanh hơn khả năng tiêu thụ. Mỗi lựa chọn có ý nghĩa khác nhau: buffer giữ lại dữ liệu, drop bỏ phần tử mới khi không có nhu cầu, latest giữ giá trị mới nhất, còn một số kiểu multicast cho phép subscriber nhanh tiếp tục trong khi subscriber chậm bỏ lỡ tín hiệu.
+This is a key concern when using hot publishers and multicasting in Reactive Programming. With Java Reactor, you must understand each subscriber's demand, where backpressure operators are placed, and the policy for data arriving faster than consumption capacity. Each choice has a distinct meaning: buffering retains data, dropping discards new items when there is no demand, latest keeps the newest value, and certain multicast modes allow fast subscribers to continue while slow subscribers miss signals.
 
-## 1. Vì sao subscriber trong cùng luồng có thể xử lý khác tốc độ?
+## 1. Why Can Subscribers in the Same Stream Process at Different Speeds?
 
-Hot publisher phát dữ liệu độc lập với việc từng subscriber có đang yêu cầu dữ liệu hay không. Khi một subscriber tham gia, nó nhận các sự kiện được phát từ thời điểm tham gia trở đi; các sự kiện đã phát trước đó thường không được gửi lại, trừ khi nguồn có cơ chế replay.
+A hot publisher emits data independently of whether individual subscribers are requesting data. When a subscriber joins, it receives events emitted from that moment onward; previously emitted events are generally not resent unless the source has a replay mechanism.
 
-Một luồng dùng chung có thể phục vụ nhiều vai trò:
+A shared stream may serve multiple roles:
 
-- Subscriber A cập nhật số liệu trên dashboard.
-- Subscriber B lưu từng sự kiện vào cơ sở dữ liệu.
-- Subscriber C gửi thông báo qua một dịch vụ mạng.
+- Subscriber A updates metrics on a dashboard.
+- Subscriber B persists every event to a database.
+- Subscriber C sends notifications over a network service.
 
-Nếu nguồn phát 100 sự kiện mỗi giây, subscriber A có thể xử lý đủ 100 sự kiện, trong khi subscriber B chỉ xử lý được 40 và subscriber C chỉ xử lý được 10. Chênh lệch này tạo ra độ trễ và backlog. Nếu hệ thống không có chính sách rõ ràng, bộ nhớ có thể tăng liên tục hoặc một subscriber chậm có thể ảnh hưởng đến những subscriber còn lại.
+If the source emits 100 events per second, subscriber A may keep up with all 100 events, while subscriber B handles only 40 and subscriber C handles only 10. This mismatch creates latency and backlog. If the system lacks an explicit policy, memory may grow continuously or one slow subscriber may affect the remaining subscribers.
 
-Trong Reactive Streams, mỗi subscription có nhu cầu riêng. Subscriber biểu thị nhu cầu bằng request(n); publisher không được phát vượt quá số phần tử đã được yêu cầu trên subscription đó. Tuy nhiên, nguồn hot bên ngoài như callback API, timer hoặc event bus có thể tiếp tục phát theo nhịp riêng. Adapter và các toán tử trong pipeline phải quyết định cách xử lý những sự kiện đến khi downstream chưa có nhu cầu.
+In Reactive Streams, each subscription has its own demand. A subscriber signals demand with `request(n)`; a publisher must not emit more elements than requested on that subscription. However, external hot sources such as callback APIs, timers, or event buses may continue emitting at their own pace. Adapters and pipeline operators must decide how to handle events arriving while downstream has no demand.
 
-## 2. Phân biệt tốc độ phát, nhu cầu và tốc độ xử lý
+## 2. Distinguishing Emission Rate, Demand, and Processing Rate
 
-Ba khái niệm này liên quan nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Tốc độ phát | Số sự kiện nguồn tạo ra trong một đơn vị thời gian |
-| Nhu cầu | Số phần tử subscriber cho phép phát thêm qua request(n) |
-| Tốc độ xử lý | Số sự kiện subscriber thực sự xử lý xong trong một đơn vị thời gian |
+| Emission rate | Number of events produced by the source per unit of time |
+| Demand | Number of additional elements a subscriber allows to be emitted via `request(n)` |
+| Processing rate | Number of events a subscriber actually finishes processing per unit of time |
 
-Nếu tốc độ phát cao hơn tốc độ xử lý trong một khoảng thời gian, backlog có xu hướng tăng. Với nguồn có khả năng tuân thủ backpressure, nhu cầu thấp có thể làm nguồn giảm tốc hoặc tạm dừng. Với nguồn không thể tạm dừng, hệ thống cần buffer, drop, giữ giá trị mới nhất, từ chối hoặc chuyển dữ liệu sang một nơi lưu trữ khác.
+If the emission rate exceeds the processing rate over a period, backlog tends to grow. With sources capable of honoring backpressure, low demand can cause the source to slow down or pause. With sources that cannot pause, the system must buffer, drop, keep the latest value, reject, or offload data to another storage layer.
 
-Ví dụ, một nguồn phát 100 sự kiện mỗi giây và subscriber xử lý 60 sự kiện mỗi giây. Backlog tăng khoảng 40 sự kiện mỗi giây trong thời gian chênh lệch đó. Nếu tình trạng kéo dài, buffer hữu hạn cuối cùng sẽ đầy. Tăng buffer chỉ kéo dài thời gian trước khi đầy; nó không giải quyết được chênh lệch tốc độ tồn tại liên tục.
+For example, a source emits 100 events per second and a subscriber processes 60 events per second. Backlog grows by roughly 40 events per second during that mismatch. If the condition persists, any bounded buffer will eventually fill up. Increasing buffer size only extends the time before saturation; it does not solve a sustained rate mismatch.
 
-## 3. Điều gì xảy ra trong một luồng multicast?
+## 3. What Happens in a Multicast Stream?
 
-Multicast phân phối cùng một luồng sự kiện đến nhiều subscriber. Mỗi subscriber có subscription riêng, nhưng các subscriber cùng quan sát một nguồn phát hoặc một kết nối upstream dùng chung.
+Multicasting distributes the same event stream to multiple subscribers. Each subscriber has its own subscription, yet subscribers observe a single shared emitter or shared upstream connection.
 
-Một cách tạo luồng dùng chung trong Reactor là share():
+One way to create a shared stream in Reactor is `share()`:
 
     Flux<Event> sharedEvents = eventSource.events().share();
 
     sharedEvents.subscribe(this::updateDashboard);
     sharedEvents.subscribe(this::writeAuditRecord);
 
-share() chia sẻ một subscription upstream giữa các subscriber đang tham gia. Nó kết nối khi subscriber đầu tiên đăng ký và ngắt kết nối khi không còn subscriber nào. Đây là luồng nóng trong thời gian được chia sẻ; subscriber đến muộn không tự động nhận lại các phần tử đã phát trước khi tham gia.
+`share()` shares one upstream subscription among participating subscribers. It connects when the first subscriber subscribes and disconnects when no subscribers remain. It is a hot stream while shared; late subscribers do not automatically receive elements emitted before they joined.
 
-Điểm cần chú ý là chính sách multicast và nguồn upstream ảnh hưởng đến cách subscriber chậm tác động đến nhóm. Một số operator multicast phối hợp nhu cầu giữa các subscriber và có thể tạm dừng yêu cầu upstream khi một subscriber không có nhu cầu. Nếu nguồn không thể tạm dừng, điều đó có thể khiến adapter hoặc nguồn gặp áp lực. Một chính sách backpressure đặt riêng cho từng nhánh có thể giúp cô lập subscriber chậm.
+Notably, the multicast policy and upstream source affect how a slow subscriber impacts the group. Some multicast operators coordinate demand across subscribers and may pause upstream requests when one subscriber lacks demand. If the source cannot pause, this can put pressure on the adapter or source. Placing a backpressure policy separately on each branch helps isolate slow subscribers.
 
-Luồng dùng chung không đồng nghĩa mỗi subscriber có một bản sao dữ liệu được lưu vô hạn. Nếu cần lưu từng sự kiện cho consumer xử lý sau, phải thiết kế hàng đợi hoặc broker có khả năng lưu giữ phù hợp.
+A shared stream does not mean each subscriber gets an infinitely stored copy of the data. If events must be stored for consumers to process later, design a queue or broker with appropriate retention.
 
-## 4. Bốn chính sách thường dùng cho subscriber chậm
+## 4. Four Common Policies for Slow Subscribers
 
-Khi subscriber không có nhu cầu mà sự kiện vẫn đến, có một số lựa chọn. Chính sách đúng phụ thuộc vào việc dữ liệu có được phép mất hay không và subscriber cần lịch sử hay chỉ cần trạng thái hiện tại.
+When a subscriber has no demand while events keep arriving, several options exist. The right policy depends on whether losing data is acceptable and whether the subscriber needs history or only the current state.
 
-| Chính sách | Hành vi khi subscriber chậm | Phù hợp với |
+| Policy | Behavior When Subscriber Is Slow | Suitable For |
 |---|---|---|
-| Buffer | Giữ các phần tử đang chờ để phát sau | Sự kiện cần xử lý đầy đủ trong một khoảng tải đột biến |
-| Drop | Bỏ phần tử mới đến khi downstream chưa có nhu cầu | Số liệu lấy mẫu hoặc sự kiện không quan trọng |
-| Latest | Giữ phần tử mới nhất, thay thế giá trị đang chờ | Trạng thái hiện tại, vị trí, giá trị hiển thị |
-| Từ chối hoặc ngắt subscriber | Báo overflow hoặc kết thúc nhánh chậm | Subscriber không đáp ứng SLA hoặc không thể giữ backlog |
+| Buffer | Holds pending elements for later delivery | Events requiring complete processing during a traffic spike |
+| Drop | Discards newly arriving items when downstream lacks demand | Sampled metrics or non-critical events |
+| Latest | Keeps the newest element, replacing pending values | Current state, position, displayed values |
+| Reject or disconnect subscriber | Signals overflow or terminates the slow branch | Subscribers failing SLA or unable to hold backlog |
 
-### 4.1. Buffer: giữ lại sự kiện để xử lý sau
+### 4.1. Buffer: Holding Events for Later Processing
 
-Buffer xếp các sự kiện đến trong lúc downstream chưa sẵn sàng. Khi subscriber yêu cầu thêm dữ liệu, các phần tử đã xếp hàng được phát theo thứ tự.
+Buffering queues arriving events while downstream is unready. When the subscriber requests more data, queued elements are emitted in order.
 
-Trong Reactor, onBackpressureBuffer có thể đặt sau một nguồn hot:
+In Reactor, `onBackpressureBuffer` can be placed after a hot source:
 
     Flux<Event> bufferedEvents =
         sharedEvents.onBackpressureBuffer(500);
 
-Tham số 500 giới hạn số phần tử được giữ trong buffer của nhánh này. Khi buffer đầy, Reactor báo lỗi overflow cho nhánh đó. Hãy chọn kích thước dựa trên kích thước phần tử, thời gian chậm có thể chấp nhận và lượng tải đột biến dự kiến.
+The argument `500` bounds the number of elements held in this branch's buffer. When the buffer fills up, Reactor signals an overflow error for that branch. Choose the capacity based on element size, tolerable delay duration, and expected traffic bursts.
 
-Buffer phù hợp khi cần giữ thứ tự và không muốn bỏ dữ liệu trong các đợt chậm ngắn. Tuy nhiên, buffer hữu hạn không thể hấp thụ mãi nếu producer liên tục nhanh hơn consumer. Buffer không giới hạn có thể làm ứng dụng cạn bộ nhớ; buffer có giới hạn cần một chính sách khi đầy như báo lỗi, lưu bền vững hoặc ngắt subscriber chậm.
+Buffering fits when order must be preserved and data loss cannot be tolerated during brief slowdowns. However, a bounded buffer cannot absorb sustained mismatches where the producer is continuously faster than the consumer. Unbounded buffers risk exhausting application memory; bounded buffers require an overflow strategy such as raising an error, durable persistence, or disconnecting the slow subscriber.
 
-### 4.2. Drop: bỏ sự kiện khi subscriber chưa sẵn sàng
+### 4.2. Drop: Discarding Events When Subscriber Is Unready
 
-onBackpressureDrop bỏ phần tử đến khi downstream chưa có nhu cầu. Subscriber nhận các phần tử khi nó có nhu cầu, nhưng có thể bỏ lỡ sự kiện xảy ra trong lúc không sẵn sàng.
+`onBackpressureDrop` discards arriving elements when downstream lacks demand. The subscriber receives elements when it has demand, but can miss events occurring while it is unready.
 
     Flux<Event> sampledEvents =
         sharedEvents.onBackpressureDrop(
             dropped -> metrics.incrementDroppedEvents()
         );
 
-Callback cho phép ghi nhận số phần tử bị bỏ. Drop hữu ích khi mất một số mẫu không làm sai ý nghĩa của kết quả, ví dụ dữ liệu telemetry tần suất cao. Nó không phù hợp với giao dịch, lệnh thanh toán hoặc sự kiện nghiệp vụ cần được xử lý đầy đủ.
+The callback allows recording the number of dropped elements. Dropping is useful when losing some samples does not invalidate the result, such as high-frequency telemetry. It is unsuitable for transactions, payment commands, or business events that must be processed completely.
 
-### 4.3. Latest: chỉ giữ trạng thái mới nhất
+### 4.3. Latest: Retaining Only the Latest State
 
-onBackpressureLatest giữ lại phần tử mới nhất trong lúc downstream không có nhu cầu. Nếu thêm phần tử mới đến trước khi subscriber nhận phần tử đang chờ, giá trị đang chờ được thay thế.
+`onBackpressureLatest` retains the newest element while downstream lacks demand. If another new element arrives before the subscriber consumes the pending one, the pending value is replaced.
 
     Flux<Position> currentPosition =
         sharedPositions.onBackpressureLatest();
 
-Chính sách này phù hợp với dữ liệu mà giá trị mới nhất có ý nghĩa hơn lịch sử trung gian, chẳng hạn vị trí thiết bị hoặc trạng thái hiển thị. Khi subscriber sẵn sàng, nó nhận giá trị gần nhất mà operator đang giữ.
+This policy fits data where the newest value matters more than intermediate history, such as device position or display status. When the subscriber becomes ready, it receives the most recent value held by the operator.
 
-Latest không bảo đảm nhận mọi chuyển đổi trạng thái. Nếu một sự kiện trung gian quan trọng đối với nghiệp vụ, việc thay thế nó bằng giá trị mới hơn sẽ làm mất thông tin cần thiết.
+Latest does not guarantee receiving every state transition. If an intermediate event is business-critical, overwriting it with a newer value loses necessary information.
 
-### 4.4. Từ chối hoặc ngắt subscriber chậm
+### 4.4. Rejecting or Disconnecting Slow Subscribers
 
-Một hệ thống có thể quyết định subscriber chậm không được tiếp tục tham gia nếu nó không thể theo kịp luồng. Ví dụ, buffer hữu hạn đầy có thể làm nhánh đó kết thúc bằng lỗi overflow; tầng quản lý subscription có thể ghi nhận lỗi và yêu cầu client kết nối lại hoặc chuyển sang một luồng phục hồi.
+A system may decide that a slow subscriber cannot remain attached if it fails to keep up with the stream. For example, a full bounded buffer can terminate that branch with an overflow error; a subscription management layer can log the error and ask the client to reconnect or switch to a recovery stream.
 
-Chính sách này phù hợp khi mỗi subscriber có giới hạn độ trễ hoặc tài nguyên rõ ràng. Cần xác định cách client biết nhánh đã bị ngắt, cách retry và liệu dữ liệu bỏ lỡ có thể được đọc lại từ một nguồn lưu trữ bền vững hay không.
+This policy fits when each subscriber has strict latency or resource bounds. Define how clients learn the branch was disconnected, how retries work, and whether missed data can be reread from a durable store.
 
-## 5. Cô lập chính sách giữa các subscriber
+## 5. Isolating Policies Across Subscribers
 
-Một quyết định quan trọng là đặt toán tử backpressure trước hay sau điểm chia sẻ.
+A major decision is whether to place backpressure operators before or after the sharing point.
 
-Nếu đặt chính sách trước share(), mọi subscriber nhận cùng một luồng đã được xử lý theo chính sách đó. Nếu đặt chính sách sau share(), mỗi nhánh có thể có một cách xử lý backlog riêng.
+If placed before `share()`, every subscriber receives the same stream already shaped by that policy. If placed after `share()`, each branch can have its own backlog-handling strategy.
 
-Ví dụ:
+For example:
 
     Flux<Event> shared = eventSource.events().share();
 
@@ -119,25 +119,25 @@ Ví dụ:
         .onBackpressureDrop(this::recordDroppedMetric)
         .subscribe(this::updateDashboard);
 
-Nhánh audit buffer các sự kiện đang chờ và có thể báo overflow nếu vượt giới hạn. Nhánh dashboard bỏ sự kiện khi chưa có nhu cầu. Hai nhánh thể hiện hai yêu cầu nghiệp vụ khác nhau.
+The audit branch buffers pending events and may signal overflow if the limit is exceeded. The dashboard branch drops events when there is no demand. The two branches reflect two different business requirements.
 
-So sánh vị trí đặt chính sách:
+Comparing operator placement:
 
-| Cách đặt | Phạm vi tác động | Hệ quả |
+| Placement | Scope of Impact | Consequence |
 |---|---|---|
-| source.onBackpressureDrop().share() | Một chính sách chung trước multicast | Sự kiện bị bỏ ở nguồn chia sẻ sẽ mất với tất cả subscriber |
-| source.share().onBackpressureDrop() | Chính sách riêng sau multicast | Mỗi subscriber có thể bỏ dữ liệu độc lập |
-| source.share().onBackpressureBuffer(n) | Buffer riêng sau multicast | Một subscriber chậm có thể giữ backlog riêng trong giới hạn n |
+| source.onBackpressureDrop().share() | One shared policy before multicasting | Events dropped at the shared source are lost for all subscribers |
+| source.share().onBackpressureDrop() | Independent policy after multicasting | Each subscriber can drop data independently |
+| source.share().onBackpressureBuffer(n) | Separate buffer after multicasting | A slow subscriber can hold its own backlog up to limit `n` |
 
-Các operator multicast vẫn có cơ chế phối hợp nhu cầu upstream của riêng chúng. Đặt operator sau share() giúp tạo chính sách tiêu thụ riêng cho từng nhánh, nhưng không tự động biến mọi nguồn thành nguồn có thể phát vô hạn. Cần xem xét cả hành vi của nguồn, operator chia sẻ và dung lượng buffer.
+Multicast operators still have their own upstream demand-coordination mechanics. Placing operators after `share()` creates per-branch consumption policies, yet does not automatically turn every source into an infinitely emitting source. Inspect the behavior of the source, the sharing operator, and buffer capacities together.
 
-## 6. Chọn kiểu multicast khi dùng Reactor Sinks
+## 6. Choosing a Multicast Mode with Reactor Sinks
 
-Khi ứng dụng tự phát sự kiện qua Reactor Sinks, có thể chọn kiểu multicast theo cách muốn xử lý subscriber không có nhu cầu.
+When the application emits events itself via Reactor Sinks, you can select the multicast mode according to how subscribers without demand should be handled.
 
-### 6.1. Multicast có buffer
+### 6.1. Buffered Multicast
 
-Sinks.many().multicast().onBackpressureBuffer() cung cấp một sink multicast có cơ chế buffer và tôn trọng nhu cầu của các subscriber. Cách này hữu ích khi cần giữ các phần tử trong lúc subscriber chưa yêu cầu, nhưng buffer có giới hạn và việc phát có thể thất bại khi vượt khả năng chứa.
+`Sinks.many().multicast().onBackpressureBuffer()` provides a multicast sink with buffering that honors subscriber demand. This is useful when elements must be retained while subscribers have not requested yet, though the buffer is bounded and emissions can fail once capacity is exceeded.
 
     Sinks.Many<Event> eventSink =
         Sinks.many().multicast().onBackpressureBuffer();
@@ -147,36 +147,36 @@ Sinks.many().multicast().onBackpressureBuffer() cung cấp một sink multicast 
         handleEmissionFailure(result);
     }
 
-tryEmitNext trả về kết quả để ứng dụng xử lý khi không thể phát. Không nên bỏ qua EmitResult hoặc lặp thử vô hạn; cần phân biệt trường hợp không có subscriber, sink đã bị hủy, buffer đầy hoặc có phát đồng thời không hợp lệ.
+`tryEmitNext` returns a result so the application can handle cases where emission fails. Do not ignore `EmitResult` or retry endlessly; distinguish cases such as no subscribers, cancelled sink, full buffer, or invalid concurrent emission.
 
-### 6.2. directBestEffort: subscriber nhanh tiếp tục nhận
+### 6.2. `directBestEffort`: Fast Subscribers Keep Receiving
 
-Sinks.many().multicast().directBestEffort() chỉ gửi phần tử cho subscriber đang có nhu cầu. Subscriber không có nhu cầu sẽ bỏ lỡ phần tử đó, còn subscriber khác có nhu cầu vẫn có thể nhận.
+`Sinks.many().multicast().directBestEffort()` delivers elements only to subscribers that currently have demand. Subscribers without demand miss that element, while other subscribers with demand continue receiving.
 
     Sinks.Many<Event> eventSink =
         Sinks.many().multicast().directBestEffort();
 
     eventSink.tryEmitNext(event);
 
-Kiểu sink này hữu ích khi subscriber nhanh cần tiếp tục nhận dữ liệu ngay cả khi subscriber khác chậm, và việc bỏ một số sự kiện ở nhánh chậm được chấp nhận. Nếu mọi subscriber phải nhận đầy đủ mọi sự kiện, directBestEffort không phù hợp.
+This sink type is useful when fast subscribers must continue receiving data even if another subscriber is slow, and dropping some events on slow branches is acceptable. If every subscriber must receive every event, `directBestEffort` is unsuitable.
 
-### 6.3. directAllOrNothing: giữ tính đồng bộ giữa các subscriber
+### 6.3. `directAllOrNothing`: Preserving Synchronization Across Subscribers
 
-Sinks.many().multicast().directAllOrNothing() áp dụng chính sách tất cả hoặc không: nếu có subscriber không có nhu cầu, phần tử không được gửi cho bất kỳ subscriber nào. Cách này phù hợp khi các subscriber phải quan sát cùng một tập tín hiệu và việc chỉ một số bên nhận được sự kiện sẽ làm mất tính nhất quán của luồng.
+`Sinks.many().multicast().directAllOrNothing()` applies an all-or-nothing policy: if any subscriber lacks demand, the element is delivered to none of the subscribers. This fits when subscribers must observe the exact same set of signals and partial delivery to only some parties would break stream consistency.
 
-Chính sách này không làm subscriber chậm nhanh hơn. Nó có thể khiến subscriber nhanh cũng bỏ lỡ phần tử trong lúc một subscriber khác chưa sẵn sàng. Nếu cần lưu lại sự kiện để tất cả bên nhận xử lý sau, hãy chọn cơ chế buffer hoặc broker có khả năng lưu giữ.
+This policy does not make slow subscribers faster. It can cause fast subscribers to also miss elements while another subscriber is unready. If events must be retained so all recipients process them later, choose a buffered mechanism or a broker with retention.
 
-Tóm tắt các lựa chọn:
+Summary of options:
 
-| Sink multicast | Subscriber chậm | Subscriber đang có nhu cầu |
+| Multicast Sink | Slow Subscriber | Subscriber with Demand |
 |---|---|---|
-| onBackpressureBuffer() | Có thể nhận lại phần tử đã buffer khi có nhu cầu; có thể overflow | Nhận theo nhu cầu |
-| directBestEffort() | Bỏ lỡ phần tử khi không có nhu cầu | Vẫn nhận phần tử |
-| directAllOrNothing() | Không nhận phần tử | Cũng không nhận phần tử đó nếu có subscriber khác thiếu nhu cầu |
+| onBackpressureBuffer() | Can receive buffered elements once it has demand; may overflow | Receives according to demand |
+| directBestEffort() | Misses elements when lacking demand | Still receives elements |
+| directAllOrNothing() | Does not receive the element | Also misses that element if any other subscriber lacks demand |
 
-## 7. Ví dụ: một subscriber nhanh và một subscriber chậm
+## 7. Example: One Fast Subscriber and One Slow Subscriber
 
-Ví dụ sau chia sẻ một nguồn timer. Nhánh nhanh xử lý mọi tick ngay khi nhận. Nhánh chậm dùng buffer giới hạn và chỉ yêu cầu phần tử tiếp theo sau một khoảng trễ. Phần xử lý trong hook cần ngắn; ví dụ chỉ trì hoãn việc bổ sung nhu cầu để mô phỏng consumer chậm mà không chặn thread phát timer.
+The following example shares a timer source. The fast branch processes every tick immediately upon receipt. The slow branch uses a bounded buffer and requests the next element only after a delay. Work inside hooks must stay brief; the example merely delays replenishing demand to simulate a slow consumer without blocking the timer thread.
 
     import java.time.Duration;
     import java.util.concurrent.TimeUnit;
@@ -216,90 +216,90 @@ Ví dụ sau chia sẻ một nguồn timer. Nhánh nhanh xử lý mọi tick nga
             }
         });
 
-Nguồn phát một tick mỗi 100 ms. Nhánh chậm chỉ bổ sung một đơn vị nhu cầu sau 500 ms, vì vậy buffer giữ các tick đến trong lúc nhánh chưa sẵn sàng. Nếu buffer 32 phần tử đầy, nhánh chậm kết thúc bằng lỗi overflow theo chính sách của onBackpressureBuffer(32). Nhánh nhanh vẫn có thể tiếp tục nhận dữ liệu vì chính sách buffer được đặt trên nhánh chậm sau share().
+The source emits one tick every 100 ms. The slow branch replenishes only one unit of demand after 500 ms, so the buffer holds arriving ticks while the branch is unready. Once the 32-element buffer fills, the slow branch terminates with an overflow error per `onBackpressureBuffer(32)` policy. The fast branch can continue receiving data because the buffer policy is placed on the slow branch after `share()`.
 
-Đoạn mã minh họa cơ chế điều tiết nhu cầu, không phải cấu hình production hoàn chỉnh. Trong ứng dụng thật, cần giữ và dispose các tác vụ hoặc subscription có vòng đời riêng, ghi nhận overflow, chọn chính sách phục hồi và bảo đảm công việc xử lý không bị chặn trên thread của nguồn.
+The snippet demonstrates demand throttling mechanics rather than complete production configuration. In real applications, keep and dispose scheduled tasks or subscriptions with separate lifecycles, log overflows, choose recovery policies, and ensure processing work never blocks the source thread.
 
-## 8. Ước lượng buffer và giới hạn backlog
+## 8. Estimating Buffers and Limiting Backlogs
 
-Buffer nên được chọn theo mức chênh lệch tốc độ và khoảng thời gian chậm có thể chấp nhận. Một ước lượng đơn giản cho số phần tử cần chứa trong một đợt tải:
+Buffer size should be chosen according to the rate mismatch and tolerable slowdown duration. A simple estimate for how many elements must be held during a burst:
 
-    backlog_ước_tính =
-        max(0, tốc_độ_phát - tốc_độ_xử_lý) * thời_gian_chậm
+    estimated_backlog =
+        max(0, emission_rate - processing_rate) * slowdown_duration
 
-Ví dụ, nguồn phát 100 phần tử mỗi giây, subscriber xử lý 60 phần tử mỗi giây và hệ thống muốn hấp thụ đợt chậm kéo dài 5 giây:
+For instance, a source emits 100 elements per second, a subscriber processes 60 elements per second, and the system needs to absorb a 5-second slowdown:
 
-    backlog = (100 - 60) * 5 = 200 phần tử
+    backlog = (100 - 60) * 5 = 200 elements
 
-Buffer 200 phần tử chỉ đủ cho tình huống giả định đó. Nếu subscriber tiếp tục xử lý chậm hơn nguồn sau năm giây, backlog vẫn tăng. Kích thước phần tử cũng quan trọng: 200 đối tượng lớn có thể tốn nhiều bộ nhớ hơn đáng kể so với 200 đối tượng nhỏ.
+A 200-element buffer suffices only for that assumed scenario. If the subscriber remains slower than the source beyond five seconds, backlog continues growing. Element size also matters: 200 large objects consume significantly more memory than 200 small objects.
 
-Khi chọn giới hạn, hãy cân nhắc:
+When choosing limits, consider:
 
-- Tốc độ phát trung bình và tốc độ phát đỉnh.
-- Tốc độ xử lý thực tế của từng subscriber.
-- Thời gian chậm tối đa cần hấp thụ.
-- Kích thước trung bình và trường hợp xấu nhất của mỗi phần tử.
-- Số subscriber đồng thời và số buffer độc lập.
-- Hành vi khi buffer đầy: lỗi, drop, lưu bền vững hoặc ngắt subscriber.
+- Average and peak emission rates.
+- Actual processing rate of each subscriber.
+- Maximum slowdown duration to absorb.
+- Average and worst-case size of each element.
+- Number of concurrent subscribers and separate buffers.
+- Behavior when a buffer fills: error, drop, durable persistence, or disconnecting the subscriber.
 
-Không dùng buffer vô hạn chỉ để tránh lỗi overflow. Nếu producer liên tục nhanh hơn consumer, buffer vô hạn chỉ trì hoãn sự cố và tăng nguy cơ cạn bộ nhớ.
+Do not use unbounded buffers just to avoid overflow errors. If the producer consistently outpaces the consumer, an unbounded buffer only postpones failure and increases out-of-memory risk.
 
-## 9. Khi nào cần broker thay vì chỉ dùng hot Flux?
+## 9. When Is a Broker Needed Instead of Only a Hot Flux?
 
-Hot Flux và Sinks phù hợp cho phân phối sự kiện trong phạm vi tiến trình hoặc khi không cần lưu giữ lâu dài. Chúng không tự cung cấp lịch sử bền vững, xác nhận xử lý, phát lại từ offset hay khả năng phục hồi sau khi tiến trình khởi động lại.
+Hot Flux and Sinks are suited for in-process event distribution or when long-term retention is unnecessary. They do not automatically provide durable history, processing acknowledgements, replay from offsets, or crash recovery after process restarts.
 
-Nếu mỗi consumer phải xử lý đầy đủ mọi sự kiện, kể cả khi tạm thời offline hoặc chậm nhiều phút, hãy cân nhắc message broker hoặc log sự kiện có lưu trữ bền vững. Ví dụ, Kafka cho phép consumer theo dõi offset riêng và đọc lại dữ liệu theo chính sách lưu giữ; các broker khác có mô hình queue, acknowledgment và retry riêng.
+If every consumer must process every event completely—even when temporarily offline or lagging for minutes—consider a message broker or event log with durable storage. For example, Kafka lets consumers track their own offsets and reread data according to retention policies; other brokers provide their own queue, acknowledgement, and retry models.
 
-Một kiến trúc thường gặp là:
+A common architecture is:
 
-1. Nguồn nghiệp vụ ghi sự kiện vào outbox hoặc broker.
-2. Mỗi consumer đọc theo tốc độ của mình.
-3. Consumer xác nhận hoặc lưu offset sau khi xử lý.
-4. Khi consumer chậm, backlog tồn tại trong broker theo giới hạn lưu giữ.
-5. Consumer có thể phục hồi bằng cách tiếp tục từ vị trí đã ghi nhận.
+1. The business source writes events to an outbox or broker.
+2. Each consumer reads at its own pace.
+3. Consumers acknowledge or commit offsets after processing.
+4. When a consumer slows down, backlog lives in the broker within retention bounds.
+5. Consumers can recover by resuming from their last recorded position.
 
-Broker không loại bỏ nhu cầu kiểm soát tải. Nó chuyển nơi lưu backlog và bổ sung khả năng phục hồi; vẫn cần theo dõi consumer lag, giới hạn tốc độ, retry, thứ tự và dung lượng lưu trữ.
+A broker does not eliminate load-control needs. It relocates backlog storage and adds recovery capabilities; you still need to monitor consumer lag, rate limits, retries, ordering, and storage capacity.
 
-## 10. Quan sát subscriber chậm trong vận hành
+## 10. Observing Slow Subscribers in Operations
 
-Để phát hiện một subscriber đang tụt lại, chỉ đo tổng throughput của nguồn là chưa đủ. Nên theo dõi từng nhánh hoặc từng nhóm consumer:
+To detect a lagging subscriber, measuring overall source throughput alone is insufficient. Monitor each branch or consumer group:
 
-- Số phần tử đang chờ trong buffer và tỷ lệ sử dụng dung lượng.
-- Số phần tử bị drop hoặc bị thay thế bởi chính sách latest.
-- Số lần overflow và số subscription bị kết thúc vì quá tải.
-- Độ trễ từ thời điểm sự kiện được tạo đến thời điểm subscriber xử lý xong.
-- Tốc độ phát so với tốc độ xử lý của từng subscriber.
-- Số lần reconnect, retry và thời gian subscriber ở trạng thái lagging.
+- Pending elements in buffers and capacity utilization percentage.
+- Elements dropped or replaced by latest policies.
+- Overflow occurrences and subscriptions terminated due to overload.
+- Latency from event creation time to subscriber processing completion.
+- Emission rate compared against each subscriber's processing rate.
+- Reconnect counts, retries, and duration a subscriber spends in a lagging state.
 
-Gắn event ID hoặc timestamp vào dữ liệu giúp đo độ trễ và phát hiện khoảng sự kiện bị bỏ lỡ. Correlation ID hữu ích khi một sự kiện đi qua nhiều thành phần. Tránh ghi toàn bộ payload nhạy cảm vào log chỉ để đo lag; metadata nhỏ thường đủ cho việc quan sát.
+Attaching an event ID or timestamp to data helps measure latency and detect skipped event ranges. Correlation IDs are helpful when an event traverses multiple components. Avoid logging full sensitive payloads just to measure lag; small metadata is usually enough for observability.
 
-Khi một nhánh thường xuyên overflow, hãy xem lại năng lực xử lý, giới hạn concurrency và các lời gọi blocking trước khi chỉ tăng buffer. Nếu subscriber không thể bắt kịp theo thiết kế, cần thay đổi chính sách dữ liệu hoặc chuyển nhánh đó sang cơ chế lưu trữ bền vững.
+When a branch overflows frequently, inspect processing capacity, concurrency limits, and blocking calls before simply increasing buffer size. If a subscriber structurally cannot keep up, change the data policy or move that branch to durable storage.
 
-## 11. Chọn chính sách theo ý nghĩa dữ liệu
+## 11. Choosing Policies by Data Semantics
 
-Hãy bắt đầu từ yêu cầu nghiệp vụ:
+Start from business requirements:
 
-| Yêu cầu của subscriber | Chính sách thường phù hợp | Lý do |
+| Subscriber Requirement | Typically Suitable Policy | Reason |
 |---|---|---|
-| Phải xử lý mọi giao dịch | Broker bền vững hoặc buffer có giới hạn với overflow được xử lý rõ | Không được mất sự kiện nghiệp vụ |
-| Chỉ cần trạng thái mới nhất | Latest | Trạng thái cũ có thể bị thay thế |
-| Chấp nhận mất một số mẫu | Drop hoặc directBestEffort | Giữ độ trễ thấp và không tích tụ backlog |
-| Mọi subscriber phải thấy cùng tập tín hiệu | directAllOrNothing hoặc một luồng lưu trữ có đồng bộ | Tránh subscriber nhanh nhận dữ liệu mà subscriber chậm bỏ lỡ |
-| Subscriber chậm không được ảnh hưởng nhóm | Chính sách riêng sau điểm share, hoặc tách consumer qua broker | Cô lập tốc độ xử lý từng nhánh |
+| Must process every transaction | Durable broker or bounded buffer with explicit overflow handling | Business events must not be lost |
+| Needs only the latest state | Latest | Older states can be overwritten |
+| Can tolerate losing some samples | Drop or `directBestEffort` | Keeps latency low without accumulating backlog |
+| All subscribers must see the exact same signal set | `directAllOrNothing` or a synchronized stored stream | Prevents fast subscribers from receiving data that slow subscribers miss |
+| Slow subscriber must not affect the group | Per-branch policy after `share`, or isolate consumers via broker | Isolates each branch's processing pace |
 
-Không có một chính sách tối ưu cho mọi luồng. Một hệ thống có thể dùng buffer cho audit, latest cho dashboard và broker bền vững cho xử lý nghiệp vụ. Điều quan trọng là mỗi lựa chọn phải phản ánh rõ dữ liệu nào được giữ, dữ liệu nào có thể mất và điều gì xảy ra khi subscriber không theo kịp.
+No single policy is optimal for every stream. One system might use buffering for audit, latest for dashboards, and a durable broker for business processing. What matters is that every choice explicitly reflects which data is kept, which data may be lost, and what happens when a subscriber falls behind.
 
-## 12. Checklist thiết kế luồng dùng chung
+## 12. Shared Stream Design Checklist
 
-Khi thiết kế một hot publisher có nhiều subscriber, hãy trả lời:
+When designing a hot publisher with multiple subscribers, answer:
 
-1. Nguồn phát có hỗ trợ backpressure hay phát theo nhịp độc lập?
-2. Mỗi subscriber cần toàn bộ lịch sử hay chỉ cần giá trị mới nhất?
-3. Một subscriber chậm có được phép làm chậm các subscriber khác không?
-4. Chính sách buffer, drop, latest hoặc overflow được đặt trước hay sau điểm multicast?
-5. Buffer tối đa chứa bao nhiêu phần tử và bao nhiêu byte?
-6. Khi buffer đầy, hệ thống báo lỗi, bỏ dữ liệu, lưu bền vững hay ngắt subscriber?
-7. Subscriber có thể reconnect và đọc lại dữ liệu đã bỏ lỡ không?
-8. Metric nào cho biết subscriber đang lag hoặc thường xuyên overflow?
+1. Does the emitter support backpressure or emit at an independent pace?
+2. Does each subscriber need full history or only the newest value?
+3. Is a slow subscriber allowed to slow down other subscribers?
+4. Are buffer, drop, latest, or overflow policies placed before or after the multicast boundary?
+5. How many elements and how many bytes can a buffer hold at most?
+6. When a buffer fills, does the system error, discard data, persist durably, or disconnect the subscriber?
+7. Can a subscriber reconnect and reread missed data?
+8. Which metrics indicate that a subscriber is lagging or frequently overflowing?
 
-Khi các câu trả lời này rõ ràng, ta có thể chọn chính sách phù hợp cho từng subscriber và dự đoán tác động của một consumer chậm lên toàn bộ luồng. Đây là điều kiện cần để dùng hot publisher an toàn khi chia sẻ sự kiện giữa nhiều thành phần trong ứng dụng reactive Java.
+Once these answers are clear, you can pick the appropriate policy for each subscriber and predict the impact of a slow consumer on the whole stream. This is a prerequisite for safely using hot publishers to share events across multiple components in a reactive Java application.

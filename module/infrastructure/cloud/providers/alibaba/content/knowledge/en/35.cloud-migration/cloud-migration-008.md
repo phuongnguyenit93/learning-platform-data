@@ -1,75 +1,75 @@
-# Diễn tập cutover, chuyển DNS và đánh giá downtime
+# Cutover Rehearsal, DNS Switching, and Downtime Evaluation
 
-> **Chương:** Di chuyển hệ thống lên Alibaba Cloud  
+> **Chapter:** Migrating Systems to Alibaba Cloud  
 > **Module:** CLOUD_PROVIDERS_ALIBABA  
-> **Bối cảnh:** Chuyển một ứng dụng đang phục vụ người dùng từ data center hoặc cloud khác lên Alibaba Cloud, nơi nền tảng mới sử dụng VPC, ECS/ACK, ALB, RDS, OSS, RAM, giám sát, backup và các dịch vụ tích hợp sự kiện. Ví dụ xuyên suốt là dịch vụ Java/Spring Boot xử lý đơn hàng.
+> **Context:** Migrating a live user-facing application from a data center or another cloud to Alibaba Cloud, where the new platform uses VPC, ECS/ACK, ALB, RDS, OSS, RAM, monitoring, backups, and event integration services. The running example is a Java/Spring Boot order-processing service.
 >
-> **Kết quả mong muốn:** Có một kế hoạch cutover có thể thực thi, diễn tập được, chuyển DNS an toàn, kiểm chứng tính nhất quán dữ liệu, đo thời gian gián đoạn từ phía người dùng và biết chính xác khi nào phải dừng hoặc rollback.
+> **Expected outcome:** Have an executable, rehearsable cutover plan, safely switch DNS, verify data consistency, measure user-perceived outage duration, and know exactly when to stop or roll back.
 
-## 1. Cutover là gì và vì sao chỉ đổi DNS là chưa đủ?
+## 1. What Is Cutover and Why Is Changing DNS Alone Not Enough?
 
-**Cutover** là thời điểm và quy trình chuyển nguồn phục vụ chính từ hệ thống cũ (**source**) sang hệ thống đích (**target**) sau giai đoạn chuẩn bị, di chuyển dữ liệu và thử nghiệm. Nó là một **thay đổi trạng thái vận hành của toàn bộ dịch vụ**, không chỉ là sửa bản ghi A/CNAME trong DNS.
+**Cutover** is the moment and process of shifting primary serving authority from the old system (**source**) to the target system (**target**) after preparation, data migration, and testing. It is an **operational state transition of the entire service**, not simply editing an A/CNAME record in DNS.
 
-Hãy hình dung cửa hàng trực tuyến có:
+Picture an online store with:
 
-- Người dùng gọi **api.shop.example.com** qua HTTPS.
-- Ứng dụng Java/Spring Boot chạy trên VM tại data center cũ.
-- MySQL cũ lưu orders, customers và payment status.
-- Tệp hóa đơn lưu trên file server.
-- Queue xử lý OrderCreated và gửi email.
-- Một số bên thứ ba gọi webhook vào tên miền trên.
+- Users calling **api.shop.example.com** over HTTPS.
+- A Java/Spring Boot application running on VMs in the old data center.
+- Legacy MySQL storing orders, customers, and payment status.
+- Invoice files stored on a file server.
+- A queue processing `OrderCreated` and sending emails.
+- Third parties sending webhooks to that domain.
 
-Sau migration, dịch vụ tương ứng dự kiến chạy trên **Alibaba Cloud ACK hoặc ECS**, qua **Application Load Balancer (ALB)**, dữ liệu trong **ApsaraDB RDS for MySQL**, tệp trong **OSS**, với quyền **RAM/KMS** và giám sát trên **SLS/ARMS**.
+After migration, the corresponding services are planned to run on **Alibaba Cloud ACK or ECS**, behind an **Application Load Balancer (ALB)**, with data in **ApsaraDB RDS for MySQL**, files in **OSS**, permissions via **RAM/KMS**, and monitoring on **SLS/ARMS**.
 
-Nếu chỉ đổi DNS rồi để cả ứng dụng cũ lẫn mới tiếp tục ghi vào hai database khác nhau, các đơn hàng có thể bị **mất, trùng hoặc chia thành hai lịch sử không thể đối soát**. Nếu ứng dụng mới chỉ trả HTTP 200 trên health check nhưng payment webhook không đi qua WAF/ALB hoặc TLS certificate không đúng, người dùng vẫn bị gián đoạn.
+If you only change DNS and let both old and new applications write to two separate databases, orders can be **lost, duplicated, or split into two irreconcilable histories**. If the new app returns HTTP 200 on health checks yet payment webhooks are blocked by WAF/ALB or TLS certificates mismatch, users still experience an outage.
 
-### 1.1. Mục tiêu bài học
+### 1.1. Lesson Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt cutover, failover, migration, blue/green, canary, DNS propagation và rollback.
-2. Xác định ranh giới chuyển traffic và ranh giới chuyển quyền ghi dữ liệu.
-3. Lập kế hoạch T-minus/T-zero/T-plus, người chịu trách nhiệm và điểm quyết định go/no-go.
-4. Diễn tập một cutover end-to-end trên Alibaba Cloud mà không phá hủy production.
-5. Cấu hình và kiểm chứng việc đổi DNS sang ALB, hiểu TTL, cache và thay nameserver.
-6. Sử dụng kết quả DTS incremental migration/CDC như một điều kiện trước khi chuyển database writer.
-7. Kiểm tra TLS, Host/SNI, WAF, ALB, mạng, danh tính, API và tính nhất quán dữ liệu.
-8. Đo downtime, error rate, latency, RTO/RPO và ảnh hưởng nghiệp vụ bằng bằng chứng.
-9. Thiết kế rollback có xử lý dữ liệu đã phát sinh sau cutover.
-10. Chốt migration khi đã qua hypercare và có biên bản chấp nhận.
+1. Distinguish cutover, failover, migration, blue/green, canary, DNS propagation, and rollback.
+2. Define the boundary for shifting traffic and the boundary for shifting data write authority.
+3. Plan T-minus/T-zero/T-plus timelines, owners, and go/no-go decision points.
+4. Rehearse an end-to-end cutover on Alibaba Cloud without disrupting production.
+5. Configure and verify DNS switching to ALB, understanding TTLs, caches, and nameserver changes.
+6. Use DTS incremental migration/CDC status as a gate before switching database writers.
+7. Verify TLS, Host/SNI, WAF, ALB, networking, identity, APIs, and data consistency.
+8. Measure downtime, error rates, latency, RTO/RPO, and business impact with evidence.
+9. Design a rollback that handles data generated after cutover.
+10. Close out migration after hypercare with an acceptance sign-off record.
 
-## 2. Phân biệt các thuật ngữ dễ nhầm
+## 2. Distinguishing Commonly Confused Terms
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| Migration | Di chuyển dữ liệu/hệ thống từ source sang target | MySQL cũ sang RDS MySQL, file server sang OSS |
-| Cutover | Chuyển nguồn phục vụ chính thức | API chuyển từ old edge sang ALB mới |
-| DNS change | Thay bản ghi tên miền | CNAME api.shop.example.com trỏ sang ALB mới |
-| DNS propagation | Resolver/client cập nhật bản ghi đã cache | Một số client còn IP cũ trong thời gian TTL |
-| Failover | Chuyển sang tài nguyên dự phòng khi sự cố | RDS standby hoặc DR region |
-| Blue/green | Hai môi trường sẵn sàng, chuyển traffic | Old và new cùng chạy để test trước |
-| Canary | Chuyển một phần traffic hoặc cohort | Bắt đầu 1%, sau đó 10%, 50%, 100% |
-| Maintenance window | Khoảng thời gian được duyệt để làm thay đổi | 00:00–02:00, có người trực |
-| Freeze writes | Ngăn ghi mới ở dữ liệu nguồn | API tạm từ chối đơn mới hoặc chuyển sang nguồn ghi thống nhất |
-| Rollback | Trở lại phương án cũ theo thủ tục được thiết kế | Traffic và data writer được trả về source an toàn |
-| Roll forward | Khắc phục target rồi tiếp tục trên nền tảng mới | Sửa secret trên ACK, không quay về DB cũ |
-| Hypercare | Giai đoạn giám sát tăng cường sau cutover | Theo dõi 24–72 giờ theo chính sách |
-| RTO | Thời gian mục tiêu dịch vụ được khôi phục | 30 phút |
-| RPO | Mức mất dữ liệu tối đa được chấp nhận | 0 giao dịch đã xác nhận hoặc tối đa N phút theo BIA |
+| Migration | Moving data/systems from source to target | Old MySQL to RDS MySQL, file server to OSS |
+| Cutover | Switching official primary serving system | API shifts from old edge to new ALB |
+| DNS change | Updating domain records | `api.shop.example.com` CNAME pointed to new ALB |
+| DNS propagation | Resolvers/clients refreshing cached records | Some clients still hit old IP during TTL |
+| Failover | Switching to standby resources during an incident | RDS standby or DR region |
+| Blue/green | Two ready environments, switching traffic | Old and new both running to pre-test |
+| Canary | Shifting a portion of traffic or cohort | Start 1%, then 10%, 50%, 100% |
+| Maintenance window | Approved time window to apply changes | 00:00–02:00 with on-call staff |
+| Freeze writes | Preventing new writes on source data | API temporarily rejects new orders or shifts to unified writer |
+| Rollback | Reverting to the prior state via a designed procedure | Traffic and data writer safely returned to source |
+| Roll forward | Fixing the target and continuing on the new platform | Fix secret on ACK without reverting to old DB |
+| Hypercare | Intensive post-cutover monitoring period | Watch for 24–72 hours per policy |
+| RTO | Target maximum time to restore service | 30 minutes |
+| RPO | Maximum acceptable data loss | 0 confirmed transactions or up to N minutes per BIA |
 
-**Điểm cốt lõi:** DNS quyết định nơi client kết nối, còn database ownership quyết định nơi ghi dữ liệu. Hai chuyển đổi này phải được phối hợp nhưng không nhất thiết xảy ra trong cùng một giây.
+**Core point:** DNS decides where clients connect, whereas database ownership decides where data is written. These two switches must be coordinated, though they do not necessarily occur in the exact same second.
 
-## 3. Kiến trúc migration mẫu
+## 3. Sample Migration Architecture
 
 ~~~mermaid
 flowchart LR
-    U["Khách hàng / mobile / webhook"] --> DNS["Public DNS: api.shop.example.com"]
+    U["Customers / mobile / webhooks"] --> DNS["Public DNS: api.shop.example.com"]
     DNS --> OLD["Legacy edge / API"]
     DNS --> NEW["Alibaba Cloud ALB"]
-    OLD --> APP1["Spring Boot cũ"]
+    OLD --> APP1["Old Spring Boot"]
     APP1 --> DB1[("MySQL source")]
-    NEW --> APP2["ACK checkout-api mới"]
-    APP2 --> DB2[("RDS MySQL target")]
+    NEW --> APP2["New ACK checkout-api"]
+    APP2 --> DB2[("Target RDS MySQL")]
     DB1 -->|"DTS: full + incremental"| DB2
     APP1 --> FS["Legacy file store"]
     FS -->|"Verified file migration"| OSS[("OSS")]
@@ -78,208 +78,208 @@ flowchart LR
     APP2 --> OBS["SLS / ARMS / metrics"]
 ~~~
 
-Sơ đồ mô tả **giai đoạn chuẩn bị song song**, không có nghĩa cả app cũ lẫn app mới được phép ghi vào hai database độc lập. Trong suốt cutover cần xác định một **writer authority** duy nhất hoặc có thiết kế đa writer nhất quán được chứng minh riêng.
+The diagram depicts the **parallel preparation phase**; it does not mean old and new apps may write to two independent databases simultaneously. Throughout cutover, establish a single **writer authority** or a separately proven consistent multi-writer design.
 
-### 3.1. Những thứ phải sẵn sàng trước DNS cutover
+### 3.1. What Must Be Ready Before DNS Cutover
 
-- ALB mới đã có listener HTTPS, certificate và forwarding rules đúng Host/path.
-- ACK/ECS application đã sẵn sàng, đúng version image, environment variables và secret.
-- RDS đã có schema, dữ liệu và quyền tương thích.
-- OSS có đủ object, metadata, checksums và bucket policy.
-- Queue, scheduled jobs, outbox, callbacks và hệ thống thanh toán đã có kế hoạch chuyển.
-- RAM roles, KMS key, security groups, VPC, NAT và DNS resolution hoạt động.
-- Monitoring, alerts, synthetic probes và logs chạy ở cả hai hệ thống.
-- Có runbook rollback, chủ sở hữu và mốc ra quyết định.
+- New ALB has HTTPS listeners, certificates, and forwarding rules matching Host/path.
+- ACK/ECS application is ready with exact image version, environment variables, and secrets.
+- RDS has compatible schemas, data, and privileges.
+- OSS holds required objects, metadata, checksums, and bucket policies.
+- Queues, scheduled jobs, outboxes, callbacks, and payment systems have transition plans.
+- RAM roles, KMS keys, security groups, VPC, NAT, and DNS resolution work.
+- Monitoring, alerts, synthetic probes, and logs run on both systems.
+- Rollback runbook, owners, and decision milestones are in place.
 
-Không nên chuyển DNS chỉ vì status của các resource Alibaba Cloud là **Running**. Tiêu chí phải dựa vào **hành trình nghiệp vụ end-to-end**.
+Never switch DNS just because Alibaba Cloud resources show **Running**. Criteria must be based on **end-to-end business journeys**.
 
-## 4. Chọn chiến lược cutover theo mức chấp nhận gián đoạn
+## 4. Choosing a Cutover Strategy by Disruption Tolerance
 
-### 4.1. Big-bang với maintenance window
+### 4.1. Big-Bang with a Maintenance Window
 
-Các bước khái quát:
+High-level steps:
 
-1. Thông báo bảo trì.
-2. Chặn writes tới source và đợi các giao dịch đang chạy kết thúc.
-3. Đồng bộ nốt dữ liệu, kiểm tra consistency.
-4. Cho phép target trở thành writer duy nhất.
-5. Chuyển traffic qua DNS/edge.
-6. Chạy smoke tests và mở dịch vụ.
-7. Theo dõi hypercare.
+1. Announce maintenance.
+2. Block writes to source and wait for in-flight transactions to finish.
+3. Sync final data and check consistency.
+4. Promote target as sole writer.
+5. Switch traffic via DNS/edge.
+6. Run smoke tests and reopen service.
+7. Monitor during hypercare.
 
-**Ưu điểm:** đơn giản hơn về consistency. **Nhược điểm:** có khoảng không thể ghi dữ liệu; thời gian downtime có thể chịu ảnh hưởng DNS cache và việc chuyển kết nối.
+**Pros:** simpler consistency. **Cons:** write-unavailable period; effective downtime can be prolonged by DNS caching and connection switching.
 
-Hợp với ứng dụng nội bộ, giao dịch thấp hoặc business chấp nhận maintenance.
+Fits internal apps, low-transaction systems, or businesses accepting maintenance windows.
 
-### 4.2. Near-zero-downtime với incremental replication
+### 4.2. Near-Zero-Downtime with Incremental Replication
 
-Trước cutover, chạy **schema/full + incremental data migration** bằng Alibaba Cloud DTS để target bám các thay đổi của source. Trong cửa sổ cuối:
+Before cutover, run **schema/full + incremental data migration** via Alibaba Cloud DTS so target tracks source changes. In the final window:
 
-- Tạm ngừng writes ngắn.
-- Đợi sync lag về ngưỡng chấp nhận và trạng thái ổn định.
-- Xác minh business checkpoints.
-- Chuyển writer authority và traffic.
-- Khôi phục writes trên target.
+- Pause writes briefly.
+- Wait for sync lag to fall within threshold and stabilize.
+- Verify business checkpoints.
+- Switch writer authority and traffic.
+- Resume writes on target.
 
-Đây là cách **giảm** thời gian ngừng ghi; không được gọi là zero-downtime khi chưa có phép đo xác nhận. DTS không tự đổi DNS, không tự bảo đảm ứng dụng mới đúng và không tự loại bỏ client còn cache địa chỉ cũ.
+This **reduces** write-freeze duration; never label it zero-downtime without empirical measurements. DTS does not automatically change DNS, validate the new app, or evict stale client caches.
 
-### 4.3. Blue/green hoặc canary trên tầng HTTP
+### 4.3. Blue/Green or Canary at the HTTP Layer
 
-Nếu old/new backend có thể cùng đọc/ghi **một nguồn dữ liệu được điều phối nhất quán**, có thể chuyển một phần traffic qua ALB routing hoặc giải pháp traffic management, quan sát rồi tăng dần.
+If old/new backends can read/write **a single coordinated data source consistently**, shift traffic gradually via ALB routing or traffic management, observe, and ramp up.
 
-**Điều kiện tiên quyết:** giải quyết ranh giới database writer, session state, schema compatibility và idempotency trước. Chuyển 10% khách hàng sang app mới đang ghi DB mới, 90% vẫn ghi DB cũ **không an toàn** nếu không có cơ chế nhất quán được thiết kế và kiểm thử.
+**Prerequisites:** resolve database writer boundaries, session state, schema compatibility, and idempotency first. Routing 10% of customers to a new app writing to a new DB while 90% write to the old DB is **unsafe** without a designed and tested consistency mechanism.
 
-### 4.4. Ma trận lựa chọn
+### 4.4. Selection Matrix
 
-| Nhu cầu | Phương án cần cân nhắc | Rủi ro nổi bật |
+| Need | Approach to Consider | Key Risk |
 |---|---|---|
-| Chấp nhận maintenance 1 giờ | Big-bang + freeze writes | Thời gian dừng và DNS cache |
-| Dữ liệu lớn, downtime hạn chế | DTS full + incremental + ngừng ghi ngắn | Binlog, lag, consistency |
-| Có gateway/ingress chung | Blue/green ở ALB/edge | Writer split, routing và session |
-| Chuyển từng phần nhỏ | Canary theo cohort, path, tenant | Schema/data compatibility |
-| Cần failback sau migration | Reverse sync đã thử hoặc phương án dữ liệu khác | Divergence và reverse replication |
-| Multi-region traffic management | GTM / giải pháp DNS traffic có health check | DNS cache, routing không tức thời |
+| 1-hour maintenance acceptable | Big-bang + freeze writes | Outage length and DNS cache |
+| Large data, tight downtime | DTS full + incremental + brief write stop | Binlogs, lag, consistency |
+| Shared gateway/ingress | Blue/green at ALB/edge | Writer split, routing, and sessions |
+| Small incremental shifts | Canary by cohort, path, tenant | Schema/data compatibility |
+| Need post-migration failback | Pre-tested reverse sync or other data plan | Divergence and reverse replication |
+| Multi-region traffic management | GTM / health-checked DNS traffic routing | DNS cache, non-instantaneous routing |
 
-## 5. Business Impact Analysis và success criteria
+## 5. Business Impact Analysis and Success Criteria
 
-### 5.1. Không đặt downtime bằng cảm tính
+### 5.1. Never Guess Downtime Targets
 
-Trước cutover, Product và SRE cùng xác định:
+Before cutover, Product and SRE jointly define:
 
-- User journeys không được mất: đăng nhập, tạo đơn, thanh toán, tra hóa đơn.
-- Số phút đọc/ghi được phép ngừng.
-- Có được đặt hệ thống vào **read-only** không?
-- Người dùng có được thấy HTTP 503 và thông báo bảo trì trong bao lâu?
-- Có cho phép queue các yêu cầu mới không? Nếu có, hệ thống phải **lưu bền vững và có khả năng replay** trước khi xác nhận thành công.
-- RPO của orders và payments, cách đối soát trạng thái bên thứ ba.
-- Các mốc business peak cần tránh: flash sale, tháng tài chính, thanh toán lương.
-- Pháp lý hoặc SLA yêu cầu thông báo và người phê duyệt nào.
+- User journeys that must not lose data: login, order placement, payment, invoice lookup.
+- Allowed minutes of read/write downtime.
+- Can the system be placed in **read-only** mode?
+- May users see HTTP 503 and maintenance notices, and for how long?
+- Can new requests be queued? If so, the system must **persist them durably and support replay** before acknowledging success.
+- Order and payment RPO, and how third-party statuses reconcile.
+- Peak business dates to avoid: flash sales, financial close, payroll days.
+- Which notifications and approvers are required by regulations or SLAs.
 
-### 5.2. Bảng tiêu chí nghiệm thu minh họa
+### 5.2. Illustrative Acceptance Criteria Table
 
-| Tiêu chí | Mục tiêu giả định | Phép đo |
+| Criterion | Assumed Target | Measurement |
 |---|---|---|
-| Không mất đơn đã xác nhận | 0 | Reconciliation IDs/outbox/payment |
-| Planned write unavailability | Tối đa 10 phút | Synthetic create-order probe |
-| End-to-end service downtime | Tối đa 15 phút | External probes từ nhiều địa điểm |
-| HTTP 5xx ratio | Không vượt 1% trong cửa sổ được duyệt | ALB + app metrics |
-| P95 checkout latency | Dưới 1,5 giây sau ổn định | ARMS/tracing |
-| Database incremental lag trước freeze | Dưới 5 giây và ổn định | DTS console + checkpoint |
-| Target database writer | Duy nhất target sau commit | DB sessions và application telemetry |
-| TLS/Auth/Webhook | 100% critical checks PASS | Synthetic và integration tests |
-| Rollback readiness | Thực thi trong 20 phút nếu còn an toàn | Runbook drill |
-| Monitoring/alerts | Đầy đủ, có dữ liệu từ cả paths | SLS/ARMS/ALB/dashboard |
+| Zero lost confirmed orders | 0 | Reconciliation of IDs/outbox/payments |
+| Planned write unavailability | Max 10 minutes | Synthetic create-order probe |
+| End-to-end service downtime | Max 15 minutes | External probes from multiple locations |
+| HTTP 5xx ratio | Not exceeding 1% in approved window | ALB + app metrics |
+| P95 checkout latency | Under 1.5 seconds once stabilized | ARMS/tracing |
+| Database incremental lag before freeze | Under 5 seconds and stable | DTS console + checkpoint |
+| Target database writer | Solely target after commit | DB sessions and app telemetry |
+| TLS/Auth/Webhook | 100% critical checks PASS | Synthetic and integration tests |
+| Rollback readiness | Executable within 20 minutes if still safe | Runbook drill |
+| Monitoring/alerts | Complete, data flowing from both paths | SLS/ARMS/ALB/dashboards |
 
-**Đây là số minh họa cho bài học**, không phải mức cam kết Alibaba Cloud. Cần chọn ngưỡng phù hợp SLO/RTO/RPO và lưu văn bản phê duyệt.
+**Values are illustrative for learning**, not Alibaba Cloud commitments. Choose thresholds matching approved SLO/RTO/RPO and keep written sign-off.
 
-### 5.3. Tiêu chí go/no-go phải đo được
+### 5.3. Go/No-Go Criteria Must Be Measurable
 
-Không viết “hệ thống có vẻ ổn”. Ví dụ:
+Never write "system looks okay." Example:
 
-- DTS ở giai đoạn incremental và không có dữ liệu lỗi;
-- Đã freeze writes, không còn giao dịch nguồn mới;
-- Checkpoint dữ liệu source/target khớp;
-- Synthetic order qua target thành công;
-- Không có lỗi TLS/Host/WAF nghiêm trọng;
-- Đội trực đầy đủ, on-call có quyền rollback;
-- Old edge còn sẵn sàng trong cửa sổ dual-DNS;
-- Quota/IP/capacity ở target đủ peak load.
+- DTS is in incremental stage with zero error records;
+- Writes are frozen, zero new source transactions;
+- Source/target data checkpoints match;
+- Synthetic order via target succeeds;
+- Zero critical TLS/Host/WAF errors;
+- Full on-call roster present, on-call authorized to roll back;
+- Old edge remains available during dual-DNS window;
+- Target quotas/IPs/capacity handle peak load.
 
-Nếu một điều kiện trọng yếu FAIL hoặc UNKNOWN, phải hoãn hoặc có risk acceptance chính thức; không tự suy đoán thành PASS.
+If any critical condition is FAIL or UNKNOWN, defer or secure formal risk acceptance; never guess it as PASS.
 
-## 6. Phân chia trách nhiệm và quyền quyết định
+## 6. Division of Responsibilities and Decision Authority
 
-| Vai trò | Trách nhiệm trước cutover | Tại T0 | Sau cutover |
+| Role | Before Cutover | At T0 | After Cutover |
 |---|---|---|---|
-| Cutover commander | Lập runbook, điều phối owner | Ra lệnh GO/STOP/ROLLBACK | Chốt kết quả và incident |
-| Business owner | Duyệt maintenance và tác động | Quyết định mức chấp nhận dịch vụ | Xác nhận nghiệp vụ |
-| DBA/Data lead | DTS, backup, checkpoint, writer | Freeze/sync/commit DB | Đối soát dữ liệu |
+| Cutover commander | Author runbook, align owners | Issue GO/STOP/ROLLBACK orders | Close out results and incidents |
+| Business owner | Approve maintenance and impact | Decide service acceptability | Confirm business operations |
+| DBA/Data lead | DTS, backups, checkpoints, writer | Freeze/sync/commit DB | Reconcile data |
 | Platform/SRE | VPC, ACK/ECS, ALB, autoscaling | Traffic shift, monitoring | Capacity, hypercare |
-| DNS/Network owner | TTL, records, certificates, routes | Đổi record, kiểm resolver | Giữ old edge và theo dõi cache |
-| App lead | API, jobs, sessions, feature flags | Smoke tests và bật writes | Theo dõi lỗi/latency |
-| Security/Compliance | RAM, KMS, WAF, audit, PII | Kiểm soát thay đổi rủi ro | Audit và credential cleanup |
-| Incident scribe | Mốc UTC, lệnh, evidence | Ghi mọi quyết định | Báo cáo downtime |
-| External integrations owner | PSP/webhook/email/SMS | Xác minh callback routes | Reconciliation và backlog |
+| DNS/Network owner | TTLs, records, certificates, routes | Flip records, inspect resolvers | Maintain old edge and watch caches |
+| App lead | APIs, jobs, sessions, feature flags | Smoke tests and enable writes | Monitor errors/latency |
+| Security/Compliance | RAM, KMS, WAF, audit, PII | Control risky changes | Audit and credential cleanup |
+| Incident scribe | UTC timestamps, commands, evidence | Log every decision | Draft downtime report |
+| External integrations owner | PSP/webhook/email/SMS | Verify callback routes | Reconciliation and backlog |
 
-**Đặt một commander duy nhất** điều phối thứ tự. Không để DBA, DNS owner và application owner cùng tự chuyển cấu hình theo giờ riêng mà chưa có một chuỗi “ready → freeze → commit → route”.
+**Appoint one single commander** to coordinate sequence. Never let DBA, DNS owner, and app owner apply config changes on independent clocks without a unified "ready → freeze → commit → route" chain.
 
-### 6.1. Phê duyệt thay đổi có kiểm soát
+### 6.1. Controlled Change Approval
 
-Một change ticket nên có:
+A change ticket should contain:
 
-- Thông tin domain, source/target endpoints và region.
-- Phạm vi giao dịch bị ảnh hưởng.
-- Maintenance window theo múi giờ và UTC.
-- Runbook version và Git commit.
-- Checkpoint/snapshot backup, yêu cầu RPO/RTO.
-- Phương án forward/rollback.
-- Người có quyền commit và người xác minh.
-- Kênh bridge/war-room, số liên lạc và điều kiện dừng.
+- Domain details, source/target endpoints, and region.
+- Scope of impacted transactions.
+- Maintenance window in local timezones and UTC.
+- Runbook version and Git commit.
+- Checkpoint/snapshot backups, RPO/RTO targets.
+- Forward/rollback options.
+- Commit authority and verifiers.
+- War-room/bridge channel, contacts, and stop conditions.
 
-## 7. Diễn tập cutover không được bỏ qua
+## 7. Cutover Rehearsals Cannot Be Skipped
 
-### 7.1. Dry-run là gì?
+### 7.1. What Is a Dry-Run?
 
-**Dry-run** là diễn tập chuỗi thao tác migration trên staging hoặc môi trường tương đương, dùng dữ liệu giả hoặc dữ liệu đã ẩn danh, có đo thời gian, phát hiện lỗi và đánh giá runbook.
+A **dry-run** rehearses the migration sequence on staging or an equivalent environment using synthetic or anonymized data, timing each step, catching errors, and refining the runbook.
 
-Không coi “đã deploy app mới lên ACK” là một cuộc diễn tập cutover. Phải thử **cả trình tự chuyển writer, route, DNS, validate, rollback, giữ old edge và xử lý stale clients**.
+Never treat "new app deployed on ACK" as a cutover rehearsal. You must test **writer switching, routing, DNS, validation, rollback, keeping the old edge, and handling stale clients**.
 
-### 7.2. Các mức diễn tập
+### 7.2. Rehearsal Levels
 
-| Mức | Phạm vi | Giá trị |
+| Level | Scope | Value |
 |---|---|---|
-| Tabletop | Đi qua runbook trên giấy | Tìm bước mơ hồ, owner thiếu, quyền thiếu |
-| Preflight technical | Thử network, cert, RDS, OSS, ACK, probes | Tìm kết nối và quyền không hợp lệ |
-| Functional cutover lab | Chuyển app/dữ liệu giả + DNS lab | Đo downtime, lag, rollback |
-| Load/performance rehearsal | Traffic giả gần peak, cutover dưới tải | Kiểm tra headroom/timeout/retry |
-| Failure injection | DTS lag, resolver stale, target 5xx | Xác minh STOP/ROLLBACK |
-| Full dress rehearsal | Mô phỏng time window, người trực, quyết định | Kiểm tra phối hợp end-to-end |
+| Tabletop | Walk through runbook on paper | Catches ambiguous steps, missing owners, missing rights |
+| Preflight technical | Test network, certs, RDS, OSS, ACK, probes | Catches invalid connections and permissions |
+| Functional cutover lab | Switch dummy app/data + lab DNS | Measures downtime, lag, rollback |
+| Load/performance rehearsal | Simulated near-peak traffic, cut over under load | Verifies headroom/timeouts/retries |
+| Failure injection | DTS lag, stale resolvers, target 5xx | Validates STOP/ROLLBACK |
+| Full dress rehearsal | Simulates time window, on-call staff, decisions | Tests end-to-end coordination |
 
-### 7.3. Tính tương đương môi trường
+### 7.3. Environment Equivalence
 
-Một lab dùng database 1 GB không chứng minh restore/initial sync của production 2 TB hoàn thành cùng thời gian. Với bài test đáng tin:
+A lab with a 1 GB database does not prove a 2 TB production restore/initial sync finishes in the same time. For trustworthy tests:
 
-- Dung lượng và cardinality dữ liệu đại diện.
-- Tốc độ writes/reads/queue phù hợp.
-- Network topology/VPC/NAT/firewall gần production.
-- Cùng loại ALB/ACK node pools/engine version.
-- Tương thích schema, indexes và constraints.
-- Có external integration stubs đủ kiểm tra callback/timeout.
-- Quyền RAM/KMS/CORS/cert được cấu hình gần với thực tế.
-- Giữ bí mật, không copy raw PII/credential vào lab.
+- Representative data size and cardinality.
+- Realistic write/read/queue rates.
+- Network topology/VPC/NAT/firewalls close to production.
+- Matching ALB/ACK node pools/engine versions.
+- Compatible schemas, indexes, and constraints.
+- External integration stubs sufficient to test callbacks/timeouts.
+- RAM/KMS/CORS/cert permissions configured close to reality.
+- Preserve secrecy; never copy raw PII/credentials into labs.
 
-Nếu không tái hiện được hoàn toàn, ghi **điểm khác biệt và độ tin cậy của phép đo**.
+Where full parity is impossible, document **differences and measurement confidence**.
 
-## 8. Timeline T-minus, T-zero và T-plus
+## 8. T-Minus, T-Zero, and T-Plus Timeline
 
-Một cutover có thể dùng kế hoạch sau (các mốc ví dụ, thay theo BIA):
+A cutover might follow this plan (illustrative milestones; adapt per BIA):
 
-| Mốc | Công việc | Bằng chứng/owner |
+| Milestone | Task | Evidence / Owner |
 |---|---|---|
-| T-14 ngày | Inventory dependencies, đánh giá RTO/RPO, chạy DTS full sync | Data/platform |
-| T-7 ngày | Diễn tập end-to-end lần 1, sửa runbook | All leads |
-| T-3 ngày | Hoàn tất application/API tests, WAF, DNS, TLS, backup | SRE/security |
-| T-2 ngày | Hạ TTL record theo mức DNS edition hỗ trợ | DNS owner |
-| T-1 ngày | Xác minh TTL cũ đã trôi qua, DTS lag ổn định | DNS/DBA |
-| T-4 giờ | Freeze release, confirm support/on-call, backup final | Commander |
-| T-1 giờ | Preflight ALB, ACK, RDS, OSS, queue, security | Tech leads |
-| T-15 phút | War-room, final GO/NO-GO, kiểm tra probes | Commander |
-| T0 | Bật write freeze, drain request/jobs, đánh dấu checkpoint | App/DBA |
-| T+5 phút | Xác nhận incremental sync bắt kịp và consistency | DBA |
-| T+8 phút | Chuyển database writer sang target và kiểm test | DBA/App |
-| T+10 phút | Chuyển edge/DNS, cho phép traffic theo kế hoạch | DNS/SRE |
-| T+15 phút | Chạy E2E checks, theo dõi 5xx/latency/orders | QA/SRE |
-| T+30 phút | Phê duyệt GO hoặc rollback trước deadline | Commander |
-| T+2 giờ | Đối soát backlog/callbacks/dữ liệu | App/Data |
-| T+24–72 giờ | Hypercare và tối ưu, quyết định decommission | All leads |
+| T-14 days | Inventory dependencies, assess RTO/RPO, start DTS full sync | Data/platform |
+| T-7 days | End-to-end rehearsal #1, refine runbook | All leads |
+| T-3 days | Complete app/API tests, WAF, DNS, TLS, backups | SRE/security |
+| T-2 days | Lower record TTL per DNS edition support | DNS owner |
+| T-1 day | Verify old TTL expired, DTS lag stable | DNS/DBA |
+| T-4 hours | Freeze releases, confirm support/on-call, final backup | Commander |
+| T-1 hour | Preflight ALB, ACK, RDS, OSS, queues, security | Tech leads |
+| T-15 min | War-room, final GO/NO-GO, verify probes | Commander |
+| T0 | Enable write freeze, drain requests/jobs, mark checkpoint | App/DBA |
+| T+5 min | Confirm incremental sync caught up and consistent | DBA |
+| T+8 min | Switch database writer to target and verify | DBA/App |
+| T+10 min | Switch edge/DNS, allow traffic per plan | DNS/SRE |
+| T+15 min | Run E2E checks, watch 5xx/latency/orders | QA/SRE |
+| T+30 min | Approve GO or trigger rollback before deadline | Commander |
+| T+2 hours | Reconcile backlog/callbacks/data | App/Data |
+| T+24–72 hours | Hypercare and tuning, decide decommission | All leads |
 
-**Không sử dụng chính xác bảng mốc giả định như lịch chạy thật.** Nếu công việc ở T+5 phút chưa xong, không được tự động làm tiếp bước T+8 phút. Runbook dùng **điều kiện chuyển trạng thái**, không chỉ đặt đồng hồ.
+**Never follow this hypothetical schedule as a literal clock.** If the T+5 minute step has not finished, never blindly proceed to T+8 minutes. Runbooks advance on **state-transition gates**, not wall-clock alarms.
 
-## 9. Độ trễ DNS: TTL là yếu tố cần thiết nhưng không đủ
+## 9. DNS Propagation Delay: TTL Is Necessary but Insufficient
 
-### 9.1. DNS caching vận hành ra sao?
+### 9.1. How DNS Caching Works
 
-**TTL (Time to Live)** là thời gian resolver được phép cache một câu trả lời DNS. Khi authoritative DNS đổi record, các recursive resolvers có thể vẫn giữ câu trả lời cũ tới lúc TTL hết. Hành vi tại ISP, corporate DNS, trình duyệt, JVM/mobile app và connection pools còn có thể khiến client tiếp tục tới địa chỉ cũ lâu hơn dự kiến.
+**TTL (Time to Live)** is how long a resolver may cache a DNS response. When authoritative DNS updates a record, recursive resolvers can still serve the old answer until TTL expires. ISP resolvers, corporate DNS, browsers, JVM/mobile apps, and connection pools can keep clients hitting the old address even longer.
 
 ~~~mermaid
 sequenceDiagram
@@ -300,57 +300,57 @@ sequenceDiagram
     R-->>C: New endpoint
 ~~~
 
-Theo tài liệu Alibaba Cloud DNS, bản ghi mới chưa từng được cache có thể có hiệu lực nhanh, nhưng **bản ghi sửa/xóa** thường phải chờ cache hết TTL cũ. Một số recursive resolvers có thể giữ lâu hơn giá trị đặt; vì vậy **không có thời điểm chuyển DNS toàn cầu chính xác tuyệt đối**.
+Per Alibaba Cloud DNS docs, brand-new uncached records take effect quickly, whereas **modified/deleted records** usually wait for old cached TTLs to expire. Some recursive resolvers cache longer than the set TTL; therefore **there is no single exact global DNS cutover instant**.
 
-[Tài liệu: DNS resolution effective time](https://www.alibabacloud.com/help/en/dns/pubz-parse-effective-time-faq).
+[Docs: DNS resolution effective time](https://www.alibabacloud.com/help/en/dns/pubz-parse-effective-time-faq).
 
-### 9.2. Hạ TTL phải làm đủ sớm
+### 9.2. Lowering TTL Must Happen Early Enough
 
-Ví dụ:
+Example:
 
-- TTL hiện tại: **3600 giây**.
-- Muốn TTL khi cutover: **300 giây**.
-- T-2 ngày: chỉnh TTL từ 3600 xuống 300.
-- Chờ **ít nhất một chu kỳ TTL cũ** (cộng buffer theo chính sách và tình hình resolvers).
-- Xác nhận các resolver thực đã nhận TTL mới trước T0.
-- T0: đổi giá trị record từ old endpoint sang ALB mới.
-- Giữ old endpoint hữu dụng sau T0 vì có khách hàng/resolver cache lâu.
+- Current TTL: **3600 seconds**.
+- Desired cutover TTL: **300 seconds**.
+- T-2 days: lower TTL from 3600 to 300.
+- Wait **at least one old TTL cycle** (plus buffer per policy and resolver behavior).
+- Verify live resolvers reflect the new TTL before T0.
+- T0: change the record value from old endpoint to new ALB.
+- Keep the old endpoint useful after T0 for long-caching clients/resolvers.
 
-**Sai cách:** T0 mới đổi TTL từ 3600 xuống 60 rồi lập tức sửa record. Nhiều resolver đã cache theo TTL 3600 từ trước nên không thể bắt chúng quên cache sớm.
+**Wrong way:** lowering TTL from 3600 to 60 at T0 and immediately editing the record. Many resolvers already cached the 3600-second TTL and cannot be forced to flush early.
 
-### 9.3. TTL thấp không phải zero downtime
+### 9.3. Low TTL Does Not Mean Zero Downtime
 
-TTL 60 hoặc 300 giây chỉ là một phần dự đoán. Thời gian chuyển quan sát được còn phụ thuộc:
+A 60- or 300-second TTL is only part of the equation. Observed transition time also depends on:
 
-- Recursive resolvers tôn trọng hoặc ghi đè TTL.
-- Browser/mobile/JVM DNS cache.
-- HTTP Keep-Alive, HTTP/2 và WebSocket long-lived connections.
-- Proxy/CDN và internal/private DNS caches.
-- IPv4 A, IPv6 AAAA, CNAME chain hoặc alias records.
-- Session affinity, TLS and retry settings.
-- Giám sát resolver ở từng network/region.
+- Recursive resolvers honoring or overriding TTLs.
+- Browser/mobile/JVM DNS caches.
+- HTTP Keep-Alive, HTTP/2, and WebSocket long-lived connections.
+- Proxies/CDNs and internal/private DNS caches.
+- IPv4 `A`, IPv6 `AAAA`, CNAME chains, or alias records.
+- Session affinity, TLS, and retry settings.
+- Resolver monitoring across networks/regions.
 
-Do đó cần **giữ đường đi cũ hoạt động hoặc forward traffic có kiểm soát**, không shutdown source ngay sau khi đổi record.
+Hence **keep the old path operational or forward traffic under control** rather than shutting down the source right after updating DNS.
 
-### 9.4. DNS record change khác thay NS nameservers
+### 9.4. Changing DNS Records vs. Changing NS Nameservers
 
-| Hành động | Điểm thay đổi | Điều cần lưu ý |
+| Action | What Changes | Caveats |
 |---|---|---|
-| Đổi A/CNAME | IP hoặc target DNS của một hostname | Phụ thuộc TTL record cũ và caches |
-| Đổi record TXT/MX | Xác minh hoặc mail routing | Có dịch vụ khác bị ảnh hưởng |
-| Đổi authoritative NS | Nhà cung cấp DNS của toàn zone | Cache delegation NS ở registrar/TLD có thể lâu |
-| Đổi CNAME sang ALB | Edge đích của app | TLS/Host/routing và DNS cache |
-| Đổi DNS bằng GTM | Câu trả lời theo health/weights | DNS-level steering, không điều khiển session đã kết nối |
+| Change A/CNAME | IP or DNS target of one hostname | Bound by old record TTL and caches |
+| Change TXT/MX | Verification or mail routing | Other services may be impacted |
+| Change authoritative NS | DNS provider for the entire zone | NS delegation caches at registrar/TLD can linger |
+| Change CNAME to ALB | App edge target | TLS/Host/routing and DNS caching |
+| Change DNS via GTM | Answers based on health/weights | DNS-level steering; does not move open connections |
 
-Theo Alibaba Cloud, thay nameservers có thể mất **tới khoảng 48 giờ** để propagation trên một số TLD; nếu di chuyển DNS hosting, phải duy trì dữ liệu zone **nhất quán ở cả old và new DNS providers** trong thời gian chuyển. [Alibaba Cloud DNS NS FAQ](https://www.alibabacloud.com/help/en/dns/pubz-dns-server-related-faq).
+According to Alibaba Cloud, changing nameservers can take **up to ~48 hours** to propagate on some TLDs; if migrating DNS hosting, keep zone records **identical on both old and new DNS providers** during transition. [Alibaba Cloud DNS NS FAQ](https://www.alibabacloud.com/help/en/dns/pubz-dns-server-related-faq).
 
-**Đừng lồng một migration authoritative DNS không cần thiết vào cùng cửa sổ application cutover**; nếu cần, lập một bước dự án riêng.
+**Avoid bundling an unnecessary authoritative DNS migration into the application cutover window**; if needed, run it as a separate project phase.
 
-## 10. CNAME cho Alibaba Cloud ALB và những kiểm tra bắt buộc
+## 10. CNAME for Alibaba Cloud ALB and Mandatory Checks
 
-### 10.1. Trỏ domain sang ALB
+### 10.1. Pointing a Domain to ALB
 
-Với public ALB, cách được khuyến nghị là dùng **CNAME của domain do doanh nghiệp sở hữu** trỏ tới **DNS name của ALB instance**.
+For a public ALB, the recommended setup is a **CNAME on your enterprise-owned domain** pointing to the **ALB instance's DNS name**.
 
 ~~~text
 Hostname: api.shop.example.com
@@ -359,71 +359,71 @@ Record value: <your-alb-dns-name-provided-by-console>
 TTL: <reviewed-value-supported-by-your-DNS-edition>
 ~~~
 
-**Không tự dùng EIP/VIP của một AZ để tạo A record thay cho CNAME nếu không có lý do và cơ chế failover riêng.** ALB CNAME cho phép ALB trả về địa chỉ của các zone còn hoạt động khi có zone failure.
+**Do not pin one AZ's EIP/VIP into an A record instead of using CNAME without a specific reason and failover mechanism.** Using the ALB CNAME allows ALB to return healthy zone addresses if a zone fails.
 
-Theo tài liệu ALB cập nhật, **ALB DNS name của instance mới không được dùng làm địa chỉ truy cập nghiệp vụ trực tiếp**. Truy cập trực tiếp có thể nhận 403 hoặc trang từ chối; phải dùng custom domain và CNAME phù hợp. [Tài liệu cấu hình CNAME cho ALB](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-cname-resolution-for-alb).
+Per updated ALB docs, **the new instance's ALB DNS name must not be used directly as a business access URL**. Direct requests can receive 403 or a rejection page; use a custom domain and proper CNAME. [Docs: Configure CNAME for ALB](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-cname-resolution-for-alb).
 
-### 10.2. Kiểm tra đúng trước cutover
+### 10.2. Pre-Cutover Verifications
 
-- ALB public/private mode và vSwitch AZ tương ứng.
-- HTTPS listener, backend server group, port, path, forwarding rules.
-- Certificate SAN/CN hợp với **api.shop.example.com**, không chỉ tên ALB.
-- WAF/CDN/routing có dùng tên miền khác và cơ chế forwarding không?
-- Access control, Security Group, Network ACL cho phép end-user và health check.
-- Health check path phản ánh readiness nhưng không quá phụ thuộc một dịch vụ chậm.
-- External provider callback/webhook có allowlist IP/host hay không.
-- CORS origins, OAuth callback URIs, cookie Domain/SameSite/Secure và CSP đã kiểm.
-- Nếu dùng IPv6, đã có AAAA/dual-stack hoặc kế hoạch rõ ràng.
-- Nếu hostname là apex domain, CNAME có thể không phù hợp DNS chuẩn; cần xem ALIAS/ANAME hoặc sản phẩm DNS hỗ trợ và thiết kế riêng.
+- ALB public/private mode and matching AZ vSwitches.
+- HTTPS listener, backend server group, ports, paths, forwarding rules.
+- Certificate SAN/CN matches **api.shop.example.com**, not just the ALB name.
+- Does WAF/CDN/routing use another domain or forwarding mechanism?
+- Access controls, Security Groups, Network ACLs permit end users and health checks.
+- Health check path reflects readiness without over-relying on slow dependencies.
+- External provider callbacks/webhooks allowlist IPs or hosts?
+- CORS origins, OAuth callback URIs, cookie `Domain`/`SameSite`/`Secure`, and CSP verified.
+- If using IPv6, `AAAA`/dual-stack or clear plan in place.
+- If the hostname is an apex domain, standard CNAME may be unsuitable; evaluate ALIAS/ANAME or supported DNS products separately.
 
-### 10.3. Giới hạn ALB health check
+### 10.3. Limitations of ALB Health Checks
 
-ALB có health checks và routing tránh backend unhealthy, nhưng khi **mọi backend của một server group đều unhealthy**, ALB có cơ chế **fail-open** trong một số tình huống và vẫn phân phối request tới các backend đó. Vì vậy không kết luận service sẽ an toàn chỉ vì có health check; cần business synthetic probes và 5xx SLI. [ALB health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check).
+ALB runs health checks to steer away from unhealthy backends, yet when **every backend in a server group is unhealthy**, ALB triggers a **fail-open** mechanism in some situations and still forwards requests to them. Never assume health checks alone guarantee safety; pair them with business synthetic probes and 5xx SLIs. [ALB health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check).
 
-## 11. Kiểm tra DNS trước và sau bằng công cụ đọc-only
+## 11. Read-Only Pre/Post DNS Verification Tools
 
-Các ví dụ dùng domain **api.shop.example.com** mang tính minh họa, không phải domain doanh nghiệp thật.
+Examples use **api.shop.example.com** illustratively, not a real enterprise domain.
 
-### 11.1. Kiểm tra từ nhiều resolver
+### 11.1. Querying Multiple Resolvers
 
 ~~~bash
-# Resolver của môi trường đang chạy
+# Current environment's resolver
 dig api.shop.example.com CNAME +noall +answer
 dig api.shop.example.com A +noall +answer
 
-# Các public resolvers (chỉ sử dụng theo chính sách mạng được phép)
+# Public resolvers (use only per permitted network policy)
 dig @1.1.1.1 api.shop.example.com A +noall +answer
 dig @8.8.8.8 api.shop.example.com A +noall +answer
 dig @223.5.5.5 api.shop.example.com A +noall +answer
 
-# Xem chuỗi truy vấn DNS và authoritative delegation
+# Trace full DNS resolution chain and authoritative delegation
 dig +trace api.shop.example.com
 ~~~
 
-Có thể dùng **nslookup** trên Windows:
+On Windows, use **`nslookup`**:
 
 ~~~powershell
 nslookup -type=CNAME api.shop.example.com
 nslookup api.shop.example.com 223.5.5.5
 ~~~
 
-Các lệnh chỉ đọc DNS. Không có kết quả đồng nhất giữa vài public resolvers **không tự chứng minh** mọi người dùng đã chuyển; cần telemetry từ mạng thực và các external probes.
+These are read-only DNS commands. Identical results across a few public resolvers **do not prove** all users switched; combine with real network telemetry and external probes.
 
-### 11.2. Phân biệt authoritative answer với recursive cache
+### 11.2. Authoritative Answer vs. Recursive Cache
 
-- Query authoritative DNS server cho thấy record mới đã được xuất bản.
-- Query recursive resolver cho biết câu trả lời nơi client có thể nhận.
-- DNS caches ở ứng dụng và connection pools có thể vẫn sử dụng địa chỉ cũ.
+- Querying the authoritative DNS server proves the new record is published.
+- Querying recursive resolvers shows what clients in that network may receive.
+- Application DNS caches and connection pools can still hold old addresses.
 
-Cần ghi kèm TTL, thời gian UTC, resolver, A/AAAA/CNAME và câu trả lời nhận được. Không chỉ ghi một screenshot từ máy quản trị.
+Always record TTL, UTC time, resolver, A/AAAA/CNAME, and the returned answer—not just a screenshot from an admin laptop.
 
-### 11.3. Health check target trước khi đổi domain
+### 11.3. Health-Checking the Target Before Switching the Domain
 
-**Ưu tiên:** dựng hostname pre-cutover đã được phê duyệt như **cutover-lab.shop.example.com** hoặc **preprod-api.shop.example.com**, CNAME sang ALB mới, cấu hình TLS và Host forwarding hợp lệ, rồi chạy synthetic API end-to-end trên hostname này.
+**Preferred:** set up an approved pre-cutover hostname like **cutover-lab.shop.example.com** or **preprod-api.shop.example.com**, CNAME it to the new ALB, bind valid TLS and Host forwarding rules, and run end-to-end synthetic API tests on that hostname.
 
-Không dùng lệnh **curl https://alb-name...** để kết luận ALB production đã sẵn vì ALB DNS name không dành cho truy cập trực tiếp sau nâng cấp. Nếu phải kiểm tra request theo domain production trước cutover, cần giải pháp test giữ đúng TLS SNI và Host (chẳng hạn request routing trong môi trường kiểm thử riêng), có thể dùng **curl --connect-to** sau khi được network owner xác minh endpoint/test support.
+Never run `curl https://alb-name...` to judge production ALB readiness, since ALB DNS names are not intended for direct access. If you must test the production domain pre-cutover, use a test setup preserving TLS SNI and `Host` (such as routing inside a private test environment), e.g., `curl --connect-to` after the network owner confirms the endpoint/test support.
 
-Ví dụ kiểm tra trên **preprod hostname có certificate và backend rule đã cấu hình**:
+Example check on a **preprod hostname with configured certificate and backend rules**:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -431,68 +431,68 @@ curl --fail-with-body --silent --show-error \
   https://preprod-api.shop.example.com/actuator/health/readiness
 ~~~
 
-**--fail-with-body** yêu cầu curl hỗ trợ tùy chọn; dùng phiên bản curl phù hợp. Actuator path chỉ hoạt động nếu Spring Boot có Actuator và cấu hình readiness.
+`--fail-with-body` requires a curl version supporting that flag. The Actuator path works only if Spring Boot Actuator and readiness probes are enabled.
 
-## 12. DNS weighted traffic và GTM: khi nào nên dùng?
+## 12. Weighted DNS Traffic and GTM: When to Use?
 
-Với yêu cầu phân phối traffic giữa nhiều edge/regions, Alibaba Cloud **Global Traffic Manager (GTM)** có policy routing, health checks và failover ở **tầng DNS**.
+To distribute traffic across edges/regions, Alibaba Cloud **Global Traffic Manager (GTM)** provides policy routing, health checks, and failover at the **DNS layer**.
 
-- GTM trả địa chỉ đích theo chính sách; **request của người dùng không đi xuyên qua GTM** như một HTTP proxy.
-- Phân phối theo DNS answer/recursive resolver nên **không cam kết chính xác 10% requests** sẽ vào target khi chọn weight 10%.
-- Resolver cache và kết nối HTTP có thể duy trì đường cũ.
-- Một global health check không chứng minh business orders đang được commit đúng.
-- Cross-region cutover cần đánh giá RPO, data residency, DB writer và session state.
+- GTM returns target addresses per policy; **user requests do not proxy through GTM** like an HTTP proxy.
+- Distribution happens per DNS answer/recursive resolver, so setting weight 10 **does not guarantee exactly 10% of HTTP requests** hit the target.
+- Resolver caches and persistent HTTP connections can stick to old paths.
+- A global health check does not prove business orders commit cleanly.
+- Cross-region cutovers must evaluate RPO, data residency, DB writer, and session state.
 
-Nếu cả old/new services nằm sau một edge chung có thể điều khiển ALB backend/forwarding rules theo nhóm, traffic shifting ở tầng HTTP có thể chi tiết và có rollback nhanh hơn sửa DNS. Nhưng phải tránh tạo vòng proxy và đảm bảo backend health/capacity.
+If both old and new services sit behind a shared edge controlling ALB backends/forwarding rules, HTTP-layer traffic shifting offers finer control and faster rollback than DNS edits. Avoid proxy loops and verify backend health/capacity.
 
 [Alibaba Cloud GTM 3.0](https://www.alibabacloud.com/help/en/dns/gtm3-product-introduction).
 
-## 13. DTS: di chuyển dữ liệu trước khi chuyển writer
+## 13. DTS: Migrating Data Before Switching Writers
 
-### 13.1. Full migration và incremental migration
+### 13.1. Full Migration and Incremental Migration
 
-**Data Transmission Service (DTS)** hỗ trợ di chuyển dữ liệu nhiều database. Với ví dụ MySQL → RDS MySQL:
+**Data Transmission Service (DTS)** migrates data across many databases. For MySQL → RDS MySQL:
 
-- **Schema migration:** tạo định nghĩa bảng, index và một số đối tượng theo khả năng hỗ trợ.
-- **Full data migration:** chuyển dữ liệu lịch sử.
-- **Incremental data migration:** đọc binlog/changes để target cập nhật khi source tiếp tục ghi.
+- **Schema migration:** creates table definitions, indexes, and supported objects.
+- **Full data migration:** copies historical data.
+- **Incremental data migration:** reads binlogs/changes to keep target updated while source keeps accepting writes.
 
-Với tình huống muốn giảm thời gian ngừng ghi, nên cấu hình **schema + full + incremental trong một kế hoạch từ đầu**, không tùy ý chạy full rồi mới bật incremental nếu có khoảng trống dữ liệu giữa hai giai đoạn. [DTS migration FAQ](https://www.alibabacloud.com/help/en/dts/faq).
+To minimize write downtime, configure **schema + full + incremental together from the start**, rather than running full-only and enabling incremental later with a gap in between. [DTS migration FAQ](https://www.alibabacloud.com/help/en/dts/faq).
 
-### 13.2. Precheck DTS
+### 13.2. DTS Precheck
 
-| Kiểm tra | Tại sao quan trọng |
+| Check | Why It Matters |
 |---|---|
-| Source và target engine/version | Tránh SQL/type/DDL không tương thích |
-| Binlog mode/format và retention | DTS cần đọc chuỗi thay đổi liên tục |
-| RAM/DB account permission | Migration phải có quyền tối thiểu nhưng đầy đủ |
-| Network/VPC/VPN/whitelist | DTS đọc source và ghi target |
-| DDL freeze | Một số DDL trong migration có thể gây lỗi |
-| Primary keys/unique constraints | Cần giữ semantics dữ liệu |
-| Unsupported objects/triggers/events | Có thể cần di chuyển riêng, kiểm tra thứ tự enable |
-| Target capacity/storage/IOPS | Full load và replication có thể gây quá tải |
-| Character set/time zone/collation | Dễ làm lệch dữ liệu ứng dụng |
-| Long transactions | Giữ log và ảnh hưởng tiến độ cutover |
-| Continuous CDC monitoring | Lag thấp một lúc chưa đủ nếu job không ổn định |
+| Source and target engine/version | Prevents incompatible SQL/types/DDL |
+| Binlog mode/format and retention | DTS needs an unbroken change stream |
+| RAM/DB account permissions | Least-privilege yet sufficient migration rights |
+| Network/VPC/VPN/allowlists | DTS reads source and writes target |
+| DDL freeze | Certain DDL mid-migration can break tasks |
+| Primary keys/unique constraints | Needed to preserve row semantics |
+| Unsupported objects/triggers/events | May require separate migration and ordered enabling |
+| Target capacity/storage/IOPS | Full load and replication can overload target |
+| Character set/time zone/collation | Easily skews application data |
+| Long transactions | Pins logs and delays cutover |
+| Continuous CDC monitoring | Brief low lag is insufficient if job is unstable |
 | Data validation | Row counts, checksums, business invariants |
 
-Theo tài liệu DTS MySQL, yêu cầu binlog retention, DDL/trigger compatibility và một số nguồn dữ liệu có giới hạn riêng. Không dùng một cấu hình mặc định cho mọi database engine. [DTS MySQL precautions](https://www.alibabacloud.com/help/en/dts/user-guide/precautions-and-limits-for-migrating-data-from-a-mysql-database).
+Per MySQL DTS docs, binlog retention, DDL/trigger compatibility, and certain sources have strict limits. Never apply one default config to every database engine. [DTS MySQL precautions](https://www.alibabacloud.com/help/en/dts/user-guide/precautions-and-limits-for-migrating-data-from-a-mysql-database).
 
-### 13.3. Đừng nhầm DTS lag với dữ liệu đã nhất quán hoàn toàn
+### 13.3. Do Not Confuse DTS Lag with Full Data Consistency
 
-Khi không có writes trong thời gian dài, cách DTS tính lag dựa timestamp thay đổi có thể không phản ánh đúng như mong đợi. Cần:
+During long idle periods without writes, DTS's timestamp-based lag calculation may not reflect what you expect. Always:
 
-- Theo dõi task state, warnings, throughput, errors.
-- Sử dụng checkpoint/heartbeat được thiết kế hợp lệ.
-- Ngừng writes nguồn ở thời điểm cutover.
-- Đợi trạng thái incremental **Undelayed** ổn định.
-- So sánh dữ liệu nghiệp vụ đến mốc cutover.
+- Watch task state, warnings, throughput, and errors.
+- Use a properly designed checkpoint/heartbeat.
+- Stop source writes at cutover.
+- Wait for a stable **Undelayed** incremental status.
+- Reconcile business data up to the cutover mark.
 
-**Lag = 0 không tự bảo đảm đủ bảng, trigger, event, file OSS hoặc các side effects đã được chuyển.**
+**Lag = 0 does not guarantee all tables, triggers, events, OSS files, or side effects were migrated.**
 
-## 14. Chuyển quyền ghi: bước quan trọng hơn đổi DNS
+## 14. Switching Write Authority: More Critical Than Changing DNS
 
-### 14.1. Mô hình single writer
+### 14.1. Single-Writer Model
 
 ~~~mermaid
 stateDiagram-v2
@@ -505,213 +505,213 @@ stateDiagram-v2
     HYPERCARE --> COMPLETED: approved stable
 ~~~
 
-**Invariant:** không được có hai nguồn ghi độc lập khi chưa có thiết kế dual-write/conflict resolution chính thức.
+**Invariant:** never allow two independent writers without a formal dual-write/conflict-resolution design.
 
-Các thành phần cần được dừng/đổi:
+Components to stop/switch:
 
-- API POST/PUT/PATCH/DELETE ghi DB.
+- DB-writing `POST`/`PUT`/`PATCH`/`DELETE` APIs.
 - Background schedulers, cronjobs, queue consumers.
-- Payment/webhook handlers, batch import.
+- Payment/webhook handlers, batch imports.
 - Admin tools, database clients, ETL integrations.
-- Cache warming/jobs có side effects.
-- Monitoring agents hoặc DTS accounts gây ghi phụ ngoài mục tiêu.
+- Cache warming/jobs causing side effects.
+- Monitoring agents or DTS accounts causing unintended secondary writes.
 
-### 14.2. Khi freeze writes
+### 14.2. Approaches During Write Freeze
 
-Có ba cách, mỗi cách có giới hạn:
+Three options, each with limits:
 
-1. **Maintenance mode:** trả HTTP 503 có nội dung hợp lý; có thể kèm Retry-After, nhưng **không giả định mọi client tự retry**.
-2. **Read-only mode:** cho phép GET nghiệp vụ không làm thay đổi dữ liệu, chặn các thao tác ghi.
-3. **Durable intake queue:** nhận yêu cầu và chỉ xác nhận khi chúng đã được lưu bền vững; cần idempotency, thứ tự và replay đúng sau cutover.
+1. **Maintenance mode:** return HTTP 503 with an informative payload; optionally include `Retry-After`, though **never assume every client retries automatically**.
+2. **Read-only mode:** allow non-mutating business `GET`s while blocking write operations.
+3. **Durable intake queue:** accept requests and acknowledge only once durably persisted; requires idempotency, ordering, and accurate post-cutover replay.
 
-Không được trả HTTP 200 “đơn đã đặt” nếu request mới chỉ ở bộ nhớ volatile, có thể biến mất khi server restart. Với thanh toán cần đối soát trạng thái PSP và idempotency keys.
+Never return HTTP 200 "order placed" if the request only sits in volatile memory that vanishes on server restart. For payments, reconcile PSP state and idempotency keys.
 
-### 14.3. Trình tự DTS cutover tham khảo
+### 14.3. Reference DTS Cutover Sequence
 
-Tài liệu chính thức DTS mô tả quy trình workload switchover gồm:
+Official DTS docs outline the workload switchover procedure:
 
-1. DTS đã ở **Incremental Data Migration**, trạng thái Undelayed hoặc lag thấp.
-2. **Dừng traffic ghi** về source và xác nhận không còn sessions đang ghi.
-3. Đợi DTS trở lại **Undelayed ổn định** (tài liệu ví dụ yêu cầu ít nhất một phút) sau khi dừng ghi.
-4. Thực hiện thao tác pause/stop DTS theo **quy trình hiện hành và loại task**.
-5. Nếu cần failback, chuẩn bị reverse migration/synchronization theo hướng dẫn, không tự coi DNS rollback là rollback dữ liệu.
-6. Chỉ sau khi có mốc dữ liệu được chấp thuận mới chuyển application writer về target và tiếp tục traffic.
+1. DTS is in **Incremental Data Migration**, Undelayed or low lag.
+2. **Stop write traffic** to source and confirm zero active write sessions remain.
+3. Wait for DTS to return to **stable Undelayed** (docs give an example requirement of at least one minute) after stopping writes.
+4. Pause/stop DTS per **current procedure and task type**.
+5. If failback is needed, prepare reverse migration/synchronization per guide; never treat DNS rollback as data rollback.
+6. Only once an approved data mark is established, switch the application writer to target and resume traffic.
 
-[Tài liệu chính thức: DTS Workload switchover procedure](https://www.alibabacloud.com/help/en/dts/user-guide/switch-workloads-to-the-destination-database-1).
+[Official docs: DTS Workload switchover procedure](https://www.alibabacloud.com/help/en/dts/user-guide/switch-workloads-to-the-destination-database-1).
 
-**Lưu ý:** tài liệu DTS có những bước tạm bật quyền ghi nguồn để thiết lập reverse task theo workflow riêng. Không tự làm theo từng dòng mà bỏ qua điều kiện khóa writes của ứng dụng: phải có DBA điều phối để **source DB không nhận business writes mới sau khi target trở thành writer**, và tránh hai migration tasks tranh chấp dữ liệu.
+**Note:** DTS docs include steps to temporarily permit source writes when setting up a reverse task under a specific workflow. Never follow lines mechanically while ignoring the app write lock: DBAs must coordinate so **source DB accepts zero new business writes once target becomes writer**, avoiding two tasks fighting over data.
 
-## 15. Vấn đề stale DNS clients khi ứng dụng cũ vẫn hoạt động
+## 15. Stale DNS Clients While the Old App Still Runs
 
-### 15.1. Vấn đề
+### 15.1. The Problem
 
-T0 thay CNAME sang ALB mới, nhưng một số clients còn cached endpoint cũ. Nếu app cũ vẫn ghi MySQL source còn app mới ghi RDS target, dữ liệu bị phân tách.
+At T0, CNAME shifts to the new ALB, yet some clients retain cached old endpoints. If the old app still writes to source MySQL while the new app writes to target RDS, data diverges.
 
-Phải lựa chọn xử lý old endpoint sau T0:
+Choose how to handle the old endpoint after T0:
 
-| Phương án | Điều kiện dùng | Rủi ro/giới hạn |
+| Option | When to Use | Risks / Limits |
 |---|---|---|
-| Old edge reverse-proxy requests sang target | Có proxy support, TLS/Host/headers phù hợp | Thêm hop, rate limit, identity, latency |
-| Old app đọc/ghi vào **cùng authoritative target DB** | App cũ tương thích schema, network và secrets | Hai app versions cùng ghi cần compatibility |
-| Old edge trả maintenance cho stale clients | Business chấp nhận downtime ngắn | Người dùng cache lâu có thể tiếp tục lỗi |
-| Dual-write có kiểm soát | Có thiết kế consistency/idempotency riêng và test | Phức tạp, rất dễ mất/trùng dữ liệu |
-| Điều hướng bằng GTM/ALB ở common edge | Đã chuẩn bị edge chung | TTL/state/capacity vẫn cần kiểm chứng |
+| Old edge reverse-proxies requests to target | Proxy support, matching TLS/Host/headers | Extra hop, rate limits, identity, latency |
+| Old app reads/writes **the same authoritative target DB** | Old app compatible with schema, network, secrets | Both app versions writing simultaneously need compatibility |
+| Old edge returns maintenance to stale clients | Business accepts brief downtime | Long-caching clients keep seeing errors |
+| Controlled dual-write | Custom tested consistency/idempotency design | Complex; high risk of lost/duplicate data |
+| GTM/ALB steering at common edge | Shared edge pre-built | TTL/state/capacity still need verification |
 
-**Không để source DB tự do nhận writes sau cutover** chỉ để “giữ tương thích với DNS cache”. Một old edge proxy sang target, khi thiết kế đúng, giúp stale clients vẫn dùng một backend writer mà không cần đồng bộ ngược ngay lập tức.
+**Never let the source DB freely accept writes post-cutover** just to "stay compatible with DNS caches." Having the old edge proxy to the target, when designed properly, keeps stale clients on one backend writer without immediate reverse sync.
 
-### 15.2. Hệ thống đa trạng thái cần chuyển cùng nhau
+### 15.2. Multi-State Systems That Must Move Together
 
-Có thể cần chuyển:
+Items potentially needing coordinated transition:
 
-- WebSocket/streaming sessions: drain hoặc reconnect có thông báo.
-- Background job scheduler: bảo đảm một leader/một job authority.
-- Payment callback: allowlist và webhook URL, token/signature validation.
-- OAuth redirect URI: danh sách URI được đăng ký trước.
-- Cookies/session storage: tương thích Domain, Secure, SameSite và secret keys.
-- Queue consumers: không xử lý trùng cùng event trên old/new clusters.
-- Object upload/download: OSS bucket/key, signed URLs và CORS.
-- Email delivery: không gửi trùng khi replay.
-- Webhook retries: idempotency trên target.
+- WebSocket/streaming sessions: drain or reconnect with notice.
+- Background job schedulers: enforce single leader/single job authority.
+- Payment callbacks: allowlists and webhook URLs, token/signature verification.
+- OAuth redirect URIs: pre-registered URI lists.
+- Cookies/session storage: compatible `Domain`, `Secure`, `SameSite`, and signing keys.
+- Queue consumers: prevent old/new clusters from processing the same event twice.
+- Object uploads/downloads: OSS buckets/keys, signed URLs, and CORS.
+- Email delivery: avoid duplicates on replay.
+- Webhook retries: idempotency on target.
 
-## 16. Phương án rollback thật sự
+## 16. Real Rollback Planning
 
-### 16.1. Rollback traffic khác rollback dữ liệu
+### 16.1. Traffic Rollback Differs from Data Rollback
 
-Nếu sau cutover target đã nhận **500 đơn mới**, việc đổi DNS về source không khiến 500 đơn đó xuất hiện trên source. Nếu source app không hiểu schema mới hoặc reverse CDC chưa sẵn, rollback DNS có thể làm mất dữ liệu từ góc nhìn khách hàng.
+If target accepted **500 new orders** post-cutover, switching DNS back to source makes those 500 orders **vanish from users' view**, even though they remain in target RDS. If the old app cannot read the new schema or reverse CDC is missing, DNS rollback loses customer-visible data.
 
-Phải xác định:
+Define clearly:
 
-1. **Rollback window**: còn được quay về source đến khi nào?
-2. **Data authority**: nguồn nào đang nhận writes?
-3. **Reverse replication**: có replicate từ target về source không, có được hỗ trợ và test không?
-4. **Reconciliation**: đơn hàng, payments, queue, OSS và callbacks được khôi phục thế nào?
-5. **Schema compatibility**: version code/schema nào chạy ở source?
-6. **Traffic routing**: client cached ALB mới có còn được phục vụ nếu DNS revert?
-7. **Fencing**: làm sao chặn nguồn cũ hoặc mới tiếp tục ghi nhầm?
+1. **Rollback window**: until when is returning to source permitted?
+2. **Data authority**: which store accepts writes right now?
+3. **Reverse replication**: is target→source replication supported, configured, and tested?
+4. **Reconciliation**: how are orders, payments, queues, OSS, and callbacks recovered?
+5. **Schema compatibility**: which code/schema version runs at source?
+6. **Traffic routing**: will clients caching the new ALB still be served if DNS reverts?
+7. **Fencing**: how do you stop the old or new side from writing by mistake?
 
-### 16.2. Các chiến lược rollback
+### 16.2. Rollback Strategies
 
-| Chiến lược | Khi nào phù hợp | Điều kiện |
+| Strategy | When Suitable | Conditions |
 |---|---|---|
-| Abort trước mở writes target | Cutover chưa tạo dữ liệu mới | Có thể đổi route về source với dữ liệu không lệch |
-| Roll forward trên target | Lỗi cấu hình/redeploy nhỏ, dữ liệu target đúng | Sửa nhanh hơn rollback, có guardrail |
-| Fail back với reverse DTS | Có reverse incremental task được hỗ trợ | Đã thiết lập/test, lag, consistency |
-| Read-only + reconcile | Data divergence hoặc payment bất định | Dừng writes, đối soát, ra quyết định |
-| Restore từ backup | Lỗi logic/corruption nghiêm trọng | RPO/RTO, PITR và tránh ghi đè dữ liệu mới |
+| Abort before opening target writes | Cutover has not created new data | Can switch route back to source with un-diverged data |
+| Roll forward on target | Small config/redeploy bug, target data is good | Faster fix than rollback, with guardrails |
+| Fail back via reverse DTS | Supported reverse incremental task in place | Pre-configured/tested, lag, consistency |
+| Read-only + reconcile | Data divergence or uncertain payments | Freeze writes, reconcile, decide |
+| Restore from backup | Severe logic error/corruption | RPO/RTO, PITR, avoid overwriting newer data |
 
-Reverse DTS là **cơ chế có điều kiện và cần cấu hình trước** theo loại source/target; không phải mặc định có thể bật trong vài giây. Với những trường hợp không hỗ trợ đồng bộ ngược, rollback sau khi target có business writes có thể không khả thi trong thời gian ngắn.
+Reverse DTS is **conditional and must be pre-configured** for compatible sources/targets; it cannot usually be spun up in seconds mid-crisis. Where reverse sync is unsupported, rolling back after target business writes may be unfeasible in a short window.
 
-### 16.3. Quy tắc dừng an toàn
+### 16.3. Safe Stop Rules
 
-Nếu phát hiện giao dịch trùng hoặc hai nguồn ghi đồng thời, **không tự động đổi DNS qua lại**. Ưu tiên:
+If duplicate transactions or dual writers are detected, **never flip DNS back and forth**. Prioritize:
 
-- Dừng writes có kiểm soát.
-- Chụp bằng chứng, checkpoint và log.
-- Xác định nguồn authoritative.
-- Đối soát với payment provider và event bus.
-- Chọn tiến lên hoặc failback cùng DBA/data owner.
-- Chỉ mở traffic sau khi consistency được xác nhận.
+- Stopping writes under control.
+- Capturing evidence, checkpoints, and logs.
+- Identifying the authoritative store.
+- Reconciling with payment providers and the event bus.
+- Choosing roll-forward or failback jointly with DBA/data owner.
+- Reopening traffic only after consistency is confirmed.
 
-### 16.4. Cửa sổ dual-run
+### 16.4. Dual-Run Window
 
-Giữ hạ tầng old edge/source trong một thời gian để phục vụ cached clients, nhưng không nhất thiết cho phép old DB ghi. Decommission chỉ sau khi:
+Keep old edge/source infrastructure alive temporarily to handle cached clients, without necessarily allowing old DB writes. Decommission only once:
 
-- DNS query/edge request count đã giảm theo tiêu chí.
-- Không còn callback hoặc worker cần old endpoint.
-- Data reconciliation hoàn tất.
-- Business owner phê duyệt kết thúc hypercare.
-- Backup/retention của source đã được thiết lập.
-- IAM/credential cleanup và billing được kiểm soát.
+- DNS queries/old-edge requests drop below threshold.
+- Zero callbacks or workers still rely on the old endpoint.
+- Data reconciliation is complete.
+- Business owner approves closing hypercare.
+- Source backups/retention are established.
+- IAM/credential cleanup and billing checks are governed.
 
-## 17. Downtime được đo thế nào?
+## 17. How Is Downtime Measured?
 
-### 17.1. Planned window không đồng nghĩa actual downtime
+### 17.1. Planned Window Does Not Equal Actual Downtime
 
-Một maintenance window 01:00–03:00 là khoảng cho phép thay đổi, **không phải** dịch vụ nhất thiết ngừng đủ 120 phút. Ngược lại, nếu DNS cache khiến một nhóm khách hàng lỗi sau 03:00, actual impact có thể kéo dài hơn window.
+A 01:00–03:00 maintenance window is the authorized change window—**not** necessarily 120 minutes of outage. Conversely, if DNS caching breaks a subset of users past 03:00, actual impact extends beyond the window.
 
-Định nghĩa cần ghi rõ:
+Record explicit definitions:
 
-- **Start:** thời điểm đầu tiên hành trình quan trọng không còn đáp ứng tiêu chí thành công.
-- **End:** thời điểm hành trình trở lại đáp ứng tiêu chí được duyệt **và ổn định đủ lâu**.
-- **Population:** nhóm khách hàng, region, ISP, API, mobile/web.
-- **Metric:** request success, order creation success, 5xx, timeout, latency.
-- **Threshold:** lỗi nhỏ trong lần probe đơn lẻ có tính là downtime hay không theo SLO.
+- **Start:** first instant a critical journey fails success criteria.
+- **End:** instant the journey returns to meeting approved criteria **and stays stable long enough**.
+- **Population:** customer cohorts, regions, ISPs, APIs, mobile/web.
+- **Metric:** request success, order creation success, 5xx, timeouts, latency.
+- **Threshold:** whether brief glitches on a single probe count as downtime per SLO.
 
-### 17.2. Công thức thời gian gián đoạn
+### 17.2. Outage Duration Formula
 
-Với một giai đoạn không khả dụng liên tục:
+For a contiguous period of unavailability:
 
 \[
 D = T_{\mathrm{recovered}} - T_{\mathrm{unavailable}}
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
-00:58:00  Bắt đầu war-room
-01:00:00  Bật write freeze
-01:02:30  Synthetic create-order bắt đầu trả maintenance
-01:06:00  DTS lag về 0, kiểm checkpoint
-01:08:00  Target writer đã bật
-01:09:30  DNS CNAME thay đổi
-01:13:00  Synthetic create-order từ 3 probes đều thành công
-01:15:00  Xác nhận ổn định qua nhiều chu kỳ probe
+00:58:00  War-room starts
+01:00:00  Write freeze enabled
+01:02:30  Synthetic create-order begins returning maintenance
+01:06:00  DTS lag hits 0, verify checkpoint
+01:08:00  Target writer enabled
+01:09:30  DNS CNAME updated
+01:13:00  Synthetic create-order passes from 3 probes
+01:15:00  Confirmed stable across multiple probe cycles
 
-Actual measured downtime (theo định nghĩa):
-  01:02:30 -> 01:15:00 = 12 phút 30 giây
+Actual measured downtime (by definition):
+  01:02:30 -> 01:15:00 = 12 minutes 30 seconds
 
 Write freeze total:
-  01:00:00 -> 01:08:00 = 8 phút
+  01:00:00 -> 01:08:00 = 8 minutes
 
 Change window:
-  Bắt đầu 00:58, còn đang giám sát sau 01:15
+  Started 00:58, still monitoring past 01:15
 ~~~
 
-Không gọi 8 phút write freeze là toàn bộ downtime nếu các API khác vẫn đọc được hoặc nếu stale clients còn lỗi sau đó. Các số liệu cần được báo theo **đúng điều kiện quan sát**.
+Do not label the 8-minute write freeze as total downtime if read APIs still worked or if stale clients failed afterward. Report metrics under their **exact observation conditions**.
 
-### 17.3. Synthetic probes có độ phân giải
+### 17.3. Synthetic Probes Have Measurement Resolution
 
-Nếu probe chạy mỗi 30 giây, thời điểm dịch vụ lỗi thực có thể nằm giữa hai lần đo. Kết quả đo là **xấp xỉ có sai số**, không phải thời gian chính xác đến mili giây.
+If a probe runs every 30 seconds, actual failure onset may fall between two ticks. Measurements are **estimates with error bounds**, not millisecond-exact timestamps.
 
-Để tăng tin cậy:
+To raise confidence:
 
-1. Probe từ nhiều khu vực/network.
-2. Đo cả DNS resolution và HTTP/TLS/critical journey.
-3. Ghi timestamp UTC, status, duration, route/source.
-4. Phân biệt failure do mạng của probe với lỗi hệ thống.
-5. Kết hợp logs request tại old/new edges, ALB và app.
-6. Đối chiếu với dữ liệu đơn hàng thật và synthetic transactions.
+1. Probe from multiple regions/networks.
+2. Measure both DNS resolution and HTTP/TLS/critical journeys.
+3. Log UTC timestamps, status, duration, route/source.
+4. Separate probe network glitches from real system outages.
+5. Correlate with request logs at old/new edges, ALB, and app.
+6. Cross-check against real order data and synthetic transactions.
 
-## 18. RPO sau cutover: đừng chỉ dựa vào replication lag
+## 18. Post-Cutover RPO: Do Not Rely Solely on Replication Lag
 
-**RPO** đo mức dữ liệu có thể mất khi khôi phục, không phải latency DNS. Khi cutover, mục tiêu có thể là **không mất bất kỳ đơn hàng nào đã xác nhận với khách**.
+**RPO** measures potential data loss during recovery, not DNS latency. At cutover, the target may be **zero lost orders already confirmed to customers**.
 
-Các phép đo:
+Measurements:
 
-- Chốt timestamp/checkpoint và transaction ID nguồn trước freeze.
-- Lưu danh sách hoặc watermark các orders/payments/outbox cần có.
-- Xác minh target có những transaction IDs đó.
-- Kiểm số bản ghi bị thiếu/nhân đôi hoặc trạng thái sai.
-- Đối soát với gateway thanh toán, OSS invoices và message consumers.
-- Ghi những yêu cầu đang xử lý khi freeze và kết quả cuối.
+- Record source timestamp/checkpoint and transaction ID before freezing.
+- Save the list or watermark of required orders/payments/outbox rows.
+- Verify target contains those transaction IDs.
+- Check for missing/duplicate records or wrong states.
+- Reconcile with payment gateway, OSS invoices, and message consumers.
+- Log requests in-flight at freeze and their final outcomes.
 
-### 18.1. Row count không đủ
+### 18.1. Row Counts Are Insufficient
 
-Hai DB có cùng **COUNT(*)** vẫn có thể khác bản ghi. Kiểm tra nên bao gồm:
+Two DBs with identical **`COUNT(*)`** can still hold different records. Checks should cover:
 
 - Primary keys, unique constraints, foreign keys.
-- Checksums/hash theo từng nhóm/partition hoặc tool validation được duyệt.
-- Business invariants, tổng thanh toán/đơn hàng theo kỳ và trạng thái.
-- Time zone, character set, decimal precision và NULL semantics.
+- Group/partition checksums/hashes or approved validation tools.
+- Business invariants, payment/order totals by period and status.
+- Timezone, character set, decimal precision, and NULL semantics.
 - Missing / duplicate outbox messages.
-- Event order, retries và dead-letter queue.
+- Event ordering, retries, and dead-letter queues.
 
-Với dữ liệu lớn, dùng incremental validation và sample có căn cứ, kết hợp full/critical-domain validation theo rủi ro. **Đừng chạy truy vấn toàn bảng rất nặng trên production peak** để đổi lấy một báo cáo consistency.
+For large datasets, combine incremental validation and justified sampling with full/critical-domain validation per risk. **Avoid heavy full-table scans during production peak** just to produce a consistency report.
 
-### 18.2. Ví dụ SQL đọc-only theo mốc
+### 18.2. Example Read-Only Point-in-Time SQL
 
 ~~~sql
--- Chỉ mang tính hướng dẫn: schema và timezone phải khớp thực tế
+-- Illustrative only: schema and timezone must match reality
 SELECT COUNT(*) AS total_orders
 FROM orders
 WHERE created_at < '2026-11-29 01:00:00';
@@ -722,13 +722,13 @@ WHERE created_at < '2026-11-29 01:00:00'
 GROUP BY status;
 ~~~
 
-Các query chỉ cho số liệu tổng hợp; chúng **không chứng minh** không có dữ liệu lệch. Cần đối soát trên PK/transaction ID và trạng thái side effects tương ứng.
+These queries give aggregate counts only; they **do not prove** zero row discrepancies. Reconcile on PKs/transaction IDs and corresponding side-effect states.
 
-## 19. Đo tỷ lệ lỗi và ngân sách downtime
+## 19. Measuring Error Ratios and Downtime Budgets
 
-### 19.1. Error ratio trong cutover
+### 19.1. Error Ratio During Cutover
 
-Một cách đo:
+One formulation:
 
 \[
 \mathrm{ErrorRatio} =
@@ -736,103 +736,103 @@ Một cách đo:
 {\mathrm{Total\ eligible\ requests}}
 \]
 
-Phải xác định **eligible requests**: không nên tính 401/403 hợp lệ do khách nhập sai token là availability failure; còn 503 maintenance có thể vẫn ảnh hưởng khách và phải được báo cáo theo định nghĩa SLO.
+Define **eligible requests**: valid 401/403 responses from bad client tokens are not availability failures, whereas 503 maintenance responses may still impact customers and must be reported per SLO definitions.
 
-### 19.2. Ưu tiên business SLI
+### 19.2. Prioritize Business SLIs
 
-| SLI | Điều nó phát hiện |
+| SLI | What It Detects |
 |---|---|
-| HTTP availability | Có HTTP 2xx/3xx hợp lệ hay trả 5xx? |
-| Checkout success | Một đơn hợp lệ có được ghi và xác nhận? |
-| Payment reconciliation | Có giao dịch nhận tiền nhưng thiếu đơn? |
-| P95/P99 latency | Người dùng có bị chậm vượt giới hạn? |
-| DNS answer by resolver | Client đang được chỉ vào old hay new? |
-| Old/new traffic share | Có stale clients vẫn vào old edge? |
-| ALB backend health | Có backend đủ xử lý không? |
-| RDS error/connection pool | Data writer có hoạt động? |
-| DTS lag/status | Data sync đã đủ mốc? |
-| Queue lag/retries | Side effects có đang tích tụ? |
-| OSS 403/404/5xx | Tệp và policy có đồng bộ? |
-| TLS/auth failures | Certificate và identity có đúng? |
+| HTTP availability | Valid HTTP 2xx/3xx vs. 5xx responses? |
+| Checkout success | Are valid orders persisted and confirmed? |
+| Payment reconciliation | Captured payments missing corresponding orders? |
+| P95/P99 latency | Are users experiencing unacceptable slowness? |
+| DNS answer by resolver | Are clients pointed to old or new? |
+| Old/new traffic share | Are stale clients still hitting old edge? |
+| ALB backend health | Enough healthy backends to handle load? |
+| RDS errors/connection pools | Is the data writer working cleanly? |
+| DTS lag/status | Has data sync reached the cutoff? |
+| Queue lag/retries | Are side effects backing up? |
+| OSS 403/404/5xx | Are files and policies in sync? |
+| TLS/auth failures | Are certificates and identities right? |
 
-### 19.3. Cảnh báo theo cửa sổ ngắn và dài
+### 19.3. Short- and Long-Window Alerting
 
-- **Fast burn:** checkout lỗi mạnh trong vài phút sau cutover → xem rollback ngay.
-- **Slow burn:** lỗi 1–2% chỉ ở một ISP hoặc một cohort → điều tra stale DNS, token và cookies.
-- **No data:** không có metrics từ một region/network → trạng thái UNKNOWN, không tự coi 100% success.
-- **Long-tail:** stale clients, webhooks và mobile apps cũ sau hàng giờ/ngày cần giám sát riêng.
+- **Fast burn:** checkout fails sharply within minutes post-cutover → consider immediate rollback.
+- **Slow burn:** 1–2% errors affecting one ISP or cohort → investigate stale DNS, tokens, and cookies.
+- **No data:** missing metrics from a region/network → status UNKNOWN, never assume 100% success.
+- **Long-tail:** stale clients, webhooks, and legacy mobile apps hours/days later require dedicated monitoring.
 
-## 20. Thử tải, connection draining và capacity trước T0
+## 20. Load Testing, Connection Draining, and Capacity Before T0
 
-### 20.1. Không chỉ kiểm HTTP health
+### 20.1. Do Not Test HTTP Health Alone
 
-Một ALB/ACK mới có thể phục vụ 100 RPS tốt nhưng lỗi ở 2.000 RPS vì:
+A new ALB/ACK setup may handle 100 RPS cleanly yet fail at 2,000 RPS due to:
 
-- RDS connection pool quá lớn/small và max_connections không đủ.
-- Node pool hoặc vSwitch thiếu IP/ENI.
-- OSS throughput/latency khác file server cũ.
+- RDS connection pool oversized/undersized or insufficient `max_connections`.
+- Node pools or vSwitches running out of IPs/ENIs.
+- OSS throughput/latency differing from the old file server.
 - NAT Gateway/egress throttling.
-- TLS handshake và WAF rules gây overhead.
-- ACR image pull làm rollout dài.
-- Autoscaler cần thời gian tạo ECS nodes.
-- Cache cold, Hibernate/connection warm-up.
-- Spring Boot thread pool/GC không phù hợp.
+- TLS handshakes and WAF rule overhead.
+- Slow rollouts from ACR image pulls.
+- Autoscaler delay provisioning ECS nodes.
+- Cold caches, Hibernate/connection warm-up.
+- Untuned Spring Boot thread pools/GC.
 
-### 20.2. Các bài test
+### 20.2. Test Types
 
-- Smoke test vài API/read/write.
-- Load test ở **steady-state expected RPS**.
-- Burst test gần peak có guardrail.
-- Soak test để tìm connection leak/memory leak.
-- Failover test một node/AZ nếu phạm vi bài tập có quyền.
-- TLS handshake test, HTTP/2/WebSocket theo client thực.
-- Connection draining khi loại old servers.
-- Queue backlog/replay test sau một đợt tạm ngừng writes.
+- Smoke tests for core read/write APIs.
+- Load tests at **steady-state expected RPS**.
+- Burst tests near peak with guardrails.
+- Soak tests to uncover connection/memory leaks.
+- Single-node/AZ failover tests if within exercise permissions.
+- TLS handshake, HTTP/2/WebSocket tests matching real clients.
+- Connection draining when removing old servers.
+- Queue backlog/replay tests after a write pause.
 
-**Không bắn tải lên production hoặc dịch vụ bên thứ ba khi chưa có phê duyệt.** Test phải có rate limit, dữ liệu giả và kênh rollback.
+**Never fire load tests at production or third-party services without approval.** Tests need rate limits, dummy data, and abort paths.
 
-## 21. Checklist an toàn trước giờ cutover
+## 21. Pre-Cutover Safety Checklist
 
-### 21.1. Infrastructure/network
+### 21.1. Infrastructure/Network
 
-- [ ] Đúng Alibaba Cloud account, region, VPC, vSwitch và AZ.
-- [ ] ECS/ACK có đủ nodes/Pods và capacity sau lỗi.
-- [ ] ALB HTTPS listener, domain routing, backend health hoạt động.
-- [ ] TLS certificate phù hợp Host, chuỗi CA và SNI đúng.
-- [ ] WAF/Security Group/Network ACL không chặn user hoặc health checks.
-- [ ] OSS endpoint và bucket policy được kiểm thử.
-- [ ] DNS record type/TTL/caching đã xác nhận; old record lưu sẵn.
-- [ ] Quota, IP headroom, DNS changes và fallback routing sẵn sàng.
+- [ ] Correct Alibaba Cloud account, region, VPC, vSwitch, and AZs.
+- [ ] ECS/ACK has sufficient nodes/Pods and failover capacity.
+- [ ] ALB HTTPS listeners, domain routing, and backend health work.
+- [ ] TLS certificate matches Host, CA chain, and SNI properly.
+- [ ] WAF/Security Groups/Network ACLs do not block users or health checks.
+- [ ] OSS endpoints and bucket policies tested.
+- [ ] DNS record type/TTL/caching confirmed; old records backed up.
+- [ ] Quotas, IP headroom, DNS changes, and fallback routing ready.
 
-### 21.2. Database/data
+### 21.2. Database/Data
 
-- [ ] Full + incremental DTS tasks đang khỏe, không có cảnh báo blocker.
-- [ ] Binlogs đủ retention, schema/DDL freeze khi cần.
-- [ ] RDS target có index, constraints, engine compatibility.
-- [ ] Đã thử consistency/reconciliation theo business critical tables.
-- [ ] Backup/PITR source và target đã được phê duyệt.
-- [ ] Có quy trình source write freeze và kiểm tra active sessions.
-- [ ] Có một writer authority duy nhất sau cutover.
-- [ ] Reverse sync hoặc forward-only rollback policy được phê duyệt.
-- [ ] Queue/outbox/OSS files/callbacks có kế hoạch consistency.
+- [ ] Full + incremental DTS tasks healthy with zero blocker alerts.
+- [ ] Sufficient binlog retention; schema/DDL frozen as required.
+- [ ] Target RDS has indexes, constraints, and engine compatibility.
+- [ ] Consistency/reconciliation tested on business-critical tables.
+- [ ] Source and target backups/PITR approved.
+- [ ] Source write-freeze procedure and active-session check ready.
+- [ ] Single writer authority defined post-cutover.
+- [ ] Reverse sync or forward-only rollback policy approved.
+- [ ] Queues/outbox/OSS files/callbacks have consistency plans.
 
-### 21.3. Vận hành/Business
+### 21.3. Operations/Business
 
-- [ ] Cutover commander và owner của từng bước hiện diện.
-- [ ] Thông báo maintenance và hỗ trợ khách hàng đã gửi khi cần.
-- [ ] Synthetic probes từ nhiều network đã hoạt động.
-- [ ] Dashboard 5xx/latency/checkout/DB/DTS/ALB đã sẵn.
-- [ ] Runbook có STOP/ROLLBACK decision times.
-- [ ] Tất cả commands/endpoints được review, không có secrets trong tài liệu.
-- [ ] Có scribe ghi timeline UTC và evidence.
-- [ ] Go/no-go được business owner chấp thuận.
-- [ ] Có hypercare, on-call và lịch post-cutover data reconciliation.
+- [ ] Cutover commander and step owners present.
+- [ ] Maintenance notices and customer support prepared if needed.
+- [ ] Synthetic probes active from multiple networks.
+- [ ] Dashboards for 5xx/latency/checkout/DB/DTS/ALB ready.
+- [ ] Runbook specifies STOP/ROLLBACK decision deadlines.
+- [ ] All commands/endpoints reviewed; zero secrets in docs.
+- [ ] Scribe assigned to log UTC timeline and evidence.
+- [ ] Go/no-go approved by business owner.
+- [ ] Hypercare, on-call, and post-cutover data reconciliation scheduled.
 
-## 22. Runbook: chuẩn bị môi trường mới
+## 22. Runbook: Preparing the New Environment
 
-### Bước 1 — Inventory và xác nhận dependency
+### Step 1 — Inventory and Confirm Dependencies
 
-Liệt kê source và target:
+List source and target:
 
 ~~~text
 Source:
@@ -846,44 +846,44 @@ External:
   mobile apps, DNS registrar, corporate proxy
 ~~~
 
-Đánh dấu đối với mỗi thứ: owner, phục vụ đường request nào, đang dùng domain/credential nào, cách kiểm và rollback.
+Mark for each: owner, which request paths it serves, domains/credentials used, test method, and rollback.
 
-### Bước 2 — Tách traffic khỏi data migration
+### Step 2 — Separate Testing Traffic from Data Migration
 
-Không bật target production writes khi dữ liệu chưa nhất quán. Để target có thể kiểm thử:
+Never enable target production writes before data is consistent. To test the target:
 
-- Dùng dữ liệu giả/lab hoặc snapshot trong môi trường cô lập.
-- Dùng staging hostname có HTTPS cert và route hợp lệ.
-- Chặn production callbacks ngoài ý muốn.
-- Chỉ dùng tài khoản test và idempotency keys ở các E2E tests.
+- Use dummy/lab data or isolated snapshots.
+- Use a staging hostname with a valid HTTPS cert and routing.
+- Block unintended production callbacks.
+- Use only test accounts and idempotency keys in E2E tests.
 
-### Bước 3 — Chạy DTS prechecks và migration
+### Step 3 — Run DTS Prechecks and Migration
 
-Lưu task IDs, source/target endpoints, engine versions, selected tables, excluded objects, binlog retention và lag history. Với các objects không được DTS hỗ trợ hoàn toàn, lập danh sách di chuyển riêng và cách test.
+Record task IDs, source/target endpoints, engine versions, selected tables, excluded objects, binlog retention, and lag history. For objects not fully supported by DTS, maintain a separate migration and test list.
 
-### Bước 4 — Chuẩn bị old-edge plan
+### Step 4 — Prepare the Old-Edge Plan
 
-Quyết định old-edge sau T0 sẽ:
+Decide whether the old edge post-T0 will:
 
-- Forward requests tới target;
-- Chạy read-only với thông báo rõ;
-- Trả maintenance có điều kiện.
+- Forward requests to target;
+- Serve read-only with clear notices;
+- Return conditional maintenance pages.
 
-Cần test old-edge behavior với stale client, cookies, TLS và webhooks.
+Test old-edge behavior with stale clients, cookies, TLS, and webhooks.
 
-### Bước 5 — Chuẩn bị rollback trước GO
+### Step 5 — Prepare Rollback Before GO
 
-Không được tạo kế hoạch rollback **sau** khi production đã ghi lên target. Kiểm tra restore/CDC reverse constraints và quyền trước T0.
+Never invent a rollback plan **after** production writes land on target. Verify restore/reverse CDC constraints and permissions before T0.
 
-## 23. Runbook: trình tự T0 với các cổng quyết định
+## 23. Runbook: T0 Sequence with Decision Gates
 
 ~~~mermaid
 flowchart TD
-    A["Preflight PASS, war-room ready"] --> B{"GO được phê duyệt?"}
-    B -- "NO" --> STOP["Hoãn và giữ source hoạt động"]
+    A["Preflight PASS, war-room ready"] --> B{"GO approved?"}
+    B -- "NO" --> STOP["Postpone and keep source running"]
     B -- "YES" --> C["Freeze writes + drain old jobs"]
     C --> D{"Active writes = 0?"}
-    D -- "NO" --> HALT["Dừng, tìm writer còn sót"]
+    D -- "NO" --> HALT["Halt, locate remaining writer"]
     D -- "YES" --> E["DTS caught up + data checkpoint"]
     E --> F{"Consistency PASS?"}
     F -- "NO" --> HALT
@@ -898,33 +898,33 @@ flowchart TD
     L -- "NO" --> HYPER["Hypercare and reconciliation"]
 ~~~
 
-### 23.1. Quyết định không thể thiếu
+### 23.1. Essential Decision Gates
 
-**GO-1: trước freeze.** Tất cả preflight PASS và có owner.
+**GO-1: before freeze.** All preflights PASS and owners present.
 
-**GO-2: trước chuyển data writer.** Không còn writes nguồn, DTS đã catch up, checkpoint nhất quán.
+**GO-2: before switching data writer.** Zero source writes remain, DTS caught up, checkpoint consistent.
 
-**GO-3: trước đổi DNS.** Target xử lý request thật ở staging-domain/đường thử hợp lệ, source không còn data authority.
+**GO-3: before changing DNS.** Target serves real requests on a valid staging domain/test path; source no longer holds data authority.
 
-**GO-4: trước kết thúc hypercare.** Không có lỗi nghiêm trọng, backlog và business data đã reconcile, stale clients trong giới hạn cho phép.
+**GO-4: before closing hypercare.** No critical errors, backlog and business data reconciled, stale clients within acceptable bounds.
 
-**Mọi NO/UNKNOWN tại điểm gác quan trọng** đều làm dừng quy trình hoặc kích hoạt đánh giá rủi ro có phê duyệt.
+**Any NO/UNKNOWN at a critical gate** halts execution or triggers an approved risk review.
 
-### 23.2. Không tự làm nhiều thay đổi tại cùng thời điểm
+### 23.2. Do Not Bundle Unrelated Changes at the Same Time
 
-Tránh vừa đổi DNS vừa:
+Avoid simultaneously switching DNS while:
 
-- Upgrade major version RDS.
-- Đổi schema không tương thích.
-- Rotate certificate/KMS keys.
-- Bật WAF rule mới chưa thử.
-- Thay session strategy.
-- Thay payment provider.
-- Chỉnh policy OSS xóa dữ liệu.
+- Upgrading RDS major version.
+- Applying breaking schema changes.
+- Rotating certificates/KMS keys.
+- Enabling untested WAF rules.
+- Changing session strategy.
+- Switching payment providers.
+- Editing OSS deletion policies.
 
-Mỗi thay đổi tăng số giả thuyết khi có lỗi. Nếu bắt buộc, phải đánh giá dependency và có rollback riêng.
+Every extra change multiplies hypotheses during an outage. If unavoidable, assess dependencies and prepare dedicated rollbacks.
 
-## 24. Mẫu runbook YAML chỉ mang tính tài liệu
+## 24. Document-Only YAML Runbook Template
 
 ~~~yaml
 cutover:
@@ -972,11 +972,11 @@ cutover:
   result: NOT_EXECUTED
 ~~~
 
-**Không phải schema ROS/DTS có thể chạy trực tiếp.** Đây là mẫu decision record/runbook. Mọi địa chỉ, TTL và thresholds cần thay bằng cấu hình được phê duyệt.
+**Not directly executable ROS/DTS schema.** This is a decision record/runbook template. Replace all addresses, TTLs, and thresholds with approved configurations.
 
-## 25. Đo bằng synthetic probes đơn giản trong lab
+## 25. Measuring with Simple Synthetic Probes in the Lab
 
-Một script read-only có thể chạy trong môi trường quan sát riêng để đo health endpoint theo chu kỳ:
+A read-only script runnable from an isolated observer host to measure health endpoints periodically:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -994,46 +994,46 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
 done
 ~~~
 
-**Giới hạn:**
+**Limitations:**
 
-- Script chỉ đo HTTP health; không kết luận checkout business success.
-- Timeout hoặc network failure cần ghi exit code/đánh dấu FAIL; ví dụ dùng **|| true** chỉ để vòng probe không dừng, không phải coi failure thành success.
-- Nên chạy đồng thời từ nhiều vị trí và lưu kết quả có timestamps vào hệ thống quan sát.
-- Không ghi credentials, tokens hoặc request chứa PII vào logs.
-- Để đo downtime chính xác, dùng probes có lịch, đủ sample, chuẩn hóa clock và báo sai số đo.
+- Script measures HTTP health only; it does not prove checkout business success.
+- Timeouts or network failures must log exit codes/mark FAIL; `|| true` only keeps the loop running, never turning failure into success.
+- Run concurrently from multiple locations and store timestamped outputs in observability tools.
+- Never log credentials, tokens, or PII-bearing requests.
+- To measure downtime accurately, use scheduled probes with enough samples, synchronized clocks, and stated error margins.
 
-### 25.1. Synthetic transaction
+### 25.1. Synthetic Transaction
 
-Một E2E test tốt hơn:
+A better E2E test:
 
-1. Tạo order bằng tài khoản test và idempotency key.
-2. Nhận order ID và trạng thái thành công đúng.
-3. Đọc lại order theo ID.
-4. Kiểm DB đã commit và event outbox tồn tại.
-5. Kiểm webhook/callback ở sandbox provider.
-6. Dọn dữ liệu test bằng quy trình được phép, không dùng DELETE tùy tiện trên DB chung.
+1. Create an order using a test account and idempotency key.
+2. Receive valid order ID and success status.
+3. Read back the order by ID.
+4. Verify DB commit and outbox event presence.
+5. Verify webhook/callback against sandbox provider.
+6. Clean up test data via approved procedures—never arbitrary `DELETE`s on shared DBs.
 
-**Không chạy write synthetic trên production** nếu chưa có data isolation và quy trình vận hành chính thức.
+**Never run synthetic write probes on production** without data isolation and formal operational procedures.
 
-## 26. Tính toán downtime và rollout budget
+## 26. Calculating Downtime and Rollout Budgets
 
-### 26.1. Phân rã thời gian
+### 26.1. Time Breakdown
 
-Một cutover dự kiến có thể gồm:
+A planned cutover might consist of:
 
-| Hoạt động | Thời gian minh họa |
+| Activity | Illustrative Duration |
 |---|---:|
-| Freeze writes, drain requests | 2 phút |
-| Đợi DTS catch up/checkpoint | 3 phút |
-| Kiểm tra consistency | 3 phút |
-| Đổi target writer / kiểm API | 2 phút |
-| Đổi DNS/ALB route | 1 phút |
-| Xác nhận E2E và giám sát đầu tiên | 4 phút |
-| **Tổng quy trình tuần tự giả định** | **15 phút** |
+| Freeze writes, drain requests | 2 min |
+| Wait for DTS catch-up/checkpoint | 3 min |
+| Consistency checks | 3 min |
+| Switch target writer / API checks | 2 min |
+| Update DNS/ALB routing | 1 min |
+| E2E confirmation and initial monitoring | 4 min |
+| **Assumed sequential total** | **15 min** |
 
-Nhưng **DNS caching có thể vượt 15 phút đối với một số client**; và một số việc có thể chạy song song. Tổng thời gian maintenance không bằng tổng elapsed downtime của mọi người dùng.
+However, **DNS caching can exceed 15 minutes for some clients**, while certain tasks can run in parallel. Total maintenance time does not equal elapsed outage for every user.
 
-### 26.2. Critical path
+### 26.2. Critical Path
 
 ~~~mermaid
 flowchart TD
@@ -1046,154 +1046,154 @@ flowchart TD
     ROUTE --> HEALTH["E2E user validation"]
 ~~~
 
-Nhánh chậm nhất quyết định lúc có thể hoàn tất; thêm nhân sự không giúp nếu bước thực thi bị giới hạn IO hoặc dữ liệu chưa catch up.
+The slowest branch determines earliest completion; adding people cannot speed up steps bound by IO or replication catch-up.
 
-### 26.3. Error budget
+### 26.3. Error Budget
 
-Nếu SLO availability tháng 30 ngày là **99,9%**, ngân sách lỗi quy đổi theo phút là:
+If a 30-day monthly availability SLO is **99.9%**, the error budget expressed in minutes is:
 
 \[
-30\times24\times60\times(1-0{,}999)=43{,}2\text{ phút}
+30\times24\times60\times(1-0{,}999)=43{,}2\text{ minutes}
 \]
 
-Đây là phép tính đơn giản trên **time-based availability**, không phải lúc nào SLO request-based cũng có thể quy đổi trực tiếp thành phút. Planned maintenance có được tính vào SLO/SLA hay không do chính sách đã phê duyệt quyết định, không được loại trừ tùy tiện để làm số đẹp.
+This is a simple **time-based availability** calculation; request-based SLOs do not always convert linearly into minutes. Whether planned maintenance counts against SLO/SLA depends on approved policy, never excluded arbitrarily to make numbers look good.
 
-Cutover dự kiến tiêu thụ một phần error budget; cần cân nhắc khả năng chịu rủi ro trước khi chọn cửa sổ.
+Cutover consumes part of the error budget; weigh risk appetite before choosing the window.
 
-## 27. Rủi ro đặc thù của client và giao thức
+## 27. Client- and Protocol-Specific Risks
 
-### 27.1. HTTP Keep-Alive và mobile DNS cache
+### 27.1. HTTP Keep-Alive and Mobile DNS Cache
 
-Ngay cả khi recursive DNS trả target mới, kết nối TCP/TLS đang mở có thể tiếp tục old edge. Mobile SDK/JVM có thể cache DNS hoặc pool kết nối lâu; cần test lifecycle và retry theo client thật.
+Even after recursive DNS returns the new target, open TCP/TLS sockets can keep hitting the old edge. Mobile SDKs/JVMs may cache DNS or pool connections aggressively; test lifecycles and retries with real clients.
 
-Không chỉ nhìn DNS record để biết traffic đã chuyển; đo **logs và request count của old/new ingress**.
+Never judge traffic shift solely by DNS records; measure **logs and request counts on both old and new ingresses**.
 
-### 27.2. WebSocket và streaming
+### 27.2. WebSockets and Streaming
 
-WebSocket không tự chuyển sang target khi DNS đổi. Cần:
+WebSockets do not migrate automatically when DNS updates. Plan to:
 
-- Drain hoặc đóng session có kiểm soát.
-- Client reconnect và resume semantics.
-- Không mất/lặp message quan trọng.
-- Giới hạn lifetime của old sessions trong maintenance policy.
+- Drain or close sessions under control.
+- Ensure client reconnect and resume semantics.
+- Avoid dropping/duplicating critical messages.
+- Cap old session lifetimes under maintenance policy.
 
-### 27.3. Session cookies và auth
+### 27.3. Session Cookies and Auth
 
-Một phiên đăng nhập đang dùng cookie mã hóa bởi secret cũ có thể bị target từ chối. Chuẩn bị:
+An active login session encrypted with an old secret may be rejected by the target. Prepare:
 
-- Shared session store hoặc token compatibility theo thiết kế.
-- Signing keys và rotation an toàn.
-- Cookie Domain/Path/SameSite/Secure.
+- Shared session store or compatible tokens per design.
+- Signing keys and safe rotation.
+- Cookie `Domain`/`Path`/`SameSite`/`Secure`.
 - CSRF/token audience/issuer.
-- OAuth redirect URIs và callback destinations.
+- OAuth redirect URIs and callback destinations.
 
-### 27.4. Payment webhooks và allowlists
+### 27.4. Payment Webhooks and Allowlists
 
-Đối tác có thể cache DNS, gọi endpoint cũ hoặc allowlist IP cố định. Khi chuyển:
+Partners may cache DNS, call old endpoints, or pin IP allowlists. During migration:
 
-- Cập nhật provider dashboard nếu cần.
-- Kiểm chữ ký webhook trên target.
-- Duy trì idempotency.
-- Ghi audit eventId và xử lý replay.
-- Giữ old callback routing phù hợp trong cửa sổ chuyển.
+- Update provider dashboards if required.
+- Verify webhook signatures at target.
+- Maintain idempotency.
+- Audit `eventId` and handle replays.
+- Keep old callback routing appropriately during transition.
 
-Không xác nhận payment thành công chỉ vì webhook handler trả 200 trong khi RDS chưa ghi trạng thái.
+Never confirm payment success merely because a webhook handler returned 200 if RDS failed to persist state.
 
-## 28. Security và compliance trong cutover
+## 28. Security and Compliance During Cutover
 
-Các kiểm soát:
+Controls:
 
-| Vấn đề | Biện pháp |
+| Issue | Safeguard |
 |---|---|
-| Credential migration | Dùng RAM/STS, Secrets Manager/KMS, rotate theo kế hoạch |
-| Database access | Migration account quyền tối thiểu, xóa/revoke sau khi xong |
-| Data in transit | TLS, VPN/Express Connect/đường mạng phù hợp |
+| Credential migration | Use RAM/STS, Secrets Manager/KMS, rotate on schedule |
+| Database access | Least-privilege migration account; revoke/delete afterward |
+| Data in transit | TLS, VPN/Express Connect/appropriate network path |
 | Data at rest | Encryption, key lifecycle, ability to decrypt backups |
-| WAF/ALB | Chuyển rules, kiểm false positives và access logs |
-| Audit | ActionTrail, SLS, DTS events, change ticket |
-| PII in test | Masking/synthetic data, không copy raw production tùy tiện |
-| Old system | Giữ quyền tối thiểu, cô lập writes và kế hoạch decommission |
-| DNS control | MFA/RAM least privilege, backup record, approval |
-| Source artifacts | Xác nhận image/version/config và SBOM/provenance khi yêu cầu |
+| WAF/ALB | Port rules, inspect false positives and access logs |
+| Audit | ActionTrail, SLS, DTS events, change tickets |
+| PII in tests | Masking/synthetic data; never copy raw prod arbitrarily |
+| Old system | Keep least privilege, isolate writes, plan decommission |
+| DNS control | MFA/least-privilege RAM, backup records, approvals |
+| Source artifacts | Verify images/versions/configs and SBOM/provenance as required |
 
-Không mở Security Group **0.0.0.0/0** vào RDS hoặc tắt TLS verify chỉ để vượt precheck. Nếu bị lỗi kết nối, cần tìm root cause: VPC, security group, NAT, allowlist, certificate, routing.
+Never open Security Group **0.0.0.0/0** to RDS or disable TLS verification just to pass prechecks. When connectivity fails, find the root cause: VPC, security groups, NAT, allowlists, certificates, routing.
 
-### 28.1. Ghi nhận bằng chứng không chứa secret
+### 28.1. Recording Secret-Free Evidence
 
-Lưu:
+Save:
 
 - Source/target inventory identifiers.
-- Version Git SHA, image digest, IaC change ID.
-- DTS task IDs, lag history và mốc dừng ghi.
-- DNS before/after record values và TTL.
-- Checksums/reconciliation summary, không lưu PII raw.
-- ALB/SLS/ARMS metrics, alerts và external probe outputs.
-- Go/no-go decisions có người phê duyệt.
-- Thời gian thực tế và các ngoại lệ.
+- Git SHA versions, image digests, IaC change IDs.
+- DTS task IDs, lag history, and write-freeze timestamps.
+- Before/after DNS record values and TTLs.
+- Checksums/reconciliation summaries without raw PII.
+- ALB/SLS/ARMS metrics, alerts, and external probe outputs.
+- Signed Go/No-Go decisions.
+- Actual timestamps and exceptions.
 
-## 29. Chi phí migration và dual-run
+## 29. Migration and Dual-Run Costs
 
-Cutover an toàn có thể yêu cầu **chạy song song hạ tầng cũ và mới**, trả tiền DTS, RDS, ACK/ECS, ALB, NAT/egress, OSS, backup và giám sát.
+Safe cutover often requires **running old and new infrastructure in parallel**, paying for DTS, RDS, ACK/ECS, ALB, NAT/egress, OSS, backups, and monitoring.
 
-Một bảng cần ước lượng:
+Items to estimate:
 
-| Nguồn chi phí | Khi phát sinh | Cách kiểm soát |
+| Cost Source | When Incurred | Control |
 |---|---|---|
-| Target ECS/ACK/RDS | Khởi chạy trước cutover | Chỉ dựng capacity theo plan, giữ dự phòng phù hợp |
-| ALB/WAF/DNS/GTM | Đường truy cập, health check, lưu lượng | Xem region/edition/LCU/requests |
-| DTS migration/sync | Full, incremental, reverse sync | Dự báo thời gian song song, dừng đúng lúc |
-| Data transfer | On-prem/cross-region, VPN, Internet egress | Chọn kết nối và lịch truyền phù hợp |
-| OSS | Storage + requests + replication | Đo data/object count, lifecycle về sau |
-| SLS/ARMS | Logs/traces/metrics tăng trong hypercare | Sampling/retention hợp lý |
-| Reverse rollback path | Resource source tiếp tục chạy | Đặt mốc kết thúc dual-run |
-| Test và nhân sự | Rehearsal, on-call, review | Tự động hóa runbook và giảm toil |
+| Target ECS/ACK/RDS | Provisioned ahead of cutover | Build only planned capacity with right headroom |
+| ALB/WAF/DNS/GTM | Ingress paths, health checks, traffic | Check region/edition/LCU/requests |
+| DTS migration/sync | Full, incremental, reverse sync | Forecast overlap duration, stop on time |
+| Data transfer | On-prem/cross-region, VPN, Internet egress | Choose right link and transfer schedule |
+| OSS | Storage + requests + replication | Measure data/object counts, later lifecycle rules |
+| SLS/ARMS | Logs/traces/metrics spike in hypercare | Tune sampling/retention |
+| Reverse rollback path | Source resources kept running | Set dual-run end milestone |
+| Testing and staffing | Rehearsals, on-call, reviews | Automate runbooks and cut toil |
 
-**Đừng tiết kiệm bằng cách xóa source/backup ngay sau đổi DNS.** Mốc decommission do business/data/security owner quyết định sau reconciliation và hết rollback window.
+**Never save money by deleting sources/backups immediately after updating DNS.** Decommission timing is set by business/data/security owners after reconciliation and closing the rollback window.
 
-## 30. Troubleshooting sau đổi DNS
+## 30. Troubleshooting After DNS Change
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Likely Cause | Where to Check |
 |---|---|---|
-| Một số ISP vẫn về old edge | Recursive cache/TTL cũ | dig nhiều resolvers, old access logs |
-| DNS trả ALB nhưng HTTPS 403 | Gọi trực tiếp ALB DNS, Host/forwarding/WAF sai | Custom domain CNAME, Host/SNI, rules |
-| TLS certificate error | SAN/SNI/CA chain không đúng | Certificate binding, openssl/curl diagnostics |
-| 502/503 ALB | Backend unhealthy, timeout, network/SG | ALB health checks, backend logs |
-| 200 health nhưng checkout lỗi | DB/auth/payment dependency sai | E2E synthetic test, traces |
-| Old/New DB lệch | Stale clients ghi source, DTS lag/gaps | Writer sessions, CDC checkpoint, reconcile |
-| Payment bị double charge | Retry thiếu idempotency | PSP transaction IDs, idempotency log |
-| Login loop | Cookie/domain/auth secret mismatch | Set-Cookie, IdP redirects, secret settings |
-| API CORS errors | Allowed origins/headers sai | Browser console, ALB app config |
-| 404 invoices | OSS object keys/missing metadata/policy | Object inventory, permissions, checksums |
-| Queue backlog tăng | Consumer chưa chuyển hoặc duplicate worker | Worker leader, DLQ, metrics |
-| Pod CrashLoopBackOff | Runtime env/secret/RDS connectivity | Kubernetes events/logs |
-| Cutover vượt downtime | DNS cache kéo dài, sync lag, validation lâu | Timeline critical path và external probes |
-| Rollback DNS không cứu data | Target đã có writes mới | Dừng writes, reverse sync/reconcile |
-| DTS lag báo 0 mà thiếu object | Unsupported DDL/tables/file store | Selection rules, independent validation |
-| Logs biến mất | Monitoring agent chưa chuyển / network SLS | Telemetry completeness và synthetic |
-| Một nhóm mobile app lỗi lâu | Hard-coded IP, DNS cache, cert pinning | Client telemetry, release compatibility |
+| Some ISPs still hit old edge | Recursive cache/old TTL | `dig` multiple resolvers, old access logs |
+| DNS returns ALB yet HTTPS 403 | Calling ALB DNS directly, wrong Host/forwarding/WAF | Custom domain CNAME, Host/SNI, rules |
+| TLS certificate error | Wrong SAN/SNI/CA chain | Certificate binding, `openssl`/`curl` diagnostics |
+| ALB 502/503 | Unhealthy backend, timeouts, network/SG | ALB health checks, backend logs |
+| 200 health yet checkout fails | Broken DB/auth/payment dependency | E2E synthetic tests, traces |
+| Old/New DB divergence | Stale clients writing source, DTS lag/gaps | Writer sessions, CDC checkpoints, reconcile |
+| Payment double charge | Retry lacking idempotency | PSP transaction IDs, idempotency logs |
+| Login loop | Cookie/domain/auth secret mismatch | `Set-Cookie`, IdP redirects, secret settings |
+| API CORS errors | Wrong allowed origins/headers | Browser console, ALB/app config |
+| 404 invoices | Wrong OSS keys/missing metadata/policy | Object inventory, permissions, checksums |
+| Queue backlog rises | Consumers not switched or duplicate workers | Worker leader, DLQ, metrics |
+| Pod `CrashLoopBackOff` | Runtime env/secret/RDS connectivity | Kubernetes events/logs |
+| Cutover exceeds downtime | Lingering DNS caches, sync lag, slow validation | Critical-path timeline and external probes |
+| DNS rollback fails to save data | Target already accepted new writes | Stop writes, reverse sync/reconcile |
+| DTS lag shows 0 yet objects missing | Unsupported DDL/tables/file store | Selection rules, independent validation |
+| Logs vanish | Monitoring agent not migrated / SLS network | Telemetry completeness and synthetic checks |
+| Mobile app cohort fails longer | Hardcoded IP, DNS cache, cert pinning | Client telemetry, release compatibility |
 
-**Không liên tục đổi DNS qua lại để “thử xem có hết lỗi”**. Mỗi đổi có thể tạo thêm tập cache với TTL khác nhau, khiến trạng thái hệ thống khó kiểm soát hơn.
+**Never bounce DNS back and forth repeatedly to "see if errors clear."** Each flip creates another set of cached records with staggered TTLs, making system state harder to control.
 
-## 31. Bài thực hành end-to-end trên lab
+## 31. End-to-End Lab Exercise
 
-**Mục đích:** diễn tập chuyển ứng dụng Spring Boot từ legacy-lab sang Alibaba Cloud staging, không động tới domain hoặc dữ liệu production.
+**Purpose:** rehearse migrating a Spring Boot app from `legacy-lab` to Alibaba Cloud staging without touching production domains or data.
 
-### 31.1. Tài nguyên được chuẩn bị
+### 31.1. Prepared Resources
 
-- Hai môi trường **old-lab** và **new-lab**.
-- Một domain lab có DNS zone do bạn được cấp quyền quản lý.
-- Một ALB target ở Alibaba Cloud, có custom hostname/certificate.
-- Spring Boot API có endpoint GET /health và endpoint tạo order test.
-- MySQL source và RDS lab target, có dữ liệu test.
-- DTS task full + incremental phù hợp quyền lab.
-- Metrics/Logs ALB, app, RDS và một external probe.
-- Quyền hạn rõ, có người hướng dẫn và rollback plan.
+- Two environments: **`old-lab`** and **`new-lab`**.
+- A lab domain with a DNS zone you are authorized to manage.
+- An Alibaba Cloud ALB target with custom hostname/certificate.
+- Spring Boot API exposing `GET /health` and a test order creation endpoint.
+- Source MySQL and lab target RDS with test data.
+- DTS full + incremental task matching lab permissions.
+- ALB/app/RDS metrics/logs and an external probe.
+- Clear authorizations, instructor/lead, and rollback plan.
 
-Nếu không có RDS/DTS thật, có thể mô phỏng incremental CDC trong một môi trường test, nhưng báo cáo phải ghi **simulation**, không tuyên bố đã chứng minh thời gian migration thực của DTS.
+If real RDS/DTS are unavailable, incremental CDC can be simulated in a test environment, provided the report explicitly marks **simulation** and does not claim to prove live DTS migration timing.
 
-### 31.2. Bài A — Thiết kế inventory
+### 31.2. Task A — Design the Inventory
 
-Lập danh sách ít nhất 12 items:
+List at least 12 items:
 
 ~~~text
 1. Legacy API edge / hostname
@@ -1212,38 +1212,38 @@ Lập danh sách ít nhất 12 items:
 14. Backup/rollback data path
 ~~~
 
-Ghi owner, failure mode, test và go/no-go evidence cho từng item.
+Record owner, failure mode, test, and go/no-go evidence for each item.
 
-### 31.3. Bài B — Tính TTL readiness
+### 31.3. Task B — Calculate TTL Readiness
 
-Giả sử original TTL = 3600 giây, planned TTL = 300 giây và T0 là 01:00 ngày Chủ nhật. Cần giảm TTL đủ trước T0 để resolver đã cache giá trị 3600 có thời gian hết hạn, cộng buffer; ghi lịch cụ thể và phương án giữ old edge hoạt động cho stale clients.
+Suppose original TTL = 3600 seconds, planned TTL = 300 seconds, and T0 is Sunday 01:00. Lower TTL far enough ahead of T0 so resolvers caching 3600 have time to expire, plus buffer; specify the exact schedule and plan for keeping the old edge running for stale clients.
 
-### 31.4. Bài C — Thử DNS lab
+### 31.4. Task C — Lab DNS Test
 
-- Ghi old A/CNAME, TTL và authoritative DNS trước khi đổi.
-- Trên hostname lab, thiết lập CNAME đúng target.
-- Query resolver khác nhau mỗi phút.
-- Đo thời gian từng resolver nhận record mới.
-- So sánh với TTL và thảo luận lý do không giống nhau.
-- Sau test, khôi phục record lab và xác minh.
+- Record old A/CNAME, TTL, and authoritative DNS before changing.
+- On the lab hostname, configure the CNAME pointing to target.
+- Query different resolvers every minute.
+- Measure how long each resolver takes to pick up the new record.
+- Compare with TTL and discuss why they differ.
+- Restore the lab record afterward and verify.
 
-Không thay NS của domain thật chỉ để làm bài DNS cutover.
+Never modify NS records of a real domain just for a DNS cutover lab.
 
-### 31.5. Bài D — Diễn tập DTS và writer
+### 31.5. Task D — Rehearse DTS and Writer Switch
 
-1. Tạo orders có transaction IDs giả.
-2. Chạy DTS full + incremental, theo dõi trạng thái.
-3. Dừng writes source bằng feature flag/gateway lab.
-4. Xác nhận background jobs và callback handlers không còn ghi.
-5. Đợi DTS catch up; xác minh source/target checkpoint.
-6. Chuyển target thành writer duy nhất.
-7. Kiểm tạo/read order trên target.
-8. Đọc lại old edge behavior khi DNS client còn cache.
-9. Không thực hiện double-writes để tạo sự cố trên database có dữ liệu thật.
+1. Create orders with fake transaction IDs.
+2. Run DTS full + incremental and monitor state.
+3. Freeze source writes via lab feature flag/gateway.
+4. Confirm background jobs and callback handlers stop writing.
+5. Wait for DTS catch-up; verify source/target checkpoints.
+6. Promote target as sole writer.
+7. Test order create/read on target.
+8. Verify old-edge behavior while clients still cache DNS.
+9. Never inject dual-writes against databases holding real data.
 
-### 31.6. Bài E — Đo downtime
+### 31.6. Task E — Measure Downtime
 
-Thiết lập probes 10–30 giây/lần từ hai hoặc ba mạng khác nhau. Ghi:
+Set probes every 10–30 seconds from two or three different networks. Log:
 
 ~~~text
 probe-id, timestamp-utc, dns-answer, tls-ok,
@@ -1251,21 +1251,21 @@ http-status, connect-time-ms, total-time-ms,
 business-success, edge-old-or-new, order-test-id
 ~~~
 
-Tính:
+Compute:
 
-- Thời điểm first failure và sustained recovery.
-- Actual downtime và độ phân giải/sai số.
+- Time of first failure and sustained recovery.
+- Actual downtime and resolution/margin of error.
 - Write unavailable duration.
-- HTTP 5xx ratio, P95 latency.
-- Số order test hợp lệ mất/trùng.
-- Tỷ lệ traffic còn tới old edge theo thời gian.
-- Achieved RPO theo business checkpoint.
+- HTTP 5xx ratio and P95 latency.
+- Lost or duplicated valid test orders.
+- Share of traffic still hitting old edge over time.
+- Achieved RPO at the business checkpoint.
 
-### 31.7. Bài F — Thử rollback
+### 31.7. Task F — Test Rollback
 
-Mô phỏng target trả 5xx trước khi có new writes và thử trở về source. Sau đó thảo luận kịch bản **sau khi target đã nhận orders mới**: cần reverse sync/đối soát, không chỉ revert DNS. Không thực hiện reverse writes ngoài lab.
+Simulate target returning 5xx before any new writes and test reverting to source. Then discuss the scenario **after target already accepted new orders**: requires reverse sync/reconciliation, not just DNS revert. Never execute reverse writes outside the lab.
 
-### 31.8. Bài G — Tạo biên bản
+### 31.8. Task G — Produce the Drill Report
 
 ~~~yaml
 drill:
@@ -1296,101 +1296,101 @@ drill:
     dataReconciliation: NEEDS_REVIEW
   decisions:
     productionReady: false
-    reason: "Chưa có full E2E downtime và reconciliation."
+    reason: "Full E2E downtime and reconciliation not yet captured."
   owner: migration-lead
 ~~~
 
-**Không tự tính businessDowntimeMinutes từ mốc freeze tới recovery** nếu chưa xác định first actual failure. Dữ liệu trên chỉ minh họa format report.
+**Never compute `businessDowntimeMinutes` from freeze start to recovery** unless first actual failure is determined. This snippet only illustrates report formatting.
 
-### 31.9. Tiêu chí nghiệm thu
+### 31.9. Acceptance Criteria
 
-- Có serving/recovery dependency graph.
-- Có danh mục old/new domain, SSL, data, queue và identity.
-- Có maintenance window, RTO/RPO và owner được định nghĩa.
-- Hạ TTL đủ trước T0, hiểu stale DNS caching.
-- Hiểu ALB CNAME và không dùng direct ALB DNS làm URL nghiệp vụ.
-- Cutover data writer không tạo hai nguồn ghi độc lập.
-- Có checkpoint DTS/consistency và RDS/OSS validation.
-- Đo downtime bằng external probes và business SLI, nêu độ phân giải.
-- Có rollback plan xử lý dữ liệu sau new writes.
-- Có go/no-go decisions và report kết quả lab.
-- Không thao tác phá hủy production.
+- Serving/recovery dependency graph created.
+- Inventory of old/new domains, SSL, data, queues, and identity complete.
+- Maintenance window, RTO/RPO, and owners defined.
+- TTL lowered sufficiently ahead of T0; stale DNS caching understood.
+- ALB CNAME understood; direct ALB DNS not used as business URL.
+- Data writer cutover creates no dual independent writers.
+- DTS/consistency checkpoints and RDS/OSS validation present.
+- Downtime measured via external probes and business SLIs with resolution stated.
+- Rollback plan handles post-cutover writes.
+- Go/no-go decisions and lab report completed.
+- Zero destructive actions on production.
 
-## 32. Checklist chốt migration sau hypercare
+## 32. Post-Hypercare Migration Closeout Checklist
 
-| Điều kiện | Cần xác minh |
+| Condition | Must Verify |
 |---|---|
-| DNS | Đa số client đã dùng target; old-edge long-tail được kiểm soát |
-| Network/TLS | Không còn lỗi cert, WAF, ALB routing nghiêm trọng |
+| DNS | Most clients on target; old-edge long-tail controlled |
+| Network/TLS | Zero critical cert, WAF, ALB routing errors |
 | Business | Checkout, payments, login, invoices, webhooks PASS |
-| Data | RDS row/PK/invariants, OSS checksums, queue/outbox reconcile |
-| Consistency | Không có double writer và payment duplication |
-| Availability | SLO/SLI ổn định, downtime được báo cáo trung thực |
-| Security | RAM, KMS, credentials, source access và audit đạt |
-| Cost | Có lịch tắt hạ tầng dual-run và DTS sau khi an toàn |
-| Backup | Target backup/PITR và restore tests đã có |
-| Rollback | Quyết định giữ hoặc kết thúc rollback window có owner |
-| Operations | Runbook, on-call, dashboard, alert, incident contacts cập nhật |
-| Compliance | Data residency, retention, PII handling được phê duyệt |
-| Closeout | Business sign-off, thay đổi CMDB/inventory, lessons learned |
+| Data | RDS rows/PKs/invariants, OSS checksums, queue/outbox reconciled |
+| Consistency | Zero dual writers or payment duplication |
+| Availability | SLOs/SLIs stable, downtime reported accurately |
+| Security | RAM, KMS, credentials, source access, and audits pass |
+| Cost | Schedule set to shut down dual-run infra and DTS safely |
+| Backup | Target backups/PITR and restore tests verified |
+| Rollback | Owner decision to extend or close rollback window |
+| Operations | Runbooks, on-call, dashboards, alerts, contacts updated |
+| Compliance | Data residency, retention, PII handling approved |
+| Closeout | Business sign-off, CMDB/inventory updated, lessons learned |
 
-**Chỉ decommission source** sau khi kết thúc rollback window, xác nhận không còn nguồn ghi/callback hoặc cache cần xử lý, hoàn thành data reconciliation và có phương án retention cho dữ liệu cũ.
+**Decommission source only** after closing the rollback window, confirming zero remaining writers/callbacks/caches needing attention, completing data reconciliation, and establishing retention for old data.
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-Check Questions
 
-1. Cutover khác deployment hoặc DNS change ở điểm nào?
-2. Vì sao hai Spring Boot apps chạy đồng thời không nên ghi hai MySQL databases độc lập?
-3. RPO và downtime trong cutover đo các yếu tố gì khác nhau?
-4. Một maintenance window 2 giờ có nghĩa actual downtime 2 giờ không?
-5. Vì sao TTL 60 giây không bảo đảm mọi client đã chuyển trong 60 giây?
-6. Khi nào phải hạ TTL so với thời điểm đổi record?
-7. Đổi record CNAME khác đổi authoritative NS về thời gian và phạm vi ra sao?
-8. Vì sao dùng CNAME tới ALB DNS name thay vì pin EIP của một AZ?
-9. Vì sao trực tiếp gọi ALB DNS name có thể trả 403?
-10. ALB health check 200 có chứng minh đã đặt đơn thành công không?
-11. Những thành phần nào phải freeze writes ngoài HTTP API?
-12. Khi nào DTS full migration không đủ và cần incremental migration?
-13. Vì sao DTS lag thấp chưa chứng minh không mất dữ liệu?
-14. Source writes được dừng nhưng client cũ còn cache DNS; cần làm gì?
-15. Sau khi target đã ghi 500 đơn mới, rollback DNS có an toàn không?
-16. Reverse DTS cần được chuẩn bị ở giai đoạn nào?
-17. Cần kiểm tra những gì với payment webhook và idempotency?
-18. Vì sao row count bằng nhau chưa đủ xác minh consistency?
-19. Lệnh dig hỏi authoritative khác lệnh hỏi recursive resolver thế nào?
-20. Một lần synthetic 200 có chứng minh RTO đạt không?
-21. SLI theo nhóm ISP/mobile giúp phát hiện lỗi long-tail ra sao?
-22. Khi không có metrics từ một region, đó có phải 100% healthy không?
-23. Nếu HPA cần 15 phút scale sau cutover, điều đó ảnh hưởng downtime thế nào?
-24. Vì sao không nên cùng lúc đổi schema, DNS, WAF và TLS certificate?
-25. Những điều kiện nào phải PASS trước khi ngừng hạ tầng cũ?
+1. How does cutover differ from an application deployment or a DNS change?
+2. Why should two concurrently running Spring Boot apps not write to two independent MySQL databases?
+3. What different aspects do RPO and downtime measure during cutover?
+4. Does a 2-hour maintenance window mean 2 hours of actual downtime?
+5. Why does a 60-second TTL not guarantee every client switches within 60 seconds?
+6. When must TTL be lowered relative to changing the record?
+7. How does changing a CNAME record differ from changing authoritative NS servers in timing and scope?
+8. Why use a CNAME to the ALB DNS name instead of pinning one AZ's EIP?
+9. Why can calling the ALB DNS name directly return HTTP 403?
+10. Does an ALB HTTP 200 health check prove orders are being placed successfully?
+11. Which components besides HTTP APIs must freeze writes?
+12. When is DTS full migration insufficient, requiring incremental migration?
+13. Why does low DTS lag alone not prove zero data loss?
+14. Source writes stopped, yet old clients still cache DNS; what should you do?
+15. After target wrote 500 new orders, is a DNS rollback safe?
+16. At what stage must reverse DTS be prepared?
+17. What must be verified regarding payment webhooks and idempotency?
+18. Why are matching row counts insufficient to prove consistency?
+19. How does querying authoritative DNS with `dig` differ from querying a recursive resolver?
+20. Does a single synthetic HTTP 200 prove RTO was met?
+21. How do per-ISP/mobile SLIs help detect long-tail failures?
+22. When metrics from a region are missing, does that mean 100% healthy?
+23. If HPA takes 15 minutes to scale post-cutover, how does that affect downtime?
+24. Why should schema, DNS, WAF, and TLS certificates not all be changed simultaneously?
+25. Which gates must PASS before retiring legacy infrastructure?
 
-## 34. Kết luận
+## 34. Conclusion
 
-**Cutover an toàn là một quy trình chuyển dịch vụ và dữ liệu có kiểm chứng**, trong đó DNS chỉ là một thành phần. Trên Alibaba Cloud, cần kết hợp:
+**Safe cutover is a verified service and data transition**, of which DNS is just one piece. On Alibaba Cloud, combine:
 
-- **DNS/ALB:** TTL được chuẩn bị sớm, CNAME tới ALB mới, TLS/Host/WAF đúng, old-edge còn phục vụ stale clients theo một writer duy nhất.
-- **DTS/RDS:** full + incremental migration với binlogs, freeze writes, checkpoint nhất quán, chuẩn bị reverse migration hoặc roll-forward policy rõ ràng.
-- **ACK/ECS/OSS/Queue:** workload/capacity/secret/object/events hoạt động và được quan sát.
-- **SRE/Business:** runbook T-minus/T-zero/T-plus, go/no-go có owner, downtime từ external/user probes, SLO/RPO và báo cáo minh bạch.
-- **Security/FinOps:** quyền tối thiểu, backup, audit, retention và kế hoạch kết thúc dual-run.
+- **DNS/ALB:** TTL lowered early, CNAME to new ALB, valid TLS/Host/WAF, old edge serving stale clients under a single writer.
+- **DTS/RDS:** full + incremental migration with binlogs, write freeze, consistent checkpoints, explicit reverse migration or roll-forward policy.
+- **ACK/ECS/OSS/Queues:** workloads/capacity/secrets/objects/events running and observed.
+- **SRE/Business:** T-minus/T-zero/T-plus runbook, owned go/no-go gates, downtime measured via external/user probes, SLO/RPO, and transparent reporting.
+- **Security/FinOps:** least privilege, backups, audits, retention, and plan to end dual-run spending.
 
-Một migration chỉ thực sự hoàn tất khi **hành trình người dùng hoạt động ổn định, dữ liệu không mất/không trùng và đội vận hành có thể khôi phục khi xảy ra sự cố**; không phải ngay khoảnh khắc authoritative DNS hiển thị địa chỉ mới.
+A migration is truly complete only when **user journeys run stably, zero data is lost or duplicated, and operations can recover from incidents**—not the moment authoritative DNS shows the new address.
 
-## Tài liệu tham khảo
+## References
 
-1. [Alibaba Cloud DNS — FAQ about DNS resolution effective time](https://www.alibabacloud.com/help/en/dns/pubz-parse-effective-time-faq): TTL, cached records và propagation.
-2. [Alibaba Cloud DNS — Configure TTL](https://www.alibabacloud.com/help/en/dns/pubz-how-to-modify-ttl-time): TTL theo edition.
-3. [Alibaba Cloud DNS — FAQ about modifying DNS servers](https://www.alibabacloud.com/help/en/dns/pubz-dns-server-related-faq): propagation khi đổi NS.
-4. [Alibaba Cloud ALB — Configure CNAME for ALB](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-cname-resolution-for-alb): custom domain/CNAME, tránh direct ALB hostname.
-5. [Alibaba Cloud ALB — Health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check): backend checks và fail-open.
-6. [Alibaba Cloud ALB — Create/manage instances](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-alb-instances): zone, vSwitch, listeners.
-7. [Alibaba Cloud DNS — Global Traffic Manager 3.0](https://www.alibabacloud.com/help/en/dns/gtm3-product-introduction): DNS traffic management, health checks và failover.
-8. [Alibaba Cloud DTS — Workload switchover procedure](https://www.alibabacloud.com/help/en/dts/user-guide/switch-workloads-to-the-destination-database-1): freeze writes, DTS lag và reverse migration.
+1. [Alibaba Cloud DNS — FAQ about DNS resolution effective time](https://www.alibabacloud.com/help/en/dns/pubz-parse-effective-time-faq): TTL, cached records, and propagation.
+2. [Alibaba Cloud DNS — Configure TTL](https://www.alibabacloud.com/help/en/dns/pubz-how-to-modify-ttl-time): TTL by edition.
+3. [Alibaba Cloud DNS — FAQ about modifying DNS servers](https://www.alibabacloud.com/help/en/dns/pubz-dns-server-related-faq): propagation when changing NS.
+4. [Alibaba Cloud ALB — Configure CNAME for ALB](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-cname-resolution-for-alb): custom domains/CNAMEs, avoiding direct ALB hostnames.
+5. [Alibaba Cloud ALB — Health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check): backend checks and fail-open behavior.
+6. [Alibaba Cloud ALB — Create/manage instances](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-alb-instances): zones, vSwitches, listeners.
+7. [Alibaba Cloud DNS — Global Traffic Manager 3.0](https://www.alibabacloud.com/help/en/dns/gtm3-product-introduction): DNS traffic management, health checks, and failover.
+8. [Alibaba Cloud DTS — Workload switchover procedure](https://www.alibabacloud.com/help/en/dts/user-guide/switch-workloads-to-the-destination-database-1): freeze writes, DTS lag, and reverse migration.
 9. [Alibaba Cloud DTS — Migrate self-managed MySQL to RDS](https://www.alibabacloud.com/help/en/dts/user-guide/migrate-data-from-a-self-managed-mysql-database-to-an-apsaradb-rds-for-mysql-instance): schema/full/incremental workflow.
-10. [Alibaba Cloud DTS — MySQL migration precautions](https://www.alibabacloud.com/help/en/dts/user-guide/precautions-and-limits-for-migrating-data-from-a-mysql-database): binlog, DDL, consistency và limitations.
-11. [Alibaba Cloud DTS — FAQs](https://www.alibabacloud.com/help/en/dts/faq): incremental migration và common issues.
+10. [Alibaba Cloud DTS — MySQL migration precautions](https://www.alibabacloud.com/help/en/dts/user-guide/precautions-and-limits-for-migrating-data-from-a-mysql-database): binlogs, DDL, consistency, and limitations.
+11. [Alibaba Cloud DTS — FAQs](https://www.alibabacloud.com/help/en/dts/faq): incremental migration and common issues.
 12. [Alibaba Cloud ACK documentation](https://www.alibabacloud.com/help/en/ack/): clusters, deployments, autoscaling.
-13. [Alibaba Cloud RDS documentation](https://www.alibabacloud.com/help/en/rds/): MySQL backup, connectivity và migration.
-14. [Alibaba Cloud OSS documentation](https://www.alibabacloud.com/help/en/oss/): object management, transfer và access control.
+13. [Alibaba Cloud RDS documentation](https://www.alibabacloud.com/help/en/rds/): MySQL backups, connectivity, and migration.
+14. [Alibaba Cloud OSS documentation](https://www.alibabacloud.com/help/en/oss/): object management, transfer, and access control.
 15. [Google SRE Workbook — Implementing SLOs](https://sre.google/workbook/implementing-slos/): user-centric service reliability.
-16. [Google SRE Book — Handling Overload](https://sre.google/sre-book/handling-overload/): limiting overload, latency và failover impact.
+16. [Google SRE Book — Handling Overload](https://sre.google/sre-book/handling-overload/): overload limits, latency, and failover impact.

@@ -1,55 +1,55 @@
-# Inventory recheck: kiểm tra lại tồn kho tại điểm giữ hàng
+# Inventory recheck: rechecking stock at the reservation point
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and scope
 
-Trong chương **TOCTOU Defense**, inventory recheck là việc xác minh lại điều kiện tồn kho ngay tại thao tác có hiệu lực nghiệp vụ, chẳng hạn giữ hàng cho checkout. TOCTOU, viết đầy đủ là *time of check to time of use*, xuất hiện khi trạng thái có thể thay đổi giữa lúc kiểm tra và lúc sử dụng kết quả kiểm tra.
+In the **TOCTOU Defense** chapter, inventory recheck is re-verifying stock conditions right at a business-effective operation, such as reserving stock for checkout. TOCTOU, short for *time of check to time of use*, occurs when state changes between checking and using the check result.
 
-Một trang sản phẩm hiển thị “còn 1 sản phẩm” chỉ phản ánh dữ liệu ở một thời điểm. Khi người mua bấm đặt hàng, một yêu cầu khác có thể đã giữ sản phẩm đó. Lặp lại câu lệnh đọc tồn kho ở đầu API vẫn chưa đủ: khoảng trống giữa lần đọc mới và lần ghi tiếp theo vẫn có thể bị khai thác.
+A product page showing “1 item left” reflects data at a single point in time. When the buyer clicks Place Order, another request may already have reserved that item. Simply repeating a stock read at the top of the API is still insufficient: the gap between the fresh read and the subsequent write can still be exploited.
 
-Trong phạm vi bảo vệ logic nghiệp vụ của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, bài học tập trung vào ba việc:
+Within the business logic protection scope of module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, this lesson focuses on three tasks:
 
-- Biến quy tắc “không giữ hoặc bán vượt tồn” thành điều kiện được thực thi nguyên tử.
-- Gắn thay đổi tồn kho với đúng đơn hàng, chủ thể có quyền, trạng thái và giao dịch.
-- Ngăn yêu cầu trùng, callback lặp hoặc cuộc đua hết hạn làm giữ, trừ hay hoàn tồn nhiều lần.
+- Turning the rule “never reserve or oversell beyond stock” into an atomically enforced condition.
+- Binding inventory changes to the exact order, authorized subject, state, and transaction.
+- Preventing duplicate requests, repeated callbacks, or expiration races from reserving, deducting, or restocking multiple times.
 
-Ví dụ xuyên suốt là một dịch vụ checkout dùng một cơ sở dữ liệu quan hệ làm nguồn tồn kho có thẩm quyền. Các câu SQL minh họa dùng tham số có tên cho dễ đọc; ví dụ JDBC dùng dấu `?`. Khi triển khai, cần dùng cú pháp, kiểu thời gian và quy tắc xử lý xung đột đúng với hệ quản trị đang sử dụng.
+The walkthrough example is a checkout service using a relational database as the authoritative inventory source. Illustrative SQL statements use named parameters for readability; JDBC examples use `?`. When implementing, use the syntax, timestamp types, and conflict-handling rules appropriate for your DBMS.
 
-## 2. Xác định bất biến trước khi viết mã
+## 2. Define invariants before writing code
 
-Với mỗi cặp `(warehouse_id, sku_id)`, quy ước:
+For each `(warehouse_id, sku_id)` pair, define:
 
-| Đại lượng | Ý nghĩa trong bài |
+| Quantity | Meaning in this lesson |
 | --- | --- |
-| `on_hand` | Tổng tồn đang được hệ thống quản lý cho luồng bán, bao gồm phần đang giữ |
-| `reserved` | Tổng số lượng đang được các reservation ở trạng thái `ACTIVE` giữ |
-| `available` | Lượng có thể giữ thêm, tính bằng `on_hand - reserved` |
+| `on_hand` | Total stock managed by the system for the sales flow, including reserved units |
+| `reserved` | Total quantity currently held by reservations in the `ACTIVE` state |
+| `available` | Additional quantity available to reserve, computed as `on_hand - reserved` |
 
-Bài này quy ước trừ `on_hand` khi chốt bán. Nếu doanh nghiệp chỉ trừ tồn khi xuất kho, cần thêm trạng thái hoặc đại lượng cho hàng đã chốt nhưng chưa xuất; không dùng nguyên mô hình đơn giản này để biểu diễn toàn bộ kho vật lý.
+This lesson deducts `on_hand` upon sale confirmation. If a business deducts stock only at warehouse dispatch, add a state or metric for committed-but-unshipped stock; do not use this simplified model as-is to represent the entire physical warehouse.
 
-Các bất biến cần bảo vệ tại ranh giới giao dịch đã commit:
+Invariants to protect at committed transaction boundaries:
 
 ```text
 0 <= reserved <= on_hand
 available = on_hand - reserved
-reserved = tổng quantity của các reservation item thuộc reservation ACTIVE
+reserved = sum of quantity across reservation items belonging to ACTIVE reservations
 
-Giữ q:       reserved := reserved + q, chỉ khi q > 0 và available >= q
-Chốt bán q:  on_hand := on_hand - q; reserved := reserved - q
-Nhả giữ q:   reserved := reserved - q
+Reserve q:   reserved := reserved + q, only when q > 0 and available >= q
+Confirm q:   on_hand := on_hand - q; reserved := reserved - q
+Release q:   reserved := reserved - q
 ```
 
-Đẳng thức tổng reservation áp dụng trong cùng phạm vi kho và SKU, với giả định mọi luồng giữ hàng đều đi qua mô hình này. Reservation đã quá `expires_at` nhưng vẫn mang trạng thái `ACTIVE` tiếp tục chiếm `reserved` cho đến khi giao dịch hết hạn thực sự commit. Chỉ đổi cách tính trên màn hình theo thời gian mà chưa cập nhật sổ giữ hàng sẽ khiến các đại lượng lệch nhau.
+The reservation-sum equality applies within the same warehouse and SKU scope, assuming all stock-holding flows go through this model. A reservation past `expires_at` that still carries `ACTIVE` continues to occupy `reserved` until the expiration transaction actually commits. Changing UI calculations based on time without updating the reservation ledger causes the counters to diverge.
 
-Bất biến còn bao gồm danh tính và trạng thái:
+Invariants also cover identity and state:
 
-- Một reservation chỉ được giữ tồn một lần, dù client gửi lại nhiều yêu cầu.
-- Một reservation chỉ có một kết quả kết thúc: `CONFIRMED`, `RELEASED` hoặc `EXPIRED`.
-- Số lượng dùng để chốt hoặc nhả phải lấy từ reservation item đã lưu, không lấy lại từ body của callback.
-- Người gọi phải có quyền trên đơn hàng và tenant tương ứng; biết `order_id` hoặc `reservation_id` không tạo ra quyền thao tác.
+- A reservation may hold stock only once, even if the client resends requests.
+- A reservation has only one terminal outcome: `CONFIRMED`, `RELEASED`, or `EXPIRED`.
+- Quantities used to confirm or release must come from stored reservation items, never re-read from callback bodies.
+- Callers must have authority on the corresponding order and tenant; knowing `order_id` or `reservation_id` does not grant operation permission.
 
-## 3. Vì sao đọc lại rồi cập nhật vẫn có lỗi?
+## 3. Why read-then-update still fails?
 
-Đoạn mã sau có vẻ đã “kiểm tra lại tồn” nhưng vẫn hở cửa sổ TOCTOU:
+The following snippet looks like it “rechecks stock” yet still leaves a TOCTOU window open:
 
 ```java
 long available = repository.readAvailable(warehouseId, skuId);
@@ -60,29 +60,29 @@ if (available >= quantity) {
 return OUT_OF_STOCK;
 ```
 
-Giả sử `on_hand = 1`, `reserved = 0`, hai request cùng muốn giữ một sản phẩm:
+Suppose `on_hand = 1`, `reserved = 0`, and two requests try to reserve one item:
 
-| Thứ tự | Request A | Request B |
+| Step | Request A | Request B |
 | --- | --- | --- |
-| 1 | Đọc `available = 1` | |
-| 2 | | Đọc `available = 1` |
-| 3 | Giữ 1 sản phẩm | |
-| 4 | | Tiếp tục giữ 1 theo kết quả đọc cũ |
+| 1 | Reads `available = 1` | |
+| 2 | | Reads `available = 1` |
+| 3 | Reserves 1 item | |
+| 4 | | Proceeds to reserve 1 based on stale read |
 
-Nếu hai lần tăng đều được ghi nhận, tổng giữ thành 2 trong khi chỉ có 1 sản phẩm. Nếu ứng dụng ghi đè một giá trị `reserved` đã tính từ snapshot cũ, có thể xuất hiện mất cập nhật: bộ đếm vẫn là 1 nhưng đã chấp nhận hai reservation. Cả hai đều vi phạm quy tắc nghiệp vụ.
+If both increments are recorded, total reserved becomes 2 when only 1 item exists. If the application overwrites `reserved` computed from the stale snapshot, a lost update can occur: the counter stays at 1 while two reservations were accepted. Both violate business rules.
 
-Những thay đổi sau không tự khắc phục lỗi:
+The following changes do not fix the bug on their own:
 
-- Đưa hai câu lệnh vào transaction nhưng vẫn dùng phép đọc thường ở mức cô lập cho phép cuộc đua này.
-- Đọc thêm một lần từ cache hoặc replica trước khi ghi.
-- Vô hiệu hóa nút đặt hàng sau lần bấm đầu tiên.
-- Dùng `synchronized` hoặc khóa trong bộ nhớ của một instance khi dịch vụ có nhiều instance.
+- Wrapping both statements in a transaction while still using normal reads under an isolation level that allows this race.
+- Adding another read from cache or replica right before writing.
+- Disabling the order button after the first click.
+- Using `synchronized` or an in-memory lock on one instance when the service runs multiple instances.
 
-Điều cần bảo vệ là quyết định **kiểm tra và chiếm tồn**, không chỉ số lần đọc dữ liệu.
+What must be protected is the combined decision to **check and claim stock**, not merely the number of data reads.
 
-## 4. Đưa điều kiện tồn kho vào chính câu lệnh cập nhật
+## 4. Put the stock condition inside the update statement itself
 
-Với mô hình bộ đếm đơn giản, thao tác giữ hàng có thể biểu diễn bằng một câu lệnh có điều kiện:
+With the simple counter model, reserving stock can be expressed via a conditional statement:
 
 ```sql
 UPDATE inventory
@@ -93,23 +93,23 @@ WHERE warehouse_id = :warehouse_id
   AND on_hand - reserved >= :quantity;
 ```
 
-Ứng dụng chỉ chấp nhận giữ hàng khi đúng một dòng được cập nhật. Khóa chính của bảng bảo đảm cặp kho và SKU xác định duy nhất một dòng.
+The application accepts the reservation only when exactly one row is updated. The table's primary key ensures the warehouse and SKU pair identifies a unique row.
 
-| Kết quả | Cách hiểu |
+| Outcome | Interpretation |
 | --- | --- |
-| Cập nhật 1 dòng | Đã chiếm được lượng tồn trong giao dịch hiện tại; còn phải commit toàn bộ giao dịch |
-| Cập nhật 0 dòng | Không có dòng tồn phù hợp hoặc điều kiện tồn không thỏa; không được tạo kết quả giữ thành công |
-| Lỗi khóa, deadlock hoặc serialization | Giao dịch gặp xung đột; xử lý rollback và chính sách retry, không tự diễn giải thành hết hàng |
+| 1 row updated | Stock claimed within the current transaction; the entire transaction must still commit |
+| 0 rows updated | No matching stock row or stock condition unmet; must not produce a successful reservation |
+| Lock, deadlock, or serialization error | Transaction hit contention; handle rollback and retry policy, do not treat as out-of-stock |
 
-Mẫu này dựa vào cơ chế ghi của cơ sở dữ liệu: các phép sửa cùng dòng phải được điều phối, và điều kiện phải được xét trên phiên bản dòng mà phép cập nhật có quyền sửa. Tùy mức cô lập và engine, một giao dịch cạnh tranh có thể chờ, cập nhật 0 dòng hoặc bị hủy vì xung đột. Cần xử lý đầy đủ các kết quả đó.
+This pattern relies on the database's write mechanics: modifications to the same row are coordinated, and the predicate is evaluated against the row version the update is permitted to modify. Depending on isolation level and engine, a competing transaction may wait, update 0 rows, or abort due to conflict. Handle all those outcomes explicitly.
 
-Điểm quyết định tồn nằm trong câu `UPDATE` có điều kiện. Quyền giữ hàng chỉ được công bố sau khi transaction chứa câu lệnh đó commit thành công. Không trả “đã giữ hàng” ngay sau một lần đọc `available` hoặc trước khi commit.
+The inventory decision point lies in the conditional `UPDATE`. Stock reservation may be announced only after the transaction containing that statement commits successfully. Never return “reserved” immediately after an `available` read or before commit.
 
-Điều kiện phải dùng khóa kho và SKU do máy chủ xác định theo quy tắc phân bổ. Client không được tự chọn một kho bất kỳ để đi vòng hạn mức hay quyền bán hàng.
+Predicates must use warehouse and SKU keys determined by the server under allocation rules. Clients must not arbitrarily choose a warehouse to bypass quotas or sales eligibility.
 
-## 5. Mô hình dữ liệu tối thiểu cho vòng đời giữ hàng
+## 5. Minimal data model for the reservation lifecycle
 
-Bộ đếm giúp chiếm tồn nguyên tử; sổ reservation giúp biết ai đang giữ và mỗi lần chuyển trạng thái phải cập nhật lượng nào.
+Counters enable atomic stock claiming; the reservation ledger tracks who holds stock and which quantities each state transition must update.
 
 ```sql
 CREATE TABLE inventory (
@@ -152,19 +152,19 @@ CREATE TABLE stock_reservation_item (
 );
 ```
 
-Các mốc thời gian cần được biểu diễn nhất quán, chẳng hạn theo UTC; kiểu cột cụ thể tùy hệ quản trị. `actor_id` được lấy từ danh tính đã xác thực và `tenant_id` từ ngữ cảnh đã được kiểm chứng, không tin trực tiếp các trường cùng tên do client gửi.
+Timestamps must be represented consistently, such as in UTC; specific column types depend on the DBMS. `actor_id` comes from authenticated identity and `tenant_id` from verified context—never directly trust identically named fields sent by the client.
 
-Thiết kế này chọn **một vòng đời reservation cho mỗi đơn checkout**: ràng buộc `(tenant_id, order_id)` chặn việc dùng khóa idempotency khác để giữ thêm cho cùng đơn. Khi reservation đã kết thúc, một lần mua lại phải đi qua quy trình tạo phiên checkout mới hợp lệ. Nếu sản phẩm cho phép nhiều lần giữ liên tiếp trên cùng đơn, cần mô hình hóa `checkout_attempt` hoặc phiên bản đơn và ràng buộc tương ứng; không bỏ ràng buộc rồi hy vọng idempotency key xử lý mọi trường hợp.
+This design chooses **one reservation lifecycle per checkout order**: the `(tenant_id, order_id)` constraint prevents using a different idempotency key to reserve more stock for the same order. Once a reservation has terminated, a retry purchase must go through a valid flow creating a new checkout session. If the product allows sequential reservations on the same order, model `checkout_attempt` or order versions with matching constraints; do not drop constraints hoping idempotency keys cover all cases.
 
-`request_fingerprint` đại diện cho nội dung có ý nghĩa của yêu cầu sau chuẩn hóa, ví dụ mã đơn, phiên bản giỏ hàng và danh sách SKU với số lượng đã gộp. Không hash nguyên JSON khi thứ tự field hoặc thứ tự dòng không mang ý nghĩa. Cùng khóa nhưng khác nội dung phải bị từ chối, không được âm thầm áp dụng nội dung mới.
+`request_fingerprint` represents the canonical meaningful content of the request, such as order ID, cart version, and aggregated SKU-quantity list. Never hash raw JSON when field order or line order is insignificant. Same key with different content must be rejected, never silently applying the new content.
 
-Các `CHECK` bảo vệ giới hạn cục bộ của dòng. Chúng không tự bảo đảm `reserved` bằng tổng reservation item, không kiểm tra quyền theo đối tượng và không thay thế giao dịch ứng dụng.
+`CHECK` constraints guard local row bounds. They do not automatically ensure `reserved` equals the sum of reservation items, check object permissions, or replace application transactions.
 
-## 6. Quy trình giữ hàng trong một transaction
+## 6. Reservation workflow inside a single transaction
 
-Trước khi mở transaction, dịch vụ xác thực người gọi, giới hạn kích thước request và chuẩn hóa số lượng. Các kiểm tra đó chưa cấp quyền giữ hàng; quyền và trạng thái có thể thay đổi vẫn phải được kiểm chứng tại thao tác có hiệu lực.
+Before opening the transaction, the service authenticates the caller, bounds request size, and normalizes quantities. Those checks do not yet grant stock reservation; mutable permissions and states must still be verified at the effective operation.
 
-Luồng dưới đây là mã giả, biểu diễn ranh giới giao dịch và thứ tự tác động:
+The flow below is pseudocode illustrating transaction boundaries and effect order:
 
 ```text
 validate_and_normalize(request)
@@ -202,19 +202,19 @@ COMMIT
 return persisted_reservation_result
 ```
 
-Khóa đơn hàng trong ví dụ dùng để giữ ổn định quyền sở hữu, trạng thái và phiên bản đơn trong giao dịch. Đây là điều kiện của mô hình: mọi luồng sửa cùng đơn phải tuân thủ cơ chế khóa hoặc cập nhật có phiên bản tương ứng. Nếu quyền nằm ở một bản ghi ACL có thể bị thu hồi độc lập, cần bảo vệ cả nguồn quyền đó theo chính sách của hệ thống; khóa mỗi dòng đơn không tự khóa mọi nguồn phân quyền.
+Locking the order in the example keeps ownership, state, and order version stable during the transaction. This is a condition of the model: every path modifying the same order must follow corresponding locking or versioned updates. If permissions reside in an ACL record that can be revoked independently, protect that permission source as well per system policy; locking only the order row does not lock all authorization sources.
 
-Việc kiểm tra reservation đã tồn tại đứng trước điều kiện “đơn phải còn mở” để một lần gửi lại có thể nhận kết quả cũ dù lần đầu đã đưa đơn sang trạng thái được giữ. Mọi đường trả kết quả cũ vẫn phải kiểm tra quyền truy cập đối tượng ở hiện tại.
+Checking for an existing reservation precedes the “order must be open” check so a retry can receive the prior result even though the first attempt moved the order to reserved. Every path returning old results must still check current object access permission.
 
-Tra cứu trước không loại bỏ cuộc đua tạo trùng. Nếu hai request chưa nhìn thấy reservation của nhau, unique constraint vẫn là chốt cuối. Khi gặp xung đột unique, rollback transaction hiện tại rồi đọc kết quả đã commit trong một giao dịch mới, xác minh tenant, actor, đơn và fingerprint trước khi trả. Nếu xung đột đến từ mã đơn đã có reservation với khóa khác, xử lý theo quy tắc “đơn đã được giữ”, không coi đó là một lần giữ mới.
+Pre-lookup does not eliminate duplicate-creation races. If two requests do not see each other's reservation, unique constraints remain the final backstop. Upon unique violation, roll back the current transaction and read the committed result in a new transaction, verifying tenant, actor, order, and fingerprint before returning. If the conflict comes from the order ID already having a reservation under another key, handle per the “order already reserved” rule—do not treat it as a new reservation.
 
-Mọi dòng inventory, reservation, item và trạng thái đơn trong ví dụ phải nằm trong cùng giao dịch cục bộ. Không chèn reservation ở transaction thứ nhất rồi tăng `reserved` ở transaction thứ hai. Tiến trình chết giữa hai lần commit sẽ để lại trạng thái không thể suy luận an toàn.
+All inventory rows, reservation, items, and order state in the example must reside in the same local transaction. Never insert the reservation in transaction 1 and increment `reserved` in transaction 2. A process crash between two commits leaves state from which safe inference is impossible.
 
-Nếu một mặt hàng không đủ tồn, phải rollback cả giao dịch, kể cả những mặt hàng đã cập nhật trước đó. Một outbox, nếu dùng, cũng được ghi trong giao dịch này; việc gửi sự kiện diễn ra sau commit và phía nhận cần xử lý trùng.
+If any item lacks stock, roll back the entire transaction, including items updated earlier. An outbox record, if used, is also written inside this transaction; event dispatch happens after commit, and consumers must handle duplicates.
 
-## 7. Ví dụ Java: phép giữ một dòng tồn có điều kiện
+## 7. Java example: conditional single-row stock reservation
 
-Helper JDBC sau chỉ thực hiện bước chiếm tồn cho một SKU. Nó yêu cầu một transaction do tầng điều phối ở trên quản lý; tự gọi helper không tạo ra đầy đủ vòng đời reservation.
+The following JDBC helper performs only the stock-claiming step for one SKU. It requires a transaction managed by an orchestration layer above; calling the helper alone does not create the full reservation lifecycle.
 
 ```java
 import java.sql.Connection;
@@ -263,44 +263,44 @@ public final class InventoryRepository {
 }
 ```
 
-Ví dụ dùng text block của Java 17+. Tầng gọi phải kiểm tra SKU hợp lệ, giới hạn số lượng theo chính sách, quyền trên đơn và kho phân bổ. Khi helper trả `false`, tầng gọi rollback toàn bộ lần giữ. Khi có ngoại lệ SQL, cũng phải rollback trước khi trả lỗi hoặc retry theo chính sách.
+The example uses Java 17+ text blocks. The calling layer must validate SKU eligibility, quantity limits per policy, order permission, and allocation warehouse. When the helper returns `false`, the caller rolls back the entire reservation attempt. On SQL exceptions, also roll back before returning errors or retrying per policy.
 
-Không bắt mọi ngoại lệ rồi trả `true`, không bỏ qua kết quả `executeUpdate()`, và không tiếp tục commit các SKU đã thành công nếu hợp đồng checkout yêu cầu giữ đủ tất cả mặt hàng.
+Never catch all exceptions and return `true`, never ignore the return value of `executeUpdate()`, and never commit partial SKUs if the checkout contract requires reserving all items.
 
-## 8. Giỏ hàng nhiều SKU và lựa chọn cơ chế đồng thời
+## 8. Multi-SKU carts and concurrency mechanism choices
 
-### 8.1. Chuẩn hóa trước khi chiếm tồn
+### 8.1. Normalize before claiming stock
 
-Client có thể gửi cùng một SKU ở nhiều dòng, chẳng hạn hai dòng đều có `quantity = 3`. Nếu giới hạn mỗi đơn là 5 nhưng chỉ kiểm tra từng dòng, yêu cầu tổng 6 có thể vượt chính sách.
+A client can send the same SKU across multiple lines, e.g., two lines each with `quantity = 3`. If the per-order limit is 5 and checks run per line, a total request of 6 could bypass policy.
 
-Trình tự chuẩn hóa cần rõ ràng:
+Normalization steps must be clear:
 
-1. Kiểm tra kiểu dữ liệu và từ chối số lượng không nguyên, bằng 0 hoặc âm.
-2. Gộp các dòng cùng SKU và cùng phạm vi phân bổ bằng phép cộng có kiểm tra tràn số.
-3. Áp dụng hạn mức trên tổng đã gộp, gồm hạn mức SKU, đơn, người mua hoặc chương trình nếu có.
-4. Máy chủ chọn kho theo chính sách, tạo danh sách phân bổ cuối cùng rồi sắp xếp theo khóa thống nhất.
-5. Chiếm tồn cho toàn bộ danh sách trong một transaction và chỉ chấp nhận khi mọi dòng thành công.
+1. Validate data types and reject non-integer, zero, or negative quantities.
+2. Merge lines with the same SKU and allocation scope using overflow-checked addition.
+3. Enforce limits on merged totals, including per-SKU, per-order, per-buyer, or per-campaign caps if any.
+4. Server selects warehouses per policy, builds the final allocation list, then sorts by a consistent key.
+5. Claim stock for the entire list in one transaction and accept only if every line succeeds.
 
-Không dùng số thực để đếm sản phẩm nguyên chiếc. Nếu đơn vị hàng hóa cho phép phần lẻ, cần dùng kiểu số chính xác và định nghĩa đơn vị, bước lượng cùng cách làm tròn nhất quán.
+Do not use floating-point numbers to count discrete items. If merchandise units allow fractions, use exact numeric types and define unit, quantity step, and consistent rounding rules.
 
-### 8.2. Giảm deadlock bằng thứ tự khóa thống nhất
+### 8.2. Reduce deadlocks via consistent lock ordering
 
-Hai checkout có thể chứa cùng hai SKU nhưng thứ tự khác nhau. Nếu giao dịch A cập nhật X rồi Y, còn B cập nhật Y rồi X, mỗi giao dịch có thể giữ khóa mà giao dịch kia cần.
+Two checkouts may contain the same two SKUs in opposite order. If transaction A updates X then Y while B updates Y then X, each may hold a lock the other needs.
 
-Sắp xếp theo `(warehouse_id, sku_id)` trước khi cập nhật làm giảm nguy cơ này. Các luồng xác nhận, hủy và hết hạn cũng nên dùng cùng thứ tự cho inventory. Hệ thống còn khóa đơn và reservation nên cần quy ước thứ tự cho các loại bản ghi đó nữa; sắp xếp SKU không loại bỏ mọi deadlock.
+Sorting by `(warehouse_id, sku_id)` before updating reduces this risk. Confirmation, cancellation, and expiration flows should also use the same order for inventory. Since the system also locks orders and reservations, establish ordering conventions for those record types as well; sorting SKUs alone does not eliminate all deadlocks.
 
-Khi engine hủy giao dịch vì deadlock hoặc serialization failure, retry có giới hạn **toàn bộ giao dịch**, với một transaction mới và thời gian chờ phù hợp. Không chạy lại riêng câu SQL cuối trong một giao dịch đã lỗi. Mỗi lần retry phải đọc lại trạng thái có thẩm quyền và đi qua cơ chế idempotency.
+When the engine aborts a transaction due to deadlock or serialization failure, retry with a bounded limit on **the entire transaction**, using a fresh transaction and appropriate backoff. Never rerun just the last SQL statement inside a failed transaction. Each retry must re-read authoritative state and pass through idempotency checks.
 
-### 8.3. Khi nào dùng khóa bi quan hoặc phiên bản?
+### 8.3. When to use pessimistic locking or versioning?
 
-| Cơ chế | Cách áp dụng | Điều kiện để đúng |
+| Mechanism | How it is applied | Conditions for correctness |
 | --- | --- | --- |
-| `UPDATE` có điều kiện | Kiểm tra đủ tồn ngay trong phép tăng `reserved` | Kiểm tra số dòng, xử lý xung đột, commit cùng sổ reservation |
-| Khóa dòng trước khi đọc | Khóa inventory bằng cơ chế như `SELECT ... FOR UPDATE`, đọc rồi quyết định và ghi | Giữ khóa đến commit, dùng cùng transaction và bảo vệ đúng những dòng liên quan |
-| Optimistic locking | Đọc `version`, cập nhật với điều kiện phiên bản chưa đổi, tăng phiên bản khi thành công | Khi không cập nhật được phải đọc và đánh giá lại, không tái sử dụng quyết định từ snapshot cũ |
-| Serializable | Để engine phát hiện hoặc ngăn lịch thực thi không hợp lệ | Vẫn phải diễn đạt đủ quy tắc, xử lý transaction bị hủy và giữ tác động ngoài DB ngoài lần retry |
+| Conditional `UPDATE` | Check stock sufficiency right inside the `reserved` increment | Check affected row count, handle conflicts, commit alongside reservation ledger |
+| Lock rows before reading | Lock inventory via mechanisms like `SELECT ... FOR UPDATE`, read, decide, then write | Hold locks until commit, use same transaction, protect exact relevant rows |
+| Optimistic locking | Read `version`, update conditionally on unchanged version, increment version on success | On zero-row update, re-read and re-evaluate; never reuse decisions from stale snapshot |
+| Serializable | Let the engine detect or prevent invalid execution schedules | Must still express all rules, handle aborted transactions, keep external effects outside retries |
 
-Ví dụ cập nhật có phiên bản vẫn phải ràng buộc lượng tồn:
+A versioned update example must still constrain stock quantity:
 
 ```sql
 UPDATE inventory
@@ -313,30 +313,30 @@ WHERE warehouse_id = :warehouse_id
   AND on_hand - reserved >= :quantity;
 ```
 
-Câu này giả định schema được mở rộng thêm cột `version` và mọi luồng cập nhật inventory đều tăng phiên bản theo cùng quy ước. Đây là lựa chọn thay thế, không phải cột đã có trong schema tối thiểu ở trên.
+This statement assumes the schema is extended with a `version` column and every inventory-updating flow increments the version by the same convention. It is an alternative design, not a column already present in the minimal schema above.
 
-Nếu một quy tắc trải trên nhiều dòng, chẳng hạn “tổng số hàng khuyến mại của khách trong ngày không vượt 2”, khóa một dòng inventory không đủ bảo vệ quy tắc đó. Cần thêm bản ghi hạn mức được cập nhật nguyên tử, khóa phù hợp hoặc mức cô lập bảo vệ đúng tập dữ liệu liên quan.
+If a rule spans multiple rows—such as “a customer's total promotional items per day must not exceed 2”—locking a single inventory row is insufficient to protect that rule. You need a quota record updated atomically, appropriate locks, or an isolation level protecting the exact dataset involved.
 
-## 9. Xác nhận, hủy và hết hạn phải cạnh tranh trên cùng trạng thái
+## 9. Confirm, cancel, and expire must contend on the same state
 
-Vòng đời đơn giản của reservation:
+Simple reservation lifecycle:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Giữ đủ tồn và commit
-    ACTIVE --> CONFIRMED: Đủ điều kiện chốt trước hạn
-    ACTIVE --> RELEASED: Hủy hợp lệ
-    ACTIVE --> EXPIRED: Xử lý hết hạn
+    [*] --> ACTIVE: Reserve full stock and commit
+    ACTIVE --> CONFIRMED: Eligible to confirm before deadline
+    ACTIVE --> RELEASED: Valid cancellation
+    ACTIVE --> EXPIRED: Expiration processing
     CONFIRMED --> [*]
     RELEASED --> [*]
     EXPIRED --> [*]
 ```
 
-Trong vòng đời này không có cạnh từ `EXPIRED` về `CONFIRMED`, hoặc từ `CONFIRMED` về `RELEASED`. Hoàn trả hàng sau một giao dịch mua đã hoàn tất là một nghiệp vụ khác, cần bất biến và idempotency riêng.
+In this lifecycle, there is no edge from `EXPIRED` to `CONFIRMED`, or from `CONFIRMED` to `RELEASED`. Returning goods after a completed purchase is a separate business workflow requiring its own invariants and idempotency.
 
-### 9.1. Chốt bán
+### 9.1. Confirming a sale
 
-Sau khi kiểm tra quyền gọi và các điều kiện nghiệp vụ, luồng xác nhận phải giành quyền chuyển trạng thái bằng một phép cập nhật có điều kiện:
+After checking caller permission and business conditions, the confirmation flow must win the state transition via a conditional update:
 
 ```sql
 UPDATE stock_reservation
@@ -347,9 +347,9 @@ WHERE reservation_id = :reservation_id
   AND expires_at > :db_now;
 ```
 
-`:db_now` trong các ví dụ là thời điểm có thẩm quyền dùng để quyết định chuyển trạng thái, lấy theo cơ chế thời gian của cơ sở dữ liệu. Không dùng đồng hồ client hoặc thời điểm từ đầu một job chạy lâu. Phải xác định rõ hàm thời gian của engine trả thời gian đầu transaction hay thời gian hiện tại tại câu lệnh để triển khai đúng chính sách hết hạn.
+`:db_now` in examples is the authoritative timestamp used to decide state transitions, taken from the database's time mechanism. Never use client clocks or timestamps from the start of a long-running job. Verify whether the engine's time function returns transaction start time or current statement time to implement expiration policy accurately.
 
-Chỉ luồng cập nhật được một dòng mới được tiếp tục chuyển lượng hàng của reservation đó từ đang giữ sang đã bán:
+Only the flow that updates one row may proceed to move that reservation's stock from reserved to sold:
 
 ```sql
 UPDATE inventory
@@ -362,15 +362,15 @@ WHERE warehouse_id = :warehouse_id
   AND on_hand >= :quantity;
 ```
 
-`quantity`, kho và SKU phải lấy từ các item bất biến đã lưu của reservation. Tất cả phép chuyển trạng thái, cập nhật inventory và cập nhật đơn hàng nằm trong cùng transaction. Nếu một phép cập nhật inventory không được đúng một dòng, rollback toàn bộ, ghi nhận sự cố bất biến và điều tra; không chốt đơn một phần.
+`quantity`, warehouse, and SKU must come from the reservation's stored immutable items. All state transitions, inventory updates, and order updates reside in the same transaction. If any inventory update affects other than one row, roll back everything, log an invariant incident, and investigate; never confirm an order partially.
 
-Không cần kiểm tra `available >= quantity` một lần nữa ở đây: phần hàng của đơn đã nằm trong `reserved`. Ví dụ `on_hand = 1`, `reserved = 1`, `available = 0` vẫn cho phép reservation đang giữ 1 sản phẩm chốt bán. Điều cần kiểm tra là quyền sở hữu phần giữ, trạng thái và các bất biến của phần giữ đó.
+There is no need to check `available >= quantity` again here: the order's stock is already inside `reserved`. For instance, `on_hand = 1`, `reserved = 1`, `available = 0` still allows the reservation holding 1 item to confirm the sale. What needs checking is ownership of the reservation, state, and invariants of that reservation.
 
-Một request xác nhận trùng thấy trạng thái đã là `CONFIRMED` có thể nhận lại kết quả đã lưu sau khi xác minh đúng thao tác và quyền. Nó không được chạy lại phép giảm tồn. Nếu trạng thái là `RELEASED` hoặc `EXPIRED`, không trả kết quả như thể vừa xác nhận thành công.
+A duplicate confirmation request seeing `CONFIRMED` can receive the stored result after verifying the exact operation and permissions. It must not rerun the stock deduction. If the state is `RELEASED` or `EXPIRED`, never return a response as if confirmation just succeeded.
 
-### 9.2. Nhả giữ khi hủy hoặc hết hạn
+### 9.2. Releasing stock on cancellation or expiration
 
-Luồng hết hạn dùng điều kiện đối xứng:
+The expiration flow uses a symmetric condition:
 
 ```sql
 UPDATE stock_reservation
@@ -381,7 +381,7 @@ WHERE reservation_id = :reservation_id
   AND expires_at <= :db_now;
 ```
 
-Luồng hủy hợp lệ chuyển `ACTIVE` sang `RELEASED` bằng một câu lệnh có điều kiện tương tự, sau khi kiểm tra quyền và chính sách hủy. Chỉ bên chuyển trạng thái thành công mới nhả lượng giữ của từng item:
+A valid cancellation flow transitions `ACTIVE` to `RELEASED` via a similar conditional statement after checking permissions and cancellation policy. Only the party winning the transition releases each item's held quantity:
 
 ```sql
 UPDATE inventory
@@ -392,70 +392,70 @@ WHERE warehouse_id = :warehouse_id
   AND reserved >= :quantity;
 ```
 
-Nhả giữ không tăng `on_hand`, vì khi tạo reservation chưa trừ đại lượng đó. Tăng `on_hand` ở bước này sẽ tạo thêm hàng không có thật trong mô hình.
+Releasing does not increment `on_hand`, because creating the reservation never deducted it. Incrementing `on_hand` here would fabricate nonexistent stock in the model.
 
-Phép chuyển trạng thái và toàn bộ phép nhả cũng phải cùng transaction. Nếu job chết trước commit, cả hai được rollback. Nếu job chết sau commit, lần chạy lại thấy reservation đã kết thúc và không nhả lần nữa.
+The state transition and all releases must also share one transaction. If the job crashes before commit, both roll back. If the job crashes after commit, retries see the reservation already terminated and do not release again.
 
-### 9.3. Cuộc đua xác nhận và hết hạn
+### 9.3. Confirm vs. expire race
 
-Giả sử callback xác nhận và job hết hạn cùng nhắm vào một reservation:
+Suppose a confirmation callback and an expiration job target the same reservation simultaneously:
 
-| Kết quả giành trạng thái | Hành vi hợp lệ |
+| State-acquisition outcome | Valid behavior |
 | --- | --- |
-| Xác nhận thỏa điều kiện và thắng | Chốt bán một lần; job hết hạn không nhả |
-| Hết hạn thắng | Nhả giữ một lần; callback không được lấy hàng từ reservation đã hết hạn |
-| Một giao dịch rollback | Giao dịch khác có thể tiếp tục theo trạng thái đã commit và điều kiện thời gian khi được thực thi |
+| Confirm meets conditions and wins | Sale confirms once; expiration job does not release |
+| Expire wins | Stock released once; callback must not take stock from expired reservation |
+| One transaction rolls back | The other transaction can proceed per committed state and time conditions at execution |
 
-Không xử lý theo chuỗi “đọc `ACTIVE`, gọi dịch vụ ngoài, rồi ghi trạng thái mới không có điều kiện”. Cả hai bên có thể đã đọc `ACTIVE`; phép chuyển trạng thái có điều kiện là bước phân định bên nào có quyền tác động tồn.
+Never follow the sequence “read `ACTIVE`, call external service, then unconditionally write new state”. Both parties could have read `ACTIVE`; the conditional state transition arbitrates who has the right to alter stock.
 
-Ví dụ chọn chính sách kiểm tra hạn tại bước giành trạng thái. Một lần xác nhận đã giành quyền hợp lệ trước hạn có thể commit sau hạn do thời gian xử lý. Nếu nghiệp vụ yêu cầu một mốc khác, cần mô tả và thiết kế rõ; không mặc nhiên coi thời gian trả HTTP là thời điểm cấp quyền giữ hoặc chốt.
+The example chooses the policy of checking expiration at the state-claiming step. A confirmation that validly claimed authority before deadline may commit after deadline due to processing time. If the business requires a different milestone, document and design it explicitly; never implicitly assume HTTP response time is when hold or confirmation authority is granted.
 
-## 10. Idempotency và ranh giới với thanh toán
+## 10. Idempotency and payment boundaries
 
-### 10.1. Gửi lại yêu cầu không được tạo thêm tác động
+### 10.1. Retrying requests must not create extra effects
 
-Tình huống thường gặp là DB đã commit nhưng kết nối HTTP bị ngắt trước khi client nhận phản hồi. Client gửi lại cùng yêu cầu; dịch vụ phải tìm reservation đã lưu và trả kết quả tương ứng.
+A common scenario is DB commit succeeding while the HTTP connection drops before the client receives the response. The client resends the same request; the service must find the stored reservation and return the corresponding result.
 
-Các quy tắc cần giữ:
+Rules to uphold:
 
-- Khóa idempotency được giới hạn theo tenant và chủ thể, không dùng một không gian khóa chung để lộ kết quả của người khác.
-- Cùng khóa và cùng nội dung chuẩn hóa trả về cùng reservation cùng thời hạn đã cấp; không kéo dài TTL chỉ vì replay.
-- Cùng khóa nhưng khác fingerprint bị từ chối như xung đột yêu cầu.
-- Khóa khác nhưng cùng đơn vẫn chịu quy tắc duy nhất của vòng đời checkout.
-- Kết quả lỗi hoặc mất kết nối lúc commit phải được tra cứu bằng cùng danh tính thao tác; không mặc định rằng giao dịch chưa từng xảy ra.
+- Idempotency keys are scoped by tenant and subject; never share a global keyspace that leaks another user's results.
+- Same key and same canonical content return the same reservation with its originally granted expiration; never extend TTL merely due to replay.
+- Same key with different fingerprint is rejected as a request conflict.
+- Different key for the same order remains subject to the checkout lifecycle uniqueness rule.
+- Failures or disconnects near commit must be looked up by the same operation identity; never assume the transaction never happened.
 
-Trong schema tối thiểu, reservation và inventory cùng rollback khi giữ thất bại, nên không có bản ghi bền vững cho lỗi thiếu tồn. Nếu hợp đồng API yêu cầu replay cả kết quả lỗi ban đầu, cần thêm mô hình lưu kết quả idempotency và định nghĩa rõ trạng thái của nó. Không đánh dấu reservation đã giữ thành công chỉ để lưu một phản hồi lỗi.
+In the minimal schema, reservation and inventory both roll back on reservation failure, so there is no persistent record of out-of-stock failures. If the API contract requires replaying initial error responses too, add an idempotency-outcome storage model with explicit states. Never mark a reservation successful just to store an error response.
 
-Idempotency chặn tác động lặp của cùng thao tác, nhưng một người có thể tạo nhiều checkout mới hợp lệ về mặt khóa. Hành vi chiếm hàng bằng hàng loạt đơn cần được kiểm soát bằng hạn mức số reservation đang giữ, số lượng theo người mua, thời hạn và chính sách chống lạm dụng. Các hạn mức có thể bị cạnh tranh cũng phải được bảo vệ nguyên tử.
+Idempotency stops repeated effects of the same operation, yet one user can create many key-distinct valid checkouts. Hoarding inventory via bulk orders must be controlled using active-reservation caps, per-buyer quantity limits, expirations, and anti-abuse policies. Contended caps must also be protected atomically.
 
-### 10.2. Thanh toán và cơ sở dữ liệu không cùng một transaction
+### 10.2. Payment and database do not share one transaction
 
-Không giữ khóa DB trong lúc chờ người dùng nhập mã xác nhận hoặc chờ một lời gọi thanh toán qua mạng. Transaction cục bộ không thể tự rollback tác động đã xảy ra ở dịch vụ thanh toán.
+Never hold DB locks while waiting for user OTP entry or a network payment call. A local transaction cannot automatically roll back side effects already executed at the payment service.
 
-Một hướng triển khai là:
+One implementation direction is:
 
-1. Tạo reservation trong transaction ngắn, trả thời hạn thực tế sau commit.
-2. Thực hiện bước thanh toán với mã thao tác ổn định để phía thanh toán có thể xử lý trùng.
-3. Khi có bằng chứng thanh toán hoặc ủy quyền hợp lệ, thử chuyển reservation còn hiệu lực sang `CONFIRMED` trong transaction ngắn.
-4. Nếu reservation đã hết hạn hoặc bị hủy, áp dụng luồng bù phù hợp, chẳng hạn hủy ủy quyền hay hoàn khoản đã thu, với idempotency riêng và cơ chế theo dõi lỗi.
+1. Create the reservation in a short transaction, returning actual post-commit expiration.
+2. Execute the payment step with a stable operation ID so the payment side can deduplicate.
+3. Upon valid payment proof or authorization, try transitioning the still-valid reservation to `CONFIRMED` in a short transaction.
+4. If the reservation already expired or was canceled, apply appropriate compensation—such as voiding authorization or refunding captured funds—with dedicated idempotency and failure tracking.
 
-Thứ tự thu tiền, chốt tồn và xác nhận đơn phụ thuộc hợp đồng của cổng thanh toán cùng chính sách sản phẩm. Dù chọn thứ tự nào, thanh toán thành công không tự chứng minh còn quyền sử dụng một reservation đã hết hạn. Không “cứ giảm tồn trước” để chiều theo callback đến muộn.
+The order of charging, confirming stock, and confirming the order depends on the payment gateway contract and product policy. Regardless of order chosen, payment success does not automatically prove authority to use an expired reservation. Never “just deduct stock anyway” to accommodate a late callback.
 
-Nếu đơn hàng và tồn kho nằm ở các cơ sở dữ liệu khác nhau, phạm vi transaction ở phần trước không còn bao phủ cả hai. Khi đó cần giao thức reservation giữa các dịch vụ, trạng thái trung gian, sự kiện bền vững và bù trừ. Mỗi bên vẫn phải xử lý nguyên tử các bất biến thuộc dữ liệu của mình; gọi hai API liên tiếp không tạo ra một giao dịch chung.
+If orders and inventory live in separate databases, the transaction boundary above no longer spans both. You then need an inter-service reservation protocol, intermediate states, durable events, and compensation. Each side must still enforce invariants atomically on its own data; calling two APIs sequentially does not create a single transaction.
 
-## 11. Các đường đi khác cũng phải giữ cùng bất biến
+## 11. Other paths must preserve the same invariants
 
-### 11.1. Cache, replica và màn hình sản phẩm
+### 11.1. Caches, replicas, and product screens
 
-Cache hoặc read replica có thể phục vụ hiển thị và giúp từ chối sớm một số yêu cầu chắc chắn không phù hợp. Chúng không được cấp quyền giữ hàng dựa trên một con số có thể đã cũ. Quyết định cuối phải đi qua nguồn có thẩm quyền và cơ chế chiếm tồn nguyên tử.
+Caches or read replicas can serve display needs and reject clearly ineligible requests early. They must not grant stock reservations based on potentially stale counts. Final decisions must go through the authoritative source and atomic claiming mechanism.
 
-Khi mất kết nối sau commit, một lần đọc ngay từ replica chậm có thể chưa thấy reservation vừa tạo. Luồng khôi phục idempotency cần dùng nguồn đọc có bảo đảm nhất quán phù hợp; “không tìm thấy trên replica” chưa đủ để kết luận chưa từng có tác động.
+When disconnecting after commit, an immediate read from a lagging replica may miss the newly created reservation. Idempotency recovery flows need a read source with appropriate consistency guarantees; “not found on replica” is insufficient to conclude no effect occurred.
 
-Nếu tồn hiển thị khác kết quả checkout, phản hồi nên cho biết không thể giữ đủ số lượng và yêu cầu người dùng cập nhật lựa chọn. Không tự đổi SKU, đổi kho ngoài chính sách hoặc tăng giá mà thiếu một quy trình được cho phép.
+If displayed stock differs from checkout results, responses should inform the user that the quantity could not be reserved and prompt them to update their selection. Never silently swap SKUs, switch warehouses outside policy, or raise prices without an authorized flow.
 
-### 11.2. Điều chỉnh kho, nhập hàng và hủy đơn
+### 11.2. Stock adjustments, restocks, and order cancellations
 
-Inventory recheck mất ý nghĩa nếu một API quản trị có thể ghi đè `on_hand` mà bỏ qua lượng đang giữ. Một điều chỉnh theo chênh lệch cần có điều kiện phù hợp, ví dụ:
+Inventory recheck loses meaning if an admin API can overwrite `on_hand` while ignoring reserved units. A delta-based adjustment needs appropriate conditions, for example:
 
 ```sql
 UPDATE inventory
@@ -465,79 +465,79 @@ WHERE warehouse_id = :warehouse_id
   AND on_hand + :delta >= reserved;
 ```
 
-Đây chỉ là minh họa cho giới hạn `on_hand` sau điều chỉnh; luồng điều chỉnh còn phải kiểm tra quyền, giới hạn kiểu số, phê duyệt và idempotency của chứng từ. Nếu kiểm kê cho thấy thực tế thấp hơn số đã giữ, cần quy trình xử lý thiếu hàng và các reservation bị ảnh hưởng. Không tắt constraint hoặc âm thầm xóa lượng giữ để ép cập nhật thành công.
+This illustrates only the post-adjustment `on_hand` bound; the adjustment flow must also verify permissions, numeric bounds, approvals, and document idempotency. If a physical stocktake finds actual stock below reserved quantities, a workflow for handling shortages and affected reservations is needed. Never disable constraints or silently wipe reserved counts to force updates through.
 
-Các đường nhập hàng, hoàn hàng, hủy và migration dữ liệu đều phải thống nhất ý nghĩa của các bộ đếm. Đặc biệt, hủy một reservation `ACTIVE` chỉ nhả `reserved`, còn hoàn hàng của đơn `CONFIRMED` là nghiệp vụ khác; dùng chung một phép “cộng lại tồn” dễ tạo hàng hai lần.
+Restocking, returns, cancellations, and data migrations must all agree on counter meanings. Specifically, canceling an `ACTIVE` reservation only releases `reserved`, whereas returning a `CONFIRMED` order is a distinct workflow; sharing a single “add stock back” operation easily fabricates duplicate inventory.
 
-### 11.3. Quyền theo đối tượng và dữ liệu đầu vào
+### 11.3. Object-level permissions and input validation
 
-| Dữ liệu hoặc thao tác | Kiểm tra bắt buộc |
+| Data or operation | Mandatory checks |
 | --- | --- |
-| `order_id`, `reservation_id` | Thuộc đúng tenant, người gọi có quyền thao tác đối tượng và trạng thái cho phép |
-| `warehouse_id`, `sku_id` | Thuộc phạm vi bán hợp lệ; kế hoạch phân bổ do máy chủ xác định |
-| `quantity` | Kiểu số phù hợp, dương, không tràn, nằm trong hạn mức sau khi gộp dòng |
-| `expires_at` | Do chính sách máy chủ cấp; client không được tự kéo dài |
-| Callback thanh toán | Xác thực nguồn, khớp giao dịch, đơn, số tiền và đơn vị tiền từ dữ liệu có thẩm quyền |
-| Nhả hoặc chốt tồn | Dùng lượng đã lưu; không nhận tùy ý một lượng mới từ người gọi |
+| `order_id`, `reservation_id` | Belongs to exact tenant, caller has object permission and state allows it |
+| `warehouse_id`, `sku_id` | Within eligible sales scope; allocation plan determined by server |
+| `quantity` | Proper numeric type, positive, no overflow, within limits after line merging |
+| `expires_at` | Issued by server policy; client cannot extend it |
+| Payment callback | Authenticate source, match transaction, order, amount, and currency from authoritative data |
+| Release or confirm stock | Use stored quantities; never accept arbitrary new quantities from caller |
 
-Trong schema minh họa, mã kho được giả định định danh toàn cục. Nếu hệ thống chỉ bảo đảm mã kho hoặc SKU duy nhất trong tenant, phải bổ sung tenant vào khóa, foreign key và mọi điều kiện truy vấn tương ứng.
+In the illustrative schema, warehouse IDs are assumed globally unique. If the system guarantees uniqueness of warehouse or SKU codes only within a tenant, add tenant to primary keys, foreign keys, and all corresponding query predicates.
 
-Một kiểm tra `quantity > 0` là quy tắc bảo mật nghiệp vụ, không chỉ là yêu cầu nhập liệu. Nếu cho phép số âm, thao tác `reserved = reserved + quantity` có thể nhả hàng của người khác mà vẫn giữ bộ đếm không âm. Constraint trên tổng không tự phát hiện mọi yêu cầu sai ý nghĩa.
+Checking `quantity > 0` is a business security rule, not just input validation. If negative numbers are allowed, `reserved = reserved + quantity` could release another user's stock while keeping the counter non-negative. Sum constraints alone do not catch all semantically invalid requests.
 
-Tương tự, chiếm được tồn không chứng minh giá hợp lệ hay đã qua phê duyệt. Giá, chiết khấu, phiên bản đơn và bước duyệt phải lấy từ nguồn tin cậy, được kiểm chứng theo trạng thái của chính nghiệp vụ đó trước khi chốt.
+Similarly, claiming stock does not prove valid pricing or completed approvals. Prices, discounts, order versions, and approval steps must come from trusted sources and be verified against their respective workflow states before finalizing.
 
-## 12. Kiểm thử các cuộc đua và tình huống lạm dụng
+## 12. Testing races and abuse scenarios
 
-Mục tiêu kiểm thử là chứng minh trạng thái dữ liệu sau commit giữ đúng bất biến. Chỉ đếm số phản hồi HTTP thành công sẽ bỏ sót trường hợp đã trả lỗi nhưng vẫn giữ tồn, hoặc trả thành công hai lần cho hai tác động khác nhau.
+Testing aims to prove committed data states preserve invariants. Counting only HTTP success responses misses cases where an error was returned after reserving stock, or success was returned twice for two distinct effects.
 
-### 12.1. Ma trận tình huống
+### 12.1. Scenario matrix
 
-| Tình huống | Thiết lập và tác động | Kết quả cần kiểm tra |
+| Scenario | Setup and actions | Expected outcome to verify |
 | --- | --- | --- |
-| Tranh sản phẩm cuối | Tồn 1, hai đơn độc lập cùng giữ 1 | Chỉ một reservation được tạo thành công; `reserved = 1` |
-| Nhiều request trên tồn nhỏ | Tồn 5, hai mươi đơn độc lập cùng giữ 1 | Không quá 5 lần giữ; nếu mọi giao dịch đi đến kết quả và không còn lỗi hạ tầng thì đúng 5 lần giữ |
-| Replay đồng thời | Cùng actor, đơn, key và fingerprint | Một reservation, một lần tăng bộ đếm; các kết quả hợp lệ cùng tham chiếu reservation đó |
-| Đổi nội dung khi replay | Cùng key nhưng đổi số lượng | Bị từ chối; reservation và bộ đếm cũ không đổi |
-| Đổi key trên cùng đơn | Hai key khác nhau cùng giữ một order | Không tạo thêm vòng đời giữ hàng cho đơn đó |
-| Sai chủ thể | Dùng ID đơn hoặc reservation của người khác | Không đọc kết quả nhạy cảm và không thay đổi tồn |
-| Dòng trùng và số lượng xấu | SKU lặp, số âm, số quá lớn, tổng bị tràn | Gộp và kiểm tra đúng hoặc từ chối; không giảm giữ của đơn khác |
-| Giỏ nhiều SKU thiếu một món | A đủ, B thiếu; A đã cập nhật trước khi B thất bại | Rollback toàn bộ; không còn reservation hay lượng giữ của lần thử |
-| Xác nhận lặp | Gửi lại cùng callback hợp lệ | Chỉ giảm `on_hand` và `reserved` một lần |
-| Hết hạn lặp | Hai worker xử lý cùng reservation | Chỉ một lần nhả giữ; không âm bộ đếm |
-| Xác nhận đua với hết hạn | Hai giao dịch cạnh tranh tại ranh giới hạn | Chỉ một trạng thái kết thúc được commit; tác động tồn khớp trạng thái đó |
-| Lỗi trước commit | Ngắt xử lý sau khi sửa inventory nhưng trước commit | Khi giao dịch đã rollback, không còn thay đổi một phần |
-| Mất phản hồi sau commit | Ngắt kết nối HTTP sau commit, gửi lại cùng key | Nhận lại kết quả đã lưu; không giữ lần hai |
-| Điều chỉnh kho cạnh tranh | Giảm tồn đồng thời với một lần giữ | Không commit trạng thái `reserved > on_hand` |
-| Deadlock hoặc serialization failure | Tạo xung đột có kiểm soát rồi retry | Rollback giao dịch thua; retry không gây tác động trùng |
+| Last-item race | Stock 1, two independent orders each reserve 1 | Only one reservation created successfully; `reserved = 1` |
+| Many requests on small stock | Stock 5, twenty independent orders each reserve 1 | At most 5 reservations; if all reach completion with no infra failure, exactly 5 reservations |
+| Concurrent replay | Same actor, order, key, and fingerprint | One reservation, one counter increment; valid responses reference that reservation |
+| Payload changed on replay | Same key but changed quantity | Rejected; existing reservation and counter unchanged |
+| Different key on same order | Two distinct keys reserving the same order | No extra reservation lifecycle created for that order |
+| Wrong subject | Using someone else's order or reservation ID | No sensitive result read and no inventory change |
+| Duplicate lines and bad quantities | Repeated SKU, negative, huge numbers, overflowing sum | Merged and checked properly or rejected; never reduces another order's holds |
+| Multi-SKU cart missing one item | A sufficient, B short; A updated before B fails | Entire transaction rolls back; no reservation or hold remains from attempt |
+| Duplicate confirmation | Resend same valid callback | `on_hand` and `reserved` deducted only once |
+| Duplicate expiration | Two workers process same reservation | Stock released only once; counter never negative |
+| Confirm races expire | Two transactions contend at deadline boundary | Only one terminal state commits; stock effects match that state |
+| Error before commit | Inject failure after updating inventory but before commit | Once rolled back, no partial change remains |
+| Lost response after commit | Drop HTTP connection post-commit, retry with same key | Returns stored result; does not reserve a second time |
+| Concurrent stock adjustment | Reduce stock concurrently with a reservation | Never commits a state with `reserved > on_hand` |
+| Deadlock or serialization failure | Induce controlled conflict then retry | Losing transaction rolls back; retry produces no duplicate effect |
 
-### 12.2. Tổ chức bài kiểm thử đồng thời có ý nghĩa
+### 12.2. Structuring meaningful concurrency tests
 
-Với bài “tranh sản phẩm cuối”, chuẩn bị một dòng inventory `on_hand = 1`, `reserved = 0` và hai đơn hợp lệ độc lập. Mỗi worker phải dùng kết nối và transaction riêng đến cùng cơ sở dữ liệu mà hệ thống thực tế sử dụng.
+For the “last-item race” test, prepare an inventory row `on_hand = 1`, `reserved = 0` and two valid independent orders. Each worker must use its own connection and transaction against the same database the real system uses.
 
 ```text
-chuẩn bị dữ liệu đã commit
-khởi chạy worker A và worker B bằng hai transaction riêng
-đưa cả hai đến barrier ngay trước phép chiếm tồn
-mở barrier cho cả hai cùng tiếp tục
-chờ cả hai transaction hoàn tất hoặc retry theo chính sách
+prepare committed fixture
+launch worker A and worker B on two separate transactions
+bring both to a barrier right before the stock-claiming step
+release barrier so both proceed together
+wait for both transactions to finish or retry per policy
 
-đọc lại dữ liệu đã commit từ nguồn có thẩm quyền
-assert số reservation ACTIVE = 1
+re-read committed data from authoritative source
+assert ACTIVE reservation count = 1
 assert on_hand = 1
 assert reserved = 1
-assert tổng item của reservation ACTIVE = 1
-assert không có đơn thất bại nhưng vẫn được ghi là đã giữ
+assert sum of ACTIVE reservation items = 1
+assert no failed order is recorded as holding stock
 ```
 
-Mỗi đơn trong bài này dùng idempotency key riêng để thực sự kiểm tra tranh tồn. Bài replay dùng cùng key là một bài khác, kiểm tra ràng buộc một thao tác chỉ tạo một tác động.
+Each order in this test uses a distinct idempotency key to genuinely test stock contention. Replay tests using the same key are separate tests verifying one-operation-one-effect constraints.
 
-Không dùng `sleep` làm cơ chế duy nhất để hy vọng hai request gặp nhau. Barrier hoặc latch giúp ép lịch thực thi; timeout giúp phát hiện bị treo. Cần đủ kết nối đồng thời, vì một connection pool chỉ cấp một kết nối có thể vô tình tuần tự hóa bài kiểm thử.
+Never use `sleep` as the sole mechanism hoping two requests collide. Barriers or latches force execution schedules; timeouts catch hangs. Ensure enough concurrent connections, since a single-connection pool can accidentally serialize the test.
 
-Đối với cuộc đua hết hạn, kiểm soát thời gian bằng fixture hoặc cơ chế đồng hồ dành cho kiểm thử. Kiểm tra nhiều thứ tự giành trạng thái và chờ xử lý đến một trạng thái kết thúc. Không ép mọi lịch chạy phải có cùng bên thắng; điều phải luôn đúng là không vừa bán vừa nhả cùng phần hàng.
+For expiration races, control time via test fixtures or test clock mechanisms. Test multiple state-acquisition orders and wait for processing to reach a terminal state. Do not force every run to have the same winner; what must always hold is never both selling and releasing the same stock.
 
-### 12.3. Kiểm tra số học sau từng kết quả
+### 12.3. Arithmetic verification after each outcome
 
-Với một SKU có tồn ban đầu `H`, tổng lượng đã chốt là `C`, tổng lượng còn giữ là `R`, và không có nhập hay điều chỉnh trong bài kiểm thử:
+For a SKU with initial stock `H`, total confirmed quantity `C`, total still-reserved quantity `R`, and no restocks or adjustments during the test:
 
 ```text
 on_hand = H - C
@@ -546,45 +546,45 @@ available = H - C - R
 available >= 0
 ```
 
-Với riêng một reservation giữ `q`, tác động ròng lên inventory phải là:
+For a single reservation holding `q`, the net effect on inventory must be:
 
-| Trạng thái cuối | Thay đổi `on_hand` | Thay đổi `reserved` so với trước khi tạo |
+| Final state | Change in `on_hand` | Change in `reserved` relative to pre-creation |
 | --- | --- | --- |
 | `ACTIVE` | 0 | `+q` |
 | `CONFIRMED` | `-q` | 0 |
 | `RELEASED` | 0 | 0 |
 | `EXPIRED` | 0 | 0 |
-| Không tạo được và đã rollback | 0 | 0 |
+| Creation failed and rolled back | 0 | 0 |
 
-Bảng này giúp bắt lỗi “nhả hai lần”, “hủy làm tăng tồn” hoặc “chốt xong vẫn còn lượng giữ”, ngay cả khi mã HTTP trông đúng.
+This table catches “double release”, “cancellation increases stock”, or “confirmed order still holds reserved stock”, even when HTTP status codes look right.
 
-## 13. Theo dõi và đối soát khi vận hành
+## 13. Operational monitoring and reconciliation
 
-Nhật ký nghiệp vụ nên liên kết được tenant, đơn, reservation, mã tương quan, trạng thái cũ và mới, SKU, kho, số lượng, kết quả cập nhật và lần retry. Không ghi token thanh toán hay dữ liệu xác thực vào log.
+Business logs should correlate tenant, order, reservation, correlation ID, old and new states, SKU, warehouse, quantity, update outcome, and retry count. Never log payment tokens or authentication credentials.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Tỷ lệ giữ thất bại do không thỏa điều kiện tồn, tách khỏi lỗi transaction và lỗi hạ tầng.
-- Số deadlock, serialization failure, số lần retry và thời gian chờ khóa.
-- Số replay, xung đột fingerprint và yêu cầu vượt hạn mức giữ hàng.
-- Số reservation còn `ACTIVE` đã quá hạn cùng độ trễ xử lý hết hạn.
-- Số trường hợp callback đến khi reservation đã kết thúc hoặc bước cập nhật inventory vi phạm kỳ vọng.
+- Reservation failure rate due to insufficient stock, separated from transaction errors and infra errors.
+- Deadlock counts, serialization failures, retry counts, and lock wait durations.
+- Replay counts, fingerprint conflicts, and reservation-cap rejections.
+- Overdue `ACTIVE` reservations alongside expiration processing lag.
+- Callbacks arriving after reservation termination or inventory updates violating expectations.
 
-Đối soát định kỳ so sánh bộ đếm `reserved` với tổng item thuộc reservation có trạng thái `ACTIVE`, bao gồm các bản ghi quá hạn chưa được nhả. Phép so sánh cần dùng snapshot nhất quán; đọc bộ đếm và đọc sổ ở hai thời điểm khác nhau có thể tạo cảnh báo lệch giả trong lúc giao dịch khác commit.
+Periodic reconciliation compares the `reserved` counter against the sum of items belonging to `ACTIVE` reservations, including overdue unreleased records. Comparisons must use a consistent snapshot; reading counters and ledgers at different instants can trigger false drift alerts while other transactions commit.
 
-Phát hiện lệch cần dẫn đến điều tra nguyên nhân và quy trình sửa có kiểm soát. Một job đặt lại `reserved = 0` không phải biện pháp khắc phục an toàn: nó có thể xóa quyền giữ của các đơn hợp lệ và mở đường bán trùng lượng hàng đó.
+Detected discrepancies must lead to root-cause investigation and controlled remediation. A job resetting `reserved = 0` is not a safe fix: it can wipe valid orders' holds and open the path to overselling that stock.
 
-## 14. Checklist áp dụng
+## 14. Implementation checklist
 
-- [ ] Đã định nghĩa rõ `on_hand`, `reserved`, thời điểm trừ tồn và phạm vi kho/SKU.
-- [ ] Điều kiện đủ tồn được thực thi cùng phép chiếm tồn, thay vì dùng một kết quả đọc rời rạc.
-- [ ] Mọi đường tạo giữ hàng đều kiểm tra số dòng cập nhật và chỉ báo thành công sau commit.
-- [ ] Quyền theo đối tượng, trạng thái đơn và phiên bản giỏ được bảo vệ tại điểm có hiệu lực.
-- [ ] Toàn bộ SKU, sổ reservation và trạng thái đơn cùng commit hoặc cùng rollback trong phạm vi đã thiết kế.
-- [ ] Replay, khóa khác trên cùng đơn và lỗi mất phản hồi sau commit đều có cách xử lý xác định.
-- [ ] Xác nhận, hủy và hết hạn cạnh tranh bằng chuyển trạng thái có điều kiện, với lượng lấy từ dữ liệu đã lưu.
-- [ ] TTL, hạn mức và các điều chỉnh kho đều đi qua chính sách của máy chủ.
-- [ ] Có bài kiểm thử đồng thời và lỗi giữa chừng, kiểm tra cả bộ đếm lẫn sổ reservation.
-- [ ] Có đối soát bằng snapshot nhất quán và quy trình xử lý sai lệch.
+- [ ] Clearly defined `on_hand`, `reserved`, stock deduction point, and warehouse/SKU scope.
+- [ ] Stock sufficiency enforced inside the claiming operation, rather than relying on a detached read.
+- [ ] All reservation paths check updated row counts and report success only after commit.
+- [ ] Object permissions, order state, and cart version protected at effective boundaries.
+- [ ] All SKUs, reservation ledger, and order state commit or roll back together within designed scope.
+- [ ] Replays, different keys on the same order, and post-commit lost responses have deterministic handling.
+- [ ] Confirm, cancel, and expire contend via conditional state transitions using stored quantities.
+- [ ] TTL, quotas, and stock adjustments all pass through server-side policy.
+- [ ] Concurrency and mid-flight failure tests exist, verifying both counters and reservation ledger.
+- [ ] Consistent-snapshot reconciliation and discrepancy-handling procedures are in place.
 
-Inventory recheck chỉ bảo vệ được nghiệp vụ khi lần kiểm tra quyết định gắn với thao tác chiếm tồn nguyên tử. Reservation, state machine và idempotency tiếp tục bảo vệ quyền sử dụng phần hàng đó cho đến lúc chốt hoặc nhả, kể cả khi có yêu cầu đồng thời, replay và lỗi kết nối.
+Inventory recheck protects the business only when the decisive check is bound to an atomic stock-claiming operation. Reservations, state machines, and idempotency continue protecting the right to use that stock until confirmation or release, even amid concurrent requests, replays, and network failures.

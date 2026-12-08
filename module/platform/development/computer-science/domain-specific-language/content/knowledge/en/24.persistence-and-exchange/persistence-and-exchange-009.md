@@ -1,8 +1,8 @@
-# Tương thích dữ liệu
+# Data Compatibility
 
-Trong các hệ thống dùng DSL (*Domain-Specific Language* – ngôn ngữ chuyên biệt theo miền), dữ liệu thường được lưu trong cơ sở dữ liệu, tệp, kho đối tượng hoặc được trao đổi giữa các dịch vụ qua API, message queue và luồng sự kiện. Cấu trúc dữ liệu thay đổi theo thời gian khi sản phẩm bổ sung thuộc tính, đổi kiểu, chia module hoặc thay đổi quy tắc nghiệp vụ. **Tương thích dữ liệu** (*data compatibility*) là khả năng các phiên bản khác nhau của chương trình, schema và định dạng dữ liệu tiếp tục đọc, ghi, trao đổi hoặc diễn giải dữ liệu một cách đúng đắn theo hợp đồng đã xác định.
+In systems using a DSL (*Domain-Specific Language*), data is commonly stored in databases, files, or object stores, or exchanged between services via APIs, message queues, and event streams. Data structures change over time as products add properties, change types, split modules, or update business rules. **Data compatibility** is the ability of different versions of programs, schemas, and data formats to continue reading, writing, exchanging, or interpreting data accurately according to a defined contract.
 
-Ví dụ, phiên bản đầu của DSL định nghĩa:
+For example, the first version of a DSL defines:
 
 ```text
 model Customer {
@@ -11,7 +11,7 @@ model Customer {
 }
 ```
 
-Sau một thời gian, hệ thống cần thêm email:
+Later, the system needs to add an email:
 
 ```text
 model Customer {
@@ -21,17 +21,17 @@ model Customer {
 }
 ```
 
-Việc thêm `email` có thể tương thích với dữ liệu cũ nếu reader mới chấp nhận trường bị thiếu và có cách xử lý rõ ràng. Nhưng nếu đổi `id` từ `String` thành `Integer`, hoặc đổi ý nghĩa `name` mà vẫn giữ tên trường, dữ liệu cũ có thể không còn được đọc đúng.
+Adding `email` can be compatible with old data if the new reader accepts missing fields and handles them clearly. However, changing `id` from `String` to `Integer`, or changing the meaning of `name` while keeping the same field name, can prevent old data from being read properly.
 
-Tương thích dữ liệu không chỉ là việc parser có đọc được một tệp hay không. Nó còn liên quan đến ý nghĩa của trường, đơn vị đo, nullability, default, thứ tự sự kiện, quy tắc xác thực, cách nâng cấp schema và khả năng nhiều phiên bản ứng dụng cùng hoạt động trong thời gian triển khai.
+Data compatibility is not just whether a parser can read a file. It also involves field meanings, units of measure, nullability, defaults, event ordering, validation rules, how schemas are upgraded, and the ability of multiple application versions to run simultaneously during deployment.
 
-## 1. Dữ liệu, schema và hợp đồng
+## 1. Data, schemas, and contracts
 
-Để hiểu tương thích, cần phân biệt dữ liệu thực tế, schema mô tả dữ liệu và hợp đồng giữa các thành phần.
+To understand compatibility, distinguish actual data, the schema describing data, and the contract between components.
 
-### 1.1. Dữ liệu
+### 1.1. Data
 
-Dữ liệu là các giá trị được lưu hoặc truyền đi. Ví dụ:
+Data consists of stored or transmitted values. Example:
 
 ```json
 {
@@ -40,13 +40,13 @@ Dữ liệu là các giá trị được lưu hoặc truyền đi. Ví dụ:
 }
 ```
 
-Dữ liệu có thể tồn tại trong database, file JSON, message, event log hoặc cache.
+Data can reside in databases, JSON files, messages, event logs, or caches.
 
-### 1.2. Schema
+### 1.2. Schemas
 
-Schema mô tả cấu trúc và ràng buộc của dữ liệu, chẳng hạn tên trường, kiểu, tính bắt buộc, giới hạn giá trị và quan hệ giữa các trường.
+A schema describes data structure and constraints, such as field names, types, requiredness, value bounds, and cross-field relationships.
 
-Ví dụ DSL:
+DSL example:
 
 ```text
 model Customer {
@@ -56,100 +56,100 @@ model Customer {
 }
 ```
 
-Schema có thể được dùng để kiểm tra dữ liệu, sinh mã, tạo bảng, tạo API contract hoặc sinh serializer/deserializer.
+Schemas can be used to validate data, generate code, create tables, define API contracts, or generate serializers/deserializers.
 
-### 1.3. Hợp đồng dữ liệu
+### 1.3. Data contracts
 
-Hợp đồng dữ liệu (*data contract*) mô tả những điều producer cam kết cung cấp và consumer được phép giả định. Hợp đồng có thể bao gồm:
+A *data contract* describes what the producer commits to provide and what the consumer is allowed to assume. A contract can include:
 
-- Tên và kiểu của trường.
-- Trường bắt buộc hay tùy chọn.
-- Giá trị mặc định và cách diễn giải giá trị vắng mặt.
-- Đơn vị đo, timezone, encoding và định dạng.
-- Quy tắc null, enum và giá trị không nhận diện.
-- Quy tắc thứ tự, tính duy nhất và tính ổn định của định danh.
-- Ý nghĩa nghiệp vụ của từng trường.
-- Chính sách phiên bản và thời gian hỗ trợ.
+- Field names and types.
+- Required vs. optional fields.
+- Default values and how absent values are interpreted.
+- Units of measure, timezone, encoding, and formatting.
+- Null, enum, and unrecognized value rules.
+- Ordering, uniqueness, and identifier stability rules.
+- Business meaning of each field.
+- Versioning policy and support durations.
 
-Hai schema có thể giống nhau về kiểu nhưng vẫn không tương thích về hợp đồng nếu ý nghĩa dữ liệu thay đổi. Ví dụ, trường `amount: Decimal` vẫn cùng kiểu sau khi hệ thống đổi đơn vị từ USD sang VND nhưng không cập nhật tên hoặc metadata. Consumer sẽ đọc được giá trị mà diễn giải sai.
+Two schemas can share identical types yet still be contract-incompatible if data meaning changes. For instance, an `amount: Decimal` field keeps the same type after a system switches units from USD to VND without updating names or metadata. Consumers will read values yet misinterpret them.
 
-## 2. Tương thích trong lưu trữ và trao đổi
+## 2. Compatibility in persistence and exchange
 
-Tương thích dữ liệu xuất hiện ở nhiều ranh giới khác nhau.
+Data compatibility arises across many different boundaries.
 
-| Ranh giới | Câu hỏi tương thích |
+| Boundary | Compatibility question |
 |---|---|
-| Ứng dụng và database | Phiên bản ứng dụng mới có đọc/ghi schema database hiện tại không? |
-| Producer và consumer | Consumer có hiểu message do producer phiên bản mới gửi không? |
-| File và chương trình | Phiên bản chương trình mới có đọc được file đã lưu từ phiên bản cũ không? |
-| Event log | Consumer mới có replay được event lịch sử không? |
-| API và client | Client cũ có tiếp tục hoạt động khi server đổi schema response không? |
-| Cache | Dữ liệu cache cũ có còn hợp lệ theo schema và semantics mới không? |
-| Backup và restore | Bản backup có thể được khôi phục bằng phiên bản phần mềm hiện tại không? |
+| Application and database | Can the new application version read/write the current database schema? |
+| Producer and consumer | Does the consumer understand messages sent by a new producer version? |
+| File and program | Can the new program version read files saved by an old version? |
+| Event log | Can a new consumer replay historical events? |
+| API and client | Do old clients keep working when the server updates response schemas? |
+| Cache | Is old cached data still valid under new schemas and semantics? |
+| Backup and restore | Can backups be restored by the current software version? |
 
-Một thay đổi có thể tương thích ở ranh giới này nhưng không tương thích ở ranh giới khác. Ví dụ, thêm một trường tùy chọn có thể tương thích trong JSON nhưng lại cần migration database nếu cột mới được khai báo `NOT NULL` mà không có default.
+A change may be compatible at one boundary yet incompatible at another. For example, adding an optional field can be compatible in JSON yet require a database migration if the new column is declared `NOT NULL` without a default.
 
-## 3. Backward, forward và full compatibility
+## 3. Backward, forward, and full compatibility
 
-Ba khái niệm thường dùng để mô tả khả năng đọc dữ liệu giữa các phiên bản là backward compatibility, forward compatibility và full compatibility. Cần xác định rõ góc nhìn là reader hay writer, vì một số tài liệu có thể dùng thuật ngữ theo quy ước khác.
+Three terms are commonly used to describe cross-version data reading: backward compatibility, forward compatibility, and full compatibility. Clarify whether the perspective is reader or writer, as some literature uses different conventions.
 
-Giả sử có schema cũ `V1` và schema mới `V2`.
+Suppose we have an old schema `V1` and a new schema `V2`.
 
 ### 3.1. Backward compatibility
 
-Theo quy ước phổ biến trong schema evolution, **backward compatible** nghĩa là reader mới có thể đọc dữ liệu được ghi theo schema cũ.
+Under common schema evolution conventions, **backward compatible** means a new reader can read data written under an old schema.
 
 ```text
 Old writer (V1) ---> Data V1 ---> New reader (V2)
 ```
 
-Ví dụ, V2 thêm trường tùy chọn `email`, còn dữ liệu V1 không có trường này. Reader V2 chấp nhận trường bị thiếu và xem nó là absent hoặc dùng default phù hợp.
+For example, `V2` adds an optional `email` field, whereas `V1` data lacks it. The `V2` reader accepts the missing field and treats it as absent or applies an appropriate default.
 
 ### 3.2. Forward compatibility
 
-**Forward compatible** nghĩa là reader cũ có thể đọc dữ liệu được ghi theo schema mới, thường bằng cách bỏ qua hoặc xử lý an toàn những phần chưa biết.
+**Forward compatible** means an old reader can read data written under a new schema, usually by ignoring or safely handling unknown parts.
 
 ```text
 New writer (V2) ---> Data V2 ---> Old reader (V1)
 ```
 
-Ví dụ, writer V2 thêm trường `email`, còn reader V1 được thiết kế để bỏ qua trường không biết. Reader V1 vẫn đọc được `id` và `name`.
+For example, writer `V2` adds an `email` field, and reader `V1` is designed to ignore unknown fields. Reader `V1` can still read `id` and `name`.
 
-Không phải mọi định dạng đều tự động hỗ trợ hành vi này. Một parser strict có thể từ chối trường lạ; một protocol có quy tắc unknown-field preservation có thể giữ lại trường đó khi đọc rồi ghi lại.
+Not every format automatically supports this behavior. A strict parser may reject unknown fields; a protocol with unknown-field preservation can keep that field across read-write cycles.
 
 ### 3.3. Full compatibility
 
-**Full compatibility** thường có nghĩa cả hai hướng đều được hỗ trợ:
+**Full compatibility** usually means both directions are supported:
 
-- Reader mới đọc được dữ liệu cũ.
-- Reader cũ đọc được dữ liệu mới.
+- New readers can read old data.
+- Old readers can read new data.
 
-Đây là mục tiêu hữu ích khi producer và consumer được nâng cấp độc lập hoặc triển khai cuốn chiếu.
+This is a useful goal when producers and consumers upgrade independently or during rolling deployments.
 
-### 3.4. Compatibility không chỉ là parse thành công
+### 3.4. Compatibility is more than successful parsing
 
-Một reader có thể parse dữ liệu mà không báo lỗi nhưng vẫn diễn giải sai. Ví dụ, V2 đổi `duration` từ giây sang mili giây nhưng vẫn giữ kiểu số nguyên. Reader V1 đọc được con số, song hành vi sai gấp 1.000 lần.
+A reader can parse data without errors yet still misinterpret it. For instance, `V2` changes `duration` from seconds to milliseconds while keeping an integer type. Reader `V1` parses the number, yet behaves off by a factor of 1,000.
 
-Vì vậy, cần đánh giá cả khả năng đọc cấu trúc lẫn khả năng giữ đúng ý nghĩa dữ liệu.
+Therefore, assess both structural readability and preservation of data meaning.
 
-## 4. Compatibility của schema và compatibility của dữ liệu
+## 4. Schema compatibility and data compatibility
 
-Hai khái niệm có liên hệ nhưng khác nhau:
+These two concepts are related yet distinct:
 
-- **Schema compatibility:** schema mới có thể được sử dụng với reader/writer hoặc schema cũ theo một chính sách cụ thể không?
-- **Data compatibility:** các bản ghi hoặc message thực tế có thể được diễn giải đúng qua phiên bản mới không?
+- **Schema compatibility:** can the new schema be used with old readers/writers or old schemas under a specific policy?
+- **Data compatibility:** can actual records or messages be interpreted accurately under the new version?
 
-Schema có thể tương thích về cấu trúc nhưng dữ liệu cũ vẫn vi phạm quy tắc mới. Ví dụ, schema V1 cho phép `age` từ 0 đến 150; schema V2 giới hạn 18 đến 120. Kiểu trường vẫn là integer, nhưng một số bản ghi cũ không còn hợp lệ.
+A schema can be structurally compatible while old data violates new rules. For instance, schema `V1` allows `age` from 0 to 150; schema `V2` restricts it to 18 to 120. The field type remains integer, yet some old records are no longer valid.
 
-Ngược lại, schema có thể thay đổi hình thức nhưng dữ liệu vẫn chuyển đổi được bằng migration rõ ràng. Ví dụ, đổi tên `fullName` thành `displayName` có thể được xử lý bằng migration hoặc mapping tương thích.
+Conversely, a schema can change form while data remains convertible via explicit migration. For example, renaming `fullName` to `displayName` can be handled via migration or compatible mapping.
 
-## 5. Các thay đổi schema thường gặp
+## 5. Common schema changes
 
-Mỗi loại thay đổi có tác động khác nhau đến reader, writer, database và consumer.
+Each kind of change impacts readers, writers, databases, and consumers differently.
 
-### 5.1. Thêm trường tùy chọn
+### 5.1. Adding an optional field
 
-Schema cũ:
+Old schema:
 
 ```text
 model Customer {
@@ -158,7 +158,7 @@ model Customer {
 }
 ```
 
-Schema mới:
+New schema:
 
 ```text
 model Customer {
@@ -168,91 +168,91 @@ model Customer {
 }
 ```
 
-Đây thường là thay đổi dễ tương thích nếu:
+This is generally an easy-to-keep-compatible change if:
 
-- Reader mới chấp nhận dữ liệu cũ thiếu `email`.
-- Reader cũ có thể bỏ qua trường mới nếu cần đọc dữ liệu V2.
-- Writer không bắt buộc mọi consumer cũ phải hiểu trường mới.
-- Database migration tạo cột mới theo cách phù hợp.
+- New readers accept old data missing `email`.
+- Old readers can ignore the new field if reading `V2` data.
+- Writers do not require all old consumers to understand the new field.
+- Database migrations create the new column appropriately.
 
-### 5.2. Thêm trường bắt buộc
+### 5.2. Adding a required field
 
-Nếu thêm:
+If adding:
 
 ```text
 email: String
 ```
 
-reader mới có thể từ chối bản ghi cũ không có `email`. Writer cũ cũng không biết phải cung cấp trường này.
+new readers may reject old records lacking `email`. Old writers also do not know to supply this field.
 
-Có thể cần:
+What may be needed:
 
-- Giá trị mặc định có ý nghĩa.
-- Migration backfill dữ liệu cũ.
-- Giai đoạn cho phép trường vắng mặt.
-- Chỉ chuyển sang bắt buộc sau khi mọi bản ghi đã được cập nhật.
+- A meaningful default value.
+- A migration backfilling old data.
+- A transition period allowing the field to be absent.
+- Switching to required only after all records are updated.
 
-Không nên đặt default giả tạo chỉ để migration qua được nếu giá trị đó làm sai ý nghĩa nghiệp vụ.
+Do not set an artificial default merely to pass a migration if that value distorts business meaning.
 
-### 5.3. Xóa trường
+### 5.3. Removing a field
 
-Xóa trường có thể làm reader mới không còn nhìn thấy dữ liệu cũ. Reader cũ có thể vẫn mong đợi trường đó khi đọc dữ liệu do writer mới tạo.
+Removing a field can leave new readers unable to see old data. Old readers may still expect that field when reading data written by new writers.
 
-Một quy trình an toàn thường gồm:
+A safe workflow typically includes:
 
-1. Đánh dấu trường deprecated.
-2. Ngừng consumer mới sử dụng trường.
-3. Xác nhận producer không còn ghi trường hoặc giữ ghi kép trong giai đoạn chuyển tiếp.
-4. Triển khai reader tương thích.
-5. Chỉ xóa vật lý sau khi các consumer cũ đã được nâng cấp và dữ liệu cần thiết đã được di chuyển.
+1. Mark the field deprecated.
+2. Stop new consumers from using the field.
+3. Confirm producers stop writing the field or keep dual-writing during transition.
+4. Deploy compatible readers.
+5. Physically remove only after old consumers have upgraded and needed data has migrated.
 
-### 5.4. Đổi tên trường
+### 5.4. Renaming a field
 
-Đổi tên `name` thành `displayName` thường không phải thao tác đổi tên đơn giản đối với dữ liệu đã lưu. Reader cũ tìm `name`, reader mới tìm `displayName`.
+Renaming `name` to `displayName` is usually not a simple rename for persisted data. Old readers look for `name`, new readers look for `displayName`.
 
-Các chiến lược có thể gồm:
+Strategies can include:
 
-- Giữ alias đọc cho tên cũ.
-- Tạm thời đọc cả hai tên với thứ tự ưu tiên rõ.
-- Ghi cả hai tên trong giai đoạn chuyển đổi.
-- Chạy migration sao chép dữ liệu rồi ngừng trường cũ.
-- Dùng mapping ở lớp serialization để tách tên nội bộ và tên wire format.
+- Keeping a read alias for the old name.
+- Temporarily reading both names with clear precedence.
+- Writing both names during transition.
+- Running a migration to copy data and then retiring the old field.
+- Mapping at the serialization layer to decouple internal names from wire format names.
 
-Nếu cả hai trường cùng xuất hiện nhưng có giá trị khác nhau, cần quy tắc xác định giá trị nào có thẩm quyền.
+If both fields appear together with differing values, a rule determining which value is authoritative is required.
 
-### 5.5. Đổi kiểu trường
+### 5.5. Changing a field type
 
-Đổi kiểu có thể là thay đổi nguy hiểm. Ví dụ:
+Changing types can be risky. Example:
 
 ```text
 quantity: Integer
 ```
 
-thành:
+to:
 
 ```text
 quantity: Decimal
 ```
 
-Một số reader có thể chuyển đổi an toàn, nhưng consumer cũ có thể giả định giá trị nguyên. Đổi từ `String` sang `Integer` còn có thể thất bại với dữ liệu không phải số.
+Some readers can convert safely, yet old consumers may assume integer values. Changing from `String` to `Integer` can also fail on non-numeric data.
 
-Trước khi đổi kiểu, cần xác định:
+Before changing types, assess:
 
-- Tập giá trị hiện có.
-- Quy tắc chuyển đổi và làm tròn.
-- Overflow và giới hạn miền giá trị.
-- Hành vi khi dữ liệu không hợp lệ.
-- Khả năng đọc chéo giữa các phiên bản.
+- The existing value set.
+- Conversion and rounding rules.
+- Overflow and value domain bounds.
+- Behavior on invalid data.
+- Cross-version readability.
 
-### 5.6. Thay đổi nullability
+### 5.6. Changing nullability
 
-Đổi trường tùy chọn thành bắt buộc có thể làm dữ liệu cũ không hợp lệ. Đổi bắt buộc thành tùy chọn có thể ảnh hưởng consumer vốn giả định giá trị luôn tồn tại.
+Changing an optional field to required can invalidate old data. Changing required to optional can affect consumers assuming a value always exists.
 
-Null, absent và default cần được phân biệt. Một trường không xuất hiện trong JSON không nhất thiết tương đương trường xuất hiện với giá trị `null`.
+Null, absent, and default must be distinguished. A field omitted in JSON is not necessarily equivalent to a field present with `null`.
 
-### 5.7. Thêm giá trị enum
+### 5.7. Adding an enum value
 
-Schema V1:
+Schema `V1`:
 
 ```text
 enum Status {
@@ -261,19 +261,19 @@ enum Status {
 }
 ```
 
-Schema V2 thêm `REFUNDED`. Reader cũ có thể không biết giá trị mới. Nếu reader dùng switch exhaustive và từ chối enum lạ, dữ liệu mới sẽ làm consumer cũ lỗi.
+Schema `V2` adds `REFUNDED`. Old readers may not recognize the new value. If a reader uses exhaustive switching and rejects unknown enums, new data will break old consumers.
 
-Một protocol tương thích nên xác định cách xử lý enum chưa biết, chẳng hạn giá trị `UNKNOWN`, giữ nguyên raw value hoặc phát diagnostic mà vẫn bảo toàn dữ liệu.
+A compatible protocol should define unknown-enum handling, such as an `UNKNOWN` value, preserving the raw value, or emitting diagnostics while retaining data.
 
-### 5.8. Thay đổi cấu trúc lồng nhau
+### 5.8. Changing nested structures
 
-Di chuyển:
+Moving:
 
 ```text
 customerName: String
 ```
 
-thành:
+to:
 
 ```text
 customer {
@@ -281,35 +281,35 @@ customer {
 }
 ```
 
-là thay đổi cấu trúc lớn. Có thể cần adapter đọc/ghi, migration dữ liệu hoặc phiên bản schema mới. Việc chỉ đổi tên field trong DSL không tự chuyển các bản ghi đã lưu.
+is a major structural change. Read/write adapters, data migrations, or a new schema version may be required. Simply editing the field in the DSL does not automatically transform stored records.
 
-## 6. Bảng đánh giá thay đổi schema
+## 6. Schema change evaluation table
 
-Bảng dưới đây là hướng dẫn tổng quát. Kết quả thực tế phụ thuộc định dạng serialization, reader strict hay permissive và chính sách schema registry.
+The table below is a general guide. Actual outcomes depend on the serialization format, strict vs. permissive readers, and schema registry policies.
 
-| Thay đổi | Reader mới đọc dữ liệu cũ | Reader cũ đọc dữ liệu mới | Lưu ý |
+| Change | New reader reads old data | Old reader reads new data | Notes |
 |---|---|---|---|
-| Thêm trường optional | Thường có | Thường có nếu bỏ qua trường lạ | Cần quy tắc absent/default |
-| Thêm trường required | Thường không nếu thiếu dữ liệu | Có thể nếu reader bỏ qua trường mới | Cần default hoặc backfill |
-| Xóa trường | Có thể nếu reader không cần trường | Thường không nếu consumer cũ yêu cầu trường | Cần deprecate và chuyển đổi |
-| Đổi tên trường | Không tự động | Không tự động | Thường tương đương xóa + thêm |
-| Đổi kiểu | Tùy khả năng chuyển đổi | Tùy khả năng đọc kiểu mới | Cần kiểm tra dữ liệu và semantics |
-| Required thành optional | Thường có | Có thể không an toàn với consumer giả định luôn có giá trị | Consumer phải xử lý absent/null |
-| Thêm enum value | Có thể | Có thể thất bại nếu reader strict | Cần unknown-value handling |
-| Đổi đơn vị đo | Parse được nhưng có thể sai nghĩa | Parse được nhưng có thể sai nghĩa | Cần metadata hoặc version/migration |
-| Đổi timezone convention | Parse được nhưng có thể lệch thời gian | Tương tự | Cần quy ước UTC/offset rõ |
+| Add optional field | Usually yes | Usually yes if ignoring unknown fields | Needs absent/default rules |
+| Add required field | Usually no if data missing | Possibly if reader ignores new field | Needs default or backfill |
+| Remove field | Possibly if reader does not need field | Usually no if old consumer requires field | Needs deprecation and transition |
+| Rename field | Not automatic | Not automatic | Usually equivalent to remove + add |
+| Change type | Depends on convertibility | Depends on ability to read new type | Check data and semantics |
+| Required to optional | Usually yes | Potentially unsafe for consumers assuming presence | Consumers must handle absent/null |
+| Add enum value | Possibly | May fail if reader is strict | Needs unknown-value handling |
+| Change unit of measure | Parses yet may misinterpret | Parses yet may misinterpret | Needs metadata or version/migration |
+| Change timezone convention | Parses yet may shift time | Similar | Needs explicit UTC/offset convention |
 
-## 7. Null, absent và default
+## 7. Null, absent, and default
 
-Ba trạng thái này thường bị nhầm lẫn nhưng có ý nghĩa khác nhau.
+These three states are often confused yet carry distinct meanings.
 
-Giả sử schema:
+Suppose the schema is:
 
 ```text
 nickname: String?
 ```
 
-Trong JSON, có thể gặp:
+In JSON, one might encounter:
 
 ```json
 {}
@@ -323,38 +323,38 @@ Trong JSON, có thể gặp:
 { "nickname": "An" }
 ```
 
-Chúng có thể mang nghĩa:
+They can mean:
 
-- **Absent:** producer không cung cấp trường.
-- **Null:** producer cung cấp trường nhưng biểu thị không có giá trị.
-- **Value:** producer cung cấp giá trị cụ thể.
+- **Absent:** producer did not supply the field.
+- **Null:** producer supplied the field to indicate no value.
+- **Value:** producer supplied a concrete value.
 
-Nếu schema có default, reader có thể áp dụng default khi absent. Nhưng có thể không áp dụng default khi explicit null. Quy tắc này cần được định nghĩa rõ.
+If the schema has a default, the reader may apply the default when absent, yet not apply it on explicit `null`. This rule must be defined clearly.
 
-### 7.1. Default ở reader và default ở writer
+### 7.1. Reader defaults and writer defaults
 
-Default có thể được áp dụng ở hai thời điểm:
+Defaults can be applied at two points:
 
-- **Reader default:** khi đọc dữ liệu thiếu trường, reader tự điền giá trị.
-- **Writer default:** writer tự ghi giá trị mặc định vào dữ liệu.
+- **Reader default:** when reading data missing a field, the reader fills in the value.
+- **Writer default:** the writer explicitly writes the default value into the data.
 
-Hai cách có thể tạo kết quả lưu trữ khác nhau. Reader default có thể giúp đọc dữ liệu cũ mà không cần migration ngay; writer default làm dữ liệu mới có trường rõ ràng.
+These two approaches yield different stored outputs. Reader defaults help read old data without immediate migration; writer defaults make fields explicit in new data.
 
-### 7.2. Default phải ổn định về ý nghĩa
+### 7.2. Defaults must be semantically stable
 
-Nếu default thay đổi từ `currency = USD` sang `currency = EUR`, dữ liệu cũ không chứa trường currency có thể được diễn giải khác tùy phiên bản reader. Đây là thay đổi ngữ nghĩa dù schema không thay đổi cấu trúc.
+If a default changes from `currency = USD` to `currency = EUR`, old data omitting `currency` may be interpreted differently depending on reader version. This is a semantic change even though the schema structure did not change.
 
-Khi default có ý nghĩa quan trọng, cân nhắc materialize giá trị vào dữ liệu hoặc lưu schema version để reader biết default nào áp dụng.
+When defaults carry critical meaning, consider materializing values into the data or storing the schema version so readers know which default applies.
 
-## 8. Tương thích với các định dạng trao đổi
+## 8. Compatibility across interchange formats
 
-Mỗi định dạng serialization có quy tắc riêng về schema evolution và unknown fields.
+Each serialization format has its own rules for schema evolution and unknown fields.
 
 ### 8.1. JSON
 
-JSON có cấu trúc object, array, string, number, boolean và null. JSON không tự mang một schema bắt buộc, nên ứng dụng thường dùng JSON Schema, OpenAPI hoặc model DSL để kiểm tra.
+JSON has objects, arrays, strings, numbers, Booleans, and null. JSON does not inherently enforce a schema, so applications often use JSON Schema, OpenAPI, or DSL models to validate.
 
-Một reader permissive có thể bỏ qua trường lạ:
+A permissive reader can ignore unknown fields:
 
 ```json
 {
@@ -364,15 +364,15 @@ Một reader permissive có thể bỏ qua trường lạ:
 }
 ```
 
-Reader cũ chỉ dùng `id` và `name` vẫn có thể hoạt động nếu nó bỏ qua `email`. Nhưng một validator strict có thể từ chối trường không được khai báo.
+An old reader using only `id` and `name` continues working if it ignores `email`. However, a strict validator forbidding undeclared properties can reject the new payload.
 
-JSON không quy định việc đổi kiểu hoặc ý nghĩa field có tương thích hay không. Điều đó do schema và ứng dụng quyết định.
+JSON does not dictate whether changing types or field meanings is compatible. Schemas and applications govern that.
 
 ### 8.2. Protocol Buffers
 
-Protocol Buffers dùng field number để định danh trường trong wire format. Khi tiến hóa schema, field number đã dùng không được tái sử dụng cho trường khác. Trường đã xóa nên được `reserved` theo quy tắc của Protobuf để tránh diễn giải nhầm dữ liệu cũ.
+Protocol Buffers uses field numbers to identify fields on the wire. When evolving schemas, used field numbers must never be reused for another field. Removed fields should be marked `reserved` per Protobuf rules to prevent misinterpreting old data.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```protobuf
 message Customer {
@@ -382,41 +382,41 @@ message Customer {
 }
 ```
 
-Khi xóa field số `3`, nên giữ số và tên đó ở trạng thái reserved theo cú pháp Protobuf phù hợp. Thay đổi số field có thể làm dữ liệu wire bị diễn giải sai nghiêm trọng.
+When removing field `3`, keep that number and name reserved under proper Protobuf syntax. Changing field numbers can cause severe wire-data misinterpretation.
 
 ### 8.3. Avro
 
-Avro hỗ trợ schema resolution giữa writer schema và reader schema. Reader có thể dùng default để xử lý trường mới hoặc trường vắng mặt theo các quy tắc cụ thể. Tính tương thích phụ thuộc cặp writer/reader schema và kiểu thay đổi.
+Avro supports schema resolution between writer and reader schemas. Readers can apply defaults to handle new or absent fields under specific rules. Compatibility depends on the writer/reader schema pair and change type.
 
 ### 8.4. XML
 
-XML có thể được kiểm tra bằng XSD hoặc một schema tương đương. Thay đổi namespace, element name, attribute, cardinality hoặc type có thể ảnh hưởng consumer. Việc consumer bỏ qua element lạ phụ thuộc parser và policy.
+XML can be validated using XSD or an equivalent schema. Changes to namespaces, element names, attributes, cardinality, or types can impact consumers. Whether consumers ignore unknown elements depends on parsers and policies.
 
 ### 8.5. CSV
 
-CSV thường không mang metadata kiểu phong phú. Thay đổi thứ tự cột, tên header, dấu phân cách, encoding hoặc cách biểu diễn null có thể phá consumer.
+CSV typically lacks rich type metadata. Changes to column order, header names, delimiters, encoding, or null representations can break consumers.
 
-Nếu dùng CSV để trao đổi lâu dài, nên có header rõ, quy định encoding, quoting, newline và schema version hoặc metadata đi kèm.
+If using CSV for long-term exchange, provide explicit headers, specify encoding, quoting, newlines, and accompany with schema versions or metadata.
 
-### 8.6. Database schema
+### 8.6. Database schemas
 
-Database có thể áp dụng ràng buộc như `NOT NULL`, unique, foreign key và check constraint. Một migration thêm cột required có thể thất bại trên bảng đã có dữ liệu nếu không có default/backfill phù hợp.
+Databases can enforce constraints such as `NOT NULL`, unique, foreign keys, and check constraints. A migration adding a required column can fail on a populated table without a suitable default/backfill.
 
-Schema database cũng cần tương thích với các phiên bản ứng dụng cùng tồn tại trong giai đoạn rollout.
+Database schemas must also remain compatible with coexisting application versions during rollouts.
 
 ## 9. Schema versioning
 
-Versioning giúp producer và consumer biết dữ liệu được tạo theo hợp đồng nào.
+Versioning informs producers and consumers which contract the data follows.
 
-Một số chiến lược:
+Strategies include:
 
-- Version trong metadata của message hoặc file.
-- Version trong tên topic hoặc endpoint.
-- Schema ID được lưu cùng payload.
-- Version của package/module trong dependency declaration.
-- Version trong database migration history.
+- Version in message or file metadata.
+- Version in topic or endpoint name.
+- Schema ID stored alongside payloads.
+- Package/module version in dependency declarations.
+- Version in database migration history.
 
-Ví dụ JSON:
+JSON example:
 
 ```json
 {
@@ -427,70 +427,70 @@ Ví dụ JSON:
 }
 ```
 
-### 9.1. Version tường minh
+### 9.1. Explicit versioning
 
-Version tường minh giúp reader chọn adapter hoặc quy tắc giải mã phù hợp. Tuy nhiên, cần định nghĩa cách xử lý version chưa biết và chính sách hỗ trợ version cũ.
+Explicit versioning lets readers select the right adapter or decoding rules. However, handling unknown versions and retention policies for old versions must be defined.
 
-### 9.2. Schema registry
+### 9.2. Schema registries
 
-Schema registry là dịch vụ hoặc kho lưu trữ schema có version và ID. Producer có thể đăng ký schema, message chứa schema ID, consumer lấy schema tương ứng để giải mã hoặc kiểm tra compatibility.
+A schema registry is a service or repository storing schemas with versions and IDs. Producers register schemas, messages carry schema IDs, and consumers fetch matching schemas to decode or verify compatibility.
 
-Registry giúp tập trung quản lý schema, nhưng không tự bảo đảm semantics đúng. Cần có policy kiểm tra thay đổi trước khi publish schema mới.
+Registries centralize schema management, yet do not automatically guarantee correct semantics. Policies checking changes before publishing new schemas are needed.
 
-### 9.3. Version của schema và version của ứng dụng
+### 9.3. Schema version vs. application version
 
-Schema version và application version không nhất thiết tăng cùng nhau. Một ứng dụng mới có thể vẫn dùng schema hiện tại; một schema mới có thể được nhiều ứng dụng cùng tiêu thụ.
+Schema versions and application versions do not necessarily increment together. A new application may keep using the current schema; a new schema may be consumed by multiple applications.
 
-Không nên giả định `appVersion = schemaVersion` nếu hai vòng đời thay đổi độc lập.
+Do not assume `appVersion = schemaVersion` if the two lifecycles evolve independently.
 
-## 10. Chính sách compatibility trong schema registry
+## 10. Compatibility policies in schema registries
 
-Registry hoặc công cụ quản lý schema có thể áp dụng các chính sách:
+Registries or schema management tools can enforce policies:
 
-- **Backward:** schema mới có thể được reader mới dùng để đọc dữ liệu theo schema cũ.
-- **Forward:** reader cũ có thể đọc dữ liệu được ghi theo schema mới.
-- **Full:** hỗ trợ cả hai hướng.
-- **Transitive:** kiểm tra compatibility với nhiều phiên bản trước đó, không chỉ phiên bản liền kề.
-- **None:** không áp dụng kiểm tra compatibility tự động.
+- **Backward:** the new schema can be used by new readers to read old-schema data.
+- **Forward:** old readers can read new-schema data.
+- **Full:** supports both directions.
+- **Transitive:** checks compatibility across multiple prior versions, not just the immediately preceding one.
+- **None:** no automated compatibility checks applied.
 
-Tên gọi và cách thực hiện cụ thể phụ thuộc registry. Cần đọc đúng định nghĩa của công cụ đang dùng.
+Exact naming and enforcement depend on the registry. Read the exact definition of the tool in use.
 
-### 10.1. Non-transitive và transitive
+### 10.1. Non-transitive and transitive
 
-Giả sử có V1, V2 và V3. V3 có thể tương thích với V2 nhưng không tương thích với V1. Nếu hệ thống vẫn còn message V1 trong event log, chỉ kiểm tra V3 với V2 là chưa đủ.
+Suppose we have `V1`, `V2`, and `V3`. `V3` may be compatible with `V2` yet incompatible with `V1`. If `V1` messages still exist in the event log, checking `V3` against `V2` alone is insufficient.
 
-Transitive compatibility kiểm tra thay đổi với nhiều version trong lịch sử theo policy được chọn.
+Transitive compatibility checks changes against multiple historical versions per the chosen policy.
 
-### 10.2. Lựa chọn policy
+### 10.2. Choosing a policy
 
-Một hệ thống xử lý event lưu lâu năm có thể cần policy nghiêm ngặt hơn một API nội bộ được nâng cấp đồng thời. Policy phải dựa trên vòng đời dữ liệu và khả năng cập nhật consumer.
+A system processing long-lived stored events may need a stricter policy than an internal API upgraded simultaneously. Policies must align with data lifespan and consumer upgradeability.
 
-## 11. Chiến lược migration dữ liệu
+## 11. Data migration strategies
 
-Khi thay đổi schema không thể đọc trực tiếp dữ liệu cũ, cần migration để chuyển dữ liệu sang dạng mới.
+When schema changes prevent reading old data directly, migration is needed to transform data into the new form.
 
-Migration là chương trình hoặc thao tác có kiểm soát để biến đổi dữ liệu đang lưu từ schema cũ sang schema mới.
+Migration is a controlled program or operation transforming persisted data from an old schema to a new schema.
 
-Ví dụ đổi trường:
+Field rename example:
 
 ```text
 fullName -> displayName
 ```
 
-Một migration có thể:
+A migration can:
 
-1. Thêm cột `display_name`.
-2. Sao chép giá trị từ `full_name` sang `display_name`.
-3. Cập nhật ứng dụng đọc trường mới.
-4. Cập nhật ứng dụng ghi trường mới.
-5. Xác nhận dữ liệu đã chuyển đủ.
-6. Ngừng sử dụng và sau đó xóa cột cũ.
+1. Add the `display_name` column.
+2. Copy values from `full_name` to `display_name`.
+3. Update the application to read the new field.
+4. Update the application to write the new field.
+5. Verify data transferred completely.
+6. Deprecate and later drop the old column.
 
-### 11.1. Migration một bước
+### 11.1. One-step migration
 
-Một migration một bước có thể phù hợp khi hệ thống nhỏ, dừng dịch vụ được và dữ liệu không cần tương thích với phiên bản ứng dụng cũ.
+A one-step migration can work when a system is small, downtime is acceptable, and data does not need compatibility with older application versions.
 
-Quy trình:
+Workflow:
 
 ```text
 Stop application
@@ -503,35 +503,35 @@ Stop application
 
 ### 11.2. Expand-and-contract
 
-Với hệ thống cần hoạt động liên tục, chiến lược expand-and-contract giảm rủi ro khi nhiều phiên bản ứng dụng cùng tồn tại.
+For systems requiring continuous uptime, expand-and-contract reduces risk when multiple application versions coexist.
 
-**Expand:** mở rộng schema để phiên bản cũ và mới đều có thể hoạt động. Ví dụ thêm cột mới nhưng vẫn giữ cột cũ.
+**Expand:** extend the schema so both old and new versions operate, e.g., adding a new column while retaining the old one.
 
-**Migrate:** backfill dữ liệu cũ sang cột mới, có thể ghi kép trong thời gian chuyển đổi.
+**Migrate:** backfill old data into the new column, potentially dual-writing during transition.
 
-**Switch:** chuyển reader và writer sang trường mới sau khi dữ liệu đã sẵn sàng.
+**Switch:** switch readers and writers to the new field once data is ready.
 
-**Contract:** chỉ xóa trường cũ sau khi không còn consumer cần nó.
+**Contract:** delete the old field only after no consumers rely on it.
 
 ### 11.3. Backfill
 
-Backfill là quá trình cập nhật các bản ghi hiện có để đáp ứng schema hoặc semantics mới. Backfill có thể chạy theo batch để tránh khóa bảng hoặc làm quá tải hệ thống.
+Backfill is the process of updating existing records to satisfy a new schema or semantics. Backfills can run in batches to avoid table locks or overloading the system.
 
-Nên có checkpoint, khả năng tiếp tục sau lỗi và cách đếm số bản ghi đã xử lý.
+Include checkpoints, resumability after errors, and counters of processed records.
 
-### 11.4. Dual read và dual write
+### 11.4. Dual read and dual write
 
-Trong giai đoạn chuyển đổi, ứng dụng có thể đọc cả trường cũ và mới, hoặc ghi cả hai.
+During transition, applications can read both old and new fields, or write both.
 
-Dual read cần quy tắc ưu tiên khi cả hai trường cùng tồn tại. Dual write cần xử lý trường hợp một lần ghi thành công còn lần ghi kia thất bại.
+Dual read needs precedence rules when both fields exist. Dual write must handle cases where one write succeeds and the other fails.
 
-Không nên duy trì dual write lâu hơn cần thiết vì nó làm tăng số trạng thái có thể xảy ra và khó bảo đảm nhất quán.
+Do not maintain dual write longer than necessary because it multiplies possible states and complicates consistency.
 
-## 12. Rollout nhiều phiên bản producer và consumer
+## 12. Rolling out multiple producer and consumer versions
 
-Trong hệ thống phân tán, producer và consumer có thể được triển khai ở thời điểm khác nhau. Trong một khoảng thời gian, nhiều version cùng hoạt động.
+In distributed systems, producers and consumers may deploy at different times. Temporarily, multiple versions run side by side.
 
-Ví dụ:
+Example:
 
 ```text
 Producer V1 ----+
@@ -539,106 +539,106 @@ Producer V1 ----+
 Producer V2 ----+                      \-> Consumer V2
 ```
 
-Nếu producer V2 bắt đầu ghi trường mới trước khi mọi consumer được nâng cấp, consumer cũ phải có khả năng xử lý payload mới hoặc producer phải chờ đến khi consumer tương thích.
+If producer `V2` starts writing new fields before all consumers upgrade, old consumers must handle new payloads or producers must wait until consumers are compatible.
 
 ### 12.1. Consumer-first rollout
 
-Một chiến lược phổ biến khi thêm field là:
+A common strategy when adding fields:
 
-1. Triển khai consumer mới có thể đọc cả dữ liệu cũ lẫn dữ liệu mới.
-2. Chờ các consumer cũ được thay thế.
-3. Triển khai producer mới bắt đầu ghi field mới.
-4. Sau giai đoạn ổn định, ngừng hỗ trợ field cũ nếu cần.
+1. Deploy new consumers capable of reading both old and new data.
+2. Wait until old consumers are replaced.
+3. Deploy new producers writing the new field.
+4. After stabilization, retire old-field support if needed.
 
 ### 12.2. Producer-first rollout
 
-Producer-first chỉ an toàn nếu consumer hiện tại đã được thiết kế để bỏ qua hoặc xử lý dữ liệu mới. Nếu không, message mới có thể làm consumer cũ lỗi.
+Producer-first is only safe if existing consumers are already designed to ignore or handle new data. Otherwise, new messages can break old consumers.
 
 ### 12.3. Rolling deployment
 
-Trong rolling deployment, nhiều instance cũ và mới cùng nhận request. Schema và API cần tương thích trong toàn bộ khoảng thời gian này, không chỉ sau khi rollout hoàn tất.
+In rolling deployments, old and new instances serve requests concurrently. Schemas and APIs must remain compatible throughout the entire window, not just after rollout finishes.
 
-### 12.4. Replay dữ liệu lịch sử
+### 12.4. Replaying historical data
 
-Consumer mới có thể phải đọc message được ghi từ nhiều năm trước. Compatibility cần tính đến dữ liệu lịch sử, không chỉ message mới được tạo hôm nay.
+New consumers may have to read messages written years earlier. Compatibility must account for historical data, not just messages generated today.
 
-## 13. Tương thích trong API và event
+## 13. Compatibility in APIs and events
 
-API và event là hợp đồng trao đổi dữ liệu giữa các thành phần.
+APIs and events are data exchange contracts between components.
 
-### 13.1. Thêm field vào response
+### 13.1. Adding fields to responses
 
-Thêm field response thường tương thích với client bỏ qua field không biết. Nhưng client sinh code từ schema strict hoặc validator cấm additional properties có thể từ chối response mới.
+Adding response fields is usually compatible with clients that ignore unknown fields. However, clients generated from strict schemas or validators forbidding additional properties may reject new responses.
 
-### 13.2. Thêm field vào request
+### 13.2. Adding fields to requests
 
-Thêm field tùy chọn vào request thường dễ tương thích hơn field bắt buộc. Nếu server mới yêu cầu field mới nhưng client cũ không gửi, request có thể thất bại.
+Adding optional fields to requests is usually easier to keep compatible than required fields. If a new server requires a new field that old clients do not send, requests may fail.
 
-### 13.3. Xóa field
+### 13.3. Removing fields
 
-Xóa field khỏi response có thể làm client cũ lỗi nếu client giả định trường luôn tồn tại. Xóa field khỏi request có thể làm server cũ hoặc gateway không còn nhận dạng payload.
+Removing fields from responses can break old clients assuming those fields always exist. Removing fields from requests can prevent old servers or gateways from recognizing payloads.
 
-### 13.4. Event bất biến
+### 13.4. Immutable events
 
-Event thường biểu diễn một sự kiện đã xảy ra trong quá khứ. Thay đổi ý nghĩa event cũ có thể phá replay và audit. Một nguyên tắc hữu ích là giữ semantics của event đã phát hành, bổ sung event mới hoặc versioned schema khi cần thay đổi lớn.
+Events typically represent facts that happened in the past. Altering old event meanings can break replay and auditing. A useful principle is keeping published event semantics intact, adding new events or versioned schemas when major changes are needed.
 
-### 13.5. Command và event
+### 13.5. Commands and events
 
-Command thường là yêu cầu thực hiện hành động; event mô tả điều đã xảy ra. Quy tắc compatibility có thể khác nhau: command cần server hiểu trường gửi vào, còn event cần mọi consumer lịch sử có thể diễn giải payload đã phát.
+Commands typically request an action; events describe what happened. Compatibility rules can differ: commands need the server to understand incoming fields, whereas events require all historical consumers to interpret emitted payloads.
 
-## 14. Tương thích về ngữ nghĩa
+## 14. Semantic compatibility
 
-Tương thích cấu trúc không bảo đảm tương thích ngữ nghĩa. Một số thay đổi nguy hiểm vì payload vẫn parse được.
+Structural compatibility does not guarantee semantic compatibility. Some changes are dangerous precisely because payloads still parse.
 
-### 14.1. Đơn vị đo
+### 14.1. Units of measure
 
-Trường:
+A field:
 
 ```text
 distance: Decimal
 ```
 
-có thể ban đầu lưu mét rồi chuyển sang kilomet. Kiểu không đổi nhưng giá trị cần chuyển đổi hoặc metadata đơn vị phải rõ.
+may originally store meters and then switch to kilometers. The type is unchanged yet values require conversion or explicit unit metadata.
 
-### 14.2. Tiền tệ
+### 14.2. Currency
 
-`amount: Decimal` chưa đủ nếu không biết currency. Thay đổi cách hiểu từ USD sang VND có thể làm sai số tiền dù schema vẫn hợp lệ. Nên biểu diễn amount cùng currency hoặc dùng kiểu miền mang đơn vị.
+`amount: Decimal` is insufficient without knowing currency. Changing interpretation from USD to VND corrupts monetary figures even when schemas remain valid. Represent amounts alongside currencies or use unit-bearing domain types.
 
-### 14.3. Thời gian
+### 14.3. Time
 
-Timestamp cần quy định timezone, độ chính xác và cách xử lý thời gian không có offset. Chuyển từ local time sang UTC mà không chuyển đổi dữ liệu có thể làm lệch thời điểm.
+Timestamps must specify timezone, precision, and handling of offsetless times. Switching from local time to UTC without converting data shifts points in time.
 
-### 14.4. Mã hóa và chuẩn hóa chuỗi
+### 14.4. String encoding and normalization
 
-Thay đổi encoding, Unicode normalization hoặc quy tắc phân biệt hoa thường có thể ảnh hưởng khóa, tìm kiếm và so sánh dữ liệu.
+Changing encoding, Unicode normalization, or case-sensitivity rules can impact keys, searches, and data comparisons.
 
-### 14.5. Ý nghĩa enum
+### 14.5. Enum meaning
 
-Giữ nguyên tên enum nhưng đổi ý nghĩa nghiệp vụ có thể làm consumer cũ xử lý sai. Nếu `CANCELLED` trước đây nghĩa là người dùng hủy nhưng nay bao gồm cả hệ thống tự hủy, cần đánh giá consumer dựa vào phân loại đó.
+Keeping an enum name while altering business meaning can cause old consumers to act incorrectly. If `CANCELLED` previously meant user cancellation and now includes system auto-cancellation, evaluate consumers relying on that classification.
 
-### 14.6. Thứ tự và tính duy nhất
+### 14.6. Ordering and uniqueness
 
-Consumer có thể giả định danh sách được sắp xếp hoặc một trường là duy nhất. Nếu hợp đồng thay đổi các giả định này mà schema không đổi, hệ thống vẫn có thể bị lỗi.
+Consumers may assume a list is sorted or a field is unique. If the contract changes these assumptions without changing the schema, the system can still fail.
 
-## 15. Định danh trường và số field
+## 15. Field identifiers and field numbers
 
-Một số format dùng tên trường, một số dùng số hoặc tag ổn định.
+Some formats use field names, while others use numbers or stable tags.
 
-### 15.1. Field name
+### 15.1. Field names
 
-JSON thường dùng tên field như `customerId`. Đổi tên field làm reader cũ không tìm thấy tên cũ, trừ khi có alias hoặc mapping.
+JSON typically uses field names such as `customerId`. Renaming breaks old readers looking for the old name unless aliases or mappings exist.
 
-### 15.2. Field number
+### 15.2. Field numbers
 
-Protocol Buffers dùng field number để xác định trường trong wire format. Field number đã phát hành phải được xem là định danh lâu dài.
+Protocol Buffers uses field numbers to identify fields on the wire. Published field numbers must be treated as long-term identifiers.
 
-### 15.3. Không tái sử dụng định danh
+### 15.3. Never reuse identifiers
 
-Nếu một field bị xóa, không nên dùng lại field number hoặc identifier cũ cho một ý nghĩa mới. Dữ liệu cũ vẫn có thể chứa identifier đó và bị diễn giải nhầm thành trường mới.
+If a field is removed, never reuse its old field number or identifier for a new meaning. Legacy data can still carry that identifier and be misread as the new field.
 
-### 15.4. Stable identifier trong DSL
+### 15.4. Stable identifiers in DSLs
 
-Một DSL có thể cho phép khai báo ID ổn định:
+A DSL can support declaring stable IDs:
 
 ```text
 model Customer {
@@ -647,37 +647,37 @@ model Customer {
 }
 ```
 
-ID này có thể được dùng khi sinh Protobuf, binary format hoặc schema registry. Cần xác định phạm vi duy nhất, quy tắc reserved và cách xử lý khi rename.
+These IDs can be used when generating Protobuf, binary formats, or schema registries. Specify uniqueness scope, reservation rules, and rename handling.
 
-## 16. Data migration và rollback
+## 16. Data migration and rollback
 
-Migration thay đổi dữ liệu thường khó hoàn tác hơn thay đổi code. Cần thiết kế đường rollback trước khi thực hiện.
+Data-altering migrations are usually harder to undo than code changes. Design rollback paths before executing.
 
-### 16.1. Backup và restore
+### 16.1. Backup and restore
 
-Trước migration có rủi ro, cần có backup có thể khôi phục và đã biết cách kiểm tra. Backup chưa được xác nhận restore không phải là bảo đảm phục hồi.
+Before risky migrations, have recoverable backups with verified restore procedures. An untested backup is not a recovery guarantee.
 
-### 16.2. Migration một chiều
+### 16.2. One-way migrations
 
-Một số biến đổi mất thông tin, ví dụ gộp hai trường vào một hoặc làm tròn số Decimal thành Integer. Không thể khôi phục dữ liệu gốc nếu không lưu thông tin bổ sung.
+Some transformations lose information, such as merging two fields into one or rounding `Decimal` to `Integer`. Original data cannot be restored unless supplemental information is saved.
 
 ### 16.3. Roll-forward
 
-Nếu migration không thể rollback an toàn, có thể sửa lỗi bằng migration tiến tiếp. Cần biết trạng thái schema và dữ liệu hiện tại để tạo bước sửa chính xác.
+If a migration cannot roll back safely, errors can be fixed via a forward migration. Knowing current schema and data state is required to craft an accurate fix step.
 
-### 16.4. Idempotent migration
+### 16.4. Idempotent migrations
 
-Migration idempotent có thể chạy lại mà không gây tác dụng phụ sai hoặc làm hỏng dữ liệu. Không phải mọi migration đều tự nhiên idempotent; cần thiết kế kiểm tra trạng thái, checkpoint và điều kiện thực hiện.
+An idempotent migration can be re-run without causing erroneous side effects or corrupting data. Not all migrations are naturally idempotent; design state checks, checkpoints, and execution guards.
 
-### 16.5. Tách schema migration và data migration
+### 16.5. Separating schema migration and data migration
 
-Thay đổi cấu trúc database và biến đổi hàng triệu bản ghi có thể được thực hiện ở hai bước khác nhau. Tách chúng giúp kiểm soát lock, thời gian chạy và khả năng tiếp tục khi lỗi.
+Changing database structure and transforming millions of rows can run in two separate steps. Separating them helps manage locks, runtimes, and failure recovery.
 
-## 17. Compatibility trong DSL và compiler
+## 17. Compatibility in DSLs and compilers
 
-Một DSL có thể đưa thông tin tương thích trực tiếp vào schema hoặc metadata.
+A DSL can embed compatibility information directly into schemas or metadata.
 
-Ví dụ:
+Example:
 
 ```text
 schema Customer version 2 {
@@ -687,7 +687,7 @@ schema Customer version 2 {
 }
 ```
 
-Hoặc khai báo deprecation:
+Or deprecation declarations:
 
 ```text
 model Customer {
@@ -700,18 +700,18 @@ model Customer {
 }
 ```
 
-Compiler có thể dùng metadata để:
+Compilers can use metadata to:
 
-- Phát warning khi code mới sử dụng trường cũ.
-- Sinh serializer hỗ trợ cả tên cũ và mới trong giai đoạn chuyển đổi.
-- Sinh migration script hoặc migration descriptor.
-- Kiểm tra schema mới với các version được hỗ trợ.
-- Sinh tài liệu thay đổi schema.
-- Tạo adapter giữa model nội bộ và wire format.
+- Emit warnings when new code references old fields.
+- Generate serializers supporting both old and new names during transition.
+- Generate migration scripts or migration descriptors.
+- Check new schemas against supported versions.
+- Generate schema change documentation.
+- Build adapters between internal models and wire formats.
 
 ### 17.1. Schema evolution rules
 
-DSL có thể định nghĩa quy tắc tiến hóa:
+A DSL can define evolution rules:
 
 ```text
 compatibility {
@@ -721,63 +721,63 @@ compatibility {
 }
 ```
 
-Đây là cú pháp minh họa. Compiler hoặc registry cần xác định ý nghĩa chính xác của từng tùy chọn và kiểm tra schema mới trước khi chấp nhận.
+This is illustrative syntax. The compiler or registry must define exact option meanings and validate new schemas before accepting them.
 
-### 17.2. Adapter và mapping
+### 17.2. Adapters and mappings
 
-Nếu schema nội bộ thay đổi nhưng wire format cần giữ ổn định, có thể dùng adapter:
+If the internal schema changes while the wire format must remain stable, adapters can be used:
 
 ```text
 wire.customer_name <-> model.displayName
 ```
 
-Adapter tách tên và cấu trúc bên ngoài khỏi model bên trong. Cần kiểm tra mapping hai chiều nếu cả đọc và ghi đều được hỗ trợ.
+Adapters decouple external names and structures from internal models. Verify bidirectional mappings if both reading and writing are supported.
 
-### 17.3. Versioned serializer
+### 17.3. Versioned serializers
 
-Serializer có thể chọn cách ghi theo version:
+Serializers can pick how to write per version:
 
 ```text
 serialize(customer, targetVersion = 1)
 serialize(customer, targetVersion = 2)
 ```
 
-Điều này hữu ích khi phải phục vụ consumer cũ trong thời gian chuyển đổi. Tuy nhiên, càng duy trì nhiều wire version thì chi phí bảo trì, kiểm thử và hỗ trợ càng tăng.
+This helps serve legacy consumers during transition periods. However, maintaining more wire versions increases maintenance, testing, and support costs.
 
-## 18. Quy trình thay đổi schema an toàn
+## 18. Safe schema change workflow
 
-Một thay đổi schema nên được xem xét theo vòng đời đầy đủ thay vì chỉ sửa model DSL.
+A schema change should be evaluated across its full lifecycle rather than merely editing the DSL model.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Xác định mục tiêu thay đổi và semantics mới.
-2. Liệt kê producer, consumer, database, file và event bị ảnh hưởng.
-3. Phân loại backward/forward/full compatibility theo tình huống triển khai.
-4. Kiểm tra dữ liệu hiện có và các giá trị ngoại lệ.
-5. Chọn chiến lược versioning, adapter hoặc migration.
-6. Triển khai reader có khả năng xử lý cả dạng cũ và mới nếu cần.
-7. Mở rộng schema hoặc storage theo cách tương thích.
-8. Backfill hoặc chuyển dữ liệu theo batch.
-9. Chuyển producer sang dạng mới.
-10. Theo dõi lỗi đọc/ghi và mức độ sử dụng trường cũ.
-11. Ngừng trường cũ sau khi không còn consumer phụ thuộc.
-12. Cập nhật tài liệu và compatibility policy.
+1. Define change goals and new semantics.
+2. List affected producers, consumers, databases, files, and events.
+3. Classify backward/forward/full compatibility per deployment scenario.
+4. Inspect existing data and edge-case values.
+5. Choose versioning, adapter, or migration strategies.
+6. Deploy readers capable of handling both old and new forms if needed.
+7. Expand schemas or storage compatibly.
+8. Backfill or transform data in batches.
+9. Switch producers to the new form.
+10. Monitor read/write errors and old-field usage metrics.
+11. Retire old fields once no consumers depend on them.
+12. Update documentation and compatibility policies.
 
-Thứ tự cụ thể phụ thuộc hệ thống. Với thay đổi nhỏ trong một ứng dụng đơn khối, quy trình có thể đơn giản hơn; với event stream hoặc dịch vụ phân tán, cần tính đến nhiều version cùng tồn tại.
+Exact sequencing depends on the system. For minor changes in a monolith, the process may be simpler; for event streams or distributed services, coexisting versions must be accounted for.
 
-## 19. Kiểm thử tương thích dữ liệu
+## 19. Testing data compatibility
 
-Kiểm thử compatibility cần xác nhận không chỉ schema hợp lệ mà còn các producer/consumer thực tế hoạt động đúng.
+Compatibility testing must confirm not only valid schemas, but also that real producers and consumers work properly.
 
-### 19.1. Schema compatibility test
+### 19.1. Schema compatibility tests
 
-So sánh schema mới với schema đã phát hành để phát hiện thay đổi bị cấm theo policy. Có thể kiểm tra field thêm/xóa, kiểu, default, enum và field identifier.
+Compare new schemas against published schemas to catch policy-forbidden changes. Check added/removed fields, types, defaults, enums, and field identifiers.
 
 ### 19.2. Golden data
 
-Lưu các payload mẫu từ những phiên bản trước và kiểm tra reader hiện tại có thể đọc chúng đúng không.
+Save sample payloads from earlier versions and verify current readers read them accurately.
 
-Ví dụ:
+Example:
 
 ```text
 fixtures/
@@ -786,63 +786,63 @@ fixtures/
 └── customer-v3.json
 ```
 
-Các fixture này giúp phát hiện trường hợp schema mới parse được nhưng diễn giải sai dữ liệu lịch sử.
+These fixtures catch cases where a new schema parses yet misinterprets historical data.
 
 ### 19.3. Cross-version tests
 
-Kiểm tra các cặp:
+Test these pairings:
 
-- Writer cũ với reader mới.
-- Writer mới với reader cũ.
-- Writer mới với reader mới.
-- Reader mới với dữ liệu của nhiều phiên bản cũ.
+- Old writer with new reader.
+- New writer with old reader.
+- New writer with new reader.
+- New reader with data from multiple older versions.
 
-Không phải mọi cặp đều cần hỗ trợ, nhưng policy phải nói rõ cặp nào được cam kết.
+Not every pairing needs support, yet policy must state which pairings are guaranteed.
 
 ### 19.4. Round-trip tests
 
-Đọc dữ liệu rồi ghi lại có thể làm mất unknown fields, thứ tự hoặc metadata. Round-trip test kiểm tra những thông tin cần bảo toàn vẫn tồn tại sau chu trình deserialize/serialize.
+Reading and re-writing data can drop unknown fields, ordering, or metadata. Round-trip tests verify information needing preservation survives the deserialize/serialize cycle.
 
 ### 19.5. Migration tests
 
-Kiểm thử migration trên dữ liệu đại diện gồm dữ liệu bình thường, null, absent, giá trị biên và bản ghi lỗi. Cần kiểm tra số lượng bản ghi trước/sau và các invariant nghiệp vụ.
+Test migrations on representative data including normal records, nulls, absents, boundary values, and malformed records. Check pre/post record counts and business invariants.
 
 ### 19.6. Contract tests
 
-Producer và consumer có thể kiểm tra hợp đồng độc lập. Producer xác nhận payload tuân theo schema; consumer xác nhận mình có thể xử lý những payload mà hợp đồng cho phép.
+Producers and consumers can verify contracts independently. Producers confirm payloads conform to schema; consumers confirm they handle payloads permitted by the contract.
 
-### 19.7. Test semantics
+### 19.7. Semantic tests
 
-Kiểm tra đơn vị, timezone, tiền tệ, enum và thứ tự dữ liệu. Đây là những trường hợp có thể không bị schema validator phát hiện.
+Test units, timezones, currencies, enums, and data ordering. These are cases schema validators may not detect.
 
-## 20. Observability khi tiến hóa dữ liệu
+## 20. Observability during data evolution
 
-Trong quá trình rollout, cần theo dõi:
+During rollouts, monitor:
 
-- Tỷ lệ message theo schema version.
-- Số lần deserialize thất bại.
-- Tỷ lệ bản ghi thiếu trường mới.
-- Số consumer vẫn đọc trường cũ.
-- Tiến độ backfill.
-- Số bản ghi bị reject bởi validation.
-- Độ trễ xử lý và số lần retry.
-- Số lượng event lịch sử còn dùng schema cũ.
+- Message distribution by schema version.
+- Deserialization failure counts.
+- Percentage of records missing new fields.
+- Number of consumers still reading old fields.
+- Backfill progress.
+- Records rejected by validation.
+- Processing latency and retry counts.
+- Number of historical events still using old schemas.
 
-Các metric giúp quyết định khi nào có thể chuyển sang giai đoạn tiếp theo hoặc xóa trường cũ.
+Metrics help decide when to advance to the next stage or drop old fields.
 
-### 20.1. Không log dữ liệu nhạy cảm
+### 20.1. Do not log sensitive data
 
-Diagnostic và log migration nên ghi schema version, record ID đã được bảo vệ và loại lỗi. Không nên ghi password, token hoặc toàn bộ dữ liệu cá nhân nếu không cần thiết.
+Migration diagnostics and logs should record schema versions, protected record IDs, and error types. Do not log passwords, tokens, or full personal data unnecessarily.
 
-### 20.2. Dead-letter queue
+### 20.2. Dead-letter queues
 
-Message không thể giải mã hoặc không hợp lệ có thể được đưa vào dead-letter queue để điều tra. Cần lưu thông tin schema version, lỗi và nguồn gốc message, đồng thời bảo vệ payload theo chính sách dữ liệu.
+Messages that fail decoding or validation can be routed to a dead-letter queue for investigation. Record schema version, error, and message origin while protecting payloads per data policies.
 
-## 21. Các ví dụ tương thích
+## 21. Compatibility examples
 
-### 21.1. Thêm trường tùy chọn vào JSON
+### 21.1. Adding an optional field in JSON
 
-V1:
+`V1`:
 
 ```json
 {
@@ -851,7 +851,7 @@ V1:
 }
 ```
 
-V2:
+`V2`:
 
 ```json
 {
@@ -861,11 +861,11 @@ V2:
 }
 ```
 
-Reader V2 có thể xử lý payload V1 bằng cách xem `email` là absent. Reader V1 có thể xử lý payload V2 nếu bỏ qua unknown field. Đây là trường hợp có khả năng full compatibility với reader permissive.
+Reader `V2` handles payload `V1` by treating `email` as absent. Reader `V1` handles payload `V2` if it ignores unknown fields. This is a case capable of full compatibility with permissive readers.
 
-### 21.2. Đổi tên field bằng giai đoạn chuyển tiếp
+### 21.2. Renaming a field via transition phase
 
-V1 dùng `name`, V2 muốn dùng `displayName`. Trong thời gian chuyển đổi, writer có thể ghi cả hai:
+`V1` uses `name`, `V2` wants `displayName`. During transition, writers can emit both:
 
 ```json
 {
@@ -874,85 +874,85 @@ V1 dùng `name`, V2 muốn dùng `displayName`. Trong thời gian chuyển đổ
 }
 ```
 
-Reader mới ưu tiên `displayName`, fallback sang `name`. Sau khi tất cả consumer được nâng cấp và dữ liệu đã được backfill, có thể ngừng `name`.
+New readers prefer `displayName` and fall back to `name`. After all consumers upgrade and data is backfilled, `name` can be retired.
 
-Nếu hai trường có giá trị khác nhau, cần một quy tắc authoritative field rõ ràng và metric để phát hiện dữ liệu lệch.
+If both fields carry different values, an explicit authoritative-field rule and metrics to detect skew are needed.
 
-### 21.3. Đổi đơn vị thời gian
+### 21.3. Changing time units
 
-V1:
+`V1`:
 
 ```json
 { "timeout": 30 }
 ```
 
-Giả sử V1 hiểu timeout theo giây. Nếu V2 muốn dùng mili giây, không nên giữ nguyên tên và chỉ thay semantics. Có thể đổi tên thành `timeoutMs`, thêm unit metadata hoặc version schema rõ ràng, rồi chuyển đổi dữ liệu.
+Suppose `V1` interprets `timeout` in seconds. If `V2` wants milliseconds, do not keep the same name and change semantics silently. Rename to `timeoutMs`, add unit metadata or an explicit schema version, and convert the data.
 
-### 21.4. Thêm enum value
+### 21.4. Adding an enum value
 
-V1:
+`V1`:
 
 ```text
 Status = PENDING | PAID
 ```
 
-V2:
+`V2`:
 
 ```text
 Status = PENDING | PAID | REFUNDED
 ```
 
-Consumer cũ cần có chiến lược với `REFUNDED`: bỏ qua an toàn nếu nghiệp vụ cho phép, ánh xạ sang `UNKNOWN`, giữ raw value hoặc từ chối với diagnostic rõ. Chọn cách nào phụ thuộc việc consumer có cần phân biệt trạng thái mới hay không.
+Old consumers need a strategy for `REFUNDED`: ignore safely if business rules allow, map to `UNKNOWN`, retain raw value, or reject with clear diagnostics. Which to pick depends on whether the consumer must distinguish the new state.
 
-## 22. Những sai lầm thường gặp
+## 22. Common pitfalls
 
-**Cho rằng parse thành công đồng nghĩa tương thích.** Dữ liệu có thể parse được nhưng sai đơn vị, timezone hoặc ý nghĩa nghiệp vụ.
+**Assuming successful parsing equals compatibility.** Data can parse yet have wrong units, timezones, or business meaning.
 
-**Thêm trường required mà không backfill.** Reader mới có thể từ chối dữ liệu cũ hoặc database migration thất bại.
+**Adding required fields without backfilling.** New readers can reject old data or database migrations can fail.
 
-**Đổi tên field như thể chỉ là refactor code.** Payload và dữ liệu lưu trữ cũ vẫn mang tên cũ; cần alias, adapter hoặc migration.
+**Renaming fields as if merely refactoring code.** Old payloads and stored data still carry old names; aliases, adapters, or migrations are needed.
 
-**Tái sử dụng field number hoặc identifier đã xóa.** Dữ liệu lịch sử có thể bị diễn giải thành trường mới với ý nghĩa sai.
+**Reusing removed field numbers or identifiers.** Historical data can be misread as the new field with wrong meaning.
 
-**Không phân biệt absent, null và default.** Ba trạng thái có thể có semantics khác nhau và ảnh hưởng quá trình tiến hóa schema.
+**Not distinguishing absent, null, and default.** These three states can have distinct semantics and affect schema evolution.
 
-**Chỉ kiểm tra version liền kề.** Event log hoặc file archive có thể chứa dữ liệu từ nhiều version cũ hơn.
+**Checking only adjacent versions.** Event logs or archive files may hold data from much older versions.
 
-**Triển khai producer mới trước consumer cũ mà không kiểm tra forward compatibility.** Consumer cũ có thể từ chối payload mới.
+**Deploying new producers before old consumers without checking forward compatibility.** Old consumers can reject new payloads.
 
-**Xóa trường cũ quá sớm.** Một consumer chưa được nâng cấp hoặc một job replay lịch sử vẫn có thể cần trường đó.
+**Deleting old fields too early.** An unupgraded consumer or historical replay job may still rely on that field.
 
-**Thay đổi đơn vị nhưng giữ nguyên kiểu và tên.** Schema validator có thể không phát hiện lỗi diễn giải.
+**Changing units while keeping type and name unchanged.** Schema validators may miss interpretation bugs.
 
-**Không kiểm thử migration trên dữ liệu thực tế đại diện.** Giá trị null, ngoại lệ hoặc dữ liệu cũ bất thường có thể làm migration thất bại.
+**Not testing migrations on representative real data.** Nulls, exceptions, or quirky legacy records can cause migrations to fail.
 
-## 23. Ghi nhớ
+## 23. Key takeaways
 
-- Tương thích dữ liệu là khả năng các phiên bản schema, producer, consumer và chương trình tiếp tục đọc, ghi và diễn giải dữ liệu đúng theo hợp đồng.
-- Backward compatibility thường nói reader mới đọc dữ liệu cũ; forward compatibility nói reader cũ đọc dữ liệu mới; full compatibility hỗ trợ cả hai hướng.
-- Schema compatibility không bảo đảm semantics tương thích; đơn vị đo, timezone, currency và ý nghĩa enum cũng cần được giữ đúng.
-- Thêm trường optional thường dễ tương thích hơn thêm trường required; đổi tên và đổi kiểu cần chiến lược rõ.
-- Absent, null và default là các trạng thái khác nhau nếu hợp đồng quy định như vậy.
-- Mỗi serialization format có quy tắc evolution riêng; cần tôn trọng field identifier và unknown-field behavior.
-- Schema versioning và schema registry giúp nhận diện hợp đồng, nhưng cần policy kiểm tra thay đổi.
-- Migration có thể cần expand-and-contract, backfill, dual read/write và kế hoạch rollback hoặc roll-forward.
-- Producer và consumer thường tồn tại nhiều version cùng lúc trong rolling deployment.
-- Kiểm thử cần gồm schema compatibility, golden data, cross-version, round-trip, migration và semantic tests.
-- DSL/compiler có thể hỗ trợ metadata deprecation, schema version, adapter, migration descriptor và serializer theo version.
+- Data compatibility is the ability of schema versions, producers, consumers, and programs to continue reading, writing, and interpreting data per contract.
+- Backward compatibility usually refers to new readers reading old data; forward compatibility refers to old readers reading new data; full compatibility supports both directions.
+- Schema compatibility does not guarantee semantic compatibility; units of measure, timezones, currency, and enum meanings must also be preserved.
+- Adding optional fields is usually easier to keep compatible than adding required fields; renaming and changing types require clear strategies.
+- Absent, `null`, and default are distinct states if defined so by the contract.
+- Each serialization format has its own evolution rules; respect field identifiers and unknown-field behavior.
+- Schema versioning and schema registries help identify contracts, yet policies verifying changes are still needed.
+- Migrations may require expand-and-contract, backfills, dual read/write, and rollback or roll-forward plans.
+- Multiple versions of producers and consumers often coexist during rolling deployments.
+- Testing must cover schema compatibility, golden data, cross-version, round-trip, migration, and semantic tests.
+- DSLs/compilers can support deprecation metadata, schema versions, adapters, migration descriptors, and versioned serializers.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-check questions
 
-1. Tương thích dữ liệu khác tương thích schema ở điểm nào?
-2. Backward, forward và full compatibility được hiểu như thế nào theo góc nhìn reader/writer?
-3. Vì sao thêm một trường optional thường dễ tương thích hơn thêm trường required?
-4. Khi đổi tên trường, những chiến lược nào giúp reader và writer cũ/mới cùng hoạt động?
-5. Phân biệt absent, null và default. Reader nên xử lý chúng ra sao?
-6. Vì sao thêm enum value có thể làm consumer cũ lỗi dù cấu trúc message không đổi?
-7. Tại sao không được tái sử dụng field number đã phát hành trong Protocol Buffers?
-8. Schema registry giúp quản lý compatibility như thế nào? Registry không giải quyết được vấn đề semantics nào?
-9. Expand-and-contract gồm những giai đoạn nào?
-10. Vì sao consumer-first rollout thường an toàn khi thêm field mới?
-11. Nêu ví dụ thay đổi schema không làm parse thất bại nhưng khiến dữ liệu bị diễn giải sai.
-12. Golden data và round-trip test giúp phát hiện những lỗi nào?
-13. Khi nào cần transitive compatibility thay vì chỉ kiểm tra version liền kề?
-14. Hãy đề xuất một kế hoạch tương thích khi đổi `fullName` thành `displayName` trong hệ thống có nhiều consumer và dữ liệu lưu lâu dài.
+1. How does data compatibility differ from schema compatibility?
+2. How are backward, forward, and full compatibility understood from reader/writer perspectives?
+3. Why is adding an optional field usually easier to keep compatible than adding a required field?
+4. When renaming a field, what strategies allow old and new readers/writers to coexist?
+5. Distinguish absent, `null`, and default. How should readers handle them?
+6. Why can adding an enum value break old consumers even when message structure is unchanged?
+7. Why must published field numbers in Protocol Buffers never be reused?
+8. How do schema registries help manage compatibility? What semantic issues can registries not solve?
+9. What phases make up expand-and-contract?
+10. Why is consumer-first rollout usually safe when adding a new field?
+11. Give an example of a schema change that does not break parsing yet causes data misinterpretation.
+12. What bugs do golden data and round-trip tests help uncover?
+13. When is transitive compatibility required instead of checking only adjacent versions?
+14. Propose a compatibility plan for changing `fullName` to `displayName` in a system with multiple consumers and long-lived stored data.

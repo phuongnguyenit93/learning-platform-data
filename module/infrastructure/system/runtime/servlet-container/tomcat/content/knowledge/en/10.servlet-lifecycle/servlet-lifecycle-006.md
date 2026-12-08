@@ -1,97 +1,97 @@
-# Filter, FilterConfig và thứ tự áp dụng
+# Filters, FilterConfig, and Ordering
 
-Filter là thành phần của Servlet API nằm trong chuỗi xử lý request/response. Filter có thể kiểm tra hoặc thay đổi request trước khi Servlet được gọi, tiếp tục xử lý response sau khi Servlet trả về, hoặc kết thúc request sớm mà không gọi thành phần tiếp theo. Các chức năng thường dùng gồm thiết lập encoding, authentication, authorization, CORS, logging, correlation ID, nén dữ liệu và kiểm tra request.
+A Filter is a Servlet API component in the request/response processing chain. Filters can inspect or modify requests before a Servlet is called, continue processing responses after the Servlet returns, or terminate a request early without invoking subsequent components. Common uses include setting encoding, authentication, authorization, CORS, logging, correlation IDs, compression, and request validation.
 
-`FilterConfig` là đối tượng cấu hình mà Servlet container truyền cho Filter khi khởi tạo. Nó cung cấp tên Filter, các init parameter và `ServletContext`. Thứ tự Filter được áp dụng phụ thuộc các mapping khớp với request; trong cấu hình `web.xml`, thứ tự các phần tử `filter-mapping` quyết định thứ tự Filter đi vào chuỗi. Vì vậy, cần phân biệt thứ tự khai báo Filter với thứ tự mapping Filter.
+`FilterConfig` is the configuration object passed by the Servlet container to a Filter during initialization. It provides the Filter name, its init parameters, and `ServletContext`. The order in which Filters apply depends on the mappings matching the request; in `web.xml`, the order of `filter-mapping` elements dictates the order Filters enter the chain. Therefore, distinguish between Filter declaration order and Filter mapping order.
 
-## 1. Filter nằm ở đâu trong luồng xử lý?
+## 1. Where do Filters sit in the processing flow?
 
-Khi request khớp một hoặc nhiều Filter mapping, Tomcat tạo chuỗi xử lý gồm các Filter tương ứng rồi chuyển tới Servlet đích. Mỗi Filter nhận `ServletRequest`, `ServletResponse` và `FilterChain`. Filter có thể thực hiện công việc trước khi gọi `chain.doFilter()`, chuyển quyền xử lý cho Filter tiếp theo hoặc Servlet, rồi tiếp tục công việc sau khi lời gọi đó trả về.
+When a request matches one or more Filter mappings, Tomcat constructs a processing chain containing those Filters leading to the target Servlet. Each Filter receives `ServletRequest`, `ServletResponse`, and `FilterChain`. A Filter can perform work before calling `chain.doFilter()`, pass control to the next Filter or Servlet, and resume work after that call returns.
 
 ```mermaid
 flowchart TD
-    A[Client gửi request] --> B[Tomcat chọn Context và Servlet mapping]
+    A[Client sends request] --> B[Tomcat selects Context and Servlet mapping]
     B --> C[Filter 1: request preprocessing]
     C --> D[Filter 2: authentication]
     D --> E[Filter 3: authorization]
     E --> F[Filter 4: audit / metrics]
-    F --> G[Servlet xử lý request]
-    G --> H[Filter 4 xử lý response]
-    H --> I[Filter 3 xử lý response]
-    I --> J[Filter 2 xử lý response]
-    J --> K[Filter 1 xử lý response]
-    K --> L[Tomcat trả response cho client]
+    F --> G[Servlet handles request]
+    G --> H[Filter 4 processes response]
+    H --> I[Filter 3 processes response]
+    I --> J[Filter 2 processes response]
+    J --> K[Filter 1 processes response]
+    K --> L[Tomcat returns response to client]
 ```
 
-Ví dụ, Filter A gọi `chain.doFilter()`, Filter B gọi tiếp, sau đó Servlet xử lý. Khi Servlet trả về, luồng thực thi quay ngược lại: phần code sau `chain.doFilter()` của B chạy trước, rồi đến phần code sau lời gọi của A. Cơ chế này thường được gọi là nested invocation hoặc call stack của Filter chain.
+For example, Filter A calls `chain.doFilter()`, Filter B calls next, and then the Servlet processes the request. When the Servlet returns, execution unwinds in reverse: Filter B's code after `chain.doFilter()` runs first, followed by Filter A's code after its chain call. This mechanism is commonly called nested invocation or the Filter chain call stack.
 
-Filter không phải một Servlet và không cần có URL mapping riêng như Servlet. Nó được đăng ký vào web application và được container áp dụng dựa trên URL pattern, servlet name và dispatcher type.
+A Filter is not a Servlet and does not require its own URL mapping like a Servlet. It is registered in the web application and applied by the container based on URL patterns, servlet names, and dispatcher types.
 
-## 2. Các interface chính
+## 2. Core interfaces
 
 ### 2.1. `Filter`
 
-`jakarta.servlet.Filter` định nghĩa vòng đời và điểm xử lý của Filter. Với ứng dụng dùng Servlet API cũ, package tương ứng là `javax.servlet.Filter`.
+`jakarta.servlet.Filter` defines the lifecycle and processing hook of a Filter. In applications using legacy Servlet APIs, the corresponding package is `javax.servlet.Filter`.
 
-Các phương thức chính:
+Main methods:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| `init(FilterConfig filterConfig)` | Được container gọi một lần khi khởi tạo Filter để nhận cấu hình và chuẩn bị tài nguyên |
-| `doFilter(ServletRequest request, ServletResponse response, FilterChain chain)` | Được gọi cho mỗi request/dispatch khớp mapping của Filter |
-| `destroy()` | Được gọi khi container loại Filter khỏi service để Filter giải phóng tài nguyên |
+| `init(FilterConfig filterConfig)` | Called once by the container when initializing the Filter to receive config and prepare resources |
+| `doFilter(ServletRequest request, ServletResponse response, FilterChain chain)` | Invoked for each request/dispatch matching the Filter's mapping |
+| `destroy()` | Called when the container removes the Filter from service so it can release resources |
 
-Filter có thể khai báo trực tiếp bằng class triển khai `Filter`, hoặc dùng `HttpFilter` trong các phiên bản Servlet hỗ trợ để có sẵn kiểu tham số HTTP. Khi viết Filter tổng quát, cần ép kiểu request/response một cách có kiểm tra nếu logic phụ thuộc HTTP.
+Filters can be declared directly by implementing `Filter`, or by extending `HttpFilter` in supported Servlet versions to receive HTTP-typed parameters out of the box. When writing a generic `Filter`, cast request/response safely with type checks if logic depends on HTTP.
 
 ### 2.2. `FilterConfig`
 
-`FilterConfig` đại diện cho cấu hình khởi tạo của một Filter cụ thể. Các phương thức thường dùng:
+`FilterConfig` represents the initialization configuration of a specific Filter. Common methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getFilterName()` | Lấy tên Filter đã đăng ký |
-| `getServletContext()` | Lấy ServletContext của web application |
-| `getInitParameter(name)` | Lấy giá trị init parameter theo tên |
-| `getInitParameterNames()` | Lấy danh sách tên init parameter |
+| `getFilterName()` | Retrieves the registered Filter name |
+| `getServletContext()` | Retrieves the web application's `ServletContext` |
+| `getInitParameter(name)` | Retrieves an init parameter value by name |
+| `getInitParameterNames()` | Retrieves the enumeration of init parameter names |
 
-`FilterConfig` không phải cấu hình của từng request. Nó được cung cấp ở giai đoạn khởi tạo Filter; các init parameter thường được đọc trong `init()` và lưu thành field bất biến để dùng trong các request sau.
+`FilterConfig` is not per-request configuration. It is provided during Filter initialization; init parameters are typically read in `init()` and stored in immutable fields for use across subsequent requests.
 
 ### 2.3. `FilterChain`
 
-`FilterChain` cho phép Filter chuyển request và response tới Filter tiếp theo hoặc tài nguyên đích. Phương thức `doFilter()` thường được gọi đúng một lần trên mỗi đường xử lý bình thường.
+`FilterChain` enables a Filter to pass the request and response to the next Filter or the target resource. `doFilter()` is typically called exactly once along each normal processing path.
 
-- Gọi `chain.doFilter(request, response)`: tiếp tục chuỗi xử lý.
-- Không gọi `chain.doFilter(...)`: Filter kết thúc chuỗi hiện tại, ví dụ trả 401/403 hoặc 413.
-- Gọi sau khi đã commit response hoặc gọi nhiều lần ngoài chủ đích có thể tạo lỗi, response không hợp lệ hoặc hành vi khó dự đoán.
+- Calling `chain.doFilter(request, response)`: continues the processing chain.
+- Omitting `chain.doFilter(...)`: the Filter short-circuits the current chain, for example returning 401/403 or 413.
+- Calling it after the response is committed or calling it multiple times unintentionally can cause errors, invalid responses, or unpredictable behavior.
 
-Filter có thể bọc request/response bằng wrapper để thay đổi cách Servlet nhìn thấy dữ liệu, ví dụ thêm header, đọc body theo cơ chế cache hoặc bọc output stream. Wrapper phải tuân thủ contract của Servlet API và tránh tiêu thụ body trước khi thành phần sau cần đọc.
+A Filter can wrap requests/responses using wrappers to alter how the Servlet sees data—for instance, adding headers, caching request bodies, or wrapping output streams. Wrappers must adhere to the Servlet API contract and avoid consuming the body before downstream components need to read it.
 
-## 3. Vòng đời của Filter
+## 3. Filter lifecycle
 
-Trong một web application, container khởi tạo Filter theo cấu hình đăng ký và gọi `init()` trước khi Filter được sử dụng. Sau đó, nhiều request có thể đồng thời đi qua cùng một instance Filter. Khi Context dừng hoặc Filter bị loại khỏi service, container gọi `destroy()` để giải phóng tài nguyên.
+Within a web application, the container instantiates Filters according to registration configuration and invokes `init()` before the Filter is used. Afterward, many requests can traverse the same Filter instance concurrently. When the Context stops or the Filter is taken out of service, the container calls `destroy()` to release resources.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Registered
     Registered --> Initializing
-    Initializing --> Active: init() thành công
-    Active --> Active: doFilter() cho request/dispatch
-    Active --> Destroying: Context dừng / Filter bị loại
+    Initializing --> Active: init() succeeds
+    Active --> Active: doFilter() for requests/dispatches
+    Active --> Destroying: Context stops / Filter removed
     Destroying --> Destroyed: destroy()
     Destroyed --> [*]
 ```
 
-Trình tự khái quát:
+General sequence:
 
-1. Tomcat đọc deployment descriptor, annotation và các đăng ký programmatic phù hợp.
-2. Container tạo Filter instance theo registration.
-3. Container tạo `FilterConfig` và gọi `init()`.
-4. Filter xử lý các request/dispatch khớp mapping.
-5. Khi ứng dụng dừng hoặc Filter bị loại, container gọi `destroy()`.
+1. Tomcat reads the deployment descriptor, annotations, and applicable programmatic registrations.
+2. The container creates Filter instances per their registrations.
+3. The container creates `FilterConfig` and calls `init()`.
+4. The Filter processes requests/dispatches matching its mappings.
+5. When the application stops or the Filter is removed, the container calls `destroy()`.
 
-`init()` không chạy cho mỗi request. `destroy()` cũng không chạy sau từng request. Không đặt logic request-specific trong `init()` hoặc `destroy()`.
+`init()` does not run per request. `destroy()` does not run after each request either. Do not place request-specific logic inside `init()` or `destroy()`.
 
-Ví dụ Filter đọc cấu hình trong `init()`:
+Example Filter reading configuration in `init()`:
 
 ```java
 import jakarta.servlet.Filter;
@@ -135,11 +135,11 @@ public class HeaderFilter implements Filter {
 }
 ```
 
-Ví dụ này minh họa đọc cấu hình; nếu Filter cần thêm HTTP header, hãy ép kiểu `HttpServletResponse` và gọi `setHeader()` trước khi response được commit. Field cấu hình sau `init()` nên chỉ đọc để an toàn khi nhiều request cùng sử dụng.
+This example illustrates reading configuration; if the Filter needs to add an HTTP header, cast to `HttpServletResponse` and call `setHeader()` before the response is committed. Configuration fields set in `init()` should remain read-only afterward so concurrent requests can safely use them.
 
-## 4. Cấu hình init parameter bằng `web.xml`
+## 4. Configuring init parameters via `web.xml`
 
-Trong deployment descriptor, phần tử `<filter>` khai báo Filter và các init parameter. Phần tử `<filter-mapping>` xác định request nào đi qua Filter.
+In the deployment descriptor, `<filter>` declares the Filter and its init parameters. `<filter-mapping>` specifies which requests pass through the Filter.
 
 ```xml
 <filter>
@@ -161,13 +161,13 @@ Trong deployment descriptor, phần tử `<filter>` khai báo Filter và các in
 </filter-mapping>
 ```
 
-Trong `init()`, Filter đọc `headerName` và `headerValue` qua `FilterConfig`. Giá trị init parameter là cấu hình ở cấp Filter registration, dùng chung cho các request của instance Filter trong web application.
+In `init()`, the Filter reads `headerName` and `headerValue` via `FilterConfig`. Init parameter values are configuration at the Filter registration level, shared across all requests handled by that Filter instance within the web application.
 
-Tên `filter-name` trong mapping phải khớp với tên đã khai báo. Nếu khai báo mapping trỏ tới tên không tồn tại, deployment descriptor có thể không hợp lệ và ứng dụng không triển khai được.
+The `filter-name` in the mapping must match a declared Filter name. If a mapping points to a non-existent name, the deployment descriptor may be invalid and fail to deploy.
 
-## 5. Cấu hình Filter bằng annotation `@WebFilter`
+## 5. Configuring Filters with the `@WebFilter` annotation
 
-Servlet API hỗ trợ annotation `@WebFilter` để đăng ký Filter mà không cần khai báo class trong `web.xml`:
+The Servlet API supports the `@WebFilter` annotation to register Filters without declaring classes in `web.xml`:
 
 ```java
 import jakarta.servlet.DispatcherType;
@@ -189,28 +189,28 @@ public class AuditFilter implements Filter {
 }
 ```
 
-Các thuộc tính quan trọng:
+Key attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `filterName` | Tên registration của Filter |
-| `urlPatterns` | Các URL pattern mà Filter áp dụng |
-| `servletNames` | Tên Servlet mà Filter áp dụng |
-| `dispatcherTypes` | Loại dispatch được Filter xử lý |
-| `asyncSupported` | Khai báo Filter có hỗ trợ async processing hay không |
-| `initParams` | Các giá trị khởi tạo dưới dạng `WebInitParam` |
+| `filterName` | Registration name of the Filter |
+| `urlPatterns` | URL patterns to which the Filter applies |
+| `servletNames` | Servlet names to which the Filter applies |
+| `dispatcherTypes` | Dispatch types handled by the Filter |
+| `asyncSupported` | Declares whether the Filter supports async processing |
+| `initParams` | Initialization values as `WebInitParam` entries |
 
-Nếu khai báo cả `urlPatterns` và `servletNames`, Filter có thể được áp dụng theo các mapping tương ứng. Nên chọn mapping rõ ràng để tránh một Filter chạy trên nhiều đường request ngoài dự kiến.
+If both `urlPatterns` and `servletNames` are declared, the Filter applies according to the corresponding mappings. Choose explicit mappings to avoid running a Filter across unintended request paths.
 
-Annotation không cung cấp thuộc tính `order` để sắp xếp Filter theo một số thứ tự tùy ý. Không nên dựa vào thứ tự quét class hoặc thứ tự file trong JAR để suy ra thứ tự Filter. Khi thứ tự là yêu cầu nghiệp vụ hoặc bảo mật, khai báo mapping tường minh trong `web.xml` hoặc dùng programmatic registration có chủ đích.
+Annotations do not provide an `order` attribute to sort Filters by an arbitrary sequence number. Do not rely on class scanning order or JAR entry order to infer Filter ordering. Whenever order is a business or security requirement, declare mappings explicitly in `web.xml` or use intentional programmatic registration.
 
-Việc quét annotation còn phụ thuộc cấu hình metadata của ứng dụng. Nếu `web.xml` đặt `metadata-complete="true"`, container bỏ qua một số metadata annotation theo quy định Servlet; cần kiểm tra descriptor trước khi kết luận `@WebFilter` đã được đăng ký.
+Annotation scanning also depends on application metadata configuration. If `web.xml` sets `metadata-complete="true"`, the container ignores certain annotation metadata per Servlet rules; inspect the descriptor before assuming `@WebFilter` was registered.
 
-## 6. Thứ tự Filter trong `web.xml`
+## 6. Filter ordering in `web.xml`
 
-Đây là quy tắc quan trọng nhất khi nhiều Filter cùng khớp một request: thứ tự các phần tử `<filter-mapping>` trong deployment descriptor quyết định thứ tự Filter được áp dụng trong chain. Thứ tự các phần tử `<filter>` dùng để khai báo class và init parameter không phải là cách sắp xếp chain.
+This is the most critical rule when multiple Filters match a single request: the order of `<filter-mapping>` elements in the deployment descriptor determines the order Filters execute in the chain. The order of `<filter>` declaration elements—which only define classes and init parameters—does not control chain ordering.
 
-Ví dụ:
+Example:
 
 ```xml
 <filter>
@@ -248,21 +248,21 @@ Ví dụ:
 </filter-mapping>
 ```
 
-Với request `/api/orders`, nếu tất cả mapping phù hợp và cùng dispatcher type, thứ tự đi vào chain là:
+For a `/api/orders` request, assuming all mappings match with the same dispatcher type, the entry order into the chain is:
 
 1. `requestIdFilter`
 2. `encodingFilter`
 3. `authenticationFilter`
 4. `authorizationFilter`
-5. Servlet đích
+5. Target Servlet
 
-Khi xử lý response, code sau `chain.doFilter()` chạy theo chiều ngược lại. Nếu request là `/health`, hai Filter có mapping `/api/*` không tham gia chain.
+During response handling, code after `chain.doFilter()` runs in reverse order. If the request is `/health`, the two Filters mapped to `/api/*` do not participate in the chain.
 
-Nếu một Filter có nhiều mapping, cần thiết kế để không vô tình áp dụng cùng logic nhiều lần trên các dispatch hoặc mapping khác nhau. Tránh sao chép mapping rộng `/*` ở nhiều nơi nếu không hiểu thứ tự hợp thành cuối cùng.
+If one Filter has multiple mappings, design it carefully so it does not accidentally execute the same logic twice across different dispatches or mappings. Avoid duplicating broad `/*` mappings in multiple places unless you clearly understand the final composed order.
 
-## 7. Thứ tự mapping URL pattern và servlet name
+## 7. Ordering URL pattern and servlet name mappings
 
-Filter có thể được ánh xạ theo URL pattern hoặc theo tên Servlet. Ví dụ:
+Filters can be mapped by URL pattern or by Servlet name. Example:
 
 ```xml
 <filter-mapping>
@@ -276,27 +276,27 @@ Filter có thể được ánh xạ theo URL pattern hoặc theo tên Servlet. V
 </filter-mapping>
 ```
 
-Mapping URL pattern phù hợp khi cần áp dụng theo đường dẫn, ví dụ `/api/*`, `/admin/*` hoặc `/*`. Mapping theo servlet name phù hợp khi cần áp dụng cho Servlet cụ thể bất kể URL pattern nào ánh xạ tới Servlet đó.
+URL pattern mappings fit path-based rules like `/api/*`, `/admin/*`, or `/*`. Servlet name mappings fit targeting a specific Servlet regardless of which URL patterns map to that Servlet.
 
-Trong một phần tử `<filter-mapping>`, có thể khai báo URL pattern hoặc servlet name theo cấu trúc được Servlet schema hỗ trợ. Khi một request khớp nhiều mapping, các mapping được xét theo thứ tự khai báo trong descriptor. Vì vậy, nếu có yêu cầu thứ tự chính xác, hãy đặt các phần tử mapping theo đúng thứ tự mong muốn và kiểm tra các mapping đến từ fragment hoặc programmatic registration.
+Within a `<filter-mapping>` element, URL patterns or servlet names can be declared as supported by the Servlet schema. When a request matches multiple mappings, those mappings are evaluated in descriptor declaration order. Therefore, when exact order matters, place mapping elements in the intended order and inspect mappings originating from fragments or programmatic registrations.
 
-Không nhầm URL pattern của Filter với URL pattern của Servlet. Filter mapping chỉ quyết định Filter có tham gia chain hay không; Servlet mapping vẫn quyết định tài nguyên Servlet đích.
+Do not confuse a Filter's URL pattern with a Servlet's URL pattern. Filter mapping only decides whether a Filter joins the chain; Servlet mapping still determines the target Servlet resource.
 
-## 8. Dispatcher type: REQUEST, FORWARD, INCLUDE, ERROR và ASYNC
+## 8. Dispatcher types: REQUEST, FORWARD, INCLUDE, ERROR, and ASYNC
 
-Một request có thể đi qua container nhiều lần theo các loại dispatch khác nhau. Filter mapping có thể giới hạn loại dispatch mà Filter xử lý.
+A request may traverse the container multiple times under different dispatch types. Filter mappings can restrict which dispatch types a Filter handles.
 
-| Dispatcher type | Khi nào xảy ra? | Ví dụ sử dụng Filter |
+| Dispatcher type | When does it occur? | Example Filter usage |
 |---|---|---|
-| `REQUEST` | Request ban đầu từ client đi vào ứng dụng | Authentication, request ID, CORS, logging đầu vào |
-| `FORWARD` | Request được chuyển tiếp bằng `RequestDispatcher.forward()` | Kiểm tra quyền hoặc instrumentation cho tài nguyên được forward |
-| `INCLUDE` | Tài nguyên được chèn vào response bằng `include()` | Logging hoặc kiểm soát logic khi include |
-| `ERROR` | Container dispatch tới error page sau lỗi | Error logging, correlation và xử lý trang lỗi |
-| `ASYNC` | Async processing dispatch lại qua container | Context propagation, logging hoặc kiểm tra ở async dispatch |
+| `REQUEST` | Initial request from client entering the application | Authentication, request ID, CORS, ingress logging |
+| `FORWARD` | Request forwarded via `RequestDispatcher.forward()` | Permission checks or instrumentation for forwarded resources |
+| `INCLUDE` | Resource inserted into response via `include()` | Logging or logic control during includes |
+| `ERROR` | Container dispatches to an error page after an error | Error logging, correlation, and error page handling |
+| `ASYNC` | Async processing dispatches back through the container | Context propagation, logging, or checks on async dispatches |
 
-Nếu không khai báo dispatcher type trong `web.xml`, mapping mặc định áp dụng cho `REQUEST`. Annotation `@WebFilter` cũng có mặc định dispatcher type là `REQUEST` nếu không chỉ định.
+If no dispatcher type is declared in `web.xml`, the mapping defaults to `REQUEST`. The `@WebFilter` annotation also defaults to `REQUEST` when unspecified.
 
-Ví dụ Filter cần chạy cho request ban đầu và error dispatch:
+Example Filter configured for initial requests and error dispatches:
 
 ```xml
 <filter-mapping>
@@ -307,13 +307,13 @@ Ví dụ Filter cần chạy cho request ban đầu và error dispatch:
 </filter-mapping>
 ```
 
-Nếu Filter chỉ được map cho `REQUEST`, nó không tự động chạy lại khi request được forward, include, error dispatch hoặc async dispatch. Hãy chọn dispatcher type theo mục tiêu để tránh bỏ sót kiểm tra hoặc ghi log trùng lặp.
+If a Filter is mapped only to `REQUEST`, it will not automatically re-run when a request is forwarded, included, error-dispatched, or async-dispatched. Select dispatcher types intentionally to avoid missed checks or duplicate logging.
 
-## 9. Đăng ký Filter bằng Servlet API programmatic
+## 9. Registering Filters programmatically via the Servlet API
 
-Ứng dụng có thể đăng ký Filter trong giai đoạn khởi tạo ServletContext thông qua `ServletContext.addFilter()`. Cách này thường được dùng trong `ServletContextListener.contextInitialized()` hoặc `ServletContainerInitializer.onStartup()`.
+Applications can register Filters during `ServletContext` initialization via `ServletContext.addFilter()`. This is commonly done inside `ServletContextListener.contextInitialized()` or `ServletContainerInitializer.onStartup()`.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.servlet.DispatcherType;
@@ -345,22 +345,22 @@ public class AppInitializer implements ServletContextListener {
 }
 ```
 
-Tham số boolean `isMatchAfter` của `addMappingForUrlPatterns()` ảnh hưởng vị trí mapping programmatic so với các mapping đã khai báo trong descriptor:
+The boolean parameter `isMatchAfter` in `addMappingForUrlPatterns()` controls the programmatic mapping's position relative to mappings declared in the descriptor:
 
-- `false`: thêm mapping trước các mapping đã khai báo trong descriptor.
-- `true`: thêm mapping sau các mapping đã khai báo trong descriptor.
+- `false`: adds the mapping before descriptor-declared mappings.
+- `true`: adds the mapping after descriptor-declared mappings.
 
-Đây là cơ chế sắp xếp tương đối với mapping descriptor, không phải một số thứ tự toàn cục có thể áp dụng sau khi ứng dụng đã khởi tạo. Việc đăng ký phải diễn ra trong giai đoạn mà Servlet API cho phép; không thể tùy ý thêm Filter sau khi Context đã hoàn tất khởi tạo.
+This provides relative ordering against descriptor mappings, not a global priority number modifiable after startup. Registration must occur during the startup phase permitted by the Servlet API; Filters cannot be arbitrarily added once the Context finishes initialization.
 
-`addFilter()` có thể trả về `null` nếu tên Filter đã được đăng ký trong các trường hợp được quy định. Kiểm tra kết quả thay vì giả định registration luôn thành công. Các mapping có thể xung đột hoặc không hợp lệ; nên kiểm tra trạng thái và log khi khởi động.
+`addFilter()` may return `null` if the Filter name is already registered under specification rules. Check the return value rather than assuming registration always succeeds. Mappings can conflict or be invalid; verify state and startup logs.
 
-## 10. Web fragment và thứ tự từ thư viện
+## 10. Web fragments and ordering from libraries
 
-Một ứng dụng có thể chứa `web-fragment.xml` trong thư viện nằm dưới `WEB-INF/lib`. Fragment cho phép thư viện khai báo Servlet, Filter, listener và mapping. Khi có nhiều fragment, thứ tự hợp nhất metadata có thể ảnh hưởng thứ tự Filter mapping.
+An application can include `web-fragment.xml` inside libraries under `WEB-INF/lib`. Fragments allow libraries to declare Servlets, Filters, listeners, and mappings. When multiple fragments exist, metadata merging order can influence Filter mapping order.
 
-Ứng dụng có thể điều khiển thứ tự fragment bằng `<absolute-ordering>` trong `web.xml`, hoặc dùng `<ordering>` trong fragment để khai báo quan hệ tương đối theo quy tắc Servlet. Khi không có cấu hình thứ tự rõ ràng, không nên dựa vào thứ tự file JAR hoặc thứ tự thư viện được copy vào `WEB-INF/lib`.
+Applications can control fragment order using `<absolute-ordering>` in `web.xml`, or use `<ordering>` inside a fragment to declare relative relationships per Servlet rules. Without explicit ordering configuration, never rely on JAR filenames or the order libraries were copied into `WEB-INF/lib`.
 
-Ví dụ cấu trúc absolute ordering:
+Example `absolute-ordering` structure:
 
 ```xml
 <absolute-ordering>
@@ -370,30 +370,30 @@ Ví dụ cấu trúc absolute ordering:
 </absolute-ordering>
 ```
 
-Tên trong `<name>` phải khớp tên fragment được khai báo. `<others />` thể hiện vị trí các fragment còn lại theo quy tắc absolute ordering. Cấu hình thực tế cần tuân thủ schema và quy tắc ordering của Servlet version mà ứng dụng dùng.
+Names inside `<name>` must match declared fragment names. `<others />` represents the placement of remaining fragments under absolute ordering rules. Actual configuration must comply with the schema and ordering rules of the Servlet version in use.
 
-Khi một Filter đến từ thư viện, hãy xem cả `web.xml`, các fragment và đăng ký programmatic để xác định chain cuối cùng. Chỉ đọc phần `web.xml` chính có thể chưa đủ để giải thích thứ tự runtime.
+When a Filter comes from a library, inspect `web.xml`, all fragments, and programmatic registrations to determine the final chain. Reading only the main `web.xml` is often insufficient to explain runtime ordering.
 
-## 11. Thiết kế thứ tự Filter theo chức năng
+## 11. Designing Filter order by responsibility
 
-Thứ tự phù hợp phụ thuộc mục tiêu của từng Filter. Một chuỗi thường gặp:
+Proper ordering depends on each Filter's goal. A common chain:
 
-| Thứ tự gợi ý | Filter | Lý do |
+| Suggested order | Filter | Rationale |
 |---:|---|---|
-| 1 | Request ID / correlation | Gắn mã tương quan sớm để cả log lỗi và response đều có thể tham chiếu |
-| 2 | CORS / preflight | Xử lý chính sách cross-origin và OPTIONS trước một số kiểm tra authentication |
-| 3 | Character encoding | Thiết lập encoding trước khi đọc parameter/body theo cách có thể khóa encoding |
-| 4 | Authentication | Xác minh danh tính từ credential đáng tin cậy |
-| 5 | Authorization / tenant context | Kiểm tra quyền và thiết lập context đã được xác thực |
-| 6 | Audit / metrics | Ghi nhận kết quả xử lý, thời gian và trạng thái response |
+| 1 | Request ID / correlation | Attach correlation ID early so both error logs and responses can reference it |
+| 2 | CORS / preflight | Handle cross-origin policy and OPTIONS before certain authentication checks |
+| 3 | Character encoding | Set encoding before reading parameters/bodies in ways that lock encoding |
+| 4 | Authentication | Verify identity from trusted credentials |
+| 5 | Authorization / tenant context | Enforce permissions and establish authenticated context |
+| 6 | Audit / metrics | Record processing outcome, duration, and response status |
 
-Đây chỉ là một mẫu tham khảo. CORS có thể cần chạy trước authentication để xử lý preflight, nhưng policy cụ thể phụ thuộc kiến trúc và yêu cầu bảo mật. Encoding phải được đặt trước thành phần đọc request parameters/body. Audit có thể cần bắt đầu trước authentication để ghi nhận request bị từ chối, rồi ghi kết quả sau khi chain kết thúc.
+This is only a reference pattern. CORS often needs to run before authentication to handle preflight requests, though exact policies depend on architecture and security requirements. Encoding must run before components read request parameters or bodies. Auditing may need to start before authentication to record rejected requests, then log outcomes after the chain completes.
 
-Không đặt một Filter ở vị trí chỉ vì tên chức năng nghe có vẻ “đầu tiên” hoặc “cuối cùng”. Hãy xác định dữ liệu nó cần, dữ liệu nó tạo ra, thành phần phụ thuộc và việc nó có cần quan sát exception hoặc response cuối cùng hay không.
+Do not place a Filter solely because its name sounds "first" or "last." Identify what data it consumes, what data it produces, its dependencies, and whether it needs to observe downstream exceptions or final responses.
 
-## 12. Ví dụ Filter logging với `try/finally`
+## 12. Example logging Filter with `try/finally`
 
-Một Filter đo thời gian xử lý có thể ghi log trước và sau khi gọi chain:
+A Filter measuring processing time can log before and after invoking the chain:
 
 ```java
 import jakarta.servlet.Filter;
@@ -426,15 +426,15 @@ public class TimingFilter implements Filter {
 }
 ```
 
-`finally` bảo đảm phần đo thời gian vẫn chạy nếu Filter hoặc Servlet phía sau ném exception. Nếu cần ghi HTTP status, có thể đọc từ `HttpServletResponse` sau chain, nhưng cần hiểu response có thể đã commit và exception có thể được xử lý bởi error dispatch sau đó.
+`finally` ensures timing runs even if a downstream Filter or Servlet throws an exception. If you need to log the HTTP status, you can read it from `HttpServletResponse` after the chain, keeping in mind that the response might already be committed and exceptions might trigger an error dispatch afterward.
 
-Không log toàn bộ query string, header hoặc body theo mặc định. Chúng có thể chứa token, thông tin cá nhân hoặc dữ liệu nghiệp vụ nhạy cảm. Nên dùng allowlist field và mask dữ liệu.
+Do not log full query strings, headers, or bodies by default. They may contain tokens, personal data, or sensitive business payloads. Use an attribute allowlist and mask sensitive data.
 
-## 13. Filter có thể chặn request mà không gọi chain
+## 13. Filters can short-circuit requests without calling the chain
 
-Filter thường kiểm tra authentication hoặc giới hạn request. Nếu không đạt điều kiện, Filter có thể trả response trực tiếp và không gọi `chain.doFilter()`.
+Filters often enforce authentication or rate limits. If conditions fail, a Filter can send a response directly and omit calling `chain.doFilter()`.
 
-Ví dụ kiểm tra một điều kiện đơn giản:
+Simple condition check example:
 
 ```java
 public void doFilter(ServletRequest request,
@@ -454,15 +454,15 @@ public void doFilter(ServletRequest request,
 }
 ```
 
-Khi Filter chặn request, các Filter nằm sau nó và Servlet đích không được gọi trong chain đó. Các Filter đứng trước nó vẫn tiếp tục phần code sau `chain.doFilter()` nếu chúng đã gọi chain và nhận lại response.
+When a Filter blocks a request, downstream Filters and the target Servlet are not invoked in that chain. Upstream Filters still execute their post-`chain.doFilter()` logic once control returns to them.
 
-Không nên tự triển khai authentication bằng cách kiểm tra một header tùy ý nếu không có cơ chế xác minh chữ ký, session hoặc credential tin cậy. Với ứng dụng thực tế, ưu tiên container-managed security hoặc framework bảo mật đã được cấu hình đúng.
+Do not implement custom authentication simply by checking an arbitrary header without verifying signatures, sessions, or trusted credentials. In production applications, prefer container-managed security or properly configured security frameworks.
 
-## 14. Async processing và `asyncSupported`
+## 14. Async processing and `asyncSupported`
 
-Servlet asynchronous processing cho phép request tiếp tục sau khi thread ban đầu trả về. Nếu Servlet gọi `request.startAsync()`, các Filter tham gia request chain và Servlet liên quan phải khai báo hỗ trợ async theo quy định Servlet; nếu có thành phần không hỗ trợ, lời gọi `startAsync()` có thể thất bại bằng `IllegalStateException`.
+Servlet asynchronous processing allows a request to continue after the initial thread returns. If a Servlet calls `request.startAsync()`, all Filters participating in that request chain and the Servlet must declare async support per Servlet rules; if any component does not support async, `startAsync()` can fail with `IllegalStateException`.
 
-Với `web.xml`:
+In `web.xml`:
 
 ```xml
 <filter>
@@ -472,33 +472,33 @@ Với `web.xml`:
 </filter>
 ```
 
-Với annotation, dùng `asyncSupported = true` trong `@WebFilter`. Với programmatic registration, gọi `registration.setAsyncSupported(true)`.
+With annotations, set `asyncSupported = true` on `@WebFilter`. With programmatic registration, call `registration.setAsyncSupported(true)`.
 
-Để Filter chạy khi có async dispatch, cần thêm `DispatcherType.ASYNC` vào mapping. `asyncSupported=true` và mapping `ASYNC` là hai khái niệm khác nhau:
+For a Filter to execute during an async dispatch, add `DispatcherType.ASYNC` to its mapping. `asyncSupported=true` and `ASYNC` mapping are two distinct concepts:
 
-- `asyncSupported` cho biết Filter có cho phép request chuyển sang async processing hay không.
-- Dispatcher mapping `ASYNC` quyết định Filter có được gọi lại khi container thực hiện async dispatch hay không.
+- `asyncSupported` determines whether the Filter permits the request to enter async processing.
+- Dispatcher mapping `ASYNC` determines whether the Filter is re-invoked when the container performs an async dispatch.
 
-Filter không tự động chạy lại chỉ vì một background task tiếp tục xử lý. Chỉ những dispatch đi qua container với dispatcher type phù hợp mới áp dụng Filter mapping tương ứng. ThreadLocal, MDC và security context cũng không tự động được truyền sang thread async.
+A Filter does not automatically re-run merely because a background task continues processing. Only dispatches passing through the container with matching dispatcher types apply the corresponding Filter mappings. `ThreadLocal`, MDC, and security contexts also do not automatically propagate to async threads.
 
-## 15. Filter thread safety và dữ liệu request
+## 15. Filter thread safety and request data
 
-Một Filter instance có thể xử lý nhiều request đồng thời. Vì vậy, Filter phải an toàn khi nhiều thread cùng gọi `doFilter()`.
+A single Filter instance can handle many concurrent requests. Therefore, Filters must be safe when multiple threads call `doFilter()` simultaneously.
 
-Nguyên tắc:
+Principles:
 
-- Dùng field instance cho cấu hình bất biến được đọc trong `init()`.
-- Không lưu `HttpServletRequest`, `HttpServletResponse`, user hiện tại hoặc dữ liệu request vào field dùng chung.
-- Biến tạm theo request phải là biến local trong `doFilter()`.
-- Nếu dùng cache hoặc counter dùng chung, chọn cấu trúc thread-safe và xác định giới hạn bộ nhớ.
-- Nếu dùng ThreadLocal cho context, phải `remove()` trong `finally` trước khi worker được trả về pool.
-- Dừng executor, timer và resource do Filter tạo trong `destroy()`.
+- Use instance fields only for immutable configuration read during `init()`.
+- Never store `HttpServletRequest`, `HttpServletResponse`, current user, or request data in shared fields.
+- Per-request temporary variables must be local variables inside `doFilter()`.
+- If using shared caches or counters, pick thread-safe structures and enforce memory bounds.
+- If using `ThreadLocal` for context, call `remove()` in `finally` before returning the worker thread to the pool.
+- Shut down executors, timers, and resources created by the Filter in `destroy()`.
 
-Ví dụ sai:
+Wrong example:
 
 ```java
 public class UnsafeFilter implements Filter {
-    private String currentUser; // Dùng chung giữa mọi request
+    private String currentUser; // Shared across all requests
 
     public void doFilter(ServletRequest request,
                          ServletResponse response,
@@ -511,52 +511,52 @@ public class UnsafeFilter implements Filter {
 }
 ```
 
-Hai request đồng thời có thể ghi đè `currentUser` của nhau. Hãy dùng biến local hoặc cơ chế request context có cleanup đúng vòng đời.
+Two concurrent requests can overwrite each other's `currentUser`. Use local variables or a request-context mechanism with proper lifecycle cleanup.
 
-## 16. Những lỗi thường gặp và cách điều tra
+## 16. Common issues and investigation
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Filter không được gọi | Sai URL pattern, servlet name hoặc dispatcher type; annotation chưa được scan | Kiểm tra registration, `metadata-complete`, mapping và log deploy |
-| Filter chạy sai thứ tự | Dựa vào thứ tự khai báo `<filter>` hoặc thứ tự annotation | Kiểm tra thứ tự `filter-mapping`, web fragment và programmatic registration |
-| Filter chạy hai lần | Request có nhiều dispatch hoặc mapping cùng khớp | Ghi dispatcher type, URI và correlation ID để xác định mỗi lần gọi |
-| Filter không chạy với forward/error/async | Chỉ map `REQUEST` | Bổ sung dispatcher type phù hợp và kiểm tra mục tiêu nghiệp vụ |
-| `startAsync()` ném `IllegalStateException` | Servlet hoặc Filter trong chain chưa hỗ trợ async | Kiểm tra `async-supported` ở mọi thành phần liên quan |
-| Init parameter trả về null | Sai tên parameter hoặc khai báo trong registration khác | Kiểm tra `filter-name`, `param-name` và FilterConfig của đúng Filter |
-| Response bị commit quá sớm | Filter ghi response hoặc flush trước khi chain hoàn tất | Kiểm tra thứ tự wrapper, output stream và `flushBuffer()` |
-| Context user bị rò rỉ giữa request | ThreadLocal hoặc field instance không được dọn đúng | Cleanup trong `finally`, không lưu request data trong field chung |
-| Ứng dụng không deploy sau khi thêm Filter | Class không tồn tại, mapping sai tên hoặc descriptor không hợp lệ | Đọc log deployment và kiểm tra schema/package Servlet tương thích |
+| Filter is never called | Wrong URL pattern, servlet name, or dispatcher type; annotation not scanned | Check registration, `metadata-complete`, mappings, and deploy logs |
+| Filter runs in wrong order | Relied on `<filter>` declaration order or annotation order | Check `filter-mapping` order, web fragments, and programmatic registrations |
+| Filter runs twice | Request undergoes multiple dispatches or matches multiple mappings | Log dispatcher type, URI, and correlation ID to identify each invocation |
+| Filter misses forward/error/async | Mapped only for `REQUEST` | Add needed dispatcher types and verify business intent |
+| `startAsync()` throws `IllegalStateException` | Servlet or a Filter in chain lacks async support | Check `async-supported` on every participating component |
+| Init parameter returns null | Wrong parameter name or declared on another registration | Verify `filter-name`, `param-name`, and the exact Filter's `FilterConfig` |
+| Response committed too early | Filter writes response or flushes before chain completes | Inspect wrapper order, output streams, and `flushBuffer()` |
+| User context leaks across requests | `ThreadLocal` or instance field not cleaned up properly | Clean up in `finally`; never store request data in shared fields |
+| App fails to deploy after adding Filter | Missing class, mismatched mapping name, or invalid descriptor | Read deployment logs and verify compatible Servlet schema/package |
 
-Khi debug thứ tự Filter, hãy log tên Filter, dispatcher type, URI, thời điểm vào và thời điểm ra. Có thể tạo một request thử nghiệm đi qua nhiều mapping rồi đối chiếu log với thứ tự khai báo. Không nên kết luận chỉ từ thứ tự method `init()` vì thứ tự khởi tạo không thay thế quy tắc mapping của chain.
+When debugging Filter order, log the Filter name, dispatcher type, URI, entry time, and exit time. Send a test request matching multiple mappings and compare logs against declared ordering. Do not infer chain execution order from `init()` call order, as initialization order does not replace chain mapping rules.
 
-## 17. Checklist thiết kế Filter trong production
+## 17. Production Filter design checklist
 
-- Mỗi Filter có một trách nhiệm rõ ràng và mapping đúng phạm vi.
-- Đặt thứ tự trong `filter-mapping` theo dependency giữa các Filter.
-- Không dựa vào thứ tự annotation scan hoặc thứ tự JAR.
-- Đọc init parameter trong `init()` và kiểm tra giá trị bắt buộc ngay khi khởi động.
-- Dùng `FilterConfig` cho cấu hình của Filter; dùng `ServletContext` cho dữ liệu cấp ứng dụng.
-- Chọn dispatcher type rõ ràng cho REQUEST, FORWARD, INCLUDE, ERROR và ASYNC.
-- Khai báo `async-supported` nhất quán nếu ứng dụng dùng async processing.
-- Đảm bảo Filter thread-safe vì một instance có thể phục vụ nhiều request đồng thời.
-- Dùng `try/finally` cho cleanup, timing và ThreadLocal/MDC.
-- Không log credential, token hoặc body nhạy cảm.
-- Không gọi chain nhiều lần ngoài thiết kế; nếu chặn request, trả response hợp lệ và kết thúc rõ ràng.
-- Kiểm tra cả `web.xml`, web fragment và programmatic registration để xác định thứ tự cuối cùng.
-- Đóng tài nguyên do Filter tạo trong `destroy()` và kiểm thử undeploy/redeploy.
+- Each Filter has a clear single responsibility and well-scoped mapping.
+- Order `filter-mapping` elements according to dependencies between Filters.
+- Never rely on annotation scanning order or JAR order.
+- Read init parameters in `init()` and validate required values at startup.
+- Use `FilterConfig` for Filter-specific configuration; use `ServletContext` for application-wide data.
+- Explicitly select dispatcher types for `REQUEST`, `FORWARD`, `INCLUDE`, `ERROR`, and `ASYNC`.
+- Declare `async-supported` consistently if the application uses async processing.
+- Ensure Filters are thread-safe since one instance serves many concurrent requests.
+- Use `try/finally` for cleanup, timing, and `ThreadLocal`/MDC.
+- Never log credentials, tokens, or sensitive payloads.
+- Do not invoke the chain multiple times unintentionally; when blocking a request, return a valid response and exit cleanly.
+- Check `web.xml`, web fragments, and programmatic registrations to determine final ordering.
+- Close Filter-owned resources in `destroy()` and test undeploy/redeploy.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Self-check questions
 
-1. Phân biệt vai trò của `Filter`, `FilterConfig` và `FilterChain`.
-2. Vì sao thứ tự khai báo `<filter>` không quyết định thứ tự xử lý request?
-3. Một request `/api/orders` khớp ba Filter mapping. Làm thế nào xác định thứ tự Filter được gọi?
-4. Khác nhau giữa mapping theo URL pattern và mapping theo servlet name là gì?
-5. Khi nào cần thêm `FORWARD`, `ERROR` hoặc `ASYNC` vào dispatcher mapping?
-6. Phân biệt `async-supported=true` với dispatcher type `ASYNC`.
-7. Vì sao không nên lưu user hiện tại vào field instance của Filter?
-8. Nếu Filter không gọi `chain.doFilter()`, điều gì xảy ra với các Filter phía sau và Servlet?
-9. Khi thư viện đóng góp Filter qua `web-fragment.xml`, cần kiểm tra những nguồn cấu hình nào để biết thứ tự cuối cùng?
+1. Distinguish the roles of `Filter`, `FilterConfig`, and `FilterChain`.
+2. Why does the declaration order of `<filter>` elements not determine request processing order?
+3. A `/api/orders` request matches three Filter mappings. How is the Filter execution order determined?
+4. What is the difference between mapping by URL pattern and mapping by servlet name?
+5. When should `FORWARD`, `ERROR`, or `ASYNC` be added to a dispatcher mapping?
+6. Distinguish `async-supported=true` from the `ASYNC` dispatcher type.
+7. Why should the current user never be stored in a Filter instance field?
+8. If a Filter omits calling `chain.doFilter()`, what happens to downstream Filters and the Servlet?
+9. When libraries contribute Filters via `web-fragment.xml`, which configuration sources must be inspected to determine final ordering?
 
-## 19. Kết luận
+## 19. Conclusion
 
-Filter cho phép xử lý request và response theo một chuỗi có thể mở rộng, còn `FilterConfig` cung cấp cấu hình khởi tạo cho từng Filter registration. Thứ tự xử lý được điều khiển chủ yếu bởi các Filter mapping khớp request, không phải thứ tự khai báo class. Khi triển khai, cần kiểm tra URL pattern, servlet name, dispatcher type, web fragment và programmatic registration; đồng thời thiết kế Filter thread-safe, cleanup đúng vòng đời và hỗ trợ async khi ứng dụng cần. Một chuỗi Filter rõ ràng giúp các chức năng bảo mật, logging và xử lý HTTP nhất quán trong toàn bộ ứng dụng Tomcat.
+Filters enable extensible chain processing of requests and responses, while `FilterConfig` supplies initialization configuration per Filter registration. Processing order is driven primarily by matching Filter mappings, not class declaration order. When deploying, verify URL patterns, servlet names, dispatcher types, web fragments, and programmatic registrations; simultaneously design Filters to be thread-safe, clean up properly across lifecycle boundaries, and support async when required. A well-structured Filter chain keeps security, logging, and HTTP handling consistent throughout a Tomcat application.

@@ -1,8 +1,8 @@
-# Trình tạo dự án
+# Project Generator
 
-Trong hệ sinh thái của ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), **trình tạo dự án (project generator)** là công cụ khởi tạo một project mới từ lựa chọn và cấu hình của người dùng. Công cụ tạo sẵn cấu trúc thư mục, file cấu hình, mã nguồn khung, dependency, tài liệu, ví dụ và các thành phần cần thiết để người dùng có thể bắt đầu phát triển hoặc triển khai một ứng dụng dựa trên DSL.
+In a Domain-Specific Language (DSL) ecosystem, a **project generator** is a tool that initializes a new project from user selections and configurations. It scaffolds the directory layout, configuration files, boilerplate source code, dependencies, documentation, examples, and everything needed for users to start developing or deploying a DSL-based application.
 
-Ví dụ, một người dùng muốn xây dựng dịch vụ xử lý đơn hàng bằng DSL có thể chạy lệnh tạo project, chọn target Java, loại ứng dụng service, database PostgreSQL và cấu hình kiểm thử. Project generator tạo một workspace có cấu trúc nhất quán, kèm file DSL mẫu, cấu hình build, mã nguồn adapter và hướng dẫn chạy thử.
+For example, a user wanting to build an order-processing service with a DSL can run a project creation command, choose Java as the target, `service` as the application type, PostgreSQL as the database, and a test setup. The project generator creates a consistently structured workspace complete with sample DSL files, build config, adapter source code, and run instructions.
 
 ~~~text
 dsl create project don-hang-service
@@ -11,7 +11,7 @@ dsl create project don-hang-service
     --package com.example.order
 ~~~
 
-Kết quả có thể gồm:
+The output might look like:
 
 ~~~text
 don-hang-service/
@@ -30,117 +30,117 @@ don-hang-service/
   .gitignore
 ~~~
 
-Project generator giúp người dùng bắt đầu nhanh, giảm lỗi cấu hình ban đầu và tạo ra cách tổ chức thống nhất giữa các project. Trong một DSL toolchain, nó còn đóng vai trò kết nối ngôn ngữ với runtime, compiler, code generator, IDE, thư viện và nền tảng triển khai. Để hữu ích, công cụ phải tạo project có thể hiểu, build và chạy được; ghi rõ các lựa chọn đã áp dụng; đồng thời cho phép người dùng tùy biến mà không làm mất khả năng nâng cấp template về sau.
+A project generator helps users get started quickly, reduces initial configuration mistakes, and enforces uniform structure across projects. In a DSL toolchain, it also connects the language with the runtime, compiler, code generator, IDE, libraries, and deployment platform. To be useful, the tool must generate a project that can be understood, built, and run; record applied selections; and allow customization without breaking future template upgrades.
 
-## 1. Trình tạo dự án là gì?
+## 1. What is a Project Generator?
 
-Project generator là một công cụ tự động tạo bộ khung ban đầu cho một project. Nó nhận đầu vào như tên project, loại ứng dụng, template, target platform và các tính năng được chọn, sau đó kết hợp những file mẫu cùng dữ liệu cấu hình để tạo workspace.
+A project generator is a tool that automates creating the initial skeleton for a project. It takes inputs such as project name, application type, template, target platform, and selected features, then combines template files with configuration data to build a workspace.
 
-Một project generator có thể tạo:
+A project generator can create:
 
-- Cấu trúc thư mục và file nguồn.
-- File DSL mẫu cùng model hoặc policy khởi đầu.
-- Cấu hình compiler, runtime và generator.
-- Build script và dependency.
-- Cấu hình môi trường phát triển, kiểm thử và triển khai.
-- Tài liệu hướng dẫn, ví dụ và lệnh chạy.
-- Cấu hình IDE, formatter, linter và language server.
-- Test skeleton, fixture và dữ liệu mẫu.
-- Metadata quản lý project, version và template provenance.
+- Directory structure and source files.
+- Sample DSL files with starter models or policies.
+- Compiler, runtime, and generator configurations.
+- Build scripts and dependencies.
+- Development, testing, and deployment configs.
+- Documentation, examples, and run commands.
+- IDE, formatter, linter, and language server settings.
+- Test skeletons, fixtures, and sample data.
+- Project management metadata, versions, and template provenance.
 
-### 1.1. Project generator khác với code generator
+### 1.1. Project Generator vs. Code Generator
 
-Code generator chuyển model hoặc chương trình DSL thành một artifact cụ thể như Java class, SQL schema hoặc JSON. Project generator tạo toàn bộ bộ khung project, thường gồm nhiều artifact và cấu hình liên quan.
+A code generator translates a DSL model or program into specific artifacts such as Java classes, SQL schemas, or JSON. A project generator creates the entire project scaffold, typically spanning many related artifacts and configurations.
 
-Hai công cụ có thể phối hợp: project generator tạo workspace và cấu hình ban đầu; code generator sau đó đọc model DSL trong workspace để sinh mã nguồn hoặc schema.
+The two tools work together: the project generator sets up the initial workspace and configuration; the code generator then reads DSL models in that workspace to emit code or schemas.
 
-### 1.2. Project generator khác với template file đơn lẻ
+### 1.2. Project Generator vs. Single-File Template
 
-Template file tạo một file từ context. Project generator điều phối nhiều template, xác định đường dẫn, lựa chọn thành phần, giải quyết dependency và ghi kết quả thành một project hoàn chỉnh.
+A file template generates one file from a context. A project generator coordinates multiple templates, computes paths, selects components, resolves dependencies, and writes out a complete project.
 
-### 1.3. Project generator khác với package manager
+### 1.3. Project Generator vs. Package Manager
 
-Package manager cài đặt và quản lý dependency. Project generator có thể khai báo dependency cần dùng trong build file hoặc gọi package manager để khởi tạo môi trường, nhưng hai trách nhiệm khác nhau. Generator quyết định bộ khung và cấu hình ban đầu; package manager giải quyết phiên bản, tải và cập nhật package.
+A package manager installs and manages dependencies. A project generator may declare dependencies in build files or invoke the package manager to initialize an environment, but their responsibilities differ. The generator determines initial structure and config; the package manager resolves versions, downloads, and updates packages.
 
-### 1.4. Project generator khác với project clone
+### 1.4. Project Generator vs. Cloning a Project
 
-Clone một repository sao chép một project có sẵn. Generator tạo project mới từ template có tham số, có thể chọn thành phần và đổi tên, package, target hoặc cấu hình theo nhu cầu. Template có thể được lưu trong repository, nhưng kết quả cần được cá thể hóa theo đầu vào.
+Cloning a repository copies an existing project verbatim. A generator builds a new project from parameterized templates, letting users choose features and customize names, packages, targets, or configs. Templates may live in a repository, but outputs are tailored to inputs.
 
-## 2. Vai trò trong hệ sinh thái DSL
+## 2. Role in the DSL Ecosystem
 
-DSL thường đi cùng nhiều công cụ: parser, semantic analyzer, compiler, interpreter, code generator, runtime, plugin và IDE. Project generator tạo điểm bắt đầu để các thành phần này được sử dụng cùng nhau.
+A DSL comes with many tools: parser, semantic analyzer, compiler, interpreter, code generator, runtime, plugins, and IDE support. The project generator creates the starting point where all these pieces work together.
 
-### 2.1. Khởi tạo môi trường sử dụng DSL
+### 2.1. Bootstrapping the DSL Environment
 
-Người dùng có thể chưa biết cần cài những thư viện nào, cấu hình compiler ra sao hoặc đặt file DSL ở đâu. Generator tạo cấu trúc và cấu hình phù hợp với một use case đã chọn.
+Users may not know which libraries to install, how to configure the compiler, or where to place DSL files. The generator lays down structure and settings suited to the chosen use case.
 
-### 2.2. Chuẩn hóa kiến trúc project
+### 2.2. Standardizing Project Architecture
 
-Các project được tạo theo cùng template có thể dùng chung cách tổ chức thư mục, tên module, quy tắc build, test và triển khai. Điều này giúp nhóm phát triển hỗ trợ, review và tự động hóa dễ hơn.
+Projects created from the same template share directory layouts, module naming, build rules, testing setups, and deployment patterns. This makes support, code review, and automation much easier for teams.
 
-### 2.3. Kết nối DSL với target platform
+### 2.3. Connecting the DSL to Target Platforms
 
-Một DSL có thể hỗ trợ nhiều target như Java, TypeScript, SQL hoặc cấu hình hạ tầng. Project generator chọn bộ file và dependency phù hợp với target, đồng thời tạo cấu hình để các bước compile và run sử dụng đúng toolchain.
+A DSL may target Java, TypeScript, SQL, or infrastructure configurations. The project generator picks files and dependencies matching the target and configures compile and run steps to invoke the right toolchain.
 
-### 2.4. Cung cấp ví dụ có thể chạy
+### 2.4. Providing Runnable Examples
 
-Project mẫu giúp người dùng hiểu cách khai báo model, policy, workflow và cách gọi runtime. Một ví dụ có thể build hoặc chạy được thường có giá trị hướng dẫn cao hơn một đoạn cú pháp đứng riêng.
+Starter projects teach users how to declare models, policies, workflows, and runtime calls. A working buildable/runnable example teaches far more effectively than isolated syntax snippets.
 
-### 2.5. Hỗ trợ onboarding
+### 2.5. Supporting Onboarding
 
-Generator giảm số quyết định ban đầu mà người mới phải tự tìm hiểu. Người dùng có thể bắt đầu từ template đơn giản rồi mở rộng theo yêu cầu thay vì dựng toàn bộ project từ đầu.
+Generators minimize the upfront decisions newcomers have to figure out. Users start from a simple working template and expand it rather than assembling everything from scratch.
 
-### 2.6. Tạo nền tảng cho automation
+### 2.6. Laying Groundwork for Automation
 
-CLI, IDE, portal nội bộ hoặc pipeline có thể gọi cùng generator API. Nhờ đó, việc khởi tạo project được thực hiện theo một quy trình thống nhất ở nhiều môi trường.
+CLIs, IDEs, internal developer portals, and CI pipelines can call the same generator API, creating projects consistently across environments.
 
-## 3. Các thành phần của project generator
+## 3. Components of a Project Generator
 
-Một generator thường gồm nhiều thành phần có trách nhiệm riêng.
+A generator typically comprises several distinct components.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| CLI hoặc UI | Thu thập lựa chọn và hiển thị kết quả |
-| Project descriptor | Mô tả project, template và tính năng được chọn |
-| Template catalog | Liệt kê template có thể sử dụng |
-| Template engine | Render file từ template và context |
-| Feature resolver | Xác định thành phần và dependency cần tạo |
-| Configuration model | Chuẩn hóa lựa chọn của người dùng |
-| File planner | Tính đường dẫn, nội dung và thao tác file |
-| Output writer | Tạo thư mục và ghi file |
-| Validator | Kiểm tra cấu hình và project vừa tạo |
-| Report generator | Báo cáo file, lựa chọn và bước tiếp theo |
+| CLI or UI | Collects user choices and presents output |
+| Project descriptor | Describes the project, template, and chosen features |
+| Template catalog | Lists available templates |
+| Template engine | Renders files from templates and context |
+| Feature resolver | Determines components and dependencies to include |
+| Configuration model | Normalizes user inputs |
+| File planner | Computes output paths, contents, and file operations |
+| Output writer | Creates directories and writes files |
+| Validator | Verifies configuration and generated project |
+| Report generator | Summarizes files, choices, and next steps |
 
-### 3.1. Project descriptor
+### 3.1. Project Descriptor
 
-Descriptor là mô tả có cấu trúc về project cần tạo. Nó có thể chứa tên, phiên bản DSL, template ID, target, package, feature, dependency và cấu hình môi trường.
+The descriptor is a structured specification of the project to generate. It can contain the name, DSL version, template ID, target, package, features, dependencies, and environment settings.
 
-### 3.2. Template catalog
+### 3.2. Template Catalog
 
-Catalog cung cấp danh sách template, mô tả mục đích, phiên bản, yêu cầu tương thích và lựa chọn cấu hình. Catalog có thể được đóng gói trong công cụ hoặc tải từ một nguồn được quản lý.
+The catalog provides the list of templates along with their purpose, version, compatibility requirements, and configuration options. It may be bundled with the tool or fetched from a managed registry.
 
-### 3.3. Feature resolver
+### 3.3. Feature Resolver
 
-Feature resolver xác định khi chọn một tính năng thì cần thêm những file, dependency hoặc cấu hình nào. Ví dụ chọn REST API có thể kéo theo web framework, controller skeleton và test.
+The feature resolver determines which files, dependencies, and settings are required when a feature is selected. For example, picking REST API may pull in a web framework, controller skeletons, and tests.
 
-### 3.4. File planner
+### 3.4. File Planner
 
-File planner tính danh sách file đầu ra trước khi ghi. Nó giúp phát hiện đường dẫn trùng, xung đột tên, file cần ghi đè và file phụ thuộc vào lựa chọn khác.
+The file planner computes the full list of output files before writing. It detects duplicate paths, naming collisions, overwrite targets, and conditional files.
 
-### 3.5. Output writer
+### 3.5. Output Writer
 
-Writer tạo thư mục và ghi nội dung. Nó cần quy định encoding, newline, quyền ghi, xử lý file đã tồn tại và cách phục hồi nếu một bước thất bại.
+The writer creates directories and writes contents. It must enforce encoding, newlines, write permissions, existing-file handling, and cleanup/rollback on partial failure.
 
-## 4. Luồng hoạt động tổng quát
+## 4. General Workflow
 
-Một quy trình tạo project thường đi từ lựa chọn đến xác thực đầu ra:
+A project generation pipeline typically flows from user selection to output validation:
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng yêu cầu project] --> B[Chọn template và target]
-    B --> C[Thu thập cấu hình]
+    A[User requests project] --> B[Select template and target]
+    B --> C[Collect configuration]
     C --> D[Validate input]
-    D --> E[Resolve features và dependencies]
+    D --> E[Resolve features and dependencies]
     E --> F[Build generation context]
     F --> G[Plan output files]
     G --> H[Render templates]
@@ -149,53 +149,53 @@ flowchart TD
     J --> K[Report next steps]
 ~~~
 
-### 4.1. Chọn template
+### 4.1. Selecting a Template
 
-Người dùng chọn loại project phù hợp, ví dụ DSL library, backend service, data pipeline hoặc infrastructure module. Template cần mô tả rõ mục đích và những thành phần sẽ được tạo.
+Users choose a matching project type—such as DSL library, backend service, data pipeline, or infrastructure module. Templates should clearly describe their purpose and included components.
 
-### 4.2. Thu thập cấu hình
+### 4.2. Collecting Configuration
 
-Generator hỏi các thông tin như project name, package, target language, database, authentication, test framework hoặc deployment platform. Giá trị có thể đến từ CLI flags, interactive prompt, file cấu hình hoặc API.
+The generator gathers project name, package, target language, database, authentication, test framework, or deployment platform. Values can arrive via CLI flags, interactive prompts, config files, or API calls.
 
-### 4.3. Validate đầu vào
+### 4.3. Validating Input
 
-Trước khi tạo file, generator kiểm tra tên, package, phiên bản, lựa chọn không tương thích và quyền ghi vào destination. Lỗi cần được báo trước khi có thay đổi một phần trên filesystem.
+Before creating files, the generator checks names, packages, versions, incompatible selections, and destination write permissions. Errors must be reported before modifying the filesystem.
 
-### 4.4. Resolve features
+### 4.4. Resolving Features
 
-Feature resolver tính các thành phần cần thiết và dependency kéo theo. Nếu người dùng chọn REST API, có thể cần web runtime; nếu chọn persistence, cần database adapter và cấu hình connection.
+The feature resolver computes required components and transitive dependencies. Choosing REST API may require a web runtime; choosing persistence requires a database adapter and connection config.
 
-### 4.5. Render và ghi
+### 4.5. Rendering and Writing
 
-Generator tạo context đã chuẩn hóa, render các template, lập kế hoạch file và ghi vào destination. Nên tạo vào thư mục tạm trước rồi công bố kết quả sau khi các bước cần thiết thành công.
+The generator builds a normalized context, renders templates, plans files, and writes to the destination. Prefer staging in a temporary directory and publishing only once essential steps succeed.
 
-### 4.6. Validate project
+### 4.6. Validating the Project
 
-Kiểm tra các file quan trọng tồn tại, descriptor hợp lệ, cấu hình nhất quán và đường dẫn không bị sai. Có thể cung cấp lệnh build hoặc validate tiếp theo; không phải mọi generator đều tự chạy toàn bộ build.
+Check that essential files exist, the descriptor is valid, settings are consistent, and paths are sound. Follow-up build or validation commands can be surfaced; not every generator runs a full build itself.
 
-### 4.7. Hướng dẫn bước tiếp theo
+### 4.7. Reporting Next Steps
 
-Kết quả nên chỉ ra thư mục đã tạo, lệnh cài dependency, lệnh chạy test, lệnh khởi động ứng dụng và nơi chỉnh sửa file DSL đầu tiên.
+Output should list the created directory, commands to install dependencies, run tests, launch the app, and which DSL file to edit first.
 
-## 5. Template catalog và lựa chọn project
+## 5. Template Catalog and Project Selection
 
-Template catalog là nơi người dùng khám phá các kiểu project được hỗ trợ.
+The template catalog is where users discover supported project types.
 
-### 5.1. Template metadata
+### 5.1. Template Metadata
 
-Một template nên có metadata như:
+A template should include metadata such as:
 
-- ID ổn định và tên hiển thị.
-- Mô tả mục đích và trường hợp sử dụng.
-- Phiên bản template.
-- Phiên bản DSL hoặc runtime yêu cầu.
-- Target platform và toolchain.
-- Feature có thể bật/tắt.
-- Các tham số bắt buộc và tùy chọn.
-- License hoặc nguồn gốc nếu có.
-- Mức hỗ trợ và trạng thái bảo trì.
+- Stable ID and display name.
+- Purpose and use-case description.
+- Template version.
+- Required DSL or runtime version.
+- Target platform and toolchain.
+- Toggleable features.
+- Required and optional parameters.
+- License or origin if applicable.
+- Support level and maintenance status.
 
-### 5.2. Ví dụ descriptor template
+### 5.2. Example Template Descriptor
 
 ~~~yaml
 id: java-service
@@ -215,13 +215,13 @@ parameters:
     required: true
 ~~~
 
-Đây là cấu trúc minh họa. Schema thực tế cần xác định kiểu dữ liệu, biểu thức phiên bản và cách biểu diễn feature dependency.
+This is an illustrative structure. Real schemas must define field types, version expressions, and feature dependencies.
 
-### 5.3. Phân loại template
+### 5.3. Categorizing Templates
 
-Catalog có thể nhóm template theo mục tiêu:
+The catalog can group templates by goal:
 
-| Nhóm | Ví dụ |
+| Category | Examples |
 |---|---|
 | Learning | Tutorial, hello-world, sample DSL |
 | Application | Backend service, desktop app, web app |
@@ -231,84 +231,84 @@ Catalog có thể nhóm template theo mục tiêu:
 | Infrastructure | Deployment manifest, infrastructure module |
 | Library | DSL extension, domain model package |
 
-### 5.4. Template mặc định và template cộng đồng
+### 5.4. Official vs. Community Templates
 
-Template chính thức thường được kiểm soát về tương thích và bảo trì. Template cộng đồng có thể mở rộng lựa chọn nhưng cần thông tin nguồn gốc, version, license và mức độ tin cậy.
+Official templates are vetted for compatibility and maintenance. Community templates broaden choices, yet require clear provenance, versions, licenses, and trust ratings.
 
-### 5.5. Tìm kiếm và lọc
+### 5.5. Searching and Filtering
 
-Catalog có thể lọc theo target, ngôn ngữ, loại ứng dụng, runtime, database hoặc mức độ kinh nghiệm. Mô tả nên giúp người dùng chọn đúng template mà không cần đọc toàn bộ nội dung bên trong.
+Catalogs can filter by target, language, app type, runtime, database, or experience level. Descriptions should help users pick the right template without reading internal files.
 
-### 5.6. Không phụ thuộc tên hiển thị
+### 5.6. Decoupling from Display Names
 
-Template ID nên ổn định và được dùng trong cấu hình, automation và log. Tên hiển thị có thể đổi hoặc dịch sang ngôn ngữ khác mà không làm hỏng project descriptor.
+Template IDs should remain stable across configs, automation, and logs. Display names can be updated or localized without breaking project descriptors.
 
-## 6. Thu thập và xác thực cấu hình
+## 6. Collecting and Validating Configuration
 
-Project generator cần biến câu trả lời của người dùng thành một configuration model có kiểu và giá trị rõ ràng.
+The project generator turns user answers into a strongly typed configuration model with explicit values.
 
-### 6.1. Tham số bắt buộc và tùy chọn
+### 6.1. Required and Optional Parameters
 
-Tên project và target thường là bắt buộc. Mô tả, license, database hoặc telemetry có thể tùy chọn. Mỗi tham số cần default được công bố nếu không bắt buộc.
+Project name and target are usually required. Description, license, database, or telemetry may be optional. Every optional parameter needs a documented default.
 
-### 6.2. Kiểu tham số
+### 6.2. Parameter Types
 
-Tham số có thể là string, boolean, enum, version, package name, path, URL, secret reference hoặc danh sách lựa chọn. Không nên lưu mọi thứ thành chuỗi không kiểm tra.
+Parameters can be strings, booleans, enums, versions, package names, paths, URLs, secret references, or multi-select lists. Avoid storing everything as unvalidated strings.
 
 ### 6.3. Validation
 
-Validation kiểm tra:
+Validation checks:
 
-- Tên project có hợp lệ với filesystem và công cụ build không.
-- Package hoặc namespace có đúng cú pháp target không.
-- Phiên bản runtime có được hỗ trợ không.
-- Các feature có tương thích với nhau không.
-- Destination có thể ghi và không gây ghi đè ngoài ý muốn không.
-- Giá trị cấu hình có đáp ứng constraint miền không.
+- Whether project names are valid for the filesystem and build tools.
+- Whether packages or namespaces match target syntax.
+- Whether runtime versions are supported.
+- Whether selected features are mutually compatible.
+- Whether the destination is writable without unintended overwrites.
+- Whether config values satisfy domain constraints.
 
-### 6.4. Conditional questions
+### 6.4. Conditional Questions
 
-Chỉ hỏi database khi người dùng chọn persistence. Chỉ hỏi cloud region khi template có triển khai cloud. Conditional questions giúp giảm cấu hình không liên quan và tránh yêu cầu thông tin không cần thiết.
+Ask for a database only when persistence is selected. Ask for a cloud region only when the template includes cloud deployment. Conditional questions prevent irrelevant clutter and unnecessary prompts.
 
-### 6.5. Interactive và non-interactive mode
+### 6.5. Interactive and Non-Interactive Modes
 
-Interactive mode hỏi từng câu và có thể giải thích lựa chọn. Non-interactive mode nhận tất cả giá trị qua flags hoặc descriptor để dùng trong CI và script.
+Interactive mode asks step by step and can explain choices. Non-interactive mode receives all values via flags or descriptors for CI and scripting.
 
-### 6.6. Defaults và reproducibility
+### 6.6. Defaults and Reproducibility
 
-Default phải được ghi nhận trong project descriptor hoặc generation report. Nếu default thay đổi giữa phiên bản template, cùng một lệnh có thể tạo project khác; vì vậy cần version template và cho phép khóa lựa chọn quan trọng.
+Defaults should be recorded in the project descriptor or generation report. If defaults change across template versions, the same command could produce a different project; therefore, version templates and allow pinning key options.
 
-### 6.7. Secret handling
+### 6.7. Secret Handling
 
-Không nên yêu cầu nhập password hoặc token rồi ghi trực tiếp vào source file. Generator có thể tạo placeholder tham chiếu biến môi trường hoặc secret manager, đồng thời hướng dẫn cách cấu hình giá trị thật.
+Do not prompt for passwords or tokens and write them directly into source files. Generators can emit placeholders referencing environment variables or secret managers along with instructions for supplying real values.
 
-## 7. Feature selection và dependency resolution
+## 7. Feature Selection and Dependency Resolution
 
-Một template thường có nhiều feature tùy chọn. Feature resolver quyết định tổ hợp file và dependency cần tạo.
+A template often supports optional features. The feature resolver determines the resulting set of files and dependencies.
 
-### 7.1. Feature độc lập
+### 7.1. Independent Features
 
-Một số feature có thể bật riêng như formatter, test framework hoặc sample data. Khi được chọn, chúng thêm file cấu hình hoặc dependency tương ứng.
+Some features can be toggled independently, such as a formatter, test framework, or sample data. Selecting them adds corresponding configuration files or dependencies.
 
-### 7.2. Feature kéo theo
+### 7.2. Transitive Features
 
-Feature REST API có thể kéo theo HTTP runtime, JSON serialization và controller skeleton. Feature persistence có thể kéo theo database abstraction và migration support.
+Selecting REST API may pull in an HTTP runtime, JSON serialization, and controller skeletons. Selecting persistence may pull in a database abstraction and migration support.
 
-### 7.3. Dependency constraints
+### 7.3. Dependency Constraints
 
-Hai feature có thể yêu cầu các phiên bản thư viện không tương thích. Resolver cần kiểm tra constraint trước khi render build file và báo xung đột có thể hiểu được.
+Two features might require incompatible library versions. The resolver must check constraints prior to rendering build files and report understandable conflicts.
 
 ### 7.4. Conflicts
 
-Một project có thể chọn hai framework thay thế nhau hoặc hai cơ chế authentication không tương thích. Metadata nên khai báo conflict để generator từ chối tổ hợp sai.
+A project may offer mutually exclusive frameworks or authentication mechanisms. Metadata should declare conflicts so the generator rejects invalid combinations.
 
-### 7.5. Implied features
+### 7.5. Implied Features
 
-Nếu feature A yêu cầu feature B, generator có thể tự bật B hoặc yêu cầu người dùng xác nhận. Hành vi này cần được hiển thị trong report để người dùng hiểu vì sao dependency xuất hiện.
+If feature A requires feature B, the generator can automatically enable B or ask the user to confirm. Report this clearly so users understand why extra dependencies appeared.
 
-### 7.6. Feature graph
+### 7.6. Feature Graph
 
-Có thể mô hình hóa feature và dependency thành đồ thị:
+Features and dependencies can be modeled as a graph:
 
 ~~~mermaid
 flowchart TD
@@ -319,17 +319,17 @@ flowchart TD
     G[Tests] --> H[Test Framework]
 ~~~
 
-Feature resolver duyệt đồ thị, phát hiện chu trình, giải quyết phiên bản và tạo tập feature cuối cùng.
+The feature resolver traverses the graph, detects cycles, resolves versions, and computes the final feature set.
 
-### 7.7. Dependency lock
+### 7.7. Dependency Locking
 
-Với project cần tái lập, generator có thể ghi phiên bản cụ thể hoặc tạo lock file. Điều này giúp build sau này không vô tình lấy dependency mới có hành vi khác.
+For reproducible projects, the generator can pin exact versions or create a lockfile so future builds do not silently pull in differently behaving versions.
 
-## 8. Cấu trúc thư mục và tổ chức module
+## 8. Directory Structure and Module Organization
 
-Project generator thường tạo một cấu trúc mặc định để phân chia source, test, configuration và tài liệu.
+Project generators establish a default layout separating sources, tests, configs, and docs.
 
-### 8.1. Cấu trúc đơn giản
+### 8.1. Simple Structure
 
 ~~~text
 my-dsl-project/
@@ -342,9 +342,9 @@ my-dsl-project/
   README.md
 ~~~
 
-### 8.2. Cấu trúc nhiều module
+### 8.2. Multi-Module Structure
 
-Project lớn có thể tách module:
+Larger projects can split modules:
 
 ~~~text
 order-platform/
@@ -357,11 +357,11 @@ order-platform/
   settings.gradle
 ~~~
 
-Mỗi module có trách nhiệm và dependency rõ ràng. Generator cần bảo đảm module graph không có dependency vòng ngoài ý muốn.
+Each module has clear responsibilities and dependencies. The generator must ensure the module graph has no unintended cyclic dependencies.
 
-### 8.3. Phân biệt file nguồn và file generated
+### 8.3. Separating Source Files and Generated Files
 
-Nên có thư mục riêng cho file người dùng chỉnh sửa và artifact do generator tạo. Ví dụ:
+Maintain distinct directories for hand-edited files and generator-produced artifacts:
 
 ~~~text
 src/
@@ -373,23 +373,23 @@ generated/
   schema/
 ~~~
 
-Tách vùng giúp tránh ghi đè thay đổi thủ công khi chạy code generator lần sau.
+Separation prevents overwriting manual edits on subsequent code-generation runs.
 
-### 8.4. Quy tắc đặt tên
+### 8.4. Naming Rules
 
-Tên project, module, package và file cần được chuẩn hóa theo target. Generator phải phát hiện tên khác nhau nhưng trùng sau khi chuẩn hóa, đặc biệt trên filesystem không phân biệt hoa thường.
+Project, module, package, and file names must be normalized for the target. Detect names that differ in casing yet collide on case-insensitive filesystems.
 
-### 8.5. Cấu trúc có thể cấu hình
+### 8.5. Configurable Structure
 
-Template có thể cho phép thay root source directory hoặc tên module. Tuy nhiên, cần giữ convention mặc định để plugin, IDE và build tool tìm thấy file dễ dàng.
+Templates may allow changing root source directories or module names, while preserving sensible defaults so plugins, IDEs, and build tools locate files easily.
 
-## 9. Sinh file DSL khởi đầu
+## 9. Generating Starter DSL Files
 
-Project DSL thường cần một hoặc nhiều file mẫu để người dùng hiểu cách khai báo đầu tiên.
+DSL projects usually need one or more sample files showing initial declarations.
 
-### 9.1. Hello-world
+### 9.1. Hello-World
 
-Template học tập có thể tạo một DSL tối thiểu:
+Learning templates can create a minimal DSL file:
 
 ~~~text
 module hello
@@ -399,11 +399,11 @@ message greeting {
 }
 ~~~
 
-Ví dụ nên đủ nhỏ để người mới đọc được và có đường dẫn chạy rõ ràng.
+Examples should be small enough for newcomers to grasp with a clear run path.
 
-### 9.2. Domain model
+### 9.2. Domain Model
 
-Template ứng dụng có thể tạo entity hoặc type mẫu:
+Application templates can include sample entities or types:
 
 ~~~text
 entity DonHang {
@@ -413,174 +413,174 @@ entity DonHang {
 }
 ~~~
 
-### 9.3. Policy và workflow
+### 9.3. Policies and Workflows
 
-Project có thể có file policy và workflow riêng để tách mô hình dữ liệu khỏi quy tắc xử lý. Generator nên đặt tên và import nhất quán.
+Projects can place policies and workflows in separate files to decouple data models from processing rules. Generators should produce consistent naming and imports.
 
-### 9.4. Placeholder có chủ đích
+### 9.4. Intentional Placeholders
 
-File mẫu nên phân biệt giá trị ví dụ hợp lệ với placeholder cần người dùng thay. Placeholder không được làm project mặc định thất bại khi build, trừ khi template có chủ đích tạo một bài tập chưa hoàn chỉnh.
+Sample files should distinguish valid demo values from placeholders requiring user replacement. Placeholders should not fail the default build unless the template intentionally creates an incomplete exercise.
 
-### 9.5. Mẫu theo feature
+### 9.5. Feature-Specific Samples
 
-Khi bật database, generator có thể thêm model persistence; khi bật REST API, thêm endpoint mẫu; khi bật scheduler, thêm schedule mẫu. Các file phải được tạo dựa trên feature đã resolve, tránh để lại cấu hình tham chiếu đến thành phần không tồn tại.
+When database support is enabled, generate persistence models; when REST API is enabled, generate sample endpoints; when scheduling is enabled, generate sample schedules. Files must reflect resolved features so configs never reference nonexistent components.
 
-## 10. Tạo build configuration và dependency
+## 10. Generating Build Configuration and Dependencies
 
-Project mới cần biết cách lấy thư viện, compile DSL, sinh mã và chạy ứng dụng.
+New projects need instructions to fetch libraries, compile the DSL, generate code, and run the app.
 
-### 10.1. Build system
+### 10.1. Build Systems
 
-Generator có thể hỗ trợ Gradle, Maven, npm, pnpm, Cargo hoặc công cụ riêng tùy target. Build file cần chứa plugin, repository, dependency và task tối thiểu để validate project.
+Generators can support Gradle, Maven, npm, pnpm, Cargo, or custom tools depending on the target. Build files must configure plugins, repositories, dependencies, and basic validation tasks.
 
-### 10.2. Dependency theo feature
+### 10.2. Feature-Driven Dependencies
 
-Chỉ thêm dependency cần thiết cho feature đã chọn. Project không dùng database không nên mang theo database driver mặc định nếu template không yêu cầu.
+Add only dependencies required by selected features. Projects without database usage should not carry database drivers by default unless requested by the template.
 
-### 10.3. Plugin DSL
+### 10.3. DSL Plugins
 
-Build configuration có thể khai báo plugin parser, compiler hoặc code generator. Phiên bản plugin nên tương thích với language version và runtime version trong descriptor.
+Build configurations can declare parser, compiler, or code generator plugins. Plugin versions must align with the language and runtime versions in the descriptor.
 
-### 10.4. Toolchain
+### 10.4. Toolchains
 
-Nếu target yêu cầu Java 21 hoặc một phiên bản Node cụ thể, generator nên tạo cấu hình toolchain hoặc ghi rõ prerequisite trong README.
+If the target requires Java 21 or a specific Node version, configure toolchains explicitly or document prerequisites clearly in README.
 
-### 10.5. Repository và dependency source
+### 10.5. Repositories and Dependency Sources
 
-Repository cần được cấu hình rõ ràng. Không nên thêm nguồn package không tin cậy hoặc repository tạm thời mà người dùng không biết.
+Configure repositories transparently. Never insert untrusted package registries or temporary repositories without the user's knowledge.
 
-### 10.6. Lock file
+### 10.6. Lockfiles
 
-Nếu hệ sinh thái hỗ trợ lock file, generator có thể tạo hoặc hướng dẫn tạo để giữ dependency graph ổn định. Lock file cần được cập nhật theo quy trình quản lý dependency của dự án.
+Where the ecosystem supports lockfiles, create them or document how to generate them to stabilize dependency graphs. Update lockfiles under project dependency policies.
 
-### 10.7. Không nhúng secret vào build file
+### 10.7. Never Embed Secrets in Build Files
 
-Credential để tải package riêng hoặc truy cập dịch vụ không nên được ghi cứng vào file build. Dùng environment variable, credential store hoặc secret manager.
+Credentials for private package registries or services must not be hardcoded in build scripts. Use environment variables, credential stores, or secret managers.
 
-## 11. Cấu hình compiler, runtime và code generator
+## 11. Configuring Compiler, Runtime, and Code Generator
 
-Project generator cho DSL cần nối các file nguồn với đúng toolchain.
+A DSL project generator must wire source files to the matching toolchain.
 
-### 11.1. Language version
+### 11.1. Language Version
 
-Descriptor nên ghi language version mà project sử dụng. Parser và semantic analyzer cần đọc cùng version để hiểu đúng grammar và semantics.
+The descriptor should record the DSL language version. Parsers and semantic analyzers read the same version to enforce accurate grammar and semantics.
 
-### 11.2. Runtime target
+### 11.2. Runtime Targets
 
-Project có thể chọn runtime profile như embedded, server hoặc distributed. Generator cần tạo dependency và cấu hình tương ứng.
+Projects can pick runtime profiles such as embedded, server, or distributed. Generate matching dependencies and configs.
 
-### 11.3. Code generation target
+### 11.3. Code Generation Targets
 
-Nếu DSL sinh Java hoặc TypeScript, project cần chỉ rõ target version, package, output directory và template bundle.
+If the DSL emits Java or TypeScript, specify target version, package, output directory, and template bundles.
 
-### 11.4. Source roots
+### 11.4. Source Roots
 
-Build tool cần biết file DSL nằm ở đâu, file generated nằm ở đâu và khi nào cần chạy generator. Không nên để cùng một file được sinh lại ở nhiều task không có dependency rõ ràng.
+Build tools need to know where DSL files live, where generated files go, and when generators run. Avoid having multiple tasks regenerate the same file without clear dependencies.
 
-### 11.5. Compiler options
+### 11.5. Compiler Options
 
-Các tùy chọn như strict type checking, warning policy, optimization và source mapping có thể được đưa vào config. Giá trị mặc định cần phù hợp với mục đích template.
+Settings like strict type checking, warning policies, optimization, and source mapping belong in config, with defaults tailored to the template's goal.
 
-### 11.6. Configuration profiles
+### 11.6. Configuration Profiles
 
-Project có thể có profile development, test và production. Cần tránh đưa secret hoặc giá trị môi trường thật vào file mẫu được commit.
+Projects can define development, test, and production profiles. Avoid committing secrets or live production values inside sample configs.
 
-## 12. Tích hợp IDE và developer tooling
+## 12. IDE Integration and Developer Tooling
 
-Một project có thể tạo sẵn cấu hình giúp editor nhận diện DSL ngay sau khi mở workspace.
+Projects can ship pre-configured settings so editors recognize the DSL right away upon opening the workspace.
 
-### 12.1. Language server configuration
+### 12.1. Language Server Configuration
 
-Generator có thể tạo cấu hình để IDE khởi chạy language server hoặc nhận diện file extension. Cấu hình nên dùng đường dẫn tương đối hoặc toolchain được quản lý, tránh phụ thuộc máy cá nhân.
+Generate configs allowing IDEs to launch the language server or detect file extensions. Use relative paths or managed toolchains rather than machine-specific paths.
 
-### 12.2. File association
+### 12.2. File Associations
 
-Project có thể khai báo extension của DSL và grammar support để editor tô màu, định dạng và cung cấp completion.
+Declare DSL extensions and grammar metadata so editors provide syntax highlighting, formatting, and completion.
 
-### 12.3. Formatter và linter
+### 12.3. Formatters and Linters
 
-Template có thể tạo cấu hình formatter, lint rules và severity. Cần chọn rule set phù hợp với DSL version.
+Templates can generate formatter configs, lint rules, and severities matched to the DSL version.
 
-### 12.4. Debug configuration
+### 12.4. Debug Configuration
 
-Nếu runtime hỗ trợ debug, generator có thể tạo launch configuration mẫu với entry point và environment rõ ràng.
+If the runtime supports debugging, generate sample launch configs with explicit entry points and environments.
 
-### 12.5. Editor settings
+### 12.5. Editor Settings
 
-Workspace settings có thể xác định indentation, encoding, newline và file exclusion. Tránh áp đặt các thiết lập không cần thiết lên toàn bộ editor của người dùng.
+Workspace settings can define indentation, encoding, newlines, and file exclusions. Avoid overriding unrelated global user preferences.
 
-### 12.6. IDE-neutral files
+### 12.6. IDE-Neutral Files
 
-Nên ưu tiên cấu hình chung như language server metadata hoặc task script. Nếu tạo file riêng cho một IDE, cần đặt trong thư mục tùy chọn và mô tả rõ.
+Prefer tool-agnostic configs such as language server metadata or task scripts. If generating IDE-specific files, place them in optional directories and document them clearly.
 
-## 13. Sinh test, fixture và ví dụ
+## 13. Generating Tests, Fixtures, and Examples
 
-Project generator nên tạo nền tảng kiểm thử ngay từ đầu để người dùng có thể xác minh thay đổi.
+Project generators should establish a testing foundation from day one so users can verify changes.
 
-### 13.1. Unit test skeleton
+### 13.1. Unit Test Skeletons
 
-Template có thể tạo test cho domain model, helper hoặc generated adapter. Test mẫu cần thể hiện cách khởi tạo runtime và gọi thành phần.
+Templates can scaffold tests for domain models, helpers, or generated adapters, demonstrating how to initialize the runtime and call components.
 
-### 13.2. DSL validation test
+### 13.2. DSL Validation Tests
 
-Có thể tạo fixture hợp lệ và không hợp lệ để kiểm tra parser, semantic analyzer và diagnostic. Fixture cần gắn với language version của project.
+Include valid and invalid fixtures for parser, semantic analyzer, and diagnostic tests, pinned to the project's language version.
 
-### 13.3. Integration test
+### 13.3. Integration Tests
 
-Nếu project có database hoặc message broker, generator có thể tạo test cấu hình môi trường hoặc container test theo framework đã chọn.
+If the project uses a database or message broker, generate test environment configs or test-container setups matching the selected framework.
 
-### 13.4. Golden test
+### 13.4. Golden Tests
 
-Với code generator, golden test lưu output mong đợi để phát hiện thay đổi template hoặc generator. Đây là cách kiểm tra tính ổn định của artifact.
+For code generators, golden tests save expected outputs to detect template or generator changes and verify artifact stability.
 
-### 13.5. Sample data
+### 13.5. Sample Data
 
-Dữ liệu mẫu nên nhỏ, không chứa dữ liệu cá nhân thật và có thể chạy trong môi trường local. Nếu cần secret, dùng placeholder hoặc biến môi trường.
+Keep sample data small, free of real personal information, and runnable locally. Use placeholders or environment variables if credentials are needed.
 
-### 13.6. Test command
+### 13.6. Test Commands
 
-README nên nêu lệnh chạy test. Build configuration cần bảo đảm task test tìm đúng source root và fixture.
+Document test commands in README. Ensure build configs wire test tasks to the right source roots and fixtures.
 
-## 14. Tài liệu và hướng dẫn được tạo cùng project
+## 14. Documentation and Guides Generated with the Project
 
-Project generator không chỉ tạo mã. Tài liệu ban đầu giúp người dùng hiểu project đã được cấu hình như thế nào.
+Project generators do more than emit code—initial documentation helps users understand how the project is wired.
 
 ### 14.1. README
 
-README nên có:
+The README should cover:
 
-- Mục đích và mô tả ngắn.
-- Yêu cầu môi trường và toolchain.
-- Cách cài dependency.
-- Cách validate, test và chạy project.
-- Vị trí file DSL quan trọng.
-- Cách sinh lại artifact.
-- Cấu hình cần cung cấp qua environment.
-- Hướng dẫn mở rộng hoặc thêm module.
+- Brief purpose and overview.
+- Environment and toolchain prerequisites.
+- Dependency installation steps.
+- Validation, testing, and run commands.
+- Locations of key DSL files.
+- How to regenerate artifacts.
+- Required environment configuration.
+- How to extend or add modules.
 
-### 14.2. Architecture note
+### 14.2. Architecture Notes
 
-Template phức tạp có thể tạo tài liệu mô tả module, dependency và luồng thực thi. Tài liệu nên phản ánh feature đã chọn thay vì nội dung chung không chính xác.
+Complex templates can generate docs outlining modules, dependencies, and execution flows. Docs must reflect actually enabled features rather than inaccurate boilerplate.
 
-### 14.3. Example gallery
+### 14.3. Example Gallery
 
-Một thư mục examples có thể minh họa policy, workflow, query hoặc integration. Mỗi ví dụ cần có chú thích về mục tiêu và lệnh chạy.
+An `examples/` directory can illustrate policies, workflows, queries, or integrations, each annotated with its goal and run command.
 
-### 14.4. Generated documentation
+### 14.4. Generated Documentation
 
-Generator có thể tạo tài liệu từ metadata template và project descriptor. Khi cấu hình thay đổi, tài liệu cần được cập nhật để không mô tả feature đã bị tắt.
+Generators can synthesize docs from template metadata and project descriptors. Keep docs updated when configurations change so disabled features are not described.
 
-### 14.5. Hướng dẫn nâng cấp
+### 14.5. Upgrade Guides
 
-README có thể ghi template ID và version đã dùng, cùng cách nâng cấp project khi template mới được phát hành.
+The README can record the template ID and version used, plus instructions for upgrading when new templates release.
 
-## 15. CLI và giao diện tương tác
+## 15. CLI and Interactive Interfaces
 
-Project generator thường cung cấp CLI vì dễ tích hợp vào script và CI, nhưng có thể có UI wizard cho người dùng mới.
+Project generators usually expose a CLI for scripting and CI, optionally paired with a UI wizard for beginners.
 
-### 15.1. CLI command design
+### 15.1. CLI Command Design
 
-Một CLI có thể có các lệnh:
+A CLI might provide:
 
 ~~~text
 dsl templates list
@@ -590,35 +590,35 @@ dsl project validate
 dsl project info
 ~~~
 
-Tên lệnh chỉ minh họa. Command cần có help, version và exit code nhất quán.
+Command names are illustrative. Commands require consistent help, version output, and exit codes.
 
-### 15.2. Interactive wizard
+### 15.2. Interactive Wizard
 
-Wizard có thể hỏi tên, template, target và feature theo từng bước. Mỗi lựa chọn nên có mô tả ngắn, default rõ và khả năng quay lại.
+A wizard can prompt step-by-step for name, template, target, and features, offering short descriptions, clear defaults, and backtracking.
 
-### 15.3. Non-interactive mode
+### 15.3. Non-Interactive Mode
 
-CI hoặc automation cần chạy không có prompt. Mọi thông tin bắt buộc phải được truyền qua flags, descriptor hoặc environment theo hợp đồng rõ.
+CI and automation must run without prompts. All required inputs must pass via flags, descriptors, or environment variables per a documented contract.
 
 ### 15.4. Preview
 
-Preview hiển thị template, feature, dependency và file dự kiến trước khi tạo. Người dùng có thể phát hiện lựa chọn sai trước khi filesystem thay đổi.
+Preview displays the planned template, features, dependencies, and output files prior to creation, letting users catch mistakes before touching the filesystem.
 
-### 15.5. Dry run
+### 15.5. Dry Run
 
-Dry run tính toán và báo cáo kế hoạch mà không ghi file. Nó hữu ích để kiểm tra tổ hợp feature và đường dẫn.
+Dry run computes and reports the generation plan without writing files, ideal for testing feature combinations and path layouts.
 
-### 15.6. Exit codes
+### 15.6. Exit Codes
 
-CLI nên phân biệt input không hợp lệ, template không tồn tại, xung đột file, lỗi render và lỗi ghi file. Exit code ổn định giúp script xử lý đúng.
+The CLI should distinguish invalid inputs, missing templates, file collisions, rendering errors, and write errors. Stable exit codes allow scripts to react reliably.
 
-## 16. Cấu hình project sau khi tạo
+## 16. Post-Generation Configuration
 
-Project generator tạo điểm bắt đầu, nhưng project cần tiếp tục được cấu hình theo môi trường thật.
+A project generator creates a starting point, which users then configure for real environments.
 
-### 16.1. Environment variables
+### 16.1. Environment Variables
 
-File cấu hình có thể tham chiếu biến môi trường:
+Configuration files can reference environment variables:
 
 ~~~yaml
 database:
@@ -627,288 +627,288 @@ database:
   password: $DB_PASSWORD
 ~~~
 
-Ví dụ này chỉ minh họa cách tham chiếu. Generator nên tạo file mẫu không chứa credential thật và hướng dẫn người dùng cung cấp giá trị.
+This example illustrates referencing. Generators should emit sample configs free of real credentials and instruct users how to supply values.
 
-### 16.2. Local và production profile
+### 16.2. Local vs. Production Profiles
 
-Profile local có thể dùng database container hoặc dữ liệu mẫu. Production profile nên lấy endpoint và secret từ hệ thống cấu hình được quản lý.
+Local profiles may use database containers or mock data. Production profiles should fetch endpoints and secrets from managed configuration systems.
 
-### 16.3. Không ghi đè cấu hình người dùng
+### 16.3. Protecting User Configuration
 
-Lần chạy generator tiếp theo hoặc lệnh update template không nên thay thế cấu hình đã được người dùng chỉnh sửa mà không có diff hoặc chính sách merge.
+Subsequent generator runs or template updates must never overwrite user-modified configs without diffs or merge policies.
 
-### 16.4. Configuration schema
+### 16.4. Configuration Schemas
 
-Project descriptor và application config nên có schema để editor hỗ trợ completion, validation và documentation.
+Project descriptors and application configs should have schemas enabling editor completion, validation, and hover documentation.
 
-### 16.5. Kiểm tra cấu hình lúc khởi động
+### 16.5. Startup Config Validation
 
-Runtime nên xác thực các trường bắt buộc trước khi thực thi. Generator có thể tạo cấu hình mẫu, nhưng không thể bảo đảm giá trị môi trường đã được cung cấp.
+The runtime must validate required fields before execution. A generator can create sample config, but cannot guarantee environment values were provided at runtime.
 
-## 17. Tùy biến template và extension point
+## 17. Customizing Templates and Extension Points
 
-Người dùng thường cần điều chỉnh project theo convention của tổ chức.
+Teams often need to tailor generated projects to organizational conventions.
 
-### 17.1. Template override
+### 17.1. Template Overrides
 
-Generator có thể cho phép override một số file hoặc fragment. Extension point cần được công bố để người dùng biết phần nào có thể thay đổi ổn định.
+Generators can allow overriding specific files or fragments. Publish extension points so users know which parts can be customized safely.
 
-### 17.2. Hook
+### 17.2. Hooks
 
-Hook có thể chạy trước hoặc sau khi render, ví dụ format file, tạo manifest hoặc cập nhật tên package. Hook cần có quyền và thời gian chạy giới hạn.
+Hooks can run before or after rendering—e.g., formatting files, generating manifests, or updating package names. Bound hook permissions and execution time.
 
-### 17.3. Plugin
+### 17.3. Plugins
 
-Plugin có thể thêm template, feature resolver, validator hoặc post-generation action. Plugin cần khai báo version compatibility và nguồn gốc.
+Plugins can register templates, feature resolvers, validators, or post-generation actions. Plugins must declare version compatibility and provenance.
 
-### 17.4. Custom template repository
+### 17.4. Custom Template Repositories
 
-Tổ chức có thể quản lý catalog nội bộ với template đã được phê duyệt. Generator cần xác thực nguồn, version và checksum nếu template được tải từ xa.
+Organizations can host internal catalogs of approved templates. Verify sources, versions, and checksums when fetching remote templates.
 
-### 17.5. Không fork toàn bộ template nếu không cần
+### 17.5. Avoid Forking Entire Templates When Unnecessary
 
-Fork template đầy đủ khiến việc nhận bản sửa và cải tiến từ upstream khó hơn. Nếu có thể, override fragment hoặc tham số thay đổi là cách dễ bảo trì hơn.
+Forking an entire template makes receiving upstream fixes and improvements harder. Overriding fragments or parameterizing differences is easier to maintain.
 
-### 17.6. Extension API ổn định
+### 17.6. Stable Extension APIs
 
-Nếu plugin phụ thuộc vào internal class hoặc cấu trúc thư mục không được cam kết, mỗi lần generator đổi phiên bản có thể làm plugin hỏng. Extension API nên nhỏ, có version và tài liệu.
+If plugins rely on internal classes or undocumented directory structures, generator upgrades will break them. Keep extension APIs small, versioned, and documented.
 
-## 18. Nâng cấp project đã được tạo
+## 18. Upgrading Generated Projects
 
-Project generator có thể hỗ trợ update hoặc migration sau khi project ban đầu được tạo.
+A project generator can support updates or migrations after initial creation.
 
-### 18.1. Template version
+### 18.1. Template Versions
 
-Project descriptor nên ghi template ID và version đã dùng. Điều này giúp xác định project bắt đầu từ bộ khung nào.
+Project descriptors should record template ID and version so tools know which scaffold the project started from.
 
-### 18.2. Update khác recreate
+### 18.2. Update vs. Recreate
 
-Recreate tạo project mới từ đầu. Update áp dụng thay đổi template vào project hiện tại. Update phải tính đến những file người dùng đã sửa.
+Recreate builds a new project from scratch. Update applies template changes onto an existing project, accounting for files users have modified.
 
-### 18.3. Three-way merge
+### 18.3. Three-Way Merge
 
-Một chiến lược update có thể so sánh:
+An update strategy can compare:
 
-- File template gốc ở version cũ.
-- File hiện tại do người dùng có thể đã chỉnh sửa.
-- File template mới.
+- The original template file at the old version.
+- The current file potentially edited by the user.
+- The new template file.
 
-Từ ba phiên bản, công cụ xác định thay đổi có thể merge tự động và xung đột cần người dùng giải quyết.
+From these three versions, tools identify auto-mergeable edits and conflicts requiring manual resolution.
 
-### 18.4. Generated file ownership
+### 18.4. Generated File Ownership
 
-Manifest có thể ghi file nào do generator quản lý và checksum ban đầu. Khi update, generator biết file nào có thể cập nhật, file nào đã bị chỉnh sửa và file nào không còn được template tạo.
+A manifest can track generator-managed files and original checksums. During updates, the generator knows which files can be updated safely, which were modified, and which are obsolete.
 
-### 18.5. Breaking template changes
+### 18.5. Breaking Template Changes
 
-Đổi tên module, thay build plugin hoặc di chuyển source root có thể ảnh hưởng script và IDE. Update report cần chỉ rõ các thay đổi này.
+Renaming modules, swapping build plugins, or moving source roots can affect scripts and IDEs. Update reports must highlight these changes.
 
-### 18.6. Backup và preview
+### 18.6. Backups and Previews
 
-Update nên có dry run, diff và backup. Không nên xóa file hoặc ghi đè nội dung người dùng mà không thể xem trước.
+Updates should support dry runs, diffs, and backups. Never delete files or overwrite user edits without letting users preview changes.
 
-## 19. Tính xác định và khả năng tái lập
+## 19. Determinism and Reproducibility
 
-Project generator đáng tin cậy cần tạo cùng cấu trúc khi nhận cùng đầu vào, template và dependency version.
+A reliable project generator must produce identical layouts given identical inputs, templates, and dependency versions.
 
-### 19.1. Deterministic generation
+### 19.1. Deterministic Generation
 
-Đầu ra không nên phụ thuộc vào thứ tự duyệt map, timezone máy, đường dẫn tuyệt đối hoặc timestamp hiện tại nếu các yếu tố đó không thuộc cấu hình.
+Outputs must not depend on unordered map iteration, local timezones, absolute host paths, or current timestamps unless explicitly configured.
 
-### 19.2. Pin template version
+### 19.2. Pinning Template Versions
 
-Lệnh dùng template latest có thể tạo kết quả khác vào ngày khác. Project descriptor nên ghi version cụ thể hoặc release channel để có thể tái tạo.
+Running with `latest` can produce different results tomorrow. Descriptors should record exact versions or controlled release channels for reproducibility.
 
-### 19.3. Pin dependency
+### 19.3. Pinning Dependencies
 
-Dependency range rộng có thể kéo phiên bản mới khác hành vi. Lock file hoặc version catalog giúp kiểm soát dependency graph.
+Wide dependency ranges can pull newer versions with altered behavior. Lockfiles or version catalogs keep dependency graphs under control.
 
-### 19.4. Stable file ordering
+### 19.4. Stable File Ordering
 
-Manifest, import và danh sách module nên được sắp xếp ổn định để Git diff không thay đổi ngẫu nhiên.
+Manifests, imports, and module lists should sort deterministically to prevent noisy Git diffs.
 
-### 19.5. Idempotent initialization
+### 19.5. Idempotent Initialization
 
-Chạy lại lệnh tạo project ở destination đã tồn tại cần có semantics rõ: từ chối, update, merge hoặc chỉ kiểm tra. Không nên âm thầm nhân đôi file hoặc ghi đè project hiện có.
+Re-running creation against an existing destination needs clear semantics: reject, update, merge, or verify. Never silently duplicate files or clobber an existing project.
 
 ### 19.6. Provenance
 
-Project có thể ghi template ID, template version, generator version, thời điểm tạo và lựa chọn feature. Provenance giúp điều tra và lên kế hoạch nâng cấp.
+Projects can record template ID, template version, generator version, creation date, and selected features. Provenance aids troubleshooting and upgrade planning.
 
-## 20. An toàn khi tạo file và thực thi hook
+## 20. Safety in File Creation and Hook Execution
 
-Generator thao tác trên filesystem và có thể chạy plugin hoặc hook, vì vậy cần kiểm soát đầu vào và quyền.
+Generators manipulate the filesystem and may execute plugins or hooks, requiring strict input and permission controls.
 
-### 20.1. Path traversal
+### 20.1. Path Traversal
 
-Tên project hoặc tham số không được phép tạo đường dẫn ra ngoài destination. Chuẩn hóa path, loại thành phần nguy hiểm và xác minh mọi output path nằm trong root đã chọn.
+Project names or parameters must not construct paths escaping the destination. Normalize paths, reject dangerous segments, and verify every output path resides inside the target root.
 
-### 20.2. File overwrite
+### 20.2. File Overwrites
 
-Nếu destination đã có file, generator cần hỏi hoặc từ chối theo policy. Không nên xóa toàn bộ thư mục đích để tạo lại nếu chưa xác định đó là thư mục do generator sở hữu.
+If files already exist at the destination, prompt or fail according to policy. Never wipe an entire target directory unless verified as generator-owned.
 
-### 20.3. Symlink
+### 20.3. Symlinks
 
-Symlink trong destination có thể trỏ ra ngoài workspace. Writer cần quyết định có theo symlink hay từ chối và xác minh đường dẫn đích trước khi ghi.
+Symlinks inside a destination can point outside the workspace. Decide whether to follow or reject symlinks and verify resolved targets before writing.
 
-### 20.4. Template trust
+### 20.4. Template Trust
 
-Template engine có thể hỗ trợ helper hoặc expression. Nếu template đến từ nguồn không tin cậy, cần sandbox, giới hạn quyền và giới hạn tài nguyên.
+Template engines may support helpers or expressions. For untrusted templates, enforce sandboxing, privilege restrictions, and resource limits.
 
-### 20.5. Hook execution
+### 20.5. Hook Execution
 
-Post-generation hook có thể chạy lệnh hệ thống. Chỉ chạy hook từ nguồn được tin cậy, hiển thị lệnh và yêu cầu quyền phù hợp. Không nên thực thi lệnh lấy trực tiếp từ tham số người dùng mà không kiểm tra.
+Post-generation hooks may run system commands. Execute hooks only from trusted sources, display commands, and enforce proper permissions. Never pass raw user parameters directly to shell commands.
 
-### 20.6. Dependency source
+### 20.6. Dependency Sources
 
-Không thêm repository hoặc package source lạ mà không công bố. Template cần khai báo nguồn dependency và phiên bản để người dùng kiểm tra.
+Never silently inject unfamiliar repositories or package sources. Templates must declare dependency sources and versions for user inspection.
 
-### 20.7. Secret và dữ liệu cá nhân
+### 20.7. Secrets and Personal Data
 
-Không lưu secret thật trong project mẫu, log hoặc report. Dữ liệu demo nên là dữ liệu giả và không chứa thông tin cá nhân.
+Never put real secrets in starter projects, logs, or reports. Demo data should be synthetic and free of personal information.
 
-## 21. Xử lý lỗi và báo cáo tạo project
+## 21. Error Handling and Generation Reports
 
-Một generator cần phân biệt lỗi đầu vào, lỗi template, lỗi dependency và lỗi filesystem.
+A generator must separate input errors, template errors, dependency errors, and filesystem errors.
 
-### 21.1. Input validation error
+### 21.1. Input Validation Errors
 
-Tên project hoặc package không hợp lệ cần được báo ngay cùng quy tắc hợp lệ và vị trí tham số.
+Invalid project or package names must be reported immediately with valid rules and parameter locations.
 
-### 21.2. Template error
+### 21.2. Template Errors
 
-Template có thể thiếu file, tham chiếu biến không tồn tại hoặc dùng cú pháp sai. Report nên nêu template ID, file và vị trí lỗi nếu engine cung cấp.
+Templates may miss files, reference undefined variables, or contain syntax errors. Reports should cite template ID, file, and error position when available.
 
-### 21.3. Dependency conflict
+### 21.3. Dependency Conflicts
 
-Nếu feature yêu cầu hai phiên bản thư viện không tương thích, thông báo cần chỉ ra dependency nào kéo theo constraint nào và lựa chọn giải quyết.
+When features demand incompatible library versions, error messages must show which dependencies introduced which constraints and offer resolution options.
 
-### 21.4. File conflict
+### 21.4. File Conflicts
 
-Nếu file đích đã tồn tại hoặc hai template cùng tạo một path, generator cần dừng hoặc áp dụng merge policy đã công bố.
+If destination files exist or two templates target the same path, halt or apply the documented merge policy.
 
-### 21.5. Partial failure
+### 21.5. Partial Failures
 
-Nếu tạo nhiều file và một bước thất bại, project có thể ở trạng thái dở dang. Staging directory và commit sau validation giúp giảm trạng thái nửa hoàn chỉnh.
+If a failure occurs partway through writing multiple files, the project may end up half-created. Staging in a temporary directory and committing after validation reduces partial states.
 
-### 21.6. Generation report
+### 21.6. Generation Report
 
-Report nên nêu:
+The report should summarize:
 
 - Destination.
-- Template ID và version.
+- Template ID and version.
 - Generator version.
-- Feature được bật và feature kéo theo.
-- File được tạo hoặc bỏ qua.
-- Dependency được khai báo.
-- Cảnh báo và lỗi.
-- Lệnh tiếp theo để build, test hoặc run.
+- Enabled and implied features.
+- Created or skipped files.
+- Declared dependencies.
+- Warnings and errors.
+- Next commands to build, test, or run.
 
-### 21.7. Exit status
+### 21.7. Exit Status
 
-CLI cần trả exit code khác 0 khi project không được tạo hoàn chỉnh. Nếu có warning nhưng tạo thành công, report phải phân biệt warning với failure.
+The CLI must return a non-zero exit code if creation did not complete cleanly. If warnings occurred alongside successful creation, distinguish warnings from failures in the report.
 
-## 22. Tích hợp CI/CD và automation
+## 22. CI/CD and Automation Integration
 
-Project generator có thể được gọi từ pipeline để tạo project mới, module mới hoặc ví dụ kiểm thử.
+Project generators can be invoked from pipelines to scaffold new projects, modules, or test fixtures.
 
-### 22.1. Non-interactive generation
+### 22.1. Non-Interactive Generation
 
-CI cần truyền descriptor hoặc flags đầy đủ, không chờ prompt. Default phải ổn định và không phụ thuộc môi trường máy chạy.
+CI must pass full descriptors or flags without waiting for prompts. Defaults must remain stable and independent of runner environments.
 
-### 22.2. Template pinning
+### 22.2. Template Pinning
 
-Pipeline nên khóa template version và generator version. Dùng latest không cố định có thể làm project mới thay đổi mà không có commit cập nhật cấu hình.
+Pipelines should pin template and generator versions. Unpinned `latest` references can break newly generated projects without any config commit.
 
-### 22.3. Validate generated output
+### 22.3. Validating Generated Output
 
-Pipeline có thể kiểm tra descriptor, parse DSL mẫu, compile generated source và chạy test smoke. Generator nên cung cấp lệnh hoặc API validation có thể tự động hóa.
+Pipelines can validate descriptors, parse sample DSLs, compile generated source, and run smoke tests. Generators should expose automatable validation commands or APIs.
 
-### 22.4. Artifact retention
+### 22.4. Artifact Retention
 
-Generation report và manifest có thể được lưu cùng build artifact để truy vết nguồn gốc project.
+Generation reports and manifests can be archived alongside build artifacts to preserve project provenance.
 
-### 22.5. Tạo project từ mẫu chuẩn
+### 22.5. Scaffolding from Standard Templates
 
-Tổ chức có thể dùng generator để tạo module hoặc service mới theo architecture baseline, policy bảo mật và quy tắc build chung. Catalog nội bộ cần được version hóa và kiểm soát thay đổi.
+Organizations can use generators to create services or modules aligned with architectural baselines, security policies, and shared build conventions. Keep internal catalogs versioned and change-controlled.
 
-### 22.6. Không tạo credential trong pipeline
+### 22.6. Never Generate Credentials in Pipelines
 
-Pipeline nên lấy secret từ secret store và truyền dưới dạng environment hoặc credential binding. Không ghi secret vào generated source hoặc log.
+Pipelines should fetch secrets from secret stores via environment or credential bindings. Never write secrets into generated source or logs.
 
-## 23. Quan sát, telemetry và quản trị catalog
+## 23. Observability, Telemetry, and Catalog Governance
 
-Khi generator được dùng rộng rãi, nhóm phát triển cần hiểu template nào được sử dụng và lỗi thường xảy ra ở đâu.
+When generators see wide adoption, maintainers need visibility into which templates are used and where errors happen.
 
 ### 23.1. Metrics
 
-Có thể thu thập số lần tạo project, template được chọn, thời gian render, tỷ lệ lỗi và loại validation failure. Dữ liệu nên ở mức tổng hợp.
+Collect aggregate metrics such as generation counts, chosen templates, render times, error rates, and validation failure types.
 
-### 23.2. Template adoption
+### 23.2. Template Adoption
 
-Thống kê sử dụng giúp nhóm biết template nào có giá trị, template nào ít được dùng và lựa chọn nào cần tài liệu tốt hơn.
+Usage stats show which templates deliver value, which are neglected, and which options need clearer documentation.
 
-### 23.3. Catalog health
+### 23.3. Catalog Health
 
-Theo dõi template hết hỗ trợ, dependency lỗi thời, phiên bản DSL không còn được hỗ trợ và link tài liệu hỏng.
+Track deprecated templates, outdated dependencies, unsupported DSL versions, and broken doc links.
 
-### 23.4. Compatibility metadata
+### 23.4. Compatibility Metadata
 
-Catalog nên ghi rõ template tương thích với DSL, runtime, generator và target version nào. Công cụ có thể lọc hoặc cảnh báo trước khi tạo.
+Catalogs should state which DSL, runtime, generator, and target versions a template supports, allowing tools to filter or warn upfront.
 
-### 23.5. Telemetry privacy
+### 23.5. Telemetry Privacy
 
-Không thu thập nội dung source, secret hoặc tên project nhạy cảm nếu không cần. Nếu cần thông tin chẩn đoán chi tiết, phải có chính sách rõ về consent, retention và quyền truy cập.
+Avoid collecting source contents, secrets, or sensitive project names unless needed. If detailed diagnostics are collected, enforce clear consent, retention, and access policies.
 
-## 24. Kiểm thử project generator
+## 24. Testing a Project Generator
 
-Generator cần được kiểm thử ở mức template, feature resolver, filesystem và project đầu ra.
+Generators need tests covering templates, feature resolution, filesystem behavior, and resulting projects.
 
-### 24.1. Unit test cho configuration model
+### 24.1. Unit Tests for the Configuration Model
 
-Kiểm tra default, kiểu tham số, validation, conditional question và xung đột feature.
+Verify defaults, parameter types, validation, conditional questions, and feature conflicts.
 
-### 24.2. Template rendering test
+### 24.2. Template Rendering Tests
 
-Render từng template với context mẫu và xác minh nội dung, đường dẫn, encoding và newline.
+Render individual templates with sample contexts and verify contents, paths, encodings, and newlines.
 
-### 24.3. Golden project test
+### 24.3. Golden Project Tests
 
-Tạo project từ fixture rồi so sánh cây file và nội dung với kết quả chuẩn. Golden test giúp phát hiện thay đổi ngoài dự kiến khi template hoặc engine được nâng cấp.
+Generate projects from fixtures and compare directory trees and file contents against golden baselines. Golden tests catch unintended changes when upgrading templates or engines.
 
-### 24.4. Feature combination test
+### 24.4. Feature Combination Tests
 
-Kiểm tra tổ hợp feature độc lập, feature kéo theo và feature conflict. Không nhất thiết thử mọi tổ hợp nếu số lượng quá lớn; có thể kiểm tra các đường đi và constraint quan trọng.
+Test independent features, implied features, and conflicting combinations. If exhaustive combinations are too numerous, cover critical paths and constraints.
 
-### 24.5. Build smoke test
+### 24.5. Build Smoke Tests
 
-Project được tạo nên có thể chạy bước validate hoặc build tối thiểu trong môi trường kiểm thử. Điều này phát hiện dependency sai, source root thiếu hoặc plugin không tương thích.
+Generated projects should pass at least basic validation or a minimal build in a test environment, catching bad dependencies, missing source roots, or incompatible plugins.
 
-### 24.6. Test theo target
+### 24.6. Per-Target Tests
 
-Mỗi target language hoặc platform cần kiểm tra output bằng parser/compiler tương ứng. Một project Java hợp lệ không chứng minh template TypeScript cũng hợp lệ.
+Validate outputs for each target language or platform using its respective parser/compiler. A valid Java project does not prove the TypeScript template works.
 
-### 24.7. Filesystem test
+### 24.7. Filesystem Tests
 
-Kiểm tra destination đã tồn tại, file trùng, path traversal, symlink, quyền ghi, đường dẫn có Unicode và lỗi giữa chừng.
+Test existing destinations, file collisions, path traversal, symlinks, write permissions, Unicode paths, and mid-run failures.
 
-### 24.8. Idempotence và determinism
+### 24.8. Idempotence and Determinism
 
-Chạy lại cùng generation input trong destination mới và so sánh kết quả. Kiểm tra output ổn định và hành vi rõ ràng khi destination đã tồn tại.
+Re-run the same generation inputs into a fresh destination and compare outputs. Verify deterministic output and defined behavior on existing destinations.
 
-### 24.9. Update migration test
+### 24.9. Update Migration Tests
 
-Nếu hỗ trợ update template, cần fixture có file chưa sửa, file đã sửa, file bị xóa và file xung đột. Kiểm tra diff và merge report.
+If template updates are supported, test fixtures containing unmodified files, user-edited files, deleted files, and conflicts. Verify diffs and merge reports.
 
-### 24.10. Compatibility test
+### 24.10. Compatibility Tests
 
-Kiểm tra template mới với các DSL/runtime version được công bố. Kiểm tra plugin hoặc custom template dựa trên extension API.
+Test new templates against supported DSL/runtime versions, as well as plugins or custom templates built on the extension API.
 
-## 25. Ví dụ tổng hợp: tạo project DSL xử lý đơn hàng
+## 25. End-to-End Example: Generating an Order-Processing DSL Project
 
-Giả sử người dùng muốn tạo backend service dùng DSL để mô tả domain model, policy và workflow.
+Suppose a user wants a backend service using a DSL to define domain models, policies, and workflows.
 
-### 25.1. Đầu vào
+### 25.1. Inputs
 
 ~~~text
 dsl create project order-service
@@ -918,7 +918,7 @@ dsl create project order-service
     --features rest-api,tests,scheduler
 ~~~
 
-### 25.2. Cấu hình được chuẩn hóa
+### 25.2. Normalized Configuration
 
 ~~~yaml
 project:
@@ -942,9 +942,9 @@ project:
     type: postgres
 ~~~
 
-Persistence có thể được resolver bật như feature phụ thuộc của lựa chọn database. Descriptor cuối cùng cần ghi lại lựa chọn đó.
+Persistence can be automatically enabled by the resolver as an implied feature of selecting a database, and recorded in the final descriptor.
 
-### 25.3. Cây thư mục
+### 25.3. Directory Tree
 
 ~~~text
 order-service/
@@ -971,7 +971,7 @@ order-service/
   .gitignore
 ~~~
 
-### 25.4. DSL mẫu
+### 25.4. Sample DSL
 
 ~~~text
 entity DonHang {
@@ -987,150 +987,150 @@ workflow xu_ly_don_hang {
 }
 ~~~
 
-### 25.5. Dependency và build
+### 25.5. Dependencies and Build
 
-Build file khai báo DSL compiler plugin, runtime, web framework, PostgreSQL driver và test framework theo feature đã chọn. Phiên bản dependency được khóa theo catalog hoặc version policy.
+The build file declares the DSL compiler plugin, runtime, web framework, PostgreSQL driver, and test framework matching selected features, with versions pinned per the catalog or version policy.
 
-### 25.6. Hướng dẫn chạy
+### 25.6. Run Instructions
 
-README chỉ ra cách:
+The README walks through:
 
-1. Cài toolchain yêu cầu.
-2. Cấu hình DB_URL và credential qua environment.
-3. Validate file DSL.
-4. Sinh mã từ model.
-5. Chạy test.
-6. Khởi động service.
+1. Installing the required toolchain.
+2. Configuring `DB_URL` and credentials via environment variables.
+3. Validating DSL files.
+4. Generating code from models.
+5. Running tests.
+6. Starting the service.
 
-### 25.7. Kết quả generator
+### 25.7. Generator Output
 
-Report ghi template/version, feature, dependency, file được tạo và lệnh tiếp theo. Nếu một file đích đã tồn tại, generator báo conflict và không ghi đè âm thầm.
+The report records templates/versions, features, dependencies, created files, and next commands. If any target file already exists, the generator reports a conflict instead of overwriting silently.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Pitfalls
 
-### 26.1. Tạo project chỉ có thư mục và file rỗng
+### 26.1. Scaffolding Only Empty Directories and Files
 
-Cấu trúc rỗng không giúp người dùng hiểu cách sử dụng DSL. Nên có ví dụ tối thiểu hợp lệ, cấu hình cần thiết và hướng dẫn chạy.
+Empty skeletons do not teach users how to use the DSL. Include a minimal valid example, necessary configs, and run instructions.
 
-### 26.2. Template tạo ra project không build được
+### 26.2. Generating Unbuildable Projects
 
-Dependency, plugin, source root hoặc version có thể không nhất quán. Cần kiểm tra project mẫu bằng build smoke test trong môi trường hỗ trợ.
+Dependencies, plugins, source roots, or versions may drift out of sync. Verify templates with build smoke tests in supported environments.
 
-### 26.3. Hỏi quá nhiều tham số
+### 26.3. Prompting for Too Many Parameters
 
-Một wizard dài với nhiều lựa chọn không liên quan làm người dùng khó bắt đầu. Dùng default hợp lý và conditional questions.
+Long wizards filled with irrelevant choices create friction. Use sensible defaults and conditional questions.
 
-### 26.4. Không ghi nhận template version
+### 26.4. Omitting Template Versions
 
-Nếu project không biết được tạo từ template nào, việc nâng cấp và điều tra khác biệt trở nên khó khăn. Lưu provenance trong descriptor.
+If a project does not know which template created it, upgrades and troubleshooting become difficult. Save provenance in the descriptor.
 
-### 26.5. Thêm mọi dependency mặc định
+### 26.5. Including Every Dependency by Default
 
-Dependency thừa làm tăng thời gian build, bề mặt bảo trì và rủi ro bảo mật. Chỉ thêm những gì template hoặc feature thực sự cần.
+Unused dependencies bloat build times, maintenance burden, and security exposure. Add only what chosen templates and features genuinely need.
 
-### 26.6. Ghi đè file người dùng
+### 26.6. Overwriting User Files
 
-Update generator có thể phá cấu hình hoặc source đã chỉnh sửa. Cần ownership manifest, diff và merge policy.
+Generator updates can destroy manual configs or edits. Maintain ownership manifests, diffs, and merge policies.
 
-### 26.7. Đường dẫn phụ thuộc máy
+### 26.7. Machine-Dependent Paths
 
-Ghi absolute path vào config khiến project không di chuyển được. Ưu tiên path tương đối và toolchain có thể cấu hình.
+Writing absolute paths into configs makes projects non-portable. Prefer relative paths and configurable toolchains.
 
-### 26.8. Đưa secret vào file mẫu
+### 26.8. Putting Secrets in Sample Files
 
-Credential mẫu có thể bị commit hoặc chia sẻ. Dùng environment variable và secret reference.
+Demo credentials get committed or shared. Use environment variables and secret references.
 
-### 26.9. Không xử lý feature conflict
+### 26.9. Ignoring Feature Conflicts
 
-Người dùng có thể chọn hai framework không tương thích. Resolver cần kiểm tra trước khi render và giải thích xung đột.
+Users may combine incompatible frameworks. Resolve and explain conflicts before rendering.
 
-### 26.10. Chạy hook không kiểm soát
+### 26.10. Running Unchecked Hooks
 
-Hook có thể thực thi lệnh ngoài ý muốn. Cần xác thực nguồn, quyền, command và thời gian chạy.
+Hooks can execute unintended commands. Validate sources, permissions, commands, and execution timeouts.
 
-### 26.11. Không hỗ trợ non-interactive mode
+### 26.11. Lacking Non-Interactive Mode
 
-Generator chỉ chạy được qua prompt sẽ khó dùng trong CI và automation. Cần descriptor hoặc flags đầy đủ.
+Generators limited to interactive prompts fail in CI and automation. Support complete flags or descriptors.
 
-### 26.12. Không có dry run hoặc report
+### 26.12. Lacking Dry Runs or Reports
 
-Người dùng khó biết công cụ sẽ tạo gì và vì sao. Preview, dry run và generation report giúp quyết định có thể kiểm tra được.
+Users cannot inspect what will be created and why. Previews, dry runs, and generation reports make decisions auditable.
 
-## 27. Nguyên tắc thiết kế project generator
+## 27. Design Principles for Project Generators
 
-Một project generator tốt cần tạo ra workspace hữu ích, có thể tái lập và có đường nâng cấp rõ.
+A good project generator produces workspaces that are useful, reproducible, and cleanly upgradable.
 
-### 27.1. Template phải có mục tiêu cụ thể
+### 27.1. Templates Must Have Clear Purposes
 
-Mỗi template nên phục vụ một use case rõ, mô tả feature và prerequisite. Tránh một template duy nhất với quá nhiều nhánh không liên quan.
+Each template should target a well-defined use case, documenting its features and prerequisites. Avoid bloated templates tangled with unrelated branches.
 
-### 27.2. Cấu hình có kiểu và được validate
+### 27.2. Typed and Validated Configuration
 
-Chuẩn hóa input thành configuration model. Phát hiện tên, version, feature và path không hợp lệ trước khi ghi file.
+Normalize inputs into a configuration model. Catch invalid names, versions, features, and paths before writing files.
 
-### 27.3. Feature resolution tường minh
+### 27.3. Explicit Feature Resolution
 
-Khai báo dependency, conflict và implied feature. Report cho biết thành phần nào được thêm và vì sao.
+Declare dependencies, conflicts, and implied features. Explain in the report what was added and why.
 
-### 27.4. Project mặc định phải hữu ích
+### 27.4. Useful Out-of-the-Box Defaults
 
-Tạo ví dụ DSL hợp lệ, build configuration nhất quán, test skeleton và README đủ để bắt đầu.
+Emit valid DSL examples, consistent build setups, test skeletons, and a clear README.
 
-### 27.5. Tách file generated và file người dùng
+### 27.5. Separate Generated Files from User Files
 
-Định nghĩa ownership và output directory để việc sinh lại không phá thay đổi thủ công.
+Define ownership and output directories so regeneration never clobbers manual edits.
 
-### 27.6. Tạo và công bố kết quả có kiểm soát
+### 27.6. Controlled Staging and Publishing
 
-Plan file trước, render vào staging, validate rồi mới ghi vào destination. Có chính sách rõ với file đã tồn tại.
+Plan files first, render into staging, validate, and only then write to the destination. Define clear policies for pre-existing files.
 
-### 27.7. Hỗ trợ CLI và automation
+### 27.7. Support Both CLI and Automation
 
-Interactive mode thân thiện với người mới; non-interactive mode có cấu hình đầy đủ, exit code ổn định và output máy đọc được.
+Make interactive mode welcoming for beginners; give non-interactive mode full configuration, stable exit codes, and machine-readable output.
 
-### 27.8. Version và provenance
+### 27.8. Versioning and Provenance
 
-Ghi template, generator, DSL và target version. Khóa dependency khi cần tái lập.
+Record template, generator, DSL, and target versions. Pin dependencies when reproducibility matters.
 
-### 27.9. Tùy biến qua extension point
+### 27.9. Customization via Extension Points
 
-Cho phép override và plugin qua API có version, tránh buộc người dùng fork toàn bộ template.
+Allow overrides and plugins through versioned APIs instead of forcing full template forks.
 
-### 27.10. An toàn mặc định
+### 27.10. Safe by Default
 
-Chặn path traversal, tránh ghi đè âm thầm, không lưu secret, kiểm soát hook và xác thực nguồn template.
+Block path traversal, prevent silent overwrites, omit secrets, sandbox hooks, and verify template sources.
 
-### 27.11. Kiểm thử project đầu ra
+### 27.11. Test Generated Output
 
-Kiểm thử cấu trúc, nội dung, feature combination, build smoke, target compatibility và update behavior.
+Test structure, file contents, feature combinations, build smoke tests, target compatibility, and update migrations.
 
-### 27.12. Hướng dẫn bước tiếp theo
+### 27.12. Guide Next Steps
 
-Sau khi tạo, người dùng cần biết file nào để sửa, cách validate DSL, cách sinh mã và cách chạy ứng dụng.
+After creation, tell users which files to edit, how to validate the DSL, how to generate code, and how to run the application.
 
-## 28. Thuật ngữ cần nhớ
+## 28. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Project Generator | Công cụ tạo bộ khung project từ template và cấu hình |
-| Scaffolding | Tạo cấu trúc thư mục, file và thành phần ban đầu |
-| Template Catalog | Danh mục các template có thể chọn |
-| Project Descriptor | Mô tả có cấu trúc về project và lựa chọn đã áp dụng |
-| Feature Resolver | Thành phần giải quyết feature, dependency và conflict |
-| Configuration Model | Mô hình dữ liệu chuẩn hóa các tham số đầu vào |
-| Output Planner | Thành phần lập kế hoạch file sẽ được tạo hoặc cập nhật |
-| Template Engine | Công cụ render template thành nội dung |
-| Generated File | File được công cụ tạo tự động |
-| Template Provenance | Thông tin nguồn gốc và phiên bản template |
-| Non-interactive Mode | Chế độ chạy không cần hỏi người dùng |
-| Dry Run | Tính toán và báo cáo thay đổi mà không ghi file |
-| Feature Dependency | Quan hệ một feature yêu cầu feature khác |
-| Dependency Conflict | Xung đột giữa các yêu cầu phiên bản hoặc thành phần |
-| Extension Point | Điểm mở rộng được generator công bố |
-| Template Override | Thay thế một phần template mặc định |
-| Three-way Merge | Hợp nhất dựa trên bản gốc, bản hiện tại và bản mới |
-| Ownership Manifest | Metadata ghi nhận file nào do generator quản lý |
-| Deterministic Generation | Cùng đầu vào và phiên bản tạo cùng kết quả |
-| Build Smoke Test | Kiểm tra nhanh project có thể build hoặc validate |
+| Project Generator | Tool that scaffolds a project from templates and configuration |
+| Scaffolding | Creating initial directories, files, and boilerplate |
+| Template Catalog | Directory of selectable templates |
+| Project Descriptor | Structured description of a project and applied options |
+| Feature Resolver | Component resolving features, dependencies, and conflicts |
+| Configuration Model | Data model normalizing input parameters |
+| Output Planner | Component planning files to create or update |
+| Template Engine | Engine rendering templates into file content |
+| Generated File | File created automatically by a tool |
+| Template Provenance | Origin and version metadata of a template |
+| Non-interactive Mode | Execution mode requiring no interactive prompts |
+| Dry Run | Computing and reporting planned changes without writing files |
+| Feature Dependency | Relationship where one feature requires another |
+| Dependency Conflict | Incompatibility between version or component requirements |
+| Extension Point | Published hook or customization slot in the generator |
+| Template Override | Replacing part of a default template |
+| Three-way Merge | Merging using original, current, and new file versions |
+| Ownership Manifest | Metadata recording which files are generator-managed |
+| Deterministic Generation | Identical inputs and versions yielding identical outputs |
+| Build Smoke Test | Quick check that a project builds or validates |
 
-Trình tạo dự án là cửa ngõ đưa người dùng từ một ý tưởng DSL đến một workspace có cấu trúc và công cụ cần thiết để phát triển. Nó phối hợp template catalog, configuration model, feature resolver, dependency và file writer để tạo ra project phù hợp với target đã chọn. Một generator được thiết kế tốt tạo ví dụ DSL có thể dùng, cấu hình build nhất quán, test và tài liệu khởi đầu; đồng thời ghi nhận version, bảo vệ file người dùng, hỗ trợ automation và cung cấp đường nâng cấp. Khi đầu vào được xác thực, output được lập kế hoạch và kiểm tra, project generator giúp các project DSL bắt đầu nhanh hơn mà vẫn giữ được tính nhất quán và khả năng bảo trì lâu dài.
+A project generator is the gateway taking users from a DSL idea to a structured, well-tooled workspace. It coordinates the template catalog, configuration model, feature resolver, dependencies, and file writer to match the chosen target. A well-designed generator emits usable DSL examples, consistent build setups, tests, and starter docs while tracking versions, safeguarding user edits, supporting automation, and enabling upgrades. When inputs are validated and outputs are planned and verified, project generators help DSL projects launch faster without sacrificing consistency or long-term maintainability.

@@ -1,92 +1,92 @@
-# ActionTrail và truy vết thao tác quản trị
+# ActionTrail and Administrative Action Auditing
 
-Trong Alibaba Cloud, một thay đổi nhỏ như mở cổng mạng trên security group, sửa chính sách RAM, xóa đối tượng lưu trữ hoặc dừng máy chủ ECS có thể làm gián đoạn ứng dụng hay tạo rủi ro bảo mật. Khi sự cố xảy ra, nhóm vận hành cần trả lời được: **ai đã thao tác, thao tác gì, vào lúc nào, tại account và region nào, từ đâu, kết quả ra sao?** **ActionTrail** là dịch vụ ghi nhận các sự kiện hoạt động trong tài khoản Alibaba Cloud, hỗ trợ điều tra, kiểm toán và theo dõi thay đổi tài nguyên.
+On Alibaba Cloud, a small change such as opening a port in a security group, modifying a RAM policy, deleting storage objects, or stopping an ECS server can disrupt applications or introduce security risks. When an incident occurs, the operations team needs to answer: **who acted, what did they do, when, in which account and region, from where, and with what result?** **ActionTrail** is the service that records operational events in an Alibaba Cloud account, supporting investigation, auditing, and resource change tracking.
 
-Bài học **ActionTrail và truy vết thao tác quản trị** nằm trong chương **Tài khoản và quản trị tài nguyên** của module **CLOUD_PROVIDERS_ALIBABA**. Nội dung kết nối việc quản lý account/RAM với quá trình xây dựng và vận hành ứng dụng trên VPC, ECS, OSS, cơ sở dữ liệu, container và serverless; đồng thời đặt trọng tâm vào an toàn, khả năng mở rộng, quan sát và kiểm soát chi phí lưu nhật ký.
+The lesson **ActionTrail and Administrative Action Auditing** belongs to the **Accounts and Resource Governance** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. It connects account/RAM governance with building and operating applications on VPC, ECS, OSS, databases, containers, and serverless, while emphasizing security, scalability, observability, and log storage cost control.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích ActionTrail ghi lại những hoạt động nào và phân biệt **management event**, **data event** và **Insights event**.
-2. Đọc bản ghi sự kiện, nhận diện `eventTime`, `eventName`, `userIdentity`, `acsRegion`, `sourceIpAddress`, `requestId` và kết quả thực thi.
-3. Truy vết một thay đổi tài nguyên qua Console, đối chiếu bằng chứng từ API và các dịch vụ quan sát liên quan.
-4. Thiết kế trail gửi sự kiện về Simple Log Service (SLS) hoặc Object Storage Service (OSS) để phục vụ lưu trữ dài hạn.
-5. Xây dựng quy trình truy vết nhiều account với Resource Directory, phân quyền RAM, kiểm soát quyền sửa/xóa log và kiểm tra tính liên tục của luồng audit.
-6. Nhận biết giới hạn thời gian lưu mặc định, độ trễ cung cấp sự kiện, sự khác biệt về loại sự kiện và các khoản phí có thể phát sinh.
+1. Explain what activities ActionTrail records and distinguish **management events**, **data events**, and **Insights events**.
+2. Read event records and identify `eventTime`, `eventName`, `userIdentity`, `acsRegion`, `sourceIpAddress`, `requestId`, and execution outcomes.
+3. Trace a resource change through the Console, correlating evidence from APIs and related observability services.
+4. Design trails that deliver events to Simple Log Service (SLS) or Object Storage Service (OSS) for long-term retention.
+5. Build multi-account auditing workflows with Resource Directory, configure RAM permissions, restrict log tampering/deletion, and verify audit stream continuity.
+6. Recognize default retention limits, event delivery latency, event-type differences, and potential costs.
 
-## 1. ActionTrail giải quyết vấn đề gì?
+## 1. What Problem Does ActionTrail Solve?
 
-Một hạ tầng cloud có thể được thay đổi qua Console, Alibaba Cloud CLI, SDK, OpenAPI, tự động hóa CI/CD hoặc hành động từ các dịch vụ. Nếu chỉ xem **trạng thái hiện tại** của tài nguyên, ta thường không biết chuỗi thao tác dẫn đến trạng thái đó. ActionTrail cung cấp **dấu vết hoạt động (audit trail)**: các sự kiện ghi nhận thao tác liên quan đến tài khoản và tài nguyên.
+Cloud infrastructure can be modified via the Console, Alibaba Cloud CLI, SDKs, OpenAPI, CI/CD automation, or service-initiated actions. If you only inspect a resource's **current state**, you often cannot tell the sequence of operations that produced that state. ActionTrail provides an **audit trail**: events recording actions related to accounts and resources.
 
-Ví dụ: một ứng dụng web trên ECS bỗng truy cập được từ Internet vào một cổng quản trị. Kiểm tra security group chỉ cho biết quy tắc **đang tồn tại**; ActionTrail có thể giúp tìm thao tác thêm/sửa quy tắc, danh tính thực hiện, địa chỉ IP nguồn và thời điểm. Sau đó nhóm vận hành đối chiếu với lịch sử triển khai và thay đổi được phê duyệt để xác định nguyên nhân.
+For example, a web application on ECS suddenly exposes an administrative port to the Internet. Inspecting the security group only shows the rule **currently in place**; ActionTrail helps locate the operation that added/modified the rule, the acting identity, source IP address, and timestamp. The operations team then correlates this with deployment history and approved changes to determine the root cause.
 
-ActionTrail hỗ trợ ba mục đích thường gặp:
+ActionTrail serves three common goals:
 
-| Mục đích | Câu hỏi điều tra | Ví dụ |
+| Purpose | Investigative question | Example |
 |---|---|---|
-| **Theo dõi thay đổi** | Ai tạo, sửa, xóa tài nguyên? | Ai thêm quy tắc ingress vào security group của ECS? |
-| **Kiểm toán quyền** | Ai dùng quyền nào để thực hiện thao tác nhạy cảm? | Ai sửa RAM policy hoặc tạo một RAM user mới? |
-| **Phân tích sự cố và an ninh** | Có dấu hiệu truy cập khác thường hoặc thay đổi bất ngờ không? | Có nhiều lệnh API lỗi từ một nguồn lạ trước khi tài nguyên bị thay đổi? |
+| **Change tracking** | Who created, modified, or deleted a resource? | Who added an ingress rule to the ECS security group? |
+| **Permission auditing** | Who used which permission for a sensitive action? | Who edited a RAM policy or created a new RAM user? |
+| **Incident and security analysis** | Are there signs of unusual access or unexpected changes? | Were there repeated failed API calls from an unknown source before a resource changed? |
 
-**ActionTrail không thay thế log ứng dụng hay giám sát hiệu năng.** Khi lỗi HTTP 500 xảy ra trên backend, log ứng dụng giúp đọc stack trace; CloudMonitor hỗ trợ kiểm tra CPU, bộ nhớ hoặc trạng thái giám sát; ActionTrail giúp điều tra liệu có thao tác quản trị cloud nào diễn ra gần thời điểm lỗi hay không.
+**ActionTrail does not replace application logs or performance monitoring.** When HTTP 500 errors occur on the backend, application logs provide stack traces; CloudMonitor checks CPU, memory, or monitoring status; ActionTrail helps investigate whether any cloud administrative action occurred near the time of the error.
 
-## 2. Sự kiện quản trị, sự kiện dữ liệu và Insights
+## 2. Management Events, Data Events, and Insights
 
-### 2.1. Management events: hoạt động ở lớp điều khiển
+### 2.1. Management Events: Control-Plane Operations
 
-**Management event** ghi nhận các thao tác quản lý tài nguyên (control plane), chẳng hạn tạo ECS instance, cập nhật security group, thay đổi cấu hình mạng, tạo VPC, sửa chính sách RAM hoặc đăng nhập Console. Một số thao tác chỉ đọc cấu hình cũng là management event.
+**Management events** record resource management operations (control plane), such as creating an ECS instance, updating a security group, changing network settings, creating a VPC, modifying a RAM policy, or signing in to the Console. Certain read-only configuration calls are also management events.
 
-Theo tài liệu ActionTrail, mặc định hệ thống lưu và cho tra cứu **management events trong cửa sổ 90 ngày gần nhất** của từng tài khoản, không cần tạo trail mới để bắt đầu tra cứu các sự kiện này. Để giữ dữ liệu lâu hơn, cần thiết lập nơi nhận sự kiện. Mặc định này **không đồng nghĩa mọi loại hoạt động đều được thu thập**.
+According to ActionTrail documentation, the system by default retains and lets you query **management events within the most recent 90 days** for each account, without needing to create a new trail to start querying them. To retain data longer, configure an event delivery destination. This default **does not mean every type of activity is collected**.
 
-### 2.2. Data events: hoạt động trên dữ liệu trong tài nguyên
+### 2.2. Data Events: Operations on Data Inside Resources
 
-**Data event** ghi nhận một số thao tác đọc/ghi thuộc lớp dữ liệu (data plane), chẳng hạn truy xuất object trong OSS hoặc các thao tác dữ liệu được dịch vụ hỗ trợ. Loại sự kiện này có thể có tần suất rất cao.
+**Data events** record certain read/write operations at the data plane, such as accessing objects in OSS or service-supported data operations. These events can occur at very high frequency.
 
-**Data events không được ActionTrail thu thập và lưu mặc định.** Cần tạo trail, chọn các loại data event mà dịch vụ hỗ trợ và thiết lập đích chuyển sự kiện. Không nên kỳ vọng có đầy đủ lịch sử đọc object trong OSS nếu trước đó chỉ sử dụng lịch sử management event mặc định.
+**Data events are not collected or stored by default by ActionTrail.** You must create a trail, select the data event types supported by the service, and configure a delivery target. Do not expect a complete history of OSS object reads if you previously relied only on the default management event history.
 
-### 2.3. Insights events: phát hiện hoạt động bất thường
+### 2.3. Insights Events: Detecting Anomalous Activity
 
-**Insights** phân tích management events để phát hiện một số dấu hiệu khác thường như tần suất gọi API tăng đột biến, tỷ lệ API lỗi bất thường, địa chỉ IP lạ, thay đổi quyền hoặc dấu hiệu che giấu trail. Đây là loại sự kiện phân tích bổ sung, cần kiểm tra tính khả dụng, cách bật và thiết lập tương ứng trước khi sử dụng.
+**Insights** analyzes management events to spot anomalies such as sudden API call spikes, abnormal API error rates, unfamiliar IP addresses, permission changes, or signs of trail tampering. This is an additional analytical event category; verify availability, activation steps, and settings before use.
 
-| Đặc tính | Management events | Data events | Insights events |
+| Characteristic | Management events | Data events | Insights events |
 |---|---|---|---|
-| Đối tượng | Thao tác quản trị tài nguyên/tài khoản | Thao tác trên dữ liệu trong dịch vụ được hỗ trợ | Hoạt động bất thường suy ra từ management events |
-| Ví dụ | `CreateVpc`, `CreateUser`, `AuthorizeSecurityGroup` | Đọc/ghi object OSS khi đã bật ghi nhận phù hợp | Bất thường về IP hoặc tỷ lệ lỗi API |
-| Mặc định | Có lịch sử 90 ngày để truy vấn | Không thu thập/lưu mặc định | Cần kiểm tra và bật tính năng theo nhu cầu |
-| Giá trị điều tra | Tìm ai thay đổi cấu hình | Tìm ai tương tác với dữ liệu | Ưu tiên điều tra dấu hiệu khác thường |
-| Lưu ý chi phí | Trail gửi SLS/OSS có thể phát sinh phí | Khối lượng lớn, cần chọn lọc | Kiểm tra định giá và giới hạn tính năng |
+| Target | Resource/account administrative actions | Operations on data in supported services | Anomalous activity inferred from management events |
+| Example | `CreateVpc`, `CreateUser`, `AuthorizeSecurityGroup` | Reading/writing OSS objects when appropriately enabled | Anomalies in IP addresses or API error rates |
+| Default | 90-day queryable history included | Not collected/stored by default | Must verify and enable feature as needed |
+| Investigative value | Find who changed configurations | Find who interacted with data | Prioritize investigating unusual indicators |
+| Cost note | Trails delivering to SLS/OSS may incur charges | High volume; select carefully | Check pricing and feature limits |
 
-**Điểm dễ nhầm:** thuộc tính `eventRW` với giá trị `Read` hoặc `Write` là cách phân loại thao tác **trong một management event**. Nó khác với khái niệm **data event**. Một API `DescribeInstances` là thao tác quản trị dạng đọc, còn việc ứng dụng đọc nội dung một OSS object là thao tác ở lớp dữ liệu.
+**Common point of confusion:** The `eventRW` attribute with values `Read` or `Write` classifies operations **within a management event**. It is distinct from a **data event**. Calling `DescribeInstances` is a read-type management operation, whereas an application reading an OSS object's contents is a data-plane operation.
 
-## 3. Bản ghi ActionTrail gồm những gì?
+## 3. What Does an ActionTrail Record Contain?
 
-Khi một hoạt động được ghi nhận, ActionTrail tạo **event** có các trường mô tả nguồn, thời điểm, danh tính và kết quả. Tập trường cụ thể có thể thay đổi theo dịch vụ, loại sự kiện và phương thức gọi.
+When an activity is recorded, ActionTrail creates an **event** with fields describing source, time, identity, and outcome. The exact set of fields may vary by service, event type, and invocation method.
 
-| Trường | Ý nghĩa khi truy vết | Cách sử dụng |
+| Field | Meaning in tracing | How to use |
 |---|---|---|
-| `eventId` | Mã định danh sự kiện trong ActionTrail | Đối chiếu sự kiện cụ thể, tránh nhầm với bản ghi khác |
-| `eventTime` | Thời gian xảy ra sự kiện, thể hiện theo UTC | Đưa vào dòng thời gian điều tra; quy đổi múi giờ khi lập báo cáo |
-| `serviceName` / `eventSource` | Dịch vụ nguồn | Lọc theo ECS, RAM, VPC, OSS ... |
-| `eventName` | Tên hành động API hoặc sự kiện | Tìm thao tác như `CreateUser`, `CreateVpc` |
-| `eventType` | Dạng sự kiện, ví dụ `ApiCall`, `ConsoleSignin`, `ConsoleOperation` | Phân biệt gọi API, đăng nhập Console và thao tác khác |
-| `eventCategory` | Phân loại như `Management` | Giới hạn kiểu sự kiện cần điều tra |
-| `eventRW` | `Read` hoặc `Write` của management event | Ưu tiên các thao tác có thay đổi cấu hình |
-| `acsRegion` | Region liên quan | Khoanh vùng tài nguyên; kết hợp thông tin về global event |
-| `userIdentity` | Danh tính gửi yêu cầu | Kiểm tra account, RAM user, assumed role hoặc hệ thống |
-| `sourceIpAddress` | Nguồn của yêu cầu, có thể là IP hoặc tên dịch vụ | Tìm điểm xuất phát, đối chiếu mạng/VPN/NAT |
-| `userAgent` | Thông tin client tạo yêu cầu | Gợi ý Console, SDK, CLI hay công cụ tự động |
-| `requestParameters` | Tham số yêu cầu được ghi nhận | Kiểm tra tài nguyên và giá trị cấu hình bị tác động |
-| `responseElements` | Thông tin phản hồi được ghi nhận | Kiểm tra kết quả được hệ thống trả về |
-| `errorCode` / `errorMessage` | Lỗi nếu thực hiện không thành công | Phân biệt yêu cầu thành công, lỗi quyền, lỗi tham số ... |
-| `requestId` | Mã yêu cầu API của dịch vụ | Ghép với log API, yêu cầu hỗ trợ và dữ liệu quan sát khác |
-| `resourceType` / `resourceName` | Kiểu/tên tài nguyên liên quan nếu có | Tìm theo Instance ID, VPC ID hoặc security group |
+| `eventId` | Unique event identifier in ActionTrail | Reference a specific event without confusing records |
+| `eventTime` | Event occurrence timestamp in UTC | Place on investigation timeline; convert time zones for reports |
+| `serviceName` / `eventSource` | Source service | Filter by ECS, RAM, VPC, OSS, etc. |
+| `eventName` | API or event action name | Search actions like `CreateUser`, `CreateVpc` |
+| `eventType` | Event type, e.g., `ApiCall`, `ConsoleSignin`, `ConsoleOperation` | Distinguish API calls, Console sign-ins, and other actions |
+| `eventCategory` | Category such as `Management` | Scope the event category under investigation |
+| `eventRW` | `Read` or `Write` for management events | Prioritize actions that alter configurations |
+| `acsRegion` | Associated Region | Scope resources; pair with global event conventions |
+| `userIdentity` | Identity submitting the request | Inspect account, RAM user, assumed role, or system |
+| `sourceIpAddress` | Request origin, either an IP or service name | Trace origin and cross-check network/VPN/NAT |
+| `userAgent` | Client details generating the request | Hints whether Console, SDK, CLI, or automation was used |
+| `requestParameters` | Recorded request parameters | Inspect affected resources and configuration values |
+| `responseElements` | Recorded response details | Check what the system returned |
+| `errorCode` / `errorMessage` | Error details if execution failed | Distinguish successful calls, auth failures, parameter errors, etc. |
+| `requestId` | Service API request ID | Correlate with API logs, support tickets, and other telemetry |
+| `resourceType` / `resourceName` | Associated resource type/name if present | Search by Instance ID, VPC ID, or security group |
 
-`eventId` và `requestId` phục vụ những mục đích khác nhau: một mã xác định bản ghi audit, mã kia liên quan đến yêu cầu của dịch vụ. Không nên dùng hai giá trị thay thế nhau.
+`eventId` and `requestId` serve different purposes: one identifies the audit record, while the other relates to the service API request. Do not use them interchangeably.
 
-### JSON minh họa: ai vừa mở thêm một quy tắc security group?
+### Illustrative JSON: Who Just Opened Another Security Group Rule?
 
-Ví dụ **giả lập đã rút gọn** dưới đây nhằm giải thích cách đọc dữ liệu, không phải log thật của một tài khoản:
+The **abbreviated mock** example below explains how to read the fields and is not a real account log:
 
 ~~~json
 {
@@ -117,174 +117,174 @@ Ví dụ **giả lập đã rút gọn** dưới đây nhằm giải thích các
 }
 ~~~
 
-Kết quả phân tích ban đầu:
+Initial analysis results:
 
-- **Lúc nào?** `2026-11-29T03:10:00Z` (UTC); ở Việt Nam (UTC+7) là 10:10 cùng ngày.
-- **Ai?** Theo log, một danh tính RAM user có tên `ops-lab` trong account nêu trên gửi yêu cầu. Muốn quy trách nhiệm cho **con người**, còn cần đối chiếu quyền sở hữu tài khoản, lịch sử đăng nhập, quy trình phê duyệt và tình trạng lộ credentials.
-- **Làm gì?** Gọi `AuthorizeSecurityGroup`, có tham số mở TCP/22 với nguồn `0.0.0.0/0` (mọi địa chỉ IPv4) cho security group ví dụ.
-- **Ở đâu?** Region Singapore (`ap-southeast-1`); IP nguồn minh họa `203.0.113.10` là địa chỉ dùng cho tài liệu.
-- **Kết quả?** Đoạn log rút gọn chưa đủ dữ liệu để kết luận yêu cầu thực sự thành công. Cần xem phản hồi, lỗi và trạng thái quy tắc hiện tại.
+- **When?** `2026-11-29T03:10:00Z` (UTC); in Vietnam (UTC+7) that is 10:10 the same day.
+- **Who?** Per the log, a RAM user identity named `ops-lab` in that account sent the request. To attribute responsibility to a **human**, also check account ownership, sign-in history, approval records, and credential exposure status.
+- **What?** Called `AuthorizeSecurityGroup` with parameters opening TCP/22 from source `0.0.0.0/0` (all IPv4 addresses) on the example security group.
+- **Where?** Singapore region (`ap-southeast-1`); the illustrative source IP `203.0.113.10` is a documentation IP address.
+- **Outcome?** This abbreviated snippet lacks enough data to confirm the request actually succeeded. Check response elements, errors, and the current rule state.
 
-**Lưu ý bảo mật:** bản ghi có thể chứa thông tin tài nguyên, danh tính, tham số yêu cầu hoặc dữ liệu nhạy cảm. Trước khi chia sẻ log ra ngoài đội điều tra, cần che tài khoản, IP thực tế và các trường nhạy cảm theo chính sách của tổ chức.
+**Security note:** Records may contain resource details, identities, request parameters, or sensitive data. Before sharing logs outside the investigation team, redact account numbers, real IPs, and sensitive fields per organizational policy.
 
-## 4. Truy vấn lịch sử 90 ngày trên ActionTrail Console
+## 4. Querying the 90-Day History in the ActionTrail Console
 
-Để tra cứu một sự kiện quản trị gần đây mà chưa có hệ thống lưu trữ log riêng, bắt đầu ở **ActionTrail Console**:
+To look up a recent administrative event when no separate log archive exists yet, start in the **ActionTrail Console**:
 
-1. Đăng nhập bằng account/RAM role có quyền truy vấn ActionTrail theo chính sách tổ chức.
-2. Mở **ActionTrail → Events → Event Query** (nhãn giao diện có thể thay đổi).
-3. Chọn **region xảy ra sự kiện**. Với API/tài nguyên thuộc một region, chọn region tương ứng; một số **global event** được tra cứu tại **Singapore** theo hướng dẫn Console hiện hành.
-4. Chọn khoảng thời gian đủ bao phủ mốc nghi ngờ. Tránh chọn mặc định quá hẹp khi điều tra.
-5. Lọc theo một tiêu chí phù hợp, chẳng hạn tên dịch vụ, `eventName`, operator, resource, loại đọc/ghi hoặc Event ID.
-6. Mở **View Event Details** để xem thông tin và JSON đầy đủ; ghi lại `eventId`, `requestId`, `eventTime`, `userIdentity`, region và kết quả.
-7. Đối chiếu tiếp với hệ thống lưu dấu vết thay đổi ứng dụng, hạ tầng và lịch phê duyệt.
+1. Sign in with an account/RAM role authorized to query ActionTrail per organizational policy.
+2. Open **ActionTrail → Events → Event Query** (UI labels may change).
+3. Choose the **region where the event occurred**. For region-specific APIs/resources, select that region; certain **global events** are queried in **Singapore** per current Console guidance.
+4. Set a time range wide enough to cover the suspected window. Avoid overly narrow defaults during investigations.
+5. Filter by an appropriate criterion, such as service name, `eventName`, operator, resource, read/write type, or Event ID.
+6. Open **View Event Details** to inspect details and full JSON; record `eventId`, `requestId`, `eventTime`, `userIdentity`, region, and outcome.
+7. Cross-reference with application/infrastructure change tracking systems and approval logs.
 
-**Một vài giới hạn cần nhớ:**
+**A few limits to remember:**
 
-- Truy vấn sự kiện quản trị mặc định chỉ có **90 ngày gần nhất**; nếu sự kiện cũ hơn, cần có trail gửi log đến nơi lưu trữ lâu dài đã thiết lập trước đó.
-- Tài liệu ActionTrail nêu có thể phải **đợi khoảng 10 phút** sau khi hoạt động phát sinh trước khi tìm thấy nó trong phần Event Query Console. Không tìm thấy ngay lập tức chưa đủ để kết luận không có sự kiện.
-- Tra cứu mặc định trong Console gắn với **region đang chọn** và có những giới hạn bộ lọc. Với truy vấn nhiều điều kiện, nhiều region hoặc lưu dài hạn, nên dùng nguồn log đã chuyển đến SLS hay khả năng advanced query phù hợp.
-- Phạm vi dữ liệu theo **account**: cần xác nhận mình đang đăng nhập đúng account. Nếu hạ tầng nhiều account, xem phần multi-account trail bên dưới.
+- Default management event queries cover only the **most recent 90 days**; for older events, a trail delivering logs to long-term storage must have been set up beforehand.
+- ActionTrail documentation notes it may take **around 10 minutes** after an activity occurs before it appears in Console Event Query. Not seeing an event immediately does not prove it did not happen.
+- Default Console queries are scoped to the **selected region** and have filter constraints. For multi-condition, multi-region, or long-term queries, use logs delivered to SLS or suitable advanced query capabilities.
+- Data is scoped by **account**: verify you are signed in to the right account. For multi-account infrastructure, see the multi-account trail section below.
 
-### Ví dụ: tìm ai đã tạo RAM user
+### Example: Finding Who Created a RAM User
 
-Thao tác `CreateUser` thuộc RAM có thể là global event. Theo hướng dẫn hiện hành, vào Event Query tại region Singapore, tìm `CreateUser`, mở JSON và kiểm tra `userIdentity`. Thông tin `userName` hữu ích nhưng khi `type=assumed-role` có thể biểu thị vai trò và tên phiên; cần theo dấu phiên role để biết nguồn danh tính thực tế.
+RAM's `CreateUser` operation may be a global event. Following current guidance, open Event Query in the Singapore region, search `CreateUser`, open the JSON, and inspect `userIdentity`. `userName` is helpful, though when `type=assumed-role` it may show the role and session name; trace the role session to find the underlying source identity.
 
-### Ví dụ: tìm ai đã tạo VPC
+### Example: Finding Who Created a VPC
 
-Chọn region của VPC, đặt dịch vụ **VPC** và lọc thao tác ghi hoặc `CreateVpc`. Tại event tương ứng, dùng `userIdentity`, `requestParameters`, `acsRegion` và `eventTime` để đối chiếu kế hoạch triển khai. Một môi trường nhiều region phải tìm ở đúng vùng phát sinh sự kiện.
+Select the VPC's region, filter service **VPC**, and filter write actions or `CreateVpc`. In the matching event, use `userIdentity`, `requestParameters`, `acsRegion`, and `eventTime` to cross-check deployment plans. Multi-region environments must be queried in the exact region where the event originated.
 
-## 5. Thiết kế trail để giữ lịch sử lâu dài
+## 5. Designing Trails to Retain Long-Term History
 
-**Trail** là cấu hình chuyển sự kiện ActionTrail tới đích lưu trữ hoặc phân tích. Nó cần được thiết kế từ sớm, trước khi xảy ra sự cố cần tra cứu lịch sử dài hạn. Nên coi việc thu thập và lưu audit là một phần của **quản trị nền tảng cloud**, cùng với RAM, mạng và kiểm soát tài nguyên.
+A **trail** is a configuration that forwards ActionTrail events to a storage or analytics destination. It should be designed early, before an incident requires long-term historical lookups. Treat audit collection and storage as part of **cloud platform governance**, alongside RAM, networking, and resource controls.
 
 ~~~mermaid
 flowchart LR
-    A["Console / CLI / SDK / OpenAPI"] --> B["Dịch vụ Alibaba Cloud"]
-    B --> C["ActionTrail: sự kiện"]
-    C --> D["Truy vấn quản trị mặc định<br/>90 ngày"]
-    C --> E["Trail: cấu hình chuyển sự kiện"]
+    A["Console / CLI / SDK / OpenAPI"] --> B["Alibaba Cloud Services"]
+    B --> C["ActionTrail: events"]
+    C --> D["Default management query<br/>90 days"]
+    C --> E["Trail: event delivery config"]
     E --> F["SLS Logstore"]
     E --> G["OSS bucket"]
-    F --> H["Tra cứu, phân tích, cảnh báo"]
-    G --> I["Lưu trữ, lưu giữ bằng chứng"]
-    H --> J["Điều tra sự cố / kiểm toán"]
+    F --> H["Search, analysis, alerting"]
+    G --> I["Archival, evidence retention"]
+    H --> J["Incident investigation / audit"]
     I --> J
 ~~~
 
-### Chọn đích: SLS hay OSS?
+### Choosing a Destination: SLS or OSS?
 
-| Tiêu chí | Simple Log Service (SLS) | Object Storage Service (OSS) |
+| Criterion | Simple Log Service (SLS) | Object Storage Service (OSS) |
 |---|---|---|
-| Nhu cầu chính | Tra cứu, thống kê, phân tích và cảnh báo | Lưu trữ log dạng tệp, lưu lịch sử dài hạn |
-| Cách dùng phổ biến | Truy vấn theo trường sự kiện, dựng báo cáo audit | Tổ chức log theo thời gian, lưu trữ và xuất phục vụ điều tra |
-| Vận hành | Cần thiết lập thời gian lưu, chỉ mục và quyền truy cập | Cần quy tắc retention/lifecycle, quyền bucket, cơ chế bảo vệ xóa |
-| Chi phí | Có thể tính theo ingest, lưu trữ, chỉ mục, truy vấn và các tài nguyên liên quan | Có thể tính theo dung lượng, yêu cầu, truy xuất và vòng đời lưu trữ |
-| Phù hợp | SOC, vận hành hàng ngày, phân tích API | Lưu giữ bằng chứng dài hạn và kiểm toán định kỳ |
+| Primary need | Search, statistics, analysis, and alerting | File-based log storage, long-term history retention |
+| Common usage | Query by event fields, build audit reports | Organize logs by time, archive and export for investigations |
+| Operations | Configure retention, indexes, and access controls | Configure retention/lifecycle rules, bucket permissions, deletion protection |
+| Cost | Charged for ingestion, storage, indexing, queries, and related resources | Charged for capacity, requests, retrieval, and storage tiering |
+| Best suited for | SOC, daily operations, API analytics | Long-term evidence preservation and periodic audits |
 
-Một thiết kế có thể sử dụng **SLS để tìm kiếm nhanh** và **OSS để lưu trữ dài hạn** nếu tính năng, quyền và ngân sách cho phép. Không nên giả định có log ở cả hai nơi nếu chưa cấu hình và kiểm tra thực tế.
+A design can use **SLS for fast search** and **OSS for long-term archival** if features, permissions, and budget allow. Never assume logs exist in both places without configuring and verifying them in practice.
 
-### Tạo single-account trail theo Console
+### Creating a Single-Account Trail in the Console
 
-1. Xác định account cần audit, phạm vi region và các yêu cầu thời gian lưu.
-2. Mở ActionTrail → **Trails** và chọn region quản lý cấu hình trail (*home region*).
-3. Chọn **Create Trail** và đặt tên nhận diện rõ, ví dụ `audit-management-prod`.
-4. Chọn **Management Event**: ưu tiên bao phủ cả **Read** và **Write** khi yêu cầu kiểm toán đầy đủ; cân nhắc các event loại dữ liệu nếu thực sự cần và được hỗ trợ.
-5. Chọn đích SLS (project/Logstore) hoặc OSS (bucket), xem cấu hình region, quyền dịch vụ và thông số nhận log.
-6. Kiểm tra tùy chọn bao phủ các region. Tài liệu hiện hành cho biết trail có thể áp dụng trên tất cả region mặc định, nhưng cần xác minh trực tiếp cấu hình và mục tiêu hệ thống.
-7. Xác nhận tạo trail; sau đó phát sinh một **thao tác thử chỉ đọc** đã biết và kiểm tra sự kiện có được chuyển đến đích hay chưa.
-8. Ghi lại tên trail, tài khoản sở hữu, đích lưu, chính sách retention, người chịu trách nhiệm và cơ chế cảnh báo khi luồng chuyển log lỗi.
+1. Identify the account to audit, region scope, and retention requirements.
+2. Open ActionTrail → **Trails** and choose the region managing the trail configuration (*home region*).
+3. Select **Create Trail** and give it a clear name, such as `audit-management-prod`.
+4. Choose **Management Event**: prefer covering both **Read** and **Write** when comprehensive auditing is required; consider data events only if truly needed and supported.
+5. Choose an SLS (project/Logstore) or OSS (bucket) target, checking region settings, service permissions, and delivery parameters.
+6. Check the all-regions coverage option. Current documentation notes trails can apply across all regions by default, though you should verify the exact configuration and system targets directly.
+7. Confirm trail creation; then trigger a known **read-only test action** and verify the event arrives at the destination.
+8. Document the trail name, owning account, destination, retention policy, responsible owner, and alerting mechanism if delivery fails.
 
-**Quan trọng:** tạo trail chủ yếu chuyển **các sự kiện phát sinh sau khi trail được tạo**. Nếu cần bổ sung lịch sử gần đây, kiểm tra tính năng **data backfill** và điều kiện sử dụng; theo tài liệu 2026, việc dùng backfill có thể yêu cầu được cấp quyền qua hỗ trợ Alibaba Cloud. Không nên giả định tạo trail hôm nay sẽ tự động nạp toàn bộ 90 ngày quá khứ vào SLS/OSS.
+**Important:** Creating a trail primarily delivers **events occurring after the trail is created**. If you need recent historical backfill, check the **data backfill** feature and usage requirements; per 2026 documentation, using backfill may require authorization via Alibaba Cloud support. Do not assume creating a trail today automatically loads all past 90 days into SLS/OSS.
 
-### Khả năng duy trì audit
+### Maintaining Audit Continuity
 
-Để lịch sử hữu ích sau nhiều tháng hoặc nhiều năm, phải quản lý đồng thời:
+For logs to remain useful months or years later, manage all of the following simultaneously:
 
-- **Thu thập:** loại sự kiện, account, region và trạng thái trail.
-- **Vận chuyển:** tình trạng chuyển log, quyền ghi vào đích, quota và lỗi giao nhận.
-- **Lưu trữ:** thời gian giữ log thực tế trong SLS/OSS, bảo vệ khỏi xóa/sửa trái phép và chính sách vòng đời.
-- **Tra cứu:** chỉ mục trường, quyền đọc, thời gian hệ thống và cách khôi phục log khi cần.
-- **Chi phí:** dung lượng theo ngày, số lượng sự kiện, data events và mức sử dụng phân tích.
+- **Collection:** Event types, accounts, regions, and trail status.
+- **Delivery:** Delivery status, destination write permissions, quotas, and delivery failures.
+- **Storage:** Actual retention duration in SLS/OSS, protection against unauthorized deletion/modification, and lifecycle policies.
+- **Querying:** Field indexes, read permissions, system clocks, and how to restore archived logs when needed.
+- **Cost:** Daily volume, event counts, data events, and analytics consumption.
 
-## 6. Nhiều account: đặt kiểm toán ở phạm vi tổ chức
+## 6. Multiple Accounts: Organization-Wide Auditing
 
-Khi hệ thống có account cho development, staging, production hoặc từng đơn vị kinh doanh, lưu log riêng trong từng account dễ gây khó khăn cho giám sát tập trung. **Resource Directory** cung cấp cấu trúc quản trị nhiều account; **multi-account trail** có thể thu thập management events từ các member trong directory và gửi tới nơi lưu tập trung.
+When a system has separate accounts for development, staging, production, or business units, storing logs separately inside each account complicates centralized monitoring. **Resource Directory** provides the multi-account governance structure; a **multi-account trail** can collect management events from members in the directory and deliver them to a central repository.
 
-Theo tài liệu Alibaba Cloud, quản lý một **multi-account trail** có thể do **management account** hoặc một **delegated administrator account** được chỉ định thực hiện. Cách tổ chức khuyến nghị cho đội ngũ nhiều người là trao nhiệm vụ audit cho account chuyên trách, tách khỏi account vận hành workload.
+According to Alibaba Cloud documentation, managing a **multi-account trail** can be performed by the **management account** or a designated **delegated administrator account**. The recommended organization structure for multi-person teams delegates auditing to a dedicated account separated from workload accounts.
 
 ~~~mermaid
 flowchart TB
-    A["Resource Directory"] --> B["Account development"]
-    A --> C["Account staging"]
-    A --> D["Account production"]
+    A["Resource Directory"] --> B["Development account"]
+    A --> C["Staging account"]
+    A --> D["Production account"]
     B --> E["Multi-account trail"]
     C --> E
     D --> E
     E --> F["Audit account / delegated admin"]
-    F --> G["SLS hoặc OSS tập trung"]
-    G --> H["Đội kiểm toán / SOC"]
+    F --> G["Centralized SLS or OSS"]
+    G --> H["Audit / SOC team"]
 ~~~
 
-Khi thiết kế, cần xác định:
+When designing, determine:
 
-1. Account và member nào thuộc phạm vi Resource Directory.
-2. Ai có quyền tạo, sửa, vô hiệu hóa hoặc xóa trail.
-3. Nơi lưu log tập trung có độc lập với người quản trị workload hay không.
-4. Nhóm nào được quyền đọc raw log, xuất dữ liệu hoặc thay retention.
-5. Có cảnh báo khi trail bị tắt, bị sửa đích hoặc ngừng chuyển sự kiện không.
+1. Which accounts and members fall within the Resource Directory scope.
+2. Who has permission to create, modify, disable, or delete trails.
+3. Whether central log storage is independent from workload administrators.
+4. Which teams are permitted to read raw logs, export data, or change retention.
+5. Whether alerts fire if a trail is disabled, its target is changed, or delivery stops.
 
-**Lưu ý giới hạn:** multi-account trail chủ yếu phục vụ thu thập tập trung management events; truy vấn bản ghi từ multi-account trail thường thực hiện qua **SLS/OSS** hoặc tính năng **advanced query** phù hợp, tùy cấu hình và quyền. Không nên giả định trang Event Query đơn giản của một member account nhìn thấy toàn bộ sự kiện của cả tổ chức.
+**Limitation note:** Multi-account trails primarily centralize collection of management events; querying multi-account trail records is typically done via **SLS/OSS** or appropriate **advanced query** capabilities, depending on configuration and permissions. Never assume a simple Event Query page inside one member account shows events across the entire organization.
 
-## 7. Quy trình điều tra thao tác quản trị
+## 7. Workflow for Investigating Administrative Actions
 
-Một quy trình điều tra hiệu quả có thể diễn ra theo sáu bước. Ví dụ giả định: vào 10:15 một dịch vụ backend trên ECS mất kết nối do security group bị thay đổi.
+An effective investigation workflow can proceed in six steps. Hypothetical example: at 10:15, a backend service on ECS loses connectivity because a security group was modified.
 
-### Bước 1 — Xác định phạm vi và mốc thời gian
+### Step 1 — Define Scope and Timeline
 
-Ghi nhận ticket, thời điểm phát hiện (kèm múi giờ), account, region, resource ID, tác động và người quan sát đầu tiên. Thời gian hiển thị ở Console hoặc log ứng dụng có thể là UTC+7; sự kiện ActionTrail dùng UTC, vì vậy phải **quy đổi trước khi ghép dòng thời gian**.
+Record the ticket, detection time (with time zone), account, region, resource ID, impact, and first observer. Times displayed in the Console or application logs may be UTC+7; ActionTrail events use UTC, so **convert time zones before assembling a timeline**.
 
-Ví dụ:
+Example:
 
-| Nguồn | Mốc thời gian | Ý nghĩa |
+| Source | Timestamp | Meaning |
 |---|---|---|
-| Cảnh báo giám sát | 10:15 UTC+7 | Backend tăng lỗi kết nối |
-| ActionTrail | 03:10 UTC | Thao tác thay đổi security group, tương đương 10:10 UTC+7 |
-| Ticket triển khai | 10:05 UTC+7 | Có phiên deploy dự kiến |
-| Tài nguyên ECS | 10:20 UTC+7 | Kiểm tra trạng thái security group thực tế |
+| Monitoring alert | 10:15 UTC+7 | Backend connection errors spiked |
+| ActionTrail | 03:10 UTC | Security group modification action, equivalent to 10:10 UTC+7 |
+| Deployment ticket | 10:05 UTC+7 | Scheduled deploy window occurred |
+| ECS resource | 10:20 UTC+7 | Inspect actual security group state |
 
-### Bước 2 — Tìm sự kiện liên quan
+### Step 2 — Locate Related Events
 
-Tra ActionTrail theo region, thời điểm, resource ID và các thao tác `Write`. Không dừng ở một kết quả đầu tiên: một thay đổi có thể đi cùng chuỗi API gồm tạo cấu hình, sửa, rollback và kiểm tra.
+Query ActionTrail by region, timestamp, resource ID, and `Write` operations. Do not stop at the first hit: one change may involve an API sequence of creating, editing, rolling back, and checking configurations.
 
-### Bước 3 — Xác định danh tính
+### Step 3 — Identify the Acting Principal
 
-Đọc `userIdentity.type`, `accountId`, `userName`, `principalId`, thông tin role/session và `sourceIpAddress`. Khi dùng **assumed role**, có thể thấy tên role và tên phiên nhưng cần tiếp tục điều tra cách role được sử dụng. Khi yêu cầu xuất phát từ hệ thống tự động, đối chiếu lịch chạy pipeline, tài khoản máy và lịch cấp STS.
+Inspect `userIdentity.type`, `accountId`, `userName`, `principalId`, role/session details, and `sourceIpAddress`. When an **assumed role** is used, you may see the role name and session name, requiring further tracing of how the role was assumed. When calls originate from automation, correlate pipeline schedules, machine accounts, and STS issuance logs.
 
-**Không đồng nhất RAM user với một nhân viên cụ thể.** Nếu AccessKey bị dùng chung hoặc bị lộ, bản ghi audit thường chỉ thể hiện danh tính kỹ thuật đã ký yêu cầu.
+**Do not equate a RAM user directly with a specific employee.** If an AccessKey was shared or leaked, the audit record only reflects the technical identity that signed the request.
 
-### Bước 4 — Kiểm tra hành động và kết quả
+### Step 4 — Verify Action and Outcome
 
-Xem `eventName`, `requestParameters`, `responseElements`, mã lỗi và `requestId`. Một yêu cầu có log không đảm bảo đã thành công; một thay đổi cũng có thể được tự động đảo ngược sau đó. Đối chiếu với cấu hình tài nguyên hiện tại và các sự kiện kế tiếp.
+Check `eventName`, `requestParameters`, `responseElements`, error codes, and `requestId`. A logged request does not guarantee execution succeeded; a change may also have been automatically reverted afterward. Cross-check with current resource configuration and subsequent events.
 
-### Bước 5 — Kết hợp nguồn bằng chứng
+### Step 5 — Correlate Evidence Sources
 
-Liên kết với các hệ thống có liên quan:
+Cross-reference related systems:
 
-- **Cloud Config** hoặc lịch sử cấu hình để hiểu trạng thái tài nguyên trước/sau thay đổi (nếu tổ chức đã bật).
-- **CloudMonitor** để so sánh tác động theo chỉ số và cảnh báo.
-- **Log ứng dụng, log truy cập và log CI/CD** để xác định chuỗi thời gian ở lớp workload.
-- **Nhật ký xác thực, quản trị RAM, ticket và quy trình change management** để xác minh người hoặc automation có thẩm quyền.
+- **Cloud Config** or configuration history to understand resource state before/after the change (if enabled by the organization).
+- **CloudMonitor** to compare impact via metrics and alerts.
+- **Application logs, access logs, and CI/CD logs** to build the workload-layer timeline.
+- **Authentication logs, RAM administration, tickets, and change management records** to verify authorized humans or automation.
 
-### Bước 6 — Lưu bằng chứng và khắc phục
+### Step 6 — Preserve Evidence and Remediate
 
-Đưa vào biên bản: thời gian chuẩn hóa, ID tài nguyên, account/region, `eventId`, `requestId`, tên API, danh tính, tham số liên quan, kết quả và nguồn log. Với sự cố bảo mật, giữ bản sao bằng chứng theo quy trình và phân quyền, thực hiện thay đổi khắc phục theo phê duyệt; tránh xóa ngay dữ liệu có thể cần để điều tra.
+Include in the report: normalized timestamps, resource IDs, account/region, `eventId`, `requestId`, API name, identity, relevant parameters, outcome, and log sources. For security incidents, preserve copies of evidence per procedure and access controls, and apply approved remediation; avoid immediately deleting data needed for investigation.
 
-## 8. Truy vấn trong SLS cho điều tra thường xuyên
+## 8. Querying in SLS for Routine Investigations
 
-Khi trail đã chuyển event vào **SLS Logstore**, người học có thể truy vấn theo nhiều trường và dựng dashboard. Tên trường thường dùng có tiền tố `event.` trong các bản ghi được lập chỉ mục, chẳng hạn `event.eventName`, `event.sourceIpAddress`, `event.userIdentity.userName`. Cú pháp cụ thể phụ thuộc vào cấu hình SLS, chỉ mục trường và phiên bản tính năng.
+Once a trail delivers events to an **SLS Logstore**, learners can query across fields and build dashboards. Commonly indexed field names carry the `event.` prefix, such as `event.eventName`, `event.sourceIpAddress`, and `event.userIdentity.userName`. Exact syntax depends on SLS setup, field indexing, and feature version.
 
-Ví dụ minh họa truy vấn tìm các management event đến từ một IP tài liệu `192.0.2.10`:
+Illustrative query finding management events originating from documentation IP `192.0.2.10`:
 
 ~~~sql
 * AND "event.eventCategory": Management
@@ -296,134 +296,134 @@ Ví dụ minh họa truy vấn tìm các management event đến từ một IP t
          "event.userIdentity.userName" AS userName
 ~~~
 
-Đây là mẫu dựa trên cấu trúc sự kiện đã được chuyển vào SLS; cần chọn đúng **time range** trong Console và đảm bảo các trường cần truy vấn có chỉ mục. IP `192.0.2.10` chỉ là địa chỉ ví dụ, phải thay bằng giá trị đã được phép điều tra. Tùy cách log được gửi và ánh xạ trường, truy vấn có thể cần hiệu chỉnh.
+This sample assumes events have been delivered into SLS; pick the correct **time range** in the Console and ensure queried fields are indexed. IP `192.0.2.10` is an example address and must be replaced with an authorized target value. Depending on how logs are delivered and fields mapped, queries may require adjustment.
 
-Khi tạo dashboard hoặc alert, các chỉ số có ích gồm:
+Useful dashboard and alert metrics include:
 
-| Chỉ số / truy vấn | Ý nghĩa | Gợi ý phản ứng |
+| Metric / query | Meaning | Suggested response |
 |---|---|---|
-| Số lượng API `Write` theo account, người dùng và giờ | Phát hiện đột biến thay đổi cấu hình | So sánh với maintenance window |
-| Nhiều API lỗi quyền từ cùng nguồn | Phát hiện sai cấu hình hoặc hành vi dò quyền | Kiểm tra danh tính và IP |
-| Thay đổi RAM policy, tạo AccessKey hoặc role | Nhận biết thay đổi bề mặt phân quyền | Rà soát phê duyệt và quyền mới |
-| Sửa hoặc vô hiệu hóa trail | Nhận diện rủi ro mất dấu vết | Cảnh báo đội audit và kiểm tra giao nhận |
-| Thao tác nhạy cảm ngoài giờ | Hỗ trợ rà soát bất thường | Đối chiếu lịch trực và ticket |
-| Sự kiện `ConsoleSignin` bất thường | Tìm hoạt động đăng nhập đáng chú ý | Kiểm tra MFA, nguồn đăng nhập và phiên |
+| Count of `Write` APIs by account, user, and hour | Detects spikes in configuration changes | Compare against maintenance windows |
+| Repeated permission-denied APIs from the same source | Detects misconfiguration or privilege probing | Inspect identity and IP |
+| Changes to RAM policies, AccessKey creation, or roles | Detects changes to permission surface | Review approvals and new privileges |
+| Trail modified or disabled | Detects risk of audit trail loss | Alert audit team and verify delivery |
+| Sensitive actions outside business hours | Supports anomaly review | Cross-check on-call roster and tickets |
+| Unusual `ConsoleSignin` events | Flags notable sign-in activity | Check MFA, login source, and session |
 
-**Không dùng một điều kiện đơn lẻ như IP khác thường để kết luận xâm nhập.** VPN, NAT, hệ thống tự động và hạ tầng cloud trung gian có thể làm IP nguồn khác kỳ vọng. Cảnh báo cần đi kèm ngữ cảnh, ngưỡng và bước xác minh.
+**Never conclude an intrusion occurred from a single condition like an unusual IP alone.** VPNs, NATs, automated systems, and intermediate cloud infrastructure can produce unexpected source IPs. Alerts need context, thresholds, and verification steps.
 
-## 9. Phân quyền và bảo vệ dấu vết kiểm toán
+## 9. Authorization and Protecting the Audit Trail
 
-Một thiết kế an toàn phải coi nhật ký audit là tài sản quan trọng của tổ chức. Nếu người có quyền vận hành ứng dụng đồng thời có quyền xóa trail, xóa bucket log hoặc rút ngắn retention, họ có thể vô tình hoặc cố ý khiến cuộc điều tra thiếu bằng chứng.
+A secure design treats audit logs as a critical organizational asset. If someone operating applications also holds permission to delete trails, delete log buckets, or shorten retention, they can accidentally or intentionally deprive investigations of evidence.
 
-**Các nguyên tắc nên áp dụng:**
+**Principles to apply:**
 
-- **Least privilege:** phân quyền riêng giữa người xem sự kiện, người quản trị cấu hình trail và người quản trị nơi lưu trữ log.
-- **Separation of duties:** tài khoản vận hành workload không đương nhiên có quyền sửa hệ thống audit trung tâm.
-- **MFA và danh tính tạm thời:** bảo vệ account quản trị; ưu tiên RAM role/STS cho workload và automation.
-- **Bảo vệ dữ liệu lưu trữ:** giới hạn quyền xóa/sửa, thiết lập cơ chế retention, versioning hoặc khả năng bảo vệ log theo sản phẩm và yêu cầu tổ chức.
-- **Kiểm tra trail liên tục:** giám sát trạng thái bật/tắt, thay đổi cấu hình, quyền giao nhận và độ trễ log.
-- **Quản lý dữ liệu nhạy cảm:** hạn chế chia sẻ raw logs; quản lý ai được xem thông tin request, source IP, ARN hoặc tài khoản.
-- **Kiểm soát thời gian:** đồng bộ thời gian hệ thống ứng dụng và ghi rõ múi giờ trong mọi báo cáo.
+- **Least privilege:** Separate permissions among event viewers, trail configuration admins, and log storage admins.
+- **Separation of duties:** Workload operations accounts should not automatically hold permissions to alter the central audit system.
+- **MFA and temporary identities:** Protect admin accounts; prefer RAM roles/STS for workloads and automation.
+- **Protect stored data:** Restrict delete/modify permissions and configure retention, versioning, or log protection capabilities per product and organizational policy.
+- **Continuous trail checks:** Monitor enabled/disabled status, configuration edits, delivery permissions, and log latency.
+- **Manage sensitive data:** Limit sharing of raw logs; govern who may view request parameters, source IPs, ARNs, or account details.
+- **Time synchronization:** Synchronize application system clocks and state time zones explicitly in all reports.
 
-ActionTrail ghi nhận thao tác quản trị và hỗ trợ điều tra, nhưng không thể tự chứng minh rằng tất cả hành động đã được phê duyệt hoặc mọi sự kiện đều đầy đủ nếu cấu hình thu thập/retention đã sai. Do đó cần kiểm thử khả năng truy vết thường xuyên.
+ActionTrail records administrative operations and aids investigations, but cannot prove all actions were approved or all events are complete if collection/retention was misconfigured. Test traceability regularly.
 
-## 10. Vận hành và kiểm soát chi phí
+## 10. Operations and Cost Control
 
-Lưu log càng chi tiết và lâu dài càng hữu ích cho kiểm toán, nhưng cũng tăng dữ liệu và chi phí. Chọn chính sách thu thập dựa trên độ nhạy của hệ thống, yêu cầu tuân thủ và ngân sách.
+More detailed and longer log retention improves auditability, while increasing data volume and cost. Choose collection policies based on system sensitivity, compliance requirements, and budget.
 
-| Quyết định vận hành | Lợi ích | Chi phí / rủi ro cần cân nhắc |
+| Operational decision | Benefit | Cost / risk to consider |
 |---|---|---|
-| Giữ management events dài hạn qua trail | Điều tra thay đổi sau hơn 90 ngày | Lưu trữ, truy vấn và quyền truy cập đích |
-| Thu data events OSS khi cần | Điều tra truy cập đối tượng dữ liệu | Khối lượng sự kiện lớn, chi phí ingest/storage |
-| SLS cho audit truy vấn thường xuyên | Tìm nhanh, thống kê, cảnh báo | Chỉ mục, dung lượng giữ log, tần suất truy vấn |
-| OSS cho archive dài hạn | Lưu dữ liệu qua nhiều kỳ audit | Chi phí lưu, truy xuất, chuyển lớp lưu trữ |
-| Multi-account trail | Giám sát tập trung | Quản lý quyền, phạm vi member và dung lượng toàn tổ chức |
-| Cảnh báo theo hành động nhạy cảm | Rút ngắn thời gian phát hiện | Nhiều cảnh báo sai nếu thiếu ngữ cảnh và ngưỡng |
+| Retain management events long-term via trail | Investigate changes beyond 90 days | Storage, queries, and destination access control |
+| Collect OSS data events when needed | Investigate data object access | High event volume, ingestion/storage cost |
+| SLS for frequently queried audits | Fast search, statistics, alerting | Indexing, retention volume, query frequency |
+| OSS for long-term archival | Preserve data across audit cycles | Storage, retrieval, and storage-class transition fees |
+| Multi-account trail | Centralized monitoring | Permission management, member scope, org-wide volume |
+| Alerts on sensitive actions | Shorten detection time | Alert fatigue if context and thresholds are missing |
 
-**Cách lập ngân sách:** đo lượng sự kiện theo ngày của môi trường lab, ước lượng quy mô production theo số account và service, xác định thời gian giữ theo chính sách, sau đó đối chiếu bảng giá SLS/OSS và hoạt động truy vấn thực tế. Những thay đổi như bật data events trên bucket có lượng truy cập cao cần được kiểm tra chi phí trước.
+**Budgeting approach:** Measure daily event volume in a lab environment, estimate production scale by account and service count, define retention per policy, and cross-check SLS/OSS pricing and actual query usage. Changes like enabling data events on high-traffic buckets must be cost-checked beforehand.
 
-Bên cạnh đó, cần lập bài kiểm tra định kỳ: phát sinh một thao tác đọc đơn giản, xác nhận có bản ghi, kiểm tra thời gian xuất hiện ở Console/SLS, xác thực đích nhận và thử tìm lại sự kiện theo một mã đã lưu. Việc này phát hiện sớm cấu hình trail sai hoặc log ngừng chuyển.
+Additionally, run periodic health checks: issue a simple read call, confirm a record appears, check appearance latency in Console/SLS, verify the destination target, and test locating the event by a saved ID. This catches misconfigured trails or stalled delivery early.
 
-## 11. Thực hành: truy vết một thao tác chỉ đọc
+## 11. Practice Lab: Tracing a Read-Only Operation
 
-**Bối cảnh lab:** bạn là thành viên đội nền tảng của một hệ thống thương mại điện tử trên Alibaba Cloud. Đội cần chứng minh có thể truy vết các lệnh vận hành ECS trước khi cho phép tự động hóa thay đổi network và triển khai.
+**Lab context:** You are on the platform team of an e-commerce system on Alibaba Cloud. The team needs to prove ECS operational commands are traceable before permitting automated network changes and deployments.
 
-**Điều kiện:** có tài khoản lab, quyền truy vấn ECS và quyền xem ActionTrail. Bài tập không yêu cầu tạo ECS, mở security group hoặc bật dịch vụ tính phí. Nếu account không có ECS nào, vẫn có thể thử một thao tác đọc phù hợp.
+**Prerequisites:** A lab account, ECS read permissions, and ActionTrail viewing permissions. This exercise does not require creating ECS instances, opening security groups, or enabling paid services. Even if the account has no ECS instances, you can still run an appropriate read call.
 
-### Phần A — Phát sinh một yêu cầu có kiểm soát
+### Part A — Generate a Controlled Request
 
-Ở Cloud Shell hoặc CLI được cấu hình cho tài khoản lab, gọi:
+In Cloud Shell or a CLI configured for the lab account, run:
 
 ~~~bash
 aliyun ecs DescribeInstances --RegionId ap-southeast-1 --PageSize 10
 ~~~
 
-Ghi lại thời điểm gọi, múi giờ, danh tính sử dụng, region và `RequestId` trong phản hồi nếu thành công. Không đưa credentials hoặc AccessKey Secret vào báo cáo.
+Record the invocation timestamp, time zone, identity used, region, and `RequestId` from the response if successful. Do not put credentials or AccessKey Secrets in the report.
 
-### Phần B — Tìm sự kiện trong ActionTrail
+### Part B — Locate the Event in ActionTrail
 
-1. Mở ActionTrail Console, chọn region Singapore.
-2. Đặt khoảng thời gian bao gồm lúc gọi API; chờ đủ thời gian để sự kiện xuất hiện theo đặc tính của Event Query.
-3. Lọc dịch vụ ECS hoặc tên API `DescribeInstances`.
-4. Mở JSON của sự kiện phù hợp, đối chiếu `eventTime`, `userIdentity`, `sourceIpAddress`, `requestId` và `eventRW`.
-5. Nếu không thấy, kiểm tra lại account, region, khoảng thời gian, quyền xem event, và độ trễ ghi nhận trước khi đưa ra kết luận.
+1. Open the ActionTrail Console and select the Singapore region.
+2. Set a time range covering the API call; allow sufficient time for the event to appear per Event Query behavior.
+3. Filter by ECS service or API name `DescribeInstances`.
+4. Open the JSON of the matching event and inspect `eventTime`, `userIdentity`, `sourceIpAddress`, `requestId`, and `eventRW`.
+5. If missing, re-check account, region, time range, event viewing permissions, and ingestion latency before drawing conclusions.
 
-Một `DescribeInstances` có thể được ghi là management event dạng `Read`; điều kiện lọc chỉ sự kiện `Write` sẽ làm bỏ sót bài thực hành này.
+A `DescribeInstances` call may be recorded as a `Read` management event; filtering strictly for `Write` events will miss this exercise.
 
-### Phần C — Lập biên bản
+### Part C — Document the Record
 
-| Trường cần ghi | Giá trị thực tế của lab |
+| Field to record | Actual lab value |
 |---|---|
-| Account/role đã xác minh | … |
-| Thời gian phát sinh (UTC) | … |
+| Verified account/role | … |
+| Occurrence time (UTC) | … |
 | Region | `ap-southeast-1` |
 | API | `DescribeInstances` |
 | Event ID | … |
 | Request ID | … |
 | Event RW | … |
 | Identity type / username | … |
-| Source IP / UserAgent (nếu có) | … |
-| Trạng thái đối chiếu | Khớp / chưa khớp / cần bổ sung |
+| Source IP / UserAgent (if present) | … |
+| Correlation status | Matched / unmatched / needs follow-up |
 
-**Tiêu chí đạt:** giải thích được bằng chứng giúp ghép sự kiện với lời gọi, lý do sự kiện có thể chưa xuất hiện ngay và việc cần làm để giữ audit quá 90 ngày.
+**Passing criteria:** Explain the evidence linking the event to the invocation, why an event may not appear immediately, and what is required to retain audits beyond 90 days.
 
-### Bài tập tình huống mở rộng
+### Extended Scenario Exercise
 
-Giả sử lúc 15:00 UTC+7 có thay đổi bất ngờ trên VPC trong production, nhưng đội chỉ phát hiện vào ngày hôm sau. Hãy mô tả cách:
+Suppose at 15:00 UTC+7 an unexpected VPC change occurred in production, but the team only discovered it the next day. Describe how to:
 
-1. Xác định đúng account, region, ID tài nguyên và chuyển giờ UTC+7 sang UTC.
-2. Lọc management events dạng `Write` và mở bản ghi tương ứng.
-3. Kiểm tra `userIdentity`, `eventName`, `requestParameters`, `requestId` cùng dấu vết role/session.
-4. So sánh với Cloud Config, lịch triển khai và ticket change request.
-5. Báo cáo kết luận có căn cứ, phân biệt **yêu cầu đã được gửi**, **kết quả API trả về** và **trạng thái tài nguyên hiện tại**.
+1. Identify the right account, region, resource ID, and convert UTC+7 to UTC.
+2. Filter `Write` management events and open the corresponding record.
+3. Inspect `userIdentity`, `eventName`, `requestParameters`, `requestId`, and role/session traces.
+4. Compare with Cloud Config, deployment schedules, and change request tickets.
+5. Report an evidence-backed conclusion distinguishing **submitted request**, **returned API outcome**, and **current resource state**.
 
-## 12. Các lỗi hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “Có ActionTrail nên mọi thao tác với dữ liệu OSS đều được ghi.” | Mặc định chỉ có management events; cần trail và cấu hình data events nếu muốn thu thập hoạt động dữ liệu được hỗ trợ. |
-| “Không tìm thấy log ngay sau khi gọi API nghĩa là không có thao tác.” | Event Query có độ trễ; kiểm tra lại thời gian, region, account, loại sự kiện và quyền. |
-| “90 ngày mặc định nghĩa là đã đủ cho mọi chính sách tuân thủ.” | Thời gian lưu theo yêu cầu tổ chức có thể dài hơn; cần cấu hình trail và retention tại đích. |
-| “Tạo trail bây giờ sẽ tự có lịch sử mấy năm trước.” | Trail thu thập sự kiện mới; việc bù lịch sử có giới hạn và điều kiện riêng. |
-| “Log ghi tên RAM user thì chắc chắn người đó trực tiếp thao tác.” | RAM credentials có thể được dùng bởi chương trình hoặc bị lộ; cần ghép các nguồn chứng cứ. |
-| “Thao tác được ghi thì chắc chắn đã thành công.” | Phải xem mã lỗi, kết quả trả về và trạng thái thực tế. |
-| “SLS và OSS chỉ khác tên sản phẩm.” | SLS tối ưu tra cứu/phân tích; OSS phù hợp lưu trữ tệp/archival, với cấu hình và chi phí khác nhau. |
-| “Audit log có thể thay thế log lỗi ứng dụng.” | ActionTrail theo dõi hoạt động cloud; log ứng dụng và metric quan sát một lớp khác. |
+| "With ActionTrail, all operations on OSS data are logged." | Only management events are included by default; trails and data-event configs are needed for supported data operations. |
+| "Not finding a log right after an API call means no action occurred." | Event Query has latency; re-check time, region, account, event category, and permissions. |
+| "The 90-day default satisfies all compliance policies." | Organizational retention rules may be longer; configure trails and destination retention. |
+| "Creating a trail today automatically captures years of past history." | Trails capture new events; historical backfill has specific limits and eligibility rules. |
+| "A log naming a RAM user proves that person directly performed the action." | RAM credentials can be used by programs or leaked; correlate multiple evidence sources. |
+| "A logged operation guarantees it succeeded." | Check error codes, return elements, and actual resource state. |
+| "SLS and OSS differ only in product name." | SLS optimizes search/analytics; OSS suits file/archival storage with different configs and pricing. |
+| "Audit logs can replace application error logs." | ActionTrail tracks cloud operations; application logs and metrics observe a different layer. |
 
-## 13. Tổng kết kiến thức và nguồn tra cứu
+## 13. Knowledge Summary and Reference Sources
 
-ActionTrail là lớp bằng chứng quan trọng trong kiến trúc quản trị Alibaba Cloud. Với **Tài khoản và quản trị tài nguyên**, người học cần luôn nắm bốn trục điều tra: **danh tính — hành động — thời gian — phạm vi**. Kết hợp thêm `requestId`, kết quả API và trạng thái hệ thống sẽ giúp chuyển từ nghi ngờ sang kết luận có thể kiểm chứng.
+ActionTrail is a vital evidence layer in Alibaba Cloud governance architecture. Under **Accounts and Resource Governance**, always keep four investigation axes in mind: **identity — action — time — scope**. Combining `requestId`, API outcomes, and system state turns suspicion into verifiable conclusions.
 
-Kiến thức này được dùng trực tiếp khi làm việc với **RAM và Resource Directory**, kiểm soát thay đổi **VPC/ECS/OSS/cơ sở dữ liệu**, kiểm toán thao tác triển khai **container/serverless**, và tổ chức hệ thống **giám sát/cảnh báo** phù hợp ngân sách. Trong hệ thống production, hãy cấu hình cơ chế lưu audit và quyền truy cập trước khi cần điều tra sự cố.
+This knowledge applies directly when working with **RAM and Resource Directory**, controlling changes to **VPC/ECS/OSS/databases**, auditing **container/serverless** deployments, and organizing cost-effective **monitoring/alerting**. In production systems, configure audit retention and access controls before an incident requires investigation.
 
-**Tài liệu chính thức nên kiểm tra khi triển khai:**
+**Official documentation to verify during implementation:**
 
-- [ActionTrail – Tổng quan sản phẩm](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail): loại sự kiện và hành vi thu thập mặc định.
-- [Management event structure](https://www.alibabacloud.com/help/en/actiontrail/user-guide/management-event-structure): định nghĩa các trường `eventId`, `userIdentity`, `eventRW`, `requestId` và thời gian.
-- [Query events in the ActionTrail console](https://www.alibabacloud.com/help/en/actiontrail/user-guide/query-events-in-the-actiontrail-console): các bộ lọc, region và giới hạn truy vấn.
-- [Create a single-account trail](https://www.alibabacloud.com/help/en/actiontrail/user-guide/create-a-single-account-trail): tạo trail chuyển sự kiện.
-- [Overview of multi-account trails](https://www.alibabacloud.com/help/en/actiontrail/user-guide/overview-2): thu thập tập trung từ Resource Directory.
-- [Advanced event query](https://www.alibabacloud.com/help/en/actiontrail/use-advanced-event-query-feature-to-query-events): tra cứu theo điều kiện mở rộng và dữ liệu dài hạn.
-- [Analyze events with SLS](https://www.alibabacloud.com/help/en/actiontrail/use-cases/use-log-service-to-analyze-events): ví dụ điều tra và phân tích log.
+- [ActionTrail – Product Overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail): event types and default collection behavior.
+- [Management event structure](https://www.alibabacloud.com/help/en/actiontrail/user-guide/management-event-structure): definitions of `eventId`, `userIdentity`, `eventRW`, `requestId`, and timestamps.
+- [Query events in the ActionTrail console](https://www.alibabacloud.com/help/en/actiontrail/user-guide/query-events-in-the-actiontrail-console): filters, regions, and query limits.
+- [Create a single-account trail](https://www.alibabacloud.com/help/en/actiontrail/user-guide/create-a-single-account-trail): creating an event delivery trail.
+- [Overview of multi-account trails](https://www.alibabacloud.com/help/en/actiontrail/user-guide/overview-2): centralized collection from Resource Directory.
+- [Advanced event query](https://www.alibabacloud.com/help/en/actiontrail/use-advanced-event-query-feature-to-query-events): extended conditional queries and long-term data.
+- [Analyze events with SLS](https://www.alibabacloud.com/help/en/actiontrail/use-cases/use-log-service-to-analyze-events): log investigation and analysis examples.
 
-Tài liệu sản phẩm và giao diện Alibaba Cloud có thể tiếp tục được cập nhật. Khi triển khai thực tế, cần kiểm tra hỗ trợ event theo dịch vụ, quyền RAM cần thiết, đặc tính region, khả năng truy vấn, giới hạn và bảng giá tại thời điểm triển khai.
+Alibaba Cloud product documentation and interfaces continue to evolve. In real deployments, verify per-service event support, required RAM permissions, region specifics, query capabilities, limits, and pricing at deployment time.

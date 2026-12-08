@@ -1,270 +1,270 @@
-# Kiểm tra thành phần bên ngoài và vấn đề đã được nhận diện
+# Checking External Components and Known Issues
 
-> **Chương:** Kiểm tra tự động  
-> **Học phần:** CODE_QUALITY_FUNDAMENTALS — Hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Automated Checks  
+> **Module:** CODE_QUALITY_FUNDAMENTALS — Understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-Một ứng dụng Java có thể vượt qua toàn bộ unit test và quy tắc định dạng nhưng vẫn phụ thuộc vào thư viện chứa lỗ hổng đã được công bố. Mã do nhóm tự viết không nhất thiết có lỗi, song ứng dụng có thể đưa dữ liệu không tin cậy vào một bộ phân tích tệp, trình xử lý JSON hoặc thành phần nén có vấn đề. Ngược lại, một báo cáo tự động gắn nhãn “nguy cơ cao” cho thư viện cũng chưa đủ để kết luận mọi cách sử dụng thư viện đó đều có thể bị khai thác.
+A Java application can pass all unit tests and formatting rules yet still depend on a library containing a published vulnerability. Team-authored code need not have bugs itself, yet the application may feed untrusted data into a flawed file parser, JSON processor, or compression component. Conversely, an automated report marking a library "high risk" is insufficient by itself to conclude every usage of that library is exploitable.
 
-Vì vậy, **kiểm tra tự động thành phần bên ngoài** cần giải quyết hai công việc khác nhau nhưng liên quan:
+Therefore, **automated checking of external components** must solve two distinct yet related tasks:
 
-1. **Phát hiện và truy vết:** biết bản build thực sự sử dụng những thành phần và phiên bản nào, bao gồm phụ thuộc trực tiếp, bắc cầu và công cụ build phù hợp với phạm vi quét.
-2. **Đánh giá và xử lý:** đối chiếu thành phần với những vấn đề đã được nhận diện, xác minh điều kiện ảnh hưởng, quyết định cách khắc phục rồi kiểm tra lại hiện vật sau thay đổi.
+1. **Discovery and traceability:** knowing which components and versions the build actually uses, including direct dependencies, transitive dependencies, and build tools matching the scan scope.
+2. **Assessment and remediation:** matching components against known issues, verifying impact conditions, choosing remediation, and re-verifying artifacts after changes.
 
-Hoạt động này thường được gọi là **Software Composition Analysis (SCA)**. Nó bổ sung cho kiểm thử chức năng, phân tích tĩnh mã nguồn, kiểm tra cấu hình và kiểm soát chuỗi cung ứng. Trong học phần **CODE_QUALITY_FUNDAMENTALS**, mục tiêu là hiểu cách các bằng chứng tự động giúp mã **đáng tin cậy, dễ đánh giá và dễ thay đổi**, chứ không chỉ học một lệnh chạy scanner.
+This activity is commonly called **Software Composition Analysis (SCA)**. It complements functional testing, source static analysis, configuration checks, and supply-chain controls. In **CODE_QUALITY_FUNDAMENTALS**, the goal is to understand how automated evidence keeps code **reliable, evaluable, and easy to change**, rather than merely learning one scanner command.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phụ thuộc được **khai báo** với phụ thuộc đã được **giải quyết và đóng gói**.
-- Hiểu cách scanner đối chiếu danh tính/phiên bản với advisory và vì sao cần review kết quả.
-- Đọc cảnh báo về lỗ hổng, thành phần lỗi thời, nguồn không được phê duyệt và chính sách bản quyền theo đúng phạm vi.
-- Truy ngược một phụ thuộc bắc cầu trong Gradle hoặc Maven, chọn cách xử lý phù hợp và xác minh bản vá.
-- Đề xuất một quy trình CI có ngưỡng kiểm soát, ngoại lệ có thời hạn và trách nhiệm rõ ràng.
-- Biết những gì SCA **không thể chứng minh**, đặc biệt khi thư viện xử lý đầu vào nguy hiểm.
+- Distinguish **declared** dependencies from **resolved and packaged** dependencies.
+- Understand how scanners match identity/versions against advisories and why results require review.
+- Read warnings about vulnerabilities, end-of-life components, unapproved sources, and license policies in proper scope.
+- Trace a transitive dependency in Gradle or Maven, select an appropriate fix, and verify the patch.
+- Propose a CI workflow with control thresholds, time-bound exceptions, and clear accountability.
+- Know what SCA **cannot prove**, especially when libraries process dangerous inputs.
 
-## 1. Tại sao quét mã của nhóm thôi là chưa đủ?
+## 1. Why scanning only your own code is not enough
 
-Giả sử dịch vụ nhận tệp tài liệu có đồ thị phụ thuộc minh họa:
+Suppose a document-ingestion service has the following illustrative dependency graph:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Java"] --> B["document-reader 2.4.1"]
+    A["Java application"] --> B["document-reader 2.4.1"]
     A --> C["logging-api 1.2.0"]
     B --> D["document-codec 1.8.0"]
     D --> E["compression-core 3.1.0"]
-    F["Plugin build"] --> G["Artifact triển khai"]
-    A -. "được build thành" .-> G
+    F["Build plugin"] --> G["Deployment artifact"]
+    A -. "built into" .-> G
 ```
 
-Mọi tên nhóm/gói và phiên bản trong ví dụ là **giả định**, không phải thư viện hay lỗ hổng thực đã được xác minh.
+All group/package names and versions in this example are **hypothetical**, not real verified libraries or vulnerabilities.
 
-Nhóm phát triển chỉ khai báo `document-reader` và `logging-api`, nhưng runtime có thể còn sử dụng `document-codec` và `compression-core` do thư viện đầu kéo vào. Một cảnh báo về `document-codec` cần được xem xét dù nhóm chưa từng tự viết dòng `implementation("...:document-codec:...")`.
+The development team only declares `document-reader` and `logging-api`, yet runtime may also use `document-codec` and `compression-core` pulled in by the first library. A warning on `document-codec` must be reviewed even though the team never wrote `implementation("...:document-codec:...")`.
 
-Ngoài runtime, plugin build có thể thực thi mã trong lúc tạo artifact. Nó không nhất thiết xuất hiện ở `runtimeClasspath`, nhưng vẫn có thể ảnh hưởng tính tin cậy của bản phát hành và quyền truy cập tài nguyên CI.
+Beyond runtime, a build plugin can execute code while assembling artifacts. It need not appear on `runtimeClasspath`, yet it can still affect release integrity and access CI runner permissions.
 
-| Thành phần | Vai trò | Điều cần kiểm tra |
+| Component | Role | What to check |
 | --- | --- | --- |
-| Phụ thuộc trực tiếp | Nhóm chủ động lựa chọn và khai báo | Tên, phiên bản, nguồn, advisory, cập nhật |
-| Phụ thuộc bắc cầu | Được kéo vào qua quan hệ phụ thuộc khác | Đường đi, phiên bản được chọn, khả năng thay thế |
-| Dependency ở test/compile | Tham gia kiểm thử hoặc biên dịch | Quyền thực thi, rủi ro CI, phạm vi scanner |
-| Build plugin/tool | Chạy tác vụ cấu hình hoặc tạo artifact | Nguồn plugin, phiên bản, quyền của runner, bản phát hành |
-| JDK/base image | Nền tảng chạy hoặc đóng gói | Phiên bản, bản vá, thành phần hệ điều hành, provenance |
+| Direct dependency | Explicitly chosen and declared by the team | Name, version, source, advisories, updates |
+| Transitive dependency | Pulled in through another dependency | Dependency path, resolved version, replaceability |
+| Test/compile dependency | Participates in testing or compilation | Execution privileges, CI risk, scanner scope |
+| Build plugin/tool | Runs configuration or artifact creation tasks | Plugin origin, version, runner permissions, releases |
+| JDK/base image | Runtime or packaging platform | Version, patches, OS packages, provenance |
 
-**Quét đúng phạm vi** quan trọng hơn một nhãn “đã chạy scan”. Nếu chỉ quét những dependency runtime mà bỏ qua plugin có quyền xuất bản, báo cáo đó không thể được diễn giải là đã kiểm tra đầy đủ chuỗi build.
+**Scanning the right scope** matters more than a "scan ran" badge. Scanning only runtime dependencies while ignoring plugins with publishing permissions cannot be interpreted as verifying the full build chain.
 
-## 2. Một “vấn đề đã được nhận diện” có thể là gì?
+## 2. What can a "known issue" be?
 
-Không phải mọi cảnh báo liên quan dependency đều cùng ý nghĩa, mức nghiêm trọng hoặc cách xử lý.
+Not every dependency-related warning carries the same meaning, severity, or remediation path.
 
-### 2.1. Lỗ hổng đã được công bố
+### 2.1. Published vulnerabilities
 
-Một bản ghi advisory mô tả lỗi hoặc điểm yếu ở một sản phẩm/thành phần, các phiên bản có thể bị ảnh hưởng, điều kiện khai thác và thông tin khắc phục nếu có. Hệ thống nhận diện có thể sử dụng các mã như **CVE**, **GHSA** hoặc định danh advisory khác tùy nguồn.
+An advisory record describes a flaw or weakness in a product/component, potentially affected versions, exploitation conditions, and remediation info if available. Identification systems may use codes such as **CVE**, **GHSA**, or other advisory identifiers depending on the source.
 
-Các cơ sở dữ liệu và dịch vụ tư vấn bảo mật có phạm vi và thời điểm cập nhật khác nhau. Cùng một thành phần có thể được ánh xạ theo những định danh khác nhau; việc đối chiếu cần tránh **đếm trùng một vấn đề** hoặc nhận diện nhầm gói có tên giống nhau.
+Security databases and advisory feeds differ in coverage and update timing. The same component may map to different identifiers; matching must avoid **double-counting one issue** or misidentifying similarly named packages.
 
-### 2.2. Thành phần hết hỗ trợ hoặc không còn được duy trì
+### 2.2. End-of-life or unmaintained components
 
-Một dự án đã ngừng bảo trì chưa chắc chứa lỗ hổng đã được biết đến. Tuy nhiên, nếu có lỗi hoặc cần bản vá tương thích, nhóm có thể không có đường cập nhật đáng tin cậy.
+An unmaintained project does not necessarily have known vulnerabilities. However, if a bug surfaces or a compatibility patch is needed, the team may lack a reliable upgrade path.
 
-Tín hiệu tự động có thể dựa trên ngày phát hành, metadata hoặc danh sách trạng thái hỗ trợ. Đây là **chỉ dấu cần đánh giá**, không phải kết luận tự động rằng mọi thư viện lâu không cập nhật đều nguy hiểm.
+Automated signals may rely on release dates, metadata, or support-status lists. These are **signals for evaluation**, not automatic proof that every library without recent releases is dangerous.
 
-### 2.3. Phiên bản hoặc nguồn phân phối không phù hợp chính sách
+### 2.3. Versions or distribution sources violating policy
 
-Một bản build có thể tải artifact từ repository chưa được phê duyệt, sử dụng phiên bản động hoặc có thay đổi bất ngờ ở đồ thị phụ thuộc. Kiểm tra tự động có thể phát hiện sai lệch với allowlist, lockfile hoặc metadata xác minh.
+A build may download artifacts from an unapproved repository, use dynamic versions, or show unexpected dependency graph changes. Automated checks can detect deviations from allowlists, lockfiles, or verification metadata.
 
-Đây là **vấn đề kiểm soát nguồn và tính tái lập**, không đồng nghĩa mọi trường hợp đã phát hiện mã độc. Mức độ xử lý phụ thuộc chính sách tin cậy của dự án.
+This is a **source-control and reproducibility issue**, not proof of malware in every case. Handling depends on the project's trust policy.
 
-### 2.4. Giấy phép sử dụng không phù hợp
+### 2.4. Incompatible licenses
 
-Một công cụ phân tích thành phần có thể báo cáo giấy phép (*license*) và so sánh với chính sách của tổ chức. Đây chủ yếu là **rủi ro tuân thủ/pháp lý** và điều kiện phân phối, không phải lỗ hổng kỹ thuật. Kết quả phát hiện giấy phép bằng heuristic cần được đối chiếu khi có xung đột hoặc dữ liệu thiếu.
+A composition analysis tool may report *licenses* and compare them against organizational policy. This is primarily a **compliance/legal risk** and distribution condition, not a technical vulnerability. Heuristic license detection results must be cross-checked when conflicts or missing data occur.
 
-### 2.5. Bằng chứng hoặc metadata chưa đầy đủ
+### 2.5. Incomplete evidence or metadata
 
-Thiếu phiên bản, thiếu nguồn phát hành, không xác định được danh tính, không có digest đáng tin cậy hoặc SBOM không đầy đủ đều làm giảm khả năng đánh giá. **Không có bằng chứng về vấn đề** khác với **có bằng chứng rằng không có vấn đề**.
+Missing versions, missing origins, unresolved identity, missing trusted digests, or incomplete SBOMs all reduce evaluability. **No evidence of an issue** differs from **evidence that no issue exists**.
 
-| Nhóm cảnh báo | Câu hỏi cần trả lời | Hướng xử lý thường gặp |
+| Warning category | Question to answer | Typical remediation direction |
 | --- | --- | --- |
-| Lỗ hổng đã biết | Phiên bản và đường sử dụng có bị ảnh hưởng không? | Nâng cấp, giảm thiểu, cô lập, đánh giá rủi ro |
-| Không còn bảo trì | Ai có thể sửa khi xảy ra sự cố? | Thay thế, fork có quản lý, giảm phụ thuộc |
-| Nguồn không được duyệt | Tại sao artifact đến từ kho này? | Chặn tải, kiểm tra nguồn, điều chỉnh repository policy |
-| Sai lệch lockfile/verification | Artifact hoặc graph có đổi ngoài dự kiến không? | Review thay đổi, cập nhật metadata sau xác minh |
-| Giấy phép chưa phù hợp | Điều kiện sử dụng/phân phối là gì? | Review với người chịu trách nhiệm chính sách |
-| Danh tính không xác định | Scanner đã đối chiếu đúng component chưa? | Bổ sung metadata, xác minh artifact thực tế |
+| Known vulnerability | Are the version and usage path affected? | Upgrade, mitigate, isolate, assess risk |
+| Unmaintained | Who can fix things if an incident occurs? | Replace, managed fork, reduce coupling |
+| Unapproved source | Why did the artifact come from this repo? | Block download, verify source, adjust repository policy |
+| Lockfile/verification mismatch | Did artifacts or the graph change unexpectedly? | Review diff, update metadata after verification |
+| Incompatible license | What are the usage/distribution terms? | Review with policy owners |
+| Unidentified component | Did the scanner match the right component? | Add metadata, verify actual artifact |
 
-## 3. Đầu vào đúng quyết định chất lượng của kết quả tự động
+## 3. Accurate inputs determine automated result quality
 
-Một scanner cần biết **chính xác thành phần nào** được sử dụng. Chỉ tìm văn bản trong file build là chưa đủ vì trình giải quyết phụ thuộc có thể lựa chọn phiên bản thông qua constraint, BOM, lockfile, rule hoặc quan hệ bắc cầu.
+A scanner needs to know **exactly which components** are used. Searching text inside build files is insufficient because dependency resolvers pick versions via constraints, BOMs, lockfiles, rules, or transitive relationships.
 
-### 3.1. Khai báo chưa chắc là phiên bản resolved
+### 3.1. Declared does not equal resolved version
 
-Ví dụ Gradle Kotlin DSL, với tên gói giả định:
+Gradle Kotlin DSL example using hypothetical coordinates:
 
 ```kotlin
 dependencies {
     implementation("com.example.docs:document-reader:2.4.1")
-    // Có thể kéo document-codec qua đồ thị phụ thuộc.
+    // May pull in document-codec through the dependency graph.
 }
 ```
 
-Giả sử một module khác yêu cầu `document-codec:1.8.2` còn `document-reader` yêu cầu `1.8.0`. Phiên bản thực tế trong một cấu hình có thể được Gradle chọn theo các quy tắc giải quyết phụ thuộc và constraint của dự án. **Không được suy phiên bản chạy thực tế chỉ từ một dòng khai báo của thư viện cha.**
+Suppose another module requests `document-codec:1.8.2` while `document-reader` requests `1.8.0`. The actual version in a configuration may be chosen by Gradle per dependency resolution rules and project constraints. **Never infer the running version solely from one line declaring a parent library.**
 
-Các nguồn dữ liệu hữu ích:
+Useful data sources:
 
-| Nguồn | Cung cấp gì? | Giới hạn cần nhớ |
+| Source | What does it provide? | Limitations to remember |
 | --- | --- | --- |
-| File build | Phụ thuộc trực tiếp, repository, plugin và quy tắc chọn | Có thể không hiển thị toàn bộ graph đã resolve |
-| Dependency graph resolved | Những phiên bản được chọn và quan hệ kéo vào | Cần đúng configuration và module; không tự xác minh tính an toàn |
-| Lockfile | Ghi nhận phiên bản resolved theo phạm vi khóa | Không chứng minh byte artifact đúng hoặc không có lỗ hổng |
-| Verification metadata | Giúp xác minh checksum/chữ ký theo cấu hình | Bằng chứng phải xuất phát từ nguồn đáng tin; không đánh giá mã |
-| SBOM | Danh mục thành phần của một phạm vi sản phẩm/build | Chất lượng phụ thuộc độ đầy đủ, độ mới và cách tạo |
-| Artifact/container thực tế | Những byte và thành phần đã đóng gói | Phải liên kết đúng với bản triển khai và môi trường |
+| Build file | Direct dependencies, repositories, plugins, selection rules | May not show the complete resolved graph |
+| Resolved dependency graph | Selected versions and incoming paths | Requires the right configuration and module; does not verify safety by itself |
+| Lockfile | Captures resolved versions for a locked scope | Does not prove artifact bytes are valid or vulnerability-free |
+| Verification metadata | Helps verify checksums/signatures per configuration | Evidence must come from trusted sources; does not evaluate code |
+| SBOM | Component inventory for a build/product scope | Quality depends on completeness, freshness, and generation method |
+| Actual artifact/container | Packaged bytes and components | Must link accurately to deployment and environment |
 
-### 3.2. Danh tính cần đủ chính xác
+### 3.2. Identity must be sufficiently precise
 
-Trong Maven ecosystem, tọa độ thường gồm `groupId`, `artifactId` và `version`. Một thư viện còn có thể có classifier/variant hoặc được đưa vào artifact dưới hình thức đóng gói lại (*shading*) khiến việc nhận diện tự động khó hơn.
+In the Maven ecosystem, coordinates usually comprise `groupId`, `artifactId`, and `version`. A library may also have classifiers/variants or be repackaged inside an artifact (*shading*), making automatic identification harder.
 
-Khi scanner báo lỗi với một tên gần giống, cần xác minh **đúng gói, phiên bản, đường phụ thuộc và byte hiện vật**, thay vì chỉ nhìn tên tệp JAR. Một cảnh báo sai ánh xạ không nên được xem là lỗ hổng đã được xác nhận của ứng dụng.
+When a scanner flags a similar name, verify **the exact package, version, dependency path, and artifact bytes**, rather than relying solely on a JAR filename. A mismatched warning should not be treated as a confirmed application vulnerability.
 
-## 4. Khảo sát phụ thuộc trong dự án Java
+## 4. Inspecting dependencies in a Java project
 
-Trước khi cấu hình một cổng CI, hãy biết cách xác định đường đi của thành phần trong dự án.
+Before configuring a CI gate, know how to trace a component's path in the project.
 
 ### 4.1. Gradle
 
-Các lệnh **tham khảo** khi một module Java có cấu hình `runtimeClasspath`:
+**Reference** commands when a Java module has a `runtimeClasspath` configuration:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency document-codec --configuration runtimeClasspath
 ```
 
-Với dự án nhiều module có thể cần chọn đúng task, chẳng hạn:
+In multi-module projects you may need to target the specific task, e.g.:
 
 ```bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ./gradlew :app:dependencyInsight --dependency document-codec --configuration runtimeClasspath
 ```
 
-`dependencies` giúp nhìn đồ thị đã giải quyết trong phạm vi cấu hình; `dependencyInsight` giúp tìm lý do một module/phiên bản được lựa chọn. Nếu thư viện chỉ thuộc `testRuntimeClasspath`, `compileClasspath` hoặc phần build plugin, phải kiểm tra đường phụ thuộc tương ứng.
+`dependencies` shows the resolved graph within a configuration; `dependencyInsight` reveals why a module/version was selected. If a library only appears in `testRuntimeClasspath`, `compileClasspath`, or build plugins, inspect the corresponding dependency path.
 
-**Không có lệnh nào được thực thi trong bài học này.** Chúng là ví dụ để người học biết loại bằng chứng cần lấy từ dự án thật.
+**No commands were executed in this lesson.** They are examples showing what evidence to gather from a real project.
 
 ### 4.2. Maven
 
-Trong dự án Maven, một lệnh tham khảo:
+In a Maven project, a reference command:
 
 ```bash
 mvn dependency:tree
 ```
 
-Có thể lọc hoặc cấu hình thêm theo mục đích và phiên bản plugin. Cây dependency của ứng dụng **không tự bao quát mọi plugin build**, nên cần xem riêng plugin và nguồn phân phối khi kiểm soát chuỗi build.
+It can be filtered or further configured by goal and plugin version. An application's dependency tree **does not automatically cover all build plugins**, so inspect plugins and distribution sources separately when controlling the build chain.
 
-### 4.3. Tại sao phải xác định đúng scope?
+### 4.3. Why must exact scope be identified?
 
-Một cảnh báo ở mã thư viện được đóng gói vào runtime có đường khai thác khác với một cảnh báo ở công cụ chỉ chạy lúc kiểm thử. Nhưng công cụ build/test vẫn có thể tiếp cận token CI, source code hoặc artifact phát hành, nên **không có mặt trong runtime không đồng nghĩa rủi ro bằng 0**.
+A warning in library code packaged for runtime has a different exploitation path than a warning in a test-only tool. Still, build/test tools can access CI tokens, source code, or release artifacts, so **absence from runtime does not equal zero risk**.
 
-Khi báo cáo scan nêu tổng số “lỗ hổng”, phần mô tả phải đi kèm **scope**, ví dụ runtime dependencies của module `app` tại commit cụ thể, thay vì diễn giải thành toàn bộ sản phẩm.
+When a scan report states a total "vulnerability" count, the description must include **scope**, such as runtime dependencies of module `app` at a specific commit, rather than generalizing to the whole product.
 
-## 5. Cơ chế đối chiếu advisory: phát hiện là bước đầu
+## 5. Advisory matching mechanism: detection is only step one
 
-Một quy trình SCA đơn giản:
+A simple SCA workflow:
 
 ```mermaid
 flowchart TD
-    A["Resolved dependency graph / SBOM"] --> C["Nhận diện thành phần và phiên bản"]
-    B["Nguồn advisory / chính sách"] --> D["Đối chiếu phiên bản và điều kiện"]
+    A["Resolved dependency graph / SBOM"] --> C["Identify components and versions"]
+    B["Advisory / policy feeds"] --> D["Match versions and conditions"]
     C --> D
-    D --> E["Danh sách phát hiện kèm bằng chứng"]
-    E --> F["Xác minh ảnh hưởng trong sản phẩm"]
-    F --> G["Khắc phục hoặc ngoại lệ được phê duyệt"]
-    G --> H["Build, kiểm thử và quét lại"]
+    D --> E["Findings list with evidence"]
+    E --> F["Verify impact in product"]
+    F --> G["Remediate or approved exception"]
+    G --> H["Build, test, and re-scan"]
 ```
 
-Nguồn advisory có thể đưa ra phiên bản được xem là bị ảnh hưởng và phiên bản đã sửa. Tuy nhiên, **cơ chế so sánh phiên bản không phải lúc nào cũng đơn giản**: có thể có nhiều nhánh phát hành, bản vá backport, điều kiện cấu hình đặc thù hoặc thông báo chưa cập nhật kịp.
+Advisory feeds may list affected versions and fixed versions. However, **version comparison mechanisms are not always straightforward**: there can be multiple release branches, backported patches, specific configuration conditions, or delayed advisory updates.
 
-Để review một finding, tối thiểu nên biết:
+To review a finding, at minimum know:
 
-1. **Component:** gói và phiên bản được phát hiện, phạm vi build.
-2. **Nguồn:** nó đi vào qua dependency nào, file/graph và artifact nào.
-3. **Advisory:** định danh và nguồn thông tin, điều kiện ảnh hưởng, thời điểm cập nhật.
-4. **Mức độ nghiêm trọng:** các tín hiệu như CVSS khi có, cùng mức phơi nhiễm của ứng dụng.
-5. **Cách xử lý:** phiên bản đã sửa nếu được xác minh, biện pháp giảm thiểu hoặc phương án thay thế.
-6. **Trạng thái đánh giá:** chưa xác minh, bị ảnh hưởng, không bị ảnh hưởng có căn cứ, đã xử lý hoặc chấp nhận rủi ro có thời hạn.
+1. **Component:** detected package, version, and build scope.
+2. **Origin:** which dependency, file/graph, and artifact introduced it.
+3. **Advisory:** identifier and feed source, impact conditions, last updated time.
+4. **Severity:** signals such as CVSS when present, alongside application exposure.
+5. **Remediation:** verified fixed version if available, mitigations, or replacement options.
+6. **Triage status:** unverified, affected, justified not-affected, remediated, or time-bound risk acceptance.
 
-**Không có cảnh báo từ một scanner không chứng minh mọi dependency an toàn.** Có thể chưa tồn tại advisory, nguồn dữ liệu chưa cập nhật, bản build chưa được quét đúng, thành phần bị nhận diện sai hoặc loại lỗi nằm ngoài tập kiểm tra.
+**Zero warnings from one scanner does not prove all dependencies are safe.** Advisories may not exist yet, feeds may be stale, the build may have been mis-scanned, components may be misidentified, or the flaw class may sit outside the check set.
 
-## 6. Ví dụ đọc báo cáo SCA: cảnh báo ở phụ thuộc bắc cầu
+## 6. Example reading an SCA report: warning in a transitive dependency
 
-Giả sử công cụ trả một kết quả **hoàn toàn giả định**:
+Suppose a tool returns a **completely hypothetical** finding:
 
-| Trường trong báo cáo mẫu | Giá trị minh họa |
+| Sample report field | Illustrative value |
 | --- | --- |
 | Component | `com.example.codec:document-codec` |
-| Phiên bản tìm thấy | `1.8.0` |
-| Phụ thuộc cha | `com.example.docs:document-reader:2.4.1` |
-| Advisory | `ADV-DEMO-001` — mã minh họa, không phải CVE/GHSA có thật |
-| Vấn đề mô tả | Một đường giải mã đặc biệt có thể dùng quá nhiều tài nguyên với dữ liệu không tin cậy |
-| Phiên bản được nguồn giả định nêu là đã sửa | `1.8.2` |
-| Phạm vi | Runtime của dịch vụ nhận tệp |
-| Trạng thái ban đầu | Cần xác minh tính ảnh hưởng và phương án khắc phục |
+| Detected version | `1.8.0` |
+| Parent dependency | `com.example.docs:document-reader:2.4.1` |
+| Advisory | `ADV-DEMO-001` — illustrative ID, not a real CVE/GHSA |
+| Issue description | A special decoding path may consume excessive resources on untrusted data |
+| Fixed version stated by hypothetical feed | `1.8.2` |
+| Scope | Runtime of the document-ingestion service |
+| Initial status | Needs impact verification and remediation plan |
 
-Không được dựa vào tên gói, mã advisory hoặc phiên bản trong bảng này để kết luận về bất kỳ thư viện thực tế nào.
+Never rely on package names, advisory IDs, or versions in this table to draw conclusions about any real library.
 
-### 6.1. Các câu hỏi review
+### 6.1. Review questions
 
-**Thành phần có thật sự có trong build?** Kiểm tra `runtimeClasspath`, lockfile hoặc artifact cuối. Nếu scanner đọc một file khai báo cũ, kết quả có thể không mô tả bản đang chạy.
+**Is the component actually in the build?** Check `runtimeClasspath`, lockfile, or final artifact. If the scanner read a stale declaration file, results may not describe what is running.
 
-**Ứng dụng có đưa tệp của người dùng vào đường giải mã bị ảnh hưởng không?** Nếu có, nguy cơ có thể cao hơn trường hợp thư viện chỉ dùng với dữ liệu nội bộ đã được kiểm soát. Tuy nhiên, cần kiểm chứng chính xác API và điều kiện kích hoạt thay vì suy đoán từ tên.
+**Does the application pass user files into the affected decoding path?** If so, risk may be higher than when the library only processes controlled internal data. Still, verify exact APIs and trigger conditions rather than guessing from names.
 
-**Có phiên bản sửa phù hợp với đồ thị phụ thuộc không?** Một bản `document-codec:1.8.2` có thể tồn tại trong giả định, nhưng cần xem phiên bản `document-reader` hiện tại có tương thích, có bản vá khác và có thay đổi tác dụng phụ không.
+**Is there a fixed version compatible with the dependency graph?** `document-codec:1.8.2` may exist hypothetically, yet you must check whether the current `document-reader` is compatible, whether another patch exists, and whether side effects changed.
 
-**Có thể giảm thiểu trước khi nâng cấp không?** Giới hạn kích thước dữ liệu đầu vào, kiểm soát thời gian/tài nguyên hoặc tạm vô hiệu hóa loại tài liệu đặc thù có thể là biện pháp hỗ trợ, **không mặc nhiên thay thế bản vá** nếu vẫn tồn tại đường khai thác khác.
+**Can it be mitigated before upgrading?** Limiting input data size, enforcing timeouts/resource caps, or temporarily disabling a specific document type can serve as supporting controls, **without automatically replacing a patch** if other exploit paths remain.
 
-### 6.2. Từ finding tới quyết định có căn cứ
+### 6.2. From finding to evidence-based decision
 
-| Bằng chứng | Kết luận có thể đưa ra | Điều chưa thể suy ra |
+| Evidence | Valid conclusion | What cannot yet be inferred |
 | --- | --- | --- |
-| Graph chứa `document-codec:1.8.0` | Thành phần nằm trong phạm vi resolved đã kiểm tra | Đường lỗi chắc chắn được gọi |
-| Advisory nói phiên bản 1.8.0 bị ảnh hưởng | Có lý do đánh giá lỗ hổng đã biết | Ứng dụng đã bị khai thác |
-| Dịch vụ nhận tệp người dùng | Có đường dữ liệu không tin cậy cần điều tra | Mọi tệp đều kích hoạt lỗi |
-| Test sau nâng cấp chạy xanh | Các trường hợp đã kiểm tra không bị hỏng | Không còn mọi vấn đề bảo mật |
-| Scan lại thấy 1.8.2, không còn finding demo | Bằng chứng phiên bản và cảnh báo giả định đã thay đổi | Byte, môi trường hoặc mọi thành phần khác đều an toàn tuyệt đối |
+| Graph contains `document-codec:1.8.0` | Component is within the checked resolved scope | Vulnerable path is definitely invoked |
+| Advisory states 1.8.0 is affected | Reason to evaluate the known vulnerability | Application has already been exploited |
+| Service accepts user files | Untrusted data path needing investigation | Every file triggers the bug |
+| Tests pass after upgrade | Tested cases did not break | No security issues remain anywhere |
+| Re-scan shows 1.8.2, demo finding gone | Version and hypothetical warning evidence changed | Bytes, environment, or all other components are absolutely safe |
 
-## 7. Phân loại ưu tiên: điểm nghiêm trọng không phải toàn bộ rủi ro
+## 7. Prioritization: severity score is not total risk
 
-Một nhãn “High” hoặc điểm CVSS là tín hiệu quan trọng, nhưng **không tự trả lời hệ thống này có bị ảnh hưởng tới mức nào**. Cần xét cả:
+A "High" label or CVSS score is an important signal, yet **does not by itself tell you how severely this system is impacted**. Also evaluate:
 
-- Đường xử lý có thực thi mã bị ảnh hưởng không?
-- Nguồn đầu vào có thể do người không tin cậy kiểm soát không?
-- Thư viện có quyền truy cập dữ liệu, mạng, filesystem hoặc secrets gì?
-- Tính năng có mở từ Internet, mạng nội bộ hay chỉ được gọi offline?
-- Có điều kiện cấu hình hoặc phương pháp giảm thiểu đáng tin cậy không?
-- Hậu quả nếu lỗi xảy ra: lộ dữ liệu, làm gián đoạn, mất tính toàn vẹn hay chỉ ảnh hưởng một chức năng phụ?
-- Có bản vá đáng tin, phương án thay thế và khả năng thử nghiệm không?
+- Does the execution path invoke the affected code?
+- Can untrusted actors control the input source?
+- What data, network, filesystem, or secret permissions does the library have?
+- Is the feature exposed to the Internet, internal networks, or only run offline?
+- Are reliable configuration controls or mitigations in place?
+- Consequence if triggered: data exposure, denial of service, integrity loss, or only a minor feature impact?
+- Are trusted patches, alternatives, and testability available?
 
-| Tình huống | Định hướng xử lý |
+| Situation | Handling direction |
 | --- | --- |
-| Lỗ hổng phù hợp với đường xử lý tệp tải lên của người dùng | Ưu tiên xác minh và khắc phục, có thể hạn chế luồng nhập liệu khi cần |
-| Lỗ hổng của mã không được sử dụng theo cấu hình đã xác minh | Ghi bằng chứng và phạm vi không ảnh hưởng, theo dõi khi điều kiện đổi |
-| Công cụ build nhận mã từ pull request và có quyền phát hành | Đánh giá quyền CI, nguồn plugin và khả năng tác động artifact |
-| Advisory không khớp tên gói/phiên bản thực tế | Kiểm tra lại việc nhận diện trước khi gán mức rủi ro |
-| Không có bản vá công khai | Xác định giảm thiểu, phương án thay thế hoặc chấp nhận rủi ro có điều kiện |
+| Vulnerability matches user-uploaded file processing path | Prioritize verification and remediation; restrict ingestion flow if needed |
+| Vulnerability in code proven unused under verified config | Record evidence and non-affected scope; monitor when conditions change |
+| Build tool processes pull request code and holds release credentials | Evaluate CI permissions, plugin source, and artifact impact |
+| Advisory mismatches actual package name/version | Re-verify component identity before assigning risk |
+| No public patch exists | Define mitigations, alternatives, or conditional risk acceptance |
 
-Một báo cáo kiểu **VEX** có thể diễn đạt nhận định về tình trạng ảnh hưởng của một lỗ hổng đối với một sản phẩm. Nhưng tuyên bố “không bị ảnh hưởng” cần có **lý do, bằng chứng, phạm vi phiên bản, người chịu trách nhiệm và thời điểm đánh giá**. Không dùng VEX hoặc suppression để xóa cảnh báo mà không xem xét.
+A **VEX**-style report can state an assessment of a vulnerability's impact on a product. Yet a "not affected" claim needs **rationale, evidence, version scope, owner, and review timestamp**. Never use VEX or suppression to erase warnings without investigation.
 
-## 8. Khắc phục một phụ thuộc bị ảnh hưởng
+## 8. Remediating an affected dependency
 
-### 8.1. Ưu tiên đường nâng cấp được nhà phát hành hỗ trợ
+### 8.1. Prefer publisher-supported upgrade paths
 
-Nếu một dependency trực tiếp kéo theo phiên bản bắc cầu có vấn đề, nhóm có thể:
+If a direct dependency pulls in a problematic transitive version, the team can:
 
-1. Nâng phiên bản dependency cha lên bản đã được nhà phát hành xác nhận dùng thành phần bắc cầu phù hợp.
-2. Điều chỉnh constraint hoặc quy tắc chọn phiên bản của dependency bắc cầu **khi đã kiểm tra tương thích**.
-3. Thay thế thư viện hoặc loại bỏ chức năng không cần thiết.
-4. Áp dụng giảm thiểu được đánh giá và có thời hạn nếu chưa thể nâng cấp.
+1. Upgrade the parent dependency to a version confirmed by its publisher to use a clean transitive component.
+2. Adjust version constraints or selection rules for the transitive dependency **after verifying compatibility**.
+3. Replace the library or remove unnecessary functionality.
+4. Apply an evaluated, time-bound mitigation if upgrading immediately is not possible.
 
-Không nên mặc định ép phiên bản bắc cầu mới nhất là an toàn. Các thư viện có thể dựa vào API, hành vi hoặc binary compatibility của một dải phiên bản cụ thể.
+Do not assume forcing the latest transitive version is safe. Libraries may depend on APIs, behaviors, or binary compatibility of a specific version range.
 
-### 8.2. Ví dụ constraint Gradle (chỉ mang tính minh họa)
+### 8.2. Gradle constraint example (illustrative only)
 
 ```kotlin
 dependencies {
@@ -272,117 +272,117 @@ dependencies {
 
     constraints {
         implementation("com.example.codec:document-codec:1.8.2") {
-            because("Review ADV-DEMO-001 trong ví dụ bài học")
+            because("Review ADV-DEMO-001 in lesson example")
         }
     }
 }
 ```
 
-Đây là cú pháp tham khảo cho Gradle Kotlin DSL, sử dụng **tọa độ giả định** và một advisory giả định. Constraint thể hiện yêu cầu lựa chọn phiên bản trong quá trình resolve; nó **không tự chứng minh** thư viện cha tương thích hoặc lỗ hổng đã được khắc phục trong ứng dụng. Với dự án thật, cần kiểm tra kết quả `dependencyInsight`, build/test và thông tin phát hành có thẩm quyền.
+This is reference Gradle Kotlin DSL syntax using **hypothetical coordinates** and a hypothetical advisory. A constraint expresses a version-selection requirement during resolution; it **does not prove** parent compatibility or that the vulnerability is fixed in the application. In real projects, inspect `dependencyInsight`, builds/tests, and authoritative release notes.
 
-Việc chọn constraint hay nâng cấp trực tiếp phụ thuộc kiến trúc quản lý version, BOM, lockfile và chính sách của dự án. Tránh loại trừ hẳn dependency bắc cầu nếu chức năng của thư viện cha vẫn cần nó; thiếu dependency có thể gây lỗi runtime.
+Choosing between constraints and direct upgrades depends on versioning architecture, BOMs, lockfiles, and project policy. Avoid excluding a transitive dependency entirely if the parent library still needs it; missing dependencies can cause runtime failures.
 
-### 8.3. Xác minh sau sửa
+### 8.3. Post-fix verification
 
-Một bản sửa dependency chỉ nên được xem là có bằng chứng đầy đủ khi:
+A dependency fix has sufficient evidence only when:
 
-1. Đồ thị resolved cho thấy **phiên bản mong đợi**, không chỉ dòng khai báo đã đổi.
-2. Build tạo artifact dự kiến và **các bài kiểm thử liên quan** đạt.
-3. Kiểm thử tích hợp/đầu vào bất thường được xem xét khi thư viện xử lý dữ liệu nguy hiểm.
-4. SCA chạy lại trên **đúng phạm vi bản build mới**, không còn finding liên quan hoặc có giải thích còn tồn tại.
-5. Lockfile, verification metadata, SBOM và các artifact liên quan được cập nhật, review khi dự án có sử dụng.
-6. Đánh giá tác động trên môi trường triển khai và khả năng quay lui phù hợp với mức rủi ro.
+1. The resolved graph shows the **expected version**, not merely an edited declaration line.
+2. The build produces the expected artifact and **relevant tests** pass.
+3. Integration/malformed-input tests are considered when the library handles risky data.
+4. SCA re-runs on the **exact new build scope** with no matching finding or a documented remaining rationale.
+5. Lockfiles, verification metadata, SBOMs, and related artifacts are updated and reviewed if used by the project.
+6. Deployment impact and rollback capability are evaluated appropriately for the risk level.
 
-**Đổi version trong file build chưa phải bằng chứng bản vá đã đi vào production.** Cần liên kết commit, build ID, digest artifact và bản đang chạy nếu muốn khẳng định trạng thái đã triển khai.
+**Changing a version in a build file is not proof the patch reached production.** Link commit, build ID, artifact digest, and running deployment to confirm deployed status.
 
-## 9. Đưa kiểm tra vào CI mà không biến scanner thành thước đo duy nhất
+## 9. Integrating checks into CI without making scanners the sole metric
 
-Một pipeline tham khảo:
+A reference pipeline:
 
 ```mermaid
 flowchart LR
-    A["Pull request / commit"] --> B["Resolve dependency & build"]
+    A["Pull request / commit"] --> B["Resolve dependencies & build"]
     B --> C["Unit / integration tests"]
     B --> D["SCA / policy checks"]
-    C --> E{"Kết quả đạt ngưỡng?"}
+    C --> E{"Meets thresholds?"}
     D --> E
-    E -->|Đạt| F["Artifact + SBOM / báo cáo"]
-    E -->|Không| G["Review, sửa hoặc ngoại lệ có kiểm soát"]
+    E -->|Pass| F["Artifact + SBOM / report"]
+    E -->|Fail| G["Review, fix, or controlled exception"]
 ```
 
-Không nhất thiết mọi dự án phải chạy mọi loại scan ở cùng thời điểm. Một chiến lược thực dụng:
+Not every project needs every scan at the same trigger point. A pragmatic strategy:
 
-- **Trên pull request:** phát hiện dependency mới, thay đổi phiên bản, thay đổi nguồn, finding mới quan trọng.
-- **Trên bản phát hành:** quét phạm vi artifact thực tế và lưu bằng chứng gắn với build.
-- **Theo lịch:** quét lại những phiên bản đang dùng để nhận diện advisory được công bố **sau khi** ứng dụng đã phát hành, ngay cả khi mã không đổi.
-- **Khi có cảnh báo khẩn:** xác định những bản phát hành và dịch vụ bị ảnh hưởng rồi đưa ra quyết định xử lý theo rủi ro.
+- **On pull requests:** detect new dependencies, version changes, source changes, and critical new findings.
+- **On releases:** scan actual artifact scope and store build-linked evidence.
+- **On schedule:** re-scan active versions to catch advisories published **after** the application shipped, even when code has not changed.
+- **On urgent alerts:** identify affected releases and services and make risk-based remediation decisions.
 
-### 9.1. Chọn “cổng chặn” (quality gate) có mục đích
+### 9.1. Choosing purposeful quality gates
 
-Một quy tắc CI hữu ích thường trả lời:
+A useful CI rule typically answers:
 
-1. Finding nào phải chặn merge/phát hành ngay theo chính sách?
-2. Có phân biệt **lỗ hổng mới đưa vào** với vấn đề tồn tại trước đó đã có kế hoạch xử lý không?
-3. Khi cơ sở dữ liệu advisory không truy cập được, job sẽ **thất bại** hay ghi trạng thái “chưa thể kiểm tra”? Ai quyết định?
-4. Một ngoại lệ có được phê duyệt, có người sở hữu và ngày đánh giá lại không?
-5. Người sửa nhìn thấy **component, đường phụ thuộc và hành động được đề xuất** ở đâu?
+1. Which findings must block merge/release immediately per policy?
+2. Does it distinguish **newly introduced vulnerabilities** from pre-existing issues with an active remediation plan?
+3. When the advisory database is unreachable, does the job **fail** or record "unable to verify"? Who decides?
+4. Does every exception require approval, an owner, and a review date?
+5. Where do developers see the **component, dependency path, and recommended action**?
 
-Ví dụ chính sách **minh họa**, không phải chuẩn bắt buộc:
+**Illustrative** policy examples, not mandatory standards:
 
-| Tín hiệu | Hành động mẫu |
+| Signal | Sample action |
 | --- | --- |
-| Thêm dependency mới từ repository ngoài allowlist | Chặn đến khi được xác minh/phê duyệt |
-| Finding ảnh hưởng trực tiếp đường xử lý dữ liệu nhạy cảm | Ưu tiên khắc phục trước phát hành |
-| Finding cũ đã có ngoại lệ được phê duyệt còn hạn | Tiếp tục theo dõi, không âm thầm bỏ qua |
-| Kết quả scan thiếu dữ liệu advisory | Ghi rõ trạng thái không xác định; xử lý theo rủi ro của pipeline |
-| Cảnh báo nhiễu do nhận diện sai gói | Sửa metadata/mapping và ghi bằng chứng, không tùy tiện tắt toàn bộ scanner |
+| New dependency added from outside allowlisted repositories | Block until verified/approved |
+| Finding directly affects a sensitive data-processing path | Prioritize fixing before release |
+| Pre-existing finding with an active approved exception | Continue tracking; do not silently discard |
+| Scan lacks advisory feed data | Record indeterminate status; handle per pipeline risk |
+| Noisy alert caused by package misidentification | Fix metadata/mapping and record evidence; do not arbitrarily disable the whole scanner |
 
-Không nên đặt một ngưỡng máy móc, ví dụ “mọi CVSS từ X trở lên đều bị chặn bất kể ngữ cảnh”, mà không đánh giá tác động, tính khẩn cấp và khả năng xử lý của dự án. Các ngưỡng kỹ thuật có thể hỗ trợ tự động hóa nhưng **phải đi cùng quy trình giải thích và ngoại lệ rõ ràng**.
+Avoid mechanical thresholds like "block everything with CVSS >= X regardless of context" without evaluating impact, urgency, and remediation capacity. Technical thresholds can assist automation, yet **must pair with clear rationale and exception workflows**.
 
-### 9.2. Cẩn trọng với quyền của job quét
+### 9.2. Guard scan-job privileges
 
-Tool quét phụ thuộc cũng là phần mềm bên ngoài. Nếu chạy trong CI, cần quản lý nguồn và phiên bản của chính tool, giới hạn quyền cần thiết, không chuyển secrets vào log/báo cáo và tránh thực thi mã chưa tin cậy với token phát hành.
+Dependency scanners are external software too. When running in CI, manage the scanner's own origin and version, apply least privilege, avoid leaking secrets into logs/reports, and avoid running untrusted PR code alongside release tokens.
 
-Những báo cáo chứa tên gói nội bộ, đường dẫn hạ tầng hoặc metadata nhạy cảm cần được chia sẻ theo phạm vi phù hợp. Việc tự động hóa không loại bỏ yêu cầu bảo vệ dữ liệu của pipeline.
+Reports containing internal package names, infrastructure paths, or sensitive metadata should be shared within appropriate access boundaries. Automation does not remove pipeline data-protection requirements.
 
-## 10. Quản lý ngoại lệ, false positive và dữ liệu thiếu
+## 10. Managing exceptions, false positives, and missing data
 
-Không phải mọi finding đều có thể xử lý bằng nâng cấp trong ngày. Tuy nhiên, việc “ignore” không có lý do có thể khiến vấn đề biến mất khỏi màn hình mà không thực sự biến mất khỏi sản phẩm.
+Not every finding can be fixed via a same-day upgrade. However, an unjustified "ignore" makes the issue disappear from dashboards without disappearing from the product.
 
-Một bản ghi ngoại lệ có chất lượng nên chứa:
+A high-quality exception record should contain:
 
 ```yaml
-# DỮ LIỆU MINH HỌA, không phải advisory thật.
+# ILLUSTRATIVE DATA, not a real advisory.
 finding: ADV-DEMO-001
 component: com.example.codec:document-codec
 affectedVersion: 1.8.0
 scope: invoice-import-runtime
 decision: temporary-mitigation
 reason: >
-  Đã giới hạn luồng tải tệp và đang kiểm thử đường nâng cấp
-  tương thích với thư viện đọc tài liệu.
+  Restricted file upload stream and currently testing compatible
+  upgrade path with document-reader library.
 owner: security-and-platform-team
 reviewBefore: 2027-01-15
 ```
 
-Tệp YAML này **chỉ là hình thức minh họa cấu trúc một hồ sơ đánh giá**; không phải cấu hình suppression của một scanner cụ thể. Các trường và giá trị do bài học đặt ra, không nên đưa nguyên xi vào sản phẩm.
+This YAML snippet **only illustrates the structure of an assessment record**; it is not a specific scanner's suppression config. Field names and values are lesson-invented and should not be copied verbatim into production.
 
-Lý do cần thời hạn:
+Reasons an expiration date is needed:
 
-- Điều kiện không bị ảnh hưởng **có thể thay đổi** khi thêm tính năng.
-- Phiên bản sửa lỗi **có thể xuất hiện** sau ngày đánh giá ban đầu.
-- Một ngoại lệ được chấp nhận khi rủi ro thấp có thể trở nên không phù hợp khi dịch vụ mở ra Internet.
-- Dữ liệu advisory **có thể được sửa** sau khi có thêm bằng chứng.
+- Conditions making the code unaffected **may change** as features are added.
+- A fixed version **may be released** after the initial assessment.
+- An exception acceptable at low exposure may become unsuitable once a service opens to the Internet.
+- Advisory data **may be revised** as more evidence emerges.
 
-**False positive** cần được phân tích: scanner có đối chiếu nhầm tọa độ, phạm vi phiên bản hay artifact thực tế không? Nếu là sai nhận diện, sửa bằng chứng hoặc loại trừ **có mục tiêu**, không vô hiệu hóa mọi loại cảnh báo của công cụ.
+**False positives** need analysis: did the scanner match the wrong coordinates, version range, or actual artifact? If misidentified, fix evidence or exclude **narrowly**, rather than disabling an entire class of tool warnings.
 
-**False negative** cũng tồn tại: scanner có thể bỏ sót do dữ liệu không cập nhật, mã được shading, thành phần không nằm trong scope hoặc lỗi chưa công bố. Vì thế, việc một scan “không tìm thấy vấn đề” không nên được diễn giải là sản phẩm an toàn tuyệt đối.
+**False negatives** also exist: scanners can miss issues due to stale feeds, shaded code, out-of-scope components, or unpublished flaws. Thus, a scan reporting "no issues found" must never be interpreted as absolute safety.
 
-## 11. Kiểm thử thành phần bên ngoài: SCA không thay thế kiểm tra hành vi
+## 11. Testing external components: SCA does not replace behavioral checks
 
-Scanner có thể báo “dependency đã ở phiên bản không thuộc dải bị ảnh hưởng đã biết”, nhưng không kiểm tra mọi đặc điểm của **cách ứng dụng dùng** thư viện đó.
+A scanner can report "the dependency is on a version outside known affected ranges," yet it does not verify every aspect of **how the application uses** that library.
 
-Ví dụ, một API nhập tài liệu có thể đặt ranh giới rõ ràng:
+For example, a document-import API can establish clear boundaries:
 
 ```java
 // DocumentDecoder.java
@@ -457,11 +457,11 @@ public final class DocumentImportService {
 }
 ```
 
-Ví dụ sử dụng `String.isBlank()`, có từ Java 11. `DocumentDecoder` là **hợp đồng nội bộ**; triển khai thật có thể dùng một thư viện ngoài đã được review. Các tệp Java trong ví dụ là các tệp độc lập cùng package khi tích hợp vào dự án.
+This example uses `String.isBlank()`, available since Java 11. `DocumentDecoder` is an **internal contract**; a real implementation can wrap a reviewed external library. These Java files are standalone files in the same package when integrated into a project.
 
-Đây không phải **sandbox**. Nếu decoder độc hại chạy cùng tiến trình, interface và giới hạn đầu vào không ngăn nó dùng quyền của tiến trình. Tệp nhỏ vẫn có thể tạo tiêu thụ bộ nhớ/CPU lớn khi giải mã; với dữ liệu có rủi ro cao, cần thêm giới hạn thời gian/tài nguyên, cô lập thực thi hoặc xử lý phù hợp.
+This is not a **sandbox**. If a malicious decoder runs in the same process, the interface and input size check do not prevent it from using process privileges. Small files can still trigger large memory/CPU usage while decoding; for high-risk inputs, add time/resource limits, execution isolation, or appropriate handling.
 
-### 11.1. JUnit kiểm tra hợp đồng nhập liệu và lỗi
+### 11.1. JUnit tests checking input and failure contracts
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -517,119 +517,119 @@ class DocumentImportServiceTest {
 }
 ```
 
-Bộ test bảo vệ **hành vi của ứng dụng tại ranh giới**, không chứng minh `document-codec` hay một thư viện ngoài cụ thể đã được vá. Cần kết hợp:
+The test suite protects **application boundary behavior**, not proof that `document-codec` or a specific external library is patched. Combine:
 
-| Bằng chứng | Chứng minh được điều gì? |
+| Evidence | What does it prove? |
 | --- | --- |
-| SCA trên graph phiên bản mới | Những advisory đã biết trong phạm vi quét được đối chiếu với thành phần hiện có |
-| Xác minh artifact/nguồn | Byte hiện vật và nguồn tải phù hợp với metadata tin cậy theo cấu hình |
-| Unit test adapter | Kiểm tra đầu vào, đầu ra và lỗi theo hợp đồng ứng dụng |
-| Integration test với thư viện thật | Đường xử lý thực tế với dữ liệu hợp lệ, lỗi và biên quan trọng |
-| Kiểm thử giới hạn tài nguyên/cô lập | Bằng chứng về cách ứng dụng ứng phó với thời gian/bộ nhớ/tiến trình bất thường trong phạm vi thử |
-| Theo dõi vận hành | Nhận diện hành vi bất thường và phạm vi tác động sau triển khai |
+| SCA on new resolved graph | Known advisories in the scan scope matched against present components |
+| Artifact/origin verification | Artifact bytes and download sources match trusted metadata per configuration |
+| Adapter unit tests | Inputs, outputs, and errors conform to application contract |
+| Integration tests with real library | Real processing paths with valid, invalid, and critical boundary inputs |
+| Resource limit / isolation tests | How the application handles abnormal time/memory/process conditions within test scope |
+| Operational monitoring | Detecting anomalies and impact scope after deployment |
 
-**Không có một tín hiệu nào thay thế toàn bộ các tín hiệu còn lại.** Mục tiêu là có bằng chứng phù hợp với đường rủi ro thực tế.
+**No single signal replaces all others.** The goal is evidence matched to real risk paths.
 
-## 12. Đo hiệu quả của kiểm tra thành phần mà không chạy theo “0 cảnh báo”
+## 12. Measuring component-check effectiveness without chasing "0 warnings"
 
-Một dashboard chỉ hiển thị “0 lỗ hổng” dễ tạo cảm giác an toàn quá mức. Nên bổ sung các chỉ số cho biết **chất lượng phát hiện và khả năng xử lý**:
+A dashboard showing only "0 vulnerabilities" easily creates overconfidence. Add metrics indicating **detection quality and remediation capacity**:
 
-| Tín hiệu | Mục đích | Điều cần tránh |
+| Signal | Purpose | What to avoid |
 | --- | --- | --- |
-| Phạm vi scan theo module/artifact | Biết cái gì đã được kiểm tra | Cộng số cảnh báo từ các scope trùng nhau |
-| Tỷ lệ component có danh tính/phiên bản rõ | Đánh giá khả năng truy vết | Cho rằng SBOM đầy đủ chỉ vì có một file được tạo |
-| Finding mới và finding còn mở | Biết rủi ro mới phát sinh và tồn đọng | Chỉ đếm số lượng mà không xét mức ảnh hưởng |
-| Thời gian đánh giá finding | Đo khả năng phản ứng của nhóm | Khuyến khích đóng giả để cải thiện chỉ số |
-| Thời gian khắc phục theo mức rủi ro | Theo dõi xử lý vấn đề đã xác minh | Áp một SLA không phù hợp cho mọi loại lỗi |
-| Ngoại lệ sắp hết hạn | Tránh để giảm thiểu tạm thời trở thành vĩnh viễn | Suppression không có người sở hữu hoặc kỳ review |
-| Tình trạng cập nhật cơ sở dữ liệu advisory | Biết thời điểm kết quả có thể đã cũ | Đọc “scan xanh” từ dữ liệu lỗi thời như bằng chứng hiện tại |
-| Bản đang triển khai đã được quét chưa | Liên kết report với đúng artifact thực tế | Dùng report của nhánh code thay cho production |
+| Scan coverage by module/artifact | Know what was actually checked | Summing counts across overlapping scopes |
+| Ratio of components with clear identity/version | Assess traceability | Treating any generated SBOM file as complete |
+| New vs. open findings | Track emerging vs. backlog risk | Counting raw volume without considering impact |
+| Time to triage findings | Measure team responsiveness | Encouraging fake closures to improve metrics |
+| Time to remediate by risk level | Track verified fixes | Applying one rigid SLA to every flaw type |
+| Expiring exceptions | Prevent temporary mitigations from becoming permanent | Ownerless or unreviewed suppressions |
+| Advisory database freshness | Know when results may be stale | Reading a stale green scan as current proof |
+| Whether deployed build was scanned | Link reports to actual running artifacts | Substituting branch scans for production |
 
-Khi không thể lấy dữ liệu advisory mới, hệ thống nên báo **scan chưa hoàn chỉnh hoặc chưa xác định** theo cơ chế công cụ, thay vì ghi “không có lỗ hổng”. Điều này giúp người ra quyết định hiểu mức tin cậy của kết quả.
+When fresh advisory data cannot be fetched, the system should report **incomplete or indeterminate scan** per tool mechanisms instead of "no vulnerabilities found." That helps decision-makers gauge trust in the result.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common misconceptions
 
-### “CI quét xanh nghĩa là mọi thư viện an toàn”
+### "Green CI scan means all libraries are safe"
 
-Không. Scanner chỉ đánh giá những đối tượng, nguồn dữ liệu và quy tắc mà nó hỗ trợ tại thời điểm quét. Lỗi chưa biết, mã độc mới, lỗi cấu hình và vấn đề hành vi có thể nằm ngoài phạm vi.
+No. Scanners only evaluate targets, data feeds, and rules supported at scan time. Unknown bugs, novel malware, misconfigurations, and behavioral flaws can sit outside scope.
 
-### “Chỉ cần đọc dependency được khai báo”
+### "Reading declared dependencies is enough"
 
-Chưa đủ. Phiên bản bắc cầu được resolver chọn, plugin build, artifact đã đóng gói và base image có thể ảnh hưởng kết quả. Cần nêu phạm vi và lấy bằng chứng thực tế.
+Insufficient. Resolver-chosen transitive versions, build plugins, packaged artifacts, and base images affect the outcome. State scope and gather actual evidence.
 
-### “Thấy advisory High là chứng minh hệ thống đang bị khai thác”
+### "Seeing a High advisory proves the system is being exploited"
 
-Không. Một advisory cho biết lý do điều tra, không chứng minh đã xảy ra khai thác. Cần xác định đường dùng, đầu vào và mức phơi nhiễm; đồng thời không coi thiếu bằng chứng exploit là an toàn tuyệt đối.
+No. An advisory provides a reason to investigate, not proof of active exploitation. Assess usage paths, inputs, and exposure; at the same time, do not treat lack of exploit proof as absolute safety.
 
-### “Không có CVE là không có lỗ hổng”
+### "No CVE means no vulnerability"
 
-Không phải mọi vấn đề được báo bằng CVE, và việc phát hiện/công bố có thể đến sau khi lỗi đã tồn tại. Một số rủi ro còn thuộc nguồn gốc artifact, quyền CI hoặc dùng API sai cách.
+Not every flaw is reported as a CVE, and discovery/disclosure can lag behind bug existence. Risks also involve artifact provenance, CI privileges, or API misuse.
 
-### “Cứ ép tất cả dependency bắc cầu lên version mới nhất”
+### "Just force all transitive dependencies to the latest version"
 
-Ép một phiên bản không tương thích có thể làm hỏng runtime hoặc thay đổi hành vi. Hãy ưu tiên đường cập nhật được hỗ trợ, review đồ thị và kiểm thử đường sử dụng thật.
+Forcing an incompatible version can break runtime or alter behavior. Prefer supported upgrade paths, review the graph, and test real usage paths.
 
-### “Ignore finding giúp giảm rủi ro”
+### "Ignoring a finding reduces risk"
 
-Ignore/suppression chỉ giảm thông báo, không sửa code. Nếu có lý do không bị ảnh hưởng hoặc giảm thiểu tạm thời, cần ghi bằng chứng, trách nhiệm và điều kiện đánh giá lại.
+Ignoring/suppressing only hides alerts, not code issues. If justified as unaffected or temporarily mitigated, record evidence, ownership, and re-evaluation conditions.
 
-### “Nâng cấp xong, test xanh, thế là chắc chắn đã vá”
+### "Upgraded, tests green, so definitely patched"
 
-Cần kiểm tra phiên bản đã resolve, artifact thực sự đóng gói, nguồn phát hành và việc bản mới đã được triển khai. Test xanh chỉ bảo vệ những trường hợp đã kiểm tra.
+Verify the resolved version, actually packaged artifact, origin, and deployment of the new build. Green tests only cover tested cases.
 
-### “Phải có đúng một scanner chuẩn cho mọi tình huống”
+### "There must be one standard scanner for every situation"
 
-Các công cụ có phạm vi và năng lực khác nhau: phân tích Maven/Gradle, scan SBOM, scan container, kiểm tra giấy phép hay xác minh artifact. Chọn công cụ theo hệ thống và chính sách thay vì nhầm một công cụ là thay thế mọi kiểm soát.
+Tools differ in scope and capability: Maven/Gradle analysis, SBOM scanning, container scanning, license checks, artifact verification. Pick tools to match the system and policy rather than mistaking one tool for complete control.
 
-## 14. Checklist khi review kết quả kiểm tra tự động
+## 14. Checklist when reviewing automated check results
 
-Khi đọc một phát hiện liên quan thành phần bên ngoài, hãy hỏi:
+When reading an external-component finding, ask:
 
-1. Bản báo cáo gắn với **commit, build hoặc artifact** cụ thể nào?
-2. Phạm vi gồm **runtime, compile, test, build plugin, container** đến đâu?
-3. Component được nhận diện theo **tên, phiên bản và nguồn** có chính xác không?
-4. Nó là phụ thuộc trực tiếp hay bắc cầu? Có thể truy ra đường đưa vào ứng dụng không?
-5. Advisory hoặc quy tắc cảnh báo đến từ đâu; đã cập nhật và có áp dụng cho phiên bản này không?
-6. Đường xử lý bị ảnh hưởng có thật sự được ứng dụng sử dụng không? Có dữ liệu không tin cậy không?
-7. Hậu quả, mức phơi nhiễm và quyền của thành phần được đánh giá ra sao?
-8. Bản vá/biện pháp xử lý có **được xác minh tương thích** không?
-9. Sau cập nhật, dependency graph, lockfile/SBOM và artifact có phản ánh phiên bản mong muốn không?
-10. Có unit/integration test và kiểm tra lỗi phù hợp với đường rủi ro không?
-11. Nếu ngoại lệ được chấp nhận, có **lý do, người sở hữu và thời hạn** không?
-12. Scan không hoàn chỉnh hoặc scanner không truy cập được dữ liệu có được ghi rõ thay vì coi là “xanh” không?
+1. Which specific **commit, build, or artifact** does the report cover?
+2. How far does scope extend across **runtime, compile, test, build plugins, and containers**?
+3. Is the component accurately identified by **name, version, and origin**?
+4. Is it a direct or transitive dependency? Can its introduction path be traced?
+5. Where does the advisory or warning rule come from; is it current and applicable to this version?
+6. Is the affected processing path actually used by the application? Is untrusted data involved?
+7. How are consequences, exposure, and component privileges evaluated?
+8. Is the patch/remediation **verified compatible**?
+9. After updating, do the dependency graph, lockfile/SBOM, and artifact reflect the expected version?
+10. Are there unit/integration tests and failure checks matching the risk path?
+11. If an exception is accepted, does it have a **reason, owner, and expiration date**?
+12. Are incomplete scans or unreachable feeds explicitly flagged instead of reported as "green"?
 
-## 15. Bài tập thực hành
+## 15. Practice exercise
 
-Một dịch vụ Java nhận tệp PDF do người dùng tải lên. Dự án khai báo trực tiếp một thư viện phân tích tài liệu và dùng một plugin tạo artifact trong CI. Báo cáo minh họa:
+A Java service accepts user-uploaded PDF files. The project directly declares a document-parsing library and uses an artifact-packaging plugin in CI. Illustrative report:
 
 ```text
-Ứng dụng: invoice-import-service
-Dependency trực tiếp: com.example.docs:document-reader:2.4.1
-Dependency bắc cầu: com.example.codec:document-codec:1.8.0
-Finding: ADV-DEMO-001 (giả định)
-Mô tả: bộ giải mã có thể bị tiêu thụ tài nguyên lớn với đầu vào đặc biệt
-Phiên bản sửa trong tình huống bài tập: document-codec 1.8.2
-Phạm vi scan: runtimeClasspath của ứng dụng
-Thông tin còn thiếu: phiên bản plugin build và phạm vi thành phần trong image
+Application: invoice-import-service
+Direct dependency: com.example.docs:document-reader:2.4.1
+Transitive dependency: com.example.codec:document-codec:1.8.0
+Finding: ADV-DEMO-001 (hypothetical)
+Description: decoder can suffer excessive resource usage on crafted input
+Fixed version in exercise scenario: document-codec 1.8.2
+Scan scope: application runtimeClasspath
+Missing info: build plugin versions and container image package scope
 ```
 
-Các tên, mã advisory và phiên bản đều **chỉ phục vụ bài tập**, không phải kết quả quét có thật.
+All names, advisory IDs, and versions are **for exercise purposes only**, not real scan results.
 
-Hãy giải quyết:
+Solve:
 
-1. Phân biệt đâu là dependency trực tiếp, bắc cầu và công cụ build. Vì sao báo cáo runtime chưa đủ để đánh giá toàn bộ pipeline?
-2. Nêu lệnh Gradle hoặc Maven phù hợp để kiểm tra **phiên bản resolved và đường đưa `document-codec` vào ứng dụng**. Phân biệt kết quả lệnh với bằng chứng hiện vật được triển khai.
-3. Liệt kê các câu hỏi cần trả lời để đánh giá mức ảnh hưởng khi dịch vụ nhận tệp PDF của người dùng. Đầu vào không tin cậy và giới hạn tài nguyên ảnh hưởng ra sao?
-4. Đề xuất **ít nhất hai hướng xử lý**, chẳng hạn nâng thư viện cha hoặc constraint có kiểm chứng, và nêu nguy cơ khi ép phiên bản bắc cầu không tương thích.
-5. Mô tả các bằng chứng cần thu thập sau sửa: graph, kiểm thử, kết quả quét lại, SBOM, checksum/provenance nếu hệ thống có kiểm soát, và artifact đang chạy.
-6. Giả sử scanner không truy cập được cơ sở dữ liệu advisory nhưng pipeline vẫn xuất báo cáo “0 findings”. Vì sao cách báo cáo này gây hiểu nhầm? Nên phản ánh trạng thái thế nào?
-7. Thiết kế quality gate cho pull request: khi nào phải chặn; khi nào cần đánh giá rủi ro; ngoại lệ phải chứa những trường nào?
-8. Viết một kiểm thử Java/JUnit cho ranh giới nhập tệp xác minh decoder **không được gọi** khi tệp rỗng hoặc vượt giới hạn kích thước. Giải thích vì sao test này không chứng minh thư viện ngoài không có lỗ hổng.
-9. Một tháng sau, có advisory mới cho phiên bản đang chạy dù code không đổi. Hãy nêu cơ chế phát hiện và cách liên kết những bản phát hành bị ảnh hưởng.
-10. Nếu một người đề xuất “tắt scanner vì không sửa được ngay”, bạn sẽ yêu cầu bằng chứng, chủ sở hữu và kế hoạch nào trước khi quyết định?
+1. Distinguish direct dependencies, transitive dependencies, and build tools. Why is a runtime report insufficient to evaluate the whole pipeline?
+2. State an appropriate Gradle or Maven command to inspect the **resolved version and path bringing `document-codec` into the application**. Distinguish command output from deployed-artifact evidence.
+3. List questions needed to evaluate impact when the service accepts user PDFs. How do untrusted inputs and resource limits affect risk?
+4. Propose **at least two remediation options**, such as upgrading the parent library or applying a verified constraint, and state the risks of forcing incompatible transitive versions.
+5. Describe evidence to gather after fixing: graph, tests, re-scan results, SBOM, checksums/provenance if controlled, and running artifact.
+6. Suppose the scanner cannot reach the advisory database yet the pipeline outputs "0 findings." Why is that misleading? How should status be reported?
+7. Design a pull request quality gate: what must block; what needs risk review; which fields must exceptions include?
+8. Write a Java/JUnit test at the file-ingestion boundary verifying the decoder **is not called** when a file is empty or exceeds the size limit. Explain why this test does not prove the external library is free of vulnerabilities.
+9. One month later, a new advisory appears for the running version even though code has not changed. State the detection mechanism and how to link affected releases.
+10. If someone proposes "turn off the scanner because we can't fix it today," what evidence, ownership, and plan would you require before deciding?
 
-**Gợi ý:** một lời giải tốt không dừng ở việc “cập nhật phiên bản mới nhất”. Nó phải làm rõ **đang dùng byte nào, cảnh báo nói gì, ứng dụng có thể bị ảnh hưởng theo đường nào, cách xử lý ra sao và bằng chứng nào chứng minh bản sửa đi đến đúng artifact**.
+**Hint:** a strong answer does not stop at "update to the latest version." It must clarify **which bytes are used, what the warning says, how the application could be impacted, how remediation works, and what evidence proves the fix reached the right artifact**.
 
-## Ghi nhớ
+## Key takeaways
 
-Kiểm tra tự động thành phần bên ngoài giúp chuyển câu hỏi “ta có thư viện nào và có vấn đề đã biết nào?” thành **bằng chứng có thể truy vết và hành động**. Hãy quét đúng đồ thị phụ thuộc và artifact, hiểu dữ liệu advisory, phân tích điều kiện ảnh hưởng, xử lý theo mức rủi ro, rồi kiểm chứng lại phiên bản đã resolve và hành vi sau nâng cấp. SCA, lockfile, SBOM, dependency verification và kiểm thử mỗi loại trả lời một phần khác nhau của bài toán; **không có cảnh báo không phải bằng chứng an toàn tuyệt đối**. Kiểm soát tốt là khi nhóm biết **cái gì đã kiểm tra, cái gì còn chưa chắc chắn và ai chịu trách nhiệm cho bước tiếp theo**.
+Automated external-component checks turn the question "which libraries do we have and what known issues exist?" into **traceable, actionable evidence**. Scan the right dependency graphs and artifacts, understand advisory feeds, analyze impact conditions, act according to risk, and re-verify resolved versions and post-upgrade behavior. SCA, lockfiles, SBOMs, dependency verification, and testing each answer a different piece of the puzzle; **zero warnings is never absolute safety proof**. Good control exists when the team knows **what was checked, what remains uncertain, and who owns the next step**.

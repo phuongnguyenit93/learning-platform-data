@@ -1,18 +1,18 @@
-# Di trú schema
+# Schema Migration
 
-Trong một hệ thống sử dụng ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL), schema mô tả cấu trúc dữ liệu mà chương trình có thể đọc, tạo, kiểm tra hoặc trao đổi với hệ thống khác. Schema có thể định nghĩa record, field, kiểu dữ liệu, quan hệ, constraint, event payload, API contract hoặc cấu trúc lưu trữ. Khi yêu cầu nghiệp vụ thay đổi, schema cũng phải thay đổi. **Di trú schema (schema migration)** là quá trình đưa schema và dữ liệu đang tồn tại từ một phiên bản sang phiên bản mới theo cách có kiểm soát.
+In a system powered by a Domain-Specific Language (DSL), schemas describe the structure of data that programs can read, produce, validate, or exchange with external systems. Schemas define records, fields, data types, relationships, constraints, event payloads, API contracts, or storage layouts. When business requirements evolve, schemas must evolve too. **Schema migration** is the controlled process of transitioning schemas and existing data from one version to a new version.
 
-Ví dụ, phiên bản đầu của Order có field customerCode kiểu String. Phiên bản sau muốn dùng customerId với kiểu định danh riêng, bổ sung currency và tách địa chỉ giao hàng thành một record. Thay đổi này ảnh hưởng đến dữ liệu cũ, chương trình DSL, query, API, event consumer, workflow đang chạy và các artifact đã được triển khai. Chỉ sửa khai báo schema là chưa đủ; hệ thống cần biết dữ liệu cũ được chuyển đổi thế nào và những thành phần nào còn tương thích.
+For example, the initial version of `Order` had a `customerCode` field of type `String`. A later version adopts `customerId` with a dedicated identifier type, adds `currency`, and extracts shipping address into a nested record. This change impacts legacy records, DSL programs, queries, APIs, event consumers, running workflows, and deployed artifacts. Editing the schema declaration alone is insufficient; the system must specify how old data transforms and which components remain compatible.
 
-Một chiến lược migration tốt xác định rõ source version, target version, phạm vi dữ liệu, thứ tự triển khai, tính tương thích, cách kiểm tra kết quả và phương án phục hồi. Với hệ thống lớn, migration thường diễn ra theo nhiều giai đoạn để phiên bản cũ và mới cùng hoạt động trong một khoảng thời gian. Với workflow dài hạn, instance có thể vẫn giữ context theo schema cũ trong khi definition mới đã được phát hành.
+A sound migration strategy defines source version, target version, data scope, deployment sequence, compatibility guarantees, result verification, and recovery plans. In large systems, migrations typically proceed across multiple phases so old and new versions coexist cleanly during a transition period. In long-running workflows, in-flight instances may continue holding contexts under old schemas even after new definitions are published.
 
-Bài học này trình bày vai trò của schema trong DSL, các loại thay đổi, versioning, backward và forward compatibility, migration plan, chuyển đổi dữ liệu, expand-and-contract, migration DSL, transaction, rollback, event và API schema, workflow context, validation, testing, vận hành và các ví dụ thực tế.
+This lesson covers the role of schemas in DSLs, change categories, versioning, backward and forward compatibility, migration plans, data conversion, expand-and-contract, migration DSLs, transactions, rollbacks, event and API schemas, workflow contexts, validation, testing, operations, and real-world examples.
 
-## 1. Schema và schema migration là gì?
+## 1. What Are Schemas and Schema Migrations?
 
-Schema là hợp đồng cấu trúc và quy tắc cho dữ liệu. Nó cho biết dữ liệu gồm những field nào, kiểu của từng field, field nào bắt buộc, constraint nào phải đúng và các giá trị liên hệ với nhau ra sao.
+A schema is a structural and rule contract for data. It specifies which fields exist, each field's type, which fields are required, which constraints must hold, and how values relate.
 
-Ví dụ:
+Example:
 
 ~~~text
 record Customer {
@@ -30,138 +30,138 @@ record Order {
 }
 ~~~
 
-Schema migration là quá trình thay đổi hợp đồng này và đưa các thành phần phụ thuộc sang trạng thái tương thích với phiên bản mới.
+Schema migration is the process of changing this contract and bringing dependent components into compatibility with the new version.
 
-### 1.1. Schema có thể xuất hiện ở nhiều tầng
+### 1.1. Schemas Appear Across Multiple Layers
 
-Trong hệ sinh thái DSL, schema có thể mô tả:
-- Domain model và record.
-- Input và output của function.
-- Query result.
-- Event payload.
-- API request và response.
-- Database table.
-- File import/export.
-- Workflow context.
-- Artifact manifest.
+In a DSL ecosystem, schemas may describe:
+- Domain models and records.
+- Function inputs and outputs.
+- Query results.
+- Event payloads.
+- API requests and responses.
+- Database tables.
+- Import/export files.
+- Workflow contexts.
+- Artifact manifests.
 
-Một thay đổi ở domain model có thể lan đến nhiều schema khác. Cần lập dependency graph để biết những thành phần nào bị ảnh hưởng.
+A change in a domain model can ripple across many other schemas. Build a dependency graph to identify every affected component.
 
-### 1.2. Migration không chỉ là đổi tên field
+### 1.2. Migration Is More Than Renaming Fields
 
-Migration có thể bao gồm:
-- Thêm hoặc xóa field.
-- Đổi tên field.
-- Đổi kiểu dữ liệu.
-- Thay đổi nullability.
-- Đổi enum value.
-- Tách hoặc gộp record.
-- Thay đổi quan hệ.
-- Thêm constraint.
-- Thay đổi đơn vị hoặc ý nghĩa nghiệp vụ.
-- Chuyển dữ liệu sang cấu trúc mới.
+Migrations may involve:
+- Adding or deleting fields.
+- Renaming fields.
+- Changing data types.
+- Changing nullability.
+- Modifying enum values.
+- Splitting or merging records.
+- Altering relationships.
+- Adding constraints.
+- Changing units or business meaning.
+- Transforming persisted records into new structures.
 
-Đổi kiểu từ String sang CustomerId có thể cần parse và kiểm tra dữ liệu. Đổi đơn vị từ cents sang Decimal tiền tệ cần chuyển đổi giá trị, không chỉ thay type.
+Changing `String` to `CustomerId` may require parsing and validation. Changing units from cents to currency `Decimal` requires value conversion, not just a type change.
 
-### 1.3. Schema migration và code migration
+### 1.3. Schema Migration vs. Code Migration
 
-Schema migration thay đổi cấu trúc hoặc dữ liệu. Code migration thay đổi chương trình DSL để sử dụng schema mới. Hai việc thường đi cùng nhau nhưng có vòng đời và cách kiểm tra khác nhau.
+Schema migration alters data structures or stored records. Code migration updates DSL programs to consume the new schema. Both often proceed together yet follow distinct lifecycles and verification steps.
 
-### 1.4. Schema version và data version
+### 1.4. Schema Version vs. Data Version
 
-Schema version mô tả phiên bản hợp đồng. Data version mô tả dữ liệu đã được chuyển đổi đến mức nào. Trong một số hệ thống, chúng trùng nhau; trong hệ thống khác, dữ liệu có thể được chuyển dần và chứa nhiều version trong cùng giai đoạn.
+Schema version identifies the contract version. Data version tracks how far persisted data has transitioned. In some systems they match; in others, data transitions incrementally and multiple versions coexist temporarily.
 
-### 1.5. Migration là thay đổi có trạng thái
+### 1.5. Migration Is Stateful
 
-Một migration có thể:
-- Chưa được lên kế hoạch.
-- Đã được chuẩn bị.
-- Đang chạy.
-- Hoàn tất.
-- Thất bại.
-- Cần tiếp tục.
-- Đã được phục hồi hoặc thay thế.
+A migration may be:
+- Unplanned.
+- Prepared.
+- Running.
+- Completed.
+- Failed.
+- Resumable.
+- Reverted or superseded.
 
-Lưu trạng thái và lịch sử migration giúp tránh chạy lặp một thao tác không idempotent.
+Recording migration state and history prevents re-executing non-idempotent steps accidentally.
 
-## 2. Vì sao schema thay đổi?
+## 2. Why Do Schemas Change?
 
-Schema thay đổi khi miền nghiệp vụ, tích hợp hoặc yêu cầu kỹ thuật thay đổi.
+Schemas evolve alongside business domains, integrations, and technical needs.
 
-### 2.1. Nghiệp vụ mở rộng
+### 2.1. Business Expansion
 
-Một Order ban đầu chỉ có total, sau đó cần lưu currency, tax breakdown, promotion và shipment address. Schema phải biểu diễn các khái niệm mới.
+An `Order` might start with just `total`, then expand to capture `currency`, tax breakdowns, promotions, and shipping addresses. Schemas must model these new concepts.
 
-### 2.2. Chuẩn hóa dữ liệu
+### 2.2. Data Normalization
 
-Một field text có thể được tách thành cấu trúc có kiểu rõ ràng. Ví dụ fullName được tách thành givenName và familyName. Việc tách cần quy tắc xử lý dữ liệu không thể phân chia chính xác.
+A plain text field may be structured into typed fields—such as splitting `fullName` into `givenName` and `familyName`. Splitting requires rules for values that cannot parse cleanly.
 
-### 2.3. Chất lượng dữ liệu
+### 2.3. Data Quality
 
-Một field từng optional có thể trở thành required sau khi dữ liệu được làm sạch và quy trình nhập liệu được cập nhật.
+A once-optional field may become mandatory after historical records are cleansed and input flows updated.
 
-### 2.4. Tích hợp hệ thống
+### 2.4. System Integrations
 
-API bên ngoài có thể đổi payload, enum hoặc version. DSL mapping cần tương thích với schema nguồn và schema đích.
+External APIs evolve payloads, enums, or versions. DSL mappings must stay compatible with both source and target schemas.
 
-### 2.5. Hiệu năng và lưu trữ
+### 2.5. Performance and Storage
 
-Có thể tách bảng lớn, thêm index, đổi representation hoặc partition. Đây là migration cấu trúc lưu trữ, có thể không thay đổi public domain schema.
+Large tables may split, add indexes, switch storage representations, or partition. These are storage schema migrations that may leave public domain schemas untouched.
 
-### 2.6. Bảo mật và quyền riêng tư
+### 2.6. Security and Privacy
 
-Một field nhạy cảm có thể được tách sang vùng lưu trữ có quyền hạn chặt hơn, mã hóa hoặc retention riêng. Migration cần xử lý cả dữ liệu cũ và bản sao trong log/cache.
+Sensitive fields may move to stricter storage tiers with dedicated encryption or retention policies. Migrations must handle both historical records and copies lingering in logs or caches.
 
-## 3. Phân loại thay đổi schema
+## 3. Classifying Schema Changes
 
-Phân loại thay đổi giúp dự đoán mức độ tương thích.
+Classifying changes predicts compatibility impact.
 
-| Thay đổi | Ví dụ | Rủi ro thường gặp |
-| --- | --- | --- |
-| Additive | Thêm field optional | Consumer cũ có thể bỏ qua hoặc không hiểu field |
-| Rename | customerCode thành customerId | Code cũ không tìm thấy field |
-| Removal | Xóa legacyNote | Consumer cũ vẫn yêu cầu field |
-| Type change | String thành Decimal | Dữ liệu không parse được hoặc mất precision |
-| Nullability | Optional thành required | Record cũ thiếu giá trị |
-| Enum change | Thêm trạng thái mới | Consumer cũ không xử lý giá trị lạ |
-| Restructure | Tách address thành record | Cần transform và sửa query |
-| Semantic change | total chuyển từ gross sang net | Kiểu không đổi nhưng ý nghĩa thay đổi |
+| Change | Example | Common risk |
+|---|---|---|
+| Additive | Add optional field | Legacy consumers may ignore or reject unknown fields |
+| Rename | `customerCode` to `customerId` | Legacy code cannot locate old field |
+| Removal | Delete `legacyNote` | Legacy consumers still require the field |
+| Type change | `String` to `Decimal` | Values fail to parse or lose precision |
+| Nullability | Optional to required | Legacy records lack values |
+| Enum change | Add new status value | Legacy consumers fail on unfamiliar values |
+| Restructure | Split `address` into record | Requires transforms and query updates |
+| Semantic change | `total` switches gross to net | Type unchanged while meaning shifts |
 
-### 3.1. Additive change
+### 3.1. Additive Changes
 
-Thêm field optional thường dễ triển khai hơn nếu consumer cũ bỏ qua field không biết. Nhưng vẫn cần xem serializer có từ chối field dư hay không và database có default phù hợp không.
+Adding optional fields is easier to roll out if old consumers ignore unknown fields. Still verify whether serializers reject extra fields and whether databases need defaults.
 
-### 3.2. Rename
+### 3.2. Renames
 
-Rename thường được xem như xóa field cũ và thêm field mới. Cần mapping trong giai đoạn chuyển tiếp để producer và consumer có thể nâng cấp khác thời điểm.
+Renames typically appear to consumers as deleting an old field and adding a new one. Supply compatibility mappings during transitions so producers and consumers can upgrade independently.
 
-### 3.3. Removal
+### 3.3. Removals
 
-Chỉ xóa field sau khi không còn producer, consumer, query, report hoặc workflow nào sử dụng. Cần quan sát mức sử dụng trước khi xóa.
+Delete fields only after zero producers, consumers, queries, reports, or workflows depend on them. Measure actual usage before deleting.
 
-### 3.4. Type change
+### 3.4. Type Changes
 
-Type change có thể làm mất thông tin. Ví dụ Decimal thành Integer cần quy tắc rounding hoặc từ chối giá trị có phần thập phân. Không được chọn quy tắc ngầm.
+Type changes can lose information. Converting `Decimal` to `Integer` demands explicit rounding rules or rejecting fractional values. Never rely on implicit conversion rules.
 
-### 3.5. Nullability change
+### 3.5. Nullability Changes
 
-Optional thành required cần backfill dữ liệu cũ và đảm bảo mọi writer mới luôn cung cấp giá trị trước khi bật constraint.
+Moving optional to required requires backfilling old records and ensuring all active writers populate values before enabling constraints.
 
-### 3.6. Enum evolution
+### 3.6. Enum Evolution
 
-Consumer nên có hành vi rõ với enum value chưa biết: từ chối, giữ raw value, dùng fallback hoặc chuyển sang trạng thái xử lý thủ công. Không nên giả định enum chỉ có các giá trị từng biết lúc compile.
+Consumers should define explicit handling for unrecognized enum values: reject, retain raw string, fall back, or route to manual review. Never assume enums are frozen at compile time.
 
-### 3.7. Semantic change
+### 3.7. Semantic Changes
 
-Thay đổi ý nghĩa field là rủi ro lớn dù tên và kiểu không đổi. Nếu total trước đây là gross và nay là net, nên cân nhắc field mới hoặc version mới thay vì đổi ý nghĩa âm thầm.
+Changing field meaning carries severe risk even when name and type stay identical. If `total` previously meant gross and now means net, introduce a new field or new schema version rather than changing meaning silently.
 
-## 4. Versioning schema
+## 4. Schema Versioning
 
-Versioning giúp producer và consumer biết họ đang nói cùng một hợp đồng nào.
+Versioning ensures producers and consumers agree on which contract applies.
 
-### 4.1. Version tường minh
+### 4.1. Explicit Versions
 
-Có thể gắn version vào định nghĩa:
+Attach versions directly to definitions:
 
 ~~~text
 schema Order version 2 {
@@ -172,150 +172,150 @@ schema Order version 2 {
 }
 ~~~
 
-Version có thể là số nguyên tăng dần, semantic version hoặc identifier bất biến tùy hệ thống.
+Versions can be incrementing integers, semantic versions, or immutable identifiers depending on the platform.
 
-### 4.2. Immutable schema version
+### 4.2. Immutable Schema Versions
 
-Một schema version đã phát hành nên được xem là bất biến. Nếu cần thay đổi, tạo version mới. Sửa nội dung của version cũ làm artifact cũ có thể được diễn giải khác khi build lại.
+Published schema versions should be immutable. When changes are required, publish a new version. Mutating an old version in place causes historical artifacts to reinterpret differently on rebuild.
 
-### 4.3. Schema registry
+### 4.3. Schema Registries
 
-Registry lưu:
+A registry stores:
 - Schema ID.
 - Version.
-- Nội dung schema.
+- Schema body.
 - Owner.
-- Trạng thái phát hành.
+- Publication status.
 - Compatibility policy.
-- Dependency.
-- Thời điểm phát hành.
-- Migration path.
-- Checksum hoặc signature nếu cần.
+- Dependencies.
+- Publication timestamp.
+- Migration paths.
+- Checksums or signatures where needed.
 
-### 4.4. Version theo major/minor
+### 4.4. Major/Minor Conventions
 
-Một quy ước phổ biến:
-- Major: thay đổi có thể phá vỡ tương thích.
-- Minor: mở rộng tương thích theo policy.
-- Patch: sửa metadata hoặc mô tả mà không đổi contract.
+A common convention:
+- Major: potentially compatibility-breaking changes.
+- Minor: compatible extensions per policy.
+- Patch: metadata or description edits leaving contracts intact.
 
-Quy ước cần được định nghĩa cụ thể. Không phải mọi additive change đều an toàn với mọi serializer.
+Conventions must be specified precisely. Not every additive change is safe under every serializer.
 
-### 4.5. Version trong artifact
+### 4.5. Versions in Artifacts
 
-Artifact DSL nên ghi schema version và compiler version mà nó phụ thuộc. Khi runtime khởi chạy, nó có thể kiểm tra schema tương thích trước khi xử lý.
+DSL artifacts should record the schema and compiler versions they depend on. At startup, runtimes verify schema compatibility before processing work.
 
-### 4.6. Versioning không thay migration
+### 4.6. Versioning Does Not Replace Migration
 
-Version number cho biết khác biệt, nhưng không nói dữ liệu cần chuyển đổi ra sao. Cần migration definition hoặc transformation code tương ứng.
+Version numbers signal differences without specifying how data transforms. Pair versions with explicit migration definitions or transformation code.
 
-## 5. Backward compatibility và forward compatibility
+## 5. Backward and Forward Compatibility
 
-Compatibility mô tả khả năng các phiên bản khác nhau cùng trao đổi dữ liệu.
+Compatibility describes how well different versions exchange data together.
 
-### 5.1. Backward compatibility
+### 5.1. Backward Compatibility
 
-Schema mới có thể đọc dữ liệu được tạo theo schema cũ. Ví dụ, phiên bản mới thêm field optional và chấp nhận record cũ thiếu field đó.
+New schemas can read data written under old schemas—for example, adding an optional field while accepting historical records lacking that field.
 
-### 5.2. Forward compatibility
+### 5.2. Forward Compatibility
 
-Consumer cũ có thể xử lý dữ liệu do producer mới tạo. Điều này thường yêu cầu consumer bỏ qua field không biết và xử lý enum hoặc tag chưa biết theo quy tắc an toàn.
+Old consumers can handle data written by new producers. Usually requires consumers to ignore unknown fields and handle unfamiliar enum values or tags safely.
 
-### 5.3. Full compatibility
+### 5.3. Full Compatibility
 
-Một số hệ thống dùng thuật ngữ full compatibility khi cả backward và forward đều được duy trì theo policy xác định.
+Some systems use full compatibility when both backward and forward guarantees hold under a defined policy.
 
-### 5.4. Compatibility không chỉ dựa trên cấu trúc
+### 5.4. Compatibility Goes Beyond Structure
 
-Hai schema có cùng field nhưng khác semantics vẫn không tương thích về nghiệp vụ. Ví dụ amount chuyển từ USD sang VND mà vẫn là Decimal là thay đổi nghiêm trọng.
+Two schemas with identical fields yet differing business semantics remain incompatible. Switching `amount` from USD to VND while keeping type `Decimal` is a critical breaking change.
 
-### 5.5. Compatibility matrix
+### 5.5. Compatibility Matrix
 
-| Producer | Consumer | Câu hỏi |
-| --- | --- | --- |
-| v1 | v1 | Cặp hiện tại có hoạt động? |
-| v1 | v2 | Consumer mới đọc dữ liệu cũ? |
-| v2 | v1 | Consumer cũ đọc dữ liệu mới? |
-| v2 | v2 | Cặp mới hoạt động? |
+| Producer | Consumer | Question |
+|---|---|---|
+| v1 | v1 | Does the current pair work? |
+| v1 | v2 | Can new consumers read old data? |
+| v2 | v1 | Can old consumers read new data? |
+| v2 | v2 | Does the new pair work? |
 
-Cần test các cặp có thể cùng tồn tại trong quá trình rollout.
+Test every pair capable of coexisting during rollout.
 
-### 5.6. Unknown field và unknown enum
+### 5.6. Unknown Fields and Unknown Enums
 
-Serializer có thể bỏ qua field lạ, nhưng enum lạ thường cần policy riêng. Nếu consumer deserialize enum thành closed enum và thất bại, additive enum change có thể phá vỡ consumer cũ.
+Serializers often ignore extra fields automatically, whereas closed enums frequently fail deserialization on unknown values. Additive enum changes can break old consumers unless handled carefully.
 
-## 6. Migration plan
+## 6. Migration Plans
 
-Một migration plan xác định các bước chuyển đổi và điều kiện hoàn tất.
+A migration plan outlines conversion steps and completion criteria.
 
-### 6.1. Xác định source và target
+### 6.1. Define Source and Target
 
-Ghi rõ schema nguồn, schema đích, phạm vi dữ liệu và các component đang dùng version cũ.
+Specify source schema, target schema, data scope, and components pinned to old versions.
 
-### 6.2. Inventory dependency
+### 6.2. Dependency Inventory
 
-Tìm:
-- DSL module.
-- Query.
-- API producer/consumer.
-- Event handler.
-- Workflow definition.
-- Report.
-- Data export.
-- Cache.
-- External integration.
-- Historical artifact.
+Locate all:
+- DSL modules.
+- Queries.
+- API producers/consumers.
+- Event handlers.
+- Workflow definitions.
+- Reports.
+- Data exports.
+- Caches.
+- External integrations.
+- Historical artifacts.
 
-Không bỏ qua consumer ít chạy hoặc job theo lịch.
+Do not overlook low-frequency consumers or scheduled batch jobs.
 
-### 6.3. Định nghĩa transformation
+### 6.3. Define Transformations
 
-Mỗi thay đổi cần mapping:
-- Field nguồn.
-- Field đích.
-- Conversion.
-- Default.
+Each change needs explicit mappings for:
+- Source field.
+- Target field.
+- Conversion logic.
+- Defaults.
 - Null handling.
 - Validation.
-- Error policy.
-- Data loss policy.
+- Error policies.
+- Data-loss policies.
 
-### 6.4. Xác định rollout sequence
+### 6.4. Define Rollout Sequence
 
-Ví dụ:
-1. Phát hành consumer đọc được cả schema cũ và mới.
-2. Thêm field mới vào storage.
-3. Cập nhật producer ghi field mới.
-4. Backfill dữ liệu cũ.
-5. Kiểm tra dữ liệu đã chuyển.
-6. Chuyển consumer sang field mới.
-7. Ngừng ghi field cũ.
-8. Xóa field cũ sau thời gian quan sát.
+Example:
+1. Deploy consumers able to read both old and new schemas.
+2. Add new fields to storage.
+3. Update producers to write new fields.
+4. Backfill legacy records.
+5. Verify converted records.
+6. Cut over consumers to new fields.
+7. Stop writing legacy fields.
+8. Delete legacy fields after an observation window.
 
-### 6.5. Xác định success criteria
+### 6.5. Define Success Criteria
 
-Migration chỉ hoàn tất khi:
-- Tất cả record trong scope đã xử lý.
-- Không còn lỗi chưa giải quyết.
-- Invariant mới được thỏa.
-- Consumer tương thích.
-- Không còn read/write vào field cũ.
-- Dashboard và audit xác nhận trạng thái.
-- Rollback window hoặc kế hoạch phục hồi đã được quyết định.
+Migration completes only when:
+- All in-scope records are processed.
+- Zero unresolved errors remain.
+- New invariants hold.
+- Consumers remain compatible.
+- Zero reads/writes target legacy fields.
+- Dashboards and audits confirm state.
+- Rollback windows or recovery plans are settled.
 
-### 6.6. Estimate thời gian và tài nguyên
+### 6.6. Estimate Time and Resources
 
-Backfill hàng triệu record có thể ảnh hưởng production. Chia batch, giới hạn tốc độ và đo thời gian dự kiến. Cần tính cả index rebuild, lock, replication lag và storage growth.
+Backfilling millions of records impacts production. Batch writes, throttle rates, and estimate duration—accounting for index rebuilds, locks, replication lag, and storage growth.
 
-## 7. Expand-and-contract migration
+## 7. Expand-and-Contract Migration
 
-Expand-and-contract là chiến lược triển khai thay đổi không tương thích qua nhiều bước nhỏ.
+Expand-and-contract rolls out breaking schema shifts incrementally across smaller safe steps.
 
-Giả sử field customerCode cần đổi thành customerId.
+Suppose `customerCode` must transition to `customerId`.
 
 ### 7.1. Expand
 
-Thêm customerId nhưng vẫn giữ customerCode. Schema và consumer mới có thể đọc cả hai.
+Add `customerId` while keeping `customerCode`. Updated schemas and consumers read both.
 
 ~~~text
 record Order {
@@ -324,31 +324,31 @@ record Order {
 }
 ~~~
 
-### 7.2. Dual write hoặc compatibility write
+### 7.2. Dual Write or Compatibility Write
 
-Producer mới có thể ghi cả hai field trong giai đoạn chuyển tiếp. Cần đảm bảo hai giá trị nhất quán và xác định field nào là nguồn sự thật.
+New producers write both fields during transition. Keep both values consistent and define which field is the source of truth.
 
 ### 7.3. Backfill
 
-Chuyển dữ liệu cũ:
+Convert legacy records:
 
 ~~~text
 customerId = resolveCustomerId(customerCode)
 ~~~
 
-Backfill cần idempotent, có checkpoint và báo cáo record không chuyển được.
+Backfills must be idempotent, checkpointed, and report unconvertible records.
 
-### 7.4. Switch reads
+### 7.4. Switch Reads
 
-Consumer chuyển sang đọc customerId. Trong giai đoạn này có thể fallback sang customerCode, nhưng cần đo số lần fallback để biết khi nào dữ liệu cũ đã được xử lý hết.
+Consumers switch to reading `customerId`. Fallbacks to `customerCode` may remain temporarily while monitoring fallback counts to know when legacy records are exhausted.
 
-### 7.5. Stop old writes
+### 7.5. Stop Old Writes
 
-Khi mọi producer đã ghi field mới, dừng ghi customerCode. Xác nhận không còn consumer nào phụ thuộc field cũ.
+Once all producers write the new field, stop writing `customerCode` and confirm zero consumers still rely on it.
 
 ### 7.6. Contract
 
-Xóa customerCode và mọi compatibility code sau khi thời gian quan sát và rollback window kết thúc.
+Delete `customerCode` and compatibility code after observation and rollback windows close.
 
 ~~~text
 Old schema
@@ -372,15 +372,15 @@ Stop old writes
 Contract: remove old field
 ~~~
 
-### 7.7. Lợi ích và chi phí
+### 7.7. Benefits and Costs
 
-Chiến lược này giảm thời gian phải triển khai đồng bộ mọi component. Đổi lại, schema và application tạm thời phức tạp hơn, cần theo dõi dual write và fallback.
+This strategy avoids synchronized big-bang deployments across all components. In return, schemas and applications carry temporary complexity requiring monitoring of dual writes and fallbacks.
 
-## 8. Chuyển đổi dữ liệu
+## 8. Data Conversion
 
-Migration dữ liệu biến record từ representation cũ sang representation mới.
+Data migration converts records from legacy representations to new representations.
 
-### 8.1. Mapping đơn giản
+### 8.1. Simple Mapping
 
 Schema v1:
 
@@ -416,51 +416,51 @@ migration customer_1_to_2 {
 }
 ~~~
 
-Việc tách tên có thể không chính xác với mọi văn hóa hoặc dữ liệu cũ. Cần quy tắc cho tên một từ, khoảng trắng, danh xưng và dữ liệu bất thường. Có thể giữ legacyFullName trong giai đoạn chuyển tiếp.
+Name splitting can misparse across cultural naming conventions or messy historical inputs. Define rules for single-word names, extra whitespace, titles, and anomalies, and consider retaining `legacyFullName` during transitions.
 
-### 8.2. Type conversion
+### 8.2. Type Conversion
 
-Một migration chuyển String sang Integer cần:
-- Trim.
-- Parse.
-- Kiểm tra range.
-- Xử lý chuỗi rỗng.
-- Xử lý ký tự không hợp lệ.
-- Ghi diagnostic theo record.
+Converting `String` to `Integer` requires:
+- Trimming.
+- Parsing.
+- Range checks.
+- Empty-string handling.
+- Invalid-character handling.
+- Per-record diagnostic logging.
 
-Không nên thay dữ liệu không hợp lệ bằng 0 nếu 0 có ý nghĩa nghiệp vụ.
+Never coerce invalid strings to `0` if `0` carries distinct business meaning.
 
-### 8.3. Default value
+### 8.3. Default Values
 
-Default cần phân biệt:
-- Giá trị mặc định nghiệp vụ.
-- Giá trị tạm để backfill.
-- Giá trị null có nghĩa chưa biết.
-- Giá trị được suy ra từ dữ liệu khác.
+Distinguish among:
+- Business default values.
+- Temporary backfill placeholders.
+- `null` indicating unknown.
+- Values derived from other fields.
 
-Không dùng một default tùy tiện để làm migration chạy qua.
+Never inject arbitrary defaults merely to force a migration past validation.
 
-### 8.4. Unit conversion
+### 8.4. Unit Conversion
 
-Nếu field đổi đơn vị, migration phải chuyển giá trị theo hệ số và rounding policy. Ví dụ centimet sang meter cần quy định precision. Đơn vị nên được biểu diễn rõ trong schema hoặc type.
+When units change, scale values explicitly with defined rounding rules. Converting centimeters to meters requires specifying precision, ideally encoding units directly in schema types.
 
-### 8.5. Split và merge
+### 8.5. Splits and Merges
 
-Tách một field thành nhiều field hoặc gộp nhiều field cần xác định thông tin có bị mất không. Nếu transformation không đảo ngược, cần lưu dữ liệu gốc trong thời gian phù hợp.
+Splitting or merging fields requires checking for potential information loss. For irreversible transforms, retain original fields during the transition window.
 
-### 8.6. Reference migration
+### 8.6. Reference Migration
 
-Nếu ID được đổi representation hoặc namespace, cần map foreign key và kiểm tra mọi reference. Thứ tự migration có thể phải chuyển parent trước child hoặc dùng deferred constraint.
+When IDs change format or namespace, remap foreign keys and validate all references. Ordering may require migrating parent records before child records or deferring constraints.
 
-### 8.7. Diagnostic và rejected record
+### 8.7. Diagnostics and Rejected Records
 
-Record không chuyển được nên được ghi vào báo cáo hoặc quarantine store với reason code, source ID và migration version. Không bỏ qua im lặng.
+Route unconvertible records to error reports or quarantine stores tagged with reason codes, source IDs, and migration version. Never drop failures silently.
 
-## 9. Migration DSL
+## 9. Migration DSLs
 
-Một DSL có thể khai báo migration để chuẩn hóa cách mô tả thay đổi schema.
+A DSL can declare migrations to standardize schema evolution specs.
 
-### 9.1. Khai báo version
+### 9.1. Version Declarations
 
 ~~~text
 schema Customer version 1 {
@@ -477,7 +477,7 @@ schema Customer version 2 {
 }
 ~~~
 
-### 9.2. Migration definition
+### 9.2. Migration Definitions
 
 ~~~text
 migration Customer_1_to_2 {
@@ -492,29 +492,29 @@ migration Customer_1_to_2 {
 }
 ~~~
 
-Cú pháp là minh họa. DSL thực tế cần chỉ rõ cách map fullName khi không thể tách chính xác.
+Syntax is illustrative. Production DSLs must explicitly handle `fullName` cases that fail automatic splitting.
 
-### 9.3. Migration function
+### 9.3. Migration Functions
 
-Một migration có thể dùng function thuần để chuyển đổi một record. Function nên deterministic để cùng input tạo cùng output.
+Migrations can apply pure functions per record. Functions should be deterministic so identical inputs always yield identical outputs.
 
-### 9.4. Migration metadata
+### 9.4. Migration Metadata
 
-Có thể khai báo:
+Declarations can capture:
 - Migration ID.
-- Source và target version.
+- Source and target versions.
 - Owner.
 - Preconditions.
 - Batch size.
 - Timeout.
 - Retry policy.
-- Validation rule.
+- Validation rules.
 - Rollback strategy.
-- Required approval.
+- Required approvals.
 
-### 9.5. Migration graph
+### 9.5. Migration Graphs
 
-Khi có nhiều version, migration có thể tạo thành graph:
+Across multiple versions, migrations form a graph:
 
 ~~~text
 v1 ---> v2 ---> v3
@@ -522,140 +522,140 @@ v1 ---> v2 ---> v3
           ---> v2.1 ---> v3
 ~~~
 
-Không phải mọi đường đều cần được hỗ trợ. Cần chọn đường upgrade được công bố và tránh nhiều migration path không rõ thứ tự.
+Not every edge needs support. Publish official upgrade paths and avoid ambiguous parallel migration paths.
 
-### 9.6. Direct migration và sequential migration
+### 9.6. Direct vs. Sequential Migration
 
-Có thể chuyển v1 trực tiếp sang v3 hoặc đi qua v2. Direct migration nhanh hơn khi có transformation rõ; sequential migration tái sử dụng bước đã có nhưng cần giữ các migration trung gian.
+Convert `v1` directly to `v3` or chain through `v2`. Direct migrations run faster when mappings are clean; sequential migrations reuse existing steps while requiring older intermediate definitions to stay intact.
 
-### 9.7. Static validation
+### 9.7. Static Validation
 
-Compiler hoặc migration planner có thể kiểm tra:
-- Source schema tồn tại.
-- Target schema tồn tại.
-- Field mapping hợp lệ.
-- Kiểu tương thích.
-- Required field được tạo.
-- Không có mapping mơ hồ.
-- Migration path không có cycle.
-- Function transformation được phép.
+Compilers or migration planners can statically verify:
+- Source schema exists.
+- Target schema exists.
+- Field mappings are valid.
+- Types are compatible.
+- Required fields are populated.
+- Mappings are unambiguous.
+- Migration paths are acyclic.
+- Transformation functions are authorized.
 
-## 10. Migration có tính idempotent và resumable
+## 10. Idempotent and Resumable Migrations
 
-Migration dữ liệu lớn có thể bị gián đoạn. Cần thiết kế để chạy lại hoặc tiếp tục an toàn.
+Large data migrations can be interrupted. Design them to resume or rerun safely.
 
 ### 10.1. Idempotency
 
-Một migration idempotent có thể chạy lại mà không làm thay đổi kết quả thêm lần nữa. Ví dụ, chỉ set customerId nếu nó chưa được xác định và giá trị nguồn chưa thay đổi.
+An idempotent migration can run multiple times without altering results after the first pass—for instance, setting `customerId` only when unset and the source value has not changed.
 
-### 10.2. Checkpoint
+### 10.2. Checkpoints
 
-Lưu tiến độ theo batch, partition hoặc key range. Khi worker restart, tiếp tục từ checkpoint đã commit.
+Persist progress by batch, partition, or key range. Upon worker restart, resume from the last committed checkpoint.
 
-### 10.3. Batch processing
+### 10.3. Batch Processing
 
-Chia dữ liệu thành batch có kích thước hợp lý:
-- Giảm transaction dài.
-- Hạn chế lock.
-- Dễ retry.
-- Kiểm soát memory.
-- Theo dõi progress.
+Chunk data into bounded batches to:
+- Shorten transactions.
+- Limit table locks.
+- Simplify retries.
+- Bound memory usage.
+- Track progress.
 
-### 10.4. Exactly-once không nên được giả định
+### 10.4. Never Assume Exactly-Once
 
-Worker có thể crash sau khi commit dữ liệu nhưng trước khi ghi checkpoint. Batch kế tiếp có thể chạy lại. Idempotency hoặc transaction gộp data update và progress record giúp xử lý tình huống này.
+Workers may crash after committing data yet before writing checkpoints, causing the next batch run to reprocess records. Idempotency or committing progress in the same transaction handles this cleanly.
 
 ### 10.5. Concurrency
 
-Nhiều worker có thể xử lý partition khác nhau. Cần tránh hai worker cập nhật cùng record hoặc ghi checkpoint không đúng thứ tự.
+Multiple workers can process disjoint partitions concurrently. Prevent workers from colliding on shared records or overwriting checkpoints out of order.
 
-### 10.6. Rate limit
+### 10.6. Rate Limiting
 
-Backfill có thể cạnh tranh tài nguyên với workload production. Giới hạn batch rate, CPU và database write để giữ hệ thống ổn định.
+Backfills compete with production traffic. Throttle batch rates, CPU, and database writes to protect live workloads.
 
-## 11. Transaction, consistency và locking
+## 11. Transactions, Consistency, and Locking
 
-Migration thường chạm nhiều record hoặc nhiều bảng. Cần chọn consistency model phù hợp.
+Migrations touch numerous records and tables. Select suitable consistency guarantees.
 
-### 11.1. Atomic migration nhỏ
+### 11.1. Small Atomic Migrations
 
-Một migration nhỏ có thể chạy trong transaction đơn. Nếu lỗi, rollback transaction.
+Small migrations fit inside single transactions, rolling back cleanly on failure.
 
-### 11.2. Migration lớn
+### 11.2. Large Migrations
 
-Không nên giữ transaction hàng giờ cho hàng triệu record. Có thể dùng batch transaction và checkpoint. Khi đó trạng thái trung gian phải được hỗ trợ bởi application.
+Never hold hour-long transactions across millions of rows. Use batched transactions with checkpoints, ensuring applications tolerate intermediate mixed states.
 
-### 11.3. Consistency invariant
+### 11.3. Consistency Invariants
 
-Ví dụ, sau migration:
-- customerId phải tham chiếu customer tồn tại.
-- currency phải thuộc danh sách được hỗ trợ.
-- quantity phải dương.
-- Required field không null.
-- Foreign key không orphan.
+For example, post-migration invariants:
+- `customerId` references an existing customer.
+- `currency` belongs to the supported set.
+- `quantity` is positive.
+- Required fields are non-null.
+- Zero orphaned foreign keys exist.
 
 ### 11.4. Locking
 
-DDL hoặc backfill có thể lock table. Cần biết lock mode, thời gian lock và ảnh hưởng tới read/write traffic. Có thể dùng online schema change nếu database hỗ trợ.
+DDL statements and backfills can lock tables. Understand lock modes, lock durations, and read/write impact, using online schema change tools where supported.
 
-### 11.5. Dual write consistency
+### 11.5. Dual-Write Consistency
 
-Nếu ứng dụng ghi cả field cũ và mới, hai giá trị cần được cập nhật atomic hoặc có cơ chế reconcile. Nếu một field ghi thành công còn field kia thất bại, dữ liệu có thể lệch.
+When applications write both old and new fields, keep writes atomic or establish reconciliation. Partial failures leave fields out of sync.
 
-### 11.6. Eventual consistency
+### 11.6. Eventual Consistency
 
-Trong migration phân tán, các service có thể cập nhật theo thời gian. Cần xác định khoảng thời gian chấp nhận trạng thái chưa đồng bộ và cách đọc dữ liệu trong thời gian đó.
+In distributed migrations, services update asynchronously. Define acceptable synchronization windows and read behavior during convergence.
 
-## 12. Rollback và forward recovery
+## 12. Rollback and Forward Recovery
 
-Rollback là đưa hệ thống trở lại trạng thái trước migration. Không phải migration nào cũng có thể đảo ngược hoàn toàn.
+Rollback restores the system to its pre-migration state. Not every migration is fully reversible.
 
-### 12.1. Reversible migration
+### 12.1. Reversible Migrations
 
-Một migration có thể đảo ngược nếu dữ liệu gốc được giữ và transformation có inverse chính xác.
+Migrations are reversible when source data stays intact and transforms have exact inverses.
 
-Ví dụ thêm field optional thường dễ rollback hơn xóa field và mất dữ liệu.
+Adding an optional field is far easier to roll back than dropping a field and discarding data.
 
-### 12.2. Irreversible migration
+### 12.2. Irreversible Migrations
 
-Nếu gộp hai field hoặc làm tròn số, thông tin có thể mất. Down migration không thể khôi phục dữ liệu gốc chính xác.
+Merging fields or rounding numbers discards precision. Down-migrations cannot reconstruct lost original values accurately.
 
-### 12.3. Backup và snapshot
+### 12.3. Backups and Snapshots
 
-Trước migration rủi ro cao, cần backup hoặc snapshot phù hợp. Kiểm tra khả năng restore, không chỉ xác nhận job backup đã chạy.
+Before high-risk migrations, take appropriate backups or snapshots and test actual restoration rather than assuming job completion implies restorability.
 
-### 12.4. Forward recovery
+### 12.4. Forward Recovery
 
-Khi không thể rollback, có thể sửa migration và tiếp tục tiến về target state. Cần giữ dữ liệu lỗi, migration log và version đã commit để tránh xử lý nhầm.
+When rollback is impossible, fix the migration and advance toward the target state. Preserve failed records, migration logs, and committed versions to avoid duplicate processing.
 
-### 12.5. Rollback application và rollback data
+### 12.5. Application Rollback vs. Data Rollback
 
-Có thể rollback application nhưng schema đã mở rộng vẫn còn. Expand-and-contract cho phép code cũ tiếp tục hoạt động trong một khoảng thời gian nếu compatibility được thiết kế trước.
+Applications may roll back while expanded schemas stay in place. Expand-and-contract lets older code run safely against expanded schemas if planned upfront.
 
-### 12.6. Decision point
+### 12.6. Decision Points
 
-Trước khi chạy, xác định điều kiện:
-- Tự retry.
-- Dừng và giữ trạng thái.
-- Rollback batch.
-- Restore snapshot.
-- Chuyển sang forward fix.
-- Manual intervention.
+Predefine criteria for when to:
+- Auto-retry.
+- Pause and hold state.
+- Roll back a batch.
+- Restore a snapshot.
+- Switch to forward fix.
+- Escalate to manual intervention.
 
-## 13. Migration database và schema DSL
+## 13. Database Migrations and Schema DSLs
 
-DSL có thể mô tả domain schema rồi sinh DDL hoặc migration script cho database.
+A DSL can model domain schemas and generate database DDL or migration scripts.
 
-### 13.1. Add column
+### 13.1. Adding Columns
 
 ~~~sql
 ALTER TABLE orders
 ADD COLUMN currency_code VARCHAR(3);
 ~~~
 
-Thêm column có thể an toàn nếu nullable hoặc có default phù hợp, nhưng tác động phụ thuộc database và kích thước bảng.
+Adding nullable columns or columns with safe defaults is generally non-disruptive, though impact depends on the database engine and table size.
 
-### 13.2. Backfill
+### 13.2. Backfilling
 
 ~~~sql
 UPDATE orders
@@ -663,276 +663,276 @@ SET currency_code = 'VND'
 WHERE currency_code IS NULL;
 ~~~
 
-Ví dụ này chỉ đúng nếu mọi record cũ thực sự dùng VND. Nếu currency khác nhau, cần suy ra từ dữ liệu nguồn đáng tin cậy.
+This example is valid only if all historical orders genuinely used `VND`. When currencies vary, derive from authoritative source records.
 
-### 13.3. Add constraint
+### 13.3. Adding Constraints
 
 ~~~sql
 ALTER TABLE orders
 ALTER COLUMN currency_code SET NOT NULL;
 ~~~
 
-Chỉ bật constraint sau khi dữ liệu đã được kiểm tra và mọi writer cung cấp giá trị.
+Enforce constraints only after data is verified and all writers supply values.
 
-### 13.4. Index migration
+### 13.4. Index Migrations
 
-Tạo index có thể ảnh hưởng write throughput và lock. Một số database hỗ trợ tạo index online hoặc concurrently. Cần dùng cú pháp đúng engine và theo dõi progress.
+Creating indexes impacts write throughput and locking. Use online or concurrent index creation where databases support it and monitor progress.
 
-### 13.5. Rename column
+### 13.5. Renaming Columns
 
-Không nên rename ngay nếu ứng dụng cũ vẫn chạy. Có thể thêm column mới, dual write, backfill, switch read rồi xóa column cũ.
+Avoid renaming columns in place while legacy applications run. Add the new column, dual-write, backfill, switch reads, then drop the old column.
 
-### 13.6. Generated migration review
+### 13.6. Reviewing Generated Migrations
 
-Migration generator nên tạo script có thể review, diff và chạy trong môi trường staging. Không nên tự động publish DDL production chỉ dựa vào việc compile schema thành công.
+Migration generators must emit reviewable, diffable scripts testable in staging. Never auto-apply generated DDL to production merely because schema compilation passed.
 
-## 14. Migration API và event schema
+## 14. API and Event Schema Migrations
 
-Schema API và event có nhiều producer/consumer triển khai độc lập. Compatibility là yếu tố trung tâm.
+API and event schemas serve independently deployed producers and consumers, placing compatibility at the center.
 
-### 14.1. API request/response
+### 14.1. API Requests and Responses
 
-Khi thêm field request, xác định server cũ có bỏ qua field không. Khi thêm field response, xác định client cũ có từ chối field dư không.
+When adding request fields, check if old servers ignore them. When adding response fields, check if old clients reject extra fields.
 
-### 14.2. Event schema
+### 14.2. Event Schemas
 
-Event thường được lưu lâu trong broker hoặc event store. Consumer mới có thể phải đọc event cũ trong nhiều tháng.
+Events persist long-term in brokers or event stores. New consumers must read months-old historical events.
 
-### 14.3. Schema registry policy
+### 14.3. Schema Registry Policies
 
-Registry có thể kiểm tra backward, forward hoặc full compatibility trước khi cho phép publish version mới.
+Registries enforce backward, forward, or full compatibility checks before accepting new schema publications.
 
-### 14.4. Event upcasting
+### 14.4. Event Upcasting
 
-Một consumer có thể chuyển event cũ thành representation nội bộ mới trước khi xử lý. Upcaster nên deterministic, có version và test với event fixture lịch sử.
+Consumers can upcast legacy events to newer internal models before handling. Upcasters should be deterministic, versioned, and tested against historical event fixtures.
 
-### 14.5. Unknown event type
+### 14.5. Unknown Event Types
 
-Consumer cần policy khi nhận event type chưa biết: bỏ qua có kiểm soát, lưu lại, dead-letter hoặc báo lỗi. Không nên crash toàn bộ consumer nếu protocol cho phép mở rộng.
+Consumers need explicit policies for unfamiliar event types: controlled skip, persist, dead-letter, or error. Avoid crashing entire consumers when protocols permit extensions.
 
-### 14.6. Dual publishing
+### 14.6. Dual Publishing
 
-Có thể publish event v1 và v2 trong giai đoạn chuyển tiếp, nhưng cần tránh consumer xử lý cả hai và tạo side effect hai lần. Correlation hoặc logical event identity giúp deduplicate.
+Producers may publish v1 and v2 events concurrently during transitions, provided consumers do not process both and duplicate side effects. Correlation or logical event IDs enable deduplication.
 
-### 14.7. Event semantics
+### 14.7. Event Semantics
 
-Đổi tên field có thể dễ xử lý hơn đổi ý nghĩa event. Nếu OrderPaid trước đây nghĩa là đã capture và nay nghĩa là đã settle, nên tạo event mới hoặc version mới với semantics rõ.
+Field renames are easier to handle than semantic shifts. If `OrderPaid` previously meant authorized/captured and now means settled, create a new event type or version with clear semantics.
 
-## 15. Migration workflow context và DSL definition
+## 15. Migrating Workflow Contexts and DSL Definitions
 
-Workflow dài hạn có thể tồn tại lâu hơn một lần deploy. Instance đang chạy có thể giữ context theo schema cũ.
+Long-running workflows outlive deployments, keeping in-flight instances tied to legacy context schemas.
 
-### 15.1. Pin definition version
+### 15.1. Pinning Definition Versions
 
-Mỗi instance có thể gắn với workflow definition version đã tạo nó. Điều này giúp runtime diễn giải state và context nhất quán.
+Bind each instance to the workflow definition version that spawned it so runtimes interpret state and context consistently.
 
-### 15.2. Context migration
+### 15.2. Context Migration
 
-Khi cần chuyển instance sang definition mới, migration phải xử lý:
+When migrating active instances to new definitions, handle:
 - Current state.
 - Context fields.
-- Timer.
-- Pending event.
-- Child workflow.
+- Timers.
+- Pending events.
+- Child workflows.
 - Retry metadata.
 - Compensation status.
 
-### 15.3. State mapping
+### 15.3. State Mapping
 
-Nếu state WAITING_PAYMENT đổi thành PAYMENT_PENDING, cần mapping state và kiểm tra transition tiếp theo vẫn hợp lệ.
+Renaming state `WAITING_PAYMENT` to `PAYMENT_PENDING` requires state mapping plus verifying subsequent transitions remain valid.
 
-### 15.4. Active instance strategy
+### 15.4. Active Instance Strategies
 
-Có thể:
-- Giữ instance cũ chạy đến khi kết thúc.
-- Migrate instance đang chờ tại checkpoint an toàn.
-- Migrate theo batch.
-- Chỉ áp dụng definition mới cho instance mới.
+Options include:
+- Letting old instances drain to completion.
+- Migrating waiting instances at safe checkpoints.
+- Migrating in batches.
+- Applying new definitions strictly to newly started instances.
 
-Lựa chọn phụ thuộc khả năng tương thích runtime và thời gian sống của workflow.
+Choose based on runtime compatibility and workflow longevity.
 
-### 15.5. Timer và event đang chờ
+### 15.5. Timers and Pending Events
 
-Timer đã lên lịch theo definition cũ có thể cần được giữ, hủy hoặc tạo lại. Event đang chờ cần được route đúng instance sau migration.
+Scheduled timers from old definitions may need preservation, cancellation, or rescheduling. Pending events must route cleanly to migrated instances.
 
-### 15.6. Test migration instance
+### 15.6. Testing Instance Migrations
 
-Tạo fixture instance ở từng state quan trọng, migrate và xác minh context, state, timer, event subscription và kết quả tiếp tục.
+Build fixtures representing instances at key lifecycle states, migrate them, and verify context, state, timers, event subscriptions, and resumed execution.
 
-## 16. Validation và kiểm tra sau migration
+## 16. Post-Migration Validation and Checks
 
-Migration hoàn tất về mặt kỹ thuật chưa có nghĩa dữ liệu đã đúng.
+Technical job completion does not prove data correctness.
 
-### 16.1. Precondition
+### 16.1. Preconditions
 
-Trước khi chạy:
-- Kiểm tra source version.
-- Kiểm tra backup.
-- Kiểm tra dependency.
-- Kiểm tra quyền.
-- Kiểm tra disk space.
-- Kiểm tra lock và maintenance window.
-- Kiểm tra application compatibility.
+Before running:
+- Check source version.
+- Verify backups.
+- Check dependencies.
+- Verify permissions.
+- Check disk space.
+- Check locks and maintenance windows.
+- Verify application compatibility.
 
-### 16.2. Row count
+### 16.2. Row Counts
 
-So sánh số record trước và sau, có giải thích cho record được lọc, merge hoặc quarantine.
+Compare pre- and post-migration counts, accounting for any filtered, merged, or quarantined rows.
 
-### 16.3. Aggregate checks
+### 16.3. Aggregate Checks
 
-So sánh tổng tiền, số lượng, min/max và các aggregate quan trọng. Với conversion, có thể kiểm tra tổng trước/sau theo quy tắc.
+Compare monetary totals, item counts, min/max bounds, and key aggregates. For unit conversions, verify scaled totals match conversion rules.
 
-### 16.4. Referential integrity
+### 16.4. Referential Integrity
 
-Kiểm tra foreign key, orphan record và quan hệ một-nhiều.
+Check foreign keys, orphaned records, and one-to-many relationships.
 
-### 16.5. Domain invariant
+### 16.5. Domain Invariants
 
-Chạy validator nghiệp vụ sau migration:
-- Không có amount âm.
-- Required field có giá trị.
-- Enum nằm trong tập hợp hợp lệ.
-- State và context nhất quán.
+Run post-migration business validators:
+- No negative amounts.
+- Required fields populated.
+- Enums within valid sets.
+- State and context consistent.
 
-### 16.6. Sample inspection
+### 16.6. Sample Inspection
 
-Kiểm tra mẫu record từ các nhóm:
-- Record bình thường.
-- Record null hoặc thiếu field.
-- Record có giá trị biên.
-- Record từng bị lỗi.
-- Record được transform theo nhiều nhánh.
+Inspect representative records across categories:
+- Typical records.
+- Records with nulls or missing fields.
+- Boundary-value records.
+- Previously failed records.
+- Records exercising conditional transformation branches.
 
-### 16.7. Shadow read
+### 16.7. Shadow Reads
 
-Trong giai đoạn chuyển tiếp, đọc cả representation cũ và mới rồi so sánh kết quả mà chưa dùng output mới để quyết định nghiệp vụ. Đây là cách phát hiện khác biệt trước khi chuyển traffic.
+During transitions, read both legacy and new representations and compare outputs without letting new values drive business decisions. This surfaces discrepancies before cutover.
 
-## 17. Testing migration
+## 17. Testing Migrations
 
-Migration cần test riêng vì nó biến đổi dữ liệu đã tồn tại.
+Migrations mutate live historical data and demand dedicated testing.
 
-### 17.1. Unit test transformation
+### 17.1. Unit Testing Transformations
 
-Kiểm tra từng function map với input hợp lệ, null, boundary và malformed data.
+Test each mapping function with valid, null, boundary, and malformed inputs.
 
-### 17.2. Fixture test
+### 17.2. Fixture Tests
 
-Lưu fixture schema cũ đại diện cho dữ liệu thực tế đã ẩn danh. Chạy migration và so sánh expected target record.
+Maintain anonymized legacy schema fixtures representing real data. Run migrations and assert against expected target records.
 
-### 17.3. Compatibility test
+### 17.3. Compatibility Tests
 
-Test producer/consumer theo matrix giữa các version đang có thể cùng chạy.
+Test coexisting producer/consumer pairs per compatibility matrix.
 
-### 17.4. Integration test
+### 17.4. Integration Tests
 
-Chạy migration trên database thử nghiệm cùng engine/version tương đương production. Kiểm tra DDL, index, constraint và transaction behavior.
+Run migrations against staging databases matching production engines and versions, validating DDL, indexes, constraints, and transactions.
 
-### 17.5. Idempotency test
+### 17.5. Idempotency Tests
 
-Chạy migration hai lần và xác minh lần hai không làm sai dữ liệu hoặc tạo side effect mới.
+Run migrations twice and verify the second pass causes zero data corruption or unintended side effects.
 
-### 17.6. Resume test
+### 17.6. Resume Tests
 
-Dừng migration giữa một batch, restart và xác minh checkpoint tiếp tục đúng, không bỏ sót hoặc nhân đôi record.
+Interrupt a migration mid-batch, restart, and confirm checkpoint resumption skips or duplicates zero records.
 
-### 17.7. Failure injection
+### 17.7. Failure Injection
 
-Mô phỏng:
-- Database connection loss.
-- Lock timeout.
-- Disk full.
-- Invalid source record.
-- Worker crash.
-- Network failure.
-- Constraint violation.
+Simulate:
+- Database connection drops.
+- Lock timeouts.
+- Disk exhaustion.
+- Invalid source records.
+- Worker crashes.
+- Network partitions.
+- Constraint violations.
 
-Kiểm tra migration dừng hoặc tiếp tục theo policy.
+Verify migrations halt or resume cleanly according to policy.
 
-### 17.8. Performance test
+### 17.8. Performance Tests
 
-Đo batch throughput, lock duration, replication lag, CPU, memory và thời gian hoàn tất trên dữ liệu gần quy mô thật.
+Measure batch throughput, lock duration, replication lag, CPU, memory, and total runtime on production-scale datasets.
 
-### 17.9. Production rehearsal
+### 17.9. Production Rehearsal
 
-Chạy thử trên snapshot hoặc bản sao dữ liệu đã được bảo vệ. Ghi lại thời gian, resource và số record lỗi để điều chỉnh plan.
+Dry-run against protected snapshots or clones, recording timings, resource profiles, and rejected record counts to refine the plan.
 
-## 18. Vận hành migration trong production
+## 18. Operating Migrations in Production
 
-Migration production cần quy trình có thể quan sát và kiểm soát.
+Production migrations require visibility and operational controls.
 
-### 18.1. Migration ledger
+### 18.1. Migration Ledgers
 
-Lưu migration ID, source/target version, checksum, trạng thái, start/end time, số batch, số record, lỗi và actor khởi chạy.
+Record migration ID, source/target versions, checksum, status, start/end timestamps, batch counts, record counts, errors, and initiating actor.
 
-### 18.2. Single runner hoặc coordination
+### 18.2. Single Runner or Coordination
 
-Tránh hai worker cùng chạy một migration không được thiết kế song song. Dùng lock hoặc lease có expiration và fencing token nếu cần.
+Prevent concurrent runs of non-parallelizable migrations using locks or expiring leases with fencing tokens.
 
-### 18.3. Progress metrics
+### 18.3. Progress Metrics
 
-Theo dõi:
+Monitor:
 - Records scanned.
 - Records migrated.
 - Records rejected.
 - Batch duration.
-- Retry count.
+- Retry counts.
 - Queue lag.
 - Database load.
 - Estimated remaining work.
 
-### 18.4. Pause và resume
+### 18.4. Pause and Resume
 
-Migration lớn nên có khả năng pause có kiểm soát. Khi resume, kiểm tra schema và migration version vẫn đúng.
+Large migrations should support controlled pausing. On resume, re-verify schema and migration versions.
 
 ### 18.5. Throttling
 
-Giới hạn tốc độ ghi để tránh làm chậm giao dịch production. Có thể điều chỉnh batch size theo load.
+Cap write rates to avoid degrading live transactions, tuning batch sizes dynamically to database load.
 
-### 18.6. Alert
+### 18.6. Alerts
 
-Cảnh báo khi:
-- Error rate tăng.
-- Progress không thay đổi.
-- Lock wait kéo dài.
-- Replication lag vượt ngưỡng.
-- Disk gần đầy.
-- Migration chạy quá deadline.
+Alert when:
+- Error rates spike.
+- Progress stalls.
+- Lock waits lengthen.
+- Replication lag exceeds thresholds.
+- Disk fills up.
+- Migration overruns its deadline.
 
-### 18.7. Audit
+### 18.7. Auditing
 
-Ghi ai phê duyệt, ai chạy, version nào, môi trường nào và quyết định rollback/forward fix. Không ghi dữ liệu nhạy cảm không cần thiết.
+Record who approved, who executed, which versions ran, target environment, and rollback/forward-fix decisions while omitting unnecessary sensitive payloads.
 
-## 19. Security và data privacy
+## 19. Security and Data Privacy
 
-Migration thường đọc và ghi lượng lớn dữ liệu, do đó cần bảo vệ quyền và thông tin nhạy cảm.
+Migrations access vast datasets and require strict privilege and privacy protections.
 
-### 19.1. Least privilege
+### 19.1. Least Privilege
 
-Migration identity chỉ cần quyền đọc nguồn và ghi target trong phạm vi cần thiết. Tránh dùng administrator credential dùng chung.
+Grant migration identities only required read access on sources and write access on targets—never shared administrator credentials.
 
-### 19.2. Secret management
+### 19.2. Secret Management
 
-Credential lấy từ secret manager hoặc cơ chế được bảo vệ. Không nhúng password vào migration source, command line hoặc log.
+Fetch credentials from secret managers or secured vaults. Never embed passwords in migration source, CLI arguments, or logs.
 
-### 19.3. Data minimization
+### 19.3. Data Minimization
 
-Chỉ đưa field cần thiết vào transformation. Không dump toàn bộ record vào diagnostic.
+Pass only needed fields into transforms. Never dump full records into diagnostics.
 
 ### 19.4. Encryption
 
-Dữ liệu nhạy cảm cần được bảo vệ khi truyền và lưu. File export, snapshot và temporary staging cũng cần cùng chính sách.
+Protect sensitive data in transit and at rest, applying identical policies to exports, snapshots, and staging stores.
 
 ### 19.5. Retention
 
-Bản sao dữ liệu cũ, quarantine record và backup có retention rõ. Migration có thể làm dữ liệu cá nhân tồn tại ở nhiều nơi hơn nếu không cleanup.
+Enforce explicit retention policies on old data copies, quarantine stores, and backups so migrations do not leave personal data scattered indefinitely.
 
-### 19.6. Tenant isolation
+### 19.6. Tenant Isolation
 
-Migration theo tenant phải xác thực tenant scope ở host hoặc database boundary. Không tin tenant ID từ DSL input.
+Per-tenant migrations must enforce tenant scoping at host or database boundaries rather than trusting tenant IDs from DSL inputs.
 
-## 20. Ví dụ hoàn chỉnh: nâng Order schema từ v1 lên v2
+## 20. Complete Example: Upgrading `Order` Schema from v1 to v2
 
-Giả sử Order v1 lưu mã khách hàng dưới dạng String, tổng tiền chưa có currency và địa chỉ giao hàng nằm trong một field text.
+Suppose `Order` v1 stores customer codes as `String`, totals without currency, and shipping addresses as a single text field.
 
 ### 20.1. Schema v1
 
@@ -957,45 +957,45 @@ schema Order version 2 {
 }
 ~~~
 
-### 20.3. Transformation policy
+### 20.3. Transformation Policy
 
-- id: parse thành OrderId; record không parse được vào quarantine.
-- customerCode: resolve thành CustomerId từ customer registry.
-- total: gắn currency theo nguồn đáng tin cậy; không đoán currency nếu không xác định được.
-- shippingAddress: parse theo format cũ; nếu không thể parse, giữ legacy text trong vùng compatibility hoặc quarantine theo policy.
-- createdAt: suy ra từ audit timestamp nếu có; nếu không, dùng unknown representation thay vì tạo timestamp giả.
+- `id`: parse into `OrderId`; quarantine unparseable records.
+- `customerCode`: resolve to `CustomerId` via the customer registry.
+- `total`: attach currency from authoritative sources; never guess when currency cannot be determined.
+- `shippingAddress`: parse legacy format; retain raw legacy text in a compatibility field or quarantine per policy if unparseable.
+- `createdAt`: derive from audit timestamps when present; otherwise use an explicit unknown representation rather than fabricating fake timestamps.
 
-### 20.4. Expand phase
+### 20.4. Expand Phase
 
-Thêm field mới nullable và cập nhật application để đọc cả schema v1 và v2. Producer bắt đầu ghi field mới khi có đủ thông tin.
+Add nullable new fields and update applications to read both v1 and v2 schemas. Producers start writing new fields wherever complete data exists.
 
 ### 20.5. Backfill
 
-Chạy batch migration theo ID range. Mỗi batch ghi:
-- Số record đọc.
-- Số record chuyển thành công.
-- Số record quarantine.
+Run batched migrations by ID range. Each batch logs:
+- Records read.
+- Records converted.
+- Records quarantined.
 - Checkpoint.
 - Duration.
 
 ### 20.6. Validation
 
-Kiểm tra:
-- Mọi customerId tham chiếu customer hợp lệ.
-- Money có amount và currency.
-- Address parse thành công hoặc có legacy marker.
-- Record count được giải thích.
-- Aggregate total theo currency khớp theo policy.
+Verify:
+- Every `customerId` points to a valid customer.
+- Every `Money` has amount and currency.
+- Every address parsed cleanly or carries a legacy marker.
+- Record counts reconcile completely.
+- Total aggregates by currency match policy.
 
-### 20.7. Switch read
+### 20.7. Switch Reads
 
-Chuyển query và workflow sang customerId, Money và Address. Theo dõi fallback vào field cũ. Nếu fallback vẫn xảy ra, chưa được xóa field cũ.
+Move queries and workflows to `customerId`, `Money`, and `Address`. Monitor fallback reads against legacy fields; never drop old fields while fallbacks remain non-zero.
 
-### 20.8. Contract phase
+### 20.8. Contract Phase
 
-Sau khi producer và consumer đã chuyển, dừng dual write, chờ rollback window, rồi xóa customerCode và legacy shippingAddress theo migration riêng.
+Once producers and consumers finish switching, stop dual-writing, wait out the rollback window, and delete `customerCode` and legacy `shippingAddress` in a separate migration.
 
-### 20.9. Migration record
+### 20.9. Migration Record
 
 ~~~text
 MigrationRun {
@@ -1009,60 +1009,59 @@ MigrationRun {
 }
 ~~~
 
-Các số liệu chỉ minh họa. Quarantine record cần được xử lý theo quy trình riêng trước khi tuyên bố dữ liệu hoàn toàn sạch.
+Numbers are illustrative. Quarantined records must follow a dedicated remediation process before declaring the dataset fully clean.
 
-## 21. Những lỗi thường gặp khi di trú schema
+## 21. Common Mistakes in Schema Migration
 
-**Đổi schema và deploy mọi component cùng lúc.** Các service có thể cập nhật không đồng bộ. Hãy dùng compatibility window và rollout theo giai đoạn.
+**Changing schemas and deploying all components simultaneously.** Services update asynchronously. Use compatibility windows and phased rollouts.
 
-**Xóa field cũ quá sớm.** Consumer hoặc workflow cũ vẫn có thể cần field đó. Hãy đo mức sử dụng và chỉ contract sau khi xác nhận.
+**Dropping legacy fields too early.** Older consumers or workflows may still depend on them. Measure actual usage and contract only after confirmation.
 
-**Đổi kiểu mà không định nghĩa conversion.** Dữ liệu có thể mất precision hoặc parse thất bại. Hãy nêu rõ rounding, null và malformed data policy.
+**Changing types without conversion rules.** Data loses precision or fails parsing. Define rounding, null, and malformed-data policies explicitly.
 
-**Thêm required field mà không backfill.** Record cũ không thỏa constraint. Hãy thêm nullable, backfill và chỉ sau đó bật required constraint.
+**Adding required fields without backfilling.** Existing rows violate constraints. Add as nullable, backfill, and enable non-null constraints afterward.
 
-**Dùng default giả.** Giá trị mặc định có thể làm dữ liệu sai nhưng trông hợp lệ. Hãy phân biệt unknown với default nghiệp vụ.
+**Using fabricated defaults.** Fake defaults make corrupt data look valid. Separate unknown values from genuine business defaults.
 
-**Migration không idempotent.** Retry có thể nhân đôi hoặc biến đổi dữ liệu nhiều lần. Hãy dùng stable key và checkpoint.
+**Non-idempotent migrations.** Retries duplicate or re-transform data. Use stable keys and checkpoints.
 
-**Một transaction quá lớn.** Lock kéo dài và rollback tốn kém. Hãy chia batch nếu migration có thể được thiết kế an toàn ở trạng thái trung gian.
+**Monolithic transactions.** Prolonged locks and costly rollbacks ensue. Batch migrations whenever intermediate states are safe.
 
-**Không kiểm tra semantics.** Cùng type nhưng khác ý nghĩa có thể tạo kết quả sai. Hãy version hoặc đổi tên field khi meaning thay đổi.
+**Ignoring semantics.** Identical types with shifted meaning yield wrong results. Version or rename fields whenever meaning changes.
 
-**Không test consumer cũ.** Enum mới hoặc field mới có thể làm client cũ crash. Hãy kiểm tra compatibility matrix.
+**Failing to test legacy consumers.** New enums or fields crash old clients. Test the compatibility matrix.
 
-**Không giữ lịch sử migration.** Khó biết version nào đã chạy và ai đã thực hiện. Hãy dùng migration ledger và checksum.
+**Omitting migration history.** Teams lose track of what ran and who initiated it. Maintain migration ledgers and checksums.
 
-**Giả định rollback luôn khả thi.** Transformation có thể mất dữ liệu. Hãy xác định forward recovery và backup trước khi chạy.
+**Assuming rollback is always possible.** Transformations can discard data. Plan forward recovery and backups beforehand.
 
-**Bỏ qua workflow đang chạy.** Context cũ có thể không đọc được bởi definition mới. Hãy pin version hoặc migrate instance có kiểm soát.
+**Ignoring active workflows.** New definitions fail reading old context schemas. Pin versions or migrate instances carefully.
 
-**Không kiểm tra dữ liệu sau migration.** Job hoàn tất không chứng minh dữ liệu đúng. Hãy kiểm tra count, aggregate, reference và domain invariant.
+**Skipping post-migration data verification.** Job completion proves nothing about correctness. Validate counts, aggregates, references, and invariants.
 
-## 22. Quy trình xây dựng và triển khai schema migration
+## 22. Process for Building and Deploying Schema Migrations
 
-Có thể áp dụng trình tự sau:
+Follow this sequence:
 
-1. **Inventory:** tìm tất cả schema, producer, consumer và artifact phụ thuộc.
-2. **Version:** tạo schema version mới bất biến và xác định compatibility policy.
-3. **Classify:** phân loại additive, breaking, type, nullability và semantic change.
-4. **Design:** mô tả transformation, default, error handling và data loss policy.
-5. **Plan:** chọn expand-and-contract, sequential hoặc direct migration.
-6. **Validate statically:** kiểm tra mapping, type, required field và dependency graph.
-7. **Test:** chạy fixture, compatibility, idempotency, resume và failure injection.
-8. **Rehearse:** chạy trên snapshot hoặc staging với quy mô đại diện.
-9. **Deploy expand:** phát hành schema và application tương thích.
-10. **Backfill:** chuyển dữ liệu theo batch, checkpoint và throttle.
-11. **Verify:** kiểm tra invariant, count, aggregate và consumer behavior.
-12. **Switch:** chuyển read/write sang schema mới.
-13. **Contract:** loại bỏ field cũ sau thời gian quan sát.
-14. **Record:** lưu migration ledger, metrics và audit.
+1. **Inventory:** locate all dependent schemas, producers, consumers, and artifacts.
+2. **Version:** create an immutable new schema version and define compatibility policy.
+3. **Classify:** label additive, breaking, type, nullability, and semantic changes.
+4. **Design:** specify transformations, defaults, error handling, and data-loss policies.
+5. **Plan:** choose expand-and-contract, sequential, or direct migration.
+6. **Validate statically:** verify mappings, types, required fields, and dependency graphs.
+7. **Test:** run fixtures, compatibility, idempotency, resume, and failure injection tests.
+8. **Rehearse:** run against snapshots or production-scale staging.
+9. **Deploy expand:** ship compatible schemas and dual-capable applications.
+10. **Backfill:** convert data in checkpointed, throttled batches.
+11. **Verify:** check invariants, counts, aggregates, and consumer behavior.
+12. **Switch:** shift reads and writes to the new schema.
+13. **Contract:** drop old fields after the observation period.
+14. **Record:** persist migration ledgers, metrics, and audits.
 
-## 23. Kết luận
+## 23. Conclusion
 
-Di trú schema là quá trình thay đổi hợp đồng dữ liệu và chuyển các thành phần phụ thuộc sang phiên bản mới. Với DSL, schema có thể xuất hiện trong domain model, query, API, event, database, artifact và workflow context. Một thay đổi nhỏ như rename field có thể ảnh hưởng nhiều producer, consumer và instance đang chạy.
+Schema migration transitions data contracts and dependent components to newer versions. In DSLs, schemas span domain models, queries, APIs, events, databases, artifacts, and workflow contexts. Even a small edit like renaming a field can ripple across numerous producers, consumers, and active instances.
 
-Một chiến lược an toàn cần versioning bất biến, compatibility policy, inventory dependency, transformation tường minh, migration có thể quan sát và validation sau chuyển đổi. Expand-and-contract giúp triển khai dần khi phiên bản cũ và mới cùng tồn tại. Migration lớn cần batch, checkpoint, idempotency, throttling và recovery plan. Workflow dài hạn cần pin definition hoặc chuyển state và context theo mapping được kiểm thử.
+A safe strategy combines immutable versioning, compatibility policies, dependency inventories, explicit transformations, observable execution, and post-migration validation. Expand-and-contract supports incremental rollouts while old and new versions coexist. Large migrations demand batching, checkpoints, idempotency, throttling, and recovery plans. Long-running workflows require pinning definitions or migrating state and context via tested mappings.
 
-Hãy xem migration là một thay đổi có vòng đời, có trạng thái và có trách nhiệm dữ liệu. Khi biết rõ dữ liệu đến từ đâu, được chuyển đổi thế nào, ai đang sử dụng schema nào và điều kiện nào cho phép loại bỏ phiên bản cũ, hệ thống DSL có thể tiến hóa mà vẫn duy trì tính nhất quán, khả năng tương thích và độ tin cậy.
-
+Treat every migration as a stateful, lifecycle-governed change with strict data stewardship. Knowing where data originates, how it transforms, which consumers depend on which schemas, and when legacy versions may retire lets a DSL ecosystem evolve while preserving consistency, compatibility, and reliability.

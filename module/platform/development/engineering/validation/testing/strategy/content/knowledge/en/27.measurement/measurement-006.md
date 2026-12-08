@@ -1,439 +1,438 @@
-# Đo thời gian điều tra, sửa lỗi và khôi phục pipeline
+# Measuring Triage, Defect Fixing, and Pipeline Recovery Time
 
-Pipeline CI/CD có thể thất bại vì lỗi mã nguồn, test không ổn định, cấu hình sai, runner thiếu tài nguyên hoặc dịch vụ phụ thuộc gián đoạn. Khi sự cố xảy ra, nhóm cần biết mất bao lâu để nhận ra, phân loại, tìm nguyên nhân, sửa, xác minh và đưa pipeline trở lại trạng thái đáng tin cậy. Chỉ đo tổng thời gian từ lúc job bắt đầu đến lúc chạy thành công lần tiếp theo sẽ không cho biết phần nào đang gây chậm trễ và nhóm có thể cải thiện ở đâu.
+CI/CD pipelines can fail due to source code bugs, unstable tests, misconfigurations, resource-starved runners, or disrupted dependent services. When an issue occurs, the team needs to know how long it takes to detect, triage, diagnose, fix, verify, and return the pipeline to a reliable state. Measuring only total time from the failing job until the next green run does not reveal where delays happen or where the team can improve.
 
-Đo thời gian điều tra, sửa lỗi và khôi phục pipeline là việc thu thập các mốc thời gian nhất quán trong vòng đời xử lý sự cố, sau đó phân tích theo loại lỗi, mức ảnh hưởng và giai đoạn. Mục tiêu là giảm thời gian chờ và điều tra không cần thiết, rút ngắn thời gian khôi phục, đồng thời giữ chất lượng xác minh. Một pipeline được đánh dấu xanh nhờ bỏ qua test hoặc retry vô hạn chưa phải là pipeline đã được khôi phục đáng tin cậy.
+Measuring triage, defect fixing, and pipeline recovery time means collecting consistent timestamps across the incident handling lifecycle, then analyzing them by failure type, impact level, and stage. The goal is to reduce unnecessary waiting and investigation time, shorten recovery time, and preserve verification quality. A pipeline marked green by skipping tests or retrying endlessly has not been reliably restored.
 
-## 1. Phân biệt các khoảng thời gian trong vòng đời xử lý lỗi
+## 1. Distinguish intervals in the failure handling lifecycle
 
-Một lần pipeline thất bại có thể đi qua nhiều giai đoạn. Cần đặt tên và định nghĩa từng khoảng để mọi nhóm đo cùng một cách.
+A pipeline failure can pass through multiple stages. Name and define each interval so all teams measure the same way.
 
-| Giai đoạn | Bắt đầu | Kết thúc | Câu hỏi được trả lời |
+| Stage | Start | End | Question answered |
 |---|---|---|---|
-| Phát hiện | Lỗi hoặc tín hiệu bất thường xuất hiện | Hệ thống hoặc người phụ trách nhận biết | Mất bao lâu để phát hiện? |
-| Tiếp nhận | Cảnh báo/ticket được tạo | Có người hoặc nhóm xác nhận nhận xử lý | Mất bao lâu để có chủ sở hữu? |
-| Triage | Bắt đầu phân loại và xác định phạm vi | Có phân loại, mức độ và hướng điều tra ban đầu | Mất bao lâu để biết nên điều tra gì? |
-| Chẩn đoán | Bắt đầu kiểm tra nguyên nhân | Có nguyên nhân đủ tin cậy hoặc giả thuyết được xác minh | Mất bao lâu để tìm ra nguyên nhân? |
-| Sửa lỗi | Bắt đầu thay đổi mã, test, cấu hình hoặc hạ tầng | Bản sửa sẵn sàng để xác minh | Mất bao lâu để tạo phương án sửa? |
-| Xác minh | Bắt đầu chạy kiểm tra sau sửa | Bằng chứng xác nhận bản sửa và phạm vi hồi quy đạt | Mất bao lâu để chứng minh đã sửa đúng? |
-| Khôi phục | Pipeline hoặc năng lực CI bị suy giảm | Quy trình kiểm tra bắt buộc hoạt động ổn định trở lại | Mất bao lâu để trở về trạng thái phục vụ? |
-| Theo dõi sau khôi phục | Bắt đầu quan sát sau sửa | Hết cửa sổ theo dõi hoặc đóng sự cố | Có tái diễn hoặc tác dụng phụ không? |
+| Detection | Failure or anomalous signal occurs | System or owner becomes aware | How long does it take to detect? |
+| Acknowledgment | Alert/ticket is created | A person or team confirms ownership | How long until an owner takes it? |
+| Triage | Classification and scoping begin | Category, severity, and initial investigation direction exist | How long to know what to investigate? |
+| Diagnosis | Root-cause inspection begins | Sufficiently reliable cause or verified hypothesis exists | How long to find the root cause? |
+| Fixing | Changes to code, tests, config, or infra begin | Fix is ready for verification | How long to produce a fix? |
+| Verification | Post-fix checks begin | Evidence confirms fix and regression scope pass | How long to prove the fix works? |
+| Recovery | Pipeline or CI capacity is degraded | Mandatory checks operate reliably again | How long to return to service? |
+| Post-recovery monitoring | Post-fix observation begins | Observation window ends or incident closes | Does it recur or have side effects? |
 
-Các giai đoạn có thể chồng lấn. Ví dụ, một kỹ sư vừa điều tra vừa chuẩn bị bản sửa; nhóm vận hành có thể khôi phục runner trong khi QA phân tích test. Vì vậy, không nên cộng tất cả khoảng thời gian thành một con số nếu chúng không nối tiếp nhau. Cần ghi rõ đang đo thời gian lịch (elapsed time), công sức thực hiện (effort) hay thời gian chờ.
+Stages can overlap. For example, an engineer may diagnose while preparing a fix; operations may restore a runner while QA analyzes a test. Therefore, do not sum all intervals into one number if they are not sequential. Specify whether you are measuring elapsed time, effort, or waiting time.
 
-## 2. Phân biệt thời gian sửa lỗi với thời gian khôi phục pipeline
+## 2. Distinguish defect fix time from pipeline recovery time
 
-Hai chỉ số này thường bị dùng thay thế nhau nhưng đo kết quả khác nhau.
+These two metrics are often used interchangeably, yet they measure different outcomes.
 
-- **Thời gian sửa lỗi (time to fix):** khoảng từ khi bắt đầu xử lý một lỗi đến khi có bản sửa sẵn sàng được xác minh, hoặc đến khi bản sửa được xác nhận, tùy định nghĩa đã chọn.
-- **Thời gian khôi phục pipeline (time to restore):** khoảng từ lúc pipeline mất khả năng cung cấp kết quả đáng tin cậy đến khi các gate cần thiết hoạt động trở lại.
-- **Thời gian khôi phục dịch vụ (service recovery time):** thời gian đưa dịch vụ sản phẩm trở lại hoạt động; có thể liên quan đến pipeline nhưng là một mục tiêu vận hành khác.
-- **Thời gian xử lý (handling time):** tổng thời gian con người thực sự dành cho triage, chẩn đoán, sửa và xác minh.
-- **Thời gian chờ (waiting time):** thời gian chờ người khác, build, quyền, môi trường, runner hoặc dịch vụ phụ thuộc.
+- **Time to fix:** interval from when work on a defect starts until a fix is ready for verification, or until the fix is confirmed, depending on the chosen definition.
+- **Time to restore (pipeline):** interval from when the pipeline loses the ability to provide reliable results until required gates operate again.
+- **Service recovery time:** time to bring a product service back into operation; may relate to pipelines, but is a distinct operational goal.
+- **Handling time:** total time humans actively spend on triage, diagnosis, fixing, and verification.
+- **Waiting time:** time spent waiting for others, builds, permissions, environments, runners, or dependent services.
 
-Ví dụ, một lỗi test do selector không còn phù hợp có thể cần 30 phút để sửa và 10 phút để xác minh, nhưng phải chờ runner khả dụng thêm 40 phút. Effort kỹ thuật là khoảng 40 phút; elapsed time từ lúc nhận việc đến khi xác minh xong có thể là 80 phút. Nếu chỉ báo cáo “mất 80 phút sửa lỗi”, nhóm sẽ hiểu sai nguyên nhân chậm.
+For example, a test bug caused by an outdated selector might take 30 minutes to fix and 10 minutes to verify, yet wait 40 minutes for an available runner. Technical effort is around 40 minutes; elapsed time from picking up the task to completing verification may be 80 minutes. Reporting only “80 minutes to fix” misleads the team about why it was slow.
 
-Tương tự, pipeline có thể được khôi phục bằng cách chuyển job sang runner dự phòng trong 15 phút, trong khi nguyên nhân gốc của runner chính vẫn cần điều tra thêm. Khi đó cần ghi riêng thời gian khôi phục tạm thời và thời gian xử lý nguyên nhân gốc.
+Similarly, a pipeline may be restored in 15 minutes by routing jobs to a standby runner while the primary runner's root cause still requires investigation. Record temporary restoration time and root-cause remediation time separately.
 
-## 3. Xác định sự kiện nào được tính là lỗi pipeline
+## 3. Define which events count as pipeline failures
 
-Không phải mọi job thất bại đều là sự cố cùng loại. Cần có quy tắc phân loại để dữ liệu thời gian có thể so sánh.
+Not every failed job represents the same type of incident. Classification rules are needed so duration data stays comparable.
 
-Các nhóm thường gặp:
+Common categories:
 
-- **Lỗi sản phẩm:** unit, integration hoặc end-to-end test phát hiện hành vi sai.
-- **Lỗi kiểm thử:** assertion sai, fixture lỗi, selector mong manh hoặc test không đồng bộ.
-- **Flaky test:** cùng mã và điều kiện nhưng kết quả thay đổi giữa các lần chạy.
-- **Lỗi build/toolchain:** compiler, package manager, dependency hoặc bước đóng gói thất bại.
-- **Lỗi cấu hình:** biến môi trường, secret, quyền hoặc tham số pipeline sai.
-- **Lỗi hạ tầng:** runner, network, storage, cluster hoặc dịch vụ CI không sẵn sàng.
-- **Lỗi phụ thuộc bên ngoài:** registry, sandbox, API nhà cung cấp hoặc dịch vụ được gọi không phản hồi.
-- **Lỗi vận hành pipeline:** workflow sai, cache hỏng, queue tắc hoặc artifact không được truyền đúng.
+- **Product defect:** unit, integration, or end-to-end test catches wrong behavior.
+- **Test bug:** wrong assertion, broken fixture, brittle selector, or unsynchronized test.
+- **Flaky test:** identical code and conditions produce varying outcomes across runs.
+- **Build/toolchain failure:** compiler, package manager, dependency, or packaging step fails.
+- **Configuration error:** wrong environment variable, secret, permission, or pipeline parameter.
+- **Infrastructure failure:** runner, network, storage, cluster, or CI service unavailable.
+- **External dependency failure:** registry, sandbox, vendor API, or upstream service unresponsive.
+- **Pipeline operational error:** broken workflow, corrupted cache, jammed queue, or mishandled artifact.
 
-Một pipeline đỏ có thể chứa nhiều nguyên nhân. Ví dụ, test chức năng thất bại vì dịch vụ sandbox không phản hồi; đó là lỗi môi trường hoặc phụ thuộc, không nhất thiết là lỗi sản phẩm. Ghi nhận đúng loại giúp nhóm chọn đúng người xử lý và tránh đánh giá sai chất lượng mã.
+A red pipeline can contain multiple causes. For example, a functional test fails because a sandbox service is unresponsive; that is an environment or dependency failure, not necessarily a product defect. Recording the right type helps route to the right owner and avoids misjudging code quality.
 
-Cần định nghĩa rõ phạm vi thống kê: đo mọi lần job fail, chỉ các sự kiện gây chặn merge, hay chỉ sự cố làm mất năng lực CI của nhiều nhóm. Có thể theo dõi cả ba, nhưng phải tách chúng thành các tập dữ liệu khác nhau.
+Clearly define statistical scope: measuring every failed job, only merge-blocking events, or only incidents disabling CI capacity across multiple teams. All three can be tracked, but keep them in separate datasets.
 
-## 4. Thiết lập mốc thời gian có thể kiểm chứng
+## 4. Establish verifiable timestamps
 
-Đo thời gian đáng tin cậy bắt đầu từ việc ghi sự kiện đúng lúc và gắn chúng với cùng một định danh.
+Reliable time measurement begins with capturing events promptly and linking them with a shared identifier.
 
-Các mốc nên được lưu:
+Milestones to store:
 
-- Thời điểm job hoặc test đầu tiên thất bại.
-- Thời điểm cảnh báo hoặc incident được tạo.
-- Thời điểm người phụ trách xác nhận.
-- Thời điểm triage bắt đầu và kết thúc.
-- Thời điểm có giả thuyết nguyên nhân và thời điểm được xác minh.
-- Thời điểm bắt đầu sửa và tạo commit/bản cấu hình sửa.
-- Thời điểm build sửa bắt đầu và kết thúc.
-- Thời điểm xác minh bắt đầu và kết thúc.
-- Thời điểm gate bắt buộc trở lại hoạt động.
-- Thời điểm đóng sự cố và kết thúc theo dõi.
+- Time the first job or test failed.
+- Time the alert or incident was created.
+- Time the owner acknowledged.
+- Time triage started and ended.
+- Time a root-cause hypothesis formed and time it was verified.
+- Time fixing began and fix commit/config change was created.
+- Time the fix build started and finished.
+- Time verification started and finished.
+- Time mandatory gates resumed operating.
+- Time the incident closed and monitoring ended.
 
-Mỗi sự kiện cần có pipeline ID, run ID, job ID, commit, môi trường, nhóm sở hữu và mã incident hoặc ticket. Nếu một lỗi xuất hiện ở nhiều pipeline, cần liên kết các lần chạy với cùng một sự cố gốc để tránh đếm như nhiều lỗi độc lập.
+Every event needs a pipeline ID, run ID, job ID, commit, environment, owning team, and incident or ticket ID. If one failure appears across multiple pipelines, link runs to the same root incident to avoid counting them as multiple independent failures.
 
-Dùng timestamp có múi giờ rõ ràng và đồng bộ đồng hồ giữa các hệ thống. Trong cùng một tiến trình, có thể dùng đồng hồ monotonic để đo duration vì nó không bị ảnh hưởng bởi việc đồng hồ hệ thống được chỉnh. Khi đối chiếu giữa CI, ticket và chat, dùng thời gian UTC hoặc một chuẩn chung và ghi rõ nguồn thời gian.
+Use timestamps with explicit time zones and synchronize clocks across systems. Within a single process, monotonic clocks can measure durations without being distorted by system clock adjustments. When reconciling CI, ticketing, and chat, use UTC or a shared standard and record the time source.
 
-Không suy ra thời điểm phát hiện từ thời điểm ticket được cập nhật nếu hệ thống không lưu sự kiện ban đầu. Nếu thiếu mốc, đánh dấu dữ liệu không đầy đủ thay vì tự điền một giá trị ước đoán như thể đó là dữ liệu chính xác.
+Do not infer detection time from when a ticket was updated if the system did not store the initial event. If milestones are missing, flag incomplete data rather than filling in guessed values as if they were exact.
 
-## 5. Định nghĩa chỉ số và công thức nhất quán
+## 5. Define consistent metrics and formulas
 
-Có thể xây dựng bộ chỉ số theo các mốc đã thống nhất.
+Build a metric suite around agreed milestones.
 
-| Chỉ số | Công thức khái quát | Ý nghĩa |
+| Metric | General formula | Meaning |
 |---|---|---|
-| Time to Detect (TTD) | Thời điểm phát hiện − thời điểm lỗi bắt đầu | Tốc độ nhận biết vấn đề |
-| Time to Acknowledge (TTA) | Thời điểm xác nhận − thời điểm cảnh báo/ticket | Tốc độ tiếp nhận |
-| Time to Triage (TTT) | Kết thúc triage − bắt đầu triage | Thời gian phân loại ban đầu |
-| Time to Diagnose (TTDg) | Nguyên nhân được xác minh − bắt đầu điều tra | Thời gian chẩn đoán |
-| Time to Fix (TTF) | Bản sửa sẵn sàng − bắt đầu sửa | Thời gian tạo bản sửa |
-| Time to Verify (TTV) | Xác minh đạt − bắt đầu xác minh | Thời gian chứng minh bản sửa |
-| Time to Restore (TTR) | Pipeline hoạt động tin cậy − lúc suy giảm bắt đầu | Thời gian khôi phục năng lực CI |
-| Reopen/Recur interval | Lần tái mở hoặc tái diễn − thời điểm đóng | Khoảng thời gian trước khi lỗi quay lại |
+| Time to Detect (TTD) | Detection time − failure start time | Speed of recognizing the issue |
+| Time to Acknowledge (TTA) | Acknowledgment time − alert/ticket time | Speed of ownership pickup |
+| Time to Triage (TTT) | Triage end − triage start | Initial classification time |
+| Time to Diagnose (TTDg) | Cause verified − investigation start | Diagnostic duration |
+| Time to Fix (TTF) | Fix ready − fix start | Time to create a fix |
+| Time to Verify (TTV) | Verification passed − verification start | Time to prove the fix |
+| Time to Restore (TTR) | Pipeline operating reliably − degradation start | Time to restore CI capability |
+| Reopen/Recur interval | Reopen or recurrence time − closure time | Interval before the issue returns |
 
-Các chữ viết tắt có thể khác nhau giữa tổ chức. Đặc biệt, TTD đôi khi được dùng cho detect hoặc diagnose; cần chọn tên nội bộ rõ ràng, công bố định nghĩa và không thay đổi giữa các báo cáo.
+Abbreviations vary across organizations. In particular, TTD sometimes stands for detect or diagnose; choose clear internal names, publish definitions, and do not change them between reports.
 
-Với một sự kiện pipeline, có thể tính elapsed time từ thời điểm thất bại đầu tiên đến lúc gate bắt buộc hoạt động lại. Nhưng cần báo cáo thêm các giai đoạn để biết thời gian nằm ở chờ tiếp nhận, chẩn đoán, sửa hay xác minh.
+For a pipeline event, you can compute elapsed time from the first failure until mandatory gates operate again. However, also report individual stages to see whether time sits in waiting for pickup, diagnosis, fixing, or verification.
 
-## 6. Phân tách thời gian làm việc và thời gian chờ
+## 6. Separate active work time from waiting time
 
-Elapsed time là thời gian trôi qua; effort là thời gian con người hoặc tài nguyên chủ động làm việc. Hai số liệu phục vụ quyết định khác nhau.
+Elapsed time is calendar time passing; effort is time humans or resources actively spend working. The two numbers serve different decisions.
 
-Ví dụ:
+Example:
 
-| Hoạt động | Thời gian lịch | Công sức thực hiện | Phần chờ |
+| Activity | Elapsed time | Active effort | Waiting portion |
 |---|---:|---:|---:|
-| Chờ người tiếp nhận | 45 phút | 0 | 45 phút |
-| Triage và tái hiện | 25 phút | 25 phút | 0 |
-| Chờ môi trường | 60 phút | 0 | 60 phút |
-| Sửa test | 35 phút | 35 phút | 0 |
-| Chạy build và test | 20 phút | 5 phút giám sát | 15 phút |
-| Review và xác minh | 30 phút | 30 phút | 0 |
+| Waiting for pickup | 45 min | 0 | 45 min |
+| Triage and reproduction | 25 min | 25 min | 0 |
+| Waiting for environment | 60 min | 0 | 60 min |
+| Fixing test | 35 min | 35 min | 0 |
+| Running build and tests | 20 min | 5 min monitoring | 15 min |
+| Review and verification | 30 min | 30 min | 0 |
 
-Không nên cộng công sức của nhiều người thành thời gian lịch. Hai người cùng điều tra trong 30 phút tạo ra 60 phút effort nhưng elapsed time vẫn là 30 phút. Ngược lại, một ticket có thể tồn tại 2 ngày nhưng chỉ cần 45 phút làm việc vì chờ quyền truy cập hoặc lịch chuyên gia.
+Do not add multiple people's effort into elapsed time. Two people investigating together for 30 minutes generate 60 minutes of effort, yet elapsed time remains 30 minutes. Conversely, a ticket may stay open for 2 days while requiring only 45 minutes of active work due to waiting on permissions or specialist schedules.
 
-Đo cả hai giúp xác định giải pháp phù hợp. Nếu effort cao, cần cải thiện công cụ, tài liệu hoặc kỹ năng. Nếu thời gian chờ cao, cần cải thiện quyền sở hữu, quy trình tiếp nhận, năng lực runner hoặc phụ thuộc giữa nhóm.
+Measuring both identifies the right solution. If effort is high, improve tooling, documentation, or skills. If waiting time is high, improve ownership, intake workflows, runner capacity, or cross-team dependencies.
 
-## 7. Đo thời gian triage và chẩn đoán
+## 7. Measure triage and diagnosis time
 
-Triage xác định mức ảnh hưởng, loại lỗi, chủ sở hữu và bước tiếp theo. Chẩn đoán tìm nguyên nhân đủ tin cậy để sửa đúng.
+Triage determines impact, failure type, owner, and next steps. Diagnosis finds a sufficiently reliable root cause to fix properly.
 
-Nên ghi nhận:
+Record:
 
-- Thời gian từ cảnh báo đến khi có người xác nhận.
-- Thời gian từ tiếp nhận đến khi phân loại được lỗi.
-- Số lần chuyển nhóm trước khi tìm đúng chủ sở hữu.
-- Số lần cần yêu cầu thêm log, dữ liệu hoặc bước tái hiện.
-- Thời gian để tạo được kịch bản tái hiện.
-- Thời gian từ giả thuyết đầu tiên đến khi nguyên nhân được xác minh.
-- Tỷ lệ phân loại lại sau khi có thêm bằng chứng.
+- Time from alert to human acknowledgment.
+- Time from pickup to failure classification.
+- Number of team handoffs before reaching the right owner.
+- Number of requests for additional logs, data, or reproduction steps.
+- Time to create a reproduction scenario.
+- Time from initial hypothesis to verified root cause.
+- Rate of reclassification after new evidence arrives.
 
-Nếu triage nhanh nhưng chẩn đoán kéo dài, có thể thiếu log, trace, correlation ID, dữ liệu tái hiện hoặc quyền truy cập. Nếu triage kéo dài, có thể quy trình tiếp nhận chưa rõ hoặc cảnh báo thiếu thông tin. Nếu lỗi liên tục bị chuyển qua lại, ma trận trách nhiệm và ranh giới giữa sản phẩm, test và hạ tầng cần được cải thiện.
+If triage is fast yet diagnosis drags on, logs, traces, correlation IDs, reproduction data, or access permissions may be lacking. If triage is slow, intake processes may be unclear or alerts may lack detail. If failures bounce back and forth, responsibility matrices and boundaries between product, test, and infrastructure need improvement.
 
-Không khuyến khích đóng triage nhanh bằng cách gán mọi lỗi cho “hạ tầng” hoặc “flaky”. Phân loại ban đầu có thể thay đổi; hãy lưu lịch sử và lý do thay đổi để dữ liệu phản ánh quá trình học hỏi.
+Discourage closing triage quickly by blaming every failure on “infrastructure” or “flaky.” Initial classifications can change; preserve history and reasons for changes so data reflects learning.
 
-## 8. Đo thời gian sửa lỗi theo loại công việc
+## 8. Measure fix time by work type
 
-Thời gian sửa khác nhau đáng kể theo nguyên nhân. Gộp mọi lỗi thành một chỉ số duy nhất dễ tạo kết luận sai.
+Fix time varies widely by root cause. Lumping all failures into one metric easily misleads.
 
-Có thể phân nhóm:
+Group by:
 
-- Sửa assertion hoặc test data.
-- Sửa flaky test và đồng bộ.
-- Sửa mã sản phẩm.
-- Sửa cấu hình pipeline hoặc secret.
-- Sửa image, dependency hoặc toolchain.
-- Khôi phục runner, cluster hoặc network.
-- Xử lý dịch vụ phụ thuộc.
-- Sửa cache hoặc artifact.
-- Sửa quyền và chính sách bảo mật.
+- Fixing assertions or test data.
+- Fixing flaky tests and synchronization.
+- Fixing product code.
+- Fixing pipeline config or secrets.
+- Fixing images, dependencies, or toolchain.
+- Restoring runners, clusters, or networks.
+- Handling dependent services.
+- Fixing caches or artifacts.
+- Fixing permissions and security policies.
 
-Với mỗi loại, ghi thời điểm bắt đầu sửa, thời điểm bản sửa sẵn sàng, số commit hoặc thay đổi cấu hình và số lần phải sửa lại. Nếu bản sửa đầu tiên không đạt, không nên chỉ tính từ lần sửa cuối; hãy báo cả thời gian đến bản sửa đạt và số vòng sửa.
+For each category, record fix start time, fix ready time, number of commits or config changes, and rework cycles. If the first fix fails verification, do not measure only from the last fix attempt; report both total time to a passing fix and rework cycle count.
 
-Một số lỗi cần workaround để khôi phục nhanh, sau đó mới có bản sửa gốc. Ghi hai kết quả riêng: thời gian khôi phục dịch vụ tạm thời và thời gian loại bỏ nguyên nhân gốc. Workaround có thể giảm tác động ngay nhưng không đồng nghĩa vấn đề đã được giải quyết triệt để.
+Some failures need a workaround for rapid recovery, followed by a root-cause fix. Record both separately: temporary service restoration time and root-cause elimination time. A workaround reduces immediate impact, but it does not mean the underlying issue is permanently solved.
 
-## 9. Đo thời gian xác minh và khôi phục có chất lượng
+## 9. Measure quality-assured verification and recovery time
 
-Sau khi sửa, pipeline cần chạy lại các kiểm tra phù hợp. Một lần chạy xanh đơn lẻ chưa chắc đủ để xác nhận khôi phục, đặc biệt với flaky test hoặc sự cố hạ tầng chập chờn.
+After fixing, the pipeline must rerun appropriate checks. A single green run may not prove recovery, especially for flaky tests or intermittent infrastructure glitches.
 
-Điều kiện khôi phục có thể gồm:
+Recovery conditions can include:
 
-- Build và các gate bắt buộc hoàn tất thành công.
-- Test thất bại trước đó pass trên đúng commit và môi trường.
-- Phạm vi hồi quy theo rủi ro đã chạy.
-- Không có lỗi mới hoặc suy giảm quan trọng do bản sửa.
-- Runner, queue và dịch vụ phụ thuộc ổn định.
-- Kết quả được liên kết với build và cấu hình cụ thể.
-- Nếu cần, nhiều lần chạy liên tiếp đạt điều kiện ổn định.
+- Builds and mandatory gates complete successfully.
+- Previously failing tests pass on the exact commit and environment.
+- Risk-based regression scope has run.
+- No new failures or severe regressions introduced by the fix.
+- Runners, queues, and dependent services are stable.
+- Results are linked to the specific build and configuration.
+- When needed, multiple consecutive runs pass stability checks.
 
-Định nghĩa trước “pipeline restored” theo mức ảnh hưởng. Với một lỗi đơn lẻ trên một pull request, khôi phục có thể là gate của pull request đó hoạt động trở lại. Với sự cố runner dùng chung, cần xác nhận năng lực phục vụ các nhóm và job quan trọng đã trở lại.
+Pre-define “pipeline restored” by impact level. For an isolated failure on a pull request, recovery may mean that pull request's gates operate again. For a shared runner outage, confirm capacity serving teams and critical jobs has returned.
 
-Không được đánh dấu restored nếu chỉ tắt test, hạ gate, bỏ qua bước bảo mật hoặc chuyển tất cả lỗi thành cảnh báo. Nếu có ngoại lệ tạm thời, pipeline có thể hoạt động với suy giảm được công bố, nhưng trạng thái phải là “degraded/mitigated” cho đến khi điều kiện đầy đủ được khôi phục.
+Do not mark a pipeline restored by disabling tests, lowering gates, skipping security steps, or turning all errors into warnings. If a temporary exception exists, the pipeline may operate under declared degradation, but its status must remain “degraded/mitigated” until full conditions are restored.
 
-## 10. Theo dõi retry, flaky test và tái diễn
+## 10. Track retries, flaky tests, and recurrences
 
-Retry có thể giúp phân biệt lỗi tạm thời với lỗi ổn định, nhưng cũng có thể che giấu nguyên nhân. Cần ghi:
+Retries can help separate transient issues from deterministic failures, yet they can also mask root causes. Record:
 
-- Số lần chạy đầu tiên và số lần retry.
-- Kết quả của từng lần, không chỉ kết quả cuối.
-- Thời gian giữa các lần retry.
-- Nguyên nhân retry: chính sách tự động, người dùng hay hệ thống.
-- Tỷ lệ test pass sau retry.
-- Số lần cùng lỗi tái diễn trong một cửa sổ thời gian.
-- Thời điểm test được quarantine và thời điểm được đưa lại gate.
+- Initial run count and retry count.
+- Outcome of every attempt, not just the final outcome.
+- Interval between retries.
+- Retry trigger: automated policy, user, or system.
+- Post-retry pass rate.
+- Recurrences of the same failure within a time window.
+- Timestamp when a test was quarantined and when it returned to gates.
 
-Một test pass sau retry vẫn có thể là flaky. Nếu pipeline coi kết quả cuối cùng là pass mà không ghi lần đầu thất bại, chỉ số độ ổn định sẽ bị đánh giá quá tốt.
+A test passing on retry can still be flaky. If a pipeline treats the final outcome as pass without logging the initial failure, stability metrics will be overstated.
 
-Cần phân biệt:
-- **Retry phục hồi tạm thời:** dùng lại job sau lỗi runner hoặc network có bằng chứng là tạm thời.
-- **Retry test:** chạy lại test để xác minh tính ổn định, phải giữ cả kết quả đầu.
-- **Rerun sau sửa:** chạy trên commit hoặc cấu hình đã thay đổi.
-- **Rebuild/redeploy:** tạo artifact hoặc môi trường mới để xác minh.
+Distinguish:
+- **Transient recovery retry:** rerunning a job after runner or network failures proven transient.
+- **Test retry:** rerunning a test to check stability; must preserve the initial result.
+- **Post-fix rerun:** running on an updated commit or configuration.
+- **Rebuild/redeploy:** creating fresh artifacts or environments to verify.
 
-Theo dõi lỗi tái diễn sau khi ticket đóng. Nếu cùng nguyên nhân xuất hiện lại, xem xét chất lượng chẩn đoán, phạm vi hồi quy, điều kiện tái hiện và việc khắc phục nguyên nhân gốc.
+Track defect recurrence after ticket closure. If the same cause reappears, examine diagnosis quality, regression scope, reproduction conditions, and root-cause remediation.
 
-## 11. Xác định mức độ ưu tiên và phân tích theo tác động
+## 11. Determine priority and analyze by impact
 
-Không phải lỗi nào cũng cần cùng thời gian phản hồi. Một lỗi chặn toàn bộ merge hoặc ảnh hưởng pipeline phát hành quan trọng cần được xử lý khác với một cảnh báo không chặn ở nhánh thử nghiệm.
+Not all failures need identical response times. A failure blocking all merges or affecting a critical release pipeline requires different handling than a non-blocking warning on an experimental branch.
 
-Phân loại theo:
+Classify by:
 
-- Số nhóm, repository và pipeline bị ảnh hưởng.
-- Có chặn merge, release hoặc triển khai khẩn cấp không.
-- Mức độ quan trọng của test/gate bị lỗi.
-- Có workaround an toàn không.
-- Có nguy cơ dữ liệu, bảo mật hoặc tính toàn vẹn không.
-- Sự cố có lan rộng hoặc tăng nhanh không.
-- Có phụ thuộc chung khiến nhiều nhóm cùng bị ảnh hưởng không.
+- Number of affected teams, repositories, and pipelines.
+- Whether merges, releases, or emergency deployments are blocked.
+- Criticality of the failing test/gate.
+- Availability of a safe workaround.
+- Presence of data, security, or integrity risks.
+- Whether the incident is spreading or accelerating.
+- Shared dependencies impacting multiple teams simultaneously.
 
-Báo cáo thời gian nên phân tầng theo severity, loại lỗi, môi trường và phạm vi. Trung bình của tất cả sự cố có thể bị chi phối bởi một vài sự cố lớn và không phản ánh trải nghiệm thường ngày. Nên xem median, p75, p90 hoặc p95 cùng số lượng sự kiện.
+Duration reports should stratify by severity, failure type, environment, and scope. The average across all incidents can be skewed by a few major outages and fail to reflect daily experience. Inspect median, p75, p90, or p95 alongside event counts.
 
-Không so sánh trực tiếp thời gian xử lý của nhóm có sự cố đơn giản với nhóm xử lý sự cố bảo mật hoặc hạ tầng phân tán nếu không điều chỉnh theo mức phức tạp và phạm vi.
+Do not directly compare handling times of a team dealing with simple bugs against a team handling security or distributed infrastructure incidents without adjusting for complexity and scope.
 
-## 12. Thiết kế dữ liệu sự kiện và bảng theo dõi
+## 12. Design event data and tracking tables
 
-Một cấu trúc dữ liệu nhất quán giúp tổng hợp thời gian mà không cần diễn giải thủ công từng ticket.
+A consistent data structure allows aggregating durations without manually interpreting every ticket.
 
-Ví dụ các trường:
+Example fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| incident_id | Định danh sự cố gốc |
-| pipeline_id / run_id / job_id | Liên kết với lần chạy và job |
-| repository / service | Xác định phạm vi sản phẩm |
-| commit_sha / build_version | Xác định mã và artifact |
-| environment | Local, CI, integration, staging hoặc production |
-| failure_category | Product, test, infra, config, dependency... |
-| severity | Mức độ ảnh hưởng |
-| detected_at | Thời điểm phát hiện |
-| acknowledged_at | Thời điểm tiếp nhận |
-| triage_started_at / triage_completed_at | Khoảng triage |
-| diagnosis_confirmed_at | Thời điểm xác nhận nguyên nhân |
-| fix_started_at / fix_ready_at | Khoảng sửa |
-| verification_started_at / verification_passed_at | Khoảng xác minh |
-| restored_at | Thời điểm khôi phục theo định nghĩa |
-| closed_at | Thời điểm đóng |
-| recurrence_of | Liên kết sự cố tái diễn |
-| owner_team | Nhóm sở hữu xử lý |
-| data_quality | Độ đầy đủ và nguồn của timestamp |
+| `incident_id` | Root incident identifier |
+| `pipeline_id` / `run_id` / `job_id` | Links to run and job |
+| `repository` / `service` | Defines product scope |
+| `commit_sha` / `build_version` | Identifies code and artifact |
+| `environment` | Local, CI, integration, staging, or production |
+| `failure_category` | Product, test, infra, config, dependency... |
+| `severity` | Impact level |
+| `detected_at` | Detection timestamp |
+| `acknowledged_at` | Acknowledgment timestamp |
+| `triage_started_at` / `triage_completed_at` | Triage interval |
+| `diagnosis_confirmed_at` | Cause confirmation timestamp |
+| `fix_started_at` / `fix_ready_at` | Fix interval |
+| `verification_started_at` / `verification_passed_at` | Verification interval |
+| `restored_at` | Restoration timestamp per definition |
+| `closed_at` | Closure timestamp |
+| `recurrence_of` | Link to recurring incident |
+| `owner_team` | Owning resolution team |
+| `data_quality` | Timestamp completeness and source |
 
-Có thể lưu sự kiện dưới dạng append-only để giữ lịch sử thay đổi. Khi ticket đổi trạng thái, tạo sự kiện mới thay vì ghi đè timestamp cũ. Điều này giúp tái dựng timeline và giải thích vì sao một sự cố được phân loại lại.
+Store events in append-only form to preserve change history. When a ticket transitions state, emit a new event rather than overwriting old timestamps. This allows reconstructing timelines and explaining why an incident was reclassified.
 
-Nếu một sự cố ảnh hưởng nhiều pipeline, dùng incident ID chung và lưu danh sách run bị ảnh hưởng. Không nhân bản cùng một thời gian xử lý thành nhiều sự cố độc lập khi tính số lần incident.
+If an incident affects multiple pipelines, use a shared incident ID and store the list of affected runs. Do not duplicate the same handling duration as multiple independent incidents when counting incident frequency.
 
-## 13. Phân tích phân bố thay vì chỉ nhìn trung bình
+## 13. Analyze distributions instead of averages alone
 
-Thời gian xử lý thường có phân bố lệch: nhiều lỗi nhỏ được giải quyết nhanh, một số ít lỗi phức tạp kéo dài rất lâu. Trung bình có thể bị kéo lên bởi các trường hợp ngoại lệ.
+Handling times typically have skewed distributions: many small bugs resolve quickly, while a few complex issues drag on very long. Averages can be pulled up by outliers.
 
-Nên báo cáo:
+Report:
 
-- Median để hiểu trường hợp điển hình.
-- p75/p90/p95 để thấy nhóm sự cố kéo dài.
-- Min/max chỉ như thông tin bổ sung, không dùng riêng để đánh giá.
-- Số lượng sự cố và tỷ lệ thiếu timestamp.
-- Phân bố theo loại lỗi, severity và môi trường.
-- Tỷ lệ xử lý trong mục tiêu thời gian nếu tổ chức có mục tiêu đã thống nhất.
+- Median, to understand typical cases.
+- p75/p90/p95, to see long-running incidents.
+- Min/max only as supplemental info, not standalone evaluation metrics.
+- Incident counts and missing-timestamp rates.
+- Distributions by failure type, severity, and environment.
+- Percentage resolved within time targets if the organization has agreed targets.
 
-Ví dụ, median khôi phục 25 phút nhưng p90 là 4 giờ cho thấy đa số lỗi được xử lý nhanh, song vẫn có một nhóm sự cố kéo dài cần phân tích riêng. Cần đọc cùng số lượng sự kiện: p90 từ 10 sự cố có độ ổn định thống kê thấp hơn p90 từ hàng nghìn sự cố.
+For example, a 25-minute median recovery with a 4-hour p90 indicates most failures resolve quickly, yet a tail of prolonged incidents needs separate analysis. Read alongside event counts: a p90 from 10 incidents is statistically far less stable than a p90 from thousands of incidents.
 
-Không nên chỉ công bố median để che nhóm lỗi nghiêm trọng kéo dài hoặc chỉ công bố max khiến mọi cải thiện thường ngày không được nhìn thấy.
+Do not publish only the median to hide severe prolonged failures, nor publish only the max so routine improvements go unnoticed.
 
-## 14. Phân biệt nguyên nhân chậm trễ và chọn hành động cải thiện
+## 14. Distinguish causes of delay and choose improvement actions
 
-Khi một chỉ số tăng, cần tìm giai đoạn đóng góp nhiều nhất và nguyên nhân gốc.
+When a metric rises, find the stage contributing most and its root cause.
 
-| Dấu hiệu trong dữ liệu | Nguyên nhân có thể | Hướng cải thiện |
+| Data symptom | Possible causes | Improvement direction |
 |---|---|---|
-| TTA cao | Không rõ ai trực, cảnh báo thiếu phân tuyến | Ownership, lịch trực, routing và nội dung alert |
-| Triage lâu | Ticket thiếu log, bước tái hiện hoặc phân loại | Chuẩn hóa template, tự động đính kèm artifact |
-| Chẩn đoán lâu | Thiếu trace, dữ liệu khó tạo, phụ thuộc chồng chéo | Observability, correlation ID, fixture và sơ đồ phụ thuộc |
-| Sửa lâu | Code coupling, test framework khó sửa, thiếu kỹ năng | Refactor có mục tiêu, tài liệu và pairing |
-| Chờ build lâu | Runner thiếu, queue dài, pipeline không tối ưu | Capacity, cache, phân luồng job và concurrency |
-| Xác minh lâu | Test suite lớn, môi trường không ổn định | Chọn regression theo rủi ro, cải thiện test data và môi trường |
-| TTR cao dù fix nhanh | Deploy bản sửa hoặc khôi phục hạ tầng chậm | Runbook, rollback, runner dự phòng và tự động hóa phục hồi |
-| Tái diễn nhiều | Chỉ xử lý triệu chứng, thiếu regression test | Phân tích nguyên nhân gốc và thêm kiểm soát hồi quy |
+| High TTA | Unclear on-call, poorly routed alerts | Ownership, on-call schedules, routing, and alert content |
+| Long triage | Tickets lack logs, repro steps, or taxonomy | Standardize templates, auto-attach artifacts |
+| Long diagnosis | Missing traces, hard-to-create data, tangled dependencies | Observability, correlation IDs, fixtures, dependency maps |
+| Long fixing | Code coupling, hard-to-edit test frameworks, skill gaps | Targeted refactoring, docs, and pairing |
+| Long build waits | Runner shortage, long queues, unoptimized pipelines | Capacity, caching, job splitting, and concurrency |
+| Long verification | Huge test suites, unstable environments | Risk-based regression selection, better test data and environments |
+| High TTR despite fast fix | Slow fix deployment or infra recovery | Runbooks, rollbacks, standby runners, automated recovery |
+| High recurrence | Treating symptoms only, missing regression tests | Root-cause analysis and added regression controls |
 
-Không nên mặc định mọi thời gian dài đều do cá nhân làm chậm. Nhiều yếu tố nằm ở quy trình, quyền, năng lực hạ tầng, thiếu thông tin hoặc phụ thuộc ngoài. Dữ liệu dùng để tìm điểm nghẽn hệ thống, không phải bảng xếp hạng cá nhân.
+Do not assume every long duration comes from slow individuals. Many factors lie in processes, permissions, infrastructure capacity, missing information, or external dependencies. Data is for locating system bottlenecks, not individual leaderboards.
 
-## 15. Ví dụ: đo một sự cố pipeline CI
+## 15. Example: measuring a CI pipeline incident
 
-Giả sử pipeline pull request thất bại vì runner hết dung lượng đĩa. Các mốc được ghi như sau:
+Suppose a pull request pipeline fails because a runner runs out of disk space. Milestones are recorded as follows:
 
-| Sự kiện | Thời điểm minh họa |
+| Event | Illustrative timestamp |
 |---|---|
-| Job đầu tiên thất bại | 09:00 |
-| Alert được tạo | 09:02 |
-| Platform xác nhận | 09:12 |
-| Triage hoàn tất, xác định runner disk full | 09:22 |
-| Bắt đầu dọn và tăng dung lượng | 09:25 |
-| Runner sẵn sàng | 09:45 |
-| Pipeline chạy lại bắt đầu | 09:48 |
-| Gate bắt buộc hoàn tất thành công | 10:03 |
-| Incident đóng sau theo dõi | 10:30 |
+| First job failed | 09:00 |
+| Alert created | 09:02 |
+| Platform acknowledged | 09:12 |
+| Triage completed, runner disk full identified | 09:22 |
+| Cleanup and disk expansion started | 09:25 |
+| Runner ready | 09:45 |
+| Pipeline rerun started | 09:48 |
+| Mandatory gate completed successfully | 10:03 |
+| Incident closed after monitoring | 10:30 |
 
-Từ timeline:
+From the timeline:
 
-- Thời gian phát hiện từ job fail đến alert: 2 phút.
-- Thời gian tiếp nhận từ alert đến xác nhận: 10 phút.
-- Thời gian triage: 10 phút.
-- Thời gian khôi phục runner: 20 phút.
-- Thời gian xác minh pipeline sau khôi phục: 15 phút.
-- Thời gian từ job fail đến gate hoạt động lại: 63 phút.
-- Thời gian đến đóng incident: 90 phút.
+- Detection time from job failure to alert: 2 minutes.
+- Acknowledgment time from alert to confirmation: 10 minutes.
+- Triage time: 10 minutes.
+- Runner recovery time: 20 minutes.
+- Post-recovery pipeline verification time: 15 minutes.
+- Time from job failure to gates working again: 63 minutes.
+- Time to incident closure: 90 minutes.
 
-Những con số này là ví dụ cách tính, không phải mục tiêu SLA. Nhóm cần quyết định mốc restored có phải lúc runner sẵn sàng hay lúc gate bắt buộc đã chạy thành công. Với pipeline, mốc sau thường phản ánh năng lực kiểm thử thực tế tốt hơn.
+These numbers illustrate calculation methods, not SLA targets. The team must decide whether the restored milestone is when the runner becomes ready or when mandatory gates succeed. For pipelines, the latter better reflects actual testing capability.
 
-Sau điều tra, nhóm phát hiện artifact cũ không được dọn theo chính sách. Hành động phòng ngừa có thể là thiết lập lifecycle cleanup, cảnh báo dung lượng và runner dự phòng. Lần sau, cần đo xem các biện pháp đó có giảm tần suất và thời gian khôi phục hay không.
+After investigation, the team discovers old artifacts were not cleaned up per policy. Preventive actions may include lifecycle cleanup, disk usage alerts, and standby runners. Next time, measure whether those actions reduce incident frequency and recovery time.
 
-## 16. Ví dụ: lỗi test cần chẩn đoán, sửa và xác minh
+## 16. Example: test failure needing diagnosis, fix, and verification
 
-Một integration test thanh toán thất bại ngẫu nhiên vì callback đôi khi đến sau khi assertion chạy. Nhóm ghi nhận:
+A payment integration test fails sporadically because callbacks occasionally arrive after assertions run. The team records:
 
-- Lần thất bại đầu tiên và số lần tái diễn.
-- Thời điểm QA xác nhận ticket.
-- Thời gian tạo kịch bản tái hiện với callback trễ.
-- Thời gian xác minh nguyên nhân là điều kiện chờ cố định.
-- Thời gian sửa test để chờ trạng thái cuối có timeout rõ.
-- Thời gian chạy lại nhiều lần và trên nhiều worker.
-- Kết quả hồi quy để bảo đảm test vẫn phát hiện callback bị mất.
+- First failure and recurrence counts.
+- Timestamp when QA acknowledged the ticket.
+- Time to build a reproduction scenario with delayed callbacks.
+- Time to verify the cause was a fixed wait condition.
+- Time to update the test to wait for final state with an explicit timeout.
+- Time to rerun multiple times across multiple workers.
+- Regression check confirming the test still catches missing callbacks.
 
-Nếu chỉ tăng timeout cho test, thời gian chạy có thể dài hơn nhưng nguyên nhân không được giải quyết. Nếu retry đến khi pass, flaky test bị che giấu. Một bản sửa tốt cần chứng minh test ổn định và vẫn phát hiện lỗi sản phẩm khi callback không đến.
+Simply increasing the test timeout may lengthen execution without fixing the root cause. Retrying until passing hides the flaky test. A sound fix must prove the test is stable and still catches product bugs when callbacks fail to arrive.
 
-Trong trường hợp này, nhóm nên báo riêng effort sửa test, elapsed time chờ môi trường và thời gian xác minh độ ổn định. Nếu lỗi phát sinh từ thiết kế xử lý callback của sản phẩm, cần tạo incident hoặc defect riêng, liên kết với test thất bại và không gộp hai công việc thành một chỉ số.
+In this case, the team should report test fix effort, environment wait elapsed time, and stability verification time separately. If the bug stems from the product's callback handling design, file a separate incident or defect linked to the failing test and do not merge the two workstreams into one metric.
 
-## 17. Đặt mục tiêu thời gian theo mức ảnh hưởng và năng lực thực tế
+## 17. Set time targets based on impact and real capacity
 
-Có thể đặt mục tiêu nội bộ cho tiếp nhận, triage hoặc khôi phục, nhưng cần dựa trên lịch sử và mức quan trọng.
+Internal targets can be set for acknowledgment, triage, or recovery, grounded in history and criticality.
 
-Ví dụ khung mục tiêu có thể gồm:
+An example target framework can include:
 
-- Lỗi chặn toàn bộ pipeline phát hành: xác nhận trong khoảng thời gian ngắn theo lịch trực đã công bố.
-- Sự cố runner dùng chung: có workaround hoặc runner dự phòng trong mục tiêu phục hồi đã thống nhất.
-- Lỗi test đơn lẻ không chặn release: triage theo mức ưu tiên và lịch làm việc của nhóm.
-- Lỗi bảo mật hoặc nguy cơ dữ liệu: theo quy trình incident/security, không dùng thời gian xử lý lỗi thông thường.
+- Failures blocking the entire release pipeline: acknowledged rapidly per published on-call schedules.
+- Shared runner outages: workaround or standby runner within the agreed recovery target.
+- Isolated test failures not blocking releases: triaged by priority and team working hours.
+- Security bugs or data risks: handled under incident/security workflows, not standard bug timelines.
 
-Không nên tự áp dụng một SLA giống nhau cho mọi nhóm. Mục tiêu cần xem xét số người trực, múi giờ, mức độ phụ thuộc, năng lực runner và chi phí dự phòng. Nếu mục tiêu liên tục không đạt, cần điều chỉnh quy trình hoặc năng lực; không sửa định nghĩa chỉ số để làm đẹp báo cáo.
+Do not mechanically apply identical SLAs to every team. Targets must consider on-call staffing, time zones, dependencies, runner capacity, and redundancy costs. If targets are consistently missed, adjust workflows or capacity; do not alter metric definitions to make reports look better.
 
-Mục tiêu thời gian nên là công cụ cải tiến dịch vụ nội bộ. Không dùng nó để khuyến khích đóng ticket trước khi xác minh hoặc phân loại thấp sự cố nhằm đạt chỉ tiêu.
+Time targets should serve as internal service improvement tools. Do not use them to incentivize closing tickets before verification or downgrading incident severity to hit quotas.
 
-## 18. Quản lý ngoại lệ, dữ liệu thiếu và các trường hợp chưa khôi phục hoàn toàn
+## 18. Manage exceptions, missing data, and partial recoveries
 
-Có những trường hợp không thể xác định chính xác mốc thời gian hoặc pipeline chỉ được khôi phục một phần.
+There are situations where exact timestamps cannot be known or a pipeline is only partially restored.
 
-Ví dụ:
+Examples:
 
-- Alert đến trễ hoặc mất sự kiện.
-- Ticket được tạo sau khi nhóm đã bắt đầu điều tra.
-- Hai hệ thống dùng đồng hồ lệch nhau.
-- Pipeline chỉ hoạt động trên một runner nhưng nhóm khác vẫn bị chặn.
-- Gate được tạm thời bỏ qua để unblock một thay đổi.
-- Workaround khôi phục hoạt động nhưng nguyên nhân gốc chưa được sửa.
+- Alerts arrive late or events are dropped.
+- Tickets are created after the team already started investigating.
+- Two systems have skewed clocks.
+- The pipeline works on one runner while another team remains blocked.
+- A gate is temporarily bypassed to unblock a change.
+- A workaround restores operation while the root cause remains unfixed.
 
-Trong báo cáo, cần:
+In reports:
 
-- Đánh dấu timestamp thiếu hoặc không đáng tin.
-- Nêu nguồn và mức độ chắc chắn của mốc thời gian.
-- Phân biệt restored, mitigated, degraded và resolved.
-- Ghi rõ gate nào đang bị bỏ qua hoặc thay thế.
-- Chỉ định chủ sở hữu và thời hạn cho hành động còn mở.
-- Không đưa các trường hợp thiếu dữ liệu vào phân vị mà không công bố quy tắc xử lý.
-- Giữ liên kết giữa workaround, incident gốc và công việc khắc phục triệt để.
+- Flag missing or unreliable timestamps.
+- State the source and confidence level of timestamps.
+- Distinguish `restored`, `mitigated`, `degraded`, and `resolved`.
+- Clearly document which gates are bypassed or substituted.
+- Assign an owner and deadline for open follow-up actions.
+- Do not include records with missing data in percentiles without publishing handling rules.
+- Maintain links between workarounds, root incidents, and permanent fixes.
 
-Một sự cố được giảm thiểu chưa chắc đã resolved. Trạng thái phải phản ánh khả năng phục vụ thực tế và rủi ro còn lại.
+A mitigated incident is not necessarily resolved. Status must reflect real service capability and remaining risk.
 
-## 19. Dùng số liệu để cải thiện, không tạo động cơ sai lệch
+## 19. Use metrics to improve, not create perverse incentives
 
-Khi thời gian xử lý trở thành KPI, nhóm có thể vô tình tối ưu cách ghi nhận thay vì chất lượng thực tế. Các hành vi không mong muốn gồm:
+When handling time becomes a KPI, teams may inadvertently optimize logging rather than real quality. Undesirable behaviors include:
 
-- Đóng ticket sớm rồi mở lại khi lỗi tái diễn.
-- Gán lỗi cho hạ tầng để giảm thời gian sửa lỗi sản phẩm.
-- Tăng retry để pipeline xanh mà không xử lý flaky test.
-- Bỏ qua gate hoặc giảm phạm vi kiểm tra để đạt mục tiêu thời gian.
-- Không ghi nhận sự cố nhỏ hoặc chỉ tạo ticket khi đã xử lý xong.
-- Chia một incident lớn thành nhiều ticket nhỏ để cải thiện số liệu.
+- Closing tickets early and reopening them when bugs recur.
+- Blaming infrastructure to lower product defect fix times.
+- Increasing retries to turn pipelines green without fixing flaky tests.
+- Skipping gates or shrinking check scope to hit time targets.
+- Omitting minor incidents or creating tickets only after fixing is done.
+- Splitting one large incident into multiple small tickets to improve numbers.
 
-Để giảm các động cơ này:
+To curb these incentives:
 
-- Định nghĩa mốc bắt đầu/kết thúc và trạng thái restored rõ ràng.
-- Theo dõi tỷ lệ tái mở và tái diễn cùng thời gian xử lý.
-- Đối chiếu dữ liệu CI tự động với ticket và incident.
-- Báo cáo cả chất lượng xác minh và số lần retry.
-- Phân tích theo loại lỗi và mức ảnh hưởng.
-- Dùng số liệu cho cải tiến nhóm và hệ thống, không xếp hạng cá nhân.
-- Rà soát mẫu sự cố đóng nhanh bất thường hoặc dữ liệu thiếu.
+- Clearly define start/end milestones and `restored` status.
+- Track reopen and recurrence rates alongside handling times.
+- Reconcile automated CI data with tickets and incidents.
+- Report both verification quality and retry counts.
+- Segment by failure category and impact level.
+- Use numbers for team and system improvements, not individual rankings.
+- Audit patterns of unusually fast ticket closures or missing data.
 
-Thời gian thấp chỉ là kết quả tốt khi vấn đề được xử lý đúng, bằng chứng đầy đủ và không tạo rủi ro mới.
+Low duration is only a good outcome when issues are properly fixed, evidence is complete, and no new risks are introduced.
 
-## 20. Quy trình đo lường và cải thiện vòng đời xử lý pipeline
+## 20. Process for measuring and improving pipeline handling lifecycle
 
-Có thể triển khai theo các bước:
+Implementation can follow these steps:
 
-1. **Định nghĩa phạm vi sự kiện:** xác định pipeline, job, gate và loại lỗi được đo.
-2. **Chuẩn hóa trạng thái:** thống nhất detected, acknowledged, triaged, diagnosing, fixing, verifying, restored và resolved.
-3. **Ghi timestamp và ID:** liên kết run, commit, incident, ticket, môi trường và nhóm sở hữu.
-4. **Phân loại nguyên nhân:** product, test, infrastructure, configuration, dependency hoặc tooling.
-5. **Tính các khoảng thời gian:** elapsed, effort, waiting, triage, diagnose, fix, verify và restore.
-6. **Kiểm tra chất lượng dữ liệu:** timestamp thiếu, đồng hồ lệch, incident trùng và trạng thái cập nhật muộn.
-7. **Phân tích phân bố:** median, p90/p95, số lượng và phân nhóm theo severity.
-8. **Tìm giai đoạn gây chậm:** tiếp nhận, chẩn đoán, chờ build, sửa hay xác minh.
-9. **Chọn hành động:** cải thiện ownership, observability, runner, test isolation, automation hoặc runbook.
-10. **Đo lại và rà soát:** so sánh trước/sau, theo dõi tái diễn và cập nhật mục tiêu.
+1. **Define event scope:** specify measured pipelines, jobs, gates, and failure types.
+2. **Standardize statuses:** align on `detected`, `acknowledged`, `triaged`, `diagnosing`, `fixing`, `verifying`, `restored`, and `resolved`.
+3. **Record timestamps and IDs:** link runs, commits, incidents, tickets, environments, and owning teams.
+4. **Classify root causes:** product, test, infrastructure, configuration, dependency, or tooling.
+5. **Compute intervals:** elapsed, effort, waiting, triage, diagnose, fix, verify, and restore.
+6. **Verify data quality:** missing timestamps, clock skew, duplicate incidents, and late updates.
+7. **Analyze distributions:** median, p90/p95, counts, and segmentation by severity.
+8. **Locate delay stages:** pickup, diagnosis, build wait, fixing, or verification.
+9. **Select actions:** improve ownership, observability, runners, test isolation, automation, or runbooks.
+10. **Re-measure and review:** compare before/after, track recurrences, and update targets.
 
 ~~~mermaid
 flowchart TD
-    A["Pipeline/job phát sinh lỗi"] --> B["Ghi sự kiện và timestamp"]
-    B --> C["Tạo incident ID, liên kết run/commit"]
-    C --> D["Tiếp nhận và triage"]
-    D --> E["Chẩn đoán nguyên nhân"]
-    E --> F["Sửa hoặc áp dụng workaround"]
-    F --> G["Chạy xác minh và hồi quy"]
-    G --> H{"Gate bắt buộc hoạt động tin cậy?"}
-    H -->|Chưa| E
-    H -->|Có, còn theo dõi| I["Đánh dấu restored và theo dõi"]
-    I --> J{"Có tái diễn?"}
-    J -->|Có| E
-    J -->|Không| K["Đóng sự cố và tổng hợp thời gian"]
-    K --> L["Phân tích điểm nghẽn và cải tiến"]
+    A["Pipeline/job fails"] --> B["Log event and timestamp"]
+    B --> C["Create incident ID, link run/commit"]
+    C --> D["Acknowledge and triage"]
+    D --> E["Diagnose root cause"]
+    E --> F["Fix or apply workaround"]
+    F --> G["Run verification and regression"]
+    G --> H{"Mandatory gates operating reliably?"}
+    H -->|Not yet| E
+    H -->|Yes, monitoring| I["Mark restored and monitor"]
+    I --> J{"Recurrence?"}
+    J -->|Yes| E
+    J -->|No| K["Close incident and summarize times"]
+    K --> L["Analyze bottlenecks and improve"]
 ~~~
 
-## 21. Checklist đo thời gian điều tra, sửa lỗi và khôi phục pipeline
+## 21. Checklist for measuring triage, fix, and pipeline recovery time
 
-Trước khi đưa dashboard hoặc báo cáo thời gian vào sử dụng, hãy kiểm tra:
+Before adopting a duration dashboard or report, check:
 
-- Phạm vi pipeline, job và sự kiện được đo đã rõ chưa?
-- Các giai đoạn phát hiện, tiếp nhận, triage, chẩn đoán, sửa, xác minh và khôi phục có định nghĩa thống nhất chưa?
-- Có phân biệt elapsed time, effort và waiting time không?
-- Timestamp có nguồn, múi giờ và độ tin cậy rõ không?
-- Run ID, commit, incident ID, môi trường và owner team có được liên kết không?
-- Lỗi sản phẩm, test, flaky, cấu hình, hạ tầng và phụ thuộc có được phân loại riêng không?
-- Thời gian khôi phục có yêu cầu gate bắt buộc hoạt động lại và bằng chứng ổn định không?
-- Retry, workaround, quarantine và ngoại lệ có được ghi nhận đầy đủ không?
-- Dữ liệu thiếu, sự cố trùng và tái diễn có quy tắc xử lý không?
-- Báo cáo có median, phân vị, số mẫu và phân nhóm theo mức ảnh hưởng không?
-- Có đo thời gian chờ và effort để tìm đúng điểm nghẽn không?
-- Hành động cải thiện có chủ sở hữu và cách đo lại không?
-- Chỉ số có được dùng để cải thiện hệ thống thay vì tạo áp lực đóng ticket sớm không?
+- Is the scope of measured pipelines, jobs, and events clear?
+- Do detection, acknowledgment, triage, diagnosis, fixing, verification, and recovery have aligned definitions?
+- Are elapsed time, effort, and waiting time separated?
+- Do timestamps have clear sources, time zones, and reliability?
+- Are run ID, commit, incident ID, environment, and owner team linked?
+- Are product, test, flaky, config, infrastructure, and dependency failures classified separately?
+- Does recovery time require mandatory gates to resume operating with stability evidence?
+- Are retries, workarounds, quarantine, and exceptions fully recorded?
+- Do missing data, duplicate incidents, and recurrences have handling rules?
+- Do reports include medians, percentiles, sample counts, and stratification by impact?
+- Are wait time and effort measured to find the real bottleneck?
+- Do improvement actions have owners and re-measurement plans?
+- Are metrics used to improve the system rather than pressure premature ticket closure?
 
-Đo thời gian điều tra, sửa lỗi và khôi phục pipeline giúp nhóm nhìn thấy chính xác nơi vòng phản hồi bị kéo dài. Khi các mốc được định nghĩa rõ, thời gian làm việc được tách khỏi thời gian chờ, nguyên nhân được phân loại và trạng thái khôi phục gắn với bằng chứng, nhóm có thể ưu tiên đúng cải tiến. Mục tiêu cuối cùng là khôi phục năng lực kiểm thử nhanh và đáng tin cậy, đồng thời giảm khả năng cùng một sự cố quay lại.
-
+Measuring triage, defect fixing, and pipeline recovery time shows the team exactly where feedback loops stretch out. When milestones are clearly defined, active work is separated from waiting, causes are classified, and recovery status ties to evidence, teams can prioritize the right improvements. The ultimate goal is restoring fast, reliable testing capability while reducing the chance of the same incident returning.

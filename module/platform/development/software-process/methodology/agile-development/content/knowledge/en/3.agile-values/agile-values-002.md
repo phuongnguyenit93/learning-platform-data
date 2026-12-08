@@ -1,381 +1,380 @@
-# Phần mềm hoạt động được so với tài liệu đầy đủ
+# Working Software over Comprehensive Documentation
 
-## 1. Giá trị thứ hai của Agile nói điều gì?
+## 1. What Does the Second Agile Value Say?
 
-Một trong bốn giá trị của **Tuyên ngôn Agile (Agile Manifesto)** là:
+One of the four values of the **Agile Manifesto** is:
 
-> **Working software over comprehensive documentation** — Ưu tiên phần mềm hoạt động được hơn tài liệu đầy đủ.
+> **Working software over comprehensive documentation**.
 
-Đây là một **ưu tiên khi phải lựa chọn**, không phải lời kêu gọi bỏ tài liệu. Tuyên ngôn Agile khẳng định những yếu tố ở vế phải vẫn có giá trị, nhưng coi trọng các yếu tố ở vế trái hơn. Vì vậy, nhóm phát triển nên dùng phần mềm thực sự chạy được, đáp ứng nhu cầu và được kiểm chứng làm bằng chứng chính cho tiến độ; đồng thời tạo và bảo trì **những tài liệu đủ dùng, đúng lúc, đáng tin cậy**.
+This is a **priority when forced to choose**, not a call to abandon documentation. The Agile Manifesto affirms that the items on the right still have value, while placing greater value on the items on the left. Therefore, development teams should use software that actually runs, meets needs, and has been verified as the primary evidence of progress, while creating and maintaining **documentation that is just enough, timely, and reliable**.
 
-Giá trị này đặc biệt quan trọng trong phát triển phần mềm thích ứng: nhu cầu thay đổi, phản hồi đến không đồng đều, và giải pháp được học dần qua các lần giao sản phẩm. Một tài liệu dài có thể ghi lại nhiều giả định, nhưng **chỉ khi sản phẩm hoạt động thì người dùng và nhóm mới kiểm tra được phần lớn các giả định về hành vi thực tế**.
+This value is especially important in adaptive software development: needs change, feedback arrives unevenly, and solutions are learned gradually through product deliveries. A lengthy document can capture many assumptions, but **only when the product works can users and the team test most assumptions about real-world behavior**.
 
-Hãy hình dung hai nhóm cùng xây hệ thống đặt lịch:
+Imagine two teams building an appointment booking system:
 
-- **Nhóm A** hoàn thành một bộ đặc tả rất chi tiết, sơ đồ mọi màn hình, bảng tiến độ đẹp, nhưng chưa thể đặt thành công một cuộc hẹn nào.
-- **Nhóm B** thống nhất phạm vi nhỏ, ghi lại những quy tắc quan trọng, xây dựng và kiểm thử được luồng xem giờ trống → chọn giờ → xác nhận. Nhóm B đưa chức năng cho người dùng thử và phát hiện họ cần thấy múi giờ rõ hơn.
+- **Team A** completes a highly detailed specification, diagrams for every screen, and a polished schedule chart, yet cannot successfully book a single appointment.
+- **Team B** agrees on a small scope, documents the critical rules, and builds and tests the flow: view available slots → select a time → confirm. Team B lets users try the feature and discovers they need time zones displayed more clearly.
 
-Nhóm B có bằng chứng mạnh hơn rằng giải pháp đang tiến gần mục tiêu, dù tài liệu có thể ngắn hơn. Tuy nhiên, nếu nhóm B không ghi lại quy tắc tránh đặt trùng, cách khôi phục dữ liệu hoặc hợp đồng tích hợp cần thiết, sản phẩm có thể khó vận hành và mở rộng. **Agile không đánh đổi khả năng bảo trì, an toàn hoặc tuân thủ để lấy một màn trình diễn chạy được.**
+Team B has stronger evidence that the solution is moving closer to the goal, even though its documentation may be shorter. However, if Team B fails to document rules for preventing double-booking, data recovery procedures, or required integration contracts, the product may become hard to operate and scale. **Agile does not trade maintainability, safety, or compliance for a working demo.**
 
-Trong module **AGILE_DEVELOPMENT**, giá trị này kết nối trực tiếp với việc giao phần tăng trưởng nhỏ, nhận phản hồi sớm, quản lý backlog và cải tiến liên tục. Scrum, Kanban hay các thực hành kỹ thuật của XP có thể hỗ trợ theo những cách khác nhau, nhưng không phương pháp nào biến số trang tài liệu thành thước đo chính của giá trị sản phẩm.
+In the **AGILE_DEVELOPMENT** module, this value connects directly to delivering small increments, gathering early feedback, managing the backlog, and continuous improvement. Scrum, Kanban, or XP engineering practices can support it in different ways, yet no method turns page count into the primary measure of product value.
 
-## 2. Vì sao “phần mềm hoạt động được” là bằng chứng mạnh?
+## 2. Why Is "Working Software" Strong Evidence?
 
-### 2.1. Tài liệu mô tả dự định; phần mềm cho thấy hành vi
+### 2.1. Documentation Describes Intent; Software Shows Behavior
 
-Một đặc tả có thể viết rằng “người dùng đặt lịch dễ dàng”, nhưng câu đó chưa cho biết:
+A specification may state that "users book appointments easily," yet that sentence does not answer:
 
-- Khi có hai người cùng chọn một giờ trống, hệ thống xử lý ra sao?
-- Người dùng có hiểu thông báo lỗi không?
-- Dữ liệu có được lưu đúng và khôi phục an toàn khi có sự cố không?
-- Giao diện có sử dụng được trên thiết bị và trình duyệt mục tiêu không?
-- Phản hồi thực tế có xác nhận rằng đây là chức năng họ cần không?
+- When two people select the same available slot simultaneously, how does the system handle it?
+- Do users understand the error messages?
+- Is data saved accurately and recoverable safely if an incident occurs?
+- Is the interface usable on target devices and browsers?
+- Does real feedback confirm that this is the feature they actually need?
 
-Một phần mềm chạy được có thể được thử nghiệm để trả lời các câu hỏi đó. Việc **chạy và kiểm chứng** giúp nhóm phát hiện khoảng cách giữa điều đã viết và điều thực sự xảy ra.
+Running software can be tested to answer those questions. **Running and verifying** helps the team uncover gaps between what was written and what actually happens.
 
-Nguyên tắc Agile còn nhấn mạnh **phần mềm hoạt động được là thước đo chính của tiến độ**. “Chính” không có nghĩa là “duy nhất”: nhóm vẫn cần theo dõi giá trị sử dụng, độ tin cậy, rủi ro, mức hài lòng và khả năng duy trì sản phẩm. Ví dụ, phần mềm hoạt động nhưng không giải quyết vấn đề của khách hàng vẫn chưa đạt kết quả kinh doanh mong muốn.
+Agile principles also emphasize that **working software is the primary measure of progress**. "Primary" does not mean "only": the team still needs to track usability value, reliability, risk, satisfaction, and product maintainability. For instance, working software that fails to solve the customer's problem has still not achieved the desired business outcome.
 
-### 2.2. “Hoạt động được” cần được định nghĩa cụ thể
+### 2.2. "Working" Must Be Concretely Defined
 
-Không nên gọi một tính năng là hoàn tất chỉ vì giao diện hiển thị đẹp hoặc đoạn mã chạy trên máy cá nhân. Cần xét hành vi sản phẩm trong **phạm vi đã thống nhất** và mức chất lượng phù hợp với rủi ro:
+A feature should not be called complete simply because the UI looks good or code runs on a local machine. Product behavior must be evaluated within the **agreed scope** and at a quality level suited to the risk:
 
-| Tiêu chí | Câu hỏi kiểm chứng | Ví dụ với chức năng đặt lịch |
+| Criterion | Verification Question | Example for Appointment Booking |
 | --- | --- | --- |
-| **Đúng hành vi** | Chức năng đáp ứng các tiêu chí chấp nhận đã thống nhất chưa? | Người dùng chỉ xác nhận được một giờ còn trống. |
-| **Tích hợp** | Giao diện, API, xử lý nghiệp vụ và dữ liệu phối hợp được chưa? | Cuộc hẹn tạo từ giao diện xuất hiện đúng trong hệ thống lưu trữ. |
-| **Kiểm thử** | Đường đi chính, lỗi phổ biến và trường hợp quan trọng đã được xác minh chưa? | Hai yêu cầu đồng thời không tạo hai lịch trùng vượt quá sức chứa. |
-| **Chất lượng cần thiết** | Bảo mật, hiệu năng, khả năng tiếp cận và độ tin cậy đã phù hợp với phạm vi sử dụng chưa? | Người không có quyền không xem được lịch riêng tư của người khác. |
-| **Khả năng sử dụng hoặc phát hành** | Phần mềm đủ hoàn chỉnh để kiểm tra bởi người dùng thích hợp hoặc đưa vào sử dụng theo quy trình của nhóm chưa? | Người dùng thử hoàn tất một cuộc hẹn từ đầu đến cuối. |
-| **Bằng chứng phản hồi** | Nhóm thu được thông tin nào để quyết định bước kế tiếp? | Người dùng thử cho biết họ thường hiểu nhầm múi giờ. |
+| **Correct behavior** | Does the feature meet agreed acceptance criteria? | Users can only confirm an available time slot. |
+| **Integration** | Do the UI, API, business logic, and data layer work together? | An appointment created from the UI appears accurately in storage. |
+| **Testing** | Have happy paths, common errors, and critical edge cases been verified? | Two concurrent requests do not create duplicate bookings exceeding capacity. |
+| **Required quality** | Are security, performance, accessibility, and reliability appropriate for the usage scope? | Unauthorized users cannot view another person's private schedule. |
+| **Usability or releasability** | Is the software complete enough to be tested by appropriate users or deployed per team workflow? | Test users complete an appointment end to end. |
+| **Feedback evidence** | What information did the team gather to decide the next step? | Test users report frequently misunderstanding time zones. |
 
-Mức kiểm chứng cần **tương xứng với rủi ro và giai đoạn**. Một nguyên mẫu giao diện có thể hữu ích để khám phá nhu cầu, nhưng phải gọi đúng là **nguyên mẫu**, không đánh đồng với một phần tăng trưởng hoàn tất có thể vận hành. Với phần mềm y tế, thanh toán hoặc điều khiển thiết bị, điều kiện để coi là đủ an toàn và có thể phát hành sẽ nghiêm ngặt hơn nhiều.
+The level of verification must be **commensurate with risk and stage**. A UI prototype can be useful for exploring needs, but it must be called a **prototype** and not equated with a finished, operable increment. For healthcare, payment, or device-control software, the conditions for being considered safe enough and releasable are much stricter.
 
-### 2.3. Phân biệt demo, Increment, triển khai và giá trị
+### 2.3. Distinguishing Demo, Increment, Deployment, and Value
 
-Bốn khái niệm thường dễ nhầm:
+Four concepts are commonly confused:
 
-| Khái niệm | Ý nghĩa | Điều chưa được bảo đảm |
+| Concept | Meaning | What Is Not Yet Guaranteed |
 | --- | --- | --- |
-| **Demo** | Trình bày một hành vi hoặc tiến độ có thể quan sát. | Chưa chắc đã qua mọi kiểm thử hoặc đáp ứng chuẩn hoàn tất. |
-| **Increment** | Phần sản phẩm tăng thêm, được tích hợp với phần trước và đáp ứng Definition of Done. | Chưa nhất thiết đã được phát hành cho mọi người dùng. |
-| **Deployment/Release** | Đưa phiên bản tới một môi trường/nhóm người dùng theo kế hoạch. | Chưa chắc sản phẩm mang lại kết quả người dùng mong đợi. |
-| **Value/Outcome** | Lợi ích hoặc thay đổi thực tế từ việc sử dụng sản phẩm. | Cần bằng chứng sử dụng hoặc đo lường để xác nhận. |
+| **Demo** | Demonstrates an observable behavior or progress. | May not have passed all tests or met completion standards. |
+| **Increment** | An additive piece of product, integrated with prior work and meeting the Definition of Done. | Not necessarily released to all users yet. |
+| **Deployment/Release** | Delivers a version to a planned environment or user group. | Not guaranteed that the product produces the outcome users expect. |
+| **Value/Outcome** | Real benefit or change resulting from using the product. | Requires usage evidence or measurement to confirm. |
 
-Trong **Scrum**, một Increment phải dùng được và đáp ứng **Definition of Done (DoD)**; một Sprint có thể tạo nhiều Increment và việc phát hành có thể diễn ra trước khi Sprint kết thúc. Câu nói “code xong là Done” dễ làm sai lệch tiến độ nếu phần việc vẫn đang chờ kiểm thử, tích hợp hoặc xử lý lỗi quan trọng.
+In **Scrum**, an Increment must be usable and meet the **Definition of Done (DoD)**; a Sprint can produce multiple Increments, and releases can happen before the Sprint ends. Saying "coding is done so it's Done" easily distorts progress if the item is still waiting for testing, integration, or critical bug fixes.
 
-## 3. “Tài liệu đầy đủ” có vấn đề ở đâu?
+## 3. Where Does "Comprehensive Documentation" Cause Problems?
 
-Vấn đề nằm ở việc cố tạo **tài liệu toàn diện ngay từ đầu cho những điều chưa được kiểm chứng**, hoặc dùng số lượng tài liệu như bằng chứng thay cho phần mềm hoàn tất.
+The problem lies in trying to create **exhaustive upfront documentation for unverified assumptions**, or using document volume as proof in place of completed software.
 
-### 3.1. Tài liệu có thể tạo cảm giác chắc chắn giả
+### 3.1. Documentation Can Create a False Sense of Certainty
 
-Một yêu cầu rất chi tiết vẫn có thể dựa trên giả định sai về nhu cầu người dùng. Khi học được điều mới, nhóm phải sửa cả giải pháp và các trang đặc tả tương ứng. Tài liệu càng đồ sộ và trùng lặp, chi phí cập nhật và nguy cơ mâu thuẫn càng lớn.
+A highly detailed requirement can still rest on wrong assumptions about user needs. When something new is learned, the team must update both the solution and the corresponding specification pages. The larger and more duplicated the documentation, the higher the update cost and risk of contradictions.
 
-Ví dụ, nhóm mô tả 25 trạng thái đặt lịch và 40 màn hình trước khi kiểm tra người dùng có muốn tự đặt lịch hay không. Một tuần thử nghiệm có thể cho thấy điểm đau lớn nhất là **không biết giờ trống**, khiến nhiều luồng được đặc tả không còn ưu tiên.
+For example, a team specifies 25 booking states and 40 screens before checking whether users want self-service booking at all. A week of testing might reveal that the biggest pain point is **not knowing available hours**, rendering many specified flows low priority.
 
-### 3.2. Tài liệu không thay cho kiểm chứng
+### 3.2. Documentation Does Not Replace Verification
 
-Những phát biểu như “hệ thống xử lý tốt yêu cầu đồng thời” hoặc “quá trình thanh toán an toàn” cần bằng chứng phù hợp: kiểm thử tự động, kiểm tra tải, review bảo mật, diễn tập phục hồi, kết quả vận hành hoặc đánh giá có thẩm quyền theo bối cảnh. Việc mô tả một tính chất không chứng minh tính chất đó tồn tại.
+Statements such as "the system handles concurrent requests well" or "the payment flow is secure" require appropriate evidence: automated tests, load tests, security reviews, recovery drills, operational telemetry, or authoritative assessments suited to the context. Describing a property does not prove that property exists.
 
-### 3.3. Tài liệu không được bảo trì dễ trở thành rủi ro
+### 3.3. Unmaintained Documentation Easily Becomes a Risk
 
-Một trang hướng dẫn API ghi tham số cũ có thể làm nhóm tích hợp triển khai sai. Một runbook thiếu bước xử lý lỗi mới có thể làm kéo dài sự cố. Vì vậy, **ít tài liệu nhưng đúng, tìm được và có người bảo trì** thường hữu ích hơn nhiều trang không còn khớp với sản phẩm.
+An API guide listing outdated parameters can cause integrating teams to implement things wrong. A runbook missing new error-handling steps can prolong incidents. Therefore, **less documentation that is accurate, discoverable, and actively maintained** is usually more useful than many pages that no longer match the product.
 
-Điều đó không có nghĩa là chỉ ghi vài câu trong chat. Với quyết định kiến trúc, ràng buộc pháp lý hoặc quy trình vận hành cần truy vết, tài liệu có cấu trúc, được phê duyệt và lưu giữ đúng cách là một phần thiết yếu của sản phẩm và quá trình làm việc.
+That does not mean writing only a few sentences in chat. For architectural decisions, legal constraints, or operational procedures requiring traceability, structured, approved, and properly stored documentation is an essential part of the product and workflow.
 
-## 4. Tài liệu nào vẫn cần thiết trong Agile?
+## 4. What Documentation Is Still Necessary in Agile?
 
-Một tài liệu nên trả lời được ít nhất một câu hỏi thực tế: **ai cần dùng nó, để quyết định hoặc làm việc gì, cần đúng trong bao lâu, và điều gì xảy ra nếu nó thiếu hoặc sai?**
+A document should answer at least one practical question: **who needs it, to decide or do what, how long must it stay accurate, and what happens if it is missing or wrong?**
 
-| Loại tài liệu | Mục đích | Cách giữ gọn và hữu ích |
+| Document Type | Purpose | How to Keep It Lean and Useful |
 | --- | --- | --- |
-| **Mục tiêu sản phẩm và backlog** | Thống nhất vấn đề, thứ tự ưu tiên và kết quả mong đợi. | Mô tả ngắn người hưởng lợi, giá trị và bằng chứng; cập nhật theo phản hồi. |
-| **User story và acceptance criteria** | Xác nhận hành vi cần xây dựng, các tình huống đúng/sai. | Dùng ví dụ cụ thể, điều kiện có thể kiểm thử thay vì văn xuôi dài và mơ hồ. |
-| **Hợp đồng API và mô hình dữ liệu** | Giúp các thành phần/nhóm tích hợp ổn định. | Quản lý phiên bản, kiểm tra tự động khi có thể, cập nhật cùng thay đổi giao diện API. |
-| **Quyết định kiến trúc (ADR)** | Ghi lại bối cảnh, lựa chọn, lý do và đánh đổi của quyết định khó đảo ngược. | Một quyết định một bản ghi ngắn; liên kết tài liệu thay vì sao chép. |
-| **README và hướng dẫn phát triển** | Giúp người mới cài đặt, chạy và kiểm thử hệ thống. | Ghi lệnh thực tế, yêu cầu môi trường và lỗi thường gặp; kiểm tra lại định kỳ. |
-| **Runbook, giám sát và phục hồi** | Cho phép vận hành, xử lý sự cố và khôi phục dịch vụ. | Có quy trình xác minh và người chịu trách nhiệm; diễn tập nếu rủi ro lớn. |
-| **Bảo mật, pháp lý, kiểm toán** | Thể hiện kiểm soát, phê duyệt, truy vết và nghĩa vụ tuân thủ. | Đáp ứng yêu cầu bắt buộc của ngành/tổ chức; lưu bằng chứng có thể kiểm tra. |
-| **Hướng dẫn người dùng và hỗ trợ** | Giúp người dùng sử dụng tính năng đúng và tự giải quyết vấn đề. | Tập trung thao tác thực tế, hình ảnh cần thiết và thông tin phiên bản. |
-| **Kiểm thử tự động và ví dụ thực thi** | Kiểm chứng hành vi, phát hiện hồi quy và làm rõ kỳ vọng. | Viết dễ đọc, đáng tin cậy, thực thi trong quy trình tích hợp liên tục. |
+| **Product goal and backlog** | Align on the problem, priority order, and expected outcomes. | Briefly describe beneficiaries, value, and evidence; update with feedback. |
+| **User stories and acceptance criteria** | Confirm behavior to build and valid/invalid scenarios. | Use concrete examples and testable conditions instead of long, vague prose. |
+| **API contracts and data models** | Help components and teams integrate reliably. | Version-control them, automate checks where possible, and update alongside API changes. |
+| **Architecture Decision Records (ADRs)** | Capture context, options, rationale, and trade-offs for hard-to-reverse decisions. | One decision per short record; link documents rather than duplicating them. |
+| **README and developer guides** | Help new members install, run, and test the system. | List real commands, environment requirements, and common errors; re-verify periodically. |
+| **Runbooks, monitoring, and recovery** | Enable operations, incident handling, and service restoration. | Include verification procedures and owners; run drills when risk is high. |
+| **Security, legal, and audit records** | Demonstrate controls, approvals, traceability, and compliance obligations. | Meet mandatory industry/organizational requirements; retain auditable evidence. |
+| **User and support guides** | Help users use features correctly and self-resolve issues. | Focus on practical steps, necessary visuals, and version info. |
+| **Automated tests and executable examples** | Verify behavior, catch regressions, and clarify expectations. | Keep them readable, reliable, and executed in continuous integration. |
 
-**Kiểm thử không thay thế mọi tài liệu.** Test cho biết một hành vi được kỳ vọng và đã được kiểm tra; nó thường không giải thích đầy đủ **vì sao** nhóm chọn kiến trúc, **cách** khôi phục sau sự cố hoặc **ai** có quyền chấp thuận thay đổi.
+**Tests do not replace all documentation.** Tests show what behavior is expected and verified; they typically do not fully explain **why** the team chose an architecture, **how** to recover after an incident, or **who** has authority to approve changes.
 
-Tương tự, tài liệu không nhất thiết luôn là một tệp Word dài. Nó có thể là sơ đồ kiến trúc được bảo trì, trang hướng dẫn, hợp đồng OpenAPI, ví dụ hành vi, bản ghi quyết định hoặc một checklist được quản lý phiên bản. **Hình thức nên theo người sử dụng và mục đích.**
+Similarly, documentation does not always have to be a long Word file. It can be a maintained architecture diagram, a wiki guide, an OpenAPI contract, behavioral examples, a decision record, or a version-controlled checklist. **The format should follow the reader and purpose.**
 
-### 4.1. Mức tài liệu tối thiểu hữu ích không cố định
+### 4.1. Minimum Useful Documentation Is Not Fixed
 
-Với một thử nghiệm giao diện ít rủi ro, nhóm có thể chỉ cần mục tiêu, giả thuyết, cách đo và lưu ý về dữ liệu giả. Với cơ chế chuyển tiền, nhóm cần nhiều hơn: quy tắc nghiệp vụ, mô hình quyền truy cập, yêu cầu bảo mật, dấu vết phê duyệt, cách hoàn tác, kiểm thử và quy trình ứng phó sự cố.
+For a low-risk UI experiment, a team may only need the goal, hypothesis, measurement method, and notes on mock data. For a money-transfer mechanism, the team needs much more: business rules, access control models, security requirements, approval trails, reversal procedures, tests, and incident response playbooks.
 
-Sự khác biệt đến từ **hệ quả khi sai**, không phải sở thích viết ít hay nhiều. “Đủ dùng” phải được xác định theo người đọc, yêu cầu pháp lý, chi phí chuyển giao và mức rủi ro, chứ không phải một số trang mặc định cho mọi dự án.
+The difference comes from **the consequence of being wrong**, not a preference for writing little or much. "Just enough" must be defined by the audience, legal requirements, handoff cost, and risk level—not a default page count for every project.
 
-### 4.2. Tài liệu sống và tài liệu tại thời điểm quyết định
+### 4.2. Living Documentation vs. Point-in-Time Decision Records
 
-Có hai nhu cầu khác nhau:
+There are two distinct needs:
 
-- **Tài liệu sống (living documentation):** phải phản ánh hệ thống hiện hành, ví dụ cách gọi API, cách chạy test, quy trình triển khai. Khi hành vi đổi, tài liệu liên quan cần đổi cùng.
-- **Hồ sơ quyết định hoặc bằng chứng lịch sử:** cần giữ lại bối cảnh tại thời điểm quyết định, ví dụ lý do chọn một phương án, phê duyệt tuân thủ hoặc kết quả kiểm tra trong kỳ. Không được tự ý “viết lại lịch sử” để khớp với bản mới.
+- **Living documentation:** must reflect the current system—for example, how to call an API, run tests, or deploy. When behavior changes, the related documentation must change with it.
+- **Decision records or historical evidence:** must preserve the context at the time a decision was made—for example, why an option was chosen, compliance approvals, or periodic audit results. History must not be arbitrarily rewritten to match a newer version.
 
-Phân biệt hai loại giúp nhóm vừa tránh tài liệu lỗi thời, vừa duy trì khả năng truy vết.
+Distinguishing these two types helps the team both avoid stale docs and maintain traceability.
 
-## 5. Ví dụ xuyên suốt: phát triển chức năng đăng ký khóa học
+## 5. End-to-End Example: Developing a Course Enrollment Feature
 
-Giả sử nhóm xây một nền tảng học trực tuyến. Học viên muốn **đăng ký khóa học còn chỗ** và biết ngay kết quả. Nhóm đang phân vân giữa hai cách:
+Suppose a team is building an online learning platform. Learners want to **enroll in a course with open seats** and see the result immediately. The team is weighing two approaches:
 
-**Cách thiên về tài liệu trước:** viết đặc tả toàn bộ quy trình đăng ký, hủy, hoàn tiền, ưu đãi, danh sách chờ, thông báo đa kênh và nhiều sơ đồ chi tiết trước khi chạy được luồng nào.
+**Documentation-first approach:** write full specifications for enrollment, cancellation, refunds, promotions, waitlists, multi-channel notifications, and numerous detailed diagrams before running any flow.
 
-**Cách theo giá trị Agile:** thống nhất các quy tắc quan trọng, chọn lát cắt giá trị đầu tiên và nhanh chóng tạo một hành vi chạy được để kiểm tra.
+**Agile-value approach:** agree on the critical rules, pick the first valuable slice, and quickly build runnable behavior to verify.
 
-### 5.1. Bắt đầu bằng mục tiêu, giả định và câu chuyện người dùng
+### 5.1. Start with Goal, Assumptions, and User Story
 
-**Mục tiêu:** học viên đủ điều kiện có thể đăng ký khóa học đang mở và nhận xác nhận đáng tin cậy.
+**Goal:** eligible learners can enroll in an open course and receive reliable confirmation.
 
-**Giả định cần kiểm chứng:** một luồng đăng ký ngắn sẽ giúp học viên hoàn tất nhanh hơn; người dùng hiểu trạng thái “còn chỗ”, “đã hết chỗ” và “đăng ký thành công”.
+**Assumptions to verify:** a short enrollment flow helps learners complete faster; users understand "Seats Available," "Full," and "Enrolled" statuses.
 
 **User story:**
 
-> Là một học viên đã đăng nhập, tôi muốn đăng ký một khóa học còn chỗ để có thể bắt đầu học mà không cần liên hệ nhân viên hỗ trợ.
+> As a logged-in learner, I want to enroll in a course with available seats so that I can start learning without contacting support staff.
 
-User story là lời mở đầu cho cuộc trao đổi, chưa phải đặc tả đầy đủ. Nhóm cần làm rõ các ví dụ quan trọng với người phụ trách sản phẩm và các bên liên quan.
+A user story is an invitation to a conversation, not a complete specification. The team needs to clarify key examples with the product owner and stakeholders.
 
-**Tiêu chí chấp nhận có thể kiểm chứng:**
+**Testable acceptance criteria:**
 
-1. Học viên đủ điều kiện và khóa học còn chỗ thì đăng ký thành công, thấy xác nhận.
-2. Học viên đã đăng ký thì thao tác lặp lại không tạo thêm bản ghi trùng.
-3. Khóa học hết chỗ thì hệ thống giải thích rõ và không xác nhận đăng ký.
-4. Hai yêu cầu đến gần đồng thời không làm số đăng ký vượt quá sức chứa đã quy định.
-5. Chỉ học viên có quyền mới xem được thông tin đăng ký riêng của mình.
+1. If a learner is eligible and the course has open seats, enrollment succeeds and confirmation is shown.
+2. If the learner is already enrolled, repeating the action does not create a duplicate record.
+3. If the course is full, the system explains clearly and does not confirm enrollment.
+4. Two nearly simultaneous requests do not push enrollments past the defined capacity.
+5. Only authorized learners can view their own enrollment details.
 
-Tại giai đoạn này, nhóm cần **làm rõ hành vi**, chưa cần dự đoán mọi chức năng có thể xuất hiện trong tương lai.
+At this stage, the team needs to **clarify behavior**, without trying to predict every future feature.
 
-### 5.2. Dùng ví dụ cụ thể làm tài liệu chung và điểm tựa kiểm thử
+### 5.2. Use Concrete Examples as Shared Documentation and Test Anchors
 
-Các bên liên quan có thể thống nhất tiêu chí bằng ví dụ theo cú pháp gần với Gherkin:
+Stakeholders can align on criteria using examples in a Gherkin-like syntax:
 
 ~~~gherkin
-Feature: Đăng ký khóa học
+Feature: Course enrollment
 
-  Scenario: Đăng ký thành công khi còn chỗ
-    Given học viên A đã đăng nhập và chưa đăng ký khóa học X
-    And khóa học X còn ít nhất một chỗ
-    When học viên A đăng ký khóa học X
-    Then hệ thống tạo đúng một đăng ký cho A
-    And hệ thống hiển thị xác nhận thành công
+  Scenario: Successful enrollment when seats are available
+    Given learner A is logged in and not yet enrolled in course X
+    And course X has at least one available seat
+    When learner A enrolls in course X
+    Then the system creates exactly one enrollment for A
+    And the system displays a success confirmation
 
-  Scenario: Đăng ký lặp lại không tạo bản ghi trùng
-    Given học viên A đã đăng ký khóa học X
-    When học viên A gửi lại yêu cầu đăng ký khóa học X
-    Then hệ thống không tạo đăng ký thứ hai
-    And hệ thống hiển thị trạng thái đăng ký hiện tại
+  Scenario: Repeated enrollment does not create duplicate records
+    Given learner A is already enrolled in course X
+    When learner A submits an enrollment request for course X again
+    Then the system does not create a second enrollment
+    And the system displays the current enrollment status
 
-  Scenario: Không xác nhận quá sức chứa
-    Given khóa học X chỉ còn một chỗ
-    When hai học viên đủ điều kiện cùng yêu cầu đăng ký
-    Then tối đa một yêu cầu được xác nhận thêm
-    And yêu cầu còn lại nhận kết quả phù hợp
+  Scenario: Do not confirm beyond capacity
+    Given course X has only one seat remaining
+    When two eligible learners request enrollment simultaneously
+    Then at most one additional request is confirmed
+    And the remaining request receives an appropriate result
 ~~~
 
-Đây là **mô tả ví dụ**, chỉ trở thành kiểm thử tự động khi được nối với mã kiểm thử và chạy trong hệ thống kiểm thử thực tế. Ngay cả khi tự động hóa, nhóm vẫn cần xem xét trường hợp ngoại lệ, chất lượng triển khai và mức phủ phù hợp.
+This is an **example specification**; it only becomes an automated test when bound to test code and executed in a real test suite. Even when automated, the team still needs to review edge cases, implementation quality, and appropriate coverage.
 
-### 5.3. Xây một lát cắt dọc thay vì hoàn tất từng tầng riêng lẻ
+### 5.3. Build a Vertical Slice Instead of Completing Separate Layers
 
-Đội phát triển chọn phạm vi đầu tiên:
+The development team selects the initial scope:
 
-- Giao diện cho học viên xem trạng thái và gửi yêu cầu đăng ký.
-- API xác thực yêu cầu, xử lý điều kiện đủ chỗ, tránh đăng ký trùng.
-- Lưu trữ và kiểm soát đồng thời nhất quán.
-- Kiểm thử hành vi quan trọng, thông báo trạng thái và kiểm tra tích hợp.
-- Một hướng dẫn ngắn để chạy ứng dụng, chạy test, cùng mô tả hợp đồng API cho thành phần liên quan.
+- UI for learners to view status and submit an enrollment request.
+- API to validate the request, check seat availability, and prevent duplicate enrollment.
+- Storage and consistent concurrency control.
+- Tests for critical behavior, status notifications, and integration checks.
+- A brief guide to run the app and tests, along with an API contract description for related components.
 
 ~~~mermaid
 flowchart LR
-    A["User story và ví dụ hành vi"] --> B["Giao diện + API + dữ liệu"]
-    B --> C["Tích hợp và kiểm thử"]
-    C --> D["Increment đáp ứng DoD"]
-    D --> E["Dùng thử / đo phản hồi"]
-    E --> F["Điều chỉnh backlog và tài liệu"]
+    A["User story and behavioral examples"] --> B["UI + API + data"]
+    B --> C["Integration and testing"]
+    C --> D["Increment meeting DoD"]
+    D --> E["Trial use / measure feedback"]
+    E --> F["Adjust backlog and documentation"]
     F --> A
 ~~~
 
-Đây là **lát cắt dọc (vertical slice)** vì nó tạo một hành vi xuyên qua các lớp cần thiết. Phân chia “xong database”, “xong API” và “xong UI” có thể hữu ích để phối hợp kỹ thuật, nhưng từng phần riêng lẻ chưa bảo đảm học viên đăng ký được.
+This is a **vertical slice** because it delivers a behavior cutting across all necessary layers. Splitting into "database done," "API done," and "UI done" can be useful for technical coordination, yet each isolated piece does not guarantee a learner can enroll.
 
-### 5.4. Giữ một bộ tài liệu nhỏ nhưng có chủ đích
+### 5.4. Keep a Small, Purposeful Documentation Set
 
-Một số nội dung nhóm nên lưu cùng phần mềm:
+Items the team should keep alongside the software:
 
-| Nội dung | Vì sao cần giữ? | Ví dụ ngắn |
+| Content | Why Keep It? | Brief Example |
 | --- | --- | --- |
-| Quy tắc nghiệp vụ | Để các bên thống nhất cách hệ thống hành xử. | “Mỗi học viên chỉ có tối đa một đăng ký hiệu lực cho mỗi khóa học”. |
-| Hợp đồng tích hợp | Để client và server hiểu dữ liệu, mã lỗi và yêu cầu xác thực. | Phương thức, đường dẫn, cấu trúc kết quả, lỗi “hết chỗ”. |
-| Quyết định kỹ thuật quan trọng | Để giải thích lựa chọn ảnh hưởng tới tính nhất quán. | Lý do kiểm tra sức chứa trong giao dịch thay vì chỉ dựa vào giao diện. |
-| Hướng dẫn chạy/kiểm thử | Để người khác xác minh và tiếp tục công việc. | Cách tạo dữ liệu thử, chạy kiểm thử đăng ký đồng thời. |
-| Thông tin vận hành cần thiết | Để phát hiện và xử lý lỗi khi phát hành. | Tín hiệu lỗi đăng ký, cảnh báo tăng đột biến, cách điều tra. |
+| Business rules | So parties agree on how the system behaves. | "Each learner has at most one active enrollment per course." |
+| Integration contract | So client and server understand payloads, error codes, and auth requirements. | Method, endpoint path, response structure, "course full" error. |
+| Key technical decisions | To explain choices affecting consistency. | Why seat capacity is checked inside a transaction rather than only in the UI. |
+| Run/test instructions | So others can verify and continue the work. | How to seed test data and run concurrent enrollment tests. |
+| Essential operational info | To detect and handle issues upon release. | Enrollment error signals, spike alerts, investigation steps. |
 
-Nhóm không cần một bản tài liệu 100 trang để chứng minh ba kịch bản trên. Nhưng nếu bỏ qua quy tắc đồng thời hoặc cách xử lý sự cố, họ có thể tạo một tính năng trông như chạy được nhưng thiếu tin cậy.
+The team does not need a 100-page document to prove those three scenarios. Yet if they omit concurrency rules or incident handling, they may build a feature that looks like it works but lacks reliability.
 
-### 5.5. Nhận phản hồi rồi quyết định Increment tiếp theo
+### 5.5. Gather Feedback, Then Decide the Next Increment
 
-Sau khi cho một nhóm học viên đại diện dùng thử, dữ liệu cho thấy nhiều người **không hiểu “đăng ký thành công” đã đồng nghĩa với quyền vào lớp hay chưa**. Nhóm cập nhật nội dung xác nhận và có thể thêm trạng thái rõ ràng trước khi xây danh sách chờ hoặc thông báo nâng cao.
+After letting a representative group of learners try it, data shows many **do not understand whether "Enrolled" already grants classroom access**. The team updates the confirmation copy and may add clearer status labels before building waitlists or advanced notifications.
 
-Phần mềm chạy được giúp lộ ra nhu cầu này. Tài liệu ngắn và cập nhật giúp mọi thành viên cùng hiểu hành vi mới. **Giá trị Agile xuất hiện ở cách hai yếu tố hỗ trợ nhau để học nhanh và giao sản phẩm đáng tin cậy.**
+Working software exposed this need. Short, up-to-date documentation keeps every member aligned on the new behavior. **Agile value emerges from how the two reinforce each other to learn fast and deliver a reliable product.**
 
-## 6. Phối hợp giữa phần mềm và tài liệu trong quy trình hằng ngày
+## 6. Balancing Software and Documentation in Daily Workflow
 
-### 6.1. Trước khi làm: viết đủ để giảm hiểu nhầm
+### 6.1. Before Building: Write Enough to Reduce Misunderstanding
 
-Trước một hạng mục, nhóm trao đổi:
+Before starting an item, the team discusses:
 
-1. Người dùng hoặc bên liên quan đang gặp vấn đề gì?
-2. Kết quả mong muốn và dấu hiệu thành công là gì?
-3. Một hành vi nhỏ nhất có thể kiểm chứng là gì?
-4. Những quy tắc, phụ thuộc và rủi ro nào **phải làm rõ trước khi code**?
-5. Cần ghi lại điều gì để người khác có thể kiểm tra, tích hợp hoặc vận hành?
+1. What problem is the user or stakeholder facing?
+2. What is the desired outcome and what are the signs of success?
+3. What is the smallest verifiable behavior?
+4. Which rules, dependencies, and risks **must be clarified before coding**?
+5. What needs to be recorded so others can verify, integrate, or operate it?
 
-Kết quả thường gồm một user story, vài tiêu chí chấp nhận, các câu hỏi đang mở và những hợp đồng kỹ thuật cần thiết. Nếu chưa thể trả lời vấn đề bảo mật hoặc nghĩa vụ pháp lý, nhóm phải làm rõ trước khi đưa chức năng vào sử dụng tương ứng.
+The output typically includes a user story, a few acceptance criteria, open questions, and required technical contracts. If security issues or legal obligations cannot yet be answered, the team must resolve them before putting the feature into corresponding use.
 
-### 6.2. Trong khi làm: kết hợp kiểm chứng và cập nhật tài liệu
+### 6.2. While Building: Combine Verification and Documentation Updates
 
-Một số thực hành hữu ích từ phát triển Agile và XP:
+Useful practices from Agile development and XP include:
 
-- **Tích hợp liên tục (CI):** tích hợp mã thường xuyên, chạy bộ kiểm thử phù hợp để phát hiện vấn đề sớm.
-- **Kiểm thử tự động:** ghi lại kỳ vọng có thể thực thi; kết hợp kiểm thử đơn vị, tích hợp và đầu cuối tùy rủi ro.
-- **Review mã và pairing khi phù hợp:** phát hiện hiểu nhầm về yêu cầu, lựa chọn thiết kế và khả năng bảo trì.
-- **Refactoring có bảo vệ bởi kiểm thử:** cải thiện cấu trúc mà không cố ý đổi hành vi đã được cam kết.
-- **Documentation as code:** giữ tài liệu kỹ thuật gần mã, review và quản lý phiên bản cùng thay đổi khi phù hợp; kiểm tra link, ví dụ hoặc hợp đồng một cách tự động nếu có thể.
+- **Continuous Integration (CI):** integrate code frequently and run appropriate test suites to catch issues early.
+- **Automated testing:** capture executable expectations; combine unit, integration, and end-to-end tests based on risk.
+- **Code review and pairing when appropriate:** uncover requirement misunderstandings, design choices, and maintainability issues.
+- **Test-protected refactoring:** improve internal structure without intentionally altering committed behavior.
+- **Documentation as code:** keep technical docs close to code, review and version them alongside changes when appropriate; automatically check links, examples, or contracts if possible.
 
-Những thực hành này tăng xác suất có **phần mềm hoạt động được lặp lại và ổn định**, thay vì chỉ chạy tại một thời điểm trình diễn.
+These practices increase the likelihood of having **repeatable, stable working software**, rather than software that only runs during a single demo.
 
-### 6.3. Trước khi gọi là Done: kiểm tra cả phần mềm và tài liệu cần thiết
+### 6.3. Before Calling Something Done: Check Both Software and Required Docs
 
-Ví dụ về các mục trong **Definition of Done** có thể được nhóm điều chỉnh theo sản phẩm:
+Example items in a **Definition of Done** that a team can tailor to its product:
 
-- Chức năng đáp ứng tiêu chí chấp nhận đã thống nhất.
-- Mã được tích hợp; các kiểm thử bắt buộc chạy đạt và lỗi nghiêm trọng được xử lý theo chính sách.
-- Các yêu cầu phi chức năng liên quan như quyền truy cập, bảo mật, hiệu năng hoặc khả năng tiếp cận được xác minh ở mức phù hợp.
-- Hợp đồng API, hướng dẫn vận hành và tài liệu chịu tác động bởi thay đổi đã cập nhật.
-- Bằng chứng kiểm tra, dấu vết phê duyệt hoặc hồ sơ tuân thủ bắt buộc được lưu đúng chỗ.
-- Increment có thể sử dụng/kiểm tra trong phạm vi dự định và không làm hỏng hành vi đã hoàn tất trước đó.
+- The feature satisfies agreed acceptance criteria.
+- Code is integrated; required tests pass and critical bugs are handled per policy.
+- Relevant non-functional requirements such as access control, security, performance, or accessibility are verified to an appropriate standard.
+- API contracts, operational guides, and docs affected by the change are updated.
+- Verification evidence, approval trails, or mandatory compliance records are stored in the proper location.
+- The Increment is usable/testable within its intended scope and does not break previously completed behavior.
 
-Definition of Done là **cam kết chất lượng chung**, khác với **acceptance criteria** là điều kiện riêng của một hạng mục. Tùy bối cảnh, “Done” có thể khác với “đã release”: một Increment hoàn tất có thể được giữ lại trước khi phát hành vì chiến lược triển khai hoặc yêu cầu vận hành.
+The Definition of Done is a **shared quality commitment**, distinct from **acceptance criteria** which are conditions specific to one item. Depending on context, "Done" can differ from "released": a completed Increment may be held before release due to rollout strategy or operational requirements.
 
-### 6.4. Tại buổi xem xét: trình diễn hành vi, không chỉ đọc báo cáo
+### 6.4. At Reviews: Demonstrate Behavior, Not Just Read Reports
 
-Thay cho báo cáo “đã viết 80% tài liệu”, “đã hoàn thành 12 task” hoặc “mã đã đẩy lên nhánh”, nhóm nên:
+Instead of reporting "80% of docs written," "12 tasks completed," or "code pushed to branch," the team should:
 
-1. Trình diễn hành vi người dùng từ đầu đến cuối trên phiên bản tích hợp thích hợp.
-2. Nêu rõ phạm vi hoạt động, giới hạn và những rủi ro còn tồn tại.
-3. Cùng bên liên quan kiểm tra các kịch bản quan trọng.
-4. Ghi nhận phản hồi, quyết định điều chỉnh backlog và xác định tài liệu cần cập nhật.
+1. Demonstrate user behavior end to end on an appropriately integrated build.
+2. State clearly the working scope, limitations, and remaining risks.
+3. Walk through critical scenarios together with stakeholders.
+4. Capture feedback, decide backlog adjustments, and identify documentation to update.
 
-Nếu chỉ có bản mô phỏng, nhóm cần nói rõ đó là nguyên mẫu dùng để học hỏi. Minh bạch về mức hoàn tất giúp các bên quyết định chính xác.
+If only a simulation or mockup exists, the team must state clearly that it is a prototype for learning. Transparency about completion status helps stakeholders make accurate decisions.
 
-## 7. Khi nào phải ưu tiên viết tài liệu trước hoặc song song?
+## 7. When Must Documentation Be Written First or in Parallel?
 
-Giá trị Agile không quy định “mọi trường hợp đều code trước”. Cách làm hợp lý phụ thuộc **chi phí hiểu sai, mức độ bất định, số người phụ thuộc và khả năng đảo ngược quyết định**.
+Agile values do not dictate "always code first in every situation." The sensible approach depends on **the cost of misunderstanding, level of uncertainty, number of dependents, and reversibility of the decision**.
 
-| Bối cảnh | Tài liệu hoặc bằng chứng cần ưu tiên | Phần mềm và kiểm chứng đi kèm |
+| Context | Documentation or Evidence to Prioritize | Accompanying Software and Verification |
 | --- | --- | --- |
-| Thử nghiệm hành vi người dùng ít rủi ro | Giả thuyết, kịch bản thử và cách đo ngắn gọn. | Nguyên mẫu hoặc increment nhỏ để nhận phản hồi sớm. |
-| API công khai cho nhiều đối tác | Hợp đồng API, phiên bản, quy tắc tương thích, mã lỗi, bảo mật. | Contract test, kiểm thử tích hợp, ví dụ chạy được. |
-| Thay đổi dữ liệu khó hoàn tác | Kế hoạch migration, sao lưu, kiểm tra tính toàn vẹn, phương án phục hồi. | Kiểm thử migration và diễn tập rollback hoặc khôi phục phù hợp. |
-| Hệ thống có yêu cầu pháp lý/kiểm toán | Chính sách, phân quyền, truy vết, phê duyệt và hồ sơ theo yêu cầu áp dụng. | Kiểm chứng kiểm soát, bằng chứng kiểm thử và đánh giá tương ứng. |
-| Dịch vụ vận hành 24/7 | Runbook, giám sát, quy trình ứng cứu, người chịu trách nhiệm. | Quan sát hành vi, cảnh báo và diễn tập sự cố theo mức rủi ro. |
-| Quyết định kiến trúc khó đảo ngược | ADR ngắn ghi bối cảnh, phương án, đánh đổi và tác động. | Spike/prototype hoặc thử nghiệm kỹ thuật để giảm bất định. |
-| Onboarding và chuyển giao đội ngũ | README, kiến trúc mức cần thiết, cách chạy/test, hướng dẫn nghiệp vụ cốt lõi. | Người mới thực sự làm theo và tự xác minh tài liệu còn đúng. |
+| Low-risk user behavior experiment | Concise hypothesis, test script, and measurement plan. | Prototype or small increment for early feedback. |
+| Public API for multiple partners | API contract, versioning, compatibility rules, error codes, security. | Contract tests, integration tests, runnable examples. |
+| Hard-to-reverse data migration | Migration plan, backups, integrity checks, recovery plan. | Migration tests and appropriate rollback or recovery drills. |
+| System with legal/audit requirements | Policies, access control, traceability, approvals, and required records. | Control verification, test evidence, and corresponding audits. |
+| 24/7 operational service | Runbooks, monitoring, incident response procedures, owners. | Behavioral observability, alerts, and risk-appropriate incident drills. |
+| Hard-to-reverse architecture decision | Brief ADR capturing context, options, trade-offs, and impact. | Technical spike/prototype or experiment to reduce uncertainty. |
+| Onboarding and team handoff | README, needed-level architecture, run/test steps, core domain guide. | New members actually follow it and verify docs remain accurate. |
 
-Trong các trường hợp trên, tài liệu là **công cụ giảm rủi ro**. Nó có thể cần được hoàn thành và phê duyệt trước khi triển khai một bước nguy hiểm. Ưu tiên phần mềm hoạt động được không có nghĩa là phá bỏ quy trình phê duyệt bắt buộc.
+In the cases above, documentation is a **risk-reduction tool**. It may need to be completed and approved before executing a hazardous step. Prioritizing working software does not mean bypassing mandatory approval processes.
 
-Một câu hỏi thực dụng là: **Nếu hôm nay người viết tài liệu nghỉ việc, ai cần dùng thông tin nào để tiếp tục hoặc vận hành an toàn?** Nếu không trả lời được, nhóm rất có thể đang thiếu tài liệu quan trọng.
+A pragmatic question is: **If the author of the documentation left today, who needs what information to continue or operate safely?** If there is no clear answer, the team is likely missing critical documentation.
 
-## 8. Các dấu hiệu tối ưu sai và cách điều chỉnh
+## 8. Signs of Sub-Optimization and How to Adjust
 
-| Dấu hiệu | Vì sao có vấn đề? | Hành động gợi ý |
+| Sign | Why Is It a Problem? | Suggested Action |
 | --- | --- | --- |
-| Có nhiều đặc tả và slide nhưng chưa có luồng người dùng chạy được | Tiến độ được chứng minh bằng dự định; giả định cốt lõi chưa được kiểm tra. | Chọn lát cắt dọc nhỏ, tích hợp và cho người dùng kiểm tra sớm. |
-| Demo chạy một lần trên laptop nhưng không thể tái hiện | Chưa có bằng chứng về tích hợp, kiểm thử và độ tin cậy. | Xác định DoD rõ, ổn định môi trường và tự động hóa kiểm tra phù hợp. |
-| “Agile nên không viết tài liệu” | Rủi ro chuyển giao, vận hành, bảo mật và tuân thủ tăng. | Xác định người đọc/mục đích, viết tài liệu tối thiểu cần thiết và sở hữu việc cập nhật. |
-| Mỗi thay đổi phải cập nhật nhiều bản mô tả trùng nhau | Tốn chi phí, dễ sinh mâu thuẫn và làm phản hồi chậm. | Chọn nguồn thông tin chuẩn, tạo liên kết và tự động sinh dữ liệu/tài liệu có thể sinh. |
-| Test qua nhưng người dùng không hoàn tất tác vụ | Kiểm thử kỹ thuật chưa bao phủ nhu cầu sử dụng thực tế. | Bổ sung thử nghiệm với người dùng và chỉ số kết quả. |
-| Đóng nhiều ticket nhưng tích hợp cuối kỳ mới phát hiện lỗi | Đầu ra của từng cá nhân chưa tạo thành phần sản phẩm hoàn tất. | Giảm quy mô hạng mục, tích hợp thường xuyên, hạn chế WIP. |
-| Tài liệu API không khớp bản đang chạy | Người dùng tài liệu có thể tích hợp sai dù phần mềm hiện tại hoạt động. | Quản lý phiên bản tài liệu với thay đổi API; thêm contract test hoặc kiểm tra ví dụ. |
-| Sprint Review chỉ chiếu số liệu tiến độ | Bên liên quan khó xác nhận hành vi và thay đổi nhu cầu. | Đưa Increment vào trung tâm buổi review, nêu rõ bằng chứng và vấn đề còn mở. |
+| Many specs and slides, yet no runnable user flow | Progress is evidenced by intent; core assumptions remain untested. | Pick a small vertical slice, integrate it, and test with users early. |
+| Demo runs once on a laptop but cannot be reproduced | No evidence of integration, testing, or reliability. | Define a clear DoD, stabilize environments, and automate appropriate checks. |
+| "We're Agile so we don't write docs" | Handoff, operational, security, and compliance risks rise. | Identify readers/purpose, write minimum needed docs, and assign update ownership. |
+| Every change requires updating multiple duplicate descriptions | High cost, breeds contradictions, and slows feedback. | Pick a single source of truth, link docs, and auto-generate what can be generated. |
+| Tests pass but users fail to complete tasks | Technical tests do not cover real usability needs. | Add user testing and outcome metrics. |
+| Many tickets closed, yet late-cycle integration uncovers bugs | Individual outputs do not form a finished product increment. | Shrink item size, integrate frequently, and limit WIP. |
+| API docs do not match the running version | Consumers may integrate wrongly even when current software works. | Version docs alongside API changes; add contract tests or example checks. |
+| Sprint Review only shows progress charts | Stakeholders struggle to validate behavior and evolving needs. | Center the review on the Increment, stating evidence and open issues clearly. |
 
-## 9. Đo tiến độ và sức khỏe sản phẩm thế nào cho đúng?
+## 9. How to Measure Progress and Product Health Properly
 
-Vì Agile ưu tiên phần mềm hoạt động được, nhóm nên nhìn vào **khả năng hoàn tất hành vi có ích** cùng chất lượng và kết quả, thay vì chỉ đếm trang tài liệu, dòng mã, số commit hoặc story point.
+Because Agile prioritizes working software, teams should look at **the ability to complete useful behavior** alongside quality and outcomes, rather than merely counting doc pages, lines of code, commits, or story points.
 
-| Nhóm tín hiệu | Ví dụ đo lường | Cách diễn giải cẩn trọng |
+| Signal Group | Measurement Examples | Careful Interpretation |
 | --- | --- | --- |
-| **Sản phẩm hoạt động** | Hạng mục đáp ứng DoD, hành vi đầu cuối chạy qua kiểm thử. | “Xong” phải theo cùng một định nghĩa chất lượng; không chỉ tính task đã đóng. |
-| **Giá trị thực tế** | Tỷ lệ học viên hoàn tất đăng ký, số lỗi thao tác, phản hồi hỗ trợ. | Đo kết quả liên quan mục tiêu; phân biệt tương quan với nguyên nhân. |
-| **Tốc độ phản hồi** | Thời gian từ ý tưởng đến lúc kiểm tra được với người dùng. | Ngắn hơn hữu ích khi chất lượng và đối tượng thử vẫn phù hợp. |
-| **Luồng công việc** | Lead time, cycle time, throughput, WIP, tuổi hạng mục đang làm. | Dùng để cải thiện hệ thống làm việc, không xếp hạng cá nhân. |
-| **Chất lượng** | Lỗi hồi quy, sự cố sau phát hành, thời gian phục hồi, thất bại triển khai. | Tốc độ tăng mà độ ổn định giảm có thể là tiến độ không bền vững. |
-| **Khả năng duy trì tài liệu** | Tỷ lệ hướng dẫn quan trọng còn chạy đúng, độ trễ cập nhật tài liệu theo thay đổi. | Ít trang hơn không tự động tốt; ưu tiên tài liệu giúp thực hiện công việc đúng. |
+| **Working product** | Items meeting DoD, end-to-end behavior passing tests. | "Done" must follow the same quality standard; do not just count closed tasks. |
+| **Real value** | Learner enrollment completion rate, user error rate, support tickets. | Measure goal-related outcomes; distinguish correlation from causation. |
+| **Feedback speed** | Time from idea to testable validation with users. | Shorter is useful when quality and test audience remain appropriate. |
+| **Workflow** | Lead time, cycle time, throughput, WIP, age of active items. | Use to improve the work system, not to rank individuals. |
+| **Quality** | Regression bugs, post-release incidents, recovery time, deployment failures. | Higher speed with declining stability may be unsustainable progress. |
+| **Doc maintainability** | Share of key guides that still run accurately, doc update lag after changes. | Fewer pages is not automatically better; prioritize docs that help get work right. |
 
-**Ví dụ:** nhóm đóng 15 task trong tuần nhưng không có luồng đăng ký nào đạt DoD. Tuần tiếp theo nhóm chỉ đóng 5 task, song một lát cắt đăng ký có thể sử dụng được, tích hợp và được học viên thử nghiệm. Chỉ dựa vào số task, tuần đầu trông năng suất hơn; dựa trên khả năng kiểm chứng giá trị, tuần sau tạo được bằng chứng tiến độ rõ ràng hơn.
+**Example:** a team closes 15 tasks in a week without a single enrollment flow reaching DoD. The next week the team closes only 5 tasks, yet delivers an enrollment slice that is usable, integrated, and tested by learners. Judging by task count alone, the first week looks more productive; judging by verifiable value, the second week provides much clearer evidence of progress.
 
-Không nên biến số Increment hoặc story point thành chỉ tiêu buộc nhóm chia việc giả tạo. Đo lường nên giúp ra quyết định như “vướng mắc nào khiến học viên chờ lâu?” hoặc “cần cải thiện độ tin cậy ở bước nào?”.
+Avoid turning Increment counts or story points into quotas that force artificial task splitting. Measurement should inform decisions such as "which bottleneck keeps learners waiting?" or "where must reliability improve?"
 
-## 10. Thực hành nhanh trong nhóm
+## 10. Quick Team Practice
 
-### Bài tập 1: Chọn bằng chứng tiến độ
+### Exercise 1: Choosing Evidence of Progress
 
-Bạn nhận hai báo cáo về chức năng đăng ký:
+You receive two reports on the enrollment feature:
 
-- **Báo cáo A:** “Đã hoàn thành tài liệu nghiệp vụ 65 trang, sơ đồ kiến trúc và kế hoạch 12 tuần”.
-- **Báo cáo B:** “Đã đăng ký thành công từ giao diện tới dữ liệu trên môi trường thử nghiệm, kiểm tra được trường hợp hết chỗ và đăng ký trùng; chưa có hồ sơ phục hồi sự cố”.
+- **Report A:** "Completed a 65-page business specification, architecture diagrams, and a 12-week plan."
+- **Report B:** "Successfully enrolled from UI to database in the staging environment, verified full-course and duplicate-enrollment cases; incident recovery record is not yet complete."
 
-**Câu hỏi:** Nhóm nào có bằng chứng mạnh hơn về hành vi sản phẩm? Nhóm nào cần làm tiếp điều gì để đủ điều kiện phát hành?
+**Questions:** Which team has stronger evidence of product behavior? What must that team do next to be ready for release?
 
-**Gợi ý:** Báo cáo B chứng minh được nhiều hành vi hơn, nhưng không đủ để khẳng định sẵn sàng phát hành ở mọi bối cảnh. Cần xem DoD, các rủi ro còn mở, khả năng phục hồi và yêu cầu vận hành/pháp lý. Báo cáo A vẫn có thể chứa thông tin cần thiết; tuy nhiên, tài liệu chưa chứng minh giải pháp chạy đúng.
+**Hint:** Report B demonstrates far more behavior, yet is not enough to claim release readiness in every context. Check DoD, open risks, recovery capability, and operational/legal requirements. Report A may still hold necessary information; however, documentation does not prove the solution works.
 
-### Bài tập 2: Quyết định tài liệu nào phải tồn tại
+### Exercise 2: Deciding Which Documents Must Exist
 
-Một đội tích hợp thanh toán tự động với đối tác thứ ba. Hãy tự chọn **ba tài liệu hoặc bằng chứng** không thể thiếu trong tình huống này, giải thích ai sử dụng và hậu quả nếu thiếu. Sau đó đề xuất một kiểm thử hoặc màn trình diễn thực thi chứng minh hệ thống đáp ứng một quy tắc quan trọng.
+A team integrates automated payments with a third-party provider. Choose **three indispensable documents or pieces of evidence** in this scenario, explaining who uses them and the consequences if missing. Then propose an executable test or demonstration proving the system satisfies one critical rule.
 
-**Gợi ý tham khảo:** hợp đồng API và xác thực, quy tắc xử lý giao dịch lặp/idempotency, hướng dẫn đối soát và xử lý lỗi; kết hợp kiểm thử tích hợp đối với thông báo lặp lại và tình huống kết nối gián đoạn. Sự lựa chọn cuối cùng phải dựa trên rủi ro và yêu cầu thực tế của hệ thống.
+**Reference hint:** API and authentication contracts, duplicate-transaction/idempotency rules, reconciliation and error-handling guides; combined with integration tests for duplicate webhooks and network interruptions. The final choice must rest on actual system risks and requirements.
 
-### Bài tập 3: Rà soát một user story trước khi gọi Done
+### Exercise 3: Reviewing a User Story Before Calling It Done
 
-Với user story “học viên đăng ký khóa học còn chỗ”, hãy điền bảng:
+For the user story "learner enrolls in a course with open seats," fill in the table:
 
-| Câu hỏi | Nội dung nhóm cần trả lời |
+| Question | What the Team Needs to Answer |
 | --- | --- |
-| Hành vi kiểm chứng được là gì? | Đăng ký thành công, hết chỗ, đăng ký lặp và tình huống đồng thời. |
-| Các thành phần nào cần tích hợp? | Giao diện, API, xử lý nghiệp vụ, lưu trữ và xác thực. |
-| Những kiểm tra chất lượng nào cần có? | Kiểm thử hành vi cốt lõi, quyền truy cập, xử lý lỗi và rủi ro liên quan. |
-| Tài liệu nào cần giữ lại? | Quy tắc nghiệp vụ, hợp đồng API, hướng dẫn chạy/test và thông tin vận hành cần thiết. |
-| Ai xác nhận giá trị? | Người phụ trách sản phẩm và đại diện học viên/người sử dụng thích hợp. |
-| Thông tin nào có thể thay đổi backlog? | Khó hiểu thông báo, tỷ lệ hoàn tất thấp, hành vi đăng ký thực tế. |
+| What is the verifiable behavior? | Successful enrollment, full course, repeated enrollment, and concurrency cases. |
+| Which components must integrate? | UI, API, business logic, storage, and authentication. |
+| What quality checks are needed? | Core behavioral tests, access control, error handling, and relevant risks. |
+| What documentation must be kept? | Business rules, API contracts, run/test guides, and essential operational info. |
+| Who confirms the value? | Product Owner and appropriate learner/user representatives. |
+| What information could change the backlog? | Confusing messages, low completion rates, actual enrollment behavior. |
 
-Sau khi nhóm trả lời, chọn **một thay đổi nhỏ** giúp rút ngắn thời gian từ hiểu yêu cầu đến nhận phản hồi mà vẫn giữ chất lượng.
+After answering, pick **one small change** that shortens the time from understanding the requirement to receiving feedback while preserving quality.
 
-## 11. Ghi nhớ và câu hỏi tự kiểm tra
+## 11. Takeaways and Self-Check Questions
 
-**“Phần mềm hoạt động được hơn tài liệu đầy đủ”** có nghĩa là ưu tiên **bằng chứng từ hành vi phần mềm đã kiểm chứng** khi đánh giá tiến độ và học hỏi, đồng thời viết tài liệu **đúng mức để cộng tác, tích hợp, bảo trì, vận hành và đáp ứng nghĩa vụ cần thiết**. Tài liệu tốt giúp làm ra phần mềm tốt; phần mềm hoạt động được giúp kiểm tra những gì tài liệu mô tả.
+**"Working software over comprehensive documentation"** means prioritizing **evidence from verified software behavior** when assessing progress and learning, while writing documentation **at the right level for collaboration, integration, maintenance, operations, and mandatory obligations**. Good documentation helps build good software; working software tests what documentation describes.
 
-Trước khi kết thúc một hạng mục, hãy tự hỏi:
+Before finishing an item, ask yourself:
 
-1. Hành vi nào đã chạy được từ đầu đến cuối và ai đã kiểm tra?
-2. Tiêu chí chấp nhận và Definition of Done đã được đáp ứng chưa?
-3. Chúng ta học được gì từ phiên bản thực tế hoặc thử nghiệm?
-4. Những quy tắc, quyết định, hợp đồng và hướng dẫn nào cần được lưu lại hoặc cập nhật?
-5. Nếu người khác tiếp quản ngày mai, họ có thể hiểu, chạy, kiểm thử và vận hành phần này an toàn không?
+1. Which behavior runs end to end and who verified it?
+2. Have the acceptance criteria and Definition of Done been met?
+3. What did we learn from the real build or trial?
+4. Which rules, decisions, contracts, and guides need to be recorded or updated?
+5. If someone else took over tomorrow, could they understand, run, test, and operate this part safely?
 
-Nếu năm câu hỏi đều có câu trả lời rõ ràng và bằng chứng phù hợp, nhóm đã tiến gần hơn tới mục tiêu Agile: **giao phần mềm tăng dần có ích, nhận phản hồi sớm và cải tiến liên tục**, thay vì chỉ tích lũy tài liệu hoặc công việc đang làm dở.
+If all five questions have clear answers and appropriate evidence, the team has moved closer to the Agile goal: **delivering useful software incrementally, gathering early feedback, and improving continuously**, rather than accumulating documents or unfinished work.
 
-### Thuật ngữ cần nhớ
+### Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Working software** | Phần mềm có hành vi sử dụng được và được kiểm chứng trong phạm vi, chất lượng đã thống nhất. |
-| **Comprehensive documentation** | Bộ tài liệu mô tả toàn diện; có thể tốn kém và nhanh lỗi thời nếu tạo quá sớm/không được duy trì. |
-| **Increment** | Phần sản phẩm tăng thêm đã tích hợp và đáp ứng Definition of Done. |
-| **Acceptance criteria** | Các điều kiện cụ thể để xác nhận một hạng mục đáp ứng yêu cầu. |
-| **Definition of Done (DoD)** | Tiêu chuẩn chất lượng chung để kết luận một Increment đã hoàn tất. |
-| **Vertical slice** | Lát cắt chức năng đi qua những lớp cần thiết để tạo hành vi kiểm chứng được. |
-| **Living documentation** | Tài liệu được cập nhật cùng sản phẩm để luôn phản ánh trạng thái hiện tại. |
-| **ADR** | Bản ghi quyết định kiến trúc, gồm bối cảnh, lựa chọn, lý do và hệ quả. |
-| **Documentation as code** | Cách quản lý tài liệu như mã nguồn: version control, review và kiểm tra tự động khi phù hợp. |
-
+| **Working software** | Software with usable behavior verified within agreed scope and quality. |
+| **Comprehensive documentation** | Exhaustive descriptive documentation; can be costly and quickly outdated if created too early or unmaintained. |
+| **Increment** | An additive product piece that is integrated and meets the Definition of Done. |
+| **Acceptance criteria** | Specific conditions used to confirm an item satisfies requirements. |
+| **Definition of Done (DoD)** | Shared quality standard for concluding an Increment is complete. |
+| **Vertical slice** | A functional slice cutting through required layers to produce verifiable behavior. |
+| **Living documentation** | Documentation updated alongside the product so it always reflects the current state. |
+| **ADR** | Architecture Decision Record, capturing context, options, rationale, and consequences. |
+| **Documentation as code** | Managing documentation like source code: version control, review, and automated checks where appropriate. |

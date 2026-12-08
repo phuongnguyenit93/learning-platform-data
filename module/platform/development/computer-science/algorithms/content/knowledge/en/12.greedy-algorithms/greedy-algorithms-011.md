@@ -1,247 +1,247 @@
-# Lựa chọn tham lam trên matroid và các điều kiện áp dụng
+# Greedy Choice on Matroids and Applicability Conditions
 
-## 1. Vì sao có những bài toán tham lam luôn đúng?
+## 1. Why Are Some Greedy Problems Always Correct?
 
-Một thuật toán **tham lam (greedy)** thường quyết định theo cách: tại mỗi bước, chọn phần tử đang được ưu tiên nhất mà vẫn giữ được điều kiện hợp lệ, và không quay lại sửa những lựa chọn đã có. Cách làm này thường đơn giản và nhanh, nhưng không phải lúc nào cũng tối ưu.
+A **greedy algorithm** typically decides like this: at each step, pick the highest-priority element that still preserves validity, without ever backtracking to revise prior choices. This approach is often simple and fast, yet not always optimal.
 
-Ví dụ, khi muốn chọn một tập cạnh không có chu trình, ta có thể ưu tiên cạnh có trọng số cao nhất và bỏ qua những cạnh gây chu trình. Vì sao phương pháp ấy tìm được một **rừng khung trọng số lớn nhất**? Để trả lời, cần nhiều hơn trực giác “lấy cạnh tốt trước”: ta cần tính chất **trao đổi (exchange)** của tập các lời giải hợp lệ.
+For example, when selecting an acyclic set of edges, we can prioritize the edge with the highest weight and skip edges that create a cycle. Why does that method find a **maximum-weight spanning forest**? Answering requires more than the intuition "pick good edges first": we need the **exchange** property of the collection of valid solutions.
 
-**Matroid** là cấu trúc toán học trừu tượng hóa chính tính chất đó. Với một matroid hữu hạn và trọng số được xác định cho từng phần tử, quy tắc “duyệt từ trọng số lớn xuống, thêm nếu vẫn độc lập” tìm được **cơ sở có tổng trọng số lớn nhất**. Nếu mục tiêu là một tập độc lập bất kỳ, không bắt buộc là cơ sở, cần chú ý đặc biệt khi có trọng số âm.
+A **matroid** is the mathematical structure that abstracts that exact property. Given a finite matroid and weights defined for each element, the rule "scan in descending weight order, adding if still independent" finds a **maximum-weight basis**. If the goal is an arbitrary independent set rather than necessarily a basis, special care is needed when negative weights exist.
 
-Bài này giải thích định nghĩa matroid, cách chứng minh một hệ thống lựa chọn thuộc matroid, chứng minh greedy theo nguyên lý trao đổi, triển khai trên **graphic matroid** bằng thuật toán Kruskal, và các trường hợp không thể áp dụng định lý.
+This lesson explains the matroid definition, how to verify a selection system is a matroid, the exchange-based proof of greedy, implementation on a **graphic matroid** via Kruskal's algorithm, and cases where the theorem cannot be applied.
 
-## 2. Định nghĩa hình thức: tập nền và họ tập độc lập
+## 2. Formal Definition: Ground Set and Family of Independent Sets
 
-Một matroid hữu hạn là cặp **M = (E, I)**:
+A finite matroid is a pair **M = (E, I)**:
 
-- **E** là tập nền hữu hạn (*ground set*) gồm những phần tử có thể chọn.
-- **I** là một họ các tập con của E, gọi là **tập độc lập** (*independent sets*).
+- **E** is a finite **ground set** of selectable elements.
+- **I** is a family of subsets of E, called **independent sets**.
 
-Họ I phải thỏa ba tiên đề:
+Family I must satisfy three axioms:
 
-**(M1) Không rỗng:** tập rỗng là độc lập.
+**(M1) Non-empty:** the empty set is independent.
 
 ~~~text
 ∅ ∈ I
 ~~~
 
-**(M2) Di truyền (hereditary):** bỏ bớt phần tử khỏi một tập độc lập không làm tập đó mất tính độc lập.
+**(M2) Hereditary:** removing elements from an independent set never destroys independence.
 
 ~~~text
-Nếu B ∈ I và A ⊆ B thì A ∈ I.
+If B ∈ I and A ⊆ B, then A ∈ I.
 ~~~
 
-**(M3) Trao đổi/tăng cường (exchange/augmentation):** nếu A và B đều độc lập, B có nhiều phần tử hơn A, thì tồn tại **ít nhất một** phần tử của B chưa thuộc A mà có thể thêm vào A mà vẫn độc lập.
+**(M3) Exchange / augmentation:** if A and B are independent and B has more elements than A, there exists **at least one** element of B not in A that can be added to A while keeping independence.
 
 ~~~text
-Nếu A, B ∈ I và |A| < |B|,
-thì tồn tại e ∈ B \ A sao cho A ∪ {e} ∈ I.
+If A, B ∈ I and |A| < |B|,
+then there exists e ∈ B \ A such that A ∪ {e} ∈ I.
 ~~~
 
-Điều kiện (M3) là điểm khác biệt then chốt. Mọi matroid đều là một **hệ độc lập có tính di truyền**, nhưng không phải mọi hệ độc lập có tính di truyền đều là matroid.
+Condition (M3) is the decisive distinction. Every matroid is a **hereditary independence system**, yet not every hereditary independence system is a matroid.
 
-### Thuật ngữ liên quan
+### Related Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| Independent set | Tập S thuộc I |
-| Dependent set | Tập S không thuộc I |
-| Basis / cơ sở | Tập độc lập **cực đại theo phép thêm phần tử** từ E |
-| Rank r(F) | Số phần tử lớn nhất của một tập độc lập chứa trong F ⊆ E |
-| Circuit | Tập phụ thuộc tối tiểu: bỏ bất kỳ phần tử nào thì độc lập |
-| Independence oracle | Phép kiểm tra một tập có độc lập hay không |
-| Weight w(e) | Trọng số hoặc lợi ích gắn với từng phần tử e |
+| Independent set | Set S belonging to I |
+| Dependent set | Set S not belonging to I |
+| Basis | An independent set **maximal under element inclusion** in E |
+| Rank r(F) | Maximum cardinality of an independent set contained in F ⊆ E |
+| Circuit | Minimal dependent set: removing any single element makes it independent |
+| Independence oracle | Operation testing whether a set is independent |
+| Weight w(e) | Weight or benefit attached to each element e |
 
-“Cực đại” không phải “lớn nhất” trong mọi hệ tập tùy ý. Nhưng nhờ tiên đề trao đổi, **mọi cơ sở của một matroid có cùng số phần tử r(E)**. Nếu có hai cơ sở A, B với |A|<|B|, tiên đề trao đổi cho phép thêm một phần tử của B vào A, mâu thuẫn A là cực đại. Đây là lý do có thể so sánh trọng số các cơ sở mà không phải lo một cơ sở có ít phần tử hơn cơ sở khác.
+"Maximal" does not mean "largest" in an arbitrary set system. Thanks to the exchange axiom, however, **every basis of a matroid has the exact same cardinality r(E)**. If two bases A, B had |A|<|B|, the exchange axiom would let us add an element from B into A, contradicting A's maximality. This is why weights of bases can be compared fairly without worrying that one basis has fewer elements than another.
 
-## 3. Ba loại matroid tiêu biểu
+## 3. Three Representative Types of Matroids
 
-### 3.1. Uniform matroid: chọn tối đa k phần tử
+### 3.1. Uniform Matroid: Select at Most k Elements
 
-Cho E gồm n phần tử và số nguyên 0 ≤ k ≤ n. Xét:
+Given E of n elements and integer 0 ≤ k ≤ n. Consider:
 
 ~~~text
 I = {S ⊆ E : |S| ≤ k}
 ~~~
 
-Rõ ràng tập rỗng hợp lệ; bỏ phần tử giữ hợp lệ. Nếu |A|<|B|≤k thì lấy bất kỳ phần tử thuộc B\A thêm vào A vẫn được vì |A|+1≤k. Vì vậy đây là một matroid.
+Clearly the empty set is valid; removing elements preserves validity. If |A|<|B|≤k, adding any element of B\A into A keeps |A|+1≤k. Thus this is a matroid.
 
-- Muốn chọn **đúng k phần tử** có tổng trọng số lớn nhất: lấy k phần tử có trọng số cao nhất, kể cả phần tử cuối có trọng số âm.
-- Muốn chọn **tối đa k phần tử** có tổng trọng số lớn nhất: chỉ cần lấy các phần tử có trọng số **dương** theo thứ tự giảm; có thể bỏ phần tử trọng số 0 mà không giảm tổng.
+- Wanting **exactly k elements** with maximum total weight: pick the k highest-weight elements, even if the last ones have negative weights.
+- Wanting **at most k elements** with maximum total weight: pick only **positive**-weight elements in descending order; zero-weight elements may be skipped without reducing total weight.
 
-Hai bài toán có cùng cấu trúc độc lập nhưng **khác hợp đồng đầu ra**. Nếu k=2, các trọng số [7, −1, −3], cơ sở tối ưu có tổng 6 (chọn 7 và −1), trong khi tập độc lập tối ưu là {7}, tổng 7.
+Both problems share the same independence structure yet have **different output contracts**. For k=2 and weights [7, −1, −3], the optimal basis sums to 6 (choosing 7 and −1), whereas the optimal independent set is {7}, summing to 7.
 
-### 3.2. Partition matroid: giới hạn lựa chọn theo nhóm
+### 3.2. Partition Matroid: Limiting Choices per Group
 
-Chia E thành các nhóm không giao nhau E₁, E₂, ..., Eₜ. Mỗi nhóm i có hạn mức cᵢ không âm. Một tập S độc lập nếu:
-
-~~~text
-|S ∩ Eᵢ| ≤ cᵢ  với mọi i.
-~~~
-
-Ví dụ, trong một chương trình học có nhiều nhóm chủ đề, chỉ cho chọn tối đa hai mục ở nhóm A và tối đa một mục ở nhóm B. Đây là matroid: tập rỗng hợp lệ và bỏ bớt mục không vi phạm giới hạn; nếu hai tập độc lập A, B có |A|<|B|, tồn tại ít nhất một nhóm mà B có nhiều phần tử hơn A, nên lấy một mục trong B\A ở nhóm đó thêm vào A vẫn không vượt hạn mức.
-
-Greedy theo điểm đánh giá có thể chọn các mục điểm cao nhất còn phù hợp quota nếu mục tiêu là tối đa tổng điểm của một **cơ sở** hoặc theo quy tắc xử lý trọng số của bài toán tập độc lập.
-
-Không được mặc nhiên dùng định lý nếu các nhóm **chồng lên nhau** và phần tử phải tuân nhiều quota không tạo thành một partition matroid như trên. Khi đó phải chứng minh riêng tiên đề trao đổi.
-
-### 3.3. Graphic matroid: các tập cạnh không tạo chu trình
-
-Cho một đồ thị vô hướng G=(V,E). Tập nền E là tập **các cạnh** của đồ thị, còn:
+Partition E into disjoint groups E₁, E₂, ..., Eₜ. Each group i has a non-negative quota cᵢ. A set S is independent if:
 
 ~~~text
-I = {F ⊆ E : (V,F) không có chu trình}
+|S ∩ Eᵢ| ≤ cᵢ  for every i.
 ~~~
 
-Mỗi F độc lập là một **rừng** (*forest*). Một cơ sở là rừng khung (*spanning forest*): trong từng thành phần liên thông của đồ thị gốc, các cạnh được chọn nối tất cả đỉnh của thành phần đó nhưng không tạo chu trình.
+For instance, in a curriculum with multiple topic groups, allow at most two items from group A and at most one from group B. This is a matroid: empty set is valid and removing items never violates quotas; if independent sets A, B have |A|<|B|, there must be at least one group where B has more items than A, so adding an item from B\A in that group into A still respects the quota.
 
-- Tập rỗng không có chu trình.
-- Bỏ cạnh khỏi rừng không tạo chu trình.
-- Nếu A, B đều là rừng và |A|<|B|, phải tồn tại một cạnh trong B nối **hai thành phần liên thông khác nhau của (V,A)**. Nếu mọi cạnh B chỉ nối các đỉnh vốn nằm trong cùng một thành phần của A, mỗi thành phần có s đỉnh chứa tối đa s−1 cạnh B vì B cũng là rừng; cộng lại suy ra |B|≤|A|, mâu thuẫn. Thêm cạnh nối hai thành phần A không tạo chu trình.
+Greedy by score picks the highest-scoring items fitting remaining quotas if the goal is maximizing total score of a **basis** or following weight rules for an independent set.
 
-Vậy graphic matroid thỏa (M3). **Kruskal** là cách thực thi greedy trên graphic matroid bằng bộ cấu trúc hợp nhất–tìm kiếm (*disjoint-set union*, DSU).
+Do not invoke the theorem automatically if groups **overlap** and elements are subject to multiple quotas not forming a partition matroid as above. Then the exchange axiom must be checked separately.
 
-Vòng tự khép (*self-loop*) không độc lập dù đứng một mình, vì tạo chu trình độ dài 1. Các cạnh song song có thể được xét riêng nhưng không thể chọn đồng thời hai cạnh nối cùng một cặp đỉnh nếu chúng tạo chu trình độ dài 2 trong đa đồ thị. Điều này vẫn phù hợp với graphic matroid.
+### 3.3. Graphic Matroid: Acyclic Edge Sets
 
-### 3.4. Linear matroid: độc lập tuyến tính
-
-Cho một tập hữu hạn các vector trên một trường số học cố định. Một tập con vector độc lập nếu các vector ấy **độc lập tuyến tính**. Bỏ vector khỏi tập độc lập vẫn độc lập; định lý trao đổi tuyến tính bảo đảm (M3). Vì vậy các tập vector độc lập tạo matroid.
-
-Trong triển khai, independence oracle có thể dùng khử Gauss/kiểm tra hạng. Chi phí của oracle không còn là O(1), và khi dùng số thực cần quản lý sai số: tính độc lập tuyến tính trên một trường chính xác khác với phép kiểm tra gần bằng 0 trên floating point. Matroid bảo đảm **lựa chọn tối ưu nếu oracle đúng**, không tự bảo đảm oracle số học làm việc chính xác.
-
-## 4. Greedy tối ưu cơ sở trọng số trên matroid
-
-Giả sử E hữu hạn, ta có matroid M=(E,I), hàm trọng số w:E→ℝ hoặc những giá trị so sánh được chính xác, và mục tiêu:
+Given an undirected graph G=(V,E). Ground set E is the set of **edges**, and:
 
 ~~~text
-Tìm cơ sở B ∈ I sao cho tổng w(e), e∈B, lớn nhất.
+I = {F ⊆ E : (V,F) has no cycle}
 ~~~
 
-Thuật toán tổng quát:
+Each independent F is a **forest**. A basis is a **spanning forest**: within every connected component of the original graph, selected edges connect all vertices of that component without cycles.
+
+- The empty set has no cycles.
+- Removing an edge from a forest creates no cycles.
+- If A, B are forests and |A|<|B|, there must exist an edge in B connecting **two different connected components of (V,A)**. If every edge of B only connected vertices already in the same component of A, each s-vertex component could hold at most s−1 edges of B since B is also a forest; summing gives |B|≤|A|, a contradiction. Adding an edge joining two components of A creates no cycle.
+
+Hence the graphic matroid satisfies (M3). **Kruskal** is greedy executed on a graphic matroid using a *disjoint-set union* (DSU) structure.
+
+A self-loop is not independent even alone, as it forms a length-1 cycle. Parallel edges may be considered individually, yet two edges joining the same vertex pair cannot both be chosen as they form a length-2 cycle in a multigraph. This remains consistent with the graphic matroid.
+
+### 3.4. Linear Matroid: Linear Independence
+
+Given a finite set of vectors over a fixed field. A subset of vectors is independent if those vectors are **linearly independent**. Removing a vector keeps independence; the linear exchange theorem ensures (M3). Thus linearly independent vector sets form a matroid.
+
+In implementation, the independence oracle can use Gaussian elimination / rank testing. The oracle no longer costs O(1), and with real numbers floating-point error must be managed: exact linear independence over a field differs from near-zero checks in floating point. Matroid theory guarantees **optimal choices given an exact oracle**, not that a numerical oracle works accurately.
+
+## 4. Greedy Optimizes Weighted Bases on a Matroid
+
+Assume E is finite, M=(E,I) is a matroid, weight function w:E→ℝ (or exact comparable values), and objective:
+
+~~~text
+Find a basis B ∈ I maximizing the sum of w(e) over e∈B.
+~~~
+
+General algorithm:
 
 ~~~text
 G = ∅
-Sắp xếp mọi e ∈ E theo w(e) giảm dần.
+Sort all e ∈ E by w(e) descending.
 
-for each e theo thứ tự đã sắp:
+for each e in sorted order:
     if G ∪ {e} ∈ I:
         G = G ∪ {e}
 
 return G
 ~~~
 
-Nó không cần backtrack. Mỗi lần chỉ nhận phần tử nếu giữ được tính độc lập. Vì xét hết E, tập cuối **cực đại**: những phần tử từng bị từ chối vì tạo phụ thuộc với tập chọn tại thời điểm ấy không thể bỗng hợp lệ khi thêm nhiều phần tử hơn, do tính di truyền. Vì vậy G là một **cơ sở**.
+It never backtracks. Each time it adds an element only if independence holds. Since all of E is scanned, the final set is **maximal**: elements rejected earlier for creating dependence with the set chosen at that moment cannot suddenly become valid after adding even more elements, by heredity. Hence G is a **basis**.
 
-### Những điều kiện bắt buộc trước khi gọi định lý
+### Mandatory Conditions Before Invoking the Theorem
 
-1. Hệ tập con hợp lệ thực sự thỏa cả (M1), (M2), (M3), không chỉ “có thể kiểm tra hợp lệ”.
-2. Trọng số đóng góp **cộng độc lập theo phần tử**: tổng của một tập là ∑w(e), không phụ thuộc thứ tự chọn hoặc tương tác phi tuyến giữa các phần tử.
-3. Mục tiêu là **cơ sở tối ưu**; nếu chỉ cần tập độc lập bất kỳ, phải xử lý trọng số âm theo mục 6.
-4. Mọi phần tử thuộc một **tập nền hữu hạn xác định**; phép kiểm tra độc lập trả kết quả đúng.
-5. Quy tắc ưu tiên là trọng số **không tăng**. Khi bằng trọng số có thể chọn thứ tự bất kỳ; tổng tối ưu vẫn được bảo đảm dù bộ phần tử được chọn có thể khác.
-6. Mục tiêu là **tối đa hóa** tổng trọng số. Với tối thiểu hóa, có thể đảo chiều sắp xếp hoặc đổi dấu trọng số tương ứng, nhưng vẫn cần matroid.
+1. The valid subset system truly satisfies all three axioms (M1), (M2), (M3), not merely "validity is checkable."
+2. Weights contribute **additively and independently per element**: a set's total is ∑w(e), independent of selection order or non-linear interactions among elements.
+3. The objective is an **optimal basis**; if any independent set is allowed, negative weights must be handled as in Section 6.
+4. All elements belong to a **fixed finite ground set**; the independence test returns exact answers.
+5. Priority order is **non-increasing** weight. Ties may be ordered arbitrarily; optimal total weight is guaranteed even if the chosen element subset differs.
+6. The goal is **maximizing** total weight. For minimizing, reverse the sort order or negate weights accordingly, still requiring a matroid.
 
-Không nhất thiết tất cả trọng số phải dương để tìm **cơ sở**: cơ sở yêu cầu đủ hạng r(E), nên phải chọn cả một số phần tử có trọng số âm nếu cần để hoàn thành cơ sở.
+All weights need not be positive when finding a **basis**: a basis must reach full rank r(E), so negative-weight elements may be required to complete a basis.
 
-## 5. Vì sao greedy trên matroid đúng: tính chất trao đổi
+## 5. Why Greedy on a Matroid Is Right: The Exchange Property
 
-Có thể chứng minh bằng ý tưởng thay thế từng bước hoặc bằng hạng của các tiền tố. Cách nhìn qua **hạng tiền tố** rất rõ ràng.
+We can prove this via step-by-step replacement or via prefix ranks. The **prefix rank** view is very clean.
 
-Sắp E theo trọng số không tăng:
+Sort E in non-increasing weight order:
 
 ~~~text
 w(e₁) ≥ w(e₂) ≥ ... ≥ w(eₘ)
 Fⱼ = {e₁, e₂, ..., eⱼ}
 ~~~
 
-Sau khi greedy xem xong Fⱼ, tập Gⱼ được chọn là **một tập độc lập cực đại trong Fⱼ**. Mọi phần tử bị loại trước đó không thể thêm lại vì phụ thuộc chỉ tăng khi tập chọn lớn hơn. Trong matroid, mọi tập độc lập cực đại trong Fⱼ đều có cùng kích thước r(Fⱼ), do tiên đề trao đổi. Vậy:
+Once greedy finishes examining Fⱼ, its selected set Gⱼ is **a maximal independent subset of Fⱼ**. Any previously rejected element cannot be added later because dependence only grows as the chosen set grows. In a matroid, every maximal independent subset of Fⱼ has the same size r(Fⱼ), by the exchange axiom. Hence:
 
 ~~~text
-|G ∩ Fⱼ| = r(Fⱼ)   với mọi j.
+|G ∩ Fⱼ| = r(Fⱼ)   for all j.
 ~~~
 
-Với bất kỳ cơ sở B khác, B∩Fⱼ cũng độc lập, do đó:
+For any other basis B, B∩Fⱼ is also independent, so:
 
 ~~~text
 |B ∩ Fⱼ| ≤ r(Fⱼ) = |G ∩ Fⱼ|.
 ~~~
 
-Mặt khác, mọi cơ sở đều có kích thước r(E). Có thể tách tổng trọng số của một cơ sở S theo các tiền tố:
+Meanwhile, every basis has size r(E). We can decompose total weight of any basis S across prefixes:
 
 ~~~text
 w(S) = w(eₘ)·r(E)
      + Σ[j=1..m-1] (w(eⱼ) - w(eⱼ₊₁)) · |S ∩ Fⱼ|.
 ~~~
 
-Công thức là phép cộng dồn theo hiệu trọng số: mỗi phần tử eᵢ được tính từ w(eₘ) và các hiệu từ i tới m−1. Vì thứ tự giảm dần nên mọi hiệu w(eⱼ)−w(eⱼ₊₁) **không âm**. Thành phần w(eₘ)·r(E) giống nhau với mọi cơ sở. Mọi số lượng tiền tố của G không nhỏ hơn B, nên:
+This is summation by weight differences: each element eᵢ is summed from w(eₘ) plus the differences from i to m−1. Because the sequence is descending, every difference `w(eⱼ)−w(eⱼ₊₁)` is **non-negative**. The term `w(eₘ)·r(E)` is identical for every basis. Every prefix count of G is at least B's, so:
 
 ~~~text
-w(G) ≥ w(B) với mọi cơ sở B.
+w(G) ≥ w(B) for every basis B.
 ~~~
 
-Đây là chứng minh greedy tạo cơ sở có tổng trọng số **lớn nhất**, kể cả khi có trọng số âm. Điểm toán học quan trọng chính là (M3), vì nó bảo đảm tập cực đại của mọi tiền tố đạt hạng của tiền tố.
+This proves greedy produces a **maximum-weight** basis, even when negative weights exist. The crucial mathematical point is (M3), because it ensures a maximal subset of every prefix attains the prefix's rank.
 
-Một cách giải thích tương đương là **lập luận trao đổi**: nếu cơ sở tối ưu ban đầu chưa chứa phần tử mà greedy vừa chọn, có thể thay một phần tử khác bằng lựa chọn tham lam mà không làm tổng trọng số giảm, đồng thời giữ tính độc lập và số lượng phần tử; lặp tới khi thu được cơ sở khớp với greedy.
+An equivalent explanation is the **exchange argument**: if an initial optimal basis lacks an element greedy just chose, another element can be swapped out for the greedy choice without decreasing total weight, while preserving independence and cardinality; repeating yields a basis matching greedy.
 
-**Không được dùng riêng câu “greedy chọn tốt nhất ở mỗi bước” làm chứng minh:** nếu thiếu tính chất trao đổi, bước chọn tốt nhất cục bộ có thể chặn một tổ hợp có tổng lợi ích lớn hơn.
+**Never rely solely on "greedy picks best at each step" as a proof:** without the exchange property, a locally best choice can block a combination with higher total benefit.
 
-## 6. Phân biệt cơ sở tối ưu và tập độc lập tối ưu khi có trọng số âm
+## 6. Optimal Basis vs. Optimal Independent Set with Negative Weights
 
-Xét hai bài toán:
+Compare two problems:
 
-- **Maximum-weight basis:** phải trả một **cơ sở** của matroid, nên số phần tử bằng r(E). Greedy duyệt **toàn bộ E**, thêm mọi phần tử còn giữ được độc lập, kể cả có trọng số âm.
-- **Maximum-weight independent set:** trả bất kỳ tập độc lập S, không yêu cầu cực đại. Nếu trọng số âm, **không nên thêm phần tử âm**, vì bỏ nó sẽ giữ độc lập và tăng tổng.
+- **Maximum-weight basis:** must return a **basis** of the matroid, so cardinality equals r(E). Greedy scans **all of E**, adding any element keeping independence, even with negative weights.
+- **Maximum-weight independent set:** returns any independent set S, not required to be maximal. If weight is negative, **do not add negative elements**, because omitting them preserves independence and increases total weight.
 
-Với bài toán tập độc lập tùy ý, một cách đúng là chỉ xét các phần tử có **trọng số dương**, theo thứ tự không tăng, thêm nếu độc lập. Các phần tử 0 có thể bỏ vì không cải thiện mục tiêu; nếu muốn một nghiệm tối ưu khác, có thể chấp nhận số 0 nhưng cần nêu rõ quy ước. Lý do: khi hạn chế tập nền về các phần tử dương, ta vẫn có matroid (matroid restriction); trên miền này mọi phần tử được thêm đều tăng tổng, và có thể mở rộng một tập độc lập tối ưu thành cơ sở của matroid giới hạn mà không giảm trọng số.
+For the arbitrary independent set problem, a correct approach considers only elements with **positive weight** in non-increasing order, adding while independent. Zero-weight elements can be skipped without hurting the objective; if another optimal solution is wanted, zeros may be accepted under an explicit convention. Reason: restricting the ground set to positive elements still yields a matroid (matroid restriction); on this restricted set every added element increases the sum, and an optimal independent set can be extended to a basis of the restricted matroid without lowering weight.
 
-### Ví dụ uniform matroid
+### Uniform Matroid Example
 
-E={a,b,c}, chỉ được chọn nhiều nhất 2 phần tử (uniform matroid hạng 2):
+E={a,b,c}, pick at most 2 elements (rank-2 uniform matroid):
 
 ~~~text
 w(a)=7, w(b)=-1, w(c)=-3
 ~~~
 
-- Cơ sở trọng số lớn nhất: {a,b}, tổng 6, vì cần đúng 2 phần tử.
-- Tập độc lập trọng số lớn nhất: {a}, tổng 7, vì không buộc chọn đủ hạng.
-- Nếu một thuật toán tìm cơ sở dừng khi gặp −1, nó trả **không phải cơ sở**. Nếu một thuật toán tìm tập độc lập chọn −1 chỉ để “cho đủ”, nó trả **không tối ưu**.
+- Maximum-weight basis: {a,b}, total 6, because exactly 2 elements are needed.
+- Maximum-weight independent set: {a}, total 7, because reaching full rank is not forced.
+- If a basis-finding algorithm stops upon seeing −1, it returns **not a basis**. If an independent-set algorithm picks −1 just to "fill capacity," it returns a **suboptimal** answer.
 
-Với **graphic matroid**, maximum-weight basis tương ứng rừng khung trọng số lớn nhất, có thể chứa cạnh âm để nối đủ mỗi thành phần của đồ thị gốc. Maximum-weight independent set chỉ là rừng không chu trình có tổng trọng số cao nhất và **có thể không nối đủ**, đặc biệt khi cạnh nối thêm mang trọng số âm.
+For a **graphic matroid**, maximum-weight basis corresponds to maximum-weight spanning forest, which may include negative edges to connect each component of the original graph. Maximum-weight independent set is merely an acyclic forest of highest total weight and **might not span completely**, especially when connecting edges have negative weights.
 
-## 7. Graphic matroid và Kruskal theo thứ tự giảm
+## 7. Graphic Matroid and Descending-Order Kruskal
 
-Định lý matroid cho một phiên bản **maximum spanning forest** của Kruskal:
+The matroid theorem yields a **maximum spanning forest** version of Kruskal:
 
-1. Liệt kê mọi cạnh trong đồ thị vô hướng, bao gồm cạnh âm, cạnh song song và self-loop nếu có.
-2. Sắp xếp cạnh theo trọng số **giảm dần**.
-3. Duy trì tập cạnh đã chọn không có chu trình.
-4. Xét từng cạnh (u,v); chọn nếu u và v đang thuộc **hai thành phần khác nhau** của rừng đã chọn, bỏ qua nếu cùng thành phần.
-5. Kết thúc sau khi xét hết cạnh; kết quả là một **rừng khung** trong từng thành phần liên thông gốc, có tổng trọng số lớn nhất trong các rừng khung.
+1. List all edges in the undirected graph, including negative edges, parallel edges, and self-loops if any.
+2. Sort edges by **descending** weight.
+3. Maintain an acyclic set of chosen edges.
+4. Scan each edge (u,v); select it if u and v currently belong to **different components** of the chosen forest, skip if already in the same component.
+5. Finish after scanning all edges; the result is a **spanning forest** across each original connected component, with maximum total weight among all spanning forests.
 
-Để tối thiểu tổng trọng số, đổi thành thứ tự **tăng dần**: đó là minimum spanning forest/một dạng thuật toán Kruskal quen thuộc.
+To minimize total weight, reverse to **ascending** order: that is the familiar minimum spanning forest / Kruskal's algorithm.
 
-### DSU làm independence oracle
+### DSU as the Independence Oracle
 
-Disjoint Set Union (Union-Find) hỗ trợ:
+Disjoint Set Union (Union-Find) supports:
 
-- find(u): tìm đại diện thành phần chứa u.
-- union(u,v): hợp nhất hai thành phần nếu khác nhau; trả true khi thêm cạnh không tạo chu trình, false nếu có chu trình.
+- `find(u)`: finds the representative of u's component.
+- `union(u,v)`: merges two components if distinct; returns true when adding the edge creates no cycle, false if it creates a cycle.
 
-Nhờ nén đường đi và union-by-size/rank, mỗi thao tác DSU có chi phí khấu hao gần hằng số, chuẩn hơn là **O(α(n))** theo ký hiệu inverse Ackermann. Thuật toán cần thêm một lần sắp xếp cạnh.
+With path compression and union-by-size/rank, each DSU operation takes near-constant amortized time, formally **O(α(n))** via the inverse Ackermann function. The algorithm also needs one edge sort.
 
-Khi đồ thị không liên thông, kết quả là **rừng**, không phải một cây bao phủ tất cả n đỉnh. Nếu đồ thị có n đỉnh và c thành phần liên thông (tính cả đỉnh cô lập), mỗi cơ sở graphic matroid có đúng n−c cạnh.
+When the graph is disconnected, the result is a **forest**, not a single tree spanning all n vertices. If the graph has n vertices and c connected components (counting isolated vertices), every basis of the graphic matroid has exactly n−c edges.
 
-### Tại sao không chọn self-loop dù trọng số lớn?
+### Why Skip a Self-Loop Even with High Weight?
 
-Cạnh (v,v) tự tạo chu trình, nên không thuộc bất kỳ tập độc lập nào của graphic matroid. Greedy phải **loại** cạnh ấy ngay cả khi nó là cạnh có trọng số cao nhất. Tương tự, cạnh nối hai đỉnh đã liên thông qua các cạnh được chọn tạo chu trình và phải bị loại.
+Edge (v,v) forms a cycle by itself, so it belongs to no independent set of the graphic matroid. Greedy must **reject** that edge even if it carries the highest weight. Likewise, an edge connecting two vertices already connected via chosen edges creates a cycle and must be rejected.
 
-Điều kiện chọn là “**giữ độc lập**”, không phải “trọng số cao thì luôn lấy”.
+The selection rule is "**preserve independence**," not "always take high weight."
 
-## 8. Ví dụ chạy tay: có cạnh âm và vòng tự khép
+## 8. Hand-Traced Example: Negative Edges and Self-Loop
 
-Đồ thị có 5 đỉnh V={0,1,2,3,4} và các cạnh:
+Graph has 5 vertices V={0,1,2,3,4} and edges:
 
-| Tên | Hai đỉnh | Trọng số |
+| Name | Endpoints | Weight |
 | --- | --- | ---: |
 | loop | (4,4) | 12 |
 | AB | (0,1) | 9 |
@@ -252,20 +252,20 @@ Cạnh (v,v) tự tạo chu trình, nên không thuộc bất kỳ tập độc 
 | DE | (3,4) | −2 |
 | CE | (2,4) | −4 |
 
-Duyệt trọng số giảm dần:
+Scan descending by weight:
 
-| Lượt | Cạnh | Lựa chọn | Giải thích |
+| Step | Edge | Choice | Explanation |
 | ---: | --- | --- | --- |
-| 1 | loop, 12 | Bỏ | (4,4) là self-loop, luôn tạo chu trình |
-| 2 | AB, 9 | Chọn | Nối 0 và 1, trước đó độc lập |
-| 3 | AC, 8 | Chọn | Nối thêm đỉnh 2 vào thành phần của 0 |
-| 4 | BC, 7 | Bỏ | 1 và 2 đã liên thông qua 0 |
-| 5 | BD, 6 | Chọn | Nối đỉnh 3 vào thành phần đã chọn |
-| 6 | CD, 5 | Bỏ | 2 và 3 đã liên thông |
-| 7 | DE, −2 | Chọn | Nối đỉnh 4; dù âm vẫn cần cho cơ sở |
-| 8 | CE, −4 | Bỏ | 2 và 4 đã liên thông |
+| 1 | loop, 12 | Skip | (4,4) is a self-loop, always forms a cycle |
+| 2 | AB, 9 | Select | Connects 0 and 1, independent |
+| 3 | AC, 8 | Select | Connects vertex 2 into 0's component |
+| 4 | BC, 7 | Skip | 1 and 2 already connected via 0 |
+| 5 | BD, 6 | Select | Connects vertex 3 into selected component |
+| 6 | CD, 5 | Skip | 2 and 3 already connected |
+| 7 | DE, −2 | Select | Connects vertex 4; despite negative weight, needed for basis |
+| 8 | CE, −4 | Skip | 2 and 4 already connected |
 
-Kết quả:
+Result:
 
 ~~~text
 Chosen edges: [AB, AC, BD, DE]
@@ -273,24 +273,24 @@ Total = 9 + 8 + 6 - 2 = 21
 Selected edge count = 4 = n - c = 5 - 1
 ~~~
 
-Đồ thị gốc liên thông, nên cơ sở có 4 cạnh. Nếu bỏ DE chỉ vì trọng số âm, tập còn lại vẫn độc lập nhưng không phải cơ sở (đỉnh 4 chưa được kết nối), nên **không đáp ứng mục tiêu rừng khung**.
+The original graph is connected, so a basis has 4 edges. Dropping DE solely because of its negative weight leaves an independent set that is not a basis (vertex 4 remains disconnected), **failing the spanning forest objective**.
 
-Một cây khung khác là [AB, AC, BD, CE] có tổng 9+8+6−4=19, thấp hơn 21. Không cần thử tất cả cây bằng thuật toán chính: matroid bảo đảm greedy tối ưu. Tuy nhiên, với đồ thị nhỏ, **liệt kê tất cả rừng khung** là một cách kiểm thử độc lập tốt.
+Another spanning tree `[AB, AC, BD, CE]` totals 9+8+6−4=19, lower than 21. The main algorithm need not test all trees: matroid theory guarantees greedy optimality. Still, for small graphs, **enumerating all spanning forests** is a great independent test.
 
-## 9. Java 17+: chương trình maximum spanning forest hoàn chỉnh
+## 9. Java 17+: Complete Maximum Spanning Forest Program
 
-Ví dụ bên dưới sắp xếp các cạnh theo trọng số giảm dần; khi đồng trọng số, dùng tên cạnh tăng dần để kết quả minh họa có thứ tự xác định. DSU kiểm tra tính độc lập. Các giá trị âm vẫn được xem xét vì mục tiêu là **cơ sở**.
+The example below sorts edges by descending weight; on equal weights, ascending edge name breaks ties so demo output is deterministic. DSU checks independence. Negative weights are considered because the objective is a **basis**.
 
-Hợp đồng:
+Contract:
 
-- n là số đỉnh, đánh số từ 0 đến n−1; cho phép n=0 khi không có cạnh.
-- edges là danh sách không null; mỗi cạnh và tên cạnh không null; hai đầu mút phải nằm trong [0,n).
-- Đồ thị vô hướng; cho phép self-loop và cạnh song song nhưng chúng có thể bị loại bởi DSU.
-- Trả một danh sách cạnh mới bất biến về cấu trúc, tổng trọng số kiểu long và số thành phần cuối.
-- Danh sách đầu vào không bị sắp xếp hoặc sửa.
-- n<0 hoặc đầu mút sai gây IllegalArgumentException; null gây NullPointerException; nếu tổng trọng số vượt giới hạn long, Math.addExact báo ArithmeticException thay vì âm thầm tràn.
+- n is vertex count, numbered 0 to n−1; n=0 is permitted when there are no edges.
+- `edges` is a non-null list; each edge and edge name is non-null; endpoints must lie in [0,n).
+- Graph is undirected; self-loops and parallel edges are allowed and may be skipped by DSU.
+- Returns a new structurally unmodifiable edge list, `long` total weight, and final component count.
+- The input list is not sorted or mutated.
+- n<0 or invalid endpoints throw `IllegalArgumentException`; nulls throw `NullPointerException`; if total weight overflows `long`, `Math.addExact` throws `ArithmeticException` instead of silently wrapping.
 
-Lưu tệp **MatroidGreedyExample.java**:
+Save file **MatroidGreedyExample.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -440,14 +440,14 @@ public final class MatroidGreedyExample {
 }
 ~~~
 
-Biên dịch bằng JDK 17 trở lên:
+Compile with JDK 17 or newer:
 
 ~~~bash
 javac MatroidGreedyExample.java
 java MatroidGreedyExample
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 Selected: [AB, AC, BD, DE]
@@ -460,55 +460,55 @@ Empty graph components: 0
 Invalid endpoint: IllegalArgumentException
 ~~~
 
-Trong đồ thị có ba cạnh âm, thuật toán vẫn chọn [X,Y] để nối đủ ba đỉnh. Tổng −5 là tối ưu **trong các cây khung** của đồ thị ấy; tập rỗng với tổng 0 có lợi hơn nếu mục tiêu là **tập cạnh độc lập trọng số lớn nhất**, không phải cây khung. Đây là một phép thử trực tiếp cho sự khác biệt giữa hai hợp đồng.
+In the three-negative-edge graph, the algorithm still picks `[X,Y]` to connect all three vertices. Total −5 is optimal **among spanning trees** of that graph; the empty set with total 0 would beat it if the goal were **maximum-weight independent edge set** instead of a spanning tree. This directly tests the difference between the two contracts.
 
-Danh sách kết quả được tạo mới bằng List.copyOf; code không sắp xếp hoặc sửa List<Edge> đầu vào. Các bản ghi Edge là record bất biến. Tên cạnh chỉ phục vụ hiển thị và giải quyết thứ tự hòa, không ảnh hưởng điều kiện độc lập.
+The output list is created fresh via `List.copyOf`; the code does not sort or modify the input `List<Edge>`. `Edge` instances are immutable records. Edge names are purely for display and tie-breaking, having no effect on independence checks.
 
-## 10. Phân tích độ phức tạp và giả thiết máy tính
+## 10. Complexity Analysis and Computational Assumptions
 
-Gọi n=|V| và m=|E|:
+Let n=|V| and m=|E|:
 
-| Công đoạn | Thời gian | Bộ nhớ phụ |
+| Step | Time | Auxiliary memory |
 | --- | --- | --- |
-| Sao chép/kiểm tra danh sách cạnh | O(m) | O(m) |
-| Sắp xếp các cạnh | O(m log m) | Phụ thuộc thư viện sắp xếp và cấu trúc dữ liệu |
-| Khởi tạo DSU | O(n) | O(n) |
-| m lần kiểm tra/hợp nhất bằng DSU | O(m α(n)) khấu hao | O(n) cho cấu trúc DSU |
-| Lưu tập cạnh kết quả | O(m) chỗ tối đa | O(m) |
-| Tổng | O(m log m + m α(n) + n) | O(m+n) |
+| Copy/validate edge list | O(m) | O(m) |
+| Sort edges | O(m log m) | Depends on sort library and data structure |
+| Initialize DSU | O(n) | O(n) |
+| m independence checks/unions via DSU | O(m α(n)) amortized | O(n) for DSU arrays |
+| Store result edge set | O(m) space max | O(m) |
+| Total | O(m log m + m α(n) + n) | O(m+n) |
 
-Với n,m nhỏ như 0 hoặc 1, có thể viết O(m log(m+1)+m α(n+1)+n) để tránh diễn giải log 0. Trong trường hợp đồ thị thông thường, bước sắp xếp thường chi phối thời gian. Nếu các cạnh đã được cung cấp đúng thứ tự giảm và không cần sao chép để sắp xếp, có thể bỏ chi phí sort khỏi giai đoạn greedy, nhưng vẫn phải giữ DSU.
+For small n,m such as 0 or 1, one can write O(m log(m+1)+m α(n+1)+n) to avoid interpreting log 0. On typical graphs, sorting dominates time. If edges arrive already sorted descending and copying to sort is unneeded, sorting cost can be excluded from the greedy phase, though DSU stays.
 
-**Independence oracle quyết định chi phí thực tế.** Thuật toán greedy matroid tổng quát xét O(|E|) phần tử sau khi sort; mỗi lần thử độc lập có thể tốn nhiều thời gian hơn DSU, ví dụ kiểm tra hạng ma trận đối với linear matroid. Không nên khẳng định một thuật toán trên mọi matroid đều có độ phức tạp chính xác O(m log m) nếu chưa nói rõ chi phí oracle.
+**The independence oracle dictates actual cost.** The general matroid greedy algorithm scans O(|E|) elements after sorting; each independence test can cost far more than DSU, e.g., matrix rank checks for linear matroids. Never assert an algorithm on every matroid runs in O(m log m) without specifying oracle cost.
 
-Nếu có m cạnh và phải lưu tất cả để sắp xếp, bộ nhớ O(m) là tự nhiên. Nếu trọng số rất lớn, code dùng Math.addExact để bắt tràn long; thuật toán toán học làm việc với tổng chính xác, còn triển khai số nguyên hữu hạn cần có chính sách tràn rõ ràng. Với yêu cầu tổng vượt long, có thể chuyển sang BigInteger và tính thêm chi phí số học.
+With m edges stored for sorting, O(m) memory is natural. For huge weights, the code uses `Math.addExact` to catch `long` overflow; the mathematical algorithm works on exact sums while finite-integer implementations need explicit overflow policies. If sums can exceed `long`, switch to `BigInteger` and include big-integer arithmetic cost.
 
-## 11. Phản ví dụ: 0/1 knapsack thường không phải matroid
+## 11. Counterexample: 0/1 Knapsack Is Usually Not a Matroid
 
-Xét bài toán chọn vật phẩm có **trọng lượng** và tổng trọng lượng không vượt sức chứa 4:
+Consider selecting items with **weights** such that total weight does not exceed capacity 4:
 
-| Vật phẩm | Trọng lượng | Giá trị |
+| Item | Weight | Value |
 | --- | ---: | ---: |
 | a | 3 | 4 |
 | b | 2 | 3 |
 | c | 2 | 3 |
 
-Họ các tập chọn hợp lệ có tập rỗng và tính di truyền. Nhưng lấy:
+The family of valid selection sets contains the empty set and is hereditary. Yet take:
 
 ~~~text
-A = {a}     : trọng lượng 3, |A|=1
-B = {b,c}   : trọng lượng 4, |B|=2
+A = {a}     : weight 3, |A|=1
+B = {b,c}   : weight 4, |B|=2
 ~~~
 
-Cả A, B đều hợp lệ, nhưng không thể thêm b hoặc c vào A: trọng lượng 3+2=5 vượt 4. Không có e∈B\A mà A∪{e} hợp lệ. Vậy **tiên đề trao đổi thất bại**, nên hệ tập này không phải matroid.
+Both A and B are valid, yet neither b nor c can be added to A: weight 3+2=5 exceeds 4. There is no e∈B\A such that A∪{e} is valid. Thus the **exchange axiom fails**, so this set system is not a matroid.
 
-Nếu greedy chỉ ưu tiên **giá trị vật phẩm giảm dần**, nó chọn a trước (giá trị 4), rồi không chọn được b/c, tổng 4. Nghiệm tốt hơn là {b,c}, tổng 6. Không thể dùng “greedy đúng trên matroid” làm chứng minh cho bài toán này.
+If greedy only prioritizes **descending item value**, it picks a first (value 4), then cannot pick b or c, total 4. A better solution is `{b,c}`, total 6. One cannot invoke "greedy is right on matroids" to justify this problem.
 
-Ngay cả tham lam theo **giá trị/trọng lượng** cũng không giải đúng mọi 0/1 knapsack: sức chứa 50, các vật phẩm (trọng lượng, giá trị)=(10,60),(20,100),(30,120). Theo tỷ lệ giảm, lấy (10,60) và (20,100), tổng 160; chọn hai vật phẩm (20,100),(30,120) cho tổng 220. Quy tắc tỷ lệ tối ưu cho **fractional knapsack** trong mô hình cho phép lấy một phần vật phẩm, không tự áp dụng cho knapsack 0/1.
+Even greedy by **value/weight** fails general 0/1 knapsack: capacity 50, items (weight, value)=(10,60),(20,100),(30,120). By descending ratio, it picks (10,60) and (20,100), total 160; picking (20,100),(30,120) achieves total 220. The ratio rule is optimal for **fractional knapsack** where taking fractions is allowed, not automatically for 0/1 knapsack.
 
-## 12. Phản ví dụ: lịch trình khoảng thời gian và ranh giới của matroid
+## 12. Counterexample: Interval Scheduling and Matroid Boundaries
 
-Cho các khoảng nửa mở:
+Given half-open intervals:
 
 ~~~text
 a = [0,4)
@@ -516,102 +516,102 @@ b = [0,2)
 c = [2,4)
 ~~~
 
-Quy ước các khoảng không giao nhau có thể được chọn cùng. Họ các tập lịch trình không xung đột có tính di truyền. Xét:
+Non-overlapping intervals may be selected together. The family of conflict-free schedules is hereditary. Consider:
 
 ~~~text
 A = {a},          |A| = 1
 B = {b, c},       |B| = 2
 ~~~
 
-Cả hai tập hợp lệ. Nhưng thêm b vào A xung đột với a; thêm c vào A cũng xung đột với a. Vậy **vi phạm tiên đề trao đổi** và không phải matroid.
+Both sets are valid. Yet adding b to A conflicts with a; adding c to A also conflicts with a. Thus the **exchange axiom is violated** and it is not a matroid.
 
-Dù vậy, quy tắc **chọn công việc có thời điểm kết thúc sớm nhất** vẫn tối ưu cho bài toán chọn **nhiều khoảng không chồng lặp nhất** với trọng số bằng nhau. Đây là một thuật toán tham lam đúng nhờ **chứng minh trao đổi riêng cho bài toán**, chứ không nhờ hệ tập lịch trình là matroid.
+Nevertheless, the **earliest-finish** rule is still optimal for selecting the **maximum number of non-overlapping intervals** with equal weights. That greedy algorithm is right thanks to a **problem-specific exchange proof**, not because the schedule family is a matroid.
 
-Nếu mỗi công việc có trọng số khác nhau và muốn tối đa tổng trọng số, việc chọn chỉ theo thời điểm kết thúc sớm nhất thường sai; bài toán **weighted interval scheduling** kinh điển dùng quy hoạch động sau khi sắp xếp theo thời điểm kết thúc. Bài học: **không là matroid không có nghĩa mọi thuật toán greedy đều sai**, nhưng không được viện dẫn định lý matroid mà thiếu tiên đề.
+If jobs carry varying weights and we want maximum total weight, picking purely by earliest finish usually fails; classic **weighted interval scheduling** uses dynamic programming after sorting by finish time. Lesson: **not being a matroid does not mean every greedy algorithm fails**, yet you must not cite the matroid theorem without verifying its axioms.
 
-## 13. Các điều kiện khác làm greedy không còn được bảo đảm
+## 13. Other Conditions Breaking the Greedy Guarantee
 
-Ngoài việc thiếu (M3), còn các nguồn sai lệch:
+Beyond missing (M3), other failure sources include:
 
-### Trọng số có tương tác
+### Interacting Weights
 
-Nếu “lợi ích của nhóm” không phải tổng các w(e) cố định, ví dụ chọn hai phần tử cùng nhau tạo hiệu ứng cộng hưởng hoặc triệt tiêu, định lý maximum-weight basis tuyến tính không trực tiếp áp dụng. Cần biểu diễn đúng hàm mục tiêu và tìm một định lý khác nếu muốn dùng greedy.
+If "group benefit" is not the sum of fixed w(e), e.g., picking two elements together creates synergy or cancellation, the linear maximum-weight basis theorem does not apply directly. Formulate the actual objective function and seek another theorem if greedy is desired.
 
-### Nhiều ràng buộc matroid cùng lúc
+### Multiple Simultaneous Matroid Constraints
 
-Một tập độc lập phải thuộc **giao của hai matroid** không nhất thiết tạo một matroid mới. Có thuật toán chuyên biệt cho **matroid intersection**; không thể mặc nhiên áp dụng đúng một lượt greedy của matroid đơn lẻ cho mọi bài toán giao hai ràng buộc.
+An independent set required to lie in the **intersection of two matroids** need not form a matroid itself. Specialized algorithms exist for **matroid intersection**; one cannot simply apply a single-matroid greedy pass to every two-constraint intersection problem.
 
-### Independence oracle sai
+### Faulty Independence Oracle
 
-Nếu kiểm tra chu trình sai, ví dụ chỉ kiểm tra cạnh hiện tại có cùng hai đầu với một cạnh trước mà không kiểm tra đường đi qua nhiều cạnh, thuật toán có thể chọn chu trình. Nếu dùng tính độc lập tuyến tính trên số thực với tolerance không phù hợp, oracle có thể đánh dấu độc lập sai. Định lý chỉ áp dụng khi điều kiện độc lập được kiểm tra chính xác.
+If cycle detection is wrong—e.g., checking only whether the new edge shares both endpoints with one prior edge without checking multi-edge paths—the algorithm can pick cycles. If using linear independence over floating-point numbers with a bad tolerance, the oracle can misclassify independence. The theorem holds only when independence is tested accurately.
 
-### Đầu vào thay đổi trong khi chạy
+### Input Mutating During Execution
 
-Matroid được định nghĩa trên một tập nền và họ I cố định. Nếu các cạnh/giới hạn quota/trọng số thay đổi sau một số lựa chọn mà thuật toán không cập nhật lại mô hình, chứng minh tham lam cho bài toán ban đầu không còn mô tả mục tiêu mới.
+A matroid is defined over a fixed ground set and family I. If edges/quotas/weights change partway through selections without updating the model, the original greedy proof no longer matches the new objective.
 
-### Trọng số bằng nhau
+### Tied Weights
 
-Thứ tự hòa có thể làm **tập nghiệm** khác nhau nhưng tổng trọng số tối ưu không đổi. Nếu yêu cầu “nghiệm từ điển nhỏ nhất” hoặc một quy tắc phụ cụ thể, phải thiết kế tie-break phù hợp và chứng minh nó đáp ứng mục tiêu bổ sung. Trong Java ví dụ dùng tên tăng dần để kết quả có thể tái lập, không khẳng định đó là nghiệm duy nhất.
+Tie-breaking order can yield **different solution sets** while total optimal weight stays the same. If a problem demands the "lexicographically smallest solution" or a specific secondary criterion, design an appropriate tie-breaker and prove it meets the extra objective. The Java example uses ascending names for reproducible output, without claiming uniqueness.
 
-## 14. Kiểm thử và cách xác minh độc lập
+## 14. Testing and Independent Verification
 
-### 14.1. Các tình huống bắt buộc
+### 14.1. Mandatory Scenarios
 
-| Đầu vào hoặc mô hình | Điều cần xác nhận |
+| Input or model | Condition to verify |
 | --- | --- |
-| Đồ thị mẫu 5 đỉnh, 8 cạnh | Chọn [AB,AC,BD,DE], tổng 21 |
-| Có self-loop trọng số cao | Không chọn self-loop |
-| Có cạnh tạo chu trình | Loại nếu hai đầu đã liên thông |
-| Cạnh trọng số âm cần nối hai thành phần | Vẫn chọn cho rừng khung |
-| Ba cạnh âm trên tam giác | Chọn hai cạnh −2,−3; tổng −5 cho **cơ sở** |
-| Đồ thị không liên thông | Trả rừng, số cạnh n−c |
-| Đồ thị n=0, m=0 | Danh sách chọn rỗng, 0 thành phần |
-| Đỉnh cô lập | Giữ một thành phần riêng, không tự tạo cạnh |
-| Cạnh song song | Không chọn hai cạnh tạo chu trình |
-| Hai cạnh bằng trọng số | Tổng đúng; tập chọn có thể khác tùy tie-break |
-| Đầu mút ngoài [0,n) | IllegalArgumentException |
-| edges hoặc một Edge null | NullPointerException |
-| Tổng trọng số long bị tràn | ArithmeticException do Math.addExact |
-| Uniform matroid hạng 2 với trọng số [7,−1,−3] | Cơ sở tối ưu tổng 6; tập độc lập tối ưu tổng 7 |
+| Sample graph 5 vertices, 8 edges | Selects [AB,AC,BD,DE], total 21 |
+| High-weight self-loop | Does not select self-loop |
+| Edge forming a cycle | Skipped if endpoints already connected |
+| Negative edge needed to join components | Still selected for spanning forest |
+| Three negative edges on a triangle | Picks two edges −2,−3; total −5 for **basis** |
+| Disconnected graph | Returns forest, edge count n−c |
+| Graph n=0, m=0 | Empty selection list, 0 components |
+| Isolated vertex | Kept as its own component, no spurious edges |
+| Parallel edges | Does not pick two edges forming a cycle |
+| Two equal-weight edges | Total correct; selected set may vary by tie-break |
+| Endpoint outside [0,n) | IllegalArgumentException |
+| Null edges or null Edge | NullPointerException |
+| Long total weight overflow | ArithmeticException via Math.addExact |
+| Rank-2 uniform matroid with weights [7,−1,−3] | Optimal basis sums to 6; optimal independent set sums to 7 |
 
-### 14.2. Oracle liệt kê toàn bộ cho đồ thị nhỏ
+### 14.2. Exhaustive Enumeration Oracle for Small Graphs
 
-Để thử Kruskal một cách độc lập, với m cạnh đủ nhỏ có thể liệt kê 2^m tập con:
+To test Kruskal independently, for small enough m edges enumerate all 2^m subsets:
 
-1. Tìm số thành phần liên thông c của **đồ thị gốc** (bỏ qua self-loop khi nối thành phần).
-2. Với từng tập con F, kiểm tra F không có chu trình.
-3. Chỉ giữ những F có đúng **n−c cạnh**; đó là những cơ sở của graphic matroid.
-4. Tính tổng trọng số của từng cơ sở và lấy giá trị lớn nhất.
-5. So sánh với tổng của lời giải Kruskal; đồng thời kiểm tra các cạnh được chọn không có chu trình và số cạnh đúng n−c.
+1. Find the number of connected components c of the **original graph** (ignoring self-loops when connecting components).
+2. For each subset F, verify F has no cycles.
+3. Keep only F with exact size **n−c edges**; those are the bases of the graphic matroid.
+4. Compute total weight of each basis and take the maximum.
+5. Compare against Kruskal's total; also verify selected edges are acyclic and count equals n−c.
 
-Với m lớn, không dùng cách này vì thời gian tăng theo 2^m; đây là **oracle kiểm thử cho đầu vào nhỏ**, không phải lời giải sản xuất.
+For large m this is unusable due to 2^m scaling; it is a **small-input test oracle**, not a production solver.
 
-Có thể kiểm tra thêm maximum-weight independent set bằng cách liệt kê **tất cả** tập cạnh không có chu trình (không ép số cạnh n−c), so sánh với greedy chỉ xét cạnh có trọng số dương. Hai mục tiêu này có thể cho tổng khác nhau khi có cạnh âm.
+One can also test maximum-weight independent set by enumerating **all** acyclic edge sets (without forcing n−c edges) and comparing against greedy run only on positive-weight edges. The two objectives can differ in total weight when negative edges exist.
 
-### 14.3. Kiểm thử tiên đề trao đổi trên tập nền nhỏ
+### 14.3. Testing the Exchange Axiom on Small Ground Sets
 
-Nếu xây dựng một họ I mới và nghi nó là matroid, với tập nền nhỏ:
+When building a new family I suspected of being a matroid, on a small ground set:
 
-- Kiểm tra ∅ thuộc I.
-- Với mọi B độc lập và mọi A⊆B, kiểm tra A độc lập.
-- Với mọi A,B độc lập có |A|<|B|, tìm ít nhất một e∈B\A sao cho A∪{e} độc lập.
+- Check ∅ belongs to I.
+- For every independent B and every A⊆B, check A is independent.
+- For every independent A, B with |A|<|B|, verify there exists at least one e∈B\A such that A∪{e} is independent.
 
-Kiểm thử hữu hạn không thay thế chứng minh tổng quát cho mọi kích thước, nhưng có thể tìm phản ví dụ sớm. Nếu tìm được **một cặp A,B vi phạm (M3)**, đã đủ kết luận mô hình ấy **không phải matroid**.
+Finite testing does not replace a general proof for all sizes, yet can catch counterexamples early. Finding **one pair A, B violating (M3)** suffices to conclude the model is **not a matroid**.
 
-## 15. Checklist áp dụng greedy matroid
+## 15. Checklist for Applying Matroid Greedy
 
-- [ ] Đã xác định chính xác tập nền E và điều kiện độc lập I?
-- [ ] ∅ có hợp lệ và tính di truyền có đúng?
-- [ ] Đã chứng minh hoặc có cơ sở rõ ràng cho tiên đề **trao đổi**?
-- [ ] Mục tiêu là **cơ sở tối ưu** hay **tập độc lập tối ưu**?
-- [ ] Nếu là cơ sở, có xét cả phần tử trọng số âm cần thiết để đủ hạng?
-- [ ] Nếu là tập độc lập bất kỳ, đã xử lý trọng số âm/0 phù hợp?
-- [ ] Hàm mục tiêu thực sự là tổng trọng số từng phần tử cố định?
-- [ ] Đã sắp thứ tự tăng hay giảm đúng với tối thiểu/tối đa?
-- [ ] Independence oracle kiểm tra đúng dưới dữ liệu đầu vào được bảo toàn?
-- [ ] Đã tính chi phí sắp xếp và kiểm tra độc lập trong độ phức tạp?
-- [ ] Nếu là đồ thị, đã xử lý self-loop, cạnh song song, đồ thị không liên thông và cạnh âm?
-- [ ] Nếu hệ tập không là matroid, đã tránh suy diễn định lý greedy mà chưa có chứng minh riêng?
-- [ ] Đã kiểm thử cả ví dụ thành công lẫn một phản ví dụ trao đổi?
+- [ ] Have ground set E and independence condition I been defined precisely?
+- [ ] Is ∅ valid and does the hereditary property hold?
+- [ ] Is the **exchange** axiom proved or solidly justified?
+- [ ] Is the goal an **optimal basis** or an **optimal independent set**?
+- [ ] If a basis, are negative-weight elements included when needed to reach full rank?
+- [ ] If any independent set, are negative/zero weights handled appropriately?
+- [ ] Is the objective truly the sum of fixed per-element weights?
+- [ ] Is the sort ascending vs. descending matching minimization vs. maximization?
+- [ ] Does the independence oracle check accurately while preserving input data?
+- [ ] Are sorting and independence-test costs included in complexity?
+- [ ] For graphs, are self-loops, parallel edges, disconnected graphs, and negative edges handled?
+- [ ] If the system is not a matroid, have you avoided invoking the greedy theorem without a separate proof?
+- [ ] Have both a passing example and an exchange counterexample been tested?
 
-**Kết luận:** sức mạnh của lựa chọn tham lam trên matroid đến từ **tính di truyền và tiên đề trao đổi**, không chỉ từ việc chọn phần tử có điểm cao. Trên một matroid, duyệt phần tử theo trọng số giảm và thêm khi còn độc lập cho **cơ sở có tổng trọng số lớn nhất**. Muốn tìm tập độc lập tùy ý, phải xét tác động của trọng số âm; muốn áp dụng cho ràng buộc khác như knapsack hay lịch trình khoảng, phải kiểm chứng tiên đề hoặc xây dựng chứng minh riêng thay vì mặc định greedy luôn đúng.
+**Conclusion:** the power of greedy choice on a matroid comes from **heredity and the exchange axiom**, not merely from picking high-scoring elements. On a matroid, scanning elements in descending weight order and adding while independent yields a **maximum-weight basis**. To find an arbitrary independent set, account for negative weights; to apply greedy to other constraints like knapsack or interval scheduling, verify the axioms or build a problem-specific proof instead of assuming greedy is always right.

@@ -1,33 +1,33 @@
-# Topology spread, affinity và PodDisruptionBudget trong Alibaba Cloud ACK
+# Topology Spread, Affinity, and PodDisruptionBudget in Alibaba Cloud ACK
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud từ tài khoản/RAM, VPC, ECS và OSS đến cơ sở dữ liệu, Kubernetes, container, serverless, tích hợp sự kiện, giám sát và tối ưu chi phí. Bài thuộc chương **Triển khai và vận hành Kubernetes** này hướng dẫn cách giữ ứng dụng **sẵn sàng phục vụ khi node bị hỏng, một Availability Zone (AZ) gặp sự cố hoặc đội vận hành phải bảo trì node pool**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud spanning accounts/RAM, VPC, ECS, and OSS to databases, Kubernetes, containers, serverless, event integration, monitoring, and cost optimization. This lesson in the **Kubernetes Deployment and Operations** chapter explains how to keep applications **available when a node fails, an Availability Zone (AZ) has an outage, or operations teams maintain node pools**.
 
-Trên **Alibaba Cloud Container Service for Kubernetes (ACK)**, có node ở nhiều Zone chưa đồng nghĩa Pod của ứng dụng đã nằm ở nhiều Zone. Kubernetes scheduler cần được hướng dẫn bằng **`topologySpreadConstraints`**, **node/pod affinity hoặc anti-affinity**. Khi cần bảo trì, **`PodDisruptionBudget` (PDB)** giúp giới hạn số Pod có thể bị *evict có chủ đích* cùng một lúc. Ba nhóm tính năng này giải quyết **ba câu hỏi khác nhau**:
+On **Alibaba Cloud Container Service for Kubernetes (ACK)**, having nodes in multiple Zones does not automatically spread an application's Pods across Zones. The Kubernetes scheduler must be guided using **`topologySpreadConstraints`** and **node/pod affinity or anti-affinity**. For maintenance, **`PodDisruptionBudget` (PDB)** caps how many Pods may be *intentionally evicted* at once. These three feature sets answer **three distinct questions**:
 
-- **Topology spread:** “Các replica nên phân bố *đều đến mức nào* giữa các node/Zone?”
-- **Affinity/anti-affinity:** “Pod này *phải/ưu tiên* chạy ở đâu, gần hoặc xa những Pod nào?”
-- **PDB:** “Trong một thao tác **voluntary eviction** như `kubectl drain` hoặc một lần nâng cấp ACK có drain node, có thể tạm mất bao nhiêu Pod đang phục vụ?”
+- **Topology spread:** "How *evenly* should replicas be distributed across nodes or Zones?"
+- **Affinity/anti-affinity:** "Where *must/should* this Pod run, and near or away from which other Pods?"
+- **PDB:** "During a **voluntary eviction** such as `kubectl drain` or an ACK node upgrade involving drains, how many serving Pods can be temporarily unavailable?"
 
-> **Kết luận cốt lõi:** scheduling policy định hình **vị trí** Pod; PDB định hình **giới hạn gián đoạn tự nguyện**. Không cơ chế nào một mình bảo đảm HA. Cần kết hợp đủ replica, nhiều node/Zone, capacity dự phòng, readiness, graceful termination, storage/network phù hợp và kiểm thử quy trình bảo trì.
+> **Core takeaway:** Scheduling policies shape Pod **placement**; PDBs shape **voluntary disruption limits**. Neither guarantees HA on its own. Combine sufficient replicas, multiple nodes/Zones, spare capacity, readiness, graceful termination, suitable storage/networking, and tested maintenance procedures.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **node, Zone, Region, fault domain, replica, eligible domain và scheduling** trong ACK.
-2. Cấu hình `topologySpreadConstraints` với `topologyKey`, `maxSkew`, `whenUnsatisfiable`, `labelSelector` và `minDomains`; tính được độ lệch trong các ví dụ cụ thể.
-3. Phân biệt **nodeSelector**, **node affinity**, **podAffinity**, **podAntiAffinity** và hard/soft constraints: `requiredDuringSchedulingIgnoredDuringExecution` so với `preferredDuringSchedulingIgnoredDuringExecution`.
-4. Phối hợp **spread theo Zone và hostname** trong một Deployment, hiểu hệ quả khi Zone thiếu node hoặc Pod mới bị `Pending`.
-5. Tạo **PodDisruptionBudget** với `minAvailable` hoặc `maxUnavailable`; đọc `disruptionsAllowed`, `currentHealthy` và `desiredHealthy`.
-6. Phân biệt **voluntary** và **involuntary disruptions**, nhận biết PDB không ngăn node crash, mất Zone, Spot reclaim hoặc trực tiếp xóa Pod.
-7. Phân tích tác động của PDB lên **`kubectl drain` và nâng cấp node pool ACK**, không nhầm với `Deployment RollingUpdate`.
-8. Thực hành trên ACK đa Zone với manifest Kubernetes, lệnh `kubectl`, kiểm thử eviction và runbook bảo trì.
-9. Chẩn đoán `FailedScheduling`, PDB chặn drain, thiếu capacity, thiếu topology labels, ràng buộc storage/taints và đánh đổi chi phí liên Zone.
-10. Thiết kế deployment có khả năng phục hồi mà không tạo các quy tắc scheduling quá cứng gây đình trệ ứng dụng.
+1. Explain **nodes, Zones, Regions, fault domains, replicas, eligible domains, and scheduling** in ACK.
+2. Configure `topologySpreadConstraints` with `topologyKey`, `maxSkew`, `whenUnsatisfiable`, `labelSelector`, and `minDomains`, and calculate skew in concrete examples.
+3. Distinguish **nodeSelector**, **node affinity**, **podAffinity**, **podAntiAffinity**, and hard vs. soft rules: `requiredDuringSchedulingIgnoredDuringExecution` vs. `preferredDuringSchedulingIgnoredDuringExecution`.
+4. Combine **Zone and hostname spread** in one Deployment, understanding the impact when a Zone lacks nodes or new Pods go `Pending`.
+5. Create a **PodDisruptionBudget** with `minAvailable` or `maxUnavailable`, and read `disruptionsAllowed`, `currentHealthy`, and `desiredHealthy`.
+6. Distinguish **voluntary** vs. **involuntary disruptions**, recognizing that PDB does not stop node crashes, Zone loss, Spot reclaims, or direct Pod deletion.
+7. Analyze how PDB affects **`kubectl drain` and ACK node pool upgrades**, without confusing it with `Deployment RollingUpdate`.
+8. Practice on multi-Zone ACK using Kubernetes manifests, `kubectl`, eviction tests, and maintenance runbooks.
+9. Diagnose `FailedScheduling`, PDB-blocked drains, capacity shortages, missing topology labels, storage/taint constraints, and cross-Zone cost trade-offs.
+10. Design resilient deployments without stacking overly rigid scheduling rules that deadlock the application.
 
-## 2. Hình dung cơ chế HA trên ACK
+## 2. Visualizing HA Mechanisms on ACK
 
-Giả sử một API học tập có **4 replica**, chạy trên hai Zone của cùng một Region. Mỗi Zone có ít nhất hai worker node ECS được ACK quản lý. Nếu cả bốn Pod nằm trên đúng một node, một lỗi node sẽ ngắt toàn bộ API; nếu đều nằm trong một Zone, sự cố Zone có thể làm mất cả dịch vụ.
+Suppose a learning API has **4 replicas** running across two Zones in one Region, with at least two ACK-managed ECS worker nodes per Zone. If all four Pods land on a single node, one node failure takes down the entire API; if all land in one Zone, a Zone outage breaks the service.
 
 ~~~mermaid
 flowchart LR
@@ -36,59 +36,59 @@ flowchart LR
   SVC --> ZA2["AZ A: node-a2, web-2"]
   SVC --> ZB1["AZ B: node-b1, web-3"]
   SVC --> ZB2["AZ B: node-b2, web-4"]
-  SPREAD["Topology spread: tối ưu 2 Pod/AZ"] -.-> ZA1
+  SPREAD["Topology spread: ideal 2 Pods/AZ"] -.-> ZA1
   SPREAD -.-> ZB1
-  ANTI["Pod anti-affinity: tránh chung node"] -.-> ZA2
+  ANTI["Pod anti-affinity: avoid same node"] -.-> ZA2
   ANTI -.-> ZB2
-  PDB["PDB minAvailable=3: tối đa 1 eviction khi cả 4 healthy"] -.-> SVC
+  PDB["PDB minAvailable=3: max 1 eviction when all 4 healthy"] -.-> SVC
 ~~~
 
-**Sơ đồ chỉ minh họa bố trí mong muốn**, không có nghĩa mỗi Pod được scheduler “khóa” vĩnh viễn với một node. Khi node bị cordon hoặc mất, controller tạo Pod thay thế và scheduler áp dụng các ràng buộc tại thời điểm lập lịch mới. Những Pod đã chạy không tự động cân bằng lại khi chỉ thêm node vào cluster.
+**The diagram illustrates desired placement**, not that Pods are permanently "locked" to specific nodes. When a node is cordoned or lost, the controller creates replacement Pods and the scheduler evaluates constraints at that new scheduling time. Already-running Pods do not automatically rebalance simply because new nodes join the cluster.
 
-### 2.1. Những lớp thường bị nhầm
+### 2.1. Frequently Confused Layers
 
-| Lớp | Đối tượng điều khiển | Giúp ích | Không tự bảo đảm |
+| Layer | What It Controls | Helps With | Does Not Guarantee |
 | --- | --- | --- | --- |
-| **ACK node pools / ECS / vSwitch** | Nguồn compute, Zone, node count | Có node ở nhiều AZ để chạy workload | Pod tự phân bố đều |
-| **Topology spread** | Quy tắc scheduler tính số replica theo domain | Phân phối Pod giữa Zone/hostname | Thêm node khi thiếu, tự di chuyển Pod đã chạy |
-| **Node affinity** | Nhãn của node | Chọn loại máy, Zone, GPU/SSD, pool ổn định | Tránh nhiều replica dồn cùng node nếu không có rule bổ sung |
-| **Pod affinity** | Nhãn của Pod khác | Ưu tiên co-locate để giảm latency | Độc lập lỗi giữa các replica |
-| **Pod anti-affinity** | Nhãn của Pod khác | Phân tán replica, tránh chung node/Zone | Đủ chỗ cho Pod trong mọi tình huống |
-| **PDB** | Eviction API của Pod được chọn | Giới hạn **evictions tự nguyện** | Ngăn crash, Spot thu hồi, scale-to-zero trực tiếp |
-| **Readiness + termination** | Pod phục vụ/đóng kết nối | Chuyển traffic và đóng request có kiểm soát | Khả năng chạy ứng dụng ở Zone khác |
-| **HPA + node autoscaling** | Replica count và capacity | Bù tải và bổ sung node | Tự xử lý mọi hard constraint hoặc tạo inventory luôn sẵn |
+| **ACK node pools / ECS / vSwitch** | Compute sources, Zones, node counts | Providing nodes in multiple AZs for workloads | Even Pod distribution automatically |
+| **Topology spread** | Scheduler rule counting replicas per domain | Distributing Pods across Zones/hostnames | Adding nodes when missing or moving running Pods |
+| **Node affinity** | Node labels | Selecting machine types, Zones, GPUs/SSDs, stable pools | Preventing replicas from co-locating on one node without extra rules |
+| **Pod affinity** | Labels on other Pods | Co-locating to reduce cross-AZ latency | Failure independence across replicas |
+| **Pod anti-affinity** | Labels on other Pods | Separating replicas across nodes/Zones | Room for Pods under all scenarios |
+| **PDB** | Eviction API for matched Pods | Limiting **voluntary evictions** | Stopping crashes, Spot reclaims, or direct scale-to-zero |
+| **Readiness + termination** | Pod serving / connection closing | Shifting traffic and draining requests cleanly | Running in another Zone |
+| **HPA + node autoscaling** | Replica counts and compute capacity | Absorbing load and provisioning nodes | Satisfying impossible hard rules or guaranteeing ECS stock |
 
-### 2.2. Nhãn topology trên node ACK
+### 2.2. Topology Labels on ACK Nodes
 
-Theo hướng dẫn kiến trúc HA ACK, các node pool ECS thông thường có những nhãn topology như:
+Per ACK HA architecture guides, typical ECS node pools carry topology labels such as:
 
-| Node label | Ý nghĩa | Dùng cho |
+| Node Label | Meaning | Used For |
 | --- | --- | --- |
-| `kubernetes.io/hostname` | Định danh node | Tránh hai replica trên cùng ECS/node |
-| `topology.kubernetes.io/zone` | Availability Zone của node | Chia Pod giữa các AZ trong Region |
-| `topology.kubernetes.io/region` | Region của node | Nhóm miền vùng; một ACK cluster thường triển khai trong một Region |
-| Nhãn tự đặt, ví dụ `workload-tier=stable` | Phân loại node pool | Node affinity hoặc nodeSelector |
-| Nhãn `node.kubernetes.io/instance-type` (nếu có) | Loại ECS instance | Ưu tiên compute phù hợp |
+| `kubernetes.io/hostname` | Node identifier | Avoiding two replicas on the same ECS/node |
+| `topology.kubernetes.io/zone` | Availability Zone of the node | Spreading Pods across AZs in a Region |
+| `topology.kubernetes.io/region` | Region of the node | Regional grouping; one ACK cluster typically runs in one Region |
+| Custom labels, e.g., `workload-tier=stable` | Node pool classification | Node affinity or `nodeSelector` |
+| `node.kubernetes.io/instance-type` (if present) | ECS instance type | Preferring suitable compute |
 
-Kiểm tra trên cluster thật:
+Check on a live cluster:
 
 ~~~bash
-# Chỉ đọc; kubectl đã cấu hình context đúng ACK cluster.
+# Read-only; kubectl configured to the target ACK cluster context.
 kubectl config current-context
 kubectl get nodes -L topology.kubernetes.io/zone,kubernetes.io/hostname
 kubectl get nodes --show-labels
 
-# Kiểm tra node có Ready, Zone và loại node mong muốn.
+# Verify node Ready status, Zone, and expected machine type.
 kubectl describe node <NODE_NAME>
 ~~~
 
-Không mặc định mọi **virtual node/ECI** có cùng cơ chế scheduler như node ECS. Tài liệu ECI-based Pods mô tả thêm ResourcePolicy, cấu hình vSwitch và annotation riêng có thể tác động placement. Bài thực hành chính sử dụng **ACK worker nodes chạy trên ECS**; khi chuyển sang ECI phải rà soát đúng loại ACK, plugin và tính năng theo Region/phiên bản.
+Do not assume **virtual nodes/ECI** behave identically to ECS nodes during scheduling. ECI-based Pod docs cover additional `ResourcePolicy`, vSwitch settings, and annotations affecting placement. The main labs here use **ECS-backed ACK worker nodes**; review cluster-type, plugin, and version-specific docs when using ECI.
 
-## 3. Topology spread constraints: cân bằng replica theo fault domain
+## 3. Topology Spread Constraints: Balancing Replicas Across Fault Domains
 
-Kubernetes hỗ trợ `spec.topologySpreadConstraints` trong **PodSpec**, dùng trực tiếp ở Pod hoặc thông qua `Deployment.spec.template.spec`, StatefulSet, Job và các workload controller khác.
+Kubernetes supports `spec.topologySpreadConstraints` inside **PodSpec**, usable directly or through `Deployment.spec.template.spec`, StatefulSet, Job, and other controllers.
 
-Mẫu cấu hình khái niệm:
+Conceptual configuration:
 
 ~~~yaml
 spec:
@@ -101,53 +101,53 @@ spec:
           app: learning-web
 ~~~
 
-### 3.1. Các trường và ngữ nghĩa
+### 3.1. Fields and Semantics
 
-| Trường | Giá trị | Ý nghĩa |
+| Field | Value | Meaning |
 | --- | --- | --- |
-| `topologyKey` | `topology.kubernetes.io/zone` hoặc `kubernetes.io/hostname` | Node có **cùng giá trị label** là cùng một topology domain |
-| `maxSkew` | Số nguyên dương, ví dụ `1` | Mức chênh tối đa cho phép, tính theo chính sách DoNotSchedule |
-| `whenUnsatisfiable` | `DoNotSchedule` | Nếu đặt Pod làm vi phạm skew, Pod mới **Pending** |
-| `whenUnsatisfiable` | `ScheduleAnyway` | Có thể schedule Pod dù phân bố chưa cân bằng; ưu tiên node cải thiện skew |
-| `labelSelector` | `app: learning-web` | **Pod nào được đếm** để tính phân bố |
-| `minDomains` | Ví dụ `2` | Số eligible domains tối thiểu mong đợi; chỉ dùng cùng `DoNotSchedule` |
-| `nodeAffinityPolicy` | `Honor` hoặc `Ignore` | Có xét nodeAffinity/nodeSelector khi xác định eligible domains không |
-| `nodeTaintsPolicy` | `Honor` hoặc `Ignore` | Có loại node với taint mà Pod không tolerate khỏi phép tính không |
-| `matchLabelKeys` | Ví dụ `pod-template-hash` | Kết hợp giá trị label Pod mới vào selector khi tính matching Pods, có điều kiện phiên bản |
+| `topologyKey` | `topology.kubernetes.io/zone` or `kubernetes.io/hostname` | Nodes sharing the **same label value** form one topology domain |
+| `maxSkew` | Positive integer, e.g., `1` | Maximum allowed imbalance under `DoNotSchedule` rules |
+| `whenUnsatisfiable` | `DoNotSchedule` | If placing the Pod violates skew, the new Pod stays **Pending** |
+| `whenUnsatisfiable` | `ScheduleAnyway` | Schedules the Pod even if imbalanced; prefers nodes that reduce skew |
+| `labelSelector` | `app: learning-web` | **Which Pods are counted** to measure distribution |
+| `minDomains` | e.g., `2` | Minimum expected eligible domains; valid only with `DoNotSchedule` |
+| `nodeAffinityPolicy` | `Honor` or `Ignore` | Whether `nodeAffinity`/`nodeSelector` filters eligible domains |
+| `nodeTaintsPolicy` | `Honor` or `Ignore` | Whether nodes with untolerated taints are excluded from skew math |
+| `matchLabelKeys` | e.g., `pod-template-hash` | Includes matching Pod label values in the selector when counting, version-dependent |
 
-**Quy tắc quan trọng:** `labelSelector` phải khớp với **nhãn thực trên Pod template**. Nếu viết `app=learning-web` ở selector nhưng Pod có `app=web`, scheduler có thể đếm sai, gây kết quả bất ngờ.
+**Key rule:** `labelSelector` must match the **actual labels on the Pod template**. Writing `app=learning-web` in the selector while Pods carry `app=web` causes the scheduler to miscount and misplace Pods.
 
-### 3.2. Skew được tính như thế nào?
+### 3.2. How Is Skew Calculated?
 
-Với `whenUnsatisfiable: DoNotSchedule`, sau khi đặt Pod, số Pod phù hợp trong **domain đích** không được vượt **global minimum + maxSkew**. Global minimum là số matching Pods nhỏ nhất trong các **eligible domains**; nếu số eligible domains nhỏ hơn `minDomains`, global minimum được xem là **0**.
+With `whenUnsatisfiable: DoNotSchedule`, after placing the candidate Pod, the count of matching Pods in the **target domain** must not exceed **global minimum + maxSkew**. Global minimum is the smallest count of matching Pods among **eligible domains**; if fewer than `minDomains` eligible domains exist, global minimum is treated as **0**.
 
-Ví dụ có ba Zone A/B/C đủ điều kiện, đang có:
+Example with three eligible Zones A/B/C:
 
-| Zone | Số matching Pods trước | Nếu đặt Pod mới tại Zone | Số sau, global minimum | Có vi phạm `maxSkew: 1`? |
+| Zone | Matching Pods Before | If Placed in Zone | Count After, Global Min | Violates `maxSkew: 1`? |
 | --- | ---: | --- | --- | --- |
-| A | 2 | A | 3, min vẫn 1, skew = 2 | **Có** |
-| B | 2 | B | 3, min vẫn 1, skew = 2 | **Có** |
-| C | 1 | C | 2, min = 2, skew = 0 | **Không** |
+| A | 2 | A | 3, min still 1, skew = 2 | **Yes** |
+| B | 2 | B | 3, min still 1, skew = 2 | **Yes** |
+| C | 1 | C | 2, min = 2, skew = 0 | **No** |
 
-Khi đang có **[2, 2, 1]**, Pod mới chỉ có thể được đặt vào **C** nếu dùng `DoNotSchedule` và các điều kiện resource/taint khác đều thỏa. Ngược lại, `ScheduleAnyway` coi cân bằng là **một tín hiệu scoring**, không phải điều kiện cứng; Pod có thể vào A khi những tiêu chí scheduler khác thắng điểm.
+Given **[2, 2, 1]**, a new Pod can only land in **C** under `DoNotSchedule` (assuming resources/taints allow). Conversely, `ScheduleAnyway` treats balance as a **scoring signal**, not a hard filter; the Pod could still land in A if other scheduler plugins outweigh it.
 
 ~~~mermaid
 flowchart TD
-  P["Pod mới của learning-web"] --> ELIG["Lọc node: resource, taint, affinity, topologyKey"]
-  ELIG --> COUNT["Đếm matching Pods theo từng Zone/hostname"]
-  COUNT --> SKEW["Giả lập đặt vào từng domain và tính skew"]
+  P["New learning-web Pod"] --> ELIG["Filter nodes: resources, taints, affinity, topologyKey"]
+  ELIG --> COUNT["Count matching Pods per Zone/hostname"]
+  COUNT --> SKEW["Simulate placement per domain and compute skew"]
   SKEW --> MODE{"whenUnsatisfiable?"}
-  MODE -->|"DoNotSchedule"| HARD{"Skew hợp lệ?"}
-  HARD -->|"Có"| BIND["Node có thể được chọn nếu mọi filter khác pass"]
-  HARD -->|"Không"| PENDING["Pod Pending / FailedScheduling"]
-  MODE -->|"ScheduleAnyway"| SCORE["Ưu tiên domain giúp cân bằng, vẫn có thể lệch"]
+  MODE -->|"DoNotSchedule"| HARD{"Skew valid?"}
+  HARD -->|"Yes"| BIND["Node eligible if all other filters pass"]
+  HARD -->|"No"| PENDING["Pod Pending / FailedScheduling"]
+  MODE -->|"ScheduleAnyway"| SCORE["Prefer balancing domain, may still skew"]
 ~~~
 
-**Không nhầm `maxSkew` với số replica tối đa/Zone.** Một Zone có thể chứa nhiều replica; skew chỉ điều chỉnh **chênh lệch** giữa các domain đủ điều kiện.
+**Do not confuse `maxSkew` with maximum replicas per Zone.** One Zone can host many replicas; skew only bounds the **difference** across eligible domains.
 
-### 3.3. `minDomains` và sự đánh đổi giữa tính sẵn sàng và ràng buộc
+### 3.3. `minDomains` and Availability vs. Strictness Trade-Offs
 
-Ví dụ yêu cầu tối thiểu **3 Zone**:
+Example requiring at least **3 Zones**:
 
 ~~~yaml
 topologySpreadConstraints:
@@ -160,30 +160,30 @@ topologySpreadConstraints:
         app: learning-web
 ~~~
 
-Nếu chỉ còn **2 eligible Zones**, global minimum được xem bằng **0**. Khi mỗi Zone đã có 1 replica thì Pod thứ ba được thử vào một Zone sẽ tạo count=2, skew=2, vượt `maxSkew: 1` nên **Pending**, dù node còn CPU/RAM. Đây là hành vi **đúng theo constraint nhưng có thể làm thiếu replica phục vụ**.
+If only **2 eligible Zones** remain, global minimum becomes **0**. Once each Zone holds 1 replica, trying to place a 3rd Pod in either Zone yields count=2, skew=2, exceeding `maxSkew: 1` and leaving the Pod **Pending**, even with spare CPU/RAM. This is **correct per the constraint, yet it reduces serving replicas**.
 
-- **Chọn `minDomains: 3`** khi yêu cầu phân tán ba miền quan trọng đến mức thà để Pending hơn là dồn thêm replica.
-- **Không chọn quá cứng** nếu ứng dụng phải ưu tiên khôi phục năng lực phục vụ sau khi một AZ lỗi. Có thể dùng `ScheduleAnyway` hoặc không dùng `minDomains` trong thiết kế tương ứng.
-- `minDomains` chỉ hợp lệ với `DoNotSchedule`; nếu bỏ trống, hoạt động như giá trị **1**.
-- Cần kiểm tra phiên bản Kubernetes ACK: trường này đã được sử dụng mặc định từ các phiên bản hiện đại, nhưng cluster cũ có thể không hỗ trợ hoặc bị feature gate giới hạn.
+- **Use `minDomains: 3`** when three-domain dispersion is so critical you prefer Pending Pods over packing more replicas into two Zones.
+- **Avoid overly strict rules** if restoring serving capacity after an AZ outage takes priority. Use `ScheduleAnyway` or omit `minDomains` where appropriate.
+- `minDomains` is only valid with `DoNotSchedule`; omitting it behaves like **1**.
+- Check your ACK Kubernetes version: this field is generally available in modern versions, though older clusters may lack support or require feature gates.
 
-### 3.4. Eligible domains: node affinity, taints và nhãn bị thiếu
+### 3.4. Eligible Domains: Node Affinity, Taints, and Missing Labels
 
-Một domain được tính dựa trên **những node đáp ứng chính sách**:
+Domains are determined from **nodes matching policy rules**:
 
-- `nodeAffinityPolicy: Honor`: chỉ tính node thỏa nodeAffinity/nodeSelector của Pod (đây là hành vi mặc định theo tài liệu hiện hành).
-- `nodeAffinityPolicy: Ignore`: khi tính topology spread, không lọc theo node affinity; **không** có nghĩa Pod được schedule lên node vi phạm hard node affinity.
-- `nodeTaintsPolicy: Honor`: loại node có taints không được tolerate khi tính eligible domains.
-- `nodeTaintsPolicy: Ignore`: vẫn tính node có taint trong spread (mặc định); scheduler thực tế vẫn phải thỏa điều kiện taint/toleration để bind Pod.
-- Node thiếu `topologyKey` được chọn sẽ không tham gia phân bố theo key đó; cần rà soát labels toàn bộ node pool.
+- `nodeAffinityPolicy: Honor`: counts only nodes matching the Pod's `nodeAffinity`/`nodeSelector` (current default behavior per docs).
+- `nodeAffinityPolicy: Ignore`: ignores node affinity when computing topology spread; **does not** let the Pod schedule onto nodes violating hard node affinity.
+- `nodeTaintsPolicy: Honor`: excludes nodes with untolerated taints from eligible domains.
+- `nodeTaintsPolicy: Ignore`: includes tainted nodes in spread math (default); the scheduler still enforces taint/toleration checks at bind time.
+- Nodes missing the chosen `topologyKey` are excluded from distribution for that key; audit labels across all node pools.
 
-Nếu đặt cả **zone spread** và **hostname spread**, scheduler xét **cả hai constraints**; với `DoNotSchedule` ở cả hai, một Pod chỉ được đặt nếu cả hai đều hợp lệ. Điều đó cải thiện phân tán, nhưng có thể tăng `Pending` nếu node/Zone không đủ.
+When specifying both **zone spread** and **hostname spread**, the scheduler evaluates **both constraints**; if both use `DoNotSchedule`, a Pod is placed only when both pass. That improves dispersion, though it increases `Pending` risk if nodes or Zones are scarce.
 
-## 4. Affinity và anti-affinity: chọn nơi đặt Pod có điều kiện
+## 4. Affinity and Anti-Affinity: Conditional Pod Placement
 
-### 4.1. `nodeSelector` so với node affinity
+### 4.1. `nodeSelector` vs. Node Affinity
 
-`nodeSelector` là cách ngắn gọn để yêu cầu node có đúng cặp label:
+`nodeSelector` is a concise way to require exact node labels:
 
 ~~~yaml
 spec:
@@ -191,15 +191,15 @@ spec:
     kubernetes.io/os: linux
 ~~~
 
-`nodeAffinity` linh hoạt hơn: match nhiều expressions, danh sách giá trị, ưu tiên có trọng số và hai mức ràng buộc.
+`nodeAffinity` is more expressive: multiple expressions, value lists, weighted preferences, and two enforcement levels:
 
-- **`requiredDuringSchedulingIgnoredDuringExecution`**: **hard** — Pod mới chỉ schedule lên node thỏa yêu cầu.
-- **`preferredDuringSchedulingIgnoredDuringExecution`**: **soft** — scheduler ưu tiên node thỏa, nhưng vẫn có thể chọn node khác nếu không thỏa.
-- **`IgnoredDuringExecution`**: sau khi Pod đã được đặt, nếu label node thay đổi thì Pod **không tự động bị đuổi khỏi node vì rule affinity đó**.
+- **`requiredDuringSchedulingIgnoredDuringExecution`**: **hard** — new Pods only schedule onto matching nodes.
+- **`preferredDuringSchedulingIgnoredDuringExecution`**: **soft** — the scheduler prefers matching nodes, falling back to others if unavailable.
+- **`IgnoredDuringExecution`**: if node labels change after a Pod is scheduled, the Pod **is not automatically evicted because of that affinity rule**.
 
-Nếu có **cả nodeSelector và nodeAffinity**, node phải thỏa **cả hai**. Trong hard node affinity, các `nodeSelectorTerms` kết hợp theo **OR**; các `matchExpressions` trong **một term** kết hợp theo **AND**.
+If **both `nodeSelector` and `nodeAffinity`** are set, nodes must satisfy **both**. Inside hard node affinity, multiple `nodeSelectorTerms` combine with **OR**; multiple `matchExpressions` within **one term** combine with **AND**.
 
-Ví dụ chỉ chạy trên Linux, **ưu tiên** node pool `stable`:
+Example: require Linux, **prefer** the `stable` node pool:
 
 ~~~yaml
 affinity:
@@ -219,11 +219,11 @@ affinity:
               values: ["stable"]
 ~~~
 
-Nhãn `workload-tier=stable` ở ví dụ là **nhãn tự định nghĩa trên node pool**, không phải nhãn luôn có sẵn trên ACK. Khi cấu hình label trong node pool, đánh giá quy tắc ACK giữ/ghi lại labels lúc nâng cấp hoặc thay ECS.
+`workload-tier=stable` is a **custom node pool label**, not an automatic ACK built-in label. When configuring node pool labels, check ACK rules for preserving/reapplying labels during upgrades or ECS replacements.
 
-### 4.2. Pod affinity: đưa hai workload lại gần
+### 4.2. Pod Affinity: Placing Two Workloads Near Each Other
 
-`podAffinity` chọn node dựa trên **sự hiện diện của Pod khác** trong cùng topology domain. Ví dụ web cần gần cache để giảm latency liên AZ:
+`podAffinity` selects nodes based on **co-located Pods** in the same topology domain. For example, placing web Pods near cache Pods to reduce cross-AZ latency:
 
 ~~~yaml
 affinity:
@@ -237,9 +237,9 @@ affinity:
           topologyKey: topology.kubernetes.io/zone
 ~~~
 
-Ý nghĩa: **ưu tiên** Zone đang có Pod `app=course-cache`. Nếu không có cache Pod phù hợp hoặc không có node hợp lệ, web vẫn có thể schedule do đây là **soft rule**. Đừng dùng hard pod affinity một cách máy móc khi cache có thể tự mất; có thể gây vòng phụ thuộc và làm web `Pending`.
+Meaning: **prefer** Zones hosting `app=course-cache` Pods. If no cache Pod or eligible node exists, web Pods can still schedule because this is a **soft rule**. Avoid blindly making pod affinity hard when cache Pods themselves could disappear; that can create circular dependencies and leave web Pods `Pending`.
 
-### 4.3. Pod anti-affinity: tránh đặt replica cùng chỗ
+### 4.3. Pod Anti-Affinity: Separating Replicas
 
 ~~~yaml
 affinity:
@@ -253,94 +253,94 @@ affinity:
           topologyKey: kubernetes.io/hostname
 ~~~
 
-Quy tắc này **ưu tiên tránh** đặt hai `learning-web` trên cùng hostname. Nếu node không đủ, scheduler vẫn có thể co-locate. Nếu thay bằng `requiredDuringSchedulingIgnoredDuringExecution` với hostname, mỗi node chỉ cho phép một Pod matching selector ở cùng domain; 4 replica cần ít nhất 4 node phù hợp — dễ `Pending` khi node pool scale xuống.
+This rule **prefers not** placing two `learning-web` Pods on the same hostname. If nodes are scarce, the scheduler can still co-locate them. Switching to `requiredDuringSchedulingIgnoredDuringExecution` on hostname allows only one matching Pod per node; 4 replicas require at least 4 eligible nodes—easily going `Pending` if a node pool scales down.
 
-**Hard pod anti-affinity theo custom topologyKey** có thể bị admission controller `LimitPodHardAntiAffinityTopology` giới hạn chỉ được dùng `kubernetes.io/hostname`, tùy cấu hình cluster. Để cân bằng cứng theo Zone, `topologySpreadConstraints` thường dễ biểu đạt hơn.
+**Hard pod anti-affinity with custom `topologyKey`** may be restricted to `kubernetes.io/hostname` by the `LimitPodHardAntiAffinityTopology` admission controller depending on cluster configuration. For strict Zone balance, `topologySpreadConstraints` is usually clearer.
 
-### 4.4. Namespace và label selector của pod affinity
+### 4.4. Namespaces and Label Selectors in Pod Affinity
 
-Pod affinity/anti-affinity mặc định xét Pod **cùng namespace** khi không khai báo `namespaces` hay `namespaceSelector`. Nếu match Pod giữa nhiều namespace, phải khai báo namespace selection rõ ràng và kiểm tra rủi ro policy của tổ chức. Không dùng selector `app=web` quá rộng nếu nhiều đội dùng cùng label: có thể tác động lập lịch của các workload không liên quan.
+Without `namespaces` or `namespaceSelector`, pod affinity/anti-affinity checks Pods in the **same namespace**. To match across namespaces, specify namespace selection explicitly and check organizational policy risks. Avoid overly generic selectors like `app=web` if multiple teams share that label, as unrelated workloads could interfere with each other's scheduling.
 
-Inter-pod affinity/anti-affinity đòi hỏi scheduler tính toán nhiều mối quan hệ giữa Pods, có thể làm chậm scheduling ở cụm rất lớn (Kubernetes khuyến nghị cân nhắc khi vượt vài trăm nodes). Với yêu cầu **phân tán số lượng replica** đơn giản, ưu tiên topology spread thay vì tạo hàng trăm hard anti-affinity rules.
+Inter-pod affinity/anti-affinity requires the scheduler to evaluate pairwise Pod relationships, which can slow scheduling in large clusters (Kubernetes recommends caution beyond several hundred nodes). For simple **replica dispersion**, prefer `topologySpreadConstraints` over large numbers of hard anti-affinity rules.
 
-### 4.5. Chọn cơ chế theo ý định
+### 4.5. Choosing the Right Mechanism by Intent
 
-| Ý định | Cơ chế ưu tiên | Ví dụ |
+| Intent | Preferred Mechanism | Example |
 | --- | --- | --- |
-| Giữ Pod trên node Linux/GPU | Hard node affinity / nodeSelector | `kubernetes.io/os=linux` |
-| Ưu tiên node pool ECS On-Demand | Soft node affinity | `workload-tier=stable` |
-| Phân bố 6 replica lên 3 AZ | Topology spread theo `zone` | `maxSkew: 1` |
-| Không muốn hai replicas chung node | Topology spread theo `hostname` hoặc pod anti-affinity | Hard/soft tùy năng lực node pool |
-| Đặt web gần cache cùng AZ | Pod affinity theo `zone` | `app=course-cache` |
-| Đảm bảo ít nhất N Pod healthy khi drain | PDB | `minAvailable: 3` |
-| Chuyển traffic trước khi Pod tắt | Readiness, preStop, termination | App đóng kết nối/graceful shutdown |
+| Keep Pods on Linux/GPU nodes | Hard node affinity / `nodeSelector` | `kubernetes.io/os=linux` |
+| Prefer On-Demand/stable ECS pool | Soft node affinity | `workload-tier=stable` |
+| Spread 6 replicas across 3 AZs | Topology spread by `zone` | `maxSkew: 1` |
+| Avoid two replicas on one node | Topology spread by `hostname` or pod anti-affinity | Hard/soft depending on pool capacity |
+| Place web near cache in same AZ | Pod affinity by `zone` | `app=course-cache` |
+| Keep at least N Pods healthy during drain | PDB | `minAvailable: 3` |
+| Shift traffic before Pod stops | Readiness, `preStop`, termination | Graceful connection close/shutdown |
 
-**Ràng buộc hard không thay thế capacity.** Nếu không có node đủ CPU, memory, volume topology hoặc đúng label, scheduler không thể tự tạo một vị trí hợp lệ. Cần node autoscaling có thể cấp phát đúng AZ/type và quan sát lý do `FailedScheduling`.
+**Hard constraints do not create capacity.** Without nodes having enough CPU, memory, volume topology, or matching labels, the scheduler cannot invent valid slots. Ensure node autoscaling can provision in the right AZ/instance type and monitor `FailedScheduling` reasons.
 
-## 5. PodDisruptionBudget: kiểm soát eviction có chủ đích
+## 5. PodDisruptionBudget: Controlling Intentional Evictions
 
-**PodDisruptionBudget (PDB)** là resource `policy/v1` mô tả số Pod khỏe mạnh cần duy trì khi một actor dùng **Eviction API** để thực hiện **voluntary disruption**. Ví dụ: người vận hành chạy `kubectl drain`, hoặc ACK thay system disk/nâng cấp node pool và cần chuyển Pod sang node khác.
+A **PodDisruptionBudget (PDB)** is a `policy/v1` resource specifying how many healthy Pods must remain when an actor uses the **Eviction API** to perform a **voluntary disruption**—such as `kubectl drain`, or ACK replacing system disks / upgrading node pools and migrating Pods elsewhere.
 
-Không phải mọi việc mất Pod đều chịu giới hạn PDB.
+Not every Pod loss is governed by a PDB.
 
-### 5.1. Voluntary và involuntary disruption
+### 5.1. Voluntary vs. Involuntary Disruptions
 
-| Tình huống | Loại gián đoạn | PDB có chặn được? |
+| Scenario | Disruption Type | Can PDB Block It? |
 | --- | --- | --- |
-| `kubectl drain` dùng Eviction API | **Voluntary** | **Có**, nếu PDB phù hợp và Eviction API được tôn trọng |
-| ACK upgrade node pool có drain trước khi thay node | **Voluntary** | **Có**, theo quy trình ACK hỗ trợ |
-| Node autoscaler thu hẹp node bằng eviction | **Voluntary** khi eviction được dùng | **Có** nếu thành phần tôn trọng PDB |
-| ECS host đột ngột hỏng / node mất điện | **Involuntary** | **Không** |
-| Cả Availability Zone mất kết nối | **Involuntary** | **Không** |
-| Spot ECS bị thu hồi bắt buộc | **Involuntary** | **Không bảo đảm**; dù controller dự báo trước, PDB không giữ máy lại |
-| `kubectl delete pod` trực tiếp | Không đi qua budget-aware Eviction API | **Không được PDB chặn như drain** |
-| Deployment rolling update | Controller thay Pod theo rollout strategy | **PDB không giới hạn trực tiếp** việc rollout |
-| `kubectl scale deployment` giảm replicas | Thay đổi desired state của controller | **Không được PDB bảo vệ như một eviction** |
+| `kubectl drain` using Eviction API | **Voluntary** | **Yes**, if PDB matches and Eviction API is honored |
+| ACK node pool upgrade draining before node swap | **Voluntary** | **Yes**, per supported ACK workflow |
+| Node autoscaler shrinking nodes via eviction | **Voluntary** when eviction is used | **Yes** if the component respects PDBs |
+| Sudden ECS host crash / power loss | **Involuntary** | **No** |
+| Entire Availability Zone loses connectivity | **Involuntary** | **No** |
+| Forced Spot ECS reclamation | **Involuntary** | **Not guaranteed**; even with advance notice, PDB cannot keep the VM alive |
+| Direct `kubectl delete pod` | Bypasses budget-aware Eviction API | **Not blocked by PDB like drain** |
+| Deployment rolling update | Controller replaces Pods per rollout strategy | **PDB does not directly govern** rollouts |
+| `kubectl scale deployment` reducing replicas | Updates controller desired state | **Not protected by PDB as an eviction** |
 
-**PDB không phải “công tắc chống xóa Pod”**. Nó bảo vệ tính sẵn sàng **trong những thao tác tự nguyện có tôn trọng Eviction API**; còn node hỏng, mất AZ và người dùng xóa Pod trực tiếp phải được ứng dụng tự chịu lỗi bằng replica, health check, persistence và retry.
+**A PDB is not an "anti-delete switch."** It preserves availability **during compliant voluntary operations using the Eviction API**; node crashes, AZ outages, and direct Pod deletions must be tolerated via replicas, health checks, persistence, and retries.
 
-### 5.2. `minAvailable` và `maxUnavailable`
+### 5.2. `minAvailable` and `maxUnavailable`
 
-Một PDB thông thường chọn nhóm Pod bằng `spec.selector.matchLabels` và đặt **duy nhất một** trong hai phương án:
+A typical PDB selects Pods via `spec.selector.matchLabels` and sets **exactly one** of:
 
-- `minAvailable`: số lượng hoặc tỷ lệ Pod khỏe mạnh **ít nhất** cần duy trì.
-- `maxUnavailable`: số lượng hoặc tỷ lệ Pod **được phép không sẵn sàng** so với desired replicas của controller.
+- `minAvailable`: minimum count or percentage of Pods that must remain healthy.
+- `maxUnavailable`: maximum count or percentage of Pods allowed to be unavailable relative to controller desired replicas.
 
-Ví dụ Deployment **4 replicas**, tất cả đều `Ready`:
+Example Deployment with **4 replicas**, all `Ready`:
 
-| PDB | Số healthy cần duy trì (mong đợi) | `disruptionsAllowed` ban đầu |
+| PDB | Healthy Pods Required (Expected) | Initial `disruptionsAllowed` |
 | --- | ---: | ---: |
 | `minAvailable: 3` | 3 | **1** |
 | `maxUnavailable: 1` | 3 | **1** |
-| `minAvailable: 100%` | 4 | **0** — drain không có chỗ |
-| `maxUnavailable: 0` | 4 | **0** — drain bị chặn |
+| `minAvailable: 100%` | 4 | **0** — drain has no room |
+| `maxUnavailable: 0` | 4 | **0** — drain blocked |
 | `minAvailable: 50%` | 2 | **2** |
 | `maxUnavailable: 25%` | 3 | **1** |
 
-Khi dùng phần trăm, Kubernetes **làm tròn lên** số Pod tương ứng. Ví dụ với 3 replicas, `maxUnavailable: "30%"` cho phép **ceil(0,9) = 1** Pod, tương đương có thể có hơn 30% không sẵn sàng. Không dùng tỷ lệ mà không kiểm tra kết quả làm tròn tại replica count nhỏ.
+When using percentages, Kubernetes **rounds up** the Pod count. For instance, with 3 replicas, `maxUnavailable: "30%"` permits **ceil(0.9) = 1** Pod, allowing over 30% unavailability. Never use percentages without checking rounding at small replica counts.
 
-Giả sử PDB `minAvailable: 3` và Deployment mong muốn 4 replica:
+With `minAvailable: 3` and 4 desired replicas:
 
 ~~~text
 Desired replicas = 4
 Current healthy = 4
 Desired healthy = 3
-Disruptions allowed = 1   # có thể evict một Pod Ready
+Disruptions allowed = 1   # one Ready Pod may be evicted
 
-Sau khi một Pod đã mất Ready:
+After one Pod loses Ready:
 Current healthy = 3
 Desired healthy = 3
-Disruptions allowed = 0   # chờ hồi phục
+Disruptions allowed = 0   # wait for recovery
 
-Khi replacement Pod Ready:
+When replacement Pod turns Ready:
 Current healthy = 4
 Desired healthy = 3
-Disruptions allowed = 1   # mới tiếp tục drain
+Disruptions allowed = 1   # drain may proceed
 ~~~
 
-**Chú ý:** tình trạng thực có thể phụ thuộc Pod `Ready`, scale của controller, các eviction đã cấp phép và thời điểm PDB controller cập nhật status. Không tự tính trong script rồi coi là authoritative; quan sát `kubectl get pdb`.
+**Note:** Live status depends on Pod `Ready` state, controller scale, granted evictions, and PDB controller sync timing. Never compute `disruptionsAllowed` in a script and treat it as authoritative; read `kubectl get pdb`.
 
-### 5.3. Mẫu PDB và điều kiện selector
+### 5.3. Sample PDB and Selector Rules
 
 ~~~yaml
 apiVersion: policy/v1
@@ -356,43 +356,43 @@ spec:
   unhealthyPodEvictionPolicy: AlwaysAllow
 ~~~
 
-- **Selector phải khớp** Pod template do Deployment/StatefulSet quản lý. Nếu không chọn được Pod nào, PDB không bảo vệ workload dự kiến.
-- `unhealthyPodEvictionPolicy: AlwaysAllow` cho phép eviction các **Running Pod chưa healthy**, giúp node drain không kẹt chỉ vì một Pod `CrashLoopBackOff` hoặc chưa `Ready`. Các Pod **khỏe mạnh** vẫn phải tuân thủ budget. Kiểm tra **phiên bản Kubernetes/ACK** hỗ trợ trường này trước khi áp dụng.
-- Giá trị mặc định khi không chỉ định tương đương **`IfHealthyBudget`**: Pod đang Running nhưng không khỏe chỉ được evict khi ứng dụng đáp ứng ngưỡng budget. Điều này an toàn theo một số tình huống, nhưng có thể chặn bảo trì khi Pod lỗi dai dẳng.
-- Không chọn **cùng một Pod bởi nhiều PDB khác nhau**; eviction có thể bị từ chối vì selector chồng lấn.
-- Với Deployment/HPA, PDB dựa trên số replicas **mong muốn từ owner** tại thời điểm hiện tại; cần kiểm thử lại khi HPA thay đổi scale.
+- **Selector must match** the Pod template managed by the Deployment/StatefulSet. Matching zero Pods protects nothing.
+- `unhealthyPodEvictionPolicy: AlwaysAllow` allows evicting **Running but unhealthy Pods**, preventing drains from stalling solely on a `CrashLoopBackOff` or unready Pod. **Healthy** Pods still respect the budget. Verify **Kubernetes/ACK version support** before using this field.
+- The default when omitted behaves like **`IfHealthyBudget`**: Running unhealthy Pods can only be evicted if the app already meets the healthy budget. While protective in some cases, it can block maintenance when a broken Pod stays stuck.
+- Never let **multiple PDBs select the same Pod**; overlapping selectors can cause evictions to be rejected.
+- With Deployment + HPA, PDB tracks the **current desired replicas** from the owner; re-verify behavior as HPA scales.
 
-### 5.4. PDB và readiness
+### 5.4. PDB and Readiness
 
-PDB tính **healthy Pods** chủ yếu từ điều kiện `Ready`, không đo trực tiếp “request API có thành công không”. Vì vậy:
+PDB counts **healthy Pods** primarily via the `Ready` condition, not whether business API requests succeed. Consequently:
 
-- Pod có thể `Running` nhưng **không Ready** nếu readiness probe lỗi.
-- Pod `Ready` có thể vẫn xử lý lỗi ứng dụng nếu readiness probe không đúng.
-- PDB phải đi cùng **readinessProbe**, graceful termination, connection draining và cơ chế reschedule.
-- Một Pod thay thế chưa Ready **không tạo thêm disruption allowance**.
+- A `Running` Pod is **not healthy** if its readiness probe fails.
+- A `Ready` Pod might still return application errors if its readiness probe is poorly written.
+- Combine PDB with **readinessProbe**, graceful termination, connection draining, and rescheduling.
+- A newly created replacement Pod that is not yet `Ready` **does not restore `disruptionsAllowed`**.
 
-**Ví dụ PDB sai:** Deployment chỉ có **1 replica** và `minAvailable: 1` sẽ không cho voluntary eviction của replica duy nhất. Với ACK node pool cần bảo trì, drain có thể chờ vô hạn hoặc hết timeout. Giải pháp thường là **tăng replica/capacity**, không xóa PDB hoặc dùng `--force` tùy tiện.
+**Misconfigured PDB example:** A **1-replica** Deployment with `minAvailable: 1` permits zero voluntary evictions. During ACK node pool maintenance, drains can hang indefinitely or time out. The real fix is **adding replicas and capacity**, not deleting PDBs or blindly passing `--force`.
 
-## 6. Kết hợp ba cơ chế trong một Deployment trên ACK
+## 6. Combining All Three Mechanisms in One ACK Deployment
 
-### 6.1. Mục tiêu triển khai
+### 6.1. Deployment Goals
 
-Ví dụ tạo workload `learning-web` với:
+Example `learning-web` workload:
 
-- **4 replicas** của một web server minh họa.
-- **2 Zones** có node pool ACK, tổng ít nhất **4 worker nodes** để thử phân tán.
-- **Soft topology spread theo Zone và hostname** nhằm ưu tiên 2/2 mà vẫn có thể schedule khi một Zone thiếu capacity.
-- **Soft pod anti-affinity** để tránh hai replica chung node khi có đủ nguồn.
-- **Soft node affinity** ưu tiên node có nhãn tự tạo `workload-tier=stable`, nhưng không bắt buộc.
-- **PDB `minAvailable: 3`** để drain không đồng thời làm mất hơn một healthy Pod ở trạng thái đủ 4 healthy.
-- **RollingUpdate** đặt riêng `maxSurge: 1` và `maxUnavailable: 0`, vì PDB không giới hạn trực tiếp rollout.
-- Readiness/liveness probes, resource requests và graceful termination.
+- **4 replicas** of an illustrative web server.
+- **2 Zones** in ACK node pools with at least **4 worker nodes** total to test dispersion.
+- **Soft topology spread by Zone and hostname** to prefer a 2/2 split while still scheduling if one Zone runs out of capacity.
+- **Soft pod anti-affinity** to avoid co-locating replicas on the same node when resources allow.
+- **Soft node affinity** preferring custom-labeled `workload-tier=stable` nodes without hard lock-in.
+- **PDB `minAvailable: 3`** so drains disrupt at most one healthy Pod when all 4 are healthy.
+- **RollingUpdate** with explicit `maxSurge: 1` and `maxUnavailable: 0`, because PDB does not govern rollouts.
+- Readiness/liveness probes, resource requests, and graceful termination.
 
-**Vì sao dùng soft spread ở ví dụ này?** Nếu Zone A không còn capacity, scheduler vẫn được đặt Pod lên Zone B để duy trì số replica phục vụ, đổi lại phân bố có thể lệch 1–3 hoặc 0–4. Với ứng dụng có yêu cầu phân tán Zone nghiêm ngặt hơn mức phục vụ, có thể chuyển một số rule sang `DoNotSchedule`, nhưng phải chấp nhận `Pending` và thiết kế fallback.
+**Why use soft spread here?** If Zone A runs out of capacity, the scheduler can still place Pods in Zone B to maintain serving capacity, trading off an uneven split like 1–3 or 0–4. For workloads requiring strict Zone dispersion over serving capacity, switch selected rules to `DoNotSchedule`, accepting `Pending` Pods and designing fallbacks.
 
-### 6.2. Manifest đầy đủ cho lab
+### 6.2. Complete Lab Manifest
 
-Lưu dưới tên tự chọn, ví dụ `learning-web-ha.yaml`, **ở môi trường lab do bạn kiểm soát** (bài này chỉ cung cấp nội dung, không tự ghi file vào cluster):
+Save under any chosen name, e.g., `learning-web-ha.yaml`, **in your own controlled lab directory** (this lesson provides the manifest text without writing cluster files directly):
 
 ~~~yaml
 apiVersion: v1
@@ -509,76 +509,76 @@ spec:
   unhealthyPodEvictionPolicy: AlwaysAllow
 ~~~
 
-**Đây là manifest minh họa cơ chế scheduling**, không phải cấu hình bảo mật/hiệu năng production. `nginx:stable-alpine` là image demo; trong hệ thống thật phải dùng image đã được đánh giá, version/digest cố định và cấu hình non-root, NetworkPolicy, secret, resource tuning phù hợp.
+**This manifest illustrates scheduling mechanics**, not production security or performance tuning. `nginx:stable-alpine` is a demo image; production must use vetted images pinned by version/digest with non-root settings, NetworkPolicies, secrets, and tuned resources.
 
-**`preStop: sleep 5` chỉ mô phỏng khoảng chờ** khi container bị kết thúc, không đảm bảo mọi request đang chạy hoàn tất. Ứng dụng thật cần ngừng nhận kết nối mới, làm sạch trạng thái, phối hợp readiness/Service endpoint update và đóng connection trong `terminationGracePeriodSeconds`. Với job dài, cần checkpoint bên ngoài Pod.
+**`preStop: sleep 5` only simulates a shutdown pause** and does not guarantee all active requests finish. Real apps must stop accepting new connections, clean up state, align with readiness/Service endpoint sync, and close connections within `terminationGracePeriodSeconds`. Long jobs need external checkpoints.
 
-### 6.3. Tại sao không nhồi mọi hard rule vào cùng manifest?
+### 6.3. Why Not Cram Every Hard Rule into One Manifest?
 
-Nếu cùng lúc buộc:
+If you simultaneously enforce:
 
-- `nodeAffinity required` chỉ cho node pool A,
-- `podAntiAffinity required` trên hostname,
-- `topologySpreadConstraints DoNotSchedule` theo 3 Zone,
+- hard `nodeAffinity` pinning to pool A,
+- hard `podAntiAffinity` by hostname,
+- `topologySpreadConstraints DoNotSchedule` across 3 Zones,
 - `minDomains: 3`,
 - PDB `minAvailable: 100%`,
 
-thì chỉ một node pool không đủ capacity hoặc một Zone lỗi có thể khiến **Pod mới Pending** trong khi PDB **không cho phép drain node cũ**. Kết quả bảo trì bị kẹt và hệ thống không bổ sung được replica. Đó không phải “HA nghiêm ngặt”, mà là **ràng buộc tự gây deadlock**.
+then a single pool running low on capacity or one Zone outage leaves **new Pods Pending** while the PDB **blocks draining old nodes**. Maintenance stalls and missing replicas cannot recover. That is not "strict HA"—it is a **self-inflicted scheduling deadlock**.
 
-**Cách cân bằng:** đặt **hard** chỉ cho yêu cầu bất biến như kiến trúc CPU/OS, security isolation hoặc volume bắt buộc; dùng **soft** cho topology/cost preference khi cần ưu tiên uptime; đặt PDB cho mức gián đoạn cho phép; chuẩn bị node pool có capacity thay thế.
+**How to balance:** Keep **hard** rules only for invariants like CPU/OS architecture, security isolation, or mandatory volume locality; use **soft** rules for topology/cost preferences when uptime matters most; size PDBs for tolerable disruption; and maintain spare node pool capacity.
 
-## 7. ACK multi-Zone: kiểm tra hạ tầng trước khi đòi Pod spread
+## 7. Multi-Zone ACK: Verify Infrastructure Before Demanding Pod Spread
 
-### 7.1. Node pool cần hiện diện ở nhiều AZ
+### 7.1. Node Pools Must Span Multiple AZs
 
-ACK docs khuyến nghị:
+ACK docs recommend:
 
-1. Cấu hình **nhiều vSwitch ở các Zone** khi tạo node pool hoặc nhiều node pools tương ứng.
-2. Cân nhắc scaling policy **Distribution Balancing** để phân bố ECS worker nodes qua AZ.
-3. Xem xét **deployment sets** nhằm hạn chế nhiều ECS cùng vật lý host khi sản phẩm hỗ trợ.
-4. Đảm bảo node pools có **số node Ready và capacity đủ** cho tất cả replicas, bao gồm headroom khi bảo trì.
-5. Kiểm tra nhãn `topology.kubernetes.io/zone`, `kubernetes.io/hostname` sau khi node được thêm hoặc thay.
-6. Rà soát **taints/tolerations, node selectors, StorageClass, quotas, Pod IP và vSwitch IP** — tất cả có thể ảnh hưởng scheduling.
-7. Nếu có cluster autoscaler, thử tình huống Pod Pending; xác minh autoscaler thực sự có thể mở rộng **đúng Zone/instance type**.
+1. Configuring **multiple vSwitches across Zones** when creating a node pool, or using separate per-Zone pools.
+2. Considering **Distribution Balancing** scaling policies to balance ECS worker nodes across AZs.
+3. Evaluating **deployment sets** to spread ECS instances across physical hosts where supported.
+4. Ensuring node pools have enough **Ready nodes and capacity** for all replicas plus maintenance headroom.
+5. Verifying `topology.kubernetes.io/zone` and `kubernetes.io/hostname` labels after nodes join or rotate.
+6. Reviewing **taints/tolerations, node selectors, StorageClasses, quotas, Pod IPs, and vSwitch IPs**—all affect scheduling.
+7. If using cluster autoscaler, testing Pending Pod scenarios to prove it can actually scale in **the required Zone and instance type**.
 
-Kubernetes không thể đảm bảo 4 replicas phân bố 2/2 nếu ACK chỉ có worker nodes đủ điều kiện ở **một Zone**. Tương tự, một PVC cloud disk **chỉ mount hợp lệ trong Zone cụ thể** có thể chặn Pod chuyển Zone dù spread policy muốn phân tán.
+Kubernetes cannot distribute 4 replicas 2/2 if ACK only has eligible worker nodes in **one Zone**. Likewise, a cloud disk PVC **bound to a specific Zone** can block a Pod from shifting Zones regardless of spread rules.
 
-### 7.2. So sánh trạng thái mong muốn và quan sát
+### 7.2. Comparing Desired State vs. Reality
 
 ~~~bash
-# Chỉ đọc; đảm bảo kubeconfig đang trỏ đúng ACK cluster.
+# Read-only; verify kubectl points to the right ACK cluster.
 kubectl config current-context
 kubectl get nodes -o wide
 kubectl get nodes -L topology.kubernetes.io/zone,kubernetes.io/hostname
 
-# Sau khi apply manifest ở lab:
+# After applying the lab manifest:
 kubectl -n demo-ha get deploy learning-web
 kubectl -n demo-ha get pods -o wide -l app=learning-web
 kubectl -n demo-ha get pdb learning-web-pdb -o wide
 
-# Nếu cần biết lý do placement:
+# To inspect placement reasoning:
 kubectl -n demo-ha describe pod <POD_NAME>
 kubectl -n demo-ha get events --sort-by=.lastTimestamp
 ~~~
 
-Một Pod `Running` không chứng minh rule đã tạo phân bố 2/2; phải **map Pod → Node → Zone** và đếm thực tế. `kubectl get pods -o wide` hiển thị Node; dùng `kubectl get nodes -L topology.kubernetes.io/zone` để ghép Node với Zone.
+A `Running` Pod does not prove a 2/2 split; **map Pod → Node → Zone** and count explicitly. `kubectl get pods -o wide` shows each Pod's Node, and `kubectl get nodes -L topology.kubernetes.io/zone` maps Nodes to Zones.
 
-### 7.3. Tương tác với lưu trữ, mạng và các nguồn compute khác
+### 7.3. Interactions with Storage, Networking, and Compute Types
 
-| Thành phần | Rủi ro khi trải nhiều Zone | Cách xử lý |
+| Component | Multi-Zone Risk | Mitigation |
 | --- | --- | --- |
-| **Alibaba Cloud Disk CSI/PVC** | Disk/PV có topology Zone; Pod sang Zone khác có thể không attach volume | Kiểm tra PV `nodeAffinity`, StorageClass binding mode, thiết kế volume/replication |
-| **NAS / object storage OSS** | Dùng tài nguyên qua mạng, latency/permission/cost khác nhau | Chọn dịch vụ phù hợp, đo băng thông và SLA |
-| **RDS/PolarDB** | Replica web nhiều Zone nhưng DB primary vẫn là điểm nghẽn | Dùng HA database và kết nối/failover được thiết kế |
-| **Ingress/ALB/NLB** | Backend nằm ở nhiều AZ nhưng load balancer/target health có giới hạn | Cấu hình đủ Zone, health checks và graceful draining |
-| **ECS Spot node pools** | Node có thể bị thu hồi ngoài ý muốn | Baseline On-Demand cho dịch vụ trọng yếu, không dựa vào PDB ngăn reclaim |
-| **ECI virtual nodes** | Scheduler/resource policy, annotation và inventory khác ECS | Đọc hướng dẫn ACK/ECI đúng cluster type và version |
-| **Cross-zone traffic** | Phí mạng và latency có thể tăng | Đo traffic, colocate khi phù hợp, không tối ưu chi phí bằng cách bỏ HA |
-| **vSwitch/IP quota** | Zone còn CPU nhưng hết IP cho Pod/node | Giám sát quota ENI/Pod IP, chọn vSwitch có headroom |
+| **Alibaba Cloud Disk CSI/PVC** | Disk/PV is Zone-bound; Pod in another Zone cannot attach | Check PV `nodeAffinity`, StorageClass binding mode, design volume/replication |
+| **NAS / OSS object storage** | Accessed over network; varying latency, permissions, and costs | Pick fitting storage tier; measure bandwidth and SLA |
+| **RDS/PolarDB** | Web replicas span Zones, yet primary DB remains a bottleneck | Use HA database deployments and tested failover connections |
+| **Ingress/ALB/NLB** | Backends span AZs, yet LB/target health has limits | Configure multi-Zone LB, health checks, and graceful draining |
+| **ECS Spot node pools** | Nodes can be reclaimed involuntarily | Keep an On-Demand baseline for critical services; never rely on PDB against reclaims |
+| **ECI virtual nodes** | Scheduling/resource policies, annotations, and stock differ from ECS | Check ACK/ECI guidance for your cluster type and version |
+| **Cross-zone traffic** | Network fees and latency can increase | Measure traffic, co-locate judiciously without sacrificing HA |
+| **vSwitch/IP quota** | Zone has spare CPU yet runs out of Pod/node IPs | Monitor ENI/Pod IP quotas and size vSwitches with headroom |
 
-## 8. PDB khi drain và nâng cấp node pool ACK
+## 8. PDB During Drains and ACK Node Pool Upgrades
 
-### 8.1. Luồng hoạt động
+### 8.1. Execution Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -588,369 +588,369 @@ sequenceDiagram
   participant N as Node A
   participant RS as ReplicaSet
   participant S as Scheduler/Nodes B,C
-  OP->>API: Cordon node A và request Eviction
-  API->>PDB: Kiểm tra disruptionsAllowed
-  alt Budget còn chỗ
+  OP->>API: Cordon node A and request Eviction
+  API->>PDB: Check disruptionsAllowed
+  alt Budget permits
     PDB-->>API: Allow eviction
-    API->>N: Kết thúc Pod theo grace period
-    RS->>API: Tạo replacement Pod
-    API->>S: Schedule theo spread + affinity
-    S-->>PDB: Pod mới Ready
-    OP->>API: Tiếp tục eviction tiếp theo
-  else Budget bằng 0
-    PDB-->>API: Reject eviction tạm thời
-    OP->>API: Retry đến khi healthy trở lại hoặc timeout
+    API->>N: Terminate Pod per grace period
+    RS->>API: Create replacement Pod
+    API->>S: Schedule per spread + affinity
+    S-->>PDB: New Pod becomes Ready
+    OP->>API: Proceed to next eviction
+  else Budget is 0
+    PDB-->>API: Temporarily reject eviction
+    OP->>API: Retry until healthy recovers or timeout
   end
 ~~~
 
-**ACK nâng cấp node pool bằng phương án thay system disk** sẽ **drain** trước, evict Pods sang node còn hoạt động và tôn trọng PDB. Tài liệu ACK cập nhật 2026 nêu thời gian chờ **drain mặc định 30 phút**; nếu Pod không di chuyển xong trong khoảng này, tác vụ nâng cấp có thể bị dừng để giữ tính ổn định. Đây là mô tả cho loại quy trình ACK tương ứng, không phải tất cả thao tác cập nhật node đều drain giống nhau.
+**ACK node pool upgrades using system disk replacement** **drain** first, evicting Pods to healthy nodes while honoring PDBs. ACK documentation updated in 2026 notes a **default drain timeout of 30 minutes**; if Pods fail to migrate within that window, the upgrade task may halt to preserve stability. This describes the corresponding ACK upgrade flow; not all node update modes drain identically.
 
-### 8.2. PDB khác Deployment RollingUpdate
+### 8.2. PDB vs. Deployment RollingUpdate
 
-**Khi nâng cấp image của Deployment:**
+**During a Deployment image rollout:**
 
-- `strategy.rollingUpdate.maxUnavailable` và `maxSurge` điều khiển thứ tự thay Pod của chính Deployment.
-- PDB **không hạn chế trực tiếp** controller thực hiện rolling update, dù những Pod chưa Ready do rollout vẫn làm giảm `disruptionsAllowed` cho hoạt động drain khác.
-- Vì vậy phải cấu hình **cả** rollout strategy và PDB; không chỉ PDB.
+- `strategy.rollingUpdate.maxUnavailable` and `maxSurge` control Pod replacement order for that Deployment.
+- PDB **does not directly constrain** the Deployment controller during rolling updates, though unready Pods from a rollout still reduce `disruptionsAllowed` for concurrent drains.
+- Configure **both** rollout strategy and PDB, never PDB alone.
 
-**Khi nâng cấp node pool:**
+**During a node pool upgrade:**
 
-- Việc thay node dẫn tới eviction nhiều workload khác nhau trên cùng node.
-- Mỗi workload có PDB riêng; ACK/drain phải tôn trọng những PDB chọn Pod bị evict.
-- Nếu Pod của bất kỳ workload quan trọng nào bị PDB chặn và không thể phục hồi quota, node upgrade có thể chờ hết timeout.
-- Không tăng số node nâng cấp đồng thời lớn hơn **khả năng chịu lỗi thực tế**; nhiều PDB trên các workload không đồng nghĩa đảm bảo toàn bộ cluster vẫn đủ capacity.
+- Replacing a node triggers eviction across diverse workloads co-located on that node.
+- Each workload has its own PDB; ACK/drain respects every applicable PDB.
+- If any critical workload's Pod is blocked by its PDB without capacity to recover, the node upgrade may time out.
+- Never set concurrent node upgrades higher than **actual fault tolerance**; having PDBs on individual apps does not guarantee whole-cluster capacity.
 
-### 8.3. Vì sao PDB có thể làm bảo trì bế tắc?
+### 8.3. Why Can a PDB Deadlock Maintenance?
 
-Ví dụ Deployment **4 replica**, `minAvailable: 3`, nhưng hiện **chỉ có 3 Ready** vì một Pod đang Pending do hard affinity/thiếu resource. Khi operator chạy `kubectl drain`, `disruptionsAllowed=0` nên eviction của Pod healthy không được duyệt. Cần:
+Suppose a **4-replica** Deployment has `minAvailable: 3`, yet **only 3 Pods are Ready** because the 4th is Pending due to hard affinity or resource shortages. When an operator runs `kubectl drain`, `disruptionsAllowed=0`, blocking eviction of any healthy Pod. Steps:
 
-1. Tìm Pod thứ tư Pending do điều kiện gì.
-2. Thêm node/khắc phục label, taint, volume hoặc image/readiness.
-3. Đợi Pod mới **Ready**, PDB cho phép thêm một voluntary eviction.
-4. Nếu vẫn phải bảo trì khẩn cấp, quyết định thay đổi budget/tải/maintenance phải được owner phê duyệt, có kế hoạch ảnh hưởng dịch vụ. **Không dùng force eviction để “vượt PDB cho nhanh”**.
+1. Identify why the 4th Pod is Pending.
+2. Add nodes or fix labels, taints, volumes, or image/readiness issues.
+3. Wait for the new Pod to become **Ready** so PDB permits one voluntary eviction.
+4. If emergency maintenance cannot wait, obtain owner approval to adjust the budget/load/maintenance plan with full service-impact awareness. **Never use force eviction to "skip PDB quickly."**
 
-Trường hợp `replicas: 1` với PDB `minAvailable: 1` là ví dụ phổ biến khiến drain chờ vô hạn — không thể vừa bảo đảm 1 Pod luôn Ready vừa tự nguyện đuổi đi replica duy nhất mà không có bản thay thế.
+The `replicas: 1` with `minAvailable: 1` case is a classic indefinite hang—you cannot keep 1 Pod Ready while voluntarily evicting the sole replica with no spare.
 
-### 8.4. Runbook trước/sau nâng cấp ACK
+### 8.4. Pre/Post ACK Upgrade Runbook
 
-**Trước:**
+**Before:**
 
-- Kiểm tra **ACK cluster version, node pool, Zone distribution và upgrade mode**.
-- Đánh giá Kubernetes version compatibility của API `policy/v1` và các trường nâng cao; dùng manifest phù hợp.
-- Kiểm tra tất cả workload critical có ≥2 replicas, readiness đúng, Pod ở nhiều node, PDB không quá cứng.
-- Kiểm tra đủ headroom ở node khác và HPA/cluster-autoscaler hoạt động; xác minh các PVC có thể dùng trên node thay thế.
-- Kiểm tra `kubectl get pdb -A`, xác minh **`ALLOWED DISRUPTIONS`** trước khi chạy drain.
-- Chọn maintenance window, snapshot/backup dữ liệu bền vững nếu cần, đặt số node nâng cấp đồng thời phù hợp.
-- Theo dõi khả năng kết nối ALB/NLB, service latency, queue backlog và alert.
+- Verify **ACK cluster version, node pools, Zone distribution, and upgrade mode**.
+- Check Kubernetes version compatibility for `policy/v1` and advanced fields; adjust manifests accordingly.
+- Confirm all critical workloads have ≥2 replicas, proper readiness, Pods across multiple nodes, and non-deadlocking PDBs.
+- Verify headroom on sibling nodes and working HPA/cluster-autoscaler; verify PVCs can mount on replacement nodes.
+- Run `kubectl get pdb -A` and verify **`ALLOWED DISRUPTIONS`** before draining.
+- Pick a maintenance window, snapshot/backup persistent data if needed, and set conservative upgrade concurrency.
+- Monitor ALB/NLB connectivity, service latency, queue backlogs, and alerts.
 
-**Trong:**
+**During:**
 
-- Quan sát eviction, PDB status, Pods Pending, event `FailedScheduling`, time-to-Ready.
-- Nếu xảy ra `Cannot evict pod as it would violate the pod's disruption budget`, xác minh nguyên nhân thay vì ép.
-- Không làm nhiều thay đổi `replicas`, `PDB`, nodeAffinity và node pool cùng một lúc mà không có kế hoạch so sánh.
+- Watch evictions, PDB status, Pending Pods, `FailedScheduling` events, and time-to-Ready.
+- On `Cannot evict pod as it would violate the pod's disruption budget`, diagnose root cause instead of forcing.
+- Avoid changing `replicas`, `PDB`, `nodeAffinity`, and node pool sizes simultaneously without a clear baseline.
 
-**Sau:**
+**After:**
 
-- Xác nhận node trở lại `Ready`, ứng dụng đủ replicas, phân bố Zone phù hợp.
-- Kiểm tra `PDB.disruptionsAllowed` phục hồi khi hệ thống Healthy.
-- Đo error rate, p95 latency, số connection bị rớt và volume mounts.
-- Ghi nhận phiên bản, thời gian drain và điểm cần cải thiện vào runbook lần sau.
+- Confirm nodes return `Ready`, apps have full replicas, and Zone balance meets goals.
+- Verify `PDB.disruptionsAllowed` recovers once healthy.
+- Check error rates, p95 latency, dropped connections, and volume mounts.
+- Record versions, drain duration, and improvements in the runbook for next time.
 
-## 9. Bài thực hành: deploy, quan sát spread và thử bảo trì node
+## 9. Hands-On Lab: Deploy, Observe Spread, and Test Node Maintenance
 
-### 9.1. Chuẩn bị lab an toàn
+### 9.1. Safe Lab Preparation
 
-Sử dụng **ACK cluster lab được ủy quyền**, không sử dụng node pool production hoặc node chứa dữ liệu quan trọng. Điều kiện:
+Use an **authorized lab ACK cluster**—never production node pools or nodes carrying critical data. Prerequisites:
 
-- ACK có ít nhất **2 Zone với worker ECS** và ít nhất **4 node Ready** phân bố tương đối đều. Cluster một Zone vẫn có thể thực hành hostname spread/PDB, nhưng **không chứng minh tính sẵn sàng liên AZ**.
-- Kubernetes version của cluster hỗ trợ `policy/v1` PDB và những fields đã dùng. Nếu không hỗ trợ `unhealthyPodEvictionPolicy`, điều chỉnh manifest theo API/version được ACK hỗ trợ.
-- Có `kubectl` với context trỏ đến đúng ACK và quyền tạo namespace/Deployment/Service/PDB trong môi trường được phép.
-- Có quyền quan sát node labels và đọc events; **quyền drain chỉ dùng nếu được phép quản trị cluster lab**.
-- Node pool đủ **CPU/memory/IP headroom** để Pod di chuyển mà không phải chờ tạo ECS mới.
-- Chi phí: ECS nodes, ACK, NAT/ALB/NLB (nếu tạo), logs và các dịch vụ bổ sung vẫn có thể phát sinh; đặt ngân sách và kế hoạch cleanup.
+- ACK cluster with ECS workers in at least **2 Zones** and at least **4 Ready nodes** reasonably balanced. Single-Zone clusters can still practice hostname spread and PDBs, but **cannot demonstrate cross-AZ availability**.
+- Kubernetes version supporting `policy/v1` PDB and the fields used. If `unhealthyPodEvictionPolicy` is unsupported, adjust the manifest to match your ACK version.
+- `kubectl` pointing to the right ACK context with permissions to create namespaces/Deployments/Services/PDBs in allowed scopes.
+- Permissions to inspect node labels and events; **only run drain if authorized to administer the lab cluster**.
+- Sufficient **CPU/memory/IP headroom** in the node pool for Pods to reschedule without waiting for new ECS VMs.
+- Cost awareness: ECS nodes, ACK, NAT/ALB/NLB (if created), logs, and add-ons still accrue charges; set budgets and cleanup plans.
 
-> **Không thực hiện `kubectl drain` trên node production để “thử cho biết”.** Drain sẽ tác động đến **mọi Pod có thể evict trên node**, không chỉ Pod `learning-web` của bài học; workload khác có thể có PDB riêng hoặc dữ liệu `emptyDir` chưa lưu.
+> **Never run `kubectl drain` on production nodes "just to try it."** Draining impacts **every evictable Pod on that node**, not just `learning-web`; other workloads may have their own PDBs or unsaved `emptyDir` data.
 
-### 9.2. Bước 1 — Xác nhận topology thật
+### 9.2. Step 1 — Confirm Real Topology
 
 ~~~bash
 kubectl config current-context
 kubectl get nodes -o wide
 kubectl get nodes -L topology.kubernetes.io/zone,kubernetes.io/hostname
 
-# Chỉ xem labels và taints của node lab.
+# Inspect labels and taints on a lab node only.
 kubectl describe node <LAB_NODE_NAME>
 ~~~
 
-Ghi bảng kết quả:
+Record observations:
 
-| Node | Zone từ label | Ready | Có taint quan trọng? | CPU/memory available |
+| Node | Zone from Label | Ready | Important Taints? | Available CPU/Memory |
 | --- | --- | --- | --- | --- |
-| `node-a1` | Đo thực tế | Đo | Đo | Đo |
-| `node-a2` | Đo thực tế | Đo | Đo | Đo |
-| `node-b1` | Đo thực tế | Đo | Đo | Đo |
-| `node-b2` | Đo thực tế | Đo | Đo | Đo |
+| `node-a1` | Measure | Measure | Measure | Measure |
+| `node-a2` | Measure | Measure | Measure | Measure |
+| `node-b1` | Measure | Measure | Measure | Measure |
+| `node-b2` | Measure | Measure | Measure | Measure |
 
-Nếu cluster chỉ có node ở một Zone, điều chỉnh topology của lab hoặc giới hạn bài kiểm tra ở **hostname spread**; không điền giả rằng đã có hai Zone.
+If the cluster only has nodes in one Zone, adapt the lab topology or limit verification to **hostname spread**; never fabricate two-Zone results.
 
-### 9.3. Bước 2 — Triển khai manifests
+### 9.3. Step 2 — Deploy Manifests
 
-Dùng file `learning-web-ha.yaml` từ Mục 6 đã tạo trong thư mục lab được phép:
+Use `learning-web-ha.yaml` from Section 6 in your authorized lab folder:
 
 ~~~bash
-# Thao tác thay đổi cluster: CHỈ thực hiện trên ACK lab đúng context.
+# Cluster-mutating operations: run ONLY on the verified ACK lab context.
 kubectl apply -f learning-web-ha.yaml
 
-# Đợi Deployment có 4 replicas Available.
+# Wait for 4 Available replicas.
 kubectl -n demo-ha rollout status deployment/learning-web --timeout=180s
 
-# Quan sát Deployment, Pod và PDB.
+# Observe Deployment, Pods, and PDB.
 kubectl -n demo-ha get deploy,svc,pdb
 kubectl -n demo-ha get pods -l app=learning-web -o wide
 kubectl -n demo-ha describe pdb learning-web-pdb
 ~~~
 
-**Kỳ vọng:** `AVAILABLE=4` nếu cluster đủ capacity và image tải được. PDB khi bốn Pod Ready có `ALLOWED DISRUPTIONS=1`. Nếu chưa đủ bốn Pod Ready, **không tiến hành drain**; kiểm tra scheduler events, image pull, network, storage, readiness.
+**Expected:** `AVAILABLE=4` if the cluster has capacity and pulls images cleanly. With four Ready Pods, PDB shows `ALLOWED DISRUPTIONS=1`. If fewer than four Pods are Ready, **do not proceed to drain**; investigate scheduler events, image pulls, networking, storage, and readiness first.
 
-### 9.4. Bước 3 — Đo spread theo Zone/hostname
+### 9.4. Step 3 — Measure Zone/Hostname Spread
 
-Ghép danh sách Pod với Node rồi map Node vào Zone:
+Map Pods to Nodes and Nodes to Zones:
 
 ~~~bash
 kubectl -n demo-ha get pods -l app=learning-web -o wide
 kubectl get nodes -L topology.kubernetes.io/zone,kubernetes.io/hostname
 ~~~
 
-Điền:
+Fill in:
 
-| Zone | Số Pod thực | Mục tiêu lý tưởng với 4 replicas/2 Zones | Đạt? |
+| Zone | Actual Pod Count | Ideal Target (4 Replicas / 2 Zones) | Met? |
 | --- | ---: | ---: | --- |
-| Zone A | Đo | 2 | Kiểm tra |
-| Zone B | Đo | 2 | Kiểm tra |
+| Zone A | Measure | 2 | Check |
+| Zone B | Measure | 2 | Check |
 
-Do `ScheduleAnyway` là **soft spread**, 2/2 là **ưu tiên** chứ không phải cam kết cứng. Nếu nhận 3/1 hoặc 4/0, xem node capacity, labels, taints, image pulls và các scoring priorities khác. **Không kết luận Pod đã cân bằng chỉ vì có hai Zone trong node pool**.
+Because `ScheduleAnyway` is a **soft spread**, 2/2 is a **preference**, not a guarantee. If you see 3/1 or 4/0, inspect node capacity, labels, taints, image pulls, and competing scoring plugins. **Never assume Pods are balanced just because the node pool spans two Zones.**
 
-### 9.5. Bước 4 — So sánh hard và soft spread trên giấy hoặc staging riêng
+### 9.5. Step 4 — Compare Hard vs. Soft Spread on Paper or in Isolated Staging
 
-Giữ nguyên workload đang hoạt động. Trước khi đổi chính sách thực, tính kết quả bằng bảng:
+Leave the running workload intact. Before editing live policies, evaluate outcomes in a table:
 
-| Tình huống | Hard: `DoNotSchedule` + `maxSkew:1` | Soft: `ScheduleAnyway` |
+| Scenario | Hard: `DoNotSchedule` + `maxSkew: 1` | Soft: `ScheduleAnyway` |
 | --- | --- | --- |
-| 2 Zone, replicas4, đủ capacity | Có thể đạt 2/2 | Ưu tiên 2/2 |
-| 2 Zone, Zone A hết node, Zone B còn chỗ | Có thể `Pending` nếu đặt vào B làm skew vượt 1 | Có thể đặt B để giữ năng lực |
-| 3 Zone, `minDomains:3`, chỉ còn 2 eligible Zone | Một số Pod sẽ `Pending` khi count vượt min+1 với global min=0 | `minDomains` không dùng được với chế độ soft |
-| Hostname hard anti-affinity, replicas4 nhưng chỉ có 3 nodes | Ít nhất 1 Pod `Pending` | Hostname soft có thể co-locate Pod |
-| Thiếu CPU/Pod IP ở mọi node | `Pending` bất kể spread mode | `Pending` do resource, không phải ưu tiên |
+| 2 Zones, 4 replicas, sufficient capacity | Can achieve 2/2 | Prefers 2/2 |
+| 2 Zones, Zone A full, Zone B has room | May go `Pending` if placing in B makes skew > 1 | Can place in B to preserve capacity |
+| 3 Zones, `minDomains: 3`, only 2 eligible Zones left | Excess Pods go `Pending` since global min = 0 | `minDomains` cannot be used in soft mode |
+| Hard hostname anti-affinity, 4 replicas, 3 nodes | At least 1 Pod `Pending` | Soft hostname can co-locate Pods |
+| Out of CPU/Pod IPs on all nodes | `Pending` regardless of spread mode | `Pending` due to resources, not preference |
 
-Muốn kiểm chứng bằng cluster, tạo **Deployment thử riêng với tên/labels khác** và resources nhỏ, không thay hard policy đột ngột trên ứng dụng đang phục vụ. Không dùng sai `labelSelector` dẫn đến các Deployment thử “đếm” Pod của nhau.
+To verify on a live cluster, create a **separate test Deployment with distinct names/labels** and tiny resources rather than flipping hard rules on a serving app. Never share `labelSelector` values across test Deployments, or they will count each other's Pods.
 
-### 9.6. Bước 5 — Quan sát PDB và drain một node lab
+### 9.6. Step 5 — Observe PDB and Drain a Lab Node
 
-**Chỉ tiếp tục khi đã được cấp quyền quản trị node pool lab, xác nhận node không chạy workload quan trọng, có đủ capacity thay thế và bốn Pod `learning-web` đều Ready.** Nếu không, dừng ở bước **đọc PDB status**, không thực hiện drain.
+**Proceed only if authorized to manage the lab node pool, the node hosts no critical workloads, spare capacity exists, and all four `learning-web` Pods are Ready.** Otherwise stop after **reading PDB status** and skip draining.
 
 ~~~bash
 kubectl -n demo-ha get pdb learning-web-pdb -o wide
 kubectl -n demo-ha describe pdb learning-web-pdb
 kubectl -n demo-ha get pods -l app=learning-web -o wide
 
-# Thao tác gây eviction: chỉ dùng tên node LAB đã được kiểm tra.
-# Không dùng --force hay --disable-eviction để vượt PDB.
+# Eviction-triggering operation: use ONLY a verified LAB node name.
+# Do not pass --force or --disable-eviction to bypass PDB.
 kubectl drain <LAB_NODE_NAME> --ignore-daemonsets --timeout=3m
 ~~~
 
-Trong quá trình drain, một Pod bị evict; controller tạo Pod thay thế. Nếu replacement Pod mới chưa Ready, PDB có thể chuyển `ALLOWED DISRUPTIONS` từ **1** xuống **0** và ngăn eviction tiếp theo. Nếu vẫn còn Pod khác của workload trên node đó, drain chỉ tiếp tục khi budget hồi phục.
+During the drain, one Pod is evicted and the controller spawns a replacement. Until that replacement becomes Ready, the PDB drops `ALLOWED DISRUPTIONS` from **1** to **0**, blocking further evictions. If the same node held another matching Pod, drain waits until the budget recovers.
 
-**Nếu drain thất bại:** ghi lại thông báo, xem PDB, events và Pod Pending. Không cưỡng bức xóa Pod. Sau bài thử, **mở lại scheduling của node lab**:
+**If drain fails:** record the message, inspect the PDB, events, and Pending Pods—do not force-delete Pods. Afterward, **re-enable scheduling on the lab node**:
 
 ~~~bash
-# Chỉ chạy trên node lab đã cordon/drain, sau khi được phép.
+# Run only on the lab node that was cordoned/drained, with permission.
 kubectl uncordon <LAB_NODE_NAME>
 
-# Kiểm tra Pods, PDB và Node readiness.
+# Verify Pods, PDB, and Node readiness.
 kubectl get nodes
 kubectl -n demo-ha get pods -l app=learning-web -o wide
 kubectl -n demo-ha describe pdb learning-web-pdb
 ~~~
 
-Lệnh drain có thể từ chối khi node chứa Pod dùng `emptyDir`, unmanaged Pod hoặc workload khác. **Không thêm `--delete-emptydir-data` hoặc `--force` một cách phản xạ**: các tùy chọn đó có thể xóa dữ liệu tạm hoặc vượt bảo vệ khác. Với cluster production, dùng runbook bảo trì riêng.
+Drain may refuse if the node runs Pods with `emptyDir`, unmanaged Pods, or other workloads. **Never reflexively add `--delete-emptydir-data` or `--force`**: those flags delete local data or bypass safeguards. Production clusters must follow dedicated maintenance runbooks.
 
-### 9.7. Bước 6 — So sánh với rollout Deployment
+### 9.7. Step 6 — Compare with a Deployment Rollout
 
-Trong namespace lab, có thể khởi động lại Deployment để quan sát rolling strategy:
+In the lab namespace, restart the Deployment to observe the rolling strategy:
 
 ~~~bash
-# Thay Pods theo rolling update; chỉ cho ứng dụng lab.
+# Rolling update Pod replacement; lab apps only.
 kubectl -n demo-ha rollout restart deployment/learning-web
 kubectl -n demo-ha rollout status deployment/learning-web --timeout=180s
 
-# Quan sát replicas và PDB sau khi rollout hoàn tất.
+# Inspect replicas and PDB after rollout completes.
 kubectl -n demo-ha get deploy learning-web
 kubectl -n demo-ha get pdb learning-web-pdb -o wide
 ~~~
 
-**Kết luận cần ghi:** rollout chịu điều khiển `maxSurge/maxUnavailable` của Deployment, **không phải PDB trực tiếp**. PDB vẫn phản ánh healthy Pods và có thể khiến drain node khác phải chờ nếu rollout đang giảm readiness.
+**Key observation:** Rollout pacing is governed by the Deployment's `maxSurge`/`maxUnavailable`, **not directly by the PDB**. However, the PDB still tracks healthy Pods and can make concurrent node drains wait if a rollout temporarily reduces readiness.
 
-### 9.8. Bước 7 — Dọn lab
+### 9.8. Step 7 — Clean Up the Lab
 
-Chỉ khi `demo-ha` là namespace **riêng của bài thử và không có resource dùng chung**, có thể xóa:
+Only if `demo-ha` is an **isolated lab namespace with no shared resources**, delete it:
 
 ~~~bash
-# CHỈ dùng sau khi đã xác minh namespace chỉ chứa tài nguyên lab.
+# ONLY run after verifying the namespace contains exclusively lab resources.
 kubectl delete namespace demo-ha
 ~~~
 
-Xác minh node đã **uncordon**, các PDB/Deployments lab không còn và không có tài nguyên Alibaba Cloud ngoài cluster được tạo thêm. Không xóa node pool, vSwitch hoặc resource production để dọn một bài thực hành.
+Confirm the node is **uncordoned**, lab PDBs/Deployments are gone, and no stray external Alibaba Cloud resources remain. Never delete node pools, vSwitches, or production resources when cleaning up a lab.
 
-## 10. Các lỗi thường gặp và thứ tự chẩn đoán
+## 10. Common Errors and Diagnostic Ordering
 
-### 10.1. `Pending` vì topology/affinity
+### 10.1. `Pending` Due to Topology/Affinity
 
-| Triệu chứng/event | Nguyên nhân có thể | Kiểm tra/giải pháp |
+| Symptom/Event | Possible Cause | Inspection/Fix |
 | --- | --- | --- |
-| `didn't match Pod's node affinity/selector` | Hard node affinity sai label/Zone, nodeSelector quá hẹp | Xem `kubectl describe pod`, `kubectl get nodes --show-labels`; sửa label/constraint đúng nghiệp vụ |
-| `didn't match pod topology spread constraints` | `DoNotSchedule` + `maxSkew/minDomains` không thỏa | Đếm Pod theo eligible domains; sửa rule hoặc thêm capacity đúng Zone |
-| `didn't match pod anti-affinity rules` | Hard anti-affinity, không đủ hostname hoặc Pod selector quá rộng | Tăng số node, đổi soft nếu phù hợp, giới hạn selector |
-| `Insufficient cpu/memory` | Node hết resource requests khả dụng | Kiểm tra resource requests, quota, node autoscaling |
-| `had untolerated taint` | Pod không có toleration, node tainted | Đối chiếu taints; không thêm toleration tùy tiện vào node dành riêng |
-| Node thiếu `topology.kubernetes.io/zone` | Label topology thiếu/sai, node không được tính | Kiểm tra loại node, plugin, pool labels; sửa theo quy trình ACK |
-| Pod bị `Pending` sau AZ lỗi | Hard spread/minDomains hoặc PV gắn Zone cũ | Tính lại eligible domains; kiểm tra PV/nodeAffinity, data failover |
-| Pod lỗi `volume node affinity conflict` | PV/Cloud Disk chỉ hợp lệ AZ nhất định | Xem PV/StorageClass/CSI, không ép mount qua AZ trái phép |
-| Pod trước đây ở một Node vẫn ở đó sau thêm node | Constraint chỉ xét **lúc scheduling**, không tự rebalance | Lên lịch rollout/drain có kiểm soát nếu cần đổi placement |
-| Node autoscaler không bổ sung được node | Không có inventory, thiếu vSwitch IP, quota hoặc mô phỏng node không thỏa hard rules | Xem autoscaler logs/events, pool/Zone/instance type và hạn mức |
+| `didn't match Pod's node affinity/selector` | Hard node affinity label/Zone mismatch, overly narrow `nodeSelector` | Check `kubectl describe pod`, `kubectl get nodes --show-labels`; fix label/constraint |
+| `didn't match pod topology spread constraints` | `DoNotSchedule` + `maxSkew/minDomains` unsatisfied | Count Pods per eligible domain; relax rule or add capacity in target Zone |
+| `didn't match pod anti-affinity rules` | Hard anti-affinity, too few hostnames, or overly broad selector | Add nodes, switch to soft if suitable, narrow selector |
+| `Insufficient cpu/memory` | Nodes out of allocatable request capacity | Review resource requests, quotas, node autoscaling |
+| `had untolerated taint` | Pod lacks matching toleration for tainted node | Inspect taints; avoid adding tolerations arbitrarily to dedicated nodes |
+| Node missing `topology.kubernetes.io/zone` | Missing/misconfigured topology label; node excluded | Check node type, plugins, pool labels per ACK procedures |
+| Pods `Pending` after AZ outage | Hard spread/`minDomains` or PV bound to lost Zone | Recalculate eligible domains; inspect PV/`nodeAffinity` and data failover |
+| `volume node affinity conflict` | PV/Cloud Disk restricted to a specific AZ | Inspect PV/StorageClass/CSI; never force invalid cross-AZ mounts |
+| Old Pods stay on one node after adding new nodes | Constraints only evaluate **at scheduling time**, no auto-rebalance | Perform controlled rollout/drain if rebalancing is needed |
+| Node autoscaler fails to add nodes | Out of stock, exhausted vSwitch IPs, quota, or simulated node fails hard rules | Inspect autoscaler logs/events, pool/Zone/instance type, and limits |
 
-### 10.2. PDB và eviction
+### 10.2. PDB and Eviction
 
-| Triệu chứng | Khả năng | Hướng xử lý |
+| Symptom | Likely Cause | Action |
 | --- | --- | --- |
-| `kubectl drain` báo vi phạm PDB | `disruptionsAllowed=0` | Kiểm tra healthy Pods, tăng replica hoặc chữa Pod chưa Ready |
-| PDB chọn 0 Pods | Selector khác label Pod template/namespace | Sửa selector và xác nhận owner phù hợp |
-| `PDB minAvailable=100%` chặn mọi drain | Không cho phép mất Pod tự nguyện | Chọn budget có headroom, tăng replica hoặc maintenance plan phù hợp |
-| PDB có `currentHealthy` thấp | Readiness fail, Pod CrashLoop, Pending hoặc image pull lỗi | Kiểm tra ứng dụng, image, probe, scheduler trước |
-| Unhealthy Pod làm drain kẹt | `IfHealthyBudget` mặc định và Pod chưa Ready | Kiểm tra `unhealthyPodEvictionPolicy: AlwaysAllow` khi version hỗ trợ; sửa nguyên nhân Pod lỗi |
-| Deploy rollout gây mất nhiều Pod hơn PDB tưởng cho phép | Deployment controller tuân theo rollout strategy, không PDB trực tiếp | Sửa `maxSurge`/`maxUnavailable`, readiness và test rollout |
-| Node bị hỏng dù PDB chặt | PDB không ngăn involuntary disruptions | Multi-node/AZ, nhiều replicas, recovery và backups |
-| ACK upgrade timeout vì Pod chưa di chuyển | PDB, hard scheduling, thiếu capacity, storage dependency | Xem drain events, node pool headroom, PV và app readiness |
-| Nhiều PDB match một Pod | Selector chồng lấn | Tách phạm vi selector, một PDB cho một tập Pod đúng |
-| Pod vẫn được xóa qua `kubectl delete pod` | Direct delete không theo Eviction API | Tăng quyền bảo vệ thao tác, quy trình audit/RBAC, không xem PDB là khóa xóa |
+| `kubectl drain` reports PDB violation | `disruptionsAllowed=0` | Check healthy Pods, add replicas, or fix unready Pods |
+| PDB matches 0 Pods | Selector does not match Pod template labels/namespace | Fix selector and verify matching owner |
+| `PDB minAvailable=100%` blocks all drains | Zero voluntary disruption budget | Set a budget with headroom, raise replicas, or adjust maintenance plan |
+| PDB shows low `currentHealthy` | Failing readiness, CrashLoop, Pending, or image pull failure | Fix app, image, probes, or scheduler issues first |
+| Unhealthy Pod stalls drain | Default `IfHealthyBudget` with unready Pod | Consider `unhealthyPodEvictionPolicy: AlwaysAllow` if supported; fix root cause |
+| Deployment rollout drops more Pods than PDB seemed to allow | Deployment controller obeys rollout strategy, not PDB directly | Adjust `maxSurge`/`maxUnavailable`, readiness, and test rollouts |
+| Node crashes despite strict PDB | PDB does not prevent involuntary disruptions | Use multi-node/AZ, multiple replicas, recovery, and backups |
+| ACK upgrade times out waiting for Pod migration | PDB, hard scheduling, lack of capacity, storage locality | Check drain events, node pool headroom, PV, and app readiness |
+| Multiple PDBs match one Pod | Overlapping selectors | Narrow selectors so at most one PDB owns each Pod set |
+| Pod still deleted via `kubectl delete pod` | Direct delete bypasses Eviction API | Restrict RBAC, add audit/guardrails; do not treat PDB as a delete lock |
 
-### 10.3. Quy trình điều tra
+### 10.3. Investigation Sequence
 
-1. **Đúng context và namespace chưa?** Kiểm tra `kubectl config current-context`, `kubectl get pods -A`.
-2. **Pod đã `Pending` hay `Running but NotReady`?** Xem `kubectl describe pod`, events và probes.
-3. **Node/Zone có sẵn?** Xem `kubectl get nodes -L topology.kubernetes.io/zone`, capacity, taints, quota.
-4. **Constraints có mâu thuẫn?** Kiểm tra nodeSelector, nodeAffinity, podAffinity/anti-affinity và **tất cả** topologySpreadConstraints.
-5. **Volume/network có chặn không?** Xem PVC/PV topology, CNI/ENI, image pulls và security.
-6. **Nếu drain bị kẹt**, xem PDB `ALLOWED DISRUPTIONS`, `currentHealthy`, `desiredHealthy` và các workload khác cùng node.
-7. **Nếu là ACK upgrade**, xem node pool upgrade history, stage, timeout, cluster autoscaler và sự thay đổi OS/runtime.
-8. **Sau khi khắc phục**, xác minh replica Ready, phân bố thực, SLO latency/error rate và thời gian drain hồi phục.
+1. **Right context and namespace?** Check `kubectl config current-context`, `kubectl get pods -A`.
+2. **Is the Pod `Pending` or `Running` but `NotReady`?** Inspect `kubectl describe pod`, events, and probes.
+3. **Are nodes/Zones available?** Run `kubectl get nodes -L topology.kubernetes.io/zone`, check capacity, taints, and quotas.
+4. **Do constraints conflict?** Review `nodeSelector`, `nodeAffinity`, `podAffinity`/`antiAffinity`, and **all** `topologySpreadConstraints`.
+5. **Are storage/networking blocking?** Inspect PVC/PV topology, CNI/ENIs, image pulls, and security policies.
+6. **If drain is stuck**, inspect PDB `ALLOWED DISRUPTIONS`, `currentHealthy`, `desiredHealthy`, and co-located workloads on that node.
+7. **If during an ACK upgrade**, check node pool upgrade history, stage, timeouts, cluster autoscaler, and OS/runtime changes.
+8. **After remediation**, verify Ready replicas, actual placement distribution, SLO latency/error rates, and restored drain behavior.
 
-Không có một YAML “one size fits all”. Ưu tiên xác định **ràng buộc nào là bắt buộc vì an toàn và ràng buộc nào chỉ để tối ưu** trước khi sửa `DoNotSchedule` thành `ScheduleAnyway` hoặc giảm PDB.
+No single YAML fits all workloads. First decide **which constraints are mandatory for safety vs. mere optimization hints** before changing `DoNotSchedule` to `ScheduleAnyway` or relaxing PDBs.
 
-## 11. Giám sát và chi phí: HA là kết quả vận hành, không chỉ cấu hình
+## 11. Monitoring and Cost: HA Is an Operational Outcome, Not Just YAML
 
-### 11.1. Metrics nên có
+### 11.1. Recommended Metrics
 
-| Lớp | Chỉ số/nguồn | Điều cần quan sát |
+| Layer | Metric/Source | What to Watch |
 | --- | --- | --- |
-| Application | HTTP 5xx, p95/p99 latency, active connections | Service có mất traffic khi node đổi không? |
-| Pod readiness | Ready vs desired replicas, restart count | Có bao nhiêu replica thực sự phục vụ? |
-| Placement | Replica per Zone/per hostname | Spread có đúng mục tiêu và thay đổi sau reschedule không? |
-| Scheduling | Pending age, `FailedScheduling` rate, scheduler latency | Ràng buộc hard/capacity có gây thiếu Pod không? |
-| PDB | `currentHealthy`, `desiredHealthy`, `disruptionsAllowed` | Drain có thể bắt đầu/tiếp tục không? |
-| Node pools | Ready nodes/Zone, autoscaler attempts, spot vs stable | Có headroom ở mỗi AZ và đủ vSwitch IP không? |
-| Lifecycle | Drain duration, eviction failures, upgrade timeout | Node maintenance có bị mắc kẹt? |
-| Storage | PVC binding, disk topology, attach/mount failures | Dữ liệu có hoạt động khi Pod sang Zone khác không? |
-| Networking | ALB/NLB target health, cross-zone traffic | Traffic có được phân phối/chuyển đúng không? |
-| Billing | ECS/node count, inter-AZ data transfer, LB/egress | Chi phí HA có vượt budget không? |
+| Application | HTTP 5xx, p95/p99 latency, active connections | Does the service drop traffic when nodes rotate? |
+| Pod readiness | Ready vs. desired replicas, restart count | How many replicas are actually serving? |
+| Placement | Replicas per Zone / per hostname | Does spread match goals and hold after rescheduling? |
+| Scheduling | Pending age, `FailedScheduling` rate, scheduler latency | Are hard rules or capacity shortfalls starving replicas? |
+| PDB | `currentHealthy`, `desiredHealthy`, `disruptionsAllowed` | Can drains start and finish cleanly? |
+| Node pools | Ready nodes/Zone, autoscaler attempts, Spot vs. stable | Is there headroom in every AZ and spare vSwitch IPs? |
+| Lifecycle | Drain duration, eviction failures, upgrade timeouts | Is node maintenance getting stuck? |
+| Storage | PVC binding, disk topology, attach/mount failures | Can data still operate if Pods shift Zones? |
+| Networking | ALB/NLB target health, cross-zone traffic | Is traffic routed and drained properly? |
+| Billing | ECS/node counts, inter-AZ data transfer, LB/egress | Is HA headroom within budget? |
 
-Có thể dùng **ACK Console, Kubernetes Events, CloudMonitor/Prometheus-compatible monitoring, SLS** theo các component đã triển khai. PDB status là thông tin từ Kubernetes API; để cảnh báo tự động cần một collector/exporter có khả năng thu metrics tương ứng. Không suy ra mọi metric đã sẵn có trong CloudMonitor nếu chưa cài agent/integration.
+Use **ACK Console, Kubernetes Events, CloudMonitor/Prometheus-compatible monitoring, and SLS** according to deployed components. PDB status lives in the Kubernetes API; automated alerts require an exporter/collector scraping those metrics. Do not assume every metric is automatically available in CloudMonitor without verifying agents and integrations.
 
-### 11.2. Đánh đổi giữa HA, hiệu năng và chi phí
+### 11.2. Trade-Offs Among HA, Performance, and Cost
 
-- **Trải nhiều AZ** giảm rủi ro mất một Zone nhưng tăng khả năng **cross-zone latency/traffic cost** giữa ứng dụng, database và cache.
-- **Co-locate bằng affinity** có thể giảm latency nhưng tập trung lỗi khi những Pod quan trọng cùng node/Zone.
-- **Spread cứng** giữ fault-domain isolation tốt trong điều kiện đủ node nhưng có thể gây thiếu replicas khi AZ mất capacity.
-- **PDB cứng** tránh tự nguyện mất nhiều Pod cùng lúc, nhưng làm upgrade/drain bị chặn khi node không đủ headroom.
-- **Nhiều node và replicas** tăng chi phí compute; cần cân đối với RTO, RPO và SLO nghiệp vụ.
-- **Node autoscaling** giúp bù capacity nhưng có thời gian khởi động ECS và phụ thuộc inventory; không cam kết thay thế trước deadline bảo trì.
-- **Stateful workloads** cần thiết kế storage/replication thật, không coi topology spread là cơ chế nhân bản dữ liệu.
+- **Multi-AZ dispersion** reduces single-Zone failure impact while potentially increasing **cross-zone latency and traffic charges** between apps, databases, and caches.
+- **Affinity co-location** lowers latency yet concentrates blast radius when critical Pods share a node or Zone.
+- **Hard spread** enforces strong fault-domain isolation when capacity exists, yet risks replica shortages if an AZ loses capacity.
+- **Strict PDBs** prevent simultaneous voluntary losses yet stall upgrades/drains when nodes lack headroom.
+- **More nodes and replicas** raise compute bills; balance against business RTO, RPO, and SLOs.
+- **Node autoscaling** replenishes capacity, subject to ECS boot latency and stock availability; never rely on it to beat tight maintenance timeouts.
+- **Stateful workloads** need real storage/replication design; never treat topology spread as data replication.
 
-Mục tiêu không phải “mọi lúc 2/2 tuyệt đối”, mà là **giữ đủ request phục vụ và có kế hoạch phục hồi**, với phân bố topology được đo và trade-off được chấp nhận có chủ đích.
+The goal is not "2/2 forever at all costs," but **preserving serving capacity and clear recovery paths** with measured topology distribution and deliberate trade-offs.
 
-## 12. Bài tập tình huống tổng hợp
+## 12. Comprehensive Scenario Exercise
 
-### 12.1. Bối cảnh
+### 12.1. Scenario
 
-Một hệ thống Spring Boot trên ACK phục vụ **50.000 học viên đồng thời**. Ứng dụng dùng ALB/Ingress, API stateless và RDS HA. Cluster nằm trong một Region Alibaba Cloud, có **3 AZ** nhưng node pool hiện tại chỉ chạy ở hai AZ; một số Pod bị dồn vào cùng node. Nhóm định nâng cấp node pool ACK vào cuối tuần. Workload có **6 replicas**, PDB hiện tại `minAvailable: 6` và vài node có dung lượng gần hết.
+A Spring Boot system on ACK serves **50,000 concurrent learners**. It uses ALB/Ingress, a stateless API, and HA RDS. The cluster sits in an Alibaba Cloud Region with **3 AZs**, yet the current node pool spans only two AZs and several Pods pile onto the same node. The team plans to upgrade the ACK node pool this weekend. The workload has **6 replicas**, a PDB of `minAvailable: 6`, and several nodes are nearly full.
 
-### 12.2. Câu hỏi thiết kế và vận hành
+### 12.2. Design and Operations Questions
 
-1. Chỉ ra những điểm sai ở kiến trúc: 3 AZ trong Region không đồng nghĩa cluster đủ node/Pod trên cả 3 AZ; `minAvailable: 6` với 6 replicas sẽ làm gì với drain?
-2. Đề xuất số node và vSwitch cho **3 AZ**, node pool balancing và headroom cần cho một lần bảo trì; xem xét quota/khả năng cấp ECS.
-3. Viết topology spread yêu cầu **`maxSkew: 1` theo Zone**. So sánh `DoNotSchedule` với `ScheduleAnyway` khi AZ thứ ba thiếu node.
-4. Khi chọn `minDomains: 3`, mô phỏng chỉ có hai Zone eligible và 6 replicas mong muốn. Có bao nhiêu Pod có thể Pending và tại sao?
-5. Viết pod anti-affinity **preferred** theo hostname, so sánh với hard anti-affinity nếu chỉ có 5 node cho 6 replica.
-6. Đề xuất node affinity ưu tiên On-Demand/ổn định cho API; workload batch có thể ưu tiên Spot hoặc ECI theo chính sách riêng.
-7. Chọn PDB phù hợp: ví dụ `minAvailable: 5` hoặc `maxUnavailable: 1` cho 6 replicas; nêu điều kiện để drain bắt đầu được.
-8. Thiết kế Deployment RollingUpdate riêng: với `replicas: 6`, `maxSurge: 1`, `maxUnavailable: 0`, giải thích vì sao PDB không thay thế rollout strategy.
-9. Vẽ thứ tự **cordon → eviction → replacement Pod → readiness → tiếp tục drain** và điểm có thể bị kẹt.
-10. Lập danh sách các bằng chứng trước upgrade: Ready Pods, PDB `disruptionsAllowed`, node pool health, capacity, PV topology, ingress health và backup.
-11. Giả sử một Zone chết thật, giải thích vì sao PDB **không** chặn mất Pod và cách scheduler/cluster autoscaler khôi phục, kể cả nguy cơ hard topology constraints gây `Pending`.
-12. Đánh giá tác động cross-AZ traffic, phí ECS dự phòng và yêu cầu data locality của RDS/OSS/NAS.
-13. Thiết kế dashboard với pending Pods, replica-per-Zone, PDB status, drain duration, 5xx và p95 latency.
-14. Viết runbook rollback/khôi phục khi node upgrade dừng do PDB, không dùng `--force` để vượt kiểm soát.
+1. Identify architectural flaws: why 3 AZs in a Region doesn't guarantee nodes/Pods in all 3 AZs; what does `minAvailable: 6` with 6 replicas do to a drain?
+2. Propose node counts and vSwitches for **3 AZs**, node pool balancing, and maintenance headroom; account for quotas and ECS stock.
+3. Write a topology spread constraint with **`maxSkew: 1` by Zone**. Compare `DoNotSchedule` vs. `ScheduleAnyway` if the 3rd AZ runs short on nodes.
+4. With `minDomains: 3`, simulate having only two eligible Zones and 6 desired replicas. How many Pods go Pending and why?
+5. Write **preferred** hostname pod anti-affinity and compare with hard anti-affinity if only 5 nodes exist for 6 replicas.
+6. Propose node affinity preferring On-Demand/stable nodes for the API, while batch workloads can prefer Spot or ECI under separate policies.
+7. Choose a workable PDB: e.g., `minAvailable: 5` or `maxUnavailable: 1` for 6 replicas; state the conditions required for drain to start.
+8. Design Deployment RollingUpdate separately: with `replicas: 6`, `maxSurge: 1`, `maxUnavailable: 0`, explain why PDB does not replace rollout strategy.
+9. Trace **cordon → eviction → replacement Pod → readiness → next drain** and identify potential stall points.
+10. List pre-upgrade verification evidence: Ready Pods, PDB `disruptionsAllowed`, node pool health, capacity, PV topology, ingress health, and backups.
+11. Assume one real Zone fails: explain why PDB **does not** stop Pod loss and how the scheduler/cluster autoscaler recovers, including the risk of hard topology constraints causing `Pending`.
+12. Evaluate cross-AZ traffic impact, standby ECS cost, and RDS/OSS/NAS data locality requirements.
+13. Design a dashboard tracking pending Pods, replicas-per-Zone, PDB status, drain duration, 5xx, and p95 latency.
+14. Write a rollback/recovery runbook if the node upgrade stalls on a PDB, without using `--force` to bypass controls.
 
-### 12.3. Ma trận đánh giá
+### 12.3. Assessment Matrix
 
-| Tiêu chí | Bằng chứng đạt |
+| Criterion | Passing Evidence |
 | --- | --- |
-| Fault domains | Node/Pod thực sự trải nhiều node/Zone; không chỉ có cấu hình YAML |
-| Topology | `topologyKey`, `maxSkew`, `minDomains` được chọn có lý do |
-| Affinity | Phân biệt hard/soft và pod vs node affinity; selector đúng |
-| PDB | Có budget chấp nhận bảo trì; phân biệt eviction có chủ đích với node crash |
-| Rollout | `maxSurge/maxUnavailable` tương thích readiness và PDB |
-| Capacity | Có headroom, autoscaler phù hợp Zone/volume/IP constraints |
-| Storage | Dữ liệu bền vững/replication; PVC không bị buộc sang Zone không hỗ trợ |
-| Observability | Đo `Ready`, `Pending`, `disruptionsAllowed` và thời gian drain |
-| Security | Chỉ người có quyền mới thay node pool/PDB; thao tác được audit |
-| Chi phí | Nhìn thấy chi phí replica/headroom và cross-zone traffic |
-| Lab | Đã kiểm tra context, manifest, rollout, PDB và phục hồi sau drain |
-| An toàn | Không force eviction/delete Pod production để kiểm thử |
+| Fault domains | Nodes/Pods actually spread across nodes/Zones, not just YAML on paper |
+| Topology | `topologyKey`, `maxSkew`, `minDomains` justified with reasoning |
+| Affinity | Hard vs. soft and pod vs. node affinity distinguished; valid selectors |
+| PDB | Maintenance-friendly budget; voluntary eviction separated from node crash |
+| Rollout | `maxSurge`/`maxUnavailable` aligned with readiness and PDB |
+| Capacity | Headroom planned; autoscaler aligns with Zone/volume/IP constraints |
+| Storage | Durable/replicated data; PVCs not forced across unsupported Zones |
+| Observability | `Ready`, `Pending`, `disruptionsAllowed`, and drain duration tracked |
+| Security | Only authorized roles alter node pools/PDBs; actions audited |
+| Cost | Replica/headroom and cross-zone traffic costs quantified |
+| Lab | Context, manifests, rollout, PDB, and post-drain recovery verified |
+| Safety | No forced eviction/deletion of production Pods during testing |
 
-### 12.4. Câu hỏi tự kiểm tra
+### 12.4. Self-Check Questions
 
-1. `topologySpreadConstraints` khác `podAntiAffinity` ở điểm nào?
-2. `topology.kubernetes.io/zone` và `kubernetes.io/hostname` biểu diễn hai cấp fault domain ra sao?
-3. Khi có counts `[2, 2, 1]` và `maxSkew: 1`, Pod mới nên schedule vào Zone nào với `DoNotSchedule`?
-4. `ScheduleAnyway` có bảo đảm đặt Pod đúng Zone ít replica nhất không?
-5. `minDomains: 3` có thể làm Pod `Pending` khi chỉ còn 2 Zone không?
-6. `IgnoredDuringExecution` trong node affinity có nghĩa Pod sẽ bị đuổi nếu label node thay đổi không?
-7. Có cả `nodeSelector` và hard nodeAffinity, scheduler cần thỏa bao nhiêu điều kiện?
-8. Vì sao hard anti-affinity theo hostname có thể làm replica thứ sáu `Pending` nếu chỉ có năm node?
-9. PDB `minAvailable: 3` với 4 replicas đang Ready cho phép bao nhiêu voluntary evictions đồng thời?
-10. PDB có chặn node hỏng, mất Zone, Spot ECS bị thu hồi bắt buộc không?
-11. `kubectl delete pod` có được PDB bảo vệ giống `kubectl drain` không?
-12. PDB có giới hạn trực tiếp Deployment RollingUpdate không?
-13. Vì sao một Pod `Running` nhưng NotReady chưa làm `disruptionsAllowed` tăng?
-14. Khi ACK nâng cấp node bằng disk replacement, PDB liên quan thế nào đến drain?
-15. Khi PDB chặn drain, có nên dùng `--force` để vượt budget không?
-16. Node mới được thêm vào Zone mới có tự di chuyển mọi Pod cũ sang Zone đó không?
-17. Nếu PVC dùng cloud disk ở Zone A, Pod có thể tự do chạy ở Zone B không?
-18. Vì sao chi phí HA phải tính thêm cross-zone traffic và node headroom?
+1. How does `topologySpreadConstraints` differ from `podAntiAffinity`?
+2. How do `topology.kubernetes.io/zone` and `kubernetes.io/hostname` represent two fault-domain tiers?
+3. Given counts `[2, 2, 1]` and `maxSkew: 1`, which Zone can a new Pod schedule into under `DoNotSchedule`?
+4. Does `ScheduleAnyway` guarantee placing a Pod into the Zone with fewest replicas?
+5. Can `minDomains: 3` leave Pods `Pending` when only 2 Zones remain?
+6. Does `IgnoredDuringExecution` in node affinity evict a running Pod if node labels change?
+7. If both `nodeSelector` and hard `nodeAffinity` are specified, how many conditions must the scheduler satisfy?
+8. Why can hard hostname anti-affinity leave the 6th replica `Pending` on 5 nodes?
+9. For PDB `minAvailable: 3` with 4 Ready replicas, how many concurrent voluntary evictions are permitted?
+10. Does a PDB stop hardware node failures, Zone loss, or forced Spot ECS reclamation?
+11. Does `kubectl delete pod` receive the same PDB protection as `kubectl drain`?
+12. Does a PDB directly restrict Deployment `RollingUpdate`?
+13. Why doesn't a `Running` yet `NotReady` Pod increase `disruptionsAllowed`?
+14. When ACK upgrades nodes via system disk replacement, how does PDB interact with drain?
+15. When a PDB blocks drain, should you pass `--force` to bypass the budget?
+16. Does adding a node to a new Zone automatically migrate existing Pods to that Zone?
+17. If a PVC uses a cloud disk in Zone A, can the Pod freely run in Zone B?
+18. Why must HA cost planning include cross-zone traffic and node headroom?
 
-**Định hướng đáp án:** (1) Spread tính số replica theo topology domain, anti-affinity xét sự hiện diện Pod matching; (2) Zone vs một node; (3) Zone C; (4) không, chỉ ưu tiên; (5) có; (6) không; (7) tất cả yêu cầu hard; (8) thiếu hostname riêng; (9) một khi tất cả Healthy; (10) không; (11) không; (12) không, rollout strategy mới điều khiển; (13) PDB xét Ready; (14) drain dùng Eviction API và tôn trọng PDB; (15) không, phải sửa nguyên nhân/được phê duyệt; (16) không, chỉ các Pod được schedule mới xét; (17) chỉ khi volume topology/replication cho phép; (18) đây là chi phí thực của dự phòng fault domain.
+**Answer guide:** (1) Spread balances replica counts per topology domain, whereas anti-affinity checks matching Pod presence; (2) Zone vs. individual node; (3) Zone C; (4) No, it only scores as a preference; (5) Yes; (6) No; (7) All hard constraints simultaneously; (8) Not enough distinct hostnames; (9) One when all four are Healthy; (10) No; (11) No; (12) No, rollout strategy governs rollouts; (13) PDB evaluates `Ready`; (14) Drain uses the Eviction API and honors PDBs; (15) No—resolve the blocker or get formal approval; (16) No, only newly scheduled Pods evaluate new nodes; (17) Only if storage topology/replication supports it; (18) Those are real costs of fault-domain redundancy.
 
-## 13. Tổng kết và nguồn tham khảo
+## 13. Summary and References
 
-**Topology spread**, **node/pod affinity** và **PodDisruptionBudget** bổ trợ lẫn nhau:
+**Topology spread**, **node/pod affinity**, and **PodDisruptionBudget** complement each other:
 
-- **Spread** giúp replica không dồn vào một fault domain, nhưng phải chọn cứng/mềm dựa trên capacity và mục tiêu phục hồi.
-- **Affinity/anti-affinity** biểu diễn yêu cầu node, colocate hoặc tách replica; hard constraints quá chặt có thể làm Pod không schedule được.
-- **PDB** giới hạn eviction tự nguyện khi drain/nâng cấp ACK; không bảo vệ khỏi sự cố bất ngờ hoặc thay đổi trực tiếp của Deployment.
-- **Ứng dụng thật** cần đủ replicas, readiness, graceful shutdown, node pool đa Zone, storage topology đúng và dashboard xác nhận phân bố/khả năng phục vụ.
-- **Bảo trì an toàn** nghĩa là quan sát budget, thay Pod theo capacity khả dụng và không cưỡng bức vượt PDB khi chưa đánh giá ảnh hưởng.
+- **Spread** prevents replicas from piling onto a single fault domain, choosing hard vs. soft enforcement based on capacity and recovery goals.
+- **Affinity/anti-affinity** expresses node targeting, co-location, or separation; overly strict hard constraints can make Pods unschedulable.
+- **PDB** bounds voluntary evictions during ACK drains/upgrades; it does not prevent sudden crashes or Deployment-initiated rollouts.
+- **Real production apps** require adequate replicas, readiness, graceful shutdown, multi-Zone node pools, valid storage topology, and dashboards confirming real dispersion and health.
+- **Safe maintenance** means monitoring disruption budgets, rotating Pods within available headroom, and never forcing past PDBs without assessing impact.
 
-### Tài liệu chính thức Kubernetes
+### Official Kubernetes Documentation
 
 - [Kubernetes — Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/)
 - [Kubernetes — Assign Pods to Nodes: nodeSelector, affinity, anti-affinity](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/)
@@ -960,10 +960,10 @@ Một hệ thống Spring Boot trên ACK phục vụ **50.000 học viên đồn
 - [Kubernetes — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
 - [Kubernetes — Perform a Rolling Update on a Deployment](https://kubernetes.io/docs/tutorials/kubernetes-basics/update/update-intro/)
 
-### Tài liệu chính thức Alibaba Cloud ACK
+### Official Alibaba Cloud ACK Documentation
 
 - [ACK — Recommended HA configurations for ACK clusters](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/cluster-high-availability-architecture-recommend-configuration)
-- [ACK — Upgrade a node pool; drain và PDB](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/node-pool-updates)
+- [ACK — Upgrade a node pool; drain and PDB](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/node-pool-updates)
 - [ACK — Upgrade clusters and prepare nodes](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/upgrade-clusters/)
 - [ACK — Node pool concepts and lifecycle](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/node-pool-overview)
 - [ACK — Spread ECI-based Pods across Zones and configure affinities](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/spread-elastic-container-instance-based-pods-across-zones-and-configure-affinities)

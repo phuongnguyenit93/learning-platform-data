@@ -1,107 +1,107 @@
-# Leak detector, touch và truy tìm nơi thất thoát tham chiếu
+# Leak Detector, touch, and Tracing Reference Leaks
 
-Trong Netty, `ByteBuf` thường sử dụng **reference counting** để quản lý vùng nhớ. Mỗi khi một thành phần sở hữu thêm một tham chiếu, vòng đời của nó phải được bảo đảm bằng một lệnh `release()` tương ứng. Nếu một nhánh lỗi, timeout, task bất đồng bộ hoặc handler tự viết đánh mất quyền sở hữu mà không giải phóng, vùng nhớ có thể không được tái sử dụng đúng lúc. Khi sự cố chỉ xuất hiện ở tải cao hoặc sau nhiều giờ chạy, việc tìm đúng nhánh thất thoát khó hơn nhiều so với việc nhìn thấy bộ nhớ tăng.
+In Netty, `ByteBuf` typically uses **reference counting** to manage memory regions. Every time a component acquires an additional reference, its lifetime must be matched by a corresponding `release()` call. If an error branch, timeout, async task, or custom handler loses ownership without freeing it, memory may fail to be reused on time. When failures only appear under high load or after hours of running, finding the exact leaking branch is far harder than noticing rising memory.
 
-Netty cung cấp **ResourceLeakDetector** để hỗ trợ phát hiện tài nguyên reference-counted bị bỏ quên và phương thức **`touch()`** để ghi thêm dấu mốc vào lịch sử truy cập của tài nguyên đang được theo dõi. Hai công cụ này giúp điều tra, nhưng **không thay thế thiết kế ownership đúng**. Đặc biệt, gọi `touch()` không giữ buffer sống lâu hơn, không tự gọi `release()` và không bảo đảm mọi leak đều xuất hiện ngay lập tức trong log.
+Netty provides **ResourceLeakDetector** to help spot forgotten reference-counted resources and the **`touch()`** method to record milestones into the access history of tracked resources. These two tools aid investigation, yet **do not replace proper ownership design**. In particular, calling `touch()` does not keep a buffer alive longer, does not call `release()` for you, and does not guarantee every leak appears immediately in logs.
 
-Bài thuộc chương **Quản lý tham chiếu** của module `RUNTIME_NETWORK_ENGINE_NETTY`, nơi người học xây dựng client/server mạng bất đồng bộ với `EventLoop`, `Channel`, pipeline, codec TCP/UDP, ByteBuf, TLS, backpressure và kiểm thử `EmbeddedChannel`. Trọng tâm là phương pháp **phát hiện, đọc dấu vết, khoanh vùng và sửa thất thoát tham chiếu**, đồng thời tránh chặn event loop khi chẩn đoán.
+This lesson belongs to the **Reference Management** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module, where learners build asynchronous network clients/servers with `EventLoop`, `Channel`, pipelines, TCP/UDP codecs, `ByteBuf`, TLS, backpressure, and `EmbeddedChannel` tests. The focus is a methodology for **detecting, reading traces, isolating, and fixing reference leaks**, while avoiding blocking the event loop during diagnostics.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích ý nghĩa `refCnt()`, `retain()`, `release()` và mô hình **chuyển quyền sở hữu** giữa các handler.
-2. Phân biệt **memory leak**, **double-release** và **use-after-release**; hiểu vì sao không phải lỗi nào cũng xuất hiện dưới cùng một cảnh báo.
-3. Biết cách cấu hình các mức `ResourceLeakDetector.Level`: `DISABLED`, `SIMPLE`, `ADVANCED` và `PARANOID`.
-4. Hiểu cơ chế **sampling**, tác động hiệu năng và lý do leak report có thể xuất hiện chậm hoặc không có.
-5. Dùng `ByteBuf.touch()`, `ByteBuf.touch(hint)` và `ReferenceCountUtil.touch(msg, hint)` để đánh dấu các ranh giới ownership có ý nghĩa.
-6. Đọc cảnh báo leak theo hướng **tìm lần chuyển ownership bị bỏ quên**, thay vì mặc định stack trace cuối cùng chính là dòng gây leak.
-7. Sửa các lỗi thực tế trong `ChannelInboundHandlerAdapter`, `SimpleChannelInboundHandler`, `ChannelDuplexHandler`, task bất đồng bộ, `retainedSlice` và queue.
-8. Viết test `EmbeddedChannel` kiểm tra `refCnt` và quyền sở hữu một cách xác định, không phụ thuộc vào thời điểm GC.
-9. Triển khai chẩn đoán với overhead và dữ liệu ghi log được kiểm soát.
+1. Explain the meaning of `refCnt()`, `retain()`, `release()`, and the **ownership transfer** model between handlers.
+2. Distinguish **memory leaks**, **double-release**, and **use-after-release**; understand why not every bug produces the same warning.
+3. Know how to configure `ResourceLeakDetector.Level` levels: `DISABLED`, `SIMPLE`, `ADVANCED`, and `PARANOID`.
+4. Understand **sampling**, performance impact, and why leak reports may appear late or not at all.
+5. Use `ByteBuf.touch()`, `ByteBuf.touch(hint)`, and `ReferenceCountUtil.touch(msg, hint)` to mark meaningful ownership boundaries.
+6. Read leak warnings with an eye toward **finding the forgotten ownership handoff**, rather than assuming the last stack frame is the leaking line.
+7. Fix real bugs in `ChannelInboundHandlerAdapter`, `SimpleChannelInboundHandler`, `ChannelDuplexHandler`, async tasks, `retainedSlice`, and queues.
+8. Write `EmbeddedChannel` tests verifying `refCnt` and ownership deterministically, independent of GC timing.
+9. Deploy diagnostics with controlled overhead and logged data.
 
-**Tiền đề:** `ByteBuf`, `ChannelPipeline`, `ChannelHandlerContext`, `EventLoop`, thao tác inbound/outbound và các kiểu handler Netty 4.x. Những đoạn Java sử dụng Netty 4.x và JUnit 5.
+**Prerequisites:** `ByteBuf`, `ChannelPipeline`, `ChannelHandlerContext`, `EventLoop`, inbound/outbound operations, and Netty 4.x handler types. Java snippets use Netty 4.x and JUnit 5.
 
-## 2. Reference counting giải quyết vấn đề gì?
+## 2. What problem does reference counting solve?
 
-Với `ByteBuf`, vòng đời bộ nhớ có thể được quản lý bởi một bộ đếm tham chiếu:
+For `ByteBuf`, memory lifetime can be managed by a reference counter:
 
 ~~~text
 Allocate ByteBuf
       |
       v
-  refCnt = 1   (owner ban đầu)
+  refCnt = 1   (initial owner)
       |
-      +---- retain() ----> refCnt = 2   (owner bổ sung)
+      +---- retain() ----> refCnt = 2   (additional owner)
       |                         |
       |                    release()
       |                         v
       |                     refCnt = 1
       |
       +---- release() -----------------> refCnt = 0
-                                        memory có thể được thu hồi/tái sử dụng
+                                        memory can be reclaimed/reused
 ~~~
 
-- `refCnt()`: số tham chiếu hiện còn theo hợp đồng của đối tượng reference-counted.
-- `retain()`: tăng bộ đếm để tạo thêm quyền sở hữu có thể sống lâu hơn một callback.
-- `release()`: giảm bộ đếm; khi về 0, bộ đệm không còn được truy cập hợp lệ và memory có thể được allocator thu hồi/tái sử dụng.
-- `touch()`: dấu vết để hỗ trợ chẩn đoán; **không tăng hay giảm `refCnt`**.
+- `refCnt()`: remaining reference count per the reference-counted object's contract.
+- `retain()`: increments the counter to create additional ownership that can outlive a callback.
+- `release()`: decrements the counter; at 0, the buffer may no longer be validly accessed and memory can be reclaimed/reused by the allocator.
+- `touch()`: diagnostic trace marker; **does not increment or decrement `refCnt`**.
 
-Với một `ByteBuf` thông thường mới tạo từ allocator, `refCnt` ban đầu là 1. Tuy nhiên đừng dùng con số đó để suy ra rằng “mỗi biến Java là một reference count”: tạo biến thứ hai trỏ đến cùng một object **không** tự gọi `retain()`.
+For a standard newly allocated `ByteBuf`, initial `refCnt` is 1. Never use that number to deduce that "each Java variable is one reference count": creating a second variable pointing to the same object **does not** automatically call `retain()`.
 
 ~~~java
 ByteBuf a = Unpooled.buffer(16);
-ByteBuf b = a;       // Chỉ thêm biến Java, KHÔNG tăng refCnt.
+ByteBuf b = a;       // Only adds a Java variable, DOES NOT increment refCnt.
 
 assert a.refCnt() == 1;
 assert b.refCnt() == 1;
 
-a.release();         // refCnt trở về 0.
-// Không truy cập b như một ByteBuf còn hợp lệ.
+a.release();         // refCnt drops to 0.
+// Do not access b as a valid ByteBuf.
 ~~~
 
-### 2.1. Phân biệt ba tình trạng lỗi
+### 2.1. Distinguishing three error states
 
-| Tình trạng | Điều đã xảy ra | Dấu hiệu thường gặp |
+| State | What happened | Common symptoms |
 | --- | --- | --- |
-| **Leak / thiếu release** | Quyền sở hữu bị bỏ quên, `refCnt` vẫn dương khi tài nguyên đáng ra đã kết thúc vòng đời | Bộ nhớ tăng; có thể có cảnh báo ResourceLeakDetector khi đối tượng được GC và được detector kiểm tra |
-| **Double-release** | Một tham chiếu bị `release()` nhiều hơn quyền sở hữu thực sự | `IllegalReferenceCountException` hoặc lỗi tương tự |
-| **Use-after-release** | Code tiếp tục đọc/ghi buffer sau khi `refCnt` đã về 0 | `IllegalReferenceCountException`, dữ liệu không còn hợp lệ |
-| **Giữ tham chiếu quá lâu** | Buffer vẫn còn owner hợp lệ nhưng queue/task không hoàn tất | Bộ nhớ bị giữ; chưa chắc leak detector báo vì object vẫn còn reachable |
+| **Leak / missing release** | Ownership was forgotten; `refCnt` stayed positive when the resource should have ended its lifecycle | Memory grows; `ResourceLeakDetector` may warn when object is GC'd and checked by detector |
+| **Double-release** | A reference was `release()`d more times than actually owned | `IllegalReferenceCountException` or similar error |
+| **Use-after-release** | Code keeps reading/writing buffer after `refCnt` reached 0 | `IllegalReferenceCountException`, invalidated data |
+| **Holding reference too long** | Buffer still has a valid owner, yet queue/task never finishes | Memory retained; leak detector may not report because object remains reachable |
 
-**Quan trọng:** Leak detector hỗ trợ một lớp lỗi liên quan đến các resource được theo dõi. Nó không phải công cụ tìm mọi dạng memory retention. Nếu một task còn giữ `ByteBuf` mãi trong queue, object vẫn còn reachable và **chưa chắc tạo leak report**, dù hành vi làm RAM/direct memory tăng không kiểm soát.
+**Important:** The leak detector assists with one class of bugs involving tracked resources. It is not a tool for finding every form of memory retention. If a task keeps a `ByteBuf` sitting in a queue forever, the object stays reachable and **may not trigger a leak report**, even though RAM/direct memory climbs uncontrollably.
 
-## 3. Ownership quan trọng hơn tên phương thức
+## 3. Ownership matters more than method names
 
-Trước khi bật detector, cần biết **ai có trách nhiệm giải phóng** trong từng bước xử lý.
+Before turning on the detector, you must know **who is responsible for releasing** at every processing step.
 
 ~~~mermaid
 flowchart LR
-    Transport["Netty transport<br/>ByteBuf inbound"] --> A["Audit handler"]
-    A -->|"fireChannelRead(msg)<br/>bàn giao"| Decoder["Frame decoder"]
+    Transport["Netty transport<br/>inbound ByteBuf"] --> A["Audit handler"]
+    A -->|"fireChannelRead(msg)<br/>handoff"| Decoder["Frame decoder"]
     Decoder -->|"frame / POJO"| Business["Business handler"]
-    Business -->|"writeAndFlush(reply)<br/>bàn giao"| Outbound["Outbound pipeline"]
+    Business -->|"writeAndFlush(reply)<br/>handoff"| Outbound["Outbound pipeline"]
     Outbound --> Socket["Socket / transport"]
 ~~~
 
-Một số quy tắc cốt lõi:
+Core rules:
 
-| Tình huống | Người chịu trách nhiệm |
+| Scenario | Responsible party |
 | --- | --- |
-| Handler chỉ quan sát rồi `ctx.fireChannelRead(msg)` | **Handler sau** nhận quyền sở hữu; handler trước không release lại |
-| Handler nhận `ByteBuf` và tiêu thụ mà không forward | Chính handler đó phải release trong đường thành công/lỗi |
-| `SimpleChannelInboundHandler<ByteBuf>` xử lý message | Mặc định tự giải phóng input sau `channelRead0` |
-| `SimpleChannelInboundHandler<ByteBuf>` echo lại chính input | Phải tạo ownership outbound, thường bằng `msg.retain()` |
-| `ChannelDuplexHandler.write` chỉ pass-through | Gọi `ctx.write(msg, promise)`, không release cùng ownership đã giao |
-| Duplex handler từ chối một write | Release message mà nó đang giữ và hoàn tất/fail promise |
-| Một task async giữ buffer sau callback | Task phải có ownership riêng (`retain`, retained view hoặc copy) và đường cleanup |
-| `retainedSlice`/`retainedDuplicate` | Có thêm reference cần release đúng một lần theo ownership mới |
-| `slice`/`duplicate` thông thường | View chia sẻ memory nhưng không tự có thêm quyền sở hữu giữ memory sống |
-| Test lấy `ByteBuf` từ `EmbeddedChannel.readOutbound()` | **Test** là owner và phải release buffer đó |
+| Handler only observes then `ctx.fireChannelRead(msg)` | **Next handler** takes ownership; prior handler does not release again |
+| Handler receives `ByteBuf` and consumes without forwarding | That handler itself must release on success/error paths |
+| `SimpleChannelInboundHandler<ByteBuf>` handles message | Auto-releases input by default after `channelRead0` |
+| `SimpleChannelInboundHandler<ByteBuf>` echoes same input | Must create outbound ownership, typically via `msg.retain()` |
+| `ChannelDuplexHandler.write` passes through only | Calls `ctx.write(msg, promise)`, does not release the handed-over ownership |
+| Duplex handler rejects a write | Releases the message it holds and completes/fails promise |
+| Async task holds buffer past callback | Task must hold its own ownership (`retain`, retained view, or copy) and cleanup path |
+| `retainedSlice`/`retainedDuplicate` | Has an additional reference needing release once per new ownership |
+| Plain `slice`/`duplicate` | View shares memory without acquiring extra ownership to keep memory alive |
+| Test retrieves `ByteBuf` from `EmbeddedChannel.readOutbound()` | **Test** is the owner and must release that buffer |
 
-**Không thể sửa leak chỉ bằng cách thêm `release()` vào mọi `finally`.** Nếu đã forward message sang handler sau hoặc đưa message vào outbound pipeline thì owner đã thay đổi. Release thêm ở chỗ cũ có thể chuyển leak thành double-release hoặc use-after-release.
+**You cannot fix leaks merely by adding `release()` to every `finally`.** Once a message is forwarded to the next handler or passed into the outbound pipeline, the owner has changed. Releasing again at the old site can turn a leak into a double-release or use-after-release.
 
-### 3.1. Ví dụ một ownership có chủ đích
+### 3.1. Example of intentional ownership
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -118,79 +118,79 @@ public final class RefCntWalkthrough {
             System.out.println(source.refCnt()); // 2
             source.touch("source handed to retained view");
 
-            source.release(); // Owner của source nhả một reference.
+            source.release(); // Source's owner releases one reference.
             System.out.println(view.refCnt());   // 1
             System.out.println(
                 view.toString(StandardCharsets.US_ASCII)); // ELL
         } finally {
-            view.release(); // Owner của retained view nhả phần của mình.
+            view.release(); // Retained view's owner releases its share.
         }
     }
 }
 ~~~
 
-`source` và `view` chia sẻ storage và reference count theo cơ chế derived buffer của Netty. `touch` ở đây chỉ ghi dấu vết khi leak tracking có hiệu lực; nó không thay đổi các giá trị `refCnt` đã minh họa.
+`source` and `view` share storage and reference counting via Netty's derived-buffer mechanism. `touch` here merely records a trace marker when leak tracking is active; it does not alter the illustrated `refCnt` values.
 
-## 4. Netty ResourceLeakDetector làm gì?
+## 4. What does Netty ResourceLeakDetector do?
 
-`ResourceLeakDetector` của Netty theo dõi một tập resource reference-counted (đặc biệt là các `ByteBuf` do allocator hỗ trợ leak detection). Khi một resource đang được theo dõi bị bỏ quên, **không được release về 0** trước khi collector thu hồi đối tượng liên quan, detector có thể phát cảnh báo.
+Netty's `ResourceLeakDetector` tracks a set of reference-counted resources (notably `ByteBuf`s from allocators supporting leak detection). When a tracked resource is abandoned—**not released down to 0** before the collector reclaims the associated object—the detector can emit a warning.
 
-Đường đi khái niệm:
+Conceptual path:
 
 ~~~mermaid
 flowchart TD
-    Alloc["Allocator tạo resource"] --> Level{"Leak detection level?"}
-    Level -->|"DISABLED"| NoTrack["Không theo dõi"]
-    Level -->|"SIMPLE / ADVANCED"| Sample["Theo dõi theo sampling"]
-    Level -->|"PARANOID"| All["Theo dõi mọi resource đủ điều kiện"]
-    Sample --> Life["Resource được sử dụng"]
+    Alloc["Allocator creates resource"] --> Level{"Leak detection level?"}
+    Level -->|"DISABLED"| NoTrack["Not tracked"]
+    Level -->|"SIMPLE / ADVANCED"| Sample["Tracked via sampling"]
+    Level -->|"PARANOID"| All["Tracks all eligible resources"]
+    Sample --> Life["Resource is used"]
     All --> Life
-    Life --> Released{"Ownership đã release đủ?"}
-    Released -->|"Có"| Close["Không báo leak cho resource đã đóng đúng"]
-    Released -->|"Không, object được GC<br/>và detector xử lý"| Leak["Có thể xuất cảnh báo leak"]
-    Released -->|"Vẫn còn reachable"| Pending["Chưa thể kết luận từ leak detector"]
+    Life --> Released{"Ownership released enough?"}
+    Released -->|"Yes"| Close["No leak report for properly closed resource"]
+    Released -->|"No, object GC'd<br/>and detector processes"| Leak["May emit leak warning"]
+    Released -->|"Still reachable"| Pending["Cannot conclude yet from leak detector"]
 ~~~
 
-**Các giới hạn bắt buộc nhớ:**
+**Mandatory limitations to remember:**
 
-- Detector hoạt động dựa vào cơ chế theo dõi, sampling và garbage collection. **Không bảo đảm** cảnh báo được phát ngay tại dòng code làm mất ownership.
-- Nếu chỉ một phần allocation được lấy mẫu, một leak đơn lẻ có thể không bị bắt ở mức `SIMPLE`/`ADVANCED`.
-- Nếu resource vẫn còn được một queue, map, closure hoặc task giữ, nó có thể chưa được garbage-collected; detector không có lý do để báo đúng lúc bạn mong đợi.
-- Việc cảnh báo xuất hiện tại lần cấp phát sau hoặc muộn hơn không có nghĩa allocation mới đó gây leak.
-- Không phải mọi implementation/resource hoặc mọi đường thao tác đều tạo trace chi tiết như nhau, nhất là khi mức tracking thấp.
+- The detector relies on tracking, sampling, and garbage collection. It **does not guarantee** warnings appear right at the line of code that lost ownership.
+- When only a fraction of allocations are sampled, an isolated leak can be missed at `SIMPLE`/`ADVANCED` levels.
+- If a resource is still held by a queue, map, closure, or task, it may never be garbage-collected; the detector has no reason to report when you expect.
+- A warning surfacing at a later allocation does not mean that new allocation caused the leak.
+- Not all implementations/resources or operations produce equally detailed traces, especially at low tracking levels.
 
-Đây là công cụ chẩn đoán **bổ trợ**, không phải cơ chế thay cho `retain/release`.
+This is a **supplementary** diagnostic tool, not a replacement for `retain/release`.
 
-## 5. Bốn cấp độ leak detection
+## 5. Four leak detection levels
 
-Netty 4.x cung cấp enum `ResourceLeakDetector.Level` với bốn mức thường gặp:
+Netty 4.x provides the `ResourceLeakDetector.Level` enum with four common levels:
 
-| Level | Cơ chế | Điểm mạnh | Chi phí/ràng buộc |
+| Level | Mechanism | Strength | Cost / constraint |
 | --- | --- | --- | --- |
-| `DISABLED` | Tắt theo dõi | Giảm overhead của detector | Có thể bỏ lỡ leak |
-| `SIMPLE` | Theo dõi theo sampling, ít chi tiết | Phù hợp để bật với overhead thấp hơn | Khó xác định nhánh ownership từ stack record |
-| `ADVANCED` | Sampling kèm lịch sử truy cập chi tiết hơn | Có thêm stack trace, `touch(hint)` và các record để truy nguyên | Tốn CPU/memory hơn SIMPLE |
-| `PARANOID` | Theo dõi mọi allocation đủ điều kiện, cùng thông tin chi tiết | Có ích khi tái hiện leak hiếm trong test/staging | Overhead lớn, thường không phù hợp bật lâu dài trên tải production |
+| `DISABLED` | Disables tracking | Eliminates detector overhead | May miss leaks |
+| `SIMPLE` | Sampled tracking, minimal detail | Suitable to enable with lower overhead | Hard to trace ownership branch from stack records |
+| `ADVANCED` | Sampling with richer access history | Captures stack traces, `touch(hint)`, and trace records | Higher CPU/memory cost than SIMPLE |
+| `PARANOID` | Tracks all eligible allocations with full details | Useful for reproducing rare leaks in test/staging | Heavy overhead, usually unsuitable permanently in production |
 
-**Không ghi cứng tỷ lệ lấy mẫu** vào logic vận hành nếu chưa đối chiếu phiên bản Netty đang dùng. Tỷ lệ, số lượng record lưu giữ và chi tiết cảnh báo có thể thay đổi theo Netty version, cấu hình và implementation.
+**Do not hardcode sampling rates** into operational logic without checking the exact Netty version used. Sampling rates, retained record counts, and warning formats vary by Netty version, configuration, and implementation.
 
-### 5.1. Cấu hình bằng JVM property
+### 5.1. Configuring via JVM property
 
-Đặt trước khi ứng dụng khởi tạo allocator/Netty resources:
+Set before the application initializes allocators/Netty resources:
 
 ~~~text
 -Dio.netty.leakDetection.level=advanced
 ~~~
 
-Ví dụ dùng trong JVM chạy service:
+Example usage in a service JVM:
 
 ~~~text
 java -Dio.netty.leakDetection.level=advanced -jar app.jar
 ~~~
 
-Các giá trị thường dùng là `disabled`, `simple`, `advanced`, `paranoid`. Cần xác nhận cách cấu hình được hỗ trợ trong **phiên bản Netty thực tế của dự án**.
+Common values are `disabled`, `simple`, `advanced`, and `paranoid`. Confirm supported configuration options in your **project's actual Netty version**.
 
-### 5.2. Cấu hình qua API (khi có quyền kiểm soát startup)
+### 5.2. Configuring via API (when controlling startup)
 
 ~~~java
 import io.netty.util.ResourceLeakDetector;
@@ -206,18 +206,18 @@ public final class LeakDetectionSetup {
 }
 ~~~
 
-`setLevel` là **cấu hình toàn cục của tiến trình/JVM**, không phải chế độ riêng cho một Channel hay một test. Vì vậy:
+`setLevel` is a **process/JVM-wide global setting**, not a per-Channel or per-test mode. Therefore:
 
-- Ưu tiên đặt trong startup, **trước khi các ByteBuf cần theo dõi được cấp phát**.
-- Không thay đổi level liên tục giữa các request hoặc giữa các test đang chạy song song.
-- Với production, chọn mức có chi phí chấp nhận được; tăng `ADVANCED`/`PARANOID` có kiểm soát để điều tra rồi hạ lại theo quy trình.
-- Không xem việc thay level sau allocation là hành động hồi tố: resource cũ có thể không sở hữu tracker tương ứng.
+- Prefer setting it during startup, **before tracked ByteBufs are allocated**.
+- Do not toggle levels continuously between requests or concurrent tests.
+- In production, choose a level with acceptable cost; raise to `ADVANCED`/`PARANOID` controllably for investigation and revert per procedure.
+- Changing the level after allocation is not retroactive: older resources may lack corresponding trackers.
 
-**Khuyến nghị vận hành:** Bắt đầu với mức thấp có khả năng phát hiện, tăng `ADVANCED` trong staging hoặc một phần tải để lấy dấu vết, chỉ dùng `PARANOID` khi cần tái hiện có giới hạn và có giám sát overhead.
+**Operational recommendation:** Start at a low level capable of detection, raise to `ADVANCED` in staging or a subset of load to gather traces, and reserve `PARANOID` for bounded reproductions with overhead monitoring.
 
-## 6. Đọc cảnh báo leak để tìm đúng nhánh lỗi
+## 6. Reading leak warnings to locate the broken branch
 
-Một cảnh báo có thể chứa thông điệp đại ý:
+A warning may contain a message along these lines:
 
 ~~~text
 LEAK: ByteBuf.release() was not called before it's garbage-collected.
@@ -228,22 +228,22 @@ Created at:
   ...
 ~~~
 
-Đây chỉ là **hình thức log minh họa**, không phải một output đã chạy, và Netty có thể dùng bố cục khác theo version/level/logger. Một số mức theo dõi không có `Recent access records`.
+This is merely an **illustrative log format**, not an executed output, and Netty may lay it out differently depending on version/level/logger. Lower tracking levels omit `Recent access records`.
 
-### 6.1. Đọc từng loại thông tin
+### 6.1. Reading each log field
 
-| Thành phần log | Câu hỏi cần hỏi |
+| Log component | Question to ask |
 | --- | --- |
-| Loại tài nguyên, ví dụ `ByteBuf` | Đây là bộ đệm inbound, outbound, frame view hay container? |
-| `Created at` / allocation stack | Ai tạo resource hoặc tạo thêm owner? |
-| `Recent access records` | Buffer đã đi qua những điểm nào của pipeline/task? |
-| `touch(hint)` | Mốc ownership gần nhất mà ứng dụng tự ghi là gì? |
-| Các thông báo `release()/retain()` nếu có | Có mất cân bằng số owner hoặc nhánh lỗi chưa giải phóng không? |
-| Channel/request correlation metadata | Những kết nối, yêu cầu hoặc thế hệ giao thức nào liên quan? |
+| Resource type, e.g. `ByteBuf` | Is this an inbound, outbound, frame view, or container buffer? |
+| `Created at` / allocation stack | Who created the resource or added an owner? |
+| `Recent access records` | Which pipeline/task points did the buffer pass through? |
+| `touch(hint)` | What was the latest ownership milestone recorded by the app? |
+| `release()/retain()` records if present | Is there an owner count imbalance or an unreleased error branch? |
+| Channel/request correlation metadata | Which connections, requests, or protocol generations are involved? |
 
-**Quan trọng:** Stack trace “truy cập cuối cùng” **không nhất thiết là vị trí gây leak**. Nơi gây leak có thể là **nhánh không bao giờ chạy** `release()`: exception bị nuốt, timeout thiếu cleanup, task bị hủy hoặc một queue bị bỏ rơi.
+**Important:** The "most recent access" stack trace **is not necessarily the leak site**. The leak source may be **a branch that never executed** `release()`: swallowed exceptions, timeouts missing cleanup, cancelled tasks, or an abandoned queue.
 
-### 6.2. Phân tích một chuỗi dấu vết
+### 6.2. Analyzing a trace chain
 
 ~~~text
 allocation / frame created
@@ -254,33 +254,33 @@ touch("stage=validated")
     |
 touch("stage=queued")
     |
-  [Không còn dấu vết "stage=dequeued" hoặc "stage=released"]
+  [Missing "stage=dequeued" or "stage=released" trace]
 ~~~
 
-Đây là **manh mối**: buffer có thể đã bị giữ trong queue rồi mất owner, hoặc task xử lý queue không chạy/không giải phóng. Nhưng log không chứng minh ngay rằng queue chính là thủ phạm. Bạn cần đối chiếu counter enqueue/dequeue, nhánh timeout/cancel, việc retain trước enqueue và finally release khi task kết thúc.
+This is a **clue**: the buffer may have been held in a queue and lost its owner, or the queue-processing task never ran/released. Yet the log alone does not prove the queue is the culprit. Cross-check enqueue/dequeue counters, timeout/cancel branches, pre-enqueue retains, and `finally` releases on task completion.
 
-## 7. touch() có tác dụng gì và không có tác dụng gì?
+## 7. What does touch() do and not do?
 
-Netty `ByteBuf` là một `ReferenceCounted` object, hỗ trợ:
+Netty `ByteBuf` is a `ReferenceCounted` object supporting:
 
 ~~~java
 ByteBuf touched1 = buf.touch();
 ByteBuf touched2 = buf.touch("stage=after-validation");
 ~~~
 
-Hai lời gọi trên **không**:
+These two calls **do not**:
 
-- tăng hoặc giảm `refCnt`;
-- tạo một owner mới;
-- giải phóng memory;
-- bảo đảm resource đang được theo dõi;
-- đảm bảo cảnh báo xuất hiện ngay lập tức.
+- increment or decrement `refCnt`;
+- create a new owner;
+- free memory;
+- guarantee the resource is being tracked;
+- guarantee warnings appear immediately.
 
-Chúng chỉ cho leak-tracking mechanism **cơ hội ghi thêm dấu mốc truy cập**, hữu ích nhất khi theo dõi chi tiết có bật.
+They merely give the leak-tracking mechanism **an opportunity to record an access milestone**, most helpful when detailed tracking is enabled.
 
-### 7.1. ReferenceCountUtil.touch hỗ trợ message tổng quát
+### 7.1. ReferenceCountUtil.touch supports generic messages
 
-Nếu handler có thể nhận `ByteBuf`, `DatagramPacket` hoặc một `ReferenceCounted` object khác, dùng `ReferenceCountUtil.touch(msg, hint)`:
+If a handler may receive `ByteBuf`, `DatagramPacket`, or another `ReferenceCounted` object, use `ReferenceCountUtil.touch(msg, hint)`:
 
 ~~~java
 import io.netty.util.ReferenceCountUtil;
@@ -288,27 +288,27 @@ import io.netty.util.ReferenceCountUtil;
 ReferenceCountUtil.touch(msg, "stage=business-input");
 ~~~
 
-`ReferenceCountUtil.touch` kiểm tra loại resource phù hợp và không yêu cầu bạn ép mọi message về `ByteBuf`. Điều này hữu ích khi pipeline còn truyền `String` hoặc POJO thông thường không reference-counted.
+`ReferenceCountUtil.touch` checks the resource type appropriately and avoids forcing you to cast every message to `ByteBuf`. This helps when pipelines also pass `String` or ordinary non-reference-counted POJOs.
 
-**Đừng đưa dữ liệu nhạy cảm vào hint.** Không ghi token, mật khẩu, payload, email người dùng hay raw authorization headers. Leak detector có thể giữ hint/stack record và xuất chúng ra log. Chỉ nên dùng các mốc ngắn như `stage=decoded`, `handler=auth`, ID không nhạy cảm hoặc mã correlation được phép ghi log.
+**Never put sensitive data into hints.** Do not log tokens, passwords, payloads, user emails, or raw authorization headers. The leak detector may retain hints/stack records and print them to logs. Stick to short markers like `stage=decoded`, `handler=auth`, non-sensitive IDs, or log-safe correlation IDs.
 
-### 7.2. Đặt touch tại ranh giới ownership
+### 7.2. Placing touch at ownership boundaries
 
-| Ranh giới | Hint gợi ý | Điều cần đo/kiểm tra kèm |
+| Boundary | Suggested hint | What to measure/check alongside |
 | --- | --- | --- |
-| Vừa tạo ByteBuf | `stage=allocated` | Source allocator, refCnt ban đầu |
-| Sau khi nhận từ upstream | `stage=inbound-received` | Kiểu message, Channel ID |
-| Sau validation, trước forward | `stage=inbound-forward` | Handler sau có tiêu thụ/release? |
-| Trước khi `retain` và enqueue | `stage=queue-enqueue` | Số reference được tạo, queue size |
-| Khi task bắt đầu | `stage=queue-dequeue` | Task có chạy và có đường finally? |
-| Trước outbound write | `stage=outbound-submit` | Có forward promise và ownership? |
-| Trước release ở nhánh cleanup | `stage=cleanup-release` | Có đủ một release cho owner tương ứng? |
+| Just allocated `ByteBuf` | `stage=allocated` | Source allocator, initial `refCnt` |
+| Received from upstream | `stage=inbound-received` | Message type, Channel ID |
+| After validation, before forward | `stage=inbound-forward` | Does downstream consume/release? |
+| Before `retain` and enqueue | `stage=queue-enqueue` | Number of references created, queue size |
+| When task starts | `stage=queue-dequeue` | Does task run and have a `finally` path? |
+| Before outbound write | `stage=outbound-submit` | Are promise and ownership forwarded? |
+| Before release on cleanup branch | `stage=cleanup-release` | Is there one release for the matching owner? |
 
-**Chọn ít mốc nhưng có ý nghĩa**, thay vì gọi `touch` trong mọi vòng lặp byte-level. Sampling và overhead của stack record phải được cân nhắc, nhất là dưới tải cao.
+**Choose a few meaningful milestones**, rather than calling `touch` inside every byte-level loop. Sampling and stack-record overhead must be weighed, especially under high load.
 
-## 8. Instrument pipeline bằng handler ghi dấu vết
+## 8. Instrumenting a pipeline with a tracing handler
 
-Handler dưới đây ghi dấu cho những message reference-counted khi chúng đi qua ranh giới inbound/outbound. Nó **không giữ buffer**, không đọc payload và không thay đổi readerIndex.
+The handler below stamps reference-counted messages as they cross inbound/outbound boundaries. It **does not keep the buffer**, read payloads, or alter `readerIndex`.
 
 ~~~java
 import io.netty.channel.ChannelDuplexHandler;
@@ -329,7 +329,7 @@ final class OwnershipTouchHandler extends ChannelDuplexHandler {
         ReferenceCountUtil.touch(
             msg, hint(ctx, "inbound-forward"));
 
-        // Bàn giao ownership cho handler phía TAIL.
+        // Transfer ownership toward TAIL handler.
         ctx.fireChannelRead(msg);
     }
 
@@ -341,7 +341,7 @@ final class OwnershipTouchHandler extends ChannelDuplexHandler {
         ReferenceCountUtil.touch(
             msg, hint(ctx, "outbound-forward"));
 
-        // Bàn giao message và GIỮ nguyên ChannelPromise.
+        // Hand off message and PRESERVE ChannelPromise.
         ctx.write(msg, promise);
     }
 
@@ -352,7 +352,7 @@ final class OwnershipTouchHandler extends ChannelDuplexHandler {
 }
 ~~~
 
-Khi dùng với TCP line protocol:
+When used with a TCP line protocol:
 
 ~~~java
 ch.pipeline()
@@ -363,29 +363,29 @@ ch.pipeline()
     .addLast("business", new BusinessHandler());
 ~~~
 
-`BusinessHandler` là lớp do ứng dụng triển khai. `OwnershipTouchHandler` đứng gần HEAD:
+`BusinessHandler` is an application-implemented class. `OwnershipTouchHandler` sits near `HEAD`:
 
-- Ở chiều inbound, nó thường nhìn thấy `ByteBuf` trước decoder.
-- Ở chiều outbound từ business, nó thường thấy `ByteBuf` sau `StringEncoder`, vì outbound đi ngược từ business về HEAD.
-- Nếu có `SslHandler`, đặt trước hay sau TLS quyết định touch áp lên ciphertext hay plaintext buffer và có thể thay đổi chuỗi resource được quan sát.
+- Inbound, it usually sees `ByteBuf` before decoders.
+- Outbound from business, it usually sees `ByteBuf` after `StringEncoder`, because outbound flows backward from business toward `HEAD`.
+- If `SslHandler` is present, placing it before or after TLS decides whether `touch` applies to ciphertext or plaintext buffers and changes the observed resource chain.
 
-**Cần phân biệt:** Encoder tạo một ByteBuf outbound **mới**, không nhất thiết là buffer inbound ban đầu. Một hint của inbound buffer không tự động đi theo một Java `String` rồi xuất hiện trong outbound ByteBuf. Mỗi resource reference-counted có vòng đời riêng; muốn nối một request qua các tài nguyên, dùng correlation ID ở cấp ứng dụng **bên cạnh** touch hints.
+**Distinction required:** The encoder creates a **new** outbound `ByteBuf`, not necessarily the original inbound buffer. A hint on an inbound buffer will not magically ride through a Java `String` and show up on the outbound `ByteBuf`. Each reference-counted resource has its own lifecycle; to link a request across resources, use an application-level correlation ID **alongside** touch hints.
 
-### 8.1. Vì sao không log từng buffer một cách đồng bộ?
+### 8.1. Why not synchronously log every buffer?
 
-Log tất cả message/stack trên worker EventLoop có thể tăng độ trễ của **nhiều Channel cùng worker**. Trong quá trình điều tra, ưu tiên trace có sampling, ID tối giản, metrics theo loại lỗi/handler và một khoảng thời gian thu thập có giới hạn. **Đừng biến việc tìm leak thành nguyên nhân gây EventLoop starvation.**
+Logging every message/stack on a worker EventLoop can spike latency across **many Channels sharing that worker**. During investigation, prefer sampled traces, minimal IDs, per-error/per-handler metrics, and a bounded collection window. **Do not turn leak hunting into the cause of EventLoop starvation.**
 
-## 9. Những kiểu leak hay gặp và cách sửa
+## 9. Common leak patterns and fixes
 
-### 9.1. Handler nhận ByteBuf rồi quên release
+### 9.1. Handler receives ByteBuf and forgets to release
 
-**Sai:**
+**Wrong:**
 
 ~~~java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
     if (isInvalid(msg)) {
-        // Sai: msg bị tiêu thụ, không chuyển tiếp, không release.
+        // Wrong: msg consumed, neither forwarded nor released.
         ctx.close();
         return;
     }
@@ -393,7 +393,7 @@ public void channelRead(ChannelHandlerContext ctx, Object msg) {
 }
 ~~~
 
-**Đúng khi chủ động loại message:**
+**Correct when actively discarding a message:**
 
 ~~~java
 @Override
@@ -408,25 +408,25 @@ public void channelRead(ChannelHandlerContext ctx, Object msg) {
 }
 ~~~
 
-`isInvalid` là hàm do ứng dụng định nghĩa, phải tránh thay đổi không chủ ý các chỉ số của ByteBuf. Nếu `isInvalid` tự nó có thể ném exception, cần thiết kế đường cleanup cho trường hợp đó. Một cách thực tế là tách validate và xử lý lỗi sao cho **mọi nhánh dừng propagation đều release message đang giữ**, nhưng không release sau khi đã chuyển ownership.
+`isInvalid` is an application-defined function and should avoid unintended changes to `ByteBuf` indices. If `isInvalid` itself can throw, design cleanup for that case. A practical approach is separating validation and error handling so **every branch stopping propagation releases the held message**, without releasing after ownership has transferred.
 
-### 9.2. Forward rồi release trùng
+### 9.2. Forward then redundantly release
 
-**Sai:**
+**Wrong:**
 
 ~~~java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
     ctx.fireChannelRead(msg);
-    ReferenceCountUtil.release(msg); // SAI: đã bàn giao ownership.
+    ReferenceCountUtil.release(msg); // WRONG: ownership already handed off.
 }
 ~~~
 
-Khi handler phía sau tiêu thụ hoặc Netty decoder release buffer, lệnh thứ hai có thể gây double-release hoặc use-after-release. Điều này **không phải loại lỗi leak detector được thiết kế để phát hiện trực tiếp**; thường phải đọc `IllegalReferenceCountException` và kiểm tra ownership.
+When a downstream handler consumes or a Netty decoder releases the buffer, the second call can cause double-release or use-after-release. This **is not the bug class the leak detector is designed to catch directly**; you normally must read `IllegalReferenceCountException` and audit ownership.
 
-### 9.3. SimpleChannelInboundHandler và echo ByteBuf
+### 9.3. SimpleChannelInboundHandler and echoing ByteBuf
 
-`SimpleChannelInboundHandler<ByteBuf>` mặc định auto-release message sau `channelRead0`. Khi gửi lại chính buffer inbound, phải tạo một reference cho outbound.
+`SimpleChannelInboundHandler<ByteBuf>` auto-releases messages after `channelRead0` by default. When echoing the inbound buffer itself, you must create a reference for outbound.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -440,32 +440,32 @@ final class SafeByteBufEcho
     protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
         msg.touch("stage=echo-before-retain");
 
-        // Tạo quyền sở hữu cho outbound pipeline.
+        // Create ownership for outbound pipeline.
         ctx.writeAndFlush(msg.retain());
     }
 }
 ~~~
 
-Sau khi callback kết thúc, input owner của `SimpleChannelInboundHandler` được auto-release; reference giữ thêm thuộc quyền sở hữu outbound. Không có `retain()`, buffer có thể bị giải phóng trước khi transport hoàn tất.
+After the callback ends, `SimpleChannelInboundHandler`'s input owner auto-releases; the retained reference belongs to outbound ownership. Without `retain()`, the buffer could be freed before transport completes.
 
-**Lưu ý:** `SimpleChannelInboundHandler` có thể cấu hình autoRelease khác mặc định. Hãy xem constructor/hợp đồng của handler thực tế; đừng luôn giả định mọi `ChannelInboundHandlerAdapter` tự release (nó không làm vậy).
+**Note:** `SimpleChannelInboundHandler` can be configured with non-default `autoRelease`. Check the actual handler's constructor/contract; never assume every `ChannelInboundHandlerAdapter` auto-releases (it does not).
 
-### 9.4. Duplex handler bỏ rơi một outbound write
+### 9.4. Duplex handler abandoning an outbound write
 
-**Sai:**
+**Wrong:**
 
 ~~~java
 @Override
 public void write(
         ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
     if (reject(msg)) {
-        return; // Sai: message bị giữ, promise treo.
+        return; // Wrong: message held, promise hung.
     }
     ctx.write(msg, promise);
 }
 ~~~
 
-**Đúng:**
+**Correct:**
 
 ~~~java
 @Override
@@ -482,9 +482,9 @@ public void write(
 }
 ~~~
 
-`reject` là chính sách ứng dụng. Nếu bạn tự chặn một outbound message, không thể chỉ `return`: phải **giải phóng dữ liệu đang sở hữu và hoàn tất promise thất bại**. Một `ChannelFuture` ghi thành công cũng **không phải ACK nghiệp vụ của đối tác**; đừng giữ buffer vô hạn để chờ điều đó.
+`reject` is an application policy. If you block an outbound message yourself, you cannot just `return`: you must **free the data you own and fail the promise**. A successful write `ChannelFuture` is also **not a peer business ACK**; do not keep buffers indefinitely waiting for one.
 
-### 9.5. retainedSlice/retainedDuplicate bị bỏ quên
+### 9.5. Forgotten retainedSlice/retainedDuplicate
 
 ~~~java
 ByteBuf parent = Unpooled.copiedBuffer(
@@ -492,26 +492,26 @@ ByteBuf parent = Unpooled.copiedBuffer(
 
 ByteBuf child = parent.retainedSlice(2, 3); // CDE
 try {
-    // Xử lý child; nó đã có thêm reference riêng.
+    // Process child; it already holds its own extra reference.
     child.touch("stage=child-owned");
     System.out.println(child.toString(StandardCharsets.US_ASCII));
 } finally {
-    child.release(); // Giải phóng ownership của retained child.
-    parent.release(); // Giải phóng ownership ban đầu của parent.
+    child.release(); // Release ownership of retained child.
+    parent.release(); // Release initial ownership of parent.
 }
 ~~~
 
-`slice`/`duplicate` thường không tăng `refCnt`; `retainedSlice`/`retainedDuplicate` tạo reference bổ sung. Nếu mất dấu owner của retained view, parent có thể được giữ sống và không quay về pool đúng lúc.
+`slice`/`duplicate` normally do not increment `refCnt`; `retainedSlice`/`retainedDuplicate` create an additional reference. If you lose track of the retained view's owner, the parent can remain alive and fail to return to the pool on time.
 
-**Không dùng thứ tự release trong ví dụ như luật chung:** Nếu parent đã chuyển ownership cho một handler khác, chính handler đó phải release; nhánh hiện tại chỉ release **những reference thực sự do nó sở hữu**.
+**Do not treat the release order in the example as a universal rule:** If `parent` transferred ownership to another handler, that handler must release it; the current branch only releases **references it truly owns**.
 
-## 10. Task bất đồng bộ: nơi leak thường ẩn lâu
+## 10. Asynchronous tasks: where leaks hide longest
 
-Một handler có thể gửi message sang executor để xử lý blocking. Đây là đường có rủi ro vì callback Netty kết thúc trước khi task chạy, task có thể bị hủy, queue bị từ chối hoặc Channel đóng.
+A handler may submit a message to an executor for blocking processing. This path is risky because the Netty callback ends before the task runs, tasks may be cancelled, queues may reject, or Channels may close.
 
-### 10.1. Mẫu dễ kiểm soát: copy một payload có giới hạn
+### 10.1. Easy-to-control pattern: copy a bounded payload
 
-Với frame nhỏ và giới hạn kích thước rõ ràng, **copy sang byte[]** thường dễ quản lý hơn retained ByteBuf:
+For small frames with explicit size caps, **copying to `byte[]`** is usually easier to manage than a retained `ByteBuf`:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -534,20 +534,20 @@ final class SnapshotThenOffload
         int size = msg.readableBytes();
         if (size > MAX_REQUEST_BYTES) {
             ctx.close();
-            return; // SimpleChannelInboundHandler auto-release input.
+            return; // SimpleChannelInboundHandler auto-releases input.
         }
 
         byte[] snapshot = new byte[size];
-        msg.getBytes(msg.readerIndex(), snapshot); // Không tiến index.
+        msg.getBytes(msg.readerIndex(), snapshot); // Does not advance index.
 
         workPool.execute(() -> {
-            // performWork là logic ứng dụng, có thể blocking,
-            // KHÔNG chạy trên EventLoop.
+            // performWork is application logic, may block,
+            // MUST NOT run on EventLoop.
             String result = performWork(snapshot);
 
             ctx.executor().execute(() -> {
                 if (ctx.channel().isActive()) {
-                    // Pipeline cần StringEncoder ở phía HEAD.
+                    // Pipeline needs StringEncoder toward HEAD.
                     ctx.writeAndFlush(result);
                 }
             });
@@ -556,11 +556,11 @@ final class SnapshotThenOffload
 }
 ~~~
 
-`performWork` là phương thức do ứng dụng triển khai. Code trên là khung minh họa ownership, **chưa phải mẫu production hoàn chỉnh**: phải bắt `RejectedExecutionException`, xử lý exception/cancellation/timeout, giới hạn queue và in-flight tasks, kiểm soát response ordering và Channel close. Nhưng **byte[] snapshot không phụ thuộc refCnt của ByteBuf inbound**, nên callback có thể auto-release input an toàn.
+`performWork` is an application-implemented method. The code above is an ownership skeleton, **not yet a complete production pattern**: it must catch `RejectedExecutionException`, handle exceptions/cancellation/timeouts, bound queues and in-flight tasks, manage response ordering, and handle Channel closure. Still, **`byte[]` snapshot is independent of inbound `ByteBuf`'s `refCnt`**, so the callback can safely auto-release input.
 
-### 10.2. Nếu cần zero-copy: retained view phải có cleanup
+### 10.2. When zero-copy is required: retained views must have cleanup
 
-Một pattern khi offload buffer reference-counted:
+A pattern when offloading a reference-counted buffer:
 
 ~~~java
 ByteBuf retained = msg.retainedDuplicate();
@@ -570,68 +570,68 @@ try {
     executor.execute(() -> {
         try {
             retained.touch("stage=offload-start");
-            processRetainedBuffer(retained); // Hàm ứng dụng.
+            processRetainedBuffer(retained); // Application function.
         } finally {
             retained.touch("stage=offload-release");
             retained.release();
         }
     });
 } catch (RejectedExecutionException rejected) {
-    // Task không được chấp nhận, ta vẫn giữ ownership.
+    // Task was not accepted; we still hold ownership.
     retained.release();
     throw rejected;
 }
 ~~~
 
-Đoạn này giả định `msg` đang được handler auto-release hoặc owner inbound sẽ release reference của mình đúng lúc; `retainedDuplicate` tạo ownership riêng cho task. **Vẫn còn tình huống đặc biệt:** task đã được queue chấp nhận nhưng **bị hủy trước khi chạy**, ví dụ shutdown executor trả về các Runnable chưa được thực thi. Khi đó `finally` trong task **không chạy** và reference có thể leak. Production cần task wrapper có cleanup trên cancellation, drain queue khi shutdown, deadline và cơ chế bảo đảm release đúng một lần.
+This snippet assumes `msg` is auto-released by the handler or the inbound owner releases its reference on time; `retainedDuplicate` creates separate ownership for the task. **One special case remains:** a task is accepted into the queue yet **cancelled before running**, such as an executor shutdown returning unexecuted `Runnable`s. In that case `finally` inside the task **never runs** and the reference can leak. Production needs a task wrapper with cancellation cleanup, queue draining on shutdown, deadlines, and mechanisms ensuring release happens exactly once.
 
-Không giữ một `ByteBuf` trong closure bất đồng bộ rồi dùng nó sau khi callback của `SimpleChannelInboundHandler` auto-release, trừ khi đã copy hoặc retain đúng.
+Never keep a `ByteBuf` in an async closure and use it after `SimpleChannelInboundHandler`'s callback auto-releases, unless properly copied or retained.
 
-### 10.3. Sơ đồ các đường phải cleanup
+### 10.3. Diagram of paths requiring cleanup
 
 ~~~mermaid
 flowchart TD
-    In["Nhận ByteBuf"] --> Retain["Tạo ownership cho task"]
-    Retain --> Submit{"Submit executor"}
-    Submit -->|"Rejected"| R1["Release ngay"]
-    Submit -->|"Accepted"| Queue["Trong bounded queue"]
-    Queue --> Run{"Task chạy?"}
-    Run -->|"Có"| Work["try processing"]
+    In["Receive ByteBuf"] --> Retain["Create ownership for task"]
+    Retain --> Submit{"Submit to executor"}
+    Submit -->|"Rejected"| R1["Release immediately"]
+    Submit -->|"Accepted"| Queue["In bounded queue"]
+    Queue --> Run{"Task runs?"}
+    Run -->|"Yes"| Work["try processing"]
     Work --> Finally["finally: release"]
-    Run -->|"Không: cancel/shutdown"| Cleanup["Cancellation/queue cleanup: release"]
-    R1 --> End["refCnt cân bằng"]
+    Run -->|"No: cancel/shutdown"| Cleanup["Cancellation/queue cleanup: release"]
+    R1 --> End["refCnt balanced"]
     Finally --> End
     Cleanup --> End
 ~~~
 
-**Điểm kiểm toán:** Đếm số lần tạo owner, số task được nhận/từ chối/hủy/hoàn thành và số đường release. Không cố “chữa leak” bằng `System.gc()` hay ngủ đợi leak detector: điều đó che lấp vấn đề ownership và có thể làm service chậm thêm.
+**Audit checkpoint:** Count how many owners were created, how many tasks were accepted/rejected/cancelled/completed, and how many release paths exist. Never try to "fix leaks" with `System.gc()` or sleeping to wait for the leak detector: that obscures ownership bugs and can slow the service down further.
 
-## 11. Leak trong decoder, message-to-message và composite buffers
+## 11. Leaks in decoders, message-to-message codecs, and composite buffers
 
-### 11.1. ByteToMessageDecoder và cumulation
+### 11.1. ByteToMessageDecoder and cumulation
 
-`ByteToMessageDecoder` quản lý buffer tích lũy các mảnh TCP chưa đủ frame. Người viết decoder cần làm theo hợp đồng của `decode(ctx, in, out)`:
+`ByteToMessageDecoder` manages the buffer accumulating partial TCP frames. Decoder authors must obey the contract of `decode(ctx, in, out)`:
 
-- Nếu chưa đủ header/payload: **return**, không giữ raw `in` vào field khác và không chặn EventLoop.
-- Nếu tạo một output reference-counted từ vùng input, phải bảo đảm **ownership của output**. Ví dụ `readRetainedSlice(n)` phù hợp khi output sống độc lập sau callback.
-- Không tùy tiện `release(in)`; `ByteToMessageDecoder` quản lý cumulation theo vòng đời riêng.
-- Khi Channel đóng hoặc decoder bị remove, phải hiểu xử lý dữ liệu còn dở và callback cleanup; không tự suy ra nó luôn hủy hoặc phát tất cả partial frames.
+- If headers/payload are incomplete: **return**, do not stash raw `in` in another field, and do not block the EventLoop.
+- If creating a reference-counted output from the input region, ensure **output ownership**. For instance, `readRetainedSlice(n)` fits when output outlives the callback.
+- Do not arbitrarily call `release(in)`; `ByteToMessageDecoder` manages cumulation over its own lifecycle.
+- When the Channel closes or the decoder is removed, understand how partial data and cleanup callbacks are handled; never blindly assume it always discards or emits all partial frames.
 
 ~~~java
-// Bên trong ByteToMessageDecoder.decode(...) sau khi đã
-// xác định có đủ n byte cho một frame:
+// Inside ByteToMessageDecoder.decode(...) after verifying
+// n bytes are available for one frame:
 ByteBuf frame = in.readRetainedSlice(n);
 frame.touch("stage=decoder-output");
-out.add(frame); // Bàn giao ownership của frame cho downstream.
+out.add(frame); // Transfer frame ownership downstream.
 ~~~
 
-Nếu thay bằng `readSlice(n)` nhưng downstream giữ view sau khi cumulation bị release, có thể gây use-after-release. Nếu dùng `copy(n)` thì tăng chi phí bộ nhớ/CPU nhưng có storage riêng. **Không dùng code này nếu `n` chưa được validate** và có giới hạn, vì client có thể gửi prefix độ dài khổng lồ.
+If replaced with `readSlice(n)` while downstream keeps the view after cumulation is freed, use-after-release can occur. Using `copy(n)` increases memory/CPU cost yet yields independent storage. **Do not use this code without validating and capping `n`**, as clients can send huge length prefixes.
 
 ### 11.2. MessageToMessageDecoder / Encoder
 
-Các lớp `MessageToMessageDecoder` và `MessageToMessageEncoder` có hợp đồng quản lý message đầu vào, bao gồm auto-release ở những đường xử lý tương ứng. Nếu một decoder/encoder chuyển tiếp **cùng reference-counted object** thay vì object mới, cần làm rõ việc `retain()` để output có ownership hợp lệ sau khi input được release.
+`MessageToMessageDecoder` and `MessageToMessageEncoder` have contracts managing input messages, including auto-releasing on their respective paths. If a decoder/encoder forwards **the same reference-counted object** instead of a new object, explicitly call `retain()` so the output keeps valid ownership after input release.
 
-Ví dụ minh họa khi muốn pass-through chính ByteBuf qua một `MessageToMessageDecoder<ByteBuf>`:
+Illustrative example passing the exact `ByteBuf` through a `MessageToMessageDecoder<ByteBuf>`:
 
 ~~~java
 @Override
@@ -641,19 +641,19 @@ protected void decode(
 }
 ~~~
 
-Dùng `retain()` vì lớp codec có thể giải phóng input sau callback. Nếu tạo một POJO mới không reference-counted, không cần retain chính buffer input khi chỉ sao chép thông tin cần thiết vào POJO.
+Call `retain()` because the codec class can release the input after the callback. When creating a new non-reference-counted POJO, you do not need to retain the input buffer itself if you only copy needed fields into the POJO.
 
-### 11.3. CompositeByteBuf và thành phần con
+### 11.3. CompositeByteBuf and child components
 
-`CompositeByteBuf` có thể gom nhiều `ByteBuf` thành một vùng dữ liệu logic. Khi thêm components, phải đọc kỹ hợp đồng API được dùng: một số thao tác **chuyển ownership của component** vào composite. Nếu sau khi bàn giao bạn vẫn release component như thể đang sở hữu nó, có thể gây double-release. Nếu composite bị bỏ quên, các component còn được nó giữ cũng không được trả lại đúng lúc.
+`CompositeByteBuf` can combine multiple `ByteBuf`s into one logical data region. When adding components, read the exact API contract carefully: some operations **transfer component ownership** to the composite. If after handing off you still release components as if you owned them, double-release can occur. If the composite is forgotten, components still held by it are never returned on time either.
 
-Khi debug composite leak, kiểm tra cả **nơi tạo composite**, **nơi chuyển ownership các components** và **nơi release composite**; không chỉ tìm lệnh release trên buffer con.
+When debugging composite leaks, check **where the composite is created**, **where component ownership transfers**, and **where the composite is released**, rather than searching only for release calls on child buffers.
 
-## 12. Leak detector và EmbeddedChannel: kiểm thử đúng loại
+## 12. Leak detector and EmbeddedChannel: testing the right thing
 
-`EmbeddedChannel` rất hữu ích để kiểm thử pipeline, nhưng **không nên assert rằng leak detector sẽ in log sau một lần `writeInbound` rồi gọi GC**. Cơ chế leak tracking có sampling và GC không quyết định được thời điểm. Thay vào đó, unit test nên assert **refCnt, inbound/outbound ownership và cleanup** một cách trực tiếp.
+`EmbeddedChannel` is great for testing pipelines, yet **never assert that the leak detector prints a log after one `writeInbound` and a GC call**. Leak tracking uses sampling and GC timing is non-deterministic. Instead, unit tests should directly assert **`refCnt`, inbound/outbound ownership, and cleanup**.
 
-### 12.1. JUnit 5: kiểm tra retain, release và touch
+### 12.1. JUnit 5: verifying retain, release, and touch
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -726,7 +726,7 @@ class ReferenceOwnershipTest {
                 assertEquals(2, response.readableBytes());
                 assertEquals(1, response.refCnt());
             } finally {
-                response.release(); // Test nhận ownership outbound.
+                response.release(); // Test receives outbound ownership.
             }
             assertEquals(0, input.refCnt());
         } finally {
@@ -754,15 +754,15 @@ class ReferenceOwnershipTest {
 }
 ~~~
 
-**Diễn giải:**
+**Interpretation:**
 
-- `touch()` không làm `refCnt` thay đổi.
-- `SimpleChannelInboundHandler<ByteBuf>` mặc định giải phóng input sau `channelRead0`; test thấy `refCnt==0` nếu không retain/forward.
-- Echo bằng `msg.retain()` tạo ownership cho outbound. Sau khi handler auto-release input, test lấy ByteBuf qua `readOutbound()` và phải release nó.
-- `retainedSlice` chia sẻ memory nhưng đã giữ thêm reference, nên view tiếp tục hợp lệ sau khi owner của parent release một lần.
-- `finishAndReleaseAll()` giải phóng message còn trong queue; nó không thay thế release những buffer đã lấy ra khỏi queue.
+- `touch()` leaves `refCnt` unchanged.
+- `SimpleChannelInboundHandler<ByteBuf>` frees input after `channelRead0` by default; the test sees `refCnt==0` if not retained/forwarded.
+- Echoing via `msg.retain()` creates ownership for outbound. After the handler auto-releases input, the test retrieves the ByteBuf via `readOutbound()` and must release it.
+- `retainedSlice` shares memory yet retained an extra reference, so the view stays valid after the parent's owner releases once.
+- `finishAndReleaseAll()` frees messages remaining in queues; it does not replace releasing buffers already read out of queues.
 
-### 12.2. Test từ chối outbound không để promise treo
+### 12.2. Testing outbound rejection without hanging promises
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -806,105 +806,105 @@ class RejectedWriteOwnershipTest {
 }
 ~~~
 
-Test này chứng minh được **đường cleanup khi reject**, không cần tạo leak có chủ đích rồi đợi log. Khi handler tự từ chối write, nó phải fail promise và release message đang giữ; còn khi forward write, chỉ gọi `ctx.write(msg,promise)` và **không release thêm**.
+This test proves **the cleanup path on rejection**, without intentionally creating a leak and waiting for logs. When a handler rejects a write itself, it must fail the promise and release the message it holds; when forwarding a write, only call `ctx.write(msg,promise)` and **do not release again**.
 
-### 12.3. Thứ EmbeddedChannel không chứng minh
+### 12.3. What EmbeddedChannel does not prove
 
-| Có thể kiểm thử xác định | Cần phương pháp khác |
+| Testable deterministically | Needs another method |
 | --- | --- |
-| `refCnt` trước/sau retain/release | Leak report có được in ngay khi GC hay không |
-| Handler forward hay consume message | Tỷ lệ sampling thực tế trong hệ thống production |
-| ByteBuf outbound có được test release | Tổng direct memory dưới tải nhiều giờ |
-| Exception/reject/cancel có đường cleanup | Các race giữa network I/O, nhiều executor và socket thật |
-| Frame decoder giữ/chuyển ownership đúng | TLS handshake, throughput, latency của EventLoop trên transport thực |
+| `refCnt` before/after retain/release | Whether a leak report prints immediately on GC |
+| Whether handler forwards or consumes message | Actual sampling rate in a production system |
+| Whether outbound ByteBuf is released by test | Total direct memory over hours of load |
+| Whether exception/reject/cancel has cleanup path | Races among network I/O, multiple executors, and real sockets |
+| Whether frame decoder keeps/transfers ownership properly | Real TLS handshakes, throughput, EventLoop latency on real transports |
 
-Nếu cần kiểm chứng leak detector thực sự ghi trace, có thể dựng một **bài test tích hợp cô lập** với mức `ADVANCED` hoặc `PARANOID` và logger được cấu hình để thu cảnh báo. Không dùng một unit test CI dựa vào `System.gc()` và khoảng ngủ cố định để phán xét “không có leak”.
+If you need to verify the leak detector actually logs traces, build an **isolated integration test** with `ADVANCED` or `PARANOID` level and a configured logger capturing warnings. Never rely on a CI unit test using `System.gc()` and fixed sleeps to declare "zero leaks."
 
-## 13. Quy trình truy tìm leak trong một ứng dụng Netty
+## 13. Workflow for hunting leaks in a Netty application
 
-Khi phát hiện bộ nhớ tăng hoặc cảnh báo leak, đi theo quy trình có thứ tự:
+When noticing rising memory or leak warnings, follow an ordered workflow:
 
-### Bước 1 — Xác định hiện tượng
+### Step 1 — Identify the symptom
 
-Phân biệt **direct memory tăng do allocator pool giữ vùng nhớ để tái sử dụng**, **queue giữ object hợp lệ quá lâu**, và **reference-counted resource bị bỏ quên**. Một số liệu RAM tăng **không tự chứng minh leak**. Thu thập metrics của pooled/direct allocation, queue size, Channel count, request in-flight và cảnh báo leak.
+Distinguish **direct memory rising because allocator pools retain regions for reuse**, **queues validly holding objects too long**, and **forgotten reference-counted resources**. A single rising RAM metric **does not prove a leak by itself**. Gather metrics on pooled/direct allocations, queue sizes, Channel counts, in-flight requests, and leak warnings.
 
-### Bước 2 — Xác định môi trường và level
+### Step 2 — Record environment and level
 
-Ghi lại phiên bản Netty, JVM options, mức `ResourceLeakDetector.getLevel()`, transport, TLS, quy mô tải và khoảng thời gian sự cố. Nếu chỉ thấy warning ở `SIMPLE`, cân nhắc tái hiện tại staging với `ADVANCED` hoặc `PARANOID` trong phạm vi đủ nhỏ.
+Record the Netty version, JVM options, `ResourceLeakDetector.getLevel()`, transport, TLS, traffic scale, and incident window. If warnings only appear under `SIMPLE`, consider reproducing in staging with `ADVANCED` or `PARANOID` in a bounded scope.
 
-### Bước 3 — Đọc hint và trace
+### Step 3 — Read hints and traces
 
-Tìm các mốc ownership quan trọng: **allocation**, **forward**, **enqueue**, **dequeue**, **outbound submit**, **cleanup**. Không lộ nội dung request nhạy cảm trong hint/log; correlation ID có thể dùng dạng ngắn đã được phê duyệt.
+Check key ownership milestones: **allocation**, **forward**, **enqueue**, **dequeue**, **outbound submit**, and **cleanup**. Never expose sensitive request contents in hints/logs; short approved correlation IDs can be used.
 
-### Bước 4 — Lập bảng quyền sở hữu theo từng nhánh
+### Step 4 — Build a branch-by-branch ownership table
 
-| Nhánh | Owner được tạo | Owner được kết thúc thế nào? |
+| Branch | Created owner | How does owner terminate? |
 | --- | --- | --- |
-| Request hợp lệ | Inbound ownership | Forward sang decoder/business hoặc release khi tiêu thụ |
-| Validation lỗi | Inbound ownership | Release rồi báo lỗi/đóng |
-| Handler ném exception | Ownership hiện tại | Cleanup trong nhánh exception |
-| Enqueue task async | `retain`/retained view hoặc copy | Release khi task hoàn tất |
-| Executor reject | Owner chưa được giao | Release ngay |
-| Task bị cancel trước khi chạy | Owner nằm trong queue | Cancellation handler release |
-| Timeout | Owner của request/task | Cancel/cleanup và release |
-| Channel đóng | Các task/queue liên quan | Dọn theo ownership, không chỉ close Channel |
-| Outbound write bị reject | Outbound ownership | Release và fail promise |
-| Test đọc outbound | Test ownership | `release()` sau assertion |
+| Valid request | Inbound ownership | Forwarded to decoder/business or released on consume |
+| Validation error | Inbound ownership | Released then error reported/closed |
+| Handler throws exception | Current ownership | Cleaned up in exception branch |
+| Enqueue async task | `retain`/retained view or copy | Released when task finishes |
+| Executor rejects | Unhanded owner | Released immediately |
+| Task cancelled before running | Owner sitting in queue | Cancellation handler releases |
+| Timeout | Request/task owner | Cancelled/cleaned up and released |
+| Channel closes | Related tasks/queues | Cleaned up by ownership, not merely closing Channel |
+| Outbound write rejected | Outbound ownership | Released and promise failed |
+| Test reads outbound | Test ownership | `release()` after assertion |
 
-### Bước 5 — Tạo reproduction nhỏ
+### Step 5 — Build a minimal reproduction
 
-Đưa một pipeline tối giản vào `EmbeddedChannel`, lặp các nhánh:
+Put a minimal pipeline into `EmbeddedChannel` and exercise branches:
 
-- Frame hợp lệ.
-- Frame sai, exception giữa decode.
-- Client đóng khi frame chưa đủ.
-- Executor reject/task cancel.
-- Channel đã đóng khi async reply về.
-- Outbound write bị từ chối.
-- `retainedSlice` được tạo rồi một owner không release.
+- Valid frame.
+- Malformed frame, exception mid-decode.
+- Client disconnects with incomplete frame.
+- Executor rejection/task cancellation.
+- Channel already closed when async reply returns.
+- Outbound write rejected.
+- `retainedSlice` created then one owner fails to release.
 
-Đầu tiên assert `refCnt` một cách xác định. Chỉ sau đó mới dùng leak detector ở mức cao để bổ sung thông tin chẩn đoán nếu cần.
+First assert `refCnt` deterministically. Only afterward enable high-level leak detection to gather extra diagnostics if needed.
 
-### Bước 6 — Sửa nguồn gốc, không sửa triệu chứng
+### Step 6 — Fix the root cause, not the symptom
 
-Nếu queue không có đường cancel, bổ sung cleanup cho task pending. Nếu handler chặn write nhưng không release/fail promise, sửa cả hai. Nếu `SimpleChannelInboundHandler` đã auto-release nhưng business tiếp tục giữ ByteBuf, dùng copy hoặc retain đúng ownership. Tránh thêm `release` ngẫu nhiên ở nhiều handler.
+If a queue lacks a cancellation path, add cleanup for pending tasks. If a handler blocks a write without releasing/failing the promise, fix both. If `SimpleChannelInboundHandler` auto-released while business code kept using the `ByteBuf`, use `copy` or `retain` with proper ownership. Avoid scattering random `release` calls across handlers.
 
-### Bước 7 — Chạy hồi quy và quan sát lại
+### Step 7 — Run regressions and re-observe
 
-Kiểm tra cả đường thành công/lỗi/timeout/shutdown. Quan sát direct memory và số lượng active Channels dưới workload phù hợp; xác nhận metrics ổn định theo mô hình pool, không đòi “bộ nhớ luôn về 0”. Việc không thấy thêm leak warning không phải bằng chứng tuyệt đối rằng không còn leak, đặc biệt khi level chỉ lấy mẫu.
+Verify success, error, timeout, and shutdown paths. Observe direct memory and active Channel counts under appropriate workloads; confirm metrics stabilize per pool behavior rather than expecting "memory always returns to 0." Absence of further leak warnings is not absolute proof of zero leaks, especially under sampling levels.
 
-## 14. Quan sát production mà không làm hệ thống chậm hơn
+## 14. Observing production without slowing the system down
 
-Một chiến lược thực tế nên cân bằng giữa khả năng truy vết và overhead:
+A practical strategy balances traceability against overhead:
 
-| Môi trường | Phương án thường phù hợp |
+| Environment | Typical suitable setup |
 | --- | --- |
-| Local development | `ADVANCED`; `PARANOID` khi cần tái hiện có giới hạn |
-| CI unit tests | Chủ yếu assert `refCnt` và cleanup xác định; có thể chạy riêng bộ test leak detector |
-| Staging/soak tests | `ADVANCED`/`PARANOID` có kiểm soát tải, giữ log/metrics đủ quan sát |
-| Production bình thường | Mức thấp có overhead phù hợp với hệ thống, theo phiên bản Netty |
-| Incident production | Tăng mức theo phạm vi/cửa sổ điều tra đã cân nhắc CPU/memory/logging |
+| Local development | `ADVANCED`; `PARANOID` when bounded reproduction is needed |
+| CI unit tests | Primarily deterministic `refCnt` and cleanup assertions; optional separate leak-detector suite |
+| Staging/soak tests | `ADVANCED`/`PARANOID` under controlled load, keeping sufficient logs/metrics |
+| Normal production | Low level with acceptable overhead for the system, per Netty version |
+| Production incident | Raise level within a bounded scope/window weighing CPU/memory/logging |
 
-Những việc cần tránh:
+Things to avoid:
 
-- Bật `PARANOID` trên tất cả instance ở tải lớn mà không đo overhead.
-- Ghi hint chứa payload/token/PII hoặc tham chiếu tới object lớn, làm tăng memory retention do chính hint.
-- Dùng log đồng bộ trong `channelRead` hoặc `decode` cho mỗi byte.
-- Bật/tắt `ResourceLeakDetector.setLevel` liên tục ở các thread khác nhau.
-- Gọi `System.gc()`/`Thread.sleep()` trong production để “thúc” cảnh báo.
-- Coi release một lần trong `channelInactive` là đủ cho mọi task async đang tồn tại: task có thể giữ thêm retained reference riêng.
+- Enabling `PARANOID` across all high-load instances without measuring overhead.
+- Putting payloads/tokens/PII or references to large objects inside hints, increasing retention from the hint itself.
+- Synchronous logging inside `channelRead` or `decode` for every message/byte.
+- Toggling `ResourceLeakDetector.setLevel` repeatedly across different threads.
+- Calling `System.gc()`/`Thread.sleep()` in production to "force" warnings.
+- Assuming one release inside `channelInactive` covers all existing async tasks: tasks may hold separate retained references.
 
-Khi tăng mức detector cho một incident, cần có **mốc kết thúc thu thập**, chính sách lưu log và kiểm tra lại hệ thống sau khi trả cấu hình về mức vận hành bình thường.
+When raising the detector level for an incident, establish an **end timestamp for collection**, log retention policies, and re-verify the system after restoring normal operational settings.
 
-## 15. TLS, UDP và codec có thể làm đường ownership phức tạp hơn
+## 15. TLS, UDP, and codecs can complicate ownership paths
 
 ### 15.1. TLS
 
-`SslHandler` có thể nhận ciphertext ByteBuf và phát plaintext ByteBuf khác, đồng thời tạo ra outbound ciphertext khi mã hóa. Vì vậy trace ở trước/sau TLS có thể liên quan **nhiều resource** và loại ByteBuf khác nhau.
+`SslHandler` can receive ciphertext `ByteBuf`s and emit different plaintext `ByteBuf`s, while producing outbound ciphertext during encryption. Thus traces before/after TLS can involve **multiple resources** and different `ByteBuf` types.
 
 ~~~text
 Inbound:
-transport ByteBuf ciphertext
+transport ciphertext ByteBuf
     -> SslHandler
     -> plaintext ByteBuf
     -> frame decoder
@@ -919,75 +919,75 @@ reply object
     -> transport
 ~~~
 
-Đừng suy luận “ByteBuf inbound không còn trong business handler thì chắc bị leak”: codec và TLS có thể tiêu thụ input hợp lệ rồi tạo output khác. Phải theo dõi ownership theo **từng resource**, không chỉ theo request ID.
+Do not deduce "the inbound ByteBuf is gone in the business handler so it must have leaked": codecs and TLS validly consume inputs and emit new outputs. Track ownership **per resource**, not solely by request ID.
 
 ### 15.2. UDP DatagramPacket
 
-Với UDP, inbound thường là `DatagramPacket`, một reference-counted holder chứa `ByteBuf` payload và metadata sender/recipient. `ReferenceCountUtil.touch(packet,hint)` hữu ích cho việc đánh dấu ownership của **toàn message holder**. Nếu dùng `SimpleChannelInboundHandler<DatagramPacket>`, mặc định packet được auto-release sau callback; muốn gửi lại hoặc giữ `content()` sau callback phải thiết kế retain/copy đúng.
+In UDP, inbound is usually `DatagramPacket`, a reference-counted holder wrapping a `ByteBuf` payload and sender/recipient metadata. `ReferenceCountUtil.touch(packet,hint)` is helpful for marking ownership of the **entire message holder**. When using `SimpleChannelInboundHandler<DatagramPacket>`, the packet auto-releases by default after the callback; re-sending or keeping `content()` past the callback requires proper retain/copy design.
 
-Đừng chỉ kiểm tra `msg instanceof ByteBuf` trong một handler chung rồi bỏ quên quyền sở hữu của `DatagramPacket`. UDP giữ ranh giới datagram, nhưng vẫn có thể xảy ra leak do queue/task/encoder tùy chỉnh.
+Never check only `msg instanceof ByteBuf` in a generic handler and forget `DatagramPacket` ownership. UDP preserves datagram boundaries, yet leaks can still happen in custom queues/tasks/encoders.
 
-## 16. Bài tập thực hành và câu hỏi tự đánh giá
+## 16. Hands-on exercises and self-check questions
 
-**Bài A — Sơ đồ ownership.** Một `ByteBuf` có `refCnt=1` được đưa vào handler A, A gọi `ctx.fireChannelRead(msg)`, handler B tiêu thụ rồi release. Lập bảng owner ở mỗi bước. Nếu A release ngay sau forward thì lỗi gì có thể xảy ra?
+**Exercise A — Ownership diagram.** A `ByteBuf` with `refCnt=1` enters handler A; A calls `ctx.fireChannelRead(msg)`, and handler B consumes and releases it. Build an owner table at every step. If A releases right after forwarding, what bugs can occur?
 
-**Bài B — touch có làm retain không?** Tạo `Unpooled.buffer(8)`, gọi `touch()`, `touch("stage=validated")` và `ReferenceCountUtil.touch(...)`. Assert `refCnt` vẫn bằng 1. Sau đó gọi `release()` và assert bằng 0.
+**Exercise B — Does touch retain?** Create `Unpooled.buffer(8)`, call `touch()`, `touch("stage=validated")`, and `ReferenceCountUtil.touch(...)`. Assert `refCnt` stays 1. Then call `release()` and assert 0.
 
-**Bài C — đọc leak report.** Một cảnh báo có hint cuối `stage=queue-enqueue` nhưng không thấy `stage=queue-dequeue`. Liệt kê ít nhất ba giả thuyết khả dĩ, các metrics cần kiểm chứng và một test có thể bác bỏ từng giả thuyết.
+**Exercise C — Reading a leak report.** A warning has final hint `stage=queue-enqueue` with no `stage=queue-dequeue`. List at least three plausible hypotheses, metrics to verify, and a test that can falsify each hypothesis.
 
-**Bài D — outbound reject.** Viết `ChannelDuplexHandler.write` chỉ chấp nhận ByteBuf có payload ngắn. Với message bị từ chối, release và fail `ChannelPromise`. Dùng `EmbeddedChannel` xác minh future thất bại, `refCnt=0` và outbound queue rỗng.
+**Exercise D — Outbound reject.** Write a `ChannelDuplexHandler.write` that only accepts short-payload `ByteBuf`s. For rejected messages, release and fail `ChannelPromise`. Use `EmbeddedChannel` to verify the future fails, `refCnt=0`, and outbound queue is empty.
 
-**Bài E — retained view.** Tạo parent ByteBuf, lấy `retainedSlice`, release parent và tiếp tục đọc view. Sau đó release view. Vì sao `slice` thường không thể thay `retainedSlice` khi view sống lâu hơn parent?
+**Exercise E — Retained view.** Create a parent `ByteBuf`, take a `retainedSlice`, release parent, and continue reading the view. Then release the view. Why can plain `slice` normally not replace `retainedSlice` when the view outlives the parent?
 
-**Bài F — task bị hủy.** Một handler `retain` trước khi submit executor; executor chấp nhận task nhưng shutdown trước khi task chạy. Thiết kế task wrapper/cancellation hook bảo đảm release đúng một lần cho cả hoàn tất, reject, cancel và shutdown.
+**Exercise F — Cancelled task.** A handler `retain`s before submitting to an executor; the executor accepts the task yet shuts down before the task runs. Design a task wrapper/cancellation hook guaranteeing release happens once across completion, rejection, cancellation, and shutdown.
 
-**Bài G — decoder.** Trong `ByteToMessageDecoder`, bạn muốn phát một ByteBuf frame zero-copy sang handler sau. So sánh `readSlice(n)` và `readRetainedSlice(n)`; chỉ ra owner sau `out.add(frame)` và các test cần có.
+**Exercise G — Decoder.** Inside `ByteToMessageDecoder`, you want to emit a zero-copy frame `ByteBuf` downstream. Compare `readSlice(n)` and `readRetainedSlice(n)`; pinpoint the owner after `out.add(frame)` and required tests.
 
-**Bài H — staging incident.** Leak chỉ xuất hiện ở khoảng 0,1% request. Xây kế hoạch tăng leak detection ở một số instance staging, chọn hint có tính an toàn thông tin, đo overhead và viết điều kiện kết thúc điều tra.
+**Exercise H — Staging incident.** A leak occurs in roughly 0.1% of requests. Create a plan to raise leak detection on select staging instances, choose info-sec-safe hints, measure overhead, and define investigation exit criteria.
 
-Câu hỏi tự đánh giá:
+Self-check questions:
 
-1. Vì sao leak detector có thể không báo mặc dù queue đang giữ rất nhiều ByteBuf?
-2. `ADVANCED` khác `SIMPLE` ở loại thông tin và overhead thế nào?
-3. `PARANOID` có phải luôn nên bật trong production không?
-4. `touch()` có tăng `refCnt` hay release buffer không?
-5. Tại sao stack trace cuối trong leak report không nhất thiết là dòng gây leak?
-6. `SimpleChannelInboundHandler<ByteBuf>` auto-release ảnh hưởng gì đến việc echo?
-7. Khi một outbound handler từ chối write, cần xử lý gì ngoài release message?
-8. Unit test `EmbeddedChannel` nên assert gì để không phụ thuộc GC?
-9. Nếu một task đã enqueue nhưng bị cancel trước khi chạy, `finally` trong Runnable có chạy không?
-10. Vì sao TLS và codec có thể tạo ra nhiều ByteBuf cho một request?
+1. Why might the leak detector stay silent even while a queue retains many `ByteBuf`s?
+2. How does `ADVANCED` differ from `SIMPLE` in collected info and overhead?
+3. Should `PARANOID` always be enabled in production?
+4. Does `touch()` increment `refCnt` or release the buffer?
+5. Why isn't the last stack trace in a leak report necessarily the leaking line?
+6. How does `SimpleChannelInboundHandler<ByteBuf>` auto-release affect echoing?
+7. When an outbound handler rejects a write, what must be done besides releasing the message?
+8. What should `EmbeddedChannel` unit tests assert to avoid depending on GC?
+9. If a task was enqueued yet cancelled before running, does `finally` in the `Runnable` execute?
+10. Why can TLS and codecs allocate multiple `ByteBuf`s for a single request?
 
-## 17. Checklist review code quản lý tham chiếu
+## 17. Reference-management code review checklist
 
-- [ ] Mỗi `retain`/retained view có owner rõ và release đúng một lần.
-- [ ] Handler chỉ quan sát rồi forward **không release cùng ownership** đã bàn giao.
-- [ ] Handler tiêu thụ ByteBuf/DatagramPacket có cleanup ở success/error/timeout.
-- [ ] `SimpleChannelInboundHandler` và `MessageToMessageDecoder/Encoder` được dùng đúng auto-release contract.
-- [ ] `ByteToMessageDecoder` không tự release cumulation buffer.
-- [ ] Output derived ByteBuf còn sống đúng lifetime; dùng `readRetainedSlice` khi cần.
-- [ ] Duplex handler khi reject outbound phải release message và fail promise.
-- [ ] Async executor có bounded queue và cleanup khi reject/cancel/shutdown.
-- [ ] Close Channel có đường hủy/dọn in-flight requests theo ownership riêng.
-- [ ] `touch(hint)` dùng tại các ranh giới hữu ích, không chứa dữ liệu nhạy cảm.
-- [ ] Leak detection level được đặt từ startup và có giám sát overhead.
-- [ ] Không phụ thuộc GC/sleep để viết unit test chống leak.
-- [ ] Có `EmbeddedChannel` test cho refCnt trước/sau, inbound auto-release, outbound echo và retainedSlice.
-- [ ] Có test khi exception, partial frame, client disconnect, task timeout và shutdown.
-- [ ] Không nhầm bộ nhớ được pool giữ hợp lệ với một leak đã được chứng minh.
-- [ ] Không chặn EventLoop bằng logging/sleep/wait khi điều tra.
+- [ ] Every `retain`/retained view has a clear owner and releases exactly once.
+- [ ] Handlers that only observe and forward **do not release the same handed-over ownership**.
+- [ ] Handlers consuming `ByteBuf`/`DatagramPacket` clean up on success/error/timeout.
+- [ ] `SimpleChannelInboundHandler` and `MessageToMessageDecoder/Encoder` follow their auto-release contracts.
+- [ ] `ByteToMessageDecoder` does not manually release its cumulation buffer.
+- [ ] Output derived `ByteBuf`s survive their required lifetime; use `readRetainedSlice` when needed.
+- [ ] Duplex handlers rejecting outbound writes release the message and fail the promise.
+- [ ] Async executors use bounded queues and clean up on reject/cancel/shutdown.
+- [ ] Channel closure has paths to cancel/clean up in-flight requests per their own ownership.
+- [ ] `touch(hint)` is placed at useful boundaries without sensitive data.
+- [ ] Leak detection level is configured at startup with overhead monitoring.
+- [ ] Anti-leak unit tests do not rely on GC/sleeps.
+- [ ] `EmbeddedChannel` tests cover before/after `refCnt`, inbound auto-release, outbound echo, and `retainedSlice`.
+- [ ] Tests cover exceptions, partial frames, client disconnects, task timeouts, and shutdown.
+- [ ] Memory legitimately held by pools is not confused with a proven leak.
+- [ ] EventLoop is not blocked by logging/sleeping/waiting during diagnostics.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — reference counting, retain, release, ownership và leak detection.
+- [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — reference counting, retain, release, ownership, and leak detection.
 - [Netty ByteBuf API](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html) — `refCnt`, `retain`, `release`, `touch`, `retainedSlice`.
-- [Netty ReferenceCounted API](https://netty.io/4.1/api/io/netty/util/ReferenceCounted.html) — hợp đồng vòng đời tài nguyên.
-- [Netty ReferenceCountUtil API](https://netty.io/4.1/api/io/netty/util/ReferenceCountUtil.html) — `touch(Object,hint)` và `release(Object)`.
-- [Netty ResourceLeakDetector API](https://netty.io/4.1/api/io/netty/util/ResourceLeakDetector.html) — detector, levels và API cấu hình.
+- [Netty ReferenceCounted API](https://netty.io/4.1/api/io/netty/util/ReferenceCounted.html) — resource lifecycle contract.
+- [Netty ReferenceCountUtil API](https://netty.io/4.1/api/io/netty/util/ReferenceCountUtil.html) — `touch(Object,hint)` and `release(Object)`.
+- [Netty ResourceLeakDetector API](https://netty.io/4.1/api/io/netty/util/ResourceLeakDetector.html) — detector, levels, and configuration API.
 - [Netty ResourceLeakDetector.Level API](https://netty.io/4.1/api/io/netty/util/ResourceLeakDetector.Level.html) — `DISABLED`, `SIMPLE`, `ADVANCED`, `PARANOID`.
 - [Netty SimpleChannelInboundHandler API](https://netty.io/4.1/api/io/netty/channel/SimpleChannelInboundHandler.html) — auto-release semantics.
-- [Netty ByteToMessageDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html) — cumulation và output ownership.
+- [Netty ByteToMessageDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html) — cumulation and output ownership.
 - [Netty ChannelDuplexHandler API](https://netty.io/4.1/api/io/netty/channel/ChannelDuplexHandler.html) — outbound write/promise/flush.
-- [Netty EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — kiểm thử handler và ownership.
+- [Netty EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — testing handlers and ownership.
 
-**Kết luận:** Để xử lý thất thoát tham chiếu trong Netty, trước tiên cần xác định **ai sở hữu từng `ByteBuf` và khi nào ownership được chuyển hoặc kết thúc**. `ResourceLeakDetector` giúp tìm tài nguyên không được release; `touch(hint)` tạo mốc truy vết ở ranh giới pipeline/queue/task; `EmbeddedChannel` giúp kiểm chứng các nhánh cleanup một cách xác định. Kết hợp ba công cụ này với chính sách bounded queue, timeout, xử lý cancellation và quan sát production có giới hạn overhead sẽ đáng tin cậy hơn việc chỉ dựa vào một stack trace leak. Các ví dụ là minh họa theo API Netty 4.x; chưa thay thế Content QA chuyên môn hoặc kiểm thử tích hợp thực tế.
+**Conclusion:** To resolve reference leaks in Netty, first determine **who owns each `ByteBuf` and when ownership transfers or ends**. `ResourceLeakDetector` helps spot unreleased resources; `touch(hint)` marks trace points at pipeline/queue/task boundaries; `EmbeddedChannel` verifies cleanup branches deterministically. Combining these three tools with bounded queue policies, timeouts, cancellation handling, and overhead-bounded production observability is far more reliable than relying solely on a single leak stack trace. The examples follow Netty 4.x APIs and do not replace dedicated Content QA or real integration testing.

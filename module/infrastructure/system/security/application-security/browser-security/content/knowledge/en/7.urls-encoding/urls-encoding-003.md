@@ -1,58 +1,58 @@
-# Percent encoding trong URL
+# Percent encoding in URLs
 
-> **Chương:** URL và encoding  
-> **Chủ đề:** Percent encoding  
-> **Module:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** URLs and Encoding  
+> **Topic:** Percent encoding  
+> **Module:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — analyze security boundaries between browsers, origins, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practice defending against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích percent encoding biểu diễn octet trong URL như thế nào và vì sao Unicode thường được mã hóa qua UTF-8.
-2. Phân biệt ký tự dành riêng làm dấu phân cách với dữ liệu cần đặt trong một URL component.
-3. Chọn đúng `encodeURI`, `encodeURIComponent`, `URL` và `URLSearchParams` trong JavaScript.
-4. Phân biệt dấu cách `%20` với quy ước dấu cộng `+` của `application/x-www-form-urlencoded`.
-5. Nhận diện lỗi decode nhiều lần, giải mã sai thứ tự và các rủi ro canonicalization như path traversal, parameter confusion và XSS.
-6. Kiểm chứng giá trị thô trên HTTP request và giá trị sau parse/decode bằng một server Node.js cục bộ.
+1. Explain how percent encoding represents octets in URLs and why Unicode is typically encoded via UTF-8.
+2. Distinguish reserved delimiter characters from data placed inside a URL component.
+3. Choose appropriately between `encodeURI`, `encodeURIComponent`, `URL`, and `URLSearchParams` in JavaScript.
+4. Distinguish the `%20` space from the `+` convention of `application/x-www-form-urlencoded`.
+5. Identify multiple-decoding bugs, incorrect decoding order, and canonicalization risks such as path traversal, parameter confusion, and XSS.
+6. Verify raw values on HTTP requests and parsed/decoded values using a local Node.js server.
 
-## 1. Percent encoding là gì?
+## 1. What is percent encoding?
 
-**Percent encoding** (mã hóa phần trăm) là cách biểu diễn một octet trong URI/URL bằng ba ký tự ASCII:
+**Percent encoding** is a way of representing an octet in a URI/URL using three ASCII characters:
 
 `%HH`
 
-Trong đó `%` mở đầu, còn `HH` là hai chữ số hệ thập lục phân biểu diễn giá trị octet từ `00` đến `FF`. Ví dụ:
+Where `%` is the prefix, and `HH` are two hexadecimal digits representing an octet value from `00` to `FF`. For example:
 
-| Ký tự dữ liệu | Biểu diễn percent-encoded | Ý nghĩa |
+| Data character | Percent-encoded representation | Meaning |
 |---|---|---|
-| Dấu cách | `%20` | Octet `0x20` |
-| Dấu `%` | `%25` | Octet `0x25` |
-| Dấu `&` | `%26` | Octet `0x26` |
-| Dấu `/` | `%2F` | Octet `0x2F` |
-| Chữ `é` trong UTF-8 | `%C3%A9` | Hai octet `C3 A9` |
+| Space | `%20` | Octet `0x20` |
+| `%` sign | `%25` | Octet `0x25` |
+| `&` sign | `%26` | Octet `0x26` |
+| `/` sign | `%2F` | Octet `0x2F` |
+| Letter `é` in UTF-8 | `%C3%A9` | Two octets `C3 A9` |
 
-Percent encoding giúp biểu diễn dữ liệu có ký tự không phù hợp với cú pháp URL hoặc có ý nghĩa đặc biệt trong một thành phần URL. Nó **không phải mã hóa bí mật, không phải encryption và không phải sanitization**. Ai cũng có thể decode một chuỗi percent-encoded.
+Percent encoding allows representing data containing characters incompatible with URL syntax or characters with special meaning inside a URL component. It is **not secret encoding, not encryption, and not sanitization**. Anyone can decode a percent-encoded string.
 
-### 1.1. Mã hóa Unicode qua UTF-8
+### 1.1. Encoding Unicode via UTF-8
 
-Khi cần đưa văn bản Unicode vào URL, quy trình thông thường là:
+When placing Unicode text into a URL, the standard process is:
 
-1. Mã hóa chuỗi Unicode thành các byte theo UTF-8.
-2. Với mỗi byte cần escape, viết `%` theo sau bởi hai chữ số hex.
+1. Encode the Unicode string into bytes using UTF-8.
+2. For each byte that needs escaping, write `%` followed by two hex digits.
 
-Ví dụ từ `Đăng nhập`:
+Example with `Đăng nhập`:
 
 ```text
-Văn bản:             Đăng nhập
+Text:                Đăng nhập
 UTF-8 bytes:         C4 90  C4 83 6E 67 20 6E 68 E1 BA AD 70
 Percent-encoded:     %C4%90%C4%83ng%20nh%E1%BA%ADp
 ```
 
-Một ký tự Unicode có thể được biểu diễn bởi nhiều byte UTF-8, vì vậy không phải mỗi ký tự Unicode tương ứng với đúng một `%HH`. Khi decode, các byte phải tạo thành chuỗi hợp lệ theo encoding được quy định; với URL web hiện đại, UTF-8 là lựa chọn chuẩn.
+A single Unicode character can be represented by multiple UTF-8 bytes, so each Unicode character does not correspond to exactly one `%HH`. When decoding, the bytes must form a valid sequence under the specified encoding; for modern web URLs, UTF-8 is the standard choice.
 
-## 2. URL có cấu trúc: phải encode đúng thành phần
+## 2. URLs have structure: encode the right component
 
-Một URL thường có dạng:
+A URL typically has the form:
 
 ```text
 https://user:pass@shop.example.test:8443/products/item?id=10&lang=vi#reviews
@@ -60,57 +60,57 @@ https://user:pass@shop.example.test:8443/products/item?id=10&lang=vi#reviews
 scheme       authority         host/port    path          query       fragment
 ```
 
-Các thành phần có cú pháp và dấu phân cách riêng:
+Components have their own syntax and delimiters:
 
-| Thành phần | Ví dụ | Ký tự có ý nghĩa cấu trúc |
+| Component | Example | Characters with structural meaning |
 |---|---|---|
 | Scheme | `https:` | `:` |
 | Authority | `user@host:port` | `@`, `:` |
-| Path | `/products/item` | `/` phân tách segment |
-| Query | `id=10&lang=vi` | `?` mở query, `&` phân tách cặp, `=` phân tách tên/giá trị |
-| Fragment | `#reviews` | `#` mở fragment |
+| Path | `/products/item` | `/` separates segments |
+| Query | `id=10&lang=vi` | `?` starts query, `&` separates pairs, `=` separates name/value |
+| Fragment | `#reviews` | `#` starts fragment |
 
-Các ký tự như `/`, `?`, `#`, `&` có thể là **delimiter**. Nếu chúng là dữ liệu của một giá trị, phải encode trong đúng component. Ví dụ giá trị tìm kiếm `red & blue` không được nối thẳng vào query theo cách làm dấu `&` trở thành dấu phân tách tham số.
+Characters like `/`, `?`, `#`, `&` can be **delimiters**. If they are part of a value's data, they must be encoded within the proper component. For example, a search value `red & blue` must not be concatenated directly into a query in a way that turns `&` into a parameter separator.
 
-### 2.1. Reserved và unreserved characters
+### 2.1. Reserved and unreserved characters
 
-RFC 3986 chia một số ký tự thành các nhóm:
+RFC 3986 divides certain characters into groups:
 
-- **Unreserved:** chữ cái ASCII, chữ số, `-`, `.`, `_`, `~`. Những ký tự này có thể xuất hiện trực tiếp trong nhiều component.
+- **Unreserved:** ASCII letters, digits, `-`, `.`, `_`, `~`. These characters can appear directly in many components.
 - **Gen-delimiters:** `: / ? # [ ] @`.
 - **Sub-delimiters:** `! $ & ' ( ) * + , ; =`.
 
-Reserved characters có thể mang ý nghĩa cấu trúc tùy component. Encode một reserved character có thể biến delimiter thành dữ liệu; decode sớm có thể biến dữ liệu thành delimiter. Vì vậy, **không encode hoặc decode toàn bộ URL bằng một thao tác chung**.
+Reserved characters can carry structural meaning depending on the component. Encoding a reserved character turns a delimiter into data; decoding too early can turn data into a delimiter. Therefore, **never encode or decode an entire URL with a single blanket operation**.
 
-Ví dụ, dấu `/` trong path thường phân tách segment:
+For example, `/` in a path usually separates segments:
 
 ```text
 Path:        /files/a/b
-Hai segment: "a" và "b"
+Two segments: "a" and "b"
 
 Path:        /files/a%2Fb
-Một segment được biểu diễn: "a/b"
+One represented segment: "a/b"
 ```
 
-Tuy nhiên, một số proxy, web server hoặc framework decode `%2F` trước khi định tuyến, khiến nó trở thành `/`. Hành vi này phụ thuộc stack triển khai. Không dùng `%2F` như một ranh giới bảo mật đáng tin cậy nếu các tầng xử lý URL không thống nhất.
+However, some proxies, web servers, or frameworks decode `%2F` before routing, turning it into `/`. This behavior depends on the deployment stack. Do not rely on `%2F` as a trusted security boundary if URL-processing layers are inconsistent.
 
-### 2.2. Percent encoding không thay đổi origin
+### 2.2. Percent encoding does not change the origin
 
-Origin của URL HTTP(S) được xác định từ **scheme, host và port**. Thay đổi percent encoding trong path, query hoặc fragment không làm origin thay đổi:
+The origin of an HTTP(S) URL is determined by **scheme, host, and port**. Changing percent encoding in the path, query, or fragment does not change the origin:
 
 - `https://app.example.test/a%2Fb`
 - `https://app.example.test/a/b`
 - `https://app.example.test/search?q=%26`
 
-Các URL trên cùng scheme/host/port nên cùng origin, dù path/query được parse hoặc diễn giải khác nhau. Khi phân tích SOP/CORS, **percent encoding không phải cách vượt qua ranh giới origin**.
+The URLs above share the same scheme/host/port and therefore have the same origin, even if the path/query is parsed or interpreted differently. When analyzing SOP/CORS, **percent encoding is not a way to cross origin boundaries**.
 
-Fragment được browser xử lý phía client và **không được gửi trong HTTP request target**. Ví dụ `https://example.test/page#section` gửi request cho `/page`, không gửi `#section` tới server.
+Fragments are handled on the client side by the browser and are **not sent in the HTTP request target**. For example, `https://example.test/page#section` sends a request for `/page`, without sending `#section` to the server.
 
-## 3. Mã hóa từng component trong JavaScript
+## 3. Component-level encoding in JavaScript
 
-### 3.1. `encodeURI()`: mã hóa một URI đã có cấu trúc
+### 3.1. `encodeURI()`: encoding an already-structured URI
 
-`encodeURI()` được dùng khi đã có một URI hoàn chỉnh và muốn escape những ký tự không phù hợp, đồng thời giữ lại các delimiter có ý nghĩa trong URI như `:`, `/`, `?`, `&`, `=` và `#`.
+`encodeURI()` is used when you already have a complete URI and want to escape unsuitable characters while keeping meaningful URI delimiters such as `:`, `/`, `?`, `&`, `=`, and `#`.
 
 ```js
 const uri = 'https://example.test/search?q=red blue&sort=recent';
@@ -118,11 +118,11 @@ console.log(encodeURI(uri));
 // https://example.test/search?q=red%20blue&sort=recent
 ```
 
-Không dùng `encodeURI()` cho một giá trị query chưa được gắn vào URL. Nếu giá trị có `&` hoặc `#`, chúng vẫn được giữ như delimiter và có thể làm thay đổi cấu trúc URL.
+Do not use `encodeURI()` on a query value before attaching it to a URL. If the value contains `&` or `#`, they remain as delimiters and can alter the URL structure.
 
-### 3.2. `encodeURIComponent()`: mã hóa một giá trị component
+### 3.2. `encodeURIComponent()`: encoding a component value
 
-`encodeURIComponent()` phù hợp hơn khi cần encode một giá trị query, một path segment hoặc dữ liệu nằm trong một component riêng:
+`encodeURIComponent()` is more appropriate when encoding a query value, a path segment, or data placed inside an individual component:
 
 ```js
 const searchTerm = 'red & blue / Đà Nẵng';
@@ -132,7 +132,7 @@ console.log(encoded);
 // red%20%26%20blue%20%2F%20%C4%90%C3%A0%20N%E1%BA%B5ng
 ```
 
-Hàm này encode các ký tự có thể đóng vai trò delimiter như `&`, `/`, `?`, `#`, `=`. Tuy nhiên, nó vẫn để nguyên một số ký tự như `!`, `'`, `(`, `)`, `*`; nếu một giao thức yêu cầu cách escape nghiêm ngặt theo RFC 3986, có thể chuẩn hóa thêm:
+This function encodes characters that can act as delimiters such as `&`, `/`, `?`, `#`, and `=`. However, it leaves some characters such as `!`, `'`, `(`, `)`, `*` unencoded; if a protocol requires strict RFC 3986 escaping, you can normalize further:
 
 ```js
 function encodeRFC3986Component(value) {
@@ -142,35 +142,35 @@ function encodeRFC3986Component(value) {
 }
 ```
 
-Không nên tự viết hàm percent encoder bằng cách thay vài ký tự phổ biến. Unicode, byte UTF-8, dấu `%` và các reserved characters dễ khiến hàm tự chế không tương thích với parser.
+Do not write a custom percent encoder by replacing a few common characters. Unicode, UTF-8 bytes, `%` signs, and reserved characters make homemade functions incompatible with standard parsers.
 
-### 3.3. So sánh nhanh
+### 3.3. Quick comparison
 
-| Hàm | Đầu vào phù hợp | Hành vi |
+| Function | Suitable input | Behavior |
 |---|---|---|
-| `encodeURI(uri)` | Một URI đã có cấu trúc | Giữ lại các delimiter URI |
-| `encodeURIComponent(value)` | Một component/giá trị riêng | Encode cả nhiều delimiter |
-| `decodeURI(uri)` | URI đã encode | Decode một số escape, giữ escape của reserved characters |
-| `decodeURIComponent(value)` | Một component đã encode | Decode percent escapes trong component |
+| `encodeURI(uri)` | An already-structured URI | Preserves URI delimiters |
+| `encodeURIComponent(value)` | An individual component/value | Encodes many delimiters as well |
+| `decodeURI(uri)` | An encoded URI | Decodes some escapes, preserves escapes of reserved characters |
+| `decodeURIComponent(value)` | An encoded component | Decodes percent escapes within the component |
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```js
 const value = 'admin&role=owner';
 
-// Sai: encodeURI giữ nguyên dấu &, tạo thêm một query parameter.
+// Wrong: encodeURI keeps &, creating an extra query parameter.
 const bad = 'https://app.example.test/search?q=' + encodeURI(value);
 
-// Đúng hơn: encode giá trị riêng, dấu & trở thành dữ liệu.
+// Better: encode the individual value so & becomes data.
 const good = 'https://app.example.test/search?q=' +
   encodeURIComponent(value);
 ```
 
-Kết quả mong muốn là một tham số `q` có giá trị `admin&role=owner`, không phải hai tham số `q=admin` và `role=owner`.
+The desired result is a single parameter `q` with value `admin&role=owner`, not two parameters `q=admin` and `role=owner`.
 
-## 4. Dùng URL và URLSearchParams thay cho nối chuỗi
+## 4. Use URL and URLSearchParams instead of string concatenation
 
-Với ứng dụng web, API `URL` và `URLSearchParams` giúp tạo URL theo cấu trúc:
+For web applications, the `URL` and `URLSearchParams` APIs construct URLs structurally:
 
 ```js
 const url = new URL('/search', 'https://app.example.test');
@@ -182,9 +182,9 @@ console.log(url.searchParams.get('q'));
 console.log(url.origin);
 ```
 
-`URLSearchParams` xử lý encode/decode tên và giá trị query theo quy ước form URL encoded. Dùng `.set()` để đặt giá trị, `.append()` khi thật sự cần tham số lặp, `.get()` để lấy giá trị đầu tiên và `.getAll()` để lấy tất cả giá trị cùng tên.
+`URLSearchParams` handles encoding/decoding of query names and values according to form-URL-encoded conventions. Use `.set()` to assign a value, `.append()` when repeated parameters are truly needed, `.get()` to retrieve the first value, and `.getAll()` to retrieve all values with the same name.
 
-Đối với path, encode từng **segment**, không encode toàn bộ URL:
+For paths, encode each **segment**, not the entire URL:
 
 ```js
 const fileId = 'report 2026/phase 1';
@@ -195,17 +195,17 @@ console.log(url.pathname);
 // /files/report%202026%2Fphase%201
 ```
 
-Ở ví dụ này, dấu `/` trong `fileId` được biểu diễn như dữ liệu của segment. Nhưng trước khi dùng cách này trong hệ thống thật, cần xác nhận reverse proxy và framework giữ nguyên `%2F` tới tầng route. Nếu chúng tự decode, hãy thiết kế route và validation sao cho không phụ thuộc vào hành vi không nhất quán.
+In this example, `/` in `fileId` is represented as segment data. However, before using this pattern in a real system, verify that the reverse proxy and framework preserve `%2F` up to the routing layer. If they automatically decode it, design routes and validation so they do not depend on inconsistent behavior.
 
-### 4.1. Dấu cách `%20` và dấu cộng `+`
+### 4.1. Space `%20` and plus sign `+`
 
-Một nhầm lẫn phổ biến là cho rằng `+` luôn có nghĩa dấu cách trong mọi URL. Thực tế:
+A common misconception is that `+` always means a space in every URL. In reality:
 
-- Trong URI thông thường, dấu cách thường được percent-encode thành `%20`.
-- Trong định dạng `application/x-www-form-urlencoded` (được dùng bởi HTML form và `URLSearchParams`), dấu cách được serialize thành `+`.
-- Một dấu cộng thực sự trong dữ liệu form phải được encode thành `%2B`.
+- In standard URIs, spaces are usually percent-encoded as `%20`.
+- In `application/x-www-form-urlencoded` format (used by HTML forms and `URLSearchParams`), spaces are serialized as `+`.
+- A literal plus sign in form data must be encoded as `%2B`.
 
-Ví dụ:
+Example:
 
 ```js
 const params = new URLSearchParams();
@@ -219,21 +219,21 @@ console.log(parsed.get('q'));
 // C++ tutorial
 ```
 
-`decodeURIComponent('C++')` trả về `C++`, không đổi dấu cộng thành dấu cách. Ngược lại, `new URLSearchParams('q=C++').get('q')` trả về `C  ` vì parser form URL encoded hiểu `+` là dấu cách. Hãy chọn parser đúng với định dạng dữ liệu.
+`decodeURIComponent('C++')` returns `C++`; it does not turn plus signs into spaces. Conversely, `new URLSearchParams('q=C++').get('q')` returns `C  ` because the form-URL-encoded parser interprets `+` as a space. Choose the parser matching the data format.
 
-### 4.2. Query có tham số lặp
+### 4.2. Queries with repeated parameters
 
-URL có thể có nhiều tham số cùng tên:
+A URL can contain multiple parameters with the same name:
 
 ```text
 /search?role=user&role=admin
 ```
 
-Các framework có thể chọn giá trị đầu, giá trị cuối, danh sách hoặc từ chối. Nếu lớp proxy, middleware và ứng dụng chọn quy tắc khác nhau, có thể xuất hiện **HTTP parameter pollution** hoặc bypass kiểm tra. Với tham số ảnh hưởng quyền, định danh hoặc định tuyến, hãy quy định rõ chỉ được có một giá trị và từ chối trường hợp lặp ngoài dự kiến.
+Frameworks may choose the first value, the last value, a list, or reject it. If the proxy, middleware, and application apply different rules, **HTTP parameter pollution** or validation bypasses can occur. For parameters affecting permissions, identity, or routing, explicitly enforce a single value and reject unexpected duplicates.
 
-## 5. Decode đúng cách và đúng số lần
+## 5. Decode properly and the exact number of times
 
-### 5.1. Decode là chuyển biểu diễn trở lại dữ liệu
+### 5.1. Decoding converts representation back to data
 
 ```js
 const encoded = '%C4%90%C4%83ng%20nh%E1%BA%ADp';
@@ -241,27 +241,27 @@ console.log(decodeURIComponent(encoded));
 // Đăng nhập
 ```
 
-Decode không có nghĩa là chuỗi đã an toàn để dùng trong HTML, SQL, shell, đường dẫn filesystem hoặc JavaScript. Nó chỉ chuyển percent escapes về ký tự/byte tương ứng.
+Decoding does not mean the string is safe to use in HTML, SQL, shell, filesystem paths, or JavaScript. It merely converts percent escapes back into the corresponding characters/bytes.
 
-### 5.2. Không decode nhiều lần
+### 5.2. Do not decode multiple times
 
-Ví dụ một giá trị đã được encode hai lớp:
+Consider a value encoded twice:
 
 ```text
-Giá trị ban đầu:          ../private
-Encode một lần:           ..%2Fprivate
-Encode hai lần:           ..%252Fprivate
-Decode một lần:           ..%2Fprivate
-Decode hai lần:           ../private
+Initial value:            ../private
+Encoded once:             ..%2Fprivate
+Encoded twice:            ..%252Fprivate
+Decoded once:             ..%2Fprivate
+Decoded twice:            ../private
 ```
 
-Nếu gateway decode một lần nhưng backend decode lần nữa, ký tự `%2F` có thể biến thành `/` ở tầng sau. Kẻ tấn công có thể lợi dụng sự khác biệt giữa tầng lọc và tầng sử dụng để thay đổi ranh giới path hoặc tham số.
+If a gateway decodes once and the backend decodes again, `%2F` can turn into `/` at a downstream layer. Attackers can exploit differences between filtering layers and consuming layers to alter path or parameter boundaries.
 
-**Nguyên tắc:** parse theo một quy ước rõ ràng, decode đúng một lần ở tầng sở hữu component đó, và dùng cùng một biểu diễn canonical cho validation, authorization và thao tác dữ liệu. Không decode “cho chắc” ở mỗi middleware.
+**Rule:** parse according to one explicit convention, decode once at the layer that owns that component, and use the exact same canonical representation for validation, authorization, and data operations. Do not decode "just to be safe" in every middleware.
 
-### 5.3. Xử lý dữ liệu malformed
+### 5.3. Handling malformed data
 
-Percent escape hợp lệ phải có đúng hai chữ số hex sau `%`. Các chuỗi `%`, `%2`, `%GG` không hợp lệ. `decodeURIComponent()` có thể ném `URIError` nếu escape không hợp lệ hoặc byte UTF-8 không tạo thành chuỗi hợp lệ:
+A valid percent escape must have exactly two hex digits after `%`. Strings like `%`, `%2`, `%GG` are invalid. `decodeURIComponent()` can throw a `URIError` if an escape is invalid or UTF-8 bytes do not form a valid string:
 
 ```js
 try {
@@ -269,35 +269,35 @@ try {
   console.log(value);
 } catch (error) {
   if (error instanceof URIError) {
-    console.error('Percent encoding không hợp lệ');
+    console.error('Invalid percent encoding');
   }
 }
 ```
 
-Đừng bỏ qua lỗi rồi dùng chuỗi gốc trong một nhánh xử lý khác. Hãy từ chối request có encoding sai theo một quy tắc nhất quán và ghi log an toàn, không đưa dữ liệu không tin cậy vào log theo cách gây log injection.
+Do not ignore errors and fall back to using the original string in another branch. Reject requests with malformed encoding under a consistent policy and log safely without inserting untrusted data in a way that causes log injection.
 
-Lưu ý, không phải parser URL nào cũng báo lỗi cho mọi đầu vào sai. Các API theo WHATWG như `URL`/`URLSearchParams` có cách xử lý tolerant đối với một số percent escape hoặc chuỗi UTF-8 không hợp lệ; `decodeURIComponent()` lại ném lỗi trong những trường hợp tương ứng. Nếu ứng dụng cần chính sách **reject malformed input**, phải xác định rõ tầng kiểm tra raw request target, dùng cùng một quy tắc parse/decode ở mọi tầng và không để một parser tolerant đi trước một parser strict hoặc ngược lại.
+Note that not all URL parsers throw errors for every invalid input. WHATWG-compliant APIs such as `URL`/`URLSearchParams` handle certain invalid percent escapes or invalid UTF-8 sequences tolerantly, whereas `decodeURIComponent()` throws in the corresponding cases. If an application requires a **reject malformed input** policy, it must explicitly define the layer inspecting the raw request target, apply the same parse/decode rules at every layer, and avoid placing a tolerant parser ahead of a strict parser or vice versa.
 
-## 6. Canonicalization và các rủi ro bảo mật
+## 6. Canonicalization and security risks
 
-**Canonicalization** là quá trình chuyển các biểu diễn khác nhau của cùng dữ liệu về một dạng chuẩn để so sánh, kiểm tra và sử dụng nhất quán. URL có thể chứa nhiều biểu diễn:
+**Canonicalization** is the process of converting different representations of the same data into a single canonical form for consistent comparison, validation, and usage. A URL can contain multiple representations:
 
-- `%2f` và `%2F` biểu diễn cùng một octet; chữ hex không phân biệt hoa thường.
-- Một số unreserved characters có thể xuất hiện trực tiếp hoặc percent-encoded, ví dụ `~` và `%7E`.
-- Dấu phân cách có thể được biểu diễn trực tiếp hoặc encoded, ví dụ `/` và `%2F`, nhưng hai dạng không phải lúc nào cũng được mọi tầng xử lý tương đương.
-- Dữ liệu Unicode có thể có nhiều dạng chuẩn hóa Unicode (ví dụ ký tự dựng sẵn và ký tự kết hợp); percent encoding tự nó không quyết định chính sách Unicode normalization.
+- `%2f` and `%2F` represent the same octet; hex letters are case-insensitive.
+- Some unreserved characters may appear literally or percent-encoded, e.g., `~` and `%7E`.
+- Delimiters may appear literally or encoded, e.g., `/` and `%2F`, though the two forms are not always treated identically by every layer.
+- Unicode data can have multiple Unicode normalization forms (e.g., precomposed characters and combining sequences); percent encoding itself does not dictate Unicode normalization policy.
 
-Khi các thành phần trong hệ thống chuẩn hóa khác nhau, một lớp có thể kiểm tra một chuỗi trong khi lớp sau sử dụng chuỗi khác.
+When system components canonicalize differently, one layer may inspect one string while a subsequent layer uses a different string.
 
-### 6.1. Path traversal qua encoded separator
+### 6.1. Path traversal via encoded separators
 
-Giả sử ứng dụng nhận tên file từ URL:
+Suppose an application accepts a filename from the URL:
 
 ```text
 /download?file=report.pdf
 ```
 
-Backend nối tên file vào thư mục dữ liệu mà không kiểm tra đường dẫn cuối cùng. Kẻ tấn công có thể thử biến thể chứa dấu chấm hoặc dấu phân tách đã encode:
+The backend concatenates the filename onto a data directory without checking the final path. An attacker might try variants containing encoded dots or separators:
 
 ```text
 %2e%2e%2f
@@ -305,15 +305,15 @@ Backend nối tên file vào thư mục dữ liệu mà không kiểm tra đư�
 %252e%252e%252f
 ```
 
-Những chuỗi này có thể trở thành `../` hoặc biến thể tương đương nếu một hoặc nhiều tầng decode. Cách phòng vệ:
+These strings can become `../` or an equivalent variant if one or more layers decode them. Defenses:
 
-1. Ưu tiên **identifier/allowlist** thay vì nhận đường dẫn tùy ý từ client.
-2. Parse và decode theo một quy ước duy nhất; từ chối encoding malformed hoặc dạng không được hỗ trợ.
-3. Chuẩn hóa đường dẫn ở backend rồi xác nhận đường dẫn cuối cùng vẫn nằm bên trong thư mục gốc được phép. Khi làm việc với filesystem, kiểm tra canonical/real path và xử lý cả symlink theo yêu cầu hệ điều hành.
-4. Không dựa vào kiểm tra chuỗi như `includes('..')` hoặc chặn riêng `../`; separator, encoding và hệ điều hành có nhiều biến thể.
-5. Đồng bộ hành vi decode/routing giữa CDN, reverse proxy, web server, framework và ứng dụng.
+1. Prefer **identifiers/allowlists** instead of accepting arbitrary paths from clients.
+2. Parse and decode under a single convention; reject malformed or unsupported encodings.
+3. Normalize paths on the backend and confirm the final path remains inside the permitted root directory. When working with filesystems, inspect the canonical/real path and handle symlinks per OS requirements.
+4. Do not rely on string checks like `includes('..')` or blocking only `../`; separators, encodings, and operating systems have many variants.
+5. Align decode/routing behavior across CDN, reverse proxy, web server, framework, and application.
 
-Ví dụ Node.js minh họa kiểm tra thư mục đích ở mức ứng dụng:
+Node.js example illustrating application-level target directory checking:
 
 ```js
 const path = require('node:path');
@@ -328,37 +328,37 @@ function resolveInside(rootDirectory, requestedName) {
     relative.startsWith('..' + path.sep) ||
     path.isAbsolute(relative)
   ) {
-    throw new Error('Đường dẫn nằm ngoài thư mục cho phép');
+    throw new Error('Path is outside the allowed directory');
   }
   return candidate;
 }
 ```
 
-Đây là một lớp kiểm tra đường dẫn sau khi giá trị đã được parse/decode theo quy ước ứng dụng. Trong môi trường có symlink hoặc file có thể bị thay đổi đồng thời, cần kiểm soát thêm filesystem operation; không coi đoạn code ngắn này là thay thế hoàn chỉnh cho thiết kế lưu trữ an toàn.
+This is one path-checking layer after the value has been parsed/decoded per application convention. In environments with symlinks or where files can be modified concurrently, additional filesystem operation controls are needed; do not treat this short snippet as a complete substitute for secure storage design.
 
 ### 6.2. Query parameter confusion
 
-Nếu ứng dụng nối giá trị chưa encode vào query:
+If an application concatenates an unencoded value into a query:
 
 ```js
 const role = 'user&admin=true';
 const url = '/profile?role=' + role;
 ```
 
-URL trở thành `/profile?role=user&admin=true`, tạo thêm tham số `admin`. Dùng `URLSearchParams.set()` để giá trị được encode theo component:
+The URL becomes `/profile?role=user&admin=true`, creating an extra `admin` parameter. Use `URLSearchParams.set()` so the value is component-encoded:
 
 ```js
 const url = new URL('/profile', 'https://app.example.test');
 url.searchParams.set('role', 'user&admin=true');
 ```
 
-Server nhận một tham số `role` chứa dấu `&` như dữ liệu. Tuy nhiên, backend vẫn phải xác thực và phân quyền; không dùng query parameter do client cung cấp làm bằng chứng quyền quản trị.
+The server receives a single `role` parameter containing `&` as data. However, the backend must still authenticate and authorize; never use client-supplied query parameters as proof of admin privileges.
 
-### 6.3. Percent encoding không ngăn XSS
+### 6.3. Percent encoding does not prevent XSS
 
-Giá trị `<img src=x onerror=alert(1)>` có thể được percent-encode khi truyền trong query. Khi ứng dụng đọc tham số, decode rồi đưa chuỗi vào `innerHTML`, nguy cơ XSS vẫn xuất hiện. Percent encoding chỉ bảo vệ cú pháp vận chuyển URL, không làm dữ liệu trở nên đáng tin.
+A value like `<img src=x onerror=alert(1)>` can be percent-encoded when transmitted in a query. When the application reads the parameter, decodes it, and inserts the string into `innerHTML`, the XSS risk still arises. Percent encoding only protects URL transport syntax; it does not make data trustworthy.
 
-Nếu hiển thị nội dung như văn bản, dùng:
+If displaying content as text, use:
 
 ```js
 const params = new URLSearchParams(location.search);
@@ -366,57 +366,57 @@ const message = params.get('message') || '';
 document.querySelector('#message').textContent = message;
 ```
 
-Nếu cần cho phép HTML, phải dùng sanitizer phù hợp và allowlist; đồng thời triển khai CSP và Trusted Types khi phù hợp. Không đưa URL hoặc query value trực tiếp vào HTML, JavaScript, CSS hay thuộc tính nhạy cảm mà không xử lý theo **đúng ngữ cảnh đầu ra**.
+If HTML must be allowed, use an appropriate sanitizer and allowlist, and deploy CSP and Trusted Types where suitable. Never insert URLs or query values directly into HTML, JavaScript, CSS, or sensitive attributes without handling them according to the **exact output context**.
 
-### 6.4. Scheme nguy hiểm trong URL
+### 6.4. Dangerous schemes in URLs
 
-Percent encoding không biến một URL nguy hiểm thành URL an toàn. Trước khi dùng dữ liệu không tin cậy làm đích liên kết hoặc điều hướng, parse URL rồi kiểm tra scheme và đích:
+Percent encoding does not turn a dangerous URL into a safe one. Before using untrusted data as a link target or navigation destination, parse the URL and check the scheme and target:
 
 ```js
 function safeExternalUrl(input) {
   const url = new URL(input, location.origin);
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    throw new Error('Scheme không được phép');
+    throw new Error('Scheme not allowed');
   }
   return url.href;
 }
 ```
 
-Trong ứng dụng thật, còn cần allowlist hostname nếu chỉ cho phép liên kết tới một số domain. Không dựa vào kiểm tra prefix chuỗi như `startsWith('https://trusted.example')`, vì URL có thể chứa userinfo hoặc hostname gây nhầm lẫn.
+In real applications, also allowlist hostnames if links are only allowed to certain domains. Do not rely on prefix string checks like `startsWith('https://trusted.example')`, because a URL can contain userinfo or a confusing hostname.
 
-## 7. Các quy tắc thực hành an toàn
+## 7. Safe practical rules
 
-| Tình huống | Cách làm khuyến nghị |
+| Scenario | Recommended approach |
 |---|---|
-| Tạo query string | Dùng `URL` và `URLSearchParams` |
-| Đưa dữ liệu vào một query value | Dùng `URLSearchParams.set()` hoặc `encodeURIComponent()` |
-| Đưa dữ liệu vào một path segment | Encode segment riêng; xác nhận stack giữ nguyên ranh giới segment |
-| Encode một URI đã có cấu trúc | Dùng `encodeURI()` khi đúng mục đích; không dùng cho từng value |
-| Parse query | Dùng parser tương ứng định dạng; quy định rõ cách xử lý tham số trùng |
-| Decode | Decode đúng một lần, đúng tầng và đúng component |
-| Gặp malformed percent escape | Từ chối theo chính sách thống nhất |
-| Kiểm tra file/path | Dùng identifier allowlist, canonical path và kiểm tra nằm trong root |
-| Hiển thị dữ liệu URL | Dùng `textContent` hoặc sanitizer theo ngữ cảnh |
-| Dùng URL làm đích điều hướng | Parse bằng `URL`, giới hạn scheme và hostname |
+| Building query strings | Use `URL` and `URLSearchParams` |
+| Placing data into a query value | Use `URLSearchParams.set()` or `encodeURIComponent()` |
+| Placing data into a path segment | Encode segment individually; verify stack preserves segment boundaries |
+| Encoding a structured URI | Use `encodeURI()` when appropriate; do not use for individual values |
+| Parsing queries | Use a parser matching the format; explicitly define duplicate parameter handling |
+| Decoding | Decode once, at the right layer, and on the right component |
+| Encountering malformed percent escapes | Reject under a consistent policy |
+| Checking files/paths | Use identifier allowlists, canonical paths, and root containment checks |
+| Rendering URL data | Use `textContent` or context-appropriate sanitizer |
+| Using URLs as navigation targets | Parse with `URL`, restrict scheme and hostname |
 
-Các điều cần nhớ:
+Things to remember:
 
-- `%2F` không phải lúc nào cũng tương đương `/` ở mọi tầng.
-- `+` không phải dấu cách trong mọi loại URL; nó là dấu cách trong form URL encoded.
-- `decodeURIComponent()` không thay `+` bằng dấu cách.
-- Percent encoding không mã hóa bí mật, không xác thực dữ liệu và không ngăn XSS.
-- Cùng origin vẫn được xác định bởi scheme/host/port; thay đổi path/query encoding không thay đổi origin.
-- Không để proxy, framework và ứng dụng decode cùng một giá trị theo các quy tắc khác nhau.
+- `%2F` is not always equivalent to `/` across all layers.
+- `+` is not a space in every URL context; it is a space in form-URL-encoded data.
+- `decodeURIComponent()` does not replace `+` with a space.
+- Percent encoding does not encrypt secrets, does not validate data, and does not prevent XSS.
+- Same origin is still defined by scheme/host/port; changing path/query encoding does not change the origin.
+- Do not let proxies, frameworks, and applications decode the same value using different rules.
 
-## 8. Thực hành: quan sát raw URL và giá trị đã parse
+## 8. Hands-on: observing raw URLs and parsed values
 
-Bài lab sử dụng Node.js, không cần thư viện bên ngoài. Mục tiêu là nhập chuỗi có dấu cách, `&`, `+`, `/` và tiếng Việt, sau đó quan sát:
+This lab uses Node.js with no external libraries. The goal is to input a string containing spaces, `&`, `+`, `/`, and Vietnamese characters, and observe:
 
-1. Browser serialize query value bằng `URLSearchParams`.
-2. HTTP server nhận request target ở dạng percent-encoded.
-3. `URL` parser trả lại giá trị query đã decode.
+1. The browser serializing the query value via `URLSearchParams`.
+2. The HTTP server receiving the request target in percent-encoded form.
+3. The `URL` parser returning the decoded query value.
 
-### Bước 1 — Tạo file `percent-encoding-lab.cjs`
+### Step 1 — Create `percent-encoding-lab.cjs`
 
 ```js
 const http = require('node:http');
@@ -429,9 +429,9 @@ const page = `<!doctype html>
 </head>
 <body>
   <h1>Percent encoding</h1>
-  <label for="value">Giá trị query:</label>
+  <label for="value">Query value:</label>
   <input id="value" value="A&B + C/Đà Nẵng" size="40">
-  <button id="send">Gửi tới server</button>
+  <button id="send">Send to server</button>
   <pre id="output"></pre>
   <script>
     document.querySelector('#send').addEventListener('click', async () => {
@@ -440,17 +440,17 @@ const page = `<!doctype html>
       url.searchParams.set('q', value);
 
       const output = document.querySelector('#output');
-      output.textContent = 'Request URL: ' + url.href + '\nĐang gửi...';
+      output.textContent = 'Request URL: ' + url.href + '\nSending...';
 
       try {
         const response = await fetch(url);
         const result = await response.json();
         output.textContent =
-          'Browser tạo URL:\n' + url.href +
-          '\n\nServer nhận raw request target:\n' + result.rawTarget +
-          '\n\nServer parse giá trị q:\n' + result.decodedValue;
+          'Browser generated URL:\n' + url.href +
+          '\n\nServer received raw request target:\n' + result.rawTarget +
+          '\n\nServer parsed q value:\n' + result.decodedValue;
       } catch (error) {
-        output.textContent = 'Lỗi: ' + error.message;
+        output.textContent = 'Error: ' + error.message;
       }
     });
   </script>
@@ -467,7 +467,7 @@ http.createServer((req, res) => {
   }
 
   if (req.url.startsWith('/echo?')) {
-    // URL parser giải mã query theo quy ước URLSearchParams.
+    // URL parser decodes query per URLSearchParams conventions.
     const parsed = new URL(req.url, 'http://localhost:3000');
     const decodedValue = parsed.searchParams.get('q');
 
@@ -487,55 +487,55 @@ http.createServer((req, res) => {
   res.writeHead(404);
   res.end('Not found');
 }).listen(3000, () => {
-  console.log('Mở http://localhost:3000');
+  console.log('Open http://localhost:3000');
 });
 ```
 
-Chạy:
+Run:
 
 ```sh
 node percent-encoding-lab.cjs
 ```
 
-Mở `http://localhost:3000`, bật Developer Tools → **Network**, sau đó nhấn **Gửi tới server**.
+Open `http://localhost:3000`, open Developer Tools → **Network**, then click **Send to server**.
 
-### Bước 2 — Quan sát kết quả
+### Step 2 — Observe the results
 
-Với giá trị mặc định `A&B + C/Đà Nẵng`, request target thường có dạng tương tự:
+With the default value `A&B + C/Đà Nẵng`, the request target typically looks like:
 
 ```text
 /echo?q=A%26B+%2B+C%2F%C4%90%C3%A0+N%E1%BA%B5ng
 ```
 
-Kết quả chính:
+Key observations:
 
-- `&` thành `%26` để không mở thêm query parameter.
-- Dấu cách thành `+` vì `URLSearchParams` dùng quy ước form URL encoded.
-- Dấu cộng dữ liệu thành `%2B`.
-- `/` trong giá trị thành `%2F`.
-- Các ký tự tiếng Việt được chuyển thành byte UTF-8 rồi percent-encode.
-- Server parse query và nhận lại chuỗi `A&B + C/Đà Nẵng`.
+- `&` becomes `%26` so it does not start another query parameter.
+- Spaces become `+` because `URLSearchParams` uses form-URL-encoded conventions.
+- Literal plus signs become `%2B`.
+- `/` inside the value becomes `%2F`.
+- Vietnamese characters are converted to UTF-8 bytes and then percent-encoded.
+- The server parses the query and gets back the string `A&B + C/Đà Nẵng`.
 
-So sánh ba vị trí: URL hiển thị trong trang, **Request URL** trong Network và log terminal. Browser và server có thể hiển thị một dạng đã chuẩn hóa; trường `rawTarget` của thí nghiệm cho thấy request target Node.js nhận được.
+Compare the three places: the URL shown on the page, **Request URL** in Network, and the terminal log. The browser and server may display a normalized form; the `rawTarget` field in the experiment shows the exact request target Node.js received.
 
-### Bước 3 — Thử các trường hợp biên
+### Step 3 — Try edge cases
 
-Thay giá trị input lần lượt bằng:
+Replace the input value in turn with:
 
-| Dữ liệu nhập | Điều cần quan sát |
+| Input data | What to observe |
 |---|---|
-| `100%` | Dấu `%` phải thành `%25` |
-| `C++` | Hai dấu cộng dữ liệu phải thành `%2B%2B` |
-| `red & blue` | Dấu `&` thành `%26`, không tạo tham số mới |
-| `a/b` | Dấu `/` trong giá trị thành `%2F` |
-| `Đăng nhập` | Một số ký tự tiếng Việt tạo nhiều byte UTF-8 |
-| Chuỗi rỗng | Giá trị query tồn tại nhưng rỗng; phân biệt với thiếu tham số |
+| `100%` | `%` must become `%25` |
+| `C++` | Two literal plus signs must become `%2B%2B` |
+| `red & blue` | `&` becomes `%26`, without creating a new parameter |
+| `a/b` | `/` inside the value becomes `%2F` |
+| `Đăng nhập` | Some Vietnamese characters produce multiple UTF-8 bytes |
+| Empty string | Query value exists but is empty; distinguish from a missing parameter |
 
-Sau đó sửa request thủ công trong một công cụ thử nghiệm để gửi `%`, `%2`, `%GG` hoặc byte UTF-8 không hợp lệ. So sánh cách parser xử lý hoặc từ chối các đầu vào này. Không để ứng dụng production tiếp tục với các nhánh parse khác nhau.
+Then manually edit the request in a testing tool to send `%`, `%2`, `%GG`, or invalid UTF-8 bytes. Compare how parsers handle or reject these inputs. Never let a production application proceed with divergent parsing branches.
 
-### Bước 4 — Thử decode nhiều lần
+### Step 4 — Try multiple decodes
 
-Mở Console và chạy:
+Open Console and run:
 
 ```js
 const once = decodeURIComponent('%252e%252e%252f');
@@ -545,58 +545,58 @@ console.log(once);  // %2e%2e%2f
 console.log(twice); // ../
 ```
 
-Giải thích vì sao một lớp middleware decode trước có thể làm thay đổi ý nghĩa của dữ liệu mà backend nhận được. Trong hệ thống thật, không giải quyết bằng cách decode lặp đến khi không còn `%`; hãy quy định một lần parse/decode ở đúng tầng và xác thực trên dạng canonical.
+Explain why a middleware decoding early can alter the meaning of data received by the backend. In real systems, do not solve this by decoding repeatedly until no `%` remains; enforce a single parse/decode at the appropriate layer and validate against the canonical form.
 
-## 9. Chẩn đoán lỗi percent encoding
+## 9. Diagnosing percent encoding bugs
 
-Khi server đọc query/path khác với dữ liệu người dùng nhập, kiểm tra theo thứ tự:
+When a server reads a query/path differently from what the user entered, check in order:
 
-1. **Xác định component:** giá trị đang nằm trong path segment, query, fragment, form body hay header? Mỗi nơi có quy tắc khác nhau.
-2. **Kiểm tra encoder:** dùng `encodeURIComponent` cho component hay `URLSearchParams` cho query/form? Có vô tình dùng `encodeURI` cho value không?
-3. **Kiểm tra định dạng:** dấu cách có được chuyển thành `+` theo form encoding không? Dấu cộng thật đã thành `%2B` chưa?
-4. **Kiểm tra số lần decode:** CDN, proxy, web server, framework và ứng dụng có tầng nào decode thêm không?
-5. **Kiểm tra canonicalization:** `%2f`/`%2F`, unreserved escapes, Unicode normalization, encoded dot segment và slash/backslash có được xử lý thống nhất không?
-6. **Kiểm tra parser:** duplicate parameter được xử lý thế nào? Parser có từ chối malformed `%` và UTF-8 không hợp lệ không?
-7. **Kiểm tra nơi sử dụng cuối:** dữ liệu sau decode có được đưa vào filesystem, SQL, HTML, JavaScript hoặc URL điều hướng không? Mỗi sink cần validation/encoding riêng.
+1. **Identify the component:** is the value in a path segment, query, fragment, form body, or header? Each has different rules.
+2. **Check the encoder:** was `encodeURIComponent` used for a component or `URLSearchParams` for query/form? Was `encodeURI` accidentally used for a value?
+3. **Check the format:** are spaces converted to `+` per form encoding? Are literal plus signs converted to `%2B`?
+4. **Check decode count:** do CDN, proxy, web server, framework, or application decode an extra time?
+5. **Check canonicalization:** are `%2f`/`%2F`, unreserved escapes, Unicode normalization, encoded dot segments, and slashes/backslashes handled uniformly?
+6. **Check the parser:** how are duplicate parameters handled? Does the parser reject malformed `%` and invalid UTF-8?
+7. **Check the final sink:** does decoded data enter the filesystem, SQL, HTML, JavaScript, or a navigation URL? Each sink needs its own validation/encoding.
 
-### Lỗi thường gặp
+### Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Encode cả URL bằng `encodeURIComponent` | Encode luôn `:`, `/`, `?`, `&`, làm hỏng cấu trúc | Dùng URL parser và encode từng component |
-| Dùng `encodeURI` cho query value | Dấu `&`, `=` có thể tạo tham số ngoài ý muốn | Dùng `URLSearchParams` hoặc `encodeURIComponent` |
-| Tự thay dấu cách bằng `+` cho mọi URL | Có thể sai với URL syntax thông thường hoặc làm sai dấu cộng dữ liệu | Dùng API theo định dạng cụ thể |
-| Decode hai lần | Dữ liệu đổi ranh giới path/query sau bước kiểm tra | Decode một lần và xác thực canonical representation |
-| Kiểm tra `../` trên chuỗi thô | Bỏ sót dạng percent-encoded hoặc separator khác | Kiểm tra canonical path và giới hạn filesystem root |
-| Tin rằng percent-encoded HTML an toàn | XSS vẫn xảy ra sau khi ứng dụng decode và đưa vào HTML sink | Output encoding/sanitization theo ngữ cảnh |
-| Chấp nhận nhiều cách diễn giải query | Proxy và backend có thể phân quyền trên các giá trị khác nhau | Quy định parser và từ chối tham số trùng không hợp lệ |
+| Encoding an entire URL with `encodeURIComponent` | Encodes `:`, `/`, `?`, `&`, breaking structure | Use a URL parser and encode each component |
+| Using `encodeURI` for a query value | `&`, `=` can create unintended parameters | Use `URLSearchParams` or `encodeURIComponent` |
+| Replacing spaces with `+` manually across all URLs | Can violate standard URL syntax or corrupt literal plus signs | Use APIs suited to the specific format |
+| Double decoding | Data alters path/query boundaries after validation | Decode once and validate the canonical representation |
+| Checking `../` on raw strings | Misses percent-encoded forms or other separators | Validate canonical paths and restrict to filesystem root |
+| Believing percent-encoded HTML is safe | XSS still triggers after the application decodes and inserts into HTML sinks | Apply context-aware output encoding/sanitization |
+| Allowing multiple query interpretations | Proxy and backend may enforce authorization on different values | Standardize the parser and reject invalid duplicate parameters |
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-**1.** Percent encoding `%C3%A9` biểu diễn gì?  
-**Trả lời:** Hai octet UTF-8 `C3 A9`, thường giải mã thành ký tự `é`.
+**1.** What does percent encoding `%C3%A9` represent?  
+**Answer:** Two UTF-8 octets `C3 A9`, normally decoded to the character `é`.
 
-**2.** Vì sao `encodeURIComponent('a&b')` phù hợp hơn `encodeURI('a&b')` khi tạo query value?  
-**Trả lời:** Nó encode dấu `&` thành dữ liệu `%26`; `encodeURI` giữ `&` như delimiter và có thể tạo thêm tham số.
+**2.** Why is `encodeURIComponent('a&b')` more suitable than `encodeURI('a&b')` when constructing a query value?  
+**Answer:** It encodes `&` as data `%26`; `encodeURI` preserves `&` as a delimiter and can create an extra parameter.
 
-**3.** `URLSearchParams` serialize dấu cách và dấu cộng dữ liệu như thế nào?  
-**Trả lời:** Dấu cách thành `+`; dấu cộng dữ liệu thành `%2B`. Parser `URLSearchParams` đổi `+` trở lại dấu cách.
+**3.** How does `URLSearchParams` serialize spaces and literal plus signs?  
+**Answer:** Spaces become `+`; literal plus signs become `%2B`. The `URLSearchParams` parser converts `+` back into spaces.
 
-**4.** `decodeURIComponent('a+b')` trả về gì?  
-**Trả lời:** `a+b`. Hàm này không áp dụng quy tắc dấu cộng của `application/x-www-form-urlencoded`.
+**4.** What does `decodeURIComponent('a+b')` return?  
+**Answer:** `a+b`. This function does not apply the plus-sign rule of `application/x-www-form-urlencoded`.
 
-**5.** Vì sao không nên decode URL ở nhiều middleware?  
-**Trả lời:** Mỗi tầng có thể thay đổi delimiter hoặc path sau khi lớp trước đã kiểm tra, tạo double-decoding và canonicalization mismatch.
+**5.** Why should URLs not be decoded across multiple middlewares?  
+**Answer:** Each layer can alter delimiters or paths after a prior layer has checked them, causing double-decoding and canonicalization mismatches.
 
-**6.** Percent encoding có làm chuỗi HTML độc hại an toàn khi gán vào `innerHTML` không?  
-**Trả lời:** Không. Sau decode, chuỗi vẫn có thể tạo HTML/script. Dùng output encoding hoặc sanitizer theo ngữ cảnh và phòng vệ XSS phù hợp.
+**6.** Does percent encoding make a malicious HTML string safe when assigned to `innerHTML`?  
+**Answer:** No. After decoding, the string can still create HTML/script. Use context-aware output encoding or a sanitizer and appropriate XSS defenses.
 
-**7.** Thay `%2F` bằng `/` có luôn giữ nguyên ý nghĩa URL không?  
-**Trả lời:** Không. `/` là path delimiter; `%2F` có thể là dữ liệu trong segment. Proxy/server/framework có thể decode ở các thời điểm khác nhau, vì vậy cần kiểm chứng stack.
+**7.** Does replacing `%2F` with `/` always preserve URL meaning?  
+**Answer:** No. `/` is a path delimiter; `%2F` can be data inside a segment. Proxies/servers/frameworks may decode at different times, so you must verify your stack.
 
-**8.** Thay percent encoding trong query có làm thay đổi origin không?  
-**Trả lời:** Không. Origin HTTP(S) dựa trên scheme, host và port; query/path không nằm trong bộ ba này.
+**8.** Does changing percent encoding in a query change the origin?  
+**Answer:** No. An HTTP(S) origin is based on scheme, host, and port; query/path are not part of that triple.
 
-## Tổng kết
+## Summary
 
-Percent encoding biểu diễn octet bằng `%HH`, thường dùng UTF-8 để đưa dữ liệu Unicode vào URL. An toàn phụ thuộc vào việc **encode đúng component, parse theo đúng định dạng và decode đúng một lần**. Dùng `URL`/`URLSearchParams` thay cho nối chuỗi, xử lý rõ `%20` và `+`, đồng bộ canonicalization giữa các tầng và xác thực đường dẫn sau parse. Percent encoding chỉ là biểu diễn dữ liệu: nó không mã hóa bí mật, không cấp quyền, không thay thế kiểm tra server và không ngăn XSS nếu dữ liệu sau decode đi vào sink nguy hiểm.
+Percent encoding represents octets using `%HH`, typically using UTF-8 to place Unicode data into URLs. Security depends on **encoding the right component, parsing according to the right format, and decoding exactly once**. Use `URL`/`URLSearchParams` instead of string concatenation, handle `%20` and `+` explicitly, synchronize canonicalization across layers, and validate paths after parsing. Percent encoding is solely a data representation: it does not encrypt secrets, does not grant permissions, does not replace server checks, and does not prevent XSS if decoded data enters a dangerous sink.

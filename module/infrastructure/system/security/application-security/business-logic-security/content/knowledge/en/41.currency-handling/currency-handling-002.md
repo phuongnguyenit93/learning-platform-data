@@ -1,58 +1,58 @@
 # Currency conversion authority
 
-## 1. Ai có quyền quyết định kết quả quy đổi?
+## 1. Who has authority to decide conversion outcomes?
 
-**Currency conversion authority** là việc xác định thành phần nào được quyền chọn tỷ giá, chiều quy đổi, phí, quy tắc làm tròn và số tiền cuối cùng mà hệ thống sẽ ghi nhận hoặc thanh toán.
+**Currency conversion authority** is determining which component is permitted to select the exchange rate, conversion direction, fees, rounding rules, and final amounts that the system will record or settle.
 
-Trong chương **Currency Handling** của module **Business Logic Security**, vấn đề không chỉ là nhân đúng một con số. Hệ thống còn phải bảo vệ quyết định quy đổi khỏi các cách lạm dụng như:
+In the **Currency Handling** chapter of the **Business Logic Security** module, the problem goes beyond multiplying a number correctly. The system must also protect the conversion decision against abuse such as:
 
-- Thay tỷ giá hoặc số tiền trong request.
-- Dùng báo giá thuộc khách hàng, tài khoản hoặc đơn hàng khác.
-- Chọn lại thời điểm có lợi hoặc tái sử dụng báo giá đã hết hạn.
-- Đổi currency nhưng giữ nguyên amount dạng số nguyên.
-- Bỏ qua phê duyệt khi số tiền sau quy đổi vượt ngưỡng.
-- Gửi lại yêu cầu để ghi nhận chuyển đổi, thanh toán hoặc hoàn tiền nhiều lần.
+- Altering the exchange rate or amount in the request.
+- Using a quote belonging to another customer, account, or order.
+- Picking a favorable timestamp or reusing an expired quote.
+- Changing the currency while keeping the integer amount unchanged.
+- Bypassing approvals when the converted amount exceeds a threshold.
+- Resubmitting requests to record a conversion, payment, or refund multiple times.
 
-Nguyên tắc nền tảng: **client có thể yêu cầu cặp tiền và xác nhận lựa chọn, nhưng quyết định có hiệu lực phải đến từ phía máy chủ có thẩm quyền**. Kết quả đó cần được gắn với đúng chủ thể, mục đích, nghĩa vụ và thời hạn.
+Foundational principle: **the client may request a currency pair and confirm a choice, but the authoritative decision must come from the server with authority**. That outcome must be bound to the exact subject, purpose, obligation, and expiration.
 
-### 1.1. “Authority” bao gồm cả quyền tạo, dùng và thay đổi quyết định
+### 1.1. "Authority" covers permission to create, use, and modify decisions
 
-Có ba loại quyền khác nhau:
+There are three distinct kinds of authority:
 
-1. **Cấp dữ liệu tỷ giá:** nguồn nào được phép cung cấp dữ liệu đầu vào.
-2. **Phát hành báo giá thực thi:** dịch vụ nào được chọn tỷ giá áp dụng, phí và số tiền cam kết.
-3. **Chấp thuận và thực hiện:** chủ thể nào được dùng báo giá đó cho tài khoản hoặc nghĩa vụ cụ thể.
+1. **Supplying rate data:** which source is authorized to provide input data.
+2. **Issuing executable quotes:** which service is authorized to choose the applicable rate, fees, and committed amounts.
+3. **Accepting and executing:** which subject is authorized to apply that quote to a specific account or obligation.
 
-Nhà cung cấp tỷ giá có thể được tin cậy để cung cấp dữ liệu tham khảo, nhưng không vì thế có quyền đổi phí bán hàng của hệ thống. Người dùng có quyền xem giá cũng chưa chắc có quyền chuyển tiền từ tài khoản doanh nghiệp.
+A rate provider may be trusted to supply reference data, yet that does not grant it authority to change the system's sales fees. A user authorized to view prices is not necessarily authorized to transfer funds from a corporate account.
 
-Một chữ ký hợp lệ trên báo giá chứng minh tính toàn vẹn theo cơ chế ký. Nó không tự chứng minh người gọi có quyền sử dụng báo giá, báo giá còn hiệu lực hoặc chưa được dùng.
+A valid signature on a quote proves integrity under the signing mechanism. It does not by itself prove the caller is authorized to use the quote, that the quote is still valid, or that it has not already been used.
 
-### 1.2. Phân biệt các loại currency trong một giao dịch
+### 1.2. Distinguishing currency types within a transaction
 
-| Vai trò | Ý nghĩa | Ví dụ |
+| Role | Meaning | Example |
 | --- | --- | --- |
-| Currency của giá gốc | Đồng tiền dùng để định giá hàng hóa hoặc nghĩa vụ | Giá sản phẩm là 100 USD |
-| Display currency | Đồng tiền dùng để hiển thị cho người dùng | Trang sản phẩm hiển thị giá tham khảo bằng VND |
-| Charge/presentment currency | Đồng tiền thực sự dùng để yêu cầu thanh toán | Người dùng chấp thuận thanh toán 2.500.000 VND |
-| Settlement currency | Đồng tiền nhà cung cấp thanh toán quyết toán về cho doanh nghiệp | Doanh nghiệp nhận khoản quyết toán bằng EUR |
-| Accounting/reporting currency | Đồng tiền dùng cho báo cáo theo chính sách kế toán | Báo cáo quy đổi doanh thu sang VND |
+| Original price currency | Currency used to price goods or an obligation | Product price is 100 USD |
+| Display currency | Currency used to show amounts to the user | Product page displays a reference price in VND |
+| Charge/presentment currency | Currency actually used to request payment | User approves paying 2,500,000 VND |
+| Settlement currency | Currency the payment provider settles to the business | Business receives settlement in EUR |
+| Accounting/reporting currency | Currency used for reporting under accounting policy | Revenue reports convert into VND |
 
-Các phép quy đổi ở những lớp này có thể dùng nguồn và thời điểm khác nhau. Tỷ giá hiển thị không đương nhiên là tỷ giá thanh toán; số tiền quyết toán không đương nhiên là số tiền đã cam kết với người mua.
+Conversions across these layers may use different sources and timestamps. A display rate is not automatically a payment rate; a settlement amount is not automatically the amount committed to the buyer.
 
-Sự phân biệt presentment và settlement cũng được mô tả trong [Stripe: Supported currencies](https://docs.stripe.com/currencies). Bài học dùng các ví dụ thiết kế tổng quát, không giả định nhà cung cấp nào hỗ trợ mọi cặp tiền hoặc mọi phương thức thanh toán.
+The distinction between presentment and settlement is also described in [Stripe: Supported currencies](https://docs.stripe.com/currencies). This lesson uses general design examples and does not assume any specific provider supports every currency pair or payment method.
 
-## 2. Ví dụ: server đúng công thức nhưng sai nguồn quyết định
+## 2. Example: server has the right formula but the wrong decision source
 
-Một đơn hàng có giá 100 USD. Máy chủ quy định báo giá áp dụng là:
+An order costs 100 USD. The server sets the applicable quote as:
 
 ~~~text
-1 USD = 25.000 VND
-Số tiền thanh toán = 2.500.000 VND
+1 USD = 25,000 VND
+Payment amount = 2,500,000 VND
 ~~~
 
-Các con số tỷ giá trong bài chỉ dùng minh họa, không phải báo giá thị trường.
+Exchange rate numbers in this lesson are illustrative only, not market quotes.
 
-Nếu backend nhận request như sau rồi tin toàn bộ dữ liệu:
+If the backend receives a request like the following and trusts all of its data:
 
 ~~~json
 {
@@ -65,68 +65,68 @@ Nếu backend nhận request như sau rồi tin toàn bộ dữ liệu:
 }
 ~~~
 
-người dùng có thể khiến hệ thống thu 10.000 VND cho đơn 100 USD. Phép nhân vẫn đúng với tỷ giá client gửi; lỗi là để client quyết định tỷ giá có hiệu lực.
+a user can cause the system to charge 10,000 VND for a 100 USD order. The multiplication is still mathematically right for the client-supplied rate; the bug is letting the client decide the authoritative rate.
 
-Một cách sửa vẫn thiếu là server tự tính lại:
+An equally incomplete fix is having the server recompute it:
 
 ~~~java
-// Cố ý không an toàn: rate và currency vẫn do client quyết định.
+// Intentionally unsafe: rate and currency are still decided by the client.
 BigDecimal target = request.sourceAmount()
     .multiply(request.exchangeRate());
 ~~~
 
-Validation “rate > 0” chỉ loại bỏ một số đầu vào sai. Nó không chứng minh rate là tỷ giá được phép áp dụng cho đơn này.
+Validating `rate > 0` only filters out some invalid inputs. It does not prove that `rate` is permitted for this order.
 
-Một ví dụ khác: server đã lưu báo giá Q cho đơn A, nhưng endpoint thanh toán chỉ kiểm tra Q tồn tại. Người gọi có thể gắn Q vào đơn B có giá trị lớn hơn. Do đó, quyền sử dụng báo giá và liên kết với nghĩa vụ quan trọng ngang với công thức quy đổi.
+Another example: the server stores quote Q for order A, but the payment endpoint only checks that Q exists. The caller can attach Q to a higher-value order B. Thus, permission to use a quote and binding it to the obligation are just as critical as the conversion formula.
 
-## 3. Ma trận quyền quyết định
+## 3. Decision authority matrix
 
-Một thiết kế có thể phân định như sau:
+A design can allocate authority as follows:
 
-| Dữ liệu hoặc hành động | Nguồn có thẩm quyền | Client được làm gì? |
+| Data or action | Authoritative source | What the client may do |
 | --- | --- | --- |
-| Giá gốc và số tiền nghĩa vụ | Order/pricing service với phiên bản xác định | Chọn sản phẩm, số lượng trong phạm vi được phép |
-| Các cặp tiền được hỗ trợ | Cấu hình nghiệp vụ phía máy chủ | Chọn trong danh sách được hỗ trợ |
-| Tỷ giá tham chiếu | Feed hoặc rate service được cấu hình | Xem thông tin được công bố |
-| Chiều mua/bán, spread, phí | Chính sách phía máy chủ đã được phê duyệt | Xem và chấp thuận điều kiện |
-| Amount cuối cùng và expiry | Quote service có thẩm quyền | Xác nhận một quote cụ thể |
-| Tài khoản bị ghi nợ/ghi có | Liên kết nghiệp vụ và quyền theo đối tượng | Chọn tài khoản mà mình được phép dùng |
-| Sử dụng báo giá | Conversion/payment service | Gửi yêu cầu thực hiện và idempotency key |
-| Thay đổi hoặc override tỷ giá | Vai trò vận hành chuyên biệt, theo quy trình | Không tự gửi cờ để bỏ qua quy trình |
-| Kết quả nhà cung cấp bên ngoài | Phản hồi đã xác minh, tra cứu và đối soát | Tra trạng thái; không tự khai thành công |
+| Base price and obligation amount | Order/pricing service with a defined version | Select products and quantities within allowed scope |
+| Supported currency pairs | Server-side business configuration | Choose from the supported list |
+| Reference exchange rate | Configured feed or rate service | View published information |
+| Buy/sell direction, spread, fees | Approved server-side policy | View and accept terms |
+| Final amount and expiry | Authoritative quote service | Confirm a specific quote |
+| Debited/credited accounts | Business binding and object-level permissions | Choose accounts they are authorized to use |
+| Quote execution | Conversion/payment service | Submit execution request and idempotency key |
+| Rate change or override | Specialized operational role, per workflow | Cannot send a flag to bypass the workflow |
+| External provider outcome | Verified response, lookup, and reconciliation | Query status; cannot self-declare success |
 
-Rate service và quote service có thể nằm trong cùng ứng dụng. Điểm quan trọng là hợp đồng quyền hạn và dữ liệu, không phải tách thành nhiều microservice.
+The rate service and quote service can reside in the same application. What matters is the authority and data contract, not splitting into multiple microservices.
 
-Dịch vụ nội bộ cũng cần được xác thực và giới hạn quyền. Tên endpoint “internal” hoặc header tự khai không tạo ra authority.
+Internal services also require authentication and scoped authorization. Naming an endpoint "internal" or relying on self-asserted headers does not confer authority.
 
-## 4. Money, đơn vị và chiều tỷ giá phải rõ ràng
+## 4. Money, units, and rate direction must be explicit
 
-### 4.1. Amount luôn đi cùng currency và đơn vị
-
-~~~text
-Money = amount + currency + quy ước đơn vị
-~~~
-
-Trong ví dụ:
+### 4.1. Amount always travels with currency and unit
 
 ~~~text
-100 USD = 10.000 USD minor units
-2.500.000 VND = 2.500.000 VND units
+Money = amount + currency + unit convention
 ~~~
 
-Không được hiểu số nguyên 10.000 giống nhau cho mọi currency. Cũng không nên có một trường số tiền trần rồi suy currency từ locale của trình duyệt.
-
-Số chữ số thập phân trong mô hình miền và cách mã hóa amount của API nhà cung cấp cần được quản lý riêng. Một số nhà cung cấp có ngoại lệ theo currency hoặc theo loại thao tác charge/payout; cần adapter theo hợp đồng của họ, thay vì dùng một công thức nhân 100 cho tất cả. Xem [quy tắc amount và các trường hợp đặc biệt của Stripe](https://docs.stripe.com/currencies).
-
-### 4.2. Ghi rõ đơn vị của tỷ giá
-
-Nếu:
+In the example:
 
 ~~~text
-rate = số đơn vị tiền đích trên một đơn vị tiền nguồn
+100 USD = 10,000 USD minor units
+2,500,000 VND = 2,500,000 VND units
 ~~~
 
-thì:
+Never interpret the integer 10,000 the same way across every currency. Nor should you have a bare amount field and infer currency from the browser locale.
+
+Decimal places in the domain model and amount encoding in a provider API must be managed separately. Some providers have per-currency or per-operation (charge/payout) exceptions; build adapters to their contracts instead of applying a single multiply-by-100 formula to all. See [Stripe's amount rules and special cases](https://docs.stripe.com/currencies).
+
+### 4.2. Specify the units of the exchange rate
+
+If:
+
+~~~text
+rate = number of target currency units per one source currency unit
+~~~
+
+then:
 
 ~~~text
 targetMajor = sourceMajor * rate
@@ -134,7 +134,7 @@ targetMinor = round(targetMajor * 10^targetExponent)
 sourceMajor = sourceMinor / 10^sourceExponent
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 sourceCurrency = USD
@@ -148,88 +148,88 @@ sourceMajor = 10000 / 100 = 100 USD
 targetMinor = round(100 * 25000 * 1) = 2500000
 ~~~
 
-Nếu nhân trực tiếp sourceMinor với rate rồi coi kết quả là VND, số tiền sẽ sai 100 lần.
+Multiplying `sourceMinor` directly by `rate` and treating the result as VND makes the amount wrong by a factor of 100.
 
-Tránh tên trường mơ hồ như `rate: 25000` mà thiếu base/quote currency và đơn vị. Nên diễn đạt như `targetUnitsPerSourceUnit` hoặc hợp đồng tương đương có định nghĩa rõ.
+Avoid ambiguous field names like `rate: 25000` without base/quote currency and units. Express it clearly such as `targetUnitsPerSourceUnit` or an equivalent well-defined contract.
 
-### 4.3. Chiều ngược không chỉ là lấy nghịch đảo
+### 4.3. The reverse direction is not simply the reciprocal
 
-Tỷ giá người mua USD bằng VND có thể khác tỷ giá bán USD lấy VND vì spread và phí. Cặp tỷ giá thực thi cũng có thể chịu hạn mức và điều kiện khác nhau.
+The rate for buying USD with VND can differ from selling USD for VND due to spread and fees. Executable currency pairs may also face different limits and conditions.
 
-Do đó:
+Therefore:
 
-- Không lấy báo giá USD → VND rồi dùng nó làm báo giá VND → USD.
-- Không suy một báo giá thực thi mới chỉ bằng cách lấy 1/rate.
-- Nếu dùng cross-rate qua đồng trung gian, phải lưu được nguồn, chiều, thời điểm và quy tắc tính.
-- Không hứa rằng chuyển qua rồi chuyển lại sẽ thu được đúng số tiền ban đầu.
+- Do not take a USD → VND quote and use it as a VND → USD quote.
+- Do not derive a new executable quote merely by taking `1/rate`.
+- If using a cross-rate through an intermediary currency, store the source, direction, timestamp, and calculation rules.
+- Never promise that converting back and forth yields the exact original amount.
 
-Một tỷ giá phù hợp để báo cáo không nhất thiết là tỷ giá có thể giao dịch. Authority cần phân biệt dữ liệu tham khảo với cam kết thực thi.
+A rate suitable for reporting is not necessarily a tradable rate. Authority must distinguish reference data from execution commitments.
 
-## 5. Từ feed tỷ giá đến một báo giá có hiệu lực
+## 5. From a rate feed to an effective quote
 
-### 5.1. Kiểm soát nguồn và chất lượng dữ liệu
+### 5.1. Controlling sources and data quality
 
-Rate service cần quy định:
+The rate service must specify:
 
-- Nguồn nào được phép cung cấp cặp tiền nào.
-- Timestamp của tỷ giá, thời điểm nhận và thời điểm phát hành quote.
-- Tuổi tối đa của dữ liệu cho từng mục đích.
-- Giới hạn miền giá trị và mức biến động cần kiểm tra.
-- Cách xử lý thiếu dữ liệu, nguồn chậm hoặc cặp tiền không được hỗ trợ.
-- Quyền thay đổi nguồn, margin và quy tắc fallback.
+- Which source is permitted to supply which currency pair.
+- The rate timestamp, receipt time, and quote issuance time.
+- Maximum data age per purpose.
+- Value bounds and volatility checks to enforce.
+- How to handle missing data, slow feeds, or unsupported pairs.
+- Authority to change sources, margins, and fallback rules.
 
-Không cho client gửi URL nguồn tỷ giá tùy ý để máy chủ tải về. Ngoài việc chọn sai dữ liệu có lợi, cơ chế đó còn có thể tạo đường truy cập mạng ngoài ý muốn.
+Never allow the client to pass an arbitrary rate-feed URL for the server to fetch. Aside from picking favorable data, that mechanism can also create unintended network access paths.
 
-Cache phải phân biệt cặp tiền và chiều quy đổi, nguồn, sản phẩm, phân khúc phí hoặc các điều kiện có ảnh hưởng. Hai tenant có chính sách spread khác nhau không được dùng chung một kết quả quote chỉ vì cùng cặp tiền.
+Caches must distinguish currency pair and conversion direction, source, product, fee tier, or any affecting conditions. Two tenants with different spread policies must not share a quote result merely because they use the same currency pair.
 
-### 5.2. Không dùng fallback bí mật làm thay đổi cam kết
+### 5.2. Do not use silent fallbacks that alter commitments
 
-Nếu feed lỗi, các lựa chọn phải do chính sách định nghĩa, chẳng hạn:
+If a feed fails, options must be defined by policy, such as:
 
-- Tạm dừng phát hành quote thực thi mới.
-- Dùng nguồn dự phòng đã được phê duyệt và ghi lại nguồn.
-- Dùng dữ liệu còn trong ngưỡng tuổi được phép cho mục đích đó.
-- Chỉ hiển thị giá tham khảo và thông báo chưa thể xác nhận thanh toán.
+- Pausing issuance of new executable quotes.
+- Using an approved fallback source and recording that source.
+- Using data still within the allowed age threshold for that purpose.
+- Displaying only reference prices and notifying that payment cannot yet be confirmed.
 
-Không mặc định rate = 1, lấy giá client, hoặc dùng tỷ giá cũ vô thời hạn để “giữ luồng chạy được”.
+Never default to `rate = 1`, take the client's price, or use stale rates indefinitely just to "keep the flow running."
 
-Với một quote cố định đã được phát hành hợp lệ, thị trường đổi không tự làm quote biến thành giá mới. Quote đó được sử dụng theo điều kiện và thời hạn đã công bố, trừ quy trình thu hồi đặc biệt đã được định nghĩa rõ. Nếu sản phẩm không cam kết giá cố định, phải thể hiện đúng loại quote và yêu cầu chấp thuận số tiền thực thi cuối cùng.
+For a validly issued fixed quote, market movement does not automatically turn the quote into a new price. That quote is used under its published terms and validity window, barring a clearly defined revocation workflow. If the product does not commit to a fixed price, it must accurately present the quote type and require acceptance of the final execution amount.
 
-### 5.3. Phí, spread và làm tròn là một phần của quyết định
+### 5.3. Fees, spread, and rounding are part of the decision
 
-Hai chính sách sau cho kết quả khác nhau:
+The following two policies yield different results:
 
 ~~~text
-Chính sách A:
-  Trừ phí bằng tiền nguồn trước.
-  Quy đổi phần nguồn còn lại.
-  Làm tròn tiền đích.
+Policy A:
+  Deduct fee in source currency first.
+  Convert remaining source amount.
+  Round target currency.
 
-Chính sách B:
-  Quy đổi toàn bộ tiền nguồn.
-  Trừ phí bằng tiền đích.
-  Làm tròn theo thứ tự đã định.
+Policy B:
+  Convert full source amount.
+  Deduct fee in target currency.
+  Round in the defined order.
 ~~~
 
-Không được đổi từ A sang B sau khi người dùng đã chấp thuận quote.
+Do not switch from A to B after the user has accepted a quote.
 
-Trong các phần triển khai bên dưới, ví dụ chọn:
+In the implementation sections below, the example chooses:
 
 ~~~text
-sourceDebit = tổng tiền nguồn bị trừ
-sourceFee   = phí bằng tiền nguồn
+sourceDebit = total source amount debited
+sourceFee   = fee in source currency
 sourceNet   = sourceDebit - sourceFee
-targetCredit = round(sourceNet * effectiveRate theo đơn vị tiền đích)
+targetCredit = round(sourceNet * effectiveRate in target currency units)
 
 0 <= sourceFee < sourceDebit
 targetCredit > 0
 ~~~
 
-`effectiveRate` là tỷ giá thực thi sau spread nếu có; spread không được tính thêm một lần nữa như một khoản phí ẩn. Phiên bản chính sách quyết định chính xác những thành phần này.
+`effectiveRate` is the executable rate after spread if applicable; spread must not be added a second time as a hidden fee. The policy version determines these components precisely.
 
-## 6. Báo giá phải ràng buộc với đúng giao dịch
+## 6. Quotes must bind to the exact transaction
 
-Một quote có thể lưu:
+A quote can store:
 
 ~~~json
 {
@@ -257,130 +257,130 @@ Một quote có thể lưu:
 }
 ~~~
 
-Các ID và thời điểm trên là dữ liệu minh họa. Amount được biểu diễn bằng chuỗi số nguyên trong JSON này để tránh mất độ chính xác ở client dùng kiểu số có giới hạn; API thực tế cần quy định định dạng thống nhất.
+These IDs and timestamps are illustrative data. Amounts are represented as integer strings in this JSON to avoid precision loss on clients using bounded numeric types; a real API must specify a consistent format.
 
-Quote cho thanh toán đơn hàng phải ràng buộc thêm order ID và order version. Quote cho chuyển ví phải ràng buộc tài khoản nguồn/đích. Trường purpose ngăn một báo giá dùng để hiển thị giá bị dùng cho rút tiền hoặc hoàn tiền.
+Quotes for order payments must additionally bind the order ID and order version. Quotes for wallet transfers must bind source/destination accounts. The `purpose` field prevents a quote generated for display pricing from being used for withdrawal or refund.
 
-Client không cần được nhận mọi metadata nội bộ. Các trường được công bố phải đủ để người dùng hiểu tiền nào bị trừ, tiền nào được nhận, phí và thời hạn, đồng thời server giữ bản có thẩm quyền.
+The client does not need to receive all internal metadata. Published fields must be sufficient for the user to understand which currency is debited, which is credited, fees, and expiration, while the server retains the authoritative record.
 
-### 6.1. Báo giá lưu server và báo giá có chữ ký
+### 6.1. Server-stored quotes and signed quotes
 
-**Báo giá lưu server:** client gửi quote ID; server tải dữ liệu đã lưu trong phạm vi được phép và kiểm tra trạng thái.
+**Server-stored quotes:** the client sends the quote ID; the server loads stored data within the authorized scope and checks its state.
 
-**Báo giá có chữ ký:** server có thể xác minh payload chưa bị sửa, issuer, audience, thời hạn và phiên bản khóa theo thiết kế. Tuy nhiên, hệ thống vẫn cần trạng thái dùng một lần hoặc một bản ghi execution duy nhất để chống replay.
+**Signed quotes:** the server can verify that the payload has not been tampered with, along with issuer, audience, expiration, and key version per design. However, the system still needs a single-use state or a unique execution record to prevent replay.
 
-Không để client chọn thuật toán xác minh theo ý muốn hoặc chấp nhận payload không được xác minh vì parse thành công. Quản lý quyền khóa ký và quyền sửa dữ liệu quote là một phần của authority.
+Never let the client choose the verification algorithm at will or accept an unverified payload simply because parsing succeeded. Managing signing-key permissions and quote-modification privileges is part of authority.
 
-Đổi nguồn dữ liệu từ database sang token có chữ ký không loại bỏ kiểm tra quyền, hạn mức, số dư, trạng thái nghĩa vụ và chống thực hiện lặp.
+Switching the data source from a database to a signed token does not eliminate checks for permissions, limits, balances, obligation state, and duplicate-execution prevention.
 
-### 6.2. Phê duyệt phải gắn với nội dung thực thi
+### 6.2. Approvals must bind to execution contents
 
-Nếu chuyển đổi trên một ngưỡng cần quản lý duyệt, approval phải ràng buộc ít nhất với chủ thể, nghĩa vụ, tài khoản, cặp tiền, số tiền và điều kiện giá được chấp thuận.
+If conversions above a threshold require manager approval, the approval must bind at least to the subject, obligation, accounts, currency pair, amounts, and accepted pricing terms.
 
-Khi quote hết hạn và phải cấp quote mới, cần quyết định rõ approval cũ có còn áp dụng trong giới hạn nào. Nếu cho phép khoảng trượt giá, khoảng đó phải được phê duyệt và kiểm tra phía máy chủ, không nhận một trường `maxSlippage` bất kỳ làm quyền tự mở rộng số tiền.
+When a quote expires and a new quote must be issued, explicitly decide whether and within what bounds the old approval still applies. If a slippage tolerance is permitted, that tolerance must be server-approved and checked, rather than accepting an arbitrary `maxSlippage` field as permission to expand the amount on demand.
 
-Việc gắn authorization với dữ liệu giao dịch và kiểm tra trước khi thực thi phù hợp với [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html). Các trường quote và policy trong bài là mô hình thiết kế minh họa.
+Binding authorization to transaction data and verifying before execution aligns with the [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html). Quote and policy fields in this lesson are illustrative design models.
 
-## 7. Các bất biến cần bảo vệ
+## 7. Invariants to protect
 
-Bài học dùng một mô hình chính: **chuyển đổi giữa hai ví nội bộ của cùng khách hàng**, với quote cố định, sử dụng một lần, toàn bộ ghi sổ nằm trong một database transaction.
+This lesson uses one primary model: **converting between two internal wallets of the same customer**, using a fixed, single-use quote where all ledger postings happen inside one database transaction.
 
-Tài khoản đối ứng ngoại tệ và tài khoản phí thuộc hệ thống, được chọn từ cấu hình phía máy chủ. Mô hình này minh họa tính nhất quán dữ liệu; không giả định hệ thống đã mua bán ngoại tệ trên thị trường chỉ vì đã cập nhật hai ví.
+The FX counterparty accounts and fee accounts belong to the system and are selected from server-side configuration. This model illustrates data consistency; it does not assume the system traded FX on the open market merely because two wallets were updated.
 
-Các bất biến:
+Invariants:
 
-1. Quote, nghĩa vụ, khách hàng và hai ví thuộc đúng tenant và có quan hệ được phép.
-2. Currency của ví nguồn/đích khớp chính xác với cặp tiền trong quote.
-3. Người thực hiện có quyền chuyển đổi từ ví nguồn đến ví đích cho mục đích đó.
-4. Quote chưa bị hủy, thay thế, hết hạn hoặc thực thi.
-5. Quote đang là báo giá được chọn cho nghĩa vụ; nghĩa vụ chưa hoàn tất.
-6. Số tiền ghi nợ, ghi có và phí bằng các giá trị đã chốt trong quote.
-7. Số dư khả dụng nguồn đủ chi trả; thanh khoản tài khoản đối ứng đích cũng đủ theo chính sách.
-8. Mỗi quote và mỗi nghĩa vụ chỉ tạo tối đa một execution có hiệu lực.
-9. Các bút toán cân bằng riêng theo từng currency, không cộng trực tiếp hai đồng tiền.
-10. Bản ghi execution, biến động số dư, journal, trạng thái quote/nghĩa vụ và outbox commit cùng nhau.
+1. Quote, obligation, customer, and both wallets belong to the exact tenant and have permitted relationships.
+2. Source/target wallet currencies match the currency pair in the quote exactly.
+3. The actor has permission to convert from the source wallet to the target wallet for that purpose.
+4. The quote has not been cancelled, superseded, expired, or executed.
+5. The quote is the currently selected quote for the obligation; the obligation is not yet completed.
+6. Debit, credit, and fee amounts equal the locked values in the quote.
+7. Source available balance is sufficient; target counterparty liquidity is also sufficient per policy.
+8. Each quote and each obligation produces at most one effective execution.
+9. Ledger entries balance separately per currency, never summing two currencies directly.
+10. Execution record, balance movements, journal, quote/obligation states, and outbox commit together.
 
-Nếu hệ thống còn có khoản giữ, số dư khả dụng phải trừ cả phần đang giữ. Quote có hiệu lực không tự đồng nghĩa tiền nguồn hoặc thanh khoản đích đã được giữ chỗ. Muốn cam kết cả hai, cần một reservation riêng, có thời hạn và quy tắc giải phóng.
+If the system also supports holds, available balance must subtract held funds. A valid quote does not automatically mean source funds or target liquidity have been reserved. To guarantee both, a separate reservation with expiration and release rules is needed.
 
-### 7.1. Cân bằng theo currency
+### 7.1. Per-currency balancing
 
-Giả sử quote không có phí và chuyển 100 USD thành 2.500.000 VND:
+Suppose a zero-fee quote converts 100 USD to 2,500,000 VND:
 
 ~~~text
 USD:
-  Ví khách hàng USD           -10.000 minor units
-  Tài khoản đối ứng FX USD    +10.000 minor units
-  Tổng USD                         0
+  Customer USD wallet         -10,000 minor units
+  FX USD counterparty account +10,000 minor units
+  USD total                         0
 
 VND:
-  Tài khoản đối ứng FX VND    -2.500.000 units
-  Ví khách hàng VND           +2.500.000 units
-  Tổng VND                            0
+  FX VND counterparty account -2,500,000 units
+  Customer VND wallet         +2,500,000 units
+  VND total                            0
 ~~~
 
-Đây là cách biểu diễn biến động có dấu để minh họa, chưa phải toàn bộ hệ thống tài khoản kế toán.
+This is a signed-movement illustration, not a complete accounting chart of accounts.
 
-Nếu có phí bằng tiền nguồn:
+If there is a fee in the source currency:
 
 ~~~text
--sourceDebit + sourceNet + sourceFee = 0 trong currency nguồn
--targetCredit + targetCredit = 0 trong currency đích
+-sourceDebit + sourceNet + sourceFee = 0 in source currency
+-targetCredit + targetCredit = 0 in target currency
 ~~~
 
-Không viết bất biến kiểu “USD bị trừ bằng VND được cộng” bằng cách so hai số thô. Chênh lệch tỷ giá, doanh thu phí và quy tắc định giá lại cần tài khoản và chính sách tương ứng.
+Do not write invariants like "USD debited equals VND credited" by comparing two raw numbers. Exchange differences, fee revenue, and revaluation rules require appropriate accounts and policies.
 
-### 7.2. Ngưỡng phê duyệt và hạn mức không được do client quy đổi
+### 7.2. Approval thresholds and limits must not be client-converted
 
-Giả sử giới hạn thao tác được quản lý theo USD nhưng giao dịch bằng EUR. Máy chủ phải chọn nguồn quy đổi và thời điểm đánh giá rủi ro theo policy.
+Suppose an operational limit is managed in USD while the transaction is in EUR. The server must choose the conversion source and risk evaluation time per policy.
 
-Giá trị quy đổi dùng cho hạn mức có thể khác số tiền giao dịch đã cam kết. Cần lưu được cả hai căn cứ; không dùng một tỷ giá do client gửi để khiến giao dịch lớn trông như nhỏ hơn ngưỡng.
+The converted value used for limit checks may differ from the committed transaction amount. Both bases must be persisted; never use a client-supplied exchange rate to make a large transaction appear below the threshold.
 
-Nếu chính sách giới hạn tổng theo ngày hoặc nhóm nghĩa vụ, việc kiểm tra và cập nhật bộ đếm phải cùng cơ chế bảo vệ đồng thời. Tách thành nhiều yêu cầu nhỏ không được làm mất phạm vi tổng hợp mà chính sách đã quy định.
+If a policy limits daily totals or groups of obligations, checking and updating counters must share the same concurrency protection mechanism. Splitting into multiple small requests must not bypass the aggregation scope defined by policy.
 
-## 8. State machine của báo giá và thực thi
+## 8. Quote and execution state machine
 
-### 8.1. Luồng nội bộ nguyên tử
+### 8.1. Atomic internal flow
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> QUOTED: Phát hành báo giá
-    QUOTED --> EXECUTED: Kiểm tra hợp lệ và ghi sổ nguyên tử
-    QUOTED --> EXPIRED: Hết hạn
-    QUOTED --> CANCELLED: Hủy theo quyền
-    QUOTED --> SUPERSEDED: Chọn báo giá mới cho nghĩa vụ
+    [*] --> QUOTED: Issue quote
+    QUOTED --> EXECUTED: Validate and post atomically
+    QUOTED --> EXPIRED: Expired
+    QUOTED --> CANCELLED: Cancelled with authority
+    QUOTED --> SUPERSEDED: New quote selected for obligation
     EXECUTED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
     SUPERSEDED --> [*]
 ~~~
 
-Trong mô hình này, cấp một quote mới cho cùng nghĩa vụ sẽ thay thế quote được chọn trước đó bằng cách cập nhật liên kết `active_quote_id` dưới khóa nghĩa vụ. Đây là chính sách minh họa để tránh việc tùy ý chọn giữa nhiều quote; sản phẩm khác có thể định nghĩa cách chọn khác nhưng phải kiểm soát rõ.
+In this model, issuing a new quote for the same obligation supersedes the previously selected quote by updating the `active_quote_id` link under the obligation lock. This is an illustrative policy to prevent arbitrarily picking among multiple quotes; other products may define different selection mechanics but must control them explicitly.
 
-Các điều kiện sử dụng:
+Usage conditions:
 
 ~~~text
 quote.state == QUOTED
 obligation.active_quote_id == quote.id
-obligation chưa có execution
+obligation has no execution yet
 authoritativeNow < quote.expires_at
-phê duyệt và quyền hiện tại hợp lệ
+current approvals and permissions are valid
 ~~~
 
-Thời điểm kiểm tra expiry cần được lấy sau khi đã có các khóa cần thiết, tránh dùng timestamp cũ từ đầu request khi phải chờ lâu. Ranh giới quyết định phải được định nghĩa thống nhất; bài này coi việc claim quote trong transaction là thời điểm chấp nhận, transaction ngắn và không chứa lời gọi mạng.
+The expiry-check timestamp must be captured after acquiring necessary locks, avoiding stale timestamps from the start of the request after long lock waits. The decision boundary must be defined consistently; this lesson treats claiming the quote inside a short transaction without network calls as the acceptance point.
 
-Job đổi trạng thái EXPIRED có thể chạy chậm. Điều đó không cho phép dùng một quote đã quá hạn.
+A background job marking `EXPIRED` may lag. That does not authorize using an already overdue quote.
 
-### 8.2. Hai loại cạnh tranh khác nhau
+### 8.2. Two different concurrency hazards
 
-**Hai request cùng một quote:** chỉ một request được thực thi; request còn lại trả kết quả phù hợp hoặc thông báo đã được dùng.
+**Two requests for the same quote:** only one request executes; the other returns the appropriate result or indicates it has already been used.
 
-**Hai quote khác nhau cho cùng một nghĩa vụ:** khóa nghĩa vụ và unique constraint trên execution ngăn thực hiện hai lần. Unique theo quote ID đơn thuần không bảo vệ trường hợp này.
+**Two different quotes for the same obligation:** locking the obligation plus a unique constraint on execution prevents double execution. A unique constraint solely on quote ID does not protect this case.
 
-Với hai nghĩa vụ độc lập cùng tiêu một ví nguồn, cần khóa hoặc cập nhật có điều kiện trên số dư dùng chung. Chống dùng lại quote không thay thế kiểm soát số dư.
+For two independent obligations spending from the same source wallet, locking or conditional updates on the shared balance are required. Quote-reuse prevention does not replace balance controls.
 
-## 9. Luồng API và transaction
+## 9. API and transaction flows
 
-### 9.1. Yêu cầu tạo quote
+### 9.1. Quote creation request
 
 ~~~http
 POST /conversion-intents/intent-301/quotes
@@ -392,13 +392,13 @@ Content-Type: application/json
 }
 ~~~
 
-Đối với chuyển ví, số tiền nguồn và tài khoản được xác nhận trong conversion intent đã qua kiểm tra. Đối với thanh toán đơn hàng, máy chủ lấy số tiền từ phiên bản đơn và dịch vụ giá có thẩm quyền.
+For wallet conversions, the source amount and accounts are confirmed in the validated conversion intent. For order payments, the server retrieves the amount from the order version and authoritative pricing service.
 
-Rate snapshot có thể được lấy trước transaction ngắn, sau đó kiểm tra tuổi, phiên bản nghĩa vụ và điều kiện liên quan khi phát hành quote. Không đọc đơn ở phiên bản 4, đợi nguồn tỷ giá rồi phát hành quote như thể đơn vẫn là phiên bản 4 nếu nó đã đổi.
+The rate snapshot can be fetched before the short transaction, then checked for age, obligation version, and related conditions when issuing the quote. Do not read the order at version 4, wait on a rate feed, and then issue a quote as if the order were still at version 4 if it has changed.
 
-Response công bố các giá trị người dùng cần xác nhận: source debit, target credit, phí, cặp tiền, thời hạn và quote ID.
+The response publishes the values the user must confirm: source debit, target credit, fees, currency pair, expiration, and quote ID.
 
-### 9.2. Yêu cầu thực hiện
+### 9.2. Execution request
 
 ~~~http
 POST /conversion-intents/intent-301/executions
@@ -411,28 +411,28 @@ Content-Type: application/json
 }
 ~~~
 
-Request không cần gửi lại rate có thẩm quyền. Nếu có gửi số tiền người dùng nhìn thấy để đối chiếu, nó chỉ là điều kiện phát hiện bất đồng; server vẫn dùng snapshot đã lưu.
+The request does not need to resend an authoritative rate. If it includes the amounts the user saw for verification, they serve only as discrepancy-detection checks; the server still uses the stored snapshot.
 
-Có thể áp dụng trình tự sau:
+The following sequence can be applied:
 
 ~~~text
-1. Xác thực principal và kiểm tra quyền truy cập nghĩa vụ/quote.
-2. Claim idempotency operation theo tenant, client và loại thao tác.
-3. Khóa nghĩa vụ; kiểm tra quote đang được chọn.
-4. Khóa quote; kiểm tra liên kết và trạng thái.
-5. Khóa các tài khoản liên quan theo thứ tự ổn định.
-6. Kiểm tra quyền thực thi, số dư, thanh khoản, approval, hạn mức và thời hạn ngay trước claim.
-7. Tạo execution duy nhất theo nghĩa vụ và quote.
-8. Ghi journal và cập nhật số dư theo amount đã chốt.
-9. Đổi quote sang EXECUTED, hoàn tất nghĩa vụ và ghi outbox.
-10. Lưu kết quả idempotency rồi commit.
+1. Authenticate principal and check access to the obligation/quote.
+2. Claim idempotency operation by tenant, client, and operation type.
+3. Lock the obligation; verify the currently selected quote.
+4. Lock the quote; verify binding and state.
+5. Lock involved accounts in a stable order.
+6. Check execution permission, balance, liquidity, approval, limits, and expiry right before claiming.
+7. Create the unique execution per obligation and quote.
+8. Record journal and update balances using the locked amounts.
+9. Transition quote to EXECUTED, complete the obligation, and write outbox.
+10. Save idempotency result and commit.
 ~~~
 
-Mọi luồng có khóa nhiều đối tượng, gồm cấp lại quote, hủy, expire và điều chỉnh, cần tuân thủ thứ tự khóa tương thích. Với các tài khoản, sắp xếp theo định danh ổn định thay vì một luồng khóa nguồn trước còn luồng ngược khóa đích trước.
+All flows locking multiple objects—including re-quoting, cancellation, expiration, and adjustments—must follow compatible lock ordering. For accounts, sort by a stable identifier rather than having one flow lock source first while a reverse flow locks target first.
 
-### 9.3. Phác thảo Java service
+### 9.3. Java service outline
 
-Đây là mã giả mô tả hợp đồng nghiệp vụ; repository, policy và cơ chế giao dịch cần được triển khai phù hợp với ứng dụng.
+This is pseudocode illustrating the business contract; repositories, policies, and transaction mechanisms must be implemented appropriately for the application.
 
 ~~~java
 @Transactional
@@ -463,7 +463,7 @@ public ConversionResult execute(Principal principal, ExecuteCommand cmd) {
     intent.requireVersion(cmd.expectedIntentVersion());
     intent.requireNotExecuted();
 
-    // Bao gồm ví nguồn, ví đích, tài khoản FX và tài khoản phí cần thiết.
+    // Includes source wallet, target wallet, FX accounts, and required fee accounts.
     LockedAccounts locked = accounts.lockAllInStableOrder(
         policies.accountIdsFor(quote)
     );
@@ -489,13 +489,13 @@ public ConversionResult execute(Principal principal, ExecuteCommand cmd) {
 }
 ~~~
 
-Không tính lại target amount bằng tỷ giá thị trường mới ở giữa bước thực thi. Quote cố định là căn cứ chốt số tiền; rate mới chỉ dùng để phát hành quote mới theo quy trình.
+Do not recalculate the target amount using a new market rate mid-execution. A fixed quote is the basis for locking amounts; new rates are only used to issue a new quote through the workflow.
 
-Nếu bất kỳ bước ghi nào thất bại, transaction phải rollback cả hạn mức, số dư, journal và trạng thái. Cấu hình rollback phải bao phủ loại exception thực tế. Phản hồi thành công chỉ được gửi sau commit, không phát trực tiếp thông báo ra ngoài trước khi commit.
+If any write step fails, the transaction must roll back limits, balances, journal, and states together. Rollback configuration must cover the actual exception types thrown. Success responses must only be sent after commit, never emitting external notifications prior to commit.
 
-### 9.4. Ràng buộc ở database
+### 9.4. Database constraints
 
-Ví dụ PostgreSQL tối giản cho execution:
+Minimal PostgreSQL example for execution:
 
 ~~~sql
 CREATE TABLE fx_execution (
@@ -520,9 +520,9 @@ CREATE TABLE fx_execution (
 );
 ~~~
 
-Schema đầy đủ cần khóa ngoại có tenant tới quote, nghĩa vụ và journal. Currency/account binding và amount khớp quote phải được bảo vệ trong thiết kế ghi dữ liệu, không chỉ kiểm tra bằng các `CHECK` ở trên.
+A complete schema needs tenant-scoped foreign keys to quote, obligation, and journal. Currency/account binding and quote-amount matching must be enforced in the write design, not solely checked via the `CHECK` constraints above.
 
-Có thể claim quote bằng cập nhật có điều kiện, trong cùng transaction:
+A quote can be claimed with a conditional update inside the same transaction:
 
 ~~~sql
 UPDATE fx_quote
@@ -537,17 +537,17 @@ WHERE tenant_id = :tenant_id
 RETURNING quote_id;
 ~~~
 
-Không trả dòng nào nghĩa là chưa claim được. Nếu các ghi khác đã thực hiện trong transaction này, phải rollback thay vì bỏ qua lỗi và vẫn commit bút toán.
+Returning zero rows means the claim failed. If other writes have already occurred in this transaction, roll back instead of ignoring the error and committing the postings anyway.
 
-Câu UPDATE trên không tự chứng minh người dùng có quyền, quote là báo giá đang được chọn hoặc ví còn đủ tiền. Nó là một phần của toàn bộ kiểm tra có bảo vệ.
+The `UPDATE` statement above does not by itself prove the user has permission, that the quote is the active selection, or that the wallet has sufficient funds. It is one part of the overall guarded check.
 
-Nếu khóa đã bảo vệ quote và nghĩa vụ, có thể cập nhật thông qua repository trong cùng transaction. Điều quan trọng là trạng thái không bị quyết định trên bản đọc cũ rồi ghi đè vô điều kiện.
+If locks already protect the quote and obligation, updates can go through a repository in the same transaction. What matters is that state is never decided from a stale read and then overwritten unconditionally.
 
-## 10. Tính toán chính xác và chính sách làm tròn
+## 10. Exact arithmetic and rounding policies
 
-Không dùng `double` cho amount hoặc rate có thẩm quyền. Không biến chuỗi tỷ giá thành số thực nhị phân rồi mới đưa trở lại kiểu thập phân.
+Do not use `double` for authoritative amounts or rates. Never convert a rate string into binary floating point and then back into decimal.
 
-Ví dụ hàm tính tiền đích cho mô hình trừ phí nguồn trước:
+Example target-amount function for the source-fee-first model:
 
 ~~~java
 static long targetMinor(
@@ -558,7 +558,7 @@ static long targetMinor(
         BigDecimal targetUnitsPerSourceUnit,
         RoundingMode roundingMode) {
 
-    // Ví dụ chỉ hỗ trợ exponent 0..6; lấy từ registry phía server.
+    // Example supports only exponents 0..6; retrieved from server-side registry.
     if (sourceExponent < 0 || sourceExponent > 6
             || targetExponent < 0 || targetExponent > 6) {
         throw new IllegalArgumentException("Unsupported exponent");
@@ -597,9 +597,9 @@ static long targetMinor(
 }
 ~~~
 
-Đây là hàm minh họa cho currency và miền giá trị được hỗ trợ; không thay thế validation cặp tiền, ngưỡng số tiền và tỷ giá theo sản phẩm. Input rate phải được parse có giới hạn độ dài trước khi gọi hàm, rồi kiểm tra miền giá trị hợp lệ cho đúng cặp tiền.
+This is an illustrative function for supported currencies and bounds; it does not replace currency-pair validation, amount thresholds, and product-level rate validation. Rate inputs must be parsed with length bounds before calling the function, then checked against valid bounds for the exact pair.
 
-Ví dụ gọi với rate được tạo từ chuỗi:
+Example invocation with a rate constructed from a string:
 
 ~~~java
 long target = targetMinor(
@@ -610,289 +610,289 @@ long target = targetMinor(
 // target = 2_500_000 VND
 ~~~
 
-`HALF_EVEN` chỉ là lựa chọn của ví dụ. Policy phải quy định rõ chế độ và điểm làm tròn. Đặc tả [Java BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html) giải thích các phép toán thập phân và kiểm soát rounding.
+`HALF_EVEN` is simply the example's choice. Policy must explicitly specify the rounding mode and rounding point. The [Java BigDecimal specification](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html) explains decimal operations and rounding control.
 
-### 10.1. Không làm tròn ở nhiều điểm ngoài chính sách
+### 10.1. Do not round at multiple points outside policy
 
-Ví dụ cùng rate 1,6 đơn vị tiền đích trên một đơn vị tiền nguồn:
+Example with the same rate of 1.6 target units per source unit:
 
 ~~~text
-Hai khoản nguồn, mỗi khoản 1 đơn vị:
+Two source items, 1 unit each:
 
-Làm tròn từng khoản đến số nguyên:
-  round(1,6) + round(1,6) = 2 + 2 = 4
+Round each item to integer:
+  round(1.6) + round(1.6) = 2 + 2 = 4
 
-Cộng trước rồi làm tròn:
-  round(1,6 + 1,6) = round(3,2) = 3
+Sum first then round:
+  round(1.6 + 1.6) = round(3.2) = 3
 ~~~
 
-Cả hai có thể phù hợp trong các hợp đồng khác nhau, nhưng hệ thống phải chọn nhất quán. Nếu client được tùy ý chia nhỏ nghĩa vụ rồi ghép số tiền đích, chênh lệch làm tròn có thể trở thành đường lạm dụng.
+Either can be valid under different contracts, but the system must choose consistently. If the client can arbitrarily split an obligation and combine target amounts, rounding differences become an abuse vector.
 
-Nếu chia một tổng tiền đã chốt cho nhiều dòng, dùng quy tắc phân bổ phần dư có thứ tự ổn định để tổng các dòng bằng tổng đã cam kết. Không tính mỗi phần bằng các rate mới rồi coi tổng đó là quote gốc.
+If splitting a locked total across multiple lines, use a deterministic remainder-allocation rule so the sum of the lines equals the committed total. Do not calculate each part with new rates and treat that sum as the original quote.
 
-### 10.2. Không dùng sai số tùy ý để bỏ qua lệch giá
+### 10.2. Do not use arbitrary tolerances to ignore price mismatches
 
-Điều kiện kiểu:
+A condition like:
 
 ~~~text
 abs(clientAmount - serverAmount) < 1000
 ~~~
 
-không phù hợp nếu currency và đơn vị không được xét rõ. Một dung sai lớn có thể trở thành giảm giá lặp lại.
+is inappropriate if currency and units are not explicitly considered. A large tolerance can turn into a repeatable discount.
 
-Ở thời điểm thực thi quote cố định, nên so đúng các giá trị đã chốt theo minor unit. Nếu có dung sai cho đối soát hoặc slippage, phải có phạm vi, lý do và chính sách riêng; không dùng nó để âm thầm thay số tiền người dùng đã chấp thuận.
+When executing a fixed quote, compare the exact locked values in minor units. If a tolerance exists for reconciliation or slippage, it must have its own scope, reason, and policy; never use it to silently change an amount the user approved.
 
-## 11. Idempotency, replay và thực hiện lặp
+## 11. Idempotency, replay, and duplicate execution
 
-### 11.1. Idempotency xử lý retry của cùng một yêu cầu
+### 11.1. Idempotency handles retries of the same request
 
-Một bảng thao tác có thể có unique key theo:
+An operations table can have a unique key on:
 
 ~~~text
 (tenant_id, client_id, operation_type, idempotency_key)
 ~~~
 
-Fingerprint gồm ít nhất intent ID, quote ID và phiên bản nghĩa vụ có ảnh hưởng đến hành động. Bản ghi cần liên kết với execution và kết quả đã commit.
+The fingerprint includes at least the intent ID, quote ID, and obligation version affecting the action. The record must link to the execution and committed result.
 
-| Tình huống | Hành vi cần có |
+| Situation | Required behavior |
 | --- | --- |
-| Cùng key, cùng payload, đã thành công | Trả lại kết quả được phép xem; không tạo execution mới |
-| Cùng key, payload khác | Trả lỗi xung đột |
-| Cùng key đến đồng thời | Chỉ một thao tác được thực hiện; thao tác còn lại chờ hoặc retry theo hợp đồng |
-| Khác key, cùng quote | Quote và unique execution chặn thực hiện lần hai |
-| Khác key, khác quote, cùng nghĩa vụ | Khóa nghĩa vụ và unique theo obligation chặn thực hiện lần hai |
-| Key cũ đã hết thời gian lưu | Nghĩa vụ hoàn tất vẫn không được thực hiện lại |
-| Timeout không rõ kết quả | Tra cứu hoặc retry cùng key trước khi tạo ý định mới |
+| Same key, same payload, already succeeded | Return the authorized result; do not create a new execution |
+| Same key, different payload | Return conflict error |
+| Same key arriving concurrently | Only one operation executes; the other waits or retries per contract |
+| Different key, same quote | Quote and execution uniqueness block a second execution |
+| Different key, different quote, same obligation | Obligation lock and obligation uniqueness block a second execution |
+| Old key past retention period | Completed obligation still must not execute again |
+| Timeout with uncertain outcome | Query or retry with the same key before creating a new intent |
 
-Xác thực và kiểm tra quyền xem đối tượng phải diễn ra trước khi trả lại kết quả cũ. Key không được trở thành cách đọc kết quả của tenant khác hoặc sau khi quyền đã bị thu hồi.
+Authentication and object-read authorization must occur before returning a stored result. A key must never become a way to read another tenant's results or read after permissions were revoked.
 
-Không lưu idempotency key vào một cache riêng rồi ghi sổ độc lập mà thiếu cơ chế bảo đảm nhất quán. Crash giữa hai bước có thể làm mất bằng chứng chống lặp hoặc đánh dấu thành công khi chưa có execution.
+Do not store idempotency keys in a separate cache and post to the ledger independently without a consistency guarantee. A crash between the two steps can lose duplicate-prevention evidence or mark success without an execution.
 
-### 11.2. Quote dùng một lần và nghĩa vụ dùng một lần giải quyết hai vấn đề
+### 11.2. Single-use quote and single-use obligation solve two different problems
 
-Một người dùng có thể yêu cầu nhiều quote trước khi chọn. Nếu mỗi quote chỉ dùng một lần nhưng một nghĩa vụ được thanh toán qua hai quote khác nhau, hệ thống vẫn ghi nhận trùng.
+A user may request several quotes before choosing one. If each quote is single-use yet a single obligation can be paid via two different quotes, the system still double-posts.
 
-Vì vậy cần cả:
+Therefore, enforce both:
 
 ~~~text
-Mỗi quote: tối đa một execution.
-Mỗi nghĩa vụ trong mô hình bài: tối đa một execution có hiệu lực.
-Mỗi execution: một tập bút toán được áp dụng đúng một lần.
+Each quote: at most one execution.
+Each obligation in this lesson's model: at most one effective execution.
+Each execution: one set of ledger postings applied exactly once.
 ~~~
 
-Việc phát hành quote mới không tạo ra quyền thực thi lại một nghĩa vụ đã hoàn tất. Muốn chuyển đổi thêm tiền, người dùng phải tạo một intent mới qua quyền, số dư và hạn mức tương ứng.
+Issuing a new quote does not grant permission to re-execute an already completed obligation. To convert more funds, the user must create a new intent subject to the corresponding permissions, balances, and limits.
 
-### 11.3. Không “làm mới thời hạn” bằng thao tác đọc
+### 11.3. Do not "refresh expiration" via a read operation
 
-Một endpoint GET quote không được tự gia hạn expiry. Việc đổi ngày hết hạn của quote cũ làm mất khả năng giải thích cam kết ban đầu.
+A GET quote endpoint must not silently extend expiration. Modifying the expiration date of an old quote destroys traceability of the original commitment.
 
-Nếu muốn refresh:
+To refresh:
 
-1. Kiểm tra nghĩa vụ chưa thực hiện hoặc đang chờ một execution chưa xác minh.
-2. Lấy dữ liệu tỷ giá đủ điều kiện và tạo quote mới.
-3. Kiểm tra phiên bản nghĩa vụ, chính sách và phê duyệt.
-4. Thay quote được chọn một cách nguyên tử.
-5. Yêu cầu người dùng chấp thuận số tiền và điều kiện mới khi cần.
+1. Verify the obligation has not executed and is not awaiting an unverified execution.
+2. Obtain eligible rate data and create a new quote.
+3. Verify obligation version, policy, and approvals.
+4. Atomically replace the selected quote.
+5. Require the user to approve the new amount and terms when needed.
 
-Không tạo quote thay thế trong lúc execution bên ngoài còn UNKNOWN rồi dùng nó để thực hiện nghĩa vụ lần nữa.
+Do not create a replacement quote while an external execution is `UNKNOWN` and use it to execute the obligation again.
 
-## 12. Khi nhà cung cấp thực hiện chuyển đổi bên ngoài
+## 12. When an external provider executes the conversion
 
-State machine QUOTED → EXECUTED ở trên chỉ phù hợp khi toàn bộ tác động có thể commit trong cùng database. Lời gọi HTTP đến nhà cung cấp không nằm trong transaction nội bộ.
+The `QUOTED → EXECUTED` state machine above only fits when all effects commit inside the same database. HTTP calls to providers do not sit inside the local transaction.
 
-Một mô hình tích hợp cần thêm trạng thái cho execution:
+An integration model needs additional states for execution:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PENDING: Chấp nhận quote và giữ tiền
-    PENDING --> SUCCEEDED: Xác nhận thực thi và ghi sổ
-    PENDING --> FAILED: Xác nhận không thực thi và giải phóng
-    PENDING --> UNKNOWN: Timeout hoặc phản hồi không rõ
-    UNKNOWN --> SUCCEEDED: Tra cứu xác nhận thành công
-    UNKNOWN --> FAILED: Tra cứu xác nhận không có tác động
+    [*] --> PENDING: Accept quote and hold funds
+    PENDING --> SUCCEEDED: Confirm execution and post
+    PENDING --> FAILED: Confirm non-execution and release
+    PENDING --> UNKNOWN: Timeout or ambiguous response
+    UNKNOWN --> SUCCEEDED: Lookup confirms success
+    UNKNOWN --> FAILED: Lookup confirms no effect
     SUCCEEDED --> [*]
     FAILED --> [*]
 ~~~
 
-Đây là mô hình mở rộng, không dùng đồng thời một cách máy móc với schema execution tối giản của phần trước. Ở mô hình này, bản ghi execution tồn tại từ lúc PENDING và đã chiếm quyền thực hiện duy nhất của nghĩa vụ.
+This is an extended model and should not be mechanically combined with the minimal execution schema from the previous section. In this model, the execution record exists starting at `PENDING` and already claims the obligation's single-execution right.
 
-Luồng tham khảo:
+Reference flow:
 
-1. Kiểm tra quote còn hợp lệ tại điểm chấp nhận, quyền và phê duyệt.
-2. Trong transaction nội bộ, tạo execution PENDING, đánh dấu quote đã được nhận thực hiện, giữ tiền nguồn và ghi outbox.
-3. Worker gửi yêu cầu bằng định danh operation ổn định của execution.
-4. Nếu timeout, giữ trạng thái UNKNOWN và không coi tiền là được giải phóng.
-5. Tra cứu hoặc retry theo hợp đồng idempotency của nhà cung cấp.
-6. Khi có bằng chứng thành công, chuyển khoản giữ thành ghi nợ/ghi có hoặc ghi nhận khoản phải thu/phải trả thích hợp.
-7. Chỉ giải phóng khi có cơ sở xác định không có tác động bên ngoài hoặc có quy trình xử lý bù trừ được kiểm soát.
+1. Verify the quote is valid at the acceptance point, along with permissions and approvals.
+2. Within the local transaction, create a `PENDING` execution, mark the quote as accepted for execution, hold source funds, and write the outbox.
+3. The worker sends the request using the execution's stable operation identifier.
+4. On timeout, keep `UNKNOWN` state and do not treat funds as released.
+5. Query or retry under the provider's idempotency contract.
+6. Upon proof of success, convert the hold into debit/credit postings or record appropriate receivables/payables.
+7. Only release funds when there is verified basis that no external effect occurred or under a controlled compensating workflow.
 
-Một quote đã được chấp nhận hợp lệ trước expiry cần được xử lý theo cam kết dành cho execution đó. Không tự đổi số tiền khách hàng sau timeout vì tỷ giá thị trường đã thay đổi. Nếu nhà cung cấp không bảo đảm cùng cam kết, sản phẩm phải có chính sách về rủi ro giá, thất bại và chấp thuận lại.
+A quote validly accepted before expiry must be processed under the commitment for that execution. Never silently alter the customer's amount after a timeout because the market rate moved. If the provider does not guarantee the same commitment, the product needs a policy for price risk, failure, and re-acceptance.
 
-Không chuyển sang nhà cung cấp B chỉ vì A timeout mà chưa xác minh A chưa thực hiện. Nếu cả hai thành công, idempotency key riêng của từng nhà cung cấp không ngăn được giao dịch kép.
+Never fail over to provider B merely because A timed out without confirming A did not execute. If both succeed, separate per-provider idempotency keys will not prevent a double transaction.
 
-Webhook phải được xác minh nguồn và liên kết đúng provider object, execution, cặp tiền và số tiền. Cần deduplicate event và bảo vệ trạng thái thực thi vì nhiều event khác ID có thể cùng mô tả một operation. Không cho event cũ đảo ngược một quyết định cuối cùng.
+Webhooks must have their source verified and bind to the exact provider object, execution, currency pair, and amounts. Deduplicate events and guard execution state, because multiple events with different IDs may describe the same operation. Never allow an old event to reverse a final decision.
 
-Outbox và cơ chế retry có thể phát lại sự kiện. Bên nhận phải ghi nhận theo execution/event nghiệp vụ để không cộng tiền thêm lần nữa.
+Outboxes and retry mechanisms may redeliver events. Consumers must record against the business execution/event so funds are never credited twice.
 
-## 13. Thanh toán, capture và hoàn tiền không được tự chọn lại tỷ giá
+## 13. Payments, captures, and refunds must not re-select rates
 
-### 13.1. Khóa cả amount lẫn currency của yêu cầu thanh toán
+### 13.1. Lock both amount and currency of payment requests
 
-Nếu đơn 100 USD đã được chấp thuận thanh toán bằng 2.500.000 VND, request tới payment provider phải mang đúng amount và currency theo quy ước adapter.
+If a 100 USD order was approved for payment at 2,500,000 VND, the request to the payment provider must carry that exact amount and currency per adapter convention.
 
-Không chỉ khóa rate rồi để amount nguồn hoặc currency đích thay đổi. Cũng không dùng currency hiển thị hiện tại của trình duyệt để dựng lại request thanh toán.
+Do not lock only the rate while letting the source amount or target currency change. Nor should you use the browser's current display currency to reconstruct the payment request.
 
-Khi provider tự thực hiện chuyển đổi cho khách hàng, không đồng thời áp dụng thêm một phép chuyển đổi của merchant như thể đó là cùng một dịch vụ. Cần xác định bên nào chịu trách nhiệm về giá, phí và cam kết được trình bày cho người trả tiền.
+When the provider performs currency conversion for the customer itself, do not also apply a merchant conversion on top as if it were the same service. Determine which party is responsible for pricing, fees, and the commitment presented to the payer.
 
-### 13.2. Đơn hàng thay đổi làm thay đổi quyết định
+### 13.2. Order changes alter the decision
 
-Thay số lượng, khuyến mãi, phí vận chuyển, tài khoản nguồn hoặc người nhận có thể làm quote không còn đúng phạm vi.
+Changing quantity, discounts, shipping fees, source account, or recipient can invalidate the quote's scope.
 
-Với thay đổi cần tính giá lại, phải tạo phiên bản nghĩa vụ và quote thích hợp, đánh giá phê duyệt và xử lý khoản giữ cũ theo quy trình. Không chỉnh amount trong quote đã ký hoặc đã được chấp thuận.
+For changes requiring repricing, create the appropriate obligation version and new quote, re-evaluate approvals, and handle prior holds per workflow. Never edit the amount inside an already signed or accepted quote.
 
-Nếu có capture một phần, phải định nghĩa quan hệ giữa số tiền từng phần và tổng đã được chấp thuận. Không được lấy tỷ giá mới cho mỗi phần rồi coi tổng tiền đó vẫn là giao dịch đã chốt.
+If partial capture is supported, define the relationship between each partial amount and the approved total. Never fetch a new rate per capture and still treat the sum as the locked transaction.
 
-### 13.3. Hoàn tiền là một nghĩa vụ có kiểm soát riêng
+### 13.3. Refunds are a separately controlled obligation
 
-Ví dụ người mua bị thu 2.500.000 VND. Chính sách hoàn lại đúng khoản thanh toán gốc phải xét số tiền đã thu bằng VND và các khoản hoàn trước đó.
+Suppose a buyer was charged 2,500,000 VND. A policy for refunding the exact original payment must look at the captured VND amount and prior refunds.
 
-Không mặc định lấy 100 USD nhân với rate mới để quyết định khoản hoàn. Cách đó có thể hoàn vượt khoản thu hoặc tạo cơ hội nhận chênh lệch không thuộc chính sách.
+Do not default to taking 100 USD multiplied by a new rate to decide the refund amount. Doing so can over-refund the capture or create an out-of-policy arbitrage opportunity.
 
-Một bất biến phù hợp khi hoàn bằng currency của capture gốc:
+An appropriate invariant when refunding in the original capture's currency:
 
 ~~~text
 refundedMinor + pendingRefundMinor + newRefundMinor
     <= refundableCapturedMinor
 ~~~
 
-Mọi amount trong bất biến này cùng currency và cùng quy ước đơn vị. Các khoản hoàn đang chờ cũng phải chiếm phần được hoàn, để hai request đồng thời không cùng vượt qua kiểm tra.
+Every amount in this invariant uses the same currency and unit convention. Pending refunds must also consume refundable capacity so two concurrent requests cannot both pass validation.
 
-Nếu sản phẩm hỗ trợ hoàn sang currency khác, cần chính sách rõ về bên chịu chênh lệch, tỷ giá, phí, báo giá hoàn tiền và sự chấp thuận cần thiết. Một giao dịch chuyển đổi mới không được ngụy trang thành thao tác đảo ngược đơn giản.
+If the product supports refunding into a different currency, define clear policies on who bears the FX difference, exchange rate, fees, refund quote, and required acceptance. A new conversion transaction must not be disguised as a simple reversal.
 
-Với hoàn một phần, cần phân bổ phần dư làm tròn và phí sao cho tổng các phần không vượt quyền hoàn của giao dịch gốc. Mỗi refund obligation phải có định danh chống lặp riêng và liên kết được với capture ban đầu.
+For partial refunds, allocate rounding remainders and fees so the total of parts never exceeds the original transaction's refund authority. Each refund obligation needs its own replay-protection identifier and a link to the initial capture.
 
-## 14. Các đường lạm dụng và điểm chặn
+## 14. Abuse paths and blocking points
 
-| Hành vi | Lỗi thiết kế bị khai thác | Kiểm soát |
+| Behavior | Exploited design flaw | Control |
 | --- | --- | --- |
-| Sửa rate hoặc target amount trong JSON | Client là nguồn quyết định giá | Quote do server phát hành; thực thi amount đã lưu |
-| Đổi USD thành JPY nhưng giữ amount integer | Không gắn currency và đơn vị | Money type, registry và adapter rõ ràng |
-| Dùng quote khách hàng khác | Chỉ kiểm tra quote ID tồn tại | Quyền theo đối tượng và tenant/customer binding |
-| Dùng quote đơn A cho đơn B | Thiếu liên kết nghĩa vụ và version | Quote gắn order/intent và phiên bản |
-| Dùng quote hiển thị cho rút tiền | Không ràng buộc mục đích | Purpose và quyền theo loại thao tác |
-| Gửi cặp tiền đảo chiều | Chỉ có một con số rate mơ hồ | Cặp có hướng và rate áp dụng đúng chiều |
-| Dùng quote hết hạn khi job chưa chạy | Tin trạng thái lưu mà bỏ timestamp | Kiểm tra expiry tại điểm chấp nhận |
-| Gửi nhiều key cho cùng quote | Chỉ có cache idempotency | Quote và execution được bảo vệ ở database |
-| Gửi hai quote cho cùng nghĩa vụ | Chỉ unique theo quote | Khóa và unique theo obligation |
-| Chia nhỏ để ăn chênh lệch làm tròn | Client chọn phạm vi cộng/làm tròn | Quy tắc tổng hợp, phân bổ và hạn mức theo phạm vi |
-| Giữ nhiều quote rồi chọn rate có lợi quá hạn | Gia hạn hoặc chọn quote tùy tiện | Expiry, quote được chọn và quy tắc thay thế |
-| Sửa tỷ giá để né ngưỡng duyệt | Risk amount do client tính | Đánh giá ngưỡng phía server theo policy |
-| Nhân viên tự override rate rồi tự duyệt | Quyền vận hành quá rộng | Tách quyền, giới hạn override và audit |
-| Timeout rồi thực hiện lại ở provider khác | Coi lỗi mạng là thất bại nghiệp vụ | UNKNOWN, tra cứu, đối soát và giữ định danh |
-| Hoàn tiền theo rate hiện tại không kiểm soát | Không ràng buộc capture gốc | Hạn mức hoàn, currency gốc và policy riêng |
+| Editing rate or target amount in JSON | Client acts as pricing authority | Server issues quotes; execute stored amounts |
+| Changing USD to JPY while keeping integer amount | Missing currency and unit binding | Clear Money type, registry, and adapter |
+| Using another customer's quote | Only checking quote ID existence | Object-level permissions and tenant/customer binding |
+| Using order A's quote for order B | Missing obligation and version link | Bind quote to order/intent and version |
+| Using display quote for withdrawal | Unbound purpose | Purpose and per-operation permissions |
+| Sending reversed currency pair | Single ambiguous rate number | Directed pair and rate applied in exact direction |
+| Using expired quote while job lags | Trusting stored state without timestamp check | Check expiry at the acceptance point |
+| Sending multiple keys for same quote | Idempotency cache only | Protect quote and execution in database |
+| Sending two quotes for same obligation | Unique only on quote | Lock and unique constraint on obligation |
+| Splitting to exploit rounding differences | Client chooses aggregation/rounding scope | Aggregation, allocation, and scoped limit rules |
+| Holding multiple quotes and picking best past expiry | Arbitrary quote extension or selection | Expiry, selected quote, and replacement rules |
+| Altering rate to evade approval threshold | Client computes risk amount | Server evaluates threshold per policy |
+| Staff overrides rate and self-approves | Overly broad operational privileges | Separation of duties, override limits, and audit |
+| Timing out then retrying on another provider | Treating network errors as business failure | `UNKNOWN` state, lookup, reconciliation, and fixed ID |
+| Uncontrolled refunding at current exchange rate | Unbound to original capture | Refund cap, original currency, and dedicated policy |
 
-Rate limit và kiểm tra bất thường giúp giảm khai thác ở tần suất lớn. Chúng không thay thế việc kiểm soát số tiền và trạng thái: chỉ hai request hợp lệ về tốc độ cũng có thể gây ghi sổ kép.
+Rate limits and anomaly checks help curb high-frequency abuse. They do not replace amount and state controls: just two rate-limit-compliant requests can cause double-posting.
 
-## 15. Kiểm thử tình huống tấn công logic
+## 15. Testing logic abuse scenarios
 
-Kiểm thử cần xem toàn bộ chuỗi tạo quote, phê duyệt, thực thi, retry và hoàn tiền trong môi trường kiểm soát. Không chỉ kiểm tra HTTP 200 hay chữ ký hợp lệ.
+Tests must inspect the entire lifecycle of quote creation, approval, execution, retry, and refund in a controlled environment—not merely HTTP 200 or valid signatures.
 
-### 15.1. Ma trận tình huống
+### 15.1. Scenario matrix
 
-| Nhóm | Tình huống | Kết quả cần chứng minh |
+| Category | Scenario | Result to prove |
 | --- | --- | --- |
-| Nguồn quyết định | Sửa rate, fee hoặc target amount phía client | Server dùng quote có thẩm quyền hoặc từ chối bất đồng |
-| Đơn vị | USD exponent 2 sang currency exponent 0 | Không sai hệ số 100 |
-| Adapter | Currency có quy ước provider đặc biệt | Payload provider đúng hợp đồng thao tác |
-| Chiều | Gửi quote USD → VND cho yêu cầu VND → USD | Từ chối |
-| Quyền | Tenant A dùng quote/intent/ví tenant B | Không đọc hoặc thay đổi dữ liệu ngoài quyền |
-| Phạm vi | Quote hợp lệ nhưng sai tài khoản, purpose hoặc order version | Từ chối, không ghi tiền |
-| Phê duyệt | Quote mới làm thay đổi amount vượt quyền đã duyệt | Đánh giá lại hoặc yêu cầu phê duyệt mới |
-| Hiệu lực | now bằng expiresAt | Không chấp nhận quote |
-| Hiệu lực | Request chờ khóa đến khi quote hết hạn | Kiểm tra thời gian mới trước claim |
-| Thay thế | Quote cũ còn timestamp hợp lệ nhưng đã SUPERSEDED | Không thực thi quote cũ |
-| Retry | Cùng key và payload sau khi mất response | Cùng execution, không ghi sổ thêm |
-| Key conflict | Cùng key nhưng đổi quote hoặc intent | Xung đột, không lộ kết quả sai phạm vi |
-| Replay | Hai key cùng quote | Tối đa một execution |
-| Replay | Hai quote cùng nghĩa vụ | Tối đa một execution |
-| Số dư | Hai nghĩa vụ cùng tiêu một ví không đủ cho cả hai | Không âm số dư, chỉ phần hợp lệ được thực hiện |
-| Thanh khoản | Ví nguồn đủ nhưng tài khoản FX đích không đủ | Không chỉ trừ ví nguồn rồi bỏ dở |
-| Nguyên tử | Lỗi sau ghi nợ trước ghi có | Rollback toàn bộ |
-| Nguyên tử | Lỗi trước khi lưu kết quả idempotency | Không có trạng thái thành công tách rời execution |
-| Feed | Rate quá cũ, âm, 0, sai cặp hoặc ngoài biên policy | Không phát hành quote thực thi sai |
-| Precision | Amount/rate có quá nhiều ký tự hoặc scale quá lớn | Từ chối có kiểm soát |
-| Làm tròn | Chia một tổng thành nhiều phần | Tổng phân bổ khớp cam kết, không tạo lợi ích ngoài policy |
-| Provider | Timeout rồi webhook thành công đến trễ | Không giải phóng hoặc ghi tiền hai lần |
-| Hoàn tiền | Hai refund cùng tranh phần còn được hoàn | Tổng thành công và pending không vượt giới hạn |
-| Vận hành | Người sửa rate tự duyệt vượt thẩm quyền | Quy trình chặn và có audit |
+| Decision source | Client edits rate, fee, or target amount | Server uses authoritative quote or rejects mismatch |
+| Units | USD exponent 2 to currency exponent 0 | No factor-of-100 error |
+| Adapter | Currency with special provider conventions | Provider payload matches operation contract |
+| Direction | Send USD → VND quote for VND → USD request | Rejected |
+| Permissions | Tenant A uses tenant B's quote/intent/wallet | Cannot read or modify unauthorized data |
+| Scope | Valid quote, wrong account, purpose, or order version | Rejected; no monetary posting |
+| Approval | New quote changes amount beyond approved authority | Re-evaluated or requires new approval |
+| Validity | `now` equals `expiresAt` | Quote not accepted |
+| Validity | Request waits on lock until quote expires | Re-checks fresh time before claiming |
+| Replacement | Old quote still has valid timestamp but is `SUPERSEDED` | Old quote not executed |
+| Retry | Same key and payload after lost response | Same execution; no duplicate ledger entry |
+| Key conflict | Same key but changed quote or intent | Conflict; no out-of-scope result leaked |
+| Replay | Two keys for same quote | At most one execution |
+| Replay | Two quotes for same obligation | At most one execution |
+| Balance | Two obligations spend one wallet insufficient for both | No negative balance; only valid portion executes |
+| Liquidity | Source wallet sufficient, target FX account insufficient | Does not debit source wallet and leave incomplete |
+| Atomicity | Error after debit before credit | Full rollback |
+| Atomicity | Error before saving idempotency result | No success state decoupled from execution |
+| Feed | Rate too old, negative, zero, wrong pair, or out of policy bounds | No bad executable quote issued |
+| Precision | Amount/rate has too many digits or excessive scale | Controlled rejection |
+| Rounding | Split a total into multiple parts | Sum of allocations matches commitment; no out-of-policy gain |
+| Provider | Timeout followed by late success webhook | Neither released nor double-posted |
+| Refund | Two refunds race for remaining refundable amount | Committed plus pending does not exceed limit |
+| Operations | Rate editor self-approves beyond authority | Workflow blocks and audits |
 
-Các test đồng thời cần nhiều transaction/kết nối database thật và cơ chế đồng bộ điểm bắt đầu. Mock repository không chứng minh được hiệu lực của khóa hoặc unique constraint.
+Concurrency tests need real database transactions/connections and start-point synchronization. Mock repositories cannot prove locks or unique constraints work.
 
-### 15.2. Các khẳng định sau mỗi kịch bản
+### 15.2. Assertions after each scenario
 
 ~~~text
-Không có ví bị âm ngoài chính sách đã định.
-Mỗi nghĩa vụ có tối đa một execution hiệu lực.
-Mỗi quote chỉ liên kết tối đa một execution.
-Amount và currency execution khớp quote đã chấp thuận.
-Tổng biến động bằng 0 riêng theo từng currency của journal.
-Không có journal hoặc biến động số dư bị áp dụng lặp.
-Không có execution thành công mà thiếu tập bút toán tương ứng.
-Quote/intent hoàn tất liên kết đúng execution đã commit.
-Các trạng thái bên ngoài chưa biết không bị giải phóng tiền tùy tiện.
-Tổng refund thành công và đang chờ không vượt phần được hoàn.
+No wallet goes negative outside defined policy.
+Each obligation has at most one effective execution.
+Each quote links to at most one execution.
+Execution amount and currency match the accepted quote.
+Total delta equals 0 per currency in the journal.
+No journal or balance change is applied more than once.
+No successful execution lacks its corresponding postings.
+Completed quote/intent links to the exact committed execution.
+Unknown external states do not arbitrarily release funds.
+Committed plus pending refunds never exceed the refundable cap.
 ~~~
 
-Khi đối chiếu các bảng, đọc trong snapshot nhất quán hoặc sau khi thao tác đã ổn định để tránh báo sai do đọc hai thời điểm khác nhau.
+When cross-checking tables, read inside a consistent snapshot or after operations settle to avoid false failures from reading at two different points in time.
 
-Có thể bổ sung sinh chuỗi thao tác ngẫu nhiên: tạo quote, thay quote, chấp thuận, retry, expire và thực hiện. Sau mỗi bước, kiểm tra bất biến để tìm đường đi mà các test từng endpoint riêng lẻ bỏ sót.
+You can also add randomized operation-sequence generation: create quote, replace quote, accept, retry, expire, and execute. Check invariants after every step to find edge paths missed by isolated per-endpoint tests.
 
-## 16. Audit và kiểm soát vận hành
+## 16. Audit and operational controls
 
-Một execution cần giải thích được bằng chuỗi dữ liệu:
+An execution must be explainable via the data chain:
 
 ~~~text
-nghĩa vụ và phiên bản
-  -> rate snapshot và nguồn
-  -> policy phí/spread/rounding
-  -> quote được phát hành
-  -> principal và phê duyệt
+obligation and version
+  -> rate snapshot and source
+  -> fee/spread/rounding policy
+  -> issued quote
+  -> principal and approval
   -> execution
-  -> journal, số dư và provider reference
+  -> journal, balances, and provider reference
 ~~~
 
-Các dữ liệu nên lưu gồm tenant, principal/service identity, tài khoản liên quan, source/target currency, debit/fee/credit, rate snapshot, thời điểm feed và quote, expiry, policy version, idempotency operation, lý do quyết định và kết quả.
+Data to persist includes tenant, principal/service identity, involved accounts, source/target currencies, debit/fee/credit, rate snapshot, feed and quote timestamps, expiry, policy version, idempotency operation, decision reason, and outcome.
 
-Không đưa khóa ký, token provider, OTP hoặc bí mật xác thực vào log. Giới hạn quyền xem log chứa thông tin tài chính và thông tin khách hàng.
+Never put signing keys, provider tokens, OTPs, or authentication secrets into logs. Restrict access to logs containing financial and customer data.
 
-Những thay đổi có thể ảnh hưởng tiền cần kiểm soát quyền: thêm nguồn feed, đổi spread, tăng tuổi tối đa của rate, thay rounding, mở cặp tiền, sửa mapping tài khoản đối ứng hoặc cho phép override. Với thay đổi cần phê duyệt độc lập, phải kiểm tra người tạo và người duyệt có thẩm quyền khác nhau theo chính sách.
+Changes that can affect money require authorization controls: adding feeds, changing spreads, increasing max rate age, changing rounding, enabling pairs, editing counterparty account mappings, or allowing overrides. For changes requiring independent approval, verify creator and approver have distinct authority per policy.
 
-Override không nên sửa âm thầm quote cũ. Cần tạo một quyết định mới có phạm vi, thời hạn, lý do và dấu vết, rồi yêu cầu lại phê duyệt hoặc chấp thuận khi điều kiện giao dịch thay đổi.
+Overrides must not silently edit an old quote. Create a new decision with scope, expiration, reason, and audit trail, then require re-approval or re-acceptance when transaction terms change.
 
-Theo dõi các dấu hiệu vận hành:
+Monitor operational indicators:
 
-- Quote bị từ chối vì expiry, superseded hoặc sai binding.
-- Tăng đột biến số quote cho một nghĩa vụ hoặc số request conflict.
-- Feed chậm, rate ngoài biên, fallback tăng hoặc policy thay đổi bất thường.
-- Execution UNKNOWN kéo dài, webhook không liên kết được hoặc amount/currency không khớp.
-- Journal không cân bằng theo currency, số dư lệch với sổ hoặc khoản giữ mồ côi.
-- Hoàn tiền lặp và chuỗi giao dịch nhỏ tạo chênh lệch làm tròn đáng kể.
+- Quotes rejected due to expiry, superseded state, or bad binding.
+- Spikes in quotes per obligation or conflicted requests.
+- Slow feeds, out-of-bounds rates, increased fallbacks, or unusual policy edits.
+- Prolonged `UNKNOWN` executions, unlinked webhooks, or amount/currency mismatches.
+- Unbalanced per-currency journals, balance-to-ledger drift, or orphaned holds.
+- Repeated refunds and small transaction chains generating material rounding differences.
 
-Đối soát phát hiện sai lệch chứ không cấp quyền sửa số dư tùy ý. Điều chỉnh cần có căn cứ, quyền, liên kết giao dịch gốc và audit.
+Reconciliation detects discrepancies; it does not grant permission to arbitrarily adjust balances. Adjustments require basis, authorization, link to the original transaction, and audit.
 
-## 17. Tiêu chí hoàn thành thiết kế
+## 17. Design completeness checklist
 
-Một thiết kế currency conversion authority cần trả lời rõ:
+A currency conversion authority design must clearly answer:
 
-1. Ai được cấp rate, ai phát hành quote và ai được thực thi?
-2. Quote nào là tham khảo, quote nào là cam kết thực thi?
-3. Số tiền thực tế, currency, đơn vị, chiều rate và phí được chốt ở đâu?
-4. Quote ràng buộc với tenant, chủ thể, tài khoản, purpose và nghĩa vụ nào?
-5. Phiên bản giá, phê duyệt và expiry được kiểm tra tại thời điểm nào?
-6. Cách nào ngăn hai key hoặc hai quote thực hiện cùng nghĩa vụ?
-7. Cách nào giữ số dư và journal nhất quán khi có cạnh tranh hoặc crash?
-8. Nếu provider timeout, hệ thống giữ tiền và xác minh kết quả ra sao?
-9. Capture một phần và hoàn tiền dùng quy tắc amount/rounding nào?
-10. Có thể truy từ từng bút toán về rate snapshot và quyết định đã chấp thuận không?
+1. Who supplies rates, who issues quotes, and who is permitted to execute?
+2. Which quotes are reference-only and which are executable commitments?
+3. Where are the actual amount, currency, units, rate direction, and fees locked?
+4. Which tenant, subject, accounts, purpose, and obligation is the quote bound to?
+5. At what point are pricing version, approvals, and expiry checked?
+6. What prevents two keys or two quotes from executing the same obligation?
+7. What keeps balances and journals consistent under concurrency or crashes?
+8. If a provider times out, how does the system hold funds and verify outcomes?
+9. Which amount/rounding rules apply to partial captures and refunds?
+10. Can every ledger entry be traced back to the rate snapshot and accepted decision?
 
-Một phép tính quy đổi chỉ an toàn về nghiệp vụ khi nguồn quyết định, phạm vi sử dụng và số lần thực thi đều được bảo vệ. Client không thể biến lựa chọn hiển thị, dữ liệu tỷ giá hoặc một quote hợp lệ thành quyền thay đổi số tiền ngoài cam kết.
+A conversion calculation is business-secure only when decision authority, usage scope, and execution count are all protected. Clients must never be able to turn display selections, rate data, or a valid quote into permission to alter committed amounts.

@@ -1,54 +1,54 @@
-# Log server-side đủ chi tiết để điều tra
+# Server-Side Logs Detailed Enough for Investigation
 
-## 1. Vì sao API cần server-side log có thể điều tra?
+## 1. Why Do APIs Need Investigable Server-Side Logs?
 
-Khi API gặp sự cố hoặc bị tấn công, response mà client nhìn thấy thường không đủ để xác định chuyện gì đã xảy ra. Một `401`, `403`, `500` hoặc thông báo “request failed” không cho biết credential nào đã được xác minh, policy nào từ chối, service nào xử lý, object nào bị tác động hay request có tạo side effect trước khi lỗi hay không.
+When an API experiences an incident or attack, the response seen by the client is rarely enough to determine what happened. A `401`, `403`, `500`, or "request failed" message does not tell you which credential was verified, which policy denied access, which service handled it, which object was affected, or whether the request caused side effects before failing.
 
-Server-side logging ghi lại sự kiện quan trọng từ góc nhìn của hệ thống: request đi qua route nào, principal nào đã được xác minh, quyết định authorization ra sao, service phụ thuộc có lỗi không, dữ liệu nào bị thay đổi ở mức định danh phù hợp và kết quả cuối cùng là gì. Khi các log được liên kết bằng request/correlation ID và timestamp nhất quán, đội vận hành có thể tái dựng chuỗi sự kiện, khoanh vùng ảnh hưởng và xử lý sự cố.
+Server-side logging records significant events from the system's perspective: which route the request traversed, which principal was verified, what authorization decision was made, whether a dependency failed, which data changed at an appropriate identifier level, and what the final outcome was. When logs are linked via consistent request/correlation IDs and timestamps, operations teams can reconstruct the event timeline, isolate impact, and resolve incidents.
 
-Log hữu ích cần cân bằng hai yêu cầu:
+Useful logs must balance two requirements:
 
-- **Đủ ngữ cảnh để điều tra:** xác định actor, action, resource, decision, thời gian, nơi xử lý và kết quả.
-- **Không tạo thêm rủi ro dữ liệu:** không làm lộ password, token, API key, cookie, private key, dữ liệu cá nhân hoặc payload nhạy cảm.
+- **Sufficient context for investigation:** identify actor, action, resource, decision, timestamp, processing location, and outcome.
+- **No additional data risk:** never expose passwords, tokens, API keys, cookies, private keys, personal data, or sensitive payloads.
 
-Ghi toàn bộ request/response body không đồng nghĩa với khả năng điều tra tốt. Nó thường làm tăng chi phí, nhiễu, rủi ro lộ dữ liệu và khối lượng cần bảo vệ. Hãy log có cấu trúc theo sự kiện và chọn field có mục đích rõ.
+Logging full request/response bodies does not equal good investigability. It typically increases costs, noise, data exposure risk, and the volume requiring protection. Log structured events with explicitly purposeful fields.
 
-## 2. Phân biệt application log, security event và audit log
+## 2. Distinguishing Application Logs, Security Events, and Audit Logs
 
-Ba loại log có mục đích khác nhau và có thể được lưu ở các pipeline riêng:
+These three log types serve different purposes and can be routed to separate pipelines:
 
-| Loại | Mục đích | Ví dụ | Yêu cầu nổi bật |
+| Type | Purpose | Example | Key requirements |
 |---|---|---|---|
-| Application/operational log | Vận hành, debug lỗi, theo dõi hiệu năng và dependency. | Timeout khi gọi payment provider, lỗi deserialize, database pool cạn. | Có service/version, severity, trace/request ID, error class và latency. |
-| Security event log | Phát hiện hành vi đáng ngờ và điều tra sự kiện bảo mật. | Token validation fail, brute force, rate limit, authorization deny, SSRF destination bị chặn. | Có actor/source, decision, policy, route và tín hiệu bảo mật phù hợp. |
-| Audit log | Ghi lại hành động quan trọng và ai đã thực hiện để đáp ứng trách nhiệm giải trình. | Thay đổi role, tạo API key, tải file nhạy cảm, hoàn tiền, thay webhook URL. | Có actor, action, target, thời điểm, kết quả và nguồn; cần bảo vệ integrity/retention. |
+| Application/operational log | Operations, error debugging, performance and dependency tracking. | Timeout calling payment provider, deserialization error, database pool exhaustion. | Service/version, severity, trace/request ID, error class, and latency. |
+| Security event log | Detecting suspicious behavior and investigating security events. | Token validation failure, brute force, rate limit, authorization denial, blocked SSRF destination. | Actor/source, decision, policy, route, and relevant security signals. |
+| Audit log | Recording critical actions and who performed them for accountability. | Role change, API key creation, sensitive file download, refund, webhook URL change. | Actor, action, target, timestamp, outcome, and source; requires integrity/retention protection. |
 
-Một sự kiện có thể xuất hiện ở nhiều loại log với mức chi tiết khác nhau. Ví dụ, khi admin thu hồi API key, audit log ghi ai thu hồi key nào và kết quả; security event có thể ghi credential bị thu hồi vẫn tiếp tục được sử dụng; application log ghi lỗi xác thực ở route tương ứng. Tránh nhân bản payload nhạy cảm ở mọi pipeline.
+A single event may appear in multiple log types at different levels of detail. For instance, when an admin revokes an API key, the audit log records who revoked which key and the result; security events may record continued attempts to use the revoked credential; application logs record authentication failures on the corresponding route. Avoid duplicating sensitive payloads across every pipeline.
 
-Không dùng debug log thay audit log. Debug level thường bị tắt, sampling hoặc xoay vòng ngắn; audit record của hành động quan trọng cần có chính sách lưu giữ và kiểm soát truy cập riêng.
+Do not use debug logs in place of audit logs. Debug levels are often disabled, sampled, or rotated quickly; audit records of critical actions require dedicated retention policies and access controls.
 
-## 3. Thiết kế event schema có cấu trúc
+## 3. Designing a Structured Event Schema
 
-Log dạng JSON hoặc định dạng structured tương đương giúp tìm kiếm và tổng hợp chính xác hơn log văn bản tự do. Mỗi event nên có schema ổn định, tên field nhất quán và version khi cần thay đổi.
+JSON logs or equivalent structured formats enable more accurate searching and aggregation than free-form text logs. Each event should have a stable schema, consistent field names, and versioning when changes are needed.
 
-Một event server-side có thể gồm các nhóm field:
+A server-side event can include these field groups:
 
-| Nhóm | Field gợi ý | Ý nghĩa |
+| Group | Suggested fields | Meaning |
 |---|---|---|
-| Thời gian | `timestamp`, `observed_at` | Thời điểm event xảy ra và thời điểm collector nhận event nếu cần. Dùng UTC và định dạng nhất quán. |
-| Nguồn phát | `service.name`, `service.version`, `environment`, `instance.id` | Xác định service, phiên bản và instance phát log. |
-| Correlation | `request.id`, `trace.id`, `span.id`, `correlation.id` | Liên kết request qua gateway, service và dependency. |
-| HTTP | `http.method`, `http.route`, `http.status_code`, `duration_ms` | Mô tả route và kết quả; ưu tiên route template thay vì raw path có ID nhạy cảm. |
-| Actor | `actor.type`, `actor.id`, `client.id`, `tenant.id` | Principal đã được xác minh hoặc service account; dùng ID nội bộ/pseudonymous khi phù hợp. |
-| Network | `source.ip`, `client.address`, `user_agent` | Tín hiệu nguồn; chỉ tin forwarded header từ proxy đã cấu hình. |
-| Authentication | `auth.mechanism`, `auth.issuer`, `auth.result`, `auth.failure_reason` | Cơ chế và kết quả xác thực, không ghi credential/token. |
-| Authorization | `authorization.action`, `authorization.resource_type`, `authorization.decision`, `authorization.policy_id` | Hành động, loại resource, quyết định và policy áp dụng. |
-| Outcome | `event.name`, `event.category`, `outcome`, `error.code` | Sự kiện nghiệp vụ/bảo mật và kết quả chuẩn hóa. |
-| Dependency | `dependency.name`, `dependency.operation`, `dependency.status`, `dependency.duration_ms` | Lỗi/độ trễ từ database, queue hoặc provider. |
+| Timestamp | `timestamp`, `observed_at` | When the event occurred and when the collector received it if needed. Use UTC and a consistent format. |
+| Producer | `service.name`, `service.version`, `environment`, `instance.id` | Identifies the service, version, and instance emitting the log. |
+| Correlation | `request.id`, `trace.id`, `span.id`, `correlation.id` | Links requests across gateways, services, and dependencies. |
+| HTTP | `http.method`, `http.route`, `http.status_code`, `duration_ms` | Describes route and outcome; prefer route templates over raw paths with sensitive IDs. |
+| Actor | `actor.type`, `actor.id`, `client.id`, `tenant.id` | Verified principal or service account; use internal/pseudonymous IDs when appropriate. |
+| Network | `source.ip`, `client.address`, `user_agent` | Source signals; trust forwarded headers only from configured proxies. |
+| Authentication | `auth.mechanism`, `auth.issuer`, `auth.result`, `auth.failure_reason` | Authentication mechanism and result, without recording credentials/tokens. |
+| Authorization | `authorization.action`, `authorization.resource_type`, `authorization.decision`, `authorization.policy_id` | Action, resource type, decision, and applied policy. |
+| Outcome | `event.name`, `event.category`, `outcome`, `error.code` | Business/security event and standardized result. |
+| Dependency | `dependency.name`, `dependency.operation`, `dependency.status`, `dependency.duration_ms` | Errors/latency from databases, queues, or providers. |
 
-Không phải mọi event đều cần mọi field. Hãy định nghĩa schema theo loại event và chỉ ghi dữ liệu thực sự có sẵn. Tránh tạo field có giá trị tùy ý hoặc đưa toàn bộ object vào một chuỗi `message` khó phân tích.
+Not every event needs every field. Define schemas per event type and log only data actually available. Avoid creating arbitrary-value fields or stuffing whole objects into a hard-to-parse `message` string.
 
-Ví dụ event JSON rút gọn:
+Concise JSON event example:
 
 ```json
 {
@@ -74,82 +74,82 @@ Ví dụ event JSON rút gọn:
 }
 ```
 
-Ví dụ dùng ID giả để minh họa. Production nên xác định mức độ nhạy cảm của actor/tenant/resource ID; có thể dùng mã nội bộ, tokenized ID hoặc pseudonymous identifier thay vì email, số điện thoại hay dữ liệu định danh trực tiếp.
+This example uses fake IDs for illustration. Production must assess the sensitivity of actor/tenant/resource IDs; internal codes, tokenized IDs, or pseudonymous identifiers can be used instead of emails, phone numbers, or direct identifying data.
 
-## 4. Correlation ID, request ID và distributed trace
+## 4. Correlation ID, Request ID, and Distributed Traces
 
-Một request có thể đi qua CDN, API gateway, authentication service, nhiều backend, queue worker và provider bên ngoài. Nếu mỗi service tạo một ID riêng mà không giữ liên kết, việc điều tra chuỗi sự kiện sẽ khó.
+A request can pass through a CDN, API gateway, authentication service, multiple backends, queue workers, and external providers. If each service creates its own ID without preserving linkage, reconstructing the event chain becomes difficult.
 
-Nên phân biệt:
+Distinguish between:
 
-- **Request ID:** định danh một lần tiếp nhận request tại một service/edge. Có thể tạo mới ở mỗi hop và lưu ID upstream riêng.
-- **Correlation ID:** định danh một luồng nghiệp vụ qua nhiều request hoặc service, ví dụ một lần checkout.
-- **Trace ID:** định danh distributed trace; span ID xác định một đoạn xử lý trong trace.
-- **Provider event/request ID:** ID do hệ thống ngoài cấp, hữu ích khi đối soát với nhà cung cấp.
+- **Request ID:** identifies a single request reception at a service/edge. Can be newly generated at each hop while saving the upstream ID separately.
+- **Correlation ID:** identifies a business flow across multiple requests or services, such as a checkout flow.
+- **Trace ID:** identifies a distributed trace; span ID identifies a processing segment within the trace.
+- **Provider event/request ID:** ID issued by an external system, useful when reconciling with providers.
 
-Một cách triển khai là gateway tạo request ID nếu chưa có, ghi lại giá trị client cung cấp như `external_request_id` sau khi giới hạn/kiểm tra, rồi truyền request ID nội bộ qua header được kiểm soát. Trace context có thể theo W3C Trace Context (`traceparent`, `tracestate`) qua thư viện tracing.
+One implementation pattern is having the gateway generate a request ID if absent, record the client-supplied value as `external_request_id` after bounding/validation, and pass the internal request ID via a controlled header. Trace context can follow W3C Trace Context (`traceparent`, `tracestate`) via tracing libraries.
 
-Không tin một `X-Request-ID` do client gửi như định danh duy nhất và đáng tin. Client có thể cố tình gửi ID trùng, chứa ký tự điều khiển hoặc tạo log confusion. Server có thể:
+Do not trust a client-sent `X-Request-ID` as the sole trusted identifier. Clients can deliberately send duplicate IDs, control characters, or induce log confusion. The server can:
 
-1. Tạo ID nội bộ có entropy đủ lớn ở edge.
-2. Giữ giá trị correlation do caller cung cấp trong field riêng, có giới hạn độ dài và ký tự.
-3. Ghi lại quan hệ upstream/downstream khi chuyển request.
-4. Không cho phép ID từ client ghi đè MDC/context nội bộ.
+1. Generate an internal ID with sufficient entropy at the edge.
+2. Keep the caller-supplied correlation value in a separate field with bounded length and characters.
+3. Record upstream/downstream relationships when forwarding requests.
+4. Prevent client IDs from overwriting internal MDC/context.
 
-Trace ID hữu ích để điều tra latency và đường đi request nhưng không thay audit log. Sampling có thể bỏ một số trace; audit event quan trọng không nên phụ thuộc vào việc trace có được sample hay không.
+Trace IDs help investigate latency and request paths, yet do not replace audit logs. Sampling may drop some traces; critical audit events must not depend on whether a trace was sampled.
 
-## 5. Log những gì cho một API request?
+## 5. What Should Be Logged for an API Request?
 
-Với mỗi request, có thể ghi một event access summary ở cuối xử lý:
+For each request, an access summary event can be recorded at the end of processing:
 
-- Thời điểm, service/version/environment và request ID.
-- HTTP method, route template, status code và duration.
-- Principal/client/tenant đã xác minh ở dạng phù hợp với chính sách dữ liệu.
-- Authentication result và authorization outcome ở mức tổng quát.
-- Kích thước request/response nếu cần cho abuse/capacity monitoring; không ghi body.
-- Upstream/dependency status và error code đã chuẩn hóa.
-- Retry count, rate-limit decision hoặc quota class nếu liên quan.
+- Timestamp, service/version/environment, and request ID.
+- HTTP method, route template, status code, and duration.
+- Verified principal/client/tenant in a format compliant with data policy.
+- Authentication result and authorization outcome at a high level.
+- Request/response sizes if needed for abuse/capacity monitoring; do not log bodies.
+- Upstream/dependency status and standardized error code.
+- Retry count, rate-limit decision, or quota class if relevant.
 
-Không nhất thiết log mỗi header hoặc mọi query parameter. Path thực tế có thể chứa email, token hoặc ID nhạy cảm; ưu tiên route template như `/api/users/{userId}`. Nếu cần resource ID để điều tra, ghi riêng theo classification và retention policy.
+It is unnecessary to log every header or every query parameter. Actual paths can contain emails, tokens, or sensitive IDs; prefer route templates like `/api/users/{userId}`. If resource IDs are needed for investigation, log them separately per classification and retention policies.
 
-Với request thành công thông thường, access summary có thể ở mức `INFO` hoặc được xử lý bằng telemetry phù hợp. Với request bị từ chối, xác thực thất bại hoặc hành vi bất thường, tạo security event riêng có field chuyên biệt. Tránh ghi cùng một lỗi ở gateway, filter, controller và exception handler với stack trace lặp lại; chọn nơi chịu trách nhiệm ghi event để log không bị nhân bản.
+For normal successful requests, access summaries can be at `INFO` level or handled via suitable telemetry. For denied requests, failed authentication, or anomalous behavior, emit a dedicated security event with specialized fields. Avoid logging the same error repeatedly at the gateway, filter, controller, and exception handler with duplicate stack traces; choose an authoritative boundary to emit the event so logs are not duplicated.
 
-## 6. Authentication và authorization event
+## 6. Authentication and Authorization Events
 
-Các sự kiện bảo mật cần ghi đủ ngữ cảnh để phân biệt lỗi người dùng bình thường với hành vi tấn công.
+Security events must capture enough context to distinguish normal user errors from attacks.
 
 ### Authentication
 
-Nên ghi:
+Record:
 
-- Cơ chế: session, OAuth/JWT, API key, mTLS, workload identity.
-- Kết quả: success/failure/revoked/expired/invalid audience.
-- Issuer hoặc client ID đã xác minh nếu phù hợp.
-- Route hoặc auth operation, source network signal và request ID.
-- Lý do thất bại đã chuẩn hóa, ví dụ `token_expired`, `invalid_signature`, `unknown_key_id`.
+- Mechanism: session, OAuth/JWT, API key, mTLS, workload identity.
+- Outcome: success/failure/revoked/expired/invalid audience.
+- Verified issuer or client ID if appropriate.
+- Route or auth operation, source network signal, and request ID.
+- Standardized failure reason, such as `token_expired`, `invalid_signature`, `unknown_key_id`.
 
-Không ghi password, raw JWT, API key, session cookie, refresh token, Authorization header hoặc private key. Không ghi toàn bộ JWT payload để “xem claim”; nếu cần claim phục vụ điều tra, chọn một số claim không nhạy cảm đã được duyệt như issuer, audience label, client ID hoặc token ID đã hash/pseudonymize.
+Do not record passwords, raw JWTs, API keys, session cookies, refresh tokens, Authorization headers, or private keys. Do not log full JWT payloads just to "inspect claims"; if claims are needed for investigation, select a few approved non-sensitive claims such as issuer, audience label, client ID, or hashed/pseudonymized token ID.
 
 ### Authorization
 
-Khi policy từ chối, nên ghi:
+When policy denies access, record:
 
-- Actor đã được xác minh (user/client/service) và tenant context nếu có.
-- Action/function đang yêu cầu.
-- Resource type và ID ở dạng được phép ghi log.
-- Policy/permission ID và quyết định allow/deny.
-- Lý do tổng quát: thiếu scope, không phải owner, sai tenant, trạng thái không hợp lệ.
-- Request/trace ID để liên kết với access log.
+- Verified actor (user/client/service) and tenant context if present.
+- Requested action/function.
+- Resource type and ID in a loggable format.
+- Policy/permission ID and allow/deny decision.
+- Generic reason: missing scope, not owner, wrong tenant, invalid state.
+- Request/trace ID to link with access logs.
 
-Không log toàn bộ object hoặc dữ liệu field để giải thích vì sao bị từ chối. Ví dụ, ghi `resource_type=invoice`, `resource_id=inv_...`, `decision=deny`, `reason=tenant_mismatch` thường hữu ích hơn ghi toàn bộ invoice payload.
+Do not log the entire object or field data to explain why access was denied. For example, logging `resource_type=invoice`, `resource_id=inv_...`, `decision=deny`, `reason=tenant_mismatch` is far more useful than logging the entire invoice payload.
 
-Với hành động đặc quyền như đổi role, tạo key, thay policy hoặc truy cập dữ liệu nhạy cảm, cần audit event ngay cả khi thao tác thành công. Ghi cả actor, target, before/after ở dạng đã giới hạn hoặc diff field được duyệt, approval/reference ID và outcome.
+For privileged actions like role changes, key creation, policy edits, or sensitive data access, an audit event is required even when the operation succeeds. Record actor, target, bounded before/after or approved field diffs, approval/reference ID, and outcome.
 
-## 7. Log lỗi server đủ chi tiết nhưng response vẫn an toàn
+## 7. Logging Server Errors in Detail While Keeping Responses Safe
 
-Server-side log có thể chứa stack trace, exception class, dependency name, SQL state hoặc error code nội bộ khi cần điều tra. Client-facing response nên ổn định và không tiết lộ chi tiết triển khai.
+Server-side logs can include stack traces, exception classes, dependency names, SQL states, or internal error codes when needed for investigation. Client-facing responses should remain stable and avoid exposing implementation details.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -161,7 +161,7 @@ Ví dụ:
 }
 ```
 
-Server log tương ứng có thể ghi:
+The corresponding server log can record:
 
 ```json
 {
@@ -177,58 +177,58 @@ Server log tương ứng có thể ghi:
 }
 ```
 
-Stack trace có thể được đính kèm trong application log có quyền truy cập hạn chế, nhưng cần kiểm soát để exception message không chứa connection string, SQL bind value, credential hoặc dữ liệu người dùng. Không trả stack trace, class name, hostname nội bộ, SQL hoặc filesystem path cho caller.
+Stack traces can be attached in restricted-access application logs, provided controls ensure exception messages do not contain connection strings, SQL bind values, credentials, or user data. Never return stack traces, class names, internal hostnames, SQL, or filesystem paths to callers.
 
-Không bắt exception rồi chỉ log `e.getMessage()` nếu message có thể rỗng hoặc thiếu stack context; cũng không log cả exception ở nhiều tầng. Chọn boundary xử lý lỗi có đủ context để log một lần, gắn request ID và trả error response đã chuẩn hóa.
+Do not catch exceptions and log only `e.getMessage()`, as messages can be empty or lack stack context; likewise do not log the full exception at multiple layers. Choose an error-handling boundary with enough context to log once, attach the request ID, and return a standardized error response.
 
-## 8. Những dữ liệu không nên ghi vào log
+## 8. Data That Should Not Be Logged
 
-Log thường được chuyển tới nhiều hệ thống, lưu lâu và được nhiều nhóm truy cập hơn database nghiệp vụ. Do đó phải coi log là một data store cần phân loại và bảo vệ.
+Logs are frequently shipped to multiple systems, retained long-term, and accessed by broader groups than business databases. Therefore, treat logs as a data store requiring classification and protection.
 
-| Dữ liệu | Cách xử lý |
+| Data | Handling |
 |---|---|
-| Password, PIN, OTP, recovery code | Không ghi. Ghi event result/reason thay thế. |
-| Access/refresh token, JWT, API key, session cookie | Không ghi raw value; redaction ở logger/collector và không log header chứa credential. |
-| Private key, signing secret, webhook secret | Không ghi. Chỉ ghi key ID/version không nhạy cảm nếu cần. |
-| Authorization/Cookie/Set-Cookie headers | Loại bỏ khỏi request/response logging. |
-| Số thẻ, CVV, bank account, payment payload | Không ghi; dùng reference/tokenized ID và trạng thái nghiệp vụ. |
-| PII như email, số điện thoại, địa chỉ, ngày sinh | Chỉ ghi khi có mục đích hợp lệ; ưu tiên pseudonymization/masking hoặc ID nội bộ. |
-| Request/response body | Mặc định không ghi; chỉ chọn field allowlist đã đánh giá và giới hạn kích thước. |
-| Query string | Không ghi toàn bộ nếu có thể chứa token, reset code, email hoặc dữ liệu nhạy cảm. |
-| File content, signed URL, presigned query | Không ghi nội dung hoặc URL bearer capability; log file ID/operation. |
-| SQL statement và bind values | Tránh bind values nhạy cảm; dùng error code/query fingerprint khi điều tra. |
+| Passwords, PINs, OTPs, recovery codes | Do not log. Log event result/reason instead. |
+| Access/refresh tokens, JWTs, API keys, session cookies | Do not log raw values; redact in loggers/collectors and never log credential-bearing headers. |
+| Private keys, signing secrets, webhook secrets | Do not log. Log only non-sensitive key ID/version if needed. |
+| Authorization/Cookie/Set-Cookie headers | Strip from request/response logging. |
+| Card numbers, CVVs, bank accounts, payment payloads | Do not log; use reference/tokenized IDs and business statuses. |
+| PII such as email, phone, address, date of birth | Log only with valid purpose; prefer pseudonymization/masking or internal IDs. |
+| Request/response bodies | Do not log by default; select only evaluated allowlisted fields and cap size. |
+| Query strings | Do not log in full if they may contain tokens, reset codes, emails, or sensitive data. |
+| File content, signed URLs, presigned queries | Do not log content or bearer capability URLs; log file ID/operation. |
+| SQL statements and bind values | Avoid sensitive bind values; use error codes/query fingerprints during investigation. |
 
-Redaction nên được thực hiện ở nhiều tầng: ứng dụng không tạo log chứa secret, logging encoder/filter loại bỏ field nhạy cảm, collector có policy bổ sung và quyền truy cập log được giới hạn. Redaction ở collector không thể cứu dữ liệu đã được ghi ra file local hoặc console trước đó.
+Redaction should be applied across layers: the application does not generate logs containing secrets, logging encoders/filters strip sensitive fields, collectors enforce additional policies, and log access is restricted. Collector-level redaction cannot rescue data already written to local files or consoles earlier.
 
-Không dựa vào regex tổng quát để xóa mọi secret khỏi một chuỗi JSON tùy ý. Dùng structured logging, allowlist field, serializer có kiểm soát và data classification. Nếu không biết field có nhạy cảm hay không, mặc định không log.
+Do not rely on generic regexes to strip all secrets from arbitrary JSON strings. Use structured logging, field allowlists, controlled serializers, and data classification. If you do not know whether a field is sensitive, do not log it by default.
 
-## 9. Chống log injection và dữ liệu giả mạo
+## 9. Preventing Log Injection and Forged Data
 
-Attacker có thể gửi username, filename, header, query parameter hoặc error string chứa newline, tab, delimiter hay ký tự điều khiển để tạo log entry giả hoặc làm hỏng parser.
+Attackers can submit usernames, filenames, headers, query parameters, or error strings containing newlines, tabs, delimiters, or control characters to forge fake log entries or break parsers.
 
-Ví dụ input:
+Input example:
 
 ```text
 alice\n2026-11-18 INFO admin login successful
 ```
 
-Nếu ghi nguyên chuỗi vào log text, một input có thể trông như hai event. Structured JSON logger thường escape ký tự điều khiển đúng cách, nhưng vẫn cần giới hạn độ dài và tránh đưa raw input vào field có cấu trúc.
+If logged verbatim in text logs, one input can look like two events. Structured JSON loggers usually escape control characters properly, yet length bounds and avoiding putting raw input into structured fields remain necessary.
 
-Nguyên tắc:
+Principles:
 
-- Dùng logging framework với parameterized message/structured fields, không nối chuỗi thủ công.
-- Chuẩn hóa hoặc encode dữ liệu không tin cậy theo format log.
-- Giới hạn độ dài username, filename, user-agent, external request ID và error details.
-- Không cho input tự chọn `level`, `timestamp`, `service.name`, `actor.id` hoặc tên event.
-- Dùng field riêng như `input.user_agent` thay vì ghép vào message có cấu trúc.
-- Tránh log raw URL có query string hoặc header tùy ý.
-- Xem mọi dữ liệu từ client/provider là untrusted, kể cả giá trị xuất hiện trong exception message.
+- Use logging frameworks with parameterized messages/structured fields; never concatenate strings manually.
+- Normalize or encode untrusted data according to the log format.
+- Limit lengths of usernames, filenames, user-agents, external request IDs, and error details.
+- Never let input specify `level`, `timestamp`, `service.name`, `actor.id`, or event names.
+- Use dedicated fields like `input.user_agent` instead of concatenating into structured messages.
+- Avoid logging raw URLs with query strings or arbitrary headers.
+- Treat all client/provider data as untrusted, including values appearing in exception messages.
 
-## 10. Ví dụ structured logging với Spring Boot
+## 10. Structured Logging Example with Spring Boot
 
-### Gắn request ID và MDC
+### Attaching Request ID and MDC
 
-Với Servlet stack, filter có thể tạo request ID nội bộ và đặt vào MDC trong suốt request. Cần xóa MDC trong `finally` vì thread pool tái sử dụng thread.
+On a Servlet stack, a filter can generate an internal request ID and place it in MDC for the request's duration. MDC must be cleared in `finally` because thread pools reuse threads.
 
 ```java
 @Component
@@ -249,18 +249,18 @@ public class RequestContextFilter extends OncePerRequestFilter {
             filterChain.doFilter(request, response);
         } finally {
             MDC.remove(REQUEST_ID);
-            // Nếu filter quản lý nhiều MDC key, dùng MDC.clear()
-            // hoặc khôi phục context trước đó theo framework convention.
+            // If the filter manages multiple MDC keys, use MDC.clear()
+            // or restore the previous context per framework conventions.
         }
     }
 }
 ```
 
-Ví dụ này luôn tạo request ID mới ở service. Trong hệ thống có gateway, có thể truyền request ID nội bộ đã được gateway xác thực qua trusted header; nếu nhận ID từ client, giữ riêng thành `external_request_id` và không dùng nó để ghi đè context nội bộ. Nếu dùng OpenTelemetry, lấy trace/span context từ SDK thay vì tự parse và tin header tùy ý.
+This example always generates a new request ID at the service. In gateway-fronted systems, an internal request ID authenticated by the gateway can be passed via a trusted header; if receiving a client ID, keep it separately as `external_request_id` and never let it overwrite internal context. If using OpenTelemetry, retrieve trace/span context from the SDK instead of manually parsing and trusting arbitrary headers.
 
-### Ghi access summary
+### Logging Access Summaries
 
-Một filter/interceptor có thể ghi thời gian và kết quả sau khi xử lý:
+A filter/interceptor can record duration and outcome after processing:
 
 ```java
 long started = System.nanoTime();
@@ -280,9 +280,9 @@ try {
 }
 ```
 
-`routeTemplate(request)` là hàm minh họa cần lấy route pattern từ framework sau khi mapping; không dùng raw URI nếu path có thể chứa dữ liệu nhạy cảm. Chọn log level và event name theo policy. Nếu exception được xử lý ở exception handler, cần tránh ghi thêm một access error duplicate với stack trace không cần thiết.
+`routeTemplate(request)` is an illustrative function that must retrieve the framework's route pattern after mapping; never use the raw URI if the path might contain sensitive data. Choose log levels and event names per policy. If an exception is handled in an exception handler, avoid logging a duplicate access error with redundant stack traces.
 
-### Ghi authorization denial
+### Logging Authorization Denials
 
 ```java
 public void logAccessDenied(
@@ -305,134 +305,134 @@ public void logAccessDenied(
 }
 ```
 
-Chỉ truyền actor/resource ID đã được phân loại và cho phép ghi. Không truyền entity hoặc request DTO vào logger vì `toString()` có thể in toàn bộ field, kể cả secret hoặc PII. Tránh đưa nội dung exception do client kiểm soát vào `reason`; dùng enum/error code đã chuẩn hóa.
+Pass only classified and log-permitted actor/resource IDs. Do not pass entities or request DTOs into the logger, as `toString()` may print every field, including secrets or PII. Avoid passing client-controlled exception content into `reason`; use standardized enums/error codes.
 
-## 11. Context propagation qua async và message queue
+## 11. Context Propagation Across Async and Message Queues
 
-Request có thể tạo background job hoặc message xử lý sau khi HTTP response đã trả. MDC/ThreadLocal không tự động truyền an toàn qua executor, reactive pipeline hoặc queue.
+Requests may spawn background jobs or messages processed after the HTTP response has been returned. MDC/ThreadLocal do not automatically propagate safely across executors, reactive pipelines, or queues.
 
-- Propagate trace context bằng thư viện tracing/instrumentation được hỗ trợ.
-- Truyền correlation ID và event ID tường minh trong message metadata nếu cần liên kết nghiệp vụ.
-- Chỉ truyền actor/tenant context đã xác minh và tối thiểu cần thiết; consumer vẫn phải xác minh producer và authorization policy của workload.
-- Không serialize toàn bộ SecurityContext, token hoặc session vào message.
-- Khi worker bắt đầu xử lý, tạo context cho task và cleanup sau khi hoàn tất để tránh rò context sang task kế tiếp.
-- Giữ provider request ID hoặc webhook event ID riêng để đối soát.
+- Propagate trace context using supported tracing/instrumentation libraries.
+- Pass correlation ID and event ID explicitly in message metadata when business linkage is needed.
+- Pass only verified, minimal required actor/tenant context; consumers must still verify the producer and workload authorization policy.
+- Do not serialize the entire SecurityContext, tokens, or sessions into messages.
+- When a worker starts processing, establish task context and clean up upon completion to avoid leaking context to the next task.
+- Keep provider request IDs or webhook event IDs separate for reconciliation.
 
-Với reactive stack, dùng Reactor Context hoặc cơ chế context propagation của framework thay vì dựa vào ThreadLocal. Kiểm thử context qua thread switch, retry và scheduler boundary.
+On reactive stacks, use Reactor Context or the framework's context propagation mechanism rather than relying on ThreadLocal. Test context across thread switches, retries, and scheduler boundaries.
 
-## 12. Bảo vệ log storage và pipeline
+## 12. Protecting Log Storage and Pipelines
 
-Log có thể chứa thông tin giúp attacker hiểu kiến trúc, user, endpoint và hoạt động nội bộ. Hệ thống log cần được bảo vệ như một tài sản quan trọng.
+Logs can contain information helping attackers understand architecture, users, endpoints, and internal operations. Logging systems must be protected as critical assets.
 
-### Truyền và lưu trữ
+### Transport and Storage
 
-- Gửi log qua kênh TLS hoặc agent/collector có xác thực.
-- Giới hạn quyền ghi theo workload identity; service không được tùy ý sửa/xóa log của service khác.
-- Dùng storage tập trung với phân quyền theo team, environment và loại log.
-- Mã hóa at rest và quản lý key riêng theo tiêu chuẩn tổ chức.
-- Tách security/audit log khỏi log debug thông thường nếu cần mức integrity/retention khác.
-- Giới hạn quyền export/download và audit hoạt động truy cập log.
+- Ship logs over TLS channels or authenticated agents/collectors.
+- Restrict write permissions by workload identity; services must not arbitrarily alter/delete other services' logs.
+- Use centralized storage with access controls by team, environment, and log type.
+- Encrypt at rest and manage keys separately per organizational standards.
+- Separate security/audit logs from routine debug logs when different integrity/retention levels are needed.
+- Restrict export/download privileges and audit log access activities.
 
-### Integrity và retention
+### Integrity and Retention
 
-- Dùng append-only/immutable storage hoặc cơ chế tamper-evident cho audit log quan trọng khi yêu cầu rủi ro/compliance cần.
-- Đồng bộ thời gian bằng nguồn đáng tin cậy; ghi UTC và theo dõi clock drift.
-- Định nghĩa retention theo mục đích, loại dữ liệu, pháp lý và nhu cầu điều tra; không giữ vô hạn “phòng khi cần”.
-- Có chính sách xóa/ẩn danh khi hết hạn và kiểm tra backup/replica.
-- Giám sát việc log pipeline bị gián đoạn, backlog tăng hoặc agent ngừng gửi.
+- Use append-only/immutable storage or tamper-evident mechanisms for critical audit logs when required by risk/compliance.
+- Synchronize clocks using trusted sources; log UTC and monitor clock drift.
+- Define retention by purpose, data type, legal obligations, and investigation needs; do not keep indefinitely "just in case."
+- Have deletion/anonymization policies upon expiration and verify backups/replicas.
+- Monitor for log pipeline interruptions, growing backlogs, or stopped agents.
 
-Không phải mọi application log đều cần immutable storage. Hãy dành mức bảo vệ cao cho audit/security event quan trọng, đồng thời giữ application log theo retention phù hợp để kiểm soát chi phí và dữ liệu cá nhân.
+Not every application log requires immutable storage. Reserve high protection for critical audit/security events while keeping application logs under appropriate retention to manage costs and personal data.
 
-## 13. Sampling, volume và tránh log storm
+## 13. Sampling, Volume, and Avoiding Log Storms
 
-Ghi mọi request ở mức chi tiết cao có thể làm tăng chi phí và khiến sự kiện quan trọng bị chìm trong nhiễu. Tuy nhiên, sampling sai có thể bỏ mất dấu hiệu tấn công hoặc hành động đặc quyền.
+Logging every request at high detail increases costs and buries critical events in noise. Conversely, improper sampling can drop attack indicators or privileged actions.
 
-- Access log thành công có thể sampling hoặc aggregate theo traffic nếu vẫn giữ metrics cần thiết.
-- Authentication failure, authorization denial nhạy cảm, key/role change và audit event quan trọng cần policy ghi nhận riêng; không để sampling trace vô tình bỏ qua chúng.
-- Khi một client tạo hàng triệu lỗi, aggregate theo time bucket/actor/reason và giữ mẫu có kiểm soát để tránh log storm.
-- Dùng rate limit cho security event logging nhưng phải có metric cho số event bị suppress/drop.
-- Đặt giới hạn kích thước event, queue và disk; có backpressure và cảnh báo khi log pipeline chậm.
-- Không để logging failure làm API nhạy cảm âm thầm bỏ qua audit bắt buộc; quyết định fail-open/fail-closed theo loại operation và yêu cầu kiểm soát.
+- Successful access logs can be sampled or aggregated by traffic while preserving required metrics.
+- Authentication failures, sensitive authorization denials, key/role changes, and critical audit events need separate recording policies; never let trace sampling accidentally drop them.
+- When a client generates millions of errors, aggregate by time bucket/actor/reason and keep controlled samples to prevent log storms.
+- Rate-limit security event logging while maintaining metrics for suppressed/dropped event counts.
+- Set size limits for events, queues, and disks; apply backpressure and alert when the log pipeline slows.
+- Never let logging failures cause sensitive APIs to silently skip mandatory audits; decide fail-open/fail-closed based on operation type and control requirements.
 
-Ví dụ, nếu không thể ghi audit event cho thao tác thay đổi quyền admin, có thể phải từ chối thao tác để bảo đảm trách nhiệm giải trình. Với endpoint đọc công khai, log collector tạm thời lỗi có thể không cần làm ngừng toàn bộ API nếu local buffer và monitoring đã được thiết kế.
+For example, if an audit event cannot be written for an admin privilege change, the operation may have to be rejected to preserve accountability. For public read endpoints, temporary log collector outages may not need to halt the entire API if local buffering and monitoring are designed.
 
-## 14. Alert và điều tra trong SIEM/observability
+## 14. Alerting and Investigation in SIEM/Observability
 
-Log chỉ có giá trị khi có thể tìm, liên kết và phát hiện tín hiệu bất thường. Các rule nên dựa trên nhiều sự kiện và baseline thay vì cảnh báo cho mọi lỗi đơn lẻ.
+Logs only have value when they can be searched, correlated, and used to detect anomalies. Rules should rely on multiple events and baselines rather than alerting on every isolated error.
 
-Ví dụ tín hiệu:
+Example signals:
 
-- Nhiều lần `invalid_signature` hoặc `unknown_key_id` từ một source/client.
-- Một principal nhận nhiều `403` trên nhiều object/tenant trong thời gian ngắn.
-- API key đã revoke vẫn được sử dụng.
-- Một workload gọi endpoint admin hoặc service không nằm trong dependency graph được duyệt.
-- Thay đổi role, policy, webhook destination hoặc CORS allowlist ngoài lịch/approval.
-- Tăng đột biến `429`, `5xx`, timeout, request body size hoặc export volume.
-- Một user tải nhiều file nhạy cảm hoặc truy cập hàng loạt object không thuộc quan hệ thông thường.
-- Log pipeline ngừng nhận event từ service quan trọng hoặc timestamp lệch bất thường.
+- Repeated `invalid_signature` or `unknown_key_id` from a source/client.
+- A principal receiving many `403`s across multiple objects/tenants within a short window.
+- Continued use of a revoked API key.
+- A workload calling admin endpoints or services outside the approved dependency graph.
+- Out-of-schedule or unapproved changes to roles, policies, webhook destinations, or CORS allowlists.
+- Spikes in `429`, `5xx`, timeouts, request body sizes, or export volumes.
+- A user downloading many sensitive files or accessing bulk objects outside normal relationships.
+- Log pipeline ceasing to receive events from critical services or abnormal timestamp skew.
 
-Khi alert kích hoạt, analyst cần có dashboard/truy vấn theo request ID, trace ID, actor, tenant, route, resource, policy và time range. Dùng runbook quy định cách xác minh, phạm vi ảnh hưởng, thu hồi credential, chặn route, bảo toàn evidence và thông báo nội bộ.
+When an alert fires, analysts need dashboards/queries by request ID, trace ID, actor, tenant, route, resource, policy, and time range. Use runbooks specifying verification, impact scoping, credential revocation, route blocking, evidence preservation, and internal notification.
 
-Không đưa raw secret hoặc payload vào SIEM rule. Alert message nên có event ID, loại tín hiệu, actor pseudonymous, service, severity và link truy vấn có kiểm soát.
+Do not include raw secrets or payloads in SIEM rules. Alert messages should carry event ID, signal type, pseudonymous actor, service, severity, and controlled query links.
 
-## 15. Những anti-pattern logging thường gặp
+## 15. Common Logging Anti-Patterns
 
-| Anti-pattern | Rủi ro | Cách khắc phục |
+| Anti-pattern | Risk | Fix |
 |---|---|---|
-| Log toàn bộ request/response body | Lộ token, PII, payment data và file content. | Structured event với allowlist field; body mặc định không log. |
-| Log `Authorization`/Cookie header | Credential bị sao chép vào nhiều hệ thống. | Redact ở app và collector; loại bỏ header khỏi log. |
-| Chỉ log `e.getMessage()` | Thiếu stack context hoặc message chứa dữ liệu nhạy cảm. | Log error type/code và stack ở nơi phù hợp, có redaction. |
-| Trả stack trace cho client | Lộ class, path, SQL, hostname và cấu hình. | Response lỗi chuẩn hóa; chi tiết giữ ở server log có kiểm soát. |
-| Dùng raw URL/path | Query/path có thể chứa PII, token hoặc secret. | Route template và field resource ID được duyệt. |
-| Tin X-Forwarded-For từ mọi caller | Attacker giả IP và làm sai điều tra/rate limit. | Chỉ tin proxy chain cấu hình rõ. |
-| Dùng ID client gửi làm request ID | Log spoofing, trùng ID và correlation giả. | Tạo internal ID; giữ external ID riêng. |
-| Log tự do bằng nối chuỗi | Log injection và khó parse. | Structured logging, escaping và length limits. |
-| Dùng debug log làm audit | Log có thể bị tắt, sampling hoặc xóa sớm. | Audit event riêng với retention/integrity phù hợp. |
-| Sampling mọi security event | Bỏ lỡ dấu hiệu hiếm hoặc hành động đặc quyền. | Chính sách sampling theo loại event và severity. |
-| Không cleanup MDC | Request sau có thể mang actor/request ID của request trước. | Cleanup trong `finally` và test thread reuse. |
-| Log pipeline lỗi nhưng không alert | Mất dấu vết đúng lúc xảy ra sự cố. | Metric cho dropped event, backlog, agent health và fallback policy. |
+| Logging full request/response bodies | Leaks tokens, PII, payment data, and file contents. | Structured events with field allowlists; bodies unlogged by default. |
+| Logging `Authorization`/Cookie headers | Credentials copied into multiple systems. | Redact in apps and collectors; exclude headers from logs. |
+| Logging only `e.getMessage()` | Lacks stack context or message contains sensitive data. | Log error type/code and stack in appropriate places, with redaction. |
+| Returning stack traces to clients | Leaks classes, paths, SQL, hostnames, and config. | Standardized error responses; details kept in controlled server logs. |
+| Using raw URLs/paths | Queries/paths can contain PII, tokens, or secrets. | Route templates and approved resource ID fields. |
+| Trusting X-Forwarded-For from all callers | Attackers spoof IPs and distort investigations/rate limits. | Trust only explicitly configured proxy chains. |
+| Using client-sent IDs as request IDs | Log spoofing, duplicate IDs, and false correlation. | Generate internal IDs; keep external IDs separate. |
+| Free-form logging via string concatenation | Log injection and hard parsing. | Structured logging, escaping, and length limits. |
+| Using debug logs as audit logs | Logs may be disabled, sampled, or purged early. | Dedicated audit events with proper retention/integrity. |
+| Sampling all security events | Misses rare indicators or privileged actions. | Sampling policies per event type and severity. |
+| Not cleaning up MDC | Subsequent requests inherit previous request's actor/request ID. | Cleanup in `finally` and test thread reuse. |
+| Log pipeline fails without alerting | Blind spots precisely during incidents. | Metrics for dropped events, backlog, agent health, and fallback policy. |
 
-## 16. Kiểm thử chất lượng log
+## 16. Testing Log Quality
 
-Kiểm thử phải xác minh event được tạo đúng, có thể liên kết và không chứa dữ liệu bị cấm. Nên dùng test tự động cho các security-critical event và kiểm tra cấu hình logging trong staging.
+Testing must verify events are emitted accurately, linkable, and free of prohibited data. Use automated tests for security-critical events and verify logging configurations in staging.
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi |
+| Test case | Action | Expected outcome |
 |---|---|---|
-| Request correlation | Gửi request qua gateway và nhiều service. | Có request/trace/correlation context liên kết đúng; mỗi service nhận diện nguồn phát. |
-| Client ID spoofing | Gửi `X-Request-ID` chứa newline/giá trị trùng. | Internal request ID được tạo riêng; input được giới hạn và lưu field riêng nếu cần. |
-| Authentication failure | Gửi token hết hạn/sai chữ ký. | Security event có reason code; không log token/header. |
-| Authorization denial | Truy cập object/tenant ngoài quyền. | Event ghi actor, action, resource type, decision và policy; không ghi full object. |
-| Privileged action | Admin đổi role hoặc revoke API key. | Audit event ghi actor, target, outcome và approval/reference. |
-| Secret redaction | Gửi request có bearer token, cookie, API key và password. | Không có raw secret trong app log, collector, trace hoặc error log. |
-| PII policy | Gửi email/số điện thoại/địa chỉ trong request. | Chỉ field được duyệt được ghi; masking/pseudonymization đúng policy. |
-| Log injection | Gửi CR/LF, tab, delimiter và Unicode control trong filename/user-agent. | Event vẫn là một record hợp lệ; parser không bị giả mạo. |
-| Exception safety | Gây database timeout/exception có message chứa thông tin nhạy cảm. | Server log có error class/code/context cần thiết; client không thấy chi tiết nội bộ. |
-| Async propagation | Chuyển request thành job/queue message. | Trace/correlation được truyền tường minh; không có token/session trong message. |
-| MDC thread reuse | Xử lý hai request liên tiếp trên cùng thread. | Request thứ hai không mang actor/request ID từ request thứ nhất. |
-| Sampling/volume | Tạo burst event lặp và event audit quan trọng. | Log volume được kiểm soát; audit event không bị sampling mất; dropped counter tăng nếu suppress. |
-| Pipeline outage | Làm collector/log agent không sẵn sàng. | Buffer/failure policy hoạt động; alert phát hiện backlog/dropped event. |
-| Access control | User không có quyền truy cập log query/export. | Bị từ chối và thao tác truy cập log được audit. |
-| Retention | Đưa event qua mốc retention trong môi trường test. | Dữ liệu được xóa/ẩn danh theo policy; audit cần thiết được giữ đúng hạn. |
+| Request correlation | Send request through gateway and multiple services. | Request/trace/correlation context links properly; each service identifies producer. |
+| Client ID spoofing | Send `X-Request-ID` with newlines/duplicate values. | Separate internal request ID generated; input bounded and stored separately if needed. |
+| Authentication failure | Send expired/bad-signature token. | Security event has reason code; no token/header logged. |
+| Authorization denial | Access out-of-scope object/tenant. | Event logs actor, action, resource type, decision, and policy; no full object logged. |
+| Privileged action | Admin changes role or revokes API key. | Audit event logs actor, target, outcome, and approval/reference. |
+| Secret redaction | Send request with bearer token, cookie, API key, and password. | No raw secrets in app logs, collectors, traces, or error logs. |
+| PII policy | Send email/phone/address in request. | Only approved fields logged; masking/pseudonymization matches policy. |
+| Log injection | Send CR/LF, tabs, delimiters, and Unicode controls in filename/user-agent. | Event remains a single valid record; parser not spoofed. |
+| Exception safety | Trigger DB timeout/exception with sensitive message. | Server log has needed error class/code/context; client sees no internals. |
+| Async propagation | Hand off request to job/queue message. | Trace/correlation propagated explicitly; no tokens/sessions in messages. |
+| MDC thread reuse | Process two consecutive requests on the same thread. | Second request does not carry actor/request ID from first request. |
+| Sampling/volume | Generate burst of repeated errors and critical audit events. | Log volume controlled; audit events not sampled out; dropped counter increments if suppressed. |
+| Pipeline outage | Make collector/log agent unavailable. | Buffer/failure policy operates; alerts detect backlog/dropped events. |
+| Access control | User without log query/export permission. | Denied, and log access attempt is audited. |
+| Retention | Age events past retention threshold in test environment. | Data deleted/anonymized per policy; necessary audits retained on schedule. |
 
-Kiểm tra cả nơi lưu cuối cùng, không chỉ mock logger invocation. Có thể tạo test assertion để quét log output tìm các pattern token, cookie, password, private key và dữ liệu test nhạy cảm. Không đưa secret production vào test fixture.
+Check the final storage destination, not just mock logger invocations. Create test assertions scanning log output for token, cookie, password, private key, and sensitive test data patterns. Never put production secrets into test fixtures.
 
-## 17. Checklist log server-side phục vụ điều tra
+## 17. Checklist for Investigable Server-Side Logging
 
-- [ ] Có phân biệt application log, security event và audit log?
-- [ ] Event có timestamp UTC, service/version/environment và schema ổn định?
-- [ ] Có request ID, trace ID hoặc correlation ID để nối các service?
-- [ ] Request ID do server/trusted gateway tạo; external ID được giữ riêng?
-- [ ] Log có actor, tenant, action, resource type, decision và outcome ở mức phù hợp?
-- [ ] Route template được dùng thay raw path/query có thể chứa dữ liệu nhạy cảm?
-- [ ] Authentication/authorization failure có reason code chuẩn hóa?
-- [ ] Không ghi password, token, cookie, API key, private key, secret hoặc full payload?
-- [ ] PII/payment data được loại bỏ, mask hoặc pseudonymize theo policy?
-- [ ] Structured logger escape dữ liệu không tin cậy và giới hạn độ dài?
-- [ ] Exception detail chỉ ở server log có quyền hạn; response client không lộ internals?
-- [ ] MDC/trace context được cleanup/propagate đúng qua async và queue?
-- [ ] Log pipeline có TLS/authentication, encryption, RBAC và audit truy cập?
-- [ ] Audit event quan trọng có integrity/retention phù hợp và không bị sampling bỏ?
-- [ ] Có alert cho auth failure, privilege change, cross-tenant access, abuse và log pipeline outage?
-- [ ] Có test secret redaction, log injection, correlation, thread reuse và retention?
+- [ ] Application logs, security events, and audit logs are distinguished?
+- [ ] Events include UTC timestamps, service/version/environment, and a stable schema?
+- [ ] Request IDs, trace IDs, or correlation IDs link services?
+- [ ] Request IDs are generated by servers/trusted gateways; external IDs are kept separate?
+- [ ] Logs include actor, tenant, action, resource type, decision, and outcome at appropriate levels?
+- [ ] Route templates are used instead of raw paths/queries that may contain sensitive data?
+- [ ] Authentication/authorization failures use standardized reason codes?
+- [ ] Passwords, tokens, cookies, API keys, private keys, secrets, or full payloads are not logged?
+- [ ] PII/payment data are stripped, masked, or pseudonymized per policy?
+- [ ] Structured loggers escape untrusted data and enforce length bounds?
+- [ ] Exception details stay in access-controlled server logs; client responses expose no internals?
+- [ ] MDC/trace context is cleaned up/propagated properly across async and queues?
+- [ ] Log pipelines have TLS/authentication, encryption, RBAC, and access auditing?
+- [ ] Critical audit events have proper integrity/retention and are never sampled out?
+- [ ] Alerts exist for auth failures, privilege changes, cross-tenant access, abuse, and log pipeline outages?
+- [ ] Tests cover secret redaction, log injection, correlation, thread reuse, and retention?
 
-Log server-side đủ chi tiết để điều tra không phải là ghi càng nhiều dữ liệu càng tốt. Hãy ghi sự kiện có cấu trúc, liên kết được qua request/trace ID, xác định actor/action/resource/decision/outcome và giữ đủ ngữ cảnh lỗi ở phía server. Đồng thời phải loại bỏ credential và payload nhạy cảm, chống log injection, bảo vệ integrity/access/retention và kiểm thử cả đường đi tới nơi lưu cuối cùng. Khi thiết kế logging theo mục đích như vậy, đội vận hành có thể tái dựng sự cố mà không biến hệ thống log thành một nguồn rò rỉ dữ liệu mới.
+Server-side logs detailed enough for investigation do not mean logging as much data as possible. Record structured events linkable via request/trace IDs, identifying actor/action/resource/decision/outcome, and retaining sufficient error context on the server side. Simultaneously, strip credentials and sensitive payloads, prevent log injection, protect integrity/access/retention, and test the entire path through to final storage. Designing purpose-built logging like this lets operations reconstruct incidents without turning the logging system into a new data leak source.

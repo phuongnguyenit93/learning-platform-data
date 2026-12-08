@@ -1,24 +1,24 @@
-# Chuyển build Ant hoặc Maven sang Gradle có kiểm chứng
+# Migrating Ant or Maven Builds to Gradle with Verification
 
-## 1. Mục tiêu: giữ đúng hợp đồng của build cũ
+## 1. Goal: Preserve the Contract of the Old Build
 
-Một dự án Java có thể chuyển từ Apache Maven hoặc Apache Ant sang Gradle, báo `BUILD SUCCESSFUL` nhưng vẫn **làm sai những việc quan trọng**: mất integration tests, đổi runtime dependencies, không tạo generated sources, bỏ resource filtering, thay JAR manifest, thiếu classifier, publish khác Maven coordinates hoặc khiến CI bỏ qua một quality gate.
+A project migrating from Apache Maven or Apache Ant to Gradle can report `BUILD SUCCESSFUL` yet still **break critical things**: dropping integration tests, altering runtime dependencies, omitting generated sources, skipping resource filtering, changing the JAR manifest, dropping classifiers, publishing under different Maven coordinates, or letting CI bypass a quality gate.
 
-Vì vậy, “chuyển build thành công” phải được định nghĩa bằng **bằng chứng tương đương**, không chỉ bằng một lệnh Gradle exit code 0.
+Therefore, a “successful build migration” must be defined by **verified equivalence evidence**, not merely a Gradle exit code of 0.
 
-Sau bài học, bạn sẽ có khả năng:
+After this lesson, you will be able to:
 
-- Lập baseline cho Maven/Ant trên một commit và toolchain được xác định.
-- Hiểu Maven lifecycle, Ant target graph, Gradle task graph và những chỗ **không có mapping 1:1**.
-- Dùng `gradle init` chuyển Maven ban đầu, xác định các Maven plugins/goals chưa được tự động chuyển.
-- Dùng `ant.importBuild("build.xml")` làm cầu nối khi chuyển Ant theo giai đoạn.
-- Chuyển dependency scopes, Maven BOM/parent, Ant local jars/Ivy, resources, code generation, profiles và tests.
-- Chạy các ví dụ **Java 17 thực sự**, có lệnh `javac`/`java` và expected stdout.
-- Đối chiếu dependency graph, test counts, JAR entries, output behavior, publication metadata và CI gates.
-- Phân biệt khác biệt byte-for-byte với khác biệt phá vỡ hợp đồng runtime.
-- Chuyển đổi có shadow CI, cutover, owner approval và rollback policy.
+- Capture a baseline for Maven/Ant on a fixed commit and toolchain.
+- Understand Maven lifecycles, Ant target graphs, Gradle task graphs, and where **1:1 mappings do not exist**.
+- Use `gradle init` for initial Maven conversion and identify Maven plugins/goals not automatically converted.
+- Use `ant.importBuild("build.xml")` as a bridge during staged Ant migration.
+- Migrate dependency scopes, Maven BOMs/parents, Ant local JARs/Ivy, resources, code generation, profiles, and tests.
+- Run **real Java 17 examples** with `javac`/`java` commands and expected stdout.
+- Compare dependency graphs, test counts, JAR entries, output behavior, publication metadata, and CI gates.
+- Distinguish byte-for-byte differences from differences that break the runtime contract.
+- Execute the cutover with shadow CI, owner approvals, and a rollback policy.
 
-Một quy trình điển hình:
+A typical workflow:
 
 ~~~text
 Inventory old build
@@ -47,113 +47,113 @@ CI Gradle required gates + controlled release cutover
 Retain rollback capability until stable
 ~~~
 
-Không xóa `pom.xml` hay `build.xml` ngay. Tài liệu Gradle chính thức khuyên giữ cả hai builds song song cho đến khi xác minh output và tasks cần thiết. Hãy **tránh đổi cả source directory layout, dependency versions và build tool trong một commit**; sự thay đổi đồng thời khiến rất khó biết lỗi xuất phát từ đâu.
+Do not delete `pom.xml` or `build.xml` immediately. Official Gradle docs advise keeping both builds side by side until outputs and required tasks are verified. **Avoid changing source directory layouts, dependency versions, and the build tool in the same commit**; simultaneous changes make root-causing failures very hard.
 
-## 2. Maven, Ant và Gradle không cùng mô hình
+## 2. Maven, Ant, and Gradle Do Not Share the Same Model
 
-| Góc nhìn | Maven | Ant | Gradle |
+| Perspective | Maven | Ant | Gradle |
 | --- | --- | --- | --- |
-| Định nghĩa | `pom.xml`, project model, plugin goals. | `build.xml`, targets/tasks. | `settings.gradle.kts`/`build.gradle.kts`, plugins, task graph. |
-| Execution | Lifecycle phases cố định. | Target graph tự xây bằng `depends`/`antcall`. | Task dependencies, configuration và execution phases. |
-| Compile | Compiler plugin ở `compile`. | `<javac>`. | `compileJava` nhờ Java plugin. |
-| Tests | Surefire, Failsafe khi được bind. | `<junit>`, custom targets. | `Test`/`test`, JVM Test Suites. |
+| Definition | `pom.xml`, project model, plugin goals. | `build.xml`, targets/tasks. | `settings.gradle.kts`/`build.gradle.kts`, plugins, task graph. |
+| Execution | Fixed lifecycle phases. | Custom target graph built with `depends`/`antcall`. | Task dependencies, configuration and execution phases. |
+| Compile | Compiler plugin in `compile`. | `<javac>`. | `compileJava` via the Java plugin. |
+| Tests | Surefire, Failsafe when bound. | `<junit>`, custom targets. | `Test`/`test`, JVM Test Suites. |
 | Packaging | `package` phase, jar/war/assembly. | `<jar>`/`<zip>`/`<copy>`. | `assemble`, `jar`, `war`, `distZip`, Zip/Jar tasks. |
-| Dependencies | Scopes, BOM, `dependencyManagement`. | Lib folder, Ivy, custom retrieval. | Configurations, `platform`, constraints/variants. |
-| Release | Maven install/deploy. | Copy/upload task tùy dự án. | `maven-publish`/publishing tasks. |
-| Multi-module | Reactor `<modules>` + parent inheritance. | Nhiều Ant files, `<ant>`/`antcall>`. | `include`, project dependencies. |
+| Dependencies | Scopes, BOM, `dependencyManagement`. | `lib` folder, Ivy, custom retrieval. | Configurations, `platform`, constraints/variants. |
+| Release | Maven `install`/`deploy`. | Project-specific copy/upload tasks. | `maven-publish` / publishing tasks. |
+| Multi-module | Reactor `<modules>` + parent inheritance. | Multiple Ant files, `<ant>`/`<antcall>`. | `include`, project dependencies. |
 
-Bốn lưu ý quan trọng:
+Four key notes:
 
-1. Maven `verify` thường chạy các goals đã bind trong toàn bộ lifecycle tới `verify`; Gradle `check` chỉ chạy những tasks được nối vào graph.
-2. Maven `package` gần với Gradle `assemble`, nhưng Maven Assembly descriptors không tự biến thành Gradle distribution.
-3. Ant target `build` là tên do tác giả đặt, **không** tương đương tự động với Gradle lifecycle task `build`.
-4. Gradle ưu tiên task inputs/outputs rõ để hỗ trợ incremental build/cache; port một Ant/Maven external command nhưng quên khai báo inputs có thể sinh cache hit sai.
+1. Maven `verify` typically executes goals bound throughout the lifecycle up to `verify`; Gradle `check` runs only tasks wired into its graph.
+2. Maven `package` is close to Gradle `assemble`, yet Maven Assembly descriptors do not automatically become Gradle distributions.
+3. An Ant target named `build` is author-defined and **not** automatically equivalent to Gradle's lifecycle task `build`.
+4. Gradle emphasizes explicit task inputs/outputs for incremental builds and caching; porting an Ant/Maven external command without declaring inputs can yield false cache hits.
 
-## 3. Baseline trước khi sửa hệ thống
+## 3. Baseline Before Modifying the System
 
-### 3.1. Danh mục bắt buộc ghi lại
+### 3.1. Mandatory Checklist to Record
 
-Giữ log và artifact evidence từ **một Git SHA cố định**:
-- Versions: Maven/Ant, Gradle nếu đã có, JDK vendor/release, OS, locale, encoding.
-- Build commands/arguments thực: profiles, `-D` properties, CI environment.
-- Modules, parent POM, Ant imports, extra tasks, dependencies và repositories.
-- Compiler options, annotation processors, generated sources, resources filtering.
-- Test classes/test counts, integration/functional suites, reports, ignored/skipped tests.
+Capture logs and artifact evidence from **a fixed Git SHA**:
+- Versions: Maven/Ant, Gradle if already present, JDK vendor/release, OS, locale, encoding.
+- Actual build commands/arguments: profiles, `-D` properties, CI environment.
+- Modules, parent POM, Ant imports, extra tasks, dependencies, and repositories.
+- Compiler options, annotation processors, generated sources, resource filtering.
+- Test classes/counts, integration/functional suites, reports, ignored/skipped tests.
 - Outputs: JAR/WAR/ZIP filenames, directories, manifests, resources, service descriptors.
-- Maven groupId/artifactId/version, classifiers, POM publication, signing/deploy process.
-- External effects: Docker images, codegen, db migrations, uploads; xác định cái gì **không** nên chạy trong PR.
-- Release approval/secret scope và rollback mechanism.
+- Maven `groupId`/`artifactId`/`version`, classifiers, POM publication, signing/deploy process.
+- External effects: Docker images, codegen, DB migrations, uploads; identify what must **not** run on PRs.
+- Release approval/secret scopes and rollback mechanisms.
 
-### 3.2. Baseline Maven
+### 3.2. Maven Baseline
 
-Ví dụ các lệnh từ root Maven:
+Example commands from Maven root:
 
 ~~~bash
 mvn -version
 mvn -B -ntp clean verify
 
-# Hiển thị kết quả parent POM, profiles, plugin management đã được kế thừa.
+# Display effective POM after parent POM, profiles, and plugin management inheritance.
 mvn -B -ntp help:effective-pom -Doutput=effective-pom.xml
 mvn -B -ntp help:active-profiles
 
-# Dependency graph và selected versions.
+# Dependency graph and selected versions.
 mvn -B -ntp dependency:tree -DoutputFile=maven-deps.txt
 
-# Thay bằng artifact path đúng của dự án.
+# Replace with your project's actual artifact path.
 jar tf target/migration-demo-1.0.0.jar
 ~~~
 
-Maven Help/Dependency plugins có thể cần download lần đầu. `mvn clean verify` **không mặc nhiên chạy integration tests** trừ khi Failsafe/custom plugin goals đã bind vào lifecycle. Thông tin `effective-pom.xml` đặc biệt quan trọng: một project có parent POM/active profile có thể thực thi plugins không xuất hiện trong POM local.
+Maven Help/Dependency plugins may need a first-time download. `mvn clean verify` **does not inherently run integration tests** unless Failsafe or custom plugin goals are bound to the lifecycle. `effective-pom.xml` is crucial: a project inheriting a parent POM or active profiles can execute plugins absent from the local POM.
 
-### 3.3. Baseline Ant
+### 3.3. Ant Baseline
 
 ~~~bash
 ant -version
 ant -p
 ant -f build.xml clean package
 
-# Ví dụ đường dẫn artifact do Ant script trong lab sinh:
+# Example artifact path produced by the lab's Ant script:
 jar tf target-ant/legacy-app.jar
 ~~~
 
-Ant `-p` chủ yếu hiển thị targets có descriptions. Phải đọc `build.xml` cùng các file được import và target dependencies để hiểu đầy đủ. Ant không có lifecycle chuẩn giống Maven; target `package` của một build có thể **không có test**.
+Ant `-p` primarily displays targets that have descriptions. Read `build.xml`, imported files, and target dependencies to get the full picture. Ant has no standard lifecycle like Maven; a build's `package` target may **run no tests at all**.
 
-### 3.4. Bằng chứng cần giữ
+### 3.4. Evidence to Retain
 
-| Bằng chứng | Mục đích |
+| Evidence | Purpose |
 | --- | --- |
-| Tool versions và Git SHA | So đúng môi trường và source. |
-| Test report XML + test counts | Phát hiện tests bị bỏ qua. |
+| Tool versions and Git SHA | Compare identical environment and source. |
+| Test report XML + test counts | Catch silently skipped tests. |
 | CLI stdout/exit codes | Behavioral parity. |
-| Resolved dependency tree | Tránh missing runtime dependency và version drift. |
-| JAR entry list + MANIFEST.MF | Phát hiện thiếu class/resource/metadata. |
-| Runtime smoke test/consumer test | Xác minh published API thực sự chạy. |
-| Publication POM/metadata | Giữ contract cho Maven/Gradle consumers. |
-| SHA-256 artifacts | Byte identity khi contract yêu cầu. |
-| CI job/approval log | Bảo đảm không lược quality/security gates. |
+| Resolved dependency tree | Prevent missing runtime dependencies and version drift. |
+| JAR entry list + `MANIFEST.MF` | Catch missing classes/resources/metadata. |
+| Runtime smoke test / consumer test | Verify published APIs actually execute. |
+| Publication POM/metadata | Preserve contract for Maven/Gradle consumers. |
+| Artifact SHA-256 | Byte identity when contract demands it. |
+| CI job/approval logs | Ensure no quality/security gates were dropped. |
 
-**Checksum khác không tự chứng minh migration sai:** Maven/Gradle có thể tạo ZIP entry order, timestamps hoặc manifest khác nhau nhưng hành vi tương đương. Ngược lại, checksum giống cũng không chứng minh integration tests đã chạy.
+**Different checksums do not prove a broken migration:** Maven and Gradle may produce different ZIP entry ordering, timestamps, or manifests with identical behavior. Conversely, matching checksums do not prove integration tests executed.
 
-## 4. Maven → Gradle: dùng `gradle init` như điểm xuất phát
+## 4. Maven → Gradle: Using `gradle init` as a Starting Point
 
-Tài liệu Gradle “Migrating Builds From Apache Maven” mô tả khả năng đọc POM và sinh Gradle build files từ project Maven:
+Gradle's “Migrating Builds From Apache Maven” guide describes reading a POM to generate initial Gradle build files:
 
 ~~~bash
-# Chạy ở branch riêng sau khi đã lưu baseline.
+# Run on a dedicated branch after saving the baseline.
 gradle init
 ~~~
 
-Có thể chọn Kotlin DSL khi công cụ hỏi hoặc chọn option init tương ứng nếu phiên bản Gradle hỗ trợ. Nhiều phiên bản còn có `--type pom`; xem `gradle help --task init` cho CLI thực tế.
+Choose Kotlin DSL when prompted or pass the corresponding init option if your Gradle version supports it. Many versions also accept `--type pom`; run `gradle help --task init` for exact CLI flags.
 
-Conversion ban đầu có thể giữ:
-- Repositories được khai báo trong POM.
-- External và inter-project dependencies.
-- Settings cho Maven multi-module.
-- Các Gradle plugins cơ bản như Java, War, Maven Publish.
+Initial conversion can preserve:
+- Repositories declared in the POM.
+- External and inter-project dependencies.
+- Settings for Maven multi-module layouts.
+- Basic Gradle plugins such as Java, War, and Maven Publish.
 
-**Không hứa công cụ chuyển hết** Maven Shade, Assembly, Failsafe profiles, custom codegen, Antrun, Enforcer, plugin executions đặc thù, resource filtering và signing/publish behavior.
+**The tool does not automatically convert** Maven Shade, Assembly, Failsafe profiles, custom codegen, Antrun, Enforcer, specialized plugin executions, resource filtering, or signing/publish behavior.
 
-Sau conversion:
+After conversion:
 
 ~~~bash
 gradle wrapper
@@ -164,25 +164,25 @@ gradle wrapper
 ./gradlew clean check assemble
 ~~~
 
-Commit một Gradle Wrapper được xác minh, pin distribution version và kiểm tra `gradle-wrapper.jar`. Trên CI/Windows dùng `gradlew.bat`; không dựa vào Gradle system installation trôi version. Giữ Maven baseline chạy được cho đến lúc parity tests pass.
+Commit a verified Gradle Wrapper, pin the distribution version, and verify `gradle-wrapper.jar`. Use `gradlew.bat` on CI/Windows rather than drifting system Gradle installations. Keep the Maven baseline working until parity tests pass.
 
-## 5. Maven dependency scopes và lifecycle mapping
+## 5. Maven Dependency Scopes and Lifecycle Mapping
 
-### 5.1. Dependency scopes
+### 5.1. Dependency Scopes
 
-| Maven | Gradle thông thường | Điều phải rà soát |
+| Maven | Typical Gradle Equivalent | What to Audit |
 | --- | --- | --- |
-| `compile` ở app | `implementation`. | Runtime/compile classpaths. |
-| `compile` trong API public của library | `api` qua `java-library`. | Public signatures có type của dependency. |
-| `runtime` | `runtimeOnly`. | Không có ở compile classpath. |
+| `compile` in an app | `implementation`. | Runtime/compile classpaths. |
+| `compile` in a library's public API | `api` via `java-library`. | Public signatures exposing dependency types. |
+| `runtime` | `runtimeOnly`. | Absent from compile classpath. |
 | `test` | `testImplementation`/`testRuntimeOnly`. | Test compile/runtime distinction. |
-| `provided` | Thường `compileOnly`; tests đôi khi cần `testImplementation`. | Container/app server thực có cung cấp API không? |
-| `system` | File dependency bridge, tốt hơn là publish module vào repo. | Local path không portable, thiếu POM transitive metadata. |
-| `optional` | Gradle feature variants/capabilities khi publish optional feature. | Không tự coi `compileOnly` tương đương mọi optional contract. |
-| `dependencyManagement` | `platform`, constraints hoặc platform project. | Version catalog alias không tự quản version của dependency khác. |
-| Maven exclusions | `exclude(group=..., module=...)`/constraints. | So selected graph, không copy mù. |
+| `provided` | Often `compileOnly`; tests may need `testImplementation`. | Does the target container/server truly provide the API? |
+| `system` | File dependency bridge, preferably publish module to repo. | Local paths lack portability and POM transitive metadata. |
+| `optional` | Gradle feature variants/capabilities when publishing optional features. | Do not assume `compileOnly` matches every optional contract. |
+| `dependencyManagement` | `platform`, constraints, or platform project. | Version catalog aliases do not manage other dependencies' versions automatically. |
+| Maven exclusions | `exclude(group=..., module=...)`/constraints. | Compare selected graphs rather than copying blindly. |
 
-**`api` không phải bản dịch mặc định của Maven `compile`.** Nếu dependency chỉ là implementation detail, `implementation` giúp tránh lộ dependency trên downstream compile classpath.
+**`api` is not the default translation of Maven `compile`.** If a dependency is strictly an implementation detail, `implementation` prevents leaking it onto downstream compile classpaths.
 
 ### 5.2. Maven BOM
 
@@ -211,27 +211,27 @@ dependencies {
 }
 ~~~
 
-`platform` đưa dependency constraints vào graph. BOM **không tự thêm** JUnit module; dependency vẫn phải được khai báo. `enforcedPlatform` force versions và có thể lan downstream trong published libraries, không áp dụng mặc định chỉ vì Maven sử dụng import BOM.
+`platform` imports dependency constraints into the graph. A BOM **does not add** the JUnit module itself; you still declare the dependency. `enforcedPlatform` forces versions and can propagate downstream in published libraries—do not apply it by default merely because Maven used `import` scope.
 
-### 5.3. Lifecycle phases
+### 5.3. Lifecycle Phases
 
-| Maven | Gradle candidate | Khác biệt cần kiểm chứng |
+| Maven | Gradle Candidate | Differences to Verify |
 | --- | --- | --- |
-| `clean` | `clean`. | Output path khác Maven `target`. |
+| `clean` | `clean`. | Output path differs from Maven `target`. |
 | `compile` | `compileJava`/`classes`. | Generated sources/resources. |
 | `test` | `test`. | JUnit provider, test discovery. |
-| `package` | `jar`/`war`/`assemble`. | Assembly, classifier, manifest. |
-| `verify` | `check` với extra verification task dependencies. | Failsafe/static analysis không tự được nối. |
-| `install` | `publishToMavenLocal` nếu cần tương tác Maven. | Thường không cần publish local giữa Gradle projects. |
-| `deploy` | `publish...To<Repo>Repository` hoặc `publish`. | Publishing credentials, repository/gates. |
+| `package` | `jar`/`war`/`assemble`. | Assembly, classifiers, manifest. |
+| `verify` | `check` with extra verification task dependencies. | Failsafe/static analysis are not wired automatically. |
+| `install` | `publishToMavenLocal` if interoperating with Maven. | Usually unnecessary between Gradle projects. |
+| `deploy` | `publish...To<Repo>Repository` or `publish`. | Publishing credentials, repositories/gates. |
 
-Đừng dùng `./gradlew :build` ở root multi-project rồi giả định mọi subproject tự được check; `:build` là root-only path. Task selector `./gradlew build` hoặc explicit `:core:check :app:check` phù hợp hơn khi muốn phủ toàn modules.
+Never run `./gradlew :build` in a multi-project root assuming all subprojects get checked; `:build` is a root-only path. The task selector `./gradlew build` or explicit `:core:check :app:check` is appropriate when covering all modules.
 
-## 6. Lab Maven→Gradle đầy đủ: Java 17 và JUnit 5
+## 6. Complete Maven → Gradle Lab: Java 17 and JUnit 5
 
-Bài lab dùng **chung source tree**, giữ `pom.xml` và `build.gradle.kts` cạnh nhau trong migration window. Maven outputs nằm ở `target/`, Gradle outputs nằm ở `build/`.
+This lab shares **the same source tree**, keeping `pom.xml` and `build.gradle.kts` side by side during the migration window. Maven outputs go to `target/`, while Gradle outputs go to `build/`.
 
-### 6.1. File tree
+### 6.1. File Tree
 
 ~~~text
 migration-demo/
@@ -294,7 +294,7 @@ migration-demo/
 </project>
 ~~~
 
-Maven Compiler plugin có `--release 17`, Surefire 3.2.5 hỗ trợ JUnit 5. Maven Central/dependency resolution cần network hoặc local Maven cache đã có dependencies.
+Maven Compiler Plugin uses `--release 17`, and Surefire 3.2.5 supports JUnit 5. Maven Central or a populated local Maven cache is required to resolve dependencies.
 
 ### 6.3. `src/main/java/demo/migrate/HelloService.java`
 
@@ -361,7 +361,7 @@ class HelloServiceTest {
 }
 ~~~
 
-### 6.6. Chạy Maven baseline
+### 6.6. Running the Maven Baseline
 
 ~~~bash
 mvn -B -ntp clean verify
@@ -369,14 +369,14 @@ java -cp target/classes demo.migrate.App Ada
 jar tf target/migration-demo-1.0.0.jar
 ~~~
 
-Java stdout (không bao gồm Maven logs):
+Java stdout (excluding Maven logs):
 
 ~~~text
 MIGRATION_OK=Hello, Ada
 ARG_COUNT=1
 ~~~
 
-JUnit report nằm dưới `target/surefire-reports/`, gồm hai test methods. Nếu repo sử dụng tests khác ngoài unit, phải chụp thêm baseline tương ứng trước migration.
+JUnit reports reside under `target/surefire-reports/`, showing two test methods. If a repository runs additional non-unit tests, capture their baselines too before migrating.
 
 ### 6.7. `settings.gradle.kts`
 
@@ -419,9 +419,9 @@ tasks.test {
 }
 ~~~
 
-Gradle Java plugin dùng `src/main/java` và `src/test/java` theo conventions. `tasks.test.useJUnitPlatform()` giúp chạy Jupiter tests; `junit-platform-launcher` phục vụ JUnit Platform runtime. `group/version` và project name giữ artifact coordinate/naming trong lab.
+Gradle's Java plugin uses `src/main/java` and `src/test/java` by convention. `tasks.test.useJUnitPlatform()` runs Jupiter tests; `junit-platform-launcher` supplies the JUnit Platform runtime. `group/version` and project name preserve artifact coordinates/naming in the lab.
 
-### 6.9. Chạy Gradle và so hành vi
+### 6.9. Running Gradle and Comparing Behavior
 
 ~~~bash
 ./gradlew --version
@@ -432,7 +432,7 @@ java -cp build/classes/java/main demo.migrate.App Ada
 jar tf build/libs/migration-demo-1.0.0.jar
 ~~~
 
-Stdout do Java main phải giống Maven:
+Java main stdout must match Maven:
 
 ~~~text
 MIGRATION_OK=Hello, Ada
@@ -447,9 +447,9 @@ java -cp build/classes/java/main demo.migrate.App Ada
 jar tf build/libs/migration-demo-1.0.0.jar
 ~~~
 
-Gradle test XML/HTML reports mặc định ở `build/test-results/test/` và `build/reports/tests/test/`. Kiểm tra **đủ hai test methods** và các test dự án thực, không chỉ task pass `NO-SOURCE`.
+Default Gradle XML/HTML test reports reside in `build/test-results/test/` and `build/reports/tests/test/`. Verify **both test methods**—and all real project tests—actually ran rather than passing with `NO-SOURCE`.
 
-### 6.10. `javac`/`java` độc lập
+### 6.10. Standalone `javac`/`java`
 
 Linux/macOS:
 
@@ -477,9 +477,9 @@ MIGRATION_OK=Hello, Ada
 ARG_COUNT=1
 ~~~
 
-Đây chỉ là đối chiếu Java source, không tự chứng minh Maven plugin configs và Gradle tasks tương đương.
+This compares Java source behavior only and does not prove Maven plugin configs and Gradle tasks are equivalent.
 
-### 6.11. Đối chiếu stdout tự động
+### 6.11. Automated Stdout Comparison
 
 ~~~bash
 mvn -B -ntp clean verify
@@ -491,15 +491,15 @@ java -cp build/classes/java/main demo.migrate.App Ada > new-output.txt
 diff -u old-output.txt new-output.txt
 ~~~
 
-`diff -u` không in gì và trả exit status 0 nếu nội dung giống nhau. Nếu các ứng dụng thực đọc external dependencies, `java -cp target/classes`/`java -cp build/classes/java/main` **chưa đủ**: phải chạy với full runtime classpath hoặc distribution launcher.
+`diff -u` prints nothing and exits `0` when contents match. If real applications depend on external libraries, `java -cp target/classes` / `java -cp build/classes/java/main` is **insufficient**: run with the full runtime classpath or distribution launcher.
 
-Không ép JAR SHA-256 bằng nhau nếu không có byte-identity contract: Gradle và Maven có thể dùng manifest/entry order/timestamp khác. So `jar tf`, service descriptors, resources và consumer behavior. Nếu cần byte-for-byte, pin JDK/compiler/options, reproducible ZIP settings và cả metadata trước khi so SHA.
+Do not force identical JAR SHA-256 hashes unless there is a byte-identity contract: Gradle and Maven may differ in manifest attributes, ZIP entry order, or timestamps. Compare `jar tf`, service descriptors, resources, and consumer behavior. If byte-for-byte parity is required, pin JDK/compiler/options, reproducible ZIP settings, and metadata before comparing SHAs.
 
-## 7. Lab Ant→Gradle: import để giữ hành vi, sau đó chuyển sang native tasks
+## 7. Ant → Gradle Lab: Import to Preserve Behavior, Then Move to Native Tasks
 
-Ant không có chuẩn build layout. Lab dùng `src/legacy` và `target-ant` để chứng minh Gradle có thể giữ cấu trúc cũ trong migration window.
+Ant has no standardized build layout. This lab uses `src/legacy` and `target-ant` to demonstrate Gradle preserving an old layout during the migration window.
 
-### 7.1. File tree
+### 7.1. File Tree
 
 ~~~text
 ant-lab/
@@ -557,9 +557,9 @@ public final class LegacyHello {
 </project>
 ~~~
 
-Ant version phải hỗ trợ attribute `release` của `<javac>` và `JAVA_HOME` phải trỏ JDK 17. `includeantruntime=false` ngăn Ant runtime vô tình xuất hiện trong compilation classpath.
+The Ant version must support `<javac>`'s `release` attribute, and `JAVA_HOME` must point to JDK 17. `includeantruntime="false"` prevents Ant's own runtime from leaking onto the compilation classpath.
 
-### 7.4. Ant baseline
+### 7.4. Ant Baseline
 
 ~~~bash
 ant -f build.xml clean package
@@ -574,7 +574,7 @@ ANT_MIGRATION_OK=Ada
 ARG_COUNT=1
 ~~~
 
-### 7.5. Cầu nối: `ant.importBuild`
+### 7.5. Bridge: `ant.importBuild`
 
 `settings.gradle.kts`:
 
@@ -582,7 +582,7 @@ ARG_COUNT=1
 rootProject.name = "ant-lab"
 ~~~
 
-`build.gradle.kts` — **phiên bản bridge, dùng riêng giai đoạn đầu**:
+`build.gradle.kts` — **bridge version for the initial stage only**:
 
 ~~~kotlin
 ant.importBuild("build.xml")
@@ -592,20 +592,20 @@ tasks.register("verifyLegacy") {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew package
 ./gradlew verifyLegacy
 ~~~
 
-Ant targets `clean`/`compile`/`package` trở thành Gradle tasks và giữ target dependency `package -> compile`. Output vẫn nằm tại `target-ant/`, Java stdout không thay.
+Ant targets `clean`/`compile`/`package` become Gradle tasks while preserving target dependencies (`package -> compile`). Outputs remain in `target-ant/`, and Java stdout is unchanged.
 
-**Giới hạn quan trọng:** Gradle docs nói `ant.importBuild` **không hỗ trợ Configuration Cache**. Đây là lộ trình bridge, chưa phải trạng thái cuối nếu muốn tận dụng Gradle caching/performance. Không đánh giá nó như một native Gradle implementation.
+**Important limitation:** Gradle docs note `ant.importBuild` **does not support the Configuration Cache**. It is a transitional bridge, not an end state if you want Gradle caching/performance. Do not evaluate it as a native Gradle implementation.
 
-### 7.6. Tên task bị trùng
+### 7.6. Task Name Collisions
 
-Nếu vừa thêm `java`/`java-library` plugin vừa import Ant, các tên `build`/`clean`/`jar` có thể trùng tasks Gradle. Có thể dùng rename transformer:
+If you apply `java`/`java-library` alongside importing Ant, names like `build`/`clean`/`jar` can collide with Gradle tasks. You can pass a rename transformer:
 
 ~~~kotlin
 plugins {
@@ -617,9 +617,9 @@ ant.importBuild("build.xml") { oldName ->
 }
 ~~~
 
-Đây chỉ là **mảnh giải thích** cơ chế rename cho Ant target `build`; Ant lab trên còn có target `clean` nên **không** nên chép y nguyên trong lab rồi nghĩ không có collision. Muốn native replacement cho mẫu đơn giản, **bỏ hoàn toàn import** và dùng script tiếp theo.
+This is an **explanatory snippet** showing renaming for an Ant `build` target; the Ant lab above also defines `clean`, so **do not** paste this verbatim into the lab expecting zero collisions. For a native replacement in this simple sample, **remove the import entirely** and use the script below.
 
-### 7.7. Thay toàn bộ `build.gradle.kts` bằng native version
+### 7.7. Replace `build.gradle.kts` with the Native Version
 
 ~~~kotlin
 plugins {
@@ -656,9 +656,9 @@ tasks.register<JavaExec>("runLegacy") {
 }
 ~~~
 
-Native Gradle Java plugin tạo `compileJava`, `classes`, `jar`, `check`, `assemble` và `build`. `sourceSets.main.java.srcDirs("src/legacy")` cho Gradle biết thư mục Java cũ; không cần di chuyển source. `archiveFileName` giữ **file name** `legacy-app.jar` nhưng output path là `build/libs/legacy-app.jar` thay vì `target-ant/legacy-app.jar`.
+Gradle's native Java plugin creates `compileJava`, `classes`, `jar`, `check`, `assemble`, and `build`. `sourceSets.main.java.srcDirs("src/legacy")` points Gradle at the legacy Java folder without moving files immediately. `archiveFileName` preserves the **filename** `legacy-app.jar`, though its output path becomes `build/libs/legacy-app.jar` instead of `target-ant/legacy-app.jar`.
 
-### 7.8. Chạy native Gradle và kiểm tra
+### 7.8. Running Native Gradle and Verifying
 
 ~~~bash
 ./gradlew clean classes jar runLegacy
@@ -667,7 +667,7 @@ java -cp build/classes/java/main demo.legacy.LegacyHello Ada
 jar tf build/libs/legacy-app.jar
 ~~~
 
-Expected stdout của Java:
+Expected Java stdout:
 
 ~~~text
 ANT_MIGRATION_OK=Ada
@@ -682,11 +682,11 @@ java -cp build/classes/java/main demo.legacy.LegacyHello Ada
 jar tf build/libs/legacy-app.jar
 ~~~
 
-Task `runLegacy` **không tự chạy trong `check`**; nếu smoke test phải là quality gate thì thêm explicit dependency hoặc CI step. Ant `target-ant/` và Gradle `build/` khác nhau; nếu downstream shell scripts đòi đường dẫn cũ, tạo compatibility task có declared output hoặc cập nhật consumer rõ ràng.
+`runLegacy` **does not run automatically during `check`**; if a smoke test must act as a quality gate, add an explicit dependency or CI step. Ant's `target-ant/` and Gradle's `build/` differ; if downstream shell scripts require the legacy path, add a compatibility copy task with declared outputs or update consumers explicitly.
 
-## 8. Maven multi-module, profiles và dependencies
+## 8. Maven Multi-Module, Profiles, and Dependencies
 
-### 8.1. Reactor modules khác parent POM
+### 8.1. Reactor Modules Differ from Parent POMs
 
 Maven aggregator:
 
@@ -705,7 +705,7 @@ rootProject.name = "multi-gradle"
 include("core", "service")
 ~~~
 
-Gradle `service/build.gradle.kts` (mảnh):
+Gradle `service/build.gradle.kts` (fragment):
 
 ~~~kotlin
 plugins {
@@ -717,13 +717,13 @@ dependencies {
 }
 ~~~
 
-Đừng coi Maven `<modules>` và `<parent>` giống nhau. Maven parent có thể truyền `dependencyManagement`, properties và plugin configuration; Gradle không tự có inheritance y hệt. Chọn convention plugins/platform/constraints/version catalog hoặc shared build logic có kiểm chứng.
+Do not equate Maven `<modules>` with `<parent>`. A Maven parent can propagate `dependencyManagement`, properties, and plugin configurations; Gradle has no identical built-in inheritance model. Choose convention plugins, platforms/constraints, version catalogs, or verified shared build logic.
 
-### 8.2. Maven profiles
+### 8.2. Maven Profiles
 
-Maven `-Pprod` và `<profiles>` có activation rules dựa OS/JDK/env/property. Gradle không có Maven profiles native: dùng Gradle Providers/project properties để mô hình hóa từng quyết định, nhưng **không để profile production tự bật credentials trên PR job**.
+Maven `-Pprod` and `<profiles>` have activation rules based on OS/JDK/env/properties. Gradle has no native Maven profiles: use Gradle Providers and project properties to model each decision explicitly, **without allowing a production profile to auto-enable credentials on PR jobs**.
 
-Ví dụ Gradle Kotlin DSL mảnh:
+Gradle Kotlin DSL fragment example:
 
 ~~~kotlin
 val environmentName = providers
@@ -738,23 +738,23 @@ tasks.register("showEnvironment") {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew showEnvironment -PenvironmentName=staging
 ~~~
 
-Task in:
+Task prints:
 
 ~~~text
 ENV=staging
 ~~~
 
-Với dự án thật, các settings liên quan repositories, Java toolchains và publishing phải được kiểm tra từng profile, không chỉ ánh xạ tên `-Pprod` thành một Gradle property.
+In real projects, inspect settings across repositories, Java toolchains, and publishing per profile rather than simply mapping `-Pprod` to a single Gradle property.
 
-### 8.3. Resources filtering
+### 8.3. Resource Filtering
 
-Maven Resources Plugin có thể thay template variables; Java plugin của Gradle **không tự áp Maven filtering rules**. Ví dụ:
+The Maven Resources Plugin substitutes template variables; Gradle's Java plugin **does not apply Maven filtering rules automatically**. Example:
 
 `src/main/resources/build-info.properties`:
 
@@ -762,7 +762,7 @@ Maven Resources Plugin có thể thay template variables; Java plugin của Grad
 releaseVersion=${releaseVersion}
 ~~~
 
-Mảnh Gradle:
+Gradle fragment:
 
 ~~~kotlin
 tasks.processResources {
@@ -778,11 +778,11 @@ tasks.processResources {
 }
 ~~~
 
-Kiểm chứng **bytes thực tế** trong `build/resources/main/build-info.properties` hoặc packaged JAR, vì syntax filter/escaping/encoding có thể khác Maven. Không đặt secrets hoặc current timestamp vào filtered resource như một mặc định.
+Verify **actual bytes** inside `build/resources/main/build-info.properties` or the packaged JAR, as filter syntax, escaping, and encoding can differ from Maven. Never inject secrets or current timestamps into filtered resources by default.
 
-### 8.4. Generated sources
+### 8.4. Generated Sources
 
-Maven build-helper, protobuf, OpenAPI, JAXB, Ant custom codegen hoặc annotation processors có thể tạo Java code trước compile. Gradle cần một **producer task** có declared inputs/outputs rồi wire source directory Provider vào `sourceSets`. Đừng để Gradle phụ thuộc `target/generated-sources` còn sót từ lần Maven build trước: clean CI sẽ không có nó.
+Maven build-helper, protobuf, OpenAPI, JAXB, Ant custom codegen, or annotation processors can generate Java code before compilation. Gradle requires a **producer task** with declared inputs/outputs, wiring its output directory Provider into `sourceSets`. Never let Gradle rely on leftover `target/generated-sources` from an earlier Maven build: clean CI will lack it.
 
 ~~~text
 generateSources (tracked inputs -> output dir)
@@ -794,17 +794,17 @@ sourceSets.main.java.srcDir(generatedOutputProvider)
 compileJava -> classes -> jar
 ~~~
 
-### 8.5. Integration tests/Failsafe
+### 8.5. Integration Tests / Failsafe
 
-Maven Surefire thường chạy unit tests ở phase `test`; Maven Failsafe được bind cho integration-test/verify và có thể setup/cleanup servers. Trong Gradle:
-- Default `test` không tự chứa integration suite khác.
-- Tạo thêm JVM Test Suite hoặc source set + Test task.
-- Additional suite thường cần `implementation(project())` để test production code.
-- Nối `integrationTest` vào `check` bằng `dependsOn`.
-- Nếu cần teardown server ngay cả khi test fail, dùng `finalizedBy(cleanupTask)`.
-- `shouldRunAfter` chỉ áp ordering khi tasks cùng được chọn, **không** kéo task tự chạy.
+Maven Surefire usually runs unit tests in `test`; Maven Failsafe binds to `integration-test`/`verify` and can manage server setup/teardown. In Gradle:
+- Default `test` does not automatically include separate integration suites.
+- Add a JVM Test Suite or separate source set + `Test` task.
+- Additional suites typically need `implementation(project())` to test production code.
+- Wire `integrationTest` into `check` via `dependsOn`.
+- When teardown must run even if tests fail, use `finalizedBy(cleanupTask)`.
+- `shouldRunAfter` applies ordering only when both tasks are selected; it does **not** pull a task into the run.
 
-Mảnh Kotlin DSL (trong project có Java/JVM Test Suite support):
+Kotlin DSL fragment (in a project with Java/JVM Test Suite support):
 
 ~~~kotlin
 testing {
@@ -823,11 +823,11 @@ tasks.named("check") {
 }
 ~~~
 
-Check XML reports và test counts; `BUILD SUCCESSFUL` với `NO-SOURCE` **không** chứng minh migration integration tests đã xong.
+Inspect XML reports and test counts; `BUILD SUCCESSFUL` with `NO-SOURCE` does **not** prove integration test migration succeeded.
 
-## 9. Ant local dependencies, Ivy, targets và file operations
+## 9. Ant Local Dependencies, Ivy, Targets, and File Operations
 
-### Ant jars tạm thời
+### Temporary Ant JARs
 
 Ant XML:
 
@@ -847,43 +847,43 @@ dependencies {
 }
 ~~~
 
-File dependencies không có Maven POM/transitive metadata và dễ lỗi runtime, vì vậy đây là bước chuyển tiếp. Đích cuối là `implementation("group:artifact:version")` từ repository được kiểm soát, với dependency locking/verification khi cần.
+File dependencies lack Maven POM/transitive metadata and are fragile at runtime, so treat this as transitional. The end goal is `implementation("group:artifact:version")` from controlled repositories with dependency locking/verification as needed.
 
 ### Ant Ivy
 
-Map Ivy configurations và repository patterns sang Gradle dependency configurations/Ivy repository. Ant `retrieve` thường copy JAR vào local `lib`; Gradle thường dùng dependency cache trực tiếp, không cần copy. Nếu external compiler/tool yêu cầu file layout cụ thể, viết `Copy` task với declared inputs/outputs và review dependency paths.
+Map Ivy configurations and repository patterns to Gradle dependency configurations and Ivy repositories. Ant `retrieve` often copies JARs into a local `lib` folder; Gradle resolves directly from its dependency cache without copying. If external compilers/tools demand a specific directory layout, write a `Copy` task with declared inputs/outputs and review dependency paths.
 
-### Ant tasks
+### Ant Tasks
 
-| Ant element | Gradle thường dùng |
+| Ant Element | Common Gradle Equivalent |
 | --- | --- |
-| `<javac>` | `JavaCompile`/Java plugin. |
-| `<copy>` | `Copy`/`processResources`. |
-| `<delete>` | `Delete`/`clean`. |
-| `<jar>`, `<zip>`, `<tar>` | `Jar`/`Zip`/`Tar`. |
+| `<javac>` | `JavaCompile` / Java plugin. |
+| `<copy>` | `Copy` / `processResources`. |
+| `<delete>` | `Delete` / `clean`. |
+| `<jar>`, `<zip>`, `<tar>` | `Jar` / `Zip` / `Tar`. |
 | `<unzip>` | `Copy` + `zipTree(...)`. |
 | `<junit>` | `Test` task. |
-| `<exec>` | `Exec`, `JavaExec` hoặc custom task type. |
-| `<checksum>` | Custom verifier/Java API hoặc Gradle plugin. |
-| `<ant>`/`<antcall>` | Project/task dependencies hoặc bridge import. |
+| `<exec>` | `Exec`, `JavaExec`, or custom task type. |
+| `<checksum>` | Custom verifier / Java API or Gradle plugin. |
+| `<ant>`/`<antcall>` | Project/task dependencies or bridge import. |
 
-Khi port, kiểm tra globs, relative paths, encoding, line endings, file modes, duplicate handling, Ant properties và environment. Một task `doLast { ant.copy(...) }` có thể chạy nhưng không khai báo file inputs/outputs, làm incremental builds/cache không chính xác. Đích tốt nhất thường là native task types + Providers.
+When porting, inspect globs, relative paths, encodings, line endings, file modes, duplicate handling, Ant properties, and environment variables. A task using `doLast { ant.copy(...) }` may run yet declares no file inputs/outputs, breaking incremental builds and caching. Native task types + Providers are usually the best destination.
 
-## 10. Packaging và publication: “artifact giống” nghĩa gì?
+## 10. Packaging and Publication: What Does “Same Artifact” Mean?
 
-Maven/Ant và Gradle có thể tạo JAR/WAR/ZIP khác nhau một chút. Kiểm tra theo nhiều tầng:
+Maven/Ant and Gradle may produce slightly different JAR/WAR/ZIP files. Verify across multiple layers:
 
-1. **Public API & runtime behavior:** classes có đủ, app chạy được, external consumer kết nối được.
-2. **Archive structure:** `META-INF/MANIFEST.MF`, service loaders, application scripts, properties, resource paths.
-3. **Dependency distribution:** runtime libraries có đủ, fat JAR relocations/service descriptors đúng nếu dùng Shade/Shadow.
-4. **Publication contract:** `group:artifactId:version`, POM scopes, Gradle Module Metadata, classifiers `sources`/`javadoc`, signatures.
-5. **Byte reproducibility:** SHA-256 nếu release policy thật sự yêu cầu bit-for-bit identity.
+1. **Public API & runtime behavior:** all classes present, app runs, external consumers link cleanly.
+2. **Archive structure:** `META-INF/MANIFEST.MF`, service loaders, launch scripts, properties, resource paths.
+3. **Dependency distribution:** runtime libraries complete, fat-JAR relocations/service descriptors intact if using Shade/Shadow.
+4. **Publication contract:** `group:artifactId:version`, POM scopes, Gradle Module Metadata, `sources`/`javadoc` classifiers, signatures.
+5. **Byte reproducibility:** SHA-256 if release policy strictly requires bit-for-bit identity.
 
-Maven Assembly descriptors và Shade relocation config không được tự chuyển bởi `gradle init`. Với Application plugin `distZip` sẽ tạo launch scripts và runtime libs; plain `jar` của app **không tự đóng mọi runtime dependencies**. Nếu Maven cũ tạo executable fat JAR, phải thiết kế artifact tương ứng rõ ràng.
+Maven Assembly descriptors and Shade relocation configs are not converted automatically by `gradle init`. With the Application plugin, `distZip` packages launch scripts and runtime libs; a plain app `jar` **does not bundle runtime dependencies**. If legacy Maven produced an executable fat JAR, design the corresponding Gradle artifact explicitly.
 
-### Maven Publish khi cần
+### Maven Publish When Needed
 
-Mảnh Gradle Kotlin DSL cho Java library (hợp nhất vào build file phù hợp, không để hai `plugins` blocks):
+Gradle Kotlin DSL fragment for a Java library (merge into the right build file; never have two `plugins` blocks):
 
 ~~~kotlin
 plugins {
@@ -915,37 +915,37 @@ publishing {
 }
 ~~~
 
-Đây là **mảnh mở rộng**, không thuộc lab Maven đơn giản trước đó. Chỉ thêm sources/javadoc nếu baseline publication cần; đừng tự mở rộng classifiers khi parity policy còn chưa quyết.
+This is an **extension fragment**, not part of the simple Maven lab earlier. Include sources/javadoc only if baseline publications require them; avoid adding extra classifiers before parity policy is settled.
 
 ~~~bash
 ./gradlew publishMavenJavaPublicationToStagingRepository
 ~~~
 
-Sau publication, hãy dùng **external consumer** resolve artifact từ staging file repo và kiểm tra Maven POM/Gradle Module Metadata, vì Gradle `project(":core")` dependency nội bộ không thay thế kiểm thử published metadata. Gradle-generated POM có thể không giống text POM Maven ban đầu; cần so consumer semantics, không mặc định byte equality.
+After publishing, have an **external consumer** resolve the artifact from the staging file repo and inspect the Maven POM / Gradle Module Metadata—an internal `project(":core")` dependency does not test published metadata. A Gradle-generated POM may differ textually from Maven's original POM; compare consumer semantics rather than assuming byte equality.
 
-Không dùng cả Maven deploy và Gradle publish **đẩy hai JAR khác bytes cùng một release version** lên production repository trong thời gian shadow CI. Một release chỉ có **một publisher**.
+Never let both Maven deploy and Gradle publish **push two byte-different JARs under the same release version** to a production repository during shadow CI. Each release has **one publisher**.
 
-## 11. Ma trận kiểm chứng trước cutover
+## 11. Pre-Cutover Verification Matrix
 
-| Mục | Maven/Ant baseline | Gradle candidate | PASS khi |
+| Item | Maven/Ant Baseline | Gradle Candidate | PASS When |
 | --- | --- | --- | --- |
-| Tools | Maven/Ant/JDK versions. | Wrapper/JDK versions. | Pin, hiểu mọi khác biệt. |
-| Source/codegen | Java/resources/generated source paths. | sourceSets/task graph. | Không mất file/generator. |
-| Unit tests | Test count, pass/fail/skip. | Test reports. | Counts và contract tương đương. |
-| Integration tests | Failsafe/custom targets. | Gradle suite/Test tasks. | Có setup/teardown, gates. |
-| Dependency tree | Compile/runtime selected versions. | Gradle configurations. | Không missing/transitive drift bất ngờ. |
-| Behavior | CLI expected stdout/exit. | CLI expected stdout/exit. | Golden tests match. |
-| Artifact structure | JAR/WAR/ZIP list/manifest. | Gradle archives. | Required entries và metadata đủ. |
-| Publishing | GAV, POM, signatures/classifiers. | MavenPublication. | Consumers resolve đúng. |
-| CI/CD | Commands/approvals/secrets. | Tasks/jobs/release scopes. | Không mất gate hay lộ quyền. |
-| Clean build | No hidden local prerequisites. | Fresh Gradle workspace. | Không dựa `target/`/Ant old outputs. |
-| Cache | Legacy behavior. | Up-to-date/Build Cache. | Correctness không đổi khi reuse. |
+| Tools | Maven/Ant/JDK versions. | Wrapper/JDK versions. | Pinned; every difference understood. |
+| Source/codegen | Java/resources/generated source paths. | `sourceSets`/task graph. | No lost files or generators. |
+| Unit tests | Test counts, pass/fail/skip. | Test reports. | Counts and contract equivalent. |
+| Integration tests | Failsafe/custom targets. | Gradle suites/`Test` tasks. | Setup/teardown and gates intact. |
+| Dependency tree | Compile/runtime selected versions. | Gradle configurations. | No missing or unexpected transitive drift. |
+| Behavior | Expected CLI stdout/exit codes. | Expected CLI stdout/exit codes. | Golden tests match. |
+| Artifact structure | JAR/WAR/ZIP entry lists/manifests. | Gradle archives. | Required entries and metadata complete. |
+| Publishing | GAV, POM, signatures/classifiers. | `MavenPublication`. | Consumers resolve properly. |
+| CI/CD | Commands/approvals/secrets. | Tasks/jobs/release scopes. | No lost gates or leaked permissions. |
+| Clean build | No hidden local prerequisites. | Fresh Gradle workspace. | No reliance on stale `target/`/Ant outputs. |
+| Cache | Legacy behavior. | Up-to-date/Build Cache. | Correctness preserved on cache reuse. |
 
-Ghi mỗi dòng `PASS`, `FAIL` hoặc `ACCEPTED DIFFERENCE` kèm evidence/owner. Đừng ép tất cả JAR SHA phải giống nếu baseline không có byte-reproducibility policy, nhưng cũng không chấp nhận các class/resource quan trọng bị mất.
+Mark each row `PASS`, `FAIL`, or `ACCEPTED DIFFERENCE` with evidence and owner. Do not require identical JAR SHAs if the baseline has no byte-reproducibility policy, yet never accept missing critical classes or resources.
 
-## 12. CI shadow build: chạy hai tool trên cùng Git SHA
+## 12. Shadow CI Build: Running Both Tools on the Same Git SHA
 
-Ví dụ GitHub Actions cho **Maven lab**:
+GitHub Actions example for the **Maven lab**:
 
 ~~~yaml
 name: Maven to Gradle parity
@@ -1010,125 +1010,125 @@ jobs:
           if-no-files-found: ignore
 ~~~
 
-Tại đây:
-- Maven và Gradle cùng checkout commit, hai output directories khác nhau.
-- `diff -u` là **hard gate về Java stdout**.
-- JAR entry lists được lưu để review, chưa ép giống 100% vì manifest/metadata có thể khác hợp lệ.
-- Runner phải có Maven (GitHub-hosted Ubuntu thường có; tự pin/validate hoặc dùng Maven Wrapper trong production).
-- `setup-gradle@v6` chỉ setup/caching/wrapper validation; không tự tạo Gradle build.
-- `mvn clean verify` được chọn trước `./gradlew clean check assemble` nhưng vẫn cần xem JUnit reports để bảo đảm tests thực sự chạy.
-- Không cấp publishing credentials trong PR parity workflow.
-- Với Ant, thay Maven step bằng `ant -f build.xml clean package` và so `ANT_MIGRATION_OK=Ada`; đừng copy lệnh Maven nguyên xi.
-- Trong production nên pin actions SHA đã review, bảo vệ `main`/workflows bằng required checks/reviews.
+Here:
+- Maven and Gradle operate on the exact same checked-out commit using separate output directories.
+- `diff -u` acts as a **hard gate on Java stdout**.
+- Sorted JAR entry lists are archived for review without forcing 100% byte equality since manifests/metadata can validly differ.
+- The runner must provide Maven (GitHub-hosted Ubuntu typically includes it; pin/validate or use Maven Wrapper in production).
+- `setup-gradle@v6` handles setup, caching, and wrapper validation; it does not create a Gradle build itself.
+- `mvn clean verify` runs before `./gradlew clean check assemble`, yet still inspect JUnit reports to confirm tests executed.
+- Never supply publishing credentials to PR parity workflows.
+- For Ant, swap the Maven step for `ant -f build.xml clean package` and compare `ANT_MIGRATION_OK=Ada`; do not copy Maven commands verbatim.
+- In production, pin actions to reviewed commit SHAs and protect `main`/workflows with required checks and reviews.
 
-## 13. Cutover có kiểm soát, rollback và trách nhiệm
+## 13. Controlled Cutover, Rollback, and Accountability
 
-### Chiến lược theo module
+### Module-by-Module Strategy
 
-1. Chọn module lá có ít dependencies, xác nhận baseline.
-2. Port Java compile/resources/tests; Gradle và Maven/Ant cùng chạy.
-3. Map dependencies, BOM, exclusions và publication metadata.
-4. Chuyển generators, integration suites và custom build goals.
-5. So parities ở CI, thêm regression tests cho từng lệch trước đó.
-6. Chạy Gradle như required verification gate.
-7. Xác định một publisher duy nhất cho mỗi release tag/version.
-8. Giữ Maven/Ant làm fallback trong migration window.
-9. Sau đủ số release/CI runs thành công, mới dọn build cũ và scripts tương ứng.
-10. Ghi documented rollback trigger và command.
+1. Start with a leaf module with few dependencies; confirm its baseline.
+2. Port Java compile/resources/tests; run Gradle and Maven/Ant in parallel.
+3. Map dependencies, BOMs, exclusions, and publication metadata.
+4. Port code generators, integration suites, and custom build goals.
+5. Compare parity in CI and add regression tests for any observed drift.
+6. Promote Gradle to a required verification gate.
+7. Designate a single publisher for every release tag/version.
+8. Retain Maven/Ant as fallback during the migration window.
+9. Remove old build files and scripts only after enough successful releases/CI runs.
+10. Document rollback triggers and commands.
 
-### Khi phải rollback
+### When Rollback Is Necessary
 
-- Dừng Gradle publication/deployment.
-- Giữ Git SHA, logs, test reports, artifacts và dependency graphs.
-- Chạy Maven/Ant baseline từ exact source revision để xác định regression.
-- Khôi phục old CI job qua review/approval, không lộ secrets cho PR.
-- Nếu version mới đã publish vào immutable Maven repo, không overwrite cùng GAV bằng bytes khác; dùng version mới hoặc incident policy.
-- Thêm parity regression test trước khi thử cutover lại.
+- Halt Gradle publication/deployment.
+- Preserve the Git SHA, logs, test reports, artifacts, and dependency graphs.
+- Run the Maven/Ant baseline from the exact source revision to pinpoint the regression.
+- Restore the old CI job via review/approval without exposing secrets to PRs.
+- If a new version was already published to an immutable Maven repo, do not overwrite the same GAV with different bytes; bump to a new version or follow incident policy.
+- Add a parity regression test before attempting cutover again.
 
-Đây là quá trình **giảm rủi ro**, không phải thất bại: khả năng rollback chủ động là tiêu chí của một migration có kiểm chứng.
+Rollback is **risk mitigation**, not failure: maintaining an actionable rollback path is a hallmark of a verified migration.
 
 ## 14. Troubleshooting
 
-| Lỗi | Nguyên nhân | Giải pháp |
+| Failure | Cause | Solution |
 | --- | --- | --- |
-| `gradle init` tạo files nhưng thiếu assembly | Maven Assembly không tự chuyển. | Chọn Application/Distribution/Zip/Jar tasks theo artifact contract. |
-| Maven `verify` có integration tests, Gradle `check` không | Test Suite chưa được khai báo/nối graph. | Integration suite + dependsOn check. |
-| Gradle JUnit test `NO-SOURCE` | Source dirs/JUnit setup không đúng. | Kiểm tra `src/test/java`, reports, task inputs. |
-| Gradle JUnit5 không chạy | Thiếu Jupiter/runtime Launcher/useJUnitPlatform. | Cấu hình đúng dependencies/Test task. |
-| Build pass nhưng runtime ClassNotFound | Maven compile/runtime scopes chuyển sai. | `dependencies`/`dependencyInsight` và runtimeClasspath. |
-| BOM versions đổi | `dependencyManagement` chưa chuyển. | `platform` + kiểm tra selected versions. |
-| `api`/`implementation` làm client compile sai | Published compile API khác Maven. | Dùng `java-library`, inspect POM/Module Metadata. |
-| Maven parent properties thiếu | Parent inheritance chưa port. | Convention plugins, constraints/platform. |
-| Maven profiles không có ở Gradle | Gradle dùng project properties, không có native Maven profiles. | Model build flavor bằng Providers và CI flags. |
-| Resource vẫn chứa template token | Gradle chưa filtering hoặc syntax khác. | ProcessResources + byte-level tests. |
-| Codegen chạy Maven nhưng không chạy Gradle | Chưa tạo/wire producer task. | Declare inputs/outputs và generated source Provider. |
-| `ant.importBuild` không dùng Configuration Cache được | Ant import hiện không hỗ trợ. | Bridge tạm, chuyển native Gradle tasks. |
-| Ant `clean` trùng Gradle task | Apply native plugin khi còn Ant import. | Rename target hoặc bỏ import khi thay native. |
-| Gradle lib folder thiếu JAR | FileTree/Ivy dependency migration sai. | Migrate metadata, resolve graph. |
-| `target/` khác `build/` | Output convention thay. | Update consumer hoặc compatibility copy task. |
-| JAR SHA khác nhưng Java behavior giống | Manifest/entry order/timestamps khác. | So structural/consumer contract, pin reproducibility nếu cần. |
-| CI Gradle nhanh nhưng chưa chạy tests | `SKIPPED`/`NO-SOURCE`/task selection sai. | Kiểm tra test reports và required tasks. |
-| Gradle publication Maven GAV không đúng | project.name, group/version, artifactId khác. | Set MavenPublication tường minh và consumer test. |
-| Maven Local che lỗi production repo | Có artifact cũ trong `~/.m2`. | Clean external consumer và staging repo. |
-| CI hai builds upload cùng release version | Migration shadow pipeline vẫn có hai publishers. | Verification-only shadow, một publisher. |
-| Cache output sai | Input/output tracking thiếu hoặc nondeterministic. | No-cache control, sửa task model. |
-| Java toolchain trên CI không phù hợp | Gradle/JDK compatibility/version khác. | Pin Wrapper và Java 17 toolchain. |
+| `gradle init` generates files but omits assembly | Maven Assembly is not auto-converted. | Choose Application/Distribution/Zip/Jar tasks per artifact contract. |
+| Maven `verify` ran integration tests, Gradle `check` didn't | Test suite wasn't declared/wired into graph. | Add integration suite + `dependsOn` `check`. |
+| Gradle JUnit task reports `NO-SOURCE` | Wrong source dirs or JUnit setup. | Check `src/test/java`, reports, task inputs. |
+| Gradle JUnit 5 fails to run | Missing Jupiter / runtime launcher / `useJUnitPlatform`. | Configure dependencies and `Test` task properly. |
+| Build passes yet runtime throws `ClassNotFoundException` | Maven compile/runtime scopes mis-mapped. | Check `dependencies`/`dependencyInsight` and `runtimeClasspath`. |
+| BOM versions drifted | `dependencyManagement` not converted. | Use `platform` + verify selected versions. |
+| `api`/`implementation` breaks client compile | Published compile API differs from Maven. | Use `java-library`; inspect POM/Module Metadata. |
+| Missing Maven parent properties | Parent inheritance not ported. | Use convention plugins, constraints/platforms. |
+| Maven profiles missing in Gradle | Gradle uses project properties, not native Maven profiles. | Model build flavors with Providers and CI flags. |
+| Resources still contain template tokens | Missing Gradle filtering or syntax mismatch. | Configure `processResources` + byte-level tests. |
+| Codegen runs in Maven, missing in Gradle | Producer task not defined/wired. | Declare inputs/outputs and generated-source Provider. |
+| `ant.importBuild` incompatible with Configuration Cache | Ant import currently lacks CC support. | Use as temporary bridge; move to native Gradle tasks. |
+| Ant `clean` collides with Gradle task | Native plugin applied alongside Ant import. | Rename target or drop import when going native. |
+| Gradle `lib` folder missing JARs | `FileTree`/Ivy dependency migration mistake. | Migrate metadata and inspect resolved graph. |
+| `target/` differs from `build/` | Output convention changed. | Update consumers or add a compatibility copy task. |
+| JAR SHA differs, Java behavior identical | Manifest/entry order/timestamps differ. | Compare structural/consumer contracts; configure reproducibility if needed. |
+| CI Gradle finishes fast without running tests | `SKIPPED`/`NO-SOURCE`/wrong task selection. | Check test reports and required tasks. |
+| Gradle publication Maven GAV wrong | `project.name`, `group`/`version`, or `artifactId` differs. | Set `MavenPublication` explicitly and run consumer tests. |
+| Maven Local hides production repo bugs | Stale artifacts in `~/.m2`. | Test with a clean external consumer and staging repo. |
+| CI uploads from two builds for one release version | Shadow pipeline still has two publishers. | Make shadow verification-only; keep one publisher. |
+| Wrong cache output | Missing input/output tracking or nondeterminism. | Run `--no-build-cache` control; fix task model. |
+| CI Java toolchain fails | Gradle/JDK compatibility/version mismatch. | Pin Wrapper and Java 17 toolchain. |
 
-## 15. Checklist và câu hỏi tự kiểm tra
+## 15. Checklist and Self-Check Questions
 
-Checklist trước khi tuyên bố `MIGRATION=PASS`:
+Checklist before declaring `MIGRATION=PASS`:
 
-- [ ] Baseline chụp đúng Git commit, Maven/Ant/JDK versions.
-- [ ] Effective POM/Ant targets, active profiles và dependencies được liệt kê.
-- [ ] Source/test/resource/generated paths được giữ hoặc thay có lý do.
-- [ ] Maven scopes/BOM/exclusions và Ant local jars/Ivy được map.
-- [ ] Toolchain Java 17 và encoding/annotation processors phù hợp.
-- [ ] Unit/integration tests được phát hiện và chạy đủ.
-- [ ] `check` gồm tất cả required quality gates.
-- [ ] Java stdout và exit codes được so tự động.
-- [ ] JAR/WAR/ZIP entries, manifest và runtime dependencies được kiểm tra.
-- [ ] POM/Gradle Module Metadata và external consumer resolution được test.
-- [ ] Không phụ thuộc Maven `target/` outputs cũ trong clean Gradle CI.
-- [ ] Ant bridge không bị nhầm với native migration hoàn tất.
-- [ ] CI shadow chỉ verify, không publish trùng GAV.
-- [ ] Những khác biệt chấp nhận được có owner approval.
-- [ ] Rollback plan và protected release credentials đã rõ.
+- [ ] Baseline captured with exact Git commit, Maven/Ant/JDK versions.
+- [ ] Effective POM / Ant targets, active profiles, and dependencies listed.
+- [ ] Source/test/resource/generated paths preserved or intentionally changed.
+- [ ] Maven scopes/BOMs/exclusions and Ant local JARs/Ivy mapped.
+- [ ] Java 17 toolchain, encoding, and annotation processors verified.
+- [ ] Unit and integration tests discovered and run completely.
+- [ ] `check` covers all required quality gates.
+- [ ] Java stdout and exit codes compared automatically.
+- [ ] JAR/WAR/ZIP entries, manifests, and runtime dependencies inspected.
+- [ ] POM / Gradle Module Metadata and external consumer resolution tested.
+- [ ] Clean Gradle CI has no hidden reliance on old Maven `target/` outputs.
+- [ ] Ant bridge is not mistaken for completed native migration.
+- [ ] Shadow CI only verifies and never double-publishes the same GAV.
+- [ ] Accepted differences have explicit owner approval.
+- [ ] Rollback plan and protected release credentials are clear.
 
-Câu hỏi:
-1. Vì sao một Gradle build xanh chưa chứng minh migration đúng?
-2. Maven `verify` và Gradle `check` khác nhau thế nào?
-3. Gradle Init không tự chuyển những Maven plugin behavior nào?
-4. Vì sao phải đọc `effective-pom` khi dự án dùng parent/profiles?
-5. Maven `compile` map sang `api` hay `implementation` khi nào?
-6. `platform` và `enforcedPlatform` khác gì?
-7. Maven reactor `<modules>` có cùng nghĩa với parent POM không?
-8. Ant `ant.importBuild` dùng để làm gì và có hỗ trợ Configuration Cache không?
-9. Vì sao Ant `build`/`clean` có thể đụng task names Gradle?
-10. Vì sao nên giữ `src/legacy` trước khi đổi layout?
-11. Gradle `test` có tự chạy Maven Failsafe integration tests không?
-12. Tại sao generated sources cần producer task?
-13. Byte-identical JAR khác behavioral parity ở điểm nào?
-14. Một `jar tf` diff có đủ chứng minh published Maven POM đúng không?
-15. Vì sao phải kiểm thử external consumer từ staging repo?
-16. Tại sao không cho cả Maven và Gradle deploy cùng immutable GAV?
-17. Điều kiện nào khiến bạn **không** cutover dù Gradle `build` thành công?
-18. Khi Gradle release artifact đã publish sai, rollback cần bảo vệ điều gì?
+Questions:
+1. Why doesn't a green Gradle build alone prove a migration is correct?
+2. How do Maven `verify` and Gradle `check` differ?
+3. Which Maven plugin behaviors does `gradle init` not convert automatically?
+4. Why read `effective-pom` when a project uses parents/profiles?
+5. When does Maven `compile` map to `api` vs `implementation`?
+6. How do `platform` and `enforcedPlatform` differ?
+7. Do Maven reactor `<modules>` mean the same thing as a parent POM?
+8. What is `ant.importBuild` used for, and does it support Configuration Cache?
+9. Why can Ant `build`/`clean` collide with Gradle task names?
+10. Why keep `src/legacy` initially before changing directory layout?
+11. Does Gradle `test` automatically run Maven Failsafe integration tests?
+12. Why do generated sources need a producer task?
+13. How does a byte-identical JAR differ from behavioral parity?
+14. Is a `jar tf` diff enough to prove a published Maven POM is right?
+15. Why test an external consumer against a staging repo?
+16. Why forbid both Maven and Gradle from deploying the same immutable GAV?
+17. Which conditions prevent cutover even when Gradle `build` succeeds?
+18. When a Gradle release artifact was published wrongly, what must rollback protect?
 
-## 16. Tài liệu chính thức
+## 16. Official Documentation
 
-- [Gradle — Migrating Builds From Apache Maven](https://docs.gradle.org/current/userguide/migrating_from_maven.html): Maven lifecycle, dependencies/BOMs, profiles, integration tests, plugins.
+- [Gradle — Migrating Builds From Apache Maven](https://docs.gradle.org/current/userguide/migrating_from_maven.html): Maven lifecycles, dependencies/BOMs, profiles, integration tests, plugins.
 - [Gradle — Migrating Builds From Apache Ant](https://docs.gradle.org/current/userguide/migrating_from_ant.html): Ant import, staged migration, Ivy, file tasks, Configuration Cache limitation.
-- [Gradle — Using Ant from Gradle](https://docs.gradle.org/current/userguide/ant.html): `ant.importBuild` và task dependencies.
+- [Gradle — Using Ant from Gradle](https://docs.gradle.org/current/userguide/ant.html): `ant.importBuild` and task dependencies.
 - [Gradle — Build Init Plugin](https://docs.gradle.org/current/userguide/build_init_plugin.html): `gradle init` Maven conversion.
-- [Gradle — Building Java Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): sourceSets, Java compile, lifecycle tasks.
-- [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): Gradle Test/JUnit.
+- [Gradle — Building Java Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): `sourceSets`, Java compilation, lifecycle tasks.
+- [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): Gradle `Test` / JUnit.
 - [Gradle — JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): additional integration suites.
 - [Gradle — Dependency Management](https://docs.gradle.org/current/userguide/dependency_management.html): configurations/version resolution.
-- [Gradle — Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html): Copy/Zip, filtering, file model.
+- [Gradle — Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html): `Copy`/`Zip`, filtering, file model.
 - [Gradle — Maven Publish](https://docs.gradle.org/current/userguide/publishing_maven.html): publications/POM/metadata.
 - [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): pinned distributions/checksums.
 - [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksum/signature policies.
 - [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): task input/output correctness.
 - [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): Maven phases/goals.
 - [Apache Maven — Surefire](https://maven.apache.org/surefire/maven-surefire-plugin/): JUnit provider/reports.
-- [Apache Ant — Manual](https://ant.apache.org/manual/): Ant targets, javac, jar, filesets.
+- [Apache Ant — Manual](https://ant.apache.org/manual/): Ant targets, `javac`, `jar`, filesets.

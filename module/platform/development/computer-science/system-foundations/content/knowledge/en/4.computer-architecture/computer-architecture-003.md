@@ -1,183 +1,183 @@
-# Bus, liên kết điểm tới điểm và truyền dữ liệu giữa các thành phần
+# Buses, Point-to-Point Links, and Data Transfer Between Components
 
-CPU, RAM, bộ điều khiển lưu trữ, card mạng và thiết bị ngoại vi chỉ có thể phối hợp khi chúng trao đổi được dữ liệu và tín hiệu điều khiển. Một phép đọc bộ nhớ, chẳng hạn, không chỉ là “CPU lấy một con số từ RAM”: hệ thống phải xác định địa chỉ, phát yêu cầu, định tuyến yêu cầu đến đúng thiết bị, truyền dữ liệu và báo khi giao dịch hoàn tất.
+The CPU, RAM, storage controllers, network cards, and peripherals can only coordinate when they can exchange data and control signals. A memory read, for example, is not just "the CPU gets a number from RAM": the system must determine the address, issue a request, route the request to the right device, transfer the data, and signal when the transaction completes.
 
-**Bus** và **liên kết điểm tới điểm (point-to-point link)** là hai cách tổ chức đường truyền giữa các thành phần. Bus chia sẻ một tập đường tín hiệu cho nhiều thiết bị; liên kết điểm tới điểm nối trực tiếp hai đầu, hoặc tạo thành mạng chuyển mạch gồm nhiều liên kết như một fabric. Máy tính hiện đại thường kết hợp nhiều kiểu liên kết, thay vì dùng một bus duy nhất cho mọi giao dịch.
+A **bus** and a **point-to-point link** are two ways of organizing communication paths between components. A bus shares a set of signal lines among multiple devices; a point-to-point link connects two endpoints directly, or forms a switched network of multiple links such as a fabric. Modern computers typically combine multiple interconnect types rather than using a single bus for all transactions.
 
-Bài học giải thích cấu trúc bus, cách phân xử quyền sử dụng, các thông số băng thông và độ trễ, cách liên kết điểm tới điểm vận chuyển dữ liệu, cùng những cơ chế như DMA và cache coherence. Qua đó, người học có thể hiểu vì sao một thiết bị nhanh vẫn bị giới hạn bởi đường truyền, vì sao nhiều thiết bị cùng hoạt động có thể tranh chấp băng thông, và cách lần theo đường đi của dữ liệu trong hệ thống máy tính.
+This lesson explains bus structure, how access rights are arbitrated, bandwidth and latency metrics, how point-to-point links transport data, and mechanisms such as DMA and cache coherence. Through this, learners can understand why a fast device can still be limited by its link, why multiple active devices can contend for bandwidth, and how to trace a data path through a computer system.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả bus và phân biệt đường địa chỉ, đường dữ liệu, đường điều khiển.
-2. Giải thích cách bus dùng chung được phân xử và vì sao nhiều thiết bị có thể phải chờ.
-3. Phân biệt băng thông, thông lượng, độ trễ, độ rộng bus và tốc độ truyền.
-4. Mô tả đặc điểm của liên kết điểm tới điểm và mạng liên kết chuyển mạch.
-5. Giải thích cách truyền nối tiếp tốc độ cao, lane, full-duplex, đồng bộ clock và kiểm soát luồng.
-6. Lần theo một giao dịch I/O từ CPU đến thiết bị, bao gồm vai trò của DMA và IOMMU.
-7. Nhận diện ảnh hưởng của cache coherence, NUMA và topology liên kết đến hiệu năng.
-8. Dùng ví dụ PCIe, bộ nhớ, USB và mạng để phân tích giới hạn truyền dữ liệu.
+1. Describe a bus and distinguish address, data, and control lines.
+2. Explain how a shared bus is arbitrated and why multiple devices may have to wait.
+3. Distinguish bandwidth, throughput, latency, bus width, and transfer rate.
+4. Describe the characteristics of point-to-point links and switched interconnect fabrics.
+5. Explain high-speed serial transmission, lanes, full-duplex, clock synchronization, and flow control.
+6. Trace an I/O transaction from the CPU to a device, including the roles of DMA and the IOMMU.
+7. Identify the impact of cache coherence, NUMA, and interconnect topology on performance.
+8. Use PCIe, memory, USB, and networking examples to analyze data-transfer limits.
 
-## 1. Vì sao các thành phần cần liên kết?
+## 1. Why Do Components Need Interconnects?
 
-Một hệ thống máy tính gồm nhiều thành phần có tốc độ và chức năng khác nhau. CPU thực hiện lệnh, RAM lưu dữ liệu đang dùng, SSD giữ dữ liệu lâu dài, card mạng truyền gói tin, GPU xử lý đồ họa và các bộ điều khiển quản lý thiết bị. Các thành phần này cần trao đổi ít nhất ba loại thông tin:
+A computer system consists of many components with different speeds and functions. The CPU executes instructions, RAM stores active data, SSDs retain data long-term, network cards transmit packets, GPUs process graphics, and controllers manage devices. These components must exchange at least three kinds of information:
 
-- **Dữ liệu (data):** byte được đọc từ RAM, khối dữ liệu gửi đến thiết bị, pixel, gói tin.
-- **Địa chỉ hoặc định danh (address/identifier):** cho biết dữ liệu hoặc thiết bị đích nằm ở đâu.
-- **Điều khiển và trạng thái (control/status):** yêu cầu đọc/ghi, xác nhận, báo sẵn sàng, ngắt, lỗi và điều phối giao dịch.
+- **Data:** bytes read from RAM, data blocks sent to a device, pixels, packets.
+- **Address or identifier:** specifies where the data or target device is located.
+- **Control and status:** read/write requests, acknowledgments, ready signals, interrupts, errors, and transaction coordination.
 
-Ví dụ, CPU đọc một giá trị ở địa chỉ bộ nhớ:
+For example, when the CPU reads a value at a memory address:
 
-1. CPU phát sinh địa chỉ ảo trong quá trình thực thi lệnh.
-2. MMU và hệ thống quản lý bộ nhớ chuyển địa chỉ sang vị trí vật lý hoặc phát hiện lỗi trang.
-3. Nếu dữ liệu không có trong cache CPU, yêu cầu có thể đi qua giao diện bộ nhớ đến bộ điều khiển RAM.
-4. Bộ điều khiển bộ nhớ thực hiện thao tác trên kênh DRAM.
-5. Dữ liệu được trả về CPU và có thể được đưa vào cache.
+1. The CPU generates a virtual address during instruction execution.
+2. The MMU and memory management system translate the address to a physical location or detect a page fault.
+3. If the data is not in CPU cache, the request may travel across the memory interface to the RAM controller.
+4. The memory controller performs operations on the DRAM channel.
+5. The data is returned to the CPU and may be placed into cache.
 
-Đường đi thực tế còn phụ thuộc cache, bộ điều khiển, NUMA, kiến trúc SoC và loại giao dịch. Nhưng ví dụ cho thấy **tính toán chỉ là một phần của hoạt động hệ thống; dữ liệu phải đi qua các liên kết có giới hạn vật lý**.
+The actual path also depends on caches, controllers, NUMA, SoC architecture, and transaction type. However, the example shows that **computation is only part of system activity; data must travel across interconnects that have physical limits**.
 
-## 2. Bus là gì?
+## 2. What Is a Bus?
 
-### 2.1. Khái niệm và cấu trúc cơ bản
+### 2.1. Concept and Basic Structure
 
-**Bus** là một tập hợp đường tín hiệu được nhiều thành phần sử dụng theo một quy tắc chung để trao đổi dữ liệu, địa chỉ và tín hiệu điều khiển. Trong mô hình bus hệ thống cổ điển, CPU, bộ nhớ và bộ điều khiển I/O cùng kết nối vào một bus dùng chung.
+A **bus** is a set of signal lines shared by multiple components under a common protocol to exchange data, addresses, and control signals. In the classical system-bus model, the CPU, memory, and I/O controllers connect to one shared bus.
 
-Một bus khái niệm thường được mô tả bằng ba nhóm đường:
+A conceptual bus is typically described by three groups of lines:
 
-| Nhóm đường | Vai trò | Ví dụ |
+| Line group | Role | Example |
 | --- | --- | --- |
-| **Address bus** | Chỉ ra vị trí hoặc thiết bị đích của giao dịch | Địa chỉ ô nhớ hoặc địa chỉ thanh ghi thiết bị |
-| **Data bus** | Mang dữ liệu được đọc hoặc ghi | Giá trị 32 bit được đọc từ bộ nhớ |
-| **Control bus** | Điều khiển loại giao dịch và trạng thái | Read/write, request/grant, ready, interrupt |
+| **Address bus** | Indicates the target location or device of the transaction | Memory cell address or device register address |
+| **Data bus** | Carries the data being read or written | A 32-bit value read from memory |
+| **Control bus** | Controls transaction type and status | Read/write, request/grant, ready, interrupt |
 
 ~~~text
-                  BUS DÙNG CHUNG
+                  SHARED BUS
       Address ───────────────────────────────>
       Data    <──────────────────────────────>
       Control <──────────────────────────────>
 
        ┌─────────┐       ┌─────────┐       ┌──────────┐
-       │   CPU   │       │   RAM   │       │ Bộ điều  │
-       │         │       │         │       │ khiển I/O│
+       │   CPU   │       │   RAM   │       │   I/O    │
+       │         │       │         │       │Controller│
        └────┬────┘       └────┬────┘       └────┬─────┘
             │                │                 │
             └────────────────┴─────────────────┘
-                    Cùng chia sẻ bus
+                    All share the bus
 ~~~
 
-Đây là mô hình logic. Trong phần cứng thật, bus có thể dùng đường riêng cho từng nhóm tín hiệu hoặc ghép kênh (multiplex) địa chỉ và dữ liệu theo thời gian. Một số bus có nhiều đường điều khiển hơn, có clock riêng hoặc dùng tín hiệu vi sai.
+This is a logical model. In real hardware, a bus may use separate wires for each signal group or multiplex addresses and data over time. Some buses have more control lines, a dedicated clock, or differential signaling.
 
-### 2.2. Một giao dịch bus diễn ra thế nào?
+### 2.2. How Does a Bus Transaction Happen?
 
-Một giao dịch đọc khái quát có thể gồm các bước:
+A high-level read transaction can include the following steps:
 
-1. **Yêu cầu:** một thiết bị muốn sử dụng bus.
-2. **Phân xử:** logic phân xử chọn thiết bị được quyền phát giao dịch.
-3. **Địa chỉ và lệnh:** thiết bị chủ (initiator/master trong cách gọi truyền thống) phát địa chỉ và loại giao dịch.
-4. **Chọn thiết bị đích:** thiết bị đích (target/slave trong cách gọi truyền thống) nhận diện địa chỉ thuộc phạm vi của nó.
-5. **Trao đổi dữ liệu:** dữ liệu được truyền theo giao thức, có thể qua một hay nhiều chu kỳ.
-6. **Hoàn tất:** thiết bị đích hoặc bộ điều khiển báo trạng thái hoàn tất, lỗi hoặc yêu cầu chờ.
+1. **Request:** a device wants to use the bus.
+2. **Arbitration:** arbitration logic selects which device gets permission to issue a transaction.
+3. **Address and command:** the initiator (traditionally called master) drives the address and transaction type.
+4. **Target selection:** the target (traditionally called slave) recognizes that the address falls within its range.
+5. **Data exchange:** data is transferred according to the protocol, possibly over one or more cycles.
+6. **Completion:** the target or controller signals completion, error, or wait.
 
-Một số kiến trúc cho phép tách pha địa chỉ và pha dữ liệu, có thể có nhiều giao dịch đang chờ hoặc hoàn tất không theo đúng thứ tự gửi ban đầu. Vì vậy, không phải bus nào cũng hoạt động như một lần “đặt địa chỉ rồi lập tức trả dữ liệu” đơn giản.
+Some architectures allow splitting the address phase and data phase, allowing multiple pending transactions or out-of-order completion relative to the original issue order. Thus, not every bus works like a simple "place address, immediately return data" cycle.
 
-### 2.3. Đường truyền song song và bus rộng
+### 2.3. Parallel Transmission and Wide Buses
 
-Một bus dữ liệu rộng 32 bit có thể mang tối đa 32 bit trong một lần truyền dữ liệu theo thiết kế giao diện. Nếu truyền một từ 32 bit mỗi chu kỳ ở tần số 100 MHz, thông lượng dữ liệu lý thuyết là:
+A 32-bit-wide data bus can carry up to 32 bits in a single data transfer per interface design. If it transfers one 32-bit word per cycle at 100 MHz, the theoretical data throughput is:
 
 \[
-32\ \text{bit} \times 100 \times 10^6\ \text{chu kỳ/s}
+32\ \text{bit} \times 100 \times 10^6\ \text{cycles/s}
 = 3{,}2 \times 10^9\ \text{bit/s}
 \]
 
-Tương đương 400 MB/s theo đơn vị thập phân, nếu mỗi chu kỳ đều truyền đủ một từ và chưa tính overhead.
+This equals 400 MB/s in decimal units, assuming every cycle transfers a full word and excluding overhead.
 
-Tăng độ rộng bus hoặc tần số có thể tăng thông lượng lý thuyết, nhưng cũng làm tăng số đường tín hiệu, yêu cầu định thời và độ phức tạp thiết kế. Khi nhiều đường song song chạy ở tốc độ cao, sai lệch thời gian giữa các đường (skew), nhiễu xuyên âm và chất lượng tín hiệu trở thành thách thức.
+Increasing bus width or frequency can raise theoretical throughput, but also increases signal-line count, timing requirements, and design complexity. When many parallel lines run at high speed, timing skew between lines, crosstalk, and signal integrity become major challenges.
 
-## 3. Phân xử bus và tranh chấp tài nguyên
+## 3. Bus Arbitration and Resource Contention
 
-### 3.1. Vì sao cần phân xử?
+### 3.1. Why Is Arbitration Needed?
 
-Vì bus dùng chung chỉ có thể cho phép các giao dịch nhất định diễn ra đồng thời, nhiều thiết bị có thể cùng muốn truyền. Nếu hai thiết bị cùng điều khiển đường dữ liệu hoặc phát tín hiệu trái ngược vào cùng thời điểm, giao dịch có thể bị sai hoặc gây xung đột điện.
+Because a shared bus can only allow certain transactions to occur at a time, multiple devices may want to transmit simultaneously. If two devices drive data lines or assert conflicting signals at the same time, transactions can be corrupted or cause electrical contention.
 
-**Bus arbitration (phân xử bus)** là cơ chế quyết định thiết bị nào được quyền sử dụng bus tại một thời điểm.
+**Bus arbitration** is the mechanism that decides which device gets permission to use the bus at a given moment.
 
-Các vai trò thường gặp:
+Common roles:
 
-- **Requester:** thiết bị yêu cầu quyền sử dụng.
-- **Arbiter:** logic hoặc bộ điều khiển phân xử yêu cầu.
-- **Grant:** tín hiệu/cơ chế cấp quyền.
-- **Initiator:** thành phần khởi tạo giao dịch.
-- **Target:** thành phần nhận và đáp ứng giao dịch.
+- **Requester:** device requesting usage permission.
+- **Arbiter:** logic or controller that arbitrates requests.
+- **Grant:** permission signal/mechanism.
+- **Initiator:** component that initiates the transaction.
+- **Target:** component that receives and responds to the transaction.
 
-### 3.2. Một số chiến lược phân xử
+### 3.2. Common Arbitration Strategies
 
-| Chiến lược | Cách hoạt động | Ưu điểm | Hạn chế |
+| Strategy | How it works | Advantages | Limitations |
 | --- | --- | --- | --- |
-| **Fixed priority** | Thiết bị có mức ưu tiên cao hơn được chọn trước | Đơn giản, phù hợp giao dịch cần ưu tiên | Thiết bị ưu tiên thấp có thể bị đói (starvation) |
-| **Round-robin** | Luân phiên quyền giữa các requester | Công bằng hơn khi tải tương đương | Không tối ưu cho mọi mức độ khẩn cấp |
-| **Time division** | Mỗi thiết bị được cấp một khe thời gian | Dự đoán được lịch truyền | Có thể lãng phí khe nếu thiết bị không có dữ liệu |
-| **Distributed arbitration** | Các thiết bị phối hợp theo giao thức phân xử phân tán | Có thể giảm phụ thuộc vào một arbiter trung tâm | Thiết kế và đồng bộ phức tạp hơn |
+| **Fixed priority** | Higher-priority device is chosen first | Simple; suited for priority-sensitive transactions | Lower-priority devices can suffer starvation |
+| **Round-robin** | Rotates permission among requesters | Fairer under similar loads | Not optimal for every urgency level |
+| **Time division** | Each device gets a dedicated time slot | Predictable transmission schedule | Can waste slots if a device has no data |
+| **Distributed arbitration** | Devices coordinate via a distributed arbitration protocol | Can reduce reliance on a central arbiter | More complex design and synchronization |
 
-Ví dụ round-robin với ba requester A, B, C:
+Round-robin example with three requesters A, B, C:
 
 ~~~text
-Lượt 1: A → B → C → A → B → C → ...
-         ↑
-       bắt đầu từ A
+Turn 1: A → B → C → A → B → C → ...
+        ↑
+      starts at A
 
-Nếu A vừa truyền xong, quyền kế tiếp chuyển sang B.
+If A just finished transmitting, the next turn goes to B.
 ~~~
 
-Một hệ thống thực tế có thể dùng nhiều cấp ưu tiên, hàng đợi và cơ chế preemption tùy yêu cầu. Phân xử ảnh hưởng đến độ trễ chờ trước khi giao dịch bắt đầu, đặc biệt khi bus có tải cao.
+A real system may use multiple priority levels, queues, and preemption mechanisms depending on requirements. Arbitration affects waiting latency before a transaction begins, especially under high bus load.
 
-### 3.3. Bus master và DMA
+### 3.3. Bus Master and DMA
 
-Trong kiến trúc truyền thống, CPU thường là bus master chính. Nhưng để tránh CPU phải sao chép từng byte giữa RAM và thiết bị, bộ điều khiển có thể được cấp quyền khởi tạo giao dịch bộ nhớ. Đây là nền tảng của **DMA (Direct Memory Access)**.
+In traditional architectures, the CPU is usually the primary bus master. However, to avoid having the CPU copy every byte between RAM and a device, a controller can be granted permission to initiate memory transactions. This is the foundation of **DMA (Direct Memory Access)**.
 
-Ví dụ thiết bị mạng nhận một gói tin:
+Example of a network device receiving a packet:
 
-1. Driver chuẩn bị buffer trong RAM và thông tin mô tả buffer.
-2. Driver cấu hình bộ điều khiển mạng với địa chỉ đích và độ dài.
-3. Thiết bị nhận dữ liệu và dùng DMA để ghi vào RAM.
-4. Khi hoàn tất hoặc cần xử lý tiếp, thiết bị phát interrupt hoặc cập nhật completion queue.
-5. CPU xử lý dữ liệu sau khi nhận thông báo.
+1. The driver prepares a buffer in RAM and buffer descriptor metadata.
+2. The driver configures the network controller with the destination address and length.
+3. The device receives data and uses DMA to write it into RAM.
+4. When finished or needing further processing, the device raises an interrupt or updates a completion queue.
+5. The CPU processes the data after receiving the notification.
 
-DMA giảm công việc sao chép trực tiếp của CPU, nhưng không có nghĩa truyền dữ liệu “miễn phí”. DMA vẫn tiêu thụ băng thông bộ nhớ và liên kết I/O; thiết bị cần tuân thủ quy tắc đồng bộ cache và quyền truy cập bộ nhớ.
+DMA reduces direct CPU copying work, but does not mean data transfer is "free." DMA still consumes memory and I/O link bandwidth; devices must obey cache synchronization rules and memory access permissions.
 
-## 4. Băng thông, thông lượng và độ trễ
+## 4. Bandwidth, Throughput, and Latency
 
-Ba chỉ số này mô tả các khía cạnh khác nhau của liên kết.
+These three metrics describe different aspects of an interconnect.
 
-### 4.1. Băng thông (bandwidth)
+### 4.1. Bandwidth
 
-**Băng thông** là khả năng truyền tối đa của một liên kết trong điều kiện được xác định, thường tính bit/s hoặc byte/s. Ví dụ một liên kết có tốc độ danh nghĩa 10 Gbit/s có giới hạn thô khoảng 1,25 GB/s trước khi trừ overhead mã hóa và giao thức.
+**Bandwidth** is the maximum transfer capacity of a link under defined conditions, usually measured in bits/s or bytes/s. For example, a link with a nominal rate of 10 Gbit/s has a raw limit of about 1.25 GB/s before subtracting encoding and protocol overhead.
 
-Băng thông có thể được tính từ số bit truyền mỗi chu kỳ và số chu kỳ mỗi giây:
+Bandwidth can be calculated from bits per transfer and transfers per second:
 
 \[
 BW_{\text{raw}} =
-\text{Số bit mỗi lần truyền} \times
-\text{Số lần truyền mỗi giây}
+\text{Bits per transfer} \times
+\text{Transfers per second}
 \]
 
-Với liên kết nối tiếp, cần tính tốc độ truyền trên mỗi lane, số lane và hiệu suất mã hóa/giao thức.
+For serial links, one must account for the per-lane transfer rate, number of lanes, and encoding/protocol efficiency.
 
-### 4.2. Thông lượng (throughput)
+### 4.2. Throughput
 
-**Thông lượng** là lượng dữ liệu hữu ích thực sự được truyền thành công trong một đơn vị thời gian. Nó thường thấp hơn băng thông danh nghĩa vì phải dành tài nguyên cho:
+**Throughput** is the amount of useful data actually transferred successfully per unit time. It is usually lower than nominal bandwidth because resources are spent on:
 
-- Header, framing và metadata.
-- Mã hóa đường truyền và ký hiệu điều khiển.
-- Acknowledgement, retry và sửa lỗi.
-- Khoảng nghỉ, flow control và thời gian thiết bị không có dữ liệu.
-- Tranh chấp hoặc giới hạn của đầu gửi/đầu nhận.
+- Headers, framing, and metadata.
+- Line encoding and control symbols.
+- Acknowledgments, retries, and error correction.
+- Idle gaps, flow control, and times when the device has no data.
+- Contention or sender/receiver bottlenecks.
 
-Một liên kết 10 Gbit/s không đồng nghĩa ứng dụng luôn nhận được 10 Gbit/s payload.
+A 10 Gbit/s link does not mean the application always achieves 10 Gbit/s of payload.
 
-### 4.3. Độ trễ (latency)
+### 4.3. Latency
 
-**Độ trễ** là thời gian từ khi một yêu cầu hoặc bit dữ liệu bắt đầu đi qua hệ thống đến khi sự kiện đích được quan sát theo mốc đo đã chọn. Một mô hình phân rã đơn giản:
+**Latency** is the time from when a request or data bit begins traversing the system until the target event is observed at the chosen measurement point. A simple breakdown model:
 
 \[
 T_{\text{total}} =
@@ -187,202 +187,202 @@ T_{\text{processing}} +
 T_{\text{queueing}}
 \]
 
-Trong đó:
+Where:
 
-- **Propagation delay:** thời gian tín hiệu lan truyền qua môi trường.
-- **Serialization delay:** thời gian đẩy toàn bộ số bit của gói lên đường truyền.
-- **Processing delay:** thời gian thiết bị kiểm tra header, định tuyến hoặc xử lý.
-- **Queueing delay:** thời gian chờ trong buffer/hàng đợi trước khi được truyền.
+- **Propagation delay:** time for the signal to travel through the medium.
+- **Serialization delay:** time to push all bits of the packet onto the link.
+- **Processing delay:** time for the device to inspect headers, route, or process.
+- **Queueing delay:** time spent waiting in buffers/queues before transmission.
 
-Ví dụ, một gói 1.500 byte trên liên kết 1 Gbit/s cần thời gian serialization tối thiểu:
+For example, a 1,500-byte packet on a 1 Gbit/s link requires a minimum serialization time of:
 
 \[
 \frac{1500 \times 8\ \text{bit}}{10^9\ \text{bit/s}}
 = 12\ \mu s
 \]
 
-Đây chưa tính preamble, framing, propagation, queueing hoặc xử lý. Trên liên kết nhanh hơn, serialization giảm nhưng các thành phần khác vẫn tồn tại.
+This excludes preamble, framing, propagation, queueing, or processing. On faster links, serialization shrinks, but the other components remain.
 
-### 4.4. Vì sao băng thông cao không bảo đảm độ trễ thấp?
+### 4.4. Why High Bandwidth Does Not Guarantee Low Latency
 
-Một liên kết có băng thông cao có thể truyền khối dữ liệu lớn nhanh, nhưng một yêu cầu nhỏ vẫn phải chờ:
+A high-bandwidth link can transfer large data blocks quickly, yet a small request must still wait for:
 
-- Đầu truyền rảnh hoặc có khe thời gian.
-- Hàng đợi được phục vụ.
-- Giao dịch được phân xử.
-- Thiết bị đích xử lý và phản hồi.
-- Các bước xác nhận hoặc retry hoàn tất.
+- The transmitter to become idle or get a time slot.
+- Queues to be drained.
+- The transaction to be arbitrated.
+- The target device to process and respond.
+- Acknowledgment or retry steps to finish.
 
-Một bus có thông lượng trung bình cao vẫn có thể có p99 latency lớn nếu có đợt tải đột biến hoặc thiết bị ưu tiên thấp phải chờ. Vì vậy, ứng dụng tương tác và hệ thống thời gian thực cần quan tâm phân phối độ trễ, không chỉ thông số băng thông tối đa.
+A bus with high average throughput can still exhibit high p99 latency if bursty traffic occurs or lower-priority devices must wait. Therefore, interactive applications and real-time systems must pay attention to latency distributions, not just peak bandwidth numbers.
 
-## 5. Bus dùng chung và liên kết điểm tới điểm
+## 5. Shared Buses vs. Point-to-Point Links
 
-### 5.1. Điểm khác nhau về topology
+### 5.1. Topology Differences
 
-**Bus dùng chung** kết nối nhiều thành phần vào cùng một môi trường truyền. Một giao dịch được quan sát bởi các thiết bị trên bus; chỉ thiết bị đích phù hợp xử lý. Các bên phải tuân theo quy tắc phân xử và chia sẻ băng thông.
+A **shared bus** connects multiple components to the same transmission medium. A transaction is observed by devices on the bus; only the appropriate target processes it. Participants must follow arbitration rules and share bandwidth.
 
-**Liên kết điểm tới điểm** tạo một đường truyền riêng giữa hai đầu. Nếu nhiều thiết bị cần giao tiếp, hệ thống có thể dùng nhiều liên kết hoặc các switch để tạo mạng liên kết (interconnect fabric).
+A **point-to-point link** creates a dedicated path between two endpoints. If multiple devices need to communicate, the system can use multiple links or switches to form an interconnect fabric.
 
 ~~~text
-BUS DÙNG CHUNG
+SHARED BUS
 
  CPU ───────┐
  RAM ───────┼──────── BUS ─────────
  GPU ───────┤
  NIC ───────┘
-     Các thiết bị cùng chia sẻ môi trường truyền
+     Devices share the transmission medium
 
 
-LIÊN KẾT ĐIỂM TỚI ĐIỂM QUA SWITCH
+POINT-TO-POINT LINKS VIA SWITCH
 
  CPU ─────┐
           │
  SSD ─── [Switch / Fabric] ─── GPU
           │
  NIC ─────┘
-     Mỗi nhánh là một liên kết riêng
+     Each branch is a dedicated link
 ~~~
 
-Liên kết riêng có thể giảm tranh chấp giữa các thiết bị trên cùng đường truyền và hỗ trợ nhiều giao dịch đồng thời trên các nhánh khác nhau. Tuy nhiên, switch/fabric vẫn có thể trở thành điểm nghẽn nếu nhiều luồng cùng đi qua một cổng hoặc một đường lên có băng thông giới hạn.
+Dedicated links can reduce contention between devices on the same path and support multiple concurrent transactions on different branches. However, the switch/fabric can still become a bottleneck if multiple flows pass through one port or a bandwidth-limited uplink.
 
-### 5.2. Ưu và nhược điểm
+### 5.2. Advantages and Disadvantages
 
-| Tiêu chí | Bus dùng chung | Point-to-point / fabric |
+| Criterion | Shared bus | Point-to-point / fabric |
 | --- | --- | --- |
-| Kết nối | Nhiều thiết bị chia sẻ đường truyền | Mỗi link nối hai đầu; switch nối nhiều link |
-| Tranh chấp | Nhiều requester phải phân xử cùng bus | Tranh chấp cục bộ tại link/cổng/switch |
-| Khả năng song song | Bị giới hạn bởi bus dùng chung | Nhiều cặp link có thể hoạt động đồng thời |
-| Mở rộng | Thêm thiết bị có thể làm tăng tải và tải điện | Có thể mở rộng qua switch/fabric, nhưng cần quản lý topology |
-| Độ phức tạp | Giao thức bus và phân xử | Routing, switching, flow control, link training |
-| Ví dụ | Bus hệ thống cổ điển, một số bus ngoại vi | PCIe, SATA, nhiều interconnect trong SoC và mạng chuyển mạch |
+| Connectivity | Multiple devices share a transmission path | Each link connects two endpoints; switches connect multiple links |
+| Contention | Multiple requesters arbitrate the same bus | Local contention at link/port/switch |
+| Concurrency | Limited by the shared bus | Multiple link pairs can operate simultaneously |
+| Scalability | Adding devices increases load and electrical loading | Scales via switch/fabric, but requires topology management |
+| Complexity | Bus protocol and arbitration | Routing, switching, flow control, link training |
+| Examples | Classical system bus, some peripheral buses | PCIe, SATA, many SoC interconnects and switched networks |
 
-Bus không hoàn toàn biến mất khỏi máy tính hiện đại. Một hệ thống có thể dùng bus nội bộ trong một khối, liên kết điểm tới điểm giữa các khối, rồi dùng fabric chuyển mạch ở cấp hệ thống.
+Buses have not completely vanished from modern computers. A system may use an internal bus within a block, point-to-point links between blocks, and a switched fabric at the system level.
 
-## 6. Liên kết nối tiếp tốc độ cao
+## 6. High-Speed Serial Links
 
-### 6.1. Serial và parallel
+### 6.1. Serial and Parallel
 
-**Truyền song song (parallel)** dùng nhiều đường dữ liệu để truyền nhiều bit trong một nhịp hoặc một lần truyền. **Truyền nối tiếp (serial)** gửi bit theo chuỗi trên một hoặc một vài cặp đường tốc độ cao.
+**Parallel transmission** uses multiple data lines to transmit multiple bits in one beat or transfer. **Serial transmission** sends bits sequentially over one or a few high-speed line pairs.
 
-| Đặc điểm | Parallel | Serial tốc độ cao |
+| Characteristic | Parallel | High-speed serial |
 | --- | --- | --- |
-| Số đường dữ liệu | Nhiều đường song song | Ít đường hơn cho mỗi lane |
-| Đồng bộ | Cần kiểm soát skew giữa các đường | Thường khôi phục clock hoặc dùng clock nhúng |
-| Ở tốc độ cao | Khó giữ đồng bộ và toàn vẹn tín hiệu trên nhiều đường | Có thể đạt tốc độ cao nhờ SerDes và thiết kế kênh phù hợp |
-| Ví dụ | Một số bus bộ nhớ, giao tiếp song song cũ | PCIe, SATA, USB, Ethernet |
+| Number of data lines | Many parallel lines | Fewer lines per lane |
+| Synchronization | Must control skew across lines | Typically recovers clock or uses embedded clock |
+| At high speed | Hard to maintain sync and signal integrity across many lines | Can reach high speeds via SerDes and proper channel design |
+| Examples | Some memory buses, legacy parallel interfaces | PCIe, SATA, USB, Ethernet |
 
-Không nên kết luận serial luôn tốt hơn parallel trong mọi hoàn cảnh. DDR memory vẫn dùng nhiều đường dữ liệu song song vì cần băng thông lớn với độ trễ thấp trong một kênh bộ nhớ được thiết kế chuyên biệt. Serial thường thuận lợi cho liên kết tốc độ cao giữa các thành phần khi việc đồng bộ nhiều đường song song trở nên khó khăn.
+One should not conclude serial is always better than parallel in every situation. DDR memory still uses many parallel data lines because high bandwidth with low latency is needed inside a specially engineered memory channel. Serial is typically advantageous for high-speed links between components where synchronizing many parallel lines becomes difficult.
 
-### 6.2. SerDes và lane
+### 6.2. SerDes and Lanes
 
-**SerDes (Serializer/Deserializer)** chuyển dữ liệu song song nội bộ thành luồng nối tiếp để truyền qua đường tín hiệu, rồi chuyển lại thành dữ liệu song song ở đầu nhận.
+**SerDes (Serializer/Deserializer)** converts internal parallel data into a serial stream for transmission across signal lines, then converts it back into parallel data at the receiver.
 
-Một **lane** trong liên kết nối tiếp tốc độ cao thường gồm cặp tín hiệu vi sai cho chiều gửi và cặp khác cho chiều nhận, cho phép truyền hai chiều đồng thời (full-duplex). Giao thức có thể ghép nhiều lane để tăng tổng băng thông.
+A **lane** in a high-speed serial link typically consists of one differential pair for transmitting and another for receiving, enabling simultaneous two-way transmission (full-duplex). A protocol can bond multiple lanes to increase total bandwidth.
 
-Ví dụ một liên kết PCIe x4 có bốn lane. Nếu mỗi lane truyền độc lập theo tốc độ quy định, băng thông tổng lý thuyết tăng theo số lane, sau khi tính encoding và overhead giao thức.
+For example, a PCIe x4 link has four lanes. If each lane transmits independently at the specified rate, total theoretical bandwidth scales with the number of lanes, after accounting for encoding and protocol overhead.
 
-### 6.3. Full-duplex và half-duplex
+### 6.3. Full-Duplex and Half-Duplex
 
-- **Full-duplex:** có thể truyền và nhận đồng thời trên các đường riêng hoặc kênh song công.
-- **Half-duplex:** hai chiều dùng chung môi trường theo lượt; tại một thời điểm chỉ truyền theo một chiều.
-- **Simplex:** chỉ truyền theo một chiều.
+- **Full-duplex:** can transmit and receive simultaneously on separate lines or duplex channels.
+- **Half-duplex:** both directions share the medium in turns; only one direction transmits at a time.
+- **Simplex:** transmits in only one direction.
 
-Không nên nhầm full-duplex với “gấp đôi tốc độ của một chiều” trong mọi phép đo. Nếu thông số link ghi tốc độ theo từng chiều, chiều gửi có thể đạt tốc độ danh nghĩa trong khi chiều nhận cũng đạt tốc độ đó đồng thời. Tổng hai chiều chỉ có ý nghĩa nếu phép đo ứng dụng thực sự cộng lưu lượng cả hai chiều.
+One should not confuse full-duplex with "double the single-direction speed" in every measurement. If a link spec lists per-direction speed, the transmit direction can achieve nominal speed while the receive direction simultaneously achieves that same speed. Aggregate bidirectional throughput is only meaningful if the application workload genuinely sums traffic in both directions.
 
-## 7. Clocking và toàn vẹn tín hiệu
+## 7. Clocking and Signal Integrity
 
-### 7.1. Đồng bộ clock
+### 7.1. Clock Synchronization
 
-Trong truyền dữ liệu đồng bộ, các bên dùng một quan hệ thời gian xác định để biết khi nào tín hiệu hợp lệ. Một bên có thể phát clock riêng; hoặc clock được mã hóa trong tín hiệu dữ liệu và bên nhận khôi phục lại.
+In synchronous transmission, parties use a deterministic timing relationship to know when signals are valid. One side may drive a separate clock; or the clock is embedded in the data signal and recovered by the receiver.
 
-Trong truyền bất đồng bộ, các bên không dựa vào một clock chung liên tục cho từng bit theo cách tương tự; giao thức cần cơ chế nhận diện thời điểm bắt đầu/kết thúc, handshaking hoặc điều khiển luồng.
+In asynchronous transmission, parties do not rely on a continuous shared clock per bit in the same way; protocols need start/stop detection mechanisms, handshaking, or flow control.
 
-Một số thuật ngữ:
+Key terms:
 
-- **Clock skew:** sai lệch thời điểm clock đến các thành phần.
-- **Jitter:** dao động thời điểm cạnh clock/tín hiệu quanh vị trí dự kiến.
-- **Setup time:** thời gian dữ liệu cần ổn định trước cạnh lấy mẫu.
-- **Hold time:** thời gian dữ liệu cần tiếp tục ổn định sau cạnh lấy mẫu.
-- **Clock domain crossing (CDC):** chuyển tín hiệu giữa các miền clock khác nhau, cần đồng bộ để tránh metastability lan truyền.
+- **Clock skew:** difference in clock arrival times at different components.
+- **Jitter:** variation of clock/signal edge timing around expected positions.
+- **Setup time:** how long data must remain stable before the sampling edge.
+- **Hold time:** how long data must remain stable after the sampling edge.
+- **Clock domain crossing (CDC):** transferring signals across different clock domains, requiring synchronization to prevent metastability propagation.
 
-Nếu dữ liệu thay đổi quá gần thời điểm lấy mẫu, flip-flop có thể rơi vào trạng thái metastable trong một khoảng thời gian. Thiết kế đồng bộ thường dùng synchronizer, handshake hoặc FIFO bất đồng bộ để giảm rủi ro khi đi qua miền clock khác.
+If data changes too close to the sampling instant, a flip-flop can enter a metastable state for some duration. Synchronous designs typically use synchronizers, handshakes, or asynchronous FIFOs to reduce risk when crossing clock domains.
 
-### 7.2. Tín hiệu vi sai và nhiễu
+### 7.2. Differential Signaling and Noise
 
-Các liên kết tốc độ cao thường dùng tín hiệu vi sai: thông tin được biểu diễn bằng hiệu điện áp giữa hai dây của một cặp. Cách này giúp chống nhiễu chung tốt hơn trong nhiều điều kiện và giảm phát xạ so với một số cách truyền single-ended.
+High-speed links often use differential signaling: information is represented by the voltage difference between two wires in a pair. This rejects common-mode noise better under many conditions and reduces emissions compared to some single-ended methods.
 
-Nhưng chất lượng tín hiệu vẫn bị ảnh hưởng bởi:
+However, signal quality is still affected by:
 
-- Suy hao và méo theo chiều dài đường truyền.
-- Phản xạ do trở kháng không phù hợp.
-- Crosstalk giữa các đường gần nhau.
-- Jitter, nhiễu nguồn và nhiễu điện từ.
-- Chất lượng connector, cáp, PCB và termination.
+- Attenuation and distortion along the transmission path.
+- Reflections from impedance mismatches.
+- Crosstalk between adjacent traces.
+- Jitter, power-supply noise, and electromagnetic interference.
+- Connector, cable, PCB, and termination quality.
 
-Liên kết tốc độ cao có thể cần **equalization**, training và retry để duy trì truyền dữ liệu tin cậy. Đây là một lý do tốc độ danh nghĩa chỉ đạt được khi cáp, bo mạch và thiết bị ở hai đầu đáp ứng yêu cầu điện.
+High-speed links may require **equalization**, training, and retries to maintain reliable transmission. This is one reason nominal speeds are only achieved when cables, boards, and devices at both ends meet electrical requirements.
 
-## 8. Giao thức truyền dữ liệu: packet, frame và flow control
+## 8. Data Transfer Protocols: Packets, Frames, and Flow Control
 
-### 8.1. Từ byte đến đơn vị giao thức
+### 8.1. From Bytes to Protocol Units
 
-Một liên kết vật lý chỉ cung cấp khả năng truyền tín hiệu. Hai đầu cần một **giao thức** để biết dữ liệu bắt đầu ở đâu, thuộc loại giao dịch nào, đích là ai và xử lý lỗi ra sao.
+A physical link only provides signal transmission capability. Both ends need a **protocol** to know where data begins, what transaction type it belongs to, who the destination is, and how to handle errors.
 
-Tùy công nghệ, đơn vị truyền có thể gọi là:
+Depending on the technology, transfer units may be called:
 
-- **Bit:** đơn vị thông tin nhị phân.
-- **Symbol:** ký hiệu được mã hóa trên đường truyền, có thể biểu diễn một hoặc nhiều bit.
-- **Flit (flow-control digit):** đơn vị dữ liệu nhỏ trong một số kiến trúc interconnect.
-- **Packet:** đơn vị dữ liệu có header và payload theo giao thức.
-- **Frame:** đơn vị dữ liệu ở một lớp liên kết, thường có ranh giới và thông tin kiểm tra lỗi.
+- **Bit:** binary unit of information.
+- **Symbol:** encoded symbol on the wire, representing one or more bits.
+- **Flit (flow-control digit):** small data unit in some interconnect architectures.
+- **Packet:** data unit containing header and payload per protocol.
+- **Frame:** data unit at a link layer, usually with boundaries and error-checking fields.
 
-Không phải mọi giao thức đều dùng đủ các khái niệm này hoặc có cấu trúc giống nhau. Ví dụ, PCIe dùng packet ở tầng giao dịch/liên kết, Ethernet dùng frame ở tầng liên kết dữ liệu.
+Not all protocols use every one of these terms or share the same structure. For example, PCIe uses packets at the transaction/data-link layers, while Ethernet uses frames at the data-link layer.
 
-### 8.2. Header và payload
+### 8.2. Header and Payload
 
-Một packet thường chứa:
+A packet typically contains:
 
-- **Header:** địa chỉ/định danh, loại yêu cầu, độ dài, thông tin điều khiển.
-- **Payload:** dữ liệu hữu ích nếu loại packet có payload.
-- **Trailer hoặc trường kiểm tra:** CRC hoặc thông tin kiểm tra lỗi tùy giao thức.
+- **Header:** destination/identifier, request type, length, control information.
+- **Payload:** useful data if the packet type carries payload.
+- **Trailer or check field:** CRC or error-checking info depending on the protocol.
 
 ~~~text
-Một đơn vị truyền khái quát
+A general transmission unit
 ┌───────────────┬─────────────────────────┬───────────────┐
 │ Header        │ Payload                 │ Check / Trailer│
-│ đích, loại,   │ dữ liệu hữu ích         │ kiểm tra lỗi  │
-│ độ dài, flags │                         │               │
+│ dest, type,   │ useful data             │ error check   │
+│ length, flags │                         │               │
 └───────────────┴─────────────────────────┴───────────────┘
 ~~~
 
-Header và trường điều khiển tạo overhead. Nếu payload quá nhỏ so với header, tỷ lệ dữ liệu hữu ích trên tổng dữ liệu truyền giảm. Một số giao thức hỗ trợ gom nhiều thao tác hoặc payload lớn để tận dụng link tốt hơn.
+Headers and control fields introduce overhead. If payload is very small relative to header size, the ratio of useful data to total transmitted bytes drops. Some protocols support coalescing operations or larger payloads to utilize the link better.
 
-### 8.3. Flow control và backpressure
+### 8.3. Flow Control and Backpressure
 
-**Flow control (kiểm soát luồng)** ngăn bên gửi truyền dữ liệu nhanh hơn khả năng tiếp nhận của bên nhận hoặc buffer trung gian. Nếu buffer đầy mà bên gửi vẫn tiếp tục, dữ liệu có thể bị mất hoặc phải retry.
+**Flow control** prevents a sender from transmitting faster than the receiver or intermediate buffers can absorb. If a buffer fills while the sender continues, data may be dropped or require retries.
 
-Các cách thường gặp:
+Common approaches:
 
-- **Credit-based flow control:** bên gửi chỉ được truyền khi có đủ credit biểu thị chỗ trống ở phía nhận.
-- **Ready/valid handshake:** giao dịch chỉ được chấp nhận khi bên gửi có dữ liệu hợp lệ và bên nhận sẵn sàng.
-- **Pause/backpressure:** bên nhận hoặc thiết bị trung gian yêu cầu bên gửi tạm dừng hoặc giảm tốc.
-- **Congestion control:** điều chỉnh tốc độ gửi khi mạng có dấu hiệu tắc nghẽn, thường ở tầng giao thức cao hơn.
+- **Credit-based flow control:** the sender may transmit only while it has enough credits indicating free space on the receiving side.
+- **Ready/valid handshake:** a transaction is accepted only when the sender has valid data and the receiver is ready.
+- **Pause/backpressure:** the receiver or intermediate device asks the sender to pause or slow down.
+- **Congestion control:** adjusts sending rate when the network shows signs of congestion, usually at higher protocol layers.
 
-Flow control và congestion control liên quan nhưng khác phạm vi. Flow control bảo vệ khả năng tiếp nhận của bên nhận hoặc một hop; congestion control điều chỉnh tải trên đường mạng có thể gồm nhiều hop.
+Flow control and congestion control are related but differ in scope. Flow control protects the receiver or a single hop's capacity; congestion control regulates load across a network path that may span multiple hops.
 
-## 9. Ví dụ thực tế về bus và liên kết điểm tới điểm
+## 9. Real-World Examples of Buses and Point-to-Point Links
 
 ### 9.1. PCI Express (PCIe)
 
-**PCI Express (PCIe)** là một interconnect nối tiếp tốc độ cao, dạng point-to-point, thường dùng để kết nối CPU/chipset với GPU, SSD NVMe, card mạng và thiết bị mở rộng.
+**PCI Express (PCIe)** is a high-speed serial point-to-point interconnect commonly used to connect the CPU/chipset to GPUs, NVMe SSDs, network cards, and expansion devices.
 
-Các khái niệm:
+Key concepts:
 
-- **Root Complex:** phần logic kết nối CPU/bộ nhớ với hệ thống PCIe.
-- **Endpoint:** thiết bị PCIe như GPU, NIC hoặc SSD.
-- **Switch:** kết nối nhiều nhánh PCIe trong một topology.
-- **Lane:** đơn vị truyền song công gồm đường truyền và nhận.
-- **Link width:** số lane được ghép, ví dụ x1, x4, x8 hoặc x16.
-- **Generation:** thế hệ quy định tốc độ truyền và các đặc tính giao thức/điện.
+- **Root Complex:** logic connecting the CPU/memory to the PCIe subsystem.
+- **Endpoint:** a PCIe device such as a GPU, NIC, or SSD.
+- **Switch:** connects multiple PCIe branches in a topology.
+- **Lane:** full-duplex transfer unit consisting of transmit and receive paths.
+- **Link width:** number of bonded lanes, such as x1, x4, x8, or x16.
+- **Generation:** version specifying transfer rate and protocol/electrical characteristics.
 
 ~~~text
                 CPU / Root Complex
@@ -394,107 +394,107 @@ Các khái niệm:
                                   NIC    NVMe
 ~~~
 
-Mỗi nhánh link có thể truyền độc lập, nhưng lưu lượng từ nhiều thiết bị vẫn có thể chia sẻ tài nguyên phía trên như uplink switch, root complex, bộ nhớ hoặc giới hạn CPU. Một SSD NVMe có link x4 không bảo đảm ứng dụng luôn đạt thông lượng tối đa nếu workload, filesystem, CPU hoặc thiết bị khác là nút thắt.
+Each link branch can transmit independently, yet traffic from multiple devices can still share upstream resources such as a switch uplink, root complex, memory, or CPU limits. An NVMe SSD with an x4 link does not guarantee the application always reaches peak throughput if the workload, filesystem, CPU, or other devices are bottlenecks.
 
-Băng thông PCIe phụ thuộc thế hệ, số lane, encoding và overhead. Công thức ước lượng payload tối đa trước overhead giao thức:
+PCIe bandwidth depends on generation, lane count, encoding, and overhead. Formula for estimating maximum payload before protocol overhead:
 
 \[
-BW \approx \frac{\text{GT/s mỗi lane} \times
-\text{số lane} \times \text{hiệu suất encoding}}{8}
+BW \approx \frac{\text{GT/s per lane} \times
+\text{lane count} \times \text{encoding efficiency}}{8}
 \]
 
-Công thức cho kết quả byte/s theo đơn vị thập phân nếu tốc độ tính bằng gigatransfers/s và chia cho 8 bit/byte. Ví dụ PCIe 3.0 dùng 8 GT/s mỗi lane và mã hóa 128b/130b; link x4 có giới hạn thô sau encoding:
+The formula gives bytes/s in decimal units when speed is in gigatransfers/s divided by 8 bits/byte. For example, PCIe 3.0 uses 8 GT/s per lane and 128b/130b encoding; an x4 link has a raw post-encoding limit of:
 
 \[
 \frac{8 \times 4 \times 128/130}{8}
-\approx 3{,}94\ \text{GB/s mỗi chiều}
+\approx 3{,}94\ \text{GB/s per direction}
 \]
 
-Con số này chưa trừ overhead packet, flow control và các giới hạn thiết bị. Các thế hệ PCIe khác có tốc độ và cơ chế encoding khác nhau.
+This figure excludes packet overhead, flow control, and device limits. Other PCIe generations have different speeds and encoding schemes.
 
 ### 9.2. SATA
 
-SATA là giao tiếp lưu trữ point-to-point phổ biến giữa host controller và thiết bị như HDD hoặc SSD SATA. Mỗi cổng SATA thường nối với một thiết bị qua một link riêng. SATA dùng truyền nối tiếp vi sai và giao thức AHCI thường gặp ở máy tính cá nhân.
+SATA is a common point-to-point storage interface between a host controller and devices such as HDDs or SATA SSDs. Each SATA port typically connects to one device over a dedicated link. SATA uses differential serial transmission and the AHCI protocol commonly seen on personal computers.
 
-Một SSD SATA có thể nhanh hơn HDD rất nhiều về truy cập ngẫu nhiên, nhưng thông lượng tuần tự bị giới hạn bởi giao tiếp SATA và overhead giao thức. SSD NVMe qua PCIe dùng một giao thức khác và có thể khai thác nhiều hàng đợi song song hơn.
+A SATA SSD can be much faster than an HDD at random access, but sequential throughput is limited by the SATA interface and protocol overhead. An NVMe SSD over PCIe uses a different protocol and can exploit many parallel queues.
 
-### 9.3. USB và hub
+### 9.3. USB and Hubs
 
-USB thường dùng topology host-centric: host controller quản lý việc truyền, hub mở rộng số cổng và thiết bị được kết nối theo nhánh. Các thiết bị không đơn giản tự chiếm bus tùy ý; host điều phối các giao dịch theo phiên bản và loại truyền.
+USB typically uses a host-centric topology: a host controller manages transfers, hubs expand port counts, and devices connect in branches. Devices do not simply seize the bus arbitrarily; the host coordinates transactions according to USB version and transfer type.
 
-USB có nhiều loại transfer như control, bulk, interrupt và isochronous. Mỗi loại phục vụ mục đích khác nhau:
+USB has several transfer types such as control, bulk, interrupt, and isochronous. Each serves a different purpose:
 
-- Control: cấu hình và điều khiển thiết bị.
-- Bulk: truyền lượng dữ liệu lớn, có kiểm soát lỗi nhưng không bảo đảm độ trễ cố định.
-- Interrupt: dữ liệu nhỏ cần được host thăm dò theo lịch.
-- Isochronous: ưu tiên thời gian và băng thông định trước cho luồng như âm thanh/video; thường không retry theo cách bulk vì dữ liệu trễ có thể mất giá trị.
+- Control: device configuration and control.
+- Bulk: transfers large amounts of data with error checking, without fixed latency guarantees.
+- Interrupt: small data that needs scheduled polling by the host.
+- Isochronous: prioritizes timing and reserved bandwidth for streams like audio/video; typically does not retry like bulk because late data may lose value.
 
-Một hub hoặc cổng host có băng thông chia sẻ; cắm nhiều thiết bị tốc độ cao vào cùng nhánh có thể làm giảm thông lượng mỗi thiết bị.
+A hub or host port shares bandwidth; plugging multiple high-speed devices into the same branch can reduce each device's throughput.
 
-### 9.4. Ethernet và switch mạng
+### 9.4. Ethernet and Network Switches
 
-Ethernet hiện đại thường dùng các liên kết điểm tới điểm giữa NIC và switch. Switch chuyển frame đến cổng phù hợp theo địa chỉ MAC. Nhiều cổng có thể hoạt động đồng thời, nhưng các thiết bị vẫn chia sẻ uplink, fabric nội bộ, buffer và băng thông đường ra.
+Modern Ethernet typically uses point-to-point links between a NIC and a switch. The switch forwards frames to the appropriate port based on MAC addresses. Multiple ports can operate concurrently, yet devices still share uplinks, internal switch fabric, buffers, and egress bandwidth.
 
-Điều này giống nguyên lý point-to-point trong máy tính: liên kết riêng giảm tranh chấp trên từng nhánh, nhưng không loại bỏ nghẽn ở các tài nguyên dùng chung phía sau switch.
+This mirrors the point-to-point principle inside a computer: dedicated links reduce contention on individual branches, but do not eliminate congestion at shared resources behind the switch.
 
-## 10. DMA, IOMMU và đường đi của dữ liệu I/O
+## 10. DMA, IOMMU, and the I/O Data Path
 
-### 10.1. DMA giảm công việc CPU
+### 10.1. DMA Reduces CPU Work
 
-Nếu CPU tự đọc dữ liệu từ thiết bị theo từng byte hoặc từng từ, nó phải dành nhiều lệnh cho việc sao chép. Với DMA, thiết bị hoặc bộ điều khiển DMA có thể truyền khối dữ liệu trực tiếp giữa thiết bị và RAM theo descriptor đã được chuẩn bị.
+If the CPU reads data from a device byte by byte or word by word, it must spend many instructions copying. With DMA, a device or DMA controller can transfer data blocks directly between the device and RAM using prepared descriptors.
 
 ~~~mermaid
 sequenceDiagram
     participant CPU
     participant RAM
     participant DMA as DMA / Controller
-    participant DEV as Thiết bị I/O
-    CPU->>RAM: Chuẩn bị buffer và descriptor
-    CPU->>DMA: Cấu hình địa chỉ, độ dài, hướng
-    DMA->>DEV: Nhận dữ liệu / yêu cầu truyền
-    DEV->>DMA: Dữ liệu
-    DMA->>RAM: Ghi/đọc buffer bằng DMA
-    DMA-->>CPU: Interrupt hoặc completion
-    CPU->>RAM: Xử lý kết quả
+    participant DEV as I/O Device
+    CPU->>RAM: Prepare buffer and descriptor
+    CPU->>DMA: Configure address, length, direction
+    DMA->>DEV: Receive data / request transfer
+    DEV->>DMA: Data
+    DMA->>RAM: Write/read buffer via DMA
+    DMA-->>CPU: Interrupt or completion
+    CPU->>RAM: Process result
 ~~~
 
-Trong luồng gửi dữ liệu, hướng truyền có thể là RAM đến thiết bị; sơ đồ minh họa một chiều nhận dữ liệu để dễ theo dõi. DMA thường giảm số lần CPU phải sao chép, nhưng CPU vẫn thiết lập giao dịch, xử lý completion và quản lý buffer.
+In an outbound transfer flow, the direction can be from RAM to the device; the diagram illustrates a receive path for clarity. DMA typically reduces CPU copying, though the CPU still sets up transactions, handles completion, and manages buffers.
 
 ### 10.2. IOMMU
 
-Thiết bị DMA cần địa chỉ để truy cập RAM. Nếu thiết bị có thể phát DMA đến bất kỳ địa chỉ vật lý nào, một thiết bị lỗi hoặc bị xâm nhập có thể ghi đè vùng nhớ nhạy cảm.
+A DMA device needs addresses to access RAM. If a device could issue DMA to any physical address, a buggy or compromised device could overwrite sensitive memory.
 
-**IOMMU (Input-Output Memory Management Unit)** cung cấp cơ chế dịch và kiểm soát địa chỉ DMA. Hệ điều hành cấu hình miền truy cập để thiết bị chỉ được truy cập các vùng được phép. Cơ chế này tương tự vai trò MMU đối với CPU, nhưng áp dụng cho truy cập I/O từ thiết bị.
+The **IOMMU (Input-Output Memory Management Unit)** provides DMA address translation and access control. The OS configures access domains so devices can only access permitted regions. This mechanism is analogous to the MMU's role for the CPU, but applies to device I/O accesses.
 
-IOMMU hữu ích cho bảo vệ bộ nhớ, ảo hóa thiết bị và phân tách quyền DMA. Hiệu năng có thể chịu ảnh hưởng bởi bảng dịch, cache IOTLB và cách mapping buffer; hệ điều hành và driver cần phối hợp đúng.
+The IOMMU is useful for memory protection, device virtualization, and DMA permission isolation. Performance can be affected by translation tables, IOTLB caches, and buffer mapping schemes; the OS and driver must coordinate properly.
 
-### 10.3. Cache coherence và đồng bộ DMA
+### 10.3. Cache Coherence and DMA Synchronization
 
-Trên hệ thống có cache CPU, dữ liệu trong RAM và bản sao trong cache có thể không tự động đồng nhất theo mọi kiến trúc. Nếu thiết bị DMA ghi vào RAM trong khi CPU còn giữ cache line cũ, CPU có thể đọc dữ liệu cũ nếu nền tảng/driver không thực hiện đồng bộ phù hợp.
+On systems with CPU caches, data in RAM and copies in cache may not automatically stay consistent across all architectures. If a DMA device writes to RAM while the CPU holds a stale cache line, the CPU may read old data unless the platform/driver performs appropriate synchronization.
 
-Các hệ thống có thể dùng cache coherent DMA, cơ chế snoop hoặc yêu cầu driver thực hiện thao tác đồng bộ cache theo API của nền tảng. Không nên tự ý bỏ qua các API DMA mapping/sync của hệ điều hành.
+Systems may use cache-coherent DMA, snooping mechanisms, or require the driver to invoke cache sync operations through platform APIs. One must not arbitrarily bypass the OS's DMA mapping/sync APIs.
 
-Ví dụ khái quát:
+High-level examples:
 
-- Trước khi thiết bị đọc buffer do CPU tạo, dữ liệu CPU ghi phải được nhìn thấy ở nơi thiết bị DMA truy cập.
-- Sau khi thiết bị ghi vào buffer, CPU phải đảm bảo đọc được dữ liệu mới thay vì bản cache cũ.
-- Buffer và descriptor cần tuân thủ yêu cầu căn chỉnh, địa chỉ DMA và vòng đời của driver.
+- Before a device reads a CPU-created buffer, data written by the CPU must be made visible where the DMA device accesses it.
+- After a device writes to a buffer, the CPU must ensure it reads the new data rather than a stale cache copy.
+- Buffers and descriptors must meet alignment, DMA address, and driver lifecycle requirements.
 
-## 11. Interconnect trong bộ xử lý đa lõi và SoC
+## 11. Interconnects in Multi-Core Processors and SoCs
 
-### 11.1. Từ bus chia sẻ đến network-on-chip
+### 11.1. From Shared Buses to Network-on-Chip
 
-Trong chip nhiều lõi, nếu mọi lõi, cache và bộ điều khiển cùng dùng một bus trung tâm, bus có thể trở thành điểm nghẽn khi số lõi tăng. Nhiều kiến trúc dùng mạng liên kết trên chip (**Network-on-Chip – NoC**) với topology như ring, mesh hoặc crossbar.
+In a multi-core chip, if every core, cache, and controller shares one central bus, the bus becomes a bottleneck as core counts grow. Many architectures use an on-chip interconnect (**Network-on-Chip – NoC**) with topologies such as ring, mesh, or crossbar.
 
-| Topology | Cách kết nối | Đặc điểm |
+| Topology | Connection layout | Characteristics |
 | --- | --- | --- |
-| **Bus** | Nhiều nút dùng chung đường truyền | Đơn giản với số nút ít, dễ tranh chấp khi mở rộng |
-| **Ring** | Mỗi nút nối với một hoặc hai nút lân cận thành vòng | Có thể mở rộng theo vòng, độ trễ phụ thuộc số hop và tải |
-| **Mesh** | Nút nối với các nút lân cận theo lưới | Có đường định tuyến đa dạng, phù hợp nhiều lõi |
-| **Crossbar** | Các đầu vào/đầu ra có thể kết nối qua ma trận chuyển mạch | Nhiều cặp giao tiếp đồng thời, nhưng chi phí phần cứng tăng nhanh theo số cổng |
-| **Tree / hierarchical fabric** | Nút được tổ chức theo tầng | Dễ mở rộng theo cấu trúc, nhưng các nhánh trên có thể là điểm nghẽn |
+| **Bus** | Multiple nodes share transmission lines | Simple for small node counts; high contention when scaling |
+| **Ring** | Each node connects to one or two neighbors in a loop | Scales around the ring; latency depends on hop count and load |
+| **Mesh** | Nodes connect to neighbors in a grid | Diverse routing paths; well-suited for many cores |
+| **Crossbar** | Inputs/outputs connect via a switching matrix | Many concurrent communicating pairs, but hardware cost grows rapidly with port count |
+| **Tree / hierarchical fabric** | Nodes organized in tiers | Easy hierarchical scaling, though upper branches can become bottlenecks |
 
-Một mesh 2D khái quát:
+A conceptual 2D mesh:
 
 ~~~text
 [Core 0] ── [Core 1] ── [Core 2]
@@ -504,131 +504,131 @@ Một mesh 2D khái quát:
 [Core 6] ── [Core 7] ── [Core 8]
 ~~~
 
-Dữ liệu có thể phải đi qua nhiều hop. Router nội bộ chọn đường, buffer tạm và flow control bảo đảm dữ liệu đi qua fabric. Topology ảnh hưởng độ trễ, băng thông hai phân vùng, mức tiêu thụ năng lượng và khả năng mở rộng.
+Data may traverse multiple hops. Internal routers select paths, temporary buffers, and flow control ensure data moves through the fabric. Topology affects latency, bisection bandwidth, power consumption, and scalability.
 
-### 11.2. Cache coherence
+### 11.2. Cache Coherence
 
-Trong CPU đa lõi, mỗi lõi có thể giữ bản sao cache của cùng một cache line. Nếu lõi A ghi vào line đó, lõi B không được tiếp tục dùng một bản sao cũ như thể nó vẫn hợp lệ. **Cache coherence protocol** phối hợp các cache để duy trì quy tắc nhất quán ở cấp cache line.
+In a multi-core CPU, each core can hold a cached copy of the same cache line. If core A writes to that line, core B must not continue using an old copy as if it were still valid. A **cache coherence protocol** coordinates caches to maintain consistency rules at the cache-line level.
 
-Một giao thức như MESI mô tả trạng thái cache line (Modified, Exclusive, Shared, Invalid) và các chuyển trạng thái khi lõi đọc/ghi. Các thông điệp coherence được truyền qua interconnect; trong hệ thống bus cũ có thể dùng snooping, còn hệ thống lớn hơn có thể dùng directory-based protocol.
+A protocol like MESI describes cache-line states (Modified, Exclusive, Shared, Invalid) and state transitions on core reads/writes. Coherence messages travel across the interconnect; older bus-based systems used snooping, while larger systems may use directory-based protocols.
 
-Cần phân biệt:
+Distinguish carefully:
 
-- **Cache coherence:** quy tắc nhất quán của một địa chỉ/cache line giữa các cache.
-- **Memory consistency model:** quy tắc thứ tự mà các luồng/CPU được phép quan sát các thao tác đọc/ghi bộ nhớ.
-- **Interconnect:** đường truyền mang dữ liệu và thông điệp phục vụ các cơ chế trên.
+- **Cache coherence:** consistency rules for a single address/cache line across caches.
+- **Memory consistency model:** ordering rules for what reads/writes threads/CPUs are allowed to observe.
+- **Interconnect:** the pathway carrying data and messages supporting the mechanisms above.
 
-Coherence không có nghĩa mọi thao tác ghi đều lập tức được tất cả lõi nhìn thấy theo cùng một thứ tự tùy ý. Lập trình đa luồng vẫn cần atomic, memory barrier và đồng bộ theo mô hình bộ nhớ của nền tảng.
+Coherence does not mean every write becomes immediately visible to all cores in an arbitrary global order. Multithreaded programming still requires atomics, memory barriers, and synchronization according to the platform's memory model.
 
-### 11.3. NUMA và liên kết giữa socket
+### 11.3. NUMA and Inter-Socket Links
 
-Trong hệ thống nhiều socket, mỗi CPU có thể có bộ điều khiển bộ nhớ và vùng RAM gắn gần nó. Đây là kiến trúc **NUMA (Non-Uniform Memory Access)**: thời gian truy cập RAM phụ thuộc vị trí bộ nhớ so với CPU.
+In multi-socket systems, each CPU may have its own memory controller and locally attached RAM region. This is **NUMA (Non-Uniform Memory Access)**: RAM access time depends on memory location relative to the CPU.
 
-Một CPU truy cập RAM local thường có độ trễ thấp hơn truy cập RAM remote qua interconnect giữa socket. Nếu luồng chạy trên socket A nhưng liên tục truy cập dữ liệu nằm ở RAM gắn với socket B, hiệu năng có thể giảm.
+A CPU accessing local RAM typically has lower latency than accessing remote RAM over an inter-socket interconnect. If a thread runs on socket A while continuously accessing data located in RAM attached to socket B, performance can drop.
 
-Hệ điều hành và runtime có thể dùng NUMA placement, affinity và first-touch policy để đặt luồng và dữ liệu gần nhau. Khi phân tích hiệu năng, cần xem cả topology CPU, vị trí RAM và lưu lượng liên kết giữa socket, không chỉ tổng dung lượng RAM.
+The OS and runtime can use NUMA placement, affinity, and first-touch policies to place threads and data close together. When analyzing performance, consider CPU topology, RAM placement, and inter-socket link traffic—not just total RAM capacity.
 
-## 12. Phân tích nút thắt trên đường truyền
+## 12. Analyzing Bottlenecks Along the Transfer Path
 
-Một ứng dụng có thể chậm dù CPU còn rảnh. Hãy xem xét đường đi của dữ liệu và xác định tài nguyên nào đang giới hạn.
+An application can be slow even when the CPU is idle. Examine the data path and identify which resource is limiting.
 
-| Hiện tượng | Nguyên nhân có thể | Bằng chứng nên kiểm tra |
+| Symptom | Possible causes | Evidence to check |
 | --- | --- | --- |
-| GPU không đạt thông lượng mong đợi | Link PCIe, copy host-device, batch quá nhỏ hoặc CPU chuẩn bị dữ liệu chậm | PCIe link width/speed, thời gian copy, mức sử dụng GPU |
-| SSD NVMe không đạt tốc độ quảng cáo | Link bị hạ lane/thế hệ, nhiệt, queue depth thấp, workload ngẫu nhiên hoặc CPU/FS giới hạn | Link status, nhiệt độ, IOPS, latency, workload benchmark |
-| Nhiều thiết bị USB chậm cùng lúc | Chia sẻ hub/cổng host hoặc băng thông upstream | Topology hub, loại USB, lưu lượng từng thiết bị |
-| Mạng có throughput thấp | Uplink switch nghẽn, packet loss, MTU hoặc CPU/NIC giới hạn | Counter NIC, switch port, retransmission, queue/drop |
-| Độ trễ I/O tăng mạnh khi tải cao | Queueing, arbitration, contention hoặc buffer đầy | Queue depth, p95/p99 latency, thời gian chờ |
-| CPU đa socket giảm hiệu năng | Truy cập RAM remote hoặc lưu lượng interconnect lớn | NUMA placement, memory locality, socket traffic |
+| GPU fails to reach expected throughput | PCIe link, host-device copies, tiny batches, or slow CPU data prep | PCIe link width/speed, copy time, GPU utilization |
+| NVMe SSD misses advertised speed | Link downgraded in lanes/gen, thermal throttling, low queue depth, random workload, or CPU/FS limits | Link status, temperature, IOPS, latency, workload benchmark |
+| Multiple USB devices slow down together | Shared hub/host port or upstream bandwidth | Hub topology, USB version, per-device traffic |
+| Low network throughput | Switch uplink congestion, packet loss, MTU, or CPU/NIC limits | NIC counters, switch port stats, retransmissions, queues/drops |
+| I/O latency spikes under load | Queueing, arbitration, contention, or full buffers | Queue depth, p95/p99 latency, wait time |
+| Multi-socket CPU loses performance | Remote RAM access or heavy interconnect traffic | NUMA placement, memory locality, socket traffic |
 
-Một quy trình phân tích:
+An analysis workflow:
 
-1. Xác định thao tác dữ liệu cụ thể và đường đi qua những thành phần nào.
-2. Đo thông lượng hữu ích và độ trễ tại nhiều điểm, tránh chỉ nhìn thông số danh nghĩa.
-3. Kiểm tra link width, link speed, topology, hàng đợi và trạng thái thiết bị.
-4. Phân biệt compute-bound với bandwidth-bound và latency-bound.
-5. Thay đổi một yếu tố có kiểm soát, đo lại trên cùng workload.
+1. Identify the specific data operation and which components its path traverses.
+2. Measure useful throughput and latency at multiple points; avoid looking only at nominal specs.
+3. Check link width, link speed, topology, queues, and device status.
+4. Distinguish compute-bound from bandwidth-bound and latency-bound.
+5. Change one variable in a controlled way and re-measure on the same workload.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1: tính băng thông bus
+### Exercise 1: Bus Bandwidth Calculation
 
-Một bus dữ liệu rộng 64 bit truyền một từ mỗi chu kỳ ở 50 MHz. Bỏ qua overhead, thông lượng dữ liệu lý thuyết là bao nhiêu MB/s?
+A 64-bit-wide data bus transfers one word per cycle at 50 MHz. Ignoring overhead, what is the theoretical data throughput in MB/s?
 
-**Gợi ý:**
+**Hint:**
 
 \[
 64 \times 50 \times 10^6
 = 3{,}2 \times 10^9\ \text{bit/s}
 \]
 
-Chia 8 được 400 MB/s theo đơn vị thập phân.
+Dividing by 8 gives 400 MB/s in decimal units.
 
-### Bài 2: phân biệt bandwidth và latency
+### Exercise 2: Distinguishing Bandwidth and Latency
 
-Một liên kết có băng thông cao nhưng một yêu cầu đọc 8 byte vẫn phải chờ lâu. Có thể do những yếu tố nào?
+A link has high bandwidth, yet an 8-byte read request still waits a long time. What factors could cause this?
 
-**Gợi ý:** Queueing, arbitration, propagation, processing, round trip và độ trễ cố định của thiết bị. Băng thông mô tả lượng dữ liệu tối đa mỗi giây; latency mô tả thời gian chờ cho một giao dịch.
+**Hint:** Queueing, arbitration, propagation, processing, round-trip time, and fixed device latency. Bandwidth describes maximum data per second; latency describes wait time for a single transaction.
 
-### Bài 3: chọn topology
+### Exercise 3: Choosing Topology
 
-Một hệ thống có 8 thiết bị I/O cần hoạt động đồng thời. Vì sao nhiều liên kết point-to-point qua switch có thể phù hợp hơn một bus dùng chung?
+A system has 8 I/O devices that need to operate simultaneously. Why might multiple point-to-point links via a switch be better suited than a shared bus?
 
-**Gợi ý:** Nhiều nhánh link có thể truyền đồng thời, giảm tranh chấp trên cùng một môi trường. Tuy nhiên, uplink hoặc fabric của switch vẫn có thể nghẽn nếu nhiều luồng cùng đi qua.
+**Hint:** Multiple link branches can transmit simultaneously, reducing contention on a single medium. However, the switch's uplink or fabric can still congest if multiple flows traverse it.
 
-### Bài 4: PCIe x4
+### Exercise 4: PCIe x4
 
-Một link PCIe 3.0 x4 có 8 GT/s mỗi lane và encoding 128b/130b. Ước lượng băng thông sau encoding nhưng trước overhead giao thức.
+A PCIe 3.0 x4 link has 8 GT/s per lane and 128b/130b encoding. Estimate the bandwidth after encoding but before protocol overhead.
 
-**Gợi ý:**
+**Hint:**
 
 \[
 \frac{8 \times 4 \times 128/130}{8}
-\approx 3{,}94\ \text{GB/s mỗi chiều}
+\approx 3{,}94\ \text{GB/s per direction}
 \]
 
-Không cộng hai chiều nếu đang báo băng thông theo từng chiều.
+Do not sum both directions if reporting per-direction bandwidth.
 
-### Bài 5: DMA và cache
+### Exercise 5: DMA and Caches
 
-Thiết bị DMA vừa ghi dữ liệu mới vào RAM nhưng CPU đọc thấy dữ liệu cũ. Có thể thiếu bước nào?
+A DMA device just wrote new data into RAM, but the CPU reads stale data. What step might be missing?
 
-**Gợi ý:** Có thể thiếu đồng bộ cache theo yêu cầu nền tảng/driver. Với DMA non-coherent, CPU phải invalidate/sync cache phù hợp trước khi đọc; với thiết bị đọc dữ liệu do CPU tạo, cần flush/sync trước khi giao buffer. Dùng API DMA của hệ điều hành.
+**Hint:** Platform/driver-required cache synchronization may be missing. With non-coherent DMA, the CPU must invalidate/sync cache appropriately before reading; when a device reads CPU-generated data, flush/sync is needed before handing over the buffer. Use the OS DMA APIs.
 
-### Bài 6: bus arbitration
+### Exercise 6: Bus Arbitration
 
-Ba thiết bị A, B, C cùng yêu cầu bus. Nếu dùng fixed priority với A cao nhất và A liên tục có yêu cầu, chuyện gì có thể xảy ra với C?
+Three devices A, B, and C request the bus together. If fixed priority is used with A highest and A continuously has requests, what can happen to C?
 
-**Gợi ý:** C có thể bị starvation vì luôn bị A và các thiết bị ưu tiên cao hơn chiếm quyền. Round-robin hoặc cơ chế aging có thể cải thiện tính công bằng.
+**Hint:** C can suffer starvation because A and higher-priority devices always take precedence. Round-robin or aging mechanisms can improve fairness.
 
-### Bài 7: NUMA
+### Exercise 7: NUMA
 
-Một luồng chạy trên socket 0 nhưng dữ liệu chủ yếu nằm ở RAM local của socket 1. Vì sao hiệu năng có thể thấp hơn?
+A thread runs on socket 0, but its data resides mostly in RAM local to socket 1. Why can performance be lower?
 
-**Gợi ý:** Truy cập remote phải đi qua interconnect giữa socket, có thể có độ trễ cao hơn và tiêu thụ băng thông liên kết. Cân nhắc đặt luồng và dữ liệu gần nhau.
+**Hint:** Remote accesses must traverse the inter-socket interconnect, which can have higher latency and consume link bandwidth. Consider placing threads and data closer together.
 
-## 14. Thuật ngữ cốt lõi
+## 14. Core Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Bus** | Tập đường tín hiệu được nhiều thành phần dùng chung theo giao thức |
-| **Address/Data/Control bus** | Đường địa chỉ / dữ liệu / điều khiển |
-| **Arbitration** | Phân xử quyền sử dụng đường truyền dùng chung |
-| **Initiator / Target** | Thành phần khởi tạo / nhận giao dịch |
-| **Bus master** | Thành phần có quyền khởi tạo giao dịch trên bus theo kiến trúc |
-| **DMA** | Truyền dữ liệu giữa thiết bị và bộ nhớ mà CPU không phải tự sao chép từng byte |
-| **Bandwidth** | Khả năng truyền tối đa theo thời gian |
-| **Throughput** | Lượng dữ liệu hữu ích thực tế truyền thành công |
-| **Latency** | Thời gian phản hồi của một giao dịch |
-| **Point-to-point link** | Liên kết giữa hai đầu |
-| **Interconnect fabric** | Mạng liên kết/chuyển mạch kết nối nhiều thành phần |
-| **Serial / parallel** | Truyền nối tiếp / truyền nhiều bit trên nhiều đường |
-| **SerDes / lane** | Bộ chuyển đổi nối tiếp-song song / đơn vị lane của liên kết |
-| **Full-duplex** | Truyền và nhận đồng thời |
-| **Flow control** | Kiểm soát tốc độ gửi theo khả năng tiếp nhận |
-| **Packet / frame / flit** | Các đơn vị dữ liệu theo những lớp giao thức khác nhau |
-| **IOMMU** | Đơn vị dịch và kiểm soát địa chỉ truy cập bộ nhớ từ thiết bị I/O |
-| **Cache coherence** | Cơ chế duy trì nhất quán dữ liệu giữa các cache |
-| **NUMA** | Kiến trúc truy cập bộ nhớ không đồng nhất theo vị trí CPU |
+| **Bus** | Set of signal lines shared by multiple components under a protocol |
+| **Address/Data/Control bus** | Address / data / control lines |
+| **Arbitration** | Arbitrating permission to use a shared transmission path |
+| **Initiator / Target** | Component initiating / receiving a transaction |
+| **Bus master** | Component permitted to initiate bus transactions per architecture |
+| **DMA** | Transferring data between devices and memory without the CPU copying every byte |
+| **Bandwidth** | Maximum transfer capacity over time |
+| **Throughput** | Useful data actually transferred successfully |
+| **Latency** | Response time of a transaction |
+| **Point-to-point link** | Link between two endpoints |
+| **Interconnect fabric** | Switched/interconnection network connecting multiple components |
+| **Serial / parallel** | Sequential transmission / transmitting multiple bits over multiple lines |
+| **SerDes / lane** | Serializer-deserializer / lane unit of a link |
+| **Full-duplex** | Simultaneous transmit and receive |
+| **Flow control** | Controlling sending rate based on receiver capacity |
+| **Packet / frame / flit** | Data units across different protocol layers |
+| **IOMMU** | Unit translating and controlling memory access addresses from I/O devices |
+| **Cache coherence** | Mechanism maintaining data consistency across caches |
+| **NUMA** | Non-uniform memory access architecture by CPU location |
 
-Khi tìm hiểu một đường truyền trong máy tính, hãy đặt bốn câu hỏi: **ai gửi, ai nhận, hai bên chia sẻ đường truyền hay có link riêng, và giao thức xử lý tranh chấp/lỗi/điều khiển luồng ra sao?** Bus dùng chung giúp nhiều thành phần kết nối qua một môi trường chung nhưng phải phân xử; liên kết điểm tới điểm tạo đường riêng và có thể mở rộng thành fabric. Dù dùng topology nào, hiệu năng cuối cùng vẫn phụ thuộc băng thông, độ trễ, giao thức, bộ đệm, bộ điều khiển và cách phần mềm tạo ra yêu cầu I/O.
+When examining a data path in a computer, ask four questions: **who sends, who receives, do the two sides share a path or have a dedicated link, and how does the protocol handle contention/errors/flow control?** A shared bus lets multiple components connect over a common medium but requires arbitration; point-to-point links create dedicated paths and can scale into a fabric. Regardless of topology, final performance still depends on bandwidth, latency, protocols, buffers, controllers, and how software generates I/O requests.

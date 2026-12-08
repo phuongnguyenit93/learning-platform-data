@@ -1,97 +1,97 @@
-# ALB cho HTTP, HTTPS và định tuyến theo host hoặc path
+# ALB for HTTP, HTTPS, and Host- or Path-Based Routing
 
-## 1. Bài toán: một cổng vào cho nhiều dịch vụ web
+## 1. Problem Statement: One Entry Point for Multiple Web Services
 
-Một ứng dụng thương mại điện tử trên **Alibaba Cloud** có giao diện web, API đặt hàng, trang quản trị và dịch vụ nội dung tĩnh. Nếu mỗi dịch vụ phải có một IP công khai, chứng chỉ HTTPS, bộ kiểm tra sức khỏe và quy trình triển khai riêng, số thành phần phải vận hành tăng nhanh. **Application Load Balancer (ALB)** cung cấp một điểm vào ở tầng ứng dụng (Layer 7), nhận request HTTP/HTTPS, kiểm tra điều kiện như tên miền (**Host**) hoặc đường dẫn (**Path**), rồi chuyển request tới nhóm backend tương ứng.
+An e-commerce application on **Alibaba Cloud** includes a web frontend, an order API, an admin portal, and a static content service. If every service needed its own public IP, HTTPS certificate, health check suite, and deployment pipeline, operational overhead would grow rapidly. **Application Load Balancer (ALB)** provides an application-layer (Layer 7) entry point that receives HTTP/HTTPS requests, inspects conditions such as hostname (**Host**) or URL path (**Path**), and routes requests to the corresponding backend group.
 
-Trong chương **DNS và cân bằng tải** của module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng hạ tầng từ tài khoản/RAM, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless, sự kiện, giám sát và chi phí. ALB thường đứng trước ECS, ứng dụng trên ACK hoặc các backend được hỗ trợ; nó giúp sử dụng cùng tên miền và chứng chỉ cho nhiều workload trong khi vẫn phân tách triển khai và mở rộng.
+In the **DNS and Load Balancing** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, learners build infrastructure from accounts/RAM, VPC, ECS, OSS, and databases to containers, serverless, events, monitoring, and cost. ALB typically sits in front of ECS, ACK applications, or other supported backends; it enables sharing a domain and certificates across workloads while keeping deployments and scaling decoupled.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt ALB (Layer 7) với DNS, các kiểu load balancer khác và web server của ứng dụng.
-- Tạo ALB, HTTP/HTTPS listener, server group và health check; phân biệt **internet-facing** với **internal**.
-- Hiểu TLS termination, certificate cho nhiều host và cách chuyển HTTP sang HTTPS.
-- Thiết kế luật định tuyến theo **Host**, **Path**, kết hợp Host + Path và **priority**.
-- Phân biệt **forward**, **redirect**, **rewrite** và **fixed response**, kể cả giới hạn theo phiên bản ALB.
-- Thử các ca đúng/sai: `/api` so với `/api/*`, host không khớp, backend unhealthy, DNS/CNAME, TLS và 502/503/504.
-- Theo dõi QPS, latency, lỗi, log truy cập và lập dự toán chi phí ALB.
+- Distinguish ALB (Layer 7) from DNS, other load balancer types, and application web servers.
+- Create ALBs, HTTP/HTTPS listeners, server groups, and health checks; distinguish **internet-facing** from **internal**.
+- Understand TLS termination, multi-host certificates, and HTTP-to-HTTPS redirection.
+- Design routing rules by **Host**, **Path**, combined Host + Path, and **priority**.
+- Distinguish **forward**, **redirect**, **rewrite**, and **fixed response**, including ALB edition limits.
+- Test positive and negative cases: `/api` vs. `/api/*`, host mismatches, unhealthy backends, DNS/CNAME, TLS, and 502/503/504 errors.
+- Monitor QPS, latency, errors, access logs, and build an ALB cost estimate.
 
-**Phạm vi:** bài tập trung vào listener HTTP/HTTPS và routing theo Host/Path. QUIC, ALB Ingress cho ACK, WAF và API gateway được nhắc tới khi có liên quan, nhưng không thay thế nội dung thiết kế rule cơ bản.
+**Scope:** this lesson focuses on HTTP/HTTPS listeners and Host/Path routing. QUIC, ALB Ingress for ACK, WAF, and API Gateway are noted where relevant, without replacing core rule design.
 
-## 2. Các thành phần của ALB
+## 2. Components of ALB
 
 ~~~mermaid
 flowchart TB
-    U["Người dùng / trình duyệt"] --> DNS["DNS: www.example.com / api.example.com"]
-    DNS --> ALB["ALB: Internet-facing hoặc Internal"]
+    U["User / browser"] --> DNS["DNS: www.example.com / api.example.com"]
+    DNS --> ALB["ALB: Internet-facing or Internal"]
     ALB --> L80["HTTP listener :80"]
     ALB --> L443["HTTPS listener :443 + TLS certificate"]
     L80 -. "Redirect 301 / 302" .-> L443
     L443 --> R["Forwarding rules: priority, Host, Path"]
     R --> W["sg-web: ECS Web"]
     R --> API["sg-api: ECS / ACK API"]
-    R --> ADMIN["sg-admin: dịch vụ quản trị"]
+    R --> ADMIN["sg-admin: admin service"]
     R --> FALLBACK["Default server group / catch-all"]
 ~~~
 
-| Thành phần | Vai trò | Câu hỏi kiểm tra |
+| Component | Role | Verification question |
 | --- | --- | --- |
-| **ALB instance** | Điểm tiếp nhận lưu lượng, gắn VPC, vSwitch/AZ và kiểu mạng | Công khai Internet hay chỉ nội bộ? Có đủ AZ và IP trống? |
-| **DNS CNAME** | Gắn tên miền doanh nghiệp với DNS name do ALB cấp | Tên miền được sở hữu và phân giải đúng? |
-| **Listener** | Tiếp nhận protocol + port, ví dụ HTTP:80 hoặc HTTPS:443 | Có listener đúng port, certificate và TLS policy? |
-| **Forwarding rule** | Match request/response theo condition và thực hiện action | Host/Path/priority có khớp như thiết kế? |
-| **Default rule** | Xử lý request không khớp custom inbound rule | Default server group trả gì khi sai host/path? |
-| **Server group** | Tập backend được ALB chuyển request tới | Backend type, protocol, port, weight có đúng? |
-| **Health check** | Xác định server có đủ điều kiện nhận request mới | Path, Host, method, port, status code và SG? |
-| **Certificate / TLS security policy** | Xác thực tên miền và mã hóa phía client | Chứng chỉ có hiệu lực, khớp SNI/host và TLS policy? |
-| **Logs / metrics** | Quan sát request, backend latency, trạng thái | SLS, CloudMonitor đã bật và có cảnh báo? |
+| **ALB instance** | Traffic entry point tied to VPC, vSwitches/AZs, and network type | Public Internet or internal only? Enough AZs and free IPs? |
+| **DNS CNAME** | Links organization domain to ALB-provided DNS name | Domain owned and resolving properly? |
+| **Listener** | Accepts protocol + port, e.g., HTTP:80 or HTTPS:443 | Listener on right port, with certificate and TLS policy? |
+| **Forwarding rule** | Matches requests/responses against conditions and executes actions | Do Host/Path/priority match design? |
+| **Default rule** | Handles requests matching no custom inbound rule | What does the default server group return for unknown host/path? |
+| **Server group** | Pool of backends ALB forwards requests to | Are backend type, protocol, port, and weight correct? |
+| **Health check** | Determines whether servers are eligible for new requests | Are Path, Host, method, port, status code, and SG right? |
+| **Certificate / TLS security policy** | Authenticates domain and encrypts client traffic | Is certificate valid, matching SNI/host and TLS policy? |
+| **Logs / metrics** | Observes requests, backend latency, status | Are SLS and CloudMonitor enabled with alerts? |
 
-**ALB không tự tạo backend web.** Server group cần có ECS/ENI/ECI, địa chỉ IP, Function Compute hoặc kiểu backend khác được edition hỗ trợ; backend phải chạy ứng dụng và nghe trên cổng đã cấu hình.
+**ALB does not create web backends automatically.** Server groups need ECS/ENI/ECI, IP addresses, Function Compute, or other edition-supported backend types; backends must run the app and listen on the configured port.
 
-## 3. Phân biệt ALB, DNS, CLB và NLB
+## 3. Distinguishing ALB, DNS, CLB, and NLB
 
-**DNS** dịch tên miền thành đích kết nối (ở đây là DNS name của ALB). DNS không đọc HTTP Host/Path và không thay ALB để quyết định chuyển `/api/orders` sang nhóm API.
+**DNS** translates a domain name into a connection target (here, the ALB DNS name). DNS does not inspect HTTP Host/Path and cannot replace ALB to route `/api/orders` to the API group.
 
-**ALB** hoạt động ở Layer 7, hiểu HTTP/HTTPS, header, path, query string tùy phiên bản. **Network Load Balancer (NLB)** phù hợp hơn với cân bằng tải Layer 4 và workload TCP/UDP cần thông lượng lớn; **Classic Load Balancer (CLB)** có khả năng Layer 4/7 truyền thống nhưng mô hình rule và listener không giống ALB.
+**ALB** operates at Layer 7, understanding HTTP/HTTPS, headers, paths, and query strings per edition. **Network Load Balancer (NLB)** fits Layer 4 load balancing and high-throughput TCP/UDP workloads; **Classic Load Balancer (CLB)** offers legacy Layer 4/7 capabilities with a different listener/rule model from ALB.
 
-| Nhu cầu | Thành phần phù hợp để đánh giá | Lý do |
+| Requirement | Component to evaluate | Reason |
 | --- | --- | --- |
-| Cùng một hostname, `/api/*` và `/static/*` sang hai backend | **ALB** | Có path-based routing |
-| `api.example.com` và `admin.example.com` dùng cùng điểm vào HTTPS | **ALB** | Host matching và nhiều certificate |
-| Cân bằng tải TCP thuần túy không phụ thuộc URL | **NLB** (hoặc loại phù hợp) | Định tuyến Layer 4 |
-| Phân giải tên miền ra điểm vào ứng dụng | **DNS** | Phải có tên miền và record |
-| Quản lý request Kubernetes Ingress trên ACK | **ALB Ingress Controller** | Đồng bộ ingress rules thành cấu hình ALB khi hỗ trợ |
-| API cần xác thực, quota và quản trị API sản phẩm ở mức cao | Xem thêm **API Gateway** | Nhu cầu quản lý API khác với thuần cân bằng tải |
+| Same hostname, `/api/*` and `/static/*` to two backends | **ALB** | Supports path-based routing |
+| `api.example.com` and `admin.example.com` sharing an HTTPS entry point | **ALB** | Host matching and multiple certificates |
+| Pure TCP load balancing independent of URLs | **NLB** (or suitable type) | Layer 4 routing |
+| Resolving domain names to app entry points | **DNS** | Domains and records are required |
+| Managing Kubernetes Ingress requests on ACK | **ALB Ingress Controller** | Syncs ingress rules into ALB config where supported |
+| APIs needing auth, quotas, and high-level API governance | Also check **API Gateway** | API management differs from pure load balancing |
 
-Không xem một dịch vụ là lựa chọn duy nhất trước khi xác định protocol, topology VPC, yêu cầu bảo mật và kiểu backend.
+Never treat one service as the universal choice before clarifying protocols, VPC topology, security requirements, and backend types.
 
-## 4. Chọn network type, Region và Availability Zone
+## 4. Choosing Network Type, Region, and Availability Zones
 
-Khi tạo instance, chọn Region gần workload và phù hợp quy định dữ liệu. ALB kết nối tới các backend theo khả năng từng server group và Region. **Internet-facing ALB** có điểm vào từ Internet qua EIP; **internal ALB** dành cho lưu lượng private từ các mạng có đường kết nối hợp lệ.
+When creating an instance, pick a Region close to workloads and compliant with data rules. ALB connects to backends based on server group and Region capabilities. An **Internet-facing ALB** exposes a public entry point via EIP; an **internal ALB** serves private traffic from validly connected networks.
 
-### 4.1. Internet-facing hay internal?
+### 4.1. Internet-Facing or Internal?
 
-- **Internet-facing:** ví dụ web thương mại điện tử cho khách hàng; cần DNS công khai, HTTPS, WAF/anti-abuse phù hợp, kiểm soát EIP và egress.
-- **Internal:** ví dụ cổng vào API riêng giữa các dịch vụ hoặc mạng doanh nghiệp kết nối qua VPN/Express Connect/CEN; vẫn cần certificate nếu sử dụng HTTPS.
-- Không bật internet-facing chỉ vì muốn test từ máy cá nhân; có thể dùng mạng/VPN và tài nguyên lab private khi phù hợp.
+- **Internet-facing:** e.g., customer-facing e-commerce site; requires public DNS, HTTPS, appropriate WAF/anti-abuse, EIP, and egress control.
+- **Internal:** e.g., private API gateway between services or corporate networks connected via VPN/Express Connect/CEN; still needs certificates if using HTTPS.
+- Do not enable internet-facing just to test from a personal laptop; use VPN/networks and private lab resources where appropriate.
 
-### 4.2. Nhiều AZ
+### 4.2. Multi-AZ
 
-Alibaba Cloud khuyến nghị ALB chạy trên **từ hai AZ khi Region có đủ AZ**, chọn vSwitch riêng tại mỗi AZ để giảm rủi ro một AZ lỗi. Với instance ALB đã nâng cấp, sản phẩm cần IP trong mỗi vSwitch cho VIP và local IP, nên dành đủ IP trống; tài liệu gợi ý ít nhất tám IP trong mỗi vSwitch. Backend cũng cần được rải đủ AZ; chỉ có ALB nhiều AZ không bảo vệ được ứng dụng nếu mọi server ở cùng một AZ.
+Alibaba Cloud recommends running ALB across **at least two AZs when the Region has enough AZs**, selecting separate vSwitches in each AZ to reduce single-AZ failure risk. For upgraded ALB instances, the product consumes IPs in each vSwitch for VIPs and local IPs, so reserve enough free IPs; documentation recommends at least eight IPs per vSwitch. Backends must also span AZs; a multi-AZ ALB cannot protect the app if all servers sit in one AZ.
 
-Ví dụ lab trong Region Singapore (`ap-southeast-1`) dùng VPC `vpc-shop`, hai vSwitch thuộc AZ khác nhau, hai ECS web và hai ECS API. Các tên trong bài **chỉ là minh họa**, không phải ID instance hay AZ thật.
+Lab examples in Singapore (`ap-southeast-1`) use VPC `vpc-shop`, two vSwitches in different AZs, two web ECS instances, and two API ECS instances. Names in this lesson are **illustrative only**, not real instance IDs or AZs.
 
-## 5. Listener: HTTP và HTTPS có gì khác?
+## 5. Listeners: How Do HTTP and HTTPS Differ?
 
-Một **listener** xác định protocol và port nhận request. Các cấu hình điển hình:
+A **listener** defines the protocol and port accepting requests. Typical setups:
 
-| Listener | Port thường gặp | Chức năng điển hình |
+| Listener | Common port | Typical function |
 | --- | ---: | --- |
-| **HTTP** | 80 | Redirect tới HTTPS, hoặc nhận traffic nội bộ khi có lý do rõ |
-| **HTTPS** | 443 | TLS handshake, xác minh certificate, giải mã HTTP request và áp dụng forwarding rule |
-| **QUIC** | Theo cấu hình | Workload hỗ trợ QUIC; ngoài phạm vi bài này |
+| **HTTP** | 80 | Redirect to HTTPS, or accept internal traffic when clearly justified |
+| **HTTPS** | 443 | TLS handshake, certificate verification, HTTP decryption, and forwarding rule evaluation |
+| **QUIC** | Configured | QUIC-enabled workloads; outside this lesson's scope |
 
-Một HTTPS listener phải gắn **server certificate** và chọn **TLS security policy** tương ứng. ALB có thể nhận HTTPS từ client và chuyển tiếp bằng HTTP tới backend, hoặc dùng HTTPS tới backend nếu server group/cấu hình hỗ trợ. Đây là hai **đoạn kết nối riêng biệt**:
+An HTTPS listener must attach a **server certificate** and select a **TLS security policy**. ALB can accept HTTPS from clients and forward HTTP to backends, or use HTTPS to backends if supported by the server group/config. These are two **separate connection segments**:
 
 ~~~mermaid
 sequenceDiagram
@@ -99,21 +99,21 @@ sequenceDiagram
     participant A as ALB HTTPS :443
     participant B as Backend :8080
     C->>A: TLS handshake + SNI
-    A-->>C: Server certificate hợp lệ
+    A-->>C: Valid server certificate
     C->>A: GET /api/orders, Host: api.example.com
-    A->>A: Match rule và chọn server group
-    A->>B: HTTP hoặc HTTPS theo backend config
+    A->>A: Match rule and select server group
+    A->>B: HTTP or HTTPS per backend config
     B-->>A: HTTP 200 / JSON
     A-->>C: HTTPS 200 / JSON
 ~~~
 
-TLS ở phía client **không bảo đảm** đoạn ALB → backend cũng được mã hóa. Khi có yêu cầu end-to-end encryption, bật backend HTTPS, chuẩn bị certificate và cách xác minh phù hợp, kiểm tra support của edition và dịch vụ.
+Client-side TLS **does not guarantee** the ALB → backend hop is encrypted. If end-to-end encryption is required, enable backend HTTPS, prepare backend certificates and verification, and check edition and service support.
 
-### 5.1. Header phía proxy và vòng lặp redirect
+### 5.1. Proxy Headers and Redirect Loops
 
-Backend có thể nhận request HTTP từ ALB dù người dùng truy cập ALB qua HTTPS. Nếu ứng dụng chỉ nhìn scheme của kết nối nội bộ rồi ép HTTPS lần nữa, có thể tạo vòng lặp `301`/`302`. Bật và sử dụng **X-Forwarded-Proto**, **X-Forwarded-For**, **X-Forwarded-Port** khi listener hỗ trợ. Ứng dụng chỉ nên tin các proxy header được cấp qua ALB/proxy tin cậy; đừng tin giá trị do client trực tiếp tự gửi nếu backend còn mở truy cập bên ngoài.
+Backends may receive plain HTTP requests from ALB even when users access ALB over HTTPS. If an app checks only the internal connection's scheme and forces HTTPS again, it can trigger a `301`/`302` loop. Enable and honor **X-Forwarded-Proto**, **X-Forwarded-For**, and **X-Forwarded-Port** where supported by the listener. Applications should trust proxy headers only from trusted ALB/proxies; never trust client-supplied values if backends remain directly reachable externally.
 
-Ví dụ ứng dụng nhận:
+Example received by the app:
 
 ~~~http
 GET /api/orders HTTP/1.1
@@ -123,127 +123,127 @@ X-Forwarded-Port: 443
 X-Forwarded-For: 203.0.113.20
 ~~~
 
-Các IP/host là dữ liệu giả lập; nội dung/header thực tế phụ thuộc listener và cách cấu hình.
+IPs/hosts are simulated; actual headers depend on listener and configuration.
 
-## 6. HTTPS cho nhiều hostname: certificate và SNI
+## 6. HTTPS for Multiple Hostnames: Certificates and SNI
 
-Một ALB HTTPS listener có **default server certificate**; có thể thêm **additional certificates** để phục vụ nhiều hostname trên cùng listener. ALB dựa trên thông tin TLS, bao gồm **SNI (Server Name Indication)**, để chọn certificate phù hợp. Sau khi TLS hoàn tất, rule theo **HTTP Host** mới quyết định backend. Đó là hai bước khác nhau.
+An ALB HTTPS listener has a **default server certificate**; **additional certificates** can be attached to serve multiple hostnames on the same listener. ALB inspects TLS metadata, including **SNI (Server Name Indication)**, to pick the matching certificate. Once TLS completes, **HTTP Host** rules select the backend. These are two separate stages.
 
-Ví dụ:
+Example:
 
-| Client request | Certificate cần phủ | HTTP Host rule | Server group |
+| Client request | Certificate must cover | HTTP Host rule | Server group |
 | --- | --- | --- | --- |
 | `https://www.example.com/` | `www.example.com` | `www.example.com` | `sg-web` |
 | `https://api.example.com/v1/orders` | `api.example.com` | `api.example.com` | `sg-api` |
 | `https://admin.example.com/` | `admin.example.com` | `admin.example.com` | `sg-admin` |
 
-Certificate **wildcard** như `*.example.com` có thể phủ `www.example.com` và `api.example.com`, nhưng **không** tự phủ `example.com` (apex) hoặc `sub.api.example.com`. Dùng certificate SAN hoặc nhiều certificate nếu có nhiều host. Theo dõi thời hạn, chuỗi tin cậy và chính sách TLS.
+A **wildcard** certificate like `*.example.com` covers `www.example.com` and `api.example.com`, but does **not** automatically cover `example.com` (apex) or `sub.api.example.com`. Use SAN certificates or multiple certificates when hosting multiple domains. Track expiration, trust chains, and TLS policies.
 
-**Sai lầm thường gặp:** chỉ thêm Host forwarding rule cho `admin.example.com` nhưng quên certificate chứa tên miền đó. HTTP rule có thể đúng nhưng browser đã lỗi chứng chỉ **trước khi** gửi HTTP request.
+**Common mistake:** adding a Host forwarding rule for `admin.example.com` while forgetting to cover that domain in a certificate. The HTTP rule might be right, yet the browser fails with a certificate error **before** ever sending the HTTP request.
 
-**Edition:** Basic, Standard, WAF-enabled và Extensible có tập tính năng khác nhau. Những nội dung như mutual TLS (mTLS), loại rule condition, TLS security policy tùy chỉnh, fixed response, WAF có giới hạn theo edition. Luôn kiểm tra edition đang dùng và tài liệu chính thức trước khi đưa vào production.
+**Editions:** Basic, Standard, WAF-enabled, and Extensible have distinct feature sets. Mutual TLS (mTLS), rule condition types, custom TLS security policies, fixed responses, and WAF have edition-specific constraints. Always verify your edition and official docs before moving to production.
 
-## 7. Server group và health check
+## 7. Server Groups and Health Checks
 
-Server group chứa một hoặc nhiều backend; mỗi backend có **port** và **weight**. Có thể tạo nhiều nhóm cho những dịch vụ khác nhau rồi để forwarding rule chọn group phù hợp.
+A server group holds one or more backends; each backend has a **port** and **weight**. Create separate groups for different services and let forwarding rules route to the right group.
 
-Ví dụ môi trường học:
+Learning environment example:
 
-| Server group | Loại | Backend giả định | Cổng | Health path |
+| Server group | Type | Hypothetical backends | Port | Health path |
 | --- | --- | --- | ---: | --- |
 | `sg-web` | Server/ECS | `web-a`, `web-b` | 8080 | `/health` |
 | `sg-api` | Server/ECS | `api-a`, `api-b` | 9000 | `/healthz` |
 | `sg-admin` | Server/ECS | `admin-a`, `admin-b` | 8081 | `/health` |
-| `sg-fallback` | Server/ECS | Backend trả 404 an toàn | 8080 | `/health` |
+| `sg-fallback` | Server/ECS | Backend returning safe 404 | 8080 | `/health` |
 
-Trong sản phẩm thật, tùy **server group type** và edition, các loại backend có thể gồm ECS/ENI/ECI (**Server**), địa chỉ IP (**IP Address**, có khả năng kết nối tới VPC khác/on-prem khi bật tính năng phù hợp), **Function Compute**, hoặc FQDN đối với edition hỗ trợ. Không coi mọi loại backend đều sẵn ở mọi edition.
+In production, depending on **server group type** and edition, backends can include ECS/ENI/ECI (**Server**), IP addresses (**IP Address**, capable of reaching remote VPCs/on-prem when properly enabled), **Function Compute**, or FQDNs on supported editions. Never assume every backend type exists in every edition.
 
-**Weight** là trọng số điều phối giữa server khỏe trong cùng group; chẳng hạn weight 100 và 50 cho tỷ lệ mục tiêu khoảng 2:1, nhưng tỷ lệ request thực tế còn phụ thuộc connection reuse và session persistence. Weight 0 khiến server không nhận request mới. Với ứng dụng cần session, ưu tiên lưu session trong kho dùng chung; chỉ dùng sticky session khi nghiệp vụ cần.
+**Weight** adjusts distribution among healthy servers within the same group; for example weights 100 and 50 target roughly a 2:1 ratio, though actual request ratios also depend on connection reuse and session persistence. Weight 0 stops a server from receiving new requests. For stateful apps, prefer shared session stores; use sticky sessions only when required by business logic.
 
-### 7.1. Health check cần kiểm tra gì?
+### 7.1. What Should Health Checks Verify?
 
-ALB có health check theo từng server group. Thông thường có thể cấu hình:
+ALB runs health checks per server group. Typically you configure:
 
-- **Protocol:** HTTP, HTTPS, TCP hoặc gRPC theo edition và nhóm backend.
-- **Path:** ví dụ `/healthz` trả HTTP 200 không cần login.
-- **Method:** HEAD hoặc GET cho HTTP/HTTPS; backend phải hỗ trợ method.
-- **Host:** đặt Host header nếu virtual host backend yêu cầu hostname cụ thể.
-- **Port, interval, timeout, healthy/unhealthy threshold**, dải status code chấp nhận.
+- **Protocol:** HTTP, HTTPS, TCP, or gRPC per edition and backend group.
+- **Path:** e.g., `/healthz` returning HTTP 200 without login.
+- **Method:** HEAD or GET for HTTP/HTTPS; backends must support the method.
+- **Host:** set a Host header if virtual-hosted backends require a specific hostname.
+- **Port, interval, timeout, healthy/unhealthy thresholds**, and accepted status code range.
 
-Một health endpoint tốt trả 200 nhanh khi instance **sẵn sàng nhận request**, không gọi các dịch vụ ngoài không cần thiết và không tiết lộ thông tin nhạy cảm. Phân biệt **liveness** với **readiness**: một process còn chạy chưa chắc đã xử lý được order.
+A good health endpoint returns 200 quickly when the instance is **ready to accept requests**, avoids calling unnecessary external services, and exposes no sensitive data. Distinguish **liveness** from **readiness**: a running process is not necessarily capable of processing orders.
 
-ALB kiểm tra sức khỏe qua các **local IP** thuộc vSwitch của instance nâng cấp; phiên bản cũ có thể dùng nguồn `100.64.0.0/10`. Mở SG/NACL/host firewall đúng nguồn health-check theo **thông tin instance**. Không cấp `0.0.0.0/0` cho backend chỉ để làm health check thành công.
+ALB probes using **local IPs** from the upgraded instance's vSwitches; older versions may use `100.64.0.0/10`. Allow exact health-check sources in SG/NACL/host firewalls based on **instance details**. Never open `0.0.0.0/0` on backends just to make health checks pass.
 
-**Điểm đặc biệt:** nếu tất cả backend trong **một server group** đồng loạt không khỏe, ALB có hành vi **fail-open**: nó vẫn có thể phân phối request tới các server đó để hạn chế gián đoạn. Vì vậy, `Unhealthy` trên toàn nhóm **không bảo đảm ALB chặn hết traffic**. Cần circuit breaker, phương án phục hồi và alert riêng. Nếu chỉ một số backend lỗi, ALB ưu tiên chuyển request mới tới backend khỏe.
+**Important caveat:** if all backends in **one server group** turn unhealthy simultaneously, ALB exhibits **fail-open** behavior: it may continue distributing requests across those servers to minimize total disruption. Thus `Unhealthy` across a whole group **does not guarantee ALB blocks all traffic**. Implement circuit breakers, recovery plans, and dedicated alerts. If only some backends fail, ALB prioritizes routing new requests to healthy backends.
 
-### 7.2. Lỗi health check phổ biến
+### 7.2. Common Health Check Errors
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm chứng |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| Health check HTTP 404 | Path sai hoặc app chưa mở endpoint | Curl trực tiếp từ mạng phù hợp với đúng Host/port/path |
-| HTTP 405 | Health check dùng HEAD nhưng app chỉ hỗ trợ GET | Đổi method phù hợp |
-| HTTP 301/302 liên tục | Backend ép HTTPS/đường dẫn sai | Kiểm tra X-Forwarded-Proto, scheme, redirect |
-| HTTP 401/403 | Health path có authentication | Tạo endpoint readiness giới hạn truy cập mạng nhưng không yêu cầu login |
-| Timeout | SG/NACL/OS chặn nguồn ALB hoặc app quá chậm | Kiểm tra local IP/vSwitch và kết nối đến backend |
-| Chỉ một AZ unhealthy | Backend/vSwitch/SG hoặc tuyến tại AZ đó lỗi | So sánh per-AZ, kiểm tra IP trống và logs |
+| Health check HTTP 404 | Wrong path or endpoint missing | `curl` directly from an allowed network using exact Host/port/path |
+| HTTP 405 | Health check sends HEAD while app only supports GET | Switch to matching method |
+| Repeated HTTP 301/302 | Backend forces HTTPS or wrong path | Check `X-Forwarded-Proto`, scheme, redirects |
+| HTTP 401/403 | Health path requires authentication | Expose a network-restricted readiness endpoint requiring no login |
+| Timeout | SG/NACL/OS blocks ALB source or app is too slow | Check ALB local IPs/vSwitches and backend connectivity |
+| Only one AZ unhealthy | Backend/vSwitch/SG or path in that AZ fails | Compare per-AZ, inspect free IPs and logs |
 
-## 8. Cơ chế forwarding rule: điều kiện, action và priority
+## 8. Forwarding Rule Mechanics: Conditions, Actions, and Priority
 
-Mỗi **forwarding rule** trên listener có:
+Every **forwarding rule** on a listener has:
 
-1. **Điều kiện (condition):** Host/domain, Path, HTTP header và những điều kiện khác theo edition.
-2. **Action:** `Forward to`, `Redirect to`, `Return Fixed Response`, `Rewrite`, thêm/xóa header… tùy edition.
-3. **Priority:** **số nhỏ hơn có độ ưu tiên cao hơn**. ALB xét rule lần lượt, gặp rule khớp thì thực hiện action và dừng xét các rule sau.
+1. **Conditions:** Host/domain, Path, HTTP headers, and other conditions per edition.
+2. **Actions:** `Forward to`, `Redirect to`, `Return Fixed Response`, `Rewrite`, add/remove headers, etc., depending on edition.
+3. **Priority:** **smaller numbers have higher priority**. ALB evaluates rules sequentially, executes the first matching rule's action, and stops evaluating later rules.
 
-ALB **không tự sắp theo đường dẫn cụ thể nhất**. Nếu đặt `/*` ưu tiên cao hơn `/api/v2/*`, rule tổng quát sẽ “nuốt” request của `/api/v2/*`.
+ALB **does not automatically sort by most specific path**. Putting `/*` at higher priority than `/api/v2/*` causes the broad rule to swallow `/api/v2/*` requests.
 
-Trong cùng một rule:
+Within a single rule:
 
-- **AND** giữa **loại condition khác nhau**, ví dụ `Host=api.example.com` **và** `Path=/v2/*`.
-- **OR** giữa nhiều giá trị của **cùng loại condition**, ví dụ Host là `www.example.com` **hoặc** `shop.example.com`.
-- Không có custom rule khớp thì **default forwarding rule** của listener xử lý request, thường forward tới server group mặc định. Default rule có ưu tiên thấp nhất, không thể xóa nhưng có thể đổi server group.
+- **AND** across **different condition types**, e.g., `Host=api.example.com` **and** `Path=/v2/*`.
+- **OR** across multiple values of the **same condition type**, e.g., Host is `www.example.com` **or** `shop.example.com`.
+- When no custom rule matches, the listener's **default forwarding rule** handles the request, usually forwarding to a default server group. The default rule has lowest priority, cannot be deleted, but can have its target group changed.
 
 ~~~mermaid
 flowchart TD
-    R["Request HTTPS tới ALB listener :443"] --> A{"Rule priority 1 khớp Host + Path?"}
-    A -->|Có| S1["Chuyển tới target của rule 1"]
-    A -->|Không| B{"Rule priority 2 khớp?"}
-    B -->|Có| S2["Chuyển tới target của rule 2"]
-    B -->|Không| C{"Các rule sau có khớp?"}
-    C -->|Có| SN["Áp dụng action rule đầu tiên khớp"]
-    C -->|Không| DEF["Default server group"]
+    R["HTTPS request to ALB listener :443"] --> A{"Does priority 1 rule match Host + Path?"}
+    A -->|Yes| S1["Route to rule 1 target"]
+    A -->|No| B{"Does priority 2 rule match?"}
+    B -->|Yes| S2["Route to rule 2 target"]
+    B -->|No| C{"Do subsequent rules match?"}
+    C -->|Yes| SN["Apply first matching rule action"]
+    C -->|No| DEF["Default server group"]
 ~~~
 
-**Kiểm soát an toàn:** default group nên trả phản hồi có chủ đích cho unknown host/path, thay vì vô tình gửi traffic của một host không thuộc ứng dụng vào backend quản trị.
+**Safety control:** the default group should return an intentional response for unknown hosts/paths instead of accidentally leaking unmatched traffic into an administrative backend.
 
-## 9. Định tuyến theo Host: một ALB phục vụ nhiều miền
+## 9. Host-Based Routing: One ALB Serving Multiple Domains
 
-**Host-based routing** dựa trên tên miền trong HTTP request (ví dụ `api.example.com`). Dùng một ALB để phục vụ nhiều ứng dụng, mỗi ứng dụng có server group khác.
+**Host-based routing** uses the domain name in the HTTP request (e.g., `api.example.com`). Use one ALB to serve multiple applications, each backed by its own server group.
 
 | Priority | Host condition | Path | Action |
 | ---: | --- | --- | --- |
-| 10 | `api.example.com` | Không giới hạn | Forward → `sg-api` |
-| 20 | `admin.example.com` | Không giới hạn | Forward → `sg-admin` |
-| 30 | `www.example.com` | Không giới hạn | Forward → `sg-web` |
-| Default | Không khớp rule nào | Mọi path | Forward → `sg-fallback` |
+| 10 | `api.example.com` | Any | Forward → `sg-api` |
+| 20 | `admin.example.com` | Any | Forward → `sg-admin` |
+| 30 | `www.example.com` | Any | Forward → `sg-web` |
+| Default | No rule matched | Any path | Forward → `sg-fallback` |
 
-Các số 10/20/30 chỉ là **priority minh họa**; không phải quota hoặc yêu cầu giá trị bắt buộc.
+Priority numbers 10/20/30 are **illustrative**; they are not quotas or mandatory increments.
 
-Khi cấu hình rule tại ALB console, chọn **Domain Name** và giá trị hostname chính xác. Với HTTPS, phải có certificate bao phủ các host. Mỗi hostname cần DNS record đúng để lưu lượng đến ALB.
+When configuring rules in the ALB console, pick **Domain Name** and enter the exact hostname. For HTTPS, certificates must cover all hosts. Each hostname needs a proper DNS record pointing to ALB.
 
-### 9.1. Host wildcard
+### 9.1. Wildcard Hosts
 
-Ví dụ `*.example.com` có thể match nhiều subdomain. Nếu muốn `api.example.com` vào `sg-api` còn các subdomain khác vào `sg-web`, hãy đặt:
+For example, `*.example.com` can match multiple subdomains. To send `api.example.com` to `sg-api` and other subdomains to `sg-web`, configure:
 
-1. Rule `Host=api.example.com` với **priority cao hơn** (số nhỏ hơn).
-2. Rule `Host=*.example.com` với priority thấp hơn.
-3. Default catch-all có response an toàn.
+1. Rule `Host=api.example.com` with **higher priority** (smaller number).
+2. Rule `Host=*.example.com` with lower priority.
+3. A safe default catch-all response.
 
-Một request tới `www.example.com` không thể được đánh giá đúng chỉ nhờ certificate wildcard; **SNI/certificate** và **HTTP Host rule** là hai công đoạn khác nhau.
+A request to `www.example.com` cannot be properly routed solely via a wildcard certificate; **SNI/certificates** and **HTTP Host rules** are two distinct steps.
 
-## 10. Định tuyến theo Path: một hostname phục vụ nhiều service
+## 10. Path-Based Routing: One Hostname Serving Multiple Services
 
-**Path-based routing** dùng đường dẫn URL để chọn backend; rất phù hợp khi frontend và API dùng cùng domain.
+**Path-based routing** inspects the URL path to choose a backend; ideal when frontend and APIs share a domain.
 
 | Priority | Host | Path | Action |
 | ---: | --- | --- | --- |
@@ -251,22 +251,22 @@ Một request tới `www.example.com` không thể được đánh giá đúng c
 | 20 | `www.example.com` | `/api/*` | Forward → `sg-api` |
 | 30 | `www.example.com` | `/static/*` | Forward → `sg-static` |
 | 40 | `www.example.com` | `/*` | Forward → `sg-web` |
-| Default | Không khớp | Bất kỳ | Forward → `sg-fallback` |
+| Default | Unmatched | Any | Forward → `sg-fallback` |
 
-ALB so khớp **theo priority**. Vì `/api/v2/orders` cũng phù hợp điều kiện `/api/*`, phải để `/api/v2/*` có số priority thấp hơn (ở đây 10 trước 20).
+ALB matches **by priority**. Since `/api/v2/orders` also matches `/api/*`, `/api/v2/*` must have a lower priority number (10 before 20 here).
 
-### 10.1. Góc cạnh quan trọng: `/api` khác `/api/*`
+### 10.1. Critical Edge Case: `/api` Differs from `/api/*`
 
-Theo hướng dẫn lỗi routing của Alibaba Cloud, rule path `/api/*` **không khớp** request tới `/api` không có dấu `/` phía sau. Vì thế cần:
+Per Alibaba Cloud routing troubleshooting docs, a path rule `/api/*` **does not match** a request to `/api` without a trailing `/`. Therefore you need:
 
-- Rule cho **Exact Path `/api`** và rule cho `/api/*`; hoặc
-- Regex rõ ràng như `^/api(/.*)?$` **nếu edition hỗ trợ regex matching**, và đã kiểm thử không match `/apix`.
+- A rule for **Exact Path `/api`** and a rule for `/api/*`; or
+- An explicit regex such as `^/api(/.*)?$` **if your edition supports regex matching**, tested not to match `/apix`.
 
-Tương tự, một rule `/shop/*` chưa chắc nhận `/shop`. Khi xây dựng URL API, hãy thử cả bản có/không có trailing slash, query string, chữ hoa/thường, URL-encoded path và trường hợp route không tồn tại.
+Likewise, a `/shop/*` rule will not match `/shop`. When designing API URLs, test both with and without trailing slashes, query strings, casing, URL-encoded paths, and nonexistent routes.
 
-### 10.2. Host + Path đồng thời
+### 10.2. Combined Host + Path
 
-Muốn API v2 chỉ hoạt động dưới `api.example.com`, tạo **một rule**:
+To allow API v2 only under `api.example.com`, create **one rule**:
 
 ~~~text
 Condition 1: Domain Name = api.example.com
@@ -275,22 +275,22 @@ Condition 2: Path = /v2/*
 Action: Forward to sg-api-v2
 ~~~
 
-`https://api.example.com/v2/orders` khớp, nhưng `https://www.example.com/v2/orders` không khớp rule đó. Nếu muốn một Host trỏ vào backend khác khi path không đúng, cần rule kế tiếp hoặc default group được thiết kế rõ.
+`https://api.example.com/v2/orders` matches, whereas `https://www.example.com/v2/orders` does not match that rule. To send a Host to a different backend when path mismatches, add a subsequent rule or an intentional default group.
 
-## 11. Phân biệt Forward, Redirect, Rewrite và Fixed Response
+## 11. Distinguishing Forward, Redirect, Rewrite, and Fixed Response
 
-| Action | Trình duyệt có nhận URL mới? | Ví dụ |
+| Action | Does browser receive a new URL? | Example |
 | --- | --- | --- |
-| **Forward to** | Không | `/api/*` tới `sg-api` |
-| **Redirect to** | **Có**, trả HTTP 301/302 hoặc code hỗ trợ | HTTP → HTTPS hoặc apex → `www` |
-| **Rewrite** | Không; ALB đổi URI/header trước khi gửi backend | `/api/orders` thành `/orders` cho API |
-| **Return Fixed Response** | Trả response ngay tại ALB | 404/403 cho path/host không hợp lệ |
+| **Forward to** | No | `/api/*` to `sg-api` |
+| **Redirect to** | **Yes**, returns HTTP 301/302 or supported code | HTTP → HTTPS or apex → `www` |
+| **Rewrite** | No; ALB modifies URI/headers before forwarding to backend | `/api/orders` rewritten to `/orders` for API |
+| **Return Fixed Response** | Returns response directly at ALB | 404/403 for invalid path/host |
 
-`Rewrite` và `Fixed Response` **phụ thuộc edition**; không copy rule từ Standard sang Basic mà không kiểm tra tính năng.
+`Rewrite` and `Fixed Response` **depend on edition**; do not copy rules from Standard to Basic without checking feature support.
 
-### 11.1. Ví dụ bỏ prefix bằng Rewrite
+### 11.1. Stripping a Prefix with Rewrite
 
-Một API backend chỉ có endpoint `/orders`, nhưng người dùng gọi `https://www.example.com/api/orders`.
+An API backend only exposes `/orders`, while users call `https://www.example.com/api/orders`.
 
 ~~~text
 Condition:
@@ -301,11 +301,11 @@ Action:
   Forward to sg-api
 ~~~
 
-Backend nhận `/orders` mà URL trên browser vẫn là `/api/orders`. Nếu dùng Redirect, browser sẽ nhận Location mới và phải gọi lại; khác nhau cả về trải nghiệm, cache, phương thức HTTP và SEO.
+The backend sees `/orders` while the browser's URL stays `/api/orders`. With Redirect, the browser receives a new `Location` and issues another call; they differ in UX, caching, HTTP methods, and SEO.
 
-## 12. Redirect HTTP sang HTTPS đúng cách
+## 12. Redirecting HTTP to HTTPS Properly
 
-Một kiến trúc phổ biến dùng **HTTPS listener :443** để phục vụ nội dung và **HTTP listener :80** chỉ redirect:
+A common architecture uses an **HTTPS :443 listener** to serve traffic and an **HTTP :80 listener** solely for redirects:
 
 ~~~mermaid
 sequenceDiagram
@@ -316,40 +316,40 @@ sequenceDiagram
     B->>H: GET http://www.example.com/cart
     H-->>B: 301 Location: https://www.example.com/cart
     B->>T: GET https://www.example.com/cart
-    T->>G: Forward theo Host/Path
-    G-->>B: 200 nội dung cart
+    T->>G: Forward per Host/Path
+    G-->>B: 200 cart content
 ~~~
 
-**Thứ tự tạo:**
+**Creation order:**
 
-1. Tạo listener HTTPS :443 với certificate và server group hoạt động.
-2. Tạo listener HTTP :80.
-3. Trên HTTP listener, tạo forwarding rule **Path `/*`** → **Redirect to**:
+1. Create HTTPS listener :443 with working certificates and server groups.
+2. Create HTTP listener :80.
+3. On the HTTP listener, add a forwarding rule **Path `/*`** → **Redirect to**:
    - Protocol: `HTTPS`
    - Domain: `${host}`
-   - Port: **`443` cố định**
+   - Port: **fixed `443`**
    - Path: `${path}`
    - Query/Search: `${query}`
-   - Status: **301** (permanent) hoặc **302** khi thử nghiệm.
-4. Kiểm tra `Location` không thay domain/path/query bất ngờ, và HTTPS listener trả certificate hợp lệ.
+   - Status: **301** (permanent) or **302** while testing.
+4. Confirm `Location` does not unexpectedly alter domain/path/query, and the HTTPS listener presents a valid certificate.
 
-**Đừng dùng `${port}` làm redirect port** nếu request đến từ :80. Biến đó có thể giữ nguyên `80` làm browser đến `https://domain:80/` và lỗi TLS. Trong production, thử 302 trước khi đổi 301 nếu còn khả năng thay đổi vì trình duyệt có thể cache 301.
+**Never use `${port}` as the redirect port** when requests arrive on :80. That variable can preserve `80`, sending browsers to `https://domain:80/` and causing TLS errors. In production, test with 302 before switching to 301 if changes might still occur, since browsers cache 301 responses.
 
-Ví dụ lệnh kiểm tra sau khi DNS và HTTPS đã sẵn sàng:
+Example verification commands once DNS and HTTPS are ready:
 
 ~~~bash
 curl -sSI http://www.example.com/cart
-# Kỳ vọng HTTP 301/302 và Location: https://www.example.com/cart
+# Expect HTTP 301/302 and Location: https://www.example.com/cart
 
 curl -sSI https://www.example.com/cart
-# Kỳ vọng HTTPS hợp lệ, mã HTTP theo ứng dụng, không redirect loop.
+# Expect valid HTTPS, app HTTP status, no redirect loop.
 ~~~
 
-Các domain trong lệnh là **placeholder**. Không dùng `curl -k` để đánh giá thành công TLS trong production vì tùy chọn đó bỏ qua xác minh certificate.
+Domains in commands are **placeholders**. Never use `curl -k` to validate production TLS because it skips certificate verification.
 
-## 13. DNS: trỏ hostname đến ALB như thế nào?
+## 13. DNS: Pointing Hostnames to ALB
 
-Một ALB instance có **DNS name** do Alibaba Cloud cung cấp. Khuyến nghị dùng **CNAME** từ domain doanh nghiệp tới DNS name ALB.
+An ALB instance has an Alibaba Cloud-provided **DNS name**. Point a **CNAME** from your organization's domain to the ALB DNS name.
 
 ~~~text
 www.example.com   CNAME  alb-xxxx.<region>.alb.aliyuncsslb.com
@@ -357,78 +357,78 @@ api.example.com   CNAME  alb-xxxx.<region>.alb.aliyuncsslb.com
 admin.example.com CNAME  alb-xxxx.<region>.alb.aliyuncsslb.com
 ~~~
 
-Ba bản ghi trên là ví dụ cách tổ chức; địa chỉ `alb-xxxx...` phải thay bằng **DNS name thật** copy từ console. Một tài khoản có thể dùng DNS provider khác Alibaba Cloud nếu quản lý bản ghi phù hợp.
+These three records illustrate organization; `alb-xxxx...` must be replaced with the **actual DNS name** copied from the console. An account can use a DNS provider outside Alibaba Cloud if records are managed properly.
 
-**Cập nhật sản phẩm quan trọng:** Alibaba Cloud đã nâng cấp tên miền của ALB; **ALB mới không được sử dụng DNS name mặc định như địa chỉ website trực tiếp**. Truy cập thẳng vào tên miền ALB có thể nhận 403, trang từ chối hoặc redirect, kể cả khi listener/backend vẫn chạy. Test bằng **domain riêng đã CNAME đúng**, giữ Host/SNI phù hợp; DNS name ALB chỉ là đích của bản ghi CNAME.
+**Important product update:** Alibaba Cloud has upgraded ALB domain names; **new ALBs must not use the default DNS name directly as a website URL**. Accessing the bare ALB domain directly may return 403, a rejection page, or a redirect even while listeners/backends run fine. Always test via a **custom domain with proper CNAME**, preserving Host/SNI; the ALB DNS name serves solely as the CNAME target.
 
-### 13.1. Kiểm tra DNS và TLS
+### 13.1. Verifying DNS and TLS
 
 ~~~bash
-# Kiểm tra tên miền tùy môi trường có dig hoặc nslookup.
+# Check domain depending on whether dig or nslookup is available.
 dig www.example.com CNAME
 dig www.example.com
 nslookup api.example.com
 
-# Kiểm tra đúng Host, certificate và HTTP response.
+# Check exact Host, certificate, and HTTP response.
 curl -sv https://api.example.com/healthz -o /dev/null
 ~~~
 
-DNS caching phụ thuộc **TTL**, resolver và nhà cung cấp DNS. Khi chuyển ALB hoặc cập nhật CNAME, đừng giả định mọi user đổi IP ngay lập tức. Không nên hardcode IP VIP/EIP của ALB vào A record công khai vì ALB có IP theo AZ và có thể thay đổi khi vận hành; CNAME giúp nhận những địa chỉ ALB đang được phục vụ.
+DNS caching depends on **TTL**, resolvers, and DNS providers. When migrating ALBs or updating CNAMEs, do not assume every user shifts IPs immediately. Avoid hardcoding ALB VIP/EIPs into public A records because ALB uses per-AZ IPs that can change operationally; CNAME dynamically returns active ALB addresses.
 
-**Apex/root domain (`example.com`)** có giới hạn CNAME theo chuẩn DNS; nếu muốn dùng apex, xem chức năng ALIAS/ANAME/CNAME flattening mà DNS provider hỗ trợ hoặc thiết kế redirect từ apex sang `www`. Không coi mọi DNS provider đều hỗ trợ CNAME tại apex.
+**Apex/root domain (`example.com`)** has standard DNS CNAME limits; to use the apex, check ALIAS/ANAME/CNAME flattening features supported by your DNS provider or redirect from apex to `www`. Never assume every DNS provider supports CNAME at the apex.
 
-### 13.2. Thử routing trước khi chuyển DNS
+### 13.2. Testing Routing Before Switching DNS
 
-Khi có quyền truy cập tài nguyên lab, có thể dùng `curl --connect-to` để giữ nguyên URL Host/SNI nhưng kết nối tới DNS name ALB:
+With access to lab resources, you can use `curl --connect-to` to preserve the URL Host/SNI while connecting to the ALB DNS name:
 
 ~~~bash
-# Chỉ là mẫu; thay DNS name thật và hostname đã có certificate.
+# Sample only; replace with real DNS name and hostname covered by a certificate.
 curl -sv \
   --connect-to api.example.com:443:alb-xxxx.ap-southeast-1.alb.aliyuncsslb.com:443 \
   https://api.example.com/healthz
 ~~~
 
-Lệnh này giúp thử **Host và TLS name** là `api.example.com` trước lúc chuyển bản ghi DNS; không đảm bảo bỏ qua mọi chính sách truy cập của sản phẩm. Trước rollout thật, test lại bằng DNS công khai thông thường. Không truy cập bare ALB DNS name như hostname production.
+This tests **Host and TLS name** `api.example.com` prior to updating DNS records; it does not bypass product access policies. Before full rollout, retest via normal public DNS. Never treat the bare ALB DNS name as a production hostname.
 
-## 14. Lab cấu hình: hai host và nhiều path trên một ALB
+## 14. Configuration Lab: Two Hosts and Multiple Paths on One ALB
 
-### 14.1. Mục tiêu
+### 14.1. Objective
 
-Triển khai ALB `alb-shop-lab` cho:
+Deploy an ALB `alb-shop-lab` serving:
 
-- `www.example.com/` → giao diện web (`sg-web`).
-- `www.example.com/api/*` và `www.example.com/api` → backend API (`sg-api`).
+- `www.example.com/` → web UI (`sg-web`).
+- `www.example.com/api/*` and `www.example.com/api` → API backend (`sg-api`).
 - `api.example.com/v2/*` → API v2 (`sg-api-v2`).
-- `admin.example.com/*` → trang quản trị (`sg-admin`) **có lớp xác thực riêng**.
+- `admin.example.com/*` → admin portal (`sg-admin`) **with its own authentication layer**.
 - HTTP :80 → HTTPS :443.
-- Host/path khác → trả 404 từ `sg-fallback` hoặc fixed response được edition hỗ trợ.
+- Other hosts/paths → return 404 from `sg-fallback` or fixed response if supported by edition.
 
-**Lưu ý:** `example.com` là tên minh họa. Bạn cần tên miền thuộc quyền quản lý và certificate hợp lệ mới làm lab công khai; nếu không, làm phần rule/backend trong môi trường được phê duyệt rồi ghi rõ giới hạn kiểm thử TLS/DNS.
+**Note:** `example.com` is illustrative. You need a managed domain and valid certificates for public testing; otherwise build the rules/backends in an approved environment and document TLS/DNS testing limitations.
 
-### 14.2. Chuẩn bị
+### 14.2. Preparation
 
-1. Một VPC và vSwitch ở **ít nhất hai AZ được hỗ trợ**, còn IP trống.
-2. Các ECS/ENI/ECI hoặc backend được hỗ trợ, sẵn ứng dụng trả HTTP 200 cho `/health` và endpoint nghiệp vụ.
-3. Security group backend cho phép traffic thực và health check từ local IP của ALB; không mở backend công khai khi không cần.
-4. RAM principal có quyền tạo ALB, listener, server group, certificate và cấu hình DNS; không dùng AccessKey root trong ứng dụng.
-5. Certificate có SAN cho các tên miền trên (hoặc certificate riêng theo host) trong Certificate Management Service.
-6. Chọn **ALB Standard Edition** cho lab nếu cần rewrite/fixed response; xác nhận tính năng và Region.
+1. A VPC and vSwitches in **at least two supported AZs** with free IPs.
+2. ECS/ENI/ECI or supported backends running apps returning HTTP 200 on `/health` and business endpoints.
+3. Backend security groups allowing actual traffic and health checks from ALB local IPs; do not expose backends publicly unless required.
+4. RAM principal with permissions to create ALB, listeners, server groups, certificates, and DNS records; do not use root AccessKeys in apps.
+5. A certificate with SANs covering these domains (or separate per-host certificates) in Certificate Management Service.
+6. Choose **ALB Standard Edition** for the lab if rewrite/fixed responses are needed; confirm features and Region.
 
-### 14.3. Tạo server group
+### 14.3. Create Server Groups
 
-Tại **Server Load Balancer → Application Load Balancer → Server Groups**, tạo `sg-web`, `sg-api`, `sg-api-v2`, `sg-admin`, `sg-fallback`. Chọn **Server** type cho ECS lab; đặt backend port/weight; bật health check phù hợp.
+Under **Server Load Balancer → Application Load Balancer → Server Groups**, create `sg-web`, `sg-api`, `sg-api-v2`, `sg-admin`, and `sg-fallback`. Pick **Server** type for lab ECS instances; set backend ports/weights; enable appropriate health checks.
 
-Sau khi lưu, vào trang health check của mỗi group xác nhận server **Healthy**. Nếu backend trả 404 với `HEAD /health`, đổi method GET hoặc sửa endpoint, không vội vô hiệu hóa health check.
+After saving, inspect each group's health check status to confirm servers are **Healthy**. If a backend returns 404 to `HEAD /health`, switch method to GET or fix the endpoint rather than disabling health checks.
 
-### 14.4. Tạo instance và listener
+### 14.4. Create Instance and Listeners
 
-1. **ALB → Instances → Create ALB**: chọn Region/VPC, internet-facing hoặc internal theo mục tiêu, và ít nhất hai AZ nếu được hỗ trợ.
-2. Tạo **HTTPS listener :443**, gắn default certificate, TLS security policy, chọn `sg-fallback` làm default group.
-3. Gắn thêm certificate phù hợp `api.example.com` và `admin.example.com` nếu default certificate không bao phủ.
-4. Tạo **HTTP listener :80** và cấu hình redirect HTTPS :443 theo mục 12.
-5. Trong listener HTTPS, vào **Forwarding Rules**, thêm các rule theo bảng bên dưới.
+1. **ALB → Instances → Create ALB**: select Region/VPC, internet-facing or internal per goal, and at least two AZs if supported.
+2. Create **HTTPS listener :443**, attach default certificate, TLS security policy, and set `sg-fallback` as default group.
+3. Attach additional certificates for `api.example.com` and `admin.example.com` if not covered by the default certificate.
+4. Create **HTTP listener :80** and configure HTTPS :443 redirect per section 12.
+5. On the HTTPS listener, go to **Forwarding Rules** and add rules from the table below.
 
-### 14.5. Bảng rule trên HTTPS listener
+### 14.5. HTTPS Listener Rule Table
 
 | Priority | Host | Path | Action |
 | ---: | --- | --- | --- |
@@ -437,33 +437,33 @@ Sau khi lưu, vào trang health check của mỗi group xác nhận server **Hea
 | 30 | `www.example.com` | `/api` (exact) | Forward → `sg-api` |
 | 40 | `www.example.com` | `/api/*` | Forward → `sg-api` |
 | 50 | `www.example.com` | `/*` | Forward → `sg-web` |
-| Default | Không khớp rule nào | Bất kỳ | Forward → `sg-fallback` |
+| Default | No rule matched | Any | Forward → `sg-fallback` |
 
-Các priority đều mang tính minh họa. Với một server group trả JSON trên `/api/orders`, hãy xác nhận backend **có xử lý nguyên path `/api/orders`**. Nếu backend chỉ biết `/orders`, thêm rewrite đúng edition trước Forward. Nếu không cần rewrite, giữ path nguyên để đơn giản và dễ debug.
+Priorities are illustrative. For a server group returning JSON on `/api/orders`, verify the backend **handles the full `/api/orders` path**. If the backend expects only `/orders`, add an edition-supported rewrite before Forward. If rewrite is unneeded, preserve paths for simplicity and easier debugging.
 
-### 14.6. Cấu hình DNS
+### 14.6. Configure DNS
 
-Tạo CNAME cho `www`, `api`, `admin` tới DNS name thật của ALB. Đợi DNS phân giải theo TTL, sau đó chạy acceptance tests. Không tạo trực tiếp A record trỏ cứng EIP theo AZ nếu có thể dùng CNAME.
+Create CNAME records for `www`, `api`, and `admin` pointing to the real ALB DNS name. Wait for DNS resolution per TTL, then run acceptance tests. Avoid creating A records hardcoded to per-AZ EIPs when CNAME is viable.
 
-### 14.7. Kiểm thử đầu-cuối
+### 14.7. End-to-End Testing
 
-| ID | Request | Kỳ vọng |
+| ID | Request | Expected outcome |
 | --- | --- | --- |
-| T01 | `http://www.example.com/cart` | 301/302 tới `https://www.example.com/cart` |
+| T01 | `http://www.example.com/cart` | 301/302 to `https://www.example.com/cart` |
 | T02 | `https://www.example.com/` | `sg-web` |
-| T03 | `https://www.example.com/api` | `sg-api`, không rơi vào default |
+| T03 | `https://www.example.com/api` | `sg-api`, does not fall through to default |
 | T04 | `https://www.example.com/api/orders` | `sg-api` |
 | T05 | `https://api.example.com/v2/orders` | `sg-api-v2` |
-| T06 | `https://admin.example.com/` | `sg-admin`, còn yêu cầu auth ứng dụng |
-| T07 | `https://unknown.example.com/` | Fallback/404 nếu DNS + certificate được chuẩn bị cho kiểm thử |
-| T08 | `https://www.example.com/apix/orders` | Không khớp `/api/*`; đi theo web/default được thiết kế |
-| T09 | Health check một API server thất bại | ALB dồn request mới sang backend khỏe; alert hoạt động |
-| T10 | Cả server group unhealthy | Kiểm chứng hành vi fail-open và cảnh báo khẩn |
-| T11 | Certificate của một host thiếu/không khớp | TLS fail trước HTTP routing; sửa certificate |
+| T06 | `https://admin.example.com/` | `sg-admin`, still requires app authentication |
+| T07 | `https://unknown.example.com/` | Fallback/404 if DNS + certificate prepared for testing |
+| T08 | `https://www.example.com/apix/orders` | Does not match `/api/*`; routes to designed web/default |
+| T09 | One API server fails health check | ALB shifts new requests to healthy backends; alert fires |
+| T10 | Entire server group unhealthy | Verify fail-open behavior and urgent alerts |
+| T11 | Missing/mismatched host certificate | TLS fails prior to HTTP routing; fix certificate |
 
-Để xác nhận **đúng backend** thay vì chỉ status 200, trong lab có thể cho các backend trả header như `X-Lab-Service: api-v2` hoặc JSON `{"service":"api-v2"}`. **Không** đưa private IP, secret hoặc hostname nội bộ nhạy cảm vào response công khai.
+To confirm requests hit the **exact backend** rather than merely returning status 200, lab backends can emit a test header like `X-Lab-Service: api-v2` or JSON `{"service":"api-v2"}`. **Never** expose private IPs, secrets, or sensitive internal hostnames in public responses.
 
-Ví dụ lệnh kiểm tra:
+Example verification commands:
 
 ~~~bash
 curl -si https://www.example.com/api
@@ -473,157 +473,157 @@ curl -si https://admin.example.com/
 curl -si https://www.example.com/apix/orders
 ~~~
 
-Đây là các request minh họa; không có kết quả thật được giả định trước. Test với certificate hợp lệ và mạng đã cấu hình.
+These are illustrative requests; do not assume live outputs ahead of time. Test with valid certificates and configured networking.
 
-## 15. Bảo mật khi dùng ALB
+## 15. Security with ALB
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| HTTP thuần cho dữ liệu đăng nhập | Redirect sang HTTPS, TLS policy an toàn; cân nhắc HSTS sau khi đã kiểm thử |
-| Certificate sai tên hoặc hết hạn | Theo dõi certificate SAN/SNI, hạn sử dụng, chain và quy trình gia hạn |
-| Backend có IP công khai mở trực tiếp | Đặt backend private nếu có thể; SG chỉ cho từ local IP ALB và điểm quản trị cần thiết |
-| Host/path unknown rơi vào backend nhạy cảm | Default response có chủ đích; rule cụ thể ưu tiên cao hơn catch-all |
-| Admin cùng ALB với public web | Thêm authentication, authorization, giới hạn nguồn/WAF; route riêng không phải ranh giới bảo mật đủ |
-| Header X-Forwarded-* bị giả | Chỉ tin proxy chain được phép; backend không nhận request từ Internet trực tiếp |
-| Health endpoint tiết lộ secrets | Trả trạng thái tối giản; giới hạn đường vào qua ALB; không xuất dump cấu hình |
-| Lưu lượng bot/HTTP flood | WAF, rate limiting theo edition, CloudMonitor và giới hạn ở ứng dụng |
-| App redirect loop | Đọc X-Forwarded-Proto đúng; kiểm thử cả HTTP→HTTPS và backend HTTPS |
-| Session phụ thuộc một server | Shared session store hoặc cơ chế có chủ đích; không dựa hoàn toàn vào sticky session |
+| Plain HTTP carrying login data | Redirect to HTTPS, secure TLS policy; consider HSTS after testing |
+| Wrong or expired certificate | Monitor certificate SAN/SNI, expiration, chain, and renewal workflow |
+| Backends with directly exposed public IPs | Keep backends private where possible; SG allows only ALB local IPs and required admin hops |
+| Unknown Host/path reaching sensitive backends | Intentional default response; higher priority on specific rules than catch-all |
+| Admin sharing ALB with public web | Add authentication, authorization, source/WAF limits; separate routing is not a sufficient security boundary |
+| Forged `X-Forwarded-*` headers | Trust only permitted proxy chain; backends accept no direct Internet requests |
+| Health endpoint leaking secrets | Return minimal status; limit entry via ALB; never dump config |
+| Bot traffic / HTTP floods | WAF, edition-supported rate limiting, CloudMonitor, and app-level limits |
+| App redirect loops | Parse `X-Forwarded-Proto` properly; test both HTTP→HTTPS and backend HTTPS |
+| Sessions tied to one server | Shared session store or intentional persistence; do not rely solely on sticky sessions |
 
-**WAF-enabled Edition** tích hợp Web Application Firewall theo sản phẩm; nếu cần kiểm tra SQL injection, XSS và bot, đánh giá edition/giải pháp WAF phù hợp. Tính năng WAF không thay việc sửa lỗ hổng trong ứng dụng.
+**WAF-enabled Edition** integrates Web Application Firewall features; if SQL injection, XSS, and bot mitigation are needed, evaluate the right WAF edition/solution. WAF does not replace fixing vulnerabilities in application code.
 
-## 16. Quan sát, log và xử lý sự cố
+## 16. Observability, Logging, and Troubleshooting
 
-### 16.1. Cần bật gì?
+### 16.1. What to Enable?
 
-- **CloudMonitor:** số request, kết nối, QPS, mã 4xx/5xx, độ trễ, trạng thái backend và hiệu năng.
-- **ALB access logs qua Simple Log Service (SLS):** để tra `http_host`, `request_uri`, `status`, `upstream_status`, `request_time`, `upstream_response_time`, client IP và rule ID khi có.
-- **Health checks:** theo server group, theo AZ và threshold; cảnh báo khi giảm số backend khỏe.
-- **ActionTrail:** xem những thay đổi cấu hình có được ghi nhận: listener, certificate, rule, server group.
-- **Ứng dụng/backend logs:** đối chiếu request ID/correlation ID; log an toàn, tránh token/cookie/dữ liệu cá nhân.
+- **CloudMonitor:** request counts, connections, QPS, 4xx/5xx codes, latency, backend status, and performance.
+- **ALB access logs via Simple Log Service (SLS):** query `http_host`, `request_uri`, `status`, `upstream_status`, `request_time`, `upstream_response_time`, client IP, and rule ID when available.
+- **Health checks:** by server group, AZ, and threshold; alert when healthy backend counts drop.
+- **ActionTrail:** verify configuration changes are audited: listeners, certificates, rules, server groups.
+- **Application/backend logs:** correlate request IDs/correlation IDs; log safely without tokens/cookies/PII.
 
-**Giới hạn của access log:** ALB chỉ ghi các **HTTP/HTTPS request thiết lập được** sau khi bật log; lỗi TCP connect và TLS handshake trước HTTP thường **không có bản ghi ALB access log**. Phải xem trình duyệt/client TLS debug, certificate và metric kết nối, thay vì kết luận “ALB không nhận request vì không thấy log”.
+**Access log limitation:** ALB only logs **HTTP/HTTPS requests that successfully establish** once logging is enabled; TCP connect failures and TLS handshake errors prior to HTTP typically **leave no ALB access log entry**. Inspect browser/client TLS debug output, certificates, and connection metrics instead of assuming "ALB received no traffic because logs are empty."
 
-### 16.2. Bảng chẩn đoán
+### 16.2. Diagnostic Table
 
-| Triệu chứng | Kiểm tra đầu tiên | Nguyên nhân thường gặp |
+| Symptom | First check | Common cause |
 | --- | --- | --- |
-| DNS không trỏ tới ALB | CNAME, TTL, resolver, domain ownership | Sai DNS name, cache, record cũ |
-| Truy cập DNS name ALB nhận 403 | Dùng custom domain có CNAME | Chính sách mới không cho dùng bare ALB DNS như website |
-| TLS certificate warning | Certificate mặc định/bổ sung, SAN, SNI, expiry | Host không được certificate bao phủ |
-| 301/302 lặp vô hạn | `Location`, X-Forwarded-Proto, backend scheme | Redirect trên cả ALB và backend |
-| `https://domain:80` | Redirect rule port | Dùng `${port}` thay vì `443` |
-| `/api` trả 503 nhưng `/api/health` tốt | Rule cho `/api/*`, default group | `/api` không match pattern |
-| Host `api.example.com` sang web | Host condition và priority, default | Wildcard/catch-all ưu tiên cao hơn |
-| API 404 trên backend | `request_uri`, rewrite, backend route | Backend cần strip prefix hoặc route chưa tồn tại |
-| Một số request 502 | `status` và `upstream_status`, backend log | ALB không nhận phản hồi hợp lệ hoặc backend tự trả 502 |
-| 503 | Backend empty/weight 0, throttling, rule default | Không còn target hợp lệ hoặc giới hạn QPS |
-| 504 | `upstream_response_time`, timeout, ứng dụng | Backend phản hồi chậm hoặc ALB kết nối backend timeout |
-| Health check unhealthy | Path/method/port/Host, SG, ACL, local IP ALB | HEAD 405, 401, 404, timeout |
-| 403 trên admin | WAF, ứng dụng auth, fixed response, default | Request có thể bị chặn đúng thiết kế |
-| 5xx tăng theo AZ | Backend AZ, SG, health, mạng | Lỗi một AZ hoặc thiếu công suất |
+| DNS does not point to ALB | CNAME, TTL, resolver, domain ownership | Wrong DNS name, cache, old record |
+| Visiting ALB DNS name returns 403 | Use custom domain with CNAME | New policy blocks using bare ALB DNS as a website |
+| TLS certificate warning | Default/additional certs, SAN, SNI, expiry | Host not covered by certificate |
+| Infinite 301/302 loop | `Location`, `X-Forwarded-Proto`, backend scheme | Redirects on both ALB and backend |
+| `https://domain:80` | Redirect rule port | Used `${port}` instead of `443` |
+| `/api` returns 503 while `/api/health` works | Rule for `/api/*`, default group | `/api` does not match pattern |
+| Host `api.example.com` routes to web | Host condition and priority, default | Higher-priority wildcard/catch-all rule |
+| API 404 at backend | `request_uri`, rewrite, backend routes | Backend expects stripped prefix or route is missing |
+| Some requests return 502 | `status` and `upstream_status`, backend logs | ALB got invalid upstream reply or backend itself returned 502 |
+| 503 | Empty/weight-0 backends, throttling, default rule | No valid targets left or QPS throttled |
+| 504 | `upstream_response_time`, timeouts, app | Slow backend or ALB-to-backend timeout |
+| Health check unhealthy | Path/method/port/Host, SG, ACL, ALB local IP | HEAD 405, 401, 404, timeout |
+| 403 on admin | WAF, app auth, fixed response, default | Request blocked intentionally by design |
+| 5xx spikes in one AZ | AZ backends, SG, health, network | Single-AZ outage or capacity shortfall |
 
-**502/503/504 không đủ để chỉ kết luận lỗi ALB.** So sánh `status` với `upstream_status`: nếu backend tự trả 502/503/504 và ALB chuyển nguyên status, sửa backend; nếu ALB không chuyển được request tới upstream, kiểm tra health/network/timeout và listener.
+**502/503/504 alone does not prove ALB is at fault.** Compare `status` with `upstream_status`: if the backend itself returned 502/503/504 and ALB relayed it, fix the backend; if ALB failed to reach upstream, inspect health/network/timeouts and listeners.
 
-### 16.3. Một runbook 8 bước
+### 16.3. An Eight-Step Runbook
 
-1. Xác định request lỗi với **timestamp UTC, hostname, path, method, response status và request ID** của ứng dụng nếu có.
-2. Kiểm tra CNAME thực tế, TTL, certificate/SNI; tách lỗi DNS/TLS trước HTTP.
-3. Xác nhận instance ALB, network type, Region, listener protocol/port đang hoạt động.
-4. Đọc forwarding rules theo priority, tìm **rule đầu tiên** match Host + Path; xác định default nếu không match.
-5. Xem server group được forward, target/port/weight và health check theo backend/AZ.
-6. Đối chiếu SG/NACL, local IP ALB, host firewall và khả năng backend lắng nghe.
-7. Tra SLS access log (`http_host`, `request_uri`, `status`, `upstream_status`, latency), cùng backend logs và CloudMonitor.
-8. Sửa **nhỏ nhất** tại đúng lớp, kiểm thử positive/negative và lưu diff, người phê duyệt, kế hoạch rollback.
+1. Pinpoint the failing request with **UTC timestamp, hostname, path, method, response status, and application request ID** if available.
+2. Check live CNAME, TTL, and certificate/SNI; isolate DNS/TLS faults before HTTP.
+3. Confirm ALB instance, network type, Region, and active listener protocol/port.
+4. Read forwarding rules by priority, finding the **first rule** matching Host + Path; check default if unmatched.
+5. Inspect the target server group, targets/ports/weights, and health checks by backend/AZ.
+6. Verify SG/NACL, ALB local IPs, host firewalls, and backend listening state.
+7. Query SLS access logs (`http_host`, `request_uri`, `status`, `upstream_status`, latency), backend logs, and CloudMonitor.
+8. Make the **smallest** fix at the right layer, run positive/negative checks, and document diff, approver, and rollback plan.
 
-Ví dụ lọc SLS cần tùy index của Logstore; một mẫu query theo trường là:
+SLS filtering examples depend on Logstore field indexes; a sample field query is:
 
 ~~~text
 http_host:api.example.com and status:503
 ~~~
 
-Nếu field index chưa được cấu hình thì truy vấn theo trường có thể báo lỗi. Không nên coi việc không thấy kết quả là bằng chứng ALB chưa nhận traffic khi logs chưa bật hoặc index chưa sẵn.
+If field indexing is unconfigured, field queries may error. Never treat zero search results as proof ALB received no traffic if logging was off or indexes are missing.
 
-## 17. Quản lý thay đổi và rollback rule
+## 17. Change Management and Rule Rollback
 
-Thêm rule route mới có thể ảnh hưởng những rule phía sau do ALB xét theo **priority**, ngay cả khi bạn không sửa server group cũ. Trước khi triển khai:
+Adding a new routing rule can impact lower-priority rules because ALB evaluates by **priority**, even without touching existing server groups. Before deploying:
 
-1. Xuất hoặc lưu sơ đồ/listener rules hiện tại: Host, Path, priority, action, server group và certificate.
-2. Đặt rule mới ở mức cụ thể nhất, ưu tiên nhỏ hơn catch-all; ghi rõ test cases.
-3. Sử dụng backend đã Healthy và có capacity trước khi cho traffic vào.
-4. Thử ở môi trường staging hoặc hostname test được phê duyệt; dùng 302 cho redirect có khả năng chỉnh tiếp.
-5. Triển khai theo change window; giám sát 4xx/5xx, latency p95/p99, tỷ lệ rule hit và trạng thái backend.
-6. Nếu sai, **khôi phục priority/action hoặc rule đã thay đổi**. Tránh xóa cả ALB hay thay DNS khẩn cấp khi chỉ một rule lỗi.
+1. Export or snapshot current listener rules: Host, Path, priority, action, server group, and certificates.
+2. Make new rules as specific as possible, prioritized above catch-alls; document test cases.
+3. Ensure target backends are Healthy with sufficient capacity before sending traffic.
+4. Test in staging or on an approved test hostname; use 302 for redirects still subject to tweaks.
+5. Deploy during a change window; monitor 4xx/5xx, p95/p99 latency, rule hit rates, and backend status.
+6. If something breaks, **restore the modified priority/action or rule**. Avoid deleting the entire ALB or changing DNS in an emergency when only one rule is wrong.
 
-Trong kiến trúc có **ALB Ingress trên ACK**, cấu hình route có thể được bộ điều khiển đồng bộ từ Ingress/Kubernetes. Khi đó cần sửa **nguồn cấu hình khai báo** đúng chỗ để tránh controller ghi đè thay đổi thủ công trong console.
+When using **ALB Ingress on ACK**, routing configs may be reconciled from Kubernetes Ingress objects. Edit the **declarative source of truth** in the right place so the controller does not overwrite manual console changes.
 
-## 18. Cân bằng tải, chi phí và mở rộng
+## 18. Load Balancing, Cost, and Scaling
 
-Chi phí ALB gồm các nhóm chính: **instance fee**, **Load Balancer Capacity Unit (LCU) fee** và phí **internet data transfer** qua EIP đối với ALB công khai. LCU tính theo tải (ví dụ kết nối mới, kết nối đồng thời, lưu lượng, đánh giá rules); không thể suy ra hóa đơn chỉ từ số ECS backend. SLS, WAF, certificate, EIP/bandwidth, backend ECS/ACK/Function Compute và vận hành có thể tính riêng.
+ALB costs fall into main buckets: **instance fee**, **Load Balancer Capacity Unit (LCU) fee**, and **internet data transfer** via EIP for public ALBs. LCUs bill by load (e.g., new connections, concurrent connections, processed bytes, rule evaluations); you cannot predict the bill from backend ECS count alone. SLS, WAF, certificates, EIP/bandwidth, backend ECS/ACK/Function Compute, and operations may incur separate charges.
 
-| Thành phần | Mẫu nguyên nhân tăng | Cách tối ưu |
+| Component | Common cost drivers | Optimization approach |
 | --- | --- | --- |
-| Instance fee | Nhiều ALB instance dùng ít | Cân nhắc dùng chung theo Host/Path khi đáp ứng isolation và quyền |
-| LCU | Request/s tăng, connection churn, nhiều rule bị đánh giá | Đo LCU dimension thật; đặt rule hay match ở ưu tiên phù hợp, tăng reuse |
-| EIP/Internet transfer | File lớn, image tải nhiều | CDN/OSS cho static phù hợp, cache, tối ưu kích thước response |
-| Backend | ECS luôn chạy, autoscaling chưa phù hợp | Dùng ACK/ECS scaling và health/drain hợp lý |
-| Logs | Access log nhiều, giữ quá lâu | Retention, index, sampling/truy vấn phù hợp yêu cầu audit |
-| Bảo mật | WAF và kiểm tra bổ sung | Chọn edition/rule theo rủi ro, tránh cấu hình chồng chéo |
+| Instance fee | Many underutilized ALB instances | Consider sharing by Host/Path when isolation and permissions allow |
+| LCU | High RPS, connection churn, many rules evaluated | Measure real LCU dimensions; place frequent rules higher, increase connection reuse |
+| EIP/Internet transfer | Large files, heavy image downloads | Use CDN/OSS for static assets, caching, optimize response sizes |
+| Backends | Always-on ECS, untuned autoscaling | Use ACK/ECS scaling and proper health/draining |
+| Logs | Heavy access logging, long retention | Match retention, indexing, sampling/queries to audit needs |
+| Security | WAF and extra inspections | Pick edition/rules by risk, avoid redundant rules |
 
-Nếu kết hợp OSS/CDN, cần quyết định **đường đi nội dung tĩnh** có nên qua ALB hay CDN trực tiếp tới OSS. ALB phù hợp xử lý HTTP routing động; lưu lượng static lớn có thể được tối ưu ở CDN, nhưng các yêu cầu dữ liệu và cache vẫn phải được duyệt.
+When combining with OSS/CDN, decide whether **static content paths** should flow through ALB or directly from CDN to OSS. ALB suits dynamic HTTP routing; heavy static traffic can be offloaded to CDN, subject to data governance and cache validation.
 
-**Dự toán TCO** nên dựa trên QPS bình thường/đỉnh, kích thước request/response, TLS connections, số rule, log retention và chi phí backend. Kiểm tra **ALB billing rules** cùng máy tính LCU hoặc báo giá console tại Region thực tế; không dùng giá minh họa làm báo giá production.
+**TCO estimation** should factor in normal/peak QPS, request/response sizes, TLS connections, rule counts, log retention, and backend costs. Consult **ALB billing rules** with the LCU calculator or console pricing in your target Region; never treat illustrative prices as production quotes.
 
-## 19. Case study: web, API và quản trị bán hàng
+## 19. Case Study: Retail Web, API, and Admin
 
-**Bối cảnh giả định:** một doanh nghiệp bán hàng phục vụ người dùng tại Việt Nam. Ứng dụng gồm React frontend, Spring Boot API, API v2 mới và trang nhân viên. ECS/ACK nằm trong VPC riêng; RDS là backend dữ liệu; nội dung public có thể ở OSS/CDN. Công ty muốn một entry point, HTTPS cho tất cả host và khả năng triển khai API v2 từng phần.
+**Hypothetical context:** a retail company serving users in Vietnam runs a React frontend, Spring Boot API, new API v2, and staff portal. ECS/ACK live in a private VPC; RDS holds data; public assets can live in OSS/CDN. The company wants a single entry point, HTTPS across all hosts, and incremental API v2 rollout.
 
-**Thiết kế đề xuất:**
+**Recommended design:**
 
 ~~~mermaid
 flowchart TB
-    U["Người dùng Việt Nam"] --> DNS["DNS CNAME: www/api/admin"]
-    DNS --> A["ALB 2 AZ - HTTPS :443"]
-    H["HTTP :80"] -->|301 đến HTTPS| A
-    A -->|www / và web paths| WEB["sg-web: React/ECS"]
+    U["Users in Vietnam"] --> DNS["DNS CNAME: www/api/admin"]
+    DNS --> A["2-AZ ALB - HTTPS :443"]
+    H["HTTP :80"] -->|301 to HTTPS| A
+    A -->|www / and web paths| WEB["sg-web: React/ECS"]
     A -->|www /api/*| API["sg-api: Spring Boot"]
     A -->|api /v2/*| API2["sg-api-v2: Spring Boot v2"]
-    A -->|admin /*| ADMIN["sg-admin: có authentication"]
+    A -->|admin /*| ADMIN["sg-admin: with authentication"]
     A -->|unknown host| FOUR["Fallback 404"]
     API --> DB["RDS: private endpoint"]
     API2 --> DB
 ~~~
 
-Các quyết định chính:
+Key decisions:
 
-- CNAME cho cả ba domain về ALB, certificate bao phủ đầy đủ.
-- HTTPS listener gắn rule theo Host/Path, rule cụ thể hơn đặt trước.
-- API v2 có server group riêng và health check độc lập để triển khai/rollback.
-- Admin route riêng chỉ là phân luồng; tiếp tục có SSO, RBAC và các lớp bảo vệ.
-- ECS backend private, không công khai thẳng cổng API/RDS.
-- Default group trả 404 an toàn, không hiển thị nội dung admin.
-- Theo dõi success rate, error budget, p95 latency theo hostname và path qua ALB/SLS.
+- CNAME all three domains to ALB, with certificates covering all of them.
+- Attach Host/Path rules to the HTTPS listener, placing more specific rules first.
+- Give API v2 a dedicated server group and independent health checks for safe rollout/rollback.
+- A dedicated admin route is only traffic separation; still enforce SSO, RBAC, and defense layers.
+- Keep backend ECS private without exposing API/RDS ports directly.
+- Default group returns a safe 404 without leaking admin pages.
+- Track success rate, error budget, and p95 latency by hostname and path via ALB/SLS.
 
-### 19.1. Ma trận rủi ro khi rollout
+### 19.1. Rollout Risk Matrix
 
-| Thay đổi | Lỗi có thể xuất hiện | Kiểm tra trước triển khai |
+| Change | Potential failure | Pre-deploy check |
 | --- | --- | --- |
-| Thêm rule `api /v2/*` | Catch-all `api /*` đứng trước | Priority và response header backend |
-| Thêm hostname `admin` | Thiếu certificate SAN | TLS handshake bằng đúng host/SNI |
-| Cho frontend gọi `/api` | Chỉ có rule `/api/*` | Test `/api` và `/api/orders` |
-| Bật redirect HTTPS | Dùng `${port}` hoặc app redirect loop | Header `Location`, X-Forwarded-Proto |
-| Thay health path | Backend trả 405/401 | Test method/Host/status từ nguồn ALB |
-| Nâng số ECS backend | Chỉ mới có ECS ở một AZ | Health/SG/vSwitch và traffic theo AZ |
-| Đổi DNS sang ALB mới | Người dùng còn TTL cũ | Test cả ALB trước/sau, giám sát DNS/traffic |
+| Add `api /v2/*` rule | Catch-all `api /*` sits ahead of it | Priority and backend response headers |
+| Add `admin` hostname | Missing certificate SAN | TLS handshake with exact host/SNI |
+| Frontend calls `/api` | Only `/api/*` rule exists | Test both `/api` and `/api/orders` |
+| Enable HTTPS redirect | Uses `${port}` or app redirect loop | `Location` header, `X-Forwarded-Proto` |
+| Change health path | Backend returns 405/401 | Test method/Host/status from ALB source |
+| Scale up backend ECS | New ECS placed in only one AZ | Health/SG/vSwitch and per-AZ traffic |
+| Switch DNS to new ALB | Users hold stale TTL caches | Test both ALBs before/after, monitor DNS/traffic |
 
-**Kết quả đạt:** các request trong ma trận acceptance đến đúng server group, các request sai bị xử lý có chủ đích, HTTPS certificate hợp lệ, các backend khỏe, access logs và cảnh báo đủ để điều tra.
+**Acceptance outcome:** acceptance matrix requests reach intended server groups, invalid requests are handled intentionally, HTTPS certificates are valid, backends stay healthy, and access logs/alerts suffice for troubleshooting.
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercise
 
-Cho một ALB Standard Edition lab có hai HTTPS hostname và ba backend:
+Given a lab ALB Standard Edition with two HTTPS hostnames and three backends:
 
 ~~~yaml
-# Dữ liệu bài tập, không phải manifest gửi thẳng tới ALB API.
+# Exercise data, NOT a manifest sent directly to the ALB API.
 domains:
   - www.example.com
   - api.example.com
@@ -640,60 +640,60 @@ requirements:
   - "unknown hosts -> HTTP 404"
 ~~~
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Vẽ kiến trúc DNS CNAME → ALB 2 AZ → listeners → rules → server groups.
-2. Liệt kê HTTPS rules theo **priority** để `/api/v2/*` (nếu bổ sung) không bị rule `/api/*` bắt trước.
-3. Xác định certificate cần cho `www.example.com` và `api.example.com`; giải thích vai trò SNI và Host.
-4. Viết quy trình HTTP→HTTPS redirect có **port 443 cố định**, giữ host/path/query.
-5. Viết ít nhất tám acceptance tests gồm `/api`, `/api/`, host không biết, path không match, HTTP redirect và certificate sai.
-6. Cấu hình health check hợp lệ cho `/ready`; mô tả cách xử lý nếu backend chỉ hỗ trợ GET.
-7. Phân tích sự cố: `www.example.com/api` trả 503 còn `/api/orders` trả 200; chỉ ra nguyên nhân có khả năng nhất và cách sửa.
-8. Đề xuất ba metric và hai cảnh báo cần thiết; mô tả chi phí ALB, EIP và SLS.
+1. Diagram DNS CNAME → 2-AZ ALB → listeners → rules → server groups.
+2. List HTTPS rules ordered by **priority** so `/api/v2/*` (if added) is not shadowed by `/api/*`.
+3. Specify required certificates for `www.example.com` and `api.example.com`; explain SNI vs. Host roles.
+4. Write an HTTP→HTTPS redirect configuration with **fixed port 443**, preserving host/path/query.
+5. Write at least eight acceptance tests covering `/api`, `/api/`, unknown host, unmatched path, HTTP redirect, and bad certificate.
+6. Configure a valid health check for `/ready`; describe what to change if the backend only supports GET.
+7. Analyze a fault: `www.example.com/api` returns 503 while `/api/orders` returns 200; identify the likeliest cause and fix.
+8. Propose three metrics and two alerts; outline ALB, EIP, and SLS cost drivers.
 
-**Tiêu chí đạt:** hiểu đúng rule priority, `/api` khác `/api/*`, default rule, HTTPS certificate/SNI, health checks, DNS CNAME, route tới đúng server group và kiểm thử được các điều kiện từ chối.
+**Pass criteria:** accurately understands rule priority, `/api` vs. `/api/*`, default rules, HTTPS certificates/SNI, health checks, DNS CNAME, routing to exact server groups, and testing negative/rejection cases.
 
-## 21. Những câu hỏi thường gặp
+## 21. Frequently Asked Questions
 
-**1. Tạo một ALB có bắt buộc mỗi domain dùng một instance riêng không?** Không. Một listener HTTPS có thể phục vụ nhiều host với certificate và Host forwarding rules phù hợp.
+**1. When creating an ALB, does each domain require its own separate instance?** No. One HTTPS listener can serve many hosts with matching certificates and Host forwarding rules.
 
-**2. Có certificate cho `api.example.com` là đủ để request luôn tới `sg-api` chưa?** Chưa. Certificate hoàn tất TLS; rule Host/Path và priority mới chọn backend.
+**2. Is having a certificate for `api.example.com` enough for requests to always reach `sg-api`?** Not yet. The certificate completes TLS; Host/Path rules and priorities select the backend.
 
-**3. Vì sao `www.example.com/api` có thể vào default group nhưng `/api/orders` vào `sg-api`?** `/api/*` không khớp chính `/api`; cần thêm Exact `/api` hoặc regex được hỗ trợ.
+**3. Why might `www.example.com/api` hit the default group while `/api/orders` reaches `sg-api`?** `/api/*` does not match bare `/api`; add Exact `/api` or a supported regex.
 
-**4. ALB có tự ưu tiên `/api/v2/*` hơn `/api/*` không?** Không. Priority số nhỏ hơn được xét trước; người quản trị phải sắp đúng.
+**4. Does ALB automatically prioritize `/api/v2/*` ahead of `/api/*`?** No. Lower priority numbers evaluate first; administrators must order them properly.
 
-**5. Health check thấy cả group unhealthy thì ALB chắc chắn ngừng gửi request không?** Không. ALB có hành vi fail-open khi cả group unhealthy; phải có cảnh báo và kế hoạch phục hồi.
+**5. If health checks show an entire group unhealthy, does ALB definitely stop sending requests?** No. ALB exhibits fail-open behavior when a whole group is unhealthy; configure alerts and recovery plans.
 
-**6. Chỉ cần tạo CNAME là có HTTPS không?** Không. Cần listener HTTPS và certificate hợp lệ cho hostname, backend/rules đã cấu hình.
+**6. Does creating a CNAME alone enable HTTPS?** No. You need an HTTPS listener, a valid certificate for the hostname, and configured backends/rules.
 
-**7. Có thể dùng DNS name mặc định của ALB mới làm URL production không?** Không nên; sản phẩm đã nâng cấp tên miền và có thể từ chối truy cập trực tiếp. Dùng domain riêng trỏ CNAME.
+**7. Can a new ALB's default DNS name be used as a production URL?** No; domain policies have been upgraded and direct access may be rejected. Use a custom domain with CNAME.
 
-**8. Nếu backend trả 404 thì có chắc ALB chọn sai route không?** Chưa. Có thể đúng backend nhưng application không có endpoint, hoặc rewrite sai. Kiểm tra `request_uri`, rule ID, upstream response và backend logs.
+**8. If the backend returns 404, did ALB definitely pick the wrong route?** Not necessarily. The right backend may have been chosen while the app lacks that endpoint or rewrite altered it wrongly. Check `request_uri`, rule ID, upstream response, and backend logs.
 
-**9. Admin page định tuyến riêng trên cùng ALB có an toàn tuyệt đối không?** Không. Vẫn cần authentication/authorization, rule, SG, TLS, WAF và quyền ứng dụng.
+**9. Is an admin page routed separately on the same ALB completely secure?** No. You still need authentication/authorization, rules, SGs, TLS, WAF, and application-level permissions.
 
-**10. Có thể dùng HTTP listener port 80 để xử lý toàn bộ ứng dụng không?** Về kỹ thuật có thể, nhưng với người dùng và thông tin nhạy cảm nên ưu tiên HTTPS và redirect HTTP→HTTPS theo yêu cầu bảo mật.
+**10. Can an HTTP port 80 listener serve the whole application?** Technically yes, though for users and sensitive data prefer HTTPS and HTTP→HTTPS redirects per security standards.
 
-## 22. Tài liệu Alibaba Cloud chính thức
+## 22. Official Alibaba Cloud Documentation
 
-Các liên kết sau dùng làm nguồn đối chiếu trước khi triển khai; quota, tên UI, edition, giới hạn tính năng và giá có thể thay đổi theo Region/tài khoản:
+Use the links below as reference before deploying; quotas, UI labels, editions, feature limits, and pricing vary by Region/account:
 
-1. [What is Application Load Balancer (ALB)?](https://www.alibabacloud.com/help/en/slb/application-load-balancer/what-is-alb): kiến trúc Layer 7, AZ, internet/internal và cloud-native.
-2. [Create and manage ALB instances](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-alb-instances): chuẩn bị VPC/vSwitch, instance, network type.
-3. [Create and manage ALB listeners](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-listeners): HTTP/HTTPS, port, certificate, TLS policy.
-4. [Listener forwarding rules](https://www.alibabacloud.com/help/en/slb/application-load-balancer/manage-forwarding-rules-for-a-listener): Host/Path conditions, priority, default rule, action và edition.
+1. [What is Application Load Balancer (ALB)?](https://www.alibabacloud.com/help/en/slb/application-load-balancer/what-is-alb): Layer 7 architecture, AZs, internet/internal, and cloud-native.
+2. [Create and manage ALB instances](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-alb-instances): VPC/vSwitch setup, instance, network type.
+3. [Create and manage ALB listeners](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-listeners): HTTP/HTTPS, ports, certificates, TLS policies.
+4. [Listener forwarding rules](https://www.alibabacloud.com/help/en/slb/application-load-balancer/manage-forwarding-rules-for-a-listener): Host/Path conditions, priority, default rule, actions, and editions.
 5. [Forwarding rules for domain and path matching](https://www.alibabacloud.com/help/en/slb/application-load-balancer/forwarding-rule-configuration-example-and-domain-name-path-matching-rule): Host/Path, redirect, rewrite.
-6. [Create and manage server groups](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-a-server-group): backend type, port, weight, health check.
-7. [Configure and manage health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check): method, path, status, nguồn health-check, fail-open.
-8. [Configure multi-domain HTTPS](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-an-alb-instance-to-serve-multiple-domain-names-over-https): SNI và nhiều certificate.
-9. [Manage server certificates](https://www.alibabacloud.com/help/en/slb/application-load-balancer/manage-certificates): default/additional certificate và lỗi TLS.
-10. [HTTP redirection to HTTPS](https://www.alibabacloud.com/help/en/slb/application-load-balancer/redirect-http-requests-to-an-https-listener): redirect tại listener và port 443.
-11. [Configure a CNAME record for ALB](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-cname-resolution-for-alb): domain riêng, DNS name mới, TTL, cảnh báo truy cập direct.
-12. [ALB access logs](https://www.alibabacloud.com/help/en/slb/application-load-balancer/access-logs): SLS logs, trường chẩn đoán, giới hạn với TLS failure.
-13. [ALB error status codes](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/alb-exception-status-code-description): 502/503/504, `/path/*` và default forwarding rule.
-14. [Configure HTTP headers](https://www.alibabacloud.com/help/en/slb/application-load-balancer/http-headers): X-Forwarded-Proto/For/Port.
-15. [ALB billing rules](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-billing-rules): instance fee, LCU, EIP traffic.
-16. [ALB Ingress features](https://www.alibabacloud.com/help/en/slb/application-load-balancer/functions-and-features-of-alb-ingresses): kết nối ALB với ACK Ingress.
+6. [Create and manage server groups](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-a-server-group): backend types, ports, weights, health checks.
+7. [Configure and manage health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check): methods, paths, status codes, probe sources, fail-open.
+8. [Configure multi-domain HTTPS](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-an-alb-instance-to-serve-multiple-domain-names-over-https): SNI and multiple certificates.
+9. [Manage server certificates](https://www.alibabacloud.com/help/en/slb/application-load-balancer/manage-certificates): default/additional certificates and TLS errors.
+10. [HTTP redirection to HTTPS](https://www.alibabacloud.com/help/en/slb/application-load-balancer/redirect-http-requests-to-an-https-listener): listener-level redirect and port 443.
+11. [Configure a CNAME record for ALB](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-cname-resolution-for-alb): custom domains, new DNS names, TTL, direct-access warnings.
+12. [ALB access logs](https://www.alibabacloud.com/help/en/slb/application-load-balancer/access-logs): SLS logs, diagnostic fields, TLS failure limitations.
+13. [ALB error status codes](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/alb-exception-status-code-description): 502/503/504, `/path/*`, and default forwarding rules.
+14. [Configure HTTP headers](https://www.alibabacloud.com/help/en/slb/application-load-balancer/http-headers): `X-Forwarded-Proto/For/Port`.
+15. [ALB billing rules](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-billing-rules): instance fees, LCUs, EIP traffic.
+16. [ALB Ingress features](https://www.alibabacloud.com/help/en/slb/application-load-balancer/functions-and-features-of-alb-ingresses): connecting ALB with ACK Ingress.
 
-**Khi áp dụng vào production:** chọn đúng edition, lập bảng các Host/Path cần route, cấu hình certificate, health check và default group rõ ràng; kiểm tra DNS, TLS, priority bằng request thật; theo dõi access log và chi phí. Một rule đúng phải được chứng minh bằng cả **request cần cho phép** và **request cần xử lý khác**.
+**When applying to production:** pick the right edition, tabulate all Host/Path routes, configure clear certificates, health checks, and default groups; verify DNS, TLS, and priorities with live requests; and monitor access logs and costs. A valid rule set must be proven by both **requests that should succeed** and **requests that should be handled otherwise**.

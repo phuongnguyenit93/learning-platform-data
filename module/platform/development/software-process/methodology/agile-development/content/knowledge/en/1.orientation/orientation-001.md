@@ -1,261 +1,261 @@
-# Phát triển Agile là gì và giải quyết vấn đề nào trong phần mềm
+# What Is Agile Development and What Problems Does It Solve in Software
 
-## 1. Vì sao phát triển phần mềm cần một cách tiếp cận thích ứng?
+## 1. Why Does Software Development Need an Adaptive Approach?
 
-Phát triển phần mềm luôn có một mức độ bất định. Khi bắt đầu dự án, nhóm có thể biết mục tiêu kinh doanh nhưng chưa hiểu đầy đủ nhu cầu của người dùng. Một quy trình nghiệp vụ có thể thay đổi sau khi khách hàng thử phiên bản đầu tiên. Công nghệ, quy định, đối thủ hoặc ưu tiên của tổ chức cũng có thể thay đổi trong lúc sản phẩm đang được xây dựng.
+Software development always involves a degree of uncertainty. When starting a project, a team may know the business goal yet still not fully understand user needs. A business process may change after the customer tries the first version. Technology, regulations, competitors, or organizational priorities can also shift while the product is being built.
 
-Nếu nhóm cố định toàn bộ yêu cầu, thiết kế và kế hoạch từ rất sớm, rồi chỉ bàn giao sản phẩm ở cuối dự án, rủi ro thường chỉ lộ ra khi chi phí sửa đổi đã cao. Nhóm có thể hoàn thành đúng tài liệu nhưng tạo ra phần mềm ít người dùng cần; tích hợp các phần việc quá muộn; phát hiện lỗi kiến trúc hoặc chất lượng khi gần đến ngày phát hành; hoặc mất nhiều thời gian chờ phê duyệt và bàn giao giữa các bộ phận.
+If a team locks down all requirements, design, and plans very early, and only delivers the product at the end of the project, risks often surface only when the cost of change is already high. The team might complete the documentation as specified yet produce software few users need; integrate work items too late; discover architectural or quality defects close to the release date; or lose considerable time waiting for approvals and handoffs between departments.
 
-Phát triển Agile ra đời để giúp nhóm làm việc hiệu quả trong bối cảnh đó. Agile tổ chức công việc thành những phần nhỏ có thể kiểm tra, đưa kết quả đến người dùng hoặc bên liên quan sớm, học từ phản hồi thực tế và điều chỉnh hướng đi thường xuyên. Nhóm vẫn lập kế hoạch và quản lý rủi ro, nhưng xem kế hoạch là thứ cần được cập nhật khi có thêm thông tin.
+Agile development emerged to help teams work effectively in that context. Agile organizes work into small, inspectable pieces, delivers results to users or stakeholders early, learns from real feedback, and adjusts direction regularly. The team still plans and manages risk, but treats the plan as something that must be updated as more information becomes available.
 
-## 2. Agile là gì?
+## 2. What Is Agile?
 
-**Agile (phát triển linh hoạt)** là cách tiếp cận phát triển sản phẩm dựa trên các giá trị và nguyên tắc đề cao con người, sự cộng tác, sản phẩm hoạt động được, phản hồi thường xuyên và khả năng thích ứng với thay đổi. Trong phát triển phần mềm, Agile giúp nhóm tạo ra giá trị theo từng phần nhỏ, kiểm tra giả định sớm và cải tiến cả sản phẩm lẫn cách làm việc.
+**Agile** is a product development approach grounded in values and principles that prioritize people, collaboration, working software, frequent feedback, and the ability to adapt to change. In software development, Agile helps teams create value in small increments, test assumptions early, and improve both the product and the way of working.
 
-Agile không phải tên của một quy trình duy nhất. Đây là một tư duy và tập hợp nguyên tắc được hiện thực hóa bằng nhiều phương pháp, khung làm việc và kỹ thuật khác nhau. Scrum, Kanban và Extreme Programming (XP) là những cách thực hành phổ biến, có thể dùng riêng hoặc kết hợp tùy bối cảnh.
+Agile is not the name of a single process. It is a mindset and a set of principles realized through various methods, frameworks, and techniques. Scrum, Kanban, and Extreme Programming (XP) are common practices that can be used individually or combined depending on the context.
 
-Hai đặc điểm thường đi cùng nhau trong phát triển Agile là:
+Two characteristics commonly go together in Agile development:
 
-- **Tăng dần (incremental):** sản phẩm được xây dựng và mở rộng qua nhiều phần có giá trị. Mỗi phần hoàn thành bổ sung khả năng mới vào sản phẩm.
-- **Lặp (iterative):** nhóm thường xuyên xem xét kết quả, nhận phản hồi và điều chỉnh giải pháp qua các vòng làm việc.
+- **Incremental:** the product is built and expanded through multiple valuable parts. Each completed part adds new capabilities to the product.
+- **Iterative:** the team regularly reviews results, gathers feedback, and refines the solution across working cycles.
 
-Một nhóm có thể vừa phát triển tăng dần vừa cải tiến lặp lại. Ví dụ, nhóm xây dựng chức năng đặt lịch theo từng phần: trước tiên người dùng xem được khung giờ trống, sau đó đặt lịch, tiếp theo nhận thông báo và cuối cùng quản lý việc đổi hoặc hủy lịch. Sau mỗi phần, nhóm kiểm tra cách người dùng thực sự sử dụng để điều chỉnh trải nghiệm và thứ tự ưu tiên.
+A team can simultaneously develop incrementally and improve iteratively. For example, a team builds a scheduling feature piece by piece: first users can view available time slots, then book an appointment, next receive notifications, and finally manage rescheduling or cancellations. After each part, the team observes how users actually use it to adjust the experience and priority order.
 
-### Agile không có nghĩa là gì?
+### What Does Agile Not Mean?
 
-Để tránh hiểu sai, cần phân biệt Agile với một số quan niệm phổ biến:
+To avoid misunderstandings, Agile should be distinguished from several common misconceptions:
 
-| Quan niệm sai | Cách hiểu phù hợp |
+| Misconception | Appropriate understanding |
 |---|---|
-| Agile nghĩa là không cần kế hoạch | Nhóm lập kế hoạch ở nhiều mức độ và cập nhật kế hoạch khi có thông tin mới. |
-| Agile nghĩa là chấp nhận mọi thay đổi ngay lập tức | Nhóm đánh giá giá trị, chi phí, rủi ro và tác động của thay đổi rồi mới sắp xếp ưu tiên. |
-| Agile nghĩa là không cần tài liệu | Nhóm tạo tài liệu vừa đủ để cộng tác, vận hành, bảo trì, tuân thủ và chuyển giao kiến thức. |
-| Agile nghĩa là làm nhanh bằng cách bỏ qua kiểm thử | Chất lượng kỹ thuật và kiểm thử liên tục giúp nhóm duy trì tốc độ bền vững. |
-| Agile chỉ là Scrum hoặc họp Daily | Scrum là một khung làm việc; Agile rộng hơn và còn có nhiều cách thực hành khác. |
-| Agile nghĩa là không có vai trò hay trách nhiệm rõ ràng | Nhóm vẫn cần mục tiêu, quyền quyết định, trách nhiệm và cách phối hợp minh bạch. |
+| Agile means no planning is needed | The team plans at multiple levels and updates plans when new information arrives. |
+| Agile means accepting every change immediately | The team evaluates the value, cost, risk, and impact of a change before prioritizing it. |
+| Agile means no documentation is needed | The team creates just enough documentation to support collaboration, operations, maintenance, compliance, and knowledge transfer. |
+| Agile means moving fast by skipping testing | Technical quality and continuous testing help the team maintain a sustainable pace. |
+| Agile is just Scrum or Daily meetings | Scrum is one framework; Agile is broader and includes many other practices. |
+| Agile means no clear roles or responsibilities | The team still needs transparent goals, decision-making authority, accountability, and coordination mechanisms. |
 
-## 3. Các giá trị và nguyên tắc nền tảng
+## 3. Foundational Values and Principles
 
-Tuyên ngôn Agile cho phát triển phần mềm nêu bốn giá trị cốt lõi. Các yếu tố ở vế phải vẫn có giá trị, nhưng nhóm coi trọng các yếu tố ở vế trái hơn khi phải lựa chọn cách làm.
+The Agile Manifesto for Software Development states four core values. The items on the right still have value, but the team values the items on the left more when choosing how to work.
 
-1. **Cá nhân và sự tương tác** hơn quy trình và công cụ. Công cụ tốt không thể thay thế trao đổi rõ ràng, tin cậy và khả năng phối hợp giữa những người làm sản phẩm.
-2. **Phần mềm chạy được** hơn tài liệu đầy đủ. Kết quả hoạt động được giúp kiểm chứng tiến độ và giá trị trực tiếp; tài liệu vẫn cần thiết khi hỗ trợ hiểu, sử dụng, vận hành hoặc bảo trì sản phẩm.
-3. **Cộng tác với khách hàng** hơn đàm phán hợp đồng. Khách hàng và bên liên quan tham gia thường xuyên để nhóm hiểu đúng vấn đề và điều chỉnh giải pháp.
-4. **Phản hồi với thay đổi** hơn bám sát kế hoạch. Kế hoạch là công cụ định hướng; khi giả định ban đầu không còn đúng, nhóm cần cập nhật kế hoạch dựa trên bằng chứng.
+1. **Individuals and interactions** over processes and tools. Good tools cannot replace clear communication, trust, and coordination among the people building the product.
+2. **Working software** over comprehensive documentation. Working outcomes directly validate progress and value; documentation remains necessary when it supports understanding, using, operating, or maintaining the product.
+3. **Customer collaboration** over contract negotiation. Customers and stakeholders participate regularly so the team understands the right problem and adjusts the solution.
+4. **Responding to change** over following a plan. A plan is a guiding tool; when initial assumptions no longer hold, the team needs to update the plan based on evidence.
 
-Các nguyên tắc Agile diễn giải những giá trị này thành hành vi cụ thể. Có thể nhóm chúng thành các chủ đề sau:
+The Agile principles translate these values into concrete behaviors. They can be grouped into the following themes:
 
-- **Tạo giá trị sớm và liên tục:** ưu tiên làm hài lòng khách hàng bằng việc cung cấp phần mềm có giá trị sớm, sau đó tiếp tục bàn giao đều đặn.
-- **Chấp nhận thay đổi có chọn lọc:** xem thay đổi yêu cầu là cơ hội cải thiện sản phẩm, kể cả khi thay đổi xuất hiện muộn; đồng thời đánh giá tác động và điều chỉnh phạm vi, kế hoạch phù hợp.
-- **Cộng tác thường xuyên:** người làm nghiệp vụ và người phát triển trao đổi trong suốt dự án; giao tiếp trực tiếp giúp giảm hiểu nhầm và thời gian chờ.
-- **Trao quyền cho nhóm:** xây dựng công việc quanh những cá nhân có động lực, cung cấp môi trường và sự hỗ trợ cần thiết, rồi tin tưởng nhóm tổ chức cách hoàn thành mục tiêu.
-- **Đo tiến độ bằng kết quả:** phần mềm hoạt động được là thước đo tiến độ quan trọng hơn số lượng tài liệu hoặc phần trăm công việc báo cáo.
-- **Duy trì nhịp độ bền vững:** nhóm, khách hàng và nhà tài trợ cần có khả năng duy trì nhịp làm việc lâu dài.
-- **Chú trọng kỹ thuật và thiết kế tốt:** chất lượng kỹ thuật, thiết kế phù hợp và sự đơn giản giúp nhóm dễ thay đổi sản phẩm hơn.
-- **Thường xuyên cải tiến:** nhóm định kỳ nhìn lại cách làm, xác định trở ngại và thử những điều chỉnh cụ thể.
+- **Deliver value early and continuously:** prioritize satisfying the customer through early delivery of valuable software, followed by steady ongoing delivery.
+- **Embrace change selectively:** treat requirement changes as opportunities to improve the product, even late in development; while evaluating impact and adjusting scope and plans accordingly.
+- **Collaborate frequently:** business people and developers communicate throughout the project; direct communication reduces misunderstandings and waiting time.
+- **Empower the team:** build work around motivated individuals, provide the necessary environment and support, and trust the team to organize how to achieve the goal.
+- **Measure progress by outcomes:** working software is a more important measure of progress than the volume of documentation or reported percentage of work complete.
+- **Maintain a sustainable pace:** the team, customers, and sponsors should be able to sustain a consistent working rhythm over the long term.
+- **Focus on technical excellence and good design:** technical quality, appropriate design, and simplicity make it easier for the team to evolve the product.
+- **Improve regularly:** the team periodically reflects on how it works, identifies impediments, and tests concrete adjustments.
 
-Những nguyên tắc này bổ trợ lẫn nhau. Bàn giao thường xuyên mà thiếu kiểm thử có thể làm chất lượng suy giảm. Trao quyền mà thiếu mục tiêu chung có thể khiến các thành viên đi theo nhiều hướng. Nhận phản hồi mà không điều chỉnh thứ tự ưu tiên sẽ không tạo ra giá trị của việc học hỏi. Agile cần một hệ thống thực hành nhất quán, không phải vài nghi thức rời rạc.
+These principles reinforce one another. Frequent delivery without testing can erode quality. Empowerment without a shared goal can pull members in conflicting directions. Gathering feedback without adjusting priorities fails to capture the value of learning. Agile requires a coherent system of practices, not a few isolated ceremonies.
 
-## 4. Agile giải quyết những vấn đề nào trong phát triển phần mềm?
+## 4. What Problems Does Agile Solve in Software Development?
 
-Agile không tự động loại bỏ mọi rủi ro của dự án. Cách tiếp cận này giúp nhóm phát hiện vấn đề sớm hơn, giảm chi phí của một số quyết định sai và thích ứng có chủ đích khi bối cảnh thay đổi.
+Agile does not automatically eliminate all project risks. This approach helps teams surface issues earlier, reduce the cost of certain wrong decisions, and adapt intentionally when the context changes.
 
-### 4.1. Yêu cầu chưa rõ hoặc thường xuyên thay đổi
+### 4.1. Unclear or Frequently Changing Requirements
 
-**Vấn đề:** Người dùng thường mô tả nhu cầu bằng mong muốn hoặc giải pháp giả định. Khi nhìn thấy phần mềm thực tế, họ mới nhận ra điều gì hữu ích, khó hiểu hoặc còn thiếu. Nếu nhóm khóa yêu cầu quá sớm, sản phẩm có thể không còn phù hợp khi được bàn giao.
+**Problem:** Users often describe needs as wishes or assumed solutions. Only when they see working software do they recognize what is useful, confusing, or missing. If the team locks requirements too early, the product may no longer fit by the time it is delivered.
 
-**Agile xử lý:** chia mục tiêu thành các hạng mục nhỏ, sắp xếp theo giá trị và kiểm tra thường xuyên với người dùng. Phản hồi mới được đưa vào backlog để nhóm xem xét và ưu tiên. Nhờ đó, nhóm có thể thay đổi thứ tự thực hiện trước khi đầu tư quá nhiều vào một giả định sai.
+**How Agile addresses it:** break goals into small items, order them by value, and validate frequently with users. New feedback goes into the backlog for the team to review and prioritize. As a result, the team can change execution order before investing too heavily in a flawed assumption.
 
-**Ví dụ:** nhóm xây dựng ứng dụng đặt lịch cho phòng khám ban đầu cho rằng người dùng cần bộ lọc theo bác sĩ. Bản thử nghiệm cho thấy người dùng thường tìm theo chuyên khoa và khung giờ trước. Nhóm cập nhật thứ tự ưu tiên để cải thiện luồng tìm kiếm trước khi phát triển các bộ lọc ít được sử dụng.
+**Example:** a team building a clinic booking app initially assumes users need a filter by doctor. A prototype shows that users usually search by specialty and time slot first. The team updates priorities to improve the search flow before building rarely used filters.
 
-### 4.2. Phát hiện sai lệch và rủi ro quá muộn
+### 4.2. Discovering Misalignment and Risks Too Late
 
-**Vấn đề:** Khi tích hợp, kiểm thử hoặc trình diễn chỉ diễn ra gần cuối dự án, lỗi tương thích, thiếu chức năng và khác biệt giữa kỳ vọng với sản phẩm có thể tích tụ. Việc sửa chữa khi đó thường tốn kém và ảnh hưởng nhiều phần liên quan.
+**Problem:** When integration, testing, or demonstrations happen only near the end of a project, compatibility bugs, missing functionality, and gaps between expectations and the product can accumulate. Fixing them then is often expensive and affects many related parts.
 
-**Agile xử lý:** hoàn thành các phần nhỏ theo một nhịp đều đặn, tích hợp và kiểm thử liên tục, trình diễn kết quả cho bên liên quan. Mỗi vòng phản hồi tạo cơ hội phát hiện sai lệch khi phạm vi thay đổi còn giới hạn.
+**How Agile addresses it:** complete small pieces at a steady cadence, integrate and test continuously, and demonstrate results to stakeholders. Each feedback loop creates an opportunity to detect divergence while the scope of change is still limited.
 
-**Ví dụ:** thay vì chờ hoàn thành toàn bộ hệ thống thanh toán mới tích hợp, nhóm tích hợp một luồng thanh toán đơn giản từ sớm trong môi trường kiểm thử. Nhóm phát hiện vấn đề với cổng thanh toán và xử lý trước khi mở rộng sang hoàn tiền, mã giảm giá và đối soát.
+**Example:** instead of waiting for the entire payment system to be finished before integrating, the team integrates a simple payment flow early in a test environment. The team discovers an issue with the payment gateway and resolves it before expanding to refunds, promo codes, and reconciliation.
 
-### 4.3. Bàn giao giá trị chậm
+### 4.3. Slow Value Delivery
 
-**Vấn đề:** Dự án có thể dành nhiều tháng để hoàn thành một gói lớn. Trong thời gian đó, khách hàng chưa nhận được lợi ích và nhóm chưa có dữ liệu sử dụng thực tế để kiểm chứng quyết định.
+**Problem:** A project may spend months completing one large batch. During that time, customers receive no benefit and the team has no real usage data to validate decisions.
 
-**Agile xử lý:** chia sản phẩm thành các phần có thể sử dụng hoặc đánh giá độc lập. Nhóm ưu tiên khả năng mang lại giá trị sớm, phát hành theo từng đợt khi đáp ứng điều kiện chất lượng và vận hành.
+**How Agile addresses it:** divide the product into parts that can be used or evaluated independently. The team prioritizes capabilities that deliver early value, releasing in stages once quality and operational criteria are met.
 
-**Ví dụ:** một hệ thống quản lý kho có thể phát hành trước chức năng xem tồn kho và ghi nhận nhập xuất cơ bản. Sau khi nhân viên kho sử dụng, nhóm tiếp tục bổ sung cảnh báo tồn thấp và báo cáo nâng cao dựa trên nhu cầu quan sát được.
+**Example:** an inventory management system can release basic stock viewing and inbound/outbound recording first. After warehouse staff start using it, the team adds low-stock alerts and advanced reporting based on observed needs.
 
-### 4.4. Công việc bị chia cắt giữa nhiều bộ phận
+### 4.4. Siloed Work Across Departments
 
-**Vấn đề:** Phân tích, thiết kế, lập trình, kiểm thử và vận hành có thể hoạt động như các khâu tách biệt. Mỗi khâu hoàn thành phần việc của mình rồi chờ khâu tiếp theo, khiến thời gian chờ và chi phí phối hợp tăng lên.
+**Problem:** Analysis, design, coding, testing, and operations may operate as separate stages. Each stage finishes its part and waits for the next, increasing wait times and coordination overhead.
 
-**Agile xử lý:** khuyến khích nhóm đa chức năng cùng chịu trách nhiệm về một mục tiêu sản phẩm. Công việc được hiển thị rõ, các trở ngại được đưa ra thảo luận sớm và nhóm phối hợp để đưa một hạng mục từ ý tưởng đến trạng thái hoàn thành.
+**How Agile addresses it:** encourage a cross-functional team to share accountability for a product goal. Work is made visible, impediments are raised early, and the team collaborates to move an item from idea to done.
 
-**Ví dụ:** khi một câu chuyện người dùng bị chặn vì thiếu dữ liệu kiểm thử, lập trình viên, kiểm thử viên và người phụ trách nghiệp vụ cùng làm rõ dữ liệu cần có thay vì chuyển yêu cầu qua nhiều hàng đợi riêng biệt.
+**Example:** when a user story is blocked due to missing test data, developers, testers, and the business representative clarify the required data together instead of passing requests through separate queues.
 
-### 4.5. Chất lượng suy giảm khi phải thay đổi nhanh
+### 4.5. Quality Degradation Under Rapid Change
 
-**Vấn đề:** Nếu nhóm liên tục bổ sung tính năng mà không kiểm soát chất lượng, nợ kỹ thuật, lỗi hồi quy và độ phức tạp sẽ tăng. Mỗi thay đổi tiếp theo trở nên khó khăn hơn.
+**Problem:** If a team keeps adding features without controlling quality, technical debt, regression bugs, and complexity grow. Each subsequent change becomes harder.
 
-**Agile xử lý:** đưa thực hành kỹ thuật vào công việc hằng ngày, chẳng hạn kiểm thử tự động, tích hợp liên tục, rà soát mã, tái cấu trúc và định nghĩa rõ điều kiện hoàn thành. Nhóm dành năng lực để duy trì khả năng thay đổi của sản phẩm.
+**How Agile addresses it:** embed engineering practices into daily work, such as automated testing, continuous integration, code review, refactoring, and a clear definition of done. The team allocates capacity to preserve the product's ability to change.
 
-**Ví dụ:** một thay đổi về tính phí được bảo vệ bởi bộ kiểm thử tự động cho các trường hợp tính tiền hiện có. Khi sửa logic, nhóm có thể phát hiện sớm nếu một quy tắc cũ bị ảnh hưởng.
+**Example:** a change to billing logic is protected by an automated test suite covering existing pricing scenarios. When modifying the logic, the team can detect early if an existing rule is affected.
 
-### 4.6. Thiếu minh bạch về tiến độ và trở ngại
+### 4.6. Lack of Transparency Around Progress and Impediments
 
-**Vấn đề:** Báo cáo theo phần trăm hoàn thành có thể tạo cảm giác dự án đang tiến triển dù phần mềm chưa chạy được hoặc công việc đang mắc kẹt. Quản lý và các bên liên quan khó biết khi nào một phần giá trị thực sự sẵn sàng.
+**Problem:** Percentage-complete reporting can create the impression that a project is progressing even when software does not run or work is stuck. Managers and stakeholders struggle to know when a piece of value is truly ready.
 
-**Agile xử lý:** hiển thị backlog, trạng thái công việc, giới hạn công việc đang làm và kết quả đã hoàn thành. Nhóm xem xét sản phẩm hoạt động được cùng các chỉ số dòng công việc để hiểu tình hình và điều chỉnh.
+**How Agile addresses it:** make the backlog, work status, work-in-progress limits, and completed outcomes visible. The team inspects working software alongside workflow metrics to understand the situation and adjust.
 
-**Ví dụ:** bảng Kanban cho thấy nhiều hạng mục đang chờ kiểm thử. Nhóm nhận ra nút thắt nằm ở năng lực kiểm thử và phối hợp để giảm việc bắt đầu mới, hỗ trợ xử lý các hạng mục đang chờ.
+**Example:** a Kanban board shows many items waiting for testing. The team spots the bottleneck in testing capacity and coordinates to reduce starting new work while helping clear the waiting items.
 
-## 5. Vòng phản hồi trong một cách làm Agile
+## 5. The Feedback Loop in an Agile Way of Working
 
-Một vòng làm việc Agile thường bắt đầu từ mục tiêu hoặc vấn đề của người dùng. Nhóm làm rõ nhu cầu, chọn phần việc ưu tiên, xây dựng và kiểm tra giải pháp, sau đó đưa kết quả đến người dùng hoặc bên liên quan để học hỏi. Kết quả phản hồi ảnh hưởng đến backlog và kế hoạch tiếp theo.
+An Agile working cycle typically starts from a user goal or problem. The team clarifies the need, selects priority work, builds and verifies the solution, and then puts the result in front of users or stakeholders to learn. The resulting feedback influences the backlog and next plans.
 
 ```mermaid
 flowchart TD
-    A[Hiểu mục tiêu và nhu cầu] --> B[Ưu tiên backlog]
-    B --> C[Phân tích, thiết kế và phát triển]
-    C --> D[Kiểm thử và tích hợp]
-    D --> E[Phần mềm có thể đánh giá hoặc sử dụng]
-    E --> F[Thu thập phản hồi và dữ liệu]
-    F --> G[Điều chỉnh sản phẩm và cách làm]
+    A[Understand goals and needs] --> B[Prioritize backlog]
+    B --> C[Analyze, design, and develop]
+    C --> D[Test and integrate]
+    D --> E[Software ready to evaluate or use]
+    E --> F[Gather feedback and data]
+    F --> G[Adjust product and way of working]
     G --> B
 ```
 
-Vòng phản hồi có thể diễn ra ở nhiều quy mô: trong lúc lập trình qua kiểm thử và tích hợp liên tục; hằng ngày khi nhóm đồng bộ và xử lý trở ngại; sau mỗi đợt bàn giao khi trình diễn sản phẩm; hoặc định kỳ khi nhóm nhìn lại cách phối hợp. Phản hồi càng gần thời điểm quyết định liên quan, nhóm càng có cơ hội xử lý vấn đề khi thông tin còn mới.
+Feedback loops can operate at multiple scales: during coding via continuous testing and integration; daily as the team synchronizes and resolves blockers; after each delivery when demonstrating the product; or periodically when the team reflects on collaboration. The closer feedback occurs to the related decision, the better the team's chance of addressing issues while context is still fresh.
 
-Một hạng mục chỉ nên được xem là hoàn thành khi đáp ứng tiêu chí chất lượng đã thống nhất. Tùy sản phẩm, điều đó có thể bao gồm mã đã được rà soát, kiểm thử đạt, tài liệu cần thiết được cập nhật, yêu cầu bảo mật được kiểm tra và khả năng triển khai đã sẵn sàng. Hoàn thành phần lập trình nhưng chưa tích hợp hoặc chưa kiểm thử thường chưa tạo ra một phần tăng trưởng đáng tin cậy của sản phẩm.
+An item should only be considered done when it meets agreed quality criteria. Depending on the product, this may include code reviewed, tests passing, necessary documentation updated, security requirements checked, and deployment readiness verified. Finishing coding without integration or testing usually does not yet produce a reliable product increment.
 
-## 6. Các khái niệm và thực hành thường gặp
+## 6. Common Concepts and Practices
 
-Agile Development bao gồm nhiều cách tổ chức công việc. Các khái niệm dưới đây tạo nền tảng để hiểu và lựa chọn cách thực hành phù hợp.
+Agile Development encompasses multiple ways of organizing work. The concepts below form the foundation for understanding and choosing appropriate practices.
 
-### 6.1. User story và tiêu chí chấp nhận
+### 6.1. User Stories and Acceptance Criteria
 
-**User story (câu chuyện người dùng)** mô tả nhu cầu từ góc nhìn của người sử dụng hoặc bên liên quan. Một mẫu diễn đạt thường dùng là:
+A **user story** describes a need from the perspective of a user or stakeholder. A common template is:
 
-> Với vai trò là [đối tượng], tôi muốn [khả năng], để [lợi ích].
+> As a [user role], I want [capability], so that [benefit].
 
-Ví dụ: “Với vai trò là bệnh nhân, tôi muốn xem các khung giờ còn trống để chọn thời điểm phù hợp cho buổi khám.”
+Example: "As a patient, I want to view available time slots so that I can choose a suitable time for my appointment."
 
-User story là lời nhắc để trao đổi, không phải bản đặc tả hoàn chỉnh. Nhóm cần làm rõ bối cảnh, quy tắc nghiệp vụ, ngoại lệ và cách xác nhận kết quả. **Tiêu chí chấp nhận (acceptance criteria)** mô tả những điều kiện cụ thể mà chức năng phải đáp ứng. Chẳng hạn:
+A user story is a reminder for conversation, not a complete specification. The team must clarify context, business rules, exceptions, and how the result will be verified. **Acceptance criteria** describe the specific conditions the functionality must satisfy. For instance:
 
-- Chỉ hiển thị các khung giờ còn có thể đặt.
-- Múi giờ hiển thị phải phù hợp với địa điểm của phòng khám.
-- Khi khung giờ vừa được người khác đặt, người dùng nhận được thông báo phù hợp và có thể chọn khung giờ khác.
+- Only display time slots that are still available for booking.
+- The displayed time zone must match the clinic's location.
+- When a slot has just been booked by someone else, the user receives an appropriate message and can select another slot.
 
-Tiêu chí rõ ràng giúp người làm nghiệp vụ, lập trình viên và kiểm thử viên hiểu cùng một kết quả mong đợi. Nhóm nên trao đổi sớm để phát hiện trường hợp biên trước khi phát triển.
+Clear criteria help business analysts, developers, and testers share the same understanding of the expected outcome. The team should discuss early to uncover edge cases before development.
 
-### 6.2. Product backlog và ưu tiên
+### 6.2. Product Backlog and Prioritization
 
-**Backlog sản phẩm (product backlog)** là danh sách được sắp xếp theo thứ tự ưu tiên gồm các công việc có thể giúp cải thiện sản phẩm: tính năng, lỗi, nghiên cứu, cải thiện kỹ thuật hoặc yêu cầu tuân thủ. Backlog được cập nhật khi nhóm học thêm về người dùng và sản phẩm.
+A **product backlog** is a prioritized list of work items that can improve the product: features, bugs, research, technical improvements, or compliance requirements. The backlog is updated as the team learns more about users and the product.
 
-Một hạng mục backlog tốt thường có mục tiêu dễ hiểu, đủ thông tin để nhóm thảo luận, kích thước phù hợp để thực hiện và cách xác nhận kết quả. Nhóm có thể ưu tiên dựa trên giá trị người dùng, mức độ cấp thiết, rủi ro, chi phí, sự phụ thuộc và mục tiêu kinh doanh. Không nên chỉ ưu tiên theo người yêu cầu có chức danh cao nhất hoặc theo việc nào dễ làm nhất.
+A good backlog item typically has a clear goal, enough information for the team to discuss, an appropriate size for execution, and a way to verify the outcome. The team can prioritize based on user value, urgency, risk, cost, dependencies, and business objectives. Prioritization should not rely solely on the highest-ranking requester or whichever task is easiest to do.
 
 ### 6.3. Scrum
 
-**Scrum** là một khung làm việc giúp một nhóm tạo giá trị qua các Sprint có độ dài cố định, thường không quá một tháng. Scrum cung cấp trách nhiệm, sự kiện và tạo tác để nhóm kiểm tra tiến độ hướng tới mục tiêu và thích ứng.
+**Scrum** is a framework that helps a team generate value through fixed-length Sprints, typically one month or less. Scrum provides accountabilities, events, and artifacts for the team to inspect progress toward a goal and adapt.
 
-Ba trách nhiệm trong Scrum gồm:
+The three accountabilities in Scrum are:
 
-- **Product Owner:** tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog.
-- **Scrum Master:** thiết lập Scrum theo đúng tinh thần, hỗ trợ hiệu quả của nhóm và giúp loại bỏ trở ngại trong phạm vi có thể.
-- **Developers:** những người tạo ra Increment có thể sử dụng được trong mỗi Sprint; họ tự tổ chức công việc cần thiết để đạt Sprint Goal.
+- **Product Owner:** maximizes product value and effectively manages the Product Backlog.
+- **Scrum Master:** establishes Scrum as intended, supports team effectiveness, and helps remove impediments within their reach.
+- **Developers:** the people who create a usable Increment each Sprint; they self-organize the work required to achieve the Sprint Goal.
 
-Các sự kiện chính gồm Sprint, Sprint Planning, Daily Scrum, Sprint Review và Sprint Retrospective. Ba tạo tác chính là Product Backlog, Sprint Backlog và Increment; mỗi tạo tác gắn với một cam kết tương ứng: Product Goal, Sprint Goal và Definition of Done. Những yếu tố này tạo nhịp để nhóm lập kế hoạch, phối hợp, kiểm tra kết quả và cải tiến.
+The core events include the Sprint, Sprint Planning, Daily Scrum, Sprint Review, and Sprint Retrospective. The three core artifacts are the Product Backlog, Sprint Backlog, and Increment; each artifact is tied to a corresponding commitment: Product Goal, Sprint Goal, and Definition of Done. Together, these elements establish a cadence for planning, coordinating, inspecting results, and improving.
 
-Scrum phù hợp khi nhóm cần nhịp lập kế hoạch và phản hồi đều đặn quanh một mục tiêu sản phẩm. Nhóm cần hiểu mục đích của từng sự kiện, tránh biến chúng thành thủ tục báo cáo mà không tạo ra quyết định hoặc cải tiến.
+Scrum fits well when a team needs a regular rhythm of planning and feedback around a product goal. The team must understand the purpose of each event and avoid turning them into status-reporting rituals that produce no decisions or improvements.
 
 ### 6.4. Kanban
 
-**Kanban** tập trung quản lý dòng công việc liên tục. Nhóm trực quan hóa công việc trên bảng với các trạng thái phản ánh quy trình thực tế, giới hạn số lượng việc đang làm (Work in Progress - WIP), theo dõi dòng công việc và cải tiến quy trình.
+**Kanban** focuses on managing a continuous flow of work. The team visualizes work on a board with states reflecting the actual process, limits Work in Progress (WIP), tracks workflow, and improves the process.
 
-Ví dụ một bảng đơn giản:
+Example of a simple board:
 
 ```text
-Backlog | Sẵn sàng | Đang làm | Đang kiểm thử | Hoàn thành
+Backlog | Ready | In Progress | Testing | Done
 ```
 
-Giới hạn WIP giúp nhóm tránh mở quá nhiều việc cùng lúc. Khi một cột đạt giới hạn, thành viên nên hỗ trợ đưa việc hiện tại tiến lên thay vì tiếp tục bắt đầu việc mới. Nhờ vậy, nhóm có thể giảm chuyển đổi ngữ cảnh và phát hiện nút thắt.
+WIP limits prevent the team from starting too many items at once. When a column reaches its limit, members should help move existing work forward rather than starting new work. This reduces context switching and exposes bottlenecks.
 
-Kanban phù hợp với công việc đến liên tục, cần xử lý theo thứ tự ưu tiên thay đổi hoặc có luồng hỗ trợ và bảo trì. Bảng chỉ có ích khi phản ánh đúng trạng thái, có quy tắc chuyển cột rõ ràng và được dùng để điều chỉnh công việc thực tế.
+Kanban suits work that arrives continuously, requires handling changing priorities, or involves support and maintenance streams. A board is only useful when it reflects true status, has explicit column-transition rules, and is actively used to manage real work.
 
 ### 6.5. Extreme Programming (XP)
 
-**Extreme Programming (XP)** nhấn mạnh các thực hành kỹ thuật giúp nhóm phát triển và thay đổi phần mềm an toàn. Những thực hành thường được nhắc đến gồm:
+**Extreme Programming (XP)** emphasizes engineering practices that help teams develop and change software safely. Frequently cited practices include:
 
-- Phát triển hướng kiểm thử (Test-Driven Development - TDD): viết kiểm thử trước, triển khai để kiểm thử đạt, rồi tái cấu trúc.
-- Lập trình cặp (pair programming): hai người cùng giải quyết một nhiệm vụ trên cùng một máy hoặc phiên làm việc.
-- Tích hợp liên tục: tích hợp thay đổi thường xuyên và tự động kiểm tra để phát hiện lỗi sớm.
-- Tái cấu trúc: cải thiện cấu trúc mã mà không thay đổi hành vi mong muốn.
-- Thiết kế đơn giản và phát hành nhỏ: giải quyết nhu cầu hiện tại với cấu trúc dễ hiểu, đưa phần mềm đến người dùng thường xuyên.
+- Test-Driven Development (TDD): write a test first, implement to make the test pass, then refactor.
+- Pair programming: two people solve a task together on the same workstation or session.
+- Continuous integration: integrate changes frequently and run automated checks to detect defects early.
+- Refactoring: improve code structure without changing intended behavior.
+- Simple design and small releases: address current needs with understandable structure and deliver software to users frequently.
 
-XP đặc biệt hữu ích khi nhóm cần nâng cao chất lượng mã và duy trì khả năng thay đổi nhanh. Một số thực hành có thể được áp dụng ngay cả khi nhóm đang dùng Scrum hoặc Kanban.
+XP is especially valuable when a team needs to raise code quality and preserve the ability to change rapidly. Several practices can be adopted even when the team uses Scrum or Kanban.
 
-## 7. Đo lường để cải thiện dòng công việc
+## 7. Measuring to Improve Workflow
 
-Đo lường trong Agile nhằm giúp nhóm hiểu hệ thống làm việc và đưa ra quyết định tốt hơn. Chỉ số nên được xem cùng bối cảnh, xu hướng và chất lượng; một con số riêng lẻ hiếm khi giải thích đầy đủ hiệu quả.
+Measurement in Agile is meant to help teams understand their working system and make better decisions. Metrics should be interpreted alongside context, trends, and quality; a single number rarely explains effectiveness on its own.
 
-| Chỉ số | Ý nghĩa | Câu hỏi có thể trả lời |
+| Metric | Meaning | Questions it can answer |
 |---|---|---|
-| Lead time | Thời gian từ khi yêu cầu được ghi nhận đến khi kết quả được bàn giao, theo mốc nhóm đã định nghĩa | Người yêu cầu phải chờ bao lâu để nhận kết quả? |
-| Cycle time | Thời gian từ khi nhóm bắt đầu xử lý một hạng mục đến khi hoàn thành | Khi đã bắt đầu, công việc thường mất bao lâu để đi hết quy trình? |
-| Throughput | Số hạng mục hoàn thành trong một khoảng thời gian | Nhóm hoàn thành được bao nhiêu hạng mục trong mỗi tuần hoặc tháng? |
-| WIP | Số hạng mục đang được xử lý tại một thời điểm | Nhóm có đang bắt đầu quá nhiều việc cùng lúc không? |
-| Work item age | Thời gian một hạng mục đang mở đã nằm trong quy trình | Có công việc nào bị mắc kẹt lâu bất thường không? |
-| Lỗi sau phát hành | Lỗi được phát hiện sau khi phiên bản đến người dùng | Chất lượng của phần bàn giao đang ảnh hưởng thế nào đến người dùng? |
+| Lead time | Time from when a request is recorded to when the result is delivered, according to team-defined boundaries | How long does a requester wait to receive the result? |
+| Cycle time | Time from when the team starts working on an item until it is completed | Once started, how long does work usually take to move through the process? |
+| Throughput | Number of items completed within a time period | How many items does the team complete each week or month? |
+| WIP | Number of items currently in progress at a given point in time | Is the team starting too many items at the same time? |
+| Work item age | Time an open item has been in the process | Is any work item stuck unusually long? |
+| Escaped defects | Defects discovered after a release reaches users | How is the quality of delivered work affecting users? |
 
-Nhóm nên dùng các chỉ số dòng công việc để tìm điểm nghẽn và thử cải tiến. Ví dụ, nếu cycle time tăng và nhiều hạng mục chờ kiểm thử, nhóm có thể xem lại kích thước hạng mục, cách chuẩn bị dữ liệu, tự động hóa kiểm thử hoặc cách phân bổ hỗ trợ.
+Teams should use flow metrics to spot bottlenecks and test improvements. For example, if cycle time rises and many items are waiting for testing, the team can review item size, test data preparation, test automation, or how support is allocated.
 
-Trong Scrum, velocity đôi khi được dùng để hỗ trợ dự báo nội bộ dựa trên lượng công việc nhóm hoàn thành qua các Sprint. Velocity phụ thuộc cách ước lượng và bối cảnh riêng của nhóm; không nên dùng để so sánh năng suất giữa các nhóm, đặt mục tiêu tăng điểm bằng mọi giá hoặc thay thế việc đo giá trị thực tế cho người dùng.
+In Scrum, velocity is sometimes used to support internal forecasting based on the amount of work a team completes across Sprints. Velocity depends on estimation conventions and each team's specific context; it should not be used to compare productivity across teams, set targets to inflate points at all costs, or replace measuring real user value.
 
-## 8. Khi nào nên chọn cách thực hành nào?
+## 8. When Should You Choose Which Practice?
 
-Không có một phương pháp Agile phù hợp với mọi nhóm. Lựa chọn nên dựa trên loại công việc, mức độ biến động, cấu trúc nhóm, nhu cầu phối hợp và khả năng phát hành.
+No single Agile method fits every team. Choices should be based on the type of work, volatility, team structure, coordination needs, and release capability.
 
-| Bối cảnh | Cách thực hành có thể phù hợp | Điều cần chú ý |
+| Context | Potentially suitable practice | Things to watch |
 |---|---|---|
-| Nhóm phát triển một sản phẩm, cần mục tiêu và nhịp phản hồi rõ ràng | Scrum | Duy trì Product Goal, Sprint Goal và Increment có chất lượng; tránh biến sự kiện thành họp báo cáo. |
-| Yêu cầu đến liên tục, ưu tiên thay đổi thường xuyên, có công việc hỗ trợ hoặc bảo trì | Kanban | Trực quan hóa luồng thực tế, giới hạn WIP và chủ động xử lý nút thắt. |
-| Nhóm cần nâng cao chất lượng kỹ thuật và thay đổi mã an toàn | Thực hành XP | Áp dụng kiểm thử tự động, tích hợp liên tục, rà soát mã và tái cấu trúc phù hợp. |
-| Nhóm đang học về nhu cầu người dùng và chưa chắc giải pháp nào hiệu quả | User story, thử nghiệm nhỏ và phản hồi thường xuyên | Kiểm tra giả định trước khi đầu tư lớn; xác định cách đo kết quả. |
+| Team developing a product needing clear goals and feedback cadence | Scrum | Maintain a clear Product Goal, Sprint Goal, and quality Increment; avoid turning events into status meetings. |
+| Requests arrive continuously, priorities shift often, support or maintenance work | Kanban | Visualize the real flow, limit WIP, and actively resolve bottlenecks. |
+| Team needs higher technical quality and safer code changes | XP practices | Apply automated testing, continuous integration, code review, and appropriate refactoring. |
+| Team is learning user needs and unsure which solution works | User stories, small experiments, and frequent feedback | Validate assumptions before major investment; define how outcomes will be measured. |
 
-Các cách tiếp cận này không loại trừ nhau. Một nhóm có thể dùng Sprint của Scrum, trực quan hóa và giới hạn WIP theo Kanban, đồng thời thực hành TDD và tích hợp liên tục theo XP. Việc kết hợp cần giữ rõ mục tiêu và trách nhiệm, tránh thêm nghi thức khiến công việc nặng nề mà không cải thiện kết quả.
+These approaches are not mutually exclusive. A team can use Scrum Sprints, visualize work and limit WIP with Kanban, and practice TDD and continuous integration from XP. Combining practices should keep goals and accountabilities clear, avoiding extra ceremonies that add overhead without improving outcomes.
 
-Agile cũng không phải lựa chọn duy nhất cho mọi hoàn cảnh. Một số công việc có yêu cầu pháp lý, an toàn hoặc hợp đồng nghiêm ngặt cần bằng chứng, phê duyệt và tài liệu truy vết. Nhóm vẫn có thể làm việc theo hướng Agile bằng cách tích hợp các yêu cầu đó vào backlog, tiêu chí hoàn thành, kiểm thử và quy trình phát hành. Mức độ linh hoạt cần phù hợp với rủi ro và nghĩa vụ thực tế của sản phẩm.
+Agile is also not the sole option for every situation. Some work carries strict regulatory, safety, or contractual requirements demanding evidence, approvals, and traceability documentation. Teams can still work in an Agile way by integrating those requirements into the backlog, completion criteria, testing, and release process. The degree of flexibility must fit the product's actual risks and obligations.
 
-## 9. Bắt đầu áp dụng Agile như thế nào?
+## 9. How to Start Adopting Agile
 
-Một nhóm mới áp dụng Agile có thể bắt đầu từ quy mô nhỏ và học qua kết quả thực tế:
+A team new to Agile can start small and learn through real outcomes:
 
-1. **Làm rõ mục tiêu sản phẩm:** xác định người dùng, vấn đề cần giải quyết, kết quả mong đợi và cách nhận biết giá trị.
-2. **Tạo backlog ban đầu:** ghi lại nhu cầu, lỗi, rủi ro và việc kỹ thuật; sắp xếp theo giá trị và mức độ cần thiết.
-3. **Chọn một phần việc nhỏ có thể hoàn thành:** chia nhỏ hạng mục để có thể xây dựng, kiểm thử và đánh giá trong thời gian ngắn.
-4. **Thống nhất chất lượng:** làm rõ tiêu chí chấp nhận và Definition of Done phù hợp với sản phẩm, bao gồm kiểm thử, bảo mật, tài liệu và khả năng vận hành khi cần.
-5. **Tạo vòng phản hồi:** đưa kết quả đến người dùng hoặc bên liên quan, ghi nhận điều đã học và cập nhật backlog.
-6. **Quan sát dòng công việc:** xem việc nào đang chờ, bị chặn hoặc kéo dài; thử giới hạn WIP và giải quyết nút thắt.
-7. **Cải tiến có kiểm chứng:** chọn một thay đổi nhỏ cho cách làm, theo dõi tác động rồi quyết định tiếp tục, điều chỉnh hoặc dừng.
+1. **Clarify the product goal:** identify the users, the problem to solve, the expected outcome, and how value will be recognized.
+2. **Create an initial backlog:** capture needs, bugs, risks, and technical work; order them by value and urgency.
+3. **Pick a small completable piece of work:** break items down so they can be built, tested, and evaluated in a short timeframe.
+4. **Agree on quality:** clarify acceptance criteria and a Definition of Done suitable for the product, including testing, security, documentation, and operational readiness where needed.
+5. **Establish a feedback loop:** put results in front of users or stakeholders, record what was learned, and update the backlog.
+6. **Observe the workflow:** inspect which items are waiting, blocked, or dragging; try limiting WIP and resolving bottlenecks.
+7. **Improve with verification:** pick one small change to the way of working, observe its impact, then decide whether to keep, adjust, or stop it.
 
-Ví dụ, nhóm có thể thử trong một chu kỳ ngắn với mục tiêu “người dùng đặt được một lịch khám hợp lệ”. Nhóm thống nhất luồng tối thiểu, tiêu chí chấp nhận, kiểm thử và người có thể phản hồi. Sau khi bàn giao, nhóm quan sát tỷ lệ đặt lịch thành công, các bước người dùng bỏ dở và phản hồi của nhân viên tiếp nhận. Dữ liệu đó giúp nhóm quyết định nên cải thiện giao diện, quy tắc chọn giờ hay thông báo xác nhận.
+For example, a team can run a short cycle with the goal "a user can book a valid clinic appointment." The team agrees on the minimal flow, acceptance criteria, tests, and who will provide feedback. After delivery, the team observes booking success rate, steps where users drop off, and reception staff feedback. That data helps the team decide whether to improve the UI, time-slot rules, or confirmation messages.
 
-## 10. Những dấu hiệu cho thấy nhóm đang thực hành Agile có hiệu quả
+## 10. Signs a Team Is Practicing Agile Effectively
 
-Hiệu quả không được xác định bằng số cuộc họp, số thẻ di chuyển trên bảng hoặc việc nhóm có gọi mình là Agile hay không. Một số dấu hiệu hữu ích hơn gồm:
+Effectiveness is not measured by the number of meetings, the number of cards moved on a board, or whether a team calls itself Agile. More useful indicators include:
 
-- Người dùng hoặc bên liên quan thường xuyên nhìn thấy kết quả có thể đánh giá và phản hồi có ảnh hưởng đến ưu tiên.
-- Nhóm có thể giải thích mục tiêu hiện tại và lý do chọn công việc đang làm.
-- Hạng mục được hoàn thành theo từng phần nhỏ, có chất lượng và ít bị mắc kẹt lâu.
-- Vấn đề về tích hợp, kiểm thử, phụ thuộc và rủi ro được phát hiện sớm.
-- Nhóm hiểu rõ giới hạn công việc đang làm và phối hợp để xử lý nút thắt.
-- Thay đổi được cân nhắc dựa trên giá trị và tác động, không làm mất mục tiêu chung.
-- Nhóm có thể duy trì nhịp làm việc, cải thiện quy trình và chất lượng qua thời gian.
-- Sản phẩm tạo ra kết quả có thể quan sát được, chẳng hạn giảm thời gian xử lý, tăng tỷ lệ hoàn thành tác vụ hoặc giảm lỗi ảnh hưởng đến người dùng.
+- Users or stakeholders regularly see inspectable results, and feedback influences priorities.
+- The team can explain the current goal and why the active work was chosen.
+- Items are completed in small, high-quality increments and rarely get stuck for long.
+- Integration, testing, dependency, and risk issues are surfaced early.
+- The team understands WIP limits and collaborates to clear bottlenecks.
+- Changes are weighed based on value and impact without losing sight of the overall goal.
+- The team maintains a sustainable pace and improves its process and quality over time.
+- The product produces observable outcomes, such as shorter processing time, higher task completion rate, or fewer user-facing defects.
 
-Nếu nhóm tổ chức đủ sự kiện nhưng phản hồi không làm thay đổi quyết định, công việc vẫn chờ qua nhiều bộ phận hoặc sản phẩm chỉ được kiểm thử vào cuối dự án, các thực hành Agile có thể đang được áp dụng hình thức. Khi đó, nên tìm nguyên nhân trong cách ưu tiên, quyền quyết định, quy mô hạng mục, chất lượng kỹ thuật và dòng công việc.
+If a team holds all the ceremonies yet feedback never changes decisions, work still waits across multiple silos, or the product is only tested at the end of the project, Agile practices may be applied only superficially. In that case, look for root causes in prioritization, decision authority, item sizing, technical quality, and workflow.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Agile là cách tiếp cận phát triển phần mềm thích ứng dựa trên việc tạo giá trị theo từng phần, cộng tác thường xuyên, kiểm tra kết quả và cải tiến liên tục. Cách tiếp cận này đặc biệt hữu ích khi yêu cầu chưa chắc chắn, sản phẩm cần phản hồi từ người dùng, rủi ro tích hợp và chất lượng cần được phát hiện sớm, hoặc công việc bị chậm do nhiều điểm bàn giao.
+Agile is an adaptive software development approach built on incremental value delivery, frequent collaboration, result inspection, and continuous improvement. It is particularly valuable when requirements are uncertain, the product requires user feedback, integration and quality risks must be detected early, or work slows down across multiple handoffs.
 
-Scrum, Kanban, XP, user story, backlog và các chỉ số dòng công việc cung cấp những cách thực hành khác nhau để biến các giá trị Agile thành hành động. Nhóm nên lựa chọn và điều chỉnh chúng dựa trên mục tiêu sản phẩm, loại công việc và bối cảnh vận hành. Điều quan trọng là duy trì khả năng bàn giao phần mềm có chất lượng, học từ bằng chứng và thay đổi hướng đi khi điều đó giúp tạo ra giá trị tốt hơn.
+Scrum, Kanban, XP, user stories, backlogs, and flow metrics provide different practices for turning Agile values into action. Teams should select and adapt them based on product goals, work type, and operational context. What matters most is preserving the ability to deliver quality software, learning from evidence, and changing direction when doing so creates better value.

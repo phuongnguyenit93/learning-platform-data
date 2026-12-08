@@ -1,412 +1,412 @@
-# Persistent cookie: duy trì trạng thái qua nhiều lần truy cập như thế nào?
+# Persistent cookies: how is state maintained across multiple visits?
 
-Cookie là cơ chế để trình duyệt lưu một lượng dữ liệu nhỏ và gửi lại cho máy chủ trong những request phù hợp. Khi người dùng chọn “Ghi nhớ đăng nhập” hoặc một website cần giữ tùy chọn trong nhiều ngày, ứng dụng có thể sử dụng **persistent cookie** (cookie tồn tại lâu dài). Cookie này có thời hạn do thuộc tính `Expires` hoặc `Max-Age` quy định, nên có thể tiếp tục tồn tại sau khi người dùng đóng và mở lại trình duyệt.
+Cookies are a mechanism for browsers to store a small amount of data and send it back to the server on matching requests. When a user selects "Remember me" or a website needs to retain preferences for several days, an application may use a **persistent cookie**. This cookie has a lifetime specified by the `Expires` or `Max-Age` attribute, so it can persist after the user closes and reopens the browser.
 
-Persistent cookie giúp duy trì trạng thái, nhưng cũng kéo dài thời gian một mã nhận diện hoặc mã xác thực có thể bị sử dụng nếu bị đánh cắp. Cần phân biệt thời hạn cookie ở trình duyệt với thời hạn phiên ở máy chủ, hiểu cách cookie được gửi tự động, và thiết kế cơ chế thu hồi, xoay vòng và bảo vệ phù hợp.
+Persistent cookies help preserve state, but they also lengthen the window during which an identifier or authentication token can be abused if stolen. You must distinguish browser cookie lifetime from server-side session lifetime, understand how cookies are sent automatically, and design proper revocation, rotation, and protection mechanisms.
 
-Bài học thuộc chương **Cookie security**, trong phạm vi `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`: phân tích ranh giới giữa trình duyệt, origin, cookie và ứng dụng web; hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+This lesson belongs to the **Cookie security** chapter within `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`: analyzing boundaries between the browser, origin, cookies, and web applications; understanding the Same-Origin Policy, CORS, and isolation mechanisms; practicing defenses against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and empirical behavior verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt session cookie và persistent cookie.
-2. Giải thích `Expires`, `Max-Age` và quy tắc ưu tiên khi cả hai cùng xuất hiện.
-3. Thiết kế cookie với `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path` và tiền tố `__Host-`.
-4. Phân biệt tuổi thọ cookie ở trình duyệt với tuổi thọ phiên/token ở máy chủ.
-5. Thiết kế chức năng “remember me” bằng token ngẫu nhiên, lưu trữ phía server, xoay vòng và thu hồi.
-6. Nhận diện rủi ro CSRF, XSS và quyền truy cập kéo dài do persistent cookie.
-7. Kiểm chứng việc tạo, gửi, hết hạn, xóa và thu hồi cookie trong DevTools.
+1. Distinguish session cookies from persistent cookies.
+2. Explain `Expires`, `Max-Age`, and the precedence rule when both appear together.
+3. Design cookies with `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path`, and the `__Host-` prefix.
+4. Distinguish browser cookie lifetime from server-side session/token lifetime.
+5. Design a "remember me" feature using random tokens, server-side storage, rotation, and revocation.
+6. Identify CSRF, XSS, and prolonged-access risks introduced by persistent cookies.
+7. Verify cookie creation, transmission, expiration, deletion, and revocation in DevTools.
 
-## 2. Session cookie và persistent cookie
+## 2. Session cookies and persistent cookies
 
-Cookie có thể được chia thành hai nhóm theo cách xác định thời hạn:
+Cookies can be divided into two groups based on how their lifetime is defined:
 
-| Loại | Cách xác định thời hạn | Hành vi thường gặp |
+| Type | How lifetime is defined | Typical behavior |
 | --- | --- | --- |
-| Session cookie | Không có `Expires` hoặc `Max-Age` | Trình duyệt thường giữ cookie trong phiên duyệt hiện tại và xóa khi phiên kết thúc. |
-| Persistent cookie | Có `Expires` hoặc `Max-Age` hợp lệ | Trình duyệt có thể giữ cookie qua nhiều lần khởi động cho tới khi hết hạn hoặc bị xóa. |
+| Session cookie | No `Expires` or `Max-Age` | The browser usually keeps the cookie for the current browsing session and deletes it when the session ends. |
+| Persistent cookie | Valid `Expires` or `Max-Age` | The browser may retain the cookie across restarts until it expires or is deleted. |
 
-Ví dụ session cookie:
+Example session cookie:
 
 ```http
 Set-Cookie: __Host-session=OPAQUE_SESSION_ID; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Ví dụ persistent cookie:
+Example persistent cookie:
 
 ```http
 Set-Cookie: theme=dark; Max-Age=2592000; Path=/; Secure; SameSite=Lax
 ```
 
-Cookie `theme` có thời hạn 30 ngày (2.592.000 giây) theo `Max-Age`, nếu trình duyệt chấp nhận và không có chính sách nào xóa nó sớm hơn.
+The `theme` cookie has a 30-day lifetime (2,592,000 seconds) via `Max-Age`, assuming the browser accepts it and no policy removes it sooner.
 
-### Session cookie không luôn biến mất khi đóng cửa sổ
+### Session cookies do not always disappear when closing a window
 
-Khái niệm “phiên trình duyệt kết thúc” do user agent xác định. Một số trình duyệt có thể khôi phục session sau khi khởi động lại, bao gồm cả session cookie, nếu người dùng bật tính năng khôi phục phiên hoặc trình duyệt phục hồi sau sự cố. Vì vậy:
+The concept of "browser session ends" is defined by the user agent. Some browsers can restore sessions after restarting, including session cookies, if the user enables session restore or the browser recovers from a crash. Therefore:
 
-- Không coi session cookie là bảo đảm rằng cookie bị xóa ngay khi đóng cửa sổ.
-- Không dùng việc đóng trình duyệt làm cơ chế thu hồi phiên ở server.
-- Nếu phiên đăng nhập phải hết hạn, hãy đặt thời hạn và trạng thái phiên ở máy chủ.
+- Do not treat a session cookie as a guarantee that the cookie is deleted immediately when closing a window.
+- Do not use browser closure as a server-side session revocation mechanism.
+- If a login session must expire, enforce expiration and session state on the server.
 
-### Persistent cookie không đồng nghĩa với phiên đăng nhập vĩnh viễn
+### Persistent cookies do not mean permanent login sessions
 
-Cookie có thể được lưu 30 ngày, nhưng phiên tương ứng ở server có thể bị thu hồi sau 1 ngày. Khi trình duyệt gửi cookie cũ, server phải kiểm tra trạng thái token/session và từ chối nếu đã hết hạn hoặc bị thu hồi.
+A cookie might be stored for 30 days, while the corresponding server-side session could be revoked after 1 day. When the browser sends an old cookie, the server must verify the token/session state and reject it if expired or revoked.
 
-Ngược lại, nếu server vẫn coi một token hợp lệ nhưng cookie đã hết hạn ở trình duyệt, trình duyệt không còn tự gửi cookie đó trong request thông thường. Hai lớp thời hạn phải được thiết kế đồng bộ.
+Conversely, if the server still considers a token valid after the cookie has expired in the browser, the browser will no longer automatically attach that cookie on normal requests. The two lifetime layers must be designed in alignment.
 
-## 3. Đặt thời hạn bằng Expires và Max-Age
+## 3. Setting lifetimes with `Expires` and `Max-Age`
 
-### Expires: thời điểm tuyệt đối
+### `Expires`: an absolute timestamp
 
-`Expires` nhận một ngày giờ theo định dạng HTTP-date:
+`Expires` accepts a date/time in HTTP-date format:
 
 ```http
 Set-Cookie: preference=compact; Expires=Wed, 25 Nov 2026 12:00:00 GMT; Path=/; Secure; SameSite=Lax
 ```
 
-Cookie được xem là hết hạn tại thời điểm được chỉ định. Giá trị thời gian phải được định dạng đúng và dùng UTC/GMT. Cách này phụ thuộc vào thời điểm tuyệt đối, nên có thể chịu ảnh hưởng của sai lệch đồng hồ hoặc cách trình duyệt xử lý thời gian.
+The cookie is considered expired at the specified timestamp. The time value must be properly formatted and use UTC/GMT. Because this relies on an absolute point in time, it can be affected by clock skew or how the browser handles time.
 
-### Max-Age: thời lượng tính bằng giây
+### `Max-Age`: duration in seconds
 
-`Max-Age` chỉ định cookie còn hiệu lực trong bao lâu kể từ lúc được tạo/cập nhật:
+`Max-Age` specifies how long the cookie remains valid from when it is created/updated:
 
 ```http
 Set-Cookie: preference=compact; Max-Age=86400; Path=/; Secure; SameSite=Lax
 ```
 
-`86400` giây tương đương 24 giờ. Đây thường là cách dễ kiểm soát thời lượng hơn khi server muốn đặt tuổi thọ tương đối.
+`86400` seconds equals 24 hours. This is usually the easier way to control duration when the server wants to set a relative lifetime.
 
-Các trường hợp đặc biệt:
+Special cases:
 
-- `Max-Age` lớn hơn 0: cookie có thời hạn theo số giây.
-- `Max-Age=0`: cookie hết hạn ngay.
-- `Max-Age` âm: cookie được xem là hết hạn ngay.
+- `Max-Age` greater than 0: the cookie has a lifetime for that number of seconds.
+- `Max-Age=0`: the cookie expires immediately.
+- Negative `Max-Age`: the cookie is treated as expired immediately.
 
-### Khi cả hai thuộc tính cùng xuất hiện
+### When both attributes appear together
 
-Nếu response có cả `Expires` và `Max-Age`, **`Max-Age` được ưu tiên** theo quy tắc cookie:
+If a response includes both `Expires` and `Max-Age`, **`Max-Age` takes precedence** according to cookie rules:
 
 ```http
 Set-Cookie: preference=compact; Expires=Wed, 25 Nov 2026 12:00:00 GMT; Max-Age=3600; Path=/; Secure; SameSite=Lax
 ```
 
-Trong ví dụ này, thời lượng một giờ từ `Max-Age` được ưu tiên. Có thể gửi cả hai để hỗ trợ một số môi trường cũ, nhưng phải hiểu rõ quy tắc ưu tiên và tránh tạo ra hai giá trị mâu thuẫn.
+In this example, the one-hour duration from `Max-Age` takes precedence. Both may be sent to support certain older environments, but you must understand the precedence rule and avoid producing conflicting values.
 
-### Cookie có thể bị xóa trước thời hạn
+### Cookies can be removed before expiration
 
-Thời hạn do server khai báo là thời hạn tối đa mà cookie được phép tồn tại theo chính sách đó, không phải cam kết lưu trữ tuyệt đối. Trình duyệt hoặc người dùng có thể xóa cookie, chặn cookie, giới hạn dung lượng hoặc áp dụng chính sách quyền riêng tư làm cookie biến mất sớm hơn. Một số trình duyệt cũng áp dụng giới hạn tối đa cho tuổi thọ cookie.
+The lifetime declared by the server is the maximum duration the cookie is permitted to exist under that policy, not a guarantee of persistent storage. Browsers or users can delete cookies, block cookies, enforce storage quotas, or apply privacy policies that remove cookies earlier. Some browsers also enforce maximum caps on cookie lifetimes.
 
-Do đó, ứng dụng phải hoạt động đúng khi cookie không còn, kể cả trước thời hạn đã đặt. Không coi persistent cookie là kho lưu trữ dữ liệu bền vững duy nhất.
+Accordingly, the application must function properly when a cookie disappears, even before its configured expiration. Never treat persistent cookies as the sole durable data store.
 
-## 4. Cookie được gửi theo scope, không theo ý định của JavaScript
+## 4. Cookies are sent by scope, not by JavaScript intent
 
-Trình duyệt tự chọn cookie phù hợp và đính kèm vào request. Những yếu tố quan trọng gồm:
+The browser automatically selects matching cookies and attaches them to requests. Important factors include:
 
-- Host/domain đích có khớp phạm vi cookie hay không.
-- Path request có khớp `Path` của cookie hay không.
-- Kết nối có đáp ứng `Secure` hay không.
-- Ngữ cảnh request có đáp ứng `SameSite` hay không.
-- Cookie còn hạn và được trình duyệt cho phép hay không.
+- Whether the target host/domain matches the cookie scope.
+- Whether the request path matches the cookie's `Path`.
+- Whether the connection satisfies `Secure`.
+- Whether the request context satisfies `SameSite`.
+- Whether the cookie has not expired and is allowed by the browser.
 
-Cookie không được phân chia theo port như origin. Hai dịch vụ trên cùng hostname nhưng khác port có thể nhận cùng cookie nếu các điều kiện scope khác phù hợp.
+Cookies are not partitioned by port the way origins are. Two services on the same hostname on different ports can receive the same cookies if other scope conditions match.
 
-### Domain: host-only và chia sẻ cho subdomain
+### `Domain`: host-only vs. subdomain sharing
 
-Nếu bỏ thuộc tính `Domain`, cookie là **host-only cookie**: chỉ gửi tới đúng host đã đặt cookie. Ví dụ response từ `app.example.com`:
+If you omit the `Domain` attribute, the cookie is a **host-only cookie**: sent only to the exact host that set it. For example, a response from `app.example.com`:
 
 ```http
 Set-Cookie: session=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie host-only này không tự động được gửi tới `api.example.com`.
+This host-only cookie is not automatically sent to `api.example.com`.
 
-Nếu khai báo:
+If declared as:
 
 ```http
 Set-Cookie: shared=opaque; Domain=example.com; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-cookie có thể được gửi tới `example.com` và các subdomain phù hợp. Việc mở rộng phạm vi như vậy làm tăng số máy chủ có thể nhận cookie. Không thêm `Domain` chỉ để tiện chia sẻ phiên nếu các subdomain có mức độ tin cậy khác nhau.
+the cookie may be sent to `example.com` and matching subdomains. Widening scope this way increases the number of servers that can receive the cookie. Do not add `Domain` merely for convenient session sharing if subdomains have different trust levels.
 
-Trình duyệt từ chối một số Domain không hợp lệ, chẳng hạn public suffix. Tên miền phải được đánh giá theo quy tắc cookie/public suffix chứ không chỉ theo chuỗi hostname.
+Browsers reject invalid `Domain` values such as public suffixes. Domain names are evaluated against cookie/public suffix rules, not just hostname strings.
 
-### Path: giới hạn gửi, không phải ranh giới bảo mật
+### `Path`: sending restriction, not a security boundary
 
-`Path=/account` khiến cookie được gửi cho các URL path phù hợp với `/account`. Tuy nhiên, `Path` **không phải cơ chế cách ly bảo mật giữa các ứng dụng cùng origin**. Script ở cùng origin có thể có cách truy cập cookie tùy thuộc thuộc tính khác và môi trường; không dùng Path để thay thế subdomain/origin riêng hoặc kiểm soát quyền.
+`Path=/account` causes the cookie to be sent for URL paths matching `/account`. However, `Path` **is not a security isolation mechanism between applications on the same origin**. Scripts on the same origin may have ways to access cookies depending on other attributes and environment; never use `Path` as a substitute for separate subdomains/origins or access control.
 
-Đối với cookie phiên dùng trên toàn ứng dụng, `Path=/` thường là lựa chọn đơn giản và cần thiết khi sử dụng tiền tố `__Host-`.
+For session cookies used across an entire application, `Path=/` is usually the simplest option and is required when using the `__Host-` prefix.
 
-## 5. Thuộc tính bảo mật cần có trên persistent cookie
+## 5. Required security attributes on persistent cookies
 
-Cookie persistent cần được bảo vệ ít nhất như session cookie. Thời hạn dài hơn làm tăng hậu quả nếu token bị lộ.
+Persistent cookies need at least as much protection as session cookies. A longer lifetime increases the impact if a token is exposed.
 
-| Thuộc tính | Vai trò | Điều không giải quyết được |
+| Attribute | Role | What it does not solve |
 | --- | --- | --- |
-| `Secure` | Chỉ gửi cookie qua kết nối an toàn theo quy tắc trình duyệt. | Không bảo vệ cookie khỏi script độc hại chạy trong trang hoặc máy chủ bị xâm nhập. |
-| `HttpOnly` | Ngăn JavaScript đọc cookie qua `document.cookie`. | Không ngăn XSS gửi request cùng origin với cookie tự động đính kèm. |
-| `SameSite` | Giảm việc gửi cookie trong một số request cross-site. | Không ngăn mọi CSRF, đặc biệt giữa các origin cùng site. |
-| `Domain` | Xác định host/domain nhận cookie. | Mở rộng Domain có thể làm nhiều subdomain nhận cookie. |
-| `Path` | Giới hạn path request được gửi cookie. | Không phải ranh giới bảo mật giữa các ứng dụng cùng origin. |
-| `Expires`/`Max-Age` | Giới hạn thời gian lưu cookie ở trình duyệt. | Không tự thu hồi token hoặc phiên ở máy chủ. |
+| `Secure` | Sends the cookie only over secure connections per browser rules. | Does not protect cookies from malicious scripts running on the page or compromised servers. |
+| `HttpOnly` | Prevents JavaScript from reading cookies via `document.cookie`. | Does not prevent XSS from sending same-origin requests with cookies automatically attached. |
+| `SameSite` | Reduces sending cookies in certain cross-site requests. | Does not prevent all CSRF, especially between same-site origins. |
+| `Domain` | Defines which host/domain receives the cookie. | Broadening `Domain` can expose the cookie to many subdomains. |
+| `Path` | Restricts request paths receiving the cookie. | Not a security boundary between same-origin applications. |
+| `Expires`/`Max-Age` | Limits how long the browser retains the cookie. | Does not revoke tokens or sessions on the server. |
 
-### Cookie phiên theo tiền tố __Host-
+### Session cookies with the `__Host-` prefix
 
-Một cookie xác thực có thể dùng dạng:
+An authentication cookie can use the form:
 
 ```http
 Set-Cookie: __Host-session=OPAQUE_SESSION_ID; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Tiền tố `__Host-` yêu cầu:
+The `__Host-` prefix requires:
 
-1. Có thuộc tính `Secure`.
-2. Có `Path=/`.
-3. Không có thuộc tính `Domain`.
+1. The `Secure` attribute.
+2. `Path=/`.
+3. No `Domain` attribute.
 
-Nhờ vậy, cookie bị giới hạn vào host đã đặt và khó bị subdomain khác ghi đè bằng cookie cùng tên theo một số kịch bản. Trình duyệt hỗ trợ prefix sẽ từ chối cookie không đáp ứng các điều kiện.
+As a result, the cookie is restricted to the host that set it and is harder for another subdomain to overwrite with a same-named cookie in certain scenarios. Prefix-supporting browsers will reject cookies that fail to meet these requirements.
 
-Một số trình duyệt còn hỗ trợ tiền tố `__Host-Http-` với yêu cầu bổ sung `HttpOnly`; khả năng hỗ trợ tùy user agent. Với tính tương thích rộng, `__Host-` cộng với khai báo `HttpOnly` rõ ràng là mẫu dễ áp dụng.
+Some browsers also support the `__Host-Http-` prefix with the additional `HttpOnly` requirement; support varies by user agent. For broad compatibility, `__Host-` combined with an explicit `HttpOnly` attribute is an easy pattern to adopt.
 
-### Chọn SameSite
+### Choosing `SameSite`
 
-| Giá trị | Hành vi tổng quát | Khi nào cân nhắc |
+| Value | General behavior | When to consider |
 | --- | --- | --- |
-| `Strict` | Không gửi cookie trong phần lớn ngữ cảnh request cross-site, kể cả nhiều top-level navigation từ site khác. | Tài nguyên nhạy cảm không cần duy trì phiên khi người dùng đi từ liên kết ngoài. |
-| `Lax` | Cho phép cookie trong một số top-level navigation an toàn như GET; hạn chế nhiều request cross-site khác. | Mẫu thường dùng cho cookie phiên web nếu luồng sản phẩm phù hợp. |
-| `None` | Cho phép cookie trong ngữ cảnh cross-site theo thuộc tính cookie; phải đi cùng `Secure`. | Tích hợp thực sự cần cookie trong iframe/request cross-site, sau khi đánh giá chính sách bên thứ ba. |
+| `Strict` | Does not send the cookie in most cross-site request contexts, including many top-level navigations from external sites. | Sensitive resources that do not need to keep a session when users arrive from external links. |
+| `Lax` | Allows the cookie on certain safe top-level navigations such as GET; restricts many other cross-site requests. | Common pattern for web session cookies when product flows allow. |
+| `None` | Allows the cookie in cross-site contexts per cookie attributes; must pair with `Secure`. | Integrations that genuinely require cookies in cross-site iframes/requests, after evaluating third-party policies. |
 
-SameSite dựa trên **site**, không phải origin. `app.example.com` và `api.example.com` khác origin nhưng thường cùng site khi cùng scheme. Vì vậy `SameSite=Lax` không phải cơ chế chặn toàn bộ request từ subdomain khác.
+`SameSite` is based on **site**, not origin. `app.example.com` and `api.example.com` are different origins but typically same-site under the same scheme. Thus `SameSite=Lax` is not a mechanism that blocks all requests from other subdomains.
 
-Một số trình duyệt có hành vi tương thích đặc biệt cho cookie mới tạo mà thiếu thuộc tính SameSite. Không dựa vào mặc định này; hãy khai báo rõ `SameSite=Lax`, `Strict` hoặc `None` theo yêu cầu.
+Some browsers apply special compatibility behavior for newly created cookies missing the `SameSite` attribute. Do not rely on this default; explicitly specify `SameSite=Lax`, `Strict`, or `None` as required.
 
-## 6. Persistent cookie và chức năng Remember me
+## 6. Persistent cookies and the "Remember me" feature
 
-Một mẫu phổ biến là cho phép người dùng giữ trạng thái đăng nhập trong nhiều ngày mà không phải nhập lại mật khẩu mỗi lần. Đây là chức năng **remember me**, nhưng không nên chỉ kéo dài session cookie hiện tại mà bỏ qua vòng đời xác thực.
+A common pattern allows users to stay logged in for days without re-entering their password each time. This is the **remember me** feature, yet you should not simply extend the active session cookie while bypassing authentication lifecycle controls.
 
-Thiết kế nên tách:
+Design should separate:
 
-- **Session cookie:** mã phiên ngắn hạn cho phiên hoạt động hiện tại.
-- **Remember-me token:** credential dài hạn, có thể dùng để khôi phục phiên mới sau khi session hết hạn.
-- **Server-side record:** trạng thái token, tài khoản, thiết bị/trình duyệt, thời hạn, lần sử dụng và trạng thái thu hồi.
+- **Session cookie:** a short-lived identifier for the current active session.
+- **Remember-me token:** a long-lived credential used to establish a new session after the short session expires.
+- **Server-side record:** token state, account, device/browser, expiration, usage history, and revocation state.
 
-Ví dụ cookie remember-me:
+Example remember-me cookie:
 
 ```http
 Set-Cookie: __Host-remember=OPAQUE_RANDOM_TOKEN; Max-Age=2592000; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie trên có thời hạn tối đa 30 ngày theo yêu cầu của server. Giá trị cookie phải là token ngẫu nhiên khó đoán, không phải password, email, user ID hoặc JSON chứa thông tin người dùng.
+This cookie has a maximum lifetime of 30 days as required by the server. The cookie value must be an unpredictable random token, never a password, email, user ID, or JSON containing user details.
 
-### Luồng remember-me tham chiếu
+### Reference remember-me flow
 
 ```mermaid
 flowchart TD
-    A["Người dùng đăng nhập thành công"] --> B{"Chọn ghi nhớ?"}
-    B -->|"Không"| C["Tạo session ngắn hạn"]
-    B -->|"Có"| D["Sinh token ngẫu nhiên"]
-    D --> E["Lưu hash + metadata + expiry ở server"]
-    E --> F["Đặt persistent cookie an toàn"]
-    F --> G["Lần truy cập sau: trình duyệt gửi cookie"]
-    G --> H["Server kiểm tra token, hạn và trạng thái"]
-    H -->|"Hợp lệ"| I["Xoay vòng token và tạo session mới"]
-    H -->|"Hết hạn/thu hồi/sai"| J["Từ chối, yêu cầu đăng nhập"]
-    I --> K["Tiếp tục phiên"]
+    A["User logs in successfully"] --> B{"Remember me selected?"}
+    B -->|"No"| C["Create short-lived session"]
+    B -->|"Yes"| D["Generate random token"]
+    D --> E["Store hash + metadata + expiry on server"]
+    E --> F["Set secure persistent cookie"]
+    F --> G["Next visit: browser sends cookie"]
+    G --> H["Server validates token, expiry, and status"]
+    H -->|"Valid"| I["Rotate token and create new session"]
+    H -->|"Expired/revoked/invalid"| J["Reject, require login"]
+    I --> K["Continue session"]
 ```
 
-### Token dài hạn phải có entropy và được lưu an toàn
+### Long-lived tokens must have entropy and be stored securely
 
-Một thiết kế điển hình:
+A typical design:
 
-1. Server sinh token bằng bộ sinh số ngẫu nhiên mật mã (CSPRNG), đủ dài và không thể dự đoán.
-2. Trình duyệt chỉ giữ token dạng opaque trong cookie.
-3. Server lưu hash của token thay vì lưu giá trị rõ, cùng metadata cần thiết như user ID, thời điểm tạo, thời hạn và trạng thái.
-4. Khi token được sử dụng, server xác minh hash và trạng thái rồi **xoay vòng** sang token mới.
-5. Token cũ bị vô hiệu hóa. Nếu token cũ được sử dụng lại, hệ thống có thể coi đây là dấu hiệu token bị sao chép và thu hồi nhóm token liên quan.
+1. The server generates the token using a cryptographically secure random generator (CSPRNG), sufficiently long and unpredictable.
+2. The browser holds only the opaque token in the cookie.
+3. The server stores a hash of the token rather than the plaintext value, along with needed metadata such as user ID, creation time, expiration, and status.
+4. When the token is used, the server verifies the hash and status and then **rotates** to a new token.
+5. The old token is invalidated. If an old token is reused, the system can treat that as a sign of token duplication/theft and revoke the associated token family.
 
-Không lưu password, password hash, access token của dịch vụ khác hoặc dữ liệu cá nhân không cần thiết trong persistent cookie. Cookie nên mang mã tham chiếu ngẫu nhiên, còn dữ liệu và quyền hạn được quản lý phía server.
+Never store passwords, password hashes, access tokens of other services, or unnecessary personal data in persistent cookies. The cookie should carry a random reference identifier, while data and permissions are managed server-side.
 
-### Sliding expiration và absolute expiration
+### Sliding expiration vs. absolute expiration
 
-Hai khái niệm thời hạn thường được dùng:
+Two lifetime concepts are commonly used:
 
-- **Absolute expiration:** thời điểm tối đa mà credential được phép tồn tại kể từ lúc tạo, ví dụ tối đa 30 ngày. Hoạt động liên tục không kéo dài mốc này.
-- **Sliding expiration:** khi token được dùng hợp lệ, server có thể gia hạn thời hạn theo chính sách, ví dụ thêm một khoảng thời gian mới.
+- **Absolute expiration:** the maximum point in time a credential is allowed to exist from creation, e.g., at most 30 days. Ongoing activity does not extend this limit.
+- **Sliding expiration:** when a token is validly used, the server can extend the expiration according to policy, e.g., by adding another interval.
 
-Nếu chỉ dùng sliding expiration, một token bị đánh cắp có thể được sử dụng liên tục và kéo dài vô hạn. Nên kết hợp thời hạn tuyệt đối, thời hạn không hoạt động, xoay vòng và các điều kiện xác thực lại cho hành động nhạy cảm.
+If only sliding expiration is used, a stolen token could be used continuously and extended indefinitely. Combine absolute limits, inactivity limits, rotation, and re-authentication requirements for sensitive actions.
 
-Ví dụ chính sách:
+Example policy:
 
-| Điều kiện | Hành động |
+| Condition | Action |
 | --- | --- |
-| Token hợp lệ, còn trong thời hạn | Tạo session mới và xoay vòng token. |
-| Token đã quá hạn tuyệt đối | Thu hồi token, yêu cầu đăng nhập lại. |
-| Token không hoạt động quá lâu | Thu hồi hoặc yêu cầu xác thực lại. |
-| Token cũ bị sử dụng lại sau khi xoay vòng | Đánh dấu nguy cơ bị sao chép; thu hồi token family theo chính sách. |
-| Người dùng đổi mật khẩu hoặc bật cơ chế bảo mật mới | Cân nhắc thu hồi remember-me token hiện có. |
-| Người dùng đăng xuất khỏi thiết bị | Thu hồi record ở server và xóa cookie trên thiết bị đó. |
+| Token valid, within lifetime | Create a new session and rotate the token. |
+| Token past absolute expiration | Revoke the token and require re-login. |
+| Token inactive for too long | Revoke or require re-authentication. |
+| Old token reused after rotation | Flag potential duplication/theft; revoke the token family per policy. |
+| User changes password or enables new security controls | Consider revoking existing remember-me tokens. |
+| User logs out from a device | Revoke the server-side record and delete the cookie on that device. |
 
-## 7. Thu hồi và xóa persistent cookie đúng cách
+## 7. Properly revoking and deleting persistent cookies
 
-### Xóa ở trình duyệt
+### Deleting in the browser
 
-Để xóa cookie, server gửi lại `Set-Cookie` với cùng tên và cùng phạm vi `Path`/`Domain`, đồng thời đặt thời hạn về quá khứ hoặc `Max-Age=0`:
+To delete a cookie, the server resends `Set-Cookie` with the same name and the same `Path`/`Domain` scope, setting the expiration in the past or `Max-Age=0`:
 
 ```http
 Set-Cookie: __Host-remember=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Nếu cookie ban đầu là host-only, không thêm `Domain` khi xóa. Nếu cookie ban đầu có `Domain` cụ thể, phải dùng lại đúng Domain và Path để nhắm tới đúng cookie. Cookie cùng tên nhưng khác Path hoặc Domain có thể là các cookie khác nhau.
+If the original cookie was host-only, do not add `Domain` when deleting. If the original cookie had a specific `Domain`, you must reuse the exact `Domain` and `Path` to target the right cookie. Cookies with the same name but different `Path` or `Domain` values can be distinct cookies.
 
-### Xóa cookie không đồng nghĩa thu hồi token
+### Deleting a cookie does not equal revoking a token
 
-Người dùng có thể đã sao chép token, hoặc token có thể tồn tại trong một thiết bị khác. Chỉ gửi cookie rỗng về trình duyệt hiện tại không vô hiệu hóa bản sao ở nơi khác.
+A user may have copied a token, or a token may exist on another device. Sending an empty cookie to the current browser does not invalidate copies elsewhere.
 
-Khi đăng xuất hoặc thu hồi remember-me:
+When logging out or revoking remember-me:
 
-1. Đánh dấu token/record tương ứng là revoked ở server.
-2. Nếu có token family, thu hồi các token liên quan theo chính sách.
-3. Vô hiệu hóa session hiện tại ở server.
-4. Gửi `Set-Cookie` hết hạn với đúng tên, Path và Domain.
-5. Ghi log sự kiện bằng định danh không nhạy cảm; không ghi token.
+1. Mark the corresponding token/record as revoked on the server.
+2. If using a token family, revoke related tokens per policy.
+3. Invalidate the current session on the server.
+4. Send an expired `Set-Cookie` with the exact name, `Path`, and `Domain`.
+5. Log the event using non-sensitive identifiers; never log the token.
 
-Tương tự, đổi mật khẩu hoặc phát hiện rủi ro có thể cần thu hồi tất cả persistent token của tài khoản. Quyết định này nên là một phần của chính sách quản lý phiên, không phụ thuộc trình duyệt tự xóa cookie.
+Similarly, password changes or risk detection may require revoking all persistent tokens for an account. This decision should be part of session management policy rather than relying on browsers deleting cookies.
 
-## 8. Persistent cookie và các rủi ro bảo mật
+## 8. Persistent cookies and security risks
 
-### 8.1. Cookie bị đánh cắp và thời gian khai thác kéo dài
+### 8.1. Stolen cookies and extended exploitation windows
 
-Nếu một persistent cookie chứa bearer token bị đánh cắp, kẻ tấn công có thể sử dụng nó cho đến khi token hết hạn hoặc bị thu hồi. Tuổi thọ càng dài, cửa sổ khai thác càng lớn.
+If a persistent cookie containing a bearer token is stolen, an attacker can use it until the token expires or is revoked. The longer the lifetime, the larger the exploitation window.
 
-Giảm thiểu:
+Mitigations:
 
-- Token ngẫu nhiên, opaque, có scope hẹp và thời hạn phù hợp.
-- Lưu hash và trạng thái token ở server; xoay vòng khi sử dụng.
-- Có chức năng xem/thu hồi thiết bị và đăng xuất mọi phiên.
-- Thu hồi khi đổi mật khẩu, phát hiện hành vi bất thường hoặc người dùng yêu cầu.
-- Yêu cầu xác thực lại cho thay đổi mật khẩu, thông tin thanh toán và hành động có rủi ro cao.
+- Random, opaque tokens with narrow scope and appropriate lifetime.
+- Store token hashes and state on the server; rotate upon use.
+- Provide features to view/revoke devices and log out of all sessions.
+- Revoke on password change, anomaly detection, or user request.
+- Require re-authentication for password changes, payment info, and high-risk actions.
 
-### 8.2. XSS và HttpOnly
+### 8.2. XSS and `HttpOnly`
 
-`HttpOnly` ngăn JavaScript đọc giá trị cookie bằng `document.cookie`, giảm khả năng lấy token trực tiếp qua XSS. Nhưng script XSS vẫn có thể gửi request cùng origin; trình duyệt có thể tự đính kèm cookie hợp lệ. Vì vậy `HttpOnly` **không loại bỏ tác động của XSS**.
+`HttpOnly` prevents JavaScript from reading cookie values via `document.cookie`, reducing direct token theft via XSS. However, XSS scripts can still send same-origin requests; the browser may automatically attach valid cookies. Thus `HttpOnly` **does not eliminate the impact of XSS**.
 
-Kết hợp:
+Combine with:
 
-- Output encoding theo ngữ cảnh và DOM API an toàn.
-- Sanitization nếu cần hiển thị HTML do người dùng kiểm soát.
-- CSP và Trusted Types phù hợp để giảm DOM XSS.
-- Kiểm tra quyền ở server cho từng endpoint.
-- Không cho phép một request từ trang bị XSS tự động thực hiện thao tác nhạy cảm mà không có kiểm soát bổ sung.
+- Context-aware output encoding and safe DOM APIs.
+- Sanitization if user-controlled HTML must be rendered.
+- Proper CSP and Trusted Types to reduce DOM XSS.
+- Server-side authorization checks for every endpoint.
+- Never allowing a request from an XSS-affected page to automatically execute sensitive operations without additional controls.
 
-### 8.3. CSRF và cookie tự động gửi
+### 8.3. CSRF and automatic cookie transmission
 
-Cookie được gửi tự động theo scope và chính sách trình duyệt. Persistent cookie không cần người dùng nhập lại mật khẩu để trình duyệt gửi nó; do đó nó cũng có thể làm tăng rủi ro CSRF nếu endpoint không được bảo vệ.
+Cookies are sent automatically according to scope and browser policy. Persistent cookies do not require the user to re-enter a password for the browser to attach them; therefore, they can also increase CSRF exposure if endpoints are unprotected.
 
-Biện pháp:
+Measures:
 
-- `SameSite=Lax` hoặc `Strict` theo nhu cầu luồng sản phẩm; `None` chỉ khi thật sự cần cross-site.
-- CSRF token được xác minh ở server cho request thay đổi trạng thái dùng cookie.
-- Kiểm tra `Origin` và Fetch Metadata như lớp bổ sung.
-- Không dùng GET cho thao tác thay đổi dữ liệu.
-- Authentication không thay thế authorization: kiểm tra quyền trên đúng bản ghi và hành động.
+- `SameSite=Lax` or `Strict` per product flow requirements; `None` only when cross-site is truly required.
+- Server-verified CSRF tokens for state-changing requests relying on cookies.
+- Checking `Origin` and Fetch Metadata as supplementary layers.
+- Never using GET for state-modifying operations.
+- Authentication does not replace authorization: verify permissions on the specific record and action.
 
-### 8.4. Rủi ro từ subdomain
+### 8.4. Risks from subdomains
 
-Cookie có `Domain=example.com` có thể được gửi tới nhiều subdomain. Nếu một subdomain do bên thứ ba quản lý, bị chiếm quyền hoặc chứa ứng dụng có mức độ tin cậy thấp, phạm vi chia sẻ cookie có thể gây nguy hiểm.
+A cookie with `Domain=example.com` can be sent to many subdomains. If a subdomain is managed by a third party, compromised, or hosts a lower-trust application, cookie sharing can introduce danger.
 
-Ưu tiên host-only cookie và tiền tố `__Host-` cho cookie phiên nhạy cảm. Không dùng `Domain` rộng chỉ để chia sẻ session giữa các ứng dụng; nếu cần SSO, dùng một luồng xác thực được thiết kế rõ ràng.
+Prefer host-only cookies and the `__Host-` prefix for sensitive session cookies. Do not use a broad `Domain` merely to share sessions across applications; if SSO is needed, use a well-designed authentication flow.
 
-### 8.5. Third-party cookie và partitioning
+### 8.5. Third-party cookies and partitioning
 
-Persistent cookie trong iframe bên thứ ba có thể bị chặn, phân vùng hoặc xóa theo chính sách riêng tư của trình duyệt. `SameSite=None; Secure` không bảo đảm cookie luôn được chấp nhận trong mọi môi trường.
+Persistent cookies inside third-party iframes can be blocked, partitioned, or cleared under browser privacy policies. `SameSite=None; Secure` does not guarantee cookies will always be accepted in every environment.
 
-Nếu ứng dụng cần duy trì trạng thái trong iframe:
+If an application needs to maintain state in an iframe:
 
-- Xác định rõ top-level site, origin của iframe và loại cookie cần dùng.
-- Kiểm thử trong các trình duyệt và chế độ riêng tư mục tiêu.
-- Cân nhắc top-level redirect để hoàn tất đăng nhập thay vì phụ thuộc hoàn toàn third-party cookie.
-- Chỉ dùng cookie phân vùng (`Partitioned`, khi được hỗ trợ) cho trường hợp tích hợp phù hợp; đây là mô hình lưu trữ theo top-level site, không phải cách chia sẻ cookie đăng nhập toàn cục.
+- Clearly identify the top-level site, iframe origin, and required cookie types.
+- Test across target browsers and privacy modes.
+- Consider top-level redirects to complete login rather than relying entirely on third-party cookies.
+- Only use partitioned cookies (`Partitioned`, where supported) for suitable integration cases; this is a storage model keyed by top-level site, not a way to share global login cookies.
 
-Không nới cookie hoặc yêu cầu người dùng giảm quyền riêng tư chỉ để che lỗi thiết kế tích hợp.
+Never relax cookie protections or ask users to lower privacy settings just to mask an integration design flaw.
 
-## 9. Kiểm tra cookie bằng DevTools
+## 9. Inspecting cookies with DevTools
 
-Có thể kiểm tra cookie trong Chromium DevTools:
+Cookies can be inspected in Chromium DevTools:
 
-1. Mở trang ứng dụng và nhấn `F12`.
-2. Vào **Application** → **Storage** → **Cookies** → chọn origin.
-3. Quan sát Name, Value, Domain, Path, Expires/Max-Age, Size, HttpOnly, Secure, SameSite và Partition Key nếu trình duyệt hiển thị.
-4. Mở **Network**, chọn response đăng nhập và xem `Set-Cookie`.
-5. Chọn request tiếp theo tới cùng host/path và kiểm tra cookie có được gửi hay không.
+1. Open the application page and press `F12`.
+2. Go to **Application** → **Storage** → **Cookies** → select the origin.
+3. Inspect Name, Value, Domain, Path, Expires/Max-Age, Size, HttpOnly, Secure, SameSite, and Partition Key if displayed by the browser.
+4. Open **Network**, select the login response, and inspect `Set-Cookie`.
+5. Select a subsequent request to the same host/path and verify whether the cookie is sent.
 
-Giá trị cookie có thể được che trong DevTools hoặc giao diện trình duyệt. Không sao chép token thật vào chat, ticket hoặc ảnh chụp màn hình.
+Cookie values may be masked in DevTools or browser UI. Never copy real tokens into chats, tickets, or screenshots.
 
-### Thí nghiệm thời hạn ngắn
+### Short-lifetime experiment
 
-Trong môi trường local do mình kiểm soát, tạo một cookie thử nghiệm:
+In a local environment you control, create a test cookie:
 
 ```http
 Set-Cookie: demo-persistent=demo-value; Max-Age=60; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Quan sát:
+Observe:
 
-- Cookie có `Max-Age` khoảng 60 giây và có trạng thái persistent.
-- Request phù hợp trong thời hạn có thể gửi cookie.
-- Sau khi hết hạn, trình duyệt không gửi cookie trong request tiếp theo.
-- Nếu xóa cookie thủ công trước thời hạn, request sau cũng không gửi nó.
+- The cookie has a `Max-Age` of around 60 seconds and persistent status.
+- Matching requests within the lifetime attach the cookie.
+- After expiration, the browser does not send the cookie on subsequent requests.
+- If the cookie is manually deleted before expiration, later requests do not send it either.
 
-Để thử trên HTTP localhost, có thể bỏ `Secure` cho cookie demo nếu trình duyệt yêu cầu; nhưng phải ghi nhớ đây không phải cấu hình production. Cookie xác thực thật cần HTTPS và `Secure`.
+To test on plain HTTP localhost, you may omit `Secure` for the demo cookie if the browser requires it; keep in mind this is not a production configuration. Real authentication cookies require HTTPS and `Secure`.
 
-### Kiểm tra xóa cookie
+### Verifying cookie deletion
 
-Sau khi tạo cookie thử nghiệm, trả:
+After creating the test cookie, return:
 
 ```http
 Set-Cookie: demo-persistent=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Kiểm tra trong Application rằng cookie đã biến mất hoặc không còn được gửi. Thử thay Path trong response xóa để thấy cookie có thể vẫn tồn tại nếu phạm vi không khớp.
+Verify in Application that the cookie has disappeared or is no longer sent. Try changing `Path` in the deletion response to observe that the cookie can remain if the scope does not match.
 
-### Kiểm tra thu hồi phía server
+### Verifying server-side revocation
 
-Tạo một token thử nghiệm có record ở server. Thực hiện:
+Create a test token with a server-side record. Perform:
 
-1. Dùng token lần đầu và xác nhận server chấp nhận.
-2. Thu hồi record ở server nhưng giữ cookie demo trong trình duyệt.
-3. Gửi request tiếp theo.
-4. Xác nhận server từ chối token đã thu hồi dù trình duyệt vẫn gửi cookie.
+1. Use the token once and confirm the server accepts it.
+2. Revoke the server-side record while keeping the demo cookie in the browser.
+3. Send the next request.
+4. Confirm the server rejects the revoked token even though the browser still sends the cookie.
 
-Đây là bằng chứng cho thấy **thu hồi phía server mới quyết định credential còn hợp lệ hay không**; thời hạn cookie chỉ kiểm soát việc trình duyệt lưu và gửi nó.
+This demonstrates that **server-side revocation determines whether a credential remains valid**; cookie expiration only controls browser retention and transmission.
 
-## 10. Checklist thiết kế persistent cookie
+## 10. Persistent cookie design checklist
 
-| Hạng mục | Câu hỏi | Kết quả mong đợi |
+| Item | Question | Expected outcome |
 | --- | --- | --- |
-| Mục đích | Cookie có thực sự cần tồn tại qua phiên trình duyệt không? | Chỉ dùng persistent cookie khi có yêu cầu sản phẩm rõ ràng. |
-| Dữ liệu | Cookie chứa dữ liệu người dùng hay token? | Chỉ lưu mã opaque ngẫu nhiên; dữ liệu và quyền hạn nằm ở server. |
-| Thời hạn | `Max-Age`/`Expires` là bao lâu? | Có thời hạn tuyệt đối và chính sách hết hạn không hoạt động. |
-| Scope | Có cần `Domain` rộng không? | Ưu tiên host-only; `Path=/` và `__Host-` cho cookie nhạy cảm phù hợp. |
-| Transport | Cookie có `Secure` không? | Có trên production HTTPS. |
-| JavaScript | Cookie xác thực có `HttpOnly` không? | Có; không dựa vào HttpOnly để thay thế XSS protection. |
-| CSRF | `SameSite` và CSRF token đã được thiết kế chưa? | Có bảo vệ độc lập ở server cho endpoint thay đổi trạng thái. |
-| Rotation | Token có xoay vòng khi sử dụng không? | Có; token cũ bị vô hiệu hóa và phát hiện reuse theo chính sách. |
-| Revocation | Logout/đổi mật khẩu có thu hồi token server-side không? | Có; xóa cookie đúng scope và thu hồi bản sao ở server. |
-| Privacy | Trình duyệt có thể chặn hoặc phân vùng cookie không? | Có phương án tích hợp và kiểm thử đa trình duyệt. |
-| Logging | Token/cookie có bị ghi vào log không? | Không; chỉ ghi mã tương quan không nhạy cảm. |
-| Verification | Có thử hết hạn, xóa, restart và thu hồi không? | Có bằng chứng trong DevTools và log server thử nghiệm. |
+| Purpose | Does the cookie genuinely need to persist across browser sessions? | Use persistent cookies only when there is a clear product requirement. |
+| Data | Does the cookie contain user data or a token? | Store only a random opaque identifier; user data and permissions live on the server. |
+| Lifetime | How long is `Max-Age`/`Expires`? | Have an absolute expiration and an inactivity expiration policy. |
+| Scope | Is a broad `Domain` needed? | Prefer host-only; `Path=/` and `__Host-` for sensitive cookies where appropriate. |
+| Transport | Does the cookie have `Secure`? | Yes on production HTTPS. |
+| JavaScript | Do auth cookies have `HttpOnly`? | Yes; do not rely on `HttpOnly` as a substitute for XSS protection. |
+| CSRF | Have `SameSite` and CSRF tokens been designed? | Independent server-side protection for state-changing endpoints. |
+| Rotation | Does the token rotate upon use? | Yes; old tokens are invalidated and reuse is detected per policy. |
+| Revocation | Do logout/password changes revoke server-side tokens? | Yes; delete cookies with matching scope and revoke server copies. |
+| Privacy | Might browsers block or partition the cookie? | Have an integration plan and cross-browser testing. |
+| Logging | Are tokens/cookies written to logs? | No; log only non-sensitive correlation IDs. |
+| Verification | Have expiration, deletion, restart, and revocation been tested? | Evidence captured in DevTools and test server logs. |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-1. Session cookie và persistent cookie khác nhau ở thuộc tính nào? Vì sao không nên dựa vào việc đóng trình duyệt để thu hồi session?
-2. Nếu một `Set-Cookie` có cả `Expires` và `Max-Age`, thuộc tính nào được ưu tiên?
-3. Vì sao cookie có `Max-Age=2592000` không đảm bảo phiên đăng nhập ở server tồn tại đủ 30 ngày?
-4. `Domain` và `Path` ảnh hưởng phạm vi cookie như thế nào? Vì sao `Path` không phải ranh giới bảo mật?
-5. `__Host-` yêu cầu những điều kiện gì và giúp giảm rủi ro nào?
-6. Vì sao `HttpOnly` giảm khả năng đánh cắp cookie trực tiếp nhưng không ngăn XSS gửi request có xác thực?
-7. Tại sao persistent cookie làm tăng rủi ro CSRF nếu endpoint dựa vào cookie tự động gửi?
-8. Remember-me token nên được tạo, lưu, xoay vòng và thu hồi như thế nào?
-9. Sliding expiration có thể làm tăng thời gian khai thác token bị đánh cắp ra sao? Vì sao cần absolute expiration?
-10. Nếu cookie vẫn xuất hiện trong DevTools sau khi server thu hồi token, vì sao request vẫn có thể bị từ chối?
+1. Which attributes distinguish a session cookie from a persistent cookie? Why should you not rely on closing the browser to revoke a session?
+2. If a `Set-Cookie` header has both `Expires` and `Max-Age`, which attribute takes precedence?
+3. Why does a cookie with `Max-Age=2592000` not guarantee that the server login session lasts for 30 days?
+4. How do `Domain` and `Path` affect cookie scope? Why is `Path` not a security boundary?
+5. What conditions does `__Host-` require and which risks does it help reduce?
+6. Why does `HttpOnly` reduce direct cookie theft yet not stop XSS from sending authenticated requests?
+7. Why do persistent cookies increase CSRF risk if endpoints rely on automatically sent cookies?
+8. How should a remember-me token be created, stored, rotated, and revoked?
+9. How can sliding expiration extend the exploitation window of a stolen token? Why is absolute expiration needed?
+10. If a cookie still appears in DevTools after the server revokes the token, why can the request still be rejected?
 
-**Tiêu chí hoàn thành:** người học có thể chọn đúng thời hạn và scope cho persistent cookie, áp dụng các thuộc tính bảo mật, thiết kế remember-me token có rotation/revocation, phân biệt cookie expiry với server-side validity, và chứng minh hành vi tạo–gửi–hết hạn–xóa–thu hồi bằng DevTools cùng kiểm tra phía máy chủ.
+**Completion criteria:** learners can choose appropriate lifetimes and scopes for persistent cookies, apply security attributes, design remember-me tokens with rotation/revocation, distinguish cookie expiry from server-side validity, and demonstrate creation–transmission–expiration–deletion–revocation behavior using DevTools alongside server-side checks.

@@ -1,25 +1,25 @@
-# Tái sử dụng mô hình
+# Model Reuse
 
-Trong một DSL (Domain-Specific Language), nhiều dự án hoặc module thường cần cùng một khái niệm: Money, Address, Customer, Workflow, Policy, Event, API Resource hoặc một nhóm quy tắc nghiệp vụ. Nếu mỗi nơi tự định nghĩa lại các cấu trúc này, hệ thống sẽ có nhiều phiên bản gần giống nhau, khó đồng bộ và dễ phát sinh lỗi tương thích. **Tái sử dụng mô hình (model reuse)** là cách tổ chức các model, type, schema, grammar và thành phần ngôn ngữ để nhiều DSL document hoặc module có thể dùng chung một định nghĩa có kiểm soát.
+In a Domain-Specific Language (DSL), multiple projects or modules often need the same concepts: `Money`, `Address`, `Customer`, `Workflow`, `Policy`, `Event`, `API Resource`, or a shared set of business rules. If every place redefines these structures independently, the system accumulates nearly identical variants that drift out of sync and cause compatibility bugs. **Model reuse** is the practice of organizing models, types, schemas, grammars, and language components so multiple DSL documents or modules can share a single definition in a controlled way.
 
-Tái sử dụng mô hình không chỉ là copy một đoạn khai báo. Nó bao gồm việc xác định ownership, module boundary, import/export, versioning, dependency, extension point và semantics khi nhiều model kết hợp. Một thiết kế tốt giúp người dùng tận dụng model có sẵn, giảm trùng lặp, duy trì một nguồn định nghĩa và vẫn cho phép domain cụ thể mở rộng mà không làm thay đổi contract dùng chung.
+Model reuse is more than copying a block of declarations. It involves establishing ownership, module boundaries, import/export, versioning, dependencies, extension points, and composition semantics when models combine. Good design lets users leverage existing models, reduce duplication, maintain a single source of truth, and still allow individual domains to extend models without breaking shared contracts.
 
-## 1. Tái sử dụng mô hình là gì?
+## 1. What Is Model Reuse?
 
-Model là biểu diễn có cấu trúc của các khái niệm trong một domain. Tùy DSL, model có thể là:
+A model is a structured representation of concepts in a domain. Depending on the DSL, a model can be:
 
-- Entity và value object.
-- Type, enum và function signature.
-- Schema request/response hoặc event.
-- Workflow, state machine và policy.
-- Configuration profile.
-- AST/metamodel và grammar fragment.
-- Template hoặc code generation rule.
-- Constraint, validation rule và reusable expression.
+- Entities and value objects.
+- Types, enums, and function signatures.
+- Request/response or event schemas.
+- Workflows, state machines, and policies.
+- Configuration profiles.
+- AST/metamodels and grammar fragments.
+- Templates or code generation rules.
+- Constraints, validation rules, and reusable expressions.
 
-Tái sử dụng mô hình cho phép một định nghĩa được tham chiếu hoặc mở rộng ở nhiều nơi thay vì sao chép.
+Model reuse allows one definition to be referenced or extended in multiple places rather than duplicated.
 
-Ví dụ module dùng chung:
+Example shared module:
 
 ~~~text
 module common.money {
@@ -31,7 +31,7 @@ module common.money {
 }
 ~~~
 
-Module bán hàng có thể sử dụng:
+A sales module can use it:
 
 ~~~text
 module sales.order {
@@ -43,86 +43,86 @@ module sales.order {
 }
 ~~~
 
-Module hóa đơn cũng dùng cùng type Money. Cả hai module tham chiếu một định nghĩa chung nên semantics về amount và currency được quản lý tại một nơi.
+An invoicing module uses the same `Money` type. Both modules reference a single shared definition, keeping amount and currency semantics managed in one place.
 
-### 1.1. Reuse khác copy-paste
+### 1.1. Reuse vs. Copy-Paste
 
-Copy-paste tạo bản sao độc lập. Nếu model gốc thay đổi, mọi bản sao phải được cập nhật riêng. Reuse tạo dependency hoặc composition đến định nghĩa dùng chung, giúp thay đổi có thể được quản lý theo version và compatibility policy.
+Copy-paste creates independent copies. When the original model changes, every copy must be updated manually. Reuse establishes a dependency or composition pointing to a shared definition, enabling changes to be governed by versioning and compatibility policies.
 
-### 1.2. Reuse khác inheritance
+### 1.2. Reuse vs. Inheritance
 
-Inheritance là một cơ chế tái sử dụng và chuyên biệt hóa model, nhưng không phải cách duy nhất. Composition, import, delegation, generic types và schema references cũng có thể hỗ trợ reuse.
+Inheritance is one mechanism for reusing and specializing models, though not the only one. Composition, imports, delegation, generic types, and schema references also support reuse.
 
-### 1.3. Reuse phải giữ ownership rõ
+### 1.3. Reuse Must Preserve Clear Ownership
 
-Một module cần có owner chịu trách nhiệm cho model public. Nếu nhiều module cùng sửa một định nghĩa không có quy tắc, reuse có thể trở thành nguồn xung đột.
+A module must have an owner responsible for public models. If multiple modules edit a shared definition without rules, reuse becomes a source of conflict.
 
-## 2. Vì sao cần tái sử dụng mô hình?
+## 2. Why Is Model Reuse Needed?
 
-Tái sử dụng model đem lại lợi ích ở nhiều tầng:
+Reusing models yields benefits across multiple layers:
 
-- Giảm định nghĩa trùng lặp.
-- Thống nhất semantics và validation.
-- Chia sẻ schema giữa API, event và runtime.
-- Giảm số lượng model phải kiểm thử.
-- Giúp các team tích hợp theo contract chung.
-- Hỗ trợ generated code và documentation nhất quán.
-- Dễ quản lý version và migration.
-- Tăng khả năng khám phá các domain concepts có sẵn.
+- Reduces duplicate definitions.
+- Unifies semantics and validation.
+- Shares schemas across APIs, events, and runtime.
+- Reduces the number of models requiring testing.
+- Helps teams integrate against shared contracts.
+- Supports consistent generated code and documentation.
+- Simplifies version and migration management.
+- Improves discoverability of existing domain concepts.
 
-### 2.1. Tránh model drift
+### 2.1. Avoiding Model Drift
 
-Nếu hai module tự định nghĩa Money riêng, một module có thể dùng Decimal, module khác dùng Float; một nơi cho phép âm, nơi khác không. Dù cùng tên, semantics có thể khác nhau. Shared model giảm khả năng drift này.
+If two modules define `Money` separately, one might use `Decimal` while another uses `Float`; one permits negatives while another forbids them. Despite sharing a name, semantics diverge. Shared models curb this drift.
 
-### 2.2. Tăng tính nhất quán
+### 2.2. Increasing Consistency
 
-Một reusable type có thể chứa cùng constraints, formatting và serialization rules. Các consumer dùng nó sẽ có behavior nhất quán hơn.
+A reusable type can bundle consistent constraints, formatting, and serialization rules. Consumers using it exhibit more consistent behavior.
 
-### 2.3. Giảm chi phí bảo trì
+### 2.3. Lowering Maintenance Costs
 
-Sửa validation hoặc documentation của một model dùng chung có thể cải thiện nhiều module. Tuy nhiên, thay đổi model public cũng có phạm vi ảnh hưởng lớn hơn, nên cần versioning và review chặt.
+Fixing validation or documentation on a shared model improves all consuming modules. However, changing a public model also carries a wider blast radius, so strict versioning and review are essential.
 
-### 2.4. Tăng khả năng tương tác
+### 2.4. Improving Interoperability
 
-Shared model tạo ngôn ngữ chung giữa bounded contexts hoặc service teams. Cần cẩn trọng để không ép mọi domain dùng cùng một abstraction khi semantics thực sự khác nhau.
+Shared models create a common language between bounded contexts or service teams. Be careful not to force different domains onto one abstraction when their underlying semantics genuinely differ.
 
-## 3. Các cấp độ reuse
+## 3. Levels of Reuse
 
-Có thể tái sử dụng ở nhiều mức:
+Reuse can happen at multiple levels:
 
-| Cấp độ | Thành phần dùng lại | Ví dụ |
+| Level | Reused Elements | Example |
 |---|---|---|
-| Syntax | Grammar fragments, parser rules | QualifiedName, expression syntax |
-| Metamodel | EClass, EAttribute, EReference | Common model package |
-| Type system | Primitive/domain types | Money, Instant, Identifier |
-| Schema | Request, response, event | Address, ErrorEnvelope |
-| Domain model | Entity, value object, policy | Customer, OrderStatus |
-| Behavior | Function, rule, workflow step | RetryPolicy, validation function |
+| Syntax | Grammar fragments, parser rules | `QualifiedName`, expression syntax |
+| Metamodel | `EClass`, `EAttribute`, `EReference` | Common model package |
+| Type system | Primitive/domain types | `Money`, `Instant`, `Identifier` |
+| Schema | Request, response, event | `Address`, `ErrorEnvelope` |
+| Domain model | Entity, value object, policy | `Customer`, `OrderStatus` |
+| Behavior | Function, rule, workflow step | `RetryPolicy`, validation function |
 | Template | Code generation templates | Common DTO mapping |
 | Documentation | Reusable concept/reference page | Pagination guide |
-| Test assets | Fixture, assertion helper | Shared parser test corpus |
+| Test assets | Fixtures, assertion helpers | Shared parser test corpus |
 
-### 3.1. Syntax reuse
+### 3.1. Syntax Reuse
 
-Grammar fragment dùng chung giúp nhiều DSL có cùng cú pháp identifier, literal hoặc expression. Tuy nhiên, syntax reuse cần tránh coupling quá chặt giữa grammar của các domain khác nhau.
+Shared grammar fragments give multiple DSLs consistent syntax for identifiers, literals, or expressions. However, syntax reuse must avoid tight coupling between grammars of unrelated domains.
 
-### 3.2. Metamodel reuse
+### 3.2. Metamodel Reuse
 
-Nhiều language module có thể tham chiếu cùng Ecore package hoặc metamodel. Cần quản lý namespace URI, package version và class identity ổn định.
+Multiple language modules can reference the same Ecore package or metamodel. Maintain stable namespace URIs, package versions, and class identities.
 
-### 3.3. Type/schema reuse
+### 3.3. Type/Schema Reuse
 
-Một type như Money hoặc Address có thể được dùng trong nhiều operation, event và entity. Schema reuse cần quy định nullability, serialization và compatibility.
+A type such as `Money` or `Address` can appear across many operations, events, and entities. Schema reuse must specify nullability, serialization, and compatibility.
 
-### 3.4. Behavioral reuse
+### 3.4. Behavioral Reuse
 
-Một function hoặc rule có thể dùng lại qua library/module. Cần xác định purity, side effects, authorization và runtime dependencies.
+Functions or rules can be reused via libraries or modules. Specify purity, side effects, authorization, and runtime dependencies.
 
-## 4. Module và package boundary
+## 4. Module and Package Boundaries
 
-Model reuse thường được tổ chức qua module hoặc package. Module là đơn vị đặt tên, version, export và dependency.
+Model reuse is commonly organized through modules or packages. A module is the unit of naming, versioning, exports, and dependencies.
 
-Ví dụ:
+For example:
 
 ~~~text
 workspace/
@@ -138,29 +138,29 @@ workspace/
 
 ### 4.1. Cohesion
 
-Các model trong một module nên có quan hệ domain rõ ràng. Module chứa mọi thứ dùng chung có thể trở thành package khổng lồ khó version và review.
+Models inside a module should have clear domain cohesion. A module holding everything shared can grow into a monolithic package that is hard to version and review.
 
 ### 4.2. Coupling
 
-Consumer chỉ nên phụ thuộc vào public model cần thiết. Import cả module lớn làm tăng coupling và khiến thay đổi nội bộ ảnh hưởng nhiều nơi.
+Consumers should depend only on the public models they need. Importing a huge module increases coupling and lets internal changes affect many places.
 
-### 4.3. Public và internal models
+### 4.3. Public vs. Internal Models
 
-Module có thể phân biệt export/public declarations với internal implementation details. Public model cần compatibility policy; internal model có thể thay đổi tự do hơn trong giới hạn module.
+Modules can distinguish exported/public declarations from internal implementation details. Public models require a compatibility policy; internal models can evolve more freely within module boundaries.
 
-### 4.4. Bounded contexts
+### 4.4. Bounded Contexts
 
-Trong domain-driven design, cùng một khái niệm có thể có nghĩa khác nhau giữa các bounded context. Không nên ép Sales.Order và Shipping.Order dùng chung một model nếu lifecycle, invariants và ownership khác nhau. Có thể chia sẻ primitive hoặc identifier nhưng giữ domain model riêng.
+In domain-driven design, the same term can mean different things across bounded contexts. Never force `Sales.Order` and `Shipping.Order` into a single model if lifecycles, invariants, and ownership differ. You can share primitives or identifiers while keeping domain models separate.
 
-### 4.5. Shared kernel
+### 4.5. Shared Kernel
 
-Một shared kernel là tập model nhỏ được nhiều domain cùng sở hữu và thay đổi có phối hợp. Nó cần governance rõ vì thay đổi ảnh hưởng đồng thời nhiều nhóm.
+A shared kernel is a small set of models jointly owned and evolved collaboratively by multiple domains. It needs clear governance because changes affect multiple teams at once.
 
-## 5. Import, export và namespace
+## 5. Import, Export, and Namespaces
 
-DSL cần cú pháp để một module sử dụng model của module khác.
+A DSL needs syntax allowing one module to use models from another.
 
-Ví dụ:
+For example:
 
 ~~~text
 module sales.order
@@ -174,42 +174,42 @@ entity Order {
 }
 ~~~
 
-### 5.1. Explicit imports
+### 5.1. Explicit Imports
 
-Import tường minh giúp người đọc thấy dependency và tránh đưa quá nhiều tên vào scope.
+Explicit imports let readers see dependencies clearly and prevent flooding the scope with unneeded names.
 
-### 5.2. Wildcard imports
+### 5.2. Wildcard Imports
 
-Wildcard import tiện khi module có nhiều type, nhưng có thể gây name collision và làm khó tìm nguồn symbol. Nên giới hạn hoặc hỗ trợ tooling hiển thị origin.
+Wildcard imports are convenient when a module exports many types, but they can cause name collisions and obscure symbol origins. Limit them or ensure tooling displays symbol origins.
 
 ### 5.3. Aliases
 
-Alias giúp tránh xung đột:
+Aliases resolve conflicts:
 
 ~~~text
 import crm.Customer as CRMCustomer
 import billing.Customer as BillingCustomer
 ~~~
 
-Alias là tên cục bộ; symbol identity vẫn trỏ đến declaration gốc.
+An alias is a local name; the underlying symbol identity still points to the original declaration.
 
-### 5.4. Re-export
+### 5.4. Re-Export
 
-Một module có thể export lại type từ dependency để cung cấp facade API. Cần ghi rõ origin và tránh vô tình biến dependency implementation thành public contract.
+A module can re-export types from a dependency to present a facade API. Document origins clearly and avoid accidentally exposing dependency internals as part of your public contract.
 
-### 5.5. Qualified names
+### 5.5. Qualified Names
 
-Qualified name như common.money.Money giúp định danh ổn định. Naming convention cần nhất quán và tránh phụ thuộc file path nếu file có thể đổi vị trí.
+Qualified names such as `common.money.Money` provide stable identifiers. Naming conventions should be consistent and avoid depending on file paths if files can move.
 
-### 5.6. Name collision
+### 5.6. Name Collisions
 
-Nếu hai module export cùng tên, resolver cần quy tắc rõ: yêu cầu qualified name, alias hoặc báo ambiguity. Không nên chọn ngẫu nhiên theo thứ tự dependency.
+If two modules export the same name, the resolver needs clear rules: require qualified names, require aliases, or report ambiguity. Never choose arbitrarily based on dependency order.
 
-## 6. Composition thay cho inheritance
+## 6. Composition Instead of Inheritance
 
-Composition kết hợp các model bằng cách chứa hoặc tham chiếu thành phần khác.
+Composition combines models by containing or referencing other components.
 
-Ví dụ:
+For example:
 
 ~~~text
 type ContactInfo {
@@ -223,31 +223,31 @@ entity Customer {
 }
 ~~~
 
-### 6.1. Ưu điểm của composition
+### 6.1. Advantages of Composition
 
-- Giữ các model thành phần độc lập.
-- Có thể dùng một value object ở nhiều entity.
-- Tránh hierarchy sâu.
-- Giảm ràng buộc giữa các domain.
-- Dễ mở rộng bằng cách thêm component.
+- Keeps constituent models independent.
+- Allows reusing a value object across multiple entities.
+- Avoids deep hierarchies.
+- Reduces coupling between domains.
+- Easy to extend by adding components.
 
-### 6.2. Composition và containment
+### 6.2. Composition and Containment
 
-Containment nghĩa là một model sở hữu object con. Reference nghĩa là liên kết đến object khác có identity độc lập. DSL cần phân biệt hai trường hợp vì serialization và lifecycle khác nhau.
+Containment means a parent model owns the child object. Reference means linking to another object with an independent identity. The DSL must distinguish the two because serialization and lifecycles differ.
 
-### 6.3. Optional components
+### 6.3. Optional Components
 
-Một component có thể optional. Cần phân biệt không có component, component rỗng và component có giá trị null.
+A component can be optional. Distinguish an absent component, an empty component, and a component holding `null`.
 
-### 6.4. Composition conflicts
+### 6.4. Composition Conflicts
 
-Nếu hai component có field trùng tên hoặc constraints xung đột, DSL cần quy tắc resolution hoặc yêu cầu namespace riêng.
+If two components define identically named fields or conflicting constraints, the DSL needs resolution rules or separate namespaces.
 
-## 7. Inheritance và model specialization
+## 7. Inheritance and Model Specialization
 
-Inheritance cho phép model con kế thừa thuộc tính và behavior từ model cha.
+Inheritance allows a child model to inherit attributes and behavior from a parent model.
 
-Ví dụ:
+For example:
 
 ~~~text
 entity Person {
@@ -261,35 +261,35 @@ entity Employee extends Person {
 }
 ~~~
 
-### 7.1. Khi nào inheritance phù hợp?
+### 7.1. When Is Inheritance Appropriate?
 
-Dùng inheritance khi model con thực sự là một dạng của model cha và có thể thay thế nó trong mọi context mà contract cho phép.
+Use inheritance when the child model truly is a specialized form of the parent model and can substitute for it in every context permitted by the contract.
 
-### 7.2. Liskov substitution
+### 7.2. Liskov Substitution
 
-Nếu DSL hỗ trợ subtype, consumer dùng base type không nên bị phá khi nhận subtype. Constraints của subtype không nên làm vô hiệu các assumption hợp lệ của base contract.
+If the DSL supports subtyping, consumers expecting the base type must not break when given a subtype. Subtype constraints must not invalidate valid assumptions of the base contract.
 
-### 7.3. Multiple inheritance
+### 7.3. Multiple Inheritance
 
-Multiple inheritance có thể tạo diamond problem khi hai parent định nghĩa cùng field hoặc behavior. Cần quy định precedence, conflict resolution hoặc hạn chế chỉ cho phép single inheritance.
+Multiple inheritance can create the diamond problem when two parents define the same field or behavior. Specify precedence, conflict resolution, or restrict to single inheritance.
 
-### 7.4. Abstract model
+### 7.4. Abstract Models
 
-Base model có thể abstract và không được instantiate trực tiếp. Tài liệu và validator cần chỉ rõ điều kiện.
+A base model can be abstract and not directly instantiable. Documentation and validators must state the rules clearly.
 
-### 7.5. Inherited constraints
+### 7.5. Inherited Constraints
 
-Constraint của parent thường áp dụng cho child. Child có thể bổ sung constraint; việc nới lỏng hoặc thay thế constraint cần semantics rõ để không phá substitutability.
+Parent constraints generally apply to children. Children may tighten constraints; loosening or replacing constraints requires clear semantics to preserve substitutability.
 
-### 7.6. Không lạm dụng inheritance
+### 7.6. Avoid Overusing Inheritance
 
-Nếu quan hệ chỉ là “có một” hoặc chia sẻ vài field, composition thường đơn giản và linh hoạt hơn. Hierarchy sâu làm khó hiểu model và migration.
+When the relationship is merely "has-a" or sharing a few fields, composition is usually simpler and more flexible. Deep hierarchies make models and migrations harder to understand.
 
-## 8. Generic types và reusable templates
+## 8. Generic Types and Reusable Templates
 
-Generic cho phép định nghĩa model tổng quát với tham số kiểu.
+Generics allow defining generalized models parameterized by types.
 
-Ví dụ:
+For example:
 
 ~~~text
 type Page<T> {
@@ -303,15 +303,15 @@ type Result<T, E> {
 }
 ~~~
 
-Consumer có thể dùng Page<Order>, Page<Customer> hoặc Result<Invoice, ApiError>.
+Consumers can use `Page<Order>`, `Page<Customer>`, or `Result<Invoice, ApiError>`.
 
-### 8.1. Type parameters
+### 8.1. Type Parameters
 
-Generic parameter cần có scope và identity riêng. Không nên trộn generic parameter với type có cùng tên trong module ngoài.
+Generic parameters need their own scope and identity. Never confuse a generic parameter with a type of the same name in an outer module.
 
 ### 8.2. Constraints
 
-Có thể giới hạn type parameter:
+Type parameters can be bounded:
 
 ~~~text
 type Repository<T where T extends Entity> {
@@ -319,25 +319,25 @@ type Repository<T where T extends Entity> {
 }
 ~~~
 
-Constraint cho biết operations nào hợp lệ trên T.
+Constraints indicate which operations are valid on `T`.
 
 ### 8.3. Variance
 
-Nếu DSL hỗ trợ generic subtyping, cần xác định covariance, contravariance hoặc invariance. Ví dụ List<Dog> có được dùng ở nơi cần List<Animal> hay không phụ thuộc variance contract.
+If the DSL supports generic subtyping, specify covariance, contravariance, or invariance. For instance, whether `List<Dog>` is usable where `List<Animal>` is expected depends on the variance contract.
 
-### 8.4. Type inference
+### 8.4. Type Inference
 
-Generic arguments có thể được suy ra từ context. Documentation và diagnostics cần cho biết khi nào inference thành công và cách chỉ định type tường minh nếu mơ hồ.
+Generic arguments can be inferred from context. Documentation and diagnostics should state when inference succeeds and how to specify types explicitly if ambiguous.
 
-### 8.5. Template instantiation
+### 8.5. Template Instantiation
 
-Generator có thể tạo code riêng cho từng type argument hoặc dùng generic target language. Cần kiểm tra output size, caching và naming collisions.
+Generators can emit dedicated code per type argument or target language generics. Check output size, caching, and naming collisions.
 
-## 9. Reusable functions, rules và behaviors
+## 9. Reusable Functions, Rules, and Behaviors
 
-Ngoài data model, DSL có thể tái sử dụng function, validator hoặc policy.
+Beyond data models, a DSL can reuse functions, validators, or policies.
 
-Ví dụ:
+For example:
 
 ~~~text
 library common.validation {
@@ -351,55 +351,55 @@ library common.validation {
 }
 ~~~
 
-### 9.1. Pure functions
+### 9.1. Pure Functions
 
-Pure function không có side effects và cùng input tạo cùng output. Chúng dễ reuse, cache và test.
+Pure functions have no side effects and yield identical outputs for identical inputs. They are easy to reuse, cache, and test.
 
-### 9.2. Stateful behavior
+### 9.2. Stateful Behavior
 
-Behavior có state hoặc side effects cần khai báo dependency và lifecycle. Không nên dùng library function như thể pure nếu nó gọi network hoặc cập nhật database.
+Behavior with state or side effects must declare dependencies and lifecycles. Never treat a library function as pure if it calls the network or updates a database.
 
-### 9.3. Rule composition
+### 9.3. Rule Composition
 
-Nhiều rule có thể kết hợp bằng all/any/not hoặc import. Cần xác định short-circuit behavior và thứ tự evaluation nếu rule có thể tạo diagnostic.
+Multiple rules can compose with `all`/`any`/`not` or imports. Define short-circuit behavior and evaluation order if rules emit diagnostics.
 
-### 9.4. Policy reuse
+### 9.4. Policy Reuse
 
-Policy như requireMfa hoặc restrictExport có thể được tái sử dụng, nhưng cần context parameters và versioning. Policy security-critical không nên bị consumer override tùy ý.
+Policies like `requireMfa` or `restrictExport` can be reused, though they need context parameters and versioning. Security-critical policies should not be arbitrarily overridable by consumers.
 
-### 9.5. Runtime dependencies
+### 9.5. Runtime Dependencies
 
-Reusable behavior có thể phụ thuộc service hoặc capability. Module metadata nên khai báo dependency để compiler và deployment tool kiểm tra.
+Reusable behaviors can depend on services or capabilities. Module metadata should declare dependencies so compilers and deployment tools can verify them.
 
-## 10. Reuse grammar và parser components
+## 10. Reusing Grammar and Parser Components
 
-Một số DSL chia sẻ cú pháp cơ bản như qualified name, literal, annotation hoặc expression.
+Multiple DSLs often share basic syntax such as qualified names, literals, annotations, or expressions.
 
-### 10.1. Grammar composition
+### 10.1. Grammar Composition
 
-Parser rule có thể được import hoặc extend từ grammar module dùng chung. Cần bảo đảm rule name và terminal rules không xung đột.
+Parser rules can be imported or extended from shared grammar modules. Ensure rule names and terminal rules do not conflict.
 
-### 10.2. Terminal rules
+### 10.2. Terminal Rules
 
-Các terminal như identifier, integer và string có thể dùng chung. Thay đổi identifier rules có thể ảnh hưởng mọi DSL consumer, vì vậy cần versioning.
+Terminals such as identifiers, integers, and strings can be shared. Changing identifier rules can affect every consuming DSL, so version them carefully.
 
-### 10.3. Expression grammar
+### 10.3. Expression Grammar
 
-Expression grammar có precedence và associativity phức tạp. Reuse expression fragment cần giữ cùng semantics và diagnostics.
+Expression grammars have intricate precedence and associativity. Reusing expression fragments must preserve identical semantics and diagnostics.
 
-### 10.4. Extension points
+### 10.4. Extension Points
 
-Một grammar base có thể cung cấp extension points để domain DSL bổ sung keyword hoặc statement. Cần giới hạn extension để không tạo ambiguity.
+A base grammar can expose extension points so domain DSLs can add keywords or statements. Constrain extensions to prevent ambiguity.
 
-### 10.5. Parser compatibility
+### 10.5. Parser Compatibility
 
-Nếu grammar base thay đổi, parser của các DSL con cần regenerate và chạy compatibility tests. Không nên cập nhật grammar fragment mà không kiểm tra downstream language modules.
+When a base grammar changes, parsers of child DSLs must be regenerated and run through compatibility tests. Never update grammar fragments without checking downstream language modules.
 
-## 11. Reuse metamodel và Ecore
+## 11. Reusing Metamodels and Ecore
 
-Trong framework modeling, metamodel có thể được chia thành package độc lập và tham chiếu qua EReference.
+In modeling frameworks, metamodels can be split into independent packages and linked via `EReference`.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 common.ecore
@@ -414,31 +414,31 @@ sales.ecore
     └── shippingAddress: Address
 ~~~
 
-### 11.1. Namespace URI
+### 11.1. Namespace URIs
 
-EPackage thường có namespace URI. URI và classifier identity cần ổn định để resource đã serialize có thể load đúng.
+An `EPackage` typically has a namespace URI. URIs and classifier identities must stay stable so serialized resources load reliably.
 
 ### 11.2. EReference
 
-Cross-package EReference liên kết classifier giữa các package. Cần xác định containment, proxy resolution và resource loading.
+Cross-package `EReference` links classifiers across packages. Define containment, proxy resolution, and resource loading rules.
 
-### 11.3. Package versioning
+### 11.3. Package Versioning
 
-Thay đổi EClass, EAttribute hoặc multiplicity có thể làm dữ liệu XMI cũ không tương thích. Metamodel version và migration strategy cần được quản lý.
+Modifying an `EClass`, `EAttribute`, or multiplicity can break compatibility with legacy XMI data. Metamodel versions and migration strategies must be managed.
 
-### 11.4. Generated model code
+### 11.4. Generated Model Code
 
-Nếu Ecore sinh Java classes, consumer cần dùng đúng generated package version. Không sửa generated class trực tiếp; thay đổi source metamodel rồi regenerate.
+If Ecore generates Java classes, consumers must use matching generated package versions. Never edit generated classes manually; edit the source metamodel and regenerate.
 
-### 11.5. ResourceSet và package registry
+### 11.5. ResourceSet and Package Registry
 
-Runtime cần đăng ký các package được dùng và resolve resource đúng. Test nhiều module nên kiểm tra package registry, URI mapping và proxy resolution.
+The runtime must register used packages and resolve resources accurately. Multi-module tests should check package registries, URI mappings, and proxy resolution.
 
-## 12. Reusable schemas cho API và event
+## 12. Reusable Schemas for APIs and Events
 
-Một type có thể được chia sẻ giữa request, response và event schema.
+A type can be shared across request, response, and event schemas.
 
-Ví dụ:
+For example:
 
 ~~~text
 schema Address {
@@ -460,63 +460,63 @@ event CustomerCreated {
 }
 ~~~
 
-### 12.1. Shared schema ownership
+### 12.1. Shared Schema Ownership
 
-Schema dùng chung cần owner và version. Thay đổi một field có thể ảnh hưởng nhiều API/event consumers.
+Shared schemas require clear owners and versions. Changing one field can impact numerous API and event consumers.
 
-### 12.2. Read/write models
+### 12.2. Read/Write Models
 
-API có thể dùng command model để nhận input và read model để trả output. Không nhất thiết dùng một entity model cho cả hai nếu semantics khác nhau.
+APIs can use a command model for inputs and a read model for outputs. You do not have to force one entity model to serve both if their semantics differ.
 
-### 12.3. Schema references
+### 12.3. Schema References
 
-Generated OpenAPI/AsyncAPI có thể dùng component references để tái sử dụng schema. Cần kiểm tra reference không bị dangling và không tạo vòng lặp không hỗ trợ.
+Generated OpenAPI/AsyncAPI specs can use component references to reuse schemas. Verify that references are not dangling and do not create unsupported cycles.
 
-### 12.4. Event payload compatibility
+### 12.4. Event Payload Compatibility
 
-Event đã phát có thể được lưu lâu. Shared schema cần compatibility rules để consumer cũ vẫn đọc được event cũ.
+Published events may be retained for a long time. Shared schemas need compatibility rules so older consumers can still read legacy events or vice versa.
 
 ### 12.5. Serialization
 
-Cùng model có thể được serialize theo JSON, XML hoặc binary format. Cần xác định naming, nullability, default và unknown field handling cho từng format.
+The same model may serialize to JSON, XML, or binary formats. Specify naming, nullability, defaults, and unknown-field handling for each format.
 
-## 13. Model libraries và package management
+## 13. Model Libraries and Package Management
 
-Khi model được chia sẻ giữa nhiều repository, cần cách phân phối và version dependency.
+When models are shared across repositories, you need mechanisms for distributing and versioning dependencies.
 
-### 13.1. Package identity
+### 13.1. Package Identity
 
-Mỗi package nên có tên duy nhất, owner, version, source repository và metadata. Không nên chỉ định danh package bằng file path local.
+Each package needs a unique name, owner, version, source repository, and metadata. Never identify packages solely by local file paths.
 
-### 13.2. Semantic versioning
+### 13.2. Semantic Versioning
 
-Có thể dùng MAJOR.MINOR.PATCH:
+Use `MAJOR.MINOR.PATCH`:
 
-- MAJOR: thay đổi không tương thích.
-- MINOR: thêm model hoặc capability tương thích.
-- PATCH: sửa lỗi không phá contract.
+- `MAJOR`: incompatible changes.
+- `MINOR`: backward-compatible model or capability additions.
+- `PATCH`: fixes without breaking contracts.
 
-Đối với model DSL, xóa field, đổi type, thu hẹp enum hoặc thay constraint có thể là breaking change.
+For DSL models, removing a field, changing a type, narrowing an enum, or tightening constraints can all be breaking changes.
 
-### 13.3. Version ranges
+### 13.3. Version Ranges
 
-Consumer có thể khai báo version chính xác hoặc range. Range quá rộng làm build không tái lập; range quá hẹp làm cập nhật khó. Cần lockfile hoặc dependency resolution report.
+Consumers can declare exact versions or ranges. Overly broad ranges yield non-reproducible builds; overly narrow ranges complicate upgrades. Use lockfiles or dependency resolution reports.
 
-### 13.4. Dependency lock
+### 13.4. Dependency Locks
 
-Lockfile ghi phiên bản package đã resolve để local và CI dùng cùng model. Khi cập nhật dependency, cần review diff và chạy compatibility tests.
+Lockfiles record resolved package versions so local and CI environments use identical models. When updating dependencies, review diffs and run compatibility tests.
 
-### 13.5. Private registries
+### 13.5. Private Registries
 
-Model nội bộ có thể được phân phối qua registry riêng. Access token và package signing cần được quản lý an toàn.
+Internal models can be distributed via private registries. Access tokens and package signing must be managed securely.
 
-### 13.6. Reproducible resolution
+### 13.6. Reproducible Resolution
 
-Cùng manifest và registry state cần resolve cùng dependency set. Tránh dependency dynamic version không được khóa trong release build.
+Identical manifests and registry states must resolve identical dependency sets. Avoid unlocked dynamic versions in release builds.
 
-## 14. Dependency graph và chu trình
+## 14. Dependency Graphs and Cycles
 
-Các model module tạo thành dependency graph.
+Model modules form a dependency graph.
 
 ~~~text
 common.types
@@ -528,57 +528,57 @@ sales.order billing.invoice
 fulfillment shipping
 ~~~
 
-### 14.1. Directed dependencies
+### 14.1. Directed Dependencies
 
-Nếu module A import B, A phụ thuộc vào B. Dependency graph giúp xác định build order, impact analysis và package closure.
+If module A imports B, A depends on B. The dependency graph determines build order, impact analysis, and package closure.
 
-### 14.2. Circular dependencies
+### 14.2. Circular Dependencies
 
-A import B và B import A có thể gây khó khăn cho loading, versioning và compilation. Nên tách shared abstraction vào module thứ ba hoặc dùng interface boundary.
+A importing B and B importing A complicates loading, versioning, and compilation. Extract shared abstractions into a third module or introduce interface boundaries.
 
-### 14.3. Dependency inversion
+### 14.3. Dependency Inversion
 
-Module domain không nên phụ thuộc trực tiếp vào implementation detail của infrastructure. Có thể định nghĩa contract ở module ổn định rồi adapter triển khai.
+Domain modules should not depend directly on infrastructure implementation details. Define contracts in a stable module and let adapters implement them.
 
-### 14.4. Transitive dependencies
+### 14.4. Transitive Dependencies
 
-Nếu A dùng B và B dùng C, cần quyết định A có thể thấy C hay phải import trực tiếp. Explicit dependency giúp ownership và compatibility rõ hơn.
+If A uses B and B uses C, decide whether A can see C or must import it directly. Explicit dependencies clarify ownership and compatibility.
 
-### 14.5. Dependency minimization
+### 14.5. Dependency Minimization
 
-Import package lớn chỉ để dùng một type nhỏ làm tăng coupling. Có thể tách package core types nhỏ, nhưng không nên chia module quá vụn làm khó quản lý.
+Importing a large package just for one small type increases coupling. Extract small core-type packages, though avoid fragmenting modules so finely that management becomes painful.
 
-## 15. Conflict resolution và diamond dependencies
+## 15. Conflict Resolution and Diamond Dependencies
 
-Khi nhiều module cung cấp cùng tên hoặc cùng version của một model, compiler cần quy tắc rõ.
+When multiple modules supply the same name or different versions of a model, the compiler needs clear rules.
 
-### 15.1. Name collision
+### 15.1. Name Collisions
 
-Hai package có thể export type Customer. Consumer cần qualified import hoặc alias.
+Two packages may both export a `Customer` type. Consumers must use qualified imports or aliases.
 
-### 15.2. Diamond dependency
+### 15.2. Diamond Dependencies
 
-Module A và B cùng phụ thuộc package C nhưng yêu cầu version khác nhau. Package manager cần resolve một version tương thích hoặc báo conflict.
+Modules A and B both depend on package C, yet require different versions. The package manager must resolve a compatible version or report a conflict.
 
-### 15.3. Multiple definitions
+### 15.3. Multiple Definitions
 
-Nếu hai model cùng qualified name được load từ hai artifact khác nhau, không nên chọn một cách âm thầm. Compiler cần báo duplicate identity hoặc yêu cầu dependency resolution rõ ràng.
+If two models with identical qualified names load from different artifacts, never silently pick one. The compiler must report duplicate identities or require explicit dependency resolution.
 
-### 15.4. Override policy
+### 15.4. Override Policies
 
-Một số DSL cho phép module override default model hoặc configuration. Cần phân biệt override có chủ đích với duplicate declaration.
+Some DSLs allow modules to override default models or configurations. Distinguish intentional overrides from accidental duplicate declarations.
 
-### 15.5. Deterministic resolution
+### 15.5. Deterministic Resolution
 
-Kết quả resolve không nên phụ thuộc thứ tự file hoặc thứ tự scan filesystem. Resolution cần deterministic để build tái lập.
+Resolution outcomes must not depend on file ordering or filesystem scan order. Resolution must be deterministic for reproducible builds.
 
-## 16. Extension và customization
+## 16. Extension and Customization
 
-Model dùng chung đôi khi cần mở rộng cho domain cụ thể mà không sửa package gốc.
+Shared models occasionally need extension for a specific domain without editing the original package.
 
-### 16.1. Extension fields
+### 16.1. Extension Fields
 
-Có thể dùng extension model hoặc metadata:
+Extension models or metadata can be used:
 
 ~~~text
 extend Customer with SalesCustomerInfo {
@@ -586,29 +586,29 @@ extend Customer with SalesCustomerInfo {
 }
 ~~~
 
-Cần xác định extension được lưu trong model gốc hay sidecar model, và cách serialize.
+Clarify whether extensions are stored on the original model or in a sidecar model, and how they serialize.
 
-### 16.2. Annotation
+### 16.2. Annotations
 
-Annotation có thể bổ sung metadata như display label, validation hint hoặc generation option mà không thay đổi core structure.
+Annotations can attach metadata such as display labels, validation hints, or generation options without changing core structure.
 
-### 16.3. Decorator pattern
+### 16.3. Decorator Pattern
 
-Một model wrapper có thể bổ sung behavior hoặc metadata cho model gốc. Tooling cần hiển thị đúng origin và tránh nhầm wrapper với identity gốc.
+A model wrapper can add behavior or metadata around an original model. Tooling must show the true origin and avoid confusing wrappers with original identities.
 
-### 16.4. Extension compatibility
+### 16.4. Extension Compatibility
 
-Extension có thể bị phá khi base model đổi. API cần quy định extension points ổn định và test các extension consumer.
+Extensions can break when base models change. APIs must define stable extension points and test extension consumers.
 
-### 16.5. Không sửa trực tiếp shared model
+### 16.5. Do Not Modify Shared Models Directly
 
-Nếu một domain cần semantics khác, nên tạo specialization hoặc adapter thay vì sửa model dùng chung theo nhu cầu cục bộ.
+If one domain needs different semantics, create a specialization or adapter instead of modifying the shared model for a local need.
 
-## 17. Model transformations và mapping
+## 17. Model Transformations and Mapping
 
-Các domain có thể dùng model riêng và chuyển đổi qua adapter hoặc mapping.
+Domains can use separate models and convert between them via adapters or mappings.
 
-Ví dụ:
+For example:
 
 ~~~text
 CRM.Customer
@@ -620,159 +620,159 @@ CustomerMapping
 Sales.CustomerProfile
 ~~~
 
-### 17.1. Anti-corruption layer
+### 17.1. Anti-Corruption Layer
 
-Một mapping layer bảo vệ domain khỏi semantics của model bên ngoài. Điều này hữu ích khi tích hợp hệ thống cũ hoặc package third-party.
+A mapping layer shields the domain from external model semantics. This is useful when integrating legacy systems or third-party packages.
 
-### 17.2. Explicit mapping
+### 17.2. Explicit Mapping
 
-Mapping nên nêu field nguồn, field đích, conversion và behavior khi thiếu dữ liệu. Tránh mapping ngầm dựa trên tên field nếu có thể gây nhầm.
+Mappings should state source fields, target fields, conversions, and missing-data behavior. Avoid implicit mappings based solely on field names if that risks subtle bugs.
 
-### 17.3. Lossy transformations
+### 17.3. Lossy Transformations
 
-Nếu target model không biểu diễn đầy đủ source model, cần ghi rõ dữ liệu bị bỏ hoặc chuyển thành extension metadata. Không nên coi mapping là lossless nếu không đúng.
+If the target model cannot represent the full source model, document dropped data or store it as extension metadata. Never treat a mapping as lossless if it is not.
 
-### 17.4. Mapping validation
+### 17.4. Mapping Validation
 
-Có thể kiểm tra mọi required target field được cấp giá trị, enum được map đầy đủ và conversion không mất precision.
+Verify every required target field receives a value, enums map exhaustively, and conversions do not lose precision.
 
-### 17.5. Round-trip mapping
+### 17.5. Round-Trip Mapping
 
-Nếu yêu cầu chuyển qua lại, test source→target→source có bảo toàn thông tin không. Không phải mọi mapping đều round-trip được.
+If bidirectional conversion is required, test whether source -> target -> source preserves information. Not every mapping is round-trip capable.
 
-## 18. Versioning và evolution của shared models
+## 18. Versioning and Evolution of Shared Models
 
-Shared model có nhiều consumer nên thay đổi cần có kế hoạch.
+Shared models have many consumers, so changes require planning.
 
-### 18.1. Additive changes
+### 18.1. Additive Changes
 
-Thêm optional field thường ít rủi ro hơn xóa hoặc đổi kiểu field. Tuy nhiên, consumer có strict schema validation có thể từ chối field mới; cần kiểm tra compatibility thực tế.
+Adding optional fields is usually safer than removing or retyping fields. Still, consumers with strict schema validation may reject new fields; check real compatibility.
 
-### 18.2. Rename
+### 18.2. Renaming
 
-Rename có thể cần alias tạm thời, deprecated field hoặc migration tool cập nhật references. Không nên đổi tên mà không cung cấp đường chuyển.
+Renaming may require temporary aliases, deprecated fields, or migration tools that update references. Never rename without providing a migration path.
 
-### 18.3. Type changes
+### 18.3. Type Changes
 
-Đổi String sang Identifier hoặc Integer sang Decimal cần conversion rule, validation và data migration.
+Changing `String` to `Identifier` or `Integer` to `Decimal` requires conversion rules, validation, and data migration.
 
-### 18.4. Constraint changes
+### 18.4. Constraint Changes
 
-Tăng minimum length, thu hẹp enum hoặc thêm required constraint có thể khiến dữ liệu cũ không hợp lệ dù schema shape không đổi.
+Raising a minimum length, narrowing an enum, or adding a `required` constraint can invalidate legacy data even when schema shape appears unchanged.
 
-### 18.5. Deprecation lifecycle
+### 18.5. Deprecation Lifecycle
 
-Model/field có thể đi qua supported, deprecated, migration available và removed. Diagnostic cần chỉ ra replacement và version loại bỏ.
+Models or fields can progress through supported, deprecated, migration-available, and removed states. Diagnostics should name replacements and removal versions.
 
-### 18.6. Compatibility matrix
+### 18.6. Compatibility Matrices
 
-Với compiler, runtime và model package độc lập version, cần công bố tổ hợp được hỗ trợ. Package manager có thể kiểm tra compatibility trước khi build.
+When compilers, runtimes, and model packages version independently, publish supported combinations. Package managers can verify compatibility before building.
 
-## 19. Tài liệu hóa reusable models
+## 19. Documenting Reusable Models
 
-Model dùng chung cần tài liệu giải thích ownership, semantics và cách sử dụng.
+Shared models need documentation explaining ownership, semantics, and usage.
 
-Một trang model reference nên gồm:
+A model reference page should include:
 
-- Tên và qualified name.
-- Package/module và owner.
-- Mục đích domain.
-- Fields, types, requiredness và constraints.
-- Invariants và lifecycle.
+- Name and qualified name.
+- Package/module and owner.
+- Domain purpose.
+- Fields, types, requiredness, and constraints.
+- Invariants and lifecycle.
 - Examples.
 - Serialization behavior.
 - Dependencies.
-- Version và compatibility.
-- Deprecated members và migration path.
+- Version and compatibility.
+- Deprecated members and migration paths.
 
-### 19.1. Example-driven docs
+### 19.1. Example-Driven Docs
 
-Ví dụ sử dụng model trong nhiều context giúp consumer hiểu model được dùng như thế nào và giới hạn ở đâu.
+Examples showing a model across multiple contexts help consumers understand how it is used and where its limits lie.
 
-### 19.2. Ownership metadata
+### 19.2. Ownership Metadata
 
-Có thể ghi owner team, contact hoặc repository. Khi model có vấn đề, người dùng biết nơi gửi issue.
+Record owner teams, contacts, or repositories. When issues arise with a model, users know where to report them.
 
-### 19.3. Generated reference
+### 19.3. Generated References
 
-Documentation generator có thể tạo bảng fields và type references từ metamodel. Prose vẫn cần giải thích semantics không thể suy ra từ cấu trúc.
+Documentation generators can build field tables and type references from metamodels. Prose is still needed to explain semantics not derivable from structure alone.
 
 ### 19.4. Discoverability
 
-IDE completion, hover, symbol search và catalog giúp người dùng tìm model hiện có trước khi tạo một model mới.
+IDE completion, hover, symbol search, and catalogs help users find existing models before inventing new ones.
 
-## 20. Testing cho model reuse
+## 20. Testing for Model Reuse
 
-Reuse làm tăng phạm vi ảnh hưởng, nên test cần bao phủ cả model gốc và consumer.
+Reuse widens impact radius, so tests must cover both origin models and consumers.
 
-Các nhóm test:
+Test categories:
 
-1. Model package parse và validate độc lập.
-2. Import/export và qualified name resolution.
-3. Shared type được dùng ở nhiều module.
-4. Inheritance và composition.
-5. Generic constraints và variance nếu có.
-6. Dependency resolution và version conflicts.
+1. Standalone parsing and validation of model packages.
+2. Import/export and qualified name resolution.
+3. Shared types used across multiple modules.
+4. Inheritance and composition.
+5. Generic constraints and variance if supported.
+6. Dependency resolution and version conflicts.
 7. Cycle detection.
 8. Extension compatibility.
 9. Schema serialization/deserialization.
-10. Model migration giữa version.
-11. Mapping và lossless/lossy transformations.
-12. Generated code compilation.
+10. Model migration across versions.
+11. Mapping and lossless/lossy transformations.
+12. Compilation of generated code.
 13. Documentation examples.
-14. Incremental build và cache invalidation.
+14. Incremental builds and cache invalidation.
 
-### 20.1. Consumer contract tests
+### 20.1. Consumer Contract Tests
 
-Một shared package nên có test consumer đại diện để xác nhận public model đủ dùng và không phụ thuộc internal details.
+A shared package should include representative consumer tests confirming public models are sufficient and do not leak internal details.
 
-### 20.2. Compatibility tests
+### 20.2. Compatibility Tests
 
-Chạy consumer fixtures cũ với package mới để phát hiện breaking changes. Có thể dùng schema diff hoặc compiler diagnostics.
+Run old consumer fixtures against new packages to catch breaking changes. Use schema diffs or compiler diagnostics.
 
-### 20.3. Dependency graph tests
+### 20.3. Dependency Graph Tests
 
-Kiểm tra không có circular dependency, version conflict hoặc transitive dependency ngoài policy.
+Check that there are no circular dependencies, version conflicts, or policy-violating transitive dependencies.
 
-### 20.4. Serialization tests
+### 20.4. Serialization Tests
 
-Lưu model bằng version cũ rồi load bằng version mới để xác nhận migration/upcasting. Kiểm tra cả unknown fields và optional fields.
+Save models using older versions and load them with newer versions to verify migration/upcasting. Test unknown fields and optional fields as well.
 
-### 20.5. Performance tests
+### 20.5. Performance Tests
 
-Một shared model graph lớn có thể làm loading và linking chậm. Benchmark resource count, resolution time và memory khi cần.
+A large shared model graph can slow down loading and linking. Benchmark resource counts, resolution times, and memory when needed.
 
-## 21. Security và trust boundary
+## 21. Security and Trust Boundaries
 
-Model package có thể chứa metadata, code generation templates hoặc plugin. Không nên xem mọi dependency là đáng tin chỉ vì nó được import.
+Model packages can contain metadata, code generation templates, or plugins. Never treat every dependency as trusted simply because it was imported.
 
-Các biện pháp:
+Safeguards:
 
-- Chỉ dùng registry/source được phê duyệt.
-- Pin version và verify checksum/signature.
-- Review generator/template code có khả năng thực thi.
-- Giới hạn quyền plugin và extension.
-- Không nhúng secret vào model package.
-- Kiểm soát external schema references.
-- Validate package metadata và dependency graph.
-- Theo dõi vulnerability và license của dependency.
-- Audit thay đổi public model quan trọng.
+- Use only approved registries/sources.
+- Pin versions and verify checksums/signatures.
+- Review executable generator/template code.
+- Restrict plugin and extension privileges.
+- Never embed secrets in model packages.
+- Control external schema references.
+- Validate package metadata and dependency graphs.
+- Track dependency vulnerabilities and licenses.
+- Audit changes to critical public models.
 
-### 21.1. Untrusted model definitions
+### 21.1. Untrusted Model Definitions
 
-Parser nên xử lý model source như dữ liệu. Nếu DSL có macro/plugin, execution cần sandbox và quyền rõ ràng.
+Parsers should treat model source as data. If the DSL supports macros/plugins, execution requires sandboxing and explicit permissions.
 
-### 21.2. Supply chain
+### 21.2. Supply Chain
 
-Shared model package có thể ảnh hưởng nhiều sản phẩm. Signing, provenance và immutable releases giúp xác định nguồn và nội dung package.
+Shared model packages can affect multiple products. Signing, provenance, and immutable releases verify package origin and integrity.
 
-### 21.3. Data exposure
+### 21.3. Data Exposure
 
-Một model dùng chung có thể vô tình đưa field nhạy cảm vào API hoặc log. Schema classification và serialization policy cần được áp dụng tại boundary.
+A shared model can accidentally expose sensitive fields in APIs or logs. Enforce schema classification and serialization policies at boundaries.
 
-## 22. Ví dụ tổng hợp: shared model cho nhiều domain
+## 22. Comprehensive Example: Shared Models Across Domains
 
-Một workspace có ba module:
+A workspace has three modules (across four namespaces):
 
 ~~~text
 common.identity
@@ -837,59 +837,59 @@ module billing.invoices {
 }
 ~~~
 
-### 22.1. Lợi ích
+### 22.1. Benefits
 
-Sales và Billing dùng cùng định nghĩa CustomerId và Money. Validation, serialization và documentation có thể được quản lý tập trung.
+Sales and Billing use identical definitions of `CustomerId` and `Money`. Validation, serialization, and documentation can be managed centrally.
 
-### 22.2. Ranh giới domain
+### 22.2. Domain Boundaries
 
-Sales.Order và Billing.Invoice vẫn là model riêng vì chúng có lifecycle và invariants khác nhau. Reuse chỉ áp dụng cho khái niệm thực sự chung.
+`Sales.Order` and `Billing.Invoice` remain separate models because their lifecycles and invariants differ. Reuse applies only to genuinely shared concepts.
 
-### 22.3. Thay đổi shared model
+### 22.3. Changing Shared Models
 
-Nếu Money thêm currency precision rule, cả hai consumer cần chạy compatibility tests. Nếu thay đổi là breaking, có thể phát common.money v2 và cho consumer nâng cấp theo lịch riêng.
+If `Money` adds a currency precision rule, both consumers must run compatibility tests. If a change is breaking, `common.money` v2 can be published so consumers upgrade on independent schedules.
 
-## 23. Những lỗi thiết kế thường gặp
+## 23. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Copy model vào nhiều module | Model drift và duplicate fixes | Dùng shared package có owner |
-| Tạo một common module khổng lồ | Coupling và release blast radius lớn | Chia theo domain cohesion |
-| Reuse model khác semantics | Consumer hiểu sai invariants | Giữ bounded context riêng |
-| Dùng inheritance cho mọi reuse | Hierarchy sâu và khó thay đổi | Ưu tiên composition khi phù hợp |
-| Wildcard import quá rộng | Name collision và khó trace origin | Explicit import/alias |
-| Không version shared package | Consumer build không tái lập | Semantic version và lockfile |
-| Cho phép circular imports | Loading/build khó xác định | Tách abstraction và kiểm tra graph |
-| Không xử lý diamond conflicts | Resolve type phụ thuộc thứ tự | Deterministic dependency resolution |
-| Override model gốc tùy tiện | Consumer khác bị thay đổi behavior | Extension point và ownership |
-| Không test serialization compatibility | Dữ liệu cũ không load được | Versioned schema tests |
-| Chỉ test model riêng lẻ | Consumer integration bị hỏng | Consumer contract tests |
-| Export internal details | Public API khó thay đổi | Public/internal visibility |
+| Copying models across modules | Model drift and duplicate fixes | Use owned shared packages |
+| Creating one giant `common` module | High coupling and wide release blast radius | Split by domain cohesion |
+| Reusing models with differing semantics | Consumers misinterpret invariants | Keep bounded contexts separate |
+| Using inheritance for all reuse | Deep, rigid hierarchies | Prefer composition where appropriate |
+| Overly broad wildcard imports | Name collisions and unclear origins | Explicit imports and aliases |
+| Unversioned shared packages | Non-reproducible consumer builds | Semantic versioning and lockfiles |
+| Allowing circular imports | Unpredictable loading and builds | Extract abstractions and check graph |
+| Ignoring diamond conflicts | Type resolution depends on order | Deterministic dependency resolution |
+| Arbitrarily overriding original models | Other consumers see altered behavior | Extension points and ownership |
+| Skipping serialization compatibility tests | Legacy data fails to load | Versioned schema tests |
+| Testing models in isolation only | Consumer integrations break | Consumer contract tests |
+| Exporting internal details | Public API hard to change | Public/internal visibility |
 
-## 24. Nguyên tắc thiết kế tái sử dụng mô hình
+## 24. Principles of Model Reuse Design
 
-Khi xây dựng model reuse cho DSL, có thể áp dụng các nguyên tắc sau:
+When building model reuse for a DSL, apply the following principles:
 
-1. **Chia sẻ khái niệm thực sự chung.** Không ép các bounded contexts dùng chung model chỉ vì tên giống nhau.
-2. **Đặt module boundary theo domain cohesion.** Package nên có trách nhiệm và owner rõ.
-3. **Dùng import/export tường minh.** Qualified names và aliases giúp resolution dễ hiểu.
-4. **Ưu tiên composition cho quan hệ has-a.** Dùng inheritance khi subtype có thể thay thế base contract.
-5. **Hỗ trợ generic có kiểm soát.** Type constraints và variance cần semantics rõ.
-6. **Giữ public model nhỏ và ổn định.** Không export implementation details.
-7. **Quản lý dependency graph.** Phát hiện cycle, conflict và dependency thừa.
-8. **Version hóa package.** Pin dependency và công bố compatibility.
-9. **Có extension points.** Cho phép domain specialization mà không sửa shared source.
-10. **Dùng mapping khi domain khác nhau.** Anti-corruption layer bảo vệ semantics.
-11. **Kiểm tra serialization và migration.** Model reuse thường tồn tại lâu hơn một release.
-12. **Test cả consumer.** Public model cần được kiểm tra qua các module sử dụng.
-13. **Tài liệu hóa ownership và semantics.** Người dùng biết nên import gì và ai quản lý.
-14. **Bảo vệ supply chain.** Verify nguồn package, signature và quyền plugin.
-15. **Theo dõi phạm vi ảnh hưởng.** Thay đổi shared model cần impact analysis.
+1. **Share genuinely common concepts.** Never force bounded contexts onto one model just because names match.
+2. **Place module boundaries by domain cohesion.** Packages need clear responsibilities and owners.
+3. **Use explicit imports/exports.** Qualified names and aliases make resolution understandable.
+4. **Prefer composition for has-a relationships.** Use inheritance when subtypes can substitute for the base contract.
+5. **Support generics in a controlled manner.** Type constraints and variance need clear semantics.
+6. **Keep public models small and stable.** Do not export implementation details.
+7. **Manage the dependency graph.** Detect cycles, conflicts, and unnecessary dependencies.
+8. **Version packages.** Pin dependencies and publish compatibility.
+9. **Provide extension points.** Allow domain specialization without editing shared source.
+10. **Use mappings when domains differ.** Anti-corruption layers protect semantics.
+11. **Test serialization and migration.** Reused models often outlive a single release.
+12. **Test consumers too.** Public models must be verified through consuming modules.
+13. **Document ownership and semantics.** Users need to know what to import and who maintains it.
+14. **Protect the supply chain.** Verify package origins, signatures, and plugin permissions.
+15. **Track impact scope.** Changes to shared models require impact analysis.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Tái sử dụng mô hình giúp nhiều module DSL dùng chung type, schema, entity, behavior và metamodel mà không phải tạo bản sao độc lập. Reuse có thể được thực hiện qua import/export, composition, inheritance, generic types, library functions, grammar fragments và package dependencies. Mỗi cách có semantics và trade-off riêng.
+Model reuse enables multiple DSL modules to share types, schemas, entities, behaviors, and metamodels without maintaining independent copies. Reuse can be achieved via import/export, composition, inheritance, generic types, library functions, grammar fragments, and package dependencies. Each mechanism carries its own semantics and trade-offs.
 
-Một thiết kế bền vững cần module boundary hợp lý, ownership rõ, dependency graph không chu trình, resolution deterministic, versioning và compatibility policy. Với shared model public, cần kiểm tra consumer, serialization, migration và generated output trước khi phát hành thay đổi. Khi các domain có semantics khác nhau, mapping hoặc adapter thường an toàn hơn việc ép chúng vào một model chung.
+A sustainable design requires sensible module boundaries, clear ownership, acyclic dependency graphs, deterministic resolution, versioning, and compatibility policies. For public shared models, verify consumers, serialization, migrations, and generated outputs before releasing changes. When domains carry differing semantics, mappings or adapters are usually safer than forcing them into a single shared model.
 
-Khi model reuse được quản lý như một contract có version và test, DSL giảm trùng lặp, tăng tính nhất quán và cho phép các nhóm phát triển độc lập trên nền tảng khái niệm dùng chung.
+When model reuse is managed as a versioned and tested contract, a DSL cuts duplication, improves consistency, and lets teams develop independently on a shared conceptual foundation.

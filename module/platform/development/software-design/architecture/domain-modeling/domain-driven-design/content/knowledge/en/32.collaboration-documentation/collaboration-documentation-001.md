@@ -1,246 +1,246 @@
-# Duy trì đối thoại thường xuyên với chuyên gia nghiệp vụ
+# Maintaining Regular Dialogue with Domain Experts
 
-Domain-Driven Design (DDD) bắt đầu từ hiểu biết về nghiệp vụ. Đội phát triển cần biết tổ chức đang cố gắng đạt mục tiêu gì, ai đưa ra quyết định, quy tắc nào chi phối công việc và những ngoại lệ nào thường xảy ra. Những hiểu biết này không thể được suy ra đầy đủ từ tên bảng, API hoặc tài liệu yêu cầu đã viết từ trước. Chúng cần được khám phá và kiểm chứng qua đối thoại với những người thực sự hiểu công việc.
+Domain-Driven Design (DDD) starts with understanding the business domain. The development team needs to know what goals the organization is trying to achieve, who makes decisions, what rules govern the work, and what exceptions commonly occur. This understanding cannot be fully inferred from table names, APIs, or pre-written requirement documents. It must be discovered and validated through dialogue with the people who genuinely understand the work.
 
-Đối thoại với chuyên gia nghiệp vụ không phải một cuộc phỏng vấn diễn ra ở đầu dự án rồi kết thúc khi tài liệu được ký duyệt. Quy tắc thay đổi, thị trường thay đổi, nhân viên phát hiện ngoại lệ mới và mô hình phần mềm cũng làm lộ ra những câu hỏi trước đây chưa ai đặt ra. Vì vậy, DDD cần một vòng trao đổi liên tục: cùng quan sát ví dụ, đặt câu hỏi, xây mô hình, thử mô hình bằng tình huống thực tế và cập nhật cách hiểu khi có bằng chứng mới.
+Dialogue with domain experts is not an interview that takes place at the start of a project and ends once a document is signed off. Rules change, markets shift, staff discover new exceptions, and the software model itself exposes questions nobody had previously asked. Therefore, DDD requires a continuous exchange cycle: observing examples together, asking questions, building the model, testing the model against real-world scenarios, and updating shared understanding when new evidence emerges.
 
-Bài học này trình bày cách thiết lập nhịp cộng tác bền vững giữa đội phát triển và chuyên gia nghiệp vụ, từ chuẩn bị buổi trao đổi, khám phá ngôn ngữ chung, xác thực quy tắc, ghi nhận quyết định cho đến duy trì tài liệu sống. Mục tiêu là giúp mô hình phần mềm phản ánh đúng cách tổ chức vận hành và có thể tiến hóa khi hiểu biết nghiệp vụ thay đổi.
+This lesson presents how to establish a sustainable collaboration rhythm between the development team and domain experts—from preparing sessions, discovering a shared language, validating rules, and recording decisions to maintaining living documentation. The goal is to ensure the software model accurately reflects how the organization operates and can evolve as business understanding changes.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- giải thích vì sao đối thoại với chuyên gia phải diễn ra xuyên suốt vòng đời phát triển;
-- chọn đúng người tham gia theo quyết định và phạm vi nghiệp vụ cần khám phá;
-- chuẩn bị và điều phối buổi trao đổi bằng ví dụ cụ thể;
-- dùng Event Storming, Example Mapping và Domain Storytelling đúng mục đích;
-- phát hiện thuật ngữ mơ hồ, từ đồng âm khác nghĩa và khác biệt giữa các Bounded Context;
-- kiểm chứng Entity, Value Object, Aggregate, Domain Event và quy tắc nghiệp vụ bằng tình huống thực;
-- ghi lại giả định, quyết định, câu hỏi mở và thay đổi mô hình;
-- thiết lập vòng phản hồi để tài liệu và phần mềm cùng phản ánh hiểu biết mới.
+- explain why dialogue with experts must take place throughout the development lifecycle;
+- select the right participants based on the decisions and domain scope to be explored;
+- prepare and facilitate discussion sessions using concrete examples;
+- use Event Storming, Example Mapping, and Domain Storytelling for their intended purposes;
+- detect ambiguous terms, homonyms with different meanings, and differences across Bounded Contexts;
+- validate Entities, Value Objects, Aggregates, Domain Events, and business rules using real scenarios;
+- record assumptions, decisions, open questions, and model changes;
+- establish a feedback loop so that documentation and software reflect new understanding together.
 
-## 1. Đối thoại là hoạt động cốt lõi của DDD
+## 1. Dialogue Is a Core Activity of DDD
 
-DDD xem mô hình miền là kết quả cộng tác giữa người hiểu nghiệp vụ và người xây dựng phần mềm. Chuyên gia nghiệp vụ biết mục tiêu, quy trình, ngoại lệ và cách tổ chức đánh đổi giữa các mục tiêu. Nhà phát triển biết cách biểu diễn những quy tắc đó thành mô hình, kiểm soát tính nhất quán và tổ chức hệ thống. Mỗi bên có kiến thức mà bên kia không thể tự thay thế.
+DDD views the domain model as the result of collaboration between people who understand the business and people who build software. Domain experts know the goals, processes, exceptions, and how the organization trades off competing objectives. Developers know how to express those rules as a model, control consistency, and structure the system. Each side holds knowledge the other cannot replace on its own.
 
-Nếu đội phát triển chỉ nhận yêu cầu qua tài liệu hoặc qua một người trung gian, nhiều chi tiết có thể bị mất:
+If the development team only receives requirements through documents or an intermediary, many details can be lost:
 
-- Một từ được dùng trong nhiều nghĩa nhưng tài liệu chỉ ghi một định nghĩa.
-- Quy tắc chỉ tồn tại trong kinh nghiệm của nhân viên lâu năm.
-- Ngoại lệ được xử lý bằng thao tác thủ công nên không xuất hiện trong sơ đồ quy trình.
-- Hai phòng ban mô tả cùng một khách hàng nhưng có quyền và trách nhiệm khác nhau.
-- Một điều kiện pháp lý hoặc chính sách có ngày hiệu lực riêng mà hệ thống hiện tại chưa biểu diễn.
+- A word is used with multiple meanings, yet the document records only one definition.
+- A rule exists only in the experience of tenured staff.
+- Exceptions are handled via manual workarounds and thus never appear in process diagrams.
+- Two departments describe the same customer yet hold different rights and responsibilities.
+- A legal condition or policy has its own effective date that the current system does not yet represent.
 
-Đối thoại giúp phát hiện những khoảng trống đó trước khi chúng trở thành giả định trong code.
+Dialogue helps uncover those gaps before they become assumptions in code.
 
-### Đối thoại không chỉ để thu thập yêu cầu
+### Dialogue Is Not Just for Gathering Requirements
 
-Một cuộc trao đổi tốt có thể làm thay đổi cả cách hiểu bài toán. Nhà phát triển đưa ra một mô hình ban đầu; chuyên gia nghiệp vụ dùng ví dụ thực tế để xác nhận hoặc phản bác; hai bên điều chỉnh thuật ngữ và quy tắc. Đây là quá trình khám phá, không phải thủ tục lấy chữ ký cho một thiết kế đã hoàn thành.
+A good conversation can change how the entire problem is understood. Developers propose an initial model; domain experts use real-world examples to confirm or refute it; both sides refine terms and rules. This is a discovery process, not a sign-off formality for a finished design.
 
 ~~~mermaid
 flowchart LR
-    A[Quan sát công việc và ví dụ] --> B[Đặt câu hỏi]
-    B --> C[Hình thành ngôn ngữ và mô hình]
-    C --> D[Thử bằng tình huống thực]
-    D --> E{Chuyên gia xác nhận?}
-    E -->|Có| F[Ghi nhận quyết định và áp dụng]
-    E -->|Chưa| B
-    F --> G[Quan sát kết quả trong phần mềm]
+    A[Observe work and examples] --> B[Ask questions]
+    B --> C[Shape language and model]
+    C --> D[Test with real scenarios]
+    D --> E{Expert confirms?}
+    E -->|Yes| F[Record decision and apply]
+    E -->|Not yet| B
+    F --> G[Observe results in software]
     G --> A
 ~~~
 
-Mô hình chỉ đáng tin khi nó tiếp tục giải thích được những tình huống thật. Nếu chuyên gia phải thường xuyên nói “trường hợp đó không giống cách chúng tôi làm”, mô hình cần được xem xét lại.
+A model is trustworthy only as long as it continues to explain real-world situations. If experts frequently have to say “that case isn’t how we actually do it,” the model needs to be revisited.
 
-## 2. Chọn đúng chuyên gia cho đúng câu hỏi
+## 2. Choosing the Right Expert for the Right Question
 
-Không có một người duy nhất hiểu mọi khía cạnh của một domain lớn. Một nhân viên bán hàng có thể hiểu cách tư vấn và chốt đơn; nhân viên kho hiểu giữ hàng và xuất hàng; kế toán hiểu ghi nhận doanh thu; nhân viên hỗ trợ hiểu khiếu nại và hoàn tiền. Mỗi người có góc nhìn và quyền quyết định khác nhau.
+No single person understands every aspect of a large domain. A salesperson may understand consulting and closing orders; a warehouse worker understands reserving and shipping stock; an accountant understands revenue recognition; a support agent understands complaints and refunds. Each person brings a different perspective and decision-making authority.
 
-### Phân biệt các vai trò
+### Distinguishing Roles
 
-| Vai trò | Kiến thức thường đóng góp | Câu hỏi cần làm rõ |
+| Role | Knowledge Typically Contributed | Questions to Clarify |
 |---|---|---|
-| Domain Expert | Quy tắc, thuật ngữ và quyết định trong một lĩnh vực | Ai có quyền xác nhận quy tắc này? |
-| End User / Operator | Cách công việc diễn ra hằng ngày | Thực tế bạn làm gì khi tình huống này xảy ra? |
-| Process Owner | Trách nhiệm và kết quả của quy trình | Ai chịu trách nhiệm khi quy trình thất bại? |
-| Policy / Compliance Specialist | Ràng buộc chính sách, pháp lý và kiểm soát | Quy tắc nào bắt buộc, có hiệu lực từ khi nào? |
-| Product Owner / Business Analyst | Mục tiêu, ưu tiên và phạm vi sản phẩm | Kết quả nào có giá trị cao nhất trong giai đoạn này? |
-| Developer / Domain Modeler | Mô hình, tính nhất quán và khả năng thực thi | Quy tắc này thuộc context và đối tượng nào? |
-| Facilitator | Giữ cuộc trao đổi tập trung và bảo đảm mọi góc nhìn được lắng nghe | Chúng ta đã xác định rõ điều chưa thống nhất chưa? |
+| Domain Expert | Rules, terminology, and decisions within an area | Who has the authority to confirm this rule? |
+| End User / Operator | How day-to-day work actually happens | What do you actually do when this situation occurs? |
+| Process Owner | Accountability and outcomes of the process | Who is accountable when the process fails? |
+| Policy / Compliance Specialist | Policy, legal, and control constraints | Which rules are mandatory, and when do they take effect? |
+| Product Owner / Business Analyst | Product goals, priorities, and scope | Which outcome delivers the highest value in this phase? |
+| Developer / Domain Modeler | Modeling, consistency, and executability | Which context and object does this rule belong to? |
+| Facilitator | Keeps the discussion focused and ensures all viewpoints are heard | Have we clearly identified what remains unagreed? |
 
-Một người có thể giữ nhiều vai trò, nhưng không nên mặc định người có chức danh cao nhất là người hiểu mọi thao tác chi tiết. Khi câu hỏi liên quan đến công việc thực tế, hãy nói chuyện với người trực tiếp thực hiện. Khi câu hỏi liên quan đến chính sách, cần người có thẩm quyền xác nhận.
+One person may wear multiple hats, but never assume the person with the highest title understands every operational detail. When a question concerns actual day-to-day work, talk to the people doing the work directly. When a question concerns policy, involve someone with the authority to confirm it.
 
-### Xây bản đồ người cần tham gia
+### Mapping Who Needs to Participate
 
-Với mỗi chủ đề, xác định:
+For each topic, identify:
 
-- Ai thực hiện công việc?
-- Ai chịu trách nhiệm kết quả?
-- Ai phê duyệt ngoại lệ?
-- Ai bị ảnh hưởng bởi quyết định?
-- Ai sở hữu dữ liệu hoặc quy tắc?
-- Ai có thể cung cấp ví dụ lịch sử đáng tin cậy?
+- Who performs the work?
+- Who is accountable for the outcome?
+- Who approves exceptions?
+- Who is affected by the decision?
+- Who owns the data or rules?
+- Who can provide reliable historical examples?
 
-Ví dụ, quy tắc hủy đơn có thể cần đại diện chăm sóc khách hàng, vận hành kho, thanh toán và người sở hữu chính sách hoàn tiền. Nếu chỉ trao đổi với nhân viên chăm sóc khách hàng, đội có thể bỏ sót thời điểm kho đã bàn giao hàng hoặc khoản thanh toán đã được capture.
+For example, an order cancellation rule may require representatives from customer support, warehouse operations, payments, and the refund policy owner. If the team talks only with customer support, it may miss the moment when the warehouse has already handed off the package or when the payment has already been captured.
 
-### Không biến chuyên gia thành người duyệt mọi chi tiết kỹ thuật
+### Do Not Turn Experts into Approvers of Every Technical Detail
 
-Chuyên gia nghiệp vụ cần xác nhận ý nghĩa và chính sách nghiệp vụ. Họ không cần phê duyệt tên class, cấu trúc package hoặc cách triển khai repository nếu các quyết định đó không làm thay đổi quy tắc. Đội phát triển chịu trách nhiệm lựa chọn kỹ thuật và phải giải thích hệ quả nghiệp vụ khi lựa chọn đó ảnh hưởng đến người dùng hoặc quy trình.
+Domain experts need to confirm business meaning and policy. They do not need to approve class names, package structures, or repository implementations if those choices do not alter business rules. The development team is responsible for technical choices and must explain the business consequences whenever such a choice affects users or processes.
 
-## 3. Duy trì nhịp đối thoại thay vì tổ chức một buổi kickoff duy nhất
+## 3. Maintaining a Dialogue Cadence Instead of a Single Kickoff
 
-Nhịp cộng tác cần phù hợp với độ phức tạp và mức độ thay đổi của domain. Một số câu hỏi có thể được giải quyết trong một buổi workshop; những quy tắc khác chỉ lộ ra sau khi có prototype hoặc khi người dùng thử luồng mới.
+The collaboration cadence should match the complexity and rate of change of the domain. Some questions can be resolved in a single workshop; other rules only surface after a prototype exists or when users try a new flow.
 
-Một nhịp tham khảo:
+A reference cadence:
 
-| Nhịp | Hoạt động | Kết quả mong đợi |
+| Cadence | Activity | Expected Outcome |
 |---|---|---|
-| Hằng tuần hoặc theo iteration | Review ví dụ mới, quy tắc chưa rõ và thay đổi của mô hình | Câu hỏi được giải quyết trước khi code đi quá xa |
-| Trước một capability lớn | Workshop khám phá quy trình và ranh giới context | Bức tranh nghiệp vụ và các quyết định quan trọng |
-| Trong khi phát triển | Trao đổi ngắn khi gặp trường hợp chưa được mô hình giải thích | Giảm giả định và làm rõ acceptance criteria |
-| Khi có thay đổi chính sách | Phiên xác nhận tác động và ngày hiệu lực | Quyết định cập nhật được ghi nhận |
-| Sau khi đưa tính năng vào sử dụng | Quan sát phản hồi, lỗi vận hành và thao tác thủ công | Phát hiện khoảng cách giữa model và thực tế |
+| Weekly or per iteration | Review new examples, unclear rules, and model changes | Questions are resolved before code drifts too far |
+| Before a major capability | Workshop to explore processes and context boundaries | Business overview and key decisions |
+| During development | Short check-ins when encountering cases the model does not explain | Fewer assumptions and clearer acceptance criteria |
+| When policies change | Impact and effective-date confirmation session | Updated decisions recorded |
+| After releasing a feature | Observe feedback, operational errors, and manual workarounds | Gaps detected between the model and reality |
 
-Đây là gợi ý, không phải lịch cứng. Một nhóm có thể tổ chức office hour mỗi tuần, trao đổi bất đồng bộ hằng ngày và workshop sâu mỗi tháng. Điều quan trọng là câu hỏi có đường đến người trả lời và quyết định có đường quay lại mô hình, test và tài liệu.
+This is a suggestion, not a rigid schedule. A team might hold weekly office hours, asynchronous daily Q&A, and monthly deep-dive workshops. What matters is that questions have a clear path to someone who can answer them, and decisions have a clear path back into the model, tests, and documentation.
 
-### Đưa câu hỏi đến đúng thời điểm
+### Raising Questions at the Right Time
 
-Không nên đợi đến cuối iteration mới hỏi một quy tắc có thể làm thay đổi thiết kế. Khi phát hiện một điểm chưa rõ, hãy ghi lại ngay với:
+Do not wait until the end of an iteration to ask about a rule that could change the design. When an ambiguity is discovered, record it immediately with:
 
-- tình huống đã quan sát;
-- câu hỏi cần xác nhận;
-- quyết định nào đang bị chặn;
-- người có thể trả lời;
-- thời điểm cần câu trả lời;
-- hệ quả nếu tạm thời dùng một giả định.
+- the observed situation;
+- the question needing confirmation;
+- which decision is blocked;
+- who can answer it;
+- when the answer is needed;
+- the consequence of temporarily using an assumption.
 
-Câu hỏi rõ giúp chuyên gia chuẩn bị câu trả lời mà không cần đọc toàn bộ code hoặc tài liệu kỹ thuật.
+Clear questions help experts prepare answers without having to read through code or technical documents.
 
-## 4. Chuẩn bị một buổi trao đổi có mục tiêu
+## 4. Preparing a Goal-Oriented Session
 
-Một buổi họp không nên bắt đầu bằng câu “Anh/chị hãy mô tả toàn bộ nghiệp vụ”. Phạm vi quá rộng khiến người tham gia kể nhiều thông tin nhưng nhóm khó chuyển thành quyết định cụ thể.
+A meeting should never start with “Could you describe the entire business?” Too broad a scope causes participants to share lots of information that the team struggles to turn into concrete decisions.
 
-### Trước buổi trao đổi
+### Before the Session
 
-Người điều phối nên chuẩn bị:
+The facilitator should prepare:
 
-1. **Mục tiêu:** sau buổi này cần hiểu hoặc quyết định điều gì?
-2. **Phạm vi:** quy trình, vai trò hoặc tình huống nào sẽ được thảo luận?
-3. **Người tham gia:** ai có trải nghiệm hoặc thẩm quyền phù hợp?
-4. **Ví dụ:** một giao dịch thật đã hoàn thành, một trường hợp thất bại và một ngoại lệ.
-5. **Câu hỏi:** các điểm mơ hồ hoặc giả định cần kiểm tra.
-6. **Artifact:** sơ đồ, event list, model sketch hoặc acceptance example đủ để mọi người cùng nhìn.
-7. **Đầu ra:** quyết định, câu hỏi mở, owner và thời hạn xử lý.
+1. **Goal:** what needs to be understood or decided by the end of this session?
+2. **Scope:** which process, role, or scenario will be discussed?
+3. **Participants:** who has the right experience or authority?
+4. **Examples:** one real completed transaction, one failed case, and one exception.
+5. **Questions:** ambiguities or assumptions to verify.
+6. **Artifacts:** a diagram, event list, model sketch, or acceptance example clear enough for everyone to look at together.
+7. **Outputs:** decisions, open questions, owners, and due dates.
 
-### Agenda mẫu cho phiên 60 phút
+### Sample Agenda for a 60-Minute Session
 
-| Thời lượng | Hoạt động |
+| Duration | Activity |
 |---:|---|
-| 5 phút | Nêu mục tiêu và phạm vi |
-| 10 phút | Chuyên gia kể một tình huống thực tế từ đầu đến cuối |
-| 15 phút | Làm rõ quyết định, điều kiện và ngoại lệ |
-| 15 phút | Cùng vẽ quy trình, event hoặc model |
-| 10 phút | Thử mô hình với một tình huống khác |
-| 5 phút | Đọc lại kết luận, câu hỏi mở và người chịu trách nhiệm |
+| 5 min | State the goal and scope |
+| 10 min | Expert walks through one real scenario from start to finish |
+| 15 min | Clarify decisions, conditions, and exceptions |
+| 15 min | Collaboratively sketch the process, events, or model |
+| 10 min | Test the model against a different scenario |
+| 5 min | Recap conclusions, open questions, and owners |
 
-Nếu chủ đề cần khám phá sâu hơn, hãy chia thành nhiều phiên có mục tiêu nhỏ. Không cần cố hoàn tất mọi quyết định trong một cuộc họp.
+If a topic requires deeper exploration, split it into multiple sessions with smaller goals. There is no need to force every decision into one meeting.
 
-### Bắt đầu từ một trường hợp cụ thể
+### Start from a Concrete Case
 
-Thay vì hỏi “Quy trình hoàn tiền hoạt động thế nào?”, hãy hỏi:
+Instead of asking “How does the refund process work?”, ask:
 
-- “Hãy kể về lần hoàn tiền gần nhất.”
-- “Ai đã yêu cầu hoàn tiền?”
-- “Điều gì khiến yêu cầu được chấp nhận?”
-- “Hàng đã được giao chưa?”
-- “Tiền đã được capture hay chỉ authorize?”
-- “Ai xác nhận số tiền được hoàn?”
-- “Có trường hợp nào một phần tiền được hoàn không?”
-- “Khách được thông báo ở thời điểm nào?”
+- “Tell me about the most recent refund.”
+- “Who requested the refund?”
+- “What made the request eligible?”
+- “Had the goods been delivered yet?”
+- “Was the payment captured or only authorized?”
+- “Who confirmed the refund amount?”
+- “Are there cases where only a partial amount is refunded?”
+- “At what point is the customer notified?”
 
-Một câu chuyện cụ thể thường làm lộ ra nhiều quy tắc hơn một mô tả chung chung.
+A specific story usually reveals far more rules than a general description.
 
-## 5. Hỏi để khám phá quy tắc, không chỉ ghi lại câu trả lời
+## 5. Asking to Discover Rules, Not Just Record Answers
 
-Câu hỏi tốt mở ra tình huống và quyết định. Câu hỏi đóng có thể hữu ích để xác nhận, nhưng nếu dùng quá sớm, người trả lời chỉ chọn Có/Không mà không giải thích ngữ cảnh.
+Good questions open up scenarios and decisions. Closed questions can be useful for confirmation, but if used too early, respondents simply answer Yes/No without explaining the context.
 
-### Nhóm câu hỏi nên dùng
+### Question Categories to Use
 
-| Nhóm | Ví dụ |
+| Category | Example |
 |---|---|
-| Quy trình | Điều gì xảy ra trước và sau bước này? |
-| Tác nhân | Ai khởi tạo, ai phê duyệt, ai chịu trách nhiệm? |
-| Điều kiện | Khi nào thao tác được phép hoặc bị từ chối? |
-| Ngoại lệ | Lần gần nhất quy trình không diễn ra như thường lệ là khi nào? |
-| Thời gian | Thời điểm nào quyết định hạn, ngày hiệu lực hoặc cut-off? |
-| Dữ liệu | Giá trị nào cần giữ nguyên để giải thích giao dịch? |
-| Ownership | Ai có quyền sửa hoặc xác nhận thông tin này? |
-| Ranh giới | Bộ phận khác dùng từ này với cùng ý nghĩa không? |
-| Mức độ ưu tiên | Nếu không thể đáp ứng mọi điều kiện, điều gì quan trọng nhất? |
-| Bằng chứng | Có hồ sơ, ví dụ hoặc báo cáo nào thể hiện tình huống này? |
+| Process | What happens before and after this step? |
+| Actors | Who initiates, who approves, and who is accountable? |
+| Conditions | When is the action allowed or rejected? |
+| Exceptions | When was the last time the process did not follow the usual path? |
+| Time | What moment determines deadlines, effective dates, or cut-offs? |
+| Data | Which values must remain immutable to explain the transaction? |
+| Ownership | Who has the right to edit or confirm this information? |
+| Boundaries | Does another department use this term with the same meaning? |
+| Priority | If not every condition can be met, what matters most? |
+| Evidence | Is there a record, example, or report demonstrating this case? |
 
-### Dùng câu hỏi “điều gì xảy ra nếu…”
+### Using “What If…” Questions
 
-Các câu hỏi giả định giúp thử độ bền của quy tắc:
+Hypothetical questions test the resilience of rules:
 
-- Nếu khách yêu cầu hủy sau khi kho đã đóng gói thì sao?
-- Nếu thanh toán được xác nhận nhưng phản hồi đến muộn thì sao?
-- Nếu một phần đơn hàng đã giao thì chính sách hoàn tiền áp dụng thế nào?
-- Nếu khách đổi địa chỉ sau khi tạo nhãn vận chuyển thì sao?
-- Nếu hai nhân viên cùng xử lý một yêu cầu thì ai có quyền quyết định?
+- What if the customer requests cancellation after the warehouse has packed the order?
+- What if payment is confirmed, but the response arrives late?
+- What if part of the order has already been delivered—how does the refund policy apply?
+- What if the customer changes the address after the shipping label has been created?
+- What if two staff members handle the same request—who has the authority to decide?
 
-Mục tiêu không phải tạo ra mọi tình huống tưởng tượng. Hãy chọn những trường hợp có khả năng xảy ra hoặc hậu quả lớn.
+The goal is not to invent every imaginable scenario. Choose cases that are likely to occur or carry significant impact.
 
-### Hỏi về lý do và mục đích
+### Asking About Reasons and Purpose
 
-Một quy tắc chỉ được mô tả bằng câu “hệ thống phải làm vậy” có thể chưa đủ. Hãy hỏi tại sao:
+A rule described solely as “the system has to do it that way” may not be enough. Ask why:
 
-- Vì luật hoặc hợp đồng yêu cầu?
-- Vì giới hạn của nhà cung cấp?
-- Vì giảm rủi ro gian lận?
-- Vì chính sách dịch vụ?
-- Vì thao tác vận hành hiện tại?
+- Is it required by law or contract?
+- Is it due to a supplier limitation?
+- Is it to reduce fraud risk?
+- Is it a service policy?
+- Is it due to current operational workflow?
 
-Biết lý do giúp phân biệt invariant bắt buộc với quy ước có thể thay đổi. Nó cũng giúp đội đánh giá tác động khi chính sách thay đổi.
+Knowing the reason helps distinguish mandatory invariants from changeable conventions. It also helps the team assess impact when policies change.
 
-## 6. Kể chuyện nghiệp vụ và Event Storming
+## 6. Domain Storytelling and Event Storming
 
-Domain Storytelling và Event Storming là hai kỹ thuật hữu ích để nhiều vai trò cùng nhìn vào một quy trình. Chúng không thay thế đối thoại; chúng tạo một bề mặt chung để đối thoại cụ thể hơn.
+Domain Storytelling and Event Storming are two useful techniques for letting multiple roles look at the same process together. They do not replace dialogue; they create a shared surface that makes dialogue more concrete.
 
 ### Domain Storytelling
 
-Người tham gia kể một quy trình theo góc nhìn của tác nhân:
+Participants tell a process from the perspective of actors:
 
-- Ai thực hiện hành động?
-- Họ làm gì?
-- Họ tác động lên đối tượng nào?
-- Thông tin nào được tạo hoặc sử dụng?
-- Điều gì xảy ra tiếp theo?
+- Who performs the action?
+- What do they do?
+- Which object do they act upon?
+- What information is created or used?
+- What happens next?
 
-Ví dụ:
+Example:
 
 ~~~text
-Khách hàng
+Customer
    |
-   | gửi yêu cầu đặt hàng
+   | submits order request
    v
-Nhân viên bán hàng
+Salesperson
    |
-   | kiểm tra điều kiện bán
+   | checks sales conditions
    v
-Đơn hàng
+Order
    |
-   | yêu cầu giữ hàng
+   | requests stock reservation
    v
-Nhân viên kho
+Warehouse staff
    |
-   | xác nhận số lượng được giữ
+   | confirms reserved quantity
    v
-Đơn hàng được xác nhận
+Order is confirmed
 ~~~
 
-Sau khi vẽ, hãy hỏi chuyên gia về ngoại lệ: thiếu hàng, khách thay đổi yêu cầu, đơn bị giữ để kiểm tra hoặc kho không phản hồi.
+After sketching, ask experts about exceptions: insufficient stock, customer changing the request, order held for review, or warehouse not responding.
 
 ### Event Storming
 
-Event Storming thường bắt đầu từ các sự kiện nghiệp vụ đã xảy ra, dùng tên ở dạng quá khứ:
+Event Storming typically starts with business events that have occurred, named in the past tense:
 
 - OrderPlaced
 - StockReserved
@@ -249,7 +249,7 @@ Event Storming thường bắt đầu từ các sự kiện nghiệp vụ đã x
 - ShipmentDispatched
 - RefundIssued
 
-Sau đó nhóm khám phá command, actor, policy, aggregate và hệ thống bên ngoài liên quan.
+The group then explores the related commands, actors, policies, aggregates, and external systems.
 
 ~~~mermaid
 flowchart LR
@@ -263,440 +263,440 @@ flowchart LR
     H --> I[OrderConfirmed]
 ~~~
 
-Sơ đồ này chỉ là một giả thuyết ban đầu. Chuyên gia cần xác nhận liệu thanh toán diễn ra trước hay sau giữ hàng, trường hợp authorize thất bại được xử lý thế nào và ai chịu trách nhiệm giải phóng reservation.
+This diagram is only an initial hypothesis. Experts must confirm whether payment occurs before or after stock reservation, how failed authorization is handled, and who is responsible for releasing the reservation.
 
-### Dùng màu sắc hoặc ký hiệu để tách loại thông tin
+### Using Colors or Notation to Separate Information Types
 
-Trong một workshop, có thể quy ước:
+In a workshop, a convention can be agreed upon:
 
-- Event: điều đã xảy ra.
-- Command: yêu cầu thực hiện hành động.
-- Actor: người hoặc hệ thống khởi tạo.
-- Policy: quy tắc phản ứng với một event.
-- Aggregate: nơi bảo vệ một nhóm invariant.
-- External system: hệ thống ngoài ranh giới đang khảo sát.
-- Hotspot: điểm chưa rõ hoặc có tranh luận.
+- Event: something that has happened.
+- Command: a request to perform an action.
+- Actor: the person or system initiating it.
+- Policy: a rule that reacts to an event.
+- Aggregate: where a group of invariants is protected.
+- External system: a system outside the boundary under exploration.
+- Hotspot: an unclear or debated point.
 
-Màu sắc chỉ giúp quan sát. Giá trị thật nằm ở câu hỏi và ví dụ được thảo luận tại từng hotspot.
+Colors only aid visual scanning. The real value lies in the questions and examples discussed at each hotspot.
 
-## 7. Example Mapping: kiểm chứng quy tắc bằng ví dụ
+## 7. Example Mapping: Validating Rules with Examples
 
-Example Mapping phù hợp khi một user story hoặc use case có nhiều điều kiện. Nhóm tách:
+Example Mapping works well when a user story or use case has many conditions. The group separates:
 
-- **Story:** mục tiêu hoặc hành vi đang được xem xét.
-- **Rules:** các quy tắc chi phối hành vi.
-- **Examples:** tình huống cụ thể chứng minh cách áp dụng quy tắc.
-- **Questions:** điểm chưa được xác định.
+- **Story:** the goal or behavior under review.
+- **Rules:** the rules governing the behavior.
+- **Examples:** concrete situations proving how the rules apply.
+- **Questions:** points not yet determined.
 
-Ví dụ story: “Khách có thể hủy đơn trước khi đơn được bàn giao cho đơn vị vận chuyển.”
+Example story: “A customer can cancel an order before it is handed over to the carrier.”
 
-| Loại | Nội dung |
+| Type | Content |
 |---|---|
-| Story | Hủy đơn |
-| Rule 1 | Đơn chưa bàn giao vận chuyển có thể được yêu cầu hủy |
-| Example | Đơn ở trạng thái PLACED, chưa tạo shipment: hủy được |
-| Rule 2 | Đơn đã bàn giao vận chuyển cần quy trình trả hàng |
-| Example | Shipment đã DISPATCHED: không dùng thao tác hủy thông thường |
-| Rule 3 | Nếu đã thu tiền, cần tạo yêu cầu hoàn tiền |
-| Example | Payment CAPTURED: OrderCancelled và RefundRequested có thể xuất hiện |
-| Question | Nếu chỉ một phần hàng đã bàn giao thì xử lý theo từng dòng hay toàn đơn? |
+| Story | Cancel order |
+| Rule 1 | An order not yet handed over to shipping can be requested for cancellation |
+| Example | Order in PLACED status, no shipment created yet: can be cancelled |
+| Rule 2 | An order already handed over to shipping requires a return process |
+| Example | Shipment already DISPATCHED: normal cancellation action cannot be used |
+| Rule 3 | If payment has already been collected, a refund request must be created |
+| Example | Payment CAPTURED: OrderCancelled and RefundRequested may appear |
+| Question | If only part of the items has been handed over, is it handled per line or for the whole order? |
 
-Nếu một story tạo ra quá nhiều rule và câu hỏi chưa giải quyết, có thể story đang quá rộng hoặc cần một phiên khám phá riêng. Không nên biến mọi câu hỏi thành acceptance criteria bằng cách tự đoán câu trả lời.
+If a story generates too many rules and unresolved questions, the story may be too broad or need a separate discovery session. Never turn every question into acceptance criteria by guessing the answer yourself.
 
-### Ví dụ giúp biến từ ngữ chung thành quy tắc kiểm thử được
+### Examples Turn Vague Wording into Testable Rules
 
-“Đơn hợp lệ” là một cụm từ mơ hồ. Hãy yêu cầu ví dụ:
+“Valid order” is an ambiguous phrase. Ask for examples:
 
-- Đơn có một sản phẩm hết hàng có hợp lệ không?
-- Đơn có địa chỉ chưa xác minh có hợp lệ không?
-- Đơn có thanh toán pending có được xác nhận không?
-- Đơn có tổng tiền bằng 0 do voucher có hợp lệ không?
+- Is an order valid if one item is out of stock?
+- Is an order valid if the address is unverified?
+- Can an order with a pending payment be confirmed?
+- Is an order with a zero total due to a voucher valid?
 
-Mỗi câu trả lời có thể làm lộ một quy tắc, một ngoại lệ hoặc một khái niệm riêng trong model.
+Each answer can reveal a rule, an exception, or a distinct concept in the model.
 
-## 8. Xây dựng Ubiquitous Language cùng chuyên gia
+## 8. Building the Ubiquitous Language with Experts
 
-Ubiquitous Language là ngôn ngữ chung được dùng nhất quán trong trao đổi nghiệp vụ, mô hình, code và tài liệu trong một Bounded Context. Nó không phải một danh sách thuật ngữ được tạo riêng bởi đội phát triển rồi gửi chuyên gia ký.
+Ubiquitous Language is the shared language used consistently across business discussions, the model, code, and documentation within a Bounded Context. It is not a glossary created in isolation by the development team and sent to experts for sign-off.
 
-### Thuật ngữ phải được xác nhận bằng ví dụ
+### Terms Must Be Confirmed with Examples
 
-Giả sử nhóm dùng từ “đơn đã xác nhận”. Chuyên gia có thể hiểu đó là:
+Suppose the group uses the phrase “confirmed order.” Experts might understand it as:
 
-- khách đã xác nhận đặt hàng;
-- kho đã giữ đủ hàng;
-- thanh toán đã được authorize;
-- nhân viên đã duyệt đơn.
+- the customer has confirmed placing the order;
+- the warehouse has reserved enough stock;
+- the payment has been authorized;
+- a staff member has approved the order.
 
-Bốn nghĩa này dẫn đến các trạng thái và event khác nhau. Hãy hỏi “Điều gì phải đúng trước khi anh/chị gọi đơn là đã xác nhận?” và “Có thể cho ví dụ đơn đã xác nhận nhưng chưa thanh toán không?”
+These four meanings lead to different states and events. Ask “What must be true before you call an order confirmed?” and “Can you give an example of a confirmed order that has not been paid yet?”
 
-### Glossary cần ghi cả ngữ cảnh và ranh giới
+### The Glossary Must Record Context and Boundaries
 
-| Thuật ngữ | Định nghĩa trong context | Ví dụ | Ghi chú |
+| Term | Definition in Context | Example | Notes |
 |---|---|---|---|
-| Order | Cam kết mua hàng do Sales quản lý | ORD-1001 được tạo sau checkout | Không đồng nghĩa Shipment |
-| Reservation | Lượng hàng được Inventory giữ trong thời hạn | 2 sản phẩm giữ đến 15:30 | Có lifecycle riêng |
-| Authorization | Khoản tiền được Payment provider cho phép thu | PAY-101 được authorize | Chưa đồng nghĩa đã capture |
-| Capture | Khoản tiền được ghi nhận thu | PaymentCaptured | Có thể xảy ra sau authorization |
-| Dispatch | Hàng được bàn giao cho đơn vị vận chuyển | ShipmentDispatched | Khác với tạo nhãn |
+| Order | Purchase commitment managed by Sales | ORD-1001 created after checkout | Not synonymous with Shipment |
+| Reservation | Quantity held by Inventory for a limited duration | 2 units held until 15:30 | Has its own lifecycle |
+| Authorization | Amount approved for collection by the Payment provider | PAY-101 authorized | Not yet synonymous with captured |
+| Capture | Amount recorded as collected | PaymentCaptured | Can occur after authorization |
+| Dispatch | Goods handed over to the shipping carrier | ShipmentDispatched | Distinct from label creation |
 
-Glossary nên ghi:
-- thuật ngữ chuẩn;
-- định nghĩa ngắn;
-- context sở hữu;
-- thuật ngữ dễ nhầm;
-- ví dụ và phản ví dụ;
-- người xác nhận;
-- ngày cập nhật nếu định nghĩa thay đổi.
+A glossary should record:
+- standard term;
+- short definition;
+- owning context;
+- easily confused terms;
+- examples and counterexamples;
+- confirmer;
+- update date if the definition changes.
 
-### Một từ có thể có nghĩa khác ở context khác
+### A Word Can Have Different Meanings in Different Contexts
 
-Không cần ép toàn tổ chức dùng một định nghĩa duy nhất cho mọi từ. “Customer” trong Sales có thể là người mua và hồ sơ thương mại; trong Billing có thể là pháp nhân nhận hóa đơn; trong Support có thể là người liên hệ. Context Map cần làm rõ các quan hệ và cách chuyển đổi giữa các mô hình.
+There is no need to force the entire organization to use a single definition for every word. “Customer” in Sales may be the buyer and commercial profile; in Billing it may be the legal entity receiving invoices; in Support it may be the contact person. The Context Map should clarify the relationships and translations between models.
 
-Nếu một thuật ngữ được dùng khác nhau, hãy ghi rõ phạm vi thay vì tạo một định nghĩa tổng quát làm mất khác biệt.
+If a term is used differently, state its scope explicitly instead of crafting a generic definition that erases important differences.
 
-### Không nhầm từ viết trong code với Ubiquitous Language
+### Do Not Confuse Words in Code with Ubiquitous Language
 
-Một class tên Customer không tự chứng minh model đã có ngôn ngữ chung. Điều quan trọng là chuyên gia cũng hiểu và dùng khái niệm đó với cùng ý nghĩa trong context tương ứng. Nếu code gọi là “Fulfillment” nhưng nhân viên chỉ hiểu “chuẩn bị giao hàng”, nhóm cần thảo luận xem đó là cùng một khái niệm hay có nhiều bước khác nhau.
+A class named `Customer` does not by itself prove the model has a shared language. What matters is that experts also understand and use that concept with the same meaning within the corresponding context. If code calls it “Fulfillment” while staff only understand “preparing for delivery,” the team should discuss whether those are the same concept or multiple distinct steps.
 
-## 9. Đối thoại để khám phá Strategic Design
+## 9. Dialogue to Explore Strategic Design
 
-Các cuộc trao đổi không chỉ giúp làm rõ field và rule của một entity. Chúng còn giúp xác định Subdomain, Bounded Context và Context Map.
+Conversations do more than clarify fields and rules of an entity. They also help identify Subdomains, Bounded Contexts, and the Context Map.
 
-### Khám phá Subdomain
+### Exploring Subdomains
 
-Hỏi về mục tiêu và năng lực nghiệp vụ:
+Ask about business goals and capabilities:
 
-- Tổ chức tạo ra giá trị chính bằng hoạt động nào?
-- Năng lực nào tạo khác biệt cạnh tranh?
-- Hoạt động nào là cần thiết nhưng có thể mua hoặc thuê ngoài?
-- Hoạt động nào có quy tắc ổn định và phổ biến?
-- Nếu hoạt động này thất bại, tác động đến doanh nghiệp là gì?
+- Which activities generate the organization’s primary value?
+- Which capabilities create competitive differentiation?
+- Which activities are necessary but can be bought or outsourced?
+- Which activities have stable, standard rules?
+- If this activity fails, what is the business impact?
 
-Câu trả lời giúp phân biệt Core, Supporting và Generic Subdomain. Không nên phân loại chỉ dựa trên tên phòng ban hoặc sơ đồ tổ chức.
+The answers help distinguish Core, Supporting, and Generic Subdomains. Classification should not rely solely on department names or org charts.
 
-### Khám phá Bounded Context
+### Exploring Bounded Contexts
 
-Hỏi về sự nhất quán của ngôn ngữ và mô hình:
+Ask about consistency of language and models:
 
-- Một thuật ngữ có cùng định nghĩa ở các nhóm không?
-- Ai chịu trách nhiệm thay đổi quy tắc?
-- Có lifecycle khác nhau cho cùng một khái niệm không?
-- Một nhóm có thể thay đổi mô hình mà không cần nhóm khác phê duyệt không?
-- Dữ liệu nào được trao đổi qua ranh giới và vì mục đích gì?
+- Does a term share the same definition across teams?
+- Who is responsible for changing rules?
+- Are there different lifecycles for the same concept?
+- Can one team change its model without approval from another team?
+- What data is exchanged across boundaries and for what purpose?
 
-Dấu hiệu quan trọng của một context không chỉ là một service hay database riêng. Đó là phạm vi trong đó một mô hình và ngôn ngữ có ý nghĩa nhất quán.
+The key indicator of a context is not just a separate service or database. It is the boundary within which a model and language have consistent meaning.
 
-### Khám phá Context Map
+### Exploring the Context Map
 
-Khi hai context trao đổi, hỏi:
+When two contexts interact, ask:
 
-- Context nào là upstream và context nào là downstream?
-- Ai kiểm soát hợp đồng tích hợp?
-- Downstream có phải thích nghi với mô hình upstream không?
-- Có cần Anti-Corruption Layer không?
-- Có một Published Language chung không?
-- Thay đổi schema được thông báo và tương thích thế nào?
+- Which context is upstream and which is downstream?
+- Who controls the integration contract?
+- Must downstream conform to the upstream model?
+- Is an Anti-Corruption Layer needed?
+- Is there a shared Published Language?
+- How are schema changes communicated and kept compatible?
 
-Đối thoại nên tập trung vào trách nhiệm và quyền quyết định. Một sơ đồ có mũi tên nhưng không có ownership và contract thường chưa đủ để hướng dẫn thiết kế.
+Dialogue should focus on responsibility and decision authority. A diagram with arrows but without ownership and contracts is rarely enough to guide design.
 
-## 10. Đối thoại để khám phá Tactical Design
+## 10. Dialogue to Explore Tactical Design
 
-Sau khi phạm vi context rõ hơn, tiếp tục trao đổi về các khái niệm trong mô hình.
+Once context boundaries are clearer, continue discussions about concepts inside the model.
 
 ### Entity
 
-Hỏi:
+Ask:
 
-- Điều gì làm đối tượng này vẫn là cùng một đối tượng qua thời gian?
-- ID được cấp khi nào?
-- Có thể đổi tên hoặc đổi thuộc tính mà vẫn là cùng entity không?
-- Ai có quyền tạo, sửa hoặc kết thúc lifecycle?
+- What keeps this object the same object over time?
+- When is the ID assigned?
+- Can its name or attributes change while remaining the same entity?
+- Who has the authority to create, modify, or end its lifecycle?
 
-Ví dụ, một Order vẫn là cùng đơn hàng khi địa chỉ giao hàng thay đổi. Điều đó gợi ý identity không nên phụ thuộc vào địa chỉ.
+For example, an Order remains the same order when the shipping address changes. That suggests identity should not depend on the address.
 
 ### Value Object
 
-Hỏi:
+Ask:
 
-- Giá trị này được xác định bằng những thuộc tính nào?
-- Hai giá trị bằng nhau khi nào?
-- Có đơn vị, currency, precision hoặc quy tắc chuẩn hóa không?
-- Giá trị có thể thay đổi sau khi tạo không?
+- Which attributes define this value?
+- When are two values equal?
+- Are there units, currencies, precision, or normalization rules?
+- Can the value change after creation?
 
-Ví dụ, Money cần amount và currency; chỉ so sánh amount là chưa đủ.
+For example, `Money` requires both amount and currency; comparing amount alone is insufficient.
 
-### Aggregate và invariant
+### Aggregate and Invariants
 
-Hỏi:
+Ask:
 
-- Những điều kiện nào phải luôn đúng sau một thao tác?
-- Có những cập nhật nào phải được kiểm soát cùng nhau?
-- Ai có quyền thay đổi trạng thái?
-- Có thể chấp nhận trạng thái tạm thời không nhất quán giữa các context không?
-- Một đối tượng con có thể được thay đổi độc lập không?
+- Which conditions must always hold true after an operation?
+- Which updates must be controlled together?
+- Who has the right to change state?
+- Can temporary inconsistency between contexts be tolerated?
+- Can a child object be modified independently?
 
-Ví dụ, tổng số lượng đã giữ không được vượt lượng có thể bán. Nếu Inventory chịu trách nhiệm invariant này, Order không nên tự sửa tồn kho bằng một bản sao cũ.
+For example, the total reserved quantity must not exceed sellable quantity. If Inventory is responsible for this invariant, Order should not directly mutate stock using a stale copy.
 
 ### Domain Event
 
-Hỏi:
+Ask:
 
-- Sự việc nào đã xảy ra và không còn là yêu cầu đang chờ?
-- Ai cần biết sự việc đó?
-- Sự kiện mang dữ liệu nào để consumer hiểu?
-- Thời điểm xảy ra và thời điểm ghi nhận có khác nhau không?
-- Có thể phát sự kiện trùng hoặc đến muộn không?
+- Which occurrence has already happened and is no longer a pending request?
+- Who needs to know about that occurrence?
+- What data must the event carry so consumers understand it?
+- Can the time of occurrence differ from the time of recording?
+- Could duplicate or out-of-order events be emitted?
 
-Tên event nên mô tả fact ở quá khứ, ví dụ StockReserved hoặc PaymentCaptured, thay vì tên chung như UpdateStatus.
+Event names should describe a past-tense fact, such as `StockReserved` or `PaymentCaptured`, rather than generic names like `UpdateStatus`.
 
-## 11. Xác thực mô hình bằng tình huống thực tế
+## 11. Validating the Model with Real-World Scenarios
 
-Một mô hình không nên được xác nhận chỉ bằng cách nhìn sơ đồ và nói “trông hợp lý”. Hãy đưa mô hình trở lại các tình huống:
+A model should not be approved just by looking at a diagram and saying “looks reasonable.” Bring the model back to concrete scenarios:
 
-1. Một trường hợp bình thường.
-2. Một trường hợp biên.
-3. Một trường hợp thất bại.
-4. Một trường hợp ngoại lệ cần người phê duyệt.
-5. Một trường hợp có thay đổi chính sách theo thời gian.
+1. A normal case.
+2. A boundary case.
+3. A failure case.
+4. An exception requiring human approval.
+5. A case involving a policy change over time.
 
-Ví dụ với quy tắc giữ hàng:
+Example for stock reservation rules:
 
-| Scenario | Câu hỏi xác thực |
+| Scenario | Validation Question |
 |---|---|
-| Đủ hàng | Inventory tạo reservation khi nào? |
-| Không đủ hàng | Có giữ một phần hay từ chối toàn bộ? |
-| Reservation hết hạn | Ai phát hiện và giải phóng? |
-| Khách hủy đơn | Reservation được release theo command hay tự hết hạn? |
-| Hai đơn cùng tranh một sản phẩm | Invariant được bảo vệ ở đâu? |
+| Sufficient stock | When does Inventory create the reservation? |
+| Insufficient stock | Is partial reservation allowed or is the entire request rejected? |
+| Reservation expires | Who detects and releases it? |
+| Customer cancels order | Is the reservation released via command or allowed to expire automatically? |
+| Two orders contend for the same item | Where is the invariant protected? |
 
-Nếu mô hình không trả lời được một scenario, ghi lại câu hỏi. Đừng lấp chỗ trống bằng một giả định không có owner.
+If the model cannot answer a scenario, record the question. Do not fill the gap with an unowned assumption.
 
-### Dùng test như một công cụ đối thoại
+### Using Tests as a Dialogue Tool
 
-Acceptance example hoặc domain test có thể giúp chuyên gia phản hồi cụ thể:
+Acceptance examples or domain tests can help experts give concrete feedback:
 
 ~~~text
-Given Inventory có 5 đơn vị có thể bán
-When hai đơn đồng thời yêu cầu giữ 4 đơn vị
-Then tổng số lượng được xác nhận giữ không vượt quá 5
-And ít nhất một yêu cầu phải bị từ chối hoặc chỉ được giữ một phần
+Given Inventory has 5 sellable units
+When two concurrent orders each request to reserve 4 units
+Then total confirmed reserved quantity does not exceed 5
+And at least one request must be rejected or only partially reserved
 ~~~
 
-Chuyên gia xác nhận phần kết quả nghiệp vụ; đội phát triển xác định cơ chế kỹ thuật bảo vệ invariant. Test làm cho thảo luận có thể lặp lại khi model thay đổi.
+Experts confirm the business outcome; the development team determines the technical mechanism to protect the invariant. Tests make discussions repeatable as the model evolves.
 
-## 12. Ghi nhận quyết định và câu hỏi mở
+## 12. Recording Decisions and Open Questions
 
-Đối thoại thường tạo ra nhiều thông tin hơn những gì nhóm có thể quyết định ngay. Nếu không ghi nhận, cùng một câu hỏi sẽ được thảo luận lại và những giả định tạm thời có thể bị coi nhầm là sự thật.
+Dialogue often generates more information than the team can decide immediately. Without recording it, the same questions will be debated again and temporary assumptions may be mistaken for facts.
 
 ### Decision Log
 
-Một decision log có thể có cấu trúc:
+A decision log can have this structure:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| ID | Mã quyết định |
-| Date | Ngày quyết định |
-| Context | Bounded Context liên quan |
-| Question | Câu hỏi cần giải quyết |
-| Decision | Quyết định đã được xác nhận |
-| Rationale | Lý do và bằng chứng |
-| Owner | Người có thẩm quyền xác nhận |
-| Consequence | Tác động đến model, workflow hoặc integration |
-| Review trigger | Sự kiện khiến cần xem xét lại |
+| ID | Decision identifier |
+| Date | Decision date |
+| Context | Related Bounded Context |
+| Question | Question to resolve |
+| Decision | Confirmed decision |
+| Rationale | Reason and evidence |
+| Owner | Person with authority to confirm |
+| Consequence | Impact on model, workflow, or integration |
+| Review trigger | Event prompting reconsideration |
 
-Ví dụ:
+Example:
 
 ~~~text
 Decision: ORD-DEC-014
 Context: Order
-Question: Có thể hủy đơn sau khi shipment được dispatch không?
-Decision: Không dùng thao tác Cancel Order thông thường.
-          Chuyển sang Return Request.
-Rationale: Hàng đã được bàn giao cho carrier.
+Question: Can an order be cancelled after the shipment is dispatched?
+Decision: Do not use the standard Cancel Order operation.
+          Transition to a Return Request instead.
+Rationale: Goods have already been handed over to the carrier.
 Owner: Order Operations
-Consequence: Order và Return có lifecycle riêng.
-Review trigger: Thay đổi hợp đồng với carrier.
+Consequence: Order and Return have separate lifecycles.
+Review trigger: Change in carrier contract.
 ~~~
 
-Decision log nên ghi cả lý do và điều kiện xem xét lại. Một quyết định có thể đúng trong chính sách hiện tại nhưng không phải chân lý vĩnh viễn.
+The decision log should record both the rationale and revisit conditions. A decision may hold under current policy without being an eternal truth.
 
 ### Assumption Log
 
-Nếu chưa có câu trả lời, ghi rõ giả định:
+If no answer is available yet, record the assumption explicitly:
 
 ~~~text
-ASSUMPTION: Reservation hết hạn sau 15 phút.
-STATUS: Chưa được Inventory Owner xác nhận.
-IMPACT: Checkout có thể báo hết hàng sớm hoặc giữ hàng quá lâu.
+ASSUMPTION: Reservation expires after 15 minutes.
+STATUS: Not yet confirmed by Inventory Owner.
+IMPACT: Checkout may show out-of-stock prematurely or hold stock too long.
 OWNER TO CONFIRM: Inventory Operations.
-REVIEW BY: Trước khi hoàn tất luồng checkout.
+REVIEW BY: Before completing the checkout flow.
 ~~~
 
-Giả định phải có trạng thái và owner. Khi được xác nhận, chuyển nó thành quyết định hoặc rule. Khi bị bác bỏ, cập nhật model và test liên quan.
+An assumption must have a status and an owner. Once confirmed, convert it into a decision or rule. When disproven, update the model and related tests.
 
-### Phân biệt decision, assumption và open question
+### Distinguishing Decisions, Assumptions, and Open Questions
 
-- Decision: đã được người có thẩm quyền xác nhận.
-- Assumption: tạm dùng để tiếp tục nhưng chưa có bằng chứng đủ.
-- Open question: câu hỏi chưa có phương án hoặc chưa rõ người quyết định.
-- Observation: điều nhóm đã thấy trong dữ liệu hoặc quy trình thực tế.
+- Decision: confirmed by a person with authority.
+- Assumption: temporarily used to move forward without sufficient evidence yet.
+- Open question: a question without an option yet or without a clear decision maker.
+- Observation: something the team saw in real data or actual processes.
 
-Không ghi tất cả dưới nhãn “requirement”. Chúng có mức độ tin cậy khác nhau.
+Do not label all of these as “requirements.” They carry different levels of certainty.
 
-## 13. Tài liệu sống hỗ trợ đối thoại
+## 13. Living Documentation That Supports Dialogue
 
-Tài liệu có ích khi nó giúp mọi người cùng hiểu và kiểm tra mô hình. Tài liệu không thể thay thế trao đổi, nhưng nó giúp giữ lại kết quả của trao đổi.
+Documentation is useful when it helps everyone share understanding and inspect the model. Documentation cannot replace conversation, but it preserves the outcomes of conversation.
 
-Một bộ tài liệu gọn có thể gồm:
+A lean documentation set may include:
 
-| Artifact | Mục đích | Ai thường cập nhật |
+| Artifact | Purpose | Typical Maintainer |
 |---|---|---|
-| Domain Glossary | Thuật ngữ và định nghĩa theo context | Chuyên gia và modeler |
-| Process Story / Workflow | Cách quy trình diễn ra qua ví dụ | Operator và facilitator |
-| Event Catalog | Các fact nghiệp vụ được công bố | Domain team |
-| Context Map | Quan hệ giữa các context | Architect và context owners |
-| Decision Log | Quyết định và lý do | Người điều phối / decision owner |
-| Assumption & Question Log | Điểm chưa xác nhận | Người phụ trách discovery |
-| Example / Acceptance Criteria | Quy tắc có thể kiểm thử | Chuyên gia, tester, developer |
-| Model Diagram | Entity, VO, aggregate và quan hệ | Domain team |
+| Domain Glossary | Terms and definitions by context | Experts and modelers |
+| Process Story / Workflow | How processes unfold through examples | Operators and facilitators |
+| Event Catalog | Published business facts | Domain team |
+| Context Map | Relationships between contexts | Architects and context owners |
+| Decision Log | Decisions and rationale | Facilitator / decision owner |
+| Assumption & Question Log | Unconfirmed items | Discovery lead |
+| Example / Acceptance Criteria | Testable rules | Experts, testers, developers |
+| Model Diagram | Entities, VOs, aggregates, and relationships | Domain team |
 
-### Ghi đúng mức cần thiết
+### Record Only What Is Needed
 
-Không cần viết biên bản dài sau mọi cuộc họp. Hãy ưu tiên:
-- định nghĩa mới hoặc thay đổi;
-- quyết định có tác động;
-- ví dụ làm rõ rule;
-- câu hỏi chưa giải quyết;
-- người chịu trách nhiệm và thời điểm xem lại.
+There is no need to write lengthy minutes after every meeting. Prioritize:
+- new or changed definitions;
+- impactful decisions;
+- examples clarifying rules;
+- unresolved questions;
+- responsible owners and review dates.
 
-Một ghi chú ngắn nhưng có owner và trạng thái hữu ích hơn một tài liệu dài không ai biết còn đúng hay không.
+A short note with an owner and status is more useful than a long document that nobody knows is still accurate.
 
-### Liên kết tài liệu với code và test
+### Linking Documentation to Code and Tests
 
-Khi có thể, dùng ID ổn định để liên kết:
-- decision ID trong pull request hoặc issue;
-- event name trong Event Catalog;
-- example ID trong acceptance test;
-- context name trong package hoặc service documentation.
+Whenever possible, use stable IDs to link:
+- decision IDs in pull requests or issues;
+- event names in the Event Catalog;
+- example IDs in acceptance tests;
+- context names in package or service documentation.
 
-Liên kết giúp người đọc lần từ quyết định đến model, test và implementation. Tránh nhúng quá nhiều tài liệu vào code comment nếu nội dung có thể được duy trì ở một nguồn có owner rõ.
+Links let readers trace from a decision to the model, tests, and implementation. Avoid embedding excessive documentation in code comments if the content can be maintained in a single source with a clear owner.
 
-## 14. Cộng tác bất đồng bộ và làm việc từ xa
+## 14. Asynchronous Collaboration and Remote Work
 
-Không phải chuyên gia nào cũng có thể tham dự workshop thường xuyên. Cộng tác bất đồng bộ giúp giảm phụ thuộc lịch họp, nhưng cần câu hỏi ngắn và artifact dễ phản hồi.
+Not every expert can attend workshops regularly. Asynchronous collaboration reduces calendar dependency, but it requires concise questions and artifacts that are easy to respond to.
 
-Một yêu cầu phản hồi tốt nên chứa:
+A good feedback request should include:
 
-- bối cảnh ngắn;
-- một câu hỏi chính;
-- ví dụ cụ thể;
-- các lựa chọn nếu đã có;
-- hệ quả của mỗi lựa chọn;
-- người cần phản hồi;
-- thời hạn và lý do thời hạn.
+- brief context;
+- one primary question;
+- a concrete example;
+- options if already identified;
+- consequences of each option;
+- who needs to respond;
+- deadline and reason for the deadline.
 
-Ví dụ:
+Example:
 
 ~~~text
-Bối cảnh:
-Đơn đã authorize thanh toán nhưng Inventory chưa xác nhận giữ hàng.
+Context:
+The order has payment authorized, but Inventory has not yet confirmed stock reservation.
 
-Câu hỏi:
-Nếu không giữ đủ hàng, Payment có được capture không?
+Question:
+If sufficient stock cannot be reserved, should Payment be captured?
 
-Tình huống:
-- Inventory trả đủ số lượng.
-- Inventory từ chối.
-- Inventory timeout nhưng có thể đã tạo reservation.
+Scenarios:
+- Inventory returns full quantity.
+- Inventory rejects.
+- Inventory times out, though a reservation may have been created.
 
-Cần xác nhận:
-Quy tắc nghiệp vụ và hành động bù trừ cho từng trường hợp.
+Need confirmation on:
+Business rule and compensating action for each case.
 
-Người xác nhận:
-Payment Owner và Inventory Owner.
+Confirmers:
+Payment Owner and Inventory Owner.
 ~~~
 
-### Không dùng chat làm nguồn quyết định duy nhất
+### Do Not Use Chat as the Sole Source of Decisions
 
-Một câu trả lời trong chat có thể bị mất giữa nhiều thread. Khi quyết định có tác động đến model hoặc integration, hãy đưa kết quả vào decision log hoặc artifact chính thức và gửi lại đường dẫn để chuyên gia xác nhận.
+An answer in chat can easily get lost among threads. When a decision affects the model or integration, move the outcome into the decision log or official artifact and send the link back to experts for confirmation.
 
-### Chuẩn bị sơ đồ để người không chuyên kỹ thuật đọc được
+### Prepare Diagrams Readable by Non-Technical Stakeholders
 
-Sơ đồ nên dùng tên nghiệp vụ, tránh chi tiết class hoặc database nếu không cần. Nếu chuyên gia không hiểu sơ đồ, đó là dấu hiệu nhóm đang dùng ngôn ngữ kỹ thuật thay vì mô tả công việc.
+Diagrams should use business names and avoid class or database details unless necessary. If experts cannot understand the diagram, it is a sign the team is using technical language rather than describing the work.
 
-## 15. Xử lý bất đồng và nhiều góc nhìn
+## 15. Handling Disagreements and Multiple Perspectives
 
-Hai chuyên gia có thể đưa ra câu trả lời khác nhau mà không ai sai. Họ có thể làm việc ở hai context, xử lý hai loại khách hàng hoặc nhìn vào hai giai đoạn của cùng quy trình.
+Two experts can give different answers without either being wrong. They may work in two different contexts, handle two different customer segments, or look at two stages of the same process.
 
-Khi có bất đồng:
+When disagreements arise:
 
-1. ghi lại từng cách hiểu bằng thuật ngữ của người nói;
-2. yêu cầu ví dụ cụ thể cho mỗi cách hiểu;
-3. xác định context, vai trò và thời điểm áp dụng;
-4. hỏi ai có quyền quyết định chính sách;
-5. xác định liệu đây là một rule chung hay hai rule theo ngữ cảnh;
-6. ghi quyết định và hệ quả sau khi người có thẩm quyền xác nhận.
+1. record each interpretation in the speaker’s own terminology;
+2. ask for concrete examples for each interpretation;
+3. identify the context, role, and timing where it applies;
+4. ask who has the authority to decide policy;
+5. determine whether this is one shared rule or two context-specific rules;
+6. record the decision and its consequences once confirmed by the authorized person.
 
-Không nên giải quyết bất đồng bằng cách chọn ý kiến của người có chức danh cao hơn mà không làm rõ phạm vi trách nhiệm. Cũng không nên ép mọi nhóm dùng cùng một mô hình nếu công việc của họ thực sự khác nhau.
+Do not resolve disagreements by picking the higher-ranking person’s opinion without clarifying scope of responsibility. Nor should you force all teams to use the same model if their work genuinely differs.
 
-### Tách sự thật, chính sách và sở thích
+### Separating Facts, Policies, and Preferences
 
-Một số bất đồng xuất phát từ việc trộn ba loại thông tin:
+Some disagreements stem from mixing three kinds of information:
 
-- Sự thật quan sát được: shipment đã được carrier nhận.
-- Chính sách: sau khi carrier nhận, đơn không được hủy theo luồng thông thường.
-- Sở thích: nhân viên muốn giao diện có nút hủy ngay cả khi phải xử lý ngoại lệ.
+- Observed fact: the shipment has been picked up by the carrier.
+- Policy: after carrier pickup, the order cannot be cancelled via the standard flow.
+- Preference: staff want a cancel button in the UI even when it requires exception handling.
 
-Hãy ghi riêng từng loại. Chính sách cần owner xác nhận; sở thích có thể là input cho thiết kế trải nghiệm.
+Record each separately. Policy requires owner confirmation; preferences can serve as input to experience design.
 
-## 16. Duy trì đối thoại khi model đã được triển khai
+## 16. Sustaining Dialogue Once the Model Is Deployed
 
-Đối thoại không kết thúc khi feature được release. Dữ liệu và hành vi thật có thể cho thấy model chưa phản ánh đầy đủ domain.
+Dialogue does not end when a feature is released. Production data and real behavior can reveal that the model does not yet fully reflect the domain.
 
-Các tín hiệu cần đưa trở lại discovery:
+Signals to bring back into discovery:
 
-- người dùng thường xuyên ghi chú ngoài hệ thống;
-- một bước xử lý thủ công xuất hiện lặp lại;
-- nhiều ticket hỗ trợ cùng hỏi một khái niệm;
-- nhân viên phải sửa dữ liệu sau khi quy trình hoàn tất;
-- một event được phát nhưng consumer không hiểu ý nghĩa;
-- một quy tắc mới khiến nhiều context phải thay đổi cùng lúc;
-- báo cáo nghiệp vụ không khớp với cách vận hành.
+- users frequently keep notes outside the system;
+- a manual workaround step keeps recurring;
+- multiple support tickets ask about the same concept;
+- staff have to edit data after a process completes;
+- an event is published, but consumers do not understand its meaning;
+- a new rule forces multiple contexts to change simultaneously;
+- business reports do not match actual operations.
 
-Đừng chỉ xem đây là bug hoặc yêu cầu giao diện. Có thể mô hình đang thiếu một trạng thái, một khái niệm, một context boundary hoặc một policy.
+Do not treat these merely as bugs or UI requests. The model may be missing a state, a concept, a context boundary, or a policy.
 
-### Feedback loop sau triển khai
+### Post-Deployment Feedback Loop
 
 ~~~mermaid
 flowchart TD
-    A[Quan sát sử dụng thực tế] --> B[Thu thập ví dụ và vấn đề]
-    B --> C[Trao đổi với người vận hành]
-    C --> D[Điều chỉnh glossary và model]
-    D --> E[Cập nhật examples và tests]
-    E --> F[Thay đổi phần mềm]
+    A[Observe real usage] --> B[Collect examples and issues]
+    B --> C[Discuss with operators]
+    C --> D[Refine glossary and model]
+    D --> E[Update examples and tests]
+    E --> F[Change software]
     F --> A
 ~~~
 
-Vòng lặp này giúp phần mềm và hiểu biết nghiệp vụ tiến hóa cùng nhau.
+This loop enables the software and business understanding to evolve together.
 
-## 17. Ví dụ workshop: làm rõ quy trình đổi địa chỉ giao hàng
+## 17. Workshop Example: Clarifying the Delivery Address Change Flow
 
-### Bối cảnh
+### Context
 
-Khách hàng có thể yêu cầu đổi địa chỉ sau khi đặt hàng. Các nhóm liên quan gồm Customer Support, Order Operations, Warehouse và Shipping.
+A customer may request a delivery address change after placing an order. Involved groups include Customer Support, Order Operations, Warehouse, and Shipping.
 
-### Bước 1: nghe câu chuyện thực tế
+### Step 1: Listen to a Real Story
 
-Chuyên gia kể một trường hợp:
-- khách đặt đơn lúc 09:00;
-- kho nhận yêu cầu chuẩn bị lúc 09:10;
-- khách gọi đổi địa chỉ lúc 09:15;
-- kho chưa bàn giao hàng;
-- nhân viên cập nhật địa chỉ và gửi yêu cầu tạo lại shipping label.
+An expert describes a case:
+- customer places an order at 09:00;
+- warehouse receives preparation request at 09:10;
+- customer calls to change the address at 09:15;
+- warehouse has not handed over the package yet;
+- staff update the address and send a request to regenerate the shipping label.
 
-### Bước 2: xác định event
+### Step 2: Identify Events
 
-Nhóm ghi các fact:
+The group records the facts:
 - OrderPlaced
 - FulfillmentRequested
 - DeliveryAddressChangeRequested
@@ -704,27 +704,27 @@ Nhóm ghi các fact:
 - ShippingLabelVoided
 - ShippingLabelCreated
 
-### Bước 3: làm rõ rule
+### Step 3: Clarify Rules
 
-| Rule | Ví dụ | Câu hỏi cần xác nhận |
+| Rule | Example | Question to Confirm |
 |---|---|---|
-| Trước khi kho xử lý | Có thể đổi địa chỉ trực tiếp | Có cần xác minh lại địa chỉ không? |
-| Đã tạo label nhưng chưa dispatch | Có thể phải void label cũ | Ai chịu phí label? |
-| Đã dispatch | Không đổi địa chỉ theo luồng thông thường | Có thể yêu cầu carrier redirect không? |
-| Đã giao | Không đổi địa chỉ | Có tạo Return hoặc Support Case không? |
+| Before warehouse processing | Address can be changed directly | Does the address need re-verification? |
+| Label created but not dispatched | Old label may need to be voided | Who bears the label cost? |
+| Dispatched | Address cannot change via standard flow | Can carrier redirect be requested? |
+| Delivered | Address cannot change | Should a Return or Support Case be created? |
 
-### Bước 4: phát hiện ownership
+### Step 4: Discover Ownership
 
-- Customer Context sở hữu địa chỉ hồ sơ.
-- Order Context sở hữu snapshot địa chỉ đã chọn cho đơn.
-- Warehouse/Fulfillment Context sở hữu trạng thái chuẩn bị hàng.
-- Shipping Context sở hữu label và trạng thái bàn giao carrier.
+- Customer Context owns the profile address.
+- Order Context owns the address snapshot chosen for the order.
+- Warehouse/Fulfillment Context owns preparation status.
+- Shipping Context owns the label and carrier handoff status.
 
-Khi khách đổi địa chỉ của một đơn, Order Context cần điều phối yêu cầu theo trạng thái fulfillment. Nó không nên tự sửa dữ liệu label trong Shipping Context.
+When a customer changes an order’s address, Order Context must coordinate the request based on fulfillment state. It should not directly mutate label data inside Shipping Context.
 
-### Bước 5: xác nhận model và event
+### Step 5: Confirm Model and Events
 
-Một command có thể là RequestDeliveryAddressChange. Nếu được chấp nhận, Order phát DeliveryAddressChanged. Fulfillment và Shipping phản ứng theo hợp đồng đã thống nhất.
+A command could be `RequestDeliveryAddressChange`. If accepted, Order emits `DeliveryAddressChanged`. Fulfillment and Shipping react according to agreed contracts.
 
 ~~~mermaid
 sequenceDiagram
@@ -743,89 +743,88 @@ sequenceDiagram
     Order-->>Support: Address change accepted
 ~~~
 
-Sơ đồ vẫn cần được xác thực với chuyên gia: nếu Shipping từ chối tạo label mới sau khi Order đã cập nhật snapshot thì quy trình bù trừ là gì? Có cần reservation cho năng lực carrier không? Workshop nên ghi những câu hỏi còn mở thay vì giả định mọi bước luôn thành công.
+The diagram still needs expert validation: if Shipping rejects creating the new label after Order updated its snapshot, what is the compensating process? Is carrier capacity reservation needed? The workshop should record open questions rather than assuming every step always succeeds.
 
-### Bước 6: lưu quyết định
+### Step 6: Save Decisions
 
-Decision log ghi:
-- thời điểm cuối cùng cho phép đổi địa chỉ;
-- owner quyết định theo từng trạng thái;
-- snapshot nào cần giữ;
-- event nào được phát;
-- cách xử lý khi label mới thất bại;
-- ngày hoặc điều kiện xem xét lại chính sách.
+The decision log records:
+- the latest cutoff point allowing address changes;
+- the decision owner for each state;
+- which snapshot must be retained;
+- which events are emitted;
+- how failures in creating a new label are handled;
+- the date or trigger to revisit the policy.
 
-Sau workshop, đội có thể tạo acceptance examples và test cho từng nhánh. Chuyên gia review ví dụ trước khi logic được triển khai.
+After the workshop, the team can create acceptance examples and tests for each branch. Experts review the examples before logic is implemented.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Chỉ phỏng vấn chuyên gia một lần | Quy tắc mới và ngoại lệ không được phát hiện | Duy trì nhịp trao đổi theo discovery và iteration |
-| Chỉ nói chuyện với quản lý | Bỏ sót thao tác thực tế và ngoại lệ | Kết hợp process owner và operator |
-| Hỏi câu hỏi quá rộng | Có nhiều thông tin nhưng ít quyết định | Bắt đầu từ một giao dịch cụ thể |
-| Chỉ hỏi happy path | Model không xử lý được trường hợp thật | Hỏi lỗi, ngoại lệ và trường hợp biên |
-| Dùng thuật ngữ kỹ thuật với chuyên gia | Hai bên tưởng đã hiểu nhưng thực ra khác nghĩa | Dùng ngôn ngữ công việc và ví dụ |
-| Ép một định nghĩa cho toàn tổ chức | Che khuất khác biệt giữa Bounded Context | Ghi định nghĩa theo context và Context Map |
-| Xem tài liệu là nguồn chân lý bất biến | Tài liệu nhanh chóng lỗi thời | Xác thực và cập nhật sau mỗi quyết định |
-| Không ghi giả định | Giả định tạm thời trở thành rule không ai kiểm tra | Dùng assumption log có owner và hạn xác nhận |
-| Ghi biên bản nhưng không có action | Câu hỏi được thảo luận lặp lại | Gắn owner, thời hạn và quyết định |
-| Để developer tự quyết chính sách | Code phản ánh suy đoán kỹ thuật | Đưa quyết định về đúng business owner |
-| Chờ mọi thứ rõ mới bắt đầu model | Discovery kéo dài, không có feedback | Dùng model giả thuyết và kiểm tra bằng ví dụ |
-| Biến mọi bất đồng thành tranh luận cá nhân | Mất cơ hội phát hiện khác biệt theo context | Tách vai trò, phạm vi và bằng chứng |
-| Không quay lại sau triển khai | Model không học từ thực tế | Tạo feedback loop từ vận hành |
+| Interviewing experts only once | New rules and exceptions go undiscovered | Maintain dialogue cadence across discovery and iterations |
+| Talking only to managers | Operational steps and exceptions are missed | Combine process owners and operators |
+| Asking overly broad questions | Lots of information but few decisions | Start from a specific transaction |
+| Asking only about the happy path | Model fails on real-world cases | Ask about errors, exceptions, and boundary cases |
+| Using technical jargon with experts | Both sides think they agree while meanings differ | Use work language and examples |
+| Forcing one definition across the entire org | Masks differences between Bounded Contexts | Record definitions per context and Context Map |
+| Treating docs as an immutable source of truth | Documentation quickly becomes stale | Validate and update after each decision |
+| Not recording assumptions | Temporary guesses become unchecked rules | Use an assumption log with owners and confirmation dates |
+| Writing minutes with no actions | Questions get re-discussed repeatedly | Attach owners, due dates, and decisions |
+| Letting developers decide policies alone | Code reflects technical guesswork | Route decisions back to the business owner |
+| Waiting until everything is clear to model | Discovery drags on without feedback | Use hypothesis models tested with examples |
+| Turning disagreements into personal debates | Misses context-based distinctions | Separate roles, scope, and evidence |
+| Never revisiting after deployment | Model fails to learn from reality | Create an operational feedback loop |
 
-## 19. Quy trình cộng tác có thể áp dụng
+## 19. An Applicable Collaboration Process
 
-Một vòng cộng tác cho một capability có thể đi theo các bước:
+A collaboration cycle for a capability can follow these steps:
 
-1. **Xác định mục tiêu:** nêu quyết định hoặc quy trình cần hiểu.
-2. **Chọn người tham gia:** có operator, domain expert và decision owner phù hợp.
-3. **Thu thập ví dụ:** một trường hợp bình thường, một ngoại lệ và một thất bại.
-4. **Kể lại quy trình:** xác định actor, hành động, event và dữ liệu.
-5. **Làm rõ ngôn ngữ:** thống nhất thuật ngữ trong phạm vi context.
-6. **Khám phá quy tắc:** điều kiện, invariant, policy, thời gian và ownership.
-7. **Phác thảo model:** entity, value object, aggregate, event hoặc context boundary khi có căn cứ.
-8. **Thử bằng ví dụ:** kiểm tra model với scenario thực và scenario biên.
-9. **Ghi quyết định:** phân biệt decision, assumption, observation và open question.
-10. **Áp dụng vào code/test:** dùng cùng ngôn ngữ và ví dụ trong implementation.
-11. **Review với chuyên gia:** xác nhận model và behavior có thể quan sát.
-12. **Theo dõi sau triển khai:** đưa phản hồi vận hành trở lại discovery.
+1. **Define the goal:** state the decision or process to understand.
+2. **Select participants:** include appropriate operators, domain experts, and decision owners.
+3. **Collect examples:** one normal case, one exception, and one failure.
+4. **Narrate the process:** identify actors, actions, events, and data.
+5. **Clarify language:** agree on terms within the context scope.
+6. **Discover rules:** conditions, invariants, policies, timing, and ownership.
+7. **Sketch the model:** entities, value objects, aggregates, events, or context boundaries where justified.
+8. **Test with examples:** check the model against real and boundary scenarios.
+9. **Record decisions:** distinguish decisions, assumptions, observations, and open questions.
+10. **Apply to code/tests:** use the same language and examples in implementation.
+11. **Review with experts:** confirm the model and observable behavior.
+12. **Monitor post-deployment:** feed operational feedback back into discovery.
 
-Không nhất thiết hoàn tất tất cả bước trong một buổi. Đây là vòng lặp có thể chạy nhiều lần khi hiểu biết sâu hơn.
+It is not necessary to finish every step in one session. This is an iterative loop that can run repeatedly as understanding deepens.
 
-## 20. Checklist cho một nhịp đối thoại hiệu quả
+## 20. Checklist for an Effective Dialogue Cadence
 
-### Trước buổi trao đổi
+### Before the Session
 
-- [ ] Mục tiêu và phạm vi được viết rõ.
-- [ ] Có đúng người thực hiện và người có quyền xác nhận.
-- [ ] Có ví dụ thực tế, không chỉ mô tả lý tưởng.
-- [ ] Có câu hỏi mở và các giả định cần kiểm tra.
-- [ ] Artifact dùng trong buổi họp dễ hiểu với chuyên gia.
-- [ ] Đã xác định đầu ra cần có.
+- [ ] Goal and scope are clearly written.
+- [ ] Both practitioners and authorized confirmers are present.
+- [ ] Real examples are included, not just ideal descriptions.
+- [ ] Open questions and assumptions to check are listed.
+- [ ] Artifacts used in the meeting are understandable to experts.
+- [ ] Expected outputs are defined.
 
-### Trong buổi trao đổi
+### During the Session
 
-- [ ] Bắt đầu từ một tình huống cụ thể.
-- [ ] Làm rõ actor, hành động, event và kết quả.
-- [ ] Hỏi về điều kiện, ngoại lệ và lý do.
-- [ ] Ghi lại thuật ngữ và nghĩa theo context.
-- [ ] Phân biệt fact, policy, assumption và preference.
-- [ ] Thử model với ít nhất một scenario khác.
-- [ ] Đánh dấu điểm chưa thống nhất thay vì tự đoán.
+- [ ] Start from a concrete situation.
+- [ ] Clarify actors, actions, events, and outcomes.
+- [ ] Ask about conditions, exceptions, and reasons.
+- [ ] Record terms and meanings by context.
+- [ ] Distinguish facts, policies, assumptions, and preferences.
+- [ ] Test the model with at least one alternate scenario.
+- [ ] Flag unagreed points instead of guessing.
 
-### Sau buổi trao đổi
+### After the Session
 
-- [ ] Quyết định có owner và rationale.
-- [ ] Câu hỏi mở có người phụ trách và thời điểm xem lại.
-- [ ] Glossary hoặc model được cập nhật.
-- [ ] Acceptance examples hoặc tests phản ánh rule đã xác nhận.
-- [ ] Người tham gia có cơ hội kiểm tra bản ghi kết quả.
-- [ ] Thay đổi ảnh hưởng context khác được thông báo.
-- [ ] Có thời điểm xem lại sau khi triển khai.
+- [ ] Decisions have owners and rationale.
+- [ ] Open questions have assignees and review dates.
+- [ ] Glossary or model is updated.
+- [ ] Acceptance examples or tests reflect confirmed rules.
+- [ ] Participants have a chance to verify the recorded outcome.
+- [ ] Changes affecting other contexts are communicated.
+- [ ] A post-deployment review point is scheduled.
 
-## Kết luận
+## Conclusion
 
-Duy trì đối thoại thường xuyên với chuyên gia nghiệp vụ giúp DDD giữ mô hình gần với thực tế của tổ chức. Cuộc trao đổi hiệu quả bắt đầu từ ví dụ cụ thể, làm rõ tác nhân, quyết định, quy tắc và ngoại lệ, sau đó cùng xây ngôn ngữ và mô hình có thể kiểm chứng. Event Storming, Domain Storytelling và Example Mapping giúp biến hiểu biết thành artifact chung; glossary, decision log và assumption log giúp lưu lại kết quả mà không biến tài liệu thành thứ bất biến. Khi feedback từ code và vận hành quay trở lại cuộc đối thoại, Entity, Value Object, Aggregate, Domain Event và ranh giới Bounded Context có thể tiến hóa dựa trên hiểu biết đã được xác nhận thay vì giả định.
-
+Maintaining regular dialogue with domain experts keeps a DDD model grounded in organizational reality. Effective conversations begin with concrete examples, clarify actors, decisions, rules, and exceptions, and then collaboratively build a verifiable language and model. Event Storming, Domain Storytelling, and Example Mapping turn understanding into shared artifacts; glossaries, decision logs, and assumption logs preserve results without turning documentation into something static. When feedback from code and operations flows back into dialogue, Entities, Value Objects, Aggregates, Domain Events, and Bounded Context boundaries can evolve based on confirmed understanding rather than assumptions.

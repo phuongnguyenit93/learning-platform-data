@@ -1,26 +1,26 @@
-# Thứ tự khởi tạo ứng dụng và tài nguyên
+# Application and Resource Initialization Order
 
-Khi Apache Tomcat khởi động, nó không mở cổng HTTP rồi lập tức chạy mọi Servlet cùng lúc. Tomcat khởi tạo cấu trúc Server, Service, Engine, Host và Context; chuẩn bị tài nguyên, classloader và naming environment; sau đó Servlet container xây dựng cấu hình web, gọi các thành phần khởi tạo ứng dụng và cuối cùng mới phục vụ request.
+When Apache Tomcat starts, it does not open the HTTP port and immediately run every Servlet all at once. Tomcat initializes the Server, Service, Engine, Host, and Context hierarchy; prepares resources, classloaders, and the naming environment; then the Servlet container builds the web configuration, invokes application initializers, and finally serves requests.
 
-Thứ tự này quyết định một ứng dụng có thể sử dụng DataSource, JNDI, cấu hình, listener hoặc thành phần framework ở thời điểm nào. Nếu một Servlet cần bean do Spring tạo, một listener cần tra cứu JNDI, hoặc một tài nguyên cần đóng khi undeploy, việc hiểu vòng đời giúp tránh phụ thuộc khởi tạo ngầm và lỗi chỉ xuất hiện khi có request đầu tiên.
+This ordering determines when an application can safely use a DataSource, JNDI, configuration, listeners, or framework components. If a Servlet needs a Spring-created bean, a listener needs a JNDI lookup, or a resource must close on undeploy, understanding this lifecycle prevents implicit initialization dependencies and errors that only surface on the first request.
 
-## 1. Hai tầng vòng đời cần phân biệt
+## 1. Two Lifecycle Layers to Distinguish
 
-Tomcat có vòng đời container riêng và vòng đời web application theo Servlet specification. Chúng liên kết với nhau nhưng không phải cùng một cơ chế.
+Tomcat has its own container lifecycle and a web application lifecycle defined by the Servlet specification. They are linked, but they are not the same mechanism.
 
-| Tầng | Thành phần tiêu biểu | Trách nhiệm |
+| Layer | Representative Components | Responsibilities |
 |---|---|---|
-| Tomcat container | Server, Service, Engine, Host, Context, Connector | Khởi động server, tổ chức Host/ứng dụng, mở điểm tiếp nhận kết nối và quản lý tài nguyên container |
-| Web application | ServletContext, ServletContextListener, Filter, Servlet, Session | Khởi tạo thành phần ứng dụng, xử lý request, quản lý session và dọn dẹp khi undeploy |
-| Tích hợp ứng dụng | JNDI Resource, DataSource, Spring ApplicationContext, JDBC driver | Cung cấp dependency và tài nguyên mà ứng dụng sử dụng |
+| Tomcat container | Server, Service, Engine, Host, Context, Connector | Starts the server, organizes Hosts/applications, opens connection endpoints, and manages container resources |
+| Web application | ServletContext, ServletContextListener, Filter, Servlet, Session | Initializes application components, processes requests, manages sessions, and cleans up on undeploy |
+| Application integration | JNDI Resource, DataSource, Spring ApplicationContext, JDBC driver | Provides dependencies and resources used by the application |
 
-Tomcat dùng hệ thống Lifecycle nội bộ cho các thành phần container. Một thành phần có thể đi qua các trạng thái như NEW, INITIALIZING, INITIALIZED, STARTING, STARTED, STOPPING, STOPPED và DESTROYED. Trạng thái FAILED có thể xuất hiện khi một bước khởi tạo hoặc khởi động gặp lỗi. Đây là trạng thái của thành phần Tomcat, không phải tên callback trong Servlet API.
+Tomcat uses its internal Lifecycle system for container components. A component can pass through states such as NEW, INITIALIZING, INITIALIZED, STARTING, STARTED, STOPPING, STOPPED, and DESTROYED. The FAILED state may appear if initialization or startup encounters an error. These are Tomcat component states, not callback names in the Servlet API.
 
-Ở tầng ứng dụng, các callback như ServletContextListener.contextInitialized, Servlet.init và Filter.init thuộc vòng đời Servlet. Không nên nhầm một Tomcat LifecycleListener với ServletContextListener: loại đầu theo dõi sự kiện vòng đời container, loại sau được gọi trong vòng đời một web application.
+At the application layer, callbacks like ServletContextListener.contextInitialized, Servlet.init, and Filter.init belong to the Servlet lifecycle. Do not confuse a Tomcat LifecycleListener with a ServletContextListener: the former observes container lifecycle events, while the latter is invoked during a web application's lifecycle.
 
-## 2. Thứ tự khởi động ở cấp Tomcat
+## 2. Startup Order at the Tomcat Level
 
-Sơ đồ sau thể hiện thứ tự khái quát:
+The diagram below illustrates the high-level order:
 
 ~~~mermaid
 flowchart TD
@@ -35,26 +35,26 @@ flowchart TD
     K --> L[Accept client connections]
 ~~~
 
-Các bước chính:
+Main steps:
 
-1. **Server** đọc cấu hình cấp server và khởi tạo các Service.
-2. **Service** quản lý Engine, Connector và Executor được cấu hình cho Service đó.
-3. **Engine** khởi động pipeline định tuyến ở cấp container và các Host con.
-4. **Host** chuẩn bị cấu hình virtual host và triển khai các Context thuộc Host.
-5. **Context** khởi tạo web application, tài nguyên, classloader, naming environment và các thành phần Servlet.
-6. **Connector** mở điểm tiếp nhận mạng để nhận kết nối theo cấu hình.
+1. **Server** reads server-level configuration and initializes Services.
+2. **Service** manages the Engine, Connectors, and Executors configured for that Service.
+3. **Engine** starts the container-level routing pipeline and child Hosts.
+4. **Host** prepares virtual host configuration and deploys Contexts belonging to the Host.
+5. **Context** initializes the web application, resources, classloader, naming environment, and Servlet components.
+6. **Connector** opens network endpoints to accept connections as configured.
 
-Đây là mô hình để hiểu quan hệ phụ thuộc. Chi tiết thứ tự gọi init/start của Executor, MapperListener, Engine và Connector có thể khác theo phiên bản và cấu hình. Điểm vận hành quan trọng là container hierarchy và ứng dụng phải được chuẩn bị trước khi Connector bắt đầu nhận lưu lượng phục vụ.
+This is a model for understanding dependency relationships. Exact init/start call ordering among Executor, MapperListener, Engine, and Connector may vary by version and configuration. The key operational point is that the container hierarchy and applications must be prepared before Connectors begin accepting production traffic.
 
-Một Service có thể có nhiều Connector cùng trỏ tới một Engine. Các Connector có thể phục vụ HTTP, HTTPS hoặc giao thức được cấu hình. Nhiều Host nằm dưới một Engine và mỗi Host có thể triển khai nhiều Context.
+A Service can have multiple Connectors pointing to one Engine. Connectors can serve HTTP, HTTPS, or configured protocols. Multiple Hosts reside under one Engine, and each Host can deploy multiple Contexts.
 
-## 3. Các giai đoạn khởi tạo một Context
+## 3. Initialization Phases of a Context
 
-Một Context đại diện cho một web application. Khi deploy hoặc khởi động lại ứng dụng, Tomcat thực hiện nhiều giai đoạn để tạo môi trường chạy.
+A Context represents a web application. When deploying or restarting an application, Tomcat performs several phases to create the runtime environment.
 
 ~~~mermaid
 flowchart TD
-    A[Deploy WAR hoặc application directory] --> B[Create Context]
+    A[Deploy WAR or application directory] --> B[Create Context]
     B --> C[Prepare WebResourceRoot]
     C --> D[Create and start WebappLoader]
     D --> E[Prepare naming resources]
@@ -67,41 +67,41 @@ flowchart TD
     K --> L[Connector can route requests]
 ~~~
 
-Trình tự trong sơ đồ là thứ tự khái quát theo các nhóm công việc; một số bước nội bộ có thể xen kẽ hoặc được thực hiện bởi listener cấu hình của Tomcat. Cấu hình cụ thể, phiên bản Tomcat và Servlet API quyết định chi tiết triển khai.
+The sequence in the diagram shows a conceptual ordering by work group; some internal steps may interleave or be driven by Tomcat configuration listeners. Specific configuration, Tomcat version, and Servlet API dictate exact implementation details.
 
-### 3.1. Tạo Context và chuẩn bị tài nguyên ứng dụng
+### 3.1. Creating Context and Preparing Application Resources
 
-Tomcat xác định ứng dụng từ WAR hoặc thư mục triển khai, tạo Context và chuẩn bị WebResourceRoot để truy cập nội dung ứng dụng. Các tài nguyên có thể đến từ thư mục ứng dụng, WAR hoặc các resource set được cấu hình.
+Tomcat identifies the application from a WAR or deployment directory, creates the Context, and prepares WebResourceRoot to access application contents. Resources may come from the application directory, WAR, or configured resource sets.
 
-Tomcat kiểm tra vị trí ứng dụng, quyền truy cập và cấu hình Context. Nếu docBase không tồn tại, archive không đọc được hoặc cấu hình sai, Context có thể không khởi động.
+Tomcat checks application location, access permissions, and Context configuration. If docBase is missing, the archive is unreadable, or configuration is invalid, Context may fail to start.
 
-### 3.2. Tạo classloader cho ứng dụng
+### 3.2. Creating the Application Classloader
 
-Tomcat khởi tạo WebappLoader và classloader của ứng dụng. Classloader này giúp cô lập phần lớn class và thư viện của từng web application, đồng thời cho phép ứng dụng nhìn thấy các API và thư viện do container cung cấp theo quy tắc delegation của Tomcat.
+Tomcat initializes WebappLoader and the application's classloader. This classloader isolates most classes and libraries per web application while allowing the application to see container-provided APIs and libraries according to Tomcat's delegation rules.
 
-Classloader phải sẵn sàng trước khi container nạp các class listener, filter, servlet và framework. Vì vậy, lỗi thiếu class hoặc xung đột dependency thường xuất hiện trong giai đoạn deploy hoặc khởi tạo component, trước khi request nghiệp vụ được xử lý.
+The classloader must be ready before the container loads listener, filter, servlet, and framework classes. Consequently, missing classes or dependency conflicts typically appear during deployment or component initialization, before any business request is processed.
 
-### 3.3. Chuẩn bị naming environment và tài nguyên Context
+### 3.3. Preparing the Naming Environment and Context Resources
 
-Tomcat tạo naming context của ứng dụng và chuẩn bị các khai báo tài nguyên thuộc Context, ví dụ Environment Entry, Resource và ResourceLink. JNDI lookup từ ứng dụng thường dùng tên trong phạm vi java:comp/env.
+Tomcat creates the application's naming context and prepares resource declarations belonging to the Context, such as Environment Entries, Resources, and ResourceLinks. JNDI lookups from the application typically use names under java:comp/env.
 
-Việc resource được khai báo và bind vào naming context không nhất thiết đồng nghĩa tất cả tài nguyên bên dưới đã được mở kết nối vật lý. Ví dụ, DataSource có thể tạo pool object khi Context khởi động nhưng chỉ mở các kết nối database khi có request mượn connection, tùy pool factory và cấu hình initialSize.
+Having a resource declared and bound in the naming context does not necessarily mean all underlying physical connections are already open. For instance, a DataSource may create the pool object when Context starts while only opening database connections when a request borrows a connection, depending on the pool factory and initialSize setting.
 
-### 3.4. Đọc deployment descriptor và phát hiện component
+### 3.4. Reading Deployment Descriptors and Discovering Components
 
-Servlet container đọc WEB-INF/web.xml, web-fragment.xml trong các thư viện và metadata annotation theo quy tắc Servlet. Từ các nguồn này, container xác định servlet, filter, listener, mapping, context parameter và các thiết lập khác.
+The Servlet container reads WEB-INF/web.xml, web-fragment.xml in libraries, and annotation metadata according to Servlet rules. From these sources, the container determines servlets, filters, listeners, mappings, context parameters, and other settings.
 
-Thuộc tính metadata-complete, absolute-ordering và thứ tự web fragment có thể ảnh hưởng việc quét annotation hoặc sử dụng fragment. Khi ứng dụng không phát hiện listener hay filter như mong đợi, cần kiểm tra descriptor, fragment ordering và cấu hình scanning thay vì chỉ xem class có tồn tại trong WAR hay không.
+Attributes such as metadata-complete, absolute-ordering, and web fragment ordering can affect annotation scanning or fragment inclusion. When an application fails to detect an expected listener or filter, inspect descriptors, fragment ordering, and scanning settings instead of checking only whether the class exists in the WAR.
 
-## 4. ServletContainerInitializer và thứ tự listener
+## 4. ServletContainerInitializer and Listener Ordering
 
-### 4.1. ServletContainerInitializer chạy trước listener của ứng dụng
+### 4.1. ServletContainerInitializer Runs Before Application Listeners
 
-ServletContainerInitializer (SCI) là extension point của Servlet 3.0 trở lên. Container phát hiện SCI thông qua cơ chế service provider trong thư viện và gọi phương thức onStartup trước khi các ServletContextListener của ứng dụng được gọi.
+ServletContainerInitializer (SCI) is an extension point introduced in Servlet 3.0+. The container discovers SCIs via the service provider mechanism in libraries and invokes onStartup before application ServletContextListeners are called.
 
-SCI thường được framework sử dụng để tìm class theo @HandlesTypes và đăng ký Servlet, Filter hoặc Listener theo chương trình thông qua ServletContext. Các đăng ký động này phải hoàn tất trong giai đoạn khởi tạo cho phép của ServletContext; không thể tùy ý thêm component sau khi ứng dụng đã hoàn tất startup.
+SCIs are commonly used by frameworks to discover classes via @HandlesTypes and programmatically register Servlets, Filters, or Listeners via ServletContext. These dynamic registrations must complete during the allowed initialization phase of ServletContext; components cannot be added arbitrarily after application startup finishes.
 
-Ví dụ khung SCI:
+Example SCI skeleton:
 
 ~~~java
 import jakarta.servlet.ServletContainerInitializer;
@@ -118,18 +118,18 @@ public class ExampleInitializer implements ServletContainerInitializer {
 }
 ~~~
 
-Để container phát hiện class này, thư viện thường cung cấp file service provider tại META-INF/services/jakarta.servlet.ServletContainerInitializer với tên class triển khai. Với ứng dụng nhắm Servlet API cũ, package và tên service provider tương ứng sẽ khác.
+For the container to discover this class, a library typically provides a service provider file at META-INF/services/jakarta.servlet.ServletContainerInitializer containing the implementation class name. For applications targeting older Servlet APIs, the package and service provider filename differ accordingly.
 
 ### 4.2. ServletContextListener
 
-ServletContextListener nhận callback khi web application bắt đầu và kết thúc:
+ServletContextListener receives callbacks when the web application starts and ends:
 
-- contextInitialized được gọi khi ServletContext đã được tạo và cấu hình ứng dụng đang hoàn tất.
-- contextDestroyed được gọi khi ứng dụng sắp bị dừng; các Servlet và Filter đã được destroy trước callback này theo vòng đời Servlet.
+- contextInitialized is called when ServletContext has been created and application configuration is completing.
+- contextDestroyed is called when the application is about to stop; Servlets and Filters have already been destroyed before this callback under the Servlet lifecycle.
 
-Listener phù hợp để khởi tạo tài nguyên thuộc phạm vi ứng dụng, đăng ký context attribute, kiểm tra cấu hình hoặc khởi tạo framework. Với tài nguyên do Tomcat quản lý như JNDI DataSource, ứng dụng nên tra cứu và sử dụng theo hợp đồng container cung cấp, không tự tạo một pool thứ hai nếu không có yêu cầu.
+Listeners are suited for initializing application-scoped resources, registering context attributes, validating configuration, or bootstrapping frameworks. For Tomcat-managed resources such as a JNDI DataSource, the application should look up and use the container-provided object rather than creating a redundant pool unnecessarily.
 
-Ví dụ:
+Example:
 
 ~~~java
 import jakarta.servlet.ServletContextEvent;
@@ -152,40 +152,40 @@ public class ApplicationStartupListener implements ServletContextListener {
 }
 ~~~
 
-Listener khai báo trong web.xml được gọi theo thứ tự khai báo có hiệu lực. Khi ứng dụng dừng, các ServletContextListener được gọi theo thứ tự ngược lại. Với listener đến từ web fragment, thứ tự fragment và quy tắc Servlet specification cũng ảnh hưởng thứ tự hiệu lực.
+Listeners declared in web.xml are invoked in their effective declaration order. When the application stops, ServletContextListeners are invoked in reverse order. For listeners coming from web fragments, fragment ordering and Servlet specification rules also affect the effective order.
 
-Không nên dựa vào thứ tự ngẫu nhiên của annotation hoặc classpath scanning để thiết lập dependency giữa hai listener. Nếu listener B cần kết quả do listener A tạo ra, hãy khai báo thứ tự tường minh trong descriptor hoặc dùng một cơ chế khởi tạo tập trung.
+Do not rely on arbitrary annotation or classpath scanning order to establish dependencies between two listeners. If listener B depends on a result produced by listener A, declare explicit ordering in the descriptor or use a centralized initialization mechanism.
 
-### 4.3. Các loại listener khác
+### 4.3. Other Listener Types
 
-Servlet API còn có listener cho request, session và attribute:
+The Servlet API also provides listeners for requests, sessions, and attributes:
 
-| Listener | Sự kiện |
+| Listener | Event |
 |---|---|
-| ServletContextListener | Context được khởi tạo hoặc hủy |
-| ServletContextAttributeListener | Attribute của ServletContext được thêm, thay đổi hoặc xóa |
-| ServletRequestListener | Request bắt đầu hoặc kết thúc vòng đời |
-| ServletRequestAttributeListener | Attribute của request thay đổi |
-| HttpSessionListener | Session được tạo hoặc hủy |
-| HttpSessionAttributeListener | Attribute của session thay đổi |
-| HttpSessionActivationListener | Session được activate/passivate khi cơ chế phân tán hoặc lưu trữ kích hoạt |
-| HttpSessionBindingListener | Object được bind/unbind khỏi session |
+| ServletContextListener | Context is initialized or destroyed |
+| ServletContextAttributeListener | ServletContext attribute is added, modified, or removed |
+| ServletRequestListener | Request begins or ends its lifecycle |
+| ServletRequestAttributeListener | Request attribute changes |
+| HttpSessionListener | Session is created or destroyed |
+| HttpSessionAttributeListener | Session attribute changes |
+| HttpSessionActivationListener | Session is activated/passivated when distribution or persistence triggers |
+| HttpSessionBindingListener | Object is bound to or unbound from a session |
 
-Các listener này có thời điểm gọi khác nhau. Không dùng HttpSessionListener để khởi tạo tài nguyên dùng chung toàn ứng dụng; callback này chỉ xảy ra khi session được tạo hoặc hủy.
+These listeners fire at different times. Do not use HttpSessionListener to initialize application-wide shared resources; that callback only fires when a session is created or destroyed.
 
-## 5. Thứ tự khởi tạo Filter và Servlet
+## 5. Filter and Servlet Initialization Order
 
 ### 5.1. Filter
 
-Filter là thành phần xử lý request/response trước hoặc sau Servlet. Container phải gọi Filter.init trước lần gọi doFilter đầu tiên. Thứ tự khai báo filter mapping trong deployment descriptor quyết định thứ tự Filter trong chuỗi xử lý request; khi response quay ngược qua chuỗi, thứ tự thực thi là ngược lại.
+Filters process requests/responses before or after a Servlet. The container must invoke Filter.init before the first doFilter call. The order of filter mappings in the deployment descriptor determines Filter ordering along the request chain; as the response returns back through the chain, execution order is reversed.
 
-Không nên dựa vào việc Filter được khởi tạo trước hay sau một Servlet cụ thể để chia sẻ trạng thái. Nếu Filter cần dependency, hãy cung cấp qua DI, JNDI hoặc cơ chế khởi tạo được quản lý rõ ràng.
+Do not rely on whether a Filter initializes before or after a specific Servlet to share state. If a Filter needs dependencies, provide them via DI, JNDI, or an explicitly managed initialization mechanism.
 
 ### 5.2. Servlet load-on-startup
 
-Servlet có thể được khởi tạo sớm khi Context khởi động hoặc khởi tạo lười khi request đầu tiên tới servlet.
+A Servlet can be eagerly initialized at Context startup or lazily initialized when the first request arrives at that servlet.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <servlet>
@@ -195,43 +195,43 @@ Ví dụ:
 </servlet>
 ~~~
 
-Quy tắc tổng quát:
+General rules:
 
-- Giá trị load-on-startup không âm yêu cầu container khởi tạo Servlet trong giai đoạn startup.
-- Giá trị nhỏ hơn được khởi tạo trước giá trị lớn hơn.
-- Nếu hai Servlet có cùng giá trị, thứ tự khởi tạo giữa chúng không được bảo đảm.
-- Nếu bỏ thuộc tính hoặc dùng giá trị âm, container có thể khởi tạo Servlet khi request đầu tiên cần nó.
+- A non-negative load-on-startup value tells the container to initialize the Servlet during startup.
+- Lower values are initialized before higher values.
+- If two Servlets share the same value, initialization order between them is not guaranteed.
+- If the element is omitted or has a negative value, the container may initialize the Servlet when the first request needs it.
 
-Vì vậy, không gán cùng một giá trị rồi giả định Servlet A luôn init trước Servlet B. Nếu B phụ thuộc A, hãy đưa logic dùng chung vào một service được quản lý bởi framework hoặc khởi tạo trong một thành phần có thứ tự tường minh.
+Therefore, do not assign the same value and assume Servlet A always initializes before Servlet B. If B depends on A, move shared logic into a framework-managed service or initialize it inside a component with explicit ordering.
 
-### 5.3. Servlet init và service
+### 5.3. Servlet init and service
 
-Khi Servlet được khởi tạo, container tạo ServletConfig và gọi init. Sau khi init thành công, Servlet có thể nhận request qua service; với HttpServlet, service phân phối tới doGet, doPost và các method tương ứng.
+When a Servlet is initialized, the container creates ServletConfig and invokes init. After init succeeds, the Servlet can accept requests via service; for HttpServlet, service dispatches to doGet, doPost, and matching methods.
 
-Servlet có load-on-startup được init trong giai đoạn Context startup. Servlet lazy chỉ được init khi cần. Trong cả hai trường hợp, container phải hoàn tất init trước khi gọi service trên instance đó.
+Servlets with load-on-startup are initialized during Context startup. Lazy Servlets are initialized only when needed. In both cases, the container must complete init before calling service on that instance.
 
-Phương thức init không nên thực hiện công việc kéo dài không giới hạn. Nếu phải kết nối nhiều dịch vụ hoặc warm cache, hãy đặt timeout, log thời gian, xác định mức độ bắt buộc và có cơ chế fail rõ ràng. Startup chậm làm chậm quá trình deploy và readiness của toàn ứng dụng.
+The init method should not perform unbounded long-running work. If it must connect to multiple services or warm caches, set timeouts, log durations, define criticality, and fail clearly. Slow startup delays deployment and overall application readiness.
 
-## 6. Tài nguyên được tạo khi nào?
+## 6. When Are Resources Created?
 
-Không phải mọi tài nguyên đều được tạo cùng một lúc. Cần phân biệt đối tượng cấu hình, wrapper/pool, kết nối vật lý và tài nguyên được mở theo request.
+Not every resource is created at the same time. Distinguish between configuration objects, wrappers/pools, physical connections, and per-request resources.
 
-| Tài nguyên | Thời điểm thường chuẩn bị | Thời điểm sử dụng |
+| Resource | Typical Preparation Time | Usage Time |
 |---|---|---|
-| WebResourceRoot và nội dung WAR | Khi Tomcat chuẩn bị Context | Suốt vòng đời ứng dụng |
-| Webapp classloader | Khi Context khởi động | Khi nạp class và chạy ứng dụng |
-| JNDI naming context | Trong giai đoạn khởi tạo Context | Khi listener, framework hoặc Servlet lookup |
-| JNDI DataSource object | Khi resource được tạo/bind theo cấu hình | Khi ứng dụng lookup và mượn connection |
-| Kết nối JDBC vật lý | Có thể tạo lúc pool start hoặc khi borrow đầu tiên | Khi thực hiện truy vấn database |
-| Spring ApplicationContext | Thường trong ContextLoaderListener hoặc framework initializer | Khi Servlet/Controller lấy bean |
-| Servlet load-on-startup | Trong giai đoạn Context startup | Khi xử lý request |
-| Servlet lazy | Khi request đầu tiên cần Servlet | Các request tiếp theo |
-| HTTP client pool | Khi bean/client được khởi tạo hoặc khi dùng lần đầu | Khi gọi dịch vụ bên ngoài |
-| Cache ứng dụng | Theo chiến lược warmup hoặc lazy | Khi đọc/ghi dữ liệu |
+| WebResourceRoot and WAR contents | When Tomcat prepares Context | Throughout application lifecycle |
+| Webapp classloader | When Context starts | When loading classes and running the app |
+| JNDI naming context | During Context initialization | When listeners, frameworks, or Servlets look up resources |
+| JNDI DataSource object | When resource is created/bound per config | When the application looks up and borrows connections |
+| Physical JDBC connections | Possibly at pool start or on first borrow | When executing database queries |
+| Spring ApplicationContext | Usually in ContextLoaderListener or framework initializer | When Servlets/Controllers retrieve beans |
+| Servlet load-on-startup | During Context startup | When handling requests |
+| Lazy Servlet | When first request needs the Servlet | Subsequent requests |
+| HTTP client pool | When bean/client initializes or on first use | When calling external services |
+| Application cache | Per warmup or lazy strategy | When reading/writing data |
 
 ### 6.1. JNDI DataSource
 
-Ví dụ Context descriptor khai báo DataSource:
+Example Context descriptor declaring a DataSource:
 
 ~~~xml
 <Context>
@@ -252,9 +252,9 @@ Ví dụ Context descriptor khai báo DataSource:
 </Context>
 ~~~
 
-Resource được Tomcat tạo trong naming environment của Context. initialSize có thể yêu cầu pool tạo sẵn một số kết nối khi khởi tạo, còn nếu không cấu hình hoặc pool hỗ trợ lazy creation thì kết nối vật lý có thể chỉ được mở khi ứng dụng borrow connection. Hành vi cụ thể phụ thuộc factory/pool và phiên bản.
+The Resource is created by Tomcat in the Context's naming environment. initialSize can instruct the pool to pre-create a number of connections at initialization, whereas if unconfigured or if the pool supports lazy creation, physical connections may only be opened when the application borrows a connection. Exact behavior depends on the factory/pool and version.
 
-Ứng dụng tra cứu DataSource:
+Application looking up the DataSource:
 
 ~~~java
 import javax.naming.InitialContext;
@@ -264,13 +264,13 @@ DataSource dataSource = (DataSource) new InitialContext()
         .lookup("java:comp/env/jdbc/Orders");
 ~~~
 
-Khi dùng connection, ứng dụng phải đóng Connection, Statement và ResultSet bằng try-with-resources. Đóng Connection do pool cấp thường trả connection về pool; không đóng hoặc hủy DataSource do container quản lý trong từng request.
+When using connections, the application must close Connection, Statement, and ResultSet using try-with-resources. Closing a pooled Connection normally returns it to the pool; do not close or destroy a container-managed DataSource on individual requests.
 
 ### 6.2. Spring ApplicationContext
 
-Một ứng dụng Spring MVC truyền thống có thể khởi tạo root ApplicationContext qua ContextLoaderListener, sau đó tạo WebApplicationContext riêng cho DispatcherServlet. Root context thường chứa service, repository và datasource; servlet context chứa controller và thành phần web.
+A traditional Spring MVC application may initialize a root ApplicationContext via ContextLoaderListener, then create a separate WebApplicationContext for DispatcherServlet. The root context typically holds services, repositories, and datasources; the servlet context holds controllers and web components.
 
-Ví dụ cấu hình theo web.xml:
+Example web.xml configuration:
 
 ~~~xml
 <listener>
@@ -288,43 +288,43 @@ Ví dụ cấu hình theo web.xml:
 </servlet>
 ~~~
 
-Listener của Spring tạo root context trong giai đoạn ServletContext initialization. DispatcherServlet được khởi tạo sớm nhờ load-on-startup và có thể tạo child context của nó. Cấu hình thực tế còn phụ thuộc phiên bản Spring, Java config, initializer và cách ứng dụng bootstrap.
+Spring's listener creates the root context during ServletContext initialization. DispatcherServlet is initialized early thanks to load-on-startup and can create its child context. Real-world configurations also depend on Spring version, Java config, initializers, and how the application bootstraps.
 
-Nếu DispatcherServlet được init trước khi root context sẵn sàng do cấu hình sai hoặc listener không được đăng ký, dependency injection có thể thất bại. Kiểm tra listener registration và log khởi tạo context thay vì chỉ tăng load-on-startup.
+If DispatcherServlet initializes before the root context is ready due to misconfiguration or an unregistered listener, dependency injection may fail. Check listener registration and context initialization logs instead of merely adjusting load-on-startup.
 
-### 6.3. Tài nguyên nền và thread do ứng dụng tạo
+### 6.3. Background Resources and Application-Created Threads
 
-Ứng dụng có thể tạo scheduler, executor, consumer hoặc thread nền trong listener hoặc framework startup. Những tài nguyên này phải được dừng khi Context bị undeploy:
+An application may create schedulers, executors, consumers, or background threads in listeners or framework startup. These resources must be stopped when the Context is undeployed:
 
-- Ngừng nhận công việc mới.
-- Hủy hoặc hoàn tất công việc đang chạy theo timeout.
-- Đóng client, pool và file handle do ứng dụng sở hữu.
-- Xóa callback, ThreadLocal và tham chiếu static giữ classloader.
-- Không để thread do ứng dụng tạo tiếp tục chạy sau khi Context dừng.
+- Stop accepting new work.
+- Cancel or finish running work within a timeout.
+- Close application-owned clients, pools, and file handles.
+- Clear callbacks, ThreadLocals, and static references holding the classloader.
+- Never leave application-created threads running after the Context stops.
 
-Thread nền còn sống sau undeploy có thể giữ WebappClassLoader và gây memory leak khi redeploy nhiều lần. Ưu tiên Executor hoặc scheduler có vòng đời rõ ràng, được đóng trong contextDestroyed hoặc callback shutdown của framework.
+Background threads still alive after undeploy can retain the WebappClassLoader and cause memory leaks across repeated redeploys. Prefer Executors or schedulers with explicit lifecycles closed in contextDestroyed or framework shutdown callbacks.
 
-## 7. Thứ tự khai báo và xử lý dependency
+## 7. Declaration Order and Dependency Handling
 
-Một nguyên tắc quan trọng là **khởi tạo dependency trước component sử dụng nó**. Tuy nhiên, không phải mọi thứ đều được sắp xếp tự động chỉ từ vị trí file.
+An important principle is **initialize a dependency before the component that uses it**. However, not everything is ordered automatically just from file position.
 
-| Dependency | Cách bảo đảm thứ tự |
+| Dependency | How to Guarantee Ordering |
 |---|---|
-| Servlet cần DataSource JNDI | Khai báo Resource trong Context; xác minh resource bind trước khi ứng dụng lookup |
-| Servlet cần service của Spring | Khởi tạo root ApplicationContext bằng listener/initializer trước DispatcherServlet |
-| Servlet B cần dữ liệu do Servlet A tạo | Không dựa vào cùng load-on-startup; chuyển dữ liệu sang service hoặc initializer có thứ tự rõ |
-| Filter cần cấu hình ứng dụng | Đọc ServletContext parameter hoặc dùng DI integration |
-| Listener B cần Listener A | Khai báo thứ tự tường minh trong web.xml/fragment ordering hoặc hợp nhất khởi tạo vào một thành phần |
-| Cache cần database | Khởi tạo DataSource trước, sau đó warm cache với timeout và chính sách fail rõ ràng |
-| Background worker cần ServletContext | Tạo sau khi context đã sẵn sàng và dừng chắc chắn khi contextDestroyed |
+| Servlet needs JNDI DataSource | Declare Resource in Context; verify resource binding before application lookup |
+| Servlet needs Spring service | Initialize root ApplicationContext via listener/initializer before DispatcherServlet |
+| Servlet B needs data produced by Servlet A | Do not rely on identical load-on-startup; move data to a service or explicitly ordered initializer |
+| Filter needs application config | Read ServletContext parameters or use DI integration |
+| Listener B needs Listener A | Declare explicit ordering in web.xml/fragment ordering or consolidate init into one component |
+| Cache needs database | Initialize DataSource first, then warm cache with clear timeout and failure policy |
+| Background worker needs ServletContext | Create after context is ready and shut down cleanly in contextDestroyed |
 
-Không nên dùng static initializer để kết nối database hoặc gọi dịch vụ bên ngoài. Static initializer chạy khi class được nạp, có thể xảy ra ở thời điểm khó dự đoán và khó giải phóng tài nguyên khi redeploy.
+Do not use static initializers to connect to databases or call external services. Static initializers execute when a class is loaded, which can happen at unpredictable times and makes resource release difficult on redeploy.
 
-Nếu một dependency bắt buộc phải có để ứng dụng phục vụ request, nên kiểm tra nó trong giai đoạn startup và làm Context fail rõ ràng khi không đáp ứng. Nếu dependency có thể tạm thời gián đoạn mà ứng dụng vẫn phục vụ một phần chức năng, hãy mô hình hóa trạng thái degraded và health check tương ứng.
+If a dependency is mandatory for serving requests, validate it during startup and fail the Context cleanly if unavailable. If a dependency can be temporarily disrupted while the application still serves partial functionality, model a degraded state and corresponding health check.
 
-## 8. Thứ tự dừng và giải phóng tài nguyên
+## 8. Shutdown and Resource Release Order
 
-Khi undeploy hoặc dừng Tomcat, vòng đời đi theo chiều ngược lại ở mức khái quát:
+When undeploying or stopping Tomcat, the lifecycle generally proceeds in reverse order:
 
 ~~~mermaid
 flowchart TD
@@ -337,47 +337,47 @@ flowchart TD
     G --> H[Close Connector and server resources]
 ~~~
 
-Thứ tự chi tiết giữa các thành phần container phụ thuộc phiên bản và cách chúng được cấu hình. Ở tầng Servlet, container gọi destroy cho Filter và Servlet trước khi thông báo contextDestroyed cho ServletContextListener. Các ServletContextListener được gọi theo thứ tự ngược với thứ tự contextInitialized.
+Exact ordering among container components depends on version and configuration. At the Servlet layer, the container invokes destroy on Filters and Servlets before notifying ServletContextListeners via contextDestroyed. ServletContextListeners are invoked in the reverse order of contextInitialized.
 
-Trong contextDestroyed, ứng dụng nên dừng scheduler, executor, message consumer và các tài nguyên do chính ứng dụng tạo. Đối với DataSource do Tomcat quản lý, ứng dụng đóng các connection đang mượn; Tomcat chịu trách nhiệm dừng resource/pool khi Context hoặc server dừng.
+Inside contextDestroyed, the application should stop schedulers, executors, message consumers, and resources created by the application itself. For Tomcat-managed DataSources, the application closes borrowed connections; Tomcat is responsible for stopping resources/pools when the Context or server stops.
 
-Không giữ connection JDBC mở qua nhiều request hoặc lưu vào static field. Điều này làm tài nguyên không được trả về pool và có thể gây lỗi khi Context bị reload.
+Do not hold JDBC connections open across multiple requests or store them in static fields. Doing so prevents resources from returning to the pool and can cause errors when Context reloads.
 
-## 9. Khi khởi tạo thất bại
+## 9. When Initialization Fails
 
-Lỗi ở từng giai đoạn có phạm vi ảnh hưởng khác nhau:
+Failures at different stages have different scopes of impact:
 
-| Giai đoạn | Ví dụ lỗi | Hậu quả thường gặp |
+| Phase | Example Error | Typical Consequence |
 |---|---|---|
-| Tạo Context | docBase sai, WAR hỏng, Context descriptor sai | Ứng dụng không deploy |
-| Classloader | Thiếu class, thư viện xung đột | Listener, filter hoặc servlet không nạp được |
-| Naming/JNDI | Resource factory sai, thiếu JDBC driver | Lookup thất bại hoặc DataSource không tạo được |
-| SCI/listener | Exception trong onStartup hoặc contextInitialized | Context startup thất bại |
-| Filter/Servlet init | Exception trong init | Component không sẵn sàng; cấu hình fail-on-startup có thể làm Context startup thất bại |
-| Lazy Servlet | Exception khi init ở request đầu tiên | Request đầu tiên lỗi dù Context đã STARTED |
-| Downstream | Database hoặc API ngoài không sẵn sàng | Startup có thể thành công nhưng request nghiệp vụ thất bại hoặc degraded |
+| Context creation | Wrong docBase, corrupt WAR, invalid Context descriptor | Application does not deploy |
+| Classloader | Missing class, conflicting library | Listener, filter, or servlet fails to load |
+| Naming/JNDI | Wrong resource factory, missing JDBC driver | Lookup fails or DataSource cannot be created |
+| SCI/listener | Exception in onStartup or contextInitialized | Context startup fails |
+| Filter/Servlet init | Exception in init | Component unavailable; fail-on-startup setting may fail Context startup |
+| Lazy Servlet | Exception during init on first request | First request fails even though Context is STARTED |
+| Downstream | Database or external API unavailable | Startup may succeed, but business requests fail or degrade |
 
-Servlet khai báo load-on-startup thường làm lỗi init xuất hiện trong lúc deploy. Servlet lazy có thể chỉ bộc lộ lỗi khi request đầu tiên đến. Vì vậy, health check chỉ gọi một endpoint đơn giản có thể không phát hiện lỗi của Servlet chưa được khởi tạo.
+Servlets declared with load-on-startup usually surface init errors during deployment. Lazy servlets may only expose errors when the first request arrives. Hence, a health check hitting only a simple endpoint might miss errors in uninitialized servlets.
 
-Tomcat có cơ chế cấu hình để quyết định liệu lỗi khởi tạo Servlet load-on-startup có làm Context thất bại hay không; thuộc tính và mặc định phụ thuộc phiên bản. Kiểm tra tài liệu đúng phiên bản trước khi thay đổi hành vi fail-on-startup. Với dependency bắt buộc, nên chủ động làm startup fail để hệ thống điều phối không đưa traffic vào ứng dụng chưa sẵn sàng.
+Tomcat has configuration options determining whether a load-on-startup Servlet initialization failure causes the Context to fail; attributes and defaults depend on version. Check documentation for your exact version before altering fail-on-startup behavior. For mandatory dependencies, fail startup proactively so orchestration does not route traffic to an unready application.
 
-## 10. Chẩn đoán thứ tự khởi tạo trong thực tế
+## 10. Diagnosing Initialization Order in Practice
 
-### 10.1. Đọc log theo timestamp
+### 10.1. Reading Logs by Timestamp
 
-Khi Context không khởi động, đọc log Catalina và log ứng dụng theo thứ tự thời gian:
+When a Context fails to start, read Catalina and application logs chronologically:
 
-1. Tìm thông báo bắt đầu deploy Context.
-2. Tìm thông báo nạp descriptor và khởi tạo naming resource.
-3. Tìm log của ServletContainerInitializer và listener.
-4. Tìm lỗi Filter.init hoặc Servlet.init.
-5. Tìm thông báo Context đã STARTED hoặc lỗi khiến Context không hoàn tất startup.
+1. Find the message starting Context deployment.
+2. Find messages loading descriptors and initializing naming resources.
+3. Find logs from ServletContainerInitializer and listeners.
+4. Find Filter.init or Servlet.init errors.
+5. Find the Context STARTED message or the error preventing Context from completing startup.
 
-Tìm exception đầu tiên thay vì chỉ xem lỗi cuối cùng. Các lỗi phía sau có thể là hệ quả của một DataSource không tạo được hoặc classloader thiếu dependency.
+Look for the first exception rather than only the last error. Subsequent errors may be cascading consequences of a failed DataSource creation or a classloader missing a dependency.
 
-### 10.2. Ghi log thời gian khởi tạo
+### 10.2. Logging Initialization Timing
 
-Có thể đo thời gian trong listener:
+Timing can be measured in a listener:
 
 ~~~java
 import jakarta.servlet.ServletContextEvent;
@@ -401,31 +401,31 @@ public class StartupTimingListener implements ServletContextListener {
 }
 ~~~
 
-Ví dụ này đo khoảng thời gian từ lúc contextInitialized tới contextDestroyed, tức thời gian sống của Context chứ không phải thời gian startup. Để đo từng bước khởi tạo, ghi mốc thời gian riêng quanh từng công việc hoặc dùng metrics/tracing của framework. Không nên dùng một biến start time đơn giản rồi diễn giải thành startup duration.
+This example measures the interval from contextInitialized to contextDestroyed—that is, the Context's lifetime rather than startup duration. To measure individual initialization steps, record timestamps around specific tasks or use framework metrics/tracing. Do not take a single start timestamp and misinterpret it as startup duration.
 
-### 10.3. Kiểm tra endpoint readiness
+### 10.3. Checking the Readiness Endpoint
 
-Readiness nên chỉ trả thành công khi các dependency bắt buộc đã sẵn sàng. Có thể kiểm tra:
+Readiness should succeed only when mandatory dependencies are ready. Checks may include:
 
-- Context đã deploy và Servlet xử lý health request.
-- DataSource có thể mượn connection và chạy một truy vấn nhẹ.
-- Dependency quan trọng đã hoàn tất khởi tạo.
-- Background worker cần thiết đã khởi động.
+- Context deployed and health-handling Servlet active.
+- DataSource able to borrow a connection and run a lightweight query.
+- Critical dependencies finished initializing.
+- Required background workers started.
 
-Không nên đưa tất cả hệ thống ngoài vào readiness nếu một dependency không bắt buộc có thể bị degraded mà ứng dụng vẫn phục vụ request khác. Liveness và readiness trả lời hai câu hỏi khác nhau: tiến trình còn hoạt động hay có thể nhận traffic.
+Do not include every external system in readiness if an optional dependency can degrade while the application still serves other requests. Liveness and readiness answer two distinct questions: whether the process is still alive vs. whether it can accept traffic.
 
-## 11. Ví dụ tổng hợp: ứng dụng Orders
+## 11. End-to-End Example: Orders Application
 
-Giả sử ứng dụng Orders có các thành phần:
+Suppose the Orders application has the following components:
 
-- Tomcat tạo Context và WebappClassLoader.
-- Context khai báo JNDI DataSource jdbc/Orders.
-- Spring root context tạo OrderService và OrderRepository.
-- ServletContextListener khởi tạo cache.
-- DispatcherServlet được cấu hình load-on-startup.
-- Một scheduled worker đồng bộ dữ liệu nền.
+- Tomcat creates the Context and WebappClassLoader.
+- Context declares JNDI DataSource jdbc/Orders.
+- Spring root context creates OrderService and OrderRepository.
+- ServletContextListener initializes a cache.
+- DispatcherServlet is configured with load-on-startup.
+- A scheduled worker synchronizes background data.
 
-Thứ tự phụ thuộc mong muốn:
+Desired dependency order:
 
 ~~~mermaid
 flowchart TD
@@ -437,33 +437,33 @@ flowchart TD
     W --> R[Readiness becomes true]
 ~~~
 
-Đây là một thiết kế minh họa. Trong thực tế, vị trí listener, framework initializer và worker có thể khác; điều quan trọng là biểu diễn dependency rõ ràng và không dựa vào thứ tự tình cờ của classpath.
+This is an illustrative design. In practice, placement of listeners, framework initializers, and workers may differ; what matters is expressing dependencies explicitly and not relying on accidental classpath ordering.
 
-Nếu DataSource không thể kết nối database:
+If the DataSource cannot connect to the database:
 
-1. Nếu database là dependency bắt buộc, startup kiểm tra connection và làm Context fail rõ ràng.
-2. Nếu ứng dụng có thể phục vụ chức năng không dùng database, đánh dấu trạng thái degraded và readiness theo chính sách dịch vụ.
-3. Không để worker nền retry vô hạn mà không có backoff, timeout và log.
-4. Khi Context dừng, worker phải được cancel/join và connection đang mượn phải được trả về pool.
+1. If the database is a mandatory dependency, startup checks the connection and fails Context cleanly.
+2. If the application can serve functionality without the database, mark degraded status and set readiness per service policy.
+3. Never let background workers retry endlessly without backoff, timeouts, and logging.
+4. When Context stops, workers must be canceled/joined and borrowed connections must be returned to the pool.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-**Connector mở cổng nghĩa là ứng dụng đã sẵn sàng.** Cổng có thể mở nhưng một Context cụ thể vẫn đang deploy hoặc đã failed. Readiness cần kiểm tra ứng dụng và dependency.
+**Connector opening its port means the application is ready.** The port may be open while a specific Context is still deploying or has failed. Readiness must verify the application and dependencies.
 
-**Mọi Servlet đều được khởi tạo lúc startup.** Chỉ Servlet có load-on-startup không âm được yêu cầu khởi tạo sớm; Servlet lazy có thể chỉ init khi request đầu tiên.
+**Every Servlet is initialized at startup.** Only Servlets with non-negative load-on-startup are requested to initialize early; lazy Servlets may initialize only on the first request.
 
-**Cùng load-on-startup thì Servlet nào khai báo trước sẽ init trước.** Thứ tự giữa các Servlet có cùng giá trị không được bảo đảm. Hãy dùng dependency injection hoặc một initializer có thứ tự rõ ràng.
+**With the same load-on-startup, whichever Servlet is declared first initializes first.** Ordering between Servlets with the same value is not guaranteed. Use dependency injection or an explicitly ordered initializer.
 
-**DataSource được khai báo nghĩa là mọi kết nối database đã mở.** DataSource object có thể được tạo trước, còn kết nối vật lý phụ thuộc pool và cấu hình khởi tạo.
+**Declaring a DataSource means all database connections are already open.** The DataSource object may be created early, while physical connections depend on the pool and initialization settings.
 
-**ServletContextListener là Tomcat LifecycleListener.** Hai loại listener thuộc hai tầng API khác nhau và nhận sự kiện khác nhau.
+**ServletContextListener is a Tomcat LifecycleListener.** The two listener types belong to different API layers and receive different events.
 
-**contextDestroyed là nơi đóng mọi thứ của Tomcat.** Callback này dành cho tài nguyên ứng dụng sở hữu. Tài nguyên container-managed cần được giải phóng bởi container theo vòng đời của nó.
+**contextDestroyed is where you close everything in Tomcat.** This callback is for application-owned resources. Container-managed resources must be released by the container according to its lifecycle.
 
-**Context STARTED bảo đảm mọi endpoint nghiệp vụ đều hoạt động.** Servlet lazy hoặc dependency chỉ được truy cập khi request tới có thể chưa được kiểm tra. Health check cần xác minh các chức năng bắt buộc.
+**Context STARTED guarantees every business endpoint works.** Lazy Servlets or dependencies accessed only on incoming requests may not have been exercised yet. Health checks should verify mandatory capabilities.
 
-## 13. Ghi nhớ
+## 13. Summary
 
-Tomcat khởi động container hierarchy trước khi nhận traffic; mỗi Context sau đó chuẩn bị resource root, classloader, naming environment và cấu hình web. ServletContainerInitializer được gọi trước listener của ứng dụng; listener khởi tạo context-level dependency; Filter và Servlet được khởi tạo theo quy tắc của Servlet, trong đó load-on-startup quyết định Servlet nào phải init sớm.
+Tomcat starts the container hierarchy before accepting traffic; each Context then prepares its resource root, classloader, naming environment, and web configuration. ServletContainerInitializers are invoked before application listeners; listeners initialize context-level dependencies; Filters and Servlets initialize under Servlet rules, where load-on-startup determines which Servlets must initialize early.
 
-Tài nguyên cũng có nhiều thời điểm sống khác nhau: JNDI binding, DataSource object, kết nối JDBC vật lý, Spring context, cache và worker nền không nhất thiết được tạo cùng lúc. Hãy xác định ai sở hữu tài nguyên, ai phụ thuộc vào nó, khi nào nó sẵn sàng và ai chịu trách nhiệm đóng nó. Khi startup thất bại, đối chiếu log theo thứ tự và kiểm tra readiness của dependency bắt buộc trước khi cho phép nhận lưu lượng production.
+Resources also have distinct lifetimes: JNDI bindings, DataSource objects, physical JDBC connections, Spring contexts, caches, and background workers are not necessarily created simultaneously. Identify who owns each resource, who depends on it, when it becomes ready, and who is responsible for closing it. When startup fails, trace logs chronologically and verify mandatory dependency readiness before allowing production traffic.

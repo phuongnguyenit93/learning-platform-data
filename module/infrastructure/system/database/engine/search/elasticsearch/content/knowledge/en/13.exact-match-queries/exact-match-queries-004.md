@@ -1,88 +1,88 @@
-# Term, Terms và Terms Set trên dữ liệu nguyên vẹn
+# Term, Terms, and Terms Set on Intact Data
 
-**Chương:** Truy vấn chính xác  
+**Chapter:** Exact Match Queries  
 **Module:** DATABASE_ENGINE_SEARCH_ELASTICSEARCH  
-**Phạm vi:** Dùng các truy vấn term-level `term`, `terms` và `terms_set` để đối chiếu giá trị đã được lập chỉ mục; lựa chọn mapping phù hợp; hiểu cách xử lý giá trị đơn, mảng, normalizer và ngưỡng khớp; kết hợp với filter, aggregation và ứng dụng Java/Spring Data Elasticsearch.
+**Scope:** Using term-level queries `term`, `terms`, and `terms_set` to match indexed values; choosing appropriate mappings; understanding single values, arrays, normalizers, and match thresholds; combining with filters, aggregations, and Java/Spring Data Elasticsearch applications.
 
-## 1. Bài toán: khi nào cần khớp chính xác?
+## 1. Problem: When Is an Exact Match Needed?
 
-Một hệ thống tìm kiếm sản phẩm có các field:
+A product search system has these fields:
 
-- `sku`: mã sản phẩm như `SKU-001`.
-- `status`: trạng thái `active`, `archived` hoặc `draft`.
-- `category`: nhóm sản phẩm như `laptop`, `books`.
-- `price_cents`: giá tính theo đơn vị tiền nhỏ nhất.
-- `tags`: một document có thể có nhiều nhãn.
-- `required_tag_matches`: số nhãn tối thiểu phải trùng với tập nhãn người dùng cung cấp.
+- `sku`: product code such as `SKU-001`.
+- `status`: status `active`, `archived`, or `draft`.
+- `category`: product group such as `laptop`, `books`.
+- `price_cents`: price in the smallest currency unit.
+- `tags`: a document can have multiple tags.
+- `required_tag_matches`: minimum number of tags that must overlap with the set of tags provided by the user.
 
-Người dùng có các nhu cầu khác nhau:
+Users have different needs:
 
-1. Tìm đúng sản phẩm có mã `SKU-001`.
-2. Lọc sản phẩm thuộc một trong các danh mục `laptop`, `monitor`, `keyboard`.
-3. Tìm các bài tuyển dụng có ít nhất hai kỹ năng trong danh sách `Java`, `Spring`, `Elasticsearch`.
+1. Find the exact product with code `SKU-001`.
+2. Filter products belonging to one of the categories `laptop`, `monitor`, `keyboard`.
+3. Find job postings requiring at least two skills from the list `Java`, `Spring`, `Elasticsearch`.
 
-Ba yêu cầu này không có cùng ngữ nghĩa:
+These three requirements do not share the same semantics:
 
-- **Một giá trị phải khớp:** dùng `term`.
-- **Khớp ít nhất một giá trị trong danh sách:** dùng `terms`.
-- **Khớp ít nhất N giá trị trong danh sách:** dùng `terms_set`.
+- **One value must match:** use `term`.
+- **Match at least one value in a list:** use `terms`.
+- **Match at least N values in a list:** use `terms_set`.
 
-Đây là các **term-level queries**. Chúng đối chiếu giá trị với term đã lập chỉ mục và không chạy toàn bộ analyzer như `match` query. Vì vậy phải hiểu mapping của field trước khi chọn query.
+These are **term-level queries**. They compare values against indexed terms and do not run the full analyzer the way a `match` query does. Therefore, you must understand the field's mapping before selecting a query.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt `term`, `terms` và `terms_set` bằng ngữ nghĩa OR và số lượng match tối thiểu.
-- Chọn `keyword`, kiểu số, ngày, boolean hoặc IP cho dữ liệu cần đối chiếu chính xác.
-- Giải thích tại sao `term` trên field `text` thường không có kết quả như mong đợi.
-- Hiểu tác động của normalizer, `ignore_above`, `index: false`, `null` và mảng.
-- Dùng terms lookup để lấy danh sách giá trị từ document khác.
-- Thiết kế `minimum_should_match_field` hoặc `minimum_should_match_script` cho `terms_set`.
-- Kết hợp exact-match query với bool filter, aggregation và kiểm thử REST API.
-- Áp dụng các truy vấn trong Java/Spring Data Elasticsearch theo đúng mapping và hợp đồng dữ liệu.
+- Distinguish `term`, `terms`, and `terms_set` by OR semantics and minimum match thresholds.
+- Choose `keyword`, numeric, date, boolean, or IP types for data needing exact matching.
+- Explain why `term` on a `text` field often fails to return expected results.
+- Understand the effects of normalizers, `ignore_above`, `index: false`, `null`, and arrays.
+- Use terms lookup to fetch a list of values from another document.
+- Design `minimum_should_match_field` or `minimum_should_match_script` for `terms_set`.
+- Combine exact-match queries with bool filters, aggregations, and REST API testing.
+- Apply queries in Java/Spring Data Elasticsearch in alignment with mappings and data contracts.
 
-## 2. Trước tiên phải hiểu dữ liệu đã được lập chỉ mục
+## 2. First Understand the Indexed Data
 
-Term-level query không có nghĩa là so sánh trực tiếp hai chuỗi JSON thô. Nó so với **term/value trong cấu trúc chỉ mục** của field.
+A term-level query does not mean directly comparing two raw JSON strings. It compares against **terms/values inside the field's index structures**.
 
 ~~~mermaid
 flowchart TD
-    A["Document JSON"] --> B["Mapping của field"]
-    B --> C{"Kiểu dữ liệu"}
-    C -- "keyword" --> D["Giá trị chính xác / normalizer"]
-    C -- "text" --> E["Analyzer: tokenize và filter"]
-    C -- "numeric/date/boolean/IP" --> F["Biểu diễn theo kiểu dữ liệu"]
+    A["Document JSON"] --> B["Field mapping"]
+    B --> C{"Data type"}
+    C -- "keyword" --> D["Exact value / normalizer"]
+    C -- "text" --> E["Analyzer: tokenize and filter"]
+    C -- "numeric/date/boolean/IP" --> F["Type-specific representation"]
     D --> G["Indexed terms / values"]
     E --> G
     F --> G
-    H["term / terms / terms_set"] --> I["Đối chiếu giá trị truy vấn"]
+    H["term / terms / terms_set"] --> I["Match query value"]
     G --> I
-    I --> J["Document khớp hoặc không khớp"]
+    I --> J["Document matches or does not match"]
 ~~~
 
-Ví dụ:
+Examples:
 
-| Mapping | Dữ liệu gửi vào | Giá trị có thể được tìm kiếm |
+| Mapping | Input data | Searchable values |
 |---|---|---|
-| `keyword` | `"SKU-001"` | Một giá trị keyword `SKU-001` |
-| `text` + `standard` | `"Elasticsearch Search"` | Các token theo analyzer, thường có dạng chữ thường |
-| `long` | `18990000` | Giá trị số |
-| `date` | `"2026-11-15T10:00:00Z"` | Giá trị ngày/giờ đã parse |
-| `boolean` | `true` | Giá trị boolean |
-| `ip` | `"192.0.2.10"` | Địa chỉ IP đã parse |
+| `keyword` | `"SKU-001"` | A single keyword value `SKU-001` |
+| `text` + `standard` | `"Elasticsearch Search"` | Tokens per analyzer, usually lowercased |
+| `long` | `18990000` | Numeric value |
+| `date` | `"2026-11-15T10:00:00Z"` | Parsed date/time value |
+| `boolean` | `true` | Boolean value |
+| `ip` | `"192.0.2.10"` | Parsed IP address |
 
-**Chú ý:** Mapping `text` không giữ nguyên toàn bộ chuỗi thành một term duy nhất theo mặc định. Nếu cần so khớp toàn bộ mã, tên, trạng thái hoặc danh mục, dùng field kiểu `keyword` hoặc multi-field `.keyword` đã được khai báo.
+**Note:** A `text` mapping does not preserve the entire string as a single term by default. If you need to match entire codes, names, statuses, or categories, use a `keyword` field or a declared `.keyword` multi-field.
 
-## 3. So sánh `term`, `terms` và `terms_set`
+## 3. Comparing `term`, `terms`, and `terms_set`
 
-| Query | Câu hỏi được trả lời | Điều kiện khớp |
+| Query | Question answered | Match condition |
 |---|---|---|
-| `term` | Field có giá trị X không? | Một term/value khớp giá trị được chỉ định |
-| `terms` | Field có ít nhất một giá trị trong danh sách không? | OR: khớp một hoặc nhiều giá trị được cung cấp |
-| `terms_set` | Field khớp ít nhất N giá trị trong danh sách không? | Số lượng term khớp đạt ngưỡng tối thiểu |
+| `term` | Does the field have value X? | One term/value matches the specified value |
+| `terms` | Does the field have at least one value from the list? | OR: matches one or more provided values |
+| `terms_set` | Does the field match at least N values from the list? | Number of matching terms reaches the minimum threshold |
 
-Ví dụ với document:
+Example with document:
 
 ~~~json
 {
@@ -92,15 +92,15 @@ Ví dụ với document:
 }
 ~~~
 
-- `term(tags, "java")`: khớp.
-- `terms(tags, ["python", "java"])`: khớp vì có ít nhất một giá trị trong danh sách.
-- `terms_set(tags, ["python", "java", "spring"], minimum_should_match=2)`: khớp vì có hai giá trị `java` và `spring`.
+- `term(tags, "java")`: matches.
+- `terms(tags, ["python", "java"])`: matches because at least one value in the list is present.
+- `terms_set(tags, ["python", "java", "spring"], minimum_should_match=2)`: matches because two values, `java` and `spring`, are present.
 
-**Không dùng `terms` nếu nghiệp vụ yêu cầu ít nhất hai giá trị cùng khớp.** `terms` là phép OR, không phải AND và cũng không phải phép đếm số giá trị khớp.
+**Do not use `terms` if business rules require at least two values to match together.** `terms` is an OR operation, not AND and not a count of matching values.
 
-## 4. `term`: đối chiếu một giá trị
+## 4. `term`: Matching a Single Value
 
-### 4.1. Cú pháp cơ bản
+### 4.1. Basic Syntax
 
 ~~~http
 GET /catalog-exact-lab/_search
@@ -115,9 +115,9 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-Field `status` thường được mapping là `keyword`. Query tìm document có giá trị `active` theo term đã lập chỉ mục. Chữ hoa/thường, dấu cách và ký tự trong giá trị có thể ảnh hưởng kết quả nếu không có normalizer.
+The `status` field is typically mapped as `keyword`. The query finds documents with the value `active` based on the indexed term. Letter case, spaces, and characters in the value can affect results if there is no normalizer.
 
-Có thể viết dạng rút gọn:
+You can write the shorthand form:
 
 ~~~json
 {
@@ -129,9 +129,9 @@ Có thể viết dạng rút gọn:
 }
 ~~~
 
-Hai cách biểu diễn trên có cùng mục đích trong trường hợp cơ bản. Dạng object cho phép khai báo thêm thuộc tính như `boost` khi cần.
+Both representations serve the same purpose for basic cases. The object form allows declaring additional properties such as `boost` when needed.
 
-### 4.2. Exact match trên `keyword`
+### 4.2. Exact Match on `keyword`
 
 Mapping:
 
@@ -180,11 +180,11 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-Query `SKU-001` khớp giá trị keyword tương ứng. `sku` là mã định danh, vì vậy giữ nguyên ký tự và quy tắc phân biệt hoa/thường thường quan trọng hơn việc tách token.
+The query `SKU-001` matches the corresponding keyword value. `sku` is an identifier, so preserving exact characters and case sensitivity rules is usually more important than splitting into tokens.
 
-### 4.3. `term` trên field `text`: vì sao thường sai?
+### 4.3. `term` on a `text` Field: Why Is It Usually Wrong?
 
-Giả sử mapping:
+Suppose the mapping is:
 
 ~~~http
 PUT /article-exact-lab
@@ -205,7 +205,7 @@ PUT /article-exact-lab/_doc/1?refresh=wait_for
 }
 ~~~
 
-Analyzer có thể tạo các token chữ thường như:
+The analyzer may generate lowercased tokens such as:
 
 ~~~text
 elasticsearch
@@ -213,7 +213,7 @@ search
 engine
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~http
 GET /article-exact-lab/_search
@@ -226,9 +226,9 @@ GET /article-exact-lab/_search
 }
 ~~~
 
-Thường không khớp vì chuỗi truy vấn nguyên vẹn không phải một term trong inverted index của field `text`. `term` không phân tích câu truy vấn thành ba token như `match`.
+This usually does not match because the intact query string is not a single term in the `text` field's inverted index. `term` does not analyze the query string into three tokens the way `match` does.
 
-Nếu cần tìm toàn văn:
+If you need full-text search:
 
 ~~~http
 GET /article-exact-lab/_search
@@ -241,7 +241,7 @@ GET /article-exact-lab/_search
 }
 ~~~
 
-Nếu cần đối chiếu tiêu đề nguyên chuỗi, khai báo multi-field `keyword`:
+If you need to match the intact title string, declare a `keyword` multi-field:
 
 ~~~http
 PUT /article-exact-lab-v2
@@ -261,11 +261,11 @@ PUT /article-exact-lab-v2
 }
 ~~~
 
-Sau đó dùng `term` trên `title.raw` nếu document đã được index vào mapping này. Multi-field không tự xuất hiện trên index cũ khi mapping mới được tạo ở index khác; cần reindex hoặc cập nhật dữ liệu phù hợp.
+Then use `term` on `title.raw` once documents have been indexed into this mapping. Multi-fields do not automatically appear on an old index when a new mapping is created on a different index; you must reindex or update data appropriately.
 
-### 4.4. Exact match trên số, ngày và boolean
+### 4.4. Exact Match on Numbers, Dates, and Booleans
 
-Term-level query cũng dùng được với nhiều kiểu field có giá trị xác định:
+Term-level queries also work with many field types that have deterministic values:
 
 ~~~http
 GET /catalog-exact-lab/_search
@@ -280,7 +280,7 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-Ngày:
+Date:
 
 ~~~http
 GET /catalog-exact-lab/_search
@@ -310,13 +310,13 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-Với ngày, giá trị chuỗi được parse theo mapping date format; hai chuỗi biểu diễn cùng thời điểm có thể tương ứng cùng giá trị thời gian. "Exact" ở đây nghĩa là khớp giá trị kiểu date đã parse, không nhất thiết phải giống từng ký tự của chuỗi JSON đầu vào.
+For dates, string values are parsed according to the mapping date format; two strings representing the same instant can correspond to the same time value. "Exact" here means matching the parsed date value, not necessarily matching character-for-character with the input JSON string.
 
-Với số, gửi đúng kiểu và quy ước đơn vị. Tránh lưu tiền dưới dạng `float` nếu nghiệp vụ yêu cầu so khớp chính xác đến đơn vị nhỏ; thường dùng `long` lưu cents hoặc kiểu số phù hợp.
+For numbers, send the right type and unit convention. Avoid storing money as `float` if business rules require exact matching down to small units; typically use `long` storing cents or an appropriate numeric type.
 
-### 4.5. Mảng giá trị
+### 4.5. Value Arrays
 
-Elasticsearch không có kiểu mapping array riêng cho các giá trị scalar. Field `keyword` có thể chứa một chuỗi hoặc nhiều chuỗi:
+Elasticsearch does not have a separate array mapping type for scalar values. A `keyword` field can hold one string or multiple strings:
 
 ~~~json
 {
@@ -337,11 +337,11 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-Document khớp nếu ít nhất một phần tử của mảng có term `spring`. `term` không yêu cầu toàn bộ mảng phải giống nhau về số phần tử và thứ tự.
+The document matches if at least one element of the array has the term `spring`. `term` does not require the entire array to match in element count and order.
 
-## 5. `terms`: khớp một hoặc nhiều giá trị trong danh sách
+## 5. `terms`: Matching One or More Values in a List
 
-### 5.1. Ngữ nghĩa OR
+### 5.1. OR Semantics
 
 ~~~http
 GET /catalog-exact-lab/_search
@@ -354,7 +354,7 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-Query khớp document có `category` bằng **ít nhất một** trong ba giá trị. Nó tương đương logic OR:
+The query matches documents whose `category` equals **at least one** of the three values. It is equivalent to OR logic:
 
 ~~~text
 category = "laptop"
@@ -362,7 +362,7 @@ OR category = "monitor"
 OR category = "keyboard"
 ~~~
 
-Với field đa trị:
+With a multi-valued field:
 
 ~~~json
 {
@@ -381,9 +381,9 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-Document khớp vì có `spring`, dù không có `python`.
+The document matches because it contains `spring`, even though it does not contain `python`.
 
-### 5.2. Khác với bool có nhiều term query
+### 5.2. Difference from `bool` with Multiple `term` Queries
 
 OR:
 
@@ -403,9 +403,9 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-Trong trường hợp đơn giản, `terms` ngắn gọn hơn. Bool query phù hợp khi mỗi nhánh cần boost, điều kiện riêng hoặc kết hợp với must/filter/must_not phức tạp.
+In simple cases, `terms` is more concise. A bool query is suitable when each branch needs its own boost, separate condition, or combination with complex `must`/`filter`/`must_not` clauses.
 
-AND giữa nhiều điều kiện:
+AND across multiple conditions:
 
 ~~~http
 GET /catalog-exact-lab/_search
@@ -421,32 +421,32 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-Hai filter trên phải cùng đúng. Không thay bằng một `terms` trên cùng field nếu ý định là AND giữa hai điều kiện khác field.
+Both filters above must be true together. Do not replace them with a single `terms` on one field when the intent is AND across two different fields.
 
-### 5.3. Mảng đầu vào có giá trị trùng
+### 5.3. Duplicate Values in the Input Array
 
-Khi xây `terms` list từ UI hoặc database, nên loại trùng và chuẩn hóa dữ liệu theo đúng mapping trước khi gửi. Một danh sách như `["java", "java", "spring"]` không nên được dùng để biểu diễn "phải có hai lần java". Terms query là kiểm tra tập term, không phải đếm số lần xuất hiện trong mảng nguồn.
+When building a `terms` list from a UI or database, deduplicate and normalize values according to the mapping before sending. A list like `["java", "java", "spring"]` should not be used to express "must have java twice". A terms query checks set membership, not occurrence counts in the source array.
 
-Nếu cần điều kiện đếm số giá trị khác nhau khớp, xem `terms_set` và quy ước dữ liệu của field.
+If you need a condition counting how many distinct values match, see `terms_set` and the field's data conventions.
 
-### 5.4. Giới hạn số term trong query
+### 5.4. Limit on Number of Terms in a Query
 
-Theo mặc định, `terms` query giới hạn số giá trị truy vấn ở **65.536** term; giới hạn được điều khiển bởi setting index `index.max_terms_count`. Không nên tăng giới hạn tùy tiện để gửi hàng trăm nghìn hoặc hàng triệu ID trong một request.
+By default, the `terms` query limits the number of query values to **65,536** terms; this limit is controlled by the index setting `index.max_terms_count`. You should not raise this limit arbitrarily to send hundreds of thousands or millions of IDs in a single request.
 
-Với danh sách rất lớn:
+For very large lists:
 
-- Xem có thể đưa danh sách vào document và dùng terms lookup không.
-- Chia request thành các batch có giới hạn, kết hợp pagination/scroll/PIT phù hợp.
-- Đánh giá liệu truy vấn theo tập ID lớn có phải là thiết kế dữ liệu đúng hay cần lưu quan hệ thành field/index khác.
-- Kiểm soát payload, memory và thời gian parse ở cả client lẫn cluster.
+- Check whether the list can be stored in a document and queried with terms lookup.
+- Split the request into bounded batches, combined with appropriate pagination/scroll/PIT.
+- Evaluate whether querying by a massive ID set is the right data design or if relationships should be modeled as another field/index.
+- Control payload size, memory, and parse time on both the client and cluster.
 
-Terms lookup không loại bỏ mọi giới hạn: số giá trị được lấy ra vẫn chịu giới hạn terms tương ứng.
+Terms lookup does not eliminate all limits: the fetched values are still subject to the corresponding terms limit.
 
-## 6. Terms lookup: lấy danh sách giá trị từ một document khác
+## 6. Terms Lookup: Fetching the Value List from Another Document
 
-Khi danh sách ID/term đã được lưu trong một document, `terms` query có thể tham chiếu đến field đó thay vì gửi toàn bộ danh sách từ ứng dụng.
+When a list of IDs/terms is already stored in a document, the `terms` query can reference that field instead of sending the entire list from the application.
 
-Ví dụ một document danh sách quyền:
+Example access-list document:
 
 ~~~http
 PUT /access-lists/_doc/team-42
@@ -472,18 +472,18 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-Elasticsearch lấy mảng `allowed_skus` từ `_source` của document `team-42` trong index `access-lists`, rồi dùng các giá trị đó làm danh sách term để so khớp field `sku` ở index đích.
+Elasticsearch fetches the `allowed_skus` array from `_source` of document `team-42` in the `access-lists` index, then uses those values as the term list to match the `sku` field in the target index.
 
-### Điều kiện và giới hạn
+### Requirements and Limitations
 
-- Document lookup phải có thể đọc được từ index được chỉ định; `_source` cần được bật để lấy field theo `path`.
-- Terms lookup được thiết kế cho document lookup trong **cùng cluster**; không phải cơ chế đọc danh sách từ một cluster Elasticsearch từ xa.
-- Nếu document dùng custom routing, cần truyền `routing` phù hợp để tìm đúng shard.
-- Field `path` phải trỏ đến giá trị hoặc mảng giá trị phù hợp; kiểu của giá trị phải tương thích với field được query.
-- Danh sách rỗng hoặc field không có dữ liệu sẽ không tạo tập term có ích; cần kiểm tra hợp đồng dữ liệu.
-- Terms lookup không phải cơ chế phân quyền. Không để client tùy ý chỉ định index/ID lookup nếu điều đó có thể làm lộ tập ID hoặc dữ liệu ngoài phạm vi cho phép.
+- The lookup document must be readable from the specified index; `_source` needs to be enabled to retrieve the field via `path`.
+- Terms lookup is designed for document lookups within the **same cluster**; it is not a mechanism for reading lists from a remote Elasticsearch cluster.
+- If the document uses custom routing, pass the appropriate `routing` to locate the right shard.
+- The `path` field must point to a valid value or array of values; the value type must be compatible with the queried field.
+- An empty list or missing field data will not produce a useful term set; verify the data contract.
+- Terms lookup is not an authorization mechanism. Do not let clients arbitrarily specify the lookup index/ID if doing so could expose ID sets or data outside permitted boundaries.
 
-Ví dụ có routing:
+Example with routing:
 
 ~~~json
 {
@@ -500,27 +500,27 @@ Ví dụ có routing:
 }
 ~~~
 
-Giá trị `routing` chỉ là ví dụ. Chỉ khai báo nếu document lookup thực sự được index bằng routing tương ứng.
+The `routing` value is purely illustrative. Only specify it if the lookup document was actually indexed with that corresponding routing.
 
-### Khi nào dùng terms lookup?
+### When to Use Terms Lookup?
 
-Phù hợp khi:
+Suitable when:
 
-- Một tập ID/keyword được lưu và quản lý như một document.
-- Nhiều query cần dùng lại cùng danh sách và ứng dụng không muốn truyền lại toàn bộ mảng.
-- Danh sách có quy trình cập nhật/kiểm soát riêng.
+- A set of IDs/keywords is stored and managed as a document.
+- Multiple queries need to reuse the same list and the application does not want to resend the entire array.
+- The list has its own update/control workflow.
 
-Không phù hợp khi:
+Not suitable when:
 
-- Danh sách quá lớn đến mức tạo query đắt hoặc vượt giới hạn.
-- Cần dữ liệu mới nhất tuyệt đối giữa lúc cập nhật danh sách và thực thi query nhưng chưa có cơ chế đồng bộ/nhất quán phù hợp.
-- Nhu cầu thực chất là quan hệ nhiều-nhiều, join hoặc phân quyền phức tạp cần một mô hình dữ liệu riêng.
+- The list is so large that it creates an expensive query or hits limits.
+- Strict real-time consistency is needed between updating the list and executing queries without an appropriate synchronization/consistency mechanism.
+- The actual need is a many-to-many relationship, join, or complex authorization requiring a separate data model.
 
-## 7. `terms_set`: yêu cầu tối thiểu N term cùng khớp
+## 7. `terms_set`: Requiring at Least N Matching Terms
 
-### 7.1. Khác biệt cốt lõi
+### 7.1. Core Difference
 
-Giả sử một công việc yêu cầu các kỹ năng:
+Suppose a job requires these skills:
 
 ~~~json
 {
@@ -528,26 +528,26 @@ Giả sử một công việc yêu cầu các kỹ năng:
 }
 ~~~
 
-Người tìm việc chọn:
+A candidate selects:
 
 ~~~json
 ["java", "spring", "python"]
 ~~~
 
-`terms` chỉ cần một kỹ năng trùng để khớp. Nhưng nghiệp vụ có thể yêu cầu **ít nhất hai** kỹ năng trùng. `terms_set` giải quyết bằng một ngưỡng số lượng.
+`terms` only needs one overlapping skill to match. However, business rules may require **at least two** overlapping skills. `terms_set` solves this with a count threshold.
 
 ~~~mermaid
 flowchart TD
-    A["Query terms: java, spring, python"] --> B["So sánh với field required_skills"]
-    B --> C["Số term khớp = 2"]
+    A["Query terms: java, spring, python"] --> B["Compare against required_skills field"]
+    B --> C["Matching term count = 2"]
     C --> D{"minimum_should_match = 2?"}
-    D -- Có --> E["Document khớp"]
-    D -- Không --> F["Document không khớp"]
+    D -- Yes --> E["Document matches"]
+    D -- No --> F["Document does not match"]
 ~~~
 
-### 7.2. Dùng `minimum_should_match_field`
+### 7.2. Using `minimum_should_match_field`
 
-Mỗi document có thể lưu ngưỡng riêng:
+Each document can store its own threshold:
 
 ~~~http
 PUT /jobs-exact-lab
@@ -599,19 +599,19 @@ GET /jobs-exact-lab/_search
 }
 ~~~
 
-Kết quả:
+Results:
 
-| Document | Giá trị `required_skills` | Số term trùng với query | Ngưỡng | Khớp? |
+| Document | `required_skills` values | Matching terms with query | Threshold | Match? |
 |---|---|---:|---:|---|
-| job-1 | java, spring, elasticsearch | 2 | 2 | Có |
-| job-2 | java, python | 2 | 1 | Có |
-| job-3 | python, spark | 1 | 2 | Không |
+| job-1 | java, spring, elasticsearch | 2 | 2 | Yes |
+| job-2 | java, python | 2 | 1 | Yes |
+| job-3 | python, spark | 1 | 2 | No |
 
-`minimum_should_match_field` phải tham chiếu một field số phù hợp trong **chính document đang được xét**. Giá trị ngưỡng phải được thiết kế hợp lý; nếu field thiếu, sai kiểu hoặc có giá trị vượt quá số term được cung cấp, kết quả có thể không đáp ứng ý định nghiệp vụ.
+`minimum_should_match_field` must reference an appropriate numeric field inside **the same document being evaluated**. Threshold values must be sensibly designed; if the field is missing, has the wrong type, or holds a value exceeding the number of provided terms, results may fail to meet business intent.
 
-### 7.3. Dùng `minimum_should_match_script`
+### 7.3. Using `minimum_should_match_script`
 
-Nếu muốn dùng một công thức tính ngưỡng thay vì lưu field ngưỡng riêng cho từng document, có thể dùng script:
+If you want to use a formula to compute the threshold rather than storing a separate threshold field on every document, you can use a script:
 
 ~~~http
 GET /jobs-exact-lab/_search
@@ -629,9 +629,9 @@ GET /jobs-exact-lab/_search
 }
 ~~~
 
-Trong ví dụ, script yêu cầu tối thiểu hai term khi danh sách query có từ hai phần tử trở lên; nếu query có ít hơn hai term, ngưỡng được giới hạn theo số term query. Biến `params.num_terms` được Elasticsearch cung cấp cho script của `terms_set`.
+In this example, the script requires at least two terms when the query list has two or more elements; if the query has fewer than two terms, the threshold is capped by the number of query terms. The `params.num_terms` variable is provided by Elasticsearch to the `terms_set` script.
 
-Script khác:
+Another script:
 
 ~~~json
 {
@@ -641,18 +641,18 @@ Script khác:
 }
 ~~~
 
-Đoạn script này minh họa cách dùng giá trị document và đặt ngưỡng mặc định là 1 khi field thiếu. Chỉ dùng khi mapping/field doc values hỗ trợ và chính sách nghiệp vụ cho phép. Script được thực thi trên các document ứng viên nên cần đánh giá chi phí; tránh viết script phức tạp nếu có thể lưu sẵn field ngưỡng.
+This script illustrates using the document's value and falling back to a default threshold of 1 when the field is missing. Only use this when the mapping/field doc values support it and business policy permits it. Scripts execute on candidate documents, so evaluate their cost; avoid writing complex scripts if precomputing and storing a threshold field is feasible.
 
-### 7.4. `terms_set` không giống bool `minimum_should_match`
+### 7.4. `terms_set` Is Not the Same as `bool` `minimum_should_match`
 
-Hai cơ chế có tên gần nhau nhưng áp dụng ở hai tầng:
+Two mechanisms have similar names but operate at two different levels:
 
-| Cơ chế | Đếm cái gì? | Tình huống |
+| Mechanism | What does it count? | Scenario |
 |---|---|---|
-| `terms_set.minimum_should_match_field/script` | Số giá trị trong danh sách term truy vấn khớp với field document | Matching các kỹ năng, nhãn, quyền hoặc mã |
-| `bool.minimum_should_match` | Số mệnh đề `should` trong bool query phải khớp | Kết hợp nhiều điều kiện query độc lập |
+| `terms_set.minimum_should_match_field/script` | Number of values in the query term list matching the document field | Matching skills, tags, permissions, or codes |
+| `bool.minimum_should_match` | Number of `should` clauses in a bool query that must match | Combining multiple independent query conditions |
 
-Ví dụ bool:
+Bool example:
 
 ~~~http
 GET /jobs-exact-lab/_search
@@ -670,27 +670,27 @@ GET /jobs-exact-lab/_search
 }
 ~~~
 
-Trong ví dụ đơn giản, bool query cũng có thể thể hiện yêu cầu ít nhất hai nhánh khớp. `terms_set` gọn hơn khi có một danh sách term động và ngưỡng có thể phụ thuộc từng document.
+In simple cases, a bool query can also express requiring at least two matching branches. `terms_set` is cleaner when you have a dynamic term list and thresholds can depend on each individual document.
 
-### 7.5. Trường hợp mảng và ngưỡng
+### 7.5. Arrays and Thresholds
 
-`terms_set` hữu ích nhất khi field document có nhiều giá trị keyword. Nếu field chỉ có một giá trị đơn, số term khớp tối đa thường chỉ là một; yêu cầu ngưỡng lớn hơn một sẽ không thể đạt.
+`terms_set` is most useful when the document field holds multiple keyword values. If the field only has a single scalar value, the maximum matching term count is normally one; requiring a threshold greater than one will never succeed.
 
-Ứng dụng nên:
+Applications should:
 
-- Loại bỏ giá trị trùng trong danh sách query trước khi tính ngưỡng.
-- Chuẩn hóa query values nhất quán với mapping/normalizer.
-- Đảm bảo field ngưỡng là số nguyên dương hoặc giá trị hợp lệ theo quy ước.
-- Quyết định rõ khi danh sách query rỗng: từ chối request, trả không kết quả hoặc bỏ qua filter.
-- Kiểm thử trường hợp ngưỡng lớn hơn số query terms.
+- Deduplicate query lists before computing thresholds.
+- Normalize query values consistently with the mapping/normalizer.
+- Ensure threshold fields are positive integers or valid values by convention.
+- Explicitly decide what happens when the query list is empty: reject the request, return no results, or omit the filter.
+- Test cases where the threshold exceeds the number of query terms.
 
-Không nên dùng `terms_set` như một cách đếm số lần lặp lại của cùng một giá trị trong mảng. Nó kiểm tra các term khớp, không phải tần suất xuất hiện theo nghiệp vụ.
+Do not use `terms_set` as a way to count repeated occurrences of the same value in an array. It checks distinct matching terms, not business-level frequency counts.
 
-## 8. Normalizer: exact match có thể đã được chuẩn hóa
+## 8. Normalizers: Exact Matches May Already Be Normalized
 
-Field `keyword` mặc định so khớp giá trị keyword theo cách lưu trữ của nó. Nếu mapping khai báo **normalizer**, giá trị được chuẩn hóa khi lập chỉ mục và khi xử lý term-level query tương ứng.
+By default, a `keyword` field matches keyword values as stored. If the mapping declares a **normalizer**, values are normalized at index time and when processing corresponding term-level queries.
 
-Ví dụ tạo normalizer lowercase:
+Example creating a lowercase normalizer:
 
 ~~~http
 PUT /catalog-normalized-lab
@@ -738,50 +738,50 @@ GET /catalog-normalized-lab/_search
 }
 ~~~
 
-Normalizer lowercase được áp dụng ở cả index time và term-level search, nên query viết hoa có thể khớp với giá trị đã chuẩn hóa. Đây vẫn là exact match **trên giá trị sau chuẩn hóa**, không phải so sánh nguyên bản từng byte.
+The lowercase normalizer is applied at both index time and term-level search time, so an uppercase query can match the normalized value. This is still an exact match **on the post-normalization value**, not a byte-for-byte original comparison.
 
-Trong khi đó `sku` không có normalizer; `SKU-ABC` và `sku-abc` là hai giá trị phân biệt theo mapping mặc định.
+Meanwhile, `sku` has no normalizer; `SKU-ABC` and `sku-abc` are two distinct values under the default mapping.
 
-### Chọn normalizer cẩn thận
+### Choose Normalizers Carefully
 
-| Nhu cầu | Cân nhắc |
+| Need | Consideration |
 |---|---|
-| Brand không phân biệt hoa/thường | `lowercase` normalizer |
-| Email cần chuẩn hóa theo hợp đồng ứng dụng | Có thể dùng lowercase nếu quy tắc nghiệp vụ cho phép |
-| Mã sản phẩm phân biệt hoa/thường | Giữ keyword nguyên bản |
-| Tên tiếng Việt không dấu | Không mặc định gộp mọi dấu vào normalizer; cân nhắc field folded riêng |
-| Giá trị có dấu cách đầu/cuối | Chuẩn hóa trim ở ingest hoặc ứng dụng theo quy ước |
+| Case-insensitive brand | `lowercase` normalizer |
+| Emails normalized per application contract | Can use lowercase if business rules permit |
+| Case-sensitive product codes | Keep raw keyword |
+| Unaccented Vietnamese names | Do not blindly fold all diacritics in a normalizer; consider a separate folded field |
+| Values with leading/trailing spaces | Trim at ingest or in the application by convention |
 
-Normalizer không phải analyzer đầy đủ: nó không có tokenizer và phải tạo một token. Không đưa các token filter nhiều token hoặc graph synonym vào normalizer.
+A normalizer is not a full analyzer: it has no tokenizer and must emit a single token. Do not put multi-token filters or graph synonyms into a normalizer.
 
-## 9. Null, field thiếu, mảng và giá trị không được index
+## 9. Null, Missing Fields, Arrays, and Unindexed Values
 
-Term-level query chỉ có thể khớp giá trị đã lập chỉ mục. Với mapping `keyword` mặc định, cần phân biệt:
+Term-level queries can only match indexed values. With a default `keyword` mapping, distinguish:
 
-| JSON input | Indexed value thông thường | `exists` | `term` |
+| JSON input | Typical indexed value | `exists` | `term` |
 |---|---|---|---|
-| Không có field | Không | Không khớp | Không khớp |
-| `"status": null` | Không | Không khớp | Không khớp |
-| `"status": []` | Không | Không khớp | Không khớp |
-| `"status": ""` | Chuỗi rỗng | Khớp | Có thể khớp `""` |
-| `"status": "active"` | `active` | Khớp | Khớp `active` |
-| `"status": ["active", "draft"]` | Hai giá trị | Khớp | Khớp nếu term có ít nhất một phần tử |
+| Field absent | None | Does not match | Does not match |
+| `"status": null` | None | Does not match | Does not match |
+| `"status": []` | None | Does not match | Does not match |
+| `"status": ""` | Empty string | Matches | Can match `""` |
+| `"status": "active"` | `active` | Matches | Matches `active` |
+| `"status": ["active", "draft"]` | Two values | Matches | Matches if term equals at least one element |
 
-Nếu field có `null_value`, một JSON null tường minh có thể được index như giá trị thay thế; field vắng mặt và mảng rỗng không tự được biến thành sentinel. Xem mapping thực tế trước khi dự đoán kết quả.
+If the field has `null_value`, an explicit JSON null can be indexed as the substitute value; absent fields and empty arrays are not automatically converted into the sentinel. Inspect the actual mapping before predicting outcomes.
 
-Một giá trị có thể còn trong `_source` nhưng không có indexed term vì:
+A value may remain in `_source` without having an indexed term because:
 
-- `index: false` và không có doc values phù hợp cho truy vấn.
-- `ignore_above` bỏ qua chuỗi keyword quá dài.
-- `ignore_malformed` bỏ qua giá trị sai định dạng trong một số kiểu field.
-- Ingest pipeline đã xóa hoặc biến đổi giá trị.
-- Field chưa được khai báo hoặc query nhầm index/alias.
+- `index: false` and no suitable doc values for querying.
+- `ignore_above` skips overly long keyword strings.
+- `ignore_malformed` skips malformed values in certain field types.
+- An ingest pipeline deleted or transformed the value.
+- The field was not declared or the query targeted the wrong index/alias.
 
-Vì vậy `term` trả rỗng không nhất thiết có nghĩa document không chứa chuỗi trong JSON. Cần kiểm tra `_mapping`, `_settings`, `_source` và quy trình ingest.
+Therefore, `term` returning empty does not necessarily mean the document lacks the string in JSON. Inspect `_mapping`, `_settings`, `_source`, and the ingest pipeline.
 
-## 10. Dùng exact-match query trong filter context
+## 10. Using Exact-Match Queries in Filter Context
 
-Exact match thường dùng để lọc tập document trước khi xếp hạng full-text. Với các điều kiện không cần tính điểm, đặt vào `bool.filter`:
+Exact match is often used to filter a set of documents before full-text ranking. For conditions that do not need scoring, place them in `bool.filter`:
 
 ~~~http
 GET /catalog-exact-lab/_search
@@ -819,9 +819,9 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-`must` dùng full-text `match` để tính relevance; `filter` giới hạn trạng thái, danh mục và giá mà không đóng góp vào `_score` theo cách query scoring thông thường. Đây là mô hình phổ biến cho trang tìm kiếm sản phẩm.
+`must` uses full-text `match` to compute relevance; `filter` restricts status, category, and price without contributing to `_score` in the usual query-scoring manner. This is a standard pattern for product search pages.
 
-### Filter kết hợp `must_not`
+### Filter Combined with `must_not`
 
 ~~~http
 GET /catalog-exact-lab/_search
@@ -839,11 +839,11 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-Query trả sản phẩm active và loại category refurbished. Với filter exact match, cần xác định rõ mapping và giá trị chuẩn hóa trước khi triển khai.
+The query returns active products while excluding the `refurbished` category. With exact-match filters, clearly establish mappings and normalized values before deployment.
 
-## 11. Aggregation với dữ liệu exact match
+## 11. Aggregations with Exact-Match Data
 
-Field `keyword` thường thích hợp cho `terms` aggregation:
+`keyword` fields are commonly suited for `terms` aggregations:
 
 ~~~http
 GET /catalog-exact-lab/_search
@@ -865,55 +865,55 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-Ở đây `term` lọc tập document active; aggregation đếm document theo từng category trong tập đã lọc. Đây là một pattern quan trọng cho facet UI.
+Here `term` filters the active document set; the aggregation counts documents per category within that filtered set. This is an important pattern for faceted UIs.
 
-### Phân biệt query `terms` và aggregation `terms`
+### Distinguishing the `terms` Query from the `terms` Aggregation
 
-Tên giống nhau nhưng mục đích khác:
+Similar names, different purposes:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Query DSL `terms` | Lọc document theo danh sách giá trị được cung cấp |
-| Aggregation `terms` | Nhóm document thành bucket theo giá trị field |
+| Query DSL `terms` | Filters documents by a provided list of values |
+| Aggregation `terms` | Groups documents into buckets by field value |
 
-Không nhầm hai phần này khi đọc request JSON.
+Do not confuse these two parts when reading request JSON.
 
-## 12. Terms query và các giới hạn vận hành
+## 12. Terms Queries and Operational Limits
 
-### 12.1. Danh sách giá trị rất lớn
+### 12.1. Very Large Value Lists
 
-Gửi một danh sách ID khổng lồ trong `terms` có thể:
+Sending a massive list of IDs in `terms` can:
 
-- Tăng kích thước HTTP payload.
-- Tăng thời gian parse/rewriting query.
-- Tăng áp lực bộ nhớ và chi phí xử lý trên các shard.
-- Chạm `index.max_terms_count`.
-- Làm query khó cache và khó quan sát nếu danh sách thay đổi liên tục.
+- Increase HTTP payload size.
+- Increase query parsing/rewriting time.
+- Increase memory pressure and processing cost across shards.
+- Hit `index.max_terms_count`.
+- Make queries harder to cache and observe if the list constantly changes.
 
-Nếu danh sách đến từ một tập document đã lưu, cân nhắc terms lookup. Nếu danh sách được cập nhật liên tục, cân nhắc mô hình index/relationship khác thay vì gửi mảng khổng lồ ở mỗi request.
+If the list comes from a stored document set, consider terms lookup. If the list updates continuously, consider another index/relationship model rather than sending a huge array in every request.
 
-### 12.2. Query values cần chuẩn hóa ở ứng dụng
+### 12.2. Query Values Need Application-Side Normalization
 
-Đối với danh sách từ UI:
+For lists coming from a UI:
 
-1. Xác thực kiểu dữ liệu.
-2. Loại phần tử null/empty nếu hợp đồng không cho phép.
-3. Chuẩn hóa casing/Unicode đúng với mapping.
-4. Loại trùng.
-5. Giới hạn số phần tử và kích thước payload.
-6. Ghi log số lượng term, không nhất thiết ghi toàn bộ giá trị nhạy cảm.
+1. Validate data types.
+2. Remove null/empty elements if the contract disallows them.
+3. Normalize casing/Unicode to match the mapping.
+4. Deduplicate.
+5. Limit element count and payload size.
+6. Log the number of terms rather than necessarily logging all sensitive values.
 
-### 12.3. Exact match không phải phân quyền
+### 12.3. Exact Match Is Not Authorization
 
-Một query `term(tenant_id, "tenant-42")` có thể lọc dữ liệu theo tenant, nhưng nếu client được tự quyết định tenant ID, họ có thể sửa query để đọc tenant khác. Bộ lọc bảo mật phải được áp dụng ở server dựa trên danh tính đã xác thực và quyền truy cập; không tin giá trị tenant do client gửi.
+A `term(tenant_id, "tenant-42")` query can filter data by tenant, but if the client can choose the tenant ID freely, they can modify the query to read another tenant. Security filters must be enforced on the server based on authenticated identity and access rights; never trust client-supplied tenant values.
 
-Với danh sách terms lookup, phải giới hạn index/ID lookup và kiểm soát quyền đọc document chứa danh sách. Query DSL là cơ chế tìm kiếm, không thay thế authorization.
+With terms lookup lists, restrict allowed lookup indices/IDs and enforce read permissions on the document holding the list. Query DSL is a search mechanism, not a substitute for authorization.
 
-## 13. Lab thực hành: `term`, `terms` và `terms_set`
+## 13. Hands-On Lab: `term`, `terms`, and `terms_set`
 
-**Môi trường:** Elasticsearch development/staging có quyền tạo index. Các index trong lab có tên riêng để tránh tác động dữ liệu nghiệp vụ. Lệnh dùng cú pháp Kibana Dev Tools.
+**Environment:** Development/staging Elasticsearch with permissions to create indices. Lab indices have dedicated names to avoid affecting business data. Commands use Kibana Dev Tools syntax.
 
-### Bước 1 — Tạo index catalog
+### Step 1 — Create the Catalog Index
 
 ~~~http
 PUT /catalog-exact-lab
@@ -935,7 +935,7 @@ PUT /catalog-exact-lab
 }
 ~~~
 
-### Bước 2 — Nạp document
+### Step 2 — Ingest Documents
 
 ~~~http
 POST /catalog-exact-lab/_bulk
@@ -949,16 +949,16 @@ POST /catalog-exact-lab/_bulk
 {"sku":"SKU-004","status":"active","category":"keyboard","price_cents":1200000,"is_public":true,"tags":["hardware"]}
 ~~~
 
-Kiểm tra response Bulk: `errors` và từng item phải không có lỗi. Sau đó:
+Check the Bulk response: `errors` and every item must have no errors. Then:
 
 ~~~http
 POST /catalog-exact-lab/_refresh
 GET /catalog-exact-lab/_count
 ~~~
 
-Kỳ vọng 4 document nếu tất cả item thành công.
+Expect 4 documents if all items succeeded.
 
-### Bước 3 — Thử `term`
+### Step 3 — Try `term`
 
 ~~~http
 GET /catalog-exact-lab/_search
@@ -971,9 +971,9 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-Kỳ vọng document ID 1.
+Expect document ID 1.
 
-### Bước 4 — Thử `terms` (OR)
+### Step 4 — Try `terms` (OR)
 
 ~~~http
 GET /catalog-exact-lab/_search
@@ -986,9 +986,9 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-Kỳ vọng ID 1, 3 và 4. ID 3 vẫn khớp vì query này chỉ lọc category, chưa loại trạng thái archived.
+Expect IDs 1, 3, and 4. ID 3 still matches because this query only filters by category and has not excluded the `archived` status yet.
 
-### Bước 5 — Kết hợp filter
+### Step 5 — Combine Filters
 
 ~~~http
 GET /catalog-exact-lab/_search
@@ -1005,9 +1005,9 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-Kỳ vọng ID 1 và 4.
+Expect IDs 1 and 4.
 
-### Bước 6 — Tạo index jobs để thử `terms_set`
+### Step 6 — Create the Jobs Index to Try `terms_set`
 
 ~~~http
 PUT /jobs-exact-lab
@@ -1032,7 +1032,7 @@ POST /jobs-exact-lab/_bulk
 POST /jobs-exact-lab/_refresh
 ~~~
 
-### Bước 7 — Thử ngưỡng theo document
+### Step 7 — Try Document-Based Threshold
 
 ~~~http
 GET /jobs-exact-lab/_search
@@ -1048,9 +1048,9 @@ GET /jobs-exact-lab/_search
 }
 ~~~
 
-Kỳ vọng `job-1` và `job-2`; `job-3` không khớp vì chỉ có `python` trùng nhưng ngưỡng yêu cầu là hai.
+Expect `job-1` and `job-2`; `job-3` does not match because only `python` overlaps while the required threshold is two.
 
-### Bước 8 — Thử ngưỡng bằng script
+### Step 8 — Try Script-Based Threshold
 
 ~~~http
 GET /jobs-exact-lab/_search
@@ -1068,9 +1068,9 @@ GET /jobs-exact-lab/_search
 }
 ~~~
 
-Kỳ vọng job-1 và job-2 khi query có ba giá trị và script yêu cầu tối thiểu hai. Kết quả sẽ khác nếu đổi số term hoặc công thức script.
+Expect `job-1` and `job-2` when the query has three values and the script requires at least two. Results will differ if the term count or script formula changes.
 
-### Bước 9 — Thử terms lookup
+### Step 9 — Try Terms Lookup
 
 ~~~http
 PUT /access-lists/_doc/team-42
@@ -1079,7 +1079,7 @@ PUT /access-lists/_doc/team-42
 }
 ~~~
 
-Nếu index `access-lists` chưa tồn tại, tạo index và mapping phù hợp trước khi ghi document. Sau đó:
+If the `access-lists` index does not exist yet, create the index and an appropriate mapping before writing the document. Then:
 
 ~~~http
 GET /catalog-exact-lab/_search
@@ -1096,9 +1096,9 @@ GET /catalog-exact-lab/_search
 }
 ~~~
 
-Kỳ vọng ID 1 và 4.
+Expect IDs 1 and 4.
 
-### Bước 10 — Dọn tài nguyên lab
+### Step 10 — Clean Up Lab Resources
 
 ~~~http
 DELETE /catalog-exact-lab
@@ -1109,15 +1109,15 @@ DELETE /jobs-exact-lab
 DELETE /access-lists
 ~~~
 
-Chỉ xóa những index thử nghiệm do bạn tạo trong môi trường phát triển. Nếu một index chưa được tạo trong lab, lệnh tương ứng có thể trả 404; kiểm tra tên và dữ liệu trước khi chạy.
+Only delete test indices that you created in a development environment. If an index was not created during the lab, the corresponding command may return 404; verify names and data before running.
 
-## 14. Tích hợp Java và Spring Data Elasticsearch
+## 14. Java and Spring Data Elasticsearch Integration
 
-Trong Java, cần giữ sự tương ứng giữa kiểu dữ liệu trong entity/mapping và giá trị truyền cho query builder.
+In Java, keep data types in entities/mappings aligned with values passed to query builders.
 
-### 14.1. DTO/entity và mapping
+### 14.1. DTO/Entity and Mapping
 
-Ví dụ entity:
+Example entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -1151,11 +1151,11 @@ public class CatalogDocument {
 }
 ~~~
 
-Đây là ví dụ mapping theo annotation Spring Data Elasticsearch. Chi tiết annotation, package và builder query có thể thay đổi theo version Spring Data/Elasticsearch; đối chiếu dependency thực tế trước khi biên dịch. Mapping được tạo bởi annotation cũng cần được kiểm tra trên index thật bằng `GET /{index}/_mapping`.
+This is an example mapping via Spring Data Elasticsearch annotations. Specific annotations, packages, and query builders may vary by Spring Data/Elasticsearch version; check your actual dependencies before compiling. Mappings generated from annotations should also be verified on the live index via `GET /{index}/_mapping`.
 
-### 14.2. Repository method cho exact match đơn giản
+### 14.2. Repository Methods for Simple Exact Matches
 
-Với các trường hợp cơ bản, Spring Data Elasticsearch có thể hỗ trợ derived query theo tên method tùy mapping/version:
+For basic cases, Spring Data Elasticsearch may support derived queries by method name depending on mapping/version:
 
 ~~~java
 public interface CatalogRepository
@@ -1167,16 +1167,16 @@ public interface CatalogRepository
 }
 ~~~
 
-Tên method `findByCategoryIn` thể hiện mục tiêu lọc category theo danh sách. Hãy kiểm tra query thực tế mà framework sinh ra và mapping keyword tương ứng; không giả định mọi method name đều tạo chính xác một `terms` query giống nhau giữa các phiên bản.
+The method name `findByCategoryIn` expresses the intent to filter category by a list. Inspect the actual query generated by the framework and the corresponding keyword mapping; do not assume every method name produces the exact same `terms` query across versions.
 
-### 14.3. Khi cần `terms_set` hoặc terms lookup
+### 14.3. When `terms_set` or Terms Lookup Is Needed
 
-Với query đặc thù như `terms_set`, script threshold hoặc terms lookup, có thể dùng Elasticsearch Java API Client thông qua một adapter/service riêng thay vì ép derived repository method.
+For specialized queries such as `terms_set`, script thresholds, or terms lookup, you can use the Elasticsearch Java API Client through a dedicated adapter/service rather than forcing derived repository methods.
 
 Pseudocode:
 
 ~~~java
-// PSEUDOCODE: minh họa cấu trúc truy vấn, không phải builder API cố định.
+// PSEUDOCODE: illustrates query structure, not a fixed builder API.
 SearchRequest request = SearchRequest.of(s -> s
     .index("jobs-exact-lab")
     .query(q -> q
@@ -1189,72 +1189,72 @@ SearchRequest request = SearchRequest.of(s -> s
 );
 ~~~
 
-Tên builder/overload có thể khác theo phiên bản Java API Client; ví dụ chỉ mô tả cấu trúc. Trong code thực, kiểm tra generated API của dependency đang dùng và test JSON query gửi tới Elasticsearch.
+Builder/overload names may vary by Java API Client version; the example only shows the structure. In real code, inspect the generated API of your dependency and test the JSON query sent to Elasticsearch.
 
-### 14.4. Chuẩn hóa dữ liệu trước khi query
+### 14.4. Normalizing Data Before Querying
 
-Đối với các field keyword, ứng dụng nên:
+For keyword fields, applications should:
 
-- Xác thực danh sách không null theo hợp đồng.
-- Loại trùng giá trị khi dùng `terms`/`terms_set`.
-- Áp dụng cùng quy tắc casing/Unicode với mapping normalizer.
-- Không trim hoặc lowercase mã định danh nếu quy tắc nghiệp vụ yêu cầu phân biệt.
-- Giới hạn số term và kích thước request.
-- Đảm bảo client không tự quyết định tenant/security filter.
+- Validate non-null lists per contract.
+- Deduplicate values when using `terms`/`terms_set`.
+- Apply the same casing/Unicode rules as the mapping normalizer.
+- Not trim or lowercase identifiers if business rules require strict preservation.
+- Limit the number of terms and request size.
+- Ensure clients cannot dictate tenant/security filters.
 
-Nếu query được tạo từ input người dùng, không nối chuỗi JSON bằng tay. Dùng builder/serializer để tránh lỗi escaping và injection vào script hoặc query cấu hình.
+If queries are built from user input, do not construct JSON strings manually. Use builders/serializers to avoid escaping bugs and injection into scripts or query configurations.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `term` trên title trả rỗng | Field `text` đã phân tích thành token | Dùng `match` hoặc multi-field keyword phù hợp |
-| `terms` trả nhiều kết quả hơn mong muốn | `terms` là OR | Dùng `terms_set` hoặc bool AND nếu cần nhiều điều kiện |
-| `terms_set` không trả document | Ngưỡng cao, field ngưỡng thiếu/sai hoặc term không chuẩn hóa | Kiểm tra mapping, doc values và input |
-| `SKU-001` không khớp `sku-001` | Keyword phân biệt casing mặc định | Dùng normalizer nếu nghiệp vụ không phân biệt hoa/thường |
-| `_source` có giá trị nhưng term query không thấy | Field không index, vượt `ignore_above`, sai mapping | Kiểm tra mapping, setting và ingest |
-| Terms lookup lỗi không tìm document | Sai index/ID/path/routing hoặc không có `_source` | Đọc document lookup và kiểm tra cấu hình |
-| Terms query lỗi khi danh sách lớn | Vượt `index.max_terms_count` hoặc payload quá lớn | Chia batch, terms lookup hoặc đổi mô hình |
-| Aggregation không có bucket | Field không phù hợp hoặc không có doc values | Dùng keyword/numeric/date field phù hợp |
-| Query exact match dùng nhầm tenant | Tin filter do client gửi | Áp dụng authorization filter ở server |
+| `term` on title returns empty | `text` field was analyzed into tokens | Use `match` or an appropriate keyword multi-field |
+| `terms` returns more results than expected | `terms` is OR | Use `terms_set` or bool AND if multiple conditions are required |
+| `terms_set` returns no documents | Threshold too high, threshold field missing/wrong, or unnormalized terms | Check mapping, doc values, and input |
+| `SKU-001` does not match `sku-001` | Keyword is case-sensitive by default | Use a normalizer if business rules are case-insensitive |
+| `_source` has the value but term query misses it | Field not indexed, exceeds `ignore_above`, wrong mapping | Check mapping, settings, and ingest |
+| Terms lookup fails to find document | Wrong index/ID/path/routing or missing `_source` | Inspect the lookup document and configuration |
+| Terms query fails on large list | Exceeds `index.max_terms_count` or payload too large | Batch requests, use terms lookup, or redesign model |
+| Aggregation has no buckets | Unsuitable field or missing doc values | Use an appropriate keyword/numeric/date field |
+| Exact-match query reads wrong tenant | Trusted client-supplied filter | Enforce authorization filters on the server |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. `term` và `match` khác nhau thế nào về việc phân tích chuỗi truy vấn?
-2. Vì sao `term` trên `keyword` phù hợp với SKU nhưng `term` trên `text` thường không phù hợp để tìm cả câu?
-3. `terms` là OR hay AND? Hãy giải thích bằng một mảng keyword.
-4. Nếu document có `tags=["java","spring"]`, query `terms(tags, ["python","spring"])` có khớp không?
-5. `terms_set` khác `terms` ở điều kiện số lượng match nào?
-6. Khi nào dùng `minimum_should_match_field`, khi nào dùng `minimum_should_match_script`?
-7. `terms_set` và `bool.minimum_should_match` đếm những đối tượng nào?
-8. Normalizer lowercase ảnh hưởng dữ liệu index và giá trị query ra sao?
-9. Terms lookup cần điều kiện gì về `_source`, index, ID, path và routing?
-10. Vì sao tăng `index.max_terms_count` không phải giải pháp mặc định cho danh sách hàng triệu ID?
-11. `null`, field thiếu và mảng rỗng có tạo term để `term` query tìm thấy không?
-12. Vì sao exact-match query không thể thay thế cơ chế phân quyền tenant?
+1. How do `term` and `match` differ in analyzing the query string?
+2. Why is `term` on `keyword` suitable for SKUs, while `term` on `text` is usually unsuitable for searching an entire sentence?
+3. Is `terms` OR or AND? Explain using a keyword array.
+4. If a document has `tags=["java","spring"]`, does `terms(tags, ["python","spring"])` match?
+5. How does `terms_set` differ from `terms` in match count conditions?
+6. When should you use `minimum_should_match_field` versus `minimum_should_match_script`?
+7. What do `terms_set` and `bool.minimum_should_match` count respectively?
+8. How does a lowercase normalizer affect indexed data and query values?
+9. What requirements does terms lookup have regarding `_source`, index, ID, path, and routing?
+10. Why is increasing `index.max_terms_count` not the default solution for lists of millions of IDs?
+11. Do `null`, missing fields, and empty arrays produce terms that a `term` query can find?
+12. Why cannot an exact-match query replace tenant authorization mechanisms?
 
-### Bài tập tình huống
+### Case Study Exercise
 
-Một nền tảng tuyển dụng có 500.000 hồ sơ ứng viên. Mỗi hồ sơ chứa danh sách kỹ năng dạng keyword. Nhà tuyển dụng chọn 4 kỹ năng mong muốn; mỗi tin tuyển dụng quy định số kỹ năng tối thiểu phải trùng khác nhau. Hệ thống phải lọc ứng viên theo trạng thái hồ sơ, địa điểm và điều kiện kỹ năng, sau đó sắp xếp theo relevance của phần mô tả.
+A recruitment platform has 500,000 candidate profiles. Each profile contains a list of skills as keywords. A recruiter selects 4 desired skills; each job posting specifies a different minimum number of overlapping skills required. The system must filter candidates by profile status, location, and skill criteria, then rank by relevance of the description section.
 
-Hãy thiết kế:
+Design:
 
-1. Mapping cho `skills`, `minimum_skill_matches`, `status`, `location_code` và các field text.
-2. Query `terms_set` dùng ngưỡng theo từng tin tuyển dụng.
-3. Bool query kết hợp full-text `match` và các exact filter.
-4. Quy tắc loại trùng/chuẩn hóa danh sách kỹ năng.
-5. Bộ test cho field rỗng, null, ngưỡng 1/2/4, query list ngắn hơn ngưỡng và kỹ năng viết hoa/thường.
-6. Kế hoạch đo p95, số document khớp và relevance top-k trên dữ liệu có nhãn.
+1. Mappings for `skills`, `minimum_skill_matches`, `status`, `location_code`, and text fields.
+2. A `terms_set` query using the threshold from each job posting.
+3. A `bool` query combining full-text `match` and exact filters.
+4. Deduplication/normalization rules for the skill list.
+5. A test suite covering empty fields, nulls, thresholds 1/2/4, query lists shorter than the threshold, and uppercase/lowercase skills.
+6. A plan to measure p95, matching document counts, and top-k relevance on labeled data.
 
-Giải thích khi nào dùng terms lookup thay vì gửi 4 kỹ năng từ client, và vì sao query filter không tự bảo đảm người tuyển dụng chỉ được đọc hồ sơ thuộc phạm vi được cấp quyền.
+Explain when to use terms lookup instead of sending 4 skills from the client, and why a query filter alone does not guarantee recruiters can only read profiles within their authorized scope.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Term query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-term-query) — đối chiếu một term, lưu ý với field text.
-- [Terms query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-terms-query) — OR giữa nhiều giá trị, terms lookup và giới hạn số term.
-- [Terms set query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-terms-set-query) — ngưỡng tối thiểu bằng field hoặc script.
-- [Keyword field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword) — mapping keyword, normalizer, doc values và `ignore_above`.
-- [Normalizers](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/normalizer) — chuẩn hóa một token ở index/search time.
-- [Bool query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query) — kết hợp must/filter/should/must_not.
+- [Term query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-term-query) — matching a single term, notes on `text` fields.
+- [Terms query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-terms-query) — OR across multiple values, terms lookup, and term count limits.
+- [Terms set query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-terms-set-query) — minimum threshold via field or script.
+- [Keyword field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword) — keyword mapping, normalizers, doc values, and `ignore_above`.
+- [Normalizers](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/normalizer) — single-token normalization at index/search time.
+- [Bool query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query) — combining must/filter/should/must_not.
 
-**Tiêu chí hoàn thành:** Người học chọn đúng `term` cho một giá trị, `terms` cho OR và `terms_set` cho ngưỡng nhiều giá trị; giải thích được mapping/normalizer ảnh hưởng exact match ra sao; tự chạy được lab REST API, terms lookup và aggregation; và kết hợp exact filter với full-text query mà vẫn giữ phân quyền ở tầng ứng dụng.
+**Completion Criteria:** Learners choose `term` for a single value, `terms` for OR, and `terms_set` for multi-value thresholds; explain how mappings/normalizers affect exact matching; independently run REST API labs, terms lookup, and aggregations; and combine exact filters with full-text queries while keeping authorization in the application tier.

@@ -1,337 +1,337 @@
-# Phối hợp nhịp kiểm chứng, phát hành và phản hồi khách hàng
+# Coordinating Verification, Release, and Customer Feedback Cadences
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **nhịp kiểm chứng** (inspect/verify), **nhịp phát hành** (deploy/release/rollout) và **nhịp phản hồi khách hàng** (feedback/learn); hiểu vì sao ba nhịp cần liên kết nhưng không nhất thiết trùng lịch.
-- Giải thích cách nhiều nhóm cùng tạo **một sản phẩm hữu dụng**, kể cả khi họ có cách làm hoặc chu kỳ công việc khác nhau.
-- Áp dụng đúng các ràng buộc **Product Goal, Product Backlog, Product Owner và Definition of Done** theo Scrum Guide khi nhiều Scrum Team cùng làm **một sản phẩm**.
-- Thiết kế một **lát giá trị xuyên nhóm**, làm rõ phụ thuộc, hợp đồng API, trách nhiệm tích hợp, kiểm thử xuyên hệ thống và dữ liệu tương thích.
-- Lập kế hoạch phối hợp **kiểm chứng sớm, tích hợp thường xuyên, rollout theo rủi ro và khả năng khôi phục**, tránh biến buổi trình diễn cuối Sprint thành lần ghép hệ thống đầu tiên.
-- Tổ chức phản hồi từ khách hàng/người dùng bằng tín hiệu **định tính và định lượng**, đủ ngữ cảnh về phiên bản, nhóm người dùng và chất lượng; chuyển kết quả thành quyết định backlog.
-- Lựa chọn chỉ số **flow, chất lượng, hành trình khách hàng và khả năng giao thay đổi**, tránh dùng velocity giữa các nhóm để xếp hạng hiệu suất.
-- Nhận diện các anti-pattern: **mini-waterfall xuyên nhóm, tích hợp muộn, nhiều backlog/ưu tiên xung đột, release train hình thức, nhận phản hồi nhưng không hành động**.
-- Thực hành qua tình huống ba nhóm phát triển **nền tảng học trực tuyến**, với ví dụ Sprint, hợp đồng, kiểm thử, kế hoạch phát hành, canary và vòng phản hồi.
+- Distinguish the **verification cadence** (inspect/verify), **release cadence** (deploy/release/rollout), and **customer feedback cadence** (feedback/learn); understand why the three must connect without necessarily sharing identical schedules.
+- Explain how multiple teams co-create **one useful product**, even when using different workflows or cadences.
+- Apply **Product Goal, Product Backlog, Product Owner, and Definition of Done** constraints per the Scrum Guide when multiple Scrum Teams work on **one product**.
+- Design a **cross-team value slice**, clarifying dependencies, API contracts, integration duties, cross-system testing, and compatible data.
+- Plan coordination for **early verification, frequent integration, risk-based rollouts, and recoverability**, avoiding turning end-of-Sprint demos into the first system assembly.
+- Organize customer/user feedback via **qualitative and quantitative signals**, backed by version, cohort, and quality context; translate results into backlog decisions.
+- Select **flow, quality, customer-journey, and delivery-capability** metrics while avoiding ranking teams by velocity.
+- Spot anti-patterns: **cross-team mini-waterfalls, late integration, conflicting backlogs/priorities, ceremonial release trains, gathering feedback without acting**.
+- Practice through a three-team case building an **online learning platform**, covering Sprints, contracts, tests, release plans, canaries, and feedback loops.
 
-## 1. Tình huống mở đầu: ba nhóm đều “Done”, nhưng người học chưa dùng được
+## 1. Opening Scenario: Three Teams All “Done,” Yet Learners Still Cannot Use It
 
-Một tổ chức đang phát triển nền tảng học Java có ba nhóm:
+An organization developing a Java learning platform has three teams:
 
-- **Nhóm A — Catalog & Enrollment:** danh mục khóa, ghi danh và quyền truy cập.
-- **Nhóm B — Learning Progress:** ghi nhận bài đã học và xác định bài đang dở.
-- **Nhóm C — Learner Experience:** giao diện web, điều hướng và trải nghiệm học.
+- **Team A — Catalog & Enrollment:** course catalog, enrollment, and access rights.
+- **Team B — Learning Progress:** recording completed lessons and identifying in-progress lessons.
+- **Team C — Learner Experience:** web UI, navigation, and study experience.
 
-Mục tiêu chung của sản phẩm là:
+The shared product goal is:
 
-> **Học viên có thể ghi danh khóa Java, bắt đầu bài học và quay lại đúng vị trí đang học một cách an toàn.**
+> **Learners can enroll in a Java course, start lessons, and safely return to their exact study position.**
 
-Trong cùng một khoảng thời gian:
+During the same window:
 
-- Nhóm A tuyên bố hoàn thành API kiểm tra quyền truy cập.
-- Nhóm B báo hoàn thành API lấy bài đang dở.
-- Nhóm C đã có nút **“Tiếp tục học”** trên giao diện.
+- Team A declares the access-check API complete.
+- Team B reports the resume-lesson API complete.
+- Team C built the **“Resume Learning”** button in the UI.
 
-Nhưng khi ghép lại, đội phát hiện:
+Yet when combined, the teams discover:
 
-1. Nhóm C gửi `learnerId` từ trình duyệt, trong khi nhóm A yêu cầu danh tính lấy từ **phiên xác thực đáng tin**.
-2. Nhóm B trả bài gần nhất **theo thời gian mở**, còn nhóm C hiểu là bài **chưa hoàn thành gần nhất**.
-3. Nhóm A thay đổi mã lỗi khi người dùng hết quyền, nhưng contract ở nhóm C chưa được cập nhật.
-4. Nhóm B đã thêm trường dữ liệu tiến độ mới mà phiên bản cũ vẫn đang chạy không hiểu.
-5. Mỗi nhóm có dashboard riêng; không có tín hiệu **học viên mở đúng bài sau khi bấm nút**.
-6. Buổi demo của từng nhóm đều đẹp, nhưng không có một hành trình người học hoàn chỉnh.
+1. Team C sends `learnerId` from the browser, while Team A requires identity from a **trusted authentication session**.
+2. Team B returns the most recent lesson **by open timestamp**, while Team C expects the **most recent uncompleted lesson**.
+3. Team A changed error codes for expired access, yet Team C’s contract remained un-updated.
+4. Team B added a new progress data field that older running client versions do not understand.
+5. Each team keeps its own dashboard; zero signal tracks **whether learners opened the right lesson after clicking**.
+6. Every team’s demo looked polished, yet no complete learner journey worked.
 
-Vấn đề không phải chỉ “thiếu một cuộc họp đồng bộ”. Ba nhóm đang tối ưu **đầu ra cục bộ** mà chưa tổ chức chung **cơ chế kiểm chứng, phát hành và nhận phản hồi ở cấp sản phẩm**.
+The root issue is not merely “missing a sync meeting.” Three teams optimized **local outputs** without jointly organizing **product-level verification, release, and customer feedback mechanisms**.
 
-**Nguyên tắc chính của bài:**
+**Core principle of this lesson:**
 
-> **Phối hợp nhiều nhóm cần làm cho giá trị đi xuyên qua ranh giới nhóm: kiểm chứng chung sớm, phát hành có kiểm soát và học từ phản hồi khách hàng thật, thay vì ghép các danh sách Done của từng nhóm.**
+> **Multi-team coordination must move value across team boundaries: early shared verification, controlled releasing, and learning from real customer feedback rather than stitching together per-team Done lists.**
 
-## 2. Ba nhịp cần kết nối nhưng không nhất thiết phải trùng nhau
+## 2. Three Cadences That Must Connect Without Needing Identical Calendars
 
-### 2.1. Nhịp kiểm chứng: chúng ta đang tạo đúng điều gì?
+### 2.1. Verification Cadence: Are We Building the Right Thing Properly?
 
-**Kiểm chứng** gồm nhiều tầng:
+**Verification** spans multiple layers:
 
-- **Nghiệp vụ:** người học thật sự cần hành vi nào; các ví dụ và acceptance criteria có thống nhất chưa?
-- **Kỹ thuật:** API/schema/hợp đồng giữa các nhóm có tương thích không?
-- **Chất lượng:** các trường hợp quyền, dữ liệu, lỗi, đồng thời và trải nghiệm có được kiểm tra không?
-- **Sản phẩm:** Increment có giải quyết một phần mục tiêu chung, thay vì chỉ hoàn tất từng module?
-- **Thực nghiệm:** kết quả đã quan sát có làm thay đổi hiểu biết về nhu cầu hoặc ưu tiên không?
+- **Business:** what behavior do learners actually need; are examples and acceptance criteria aligned?
+- **Technical:** are APIs/schemas/contracts across teams compatible?
+- **Quality:** were permissions, data, errors, concurrency, and UX tested?
+- **Product:** does the Increment advance part of the shared goal rather than merely finishing isolated modules?
+- **Empirical:** do observed results reshape understanding of needs or priorities?
 
-Kiểm chứng có thể diễn ra **liên tục trong ngày** thông qua test và tích hợp, **theo nhịp Sprint** tại các cơ hội kiểm tra, hoặc **theo nhịp sản phẩm** khi có đủ phản hồi từ người dùng.
+Verification can happen **continuously throughout the day** via tests and integration, **on a Sprint cadence** at inspection points, or **on a product cadence** once enough user feedback arrives.
 
-### 2.2. Nhịp phát hành: khi nào người dùng được tiếp cận thay đổi?
+### 2.2. Release Cadence: When Do Users Access Changes?
 
-Một nhóm có thể triển khai mã nhiều lần mà **chưa mở tính năng**; ngược lại một tính năng đã có trong môi trường có thể được bật từng phần bằng flag.
+A team may deploy code many times while **keeping features hidden**; conversely, a deployed feature can open gradually behind flags.
 
-Cần phân biệt:
+Distinguish:
 
-| Khái niệm | Nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Integrate** | Ghép thay đổi và kiểm chứng sự tương tác trong hệ thống. | Nhóm A, B, C tích hợp contract và chạy hành trình xuyên suốt. |
-| **Deploy** | Đưa phiên bản ứng dụng tới môi trường. | Đưa API Progress mới lên production nhưng chưa mở tính năng. |
-| **Release** | Cho người dùng mục tiêu sử dụng khả năng sản phẩm. | Bật “Tiếp tục học” cho một nhóm học viên. |
-| **Rollout** | Mở rộng phạm vi sử dụng theo chính sách và tín hiệu. | Từ nhóm thử nghiệm tới các nhóm người dùng khác. |
-| **Recover** | Giảm tác động và đưa dịch vụ/dữ liệu về trạng thái an toàn khi có lỗi. | Tắt đường ghi nguy hiểm, rollback ứng dụng hoặc sửa dữ liệu có kiểm chứng. |
+| **Integrate** | Merge edits and verify system interactions. | Teams A, B, and C integrate contracts and run end-to-end journeys. |
+| **Deploy** | Deliver an application version to an environment. | Push new Progress API to production with feature still dark. |
+| **Release** | Make product capability usable by target users. | Enable “Resume Learning” for a learner cohort. |
+| **Rollout** | Expand exposure per policy and signals. | Expand from pilot group to wider user segments. |
+| **Recover** | Mitigate impact and restore safe service/data on failure. | Disable faulty write path, rollback app, or run verified data repair. |
 
-Nếu thời điểm phát hành phụ thuộc đối tác hoặc chính sách tổ chức, vẫn có thể **tích hợp và kiểm chứng tăng dần trước thời điểm đó**, không phải chờ “ngày release” mới ghép code.
+If release timing depends on external partners or organizational policy, teams still **integrate and verify incrementally beforehand** rather than waiting until “release day” to merge code.
 
-### 2.3. Nhịp phản hồi: khi nào có đủ bằng chứng để học?
+### 2.3. Feedback Cadence: When Is Evidence Sufficient to Learn?
 
-Phản hồi không chỉ là một buổi Sprint Review hay khảo sát cuối quý. Nó có thể đến từ:
+Feedback is not only a Sprint Review or quarterly survey. It comes from:
 
-- Học viên dùng thử và quan sát trực tiếp.
-- Dữ liệu hành trình: ghi danh, mở bài, lưu tiến độ, tiếp tục học.
-- Ticket hỗ trợ, phỏng vấn người dùng, phản hồi giảng viên.
-- Sự cố production, lỗi quyền/dữ liệu, khả năng tiếp cận.
-- Stakeholders trao đổi kết quả Increment trong Sprint Review.
-- Thí nghiệm giả thuyết có phạm vi và tiêu chí rõ.
+- Learners trialing features and direct observation.
+- Journey data: enrollment, lesson opens, progress saves, resuming.
+- Support tickets, user interviews, instructor feedback.
+- Production incidents, permission/data bugs, accessibility issues.
+- Stakeholders inspecting Increment outcomes at Sprint Review.
+- Bounded hypothesis experiments with clear scope and criteria.
 
-**Phản hồi chất lượng cần đủ ngữ cảnh:** ai thuộc nhóm thử nghiệm nào, đang dùng phiên bản nào, có quyền hợp lệ hay không, thời gian quan sát, cách đo và giới hạn dữ liệu.
+**Quality feedback requires full context:** which cohort, which version, valid permissions or not, observation window, measurement rules, and data limits.
 
-### 2.4. Ghép ba nhịp theo chu kỳ học hỏi
+### 2.4. Connecting All Three Cadences in a Learning Loop
 
 ```mermaid
 flowchart TD
-    A["Product Goal và giả thuyết giá trị"] --> B["Chia lát giá trị xuyên nhóm"]
-    B --> C["Làm rõ ví dụ và hợp đồng"]
-    C --> D["Tích hợp + kiểm chứng sớm, thường xuyên"]
-    D --> E{"Đủ DoD và kiểm soát phát hành?"}
-    E -->|Chưa| F["Sửa lỗi, phối hợp tháo chặn"]
+    A["Product Goal and value hypothesis"] --> B["Split cross-team value slice"]
+    B --> C["Clarify examples and contracts"]
+    C --> D["Integrate + verify early, frequently"]
+    D --> E{"Meets DoD + release controls?"}
+    E -->|Not yet| F["Fix bugs, collaborate to unblock"]
     F --> D
-    E -->|Có| G["Deploy, release và rollout có kiểm soát"]
-    G --> H["Quan sát chất lượng + hành trình người học"]
-    H --> I["Phản hồi khách hàng + thanh tra kết quả"]
-    I --> J["Điều chỉnh thứ tự Product Backlog và cách làm"]
+    E -->|Yes| G["Controlled deploy, release, and rollout"]
+    G --> H["Observe quality + learner journey"]
+    H --> I["Customer feedback + inspect outcomes"]
+    I --> J["Adapt Product Backlog order and ways of working"]
     J --> B
-    H --> K{"Sự cố nghiêm trọng?"}
-    K -->|Có| L["Dừng, giảm tác động và khôi phục"]
+    H --> K{"Severe incident?"}
+    K -->|Yes| L["Halt, mitigate impact, and recover"]
     L --> J
 ```
 
-Sơ đồ **không buộc mọi đội có cùng lịch**. Nó cho thấy một cơ chế phối hợp phải truyền thông tin giữa ba nhịp để quyết định sản phẩm thay đổi dựa trên thực tế.
+This diagram **does not force every team onto identical calendars**. It illustrates a coordination loop passing information across the three cadences so product choices adapt on reality.
 
-## 3. Cùng một sản phẩm Scrum: điều gì cần thống nhất?
+## 3. One Scrum Product: What Must Align?
 
-### 3.1. Không nhầm nhiều Scrum Team với nhiều sản phẩm độc lập
+### 3.1. Do Not Confuse Multiple Scrum Teams with Multiple Independent Products
 
-Theo **Scrum Guide 2020**, khi Scrum Team trở nên quá lớn, tổ chức có thể sắp xếp thành nhiều Scrum Team gắn kết cùng tập trung vào **một sản phẩm**. Khi đó, họ nên chia sẻ:
+Per **The Scrum Guide 2020**, when a Scrum Team grows too large, organizations can form multiple cohesive Scrum Teams focused on **one product**. They should then share:
 
-- **Cùng Product Goal.**
-- **Cùng Product Backlog.**
-- **Cùng Product Owner.**
+- **One Product Goal.**
+- **One Product Backlog.**
+- **One Product Owner.**
 
-Khi nhiều Scrum Team cùng làm một sản phẩm, họ phải **cùng xác định và tuân thủ một Definition of Done chung**.
+When multiple Scrum Teams work on one product, they must **mutually define and adhere to one shared Definition of Done**.
 
-Điều này không có nghĩa mọi Developer thuộc cùng một nhóm khổng lồ, cũng không yêu cầu mọi Scrum Team dùng cùng công cụ hoặc chia hết task theo một trưởng dự án. Các Scrum Team vẫn có **trách nhiệm giải trình và tự quản** trong phạm vi công việc của mình.
+This neither jams every Developer into one giant team nor forces every team to use identical tools or take top-down tasks from a project manager. Scrum Teams retain **accountability and self-management** within their work.
 
-### 3.2. Vì sao Product Backlog chung quan trọng?
+### 3.2. Why Does One Shared Product Backlog Matter?
 
-Nếu nhóm A ưu tiên bảo mật quyền, nhóm B ưu tiên tiến độ, nhóm C ưu tiên giao diện nhưng **không có một thứ tự giá trị sản phẩm được quản lý thống nhất**, họ có thể hoàn thành ba đầu việc độc lập mà chưa tạo ra khả năng người học sử dụng.
+If Team A prioritizes access security, Team B prioritizes progress, and Team C prioritizes UI without **one unified product value order**, they can complete three independent tasks without creating usable learner capability.
 
-**Product Backlog chung** giúp hiển thị hạng mục và thứ tự của toàn sản phẩm, kể cả công việc phát sinh do phụ thuộc, kiểm thử, rủi ro kỹ thuật và phản hồi khách hàng.
+A **shared Product Backlog** exposes all items and product-wide priorities, including work driven by dependencies, testing, technical risk, and customer feedback.
 
-Product Owner chịu trách nhiệm **quản lý hiệu quả Product Backlog và tối đa hóa giá trị sản phẩm**; công việc mô tả/chi tiết có thể được ủy quyền, nhưng trách nhiệm giải trình vẫn thuộc Product Owner.
+The Product Owner is accountable for **effective Product Backlog management and maximizing product value**; drafting/refining details can be delegated while accountability remains with the Product Owner.
 
-### 3.3. Vì sao Definition of Done chung quan trọng?
+### 3.3. Why Does a Shared Definition of Done Matter?
 
-Giả sử:
+Suppose:
 
-- Nhóm A coi Done khi API unit tests qua.
-- Nhóm B coi Done khi mã đã merge.
-- Nhóm C coi Done khi giao diện demo được.
+- Team A calls Done when API unit tests pass.
+- Team B calls Done when code merges.
+- Team C calls Done when UI demos cleanly.
 
-Khi ba nhóm ghép kết quả, không bên nào đã chứng minh **hành trình người học hoạt động an toàn**.
+When all three combine outputs, nobody has proven **the learner journey works safely**.
 
-Một DoD chung có thể yêu cầu, tùy sản phẩm:
+Depending on the product, a shared DoD might require:
 
-- Increment được tích hợp vào hệ thống.
-- Kiểm thử liên quan đạt, kể cả quyền truy cập và dữ liệu.
-- Hợp đồng giữa các thành phần tương thích.
-- Không bỏ sót điều kiện chất lượng hoặc quy định tổ chức áp dụng.
-- Các phần của sản phẩm đã Done hoạt động cùng nhau.
+- Increment integrated into the system.
+- Relevant tests pass, including access rights and data.
+- Component contracts remain compatible.
+- Applicable quality standards and organizational policies satisfied.
+- Already-Done parts of the product continue working together.
 
-**DoD không tự động đòi mỗi lần thay mã phải phát hành cho toàn bộ người dùng.** Nó xác định **chuẩn hoàn thành của Increment**, còn quyết định phát hành thêm các điều kiện rủi ro và chính sách phù hợp.
+**DoD does not automatically require releasing every commit to all users.** It defines the **completion bar for an Increment**, while release choices add risk checks and policy conditions.
 
-### 3.4. Có bắt buộc đồng bộ Sprint?
+### 3.4. Must Sprints Be Synchronized?
 
-Scrum yêu cầu **mỗi Scrum Team** có Sprint một tháng hoặc ngắn hơn và các sự kiện của khung Scrum. Nhưng Scrum Guide **không bắt buộc các đội phải có ngày bắt đầu/kết thúc Sprint giống hệt nhau**.
+Scrum requires **each Scrum Team** to run Sprints of one month or less with Scrum events. Yet the Scrum Guide **does not mandate identical Sprint start/end dates across teams**.
 
-Việc đồng bộ lịch Sprint **có thể hữu ích** khi sản phẩm có nhiều phụ thuộc và cần cửa sổ cùng thanh tra kết quả. Tuy nhiên:
+Synchronized Sprint calendars **can help** when a product holds heavy dependencies and benefits from shared inspection windows. However:
 
-- Đồng bộ lịch không tự giải quyết contract sai hoặc tích hợp muộn.
-- Không đồng bộ lịch vẫn có thể phối hợp bằng test, chính sách tích hợp và các điểm kiểm chứng thường xuyên.
-- Nếu cùng một sản phẩm, cần có **Increment tích hợp hữu dụng và DoD chung**, bất kể chọn lịch nào.
-- Một buổi **cross-team sync** là thực hành bổ sung, **không phải sự kiện thứ sáu của Scrum**.
+- Synchronized dates do not fix broken contracts or late integration automatically.
+- Unsynchronized calendars can still coordinate via tests, integration policies, and frequent verification checkpoints.
+- When sharing one product, teams need **usable integrated Increments and a shared DoD** regardless of calendar choice.
+- A **cross-team sync** is a supplemental practice, **not a sixth Scrum event**.
 
-### 3.5. Khi các nhóm đang làm những sản phẩm khác nhau
+### 3.5. When Teams Build Distinct Products
 
-Nếu nhóm A cung cấp **dịch vụ nền tảng cho nhiều sản phẩm**, còn B/C thuộc các sản phẩm khác với Product Goal và Product Owner riêng, không được áp máy móc quy tắc “một Product Backlog cho mọi bộ phận”.
+If Team A supplies a **shared platform service to many products** while B and C build separate products with distinct Product Goals and Product Owners, never mechanically enforce “one Product Backlog for all departments.”
 
-Khi đó, phối hợp qua **hợp đồng dịch vụ, kỳ vọng, lịch phát hành, ưu tiên liên sản phẩm và cơ chế phản hồi**. Trước khi chọn cách quản trị nhiều nhóm, phải xác định **ranh giới sản phẩm** và giá trị khách hàng mà mỗi nhóm chịu trách nhiệm.
+Instead, coordinate through **service agreements, expectations, release plans, cross-product priorities, and feedback loops**. Before picking multi-team governance, identify **product boundaries** and the customer value each team owns.
 
-## 4. Bắt đầu từ hành trình người học thay vì sơ đồ tổ chức
+## 4. Starting from the Learner Journey Instead of Org Charts
 
-### 4.1. Vẽ value stream từ nhu cầu đến phản hồi
+### 4.1. Mapping the Value Stream from Need to Feedback
 
 ```mermaid
 flowchart LR
-    A["Học viên muốn tiếp tục học"] --> B["Khám phá nhu cầu"]
-    B --> C["Ưu tiên và chia lát"]
-    C --> D["Thiết kế nghiệp vụ + API"]
-    D --> E["Xây dựng và tích hợp"]
-    E --> F["Kiểm chứng end-to-end"]
-    F --> G["Phát hành"]
-    G --> H["Quan sát hành vi, hỗ trợ"]
-    H --> I["Học và cập nhật backlog"]
+    A["Learner wants to resume study"] --> B["Discover need"]
+    B --> C["Prioritize and slice"]
+    C --> D["Design business rules + APIs"]
+    D --> E["Build and integrate"]
+    E --> F["End-to-end verification"]
+    F --> G["Release"]
+    G --> H["Observe behavior, support"]
+    H --> I["Learn and update backlog"]
 ```
 
-Ở mỗi bước, hỏi:
+At every step, ask:
 
-- Bước này **tạo bằng chứng hoặc giá trị gì**?
-- Có phải đợi người/nhóm khác không? Đợi vì lý do hợp lệ nào?
-- Có nhiều lần bàn giao mà mất ngữ cảnh không?
-- Ai chịu trách nhiệm đảm bảo **quyết định xuyên ranh giới** được thực hiện?
-- Rủi ro nào có thể xuất hiện muộn nhất?
-- Khi phát hành, ai biết người học **đã nhận được kết quả đúng**?
+- What **evidence or value** does this step create?
+- Must it wait on another person/team? For what legitimate reason?
+- Do repeated handoffs lose context?
+- Who owns ensuring **cross-boundary decisions** happen?
+- Which risk could surface too late?
+- Post-release, who knows whether learners **received the right outcome**?
 
-### 4.2. Nhìn cả thời gian xử lý và thời gian chờ
+### 4.2. Watching Both Processing Time and Wait Time
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Công đoạn | Thời gian thực hiện | Thời gian chờ trước khi bắt đầu |
+| Stage | Execution Time | Wait Time Before Starting |
 | --- | ---: | ---: |
-| Làm rõ hành vi | 0,5 ngày | 1 ngày |
-| Thống nhất hợp đồng API | 0,5 ngày | 2 ngày |
-| Xây dựng các thành phần | 3 ngày | 1 ngày |
-| Kiểm thử tích hợp | 1 ngày | 3 ngày |
-| Kiểm tra và phát hành | 0,5 ngày | 2 ngày |
+| Clarify behavior | 0.5 days | 1 day |
+| Align API contract | 0.5 days | 2 days |
+| Build components | 3 days | 1 day |
+| Integration testing | 1 day | 3 days |
+| Check and release | 0.5 days | 2 days |
 
-Tổng thời gian thực hiện trong ví dụ là **5,5 ngày**, tổng thời gian chờ là **9 ngày**, nên thời gian toàn dòng nếu các chặng diễn ra tuần tự là **14,5 ngày**. Đây là **dữ liệu giả định**, không phải thời gian thực của tổ chức.
+Total execution time here is **5.5 days**, total wait time is **9 days**, yielding **14.5 days** end-to-end if sequential. These are **hypothetical numbers**, not live organizational measurements.
 
-Nhóm chỉ tăng tốc lập trình từ 3 xuống 2 ngày nhưng vẫn để công việc chờ 9 ngày thì tác động toàn dòng có thể hạn chế.
+If teams speed up coding from 3 days to 2 while leaving 9 days of waits intact, overall flow gain stays limited.
 
-**Lean** giúp nhìn toàn dòng giá trị; **Kanban** giúp trực quan hóa hàng đợi, WIP và age; **Scrum** giúp kiểm tra mục tiêu/Increment; **XP và CI** giúp tích hợp và thay đổi kỹ thuật sớm hơn.
+**Lean** illuminates the whole value stream; **Kanban** visualizes queues, WIP, and age; **Scrum** inspects goals/Increments; **XP and CI** shift integration and technical edits earlier.
 
-## 5. Chia lát giá trị xuyên nhóm để có thể kiểm chứng
+## 5. Slicing Value Across Teams for Verifiability
 
-Một lỗi phổ biến là chia một tính năng:
+A common mistake splits one feature like this:
 
-- Sprint 1: nhóm A làm hết API.
-- Sprint 2: nhóm B làm hết dữ liệu.
-- Sprint 3: nhóm C làm hết giao diện.
-- Cuối Sprint 3: mới kiểm tra với người dùng.
+- Sprint 1: Team A builds all APIs.
+- Sprint 2: Team B builds all data storage.
+- Sprint 3: Team C builds all UI.
+- End of Sprint 3: test with users for the first time.
 
-Cách chia này tối ưu **dòng công việc từng chuyên môn** nhưng trì hoãn bằng chứng sản phẩm.
+This optimizes **per-specialty work** while delaying product evidence.
 
-### 5.1. Chia theo hành vi hoàn chỉnh
+### 5.1. Slicing by Complete Behavior
 
-Với tính năng “Tiếp tục học”, có thể chia:
+For “Resume Learning,” teams could slice:
 
-| Lát | Giá trị/điều cần học | Nhóm cần phối hợp | Kiểm chứng tối thiểu |
+| Slice | Value / Learning Target | Teams Coordinating | Minimum Verification |
 | --- | --- | --- | --- |
-| **L1 — Mở bài đã ghi danh** | Học viên có quyền mở được bài đầu. | A + C, B chưa bắt buộc. | Quyền hợp lệ và từ chối trái phép; hành trình E2E. |
-| **L2 — Lưu tiến độ một thiết bị** | Khi quay lại, học viên mở được bài đang dở theo quy tắc rõ. | B + C; A xác nhận ranh giới quyền. | Đọc/ghi tiến độ, điều hướng, từ chối khi mất quyền. |
-| **L3 — Xử lý gửi lại** | Tải lại hoặc gửi cập nhật lặp không làm sai tiến độ. | B + C, phối hợp kiểm thử API. | Idempotency/nhất quán theo thiết kế; regression L1–L2. |
-| **L4 — Hai thiết bị** | Học viên không bị ghi đè sai khi cập nhật đồng thời. | B + C, A khi thay đổi danh tính/quyền. | Kiểm thử đồng thời và quy tắc hòa giải được xác nhận. |
+| **L1 — Open enrolled lesson** | Entitled learners open lesson one. | A + C; B optional. | Valid access and unauthorized denial; E2E path. |
+| **L2 — Single-device progress** | Returning learners open unfinished lesson per clear rule. | B + C; A confirms access boundary. | Progress read/write, navigation, denial on lost access. |
+| **L3 — Handle repeat submits** | Reloads or duplicate updates never corrupt progress. | B + C, joint API testing. | Idempotency/consistency by design; L1–L2 regressions. |
+| **L4 — Two devices** | Simultaneous updates never overwrite progress wrongly. | B + C; A if identity/rights shift. | Concurrency tests and confirmed conflict rules. |
 
-Đây chỉ là **lát minh họa**. Nếu sản phẩm đã đòi hỏi đồng bộ hai thiết bị là điều kiện an toàn bắt buộc ngay từ L2, không được giao L2 với hành vi làm mất dữ liệu rồi hẹn L4 sửa. Cần xác định **ranh giới giá trị và điều kiện chất lượng** trước khi chia.
+These are **illustrative slices**. If the product mandates two-device sync safety right from L2, never ship L2 with data-loss bugs promising L4 will fix them later. Define **value boundaries and quality prerequisites** before slicing.
 
-### 5.2. Mỗi lát cần một “đường kiểm chứng” chung
+### 5.2. Every Slice Needs One Shared “Verification Path”
 
-Trước khi các nhóm bắt đầu, mô tả:
+Before teams begin, document:
 
-1. **Ai dùng?** Danh tính và quyền nào?
-2. **Làm gì?** Tình huống nghiệp vụ chính và ngoại lệ.
-3. **Đi qua thành phần nào?** UI, API, DB, dịch vụ và phụ thuộc ngoài.
-4. **Thế nào là Done?** Acceptance criteria riêng và DoD chung.
-5. **Kiểm tra cách nào?** Unit, contract, integration, E2E, exploratory theo rủi ro.
-6. **Triển khai thế nào?** Thay đổi có tương thích, dữ liệu và khả năng khôi phục?
-7. **Học điều gì sau phát hành?** Tín hiệu outcome, chất lượng và phản hồi khách hàng.
+1. **Who uses it?** Which identity and permissions?
+2. **What do they do?** Core business scenario and exceptions.
+3. **Which components participate?** UI, API, DB, services, external dependencies.
+4. **What is Done?** Item Acceptance Criteria and shared DoD.
+5. **How is it verified?** Unit, contract, integration, E2E, exploratory checks by risk.
+6. **How does it deploy?** Compatible changes, data safety, recoverability?
+7. **What do we learn post-release?** Outcome signals, quality, customer feedback.
 
-Nếu không có đường kiểm chứng chung, việc A, B, C đều “Done” có thể chỉ chứng minh ba thành phần chạy riêng.
+Without a shared verification path, A, B, and C all claiming “Done” proves only three modules ran separately.
 
-## 6. Phụ thuộc liên nhóm: phân loại trước khi tạo thêm cuộc họp
+## 6. Cross-Team Dependencies: Classify Before Adding Meetings
 
-Một phụ thuộc là điều khiến tiến độ hoặc chất lượng của một nhóm phụ thuộc vào quyết định/đầu ra của một nhóm khác. Không phải mọi phụ thuộc đều phải được giải bằng họp định kỳ.
+A dependency occurs when one team’s progress or quality hinges on another team’s decision/output. Not every dependency warrants a recurring meeting.
 
-### 6.1. Năm loại phụ thuộc thường gặp
+### 6.1. Five Common Dependency Types
 
-| Loại | Ví dụ | Biện pháp phù hợp |
+| Type | Example | Fitting Countermeasure |
 | --- | --- | --- |
-| **Nghiệp vụ/ngữ nghĩa** | “Bài đang dở” được hiểu khác ở nhóm B và C. | Ví dụ Given–When–Then, glossary, buổi làm rõ ngắn với Product Owner. |
-| **Hợp đồng kỹ thuật** | API đổi tên trường hoặc mã lỗi. | Schema/contract versioning, consumer-driven contract tests khi phù hợp. |
-| **Dữ liệu và trạng thái** | Hai dịch vụ cùng ghi tiến độ/học viên. | Xác định nguồn sự thật, giao dịch/idempotency, đối soát và kế hoạch migration. |
-| **Thời gian/công việc** | Nhóm C cần API giả lập để làm UI trước khi B hoàn thành. | Thống nhất contract sớm, mock có kiểm chứng, tích hợp thật định kỳ. |
-| **Phát hành và vận hành** | B thay schema, A/C chưa tương thích. | Release plan chung, expand–migrate–contract, flags, test cùng phiên bản. |
+| **Business / semantic** | “Unfinished lesson” interpreted differently by B and C. | Given–When–Then examples, glossary, brief clarification with PO. |
+| **Technical contract** | API renames a field or error code. | Schema/contract versioning, consumer-driven contract tests where apt. |
+| **Data and state** | Two services write learner progress. | Define source of truth, transactions/idempotency, reconciliation, migration plans. |
+| **Timing / work order** | Team C needs API mocks to build UI before B finishes. | Lock contracts early, verified mocks, regular real integration. |
+| **Release and ops** | B edits schema while A/C are not yet compatible. | Shared release plan, expand–migrate–contract, flags, cross-version tests. |
 
-### 6.2. Một bản đồ phụ thuộc cho lát “Tiếp tục học”
+### 6.2. A Dependency Map for the “Resume Learning” Slice
 
 ```mermaid
 flowchart TD
-    PO["Product Owner: mục tiêu và thứ tự backlog"]
-    A["Nhóm A: quyền truy cập"]
-    B["Nhóm B: trạng thái tiến độ"]
-    C["Nhóm C: hành trình giao diện"]
-    CI["CI và kiểm thử tích hợp chung"]
-    REL["Release + quan sát + khôi phục"]
-    FB["Phản hồi học viên"]
+    PO["Product Owner: goal and backlog order"]
+    A["Team A: access permissions"]
+    B["Team B: progress state"]
+    C["Team C: UI journey"]
+    CI["Shared CI and integration tests"]
+    REL["Release + observe + recover"]
+    FB["Learner feedback"]
     PO --> A
     PO --> B
     PO --> C
-    A -->|"Quyền hợp lệ, hợp đồng lỗi"| CI
-    B -->|"Quy tắc chọn bài, API progress"| CI
-    C -->|"Điều hướng, phiên người dùng"| CI
+    A -->|"Valid rights, error contract"| CI
+    B -->|"Selection rules, progress API"| CI
+    C -->|"Navigation, user session"| CI
     CI --> REL
     REL --> FB
     FB --> PO
 ```
 
-Sơ đồ không có nghĩa Product Owner **chỉ đạo từng công việc kỹ thuật**. Product Owner định hướng giá trị và backlog, trong khi Developers phối hợp lập kế hoạch và tạo Increment.
+The diagram does not mean the Product Owner **assigns individual technical tasks**. The PO steers value and backlog order while Developers coordinate planning and build Increments.
 
-### 6.3. Một thẻ phụ thuộc đủ cụ thể
+### 6.3. A Concrete Dependency Card
 
 ```text
 DEPENDENCY: DEP-07
-Lát giá trị: L2 — Tiếp tục đúng bài đang dở
+Value slice: L2 — Resume right unfinished lesson
 
-Nhóm phụ thuộc: C (Learner Experience)
-Nhóm cung cấp: B (Learning Progress)
-Cần: hợp đồng GET /courses/{courseId}/resume
-Ngữ nghĩa: trả bài dở theo quy tắc đã thống nhất;
-           nếu không có bài dở, trả trạng thái rõ ràng
-Tiêu chí kiểm chứng: contract test phía consumer và provider;
-                     integration test với quyền hợp lệ
-Ngày cần quyết định: trước khi làm luồng UI phụ thuộc
-Trạng thái: Đang làm rõ "nhiều bài dở" với Product Owner
-Người điều phối: Developer đại diện hợp đồng từ B và C
-Bước tiếp theo: buổi làm rõ ví dụ, chốt schema rồi commit contract
+Dependent team: C (Learner Experience)
+Providing team: B (Learning Progress)
+Needed: contract for GET /courses/{courseId}/resume
+Semantics: return unfinished lesson per agreed rule;
+           if none exists, return explicit clear status
+Verification criteria: consumer & provider contract tests;
+                       integration test with valid access
+Decision needed by: before building dependent UI flow
+Status: Clarifying "multiple unfinished lessons" with Product Owner
+Coordinators: API-contract Developer reps from B and C
+Next step: example workshop, lock schema, commit contract
 ```
 
-Một thẻ như vậy **nêu đúng điều đang chặn**, khác với “Nhóm B chưa làm xong, cần họp với nhau”.
+Such a card **pinpoints the blocker**, unlike “Team B isn’t done yet, let’s meet.”
 
-### 6.4. Quản lý phụ thuộc như WIP
+### 6.4. Managing Dependencies Like WIP
 
-Nếu một nhóm có 15 phụ thuộc đang mở và không ai biết tuổi của chúng, chính danh sách phụ thuộc có thể thành điểm nghẽn.
+If teams hold 15 open dependencies of unknown age, the dependency list itself becomes a bottleneck.
 
-Có thể theo dõi:
+Track:
 
-- Phụ thuộc **mới, đang xử lý, bị chặn, đã xác minh**.
-- **Thời gian chờ quyết định** hoặc artifact từ nhóm khác.
-- Số phụ thuộc có **tác động tới Sprint Goal/DoD**.
-- Phụ thuộc do **bất đồng ngữ nghĩa** so với do **năng lực kỹ thuật**.
-- Những phụ thuộc cần xử lý bằng **thay cấu trúc trách nhiệm** thay vì tiếp tục tạo ticket bàn giao.
+- Dependencies **new, active, blocked, verified**.
+- **Decision wait time** or artifact waits across teams.
+- Dependencies **threatening Sprint Goal/DoD**.
+- **Semantic disagreements** vs. **technical capacity gaps**.
+- Dependencies calling for **ownership boundary shifts** rather than more handoff tickets.
 
-Không đặt WIP limit để “làm đẹp bảng”; chính sách chỉ có giá trị khi giúp đội **ưu tiên hoàn tất và tháo chặn**.
+Never enforce WIP limits just to make boards pretty; policies only matter when helping teams **finish and unblock**.
 
-## 7. Hợp đồng chung và kiểm chứng kỹ thuật sớm
+## 7. Shared Contracts and Early Technical Verification
 
-### 7.1. Contract first không có nghĩa tài liệu lớn
+### 7.1. Contract-First Does Not Mean Heavy Documents
 
-Nếu nhóm C đang chờ B xây API, hai nhóm có thể chốt **ngữ nghĩa và mẫu phản hồi nhỏ** trước khi viết mã chi tiết.
+If Team C awaits Team B’s API, both can lock **semantics and compact sample payloads** before deep coding.
 
-Ví dụ minh họa cho kết quả thành công:
+Illustrative success response:
 
 ```json
 {
@@ -342,7 +342,7 @@ Ví dụ minh họa cho kết quả thành công:
 }
 ```
 
-Và một phản hồi tình huống không có bài dở:
+And when no unfinished lesson exists:
 
 ```json
 {
@@ -353,901 +353,901 @@ Và một phản hồi tình huống không có bài dở:
 }
 ```
 
-**Đây là schema minh họa**, chưa phải một hợp đồng sản xuất. Cần làm rõ:
+**These schemas are illustrative**, not production contracts. Clarify:
 
-- `progressRevision=0` có thực sự hợp lệ hay cần `null` khi chưa có tiến độ?
-- Trường `access` được quyết định bởi **dịch vụ tin cậy** hay client có thể tự gửi?
-- Khi **không có quyền**, API trả mã HTTP và payload nào, có tiết lộ dữ liệu riêng không?
-- Nếu có nhiều bài chưa hoàn thành, quy tắc chọn `resumeLessonId` là gì?
-- Client cũ có thể đọc phản hồi sau khi thêm trường không?
-- Có cần gắn `correlationId` trong header/log để truy vết?
+- Is `progressRevision=0` valid or should it be `null` when zero progress exists?
+- Is `access` determined by a **trusted service** or could clients forge it?
+- On **unauthorized**, which HTTP code and payload return without leaking private info?
+- With multiple unfinished lessons, what rule picks `resumeLessonId`?
+- Can older clients parse responses after adding fields?
+- Should a `correlationId` header/log aid tracing?
 
-Đừng xây một enum chung chỉ vì nhìn giống nhau; **cùng tên trường phải có cùng ngữ nghĩa** trong hợp đồng được sử dụng.
+Do not reuse an enum merely because names look similar; **identical field names must carry identical semantics** in active contracts.
 
-### 7.2. Test ở đâu để không chỉ kiểm chứng từng silo?
+### 7.2. Where to Test Beyond Isolated Silos?
 
-| Loại kiểm chứng | Chủ yếu kiểm tra | Ví dụ |
+| Verification Layer | Primarily Checks | Example |
 | --- | --- | --- |
-| **Unit/component** | Quy tắc nội bộ từng nhóm. | B chọn bài dở theo trạng thái đã chốt. |
-| **Contract test** | Provider và consumer đồng ý về request/response và ngữ nghĩa quan trọng. | C gửi request mà B hiểu; mã lỗi khi hết quyền nhất quán. |
-| **Integration test** | Dịch vụ/DB/hàng đợi thực sự phối hợp đúng. | A xác nhận quyền, B trả tiến độ, C điều hướng đúng. |
-| **End-to-end/acceptance** | Hành trình người học hoạt động xuyên suốt. | Người học ghi danh rồi quay lại bài dở. |
-| **Security/reliability tests** | Quyền, dữ liệu, retry, đồng thời và rủi ro đáng kể. | Người dùng khác không được truy cập bài riêng; hai thiết bị không làm mất tiến độ. |
-| **Production observability** | Hành vi thực và lỗi khó tái tạo trong môi trường thử. | Tỷ lệ tiếp tục đúng bài theo cohort/phiên bản; xung đột cập nhật. |
+| **Unit / component** | Internal rules of each team. | B picks unfinished lesson per agreed state rules. |
+| **Contract test** | Provider and consumer agree on requests/responses and key semantics. | C sends requests B understands; expired-access errors match. |
+| **Integration test** | Services/DBs/queues interact accurately together. | A confirms access, B returns progress, C routes properly. |
+| **End-to-end / acceptance** | Learner journey works end-to-end. | Learner enrolls then resumes unfinished lesson. |
+| **Security / reliability tests** | Permissions, data, retries, concurrency, key risks. | Other users cannot access private lessons; two devices never lose progress. |
+| **Production observability** | Real usage and hard-to-repro bugs. | Right-lesson resume rate by cohort/version; update conflicts. |
 
-**Hợp đồng xanh không tự chứng minh toàn hệ thống đúng**. Một contract test có thể xác nhận trường `resumeLessonId` là chuỗi, nhưng vẫn không biết nó **chọn sai bài**. Cần kiểm chứng nghiệp vụ và hành trình ở tầng thích hợp.
+**Green contracts alone do not prove the whole system is right.** A contract test might confirm `resumeLessonId` is a string while missing that it **picked the wrong lesson**. Verify business logic and journeys at the right layers.
 
-### 7.3. Kiểm thử hành vi dùng chung
+### 7.3. Shared Behavioral Tests
 
 ```gherkin
-Feature: Học viên tiếp tục khóa học
+Feature: Learner resumes course
 
-  Scenario: Học viên còn quyền mở lại bài dở
-    Given Lan đã đăng nhập và có quyền hợp lệ với khóa "Java nhập môn"
-    And Lan có bài chưa hoàn thành được xác định theo quy tắc nghiệp vụ
-    When Lan nhấn "Tiếp tục học"
-    Then hệ thống mở đúng bài dở của Lan
-    And không hiển thị dữ liệu tiến độ của học viên khác
+  Scenario: Entitled learner reopens unfinished lesson
+    Given Lan is logged in with valid access to "Intro to Java"
+    And Lan has an unfinished lesson identified by business rules
+    When Lan clicks "Resume Learning"
+    Then the system opens Lan's right unfinished lesson
+    And displays no progress data from other learners
 
-  Scenario: Học viên mất quyền sau khi đã lưu tiến độ
-    Given Lan có tiến độ cũ trong khóa "Java nhập môn"
-    And Lan không còn quyền truy cập nội dung riêng
-    When Lan nhấn "Tiếp tục học" hoặc dùng liên kết cũ
-    Then hệ thống từ chối truy cập nội dung riêng
+  Scenario: Learner loses access after saving progress
+    Given Lan has prior progress in "Intro to Java"
+    And Lan no longer holds access to private content
+    When Lan clicks "Resume Learning" or uses an old link
+    Then the system denies access to private content
 
-  Scenario: Chưa có bài dở
-    Given Lan còn quyền với khóa "Java nhập môn"
-    And Lan chưa có bài đang dở theo quy tắc đã chốt
-    When Lan mở trang khóa
-    Then giao diện hiển thị trạng thái phù hợp
-    And không tự đánh dấu một bài là đã hoàn thành
+  Scenario: No unfinished lesson yet
+    Given Lan still holds access to "Intro to Java"
+    And Lan has no unfinished lesson per agreed rules
+    When Lan opens the course page
+    Then the UI displays the appropriate state
+    And does not falsely mark a lesson completed
 ```
 
-Các ví dụ cần được **Product Owner/những người hiểu nghiệp vụ xác nhận**. Viết Gherkin chưa tự tạo kiểm thử có thể chạy; Developers cần bước ánh xạ và môi trường phù hợp.
+Examples must be **confirmed by the Product Owner/domain experts**. Writing Gherkin does not automatically yield runnable tests; Developers still implement bindings and test environments.
 
-### 7.4. Tích hợp sớm hơn lịch demo
+### 7.4. Integrating Earlier Than Demo Day
 
-Một nhịp kỹ thuật hợp lý là:
+A sound engineering cadence:
 
-1. Các nhóm thống nhất **ngữ nghĩa và contract nhỏ** trước khi code tách nhánh dài.
-2. Có **test và môi trường tích hợp** cho các thay đổi liên quan.
-3. Mỗi nhóm tích hợp thường xuyên, xử lý lỗi kết nối sớm.
-4. Thực hiện **end-to-end slice** ngay khi đủ thành phần tối thiểu, không đợi mọi nhóm hoàn thành toàn bộ danh sách.
-5. Khi thêm hành vi mới, giữ **regression tests** cho các lát trước.
-6. Trước phát hành, kiểm tra **DoD chung** và các điều kiện an toàn/vận hành tương ứng.
+1. Teams lock **semantics and small contracts** before branching away for long stretches.
+2. Maintain **integration tests and environments** for relevant changes.
+3. Each team integrates frequently, fixing wiring bugs early.
+4. Run **end-to-end slices** as soon as minimal components exist, rather than waiting for every team’s full backlog.
+5. Keep **regression tests** on earlier slices as new behavior lands.
+6. Before release, check **shared DoD** and safety/ops readiness.
 
-**Continuous Integration (CI)** giúp giảm độ trễ phản hồi kỹ thuật, nhưng CI xanh chỉ chứng minh những điều pipeline thực sự kiểm tra.
+**Continuous Integration (CI)** shrinks technical feedback lag, yet green CI proves only what the pipeline actually tests.
 
-## 8. Phối hợp dữ liệu và tương thích trong nhiều phiên bản đang chạy
+## 8. Coordinating Data and Compatibility Across Running Versions
 
-Đặc biệt nguy hiểm khi các nhóm thay đổi schema/API độc lập mà hệ thống production vẫn cần chạy ổn định.
+Especially risky when teams evolve schemas/APIs independently while production must remain stable.
 
-### 8.1. Ví dụ chuyển kiểu dữ liệu tiến độ
+### 8.1. Example Migrating Progress Data Types
 
-Bản cũ:
+Old structure:
 
 ```text
 lesson_progress.completed : boolean
 ```
 
-Bản mới:
+New structure:
 
 ```text
 lesson_progress.status : NOT_STARTED | IN_PROGRESS | COMPLETED
 ```
 
-Nếu B chuyển dữ liệu và xóa `completed` ngay trong khi A/C hoặc ứng dụng web cũ vẫn đọc trường cũ, hệ thống có thể lỗi dù từng nhóm đã “pass test” riêng.
+If B migrates data and immediately deletes `completed` while A/C or older web clients still read it, the system breaks even though every team “passed its own tests.”
 
-### 8.2. Expand–migrate–contract là một lựa chọn chuyển đổi
+### 8.2. Expand–Migrate–Contract as One Transition Path
 
-Một đường chuyển đổi phổ biến:
+Common phased migration:
 
-- **Expand:** bổ sung cấu trúc mới mà vẫn giữ đường cũ tương thích.
-- **Migrate:** chuyển dữ liệu có kiểm chứng, xử lý các trường hợp thiếu thông tin và theo dõi sai lệch.
-- **Switch:** chuyển dần consumer/producer sang cách đọc/ghi mới; kiểm tra các phiên bản đồng tồn tại.
-- **Contract:** xóa phần cũ **sau khi** các consumer đã di trú và phương án khôi phục được đánh giá.
+- **Expand:** add new structures while keeping old paths compatible.
+- **Migrate:** backfill/migrate data with checks, handling missing info and logging anomalies.
+- **Switch:** shift consumers/producers gradually to new reads/writes; verify coexisting versions.
+- **Contract:** delete old structures **after** consumers migrate and recovery options are evaluated.
 
-**Không được tự suy ra** `completed=false` nghĩa là `NOT_STARTED`: có thể người học **đã bắt đầu nhưng chưa hoàn thành**. Nếu dữ liệu cũ không đủ thông tin, cần quyết định nghiệp vụ và nguồn bổ sung hoặc trạng thái chưa xác định an toàn.
+**Never assume** `completed=false` means `NOT_STARTED`: the learner may have **started without finishing**. If legacy data lacks detail, make an explicit business decision using supplemental sources or a safe unknown state.
 
-### 8.3. Dữ liệu là hợp đồng, không phải “việc riêng của nhóm B”
+### 8.3. Data Is a Shared Contract, Not “Team B’s Private Affair”
 
-Khi B là nguồn sự thật của tiến độ, C vẫn phải hiểu **ý nghĩa hành vi và giao diện**; A vẫn phải bảo đảm **quyền truy cập**. Không có nghĩa cả ba nhóm đều được tự ghi/sửa bản ghi theo ý mình.
+Even when B is the source of truth for progress, C must understand **behavioral and UI meaning**, and A must enforce **access rights**. That does not let all three write/edit records freely.
 
-Nên làm rõ:
+Clarify:
 
-- **Nguồn sự thật** của ghi danh, quyền và tiến độ.
-- Quy tắc **đồng thời, gửi lại, idempotency** và xử lý lỗi.
-- Các phiên bản API/client cần hỗ trợ.
-- Ai được phép sửa dữ liệu và cách đối soát.
-- Điều kiện rollback/roll-forward an toàn.
-- Kiểm thử xuyên nhóm và người liên hệ khi phát hiện sai lệch.
+- **Sources of truth** for enrollment, rights, and progress.
+- **Concurrency, retries, idempotency**, and error-handling rules.
+- Supported API/client versions.
+- Who may alter data and how reconciliation runs.
+- Conditions for safe rollback/roll-forward.
+- Cross-team testing and contacts when drift appears.
 
-Một thay đổi về dữ liệu có tác động cao có thể cần đánh giá sớm hơn một hạng mục giao diện. **Agile không có nghĩa mọi quyết định đều có thể đảo ngược dễ dàng**.
+High-impact data changes often require earlier review than UI tweaks. **Agile never implies every decision is trivially reversible.**
 
-## 9. Thiết kế các điểm đồng bộ ít nhưng tạo quyết định thật
+## 9. Designing Few Sync Points That Produce Real Decisions
 
-Phối hợp không nên đồng nghĩa thêm một lớp “Scrum of Scrums” chỉ để đọc trạng thái của từng nhóm.
+Coordination should not mean adding a “Scrum of Scrums” layer just to recite team statuses.
 
-### 9.1. Một lịch phối hợp minh họa
+### 9.1. Illustrative Coordination Cadence
 
-| Nhịp | Mục đích | Người tham gia cần thiết | Đầu ra hữu ích |
+| Rhythm | Purpose | Required Attendees | Useful Output |
 | --- | --- | --- | --- |
-| **Trước khi chọn lát** | Thống nhất Product Goal, thứ tự giá trị, ranh giới và phụ thuộc chính. | Product Owner; Developers có kiến thức liên quan. | Lát dọc đủ nhỏ, acceptance criteria, phụ thuộc rõ. |
-| **Đầu chu kỳ làm việc** | Đàm phán thứ tự công việc, cam kết chất lượng, đường kiểm chứng. | Các Scrum Team tự lập Sprint plans, phối hợp nếu có phụ thuộc. | Kế hoạch nhóm và điểm tích hợp chung, không giao task từ trên xuống. |
-| **Hằng ngày hoặc khi có thay đổi** | Phát hiện contract sai, blocker và nguy cơ tới mục tiêu. | Người có phụ thuộc thực tế, không bắt buộc mọi thành viên. | Quyết định kỹ thuật, owner tháo chặn, thay đổi kế hoạch. |
-| **Khi một lát có thể chạy** | Kiểm chứng end-to-end với dữ liệu và quyền thực. | Người liên quan về nghiệp vụ, kiểm thử, phát triển. | Bằng chứng chất lượng và công việc còn thiếu. |
-| **Trước rollout** | Đánh giá DoD, phiên bản, quan sát và khôi phục. | Người có trách nhiệm kỹ thuật/vận hành/phát hành. | Quyết định go/pause, tín hiệu dừng và runbook. |
-| **Sau rollout/feedback** | Hiểu hành vi người dùng và kết quả, cập nhật thứ tự sản phẩm. | Product Owner, các nhóm liên quan, stakeholders phù hợp. | Quyết định backlog và giả thuyết tiếp theo. |
-| **Theo Retrospective** | Học từ phụ thuộc, chờ đợi, lỗi và phối hợp. | Scrum Team; thêm trao đổi xuyên nhóm khi cần. | Một vài cải tiến có chủ sở hữu và bằng chứng kiểm chứng. |
+| **Before pulling a slice** | Align Product Goal, value order, boundaries, key dependencies. | Product Owner; knowledgeable Developers. | Small vertical slice, AC, clear dependencies. |
+| **Start of work cycle** | Negotiate work order, quality bar, verification path. | Scrum Teams build own Sprint plans, syncing on dependencies. | Team plans and shared integration checkpoints, not top-down tasks. |
+| **Daily or on change** | Spot contract drift, blockers, goal threats. | People with real dependencies, not mandatory all-hands. | Technical decisions, unblocking owners, plan tweaks. |
+| **When a slice runs** | Verify end-to-end with real data and permissions. | Business, testing, and dev owners. | Quality evidence and remaining gaps. |
+| **Before rollout** | Check DoD, versions, observability, recovery. | Technical/ops/release authorities. | Go/pause decision, halt triggers, runbooks. |
+| **Post-rollout / feedback** | Understand user behavior and outcomes; reorder product work. | Product Owner, involved teams, right stakeholders. | Backlog choices and next hypotheses. |
+| **Retrospectives** | Learn from dependencies, waits, defects, collaboration. | Scrum Teams; add cross-team talks when needed. | Owned improvements with verification evidence. |
 
-Đây là **gợi ý**, không phải yêu cầu một tổ chức phải thêm bảy loại cuộc họp. Nhiều cuộc trao đổi có thể là **đồng bộ bất đồng bộ bằng artifact, kiểm thử, bảng phụ thuộc và thông tin trạng thái**.
+These are **suggestions**, not a demand to add seven new meetings. Many exchanges work **asynchronously via artifacts, tests, dependency boards, and status updates**.
 
-### 9.2. Có nên làm “Scrum of Scrums”?
+### 9.2. Should You Hold “Scrum of Scrums”?
 
-Các tổ chức đôi khi dùng tên **Scrum of Scrums** cho buổi phối hợp liên nhóm, tập trung vào **phụ thuộc, rủi ro tích hợp, trở ngại và quyết định cần đồng thuận**.
+Organizations sometimes use **Scrum of Scrums** for cross-team syncs targeting **dependencies, integration risks, impediments, and joint decisions**.
 
-Nó **không phải sự kiện bắt buộc của Scrum Guide 2020**. Nếu dùng, nên hỏi:
+It is **not a mandatory event in the Scrum Guide 2020**. If used, ask:
 
-- Có **vấn đề xuyên nhóm cụ thể** cần xử lý không?
-- Ai cần tham gia để đưa ra quyết định, thay vì chỉ mang báo cáo?
-- Sau buổi họp có thay đổi **kế hoạch, contract, phụ thuộc hoặc việc tháo chặn**?
-- Có thông tin nào nên được đưa vào **CI, tài liệu contract hoặc bảng workflow** để khỏi họp lại?
-- Buổi họp này có lặp chức năng Daily Scrum của từng đội hay không?
+- Are there **concrete cross-team issues** to resolve?
+- Are attendees empowered to decide, rather than merely bearing reports?
+- Does the meeting change **plans, contracts, dependencies, or blockers**?
+- Can info move into **CI, contract docs, or workflow boards** to skip meeting next time?
+- Does it duplicate each team’s Daily Scrum?
 
-Nếu chỉ nghe “Nhóm A hôm qua làm gì”, “Nhóm B hôm nay làm gì”, cuộc họp có nguy cơ tăng chi phí phối hợp mà không giảm phụ thuộc.
+If it only recites “what Team A did yesterday” and “what Team B does today,” it adds overhead without cutting dependencies.
 
-## 10. Phân biệt kiểm chứng theo nhịp Scrum với kiểm chứng liên tục
+## 10. Separating Scrum-Cadence Inspection from Continuous Verification
 
-### 10.1. Sprint Review kiểm tra sản phẩm, không phải nghiệm thu từng silo
+### 10.1. Sprint Review Inspects the Product, Not Siloed Sign-Offs
 
-Một **Sprint Review** có ích khi stakeholders cùng Scrum Team xem **Increment thực**, tình hình Product Goal và những gì đã thay đổi để quyết định bước tiếp theo.
+A **Sprint Review** adds value when stakeholders and Scrum Teams inspect **real Increments**, Product Goal progress, and contextual shifts to decide next steps.
 
-Khi nhiều Scrum Team cùng làm một sản phẩm, đội có thể **phối hợp thể hiện hành trình tích hợp**, tránh ba buổi demo chỉ có API, schema và UI độc lập. Cách tổ chức Review cụ thể tùy bối cảnh; không có quy định Scrum Guide bắt buộc một “Super Review” cho mọi doanh nghiệp.
+When multiple Scrum Teams share one product, teams can **jointly show integrated journeys**, avoiding three isolated demos of API, schema, and UI. Exact Review format depends on context; the Scrum Guide mandates no single “Super Review” for every enterprise.
 
-**Sprint Review không phải cổng phê duyệt phát hành duy nhất**. Không nên đợi tới Review mới biết ba thành phần không tương thích.
+**Sprint Review is not the sole release gate**. Never wait until Review to discover three components fail to talk.
 
-### 10.2. Kiểm chứng liên tục bổ sung Review
+### 10.2. Continuous Verification Complements Review
 
-- Contract tests có thể chạy **mỗi lần thay API**.
-- Integration tests có thể chạy **khi code được tích hợp**.
-- E2E quan trọng có thể chạy **nhiều lần trong Sprint**.
-- Kiểm tra quyền và dữ liệu cần chạy **khi rủi ro phát sinh**, không chờ demo.
-- Phản hồi từ nhóm dùng thử có thể đến **trước hoặc sau Sprint Review**.
-- Tình hình Product Goal và kết quả người dùng được xem **ở các điểm phù hợp** thay vì chỉ khi đủ một chu kỳ lịch.
+- Contract tests can run **on every API edit**.
+- Integration tests can run **whenever code integrates**.
+- Key E2E checks can run **multiple times per Sprint**.
+- Permission and data checks run **when risks arise**, never waiting for demo day.
+- Pilot user feedback arrives **before or after Sprint Review**.
+- Product Goal and user outcomes are reviewed **at meaningful points** rather than strictly on calendar ticks.
 
-Nếu cần đợi buổi Review mới có môi trường tích hợp chạy được, đó là tín hiệu về **khả năng tạo Increment chất lượng**, không phải lý do để tăng thời lượng Review.
+If teams must wait for Review just to see an integrated environment run, that signals a **gap in building quality Increments**, not a reason to lengthen Review.
 
-### 10.3. Khả năng kiểm chứng là công việc xuyên nhóm
+### 10.3. Verifiability Is Cross-Team Work
 
-Một lát chưa thể chạy end-to-end vì A/B/C chưa đồng bộ contract là **rủi ro của toàn sản phẩm**. Không nên gắn nhãn “chỉ nhóm C bị chặn” rồi coi A và B đã xong trách nhiệm chất lượng nếu DoD chung chưa đạt.
+A slice unable to run end-to-end because A/B/C lacked aligned contracts is a **whole-product risk**. Never tag it “only Team C is blocked” and pretend A and B finished quality duties if the shared DoD fails.
 
-Điều này không phải quy tắc **cả ba nhóm phải cùng làm mọi task**. Mỗi nhóm vẫn có trách nhiệm và quyền tự quản, nhưng phải **phối hợp để tạo kết quả tích hợp có thể dùng**.
+That does not force **all three teams to co-work every single task**. Teams keep autonomy and accountability while **coordinating to yield usable integrated results**.
 
-## 11. Phát hành liên nhóm: một kế hoạch có thể vận hành
+## 11. Cross-Team Releasing: An Operational Plan
 
-### 11.1. Phát hành không nhất thiết trùng Sprint
+### 11.1. Releases Need Not Match Sprint Endings
 
-Một sản phẩm có thể:
+A product can:
 
-- Tích hợp thay đổi nhỏ hằng ngày.
-- Tạo một hoặc nhiều Increment đạt DoD trong Sprint.
-- Deploy liên tục theo pipeline khi đáp ứng chính sách.
-- Bật tính năng cho khách hàng theo **rollout có kiểm soát**.
-- Nhận phản hồi sản phẩm theo nhịp phù hợp với hành vi người dùng.
+- Integrate small changes daily.
+- Create one or more DoD-compliant Increments per Sprint.
+- Deploy continuously via pipelines when policy criteria pass.
+- Expose capabilities via **controlled rollouts**.
+- Gather product feedback at cadences matching user behavior.
 
-Điều này không xung đột về nguyên tắc với Scrum. Cần phân biệt **chu kỳ kiểm tra Sprint** và **lịch mở tính năng tới người dùng**.
+None of this conflicts with Scrum principles. Separate **Sprint inspection cycles** from **user feature-exposure schedules**.
 
-### 11.2. Bản kế hoạch phát hành tối thiểu
+### 11.2. Minimum Release Plan
 
-| Thành phần | Câu hỏi cần chốt | Ví dụ “Tiếp tục học” |
+| Component | Questions to Lock | “Resume Learning” Example |
 | --- | --- | --- |
-| **Giá trị và phạm vi** | Khả năng nào, người dùng nào, mức rủi ro nào? | Học viên đang theo học quay lại bài dở. |
-| **Increment/DoD** | Lát đã tích hợp và đáp ứng chất lượng chưa? | Quyền/tiến độ/điều hướng và hồi quy đạt DoD. |
-| **Phiên bản và contract** | A/B/C và client cũ có tương thích không? | API resume và schema progress cùng phiên bản hợp lệ. |
-| **Phụ thuộc dữ liệu** | Migration có bảo toàn dữ liệu không? | Giữ tương thích trường cũ, đối soát tiến độ. |
-| **Rollout** | Mở cho ai trước, mở rộng khi nào? | Nhóm học viên dùng thử rồi tăng phạm vi khi có bằng chứng. |
-| **Observability** | Đo kết quả kỹ thuật và nghiệp vụ ra sao? | Tỷ lệ mở đúng bài, xung đột lưu tiến độ, lỗi quyền. |
-| **Guardrails** | Sự kiện nào buộc dừng? | Bất kỳ sai quyền hoặc mất dữ liệu được xác nhận. |
-| **Khôi phục** | Tắt flag/rollback/roll-forward/repair khác nhau thế nào? | Flag tắt đường mới nhưng không tự sửa tiến độ đã hỏng. |
-| **Quyền quyết định** | Ai triển khai, ai quyết định pause/go, ai truyền thông? | Đại diện kỹ thuật/vận hành được phân quyền, phối hợp Product Owner. |
-| **Phản hồi** | Xem dữ liệu và backlog vào thời điểm nào? | Kiểm tra hành vi học viên, hỗ trợ và quyết định ưu tiên. |
+| **Value & scope** | Which capability, users, and risk level? | Active learners return to unfinished lessons. |
+| **Increment / DoD** | Integrated slice meeting quality bars? | Rights/progress/navigation and regressions pass DoD. |
+| **Versions & contracts** | Are A/B/C and old clients compatible? | Resume API and progress schema on compatible versions. |
+| **Data dependencies** | Do migrations preserve data? | Keep legacy fields compatible; reconcile progress. |
+| **Rollout** | Who gets it first, when to expand? | Pilot cohort first, expand on supporting evidence. |
+| **Observability** | How are tech and business outcomes tracked? | Right-lesson open rate, save conflicts, permission errors. |
+| **Guardrails** | Which events force a halt? | Any confirmed unauthorized read or data loss. |
+| **Recovery** | How do flag-off/rollback/roll-forward/repair differ? | Flag disables new path without auto-fixing corrupted records. |
+| **Decision rights** | Who deploys, who pauses/proceeds, who communicates? | Empowered tech/ops leads coordinating with Product Owner. |
+| **Feedback** | When do we inspect data and backlog? | Inspect learner behavior, support tickets, and reprioritize. |
 
-**Đây là cấu trúc tham khảo**. Hệ thống an toàn cao hoặc có điều kiện pháp lý có thể cần thêm quy trình; một thay đổi giao diện nhỏ có thể dùng phiên bản rút gọn.
+**This is a reference structure.** High-safety or regulated systems need stricter controls; minor UI edits need lighter plans.
 
-### 11.3. Một sơ đồ thay đổi từ nhiều nhóm tới production
+### 11.3. Multi-Team Change Flow to Production
 
 ```mermaid
 flowchart LR
     A["A: Access change"] --> V["CI / Contract / Integration"]
     B["B: Progress change"] --> V
     C["C: UI change"] --> V
-    V --> Q{"Đủ DoD + release checks?"}
-    Q -->|Không| X["Sửa lỗi và kiểm tra lại"]
+    V --> Q{"Meets DoD + release checks?"}
+    Q -->|No| X["Fix bugs and re-verify"]
     X --> V
-    Q -->|Có| D["Deploy tương thích"]
-    D --> F["Bật feature flag / canary"]
-    F --> O["Theo dõi chỉ số kỹ thuật + hành trình"]
-    O --> R{"An toàn và có đủ bằng chứng?"}
-    R -->|Có| P["Mở rộng rollout"]
-    R -->|Chưa rõ| W["Tạm dừng, thu thêm bằng chứng"]
-    R -->|Không| K["Giảm tác động, khôi phục"]
+    Q -->|Yes| D["Compatible deploy"]
+    D --> F["Enable feature flag / canary"]
+    F --> O["Monitor tech + journey signals"]
+    O --> R{"Safe with enough evidence?"}
+    R -->|Yes| P["Expand rollout"]
+    R -->|Unclear| W["Pause, gather more evidence"]
+    R -->|No| K["Mitigate impact, recover"]
     W --> O
-    P --> L["Phản hồi -> Product Backlog"]
+    P --> L["Feedback -> Product Backlog"]
     K --> L
 ```
 
-### 11.4. Release train: dùng để phối hợp, không dùng để che chưa Done
+### 11.4. Release Trains: Coordinate With Them, Never Hide Un-Done Work Inside Them
 
-Một số tổ chức có **release train** hoặc lịch phát hành định kỳ. Điều này có thể giúp phối hợp với khách hàng, kiểm soát và hệ thống ngoài.
+Some organizations run **release trains** or scheduled release cadences to align customers, compliance, and external systems.
 
-Nhưng nếu release train trở thành cơ chế:
+Yet if a release train becomes a habit of:
 
-- Ép đưa mã chưa đạt DoD vào bản phát hành.
-- Đợi tới cuối chu kỳ mới kiểm thử tích hợp.
-- Báo “đã onboard đủ nhóm” thay vì chứng minh giá trị.
-- Bỏ qua khôi phục vì “không thể lỡ tàu”.
+- Pushing sub-DoD code onto the train.
+- Waiting until cycle end to run integration tests.
+- Reporting “teams boarded the train” instead of proving value.
+- Skipping recovery checks because “we cannot miss the train.”
 
-...thì lịch phát hành đang **che rủi ro**, không giảm rủi ro. Phát hành theo lịch phải có **điều kiện chất lượng và quyết định loại bỏ chức năng chưa sẵn sàng** khi cần.
+...then the schedule is **hiding risk**, not reducing it. Scheduled releases require **quality gates and authority to pull unready features off** when needed.
 
-## 12. Rollout có kiểm soát, feature flags và giới hạn tác động
+## 12. Controlled Rollouts, Feature Flags, and Blast-Radius Limits
 
-### 12.1. Canary giúp học với phạm vi rủi ro nhỏ
+### 12.1. Canaries Enable Low-Risk Learning
 
-**Canary release** mở một thay đổi cho một nhóm nhỏ rồi quan sát để quyết định có mở rộng không. Đặc biệt với thay đổi xuyên A/B/C, cần:
+**Canary releases** expose changes to a small group first and observe before expanding. Across A/B/C changes, ensure:
 
-- Có nhãn **phiên bản, cohort, flag variant** trong telemetry.
-- Theo dõi **hành trình tổng thể** và dịch vụ liên quan, không chỉ lỗi từng API.
-- Bảo đảm nhóm canary phù hợp hành vi cần quan sát (ví dụ học trên nhiều thiết bị).
-- Có **điều kiện tạm dừng/dừng** và quyền quyết định.
-- Đánh giá **đủ mẫu và thời gian**; không kết luận an toàn chỉ vì ít phút không có HTTP 500.
+- Telemetry tags **version, cohort, and flag variant**.
+- Monitor the **overall journey** and related services, not just isolated API errors.
+- Ensure the canary cohort matches behaviors being tested (e.g., multi-device study).
+- Define **pause/halt triggers** and empowered decision-makers.
+- Wait for **sufficient sample size and duration**; never declare safety from five minutes without HTTP 500s.
 
-### 12.2. Feature flags là một công cụ, không phải phép hoàn tác dữ liệu
+### 12.2. Feature Flags Are Tools, Not Data Undo Buttons
 
-Nhóm C có thể ẩn nút “Tiếp tục học” khi flag tắt; B có thể tắt đường cập nhật mới nếu thiết kế cho phép.
+Team C can hide “Resume Learning” when a flag turns off; B can disable new update paths if designed for it.
 
-Nhưng:
+However:
 
-- Dữ liệu đã bị **ghi đè sai** vẫn còn.
-- Client có thể còn đường URL cũ, nên **server vẫn phải bảo vệ quyền**.
-- Nhiều phiên bản service có thể đang cùng chạy, cần **compatibility**.
-- Flag cũ cần người phụ trách và điều kiện **dọn bỏ** để tránh nợ kỹ thuật.
+- **Corrupted or overwritten records** remain corrupted.
+- Clients may still hit old URLs, so **servers must still enforce permissions**.
+- Multiple service versions may run concurrently, requiring **compatibility**.
+- Old flags need owners and **cleanup criteria** to avoid tech debt.
 
-### 12.3. Khi nào rollback chưa đủ?
+### 12.3. When Is Code Rollback Insufficient?
 
-Nếu bản Progress mới chỉ **đọc sai** bài dở mà không ghi dữ liệu sai, tắt flag hoặc rollback tương thích có thể hạn chế tác động.
+If the new Progress release only **misread** unfinished lessons without corrupting writes, disabling the flag or rolling back code limits impact.
 
-Nếu đã **ghi hỏng tiến độ**, rollback mã có thể ngăn lỗi mới nhưng **không phục hồi dữ liệu**. Cần xác định phạm vi, bảo toàn bằng chứng, chọn nguồn sửa dữ liệu, kiểm chứng toàn vẹn và truyền thông phù hợp.
+If it **wrote corrupted progress**, rolling back code stops new damage yet **does not heal broken data**. Teams must scope blast radius, preserve evidence, pick repair sources, verify integrity, and communicate properly.
 
-Kế hoạch liên nhóm phải biết ai chịu trách nhiệm:
+Cross-team plans must name who owns:
 
-- Khôi phục dịch vụ.
-- Xác định quyền truy cập đúng.
-- Đối soát dữ liệu tiến độ.
-- Kiểm tra hành trình web.
-- Thông báo và hỗ trợ học viên.
+- Service recovery.
+- Verifying right access permissions.
+- Reconciling progress records.
+- Checking web journey health.
+- Notifying and supporting learners.
 
-**Không dùng một nút rollback làm lý do bỏ kế hoạch dữ liệu.**
+**Never treat a rollback button as an excuse to skip data-safety planning.**
 
-## 13. Phản hồi khách hàng: tránh chỉ nghe một nhóm stakeholders
+## 13. Customer Feedback: Avoid Listening to Only One Stakeholder Group
 
-Phản hồi có ích khi nó trả lời **giả thuyết giá trị**, đủ ngữ cảnh và dẫn đến **quyết định thực tế**.
+Feedback adds value when it tests **value hypotheses**, carries clear context, and drives **real decisions**.
 
-### 13.1. Ba nguồn tín hiệu bổ sung
+### 13.1. Three Complementary Signal Sources
 
-| Nguồn | Có thể cho biết | Giới hạn |
+| Source | What It Reveals | Limit |
 | --- | --- | --- |
-| **Khách hàng/stakeholders** | Mục tiêu, ràng buộc, ưu tiên, tình huống nghiệp vụ. | Người phát biểu không luôn đại diện mọi nhóm người dùng. |
-| **Quan sát và phỏng vấn người học** | Khó khăn thực tế, lý do hành vi, điều khó hiểu. | Mẫu có thể nhỏ, dễ thiên lệch lựa chọn và diễn giải. |
-| **Telemetry và hỗ trợ vận hành** | Mức độ sử dụng, lỗi, thời gian thao tác, vấn đề lặp theo phiên bản. | Con số không tự giải thích **vì sao** và không chứng minh nhân quả. |
+| **Customers / stakeholders** | Goals, constraints, priorities, business edge cases. | Speakers do not always represent every user segment. |
+| **User observation and interviews** | Real friction, mental models, confusing UX. | Small samples risk selection and interpretation bias. |
+| **Telemetry and operational support** | Adoption, errors, task times, version-specific repeats. | Numbers alone never explain **why** or prove causality. |
 
-Một hành trình sử dụng được nhiều người nhấn có thể vì **nút bị đặt nhầm dễ bấm**, không có nghĩa tính năng hữu ích. Một học viên phàn nàn về độ trễ có thể là tín hiệu quan trọng nhưng chưa đủ cho một giả thuyết tổng quát.
+High button clicks can result from **misplacing a button where users tap accidentally**, not feature usefulness. One learner’s latency complaint may be a vital clue without proving a universal trend.
 
-### 13.2. Chuyển câu “khách hàng không hài lòng” thành câu hỏi kiểm chứng
+### 13.2. Turning “Customers Are Unhappy” into Verifiable Questions
 
-Ví dụ phản hồi:
+Example feedback:
 
-> “Nút Tiếp tục học đôi khi không đưa tôi tới nơi tôi muốn.”
+> “The Resume Learning button sometimes takes me to the wrong place.”
 
-Cần làm rõ:
+Clarify:
 
-1. Người phản ánh có quyền hợp lệ không?
-2. Họ hiểu “bài đang dở” theo quy tắc nào? Nhóm sản phẩm có cùng định nghĩa không?
-3. Trường hợp xảy ra trên một hay nhiều thiết bị?
-4. Nó có xảy ra ở **phiên bản mới và cohort canary** không?
-5. Log/trace và dữ liệu tiến độ có giải thích được tình huống không?
-6. Có phải lỗi thiết kế, dữ liệu, giao diện hay kỳ vọng chưa thống nhất?
-7. Nếu sửa, acceptance criteria và kiểm thử hồi quy nào cần bổ sung?
+1. Did the reporter hold valid access rights?
+2. Which rule did they expect for “unfinished lesson”? Does the product team share that rule?
+3. Did it happen on one device or multiple?
+4. Did it occur on the **new version and canary cohort**?
+5. Do logs/traces and progress records explain the event?
+6. Is it a design bug, data issue, UI state issue, or mismatched expectation?
+7. If fixed, what acceptance criteria and regression tests belong in the suite?
 
-Thay vì gửi yêu cầu chung “nhóm B sửa API”, hãy làm rõ **bằng chứng và tác động xuyên nhóm**.
+Instead of tossing “Team B fix your API,” surface **evidence and cross-team impact**.
 
-### 13.3. Phản hồi chất lượng cần được gắn vòng quyết định
+### 13.3. Tying Quality Feedback to Decision Loops
 
 ```text
-Quan sát/feedback
-  → Triage: tác động, mức khẩn, mức chắc chắn
-  → Làm rõ giả thuyết và nguyên nhân
-  → Product Owner cân nhắc Product Goal và thứ tự backlog
-  → Các nhóm chia lát và kiểm chứng thay đổi
-  → Release có tín hiệu và guardrails
-  → Xem lại outcome/chất lượng, cập nhật hiểu biết
+Observe / Feedback
+  → Triage: impact, urgency, confidence
+  → Clarify hypothesis and root cause
+  → Product Owner weighs Product Goal and backlog order
+  → Teams slice and verify fix/change
+  → Release with signals and guardrails
+  → Re-check outcomes/quality, update understanding
 ```
 
-Triage nên phân biệt:
+Triage separates:
 
-- **Lỗi nghiêm trọng** về quyền/dữ liệu: xử lý theo chính sách sự cố, không chờ ưu tiên tính năng thông thường.
-- **Nhu cầu/tính năng mới**: đánh giá giá trị, quy mô, bằng chứng và chi phí cơ hội.
-- **Ý tưởng/giả thuyết chưa rõ**: nghiên cứu/experiment nhỏ trước khi đầu tư lớn.
-- **Sự cố vận hành**: khôi phục trước, sau đó phân tích nguyên nhân và cập nhật backlog cải tiến.
+- **Severe permission/data bugs:** handle under incident policy without waiting in feature queues.
+- **New needs/features:** evaluate value, size, evidence, and opportunity cost.
+- **Unclear ideas/hypotheses:** run small research/experiments before heavy investment.
+- **Operational outages:** restore first, then analyze causes and update improvement backlogs.
 
-### 13.4. Ai có quyền đổi ưu tiên?
+### 13.4. Who Has Authority to Change Priorities?
 
-Nếu nhiều Scrum Team cùng một sản phẩm, **Product Owner chung** chịu trách nhiệm quản lý hiệu quả Product Backlog. Các Developers và stakeholders đóng góp thông tin, ước lượng, rủi ro và phương án kỹ thuật.
+When multiple Scrum Teams build one product, the **shared Product Owner** is accountable for effective Product Backlog management. Developers and stakeholders contribute context, estimates, risks, and technical options.
 
-Không nên để:
+Prevent:
 
-- Mỗi trưởng nhóm tự nhận yêu cầu riêng từ stakeholder rồi tạo ba backlog ưu tiên xung đột.
-- Một bộ phận chỉ đạo nhóm thay đổi Sprint Goal mà không xem tác động.
-- Những feedback được chuyển cho “nhóm phụ trách” nhưng không có người xem **giá trị tổng sản phẩm**.
-- Một cuộc họp ban quản lý bỏ qua quyền tự quản của Developers hoặc trách nhiệm Product Owner.
+- Each team lead taking side requests from stakeholders and creating three conflicting priority lists.
+- A department ordering a team to alter Sprint Goals without assessing impact.
+- Feedback routed to “that owning team” with nobody watching **whole-product value**.
+- Management meetings overriding Developer self-management or Product Owner accountability.
 
-Điều này không ngăn **ủy quyền công việc mô tả backlog** hoặc phân công người liên hệ khách hàng; ranh giới trách nhiệm vẫn phải rõ.
+This does not bar **delegating backlog drafting** or assigning user-contact liaisons; accountability boundaries simply remain explicit.
 
-## 14. Ví dụ dữ liệu: một lần canary cần dừng để điều tra
+## 14. Data Example: A Canary Requiring a Pause to Investigate
 
-Giả sử các nhóm phát hành “Tiếp tục học” cho một cohort thử nghiệm. Nhóm định nghĩa:
+Suppose teams release “Resume Learning” to a trial cohort and define:
 
-- **Success:** học viên có quyền, nhấn Tiếp tục học và mở **đúng bài dở** theo quy tắc nghiệp vụ được chốt.
-- **Incorrect resume:** mở nhầm bài dù request trả thành công về mặt kỹ thuật.
-- **Access incident:** một tài khoản không có quyền vẫn xem được nội dung riêng.
-- **Data loss:** một cập nhật hợp lệ bị ghi đè sai và không thể tái tạo từ nguồn đáng tin.
+- **Success:** entitled learner clicks Resume Learning and opens the **right unfinished lesson** per agreed business rules.
+- **Incorrect resume:** opens the wrong lesson even when the technical request succeeds.
+- **Access incident:** an unauthorized account views private content.
+- **Data loss:** a valid update is wrongly overwritten and unrecoverable from trusted sources.
 
-### 14.1. Dữ liệu giả định sau lần mở đầu
+### 14.1. Hypothetical Post-Launch Data
 
-| Tín hiệu | Giá trị trong kỳ minh họa | Cách đọc |
+| Signal | Illustrative Period Value | How to Read |
 | --- | ---: | --- |
-| Lượt nhấn hợp lệ được đo trong cohort mới | 1.000 | Mẫu số của phép đo ở cohort. |
-| Lượt mở đúng bài | 982 | Có bằng chứng đúng ở các lượt đã đo. |
-| Lượt mở nhầm bài | 18 | **1,8%** lượt nhấn hợp lệ trả sai hành vi. |
-| Request API trả HTTP 200 | 997 | **99,7%** chỉ phản ánh mức giao thức, không tự chứng minh đúng bài. |
-| Sự cố truy cập trái quyền được xác nhận | 0 | Chưa quan sát sự cố, không chứng minh tuyệt đối không thể xảy ra. |
-| Lỗi ghi đè tiến độ cần điều tra | 2 | Phải xác minh có ảnh hưởng dữ liệu hợp lệ không. |
+| Valid clicks measured in new cohort | 1,000 | Denominator for cohort measurement. |
+| Opens to right lesson | 982 | Evidence of accuracy on measured clicks. |
+| Opens to wrong lesson | 18 | **1.8%** of valid clicks misbehaved. |
+| API requests returning HTTP 200 | 997 | **99.7%** reflects protocol status only, not business accuracy. |
+| Confirmed unauthorized access incidents | 0 | None observed; does not prove impossibility. |
+| Progress-overwrite bugs needing investigation | 2 | Must verify whether valid user data suffered. |
 
-Đây **hoàn toàn là số liệu giảng dạy**, không mô tả một sản phẩm thật hay một ngưỡng ngành.
+These are **purely instructional figures**, describing no real product or industry threshold.
 
-Trong ví dụ, mục tiêu an toàn đã thống nhất trước rollout là: **không mở rộng khi có hành vi mở nhầm bài vượt ngưỡng chấp nhận đã đặt hoặc có nghi ngờ mất dữ liệu chưa được làm rõ**. Vì có 18 lượt sai bài và hai sự kiện ghi đè cần điều tra, đội nên **tạm dừng mở rộng** thay vì coi HTTP 200 là thành công.
+In this example, pre-rollout safety rules stated: **never expand if wrong-lesson opens exceed threshold or unverified data-loss risks appear**. Given 18 wrong opens and two overwrites under investigation, teams **pause rollout** instead of declaring HTTP 200 a victory.
 
-**Không được suy ra 18 học viên khác nhau** chỉ từ 18 lượt nhấn; một học viên có thể thao tác nhiều lần.
+**Never infer 18 distinct learners** from 18 clicks; one learner can retry multiple times.
 
-### 14.2. Tại sao phải nhìn A, B, C cùng nhau?
+### 14.2. Why Must A, B, and C Inspect Together?
 
-- **Nhóm A** xác nhận người dùng có quyền hợp lệ và không có lỗi phân quyền.
-- **Nhóm B** kiểm tra quy tắc chọn bài và dữ liệu tiến độ có bị ghi đè hay không.
-- **Nhóm C** kiểm tra việc dùng response và điều hướng đúng.
-- **Nhóm vận hành/người có quyền release** đánh giá phạm vi, dừng flag/rollout và khả năng khôi phục.
-- **Product Owner** đánh giá ảnh hưởng trải nghiệm và điều chỉnh thứ tự backlog với thông tin có căn cứ.
+- **Team A** verifies valid permissions and zero authorization leaks.
+- **Team B** inspects lesson-selection rules and whether progress records were overwritten.
+- **Team C** checks response consumption and routing logic.
+- **Ops / release authority** scopes blast radius, halts flags/rollouts, and prepares recovery.
+- **Product Owner** assesses experience impact and adjusts backlog priorities on grounded facts.
 
-Không nên kết luận “lỗi của nhóm B” chỉ vì trường `resumeLessonId` do B trả. Có thể hợp đồng chưa rõ, UI dùng trạng thái cache cũ hoặc dữ liệu bị ghi sai ở một tương tác.
+Never jump to “Team B’s bug” merely because B returned `resumeLessonId`. Contracts might be ambiguous, UI might read stale cache, or concurrent interactions might mis-write state.
 
-### 14.3. Khi nào mở lại rollout?
+### 14.3. When to Resume Rollout?
 
-Cần quyết định từ bằng chứng, ví dụ:
+Decide from evidence, e.g.:
 
-1. Nguyên nhân sai bài đã được mô tả và tái hiện hoặc bằng chứng đủ đáng tin.
-2. Bản sửa hoặc chính sách tạm thời được **kiểm thử trên hành trình xuyên nhóm**.
-3. Dữ liệu bị ảnh hưởng được **xác minh/khôi phục** nếu cần; rollback mã không tự làm được việc này.
-4. Dashboard, logs/traces và kiểm tra quyền cho phép theo dõi bản sửa.
-5. Người có quyền phát hành xác nhận **điều kiện go**; mở phạm vi phù hợp rồi theo dõi tiếp.
+1. Root cause of wrong lessons is explained and reproduced—or backed by solid evidence.
+2. Fix or safe interim policy is **verified across the cross-team journey**.
+3. Affected data is **verified/repaired** if needed; code rollback cannot do this automatically.
+4. Dashboards, logs/traces, and permission checks let teams monitor the fix.
+5. Release authority confirms **go criteria**; expand carefully and keep watching.
 
-Không tự đặt một tỷ lệ canary “5% rồi 25% rồi 100%” như chuẩn chung. Mức rollout, thời gian quan sát và ngưỡng phải **phù hợp rủi ro, lưu lượng và tính đại diện**.
+Never treat “5% then 25% then 100%” as universal law. Rollout steps, observation windows, and thresholds must **fit risk, traffic volume, and sample representativeness**.
 
-## 15. Minh họa kế hoạch phối hợp mười ngày làm việc
+## 15. Illustrative Ten-Working-Day Coordination Plan
 
-Đây là lịch **minh họa cho một khoảng triển khai**, không có nghĩa tất cả nhóm phải có Sprint bằng mười ngày hay tuần tự thực hiện từng bước.
+This is an **illustrative deployment-window schedule**, not a rule forcing every team into 10-day Sprints or rigid sequential execution.
 
-| Mốc | Mục tiêu phối hợp | Ví dụ kiểm chứng và đầu ra |
+| Milestone | Coordination Goal | Example Verification and Output |
 | --- | --- | --- |
-| **Trước ngày 1** | Product Owner làm rõ giá trị và thứ tự; các nhóm xác định lát nhỏ. | Product Goal, acceptance criteria, dữ liệu và phụ thuộc chính rõ. |
-| **Ngày 1–2** | A/B/C thống nhất ngữ nghĩa quyền và bài dở, hợp đồng API. | Gherkin, contract/schema, cách xử lý lỗi và phiên bản. |
-| **Ngày 2–4** | Phát triển thay đổi nhỏ, tích hợp sớm. | Unit tests, contract tests phía consumer/provider, môi trường integration. |
-| **Ngày 4–6** | Kiểm chứng một lát end-to-end; xử lý các phụ thuộc phát hiện. | Học viên có quyền đi được hành trình; người không có quyền bị từ chối. |
-| **Ngày 6–8** | Bổ sung lỗi biên, dữ liệu đa thiết bị, hồi quy; chuẩn bị release. | DoD, migration, dashboard, guardrail, runbook và phương án khôi phục. |
-| **Ngày 8–9** | Deploy tương thích, mở canary nếu đủ điều kiện. | Theo dõi cohort, hành trình đúng bài, dữ liệu và quyền. |
-| **Ngày 9–10** | Kiểm chứng phản hồi, xử lý lỗi và quyết định phạm vi tiếp. | Go/pause/rollback có căn cứ, backlog được cập nhật. |
-| **Theo nhịp Scrum thực** | Review và Retrospective ở cuối Sprint tương ứng của từng đội. | Kiểm tra Increment/giá trị và cải tiến phối hợp, không dùng demo thay test. |
+| **Before Day 1** | Product Owner locks value and order; teams scope small slice. | Clear Product Goal, AC, data, and key dependencies. |
+| **Days 1–2** | A/B/C align permissions and unfinished-lesson semantics, API contracts. | Gherkin, contracts/schemas, error handling, versions. |
+| **Days 2–4** | Build small changes, integrate early. | Unit tests, consumer/provider contract tests, integration env. |
+| **Days 4–6** | Verify one end-to-end slice; clear surfaced dependencies. | Entitled learners complete journey; unauthorized denied. |
+| **Days 6–8** | Add edge errors, multi-device data, regressions; prep release. | DoD, migrations, dashboards, guardrails, runbooks, recovery. |
+| **Days 8–9** | Compatible deploy; open canary if eligible. | Monitor cohort, right-lesson flow, data, permissions. |
+| **Days 9–10** | Check feedback, fix bugs, decide next exposure. | Evidence-backed go/pause/rollback; backlog updated. |
+| **Per real Scrum cadence** | Review and Retrospective at each team’s Sprint end. | Inspect Increment/value and improve collaboration; never replace tests with demos. |
 
-**Lưu ý:** một thay đổi tác động dữ liệu có thể cần thời gian quan sát dài hơn lịch mười ngày. Không ép phát hành trước khi đủ DoD hoặc bỏ bước bắt buộc để “đúng mốc”.
+**Note:** data-affecting changes may need longer observation windows than ten days. Never force release before DoD or drop mandatory steps just to “hit the milestone.”
 
-### 15.1. Minh họa hai kịch bản phụ thuộc
+### 15.1. Illustrating Two Dependency Scenarios
 
-**Kịch bản 1 — Nhóm C sẵn sàng trước API B:** dùng contract được xác nhận để phát triển giao diện với mock có kiểm chứng, nhưng **không gọi lát Done** trước khi tích hợp thật và đạt DoD.
+**Scenario 1 — Team C finishes before B’s API:** build UI against a verified contract stub, **never marking the slice Done** until real integration passes DoD.
 
-**Kịch bản 2 — Nhóm B phải đổi schema giữa chu kỳ:** có thể triển khai theo expand–migrate–contract, kiểm tra phiên bản cũ/mới và thông báo tác động tới A/C sớm. Không xóa trường chỉ để “đã hoàn thành migration” nếu consumer chưa sẵn sàng.
+**Scenario 2 — Team B must alter schema mid-cycle:** apply expand–migrate–contract, test old/new versions, and notify A/C early. Never delete fields just to mark “migration done” while consumers remain unready.
 
-## 16. Những tài liệu/phương tiện tối thiểu giúp phối hợp
+## 16. Minimal Artifacts and Tooling Supporting Coordination
 
-Một hệ thống phối hợp tốt **không cần kho tài liệu đồ sộ**, nhưng các quyết định xuyên ranh giới phải đủ rõ để người mới và người ngoài giờ họp hiểu được.
+Good coordination **needs no massive documentation warehouse**, yet cross-boundary decisions must stay clear enough for newcomers and people outside meetings.
 
-### 16.1. Bộ artifact nhẹ nhưng hữu ích
+### 16.1. Lightweight, Useful Artifact Set
 
-| Artifact/tín hiệu | Câu hỏi nó giải quyết | Ai cập nhật theo thỏa thuận? |
+| Artifact / Signal | Question It Answers | Agreed Updater? |
 | --- | --- | --- |
-| **Product Goal + Product Backlog** | Mục tiêu và thứ tự giá trị của sản phẩm là gì? | Product Owner chịu trách nhiệm hiệu quả backlog, các nhóm đóng góp. |
-| **Story map/lát giá trị** | Hành trình người dùng nào đang được hoàn tất xuyên nhóm? | Developers và Product Owner phối hợp. |
-| **Acceptance examples/glossary** | Các nhóm hiểu “quyền”, “bài dở”, “hoàn thành” giống nhau không? | Người hiểu nghiệp vụ và người phát triển liên quan. |
-| **API/event contract** | Cấu trúc và ý nghĩa dữ liệu giữa các nhóm là gì? | Provider/consumer cùng kiểm chứng. |
-| **Dependency board** | Điều gì đang chặn, ai có bước tiếp theo, cần quyết định khi nào? | Người phụ trách phụ thuộc cập nhật. |
-| **DoD chung và test evidence** | Increment tích hợp đã đạt chất lượng chưa? | Các Scrum Team cùng áp dụng, Developers đưa bằng chứng. |
-| **Release plan + runbook** | Điều kiện go/pause, rollback/repair và quyền quyết định là gì? | Người được phân quyền phát hành và các nhóm liên quan. |
-| **Outcome/quality dashboard** | Người học có nhận đúng giá trị, hệ thống có an toàn không? | Các nhóm sản phẩm/kỹ thuật phân công rõ. |
-| **Decision log ngắn** | Tại sao đổi scope, contract hoặc lịch? | Người ra quyết định ghi lý do, tác động và điều chưa biết. |
+| **Product Goal + Product Backlog** | What are the product’s goal and value priority? | Product Owner accountable; teams contribute. |
+| **Story map / value slices** | Which user journeys are completing across teams? | Developers and Product Owner collaborate. |
+| **Acceptance examples / glossary** | Do teams share definitions of “access,” “unfinished,” “done”? | Domain experts and involved Developers. |
+| **API / event contracts** | What are cross-team data structures and meanings? | Provider/consumer verify together. |
+| **Dependency board** | What blocks work, who owns next steps, when is a decision due? | Dependency coordinators update. |
+| **Shared DoD & test evidence** | Does the integrated Increment meet quality bars? | Scrum Teams apply jointly; Developers supply evidence. |
+| **Release plan + runbook** | What are go/pause rules, rollback/repair, and decision rights? | Empowered release roles and involved teams. |
+| **Outcome / quality dashboard** | Are learners getting value safely? | Product/tech teams with clear ownership. |
+| **Brief decision log** | Why did scope, contracts, or schedules shift? | Decision-makers note rationale, impact, unknowns. |
 
-### 16.2. Một quyết định có thể ghi rất ngắn
+### 16.2. Decisions Can Be Very Short Notes
 
 ```text
-DECISION: D-12 — Quy tắc chọn bài đang dở
-Bối cảnh: B và C đang hiểu "bài gần nhất" khác nhau.
-Quyết định: Chọn theo quy tắc nghiệp vụ được PO xác nhận;
-            không dùng "last opened" như đồng nghĩa với "not completed".
-Ảnh hưởng: Hợp đồng API, acceptance tests, UI label.
-Người tham gia: PO, Developers B và C.
-Bằng chứng cần: Test nhiều bài dở và trường hợp hết quyền.
-Mốc xem lại: Sau khi có phản hồi người học từ lát thử.
+DECISION: D-12 — Rule for picking unfinished lesson
+Context: B and C interpreted "most recent lesson" differently.
+Decision: Use PO-confirmed business rule;
+          do not treat "last opened" as synonymous with "not completed."
+Impact: API contract, acceptance tests, UI label.
+Participants: PO, Developers from B and C.
+Required evidence: Test multiple unfinished lessons and lost-access cases.
+Review trigger: After learner feedback from trial slice.
 ```
 
-Mục đích của **decision log** là bảo toàn lý do và hệ quả, không biến mọi quyết định nhỏ thành buổi phê duyệt mới.
+A **decision log** preserves rationale and impact without turning small choices into new approval meetings.
 
-### 16.3. Cẩn trọng với bảng RACI/DACI
+### 16.3. Caution with RACI/DACI Charts
 
-RACI, DACI hoặc sơ đồ quyết định có thể hữu ích khi có **nhiều tổ chức/đối tác** và quyền phê duyệt phức tạp. Đây **không phải thành phần bắt buộc của Scrum Guide**.
+RACI, DACI, or decision matrices can help across **multiple organizations/partners** with complex approvals. They are **not mandatory Scrum Guide components**.
 
-Nếu dùng, phải tránh:
+If used, avoid:
 
-- Tạo nhiều người cùng “A” cho cùng một quyết định mà không có cơ chế xử lý bất đồng.
-- Đưa vai trò Product Owner thành một hội đồng bỏ phiếu không ai chịu trách nhiệm.
-- Dùng sơ đồ quyền để **chỉ định mọi task** cho Developers, làm mất tự quản.
-- Để quyền phát hành dữ liệu nhạy cảm mơ hồ.
+- Giving multiple people “A” on the same decision with no tie-break rule.
+- Turning the Product Owner into a voting committee where nobody is accountable.
+- Using charts to **assign every task** to Developers, destroying self-management.
+- Leaving sensitive-data release rights fuzzy.
 
-**Chỉ phân vai đến mức giúp quyết định nhanh và an toàn hơn.**
+**Assign roles only to the extent that speeds and safeguards decisions.**
 
-## 17. Đo lường phối hợp xuyên nhóm: giá trị, flow và chất lượng
+## 17. Measuring Cross-Team Coordination: Value, Flow, and Quality
 
-Một tổ chức dễ bị cuốn vào so sánh:
+Organizations easily slip into unhelpful comparisons:
 
-> “Nhóm A có velocity 60, nhóm B chỉ 30, vậy nhóm B đang làm chậm release.”
+> “Team A’s velocity is 60 while Team B’s is only 30, so Team B is slowing releases.”
 
-Đây là so sánh thiếu căn cứ vì **story points là thang nội bộ**, loại công việc, độ khó và rủi ro khác nhau. Một nhóm bảo vệ quyền truy cập quan trọng có thể ít điểm Done mà lại ngăn tổn thất lớn.
+That comparison lacks foundation because **story points are internal scales** across differing work types, complexity, and risks. A team guarding critical permissions may log fewer points while preventing severe losses.
 
-### 17.1. Nhóm chỉ số hữu ích
+### 17.1. Useful Metric Groups
 
-| Nhóm | Ví dụ | Dùng để quyết định gì? |
+| Group | Examples | Decision It Supports |
 | --- | --- | --- |
-| **Outcome khách hàng** | Tỷ lệ học viên ghi danh và mở được bài; thời gian tìm lại bài dở; phản hồi hỗ trợ. | Có giải quyết đúng vấn đề người học không? |
-| **Chất lượng chung** | Lỗi quyền, sai/mất tiến độ, lỗi hồi quy xuyên module, lỗi sau phát hành. | Increment và release có an toàn không? |
-| **Flow end-to-end** | Lead time từ PBI được bắt đầu tới hành trình Done; WIP, cycle time, work item age. | Công việc đang kẹt ở đâu và nên thay chính sách nào? |
-| **Phụ thuộc** | Tuổi phụ thuộc, số chặng bàn giao, thời gian chờ quyết định và số lần contract phá vỡ. | Nút thắt điều phối ở đâu? |
-| **Khả năng giao** | Tần suất triển khai phù hợp, lead time thay đổi, sự cố sau triển khai và phục hồi. | Có thể đưa thay đổi nhỏ tới người dùng an toàn không? |
-| **Học hỏi** | Thí nghiệm có giả thuyết và kết quả; thời gian từ feedback tới quyết định backlog. | Đội có học và thay đổi ưu tiên không? |
-| **Sức khỏe hợp tác** | Mức gián đoạn, phụ thuộc một người, thời gian họp không tạo quyết định. | Cơ chế phối hợp có bền vững không? |
+| **Customer outcome** | Enroll-and-open-lesson rate; time finding unfinished lessons; support contacts. | Are we solving the right learner problems? |
+| **Shared quality** | Access bugs, lost/wrong progress, cross-module regressions, post-release defects. | Are Increments and releases safe? |
+| **End-to-end flow** | Lead time from PBI start to journey Done; WIP, cycle time, work item age. | Where is work stuck and which policies should change? |
+| **Dependencies** | Dependency age, handoff count, decision wait time, contract breaks. | Where do coordination bottlenecks sit? |
+| **Delivery capability** | Fitting deploy frequency, lead time for changes, post-deploy incidents, recovery. | Can we ship small changes to users safely? |
+| **Learning** | Hypothesis-driven experiments and results; time from feedback to backlog decisions. | Are teams learning and shifting priorities? |
+| **Collaboration health** | Interruption rate, single-person reliance, decisionless meeting hours. | Is our coordination sustainable? |
 
-### 17.2. Định nghĩa ranh giới đo thống nhất
+### 17.2. Defining Consistent Measurement Boundaries
 
-Ví dụ, `cycle time` của nhóm A bắt đầu khi A nhận task và kết thúc khi A merge code; nhóm C lại tính từ lúc bắt đầu story tới khi sản phẩm release. **Hai số đo không thể đem so trực tiếp**.
+Suppose Team A’s `cycle time` starts when A picks a task and ends at PR merge, while Team C measures from story start to product release. **Those two metrics cannot be compared directly**.
 
-Đối với flow xuyên nhóm, đội có thể thống nhất:
+For cross-team flow, agree on:
 
 ```text
-Start = thời điểm PBI/lát xuyên nhóm bắt đầu được thực hiện thật
-Finish = thời điểm lát tích hợp đạt DoD chung
+Start = moment a cross-team PBI/slice truly begins active work
+Finish = moment the integrated slice meets shared DoD
 
-Cycle time xuyên nhóm = Finish - Start
-Work item age = thời gian từ Start tới thời điểm hiện tại nếu chưa Finish
+Cross-team cycle time = Finish - Start
+Work item age = time from Start to now if not yet Finished
 ```
 
-Nếu muốn đo **thời gian tới khách hàng thực nhận giá trị**, cần ghi thêm mốc **Release/Exposure**, không đồng nhất nó với DoD.
+To measure **time until customers receive value**, add a separate **Release/Exposure** milestone rather than conflating it with DoD.
 
-### 17.3. Một ví dụ về điểm nghẽn xuyên nhóm
+### 17.3. Example of a Cross-Team Bottleneck
 
-Giả sử lát giá trị L2 có:
+Suppose slice L2 involves:
 
-- 2 ngày thực hiện ở A.
-- 3 ngày thực hiện ở B.
-- 2 ngày thực hiện ở C.
-- 5 ngày chờ contract được xác nhận.
-- 4 ngày chờ môi trường tích hợp.
-- 2 ngày chờ phê duyệt release.
+- 2 days execution in A.
+- 3 days execution in B.
+- 2 days execution in C.
+- 5 days waiting for contract alignment.
+- 4 days waiting for integration environment.
+- 2 days waiting for release approval.
 
-Không được cộng cơ học tất cả công việc thực hiện nếu **A, B, C làm song song**. Để đo lead time toàn dòng, cần **dữ liệu mốc thực** và đường phụ thuộc. Tuy nhiên, các thời gian chờ nổi bật cho thấy nơi nên điều tra trước: **contract và integration**, thay vì chỉ yêu cầu mỗi nhóm lập trình nhanh thêm.
+Do not mechanically sum all execution days if **A, B, and C work in parallel**. Whole-flow lead time requires **actual milestone timestamps** and dependency paths. Still, prominent wait blocks highlight where to investigate first: **contracts and integration**, rather than merely demanding faster coding.
 
-### 17.4. Chỉ số tốt phục vụ cuộc đối thoại
+### 17.4. Good Metrics Serve Conversations
 
-Một dashboard đa nhóm có ích khi trả lời được:
+A multi-team dashboard helps when it answers:
 
-- Lát giá trị nào **đã tích hợp và đạt DoD**?
-- Phụ thuộc nào đang già nhất, đe dọa Sprint Goal/Product Goal?
-- Kết quả người học nào thay đổi sau release?
-- Những lỗi hoặc rủi ro nào **không được phép đánh đổi**?
-- Dữ liệu nào **chưa đủ** để cam kết một ngày hoặc quyết định mở rộng rollout?
+- Which value slices are **integrated and DoD-compliant**?
+- Which dependencies are oldest, threatening Sprint Goals/Product Goals?
+- Which learner outcomes shifted post-release?
+- Which bugs or risks are **non-negotiable**?
+- Which data remains **insufficient** to commit dates or expand rollouts?
 
-**Không dùng dữ liệu để xếp hạng các nhóm theo số point**, hoặc để giấu việc chỉ một nhóm phụ trách phần kiểm thử khó.
+**Never use data to rank teams by points**, or to mask that one team gets stuck with all the hardest testing.
 
-## 18. Khi các nhóm dùng Scrum, Kanban hoặc XP khác nhau
+## 18. When Teams Use Scrum, Kanban, or XP Differently
 
-Trong một tổ chức, không phải mọi nhóm đều dùng cùng một khung làm việc:
+Inside one enterprise, not every team uses the exact same framework:
 
-- Nhóm sản phẩm có thể vận dụng **Scrum**.
-- Nhóm vận hành/hỗ trợ có luồng công việc đến liên tục, dùng **Kanban**.
-- Các nhóm phát triển áp dụng **XP practices** như TDD, pair programming, CI.
-- Tư duy **Lean** giúp nhìn toàn dòng giá trị và hàng đợi.
+- Product teams may run **Scrum**.
+- Ops/support teams with continuous arrivals may run **Kanban**.
+- Dev teams practice **XP** techniques like TDD, pair programming, and CI.
+- **Lean** thinking illuminates whole value streams and queues.
 
-Điều cần thống nhất **không nhất thiết là tên nghi thức**, mà là:
+What must align **is not ceremony names**, but:
 
-1. Hành vi/giá trị người dùng và mục tiêu liên quan.
-2. Điều kiện chất lượng và hợp đồng tại ranh giới.
-3. Chính sách nhận/yêu cầu hỗ trợ và mức ưu tiên.
-4. Điểm kiểm chứng/tích hợp và dữ liệu đủ để điều tra lỗi.
-5. Quyền phát hành và cơ chế khôi phục.
-6. Đường tiếp nhận phản hồi sản phẩm và sự cố.
-7. Cách cải tiến khi có vấn đề xuyên nhóm.
+1. User behavior/value and linked goals.
+2. Quality criteria and boundary contracts.
+3. Support intake/request policies and priorities.
+4. Verification/integration checkpoints and diagnostic data.
+5. Release authority and recovery paths.
+6. Product feedback and incident intake routes.
+7. Cross-team improvement mechanisms.
 
-### 18.1. Phân biệt một sản phẩm Scrum và một dịch vụ liên sản phẩm
+### 18.1. Separating a Scrum Product from Cross-Product Services
 
-Nếu hai Scrum Team thực sự cùng làm một sản phẩm, cần áp dụng yêu cầu **Product Goal, Product Backlog, Product Owner và DoD chung** nêu ở mục 3.
+If two Scrum Teams truly co-build one product, apply the **shared Product Goal, Product Backlog, Product Owner, and DoD** rules from section 3.
 
-Nếu nhóm vận hành cung cấp dịch vụ cho nhiều sản phẩm, họ có thể dùng **workflow, chính sách WIP và Service Level Expectation (SLE)** phù hợp, đồng thời có hợp đồng dịch vụ với nhóm sản phẩm. Không cần ép họ dùng Sprint giống nhóm phát triển chỉ để “đồng bộ Agile”.
+If an ops team serves multiple products, it can use fitting **Kanban workflows, WIP limits, and Service Level Expectations (SLE)** alongside service contracts with product teams. Never force them into matching dev Sprints solely to “synchronize Agile.”
 
-### 18.2. Các khung mở rộng quy mô: Nexus, LeSS, SAFe
+### 18.2. Scaling Frameworks: Nexus, LeSS, SAFe
 
-Những cách tiếp cận như **Nexus, Large-Scale Scrum (LeSS), Scaled Agile Framework (SAFe)** có các mô hình phối hợp ở quy mô nhiều đội. Chúng **không phải một phần bắt buộc của Scrum Guide** và khác nhau về cấu trúc, vai trò, sự kiện và phạm vi quản trị.
+Approaches like **Nexus, Large-Scale Scrum (LeSS), and Scaled Agile Framework (SAFe)** offer multi-team coordination models. They are **not mandatory parts of the Scrum Guide** and differ in structure, roles, events, and governance scope.
 
-Bài này không giả định tổ chức dùng một khung cụ thể. Trước khi áp dụng, cần phân tích:
+This lesson does not assume a specific framework. Before adopting one, analyze:
 
-- Có thật sự cần nhiều đội cho cùng sản phẩm?
-- Các phụ thuộc phát sinh từ **kiến trúc, cách chia đội, quyết định sản phẩm hay chính sách**?
-- Một cơ chế tích hợp và backlog rõ có giải quyết được nút thắt mà không thêm tầng quản trị không?
-- Khung mở rộng sẽ cải thiện **giá trị, tích hợp, quyền quyết định và học hỏi** bằng cách nào?
-- Những chi phí mới về cuộc họp và điều phối có đáng không?
+- Do we genuinely need multiple teams on the same product?
+- Do dependencies come from **architecture, team splits, product choices, or policies**?
+- Would clear integration and backlogs clear bottlenecks without adding governance layers?
+- How will the framework improve **value, integration, decision rights, and learning**?
+- Are added meeting and coordination costs justified?
 
-Không nên dùng từ “scale” để hợp thức hóa **càng nhiều vai trò kiểm soát càng tốt**.
+Never use “scaling” to justify **multiplying control roles**.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-### 19.1. “Mỗi nhóm Done nghĩa là toàn sản phẩm Done”
+### 19.1. “Every Team Done Means the Product Is Done”
 
-Sai nếu các phần chưa tích hợp, chưa đúng contract hoặc chưa đáp ứng DoD chung. **Done cục bộ không tự trở thành Increment hữu dụng.**
+False when parts are unintegrated, contracts mismatch, or shared DoD fails. **Local Done does not automatically create a useful Increment.**
 
-**Khắc phục:** kiểm tra lát xuyên nhóm và chất lượng chung.
+**Fix:** verify cross-team slices and shared quality.
 
-### 19.2. “Dùng cùng ngày kết thúc Sprint là giải quyết xong phụ thuộc”
+### 19.2. “Matching Sprint End Dates Solves Dependencies”
 
-Không đúng. Lịch trùng nhau không sửa ngữ nghĩa API, schema và dữ liệu sai.
+False. Matching calendars will not fix API semantics, schemas, or bad data.
 
-**Khắc phục:** thống nhất hợp đồng sớm, tích hợp thường xuyên, theo dõi phụ thuộc.
+**Fix:** lock contracts early, integrate frequently, track dependencies.
 
-### 19.3. “Scrum of Scrums là sự kiện bắt buộc của Scrum”
+### 19.3. “Scrum of Scrums Is a Mandatory Scrum Event”
 
-Không đúng. Đó là cơ chế phối hợp tùy chọn.
+False. It is an optional coordination practice.
 
-**Khắc phục:** chỉ dùng khi giúp ra quyết định và tháo trở ngại thật, không để biến thành buổi đọc báo cáo.
+**Fix:** use only when driving real decisions and unblocking impediments, never as a status-reading meeting.
 
-### 19.4. “Mỗi nhóm cùng sản phẩm nên có Product Backlog và Product Owner riêng”
+### 19.4. “Each Team on One Product Should Have Its Own Product Backlog and Product Owner”
 
-Nếu thực sự là **cùng một sản phẩm Scrum**, Scrum Guide hướng tới **Product Goal, Product Backlog và Product Owner chung**, cùng DoD chung.
+If genuinely **one Scrum product**, the Scrum Guide points to a **shared Product Goal, Product Backlog, and Product Owner**, plus shared DoD.
 
-**Khắc phục:** làm rõ ranh giới sản phẩm, quyền sắp xếp thứ tự và trách nhiệm giải trình.
+**Fix:** clarify product boundaries, ordering authority, and accountability.
 
-### 19.5. “Một đội làm API trước, đội khác test sau là nhanh hơn”
+### 19.5. “One Team Builds All APIs First, Another Tests Later Is Faster”
 
-Có thể tối ưu sử dụng nguồn lực ngắn hạn nhưng trì hoãn tích hợp và tăng thời gian chờ.
+May maximize short-term utilization while delaying integration and inflating wait times.
 
-**Khắc phục:** chia lát dọc, contract trước, kiểm chứng hành trình sớm.
+**Fix:** vertical slices, contract-first, early journey checks.
 
-### 19.6. “Contract test qua thì người dùng nhận đúng giá trị”
+### 19.6. “Passing Contract Tests Means Users Get Right Value”
 
-Không đủ. Schema đúng nhưng `resumeLessonId` có thể chọn sai bài.
+Insufficient. Schemas can match while `resumeLessonId` selects the wrong lesson.
 
-**Khắc phục:** thêm acceptance và integration/E2E tests theo rủi ro.
+**Fix:** add risk-based acceptance and integration/E2E tests.
 
-### 19.7. “Sprint Review là cổng release”
+### 19.7. “Sprint Review Is the Release Gate”
 
-Không đúng theo Scrum Guide. Increment đạt DoD có thể được phát hành trước Review khi các điều kiện release áp dụng đã đạt.
+False per the Scrum Guide. DoD-compliant Increments can release before Review when release conditions hold.
 
-**Khắc phục:** tách nhịp kiểm tra Scrum khỏi nhịp deploy/rollout.
+**Fix:** decouple Scrum inspection cycles from deploy/rollout cadences.
 
-### 19.8. “Có feature flag thì không cần rollback dữ liệu”
+### 19.8. “Feature Flags Eliminate Need for Data Rollback”
 
-Sai. Tắt đường mới không tự phục hồi bản ghi đã bị ghi sai.
+False. Disabling a new path does not auto-repair corrupted records.
 
-**Khắc phục:** kế hoạch bảo vệ/đối soát dữ liệu, kiểm thử tương thích và khôi phục.
+**Fix:** data-protection/reconciliation plans, compatibility tests, and recovery.
 
-### 19.9. “Dashboard 200 OK nghĩa là học viên mở đúng bài”
+### 19.9. “200 OK Dashboard Means Learners Opened the Right Lesson”
 
-Sai. Kết quả nghiệp vụ sai vẫn có thể trả 200.
+False. Wrong business results still return HTTP 200.
 
-**Khắc phục:** theo dõi correctness, quyền/dữ liệu và hành trình người dùng.
+**Fix:** monitor correctness, permissions/data, and user journeys.
 
-### 19.10. “Nhóm velocity thấp là nút thắt”
+### 19.10. “The Low-Velocity Team Is the Bottleneck”
 
-Không có căn cứ nếu thang points, loại việc và phạm vi khác nhau.
+Baseless when point scales, work types, and scopes differ.
 
-**Khắc phục:** xem flow end-to-end, work item age, phụ thuộc và kết quả sản phẩm.
+**Fix:** inspect end-to-end flow, work item age, dependencies, and product results.
 
-### 19.11. “Phát hành theo lịch thì phải đưa tất cả tính năng vào”
+### 19.11. “Scheduled Releases Must Ship Every Planned Feature”
 
-Sai khi phần chưa đạt DoD hoặc có rủi ro không chấp nhận được.
+False when parts fail DoD or pose unacceptable risks.
 
-**Khắc phục:** minh bạch scope, khả năng tắt/loại tính năng chưa sẵn sàng, kiểm soát chất lượng.
+**Fix:** transparent scope, ability to toggle/exclude unready features, quality gates.
 
-### 19.12. “Phản hồi khách hàng chỉ thu ở Sprint Review”
+### 19.12. “Customer Feedback Only Arrives at Sprint Review”
 
-Không đúng. Có thể thu theo thời điểm sử dụng, hỗ trợ, phỏng vấn và dữ liệu thực.
+False. Gather feedback during live usage, support, interviews, and telemetry.
 
-**Khắc phục:** nhiều kênh phản hồi phù hợp, nguồn đáng tin và đường quyết định backlog.
+**Fix:** diverse feedback channels, reliable sources, clear backlog routing.
 
-### 19.13. “Mọi feedback đều phải đưa vào Sprint hiện tại”
+### 19.13. “Every Piece of Feedback Must Enter the Current Sprint”
 
-Không đúng. Cần triage theo rủi ro, Product Goal, bằng chứng và quyền ưu tiên; sự cố nghiêm trọng xử lý theo chính sách sự cố.
+False. Triage by risk, Product Goal, evidence, and priority authority; severe incidents follow incident policy.
 
-**Khắc phục:** phân biệt sự cố an toàn, lỗi sản phẩm, giả thuyết mới và yêu cầu tính năng.
+**Fix:** distinguish safety outages, product defects, new hypotheses, and feature requests.
 
-### 19.14. “Càng nhiều cuộc họp đồng bộ càng phối hợp tốt”
+### 19.14. “More Sync Meetings Equal Better Coordination”
 
-Không nhất thiết. Cuộc họp không tạo quyết định có thể làm tăng WIP và thời gian chờ.
+Not necessarily. Decisionless meetings raise WIP and wait times.
 
-**Khắc phục:** ưu tiên contract, kiểm thử, chính sách và quyết định ghi ngắn; họp khi người phù hợp cần giải quyết vấn đề.
+**Fix:** favor contracts, tests, policies, and brief written decisions; meet when right people must solve problems.
 
-### 19.15. “Nhóm phát hành xong thì trách nhiệm phản hồi thuộc bộ phận khác”
+### 19.15. “Once Released, Feedback Belongs to Another Department”
 
-Nếu không có đường phản hồi vào Product Backlog và năng lực xử lý lỗi, đội tiếp tục xây trên giả định sai.
+Without paths back to the Product Backlog and bug fixing, teams keep building on wrong assumptions.
 
-**Khắc phục:** xác định người theo dõi outcome, người phụ trách sự cố và cách học từ production.
+**Fix:** assign outcome tracking, incident owners, and production learning loops.
 
-### 19.16. “Bỏ kiểm thử bắt buộc là cách tăng tốc release train”
+### 19.16. “Skipping Mandatory Tests Speeds Up the Release Train”
 
-Sai khi làm tăng lỗi, mất dữ liệu hoặc vi phạm DoD.
+False when bugs, data loss, or DoD violations follow.
 
-**Khắc phục:** tự động hóa và kiểm thử sớm, giảm chờ vô ích, không cắt chất lượng cần thiết.
+**Fix:** automate and test early, cut idle waits, never trim required quality.
 
-## 20. Quy trình thực hành: xây một vòng phối hợp nhỏ cho nhiều nhóm
+## 20. Practical Process: Building a Small Multi-Team Coordination Loop
 
-Một đội có thể bắt đầu cải thiện phối hợp mà **không cần áp dụng đồng loạt một framework quy mô lớn**.
+Teams can improve coordination **without rolling out a massive enterprise framework overnight**.
 
-### Bước 1 — Chốt ranh giới sản phẩm và giá trị
+### Step 1 — Lock Product Boundaries and Value
 
-Nêu rõ **người dùng, Product Goal, ai chịu trách nhiệm ưu tiên và các luồng giá trị**. Nếu nhiều Scrum Team cùng một sản phẩm, bảo đảm cách tổ chức đáp ứng Scrum Guide về Product Goal, Product Backlog, Product Owner và DoD chung.
+Clarify **users, Product Goal, priority authority, and value streams**. If multiple Scrum Teams share one product, verify alignment with Scrum Guide rules on shared Product Goal, Product Backlog, Product Owner, and DoD.
 
-### Bước 2 — Vẽ hành trình và chọn một lát dọc
+### Step 2 — Map Journey and Pick One Vertical Slice
 
-Chọn một hành vi đủ nhỏ để tích hợp và kiểm chứng, ví dụ:
+Choose a small enough behavior to integrate and verify, e.g.:
 
-> “Học viên đã ghi danh có thể mở đúng bài đang dở, người mất quyền bị từ chối.”
+> “Enrolled learners open the right unfinished lesson; learners losing access are denied.”
 
-Ghi rõ phần nào cần A/B/C, trường hợp biên, giả định và điều kiện Done.
+Note parts needed from A/B/C, edge cases, assumptions, and Done criteria.
 
-### Bước 3 — Xác định ít phụ thuộc quan trọng nhất
+### Step 3 — Identify the Fewest Highest-Impact Dependencies
 
-Đừng liệt kê hàng trăm kết nối. Ghi những phụ thuộc **có khả năng chặn lát giá trị**: quyền, hợp đồng API, trạng thái dữ liệu, điều kiện phát hành, rủi ro bảo mật.
+Do not list hundreds of links. Record dependencies **likely to block the value slice**: permissions, API contracts, data states, release prerequisites, security risks.
 
-Có **người điều phối và bước kế tiếp** cho mỗi phụ thuộc; đánh dấu blocked rõ.
+Assign a **coordinator and next step** per dependency; flag blockers clearly.
 
-### Bước 4 — Chốt ví dụ/contract và đường kiểm chứng
+### Step 4 — Lock Examples/Contracts and Verification Paths
 
-Dùng một số kịch bản Given–When–Then có người hiểu nghiệp vụ xác nhận. Thống nhất dữ liệu, API, mã lỗi và kiểm thử tại ranh giới.
+Write a few Given–When–Then scenarios confirmed by domain leads. Align data, APIs, error codes, and boundary checks.
 
-Thiết lập **integration test** trước khi chờ một nhóm xây toàn bộ tính năng.
+Set up **integration tests** before waiting for any team to finish an entire feature.
 
-### Bước 5 — Tích hợp và kiểm chứng theo thay đổi nhỏ
+### Step 5 — Integrate and Verify in Small Edits
 
-Giữ CI và test đủ tin cậy. Ưu tiên hoàn tất lát cũ khi có blocker, thay vì mở thêm nhiều PBI chỉ để mọi người bận.
+Keep CI and tests reliable. Prioritize finishing older slices when blockers hit rather than opening extra PBIs just to look busy.
 
-Nếu các nhóm dùng lịch Sprint khác nhau, xác định **điểm cùng kiểm chứng kỹ thuật** theo sự kiện thực, không buộc đồng bộ nghi thức khi không cần.
+If teams run differing Sprint schedules, pick **event-based technical verification checkpoints** rather than forcing identical rituals needlessly.
 
-### Bước 6 — Lập release plan có guardrails và recovery
+### Step 6 — Build a Release Plan with Guardrails and Recovery
 
-Trước rollout, kiểm tra DoD, schema/client compatibility, quyền và dữ liệu. Chọn tín hiệu kỹ thuật/nghiệp vụ, người ra quyết định go/pause, phương án rollback/roll-forward/repair phù hợp.
+Pre-rollout, verify DoD, schema/client compatibility, permissions, and data. Pick technical/business signals, go/pause authority, and fitting rollback/roll-forward/repair paths.
 
-Không mở rộng khi **tín hiệu quan trọng không quan sát được** hoặc có lỗi nghiêm trọng chưa được làm rõ.
+Never expand rollout when **key signals go blind** or severe bugs remain unexplained.
 
-### Bước 7 — Thu phản hồi có ngữ cảnh và ra quyết định backlog
+### Step 7 — Gather Contextual Feedback and Decide Backlog Updates
 
-Kết hợp phản hồi người học, hỗ trợ, metrics, logs/traces và dữ liệu outcome. Phân biệt:
+Combine learner feedback, support, metrics, logs/traces, and outcomes. Separate:
 
-- Điều đã quan sát chắc chắn.
-- Giả thuyết chưa kiểm chứng.
-- Tác động của việc thay đổi thứ tự.
-- Phần nào cần bổ sung kiểm thử/khôi phục.
-- Lát giá trị nào nên làm tiếp.
+- Firmly observed facts.
+- Unverified hypotheses.
+- Impact of reordering.
+- Needed test/recovery additions.
+- Next value slice to tackle.
 
-### Bước 8 — Cải tiến chính cơ chế phối hợp
+### Step 8 — Improve the Coordination Mechanism Itself
 
-Nhìn lead time, phụ thuộc già, lỗi contract, thời gian chờ tích hợp, số cuộc họp không tạo quyết định. Thử **một thay đổi có thể kiểm chứng** như đưa contract test sớm hơn hoặc giảm WIP phụ thuộc.
+Inspect lead time, aging dependencies, contract bugs, integration waits, and decisionless meetings. Trial **one verifiable tweak** such as earlier contract tests or capping dependency WIP.
 
-Không đánh giá chỉ qua số buổi họp hoặc lượng biểu đồ đã tạo.
+Never judge improvement by meeting counts or chart counts.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài tập A — Phân biệt ba nhịp
+### Exercise A — Distinguishing the Three Cadences
 
-Một đội có các hoạt động:
+A team performs these activities:
 
-1. Chạy contract tests sau khi API đổi.
-2. Deploy mã Progress lên production với flag tắt.
-3. Bật tính năng cho một nhóm người học.
-4. Thảo luận Increment trong Sprint Review.
-5. Xem dữ liệu học viên nhấn Tiếp tục học và mở đúng bài.
-6. Sửa giả thuyết rằng “bài gần nhất” luôn là “bài đang dở”.
-7. Khôi phục dữ liệu sau khi phát hiện lỗi ghi đè.
-8. Chạy E2E test với quyền truy cập ở môi trường tích hợp.
+1. Runs contract tests after an API edit.
+2. Deploys Progress code to production behind an off flag.
+3. Enables the feature for one learner cohort.
+4. Discusses the Increment in Sprint Review.
+5. Inspects data on learners clicking Resume Learning and opening the right lesson.
+6. Revises the assumption that “most recent lesson” always means “unfinished lesson.”
+7. Repairs data after catching an overwrite bug.
+8. Runs E2E access tests in the integration environment.
 
-**Yêu cầu:** gắn hoạt động với nhịp **kiểm chứng, phát hành, phản hồi/học hỏi hoặc khôi phục**; giải thích vì sao có việc phục vụ nhiều nhịp. Không đồng nhất deploy với release, Sprint Review với lần kiểm thử đầu tiên hoặc feedback với yêu cầu phải xây ngay.
+**Task:** map each to **verification, release, feedback/learning, or recovery** cadences; explain why some serve multiple cadences. Never equate deploy with release, Sprint Review with first testing, or feedback with immediate build demands.
 
-### Bài tập B — Thiết kế lát dọc xuyên A/B/C
+### Exercise B — Designing a Vertical Slice Across A/B/C
 
 Product Goal:
 
-> “Học viên tự ghi danh và tiếp tục học an toàn.”
+> “Learners self-enroll and safely resume learning.”
 
-Hãy thiết kế một lát đầu đủ nhỏ, sau đó trả lời:
+Design a small initial slice, then answer:
 
-1. Giá trị/giả thuyết cần kiểm chứng là gì?
-2. A, B và C đóng góp hành vi nào?
-3. Contract nào cần chốt sớm, ai là provider/consumer?
-4. Ít nhất **năm acceptance examples** gồm happy path, mất quyền, chưa có tiến độ, gửi lặp và đa thiết bị.
-5. Những kiểm thử nào là unit/contract/integration/E2E?
-6. DoD chung bảo vệ những rủi ro nào?
-7. Làm sao biết lát thật sự có thể sử dụng chứ không chỉ mỗi module đã merge?
+1. What value/hypothesis needs verification?
+2. Which behaviors do A, B, and C contribute?
+3. Which contracts must lock early, and who are providers/consumers?
+4. Write at least **five acceptance examples** covering happy path, lost access, no prior progress, duplicate submits, and multi-device.
+5. Which tests are unit/contract/integration/E2E?
+6. Which risks does the shared DoD guard?
+7. How do we know the slice is truly usable rather than just merged modules?
 
-### Bài tập C — Đọc bảng phụ thuộc
+### Exercise C — Reading a Dependency Table
 
-Các phụ thuộc:
+Dependencies:
 
-| ID | Vấn đề | Trạng thái | Tuổi chờ |
+| ID | Issue | Status | Wait Age |
 | --- | --- | --- | ---: |
-| D1 | Nhóm C chưa biết mã lỗi hết quyền của A. | Blocked. | 5 ngày |
-| D2 | Nhóm B muốn đổi schema nhưng client cũ chưa được kiểm tra. | Chưa xác minh. | 3 ngày |
-| D3 | Nhóm C chờ môi trường integration. | Blocked. | 7 ngày |
-| D4 | Product Owner chưa chốt ngữ nghĩa “bài dở”. | Cần quyết định. | 2 ngày |
+| D1 | Team C lacks Team A’s expired-access error code. | Blocked. | 5 days |
+| D2 | Team B wants to alter schema before old clients are checked. | Unverified. | 3 days |
+| D3 | Team C awaits integration environment. | Blocked. | 7 days |
+| D4 | Product Owner has not locked “unfinished lesson” semantics. | Needs decision. | 2 days |
 
-Hãy:
+Tasks:
 
-1. Xếp thứ tự xử lý **theo tác động tới lát và rủi ro**, không chỉ ngày chờ.
-2. Xác định **người có quyền quyết định** và người cần phối hợp.
-3. Nêu bước tiếp theo có thể kiểm chứng của từng phụ thuộc.
-4. Đề xuất cách tránh để D1 hoặc D4 tái diễn bằng contract/acceptance examples.
-5. Giải thích vì sao chuyển D3 sang cột “Resolved” chỉ vì đã gửi yêu cầu môi trường là sai.
+1. Order handling **by slice impact and risk**, not wait age alone.
+2. Identify **decision authorities** and collaborators.
+3. State one verifiable next step per dependency.
+4. Propose preventing D1 or D4 repeats using contracts/acceptance examples.
+5. Explain why moving D3 to “Resolved” just after submitting an env request is wrong.
 
-### Bài tập D — Đề xuất nhịp phối hợp mà không tăng nghi thức vô ích
+### Exercise D — Designing Coordination Without Useless Ceremonies
 
-Ba nhóm Scrum cùng một sản phẩm có Sprint dài khác nhau. Họ đã có CI nhưng chỉ kiểm thử end-to-end một lần mỗi tháng.
+Three Scrum Teams on one product run different Sprint lengths. They have CI yet run end-to-end testing only monthly.
 
-Hãy thiết kế một cơ chế gồm:
+Design a mechanism covering:
 
-- Các ràng buộc **Product Goal, Product Backlog, Product Owner và DoD** cần thống nhất.
-- Điểm làm rõ phụ thuộc trước khi triển khai.
-- Tần suất/tín hiệu kiểm chứng kỹ thuật phù hợp.
-- Cách tổ chức Sprint Review không thay tích hợp.
-- Điểm quyết định phát hành riêng với Review.
-- Cách đưa feedback người dùng vào thứ tự Product Backlog.
-- Một cuộc họp/hoạt động đang trùng lặp có thể bỏ hoặc rút gọn.
+- Shared **Product Goal, Product Backlog, Product Owner, and DoD** rules.
+- Pre-build dependency clarification checkpoint.
+- Appropriate technical verification cadence/signals.
+- How to run Sprint Review without replacing integration.
+- Separating release decisions from Review.
+- Routing user feedback into Product Backlog order.
+- One duplicate meeting/activity to drop or trim.
 
-**Gợi ý:** không cần ép toàn bộ nhóm dùng cùng lịch nếu chưa chứng minh lợi ích; nhưng cần **Increment tích hợp hữu dụng**.
+**Hint:** no need to force identical calendars without proven benefit; **usable integrated Increments** are non-negotiable.
 
-### Bài tập E — Kiểm chứng một contract
+### Exercise E — Verifying One Contract
 
-Hai nhóm không đồng ý về `GET /courses/{courseId}/resume`. Nhóm B trả bài mới mở gần đây nhất; nhóm C cần bài chưa hoàn thành theo thứ tự học. Nhóm A cảnh báo có trường hợp mất quyền.
+Two teams disagree on `GET /courses/{courseId}/resume`. Team B returns the latest opened lesson; Team C wants the latest unfinished lesson by curriculum order. Team A warns about lost access.
 
-Hãy:
+Tasks:
 
-1. Viết ít nhất **ba ví dụ Given–When–Then** để làm rõ ngữ nghĩa.
-2. Đề xuất phản hồi API cho **có bài dở, không có bài dở và không có quyền**.
-3. Nêu kiểm thử **contract** và **nghiệp vụ** khác nhau thế nào.
-4. Chỉ ra nơi cần kiểm tra danh tính đáng tin.
-5. Nêu cách thay đổi hợp đồng mà không phá client cũ.
-6. Ghi một **decision log ngắn** cho lựa chọn đã thống nhất.
+1. Write at least **three Given–When–Then examples** clarifying semantics.
+2. Propose API responses for **unfinished lesson present, none present, and unauthorized**.
+3. Explain how **contract** and **business** tests differ.
+4. Point out where trusted identity checks belong.
+5. State how to evolve contracts without breaking older clients.
+6. Write one **short decision log** for the chosen option.
 
-### Bài tập F — Đọc canary và quyết định go/pause
+### Exercise F — Reading Canary Data and Making Go/Pause Calls
 
-Sử dụng bảng minh họa ở mục 14:
+Using the illustrative table in section 14:
 
-- 1.000 lượt nhấn hợp lệ được đo.
-- 982 lượt mở đúng bài.
-- 18 lượt mở sai bài.
-- 997 request trả HTTP 200.
-- Có hai lỗi ghi đè tiến độ cần điều tra.
+- 1,000 valid measured clicks.
+- 982 opened the right lesson.
+- 18 opened the wrong lesson.
+- 997 API calls returned HTTP 200.
+- Two progress-overwrite bugs require investigation.
 
-Trả lời:
+Answer:
 
-1. Tỷ lệ mở đúng bài là bao nhiêu?
-2. Vì sao tỷ lệ HTTP 200 không thể thay tỷ lệ đúng bài?
-3. Có thể kết luận 18 học viên khác nhau bị ảnh hưởng không?
-4. Những điều kiện nào buộc tạm dừng rollout?
-5. Nhóm A/B/C cần cung cấp bằng chứng gì?
-6. Vì sao rollback mã có thể chưa đủ nếu dữ liệu đã sai?
-7. Cần có tín hiệu nào trước khi cân nhắc mở rộng tiếp?
+1. What is the right-lesson open rate?
+2. Why cannot HTTP 200 rate replace right-lesson rate?
+3. Can we conclude 18 distinct learners were affected?
+4. Which conditions force pausing rollout?
+5. What evidence must Teams A/B/C supply?
+6. Why might code rollback fail when data is corrupted?
+7. Which signals are needed before resuming expansion?
 
-**Đáp án định hướng:** tỷ lệ đúng bài theo lượt đã đo là **98,2%**, tỷ lệ sai bài **1,8%**, tỷ lệ HTTP 200 **99,7%**. Các tỷ lệ đo những điều khác nhau; số lượt nhấn không bằng số người. Không mở rộng khi nghi ngờ mất dữ liệu chưa được làm rõ hoặc vi phạm guardrails đã chốt.
+**Guiding answer:** measured right-lesson rate is **98.2%**, wrong-lesson rate **1.8%**, HTTP 200 rate **99.7%**. Rates measure different phenomena; click count does not equal unique users. Never expand while unverified data-loss risks or guardrail breaches remain.
 
-### Bài tập G — Phân biệt một sản phẩm và nhiều sản phẩm
+### Exercise G — Distinguishing One Product from Multiple Products
 
-Xét hai tình huống:
+Examine two scenarios:
 
-**Tình huống 1:** Ba Scrum Team cùng phát triển một ứng dụng học Java cho cùng tập người học, chia theo các năng lực Catalog, Progress và Web.
+**Scenario 1:** Three Scrum Teams build one Java learning app for one learner audience, split by Catalog, Progress, and Web capabilities.
 
-**Tình huống 2:** Một nhóm cung cấp dịch vụ xác thực dùng chung cho ứng dụng học Java, ứng dụng thương mại và một cổng quản trị khác; mỗi sản phẩm có mục tiêu riêng.
+**Scenario 2:** One team runs a shared auth service used by the Java app, a commerce app, and an admin portal; each product holds distinct goals.
 
-Hãy:
+Tasks:
 
-- Phân tích vì sao **Product Goal, Product Backlog, Product Owner và DoD chung** được đặt khác nhau.
-- Đề xuất hợp đồng/dịch vụ và chính sách ưu tiên khi có phụ thuộc liên sản phẩm.
-- Chỉ ra những quyết định Product Owner có trách nhiệm đưa ra và những quyết định Developers tự quản.
-- Giải thích vì sao không thể tự suy từ “nhiều nhóm” rằng phải dùng cùng framework mở rộng.
+- Analyze why **shared Product Goal, Product Backlog, Product Owner, and DoD** apply differently.
+- Propose service contracts and priority policies for cross-product dependencies.
+- Separate Product Owner accountability from Developer self-management choices.
+- Explain why “multiple teams” never automatically dictates one single scaling framework.
 
-### Bài tập H — Đo flow mà không xếp hạng velocity
+### Exercise H — Measuring Flow Without Ranking Velocity
 
-Nhóm A có 60 story points Done, nhóm B có 30 points Done, nhóm C có 45 points Done. Release vẫn chậm vì kiểm thử tích hợp và xác nhận contract thường mất nhiều ngày.
+Team A reports 60 Done story points, Team B 30, Team C 45. Releases still drag because integration testing and contract checks routinely take days.
 
-Hãy:
+Tasks:
 
-1. Giải thích vì sao không kết luận B chậm hơn A.
-2. Đề xuất **ba chỉ số hoặc quan sát xuyên nhóm** giúp tìm nút thắt.
-3. Đề xuất **hai tín hiệu chất lượng và outcome** để bảo vệ người học.
-4. Viết giả thuyết cải tiến nhỏ, ví dụ **chạy contract tests trước**.
-5. Xác định điều gì cần đo để biết thử nghiệm có ích, và những yếu tố gây nhiễu.
+1. Explain why you cannot conclude Team B is slower than Team A.
+2. Propose **three cross-team metrics or observations** to locate bottlenecks.
+3. Propose **two quality and outcome signals** protecting learners.
+4. Write a small improvement hypothesis, e.g., **running contract tests earlier**.
+5. Define what to measure to judge effectiveness plus confounding factors.
 
-### Bài tập I — Viết thông báo cho stakeholders
+### Exercise I — Writing a Stakeholder Notice
 
-Các nhóm đã phát hành canary nhưng phải tạm dừng vì một số học viên mở sai bài, và chưa rõ có mất dữ liệu hay không. Viết một thông báo **6–8 câu**:
+Teams launched a canary yet had to pause because some learners opened wrong lessons, with possible data loss unconfirmed. Write a **6–8 sentence** notice:
 
-- Nêu tính năng, phạm vi thử và sự cố đã quan sát.
-- Phân biệt **đã biết** với **đang điều tra**.
-- Nêu hành động dừng mở rộng và giảm tác động.
-- Không đổ lỗi một nhóm khi chưa đủ bằng chứng.
-- Không tuyên bố rollback đã sửa dữ liệu nếu chưa xác minh.
-- Nêu các bước kiểm tra và điều kiện xem lại quyết định rollout.
-- Cho biết feedback sẽ được chuyển thành thay đổi Product Backlog/kiểm thử.
+- State feature, trial scope, and observed issue.
+- Separate **known facts** from **under investigation**.
+- State actions halting expansion and mitigating impact.
+- Avoid blaming one team without evidence.
+- Never claim rollback repaired data before verification.
+- Note verification steps and conditions for revisiting rollout.
+- Explain how feedback feeds into Product Backlog/test updates.
 
-### Checklist tự đánh giá
+### Self-Assessment Checklist
 
-| Câu hỏi | Dấu hiệu hiểu đúng |
+| Question | Sign of Clear Understanding |
 | --- | --- |
-| Ba nhịp khác nhau thế nào? | Biết kiểm chứng chất lượng, phát hành cho người dùng và nhận phản hồi có thể liên kết nhưng không cần cùng lịch. |
-| Nhiều Scrum Team cùng sản phẩm chia sẻ gì? | Product Goal, Product Backlog, Product Owner và DoD chung. |
-| Đồng bộ Sprint có bắt buộc không? | Không phải quy định Scrum Guide cho ngày bắt đầu/kết thúc giống nhau. |
-| Vì sao cần lát dọc xuyên nhóm? | Tạo hành vi người dùng hoàn chỉnh và kiểm chứng sớm, không chỉ Done từng module. |
-| Contract test có đủ chứng minh giá trị không? | Không; cần kiểm chứng ngữ nghĩa, tích hợp, quyền và hành trình. |
-| Release có được trước Sprint Review? | Có thể khi Increment đạt DoD và các điều kiện phát hành áp dụng. |
-| Canary/flag có thay kế hoạch dữ liệu không? | Không; cần bảo toàn dữ liệu và khả năng khôi phục riêng. |
-| Feedback đi đâu? | Được triage và chuyển vào quyết định backlog/khắc phục sự cố có trách nhiệm. |
-| Đo phối hợp bằng gì? | Flow end-to-end, phụ thuộc, chất lượng, outcome và khả năng giao; không xếp hạng velocity đội. |
+| How do the three cadences differ? | Knows quality verification, user release, and feedback connect without needing identical calendars. |
+| What do Scrum Teams on one product share? | Shared Product Goal, Product Backlog, Product Owner, and DoD. |
+| Is Sprint synchronization mandatory? | Not a Scrum Guide rule requiring identical start/end dates. |
+| Why slice vertically across teams? | Delivers complete user behavior and early verification instead of isolated module Dones. |
+| Do contract tests alone prove value? | No; semantics, integration, permissions, and journeys must still be checked. |
+| Can releases happen before Sprint Review? | Yes, once Increments meet DoD and applicable release conditions hold. |
+| Do canaries/flags replace data planning? | No; dedicated data protection and recovery remain essential. |
+| Where does feedback go? | Triaged into accountable backlog decisions or incident fixes. |
+| How measure coordination? | End-to-end flow, dependencies, quality, outcomes, delivery capability—never team velocity rankings. |
 
-## 22. Tổng kết
+## 22. Summary
 
-1. **Phối hợp nhiều nhóm là phối hợp dòng giá trị**, không phải cộng các báo cáo tiến độ cục bộ.
-2. **Nhịp kiểm chứng** giúp các nhóm biết hành vi, hợp đồng và Increment đã đúng chưa; **nhịp phát hành** đưa thay đổi đến người dùng an toàn; **nhịp phản hồi** cho biết người dùng thực sự nhận được gì và cần đổi hướng ra sao.
-3. Ba nhịp **phải kết nối về dữ liệu và quyết định**, nhưng không bắt buộc trùng ngày Sprint, ngày deploy hoặc ngày khảo sát khách hàng.
-4. Khi nhiều **Scrum Team cùng một sản phẩm**, cần chia sẻ **Product Goal, Product Backlog, Product Owner và Definition of Done** theo Scrum Guide.
-5. **Lát dọc, acceptance examples, contract tests, integration/E2E tests và CI** giúp phát hiện sai lệch xuyên nhóm trước khi phát hành; demo riêng của từng nhóm không đủ.
-6. **Phụ thuộc có ngữ nghĩa, kỹ thuật, dữ liệu, thời gian và vận hành**; cần chủ động quản lý theo rủi ro, owner và bước tiếp theo, không chỉ tăng họp.
-7. **Release plan** cần scope, chất lượng, tương thích phiên bản, rollout, observability, guardrails và khôi phục; **tắt flag hay rollback mã không tự chữa dữ liệu đã sai**.
-8. **Phản hồi khách hàng** cần cả định tính, định lượng, hành vi và an toàn; kết quả phải được triage và đi vào quyết định backlog thay vì nằm trong báo cáo.
-9. **Đo lường xuyên nhóm** nên nhìn flow toàn dòng, phụ thuộc, chất lượng và outcome; velocity của các nhóm không phải bảng xếp hạng.
-10. **Không áp dụng cơ học một framework mở rộng** trước khi hiểu ranh giới sản phẩm, cách chia đội, kiến trúc và nút thắt thật.
-11. **Kiểm chứng và học liên tục** là cơ chế giúp nhiều đội vẫn giao sản phẩm như **một trải nghiệm nhất quán cho người dùng**.
+1. **Multi-team coordination is value-stream coordination**, not summing local progress reports.
+2. **Verification cadence** confirms behaviors, contracts, and Increments; **release cadence** delivers changes safely to users; **feedback cadence** reveals real user value and needed pivots.
+3. The three cadences **must connect via data and decisions**, without needing identical Sprint, deploy, or survey dates.
+4. When multiple **Scrum Teams build one product**, they share **Product Goal, Product Backlog, Product Owner, and Definition of Done** per the Scrum Guide.
+5. **Vertical slices, acceptance examples, contract tests, integration/E2E tests, and CI** catch cross-team mismatches pre-release; separate team demos never suffice.
+6. **Dependencies span semantics, engineering, data, timing, and ops**; manage proactively by risk, owner, and next step rather than multiplying meetings.
+7. **Release plans** require scope, quality, version compatibility, rollout, observability, guardrails, and recovery; **toggling flags or rolling back code never heals corrupted data**.
+8. **Customer feedback** blends qualitative, quantitative, behavioral, and safety signals; triage results into backlog choices instead of filing reports away.
+9. **Cross-team measurement** inspects whole-flow speed, dependencies, quality, and outcomes; team velocities are never leaderboards.
+10. **Never mechanically adopt a scaling framework** before understanding product boundaries, team splits, architecture, and real bottlenecks.
+11. **Continuous verification and learning** let multiple teams still ship products as **one coherent user experience**.
 
-Trước khi kết thúc một lần phối hợp nhiều nhóm, hãy hỏi:
+Before wrapping any multi-team coordination cycle, ask:
 
-> **“Người học có thể sử dụng một kết quả xuyên suốt nào đã được kiểm chứng, chúng ta phát hành nó an toàn bằng cách nào, và bằng chứng nào từ khách hàng sẽ quyết định điều nên thay đổi tiếp theo?”**
+> **“Which end-to-end learner outcome has been verified usable, how do we release it safely, and what customer evidence will guide what changes next?”**
 
-## Nguồn tham khảo
+## References
 
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — nhiều Scrum Team cùng một sản phẩm, Product Goal, Product Backlog, Product Owner, Definition of Done, Increment và Sprint Review.
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — phản hồi sớm, cộng tác, giao phần mềm thường xuyên và cải tiến liên tục.
-- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/) — workflow, WIP, throughput, work item age, cycle time và kỳ vọng dịch vụ.
-- [Scrum.org — Nexus Guide](https://www.scrum.org/resources/nexus-guide) — một lựa chọn tham khảo về phối hợp nhiều Scrum Team để tạo Increment tích hợp; không phải Scrum Guide bắt buộc.
-- [LeSS — Large-Scale Scrum](https://less.works/) — tham khảo các nguyên tắc Scrum ở quy mô nhiều đội và cách tổ chức theo sản phẩm.
-- [Scaled Agile Framework](https://scaledagileframework.com/) — tham khảo về mô hình phối hợp ở quy mô tổ chức; không mặc định phù hợp mọi bối cảnh.
-- [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — tích hợp thường xuyên và kiểm thử tự động.
-- [Martin Fowler — Evolutionary Database Design](https://martinfowler.com/articles/evodb.html) — thay đổi dữ liệu có kiểm soát và tương thích.
-- [Martin Fowler — Feature Toggles](https://martinfowler.com/articles/feature-toggles.html) — tách triển khai khỏi mở chức năng và quản lý rủi ro flag.
-- [DORA](https://dora.dev/) — nghiên cứu về năng lực giao thay đổi và ổn định vận hành.
-- [OpenTelemetry — Observability Primer](https://opentelemetry.io/docs/concepts/observability-primer/) — logs, metrics, traces và quan sát hệ thống.
-- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/) — diễn đạt ví dụ nghiệp vụ xuyên nhóm bằng Given–When–Then.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — multiple Scrum Teams on one product, Product Goal, Product Backlog, Product Owner, Definition of Done, Increment, and Sprint Review.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — early feedback, collaboration, frequent software delivery, and continuous improvement.
+- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/) — workflows, WIP, throughput, work item age, cycle time, and service expectations.
+- [Scrum.org — Nexus Guide](https://www.scrum.org/resources/nexus-guide) — reference option for coordinating multiple Scrum Teams building an integrated Increment; not Scrum Guide mandatory.
+- [LeSS — Large-Scale Scrum](https://less.works/) — reference on Scrum principles at multi-team scale and product-oriented organization.
+- [Scaled Agile Framework](https://scaledagileframework.com/) — reference on enterprise-scale coordination models; not automatically suitable for every context.
+- [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — frequent integration and automated testing.
+- [Martin Fowler — Evolutionary Database Design](https://martinfowler.com/articles/evodb.html) — controlled, compatible data changes.
+- [Martin Fowler — Feature Toggles](https://martinfowler.com/articles/feature-toggles.html) — decoupling deployment from feature exposure and managing flag risk.
+- [DORA](https://dora.dev/) — research on change-delivery capability and operational stability.
+- [OpenTelemetry — Observability Primer](https://opentelemetry.io/docs/concepts/observability-primer/) — logs, metrics, traces, and system observability.
+- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/) — expressing cross-team business examples with Given–When–Then.

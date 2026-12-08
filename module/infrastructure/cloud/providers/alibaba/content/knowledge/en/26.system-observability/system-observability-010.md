@@ -1,50 +1,50 @@
-# Xây dựng SLI, SLO và cảnh báo theo tác động người dùng
+# Building SLIs, SLOs, and User-Impact-Based Alerts
 
-> **Chương:** Quan sát hệ thống  
+> **Chapter:** System Observability  
 > **Module:** CLOUD_PROVIDERS_ALIBABA  
-> **Bối cảnh:** Vận hành ứng dụng trên Alibaba Cloud từ tài khoản, phân quyền, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless và hệ thống tích hợp. Các ví dụ tập trung vào Java/Spring Boot trên Container Service for Kubernetes (ACK), cùng Application Real-Time Monitoring Service (ARMS), Simple Log Service (SLS), Managed Service for Prometheus và CloudMonitor.
+> **Context:** Operating applications on Alibaba Cloud across accounts, permissions, VPC, ECS, OSS, databases, containers, serverless, and integrated systems. Examples focus on Java/Spring Boot on Container Service for Kubernetes (ACK) alongside Application Real-Time Monitoring Service (ARMS), Simple Log Service (SLS), Managed Service for Prometheus, and CloudMonitor.
 
-## 1. Vì sao theo dõi hạ tầng khỏe chưa đủ?
+## 1. Why Monitoring Healthy Infrastructure Is Not Enough
 
-Một hệ thống bán hàng có thể có ba Pod chạy ổn định, CPU ở mức 40%, health check trả HTTP 200 nhưng 6% khách hàng vẫn không đặt hàng được. Nếu dashboard chỉ quan sát máy chủ và container, đội vận hành có thể bỏ sót sự cố đang ảnh hưởng trực tiếp đến người dùng.
+A retail system can have three stable Pods, 40% CPU utilization, and health checks returning HTTP 200 while 6% of customers still fail to place orders. If dashboards observe only servers and containers, operations teams can miss incidents directly hurting users.
 
-**SLI (Service Level Indicator)** là số đo chất lượng dịch vụ thực tế. **SLO (Service Level Objective)** là mục tiêu định lượng của SLI trong một cửa sổ đánh giá. **Error budget** là lượng lỗi được phép xảy ra mà vẫn đáp ứng SLO. **SLA (Service Level Agreement)** là thỏa thuận với khách hàng, có thể kèm cam kết hoặc chế tài; SLA không đồng nghĩa với SLO nội bộ.
+An **SLI (Service Level Indicator)** measures actual service quality. An **SLO (Service Level Objective)** is the quantitative target for an SLI over an evaluation window. The **error budget** is the allowable failure volume while still meeting the SLO. An **SLA (Service Level Agreement)** is a customer-facing contract that may include commitments or penalties; an SLA is not synonymous with internal SLOs.
 
-Ví dụ: một checkout SLI đo tỷ lệ thao tác đặt hàng hợp lệ thành công. SLO có thể là **99,9% trong 30 ngày trượt**. Mỗi khi khách hàng không hoàn tất được thao tác vì hệ thống, sự kiện xấu này làm tiêu hao error budget.
+Example: a checkout SLI measures the ratio of eligible order-placement attempts that succeed. The SLO might be **99.9% over a rolling 30-day window**. Every time a customer fails to complete checkout due to the system, that bad event consumes error budget.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-1. Chọn hành trình quan trọng của người dùng và định nghĩa sự kiện tốt/xấu.
-2. Phân biệt SLI request-based, time-based, latency và deadline của tác vụ nền.
-3. Tính SLO, error budget, burn rate theo đúng mẫu số.
-4. Ghi metric Java/Spring Boot và thu thập trên Alibaba Cloud.
-5. Dùng PromQL xây cảnh báo nhiều cửa sổ theo tác động.
-6. Điều tra cảnh báo qua ALB, ACK, ARMS, SLS, RDS và CloudMonitor.
-7. Đánh giá chất lượng alert, dữ liệu thiếu, low traffic, chi phí và rủi ro triển khai.
+1. Select critical user journeys and define good vs. bad events.
+2. Distinguish request-based, time-based, latency, and background-job deadline SLIs.
+3. Calculate SLOs, error budgets, and burn rates with exact denominators.
+4. Instrument Java/Spring Boot metrics and collect them on Alibaba Cloud.
+5. Use PromQL to build multi-window impact alerts.
+6. Investigate alerts across ALB, ACK, ARMS, SLS, RDS, and CloudMonitor.
+7. Evaluate alert quality, missing data, low traffic, costs, and rollout risks.
 
-## 2. Đi từ hành trình người dùng đến tín hiệu quan sát
+## 2. From User Journeys to Observability Signals
 
-### 2.1. Chọn hành trình thay vì chọn máy chủ
+### 2.1. Choose Journeys Instead of Servers
 
-| Hành trình | Người dùng mong đợi | Sự kiện tốt | Sự kiện xấu |
+| Journey | User expectation | Good event | Bad event |
 |---|---|---|---|
-| Đăng nhập | Vào được tài khoản hợp lệ | Auth thành công, phiên sử dụng được | Lỗi hệ thống, timeout, vòng lặp đăng nhập |
-| Xem sản phẩm | Nhận được dữ liệu cần thiết | Trang/API trả nội dung đúng và đủ nhanh | 5xx, dữ liệu lỗi, quá chậm |
-| Đặt hàng | Đơn được ghi nhận và xác nhận | Giao dịch hoàn tất theo contract | Timeout, rollback, lỗi kho/RDS, quá tải |
-| Tải hóa đơn từ OSS | Lấy đúng hóa đơn đã được cấp quyền | Tệp tải được và hợp lệ | Lỗi truy xuất, tệp hỏng, link sai do hệ thống |
-| Xử lý sự kiện | Job hoàn tất đúng hạn | Kết quả bền vững trước deadline | Dead-letter queue, quá hạn, xử lý thất bại |
+| Sign in | Access valid account | Successful auth, usable session | System error, timeout, login loop |
+| Browse products | Receive needed catalog data | Page/API returns accurate content fast enough | 5xx, corrupted data, excessive latency |
+| Place order | Order recorded and confirmed | Transaction completes per contract | Timeout, rollback, inventory/RDS error, overload |
+| Download invoice from OSS | Retrieve authorized invoice | Valid file downloads cleanly | Access failure, corrupted file, system-broken link |
+| Event processing | Background job finishes on time | Durable outcome before deadline | Dead-letter queue, missed deadline, processing failure |
 
-Đặc biệt với Alibaba Cloud, tình trạng ECS/ACK/RDS/OSS khỏe là **tín hiệu để chẩn đoán**, chưa phải bằng chứng hành trình người dùng thành công. Độ tin cậy thực tế phụ thuộc cả mạng, ứng dụng, điều phối, kết nối DB và logic nghiệp vụ.
+Especially on Alibaba Cloud, healthy ECS/ACK/RDS/OSS metrics are **diagnostic signals**, not proof that user journeys succeeded. Real reliability depends on networking, application code, orchestration, database connections, and business logic combined.
 
-### 2.2. Kiến trúc tham chiếu
+### 2.2. Reference Architecture
 
 ~~~mermaid
 flowchart LR
-  U["Người dùng"] --> ALB["Alibaba Cloud ALB / Ingress"]
+  U["Users"] --> ALB["Alibaba Cloud ALB / Ingress"]
   ALB --> API["ACK checkout-api Spring Boot"]
   API --> INV["ACK inventory-api"]
   API --> DB["ApsaraDB RDS"]
-  API --> W["Queue / worker xử lý nền"]
+  API --> W["Queue / background workers"]
   API --> M["Micrometer metrics"]
   ALB --> L["Access logs / edge metrics"]
   M --> P["Managed Service for Prometheus"]
@@ -56,13 +56,13 @@ flowchart LR
   SLO --> ON
 ~~~
 
-**Điểm đo từ edge:** ALB/Ingress hoặc synthetic monitoring có thể thấy request hỏng trước khi tới Spring Boot, ví dụ lỗi routing hoặc kết nối. **Điểm đo từ ứng dụng:** checkout-api biết HTTP 200 có thực sự tương ứng với đơn đặt hàng thành công hay không. Để có SLI phản ánh người dùng, phải hiểu phạm vi của cả hai.
+**Edge measurement point:** ALB/Ingress or synthetic probes catch requests failing before reaching Spring Boot, such as routing or TLS connection errors. **Application measurement point:** `checkout-api` knows whether HTTP 200 actually corresponds to a successful order. To build user-representative SLIs, understand the boundaries of both.
 
-## 3. Viết đặc tả SLI trước khi tạo dashboard
+## 3. Writing an SLI Specification Before Creating Dashboards
 
-### 3.1. SLI tỷ lệ thành công request-based
+### 3.1. Request-Based Success Rate SLI
 
-Giả sử sản phẩm định nghĩa một thao tác **eligible** là yêu cầu đặt hàng đã qua kiểm tra cơ bản và được chấp nhận xử lý. Một thao tác **good** là đơn đã được ghi nhận bền vững và kết quả thành công được trả đúng contract. Những lỗi hệ thống, timeout, lỗi phụ thuộc và quá tải là **bad**. Validation error do người dùng nhập sai có thể được loại khỏi mẫu số theo đặc tả.
+Suppose the product defines an **eligible** operation as a checkout request that passed basic validation and was accepted for processing. A **good** operation is an order durably persisted with a contract-compliant success response. System errors, timeouts, dependency failures, and overload rejections are **bad**. Client validation errors from bad user input may be excluded from the denominator per spec.
 
 \[
 \mathrm{SLI_{success}}=\frac{\mathrm{Good\ events}}{\mathrm{Eligible\ events}}
@@ -73,19 +73,19 @@ Giả sử sản phẩm định nghĩa một thao tác **eligible** là yêu c�
 =1-\mathrm{SLI_{success}}
 \]
 
-Ví dụ trong 30 ngày có **100.000 eligible attempts**, trong đó 99.870 thành công và 130 thất bại: SLI = 99,87%, error ratio = 0,13%. Nếu SLO là 99,9%, sản phẩm chưa đạt mục tiêu.
+For example, over 30 days there are **100,000 eligible attempts**, with 99,870 succeeding and 130 failing: SLI = 99.87%, error ratio = 0.13%. With a 99.9% SLO, the product missed its target.
 
-Phải quy định rõ:
+Specify edge cases explicitly:
 
-- Đơn đã được tạo nhưng client timeout có được tính good? Câu trả lời phụ thuộc contract: nếu người dùng không nhận được xác nhận, trải nghiệm vẫn có thể xấu, dù DB đã ghi thành công.
-- HTTP 400 do nhập sai khác với HTTP 429 do server từ chối vì quá tải. Không tự động loại tất cả HTTP 4xx khỏi SLI.
-- Nếu client retry ba lần cho cùng một idempotency key, SLI **user operation** có thể chỉ tính một lần; SLI **HTTP attempt** có thể tính ba. Không trộn hai cách đếm.
-- HTTP 200 với body báo **success=false** có thể vẫn là bad event của SLI nghiệp vụ.
-- Các yêu cầu health check, synthetic test và request không liên quan phải được phân loại tách biệt nếu đặc tả SLI không bao gồm.
+- If an order was persisted yet the client timed out, is it good? That depends on the contract: if the user never got confirmation, user experience is still bad even though the DB committed.
+- HTTP 400 from invalid input differs from HTTP 429 due to server overload throttling. Never blindly exclude all HTTP 4xx from SLIs.
+- If a client retries three times with one idempotency key, a **user-operation** SLI may count once, while an **HTTP-attempt** SLI counts three. Never mix the two counting models.
+- HTTP 200 with body **`success=false`** may still be a bad event for a business SLI.
+- Health checks, synthetic tests, and unrelated requests must be isolated if excluded by the SLI spec.
 
-### 3.2. SLI về độ trễ
+### 3.2. Latency SLI
 
-Nếu người dùng kỳ vọng thao tác thành công trong tối đa 800 ms:
+If users expect checkout to succeed within 800 ms:
 
 \[
 \mathrm{SLI_{latency}} =
@@ -93,15 +93,15 @@ Nếu người dùng kỳ vọng thao tác thành công trong tối đa 800 ms:
 {\mathrm{All\ eligible\ operations}}
 \]
 
-Đây là SLI kết hợp **thành công và đủ nhanh**. Nếu chỉ muốn đo phân phối latency của request thành công, cần ghi rõ loại bỏ các request thất bại từ tử và mẫu. Hai cách đo mang ý nghĩa khác nhau.
+This combines **success and speed**. If you intend to measure latency distribution strictly among successful requests, state explicitly that failed requests are excluded from both numerator and denominator. The two definitions mean different things.
 
-P95 latency có thể hữu ích trên dashboard nhưng **P95 < 800 ms** không thay thế định nghĩa tường minh **ít nhất 99% request <= 800 ms**. Khi có histogram bucket 800 ms, tỷ lệ dưới ngưỡng là phép đo trực tiếp cho SLO.
+P95 latency is helpful on dashboards, yet **P95 < 800 ms** does not substitute for an explicit **at least 99% of requests ≤ 800 ms** definition. With an 800 ms histogram bucket, the ratio below threshold measures the SLO directly.
 
-Thống nhất điểm bắt đầu/kết thúc của thời gian: trình duyệt đến kết quả hiển thị, thời gian từ ALB nhận đến trả response, hoặc riêng thời gian Spring Boot xử lý. Các phép đo này không tương đương.
+Standardize timing boundaries: browser-to-render, ALB-received-to-response, or Spring Boot handler duration. These measurements are not interchangeable.
 
-### 3.3. SLI deadline cho tác vụ bất đồng bộ
+### 3.3. Deadline SLI for Asynchronous Tasks
 
-Một API có thể trả HTTP 202 ngay sau khi đưa công việc vào queue nhưng worker không bao giờ hoàn tất. Với luồng này, SLI phù hợp hơn là:
+An API may return HTTP 202 immediately after enqueuing work while the worker never finishes. For such flows, a better SLI is:
 
 \[
 \mathrm{SLI_{deadline}} =
@@ -109,122 +109,122 @@ Một API có thể trả HTTP 202 ngay sau khi đưa công việc vào queue nh
 {\mathrm{Jobs\ accepted}}
 \]
 
-Khi đánh giá một cohort job mới nhận, phải đợi hết deadline trước khi gắn nhãn bad. Dùng jobId/idempotency key và trạng thái hoàn tất bền vững để tránh đếm nhiều lần do retry. Không coi một HTTP 202 là bằng chứng xử lý nghiệp vụ đã hoàn thành.
+When evaluating a newly accepted job cohort, wait until the deadline passes before labeling jobs bad. Use `jobId`/idempotency keys and durable completion states to prevent double-counting retries. Never treat HTTP 202 as proof that business processing completed.
 
-### 3.4. Mẫu tài liệu SLI
+### 3.4. SLI Specification Template
 
-| Trường | Đặc tả mẫu cho checkout |
+| Field | Sample spec for checkout |
 |---|---|
-| Tên | checkout_success_ratio |
-| Tác động | Khách hàng đặt đơn hợp lệ và nhận xác nhận đúng |
-| Phạm vi | Checkout web/mobile tại region được chọn |
-| Eligible | Thao tác đã qua validation, được chấp nhận xử lý |
-| Good | Hoàn tất đúng contract trong giới hạn xử lý |
-| Bad | Lỗi server, timeout, lỗi phụ thuộc, throttling gây thất bại |
-| Ngoại lệ | Validation do client, health check, synthetic riêng |
-| Nguồn chính | Business event/metric + đối chiếu edge logs |
-| Phân đoạn cần xem | Region, kênh, loại giao dịch với cardinality có kiểm soát |
-| Cửa sổ | 30 ngày trượt |
-| Thiếu dữ liệu | Đánh dấu incomplete; alert telemetry riêng |
-| Owner | Team checkout và chủ sở hữu sản phẩm |
+| Name | `checkout_success_ratio` |
+| Impact | Customers submit valid orders and receive accurate confirmation |
+| Scope | Web/mobile checkout in selected regions |
+| Eligible | Operations passing validation and accepted for processing |
+| Good | Completed per contract within processing limits |
+| Bad | Server errors, timeouts, dependency failures, overload throttling |
+| Exclusions | Client validation errors, health checks, separate synthetic checks |
+| Primary source | Business events/metrics + edge log cross-check |
+| Key segments | Region, channel, transaction type with bounded cardinality |
+| Window | Rolling 30 days |
+| Missing data | Flag as incomplete; separate telemetry alert |
+| Owner | Checkout team and product owner |
 
-Nhóm sản phẩm, phát triển và vận hành nên thống nhất định nghĩa này. Nếu thay đổi danh sách eligible hoặc logic good/bad trong kỳ đo, phải ghi nhận mốc thay đổi để tránh so sánh sai.
+Product, engineering, and operations teams should agree on this definition. If eligibility rules or good/bad logic change mid-window, record the change marker to avoid skewed comparisons.
 
-## 4. Chọn SLO và cửa sổ đánh giá
+## 4. Selecting SLOs and Evaluation Windows
 
-SLO cần dựa trên kỳ vọng khách hàng, mức độ quan trọng của hành trình, số liệu lịch sử và chi phí nâng độ tin cậy. Không sao chép một ngưỡng "bốn số chín" cho mọi API. Một API ít quan trọng có thể có mục tiêu thấp hơn dịch vụ thanh toán, còn một hệ thống ít traffic có thể thiếu mẫu để diễn giải SLO ngắn hạn.
+SLOs should reflect customer expectations, journey criticality, historical baselines, and the cost of higher reliability. Do not copy "four nines" blindly onto every API. A non-critical endpoint can carry a lower target than payment processing, while a low-traffic service may lack enough samples for short-window SLOs.
 
-| Hành trình | SLI | SLO minh họa | Cửa sổ |
-|---|---|---:|---|
-| Đăng nhập | Tỷ lệ đăng nhập hợp lệ thành công | 99,95% | 30 ngày trượt |
-| Đặt hàng | Tỷ lệ đặt hàng hợp lệ thành công | 99,9% | 30 ngày trượt |
-| Đặt hàng | Tỷ lệ thao tác thành công trong 800 ms | 99% | 30 ngày trượt |
-| Tải hóa đơn | Tỷ lệ tải đúng tệp trong ngưỡng thời gian | 99,5% | 30 ngày trượt |
-| Job xử lý sự kiện | Tỷ lệ hoàn tất trước deadline | 99% | 7 ngày trượt |
+| Journey | SLI | Illustrative SLO | Window |
+|---|---|---|---|
+| Sign in | Valid login success rate | 99.95% | Rolling 30 days |
+| Place order | Eligible order success rate | 99.9% | Rolling 30 days |
+| Place order | Operations succeeding within 800 ms | 99% | Rolling 30 days |
+| Download invoice | Valid file download within latency limit | 99.5% | Rolling 30 days |
+| Event processing job | Completion before deadline | 99% | Rolling 7 days |
 
-**Tất cả con số trên là giả định phục vụ học tập.** SLO ứng dụng không suy ra trực tiếp từ SLA nhà cung cấp ECS, ACK, RDS hay OSS. Một request có thể đi qua nhiều phụ thuộc và có logic retry, fallback hoặc quorum riêng.
+**All figures above are hypothetical for learning.** An application's SLO cannot be derived directly from cloud provider SLAs for ECS, ACK, RDS, or OSS. A single request traverses multiple dependencies with custom retry, fallback, or quorum behavior.
 
-**Rolling window** (ví dụ 30 ngày gần nhất) phù hợp giám sát liên tục. **Calendar window** (một tháng lịch) tiện cho báo cáo/hợp đồng nhưng có thể đột ngột reset mẫu số vào đầu kỳ. Cửa sổ 7 ngày nhạy với thay đổi ngắn hạn hơn 30 ngày.
+A **rolling window** (e.g., last 30 days) suits continuous operational monitoring. A **calendar window** (calendar month) helps reporting/contracts yet abruptly resets denominators at period start. A 7-day window reacts faster to recent shifts than 30 days.
 
-### 4.1. Tổng hợp theo region
+### 4.1. Aggregating Across Regions
 
-Nếu region A có 100.000 request với SLI 99,99% và region B có 1.000 request với SLI 98%, lấy trung bình hai tỷ lệ bằng nhau sẽ cho 98,995%, **sai** đối với toàn bộ lưu lượng. Phải cộng số event:
+If region A has 100,000 requests at 99.99% SLI and region B has 1,000 requests at 98% SLI, taking an unweighted average yields 98.995%, which is **wrong** for overall traffic. Always sum events first:
 
 \[
 \mathrm{SLI_{global}}=
 \frac{\sum_r \mathrm{Good}_r}{\sum_r \mathrm{Eligible}_r}
 \]
 
-Đồng thời duy trì biểu đồ riêng cho region B để nhóm ít traffic không bị mức tổng che khuất. Với từng nhóm khách hàng/plan/channel quan trọng cũng vậy.
+At the same time, maintain dedicated charts for region B so low-traffic groups are not masked by global totals. Apply the same rule to critical customer tiers, plans, or channels.
 
-## 5. Error budget: số lỗi còn được phép
+## 5. Error Budget: Allowable Failures
 
-### 5.1. Request-based error budget
+### 5.1. Request-Based Error Budget
 
-Với SLO thành công \(S\) và \(N\) eligible attempts:
+Given success SLO \(S\) and \(N\) eligible attempts:
 
 \[
 \mathrm{AllowedBad} = N(1-S)
 \]
 
-Ví dụ SLO **99,9%** và **2.000.000** thao tác trong 30 ngày:
+For example, a **99.9%** SLO with **2,000,000** operations over 30 days:
 
 \[
-2.000.000\times0{,}001=2.000
+2{,}000{,}000 \times 0.001 = 2{,}000
 \]
 
-Ngân sách là **2.000 bad events**. Nếu đã xảy ra 1.300 bad events, đã dùng **65% ngân sách**; còn 700 events nếu giả định mẫu số không thay đổi.
+The budget is **2,000 bad events**. If 1,300 bad events have occurred, **65% of the budget** is consumed, leaving 700 events assuming total denominator remains unchanged.
 
-Với rolling 30 ngày, mẫu số và tổng lỗi thay đổi liên tục khi ngày cũ ra khỏi cửa sổ và request mới vào. Dự báo budget theo traffic dự kiến không phải số chính thức; để báo cáo, dùng eligible attempts quan sát được.
+With a rolling 30-day window, both the denominator and bad count shift continuously as old days slide out and new requests arrive. Projected budgets from forecasted traffic are not official numbers; for reporting, use observed eligible attempts.
 
-### 5.2. Time-based error budget
+### 5.2. Time-Based Error Budget
 
-Với SLI tỷ lệ thời gian hoạt động và cửa sổ 30 ngày = 43.200 phút, SLO 99,9% cho phép:
+For a time-based uptime SLI over 30 days = 43,200 minutes, a 99.9% SLO permits:
 
 \[
-43.200\times0{,}001=43{,}2\text{ phút}
+43{,}200 \times 0.001 = 43.2\text{ minutes}
 \]
 
-Đó là **43,2 phút không đạt điều kiện** theo mô hình time-based. Không quy đổi trực tiếp 2.000 request lỗi thành 43,2 phút downtime: nếu traffic biến động, số người bị ảnh hưởng khác nhau rất lớn.
+That equals **43.2 non-compliant minutes** under a time-based model. Never convert 2,000 failing requests directly into 43.2 minutes of downtime: under fluctuating traffic, user impact varies dramatically.
 
-### 5.3. Burn rate
+### 5.3. Burn Rate
 
-Burn rate cho biết tốc độ phát sinh lỗi so với mức lỗi SLO cho phép:
+Burn rate measures how fast errors occur compared to the SLO's sustainable error rate:
 
 \[
 \mathrm{BurnRate}=
 \frac{\mathrm{ObservedErrorRatio}}{1-\mathrm{SLO}}
 \]
 
-Với SLO 99,9%, tỷ lệ lỗi mục tiêu là 0,1%.
+For a 99.9% SLO, the target error ratio is 0.1%.
 
-| Tỷ lệ lỗi quan sát | Burn rate | Diễn giải |
+| Observed error ratio | Burn rate | Interpretation |
 |---:|---:|---|
-| 0,05% | 0,5× | Chậm hơn mức ngân sách |
-| 0,10% | 1× | Đúng mức ngân sách |
-| 0,60% | 6× | Tiêu hao nhanh |
-| 1,00% | 10× | Nhanh gấp mười lần mục tiêu |
-| 1,44% | 14,4× | Tác động mạnh nếu lưu lượng đáng kể |
-| 5,00% | 50× | Nguy cấp khi traffic đủ lớn |
+| 0.05% | 0.5× | Slower than budget |
+| 0.10% | 1× | Exactly on budget pace |
+| 0.60% | 6× | Fast consumption |
+| 1.00% | 10× | Ten times faster than target |
+| 1.44% | 14.4× | Heavy impact if traffic is significant |
+| 5.00% | 50× | Critical under substantial traffic |
 
-Burn rate cho phép cảnh báo **trước khi** SLO tổng 30 ngày đã thất bại. Với request-based SLO, phần ngân sách bị đốt trong một giờ còn phụ thuộc lưu lượng thực tế của giờ đó; phép tính theo thời gian chỉ gần đúng khi traffic tương đối ổn định.
+Burn rate enables alerting **before** the full 30-day SLO fails. For request-based SLOs, actual budget consumed in an hour depends on that hour's traffic volume; time-based burn-rate intuition holds roughly only under steady traffic.
 
-## 6. Instrumentation trong Java/Spring Boot
+## 6. Instrumentation in Java/Spring Boot
 
-### 6.1. Metrics ở hai tầng
+### 6.1. Metrics at Two Layers
 
-HTTP metrics có sẵn từ Spring Boot Actuator giúp đo requests, status, latency. Nhưng để biết người dùng đặt hàng thành công thật sự, nên có **metric nghiệp vụ** riêng. Ví dụ hai chuỗi counter:
+Built-in HTTP metrics from Spring Boot Actuator measure requests, status codes, and latency. To know whether users actually completed orders successfully, add **business metrics**. Example two counter series:
 
 ~~~text
 checkout_sli_attempts_total{result="good"}
 checkout_sli_attempts_total{result="bad"}
 ~~~
 
-Không dùng userId, orderId, sessionId, traceId, correlationId, raw exception hay raw URL làm label, vì số tổ hợp nhãn có thể tăng không kiểm soát và khiến hệ thống Prometheus tốn bộ nhớ, thời gian và chi phí.
+Never use `userId`, `orderId`, `sessionId`, `traceId`, `correlationId`, raw exceptions, or raw URLs as labels, because label combinations can explode and overload Prometheus memory, query times, and costs.
 
-### 6.2. Dependency và cấu hình
+### 6.2. Dependencies and Configuration
 
-Ví dụ Java 17, Spring Boot 3.x, Maven sử dụng dependency management của Spring Boot:
+Example with Java 17, Spring Boot 3.x, Maven using Spring Boot dependency management:
 
 ~~~xml
 <dependencies>
@@ -243,7 +243,7 @@ Ví dụ Java 17, Spring Boot 3.x, Maven sử dụng dependency management của
 </dependencies>
 ~~~
 
-Cấu hình application.yml mẫu:
+Sample `application.yml`:
 
 ~~~yaml
 spring:
@@ -267,15 +267,15 @@ management:
         http.server.requests: 300ms,500ms,800ms,1s,3s
 ~~~
 
-Thử từ môi trường được phép:
+Test in an authorized environment:
 
 ~~~bash
 curl -s http://localhost:8080/actuator/prometheus
 ~~~
 
-Chỉ cho scraper/collector nội bộ truy cập /actuator/prometheus; không mở endpoint metrics công khai trên Internet. Tên series, labels, path và bucket thực tế phụ thuộc version/configuration; kiểm tra output trước khi viết truy vấn.
+Allow only internal scrapers/collectors to reach `/actuator/prometheus`; never expose metrics endpoints publicly on the Internet. Actual series names, labels, paths, and buckets depend on versions and configuration; verify output before writing queries.
 
-### 6.3. Counter nghiệp vụ
+### 6.3. Business Counter
 
 ~~~java
 package com.example.checkout;
@@ -312,26 +312,26 @@ public final class CheckoutSliRecorder {
 }
 ~~~
 
-Counter thường được Prometheus exporter đặt tên **checkout_sli_attempts_total**; xác nhận từ endpoint scrape. Chỉ ghi một lần mỗi **eligible operation** khi biết kết quả cuối cùng. Đừng đếm validation error do client nếu đặc tả đã loại. Cẩn trọng khi transaction rollback, retry, task async hoặc client timeout: gọi counter trước DB commit có thể tạo "good" sai; chỉ dựa vào request ở app có thể bỏ sót edge failure. Với nghiệp vụ yêu cầu đối soát chính xác, lưu event bền vững và đối chiếu với metric.
+The Prometheus exporter typically exposes this Counter as **`checkout_sli_attempts_total`**; verify from the scrape endpoint. Record once per **eligible operation** only once the final outcome is known. Do not increment on client validation errors if excluded by spec. Watch transaction rollbacks, retries, async tasks, and client timeouts: incrementing `good` before DB commit can falsely count failures, while counting only inside the app misses edge drops. For exact reconciliation, persist durable business events and cross-check metrics.
 
-Pseudocode cho vị trí ghi:
+Pseudocode for placement:
 
 ~~~text
-nhận thao tác từ client
-kiểm tra quyền và dữ liệu
-nếu validation error do client: trả lỗi; không tăng eligible counter
-chạy nghiệp vụ với idempotency key
-khi đã biết kết quả cuối cùng:
-    thành công: recordSuccessfulAttempt() một lần
-    lỗi hệ thống hoặc timeout: recordFailedAttempt() một lần
-trả kết quả theo API contract
+receive operation from client
+validate auth and input
+if client validation error: return error; do not increment eligible counter
+execute business logic with idempotency key
+once final outcome is known:
+    success: recordSuccessfulAttempt() once
+    system error or timeout: recordFailedAttempt() once
+return response per API contract
 ~~~
 
-Đây là mô hình logic, chưa phải một giao dịch Java đầy đủ.
+This is a logical model, not a complete Java transaction implementation.
 
-### 6.4. Histogram cho latency
+### 6.4. Histograms for Latency
 
-Nếu metric http_server_requests_seconds_bucket tồn tại và đã có bucket **0.8** giây, tỷ lệ HTTP requests dưới 800 ms cho route minh họa:
+If `http_server_requests_seconds_bucket` exists with a **0.8**-second bucket, the ratio of HTTP requests under 800 ms for an illustrative route is:
 
 ~~~promql
 sum(rate(http_server_requests_seconds_bucket{
@@ -344,13 +344,13 @@ clamp_min(
 )
 ~~~
 
-Ví dụ **chưa lọc kết quả nghiệp vụ**. Để định nghĩa "thành công và đủ nhanh", phải lọc/gắn kết quả phù hợp trong tử số hoặc thiết kế business histogram/counter, tránh tính một request lỗi nhanh là good. Nếu route template được gắn label khác **uri**, hoặc bucket **0.8** không được xuất, cần điều chỉnh.
+This example **does not filter by business outcome**. To measure "succeeded and fast enough," filter or tag outcome in the numerator or use dedicated business histograms/counters so fast failures do not count as good. Adjust if your route template uses a label other than **uri** or if bucket **0.8** is not exported.
 
-## 7. PromQL cho SLI, budget và burn rate
+## 7. PromQL for SLIs, Budgets, and Burn Rates
 
-Giả sử metric nghiệp vụ có hai giá trị result cố định **good/bad**. Trước khi triển khai trên Managed Service for Prometheus, kiểm tra xem dữ liệu từ mỗi Pod đang được scrape, có label thêm nào từ collector, và có trùng nguồn hay không.
+Assume the business metric has two fixed `result` values: **good** and **bad**. Before deploying on Managed Service for Prometheus, confirm every Pod is scraped, check collector-added labels, and verify no duplicate sources exist.
 
-### 7.1. Error ratio 5 phút
+### 7.1. 5-Minute Error Ratio
 
 ~~~promql
 sum(rate(checkout_sli_attempts_total{result="bad"}[5m]))
@@ -361,9 +361,9 @@ clamp_min(
 )
 ~~~
 
-Đây là một tỷ lệ từ 0 đến 1 khi có đủ dữ liệu. rate() phù hợp counter bị reset. **Không có traffic hoặc không có dữ liệu** cần được xem là trạng thái riêng; clamp_min tránh chia cho 0 nhưng không có nghĩa 0 request là thành công.
+This returns a ratio from 0 to 1 when sufficient data exists. `rate()` handles counter resets. **No traffic or missing data** must be treated as a separate state; `clamp_min` prevents division by zero without making 0 requests mean success.
 
-### 7.2. SLI 30 ngày trượt
+### 7.2. Rolling 30-Day SLI
 
 ~~~promql
 1 -
@@ -377,11 +377,11 @@ clamp_min(
 )
 ~~~
 
-Truy vấn yêu cầu hệ thống lưu trữ đủ 30 ngày dữ liệu. Counter không phải sổ cái giao dịch: increase() có nội suy dựa vào samples, nên với ít request, mất scrape hoặc đứt chuỗi, kết quả có thể không chính xác tuyệt đối từng event. Khi cần báo cáo tài chính hoặc kiểm toán, đối soát với business events/DB.
+This query requires at least 30 days of metric retention. Counters are not transaction ledgers: `increase()` extrapolates from samples, so sparse traffic, scrape gaps, or series breaks reduce exact event precision. For financial or audit reporting, reconcile against durable business events/DB records.
 
-### 7.3. Error budget còn lại
+### 7.3. Remaining Error Budget
 
-Với SLO 99,9%:
+For a 99.9% SLO:
 
 ~~~promql
 (
@@ -391,9 +391,9 @@ Với SLO 99,9%:
 sum(increase(checkout_sli_attempts_total{result="bad"}[30d]))
 ~~~
 
-Kết quả âm nghĩa là đã vượt ngân sách theo dữ liệu quan sát. Hiển thị kèm tổng eligible, số bad, completeness và traffic để không gây hiểu lầm.
+A negative value means the observed budget is exhausted. Display total eligible count, bad count, completeness, and traffic alongside it to prevent misinterpretation.
 
-### 7.4. Burn rate trong 1 giờ
+### 7.4. 1-Hour Burn Rate
 
 ~~~promql
 (
@@ -406,58 +406,58 @@ Kết quả âm nghĩa là đã vượt ngân sách theo dữ liệu quan sát. 
 ) / 0.001
 ~~~
 
-Số **0.001** là mức lỗi mục tiêu của SLO 99,9%. Nếu SLO đổi thì mẫu số burn rate phải đổi theo.
+**0.001** is the allowable error ratio for a 99.9% SLO. If the SLO changes, update this burn-rate denominator accordingly.
 
-## 8. Thiết kế alert có ý nghĩa với người dùng
+## 8. Designing User-Meaningful Alerts
 
-### 8.1. Vì sao threshold đơn lẻ dễ sai?
+### 8.1. Why Single Static Thresholds Fail Easily
 
-- CPU cao có thể chỉ là hệ thống đang sử dụng tài nguyên hiệu quả, trong khi SLI vẫn ổn.
-- Một request lỗi trên 10 request tạo tỷ lệ 10% nhưng mẫu quá nhỏ để page theo tỷ lệ.
-- 0,8% lỗi kéo dài hàng giờ có thể tiêu hao budget đáng kể, dù nằm dưới một rule thô "error rate > 1%".
-- Một lỗi ở ALB có thể không xuất hiện trong HTTP counters của Spring Boot.
-- Service không còn nhận traffic có thể cho ra dashboard trống; không được coi đó là thành công 100%.
+- High CPU may simply mean resources are well utilized while SLIs remain healthy.
+- 1 failed request out of 10 yields a 10% error rate, yet the sample is too tiny to page on ratio alone.
+- A 0.8% error rate sustained for hours can drain significant budget while staying beneath a naive `error rate > 1%` rule.
+- An error at ALB may never reach Spring Boot HTTP counters.
+- A service receiving zero traffic can render blank charts; never treat that as 100% success.
 
-Alert SLO nên dựa trên **burn rate, hai cửa sổ, lượng traffic, mức quan trọng của hành trình và chính sách no-data**. Các infrastructure alerts hỗ trợ chẩn đoán và xử lý nguy cơ, nhưng paging chính nên phản ánh tác động.
+SLO alerts should combine **burn rate, dual windows, traffic volume, journey criticality, and no-data policies**. Infrastructure alerts support diagnostics and risk mitigation, while primary paging should reflect user impact.
 
-### 8.2. Cảnh báo multi-window, multi-burn-rate
+### 8.2. Multi-Window, Multi-Burn-Rate Alerts
 
-**Cửa sổ dài** giúp tránh spike ngắn. **Cửa sổ ngắn** xác nhận lỗi vẫn đang xảy ra. Một chính sách tham khảo cho SLO 99,9% / 30 ngày:
+The **long window** dampens brief spikes. The **short window** confirms the outage is still active. Reference policy for a 99.9% / 30-day SLO:
 
-| Mức | Cửa sổ dài | Cửa sổ ngắn | Burn rate ở cả hai | Phản ứng |
+| Level | Long window | Short window | Burn rate in both | Response |
 |---|---:|---:|---:|---|
-| Page nhanh | 1 giờ | 5 phút | 14,4× | Đánh thức on-call khi đủ tác động |
-| Page chậm | 6 giờ | 30 phút | 6× | Điều tra suy giảm kéo dài |
-| Ticket | 1 ngày | 2 giờ | 3× | Xử lý theo ưu tiên trong giờ làm |
+| Fast page | 1 hour | 5 minutes | 14.4× | Page on-call when impact is sufficient |
+| Slow page | 6 hours | 30 minutes | 6× | Investigate sustained degradation |
+| Ticket | 1 day | 2 hours | 3× | Prioritize during business hours |
 
-Ngưỡng lỗi tương ứng:
+Corresponding error thresholds:
 
 ~~~text
-SLO 99,9% → error budget ratio = 1 - 0,999 = 0,001
-14,4 × 0,001 = 0,0144 = 1,44% error
- 6,0 × 0,001 = 0,0060 = 0,60% error
- 3,0 × 0,001 = 0,0030 = 0,30% error
+SLO 99.9% → error budget ratio = 1 - 0.999 = 0.001
+14.4 × 0.001 = 0.0144 = 1.44% error
+ 6.0 × 0.001 = 0.0060 = 0.60% error
+ 3.0 × 0.001 = 0.0030 = 0.30% error
 ~~~
 
-Trong mô hình time-based hoặc khi request rate tương đối đều, burn 14,4× trong 1 giờ tương ứng xấp xỉ **2% budget 30 ngày**; burn 6× trong 6 giờ tương ứng xấp xỉ **5% budget**. Với request-based SLO có tải biến động, lượng bad events tuyệt đối mới phản ánh chính xác phần budget đã tiêu thụ.
+In time-based models or under steady request rates, burning 14.4× for 1 hour consumes roughly **2% of a 30-day budget**; burning 6× for 6 hours consumes roughly **5% of the budget**. For request-based SLOs with variable load, absolute bad-event volume determines exact budget spent.
 
-Nếu SLO là 99,95%, error budget ratio = 0,0005; cùng burn 14,4× có threshold lỗi 0,72%. Không dùng lại mức 1,44% từ SLO khác.
+For a 99.95% SLO, the error budget ratio is 0.0005, so 14.4× corresponds to a 0.72% error threshold. Never reuse 1.44% from a different SLO.
 
-### 8.3. Minimum traffic và low-traffic SLO
+### 8.3. Minimum Traffic and Low-Traffic SLOs
 
-Giới hạn một số lượng eligible tối thiểu giúp tránh page chỉ vì một lỗi hiếm, nhưng có thể bỏ lỡ lỗi nghiêm trọng ở API ít traffic. Với low-traffic service, cân nhắc:
+Requiring a minimum eligible count prevents paging on a single rare failure, yet can hide severe faults on low-traffic APIs. For low-traffic services, consider:
 
-- Synthetic user journey có kiểm soát, không tạo đơn hay giao dịch thực.
-- Số lượng bad events tuyệt đối và loại lỗi.
-- Cửa sổ quan sát dài hơn và đánh giá theo cohort.
-- Cảnh báo **traffic bất thường giảm về 0** khi dự kiến có lưu lượng.
-- No-data/scrape alerts độc lập với tỷ lệ lỗi.
+- Controlled synthetic user journeys that never create real orders or transactions.
+- Absolute bad-event counts and error types.
+- Longer observation windows and cohort-based evaluation.
+- Alerts on **unexpected zero traffic** during active hours.
+- Independent no-data/scrape alerts decoupled from error ratios.
 
-Không có một ngưỡng minimum traffic phù hợp mọi dịch vụ. Nên kiểm tra bằng incident lịch sử và dữ liệu thật trước khi áp dụng.
+No single minimum traffic threshold fits every service. Tune using historical incidents and live traffic before rollout.
 
-## 9. Ví dụ PrometheusRule trên ACK
+## 9. Example `PrometheusRule` on ACK
 
-Mẫu dưới đây chỉ hoạt động khi môi trường ACK đã có **Prometheus Operator/CRD PrometheusRule** và được cấu hình xử lý rule. Nếu bạn dùng giao diện rules/alerts của **Alibaba Cloud Managed Service for Prometheus**, hãy dùng cùng logic PromQL trong cơ chế cấu hình của dịch vụ; không mặc định mọi cluster đều tự đọc manifest sau.
+The manifest below works only when ACK has **Prometheus Operator/PrometheusRule CRD** installed and configured to evaluate rules. If you use **Alibaba Cloud Managed Service for Prometheus** UI rules/alerts, apply the same PromQL logic inside that service's rule configuration; do not assume every cluster reads this CRD automatically.
 
 ~~~yaml
 apiVersion: monitoring.coreos.com/v1
@@ -504,8 +504,8 @@ spec:
             severity: critical
             service: checkout-api
           annotations:
-            summary: "Checkout đang tiêu hao nhanh error budget"
-            description: "Burn rate >14.4x trong 1h và 5m; xác minh tác động người dùng."
+            summary: "Checkout is burning error budget rapidly"
+            description: "Burn rate >14.4x over 1h and 5m; verify user impact."
             runbook_url: "https://runbooks.example.com/checkout-slo"
 
         - alert: CheckoutSloSlowBurn
@@ -520,207 +520,207 @@ spec:
             severity: warning
             service: checkout-api
           annotations:
-            summary: "Checkout suy giảm chất lượng kéo dài"
-            description: "Burn rate >6x trong 6h và 30m."
+            summary: "Checkout sustained quality degradation"
+            description: "Burn rate >6x over 6h and 30m."
             runbook_url: "https://runbooks.example.com/checkout-slo"
 ~~~
 
-**Giới hạn của manifest mẫu:**
+**Limitations of the sample manifest:**
 
-1. URL runbook là placeholder, phải thay bằng trang nội bộ có thực.
-2. Đảm bảo các recording rules được đánh giá trước alert rules và có khoảng quan sát đủ dài.
-3. Mẫu tính trên một phạm vi service tổng; nếu nhiều region hoặc tier, ghi recording rules và alerts theo nhãn tương ứng để tránh che khuất.
-4. Ngưỡng 100/300 attempts minh họa chính sách minimum traffic; cần hiệu chỉnh để tránh bỏ sót tác động có ý nghĩa ở hệ thống ít request.
-5. Các Prometheus alerts cần route qua Alertmanager hoặc cơ chế thông báo được nền tảng hỗ trợ; trạng thái **firing** không tự đảm bảo người trực đã nhận thông báo.
-6. Tạo alert riêng cho scrape failure, mất collector, absence of traffic và ingestion delay. Nếu không có metrics, biểu thức SLO có thể **không trả kết quả**, không tự phát cảnh báo.
-7. Nếu chạy nhiều replica HA của Prometheus hoặc nhiều pipeline scrape, xác minh metric không bị đếm trùng.
+1. Runbook URLs are placeholders and must be replaced with real internal pages.
+2. Ensure recording rules evaluate before alert rules and have sufficient historical samples.
+3. The sample aggregates across the whole service; if multiple regions or tiers exist, retain corresponding labels in recording rules and alerts to avoid masking localized failures.
+4. The `100`/`300` attempt floors illustrate minimum traffic guards and must be tuned so meaningful low-volume outages are not missed.
+5. Prometheus alerts must route through Alertmanager or platform notification mechanisms; **`firing` state alone does not guarantee responders received a notification**.
+6. Create separate alerts for scrape failures, lost collectors, zero traffic, and ingestion lag. When metrics stop arriving, SLO expressions may **return empty results** instead of firing.
+7. If running HA Prometheus replicas or multiple scrape pipelines, confirm metrics are not double-counted.
 
-### 9.1. Ma trận kiểm thử cảnh báo
+### 9.1. Alert Test Matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Spike lỗi 30 giây rồi hết | Không page chỉ dựa vào một spike |
-| Error ratio 2% liên tục, traffic cao | Fast-burn có thể firing |
-| Error ratio 0,8% kéo dài nhiều giờ | Slow-burn có thể firing |
-| 1 lỗi trong 10 request | Không page tùy chính sách low traffic; vẫn điều tra nếu lỗi nghiêm trọng |
-| App không được scrape | No-data/telemetry alert, không coi là 0% lỗi |
-| Traffic về 0 bất thường | Alert về traffic hoặc synthetic journey |
-| Hệ thống đã phục hồi | Alert resolved sau khi cửa sổ ngắn/dài trở lại bình thường |
+| 30-second error spike that recovers | Does not page based solely on a brief spike |
+| Sustained 2% error ratio at high traffic | Fast-burn fires |
+| 0.8% error ratio lasting several hours | Slow-burn fires |
+| 1 failure in 10 requests | Does not page per low-traffic policy; still investigated if severe |
+| App not scraped | No-data/telemetry alert fires; never treated as 0% errors |
+| Traffic drops unexpectedly to 0 | Traffic or synthetic-journey alert fires |
+| System recovers | Alert resolves once short/long windows return to normal |
 
-Không tạo lỗi thực trên môi trường khách hàng. Kiểm thử bằng staging, dữ liệu giả lập có kiểm soát hoặc công cụ unit test rules của Prometheus.
+Never induce real outages in customer environments. Test via staging, controlled simulation data, or Prometheus rule unit-testing tools.
 
-## 10. Dashboard theo người dùng và error budget
+## 10. User-Centric and Error-Budget Dashboards
 
-Một dashboard SLO nên giúp người trực trả lời trong vài phút: **cái gì hỏng, bao nhiêu người bị ảnh hưởng, kéo dài bao lâu, còn đang hỏng không?**
+An SLO dashboard should answer in minutes: **what is broken, how many users are affected, how long has it lasted, and is it still broken?**
 
-| Thành phần | Dữ liệu | Ý nghĩa |
+| Panel | Data | Meaning |
 |---|---|---|
-| SLI 30d | % thành công + mục tiêu | Đạt/chưa đạt SLO |
-| Error budget | Allowed, consumed, remaining | Dư địa thay đổi/rủi ro |
-| Error ratio | 5m, 1h, 6h | Tình hình ngắn và dài |
-| Burn rate | 5m, 1h, 30m, 6h | Mức ưu tiên xử lý |
-| Traffic | Eligible attempts/s, tổng event | Quy mô tác động, mất traffic |
-| Bad count | Số request lỗi theo loại | Tác động tuyệt đối |
-| Latency | P95/P99 và % dưới ngưỡng | Trải nghiệm chậm |
-| Region/channel | Split theo nhóm quan trọng | Tìm nhóm bị che khuất |
-| Data freshness | Scrape, ingestion lag, gaps | Độ tin cậy của số đo |
-| Change markers | Rollout/config/failover | Đối chiếu sự kiện thay đổi |
+| 30d SLI | Success % + target | Meeting or missing SLO |
+| Error budget | Allowed, consumed, remaining | Room for change/risk |
+| Error ratio | 5m, 1h, 6h | Short- and long-term state |
+| Burn rate | 5m, 1h, 30m, 6h | Response urgency |
+| Traffic | Eligible attempts/s, total events | Impact scale and traffic drops |
+| Bad count | Failed requests by type | Absolute user impact |
+| Latency | P95/P99 and % under threshold | Slow experience |
+| Region/channel | Breakdown by key segments | Uncover masked cohorts |
+| Data freshness | Scrape status, ingestion lag, gaps | Measurement trustworthiness |
+| Change markers | Rollouts/configs/failovers | Correlate change events |
 
-Không hiển thị “healthy 100%” nếu không có mẫu số. Ba trạng thái cần tách: **Healthy**, **No Traffic**, **No Data**.
+Never display "100% healthy" without a denominator. Separate three states clearly: **Healthy**, **No Traffic**, and **No Data**.
 
-**Báo cáo SLO theo kỳ** nên ghi định nghĩa, total eligible, good/bad, SLI thực đo, error budget còn lại, incident timeline, phân đoạn bị ảnh hưởng, phần dữ liệu thiếu và hành động phòng ngừa có owner.
+**Periodic SLO reports** should document definitions, total eligible, good/bad counts, measured SLI, remaining error budget, incident timeline, affected segments, missing-data intervals, and preventive actions with owners.
 
-## 11. Dùng các dịch vụ Alibaba Cloud để điều tra
+## 11. Using Alibaba Cloud Services for Investigation
 
-| Thành phần | Tín hiệu chính | Vai trò |
+| Component | Primary signals | Role |
 |---|---|---|
-| Managed Service for Prometheus | Metrics, PromQL, rules | Tính SLI, budget, burn rate, alert |
-| ARMS Application Monitoring | Service latency, errors, distributed traces | Xác định điểm gây chậm/lỗi |
-| Simple Log Service (SLS) | Logs ứng dụng, ALB/Ingress theo cấu hình | Tìm mã lỗi và request cụ thể |
-| CloudMonitor | ECS, RDS, network và cloud resource metrics | Chẩn đoán phụ thuộc/tài nguyên |
-| ACK/Kubernetes | Pod events, restarts, readiness, throttling | Điều tra lỗi rollout và container |
-| ALB/Ingress | Status, routing, target health, latency tại edge | Phát hiện lỗi trước ứng dụng |
+| Managed Service for Prometheus | Metrics, PromQL, rules | Compute SLIs, budgets, burn rates, alerts |
+| ARMS Application Monitoring | Service latency, errors, distributed traces | Pinpoint slow/failing spans |
+| Simple Log Service (SLS) | Application logs, ALB/Ingress logs per config | Locate error codes and specific requests |
+| CloudMonitor | ECS, RDS, network, and cloud resource metrics | Diagnose infrastructure/dependencies |
+| ACK/Kubernetes | Pod events, restarts, readiness, throttling | Investigate rollouts and container faults |
+| ALB/Ingress | Status, routing, target health, edge latency | Detect failures upstream of the app |
 
-Tính năng cụ thể phụ thuộc quyền, region, phiên bản agent/collector và cấu hình từng dịch vụ. Không giả định mọi loại metric/log/trace đều có sẵn mà không cần bật thu thập.
+Specific features depend on permissions, region, agent/collector version, and service setup. Never assume every metric, log, or trace is available without enabling collection.
 
-Ví dụ alert **CheckoutSloFastBurn** firing:
+Example when **CheckoutSloFastBurn** fires:
 
-1. **Xác nhận SLI:** lấy số bad/eligible, traffic và vùng/kênh bị ảnh hưởng. Đảm bảo không phải lỗi dữ liệu.
-2. **Đối chiếu edge:** so tỷ lệ lỗi ALB với business SLI; nếu ALB có 5xx nhưng app không có request, xem network/Ingress/target health.
-3. **Xem thời điểm deploy:** kiểm tra revision ACK, thay đổi cấu hình, feature flags.
-4. **Mở trace ARMS:** xác định span bị chậm giữa checkout-api, inventory-api, RDS.
-5. **Truy tìm SLS logs:** dùng correlationId/traceId/errorCode thay vì in toàn bộ dữ liệu đơn hàng.
-6. **Kiểm tra CloudMonitor/ACK:** CPU throttling, OOMKilled, pool connection, sự cố phụ thuộc.
-7. **Giảm tác động:** rollback, failover, throttle, tắt tính năng mới hoặc fallback theo runbook.
-8. **Đo phục hồi:** quan sát error ratio 5m/1h, lưu lượng, latency và bad count; ghi lại ngân sách lỗi bị tiêu hao.
+1. **Verify the SLI:** inspect bad/eligible counts, traffic, and affected regions/channels. Rule out telemetry bugs.
+2. **Cross-check the edge:** compare ALB error rates against the business SLI; if ALB shows 5xx while the app sees zero requests, inspect networking/Ingress/target health.
+3. **Inspect deploy timing:** check ACK revisions, config changes, and feature flags.
+4. **Open ARMS traces:** identify slow spans across `checkout-api`, `inventory-api`, and RDS.
+5. **Search SLS logs:** query by `correlationId`/`traceId`/`errorCode` instead of dumping entire order payloads.
+6. **Check CloudMonitor/ACK:** look for CPU throttling, `OOMKilled`, connection pool saturation, or dependency failures.
+7. **Mitigate impact:** roll back, fail over, throttle, disable new flags, or trigger fallbacks per runbook.
+8. **Verify recovery:** monitor 5m/1h error ratios, traffic, latency, and bad counts; record consumed error budget.
 
 ~~~mermaid
 flowchart TD
-  A["SLO burn-rate alert"] --> B{"Có đủ dữ liệu và traffic?"}
-  B -- "Không" --> N["Điều tra mất telemetry hoặc traffic"]
-  B -- "Có" --> C["Xác nhận bad events và tác động"]
-  C --> D{"Edge hay ứng dụng?"}
+  A["SLO burn-rate alert"] --> B{"Sufficient data and traffic?"}
+  B -- "No" --> N["Investigate lost telemetry or traffic drop"]
+  B -- "Yes" --> C["Confirm bad events and impact"]
+  C --> D{"Edge or application?"}
   D -- "Edge" --> E["ALB/Ingress/network/target health"]
-  D -- "Ứng dụng" --> F["ARMS traces + SLS logs + RDS/ACK metrics"]
-  E --> G["Khắc phục theo bằng chứng"]
+  D -- "Application" --> F["ARMS traces + SLS logs + RDS/ACK metrics"]
+  E --> G["Remediate based on evidence"]
   F --> G
-  G --> H["Đo lại SLI và burn rate"]
-  H --> I["Ghi incident, budget, bài học"]
+  G --> H["Re-measure SLI and burn rate"]
+  H --> I["Document incident, budget, lessons"]
 ~~~
 
-## 12. Những sai lệch đo lường thường gặp
+## 12. Common Measurement Biases and Pitfalls
 
-### 12.1. Request bị retry
+### 12.1. Retried Requests
 
-Một thao tác người dùng có thể dẫn tới nhiều HTTP attempts. Nếu đo từng request trong khi SLO định nghĩa một user operation, tỷ lệ lỗi sẽ bị lệch. Cần idempotency key, cách xác định kết quả cuối cùng và mô tả rõ ranh giới đo.
+A single user action can produce multiple HTTP attempts. Counting per HTTP request when the SLO specifies one user operation skews error rates. Use idempotency keys, final-outcome resolution, and explicit measurement boundaries.
 
-### 12.2. HTTP 200 nhưng hành trình thất bại
+### 12.2. HTTP 200 with Business Failure
 
-Ví dụ response HTTP 200 chứa:
+Example HTTP 200 response containing:
 
 ~~~json
 {
   "success": false,
   "errorCode": "INVENTORY_UNAVAILABLE",
-  "message": "Không thể hoàn tất đơn hàng"
+  "message": "Unable to complete order"
 }
 ~~~
 
-SLI nghiệp vụ phải tính bad nếu người dùng không thể hoàn tất đơn. Chỉ nhìn HTTP 2xx sẽ báo sai. Đồng thời cân nhắc sửa API contract để status code phản ánh kết quả khi phù hợp.
+The business SLI must count this as bad because the user could not complete the order. Looking only at HTTP 2xx misleads. Also consider revising the API contract so status codes reflect outcomes where appropriate.
 
-### 12.3. Lưu lượng thấp
+### 12.3. Low Traffic
 
-Nếu API chỉ có vài request mỗi ngày, SLO 99,9%/30d có tính biến động thống kê rất lớn. Bổ sung synthetic checks, số lỗi tuyệt đối, thời hạn xử lý hoặc cửa sổ dài hơn. Đừng dùng nhiều chữ số thập phân tạo cảm giác chính xác giả.
+If an API handles only a handful of requests daily, a 99.9%/30d SLO exhibits huge statistical variance. Supplement with synthetic checks, absolute error counts, processing deadlines, or longer windows. Avoid excessive decimal places that imply false precision.
 
-### 12.4. Edge lỗi nhưng application metrics im lặng
+### 12.4. Edge Failures While App Metrics Stay Silent
 
-ALB/DNS/TLS/Ingress có thể làm request không đến checkout-api. App counter khi đó không đo lỗi. Cần đối chiếu edge telemetry hoặc test từ phía client, và định nghĩa SLO theo ranh giới mong muốn.
+ALB/DNS/TLS/Ingress can drop requests before they reach `checkout-api`, leaving app counters untouched. Cross-check edge telemetry or client-side probes, and align SLO definitions with the intended boundary.
 
-### 12.5. Tác vụ nền báo 202 quá sớm
+### 12.5. Background Jobs Reporting 202 Too Early
 
-Một API nhận job không nên coi HTTP 202 là thành công cuối cùng nếu người dùng yêu cầu kết quả sau đó. Đo cohort job hoàn tất trước deadline, kèm cơ chế phát hiện job treo hoặc hết hạn.
+A job-submission API cannot treat HTTP 202 as final success if users rely on eventual completion. Measure job cohorts completing before deadlines, paired with stuck/expired-job detection.
 
-### 12.6. Dữ liệu thiếu và counter reset
+### 12.6. Missing Data and Counter Resets
 
-Nếu Prometheus không scrape hoặc retention thiếu, queries có thể trả thiếu/không có kết quả. rate/increase có thể xử lý reset nhưng không bù cho toàn bộ khoảng mất telemetry. Cần alert riêng, báo cáo completeness và đối soát business events.
+If Prometheus stops scraping or retention falls short, queries return incomplete or empty results. `rate`/`increase` survive counter resets yet cannot reconstruct lost telemetry intervals. Add dedicated alerts, completeness reporting, and business-event reconciliation.
 
-### 12.7. Region nhỏ bị che
+### 12.7. Small Regions Masked
 
-SLI gộp có thể đạt mục tiêu trong khi một region ít traffic gặp sự cố nặng. Duy trì phân đoạn quan trọng; khi tổng hợp toàn hệ thống, cộng events trước rồi mới chia, không lấy trung bình tỷ lệ không trọng số.
+An aggregate SLO can look green while a low-traffic region suffers a severe outage. Track key segments separately; when aggregating globally, sum events first before dividing rather than taking unweighted averages of ratios.
 
-### 12.8. Sự cố từ phụ thuộc chung
+### 12.8. Shared Dependency Outages
 
-RDS, OSS hoặc queue có thể ảnh hưởng nhiều API. Gộp/deduplicate cảnh báo để tránh alert storm, nhưng vẫn hiển thị các hành trình người dùng bị tác động. Không vì có hạ tầng báo lỗi mà xóa mọi signal ở product layer.
+RDS, OSS, or queues can impact many APIs simultaneously. Group/deduplicate notifications to prevent alert storms while keeping affected user journeys visible. Never suppress all product-layer signals simply because an infrastructure alert is firing.
 
-## 13. Runbook và chính sách phản ứng
+## 13. Runbooks and Response Policies
 
-Một alert tốt phải có hành động rõ ràng. Runbook nên chứa:
+Every good alert points to clear action. A runbook should contain:
 
-1. Tên SLO, ý nghĩa đối với người dùng và định nghĩa eligible/good/bad.
-2. Link dashboard, công thức burn rate, truy vấn traffic và lỗi.
-3. Các nhóm region/tier/channel quan trọng cần kiểm tra.
-4. Cách tìm edge logs, ARMS traces, SLS logs và ACK/RDS metrics.
-5. Quyền và cách rollback/failover/giảm tải đã được phê duyệt trong quy trình vận hành.
-6. Điều kiện xác nhận phục hồi, cập nhật incident và ghi budget sau sự cố.
-7. Owner, người thay thế, kênh thông báo và lịch review rule.
+1. SLO name, user meaning, and eligible/good/bad definitions.
+2. Dashboard links, burn-rate formulas, traffic queries, and error queries.
+3. Critical regions/tiers/channels to inspect.
+4. Instructions for finding edge logs, ARMS traces, SLS logs, and ACK/RDS metrics.
+5. Pre-approved rollback/failover/load-shedding permissions and steps.
+6. Recovery confirmation criteria, incident updates, and post-incident budget accounting.
+7. Owner, backup, notification channels, and rule review cadence.
 
-Error budget không phải lệnh tự động ngừng mọi release. Khi budget gần cạn hoặc burn rate đang cao, đội có thể tăng kiểm thử, hạn chế rollout rủi ro, ưu tiên khắc phục và hoãn tính năng ít cấp thiết. Chính sách này cần được thống nhất theo giá trị sản phẩm, mức rủi ro và yêu cầu hợp đồng.
+An exhausted error budget is not an automatic ban on every release. When budget runs low or burn rate spikes, teams can tighten testing, pause risky rollouts, prioritize reliability fixes, and defer non-urgent features. Align this policy with product value, risk tolerance, and contractual commitments.
 
-**Quản trị dữ liệu:** logs/traces phục vụ điều tra có thể chứa thông tin khách hàng. Không đưa API Key, token, số thẻ, email hay request body vào alert. Không đưa userId/orderId vào metric label. Dùng RAM permissions, retention và region phù hợp khi thu thập về Alibaba Cloud.
+**Data governance:** diagnostic logs/traces may touch customer info. Never embed API Keys, tokens, card numbers, emails, or request bodies in alerts. Never put `userId`/`orderId` into metric labels. Apply appropriate RAM permissions, retention, and regions on Alibaba Cloud.
 
-## 14. Bài thực hành: SLO checkout trên ACK
+## 14. Hands-On Lab: Checkout SLO on ACK
 
-**Giả định:** có Spring Boot checkout-api chạy trên ACK và inventory-api giả lập. Môi trường có quyền cấu hình Managed Service for Prometheus hoặc hệ thống Prometheus tương thích; ARMS/SLS/CloudMonitor có thể dùng để phân tích. Không cần phát sinh giao dịch thật.
+**Assumptions:** Spring Boot `checkout-api` running on ACK with a mock `inventory-api`. Environment has permissions for Managed Service for Prometheus or compatible Prometheus; ARMS/SLS/CloudMonitor may be used for analysis. No real customer transactions required.
 
-**Bước 1 — Đặc tả:** viết bảng eligible/good/bad cho checkout success và checkout latency. Quy định rõ validation error, HTTP 429, client retry và HTTP 200 mang business error.
+**Step 1 — Specify:** write eligible/good/bad tables for checkout success and checkout latency. Define handling for validation errors, HTTP 429, client retries, and HTTP 200 carrying business errors.
 
-**Bước 2 — Instrument:** thêm Micrometer Actuator và CheckoutSliRecorder. Test ba loại thao tác trên staging: success, bad do lỗi phụ thuộc, invalid input. Kiểm tra counter chỉ tăng với eligible.
+**Step 2 — Instrument:** add Micrometer Actuator and `CheckoutSliRecorder`. Test three paths in staging: success, dependency failure (bad), and invalid input. Confirm counters increment only for eligible operations.
 
-**Bước 3 — Bảng kiểm toán:** chạy 100 eligible attempts gồm 96 good và 4 bad; thêm 20 validation rejects bị loại. Kỳ vọng tỷ lệ lỗi 4/100 = **4%**, không phải 4/120.
+**Step 3 — Audit table:** run 100 eligible attempts consisting of 96 good and 4 bad, plus 20 rejected invalid requests. Expect a 4/100 = **4%** error ratio, not 4/120.
 
-**Bước 4 — Budget:** giả định SLO 99,9%/30d và 500.000 eligible operations. Allowed bad = 500; nếu đã có 375 bad events thì đã dùng 75% ngân sách, còn 125 với mẫu số giả định không đổi.
+**Step 4 — Budget:** assume a 99.9%/30d SLO and 500,000 eligible operations. Allowed bad = 500; if 375 bad events already occurred, 75% of budget is spent, leaving 125 assuming an unchanged denominator.
 
-**Bước 5 — Burn rate:** nếu lỗi quan sát ở cửa sổ 5 phút là 0,8%, burn = 0,8% / 0,1% = **8×**. Giải thích vì sao burn 8× trong vài phút không có nghĩa tự động trượt cả SLO 30 ngày.
+**Step 5 — Burn rate:** if the 5-minute observed error ratio is 0.8%, burn = 0.8% / 0.1% = **8×**. Explain why an 8× burn for a few minutes does not automatically breach the 30-day SLO.
 
-**Bước 6 — Rules:** cấu hình 5m/1h/30m/6h recording rules và fast/slow burn alerts. Kiểm tra bằng spike ngắn, lỗi kéo dài, no traffic, no data.
+**Step 6 — Rules:** configure 5m/1h/30m/6h recording rules and fast/slow burn alerts. Test against brief spikes, sustained errors, zero traffic, and missing data.
 
-**Bước 7 — Alibaba Cloud:** gửi request qua ALB/Ingress, dùng ARMS trace và SLS logs khoanh vùng inventory timeout, đối chiếu ACK events và CloudMonitor. Đảm bảo data source ghi đầy đủ và các trường nhạy cảm được lọc.
+**Step 7 — Alibaba Cloud:** route requests through ALB/Ingress; use ARMS traces and SLS logs to isolate an inventory timeout alongside ACK events and CloudMonitor. Verify complete data capture and secret filtering.
 
-**Bước 8 — Nghiệm thu:** xây dashboard SLI, budget, burn rate và traffic; runbook một trang; kiểm tra alert đến đúng người; báo cáo dữ liệu thiếu và thời gian phản ứng; ghi lại thay đổi quy tắc theo phiên bản.
+**Step 8 — Acceptance:** build an SLI, budget, burn-rate, and traffic dashboard; write a one-page runbook; verify alerts reach the right person; document missing-data intervals and response times; version-control rule updates.
 
-Các tiêu chí đạt:
+Acceptance criteria:
 
-- Phân biệt được **user operation** với HTTP request và kết quả nghiệp vụ với status code.
-- Công thức SLI, budget, burn rate đúng; không trộn time-based với request-based.
-- PromQL hoạt động với metric thật và không có label cardinality cao.
-- Alert có hai cửa sổ, minimum traffic được giải thích và no-data rule riêng.
-- Truy vết được một yêu cầu lỗi từ SLI tới nguồn nguyên nhân.
-- Dashboard cho biết tác động lên người dùng, không chỉ tình trạng hạ tầng.
+- Distinguishes **user operations** from HTTP requests and business outcomes from HTTP status codes.
+- Computes SLIs, budgets, and burn rates accurately without mixing time-based and request-based models.
+- PromQL queries execute against real metrics with low-cardinality labels.
+- Alerts use dual windows, justified minimum traffic guards, and standalone no-data rules.
+- Traces a failing request from SLI breach back to root cause.
+- Dashboard highlights user impact rather than infrastructure metrics alone.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao Pod Ready hoặc CPU thấp không chứng minh người dùng đặt hàng thành công?
-2. Nếu 1.000.000 eligible operations có SLO 99,95%, error budget là bao nhiêu bad events?
-3. Với SLO 99,9%, tỷ lệ lỗi 0,6% tương đương burn rate bao nhiêu?
-4. Vì sao lấy trung bình không trọng số giữa hai region có traffic khác nhau sẽ cho SLI toàn hệ thống sai?
-5. Trong trường hợp HTTP 200 nhưng body báo thất bại, SLI nghiệp vụ nên làm gì?
-6. Khi client retry ba lần cho một đơn, cần định nghĩa sự kiện eligible như thế nào để tránh đếm trùng?
-7. Vì sao fast-burn alert cần cả cửa sổ dài và ngắn?
-8. Điều gì xảy ra với app SLI khi ALB làm rơi toàn bộ request trước khi chúng tới Spring Boot?
-9. Một dịch vụ ít traffic cần điều chỉnh chiến lược cảnh báo ra sao?
-10. Khi metric ngừng scrape, vì sao không được coi đó là 0 lỗi?
-11. Vì sao không thể quy 2.000 request lỗi thành chính xác 43,2 phút downtime?
-12. Khi error budget còn 0, nên dùng thêm yếu tố nào để quyết định về rollout và ưu tiên sửa lỗi?
+1. Why do `Pod Ready` or low CPU fail to prove customers can place orders?
+2. If 1,000,000 eligible operations have a 99.95% SLO, what is the error budget in bad events?
+3. With a 99.9% SLO, what burn rate does a 0.6% error ratio represent?
+4. Why does taking an unweighted average across two regions with different traffic produce the wrong global SLI?
+5. When HTTP 200 returns a body indicating failure, how should the business SLI classify it?
+6. When a client retries three times for one order, how must eligible events be defined to avoid triple-counting?
+7. Why does a fast-burn alert need both a long window and a short window?
+8. What happens to the app SLI if ALB drops all requests before they ever reach Spring Boot?
+9. How should a low-traffic service adapt its alerting strategy?
+10. When metrics stop scraping, why must that never be interpreted as 0 errors?
+11. Why can you not convert 2,000 failing requests directly into exactly 43.2 minutes of downtime?
+12. When the error budget hits 0, what additional factors should guide rollout and bug-prioritization decisions?
 
-## Tài liệu tham khảo
+## References
 
-- [Google SRE Workbook — Implementing SLOs](https://sre.google/workbook/implementing-slos/): cách xác định SLI, SLO và error budget.
-- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): burn rate và cảnh báo nhiều cửa sổ.
-- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): rate, increase, histogram_quantile, clamp_min.
-- [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): quy tắc cảnh báo.
-- [Spring Boot Reference — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer và Prometheus.
-- [Alibaba Cloud Managed Service for Prometheus](https://www.alibabacloud.com/help/en/prometheus/): thu thập và cảnh báo metrics.
-- [Alibaba Cloud ARMS](https://www.alibabacloud.com/help/en/arms/): ứng dụng, tracing và observability.
-- [Alibaba Cloud Simple Log Service](https://www.alibabacloud.com/help/en/sls/): logs và điều tra sự cố.
-- [Alibaba Cloud CloudMonitor](https://www.alibabacloud.com/help/en/cms/): monitoring tài nguyên Alibaba Cloud.
-- [Kubernetes — Resource Metrics Pipeline](https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/): quan sát hạ tầng, giới hạn của metrics tài nguyên.
+- [Google SRE Workbook — Implementing SLOs](https://sre.google/workbook/implementing-slos/): defining SLIs, SLOs, and error budgets.
+- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): burn rates and multi-window alerting.
+- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase`, `histogram_quantile`, `clamp_min`.
+- [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): alerting rule syntax.
+- [Spring Boot Reference — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer and Prometheus.
+- [Alibaba Cloud Managed Service for Prometheus](https://www.alibabacloud.com/help/en/prometheus/): collecting and alerting on metrics.
+- [Alibaba Cloud ARMS](https://www.alibabacloud.com/help/en/arms/): applications, tracing, and observability.
+- [Alibaba Cloud Simple Log Service](https://www.alibabacloud.com/help/en/sls/): logs and incident investigation.
+- [Alibaba Cloud CloudMonitor](https://www.alibabacloud.com/help/en/cms/): Alibaba Cloud resource monitoring.
+- [Kubernetes — Resource Metrics Pipeline](https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/): infrastructure monitoring and resource metric limits.

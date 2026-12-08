@@ -1,29 +1,29 @@
-# Session, cache và upload giữ bộ nhớ như thế nào
+# How Sessions, Caches, and Uploads Retain Memory
 
-Một ứng dụng Java chạy trên **Apache Tomcat** có thể gặp hiện tượng bộ nhớ tăng dần, GC liên tục, response chậm hoặc bị hệ điều hành/container chấm dứt dù lượng HTTP request không tăng. Ba nguyên nhân rất thường gặp là **HTTP session giữ đồ thị object quá lớn**, **cache không có giới hạn tăng trưởng**, và **upload được đệm trong RAM hoặc file tạm mà không được giải phóng đúng vòng đời**. Những vấn đề này liên hệ trực tiếp với kiến trúc Servlet, bộ quản lý session, webapp classloader, JVM heap, bộ nhớ native và cách Tomcat xử lý multipart request.
+A Java application running on **Apache Tomcat** can experience steadily rising memory usage, constant GC, slow responses, or termination by the OS/container even when HTTP request volume hasn't risen. Three very common culprits are **HTTP sessions retaining oversized object graphs**, **unbounded cache growth**, and **uploads buffered in RAM or temporary files without lifecycle cleanup**. These issues connect directly to Servlet architecture, the session manager, the webapp classloader, the JVM heap, native memory, and Tomcat's multipart request handling.
 
-Không phải mọi byte liên quan session, cache và upload đều nằm trong **Java heap**. Một object `byte[]` được giữ bởi `HttpSession` thuộc heap; `ByteBuffer.allocateDirect()` sử dụng vùng nhớ direct/native; file multipart tạm có thể nằm trên disk hoặc `tmpfs` và chịu giới hạn khác; file đã xóa nhưng còn mở vẫn có thể chiếm dung lượng. Nếu chỉ tăng `-Xmx` mà không xác định nguồn đang giữ tài nguyên, sự cố thường tái diễn hoặc chuyển thành **container OOMKilled**, cạn disk, thiếu file descriptor hay GC pause dài.
+Not every byte associated with sessions, caches, and uploads sits in the **Java heap**. A `byte[]` held by `HttpSession` lives on the heap; `ByteBuffer.allocateDirect()` uses direct/native memory; temporary multipart files can reside on disk or `tmpfs` under separate limits; deleted files that remain open still consume space. Simply raising `-Xmx` without locating the retaining source usually causes the failure to recur or shifts it into **container `OOMKilled`**, disk exhaustion, file descriptor exhaustion, or long GC pauses.
 
-Bài học hướng dẫn cách hình dung đồ thị tham chiếu giữ object, tính quy mô bộ nhớ theo số session và cache entries, cấu hình session và upload an toàn, giới hạn cache bằng TTL/weight, điều tra retained heap/native memory, phòng ngừa leak khi redeploy WAR và thiết kế runbook production. Ví dụ dùng Jakarta Servlet cho Tomcat 10.1; Tomcat 9 sử dụng namespace `javax.servlet`. Hành vi chính xác của Manager, multipart parser, cache library, JVM và container runtime phụ thuộc phiên bản và cấu hình thực tế.
+This lesson explains how to trace object-retention graphs, size memory by session counts and cache entries, configure sessions and uploads safely, bound caches with TTL/weight, prevent cache stampedes, investigate retained heap/native memory, stop leaks across WAR redeployments, and design production runbooks. Examples use Jakarta Servlet for Tomcat 10.1; Tomcat 9 uses the `javax.servlet` namespace. Exact Manager, multipart parser, cache library, JVM, and container runtime behavior depends on actual versions and settings.
 
-## 1. Kết quả cần đạt sau bài học
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt heap used, committed, max, retained objects, direct/native memory và storage tạm.
-2. Giải thích vì sao `HttpSession`, `static Map`, cache và upload buffer có thể giữ object sống lâu.
-3. Nhận diện **GC roots** và đường tham chiếu làm object không được giải phóng.
-4. Dự toán memory theo số active sessions, kích thước session, cache capacity và upload concurrency.
-5. Cấu hình session timeout, invalidation, quản lý attributes và replication/persistence có kiểm soát.
-6. Thiết kế cache bounded, TTL/TTI, weight, eviction và chống cache stampede.
-7. Sử dụng `@MultipartConfig` và streaming file upload thay vì đọc toàn bộ vào `byte[]`.
-8. Hiểu ranh giới giữa giới hạn request ở Connector, Servlet multipart và reverse proxy.
-9. Phân biệt Java `OutOfMemoryError`, native memory pressure, container OOM và disk exhaustion.
-10. Dùng metrics, JFR, `jcmd`, heap dump và load test để xác định nguyên nhân có bằng chứng.
-11. Ngăn webapp classloader leak và tài nguyên tồn tại sau undeploy/redeploy.
-12. Hoàn thiện checklist và runbook xử lý memory pressure trên Tomcat production.
+1. Distinguish heap used, committed, max, retained objects, direct/native memory, and temporary storage.
+2. Explain why `HttpSession`, `static Map`s, caches, and upload buffers keep objects alive long-term.
+3. Identify **GC roots** and reference chains preventing objects from being collected.
+4. Budget memory by active session count, session size, cache capacity, and upload concurrency.
+5. Configure session timeouts, invalidation, attribute hygiene, and controlled replication/persistence.
+6. Design bounded caches with TTL/TTI, weights, eviction, and stampede protection.
+7. Use `@MultipartConfig` and streaming file uploads instead of reading everything into `byte[]`.
+8. Understand the boundaries between Connector, Servlet multipart, and reverse proxy request limits.
+9. Distinguish Java `OutOfMemoryError`, native memory pressure, container OOMs, and disk exhaustion.
+10. Use metrics, JFR, `jcmd`, heap dumps, and load tests to pinpoint causes with evidence.
+11. Prevent webapp classloader leaks and leftover resources after undeploy/redeploy.
+12. Complete a production checklist and runbook for Tomcat memory pressure.
 
-## 2. Sơ đồ: những nơi session, cache và upload chiếm tài nguyên
+## 2. Diagram: Where Sessions, Caches, and Uploads Consume Resources
 
 ```mermaid
 flowchart TB
@@ -34,7 +34,7 @@ flowchart TB
     MULTI["Multipart upload parser"]
     HEAP["Java heap<br/>objects, byte[], maps, buffers"]
     NATIVE["Native / direct memory<br/>NIO, TLS, thread stacks"]
-    DISK["Temp disk hoặc tmpfs<br/>multipart files"]
+    DISK["Temp disk or tmpfs<br/>multipart files"]
     EXTERNAL["External state<br/>Redis, object storage"]
     CLIENT --> TOMCAT
     TOMCAT --> SESSION --> HEAP
@@ -43,34 +43,34 @@ flowchart TB
     MULTI --> HEAP
     MULTI --> DISK
     TOMCAT --> NATIVE
-    SESSION -. "Nếu cấu hình external" .-> EXTERNAL
-    CACHE -. "Nếu cấu hình distributed" .-> EXTERNAL
-    DISK -. "Sau xác thực/scan/commit" .-> EXTERNAL
+    SESSION -. "If configured external" .-> EXTERNAL
+    CACHE -. "If configured distributed" .-> EXTERNAL
+    DISK -. "After validation/scan/commit" .-> EXTERNAL
 ```
 
-Một cấu hình sử dụng **disk-backed upload** không có nghĩa upload dùng `0 bytes heap`: parser và code ứng dụng vẫn có metadata, stream buffers và object tạm. Ngược lại, lưu một file 200 MiB trên disk không đồng nghĩa heap tăng 200 MiB; điều này chỉ xảy ra nếu code hoặc framework đọc và giữ lượng dữ liệu tương ứng trong RAM.
+Using a **disk-backed upload** configuration does not mean uploads use `0 bytes heap`: the parser and application code still allocate metadata, stream buffers, and temporary objects. Conversely, storing a 200 MiB file on disk does not mean heap rises by 200 MiB—that happens only if code or a framework reads and holds that data in RAM.
 
-## 3. Heap, native, direct buffer và disk khác nhau như thế nào?
+## 3. How Do Heap, Native, Direct Buffers, and Disk Differ?
 
-| Vùng tài nguyên | Ví dụ phát sinh | Giới hạn/quan sát phổ biến |
+| Resource area | Examples | Common limits/observability |
 |---|---|---|
-| **Java heap** | Session attributes, cache entries, `byte[]`, object DTO, Strings | `-Xmx`, JVM memory metrics, heap dump |
-| **Metaspace/non-heap** | Class metadata, classloader, dynamic proxy | Metaspace metrics, class unloading, JVM flags |
-| **Direct/native memory** | NIO direct buffers, TLS/native libraries, allocations ngoài heap | Process RSS, BufferPoolMXBean, Native Memory Tracking khi bật |
-| **Thread stack** | Request threads, executor threads, background workers | Thread count, OS/JVM native memory, `-Xss` |
-| **Filesystem disk** | Multipart temp file, log file, persisted sessions | Disk usage, inode, disk quota |
-| **tmpfs/ephemeral memory-backed storage** | `/tmp` hoặc volume `emptyDir.medium=Memory` | tmpfs usage; có thể tính vào container memory cgroup |
-| **External storage** | Redis session, cache cluster, S3/object storage | Giới hạn và metrics của hệ thống tương ứng |
+| **Java heap** | Session attributes, cache entries, `byte[]`, DTOs, `String`s | `-Xmx`, JVM memory metrics, heap dumps |
+| **Metaspace/non-heap** | Class metadata, classloaders, dynamic proxies | Metaspace metrics, class unloading, JVM flags |
+| **Direct/native memory** | NIO direct buffers, TLS/native libraries, off-heap allocations | Process RSS, `BufferPoolMXBean`, Native Memory Tracking if enabled |
+| **Thread stacks** | Request threads, executor threads, background workers | Thread count, OS/JVM native memory, `-Xss` |
+| **Filesystem disk** | Multipart temp files, log files, persisted sessions | Disk usage, inodes, disk quotas |
+| **`tmpfs`/ephemeral memory-backed storage** | `/tmp` or `emptyDir.medium=Memory` volumes | `tmpfs` usage; can count toward container memory cgroup |
+| **External storage** | Redis sessions, cache clusters, S3/object storage | Corresponding external system limits and metrics |
 
-**`Xmx` chỉ giới hạn Java heap**, không phải toàn bộ memory footprint của tiến trình. Một Tomcat có heap thấp hơn giới hạn container vẫn có thể bị OOMKilled do direct memory, Metaspace, stacks, buffers hoặc tmpfs.
+**`-Xmx` caps only the Java heap**, not total process footprint. A Tomcat process whose heap stays below the container limit can still be `OOMKilled` due to direct memory, Metaspace, stacks, buffers, or `tmpfs`.
 
-Trong thực tế cần theo dõi ít nhất **JVM heap after-GC**, process RSS, container working set/limit và filesystem usage. Đây là những phép đo khác nhau, không được cộng/trừ tùy tiện khi chúng có vùng chồng lấp.
+In practice, monitor at least **post-GC JVM heap**, process RSS, container working set/limit, and filesystem usage. These measure distinct things and must not be casually added/subtracted where they overlap.
 
-## 4. GC root và retained memory: tại sao object còn sống?
+## 4. GC Roots and Retained Memory: Why Are Objects Still Alive?
 
-Garbage Collector giải phóng object **không còn được tham chiếu tới từ GC roots**. GC roots có thể gồm live thread stacks, static references từ class đang hoạt động, JNI handles và các nguồn khác do JVM quản lý.
+The Garbage Collector reclaims objects **no longer reachable from GC roots**. GC roots include live thread stacks, static references from active classes, JNI handles, and other JVM-managed sources.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -79,36 +79,36 @@ flowchart LR
     SESSION["HttpSession"]
     CART["CartState"]
     LIST["List<OrderLine>"]
-    IMAGES["byte[] ảnh / attachment"]
+    IMAGES["byte[] images / attachments"]
     ROOT --> MANAGER --> SESSION --> CART --> LIST --> IMAGES
 ```
 
-Nếu session còn hiệu lực và thuộc tính `cart` giữ `CartState`, toàn bộ object graph có thể vẫn sống dù request HTTP tạo nó đã kết thúc. Một số khái niệm quan trọng:
+While the session stays valid and attribute `cart` holds `CartState`, the entire object graph stays alive long after the HTTP request creating it finished. Key terms:
 
-- **Shallow size:** kích thước riêng của object.
-- **Retained size:** lượng heap sẽ có thể được giải phóng nếu object đó và các object chỉ còn sống vì nó trở nên unreachable.
-- **Allocation rate:** tốc độ tạo object mới.
-- **Live set:** lượng object còn sống qua các lần GC.
-- **Memory leak:** tài nguyên không còn hữu ích nhưng vẫn được tham chiếu; khác với cache lớn nhưng có chủ đích.
+- **Shallow size:** memory occupied by the object itself.
+- **Retained size:** heap freed if that object and all objects kept alive solely through it become unreachable.
+- **Allocation rate:** rate of new object creation.
+- **Live set:** volume of objects surviving across GCs.
+- **Memory leak:** unneeded resources still referenced; distinct from a large intentional cache.
 
-Một object `HttpSession` nông có thể nhỏ, nhưng attributes của nó kéo theo List, Map, entity graph và các mảng lớn. Vì vậy, **đếm session không đủ**; cần biết object graph của mỗi session đang giữ gì.
+A shallow `HttpSession` object looks tiny, yet its attributes can pull in `List`s, `Map`s, entity graphs, and huge arrays. Thus **counting sessions isn't enough**; know what object graph each session holds.
 
-## 5. Session, cache và upload khác nhau về vòng đời
+## 5. How Sessions, Caches, and Uploads Differ in Lifecycle
 
-| Cơ chế | Ai thường giữ tham chiếu? | Vòng đời mong đợi | Rủi ro chính |
+| Mechanism | Typical retainer | Expected lifecycle | Primary risk |
 |---|---|---|---|
-| `HttpSession` | Tomcat Session Manager | Từ khi tạo tới invalidate/expire/stop | Giữ object lâu sau request, nhân với số user |
-| Local cache | Application bean/static reference | Tới TTL/eviction/invalidate/shutdown | Tăng không giới hạn hoặc giữ key/value cũ |
-| Request upload buffer | Multipart parser / request | Trong lúc parse và xử lý request | Peak memory cao theo số upload đồng thời |
-| Upload temp file | Container/parser hoặc ứng dụng | Tới cleanup/move/expiry | Đầy disk/tmpfs, orphan files |
-| App-managed executor/ThreadLocal | Thread, shared executor, static singleton | Tới khi task hoàn tất/stop | Giữ request, session, byte[] sau request |
-| Distributed session/cache | Redis hoặc external store | Theo TTL/eviction ở nơi lưu | Tăng memory ở hệ ngoài, vẫn có local buffers |
+| `HttpSession` | Tomcat Session Manager | Creation until invalidate/expire/stop | Retaining objects long post-request, multiplied by users |
+| Local cache | Application bean/static field | Until TTL/eviction/invalidate/shutdown | Unbounded growth or retaining stale keys/values |
+| Request upload buffer | Multipart parser / request | During request parsing and handling | High memory peaks scaling with concurrent uploads |
+| Upload temp file | Container/parser or app | Until cleanup/move/expiry | Exhausting disk/`tmpfs`, orphan files |
+| App-managed executor/`ThreadLocal` | Thread, shared executor, static singleton | Until task finishes/stops | Retaining requests, sessions, `byte[]` post-request |
+| Distributed session/cache | Redis or external store | Per remote TTL/eviction | Memory pressure externally, still has local buffers |
 
-Nguy cơ thường đến từ **chồng lấp vòng đời**: upload kết thúc nhưng byte[] bị lưu vào session; cache có TTL nhưng executor giữ object trong queue; WAR bị undeploy nhưng thread của ứng dụng vẫn tham chiếu classloader cũ.
+Danger often comes from **lifecycle overlap**: an upload finishes yet its `byte[]` is stuffed into the session; a cache has a TTL yet an executor queue keeps references; a WAR undeploys yet an app thread still references the old classloader.
 
-## 6. HttpSession được tạo và giữ trong Tomcat thế nào?
+## 6. How `HttpSession` Is Created and Retained in Tomcat
 
-Một client gửi cookie session (thường là `JSESSIONID`, tùy cấu hình) để Tomcat định vị phiên HTTP. Container quản lý `HttpSession` và các attributes của nó trong một Manager gắn với web application.
+Clients pass a session cookie (commonly `JSESSIONID`, depending on config) so Tomcat locates the HTTP session. The container manages `HttpSession` and its attributes inside a Manager bound to the web application.
 
 ```mermaid
 sequenceDiagram
@@ -117,21 +117,21 @@ sequenceDiagram
     participant M as Session Manager
     participant S as HttpSession
     B->>T: GET /cart + session cookie
-    T->>M: Tìm session tương ứng
-    M-->>T: Session còn hợp lệ
+    T->>M: Find matching session
+    M-->>T: Session still valid
     T->>S: getAttribute("cart")
     S-->>T: CartState / object graph
     T-->>B: HTTP response
-    Note over M,S: Attributes vẫn được giữ sau response
+    Note over M,S: Attributes remain retained after response
 ```
 
-**Session không bị xóa khi một request kết thúc.** Nó tồn tại theo vòng đời session, có thể bao gồm các request của nhiều tab hoặc nhiều lần truy cập. Tính memory theo **số session active trong Manager**, không chỉ theo số request đang chạy.
+**Sessions are not deleted when a single request ends.** They live across the session lifetime spanning multiple tabs or visits. Budget memory by **active sessions in the Manager**, not merely active concurrent requests.
 
-Nếu request không cần tạo phiên, gọi `request.getSession(false)` thay vì `getSession()` hoặc `getSession(true)`, bởi các cách sau có thể tạo session mới khi chưa có.
+If a request should not create a session, call `request.getSession(false)` instead of `getSession()` or `getSession(true)`, as the latter create a new session if none exists.
 
-## 7. Ví dụ: lưu dữ liệu session đủ nhỏ
+## 7. Example: Keeping Session Data Small
 
-Mẫu Servlet minh họa lưu tối đa 20 mã sản phẩm, **không lưu đối tượng file hoặc toàn bộ entity graph**:
+Illustrative Servlet storing at most 20 product SKUs, **not file objects or whole entity graphs**:
 
 ```java
 import jakarta.servlet.annotation.WebServlet;
@@ -177,61 +177,61 @@ public class CartServlet extends HttpServlet {
 }
 ```
 
-Ví dụ giúp minh họa kích thước bounded, nhưng **không phải code production hoàn chỉnh**: nhiều request đồng thời cùng một session có thể race khi đọc/sửa cart; cần đồng bộ hoặc lưu trạng thái ở datastore có cơ chế versioning/transaction. API cũng phải có CSRF protection và authorization phù hợp.
+This illustrates bounded sizing, **not complete production code**: concurrent requests on the same session can race when reading/updating the cart; synchronize or persist state in a datastore with versioning/transactions. The API also requires CSRF protection and authorization.
 
-Nên lưu **ID hoặc dữ liệu tối thiểu**, thay vì một graph Hibernate/JPA `Entity` có lazy collections, JDBC `Connection`, request/response, `InputStream` hoặc `byte[]` của ảnh upload.
+Store **IDs or minimal primitives**, rather than Hibernate/JPA `Entity` graphs with lazy collections, JDBC `Connection`s, request/response objects, `InputStream`s, or uploaded image `byte[]`s.
 
-## 8. Tại sao phiên ít người dùng vẫn có thể chiếm nhiều heap?
+## 8. Why Even Few Users Can Consume Lots of Heap
 
-Một session chứa:
+A session containing:
 
 ```text
 HttpSession
   └─ userProfile
       ├─ customer object
-      ├─ List<Order> (2.000 phần tử)
+      ├─ List<Order> (2,000 elements)
       ├─ Map<ProductId, ProductDetail>
       └─ byte[] attachment (8 MiB)
 ```
 
-có thể chiếm rất nhiều heap so với một session chỉ giữ user ID và vài mã SKU. Hàng nghìn session như vậy tạo **live set** lớn, GC phải quét nhiều object và có ít chỗ cho request allocation.
+uses vastly more heap than one holding a user ID and a few SKU strings. Thousands of such sessions build a large **live set**, forcing GC to scan huge graphs and leaving scant room for request allocations.
 
-Tránh các patterns:
+Avoid patterns like:
 
-- Lưu entire search result/list theo session thay vì page/token.
-- Cache ảnh/Excel/PDF theo session “để người dùng tải lại”.
-- Lưu `HttpServletRequest` hoặc object gián tiếp giữ request buffers.
-- Đặt state transaction/JPA EntityManager trong session.
-- Lưu nhiều phiên bản DTO ở nhiều attributes mà không xóa cũ.
-- Giữ references từ session đến singleton chứa cache lớn và ngược lại theo vòng đời khó kiểm soát.
+- Storing entire search results/lists per session instead of page tokens.
+- Caching images/Excel/PDF exports in sessions "so users can re-download."
+- Storing `HttpServletRequest` or wrappers holding request buffers.
+- Putting transaction state or JPA `EntityManager`s in sessions.
+- Storing multiple DTO versions across attributes without deleting old ones.
+- Linking sessions to large singleton caches and vice versa with tangled lifecycles.
 
-Khi session hết hạn, các object chỉ thuộc session có thể trở thành unreachable. Nhưng nếu một static cache hay background task **còn giữ reference tới chúng**, GC vẫn không giải phóng được.
+When a session expires, objects owned solely by it become unreachable. Yet if a static cache or background task **still holds references to them**, GC still cannot reclaim them.
 
-## 9. Tính dung lượng session theo số phiên đang hoạt động
+## 9. Estimating Session Memory by Active Session Count
 
-Một mô hình dự toán sơ bộ:
+Rough estimation model:
 
 ```text
 Session retained heap ≈
     active sessions × retained bytes/session
   + Manager/internal structures
-  + serialization/replication overhead (nếu có)
+  + serialization/replication overhead (if enabled)
 ```
 
-Ví dụ **giả định** 30.000 sessions, trung bình mỗi session giữ 16 KiB dữ liệu có thể quy về session:
+Suppose **hypothetically** 30,000 sessions each retain 16 KiB attributable to the session:
 
 ```text
-30.000 × 16 KiB = 480.000 KiB
-                 ≈ 468,75 MiB
+30,000 × 16 KiB = 480,000 KiB
+                 ≈ 468.75 MiB
 ```
 
-Nếu mỗi session tăng lên 64 KiB, lượng dữ liệu thuộc sessions có thể lên khoảng 1,83 GiB **trước overhead**. Số đo thật có thể cao/thấp hơn vì object sharing, object headers, alignment, hash tables, retained graph và serializer buffers.
+If each session grows to 64 KiB, session data jumps to roughly 1.83 GiB **before overhead**. Actual numbers vary higher/lower due to object sharing, object headers, alignment, hash tables, retained graphs, and serializer buffers.
 
-Đừng tính retained size của nhiều session bằng cách cộng toàn bộ graph trùng references một cách mù quáng: nhiều session có thể tham chiếu cùng singleton hoặc shared object. Heap profiler có thể đánh giá retained size/dominator tree chính xác hơn.
+Do not blindly sum full object graphs across sessions if many sessions share singletons or common objects. Heap profilers compute retained sizes/dominator trees more accurately.
 
-## 10. Cấu hình session timeout và giới hạn số session
+## 10. Configuring Session Timeouts and Max Active Sessions
 
-Servlet descriptor có thể đặt session inactivity timeout:
+Servlet descriptors can set session inactivity timeouts:
 
 ```xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
@@ -243,22 +243,22 @@ Servlet descriptor có thể đặt session inactivity timeout:
 </web-app>
 ```
 
-Ở `web.xml`, giá trị `session-timeout` tính bằng **phút**. Với API:
+In `web.xml`, `session-timeout` is in **minutes**. Via API:
 
 ```java
 HttpSession session = request.getSession(false);
 if (session != null) {
-    session.setMaxInactiveInterval(20 * 60); // giây
+    session.setMaxInactiveInterval(20 * 60); // seconds
 }
 ```
 
-`setMaxInactiveInterval(int)` tính bằng **giây**, không phải phút. Thời điểm session bị dọn có thể phụ thuộc cơ chế kiểm tra expiry của container; đừng giả định mọi object được thu hồi chính xác tại mili giây timeout.
+`setMaxInactiveInterval(int)` takes **seconds**, not minutes. Actual cleanup timing depends on the container's expiration background checks; never assume objects vanish at the exact millisecond of expiry.
 
-Trong một số Tomcat Session Manager, có thuộc tính như `maxActiveSessions` để giới hạn số session active, cần đối chiếu implementation/version. Giới hạn số lượng chỉ là một hàng rào: **10.000 sessions × 1 MiB/session vẫn là một lượng heap rất lớn**.
+Some Tomcat Session Managers expose attributes like `maxActiveSessions` to cap active sessions; check your implementation/version. Capping session counts is only one guardrail: **10,000 sessions × 1 MiB/session is still huge heap pressure**.
 
-## 11. Invalidate, logout và session lifecycle
+## 11. Invalidation, Logout, and Session Lifecycle
 
-Một session có thể trở nên không còn hữu ích trước inactivity timeout, ví dụ user logout hoặc thay đổi tài khoản. Khi đó:
+A session can end before its inactivity timeout, such as on user logout or account changes:
 
 ```java
 HttpSession session = request.getSession(false);
@@ -267,23 +267,23 @@ if (session != null) {
 }
 ```
 
-`invalidate()` làm session không còn hợp lệ và unbind attributes theo hành vi Servlet container. Nó **không cam kết giải phóng ngay byte heap**: GC chỉ thu hồi object khi không còn reference sống khác.
+`invalidate()` marks the session invalid and unbinds attributes per Servlet container rules. It **does not guarantee instant heap reclamation**: GC frees objects only when no other live references remain.
 
-Cần phân biệt:
+Distinguish:
 
-- **Logout:** yêu cầu bảo mật, thường invalidate session và dọn các tài nguyên đăng nhập tương ứng.
-- **Timeout:** session không hoạt động quá hạn, bị container loại bỏ theo policy.
-- **Session ID rotation:** giảm session fixation; đổi ID không tự làm nhỏ object graph trong session.
-- **Redeploy:** Context dừng và Manager/session state được xử lý theo cấu hình persistence/cluster cụ thể.
-- **Cache invalidation:** không mặc định xảy ra cùng lúc với session invalidation.
+- **Logout:** security action, typically invalidates the session and cleans login state.
+- **Timeout:** idle session expired and removed by the container per policy.
+- **Session ID rotation:** mitigates session fixation; changing the ID does not shrink object graphs inside the session.
+- **Redeploy:** Context stops and Manager/session state is handled per persistence/cluster settings.
+- **Cache invalidation:** does not automatically run alongside session invalidation.
 
-Không log nguyên session ID hoặc đưa session token vào metrics tags. Một session token bị lộ có thể cho phép session hijacking, không chỉ gây vấn đề bộ nhớ.
+Never log raw session IDs or put session tokens in metric tags. Exposed session tokens allow session hijacking, not just memory issues.
 
-## 12. HttpSessionListener và HttpSessionBindingListener hỗ trợ gì?
+## 12. What Do `HttpSessionListener` and `HttpSessionBindingListener` Help With?
 
-Servlet API có lifecycle hooks, ví dụ `HttpSessionListener` quan sát sessionCreated/sessionDestroyed và `HttpSessionBindingListener` quan sát object được bind/unbind vào session.
+The Servlet API provides lifecycle hooks such as `HttpSessionListener` (`sessionCreated`/`sessionDestroyed`) and `HttpSessionBindingListener` (notifying objects bound/unbound to a session).
 
-Ví dụ thống kê session lifecycle:
+Session lifecycle counter example:
 
 ```java
 import jakarta.servlet.annotation.WebListener;
@@ -312,50 +312,50 @@ public class SessionCountListener implements HttpSessionListener {
 }
 ```
 
-Đây là **counter minh họa trong một webapp/classloader**, không phải authoritative distributed session count. Redeploy, restart, replication và listener registration có thể làm metric khác với toàn bộ cluster.
+This is an **illustrative per-webapp/classloader counter**, not an authoritative distributed session count. Redeploys, restarts, replication, and listener registration make it differ from cluster totals.
 
-Không thực hiện cleanup nặng hoặc truy vấn mạng blocking kéo dài trong session destruction callback. Listener cũng **không được dùng làm cơ chế duy nhất bảo đảm xóa dữ liệu ở distributed stores**; cần TTL/expiry ở nơi lưu dữ liệu.
+Never run heavy cleanup or long blocking network calls inside session destruction callbacks. Listeners must also **not be used as the sole mechanism guaranteeing cleanup in distributed stores**; configure TTL/expiry at the store itself.
 
-## 13. StandardManager, persistence và replication làm thay đổi chi phí bộ nhớ
+## 13. `StandardManager`, Persistence, and Replication Change Memory Costs
 
-Các cách quản lý session tùy Tomcat topology:
+Session management options vary by Tomcat topology:
 
-| Mô hình | Session state đặt ở đâu? | Rủi ro |
+| Model | Where does session state live? | Risks |
 |---|---|---|
-| Local in-memory Manager | Heap của webapp/container | Mất state khi node chết (trừ khi persistence hỗ trợ và được bật) |
-| Session persistence khi restart | Memory khi chạy; serialization ra storage theo cấu hình | I/O, serializability và thời gian startup/stop |
-| Cluster replication | Các node đồng bộ state theo cấu hình | Bản sao state, serialization, network và consistency |
-| Distributed session store | Redis hoặc hệ ngoài; heap giữ local objects/buffers | Network latency, cache, TTL, external memory và availability |
+| Local in-memory Manager | Webapp/container heap | State lost on node death (unless persistence supported and enabled) |
+| Session persistence across restarts | In memory when running; serialized to storage per config | I/O, serializability, and startup/stop time |
+| Cluster replication | Nodes sync state per config | Duplicate state copies, serialization, network, consistency |
+| Distributed session store | Redis or external store; heap holds local objects/buffers | Network latency, caches, TTLs, external memory, availability |
 
-Không mặc định mọi `StandardManager` triển khai/persist sessions theo cùng cách ở mọi bản Tomcat và profile runtime. Muốn biết phiên được lưu khi restart hay không, cần xem **cấu hình Manager của chính Context đó**, không suy từ việc class implements `Serializable`.
+Do not assume every `StandardManager` persists sessions identically across all Tomcat releases and runtime profiles. To know whether sessions persist across restarts, inspect the **actual Context Manager configuration**, not merely whether classes implement `Serializable`.
 
-Session replication có thể làm tăng tổng memory footprint của cluster và tạo chi phí serialization khi attributes thay đổi. Nếu cần multi-node session continuity, xem xét thiết kế data state tối thiểu, sticky routing, replication strategy hoặc external session store theo SLO, bảo mật và failover requirements.
+Session replication multiplies total cluster memory footprint and adds serialization overhead whenever attributes change. For multi-node session continuity, weigh minimal state design, sticky routing, replication strategy, or external session stores against SLO, security, and failover goals.
 
-## 14. Serializable không đồng nghĩa tiết kiệm hoặc an toàn
+## 14. `Serializable` Does Not Mean Compact or Safe
 
-Nếu session có thể được passivate, persist hoặc replicate, attributes thường cần tương thích serialization. Nhưng `implements Serializable` **không giảm kích thước object** và cũng không tự bảo đảm dữ liệu serialized sẽ an toàn để đọc lại.
+If sessions can be passivated, persisted, or replicated, attributes generally must support serialization. Yet `implements Serializable` **neither shrinks objects nor makes deserializing stored state safe**.
 
-Những rủi ro:
+Risks:
 
-- Một entity graph lớn có thể serialize nhiều dữ liệu ngoài mong đợi.
-- Một object chứa `Connection`, `Thread` hoặc stream thường không phù hợp serialize.
-- Thay đổi class definition giữa các WAR versions có thể làm restore thất bại.
-- Serialized state có thể chứa token/PII và phải bảo vệ ở nơi lưu.
-- Untrusted deserialization là bề mặt bảo mật cần kiểm soát.
-- Một thay đổi nhỏ trong cart có thể dẫn tới chi phí serialize/replicate đáng kể theo Manager policy.
+- Large entity graphs can serialize far more data than expected.
+- Objects holding `Connection`, `Thread`, or streams cannot be serialized safely.
+- Class definition changes between WAR versions can break restoration.
+- Serialized state may contain tokens/PII requiring storage encryption.
+- Untrusted deserialization is a security surface requiring strict controls.
+- Small cart updates can trigger significant serialize/replicate traffic depending on Manager settings.
 
-Nên lưu **dữ liệu nhỏ, rõ schema và ổn định theo version**, như ID, enum, flags và danh sách có giới hạn. Nếu dữ liệu cần tồn tại lâu, thường nên lưu tại database/cơ chế state chuyên dụng và chỉ giữ reference tối thiểu trong session.
+Store **compact, schema-stable values** such as IDs, enums, flags, and bounded lists. Long-lived data usually belongs in a database/dedicated state store with only minimal references in the session.
 
-## 15. Cache trong WAR có vòng đời và chủ sở hữu riêng
+## 15. Caches in a WAR Have Their Own Lifecycles and Owners
 
-Một cache local có thể xuất hiện dưới nhiều dạng:
+A local cache takes many forms:
 
-- `static Map` trong một class của webapp.
-- Bean singleton trong Spring Context.
-- Caffeine/Guava/Cache2k/ehcache tùy project.
-- Cache do ORM hoặc framework HTTP tạo.
-- In-memory lookup table, decoded template, compiled regular expressions.
-- Các local copy của distributed cache.
+- `static Map` in a webapp class.
+- Singleton bean in a Spring Context.
+- Caffeine/Guava/Cache2k/ehcache depending on the project.
+- Caches created by ORMs or HTTP frameworks.
+- In-memory lookup tables, decoded templates, compiled regexes.
+- Local near-copies of distributed caches.
 
 ```mermaid
 flowchart TB
@@ -369,13 +369,13 @@ flowchart TB
     MAP --> VALUES
 ```
 
-Cache được giữ bởi bean/static field có thể sống **tới khi application context dừng**, không chỉ đến khi HTTP request kết thúc. Nếu cache không giới hạn kích thước, mỗi key mới sẽ giữ thêm object mà GC không thể thu hồi.
+Caches held by beans/static fields live **until the application context stops**, not just until an HTTP request completes. Unbounded caches accumulate objects with every new key so GC cannot reclaim them.
 
-Cache tăng là **hành vi dự kiến** tới giới hạn cấu hình; nó chỉ thành leak nếu dữ liệu không còn hữu ích nhưng không được loại bỏ, hoặc growth vượt dự tính.
+Cache growth is **expected behavior** up to configured bounds; it becomes a leak only when obsolete data isn't evicted or growth exceeds budgets.
 
-## 16. Cạm bẫy: cache unbounded bằng ConcurrentHashMap
+## 16. Pitfall: Unbounded Cache with `ConcurrentHashMap`
 
-Ví dụ tưởng đơn giản:
+Deceptively simple example:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -390,21 +390,21 @@ public class ProductCache {
 }
 ```
 
-Nếu số SKU và tổng bytes của ảnh không bị giới hạn, `DATA` có thể tăng tới OOM. Ngoài byte arrays, mỗi key String, Map entry và object metadata cũng chiếm heap.
+If SKU count and total image bytes are unbounded, `DATA` can grow to OOM. Beyond byte arrays, every `String` key, `Map` entry node, and object header eats heap.
 
-Các rủi ro khác:
+Other risks:
 
-- User-controlled key chứa biến thể query/locale tùy ý tạo cache key explosion.
-- Dữ liệu cache theo người dùng giữ PII lâu sau logout.
-- Mỗi WAR instance có cache riêng, memory tăng theo số node.
-- Không có expiry nên dữ liệu cũ tồn tại vô thời hạn.
-- Mảng có thể được giữ bởi cả cache và session, khiến phân tích memory khó.
+- User-controlled keys carrying arbitrary query/locale variants trigger cache key explosions.
+- Per-user cached data retains PII long after logout.
+- Every WAR instance maintains its own copy, scaling memory with node count.
+- Without expiry, stale data lingers indefinitely.
+- Arrays retained by both cache and session complicate heap analysis.
 
-Giới hạn theo **số entry** có thể chưa đủ nếu một entry lớn gấp hàng nghìn lần entry khác. Với payload có kích thước khác nhau, **weight/bytes budget** thường quan trọng hơn entry count.
+Capping **entry count** alone is insufficient if one entry is thousands of times larger than another. For variable-size payloads, a **weight/byte budget** matters more than entry count.
 
-## 17. Ví dụ Caffeine: giới hạn weight và TTL
+## 17. Caffeine Example: Bounding Weight and TTL
 
-Một cache local bounded dùng Caffeine:
+Bounded local cache using Caffeine:
 
 ```java
 import com.github.benmanes.caffeine.cache.Cache;
@@ -437,30 +437,30 @@ public final class ProductImageCache {
 }
 ```
 
-Đây là mẫu có cấu trúc rõ ràng; project phải có dependency Caffeine tương thích, lifecycle bean quản lý cache và chính sách quyền truy cập ảnh.
+This shows a clean bounded pattern; the project needs a compatible Caffeine dependency, lifecycle management for shutdown, and access-control policies for images.
 
-Giới hạn **64 MiB** trong ví dụ là **tổng `value.length` theo weigher**, **không phải giới hạn heap thực tế**: keys, map nodes, class objects, GC overhead và data copies không được tính. Quyết định clone trong ví dụ tránh caller tiếp tục sửa buffer đã đưa vào cache, nhưng làm tăng allocation tạm; khi `get()` trả `byte[]` cần cân nhắc immutability hoặc defensive copy theo contract của ứng dụng.
+The **64 MiB** limit here bounds the **sum of `value.length` per the weigher**, **not actual heap usage**: keys, map nodes, class metadata, GC overhead, and copies are not counted. Cloning prevents callers from mutating cached buffers while adding temporary allocation; returning `byte[]` from `get()` warrants immutability or defensive copying depending on app contracts.
 
-Eviction và expiry có thể được thực hiện theo cơ chế bảo trì của cache, không nhất thiết thu hồi bộ nhớ đúng tại mili giây TTL kết thúc. Đừng coi `expireAfterWrite(10m)` là bảo đảm cứng rằng mọi entry sẽ biến mất ngay ở thời điểm đó.
+Eviction and expiration run via cache maintenance mechanics, not necessarily freeing memory at the exact millisecond TTL expires. Never treat `expireAfterWrite(10m)` as a hard promise that entries disappear instantly at 10 minutes.
 
-## 18. TTL, TTI, maximumSize và maximumWeight
+## 18. TTL, TTI, `maximumSize`, and `maximumWeight`
 
-| Policy | Điều kiện loại bỏ | Hợp với tình huống |
+| Policy | Eviction trigger | Best fit |
 |---|---|---|
-| TTL / expire-after-write | Quá thời gian kể từ lúc tạo/ghi | Dữ liệu cần refresh sau một khoảng |
-| TTI / expire-after-access | Không được truy cập trong một khoảng | Dữ liệu nóng cần ở lại, dữ liệu nguội tự rời |
-| Maximum size | Tổng entries vượt giới hạn | Entries có kích thước gần tương đương |
-| Maximum weight | Tổng weight vượt giới hạn | Giá trị có kích thước/chi phí khác nhau |
-| Explicit invalidation | Có thay đổi nghiệp vụ cần loại bản cũ | Giá, quyền truy cập, cấu hình thay đổi |
-| Memory-pressure eviction | Thư viện tự giảm cache khi áp lực tài nguyên | Chỉ dùng nếu thư viện và monitoring hỗ trợ |
+| TTL / `expireAfterWrite` | Time elapsed since creation/write | Data needing periodic refresh |
+| TTI / `expireAfterAccess` | Idle time since last access | Keep hot data, evict cold data |
+| Maximum size | Total entry count exceeds cap | Uniformly sized entries |
+| Maximum weight | Total weight exceeds cap | Variable-size/cost values |
+| Explicit invalidation | Business event makes cached entry stale | Prices, permissions, config updates |
+| Memory-pressure eviction | Library shrinks cache under resource stress | Use only if supported by library and monitoring |
 
-**TTL không thay thế maximum size/weight.** Trong 10 phút TTL, ứng dụng có thể nhận hàng triệu keys khác nhau và OOM trước khi những entries đầu tiên hết hạn.
+**TTL does not replace maximum size/weight.** Within a 10-minute TTL, an app can receive millions of distinct keys and OOM before early entries expire.
 
-**Maximum size không thay thế TTL.** Một cache bounded vẫn có thể giữ dữ liệu cũ nhạy cảm đến khi bị eviction hoặc application stop. Nếu policy yêu cầu xóa nhanh dữ liệu đã thu hồi quyền, cần explicit invalidation hoặc thiết kế không cache dữ liệu đó.
+**Maximum size does not replace TTL.** A bounded cache can still retain sensitive stale data until evicted or shutdown. If policy mandates immediate removal upon permission revocation, use explicit invalidation or do not cache that data.
 
-## 19. Cache stampede và dữ liệu được load nhiều lần
+## 19. Cache Stampedes and Repeated Loading
 
-Khi nhiều request cùng cần một key chưa có trong cache, chúng có thể đồng loạt gọi database hoặc dịch vụ phụ thuộc để nạp cùng dữ liệu. Đây là **cache stampede**.
+When many concurrent requests ask for a missing key, they may all query the database or downstream service simultaneously for the same data. This is a **cache stampede**.
 
 ```mermaid
 flowchart LR
@@ -476,41 +476,41 @@ flowchart LR
     CACHE --> SINGLE --> DB
 ```
 
-Phòng ngừa:
+Mitigations:
 
-1. Dùng atomic cache loading API khi phù hợp để gom các load cùng key.
-2. Giới hạn số concurrent loads tới downstream.
-3. Thêm TTL jitter để không có hàng nghìn keys hết hạn cùng lúc.
-4. Cân nhắc stale-while-revalidate cho dữ liệu được phép cũ.
-5. Đặt timeout và error caching hợp lý, không giữ exception/negative result mãi.
-6. Không tạo unbounded queue các tác vụ refresh.
-7. Theo dõi cache hit/miss/eviction và load failure/time.
+1. Use atomic cache loading APIs (`get(key, loader)`) to coalesce concurrent loads per key.
+2. Bound concurrent loads hitting downstreams.
+3. Add TTL jitter so thousands of keys don't expire simultaneously.
+4. Consider stale-while-revalidate when brief staleness is acceptable.
+5. Set timeouts and sensible negative/error handling rather than caching exceptions forever.
+6. Avoid unbounded refresh queues.
+7. Monitor cache hits/misses/evictions and load failures/durations.
 
-Cache không được thiết kế đúng có thể đồng thời **ăn heap** và làm dependency quá tải. Một cache tốt phải giảm tải đáng kể mà không đưa thêm điểm nghẽn mới.
+A poorly designed cache can **eat heap** and overload downstreams simultaneously. Good caches cut downstream load noticeably without introducing new bottlenecks.
 
-## 20. Redis/distributed cache không tự giải quyết mọi bài toán bộ nhớ
+## 20. Redis/Distributed Caches Do Not Solve Every Memory Problem
 
-Chuyển session/cache sang Redis hoặc hệ thống bên ngoài có thể giảm phần state giữ trong heap của Tomcat, nhưng chuyển vấn đề sang một nơi khác:
+Moving sessions/caches to Redis or an external system reduces heap state inside Tomcat, yet shifts considerations elsewhere:
 
-| Câu hỏi | Hệ quả cần cân nhắc |
+| Question | Consequences to evaluate |
 |---|---|
-| Redis memory có giới hạn và eviction policy gì? | Vẫn có thể OOM/evict dữ liệu quan trọng |
-| Serialization format ra sao? | CPU, allocation buffers và tương thích phiên bản |
-| Network timeout hoặc Redis down? | Request chậm, session/cache miss hoặc failover |
-| TTL của session/cache có đồng bộ nghiệp vụ? | State hết hạn quá sớm/quá muộn |
-| Có local near-cache không? | Heap Tomcat vẫn có bản sao |
-| Ai có quyền đọc dữ liệu? | PII/token, encryption và ACL |
-| Consistency khi nhiều node cập nhật? | Stale writes, conflict, invalidation |
+| What are Redis's memory limit and eviction policy? | Can still OOM or evict critical data |
+| What is the serialization format? | CPU, allocation buffers, and version compatibility |
+| What if network times out or Redis goes down? | Slow requests, session/cache misses, failover |
+| Are session/cache TTLs synced with business rules? | State expiring too early or too late |
+| Is there a local near-cache? | Tomcat heap still retains copies |
+| Who can read the stored data? | PII/tokens, encryption, and ACLs |
+| Consistency under multi-node writes? | Stale writes, conflicts, invalidation |
 
-Nếu đưa cả object graph 5 MiB vào Redis rồi deserialize ở mỗi request, Tomcat vẫn có peak heap allocation lớn và thêm latency. Cần tối ưu **kích thước state**, không chỉ đổi vị trí lưu.
+Shoving a 5 MiB object graph into Redis and deserializing it on every request still drives huge Tomcat heap allocation peaks and adds latency. Optimize **state size**, not just storage location.
 
-## 21. Upload: ba giai đoạn dễ tạo peak memory
+## 21. Uploads: Three Stages Prone to Peak Memory
 
-Một request `multipart/form-data` thường trải qua:
+A `multipart/form-data` request passes through:
 
-1. **Nhận dữ liệu qua Connector/proxy:** socket, TLS, I/O buffers; reverse proxy có thể buffering body riêng.
-2. **Parse multipart:** container/framework tạo metadata cho parts; dữ liệu file có thể được đệm trong heap hoặc ghi file tạm tùy threshold.
-3. **Code ứng dụng xử lý Part:** đọc stream, kiểm tra, copy, scan, chuyển sang storage dài hạn và dọn tài nguyên.
+1. **Receiving via Connector/proxy:** sockets, TLS, I/O buffers; reverse proxies may buffer bodies separately.
+2. **Multipart parsing:** container/framework builds part metadata; file contents may buffer on the heap or spill to temp files depending on threshold.
+3. **Application Part handling:** reading streams, validating, copying, scanning, moving to durable storage, and cleanup.
 
 ```mermaid
 flowchart LR
@@ -528,11 +528,11 @@ flowchart LR
     PARSER --> APP --> QUARANTINE
 ```
 
-Một file upload trên disk thường vẫn tạo object nhỏ trong heap; nhưng đọc lại toàn bộ file bằng `readAllBytes()` hoặc `MultipartFile.getBytes()` có thể tạo **mảng lớn thứ hai**. Nếu giữ mảng đó trong session/cache, lượng heap có thể không giảm sau request.
+A disk-backed upload still allocates small objects on the heap; yet reading the whole file back via `readAllBytes()` or `MultipartFile.getBytes()` creates a **second massive array**. Stashing that array in session/cache keeps heap high long after the request ends.
 
-## 22. @MultipartConfig: giới hạn file, request và threshold
+## 22. `@MultipartConfig`: File, Request, and Threshold Limits
 
-Servlet API cung cấp `@MultipartConfig` cho một Servlet có xử lý multipart:
+The Servlet API provides `@MultipartConfig` for Servlets handling multipart uploads:
 
 ```java
 import jakarta.servlet.annotation.MultipartConfig;
@@ -547,26 +547,26 @@ import jakarta.servlet.http.HttpServlet;
     maxRequestSize = 25L * 1024 * 1024
 )
 public class UploadServlet extends HttpServlet {
-    // doPost sẽ đọc Part và chuyển nội dung sang quarantine.
+    // doPost reads Part and streams content to quarantine.
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Thuộc tính | Ý nghĩa và lưu ý |
+| Attribute | Meaning and notes |
 |---|---|
-| `location` | Đường dẫn container dùng để lưu multipart content tạm theo implementation |
-| `fileSizeThreshold` | Ngưỡng bytes mà content được ghi ra disk thay vì giữ trong memory; 0 thường buộc dùng disk cho file content |
-| `maxFileSize` | Giới hạn bytes của **một file/part** theo semantics của Servlet multipart implementation |
-| `maxRequestSize` | Giới hạn bytes của **toàn multipart request** |
+| `location` | Directory used by the container to store temporary multipart content per implementation |
+| `fileSizeThreshold` | Byte threshold above which content spills to disk instead of memory; `0` typically forces disk staging for file parts |
+| `maxFileSize` | Byte limit for **a single file/part** per Servlet multipart implementation semantics |
+| `maxRequestSize` | Byte limit for the **entire multipart request** |
 
-**Không thể kết luận `fileSizeThreshold=0` làm bộ nhớ upload bằng 0.** Parser, request/part metadata, network/TLS buffers và code ứng dụng vẫn cấp phát memory.
+**Never assume `fileSizeThreshold=0` makes upload memory zero.** The parser, request/part metadata, network/TLS buffers, and application code still allocate memory.
 
-Các giới hạn cần được cấu hình và kiểm thử theo bản Tomcat thực tế. Một request chứa rất nhiều parts nhỏ còn có thể gây áp lực metadata/CPU, vì vậy phải kiểm tra thêm giới hạn số part/parameter hỗ trợ của Tomcat và reverse proxy.
+Configure and test limits against your exact Tomcat version. A request packed with thousands of tiny parts can still stress metadata/CPU, so also inspect Tomcat and reverse-proxy part/parameter count caps.
 
-## 23. Code upload: stream file vào vùng quarantine, không giữ byte[]
+## 23. Upload Code: Stream to Quarantine, Never Retain `byte[]`
 
-Ví dụ Servlet minh họa tránh `readAllBytes()`. Thư mục `/srv/orders/quarantine` phải được vận hành viên tạo trước, chỉ cho service account quyền cần thiết, **không phục vụ trực tiếp qua webroot**:
+Illustrative Servlet avoiding `readAllBytes()`. `/srv/orders/quarantine` must be pre-created by operations with restricted service-account permissions and **never served via webroot**:
 
 ```java
 import jakarta.servlet.ServletException;
@@ -619,8 +619,8 @@ public class UploadServlet extends HttpServlet {
                     StandardCopyOption.REPLACE_EXISTING);
             }
 
-            // Content chưa được public/execute;
-            // pipeline scan và metadata phải do hệ thống khác quản lý.
+            // Content is not yet public/executable;
+            // scan and metadata pipelines must be handled separately.
             saved = true;
             res.setStatus(HttpServletResponse.SC_CREATED);
         } finally {
@@ -638,28 +638,28 @@ public class UploadServlet extends HttpServlet {
 }
 ```
 
-**Mẫu này chỉ để học kỹ thuật giới hạn memory, không phải upload service hoàn chỉnh.** Production cần authz theo tenant, chống CSRF nếu dùng cookie, malware scan, content/type validation, metadata, quota, audit, cleanup orphan files và workflow chuyển/quản lý tệp. Nếu chỉ lưu quarantine mà không có worker/TTL cleanup, disk vẫn sẽ tăng vô hạn.
+**This sample demonstrates memory-bounding technique only, not a complete upload service.** Production requires per-tenant authz, CSRF protection if cookie-authenticated, malware scanning, content/type validation, metadata, quotas, audit logging, orphan cleanup, and file promotion workflows. Saving to quarantine without TTL/worker cleanup will still fill disk unboundedly.
 
-Code không dùng tên file do client cung cấp làm đường dẫn; `Part.getSubmittedFileName()` là dữ liệu không đáng tin, có thể gây path traversal hoặc file overwrite nếu dùng trực tiếp.
+The code intentionally avoids using client-supplied filenames in paths; `Part.getSubmittedFileName()` is untrusted input and can cause path traversal or file overwrites if used directly.
 
-## 24. getPart/getParts có thể parse trước khi code bắt đầu đọc stream
+## 24. `getPart`/`getParts` Can Parse Before Code Reads Streams
 
-Một lưu ý quan trọng với Servlet multipart API: khi gọi `request.getPart()` hoặc `getParts()`, container có thể phải **parse multipart request và tạo các parts trước khi trả control** cho ứng dụng.
+Important Servlet multipart detail: calling `request.getPart()` or `getParts()` may cause the container to **parse the multipart request and materialize parts before returning control** to application code.
 
-Do đó:
+Therefore:
 
-- Code dùng `part.getInputStream()` không đảm bảo upstream chưa buffer dữ liệu.
-- `fileSizeThreshold` quyết định đường đi của một phần content theo implementation.
-- Proxy có thể đã ghi request body vào disk **trước khi Tomcat nhìn thấy request**.
-- Có thể xuất hiện peak tmp storage tại proxy và Tomcat cùng lúc.
-- Bất kể app có đọc file hay không, việc parse có thể đã tiêu thụ tài nguyên đáng kể.
-- Multipart request vượt giới hạn có thể bị từ chối trước khi method `doPost()` xử lý bình thường.
+- Using `part.getInputStream()` does not mean upstream hasn't buffered the data.
+- `fileSizeThreshold` governs where part contents land per implementation.
+- Reverse proxies may write the request body to disk **before Tomcat even sees the request**.
+- Peak temp storage spikes can hit proxy and Tomcat simultaneously.
+- Even if app code skips reading a file, parsing may already have consumed significant resources.
+- Oversized multipart requests may be rejected before normal `doPost()` logic runs.
 
-Cần kiểm thử tổng pipeline dưới tải: browser → reverse proxy → Connector → multipart parser → Servlet → object storage. Một unit test chỉ gọi method và truyền mock `Part` không thể tái hiện memory/disk footprint của parser.
+Test the full pipeline under load: browser → reverse proxy → Connector → multipart parser → Servlet → object storage. A unit test passing a mocked `Part` never exercises real parser memory/disk footprints.
 
-## 25. Lỗi thường gặp: đọc upload vào byte[] rồi giữ trong session
+## 25. Common Mistake: Reading Uploads into `byte[]` and Storing in Session
 
-Ví dụ **không nên dùng**:
+Example **to avoid**:
 
 ```java
 Part upload = request.getPart("file");
@@ -669,116 +669,116 @@ byte[] wholeFile = upload.getInputStream().readAllBytes();
 request.getSession(true).setAttribute("avatar", wholeFile);
 ```
 
-Giả sử một ảnh/video 8 MiB, 10.000 phiên người dùng đã upload và vẫn giữ mảng trong session:
+Suppose an 8 MiB image/video is uploaded by 10,000 active sessions retaining the array:
 
 ```text
-10.000 × 8 MiB = 80.000 MiB ≈ 78,125 GiB
+10,000 × 8 MiB = 80,000 MiB ≈ 78.125 GiB
 ```
 
-Con số giả định cho thấy không thể scale theo kiểu này, chưa kể object/session overhead hoặc replication. Nếu code còn chuyển Base64, tạo String, JSON buffer hoặc nhiều bản copy để gửi xuống client, **peak allocations** có thể lớn hơn kích thước file nhiều lần.
+These hypothetical numbers clearly cannot scale, even before object/session overhead or replication. If code also Base64-encodes, builds `String`s, JSON buffers, or extra copies to serve downloads, **peak allocations** multiply several times over file size.
 
-Hướng tốt hơn:
+Better approach:
 
-- Upload file vào quarantine/object storage có giới hạn.
-- Scan/validate rồi chuyển sang storage được phê duyệt.
-- Lưu **file ID/metadata nhỏ** vào database/session nếu cần.
-- Phục vụ file bằng cơ chế download/stream có kiểm soát.
-- Xóa file tạm và có job cleanup orphaned uploads.
-- Không lưu binary payload vào session hoặc cache nếu không có memory budget rõ.
+- Upload files to bounded quarantine/object storage.
+- Scan/validate, then promote to approved storage.
+- Store **small file IDs/metadata** in database/session if needed.
+- Serve files via controlled streaming downloads.
+- Delete temp files and run orphan-upload cleanup jobs.
+- Never store binary payloads in sessions or caches without an explicit memory budget.
 
-## 26. Base64 và các phép copy làm tăng peak heap
+## 26. Base64 and Extra Copies Inflate Peak Heap
 
-Một file 12 MiB được chuyển thành Base64 sẽ lớn hơn bản gốc khoảng **4/3 về số ký tự/bytes mã hóa** (chưa tính padding, String encoding và bản sao khác). Một luồng xử lý không tối ưu có thể đồng thời giữ:
+A 12 MiB binary encoded as Base64 expands to roughly **4/3 as many encoded characters/bytes** (before padding, `String` encoding, and extra copies). Unoptimized code paths can simultaneously hold:
 
 ```text
 byte[] source upload           12 MiB
-byte[] encoded Base64          16 MiB (xấp xỉ)
-String/JSON serialization       thêm memory tùy implementation
-HTTP response buffer            thêm memory
-Multipart parser temp/buffers    thêm memory/disk
+byte[] encoded Base64          16 MiB (approx)
+String/JSON serialization      extra memory per implementation
+HTTP response buffer           extra memory
+Multipart parser temp/buffers  extra memory/disk
 ```
 
-Không dùng công thức trên để khẳng định Java String luôn chiếm 2 bytes/ký tự: cách lưu String phụ thuộc phiên bản JDK và nội dung; đây chỉ là cảnh báo **có thể tồn tại nhiều bản copy đồng thời**.
+Do not apply that ratio to claim Java `String`s always use 2 bytes/char: `String` storage varies by JDK version and contents; this simply warns that **multiple simultaneous copies can coexist**.
 
-Với file lớn, ưu tiên streaming và tránh nhét binary vào JSON/Base64 khi không bắt buộc. Nếu phải Base64, dùng stream encoder có giới hạn và đo peak memory trên bản JDK/framework thực tế.
+For large binaries, prefer streaming and avoid stuffing binary payloads into JSON/Base64 unless strictly required. If Base64 is mandatory, use bounded streaming encoders and measure peak memory on your target JDK/framework.
 
-## 27. Temp files, tmpfs, disk quota và cleanup
+## 27. Temp Files, `tmpfs`, Disk Quotas, and Cleanup
 
-Tomcat/multipart parser và ứng dụng có thể viết dữ liệu tạm vào các vị trí khác nhau:
+Tomcat, multipart parsers, and applications write temp data to several locations:
 
-- `java.io.tmpdir` hoặc thư mục tạm do container/framework cấu hình.
+- `java.io.tmpdir` or container/framework-configured temp directories.
 - `@MultipartConfig.location`.
-- `CATALINA_BASE/temp` hoặc working directory tùy thực thi.
-- Volume riêng của Pod/container.
-- Quarantine hoặc object-store staging area do ứng dụng quản lý.
+- `CATALINA_BASE/temp` or working directory depending on setup.
+- Pod/container dedicated volumes.
+- App-managed quarantine or object-store staging areas.
 
-Một file tạm 500 MiB không thuộc heap, nhưng nếu thư mục lưu là **tmpfs**, nó tiêu thụ memory-backed storage và có thể góp vào cgroup memory pressure. Nếu nằm trên persistent/ephemeral disk, rủi ro là **đầy disk/inode** và khả năng node bị evict.
+A 500 MiB temp file sits outside the Java heap, yet if written to **`tmpfs`**, it consumes memory-backed storage and drives cgroup memory pressure. If written to persistent/ephemeral disk, the risk is **disk/inode exhaustion** and node eviction.
 
-Các chính sách cần có:
+Required policies:
 
-1. Giới hạn kích thước mỗi file và toàn request.
-2. Giới hạn số upload đồng thời để tránh tích lũy đột biến.
-3. Chọn directory không public, có ACL/owner và quota riêng.
-4. Cleanup trên success, failure, client disconnect và orphan timeout.
-5. Phân biệt file tạm của container với file copy do ứng dụng tự tạo.
-6. Thu gom metrics temp space, inode và số file đang chờ.
-7. Kiểm tra quy tắc xóa của framework cụ thể, không giả định restart luôn dọn sạch.
-8. Với volume chia sẻ, bảo đảm tên file duy nhất và không overwrite file người khác.
+1. Cap per-file and total-request sizes.
+2. Cap concurrent uploads to prevent simultaneous spikes.
+3. Choose non-public directories with strict ACLs/ownership and dedicated quotas.
+4. Clean up on success, failure, client disconnect, and orphan timeouts.
+5. Distinguish container-created temp files from app-copied staging files.
+6. Monitor temp space, inodes, and pending file counts.
+7. Check exact framework deletion rules rather than assuming restarts sweep everything clean.
+8. On shared volumes, enforce unique filenames so tenants never overwrite each other.
 
-`Part.delete()` có thể yêu cầu xóa vùng lưu tạm của part; không thay thế cleanup của **file ứng dụng tự copy**. Cần quản lý cả hai vòng đời.
+`Part.delete()` requests cleanup of container part storage; it does not delete **files your app copied elsewhere**. Manage both lifecycles explicitly.
 
-## 28. Servlet multipart limits không giống Connector và proxy limits
+## 28. Servlet Multipart Limits Differ from Connector and Proxy Limits
 
-Có nhiều giới hạn khác nhau:
+Distinct limits exist across hops:
 
-| Vị trí | Loại giới hạn | Không nên nhầm |
+| Layer | Limit type | Do not confuse |
 |---|---|---|
-| Reverse proxy/ingress | Tổng request body, buffering, upload timeout | Không thay thế Servlet multipart parser limits |
-| Tomcat Connector | `maxPostSize`, `maxSwallowSize`, parameter/count limits tùy bản | `maxPostSize` không phải hard cap mọi loại request body |
-| Servlet multipart | `maxFileSize`, `maxRequestSize`, `fileSizeThreshold` | Không tự bảo vệ temp volume khỏi nhiều upload đồng thời |
-| Ứng dụng | Tenant/user quota, MIME/content validation, file count | Không thay thế socket/body parsing protection |
-| Filesystem/container | Disk bytes, inode, ephemeral-storage, tmpfs/memory limit | Không thay thế HTTP status và abuse handling |
+| Reverse proxy/ingress | Total request body, buffering, upload timeouts | Does not replace Servlet multipart parser limits |
+| Tomcat Connector | `maxPostSize`, `maxSwallowSize`, parameter/part count limits per version | `maxPostSize` is not a universal cap on every request body type |
+| Servlet multipart | `maxFileSize`, `maxRequestSize`, `fileSizeThreshold` | Does not protect temp volumes from many concurrent uploads |
+| Application | Tenant/user quotas, MIME/content validation, file counts | Does not replace socket/body parsing protection |
+| Filesystem/container | Disk bytes, inodes, ephemeral-storage, `tmpfs`/memory limit | Does not replace HTTP status codes and abuse controls |
 
-Một kịch bản an toàn cần cấu hình giới hạn **phối hợp**, test ở mỗi hop và quyết định trạng thái lỗi thích hợp, ví dụ `413 Content Too Large` cho body quá lớn khi proxy/container hỗ trợ. Không mở `maxRequestSize=-1` rồi kỳ vọng reverse proxy bảo vệ mọi đường truy cập backend: có thể có route bypass/traffic nội bộ khác.
+Safe setups align limits **across layers**, test every hop, and return proper HTTP statuses such as `413 Content Too Large` when proxy/container rules reject oversized bodies. Never set `maxRequestSize=-1` assuming a reverse proxy protects every backend route—internal routes or bypasses may exist.
 
-Trong một số Tomcat version, số parts/parameters có giới hạn riêng, tên thuộc tính khác nhau; phải kiểm tra tài liệu của Connector/parser phiên bản mục tiêu.
+Some Tomcat versions impose separate part/parameter count caps with differing attribute names; verify docs for your exact Connector/parser version.
 
-## 29. Slow upload và peak concurrency
+## 29. Slow Uploads and Peak Concurrency
 
-Giả sử cho phép 100 upload đồng thời, mỗi file 8 MiB. Nếu code đọc toàn bộ vào một `byte[]`, phần content in-memory đã có thể lên:
+Suppose 100 concurrent uploads of 8 MiB files are allowed. If code calls `readAllBytes()` into `byte[]`, in-memory content alone reaches:
 
 ```text
 100 × 8 MiB = 800 MiB
 ```
 
-Chưa tính session/cache/JVM, metadata, temporary copies và direct/native buffers. Nếu Servlet nhận upload từ client chậm, kết nối có thể giữ mở lâu hơn, tăng số request in-flight, temp files và memory cho state.
+Before accounting for sessions/caches/JVM overhead, metadata, extra copies, and direct/native buffers. Slow upload clients also hold connections open longer, multiplying in-flight requests, temp files, and state memory.
 
-Phòng vệ:
+Defenses:
 
-- Upload limit theo user/tenant/API key.
-- Giới hạn concurrency và queue, không chỉ giới hạn file size.
-- Request/body receive timeout phù hợp tại proxy và Connector.
-- Không chạy virus scan hoặc ảnh/video transcoding nặng ngay trên Tomcat request thread nếu không có bounded executor.
-- Dùng cơ chế direct-to-object-storage upload có signed short-lived URL khi kiến trúc/bảo mật phù hợp; backend chỉ giữ metadata và xác minh kết quả.
-- Với file lớn, dùng chunked/resumable upload protocol có idempotency và cleanup chặt chẽ.
-- Giữ reverse proxy và Tomcat temp directories dưới quota riêng.
+- Per-user/tenant/API-key upload limits.
+- Concurrency and queue caps, not just file-size caps.
+- Tight request/body receive timeouts at proxy and Connector.
+- Offload heavy virus scanning or image/video transcoding off Tomcat request threads onto bounded executors.
+- Use direct-to-object-storage uploads with short-lived signed URLs when architecture/security permit; let the backend store metadata and verify completion.
+- For large files, use chunked/resumable upload protocols with idempotency and strict cleanup.
+- Keep reverse proxy and Tomcat temp directories under separate quotas.
 
-Một signed upload URL cần scopes, expiry, giới hạn object name/size, integrity checks và xác minh quyền; không được coi mọi file tải trực tiếp vào bucket là an toàn để public.
+Signed upload URLs require tight scopes, short expiry, object name/size constraints, integrity checks, and authorization checks; never make direct-uploaded buckets public by default.
 
-## 30. ThreadLocal, background tasks và references giữ upload lâu
+## 30. `ThreadLocal`, Background Tasks, and References Retaining Uploads Long-Term
 
-Ngay cả khi session/cache đã có eviction, object vẫn có thể bị giữ bởi:
+Even with session/cache eviction, objects can stay pinned via:
 
 ```text
-Request thread (tái sử dụng trong pool)
+Request thread (reused in pool)
   └─ ThreadLocal value
        └─ UploadContext
             └─ byte[] / Part / HttpServletRequest
 ```
 
-Nếu `ThreadLocal.remove()` không chạy trong `finally`, worker threads sống lâu của Tomcat có thể giữ object thuộc request cũ. Điều này gây memory retention và có thể giữ **Webapp ClassLoader** sau redeploy.
+If `ThreadLocal.remove()` does not run in `finally`, long-lived Tomcat workers retain objects from old requests. This causes heap retention and can pin the **Webapp ClassLoader** across redeployments.
 
-Ví dụ:
+Example:
 
 ```java
 private static final ThreadLocal<String> REQUEST_ID =
@@ -796,13 +796,13 @@ public void executeWithRequestId(
 }
 ```
 
-Không lưu `HttpServletRequest`, `HttpSession`, `Part` hoặc mảng upload lớn vào ThreadLocal nếu không có cơ chế chặt chẽ. Với Servlet async/reactive code, ThreadLocal cũng không tự propagation đúng qua callback/thread mới.
+Never store `HttpServletRequest`, `HttpSession`, `Part`, or large upload arrays in `ThreadLocal` without airtight scoped cleanup. With Servlet async/reactive code, `ThreadLocal` does not automatically propagate across callbacks or thread hops.
 
-Background job queue cũng có thể giữ request state qua `Runnable` closure. Chỉ truyền **ID và dữ liệu nhỏ cần thiết** vào task, có bounded queue và lifecycle cleanup.
+Background job queues can also capture request state via `Runnable` closures. Pass only **IDs and minimal data** into tasks, using bounded queues and lifecycle cleanup.
 
-## 31. Webapp classloader leak sau redeploy
+## 31. Webapp Classloader Leaks After Redeploy
 
-Tomcat cấp Webapp ClassLoader riêng cho mỗi WAR/Context. Khi redeploy, classloader cũ chỉ có thể được GC thu hồi nếu không còn reference sống từ bên ngoài giữ class hoặc object của WAR cũ.
+Tomcat assigns a separate Webapp ClassLoader per WAR/Context. On redeploy, the old classloader can be reclaimed by GC only when zero live external references pin classes or objects of the old WAR.
 
 ```mermaid
 flowchart TD
@@ -814,127 +814,127 @@ flowchart TD
     COMMON --> THREAD --> LISTENER --> LOADER --> OBJECTS
 ```
 
-Nguồn giữ tham chiếu thường gặp:
+Common reference retainers:
 
-- Executor/timer thread do WAR tạo nhưng không `shutdown()`.
-- ThreadLocal value trên worker thread của container.
-- JDBC driver registration và connection pool do WAR sở hữu không được dọn.
-- Cache loader/listener/scheduler còn chạy sau Context stop.
-- Static collection trong classloader chia sẻ giữ object của WAR.
-- MBeans/listeners đã đăng ký global nhưng chưa deregister.
-- WebSocket sessions, callbacks hoặc upload tasks chưa kết thúc.
+- WAR-created executor/timer threads never shut down via `shutdown()`.
+- `ThreadLocal` values lingering on container worker threads.
+- Uncleaned JDBC driver registrations and WAR-owned connection pools.
+- Cache loaders/listeners/schedulers running past Context stop.
+- Static collections in shared classloaders holding WAR objects.
+- Globally registered MBeans/listeners never deregistered.
+- Unfinished WebSocket sessions, callbacks, or upload tasks.
 
-Dấu hiệu là mỗi lần redeploy Metaspace/class count và retained heap tăng, dù session count của WAR mới không tăng tương ứng. Cần so sánh classloader generations bằng heap dump/JFR và shutdown hooks theo framework. Không dựa hoàn toàn vào Tomcat leak warnings để kết luận mọi leak đã được xử lý.
+Symptoms: Metaspace/class counts and retained heap climb with every redeploy despite flat session counts on the new WAR. Compare classloader generations via heap dumps/JFR and verify framework shutdown hooks. Never rely solely on Tomcat leak warnings to assume all leaks are resolved.
 
-## 32. Direct ByteBuffer, Connector I/O và bộ nhớ ngoài heap
+## 32. Direct `ByteBuffer`, Connector I/O, and Off-Heap Memory
 
-Tomcat NIO Connector, HTTP/TLS và một số thư viện I/O có thể dùng vùng nhớ không nằm trực tiếp trong Java heap, ví dụ **direct byte buffers** và native allocations.
+Tomcat NIO Connectors, HTTP/TLS, and I/O libraries may allocate outside the Java heap, e.g., **direct byte buffers** and native allocations.
 
-Để phân biệt:
+To distinguish:
 
-- `ByteBuffer.allocate(...)` dùng heap buffer.
-- `ByteBuffer.allocateDirect(...)` yêu cầu direct/native memory cho nội dung buffer.
-- TLS/native libraries và thread stacks có thể tiêu thụ memory ngoài heap.
-- `-XX:MaxDirectMemorySize` liên quan giới hạn direct-buffer allocation của JVM theo semantics phiên bản, **không giới hạn mọi native allocation**.
-- BufferPoolMXBean có thể cung cấp số direct buffers và memory used/capacity; không đồng nhất với toàn bộ RSS.
-- JVM heap dump **không thể mô tả đầy đủ** native allocations và filesystem tmpfs.
+- `ByteBuffer.allocate(...)` allocates a heap buffer.
+- `ByteBuffer.allocateDirect(...)` requests direct/native memory for buffer contents.
+- TLS/native libraries and thread stacks consume off-heap memory.
+- `-XX:MaxDirectMemorySize` relates to JVM direct-buffer allocation limits per version semantics, **not all native allocations**.
+- `BufferPoolMXBean` exposes direct buffer counts and memory used/capacity; it does not equal total RSS.
+- JVM heap dumps **cannot fully capture** native allocations or `tmpfs` usage.
 
-Vì vậy nếu heap sau GC ổn định nhưng process/container memory vẫn tăng, cần điều tra direct buffers, threads, Metaspace, native libraries và tmpfs thay vì chỉ tìm Java `byte[]` trong heap dump.
+Thus when post-GC heap is stable yet process/container memory rises, investigate direct buffers, threads, Metaspace, native libraries, and `tmpfs` rather than hunting Java `byte[]` inside heap dumps alone.
 
-## 33. Heap used, heap committed, RSS và container memory limit
+## 33. Heap Used, Heap Committed, RSS, and Container Memory Limits
 
-Một tình huống vận hành:
+Operational snapshot:
 
 ```text
 Container memory limit:   2 GiB
 JVM -Xmx:                 1.4 GiB
 Heap used after GC:       0.9 GiB
 Process RSS:              1.7 GiB
-tmpfs files / page cache: thay đổi theo topology
+tmpfs files / page cache: varies by topology
 ```
 
-Các số chỉ minh họa. Process RSS bao gồm nhiều vùng resident pages của tiến trình và không phải tổng cộng của tất cả filesystem cache. Nếu một Pod có memory-backed volume, usage của volume có thể được tính trong memory cgroup theo platform, dù không phải JVM heap.
+Illustrative numbers. Process RSS spans multiple resident regions of the process and is not the sum of all filesystem caches. If a Pod uses a memory-backed volume, volume usage may charge against the container memory cgroup per platform even though it isn't JVM heap.
 
-Không dùng công thức `container limit = Xmx`. Phải dự phòng cho:
+Never use `container limit = Xmx`. Budget room for:
 
-- Metaspace, Code Cache và JIT.
-- Thread stacks và số threads/executors.
+- Metaspace, Code Cache, and JIT.
+- Thread stacks and thread/executor counts.
 - Direct/off-heap buffers, JNI/TLS/native libraries.
-- GC bookkeeping, JVM runtime allocations.
-- tmpfs volumes và những thành phần cùng cgroup.
-- Burst do upload/serialization/JSON/base64.
-- Sidecar containers nếu share giới hạn ở cấp Pod theo topology.
+- GC bookkeeping and JVM runtime allocations.
+- `tmpfs` volumes and co-located cgroup consumers.
+- Upload/serialization/JSON/Base64 bursts.
+- Sidecar containers if topology shares Pod-level limits.
 
-Khi container bị **OOMKilled**, JVM có thể không kịp ghi `java.lang.OutOfMemoryError` hoặc heap dump; kernel/container runtime đã chấm dứt process từ bên ngoài JVM. Cần kiểm tra Pod/OS events, cgroup metrics và restart reason.
+When a container is **`OOMKilled`**, the JVM may not have time to log `java.lang.OutOfMemoryError` or write a heap dump; the kernel/runtime terminates the process externally. Inspect Pod/OS events, cgroup metrics, and restart reasons.
 
-## 34. Sizing thực tế: cộng các ngân sách khác nhau
+## 34. Practical Sizing: Combining Different Budgets
 
-Giả sử một Tomcat instance có những vùng memory cần dự toán:
+Suppose a Tomcat instance has these memory demands:
 
-| Thành phần | Ước lượng minh họa |
+| Component | Illustrative estimate |
 |---|---:|
-| Sessions: 20.000 × 12 KiB retained | khoảng 234 MiB |
-| Cache weight/data + overhead | khoảng 180 MiB |
-| Request/JSON/temporary allocations | 150–300 MiB trong workload test |
-| Framework/classes/khác trong heap | 200–350 MiB |
-| Metaspace/direct/threads/native | cần đo riêng |
-| tmpfs uploads | có thể biến động mạnh, đo ngoài heap |
+| Sessions: 20,000 × 12 KiB retained | ~234 MiB |
+| Cache weight/data + overhead | ~180 MiB |
+| Request/JSON/temporary allocations | 150–300 MiB in workload tests |
+| Framework/classes/other heap items | 200–350 MiB |
+| Metaspace/direct/threads/native | measure separately |
+| `tmpfs` uploads | highly variable; measure off-heap |
 
-Đây là **capacity worksheet**, không phải phép cộng chính xác: retained graphs có thể chia sẻ objects, allocations có thể ngắn hạn, cache weight không phản ánh toàn bộ heap và off-heap không nằm trong `-Xmx`.
+This is a **capacity worksheet**, not strict addition: retained graphs may share objects, allocations may be transient, cache weights exclude full heap overhead, and off-heap sits outside `-Xmx`.
 
-Quy trình sizing nên:
+Sizing workflow:
 
-1. Đo live heap sau GC ở tải ổn định.
-2. Tăng session cardinality và cache key cardinality trong staging.
-3. Tạo upload concurrency theo workload thực tế.
-4. Đo peak heap, GC pause, RSS, tmpfs, disk, FD và HTTP p95.
-5. Đặt memory headroom đủ cho burst, deploy/redeploy và sự cố downstream.
-6. Giới hạn sessions/cache/uploads theo **budgets có thể kiểm chứng**.
-7. Cấu hình `-Xmx` và container limit theo đo lường và chính sách restart/availability.
-8. Load test lại sau khi nâng JDK, Tomcat, logging, cache library hoặc multipart config.
+1. Measure steady-state post-GC live heap.
+2. Ramp session and cache key cardinality in staging.
+3. Generate realistic concurrent uploads.
+4. Measure peak heap, GC pauses, RSS, `tmpfs`, disk, FDs, and HTTP p95.
+5. Reserve headroom for bursts, deploys/redeploys, and downstream slowdowns.
+6. Enforce **verifiable budgets** on sessions/caches/uploads.
+7. Set `-Xmx` and container limits from measurements and availability policies.
+8. Re-test after upgrading JDK, Tomcat, logging, cache libraries, or multipart settings.
 
-Không dùng một tỷ lệ Xmx/container cố định cho mọi hệ thống nếu không biết phần native và tmpfs thực tế.
+Never apply a fixed `Xmx`/container ratio across systems without measuring actual native and `tmpfs` usage.
 
-## 35. Metrics nên theo dõi để phát hiện giữ bộ nhớ
+## 35. Metrics to Monitor for Memory Retention
 
-| Nguồn | Metric cần quan sát | Hành vi đáng chú ý |
+| Source | Metric to watch | Notable behavior |
 |---|---|---|
-| JVM | Heap used/max, after-GC occupancy, GC pause | Live set tăng đều, pause dài |
-| JVM non-heap | Metaspace used, class count | Tăng sau nhiều lần redeploy |
-| OS/container | RSS, working set, memory limit, OOM events | Memory cgroup sát limit dù heap còn dư |
-| Tomcat Session Manager | Active sessions, creations, expirations, rejected sessions nếu có | Session count cao hoặc không giảm |
-| Cache library | Estimated size, weighted size, hit/miss, evictions, load duration | Keys không giới hạn, eviction không diễn ra |
-| Upload application | In-flight uploads, bytes, temp files, rejects, cleanup errors | Peak uploads hoặc orphan files tăng |
-| Temp filesystem | Bytes/inodes và quota | Disk/tmpfs gần hết |
-| Direct buffers/threads | BufferPoolMXBean, thread count, NMT | RSS tăng không tương ứng heap |
-| HTTP | Requests/s, p95/p99, 4xx/5xx, upload duration | Tải/burst trùng thời điểm memory spike |
+| JVM | Heap used/max, after-GC occupancy, GC pauses | Steady live-set growth, long pauses |
+| JVM non-heap | Metaspace used, class count | Climbing across repeated redeployments |
+| OS/container | RSS, working set, memory limit, OOM events | Cgroup memory hugging limit despite spare heap |
+| Tomcat Session Manager | Active sessions, creations, expirations, rejected sessions | High or non-dropping session counts |
+| Cache library | Estimated size, weighted size, hits/misses, evictions, load duration | Unbounded keys, eviction not running |
+| Upload application | In-flight uploads, bytes, temp files, rejects, cleanup errors | Rising peak uploads or orphan files |
+| Temp filesystem | Bytes/inodes and quotas | Disk/`tmpfs` nearing full |
+| Direct buffers/threads | `BufferPoolMXBean`, thread count, NMT | RSS climbing disproportionately to heap |
+| HTTP | Requests/s, p95/p99, 4xx/5xx, upload duration | Load bursts aligning with memory spikes |
 
-Tên metric không được bảo đảm giống nhau giữa Tomcat, Micrometer, Prometheus và framework. Một số cần instrumentation bổ sung hoặc JMX MBeans; không mặc định Tomcat export sẵn toàn bộ cache/upload metrics.
+Exact metric names differ across Tomcat, Micrometer, Prometheus, and frameworks. Some require custom instrumentation or JMX MBeans; never assume Tomcat exports every cache/upload metric automatically.
 
-**Không dùng session ID, file name, user ID hoặc request ID làm Prometheus tags**: cardinality có thể tăng không kiểm soát và còn lộ dữ liệu nhạy cảm.
+**Never use session IDs, filenames, user IDs, or request IDs as Prometheus tags**: cardinality explodes and sensitive data leaks.
 
-## 36. Dấu hiệu phân biệt leak thật và cache/session tăng hợp lệ
+## 36. Signals Distinguishing Real Leaks from Valid Session/Cache Growth
 
-| Quan sát | Khả năng | Cách xác minh |
+| Observation | Possibility | How to verify |
 |---|---|---|
-| Heap sau GC tăng cùng active sessions | Session state lớn hoặc session growth | Đo retained bytes/session, attrs, expiry |
-| Heap sau GC tăng cùng cache entries | Cache growth hoặc capacity chưa ổn định | Cache size/weight/eviction metrics |
-| Heap tăng nhanh rồi giảm sau GC | Allocation burst bình thường | GC log/JFR allocation profiling |
-| Heap không giảm dù sessions expire | Reference còn sống từ cache/thread/static | Heap dump dominator/paths to GC roots |
-| Metaspace tăng qua nhiều redeploy | Webapp ClassLoader leak | Classloader generations, threads, MBeans |
-| RSS tăng trong khi heap ổn định | Native/direct/thread/tmpfs pressure | NMT, buffer pools, cgroup metrics |
-| Disk/tmpfs tăng khi upload | Temp files chưa dọn hoặc peak concurrency | File inventory, quota, cleanup |
-| OOM xuất hiện lúc upload file lớn | `readAllBytes()`/Base64/serializer copies | Allocation profiling, code path |
-| GC pause tăng và throughput giảm | Live set lớn, allocation pressure hoặc GC config | GC telemetry, heap after-GC, CPU |
-| Chỉ một node tăng memory | Cache/session stickiness, leak hoặc version drift | So sánh node config, traffic, deployment |
+| Post-GC heap climbs with active sessions | Large session state or session growth | Measure retained bytes/session, attributes, expiry |
+| Post-GC heap climbs with cache entries | Cache growth or unreached steady cap | Cache size/weight/eviction metrics |
+| Heap jumps then drops at GC | Normal allocation burst | GC logs/JFR allocation profiling |
+| Heap stays high after sessions expire | Live refs in cache/static/threads | Heap dump dominators/paths to GC roots |
+| Metaspace climbs across redeploys | Webapp ClassLoader leak | Classloader generations, threads, MBeans |
+| RSS climbs while heap stays flat | Native/direct/thread/`tmpfs` pressure | NMT, buffer pools, cgroup metrics |
+| Disk/`tmpfs` grows during uploads | Uncleaned temp files or concurrent peaks | File inventory, quotas, cleanup logs |
+| OOM on large file uploads | `readAllBytes()`/Base64/serializer copies | Allocation profiling, code paths |
+| GC pauses rise and throughput drops | Large live-set, allocation pressure, or GC config | GC telemetry, post-GC heap, CPU |
+| Only one node climbs in memory | Cache/session stickiness, leak, or version drift | Compare node configs, traffic, deployments |
 
-Không nên kết luận “memory leak” chỉ từ việc heap usage tăng giữa hai lần GC. Java có thể mở rộng committed heap và giữ lại để tái sử dụng, trong khi live set sau GC vẫn ổn định.
+Do not call a "memory leak" merely because heap rises between two GCs. Java may expand committed heap and keep it for reuse while post-GC live-set stays flat.
 
-## 37. Công cụ chẩn đoán: jcmd, JFR, heap dump và NMT
+## 37. Diagnostic Tools: `jcmd`, JFR, Heap Dumps, and NMT
 
-Các công cụ Java có thể giúp thu thập bằng chứng trên staging hoặc production theo quy trình được phê duyệt.
+Java tools help collect evidence in staging or production under approved procedures.
 
-Lệnh quan sát JVM bằng JDK tools (ví dụ, PID là tiến trình Tomcat):
+JDK observation commands (where `PID` is the Tomcat process):
 
 ```bash
 jcmd <PID> VM.version
@@ -942,22 +942,22 @@ jcmd <PID> GC.heap_info
 jcmd <PID> Thread.print
 ```
 
-Có thể xem histogram:
+Histogram:
 
 ```bash
 jcmd <PID> GC.class_histogram
 ```
 
-Một số thao tác histogram có thể tạo pause, tăng overhead hoặc yêu cầu quyền attach; tùy JDK/flags, có biến thể khác nhau. **Không thực thi hàng loạt lên production JVM đang bị áp lực** mà chưa đánh giá tác động.
+Some histogram calls induce pauses, add overhead, or require attach privileges; behavior varies by JDK/flags. **Never run repeatedly on stressed production JVMs** without impact review.
 
-JFR cho phép ghi sự kiện allocation, GC, thread và những hoạt động JVM khác theo profile:
+JFR captures allocation, GC, thread, and JVM events per profile:
 
 ```bash
 jcmd <PID> JFR.start name=memory-check settings=profile duration=2m
 jcmd <PID> JFR.dump name=memory-check filename=/srv/diagnostics/tomcat.jfr
 ```
 
-Lệnh mẫu giả định `/srv/diagnostics` writable và JFR hoạt động trên JDK đang chạy. Việc kích hoạt JFR có overhead, cấu hình capture phải phù hợp phiên bản và độ nhạy dữ liệu.
+Commands assume `/srv/diagnostics` is writable and JFR is supported on the running JDK. JFR adds overhead; tailor capture settings to version and data sensitivity.
 
 Heap dump:
 
@@ -965,159 +965,159 @@ Heap dump:
 jcmd <PID> GC.heap_dump /srv/diagnostics/tomcat-heap.hprof
 ```
 
-**Heap dump có thể lớn, gây pause/đầy disk và chứa passwords, tokens, session data, PII.** Chỉ thu thập khi có phê duyệt, quota và quy trình bảo mật; không upload heap dump lên nơi chia sẻ công khai.
+**Heap dumps can be massive, pause the JVM, fill disks, and contain passwords, tokens, session data, and PII.** Capture only with approval, disk quota, and security controls; never upload dumps to public locations.
 
-Native Memory Tracking (NMT) cần được bật khi JVM khởi động theo cấu hình hỗ trợ, ví dụ `-XX:NativeMemoryTracking=summary`:
+Native Memory Tracking (NMT) must be enabled at JVM startup per supported flag, e.g., `-XX:NativeMemoryTracking=summary`:
 
 ```bash
 jcmd <PID> VM.native_memory summary
 ```
 
-NMT chỉ cho biết những nhóm native memory mà JVM theo dõi; không bao quát mọi native allocation của thư viện bên thứ ba hoặc tmpfs. Khi JVM chưa bật NMT từ startup, không thể giả định lệnh summary sẽ cung cấp dữ liệu cần thiết.
+NMT covers only JVM-tracked native groups; it omits third-party native allocations and `tmpfs`. If the JVM launched without NMT, do not expect `summary` to supply historical data.
 
-## 38. Phân tích heap dump: tìm retained graph thay vì chỉ đếm bytes
+## 38. Analyzing Heap Dumps: Find Retained Graphs, Not Just Byte Totals
 
-Với heap dump và công cụ phân tích như Eclipse Memory Analyzer (MAT), quy trình:
+With a heap dump and analyzer like Eclipse Memory Analyzer (MAT):
 
-1. Xác định loại object tăng: `byte[]`, `HashMap$Node`, `ArrayList`, session objects, cache entries.
-2. Xem **dominator tree** và retained sizes.
-3. Tìm **path to GC roots** cho những object lớn.
-4. Kiểm tra root là Session Manager, cache singleton, static Map, ThreadLocal, executor queue hay classloader cũ.
-5. So sánh heap dumps tại những thời điểm/tải tương đương nếu có.
-6. Đối chiếu object count với session/cache/upload metrics.
-7. Xác định object phải biến mất sau timeout/logout/eviction/redeploy nhưng vẫn còn reference ở đâu.
-8. Sửa đúng owner/lifecycle, rồi chạy lại test để xác minh live set giảm.
+1. Identify growing object types: `byte[]`, `HashMap$Node`, `ArrayList`, session objects, cache entries.
+2. Inspect the **dominator tree** and retained sizes.
+3. Trace **path to GC roots** for major retainers.
+4. Check whether the root is Session Manager, cache singleton, static `Map`, `ThreadLocal`, executor queue, or old classloader.
+5. Compare dumps taken at matched timestamps/loads when available.
+6. Correlate object counts with session/cache/upload metrics.
+7. Spot where objects meant to disappear after timeout/logout/eviction/redeploy remain referenced.
+8. Fix ownership/lifecycle, then re-test to confirm live-set drops.
 
-Ví dụ một `byte[]` 30 MiB có thể là file được upload đang xử lý hợp lệ. Chỉ gọi là leak nếu nó sống **sau khi công việc kết thúc** và không còn lý do giữ nó. Ngược lại, hàng triệu object nhỏ từ session attributes cũng có thể gây áp lực heap đáng kể dù không có một “big object” nổi bật.
+For instance, a 30 MiB `byte[]` may be an active file upload legitimately in flight. It is a leak only if it survives **after the work finishes** with no valid reason. Conversely, millions of tiny session-attribute objects can exhaust heap without any single giant object.
 
-## 39. Runbook sự cố: heap cao hoặc OOMKilled
+## 39. Incident Runbook: High Heap or `OOMKilled`
 
-Khi Tomcat gặp cảnh báo memory:
+When Tomcat triggers memory alerts:
 
-1. **Đánh giá tác động:** latency, 5xx, restart, OOM, cgroup memory và disk/tmpfs.
-2. **Phân loại nguồn:** heap GC, native/RSS, Metaspace, temp disk hay upload tmpfs.
-3. **Đối chiếu workload:** active sessions, cache entries, upload in-flight, RPS, deploy gần đây.
-4. **Kiểm tra tài nguyên còn lại:** heap headroom, disk, inode, FD, database pool, thread count.
-5. **Giảm tác động có kiểm soát:** chặn upload lớn, giới hạn concurrency, tắt feature không thiết yếu hoặc rollback bản phát hành nghi vấn.
-6. **Không xóa dữ liệu phiên/upload tùy tiện:** có thể mất giao dịch hoặc dữ liệu người dùng.
-7. **Thu thập bằng chứng an toàn:** metrics, logs, GC telemetry, JFR; heap dump nếu được phép và còn dung lượng.
-8. **Kiểm tra reference owners:** session Manager, cache, classloader, static map, ThreadLocal, executors.
-9. **Sửa lifecycle:** invalidate session hết hiệu lực, bounded cache, stream upload, cleanup temp và shutdown resources.
-10. **Triển khai canary/rolling:** quan sát heap after-GC, RSS, temp usage và OOM/restart rate.
-11. **Xác minh hồi phục:** memory ổn định khi cùng tải, cache eviction hoạt động, upload temp giảm sau requests.
-12. **Postmortem:** bổ sung capacity budgets, alerts, regression tests và quy trình giữ bằng chứng.
+1. **Assess impact:** latency, 5xx, restarts, OOMs, cgroup memory, and disk/`tmpfs`.
+2. **Classify source:** GC heap, native/RSS, Metaspace, temp disk, or upload `tmpfs`.
+3. **Correlate workload:** active sessions, cache entries, in-flight uploads, RPS, recent deploys.
+4. **Check remaining headroom:** heap, disk, inodes, FDs, DB pool, thread counts.
+5. **Mitigate safely:** block oversized uploads, cap concurrency, toggle off non-essential features, or roll back suspect releases.
+6. **Avoid recklessly deleting live session/upload data:** doing so can drop transactions or user files.
+7. **Gather safe evidence:** metrics, logs, GC telemetry, JFR; heap dump only if authorized and space allows.
+8. **Inspect reference owners:** session Manager, caches, classloaders, static maps, `ThreadLocal`s, executors.
+9. **Fix lifecycles:** invalidate expired sessions, bound caches, stream uploads, clean temp files, shut down resources.
+10. **Canary/rolling deploy:** monitor post-GC heap, RSS, temp usage, and OOM/restart rates.
+11. **Verify recovery:** memory stabilizes under matched load, cache eviction works, temp storage drops after requests.
+12. **Postmortem:** add capacity budgets, alerts, regression tests, and evidence retention rules.
 
-Một thay đổi `-Xmx` lớn hơn có thể tạm giảm OOM heap, nhưng cũng có thể **vượt memory limit của container** nếu không tăng headroom cho native/tmpfs. Không xem restart mỗi vài giờ là giải pháp chính thức cho leak.
+A larger `-Xmx` may temporarily stop heap OOMs yet **push the container over its memory limit** without headroom for native/`tmpfs`. Never rely on scheduled restarts every few hours as a permanent leak cure.
 
-## 40. Thực hành A: đo ảnh hưởng của Session
+## 40. Practice A: Measuring Session Impact
 
-**Mục tiêu:** chứng minh số session và kích thước attributes có ảnh hưởng đến live heap.
+**Goal:** demonstrate how session counts and attribute sizes drive live heap.
 
-1. Chuẩn bị Tomcat staging và một Servlet tạo session có dữ liệu **nhỏ, bounded**.
-2. Tạo một số session test với clients riêng biệt, ghi lại active sessions.
-3. Thêm một attribute giới hạn kích thước (ví dụ mảng 4 KiB) **chỉ trong môi trường thử nghiệm**.
-4. So sánh heap after-GC và session count trước/sau.
-5. Gọi logout/invalidate cho các sessions hoặc đợi timeout theo cấu hình.
-6. Quan sát sau khi GC chạy tự nhiên và session manager cleanup; không mặc định memory giảm tức thì.
-7. Thêm static cache tham chiếu thử nghiệm để quan sát objects còn sống sau invalidate, rồi cleanup.
-8. Kiểm tra Webapp ClassLoader khi redeploy một vài lần trên staging.
-9. Lưu số đo và giải thích chênh lệch do GC, object graph sharing và memory committed.
+1. Prepare staging Tomcat with a Servlet creating sessions holding **small, bounded** test data.
+2. Create test sessions from distinct clients and record active session counts.
+3. Add a bounded attribute (e.g., a 4 KiB array) **strictly in the test environment**.
+4. Compare post-GC heap and session count before/after.
+5. Call logout/invalidate on sessions or wait for configured expiry.
+6. Observe after natural GC and session-manager cleanup; do not expect instant byte drops.
+7. Add a test static cache reference to observe objects surviving invalidation, then clean up.
+8. Check `Webapp ClassLoader` across several staging redeployments.
+9. Record measurements and explain gaps from GC timing, graph sharing, and committed memory.
 
-Không dùng dữ liệu tài khoản thật, token hoặc PII trong heap test.
+Never use real accounts, tokens, or PII in heap tests.
 
-## 41. Thực hành B: cache bounded và cache stampede
+## 41. Practice B: Bounded Caches and Cache Stampedes
 
-**Mục tiêu:** chứng minh growth không giới hạn khác với eviction có kiểm soát.
+**Goal:** contrast unbounded growth against controlled eviction.
 
-1. Tạo cache unbounded nhỏ trên staging, nạp một tập keys giả và đo heap/entry count.
-2. Thay bằng cache bounded theo `maximumWeight` hoặc `maximumSize`.
-3. Nạp nhiều keys mới, quan sát cache weight/estimatedSize và eviction count.
-4. Test nhiều request cùng truy cập một key chưa có để quan sát số lần gọi loader.
-5. Sử dụng single-flight/atomic loading hoặc concurrency limit rồi đo số lần nạp lại.
-6. Thử TTL ngắn; xác minh expiry qua thao tác truy cập/maintenance của cache.
-7. Kiểm tra không có user ID/file name/raw URL nằm trong metric tags.
-8. Dừng/redeploy ứng dụng và xác minh cache/executor được cleanup.
-9. Ghi lại hit rate, load latency, maximum observed heap và các trade-off.
+1. Build a small unbounded cache in staging, populate dummy keys, and measure heap/entry count.
+2. Swap to a cache bounded by `maximumWeight` or `maximumSize`.
+3. Insert many new keys and monitor cache weight/`estimatedSize` and evictions.
+4. Send concurrent requests for one missing key to observe loader invocations.
+5. Add single-flight/atomic loading or concurrency caps and measure reload count.
+6. Test short TTLs; verify expiration via cache access/maintenance.
+7. Verify no user IDs/filenames/raw URLs appear in metric tags.
+8. Stop/redeploy the app and verify cache/executor cleanup.
+9. Document hit rates, load latency, peak observed heap, and trade-offs.
 
-Không tạo unbounded Map với hàng triệu entries trên máy dùng chung; tăng tải từ từ và có giới hạn dừng.
+Never load millions of entries into an unbounded `Map` on shared machines; ramp gently with explicit stop caps.
 
-## 42. Thực hành C: upload lớn mà không tăng heap tương ứng
+## 42. Practice C: Large Uploads Without Proportional Heap Growth
 
-**Mục tiêu:** phân biệt file tạm, heap buffer và concurrency.
+**Goal:** distinguish temp files, heap buffers, and concurrency.
 
-1. Chuẩn bị staging với quota temp directory và quarantine volume riêng.
-2. Triển khai Servlet `@MultipartConfig` có giới hạn file/request.
-3. Upload file 1 MiB, 8 MiB và file vượt giới hạn; ghi HTTP status và memory.
-4. Kiểm tra `getPart()` tạo temp file ở đâu, không chỉ quan sát controller code.
-5. So sánh xử lý bằng streaming với một implementation test dùng `readAllBytes()` (không đưa implementation thứ hai lên production).
-6. Thử 5, 20, 50 uploads đồng thời **trong quota staging**; theo dõi heap, RSS, temp bytes, FD và p95.
-7. Thử client disconnect hoặc lỗi I/O giữa chừng, xác minh temp files được dọn.
-8. Nếu dùng tmpfs, xem memory cgroup; nếu dùng disk, xem disk bytes/inodes.
-9. Thử parser vượt `maxRequestSize` và quan sát lỗi tại đúng tầng.
-10. Dùng lifecycle cleanup và orphan cleanup policy; xác nhận không còn file tạm sau test.
-11. Không public file quarantine chưa scan và không dùng submitted filename làm disk path.
-12. Khôi phục config và lập báo cáo peak resources theo concurrency.
+1. Prepare staging with dedicated temp directory quotas and quarantine volume.
+2. Deploy a `@MultipartConfig` Servlet capping file and request sizes.
+3. Upload 1 MiB, 8 MiB, and over-limit files; record HTTP statuses and memory.
+4. Check where `getPart()` writes temp files rather than just reading controller code.
+5. Compare streaming handling against a test implementation using `readAllBytes()` (never ship the latter to production).
+6. Test 5, 20, 50 concurrent uploads **within staging quotas**; track heap, RSS, temp bytes, FDs, and p95.
+7. Simulate client disconnects or mid-stream I/O errors; verify temp files are cleaned up.
+8. If using `tmpfs`, watch cgroup memory; if using disk, watch disk bytes/inodes.
+9. Test exceeding `maxRequestSize` and verify which layer rejects it.
+10. Apply lifecycle cleanup and orphan cleanup; confirm zero temp files remain afterward.
+11. Never expose unscanned quarantine files or use submitted filenames as disk paths.
+12. Restore configs and write a peak-resource report by concurrency.
 
-Việc tải file thử nghiệm phải được phê duyệt; tránh làm đầy storage chung và tránh chạy trên production.
+Test uploads require approval; avoid filling shared storage and never run against production.
 
-## 43. Troubleshooting theo triệu chứng
+## 43. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xác minh |
+| Symptom | Common causes | Verification steps |
 |---|---|---|
-| Heap used tăng cùng sessions | Session attributes lớn hoặc inactivity timeout quá dài | Session count, retained attrs |
-| User logout nhưng heap không giảm | GC chưa chạy hoặc object còn trong cache/static/thread | Paths to GC roots |
-| Heap tăng liên tục sau mỗi redeploy | Webapp ClassLoader/leak từ threads/listeners/driver | Classloaders, Metaspace, JFR/dump |
-| GC pause tăng, HTTP p99 cao | Live set/allocations lớn, heap sizing hoặc GC pressure | GC telemetry, heap after-GC |
-| RSS tăng nhưng heap ổn định | Direct buffers, threads, native libs, tmpfs | BufferPoolMXBean, NMT, cgroup metrics |
-| Pod OOMKilled, không có Java OOME | Cgroup limit bị vượt, kernel kill JVM | Pod events, RSS/tmpfs, limit |
-| Upload nhỏ OK, file lớn OOME | `readAllBytes()`, Base64 hoặc nhiều copies | Allocation profiling, servlet code |
-| Upload trả 413 | Proxy/Servlet multipart limits chặn request | Xem tầng trả lỗi và cấu hình |
-| Upload chậm làm nghẽn Tomcat | Too many in-flight requests, parser/disk/scan | Concurrency, proxy, thread dump |
-| Temp directory đầy | Multipart files orphan, quota thiếu | Disk/inode, cleanup logs |
-| Cấu hình threshold=0 nhưng heap vẫn tăng | Metadata/buffers/ứng dụng copy payload | Heap allocations, code path |
-| Cache memory không giảm sau TTL | Eviction maintenance chưa chạy hoặc reference khác giữ value | Cache stats, heap roots |
-| Cache hit rate thấp, DB overload | Cache stampede, key design sai, TTL đồng loạt | Load count, misses, DB RPS |
-| Memory tăng theo tenants | Cache/session keys không giới hạn cardinality | Per-tenant budgets/quota |
-| Redis đã dùng nhưng Tomcat vẫn OOM | Local cache/serialization buffer/near-cache | Heap dump, buffers, Redis client |
-| Dọn file nhưng disk không giảm | File descriptor còn mở hoặc filesystem snapshot | File handles, storage quota |
-| Không thấy Tomcat session metrics | Manager/MBean/binder chưa bật hoặc khác phiên bản | JMX/config/monitoring integration |
-| Tăng Xmx rồi Pod lại OOMKilled | Thiếu headroom cho native/tmpfs | Container limit và process memory |
-| Session replication làm băng thông/heap tăng | Attributes lớn, nhiều bản sao và serialization | Cluster Manager metrics, network |
+| Heap used climbs with sessions | Oversized session attributes or long inactivity timeouts | Session count, retained attributes |
+| User logs out yet heap stays high | GC hasn't run or cache/static/thread retains object | Paths to GC roots |
+| Heap climbs steadily across redeploys | Webapp ClassLoader/thread/listener/driver leaks | Classloaders, Metaspace, JFR/dumps |
+| Rising GC pauses, high HTTP p99 | Large live-set/allocations, heap sizing, or GC pressure | GC telemetry, post-GC heap |
+| RSS climbs while heap stays flat | Direct buffers, threads, native libs, `tmpfs` | `BufferPoolMXBean`, NMT, cgroup metrics |
+| Pod `OOMKilled`, no Java OOME | Cgroup limit breached, kernel killed JVM | Pod events, RSS/`tmpfs`, limits |
+| Small uploads OK, big files OOME | `readAllBytes()`, Base64, or multiple copies | Allocation profiling, servlet code |
+| Upload returns 413 | Proxy/Servlet multipart caps blocked request | Identify returning layer and config |
+| Slow uploads stall Tomcat | Excess in-flight requests, parser/disk/scan bottlenecks | Concurrency, proxy, thread dumps |
+| Temp directory full | Orphan multipart files, missing quotas | Disk/inodes, cleanup logs |
+| `threshold=0` yet heap still rises | Metadata/buffers/app copying payloads | Heap allocations, code paths |
+| Cache memory ignores TTL | Eviction maintenance hasn't run or external refs hold values | Cache stats, heap roots |
+| Low cache hit rate, DB overloaded | Cache stampede, poor keys, synchronized TTL expiry | Load counts, misses, DB RPS |
+| Memory grows with tenants | Unbounded cache/session key cardinality | Per-tenant budgets/quotas |
+| Using Redis yet Tomcat still OOMs | Local near-cache/serialization buffers | Heap dump, buffers, Redis client |
+| Deleted files yet disk stays full | Open file descriptors or filesystem snapshots | Open file handles, storage quotas |
+| Tomcat session metrics missing | Manager/MBean/binder disabled or version mismatch | JMX/config/monitoring setup |
+| Raised `-Xmx` then Pod `OOMKilled` | Starved native/`tmpfs` headroom | Container limit and process memory |
+| Session replication spikes bandwidth/heap | Large attributes, extra copies, serialization overhead | Cluster Manager metrics, network |
 
-Không thay đổi đồng thời session timeout, cache policy, Xmx, upload threshold và proxy limits khi chưa biết tác động. Chọn một giả thuyết có thể đo, sửa có kiểm soát và xác minh sau triển khai.
+Never change session timeout, cache policy, `-Xmx`, upload threshold, and proxy limits all at once without knowing individual impact. Test one measurable hypothesis at a time and verify post-deploy.
 
-## 44. Checklist production: Session, cache và upload
+## 44. Production Checklist: Sessions, Caches, and Uploads
 
-- [ ] Phân biệt heap, Metaspace, direct/native, thread stacks, disk và tmpfs.
-- [ ] Theo dõi heap after-GC và RSS/container memory, không chỉ heap used tức thời.
-- [ ] Session attributes giữ dữ liệu nhỏ, không giữ file bytes hoặc toàn bộ entity graph.
-- [ ] Route không cần session dùng `getSession(false)` để tránh tạo phiên không cần thiết.
-- [ ] Session timeout và invalidate/logout được kiểm thử đúng đơn vị.
-- [ ] Session Manager/replication/persistence được thiết kế theo footprint và failover.
-- [ ] Không xem `Serializable` là cơ chế giảm memory hay bảo mật dữ liệu.
-- [ ] Có giới hạn active sessions và chính sách chống session abuse khi phù hợp.
-- [ ] Cache local bounded theo size/weight, có TTL/TTI và explicit invalidation.
-- [ ] Cache memory budget tính cả keys, metadata, copies và một phần headroom.
-- [ ] Không dùng raw URL, token hoặc user-controlled unbounded key vô tình làm cache phình.
-- [ ] Có cache hit/miss/eviction/load-failure metrics và chống stampede.
-- [ ] Biết external cache/session store vẫn có TTL, cost, network và security risks.
-- [ ] Upload có giới hạn per-file, toàn request, số part và concurrency.
-- [ ] Multipart temp directory/quarantine không public, có ACL/quota/retention rõ.
-- [ ] Dùng streams/chunking thay `readAllBytes()` cho file lớn.
-- [ ] Không lưu `Part`, `InputStream` hoặc `byte[]` upload trong session/static cache.
-- [ ] Tránh Base64/JSON copies cho binary lớn khi không cần thiết.
-- [ ] Có cleanup file tạm của parser và file ứng dụng tự tạo, kể cả lỗi/disconnect.
-- [ ] Không dùng client filename để tạo đường dẫn storage.
-- [ ] Có malware scan/content validation/tenant quota trước khi public file.
-- [ ] Phân biệt reverse proxy, Connector và Servlet multipart limits.
-- [ ] ThreadLocal, executor, listeners, cache và connections được dọn khi undeploy.
-- [ ] Có kiểm tra classloader generations và Metaspace sau nhiều lần redeploy.
-- [ ] Xmx và container limit có headroom cho native/direct/threads/tmpfs.
-- [ ] Theo dõi active sessions, cache weight, upload in-flight và temp bytes/inodes.
-- [ ] Heap dump/JFR có nơi lưu an toàn, quota và quy trình phê duyệt truy cập.
-- [ ] Có cảnh báo OOM events, GC pause, RSS pressure, disk/tmpfs quota và cleanup failures.
-- [ ] Test tải tăng dần với session count, cache cardinality và upload concurrency thực tế.
-- [ ] Không mặc định tăng Xmx là cách sửa cuối cùng khi memory tăng.
-- [ ] Có runbook phân loại heap/native/disk, rollback và kiểm chứng sau khi sửa.
+- [ ] Distinguished heap, Metaspace, direct/native, thread stacks, disk, and `tmpfs`.
+- [ ] Monitored post-GC heap and RSS/container memory rather than instantaneous heap used alone.
+- [ ] Kept session attributes tiny without file bytes or entire entity graphs.
+- [ ] Used `getSession(false)` on routes not needing sessions to prevent unnecessary session creation.
+- [ ] Verified session timeout units and logout/invalidation logic.
+- [ ] Sized session Manager/replication/persistence for footprint and failover.
+- [ ] Treated `Serializable` neither as memory compression nor data security.
+- [ ] Bounded active sessions and defended against session-creation abuse where needed.
+- [ ] Bounded local caches by size/weight with TTL/TTI and explicit invalidation.
+- [ ] Included keys, metadata, copies, and headroom in cache memory budgets.
+- [ ] Prevented raw URLs, tokens, or unbounded user inputs from inflating cache keys.
+- [ ] Tracked cache hit/miss/eviction/load-failure metrics and guarded against stampedes.
+- [ ] Accounted for TTL, cost, network, and security risks in external caches/session stores.
+- [ ] Bounded uploads per-file, per-request, part count, and concurrency.
+- [ ] Isolated multipart temp/quarantine directories outside public webroots with ACLs/quotas/retention.
+- [ ] Streamed/chunked large files instead of calling `readAllBytes()`.
+- [ ] Kept `Part`, `InputStream`, and uploaded `byte[]` out of sessions and static caches.
+- [ ] Avoided redundant Base64/JSON copies for large binaries.
+- [ ] Cleaned up both parser temp files and app-copied files on errors/disconnects.
+- [ ] Never used client-submitted filenames to build storage paths.
+- [ ] Enforced malware scanning, content validation, and tenant quotas before publishing files.
+- [ ] Aligned limits across reverse proxy, Connector, and Servlet multipart configs.
+- [ ] Cleaned up `ThreadLocal`, executors, listeners, caches, and connections on undeploy.
+- [ ] Checked classloader generations and Metaspace across multiple redeployments.
+- [ ] Reserved native/direct/thread/`tmpfs` headroom between `-Xmx` and container limits.
+- [ ] Monitored active sessions, cache weight, in-flight uploads, and temp bytes/inodes.
+- [ ] Secured heap dumps/JFR with quotas, access approvals, and retention.
+- [ ] Alerted on OOM events, GC pauses, RSS pressure, disk/`tmpfs` quotas, and cleanup errors.
+- [ ] Load-tested scaling session counts, cache cardinality, and concurrent uploads.
+- [ ] Refrained from treating `-Xmx` increases as the default cure for rising memory.
+- [ ] Maintained a runbook separating heap/native/disk incidents with rollback and verification.
 
-**Session giữ trạng thái người dùng giữa nhiều request; cache giữ dữ liệu để tái sử dụng; upload giữ content và buffers trong quá trình truyền/parse/xử lý.** Cả ba có thể tiêu thụ lượng tài nguyên rất lớn nếu **số lượng × kích thước × thời gian tồn tại** không có giới hạn. Trong Tomcat production, biện pháp cốt lõi là **giữ session nhỏ, cache bounded, upload streaming với quota và cleanup, hiểu GC roots, phân biệt heap với native/tmpfs và giám sát theo workload thật**. Khi đo được đúng vùng đang giữ bộ nhớ, đội vận hành mới có thể xử lý nguyên nhân thay vì chỉ tăng `-Xmx` rồi chờ sự cố tái diễn.
+**Sessions retain user state across requests; caches retain reusable data; uploads retain content and buffers during transfer/parsing/processing.** All three can consume massive resources if **count × size × lifetime** goes unbounded. In Tomcat production, the core defense is **small sessions, bounded caches, streamed uploads with quotas and cleanup, understanding GC roots, separating heap from native/`tmpfs`, and monitoring real workloads**. Once you measure exactly which region holds memory, operations can eliminate the root cause instead of bumping `-Xmx` and waiting for the next outage.

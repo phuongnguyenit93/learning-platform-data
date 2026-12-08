@@ -1,14 +1,14 @@
-# Lời gọi hàm, khung ngăn xếp và quy ước gọi hàm
+# Function Calls, Stack Frames, and Calling Conventions
 
-Khi một chương trình gọi hàm, CPU phải biết chuyển đến mã lệnh nào, truyền đối số ở đâu, lưu địa chỉ quay về và nhận kết quả bằng cách nào. Nếu hàm gọi một hàm khác, rồi hàm đó tiếp tục gọi hàm thứ ba, mỗi lần gọi cần có trạng thái thực thi riêng để khi quay về chương trình tiếp tục đúng vị trí.
+When a program calls a function, the CPU must know which instructions to jump to, where arguments are passed, where to save the return address, and how to receive the result. If a function calls another function, and that function calls a third, each call needs its own execution state so that upon returning, the program continues from the exact right point.
 
-Hệ thống dùng **ngăn xếp lời gọi (call stack)** và **khung ngăn xếp (stack frame)** để quản lý phần lớn trạng thái này. **Quy ước gọi hàm (calling convention)** quy định cách bên gọi và bên được gọi trao đổi đối số, giá trị trả về, thanh ghi, vùng stack và cách bảo toàn trạng thái. Các quy tắc này là một phần của **Application Binary Interface (ABI)**, giúp mã được biên dịch từ các thành phần khác nhau có thể gọi lẫn nhau.
+Systems use the **call stack** and **stack frames** to manage most of this state. A **calling convention** specifies how the caller and callee exchange arguments, return values, registers, stack space, and how state is preserved. These rules are part of the **Application Binary Interface (ABI)**, enabling code compiled from separate components to call one another properly.
 
-Bài học này đi từ lệnh gọi và quay về, cấu trúc stack frame, prologue/epilogue đến các quy ước phổ biến trên x86-64 System V, Windows x64 và AArch64. Qua ví dụ hợp ngữ, người học sẽ hiểu vì sao cùng một hàm C có thể được biên dịch thành mã khác nhau trên các nền tảng, cách debugger lần theo lời gọi và những lỗi có thể xảy ra khi vi phạm ABI.
+This lesson moves from call and return instructions, stack frame layout, and prologue/epilogue to common conventions on x86-64 System V, Windows x64, and AArch64. Through assembly examples, learners will understand why the same C function can be compiled into different code across platforms, how a debugger traces calls, and what bugs can occur when violating the ABI.
 
-## 1. Vì sao cần quy ước gọi hàm?
+## 1. Why do we need a calling convention?
 
-Một chương trình thường được chia thành các hàm để tái sử dụng mã, chia trách nhiệm và kiểm soát độ phức tạp. Ví dụ:
+A program is typically split into functions to reuse code, separate responsibilities, and control complexity. Example:
 
 ~~~c
 long add(long a, long b) {
@@ -21,57 +21,57 @@ int main(void) {
 }
 ~~~
 
-Khi main gọi add, CPU cần thực hiện một chuỗi công việc:
+When `main` calls `add`, the CPU must perform a sequence of steps:
 
-1. Đặt các đối số vào vị trí mà hàm add mong đợi.
-2. Lưu địa chỉ của lệnh tiếp theo trong main.
-3. Chuyển luồng điều khiển đến phần mã của add.
-4. Cho phép add sử dụng thanh ghi và vùng nhớ theo quy tắc đã thống nhất.
-5. Đặt giá trị trả về vào vị trí quy định.
-6. Khôi phục trạng thái cần thiết và quay về địa chỉ đã lưu.
+1. Place arguments where `add` expects them.
+2. Save the address of the next instruction in `main`.
+3. Transfer control flow to the code of `add`.
+4. Allow `add` to use registers and memory according to agreed rules.
+5. Place the return value in the designated location.
+6. Restore necessary state and return to the saved address.
 
-Nếu compiler của main và compiler của add không thống nhất vị trí đối số hoặc thanh ghi cần bảo toàn, hàm có thể nhận sai dữ liệu hoặc làm hỏng trạng thái của bên gọi.
+If the compiler of `main` and the compiler of `add` do not agree on where arguments live or which registers must be preserved, the function may receive wrong data or corrupt the caller's state.
 
-Calling convention giải quyết vấn đề đó bằng một hợp đồng nhị phân. Nó không chỉ là cú pháp của ngôn ngữ lập trình; nó quyết định cách các thành phần đã biên dịch giao tiếp ở mức máy.
+A calling convention solves this problem with a binary contract. It is not merely programming-language syntax; it determines how compiled components communicate at the machine level.
 
-## 2. Lệnh gọi và lệnh quay về
+## 2. Call and return instructions
 
-### 2.1. Lời gọi hàm trên x86
+### 2.1. Function calls on x86
 
-Trên x86 và x86-64, lệnh CALL thường thực hiện hai việc:
+On x86 and x86-64, the CALL instruction typically performs two actions:
 
-- Đẩy địa chỉ lệnh tiếp theo (return address) lên stack.
-- Chuyển instruction pointer đến địa chỉ của hàm được gọi.
+- Pushes the address of the next instruction (the return address) onto the stack.
+- Jumps the instruction pointer to the address of the called function.
 
-Lệnh RET lấy địa chỉ quay về từ stack rồi chuyển điều khiển đến địa chỉ đó.
+The RET instruction pops the return address from the stack and transfers control to that address.
 
-Mô hình:
+Model:
 
     Caller                         Callee
       |                               |
-      | chuẩn bị đối số               |
+      | prepare arguments             |
       | CALL function                 |
       |------------------------------>|
-      |         CPU lưu return address|
-      |                               | thực hiện hàm
+      |     CPU saves return address  |
+      |                               | execute function
       |                               |
       |<------------------------------|
-      | RET: lấy return address       |
-      | tiếp tục lệnh sau CALL        |
+      | RET: pop return address       |
+      | resume instruction after CALL |
 
-CALL không tự hiểu ý nghĩa của đối số hay kiểu dữ liệu. Nó chỉ điều khiển luồng thực thi và lưu địa chỉ quay về. Việc truyền đối số và trả kết quả do calling convention quy định.
+CALL does not understand the meaning or data types of arguments on its own. It only controls execution flow and saves the return address. Passing arguments and returning results are defined by the calling convention.
 
-### 2.2. Lệnh gọi trên AArch64
+### 2.2. Function calls on AArch64
 
-Trên AArch64, lệnh BL (Branch with Link) chuyển đến hàm và lưu địa chỉ quay về trong thanh ghi link register x30 (LR). Lệnh RET thường dùng LR để quay về.
+On AArch64, the BL (Branch with Link) instruction jumps to the function and saves the return address in the link register x30 (LR). The RET instruction normally uses LR to return.
 
-Vì địa chỉ quay về nằm trong thanh ghi thay vì tự động được đẩy lên stack như CALL trên x86, một hàm AArch64 gọi tiếp hàm khác thường phải lưu LR nếu còn cần quay về caller ban đầu. Thông thường LR được lưu trong stack frame của hàm không phải leaf.
+Because the return address sits in a register rather than being automatically pushed onto the stack like CALL on x86, an AArch64 function that calls another function generally must save LR if it still needs to return to its original caller. Usually LR is saved in the stack frame of a non-leaf function.
 
-Đây là khác biệt quan trọng giữa kiến trúc tập lệnh. Khái niệm lời gọi hàm giống nhau, nhưng cơ chế phần cứng và quy ước ABI có thể khác nhau.
+This is an important difference between instruction set architectures. The concept of a function call is the same, but the hardware mechanism and ABI rules can differ.
 
-## 3. Call stack và thứ tự lời gọi hàm
+## 3. The call stack and function call order
 
-**Call stack** là vùng stack được dùng để quản lý các lần gọi hàm đang hoạt động. Khi hàm A gọi B, rồi B gọi C, trạng thái các lần gọi được xếp theo thứ tự lồng nhau:
+The **call stack** is the stack region used to manage active function calls. When function A calls B, and B calls C, the state of each call is stacked in nested order:
 
     main()
       |
@@ -81,98 +81,98 @@ Vì địa chỉ quay về nằm trong thanh ghi thay vì tự động được 
                     |
                     +--> C()
 
-Khi C kết thúc, chương trình quay về B. Khi B kết thúc, chương trình quay về A. Cuối cùng A quay về main. Thứ tự này tuân theo nguyên tắc vào sau, ra trước (LIFO).
+When C finishes, execution returns to B. When B finishes, execution returns to A. Finally A returns to `main`. This order follows the last-in, first-out (LIFO) principle.
 
-Mỗi lần gọi hàm có thể tạo một **activation record** (bản ghi kích hoạt), thường được biểu diễn bằng stack frame. Frame chứa hoặc tham chiếu đến thông tin cần để lần gọi đó tiếp tục và kết thúc đúng cách.
+Each function invocation can create an **activation record**, typically represented by a stack frame. The frame contains or references the information needed for that invocation to continue and finish properly.
 
-Một stack frame có thể chứa:
+A stack frame may contain:
 
-- Địa chỉ quay về hoặc thông tin liên kết để tìm địa chỉ quay về.
-- Thanh ghi callee-saved mà hàm cần sử dụng và phải khôi phục.
-- Biến cục bộ cần đặt trên stack.
-- Vùng tạm (spill slots) khi compiler cần lưu giá trị thanh ghi.
-- Đối số được truyền qua stack nếu ABI yêu cầu.
-- Vùng căn chỉnh hoặc vùng phục vụ lời gọi hàm khác.
+- The return address or link information to locate the return address.
+- Callee-saved registers that the function uses and must restore.
+- Local variables that need to reside on the stack.
+- Temporary space (spill slots) when the compiler needs to save register values.
+- Arguments passed on the stack if required by the ABI.
+- Alignment padding or space for outgoing calls to other functions.
 
-Không phải hàm nào cũng cần cấp một frame có đầy đủ các thành phần trên. Hàm đơn giản có thể không dùng stack frame rõ ràng; compiler có thể giữ biến trong thanh ghi hoặc tối ưu bỏ frame pointer.
+Not every function needs to allocate a frame with all these components. Simple functions may not use an explicit stack frame; the compiler may keep variables in registers or omit the frame pointer as an optimization.
 
-### 3.1. Stack thường phát triển theo hướng nào?
+### 3.1. Which direction does the stack usually grow?
 
-Trên nhiều kiến trúc phổ biến như x86-64 và AArch64, stack của một luồng thường phát triển về phía địa chỉ thấp hơn: thao tác cấp thêm vùng stack làm stack pointer giảm. Tuy nhiên, đây không phải quy luật bắt buộc cho mọi kiến trúc.
+On many common architectures such as x86-64 and AArch64, a thread's stack usually grows toward lower addresses: allocating additional stack space decreases the stack pointer. However, this is not a mandatory rule for every architecture.
 
-Stack là vùng bộ nhớ ảo được hệ điều hành cấp cho từng luồng. Mỗi luồng thường có stack riêng, trong khi heap và dữ liệu toàn cục thuộc không gian địa chỉ tiến trình và được các luồng cùng tiến trình chia sẻ.
+The stack is a virtual memory region allocated by the operating system for each thread. Each thread typically has its own stack, whereas the heap and global data belong to the process address space and are shared among threads of the same process.
 
-## 4. Stack frame nhìn từ x86-64
+## 4. A stack frame viewed from x86-64
 
-Một khung stack đơn giản có thể được hình dung như sau:
+A simple stack frame can be visualized as follows:
 
-    Địa chỉ cao hơn
+    Higher addresses
     +-------------------------------+
-    | Đối số truyền qua stack       |  nếu có
+    | Arguments passed on stack     |  if any
     +-------------------------------+
-    | Return address                |  do CALL đặt lên stack
+    | Return address                |  placed on stack by CALL
     +-------------------------------+
-    | Saved frame pointer (RBP)     |  nếu dùng frame pointer
+    | Saved frame pointer (RBP)     |  if frame pointer is used
     +-------------------------------+
-    | Thanh ghi cần lưu             |
+    | Saved registers               |
     +-------------------------------+
-    | Biến cục bộ / spill slots     |
+    | Local variables / spill slots |
     +-------------------------------+
-    | Vùng căn chỉnh / vùng tạm     |
+    | Alignment / scratch area      |
     +-------------------------------+
-    | RSP hiện tại                  |
+    | Current RSP                   |
     +-------------------------------+
-    Địa chỉ thấp hơn
+    Lower addresses
 
-Đây là sơ đồ khái niệm, không phải bố trí bắt buộc. Vị trí đối số, thanh ghi lưu, biến cục bộ và vùng đệm thay đổi theo ABI, compiler, mức tối ưu hóa và hàm cụ thể.
+This is a conceptual diagram, not a mandatory layout. The positions of arguments, saved registers, local variables, and padding vary by ABI, compiler, optimization level, and specific function.
 
-### 4.1. RSP và RBP
+### 4.1. RSP and RBP
 
-Trên x86-64:
+On x86-64:
 
-- RSP (Stack Pointer) trỏ đến đỉnh stack hiện tại.
-- RBP (Base/Frame Pointer) có thể được dùng làm mốc ổn định để truy cập các vị trí trong frame.
+- RSP (Stack Pointer) points to the current top of the stack.
+- RBP (Base/Frame Pointer) can be used as a stable anchor for accessing locations within the frame.
 
-Khi dùng frame pointer, compiler thường thiết lập RBP ở đầu hàm. Các biến cục bộ và thông tin lưu có thể được truy cập bằng độ lệch âm so với RBP; đối số trên stack và return address có thể nằm ở độ lệch dương.
+When a frame pointer is used, the compiler usually sets RBP at the beginning of the function. Local variables and saved data can be accessed at negative offsets relative to RBP; stack arguments and the return address may lie at positive offsets.
 
-Tuy nhiên, RBP là thanh ghi đa dụng trong x86-64. Compiler tối ưu có thể bỏ frame pointer và dùng RBP cho mục đích khác. Debugger khi đó dựa vào thông tin unwind/debug do compiler sinh ra để lần theo stack.
+However, RBP is a general-purpose register in x86-64. An optimizing compiler may omit the frame pointer and use RBP for other purposes. Debuggers then rely on unwind/debug information generated by the compiler to trace the stack.
 
-## 5. Function prologue và epilogue
+## 5. Function prologue and epilogue
 
-**Function prologue** là phần đầu hàm thiết lập trạng thái cần thiết. **Function epilogue** là phần cuối khôi phục trạng thái và chuẩn bị quay về caller.
+The **function prologue** is the opening part of a function that sets up the necessary state. The **function epilogue** is the closing part that restores state and prepares to return to the caller.
 
-Một prologue/epilogue điển hình trên x86-64 có thể:
+A typical prologue/epilogue on x86-64 might be:
 
 ~~~asm
 function:
     push rbp
     mov  rbp, rsp
-    sub  rsp, 32       ; dành vùng cho biến cục bộ, ví dụ minh họa
+    sub  rsp, 32       ; reserve space for local variables, illustrative example
 
-    ; thân hàm
+    ; function body
 
     mov  rsp, rbp
     pop  rbp
     ret
 ~~~
 
-Giải thích:
+Explanation:
 
-1. PUSH RBP lưu frame pointer cũ của caller.
-2. MOV RBP, RSP thiết lập frame pointer cho hàm hiện tại.
-3. SUB RSP, 32 dành thêm 32 byte trên stack.
-4. Thân hàm thực hiện công việc.
-5. MOV RSP, RBP bỏ vùng stack cục bộ.
-6. POP RBP khôi phục frame pointer cũ.
-7. RET lấy return address và quay về caller.
+1. PUSH RBP saves the caller's old frame pointer.
+2. MOV RBP, RSP sets up the frame pointer for the current function.
+3. SUB RSP, 32 reserves an additional 32 bytes on the stack.
+4. The function body performs its work.
+5. MOV RSP, RBP discards the local stack area.
+6. POP RBP restores the previous frame pointer.
+7. RET pops the return address and returns to the caller.
 
-Trong mã thật, compiler có thể dùng LEAVE thay cho hai lệnh khôi phục RSP/RBP; có thể lưu thêm thanh ghi callee-saved hoặc không tạo frame pointer. Nếu hàm không cần biến cục bộ hay thanh ghi phải lưu, prologue có thể rất ngắn hoặc bị loại bỏ.
+In real code, the compiler may use LEAVE instead of the two instructions restoring RSP/RBP; it may save additional callee-saved registers or omit creating a frame pointer. If a function needs neither local variables nor saved registers, the prologue can be very short or eliminated.
 
-### 5.1. Ví dụ hàm x86-64 System V
+### 5.1. System V x86-64 function example
 
-Với quy ước System V AMD64, ba đối số nguyên hoặc con trỏ đầu tiên được truyền lần lượt qua RDI, RSI, RDX. Giá trị nguyên trả về thường nằm trong RAX.
+Under the System V AMD64 convention, the first three integer or pointer arguments are passed in RDI, RSI, and RDX in order. Integer return values are usually placed in RAX.
 
-Mã C:
+C code:
 
 ~~~c
 long add3(long a, long b, long c) {
@@ -180,7 +180,7 @@ long add3(long a, long b, long c) {
 }
 ~~~
 
-Hợp ngữ minh họa:
+Illustrative assembly:
 
 ~~~asm
 add3:
@@ -194,64 +194,64 @@ add3:
     ret
 ~~~
 
-Khi caller gọi hàm:
+When the caller invokes the function:
 
 ~~~asm
     mov  edi, 10       ; a
     mov  esi, 20       ; b
     mov  edx, 30       ; c
     call add3
-    ; RAX chứa 60
+    ; RAX holds 60
 ~~~
 
-Ví dụ lược bỏ phần thiết lập stack alignment và các chi tiết xung quanh một hàm caller hoàn chỉnh để tập trung vào đối số và giá trị trả về. Trong chương trình thật, caller phải tuân thủ đầy đủ ABI, bao gồm căn chỉnh stack và bảo toàn thanh ghi.
+The example omits stack alignment setup and surrounding details of a complete caller function to focus on arguments and return values. In a real program, the caller must strictly follow the full ABI, including stack alignment and register preservation.
 
-## 6. Calling convention và ABI
+## 6. Calling convention and ABI
 
-**Calling convention** quy định cách gọi hàm ở mức máy. **ABI** rộng hơn, bao gồm calling convention cùng các quy tắc tương thích nhị phân khác như:
+A **calling convention** governs how functions are called at the machine level. An **ABI** is broader, encompassing the calling convention along with other binary compatibility rules such as:
 
-- Quy tắc đặt và truyền đối số.
-- Quy tắc trả giá trị.
-- Thanh ghi caller-saved và callee-saved.
-- Căn chỉnh stack.
-- Cách biểu diễn kiểu dữ liệu và cấu trúc dữ liệu.
-- Quy tắc đặt tên symbol, liên kết thư viện và xử lý ngoại lệ/unwind.
+- Argument placement and passing rules.
+- Return value rules.
+- Caller-saved and callee-saved registers.
+- Stack alignment.
+- Data type and data structure layout/representation.
+- Symbol naming, library linking, and exception/unwind handling rules.
 
-ABI là hợp đồng giữa compiler, assembler, linker, runtime và mã thư viện. Hai thành phần có thể được biên dịch riêng nhưng vẫn gọi được nhau nếu dùng ABI tương thích.
+The ABI is a contract among the compiler, assembler, linker, runtime, and library code. Two components can be compiled separately and still call each other if they use compatible ABIs.
 
-### 6.1. Caller-saved và callee-saved
+### 6.1. Caller-saved and callee-saved
 
-Các thanh ghi thường được chia thành hai nhóm:
+Registers are typically divided into two groups:
 
-- **Caller-saved (volatile):** caller phải tự lưu giá trị nếu còn cần sau lời gọi. Callee có thể ghi đè các thanh ghi này.
-- **Callee-saved (nonvolatile):** nếu callee sử dụng và làm thay đổi thanh ghi, callee phải khôi phục giá trị ban đầu trước khi trả về.
+- **Caller-saved (volatile):** the caller must save the value itself if it still needs it after the call. The callee may overwrite these registers.
+- **Callee-saved (nonvolatile):** if the callee uses and modifies the register, the callee must restore its original value before returning.
 
-Ví dụ, caller có một giá trị quan trọng trong thanh ghi volatile trước khi gọi hàm. Nếu muốn dùng giá trị đó sau lời gọi, caller phải lưu nó vào stack hoặc một nơi an toàn theo ABI.
+For example, suppose the caller holds an important value in a volatile register before calling a function. If it wants to use that value after the call, the caller must save it on the stack or another safe place per the ABI.
 
-Ngược lại, callee chỉ cần lưu các thanh ghi nonvolatile mà nó thực sự sử dụng. Quy tắc này giúp tránh việc mọi hàm phải lưu toàn bộ thanh ghi CPU ở mỗi lần gọi.
+Conversely, the callee only needs to save the nonvolatile registers that it actually uses. This rule avoids having every function save all CPU registers on every call.
 
-### 6.2. Vì sao phải có quy tắc?
+### 6.2. Why are rules necessary?
 
-Giả sử caller giữ biến x trong một thanh ghi. Nếu callee tự ý ghi đè thanh ghi đó mà không tuân thủ quy tắc, caller có thể dùng nhầm giá trị sau khi quay về.
+Suppose the caller keeps variable `x` in a register. If the callee arbitrarily overwrites that register without following the rule, the caller might use a corrupted value after returning.
 
-Calling convention cho phép compiler quyết định:
+The calling convention allows the compiler to decide:
 
-- Giá trị nào cần giữ qua lời gọi.
-- Giá trị nào có thể đặt trong thanh ghi volatile.
-- Thanh ghi nào callee phải bảo toàn.
-- Khi nào cần spill giá trị xuống stack.
+- Which values must be preserved across a call.
+- Which values can be placed in volatile registers.
+- Which registers the callee must preserve.
+- When values need to be spilled onto the stack.
 
-Không có quy tắc chung áp dụng cho mọi kiến trúc. Cần xác định ABI cụ thể của chương trình đang phân tích.
+There is no single universal rule across all architectures. You must identify the specific ABI of the program being analyzed.
 
-## 7. System V AMD64 ABI trên Linux và nhiều hệ Unix
+## 7. System V AMD64 ABI on Linux and many Unix systems
 
-Trên hệ thống x86-64 dùng System V ABI, các quy tắc cơ bản với đối số scalar thường gặp:
+On x86-64 systems using the System V ABI, common basic rules for scalar arguments include:
 
-### 7.1. Đối số nguyên và con trỏ
+### 7.1. Integer and pointer arguments
 
-Sáu đối số integer/pointer đầu tiên được truyền qua:
+The first six integer/pointer arguments are passed via:
 
-| Thứ tự | Thanh ghi |
+| Order | Register |
 |---:|---|
 | 1 | RDI |
 | 2 | RSI |
@@ -260,110 +260,110 @@ Sáu đối số integer/pointer đầu tiên được truyền qua:
 | 5 | R8 |
 | 6 | R9 |
 
-Các đối số tiếp theo được truyền qua stack theo quy tắc ABI. Với kiểu số thực dấu phẩy động, các thanh ghi XMM được sử dụng theo quy tắc phân loại đối số; không thể chỉ đếm vị trí rồi mặc định mọi kiểu dùng chung một dãy thanh ghi.
+Subsequent arguments are passed on the stack according to ABI rules. For floating-point types, XMM registers are used according to argument classification rules; you cannot merely count argument positions and assume all types share a single register sequence.
 
-### 7.2. Giá trị trả về
+### 7.2. Return values
 
-- Giá trị nguyên hoặc con trỏ đơn giản thường trả về trong RAX.
-- Giá trị số thực dấu phẩy động thường trả về trong XMM0.
-- Một số kiểu cấu trúc có thể được trả về trong một hoặc nhiều thanh ghi.
-- Một số kiểu dữ liệu lớn hoặc có phân loại đặc biệt được trả qua vùng nhớ do caller cấp và truyền địa chỉ ẩn cho callee.
+- Simple integer or pointer values are normally returned in RAX.
+- Floating-point values are normally returned in XMM0.
+- Certain struct types may be returned in one or more registers.
+- Large data types or specially classified types are returned via a caller-allocated memory region whose hidden address is passed to the callee.
 
-Quy tắc trả struct phụ thuộc kích thước và phân loại kiểu theo ABI; không nên giả định mọi struct đều được trả trong RAX.
+Struct return rules depend on size and ABI type classification; do not assume every struct is returned in RAX.
 
-### 7.3. Thanh ghi callee-saved và caller-saved
+### 7.3. Callee-saved and caller-saved registers
 
-Với các thanh ghi integer phổ biến:
+For common integer registers:
 
-| Nhóm | Thanh ghi |
+| Group | Registers |
 |---|---|
 | Callee-saved | RBX, RBP, R12, R13, R14, R15 |
 | Caller-saved | RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11 |
 
-RSP phải được khôi phục đúng để caller tiếp tục sử dụng stack. Các thanh ghi vector và quy tắc bổ sung có phần riêng trong ABI; bảng trên chỉ tóm tắt nhóm thanh ghi integer tổng quát.
+RSP must be properly restored so the caller can continue using the stack. Vector registers and additional rules have their own sections in the ABI; the table above summarizes only the general-purpose integer registers.
 
-### 7.4. Căn chỉnh stack
+### 7.4. Stack alignment
 
-System V AMD64 yêu cầu stack được căn chỉnh theo ranh giới 16 byte tại điểm gọi hàm theo quy tắc cơ bản. Vì lệnh CALL đẩy return address 8 byte lên stack, khi callee vừa bắt đầu, giá trị RSP thường lệch 8 byte so với ranh giới 16 byte.
+System V AMD64 requires the stack to be aligned to a 16-byte boundary at the point of a function call under baseline rules. Because CALL pushes an 8-byte return address onto the stack, right when the callee starts, RSP is typically offset by 8 bytes from a 16-byte boundary.
 
-Prologue cần tính đến trạng thái này khi cấp vùng local hoặc gọi tiếp hàm khác. Một số trường hợp truyền vector qua stack có yêu cầu căn chỉnh lớn hơn; compiler xử lý theo ABI và loại đối số.
+The prologue must account for this state when allocating local space or calling other functions. Certain cases of passing vectors on the stack require stricter alignment; the compiler handles this per ABI and argument type.
 
 ### 7.5. Red zone
 
-System V AMD64 định nghĩa vùng **red zone** 128 byte ngay bên dưới RSP. Mã user-space có thể dùng vùng này cho dữ liệu tạm mà không cần giảm RSP, theo hợp đồng ABI.
+System V AMD64 defines a 128-byte **red zone** immediately below RSP. User-space code may use this area for temporary data without decrementing RSP, per the ABI contract.
 
-Red zone không phải vùng dùng chung giữa các luồng và không phải nơi lưu dữ liệu cần tồn tại qua mọi loại lời gọi. Kernel code không dùng red zone theo quy tắc thông thường; các môi trường khác có thể không hỗ trợ vùng này. Không được giả định red zone tồn tại trên Windows x64.
+The red zone is not shared between threads and is not a place to store data that must survive across arbitrary calls. Kernel code does not use the red zone under normal rules; other environments may not support this region. You must not assume a red zone exists on Windows x64.
 
 ## 8. Windows x64 calling convention
 
-Windows x64 dùng quy ước gọi hàm riêng. Với các đối số thông thường, bốn vị trí đối số đầu tiên dùng thanh ghi theo vị trí:
+Windows x64 uses its own calling convention. For ordinary arguments, the first four argument positions use registers by position:
 
-| Vị trí đối số | Nguyên / con trỏ | Số thực |
+| Argument Position | Integer / Pointer | Floating-Point |
 |---:|---|---|
 | 1 | RCX | XMM0 |
 | 2 | RDX | XMM1 |
 | 3 | R8 | XMM2 |
 | 4 | R9 | XMM3 |
 
-Các đối số tiếp theo được truyền qua stack. Quy tắc thực tế còn phụ thuộc kiểu dữ liệu và trường hợp variadic.
+Subsequent arguments are passed on the stack. Actual rules also depend on data types and variadic cases.
 
 ### 8.1. Shadow space / home space
 
-Caller phải dành 32 byte **shadow space** (còn gọi là home space) trên stack cho callee, ngay cả khi bốn đối số đầu tiên được truyền qua thanh ghi. Callee có thể dùng vùng này để lưu các đối số thanh ghi khi cần.
+The caller must reserve 32 bytes of **shadow space** (also called home space) on the stack for the callee, even when the first four arguments are passed in registers. The callee may use this region to save the register arguments when needed.
 
-Vùng shadow space thuộc giao thức gọi hàm; nó không đồng nghĩa với biến cục bộ của callee. Caller cũng phải duy trì căn chỉnh stack theo ABI.
+Shadow space is part of the call protocol; it is not equivalent to the callee's local variables. The caller must also maintain stack alignment per the ABI.
 
-### 8.2. Thanh ghi được bảo toàn
+### 8.2. Preserved registers
 
-Các thanh ghi integer nonvolatile phổ biến gồm RBX, RBP, RDI, RSI và R12–R15; RSP phải được khôi phục. Nhóm volatile thường gồm RAX, RCX, RDX và R8–R11.
+Common nonvolatile integer registers include RBX, RBP, RDI, RSI, and R12–R15; RSP must be restored. The volatile group generally includes RAX, RCX, RDX, and R8–R11.
 
-Với thanh ghi vector, Windows x64 phân biệt XMM0–XMM5 là volatile và XMM6–XMM15 là nonvolatile theo quy tắc ABI. Vì vậy, khi viết hợp ngữ hoặc mã native gọi qua biên thư viện, cần tuân thủ cả quy tắc integer lẫn vector.
+For vector registers, Windows x64 distinguishes XMM0–XMM5 as volatile and XMM6–XMM15 as nonvolatile per ABI rules. Therefore, when writing assembly or native code calling across library boundaries, both integer and vector rules must be respected.
 
-### 8.3. Không thể trộn tùy ý hai ABI x86-64
+### 8.3. Two x86-64 ABIs cannot be mixed arbitrarily
 
-Một hàm được biên dịch theo System V thường mong đợi đối số đầu trong RDI; một hàm theo Windows x64 thường mong đợi đối số đầu trong RCX. Nếu caller dùng quy tắc này nhưng callee dùng quy tắc kia, hàm có thể nhận sai đối số, phá hỏng thanh ghi hoặc làm lệch stack.
+A function compiled for System V normally expects its first argument in RDI; a function compiled for Windows x64 normally expects its first argument in RCX. If the caller uses one rule and the callee uses the other, the function may receive wrong arguments, corrupt registers, or misalign the stack.
 
-Compiler có thể hỗ trợ thuộc tính hoặc thunk chuyển đổi calling convention, nhưng mã phải khai báo và liên kết rõ ràng. Không nên gọi trực tiếp hai hàm khác ABI như thể chúng dùng cùng hợp đồng.
+Compilers may support attributes or thunks to bridge calling conventions, but code must declare and link them explicitly. Never call two functions with different ABIs directly as though they share the same contract.
 
-## 9. Calling convention trên AArch64
+## 9. Calling convention on AArch64
 
-AArch64 (ARM 64-bit) thường dùng AAPCS64, một phần của Arm Architecture Procedure Call Standard.
+AArch64 (ARM 64-bit) typically uses AAPCS64, part of the Arm Architecture Procedure Call Standard.
 
-Các quy tắc cơ bản:
+Basic rules:
 
-- Đối số integer/pointer đầu tiên thường đi qua x0 đến x7.
-- Đối số dấu phẩy động và vector được truyền qua các thanh ghi SIMD/floating-point v0 đến v7 theo phân loại kiểu.
-- Giá trị integer trả về thường nằm trong x0; một số giá trị có thể dùng thêm x1.
-- x19 đến x28 là các thanh ghi callee-saved phổ biến.
-- x29 thường được dùng làm frame pointer (FP) khi cần.
-- x30 là link register (LR), giữ địa chỉ quay về do lệnh BL ghi.
-- Stack pointer phải đáp ứng yêu cầu căn chỉnh 16 byte tại các điểm quy định của ABI.
+- The first integer/pointer arguments normally go through x0 to x7.
+- Floating-point and vector arguments are passed via SIMD/floating-point registers v0 to v7 according to type classification.
+- Integer return values normally reside in x0; some values may also use x1.
+- x19 to x28 are common callee-saved registers.
+- x29 is normally used as the frame pointer (FP) when needed.
+- x30 is the link register (LR), holding the return address written by BL.
+- The stack pointer must satisfy the 16-byte alignment requirement at ABI-specified points.
 
-### 9.1. Vì sao hàm không phải leaf phải lưu LR?
+### 9.1. Why must a non-leaf function save LR?
 
-Một **leaf function** là hàm không gọi hàm khác. Khi được gọi bằng BL, LR chứa địa chỉ quay về caller và hàm có thể dùng RET để trở về.
+A **leaf function** is a function that does not call any other function. When called via BL, LR holds the return address to the caller and the function can use RET to return.
 
-Nếu hàm gọi một hàm khác bằng BL, lệnh BL mới ghi đè LR. Nếu hàm vẫn cần quay về caller ban đầu, nó phải lưu LR trước khi thực hiện lời gọi lồng nhau, thường bằng cách đẩy vào stack frame.
+If a function calls another function with BL, the new BL instruction overwrites LR. If the function still needs to return to its original caller, it must save LR before performing the nested call, typically by pushing it into its stack frame.
 
-Sơ đồ:
+Diagram:
 
     Caller --BL--> Function A
                      |
-                     | lưu LR
+                     | save LR
                      |
                      +--BL--> Function B
                      |
-                     | khôi phục LR
+                     | restore LR
                      |
     Caller <--RET----+
 
-Đây là ví dụ điển hình cho thấy stack frame không chỉ chứa biến cục bộ; nó còn bảo vệ trạng thái điều khiển cần thiết qua các lời gọi lồng nhau.
+This is a classic example showing that a stack frame does not only hold local variables; it also protects control state needed across nested calls.
 
-## 10. Đối số, biến cục bộ và vùng nhớ
+## 10. Arguments, local variables, and memory areas
 
-Một hàm có thể nhận đối số qua thanh ghi hoặc stack. Biến cục bộ có thể được đặt trên stack, giữ trong thanh ghi hoặc bị compiler tối ưu bỏ nếu không cần lưu trữ vật lý.
+A function may receive arguments via registers or the stack. Local variables may be placed on the stack, kept in registers, or optimized away by the compiler if physical storage is unnecessary.
 
-Không nên hiểu rằng mọi biến cục bộ trong mã C đều chắc chắn nằm trên stack. Ví dụ:
+You should not assume that every local variable in C code definitely resides on the stack. Example:
 
 ~~~c
 int square(int x) {
@@ -372,31 +372,31 @@ int square(int x) {
 }
 ~~~
 
-Compiler có thể giữ x và y trong thanh ghi, rồi trả kết quả mà không cần cấp stack frame riêng. Khi bật tối ưu hóa, hàm thậm chí có thể được inline vào caller và không còn lời gọi hàm thực tế.
+The compiler can keep `x` and `y` in registers and return the result without allocating a separate stack frame. When optimization is enabled, the function may even be inlined into the caller and no longer exist as an actual function call.
 
 ### 10.1. Register spilling
 
-CPU có số lượng thanh ghi hữu hạn. Nếu compiler cần giữ nhiều giá trị sống hơn số thanh ghi khả dụng, nó có thể **spill** một số giá trị ra stack hoặc vùng nhớ khác. Khi cần dùng lại, giá trị được nạp trở lại thanh ghi.
+A CPU has a finite number of registers. If the compiler needs to keep more live values than available registers, it may **spill** some values onto the stack or another memory area. When needed again, the values are loaded back into registers.
 
-Spill slot thường nằm trong stack frame nhưng không nhất thiết tương ứng với biến cục bộ do lập trình viên khai báo. Debugger có thể hiển thị vị trí biến thay đổi giữa thanh ghi và stack theo từng thời điểm.
+Spill slots typically live inside the stack frame, though they do not necessarily correspond to local variables declared by the programmer. A debugger may show a variable's location shifting between registers and the stack over time.
 
-### 10.2. Stack và heap
+### 10.2. Stack and heap
 
-| Đặc điểm | Stack | Heap |
+| Characteristic | Stack | Heap |
 |---|---|---|
-| Quản lý | Theo vòng đời lời gọi/luồng, thường do compiler và runtime điều phối | Cấp phát/thu hồi động qua allocator hoặc runtime |
-| Dữ liệu điển hình | Return address, trạng thái gọi hàm, local/spill | Đối tượng và vùng dữ liệu có vòng đời linh hoạt |
-| Phạm vi | Thường riêng cho từng luồng | Thường thuộc tiến trình và có thể được các luồng chia sẻ |
-| Giới hạn | Dung lượng stack mỗi luồng có giới hạn | Bị giới hạn bởi bộ nhớ ảo, RAM, chính sách và allocator |
-| Lỗi thường gặp | Stack overflow, ghi tràn stack | Memory leak, use-after-free, heap corruption |
+| Management | Tied to call/thread lifetime, usually coordinated by compiler and runtime | Dynamic allocation/deallocation via allocator or runtime |
+| Typical data | Return address, call state, locals/spills | Objects and memory regions with flexible lifetimes |
+| Scope | Usually private to each thread | Usually process-wide and shareable across threads |
+| Limits | Stack capacity per thread is bounded | Bounded by virtual memory, RAM, policy, and allocator |
+| Common bugs | Stack overflow, stack buffer overflow | Memory leak, use-after-free, heap corruption |
 
-Stack không phải nơi duy nhất chứa dữ liệu tự động và heap không tự động an toàn khi nhiều luồng cùng truy cập. Cả hai đều cần được quản lý đúng.
+The stack is not the only place containing automatic data, and the heap is not automatically safe when accessed concurrently by multiple threads. Both must be managed properly.
 
-## 11. Hàm lồng nhau và đệ quy
+## 11. Nested functions and recursion
 
-Khi hàm gọi hàm khác, mỗi lần gọi có trạng thái riêng. Đệ quy là trường hợp một hàm gọi lại chính nó, trực tiếp hoặc gián tiếp.
+When a function calls another function, each call maintains its own state. Recursion is the case where a function calls itself, directly or indirectly.
 
-Ví dụ:
+Example:
 
 ~~~c
 unsigned long factorial(unsigned int n) {
@@ -407,77 +407,77 @@ unsigned long factorial(unsigned int n) {
 }
 ~~~
 
-Với factorial(3), các lần gọi lồng nhau là:
+For `factorial(3)`, the nested calls are:
 
     factorial(3)
       -> factorial(2)
            -> factorial(1)
-           <- trả 1
-      <- trả 2
-    <- trả 6
+           <- returns 1
+      <- returns 2
+    <- returns 6
 
-Mỗi lần gọi cần giữ giá trị n và địa chỉ quay về riêng. Các frame được tháo theo thứ tự ngược với lúc tạo.
+Each call must retain its own value of `n` and return address. Frames are unwound in the reverse order of their creation.
 
 ### 11.1. Stack overflow
 
-Nếu đệ quy không có điều kiện dừng hoặc độ sâu quá lớn, stack có thể vượt giới hạn. Hệ điều hành hoặc runtime có thể phát hiện truy cập vào vùng guard page và kết thúc tiến trình hoặc báo lỗi phù hợp.
+If recursion lacks a base case or reaches excessive depth, the stack can exceed its limit. The operating system or runtime may detect an access into a guard page and terminate the process or raise an appropriate error.
 
-Đệ quy không phải lúc nào cũng gây vấn đề; điều quan trọng là độ sâu tối đa, kích thước frame và khả năng tối ưu của compiler/runtime.
+Recursion does not always cause issues; what matters is maximum depth, frame size, and compiler/runtime optimization capabilities.
 
-## 12. Leaf function, tail call và tối ưu hóa
+## 12. Leaf functions, tail calls, and optimizations
 
 ### Leaf function
 
-Leaf function là hàm không gọi hàm khác. Nó có thể không cần lưu return address bổ sung hoặc cấp frame lớn. Trên AArch64, hàm leaf thường có thể giữ LR trong x30 đến khi RET. Trên x86-64, lệnh CALL đã đặt return address trên stack trước khi vào hàm.
+A leaf function is a function that calls no other functions. It may not need to save an extra return address or allocate a large frame. On AArch64, a leaf function can often keep LR in x30 until RET. On x86-64, CALL has already placed the return address on the stack upon entry.
 
 ### Tail call
 
-Một **tail call** xảy ra khi hàm kết thúc bằng cách gọi hàm khác và trả trực tiếp kết quả của hàm đó, không cần thực hiện thêm công việc sau khi hàm được gọi.
+A **tail call** occurs when a function finishes by calling another function and directly returning that function's result, with no further work needed after the called function returns.
 
-Compiler có thể tối ưu tail call thành JUMP thay vì tạo một frame mới. Khi đó, stack frame của caller có thể được tái sử dụng và số frame không tăng theo chuỗi tail call.
+The compiler can optimize a tail call into a JUMP rather than creating a new frame. In that case, the caller's stack frame can be reused and the frame count does not grow across a chain of tail calls.
 
 ### Inlining
 
-Compiler có thể thay lời gọi hàm bằng phần thân hàm tại vị trí gọi. Inlining giảm chi phí CALL/RET và mở thêm cơ hội tối ưu, nhưng có thể làm mã máy lớn hơn.
+The compiler can replace a function call with the function's body at the call site. Inlining reduces CALL/RET overhead and opens further optimization opportunities, though it can increase machine code size.
 
-Vì vậy, khi debug mã đã tối ưu, call stack quan sát được có thể khác cấu trúc hàm trong mã nguồn. Một số hàm có thể bị inline, loại bỏ hoặc biến đổi thành dạng khác.
+Consequently, when debugging optimized code, the observed call stack may differ from the function structure in source code. Some functions may be inlined, eliminated, or transformed into another form.
 
-## 13. Hàm variadic và kiểu dữ liệu phức tạp
+## 13. Variadic functions and complex data types
 
-Hàm **variadic** nhận số lượng đối số thay đổi, ví dụ printf:
+A **variadic** function accepts a variable number of arguments, for example `printf`:
 
 ~~~c
 printf("%d %s %.2f\n", count, name, ratio);
 ~~~
 
-Compiler và ABI phải có quy tắc để callee xác định cách lấy từng đối số. Trong C, va_start, va_arg và va_end cung cấp giao diện truy cập danh sách đối số biến đổi; cách dữ liệu được truyền qua thanh ghi và stack phụ thuộc ABI.
+The compiler and ABI must define rules for the callee to determine how to retrieve each argument. In C, `va_start`, `va_arg`, and `va_end` provide the interface for accessing a variable argument list; how data is passed via registers and the stack depends on the ABI.
 
-Một số ABI có quy tắc đặc biệt cho hàm variadic, nhất là khi có đối số floating-point. Vì vậy, không thể tự viết một callee variadic bằng hợp ngữ mà chỉ giả định tất cả đối số nằm liên tiếp trên stack.
+Some ABIs have special rules for variadic functions, especially when floating-point arguments are present. Therefore, you cannot hand-write a variadic callee in assembly simply assuming all arguments lie contiguously on the stack.
 
-### 13.1. Trả về struct
+### 13.1. Returning a struct
 
-Giá trị trả về có thể là scalar, vector hoặc struct. ABI quyết định giá trị nào trả qua thanh ghi và giá trị nào cần vùng nhớ do caller cấp.
+A return value can be a scalar, vector, or struct. The ABI decides which values return via registers and which require caller-allocated memory.
 
-Nếu struct được trả qua vùng nhớ ẩn, caller có thể truyền thêm một con trỏ đến vùng kết quả. Callee ghi kết quả vào vùng đó rồi trả về theo quy tắc ABI. Đối số ẩn này có thể làm thay đổi vị trí của các đối số nhìn thấy trong mã nguồn.
+If a struct is returned via hidden memory, the caller may pass an extra pointer to the result buffer. The callee writes the result to that buffer and returns per ABI rules. This hidden argument can shift the positions of the parameters visible in source code.
 
-Đây là lý do khi đọc hợp ngữ do compiler sinh ra, số thanh ghi đối số có thể không khớp trực quan với số tham số được viết trong khai báo C/C++.
+This is why, when reading compiler-generated assembly, the number of argument registers may not intuitively match the parameter count written in the C/C++ declaration.
 
-## 14. Debugger, stack trace và unwind
+## 14. Debuggers, stack traces, and unwinding
 
-Debugger cần lần theo chuỗi lời gọi để hiển thị stack trace. Nó có thể sử dụng:
+A debugger needs to walk the call chain to display a stack trace. It can use:
 
-- Frame pointer nếu compiler giữ lại.
-- Metadata debug như DWARF trên nhiều nền tảng Unix.
-- Unwind information theo định dạng nền tảng, chẳng hạn Windows x64 unwind metadata.
-- Thông tin về thanh ghi, stack pointer và quy tắc khôi phục trạng thái.
+- The frame pointer if the compiler retains it.
+- Debug metadata such as DWARF on many Unix platforms.
+- Platform-specific unwind information, such as Windows x64 unwind metadata.
+- Register, stack pointer, and state-recovery rules.
 
-Không có frame pointer không đồng nghĩa không thể tạo stack trace. Compiler có thể sinh metadata để debugger hoặc runtime tái dựng cách khôi phục frame.
+Lacking a frame pointer does not mean a stack trace cannot be generated. The compiler can emit metadata allowing the debugger or runtime to reconstruct how to restore each frame.
 
-Unwinding còn được dùng khi xử lý exception, stack trace, profiler và một số cơ chế runtime. Nếu hợp ngữ tự viết không tuân thủ ABI hoặc thiếu metadata cần thiết, debugger và cơ chế exception có thể không lần theo stack chính xác.
+Unwinding is also used in exception handling, stack traces, profilers, and certain runtime mechanisms. If hand-written assembly violates the ABI or lacks required metadata, debuggers and exception handlers may fail to walk the stack accurately.
 
-### 14.1. Đọc stack trace
+### 14.1. Reading a stack trace
 
-Một stack trace thường liệt kê frame hiện tại trước, sau đó là các caller:
+A stack trace typically lists the current frame first, followed by its callers:
 
     crash_here()
     parse_request()
@@ -485,124 +485,124 @@ Một stack trace thường liệt kê frame hiện tại trước, sau đó là
     worker_loop()
     main()
 
-Danh sách này mô tả đường đi của các lời gọi đang hoạt động tại thời điểm thu thập. Tối ưu hóa như inlining, tail-call elimination và frame omission có thể khiến stack trace không giống hoàn toàn cấu trúc mã nguồn.
+This list describes the chain of active calls at the time of collection. Optimizations such as inlining, tail-call elimination, and frame omission can make the stack trace differ from the exact source-code structure.
 
-## 15. Bảo vệ stack và lỗi thường gặp
+## 15. Stack protection and common vulnerabilities
 
-Stack frame chứa địa chỉ quay về và trạng thái điều khiển, nên lỗi ghi bộ nhớ có thể gây hậu quả nghiêm trọng.
+A stack frame holds return addresses and control state, so memory-write bugs can have severe consequences.
 
 ### 15.1. Stack buffer overflow
 
-Nếu hàm ghi quá giới hạn của một buffer cục bộ trên stack, dữ liệu kế bên có thể bị ghi đè. Tùy bố trí frame và cơ chế bảo vệ, lỗi có thể làm hỏng biến khác, thanh ghi được lưu hoặc địa chỉ điều khiển.
+If a function writes past the bounds of a local buffer on the stack, adjacent data may be overwritten. Depending on frame layout and protections, the bug can corrupt other variables, saved registers, or control addresses.
 
 ### 15.2. Stack canary
 
-Compiler có thể chèn một giá trị kiểm tra (stack canary) vào frame. Trước khi hàm trả về, mã kiểm tra xem giá trị này có bị thay đổi hay không. Nếu bị ghi đè, runtime có thể dừng chương trình thay vì tiếp tục với trạng thái stack có thể đã bị phá hoại.
+A compiler can insert a check value (stack canary) into the frame. Before the function returns, generated code checks whether this value has been altered. If overwritten, the runtime can abort the program rather than continuing with a potentially corrupted stack state.
 
-Canary giúp phát hiện một số dạng ghi tràn stack; nó không ngăn mọi lỗi bộ nhớ và không thay thế kiểm tra kích thước buffer.
+Canaries help detect certain forms of stack buffer overflow; they do not prevent all memory bugs and do not replace buffer bounds checking.
 
-### 15.3. NX, ASLR và shadow stack
+### 15.3. NX, ASLR, and shadow stack
 
-- **NX/DEP:** đánh dấu vùng dữ liệu không được thực thi như mã lệnh.
-- **ASLR:** ngẫu nhiên hóa vị trí một số vùng bộ nhớ để làm khó việc dự đoán địa chỉ.
-- **Shadow stack:** lưu bản sao bảo vệ của địa chỉ quay về trong vùng được kiểm soát riêng; phần cứng hoặc hệ điều hành có thể kiểm tra tính nhất quán khi quay về.
+- **NX/DEP:** marks data regions as non-executable as machine instructions.
+- **ASLR:** randomizes the locations of certain memory regions to make predicting addresses difficult.
+- **Shadow stack:** stores a protected copy of return addresses in a separately controlled region; hardware or the OS can verify consistency upon return.
 
-Các cơ chế này bổ sung cho nhau và phụ thuộc kiến trúc, hệ điều hành, compiler cùng cấu hình triển khai. Không cơ chế nào bảo đảm chương trình không có lỗi bộ nhớ.
+These mechanisms complement each other and depend on architecture, operating system, compiler, and deployment configuration. No single mechanism guarantees a program is free of memory bugs.
 
-### 15.4. Vi phạm ABI
+### 15.4. ABI violations
 
-Các lỗi hợp ngữ hoặc mã native thường gặp:
+Common mistakes in assembly or native code:
 
-- Đặt đối số sai thanh ghi.
-- Không bảo toàn thanh ghi callee-saved.
-- Làm thay đổi RSP/SP nhưng không khôi phục trước khi return.
-- Căn chỉnh stack sai trước khi gọi hàm khác.
-- Dùng nhầm System V ABI và Windows x64 ABI.
-- Không lưu LR trên AArch64 trước một lời gọi lồng nhau khi cần quay về caller ban đầu.
-- Trả kết quả ở sai thanh ghi hoặc sai cách với struct/variadic.
+- Placing arguments in the wrong registers.
+- Failing to preserve callee-saved registers.
+- Modifying RSP/SP without restoring it before returning.
+- Misaligning the stack before calling another function.
+- Mixing up the System V ABI and Windows x64 ABI.
+- Failing to save LR on AArch64 before a nested call when returning to the original caller is needed.
+- Returning results in the wrong register or handling structs/variadics incorrectly.
 
-Những lỗi này có thể gây crash, dữ liệu sai hoặc chỉ xuất hiện trong một số cấu hình tối ưu hóa.
+These errors can cause crashes, corrupted data, or bugs that only surface under certain optimization configurations.
 
-## 16. Phân biệt lời gọi hàm và system call
+## 16. Distinguishing function calls and system calls
 
-Lời gọi hàm thông thường chuyển điều khiển giữa các đoạn mã trong cùng ngữ cảnh đặc quyền của chương trình. Nó tuân theo calling convention của ABI.
+An ordinary function call transfers control between code sections within the program's same privilege context. It follows the ABI's calling convention.
 
-**System call** là yêu cầu dịch vụ từ kernel, chẳng hạn đọc tệp hoặc tạo tiến trình. Nó sử dụng cơ chế chuyển đặc quyền do kiến trúc cung cấp và có quy ước truyền tham số riêng.
+A **system call** is a request for a service from the kernel, such as reading a file or creating a process. It uses a privilege-transition mechanism provided by the architecture and has its own parameter-passing convention.
 
-Ví dụ trên Linux x86-64, lệnh SYSCALL dùng quy ước system call riêng; số hiệu system call thường đặt trong RAX và các đối số dùng nhóm thanh ghi theo quy tắc kernel. Quy tắc này không giống hoàn toàn System V function calling convention. Không nên nhầm CALL một hàm thư viện với SYSCALL vào kernel.
+For example, on Linux x86-64, the SYSCALL instruction uses a dedicated system call convention; the syscall number is normally placed in RAX and arguments use registers per kernel rules. These rules are not identical to the System V function calling convention. Do not confuse CALLing a library function with SYSCALLing into the kernel.
 
-Một hàm thư viện như read() có thể là wrapper: nó chuẩn bị tham số rồi thực hiện system call phù hợp. Mã ứng dụng gọi hàm thư viện theo ABI; wrapper giao tiếp với kernel theo system call ABI.
+A library function like `read()` may be a wrapper: it prepares parameters and then executes the appropriate system call. Application code calls the library function according to the ABI; the wrapper communicates with the kernel according to the system call ABI.
 
-## 17. Bảng so sánh các quy ước phổ biến
+## 17. Comparison table of common conventions
 
-| Đặc điểm | System V AMD64 | Windows x64 | AArch64 AAPCS64 |
+| Feature | System V AMD64 | Windows x64 | AArch64 AAPCS64 |
 |---|---|---|---|
-| Đối số integer đầu tiên | RDI | RCX | x0 |
-| Nhóm đối số integer tiếp theo | RSI, RDX, RCX, R8, R9 | RDX, R8, R9 | x1–x7 |
-| Đối số floating-point | XMM0–XMM7 theo phân loại ABI | XMM0–XMM3 theo vị trí | v0–v7 |
-| Giá trị integer trả về | RAX | RAX | x0 |
-| Return address | CALL đẩy lên stack | CALL đẩy lên stack | BL ghi vào LR (x30) |
-| Stack alignment cơ bản | 16 byte tại điểm gọi | 16 byte tại điểm gọi | SP căn chỉnh 16 byte theo ABI |
-| Vùng gọi đặc biệt | Red zone 128 byte trong user-space ABI | Shadow space 32 byte do caller cấp | LR cần lưu nếu lời gọi lồng nhau ghi đè |
+| First integer argument | RDI | RCX | x0 |
+| Next integer arguments | RSI, RDX, RCX, R8, R9 | RDX, R8, R9 | x1–x7 |
+| Floating-point arguments | XMM0–XMM7 per ABI classification | XMM0–XMM3 by position | v0–v7 |
+| Integer return value | RAX | RAX | x0 |
+| Return address | CALL pushes onto stack | CALL pushes onto stack | BL writes to LR (x30) |
+| Baseline stack alignment | 16 bytes at call site | 16 bytes at call site | SP aligned to 16 bytes per ABI |
+| Special call region | 128-byte red zone in user-space ABI | 32-byte shadow space allocated by caller | LR must be saved if nested call overwrites it |
 
-Bảng là tóm tắt cho các trường hợp phổ biến. Kiểu dữ liệu phức tạp, vector, variadic, đối số vượt số thanh ghi và giá trị trả về lớn có quy tắc chi tiết hơn. Khi viết mã tương thích nhị phân, cần tham khảo đúng phiên bản ABI của nền tảng.
+This table summarizes common cases. Complex data types, vectors, variadics, arguments exceeding register counts, and large return values have more detailed rules. When writing binary-compatible code, consult the exact ABI specification for the target platform.
 
-## 18. Quy trình phân tích một lời gọi hàm trong hợp ngữ
+## 18. Procedure for analyzing a function call in assembly
 
-Khi đọc một đoạn assembly có lời gọi hàm, có thể lần theo các bước:
+When reading an assembly snippet containing a function call, you can follow these steps:
 
-1. Xác định kiến trúc và ABI: x86-64 System V, Windows x64 hay AArch64.
-2. Tìm lệnh gọi như CALL hoặc BL.
-3. Xác định các thanh ghi đối số và vùng stack được chuẩn bị trước lời gọi.
-4. Xem stack alignment tại điểm gọi.
-5. Đi vào hàm và tìm prologue: lưu thanh ghi, thiết lập frame pointer, cấp local stack.
-6. Theo dõi các thanh ghi volatile/nonvolatile được dùng và khôi phục.
-7. Xác định nơi đặt kết quả trả về.
-8. Tìm epilogue và lệnh quay về như RET.
-9. Nếu hàm gọi tiếp hàm khác, kiểm tra địa chỉ quay về và thanh ghi cần bảo toàn.
+1. Identify the architecture and ABI: x86-64 System V, Windows x64, or AArch64.
+2. Locate call instructions such as CALL or BL.
+3. Identify argument registers and stack space prepared before the call.
+4. Check stack alignment at the call point.
+5. Enter the function and locate the prologue: saving registers, setting up frame pointer, allocating local stack.
+6. Track which volatile/nonvolatile registers are used and restored.
+7. Identify where the return value is placed.
+8. Locate the epilogue and return instruction such as RET.
+9. If the function calls another function, verify the return address and preserved registers.
 
-Ví dụ, với hàm System V AMD64 nhận ba số nguyên:
+For example, for a System V AMD64 function taking three integers:
 
-- Trước CALL, caller đặt đối số trong RDI, RSI, RDX.
-- CALL đẩy địa chỉ quay về lên stack.
-- Callee đọc các đối số từ thanh ghi.
-- Callee đặt kết quả vào RAX.
-- RET quay về caller.
-- Caller đọc RAX và tiếp tục.
+- Before CALL, the caller places arguments in RDI, RSI, RDX.
+- CALL pushes the return address onto the stack.
+- The callee reads the arguments from the registers.
+- The callee places the result in RAX.
+- RET returns to the caller.
+- The caller reads RAX and continues.
 
-Quy trình này giúp phân biệt phần nào do lệnh CPU thực hiện, phần nào do compiler tạo và phần nào được quy định bởi ABI.
+This procedure helps separate what CPU instructions perform, what the compiler generates, and what is mandated by the ABI.
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common misconceptions
 
-- **Stack frame không có một bố cục cố định cho mọi hàm.** Compiler có thể bỏ frame pointer, giữ biến trong thanh ghi hoặc tối ưu bỏ biến.
-- **Không phải mọi đối số đều được truyền qua stack.** Nhiều ABI truyền các đối số đầu qua thanh ghi.
-- **CALL trên x86 không tự truyền đối số.** Nó lưu return address và chuyển điều khiển; calling convention quyết định vị trí đối số.
-- **RET cần stack hoặc thanh ghi quay về hợp lệ.** Làm hỏng địa chỉ quay về có thể khiến luồng thực thi nhảy sai.
-- **Caller-saved không có nghĩa callee phải lưu.** Caller tự bảo vệ giá trị cần giữ qua lời gọi.
-- **Callee-saved chỉ cần được lưu nếu callee sử dụng và thay đổi.** Không cần lưu mọi thanh ghi trong mọi hàm.
-- **RBP không phải lúc nào cũng là frame pointer.** Compiler có thể dùng nó như thanh ghi đa dụng.
-- **Stack và heap có vai trò khác nhau.** Biến cục bộ có thể nằm trong thanh ghi; dữ liệu heap có vòng đời động.
-- **System V AMD64 và Windows x64 không dùng cùng quy ước đối số.** Mã hợp ngữ phải biết ABI đích.
-- **Trên AArch64, BL lưu địa chỉ quay về vào LR.** Hàm không phải leaf thường cần bảo toàn LR trước lời gọi tiếp theo.
-- **Nhiều hàm trong mã nguồn không nhất thiết tạo nhiều lời gọi máy.** Inlining và tail-call optimization có thể thay đổi call stack.
-- **Có stack trace không đồng nghĩa mọi frame đều tương ứng một hàm nguồn riêng.** Tối ưu hóa có thể gộp, bỏ hoặc biến đổi frame.
+- **A stack frame does not have one fixed layout for all functions.** The compiler can omit the frame pointer, keep variables in registers, or optimize variables away.
+- **Not all arguments are passed on the stack.** Many ABIs pass the first several arguments in registers.
+- **CALL on x86 does not pass arguments automatically.** It saves the return address and transfers control; the calling convention determines argument locations.
+- **RET requires a valid stack or return-address register.** Corrupting the return address can cause execution flow to jump astray.
+- **Caller-saved does not mean the callee must save it.** The caller protects values it needs preserved across a call.
+- **Callee-saved registers only need to be saved if the callee uses and modifies them.** A function does not need to save every register in every function.
+- **RBP is not always a frame pointer.** The compiler may use it as a general-purpose register.
+- **Stack and heap serve different roles.** Local variables may live in registers; heap data has dynamic lifetimes.
+- **System V AMD64 and Windows x64 do not use the same argument convention.** Assembly code must know the target ABI.
+- **On AArch64, BL saves the return address in LR.** Non-leaf functions usually must preserve LR before subsequent calls.
+- **Multiple functions in source code do not necessarily produce multiple machine calls.** Inlining and tail-call optimization can alter the call stack.
+- **Having a stack trace does not mean every frame corresponds to a separate source function.** Optimizations can merge, omit, or transform frames.
 
-## 20. Tự kiểm tra
+## 20. Self-check
 
-1. Lệnh CALL trên x86 thực hiện những việc gì và lệnh RET làm gì?
-2. Trên AArch64, BL và LR khác cơ chế CALL/stack return address của x86 như thế nào?
-3. Call stack và stack frame có quan hệ gì?
-4. Một stack frame có thể chứa những thông tin nào?
-5. RSP và RBP có vai trò gì? Vì sao RBP có thể không được dùng làm frame pointer?
-6. Function prologue và epilogue thực hiện những công việc nào?
-7. Calling convention khác ABI ở phạm vi nào?
-8. Caller-saved và callee-saved khác nhau ra sao?
-9. Sáu đối số integer đầu tiên theo System V AMD64 được truyền qua thanh ghi nào?
-10. Windows x64 shadow space dùng để làm gì?
-11. Vì sao hàm AArch64 gọi hàm khác thường phải lưu LR?
-12. Vì sao không phải mọi biến cục bộ đều nằm trên stack?
-13. Đệ quy tạo nhiều stack frame như thế nào và có thể gây stack overflow vì sao?
-14. Tail call và inlining có thể làm thay đổi call stack ra sao?
-15. Vì sao system call không phải lời gọi hàm thông thường?
+1. What actions does the CALL instruction on x86 perform, and what does RET do?
+2. On AArch64, how do BL and LR differ from x86's CALL/stack return address mechanism?
+3. How are the call stack and stack frames related?
+4. What information can a stack frame contain?
+5. What are the roles of RSP and RBP? Why might RBP not be used as a frame pointer?
+6. What tasks do a function prologue and epilogue perform?
+7. How does a calling convention differ in scope from an ABI?
+8. How do caller-saved and callee-saved registers differ?
+9. Which registers carry the first six integer arguments under System V AMD64?
+10. What is Windows x64 shadow space used for?
+11. Why must an AArch64 function that calls another function usually save LR?
+12. Why do not all local variables reside on the stack?
+13. How does recursion create multiple stack frames, and why can it cause a stack overflow?
+14. How can tail calls and inlining alter the call stack?
+15. Why is a system call not an ordinary function call?
 
-Khi trả lời được các câu hỏi này, người học có thể lần theo một lời gọi hàm từ caller đến callee và quay về, đọc được stack frame cơ bản, giải thích cách truyền đối số và giá trị trả về, phân biệt các quy ước gọi hàm phổ biến và nhận diện những lỗi ABI thường gặp trong mã máy.
+When learners can answer these questions, they can trace a function call from caller to callee and back, read a basic stack frame, explain argument passing and return values, distinguish common calling conventions, and identify frequent ABI errors in machine code.

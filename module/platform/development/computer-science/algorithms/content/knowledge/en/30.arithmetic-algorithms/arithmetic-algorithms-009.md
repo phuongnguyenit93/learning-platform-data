@@ -1,22 +1,22 @@
-# Tiền xử lý ước nguyên tố nhỏ nhất
+# Smallest Prime Factor (SPF) Precomputation
 
-**Tiền xử lý ước nguyên tố nhỏ nhất** (*smallest prime factor precomputation*, viết tắt **SPF**) là kỹ thuật dùng một lần sàng số nguyên để xây mảng `spf[x]` cho mọi số nguyên x trong miền cố định `1..N`. Với `x≥2`, `spf[x]` là **số nguyên tố nhỏ nhất chia hết x**. Sau khi có bảng, ta phân tích một số x≤N thành thừa số nguyên tố bằng cách **liên tiếp chia x cho `spf[x]`**, không phải thử lần lượt các số từ 2 tới √x. Từ cùng phân tích thừa số, ta có thể nhanh chóng đếm ước, liệt kê ước, tính hàm Euler φ, hàm Möbius μ, tổng ước σ, và số lượng thừa số nguyên tố khác nhau.
+**Smallest prime factor precomputation** (**SPF**) uses a single integer sieve to build an array `spf[x]` for every integer `x` in a fixed domain `1..N`. For `x≥2`, `spf[x]` is **the smallest prime number dividing `x`**. Once the table is built, we factorize any `x≤N` into primes by **repeatedly dividing `x` by `spf[x]`**, instead of testing candidates sequentially from `2` to `√x`. From the same factorization, we can quickly count divisors, list divisors, compute Euler's totient `φ`, the Möbius function `μ`, divisor sum `σ`, and the counts of distinct or total prime factors.
 
-Đây là một kỹ thuật nền tảng trong nhóm **Thuật toán số học** của **Computer Science Algorithms**, đặc biệt hữu ích khi có **rất nhiều truy vấn** trên cùng miền số nguyên bị chặn. Ví dụ, đề yêu cầu xử lý 100.000 câu hỏi “phân tích n thành thừa số nguyên tố” hoặc “n có bao nhiêu ước?” với mọi n≤1.000.000. Thay vì thực hiện trial division gần như từ đầu cho mỗi truy vấn, ta bỏ chi phí để **xây chỉ mục SPF một lần** rồi tái sử dụng.
+This is a foundational technique in **Number-Theoretic Algorithms** under **Computer Science Algorithms**, especially effective for **high query volumes** over a bounded integer range. For example, suppose a problem asks 100,000 queries of "factorize `n` into primes" or "how many divisors does `n` have?" for `n≤1,000,000`. Rather than running trial division nearly from scratch on every query, we pay once to **build the SPF index** and reuse it.
 
-Bài trình bày hai cách xây bảng: **sàng kiểu Eratosthenes** trong `O(N log log N)` và **sàng tuyến tính (linear/Euler sieve)** trong `O(N)`, cùng chứng minh vì sao mỗi composite được gán đúng ước nguyên tố nhỏ nhất. Phần thực hành có **Java 17+ chạy độc lập**, kết hợp phân tích thừa số, kiểm tra nguyên tố, tính các hàm số học, sinh danh sách ước, và tính trước những hàm ấy cho mọi n≤N bằng công thức truy hồi. Bài cũng chỉ ra giới hạn về bộ nhớ, tràn số, miền truy vấn, các ca 0/1/âm và kiểm thử độc lập bằng phép chia thử.
+This lesson presents two ways to build the table: an **Eratosthenes-style sieve** in `O(N log log N)` and a **linear (Euler) sieve** in `O(N)`, along with a proof that each composite receives its true smallest prime factor. The practical section provides **standalone Java 17+** code covering factorization, primality checks, arithmetic functions, divisor generation, and `O(N)` recurrence-based precomputation of those functions for all `n≤N`. It also highlights memory limits, overflow risks, query bounds, `0/1`/negative edge cases, and independent verification via trial division.
 
-**Mục tiêu học tập:** tự cài SPF theo hai cách; hiểu bất biến `spf[n]`; phân tích một x thành tích các lũy thừa nguyên tố và chứng minh độ phức tạp; suy ra φ, τ, σ, μ, ω và Ω; dùng bảng để tính hàng loạt truy vấn; biết khi nào việc cấp phát `O(N)` không còn phù hợp và phải đổi mô hình.
+**Learning goals:** implement SPF both ways; understand the `spf[n]` invariant; factorize `x` into prime powers and prove complexity; derive `φ, τ, σ, μ, ω`, and `Ω`; answer batch queries from the table; recognize when `O(N)` allocation is infeasible and a different model is needed.
 
-## 1. Định nghĩa SPF và những quy ước không được nhầm
+## 1. SPF Definition and Conventions Not to Confuse
 
-Với số nguyên `n≥2`, định nghĩa:
+For an integer `n≥2`, define:
 
-**`spf(n)=min{p | p là số nguyên tố và p chia hết n}`.**
+**`spf(n)=min{p | p is prime and p divides n}`.**
 
-Một số ví dụ:
+Examples:
 
-| n | Phân tích thành thừa số nguyên tố | spf[n] |
+| n | Prime factorization | spf[n] |
 |---:|---|---:|
 | 2 | 2 | 2 |
 | 3 | 3 | 3 |
@@ -30,51 +30,51 @@ Một số ví dụ:
 | 84 | 2²·3·7 | 2 |
 | 97 | 97 | 97 |
 
-Điểm quan trọng: **SPF là số nguyên tố**, không phải “ước dương nhỏ nhất” nói chung. Nếu tính cả 1 thì 1 là ước nhỏ nhất của mọi số dương và bài toán trở nên vô nghĩa. SPF bắt buộc chọn từ **các số nguyên tố**.
+Crucial point: **SPF is a prime**, not the "smallest positive divisor" in general. Including `1` would make `1` the smallest divisor of every positive integer and render the concept useless. SPF must be chosen strictly from **prime numbers**.
 
-Nếu n là **nguyên tố**, ước nguyên tố duy nhất của nó là **chính n**, do đó:
+If `n` is **prime**, its only prime factor is **`n` itself**, so:
 
-**`n≥2 là số nguyên tố ⇔ spf[n]=n`.**
+**`n≥2 is prime ⇔ spf[n]=n`.**
 
-Nếu n là hợp số, `spf[n]<n` và đương nhiên `spf[n]` chia hết n.
+If `n` is composite, `spf[n]<n` and of course `spf[n]` divides `n`.
 
-### Trường hợp 0 và 1
+### Cases `0` and `1`
 
-- **n=1:** không có ước nguyên tố; `spf(1)` **không được định nghĩa theo toán học**. Trong mảng lập trình, ta có thể đặt `spf[1]=1` làm **sentinel/convention** để thuận tiện, nhưng **không** vì thế mà coi 1 là nguyên tố.
-- **n=0:** mọi số nguyên tố đều chia 0, nên khái niệm “thừa số nguyên tố của 0” theo phân tích duy nhất thông thường **không áp dụng**. Bài này để `spf[0]=0` như giá trị chưa dùng, và **từ chối factorize(0)**. Không được đưa 0 vào vòng `x=x/spf[x]` vì dễ chia cho 0 hoặc lặp vô hạn.
-- **n âm:** có thể phân tích dấu −1 và phần trị tuyệt đối nếu thiết kế API hỗ trợ, nhưng mã ở bài **chỉ chấp nhận x≥1**. Đặc biệt `Math.abs(Integer.MIN_VALUE)` vẫn âm do tràn số, nên không thể sửa API âm bằng cách gọi Math.abs một cách ngây thơ.
+- **`n=1`:** has no prime factors; `spf(1)` **is mathematically undefined**. In a program array, we can set `spf[1]=1` as a convenient **sentinel/convention**, without treating `1` as prime.
+- **`n=0`:** every prime divides `0`, so the usual unique prime factorization **does not apply**. This lesson leaves `spf[0]=0` as unused and **rejects `factorize(0)`**. Never pass `0` into `x=x/spf[x]`, which risks division by zero or an infinite loop.
+- **Negative `n`:** an API can factor out `-1` and factorize `|n|` if designed for it, yet the code here **only accepts `x≥1`**. In particular, `Math.abs(Integer.MIN_VALUE)` stays negative due to overflow, so negative support cannot simply call `Math.abs` naively.
 
-Mảng trong Java là **0-based**; ta dành các chỉ số 0..N, trong đó chỉ số 0 không phải đầu vào factorization. Mọi API truy vấn của bài đều yêu cầu **`1≤x≤N`**, trừ khi nói rõ khác.
+Java arrays are **0-based**; we allocate indices `0..N`, where index `0` is not a valid factorization input. Every query API in this lesson requires **`1≤x≤N`** unless stated otherwise.
 
-## 2. Tại sao cần tiền xử lý?
+## 2. Why Preprocess?
 
-Giả sử cần phân tích một số x thành thừa số nguyên tố. Cách dễ nhất là **trial division**:
+Suppose we need to factorize `x` into primes. The simplest method is **trial division**:
 
-1. Với d từ 2 tới khi `d·d>x`, thử chia x cho d.
-2. Nếu chia hết, chia lặp để thu số mũ của d.
-3. Phần x còn lại >1 là một số nguyên tố.
+1. For `d` from `2` while `d·d<=x`, check if `d` divides `x`.
+2. If divisible, divide repeatedly to extract `d`'s exponent.
+3. Any remaining `x>1` is prime.
 
-Để **một** số x, cách này phù hợp và có cận O(√x) số phép thử chia trong trường hợp x là số nguyên tố gần giới hạn. Với nhiều truy vấn, công việc lặp lại rất nhiều.
+For **a single** `x`, this works well and requires `O(√x)` trial divisions in the worst case when `x` is a prime near the limit. For many queries, work repeats heavily.
 
-Nếu có Q truy vấn x≤N:
+With `Q` queries `x≤N`:
 
-- Trial division cơ bản: có thể cần tới **O(Q√N)** phép thử trong cận xấu.
-- Xây một bảng SPF theo sàng tuyến tính: **O(N)** thời gian tiền xử lý và O(N) bộ nhớ theo mô hình chuẩn.
-- Mỗi lần phân tích x bằng bảng SPF: **O(log x)** bước chia trong trường hợp x≥2.
+- Basic trial division: up to **`O(Q√N)`** trial checks in the worst case.
+- Building an SPF table via linear sieve: **`O(N)`** preprocessing time and `O(N)` space under the standard model.
+- Each factorization query via the SPF table: **`O(log x)`** divisions for `x≥2`.
 
-Tổng có thể được chặn bởi:
+Total work is bounded by:
 
 **`O(N + Σ_i log x_i)`**,
 
-chưa tính số ký tự in ra hoặc phép toán phụ của các truy vấn. Tất nhiên, nếu Q=1 và N rất lớn, cấp phát cả bảng có thể **chậm và tốn RAM hơn trial division**.
+excluding output formatting or extra per-query work. Naturally, if `Q=1` and `N` is huge, allocating the entire table can be **slower and cost far more RAM than trial division**.
 
-Đây là một dạng đánh đổi:
+This is a classic trade-off:
 
-**Xây chỉ mục một lần → nhiều truy vấn nhanh; đổi lại cần biết giới hạn N và giữ bảng O(N) trong bộ nhớ.**
+**Build the index once → many fast queries; in return, you must know the bound `N` and hold an `O(N)` table in memory.**
 
-## 3. Mảng SPF minh họa trên 1..20
+## 3. Sample SPF Array on `1..20`
 
-Quy ước `spf[1]=1`. Với 2..20:
+Convention `spf[1]=1`. For `2..20`:
 
 ~~~text
 n:       1  2  3  4  5  6  7  8  9 10
@@ -84,7 +84,7 @@ n:      11 12 13 14 15 16 17 18 19 20
 spf[n]: 11  2 13  2  3  2 17  2 19  2
 ~~~
 
-Với n=18, `spf[18]=2`. Chia:
+For `n=18`, `spf[18]=2`. Divide:
 
 ~~~text
 18 / 2 = 9
@@ -94,28 +94,28 @@ spf[3] = 3
  3 / 3 = 1
 ~~~
 
-Thu được `18=2·3·3=2·3²`. Không phải tìm mọi ước của 18 từ đầu. Mỗi lần lấy ra `p=spf[x]`, p luôn là **một số nguyên tố thực sự** và phần còn lại x/p vẫn nằm trong 1..N.
+We get `18=2·3·3=2·3²`. There is no need to search divisors from scratch. At every step `p=spf[x]`, `p` is **an actual prime**, and the remaining `x/p` stays inside `1..N`.
 
-### Hai dạng đầu ra thừa số
+### Two Output Formats for Factors
 
-- **Danh sách có lặp (prime factors with multiplicity):** `[2,3,3]` cho 18.
-- **Danh sách các cặp nguyên tố–số mũ:** `[(2,1),(3,2)]`, thường viết `2·3²`.
+- **Flat list with multiplicity:** `[2,3,3]` for `18`.
+- **List of prime–exponent pairs:** `[(2,1),(3,2)]`, written `2·3²`.
 
-Dạng thứ hai tiết kiệm hơn khi cần tính hàm số học: chỉ cần duyệt từng **nguyên tố phân biệt** một lần. Dữ liệu `[(p,e)]` cũng là biểu diễn chuẩn của định lý phân tích duy nhất:
+The second format is cleaner for computing arithmetic functions: each **distinct prime** is visited once. `[(p,e)]` is also the canonical form of unique prime factorization:
 
-**`n=∏_{i=1}^k p_i^{e_i}`**, với p_i khác nhau và e_i≥1.
+**`n=∏_{i=1}^k p_i^{e_i}`**, with distinct `p_i` and `e_i≥1`.
 
-## 4. Cách 1: sàng kiểu Eratosthenes ghi SPF lần đầu
+## 4. Method 1: Eratosthenes-Style Sieve Recording First SPF
 
-Ta có thể biến tấu sàng nguyên tố để ghi **ước nguyên tố nhỏ nhất**:
+We can adapt the prime sieve to record **the smallest prime factor**:
 
-- Khởi tạo `spf[0..N]=0`, đặt `spf[1]=1`.
-- Duyệt p tăng từ 2 tới N.
-- Nếu `spf[p]≠0`, p đã biết là hợp số, bỏ qua như một số nguyên tố dùng để đánh dấu.
-- Nếu `spf[p]==0`, p là nguyên tố chưa đánh dấu:
-  - Gán `spf[p]=p`.
-  - Với các bội `j=p²,p²+p,p²+2p,...≤N`, nếu `spf[j]==0` thì gán `spf[j]=p`.
-- Khi kết thúc, mỗi số x≥2 đều có SPF đúng.
+- Initialize `spf[0..N]=0`, set `spf[1]=1`.
+- Iterate `p` upward from `2` to `N`.
+- If `spf[p]≠0`, `p` is already marked composite; skip it as a marking prime.
+- If `spf[p]==0`, `p` is an unmarked prime:
+  - Set `spf[p]=p`.
+  - For multiples `j=p²,p²+p,p²+2p,...≤N`, if `spf[j]==0`, set `spf[j]=p`.
+- At termination, every `x≥2` has its exact SPF.
 
 Pseudocode:
 
@@ -140,43 +140,43 @@ classicSPF(N):
     return spf
 ~~~
 
-### Vì sao chỉ đánh dấu từ p²?
+### Why Start Marking at `p²`?
 
-Nếu j là bội của p và `j<p²`, thì `j=p·k` với `2≤k<p`. Bản thân k có một ước nguyên tố `q≤k<p`, suy ra j đã có ước nguyên tố nhỏ hơn p. Trong lượt duyệt các số nhỏ hơn p, j đã được đánh dấu hoặc sẽ được xét trước khi tới p.
+If `j` is a multiple of `p` and `j<p²`, then `j=p·k` with `2≤k<p`. `k` itself has a prime factor `q≤k<p`, so `j` already has a prime factor smaller than `p`. In earlier iterations below `p`, `j` was already marked before reaching `p`.
 
-Vậy bắt đầu ở **p²** không bỏ sót composite cần gán SPF=p.
+Thus starting at **`p²`** misses no composite needing `SPF=p`.
 
-### Vì sao “chỉ gán nếu bằng 0” là bắt buộc?
+### Why Is "Assign Only If `0`" Mandatory?
 
-Nếu số j có nhiều ước nguyên tố, ví dụ 30 chia hết cho 2,3,5, ta cần **giữ lần gán đầu tiên theo thứ tự nguyên tố tăng dần**:
+If `j` has multiple prime factors, e.g., `30` is divisible by `2,3,5`, we must **preserve the first assignment in ascending prime order**:
 
-- Lượt p=2: spf[30]=2.
-- Lượt p=3 hoặc p=5: **không được ghi đè**.
+- `p=2` pass: `spf[30]=2`.
+- `p=3` or `p=5` pass: **must not overwrite**.
 
-Nếu cứ gán `spf[j]=p` ở mọi lần đi qua bội, giá trị cuối có thể là 5, **không còn là ước nguyên tố nhỏ nhất**.
+Blindly assigning `spf[j]=p` on every visit could leave `5`, **no longer the smallest prime factor**.
 
-### Chứng minh tính đúng
+### Proof of Correctness
 
-Với mỗi hợp số x, đặt p là ước nguyên tố nhỏ nhất của x. Vì x hợp số, x≥p² (nếu x=p·q thì q≥p). Do vậy x xuất hiện trong lượt đánh dấu các bội của p từ p². Không có nguyên tố nào <p chia x, nên trước lượt p, spf[x] chưa được gán bởi một nguyên tố nhỏ hơn p. Tại p, spf[x] nhận p. Các lượt nguyên tố lớn hơn không ghi đè. Nếu x nguyên tố, nó không thể bị đánh dấu như bội của một nguyên tố nhỏ hơn, nên spf[x]=x.
+For any composite `x`, let `p` be its smallest prime factor. Since `x` is composite, `x≥p²` (if `x=p·q`, then `q≥p`). Hence `x` appears in `p`'s multiple loop starting at `p²`. No prime `<p` divides `x`, so before `p`'s pass, `spf[x]` has not been assigned by any smaller prime. At `p`, `spf[x]` is set to `p`. Larger primes do not overwrite it. If `x` is prime, it cannot be marked as a multiple of any smaller prime, so `spf[x]=x`.
 
-### Độ phức tạp
+### Complexity
 
-Tổng số lần xét bội của các nguyên tố p≤√N tỷ lệ `Σ_{p prime≤√N} N/p`, có cận chuẩn **O(N log log N)**; có thêm O(N) cho vòng lặp qua các chỉ số. Mảng spf tốn **O(N)** bộ nhớ.
+Total multiple visits across primes `p≤√N` are proportional to `Σ_{p prime≤√N} N/p`, giving the standard **`O(N log log N)`** bound, plus `O(N)` for scanning indices. The `spf` array takes **`O(N)`** space.
 
-Nếu muốn code đơn giản, đây là lựa chọn dễ đọc. Nhưng chú ý phép `p*p` có thể **tràn int** trước khi đem so với N. Để an toàn, dùng điều kiện `p≤N/p` hoặc phép nhân `(long)p*p`, như mã Java ở mục 11.
+For simplicity and readability, this is a great choice. Watch out that `p*p` can **overflow `int`** before comparing with `N`. Safely use `p≤N/p` or `(long)p*p`, as in the Java code in Section 11.
 
-## 5. Cách 2: sàng tuyến tính (Euler/linear sieve)
+## 5. Method 2: Linear Sieve (Euler / Linear Sieve)
 
-Sàng tuyến tính xây bảng SPF trong **O(N)** thời gian theo mô hình mỗi phép tra cứu/cập nhật phần tử là O(1). Nó dùng thêm một danh sách `primes` các nguyên tố đã gặp.
+The linear sieve builds the SPF table in **`O(N)`** time assuming `O(1)` array reads/writes. It maintains an auxiliary list `primes` of discovered primes.
 
-Duyệt x tăng dần từ 2 tới N:
+Iterate `x` upward from `2` to `N`:
 
-1. Nếu `spf[x]==0`, x chưa bị đánh dấu ⇒ x nguyên tố. Gán `spf[x]=x` và thêm x vào primes.
-2. Với các nguyên tố p trong primes theo thứ tự tăng:
-   - Nếu **`p>spf[x]`**, dừng vòng.
-   - Nếu **`x·p>N`**, dừng vòng.
-   - Gán **`spf[x·p]=p`**.
-3. Tiếp tục x+1.
+1. If `spf[x]==0`, `x` is unmarked ⇒ `x` is prime. Set `spf[x]=x` and append `x` to `primes`.
+2. For each prime `p` in `primes` in increasing order:
+   - If **`p>spf[x]`**, break.
+   - If **`x·p>N`**, break.
+   - Set **`spf[x·p]=p`**.
+3. Continue to `x+1`.
 
 Pseudocode:
 
@@ -202,40 +202,40 @@ linearSPF(N):
     return spf, primes
 ~~~
 
-### Điều kiện p≤spf[x] có ý nghĩa gì?
+### What Does the Condition `p≤spf[x]` Mean?
 
-Xét composite `v=x·p` với p là số nguyên tố. Nếu p≤spf[x], **x không có ước nguyên tố nào nhỏ hơn p**, nên p là ước nguyên tố nhỏ nhất của v:
+Consider composite `v=x·p` where `p` is prime. If `p≤spf[x]`, **`x` has no prime factor smaller than `p`**, so `p` is the smallest prime factor of `v`:
 
 **`spf[x·p]=p`.**
 
-Nếu p>spf[x], v vẫn có một ước nguyên tố nhỏ hơn p là spf[x]; gán SPF(v)=p sẽ sai. Đồng thời để đảm bảo mỗi composite được tạo **đúng một lần**, ta không sinh các cặp x,p không cần thiết.
+If `p>spf[x]`, `v` still has a smaller prime factor `spf[x]`, so setting `SPF(v)=p` would be wrong. Stopping there also avoids generating redundant `(x,p)` pairs so that every composite is produced **exactly once**.
 
-### Vì sao mỗi hợp số được đánh dấu đúng một lần?
+### Why Is Every Composite Marked Exactly Once?
 
-Cho hợp số v, gọi p=spf[v] và x=v/p. Vì p là ước nguyên tố nhỏ nhất của v, x không có ước nguyên tố <p; do đó **`p≤spf[x]`**. Khi xử lý x, vòng primes có p, điều kiện cho phép gán `spf[x·p]=p`, tức gán đúng v.
+For any composite `v`, let `p=spf[v]` and `x=v/p`. Since `p` is the smallest prime factor of `v`, `x` has no prime factor `<p`; hence **`p≤spf[x]`**. When processing `x`, `primes` already contains `p`, and the condition permits `spf[x·p]=p`, marking `v`.
 
-Giả sử cũng có một cặp khác `v=y·q` được tạo, với q nguyên tố và q≤spf[y]. Khi đó q phải là **ước nguyên tố nhỏ nhất** của v (không có ước nguyên tố nào nhỏ hơn q từ y), nên q=p, dẫn tới y=v/q=x. Vậy **không thể** có hai cặp khác nhau sinh cùng một v.
+Suppose another pair `v=y·q` were also generated with `q` prime and `q≤spf[y]`. Then `q` would have to be the **smallest prime factor** of `v` (since `y` contributes no prime `<q`), forcing `q=p` and `y=v/q=x`. Hence **no two distinct pairs** can generate the same `v`.
 
-Điều này giải thích tính **tuyến tính**, vì mỗi composite được gán SPF đúng một lần, mỗi prime được phát hiện một lần, và các vòng có điểm dừng sớm. Cách đếm đúng là dựa trên **số phép tạo composite hữu ích**, không phải “vòng for lồng nhau luôn O(N²)”.
+This explains **linearity**: every composite gets its SPF assigned once, every prime is discovered once, and inner loops break early. The proper accounting is **by useful composite assignments**, not by claiming "nested `for` loops are always `O(N²)`."
 
-### So sánh hai sàng
+### Comparing the Two Sieves
 
-| Tiêu chí | Sàng Eratosthenes ghi SPF | Sàng tuyến tính |
+| Criterion | Eratosthenes-style SPF | Linear sieve |
 |---|---|---|
-| Ý tưởng | Gán bội của từng nguyên tố, chỉ giữ lần đầu | Tạo mỗi composite theo cặp x,p duy nhất |
-| Bất biến then chốt | Nguyên tố nhỏ hơn gán trước | Chỉ ghép p≤spf[x] |
-| Thời gian | **O(N log log N)** | **O(N)** |
-| Bộ nhớ SPF | O(N) | O(N) |
-| Danh sách primes | Không bắt buộc, có thể bổ sung | Cần cho vòng lặp |
-| Số lần xem composite | Có thể nhiều lần qua các bội | Một lần gán hữu ích cho mỗi composite |
-| Mức dễ kiểm chứng | Dễ | Trung bình; cần hiểu giới hạn p |
-| Thực tế | Có thể rất cạnh tranh vì cache và vòng gọn | Tốt cho tiền xử lý lớn và hàm số học tuyến tính |
+| Idea | Mark multiples of each prime, keep first assignment | Generate each composite via unique `(x,p)` pair |
+| Key invariant | Smaller primes assign earlier | Pair only `p≤spf[x]` |
+| Time | **`O(N log log N)`** | **`O(N)`** |
+| SPF space | `O(N)` | `O(N)` |
+| Prime list | Optional | Required for inner loop |
+| Visits per composite | Potentially multiple across factors | Single useful assignment per composite |
+| Ease of verification | Easy | Moderate; requires understanding `p` bound |
+| Practice | Very competitive due to cache and tight loop | Great for large preprocessing and linear multiplicative functions |
 
-**O(N) không có nghĩa linear sieve luôn nhanh hơn trong mọi môi trường.** Chi phí HashMap/ArrayList không liên quan trong bản mảng nguyên thủy, nhưng danh sách primes dạng `ArrayList<Integer>` có overhead boxing trong Java. Bản mẫu ưu tiên dễ học; tối ưu hiệu năng có thể dùng mảng `int[] primes` và chỉ số độ dài.
+**`O(N)` does not mean the linear sieve is always faster in every environment.** While HashMap/ArrayList lookup isn't the issue in primitive arrays, `ArrayList<Integer>` for `primes` adds Java boxing overhead. The sample prioritizes readability; for peak performance, use primitive `int[] primes` and a length counter.
 
-## 6. Phân tích thừa số nhanh bằng SPF
+## 6. Fast Factorization Using SPF
 
-Sau khi đã xây bảng `spf` cho 1..N, để phân tích x (1≤x≤N):
+Once `spf` is built for `1..N`, to factorize `x` (`1≤x≤N`):
 
 ~~~text
 factorize(x):
@@ -255,80 +255,80 @@ factorize(x):
     return factors
 ~~~
 
-**Không** gọi lại sieve sau mỗi lần truy vấn. Ta chỉ lấy `spf[x]` của các giá trị x giảm dần.
+**Do not** re-run the sieve on every query. Just read `spf[x]` for shrinking values of `x`.
 
-Ví dụ x=84:
+Example `x=84`:
 
 ~~~text
 x=84, spf=2 -> x=42, exponent(2)=1
-x=42 chia tiếp 2 -> x=21, exponent(2)=2
+x=42 divide by 2 again -> x=21, exponent(2)=2
 x=21, spf=3 -> x=7, exponent(3)=1
 x=7,  spf=7 -> x=1, exponent(7)=1
 
-Kết quả: 84 = 2^2 * 3 * 7
+Result: 84 = 2^2 * 3 * 7
 ~~~
 
-### Vì sao số bước O(log x)?
+### Why Is the Step Count `O(log x)`?
 
-Mỗi lần chia x cho một số nguyên tố p≥2, x giảm **ít nhất một nửa**. Do đó số phép chia liên tiếp không vượt `⌊log₂x⌋` (đối với x≥2, tính hằng số hợp lý). Kiểm tra nhóm cùng nguyên tố và tạo danh sách cặp cũng chỉ tương ứng với số lần chia hoặc số lượng nguyên tố phân biệt.
+Each division of `x` by a prime `p≥2` reduces `x` by **at least half**. Thus the total number of divisions is at most `⌊log₂x⌋` (for `x≥2`, up to constant details). Grouping identical primes and emitting pairs also scales with the division count or distinct prime count.
 
-Vì vậy:
+Therefore:
 
-- **Thời gian factorize(x): O(log x)** trong cận xấu nhất.
-- **Bộ nhớ output:** O(k) cặp (p,e), với k là số nguyên tố phân biệt, `k≤log₂x`.
-- Không cần lưu lại tất cả các factorization cho 1..N dưới dạng hàng triệu List riêng; mảng spf đã mã hóa đủ thông tin để tái tạo chúng khi có truy vấn.
+- **`factorize(x)` time: `O(log x)`** worst case.
+- **Output space:** `O(k)` pairs `(p,e)`, where `k` is the number of distinct primes, `k≤log₂x`.
+- No need to pre-store millions of individual factorization lists for `1..N`; the single `spf` array encodes enough information to reconstruct any of them on demand.
 
-### Vì sao các p được xuất theo thứ tự tăng?
+### Why Are `p` Emitted in Ascending Order?
 
-spf[x] luôn là ước nguyên tố nhỏ nhất của phần x còn lại. Sau khi loại hết p, phần x mới không còn chia hết p và không có ước nguyên tố <p trong x trước đó. Vì vậy các p xuất ra theo **thứ tự tăng**, thuận tiện để hiển thị `2^a·3^b·...` và sinh các ước.
+`spf[x]` is always the smallest prime factor of the remaining `x`. After dividing out all powers of `p`, the new `x` is no longer divisible by `p` and has no prime factor `<p` from earlier steps. Thus emitted primes appear in **ascending order**, ideal for formatting `2^a·3^b·...` and generating divisors.
 
-### Đừng nhầm “số lần chia” với số lần thử chia
+### Do Not Confuse "Divisions" with "Trial Divisions"
 
-Trial division có thể **thử nhiều d không chia hết**; SPF chỉ truy xuất trực tiếp nguyên tố tiếp theo. Cận O(log x) là cho **chia và lấy mảng sau tiền xử lý**, không phải cho toàn bộ quá trình **xây SPF từ đầu**.
+Trial division may **test many non-dividing `d`**; SPF jumps straight to the next prime factor. The `O(log x)` bound applies to **querying and dividing after preprocessing**, not to **building SPF from scratch**.
 
-## 7. Các hàm số học được suy từ phân tích thừa số
+## 7. Arithmetic Functions Derived from Factorization
 
-Viết:
+Write:
 
-**`n=p₁^{a₁}·p₂^{a₂}·...·p_k^{a_k}`**, với p_i phân biệt và a_i≥1.
+**`n=p₁^{a₁}·p₂^{a₂}·...·p_k^{a_k}`**, with distinct `p_i` and `a_i≥1`.
 
-Từ đúng k cặp (p,a), ta suy ra nhiều đại lượng mà không phải liệt kê toàn bộ ước.
+From these `k` pairs `(p,a)`, we can compute many quantities without enumerating all divisors.
 
-### 7.1. Số ước dương τ(n)
+### 7.1. Number of Positive Divisors `τ(n)`
 
-Mỗi ước dương của n có dạng `p₁^{b₁}...p_k^{b_k}`, với `0≤b_i≤a_i`. Mỗi b_i có a_i+1 lựa chọn độc lập, nên:
+Every positive divisor of `n` has the form `p₁^{b₁}...p_k^{b_k}` with `0≤b_i≤a_i`. Each `b_i` has `a_i+1` independent choices, so:
 
 **`τ(n)=∏_{i=1}^k(a_i+1)`.**
 
-Ví dụ `84=2²·3·7` ⇒ `τ(84)=3·2·2=12`.
+Example `84=2²·3·7` ⇒ `τ(84)=3·2·2=12`.
 
-Với n=1 là tích rỗng, `τ(1)=1`: 1 chỉ có một ước dương là 1.
+For `n=1` (empty product), `τ(1)=1`: `1` has one positive divisor, `1`.
 
-### 7.2. Tổng ước dương σ(n)
+### 7.2. Sum of Positive Divisors `σ(n)`
 
-Với mỗi prime power p^a, ta được đóng góp hình học:
+Each prime power `p^a` contributes the geometric sum:
 
 **`1+p+p²+...+p^a`**.
 
-Khi kết hợp các nguyên tố độc lập:
+Combining independent primes:
 
 **`σ(n)=∏_{i=1}^k(1+p_i+...+p_i^{a_i})`.**
 
-Ví dụ 84:
+Example `84`:
 
 **`σ(84)=(1+2+4)(1+3)(1+7)=7·4·8=224`.**
 
-Nếu dùng công thức `(p^{a+1}−1)/(p−1)`, cần cẩn thận tràn số khi tính lũy thừa. Mã Java cộng từng power bằng **long + Math.addExact/Math.multiplyExact**.
+If using `(p^{a+1}−1)/(p−1)`, watch out for overflow when computing the power. The Java code accumulates powers using **`long` + `Math.addExact/Math.multiplyExact`**.
 
-### 7.3. Hàm Euler φ(n)
+### 7.3. Euler's Totient Function `φ(n)`
 
-**`φ(n)`** là số nguyên k trong 1..n có `gcd(k,n)=1`. Với n≥1:
+**`φ(n)`** counts integers `k` in `1..n` with `gcd(k,n)=1`. For `n≥1`:
 
 **`φ(n)=n∏_{p|n}(1−1/p)`**,
 
-sản phẩm chạy qua các **nguyên tố phân biệt** p chia n.
+where the product runs over **distinct primes** `p` dividing `n`.
 
-Cách tính chính xác bằng số nguyên:
+Exact integer calculation:
 
 ~~~text
 phi = n
@@ -336,74 +336,74 @@ for each DISTINCT prime factor p:
     phi = (phi / p) * (p - 1)
 ~~~
 
-Không dùng phép nhân số thực `phi *= (1.0−1.0/p)` rồi ép kiểu vì có thể có sai số. Ví dụ 84 có các p=2,3,7:
+Never use floating-point `phi *= (1.0−1.0/p)` and cast, which risks rounding errors. Example `84` has `p=2,3,7`:
 
 **`φ(84)=84·(1−1/2)(1−1/3)(1−1/7)=24`.**
 
-Với n=1, `φ(1)=1`, vì chỉ có k=1 và gcd(1,1)=1.
+For `n=1`, `φ(1)=1`, since only `k=1` satisfies `gcd(1,1)=1`.
 
-### 7.4. Hàm Möbius μ(n)
+### 7.4. Möbius Function `μ(n)`
 
-Định nghĩa cho n≥1:
+Defined for `n≥1`:
 
 - **`μ(1)=1`**.
-- Nếu n chia hết cho bình phương của một số nguyên tố, **`μ(n)=0`**.
-- Nếu n là tích của k nguyên tố **khác nhau**, **`μ(n)=(-1)^k`**.
+- If `n` is divisible by the square of any prime, **`μ(n)=0`**.
+- If `n` is a product of `k` **distinct** primes, **`μ(n)=(-1)^k`**.
 
-Ví dụ:
+Examples:
 
-- `30=2·3·5` có 3 nguyên tố phân biệt, không có bình phương ⇒ **μ(30)=−1**.
-- `84=2²·3·7` có thừa số 2² ⇒ **μ(84)=0**.
-- `97` nguyên tố ⇒ **μ(97)=−1**.
+- `30=2·3·5` has `3` distinct primes, square-free ⇒ **`μ(30)=−1`**.
+- `84=2²·3·7` contains `2²` ⇒ **`μ(84)=0`**.
+- `97` is prime ⇒ **`μ(97)=−1`**.
 - `μ(1)=1`.
 
-Möbius dùng trong **Möbius inversion**, một số bài đếm cặp nguyên tố cùng nhau, cộng trừ theo ước, nhưng không nên áp dụng công thức đảo Möbius khi chưa hiểu quan hệ hàm mục tiêu.
+The Möbius function is used in **Möbius inversion**, coprime-pair counting, and inclusion–exclusion over divisors, though never apply Möbius inversion blindly without understanding the target function's relation.
 
-### 7.5. ω(n) và Ω(n) — hai kiểu “số thừa số nguyên tố”
+### 7.5. `ω(n)` and `Ω(n)` — Two Kinds of "Prime Factor Count"
 
-Đây là một cặp ký hiệu dễ nhầm:
+An easily confused pair of symbols:
 
-- **`ω(n)` (omega thường):** số **nguyên tố phân biệt** chia n.
-- **`Ω(n)` (Omega hoa):** số thừa số nguyên tố **tính cả số lần lặp**, tức tổng các số mũ.
+- **`ω(n)` (lowercase omega):** number of **distinct primes** dividing `n`.
+- **`Ω(n)` (uppercase Omega):** number of prime factors **with multiplicity**, i.e., sum of exponents.
 
-Với `84=2²·3·7`:
+For `84=2²·3·7`:
 
 **`ω(84)=3`**, **`Ω(84)=2+1+1=4`**.
 
-Với số nguyên tố 97, cả hai đều 1. Với 1, cả hai bằng 0.
+For prime `97`, both equal `1`. For `1`, both equal `0`.
 
-Đối với n>1, nếu `ω(n)=Ω(n)` thì n **square-free** (không có thừa số nguyên tố xuất hiện với số mũ≥2); cùng điều kiện ấy thì `μ(n)` bằng ±1.
+For `n>1`, if `ω(n)=Ω(n)` then `n` is **square-free** (no prime appears with exponent `≥2`); under that same condition, `μ(n)` is `±1`.
 
-### 7.6. Tất cả các hàm trên dùng SPF ra sao?
+### 7.6. Computing All These Functions Using SPF
 
-Chạy `factorize(n)` để lấy mỗi cặp (p,e) đúng một lần. Trong cùng vòng:
+Run `factorize(n)` to get each pair `(p,e)` once. In the same loop:
 
-- Nhân `τ` với (e+1).
-- Nhân `σ` với tổng hình học của p tới e.
-- Sửa `φ` bằng `φ/p·(p−1)`.
-- Nếu e≥2, đặt `μ=0`; nếu không, đổi dấu μ.
-- Tăng `ω` một lần mỗi cặp.
-- Tăng `Ω` thêm e.
+- Multiply `τ` by `(e+1)`.
+- Multiply `σ` by the geometric sum of `p` up to `e`.
+- Update `φ` via `φ/p·(p−1)`.
+- If `e≥2`, set `μ=0`; otherwise flip the sign of `μ`.
+- Increment `ω` by `1` per pair.
+- Add `e` to `Ω`.
 
-Nếu chỉ có một vài truy vấn, việc **tính các hàm trên khi cần** sẽ tiết kiệm RAM hơn cấp phát thêm nhiều bảng dài N+1.
+When only a few queries are needed, **computing these functions on demand** saves RAM compared to allocating multiple extra arrays of length `N+1`.
 
-## 8. Liệt kê tất cả các ước từ prime powers
+## 8. Enumerating All Divisors from Prime Powers
 
-Khi cần **danh sách các ước dương** của n, từ danh sách cặp `(p,e)`, khởi tạo:
+When **the list of positive divisors** of `n` is required, start from `(p,e)` pairs and initialize:
 
 **`divisors=[1]`.**
 
-Với mỗi prime p có số mũ e:
+For each prime `p` with exponent `e`:
 
-1. Ghi lại `oldSize=divisors.size()` trước khi thêm các ước mới.
-2. Với a từ 1..e:
-   - Tính `power=p^a`.
-   - Với mỗi phần tử ở **oldSize vị trí cũ**, thêm `divisors[j]·power`.
-3. Tiếp tục prime tiếp theo.
+1. Record `oldSize=divisors.size()` before adding new divisors.
+2. For `a` from `1..e`:
+   - Compute `power=p^a`.
+   - For each element in the **first `oldSize` positions**, append `divisors[j]·power`.
+3. Move to the next prime.
 
-**Chỉ nhân các ước có từ trước khi xử lý p**, không lấy cả những ước vừa sinh ra trong cùng lượt p để nhân tiếp, nếu không một prime power có thể bị dùng quá số mũ cho phép và tạo trùng.
+**Only multiply divisors present before processing `p`**, never newly added ones within the same `p` pass, or a prime power will exceed its exponent and generate duplicates.
 
-Với 84=2²·3·7:
+For `84=2²·3·7`:
 
 ~~~text
 Start:           [1]
@@ -416,42 +416,42 @@ Sort ascending:
 [1, 2, 3, 4, 6, 7, 12, 14, 21, 28, 42, 84]
 ~~~
 
-Danh sách có đúng **τ(n)** phần tử, và mỗi ước xuất hiện đúng một lần do tính duy nhất của phân tích nguyên tố. Trước sắp xếp, công việc sinh tương ứng số ước. Nếu yêu cầu **thứ tự tăng**, cần sắp xếp thêm, chi phí **O(τ(n) log τ(n))**.
+The list has exactly **`τ(n)`** elements, each divisor appearing once by unique factorization. Before sorting, generation work is proportional to the divisor count. If **ascending order** is required, sorting adds **`O(τ(n) log τ(n))`**.
 
-**Không gọi việc liệt kê ước là O(log n)**: kết quả có thể chứa nhiều số. SPF chỉ cho phép lấy thừa số nguyên tố nhanh, còn xuất đủ tất cả ước phải tốn **Ω(τ(n))** thời gian và bộ nhớ output.
+**Do not call divisor enumeration `O(log n)`**: the output itself can contain many integers. SPF gives fast prime factorization, whereas emitting all divisors costs **`Ω(τ(n))`** time and output space.
 
-### Các câu hỏi về ước không cần enumerate
+### Divisor Questions That Do Not Require Enumeration
 
-Nếu chỉ hỏi “n có bao nhiêu ước?”, dùng τ(n) từ số mũ, không cần list. Nếu hỏi “tổng các ước?”, dùng σ(n), không cần list. Khi tính tổng ước nguyên tố hoặc tổng ước thực sự, cần xác định hàm mục tiêu; **σ(n)−n** là tổng **ước dương thực sự** (loại chính n), nhưng không áp dụng tùy tiện cho n=0.
+If asked only "how many divisors does `n` have?", compute `τ(n)` from exponents without building a list. If asked "sum of divisors?", compute `σ(n)` without a list. When asked for sum of prime divisors or sum of proper divisors, check definitions carefully; **`σ(n)−n`** is the sum of **proper positive divisors** (excluding `n` itself), not blindly valid for `n=0`.
 
-## 9. Tính trước φ, τ, μ, ω, Ω cho mọi n bằng SPF
+## 9. Precomputing `φ, τ, μ, ω, Ω` for All `n` Using SPF
 
-Khi Q truy vấn có thể hỏi nhiều hàm số học tại mọi x≤N, ta có thể dùng `spf` để xây thêm các bảng giá trị trong **O(N)** thời gian. Đây là một **mức tiền xử lý bổ sung**, tăng bộ nhớ nhưng mỗi truy vấn trở thành O(1).
+When `Q` queries ask arithmetic functions across arbitrary `x≤N`, we can use `spf` to build value tables in **`O(N)`** time. This is an **extra level of preprocessing**, trading memory for `O(1)` queries.
 
-Đặt **`p=spf[n]`** và **`m=n/p`** với n≥2. Ta đã tính xong các bảng tại m<n khi duyệt n tăng.
+Let **`p=spf[n]`** and **`m=n/p`** for `n≥2`. Tables at `m<n` are already computed when iterating `n` upward.
 
-### Trường hợp p còn chia m: m%p==0
+### Case `p` Still Divides `m`: `m%p==0`
 
-Khi `m%p==0`, n có một lần p nhiều hơn m và p **đã có** trong m.
+When `m%p==0`, `n` has one more factor of `p` than `m`, and `p` is **already present** in `m`.
 
 - **`φ[n]=φ[m]·p`**.
-- **`μ[n]=0`** (n chứa p²).
-- **`ω[n]=ω[m]`** (số prime phân biệt không tăng).
+- **`μ[n]=0`** (`n` contains `p²`).
+- **`ω[n]=ω[m]`** (distinct prime count stays the same).
 - **`Ω[n]=Ω[m]+1`**.
 
-Nếu `exp[n]` là **số mũ của spf[n] trong n**, thì:
+If `exp[n]` is **the exponent of `spf[n]` in `n`**, then:
 
 **`exp[n]=exp[m]+1`.**
 
-Số ước:
+Divisor count:
 
 **`τ[n]=τ[m]/(exp[m]+1)·(exp[m]+2)`.**
 
-Lý do: m có đóng góp (exp[m]+1) lựa chọn số mũ của p, còn n tăng số lựa chọn thành (exp[m]+2). Trừ nhân tử cũ rồi nhân nhân tử mới; phép chia cho (exp[m]+1) **chia hết chính xác** trước khi nhân.
+Reason: `m` had `(exp[m]+1)` exponent choices for `p`, whereas `n` has `(exp[m]+2)`. Divide out the old factor and multiply by the new one; dividing by `(exp[m]+1)` is **exact** before multiplying.
 
-### Trường hợp p không chia m: m%p!=0
+### Case `p` Does Not Divide `m`: `m%p!=0`
 
-Khi `m%p!=0`, p là một nguyên tố **mới** so với m:
+When `m%p!=0`, `p` is a **brand-new** prime relative to `m`:
 
 - **`φ[n]=φ[m]·(p−1)`**.
 - **`μ[n]=−μ[m]`**.
@@ -460,7 +460,7 @@ Khi `m%p!=0`, p là một nguyên tố **mới** so với m:
 - **`exp[n]=1`**.
 - **`τ[n]=2·τ[m]`**.
 
-Cơ sở:
+Base values:
 
 ~~~text
 phi[1] = 1
@@ -494,68 +494,68 @@ for n = 2 .. N:
         tau[n] = 2 * tau[m]
 ~~~
 
-Do mỗi n chỉ xem một p=spf[n] và số hằng phép tính trên các giá trị m<n đã có, toàn bộ bước dựng các bảng là **O(N)**.
+Since each `n` inspects a single `p=spf[n]` and performs `O(1)` work using already-computed `m<n`, building all tables takes **`O(N)`**.
 
-**Cảnh báo:** nếu chỉ cần truy vấn ít lần, không phải lúc nào cũng đáng lưu thêm 5–6 mảng kích thước N+1. Có thể tính φ/τ/μ/ω/Ω từ factorize(n) trong O(log n) mà ít RAM hơn.
+**Warning:** if query count is small, storing 5–6 extra arrays of size `N+1` is rarely worthwhile. Computing `φ/τ/μ/ω/Ω` from `factorize(n)` in `O(log n)` uses much less RAM.
 
-## 10. Cách chọn giới hạn N và dự trù bộ nhớ
+## 10. Choosing Limit `N` and Budgeting Memory
 
-Cần chọn **N là giới hạn lớn nhất của truy vấn sẽ dùng SPF**. Không dùng N nhỏ hơn rồi truy cập `spf[x]` với x>N; Java có thể ném lỗi ngoài mảng, hoặc code tự viết có thể trả kết quả vô nghĩa.
+Pick **`N` as the largest query value that will use SPF**. Never choose a smaller `N` and index `spf[x]` with `x>N`; Java will throw out-of-bounds errors, or custom logic will read garbage.
 
-### Ví dụ bộ nhớ
+### Memory Examples
 
-Một mảng Java `int[N+1]` cần khoảng:
+A Java `int[N+1]` array takes roughly:
 
-**`4·(N+1) byte`** cho dữ liệu nguyên thủy, chưa tính header/object alignment.
+**`4·(N+1)` bytes** for primitive data, excluding header/alignment overhead.
 
-- N=1.000.000: khoảng **4 MB** dữ liệu.
-- N=10.000.000: khoảng **40 MB** dữ liệu.
-- N=100.000.000: khoảng **400 MB** dữ liệu.
+- `N=1,000,000`: about **4 MB** raw data.
+- `N=10,000,000`: about **40 MB** raw data.
+- `N=100,000,000`: about **400 MB** raw data.
 
-Thêm các bảng `phi,tau,mu,exp,omega,Omega`, danh sách primes, overhead đối tượng Java và heap reserve có thể khiến bộ nhớ tăng nhiều lần. Đối với N=10 triệu, **nhiều mảng int** có thể vượt giới hạn bộ nhớ của đề dù riêng một mảng spf còn vừa.
+Adding `phi,tau,mu,exp,omega,Omega`, prime lists, Java object overhead, and heap headroom multiplies memory usage several times. At `N=10` million, **multiple `int` arrays** can blow memory limits even if a single `spf` array fits.
 
-### Dự trù thời gian
+### Time Budget
 
-- Build SPF một lần.
-- Q truy vấn factorization: thời gian tổng `O(Σ log x_i)`.
-- Q truy vấn isPrime có SPF: **O(Q)**.
-- Nếu dựng thêm phi/tau/μ tables: O(N) lần nữa, mỗi truy vấn những hàm này O(1).
-- Nếu liệt kê ước cho từng truy vấn: tổng còn phụ thuộc **số phần tử output**.
+- Build SPF once.
+- `Q` factorization queries: total time `O(Σ log x_i)`.
+- `Q` `isPrime` queries with SPF: **`O(Q)`**.
+- Building `phi/tau/μ` tables: another `O(N)`, then `O(1)` per query for those functions.
+- Enumerating divisors per query: total also depends on **output size**.
 
-Không thể nói “chạy O(log n) cho cả bài” nếu vẫn phải đọc N dữ liệu đầu vào hoặc xây bảng độ dài N.
+Never claim "the whole program runs in `O(log n)`" when it still reads `N` inputs or builds a table of size `N`.
 
-### Khi N quá lớn hoặc không biết trước
+### When `N` Is Too Large or Unknown Upfront
 
-- Nếu chỉ có **ít truy vấn**, trial division hoặc sàng các nguyên tố nhỏ tới √maxQuery có thể thực dụng hơn.
-- Nếu maxQuery lớn nhưng chỉ cần **primes trong một đoạn [L,R]**, hãy xét **segmented sieve**, tránh mảng SPF đến tận R.
-- Nếu cần **phân tích những số 64-bit rất lớn**, SPF toàn miền 2^63 không thể cấp phát; có thể dùng trial division bằng primes nhỏ, kiểm tra nguyên tố và các thuật toán phân tích như **Pollard–Rho** với những điều kiện triển khai phù hợp.
-- Nếu các truy vấn trộn cả số trong và ngoài miền tiền xử lý, API phải có **một chiến lược rõ**: hoặc từ chối x>N, hoặc gọi một thuật toán khác được thiết kế riêng. Không truy cập mảng vượt miền.
+- For **few queries**, trial division or sieving small primes up to `√maxQuery` is often more practical.
+- If `maxQuery` is large but you only need **primes in a range `[L,R]`**, consider **segmented sieve** instead of an SPF array up to `R`.
+- For **factoring very large 64-bit integers**, a full `2^63` SPF array cannot be allocated; use small-prime trial division, primality tests, and algorithms like **Pollard–Rho** with appropriate safeguards.
+- If queries mix values inside and outside the precomputed bound, the API must define **a clear strategy**: either reject `x>N`, or delegate to another dedicated algorithm. Never access out-of-bounds indices.
 
-SPF là công cụ đúng với **miền hữu hạn có thể cấp phát**, không phải một oracle phân tích số nguyên bất kỳ.
+SPF is the right tool for **a bounded, allocatable domain**, not an unbounded integer factoring oracle.
 
-## 11. Java 17+ hoàn chỉnh: hai sàng và các truy vấn số học
+## 11. Complete Java 17+: Both Sieves and Arithmetic Queries
 
-Chương trình sau có thể lưu và chạy độc lập. Nó cung cấp:
+The program below can be saved and executed standalone. It provides:
 
-1. `SpfIndex` xây bảng bằng **linear sieve O(N)** và lưu primes.
-2. `classicSpf` xây bảng bằng biến thể **Eratosthenes O(N log log N)** để đối chiếu.
-3. `factorize(x)` trả List các cặp (prime, exponent).
+1. `SpfIndex` building the table via **linear sieve `O(N)`** and storing `primes`.
+2. `classicSpf` building the table via **Eratosthenes `O(N log log N)`** for cross-checking.
+3. `factorize(x)` returning a `List` of `(prime, exponent)` pairs.
 4. `isPrime(x)`, `smallestPrimeFactor(x)`.
 5. `totient(x)`, `divisorCount(x)`, `divisorSum(x)`, `mobius(x)`, `distinctPrimeCount(x)`, `totalPrimeFactors(x)`.
-6. `divisors(x)` trả các ước dương **đã sắp tăng**.
-7. `ArithmeticTables` tính trước φ, τ, μ, ω, Ω bằng truy hồi tại mục 9.
+6. `divisors(x)` returning positive divisors **sorted ascending**.
+7. `ArithmeticTables` precomputing `φ, τ, μ, ω, Ω` via the Section 9 recurrences.
 
-**Hợp đồng:**
+**Contract:**
 
-- `limit≥1` và không bằng `Integer.MAX_VALUE`, để `limit+1` không tràn int. Dù vậy giới hạn RAM thực tế nhỏ hơn rất nhiều.
-- Các phương thức truy vấn chỉ nhận `x∈[1,limit]`; số khác ném `IllegalArgumentException`.
-- Đặt `spf[1]=1` như một **sentinel**, không coi 1 là nguyên tố.
-- `factorize(1)` trả danh sách rỗng, nhưng khi in biểu diễn số 1 ta viết `"1"`.
-- `divisors(1)=[1]`, φ(1)=1, τ(1)=1, σ(1)=1, μ(1)=1, ω(1)=Ω(1)=0.
-- Mã dùng `Math.addExact/Math.multiplyExact` cho tổng ước và các phép nhân tổng quát cần bảo vệ; nếu vượt long, ném `ArithmeticException` thay vì wrap âm thầm.
-- Cấu trúc dữ liệu `record PrimePower` thuộc Java 17. Cần dùng JDK 17 trở lên.
+- `limit≥1` and not `Integer.MAX_VALUE`, so `limit+1` never overflows `int`. Practical RAM limits are much smaller anyway.
+- Query methods accept only `x∈[1,limit]`; anything else throws `IllegalArgumentException`.
+- Sets `spf[1]=1` as a **sentinel**, without treating `1` as prime.
+- `factorize(1)` returns an empty list, while printing `1` displays `"1"`.
+- `divisors(1)=[1]`, `φ(1)=1`, `τ(1)=1`, `σ(1)=1`, `μ(1)=1`, `ω(1)=Ω(1)=0`.
+- Uses `Math.addExact/Math.multiplyExact` for divisor sums and guarded multiplications; throws `ArithmeticException` on `long` overflow instead of silently wrapping.
+- `record PrimePower` uses Java 17 syntax. Requires JDK 17 or later.
 
-Lưu thành **`SmallestPrimeFactorDemo.java`**:
+Save as **`SmallestPrimeFactorDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -874,14 +874,14 @@ public final class SmallestPrimeFactorDemo {
 }
 ~~~
 
-Biên dịch và chạy trên **Java 17+**:
+Compile and run on **Java 17+**:
 
 ~~~bash
 javac -encoding UTF-8 SmallestPrimeFactorDemo.java
 java SmallestPrimeFactorDemo
 ~~~
 
-**Stdout chính xác** của chương trình:
+**Exact program stdout:**
 
 ~~~text
 Linear sieve matches classic sieve: true
@@ -898,35 +898,35 @@ Tables n=84: phi=24, tau=12, mu=0, omega=3, Omega=4
 isPrime(1)=false, isPrime(97)=true, isPrime(100)=false
 ~~~
 
-### Cách đọc các kết quả
+### Reading the Outputs
 
-**Dòng 1:** hai thuật toán sàng được cài **độc lập** trả ra cùng mảng SPF trên miền 1..100. Đây là một kiểm thử chéo hữu ích, nhưng một ví dụ N=100 không đủ thay thế kiểm thử ngẫu nhiên và chứng minh toán học.
+**Line 1:** two **independently** implemented sieves produce identical SPF arrays across `1..100`. This is a helpful cross-check, though a single `N=100` example does not substitute for randomized tests and mathematical proof.
 
-**Primes ≤30:** được lấy trực tiếp từ danh sách primes của linear sieve. Không có 1, vì 1 không nguyên tố.
+**Primes ≤30:** pulled directly from the linear sieve's `primes` list. `1` is excluded since `1` is not prime.
 
-**SPF[49]=7:** 49=7², nên ước nguyên tố nhỏ nhất là 7. **SPF[97]=97:** nguyên tố có SPF bằng chính nó. **SPF[84]=2:** mọi số chẵn ≥2 có ước nguyên tố nhỏ nhất bằng 2.
+**`SPF[49]=7`:** `49=7²`, so its smallest prime factor is `7`. **`SPF[97]=97`:** primes have SPF equal to themselves. **`SPF[84]=2`:** every even number `≥2` has smallest prime factor `2`.
 
-**n=1:** biểu diễn phân tích là "1" theo quy ước hiển thị, dù danh sách các cặp PrimePower **rỗng**. Điều này làm các phép tính tích rỗng cho τ, σ, μ vẫn đúng bằng 1.
+**`n=1`:** formatted as `"1"` by display convention, even though the `PrimePower` list is **empty**. This ensures empty-product formulas for `τ, σ, μ` evaluate cleanly to `1`.
 
-**n=30:** là số square-free gồm ba nguyên tố khác nhau, nên μ=−1, ω=Ω=3, φ=8, τ=8 và tổng ước σ=72.
+**`n=30`:** square-free product of three distinct primes, so `μ=−1, ω=Ω=3, φ=8, τ=8`, and divisor sum `σ=72`.
 
-**n=49:** có bình phương nguyên tố 7² nên μ=0; ba ước [1,7,49] cho τ=3 và σ=57.
+**`n=49`:** contains prime square `7²`, so `μ=0`; three divisors `[1,7,49]` yield `τ=3` and `σ=57`.
 
-**n=60:** 60=2²·3·5, có 12 ước, φ=16 và σ=168. Ký hiệu omega thường là 3, Omega hoa là 4.
+**`n=60`:** `60=2²·3·5`, with `12` divisors, `φ=16`, and `σ=168`. Lowercase `omega` is `3`, uppercase `Omega` is `4`.
 
-**n=84:** 84=2²·3·7; φ=24, τ=12, σ=224, μ=0, ω=3, Ω=4. Danh sách ước in chính xác 12 số đã sắp.
+**`n=84`:** `84=2²·3·7`; `φ=24, τ=12, σ=224, μ=0, ω=3, Ω=4`. Divisor list prints the 12 sorted divisors accurately.
 
-**n=97:** là nguyên tố, có đúng hai ước [1,97], φ(97)=96, μ(97)=−1, σ(97)=98.
+**`n=97`:** prime, with exactly two divisors `[1,97]`, `φ(97)=96`, `μ(97)=−1`, `σ(97)=98`.
 
-**Tables n=84:** kết quả tiền xử lý toàn miền bằng truy hồi khớp với cách tính từ factorize(84). Nếu nhiều truy vấn φ/τ/μ, bảng có thể trả ngay O(1).
+**`Tables n=84`:** recurrence-based precomputation matches values computed from `factorize(84)`. For frequent `φ/τ/μ` queries, tables answer in `O(1)`.
 
-**isPrime:** hàm kiểm tra có điều kiện `n≥2` nên trả false với n=1, true với 97 và false với 100.
+**`isPrime`:** enforces `n≥2`, returning `false` for `n=1`, `true` for `97`, and `false` for `100`.
 
-## 12. Những chỗ Java dễ tràn số hoặc hết bộ nhớ
+## 12. Common Java Overflow and Memory Hazards
 
-### Vòng sàng và phép nhân p·x
+### Sieve Loop and `p·x` Multiplication
 
-Trong linear sieve, viết:
+In the linear sieve, write:
 
 ~~~java
 if (p > spf[x] || x > limit / p) {
@@ -935,7 +935,7 @@ if (p > spf[x] || x > limit / p) {
 spf[x * p] = p;
 ~~~
 
-Điều kiện `x>limit/p` được tính **trước** `x*p`, nên tránh overflow khi tích vượt limit. Không viết:
+`x>limit/p` is evaluated **before** `x*p`, preventing overflow when the product exceeds `limit`. Never write:
 
 ~~~java
 if (x * p > limit) {
@@ -943,11 +943,11 @@ if (x * p > limit) {
 }
 ~~~
 
-khi x và p là int, vì phép nhân đã có thể overflow **trước khi so sánh**. Một tích tràn âm không thể dùng làm chỉ số mảng.
+when `x` and `p` are `int`, because the multiplication can overflow **before the comparison**. A negative wrapped product cannot index an array.
 
-### Vòng từ p²
+### Loop from `p²`
 
-Trong classic sieve, dùng:
+In the classic sieve, use:
 
 ~~~java
 if (p > limit / p) {
@@ -958,69 +958,69 @@ for (long j = (long) p * p; j <= limit; j += p) {
 }
 ~~~
 
-Như vậy phép nhân p² được nâng sang long và chỉ thực hiện khi p²≤limit. Tương tự, điều kiện vòng `i*i<=N` với i int phải được thay bằng `i<=N/i` để tránh nhân tràn.
+Here `p²` is widened to `long` and computed only when `p²≤limit`. Similarly, replace `i*i<=N` on `int` `i` with `i<=N/i` to avoid multiplication overflow.
 
-### Kích thước mảng N+1
+### Array Size `N+1`
 
-Khi limit=Integer.MAX_VALUE, biểu thức `limit+1` trên int tràn âm. Bản mã từ chối trường hợp này, nhưng đó **không phải** điều kiện đủ để bộ nhớ luôn an toàn: ví dụ một mảng int[1.000.000.001] vẫn có thể vượt RAM/heap. Phải dự trù số bytes và headroom; `OutOfMemoryError` cần được giải bằng **chọn thuật toán, phân vùng, cấu hình RAM hoặc giảm miền**, không phải chỉ bằng try/catch rồi tiếp tục thiếu dữ liệu.
+When `limit=Integer.MAX_VALUE`, `limit+1` overflows `int` to a negative value. The code rejects this case, yet that **is not** a guarantee of memory safety: `new int[1_000_000_001]` can still exceed RAM/heap. Budget bytes and headroom properly; `OutOfMemoryError` must be addressed via **algorithm choice, segmentation, heap sizing, or smaller domains**, not caught in a `try/catch` to continue with missing data.
 
-### Cộng và nhân trên các hàm số học
+### Addition and Multiplication in Arithmetic Functions
 
-- φ(n)≤n và τ(n)≤n cho n≥1, nên với n≤Integer.MAX_VALUE−1, kết quả cuối của các hàm này nằm trong int. Trong code, `Math.multiplyExact` giúp bảo vệ phép nhân nếu sửa công thức.
-- σ(n) có thể **lớn hơn n**, dùng **long**; với các miền số lớn hơn int, bản thân σ có thể vượt long.
-- Nếu thay `sum=(p^{a+1}−1)/(p−1)`, phép tính lũy thừa trung gian có thể tràn dù thương thật còn nhỏ.
-- Không dùng `Math.pow(double,double)` rồi ép về long cho phân tích số nguyên chính xác ở miền lớn vì floating point có thể mất độ chính xác.
-- Không dùng `Math.abs(Integer.MIN_VALUE)` khi muốn hỗ trợ số âm; phải đổi qua long hoặc xử lý trường hợp đặc biệt.
+- `φ(n)≤n` and `τ(n)≤n` for `n≥1`, so for `n≤Integer.MAX_VALUE−1`, final results fit in `int`. In the code, `Math.multiplyExact` guards intermediate products against accidental formula edits.
+- `σ(n)` can **exceed `n`**, so it uses **`long`**; for ranges beyond `int`, `σ` itself can exceed `long`.
+- If replacing geometric sums with `(p^{a+1}−1)/(p−1)`, intermediate powers can overflow even when the true quotient is smaller.
+- Never use `Math.pow(double,double)` cast to `long` for exact large-integer math, as floating-point loses precision.
+- Never use `Math.abs(Integer.MIN_VALUE)` to support negatives; convert to `long` or special-case it.
 
-### Số âm và 0
+### Negative Inputs and `0`
 
-Nếu cần phân tích số âm, định nghĩa `n=(-1)·|n|`; phân tích thừa số nguyên tố dương của |n| và quyết định dấu output riêng. Đối với 0, không có phân tích nguyên tố hữu hạn duy nhất. API code cố tình từ chối cả hai để không mơ hồ.
+To support negative numbers, define `n=(-1)·|n|`, factorize the positive magnitude `|n|`, and handle sign output separately. For `0`, no unique finite prime factorization exists. The API intentionally rejects both to avoid ambiguity.
 
-## 13. Các bất biến và chứng minh nhanh
+## 13. Invariants and Quick Proofs
 
-### Bất biến linear sieve
+### Linear Sieve Invariant
 
-Sau khi xử lý x theo thứ tự tăng, mọi số đã gán SPF có giá trị là một **nguyên tố chia hết số ấy**, và mỗi composite trong miền đã tạo được sẽ được gán qua **đúng một cặp (i,p)** hợp lệ với p≤spf[i].
+After processing `x` in ascending order, every assigned `spf` entry holds a **prime dividing that number**, and every composite generated within the domain is assigned via **a unique valid pair `(i,p)`** with `p≤spf[i]`.
 
-Với composite v có p=spf[v], i=v/p, ta biết spf[i]≥p. Khi tới i, vòng primes có p, nên v được sinh. Điều kiện p≤spf[i] bảo đảm p không lớn hơn ước nguyên tố nhỏ nhất của i, nên p=spf[i·p]. Tính duy nhất đã được chứng minh ở mục 5. Do đó sau khi x chạy tới N, mọi composite đã có SPF chính xác; những số chưa đánh dấu khi được xét chính là primes.
+For composite `v` with `p=spf[v]` and `i=v/p`, we know `spf[i]≥p`. Upon reaching `i`, `primes` contains `p`, so `v` is generated. `p≤spf[i]` ensures `p` is no greater than `i`'s smallest prime factor, making `p=spf[i·p]`. Uniqueness was proved in Section 5. Thus once `x` reaches `N`, every composite has its exact SPF, and numbers still unmarked when visited are primes.
 
-### Bất biến factorization
+### Factorization Invariant
 
-Ở đầu mỗi lượt, tích các prime powers đã ghi **nhân với x còn lại** bằng số đầu vào ban đầu n. Khi lấy p=spf[x] và chia p đúng e lần:
+At the start of each iteration, the product of recorded prime powers **times the remaining `x`** equals the initial input `n`. Taking `p=spf[x]` and dividing out `p` `e` times gives:
 
 **`x_old = p^e·x_new`**.
 
-Do p là prime và x_new không còn chia hết p, cặp (p,e) là thành phần phân tích đúng. X giảm nghiêm ngặt khi x>1, nên vòng lặp kết thúc. Tới x=1, các cặp đã ghi cho tích đúng n; định lý phân tích nguyên tố duy nhất cho biết không thiếu hoặc thừa thừa số.
+Because `p` is prime and `x_new` is no longer divisible by `p`, `(p,e)` is the exact factor pair. `x` strictly decreases while `x>1`, so the loop terminates. Reaching `x=1`, the recorded pairs multiply to `n`; unique prime factorization guarantees no missing or extra factors.
 
-### Bất biến sinh ước
+### Divisor Generation Invariant
 
-Sau khi xử lý những prime powers đầu tiên, danh sách chứa **tất cả** tích các lũy thừa `p_i^{b_i}` trong miền số mũ đã xử lý, mỗi tổ hợp một lần. Khi thêm một prime mới, giữ nguyên danh sách cũ cho b=0, rồi tạo mỗi tích cũ nhân `p^1,...,p^e` cho các b>0. Các tổ hợp số mũ khác nhau cho các số khác nhau nhờ phân tích nguyên tố duy nhất; do vậy không có ước trùng.
+After processing the first several prime powers, the list holds **all** products `p_i^{b_i}` within the processed exponent bounds, each combination once. Adding a new prime retains the old list for `b=0`, then appends each existing product times `p^1,...,p^e` for `b>0`. Distinct exponent tuples yield distinct integers by unique factorization, preventing duplicate divisors.
 
-### Bất biến bảng φ,τ,μ
+### `φ,τ,μ` Table Invariant
 
-Khi tính n tăng, m=n/spf[n] luôn nhỏ hơn n nên các giá trị tại m đã tồn tại. Phân biệt m chia được p hay không là phân biệt **thêm một lần p cũ** và **thêm một prime mới**. Mỗi công thức ở mục 9 là hệ quả trực tiếp của tích các prime powers, nên quy nạp theo n cho thấy các bảng đúng trên toàn miền.
+As `n` increases, `m=n/spf[n]` is strictly smaller than `n`, so values at `m` already exist. Testing whether `p` divides `m` distinguishes **adding another copy of an existing prime `p`** from **introducing a brand-new prime**. Each recurrence in Section 9 follows directly from the prime-power product formulas, so induction on `n` proves the tables exact across the entire domain.
 
-## 14. Kiểm thử độc lập thay vì chỉ tin một bản sàng
+## 14. Independent Verification Instead of Trusting One Sieve
 
-Hai cách sàng có thể cùng bị sai vì một giả định chung (ví dụ coi 1 là prime). Vì vậy bộ kiểm thử tốt nên có thêm **oracle trial division** và các bất biến số học khác bản chất.
+Two sieve variants can share the same bug via a common assumption (such as treating `1` as prime). Therefore a strong test suite includes a **trial-division oracle** and structurally independent arithmetic checks.
 
-### 14.1. So linear sieve với classic sieve
+### 14.1. Comparing Linear Sieve vs. Classic Sieve
 
-Với một N thử nghiệm vừa phải, so **toàn bộ** phần tử:
+For a moderate test `N`, compare **every** entry:
 
-**`spfLinear[n]==spfClassic[n]`** cho mọi n∈[1,N].
+**`spfLinear[n]==spfClassic[n]`** for all `n∈[1,N]`.
 
-Kiểm riêng:
+Check individually:
 
-- `spf[1]==1` theo convention.
+- `spf[1]==1` by convention.
 - `spf[2]==2`.
-- `spf[n]≤n`, chia hết n và là prime với mọi n≥2.
-- Nếu `spf[n]==n` thì n là nguyên tố theo oracle khác.
-- Với mọi composite, SPF phải nhỏ hơn n.
+- `spf[n]≤n`, divides `n`, and is prime for all `n≥2`.
+- If `spf[n]==n`, `n` is prime according to an independent oracle.
+- For every composite, SPF must be strictly less than `n`.
 
-### 14.2. Oracle trial division
+### 14.2. Trial-Division Oracle
 
-Với mỗi n≥2, thử các d từ 2 tới √n, tìm **ước dương đầu tiên**:
+For each `n≥2`, test `d` from `2` to `√n` to find **the first positive divisor**:
 
 ~~~text
 trialSPF(n):
@@ -1030,199 +1030,199 @@ trialSPF(n):
     return n
 ~~~
 
-Đây là một oracle độc lập với sàng cho dữ liệu nhỏ. Nếu d đầu tiên chia n, d bắt buộc là nguyên tố: nếu d hợp số thì nó có ước nhỏ hơn d, mâu thuẫn d là ước nhỏ nhất từ 2.
+This oracle is independent of any sieve on small inputs. The first divisor `d` dividing `n` must be prime: if `d` were composite, it would have a smaller divisor `<d`, contradicting `d` being the smallest divisor from `2`.
 
-So `spf[n]` với oracle này trên các giá trị ngẫu nhiên, các bình phương nguyên tố, các hợp số có prime factor lớn, và số nguyên tố gần N.
+Compare `spf[n]` against this oracle on random values, squares of primes, composites with large prime factors, and primes near `N`.
 
-### 14.3. Kiểm factorization
+### 14.3. Verifying Factorization
 
-Với n nhỏ:
+For small `n`:
 
-1. Chạy factorize(n) từ SPF.
-2. Chạy trial division độc lập để tạo cặp (p,e).
-3. So các cặp theo đúng thứ tự.
-4. Nhân lại p^e bằng **long** và kiểm bằng n.
-5. Kiểm mọi p là prime và các p tăng nghiêm ngặt.
+1. Run `factorize(n)` from SPF.
+2. Run independent trial division to produce `(p,e)` pairs.
+3. Compare pairs in exact order.
+4. Multiply `p^e` back in **`long`** and verify equality with `n`.
+5. Verify every `p` is prime and strictly increasing.
 
-Các trường hợp n=1, n=2, n=p^a, n=p·q và n chứa nhiều nguyên tố phân biệt là bắt buộc.
+Mandatory cases include `n=1`, `n=2`, `n=p^a`, `n=p·q`, and numbers with many distinct primes.
 
-### 14.4. Kiểm φ và các hàm đếm
+### 14.4. Verifying `φ` and Counting Functions
 
-Với n≤một ngưỡng nhỏ, không cần dùng công thức prime powers để làm oracle:
+For `n` up to a small threshold, avoid reusing prime-power formulas as the oracle:
 
-- **φ(n)**: đếm trực tiếp những i∈[1,n] có `gcd(i,n)==1`.
-- **τ(n)**: đếm trực tiếp những i∈[1,n] thỏa `n%i==0`.
-- **σ(n)**: cộng trực tiếp những i ấy.
-- **μ(n)**: kiểm phân tích bằng phép chia thử độc lập rồi áp dụng định nghĩa square-free.
-- **ω(n),Ω(n)**: đếm theo danh sách prime factors của oracle trial division.
+- **`φ(n)`**: count directly all `i∈[1,n]` with `gcd(i,n)==1`.
+- **`τ(n)`**: count directly all `i∈[1,n]` with `n%i==0`.
+- **`σ(n)`**: sum directly those divisors `i`.
+- **`μ(n)`**: verify via independent trial-division factorization and the square-free definition.
+- **`ω(n),Ω(n)`**: count from the trial-division prime factor list.
 
-Với N thử nghiệm lớn hơn, có thể kiểm toàn bộ các bảng phi/tau/mu tính từ SPF **khớp** với cách factorize từng n; sau đó đối chiếu với oracle brute-force ở một số n nhỏ. Cách kiểm ba tầng này bắt lỗi công thức truy hồi lẫn bug sàng.
+For larger test `N`, verify that the entire precomputed `phi/tau/mu` tables **match** the per-`n` `factorize` results, and cross-check smaller `n` against the brute-force oracle. This three-tier validation catches both recurrence bugs and sieve bugs.
 
-### 14.5. Các kiểm thử đã có trong mô hình bài
+### 14.5. Reference Verification Suite
 
-Một bộ kiểm thử tham chiếu độc lập có thể đặt N=120.000 và:
+A thorough reference test suite can set `N=120,000` and:
 
-- So **từng phần tử** của linear SPF với classic SPF trên 1..120.000.
-- So **15.000** số chọn ngẫu nhiên với phân tích thừa số trial division.
-- So **2.200** số nhỏ với φ tính bằng GCD và τ/σ bằng duyệt trực tiếp mọi ước.
-- So toàn bộ **120.000** giá trị φ, τ, μ, ω, Ω từ công thức bảng với kết quả suy từ prime powers.
-- Kiểm kết quả cố định: 30,49,60,84,97 và n=1.
+- Compare **every element** of linear SPF against classic SPF across `1..120,000`.
+- Compare **15,000** randomly chosen numbers against trial-division factorization.
+- Compare **2,200** small numbers against `φ` via GCD and `τ/σ` via direct divisor scanning.
+- Compare all **120,000** table entries of `φ, τ, μ, ω, Ω` against values derived from prime powers.
+- Assert fixed cases: `30, 49, 60, 84, 97`, and `n=1`.
 
-**Không chỉ chạy vài ví dụ số chẵn:** nhiều lỗi sẽ chỉ xuất hiện ở bình phương của một nguyên tố lớn, số n có nhiều thừa số, hoặc giới hạn N sát biên.
+**Do not test only a few even examples:** many bugs surface only on squares of large primes, numbers with many factors, or near boundary `N`.
 
-## 15. Các bài toán vận dụng
+## 15. Application Problems
 
-### 15.1. Đếm bao nhiêu số trong [1,N] có đúng k ước
+### 15.1. Counting Numbers in `[1,N]` with Exactly `k` Divisors
 
-Nếu đã có bảng τ[n], có thể duyệt 1..N một lần và tạo bảng tần suất:
+Given `τ[n]`, scan `1..N` once to build a frequency table:
 
 ~~~text
 frequency[k] = count of n in [1,N] with tau[n] == k
 ~~~
 
-Mỗi truy vấn theo k trả O(1) sau tiền xử lý O(N). Nếu chỉ có một k, có thể đếm trực tiếp từ bảng τ, không bắt buộc giữ frequency.
+Each query for `k` answers in `O(1)` after `O(N)` preprocessing. For a single `k`, count directly from `τ` without storing `frequency`.
 
-### 15.2. Số square-free trong đoạn
+### 15.2. Square-Free Numbers in a Range
 
-Một số n≥1 là square-free nếu không chia hết cho p² của bất kỳ nguyên tố nào. Với n>1:
+An integer `n≥1` is square-free if no prime square `p²` divides it. For `n>1`:
 
-**`μ(n)≠0 ⇔ n square-free`.**
+**`μ(n)≠0 ⇔ n is square-free`.**
 
-Xây prefix count:
+Build a prefix count:
 
 **`prefixSquareFree[i]=prefixSquareFree[i−1]+[μ(i)≠0]`**.
 
-Truy vấn số lượng square-free trong [L,R] bằng:
+Query the square-free count in `[L,R]` via:
 
 **`prefixSquareFree[R]−prefixSquareFree[L−1]`**,
 
-với 1≤L≤R≤N. Cần nhớ `μ(1)=1`, nên 1 được tính là square-free.
+for `1≤L≤R≤N`. Remember `μ(1)=1`, so `1` counts as square-free.
 
-### 15.3. Số nguyên tố trong đoạn
+### 15.3. Primes in a Range
 
-Từ `isPrime[n]=(n≥2 && spf[n]==n)`, xây:
+From `isPrime[n]=(n≥2 && spf[n]==n)`, build:
 
 **`primePrefix[i]=primePrefix[i−1]+[isPrime(i)]`**.
 
-Truy vấn số nguyên tố trong [L,R] là hiệu hai prefix sums. Đừng cộng 1 vào số nguyên tố.
+Primes in `[L,R]` equal the difference of two prefix sums. Do not include `1` as prime.
 
-### 15.4. Đếm số thừa số nguyên tố có lặp
+### 15.4. Counting Prime Factors with Multiplicity
 
-Với `Ω(n)`, một bài yêu cầu “số lượng prime factors tính cả bội số” có thể trả ngay `Ω[n]`. Nếu đề chỉ hỏi “bao nhiêu prime khác nhau” thì phải dùng `ω[n]`. Ví dụ 84 là phép thử quan trọng: Ω=4, ω=3.
+With `Ω(n)`, a problem asking for "total prime factors counting multiplicity" returns `Ω[n]`. If it asks "how many distinct primes," use `ω[n]`. `84` is a great sanity check: `Ω=4`, `ω=3`.
 
-### 15.5. Phân tích nhiều số rồi ghép thành LCM/GCD
+### 15.5. Factorizing Multiple Numbers to Compute LCM/GCD
 
-Nếu có nhiều số ≤N, phân tích từng số thành cặp (p,e). Với GCD, số mũ mỗi nguyên tố là **min** qua các số (thiếu nguyên tố nghĩa là mũ 0); với LCM là **max**. Với nhiều số và dữ liệu lớn, có thể dùng Euclid GCD trực tiếp nhanh hơn việc factorize, nên không ép sử dụng SPF cho mọi bài. Khi tính LCM bằng `a/gcd(a,b)*b`, vẫn phải kiểm tra overflow phần nhân.
+When processing many numbers `≤N`, factorize each into `(p,e)` pairs. For GCD, each prime's exponent is the **min** across inputs (missing prime means exponent `0`); for LCM, it is the **max**. For just a couple of large numbers, direct Euclidean GCD is usually faster than factoring, so do not force SPF everywhere. When computing LCM as `a/gcd(a,b)*b`, still check multiplication overflow.
 
-### 15.6. Truy vấn nhiều lần trên cùng giới hạn
+### 15.6. Multiple Queries Over the Same Bound
 
-Nếu đề có nhiều test cases dùng cùng N, tạo bảng SPF **một lần bên ngoài vòng test**. Nếu các test có các giới hạn N khác nhau nhưng tất cả đã biết trước, có thể dùng `maxN` trong tất cả test; không nên liên tục cấp phát và xây lại sàng nếu tổng miền cho phép tiền xử lý chung.
+If a problem has multiple test cases sharing `N`, build the SPF table **once outside the test loop**. If test cases have varying known limits `N`, build once for `maxN`; never reallocate and rebuild the sieve repeatedly when one shared table fits.
 
-## 16. Khi nào SPF là công cụ phù hợp?
+## 16. When Is SPF the Right Tool?
 
-| Tình huống | Lựa chọn gợi ý |
+| Scenario | Recommended choice |
 |---|---|
-| Rất nhiều truy vấn factorization, mọi x≤N và N vừa RAM | Tiền xử lý SPF |
-| N vừa RAM, cần φ/τ/μ/ω/Ω cho mọi n | SPF + bảng số học O(N) |
-| Chỉ cần liệt kê primes ≤N | Sàng Eratosthenes với boolean/bitset có thể gọn hơn SPF |
-| Q rất nhỏ, một x rất lớn | Trial division hoặc factorization chuyên biệt |
-| Truy vấn nguyên tố của các số 64-bit lớn | Primality test thích hợp, không cấp SPF tới 2^63 |
-| Tìm các prime trong đoạn [L,R] rất xa 0 | Segmented sieve |
-| N lên hàng trăm triệu, heap hẹp | Đo RAM thực tế; cân nhắc cấu trúc lưu compact hoặc đổi bài toán |
-| Chỉ cần các ước của vài số | Trial division và sinh ước từ prime factors |
-| N≤1 | SPF[1] convention; không có prime; factorize(1) rỗng |
-| Truy vấn có x>N | Từ chối rõ ràng hoặc dùng giải pháp khác |
+| Many factorization queries, all `x≤N` and `N` fits in RAM | SPF precomputation |
+| `N` fits in RAM, need `φ/τ/μ/ω/Ω` for all `n` | SPF + `O(N)` arithmetic tables |
+| Only need primes `≤N` | Boolean/`BitSet` Sieve of Eratosthenes can be leaner |
+| Very small `Q`, one huge `x` | Trial division or dedicated factorization |
+| Primality queries on large 64-bit numbers | Dedicated primality test, never allocate SPF up to `2^63` |
+| Finding primes in `[L,R]` far from `0` | Segmented sieve |
+| `N` in hundreds of millions, tight heap | Measure real RAM; consider compact storage or another model |
+| Only divisors of a couple numbers | Trial division + divisor generation from prime factors |
+| `N≤1` | `spf[1]` convention; no primes; `factorize(1)` is empty |
+| Queries with `x>N` | Reject cleanly or delegate to another method |
 
-**Lời nhắc:** SPF không phải một cấu trúc dữ liệu cho “mọi số tự nhiên” theo nghĩa vô hạn. Nó được xây trên **một miền đóng** và giá trị ngoài miền không có entry hợp lệ.
+**Reminder:** SPF is not a data structure for "all natural numbers" without bound. It covers **a closed finite domain**, and values outside it have no valid entries.
 
-## 17. Những lỗi thường gặp
+## 17. Common Pitfalls
 
-1. **Coi 1 là số nguyên tố:** sai dù `spf[1]=1` theo convention.
-2. **Phân tích n=0 bằng vòng while n>1 hoặc chia spf[0]:** 0 không có prime factorization hữu hạn như n>0.
-3. **Quên mảng cần N+1 phần tử:** chỉ số N là hợp lệ, mảng int[N] không chứa ô N.
-4. **Dùng `p*p` bằng int khi N lớn:** có thể overflow trước khi so giới hạn.
-5. **Dùng `x*p` bằng int trước kiểm biên trong linear sieve:** có thể âm và gây index sai.
-6. **Bỏ điều kiện p≤spf[x] trong linear sieve:** composite có thể bị gán nhiều lần hoặc gán ước prime không nhỏ nhất.
-7. **Ghi đè spf[j] ở classic sieve sau khi đã có giá trị:** mất thuộc tính nhỏ nhất.
-8. **Đánh dấu classic sieve từ 2p thay vì p² mà không tính chi phí:** có thể vẫn đúng nếu giữ first-set, nhưng lặp bội thừa nhiều hơn và không dùng tối ưu chuẩn.
-9. **Không ghi spf[p]=p cho prime p:** prime có thể vẫn bằng 0 sau sàng.
-10. **Kết luận spf[x]==x với x=1 là prime:** phải thêm điều kiện x≥2.
-11. **Cho rằng x là prime chỉ vì spf[x]==0 sau build:** bảng hoàn chỉnh phải có spf[x]≠0 với mọi x≥2.
-12. **Dùng factorize(x) ngoài giới hạn N:** có thể truy cập ngoài mảng hoặc đọc 0.
-13. **Không chia x sau khi lấy p:** while loop không tiến tới 1.
-14. **Không nhóm các lần chia cùng p thành số mũ:** vẫn có prime factors nhưng khó tính τ, μ và σ.
-15. **Chia một lần rồi chuyển prime ngay:** bỏ mất số mũ của p khi n có p².
-16. **Coi thừa số 1 là một prime factor:** làm sai ω, Ω, μ và φ.
-17. **Tính số ước là tổng (a_i+1):** phải nhân `∏(a_i+1)`.
-18. **Tính σ chỉ bằng tổng các prime factors:** sigma là tổng **mọi ước dương**, có công thức tích cấp số nhân.
-19. **Tính φ bằng phép nhân floating point rồi ép int:** có thể sai do làm tròn.
-20. **Tính μ bằng số prime factors tính cả lặp rồi đổi dấu:** có p² phải trả 0.
-21. **Nhầm ω với Ω:** với 84 là 3 và 4, không cùng giá trị.
-22. **Quên n=1 trong φ,τ,σ,μ:** cả bốn là 1, còn ω=Ω=0.
-23. **Khi sinh ước, dùng cả phần tử vừa thêm trong cùng lượt prime:** tạo lũy thừa lớn quá số mũ và trùng.
-24. **Tưởng liệt kê τ(n) ước tốn O(log n):** output đã có τ(n) phần tử.
-25. **Không sort khi đề cần ước tăng dần:** cách sinh từ powers không tự đảm bảo thứ tự.
-26. **Dùng int cho sigma hoặc lũy thừa trung gian không kiểm tràn:** tổng ước có thể vượt n.
-27. **Nhầm Big-O của linear sieve là O(N²) vì có hai vòng:** không tính điều kiện dừng và tính duy nhất mỗi composite.
-28. **Gọi classic sieve O(N) mà không chứng minh:** biến thể sàng bội có cận O(N log log N).
-29. **Suy thời gian xây tuyến tính từ O(N) bộ nhớ:** hai đại lượng khác nhau.
-30. **Tiền xử lý N quá lớn chỉ cho một truy vấn:** có thể tốn thời gian/RAM không đáng.
-31. **Giữ quá nhiều bảng O(N) không cần thiết:** phi/tau/mu/omega arrays đều chiếm RAM.
-32. **Xây lại sieve cho từng test case:** lặp công việc tiền xử lý.
-33. **Bỏ qua overflow của `N+1` khi N=Integer.MAX_VALUE:** tạo kích thước âm.
-34. **Dùng Math.abs(Integer.MIN_VALUE) để hỗ trợ n âm:** vẫn âm vì overflow.
-35. **Cho rằng segmented sieve trả sẵn SPF mọi số tới R:** nó giải bài prime range theo mô hình khác.
-36. **Không kiểm số nguyên tố bình phương:** 49,121,169 thường bắt lỗi đánh dấu từ p².
-37. **Chỉ test số chẵn:** dễ bỏ bug với ước nguyên tố nhỏ nhất là 3,5,7...
-38. **Không test số nguyên tố gần N:** dễ quên gán spf[p]=p.
-39. **So hai sàng nhưng không có oracle độc lập:** hai bản có thể cùng sai convention hoặc điều kiện biên.
-40. **Coi mọi bài toán số học là bài SPF:** GCD, modular exponentiation, primality cho số lớn có lựa chọn tốt hơn.
+1. **Treating `1` as prime:** wrong even though `spf[1]=1` by convention.
+2. **Factorizing `n=0` via `while n>1` or dividing by `spf[0]`:** `0` has no finite prime factorization like `n>0`.
+3. **Forgetting the array needs `N+1` elements:** index `N` is valid, and `new int[N]` lacks slot `N`.
+4. **Using `int` `p*p` when `N` is large:** overflows before the bound check.
+5. **Using `int` `x*p` before the bound check in the linear sieve:** wraps negative and causes invalid indexing.
+6. **Omitting `p≤spf[x]` in the linear sieve:** composites get assigned repeatedly or receive non-minimal prime factors.
+7. **Overwriting `spf[j]` in the classic sieve when already nonzero:** loses the smallest-factor property.
+8. **Marking from `2p` instead of `p²` in the classic sieve:** still works if keeping first assignment, but repeats redundant visits without the standard optimization.
+9. **Forgetting `spf[p]=p` for prime `p`:** primes remain `0` after sieving.
+10. **Concluding `spf[x]==x` means prime when `x=1`:** must require `x≥2`.
+11. **Assuming `x` is prime just because `spf[x]==0` after building:** a finished table must have `spf[x]≠0` for all `x≥2`.
+12. **Calling `factorize(x)` beyond `N`:** causes out-of-bounds access or reads `0`.
+13. **Not dividing `x` after reading `p`:** `while` loop never reaches `1`.
+14. **Not grouping repeated divisions by `p` into an exponent:** yields prime factors yet makes `τ, μ`, and `σ` harder.
+15. **Dividing once and moving on immediately:** loses exponents when `p²` divides `n`.
+16. **Counting `1` as a prime factor:** corrupts `ω, Ω, μ`, and `φ`.
+17. **Computing divisor count as `Σ(a_i+1)`:** must multiply `∏(a_i+1)`.
+18. **Computing `σ` as just the sum of prime factors:** sigma is the sum of **all positive divisors**, using geometric series products.
+19. **Computing `φ` via floating-point multiplication and casting to `int`:** introduces rounding bugs.
+20. **Computing `μ` by counting repeated factors and flipping sign:** any `p²` must return `0`.
+21. **Confusing `ω` with `Ω`:** for `84`, they are `3` and `4`, not identical.
+22. **Forgetting `n=1` in `φ,τ,σ,μ`:** all four equal `1`, while `ω=Ω=0`.
+23. **Multiplying newly appended elements within the same prime pass when generating divisors:** creates excessive powers and duplicates.
+24. **Claiming enumerating `τ(n)` divisors takes `O(log n)`:** the output itself already has `τ(n)` elements.
+25. **Not sorting when ascending divisors are required:** power generation order is not sorted.
+26. **Using `int` for `sigma` or intermediate powers without overflow checks:** divisor sums can exceed `n`.
+27. **Claiming linear sieve is `O(N²)` because of two nested loops:** ignores early breaks and unique composite generation.
+28. **Calling the classic sieve `O(N)` without proof:** the multiple-marking sieve is `O(N log log N)`.
+29. **Inferring linear build time from `O(N)` space:** time and space bounds are separate.
+30. **Preprocessing a huge `N` for a single query:** wastes time and RAM.
+31. **Keeping too many unnecessary `O(N)` arrays:** `phi/tau/mu/omega` arrays quickly multiply RAM usage.
+32. **Rebuilding the sieve for each test case:** repeats preprocessing needlessly.
+33. **Ignoring `N+1` overflow when `N=Integer.MAX_VALUE`:** creates a negative array length.
+34. **Using `Math.abs(Integer.MIN_VALUE)` to support negatives:** remains negative due to overflow.
+35. **Assuming segmented sieve provides SPF for all integers up to `R`:** it solves prime-range queries under a different model.
+36. **Skipping prime-square test cases:** `49,121,169` catch `p²` marking bugs.
+37. **Testing only even numbers:** misses bugs where the smallest prime factor is `3,5,7...`.
+38. **Not testing primes near `N`:** misses forgetting `spf[p]=p`.
+39. **Comparing two sieves without an independent oracle:** both might share the same boundary or convention bug.
+40. **Treating every number-theory problem as an SPF problem:** GCD, modular exponentiation, and primality for huge numbers have better tools.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-**Bài 1 — Viết classic sieve.** Xây bảng spf[1..100] bằng sàng bội bắt đầu tại p². In spf của 1,2,49,60,97,100 và so với sàng tuyến tính.
+**Exercise 1 — Write classic sieve.** Build `spf[1..100]` using multiple marking starting at `p²`. Print `spf` of `1,2,49,60,97,100` and compare with the linear sieve.
 
-**Bài 2 — Chứng minh tuyến tính.** Với composite n, đặt p=spf[n], x=n/p. Chứng minh p≤spf[x], rồi giải thích vì sao cặp (x,p) là cặp duy nhất tạo n trong linear sieve.
+**Exercise 2 — Prove linearity.** For composite `n`, let `p=spf[n], x=n/p`. Prove `p≤spf[x]`, and explain why `(x,p)` is the unique pair generating `n` in the linear sieve.
 
-**Bài 3 — Đếm ước nhiều truy vấn.** Cho N≤10⁶ và Q≤10⁵. Xây SPF một lần; với mỗi query n, factorize rồi trả τ(n). So với cách thử hết d≤√n.
+**Exercise 3 — Multi-query divisor count.** Given `N≤10⁶` and `Q≤10⁵`, build SPF once; for each query `n`, factorize and return `τ(n)`. Compare against testing all `d≤√n`.
 
-**Bài 4 — Square-free prefix.** Dùng μ[n] để tạo prefix count và trả số lượng square-free trong [L,R]. Chú ý 1 được tính là square-free, 0 không nằm trong miền.
+**Exercise 4 — Square-free prefix.** Use `μ[n]` to build a prefix count and return the square-free count in `[L,R]`. Note `1` is square-free, and `0` is outside the domain.
 
-**Bài 5 — Tổng ước thực sự.** Viết hàm `properDivisorSum(n)=σ(n)−n` cho n≥1. Thử n=6 (1+2+3=6) và n=28 (1+2+4+7+14=28), rồi giải thích perfect numbers.
+**Exercise 5 — Sum of proper divisors.** Write `properDivisorSum(n)=σ(n)−n` for `n≥1`. Test `n=6` (`1+2+3=6`) and `n=28` (`1+2+4+7+14=28`), and explain perfect numbers.
 
-**Bài 6 — Phân tích 360.** Kiểm `360=2³·3²·5`, suy `τ(360)=4·3·2=24`, φ(360)=96, μ(360)=0, ω(360)=3, Ω(360)=6. Dùng hai sàng độc lập để kiểm spf(360)=2.
+**Exercise 6 — Factorize `360`.** Verify `360=2³·3²·5`, derive `τ(360)=4·3·2=24`, `φ(360)=96`, `μ(360)=0`, `ω(360)=3`, `Ω(360)=6`. Use both independent sieves to confirm `spf(360)=2`.
 
-**Bài 7 — Lưu primes tối ưu.** Thay `List<Integer> primes` dạng boxed bằng `int[]` với biến `primeCount`. Đo build time và peak memory trên N=10⁶ và 10⁷; nêu lý do các số đo thực nghiệm không luôn giống tỷ lệ Big-O.
+**Exercise 7 — Optimize prime storage.** Replace boxed `List<Integer> primes` with `int[]` and a `primeCount`. Measure build time and peak memory at `N=10⁶` and `10⁷`; explain why empirical ratios may differ from Big-O ratios.
 
-**Bài 8 — Tần suất số lượng ước.** Dùng bảng τ để đếm có bao nhiêu n≤N có đúng k ước, và tính prefix counts theo k nếu có nhiều truy vấn.
+**Exercise 8 — Divisor-count frequencies.** Use the `τ` table to count how many `n≤N` have exactly `k` divisors, and compute prefix counts over `k` for multiple queries.
 
-**Bài 9 — Tìm tập các prime divisors.** Với một số n, trả các ước nguyên tố **không lặp** tăng dần. So kết quả với factorize(n) và mô tả khác biệt với danh sách có multiplicity.
+**Exercise 9 — Distinct prime divisors.** Given `n`, return its **unique** prime divisors in ascending order. Compare with `factorize(n)` and explain the difference from a list with multiplicity.
 
-**Bài 10 — Phạm vi lớn.** Bài yêu cầu phân tích vài số 64-bit tới 10¹⁸. Giải thích tại sao cấp spf đến 10¹⁸ không khả thi và đề xuất một quy trình có kiểm tra nguyên tố và factorization phù hợp hơn, không tự khẳng định trial division đến √n luôn đủ nhanh.
+**Exercise 10 — Huge range.** Suppose a problem requires factoring a few 64-bit numbers up to `10¹⁸`. Explain why allocating SPF up to `10¹⁸` is impossible and propose a workflow combining primality testing and suitable factorization, without assuming trial division up to `√n` is always fast enough.
 
-## 19. Checklist trước khi nộp
+## 19. Pre-Submission Checklist
 
-- Đã chọn N từ **giới hạn truy vấn thật** và dự trù RAM cho mảng `N+1`?
-- Với `n≥2`, spf[n] có đúng là **nguyên tố nhỏ nhất chia n**?
-- Đã quy ước rõ `spf[1]=1` nhưng **isPrime(1)=false**?
-- Đã từ chối factorize(0), số âm hoặc x>N nếu API không hỗ trợ?
-- Classic sieve có duyệt primes theo thứ tự tăng, đánh dấu từ p² và chỉ gán spf[j] nếu còn 0?
-- Linear sieve có điều kiện **`p≤spf[x]`** và **`x≤N/p`** trước phép nhân?
-- Đã kiểm với các bình phương nguyên tố như 4,9,25,49,121?
-- Đã thử số nguyên tố lớn gần N để đảm bảo spf[p]=p?
-- factorize có chia hết tất cả số mũ p rồi mới chuyển sang prime kế?
-- Với n=1, factor list rỗng nhưng φ,τ,σ,μ=1 và ω,Ω=0?
-- Đã phân biệt số nguyên tố **khác nhau** ω và số prime factors **có lặp** Ω?
-- τ có dùng tích (e+1), σ có dùng tích các tổng hình học?
-- φ có tính bằng số nguyên và mỗi prime phân biệt chỉ xử lý một lần?
-- μ có trả 0 nếu có prime factor có exponent≥2?
-- Khi sinh ước, có cố định oldSize trước khi nhân các lũy thừa prime mới?
-- Nếu đề cần ước tăng dần, đã sort và tính chi phí output?
-- Khi tiền xử lý φ/τ/μ, có dùng m=n/spf[n] và hai nhánh m%p đúng?
-- Đã kiểm soát `p*p`, `x*p`, `N+1` và tổng ước có thể overflow?
-- Đã đánh giá liệu Q có đủ lớn để trả giá xây SPF O(N) không?
-- Nếu N quá lớn, đã cân nhắc trial division, segmented sieve hay factorization khác?
-- Đã so bảng với **một oracle trial division độc lập** và kiểm φ bằng GCD khi n nhỏ?
-- Đã kiểm các ca 1,2, số prime, số square-free, prime powers và composite có nhiều prime khác nhau?
+- Did you pick `N` from the **actual query limit** and budget RAM for an `N+1` array?
+- For `n≥2`, is `spf[n]` strictly **the smallest prime dividing `n`**?
+- Did you make clear `spf[1]=1` while **`isPrime(1)=false`**?
+- Do you reject `factorize(0)`, negative values, or `x>N` if unsupported?
+- Does the classic sieve iterate primes ascending, mark from `p²`, and assign `spf[j]` only when `0`?
+- Does the linear sieve check **`p≤spf[x]`** and **`x≤N/p`** before multiplying?
+- Did you test prime squares like `4,9,25,49,121`?
+- Did you test large primes near `N` to verify `spf[p]=p`?
+- Does `factorize` divide out the full exponent of `p` before advancing?
+- For `n=1`, is the factor list empty while `φ,τ,σ,μ=1` and `ω,Ω=0`?
+- Did you distinguish **distinct** prime count `ω` from prime factors **with multiplicity** `Ω`?
+- Does `τ` multiply `(e+1)` and `σ` multiply geometric sums?
+- Is `φ` computed with integer arithmetic, processing each distinct prime once?
+- Does `μ` return `0` whenever any prime factor has exponent `≥2`?
+- When generating divisors, do you fix `oldSize` before multiplying by new prime powers?
+- If ascending divisors are needed, did you sort and account for output cost?
+- When precomputing `φ/τ/μ`, do you use `m=n/spf[n]` with both `m%p` branches right?
+- Did you guard `p*p`, `x*p`, `N+1`, and divisor sums against overflow?
+- Did you evaluate whether `Q` is large enough to amortize `O(N)` SPF construction?
+- If `N` is too large, did you consider trial division, segmented sieve, or another factorization method?
+- Did you cross-check the table against **an independent trial-division oracle** and verify `φ` via GCD on small `n`?
+- Did you test `1, 2`, primes, square-free numbers, prime powers, and composites with multiple distinct primes?
 
-**Kết luận:** tiền xử lý **ước nguyên tố nhỏ nhất SPF** biến việc phân tích nhiều số trong một miền hữu hạn thành những phép **truy xuất mảng và chia liên tiếp**, thay cho lặp trial division ở từng query. Sàng kiểu Eratosthenes xây SPF trong O(N log log N); sàng tuyến tính dùng quy tắc p≤spf[x] để tạo mỗi composite đúng một lần và đạt O(N) thời gian. Từ phân tích `n=∏p_i^{a_i}` có thể suy nhanh τ, σ, φ, μ, ω, Ω và sinh mọi ước; nếu cần nhiều truy vấn, các hàm ấy cũng có thể được tiền xử lý O(N) bằng truy hồi. Điều quan trọng khi áp dụng là giữ đúng các bất biến nguyên tố, xử lý 0/1 và miền truy vấn, tránh tràn khi nhân/chỉ số, tính cả chi phí kết quả đầu ra và lựa chọn N đủ nhỏ để lưu trữ hiệu quả.
+**Conclusion:** **Smallest prime factor (SPF) precomputation** turns factorizing many numbers in a bounded domain into **array lookups and repeated divisions**, replacing repeated trial division per query. The Eratosthenes-style sieve builds SPF in `O(N log log N)`; the linear sieve uses `p≤spf[x]` to produce each composite exactly once and achieves `O(N)` time. From `n=∏p_i^{a_i}`, we rapidly derive `τ, σ, φ, μ, ω, Ω` and enumerate all divisors; for high query volumes, those functions can also be precomputed in `O(N)` via recurrences. Success depends on preserving primality invariants, handling `0/1` and query bounds properly, preventing multiplication/indexing overflow, accounting for output size, and choosing an `N` small enough to store efficiently.

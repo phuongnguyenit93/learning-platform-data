@@ -1,90 +1,90 @@
-# Mô hình dữ liệu và cách chọn những thuộc tính cần biểu diễn
+# Data Models and Selecting Attributes to Represent
 
-> **Chương:** Mô hình dữ liệu  
-> **Trọng tâm:** Chuyển nhu cầu thực tế thành các thực thể, thuộc tính, quan hệ và ràng buộc dữ liệu; lựa chọn thông tin đủ để trả lời câu hỏi nghiệp vụ và bảo vệ tính đúng đắn, nhưng tránh lưu những thuộc tính thừa, mơ hồ hoặc không thể duy trì nhất quán.
+> **Chapter:** Data Models  
+> **Focus:** Translating real-world requirements into entities, attributes, relationships, and data constraints; selecting information sufficient to answer business questions and protect correctness, while avoiding storing redundant, ambiguous, or inconsistently maintained attributes.
 
-Một hệ thống thư viện muốn trả lời ba câu hỏi: “Thư viện có sách *Nhập môn thuật toán* không?”, “Hiện còn bao nhiêu **bản** có thể cho mượn?” và “Ai đang giữ **bản có mã tem CP-018**?”. Nếu chỉ lưu mỗi **tên sách** và **số lượng**, hệ thống có thể trả lời câu hỏi đầu tiên, nhưng rất khó trả lời chính xác câu hỏi về từng bản và người đang mượn.
+A library system wants to answer three questions: "Does the library have the book *Introduction to Algorithms*?", "How many **copies** are currently available to borrow?" and "Who currently holds **the copy with barcode CP-018**?". If it only stores **book title** and **quantity**, the system can answer the first question, but it is very difficult to accurately answer questions about individual copies and the person borrowing them.
 
-Vấn đề không bắt đầu ở việc chọn SQL hay NoSQL. Nó bắt đầu trước đó: **thế giới thực có những đối tượng nào, chúng khác nhau ra sao và cần ghi lại những thuộc tính nào để giải được bài toán?**
+The problem does not start with choosing SQL or NoSQL. It starts earlier: **what objects exist in the real world, how do they differ, and what attributes need to be recorded to solve the problem?**
 
-Mô hình dữ liệu là một cách **trừu tượng hóa** thế giới thực thành cấu trúc đủ rõ cho con người suy luận và cho chương trình xử lý. Một mô hình tốt không ghi chép mọi điều có thể quan sát; nó giữ lại **những thông tin cần thiết** cùng các quy tắc để dữ liệu luôn mang ý nghĩa.
+A data model is a way of **abstracting** the real world into a structure clear enough for humans to reason about and for programs to process. A good model does not record everything observable; it retains **the necessary information** along with the rules so that the data always carries meaning.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **dữ liệu**, **thông tin**, **đối tượng nghiệp vụ**, **mô hình dữ liệu** và **cách lưu trữ vật lý**.
-2. Xác định thực thể, thuộc tính, quan hệ, khóa định danh, kiểu dữ liệu, miền giá trị và những ràng buộc quan trọng.
-3. Chọn thuộc tính bằng cách xuất phát từ câu hỏi nghiệp vụ, thao tác cần hỗ trợ và những bất biến phải kiểm soát.
-4. Phân biệt thuộc tính **bắt buộc**, **tùy chọn**, **dẫn xuất**, **lịch sử** và **nhạy cảm**; xử lý đúng giá trị thiếu, giá trị không áp dụng và giá trị 0.
-5. Thiết kế mô hình thư viện phân biệt **đầu sách**, **bản sách**, **người mượn** và **phiếu mượn**.
-6. Giải thích các lựa chọn giữa mô hình quan hệ, tài liệu JSON, khóa–giá trị và đồ thị, cũng như giữa chuẩn hóa và phi chuẩn hóa.
-7. Đánh giá ảnh hưởng của mô hình tới thuật toán, truy vấn, hệ điều hành, mạng, cơ sở dữ liệu và tính nhất quán khi dữ liệu thay đổi.
-8. Kiểm chứng một mô hình bằng tình huống biên, dữ liệu mẫu, câu truy vấn và tiêu chí chấp nhận.
+1. Distinguish **data**, **information**, **business objects**, **data models**, and **physical storage**.
+2. Identify entities, attributes, relationships, identifying keys, data types, value domains, and important constraints.
+3. Select attributes by starting from business questions, required operations, and invariants that must be controlled.
+4. Distinguish **required**, **optional**, **derived**, **historical**, and **sensitive** attributes; properly handle missing values, not-applicable values, and zero values.
+5. Design a library model that distinguishes **books (titles)**, **book copies**, **borrowers**, and **loans**.
+6. Explain the choices between relational, JSON document, key-value, and graph models, as well as between normalization and denormalization.
+7. Evaluate the impact of a model on algorithms, queries, operating systems, networks, databases, and consistency when data changes.
+8. Verify a model using edge cases, sample data, queries, and acceptance criteria.
 
-## 2. Dữ liệu, thông tin và mô hình dữ liệu
+## 2. Data, Information, and Data Models
 
-**Dữ liệu** là những giá trị hoặc ký hiệu được ghi lại theo một cách biểu diễn: chuỗi `"000127"`, số `3`, thời điểm `2026-11-29T09:00:00Z` hay một trạng thái `"ACTIVE"`.
+**Data** consists of values or symbols recorded in a representation: the string `"000127"`, the number `3`, the timestamp `2026-11-29T09:00:00Z`, or a status `"ACTIVE"`.
 
-**Thông tin** là ý nghĩa mà ta có thể rút ra từ dữ liệu trong một ngữ cảnh. Số `3` tự nó chưa cho biết điều gì: đó là ba bản sách, ba ngày trễ hay trạng thái số 3? Chỉ khi đặt vào **thuộc tính và quy tắc** thích hợp, giá trị mới có nghĩa đối với chương trình và người dùng.
+**Information** is the meaning we can extract from data within a context. The number `3` by itself tells us nothing: is it three book copies, three days overdue, or status code 3? Only when placed within appropriate **attributes and rules** does a value have meaning to programs and users.
 
-**Mô hình dữ liệu** mô tả những loại đối tượng nào được ghi nhận, mỗi đối tượng có thuộc tính gì, chúng liên hệ với nhau thế nào và những trạng thái nào được xem là hợp lệ.
+A **data model** describes what kinds of objects are recorded, what attributes each object has, how they relate to one another, and which states are considered valid.
 
-Ví dụ:
+Example:
 
 ```text
-Đối tượng: BẢN_SÁCH
-  mã_bản: "CP-018"
-  đầu_sách: "BK-127"
-  tình_trạng_vật_lý: "GOOD"
+Object: BOOK_COPY
+  copy_id: "CP-018"
+  book_id: "BK-127"
+  physical_condition: "GOOD"
 
-Đối tượng: LƯỢT_MƯỢN
-  mã_lượt: "LN-910"
-  mã_bản: "CP-018"
-  mã_người_mượn: "U-007"
-  thời_điểm_mượn: 2026-11-29T09:00:00Z
-  thời_hạn_trả:   2026-12-13T09:00:00Z
-  thời_điểm_kết_thúc: chưa có
+Object: LOAN
+  loan_id: "LN-910"
+  copy_id: "CP-018"
+  borrower_id: "U-007"
+  borrowed_at: 2026-11-29T09:00:00Z
+  due_at:      2026-12-13T09:00:00Z
+  ended_at:    not yet set
 ```
 
-Một đối tượng `LƯỢT_MƯỢN` đang mở có thể cho biết `CP-018` đang được mượn. Nếu truy vấn được định nghĩa rõ, ta không cần lưu thêm một cờ “đang mượn” ở nhiều nơi một cách tùy tiện.
+An open `LOAN` object can indicate that `CP-018` is currently borrowed. If the query is clearly defined, we do not need to arbitrarily store an extra "is borrowed" flag in multiple places.
 
-### 2.1. Dữ liệu khác với cấu trúc chứa dữ liệu
+### 2.1. Data Differs from the Structure Holding the Data
 
-Hai mô hình có thể biểu diễn cùng thực tế bằng những cấu trúc khác nhau:
+Two models can represent the same reality using different structures:
 
-- Các **bảng quan hệ** có khóa và khóa ngoại.
-- Một **tài liệu JSON** chứa các đối tượng lồng nhau.
-- Một **đồ thị** gồm nút và cạnh.
-- Một **ánh xạ khóa–giá trị** phục vụ tra cứu.
+- **Relational tables** with keys and foreign keys.
+- A **JSON document** containing nested objects.
+- A **graph** consisting of nodes and edges.
+- A **key-value mapping** serving lookups.
 
-Thay đổi biểu diễn có thể làm thuật toán truy vấn nhanh hoặc chậm hơn, nhưng phải giữ được những **câu trả lời nghiệp vụ** đã cam kết. Chuyển danh sách bản sách sang một số lượng tổng hợp có thể giúp đếm nhanh, nhưng sẽ làm mất khả năng xác định chính xác từng bản nếu không giữ dữ liệu chi tiết ở nơi khác.
+Changing the representation can make query algorithms faster or slower, but it must preserve the committed **business answers**. Converting a list of book copies into an aggregated count may make counting faster, but it will lose the ability to identify each specific copy unless detailed data is kept elsewhere.
 
-### 2.2. Mô hình là một sự lựa chọn có chủ đích
+### 2.2. A Model Is an Intentional Choice
 
-Không có mô hình duy nhất đúng cho mọi mục đích. Một hệ thống quản lý thư viện cần theo dõi từng bản sách; một ứng dụng thống kê xuất bản có thể chỉ cần tên tác phẩm, tác giả và số lần mượn theo tháng.
+There is no single model that is right for every purpose. A library management system needs to track individual book copies; a publishing statistics application may only need the work's title, author, and monthly borrow count.
 
-Mô hình khác nhau vì **câu hỏi khác nhau**, không nhất thiết vì một bên thiết kế tốt hơn bên kia.
+Models differ because **the questions differ**, not necessarily because one side designed better than the other.
 
-## 3. Ba mức mô hình: khái niệm, logic và vật lý
+## 3. Three Modeling Levels: Conceptual, Logical, and Physical
 
-Để tránh trộn lẫn ý nghĩa nghiệp vụ với chi tiết triển khai, có thể phân tích ba mức:
+To avoid mixing business meaning with implementation details, we can analyze three levels:
 
-| Mức | Câu hỏi trung tâm | Ví dụ |
+| Level | Central Question | Example |
 | --- | --- | --- |
-| **Khái niệm** (*conceptual*) | Có những khái niệm và quan hệ nghiệp vụ nào? | Một đầu sách có nhiều bản sách; một người dùng có thể tạo nhiều lượt mượn. |
-| **Logic** (*logical*) | Các khái niệm được tổ chức thành những trường, bảng, khóa, ràng buộc nào? | `Book(id,title)`, `Copy(id,book_id)`, `Loan(id,copy_id,user_id,...)`. |
-| **Vật lý** (*physical*) | Hệ quản trị lưu, đánh chỉ mục, phân vùng và truy xuất ra sao? | B-tree trên `book_id`, phân vùng bảng lịch sử, nén dữ liệu. |
+| **Conceptual** | What business concepts and relationships exist? | A book has many copies; a user can create many loans. |
+| **Logical** | How are the concepts organized into fields, tables, keys, and constraints? | `Book(id,title)`, `Copy(id,book_id)`, `Loan(id,copy_id,user_id,...)`. |
+| **Physical** | How does the DBMS store, index, partition, and retrieve data? | B-tree on `book_id`, partitioning history tables, data compression. |
 
-Mức khái niệm có thể tồn tại trước khi chọn hệ quản trị cơ sở dữ liệu. Mức logic cần thể hiện chính xác những quan hệ và quy tắc mà chương trình dựa vào. Mức vật lý ảnh hưởng hiệu năng và khả năng vận hành nhưng không nên làm thay đổi tùy ý **ý nghĩa** của dữ liệu.
+The conceptual level can exist before choosing a database management system. The logical level needs to accurately represent the relationships and rules that programs rely on. The physical level affects performance and operability, but should not arbitrarily alter the **meaning** of the data.
 
-### 3.1. Sơ đồ khái niệm của một thư viện
+### 3.1. Conceptual Diagram of a Library
 
 ```mermaid
 erDiagram
-    BOOK ||--o{ COPY : "co nhieu ban"
-    USER ||--o{ LOAN : "thuc hien"
-    COPY ||--o{ LOAN : "duoc muon qua thoi gian"
+    BOOK ||--o{ COPY : "has many copies"
+    USER ||--o{ LOAN : "makes"
+    COPY ||--o{ LOAN : "is borrowed over time"
     BOOK {
         string book_id
         string title
@@ -108,326 +108,326 @@ erDiagram
     }
 ```
 
-Sơ đồ nêu:
+The diagram states:
 
-- Một **đầu sách** có thể có 0 hoặc nhiều **bản sách**.
-- Một **người dùng** có thể có 0 hoặc nhiều **lượt mượn**.
-- Một **bản sách** có thể xuất hiện trong nhiều lượt mượn **theo thời gian**.
+- A **book** can have 0 or more **copies**.
+- A **user** can have 0 or more **loans**.
+- A **copy** can appear in multiple loans **over time**.
 
-Sơ đồ **chưa tự thể hiện** ràng buộc “một bản không thể có hai lượt mượn đang mở cùng lúc”; ràng buộc ấy cần ghi rõ và thực thi ở mức thích hợp.
+The diagram **does not automatically express** the constraint "a copy cannot have two open loans at the same time"; that constraint must be explicitly stated and enforced at the appropriate level.
 
-### 3.2. Không suy mô hình chỉ từ tên bảng
+### 3.2. Do Not Infer a Model Solely from Table Names
 
-Tên `Book` hoặc `Loan` là ký hiệu. Quan trọng hơn là:
+Names like `Book` or `Loan` are symbols. More importantly:
 
-- “Book” biểu diễn **tác phẩm**, **ấn bản** hay **đầu sách theo danh mục nội bộ**?
-- Một `Copy` là **bản vật lý**, **giấy phép điện tử** hay **một suất sử dụng**?
-- Một `Loan` bắt đầu khi **yêu cầu được duyệt** hay khi **bản sách được giao**?
+- Does "Book" represent a **work**, an **edition**, or a **catalog title**?
+- Is a `Copy` a **physical copy**, a **digital license**, or a **usage slot**?
+- Does a `Loan` begin when **the request is approved** or when **the copy is handed over**?
 
-Nếu không thống nhất nghĩa, hai đội có thể xây schema có cùng tên trường nhưng hiểu khác nhau, tạo lỗi tích hợp khó phát hiện.
+Without agreeing on meaning, two teams can build schemas with the same field names but different interpretations, creating hard-to-detect integration bugs.
 
-## 4. Bắt đầu từ câu hỏi và thao tác, không bắt đầu từ cột
+## 4. Start from Questions and Operations, Not from Columns
 
-Phương pháp đáng tin cậy nhất để chọn thuộc tính là **đi từ nhu cầu sử dụng trở lại dữ liệu cần có**.
+The most reliable method for choosing attributes is to **work backward from usage needs to the required data**.
 
-Giả sử hệ thống có các yêu cầu:
+Suppose the system has the following requirements:
 
-1. Tìm một đầu sách theo mã hoặc tên.
-2. Hiển thị số bản sách hiện có thể cho mượn.
-3. Ghi nhận chính xác ai mượn bản nào, khi nào và đến hạn ngày nào.
-4. Từ chối một lượt mượn mới nếu bản đang được cho mượn.
-5. Hiển thị lịch sử mượn của một người dùng.
-6. Xác định các lượt mượn quá hạn chưa kết thúc.
-7. Giải thích một thay đổi trạng thái hoặc xử lý khiếu nại.
+1. Find a book by ID or title.
+2. Display the number of copies currently available to borrow.
+3. Accurately record who borrowed which copy, when, and when it is due.
+4. Reject a new loan if the copy is already borrowed.
+5. Display a user's borrowing history.
+6. Identify overdue loans that have not ended.
+7. Explain a state change or handle a dispute.
 
-Ta lập bảng truy vết:
+We build a traceability table:
 
-| Câu hỏi hoặc thao tác | Dữ liệu tối thiểu liên quan | Quy tắc cần lưu ý |
+| Question or Operation | Minimum Related Data | Rules to Note |
 | --- | --- | --- |
-| Tìm đầu sách | `book_id`, `title`, có thể `search_terms`. | Mã định danh ổn định; tìm tên có thể không duy nhất. |
-| Đếm số bản | `Copy.book_id` và điều kiện đủ khả dụng. | Đếm **bản**, không phải số đầu sách. |
-| Mượn một bản | `loan_id`, `copy_id`, `user_id`, `borrowed_at`, `due_at`. | Một bản không có hai lượt mượn đang hoạt động cùng lúc. |
-| Trả sách | `loan_id`, `ended_at`, có thể lý do kết thúc. | Chỉ kết thúc lượt mượn hợp lệ. |
-| Lịch sử theo người | `Loan.user_id` và thời điểm. | Phải phân biệt lượt mượn trước đây và hiện tại. |
-| Kiểm tra quá hạn | `due_at`, `ended_at`, thời điểm kiểm tra. | “Quá hạn” là điều kiện phụ thuộc thời gian. |
-| Giải quyết tranh chấp | Sự kiện hoặc bản ghi thay đổi cần thiết. | Có thể cần dấu thời gian, người thao tác và lý do. |
+| Find a book | `book_id`, `title`, possibly `search_terms`. | Stable identifier; searching by title may not be unique. |
+| Count copies | `Copy.book_id` and availability conditions. | Count **copies**, not the number of book titles. |
+| Borrow a copy | `loan_id`, `copy_id`, `user_id`, `borrowed_at`, `due_at`. | A copy cannot have two active loans at the same time. |
+| Return a book | `loan_id`, `ended_at`, possibly ending reason. | Only end a valid loan. |
+| History by user | `Loan.user_id` and timestamps. | Must distinguish past and current loans. |
+| Check overdue | `due_at`, `ended_at`, check timestamp. | "Overdue" is a time-dependent condition. |
+| Resolve disputes | Necessary events or change records. | May need timestamp, operator, and reason. |
 
-Đây là cách kiểm tra mô hình theo **khả năng trả lời**, không chỉ theo vẻ ngoài của bảng dữ liệu.
+This is how to test a model by **answerability**, not just by how neat the data tables look.
 
-### 4.1. Từ động từ nghiệp vụ đến mô hình
+### 4.1. From Business Verbs to the Model
 
-Trong yêu cầu, các **danh từ** thường gợi ý thực thể hoặc giá trị; các **động từ** gợi ý quan hệ và hành động:
+In requirements, **nouns** often suggest entities or values; **verbs** suggest relationships and actions:
 
-- “Người dùng **mượn** bản sách” → quan hệ có thời gian, có thể cần thực thể `Loan`.
-- “Đầu sách **gồm** nhiều bản” → quan hệ một–nhiều.
-- “Người dùng **được phép** mượn” → cần điều kiện quyền/trạng thái, không chỉ một cờ bất kỳ.
-- “Lượt mượn **đến hạn**” → cần mốc thời gian và quy tắc so sánh.
+- "A user **borrows** a book copy" → a time-bounded relationship, possibly needing a `Loan` entity.
+- "A book **consists of** many copies" → a one-to-many relationship.
+- "A user **is allowed** to borrow" → needs permission/status conditions, not just an arbitrary flag.
+- "A loan **becomes due**" → needs a timestamp and comparison rules.
 
-Đây là **gợi ý khám phá**, không phải quy tắc máy móc “mỗi danh từ thành một bảng”. Chẳng hạn “màu bìa” có thể là một thuộc tính, không cần thành một thực thể nếu không có nghiệp vụ độc lập liên quan đến màu.
+These are **discovery heuristics**, not a mechanical rule that "every noun becomes a table". For example, "cover color" can be an attribute and does not need to become an entity if there is no independent business logic related to colors.
 
-### 4.2. Câu hỏi về thời gian thường quyết định thiết kế
+### 4.2. Questions About Time Often Decide the Design
 
-Hãy hỏi rõ:
+Ask clearly:
 
-- Cần biết **trạng thái hiện tại** hay **lịch sử trạng thái**?
-- Có cần biết **ai thay đổi** và **vào lúc nào**?
-- Có cần đọc lại trạng thái tại **một thời điểm trong quá khứ**?
-- Nếu có sửa dữ liệu, bản ghi cũ được **ghi đè** hay cần lưu như một sự kiện?
+- Do we need the **current state** or **state history**?
+- Do we need to know **who changed it** and **when**?
+- Do we need to read back the state at **a point in the past**?
+- When data is modified, is the old record **overwritten** or does it need to be stored as an event?
 
-Nếu hệ thống chỉ lưu cờ `is_borrowed=True` trên bản sách, nó có thể biết hiện tại bản đang bị mượn, nhưng không đủ dữ liệu để trả lời ai mượn trước đây, mượn lúc nào hoặc bao nhiêu lần.
+If the system only stores a flag `is_borrowed=True` on the book copy, it can tell that the copy is currently borrowed, but it lacks enough data to answer who borrowed it previously, when, or how many times.
 
-## 5. Thực thể, thuộc tính, quan hệ và miền giá trị
+## 5. Entities, Attributes, Relationships, and Value Domains
 
-### 5.1. Thực thể là đối tượng có danh tính nghiệp vụ
+### 5.1. An Entity Is an Object with Business Identity
 
-**Thực thể** (*entity*) là đối tượng có thể được nhận diện và theo dõi độc lập qua thời gian theo phạm vi hệ thống.
+An **entity** is an object that can be independently identified and tracked over time within the system's scope.
 
-Ví dụ:
+Examples:
 
-- `Book`: một đầu sách trong danh mục.
-- `Copy`: một bản có mã tem riêng.
-- `User`: một tài khoản người mượn.
-- `Loan`: một lượt mượn cụ thể.
+- `Book`: a book title in the catalog.
+- `Copy`: a copy with its own barcode.
+- `User`: a borrower account.
+- `Loan`: a specific borrowing event.
 
-Một lượt mượn của cùng người và cùng bản sách ở hai thời điểm khác nhau là **hai thực thể Loan khác nhau**, không phải một bản ghi bị thay thế.
+A loan by the same person for the same copy at two different times consists of **two distinct Loan entities**, not one replaced record.
 
-### 5.2. Thuộc tính là điều ta ghi nhận về thực thể
+### 5.2. Attributes Are What We Record About an Entity
 
-Thuộc tính có thể là:
+Attributes can be:
 
-- **Định danh:** `copy_id`, `loan_id`.
-- **Mô tả:** `title`, `display_name`.
-- **Trạng thái:** `physical_condition`, `ended_at`.
-- **Thời gian:** `borrowed_at`, `due_at`.
-- **Quan hệ tham chiếu:** `book_id` trong `Copy`; `copy_id`, `user_id` trong `Loan`.
-- **Dẫn xuất:** `is_overdue` tính từ hạn trả và thời điểm hiện tại.
+- **Identifying:** `copy_id`, `loan_id`.
+- **Descriptive:** `title`, `display_name`.
+- **State:** `physical_condition`, `ended_at`.
+- **Temporal:** `borrowed_at`, `due_at`.
+- **Referential relationship:** `book_id` in `Copy`; `copy_id`, `user_id` in `Loan`.
+- **Derived:** `is_overdue` computed from the due date and current time.
 
-Không phải thuộc tính nào cũng nên lưu **thành một cột vật lý**. Có những giá trị có thể tính lại từ nguồn có thẩm quyền.
+Not every attribute should be stored **as a physical column**. Some values can be recomputed from an authoritative source.
 
-### 5.3. Quan hệ thể hiện liên kết và số lượng
+### 5.3. Relationships Express Links and Cardinality
 
-Các quan hệ phổ biến:
+Common relationships:
 
-| Quan hệ | Ý nghĩa | Ví dụ |
+| Relationship | Meaning | Example |
 | --- | --- | --- |
-| **1–1** | Mỗi đối tượng phía này gắn tối đa một đối tượng phía kia trong phạm vi đã định. | Một tài khoản gắn một cấu hình tùy chọn, nếu đó là quy tắc hệ thống. |
-| **1–nhiều** | Một đối tượng có nhiều đối tượng liên quan. | Một đầu sách có nhiều bản sách. |
-| **nhiều–nhiều** | Mỗi phía có thể liên kết với nhiều đối tượng phía còn lại. | Nhiều tác giả viết nhiều đầu sách. |
+| **1–1** | Each object on this side is associated with at most one object on the other side within the defined scope. | One account attached to one preference configuration, if that is the system rule. |
+| **1–many** | One object has many related objects. | One book has many copies. |
+| **many–many** | Each side can link to many objects on the other side. | Many authors write many books. |
 
-Với quan hệ nhiều–nhiều giữa `Author` và `Book`, mô hình quan hệ có thể dùng bảng liên kết `BookAuthor(book_id, author_id, role)`. Thuộc tính `role` có ý nghĩa vì vai trò tác giả/biên tập viên **thuộc quan hệ** giữa người và đầu sách, không nhất thiết là thuộc tính cố định của một người.
+For a many-to-many relationship between `Author` and `Book`, a relational model can use a join table `BookAuthor(book_id, author_id, role)`. The `role` attribute is meaningful because the author/editor role **belongs to the relationship** between a person and a book, not necessarily as a fixed attribute of a person.
 
-### 5.4. Miền giá trị và bất biến
+### 5.4. Value Domains and Invariants
 
-Một thuộc tính không chỉ có tên. Nó còn cần:
+An attribute does not just have a name. It also needs:
 
-- Kiểu dữ liệu, chẳng hạn chuỗi, số nguyên hoặc thời điểm.
-- Miền hợp lệ, chẳng hạn số lượng không âm.
-- Quy tắc thiếu giá trị hoặc không áp dụng.
-- Quy tắc duy nhất và tham chiếu.
-- Những tương quan với thuộc tính khác.
+- A data type, such as string, integer, or timestamp.
+- A valid domain, such as non-negative quantities.
+- Rules for missing values or non-applicability.
+- Uniqueness and referential rules.
+- Correlations with other attributes.
 
-Ví dụ:
+Example:
 
 \[
 \mathrm{due\_at}\ge\mathrm{borrowed\_at}
 \]
 
-và, với một lượt mượn đã kết thúc:
+and, for a completed loan:
 
 \[
 \mathrm{ended\_at}\ge\mathrm{borrowed\_at}.
 \]
 
-Đây là **bất biến dữ liệu** theo một chính sách thời gian đã định. Với nghiệp vụ có ngoại lệ (chỉnh sửa sai sót, dữ liệu lịch sử nhập lại), có thể phải nêu quy trình hiệu chỉnh riêng thay vì âm thầm cho phép mọi giá trị.
+These are **data invariants** under a defined time policy. For business cases with exceptions (correcting errors, re-importing historical data), a dedicated correction workflow may need to be specified rather than silently allowing arbitrary values.
 
-## 6. Chọn những thuộc tính nào: phép thử về sự cần thiết
+## 6. Which Attributes to Choose: The Necessity Test
 
-Với mỗi thuộc tính đề xuất, hãy trả lời:
+For each proposed attribute, answer:
 
-1. **Câu hỏi nào cần giá trị này?** Có chức năng, báo cáo, kiểm tra hay nghĩa vụ lưu giữ cụ thể không?
-2. **Ai tạo và chịu trách nhiệm về giá trị?** Có một nguồn dữ liệu có thẩm quyền không?
-3. **Độ chính xác cần thiết là bao nhiêu?** Chỉ cần ngày hay phải có thời điểm UTC? Số tiền có đơn vị nào?
-4. **Bao giờ nó thay đổi?** Nếu thay đổi, có cần lịch sử hay thông báo đồng bộ không?
-5. **Có thể dẫn xuất đáng tin cậy không?** Nếu có, tính lại hay lưu cache với chính sách làm mới nào?
-6. **Nếu thiếu, có nghĩa gì?** Không biết, chưa xảy ra, không áp dụng hay lỗi nhập liệu?
-7. **Có rủi ro quyền riêng tư hay bảo mật không?** Có thật sự cần lưu giá trị nhạy cảm?
-8. **Có đang gộp hai khái niệm khác nhau vào một trường?** Ví dụ `status` có đang trộn cả hư hỏng và đang mượn không?
+1. **Which question needs this value?** Is there a specific feature, report, check, or retention obligation?
+2. **Who creates and is responsible for the value?** Is there an authoritative data source?
+3. **What precision is needed?** Is a date enough, or is a UTC timestamp required? What currency unit is used for money?
+4. **When does it change?** If it changes, is history or a sync notification needed?
+5. **Can it be reliably derived?** If so, recompute it or cache it with what refresh policy?
+6. **If missing, what does it mean?** Unknown, not yet occurred, not applicable, or input error?
+7. **Are there privacy or security risks?** Is it truly necessary to store sensitive values?
+8. **Are two different concepts being merged into one field?** For example, is `status` mixing both damaged condition and borrowed status?
 
-### 6.1. Bảng phân loại thuộc tính đề xuất
+### 6.1. Proposed Attribute Classification Table
 
-| Thuộc tính đề xuất | Có nên lưu? | Lý do và điều kiện |
+| Proposed Attribute | Should Store? | Reason and Conditions |
 | --- | --- | --- |
-| `Copy.copy_id` | **Có** | Nhận diện một bản sách cụ thể. |
-| `Copy.book_id` | **Có** | Liên kết bản sách với đầu sách. |
-| `Book.title` | **Có** | Hiển thị/tìm kiếm danh mục. |
-| `Loan.borrowed_at` | **Có** | Lịch sử, xác định thời điểm mượn. |
-| `Loan.due_at` | **Có** | Kiểm tra thời hạn trả theo cam kết của từng lượt. |
-| `Loan.ended_at` | **Có, tùy chọn theo trạng thái** | Chưa có khi lượt mượn còn mở; có khi kết thúc. |
-| `Loan.is_overdue` | **Thường không lưu cố định** | Phụ thuộc `due_at`, `ended_at` và thời điểm hiện tại; dễ lỗi thời. |
-| `Book.available_count` | **Cân nhắc** | Có thể đếm từ bản sách và lượt mượn; nếu cache cần đồng bộ. |
-| `User.home_address` | **Không mặc định** | Chỉ thu thập nếu có chức năng/ nghĩa vụ rõ ràng, ví dụ giao sách tận nhà. |
-| `User.favorite_color` | **Không mặc định** | Không cần cho nghiệp vụ mượn/trả thông thường. |
-| `Loan.operator_id` | **Tùy nhu cầu truy vết** | Hữu ích nếu cần xác định nhân viên thực hiện thao tác. |
+| `Copy.copy_id` | **Yes** | Identifies a specific copy. |
+| `Copy.book_id` | **Yes** | Links the copy to its book title. |
+| `Book.title` | **Yes** | Catalog display/search. |
+| `Loan.borrowed_at` | **Yes** | History, determining when it was borrowed. |
+| `Loan.due_at` | **Yes** | Checking the return deadline committed for each loan. |
+| `Loan.ended_at` | **Yes, optional by state** | Absent while the loan is open; present when ended. |
+| `Loan.is_overdue` | **Usually not persisted directly** | Depends on `due_at`, `ended_at`, and current time; easily goes stale. |
+| `Book.available_count` | **Consider** | Can be counted from copies and loans; if cached, requires synchronization. |
+| `User.home_address` | **No by default** | Collect only if there is a clear feature/obligation, e.g., home delivery. |
+| `User.favorite_color` | **No by default** | Not needed for normal borrowing/returning operations. |
+| `Loan.operator_id` | **Depends on audit needs** | Useful if staff performing the operation must be identified. |
 
-**Không có danh sách cột cố định áp dụng cho mọi thư viện.** Chẳng hạn thư viện chỉ cho đọc tại chỗ có thể không cần `due_at`; thư viện giao sách có thể cần địa chỉ giao hàng nhưng không cần lưu địa chỉ lâu dài sau khi hết mục đích theo chính sách.
+**There is no fixed column list that applies to every library.** For instance, an on-site reading-only library may not need `due_at`; a delivery library may need a shipping address but does not need to store the address long-term once the purpose ends per policy.
 
-### 6.2. Nguyên tắc đủ dùng, không phải càng ít càng tốt
+### 6.2. The Principle of Sufficiency, Not "As Few as Possible"
 
-**Thiếu thuộc tính** gây mất khả năng trả lời đúng: không lưu mã bản sách thì có thể không biết chính xác bản nào đã cho mượn.
+**Missing attributes** cause loss of the ability to answer correctly: not storing copy IDs may make it impossible to know exactly which copy was lent out.
 
-**Thừa thuộc tính** tăng rủi ro: nhiều bản sao của cùng một trạng thái phải đồng bộ; dữ liệu nhạy cảm không dùng tới vẫn tạo nghĩa vụ bảo vệ.
+**Excess attributes** increase risk: multiple copies of the same state must be synchronized; unused sensitive data still creates protection obligations.
 
-Mục tiêu là **đủ cho những câu hỏi, ràng buộc và yêu cầu vận hành đã được chấp nhận**, không phải tối thiểu hóa số cột bằng mọi giá.
+The goal is **sufficient for the accepted questions, constraints, and operational requirements**, not minimizing the number of columns at all costs.
 
-## 7. Danh tính, khóa và thuộc tính mô tả
+## 7. Identity, Keys, and Descriptive Attributes
 
-### 7.1. Tên hiển thị thường không phải khóa tốt
+### 7.1. Display Names Are Usually Not Good Keys
 
-Hai người có thể cùng tên. Hai đầu sách có thể cùng nhan đề. Một người dùng có thể đổi tên hiển thị. Nếu chọn `display_name` hoặc `title` làm định danh, hệ thống dễ gộp sai hai thực thể hoặc gặp khó khăn khi đổi tên.
+Two people can share the same name. Two books can share the same title. A user can change their display name. If `display_name` or `title` is chosen as the identifier, the system can easily merge two entities by mistake or run into trouble during renames.
 
-Một khóa định danh tốt thường cần:
+A good identifying key usually needs to be:
 
-- **Duy nhất** trong phạm vi đã định.
-- **Ổn định** qua những thay đổi mô tả thông thường.
-- Có quy tắc phát sinh, kiểm tra và tái sử dụng rõ ràng.
-- Không làm rò rỉ thông tin không cần thiết nếu xuất ra bên ngoài.
+- **Unique** within the defined scope.
+- **Stable** across ordinary descriptive changes.
+- Governed by clear generation, validation, and reuse rules.
+- Free of unnecessary information leakage when exposed externally.
 
-Ví dụ, `user_id="U-007"` là định danh tài khoản; `display_name="Minh"` là thuộc tính hiển thị.
+For example, `user_id="U-007"` is the account identifier; `display_name="Minh"` is a display attribute.
 
-### 7.2. Khóa tự nhiên và khóa thay thế
+### 7.2. Natural Keys and Surrogate Keys
 
-**Khóa tự nhiên** (*natural key*) đến từ dữ liệu nghiệp vụ, ví dụ mã sách do tổ chức cấp. **Khóa thay thế** (*surrogate key*) là giá trị tạo riêng để nhận diện bản ghi, ví dụ UUID hoặc số nguyên định danh nội bộ.
+A **natural key** comes from business data, such as a book code issued by an organization. A **surrogate key** is a value generated specifically to identify a record, such as a UUID or an internal identifying integer.
 
-| Lựa chọn | Lợi ích | Điều cần lưu ý |
+| Choice | Benefits | Things to Note |
 | --- | --- | --- |
-| Khóa tự nhiên | Gần với quy tắc nhận diện nghiệp vụ. | Có thể đổi, không chắc duy nhất hoặc có định dạng đặc biệt. |
-| Khóa thay thế | Tách danh tính nội bộ khỏi mô tả/khóa nghiệp vụ thay đổi. | Vẫn phải kiểm tra tính duy nhất của khóa nghiệp vụ nếu cần. |
-| Khóa ghép | Tổ hợp nhiều thuộc tính xác định duy nhất quan hệ. | Các thành phần phải thực sự đủ và ổn định theo phạm vi. |
+| Natural key | Close to business identification rules. | May change, may not be guaranteed unique, or may have special formatting. |
+| Surrogate key | Decouples internal identity from changing descriptions/business keys. | Still must enforce uniqueness of the business key if required. |
+| Composite key | A combination of multiple attributes uniquely identifying a relationship. | Components must truly be sufficient and stable within scope. |
 
-Ví dụ `BookAuthor(book_id,author_id)` có thể dùng cặp làm khóa ghép nếu mỗi cặp chỉ được xuất hiện một lần. Nếu cùng tác giả có thể đóng **nhiều vai trò** trong một đầu sách, cần cân nhắc khóa có gồm `role` hay thiết kế một thực thể quan hệ có ID riêng.
+For example, `BookAuthor(book_id,author_id)` can use the pair as a composite key if each pair may appear only once. If the same author can hold **multiple roles** in one book, consider whether the key should include `role` or design a relationship entity with its own ID.
 
-### 7.3. Mã định danh có số 0 ở đầu
+### 7.3. Identifiers with Leading Zeros
 
-Mã `"000127"` khác về **biểu diễn định danh** với `"127"` nếu hệ thống quy định phải giữ đủ sáu ký tự hoặc hai chuỗi là hai khóa khác nhau. Chuyển sang số nguyên 127 có thể vô tình làm mất ý nghĩa.
+The code `"000127"` differs in **identity representation** from `"127"` if the system requires preserving all six characters or if the two strings are two distinct keys. Converting to the integer 127 can accidentally lose meaning.
 
-Do đó, mã sách, mã bưu chính, số điện thoại hoặc các ID có định dạng thường nên được cân nhắc là **chuỗi**, không tự động chọn kiểu số chỉ vì toàn chữ số.
+Therefore, book codes, postal codes, phone numbers, or formatted IDs should usually be considered **strings**, rather than automatically picking a numeric type just because they contain only digits.
 
-Đừng dùng số điện thoại làm khóa chính của người dùng nếu họ có thể đổi số hoặc nhiều người có thể chia sẻ một số trong phạm vi nghiệp vụ.
+Do not use a phone number as a user's primary key if they can change numbers or multiple people can share a number within the business scope.
 
-### 7.4. Danh tính không phải quyền truy cập
+### 7.4. Identity Is Not Access Permission
 
-Biết `user_id` không đồng nghĩa người gọi được phép truy cập toàn bộ thông tin của người đó. Trong API, hệ thống phải xác thực người gọi và kiểm tra quyền trên từng đối tượng theo chính sách thích hợp.
+Knowing `user_id` does not mean the caller is allowed to access all of that user's information. In an API, the system must authenticate the caller and check permissions on each object according to the appropriate policy.
 
-Khóa định danh có thể được tiết lộ trong URL hoặc nhật ký; bản thân việc khóa khó đoán **không thay thế** cơ chế phân quyền.
+Identifying keys can be exposed in URLs or logs; hard-to-guess keys by themselves **do not replace** authorization mechanisms.
 
-## 8. Đơn vị, kiểu dữ liệu và miền hợp lệ
+## 8. Units, Data Types, and Valid Domains
 
-Một mô hình dễ sai khi chỉ chọn loại dữ liệu “`int` hay `string`” mà không định nghĩa **đơn vị và ngữ nghĩa**.
+A model easily goes wrong when choosing only "`int` or `string`" without defining **units and semantics**.
 
-### 8.1. Cùng là số nhưng không cùng ý nghĩa
+### 8.1. Same Numeric Type, Different Meanings
 
-Xét ba trường:
+Consider three fields:
 
-- `available_copies = 3`: số bản có thể cho mượn, là số nguyên không âm.
-- `late_fee = 30000`: số tiền phạt theo một đơn vị tiền đã định.
-- `duration = 3`: ba ngày, ba giờ hay ba giây?
+- `available_copies = 3`: number of copies available to borrow, a non-negative integer.
+- `late_fee = 30000`: late fee amount in a defined currency unit.
+- `duration = 3`: three days, three hours, or three seconds?
 
-Các trường đều có thể lưu dạng số nguyên nhưng **không thể thay thế nhau**.
+All three fields can be stored as integers, yet they are **not interchangeable**.
 
-Một hợp đồng dữ liệu nên ghi:
+A data contract should specify:
 
-| Thuộc tính | Kiểu gợi ý | Đơn vị / miền | Quy tắc |
+| Attribute | Suggested Type | Unit / Domain | Rules |
 | --- | --- | --- | --- |
-| `copy_count` | Integer | Số bản, \(\ge0\) | Không âm. |
-| `fine_amount_minor` | Integer hoặc decimal | Đơn vị tiền nhỏ nhất | Có mã tiền tệ và quy tắc làm tròn. |
-| `loan_period_days` | Integer | Ngày theo chính sách | Thời hạn tối thiểu/tối đa cần được nêu. |
-| `due_at` | Timestamp có quy tắc múi giờ | Thời điểm | Không so với chuỗi hiển thị tùy định dạng. |
-| `isbn` | String | Mã sách theo chuẩn áp dụng | Không dùng làm ID duy nhất của bản vật lý. |
-| `language_code` | String/enum hoặc bảng tham chiếu | Mã ngôn ngữ | Có quy tắc hợp lệ và phiên bản danh mục. |
+| `copy_count` | Integer | Number of copies, \(\ge0\) | Non-negative. |
+| `fine_amount_minor` | Integer or decimal | Smallest currency unit | Has currency code and rounding rules. |
+| `loan_period_days` | Integer | Days per policy | Min/max duration should be stated. |
+| `due_at` | Timestamp with timezone rule | Point in time | Do not compare as arbitrary display-formatted strings. |
+| `isbn` | String | Book code per applicable standard | Do not use as unique ID of a physical copy. |
+| `language_code` | String/enum or reference table | Language code | Has validation rules and catalog version. |
 
-### 8.2. Số thực và tiền
+### 8.2. Floating-Point Numbers and Money
 
-Số dấu phẩy động nhị phân không biểu diễn chính xác mọi phân số thập phân. Với tiền, việc dùng kiểu số nguyên ở **đơn vị nhỏ nhất** hoặc kiểu thập phân phù hợp thường giúp quản lý phép cộng/trừ và chính sách làm tròn rõ hơn.
+Binary floating-point numbers do not accurately represent every decimal fraction. For money, using an integer type in the **smallest unit** or an appropriate decimal type usually makes addition/subtraction and rounding policies clearer to manage.
 
-Ví dụ, nếu quy ước 1 đơn vị tiền = 100 đơn vị nhỏ nhất:
+For example, if 1 currency unit = 100 minor units:
 
 ```text
-Giá hiển thị: 12.50
-Giá lưu:      1250 (đơn vị nhỏ nhất)
+Displayed price: 12.50
+Stored price:    1250 (minor units)
 ```
 
-Không được mặc định mọi đơn vị tiền tệ có cùng số chữ số thập phân. Quy tắc phải xuất phát từ nghiệp vụ và đơn vị được sử dụng.
+Do not assume every currency has the same number of decimal places. Rules must come from the business domain and the currency being used.
 
-### 8.3. Thời điểm và ngày lịch
+### 8.3. Timestamps and Calendar Dates
 
-Phân biệt:
+Distinguish:
 
-- **Ngày lịch** `2026-12-13`.
-- **Thời điểm** `2026-12-13T09:00:00Z`.
-- **Thời lượng** “14 ngày”.
-- **Giờ địa phương** “09:00 tại một múi giờ đã định”.
+- **Calendar date** `2026-12-13`.
+- **Timestamp (instant)** `2026-12-13T09:00:00Z`.
+- **Duration** "14 days".
+- **Local time** "09:00 in a specified timezone".
 
-Một thời điểm UTC có thể đổi sang nhiều giờ địa phương; một **ngày hạn trả** theo giờ đóng cửa thư viện lại cần chính sách riêng về múi giờ và lịch làm việc.
+A UTC timestamp can convert to multiple local times; a **due date** tied to library closing hours requires explicit rules regarding timezone and operating calendar.
 
-Không nên lưu một chuỗi `"13/12/26"` rồi để mọi dịch vụ tự đoán định dạng. Với dữ liệu đi qua mạng, hãy thống nhất định dạng, quy tắc múi giờ và độ chính xác.
+Do not store a string `"13/12/26"` and let every service guess the format. For data traveling over the network, standardize the format, timezone rules, and precision.
 
-### 8.4. Kiểu liệt kê và vòng đời thay đổi
+### 8.4. Enumerations and Change Lifecycle
 
-Một thuộc tính `physical_condition` có thể nhận `GOOD`, `DAMAGED`, `LOST`. Nên mô tả rõ mỗi giá trị có nghĩa gì và những chuyển trạng thái nào hợp lệ.
+An attribute `physical_condition` can accept `GOOD`, `DAMAGED`, `LOST`. Clearly document what each value means and which state transitions are valid.
 
-Về sau, nếu thêm `UNDER_REPAIR`, các dịch vụ cũ cần biết nên xử lý giá trị mới ra sao. Enum không tự giải quyết vấn đề **tương thích phiên bản**.
+Later, if `UNDER_REPAIR` is added, older services need to know how to handle the new value. Enums do not automatically solve **version compatibility**.
 
-## 9. Giá trị thiếu: phân biệt “chưa biết”, “không có” và “không áp dụng”
+## 9. Missing Values: Distinguishing "Unknown", "None/Absent", and "Not Applicable"
 
-Một trong những lỗi dữ liệu phổ biến nhất là dùng cùng một giá trị để biểu diễn nhiều tình huống khác nhau.
+One of the most common data bugs is using the same value to represent multiple different situations.
 
-Ví dụ:
+Examples:
 
-- `ended_at = NULL` có thể có nghĩa lượt mượn **chưa kết thúc**.
-- `phone_number = NULL` có thể có nghĩa **chưa được cung cấp**.
-- `middle_name = NULL` có thể có nghĩa **không có tên đệm** hoặc **không biết**.
-- `available_copies = 0` là **đã biết chắc có không bản khả dụng**, khác với chưa thu thập số lượng.
+- `ended_at = NULL` may mean the loan **has not ended yet**.
+- `phone_number = NULL` may mean **not yet provided**.
+- `middle_name = NULL` may mean **has no middle name** or **unknown**.
+- `available_copies = 0` means **it is known with certainty that there are zero available copies**, different from not yet having collected the count.
 
-### 9.1. Ba tình trạng cần phân biệt
+### 9.1. Three Situations to Distinguish
 
-| Tình trạng | Diễn giải | Ví dụ |
+| Situation | Interpretation | Example |
 | --- | --- | --- |
-| **Giá trị hiện diện** | Giá trị được biết và hợp lệ. | `available_copies = 0`. |
-| **Chưa biết/chưa ghi nhận** | Thuộc tính có ý nghĩa nhưng chưa có dữ liệu. | Chưa đo được độ ẩm kho. |
-| **Không áp dụng** | Thuộc tính không có ý nghĩa với đối tượng này. | Ngày giao hàng cho hình thức nhận tại quầy. |
+| **Present value** | The value is known and valid. | `available_copies = 0`. |
+| **Unknown / unrecorded** | The attribute is meaningful, but data is not yet available. | Warehouse humidity has not been measured yet. |
+| **Not applicable** | The attribute makes no sense for this object. | Delivery date for an in-person counter pickup. |
 
-Một số mô hình tách rõ bằng `status`, kiểu tổng hợp (*sum type*) hoặc đối tượng chứa lý do vắng mặt. Chỉ thêm nhiều cột nullable không tự làm rõ ý nghĩa các trạng thái.
+Some models separate these clearly using `status`, a sum type, or an object containing the reason for absence. Simply adding many nullable columns does not automatically clarify the meaning of states.
 
-### 9.2. NULL không phải số 0 hay chuỗi rỗng
+### 9.2. NULL Is Not Zero or an Empty String
 
-Trong SQL, `NULL` đại diện cho giá trị thiếu/không biết theo ngữ nghĩa dữ liệu đã định. Nhiều phép so sánh với NULL cho kết quả **UNKNOWN**, không phải TRUE hay FALSE:
+In SQL, `NULL` represents a missing/unknown value according to the defined data semantics. Many comparisons with NULL evaluate to **UNKNOWN**, not TRUE or FALSE:
 
 ```sql
--- Không nên dùng:
+-- Do not use:
 WHERE ended_at = NULL
 
--- Kiểm tra thiếu giá trị trong SQL:
+-- Check for missing values in SQL:
 WHERE ended_at IS NULL
 ```
 
-Một bảng có `fine_amount = NULL` không có nghĩa phí bằng 0, trừ khi mô hình **quy định rõ** phép diễn giải ấy và mọi thành phần đều dùng nhất quán.
+A table with `fine_amount = NULL` does not mean the fee is 0, unless the model **explicitly defines** that interpretation and every component applies it consistently.
 
-### 9.3. Bắt buộc và tùy chọn theo trạng thái
+### 9.3. Required and Optional by State
 
-Thuộc tính `ended_at` có thể tùy chọn về mặt lưu trữ nhưng **bắt buộc** khi một lượt mượn được đánh dấu kết thúc. Nếu có trường `state` và `ended_at`, phải có quy tắc tương thích:
+The `ended_at` attribute may be optional in storage, yet **required** when a loan is marked ended. If both `state` and `ended_at` fields exist, there must be a compatibility rule:
 
 ```text
-state = OPEN     => ended_at không có
-state = CLOSED   => ended_at phải có
+state = OPEN     => ended_at is absent
+state = CLOSED   => ended_at must be present
 ```
 
-Ngược lại, ta có thể **không lưu `state`** nếu định nghĩa mọi lượt chưa có `ended_at` là đang mở. Quyết định tùy thuộc các loại kết thúc khác (đã trả, mất sách, hủy, chuyển quyền) và quy trình nghiệp vụ.
+Conversely, we can **omit storing `state`** if every loan without `ended_at` is defined as open. The decision depends on other termination types (returned, lost book, canceled, transferred) and business workflows.
 
-## 10. Thuộc tính lưu trực tiếp, thuộc tính dẫn xuất và dữ liệu lịch sử
+## 10. Directly Stored Attributes, Derived Attributes, and Historical Data
 
-### 10.1. Thuộc tính dẫn xuất
+### 10.1. Derived Attributes
 
-Giả sử một lượt mượn còn mở khi `ended_at IS NULL` và được coi là quá hạn khi thời điểm hiện tại đã vượt `due_at`. Khi đó:
+Suppose a loan is open when `ended_at IS NULL` and is considered overdue when the current time has passed `due_at`. Then:
 
 \[
 \mathrm{overdue}(loan,now)
@@ -435,64 +435,64 @@ Giả sử một lượt mượn còn mở khi `ended_at IS NULL` và được c
 \land(now>\mathrm{due\_at}).
 \]
 
-Theo chính sách này, `is_overdue` là **thuộc tính dẫn xuất** từ các giá trị đã lưu và một tham số thời gian.
+Under this policy, `is_overdue` is a **derived attribute** computed from stored values and a time parameter.
 
-Nếu lưu cố định `is_overdue=False` và quên cập nhật sau ngày hạn, dữ liệu sẽ mâu thuẫn. Vì vậy tính khi đọc thường là cách khởi đầu rõ ràng, đặc biệt nếu số lượng dữ liệu còn phù hợp.
+If `is_overdue=False` is persisted and we forget to update it after the due date, the data becomes contradictory. Therefore, computing on read is usually a clean starting point, especially when the data volume is manageable.
 
-### 10.2. Khi nào lưu giá trị tổng hợp?
+### 10.2. When Should Aggregated Values Be Stored?
 
-Giả sử có một triệu bản sách và hàng nghìn yêu cầu liên tục hỏi “còn bao nhiêu bản khả dụng?”. Tính lại bằng cách đếm mọi bản và mọi lượt mượn có thể tốn tài nguyên.
+Suppose there are one million book copies and thousands of requests per second asking "how many copies are available?". Recomputing by counting every copy and every loan can be resource-intensive.
 
-Ta có thể giữ `available_count` như một **dữ liệu tổng hợp** hoặc cache, nhưng phải ghi rõ:
+We can keep `available_count` as an **aggregated datum** or cache, but we must clearly specify:
 
-- Giá trị này được tính từ những dữ liệu nguồn nào?
-- Sự kiện nào làm tăng hoặc giảm?
-- Ai được phép thay đổi?
-- Có bảo đảm nhất quán ngay tức thời hay chấp nhận trễ?
-- Nếu sai lệch, cách đối soát và khôi phục là gì?
+- Which source data is this value computed from?
+- Which events increment or decrement it?
+- Who is allowed to modify it?
+- Is immediate consistency guaranteed, or is staleness tolerated?
+- If discrepancies occur, what is the reconciliation and recovery method?
 
-Thêm thuộc tính tổng hợp có thể là **tối ưu truy vấn**, không phải nguồn sự thật mới độc lập. Nếu lưu cả trạng thái từng bản và bộ đếm, cần cơ chế đảm bảo chúng nhất quán.
+Adding an aggregated attribute can be a **query optimization**, not a new independent source of truth. If both per-copy state and a counter are stored, a mechanism is needed to keep them consistent.
 
-### 10.3. Trạng thái hiện tại khác lịch sử
+### 10.3. Current State Differs from History
 
-Giả sử hệ thống chỉ lưu:
+Suppose a system only stores:
 
 ```text
 Copy CP-018:
     current_holder = U-007
 ```
 
-Khi sách được trả, trường này bị xóa. Nếu trước đó không lưu lịch sử, ta mất thông tin ai đã mượn và khi nào.
+When the book is returned, this field is cleared. If history was not saved beforehand, we lose information about who borrowed it and when.
 
-Nếu yêu cầu truy vết, hãy biểu diễn từng **lượt mượn** như một bản ghi có danh tính riêng. Một bản có nhiều lượt mượn nối tiếp:
+If traceability is required, represent each **loan** as a record with its own identity. One copy has multiple sequential loans:
 
 ```text
 CP-018
-  ├─ Loan LN-101: U-002, đã kết thúc
-  ├─ Loan LN-104: U-005, đã kết thúc
-  └─ Loan LN-110: U-007, đang mở
+  ├─ Loan LN-101: U-002, ended
+  ├─ Loan LN-104: U-005, ended
+  └─ Loan LN-110: U-007, open
 ```
 
-Mô hình này trả lời được câu hỏi lịch sử, tính tổng số lần mượn và truy ngược một sự kiện. Nhưng vẫn cần chính sách lưu giữ: lịch sử không có nghĩa phải giữ vô hạn mọi dữ liệu cá nhân.
+This model answers historical questions, counts total borrows, and traces back an event. Still, a retention policy is needed: keeping history does not mean keeping all personal data indefinitely.
 
-### 10.4. Thời gian hiệu lực và thời gian ghi nhận
+### 10.4. Valid Time and Transaction Time
 
-Trong hệ thống có dữ liệu được sửa hoặc nhập lại, có thể cần phân biệt:
+In systems where data is edited or back-entered, it may be necessary to distinguish:
 
-- **Thời gian hiệu lực** (*valid time*): khi sự thật nghiệp vụ có hiệu lực.
-- **Thời gian ghi nhận** (*transaction time*): khi hệ thống ghi hoặc biết về sự thật ấy.
+- **Valid time:** when the business fact takes effect.
+- **Transaction time:** when the system records or learns about that fact.
 
-Ví dụ, nhân viên hôm nay nhập bổ sung rằng sách thực tế được trả từ hôm qua. Nếu chỉ giữ một dấu thời gian, sẽ khó phân biệt **thời điểm nghiệp vụ xảy ra** với **thời điểm hệ thống biết được**.
+For example, staff enter today that a book was actually returned yesterday. If only one timestamp is kept, it becomes difficult to distinguish **when the business event happened** from **when the system learned about it**.
 
-Mô hình có hai chiều thời gian hữu ích cho kiểm toán và truy xuất lịch sử, nhưng chỉ nên bổ sung khi có yêu cầu thực sự; nó làm tăng đáng kể độ phức tạp của truy vấn và hiệu chỉnh.
+Bitemporal models are useful for auditing and historical retrieval, but should only be added when genuinely required; they significantly increase query and correction complexity.
 
-## 11. Chuyển từ mô hình khái niệm sang schema quan hệ
+## 11. Translating from a Conceptual Model to a Relational Schema
 
-Giả sử thư viện chọn **cơ sở dữ liệu quan hệ** để quản lý các bản sách vật lý. Ta cần chuyển các thực thể và bất biến thành bảng, cột, khóa và những ràng buộc có thể thực thi.
+Suppose the library chooses a **relational database** to manage physical copies. We need to translate entities and invariants into tables, columns, keys, and enforceable constraints.
 
-### 11.1. Schema minh họa
+### 11.1. Illustrative Schema
 
-Ví dụ sau dùng **cú pháp theo PostgreSQL**. `TIMESTAMPTZ` và chỉ mục duy nhất có điều kiện `WHERE ...` không có cú pháp giống nhau ở mọi hệ quản trị; đây là mô hình minh họa, không phải chỉ thị chạy trên cơ sở dữ liệu đang có.
+The following example uses **PostgreSQL-style syntax**. `TIMESTAMPTZ` and conditional unique indexes with `WHERE ...` do not share identical syntax across all DBMSs; this is an illustrative model, not an instruction to execute on an existing database.
 
 ```sql
 CREATE TABLE books (
@@ -526,44 +526,44 @@ CREATE TABLE loans (
     CHECK (ended_at IS NULL OR ended_at >= borrowed_at)
 );
 
--- PostgreSQL: tối đa một lượt mượn chưa kết thúc cho mỗi bản sách.
+-- PostgreSQL: at most one unclosed loan per book copy.
 CREATE UNIQUE INDEX one_open_loan_per_copy
 ON loans(copy_id)
 WHERE ended_at IS NULL;
 ```
 
-Schema nêu rõ một số quy tắc:
+The schema explicitly states several rules:
 
-- Mỗi `books.book_id` và `copies.copy_id` là một định danh duy nhất.
-- Mỗi bản sách tham chiếu một đầu sách hiện có; mỗi lượt mượn tham chiếu một bản và một người dùng hiện có.
-- Hạn trả phải sau thời điểm mượn.
-- Lượt mượn đã kết thúc phải có thời điểm kết thúc không trước thời điểm mượn.
-- Không thể có hai bản ghi `Loan` **đồng thời đang mở** cho cùng một `Copy` theo quy ước `ended_at IS NULL`.
+- Each `books.book_id` and `copies.copy_id` is a unique identifier.
+- Each copy references an existing book; each loan references an existing copy and an existing user.
+- The due date must be after the borrow timestamp.
+- An ended loan must have an end timestamp not earlier than the borrow timestamp.
+- There cannot be two **simultaneously open** `Loan` records for the same `Copy` under the `ended_at IS NULL` convention.
 
-**Quan trọng:** đây là mô hình **lượt mượn đã được chấp nhận và bắt đầu**. Một **yêu cầu xin mượn đang chờ duyệt**, một **đặt trước** hoặc một **đơn bị hủy** nên có mô hình riêng hoặc vòng đời được thiết kế rõ. Nếu nhét mọi yêu cầu vào `Loan` rồi coi mọi `ended_at IS NULL` đều là lượt mượn đang hoạt động, dữ liệu sẽ sai ngữ nghĩa.
+**Important:** this is a model of **approved and started loans**. A **pending borrow request**, a **reservation**, or a **canceled request** should have its own model or a clearly designed lifecycle. Stuffing every request into `Loan` and treating every `ended_at IS NULL` as an active loan will give the data wrong semantics.
 
-### 11.2. Ràng buộc cột chưa đủ cho mọi bất biến nghiệp vụ
+### 11.2. Column Constraints Are Not Enough for Every Business Invariant
 
-Chỉ mục `one_open_loan_per_copy` ngăn hai lượt mượn mở của cùng bản. Nhưng nó **chưa bảo đảm**:
+The `one_open_loan_per_copy` index prevents two open loans for the same copy. However, it **does not guarantee** that:
 
-- Bản sách đang có trạng thái vật lý phù hợp để cho mượn.
-- Bản không bị đánh dấu ngừng khai thác.
-- Người dùng còn quyền mượn và chưa vượt hạn mức.
-- Giao dịch tạo phiếu và cập nhật các trạng thái liên quan là một đơn vị nhất quán.
+- The copy is in a suitable physical condition for lending.
+- The copy is not marked retired.
+- The user still has borrowing privileges and has not exceeded their quota.
+- The transaction creating the loan and updating related states is a consistent unit.
 
-Các điều kiện này có thể cần kiểm tra nhiều bảng, dữ liệu bên ngoài hoặc quy tắc theo thời gian; phải được thực thi trong một luồng giao dịch có khả năng chống tranh chấp thích hợp.
+These conditions may require checking multiple tables, external data, or time-based rules; they must be enforced within a transaction flow with appropriate concurrency protection.
 
-Đây là nguyên tắc quan trọng: **một trường hay một ràng buộc chỉ biểu diễn một phần của đặc tả, không thay thế toàn bộ logic nghiệp vụ.**
+This is an important principle: **a field or constraint expresses only part of a specification and does not replace the entire business logic.**
 
-### 11.3. Tính số bản có thể cho mượn
+### 11.3. Calculating the Number of Available Copies
 
-Trong mô hình ví dụ, một bản được coi là khả dụng nếu:
+In the example model, a copy is considered available if:
 
-1. Không bị ngừng khai thác.
-2. Tình trạng vật lý là `GOOD`.
-3. Không có lượt mượn đang mở.
+1. It is not retired.
+2. Its physical condition is `GOOD`.
+3. It has no open loan.
 
-Ta có thể biểu diễn truy vấn:
+We can express the query:
 
 ```sql
 SELECT c.book_id, COUNT(*) AS available_copies
@@ -579,23 +579,23 @@ WHERE c.is_retired = FALSE
 GROUP BY c.book_id;
 ```
 
-Truy vấn chỉ trả những đầu sách có **ít nhất một bản khả dụng**; để hiển thị cả đầu sách có 0 bản, có thể bắt đầu từ bảng `books` rồi dùng phép nối trái và quy tắc đếm thích hợp.
+The query returns only books with **at least one available copy**; to show books with 0 copies as well, we can start from the `books` table and use a left join and an appropriate counting rule.
 
-Ví dụ này cho thấy một chỉ số `available_count` **không nhất thiết phải là thuộc tính lưu sẵn**. Nó có thể là câu trả lời từ quan hệ giữa thực thể, trạng thái vật lý và lịch sử mượn.
+This example shows that an `available_count` metric **does not have to be a pre-stored attribute**. It can be an answer derived from the relationship between entities, physical condition, and loan history.
 
-### 11.4. Cùng một bản bị mượn đồng thời
+### 11.4. Concurrent Borrowing of the Same Copy
 
-Giả sử hai yêu cầu cùng thấy bản `CP-018` đang rảnh. Nếu cả hai cùng tạo phiếu dựa trên kiểm tra trạng thái không được đồng bộ, hệ thống có thể vi phạm quy tắc “tối đa một lượt mượn mở”.
+Suppose two requests both see copy `CP-018` as available. If both create a loan based on unsynchronized state checks, the system may violate the "at most one open loan" rule.
 
-Chỉ mục duy nhất có điều kiện trong ví dụ PostgreSQL là **một lớp bảo vệ ở cơ sở dữ liệu**: hai bản ghi mở trùng `copy_id` không thể cùng được chấp nhận trong trạng thái cuối hợp lệ. Nhưng một giao dịch đầy đủ còn phải xử lý điều kiện sách hư hỏng, quyền mượn, thông báo thất bại và những thay đổi liên quan khác.
+The conditional unique index in the PostgreSQL example is **a database-level safeguard**: two open records with duplicate `copy_id` cannot both be committed in a valid final state. However, a complete transaction still has to handle damaged book conditions, borrowing permissions, failure notifications, and other related updates.
 
-Lý do thiết kế cần nêu **bất biến ở mức mô hình** trước khi chọn mã nguồn là để hệ thống vẫn biết điều gì phải đúng khi có đồng thời, thử lại qua mạng hay nhiều dịch vụ thao tác.
+The reason design must state **model-level invariants** before writing code is so the system still knows what must hold true under concurrency, network retries, or multiple services operating on the data.
 
-## 12. Mô hình trong chương trình: kiểu và ràng buộc
+## 12. Models in Programs: Types and Constraints
 
-Schema cơ sở dữ liệu không phải nơi duy nhất cần mô hình. Trong bộ nhớ, các kiểu cấu trúc giúp chương trình đọc hiểu và thao tác dữ liệu chính xác.
+Database schemas are not the only place needing a model. In memory, structured types help programs read, understand, and manipulate data accurately.
 
-### 12.1. Ví dụ Python dùng kiểu có cấu trúc
+### 12.1. Python Example Using Structured Types
 
 ```python
 from dataclasses import dataclass
@@ -616,7 +616,7 @@ class DauSach:
 
     def __post_init__(self) -> None:
         if not self.book_id or not self.title.strip():
-            raise ValueError("Mã và tên đầu sách không được rỗng")
+            raise ValueError("Book ID and title cannot be empty")
 
 
 @dataclass(frozen=True)
@@ -642,87 +642,87 @@ class LuotMuon:
             times.append(self.ended_at)
 
         if any(t.utcoffset() is None for t in times):
-            raise ValueError("Cần các thời điểm có múi giờ")
+            raise ValueError("Timezone-aware timestamps are required")
         if self.due_at <= self.borrowed_at:
-            raise ValueError("Hạn trả phải sau thời điểm mượn")
+            raise ValueError("Due date must be after borrow time")
         if self.ended_at is not None and self.ended_at < self.borrowed_at:
-            raise ValueError("Không thể kết thúc trước khi bắt đầu")
+            raise ValueError("Cannot end before starting")
 
 
 def dang_qua_han(loan: LuotMuon, now: datetime) -> bool:
     if now.utcoffset() is None:
-        raise ValueError("now phải có múi giờ")
+        raise ValueError("now must be timezone-aware")
     return loan.ended_at is None and now > loan.due_at
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `DauSach` chỉ chứa thông tin của đầu sách, không trộn với lượt mượn.
-- `BanSach` giữ định danh bản và thuộc tính vật lý.
-- `LuotMuon` lưu quan hệ có thời gian giữa bản sách và người dùng.
-- `dang_qua_han` là **hàm tính**, không phải cột bắt buộc phải lưu.
+- `DauSach` contains only book title information, not mixed with loans.
+- `BanSach` holds the copy identifier and physical attributes.
+- `LuotMuon` stores the time-bounded relationship between a copy and a user.
+- `dang_qua_han` is a **computed function**, not a column that must be stored.
 
-**Giới hạn:** `dataclass` và khai báo kiểu của Python **không tự kiểm tra đầy đủ kiểu dữ liệu tại thời điểm chạy**. Hàm `__post_init__` trên mới kiểm tra một số bất biến; dữ liệu nhập từ mạng còn cần xác thực kiểu, độ dài, định danh tham chiếu, quyền và quy tắc khác trước khi đi vào logic nghiệp vụ.
+**Limitation:** Python `dataclass` and type annotations **do not automatically perform complete runtime type checking**. The `__post_init__` method above only checks a few invariants; input data from the network still requires validating types, lengths, referenced identifiers, permissions, and other rules before entering business logic.
 
-### 12.2. Vì sao kiểu riêng có ích?
+### 12.2. Why Custom Types Help
 
-Nếu một hàm nhận ba chuỗi `str` tên là `book_id`, `copy_id` và `user_id`, trình biên dịch hoặc bộ kiểm tra kiểu có thể không tự phát hiện khi lập trình viên truyền nhầm thứ tự.
+If a function takes three `str` parameters named `book_id`, `copy_id`, and `user_id`, the compiler or type checker may not automatically catch when a developer passes them in the wrong order.
 
-Trong hệ thống lớn, có thể tạo **kiểu giá trị riêng** (*value object*), ví dụ `BookId`, `CopyId` và `UserId`, hoặc dùng hệ thống kiểu hỗ trợ phân biệt những loại ID. Điều này giảm lỗi hoán đổi định danh.
+In large systems, **distinct value types** (*value objects*) can be created, such as `BookId`, `CopyId`, and `UserId`, or a type system that distinguishes these ID kinds can be used. This reduces identifier-swapping bugs.
 
-Không cần tạo lớp cho mọi chuỗi. Nên cân nhắc khi kiểu có **quy tắc bất biến riêng**, xuất hiện rộng rãi và rất dễ bị dùng nhầm.
+There is no need to create a class for every string. Consider it when a type has **its own invariant rules**, appears widely, and is easily misused.
 
-### 12.3. Bất biến nào đặt ở đâu?
+### 12.3. Which Invariant Goes Where?
 
-Một số kiểm tra có thể xuất hiện ở nhiều tầng để bảo vệ người dùng và dữ liệu:
+Some checks can appear at multiple layers to protect users and data:
 
-| Tầng | Ví dụ kiểm tra | Vai trò |
+| Layer | Example Checks | Role |
 | --- | --- | --- |
-| **Giao diện/API** | Trường bắt buộc, độ dài, định dạng ngày. | Phản hồi lỗi sớm, dễ hiểu. |
-| **Mô hình nghiệp vụ** | Hạn trả sau khi mượn, trạng thái hợp lệ. | Bảo vệ ý nghĩa và thao tác trong ứng dụng. |
-| **Cơ sở dữ liệu** | Khóa duy nhất, khóa ngoại, `CHECK`, ràng buộc đồng thời. | Giữ tính toàn vẹn tại nguồn lưu trữ. |
-| **Quy trình vận hành** | Quyền truy cập, đối soát, khôi phục dữ liệu. | Giảm lỗi vượt phạm vi một hàm hoặc một bảng. |
+| **UI / API** | Required fields, lengths, date formats. | Early, understandable error feedback. |
+| **Business model** | Due date after borrow time, valid states. | Protects meaning and operations inside the application. |
+| **Database** | Unique keys, foreign keys, `CHECK`, concurrency constraints. | Maintains integrity at the storage source. |
+| **Operational procedures** | Access control, reconciliation, data recovery. | Reduces errors spanning beyond a single function or table. |
 
-Kiểm tra trùng ở nhiều tầng không nhất thiết là thừa: chúng phục vụ mục đích khác nhau. Nhưng điều kiện phải được định nghĩa thống nhất để không xảy ra tình trạng API chấp nhận dữ liệu mà cơ sở dữ liệu luôn từ chối.
+Duplicate checks across layers are not necessarily redundant: they serve different purposes. However, the conditions must be defined consistently so that an API does not accept data that the database always rejects.
 
-## 13. Chuẩn hóa: giữ một sự thật ở nơi thích hợp
+## 13. Normalization: Keeping Each Fact in the Right Place
 
-Một bảng “thuận tiện” có thể chứa quá nhiều thông tin:
+A "convenient" table can hold too much duplicated information:
 
 ```text
-loan_id | copy_id | book_title | user_name | due_at | ended_at
-LN-001  | CP-018  | Thuật toán  | Minh      | ...    | ...
-LN-002  | CP-018  | Thuật toán  | Hương     | ...    | ...
-LN-003  | CP-019  | Thuật toán  | Minh      | ...    | ...
+loan_id | copy_id | book_title  | user_name | due_at | ended_at
+LN-001  | CP-018  | Algorithms  | Minh      | ...    | ...
+LN-002  | CP-018  | Algorithms  | Huong     | ...    | ...
+LN-003  | CP-019  | Algorithms  | Minh      | ...    | ...
 ```
 
-Ở đây, `book_title` được chép vào từng lượt mượn, `user_name` cũng vậy. Nếu cập nhật tên sách trong danh mục, các dòng lịch sử có thể bị lệch nếu chỉ sửa một phần.
+Here, `book_title` is copied into every loan, and so is `user_name`. If the book title is updated in the catalog, historical rows can become inconsistent if only part of them is updated.
 
-### 13.1. Những bất thường khi lưu trùng
+### 13.1. Anomalies from Duplicated Storage
 
-- **Bất thường cập nhật:** một đầu sách được đổi tên nhưng nhiều dòng khác vẫn giữ tên cũ.
-- **Bất thường thêm:** muốn đăng ký một đầu sách mới nhưng chưa có lượt mượn nên không có nơi thích hợp để ghi.
-- **Bất thường xóa:** xóa lượt mượn cuối cùng vô tình làm mất luôn thông tin đầu sách.
+- **Update anomaly:** a book is renamed, yet many other rows still retain the old title.
+- **Insertion anomaly:** wanting to register a new book when there are no loans yet leaves no appropriate place to record it.
+- **Deletion anomaly:** deleting the last loan accidentally loses the book's information altogether.
 
-**Chuẩn hóa dữ liệu** (*normalization*) là cách tổ chức các quan hệ theo phụ thuộc giữa thuộc tính, giảm các dư thừa và những bất thường không mong muốn.
+**Data normalization** is the organization of relations according to dependencies between attributes, reducing redundancy and unwanted anomalies.
 
-### 13.2. Phụ thuộc hàm và nguồn sự thật
+### 13.2. Functional Dependencies and Sources of Truth
 
-Một **phụ thuộc hàm** \(X\to Y\) nói rằng nếu hai bản ghi có cùng giá trị \(X\), chúng phải có cùng giá trị \(Y\) trong quan hệ đang xét.
+A **functional dependency** \(X\to Y\) states that if two records have the same value for \(X\), they must have the same value for \(Y\) in the relation under consideration.
 
-Ví dụ, với định nghĩa `book_id` là mã duy nhất cho một đầu sách và mỗi đầu sách có một nhan đề hiện tại:
+For example, given the definition that `book_id` is a unique code for a book and each book has one current title:
 
 \[
 \mathrm{book\_id}\to\mathrm{title}.
 \]
 
-Với một bản sách:
+For a book copy:
 
 \[
 \mathrm{copy\_id}\to\mathrm{book\_id}.
 \]
 
-Các quan hệ như vậy gợi ý tách:
+Such relationships suggest separating:
 
 ```text
 Book(book_id, title)
@@ -731,53 +731,53 @@ User(user_id, display_name)
 Loan(loan_id, copy_id, user_id, borrowed_at, due_at, ended_at)
 ```
 
-Khi cần tên sách của một lượt mượn, ta đi qua `Loan → Copy → Book`. Mô hình giữ `title` ở nơi có quan hệ phụ thuộc trực tiếp với `book_id`.
+When we need a loan's book title, we traverse `Loan → Copy → Book`. The model keeps `title` where it directly depends on `book_id`.
 
-### 13.3. Các dạng chuẩn ở mức nhập môn
+### 13.3. Introductory Normal Forms
 
-| Dạng chuẩn | Trực giác thiết kế | Lưu ý |
+| Normal Form | Design Intuition | Notes |
 | --- | --- | --- |
-| **1NF** | Các cột được tổ chức thành giá trị theo miền xác định của quan hệ, không dùng những nhóm lặp “book1, book2, book3” tùy số lượng. | Khái niệm giá trị nguyên tử phụ thuộc miền và mô hình quan hệ sử dụng. |
-| **2NF** | Khi có khóa ứng viên ghép, thuộc tính không khóa không được phụ thuộc vào **một phần thực sự** của một khóa ứng viên. | Đặc biệt hữu ích với bảng khóa ghép. |
-| **3NF** | Giảm phụ thuộc bắc cầu không thích hợp giữa thuộc tính không khóa, theo định nghĩa phụ thuộc hàm. | Không chỉ đơn giản là “tách hết mọi bảng”; còn phải bảo toàn phụ thuộc và khả năng nối. |
+| **1NF** | Columns are organized as values within the relation's domain, avoiding repeating groups like "book1, book2, book3" depending on quantity. | The notion of atomic value depends on the domain and relational model used. |
+| **2NF** | When there is a composite candidate key, non-key attributes must not depend on a **proper subset** of a candidate key. | Especially useful for tables with composite keys. |
+| **3NF** | Reduces inappropriate transitive dependencies among non-key attributes, as defined by functional dependencies. | Not simply "split every table"; must also preserve dependencies and lossless joins. |
 
-Ví dụ, bảng `Enrollment(student_id, course_id, student_name, grade)` có khóa ghép `(student_id,course_id)` nếu một học viên chỉ có một bản ghi cho mỗi khóa học. `student_name` phụ thuộc vào `student_id`, không phải toàn bộ cặp, nên nếu dùng bảng này làm nguồn lưu tên, sẽ gây lặp dữ liệu; ta nên có một quan hệ `Student(student_id, student_name)` riêng.
+For example, the table `Enrollment(student_id, course_id, student_name, grade)` has composite key `(student_id,course_id)` if a student has at most one record per course. `student_name` depends on `student_id`, not on the entire pair, so using this table as the source for storing names causes data repetition; we should have a separate `Student(student_id, student_name)` relation.
 
-Không nên học thuộc dạng chuẩn chỉ bằng mẹo mà bỏ qua **định nghĩa khóa và phụ thuộc**. Hai hệ thống khác nhau có thể có các quy tắc danh tính khác nhau.
+Do not memorize normal forms by tricks while ignoring **the definitions of keys and dependencies**. Two different systems may have different identity rules.
 
-### 13.4. Khi nào phi chuẩn hóa có chủ đích?
+### 13.4. When Is Denormalization Intentional?
 
-Một màn hình danh mục phải tải nhanh có thể lưu **tổng số bản khả dụng** đã tính sẵn; một bản in hóa đơn có thể lưu **tên và giá tại thời điểm giao dịch** để giữ lịch sử dù tên/giá hiện tại thay đổi.
+A catalog screen that must load quickly may store a precomputed **total available copies**; a printed invoice may store **item name and price at transaction time** to preserve history even if current names/prices change.
 
-Đây là hai trường hợp khác:
+These are two different cases:
 
-- **Cache/dữ liệu tổng hợp:** có nguồn để tính lại; cần quy tắc đồng bộ.
-- **Ảnh chụp lịch sử tại thời điểm nghiệp vụ:** giá trị gắn với **sự kiện cụ thể**, không phải bản sao sai của giá trị hiện tại.
+- **Cache / aggregated data:** has a source from which to recompute; needs synchronization rules.
+- **Historical snapshot at business event time:** the value is tied to a **specific event**, not a stale copy of the current value.
 
-Phi chuẩn hóa không đồng nghĩa thiết kế sai. Nó cần **lý do truy vấn/lịch sử rõ ràng**, chính sách cập nhật hoặc bảo toàn thời điểm, và kiểm thử nhất quán.
+Denormalization does not equal bad design. It requires **clear query/historical justification**, update or time-preservation policies, and consistency testing.
 
-## 14. Chọn mô hình lưu trữ theo hình dạng truy vấn
+## 14. Choosing a Storage Model by Query Shape
 
-Sau khi hiểu thực thể và quan hệ, ta mới cân nhắc cách lưu và truy xuất. Một vài mô hình phổ biến:
+Only after understanding entities and relationships should we consider how to store and retrieve them. Some common models:
 
-| Kiểu mô hình / lưu trữ | Cách tổ chức điển hình | Phù hợp khi | Đánh đổi cần xét |
+| Model / Storage Type | Typical Organization | Suitable When | Trade-offs to Consider |
 | --- | --- | --- | --- |
-| **Quan hệ** (*relational*) | Bảng, hàng, khóa, ràng buộc, phép nối. | Dữ liệu có quan hệ và cần toàn vẹn mạnh. | Phải thiết kế schema và truy vấn nối thích hợp. |
-| **Tài liệu** (*document*) | Các đối tượng JSON hoặc tương đương. | Đối tượng có cấu trúc lồng và thường được đọc theo một khối. | Tham chiếu chéo, trùng dữ liệu và cập nhật nhiều tài liệu cần được quản lý. |
-| **Khóa–giá trị** (*key–value*) | Mỗi khóa ánh xạ một giá trị. | Tra cứu chính xác hoặc cache theo khóa. | Không tự hỗ trợ truy vấn quan hệ phức tạp nếu thiếu cơ chế khác. |
-| **Đồ thị** (*graph*) | Nút, cạnh, thuộc tính. | Truy vấn liên kết nhiều bước, đường đi, quan hệ. | Cần chọn cách lưu và thuật toán đồ thị phù hợp. |
-| **Dữ liệu cột/phân tích** (*column-oriented/analytical*) | Tổ chức dữ liệu tối ưu cho đọc tập lớn theo cột. | Tổng hợp, thống kê, phân tích khối lượng lớn. | Có thể khác hệ giao dịch về mô hình cập nhật và độ trễ. |
+| **Relational** | Tables, rows, keys, constraints, joins. | Data is relational and requires strong integrity. | Must design schemas and join queries appropriately. |
+| **Document** | JSON objects or equivalents. | Objects have nested structures and are usually read as a whole block. | Cross-references, data duplication, and multi-document updates must be managed. |
+| **Key-value** | Each key maps to one value. | Exact lookups or caching by key. | Does not inherently support complex relational queries without additional mechanisms. |
+| **Graph** | Nodes, edges, properties. | Multi-hop link queries, paths, relationships. | Need to choose appropriate storage and graph algorithms. |
+| **Column-oriented / analytical** | Data layout optimized for reading large datasets by column. | Aggregations, statistics, large-scale analytics. | May differ from transactional systems in update model and latency. |
 
-Đây là **phân loại theo cách dùng phổ biến**, không phải ranh giới cứng. Nhiều hệ quản trị hiện đại hỗ trợ JSON, chỉ mục, giao dịch hoặc truy vấn đồ thị ở các mức khác nhau. Không nên kết luận “dùng NoSQL thì không có giao dịch” hoặc “dùng SQL thì mọi truy vấn đều chậm”.
+This is a **classification by common usage**, not rigid boundaries. Many modern DBMSs support JSON, indexes, transactions, or graph queries to varying degrees. Do not conclude "NoSQL has no transactions" or "SQL makes every query slow".
 
-### 14.1. Một đối tượng có lồng danh sách: nhúng hay tham chiếu?
+### 14.1. An Object with a Nested List: Embed or Reference?
 
-Ví dụ một tài liệu đầu sách có thể chứa trực tiếp nhiều bản sách:
+For example, a book document could directly contain multiple copies:
 
 ```json
 {
   "book_id": "BK-127",
-  "title": "Nhập môn thuật toán",
+  "title": "Introduction to Algorithms",
   "copies": [
     {"copy_id": "CP-018", "condition": "GOOD"},
     {"copy_id": "CP-019", "condition": "DAMAGED"}
@@ -785,202 +785,202 @@ Ví dụ một tài liệu đầu sách có thể chứa trực tiếp nhiều b
 }
 ```
 
-Đọc thông tin đầu sách cùng các bản của nó có thể rất tiện. Nhưng khi từng `Copy` được cập nhật độc lập hoặc cần giữ lịch sử mượn với nhiều tài liệu tham chiếu, việc **nhúng tất cả quan hệ** có thể làm tài liệu phình to và tăng rủi ro cập nhật phức tạp.
+Reading book info together with its copies can be very convenient. However, when each `Copy` is updated independently or needs to preserve loan history with many referencing documents, **embedding all relationships** can bloat the document and increase complex update risks.
 
-Thường nên cân nhắc **nhúng** khi dữ liệu con có vòng đời gắn chặt với cha, quy mô bị giới hạn và thường được đọc cùng nhau. Cân nhắc **tham chiếu** khi dữ liệu con có danh tính riêng, được truy vấn độc lập, số lượng lớn hoặc được nhiều đối tượng cùng dùng.
+Generally consider **embedding** when child data has a lifecycle tightly bound to the parent, bounded size, and is usually read together. Consider **referencing** when child data has its own identity, is queried independently, is large in number, or is shared by multiple objects.
 
-### 14.2. Mô hình đồ thị cho quan hệ nhiều bước
+### 14.2. Graph Models for Multi-Hop Relationships
 
-Nếu câu hỏi là “những đầu sách liên quan tới tác giả cùng viết với tác giả này trong tối đa ba bậc quan hệ?”, mô hình dạng đồ thị có thể tự nhiên:
+If the question is "which books are associated with authors who co-authored with this author within at most three relationship hops?", a graph model can feel natural:
 
 ```mermaid
 flowchart LR
-    A1["Tác giả A"] --> B1["Sách X"]
-    A2["Tác giả B"] --> B1
-    A2 --> B2["Sách Y"]
-    A3["Tác giả C"] --> B2
+    A1["Author A"] --> B1["Book X"]
+    A2["Author B"] --> B1
+    A2 --> B2["Book Y"]
+    A3["Author C"] --> B2
 ```
 
-Các nút là tác giả hoặc đầu sách; cạnh là quan hệ “tham gia viết”. Thuật toán BFS/DFS có thể duyệt liên kết. Tuy nhiên, dữ liệu quan hệ cũng có thể biểu diễn những cạnh này qua bảng nối; cần đánh giá **mẫu truy vấn và năng lực hệ thống**, không chọn công nghệ chỉ vì biểu đồ trông giống đồ thị.
+Nodes are authors or books; edges represent the "co-authored/wrote" relationship. BFS/DFS algorithms can traverse the links. However, relational data can also represent these edges via join tables; evaluate **query patterns and system capabilities**, rather than choosing a technology just because the diagram looks like a graph.
 
-## 15. Biểu diễn ảnh hưởng trực tiếp đến thuật toán
+## 15. Representation Directly Affects Algorithms
 
-Một tập dữ liệu có thể hỗ trợ các thao tác với chi phí rất khác nhau tùy cấu trúc:
+The same dataset can support operations at vastly different costs depending on structure:
 
-| Cấu trúc | Truy cập/tra cứu thường gặp | Hạn chế |
+| Structure | Typical Access / Lookup | Limitations |
 | --- | --- | --- |
-| Mảng chưa sắp xếp | Quét tìm khóa \(O(n)\) trong trường hợp xấu nhất. | Không có thứ tự để loại nửa dữ liệu. |
-| Mảng đã sắp xếp | Tìm nhị phân \(O(\log n)\) nếu truy cập theo chỉ số \(O(1)\). | Chèn/xóa thường phải dời phần tử \(O(n)\). |
-| Bảng băm | Tra cứu chính xác theo khóa \(O(1)\) kỳ vọng. | Không cung cấp thứ tự khóa một cách tự nhiên để tìm theo khoảng. |
-| Cây tìm kiếm cân bằng | Tìm/chèn/xóa theo khóa \(O(\log n)\) với mô hình phù hợp. | Có chi phí nút, con trỏ và tái cân bằng. |
-| Danh sách kề đồ thị | Duyệt quan hệ tới các nút kề trong \(O(V+E)\) cho BFS/DFS. | Kiểm tra cạnh bất kỳ có thể không \(O(1)\). |
+| Unsorted array | Linear scan for key \(O(n)\) worst case. | No ordering to discard half the data. |
+| Sorted array | Binary search \(O(\log n)\) if index access is \(O(1)\). | Insertion/deletion usually shifts elements \(O(n)\). |
+| Hash table | Exact key lookup \(O(1)\) expected. | Does not naturally provide key order for range queries. |
+| Balanced search tree | Find/insert/delete by key \(O(\log n)\) under appropriate model. | Overhead of nodes, pointers, and rebalancing. |
+| Graph adjacency list | Traversing links to neighbors in \(O(V+E)\) for BFS/DFS. | Checking an arbitrary edge may not be \(O(1)\). |
 
-Các bậc chi phí trên phụ thuộc giả định về bộ nhớ, so sánh khóa và cấu trúc dữ liệu; Big O không phản ánh toàn bộ hằng số, độ trễ truy cập mạng hoặc ổ lưu trữ.
+These cost orders depend on assumptions about memory, key comparisons, and data structures; Big O does not capture all constants, network latency, or disk storage overhead.
 
-### 15.1. Câu hỏi nào cần chỉ mục?
+### 15.1. Which Queries Need Indexes?
 
-Nếu ứng dụng thường xuyên tìm `Copy` theo `copy_id`, chỉ mục theo mã bản là tự nhiên. Nếu thường xuyên truy vấn lịch sử `Loan` theo `user_id` và thời gian, có thể cần chỉ mục hỗ trợ mẫu truy vấn đó.
+If the application frequently looks up `Copy` by `copy_id`, an index on the copy ID is natural. If it frequently queries `Loan` history by `user_id` and time, an index supporting that query pattern may be needed.
 
-Một chỉ mục là **biểu diễn bổ sung** giúp lấy dữ liệu nhanh hơn, nhưng:
+An index is an **additional representation** that speeds up retrieval, but:
 
-- Cần lưu trữ.
-- Cần cập nhật khi dữ liệu gốc thay đổi.
-- Không bảo đảm mọi truy vấn đều sử dụng nó.
-- Có thể làm ghi dữ liệu chậm hơn vì phải duy trì thêm cấu trúc.
+- It requires storage.
+- It must be updated when the underlying data changes.
+- It is not guaranteed that every query will use it.
+- It can slow down writes because extra structures must be maintained.
 
-Đừng tạo chỉ mục cho mọi cột chỉ vì “truy vấn sẽ nhanh”. Hãy xem thống kê truy vấn, tần suất cập nhật và kế hoạch thực thi thực tế.
+Do not create indexes on every column just because "queries will be fast". Look at query statistics, update frequency, and actual execution plans.
 
-### 15.2. Mô hình quyết định được bất biến nào cần kiểm tra
+### 15.2. The Model Determines Which Invariants Can Be Checked
 
-Nếu chỉ lưu `available_count` mà không có bản sách hoặc lịch sử mượn, hệ thống có thể kiểm tra “số lượng không âm” nhưng khó xác minh **bản nào** đang bị mượn hai lần.
+If only `available_count` is stored without book copies or loan history, the system can check "non-negative count" but struggles to verify **which copy** is being borrowed twice.
 
-Khi biểu diễn từng `Copy` và từng `Loan`, bất biến “mỗi bản có tối đa một lượt mượn mở” trở nên diễn đạt được bằng truy vấn hoặc ràng buộc duy nhất.
+When each `Copy` and each `Loan` is represented, the invariant "each copy has at most one open loan" becomes expressible via a query or a unique constraint.
 
-**Lựa chọn mô hình ảnh hưởng cả khả năng chứng minh chương trình đúng**, không chỉ hiệu năng.
+**Modeling choices affect the ability to prove program correctness**, not just performance.
 
-## 16. Biến đổi mô hình khi yêu cầu thay đổi
+## 16. Evolving the Model as Requirements Change
 
-Một schema không đứng yên mãi. Hệ thống có thể cần:
+A schema does not stay static forever. The system may need to:
 
-- Quản lý nhiều **ấn bản** khác nhau cùng một tác phẩm.
-- Phân biệt sách giấy với giấy phép đọc điện tử.
-- Thêm tính năng đặt trước, gia hạn hoặc xử lý mất sách.
-- Lưu lịch sử sửa hạn trả và lý do.
-- Hỗ trợ nhiều chi nhánh thư viện.
+- Manage multiple **editions** of the same work.
+- Distinguish paper books from e-book licenses.
+- Add reservations, renewals, or lost-book handling.
+- Store history of due-date edits and reasons.
+- Support multiple library branches.
 
-### 16.1. Ví dụ phát hiện thiếu thực thể
+### 16.1. Example of Discovering a Missing Entity
 
-Ban đầu, mỗi `Book` là một đầu sách có `title` và `isbn`. Về sau hệ thống phải quản lý:
+Initially, each `Book` is a catalog title with `title` and `isbn`. Later, the system must manage:
 
-- Tác phẩm “Cấu trúc dữ liệu”.
-- Ấn bản năm 2023 và ấn bản năm 2026, có ISBN khác nhau.
-- Mỗi ấn bản có nhiều bản vật lý.
+- The work "Data Structures".
+- The 2023 edition and the 2026 edition, with different ISBNs.
+- Each edition having multiple physical copies.
 
-Ta có thể cần phân biệt:
+We may need to distinguish:
 
 ```text
-Work (tác phẩm)
-  └─ Edition (ấn bản)
-       └─ Copy (bản vật lý)
-            └─ Loan (các lượt mượn qua thời gian)
+Work
+  └─ Edition
+       └─ Copy
+            └─ Loan (loans over time)
 ```
 
-Nếu không tách `Work` và `Edition`, thông tin năm xuất bản, nhà xuất bản hoặc ISBN có thể bị gắn nhầm vào cấp “tác phẩm” quá chung. Nhưng nếu không có yêu cầu theo dõi nhiều ấn bản, việc tạo đủ bốn lớp từ đầu cũng có thể là phức tạp không cần thiết.
+Without separating `Work` and `Edition`, publication year, publisher, or ISBN may be mistakenly attached to the overly general "work" level. Yet if there is no requirement to track multiple editions, creating all four layers from the start can also be unnecessary complexity.
 
-**Thiết kế tiến hóa** nghĩa là mô hình đủ rõ để mở rộng mà không đánh đổi tính đúng của dữ liệu hiện có.
+**Evolutionary design** means the model is clear enough to extend without sacrificing the correctness of existing data.
 
-### 16.2. Thay schema cần giữ hợp đồng cũ trong giai đoạn chuyển đổi
+### 16.2. Changing Schemas Requires Preserving Old Contracts During Transition
 
-Giả sử bảng `Loan` đang lưu `due_date` dạng ngày, sau đó muốn chuyển thành `due_at` dạng thời điểm. Không thể cứ đổi tên cột và tự suy ra “hết ngày” theo một múi giờ bất kỳ.
+Suppose the `Loan` table stores `due_date` as a date, and later wants to migrate to `due_at` as a timestamp. One cannot simply rename the column and guess "end of day" in an arbitrary timezone.
 
-Một quy trình chuyển đổi cần:
+A migration process needs to:
 
-1. Xác định ý nghĩa của dữ liệu cũ.
-2. Quy định cách chuyển chính xác sang biểu diễn mới, kể cả những trường hợp thiếu múi giờ.
-3. Phát triển dữ liệu và mã nguồn theo trình tự tương thích.
-4. Kiểm tra kết quả trước/sau trên những bản ghi đại diện.
-5. Chuẩn bị phương án xử lý lỗi hoặc khôi phục trong phạm vi có thể.
+1. Determine the meaning of the old data.
+2. Specify the exact conversion to the new representation, including cases missing timezone info.
+3. Evolve data and source code in a compatible sequence.
+4. Verify before/after results on representative records.
+5. Prepare error-handling or rollback plans within feasible bounds.
 
-Không thể kết luận dữ liệu “đã chuyển đúng” chỉ vì một câu lệnh `ALTER TABLE` chạy thành công.
+One cannot conclude that data "migrated correctly" just because an `ALTER TABLE` statement succeeded.
 
-### 16.3. Thêm trường mới và tương thích API
+### 16.3. Adding New Fields and API Compatibility
 
-Nếu một dịch vụ bắt đầu gửi thêm `copy_condition` trong JSON, dịch vụ nhận cần có chính sách với **trường chưa biết**. Nếu sau đó đổi ý nghĩa `available_count` từ “số bản vật lý” thành “số bản còn có thể mượn”, đây là thay đổi **ngữ nghĩa**, có thể phá hỏng ứng dụng cũ dù tên và kiểu dữ liệu vẫn giữ nguyên.
+If a service starts sending an additional `copy_condition` in JSON, the receiving service needs a policy for **unknown fields**. If later the meaning of `available_count` is changed from "number of physical copies" to "number of copies still available to borrow", that is a **semantic change** that can break legacy applications even though the field name and data type remain identical.
 
-Hãy ghi rõ phiên bản hợp đồng, quy tắc mặc định, chuyển đổi dữ liệu cũ và trách nhiệm cập nhật của từng hệ thống.
+Explicitly document contract versions, default rules, legacy data conversions, and update responsibilities for each system.
 
-## 17. Quyền riêng tư và bảo mật ngay từ giai đoạn chọn thuộc tính
+## 17. Privacy and Security from the Attribute Selection Stage
 
-Chọn thuộc tính không chỉ là quyết định kỹ thuật. Nếu một trường lưu thông tin nhạy cảm, hệ thống còn phải bảo vệ giá trị ấy trong suốt vòng đời.
+Choosing attributes is not purely a technical decision. If a field stores sensitive information, the system must also protect that value throughout its lifecycle.
 
-Ví dụ, để cho phép người dùng **mượn sách tại quầy**, có thể chỉ cần định danh tài khoản, trạng thái quyền mượn và lịch sử giao dịch. **Địa chỉ nhà, thông tin định vị liên tục hoặc chi tiết giấy tờ tùy thân** không nên được thu thập mặc định nếu chưa có mục đích nghiệp vụ cụ thể.
+For example, to allow a user to **borrow books at the desk**, only an account identifier, borrowing eligibility status, and transaction history may be needed. **Home address, continuous location tracking, or government ID details** should not be collected by default unless there is a specific business purpose.
 
-### 17.1. Tối thiểu hóa dữ liệu
+### 17.1. Data Minimization
 
-Với mỗi thuộc tính cá nhân, hãy hỏi:
+For every personal attribute, ask:
 
-- Có cần để **thực hiện chức năng đã cam kết** không?
-- Có thể dùng định danh nội bộ hoặc giá trị đã giảm chi tiết thay cho dữ liệu gốc không?
-- Ai cần đọc, sửa hoặc xuất thông tin?
-- Cần lưu bao lâu; khi hết mục đích thì xử lý như thế nào?
-- Giá trị có xuất hiện trong URL, nhật ký, bản sao lưu hoặc báo cáo không?
+- Is it needed to **perform the committed functionality**?
+- Can an internal identifier or reduced-detail value be used instead of the raw data?
+- Who needs to read, edit, or export the information?
+- How long does it need to be retained; how is it handled once its purpose ends?
+- Does the value appear in URLs, logs, backups, or reports?
 
-**Không lưu** một trường không cần thiết thường an toàn hơn cố bảo vệ một trường mà hệ thống không có lý do sử dụng.
+**Not storing** an unnecessary field is usually safer than trying to protect a field the system has no reason to use.
 
-### 17.2. Phân biệt ID với bí mật
+### 17.2. Distinguishing IDs from Secrets
 
-`user_id` giúp nhận diện bản ghi, nhưng không nên là bí mật duy nhất để cho phép truy cập thông tin người dùng. Quy tắc quyền truy cập phải được kiểm tra **theo người yêu cầu và đối tượng cụ thể**.
+`user_id` helps identify a record, but should not be the sole secret granting access to a user's information. Access rules must be checked **against the requester and the specific target object**.
 
-Nếu có dữ liệu xác thực như mật khẩu, đừng thiết kế trường lưu mật khẩu rõ. Mô hình xác thực cần chính sách lưu trữ và xác minh an toàn riêng; một bài học về cấu trúc dữ liệu không thể coi thông tin xác thực là chuỗi thông thường để ghi nhật ký hoặc xuất ra API.
+If authentication data such as passwords exists, do not design a field storing plaintext passwords. Authentication models require separate secure storage and verification policies; a data-structures lesson cannot treat credentials as ordinary strings to be logged or returned in APIs.
 
-### 17.3. Dữ liệu lịch sử phải có chính sách vòng đời
+### 17.3. Historical Data Must Have a Lifecycle Policy
 
-Lưu lịch sử lượt mượn hỗ trợ kiểm toán và giải quyết tranh chấp, nhưng cũng làm tăng thông tin về hoạt động cá nhân. Nên xác định:
+Storing loan history supports auditing and dispute resolution, but also increases information about personal activity. Define:
 
-- Mục đích cần giữ lịch sử.
-- Phạm vi người được xem.
-- Thời gian lưu giữ và quy tắc xóa/ẩn danh theo yêu cầu áp dụng.
-- Dữ liệu nào cần giữ lâu dài dưới dạng **thống kê không gắn danh tính cá nhân**.
+- The purpose requiring history retention.
+- Who is permitted to view it.
+- Retention period and deletion/anonymization rules per applicable requirements.
+- Which data needs long-term retention as **statistics detached from personal identity**.
 
-Ví dụ, muốn biết “số lượt mượn theo thể loại trong năm” có thể dùng dữ liệu tổng hợp không chứa danh tính người dùng trong bảng phân tích, nếu mục tiêu chỉ là thống kê.
+For example, wanting to know "number of borrows by genre this year" can use aggregated data without user identities in an analytics table, if the goal is solely statistics.
 
-### 17.4. Cẩn thận với dữ liệu tưởng là vô hại
+### 17.4. Beware of Seemingly Harmless Data
 
-Kết hợp một số trường ít nhạy cảm riêng lẻ có thể làm tăng khả năng nhận diện một cá nhân. Vì vậy việc bổ sung thuộc tính cho “tiện phân tích sau này” cần được đánh giá theo **tập dữ liệu tổng thể**, không chỉ từng trường riêng.
+Combining several individually low-sensitivity fields can increase the ability to identify an individual. Therefore, adding attributes "for convenient future analytics" should be evaluated across **the overall dataset**, not just field by field.
 
-## 18. Kiểm tra chất lượng mô hình bằng dữ liệu và câu hỏi thật
+## 18. Testing Model Quality with Real Data and Real Questions
 
-Một mô hình trên sơ đồ có thể nhìn rất hợp lý nhưng vẫn sai khi gặp dữ liệu biên. Nên kiểm chứng qua nhiều cấp.
+A model can look very reasonable on a diagram and still fail on edge-case data. It should be verified at multiple levels.
 
-### 18.1. Kiểm tra khả năng biểu diễn trường hợp bình thường
+### 18.1. Testing Representation of Normal Cases
 
-Hãy tạo một bộ dữ liệu nhỏ:
+Create a small dataset:
 
 ```text
-Book BK-127: "Nhập môn thuật toán"
-  Copy CP-018: GOOD, đang mượn bởi U-007
-  Copy CP-019: GOOD, chưa được mượn
-  Copy CP-020: DAMAGED, chưa được mượn
+Book BK-127: "Introduction to Algorithms"
+  Copy CP-018: GOOD, currently borrowed by U-007
+  Copy CP-019: GOOD, not borrowed
+  Copy CP-020: DAMAGED, not borrowed
 
 User U-007: "Minh"
 
 Loan LN-101:
   copy_id = CP-018
   user_id = U-007
-  borrowed_at = thời điểm T0
-  due_at = thời điểm T1 với T1 > T0
+  borrowed_at = timestamp T0
+  due_at = timestamp T1 with T1 > T0
   ended_at = NULL
 ```
 
-Theo quy tắc khả dụng ở mục 11:
+Under the availability rules in section 11:
 
-- BK-127 có **3 bản vật lý**.
-- Có **1 bản khả dụng**: `CP-019`.
-- Có **1 bản đang mượn**: `CP-018`.
-- Có **1 bản hư hỏng**: `CP-020`.
+- BK-127 has **3 physical copies**.
+- There is **1 available copy**: `CP-019`.
+- There is **1 borrowed copy**: `CP-018`.
+- There is **1 damaged copy**: `CP-020`.
 
-Nếu mô hình chỉ lưu `book_count = 3` hoặc `available_count = 1` mà không biết bản nào có trạng thái gì, nó không đủ để trả lời tất cả các câu hỏi về bản sách.
+If the model only stores `book_count = 3` or `available_count = 1` without knowing which copy has which state, it cannot answer all questions about book copies.
 
-### 18.2. Kiểm tra trường hợp biên
+### 18.2. Testing Edge Cases
 
-| Trường hợp | Câu hỏi đánh giá |
+| Case | Evaluation Question |
 | --- | --- |
-| Đầu sách chưa có bản vật lý | Hệ thống có cho phép Book tồn tại khi số Copy bằng 0 không? |
-| Hai đầu sách cùng nhan đề | Có nhầm nhan đề với khóa duy nhất không? |
-| Mã `"000127"` và `"127"` | Có giữ đúng quy tắc định danh không? |
-| Người đổi tên hiển thị | Các lượt mượn cũ có còn tham chiếu đúng tài khoản không? |
-| Bản sách bị mất khi đang mượn | Trạng thái vật lý và trạng thái lượt mượn có được mô hình hóa độc lập không? |
-| Trả sách đúng hạn | Hệ thống có phân biệt thời điểm chính xác với ngày lịch không? |
-| Hai yêu cầu mượn cùng bản | Ràng buộc nào ngăn đồng thời tạo hai lượt đang mở? |
-| Giá trị `NULL` | Có được hiểu là chưa biết/chưa xảy ra thay vì 0 hoặc False không? |
-| Xóa một đầu sách | Điều gì xảy ra với bản vật lý và lượt mượn lịch sử? |
-| Một tác giả viết nhiều sách | Có mô tả quan hệ nhiều–nhiều đúng không? |
+| Book with no physical copies yet | Does the system allow a Book to exist when Copy count is 0? |
+| Two books with the same title | Is title confused with a unique key? |
+| Codes `"000127"` and `"127"` | Are identification rules preserved properly? |
+| User changes display name | Do old loans still reference the right account? |
+| Copy lost while on loan | Are physical condition and loan status modeled independently? |
+| Returning a book on time | Does the system distinguish exact timestamps from calendar dates? |
+| Two requests borrowing the same copy | What constraint prevents simultaneously creating two open loans? |
+| `NULL` value | Is it understood as unknown/not yet occurred rather than 0 or False? |
+| Deleting a book | What happens to physical copies and historical loans? |
+| One author writing many books | Is the many-to-many relationship modeled accurately? |
 
-Trường hợp biên giúp phát hiện cả **thiếu thuộc tính** lẫn **thiếu quan hệ/ràng buộc**. Đôi khi lời giải không phải thêm cột mà là tạo một thực thể mới.
+Edge cases help uncover both **missing attributes** and **missing relationships/constraints**. Sometimes the solution is not adding a column, but introducing a new entity.
 
-### 18.3. Kiểm tra tính nhất quán bằng truy vấn
+### 18.3. Checking Consistency with Queries
 
-Với schema PostgreSQL ở mục 11, ta có thể viết câu truy vấn kiểm tra không tồn tại hai lượt mượn mở của một bản:
+With the PostgreSQL schema in section 11, we can write a query verifying that no copy has two open loans:
 
 ```sql
 SELECT copy_id, COUNT(*) AS open_loans
@@ -990,9 +990,9 @@ GROUP BY copy_id
 HAVING COUNT(*) > 1;
 ```
 
-Kết quả **phải rỗng** nếu bất biến được tuân thủ. Chỉ mục duy nhất có điều kiện ở mục 11 nhằm bảo vệ chính điều này tại tầng dữ liệu.
+The result **must be empty** if the invariant is respected. The conditional unique index in section 11 aims to protect exactly this at the data layer.
 
-Cũng có thể kiểm tra một số quan hệ thời gian:
+We can also check certain temporal relationships:
 
 ```sql
 SELECT loan_id
@@ -1001,183 +1001,183 @@ WHERE due_at <= borrowed_at
    OR (ended_at IS NOT NULL AND ended_at < borrowed_at);
 ```
 
-Các truy vấn là minh họa cho cách diễn đạt **điều không được xảy ra**. Chúng không thể tự chứng minh toàn bộ mô hình đúng nếu còn những quy tắc không được biểu diễn trong schema hoặc không được kiểm tra.
+These queries illustrate how to express **what must never happen**. They cannot by themselves prove the entire model correct if there are rules not expressed in the schema or left unchecked.
 
-### 18.4. Kiểm tra khả năng trả lời yêu cầu
+### 18.4. Testing Answerability of Requirements
 
-Một tiêu chí chấp nhận hữu ích cho mô hình là:
+A useful acceptance criterion for a model is:
 
-> “Với một tập dữ liệu thử đại diện, mỗi câu hỏi nghiệp vụ đã nêu đều có thể được trả lời đúng từ những trường được lưu hoặc dẫn xuất, mà không phải đoán trạng thái không có trong dữ liệu.”
+> "Given a representative test dataset, every stated business question can be answered accurately from stored or derived fields, without guessing state absent from the data."
 
-Hãy thử viết **truy vấn hoặc thuật toán** trả lời mọi câu hỏi ở mục 4. Nếu phải thêm giả định như “tên sách luôn duy nhất”, trong khi đặc tả không nói vậy, mô hình có thể đang thiếu định danh.
+Try writing **queries or algorithms** to answer every question in section 4. If you have to add an assumption like "book titles are always unique" when the specification never said so, the model may be missing an identifier.
 
-### 18.5. Chất lượng dữ liệu khác chất lượng mô hình
+### 18.5. Data Quality Differs from Model Quality
 
-Một schema đúng vẫn có thể chứa dữ liệu sai do nhập liệu, đồng bộ hay chuyển đổi. Ngược lại, một bộ dữ liệu sạch không chứng minh schema sẽ xử lý đúng trường hợp mới.
+A valid schema can still contain bad data due to input errors, synchronization, or migration. Conversely, a clean dataset does not prove the schema will handle new cases properly.
 
-Nên phân biệt:
+Distinguish:
 
-- **Chất lượng mô hình:** mô tả đúng khái niệm, ràng buộc và quan hệ.
-- **Chất lượng dữ liệu:** giá trị thực tế đầy đủ, hợp lệ, nhất quán và phù hợp thời điểm.
-- **Chất lượng triển khai:** mã nguồn, giao dịch, chỉ mục và dịch vụ tuân thủ mô hình.
+- **Model quality:** accurately describes concepts, constraints, and relationships.
+- **Data quality:** actual values are complete, valid, consistent, and timely.
+- **Implementation quality:** source code, transactions, indexes, and services adhere to the model.
 
-Ba lớp phải hỗ trợ nhau nhưng không thể thay thế nhau.
+All three layers must support one another, yet none can replace the others.
 
-## 19. Quy trình thiết kế mô hình từ đầu tới cuối
+## 19. End-to-End Model Design Process
 
-Ta tổng hợp phương pháp thành tám bước có thể áp dụng cho nhiều lĩnh vực ngoài thư viện.
+We summarize the method into eight steps applicable to many domains beyond libraries.
 
-### Bước 1 — Liệt kê câu hỏi và thao tác
+### Step 1 — List Questions and Operations
 
-Không bắt đầu bằng việc vẽ mười bảng. Hãy ghi lại hệ thống phải **đọc gì, thay đổi gì, kiểm tra bất biến gì và giải thích được điều gì**.
+Do not start by drawing ten tables. Write down what the system must **read, change, enforce as invariants, and explain**.
 
-Ví dụ: tìm sách, mượn một bản, trả một bản, hỏi lịch sử, đếm khả dụng.
+For example: search books, borrow a copy, return a copy, query history, count availability.
 
-### Bước 2 — Xác định khái niệm nghiệp vụ
+### Step 2 — Identify Business Concepts
 
-Làm rõ các danh từ:
-
-```text
-ĐẦU_SÁCH ≠ BẢN_SÁCH ≠ LƯỢT_MƯỢN
-NGƯỜI_DÙNG ≠ LƯỢT_MƯỢN
-```
-
-Phân biệt đối tượng có danh tính độc lập với thuộc tính mô tả, không gộp các đối tượng chỉ vì chúng xuất hiện cùng một màn hình.
-
-### Bước 3 — Vẽ quan hệ và vòng đời
-
-Xác định:
-
-- Quan hệ một–một, một–nhiều, nhiều–nhiều.
-- Số lượng tối thiểu/tối đa được phép.
-- Trạng thái bắt đầu, thay đổi và kết thúc.
-- Thực thể có tồn tại độc lập khi thực thể khác chưa xuất hiện không?
-
-Ví dụ, một đầu sách có thể chưa có bản nào; một lượt mượn phải tham chiếu bản sách và người dùng hợp lệ.
-
-### Bước 4 — Chọn thuộc tính theo truy vấn và bất biến
-
-Với từng thực thể, viết bảng:
+Clarify the nouns:
 
 ```text
-Thuộc tính | Vì sao cần | Kiểu/đơn vị | Bắt buộc? |
-Nguồn dữ liệu | Khi nào thay đổi | Ràng buộc | Ai được xem?
+BOOK ≠ COPY ≠ LOAN
+USER ≠ LOAN
 ```
 
-Thuộc tính không có mục đích hoặc nguồn hợp lệ cần được chất vấn trước khi lưu.
+Distinguish objects with independent identity from descriptive attributes; do not merge objects just because they appear on the same screen.
 
-### Bước 5 — Xác định khóa và chính sách giá trị thiếu
+### Step 3 — Map Relationships and Lifecycles
 
-Kiểm tra danh tính ổn định, không gộp hai thực thể khác nhau. Quyết định rõ `NULL`, 0, chuỗi rỗng và các trạng thái không áp dụng.
+Determine:
 
-### Bước 6 — Chọn biểu diễn logic và vật lý
+- One-to-one, one-to-many, many-to-many relationships.
+- Minimum/maximum allowed cardinalities.
+- Starting, changing, and ending states.
+- Can an entity exist independently when another entity has not appeared yet?
 
-Nếu dùng cơ sở dữ liệu quan hệ, thiết kế khóa ngoại, `CHECK` và những quan hệ cần giao dịch. Nếu dùng tài liệu lồng nhau, đánh giá cập nhật độc lập và tham chiếu chéo. Thêm chỉ mục khi có bằng chứng nhu cầu truy vấn.
+For example, a book may not have any copies yet; a loan must reference a valid copy and user.
 
-### Bước 7 — Chạy thử các câu hỏi và ca biên
+### Step 4 — Select Attributes by Queries and Invariants
 
-Tạo dữ liệu nhỏ nhưng có thể bộc lộ lỗi:
+For each entity, write a table:
 
-- Hai người cùng tên.
-- Hai bản cùng đầu sách.
-- Một bản đang mượn và một bản hư hỏng.
-- Lượt mượn cũ, lượt mượn mới, dữ liệu chưa đủ.
-- Các thao tác đồng thời.
+```text
+Attribute   | Why Needed  | Type/Unit | Required? |
+Data Source | When Changed| Constraints| Who Can View?
+```
 
-Nếu không thể biểu diễn một trường hợp hợp lệ, mô hình chưa hoàn thành. Nếu mô hình cho phép một trạng thái bất hợp lệ mà không có cách kiểm soát, cần thêm ràng buộc hoặc quy trình.
+Attributes without a valid purpose or source should be questioned before storing.
 
-### Bước 8 — Xác định cách tiến hóa và vận hành
+### Step 5 — Define Keys and Missing-Value Policies
 
-Quy định ai sở hữu từng dữ liệu, cách đồng bộ, cách sửa sai, cách chuyển phiên bản, chính sách lưu giữ và phương pháp đối soát. Mô hình tốt là mô hình có thể **duy trì đúng qua thời gian**, không chỉ tạo dữ liệu mẫu đúng một lần.
+Verify stable identity, avoiding merging distinct entities. Explicitly decide on `NULL`, 0, empty strings, and not-applicable states.
 
-## 20. Những sai lầm thường gặp khi chọn thuộc tính
+### Step 6 — Choose Logical and Physical Representations
 
-| Sai lầm | Hệ quả | Cách sửa |
+If using a relational database, design foreign keys, `CHECK` constraints, and relationships needing transactions. If using nested documents, evaluate independent updates and cross-references. Add indexes when there is evidence of query demand.
+
+### Step 7 — Dry-Run Queries and Edge Cases
+
+Create small data capable of exposing flaws:
+
+- Two people with the same name.
+- Two copies of the same book.
+- One borrowed copy and one damaged copy.
+- Past loans, new loans, incomplete data.
+- Concurrent operations.
+
+If a valid case cannot be represented, the model is incomplete. If the model allows an invalid state without any control mechanism, add constraints or procedures.
+
+### Step 8 — Define Evolution and Operations
+
+Specify who owns each piece of data, synchronization methods, error correction, versioning, retention policies, and reconciliation methods. A good model is one that can be **kept correct over time**, not just one that produces valid sample data once.
+
+## 20. Common Mistakes When Selecting Attributes
+
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Lưu tất cả thông tin “có thể hữu ích sau này”. | Phức tạp, dữ liệu thừa và rủi ro bảo vệ thông tin. | Truy vết thuộc tính về yêu cầu cụ thể. |
-| Chỉ lưu tên sách, bỏ mã bản vật lý. | Không theo dõi được từng bản và người đang mượn. | Tách `Book` và `Copy`. |
-| Dùng nhan đề hoặc tên người làm khóa. | Va chạm và lỗi khi đổi tên. | Dùng định danh ổn định; giữ tên như thuộc tính. |
-| Lưu mã định danh có số 0 đầu bằng kiểu số. | Mất định dạng hoặc gộp mã khác nhau. | Định nghĩa mã là chuỗi theo hợp đồng. |
-| Gộp “bị hư” và “đang mượn” vào một trường trạng thái. | Không thể biểu diễn đồng thời hai khía cạnh độc lập. | Tách tình trạng vật lý và quan hệ mượn. |
-| Lưu `is_overdue` không có cơ chế cập nhật. | Giá trị lỗi thời khi thời gian trôi qua. | Tính dẫn xuất hoặc lưu cache có chính sách. |
-| Dùng `NULL` để chỉ cả “không biết” và “không áp dụng”. | Diễn giải sai ở API và báo cáo. | Định nghĩa trạng thái thiếu rõ ràng. |
-| Nhầm `0` với giá trị chưa biết. | Báo còn 0 sách khi chưa kiểm kê. | Biểu diễn trạng thái chưa kiểm kê riêng. |
-| Không nêu đơn vị của số/thời gian. | So sánh sai, chuyển đổi sai, tràn hoặc làm tròn. | Ghi kiểu, đơn vị, múi giờ và độ chính xác. |
-| Lưu nhiều bản sao một sự thật mà không đồng bộ. | Dữ liệu mâu thuẫn sau cập nhật. | Chọn nguồn sự thật và quy tắc cache/đối soát. |
-| Chỉ vẽ quan hệ, không mô tả bất biến. | Hai lượt mượn có thể dùng cùng bản. | Chuyển yêu cầu thành ràng buộc và giao dịch. |
-| Gộp tác phẩm, ấn bản và bản vật lý. | Sai lịch sử, ISBN hoặc số lượng từng ấn bản. | Phân tách thực thể theo yêu cầu thực tế. |
-| Bỏ lịch sử vì chỉ cần trạng thái hiện tại. | Không thể giải thích quá khứ và tranh chấp. | Xác định nhu cầu truy vết trước khi quyết định ghi đè. |
-| Coi mọi loại cơ sở dữ liệu có cùng bảo đảm. | Giả định sai về giao dịch và tính toàn vẹn. | Kiểm tra năng lực hệ quản trị và kiến trúc cụ thể. |
-| Đổi tên trường nhưng âm thầm đổi ý nghĩa. | Phá vỡ hợp đồng với dịch vụ cũ. | Quản lý phiên bản, chuyển dữ liệu và kiểm thử tương thích. |
-| Xem một schema hợp lệ là toàn bộ bằng chứng đúng. | Bỏ qua quyền, đồng thời và quy tắc đa bản ghi. | Kiểm tra thêm logic nghiệp vụ và dữ liệu thực tế. |
+| Storing all info that "might be useful later". | Complexity, redundant data, and data protection risks. | Trace attributes back to specific requirements. |
+| Storing only book title, omitting physical copy ID. | Cannot track individual copies and current borrowers. | Separate `Book` and `Copy`. |
+| Using book title or person's name as a key. | Collisions and errors upon renaming. | Use stable identifiers; keep names as attributes. |
+| Storing identifiers with leading zeros as numbers. | Loss of formatting or merging different codes. | Define codes as strings per contract. |
+| Merging "damaged" and "borrowed" into one status field. | Cannot express two independent aspects simultaneously. | Separate physical condition and loan relationship. |
+| Storing `is_overdue` with no update mechanism. | Stale values as time passes. | Derive on read or cache with a policy. |
+| Using `NULL` for both "unknown" and "not applicable". | Misinterpretation in APIs and reports. | Define missing states clearly. |
+| Confusing `0` with an unknown value. | Reporting 0 books when inventory hasn't been counted. | Represent uncounted status separately. |
+| Not stating units for numbers/time. | Wrong comparisons, wrong conversions, overflow, or rounding errors. | Document type, unit, timezone, and precision. |
+| Storing multiple copies of one fact without syncing. | Contradictory data after updates. | Choose a source of truth and cache/reconciliation rules. |
+| Drawing only relationships, omitting invariants. | Two loans may use the same copy. | Turn requirements into constraints and transactions. |
+| Merging work, edition, and physical copy. | Incorrect history, ISBNs, or per-edition counts. | Separate entities according to real requirements. |
+| Dropping history because only current state is needed. | Unable to explain the past and disputes. | Determine audit needs before deciding to overwrite. |
+| Assuming all database types have identical guarantees. | False assumptions about transactions and integrity. | Check specific DBMS capabilities and architecture. |
+| Renaming a field while silently changing its meaning. | Breaks contracts with legacy services. | Manage versioning, data migration, and compatibility tests. |
+| Treating a valid schema as complete proof of correctness. | Ignores permissions, concurrency, and multi-record rules. | Also test business logic and realistic data. |
 
-## 21. Bài tập thực hành và hướng giải
+## 21. Practice Exercises and Solutions
 
-### Bài 1 — Tách thực thể từ yêu cầu
+### Exercise 1 — Extracting Entities from Requirements
 
-Yêu cầu:
+Requirement:
 
-> “Một nhà sách bán nhiều đầu sách. Mỗi đầu sách có thể có nhiều ấn bản. Mỗi ấn bản có một mã ISBN, nhưng cùng ấn bản có thể được bán trong nhiều đợt nhập hàng với giá nhập khác nhau.”
+> "A bookstore sells many book titles. Each title can have multiple editions. Each edition has an ISBN, yet the same edition may be sold across multiple purchase batches with different purchase prices."
 
-Hãy xác định những thực thể cần cân nhắc và giải thích vì sao không nên chỉ dùng `Book(title,isbn,purchase_price)`.
+Identify the entities to consider and explain why `Book(title,isbn,purchase_price)` alone should not be used.
 
-**Hướng giải:** cân nhắc `Work/Book`, `Edition` và `InventoryBatch` hoặc một thực thể nhập hàng tương đương. Giá nhập theo **đợt nhập**, không nhất thiết là thuộc tính cố định của tác phẩm hoặc ấn bản. Nếu chỉ lưu một giá nhập, hệ thống không thể biểu diễn hai đợt cùng ISBN có giá khác nhau.
+**Solution:** consider `Work/Book`, `Edition`, and `InventoryBatch` or an equivalent receiving batch entity. Purchase price belongs to the **receiving batch**, not necessarily as a fixed attribute of a work or edition. Storing only one purchase price prevents representing two batches with the same ISBN having different prices.
 
-### Bài 2 — Thuộc tính bắt buộc, tùy chọn và dẫn xuất
+### Exercise 2 — Required, Optional, and Derived Attributes
 
-Với một lượt mượn, hãy phân loại:
+For a loan, classify:
 
 ```text
 loan_id, copy_id, user_id,
 borrowed_at, due_at, ended_at, is_overdue
 ```
 
-**Hướng giải:** trong mô hình ví dụ, năm trường đầu là cần thiết khi tạo lượt mượn; `ended_at` chưa có khi lượt đang mở và có khi đã kết thúc; `is_overdue` có thể dẫn xuất từ `due_at`, `ended_at` và thời điểm hiện tại. Nếu nghiệp vụ có đặt trước hoặc trạng thái duyệt, cần điều chỉnh mô hình thay vì áp dụng máy móc cách phân loại này.
+**Solution:** in the example model, the first five fields are required when creating a loan; `ended_at` is absent while the loan is open and present when ended; `is_overdue` can be derived from `due_at`, `ended_at`, and the current time. If the business includes reservations or approval states, adjust the model instead of mechanically applying this classification.
 
-### Bài 3 — Phát hiện cách chọn khóa sai
+### Exercise 3 — Spotting Poor Key Selection
 
-Hệ thống dùng `user_name` làm khóa chính, nhưng có hai người dùng tên “An” và một người đổi tên hiển thị. Đề xuất cải tiến.
+A system uses `user_name` as the primary key, yet two users are named "An" and one user changes their display name. Propose an improvement.
 
-**Hướng giải:** tạo `user_id` duy nhất và ổn định, lưu `user_name` như thuộc tính mô tả. Các lượt mượn tham chiếu `user_id`; việc đổi tên không làm thay đổi quan hệ lịch sử. Phân quyền vẫn phải dựa trên danh tính đã xác thực, không chỉ chuỗi ID do khách hàng gửi.
+**Solution:** create a unique, stable `user_id` and store `user_name` as a descriptive attribute. Loans reference `user_id`; renaming does not alter historical relationships. Authorization must still rely on authenticated identity, not merely a client-supplied ID string.
 
-### Bài 4 — Mô hình hóa thuộc tính thiếu
+### Exercise 4 — Modeling Missing Attributes
 
-Một ứng dụng quản lý kho ghi:
+An inventory app records:
 
 ```text
 available_count = 0
 ```
 
-cho cả kho đã kiểm kê và xác nhận không có hàng, lẫn kho chưa được kiểm kê. Hãy giải thích lỗi và đề xuất mô hình.
+for both warehouses that have been counted and confirmed empty, and warehouses that have not yet been counted. Explain the flaw and propose a model.
 
-**Hướng giải:** hai tình huống có ý nghĩa khác nhau. Có thể dùng `counted_at` để biết đã kiểm kê, hoặc một trạng thái `inventory_state` có các giá trị rõ ràng; chỉ sử dụng số lượng 0 khi **đã biết** là không có hàng. Cần xác định cách cập nhật khi có thao tác mượn/trả và khi kiểm kê lại.
+**Solution:** the two situations carry different meanings. One can use `counted_at` to indicate whether counting occurred, or an `inventory_state` status with explicit values; use the count `0` only when **it is known** there is no stock. Specify how it updates on borrow/return operations and recounts.
 
-### Bài 5 — Chọn mô hình cho quan hệ nhiều–nhiều
+### Exercise 5 — Choosing a Model for Many-to-Many Relationships
 
-Một đầu sách có thể có nhiều tác giả; một tác giả có thể tham gia nhiều đầu sách. Vai trò người tham gia có thể là tác giả chính hoặc biên tập.
+A book can have many authors; an author can contribute to many books. A contributor's role can be lead author or editor.
 
-**Hướng giải:** tạo `Author(author_id,name)` và quan hệ `BookContributor(book_id,author_id,role)`. Chọn khóa hoặc ràng buộc duy nhất theo quy tắc “một người có thể giữ mấy vai trò trong cùng một đầu sách”. Không nhét danh sách tác giả dạng chuỗi phân cách bằng dấu phẩy nếu nghiệp vụ cần tìm và quản lý từng người chính xác.
+**Solution:** create `Author(author_id,name)` and the relation `BookContributor(book_id,author_id,role)`. Choose the key or unique constraint according to the rule "how many roles can one person hold in the same book". Do not stuff authors into a comma-separated string if the business needs to search and manage individuals accurately.
 
-### Bài 6 — Câu hỏi nào không trả lời được?
+### Exercise 6 — Which Questions Cannot Be Answered?
 
-Cho mô hình:
+Given the model:
 
 ```text
 Book(book_id, title, available_count)
 ```
 
-Hãy đánh giá khả năng trả lời:
+Evaluate answerability for:
 
-1. “Đầu sách này tên gì?”
-2. “Hiện còn bao nhiêu bản?”
-3. “Bản có mã tem CP-018 đang ở đâu?”
-4. “Người U-007 từng mượn bản nào?”
+1. "What is this book's title?"
+2. "How many copies remain?"
+3. "Where is copy with barcode CP-018?"
+4. "Which copies has user U-007 ever borrowed?"
 
-**Hướng giải:** (1) có thể. (2) có thể nếu định nghĩa `available_count` và cơ chế duy trì đáng tin cậy. (3) và (4) không đủ thông tin vì chưa có thực thể `Copy` hoặc `Loan`. Không thể suy ra vị trí từng bản và lịch sử từ một bộ đếm tổng.
+**Solution:** (1) yes. (2) yes, if `available_count` is well-defined and reliably maintained. (3) and (4) lack sufficient information because there is no `Copy` or `Loan` entity. Individual copy locations and history cannot be inferred from an aggregate counter.
 
-### Bài 7 — Phát hiện trạng thái bất hợp lệ
+### Exercise 7 — Detecting Invalid States
 
-Với `Loan`, hệ thống nhận:
+For `Loan`, the system receives:
 
 ```text
 borrowed_at = 2026-11-29T09:00:00Z
@@ -1185,70 +1185,70 @@ due_at      = 2026-11-28T09:00:00Z
 ended_at    = NULL
 ```
 
-Hãy nêu bất biến bị vi phạm.
+State the violated invariant.
 
-**Hướng giải:** `due_at` trước `borrowed_at`, trái với quy tắc hạn trả phải sau lúc mượn. Cần kiểm tra ở tầng nghiệp vụ và/hoặc ràng buộc dữ liệu. Nếu có quy trình chỉnh sửa lịch sử, vẫn phải diễn giải rõ ý nghĩa các mốc thời gian.
+**Solution:** `due_at` is earlier than `borrowed_at`, violating the rule that the due date must be after the borrow timestamp. Validate at the business layer and/or via data constraints. If historical correction workflows exist, clearly interpret the meaning of the timestamps.
 
-### Bài 8 — Phân biệt thuộc tính dẫn xuất và dữ liệu lịch sử
+### Exercise 8 — Distinguishing Derived Attributes and Historical Data
 
-Thư viện muốn biết:
+A library wants to know:
 
-1. Lượt mượn **hiện tại** có quá hạn không?
-2. Khi một phiếu được đóng, nhân viên đã **thông báo phí phạt bao nhiêu**?
+1. Is the **current** loan overdue?
+2. When a loan was closed, how much **late fee did the staff inform the borrower of**?
 
-Có nên chỉ dùng một trường `is_overdue` và tính lại ở mọi thời điểm?
+Should a single `is_overdue` field simply be used and recomputed at all times?
 
-**Hướng giải:** câu (1) có thể tính từ hạn trả và trạng thái hiện tại. Câu (2) có thể cần **bản ghi kết quả nghiệp vụ tại thời điểm đóng** (số tiền, quy tắc tính, người phê duyệt hoặc tham chiếu giao dịch). Tính lại bằng chính sách phí mới không nhất thiết tái tạo đúng quyết định lịch sử. Đây là hai loại dữ liệu khác nhau: **trạng thái dẫn xuất hiện tại** và **sự kiện/giá trị lịch sử được chốt**.
+**Solution:** question (1) can be computed from the due date and current status. Question (2) may require **a record of the business outcome at closing time** (amount, calculation rule, approver, or transaction reference). Recomputing under a new fee policy will not necessarily reproduce the historical decision. These are two different kinds of data: **current derived state** and **finalized historical event/value**.
 
-### Bài 9 — Đánh giá việc nhúng dữ liệu
+### Exercise 9 — Evaluating Data Embedding
 
-Một dịch vụ lưu mọi bản sách và tất cả lịch sử mượn bên trong **một tài liệu JSON của đầu sách**. Mỗi lần trả một bản đều phải ghi lại tài liệu lớn.
+A service stores all book copies and all borrowing history inside **a single JSON document for the book**. Every return of a copy requires rewriting the large document.
 
-Hãy phân tích khi nào cách này bất lợi.
+Analyze when this approach is disadvantageous.
 
-**Hướng giải:** nếu một đầu sách có nhiều bản, nhiều lượt mượn và các lượt được cập nhật độc lập, tài liệu có thể lớn và bị nhiều yêu cầu ghi tranh chấp. Mô hình tham chiếu `Book → Copy → Loan` có thể phù hợp hơn. Nhưng với dữ liệu con nhỏ, ít thay đổi và luôn đọc cùng cha, nhúng có thể thuận lợi. Không đánh giá chỉ theo một công nghệ hoặc kích thước mẫu nhỏ.
+**Solution:** if a book has many copies, many loans, and loans are updated independently, the document can grow large and suffer write contention across concurrent requests. A referencing model `Book → Copy → Loan` may fit better. However, for small child data that rarely changes and is always read with the parent, embedding can be advantageous. Do not judge based solely on one technology or small sample size.
 
-### Bài 10 — Thiết kế kiểm thử cho bất biến “mỗi bản có một lượt đang mở”
+### Exercise 10 — Designing Tests for the "One Open Loan per Copy" Invariant
 
-Hãy đề xuất các ca kiểm thử:
+Propose test cases for:
 
-1. Một bản chưa từng được mượn.
-2. Một bản đang có lượt mượn mở.
-3. Một bản đã kết thúc lượt mượn trước, sau đó được mượn tiếp.
-4. Hai yêu cầu cùng lúc muốn mượn một bản.
+1. A copy that has never been borrowed.
+2. A copy that currently has an open loan.
+3. A copy whose previous loan has ended, and is then borrowed again.
+4. Two simultaneous requests wanting to borrow the same copy.
 
-**Hướng giải:** (1) có thể tạo lượt đầu tiên nếu đủ điều kiện. (2) không được tạo thêm lượt mở. (3) có thể tạo lượt mới, các bản ghi lịch sử vẫn còn. (4) không thể có trạng thái cuối với hai lượt mở cùng `copy_id`; cần kiểm tra cả kết quả nghiệp vụ và ràng buộc tại nơi lưu trữ có thẩm quyền.
+**Solution:** (1) can create the first loan if conditions are met. (2) must not create another open loan. (3) can create a new loan while historical records remain intact. (4) cannot end in a final state with two open loans sharing `copy_id`; verify both the business result and the constraint at the authoritative store.
 
-## 22. Bảng kiểm lựa chọn thuộc tính trước khi triển khai
+## 22. Pre-Implementation Attribute Selection Checklist
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing Criterion |
 | --- | --- |
-| Đặc tả | Có danh sách truy vấn, thao tác và tình huống biên cần hỗ trợ. |
-| Khái niệm | Mỗi thực thể có ý nghĩa rõ và không gộp nhiều đối tượng khác nhau. |
-| Danh tính | Khóa duy nhất, ổn định trong phạm vi yêu cầu. |
-| Thuộc tính | Mỗi trường có mục đích, kiểu, đơn vị và nguồn dữ liệu rõ ràng. |
-| Giá trị thiếu | Phân biệt giá trị 0, chưa biết, chưa xảy ra và không áp dụng. |
-| Quan hệ | Có lực lượng 1–1, 1–nhiều, nhiều–nhiều cùng các ràng buộc đi kèm. |
-| Bất biến | Nêu rõ trạng thái nào không được phép, cả ở nhiều bản ghi. |
-| Trạng thái và lịch sử | Xác định điều gì tính khi đọc, điều gì cần ghi lại qua thời gian. |
-| Dữ liệu trùng | Có nguồn sự thật và chính sách đồng bộ/phi chuẩn hóa. |
-| Quyền riêng tư | Chỉ thu thập đủ dùng, xác định người được truy cập và vòng đời dữ liệu. |
-| Hiệu năng | Đánh giá mẫu truy vấn, cập nhật và chỉ mục khi có bằng chứng tải. |
-| Tương thích | Có kế hoạch cho schema/API thay đổi và dữ liệu phiên bản cũ. |
-| Kiểm chứng | Truy vấn mẫu, kiểm thử biên và kiểm tra ràng buộc đều có thể thực hiện. |
+| Specification | Has a list of queries, operations, and edge cases to support. |
+| Concepts | Each entity has a clear meaning and does not merge distinct objects. |
+| Identity | Keys are unique and stable within the required scope. |
+| Attributes | Each field has a clear purpose, type, unit, and data source. |
+| Missing values | Distinguishes 0, unknown, not yet occurred, and not applicable. |
+| Relationships | Specifies 1–1, 1–many, many–many cardinalities and accompanying constraints. |
+| Invariants | Clearly states which states are disallowed, including across multiple records. |
+| State and history | Determines what is computed on read and what must be recorded over time. |
+| Duplicated data | Has a source of truth and synchronization/denormalization policies. |
+| Privacy | Collects only what is needed, defines access permissions and data lifecycle. |
+| Performance | Evaluates query/update patterns and indexes when load evidence exists. |
+| Compatibility | Has plans for schema/API changes and older-version data. |
+| Verification | Sample queries, boundary tests, and constraint checks can all be executed. |
 
-## 23. Tổng kết
+## 23. Summary
 
-**Mô hình dữ liệu** không phải việc liệt kê thật nhiều cột hay lựa chọn một cơ sở dữ liệu đang phổ biến. Đó là việc **chọn những sự thật cần được biểu diễn** để hệ thống trả lời đúng câu hỏi và duy trì đúng trạng thái qua thời gian.
+**Data modeling** is not about listing as many columns as possible or picking a currently popular database. It is about **choosing the facts that need to be represented** so the system answers questions accurately and maintains valid state over time.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- **Bắt đầu từ câu hỏi nghiệp vụ.** Thuộc tính cần có lý do tồn tại: truy vấn, ràng buộc, lịch sử hoặc yêu cầu vận hành.
-- **Phân biệt thực thể với thuộc tính.** Đầu sách, bản sách và lượt mượn có danh tính và vòng đời khác nhau.
-- **Định nghĩa ngữ nghĩa, không chỉ kiểu dữ liệu.** Một số nguyên có thể là bộ đếm hoặc số tiền; một chuỗi có thể là tên hiển thị hoặc mã định danh phải giữ số 0 đầu.
-- **Giữ dữ liệu nhất quán.** Chọn khóa, quan hệ, bất biến; tránh lưu một sự thật ở nhiều nơi không có cơ chế đồng bộ.
-- **Phân biệt dữ liệu gốc, dẫn xuất và lịch sử.** Thuộc tính thay đổi theo thời gian không phải lúc nào cũng cần lưu như một cờ cố định; kết quả nghiệp vụ đã chốt có thể cần bản ghi lịch sử riêng.
-- **Chọn biểu diễn phù hợp thao tác.** Mô hình quan hệ, tài liệu, đồ thị hay khóa–giá trị có những đánh đổi khác nhau về truy vấn, toàn vẹn và cập nhật.
-- **Bảo vệ dữ liệu từ thiết kế.** Thu thập đủ dùng, kiểm soát truy cập, định nghĩa vòng đời lưu giữ và xử lý thay đổi theo chính sách.
+- **Start from business questions.** Attributes need a reason to exist: queries, constraints, history, or operational requirements.
+- **Distinguish entities from attributes.** Books, copies, and loans have distinct identities and lifecycles.
+- **Define semantics, not just data types.** An integer might be a counter or an amount of money; a string might be a display name or an identifier that must preserve leading zeros.
+- **Keep data consistent.** Choose keys, relationships, and invariants; avoid storing one fact in multiple places without a synchronization mechanism.
+- **Distinguish base, derived, and historical data.** Time-varying attributes do not always need to be stored as static flags; finalized business outcomes may require separate historical records.
+- **Choose representations matching operations.** Relational, document, graph, or key-value models carry different trade-offs for querying, integrity, and updates.
+- **Protect data by design.** Collect only what is sufficient, control access, define retention lifecycles, and handle changes according to policy.
 
-Khi chuẩn bị thêm một thuộc tính mới vào hệ thống, hãy hỏi: **“Dữ liệu này giúp trả lời chính xác câu hỏi nào? Nó thuộc về thực thể hay quan hệ nào? Nếu không lưu hoặc nếu giá trị thay đổi, hệ thống sẽ mất khả năng gì? Và làm sao bảo đảm những gì được lưu vẫn đúng?”**. Đặt được những câu hỏi ấy là bước quan trọng từ lập trình với các biến rời rạc sang thiết kế mô hình dữ liệu có thể kiểm chứng và vận hành đáng tin cậy.
+Whenever you prepare to add a new attribute to a system, ask: **"Which exact question does this data help answer? Which entity or relationship does it belong to? If it is not stored or if its value changes, what capability will the system lose? And how do we guarantee that what is stored remains accurate?"** Asking those questions is an important step from programming with loose variables to designing verifiable, reliably operated data models.

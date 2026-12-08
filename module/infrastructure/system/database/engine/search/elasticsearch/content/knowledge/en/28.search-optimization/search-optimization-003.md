@@ -1,20 +1,20 @@
-# Profile API và đọc chi phí các thành phần truy vấn
+# Profile API and Reading Query Component Costs
 
-## 1. Vì sao cần Profile API?
+## 1. Why Do We Need the Profile API?
 
-Một truy vấn Elasticsearch có thể chậm vì nhiều nguyên nhân: query phải duyệt quá nhiều document, một nhánh bool query tốn công tính điểm, aggregation tạo nhiều bucket, fetch phải tải nhiều _source, hoặc một shard xử lý nặng hơn các shard còn lại.
+An Elasticsearch query can be slow for many reasons: the query scans too many documents, a bool query branch spends heavy effort scoring, an aggregation builds many buckets, the fetch phase loads large `_source` payloads, or one shard processes far more work than the others.
 
-Chỉ nhìn trường `took` trong search response không cho biết thành phần nào tiêu tốn thời gian. **Profile API** cung cấp thông tin thời gian ở mức thấp hơn cho từng thành phần trong quá trình thực thi Search API. Nó giúp xác định query tree, rewrite, collector, aggregation, rescore, fetch và một số bước DFS/kNN đang tiêu tốn công sức ở đâu.
+Looking only at the `took` field in a search response does not reveal which component consumed the time. The **Profile API** provides lower-level timing details for individual components during Search API execution. It helps pinpoint where the query tree, rewrites, collectors, aggregations, rescorers, fetch phase, and certain DFS/kNN steps are spending effort.
 
-Profile API là công cụ chẩn đoán. Nó thêm overhead đáng kể vào truy vấn và không đo toàn bộ thời gian end-to-end. Vì vậy, hãy dùng nó để hiểu tương quan chi phí giữa các thành phần, sau đó xác minh cải thiện bằng request bình thường và số liệu latency thực tế.
+The Profile API is a diagnostic tool. It adds substantial overhead to a query and does not measure total end-to-end time. Therefore, use it to understand the relative cost across components, then verify improvements using normal requests and real latency measurements.
 
-Bài học thuộc chương **Tối ưu tìm kiếm** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java hoặc Spring Data Elasticsearch. Profile API giúp kết nối thiết kế query với cách Elasticsearch thực thi truy vấn trên Lucene.
+This lesson belongs to the **Search Optimization** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. The Profile API bridges query design with how Elasticsearch executes queries on Lucene.
 
-Sau bài học, bạn có thể bật profiling cho một search request, đọc cấu trúc profile theo shard, phân biệt query time với collector và fetch, phân tích aggregation/rescore/DFS, nhận biết các giới hạn đo và xây quy trình tối ưu có thể kiểm chứng.
+After this lesson, you will be able to enable profiling on a search request, read per-shard profile structures, distinguish query time from collectors and fetch, analyze aggregations/rescore/DFS, recognize measurement limitations, and build a verifiable optimization workflow.
 
-## 2. Bật profiling cho Search API
+## 2. Enabling Profiling on the Search API
 
-Bất kỳ request `_search` nào cũng có thể bật profiling bằng thuộc tính top-level `profile: true`:
+Any `_search` request can enable profiling via the top-level `profile: true` property:
 
 ```http
 GET /orders/_search
@@ -28,9 +28,9 @@ GET /orders/_search
 }
 ```
 
-Elasticsearch trả về kết quả tìm kiếm bình thường cùng một trường `profile` chứa thông tin chẩn đoán. Profile không thay đổi ý nghĩa query hoặc thứ hạng kết quả; nó thêm instrumentation để ghi nhận các bước thực thi.
+Elasticsearch returns the normal search results alongside a `profile` field containing diagnostic details. Profiling does not alter query semantics or result ranking; it adds instrumentation to record execution steps.
 
-Có thể chỉ định index, alias hoặc data stream ở URL giống như Search API thông thường:
+You can specify an index, alias, or data stream in the URL just like a regular Search API call:
 
 ```http
 POST /logs-app-prod/_search
@@ -58,11 +58,11 @@ POST /logs-app-prod/_search
 }
 ```
 
-Nếu request tìm kiếm qua nhiều index hoặc nhiều shard, response có profile cho từng shard tham gia truy vấn. Đây là lý do response có thể rất lớn.
+If a request searches across multiple indices or shards, the response contains a profile entry for every participating shard. This is why the response can become very large.
 
-### 2.1. Lọc bớt response khi điều tra
+### 2.1. Filtering the Response During Investigation
 
-Có thể dùng URL parameter `filter_path` để lấy phần profile cần đọc:
+You can use the `filter_path` URL parameter to retrieve only the profile sections you need:
 
 ```http
 GET /orders/_search?filter_path=took,timed_out,_shards,profile.shards.id,profile.shards.searches.query,profile.shards.searches.rewrite_time,profile.shards.searches.collector,profile.shards.fetch
@@ -76,15 +76,15 @@ GET /orders/_search?filter_path=took,timed_out,_shards,profile.shards.id,profile
 }
 ```
 
-Khi mới bắt đầu, nên lưu response đầy đủ để không bỏ mất phần có ích. Sau đó dùng `filter_path` để tập trung vào query, aggregation, rescore hoặc fetch.
+When starting out, save the full response so you do not miss useful sections. Afterward, use `filter_path` to focus on `query`, `aggregations`, `rescore`, or `fetch`.
 
-Profile response có nhiều trường nội bộ. Không nên viết logic production phụ thuộc vào mọi tên class Lucene hoặc mọi trường trong `debug`, vì chi tiết này có thể thay đổi giữa các phiên bản.
+Profile responses contain many internal fields. Do not write production logic that depends on every Lucene class name or every `debug` field, as those internals can change across versions.
 
-Phần này áp dụng cho Search API dùng Query DSL. ES|QL có cơ chế profiling riêng; không gửi request ES|QL với giả định rằng `profile: true` của Search API sẽ cung cấp cùng cấu trúc profile.
+This section applies to the Search API using Query DSL. ES|QL has its own profiling mechanism; do not send an ES|QL request assuming Search API `profile: true` will produce the same profile structure.
 
-## 3. Cấu trúc tổng thể của profile response
+## 3. Overall Structure of a Profile Response
 
-Phần quan trọng nằm trong `profile.shards`. Một cấu trúc rút gọn:
+The core information lives inside `profile.shards`. An abbreviated structure:
 
 ```json
 {
@@ -126,61 +126,61 @@ Phần quan trọng nằm trong `profile.shards`. Một cấu trúc rút gọn:
 }
 ```
 
-Các trường ở cấp response và profile trả lời những câu hỏi khác nhau:
+Response-level and profile fields answer different questions:
 
-| Trường | Câu hỏi |
+| Field | Question |
 |---|---|
-| `took` | Elasticsearch báo thời gian xử lý search request ở mức request là bao nhiêu? |
-| `timed_out` | Search có bị timeout không? |
-| `_shards` | Bao nhiêu shard thành công, thất bại hoặc bị bỏ qua? |
-| `hits` | Kết quả tìm kiếm là gì? |
-| `profile.shards` | Từng shard thực thi query như thế nào? |
+| `took` | How long did Elasticsearch report processing the search request at the request level? |
+| `timed_out` | Did the search time out? |
+| `_shards` | How many shards succeeded, failed, or were skipped? |
+| `hits` | What are the search results? |
+| `profile.shards` | How did each individual shard execute the query? |
 
-Profile không phải một con số tổng duy nhất. Nó là cây thông tin theo shard và theo thành phần. Cần đọc cấu trúc trước khi so sánh thời gian.
+A profile is not a single total number. It is a tree organized by shard and by component. Read the structure carefully before comparing timings.
 
-## 4. Mỗi shard có một profile riêng
+## 4. Every Shard Has Its Own Profile
 
-Mỗi phần tử trong `profile.shards` đại diện cho một shard đã tham gia response. Các trường định danh thường gặp:
+Each element in `profile.shards` represents a shard that participated in the response. Common identifier fields include:
 
-- `id`: định danh kết hợp node, index/cluster và shard.
-- `node_id`: node thực thi shard.
-- `shard_id`: số shard.
-- `index`: index chứa shard.
-- `cluster`: cluster thực thi; với local cluster có thể hiển thị `(local)`.
+- `id`: combined identifier of node, index/cluster, and shard.
+- `node_id`: node that executed the shard.
+- `shard_id`: shard number.
+- `index`: index containing the shard.
+- `cluster`: executing cluster; for the local cluster this may show `(local)`.
 
-Với cross-cluster search, profile có thể cho biết shard thuộc remote cluster nào. Điều này hữu ích khi một truy vấn liên quan nhiều cluster.
+With cross-cluster search, the profile can indicate which remote cluster a shard belongs to. This is helpful when a query spans multiple clusters.
 
-Không gộp tất cả shard thành một dòng duy nhất ngay từ đầu. Hãy xem shard nào có query time, aggregation time hoặc fetch time nổi bật. Một shard chậm bất thường có thể là dấu hiệu dữ liệu phân bố lệch, shard quá lớn, node có tài nguyên khác biệt hoặc segment/cache khác nhau.
+Do not immediately collapse all shards into one number at the outset. Inspect which shard has unusually high query time, aggregation time, or fetch time. An abnormally slow shard may point to skewed data distribution, an oversized shard, differing node resources, or segment/cache differences.
 
-Một search request có thể tạo nhiều phần tử `searches` trên một shard. Ví dụ, global aggregation có thể cần một search bổ sung trên toàn bộ query scope. Vì vậy, không giả định mỗi shard luôn chỉ có một search object.
+One search request can also produce multiple `searches` entries on a single shard. For example, a `global` aggregation may trigger an extra search across the global query scope. Therefore, never assume each shard always contains only one search object.
 
-## 5. Các phần bên trong một shard profile
+## 5. Sections Inside a Shard Profile
 
-Một shard profile có thể chứa các thành phần sau:
+A shard profile may contain the following components:
 
-| Thành phần | Nội dung |
+| Component | Contents |
 |---|---|
-| `searches[].query` | Cây query Lucene và thời gian thực thi từng node trong cây. |
-| `searches[].rewrite_time` | Tổng thời gian rewrite query trên shard. |
-| `searches[].collector` | Các collector điều phối scoring, top hits, count và aggregation. |
-| `aggregations` | Cây profiling cho aggregation trên shard. |
-| `rescore` | Thời gian và breakdown của rescorer nếu request dùng rescore. |
-| `fetch` | Thời gian tải field/source cho các hit được trả về. |
-| `dfs` | Thông tin giai đoạn DFS khi request sử dụng DFS hoặc kNN. |
+| `searches[].query` | Lucene query tree and execution time of each node in the tree. |
+| `searches[].rewrite_time` | Total query rewrite time on the shard. |
+| `searches[].collector` | Collectors coordinating scoring, top hits, counting, and aggregations. |
+| `aggregations` | Aggregation profiling tree on the shard. |
+| `rescore` | Rescorer timing and breakdown if the request uses `rescore`. |
+| `fetch` | Time spent loading fields/source for returned hits. |
+| `dfs` | DFS phase details when the request uses DFS or kNN. |
 
-Không phải request nào cũng có tất cả các phần này. Ví dụ, request `size: 0` thường không có fetch phase vì không cần tải document hits; request không có aggregation sẽ không có aggregation profile.
+Not every request includes all sections. For instance, a `size: 0` request typically has no fetch phase because no hit documents need loading; a request without aggregations has no aggregation profile.
 
-## 6. Đọc query tree: type, description và children
+## 6. Reading the Query Tree: `type`, `description`, and `children`
 
-Một query profile thường có các trường:
+A query profile node typically contains these fields:
 
-- `type`: tên lớp query nội bộ của Lucene, ví dụ `BooleanQuery`, `TermQuery`, `PhraseQuery`.
-- `description`: biểu diễn query theo cách Lucene giải thích, giúp nhận ra field và term.
-- `time_in_nanos`: thời gian thực thi node query, bao gồm các node con.
-- `breakdown`: thời gian của các thao tác cấp thấp và số lần gọi.
-- `children`: các query con nếu có.
+- `type`: internal Lucene query class name, such as `BooleanQuery`, `TermQuery`, `PhraseQuery`.
+- `description`: Lucene's explanation string of the query, helping identify fields and terms.
+- `time_in_nanos`: execution time of the query node, including its child nodes.
+- `breakdown`: timing and invocation counts of low-level operations.
+- `children`: child query nodes, if any.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -214,56 +214,56 @@ Ví dụ minh họa:
 }
 ```
 
-Các con số ở ví dụ chỉ minh họa cách đọc response, không phải benchmark hoặc ngưỡng hiệu năng.
+The numbers in this example only illustrate how to read a response, not benchmarks or performance thresholds.
 
-Query tree giúp thấy một query DSL phức tạp được Lucene chuyển thành cấu trúc nào. Ví dụ `match` trên văn bản có thể được phân tích thành nhiều term và trở thành BooleanQuery chứa các TermQuery. Vì vậy, số node trong profile không nhất thiết bằng số object trong JSON request ban đầu.
+The query tree shows how Lucene translates a complex Query DSL expression. For example, a `match` on text may be analyzed into multiple terms and become a `BooleanQuery` containing `TermQuery` nodes. Therefore, the number of nodes in the profile does not necessarily equal the number of JSON objects in the original request.
 
-## 7. Hiểu time_in_nanos và thời gian inclusive
+## 7. Understanding `time_in_nanos` and Inclusive Time
 
-`time_in_nanos` thường là thời gian của node query **bao gồm cả các node con**. Nếu một BooleanQuery có hai TermQuery children, thời gian của BooleanQuery đã bao gồm thời gian thực thi hai children.
+`time_in_nanos` is typically the time of a query node **inclusive of its child nodes**. If a `BooleanQuery` has two `TermQuery` children, the `BooleanQuery` time already includes the execution time of both children.
 
-Ví dụ:
+Example:
 
-| Node | time_in_nanos |
+| Node | `time_in_nanos` |
 |---|---:|
-| BooleanQuery | 2.400.000 |
-| ├─ TermQuery status | 250.000 |
-| └─ TermQuery description | 900.000 |
+| BooleanQuery | 2,400,000 |
+| ├─ TermQuery status | 250,000 |
+| └─ TermQuery description | 900,000 |
 
-Không cộng ba giá trị này thành 3.550.000 ns. Làm như vậy sẽ đếm lặp thời gian của children vì nó đã nằm trong thời gian parent.
+Do not sum these three values to 3,550,000 ns. Doing so double-counts the children's time because it is already included in the parent's time.
 
-Search Profiler hiển thị các khái niệm tương tự dưới dạng:
+Search Profiler displays similar concepts as:
 
-- **Self time**: thời gian riêng của thành phần.
-- **Total time**: thời gian của thành phần và tất cả children.
+- **Self time**: time spent strictly within that component itself.
+- **Total time**: time of that component plus all of its children.
 
-Nếu Total time cao nhưng Self time thấp, phần lớn chi phí nằm trong các thành phần con. Nếu Self time cao, bản thân query node đó có thể là nơi cần điều tra.
+If Total time is high while Self time is low, most of the cost lies in child components. If Self time is high, that query node itself warrants investigation.
 
-Các timing được đo theo nanosecond và có thể chịu ảnh hưởng của instrumentation. Hãy dùng để so sánh tương đối trong cùng một profile, không diễn giải thành thời gian chính xác của một request production.
+Timings are measured in nanoseconds and can be affected by instrumentation overhead. Use them for relative comparisons within a profile rather than interpreting them as exact production request durations.
 
-## 8. Đọc breakdown của query
+## 8. Reading the Query `breakdown`
 
-`breakdown` phân rã thời gian thành các thao tác nội bộ. Các trường thường gặp:
+`breakdown` decomposes time into internal operations. Common fields include:
 
-| Trường | Ý nghĩa khái quát |
+| Field | General Meaning |
 |---|---|
-| `create_weight` | Tạo Weight cho query trong Lucene. |
-| `build_scorer` | Xây dựng scorer để duyệt và chấm điểm document. |
-| `next_doc` | Tiến đến document khớp tiếp theo. |
-| `advance` | Nhảy đến document có ID ít nhất bằng mục tiêu. |
-| `score` | Tính điểm cho document. |
-| `match` | Kiểm tra điều kiện match trong các query có hỗ trợ. |
-| `shallow_advance` | Tiến scorer theo cách tối ưu mà chưa cần tính điểm đầy đủ. |
-| `compute_max_score` | Tính giới hạn điểm tối đa phục vụ tối ưu top hits. |
-| `count_weight` | Tạo cấu trúc hỗ trợ đếm match khi query dùng đường thực thi count. |
+| `create_weight` | Creating the Lucene `Weight` for the query. |
+| `build_scorer` | Building a scorer to iterate and score documents. |
+| `next_doc` | Advancing to the next matching document. |
+| `advance` | Jumping to the document with ID at least equal to a target. |
+| `score` | Computing the score for a document. |
+| `match` | Checking match conditions in queries that support two-phase iteration. |
+| `shallow_advance` | Advancing the scorer in an optimized manner without full scoring. |
+| `compute_max_score` | Computing maximum score bounds to optimize top-hit collection. |
+| `count_weight` | Creating structures supporting match counting when using a count execution path. |
 
-Tên trường cụ thể phụ thuộc query type và phiên bản. Một số trường có thể bằng 0 vì thao tác đó không được dùng trong đường thực thi hiện tại.
+Exact field names depend on query type and version. Some fields may be 0 because that operation was not used on the current execution path.
 
-Không kết luận `next_doc` cao đồng nghĩa query luôn sai thiết kế. Nó có thể phản ánh số document cần duyệt; cần đối chiếu với số match, query selectivity, shard size và workload thực tế.
+Do not conclude that a high `next_doc` always means a poorly designed query. It may simply reflect how many documents need iteration; compare it against match counts, query selectivity, shard size, and the actual workload.
 
-## 9. Các trường *_count nói lên điều gì?
+## 9. What Do `*_count` Fields Tell You?
 
-Nhiều breakdown field có cặp `_count`, ví dụ:
+Many breakdown fields have a `_count` counterpart, for example:
 
 ```json
 {
@@ -274,62 +274,62 @@ Nhiều breakdown field có cặp `_count`, ví dụ:
 }
 ```
 
-- `next_doc`: tổng thời gian đo cho thao tác tương ứng.
-- `next_doc_count`: số lần thao tác được gọi.
-- `score`: tổng thời gian tính điểm.
-- `score_count`: số lần tính điểm.
+- `next_doc`: total measured time for that operation.
+- `next_doc_count`: number of times the operation was called.
+- `score`: total time spent scoring.
+- `score_count`: number of scoring calls.
 
-Có thể dùng tỷ lệ thời gian trên số lần gọi như một gợi ý để so sánh hai query tương tự, nhưng không nên xem đó là latency độc lập của một document. Chi phí phụ thuộc cache, CPU, segment, số candidate và cách Lucene thực thi.
+You can use the ratio of time to invocation count as a hint when comparing two similar queries, but do not treat it as an isolated per-document latency. Cost depends on caches, CPU, segments, candidate count, and Lucene execution paths.
 
-Một query có nhiều lần `next_doc` có thể đang duyệt nhiều document. Nếu `score_count` cao, hãy xem query có cần tính relevance cho mọi document hay có thể dùng filter context cho điều kiện chỉ cần đúng/sai.
+A query with many `next_doc` calls may be iterating over many documents. If `score_count` is high, check whether the query truly needs relevance scoring for every document or can move boolean-only conditions into filter context.
 
-## 10. Rewrite time
+## 10. Rewrite Time
 
-Lucene thực hiện quá trình **rewrite** để biến đổi query sang dạng thực thi phù hợp hơn. Query có thể được rewrite nhiều lần cho đến khi không còn thay đổi.
+Lucene runs a **rewrite** process to transform a query into a more suitable executable form. A query may be rewritten multiple times until it stabilizes.
 
-Rewrite có thể thực hiện các tối ưu như:
+Rewriting can perform optimizations such as:
 
-- Loại bỏ clause dư thừa.
-- Rút gọn cấu trúc Boolean không cần thiết.
-- Chuyển query đa term sang đường thực thi khác.
-- Mở rộng hoặc chuẩn hóa query dựa trên metadata của index.
+- Eliminating redundant clauses.
+- Simplifying unnecessary Boolean structures.
+- Converting multi-term queries into another execution path.
+- Expanding or normalizing queries based on index metadata.
 
-Profile ghi tổng thời gian rewrite trong `searches[].rewrite_time`. Đây là thời gian cộng dồn cho các query được rewrite trên shard.
+The profile records total rewrite time in `searches[].rewrite_time`. This is the cumulative time spent rewriting queries on the shard.
 
-Nếu rewrite time lớn, hãy xem query có wildcard, prefix, fuzzy, range hoặc nhiều term cần mở rộng hay không. Nhưng cần kiểm tra query type cụ thể và dữ liệu; không phải mọi query có rewrite đều là vấn đề hiệu năng.
+If rewrite time is large, check whether the query uses wildcards, prefixes, fuzzy matching, ranges, or many terms requiring expansion. However, inspect the specific query type and data; not every query with rewrite time represents a performance problem.
 
-Với kNN, phần lớn công việc tìm kiếm vector có thể được phản ánh trong DFS/rewrite profile. Không áp dụng cách diễn giải rewrite time của match query thông thường một cách máy móc cho kNN.
+For kNN, much of the vector search work may show up in the DFS/rewrite profile. Do not mechanically apply ordinary `match` query rewrite-time interpretations to kNN.
 
-## 11. Collectors: điều phối kết quả và top hits
+## 11. Collectors: Coordinating Results and Top Hits
 
-Collector là thành phần Lucene điều phối việc duyệt, scoring và thu thập document phù hợp. Profile hiển thị cây collector riêng với query tree.
+A collector is the Lucene component that coordinates iteration, scoring, and collecting matching documents. The profile displays a collector tree separately from the query tree.
 
-Một số collector thường gặp:
+Common collectors include:
 
-| Collector / reason | Vai trò |
+| Collector / Reason | Role |
 |---|---|
-| `SimpleTopScoreDocCollector` / `search_top_hits` | Thu thập và sắp xếp các hit theo score; thường gặp trong search đơn giản. |
-| `search_count` | Đếm document khớp mà không cần fetch source; thường gặp khi `size: 0`. |
-| `QueryPhaseCollector` / `search_query_phase` | Kết hợp top hits, aggregation, post_filter, min_score hoặc terminate_after. |
-| `aggregation` | Thu thập document cho các aggregation trong query scope. |
-| `global_aggregation` | Chạy aggregation trên global scope thay vì query scope. |
-| `search_timeout` | Collector có thể dừng thực thi khi request có timeout. |
+| `SimpleTopScoreDocCollector` / `search_top_hits` | Collects and orders hits by score; common in simple searches. |
+| `search_count` | Counts matching documents without fetching `_source`; common when `size: 0`. |
+| `QueryPhaseCollector` / `search_query_phase` | Combines top hits, aggregations, `post_filter`, `min_score`, or `terminate_after`. |
+| `aggregation` | Collects documents for aggregations in the query scope. |
+| `global_aggregation` | Runs aggregations on the global scope rather than query scope. |
+| `search_timeout` | Collector that can stop execution when a request specifies a timeout. |
 
-Thời gian collector được tính và chuẩn hóa độc lập với query tree. Không cộng collector time với query time để tạo một con số tổng tự chế.
+Collector timings are measured and normalized independently from the query tree. Do not add collector time and query time together into a synthetic total.
 
-Nếu collector có thời gian lớn, xem request có nhiều top hits, sort, aggregation, post_filter hoặc global aggregation hay không. Với `size: 0`, collector có thể chỉ đếm kết quả và không fetch source.
+If collector time is large, check whether the request asks for many top hits, sorting, aggregations, `post_filter`, or `global` aggregations. With `size: 0`, the collector may only count results and skip fetching `_source`.
 
-## 12. Profiling aggregations
+## 12. Profiling Aggregations
 
-Nếu request có aggregation, mỗi shard có thể chứa cây `aggregations` với các trường:
+If a request includes aggregations, each shard may contain an `aggregations` tree with fields:
 
-- `type`: loại aggregator nội bộ.
-- `description`: tên aggregation trong request hoặc mô tả nội bộ.
-- `time_in_nanos`: thời gian tổng của aggregation node.
-- `breakdown`: thời gian và số lần gọi các bước như initialize, collect, build leaf collector, build aggregation.
-- `debug`: một số thông tin chuyên sâu về chiến lược thực thi và bucket.
+- `type`: internal aggregator class.
+- `description`: aggregation name from the request or internal description.
+- `time_in_nanos`: total time of the aggregation node.
+- `breakdown`: timings and invocation counts for steps such as `initialize`, `collect`, `build_leaf_collector`, and `build_aggregation`.
+- `debug`: deeper diagnostic details about execution strategy and buckets.
 
-Ví dụ response rút gọn:
+Abbreviated response example:
 
 ```json
 {
@@ -353,23 +353,23 @@ Ví dụ response rút gọn:
 }
 ```
 
-Các giá trị chỉ để minh họa. Thời gian aggregation node bao gồm children, nên cũng không cộng parent với child.
+Values are illustrative only. Aggregation node time includes its children, so again do not add parent and child timings together.
 
-Các breakdown giúp xác định chi phí ở giai đoạn thu thập document hay xây kết quả aggregation. Tuy nhiên, Profile API hiện không cung cấp timing cho reduce phase của aggregation ở coordinating node. Nếu aggregation response chậm, profile từng shard có thể không giải thích toàn bộ chi phí cuối cùng.
+Breakdowns help identify whether cost lies in collecting documents or building aggregation results. However, the Profile API currently does not provide timing for the aggregation reduce phase on the coordinating node. If an aggregation response is slow, per-shard profiles may not explain the full final cost.
 
-Trường `debug` là thông tin chuyên sâu, có thể thay đổi giữa phiên bản và loại aggregation. Không xây dashboard hoặc alert ổn định dựa trên một debug key cụ thể nếu chưa kiểm tra tương thích phiên bản.
+`debug` fields are internal diagnostic details that can vary across versions and aggregation types. Do not build stable dashboards or alerts on a specific debug key without verifying version compatibility.
 
-## 13. Rescore profile
+## 13. Rescore Profile
 
-Nếu request dùng rescorer, shard profile có thể có phần `rescore`. Mỗi phần tử mô tả một rescorer:
+If a request uses a rescorer, the shard profile may include a `rescore` section. Each element describes one rescorer:
 
-- `type`: loại rescorer.
-- `description`: query hoặc model được dùng để rescore.
-- `time_in_nanos`: thời gian rescore.
-- `breakdown`: các bước chi tiết nếu loại rescorer hỗ trợ.
-- `debug`: thông tin như `window_size` hoặc trạng thái timeout.
+- `type`: rescorer type.
+- `description`: query or model used to rescore.
+- `time_in_nanos`: rescore duration.
+- `breakdown`: detailed steps if supported by that rescorer type.
+- `debug`: details such as `window_size` or timeout status.
 
-Ví dụ rescore bằng query:
+Example query rescore:
 
 ```http
 GET /products/_search
@@ -393,22 +393,22 @@ GET /products/_search
 }
 ```
 
-Rescore chỉ áp dụng trên một cửa sổ top document của mỗi shard. Nếu rescore time cao, kiểm tra `window_size`, độ phức tạp của rescore query và số document phải tính lại.
+Rescoring only runs over a top-document window on each shard. If rescore time is high, inspect `window_size`, the complexity of the rescore query, and how many documents are re-scored.
 
-Các query được rescorer chạy cũng xuất hiện trong phần query profile sau query chính. Thời gian query con này đã được tính trong `rescore.time_in_nanos`; không cộng lại cả hai nếu muốn tính tổng.
+Queries executed by a rescorer also appear in the query profile section after the main query. This child query time is already counted inside `rescore.time_in_nanos`; do not add both together when computing totals.
 
-## 14. Fetch phase: chi phí tải document
+## 14. Fetch Phase: Document Loading Cost
 
-Query phase tìm các document phù hợp và xác định top hits. Fetch phase tải dữ liệu cần trả về cho các hits đó.
+The query phase locates matching documents and determines top hits. The fetch phase loads the data needed for those returned hits.
 
-Profile fetch có thể hiển thị:
+The fetch profile may display:
 
-- `load_stored_fields`: thời gian tải stored fields.
-- `load_source`: thời gian tải `_source`.
-- `next_reader`: chuyển reader/segment.
-- Các child như `FetchSourcePhase`, `StoredFieldsPhase`, `FetchFieldsPhase`.
+- `load_stored_fields`: time spent loading stored fields.
+- `load_source`: time spent loading `_source`.
+- `next_reader`: advancing to the next reader/segment.
+- Children such as `FetchSourcePhase`, `StoredFieldsPhase`, and `FetchFieldsPhase`.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -426,26 +426,26 @@ Ví dụ:
 }
 ```
 
-Nếu fetch chiếm tỷ lệ đáng kể:
+If fetch accounts for a substantial share of cost:
 
-- Giảm `size` nếu giao diện không cần nhiều hit.
-- Chỉ trả các field ứng dụng thực sự sử dụng.
-- Cân nhắc `_source` filtering khi document có source lớn.
-- Tránh trả nested object hoặc payload lớn không cần thiết.
-- Kiểm tra stored fields và mapping trước khi thay đổi cách lưu.
+- Reduce `size` if the UI does not need many hits.
+- Return only the fields the application actually uses.
+- Consider `_source` filtering when documents have a large `_source`.
+- Avoid returning large nested objects or unnecessary payloads.
+- Check stored fields and mappings before changing storage options.
 
-Không mặc định tắt `_source`. Nhiều tính năng như update, reindex và ứng dụng cần source document. Hãy đo kích thước dữ liệu thực tế và đánh giá tác động trước khi đổi mapping.
+Do not disable `_source` by default. Many features—such as updates, reindexing, and applications—rely on document source. Measure actual data sizes and assess impact before changing mappings.
 
-## 15. DFS và profiling kNN
+## 15. DFS and Profiling kNN
 
-Profile response có thể có phần `dfs` khi request sử dụng:
+The profile response may contain a `dfs` section when a request uses:
 
-1. `search_type=dfs_query_then_fetch` trên index có nhiều shard.
-2. Request chứa phần `knn`.
+1. `search_type=dfs_query_then_fetch` on a multi-shard index.
+2. A request containing a `knn` section.
 
-Với `dfs_query_then_fetch`, DFS thu thập term statistics để tính relevance với thông tin toàn cục hơn giữa các shard. Profile có thể cho thấy chi phí thu thập term và collection statistics.
+With `dfs_query_then_fetch`, DFS gathers term statistics to compute relevance using more global statistics across shards. The profile can reveal the cost of collecting term and collection statistics.
 
-Ví dụ:
+Example:
 
 ```http
 GET /products/_search?search_type=dfs_query_then_fetch
@@ -459,87 +459,87 @@ GET /products/_search?search_type=dfs_query_then_fetch
 }
 ```
 
-Với kNN, profile đặt phần tìm kiếm vector trong DFS và rewrite. Có thể thấy `vector_operations_count` để biết số phép toán vector được thực hiện. Đối với kNN, rewrite time có thể đại diện phần lớn chi phí tìm kiếm vector; hãy đọc đúng nhánh `dfs.knn` thay vì chỉ nhìn query tree thông thường.
+With kNN, the profile places vector search work under DFS and rewrite. You may see `vector_operations_count` showing how many vector operations were performed. For kNN, `rewrite_time` may represent most of the vector search cost; inspect the `dfs.knn` branch rather than looking solely at the ordinary query tree.
 
-Không bật `dfs_query_then_fetch` chỉ vì thấy DFS trong profile. Đây là một search type có trade-off về chi phí và relevance, cần đánh giá trên dữ liệu nhiều shard.
+Do not enable `dfs_query_then_fetch` just because DFS appears in profile documentation. It is a search type with cost and relevance trade-offs that must be evaluated on multi-shard data.
 
-## 16. So sánh thời gian giữa các shard
+## 16. Comparing Timings Across Shards
 
-Một index nhiều shard có thể trả về profile cho từng shard. Khi so sánh:
+A multi-shard index returns a profile for each participating shard. When comparing them:
 
-- Xác định shard có query time cao nhất.
-- Xác định shard có aggregation hoặc fetch time bất thường.
-- So sánh cùng loại query node giữa các shard.
-- Kiểm tra số document và segment của shard nếu profile cho thấy một shard khác biệt.
-- Xem shard có nằm trên node bận hoặc storage chậm hay không.
+- Identify the shard with the highest query time.
+- Identify shards with unusually high aggregation or fetch times.
+- Compare the same query node types across shards.
+- Inspect document and segment counts for any shard that stands out.
+- Check whether that shard resides on a busy node or slow storage.
 
-Không cộng tổng thời gian shard rồi coi đó là wall-clock latency của request. Các shard có thể thực thi song song trên nhiều node. Tổng cumulative shard time có thể lớn hơn nhiều so với thời gian người dùng chờ.
+Do not sum all shard timings and call that the request's wall-clock latency. Shards can execute in parallel across multiple nodes. Cumulative shard time can be far greater than how long the user actually waited.
 
-Trong Kibana Search Profiler, trường cumulative time là tổng thời gian các shard riêng lẻ; nó không nhất thiết bằng thời gian thực tế để query trả về. Nếu shard nằm trên cùng node và thực thi tuần tự, wall-clock có thể gần cumulative time hơn.
+In Kibana Search Profiler, cumulative time is the sum of individual shard times; it does not necessarily equal the actual elapsed time for the query to return. If shards reside on the same node and execute sequentially, wall-clock time may be closer to cumulative time.
 
-Một shard có thời gian cao hơn các shard khác là manh mối để kiểm tra data skew, shard size, node load hoặc placement. Nó chưa tự chứng minh nguyên nhân gốc.
+One shard taking longer than others is a clue to check data skew, shard size, node load, or placement. By itself, it does not prove the root cause.
 
-## 17. Profile time không phải request latency
+## 17. Profile Time Is Not Request Latency
 
-Profile API không đo mọi thành phần của search request. Những chi phí có thể không được phản ánh đầy đủ gồm:
+The Profile API does not measure every component of a search request. Costs that may not be fully captured include:
 
-- Network latency giữa client, coordinating node và data nodes.
-- Thời gian request chờ trong search thread pool queue.
-- Thời gian merge kết quả shard trên coordinating node.
-- Một số công việc như xây dựng global ordinals.
-- Reduce phase của aggregations.
-- Suggestions profiling hiện chưa được cung cấp.
+- Network latency between client, coordinating node, and data nodes.
+- Time requests wait in the search thread pool queue.
+- Time merging shard results on the coordinating node.
+- Certain work such as building global ordinals.
+- The aggregation reduce phase.
+- Suggestion profiling, which is currently not provided.
 
-Ngoài ra, instrumentation có thể làm thay đổi đường thực thi và vô hiệu hóa một số tối ưu Lucene không phù hợp để profile.
+In addition, instrumentation can alter execution paths and disable certain Lucene optimizations that cannot be profiled.
 
-Vì vậy:
+Therefore:
 
-- Không so sánh `took` của request profile với latency của request không profile như hai phép đo tương đương.
-- Không dùng profile làm SLI/SLO latency production.
-- Không kết luận query nhanh chỉ vì tổng `time_in_nanos` thấp.
-- Không kết luận query chậm chỉ vì profile có nhiều node.
+- Do not compare `took` of a profiled request with latency of an unprofiled request as equivalent measurements.
+- Do not use profiles as production SLI/SLO latency metrics.
+- Do not assume a query is fast simply because total `time_in_nanos` is low.
+- Do not assume a query is slow simply because the profile tree has many nodes.
 
-Hãy dùng APM, client-side latency, slow logs, node stats và thread pool metrics để hiểu thời gian end-to-end.
+Use APM, client-side latency, slow logs, node stats, and thread pool metrics to understand end-to-end timing.
 
-## 18. Search Profiler trong Kibana
+## 18. Search Profiler in Kibana
 
-Search Profiler biến profile JSON thành giao diện trực quan:
+Search Profiler turns profile JSON into a visual interface:
 
-1. Mở Kibana.
-2. Vào Developer Tools.
-3. Chọn Search Profiler.
-4. Chọn index hoặc data stream cần tìm kiếm.
-5. Dán query JSON vào editor.
-6. Nhấn Profile.
-7. Xem cây query, shard, thời gian self/total và aggregation profile.
-8. Mở View details để xem breakdown cấp thấp.
+1. Open Kibana.
+2. Go to Developer Tools.
+3. Select Search Profiler.
+4. Choose the index or data stream to search.
+5. Paste the query JSON into the editor.
+6. Click Profile.
+7. Inspect the query tree, shards, self/total timings, and aggregation profiles.
+8. Open View details to examine low-level breakdowns.
 
-Search Profiler giúp đọc query tree và aggregation dễ hơn so với xem JSON thô. Nó không thay đổi giới hạn đo của Profile API.
+Search Profiler makes reading query trees and aggregations easier than inspecting raw JSON. It does not change the measurement limitations of the Profile API.
 
-Search Profiler cũng có thể hiển thị JSON profile đã lưu trước đó. Điều này hữu ích khi cần điều tra một query chỉ chậm vào giờ cao điểm: ứng dụng có thể lưu response profile từ một lần chẩn đoán được kiểm soát, rồi mở lại trong Kibana mà không chạy lại query.
+Search Profiler can also load previously saved profile JSON. This is helpful when investigating a query that only slows down during peak hours: an application can save a profile response from a controlled diagnostic capture and open it later in Kibana without re-running the query.
 
-Cumulative time trong giao diện là tổng thời gian các shard; không coi nó là wall-clock latency nếu shard chạy song song.
+Cumulative time in the UI represents the sum of shard times; do not treat it as wall-clock latency when shards execute in parallel.
 
-## 19. Quy trình profiling có thể lặp lại
+## 19. A Repeatable Profiling Workflow
 
-Một quy trình tối ưu nên có baseline, giả thuyết, thay đổi và phép đo xác minh.
+An optimization workflow should include a baseline, hypothesis, change, and verification measurement.
 
-1. **Tìm query chậm**: dùng APM, application logs hoặc search slow log để xác định request có vấn đề.
-2. **Lưu query gốc**: giữ nguyên URL, body, routing, preference, size, sort và filter.
-3. **Đo baseline không profile**: chạy nhiều lần với workload đại diện, ghi p50/p95/p99 và error rate.
-4. **Profile một request đại diện**: bật `profile: true` trong môi trường phù hợp, không tạo tải profile lớn trên production.
-5. **Đọc theo shard**: xem query, rewrite, collector, aggregation, rescore và fetch.
-6. **Đặt giả thuyết**: ví dụ nhiều document phải score, aggregation nhiều bucket hoặc fetch source lớn.
-7. **Thay đổi một yếu tố**: mapping, query structure, filter, aggregation, size hoặc shard strategy.
-8. **Đo lại không profile**: dùng cùng workload và điều kiện gần giống baseline.
-9. **So sánh relevance**: kiểm tra số hit, thứ hạng, aggregation và nghiệp vụ có thay đổi không.
-10. **Ghi lại kết quả**: lưu query, profile response, phiên bản, dữ liệu và số đo trước/sau.
+1. **Find slow queries**: use APM, application logs, or search slow logs to pinpoint problematic requests.
+2. **Save the exact query**: preserve URL, body, routing, preference, size, sort, and filters.
+3. **Measure an unprofiled baseline**: run multiple iterations with a representative workload, recording p50/p95/p99 and error rates.
+4. **Profile a representative request**: enable `profile: true` in an appropriate environment without putting heavy profiling load on production.
+5. **Read per shard**: inspect query, rewrite, collector, aggregation, rescore, and fetch sections.
+6. **Form a hypothesis**: for example, too many documents scored, too many aggregation buckets, or large `_source` fetch.
+7. **Change one factor**: mapping, query structure, filter, aggregation, size, or shard strategy.
+8. **Re-measure without profiling**: use the same workload and conditions closely matching the baseline.
+9. **Compare relevance**: verify hit counts, ranking, aggregations, and business semantics did not break.
+10. **Document results**: save the query, profile response, version, dataset, and before/after measurements.
 
-Không tối ưu chỉ để giảm một con số trong profile nếu latency thực tế hoặc chất lượng tìm kiếm không cải thiện.
+Do not optimize merely to shrink a number in the profile if actual latency or search quality fails to improve.
 
-## 20. Đọc chi phí của một bool query
+## 20. Reading the Cost of a `bool` Query
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /orders/_search
@@ -580,21 +580,21 @@ GET /orders/_search
 }
 ```
 
-Khi đọc profile:
+When reading the profile:
 
-- Xem BooleanQuery có bao nhiêu children.
-- Xác định query nào tạo nhiều scorer hoặc tốn nhiều `next_doc`.
-- Kiểm tra query văn bản được rewrite thành bao nhiêu term.
-- Phân biệt filter clause và scoring clause trong query tree.
-- Xem collector có phải thu thập top hits và score không.
+- Check how many children `BooleanQuery` has.
+- Identify which child creates heavy scorers or spends many `next_doc` calls.
+- Check how many terms the text query rewrites into.
+- Distinguish filter clauses from scoring clauses in the query tree.
+- Check whether the collector must collect top hits and scores.
 
-Filter context không tính relevance score cho điều kiện đó, nhưng điều này không bảo đảm filter luôn miễn phí. Chi phí còn phụ thuộc số document, mapping, cache và cách Lucene thực thi.
+Filter context does not compute relevance scores for those clauses, but that does not guarantee filters are free. Cost still depends on document counts, mappings, caches, and Lucene execution.
 
-Nếu điều kiện chỉ cần đúng/sai, đặt trong filter context có thể tránh tính score không cần thiết. Nếu thứ hạng cần tín hiệu relevance, giữ query trong scoring context và đánh giá kết quả.
+If a condition is strictly boolean, placing it in filter context avoids unnecessary score computation. If ranking needs relevance signals, keep the clause in scoring context and evaluate results.
 
-## 21. Đọc chi phí aggregation và fetch trong cùng request
+## 21. Reading Aggregation and Fetch Costs in the Same Request
 
-Ví dụ:
+Example:
 
 ```http
 GET /orders/_search
@@ -624,122 +624,121 @@ GET /orders/_search
 }
 ```
 
-Có ba vùng cần đọc:
+There are three areas to examine:
 
-1. **Query**: chi phí tìm document có status paid.
-2. **Aggregations**: chi phí thu thập document và xây bucket theo region, tính sum.
-3. **Fetch**: chi phí tải 10 document trả về.
+1. **Query**: cost of finding documents with `status` equal to `paid`.
+2. **Aggregations**: cost of collecting documents, building buckets by `region`, and computing `sum`.
+3. **Fetch**: cost of loading the 10 returned documents.
 
-Nếu aggregation time cao, kiểm tra số document được thu thập, cardinality của field, số bucket, sub-aggregations và mapping. Nếu fetch time cao, kiểm tra kích thước source, số hits và fields cần trả về.
+If aggregation time is high, check collected document counts, field cardinality, bucket counts, sub-aggregations, and mappings. If fetch time is high, check `_source` size, hit count, and required fields.
 
-Với request chỉ cần aggregation, thử `size: 0` để tránh fetch top hits không cần thiết. Đừng làm vậy nếu giao diện cũng cần document hits.
+For requests needing only aggregations, try `size: 0` to avoid fetching unnecessary top hits. Do not do so if the UI also requires document hits.
 
-## 22. Dùng Profile cùng slow log và node statistics
+## 22. Using Profile Together With Slow Logs and Node Statistics
 
-Profile trả lời câu hỏi “bên trong shard, thành phần nào tiêu tốn thời gian?”. Các công cụ khác trả lời phần còn thiếu:
+Profiles answer "inside the shard, which component spent the time?". Other tools fill in the missing pieces:
 
-| Công cụ | Mục đích |
+| Tool | Purpose |
 |---|---|
-| Query logging | Trên Stack Preview 9.4+, ghi thời gian end-to-end do Elasticsearch đo cho request tìm kiếm, cùng query, index, outcome và shard counts. Hiện không khả dụng trên Serverless. |
-| Search slow log | Ghi nhận query/fetch chậm ở cấp shard theo ngưỡng cấu hình; vẫn là lựa chọn khi query logging chưa khả dụng và cho slow log của indexing. |
-| APM hoặc client metrics | Đo latency mà ứng dụng thực sự quan sát, bao gồm network và retry. |
-| Nodes Stats API | Quan sát search thread pool, search contexts, cache, indexing và tài nguyên node. |
-| Index Stats API | Quan sát search count/time, query cache, request cache và shard-level statistics. |
-| Cluster Health / CAT APIs | Kiểm tra shard placement, trạng thái cluster và mất cân bằng. |
-| Kibana Search Profiler | Trực quan hóa profile JSON theo query tree và shard. |
+| Query logging | Available in Stack Preview 9.4+, logs Elasticsearch-measured end-to-end duration for search requests alongside query, index, outcome, and shard counts. Currently unavailable on Serverless. |
+| Search slow log | Logs slow shard-level query/fetch phases above configured thresholds; still the option when query logging is unavailable and for indexing slow logs. |
+| APM or client metrics | Measures actual application-observed latency, including network and retries. |
+| Nodes Stats API | Monitors search thread pools, search contexts, caches, indexing, and node resources. |
+| Index Stats API | Monitors search counts/times, query cache, request cache, and shard-level statistics. |
+| Cluster Health / CAT APIs | Checks shard placement, cluster status, and imbalances. |
+| Kibana Search Profiler | Visualizes profile JSON by query tree and shard. |
 
-Query logging là tính năng Stack Preview từ 9.4 theo tài liệu hiện hành; kiểm tra release/deployment trước khi dùng. Query logging ghi ở coordinating node và đo thời gian request do Elasticsearch quan sát, nên không bao gồm toàn bộ network latency phía client. Search slow log vẫn hữu ích để phân biệt query phase với fetch phase ở từng shard.
+Query logging is a Stack Preview feature as of 9.4 per current documentation; check release/deployment availability before using it. Query logging runs on the coordinating node and measures Elasticsearch-observed request duration, so it does not include full client-side network latency. Search slow logs remain useful for separating query phase from fetch phase per shard.
 
-Ví dụ lấy node search statistics:
+Example retrieving node search statistics:
 
 ```http
 GET /_nodes/stats/indices,thread_pool/search
 ```
 
-Lấy index statistics:
+Retrieving index statistics:
 
 ```http
 GET /orders/_stats/search,query_cache,request_cache
 ```
 
-Các số liệu stats thường là counter hoặc tổng tích lũy từ lúc node/index khởi động. Cần lấy hai snapshot theo thời gian và tính delta phù hợp; không đọc một counter tổng như latency của một request.
+Stats values are typically counters or cumulative totals since node/index startup. Take two snapshots over time and compute proper deltas; never read a cumulative counter as a single request's latency.
 
-## 23. Những hiểu nhầm thường gặp
+## 23. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Tổng query node times là thời gian search | Parent time đã gồm children; không cộng các cấp của query tree. |
-| Collector time có thể cộng thẳng với query time | Collector và query được tính độc lập, không thể ghép thành một tổng chính xác. |
-| Tổng thời gian các shard bằng latency người dùng | Shard có thể chạy song song; cumulative time không phải wall-clock. |
-| Profile bao gồm network và queue | Profile không đo network overhead hoặc thời gian chờ queue. |
-| Profile đo hết aggregation | Reduce phase của aggregation hiện không có profiling timing. |
-| Profile không làm thay đổi hiệu năng | Instrumentation tạo overhead đáng kể và có thể vô hiệu một số tối ưu. |
-| Profile JSON là schema ổn định | Các trường nội bộ, đặc biệt `debug`, có thể thay đổi theo phiên bản. |
-| Query node có time cao là nguyên nhân gốc | Cần đối chiếu mapping, data distribution, shard, workload và số đo ngoài profile. |
-| `size: 0` luôn làm query nhanh | Nó bỏ fetch hits nhưng aggregation/count vẫn có thể tốn chi phí lớn. |
-| kNN chỉ cần xem query tree | Phần lớn chi phí kNN có thể xuất hiện trong DFS/rewrite profile. |
+| Sum of query node times equals search time | Parent time already includes children; do not add levels of the query tree. |
+| Collector time can be added directly to query time | Collector and query timings are accounted independently and cannot simply be summed into an exact total. |
+| Sum of shard times equals user latency | Shards can run in parallel; cumulative time is not wall-clock time. |
+| Profile includes network and queuing | Profile does not measure network overhead or thread pool queue waits. |
+| Profile captures all of aggregations | The aggregation reduce phase currently has no profiling timing. |
+| Profiling has no performance impact | Instrumentation adds substantial overhead and can disable certain optimizations. |
+| Profile JSON is a stable schema | Internal fields, especially `debug`, may change across versions. |
+| A high-time query node is the root cause | Correlate with mappings, data distribution, shards, workload, and external measurements. |
+| `size: 0` always makes queries fast | It skips fetching hits, but aggregations or counting can still be expensive. |
+| kNN only needs the query tree inspected | Much of kNN's cost can appear in DFS/rewrite profiles. |
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-**Bài 1 — Bật Profile.** Thuộc tính nào cần thêm vào body của Search API?
+**Exercise 1 — Enabling Profile.** Which property must be added to the Search API request body?
 
-*Đáp án:* `"profile": true` ở cấp cao nhất của search request.
+*Answer:* `"profile": true` at the top level of the search request.
 
-**Bài 2 — Shard profile.** Vì sao response có nhiều phần tử trong `profile.shards`?
+**Exercise 2 — Shard Profiles.** Why does the response contain multiple entries in `profile.shards`?
 
-*Đáp án:* Mỗi phần tử đại diện cho một shard tham gia truy vấn.
+*Answer:* Each entry represents one shard that participated in the query.
 
-**Bài 3 — Inclusive time.** Parent BooleanQuery có 2.4 ms và hai children có 0.25 ms, 0.9 ms. Có cộng cả ba thành 3.55 ms không?
+**Exercise 3 — Inclusive Time.** A parent `BooleanQuery` takes 2.4 ms and its two children take 0.25 ms and 0.9 ms. Do you sum all three to 3.55 ms?
 
-*Đáp án:* Không. Parent time đã bao gồm children.
+*Answer:* No. The parent time already includes its children.
 
-**Bài 4 — Rewrite.** `rewrite_time` đo điều gì?
+**Exercise 4 — Rewrite.** What does `rewrite_time` measure?
 
-*Đáp án:* Tổng thời gian Lucene rewrite các query trên shard trước/để chuẩn bị đường thực thi.
+*Answer:* Total time Lucene spent rewriting queries on the shard before/to prepare the execution path.
 
-**Bài 5 — Collector.** Collector `search_count` thường xuất hiện trong trường hợp nào?
+**Exercise 5 — Collector.** When does the `search_count` collector typically appear?
 
-*Đáp án:* Khi request chỉ cần đếm số document khớp, thường là `size: 0`, không fetch source hits.
+*Answer:* When the request only needs to count matching documents, typically with `size: 0`, without fetching hit sources.
 
-**Bài 6 — Aggregation.** Vì sao Profile không giải thích toàn bộ latency của một aggregation request?
+**Exercise 6 — Aggregation.** Why doesn't Profile explain the entire latency of an aggregation request?
 
-*Đáp án:* Profile có timing aggregation trên shard nhưng không cung cấp timing reduce phase ở coordinating node; còn có thể có chi phí ngoài phạm vi profiling.
+*Answer:* Profile provides shard-level aggregation timing but no timing for the reduce phase on the coordinating node; there may also be costs outside profiling scope.
 
-**Bài 7 — Fetch.** Nếu fetch profile cao, cần xem xét những gì?
+**Exercise 7 — Fetch.** If the fetch profile is high, what should you examine?
 
-*Đáp án:* Số hits, kích thước `_source`, stored fields và số field ứng dụng thực sự cần.
+*Answer:* Hit count (`size`), `_source` size, stored fields, and how many fields the application actually needs.
 
-**Bài 8 — Rescore.** Vì sao không cộng rescore time với query time của các query con do rescorer chạy?
+**Exercise 8 — Rescore.** Why shouldn't you add rescore time to the query time of child queries executed by the rescorer?
 
-*Đáp án:* Các query con cũng được liệt kê trong query profile và thời gian của chúng đã nằm trong rescore time.
+*Answer:* Those child queries also appear in the query profile, and their time is already included in rescore time.
 
-**Bài 9 — Cumulative time.** Tổng thời gian shard trong Search Profiler có luôn bằng thời gian người dùng chờ không?
+**Exercise 9 — Cumulative Time.** Does total shard time in Search Profiler always equal the time the user waited?
 
-*Đáp án:* Không. Shard có thể chạy song song; cumulative time là tổng shard time, không phải wall-clock.
+*Answer:* No. Shards can execute in parallel; cumulative time is total shard time, not wall-clock latency.
 
-**Bài 10 — Overhead.** Có nên bật Profile API cho mọi request production không?
+**Exercise 10 — Overhead.** Should the Profile API be enabled for all production requests?
 
-*Đáp án:* Không. Profile tạo overhead đáng kể và là công cụ chẩn đoán; dùng có kiểm soát trên request đại diện.
+*Answer:* No. Profiling incurs significant overhead and is a diagnostic tool; use it selectively on representative requests.
 
-**Bài 11 — kNN.** Vì sao cần xem `dfs.knn` và `rewrite_time` khi profile vector search?
+**Exercise 11 — kNN.** Why should you check `dfs.knn` and `rewrite_time` when profiling vector search?
 
-*Đáp án:* kNN chạy trong DFS phase và phần lớn công việc có thể xuất hiện ở rewrite; profile còn có thể cung cấp `vector_operations_count`.
+*Answer:* kNN executes in the DFS phase and much of its work may appear in rewrite; the profile can also expose `vector_operations_count`.
 
-**Bài 12 — Kết hợp công cụ.** Profile không cho biết network latency. Nên dùng thêm nguồn nào?
+**Exercise 12 — Combining Tools.** Profile does not show network latency. Which additional sources should you use?
 
-*Đáp án:* APM/client-side latency, slow logs, node statistics và thread pool metrics.
+*Answer:* APM/client-side latency, slow logs, node statistics, and thread pool metrics.
 
-## 25. Tài liệu tham khảo
+## 25. References
 
-- [Elastic — Profile search requests](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile): cấu trúc profile, query, collector, rewrite, aggregation, rescore, fetch, DFS/kNN, overhead và giới hạn.
-- [Elastic — Search Profiler](https://www.elastic.co/docs/explore-analyze/query-filter/tools/search-profiler): giao diện Kibana để trực quan hóa profile response, shard và query tree.
-- [Elastic — Tune Elasticsearch for search speed](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/search-speed): hướng dẫn tối ưu search request, query, shard, cache và Search Profiler.
-- [Elastic — Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search): request parameters, query body, profile và response.
-- [Elastic — Query logging](https://www.elastic.co/docs/deploy-manage/monitor/logging-configuration/query-logs): ghi thời gian request tìm kiếm, query text, outcome và shard counts; lưu ý trạng thái Preview/availability.
-- [Elastic — Slow query and index logging](https://www.elastic.co/docs/deploy-manage/monitor/logging-configuration/slow-logs): ghi nhận query/fetch chậm ở cấp shard và indexing operations.
-- [Elastic — Slow log settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/slow-log): ngưỡng query/fetch và cấu hình slow log theo index.
-- [Elastic — Nodes stats API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-nodes-stats): quan sát node-level search, thread pool và tài nguyên.
-- [Elastic — Index stats API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-stats): thống kê hoạt động search, cache và index.
+- [Elastic — Profile search requests](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile): profile structure, query, collector, rewrite, aggregation, rescore, fetch, DFS/kNN, overhead, and limitations.
+- [Elastic — Search Profiler](https://www.elastic.co/docs/explore-analyze/query-filter/tools/search-profiler): Kibana UI for visualizing profile responses, shards, and query trees.
+- [Elastic — Tune Elasticsearch for search speed](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/search-speed): guidance on optimizing search requests, queries, shards, caches, and Search Profiler.
+- [Elastic — Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search): request parameters, query body, profile, and response.
+- [Elastic — Query logging](https://www.elastic.co/docs/deploy-manage/monitor/logging-configuration/query-logs): logging search request duration, query text, outcome, and shard counts; note Preview/availability status.
+- [Elastic — Slow query and index logging](https://www.elastic.co/docs/deploy-manage/monitor/logging-configuration/slow-logs): logging slow shard-level query/fetch and indexing operations.
+- [Elastic — Slow log settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/slow-log): query/fetch thresholds and per-index slow log configuration.
+- [Elastic — Nodes stats API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-nodes-stats): observing node-level search, thread pool, and resource stats.
+- [Elastic — Index stats API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-stats): search activity, cache, and index statistics.
 
-**Ghi nhớ:** Profile API cho thấy chi phí thực thi bên trong từng shard, nhưng không đo toàn bộ latency end-to-end. Đọc query tree theo nguyên tắc parent time đã gồm children, collector độc lập với query, aggregation reduce không được đo và shard cumulative time không phải wall-clock. Dùng Profile để tìm giả thuyết, sau đó xác minh bằng request không profile, APM/slow log và workload thực tế.
-
+**Key takeaway:** The Profile API reveals execution costs inside each shard, but does not measure full end-to-end latency. Read the query tree knowing parent time includes children, collector timings are independent of queries, aggregation reduce is unmeasured, and cumulative shard time is not wall-clock latency. Use Profile to form hypotheses, then verify with unprofiled requests, APM/slow logs, and realistic workloads.

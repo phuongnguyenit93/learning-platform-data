@@ -1,54 +1,54 @@
-# Tương thích hợp đồng
+# Contract Compatibility
 
-## 1. Tương thích hợp đồng là gì?
+## 1. What is Contract Compatibility?
 
-Trong một nền tảng DSL, các thành phần thường trao đổi dữ liệu và gọi nhau thông qua API, service, plugin, compiler interface hoặc message. **Hợp đồng (contract)** mô tả những gì một bên cung cấp và những gì bên còn lại được phép kỳ vọng: cấu trúc dữ liệu, kiểu, quy tắc xử lý, kết quả, lỗi, quyền truy cập và semantics.
+In a DSL platform, components routinely exchange data and invoke one another through APIs, services, plugins, compiler interfaces, or messages. A **contract** describes what one side provides and what the other side is allowed to expect: data structures, types, processing rules, results, errors, access permissions, and semantics.
 
-**Tương thích hợp đồng (contract compatibility)** là khả năng một phiên bản thành phần tiếp tục giao tiếp và hoạt động đúng với các thành phần khác khi API hoặc schema thay đổi.
+**Contract compatibility** is the ability of one version of a component to continue communicating and operating correctly with other components when an API or schema changes.
 
-Ví dụ, một DSL compiler cung cấp API:
+For example, a DSL compiler provides an API:
 
 ~~~java
 CompilationResult compile(SourceDocument source);
 ~~~
 
-Một plugin generator sử dụng CompilationResult để tạo mã. Nếu compiler đổi tên field, thay kiểu dữ liệu hoặc đổi ý nghĩa của diagnostics, plugin có thể không còn hoạt động dù compiler vẫn build thành công.
+A generator plugin uses `CompilationResult` to generate code. If the compiler renames a field, changes a data type, or alters the meaning of diagnostics, the plugin may no longer work even though the compiler still builds successfully.
 
-Hợp đồng không chỉ là chữ ký method. Nó còn bao gồm:
+A contract is not just a method signature. It also encompasses:
 
-- Cấu trúc và kiểu của request/response.
-- Ý nghĩa của từng field và đơn vị đo.
-- Field bắt buộc, tùy chọn, null và default.
-- Quy tắc validation và normalization.
-- Trạng thái, thứ tự và tính nhất quán của dữ liệu.
-- Mã lỗi và cách xử lý lỗi.
-- Authentication, authorization và giới hạn sử dụng.
-- Idempotency, retry, timeout và cancellation.
-- Phiên bản và thời gian hỗ trợ.
+- Structure and types of requests/responses.
+- Meaning of each field and units of measurement.
+- Required, optional, `null`, and default fields.
+- Validation and normalization rules.
+- Data state, ordering, and consistency.
+- Error codes and error-handling behavior.
+- Authentication, authorization, and usage limits.
+- Idempotency, retries, timeouts, and cancellation.
+- Versions and support windows.
 
-Một thay đổi tương thích cần được đánh giá từ góc nhìn của cả producer và consumer. Thêm một field có thể an toàn với consumer bỏ qua field lạ, nhưng lại gây lỗi cho consumer dùng parser nghiêm ngặt. Vì vậy, không có quy tắc đơn giản rằng mọi thay đổi thêm đều tương thích.
+A compatible change must be evaluated from the perspective of both producer and consumer. Adding a field may be safe for a consumer that ignores unknown fields, yet cause errors for a consumer using a strict parser. Therefore, there is no simple rule that every additive change is compatible.
 
-## 2. Contract trong DSL API và dữ liệu
+## 2. Contracts in API and Data DSLs
 
-Một hệ thống DSL có nhiều loại hợp đồng.
+A DSL system has many types of contracts.
 
-| Loại hợp đồng | Nội dung | Ví dụ |
+| Contract type | Content | Example |
 |---|---|---|
-| Public API contract | Interface, method, type và behavior | Compiler API |
-| Data contract | Schema, field, kiểu và semantics | AST/IR hoặc JSON model |
-| Wire contract | Format và giao thức trao đổi | JSON-RPC, HTTP, message |
-| Plugin contract | Capability, lifecycle và extension API | Generator provider |
-| Event contract | Event name, payload và ordering | DocumentChanged |
-| Configuration contract | Key, type, default và precedence | Project configuration |
-| Error contract | Error code, category và recovery | CompilationError |
-| Persistence contract | Cấu trúc dữ liệu lưu lâu dài | Process instance record |
+| Public API contract | Interfaces, methods, types, and behavior | Compiler API |
+| Data contract | Schemas, fields, types, and semantics | AST/IR or JSON model |
+| Wire contract | Exchange format and protocol | JSON-RPC, HTTP, messages |
+| Plugin contract | Capabilities, lifecycle, and extension API | Generator provider |
+| Event contract | Event names, payloads, and ordering | DocumentChanged |
+| Configuration contract | Keys, types, defaults, and precedence | Project configuration |
+| Error contract | Error codes, categories, and recovery | CompilationError |
+| Persistence contract | Long-lived stored data structures | Process instance record |
 
-Một thay đổi trong model nội bộ có thể không ảnh hưởng contract nếu được che giấu sau API ổn định. Ngược lại, thay đổi một field JSON được public có thể ảnh hưởng nhiều consumer dù chỉ sửa một dòng code.
+A change in an internal model may have no impact on the contract if hidden behind a stable API. Conversely, changing a single published JSON field can impact many consumers even if only one line of code was modified.
 
-### 2.1 Producer và consumer
+### 2.1 Producers and consumers
 
-- **Producer/provider:** bên tạo dữ liệu hoặc cung cấp API.
-- **Consumer/client:** bên gọi API hoặc đọc dữ liệu.
+- **Producer/provider:** the party producing data or providing the API.
+- **Consumer/client:** the party calling the API or reading the data.
 
 ~~~text
 DSL compiler (provider)
@@ -60,15 +60,15 @@ CompilationResult
 Code generator plugin (consumer)
 ~~~
 
-Provider có trách nhiệm duy trì contract đã công bố. Consumer có trách nhiệm dùng API theo contract, không dựa vào chi tiết chưa được bảo đảm.
+The provider is responsible for maintaining the published contract. The consumer is responsible for using the API according to the contract, without relying on unguaranteed details.
 
-### 2.2 Contract boundary
+### 2.2 Contract boundaries
 
-Ranh giới contract có thể là method call trong cùng process, REST/RPC endpoint, JSON-RPC giữa editor và Language Server, message trên broker, file schema trao đổi giữa compiler và build tool hoặc plugin API giữa framework và extension. Mỗi boundary có cách versioning và triển khai khác nhau.
+A contract boundary can be an in-process method call, a REST/RPC endpoint, JSON-RPC between an editor and a Language Server, messages on a broker, schema files exchanged between a compiler and a build tool, or a plugin API between a framework and extensions. Each boundary has its own versioning and deployment model.
 
-## 3. Contract gồm cấu trúc và semantics
+## 3. Contracts Include Both Structure and Semantics
 
-Một schema có thể mô tả field nhưng không thể tự diễn đạt đầy đủ mọi quy tắc nghiệp vụ.
+A schema can describe fields, but cannot express every business rule on its own.
 
 ~~~json
 {
@@ -78,42 +78,42 @@ Một schema có thể mô tả field nhưng không thể tự diễn đạt đ�
 }
 ~~~
 
-Schema có thể xác nhận orderId là string, total là number và currency là string. Nhưng contract còn phải nói total là tổng trước hay sau thuế, đơn vị là đồng hay đơn vị nhỏ nhất, có thể âm không, currency có được thay đổi không và giá trị được làm tròn theo quy tắc nào.
+The schema can confirm `orderId` is a string, `total` is a number, and `currency` is a string. Yet the contract must also state whether `total` is pre-tax or post-tax, whether the unit is whole currency units or minor units, whether it can be negative, whether `currency` can change, and which rounding rules apply.
 
-Nếu producer thay đổi total từ số tiền trước thuế sang số tiền sau thuế mà không đổi kiểu, thay đổi đó vẫn có thể phá contract.
+If the producer changes `total` from pre-tax amount to post-tax amount without changing its type, that change can still break the contract.
 
 ### 3.1 Structural compatibility
 
-Structural compatibility liên quan đến hình dạng dữ liệu: tên field, kiểu, cardinality, required/optional, nullability, enum values, nested object và wire encoding.
+Structural compatibility concerns the shape of data: field names, types, cardinality, required/optional, nullability, enum values, nested objects, and wire encoding.
 
 ### 3.2 Semantic compatibility
 
-Semantic compatibility liên quan đến ý nghĩa: đơn vị và timezone, quy tắc rounding, thứ tự kết quả, ý nghĩa trạng thái, điều kiện lỗi, side effect và consistency guarantee.
+Semantic compatibility concerns meaning: units and timezones, rounding rules, result ordering, status meanings, error conditions, side effects, and consistency guarantees.
 
 ### 3.3 Behavioral compatibility
 
-Behavioral compatibility xem xét cách API hoạt động: thứ tự xử lý, độ trễ, retry, concurrency và khả năng một request tạo side effect lặp.
+Behavioral compatibility examines how the API behaves: processing order, latency, retries, concurrency, and whether a request can create duplicate side effects.
 
-Một API có thể giữ nguyên schema nhưng thay đổi behavior đủ lớn để consumer bị hỏng.
+An API can preserve its schema intact while changing behavior enough to break consumers.
 
-## 4. Backward, forward và full compatibility
+## 4. Backward, Forward, and Full Compatibility
 
-Ba thuật ngữ thường dùng để mô tả khả năng tương thích khi schema thay đổi.
+Three terms are commonly used to describe compatibility when schemas change.
 
 ### 4.1 Backward compatibility
 
-Phiên bản mới của consumer có thể đọc dữ liệu được tạo bởi phiên bản cũ của producer.
+A newer version of a consumer can read data produced by an older version of a producer.
 
 ~~~text
 Old data (v1) ---> New reader (v2)
        compatible
 ~~~
 
-Ví dụ, consumer v2 vẫn đọc được event được phát bởi producer v1.
+For example, consumer v2 can still read events emitted by producer v1.
 
 ### 4.2 Forward compatibility
 
-Consumer cũ có thể đọc dữ liệu được tạo bởi producer mới, thường bằng cách bỏ qua field hoặc giá trị chưa biết theo quy tắc được định nghĩa.
+An older consumer can read data produced by a newer producer, typically by ignoring unknown fields or values according to defined rules.
 
 ~~~text
 New data (v2) ---> Old reader (v1)
@@ -122,42 +122,42 @@ New data (v2) ---> Old reader (v1)
 
 ### 4.3 Full compatibility
 
-Full compatibility yêu cầu cả hai chiều: reader mới đọc được dữ liệu cũ và reader cũ vẫn đọc được dữ liệu mới.
+Full compatibility requires both directions: newer readers can read older data and older readers can still read newer data.
 
-### 4.4 Compatibility phụ thuộc format
+### 4.4 Compatibility depends on format
 
-Khả năng bỏ qua field lạ tùy thuộc format và parser:
+The ability to ignore unknown fields depends on the format and parser:
 
-- JSON consumer có thể bỏ qua property không nhận diện nếu được viết theo cách permissive.
-- Protobuf có cơ chế giữ unknown fields trong nhiều runtime, nhưng cách xử lý còn phụ thuộc API và version.
-- Một parser YAML có thể chấp nhận key lạ hoặc từ chối theo schema.
-- Một enum parser nghiêm ngặt có thể lỗi khi gặp giá trị mới.
+- A JSON consumer can ignore unrecognized properties if written permissively.
+- Protobuf has mechanisms to preserve unknown fields in many runtimes, though handling still depends on APIs and versions.
+- A YAML parser may accept unknown keys or reject them per schema.
+- A strict enum parser may fail upon encountering a new value.
 
-Phải kiểm tra hành vi thực tế của consumer, không suy luận chỉ từ tên format.
+Verify the consumer's actual behavior rather than inferring it solely from the format name.
 
-## 5. Ma trận thay đổi schema
+## 5. Schema Change Matrix
 
-Tác động của thay đổi phụ thuộc vào hướng đọc/ghi và chính sách consumer.
+The impact of a change depends on read/write direction and consumer policy.
 
-| Thay đổi | Reader mới đọc dữ liệu cũ | Reader cũ đọc dữ liệu mới | Ghi chú |
+| Change | New reader reading old data | Old reader reading new data | Notes |
 |---|---|---|---|
-| Thêm field optional có default | Thường có | Thường có nếu bỏ qua field lạ | Cần kiểm tra parser |
-| Thêm field required | Có thể không | Thường không nếu thiếu field | Dễ phá reader cũ |
-| Xóa field | Reader mới có thể không cần field | Có thể không nếu reader cũ yêu cầu | Breaking với consumer phụ thuộc field |
-| Đổi tên field | Không nếu thiếu alias/migration | Không nếu writer mới chỉ ghi tên mới | Thường breaking |
-| Đổi kiểu field | Thường không | Thường không | Cần migration hoặc field mới |
-| Thêm enum value | Reader mới thường đọc giá trị cũ | Reader cũ có thể từ chối giá trị mới | Có thể breaking |
-| Thay đổi semantics | Có thể parse được | Có thể parse được | Vẫn có thể breaking |
-| Nới validation | Thường an toàn với input cũ | Tùy consumer | Có thể mở rộng miền dữ liệu |
-| Siết validation | Dữ liệu cũ có thể bị từ chối | Consumer có thể tạo input không hợp lệ | Rủi ro cao |
+| Add optional field with default | Usually yes | Usually yes if unknown fields are ignored | Check parser |
+| Add required field | Possibly no | Usually no if field is missing | Easily breaks older readers |
+| Remove field | New reader may not need field | Possibly no if old reader requires it | Breaking for consumers depending on the field |
+| Rename field | No without alias/migration | No if new writer only writes new name | Usually breaking |
+| Change field type | Usually no | Usually no | Requires migration or a new field |
+| Add enum value | New reader usually reads old values | Old reader may reject new value | Potentially breaking |
+| Change semantics | May parse | May parse | Still potentially breaking |
+| Relax validation | Usually safe for old inputs | Depends on consumer | May expand data domain |
+| Tighten validation | Old data may be rejected | Consumers may produce invalid inputs | High risk |
 
-Bảng này là hướng dẫn khái quát. Một hệ thống cụ thể cần xét parser, default, validation và behavior của từng consumer.
+This table is a general guide. Any concrete system must examine parsers, defaults, validation, and individual consumer behavior.
 
-## 6. Thêm field vào data contract
+## 6. Adding Fields to a Data Contract
 
-Thêm field thường là thay đổi phổ biến.
+Adding a field is a common change.
 
-Phiên bản cũ:
+Old version:
 
 ~~~json
 {
@@ -166,7 +166,7 @@ Phiên bản cũ:
 }
 ~~~
 
-Phiên bản mới:
+New version:
 
 ~~~json
 {
@@ -176,11 +176,11 @@ Phiên bản mới:
 }
 ~~~
 
-Nếu consumer cũ bỏ qua field không biết, nó có thể tiếp tục hoạt động. Tuy nhiên, nếu consumer dùng schema validation nghiêm ngặt hoặc deserialize vào model cấm unknown property, request có thể bị từ chối.
+If older consumers ignore unknown fields, they can continue operating. However, if a consumer uses strict schema validation or deserializes into a model forbidding unknown properties, the request may be rejected.
 
-### 6.1 Field optional
+### 6.1 Optional fields
 
-Field mới nên optional trong giai đoạn đầu nếu consumer cũ chưa gửi nó.
+New fields should be optional initially if older consumers do not yet send them.
 
 ~~~json
 {
@@ -193,9 +193,9 @@ Field mới nên optional trong giai đoạn đầu nếu consumer cũ chưa g�
 }
 ~~~
 
-### 6.2 Default
+### 6.2 Defaults
 
-Nếu thiếu field, consumer có thể dùng default:
+When a field is missing, consumers can use a default:
 
 ~~~java
 String source = request.source() == null
@@ -203,31 +203,31 @@ String source = request.source() == null
     : request.source();
 ~~~
 
-Default cần có semantics rõ. "unknown" không nhất thiết giống "web" hoặc "legacy".
+Defaults need clear semantics. `"unknown"` is not necessarily equivalent to `"web"` or `"legacy"`.
 
-### 6.3 Field có thể null
+### 6.3 Nullable fields
 
-Optional và nullable không đồng nghĩa:
+Optional and nullable are not synonymous:
 
-- Optional: field có thể không xuất hiện.
-- Nullable: field có thể xuất hiện với giá trị null.
+- Optional: the field may not appear.
+- Nullable: the field may appear with value `null`.
 
-Một contract có thể cho phép một, cả hai hoặc không cho phép trường hợp nào. Cần thể hiện rõ trong schema.
+A contract may permit one, both, or neither. This must be stated clearly in the schema.
 
-### 6.4 Giai đoạn nâng cấp
+### 6.4 Upgrade phases
 
-Một cách triển khai an toàn:
+A safe rollout sequence:
 
-1. Consumer mới được triển khai để chấp nhận field optional.
-2. Provider bắt đầu gửi field.
-3. Consumer cập nhật logic để sử dụng field.
-4. Sau khi xác nhận toàn bộ consumer cần thiết đã nâng cấp, mới cân nhắc yêu cầu field.
+1. Deploy newer consumers that accept the field as optional.
+2. Provider begins sending the field.
+3. Consumers update logic to use the field.
+4. Only after confirming all necessary consumers have upgraded, consider making the field required.
 
-## 7. Xóa hoặc đổi tên field
+## 7. Removing or Renaming Fields
 
-Xóa field có thể làm consumer không còn đọc được dữ liệu. Đổi tên thường tương đương xóa tên cũ và thêm tên mới.
+Removing a field can prevent consumers from reading data. Renaming is typically equivalent to removing the old name and adding a new name.
 
-Phiên bản cũ:
+Old version:
 
 ~~~json
 {
@@ -235,7 +235,7 @@ Phiên bản cũ:
 }
 ~~~
 
-Phiên bản mới muốn dùng:
+New version wants to use:
 
 ~~~json
 {
@@ -245,27 +245,27 @@ Phiên bản mới muốn dùng:
 
 ### 7.1 Expand-and-contract
 
-Chiến lược expand-and-contract chia thay đổi thành các giai đoạn:
+The expand-and-contract strategy breaks the change into stages:
 
 ~~~text
 1. Expand:
-   Provider ghi cả tên cũ và tên mới.
-   Consumer đọc tên mới, fallback tên cũ.
+   Provider writes both old name and new name.
+   Consumer reads new name, falling back to old name.
 
 2. Migrate:
-   Các consumer chuyển sang tên mới.
-   Dữ liệu cũ được backfill nếu cần.
+   Consumers switch to the new name.
+   Old data is backfilled if needed.
 
 3. Observe:
-   Theo dõi việc sử dụng tên cũ.
+   Monitor usage of the old name.
 
 4. Contract:
-   Ngừng ghi và sau đó xóa tên cũ.
+   Stop writing and then remove the old name.
 ~~~
 
 ### 7.2 Dual read
 
-Consumer tạm thời đọc cả hai field:
+Consumers temporarily read both fields:
 
 ~~~java
 String name = request.displayName() != null
@@ -273,19 +273,19 @@ String name = request.displayName() != null
     : request.customerName();
 ~~~
 
-Nếu cả hai cùng tồn tại nhưng khác giá trị, contract cần quy định field nào thắng hoặc xem đó là lỗi.
+If both exist with differing values, the contract must specify which field wins or treat it as an error.
 
 ### 7.3 Dual write
 
-Provider có thể ghi cả hai field trong thời gian chuyển đổi. Cần tránh hai giá trị bị lệch nhau; tốt nhất tạo chúng từ cùng một nguồn dữ liệu.
+Providers can write both fields during the transition period. Avoid divergence between the two values; ideally derive both from the same data source.
 
 ### 7.4 Deprecation
 
-Đánh dấu field cũ deprecated, công bố ngày loại bỏ và cung cấp hướng dẫn chuyển đổi. Không xóa field chỉ vì code provider không còn sử dụng nó; consumer bên ngoài có thể vẫn phụ thuộc.
+Mark the old field deprecated, announce a removal date, and provide migration guidance. Do not remove a field merely because provider code no longer uses it; external consumers may still depend on it.
 
-## 8. Thay đổi kiểu dữ liệu
+## 8. Changing Data Types
 
-Đổi kiểu field thường là thay đổi có nguy cơ cao.
+Changing a field's type is typically a high-risk change.
 
 ~~~json
 {
@@ -293,7 +293,7 @@ Provider có thể ghi cả hai field trong thời gian chuyển đổi. Cần t
 }
 ~~~
 
-đổi thành:
+changed to:
 
 ~~~json
 {
@@ -301,31 +301,31 @@ Provider có thể ghi cả hai field trong thời gian chuyển đổi. Cần t
 }
 ~~~
 
-Một consumer mong đợi string có thể lỗi khi nhận number. Một consumer dùng floating-point cũng có thể gặp sai số nếu amount đại diện tiền tệ.
+A consumer expecting a string may fail upon receiving a number. A consumer using floating-point may also suffer precision errors if `amount` represents currency.
 
-### 8.1 Tạo field mới
+### 8.1 Creating a new field
 
-Có thể thêm amountDecimal hoặc amountMinorUnits, duy trì field cũ trong thời gian chuyển đổi.
+A new field such as `amountDecimal` or `amountMinorUnits` can be added while maintaining the old field during the transition period.
 
-### 8.2 Conversion rule
+### 8.2 Conversion rules
 
-Phải định nghĩa cách chuyển đổi, độ chính xác, overflow và rounding. Không nên ép kiểu nếu có thể mất dữ liệu.
+Conversion rules, precision, overflow, and rounding must be defined. Do not coerce types if data loss can occur.
 
 ### 8.3 Numeric widening
 
-Đổi integer 32-bit sang integer 64-bit có thể an toàn với một số consumer, nhưng không phải mọi serializer hoặc database column đều hỗ trợ. Cần xét wire type và runtime.
+Changing a 32-bit integer to a 64-bit integer may be safe for some consumers, though not every serializer or database column supports it. Consider wire types and runtimes.
 
-### 8.4 Date và time
+### 8.4 Dates and times
 
-Đổi ngày dạng string thành timestamp có thể làm thay đổi timezone semantics. Nên xác định rõ UTC, offset, local date và precision.
+Changing a string date into a timestamp can alter timezone semantics. Explicitly define UTC, offset, local date, and precision.
 
 ### 8.5 Units
 
-Đổi milliseconds thành seconds nhưng giữ tên field có thể không gây lỗi parse nhưng gây lỗi nghiệp vụ. Tên field hoặc metadata nên thể hiện đơn vị.
+Changing milliseconds to seconds while keeping the same field name may not trigger parse errors, yet causes business logic errors. Field names or metadata should indicate units.
 
-## 9. Enum và tập giá trị mở rộng
+## 9. Enums and Expanding Value Sets
 
-Một enum có thể được khai báo:
+An enum can be declared:
 
 ~~~text
 enum OrderStatus {
@@ -335,7 +335,7 @@ enum OrderStatus {
 }
 ~~~
 
-Phiên bản mới thêm:
+The new version adds:
 
 ~~~text
 enum OrderStatus {
@@ -346,49 +346,49 @@ enum OrderStatus {
 }
 ~~~
 
-Consumer cũ có thể gặp REFUNDED mà không biết xử lý thế nào.
+Older consumers might encounter `REFUNDED` without knowing how to handle it.
 
-### 9.1 Unknown enum value
+### 9.1 Unknown enum values
 
-Consumer có thể giữ raw string hoặc numeric value, chuyển thành UNKNOWN, từ chối payload hoặc dùng fallback theo policy. Đối với trạng thái nghiệp vụ, fallback không nên tự biến trạng thái chưa biết thành một trạng thái cho phép hành động nhạy cảm.
+Consumers can keep the raw string or numeric value, map it to `UNKNOWN`, reject the payload, or use a fallback per policy. For business states, fallbacks must never silently map an unknown state into a state that authorizes sensitive actions.
 
-### 9.2 Open enum
+### 9.2 Open enums
 
-Open enum cho phép consumer tiếp nhận giá trị chưa biết và giữ lại giá trị gốc. Cách này hỗ trợ forward compatibility nhưng đòi hỏi consumer có xử lý mặc định an toàn.
+Open enums let consumers accept unknown values and retain the original value. This supports forward compatibility, though it requires consumers to have safe default handling.
 
-### 9.3 Closed enum
+### 9.3 Closed enums
 
-Closed enum chỉ chấp nhận tập giá trị đã biết. Cách này giúp validation chặt nhưng thêm enum value thường yêu cầu nâng cấp consumer trước.
+Closed enums only accept a known set of values. This gives tight validation, but adding an enum value typically requires upgrading consumers first.
 
-### 9.4 Numeric enum
+### 9.4 Numeric enums
 
-Nếu wire format dùng số, không tái sử dụng numeric value đã bị loại bỏ cho ý nghĩa khác. Giá trị cũ có thể vẫn nằm trong dữ liệu được lưu hoặc message replay.
+If the wire format uses numbers, never reuse a removed numeric value for a different meaning. Old values may still exist in stored data or replayed messages.
 
-## 10. Schema evolution trong JSON, Protobuf và Avro
+## 10. Schema Evolution in JSON, Protobuf, and Avro
 
-Mỗi định dạng có quy tắc riêng.
+Each format has its own rules.
 
 ### 10.1 JSON
 
-JSON linh hoạt vì object có thể chứa field mới. Nhưng tính tương thích phụ thuộc parser:
+JSON is flexible because objects can carry new fields. However, compatibility depends on the parser:
 
-- Consumer bỏ qua unknown fields thường dễ tương thích hơn.
-- Consumer strict validation có thể từ chối field mới.
-- Field optional và default cần được xử lý ở application/schema layer.
-- Kiểu dữ liệu JSON thay đổi có thể phá consumer.
+- Consumers ignoring unknown fields are generally easier to keep compatible.
+- Consumers with strict validation may reject new fields.
+- Optional fields and defaults must be handled at the application/schema layer.
+- Changing JSON value types can break consumers.
 
-JSON Schema có thể mô tả required, properties, enum, numeric constraints và additionalProperties. Giá trị additionalProperties quyết định cách schema xử lý field không khai báo.
+JSON Schema can describe `required`, `properties`, `enum`, numeric constraints, and `additionalProperties`. The `additionalProperties` setting controls how the schema handles undeclared fields.
 
 ### 10.2 Protocol Buffers
 
-Protobuf dùng field number và wire type. Khi sửa schema:
+Protobuf uses field numbers and wire types. When modifying a schema:
 
-- Không đổi field number đã được dùng.
-- Không tái sử dụng field number đã xóa.
-- Dùng reserved cho field number hoặc name đã bỏ.
-- Thêm field mới thường an toàn nếu có field number mới.
-- Thận trọng khi đổi wire type hoặc semantics.
-- Không thay đổi ý nghĩa của field chỉ vì wire encoding vẫn parse được.
+- Do not change field numbers already in use.
+- Do not reuse deleted field numbers.
+- Use `reserved` for removed field numbers or names.
+- Adding new fields is generally safe if given new field numbers.
+- Exercise caution when changing wire types or semantics.
+- Do not change a field's meaning simply because wire encoding still parses.
 
 ~~~proto
 message Order {
@@ -401,23 +401,23 @@ message Order {
 
 ### 10.3 Avro
 
-Avro schema resolution có thể dùng writer schema và reader schema. Default trong reader schema có vai trò quan trọng khi đọc dữ liệu được ghi bằng schema cũ.
+Avro schema resolution can use writer and reader schemas. Defaults in the reader schema play a critical role when reading data written with an older schema.
 
-Khi xóa field, reader có thể bỏ qua field không cần; khi thêm field vào reader, default có thể giúp đọc dữ liệu cũ. Cần kiểm tra quy tắc resolution của schema và version thực tế.
+When removing a field, readers can skip unneeded fields; when adding a field to a reader, defaults help read older data. Verify the actual resolution rules of the schema and version in use.
 
-### 10.4 Không chuyển quy tắc giữa các format
+### 10.4 Do not transfer rules across formats
 
-Một thay đổi an toàn trong Protobuf chưa chắc an toàn trong JSON Schema hoặc Avro. Dùng compatibility checker phù hợp với đúng serialization format và policy của hệ thống.
+A change that is safe in Protobuf is not necessarily safe in JSON Schema or Avro. Use a compatibility checker matching the exact serialization format and system policy.
 
-## 11. Compatibility của API method
+## 11. Compatibility of API Methods
 
-Contract của API gồm signature và behavior.
+An API contract consists of both signatures and behavior.
 
 ~~~java
 CompilationResult compile(SourceDocument source);
 ~~~
 
-API mới muốn thêm options:
+A new API wants to add options:
 
 ~~~java
 CompilationResult compile(
@@ -426,11 +426,11 @@ CompilationResult compile(
 );
 ~~~
 
-Nếu xóa method cũ ngay, consumer đã biên dịch có thể không còn chạy.
+If the old method is removed immediately, already-compiled consumers may fail to run.
 
-### 11.1 Overload
+### 11.1 Overloads
 
-Có thể thêm overload mới và giữ method cũ:
+A new overload can be added while keeping the old method:
 
 ~~~java
 CompilationResult compile(SourceDocument source) {
@@ -438,61 +438,61 @@ CompilationResult compile(SourceDocument source) {
 }
 ~~~
 
-### 11.2 Default method
+### 11.2 Default methods
 
-Trong Java interface, default method có thể giúp thêm behavior mà không buộc mọi implementation cũ triển khai ngay. Tuy nhiên, cần xem xét xung đột method và semantics.
+In Java interfaces, default methods can add behavior without forcing every existing implementation to implement them immediately. However, method conflicts and semantics must be considered.
 
 ### 11.3 Constructor compatibility
 
-Thêm constructor mới thường ít ảnh hưởng hơn xóa constructor cũ. Với public class, constructor signature là một phần của API.
+Adding a new constructor usually has less impact than removing an old one. For public classes, constructor signatures are part of the API.
 
-### 11.4 Return type
+### 11.4 Return types
 
-Thay return type có thể phá source hoặc binary compatibility. Một cách chuyển đổi có thể là thêm method mới với tên khác và deprecate method cũ.
+Changing a return type can break source or binary compatibility. A migration option is adding a new method with a different name and deprecating the old method.
 
-### 11.5 Checked exception
+### 11.5 Checked exceptions
 
-Thêm checked exception vào method có thể buộc consumer sửa code. Thay đổi loại exception hoặc mã lỗi cũng có thể làm logic recovery sai.
+Adding a checked exception to a method can force consumers to modify code. Changing exception types or error codes can also break recovery logic.
 
-### 11.6 Behavior contract
+### 11.6 Behavioral contracts
 
-Nếu compile trước đây trả diagnostics theo source order nhưng phiên bản mới trả theo severity, consumer dựa vào thứ tự cũ có thể thay đổi behavior dù signature không đổi.
+If `compile` previously returned diagnostics in source order and a new version returns them by severity, consumers relying on the old ordering can break even though the signature did not change.
 
-## 12. Wire protocol và API compatibility
+## 12. Wire Protocols and API Compatibility
 
-Khi DSL tool giao tiếp qua HTTP, JSON-RPC hoặc message broker, contract cần bao gồm protocol details.
+When DSL tools communicate over HTTP, JSON-RPC, or message brokers, contracts must cover protocol details.
 
-### 12.1 Request và response
+### 12.1 Requests and responses
 
-Mô tả method, field, kiểu, required/optional, response và lỗi.
+Describe methods, fields, types, required/optional, responses, and errors.
 
-### 12.2 HTTP status và error body
+### 12.2 HTTP status and error bodies
 
-Consumer có thể phân nhánh theo HTTP status hoặc error code. Đổi 404 thành 200 với error object có thể phá client.
+Consumers may branch on HTTP status codes or error codes. Changing `404` to `200` with an error object can break clients.
 
-### 12.3 JSON-RPC method
+### 12.3 JSON-RPC methods
 
-Đổi tên method, request parameter hoặc notification semantics có thể làm editor và Language Server không tương thích.
+Renaming methods, request parameters, or notification semantics can make an editor and Language Server incompatible.
 
-### 12.4 Headers và metadata
+### 12.4 Headers and metadata
 
-Headers như version, content type, correlation ID và idempotency key có thể là một phần của contract.
+Headers such as version, content type, correlation ID, and idempotency key can be part of the contract.
 
 ### 12.5 Pagination
 
-Đổi từ offset pagination sang cursor pagination có thể ảnh hưởng client. Cần định nghĩa thứ tự ổn định, cursor expiration và behavior khi dữ liệu thay đổi.
+Switching from offset pagination to cursor pagination can affect clients. Define stable ordering, cursor expiration, and behavior when data changes.
 
 ### 12.6 Ordering
 
-Nếu contract không bảo đảm thứ tự, consumer không nên dựa vào thứ tự hiện tại. Nếu thứ tự quan trọng, cần ghi rõ sort key và tie-breaker.
+If the contract does not guarantee ordering, consumers should not rely on the current order. If ordering matters, specify sort keys and tie-breakers.
 
 ### 12.7 Rate limits
 
-Thay đổi rate limit hoặc quota có thể là behavioral compatibility issue. API nên trả thông tin limit và retry-after theo contract.
+Changing rate limits or quotas can be a behavioral compatibility issue. APIs should return limit information and `retry-after` per contract.
 
-## 13. Error contract
+## 13. Error Contracts
 
-Consumer cần biết lỗi nào có thể xảy ra và cách phản ứng.
+Consumers need to know which errors can occur and how to react.
 
 ~~~json
 {
@@ -507,117 +507,117 @@ Consumer cần biết lỗi nào có thể xảy ra và cách phản ứng.
 }
 ~~~
 
-### 13.1 Stable error code
+### 13.1 Stable error codes
 
-Consumer nên dựa vào error code ổn định, không parse message văn bản dành cho người đọc.
+Consumers should rely on stable error codes rather than parsing human-readable message text.
 
 ### 13.2 Error categories
 
-Có thể phân loại validation error, authentication/authorization error, not found, conflict, rate limited, timeout, transient service error và internal error.
+Errors can be categorized into validation errors, authentication/authorization errors, not found, conflict, rate limited, timeout, transient service error, and internal error.
 
-### 13.3 Thêm error code
+### 13.3 Adding error codes
 
-Thêm code mới có thể làm consumer cũ lỗi nếu họ dùng exhaustive switch hoặc từ chối code không biết. Cần có UNKNOWN/default branch hoặc version policy.
+Adding a new code can break older consumers if they use exhaustive switches or reject unrecognized codes. Provide an `UNKNOWN`/default branch or a versioning policy.
 
-### 13.4 Thay đổi error semantics
+### 13.4 Changing error semantics
 
-Nếu cùng code nhưng điều kiện xảy ra thay đổi, consumer có thể retry sai hoặc bỏ qua lỗi cần xử lý. Giữ ổn định ý nghĩa code.
+If the same code is used but its trigger conditions change, consumers may retry improperly or ignore an error that needs handling. Keep code meanings stable.
 
-### 13.5 Không lộ nội bộ
+### 13.5 Do not expose internals
 
-Error contract không nên tiết lộ stack trace, secret, query nội bộ hoặc thông tin nhạy cảm.
+Error contracts should not expose stack traces, secrets, internal queries, or sensitive information.
 
-## 14. API compatibility trong DSL compiler và Language Server
+## 14. API Compatibility in DSL Compilers and Language Servers
 
-Các API của công cụ DSL có consumer cụ thể:
+DSL tooling APIs have specific consumers:
 
-| Provider | Consumer | Contract quan trọng |
+| Provider | Consumer | Key contract |
 |---|---|---|
 | Lexer | Parser | Token kind, text, source range |
-| Parser | Semantic analyzer | AST node, parent/child, diagnostics |
-| Semantic model | Generator | Type, symbol, source mapping |
-| Compiler API | Build tool | Options, result, exit status |
+| Parser | Semantic analyzer | AST nodes, parent/child, diagnostics |
+| Semantic model | Generator | Types, symbols, source mappings |
+| Compiler API | Build tool | Options, results, exit status |
 | Language Server | Editor client | LSP methods, capabilities, errors |
-| Plugin host | Extension | Interface, lifecycle, capability |
-| Runtime | Workflow task | Input/output, state, retry |
+| Plugin host | Extension | Interfaces, lifecycle, capabilities |
+| Runtime | Workflow task | Input/output, state, retries |
 
 ### 14.1 AST compatibility
 
-Nếu AST public, đổi node class, field hoặc visitor method có thể phá plugin. Có thể cung cấp facade hoặc stable model API để che cấu trúc nội bộ.
+If the AST is public, changing node classes, fields, or visitor methods can break plugins. A facade or stable model API can hide internal structures.
 
-### 14.2 Source range
+### 14.2 Source ranges
 
-Đổi đơn vị offset từ UTF-16 code units sang Unicode code points có thể làm editor highlight sai dù kiểu field vẫn là integer. Đơn vị và encoding là semantics của contract.
+Changing offset units from UTF-16 code units to Unicode code points can break editor highlighting even though field types remain integers. Units and encodings are part of contract semantics.
 
 ### 14.3 Diagnostics
 
-Consumer có thể dựa vào severity, code, range và related information. Đổi code hoặc ý nghĩa severity có thể phá integration.
+Consumers may depend on severity, codes, ranges, and related information. Changing codes or severity meanings can break integrations.
 
 ### 14.4 LSP capabilities
 
-Server chỉ nên dùng capability client đã quảng bá. Thêm một method mới không có nghĩa mọi client đều hỗ trợ method đó.
+Servers should only use capabilities advertised by the client. Adding a new method does not mean every client supports that method.
 
-### 14.5 Plugin API
+### 14.5 Plugin APIs
 
-Plugin cần biết API version, lifecycle và thread-safety contract. Việc đổi internal class loader hoặc context scope có thể ảnh hưởng extension dù interface công khai không đổi.
+Plugins need to know the API version, lifecycle, and thread-safety contract. Changing internal class loaders or context scopes can affect extensions even when public interfaces stay unchanged.
 
-## 15. Semantic versioning và API versioning
+## 15. Semantic Versioning and API Versioning
 
-Semantic Versioning (SemVer) là một quy ước phổ biến:
+Semantic Versioning (SemVer) is a common convention:
 
 ~~~text
 MAJOR.MINOR.PATCH
   2  .  4  .  1
 ~~~
 
-- **MAJOR:** thay đổi không tương thích.
-- **MINOR:** bổ sung tính năng tương thích ngược.
-- **PATCH:** sửa lỗi tương thích với contract hiện có.
+- **MAJOR:** incompatible changes.
+- **MINOR:** backward-compatible feature additions.
+- **PATCH:** backward-compatible bug fixes within the existing contract.
 
-SemVer chỉ hữu ích nếu dự án định nghĩa rõ public API và thực thi đúng quy tắc.
+SemVer is only useful if the project clearly defines its public API and enforces the rules accurately.
 
 ### 15.1 Public API surface
 
-Không phải mọi class trong artifact đều nhất thiết là public contract. Cần đánh dấu package, module hoặc interface được hỗ trợ chính thức.
+Not every class in an artifact is necessarily a public contract. Mark which packages, modules, or interfaces are officially supported.
 
-### 15.2 API version và product version
+### 15.2 API version vs. product version
 
-Product version có thể thay đổi vì UI, performance hoặc tooling. API version chỉ thay đổi theo chính sách tương thích của contract. Hai số này không nhất thiết giống nhau.
+A product version may change due to UI, performance, or tooling. An API version changes only according to the contract's compatibility policy. These two numbers do not have to match.
 
-### 15.3 Version trong URL
+### 15.3 Version in URL
 
-REST API có thể dùng:
+REST APIs can use:
 
 ~~~text
 /api/v1/orders
 /api/v2/orders
 ~~~
 
-### 15.4 Version trong header hoặc media type
+### 15.4 Version in header or media type
 
-Một số API chọn version qua header hoặc media type. Cần quy định fallback nếu client không gửi version.
+Some APIs select versions via headers or media types. Define fallback behavior if a client does not send a version.
 
 ### 15.5 Schema version
 
-Payload hoặc persisted data có thể có schemaVersion riêng để reader chọn migration hoặc deserializer.
+Payloads or persisted data can carry a dedicated `schemaVersion` so readers select the right migration or deserializer.
 
-### 15.6 Version theo capability
+### 15.6 Capability-based versioning
 
-Capability negotiation cho phép consumer biết provider hỗ trợ tính năng nào thay vì chỉ so sánh version number.
+Capability negotiation lets consumers discover which features a provider supports rather than comparing version numbers alone.
 
-## 16. Deprecation và chính sách loại bỏ
+## 16. Deprecation and Removal Policies
 
-Khi API cần thay thế, không nên xóa ngay.
+When an API needs replacement, do not delete it immediately.
 
-Một vòng đời thường gồm:
+A typical lifecycle includes:
 
-1. Introduce API mới.
-2. Giữ API cũ hoạt động.
-3. Đánh dấu API cũ deprecated.
-4. Cung cấp migration guide.
-5. Theo dõi việc sử dụng API cũ.
-6. Thông báo phiên bản dự kiến loại bỏ.
-7. Xóa trong major release hoặc thời điểm đã công bố.
+1. Introduce the new API.
+2. Keep the old API working.
+3. Mark the old API deprecated.
+4. Provide a migration guide.
+5. Monitor usage of the old API.
+6. Announce the target removal version or date.
+7. Remove in a major release or at the announced time.
 
 ### 16.1 Deprecation metadata
 
@@ -628,111 +628,111 @@ public Result compileLegacy(Source source) {
 }
 ~~~
 
-Annotation giúp compiler cảnh báo nhưng không thay thế tài liệu migration.
+Annotations help compilers emit warnings, but do not replace migration documentation.
 
 ### 16.2 Sunset policy
 
-Với API service, có thể công bố ngày sunset, ngày ngừng nhận traffic và cách chuyển endpoint.
+For API services, a sunset date, traffic cutoff date, and endpoint migration instructions can be published.
 
 ### 16.3 Usage telemetry
 
-Theo dõi API cũ được gọi bởi consumer nào, nhưng phải tôn trọng privacy và không thu thập dữ liệu không cần thiết.
+Track which consumers call deprecated APIs, while respecting privacy and avoiding unnecessary data collection.
 
-### 16.4 Consumer không thể nâng cấp
+### 16.4 Consumers unable to upgrade
 
-Một số consumer bên ngoài có vòng đời triển khai dài. Cần cân nhắc adapter, compatibility endpoint hoặc thời gian hỗ trợ phù hợp.
+Some external consumers have long deployment cycles. Consider adapters, compatibility endpoints, or appropriate support windows.
 
-## 17. Migration dữ liệu và API
+## 17. Data and API Migration
 
-Khi contract thay đổi, dữ liệu cũ có thể cần được chuyển đổi.
+When a contract changes, existing data may need conversion.
 
 ### 17.1 Read-time migration
 
-Reader chuyển đổi dữ liệu cũ khi đọc. Ưu điểm là không cần rewrite toàn bộ ngay; nhược điểm là logic compatibility tồn tại lâu trong runtime.
+Readers transform old data when reading it. Advantage: no need to rewrite everything immediately; disadvantage: compatibility logic persists long-term in the runtime.
 
 ### 17.2 Write-time migration
 
-Writer ghi theo schema mới, có thể dual-write trong giai đoạn chuyển tiếp. Cần bảo đảm hai dạng dữ liệu nhất quán.
+Writers write in the new schema, optionally dual-writing during transition. Ensure both data forms remain consistent.
 
 ### 17.3 Offline migration
 
-Chạy job chuyển toàn bộ dữ liệu trước khi deploy consumer mới. Cần backup, checkpoint, validation và khả năng resume.
+Run a job to convert all data before deploying new consumers. Requires backups, checkpoints, validation, and resumability.
 
 ### 17.4 Expand-contract
 
-Mở rộng schema trước, chuyển producer/consumer, quan sát, rồi mới xóa field cũ.
+Expand the schema first, migrate producers/consumers, observe, and only then remove old fields.
 
-### 17.5 Migration phải có version
+### 17.5 Migrations must be versioned
 
-Migration nên xác định version nguồn, version đích, cách chuyển đổi, cách xử lý dữ liệu không hợp lệ và tính idempotent khi chạy lại.
+Migrations should specify source version, target version, transformation logic, invalid-data handling, and idempotency on re-runs.
 
-### 17.6 Không mất dữ liệu không biết
+### 17.6 Do not lose unknown data
 
-Nếu reader cũ đọc và ghi lại payload có field mới, nó có thể làm mất field mà nó không hiểu. Với pipeline read-modify-write, cần giữ unknown fields hoặc tránh ghi đè toàn bộ object.
+If an older reader reads and re-writes a payload containing new fields, it may drop fields it does not understand. In read-modify-write pipelines, preserve unknown fields or avoid overwriting the whole object.
 
-## 18. Contract testing
+## 18. Contract Testing
 
-Contract test kiểm tra provider và consumer có thống nhất về hợp đồng.
+Contract tests verify that providers and consumers agree on the contract.
 
-### 18.1 Provider contract test
+### 18.1 Provider contract tests
 
-Kiểm tra provider chấp nhận request hợp lệ, từ chối request sai theo error contract, trả field và kiểu đúng, giữ semantics/status code và tuân thủ authentication/authorization.
+Verify that the provider accepts valid requests, rejects invalid requests per the error contract, returns the right fields and types, preserves semantics/status codes, and enforces authentication/authorization.
 
-### 18.2 Consumer contract test
+### 18.2 Consumer contract tests
 
-Consumer xác định những behavior nó thực sự cần từ provider. Test có thể dùng mock server hoặc contract artifact để kiểm tra assumption.
+The consumer specifies the behaviors it actually needs from the provider. Tests can use a mock server or contract artifacts to verify assumptions.
 
 ### 18.3 Consumer-driven contract testing
 
-Consumer công bố expectation. Provider chạy các expectation đó trong pipeline để xác nhận thay đổi không phá consumer đã đăng ký.
+Consumers publish expectations. Providers run those expectations in their pipeline to confirm changes do not break registered consumers.
 
-### 18.4 Schema compatibility check
+### 18.4 Schema compatibility checks
 
-Có thể so schema mới với schema cũ bằng compatibility checker của format hoặc registry. Cần chọn policy backward, forward hoặc full phù hợp.
+Compare a new schema against an old schema using the format's or registry's compatibility checker. Choose the appropriate backward, forward, or full policy.
 
 ### 18.5 Golden fixtures
 
-Lưu request/response hoặc serialized payload đại diện để kiểm tra reader mới vẫn đọc được dữ liệu đã phát hành trước đó.
+Store representative requests/responses or serialized payloads to verify newer readers still parse previously released data.
 
-### 18.6 Integration test
+### 18.6 Integration tests
 
-Chạy provider và consumer thực tế với phiên bản được hỗ trợ, thay vì chỉ test hai bên riêng lẻ.
+Run real providers and consumers at supported versions instead of testing only in isolation.
 
 ### 18.7 Test semantics
 
-Schema checker không phát hiện mọi thay đổi semantics. Cần test đơn vị, rounding, ordering, state transitions, error handling và side effects.
+Schema checkers do not catch all semantic changes. Test units, rounding, ordering, state transitions, error handling, and side effects.
 
-## 19. Compatibility matrix và quản lý phiên bản
+## 19. Compatibility Matrices and Version Management
 
-Một sản phẩm có thể có nhiều phiên bản provider và consumer cùng tồn tại.
+A product may have multiple provider and consumer versions coexisting.
 
-| Provider | Consumer | Kết quả |
+| Provider | Consumer | Result |
 |---|---|---|
 | API v1 | Client v1 | Supported |
-| API v2 | Client v1 | Supported qua compatibility layer |
+| API v2 | Client v1 | Supported via compatibility layer |
 | API v2 | Client v2 | Native |
 | API v3 | Client v1 | Unsupported |
-| API v3 | Client v2 | Cần kiểm tra policy |
+| API v3 | Client v2 | Requires policy check |
 
-### 19.1 Ma trận được công bố
+### 19.1 Published matrix
 
-Nêu rõ version nào được hỗ trợ và trong thời gian nào. Không để consumer phải thử ngẫu nhiên.
+State clearly which versions are supported and for how long. Do not force consumers into trial-and-error.
 
-### 19.2 N-1 hoặc N-2 support
+### 19.2 N-1 or N-2 support
 
-Một số hệ thống hỗ trợ phiên bản hiện tại và một hoặc hai phiên bản trước. Chính sách cần dựa trên khả năng vận hành và vòng đời consumer.
+Some systems support the current version plus one or two prior versions. Policies should reflect operational capacity and consumer lifecycles.
 
-### 19.3 Compatibility layer
+### 19.3 Compatibility layers
 
-Adapter có thể chuyển request cũ sang API mới hoặc chuyển response mới về format cũ.
+Adapters can translate old requests to new APIs or translate new responses back to old formats.
 
-### 19.4 Chi phí duy trì
+### 19.4 Maintenance cost
 
-Mỗi compatibility path làm tăng code, test và support burden. Nên đặt thời hạn loại bỏ và metrics để biết khi nào có thể kết thúc.
+Every compatibility path increases code, testing, and support burden. Set retirement deadlines and track metrics to know when it can end.
 
-## 20. Rollout an toàn khi thay đổi contract
+## 20. Safe Rollout of Contract Changes
 
-Một thay đổi API nên được triển khai theo thứ tự giảm rủi ro.
+API changes should be rolled out in an order that minimizes risk.
 
 ~~~text
 Prepare:
@@ -753,49 +753,49 @@ Contract:
 
 ### 20.1 Consumer-first rollout
 
-Khi provider bắt đầu gửi field mới, consumer phải có khả năng xử lý nó hoặc bỏ qua an toàn. Vì vậy, thường triển khai consumer tương thích trước.
+When a provider begins sending a new field, consumers must be able to handle or safely ignore it. Hence, deploy compatible consumers first.
 
 ### 20.2 Provider dual support
 
-Provider có thể tạm thời chấp nhận request cũ và mới. Nếu response cũng thay đổi, có thể negotiate version hoặc content type.
+Providers can temporarily accept both old and new requests. If responses also change, negotiate version or content type.
 
 ### 20.3 Canary
 
-Triển khai với một nhóm consumer nhỏ, quan sát lỗi parse, validation và behavior trước khi mở rộng.
+Roll out to a small group of consumers, monitoring parse errors, validation errors, and behavior before expanding.
 
 ### 20.4 Rollback
 
-Rollback application không tự động rollback schema hoặc dữ liệu đã migrate. Cần bảo đảm phiên bản cũ vẫn có thể đọc trạng thái dữ liệu hiện tại trong giai đoạn rollback.
+Rolling back an application does not automatically roll back migrated schemas or data. Ensure the previous version can still read current data state during the rollback window.
 
-### 20.5 Feature flag
+### 20.5 Feature flags
 
-Feature flag có thể bật hành vi mới theo consumer hoặc tenant. Cần ghi nhận flag state vì nó ảnh hưởng semantics.
+Feature flags can toggle new behavior per consumer or tenant. Record flag states because they affect semantics.
 
-## 21. Contract trong plugin và extension API
+## 21. Contracts in Plugin and Extension APIs
 
-Plugin API là hợp đồng giữa framework host và extension.
+A plugin API is a contract between a framework host and extensions.
 
-Contract nên quy định interface và type public, plugin ID/API version, capability cung cấp/yêu cầu, lifecycle initialize/activate/dispose, thread safety, cancellation và timeout, error isolation, configuration schema và quyền truy cập.
+The contract should specify public interfaces and types, plugin ID/API version, provided/required capabilities, initialize/activate/dispose lifecycles, thread safety, cancellation and timeouts, error isolation, configuration schemas, and access permissions.
 
 ### 21.1 Binary compatibility
 
-Trong Java, thay đổi method signature, constructor, visibility hoặc superclass có thể khiến plugin đã biên dịch không chạy.
+In Java, changing method signatures, constructors, visibility, or superclasses can prevent already-compiled plugins from running.
 
 ### 21.2 Class loading
 
-Plugin có thể dùng dependency khác version. Class loader strategy và package ownership cần được công bố.
+Plugins may use different dependency versions. Class-loading strategies and package ownership must be published.
 
 ### 21.3 Capability negotiation
 
-Host có thể công bố capability như semantic-model-v2 hoặc cancellation-support. Plugin kiểm tra capability trước khi dùng tính năng.
+The host can advertise capabilities such as `semantic-model-v2` or `cancellation-support`. Plugins check capabilities before using features.
 
 ### 21.4 Lifecycle compatibility
 
-Nếu host đổi thời điểm gọi dispose hoặc bắt đầu chạy callback song song, plugin có thể lỗi dù method signatures không đổi. Lifecycle là một phần của behavior contract.
+If the host changes when `dispose` is called or begins running callbacks in parallel, plugins can fail even when method signatures remain unchanged. Lifecycle is part of the behavioral contract.
 
-## 22. Contract trong event và message
+## 22. Contracts in Events and Messages
 
-Event là dữ liệu được phát ra để consumer xử lý độc lập.
+Events are data emitted for consumers to process independently.
 
 ~~~json
 {
@@ -811,152 +811,152 @@ Event là dữ liệu được phát ra để consumer xử lý độc lập.
 }
 ~~~
 
-### 22.1 Event name
+### 22.1 Event names
 
-Event name nên mô tả sự kiện đã xảy ra, không phải lệnh yêu cầu thực hiện.
+Event names should describe an event that has occurred, not a command requesting an action.
 
-### 22.2 Immutable event
+### 22.2 Immutable events
 
-Event đã phát thường được xem là dữ liệu lịch sử. Không nên thay đổi ý nghĩa payload cũ sau khi consumer đã xử lý.
+Published events are generally treated as historical data. Do not alter the meaning of old payloads after consumers have processed them.
 
 ### 22.3 Schema evolution
 
-Consumer cần xử lý field mới và event version mới theo policy. Nếu thay đổi semantics lớn, có thể phát event type mới.
+Consumers must handle new fields and new event versions per policy. For major semantic changes, a new event type can be emitted.
 
-### 22.4 Ordering và delivery
+### 22.4 Ordering and delivery
 
-Contract cần nêu guarantee về ordering, at-least-once hoặc at-most-once, deduplication và replay.
+Contracts must state guarantees regarding ordering, at-least-once or at-most-once delivery, deduplication, and replay.
 
 ### 22.5 Event replay
 
-Consumer có thể nhận lại event cũ khi rebuild projection. Handler phải biết replay có được phép tạo side effect hay không.
+Consumers may re-receive old events when rebuilding projections. Handlers must know whether replay is allowed to produce side effects.
 
-## 23. Contract của configuration và persisted data
+## 23. Contracts for Configuration and Persisted Data
 
-Configuration và dữ liệu lưu trữ có vòng đời dài hơn một request.
+Configuration and stored data live longer than a single request.
 
-### 23.1 Configuration schema
+### 23.1 Configuration schemas
 
-Thêm required key có thể khiến project config cũ không còn load được. Nên có default, migration hoặc giai đoạn optional.
+Adding a required key can prevent old project configs from loading. Provide defaults, migrations, or an optional transition phase.
 
 ### 23.2 Persisted process state
 
-Process instance có thể tồn tại nhiều ngày hoặc nhiều tháng. Khi engine nâng cấp, state cũ cần được đọc hoặc migrate.
+Process instances may exist for days or months. When the engine upgrades, old state must be readable or migrated.
 
-### 23.3 Database schema
+### 23.3 Database schemas
 
-Thay đổi column, constraint hoặc index cần phối hợp với các phiên bản application đang chạy. Expand-contract cũng hữu ích với database migration.
+Changing columns, constraints, or indexes must coordinate with running application versions. Expand-contract is also useful for database migrations.
 
-### 23.4 Serialized AST hoặc IR
+### 23.4 Serialized AST or IR
 
-Nếu AST/IR được cache hoặc lưu ra file, schema của nó cần version. Không nên giả định cache được tạo bởi compiler version trước luôn đọc được.
+If AST/IR is cached or saved to files, its schema needs a version. Do not assume caches written by an earlier compiler version are always readable.
 
 ### 23.5 Cache compatibility
 
-Cache key cần chứa compiler, schema, plugin và configuration version có ảnh hưởng kết quả. Nếu không, dữ liệu cũ có thể được dùng với semantics mới.
+Cache keys must include compiler, schema, plugin, and configuration versions that affect results. Otherwise, stale data may be served under new semantics.
 
-## 24. Compatibility và security
+## 24. Compatibility and Security
 
-Giữ tương thích không có nghĩa phải giữ mọi behavior nguy hiểm.
+Preserving compatibility does not mean preserving dangerous behavior.
 
-### 24.1 Security fix
+### 24.1 Security fixes
 
-Một bản sửa bảo mật có thể từ chối input trước đây được chấp nhận. Đây là thay đổi behavior nhưng có thể cần thiết.
+A security fix may reject inputs previously accepted. This is a behavioral change, yet may be necessary.
 
 ### 24.2 Strict validation
 
-Siết validation có thể làm dữ liệu cũ không còn hợp lệ. Cần đánh giá mức độ rủi ro và cung cấp diagnostic/migration.
+Tightening validation can invalidate old data. Assess risk and provide diagnostics/migrations.
 
-### 24.3 Authentication change
+### 24.3 Authentication changes
 
-Đổi token format hoặc yêu cầu scope mới ảnh hưởng consumer. Cần hỗ trợ chuyển tiếp và thông báo trước khi thu hồi cơ chế cũ.
+Changing token formats or requiring new scopes affects consumers. Support a transition period and notify before revoking old mechanisms.
 
 ### 24.4 Authorization
 
-Thay đổi quyền có thể làm request trước đây thành công nay bị từ chối. Cần phân biệt breaking change có chủ ý với regression.
+Permission changes can cause previously succeeding requests to be rejected. Distinguish intentional breaking changes from regressions.
 
-### 24.5 Không giữ backdoor vì compatibility
+### 24.5 Do not keep backdoors for compatibility
 
-Không nên duy trì cơ chế xác thực yếu chỉ để hỗ trợ client cũ không còn được quản lý. Dùng sunset plan và migration an toàn.
+Do not maintain weak authentication mechanisms solely to support unmanaged legacy clients. Use sunset plans and secure migrations.
 
-## 25. Những sai lầm thường gặp
+## 25. Common Mistakes
 
-### Chỉ kiểm tra method signature
+### Checking only method signatures
 
-API vẫn compile nhưng semantics, ordering hoặc error behavior đã đổi.
+APIs still compile, yet semantics, ordering, or error behavior have changed.
 
-**Cách khắc phục:** xem contract ở cả cấu trúc, behavior và semantics.
+**How to fix:** treat contracts as covering structure, behavior, and semantics.
 
-### Xóa field ngay khi provider không dùng
+### Removing a field as soon as the provider stops using it
 
-Consumer bên ngoài vẫn có thể phụ thuộc field.
+External consumers may still depend on the field.
 
-**Cách khắc phục:** deprecate, dual-read/dual-write, quan sát và loại bỏ theo thời hạn.
+**How to fix:** deprecate, dual-read/dual-write, monitor, and remove after a deadline.
 
-### Thêm enum value mà không chuẩn bị consumer
+### Adding an enum value without preparing consumers
 
-Consumer dùng exhaustive switch có thể lỗi.
+Consumers using exhaustive switches may fail.
 
-**Cách khắc phục:** unknown-value handling hoặc nâng cấp consumer trước.
+**How to fix:** handle unknown values or upgrade consumers first.
 
-### Đổi đơn vị nhưng giữ tên field
+### Changing units while keeping the field name
 
-Payload parse được nhưng tính toán sai.
+Payloads parse, yet calculations are wrong.
 
-**Cách khắc phục:** field mới, unit metadata và migration.
+**How to fix:** introduce a new field, unit metadata, and a migration.
 
-### Cho rằng JSON luôn forward-compatible
+### Assuming JSON is always forward-compatible
 
-Strict schema hoặc deserializer có thể từ chối field lạ.
+Strict schemas or deserializers may reject unknown fields.
 
-**Cách khắc phục:** test parser và policy unknown fields của từng consumer.
+**How to fix:** test each consumer's parser and unknown-field policy.
 
-### Không version hóa persisted data
+### Not versioning persisted data
 
-Engine mới có thể đọc sai process state hoặc cache cũ.
+Newer engines may misread old process state or caches.
 
-**Cách khắc phục:** schema version, reader compatibility và migration.
+**How to fix:** schema versions, reader compatibility, and migrations.
 
-### Không kiểm tra consumer thực tế
+### Not checking real consumers
 
-Provider team không biết những consumer nào đang dùng API cũ.
+The provider team does not know which consumers use older APIs.
 
-**Cách khắc phục:** consumer inventory, contract tests và usage telemetry.
+**How to fix:** consumer inventories, contract tests, and usage telemetry.
 
-### Rollback application nhưng quên dữ liệu
+### Rolling back the application while forgetting data
 
-Phiên bản cũ không đọc được schema đã migrate.
+Older versions cannot read migrated schemas.
 
-**Cách khắc phục:** thiết kế rollout sao cho old reader tiếp tục đọc được trong rollback window.
+**How to fix:** design rollouts so older readers remain able to read during the rollback window.
 
-### Duy trì compatibility vô thời hạn
+### Maintaining compatibility indefinitely
 
-Adapter và nhánh cũ làm tăng chi phí và bề mặt lỗi.
+Adapters and legacy branches increase maintenance costs and bug surface area.
 
-**Cách khắc phục:** công bố support window, theo dõi usage và xóa theo kế hoạch.
+**How to fix:** publish support windows, monitor usage, and remove on schedule.
 
-## 26. Quy trình thay đổi một contract
+## 26. Workflow for Changing a Contract
 
-Khi cần thay đổi DSL API hoặc data schema, có thể thực hiện:
+When a DSL API or data schema must change:
 
-1. **Xác định contract:** API, schema, event, plugin, configuration hay persisted state.
-2. **Liệt kê consumer:** service, plugin, editor, build tool và phiên bản đang sử dụng.
-3. **Mô tả thay đổi:** field, type, semantics, behavior hoặc error.
-4. **Phân tích chiều tương thích:** backward, forward hoặc full.
-5. **Kiểm tra tác động:** parser, generated code, database, cache và event replay.
-6. **Chọn chiến lược:** optional field, alias, overload, adapter, version endpoint hoặc migration.
-7. **Cập nhật consumer:** chấp nhận dạng cũ và mới trước khi provider chuyển đổi.
-8. **Cập nhật provider:** dual support hoặc phát contract mới.
-9. **Kiểm thử:** schema checker, provider/consumer contract, golden fixtures và integration.
-10. **Triển khai canary:** quan sát error rate và legacy usage.
-11. **Migrate dữ liệu:** backfill hoặc read-time migration khi cần.
-12. **Deprecate:** thông báo và theo dõi consumer còn dùng dạng cũ.
-13. **Contract:** loại bỏ dạng cũ sau support window.
-14. **Ghi nhận version:** cập nhật tài liệu, compatibility matrix và migration guide.
+1. **Identify the contract:** API, schema, event, plugin, configuration, or persisted state.
+2. **Inventory consumers:** services, plugins, editors, build tools, and versions in use.
+3. **Describe the change:** fields, types, semantics, behavior, or errors.
+4. **Analyze compatibility direction:** backward, forward, or full.
+5. **Check impact:** parsers, generated code, databases, caches, and event replay.
+6. **Select strategy:** optional fields, aliases, overloads, adapters, versioned endpoints, or migrations.
+7. **Update consumers:** accept old and new forms before the provider switches.
+8. **Update provider:** dual support or publish the new contract.
+9. **Test:** schema checkers, provider/consumer contracts, golden fixtures, and integration.
+10. **Canary rollout:** monitor error rates and legacy usage.
+11. **Migrate data:** backfill or read-time migration as needed.
+12. **Deprecate:** announce and monitor remaining consumers using the legacy form.
+13. **Contract:** remove the legacy form after the support window.
+14. **Document versions:** update documentation, compatibility matrix, and migration guides.
 
-## 27. Ví dụ tổng hợp: đổi CompilationResult
+## 27. Comprehensive Example: Changing CompilationResult
 
-Giả sử compiler v1 trả:
+Suppose compiler v1 returns:
 
 ~~~json
 {
@@ -968,11 +968,11 @@ Giả sử compiler v1 trả:
 }
 ~~~
 
-Consumer gồm IDE plugin, CLI và build service.
+Consumers include an IDE plugin, a CLI, and a build service.
 
-### 27.1 Nhu cầu thay đổi
+### 27.1 Change requirement
 
-Compiler muốn bổ sung warnings, diagnostics có source range và artifact metadata:
+The compiler wants to add warnings, diagnostics with source ranges, and artifact metadata:
 
 ~~~json
 {
@@ -991,47 +991,47 @@ Compiler muốn bổ sung warnings, diagnostics có source range và artifact me
 
 ### 27.2 Expand
 
-Provider thêm warnings, diagnostics và artifacts như field optional. Trong thời gian chuyển đổi, vẫn trả generatedFiles để consumer cũ tiếp tục hoạt động.
+The provider adds `warnings`, `diagnostics`, and `artifacts` as optional fields. During transition, it continues returning `generatedFiles` so older consumers keep working.
 
-Consumer mới được triển khai để đọc artifacts và fallback sang generatedFiles nếu cần.
+Newer consumers are deployed to read `artifacts` and fall back to `generatedFiles` if needed.
 
 ### 27.3 Migrate
 
-IDE plugin, CLI và build service lần lượt chuyển sang artifacts. Contract test chạy với payload cũ và mới.
+The IDE plugin, CLI, and build service switch to `artifacts` one by one. Contract tests run against both old and new payloads.
 
 ### 27.4 Observe
 
-Provider theo dõi consumer version và số lần truy cập đường compatibility cũ. Nếu còn consumer dùng generatedFiles, chưa xóa field.
+The provider monitors consumer versions and traffic hitting the legacy compatibility path. As long as consumers still use `generatedFiles`, the field is not removed.
 
 ### 27.5 Contract
 
-Sau support window đã công bố, provider có thể loại bỏ generatedFiles trong một major API version mới. Consumer cũ phải nâng cấp hoặc dùng adapter tương thích.
+After the published support window, the provider can remove `generatedFiles` in a new major API version. Older consumers must upgrade or use a compatibility adapter.
 
 ### 27.6 Semantic compatibility
 
-Trong quá trình đổi, cần bảo đảm success vẫn có cùng ý nghĩa, errors không bị mất, thứ tự diagnostics được xác định và artifact path vẫn có quy tắc tương đối/tuyệt đối rõ ràng. Chỉ thêm field không đủ để chứng minh tương thích.
+During the change, ensure `success` retains the same meaning, `errors` are not lost, diagnostic ordering is deterministic, and artifact paths follow clear relative/absolute rules. Simply adding fields is insufficient to prove compatibility.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Review Questions
 
-1. Hợp đồng API và dữ liệu bao gồm những gì ngoài method signature?
-2. Phân biệt producer/provider và consumer/client.
-3. Structural, semantic và behavioral compatibility khác nhau như thế nào?
-4. Backward, forward và full compatibility mô tả những chiều nào?
-5. Vì sao thêm một field có thể vẫn phá consumer?
-6. Optional, nullable và default khác nhau như thế nào?
-7. Expand-and-contract giúp đổi tên field ra sao?
-8. Vì sao đổi kiểu dữ liệu thường cần field mới hoặc migration?
-9. Consumer nên xử lý enum value chưa biết như thế nào?
-10. JSON, Protobuf và Avro có quy tắc schema evolution khác nhau ra sao?
-11. Overload và default method có thể giúp duy trì API Java như thế nào?
-12. Error code ổn định quan trọng hơn message văn bản ở điểm nào?
-13. SemVer, API version và schema version khác nhau ra sao?
-14. Deprecation window cần thông tin gì?
-15. Consumer-driven contract test kiểm tra điều gì?
-16. Vì sao schema checker không phát hiện mọi thay đổi semantics?
-17. Rollout consumer-first và provider dual support giảm rủi ro thế nào?
-18. Persisted process state và cache cần được version hóa vì sao?
-19. Security fix có thể tạo breaking behavior như thế nào?
-20. Những bước nào cần hoàn tất trước khi xóa một field deprecated?
+1. What do API and data contracts include beyond method signatures?
+2. Distinguish producer/provider and consumer/client.
+3. How do structural, semantic, and behavioral compatibility differ?
+4. Which directions do backward, forward, and full compatibility describe?
+5. Why can adding a field still break a consumer?
+6. How do optional, nullable, and default differ?
+7. How does expand-and-contract assist with renaming fields?
+8. Why does changing a data type usually require a new field or migration?
+9. How should consumers handle unknown enum values?
+10. How do schema evolution rules differ among JSON, Protobuf, and Avro?
+11. How can overloads and default methods help maintain Java APIs?
+12. Why are stable error codes more important than human-readable message text?
+13. How do SemVer, API versions, and schema versions differ?
+14. What information does a deprecation window require?
+15. What do consumer-driven contract tests verify?
+16. Why do schema checkers fail to catch every semantic change?
+17. How do consumer-first rollouts and provider dual support reduce risk?
+18. Why must persisted process state and caches be versioned?
+19. How can a security fix introduce breaking behavior?
+20. What steps must be completed before removing a deprecated field?
 
-Tương thích hợp đồng giúp các thành phần DSL phát triển độc lập mà vẫn giao tiếp đúng. Khi contract mô tả cả cấu trúc lẫn semantics, thay đổi được phân loại theo chiều tương thích, consumer được nâng cấp có kế hoạch và dữ liệu được version hóa, hệ thống có thể tiến hóa mà không làm gián đoạn các tích hợp đang hoạt động.
+Contract compatibility allows DSL components to evolve independently while continuing to communicate accurately. When contracts describe both structure and semantics, changes are classified by compatibility direction, consumers are upgraded methodically, and data is versioned, systems can evolve without disrupting active integrations.

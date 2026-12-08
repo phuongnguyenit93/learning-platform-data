@@ -1,112 +1,112 @@
-# Phân biệt Bounded Context với miền con, mô-đun và dịch vụ triển khai
+# Distinguishing Bounded Context from Subdomain, Module, and Deployable Service
 
-Khi thiết kế một hệ thống theo Domain-Driven Design (DDD), đội phát triển thường dùng nhiều loại ranh giới: miền con (*subdomain*), ngữ cảnh giới hạn (*Bounded Context*), mô-đun mã nguồn (*module*) và dịch vụ có thể triển khai độc lập (*deployable service*). Các ranh giới này có thể được tổ chức trùng nhau, nhưng chúng trả lời những câu hỏi khác nhau.
+When designing a system with Domain-Driven Design (DDD), development teams often work with multiple types of boundaries: *subdomain*, *Bounded Context*, source code *module*, and *deployable service*. These boundaries may overlap in organization, yet they answer different questions.
 
-Nếu xem chúng là một, đội phát triển dễ chia hệ thống theo cấu trúc tổ chức hoặc công nghệ trước khi hiểu nghiệp vụ. Chẳng hạn, một nhóm có thể tạo một microservice cho mỗi bảng dữ liệu, gọi mỗi nhóm chức năng là một subdomain, hoặc giả định rằng hai phần mềm chạy trong cùng một tiến trình phải dùng chung một mô hình domain. Những quyết định như vậy thường làm ranh giới nghiệp vụ trở nên mơ hồ.
+If treated as the same thing, teams easily divide the system along organizational or technological lines before understanding the business domain. For example, a team might create one microservice per database table, call every feature group a subdomain, or assume that two pieces of software running in the same process must share a single domain model. Such decisions often blur business boundaries.
 
-DDD giúp phân biệt các khái niệm theo mục đích:
+DDD distinguishes these concepts by purpose:
 
-- **Domain và subdomain** mô tả bài toán nghiệp vụ và cách chia bài toán thành những lĩnh vực nhỏ hơn.
-- **Bounded Context** xác định phạm vi mà một mô hình domain và ngôn ngữ chung có ý nghĩa nhất quán.
-- **Module** tổ chức mã nguồn và kiểm soát sự phụ thuộc bên trong giải pháp.
-- **Deployable service** xác định đơn vị phần mềm được đóng gói, triển khai và vận hành như một tiến trình hoặc dịch vụ độc lập.
+- **Domain and subdomain** describe the business problem and how it is broken down into smaller areas.
+- **Bounded Context** defines the scope within which a domain model and ubiquitous language have consistent meaning.
+- **Module** organizes source code and controls dependencies inside a solution.
+- **Deployable service** defines the unit of software packaged, deployed, and operated as an independent process or service.
 
-Sau bài học này, bạn có thể giải thích mỗi ranh giới thuộc về góc nhìn nào, nhận diện mối quan hệ giữa chúng và chọn cách ánh xạ phù hợp cho một hệ thống cụ thể.
+After this lesson, you will be able to explain which perspective each boundary belongs to, recognize the relationships among them, and choose an appropriate mapping for a specific system.
 
-## 1. Bốn khái niệm, bốn câu hỏi khác nhau
+## 1. Four Concepts, Four Different Questions
 
-Hãy bắt đầu bằng bốn câu hỏi:
+Let us start with four questions:
 
-1. **Subdomain:** Doanh nghiệp cần thực hiện năng lực nghiệp vụ nào để hoạt động?
-2. **Bounded Context:** Trong phạm vi nào các thuật ngữ và mô hình cần giữ một ý nghĩa thống nhất?
-3. **Module:** Mã nguồn được chia thành những phần nào để mỗi phần có trách nhiệm rõ và hạn chế phụ thuộc không mong muốn?
-4. **Deployable service:** Phần mềm nào được đóng gói, phát hành, mở rộng và vận hành như một đơn vị riêng?
+1. **Subdomain:** What business capabilities does the enterprise need to perform in order to operate?
+2. **Bounded Context:** Within what scope must terms and models maintain a unified meaning?
+3. **Module:** How is source code divided so each part has clear responsibilities and limits unwanted dependencies?
+4. **Deployable service:** What software is packaged, released, scaled, and operated as a separate unit?
 
-| Khái niệm | Thuộc góc nhìn | Ranh giới bảo vệ điều gì? | Ví dụ |
+| Concept | Perspective | What Does the Boundary Protect? | Example |
 |---|---|---|---|
-| Subdomain (Miền con) | Phân tích nghiệp vụ | Một phần bài toán hoặc năng lực nghiệp vụ | Quản lý danh mục, bán hàng, thanh toán, thực hiện giao hàng |
-| Bounded Context | Mô hình hóa domain | Tính nhất quán của mô hình và ngôn ngữ chung | Sales Context có định nghĩa riêng về Order |
-| Module (Mô-đun) | Tổ chức mã nguồn | Tính đóng gói, trách nhiệm và phụ thuộc giữa các phần code | Java module hoặc package `sales` |
-| Deployable service | Kiến trúc triển khai và vận hành | Đơn vị phát hành, chạy, mở rộng và giám sát | Ứng dụng `sales-service` được triển khai độc lập |
+| Subdomain | Business analysis | A portion of the problem or business capability | Catalog management, sales, payment, fulfillment |
+| Bounded Context | Domain modeling | Consistency of model and ubiquitous language | Sales Context has its own definition of Order |
+| Module | Source code organization | Encapsulation, responsibility, and dependencies between code parts | Java module or package `sales` |
+| Deployable service | Deployment and operations architecture | Unit of release, execution, scaling, and monitoring | Independently deployed `sales-service` application |
 
-Các ranh giới này có thể liên hệ với nhau. Một subdomain có thể được mô hình hóa bằng một Bounded Context; Bounded Context đó có thể được triển khai thành một module; module có thể nằm trong một deployable service. Đây là một cách ánh xạ thường gặp, không phải quy tắc bắt buộc.
+These boundaries can relate to one another. A subdomain can be modeled by one Bounded Context; that Bounded Context can be implemented as a module; that module can reside inside one deployable service. This is a common mapping, not a mandatory rule.
 
-## 2. Domain và subdomain: chia bài toán nghiệp vụ
+## 2. Domain and Subdomain: Dividing the Business Problem
 
-### Domain là gì?
+### What Is a Domain?
 
-*Domain* là lĩnh vực nghiệp vụ mà tổ chức đang hoạt động hoặc phần vấn đề mà phần mềm cần hỗ trợ. Ví dụ, với một doanh nghiệp thương mại điện tử, domain có thể bao gồm việc giới thiệu hàng hóa, tiếp nhận đơn mua, thu tiền, quản lý tồn kho và giao hàng.
+A *Domain* is the business sphere in which an organization operates or the problem area that software needs to support. For example, for an e-commerce company, the domain might cover showcasing goods, accepting purchase orders, collecting payments, managing inventory, and delivering orders.
 
-Domain không phải tên của một ứng dụng, một cơ sở dữ liệu hay một nhóm microservice. Nó mô tả thế giới nghiệp vụ mà đội phát triển cần hiểu. Khi domain được làm rõ, đội có thể xác định các năng lực, quy tắc và thuật ngữ quan trọng.
+Domain is not the name of an application, a database, or a group of microservices. It describes the business world the development team needs to understand. Once the domain is clarified, the team can identify key capabilities, rules, and terms.
 
-### Subdomain là gì?
+### What Is a Subdomain?
 
-*Subdomain* là một phần của domain, thường được nhận diện theo một nhóm vấn đề hoặc năng lực nghiệp vụ có ý nghĩa riêng. Chia domain thành các subdomain giúp đội phát triển hiểu phạm vi công việc, ưu tiên đầu tư và nhận ra phần nào tạo ra giá trị khác biệt.
+A *Subdomain* is a part of the domain, typically identified around a group of problems or business capabilities with distinct meaning. Dividing a domain into subdomains helps the development team understand work scope, prioritize investment, and recognize which parts create differentiating value.
 
-Trong DDD, subdomain thường được phân thành ba nhóm:
+In DDD, subdomains are commonly classified into three groups:
 
-- **Core Subdomain (Miền con cốt lõi):** Năng lực tạo lợi thế cạnh tranh hoặc giá trị khác biệt quan trọng của doanh nghiệp. Đây thường là nơi cần đầu tư hiểu biết nghiệp vụ và mô hình hóa sâu.
-- **Supporting Subdomain (Miền con hỗ trợ):** Năng lực cần thiết để vận hành doanh nghiệp nhưng không phải yếu tố tạo khác biệt chính. Có thể phát triển nội bộ hoặc dùng giải pháp phù hợp với chi phí hợp lý.
-- **Generic Subdomain (Miền con tổng quát):** Năng lực phổ biến ở nhiều doanh nghiệp, chẳng hạn xác thực người dùng hoặc gửi email. Có thể cân nhắc mua, dùng dịch vụ có sẵn hoặc tái sử dụng giải pháp tiêu chuẩn.
+- **Core Subdomain:** Capabilities that create competitive advantage or critical differentiating value for the business. This is usually where deep domain understanding and modeling investment are needed.
+- **Supporting Subdomain:** Capabilities required to run the business but not the main differentiator. Can be built in-house or addressed with cost-effective suitable solutions.
+- **Generic Subdomain:** Capabilities common across many businesses, such as user authentication or sending emails. Buying, using off-the-shelf services, or reusing standard solutions can be considered.
 
-Phân loại này phụ thuộc chiến lược của từng doanh nghiệp. Ví dụ, thanh toán có thể là năng lực hỗ trợ trong một cửa hàng trực tuyến, nhưng lại là core subdomain đối với một công ty chuyên cung cấp nền tảng thanh toán. Không thể phân loại chỉ dựa vào tên chức năng.
+This classification depends on each business's strategy. For example, payment may be a supporting capability in an online store, yet a core subdomain for a company specializing in payment platforms. Classification cannot be based solely on feature names.
 
-### Ví dụ phân rã domain thương mại điện tử
+### Example E-Commerce Domain Decomposition
 
-| Subdomain minh họa | Năng lực nghiệp vụ | Vai trò có thể có |
+| Illustrative Subdomain | Business Capability | Possible Role |
 |---|---|---|
-| Product Catalog | Quản lý thông tin, thuộc tính và cách giới thiệu sản phẩm | Supporting |
-| Sales | Tiếp nhận đơn, áp dụng chính sách bán và quyết định chấp nhận đơn | Có thể là Core |
-| Payment | Thu tiền, ghi nhận giao dịch và hoàn tiền | Supporting hoặc Core tùy mô hình kinh doanh |
-| Inventory | Quản lý số lượng có thể bán và tồn kho | Có thể là Core nếu năng lực tối ưu tồn kho tạo lợi thế |
-| Fulfillment | Chuẩn bị hàng, điều phối kho và giao hàng | Supporting hoặc Core tùy cam kết dịch vụ |
-| Identity | Xác thực và quản lý danh tính người dùng | Thường là Generic |
+| Product Catalog | Manage product info, attributes, and presentation | Supporting |
+| Sales | Accept orders, apply sales policies, decide order acceptance | Possibly Core |
+| Payment | Collect funds, record transactions, and issue refunds | Supporting or Core depending on business model |
+| Inventory | Manage sellable quantities and stock | Possibly Core if inventory optimization creates an edge |
+| Fulfillment | Prepare goods, coordinate warehouses, and ship orders | Supporting or Core depending on service promises |
+| Identity | Authenticate and manage user identities | Usually Generic |
 
-Danh sách này là ví dụ phân tích nghiệp vụ. Nó chưa quyết định mỗi phần phải là một ứng dụng, một module hay một microservice. Đó là các quyết định thiết kế tiếp theo.
+This list is an example of business analysis. It does not yet decide whether each part must be an application, module, or microservice. Those are subsequent design decisions.
 
-## 3. Bounded Context: ranh giới của mô hình và ngôn ngữ
+## 3. Bounded Context: Boundary of Model and Language
 
-### Bounded Context là gì?
+### What Is a Bounded Context?
 
-*Bounded Context* là ranh giới mà bên trong đó một mô hình domain cụ thể được định nghĩa và sử dụng nhất quán. Các thuật ngữ, quy tắc và đối tượng trong mô hình có ý nghĩa rõ ràng trong phạm vi này. Khi ra ngoài ranh giới, cùng một từ có thể mang ý nghĩa khác hoặc cần được chuyển đổi sang mô hình khác.
+A *Bounded Context* is the boundary within which a specific domain model is defined and used consistently. Terms, rules, and objects in the model have clear meaning within this scope. Outside the boundary, the same word may carry another meaning or need to be translated into a different model.
 
-Ví dụ, từ `Product` có thể được hiểu khác nhau:
+For example, the word `Product` can be understood differently:
 
-- Trong **Product Catalog Context**, Product là mặt hàng được mô tả để khách tìm kiếm và xem thông tin.
-- Trong **Sales Context**, thông tin sản phẩm trên Order Line có thể là bản chụp tên, giá và thuộc tính đã chốt tại thời điểm mua.
-- Trong **Inventory Context**, hệ thống quan tâm đến đơn vị hàng hóa, mã SKU và số lượng tồn có thể bán.
+- In **Product Catalog Context**, Product is an item described for customers to search and view details.
+- In **Sales Context**, product info on an Order Line may be a snapshot of name, price, and attributes locked at purchase time.
+- In **Inventory Context**, the system cares about unit of goods, SKU code, and sellable stock quantity.
 
-Những cách hiểu này liên quan với nhau nhưng phục vụ các quy tắc khác nhau. Bounded Context giúp nhóm giữ mô hình phù hợp với trách nhiệm của mình thay vì cố tạo một lớp `Product` duy nhất cho mọi nhu cầu.
+These understandings relate to each other yet serve different rules. Bounded Context helps teams keep each model tailored to its responsibilities instead of trying to create one single `Product` class for every need.
 
-Một Bounded Context không đơn giản là một folder, một database schema hay một microservice. Nó là ranh giới ngữ nghĩa của mô hình. Mã nguồn, dữ liệu và dịch vụ có thể được tổ chức để hỗ trợ ranh giới đó, nhưng bản thân các thành phần kỹ thuật không tự định nghĩa ý nghĩa domain.
+A Bounded Context is not simply a folder, database schema, or microservice. It is the semantic boundary of a model. Source code, data, and services can be organized to support that boundary, but technical components themselves do not define domain meaning.
 
-### Subdomain và Bounded Context khác nhau thế nào?
+### How Do Subdomain and Bounded Context Differ?
 
-Hai khái niệm này thường được đặt cạnh nhau vì chúng có thể được ánh xạ với nhau, nhưng chúng xuất phát từ hai góc nhìn:
+These two concepts are often placed side by side because they can map to each other, yet they come from two perspectives:
 
-| Tiêu chí | Subdomain | Bounded Context |
+| Criterion | Subdomain | Bounded Context |
 |---|---|---|
-| Góc nhìn | Problem space (không gian vấn đề) | Solution/model space (không gian mô hình giải pháp) |
-| Mục đích | Hiểu và chia nhỏ domain nghiệp vụ | Xác định nơi mô hình và ngôn ngữ có hiệu lực |
-| Câu hỏi | Doanh nghiệp cần năng lực gì? | Mô hình nào được dùng nhất quán trong phạm vi nào? |
-| Cách nhận diện | Quy trình, năng lực, mục tiêu và quy tắc nghiệp vụ | Thuật ngữ, mô hình, trách nhiệm và ranh giới nhất quán |
-| Ví dụ | Sales là một subdomain | Sales Context là mô hình cụ thể dùng để xử lý bán hàng |
+| Perspective | Problem space | Solution/model space |
+| Purpose | Understand and decompose the business domain | Define where a model and language are valid |
+| Question | What capabilities does the business need? | Which model is used consistently within which scope? |
+| Identification | Business workflows, capabilities, goals, and rules | Consistent terms, models, responsibilities, and boundaries |
+| Example | Sales is a subdomain | Sales Context is the concrete model used to handle sales |
 
-Một subdomain thường là điểm khởi đầu tốt để tìm Bounded Context tương ứng. Tuy nhiên, không có quy tắc một subdomain luôn bằng đúng một Bounded Context. Một subdomain có thể cần nhiều context nếu các nhóm quy tắc hoặc mô hình trong đó khác nhau đáng kể. Ngược lại, một context có thể bao quát các năng lực liên quan nếu chúng thực sự dùng chung một mô hình và ngôn ngữ nhất quán.
+A subdomain is often a good starting point for finding a corresponding Bounded Context. However, there is no rule that one subdomain always equals exactly one Bounded Context. One subdomain may need multiple contexts if rule sets or models within it differ significantly. Conversely, one context can cover related capabilities if they truly share a consistent model and language.
 
-Ví dụ, năng lực bán hàng có thể được phân tích thành các phần như quản lý giỏ hàng, đặt hàng và chính sách khuyến mại. Nếu các phần này có thuật ngữ, quy tắc và vòng đời khác nhau, đội có thể cân nhắc các Bounded Context riêng. Nếu chúng cùng thuộc một mô hình bán hàng gắn kết, một Sales Context có thể là lựa chọn hợp lý. Quyết định cần dựa trên hiểu biết domain và chi phí duy trì ranh giới.
+For example, sales capability can be analyzed into parts like cart management, order placement, and promotion policies. If these parts have different terms, rules, and lifecycles, the team may consider separate Bounded Contexts. If they belong together under a cohesive sales model, a single Sales Context may be a reasonable choice. The decision should rest on domain understanding and boundary maintenance cost.
 
-### Bounded Context và Ubiquitous Language
+### Bounded Context and Ubiquitous Language
 
-Ngôn ngữ chung (*Ubiquitous Language*) là ngôn ngữ mà chuyên gia nghiệp vụ và đội phát triển cùng sử dụng trong một Bounded Context. Một thuật ngữ có định nghĩa rõ trong context đó; nó được dùng trong trao đổi, tài liệu, mô hình và mã nguồn.
+*Ubiquitous Language* is the language shared by domain experts and the development team within a Bounded Context. A term has a clear definition in that context; it is used in discussions, documentation, models, and source code.
 
-Khi một nhóm nói “Order đã được xác nhận”, các thành viên cần hiểu cùng một sự kiện và điều kiện. Nếu Sales dùng “Order” để chỉ cam kết mua bán nhưng Fulfillment dùng nó để chỉ yêu cầu lấy hàng, hai nhóm đang nói về hai mô hình khác nhau. Context boundary cho phép mỗi nhóm giữ cách hiểu phù hợp, còn cơ chế tích hợp sẽ chuyển thông tin giữa chúng.
+When a team says "The Order has been confirmed", members must understand the same event and conditions. If Sales uses "Order" for a purchase commitment while Fulfillment uses it for a picking request, the two teams are talking about two different models. Context boundaries allow each team to keep the appropriate understanding, while integration mechanisms translate information between them.
 
-## 4. Module: ranh giới tổ chức mã nguồn
+## 4. Module: Source Code Organization Boundary
 
-*Module* là một đơn vị tổ chức mã nguồn. Module gom các thành phần liên quan, cung cấp giao diện cần thiết và giới hạn cách các phần khác phụ thuộc vào nó. Tùy nền tảng, module có thể là Java module, Gradle subproject, package, assembly hoặc một cấu trúc tương tự.
+A *Module* is a unit of source code organization. Modules group related components, expose necessary interfaces, and restrict how other parts depend on them. Depending on the platform, a module may be a Java module, Gradle subproject, package, assembly, or similar structure.
 
-Ví dụ một ứng dụng Java có thể được tổ chức như sau:
+For example, a Java application might be organized as follows:
 
 ```text
 shop-app/
@@ -125,68 +125,68 @@ shop-app/
     Shipment.java
 ```
 
-Các thư mục trên có thể đại diện cho những module tương ứng với các Bounded Context. Module `sales` sở hữu mô hình Order của Sales; module `fulfillment` sở hữu mô hình Fulfillment Order và Shipment của Fulfillment.
+The folders above can represent modules corresponding to Bounded Contexts. The `sales` module owns Sales's Order model; the `fulfillment` module owns Fulfillment's Fulfillment Order and Shipment models.
 
-Module giúp thực thi ranh giới trong mã nguồn: kiểm soát dependency, giới hạn truy cập vào chi tiết nội bộ và xác định API mà module khác được phép sử dụng. Nhưng chỉ tạo package hoặc folder chưa đủ để có module boundary thực chất. Nếu mọi phần đều truy cập trực tiếp vào class nội bộ của nhau, ranh giới mới chỉ mang tính hình thức.
+Modules help enforce boundaries in source code: controlling dependencies, restricting access to internal details, and defining APIs other modules are allowed to use. However, simply creating packages or folders is not enough for real module boundaries. If every part directly accesses internal classes of other parts, boundaries are merely formal.
 
-### Module và Bounded Context khác nhau thế nào?
+### How Do Module and Bounded Context Differ?
 
-| Tiêu chí | Bounded Context | Module |
+| Criterion | Bounded Context | Module |
 |---|---|---|
-| Bản chất | Ranh giới ngữ nghĩa của mô hình domain | Ranh giới tổ chức và đóng gói mã nguồn |
-| Mục tiêu | Bảo vệ ý nghĩa của thuật ngữ và quy tắc | Quản lý cấu trúc code và dependency |
-| Có thể tồn tại không có code? | Có thể được xác định trong phân tích và thiết kế trước khi triển khai | Thường được hiện thực bằng cấu trúc mã nguồn hoặc artifact |
-| Có cần triển khai riêng? | Không | Không |
-| Ví dụ | Sales Context có mô hình Order riêng | Java module `sales` chứa mã nguồn của Sales |
+| Nature | Semantic boundary of a domain model | Code organization and packaging boundary |
+| Goal | Protect meaning of terms and rules | Manage code structure and dependencies |
+| Can it exist without code? | Can be identified during analysis and design before implementation | Usually realized through source structure or artifacts |
+| Needs separate deployment? | No | No |
+| Example | Sales Context has its own Order model | Java module `sales` holds Sales source code |
 
-Một Bounded Context có thể được hiện thực bằng một module lớn, hoặc nhiều module kỹ thuật bên trong. Ví dụ, Sales Context có thể chia thành `sales-domain`, `sales-application` và `sales-adapter` nhưng vẫn dùng chung một ngôn ngữ và mô hình Sales. Việc chia module theo lớp kiến trúc không tự tạo ra ba Bounded Context.
+A Bounded Context can be implemented as one large module, or multiple internal technical modules. For instance, Sales Context might be split into `sales-domain`, `sales-application`, and `sales-adapter` while still sharing one Sales language and model. Dividing modules by architectural layer does not automatically create three Bounded Contexts.
 
-Ngược lại, một module kỹ thuật cũng có thể chứa mã của nhiều context nếu tổ chức chọn cách đóng gói như vậy. Điều đó đòi hỏi ranh giới mô hình vẫn rõ, các thành phần không dùng nhầm kiểu dữ liệu hoặc quy tắc của context khác.
+Conversely, a technical module can contain code for multiple contexts if the organization chooses that packaging. That requires keeping model boundaries clear so components do not accidentally use data types or rules from another context.
 
-## 5. Deployable service: ranh giới triển khai và vận hành
+## 5. Deployable Service: Deployment and Operations Boundary
 
-Trong bài này, *service* có nghĩa là một đơn vị phần mềm có thể đóng gói, triển khai và vận hành độc lập, thường chạy như một tiến trình hoặc nhóm tiến trình. Ví dụ: `sales-service`, `payment-service` hoặc `fulfillment-service`.
+In this lesson, *service* means a unit of software that can be packaged, deployed, and operated independently, usually running as a process or group of processes. Examples: `sales-service`, `payment-service`, or `fulfillment-service`.
 
-Một deployable service có thể có:
+A deployable service can have:
 
-- Artifact và quy trình phát hành riêng.
-- Cấu hình, tài nguyên và cơ chế mở rộng riêng.
-- Endpoint hoặc kênh giao tiếp để thành phần khác sử dụng.
-- Giám sát, log, cảnh báo và chính sách vận hành riêng.
+- Its own artifact and release pipeline.
+- Dedicated configuration, resources, and scaling mechanisms.
+- Endpoints or communication channels for other components to use.
+- Separate monitoring, logging, alerting, and operational policies.
 
-Ranh giới service phục vụ các quyết định về triển khai, quy mô tải, độ tin cậy, quyền sở hữu và vận hành. Nó có thể được đặt trùng với Bounded Context để một nhóm sở hữu và phát hành mô hình của mình độc lập. Tuy nhiên, một service không tự động là một Bounded Context.
+Service boundaries serve decisions about deployment, load scale, reliability, ownership, and operations. They can be aligned with Bounded Contexts so one team owns and releases its model independently. However, a service is not automatically a Bounded Context.
 
-### Bounded Context và deployable service khác nhau thế nào?
+### How Do Bounded Context and Deployable Service Differ?
 
-| Tiêu chí | Bounded Context | Deployable service |
+| Criterion | Bounded Context | Deployable service |
 |---|---|---|
-| Bản chất | Ranh giới của mô hình và ngôn ngữ | Ranh giới đóng gói và vận hành |
-| Câu hỏi | Quy tắc và thuật ngữ nào thuộc mô hình này? | Phần mềm nào được triển khai và mở rộng như một đơn vị? |
-| Có phụ thuộc công nghệ không? | Không bắt buộc | Có, gắn với nền tảng triển khai và vận hành |
-| Quan hệ dữ liệu | Xác định quyền sở hữu và ý nghĩa dữ liệu theo mô hình | Có thể dùng database riêng, schema riêng hoặc cơ chế lưu trữ khác |
-| Ví dụ | Payment Context định nghĩa Payment và Refund | `payment-service` chạy và phát hành độc lập |
+| Nature | Boundary of model and language | Boundary of packaging and operations |
+| Question | Which rules and terms belong to this model? | What software is deployed and scaled as one unit? |
+| Technology-dependent? | Not required | Yes, tied to deployment and operational platform |
+| Data relationship | Defines data ownership and meaning per model | May use dedicated database, dedicated schema, or other storage |
+| Example | Payment Context defines Payment and Refund | `payment-service` runs and releases independently |
 
-### Một Bounded Context có nhất thiết là một microservice?
+### Must a Bounded Context Be a Microservice?
 
-Không. Có nhiều cách triển khai một Bounded Context:
+No. There are multiple ways to deploy a Bounded Context:
 
-**Modular monolith:** Nhiều Bounded Context nằm trong một ứng dụng được triển khai cùng nhau, nhưng mỗi context có module, mô hình và giao diện nội bộ rõ ràng. Đây thường là lựa chọn phù hợp khi đội còn nhỏ, cần giao dịch trong cùng tiến trình hoặc chưa có lý do vận hành để tách dịch vụ.
+**Modular monolith:** Multiple Bounded Contexts live inside one application deployed together, yet each context has clear modules, models, and internal interfaces. This is often suitable when the team is small, in-process transactions are needed, or there is no operational reason yet to split services.
 
-**Một context tương ứng một service:** Mỗi Bounded Context được đóng gói thành một deployable service. Cách này tạo ranh giới triển khai gần với ranh giới mô hình, hỗ trợ quyền sở hữu và mở rộng độc lập khi lợi ích đủ lớn.
+**One context per service:** Each Bounded Context is packaged as one deployable service. This aligns deployment boundaries closely with model boundaries, supporting independent ownership and scaling when the benefits outweigh costs.
 
-**Một service chứa nhiều context:** Vì lý do vận hành, chi phí hoặc quy mô đội, một deployable service có thể chứa nhiều Bounded Context. Khi đó cần giữ mô hình và ngôn ngữ riêng trong từng context, đồng thời kiểm soát việc gọi qua lại để không tạo ra một mô hình pha trộn.
+**One service containing multiple contexts:** Due to operational, cost, or team-size reasons, one deployable service can contain multiple Bounded Contexts. In that case, separate models and languages must be preserved inside each context, and cross-calls controlled to avoid creating a blended model.
 
-**Một context có nhiều thành phần triển khai:** Một Bounded Context đôi khi cần nhiều tiến trình hoặc thành phần kỹ thuật, chẳng hạn API, worker xử lý nền và bộ dựng read model. Việc tách các thành phần này không tự tạo thêm Bounded Context nếu chúng vẫn thực thi cùng một mô hình domain. Cần xác định rõ thành phần nào sở hữu quyết định và dữ liệu domain.
+**One context having multiple deployment components:** A Bounded Context sometimes needs multiple processes or technical components, such as an API, background workers, and a read model builder. Splitting these components does not automatically create extra Bounded Contexts if they still execute the same domain model. It must be clear which component owns domain decisions and data.
 
-Vì vậy, số lượng microservice không phải cách đo số lượng Bounded Context. Việc tách service nên có lý do rõ ràng như nhu cầu mở rộng độc lập, yêu cầu độ tin cậy, chu kỳ phát hành, quyền sở hữu của nhóm hoặc giới hạn công nghệ.
+Therefore, the number of microservices is not a measure of the number of Bounded Contexts. Splitting services should have clear reasons such as independent scaling needs, reliability requirements, release cadences, team ownership, or technical constraints.
 
-> Lưu ý về thuật ngữ: *Domain Service* trong tactical DDD là một khái niệm nghiệp vụ biểu diễn hành vi không phù hợp tự nhiên với một Entity hay Value Object. Nó không đồng nghĩa với một deployable service hoặc microservice.
+> Terminology note: *Domain Service* in tactical DDD is a business concept representing behavior that does not naturally fit on an Entity or Value Object. It is not synonymous with a deployable service or microservice.
 
-## 6. Mối quan hệ giữa các ranh giới qua ví dụ
+## 6. Relationships Between Boundaries Through an Example
 
-Giả sử một doanh nghiệp bán hàng trực tuyến. Sau khi phân tích domain, nhóm nhận diện các subdomain: Product Catalog, Sales, Payment, Inventory và Fulfillment. Từ đó, nhóm khám phá mô hình và quyết định các Bounded Context phù hợp.
+Suppose an e-commerce business exists. After domain analysis, the team identifies subdomains: Product Catalog, Sales, Payment, Inventory, and Fulfillment. From there, the team explores models and decides on appropriate Bounded Contexts.
 
-| Subdomain (problem space) | Bounded Context (model space) | Module mã nguồn minh họa | Deployable service minh họa |
+| Subdomain (problem space) | Bounded Context (model space) | Illustrative Source Module | Illustrative Deployable Service |
 |---|---|---|---|
 | Product Catalog | Catalog Context | `catalog` | `shop-core` |
 | Sales | Sales Context | `sales` | `shop-core` |
@@ -194,123 +194,123 @@ Giả sử một doanh nghiệp bán hàng trực tuyến. Sau khi phân tích d
 | Inventory | Inventory Context | `inventory` | `shop-core` |
 | Fulfillment | Fulfillment Context | `fulfillment` | `fulfillment-service` |
 
-Bảng này minh họa một lựa chọn kiến trúc: Catalog, Sales và Inventory là các module độc lập về mã nguồn nhưng cùng nằm trong deployable service `shop-core`; Payment và Fulfillment được triển khai riêng. Mỗi context vẫn giữ mô hình và ngôn ngữ riêng dù cùng tiến trình hoặc cùng artifact.
+This table illustrates one architectural choice: Catalog, Sales, and Inventory are independent source-code modules residing together in the deployable service `shop-core`; Payment and Fulfillment are deployed separately. Each context still maintains its own model and language despite sharing a process or artifact.
 
-Luồng nghiệp vụ có thể diễn ra như sau:
+A business workflow might proceed as follows:
 
 ```text
-Khách đặt hàng
+Customer places order
     |
     v
 Sales Context
-  Chấp nhận Order
-  Phát OrderPlaced
+  Accept Order
+  Emit OrderPlaced
     |
     +-----------------------> Payment Context
-    |                           Tạo Payment
-    |                           Xử lý thu tiền
+    |                           Create Payment
+    |                           Process payment collection
     |
     +-----------------------> Fulfillment Context
-                                Tạo yêu cầu thực hiện
-                                Chuẩn bị và giao hàng
+                                Create fulfillment request
+                                Prepare and ship goods
 ```
 
-Sơ đồ chỉ mô tả quan hệ nghiệp vụ ở mức khái niệm. Trong hệ thống thật, nhóm cần xác định thời điểm Fulfillment được phép chuẩn bị hàng, liệu có cần đợi thanh toán thành công hay có quy trình khác, và cách xử lý khi thanh toán thất bại. Các quyết định đó thuộc quy tắc domain và hợp đồng giữa context.
+The diagram only depicts business relationships at a conceptual level. In a real system, the team must determine when Fulfillment is allowed to prepare goods, whether it must wait for successful payment or follow another workflow, and how to handle payment failures. Those decisions belong to domain rules and inter-context contracts.
 
-Ví dụ, `Order` trong Sales là cam kết mua bán. Payment có thể lưu một tham chiếu đến Order cùng số tiền cần thu; Fulfillment có thể tạo `FulfillmentOrder` từ các dòng hàng và địa chỉ đã chốt. Payment không cần dùng chính class `Order` của Sales, và Fulfillment cũng không cần biến `FulfillmentOrder` thành cùng một đối tượng. Mỗi context diễn giải dữ liệu nhận được theo mô hình của mình.
+For instance, `Order` in Sales is a purchase commitment. Payment can store an Order reference alongside the amount to collect; Fulfillment can create a `FulfillmentOrder` from finalized order lines and shipping address. Payment does not need to use Sales's `Order` class directly, and Fulfillment does not need to make `FulfillmentOrder` the same object. Each context interprets received data according to its own model.
 
-## 7. Context Map không phải sơ đồ module hay sơ đồ triển khai
+## 7. Context Map Is Neither a Module Diagram Nor a Deployment Diagram
 
-Khi đã xác định các Bounded Context, đội cần hiểu chúng liên hệ với nhau như thế nào. *Context Map* mô tả các mối quan hệ và cách phối hợp giữa các context, ví dụ quan hệ upstream/downstream, Customer-Supplier, Conformist, Anti-Corruption Layer hoặc Shared Kernel.
+Once Bounded Contexts are identified, the team needs to understand how they relate to one another. A *Context Map* describes relationships and coordination styles between contexts, such as upstream/downstream, Customer-Supplier, Conformist, Anti-Corruption Layer, or Shared Kernel.
 
-Context Map giúp trả lời:
+A Context Map helps answer:
 
-- Context nào cung cấp mô hình hoặc dữ liệu cho context nào?
-- Context nhận có phụ thuộc vào mô hình của context gửi không?
-- Có cần lớp chuyển đổi để bảo vệ mô hình nội bộ không?
-- Hai nhóm thống nhất thay đổi hợp đồng như thế nào?
+- Which context provides models or data to which context?
+- Does the receiving context depend on the sending context's model?
+- Is a translation layer needed to protect the internal model?
+- How do two teams align on contract changes?
 
-Sơ đồ triển khai trả lời một nhóm câu hỏi khác:
+A deployment diagram answers a different set of questions:
 
-- Service nào chạy trên máy chủ hoặc nền tảng nào?
-- Thành phần nào giao tiếp qua HTTP, message broker hay giao thức khác?
-- Database và tài nguyên vận hành được bố trí ra sao?
+- Which service runs on which server or platform?
+- Which components communicate over HTTP, message brokers, or other protocols?
+- How are databases and operational resources arranged?
 
-Hai sơ đồ có thể tham chiếu nhau nhưng không thay thế nhau. Một đường kết nối giữa hai Bounded Context trong Context Map không bắt buộc phải là một HTTP call. Chúng có thể trao đổi qua event, batch, message hoặc thậm chí cùng tiến trình. Ngược lại, hai service có thể gọi nhau vì lý do kỹ thuật nhưng không nhất thiết là hai Bounded Context khác nhau.
+The two diagrams can reference each other, but they do not replace each other. A connection line between two Bounded Contexts on a Context Map does not have to be an HTTP call. They may communicate via events, batches, messages, or even in-process calls. Conversely, two services may call each other for technical reasons without necessarily being two different Bounded Contexts.
 
-## 8. Cách chọn và kiểm chứng ranh giới
+## 8. How to Choose and Validate Boundaries
 
-Khi bắt đầu thiết kế, hãy đi từ hiểu biết nghiệp vụ đến mô hình rồi mới quyết định cách tổ chức code và triển khai.
+When starting design, move from business understanding to models before deciding code organization and deployment.
 
-### Bước 1: Phân tích domain và nhận diện subdomain
+### Step 1: Analyze the Domain and Identify Subdomains
 
-Liệt kê năng lực nghiệp vụ, quy tắc và mục tiêu của tổ chức. Hỏi phần nào tạo ra khác biệt cạnh tranh, phần nào hỗ trợ vận hành và phần nào là năng lực phổ biến có thể dùng giải pháp tiêu chuẩn.
+List business capabilities, rules, and organizational goals. Ask which parts create competitive differentiation, which support operations, and which are common capabilities where standard solutions can be used.
 
-### Bước 2: Tìm các mô hình và ngôn ngữ cần nhất quán
+### Step 2: Find Models and Languages That Need Consistency
 
-Trao đổi với chuyên gia nghiệp vụ, thu thập thuật ngữ, sự kiện, chính sách và quy trình. Tìm những nơi cùng một từ có nghĩa khác nhau hoặc các nhóm phải áp dụng quy tắc khác nhau. Những khác biệt có ý nghĩa có thể là dấu hiệu cần Bounded Context riêng.
+Talk with domain experts and gather terms, events, policies, and workflows. Look for places where the same word carries different meanings or teams must apply different rules. Meaningful differences can be signs that separate Bounded Contexts are needed.
 
-### Bước 3: Xác định Bounded Context và quyền sở hữu
+### Step 3: Define Bounded Contexts and Ownership
 
-Mô tả rõ context chịu trách nhiệm về quyết định nào, mô hình nào và dữ liệu nào. Xác định các thuật ngữ chính và cách context giao tiếp với phần còn lại. Không tạo context mới chỉ vì có một bảng dữ liệu hoặc một endpoint mới.
+Clearly describe which decisions, models, and data each context is responsible for. Identify core terms and how the context communicates with the rest. Do not create a new context just because of a new database table or endpoint.
 
-### Bước 4: Chọn module để thực thi ranh giới trong code
+### Step 4: Choose Modules to Enforce Boundaries in Code
 
-Tạo module hoặc package phản ánh trách nhiệm. Định nghĩa giao diện công khai, hạn chế truy cập chi tiết nội bộ và quản lý dependency. Nếu hai context cùng nằm trong một module, cần cân nhắc liệu cấu trúc đó có làm các mô hình bị trộn lẫn hay không.
+Create modules or packages reflecting responsibilities. Define public interfaces, restrict access to internal details, and manage dependencies. If two contexts reside in one module, consider whether that structure causes models to mix.
 
-### Bước 5: Quyết định cách triển khai service
+### Step 5: Decide Service Deployment
 
-Đánh giá quy mô tải, yêu cầu sẵn sàng, bảo mật, chu kỳ phát hành, quyền sở hữu của nhóm và chi phí vận hành. Bắt đầu bằng cấu trúc đơn giản đủ đáp ứng yêu cầu; tách deployable service khi có lợi ích cụ thể và có thể quản lý chi phí giao tiếp phân tán.
+Evaluate load scale, availability requirements, security, release cadence, team ownership, and operational costs. Start with a simple structure sufficient to meet requirements; split deployable services when concrete benefits exist and distributed communication costs can be managed.
 
-### Bước 6: Kiểm chứng bằng tình huống thay đổi
+### Step 6: Validate with Change Scenarios
 
-Thử một số thay đổi nghiệp vụ và xem ranh giới có giúp kiểm soát ảnh hưởng không. Ví dụ:
+Test several business changes and observe whether boundaries help contain impact. For example:
 
-- Chính sách giá thay đổi có buộc nhóm kho vận sửa mã không?
-- Cách tính số tiền hoàn thay đổi có làm ảnh hưởng trực tiếp đến mô hình Order không?
-- Tăng tải tra cứu catalog có cần phát hành lại phần xử lý thanh toán không?
-- Một thuật ngữ được đổi nghĩa trong Sales có khiến Fulfillment hiểu sai thông điệp đã nhận không?
+- Does a pricing policy change force the warehouse team to modify code?
+- Does changing refund calculation directly affect the Order model?
+- Does higher catalog lookup traffic require redeploying payment processing?
+- Does changing a term's meaning in Sales cause Fulfillment to misinterpret received messages?
 
-Nếu thay đổi nhỏ ở một năng lực thường xuyên làm ảnh hưởng nhiều phần không liên quan, ranh giới hiện tại có thể chưa tốt. Tuy nhiên, không phải mọi thay đổi liên thành phần đều là dấu hiệu sai: các context vẫn có thể cần phối hợp theo hợp đồng rõ ràng.
+If a small change in one capability frequently affects many unrelated parts, current boundaries may be suboptimal. However, not every cross-component change is a sign of error: contexts may still need to coordinate through clear contracts.
 
-## 9. Các nhầm lẫn thường gặp
+## 9. Common Confusions
 
-**Xem subdomain là microservice.** Subdomain là phần của bài toán nghiệp vụ. Nó có thể được hỗ trợ bởi một hoặc nhiều Bounded Context và có thể được triển khai theo nhiều cách.
+**Treating a subdomain as a microservice.** A subdomain is part of the business problem. It can be supported by one or more Bounded Contexts and deployed in multiple ways.
 
-**Xem Bounded Context là một database hoặc schema.** Database/schema là lựa chọn lưu trữ. Ranh giới mô hình còn bao gồm ngôn ngữ, quy tắc và quyền sở hữu. Hai schema khác nhau không tự chứng minh có hai context; một database chung cũng không chứng minh chỉ có một context.
+**Treating a Bounded Context as a database or schema.** Databases/schemas are storage choices. Model boundaries also encompass language, rules, and ownership. Two different schemas do not prove two contexts exist; one shared database does not prove only one context exists.
 
-**Xem mỗi module là một Bounded Context.** Module là cách tổ chức code. Nhiều module có thể thuộc cùng một context; một module có thể chứa nhiều context nếu thiết kế cho phép. Cần đánh giá ý nghĩa của mô hình chứ không chỉ nhìn folder.
+**Treating every module as a Bounded Context.** Modules are a code organization mechanism. Multiple modules can belong to one context; one module can contain multiple contexts if design permits. Evaluate model meaning rather than just looking at folders.
 
-**Xem mỗi microservice là một Bounded Context.** Service là đơn vị triển khai. Có thể ánh xạ một-một khi phù hợp, nhưng không phải định nghĩa của Bounded Context.
+**Treating every microservice as a Bounded Context.** A service is a deployment unit. A one-to-one mapping can work when appropriate, but it is not the definition of a Bounded Context.
 
-**Chia service theo từng Entity hoặc bảng dữ liệu.** Một Entity không đại diện cho toàn bộ năng lực nghiệp vụ. Tách service chỉ vì một bảng có thể tạo ra nhiều lời gọi mạng và quy trình phân tán mà không đem lại ranh giới domain tốt hơn.
+**Splitting services by Entity or database table.** A single Entity does not represent an entire business capability. Splitting a service just for one table can create excessive network calls and distributed workflows without yielding better domain boundaries.
 
-**Ép mọi context dùng chung một mô hình.** Một mô hình thống nhất toàn hệ thống có thể làm mất các khác biệt nghiệp vụ quan trọng. Hãy giữ mô hình phù hợp trong từng context và xác định cách chuyển đổi ở ranh giới.
+**Forcing every context to share one model.** A single enterprise-wide unified model can erase important business differences. Keep appropriate models inside each context and define translation at boundaries.
 
-**Tách quá nhiều quá sớm.** Mỗi deployable service tạo thêm chi phí triển khai, giám sát, giao tiếp, xử lý lỗi và quản lý dữ liệu phân tán. Có thể bắt đầu bằng modular monolith với ranh giới context rõ rồi tách khi có lý do thực tế.
+**Splitting too much too early.** Each deployable service adds deployment, monitoring, communication, error handling, and distributed data management overhead. You can start with a modular monolith with clear context boundaries and split later when practical reasons arise.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercise
 
-Một nền tảng đặt lịch khám có các năng lực: tìm bác sĩ, đặt lịch, thu phí khám, tiếp nhận bệnh nhân và quản lý kết quả xét nghiệm. Đội phát triển đề xuất tạo năm microservice tương ứng với năm năng lực.
+A medical appointment booking platform has capabilities: finding doctors, booking appointments, collecting consultation fees, patient intake, and managing lab test results. The development team proposes creating five microservices corresponding to the five capabilities.
 
-Hãy trả lời:
+Answer the following:
 
-1. Năm năng lực trên có thể là năm subdomain không? Cần thêm thông tin nào để phân loại core, supporting và generic?
-2. Trong quy trình đặt lịch, từ “Bệnh nhân” có thể mang ý nghĩa gì với Booking, Billing và Clinic Operations?
-3. Những khác biệt nào cho thấy cần một Bounded Context riêng?
-4. Có thể tổ chức các Bounded Context thành các module trong một modular monolith không? Điều kiện nào giúp cách tổ chức đó vẫn giữ được ranh giới?
-5. Lý do nào đủ mạnh để tách một module thành deployable service?
+1. Can the five capabilities be five subdomains? What additional information is needed to classify core, supporting, and generic?
+2. In the booking workflow, what might the word "Patient" mean to Booking, Billing, and Clinic Operations?
+3. What differences indicate that a separate Bounded Context is needed?
+4. Can Bounded Contexts be organized as modules inside a modular monolith? What conditions help that structure preserve boundaries?
+5. What reasons are strong enough to split a module into a deployable service?
 
-Gợi ý:
+Hints:
 
-- Có thể xem các năng lực là những ứng viên subdomain, nhưng cần hiểu mục tiêu kinh doanh và quy tắc để xác định phân loại. Không thể kết luận tất cả đều là core chỉ từ tên chức năng.
-- Booking có thể quan tâm người được đặt lịch; Billing quan tâm bên chịu nghĩa vụ thanh toán; Clinic Operations quan tâm hồ sơ và người đang được tiếp nhận. Cần xác nhận cách hiểu trong từng tổ chức.
-- Nếu mô hình, ngôn ngữ và quy tắc khác nhau đáng kể, hãy cân nhắc các Bounded Context riêng.
-- Modular monolith vẫn phù hợp nếu module có giao diện rõ, kiểm soát dependency và không truy cập tùy tiện vào nội bộ của context khác.
-- Tách service khi có nhu cầu vận hành cụ thể như mở rộng độc lập, yêu cầu sẵn sàng, quyền sở hữu hoặc chu kỳ phát hành khác biệt, đồng thời đội có khả năng quản lý giao tiếp phân tán.
+- The capabilities can be viewed as subdomain candidates, though business goals and rules must be understood to determine classification. You cannot conclude all of them are core purely from feature names.
+- Booking may care about the person being scheduled; Billing cares about the party bearing payment obligation; Clinic Operations cares about medical records and the person currently being admitted. Understanding must be verified in each organization.
+- If models, language, and rules differ significantly, consider separate Bounded Contexts.
+- A modular monolith remains suitable if modules have clear interfaces, controlled dependencies, and no arbitrary access into another context's internals.
+- Split a service when specific operational needs exist—such as independent scaling, availability requirements, ownership, or distinct release cadences—and the team is capable of managing distributed communication.
 
-## Kết luận
+## Conclusion
 
-Subdomain chia domain theo năng lực và vấn đề nghiệp vụ. Bounded Context xác định nơi một mô hình và ngôn ngữ chung có ý nghĩa nhất quán. Module tổ chức mã nguồn để kiểm soát trách nhiệm và phụ thuộc. Deployable service xác định đơn vị phần mềm được phát hành và vận hành độc lập.
+Subdomains divide the domain by business capabilities and problems. Bounded Contexts define where a model and ubiquitous language have consistent meaning. Modules organize source code to control responsibilities and dependencies. Deployable services define independently released and operated software units.
 
-Các ranh giới này nên hỗ trợ lẫn nhau nhưng không cần trùng khít. Hãy hiểu bài toán và mô hình trước, sau đó chọn cấu trúc code và cách triển khai phù hợp với nhu cầu thực tế. Khi mỗi ranh giới có mục đích rõ ràng, hệ thống dễ thay đổi hơn và các nhóm có thể phối hợp mà không làm mất ý nghĩa của domain.
+These boundaries should support one another without having to coincide exactly. Understand the problem and models first, then choose code structures and deployment approaches suited to practical needs. When every boundary has a clear purpose, the system becomes easier to change and teams can collaborate without losing domain meaning.

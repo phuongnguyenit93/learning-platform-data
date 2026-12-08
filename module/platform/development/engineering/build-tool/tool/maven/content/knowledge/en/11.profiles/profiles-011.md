@@ -1,24 +1,24 @@
-# Tránh artifact khác nhau khó truy vết do Maven profile phụ thuộc máy
+# Avoiding Untraceable Artifact Differences Caused by Machine-Dependent Maven Profiles
 
-## 1. Vấn đề: cùng mã nguồn, cùng version nhưng hai JAR khác nhau
+## 1. Problem: Same Source Code, Same Version, Two Different JARs
 
-Một nhóm dùng Maven build ứng dụng Java. Lập trình viên A chạy `mvn clean package` trên laptop và nhận `profile-variant-demo-1.0.0.jar`. CI chạy cùng lệnh trên cùng commit và cũng tạo file tên đó, nhưng checksum SHA-256 khác. Ở môi trường A ứng dụng báo `mode=workstation`; ở CI lại báo `mode=standard`. Vì cả hai artifact mang cùng tọa độ Maven `groupId:artifactId:version`, người vận hành rất khó biết bản nào đã được triển khai.
+A team uses Maven to build a Java application. Developer A runs `mvn clean package` on a laptop and gets `profile-variant-demo-1.0.0.jar`. CI runs the exact same command on the exact same commit and produces a file with the same name, yet its SHA-256 checksum differs. In environment A, the application reports `mode=workstation`; on CI, it reports `mode=standard`. Because both artifacts carry the same Maven coordinates `groupId:artifactId:version`, operators cannot tell which build was actually deployed.
 
-Một nguyên nhân phổ biến là **Maven profile kích hoạt theo môi trường**. File `pom.xml` có thể khai báo profile tự bật theo biến môi trường, phiên bản JDK, hệ điều hành, file chỉ tồn tại trên một máy hoặc thiết lập trong `settings.xml`. Khi profile thay đổi properties, resource filtering, dependency hay plugin, **cùng lệnh build và cùng commit chưa chắc tạo ra cùng nội dung artifact**.
+A common root cause is **environment-activated Maven profiles**. `pom.xml` can declare profiles that auto-enable based on environment variables, JDK version, OS, a file existing only on one machine, or configurations inside `settings.xml`. Whenever a profile alters properties, resource filtering, dependencies, or plugins, **the same build command on the same commit is not guaranteed to yield identical artifact contents**.
 
-Mục tiêu của bài này là:
+The goals of this lesson are:
 
-1. Xác định các kiểu activation có thể khiến Maven profile phụ thuộc máy.
-2. Chứng minh một khác biệt **trong chính nội dung JAR**, không chỉ khác log hoặc tên file.
-3. Dùng `help:active-profiles`, `help:effective-pom`, kiểm tra tài nguyên và checksum để truy vết.
-4. Thiết kế lại để **một phiên bản phát hành tương ứng một nội dung artifact có thể kiểm chứng**; cấu hình chạy theo môi trường không âm thầm thay đổi file đã phát hành.
-5. Xây dựng các quy tắc kiểm tra ở CI, bàn giao artifact và xử lý sự cố khi hai máy build ra kết quả khác nhau.
+1. Identify all activation types that can make a Maven profile machine-dependent.
+2. Demonstrate a difference **inside the JAR contents themselves**, not merely in logs or filenames.
+3. Use `help:active-profiles`, `help:effective-pom`, resource inspection, and checksums to trace the discrepancy.
+4. Redesign the build so **one release version corresponds to one verifiable artifact content**; runtime environment configuration never silently modifies the released file.
+5. Establish CI verification rules, artifact handoff practices, and troubleshooting steps when two machines build different outputs.
 
-Bài dùng Maven **3.9.x**, JDK **17 trở lên** và ví dụ JUnit Jupiter. Phần code minh họa một lỗi thiết kế có chủ đích, rồi sửa nó. **Không nên triển khai kiểu profile phụ thuộc máy ở phần thử nghiệm đầu vào một hệ thống thật.**
+This lesson uses Maven **3.9.x**, JDK **17 or newer**, and JUnit Jupiter examples. The code intentionally demonstrates a flawed design first and then fixes it. **Never deploy the machine-dependent profile from the initial experiment into a real system.**
 
-## 2. Phân biệt profile với bản phát hành và môi trường runtime
+## 2. Distinguishing Profiles from Releases and Runtime Environments
 
-**Profile** là một tập cấu hình Maven có thể được kích hoạt để điều chỉnh *effective POM* của lần build. Profile không phải một môi trường chạy ứng dụng tự động, cũng không phải mã định danh bản phát hành.
+A **profile** is a set of Maven configurations that can be activated to adjust the *effective POM* of a build invocation. A profile is not an automatic runtime application environment, nor is it a release identifier.
 
 ~~~text
 Source commit + pom.xml + JDK/Maven + active profiles
@@ -33,39 +33,39 @@ Source commit + pom.xml + JDK/Maven + active profiles
                 artifact (.jar/.war)
                            |
                            v
-                  triển khai và chạy
+                  deploy and run
                            |
                    runtime settings
                 (env, secret, config)
 ~~~
 
-Cấu hình có thể tác động ở hai thời điểm rất khác nhau:
+Configuration can take effect at very different stages:
 
-| Loại cấu hình | Ví dụ | Có nên thay đổi byte của cùng một artifact đã phát hành? |
+| Configuration Type | Examples | Should It Change Bytes of the Same Released Artifact? |
 | --- | --- | --- |
-| **Build-time** | `maven.compiler.release`, dependencies, plugin, resource filtering, source code generation | Nếu thay đổi, kết quả có thể là artifact **khác**; phải xem đó là một biến thể build cần nhận diện |
-| **Runtime** | URL dịch vụ, feature flag runtime, logging level, secret, chế độ chạy | Thông thường nên cấu hình **bên ngoài** artifact để dùng cùng một file cho nhiều môi trường |
-| **Build infrastructure** | Mirror, proxy, cache trong `settings.xml` | Không nên thay đổi logic/nội dung artifact nếu mục tiêu là cùng một release; nhưng repository/plugin version trôi dạt vẫn có thể làm khác |
-| **Release identity** | Commit, version, classifier, hash, build provenance | Dùng để truy vết chính xác artifact nào được phát hành |
+| **Build-time** | `maven.compiler.release`, dependencies, plugins, resource filtering, source code generation | If changed, the output can be a **different** artifact; treat it as an identifiable build variant |
+| **Runtime** | Service URLs, runtime feature flags, logging levels, secrets, run mode | Normally configure **outside** the artifact to reuse the exact same file across environments |
+| **Build infrastructure** | Mirrors, proxies, caches in `settings.xml` | Should not alter artifact logic/content when targeting the same release; drifting repository/plugin versions can still cause differences |
+| **Release identity** | Commit, version, classifier, hash, build provenance | Used to trace the exact artifact that was released |
 
-Nguyên tắc vận hành mạnh là **build once, promote the same artifact**: CI xây dựng, kiểm thử và lưu **một artifact**, sau đó promote chính file đã được xác minh qua các môi trường. Nếu đội ngũ bắt buộc có hai biến thể build khác nhau, phải đặt **định danh riêng có chủ đích** và quy trình công bố rõ ràng; không xuất bản hai tập byte khác nhau dưới cùng một tọa độ GAV mà không có cơ chế phân biệt.
+A strong operational principle is **build once, promote the same artifact**: CI builds, tests, and stores **one artifact**, then promotes that exact verified file across environments. If a team genuinely needs two distinct build variants, assign **intentional separate identifiers** and clear publishing rules; never publish two different byte streams under identical GAV coordinates without a distinguishing mechanism.
 
-## 3. Các nguồn activation phụ thuộc máy
+## 3. Sources of Machine-Dependent Activation
 
-Maven profile có thể nằm trong `pom.xml`, `~/.m2/settings.xml` hoặc global settings của bản Maven. Profile ở POM có thể thay đổi phần build của project; profile trong settings giới hạn hơn, chủ yếu cấu hình repositories, pluginRepositories và properties. Những **properties từ settings đang hoạt động** vẫn có khả năng ảnh hưởng đến POM và plugin.
+Maven profiles can live in `pom.xml`, `~/.m2/settings.xml`, or Maven's global settings. POM profiles can modify the project's build section; settings profiles are narrower, mainly configuring repositories, pluginRepositories, and properties. Active **properties from settings** can still influence the POM and plugins.
 
-### 3.1. Profile được bật tường minh
+### 3.1. Explicitly Enabled Profiles
 
 ~~~bash
 mvn -Pci clean verify
 mvn -Pfast,checks clean package
 ~~~
 
-`-P` yêu cầu kích hoạt profile ID đã có. Cách này giúp ý định của một lần build **hiển thị trên command line**, nhưng bản thân nó **không bảo đảm hai artifact có byte giống nhau**: `-Pci` và `-Pfast` có thể làm khác dependency/config. CI và tài liệu phát hành phải thống nhất profile nào được phép dùng.
+`-P` requests activation of existing profile IDs. While this makes the intent of a build **visible on the command line**, by itself it **does not guarantee two artifacts have identical bytes**: `-Pci` and `-Pfast` can produce different dependencies/configs. CI and release documentation must agree on which profiles are permitted.
 
-### 3.2. Profile tự bật theo biến môi trường hoặc property
+### 3.2. Profiles Auto-Activated by Environment Variable or Property
 
-Ví dụ:
+Example:
 
 ~~~xml
 <profile>
@@ -82,11 +82,11 @@ Ví dụ:
 </profile>
 ~~~
 
-Trong Maven, environment variable `BUILD_FLAVOR` có thể được tham chiếu như property `env.BUILD_FLAVOR`. Profile trên tự kích hoạt **chỉ khi biến đó có giá trị phù hợp**. Hai terminal trên cùng một máy cũng có thể có môi trường khác nhau; ví dụ một terminal được IDE hoặc script khởi tạo thêm biến này.
+In Maven, the environment variable `BUILD_FLAVOR` can be referenced as property `env.BUILD_FLAVOR`. The profile above activates automatically **only when that variable has the matching value**. Even two terminals on the same machine can have different environments; for example, one terminal launched by an IDE or wrapper script might set this variable.
 
-Biến môi trường trên Windows thường được chuẩn hóa tên thành chữ hoa khi Maven đọc. `-Dbuild.flavor=...` là một **CLI user property khác** với `env.BUILD_FLAVOR`; đừng nhầm hai tên rồi kết luận profile không hoạt động.
+Environment variable names on Windows are normally normalized to uppercase when read by Maven. `-Dbuild.flavor=...` is a **CLI user property distinct** from `env.BUILD_FLAVOR`; do not confuse the two names and mistakenly conclude the profile is broken.
 
-Ví dụ khác chỉ phản ứng khi người chạy truyền `-Drelease.mode=true`:
+Another example reacts only when the user passes `-Drelease.mode=true`:
 
 ~~~xml
 <activation>
@@ -97,9 +97,9 @@ Ví dụ khác chỉ phản ứng khi người chạy truyền `-Drelease.mode=t
 </activation>
 ~~~
 
-Lệnh `mvn -Drelease.mode=true package` sẽ kích hoạt điều kiện đó. Dù tường minh ở CLI, cần ghi nhận value đã dùng trong hồ sơ build.
+Running `mvn -Drelease.mode=true package` satisfies that condition. Even when explicit on the CLI, record the value used in the build record.
 
-### 3.3. Profile tự bật theo JDK
+### 3.3. Profiles Auto-Activated by JDK
 
 ~~~xml
 <activation>
@@ -107,11 +107,11 @@ Lệnh `mvn -Drelease.mode=true package` sẽ kích hoạt điều kiện đó. 
 </activation>
 ~~~
 
-Đây là một **dải phiên bản JDK chạy Maven**, không nhất thiết là mức Java mà dự án biên dịch. Một laptop dùng JDK 17 có thể kích hoạt profile; một CI dùng JDK 21 có thể không. Dù POM cùng khai báo `<maven.compiler.release>17</maven.compiler.release>`, hai JVM chạy Maven có thể dẫn tới **profile khác nhau**. Dải `[17,21)` bao gồm đầu 17 và loại trừ đầu 21, theo cú pháp version range Maven.
+This specifies a **version range for the JDK running Maven**, not necessarily the Java level the project compiles to. A laptop using JDK 17 activates the profile; a CI runner using JDK 21 does not. Even with `<maven.compiler.release>17</maven.compiler.release>` in the POM, two different JVMs running Maven can result in **different active profiles**. Range `[17,21)` includes 17 and excludes 21 per Maven version-range syntax.
 
-Nếu khác biệt JDK chỉ phục vụ **khả năng tương thích**, hãy kiểm tra và giới hạn JDK ở pipeline (có thể dùng Maven Toolchains hoặc Enforcer với cấu hình phù hợp) thay vì để profile bí mật đổi nội dung ứng dụng tùy máy.
+If JDK differences are solely for **compatibility checks**, enforce and pin the JDK in the pipeline (using Maven Toolchains or Enforcer appropriately) instead of letting a profile silently change application contents per machine.
 
-### 3.4. Profile tự bật theo hệ điều hành
+### 3.4. Profiles Auto-Activated by Operating System
 
 ~~~xml
 <activation>
@@ -121,9 +121,9 @@ Nếu khác biệt JDK chỉ phục vụ **khả năng tương thích**, hãy ki
 </activation>
 ~~~
 
-Máy Windows kích hoạt profile này, còn hệ Linux thường không. Điều kiện OS có thể hợp lý khi build cần tool native khác nhau, nhưng **không nên khiến cùng một GAV chứa nội dung ứng dụng khác nhau mà nhóm không biết**. Tên/phiên bản/architecture OS do JVM báo có thể khác giữa máy hoặc runner; `mvn -version` là bước kiểm tra cơ bản.
+Windows machines activate this profile, while Linux systems usually do not. OS conditions can make sense when builds need platform-specific native tools, but **they must never silently produce different application contents under the same GAV**. OS name/version/architecture reported by the JVM can vary across machines or runners; `mvn -version` is the basic check.
 
-### 3.5. Profile tự bật theo file có hoặc không có
+### 3.5. Profiles Auto-Activated by File Presence or Absence
 
 ~~~xml
 <activation>
@@ -133,11 +133,11 @@ Máy Windows kích hoạt profile này, còn hệ Linux thường không. Điề
 </activation>
 ~~~
 
-Nếu một người có `local-build.flag` trong project còn người khác không có, profile có thể bật khác nhau mà không ai gõ thêm `-P`. Một file bị bỏ khỏi `.gitignore` hoặc chỉ IDE tạo ra trên máy phát triển là nguồn **non-reproducible build** rất khó phát hiện.
+If one developer has `local-build.flag` in the workspace and another does not, profiles activate differently without anyone typing `-P`. An untracked file missing from `.gitignore` or generated by an IDE on developer machines is a very hard-to-spot source of **non-reproducible builds**.
 
-Không dùng điều kiện theo file tồn tại trong workspace cho cấu hình tạo artifact phát hành nếu file đó không được xác định/kiểm soát trong cùng nguồn build. Nếu file chỉ phục vụ phát triển cục bộ, tác động của profile nên bị giới hạn vào tác vụ không ảnh hưởng artifact phát hành.
+Never use workspace file existence conditions to alter release artifact configuration unless that file is defined and controlled within the same build source. If a file is strictly for local development convenience, restrict the profile's effects to tasks that do not touch release artifacts.
 
-### 3.6. activeByDefault và profile trong settings.xml
+### 3.6. activeByDefault and Profiles in settings.xml
 
 ~~~xml
 <activation>
@@ -145,9 +145,9 @@ Không dùng điều kiện theo file tồn tại trong workspace cho cấu hìn
 </activation>
 ~~~
 
-Khi một profile trong POM dùng `activeByDefault`, nó có thể tự bật nếu không có profile khác **trong cùng POM** được kích hoạt theo các cơ chế thích hợp; việc bật profile khác có thể khiến profile mặc định này tự tắt. Vì vậy “mặc định” **không đồng nghĩa “luôn bật”**, nhất là khi thêm `-Pci` vào CI.
+When a POM profile uses `activeByDefault`, it activates automatically if no other profile **in the same POM** is activated by applicable mechanisms; enabling another profile can cause this default profile to turn off automatically. Thus "default" **does not mean "always on"**, especially once `-Pci` is added in CI.
 
-Ngoài POM, `~/.m2/settings.xml` có thể có:
+Outside the POM, `~/.m2/settings.xml` can contain:
 
 ~~~xml
 <activeProfiles>
@@ -155,37 +155,37 @@ Ngoài POM, `~/.m2/settings.xml` có thể có:
 </activeProfiles>
 ~~~
 
-Đây là **đoạn đặt trong `<settings>`**, không phải một file settings hoàn chỉnh; profile ID phải có định nghĩa hợp lệ tương ứng. Một profile từ settings có thể cung cấp properties hoặc repository khác theo từng máy. Đừng chỉ nhìn file `pom.xml` của Git rồi khẳng định mọi người đang dùng cùng cấu hình.
+This is a **snippet inside `<settings>`**, not a complete settings file; the profile ID must have a valid corresponding definition. A profile from settings can supply different properties or repositories on each machine. Never inspect only `pom.xml` in Git and assume everyone is running with identical settings.
 
-### 3.7. Ranh giới parent–child trong multi-module
+### 3.7. Parent–Child Boundaries in Multi-Module Builds
 
-Maven **không kế thừa nguyên định nghĩa profile từ parent sang child** như các khối cấu hình POM thông thường; profile được xét trong model builder, rồi **tác động của profile đang hoạt động** có thể được kế thừa. Hai profile cùng ID ở hai POM khác nhau không mặc nhiên dùng cùng activation context. Khi một reactor tạo ra một số module khác nhau theo máy, phải kiểm tra effective POM của **đúng module** và các cấu hình settings/parent thực sự được áp dụng.
+Maven **does not inherit full profile definitions from parent to child** like ordinary POM configuration blocks; profiles are evaluated in the model builder, and then **the effects of active profiles** can be inherited. Two profiles with the same ID in two different POMs do not automatically share an activation context. When a reactor produces different modules across machines, inspect the effective POM of the **specific module** along with actually applied settings/parent configurations.
 
-## 4. Tại sao profile làm artifact “cùng version nhưng khác nội dung”?
+## 4. Why Do Profiles Cause "Same Version, Different Contents"?
 
-Maven xác định artifact chính bằng tọa độ như:
+Maven identifies a primary artifact by coordinates such as:
 
 ~~~text
 vn.example:profile-variant-demo:jar:1.0.0
 ~~~
 
-Phần GAV (groupId, artifactId, version) không tự chứa tên profile hoặc danh sách các properties của môi trường. Nếu hai lần build dùng cùng GAV nhưng profile thay đổi những thứ sau, artifact có thể khác:
+The GAV (groupId, artifactId, version) does not embed profile names or environment property lists. If two builds share the same GAV while profiles alter any of the following, the artifacts can diverge:
 
-- **Resource filtering**: file `application.properties`, banner, manifest hoặc JSON được thay placeholder theo property của profile.
-- **Dependencies**: profile thêm/đổi dependency version, scope hoặc repository resolution, dẫn đến classpath và sản phẩm build khác.
-- **Plugin configuration**: thay compiler args, Java release, code generation, shading, minification, resource excludes hoặc manifest.
-- **Các bước sinh dữ liệu**: thời gian hiện tại, username, absolute path, Git branch chưa được ghim, file cấu hình ngoài Git hoặc biến môi trường.
-- **Khác biệt nền tảng**: JDK/compiler, encoding, line endings, locale, timezone, file ordering hoặc cách plugin đóng gói.
+- **Resource filtering**: `application.properties`, banners, manifests, or JSON files have placeholders replaced by profile properties.
+- **Dependencies**: a profile adds/changes dependency versions, scopes, or repository resolution, altering the classpath and build outputs.
+- **Plugin configuration**: alters compiler args, Java release, code generation, shading, minification, resource excludes, or manifests.
+- **Generated data**: current timestamps, usernames, absolute paths, unpinned Git branches, untracked config files, or environment variables.
+- **Platform differences**: JDK/compiler, encodings, line endings, locale, timezone, file ordering, or plugin packaging behavior.
 
-Một số thay đổi chỉ ảnh hưởng test/report; một số làm khác **nội dung thực sự của JAR**. Không nên tự kết luận từ việc profile được bật là file chắc chắn khác: phải **kiểm chứng artifact thực tế**.
+Some changes only affect tests/reports; others change **the actual contents of the JAR**. Never assume from an active profile alone whether files differ: **verify the actual artifact**.
 
-Để minh họa nguyên nhân một cách xác định, phần sau tạo một JAR chứa resource được lọc từ property. Khi profile bật, file resource chắc chắn mang giá trị khác, và chương trình đọc từ JAR sẽ in giá trị khác.
+To demonstrate the root cause deterministically, the next section builds a JAR containing a property-filtered resource. When the profile activates, the resource file reliably carries a different value, and the program reading from the JAR prints a different output.
 
-## 5. Dự án thực hành có chủ đích tạo artifact khác nhau
+## 5. Hands-On Project Intentionally Producing Different Artifacts
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
-Tạo dự án `profile-variant-demo`:
+Create the project `profile-variant-demo`:
 
 ~~~text
 profile-variant-demo/
@@ -198,9 +198,9 @@ profile-variant-demo/
         └── java/vn/example/profiles/EditionTest.java
 ~~~
 
-Dự án dùng Maven 3.9.x, JDK 17, Resources Plugin 3.3.1, Compiler Plugin 3.14.1, Surefire Plugin 3.5.4, JAR Plugin 3.4.2 và JUnit Jupiter 5.11.4. Trong lần chạy đầu, Maven có thể cần tải dependency/plugin từ repository. Mọi lệnh bên dưới được thực hiện trong thư mục chứa `pom.xml`.
+The project uses Maven 3.9.x, JDK 17, Resources Plugin 3.3.1, Compiler Plugin 3.14.1, Surefire Plugin 3.5.4, JAR Plugin 3.4.2, and JUnit Jupiter 5.11.4. On the first run, Maven may need to download dependencies/plugins from repositories. All commands below run from the directory containing `pom.xml`.
 
-### 5.2. POM đầy đủ: `profile-variant-demo/pom.xml`
+### 5.2. Complete POM: `profile-variant-demo/pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -277,17 +277,17 @@ Dự án dùng Maven 3.9.x, JDK 17, Resources Plugin 3.3.1, Compiler Plugin 3.14
 </project>
 ~~~
 
-Giải thích chính xác những yếu tố gây khác biệt:
+Exact explanation of the factors causing divergence:
 
-- Property `app.mode=standard` ở POM chính là giá trị cơ sở.
-- Khi biến môi trường `BUILD_FLAVOR` bằng `workstation`, profile `machine-workstation` bật và hiệu lực `app.mode` được đổi thành `workstation`.
-- `resources` bật filtering cho `src/main/resources`. Placeholder `@app.mode@` ở file properties sẽ được thay bằng giá trị có hiệu lực của property.
-- `project.build.outputTimestamp` là một nỗ lực kiểm soát **timestamp entry của archive**; nó **không** ngăn việc profile thay nội dung một file. Đây là điểm cố tình đưa vào để thấy: có timestamp ổn định vẫn có thể build ra JAR khác nhau.
-- Plugin/dependency versions đều được chỉ định tường minh để không biến sự khác biệt trong bài thành kết quả do plugin version ngẫu nhiên.
+- `app.mode=standard` in the main POM is the baseline value.
+- When environment variable `BUILD_FLAVOR` equals `workstation`, profile `machine-workstation` turns on and effective `app.mode` becomes `workstation`.
+- `resources` enables filtering for `src/main/resources`. Placeholder `@app.mode@` in the properties file is substituted with the effective property value.
+- `project.build.outputTimestamp` attempts to stabilize **archive entry timestamps**; it does **not** prevent a profile from changing a file's contents. This is deliberately included to demonstrate: even with a fixed timestamp, different JARs can still be produced.
+- Plugin/dependency versions are explicitly pinned so differences observed in the lesson are not caused by drifting plugin versions.
 
-**Cảnh báo:** POM này là ví dụ *phản mẫu* cần nhận diện và cải thiện, không phải cấu hình phát hành nên sao chép nguyên vẹn.
+**Warning:** This POM is an *anti-pattern* example meant to be recognized and fixed, not a release configuration to copy as-is.
 
-### 5.3. Resource được lọc tại build time
+### 5.3. Resource Filtered at Build Time
 
 File `src/main/resources/edition.properties`:
 
@@ -295,23 +295,23 @@ File `src/main/resources/edition.properties`:
 mode=@app.mode@
 ~~~
 
-Maven Resources Plugin sử dụng placeholder `@app.mode@` khi resource filtering được bật. Ở lần build bình thường, file `target/classes/edition.properties` dự kiến có:
+The Maven Resources Plugin substitutes `@app.mode@` when resource filtering is enabled. In a normal build, `target/classes/edition.properties` is expected to contain:
 
 ~~~properties
 mode=standard
 ~~~
 
-Ở lần build có profile workstation, nó trở thành:
+In a build with the workstation profile active, it becomes:
 
 ~~~properties
 mode=workstation
 ~~~
 
-**File nguồn** `src/main/resources/edition.properties` vẫn chứa `@app.mode@`. Sự thay thế xảy ra ở file build output. Vì JAR Plugin lấy nội dung từ `target/classes`, giá trị đã được lọc sẽ đi **vào JAR**.
+**The source file** `src/main/resources/edition.properties` still holds `@app.mode@`. Substitution happens in the build output file. Because the JAR Plugin packages contents from `target/classes`, the filtered value goes **into the JAR**.
 
-Chỉ nên bật filtering có kiểm soát đối với resource text thích hợp; không lọc bừa file nhị phân. Các giá trị minh họa ở đây chỉ chứa ASCII để tránh khác biệt encoding của Java `Properties.load(InputStream)`.
+Enable filtering selectively only on appropriate text resources; never filter binary files indiscriminately. The illustrative values here contain only ASCII to avoid encoding quirks with Java's `Properties.load(InputStream)`.
 
-### 5.4. Mã Java đọc tài nguyên từ classpath
+### 5.4. Java Code Reading the Resource from the Classpath
 
 File `src/main/java/vn/example/profiles/Edition.java`:
 
@@ -348,9 +348,9 @@ public final class Edition {
 }
 ~~~
 
-`Edition.mode()` đọc resource **được đóng gói trong classpath/JAR**. Chương trình không đọc trực tiếp biến môi trường `BUILD_FLAVOR`. Vì vậy, nếu build time đã nhúng `workstation` vào resource, xóa biến môi trường **sau khi build** cũng không biến JAR ấy thành bản `standard`.
+`Edition.mode()` reads the resource **packaged inside the classpath/JAR**. The program does not read the `BUILD_FLAVOR` environment variable directly. Therefore, if build time baked `workstation` into the resource, unsetting the environment variable **after building** will not turn that JAR back into `standard`.
 
-### 5.5. Unit test hợp lệ ở cả hai chế độ
+### 5.5. Unit Test Passing in Both Modes
 
 File `src/test/java/vn/example/profiles/EditionTest.java`:
 
@@ -370,22 +370,22 @@ class EditionTest {
 }
 ~~~
 
-Test này xác nhận resource đã được tải và giá trị thuộc một trong hai mode dự kiến; nó **không bảo đảm hai artifact bằng nhau**. Đây là một bài học quan trọng: **BUILD SUCCESS + test PASS** không tương đương **reproducible artifact**.
+This test verifies that the resource loaded and its value is one of two expected modes; it **does not guarantee the two artifacts are identical**. That is a key lesson: **BUILD SUCCESS + passing tests** does not equal **reproducible artifacts**.
 
-Bạn sẽ dùng checksum và so sánh nội dung để kiểm tra câu hỏi reproducibility riêng.
+You will use checksums and content inspection separately to verify reproducibility.
 
-## 6. Thí nghiệm A: build trên máy không có profile workstation
+## 6. Experiment A: Building on a Machine Without the Workstation Profile
 
-Từ thư mục dự án, trước tiên kiểm tra:
+From the project directory, check first:
 
 ~~~bash
 java -version
 mvn -version
 ~~~
 
-Hãy đảm bảo Maven đang chạy bằng JDK 17+ phù hợp cấu hình compiler.
+Make sure Maven is running on JDK 17+ matching the compiler config.
 
-### 6.1. Trên Linux/macOS dùng Bash
+### 6.1. On Linux/macOS Using Bash
 
 ~~~bash
 unset BUILD_FLAVOR
@@ -395,15 +395,15 @@ java -cp target/profile-variant-demo-1.0.0.jar vn.example.profiles.Edition
 sha256sum target/profile-variant-demo-1.0.0.jar
 ~~~
 
-Dòng in bởi **chương trình Java** là:
+The line printed by the **Java program** is:
 
 ~~~text
 artifact-mode=standard
 ~~~
 
-Dòng checksum SHA-256 chứa một chuỗi 64 ký tự hexa và tên file. **Không ghi một checksum mẫu bịa đặt**: giá trị thực phụ thuộc đúng bytes của JAR được tạo trên máy.
+The SHA-256 line contains a 64-character hex string and the filename. **Do not invent a fake sample checksum**: the real value depends on the exact bytes of the JAR built on your machine.
 
-### 6.2. Trên Windows PowerShell
+### 6.2. On Windows PowerShell
 
 ~~~powershell
 Remove-Item Env:BUILD_FLAVOR -ErrorAction SilentlyContinue
@@ -413,17 +413,17 @@ java -cp target\profile-variant-demo-1.0.0.jar vn.example.profiles.Edition
 Get-FileHash -Algorithm SHA256 target\profile-variant-demo-1.0.0.jar
 ~~~
 
-PowerShell trả `Hash` ở dạng hex. Hãy ghi lại hash gọi là **H1** và ghi rõ profile đang active, JDK/Maven version cùng commit mã nguồn.
+PowerShell returns `Hash` in hex. Record this hash as **H1** along with active profiles, JDK/Maven versions, and the source commit.
 
-Ở lần build này, goal `resources:resources` đã copy và thay placeholder thành `mode=standard`, Compiler Plugin tạo class, Surefire chạy test và JAR Plugin đóng gói resource đó. File JAR mang tọa độ:
+During this build, `resources:resources` copied and substituted the placeholder with `mode=standard`, the Compiler Plugin compiled classes, Surefire ran tests, and the JAR Plugin packaged that resource. The JAR carries coordinates:
 
 ~~~text
 vn.example:profile-variant-demo:jar:1.0.0
 ~~~
 
-## 7. Thí nghiệm B: cùng mã nguồn, một biến môi trường khác
+## 7. Experiment B: Same Source Code, One Different Environment Variable
 
-Không sửa `pom.xml`, không đổi `version`, không commit file mới. Chỉ thay biến môi trường trong terminal.
+Do not edit `pom.xml`, do not bump `version`, and do not commit any new files. Change only the environment variable in the terminal.
 
 ### 7.1. Linux/macOS
 
@@ -447,65 +447,65 @@ Get-FileHash -Algorithm SHA256 target\profile-variant-demo-1.0.0.jar
 Remove-Item Env:BUILD_FLAVOR
 ~~~
 
-Lần này `help:active-profiles` cần hiển thị profile `machine-workstation` được kích hoạt, nếu không có cấu hình nào khác làm thay đổi hành vi. Stdout của chương trình Java:
+This time `help:active-profiles` should show `machine-workstation` activated, assuming no other config overrides behavior. Java program stdout:
 
 ~~~text
 artifact-mode=workstation
 ~~~
 
-Gọi checksum mới là **H2**. Với dự án mẫu và build thành công:
+Call the new checksum **H2**. For the sample project and successful builds:
 
-- **H1 khác H2**, vì ít nhất entry `edition.properties` trong JAR chứa nội dung khác nhau.
-- Cả hai lần đều có thể hiện `BUILD SUCCESS` và test `hasSupportedMode` PASS.
-- Cả hai artifact đều có tên `profile-variant-demo-1.0.0.jar` và cùng `groupId/artifactId/version`.
-- Giá trị cố định của `project.build.outputTimestamp` chỉ giúp kiểm soát timestamp archive; nó **không thể làm hai chuỗi `mode=standard` và `mode=workstation` trở nên giống nhau**.
+- **H1 differs from H2**, because at least the `edition.properties` entry inside the JAR has different content.
+- Both runs can report `BUILD SUCCESS` and pass `hasSupportedMode`.
+- Both artifacts have the exact same filename `profile-variant-demo-1.0.0.jar` and identical `groupId/artifactId/version`.
+- A fixed `project.build.outputTimestamp` only stabilizes archive timestamps; it **cannot make `mode=standard` and `mode=workstation` identical**.
 
-Quan sát này chứng minh lỗi thiết kế: **một nguồn phát hành có thể tạo hai nội dung nhưng không có định danh biến thể trong tọa độ Maven**. Khi thay artifact lên một kho có chính sách không cho overwrite release, bạn còn có thể gặp lỗi repository; không dùng cách ghi đè release artifact để “cập nhật” một biến thể theo máy.
+This observation proves the design flaw: **a single release source can produce two different contents without any variant identifier in Maven coordinates**. When uploading to a repository whose policy forbids overwriting releases, you may also hit repository errors; never overwrite a release artifact to "update" a machine-specific variant.
 
-### 7.3. Muốn giữ cả hai JAR để so sánh thì làm thế nào?
+### 7.3. How to Keep Both JARs for Comparison?
 
-Mỗi lần chạy `mvn clean package` xóa thư mục `target` rồi tạo JAR mới. Nếu muốn so sánh **trực tiếp hai file**, hãy copy JAR H1 và H2 ra một thư mục thí nghiệm **ngoài `target`** sau từng lần build, bằng tên phân biệt như `profile-variant-demo-standard.jar` và `profile-variant-demo-workstation.jar`. Đó chỉ là thao tác giữ mẫu để điều tra; **việc đổi tên file thủ công không tạo Maven classifier hoặc tọa độ artifact mới**.
+Each `mvn clean package` deletes `target` and creates a new JAR. To compare **both files side by side**, copy the H1 and H2 JARs to an experiment directory **outside `target`** after each build, using distinct names like `profile-variant-demo-standard.jar` and `profile-variant-demo-workstation.jar`. That is only for preserving samples to inspect; **manually renaming a file does not create a Maven classifier or new artifact coordinates**.
 
-Sau đó có thể dùng `jar tf` để xem các entry:
+You can then run `jar tf` to inspect entries:
 
 ~~~bash
 jar tf target/profile-variant-demo-1.0.0.jar
 ~~~
 
-Tìm `edition.properties` và `vn/example/profiles/Edition.class`. `jar tf` chỉ **liệt kê tên entry**, nên tự nó không đủ để chứng minh giá trị `mode` khác nhau. Để xác minh nội dung, chạy `Edition.main` như trên, mở entry `edition.properties` bằng công cụ đọc JAR thích hợp, hoặc giải nén từng file mẫu vào thư mục riêng để so sánh text.
+Look for `edition.properties` and `vn/example/profiles/Edition.class`. `jar tf` only **lists entry names**, so by itself it cannot prove `mode` differs. To verify contents, run `Edition.main` as above, inspect the `edition.properties` entry with a suitable JAR tool, or extract each sample into a separate folder to diff the text.
 
-### 7.4. Khôi phục sau thử nghiệm
+### 7.4. Restoring After the Experiment
 
-Xóa biến `BUILD_FLAVOR` trong terminal hiện tại và chạy:
+Unset `BUILD_FLAVOR` in the current terminal and run:
 
 ~~~bash
 mvn clean package
 java -cp target/profile-variant-demo-1.0.0.jar vn.example.profiles.Edition
 ~~~
 
-Đầu ra trở về `artifact-mode=standard`. Nếu biến `BUILD_FLAVOR` còn được IDE, shell profile hoặc CI job đặt **lại** trong một terminal mới, nó có thể tiếp tục kích hoạt profile. Đó chính là lý do chỉ “xóa tạm biến rồi build lại” không phải cách sửa lâu dài.
+Output returns to `artifact-mode=standard`. However, if `BUILD_FLAVOR` is set **again** by an IDE, shell profile, or CI job in another terminal, it will reactivate the profile. That is why "temporarily unsetting the variable and rebuilding" is not a permanent fix.
 
-## 8. Truy vết: kiểm tra active profiles và effective POM
+## 8. Tracing: Inspecting Active Profiles and Effective POM
 
-Khi hai máy build khác nhau, đừng lập tức xóa cache hoặc sửa `pom.xml` theo suy đoán. Hãy so sánh **cấu hình có hiệu lực** và **đầu ra**.
+When two machines build differently, do not immediately wipe caches or guess edits to `pom.xml`. Compare **effective configuration** and **outputs**.
 
-### 8.1. Kiểm tra profile nào thực sự bật
+### 8.1. Checking Which Profiles Are Actually Enabled
 
 ~~~bash
 mvn help:active-profiles
 ~~~
 
-Goal này cho biết những profile đang hoạt động trong bối cảnh project của lệnh. Với dự án nhiều module, kiểm tra module tương ứng; profile từ parent, child và settings có thể ảnh hưởng các project theo cách khác nhau.
+This goal reports which profiles are active in the command's project context. In multi-module projects, check the relevant module; profiles from parent, child, and settings can affect projects differently.
 
-Có thể chọn module cụ thể trong reactor:
+You can target a specific module in a reactor:
 
 ~~~bash
 mvn -pl :app help:active-profiles
 ~~~
 
-Lệnh ở trên **chỉ là ví dụ cho dự án reactor thực sự có module `app`**; project `profile-variant-demo` trong bài chỉ có một module và không dùng được selector `:app`.
+The command above **is only an example for a reactor project that actually has an `app` module**; the `profile-variant-demo` project in this lesson has a single module and cannot use the `:app` selector.
 
-### 8.2. Xem property cuối cùng và nguồn cấu hình
+### 8.2. Checking the Final Property and Configuration Source
 
 ~~~bash
 mvn help:evaluate -Dexpression=app.mode -q -DforceStdout
@@ -513,39 +513,39 @@ mvn help:effective-pom
 mvn help:effective-pom -Dverbose
 ~~~
 
-Trong dự án mẫu, `help:evaluate` phải cho giá trị `standard` hoặc `workstation` tùy môi trường. `effective-pom` có thể giúp tìm profile effect, plugin, properties và dependency cuối cùng. `-Dverbose` của Help Plugin thường cung cấp thêm thông tin nơi khai báo cấu hình.
+In the sample project, `help:evaluate` must output `standard` or `workstation` depending on the environment. `effective-pom` reveals profile effects, plugins, properties, and final dependencies. `-Dverbose` on the Help Plugin typically adds details about where configurations were declared.
 
-**Hạn chế cần nhớ:** effective POM thể hiện mô hình Maven, không phải toàn bộ trạng thái môi trường hoặc toàn bộ tập byte JAR. Nó không tự ghi lại tất cả file đọc ngoài POM, JDK vendor, DNS mirror, environment hay kết quả các plugin sinh dữ liệu.
+**Limitation to remember:** the effective POM represents the Maven model, not the entire environment state or every byte in the JAR. It does not automatically capture all external files read outside the POM, JDK vendor, DNS mirrors, environment variables, or outputs of data-generating plugins.
 
-### 8.3. Xem settings và lựa chọn Maven/JDK
+### 8.3. Checking Settings and Maven/JDK Selection
 
 ~~~bash
 mvn --version
 mvn help:effective-settings
 ~~~
 
-`settings.xml` có thể bật profiles hoặc cung cấp repository, mirror và properties. Trong dự án doanh nghiệp, global settings và user settings trên hai máy có thể khác nhau dù `pom.xml` giống nhau.
+`settings.xml` can activate profiles or supply repositories, mirrors, and properties. In enterprise projects, global settings and user settings on two machines can differ even when `pom.xml` is identical.
 
-**Cẩn thận khi chia sẻ:** effective settings, effective POM và debug logs có thể bộc lộ hostname repository nội bộ, đường dẫn hoặc properties nhạy cảm. Help Plugin mặc định che password trong effective settings, nhưng vẫn cần rà soát nội dung trước khi đưa vào ticket công khai. Không bật chế độ hiện mật khẩu.
+**Be careful when sharing:** effective settings, effective POMs, and debug logs can expose internal repository hostnames, paths, or sensitive properties. The Help Plugin masks passwords in effective settings by default, yet you should still review content before attaching it to public tickets. Never enable password-display mode.
 
-### 8.4. Đọc đúng đầu ra cần so sánh
+### 8.4. Reading the Right Outputs to Compare
 
-| Bằng chứng | Trả lời câu hỏi gì? | Có thể chứng minh artifact trùng bytes không? |
+| Evidence | Question Answered | Does It Prove Byte-Identical Artifacts? |
 | --- | --- | --- |
-| `git rev-parse HEAD` | Hai máy dùng cùng commit nào? | Chưa |
-| `mvn --version` | Maven/JDK runtime đang dùng là gì? | Chưa |
-| `help:active-profiles` | Profile nào active trong project hiện tại? | Chưa |
-| `help:effective-pom` | Config build cuối cùng của project là gì? | Chưa |
-| `help:effective-settings` | Settings/repository/profiles người dùng nào có hiệu lực? | Chưa |
-| Nội dung `target/classes/edition.properties` | Resource filtering đã ra giá trị gì? | Chỉ chứng minh một đầu vào JAR |
-| `jar tf` | JAR có những entry nào? | Chưa; cùng tên entry vẫn có thể khác bytes |
-| **SHA-256 của JAR** | Byte của file JAR có khớp nhau hay không? | Có, với xác suất va chạm thực tế không đáng kể; vẫn cần xác minh nguồn gốc tin cậy |
+| `git rev-parse HEAD` | Are both machines on the same commit? | Not yet |
+| `mvn --version` | Which Maven/JDK runtime is used? | Not yet |
+| `help:active-profiles` | Which profiles are active in the current project? | Not yet |
+| `help:effective-pom` | What is the final project build config? | Not yet |
+| `help:effective-settings` | Which user settings/repositories/profiles are effective? | Not yet |
+| Contents of `target/classes/edition.properties` | What did resource filtering produce? | Proves only one JAR input |
+| `jar tf` | Which entries are inside the JAR? | Not yet; identical entry names can still have different bytes |
+| **SHA-256 of the JAR** | Do the bytes of the JAR files match? | Yes, with negligible collision risk; still verify trusted provenance |
 
-Nếu hash khác, tiếp tục kiểm tra **cấu trúc và nội dung archive**, không chỉ so sánh file name hoặc dòng `BUILD SUCCESS`. Nếu hash giống, bạn đã có bằng chứng mạnh về nội dung **file đó**, nhưng không có nghĩa toàn bộ deployment (secrets, config, dữ liệu, services) sẽ hành xử giống nhau.
+If hashes differ, inspect the **archive structure and contents**, rather than comparing filenames or `BUILD SUCCESS` lines. If hashes match, you have strong evidence about the contents of **that file**, though it does not mean the entire deployment (secrets, runtime config, data, services) behaves identically.
 
-## 9. Cách sửa ưu tiên: bỏ activation theo máy khỏi artifact phát hành
+## 9. Preferred Fix: Remove Machine Activation from Release Artifacts
 
-Trong ví dụ POM đang có:
+In the example POM, we currently have:
 
 ~~~xml
 <profiles>
@@ -564,30 +564,30 @@ Trong ví dụ POM đang có:
 </profiles>
 ~~~
 
-Để sửa nguồn gốc sai khác, **xóa toàn bộ profile `machine-workstation`** khỏi POM phát hành, nếu ứng dụng không thật sự cần nhiều binary variants. Giữ property cơ sở `<app.mode>standard</app.mode>` chỉ khi nó là **dữ liệu cố định của artifact**, không phải môi trường triển khai.
+To eliminate the source of divergence, **delete the entire `machine-workstation` profile** from the release POM if the application does not truly require multiple binary variants. Keep the baseline `<app.mode>standard</app.mode>` property only if it represents **fixed artifact metadata**, not deployment environment.
 
-Sau thay đổi, hai máy có hoặc không có `BUILD_FLAVOR=workstation` sẽ không còn vì chính profile này mà lọc ra hai edition khác nhau. Cần kiểm tra thêm các nguồn profile khác, plugin, JDK, settings và tài nguyên ngoài repository trước khi kết luận build tái lập hoàn toàn.
+After this change, two machines with or without `BUILD_FLAVOR=workstation` will no longer filter different editions due to that profile. You must still check other profile sources, plugins, JDKs, settings, and external inputs before concluding the build is fully reproducible.
 
-**Không dùng `-P=-machine-workstation` làm phương án sửa vĩnh viễn** nếu POM vẫn chứa profile nguy hiểm và một hệ thống build nào đó quên truyền cờ. Maven hỗ trợ cú pháp vô hiệu hóa profile `-P=-machine-workstation`, có ích khi điều tra hoặc cưỡng chế tạm thời, nhưng giải pháp bền vững là loại đường kích hoạt không mong muốn ở chính mô hình build.
+**Do not use `-P=-machine-workstation` as a permanent fix** if the risky profile remains in the POM and some build system might forget the flag. Maven supports `-P=-machine-workstation` deactivation, which is helpful during investigation or temporary enforcement, but the durable fix is removing unwanted activation paths from the build model itself.
 
-### 9.1. Nếu thật sự cần profile, kích hoạt tường minh và ghi nhận
+### 9.1. If a Profile Is Truly Needed, Activate Explicitly and Record It
 
-Một số profile là lựa chọn build chủ đích, ví dụ một bộ kiểm tra tĩnh, tạo tài liệu, hoặc một variant sản phẩm với chức năng khác. Khi đó hãy ưu tiên:
+Some profiles represent intentional build choices, such as a static analysis suite, documentation generation, or a product variant with distinct functionality. In such cases, prefer:
 
-- Profile có tên có ý nghĩa, được định nghĩa trong Git và **không tự bật chỉ vì hostname, username hoặc biến môi trường cục bộ**.
-- Một **lệnh build được chuẩn hóa** trong CI, chẳng hạn `mvn -B -ntp -Pci clean verify` nếu POM thực sự có profile `ci`.
-- Build record lưu commit, Maven/JDK version, active profiles, plugin/dependency lock hoặc version, SHA-256 và nguồn artifact.
-- Nếu profile làm artifact khác bytes, hãy phát hành dưới **tọa độ/variant nhận diện riêng** (ví dụ artifactId/version hoặc classifier được cấu hình bằng plugin và chính sách artifact repository), thay vì phát hành hai nội dung khác nhau cùng một GAV.
+- Profiles with descriptive names defined in Git that **do not auto-enable merely from hostname, username, or local environment variables**.
+- A **standardized build command** in CI, such as `mvn -B -ntp -Pci clean verify` if the POM genuinely defines a `ci` profile.
+- A build record capturing commit, Maven/JDK versions, active profiles, plugin/dependency locks or versions, SHA-256, and artifact origin.
+- If a profile changes artifact bytes, publish under **distinct variant coordinates/identity** (e.g., distinct artifactId/version or a classifier configured via plugin and artifact repository policy) instead of publishing two different contents under the same GAV.
 
-Kể cả profile kích hoạt **tường minh** vẫn có thể tạo artifact khác nhau; sự tường minh chỉ giúp quản trị/truy vết, không tự tạo reproducibility.
+Even **explicitly** activated profiles can produce different artifacts; explicitness aids governance and traceability, but does not by itself create reproducibility.
 
-## 10. Tách runtime configuration ra khỏi build artifact
+## 10. Separating Runtime Configuration from the Build Artifact
 
-Cách thường dùng để triển khai **cùng một JAR** ở dev, staging và production là ứng dụng đọc cấu hình **khi khởi động**, thay vì Maven nhúng tên môi trường vào JAR.
+The standard way to deploy **the exact same JAR** across dev, staging, and production is having the application read configuration **at startup** rather than having Maven embed environment names into the JAR.
 
-Trong dự án mẫu, sau khi **xóa profile kích hoạt theo máy** như mục 9, có thể thêm một lớp Java 17 độc lập đọc Java system property tại runtime.
+In the sample project, after **removing the machine-activated profile** as in Section 9, you can add a standalone Java 17 class reading a Java system property at runtime.
 
-File mới `src/main/java/vn/example/profiles/RuntimeMode.java`:
+New file `src/main/java/vn/example/profiles/RuntimeMode.java`:
 
 ~~~java
 package vn.example.profiles;
@@ -603,7 +603,7 @@ public final class RuntimeMode {
 }
 ~~~
 
-Lớp này **không phụ thuộc** vào file `edition.properties`. Sau khi bổ sung nó và build **một lần**:
+This class **does not depend** on `edition.properties`. After adding it and building **once**:
 
 ~~~bash
 mvn clean package
@@ -612,7 +612,7 @@ java -Dapp.mode=staging -cp target/profile-variant-demo-1.0.0.jar vn.example.pro
 java -Dapp.mode=production -cp target/profile-variant-demo-1.0.0.jar vn.example.profiles.RuntimeMode
 ~~~
 
-Stdout của **ba lần gọi Java**, theo thứ tự:
+Stdout of **the three Java invocations**, in order:
 
 ~~~text
 runtime-mode=standard
@@ -620,58 +620,58 @@ runtime-mode=staging
 runtime-mode=production
 ~~~
 
-Trong ba lần chạy này **không có lệnh Maven build ở giữa**, nên chính file JAR trên ổ đĩa được giữ nguyên. Nếu tính SHA-256 trước và sau ba lần gọi, hash JAR phải giống nhau. Các giá trị `staging` và `production` chỉ tác động đến tiến trình Java đang chạy. Ở sản phẩm thật, cấu hình có thể đến từ environment variables, config file ngoài JAR, command line hoặc secret manager, tùy framework; nên có kiểm tra schema, giá trị hợp lệ và cơ chế bảo vệ secret.
+Between these three runs **there is no Maven build command**, so the exact JAR file on disk remains untouched. Computing the SHA-256 before and after all three runs will yield the identical JAR hash. The `staging` and `production` values affect only the running Java process. In real products, configuration can come from environment variables, external config files, command-line arguments, or secret managers depending on the framework, paired with schema validation, value checks, and secret protection.
 
-Đoạn chuyển sang `RuntimeMode` chỉ là **giải pháp minh họa**. Nếu ứng dụng thực tế cần nhiều endpoint/credential, nên thiết kế một lớp configuration riêng, tránh đưa thông tin bí mật vào Maven resource filtering hoặc manifest phát hành.
+Switching to `RuntimeMode` is only an **illustrative solution**. If a real application needs many endpoints/credentials, design a dedicated configuration layer and avoid putting sensitive info into Maven resource filtering or release manifests.
 
-## 11. Reproducible build: profile chỉ là một nguyên nhân
+## 11. Reproducible Builds: Profiles Are Only One Factor
 
-Khi profile đã ổn định, artifact vẫn có thể khác do plugin, timestamp, JDK, OS hoặc đầu vào khác. Theo hướng dẫn Maven về reproducible builds, cần cùng **nguồn, môi trường và hướng dẫn build** để tạo bản giống nhau đến từng byte.
+Even once profiles are stable, artifacts can still differ due to plugins, timestamps, JDKs, OSes, or other inputs. According to Maven's guide on reproducible builds, identical **sources, environment, and build instructions** are needed to produce byte-for-byte identical outputs.
 
-### 11.1. Cố định phiên bản và đầu vào
+### 11.1. Stabilizing Versions and Inputs
 
-| Đầu vào | Biện pháp |
+| Input | Measure |
 | --- | --- |
-| Maven | Cố định phiên bản bằng Maven Wrapper và kiểm tra `./mvnw --version` |
-| JDK | Chỉ định JDK supported trong CI, kiểm tra `mvn --version` và có thể dùng toolchain/enforcer |
-| Compiler release | Dùng `maven.compiler.release` hoặc `<release>17</release>` và plugin phù hợp |
-| Plugin versions | Ghim các plugin có liên quan ở POM hoặc `pluginManagement` |
-| Dependency versions | Tránh version range/SNAPSHOT cho release cần tái lập; quản lý dependency theo policy |
-| OS/locale/encoding | Dùng runner/image chuẩn, UTF-8 và tránh input phụ thuộc platform |
-| Resource filtering | Không nhúng username, HOME, hostname, time hiện tại hoặc biến môi trường không kiểm soát |
-| Thời gian ZIP entry | Dùng `project.build.outputTimestamp` với plugin hỗ trợ reproducible archive |
-| Build invocation | Chuẩn hóa phases, profile list, `-D` và settings được cho phép |
-| Artifact output | Lưu checksum, tọa độ, commit và provenance ở hệ thống artifact/CI |
+| Maven | Pin version via Maven Wrapper and verify `./mvnw --version` |
+| JDK | Specify supported JDK in CI, check `mvn --version`, and optionally use toolchains/enforcer |
+| Compiler release | Use `maven.compiler.release` or `<release>17</release>` and a compatible plugin |
+| Plugin versions | Pin relevant plugins in POM or `pluginManagement` |
+| Dependency versions | Avoid version ranges/SNAPSHOTs for reproducible releases; govern dependencies by policy |
+| OS/locale/encoding | Use standardized runners/images, UTF-8, and avoid platform-dependent inputs |
+| Resource filtering | Never embed username, HOME, hostname, current time, or uncontrolled environment variables |
+| ZIP entry timestamps | Use `project.build.outputTimestamp` with plugins supporting reproducible archives |
+| Build invocation | Standardize permitted phases, profile lists, `-D` flags, and settings |
+| Artifact output | Store checksums, coordinates, commit, and provenance in the artifact/CI system |
 
-Trong POM mẫu có:
+The sample POM includes:
 
 ~~~xml
 <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>
 ~~~
 
-Thuộc tính này được JAR Plugin hỗ trợ để tạo timestamp ổn định cho archive entries. Nhưng **nó không chuẩn hóa nội dung resource do profile lọc**, không tự xử lý file JSON sắp thứ tự ngẫu nhiên hoặc bytecode khác do JDK. Vì vậy câu “đã bật `outputTimestamp` nên chắc chắn reproducible” là **sai**.
+This property is supported by the JAR Plugin to assign stable timestamps to archive entries. However, **it does not normalize resource contents filtered by a profile**, nor does it fix non-deterministically ordered JSON files or bytecode differences across JDKs. Therefore, claiming "`outputTimestamp` is enabled so it is definitely reproducible" is **false**.
 
-Giá trị timestamp nên được chọn/quản lý nhất quán theo quy trình phát hành; không cập nhật nó vô điều kiện bằng `new Date()` ở mỗi lần build. Nếu hệ thống release quản lý timestamp theo Git commit, cần bảo đảm mọi môi trường cùng dùng timestamp của cùng commit.
+The timestamp value should be selected/managed consistently by the release process; never update it unconditionally with `new Date()` on every build. If a release system derives timestamps from the Git commit, ensure all environments use the same commit's timestamp.
 
-### 11.2. Đừng nhầm build reproducibility và runtime reproducibility
+### 11.2. Do Not Confuse Build Reproducibility with Runtime Reproducibility
 
-**Reproducible artifact**: cùng điều kiện đã quy định cho build, tạo file artifact giống nhau đến từng byte.
+**Reproducible artifact**: given identical specified build inputs, producing byte-for-byte identical artifact files.
 
-**Cùng hành vi runtime**: ứng dụng chạy ở nhiều môi trường có cùng đầu vào/cấu hình/dịch vụ thì kết quả tương đương. Hai điều này liên quan nhưng **không đồng nghĩa**. Dùng cùng JAR mà trỏ sang cơ sở dữ liệu khác có thể cho kết quả khác, đó không phải bằng chứng JAR bị build không ổn định.
+**Identical runtime behavior**: an application running across environments with the same inputs/configs/services yields equivalent results. These two concepts are related but **not synonymous**. Using the exact same JAR pointed at a different database yields different results, which is not evidence of a non-reproducible JAR build.
 
-Mục tiêu thường là: **same binary, different external runtime configuration**, với danh tính artifact minh bạch.
+The typical goal is: **same binary, different external runtime configuration**, with transparent artifact identity.
 
-## 12. Lập quy trình CI để không phát hành nhầm variant
+## 12. Establishing a CI Pipeline That Does Not Release the Wrong Variant
 
-Một pipeline đáng tin nên thực hiện theo thứ tự:
+A reliable pipeline should follow this sequence:
 
-1. Checkout commit xác định, runner/JDK/Maven Wrapper đã được chọn.
-2. Xác nhận lệnh build và **danh sách profile có hiệu lực**.
-3. Chạy build + test với phiên bản plugin/dependency được quản lý.
-4. Lưu artifact vào repository theo version/immutable policy, cùng **checksum và thông tin nguồn gốc**.
-5. Triển khai chính artifact đã lưu đó sang staging rồi production; **không build lại** cùng GAV trên mỗi máy triển khai.
+1. Check out a specific commit with a chosen runner/JDK/Maven Wrapper.
+2. Verify the build command and **effective profile list**.
+3. Run build + tests with managed plugin/dependency versions.
+4. Store the artifact in a repository under versioning/immutability policies, alongside **checksums and provenance metadata**.
+5. Deploy that exact stored artifact to staging and then production; **never rebuild** the same GAV on each target host.
 
-Ví dụ lệnh đơn giản trên runner Linux, với giả định dự án đã thêm Maven Wrapper và **POM không còn profile `machine-workstation` gây khác biệt**:
+Example simple commands on a Linux runner, assuming the project has added the Maven Wrapper and **the POM no longer contains the diverging `machine-workstation` profile**:
 
 ~~~bash
 java -version
@@ -681,35 +681,35 @@ java -version
 sha256sum target/profile-variant-demo-1.0.0.jar
 ~~~
 
-Lệnh `./mvnw` chỉ dùng được **nếu dự án thực sự có script Maven Wrapper**. Dự án minh họa ở mục 5 chưa tạo `mvnw`; nếu chưa thêm Wrapper, hãy dùng `mvn` của môi trường đã được chuẩn hóa thay thế.
+`./mvnw` works **only if the project actually includes Maven Wrapper scripts**. The sample project in Section 5 has not created `mvnw`; if no Wrapper is present, use `mvn` from the standardized environment instead.
 
-Nếu một tổ chức vẫn yêu cầu một profile build rõ ràng, CI có thể dùng `-Pci` và kiểm tra mục tiêu đó tồn tại. Hãy lưu “active profiles + checksum + commit + tool versions” như metadata của build. **Không lưu secrets** từ environment vào build metadata, không đưa toàn bộ effective settings/log debug công khai.
+If an organization still requires an explicit build profile, CI can pass `-Pci` and verify that target exists. Store "active profiles + checksum + commit + tool versions" as build metadata. **Do not store secrets** from the environment in build metadata, nor publish raw effective settings or debug logs publicly.
 
-### 12.1. Kiểm tra hai lần build
+### 12.1. Two-Build Verification
 
-Trên cùng commit và cùng tập tham số, chạy một lần build và lưu JAR; sau đó chạy lại trong **workspace/runner sạch khác** và đối chiếu checksum. So sánh trên hai môi trường khác nhau có giá trị hơn hai lần build liên tiếp trên một máy, vì nhiều vấn đề phụ thuộc HOME, file ngoài Git hoặc cache sẽ không lộ ra trong kiểm thử cục bộ.
+On the same commit and identical arguments, run one build and save the JAR; then run a second build in **another clean workspace/runner** and compare checksums. Comparing across two separate environments is far more valuable than two consecutive builds on the same machine, because issues tied to HOME, untracked files, or caches often stay hidden locally.
 
-Maven cũng cung cấp hướng dẫn `maven-artifact-plugin` với goal `artifact:compare` để so sánh các bản build; cần cài/cấu hình tool tương ứng và hiểu nguồn reference artifact. Nếu kết quả hash khác, so sánh entry trong JAR, manifest, resources, class bytecode rồi truy ngược đến plugin tạo nội dung ấy; công cụ như diffoscope có thể giúp nếu môi trường hỗ trợ.
+Maven also documents the `maven-artifact-plugin` with goal `artifact:compare` to compare builds; you must configure the tool properly and understand the reference artifact source. If hashes differ, compare JAR entries, manifests, resources, and class bytecode to trace back to the plugin generating that content; tools like diffoscope can help where supported.
 
-**Không tự xóa toàn bộ `~/.m2/repository` để “làm build sạch”**. `mvn clean` dọn output project, còn cache dependency nên được quản lý theo chính sách CI. Một cache thay đổi làm lộ dependency/plugin version linh động cũng là tín hiệu cần sửa cấu hình nguồn.
+**Never delete the entire `~/.m2/repository` to "make a clean build"**. `mvn clean` cleans project outputs, while dependency caches should be managed under CI policy. A cache change exposing floating dependency/plugin versions is also a signal to fix the source configuration.
 
-## 13. Tình huống nhiều module và parent POM
+## 13. Multi-Module and Parent POM Scenarios
 
-Một dự án reactor:
+A reactor project:
 
 ~~~text
 shop/
-├── pom.xml            # aggregator và parent
+├── pom.xml            # aggregator and parent
 ├── core/pom.xml
 ├── api/pom.xml
 └── app/pom.xml
 ~~~
 
-Giả sử parent có profile kích hoạt bằng `env.BUILD_FLAVOR`. Khi một profile parent được kích hoạt, các **tác động cấu hình** của nó có thể được child nhận qua inheritance. Nhưng profile definition ở parent **không được kế thừa như một profile nguyên khối**. Module con có thể có profile riêng, settings áp dụng khác hoặc property do module override.
+Suppose the parent has a profile activated by `env.BUILD_FLAVOR`. When a parent profile is activated, its **configuration effects** can be inherited by children via inheritance. However, the parent's profile definition **is not inherited as a monolithic profile**. Child modules may define their own profiles, receive different settings, or override properties.
 
-Hệ quả: có trường hợp `core` và `api` đóng gói giống nhau trên hai máy, nhưng `app` có resource/filtering hoặc plugin khác. Nếu chỉ xem checksum JAR của `core` rồi tuyên bố cả reactor reproducible, đó là kết luận thiếu dữ liệu.
+Consequence: `core` and `api` might package identically on two machines, while `app` produces different resources/filtering or plugin outputs. Checking only `core`'s JAR checksum and declaring the entire reactor reproducible is an under-evidenced conclusion.
 
-Với reactor thực sự có các module trên, từ root có thể chạy:
+In a real reactor with those modules, from the root you can run:
 
 ~~~bash
 mvn -pl :app -am help:active-profiles
@@ -717,88 +717,88 @@ mvn -pl :app help:effective-pom
 mvn -pl :app -am clean verify
 ~~~
 
-Sau đó lưu checksum và GAV cho **từng artifact được phát hành**, không chỉ bản `app`. `-am` chọn các module upstream cần thiết, **không** tự thay cách profile được kích hoạt hoặc ghi lại trạng thái môi trường. Kiểm tra active profiles trong project cụ thể nếu cần.
+Then record the checksum and GAV for **every released artifact**, not just `app`. `-am` selects required upstream modules, and does **not** alter how profiles activate or record environment state. Check active profiles in each specific project as needed.
 
-## 14. Lỗi phổ biến và cách chẩn đoán
+## 14. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách xác minh/sửa |
+| Symptom | Possible Cause | How to Verify/Fix |
 | --- | --- | --- |
-| Hai máy cùng commit/GAV nhưng SHA-256 khác | Profile, resource, JDK, plugin, timestamp, file ngoài Git | So sánh active profiles, effective POM, outputTimestamp, JAR entries và metadata build |
-| Laptop build `workstation` nhưng CI build `standard` | `env.BUILD_FLAVOR` chỉ tồn tại ở laptop | Xem biến môi trường, profile activation và filtered resource |
-| Một lần mở IDE làm artifact khác terminal | IDE đặt JDK, JVM options, env hoặc Maven settings riêng | So sánh Maven/JDK runtime, active profiles và command line |
-| File `local-build.flag` có ở máy A nhưng không ở B | Profile có `<activation><file><exists>...` | Truy vết file ngoài Git, bỏ activation nhạy cảm khỏi release build |
-| JDK 17 và JDK 21 cho artifact khác | Profile `<jdk>` hoặc compiler/runtime/plugin khác | Chuẩn hóa JDK, kiểm tra `mvn --version` và toolchain |
-| `activeByDefault` biến mất khi thêm `-Pci` | Profile khác cùng POM được kích hoạt | Xem active profile thực tế; tránh dựa vào một mặc định ngầm |
-| User settings trên máy A thay đổi behavior | `settings.xml` kích hoạt profile hoặc cung cấp property khác | Kiểm tra effective settings/active profiles, không xuất bí mật |
-| Test đều PASS nhưng JAR khác | Test không kiểm tra reproducibility | Kiểm tra checksum và nội dung JAR; tách hai mục tiêu kiểm thử |
-| Chỉ timestamp trong ZIP khác | Plugin chưa hỗ trợ reproducible archive hoặc timestamp chưa cố định | Xem `project.build.outputTimestamp` và bản plugin |
-| Cùng file JAR nhưng hành vi dev/prod khác | Runtime config, env, data hoặc external service khác | Phân biệt khác biệt runtime với build artifact |
-| Một repo chấp nhận publish đè GAV | Policy artifact repository quá lỏng | Dùng immutable release, version/variant identity và provenance |
-| `jar tf` giống nhau nhưng hash khác | Entry names giống nhưng bytes/timestamp/metadata khác | So sánh nội dung entry, manifest, timestamps, class/resource |
-| `mvn help:active-profiles` không chạy vì plugin tải thất bại | Repository/Proxy chưa giải quyết được Help Plugin | Kiểm tra Maven settings/mạng, không kết luận không có profile |
-| `-Pci` báo profile không được kích hoạt | Profile ID không tồn tại/không khả dụng | Kiểm tra profile trong POM/settings và phiên bản Maven |
-| Build phụ thuộc file `.env` ngoài Git | Build plugin tự đọc file, hoặc profile kích hoạt theo file | Tách runtime config hoặc quản lý đầu vào rõ ràng và an toàn |
+| Two machines with same commit/GAV have different SHA-256 | Profiles, resources, JDK, plugins, timestamps, untracked files | Compare active profiles, effective POM, outputTimestamp, JAR entries, build metadata |
+| Laptop builds `workstation` while CI builds `standard` | `env.BUILD_FLAVOR` exists only on the laptop | Inspect env vars, profile activation, and filtered resources |
+| Opening in an IDE produces a different artifact than terminal | IDE sets custom JDK, JVM options, env, or Maven settings | Compare Maven/JDK runtimes, active profiles, and command line |
+| `local-build.flag` exists on Machine A but not B | Profile has `<activation><file><exists>...` | Trace untracked files; remove sensitive activation from release builds |
+| JDK 17 and JDK 21 yield different artifacts | `<jdk>` profile or different compiler/runtime/plugin | Standardize JDK; check `mvn --version` and toolchains |
+| `activeByDefault` vanishes when `-Pci` is added | Another profile in the same POM was activated | Inspect actual active profiles; avoid relying on implicit defaults |
+| User settings on Machine A change behavior | `settings.xml` activates a profile or supplies different properties | Check effective settings/active profiles without exposing secrets |
+| Tests all pass yet JARs differ | Tests do not check reproducibility | Check checksums and JAR contents; separate the two test goals |
+| Only ZIP timestamps differ | Plugin lacks reproducible archive support or timestamp not fixed | Check `project.build.outputTimestamp` and plugin version |
+| Same JAR file behaves differently in dev/prod | Runtime config, env, data, or external services differ | Separate runtime differences from build artifact differences |
+| A repo allows overwriting a GAV | Artifact repository policy is too permissive | Enforce immutable releases, distinct version/variant identity, and provenance |
+| `jar tf` looks identical yet hashes differ | Entry names match while bytes/timestamps/metadata differ | Compare entry contents, manifests, timestamps, classes/resources |
+| `mvn help:active-profiles` fails because plugin download fails | Repository/proxy cannot resolve Help Plugin | Check Maven settings/network; do not conclude no profiles exist |
+| `-Pci` reports profile was not activated | Profile ID does not exist/is unavailable | Check profiles in POM/settings and Maven version |
+| Build depends on an untracked `.env` file | Build plugin reads the file directly, or profile activates by file | Separate runtime config or manage inputs explicitly and safely |
 
-Đọc lỗi theo ba nguồn: **effective config**, **log thực thi plugin**, **byte đầu ra**. Không có một lệnh nào thay thế hoàn toàn cả ba lớp kiểm chứng.
+Diagnose across three sources: **effective config**, **plugin execution logs**, and **output bytes**. No single command replaces all three layers of verification.
 
-## 15. Những quy tắc thiết kế profile an toàn cho artifact phát hành
+## 15. Safe Profile Design Rules for Release Artifacts
 
-Đối với một dịch vụ phát hành theo cùng artifact cho nhiều môi trường, có thể áp dụng bộ nguyên tắc:
+For a service releasing the same artifact across multiple environments, apply these principles:
 
-- **Không dùng profile dựa vào `os`, `jdk`, `file`, `env` hoặc user settings để âm thầm thay code/config nhúng trong JAR phát hành.** Điều kiện môi trường có thể phù hợp cho kiểm tra kỹ thuật đặc thù nhưng cần được quản lý minh bạch.
-- Đặt dependency và plugin versions ở POM/parent có thể review; hạn chế động hóa version hoặc lấy nguồn artifact tùy máy.
-- Không dùng profile để đưa **secrets** vào artifact; sử dụng secret manager/runtime config.
-- Nếu có biến thể sản phẩm thật sự khác, định nghĩa profile build tường minh, pipeline riêng và **artifact coordinates/classifier/version** có thể phân biệt.
-- Không dùng `activeByDefault` theo cách khiến một profile khác bất ngờ tắt cấu hình bắt buộc. Thiết lập mặc định quan trọng nên nằm ở phần POM chính, kèm cơ chế override có kiểm soát.
-- Kiểm tra hash của artifact đã lưu, không build lại trong deployment; gắn commit và thông tin build để truy vết.
-- Dùng các bài test bảo đảm logic, **và** dùng kiểm tra reproducibility độc lập; `BUILD SUCCESS` không là bằng chứng hash tương đương.
+- **Never use profiles based on `os`, `jdk`, `file`, `env`, or user settings to silently change code/config baked into release JARs.** Environmental conditions can fit specialized technical checks, provided they are transparently managed.
+- Keep dependency and plugin versions in reviewable POM/parent files; avoid dynamic versions or machine-dependent artifact sources.
+- Never use profiles to inject **secrets** into artifacts; use a secret manager or runtime configuration.
+- If genuinely different product variants exist, define explicit build profiles, separate pipelines, and distinguishable **artifact coordinates/classifiers/versions**.
+- Never use `activeByDefault` in a way that lets another profile unexpectedly disable mandatory configuration. Mandatory defaults belong in the main POM section with controlled overrides.
+- Verify the hash of stored artifacts and never rebuild during deployment; attach commit and build metadata for traceability.
+- Use tests to verify logic **and** independent checks for reproducibility; `BUILD SUCCESS` is not proof of equal hashes.
 
-### Anti-pattern và phương án thay thế
+### Anti-Patterns and Preferred Alternatives
 
-| Anti-pattern | Hậu quả | Phương án ưu tiên |
+| Anti-Pattern | Consequence | Preferred Alternative |
 | --- | --- | --- |
-| Profile `dev` tự bật trên Windows và nhúng `server.url=dev` vào JAR | Cùng version chứa URL khác | Runtime config ngoài JAR |
-| Profile `prod` bật chỉ khi CI có `env.CI` | Build máy khác tạo binary khác | CI build một artifact được định danh, deploy artifact đó |
-| Profile phụ thuộc file `~/.myteam` | Không thể tái lập ở runner sạch | Bỏ điều kiện hoặc kiểm soát đầu vào trong source/build specification |
-| Profile thêm dependency không ghim version | Transitive dependency khác theo ngày/máy | Ghép version management + artifact policy |
-| Dùng `-Pci` và `-Pdeveloper` cho hai JAR cùng GAV | Khó xác định artifact nào là bản chuẩn | Variant identity riêng hoặc chỉ phát hành một JAR |
-| Tạo timestamp bằng thời gian hiện tại trong manifest | Mỗi lần build khác bytes | Timestamp có thể tái lập + plugin hỗ trợ |
-| Kiểm tra mỗi file name/version | Che giấu khác biệt byte | SHA-256, provenance và archive comparison |
+| `dev` profile auto-enables on Windows and embeds `server.url=dev` into JAR | Same version contains different URLs | External runtime config outside the JAR |
+| `prod` profile enables only when CI sets `env.CI` | Builds on other machines yield different binaries | CI builds one identified artifact and deploys that artifact |
+| Profile depends on `~/.myteam` file | Cannot be reproduced on a clean runner | Remove the condition or manage inputs inside source/build spec |
+| Profile adds unpinned dependency versions | Transitive dependencies drift by day/machine | Pair version management with artifact policy |
+| Using `-Pci` and `-Pdeveloper` to create two JARs under the same GAV | Hard to determine which artifact is canonical | Distinct variant identity or release only one JAR |
+| Writing current wall-clock time into manifest timestamps | Every build has different bytes | Reproducible timestamp + supporting plugins |
+| Checking only filenames/versions | Hides byte-level differences | SHA-256, provenance, and archive comparisons |
 
-## 16. Bài tập thực hành và tiêu chí hoàn thành
+## 16. Hands-On Exercises and Completion Criteria
 
-**Bài tập A — Kích hoạt theo biến môi trường.** Với dự án `profile-variant-demo`, chạy hai lần từ trạng thái sạch: không có `BUILD_FLAVOR` và có `BUILD_FLAVOR=workstation`. Ghi active profiles, `Edition.main` stdout và SHA-256. Giải thích vì sao cùng GAV có hai file khác nội dung.
+**Exercise A — Environment-variable activation.** Using `profile-variant-demo`, run twice from a clean state: without `BUILD_FLAVOR` and with `BUILD_FLAVOR=workstation`. Record active profiles, `Edition.main` stdout, and SHA-256. Explain why the same GAV produced two files with different contents.
 
-**Bài tập B — Chứng minh outputTimestamp không đủ.** Giữ `project.build.outputTimestamp` cố định trong POM. Chạy lại hai mode, xác nhận giá trị resource nhúng khác. Phân biệt timestamp ổn định với nội dung artifact ổn định.
+**Exercise B — Proving `outputTimestamp` is not enough.** Keep `project.build.outputTimestamp` fixed in the POM. Re-run both modes and confirm the embedded resource values differ. Distinguish a stable timestamp from stable artifact contents.
 
-**Bài tập C — So sánh profile activation.** Viết một bảng hai máy: JDK 17/21, Windows/Linux, file `local-build.flag` có/không, user settings profile bật/tắt. Với mỗi điều kiện, dự đoán profile được kích hoạt trong ví dụ XML liên quan. Kiểm tra bằng `help:active-profiles` khi có môi trường phù hợp.
+**Exercise C — Comparing profile activations.** Build a two-machine comparison table: JDK 17/21, Windows/Linux, `local-build.flag` present/absent, user settings profile on/off. For each condition, predict which profiles activate in the corresponding XML examples. Verify with `help:active-profiles` where a matching environment is available.
 
-**Bài tập D — Khắc phục đúng nguyên nhân.** Xóa profile `machine-workstation` ra khỏi POM và build lại ở hai terminal có biến môi trường khác nhau. Xác nhận cả hai chạy `Edition.main` với mode `standard`. Sau đó kiểm tra hash, đồng thời lưu ý các nguồn non-reproducibility khác vẫn có thể tồn tại.
+**Exercise D — Fixing the root cause.** Remove the `machine-workstation` profile from the POM and rebuild in two terminals with different environment variables. Confirm both run `Edition.main` in `standard` mode. Check hashes while noting other sources of non-reproducibility may still exist.
 
-**Bài tập E — Cùng JAR, nhiều runtime mode.** Thêm `RuntimeMode.java`, build một lần rồi chạy ba lần Java có/không có `-Dapp.mode`. Xác nhận stdout thay đổi nhưng SHA-256 của file JAR không đổi vì không build lại.
+**Exercise E — One JAR, multiple runtime modes.** Add `RuntimeMode.java`, build once, and run Java three times with and without `-Dapp.mode`. Confirm stdout changes while the JAR's SHA-256 stays unchanged because no rebuild happened.
 
-**Bài tập F — Quy tắc release.** Viết một checklist CI có commit SHA, Maven/JDK version, active profiles, POM/plugin/dependency version, JAR SHA-256 và địa chỉ artifact repository bất biến. Giải thích vì sao triển khai bằng **promote** an toàn hơn biên dịch lại trên production.
+**Exercise F — Release rules.** Draft a CI checklist covering commit SHA, Maven/JDK versions, active profiles, POM/plugin/dependency versions, JAR SHA-256, and immutable artifact repository location. Explain why deploying via **promotion** is safer than recompiling on production.
 
-**Bài tập G — Điều tra lỗi giả lập.** Một nhóm báo “cùng commit, cùng `mvn package` nhưng CI ra nội dung khác laptop”. Lập thứ tự kiểm tra gồm: profile activation, effective POM/settings, môi trường JDK, resource filtering, ZIP entries, plugin versions và nguồn input bên ngoài. Đề xuất thay đổi **tối thiểu, có căn cứ** thay vì xóa mọi profile.
+**Exercise G — Simulated incident investigation.** A team reports "same commit, same `mvn package`, yet CI produces different contents than a laptop". Outline the inspection order covering: profile activation, effective POM/settings, JDK environment, resource filtering, ZIP entries, plugin versions, and external inputs. Propose the **minimal, evidence-based change** rather than deleting all profiles.
 
-### Tự đánh giá
+### Self-Assessment
 
-Bạn hoàn thành bài khi có thể trả lời rõ:
+You have completed this lesson when you can clearly answer:
 
-1. Profile nào đang hoạt động và **vì sao** nó được kích hoạt trên máy này?
-2. Cấu hình đó thay đổi **build output** hay chỉ thay đổi quá trình chạy?
-3. Cùng source/GAV nhưng khác SHA-256 có được xem là cùng artifact phát hành không? **Không, đó là hai tập byte khác nhau**.
-4. Thay đổi nào ngăn biến môi trường cục bộ quyết định nội dung JAR?
-5. Làm sao phát hành một binary qua nhiều môi trường mà vẫn khác URL/config runtime?
-6. Thông tin tối thiểu nào giúp tìm lại đúng file đã phát hành?
+1. Which profiles are active and **why** did they activate on this machine?
+2. Does that configuration change the **build output** or only runtime execution?
+3. Can identical source/GAV with different SHA-256 hashes be treated as the same release artifact? **No, those are two different byte streams**.
+4. Which change prevents local environment variables from dictating JAR contents?
+5. How do you promote a single binary across multiple environments while varying URLs/runtime configs?
+6. What minimum metadata lets you trace back the exact file that was released?
 
-Bài học quan trọng nhất là: **profile là một phần của đầu vào build. Nếu đầu vào đó phụ thuộc vào máy mà không được khai báo và ghi nhận, tên file/version sẽ không đủ để truy vết sản phẩm.** Ưu tiên build ổn định, quản lý profile có chủ đích, cấu hình runtime tách khỏi binary và sử dụng checksum cùng provenance để xác minh.
+The most important lesson is: **profiles are part of the build inputs. If those inputs depend on the machine without being declared and recorded, filenames and versions are not enough to trace the product.** Favor stable builds, intentional profile governance, runtime configuration separated from binaries, and checksums paired with provenance for verification.
 
-## 17. Tài liệu Maven chính thức
+## 17. Official Maven Documentation
 
-- [Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html): kiểu profile, cách activation theo JDK/OS/property/file, `activeByDefault`, `-P`, profile inheritance và các cảnh báo về khác biệt build.
-- [Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html): xây dựng artifact có thể tái tạo, timestamp, kiểm tra khác biệt và hạn chế khi chỉ test cục bộ.
-- [Maven POM Reference](https://maven.apache.org/pom.html): properties, build/resources, profiles và cơ chế model.
-- [Maven Resources Plugin — Filtering](https://maven.apache.org/plugins/maven-resources-plugin/examples/filter.html): cách `@...@` được thay bằng property khi filtering.
-- [Maven JAR Plugin — jar goal](https://maven.apache.org/plugins/maven-jar-plugin/jar-mojo.html): tham số `outputTimestamp` và nguồn đầu vào đóng gói.
-- [Maven Help Plugin](https://maven.apache.org/plugins/maven-help-plugin/): các goal `active-profiles`, `effective-pom` và `evaluate` phục vụ truy vết.
+- [Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html): profile types, activation by JDK/OS/property/file, `activeByDefault`, `-P`, profile inheritance, and warnings about build differences.
+- [Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html): building reproducible artifacts, timestamps, diff checks, and limitations of local-only testing.
+- [Maven POM Reference](https://maven.apache.org/pom.html): properties, build/resources, profiles, and model mechanics.
+- [Maven Resources Plugin — Filtering](https://maven.apache.org/plugins/maven-resources-plugin/examples/filter.html): how `@...@` is substituted with properties during filtering.
+- [Maven JAR Plugin — jar goal](https://maven.apache.org/plugins/maven-jar-plugin/jar-mojo.html): `outputTimestamp` parameter and packaging input sources.
+- [Maven Help Plugin](https://maven.apache.org/plugins/maven-help-plugin/): goals `active-profiles`, `effective-pom`, and `evaluate` for traceability.

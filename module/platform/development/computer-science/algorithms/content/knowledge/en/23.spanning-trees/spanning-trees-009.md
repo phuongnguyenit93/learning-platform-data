@@ -1,59 +1,59 @@
-# Cây khung lớn nhất và thay đổi tiêu chí lựa chọn
+# Maximum Spanning Trees and Changing Selection Criteria
 
-**Cây khung lớn nhất (maximum spanning tree – MaxST)** là một cây dùng các cạnh của đồ thị vô hướng liên thông để nối tất cả đỉnh, không tạo chu trình, đồng thời làm **tổng trọng số được chọn lớn nhất**. Nó đối ngẫu với **cây khung nhỏ nhất (minimum spanning tree – MST)**, nơi tổng trọng số cần nhỏ nhất.
+A **maximum spanning tree (MaxST)** is a tree using edges of a connected undirected graph to connect all vertices, without creating cycles, while making the **selected total weight as large as possible**. It is the dual of a **minimum spanning tree (MST)**, where total weight is minimized.
 
-Nếu đồ thị không liên thông, không có một cây phủ toàn đồ thị. Khi đó ta tìm **rừng khung lớn nhất (maximum spanning forest – MaxSF)**: mỗi thành phần liên thông gốc được nối bằng một cây có tổng trọng số tối đa. Cả MaxST và MaxSF đều giải được bằng **Kruskal với cạnh theo trọng số giảm dần** hoặc **Prim với hàng đợi ưu tiên cạnh nặng nhất**.
+If the graph is disconnected, no single tree spans the whole graph. Instead we find a **maximum spanning forest (MaxSF)**: each original connected component is connected by a tree of maximum total weight. Both MaxST and MaxSF can be solved by **Kruskal sorting edges descending** or **Prim with a max-priority queue of edges**.
 
-Tuy nhiên, thay đổi tiêu chí lựa chọn không phải lúc nào cũng chỉ là đảo comparator. Bài này phân biệt rõ việc đổi từ **minimum sum sang maximum sum** với việc thêm ràng buộc bậc đỉnh, ngân sách, hướng cạnh, bottleneck hoặc mục tiêu nhiều cấp; các thay đổi ấy có thể làm chứng minh greedy không còn hiệu lực.
+However, changing selection criteria is not always just flipping a comparator. This lesson distinguishes switching from **minimum sum to maximum sum** from adding degree constraints, budgets, edge directions, bottlenecks, or multi-level objectives; those changes can invalidate the greedy proof.
 
-Bài học thuộc nhóm **Cây khung**. Bạn sẽ có khái niệm đầy đủ, ví dụ chứa cạnh âm/cạnh trùng/self-loop/đỉnh cô lập, chứng minh tính đúng bằng lát cắt và phép thay cạnh, triển khai **Java 17+ độc lập**, kiểm tra rừng khung, tìm maximum bottleneck path và đối chiếu Kruskal–Prim với oracle vét cạn trên **4.166 đồ thị vô hướng có trọng số**.
+This lesson belongs to the **Spanning Trees** group. You will get complete definitions, examples with negative/parallel/loop/isolated cases, correctness proofs via cuts and edge exchanges, standalone **Java 17+** implementations, spanning-forest checks, maximum bottleneck paths, and Kruskal–Prim cross-checks against a brute-force oracle across **4,166 weighted undirected graphs**.
 
-## 1. Định nghĩa và yêu cầu khung
+## 1. Definitions and Spanning Requirements
 
-Cho một đồ thị vô hướng `G=(V,E)` có `n` đỉnh, `m` cạnh và hàm trọng số `w:E→ℤ`. Có thể có cạnh âm, trọng số 0 hoặc cạnh song song.
+Given an undirected graph `G=(V,E)` with `n` vertices, `m` edges, and weight function `w:E→ℤ`. Negative edges, zero weights, or parallel edges may exist.
 
-Một **cây khung** `T⊆E` của đồ thị **liên thông** phải thỏa cả ba tính chất:
+A **spanning tree** `T⊆E` of a **connected** graph must satisfy all three properties:
 
-1. Mọi đỉnh thuộc cùng một thành phần liên thông trong `(V,T)`.
-2. `T` không tạo chu trình.
-3. Khi `n≥1`, `T` có đúng `n−1` cạnh.
+1. All vertices belong to the same connected component in `(V,T)`.
+2. `T` forms no cycles.
+3. When `n≥1`, `T` has exactly `n−1` edges.
 
-Điều kiện 1 và 2 đã kéo theo điều kiện 3 với đồ thị hữu hạn; điều kiện 3 là một cách kiểm tra nhanh. Mục tiêu:
+Conditions 1 and 2 imply condition 3 on finite graphs; condition 3 is a quick check. Objective:
 
 ```text
 maximize sum(weight(e)) over all valid spanning trees T
 ```
 
-Đối với một đồ thị không liên thông có `c` thành phần gốc, rừng khung hợp lệ phải có đúng **`n−c` cạnh**, không chứa chu trình và bảo toàn **cùng phân hoạch liên thông** như graph gốc. MaxSF tối đa tổng trọng số trong tập những rừng như vậy.
+For a disconnected graph with `c` original components, a valid spanning forest must have exactly **`n−c` edges**, contain no cycles, and preserve the **same connectivity partition** as the original graph. MaxSF maximizes the total weight among such forests.
 
-Một thành phần chỉ có một đỉnh được biểu diễn bằng cây **không có cạnh**, tổng đóng góp 0. Với `n=0`, có thể quy ước rừng rỗng có 0 thành phần, 0 cạnh và tổng 0.
+A single-vertex component is represented by a tree with **no edges**, contributing 0 to the total. For `n=0`, by convention an empty forest has 0 components, 0 edges, and total 0.
 
-### Quan trọng: spanning khác rừng tùy ý
+### Important: Spanning Differs from an Arbitrary Forest
 
-Đồ thị hai đỉnh 0,1 chỉ có cạnh trọng số `−5`. Cây khung của nó bắt buộc nhận cạnh này; tổng là `−5`. Trả hai đỉnh cô lập với tổng 0 không phải MaxST, vì nó **không nối được hai đỉnh vốn liên thông trong graph gốc**.
+A graph with two vertices `0,1` has only a single edge of weight `−5`. Its spanning tree must accept this edge; total is `−5`. Returning two isolated vertices with total 0 is not a MaxST, because it **fails to connect two vertices that are connected in the original graph**.
 
-Do đó không được có quy tắc “dừng Kruskal khi trọng số ≤0” cho bài MaxST/MaxSF chuẩn. Nếu đề cho phép bỏ hẳn kết nối âm vì lợi nhuận, đó là một **bài toán chọn rừng khác** với yêu cầu spanning đã được thay đổi.
+Therefore never use a rule like "stop Kruskal once weight `≤0`" for standard MaxST/MaxSF. If a problem allows dropping negative links for profit, that is a **different forest-selection problem** with modified spanning requirements.
 
-## 2. Đồ thị ví dụ có tất cả tình huống thường gặp
+## 2. Example Graph Covering All Common Cases
 
-Xét graph `n=8` đỉnh 0..7, với cạnh vô hướng được cấp ID theo thứ tự xuất hiện:
+Consider graph `n=8` with vertices `0..7` and undirected edges assigned IDs in order of appearance:
 
-| Edge ID | Hai đầu | Weight | Ghi chú |
+| Edge ID | Endpoints | Weight | Notes |
 | ---: | --- | ---: | --- |
-| 0 | `0–1` | 8 | Cạnh mạnh |
-| 1 | `0–2` | 8 | Cạnh mạnh |
-| 2 | `1–2` | 6 | Có thể tạo chu trình |
-| 3 | `1–3` | −2 | Trọng số âm |
-| 4 | `2–3` | 7 | Nối đỉnh 3 |
-| 5 | `2–4` | 4 | Nối đỉnh 4 |
-| 6 | `3–4` | 0 | Trọng số bằng 0 |
-| 7 | `0–4` | 3 | Cạnh thay thế |
-| 8 | `0–1` | 8 | Song song ID 0 |
-| 9 | `4–4` | 100 | Self-loop rất nặng |
-| 10 | `5–6` | −5 | Cạnh bắt buộc cho 5 và 6 |
-| 11 | `5–6` | −7 | Song song nhưng kém hơn ID 10 |
+| 0 | `0–1` | 8 | Strong edge |
+| 1 | `0–2` | 8 | Strong edge |
+| 2 | `1–2` | 6 | Can create a cycle |
+| 3 | `1–3` | −2 | Negative weight |
+| 4 | `2–3` | 7 | Connects vertex 3 |
+| 5 | `2–4` | 4 | Connects vertex 4 |
+| 6 | `3–4` | 0 | Zero weight |
+| 7 | `0–4` | 3 | Alternative edge |
+| 8 | `0–1` | 8 | Parallel to ID 0 |
+| 9 | `4–4` | 100 | Very heavy self-loop |
+| 10 | `5–6` | −5 | Mandatory edge for 5 and 6 |
+| 11 | `5–6` | −7 | Parallel yet worse than ID 10 |
 
-Đỉnh `7` không có cạnh nên là **đỉnh cô lập**. Graph gốc có ba thành phần:
+Vertex `7` has no edges and is an **isolated vertex**. The original graph has three components:
 
 ```text
 {0, 1, 2, 3, 4}
@@ -61,7 +61,7 @@ Xét graph `n=8` đỉnh 0..7, với cạnh vô hướng được cấp ID theo 
 {7}
 ```
 
-Với `n=8,c=3`, rừng khung phải có `8−3=5` cạnh. Một lời giải MaxSF tối ưu:
+With `n=8,c=3`, a spanning forest must have `8−3=5` edges. An optimal MaxSF solution:
 
 ```text
 ID 0: 0--1, w= 8
@@ -73,9 +73,9 @@ ID 10:5--6, w=-5
 Total = 8 + 8 + 7 + 4 - 5 = 22
 ```
 
-Cạnh tự khép `4–4` mang trọng số **100**, nhưng vẫn không được chọn vì nó tạo chu trình. Cạnh `5–6` trọng số âm **−5** lại bắt buộc, vì nếu bỏ nó thì hai đỉnh 5,6 không còn liên thông trong rừng.
+Self-loop `4–4` carries weight **100**, yet cannot be selected because it forms a cycle. Edge `5–6` with negative weight **−5** is mandatory, because omitting it leaves vertices 5 and 6 disconnected in the forest.
 
-Nếu đổi sang **minimum spanning forest** bằng thứ tự cạnh tăng dần, một lời giải là:
+Switching to a **minimum spanning forest** using ascending order gives a solution:
 
 ```text
 IDs [11, 3, 6, 7, 5]
@@ -84,11 +84,11 @@ Weights [-7, -2, 0, 3, 4]
 Minimum total = -7 -2 +0 +3 +4 = -2
 ```
 
-Hai rừng cùng hợp lệ nhưng tối ưu cho **hai mục tiêu ngược nhau**: maximum tổng 22 và minimum tổng −2.
+Both forests are structurally valid yet optimal for **opposite objectives**: maximum sum 22 and minimum sum −2.
 
-## 3. Kruskal lớn nhất: thay thứ tự ưu tiên, giữ DSU
+## 3. Maximum Kruskal: Change Priority Order, Keep DSU
 
-**Kruskal** khởi đầu với rừng không cạnh. Nó xét các cạnh theo một thứ tự, chỉ nhận cạnh nối **hai nhóm chưa liên thông** trong rừng đã chọn. Để tìm MaxST/MaxSF, dùng **trọng số giảm dần**.
+**Kruskal** starts with an edgeless forest. It inspects edges in some order, accepting an edge only if it connects **two disconnected groups** in the already-chosen forest. To find a MaxST/MaxSF, sort by **descending weight**.
 
 ```text
 maximumSpanningForest(graph):
@@ -105,40 +105,40 @@ maximumSpanningForest(graph):
     return chosen, total, DSU.componentCount
 ```
 
-DSU (*Disjoint Set Union*, hay *Union-Find*) có:
+DSU (*Disjoint Set Union*, or *Union-Find*) provides:
 
-- `find(x)`: trả đại diện nhóm đỉnh x;
-- `union(u,v)`: gộp hai nhóm nếu chúng khác nhau, trả `true` khi thật sự có gộp;
-- **Path compression** và **union by size**: giúp chi phí thao tác gần hằng số amortized (`O(α(n))`).
+- `find(x)`: returns the representative of vertex `x`'s group;
+- `union(u,v)`: merges the two groups if distinct, returning `true` when a merge occurs;
+- **Path compression** and **union by size**: keep amortized operation cost near constant (`O(α(n))`).
 
-Nếu `find(u)==find(v)`, đã có đường trong rừng đang chọn từ u tới v. Thêm cạnh mới sẽ khép một chu trình, nên phải bỏ qua, bất kể trọng số.
+If `find(u)==find(v)`, a path from `u` to `v` already exists in the chosen forest. Adding the new edge closes a cycle, so it must be skipped regardless of weight.
 
-### Chi tiết khác với MST nhỏ nhất
+### Differences from Minimum MST
 
-| Thành phần | Minimum Kruskal | Maximum Kruskal |
+| Aspect | Minimum Kruskal | Maximum Kruskal |
 | --- | --- | --- |
-| Thứ tự xét cạnh | Weight tăng dần | Weight giảm dần |
-| Kiểm tra cycle | DSU không nhận cạnh cùng nhóm | **Giống hệt** |
-| Số cạnh khi có c nhóm gốc | `n−c` | **`n−c`** |
-| Cạnh có trọng số âm | Có thể chọn | Có thể chọn, kể cả bắt buộc |
-| Độ phức tạp | `O(m log m)` chi phối | **Như nhau** |
+| Edge inspection order | Weight ascending | Weight descending |
+| Cycle check | DSU rejects same-group edges | **Identical** |
+| Edge count with `c` original groups | `n−c` | **`n−c`** |
+| Negative-weight edges | Can be chosen | Can be chosen, even mandatory |
+| Complexity | `O(m log m)` dominant | **Same** |
 
-Không cần thay DSU thành một cấu trúc mới. Sự khác biệt nằm ở **chiều chọn cạnh tốt nhất** theo mục tiêu tổng.
+No new DSU structure is needed. The difference lies solely in **which direction picks the best edge** for the sum objective.
 
-### Trọng số bằng nhau và ID cạnh
+### Equal Weights and Edge IDs
 
-Khi hai cạnh có weight bằng nhau, có thể xét theo ID tăng để **đầu ra ổn định**:
+When two edges tie in weight, break ties by ascending ID for **deterministic output**:
 
 ```text
 weight DESC;
 when tied, edgeID ASC.
 ```
 
-Kruskal với tie-break ấy tạo một kết quả xác định đối với cùng input. Nhưng điều đó **không chứng minh cây tối ưu là duy nhất**. Graph mẫu có hai cạnh `0–1` weight 8, ID 0 và 8, tạo **hai bộ edge ID tối ưu** khác nhau.
+Kruskal with this tie-breaker produces a deterministic result on the same input. Yet that **does not prove the optimal tree is unique**. The sample graph has two `0–1` edges of weight 8 (IDs 0 and 8), creating **two distinct optimal edge-ID sets**.
 
-## 4. Prim lớn nhất bằng max-priority queue
+## 4. Maximum Prim Using a Max-Priority Queue
 
-**Prim** xây một cây bằng cách duy trì tập đỉnh đã nhận `S` và chọn cạnh **nặng nhất đi từ S ra ngoài S** (cạnh băng qua lát cắt). Thêm đầu đỉnh chưa nhận, rồi mở rộng frontier.
+**Prim** builds a tree by maintaining a selected vertex set `S` and picking the **heaviest edge going from `S` to outside `S`** (crossing the cut). Add the newly reached vertex and expand the frontier.
 
 ```text
 maxPrimForest(graph):
@@ -164,17 +164,17 @@ maxPrimForest(graph):
                 push edges from next to unvisited neighbors
 ```
 
-Vòng `for root` là bắt buộc khi graph có thể **không liên thông**. Queue của thành phần hiện tại cạn trước khi chuyển sang root mới. Với đỉnh cô lập, thành phần được nhận nhưng không có cạnh.
+The `for root` loop is mandatory when the graph may be **disconnected**. The current component's queue empties before moving to the next root. An isolated vertex becomes a component with zero edges.
 
-### Cạm bẫy max-heap Java
+### Java Max-Heap Pitfall
 
-`PriorityQueue` mặc định là min-heap. Với trọng số `long` có thể gần biên, **không** viết comparator:
+`PriorityQueue` defaults to a min-heap. With `long` weights near numeric limits, **never** write a comparator as:
 
 ```java
 return (int) (b.weight() - a.weight());
 ```
 
-Vì phép trừ overflow và phép ép int làm sai thứ tự. Cách an toàn:
+Subtraction can overflow and casting to `int` corrupts order. Safe version:
 
 ```java
 Comparator<Edge> MAX_ORDER = (a, b) -> {
@@ -183,27 +183,27 @@ Comparator<Edge> MAX_ORDER = (a, b) -> {
 };
 ```
 
-Dấu đảo đối số trong `Long.compare(b.weight(),a.weight())` tạo thứ tự **nặng nhất trước**. Không dùng `-weight` vì `-Long.MIN_VALUE` không biểu diễn được trong `long`.
+Swapping arguments in `Long.compare(b.weight(),a.weight())` produces **heaviest first**. Never negate `-weight`, because `-Long.MIN_VALUE` cannot be represented in `long`.
 
-### Đừng chọn “cạnh nặng nhất quanh mỗi đỉnh” độc lập
+### Do Not Pick "Heaviest Edge Around Each Vertex" Independently
 
-Prim chọn cạnh tốt nhất **băng qua cut toàn bộ tập S đang xây**, chứ không chọn một cạnh nặng nhất riêng cho từng đỉnh rồi nối tùy ý. Chính cut mới giữ tính đúng toàn cục; lựa chọn độc lập theo từng đỉnh có thể tạo cycle hoặc một cấu trúc không tối ưu.
+Prim selects the best edge **crossing the cut of the entire growing set `S`**, not one heaviest edge per individual vertex combined arbitrarily. The cut maintains global validity; independent per-vertex picks can form cycles or suboptimal structures.
 
-## 5. Chứng minh tối ưu bằng cut property
+## 5. Proving Optimality via the Cut Property
 
-**Cut (lát cắt)** phân chia đỉnh thành hai phía `S` và `V\S`. Một cạnh có một đầu ở mỗi phía được gọi là **băng qua cut**.
+A **cut** partitions vertices into two sides `S` and `V\S`. An edge with one endpoint on each side **crosses the cut**.
 
-**Maximum cut property:** Nếu cạnh `e` có trọng số **lớn nhất** trong các cạnh băng qua một cut, và cut phù hợp với các cạnh đã chọn trong quá trình dựng rừng, e là một **lựa chọn an toàn**: tồn tại cây/rừng khung tối ưu chứa các cạnh đã chọn và cả e.
+**Maximum cut property:** if edge `e` has the **largest** weight among edges crossing a cut, and the cut respects the edges already chosen while building the forest, `e` is a **safe choice**: there exists an optimal spanning tree/forest containing the already-chosen edges together with `e`.
 
-### Chứng minh bằng phép thay cạnh
+### Proof by Edge Exchange
 
-Giả sử `T` là một MaxST đang tối ưu và chưa chứa e. Thêm `e=(u,v)` vào T tạo đúng một **chu trình**. Trên chu trình có một cạnh khác `f` băng qua cut của e. Vì e là cạnh nặng nhất qua cut:
+Suppose `T` is an optimal MaxST not yet containing `e`. Adding `e=(u,v)` to `T` forms exactly one **cycle**. On that cycle there is another edge `f` crossing `e`'s cut. Because `e` is heaviest across the cut:
 
 ```text
 w(e) >= w(f)
 ```
 
-Bỏ f khỏi chu trình và giữ e tạo cây mới:
+Dropping `f` from the cycle and keeping `e` yields a new tree:
 
 ```text
 T' = T + e - f
@@ -211,72 +211,72 @@ weight(T') = weight(T) + w(e) - w(f)
            >= weight(T)
 ```
 
-Vì T đã đạt tổng lớn nhất, T' cũng tối ưu. Do đó thay cạnh không làm mất cơ hội đạt MaxST; ta được phép nhận e.
+Since `T` already achieved the maximum sum, `T'` is also optimal. Thus swapping never forfeits reaching a MaxST; accepting `e` is justified.
 
-### Vì sao Kruskal chọn cạnh an toàn?
+### Why Does Kruskal Pick Safe Edges?
 
-Khi Kruskal xem xét e nối hai nhóm DSU khác nhau, các cạnh có weight **lớn hơn** đã được xét. Một cạnh nặng hơn đang băng qua cut của nhóm chứa một đầu e đáng lẽ đã gộp hai nhóm khi được xét. Vì các nhóm vẫn khác nhau, e có thể được xem như cạnh tốt nhất còn phù hợp cho cut ấy và được nhận an toàn.
+When Kruskal inspects `e` connecting two distinct DSU groups, all edges with **strictly greater** weight have already been examined. Any heavier edge crossing the cut around one endpoint's group would already have merged those groups when examined. Since the groups are still distinct, `e` is a heaviest remaining edge compatible with that cut and is safely accepted.
 
-Lặp phép chọn này và không bao giờ nhận cạnh cùng DSU tạo một rừng có thể mở rộng thành tối ưu. Khi mọi cạnh đã xét, từng thành phần gốc đã được nối đủ thành cây, nên kết quả là MaxSF.
+Repeating this choice while rejecting same-DSU edges produces a forest extensible to an optimum. Once all edges are processed, every original component is fully spanned into a tree, giving a MaxSF.
 
-### Vì sao Prim cũng an toàn?
+### Why Is Prim Also Safe?
 
-Ở Prim, `S` là tập đỉnh đã visited trong cây hiện tại. Max-heap chọn cạnh có trọng số lớn nhất nối S tới một đỉnh chưa visited. Đó là cạnh nặng nhất băng qua cut, nên an toàn theo cùng chứng minh. Khi một thành phần hết frontier, thuật toán bắt đầu cây mới ở thành phần khác.
+In Prim, `S` is the visited vertex set in the current tree. The max-heap picks a maximum-weight edge joining `S` to an unvisited vertex. That is a heaviest edge crossing the cut, hence safe by the same proof. Once a component runs out of frontier edges, the algorithm starts a new tree in another component.
 
-**Chứng minh dựa trên tổng trọng số cộng theo cạnh và ràng buộc cây khung chuẩn.** Nếu đề thêm điều kiện về bậc, loại cạnh, số cạnh đặc biệt hay mục tiêu phi tuyến, không được tự dùng lại lập luận khi chưa kiểm tra.
+**This proof relies on additive edge weights and standard spanning-tree constraints.** If a problem adds vertex degree bounds, edge-type quotas, or nonlinear objectives, never reuse the argument without re-verifying it.
 
-## 6. Cycle property: cạnh nhẹ nhất duy nhất của chu trình
+## 6. Cycle Property: Unique Lightest Edge of a Cycle
 
-Một phát biểu đối ngẫu hữu ích:
+A useful dual statement:
 
-> Trong một chu trình của graph vô hướng, nếu có một cạnh có trọng số **nhỏ nhất duy nhất**, cạnh ấy không thể thuộc một MaxST.
+> In any cycle of an undirected graph, if one edge has **strictly minimum** weight, that edge cannot belong to any MaxST.
 
-Nếu một MaxST chứa cạnh nhẹ nhất duy nhất `e` của chu trình, bỏ e sẽ chia cây thành hai phần. Một cạnh `f` khác trong chu trình phải nối hai phần ấy. Vì `w(f)>w(e)`, thay e bằng f tăng tổng, mâu thuẫn tối ưu.
+If a MaxST contained the unique lightest edge `e` of a cycle, removing `e` splits the tree into two parts. Another edge `f` in the cycle must reconnect those two parts. Since `w(f)>w(e)`, replacing `e` with `f` increases the total, contradicting optimality.
 
-Nếu có **nhiều cạnh cùng nhẹ nhất**, không được kết luận tất cả chúng bị cấm trong mọi MaxST. Ví dụ chu trình ba cạnh weight 5,5,5 có thể bỏ bất kỳ một cạnh và chọn hai cạnh còn lại.
+If **multiple edges tie for lightest**, we cannot conclude all of them are forbidden from every MaxST. For instance, a three-edge cycle with weights `5,5,5` can drop any single edge and pick the other two.
 
-Kruskal tự loại những cạnh khép chu trình với các cạnh đã nhận có weight **lớn hơn hoặc bằng**. Đây là một cách nhìn trực tiếp về tại sao ta không thể nhận mọi cạnh nặng, mà phải giữ yêu cầu không chu trình.
+Kruskal automatically skips edges closing a cycle with already-selected edges of weight **greater than or equal**. This directly reflects why we cannot simply take all heavy edges, and must enforce acyclicity.
 
-## 7. Trọng số âm, bằng 0, tự khép và đa cạnh
+## 7. Negative Weights, Zero Weights, Self-Loops, and Multi-Edges
 
-**Cạnh âm:** Không được loại chỉ vì âm. Trong thành phần gồm hai đỉnh có cạnh `−5` và `−7`, MaxST phải chọn `−5`, vì `−5>−7`. Nếu không chọn cạnh nào, không còn spanning.
+**Negative edges:** never skip an edge merely for being negative. In a two-vertex component with edges `−5` and `−7`, MaxST must pick `−5`, because `−5>−7`. Taking no edges fails to span.
 
-**Cạnh trọng số 0:** Nếu nó cần để nối hai nhóm, vẫn phải chọn. Một cạnh trọng số 0 không giúp tăng tổng nhưng có thể là lựa chọn duy nhất để hoàn thành khung.
+**Zero-weight edges:** if needed to join two groups, they must be picked. A weight-0 edge does not raise the sum yet may be the sole way to complete spanning.
 
-**Self-loop `u–u`:** Không nối hai đỉnh khác nhau. Trong Kruskal `union(u,u)` luôn thất bại; trong Prim cả hai đầu đã visited khi u được thăm, nên không phải cạnh băng qua cut. Self-loop weight cực lớn vẫn không hợp lệ.
+**Self-loops `u–u`:** do not join distinct vertices. In Kruskal `union(u,u)` always fails; in Prim both endpoints are already visited once `u` is visited, so it never crosses a cut. Even a huge-weight self-loop is invalid.
 
-**Cạnh song song:** Với hai cạnh cùng endpoint, sau khi chọn một cạnh thì cạnh còn lại nối các đỉnh đã cùng nhóm (Kruskal) hoặc có cả hai đầu visited (Prim). Khi hai cạnh có cùng weight tối ưu nhưng ID khác, ta có thể có **hai tập cạnh tối ưu khác nhau theo ID**.
+**Parallel edges:** given two edges with the same endpoints, after one is picked the other connects vertices already in the same group (Kruskal) or both visited (Prim). When two parallel edges share the optimal weight with distinct IDs, we get **two distinct optimal edge sets by ID**.
 
-**Đỉnh cô lập:** Là một thành phần có đúng một đỉnh và 0 cạnh. Đừng chỉ liệt kê các đỉnh xuất hiện trong danh sách cạnh; graph phải biết `n` ngay cả khi mọi cạnh đều vắng.
+**Isolated vertices:** form single-vertex components with 0 edges. Never infer vertex count solely from endpoints appearing in the edge list; the graph must know `n` even when all edges are absent.
 
-**Graph không liên thông:** Nếu đề yêu cầu MaxSF, tạo một cây riêng cho mỗi thành phần gốc. Nếu đề yêu cầu **một cây phủ toàn bộ**, phải báo không tồn tại khi `c>1`. Đừng trả MaxSF dưới tên một cây đơn nhất mà không nói rõ.
+**Disconnected graphs:** if a MaxSF is requested, build one tree per original component. If a **single spanning tree covering all vertices** is requested, report none exists when `c>1`. Never pass off a MaxSF as a single tree without stating so.
 
-**Graph rỗng:** Với `n=0`, rừng rỗng có tổng 0 và 0 thành phần. Với `n=3` và `m=0`, có 3 thành phần, không có cạnh, tổng 0.
+**Empty graphs:** for `n=0`, empty forest has total 0 and 0 components. For `n=3, m=0`, there are 3 components, 0 edges, total 0.
 
-## 8. Nhiều nghiệm tối ưu và vai trò tie-break
+## 8. Multiple Optimal Solutions and the Role of Tie-Breaking
 
-Nếu tất cả trọng số cạnh **phân biệt**, cây khung tối ưu của graph liên thông là duy nhất. Nếu có trọng số bằng nhau, **có thể** có nhiều MaxST, nhưng việc hai cạnh bằng weight **không bắt buộc** tạo nhiều nghiệm.
+If all edge weights are **distinct**, the optimal spanning tree of a connected graph is unique. If equal weights exist, multiple MaxSTs **may** exist, yet having two equal-weight edges **does not force** multiple solutions.
 
-Ví dụ tam giác với ba cạnh đều weight 5: chọn bất kỳ hai cạnh tạo cây tổng 10, nên có **ba** tập cạnh tối ưu.
+For example, a triangle with three weight-5 edges: picking any two gives total 10, so there are **three** optimal edge sets.
 
-Trong graph mẫu, ID 0 và 8 cùng nối 0–1 weight 8. Chọn ID 0 hoặc ID 8 cùng các cạnh khác đều cho tổng 22. Vét cạn xác minh có chính xác **2 maximum spanning forests theo bộ ID cạnh** trong ví dụ này.
+In the sample graph, IDs 0 and 8 both connect `0–1` with weight 8. Picking ID 0 or ID 8 alongside the other edges both give total 22. Brute force confirms there are exactly **2 maximum spanning forests by edge-ID set** in this example.
 
-Phân biệt:
+Distinguish carefully:
 
-- **Giá trị tối ưu:** một số (22 ở ví dụ).
-- **Một nghiệm cụ thể:** một tập ID cạnh hoặc danh sách ID đã chọn.
-- **Số nghiệm khác nhau theo ID cạnh:** đếm các tập con của `E` cùng tối ưu.
-- **Số cấu trúc nối cặp đỉnh khác nhau:** có thể ít hơn nếu cạnh song song cùng endpoint được coi là tương đương.
+- **Optimal value:** a single number (22 in the example).
+- **One specific solution:** one set or list of chosen edge IDs.
+- **Number of distinct solutions by edge ID:** counts optimal subsets of `E`.
+- **Number of distinct vertex-pair structures:** may be smaller if parallel edges with identical endpoints are treated as equivalent.
 
-Kruskal/Prim giải bài toán tối ưu giá trị và trả **một** nghiệm. Hai thuật toán có thể trả **hai bộ cạnh khác nhau** khi có hòa; chỉ so mảng edge ID không phải cách chứng minh một thuật toán sai. Cần kiểm tra rừng hợp lệ và tổng tối ưu.
+Kruskal/Prim solve value optimization and return **one** solution. The two algorithms can return **different edge sets** under ties; comparing edge-ID arrays alone never proves an algorithm wrong. Check forest validity and optimal total instead.
 
-Đếm toàn bộ MaxST/MaxSF trên graph lớn là bài toán riêng; không lấy số lần union hay số cạnh cùng weight làm số nghiệm. Có thể cần các kỹ thuật đếm cây với nhóm trọng số, trong khi brute force `2^m` chỉ thích hợp input rất nhỏ.
+Counting all MaxST/MaxSF on large graphs is a separate problem; do not treat union counts or tied-edge counts as the number of solutions. Matrix–Tree / weight-group tree counting may be required, whereas `2^m` brute force suits only tiny inputs.
 
-## 9. Maximum bottleneck: tính chất đường trên MaxST
+## 9. Maximum Bottleneck: Path Property on a MaxST
 
-Ngoài tối đa **tổng trọng số toàn cây**, MaxST còn hỗ trợ truy vấn **đường có năng lực nhỏ nhất trên đường là lớn nhất** (*widest path*, *maximum bottleneck path*).
+Beyond maximizing **total tree weight**, a MaxST also answers **widest path / maximum bottleneck path** queries (maximizing the minimum edge capacity along a path).
 
-Với một đường `P`, định nghĩa:
+For a path `P`, define:
 
 ```text
 bottleneck(P) = min(weight(e) for every edge e on P)
@@ -284,108 +284,108 @@ bottleneck(P) = min(weight(e) for every edge e on P)
 widest(u,v) = max over all u-v paths P of bottleneck(P)
 ```
 
-**Định lý:** Nếu T là MaxST, đường duy nhất giữa `u` và `v` trên T có bottleneck đúng bằng `widest(u,v)` trong graph gốc. Với MaxSF, điều này đúng cho hai đỉnh cùng một thành phần gốc.
+**Theorem:** if `T` is a MaxST, the unique path between `u` and `v` in `T` has bottleneck equal to `widest(u,v)` in the original graph. For a MaxSF, this holds for any two vertices in the same original component.
 
-### Vì sao?
+### Why?
 
-Chọn cạnh nhẹ nhất `e` trên đường T từ u tới v, có trọng số `b`. Bỏ e tách T thành hai phía chứa u và v riêng biệt. Bất kỳ đường u–v nào trong graph gốc đều phải băng qua cut ấy. Nếu có đường mà **mọi cạnh đều nặng hơn b**, trên đường đó có cạnh `f` băng qua cut với `w(f)>b`. Thay e bằng f sẽ tăng tổng MaxST, mâu thuẫn tối ưu. Vậy không đường nào có bottleneck vượt b; đường trên T đạt b nên tối ưu.
+Take a lightest edge `e` on the `T`-path from `u` to `v`, with weight `b`. Removing `e` splits `T` into two sides separating `u` and `v`. Any `u–v` path in the original graph must cross that cut. If some path had **every edge heavier than `b`**, that path would contain an edge `f` crossing the cut with `w(f)>b`. Replacing `e` with `f` increases the MaxST sum, contradicting optimality. Thus no path has bottleneck exceeding `b`; the `T`-path achieves `b` and is optimal.
 
-Ví dụ trong graph mẫu, đường T từ 1 tới 4 là `1–0–2–4` với các trọng số `8,8,4`. Bottleneck là **4**, và đó cũng là giá trị lớn nhất trong mọi đường giữa 1 và 4 của graph gốc.
+In the sample graph, the `T`-path from 1 to 4 is `1–0–2–4` with weights `8,8,4`. Its bottleneck is **4**, which is also the maximum over all paths between 1 and 4 in the original graph.
 
-### Maximum bottleneck spanning tree khác maximum total spanning tree
+### Maximum Bottleneck Spanning Tree vs. Maximum Total Spanning Tree
 
-Một MaxST cũng là một **maximum bottleneck spanning tree** theo ý nghĩa tối đa trọng số nhỏ nhất trong cây. Nhưng chiều ngược **không luôn đúng**.
+Every MaxST is also a **maximum bottleneck spanning tree** (maximizing the smallest edge weight in the tree). Yet the converse **does not always hold**.
 
-Ví dụ tam giác có cạnh weight 9,8,8. Cây 9+8 có tổng 17, bottleneck 8; cây 8+8 có tổng 16 nhưng bottleneck cũng 8. Vì vậy một cây tối ưu bottleneck chưa chắc tối ưu tổng.
+For example, a triangle with weights `9,8,8`. Tree `9+8` has total 17 and bottleneck 8; tree `8+8` has total 16 yet also bottleneck 8. Hence maximizing the bottleneck does not guarantee maximizing the total sum.
 
-Nếu đề yêu cầu **một đường widest giữa hai đỉnh**, có thể dùng đường trên MaxST hoặc một biến thể Dijkstra theo phép max-min. Nếu đề yêu cầu **một cây tối đa tổng**, phải dùng đúng mục tiêu MaxST; đừng chỉ tối đa cạnh yếu nhất rồi cho rằng tổng tự tối ưu.
+If a problem asks for **a widest path between two vertices**, you can use the MaxST path or a max-min variant of Dijkstra. If it asks for **a maximum-total spanning tree**, optimize the MaxST sum directly; do not maximize only the weakest edge and assume total sum follows.
 
-## 10. Thay đổi tiêu chí lựa chọn: ba nhóm bài toán
+## 10. Changing Selection Criteria: Three Problem Categories
 
-### A. Chỉ đổi chiều tối ưu tổng trọng số
+### A. Only Flipping the Total-Weight Optimization Direction
 
-Tập nghiệm vẫn là **mọi cây khung vô hướng hợp lệ**; chỉ đổi:
+The feasible set remains **all valid undirected spanning trees**; we only change:
 
 ```text
 maximize sum(weight(e))
 ```
 
-thành:
+to:
 
 ```text
 minimize sum(weight(e))
 ```
 
-Khi đó đủ thay thứ tự cạnh:
+Here reversing edge order suffices:
 
-- **MaxST/MaxSF:** Kruskal sắp **giảm dần**, Prim max-heap.
-- **MinST/MinSF:** Kruskal sắp **tăng dần**, Prim min-heap.
+- **MaxST/MaxSF:** Kruskal sorts **descending**, Prim uses max-heap.
+- **MinST/MinSF:** Kruskal sorts **ascending**, Prim uses min-heap.
 
-Phép chứng minh cut/exchange đổi “heaviest crossing cut” thành “lightest crossing cut”. Trong Java nên **đảo comparator** chứ không cần tính `−w`: với `Long.MIN_VALUE`, phép đổi dấu bị overflow.
+The cut/exchange proof swaps "heaviest crossing cut" with "lightest crossing cut." In Java, **reverse the comparator** rather than negating `−w`: for `Long.MIN_VALUE`, negation overflows.
 
-### B. Thay hàm điểm cố định của từng cạnh
+### B. Changing Each Edge's Fixed Score Function
 
-Nếu đề gán điểm `score(e)` độc lập cho mỗi cạnh rồi tối ưu `sum(score(e))` trên **cùng tập cây khung**, Kruskal/Prim vẫn có thể sắp theo score. Ví dụ score biểu diễn năng lực, mức quan trọng hoặc chất lượng kết nối được định nghĩa từ trước.
+If a problem assigns an independent `score(e)` to each edge and optimizes `sum(score(e))` over the **same spanning-tree set**, Kruskal/Prim can still sort by `score`. For example, scores representing predefined capacity, importance, or link quality.
 
-Nhưng nếu mục tiêu là **tích** các độ tin cậy xác suất, tổng xác suất không tương đương tích. Khi mô hình xác suất độc lập phù hợp, có thể chuyển tích các xác suất dương thành tổng log; phải giải thích và xác minh giả định trước. Nếu score của một cạnh thay đổi theo những cạnh đã chọn, mục tiêu **không còn cộng độc lập**, cut property chuẩn không tự chứng minh đúng.
+However, if the objective is a **product** of reliability probabilities, summing probabilities is not equivalent to multiplying them. When independent probabilities fit, multiplying positive probabilities can be converted to summing logarithms; verify and state assumptions first. If an edge's score depends on which other edges were already chosen, the objective is **no longer independently additive**, and the standard cut property no longer proves correctness automatically.
 
-Với **đa mục tiêu** như ưu tiên số cạnh loại A trước rồi mới tổng weight, không tự gộp vào một số bằng “hệ số thật lớn” nếu chưa chứng minh giới hạn dữ liệu, tránh overflow và bảo đảm thứ tự ưu tiên chính xác.
+For **multi-objective** goals like prioritizing count of type-A edges before total weight, do not pack them into one number using a "huge multiplier" unless numeric bounds are proven, to avoid overflow and preserve exact priority order.
 
-### C. Thay đổi tập nghiệm hợp lệ
+### C. Changing the Feasible Solution Set
 
-Nếu thêm điều kiện:
+If you add constraints such as:
 
-- Bậc của mỗi đỉnh ≤2;
-- Một đỉnh được phép có đúng một cạnh;
-- Bắt buộc chọn/loại những nhóm cạnh cụ thể;
-- Ngân sách hoặc hạn ngạch về loại cạnh;
-- Cạnh có hướng và yêu cầu cây hướng từ root;
+- Every vertex degree `≤2`;
+- A specific vertex allowed only one edge;
+- Mandatory inclusion/exclusion of edge groups;
+- Budget or quota on edge types;
+- Directed edges requiring a rooted directed tree;
 
-thì không còn bài MaxST chuẩn. Một comparator mới không sửa được việc **greedy có thể không còn an toàn**.
+then it is no longer standard MaxST. A new comparator cannot fix the fact that **greedy may no longer be safe**.
 
-Ví dụ cây khung nối n đỉnh và có bậc mọi đỉnh ≤2 phải là **một đường Hamilton**; bài này phức tạp hơn nhiều so với MaxST không giới hạn bậc. Nếu graph có hướng, cần thuật toán **maximum arborescence** thay vì mặc định Kruskal/Prim vô hướng.
+For example, a spanning tree over `n` vertices with all degrees `≤2` must be **a Hamiltonian path**; that is far harder than unconstrained MaxST. If the graph is directed, a **maximum arborescence** algorithm is required instead of default undirected Kruskal/Prim.
 
-**Quy tắc chọn phương pháp:** Xác định trước **tập lời giải hợp lệ**, sau đó mới định nghĩa **hàm mục tiêu**, rồi mới lựa chọn/điều chỉnh thuật toán.
+**Method-selection rule:** first define the **valid solution set**, then define the **objective function**, and only then choose or adapt the algorithm.
 
-## 11. Độ phức tạp và bộ nhớ
+## 11. Complexity and Memory
 
-Gọi n là số đỉnh, m là số cạnh vô hướng được lưu, kể cả cạnh trùng/self-loop.
+Let `n` be the vertex count and `m` be the stored undirected edge count, including parallel edges and self-loops.
 
-| Thuật toán | Thời gian | Bộ nhớ phụ |
+| Algorithm | Time | Auxiliary memory |
 | --- | --- | --- |
-| Kruskal với sort + DSU | `O(n+m log(m+1)+mα(n))` | `O(n+m)` nếu tạo bản sao cạnh để sort |
-| Prim với adjacency list + max-heap | `O(n+m log(m+1))` | `O(n+m)` |
-| Brute force mọi tập con cạnh | `O(2^m·poly(n,m))` | Phụ thuộc cách kiểm tra, chỉ dùng n,m rất nhỏ |
-| Floyd max-min mọi cặp để test bottleneck | `O(n³)` | `O(n²)` |
+| Kruskal with sort + DSU | `O(n+m log(m+1)+mα(n))` | `O(n+m)` if cloning edges for sorting |
+| Prim with adjacency list + max-heap | `O(n+m log(m+1))` | `O(n+m)` |
+| Brute force over all edge subsets | `O(2^m·poly(n,m))` | Depends on checks, tiny `n,m` only |
+| All-pairs max-min Floyd for bottleneck testing | `O(n³)` | `O(n²)` |
 
-Trong Kruskal, `α(n)` là nghịch đảo hàm Ackermann, tăng cực chậm. Sort cạnh thường là phần chi phối. Với Prim trên danh sách kề, mỗi cạnh vô hướng được lưu ở tối đa hai danh sách kề, và với cách chỉ push cạnh có một đầu chưa visited trong code, tối đa một bản ghi ứng viên hữu ích được tạo cho mỗi cạnh.
+In Kruskal, `α(n)` is the inverse Ackermann function, growing extremely slowly. Edge sorting typically dominates. In adjacency-list Prim, each undirected edge appears in at most two adjacency lists, and by pushing only edges to unvisited endpoints in the code, at most one useful candidate entry is generated per edge.
 
-**Không dùng brute force trên graph lớn**: ngay m=40 đã có khoảng `2^40` tập con cạnh.
+**Never run brute force on large graphs**: even `m=40` has roughly `2^40` edge subsets.
 
-### Số cạnh đúng là n−c
+### Edge Count Is Exactly `n−c`
 
-DSU khởi tạo n nhóm, mỗi lần nhận một cạnh khác nhóm giảm số nhóm đi đúng 1. Sau khi xét toàn bộ cạnh, số nhóm bằng c của graph gốc, nên số cạnh nhận là **n−c**. Đây là bất biến kiểm tra nhanh nhưng chưa đủ: vẫn cần kiểm tra kết nối và chu trình.
+DSU starts with `n` groups, and each accepted cross-group edge decreases the group count by 1. After inspecting all edges, the group count equals `c` of the original graph, so **`n−c`** edges are accepted. This is a quick sanity invariant, though insufficient alone: also verify connectivity and acyclicity.
 
-### Tổng trọng số có thể overflow long
+### Total Weight Can Overflow `long`
 
-Ngay cả khi từng `w(e)` lưu được bằng `long`, tổng nhiều cạnh có thể không lưu được. Code mẫu dùng `Math.addExact` để báo `ArithmeticException` nếu tổng trung gian vượt miền số học. Khi bài yêu cầu tổng lớn hơn giới hạn, cần dùng `BigInteger` hoặc kiểu dữ liệu phù hợp, không im lặng wrap dấu.
+Even when every `w(e)` fits in `long`, summing many edges may not. The demo uses `Math.addExact` to throw `ArithmeticException` if an intermediate sum exceeds numeric bounds. When totals can exceed 64 bits, use `BigInteger` or an appropriate numeric type instead of wrapping silently.
 
-Cũng không dùng `-Long.MIN_VALUE` hoặc phép trừ hai weight để viết comparator, vì có thể overflow. `Long.compare` giữ thứ tự đúng kể cả khi weight có giá trị cực tiểu/cực đại.
+Never use `-Long.MIN_VALUE` or weight subtraction inside comparators, as both can overflow. `Long.compare` preserves order even at minimum/maximum extremes.
 
-## 12. Java 17+ đầy đủ: maximum/minimum Kruskal, Prim và oracle
+## 12. Full Java 17+: Max/Min Kruskal, Prim, and Oracles
 
-Lưu chương trình dưới đây thành **MaximumSpanningForestDemo.java**. Nó gồm:
+Save the program below as **`MaximumSpanningForestDemo.java`**. It includes:
 
-- `Graph` vô hướng có n đỉnh và các cạnh `Edge(id,u,v,weight)`, cho phép cạnh song song, self-loop, weight âm/0.
-- `DSU` có path compression và union-by-size.
-- `kruskal(g,true)` tìm MaxSF; `kruskal(g,false)` tìm MinSF; comparator an toàn bằng `Long.compare`.
-- `primMaximum` mở rộng theo cạnh biên nặng nhất và xử lý mọi thành phần, kể cả đỉnh cô lập.
-- `verifyForest` kiểm chứng tập cạnh đã chọn không có chu trình, có đúng n−c cạnh, giữ connectivity gốc và tổng trọng số.
-- `bruteMaximum` thử mọi tập con cạnh khi m≤20, trả tổng tối ưu và số bộ ID cạnh tối ưu.
-- Hai oracle cho tính chất bottleneck: **Floyd max-min** trên graph gốc và bottleneck trên đường duy nhất trong rừng đã chọn.
-- Bộ sinh **4.166 đồ thị vô hướng đơn có trọng số n≤4**, kiểm chứng Kruskal, Prim, brute và bottleneck; graph mẫu đa cạnh/self-loop được kiểm riêng.
+- Undirected `Graph` with `n` vertices and `Edge(id,u,v,weight)` edges, allowing parallel edges, self-loops, negative/zero weights.
+- `DSU` with path compression and union by size.
+- `kruskal(g,true)` for MaxSF; `kruskal(g,false)` for MinSF; overflow-safe comparator via `Long.compare`.
+- `primMaximum` expanding via heaviest crossing edge across all components, including isolated vertices.
+- `verifyForest` checking chosen edges are acyclic, count `n−c`, match original connectivity, and match total weight.
+- `bruteMaximum` testing all edge subsets when `m≤20`, returning optimal sum and count of optimal edge-ID sets.
+- Two bottleneck oracles: **all-pairs max-min Floyd** on the original graph and bottlenecks along unique paths in the chosen forest.
+- Exhaustive generator of **4,166 simple weighted undirected graphs for `n≤4`**, cross-checking Kruskal, Prim, brute force, and bottlenecks; multi-edge/loop sample graph checked separately.
 
-### Toàn bộ mã nguồn
+### Full Source Code
 
 ```java
 import java.util.ArrayDeque;
@@ -863,16 +863,16 @@ public class MaximumSpanningForestDemo {
 }
 ```
 
-### Lệnh biên dịch và chạy
+### Compile and Run Commands
 
-Cần **JDK 17 hoặc mới hơn** vì ví dụ dùng `record`.
+Requires **JDK 17 or newer** because the example uses `record`.
 
 ```bash
 javac -encoding UTF-8 MaximumSpanningForestDemo.java
 java MaximumSpanningForestDemo
 ```
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ```text
 Max Kruskal: weight=22, components=3, ids=[0, 1, 4, 5, 10]
@@ -886,23 +886,23 @@ Long.MIN_VALUE edge retained: true
 Exhaustive weighted graphs n<=4: 4166 OK
 ```
 
-### Giải thích stdout
+### Explaining Stdout
 
-- **Max Kruskal** và **Max Prim** đều đạt tổng 22 và nhận 5 cạnh. Trong ví dụ có quy tắc ID và root tăng dần, chúng tình cờ chọn cùng danh sách ID `[0,1,4,5,10]`. Trên input khác có hòa, danh sách có thể khác mà vẫn đúng.
-- **Min Kruskal** có tổng −2 do đổi chiều trọng số, không phải do lỗi DSU.
-- **Brute 2:** có hai bộ ID cạnh MaxSF tối ưu, khác lựa chọn ID 0/8 có cùng endpoint và weight.
-- **Widest 4:** đường trên MaxST giữa 1 và 4 có cạnh yếu nhất weight 4, trùng kết quả Floyd max-min độc lập.
-- **Empty graph** có 0 thành phần, trong khi graph 3 đỉnh không cạnh có 3 thành phần.
-- **Long.MIN_VALUE** vẫn có thể là cạnh bắt buộc của cây khung hai đỉnh; code không phủ định weight.
-- **Exhaustive 4166** xác minh cấu trúc forest, tổng so với brute, và widest bottleneck cho mọi cặp đỉnh trong từng graph nhỏ.
+- **Max Kruskal** and **Max Prim** both achieve total 22 and accept 5 edges. In this example with ascending IDs and roots, they happen to choose the exact same ID list `[0,1,4,5,10]`. On other inputs with ties, lists may differ and still be valid.
+- **Min Kruskal** sums to `−2` by reversing weight order, not due to any DSU bug.
+- **Brute 2:** there are two optimal MaxSF edge-ID sets, differing between IDs 0 and 8, which share endpoints and weight.
+- **Widest 4:** the MaxST path between 1 and 4 has minimum edge weight 4, matching independent Floyd max-min.
+- **Empty graph** has 0 components, while the 3-vertex edgeless graph has 3 components.
+- **`Long.MIN_VALUE`** can still be a mandatory edge of a two-vertex spanning tree; the code does not negate weights.
+- **Exhaustive 4166** verifies forest structure, sum against brute force, and widest bottlenecks for every vertex pair in each small graph.
 
-## 13. Kiểm thử độc lập: tại sao cần hơn một thuật toán?
+## 13. Independent Testing: Why Need More Than One Algorithm?
 
-Để kiểm tra một kết quả MaxSF, việc Kruskal và Prim cho **cùng tổng** chưa đủ chắc chắn nếu cả hai cùng triển khai sai một giả định. Code vì thế có oracle **bruteMaximum** không dùng thứ tự Kruskal hoặc frontier Prim để tính optimum.
+To verify a MaxSF output, Kruskal and Prim returning **the same total** is not proof enough if both accidentally share a wrong assumption. Therefore the code includes **`bruteMaximum`**, which computes the optimum without Kruskal's sort order or Prim's frontier.
 
-### Brute force đúng theo tập nghiệm gốc
+### Brute Force Directly Against the Specification
 
-Với m cạnh nhỏ, liệt kê các tập con của E:
+For small `m`, enumerate subsets of `E`:
 
 ```text
 for each subset of edges:
@@ -916,11 +916,11 @@ for each subset of edges:
     maximize totalWeight(subset)
 ```
 
-Đây là phép kiểm tra trực tiếp đặc tả “rừng phủ đúng từng thành phần gốc, không chu trình, tổng lớn nhất”. Những cạnh song song có ID riêng được xem là **hai lựa chọn tập con khác nhau**.
+This directly tests the specification "forest spanning each original component, acyclic, maximum total." Parallel edges with distinct IDs count as **two distinct subset choices**.
 
-### Tập exhaustive 4.166 graph
+### The Exhaustive 4,166-Graph Suite
 
-Với n đỉnh, có `n(n−1)/2` cặp vô hướng khác nhau. Mỗi cặp có bốn trạng thái: **không có cạnh, trọng số −2, trọng số 0, trọng số 3**. Vì thế số graph ở mỗi n là:
+With `n` vertices, there are `n(n−1)/2` unordered pairs. Each pair has four states: **absent, weight `−2`, weight `0`, weight `3`**. So the graph count for each `n` is:
 
 ```text
 n=0: 4^0 =    1
@@ -929,122 +929,122 @@ n=2: 4^1 =    4
 n=3: 4^3 =   64
 n=4: 4^6 = 4096
 
-Tổng:       4166 graph
+Total:      4166 graphs
 ```
 
-Mỗi graph được kiểm bằng ba hướng:
+Each graph is tested three ways:
 
-1. **Kruskal giảm dần**;
-2. **Prim max-heap**;
-3. **Brute force** chọn tập con tốt nhất.
+1. **Descending Kruskal**;
+2. **Max-heap Prim**;
+3. **Brute force** picking the best subset.
 
-Sau đó code đối chiếu riêng **bottleneck của đường trên rừng Kruskal** với **Floyd max-min** trên graph gốc. Kết quả được so theo **giá trị và tính hợp lệ**, không ép hai thuật toán phải trả cùng bộ ID khi có hòa.
+Then the code independently compares **path bottlenecks in Kruskal's forest** against **Floyd max-min** on the original graph. Results are compared by **value and validity**, without forcing both algorithms to return the same IDs under ties.
 
-Tập exhaustive là **graph đơn** (không tự khép/không cạnh song song) để giới hạn số trường hợp. Graph mẫu có cạnh song song và self-loop được kiểm bằng brute riêng. Kiểm thử hữu hạn không thay thế chứng minh cut/exchange tổng quát, nhưng giúp phát hiện sai sót comparator, negative handling, component count, cycle và tie-break.
+The exhaustive suite uses **simple graphs** (no self-loops or parallel edges) to bound case count. The sample graph with parallel edges and self-loops is verified separately by brute force. Finite testing does not replace the general cut/exchange proof, yet reliably exposes comparator, negative-handling, component-count, cycle, and tie-breaking bugs.
 
-### Phân biệt oracle kiểm thử với thuật toán chạy thật
+### Distinguishing Test Oracles from Production Algorithms
 
-Brute force có `2^m` tập con và chỉ phù hợp input nhỏ (code giới hạn 20 cạnh). Floyd max-min dùng `O(n³)`, cũng chủ yếu để đối chiếu hoặc khi số đỉnh nhỏ. Với đồ thị lớn, lời giải chính là Kruskal/Prim có độ phức tạp gần `O(m log m)`.
+Brute force checks `2^m` subsets and fits only small inputs (capped at 20 edges in code). Floyd max-min takes `O(n³)` and is mainly for cross-checking or small vertex counts. For large graphs, the real solution is Kruskal/Prim in roughly `O(m log m)`.
 
-Không dùng code brute trực tiếp trong hệ thống thật có hàng trăm nghìn cạnh.
+Never deploy brute-force code on real systems with hundreds of thousands of edges.
 
-## 14. Một số trường hợp biên và giới hạn API
+## 14. Edge Cases and API Limits
 
-**n=0:** Rừng rỗng, weight 0, components 0. Không có cây khung thông thường.
+**`n=0`:** empty forest, weight 0, components 0. No ordinary spanning tree exists.
 
-**n=1:** Một đỉnh là một cây 0 cạnh, weight 0. Nếu có self-loop trên nó, self-loop vẫn không được chọn.
+**`n=1`:** one vertex is a 0-edge tree, weight 0. Any self-loop on it is still rejected.
 
-**Không có cạnh:** Với n đỉnh, có n thành phần một đỉnh. Forest tối ưu có 0 cạnh, tổng 0.
+**No edges:** with `n` vertices, there are `n` single-vertex components. The optimal forest has 0 edges and sum 0.
 
-**Graph chỉ có cạnh âm:** Nếu các đỉnh gốc liên thông qua cạnh âm, MaxSF vẫn phải dùng đủ cạnh để nối tất cả nhóm. Chọn phương án âm **ít thiệt hại nhất trong số các cây hợp lệ**, không bỏ toàn bộ cạnh.
+**Graph with only negative edges:** if original vertices are connected via negative edges, MaxSF must still take enough edges to span all groups. Pick the **least damaging** negative edges among valid trees, rather than dropping all edges.
 
-**Cạnh song song khác weight:** Giữa hai đỉnh chỉ có cạnh −5 và −7, maximum chọn −5, minimum chọn −7. Nếu có nhiều nhóm/cycle khác, lựa chọn vẫn cần tuân theo quy tắc toàn cục.
+**Parallel edges of different weights:** between two vertices with only `−5` and `−7`, maximum picks `−5`, minimum picks `−7`. With more groups/cycles, choices still follow global rules.
 
-**Self-loop cực lớn:** Không được nhận. Trong graph mẫu, edge ID 9 weight 100 bị loại, không làm weight tối ưu thành 122.
+**Huge self-loop:** never accepted. In the sample graph, edge ID 9 of weight 100 is discarded rather than raising the optimal weight to 122.
 
-**Cùng tổng nhưng khác cạnh:** Không ép kết quả Kruskal/Prim giống nhau; kiểm nghiệm tổng và thuộc tính forest.
+**Same sum, different edges:** never force Kruskal and Prim outputs to match; verify totals and forest properties.
 
-**Trọng số Long.MIN_VALUE:** Comparator phải an toàn, không dùng phép đổi dấu. Tổng có thể hợp lệ nếu chỉ một cạnh weight cực âm; khi cộng nhiều cạnh khiến overflow, `Math.addExact` từ chối.
+**`Long.MIN_VALUE` weight:** the comparator must be safe and avoid negation. Total can be valid if one edge carries extreme negative weight; if adding multiple edges overflows, `Math.addExact` rejects it.
 
-**Tổng không chứa được trong long:** Đây là giới hạn biểu diễn; cần `BigInteger` nếu input cho phép tổng vượt miền. Không đánh dấu thuật toán graph sai chỉ vì kiểu số chọn chưa đủ.
+**Total exceeding `long`:** a representation limit; use `BigInteger` if inputs allow sums beyond 64 bits. Never blame the graph algorithm merely because the chosen numeric type is too narrow.
 
-**Graph có hướng:** Nếu hướng thực sự quan trọng, cây khung vô hướng không đúng bài toán; cần mô hình arborescence và thuật toán tương ứng.
+**Directed graphs:** when direction truly matters, undirected spanning trees solve the wrong problem; use arborescence models and algorithms.
 
-**Input động:** Nếu thêm/xóa cạnh sau khi đã dựng MaxST, kết quả cũ có thể không tối ưu. Có thể tính lại Kruskal/Prim; cấu trúc dữ liệu động là hướng nghiên cứu riêng, không chỉ giữ DSU cũ rồi bỏ qua cập nhật.
+**Dynamic inputs:** if edges are added or deleted after building a MaxST, the old tree may become suboptimal. Recompute Kruskal/Prim; dynamic graph data structures are a separate topic rather than reusing stale DSU state.
 
-## 15. Lỗi phổ biến
+## 15. Common Pitfalls
 
-1. **Đổi max thành min trong comparator:** Kết quả tổng nhỏ nhất thay vì lớn nhất.
-2. **Bỏ các cạnh âm:** Forest không còn phủ một thành phần gốc.
-3. **Bỏ các cạnh 0:** Một nhóm có thể không được nối, dù tổng không tăng.
-4. **Nhận self-loop weight lớn:** Vi phạm không chu trình.
-5. **Chọn mọi cạnh rất nặng:** Có thể tạo cycle; DSU/visited vẫn là điều kiện cần.
-6. **Dùng `n−1` cạnh khi graph không liên thông:** Forest đúng có `n−c` cạnh.
-7. **Chỉ gọi Prim từ root 0:** Bỏ sót thành phần khác, đặc biệt đỉnh cô lập.
-8. **Không bỏ stale edge trong Prim:** Chọn cạnh đã có cả hai đầu visited và gây cycle.
-9. **Tưởng Prim chọn cạnh lớn nhất của từng đỉnh:** Cạnh phải băng qua **cut của tập đỉnh đã xây**, không phải chỉ là cực đại cục bộ tùy ý.
-10. **So weight bằng phép trừ rồi ép int:** Có thể overflow và sai thứ tự.
-11. **Dùng `−Long.MIN_VALUE` để tái sử dụng MinST:** Overflow số học.
-12. **Không kiểm overflow tổng:** Có thể nhận kết quả âm giả từ tổng lớn dương.
-13. **Đếm hai cạnh song song như một khi yêu cầu đếm bộ edge ID:** Làm sai số nghiệm.
-14. **Đếm bộ edge ID như số cấu trúc nối các cặp đỉnh khác nhau:** Dễ đánh giá thừa số nghiệm.
-15. **Bắt buộc Kruskal và Prim có cùng danh sách cạnh:** Với tie, nhiều cây khác nhau vẫn tối ưu.
-16. **Cho rằng mọi maximum bottleneck tree cũng là maximum total tree:** Chiều ngược không đúng.
-17. **Dùng greedy cây khung cho ràng buộc thêm:** Giới hạn bậc, màu, ngân sách có thể phá tính chất cut.
-18. **Áp Kruskal vô hướng cho graph hướng:** Có thể bỏ qua những điều kiện định hướng thiết yếu.
-19. **Chỉ kiểm số cạnh mà không kiểm liên thông/cycle:** Tổng có thể đúng tình cờ nhưng cấu trúc không hợp lệ.
-20. **Không phân biệt “một cây” với “một rừng”:** Khi graph disconnected, bài toán đầu ra thay đổi đáng kể.
+1. **Swapping max to min in comparator:** returns minimum sum instead of maximum.
+2. **Dropping negative edges:** the forest fails to span an original component.
+3. **Dropping zero-weight edges:** a group may remain disconnected even though total does not increase.
+4. **Accepting high-weight self-loops:** violates acyclicity.
+5. **Picking every very heavy edge:** can create cycles; DSU/`visited` remains mandatory.
+6. **Expecting `n−1` edges on disconnected graphs:** a valid forest has `n−c` edges.
+7. **Calling Prim only from root 0:** misses other components, especially isolated vertices.
+8. **Not skipping stale edges in Prim:** accepts edges with both endpoints visited, forming cycles.
+9. **Thinking Prim picks each vertex's heaviest edge:** edges must cross **the cut of the already-built vertex set**, not arbitrary local maxima.
+10. **Comparing weights by subtraction cast to `int`:** overflows and breaks order.
+11. **Using `−Long.MIN_VALUE` to reuse MinST:** arithmetic overflow.
+12. **Not checking sum overflow:** large positive totals can wrap to bogus negative numbers.
+13. **Counting parallel edges as one when counting edge-ID sets:** gives wrong solution counts.
+14. **Counting edge-ID sets as distinct vertex-pair topologies:** overcounts solutions.
+15. **Requiring Kruskal and Prim to share identical edge lists:** under ties, distinct trees can both be optimal.
+16. **Assuming every maximum bottleneck tree is also a maximum total tree:** the converse is false.
+17. **Using spanning-tree greedy logic under extra constraints:** degree bounds, colors, or budgets can break the cut property.
+18. **Applying undirected Kruskal to directed graphs:** ignores essential direction constraints.
+19. **Checking only edge count without connectivity/acyclicity:** total might match by coincidence with an invalid structure.
+20. **Not distinguishing "a tree" from "a forest":** when disconnected, the output contract changes significantly.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**Bài 1 — Tam giác:** Ba cạnh weight 9,8,1. Tìm maximum/minimum spanning tree và giải thích vì sao chúng dùng tập cạnh khác nhau.
+**Exercise 1 — Triangle:** three edges with weights `9,8,1`. Find the maximum and minimum spanning trees and explain why they use different edge sets.
 
-**Bài 2 — Âm bắt buộc:** Hai đỉnh, một cạnh −5. Vì sao maximum tree có total −5, không phải 0?
+**Exercise 2 — Mandatory negative:** two vertices, one edge `−5`. Why does the maximum tree have total `−5`, not `0`?
 
-**Bài 3 — Forest:** Graph gồm 5 đỉnh cùng nhóm, 2 đỉnh cùng nhóm và một đỉnh cô lập. Hãy xác định n, c, số cạnh một forest hợp lệ.
+**Exercise 3 — Forest:** a graph consists of 5 vertices in one group, 2 vertices in another, and one isolated vertex. Determine `n`, `c`, and edge count of a valid forest.
 
-**Bài 4 — Kruskal trace:** Trên graph mục 2, sort cạnh giảm dần; ghi thứ tự DSU nhận/từ chối từng edge ID, đặc biệt self-loop 9 và cạnh âm 10.
+**Exercise 4 — Kruskal trace:** on the Section 2 graph, sort edges descending; record DSU acceptance/rejection for each edge ID, especially self-loop 9 and negative edge 10.
 
-**Bài 5 — Prim trace:** Bắt đầu từ 0, ghi frontier sau khi thăm từng đỉnh. Vì sao phải bỏ cạnh có cả hai đầu visited?
+**Exercise 5 — Prim trace:** starting from 0, record the frontier after visiting each vertex. Why must edges with both endpoints visited be skipped?
 
-**Bài 6 — Tie:** Tìm hai edge-ID forests tối ưu trên graph mục 2 bằng cách thay ID 0 với ID 8. So tổng và số cách nếu coi các bản sao cạnh là tương đương.
+**Exercise 6 — Ties:** find two optimal edge-ID forests on the Section 2 graph by swapping ID 0 with ID 8. Compare totals and counts if parallel copies are considered equivalent.
 
-**Bài 7 — Cut proof:** Chọn một cut của graph và chứng minh thay một cạnh nhẹ qua cut bằng cạnh nặng nhất vẫn giữ hoặc tăng tổng.
+**Exercise 7 — Cut proof:** pick a cut of a graph and prove replacing a lighter crossing edge with a heaviest crossing edge keeps or increases the total.
 
-**Bài 8 — Cycle proof:** Chứng minh cạnh có weight nhỏ nhất duy nhất trên một chu trình không nằm trong MaxST. Nếu có nhiều cạnh cùng nhẹ nhất thì sao?
+**Exercise 8 — Cycle proof:** prove the unique minimum-weight edge on a cycle cannot belong to a MaxST. What if multiple edges tie for lightest?
 
-**Bài 9 — Bottleneck:** Tam giác 9,8,8 có hai cây cùng bottleneck 8 nhưng tổng khác nhau. Giải thích tối đa bottleneck không đồng nghĩa tối đa tổng.
+**Exercise 9 — Bottleneck:** triangle `9,8,8` has two trees with bottleneck 8 yet different totals. Explain why maximizing bottleneck does not imply maximizing total.
 
-**Bài 10 — Thay trọng số:** Nếu mỗi cạnh có capacity và latency, khi nào dùng MaxST theo capacity, khi nào dùng MinST theo latency? Vì sao không thể tự trộn hai mục tiêu mà không định nghĩa thứ tự ưu tiên?
+**Exercise 10 — Choosing weights:** if each edge has capacity and latency, when do you use MaxST by capacity vs. MinST by latency? Why can't you blend both objectives without defining a priority order?
 
-**Bài 11 — Comparator:** Tạo graph có cạnh `Long.MIN_VALUE` và `Long.MAX_VALUE`; dùng `Long.compare` để xếp đúng, tránh đổi dấu/trừ.
+**Exercise 11 — Comparator:** create a graph with `Long.MIN_VALUE` and `Long.MAX_VALUE` edges; use `Long.compare` to sort safely without negation or subtraction.
 
-**Bài 12 — Brute oracle:** Với n≤4, sinh đồ thị có trọng số −2,0,3; thử mọi tập con cạnh để đối chiếu tổng với Kruskal/Prim.
+**Exercise 12 — Brute oracle:** for `n≤4`, generate graphs with weights `−2,0,3`; test all edge subsets to cross-check totals with Kruskal/Prim.
 
-**Bài 13 — Widest path nhiều truy vấn:** Tiền xử lý cây MaxST bằng LCA/binary lifting, lưu min weight trên đường nhảy để trả bottleneck u–v; kiểm tra cùng thành phần trước.
+**Exercise 13 — Many widest-path queries:** preprocess a MaxST using LCA/binary lifting, storing min edge weight on jump paths to answer `u–v` bottlenecks; check same component first.
 
-**Bài 14 — Ràng buộc bậc:** Đưa ra graph mà MaxST có đỉnh bậc lớn hơn 2. Tại sao không thể chỉ chạy Kruskal rồi xóa cạnh vi phạm mà vẫn bảo đảm đáp án tối ưu?
+**Exercise 14 — Degree constraints:** give a graph whose MaxST has a vertex of degree greater than 2. Why can't you simply run Kruskal and delete violating edges while guaranteeing optimality?
 
-**Bài 15 — Cạnh 0 và disconnected:** Dựng graph một thành phần chỉ nối được qua cạnh 0, cùng một đỉnh cô lập. So forest tối ưu với trường hợp bỏ cạnh 0 tùy tiện.
+**Exercise 15 — Zero edges and disconnected:** construct a graph with a component connected solely by a weight-0 edge plus an isolated vertex. Compare the optimal forest against arbitrarily dropping weight-0 edges.
 
-## 17. Checklist hoàn thành
+## 17. Completion Checklist
 
-1. Graph **vô hướng** hay có hướng?
-2. Đề muốn **tree** (phải liên thông) hay **forest** khi graph disconnected?
-3. Mục tiêu là **maximum sum**, minimum sum, bottleneck hay một điều kiện khác?
-4. Có đủ n đỉnh, kể cả đỉnh cô lập?
-5. Nếu MaxST/MaxSF, đã sort trọng số **giảm dần** hoặc dùng **max-heap**?
-6. Có DSU/visited chống cycle, đặc biệt self-loop?
-7. Cạnh âm và bằng 0 có được giữ khi bắt buộc để spanning?
-8. Cạnh song song/tie có ID và quy tắc kết quả rõ ràng?
-9. Nếu graph có c thành phần, số cạnh được chọn có bằng `n−c`?
-10. Forest có đúng phân hoạch liên thông của graph gốc?
-11. Tổng weight được tính bằng kiểu số đủ rộng, không overflow âm thầm?
-12. Comparator có dùng `Long.compare` thay vì trừ weight/đổi dấu?
-13. Có chứng minh lựa chọn bằng **cut/exchange property**?
-14. Nếu đã thêm điều kiện mới, có kiểm tra giả thiết greedy còn đúng không?
-15. Có phân biệt total maximum với maximum bottleneck?
-16. Có test graph rỗng, không cạnh, nhiều thành phần, self-loop, cạnh trùng, âm, 0, tie và biên `long`?
-17. Với input nhỏ, đã kiểm chứng tổng bằng oracle vét cạn và bottleneck bằng phương pháp độc lập?
+1. Is the graph **undirected** or directed?
+2. Does the problem ask for a **tree** (must be connected) or a **forest** when disconnected?
+3. Is the objective **maximum sum**, minimum sum, bottleneck, or another criterion?
+4. Are all `n` vertices accounted for, including isolated ones?
+5. For MaxST/MaxSF, are weights sorted **descending** or stored in a **max-heap**?
+6. Are DSU/`visited` cycle checks in place, especially for self-loops?
+7. Are negative and zero-weight edges kept when required for spanning?
+8. Do parallel edges/ties have clear IDs and output rules?
+9. When the graph has `c` components, does the chosen edge count equal `n−c`?
+10. Does the forest match the original graph's connectivity partition?
+11. Is total weight computed in a wide enough type without silent overflow?
+12. Does the comparator use `Long.compare` instead of weight subtraction or negation?
+13. Can you justify selections via the **cut/exchange property**?
+14. If extra constraints were added, have you checked whether greedy assumptions still hold?
+15. Have you distinguished maximum total from maximum bottleneck?
+16. Have you tested empty, edgeless, multi-component, self-loop, duplicate, negative, zero, tied, and `long`-boundary graphs?
+17. On small inputs, have you cross-checked totals against a brute-force oracle and bottlenecks against an independent method?
 
-**Tiêu chí hoàn thành:** Bạn có thể giải thích, chứng minh và cài đặt **maximum spanning tree/forest** bằng Kruskal giảm dần hoặc Prim max-heap; xử lý graph không liên thông, trọng số âm, bằng 0, self-loop và cạnh song song; hiểu khi nào **đổi tiêu chí** chỉ cần đảo comparator và khi nào thay đổi ràng buộc buộc phải dùng thuật toán khác; đồng thời hiểu vì sao đường trên MaxST mang tính chất **widest bottleneck path**.
+**Completion criterion:** you can explain, prove, and implement **maximum spanning tree/forest** via descending Kruskal or max-heap Prim; handle disconnected graphs, negative weights, zero weights, self-loops, and parallel edges; recognize when **changing criteria** merely flips a comparator versus when altered constraints require a different algorithm; and understand why MaxST paths possess the **widest bottleneck path** property.

@@ -1,102 +1,102 @@
 # Service worker update
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả vòng đời cập nhật của Service Worker và phân biệt installing, waiting, activating, activated, redundant.
-- Giải thích vì sao một worker mới có thể nằm ở trạng thái waiting khi phiên bản cũ vẫn điều khiển các tab.
-- Chủ động kiểm tra bản cập nhật bằng ServiceWorkerRegistration.update() và theo dõi updatefound, statechange, controllerchange.
-- Đánh giá tác động của skipWaiting() và clients.claim() đối với các tab đang mở.
-- Thiết kế chiến lược cache, đặt tên cache theo phiên bản và dọn cache cũ an toàn.
-- Triển khai bản cập nhật theo thứ tự phù hợp, giữ tương thích giữa HTML, JavaScript, API và asset cũ.
-- Theo dõi rollout, phát hiện lỗi sau cập nhật và triển khai rollback.
-- Kiểm thử cập nhật online, offline, khi có nhiều tab và khi bản cài đặt mới thất bại.
+- Describe the Service Worker update lifecycle and distinguish `installing`, `waiting`, `activating`, `activated`, and `redundant`.
+- Explain why a new worker can remain in the `waiting` state while an older version still controls open tabs.
+- Proactively check for updates using `ServiceWorkerRegistration.update()` and listen to `updatefound`, `statechange`, and `controllerchange`.
+- Evaluate the impact of `skipWaiting()` and `clients.claim()` on open tabs.
+- Design caching strategies, versioned cache naming, and safe cleanup of old caches.
+- Deploy updates in the right sequence while preserving compatibility across HTML, JavaScript, APIs, and older assets.
+- Monitor rollouts, detect post-update errors, and execute rollbacks.
+- Test updates online, offline, with multiple open tabs, and when a new installation fails.
 
-## 1. Service Worker update là gì?
+## 1. What is a Service Worker update?
 
-Service Worker là một worker chạy nền do trình duyệt quản lý, thường dùng để chặn request trong phạm vi được đăng ký, quản lý cache, hỗ trợ trải nghiệm offline và nhận một số sự kiện như push hoặc sync. Nó không chạy liên tục như một tiến trình máy chủ; trình duyệt có thể dừng worker khi không còn việc và khởi động lại khi có sự kiện.
+A Service Worker is a browser-managed background worker commonly used to intercept requests within a registered scope, manage caches, support offline experiences, and receive events such as `push` or `sync`. It does not run continuously like a server process; the browser may terminate the worker when idle and restart it when events arrive.
 
-Service Worker update là quá trình trình duyệt phát hiện phiên bản script mới, cài đặt worker mới, chuyển worker đó sang trạng thái active và để các trang trong scope sử dụng phiên bản mới theo quy tắc vòng đời. Quá trình này có ảnh hưởng trực tiếp đến nội dung được cache và những request mà worker có thể xử lý.
+A Service Worker update is the process by which the browser detects a new script version, installs the new worker, transitions it to the active state, and lets pages within scope use the new version according to lifecycle rules. This process directly affects cached content and which requests the worker handles.
 
-Cần tách ba phiên bản có thể khác nhau trong một thời điểm:
+Three versions that can differ at any point in time should be separated:
 
-- **Phiên bản ứng dụng đang mở:** HTML và JavaScript đã tải vào từng tab. Một tab có thể tiếp tục chạy mã cũ trong bộ nhớ.
-- **Phiên bản Service Worker active:** worker đang điều khiển các client trong scope và xử lý fetch event của chúng.
-- **Phiên bản Service Worker waiting:** worker mới đã cài đặt thành công nhưng đang chờ worker cũ nhường quyền điều khiển.
+- **Open application version:** HTML and JavaScript already loaded into each tab. A tab may continue running older code in memory.
+- **Active Service Worker version:** the worker currently controlling clients in scope and handling their `fetch` events.
+- **Waiting Service Worker version:** the new worker that installed successfully and is waiting for the old worker to yield control.
 
-Việc cập nhật file sw.js trên máy chủ không đồng nghĩa mọi tab lập tức chạy ứng dụng mới. Trình duyệt cần kiểm tra script, cài đặt worker mới và xử lý trạng thái waiting/activation. Sau đó, ứng dụng có thể cần tải lại trang để dùng HTML và asset của bản phát hành mới.
+Updating `sw.js` on the server does not mean every tab immediately runs the new application. The browser must check the script, install the new worker, and handle waiting/activation states. Afterward, the application may need a page reload to load HTML and assets from the new release.
 
-Một lần cập nhật được vận hành tốt phải bảo đảm các thành phần tương thích trong khoảng thời gian mà tab cũ và worker mới có thể cùng tồn tại.
+A well-operated update ensures components remain compatible during the window when older tabs and a newer worker may coexist.
 
-## 2. Vòng đời cập nhật của Service Worker
+## 2. Service Worker update lifecycle
 
-### 2.1. Các trạng thái chính
+### 2.1. Key states
 
-| Trạng thái | Ý nghĩa | Điều cần quan sát |
+| State | Meaning | What to observe |
 |---|---|---|
-| installing | Worker mới đang chạy install event | Tải tài nguyên precache và chuẩn bị dữ liệu |
-| installed | Worker đã cài đặt xong; với bản cập nhật, thường ở trạng thái waiting | Worker cũ vẫn có thể đang điều khiển các tab |
-| activating | Worker mới đang chạy activate event | Dọn cache cũ, migration và chuẩn bị nhận client |
-| activated | Worker đã active | Có thể xử lý fetch và các sự kiện thuộc vòng đời |
-| redundant | Worker không còn được sử dụng | Cài đặt thất bại, bị thay thế hoặc registration bị hủy |
+| installing | New worker is running its `install` event | Fetching precached resources and preparing data |
+| installed | Worker finished installing; on updates, typically in `waiting` state | Old worker may still be controlling tabs |
+| activating | New worker is running its `activate` event | Cleaning old caches, migrating, and preparing to take clients |
+| activated | Worker is active | Can handle `fetch` and lifecycle events |
+| redundant | Worker is no longer used | Installation failed, replaced, or registration unregistered |
 
-Khi cài lần đầu, không có worker cũ điều khiển trang nên worker mới thường chuyển sang activate sau khi install thành công. Khi cập nhật một registration đang hoạt động, worker mới thường chờ đến khi không còn client do worker cũ điều khiển.
+On first installation, no old worker controls the page, so the new worker typically transitions to `activate` immediately after `install` succeeds. When updating an active registration, the new worker typically waits until no clients remain controlled by the old worker.
 
-Một worker mới không thể chuyển sang active nếu install event thất bại. Ví dụ, cache.addAll() có thể reject khi một URL precache trả 404 hoặc response không hợp lệ. Khi đó worker mới trở thành redundant và worker cũ tiếp tục hoạt động.
+A new worker cannot transition to `active` if the `install` event fails. For example, `cache.addAll()` can reject when a precached URL returns `404` or an invalid response. In that case, the new worker becomes `redundant` and the old worker keeps running.
 
-### 2.2. Trình tự cập nhật
+### 2.2. Update sequence
 
 ~~~mermaid
 flowchart TD
-    A["Trình duyệt kiểm tra script"] --> B{"Script hoặc import thay đổi?"}
-    B -- "Không" --> C["Giữ registration hiện tại"]
-    B -- "Có" --> D["Tạo worker mới: installing"]
-    D --> E["Chạy install và precache"]
-    E --> F{"Install thành công?"}
-    F -- "Không" --> G["Worker mới redundant; worker cũ tiếp tục"]
-    F -- "Có" --> H["Worker mới installed / waiting"]
-    H --> I{"Worker cũ còn client?"}
-    I -- "Có" --> J["Tiếp tục chờ hoặc dùng skipWaiting"]
-    I -- "Không" --> K["activate event"]
+    A["Browser checks script"] --> B{"Script or imports changed?"}
+    B -- "No" --> C["Keep current registration"]
+    B -- "Yes" --> D["Create new worker: installing"]
+    D --> E["Run install and precache"]
+    E --> F{"Install succeeded?"}
+    F -- "No" --> G["New worker redundant; old worker continues"]
+    F -- "Yes" --> H["New worker installed / waiting"]
+    H --> I{"Old worker still has clients?"}
+    I -- "Yes" --> J["Keep waiting or call skipWaiting"]
+    I -- "No" --> K["activate event"]
     J --> K
-    K --> L["Dọn cache và migration"]
-    L --> M["Worker mới activated"]
-    M --> N["Client dùng controller mới khi phù hợp"]
+    K --> L["Clean caches and migrate"]
+    L --> M["New worker activated"]
+    M --> N["Clients use new controller when appropriate"]
 ~~~
 
-Quy trình cập nhật thông thường:
+Typical update workflow:
 
-1. Trình duyệt kiểm tra URL script của registration.
-2. Nếu phát hiện nội dung script mới, trình duyệt tạo worker mới và chạy install event.
-3. Worker mới tải hoặc chuẩn bị tài nguyên cần thiết. Nếu install thất bại, worker mới không thay worker active.
-4. Khi install thành công, worker mới ở trạng thái installed. Nếu worker cũ còn điều khiển client, worker mới thường chờ.
-5. Khi đủ điều kiện, activate event chạy. Worker mới có thể dọn cache cũ và thực hiện migration.
-6. Worker mới trở thành active. Trang đang mở có thể cần reload để lấy HTML và asset mới.
+1. The browser checks the registration's script URL.
+2. If new script content is detected, the browser creates a new worker and runs the `install` event.
+3. The new worker fetches or prepares required resources. If `install` fails, the new worker does not replace the active worker.
+4. Once `install` succeeds, the new worker enters the `installed` state. If the old worker still controls clients, the new worker usually waits.
+5. When eligible, the `activate` event runs. The new worker can clean up old caches and perform migrations.
+6. The new worker becomes `active`. Open pages may need to reload to receive the new HTML and assets.
 
-Trình duyệt tự quyết định thời điểm kiểm tra update. Có thể có lần kiểm tra khi điều hướng hoặc khi trình duyệt xử lý registration; không nên dựa vào một khoảng thời gian cố định. Ứng dụng có thể gọi registration.update() để yêu cầu kiểm tra, nhưng kết quả vẫn phụ thuộc mạng, chính sách cache và thuật toán cập nhật của trình duyệt.
+The browser decides when to check for updates. Checks may happen during navigation or when the browser processes the registration; you should not rely on a fixed interval. The application can call `registration.update()` to request a check, though outcomes still depend on networking, caching policies, and the browser's update algorithm.
 
-### 2.3. Khi nào trình duyệt coi script đã thay đổi?
+### 2.3. When does the browser consider a script changed?
 
-Trình duyệt tải script Service Worker và kiểm tra nội dung của script cùng các script được import theo thuật toán cập nhật. Nếu nội dung không thay đổi theo phép so sánh của trình duyệt, worker mới không được cài chỉ vì tên file hoặc số phiên bản trong cơ sở dữ liệu ứng dụng thay đổi.
+The browser fetches the Service Worker script and compares the contents of the script and its imported scripts according to the update algorithm. If the contents have not changed under browser comparison, no new worker is installed simply because a filename or database version number changed on the server.
 
-Vì vậy:
+Therefore:
 
-- Sửa nội dung sw.js hoặc một script được import có thể kích hoạt bản cập nhật.
-- Chỉ tăng biến version ở server nhưng không làm thay đổi script được kiểm tra thì không đủ.
-- Không nên thêm timestamp ngẫu nhiên vào URL đăng ký mỗi lần tải trang; cách đó có thể tạo nhiều registration hoặc gây cập nhật không cần thiết.
-- Hãy dùng release ID hoặc cache version có chủ đích để dễ theo dõi và dọn cache.
+- Modifying `sw.js` or an imported script triggers an update.
+- Incrementing a server-side version variable without changing the checked script is not enough.
+- Avoid appending a random timestamp to the registration URL on every page load; doing so can create multiple registrations or trigger unnecessary updates.
+- Use deliberate release IDs or cache versions to make tracking and cache cleanup predictable.
 
-## 3. Kiểm tra cập nhật từ trang ứng dụng
+## 3. Checking for updates from the application page
 
-### 3.1. Đăng ký Service Worker
+### 3.1. Registering the Service Worker
 
-Đăng ký worker trong secure context. HTTPS là yêu cầu trên môi trường thật; localhost và loopback được trình duyệt coi là môi trường đáng tin cậy cho phát triển.
+Register the worker in a secure context. HTTPS is required in real environments; `localhost` and loopback addresses are treated by browsers as trustworthy environments for development.
 
 ~~~javascript
 async function registerAppWorker() {
   if (!("serviceWorker" in navigator)) {
-    console.warn("Trình duyệt không hỗ trợ Service Worker");
+    console.warn("Browser does not support Service Worker");
     return null;
   }
 
@@ -110,13 +110,13 @@ async function registerAppWorker() {
 }
 ~~~
 
-Scope quyết định các URL nào có thể được worker điều khiển. Mặc định scope bị giới hạn theo thư mục chứa script; nếu cần scope rộng hơn thư mục đó, máy chủ phải cấu hình Service-Worker-Allowed phù hợp. Không mở rộng scope chỉ để tiện triển khai.
+`scope` determines which URLs the worker can control. By default, scope is limited to the script's directory; if a broader scope than that directory is needed, the server must configure `Service-Worker-Allowed` appropriately. Never widen scope merely for deployment convenience.
 
-Tên và đường dẫn script nên ổn định qua các phiên bản. Nội dung của script thay đổi để kích hoạt update check; không cần đổi URL mỗi lần phát hành.
+The script name and path should remain stable across releases. Only the script content changes to trigger update checks; there is no need to rename the URL on every release.
 
-### 3.2. Theo dõi updatefound và statechange
+### 3.2. Listening to updatefound and statechange
 
-registration.updatefound được phát khi registration bắt đầu cài một worker mới. registration.installing tham chiếu worker đang cài; statechange cho biết trạng thái của worker đó thay đổi.
+`registration.updatefound` fires when the registration starts installing a new worker. `registration.installing` references the installing worker; `statechange` notifies when that worker's state changes.
 
 ~~~javascript
 function watchWorkerUpdate(registration) {
@@ -129,7 +129,7 @@ function watchWorkerUpdate(registration) {
     }
 
     updateButton.hidden = false;
-    updateButton.textContent = "Cập nhật ứng dụng";
+    updateButton.textContent = "Update application";
   }
 
   function watchWorker(worker) {
@@ -149,7 +149,7 @@ function watchWorkerUpdate(registration) {
       }
 
       if (worker.state === "redundant") {
-        console.error("Worker mới không cài đặt thành công");
+        console.error("New worker failed to install");
       }
     });
   }
@@ -165,21 +165,21 @@ function watchWorkerUpdate(registration) {
 }
 ~~~
 
-Điều kiện navigator.serviceWorker.controller giúp phân biệt lần cài đầu với lần cập nhật. Ở lần cài đầu, trang chưa có controller cũ; ứng dụng thường không cần hiển thị nút cập nhật.
+Checking `navigator.serviceWorker.controller` distinguishes a first-time install from an update. On first install, the page has no prior controller, so the application usually does not need to display an update button.
 
-Không nên coi state installed luôn có nghĩa là một bản cập nhật đang chờ. Hãy xem registration.waiting và trạng thái controller hiện tại.
+Do not assume `installed` state always means an update is waiting. Inspect `registration.waiting` and the current `controller` state.
 
-### 3.3. Kiểm tra thủ công
+### 3.3. Manual update checks
 
-Ứng dụng có thể cung cấp nút để người dùng yêu cầu kiểm tra bản mới:
+An application can provide a button for users to request a version check:
 
 ~~~javascript
 async function checkForWorkerUpdate(registration) {
   try {
     await registration.update();
-    console.log("Đã yêu cầu kiểm tra phiên bản Service Worker");
+    console.log("Requested Service Worker version check");
   } catch (error) {
-    console.error("Không thể kiểm tra bản cập nhật:", error);
+    console.error("Unable to check for updates:", error);
   }
 }
 
@@ -188,73 +188,73 @@ document.querySelector("#check-update").addEventListener("click", () => {
 });
 ~~~
 
-registration.update() không đồng nghĩa worker mới chắc chắn được cài. Nếu script chưa thay đổi, mạng lỗi hoặc máy chủ trả nội dung cũ do cache, registration vẫn giữ phiên bản hiện tại.
+`registration.update()` does not guarantee a new worker will be installed. If the script is unchanged, the network fails, or the server returns stale cached content, the registration keeps the current version.
 
-Không gọi update() liên tục theo vòng lặp ngắn. Có thể kiểm tra khi người dùng mở mục thông tin phiên bản, sau khi đăng nhập hoặc theo lịch vận hành hợp lý; tránh tạo lưu lượng và log không cần thiết.
+Do not call `update()` repeatedly in tight loops. You can check when the user opens an app version view, after login, or on a reasonable operational schedule; avoid unnecessary traffic and log noise.
 
-## 4. Waiting, skipWaiting và clients.claim
+## 4. Waiting, skipWaiting, and clients.claim
 
-### 4.1. Vì sao worker mới phải chờ?
+### 4.1. Why does the new worker wait?
 
-Giả sử người dùng mở ba tab:
+Suppose a user has three tabs open:
 
-- Tab A đang chạy HTML và JavaScript của release 10.
-- Tab B cũng đang chạy release 10.
-- Tab C mở sau đó và đang được worker active của release 10 điều khiển.
+- Tab A is running HTML and JavaScript from release 10.
+- Tab B is also running release 10.
+- Tab C was opened later and is controlled by release 10's active worker.
 
-Khi release 11 được cài, worker mới thường ở trạng thái waiting. Điều này tránh để một số tab cũ tiếp tục chạy với worker mới trong khi tab khác vẫn đang dùng worker cũ.
+When release 11 installs, the new worker typically stays in `waiting`. This avoids leaving some open tabs running against the new worker while other tabs still use the old worker.
 
-Nếu worker mới tự động active khi tab cũ vẫn mở, ứng dụng có thể rơi vào trạng thái trộn phiên bản:
+If the new worker activates automatically while older tabs remain open, the application can enter a mixed-version state:
 
-- JavaScript cũ gọi API mới với cấu trúc dữ liệu khác.
-- Worker mới chỉ cache asset release 11 nhưng tab cũ vẫn yêu cầu asset release 10.
-- Worker mới đổi quy tắc route hoặc response trong khi trang cũ đang chờ một định dạng khác.
-- Một lần reload có thể làm mất dữ liệu biểu mẫu chưa lưu.
+- Old JavaScript calls a new API expecting a different payload shape.
+- The new worker caches only release 11 assets while old tabs still request release 10 assets.
+- The new worker alters routing or response rules while older pages expect a different format.
+- A forced reload could discard unsaved form data.
 
-Cơ chế waiting tạo một điểm đồng bộ. Đội phát triển có thể chờ người dùng đóng tab cũ hoặc chủ động cho phép cập nhật sau khi bảo đảm tương thích.
+The waiting mechanism creates a synchronization point. Engineering teams can wait for old tabs to close or actively trigger an update once compatibility is verified.
 
 ### 4.2. skipWaiting()
 
-self.skipWaiting() yêu cầu worker đang waiting bỏ qua giai đoạn chờ và chuyển sang quá trình activate sớm hơn. Nó không tự tải lại tất cả trang.
+`self.skipWaiting()` tells a waiting worker to skip the waiting phase and begin activating sooner. It does not automatically reload all pages.
 
-Dùng skipWaiting khi:
+Use `skipWaiting` when:
 
-- Bản mới tương thích với các client cũ đang mở.
-- API và cấu trúc dữ liệu có thể phục vụ cả hai phiên bản trong giai đoạn chuyển tiếp.
-- Ứng dụng có thông báo và quy trình reload rõ ràng.
-- Đội vận hành chấp nhận việc worker mới có thể bắt đầu xử lý client trong lúc tab cũ còn chạy.
+- The new release is compatible with open older clients.
+- APIs and data schemas can serve both versions during the transition window.
+- The application has clear user notifications and reload handling.
+- Operations accepts that the new worker may begin serving clients while older tabs are still running.
 
-Không gọi skipWaiting() một cách mặc định trong mọi install event. Với ứng dụng có biểu mẫu dài, giao dịch hoặc quy trình nhiều bước, nên cho người dùng hoàn tất hoặc lưu trạng thái trước khi áp dụng bản mới.
+Do not call `skipWaiting()` unconditionally inside every `install` event. For applications with long forms, transactions, or multi-step workflows, let users finish or save state before applying the update.
 
 ### 4.3. clients.claim()
 
-self.clients.claim() trong activate event yêu cầu worker active nhận quyền điều khiển các client phù hợp trong scope mà chưa được điều khiển bởi worker này. Khi controller thay đổi, trang nhận sự kiện controllerchange.
+Calling `self.clients.claim()` inside the `activate` event requests the active worker to take control of matching clients within its scope that are not yet controlled by it. When the controller changes, pages receive the `controllerchange` event.
 
-clients.claim() thường được dùng khi muốn worker mới nhanh chóng điều khiển các trang đang mở trong scope. Nó cần được đánh giá cùng skipWaiting và cách reload của ứng dụng.
+`clients.claim()` is commonly used when you want a newly activated worker to immediately control open pages in scope. It should be evaluated alongside `skipWaiting` and the application's reload strategy.
 
-Hai API có vai trò khác nhau:
+The two APIs serve distinct roles:
 
-| API | Tác động |
+| API | Effect |
 |---|---|
-| skipWaiting() | Cho worker đang waiting chuyển sang activate sớm |
-| clients.claim() | Cho worker active nhận quyền điều khiển các client phù hợp trong scope |
-| controllerchange | Sự kiện ở trang khi controller của trang thay đổi |
+| `skipWaiting()` | Allows a `waiting` worker to transition to `activate` early |
+| `clients.claim()` | Allows an `active` worker to claim matching clients in scope |
+| `controllerchange` | Event fired on the page when the page's controller changes |
 
-Gọi clients.claim() không tự reload trang và không bảo đảm mã JavaScript trong trang được tải lại. Ứng dụng phải quyết định khi nào reload, lưu trạng thái và thông báo cho người dùng.
+Calling `clients.claim()` does not reload the page and does not ensure JavaScript in the page is reloaded. The application must decide when to reload, preserve state, and notify the user.
 
-### 4.4. Quy trình cập nhật do người dùng xác nhận
+### 4.4. User-confirmed update workflow
 
-Một mô hình phổ biến là:
+A common pattern is:
 
-1. Trang phát hiện registration.waiting.
-2. Giao diện thông báo có bản cập nhật và nêu ảnh hưởng.
-3. Người dùng lưu công việc hoặc xác nhận cập nhật.
-4. Trang gửi message có loại lệnh cố định đến worker waiting.
-5. Worker gọi skipWaiting().
-6. Worker chạy activate, dọn cache theo chính sách và gọi clients.claim() nếu thiết kế yêu cầu.
-7. Trang nhận controllerchange và reload một lần khi đã được người dùng cho phép.
+1. The page detects `registration.waiting`.
+2. The UI notifies the user of an update and notes any impact.
+3. The user saves work or confirms the update.
+4. The page posts a fixed command message to the waiting worker.
+5. The worker calls `skipWaiting()`.
+6. The worker runs `activate`, cleans caches per policy, and calls `clients.claim()` if designed to do so.
+7. The page receives `controllerchange` and reloads once with user permission.
 
-Ví dụ phía trang:
+Page-side example:
 
 ~~~javascript
 let reloadAfterActivation = false;
@@ -280,7 +280,7 @@ document.querySelector("#apply-update").addEventListener("click", () => {
 });
 ~~~
 
-Ví dụ phía Service Worker:
+Service Worker-side example:
 
 ~~~javascript
 self.addEventListener("message", (event) => {
@@ -292,15 +292,15 @@ self.addEventListener("message", (event) => {
 });
 ~~~
 
-Trong ứng dụng thật, nút cập nhật chỉ nên xuất hiện khi có worker waiting. Cần ngăn bấm lặp, xử lý trường hợp worker đã chuyển trạng thái và tránh reload khi người dùng còn dữ liệu chưa lưu.
+In a real application, the update button should appear only when a waiting worker exists. Guard against duplicate clicks, handle cases where the worker has already transitioned, and avoid reloading while the user has unsaved data.
 
-## 5. Cấu trúc Service Worker theo phiên bản
+## 5. Versioning Service Worker structure
 
-### 5.1. Đặt tên cache có namespace
+### 5.1. Namespaced cache naming
 
-Cache Storage thuộc origin và có thể được nhiều Service Worker hoặc ứng dụng cùng origin sử dụng. Không nên xóa mọi cache trong activate event.
+Cache Storage is scoped per origin and may be shared by multiple Service Workers or applications on the same origin. Never delete all caches indiscriminately during `activate`.
 
-Dùng prefix riêng cho ứng dụng và gắn release ID vào tên cache:
+Use an app-specific prefix and include the release ID in the cache name:
 
 ~~~javascript
 const CACHE_PREFIX = "portal-shell-";
@@ -313,9 +313,9 @@ const PRECACHE_URLS = [
 ];
 ~~~
 
-Tên asset có hash hoặc release ID giúp phân biệt file bất biến giữa các bản. Nếu cùng một URL nhưng nội dung thay đổi, cache cũ có thể tiếp tục trả nội dung không mong muốn.
+Content-hashed asset filenames or release IDs distinguish immutable files across releases. If the same URL changes content in place, stale caches may continue serving unintended content.
 
-### 5.2. Install: chuẩn bị tài nguyên trước khi activate
+### 5.2. Install: preparing resources before activation
 
 ~~~javascript
 self.addEventListener("install", (event) => {
@@ -326,13 +326,13 @@ self.addEventListener("install", (event) => {
 });
 ~~~
 
-cache.addAll() chỉ hoàn tất khi các request trong danh sách thành công theo điều kiện của Cache API. Nếu một asset chưa được deploy, trả 404 hoặc không thể lưu, install có thể thất bại.
+`cache.addAll()` succeeds only when every listed request succeeds under Cache API conditions. If any asset has not been deployed yet, returns `404`, or cannot be stored, installation can fail.
 
-Do đó, phải bảo đảm tất cả asset mà worker mới cần đã tồn tại trên máy chủ trước khi phát hành script worker mới. Với ứng dụng lớn, có thể tải và kiểm tra tài nguyên theo từng nhóm, nhưng phải xác định rõ điều kiện để install được xem là thành công.
+Therefore, ensure all assets required by the new worker already exist on the server before releasing the new worker script. For large applications, resources can be fetched and validated in groups, with clear criteria defining what constitutes a successful install.
 
-Không precache dữ liệu cá nhân, response có token hoặc nội dung tài khoản chỉ để hỗ trợ offline. CacheStorage không phải kho bí mật; dữ liệu có thể tồn tại trên thiết bị và bị đọc bởi script cùng origin có quyền phù hợp.
+Never precache personal data, token-bearing responses, or account contents merely for offline support. CacheStorage is not a secret vault; data persists on the device and can be read by scripts on the same origin with appropriate access.
 
-### 5.3. Activate: dọn cache cũ có giới hạn
+### 5.3. Activate: scoped cleanup of old caches
 
 ~~~javascript
 self.addEventListener("activate", (event) => {
@@ -352,26 +352,26 @@ self.addEventListener("activate", (event) => {
 });
 ~~~
 
-Chỉ xóa cache thuộc namespace của ứng dụng. Một origin có thể chứa nhiều ứng dụng con hoặc nhiều worker; xóa tất cả cache có thể phá hỏng ứng dụng khác.
+Delete only caches belonging to your application's namespace. One origin may host multiple sub-applications or workers; wiping every cache can break other applications.
 
-Dọn cache cũ cũng cần phối hợp với vòng đời client. Nếu tab cũ còn tham chiếu asset cũ, việc xóa cache cũ có thể khiến asset đó phải tải lại từ máy chủ. Máy chủ cần giữ các asset có hash cũ đủ lâu để client cũ vẫn hoạt động.
+Old cache cleanup must also coordinate with client lifecycles. If older tabs still reference older assets, deleting old caches forces those assets to be fetched again from the server. The server must retain old hashed assets long enough for older clients to keep functioning.
 
-Với hệ thống có nhiều phiên bản cùng tồn tại, có thể trì hoãn dọn cache cho đến khi không còn client dùng release cũ, hoặc giữ một số cache cũ theo chính sách dung lượng. Không xóa cache chỉ dựa trên giả định rằng mọi tab đã reload.
+In systems where multiple versions coexist, you may defer cache deletion until no clients remain on older releases, or keep a bounded number of prior caches under storage quota policies. Never delete caches solely on the assumption that every tab has reloaded.
 
-### 5.4. Chọn chiến lược fetch phù hợp
+### 5.4. Choosing the right fetch strategy
 
-Không nên dùng một chiến lược cache cho mọi loại request.
+Do not apply a single caching strategy to every request type.
 
-| Loại tài nguyên | Chiến lược thường phù hợp | Lưu ý vận hành |
+| Resource type | Typically appropriate strategy | Operational notes |
 |---|---|---|
-| Asset tĩnh có hash | Cache-first | URL đổi theo nội dung; giữ file cũ trên server |
-| HTML điều hướng | Network-first hoặc không cache | Tránh trang cũ tham chiếu asset đã xóa |
-| API tài khoản | Network-only | Không lưu response riêng tư vào cache chung |
-| Request POST/PUT/PATCH/DELETE | Không cache | Không phát lại thao tác thay đổi trạng thái |
-| Trang offline | Precache | Nội dung tĩnh, không chứa thông tin người dùng |
-| Dữ liệu công khai ít thay đổi | Stale-while-revalidate nếu có yêu cầu rõ | Xác định thời hạn và khả năng chấp nhận dữ liệu cũ |
+| Hashed static assets | Cache-first | URL changes with content; keep older files on server |
+| Navigation HTML | Network-first or no-cache | Avoid stale pages referencing deleted assets |
+| Account APIs | Network-only | Never store private responses in shared caches |
+| POST/PUT/PATCH/DELETE requests | Do not cache | Never replay state-changing operations |
+| Offline page | Precache | Static content containing no user information |
+| Infrequently changing public data | Stale-while-revalidate if explicitly required | Define TTL and tolerance for stale data |
 
-Ví dụ chỉ cache asset tĩnh có version trong URL, bỏ qua API và request khác origin:
+Example caching only versioned static assets while bypassing APIs and cross-origin requests:
 
 ~~~javascript
 self.addEventListener("fetch", (event) => {
@@ -405,7 +405,7 @@ self.addEventListener("fetch", (event) => {
 });
 ~~~
 
-Ví dụ navigation network-first với offline fallback:
+Example network-first navigation with offline fallback:
 
 ~~~javascript
 self.addEventListener("fetch", (event) => {
@@ -426,34 +426,34 @@ self.addEventListener("fetch", (event) => {
 });
 ~~~
 
-Hai ví dụ là các nhánh có thể ghép vào cùng một fetch listener. Nếu kết hợp, chỉ gọi event.respondWith() một lần cho mỗi request và xác định thứ tự route rõ ràng. Không cache response API hoặc trang đã xác thực nếu chưa có thiết kế phân vùng dữ liệu, quyền riêng tư và hết hạn.
+These two examples are branches that can be combined inside one `fetch` listener. When combined, call `event.respondWith()` at most once per request and establish clear route ordering. Never cache API responses or authenticated pages without explicit designs for data partitioning, privacy, and expiration.
 
-## 6. Cache header và kiểm tra phiên bản script
+## 6. Cache headers and script version checks
 
-### 6.1. Không để sw.js bị CDN giữ quá lâu
+### 6.1. Do not let CDNs cache sw.js for too long
 
-Nếu HTTP cache hoặc CDN phục vụ mã Service Worker cũ, trình duyệt có thể không thấy bản cập nhật đúng lúc. Nên cấu hình URL script worker để có thể revalidate thường xuyên.
+If HTTP caches or CDNs serve an old Service Worker script, browsers may miss updates at the right time. Configure the worker script URL for frequent revalidation.
 
-Một response header thường dùng cho sw.js:
+A common response header for `sw.js`:
 
 ~~~http
 Cache-Control: no-cache
 Content-Type: application/javascript; charset=utf-8
 ~~~
 
-no-cache cho phép lưu response nhưng yêu cầu kiểm tra lại trước khi dùng theo quy tắc HTTP cache. Có thể dùng updateViaCache để điều chỉnh cách trình duyệt dùng HTTP cache cho script chính và các script được import.
+`no-cache` allows storing the response while requiring revalidation before reuse per HTTP caching rules. `updateViaCache` can also tune how the browser uses the HTTP cache for the main script and imported scripts.
 
 ### 6.2. updateViaCache
 
-Khi đăng ký worker, updateViaCache có ba giá trị:
+When registering a worker, `updateViaCache` accepts three values:
 
-| Giá trị | Cách dùng HTTP cache khi kiểm tra update |
+| Value | HTTP cache behavior during update checks |
 |---|---|
-| imports | Mặc định; script Service Worker chính được kiểm tra không qua HTTP cache, các script import có thể dùng HTTP cache |
-| all | Script chính và các script import có thể dùng HTTP cache |
-| none | Bỏ qua HTTP cache cho script chính và các script import |
+| `imports` | Default; main Service Worker script bypasses HTTP cache, while imported scripts may use HTTP cache |
+| `all` | Both the main script and imported scripts may use HTTP cache |
+| `none` | Bypasses HTTP cache for both the main script and imported scripts |
 
-Ví dụ:
+Example:
 
 ~~~javascript
 navigator.serviceWorker.register("/sw.js", {
@@ -462,184 +462,184 @@ navigator.serviceWorker.register("/sw.js", {
 });
 ~~~
 
-none hữu ích khi cần tránh phụ thuộc bản import cũ đang nằm trong HTTP cache, nhưng không thay thế việc cấu hình CDN, cache header và quy trình phát hành đúng. Không chọn giá trị này theo thói quen nếu hệ thống có nhiều script lớn và đã có cơ chế cache hợp lý.
+`none` is useful to avoid relying on stale imported scripts sitting in HTTP cache, though it does not replace proper CDN configuration, cache headers, and release ordering. Do not set it out of habit if the system has large imported scripts with well-designed cache controls.
 
-### 6.3. Script được import
+### 6.3. Imported scripts
 
-Nếu Service Worker dùng importScripts() hoặc module import, các file đó cũng cần được phát hành và kiểm soát như một phần của release.
+If the Service Worker uses `importScripts()` or module imports, those files must also be released and controlled as part of the release.
 
-- Giữ URL import ổn định hoặc có version rõ ràng.
-- Đặt cache header phù hợp với updateViaCache.
-- Đảm bảo file import có sẵn trước khi worker mới cài đặt.
-- Không tải mã thực thi từ nguồn không được kiểm soát.
-- Kiểm tra nội dung và quyền thay đổi các file import trong pipeline phát hành.
+- Keep import URLs stable or explicitly versioned.
+- Set cache headers aligned with `updateViaCache`.
+- Ensure imported files are available before the new worker installs.
+- Never load executable code from uncontrolled origins.
+- Verify contents and change permissions for imported files in the release pipeline.
 
-Một worker script mới nhưng import script cũ có thể tạo ra một tổ hợp logic không như mong đợi. Hãy kiểm thử cả graph script, không chỉ file sw.js.
+A new worker script importing an old helper script can create an unintended logic combination. Test the entire script graph, not only `sw.js`.
 
-## 7. Quy trình phát hành bản cập nhật
+## 7. Release workflow for updates
 
-### 7.1. Chuẩn bị release
+### 7.1. Preparing a release
 
-Trước khi deploy:
+Before deploying:
 
-1. Tạo release ID và ghi lại commit hoặc artifact tương ứng.
-2. Build các asset tĩnh với tên có hash nội dung.
-3. Kiểm tra precache manifest và xác minh mọi URL tồn tại.
-4. Kiểm thử install event trong môi trường staging.
-5. Kiểm tra tương thích giữa worker mới, HTML, JavaScript và API.
-6. Xác định có dùng waiting để người dùng xác nhận hay dùng skipWaiting.
-7. Chuẩn bị cách theo dõi lỗi và rollback.
+1. Generate a release ID and record the corresponding commit or artifact.
+2. Build static assets with content-hashed filenames.
+3. Inspect the precache manifest and verify every URL exists.
+4. Test the `install` event in staging.
+5. Verify compatibility across the new worker, HTML, JavaScript, and APIs.
+6. Decide whether to use `waiting` for user confirmation or `skipWaiting`.
+7. Prepare error monitoring and rollback.
 
-Không dùng số phiên bản trong giao diện làm bằng chứng duy nhất về nội dung đang chạy. Ghi release ID riêng cho worker, ứng dụng và API để có thể đối chiếu.
+Do not rely on a UI version number as sole proof of running code. Record distinct release IDs for the worker, application, and API so they can be correlated.
 
-### 7.2. Thứ tự triển khai
+### 7.2. Deployment order
 
-Một trình tự triển khai an toàn thường gồm:
+A safe deployment order typically includes:
 
-- Đưa asset mới có hash lên máy chủ trước.
-- Xác minh các asset mới trả đúng status, MIME type và nội dung.
-- Phát hành Service Worker script mới cùng precache list tương ứng.
-- Đưa HTML hoặc entrypoint mới vào phục vụ theo kế hoạch release.
-- Giữ các asset cũ trong thời gian chuyển tiếp để tab cũ không bị 404.
-- Theo dõi tỷ lệ install thành công, waiting, activation và lỗi tải asset.
+- Upload new hashed assets to the server first.
+- Verify new assets return proper status codes, MIME types, and contents.
+- Release the new Service Worker script with its matching precache list.
+- Serve the new HTML or entrypoint per the release plan.
+- Retain older assets during the transition window so open tabs do not hit `404`.
+- Monitor install success rates, waiting times, activations, and asset load errors.
 
-Trong thời gian chuyển tiếp, worker cũ và trang cũ có thể vẫn tồn tại. API và asset server nên tương thích ngược đủ lâu để cả client cũ lẫn mới hoạt động. Nếu thay đổi schema hoặc endpoint không tương thích, hãy triển khai theo nhiều giai đoạn thay vì buộc mọi tab chuyển cùng lúc.
+During the transition period, old workers and old pages may still be active. APIs and asset servers should remain backward-compatible long enough for both old and new clients to function. For incompatible schema or endpoint changes, deploy in multiple phases instead of forcing every tab to switch at once.
 
-### 7.3. Chọn chính sách kích hoạt
+### 7.3. Choosing an activation policy
 
-| Loại ứng dụng | Chính sách thường phù hợp |
+| Application type | Typical suitable policy |
 |---|---|
-| Trang thông tin công khai, không có thao tác đang lưu | Có thể tự động kích hoạt nếu app tương thích |
-| Dashboard có biểu mẫu hoặc dữ liệu chưa lưu | Hiển thị thông báo, cho người dùng lưu rồi xác nhận |
-| Ứng dụng giao dịch hoặc quản trị | Chờ điểm an toàn, có thể yêu cầu xác nhận và kiểm tra trạng thái phiên |
-| Ứng dụng cần cập nhật bảo mật khẩn cấp | Có thể dùng skipWaiting sau khi đánh giá tương thích, kết hợp reload có kiểm soát |
-| Ứng dụng hỗ trợ offline dài hạn | Cần giữ asset cũ và chiến lược migration rõ ràng |
+| Public informational site with no unsaved state | May activate automatically if app is compatible |
+| Dashboard with forms or unsaved user data | Display notification, let user save and confirm |
+| Transactional or administrative application | Wait for a safe point, optionally require confirmation and check session state |
+| Application needing an urgent security update | May use `skipWaiting` after compatibility review, combined with controlled reload |
+| Long-lived offline-capable application | Must retain old assets and follow an explicit migration strategy |
 
-Không có một chính sách duy nhất phù hợp cho mọi ứng dụng. Quyết định phải dựa trên tác động của việc thay worker trong khi các tab còn mở.
+No single policy fits every application. Decisions must weigh the impact of swapping workers while tabs remain open.
 
-## 8. Migration dữ liệu và tương thích ngược
+## 8. Data migration and backward compatibility
 
-Service Worker update có thể đi kèm thay đổi IndexedDB, CacheStorage hoặc cấu trúc dữ liệu mà ứng dụng lưu trên thiết bị. Migration cần có kế hoạch riêng vì nhiều tab và worker có thể hoạt động ở thời điểm khác nhau.
+Service Worker updates may accompany changes to IndexedDB, CacheStorage, or client-side data structures. Migrations require dedicated planning because multiple tabs and workers may run across different versions simultaneously.
 
 ### 8.1. IndexedDB
 
-Khi thay đổi schema IndexedDB, version upgrade có thể phát sinh sự kiện blocked nếu tab khác đang giữ kết nối database cũ. Ứng dụng nên:
+When modifying an IndexedDB schema, a version upgrade can emit a `blocked` event if another tab holds an older database connection open. Applications should:
 
-- Lắng nghe versionchange và đóng kết nối database khi được yêu cầu.
-- Hiển thị thông báo cho tab cũ nếu cần reload.
-- Giữ migration có thể chạy lại an toàn khi có lỗi.
-- Không xóa store hoặc dữ liệu người dùng nếu chưa có chính sách lưu trữ và khôi phục.
-- Kiểm thử trường hợp hai tab mở ở hai phiên bản ứng dụng khác nhau.
+- Listen for `versionchange` and close database connections when requested.
+- Notify older tabs if a reload is required.
+- Keep migrations idempotent/safe to retry on error.
+- Never drop stores or user data without retention and recovery policies.
+- Test scenarios with two tabs open on different application versions.
 
-Worker mới không tự động bảo đảm mọi trang đã nâng schema. Nếu migration chạy trong activate, hãy đánh giá thời gian, khả năng bị gián đoạn và tương thích với các tab cũ.
+A new worker does not automatically guarantee all pages have upgraded schemas. If migrations run in `activate`, evaluate duration, disruption risk, and compatibility with open older tabs.
 
 ### 8.2. CacheStorage
 
-CacheStorage không có transaction chung cho nhiều cache theo nghĩa migration ứng dụng. Hãy tạo cache mới, điền đủ tài nguyên, rồi mới chuyển worker sang dùng cache đó. Nếu install thất bại, worker cũ vẫn có thể tiếp tục dùng cache cũ.
+CacheStorage provides no multi-cache transaction in the application migration sense. Create the new cache, populate all required resources, and only then switch the worker to use that cache. If `install` fails, the old worker can keep using the old cache.
 
-Không ghi đè cache đang được phiên bản cũ sử dụng bằng nội dung mới có cùng URL nếu ứng dụng cần bảo đảm tính nhất quán. Dùng tên file có hash hoặc cache version để tách nội dung.
+Never overwrite a cache currently used by an older version with new contents at the same URL if consistency matters. Use hashed filenames or versioned cache names to isolate contents.
 
-### 8.3. Tương thích API
+### 8.3. API compatibility
 
-Trong giai đoạn rollout:
+During rollout:
 
-- API mới nên chấp nhận payload của client cũ nếu có thể.
-- Client mới nên xử lý response từ server cũ trong khoảng chuyển tiếp.
-- Không xóa endpoint cũ ngay khi phát hành worker mới.
-- Có telemetry để biết client release nào còn hoạt động.
-- Chỉ bỏ tương thích cũ sau khi thời gian hỗ trợ và số lượng client cũ đạt điều kiện vận hành.
+- New APIs should accept payloads from older clients where possible.
+- New clients should handle responses from older servers during the transition.
+- Do not delete older endpoints immediately upon releasing a new worker.
+- Collect telemetry showing which client releases remain active.
+- Drop legacy compatibility only after support windows and remaining old-client counts meet operational criteria.
 
-## 9. Rollback và xử lý sự cố cập nhật
+## 9. Rollback and handling update incidents
 
-### 9.1. Rollback Service Worker
+### 9.1. Rolling back a Service Worker
 
-Nếu release mới gây lỗi:
+If a new release introduces bugs:
 
-1. Xác định release ID của worker và asset đang gây lỗi.
-2. Chuẩn bị một bản worker đã biết là tốt, có thể dùng cache namespace và quy tắc fetch an toàn.
-3. Deploy asset cần thiết trước khi deploy worker rollback.
-4. Phát hành script worker rollback với nội dung khác worker đang active để trình duyệt nhận ra bản mới.
-5. Theo dõi update check, install, waiting và activation.
-6. Nếu cần skipWaiting, xác minh tương thích với các tab còn mở và chuẩn bị reload.
-7. Giữ asset cũ đủ lâu để client không bị lỗi 404.
-8. Xác minh tỷ lệ lỗi và phiên bản controller sau rollback.
+1. Identify the release ID of the failing worker and assets.
+2. Prepare a known-good worker using a safe cache namespace and fetch rules.
+3. Deploy required assets before deploying the rollback worker.
+4. Publish the rollback worker script with content differing from the currently active worker so browsers recognize a new update.
+5. Monitor update checks, installations, waiting, and activations.
+6. If `skipWaiting` is needed, verify compatibility with open tabs and handle reloads.
+7. Keep old assets around long enough to prevent client `404` errors.
+8. Verify error rates and controller versions after rollback.
 
-Trình duyệt không dựa vào số phiên bản semver để quyết định worker mới hơn hay cũ hơn. Nó kiểm tra nội dung script theo thuật toán update. Vì vậy, rollback là một lần phát hành worker có nội dung khác với worker hiện tại; hãy ghi release ID để con người theo dõi.
+Browsers do not compare semantic version numbers to decide whether a worker is newer or older. They compare script bytes under the update algorithm. Thus, a rollback is simply deploying a worker whose script content differs from the current worker; include release IDs for human tracking.
 
-Không chỉ đổi số phiên bản trong backend rồi kỳ vọng trình duyệt tự quay về worker cũ. Script cần được phục vụ qua URL registration và update check phải nhìn thấy nội dung rollback.
+Never just change a version number in a backend API expecting browsers to revert to an old worker. The script must be served at the registration URL and the update check must observe the rollback content.
 
-### 9.2. Install thất bại
+### 9.2. Install failures
 
-Dấu hiệu:
+Indicators:
 
-- Worker mới chuyển redundant.
-- install event reject hoặc có lỗi trong DevTools.
-- Một URL trong precache trả 404, redirect không mong đợi hoặc lỗi mạng.
-- Cache quota hoặc storage có thể không đủ.
+- New worker transitions to `redundant`.
+- `install` event rejects or logs errors in DevTools.
+- A precache URL returns `404`, an unexpected redirect, or network errors.
+- Cache quota or storage is insufficient.
 
-Cách xử lý:
+Remediation:
 
-- Kiểm tra request tài nguyên trong Network và worker console.
-- Xác minh toàn bộ URL precache có sẵn và trả status hợp lệ.
-- Kiểm tra MIME type, redirect, CSP và quyền truy cập.
-- Giữ worker cũ và cache cũ hoạt động trong khi sửa bản phát hành.
-- Tạo release mới đã sửa lỗi và chạy lại kiểm thử.
+- Inspect resource requests in Network and the worker console.
+- Verify every precache URL is available and returns a valid status.
+- Check MIME types, redirects, CSP, and access permissions.
+- Keep the old worker and old cache operational while fixing the release.
+- Cut a fixed release and re-test.
 
-### 9.3. Worker mới active nhưng ứng dụng lỗi
+### 9.3. New worker activates but application breaks
 
-Dấu hiệu:
+Indicators:
 
-- Tab reload liên tục sau controllerchange.
-- Trang mới không tải được asset do cache hoặc server thiếu file.
-- API trả lỗi do payload client/server không tương thích.
-- Offline fallback trả trang sai hoặc chứa nội dung cũ.
-- Một số tab hoạt động, tab khác bị lỗi theo release.
+- Tabs reload in loops after `controllerchange`.
+- New pages fail to load assets due to missing cache or server files.
+- APIs fail due to client/server payload mismatches.
+- Offline fallbacks serve the wrong page or stale content.
+- Some tabs work while others fail depending on release.
 
-Cách xử lý:
+Remediation:
 
-- Ghi nhận controller script URL, release ID và client URL.
-- Kiểm tra cache name, asset hash và response status.
-- Kiểm tra controllerchange handler có reload lặp hay không.
-- Xác minh server còn giữ asset cũ.
-- Kiểm tra migration IndexedDB và dữ liệu được lưu trong cache.
-- Triển khai worker rollback hoặc hotfix theo quy trình phát hành.
+- Record controller script URL, release ID, and client URL.
+- Inspect cache names, asset hashes, and response statuses.
+- Check `controllerchange` handlers for reload loops.
+- Verify the server still retains older assets.
+- Inspect IndexedDB migrations and cached payloads.
+- Deploy a rollback worker or hotfix per the release process.
 
-### 9.4. Gỡ bỏ Service Worker
+### 9.4. Removing a Service Worker
 
-Không nên chỉ xóa file sw.js khỏi máy chủ và cho rằng worker đã ngừng hoạt động. Worker active có thể tiếp tục điều khiển các client hiện tại.
+Never simply delete `sw.js` from the server assuming the worker has stopped. An active worker can continue controlling existing clients.
 
-Nếu cần ngừng hỗ trợ:
+When retiring support:
 
-- Phát hành một worker cuối cùng có hành vi tối giản và rõ ràng.
-- Trong activate, chỉ dọn cache thuộc namespace của ứng dụng.
-- Có thể gọi registration.unregister() để hủy registration.
-- Giữ trang và asset cần thiết trên server trong thời gian client cũ đóng hoặc điều hướng lại.
-- Kiểm tra các tab đang mở và trạng thái controller trước khi kết thúc vận hành.
+- Ship a final worker with minimal, explicit behavior.
+- Inside `activate`, clean up only caches in your application's namespace.
+- Optionally call `registration.unregister()` to cancel the registration.
+- Keep necessary pages and assets on the server while existing clients close or navigate away.
+- Check open tabs and controller states before completing retirement.
 
-unregister() ngăn registration tiếp tục được sử dụng cho các lần điều khiển mới, nhưng không nên giả định nó lập tức dừng mọi worker đang phục vụ client hiện tại. Cần kiểm thử quy trình retire trên các trình duyệt mục tiêu.
+`unregister()` prevents the registration from being used for future controls, but you should not assume it immediately terminates workers serving active clients. Test the retirement procedure on target browsers.
 
-## 10. Giám sát sau phát hành
+## 10. Post-release monitoring
 
-### 10.1. Chỉ số nên theo dõi
+### 10.1. Metrics to track
 
-| Chỉ số | Dấu hiệu cần chú ý |
+| Metric | Signals to watch |
 |---|---|
-| Update check | Lần kiểm tra không thành công, script không cập nhật |
-| Install success rate | Tỷ lệ worker mới cài đặt thành công |
-| Waiting duration | Worker chờ quá lâu so với kỳ vọng |
-| Activation rate | Worker đã cài nhưng không chuyển sang active |
-| Precache failure | Asset thiếu, lỗi mạng, quota hoặc MIME sai |
-| Controller version | Release worker đang điều khiển trang |
-| Asset 404 | Tab cũ yêu cầu asset đã bị xóa |
-| Reload failure | Trang lỗi sau controllerchange hoặc reload lặp |
-| Offline fallback | Tỷ lệ và lỗi khi chuyển sang trang offline |
-| API compatibility | Lỗi tăng theo release của client hoặc worker |
+| Update check | Failed checks, scripts failing to update |
+| Install success rate | Share of new workers installing cleanly |
+| Waiting duration | Workers waiting longer than expected |
+| Activation rate | Workers installed but not transitioning to active |
+| Precache failures | Missing assets, network errors, quota, or wrong MIME |
+| Controller version | Release of the worker controlling pages |
+| Asset 404s | Open old tabs requesting deleted assets |
+| Reload failures | Pages erroring after `controllerchange` or reload loops |
+| Offline fallback | Trigger rate and errors serving offline pages |
+| API compatibility | Error spikes segmented by client or worker release |
 
-Không ghi cookie, token, nội dung biểu mẫu hoặc URL query có dữ liệu cá nhân vào telemetry. Chỉ thu thập release ID, trạng thái, loại lỗi, browser/version và thông tin kỹ thuật tối thiểu.
+Never log cookies, tokens, form contents, or URL queries containing personal data in telemetry. Collect only release IDs, statuses, error categories, browser/versions, and minimal technical metadata.
 
-### 10.2. Ghi nhận phiên bản trong worker
+### 10.2. Recording the version inside the worker
 
-Có thể khai báo release ID trong script để dễ đối chiếu:
+You can declare a release ID inside the script for correlation:
 
 ~~~javascript
 const WORKER_RELEASE = "portal-2026.11.22.3";
@@ -651,17 +651,17 @@ self.addEventListener("message", (event) => {
 });
 ~~~
 
-Trang có thể gửi message đến controller để lấy release ID đang xử lý. Hãy xác thực loại message và không đưa dữ liệu người dùng vào message chỉ để phục vụ telemetry.
+Pages can message the controller to retrieve the active release ID. Validate message types and never include user data in messages purely for telemetry.
 
-Release ID trong worker giúp xác định code đang chạy; nó không thay thế việc kiểm tra registration.active, registration.waiting và controller của từng tab.
+A release ID inside the worker helps identify running code; it does not replace checking `registration.active`, `registration.waiting`, and each tab's `controller`.
 
-## 11. Lab: kiểm tra Service Worker update trên localhost
+## 11. Lab: testing Service Worker updates on localhost
 
-Lab này tạo một ứng dụng tĩnh và Service Worker trên loopback. Bạn sẽ cài release 1, phát hành release 2, quan sát waiting, xác nhận cập nhật và thử rollback. Chỉ dùng dữ liệu giả.
+This lab builds a static app and Service Worker on loopback. You will install release 1, ship release 2, observe `waiting`, confirm the update, and test rollback. Use only synthetic data.
 
-### 11.1. Cấu trúc thư mục
+### 11.1. Directory layout
 
-Tạo thư mục tạm với cấu trúc:
+Create a temporary directory structured as:
 
 ~~~text
 service-worker-lab/
@@ -675,9 +675,9 @@ service-worker-lab/
       app-v1.js
 ~~~
 
-### 11.2. Máy chủ static tối giản
+### 11.2. Minimal static server
 
-Tạo server.js:
+Create `server.js`:
 
 ~~~javascript
 const http = require("node:http");
@@ -738,15 +738,15 @@ server.listen(8080, "127.0.0.1", () => {
 });
 ~~~
 
-Máy chủ chỉ lắng nghe trên loopback và chỉ phục vụ những đường dẫn có trong allowlist. Không mở máy chủ lab ra mạng công cộng.
+The server listens only on loopback and serves only allowlisted paths. Never expose the lab server to public networks.
 
-### 11.3. Trang ứng dụng
+### 11.3. Application page
 
-Tạo public/index.html:
+Create `public/index.html`:
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -754,10 +754,10 @@ Tạo public/index.html:
 </head>
 <body>
   <h1>Service Worker update lab</h1>
-  <p>Ứng dụng: <strong id="app-version">đang tải...</strong></p>
-  <p>Worker: <strong id="worker-state">chưa kiểm tra</strong></p>
-  <button id="check-update">Kiểm tra bản mới</button>
-  <button id="apply-update" hidden>Cập nhật ứng dụng</button>
+  <p>Application: <strong id="app-version">loading...</strong></p>
+  <p>Worker: <strong id="worker-state">not checked</strong></p>
+  <button id="check-update">Check for updates</button>
+  <button id="apply-update" hidden>Update application</button>
   <pre id="log"></pre>
   <script src="/assets/app-v1.js" defer></script>
   <script src="/register.js" defer></script>
@@ -765,28 +765,28 @@ Tạo public/index.html:
 </html>
 ~~~
 
-Tạo public/assets/app-v1.js:
+Create `public/assets/app-v1.js`:
 
 ~~~javascript
 document.querySelector("#app-version").textContent = "release 1";
 ~~~
 
-Tạo public/offline.html:
+Create `public/offline.html`:
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="utf-8"><title>Offline</title></head>
 <body>
-  <h1>Đang ngoại tuyến</h1>
-  <p>Không thể tải trang từ máy chủ. Hãy kết nối lại và thử lại.</p>
+  <h1>You are offline</h1>
+  <p>Unable to load the page from the server. Please reconnect and try again.</p>
 </body>
 </html>
 ~~~
 
-### 11.4. Đăng ký và theo dõi update
+### 11.4. Registering and watching updates
 
-Tạo public/register.js:
+Create `public/register.js`:
 
 ~~~javascript
 (async () => {
@@ -805,7 +805,7 @@ Tạo public/register.js:
   function showWaitingUpdate() {
     if (registration?.waiting && navigator.serviceWorker.controller) {
       applyButton.hidden = false;
-      state.textContent = "Có bản cập nhật đang chờ";
+      state.textContent = "Update waiting";
     }
   }
 
@@ -841,10 +841,10 @@ Tạo public/register.js:
     checkButton.addEventListener("click", async () => {
       try {
         await registration.update();
-        writeLog("Đã yêu cầu kiểm tra update");
+        writeLog("Requested update check");
         showWaitingUpdate();
       } catch (error) {
-        writeLog("Update check lỗi: " + error.message);
+        writeLog("Update check error: " + error.message);
       }
     });
 
@@ -857,7 +857,7 @@ Tạo public/register.js:
     });
 
     navigator.serviceWorker.addEventListener("controllerchange", () => {
-      writeLog("Controller đã thay đổi");
+      writeLog("Controller changed");
 
       if (reloadAfterActivation) {
         reloadAfterActivation = false;
@@ -865,15 +865,15 @@ Tạo public/register.js:
       }
     });
   } catch (error) {
-    state.textContent = "Đăng ký thất bại";
-    writeLog("Service Worker lỗi: " + error.message);
+    state.textContent = "Registration failed";
+    writeLog("Service Worker error: " + error.message);
   }
 })();
 ~~~
 
 ### 11.5. Service Worker release 1
 
-Tạo public/sw.js:
+Create `public/sw.js`:
 
 ~~~javascript
 const CACHE_PREFIX = "sw-update-lab-";
@@ -955,331 +955,330 @@ self.addEventListener("fetch", (event) => {
 });
 ~~~
 
-### 11.6. Chạy release 1
+### 11.6. Running release 1
 
-Trong terminal tại thư mục service-worker-lab:
+In a terminal inside `service-worker-lab`:
 
 ~~~powershell
 node .\server.js
 ~~~
 
-Mở http://127.0.0.1:8080/. Mở DevTools và kiểm tra Application hoặc Storage > Service Workers tùy trình duyệt.
+Open `http://127.0.0.1:8080/`. Open DevTools and check Application or Storage > Service Workers depending on your browser.
 
-Xác minh:
+Verify:
 
-1. Trang hiển thị release 1.
-2. Registration có scope /.
-3. Worker cài đặt và chuyển sang activated.
-4. Cache Storage có cache sw-update-lab-release-1.
-5. Asset app-v1.js có trong cache.
-6. Reload trang và kiểm tra controller.
+1. The page displays `release 1`.
+2. Registration has scope `/`.
+3. The worker installs and transitions to `activated`.
+4. Cache Storage contains the `sw-update-lab-release-1` cache.
+5. `app-v1.js` is cached.
+6. Reload the page and inspect the controller.
 
-### 11.7. Phát hành release 2
+### 11.7. Releasing release 2
 
-Tạo public/assets/app-v2.js:
+Create `public/assets/app-v2.js`:
 
 ~~~javascript
 document.querySelector("#app-version").textContent = "release 2";
 ~~~
 
-Sửa public/index.html để script ứng dụng trỏ đến:
+Update `public/index.html` so the app script points to:
 
 ~~~html
 <script src="/assets/app-v2.js" defer></script>
 ~~~
 
-Sửa public/sw.js:
+Edit `public/sw.js`:
 
-- Đổi CACHE_NAME thành sw-update-lab-release-2.
-- Thay /assets/app-v1.js trong PRECACHE_URLS bằng /assets/app-v2.js.
-- Giữ nguyên URL /sw.js và scope.
+- Change `CACHE_NAME` to `sw-update-lab-release-2`.
+- Replace `/assets/app-v1.js` in `PRECACHE_URLS` with `/assets/app-v2.js`.
+- Keep `/sw.js` URL and scope unchanged.
 
-Trình tự thực hành:
+Lab sequence:
 
-1. Tạo app-v2.js trước.
-2. Cập nhật index.html và xác minh file mới được phục vụ.
-3. Cập nhật sw.js sau cùng.
-4. Quay lại tab release 1 và bấm Kiểm tra bản mới.
-5. Quan sát updatefound và state installed.
-6. Xác minh registration.waiting tồn tại.
-7. Bấm Cập nhật ứng dụng.
-8. Quan sát activate và controllerchange.
-9. Trang reload và hiển thị release 2.
-10. Kiểm tra cache mới và trạng thái worker.
+1. Create `app-v2.js` first.
+2. Update `index.html` and verify the new file is served.
+3. Update `sw.js` last.
+4. Return to the release 1 tab and click **Check for updates**.
+5. Observe `updatefound` and `installed` state.
+6. Verify `registration.waiting` exists.
+7. Click **Update application**.
+8. Observe `activate` and `controllerchange`.
+9. The page reloads and displays `release 2`.
+10. Inspect the new cache and worker state.
 
-Trong lab, worker mới dùng skipWaiting theo thao tác người dùng và clients.claim trong activate. Đây là lựa chọn có chủ đích để quan sát chuyển trạng thái. Ứng dụng thật cần đánh giá dữ liệu chưa lưu và tương thích giữa các tab trước khi dùng cách này.
+In this lab, the new worker calls `skipWaiting` upon user action and `clients.claim` in `activate`. This is a deliberate choice to observe state transitions. Real applications must evaluate unsaved data and cross-tab compatibility before using this approach.
 
-### 11.8. Thử rollback
+### 11.8. Testing rollback
 
-Để mô phỏng rollback:
+To simulate a rollback:
 
-1. Giữ public/assets/app-v1.js trên máy chủ và khôi phục public/index.html để tham chiếu app-v1.js.
-2. Tạo script worker rollback có nội dung khác worker release 2, dùng cache namespace release-1-rollback và precache app-v1.js.
-3. Phục vụ asset và HTML rollback trước, sau đó phát hành sw.js rollback.
-4. Quay lại tab release 2 và yêu cầu kiểm tra update.
-5. Quan sát worker rollback chuyển installing rồi waiting.
-6. Xác nhận cập nhật sau khi tab đã sẵn sàng.
-7. Kiểm tra trang reload hiển thị release 1, asset cũ tải được và ứng dụng hoạt động.
+1. Keep `public/assets/app-v1.js` on the server and restore `public/index.html` to reference `app-v1.js`.
+2. Create a rollback worker script whose content differs from the release 2 worker, using cache namespace `release-1-rollback` and precaching `app-v1.js`.
+3. Serve the rollback asset and HTML first, then publish the rollback `sw.js`.
+4. Return to the release 2 tab and trigger an update check.
+5. Observe the rollback worker transition to `installing` then `waiting`.
+6. Confirm the update once the tab is ready.
+7. Verify the reloaded page displays `release 1`, the old asset loads, and the app works.
 
-Không chỉ thay chuỗi version nếu nội dung worker không thay đổi. Hãy bảo đảm nội dung script thực sự khác worker đang active để update algorithm nhận diện bản mới.
+Do not merely change a version string if the worker contents do not otherwise change. Ensure the script bytes genuinely differ from the active worker so the update algorithm detects a new release.
 
-### 11.9. Thử install thất bại
+### 11.9. Testing install failure
 
-1. Tạm đổi một URL trong PRECACHE_URLS thành đường dẫn không tồn tại.
-2. Thay đổi nội dung sw.js để tạo một bản update mới.
-3. Bấm Kiểm tra bản mới.
-4. Xem worker chuyển redundant sau khi install thất bại.
-5. Xác minh worker active cũ vẫn điều khiển trang.
-6. Khôi phục URL chính xác và phát hành lại worker đã sửa.
+1. Temporarily change one URL in `PRECACHE_URLS` to a non-existent path.
+2. Modify `sw.js` to trigger a new update.
+3. Click **Check for updates**.
+4. Observe the worker becoming `redundant` after installation fails.
+5. Verify the existing active worker still controls the page.
+6. Restore the valid URL and publish the fixed worker again.
 
-Kết quả mong đợi: worker mới không thay worker cũ khi install thất bại. Ghi lại lỗi request trong Network và lỗi install trong console của Service Worker.
+Expected result: the new worker does not replace the old worker when installation fails. Record the failed request in Network and the install error in the Service Worker console.
 
-## 12. Ma trận kiểm thử vận hành
+## 12. Operational test matrix
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| SWU-01 | Cài lần đầu | Worker install và activate thành công |
-| SWU-02 | Script không thay đổi | Không tạo worker version mới |
-| SWU-03 | Script thay đổi | updatefound xuất hiện, worker mới bắt đầu installing |
-| SWU-04 | Precache thành công | Worker chuyển installed và chờ nếu worker cũ còn client |
-| SWU-05 | Precache có URL 404 | Worker mới redundant; worker cũ vẫn active |
-| SWU-06 | Đóng mọi tab cũ | Worker waiting có thể chuyển activate |
-| SWU-07 | Gọi skipWaiting | Worker waiting chuyển sang quá trình activate |
-| SWU-08 | Gọi clients.claim | Worker active nhận client phù hợp trong scope |
-| SWU-09 | controllerchange | Trang nhận sự kiện khi controller thay đổi |
-| SWU-10 | Nhiều tab có dữ liệu chưa lưu | Không reload ngoài ý muốn; dữ liệu được giữ |
-| SWU-11 | Asset hash mới | Asset mới được tải và cache đúng release |
-| SWU-12 | Asset cũ còn được client yêu cầu | Server vẫn phục vụ asset cũ trong thời gian chuyển tiếp |
-| SWU-13 | API request | Không bị cache hoặc phát lại ngoài chủ đích |
-| SWU-14 | Offline navigation | Trả offline fallback đã precache |
-| SWU-15 | HTTP cache giữ import script cũ | updateViaCache và cache header tạo kết quả như policy |
-| SWU-16 | Rollback worker | Worker rollback được nhận diện và cài đặt |
-| SWU-17 | Dọn cache | Chỉ cache có namespace của ứng dụng bị xóa |
-| SWU-18 | Unregister | Registration bị hủy; client hiện tại được xử lý theo vòng đời thực tế |
+| SWU-01 | Initial install | Worker installs and activates successfully |
+| SWU-02 | Unchanged script | No new worker version created |
+| SWU-03 | Modified script | `updatefound` fires, new worker enters `installing` |
+| SWU-04 | Precache succeeds | Worker enters `installed` and waits if old worker still has clients |
+| SWU-05 | Precache hits 404 URL | New worker becomes `redundant`; old worker remains `active` |
+| SWU-06 | Close all old tabs | Waiting worker can transition to `activate` |
+| SWU-07 | Call `skipWaiting` | Waiting worker moves into `activate` phase |
+| SWU-08 | Call `clients.claim` | Active worker claims matching clients in scope |
+| SWU-09 | `controllerchange` | Page receives event when controller changes |
+| SWU-10 | Multiple tabs with unsaved data | No unexpected reloads; data preserved |
+| SWU-11 | New hashed asset | New asset downloaded and cached for the right release |
+| SWU-12 | Old asset requested by old client | Server continues serving old asset during transition |
+| SWU-13 | API requests | Never cached or replayed unintentionally |
+| SWU-14 | Offline navigation | Serves precached offline fallback |
+| SWU-15 | HTTP cache holds old imported script | `updateViaCache` and cache headers behave per policy |
+| SWU-16 | Worker rollback | Rollback worker is detected and installed |
+| SWU-17 | Cache cleanup | Only application-namespaced caches are deleted |
+| SWU-18 | Unregister | Registration canceled; existing clients handled per real lifecycle |
 
-## 13. Checklist phát hành
+## 13. Release checklist
 
-### Trước khi deploy
+### Before deploy
 
-- [ ] Ghi release ID cho ứng dụng, Service Worker và asset.
-- [ ] Xác minh script worker được phục vụ qua HTTPS ở môi trường thật.
-- [ ] Xác minh MIME type JavaScript và cache header của sw.js.
-- [ ] Kiểm tra scope và Service-Worker-Allowed.
-- [ ] Xác minh tất cả URL precache đã có trên server.
-- [ ] Kiểm tra asset có tên hash hoặc version rõ ràng.
-- [ ] Kiểm thử install và activate trong staging.
-- [ ] Kiểm tra worker cũ có tương thích với API và asset mới.
-- [ ] Quyết định chính sách waiting, skipWaiting và clients.claim.
-- [ ] Chuẩn bị rollback và giữ asset cũ.
+- [ ] Record release IDs for the application, Service Worker, and assets.
+- [ ] Verify the worker script is served over HTTPS in real environments.
+- [ ] Verify JavaScript MIME type and cache headers on `sw.js`.
+- [ ] Check scope and `Service-Worker-Allowed`.
+- [ ] Verify all precache URLs already exist on the server.
+- [ ] Verify assets use clear hashed or versioned names.
+- [ ] Test `install` and `activate` in staging.
+- [ ] Verify old workers remain compatible with new APIs and assets.
+- [ ] Decide policies for `waiting`, `skipWaiting`, and `clients.claim`.
+- [ ] Prepare rollback and retain older assets.
 
-### Trong rollout
+### During rollout
 
-- [ ] Theo dõi updatefound, installing, waiting và activating.
-- [ ] Ghi nhận tỷ lệ install thành công và lỗi precache.
-- [ ] Kiểm tra worker active/controller theo release ID.
-- [ ] Kiểm tra reload và controllerchange.
-- [ ] Theo dõi lỗi 404 của asset cũ và mới.
-- [ ] Kiểm tra dữ liệu chưa lưu trước khi reload tab.
-- [ ] Theo dõi lỗi API theo phiên bản client.
+- [ ] Monitor `updatefound`, `installing`, `waiting`, and `activating`.
+- [ ] Track install success rates and precache failures.
+- [ ] Check active/controller workers by release ID.
+- [ ] Verify reloads and `controllerchange`.
+- [ ] Monitor `404` errors on old and new assets.
+- [ ] Check for unsaved data before reloading tabs.
+- [ ] Monitor API error rates by client version.
 
-### Sau deploy
+### After deploy
 
-- [ ] Xác nhận người dùng nhận được release mới.
-- [ ] Kiểm tra cache namespace và dung lượng.
-- [ ] Dọn cache cũ đúng phạm vi.
-- [ ] Giữ asset cũ trong thời gian hỗ trợ client cũ.
-- [ ] Kiểm tra offline fallback.
-- [ ] Kiểm tra không cache dữ liệu riêng tư.
-- [ ] Ghi lại kết quả và quyết định rollback/hoàn tất.
+- [ ] Confirm users receive the new release.
+- [ ] Inspect cache namespaces and storage usage.
+- [ ] Clean up old caches within proper scope.
+- [ ] Retain old assets for the older-client support window.
+- [ ] Verify offline fallbacks.
+- [ ] Verify private data is not cached.
+- [ ] Record outcomes and rollback/completion decisions.
 
-## 14. Những hiểu lầm thường gặp
+## 14. Common misconceptions
 
-**“Deploy sw.js là mọi tab cập nhật ngay.”** Trình duyệt cần kiểm tra script, cài worker mới và xử lý waiting/activation. Tab đang mở có thể tiếp tục chạy JavaScript cũ.
+**"Deploying `sw.js` updates every tab immediately."** The browser must check the script, install the new worker, and handle waiting/activation. Open tabs can continue running older JavaScript.
 
-**“installed nghĩa là worker đã active.”** installed có thể là trạng thái waiting khi worker cũ vẫn điều khiển client.
+**"`installed` means the worker is active."** `installed` can represent the `waiting` state while an old worker still controls clients.
 
-**“skipWaiting tự reload trang.”** skipWaiting chỉ yêu cầu bỏ qua giai đoạn chờ. Ứng dụng phải xử lý controllerchange và reload nếu cần.
+**"`skipWaiting` automatically reloads the page."** `skipWaiting` only requests skipping the waiting phase. The application must handle `controllerchange` and reload if needed.
 
-**“clients.claim thay thế skipWaiting.”** Hai API có vai trò khác nhau. Một API thúc đẩy worker waiting chuyển activate; API kia yêu cầu worker active nhận client trong scope.
+**"`clients.claim` replaces `skipWaiting`."** Both APIs have distinct roles. One advances a waiting worker to activate; the other lets an active worker claim clients in scope.
 
-**“CacheStorage tự hết hạn cache cũ.”** CacheStorage không tự quản lý phiên bản theo logic ứng dụng. Cần đặt tên cache, dọn cache và xử lý quota.
+**"CacheStorage automatically expires old caches."** CacheStorage does not manage application-level versioning. You must name caches, clean old entries, and manage quotas.
 
-**“Chỉ cần xóa cache cũ khi activate.”** Tab cũ có thể vẫn yêu cầu asset cũ. Phải giữ asset trên server và bảo đảm tương thích trong thời gian chuyển tiếp.
+**"Just delete old caches during `activate`."** Older tabs may still request older assets. Retain assets on the server and preserve compatibility during transitions.
 
-**“registration.update() luôn cài bản mới.”** Hàm này yêu cầu kiểm tra update; script không đổi, cache, mạng hoặc lỗi install vẫn có thể khiến worker không cập nhật.
+**"`registration.update()` always installs a new version."** It requests an update check; unchanged scripts, caches, network failures, or install errors can still prevent an update.
 
-**“unregister() lập tức dừng mọi client.”** Client đang được điều khiển có thể tiếp tục chạy theo vòng đời hiện tại. Cần kiểm thử quy trình retire.
+**"`unregister()` stops all clients immediately."** Controlled clients may continue running under their current lifecycle. Test the retirement flow.
 
-**“Service Worker là nơi an toàn để lưu token.”** CacheStorage và IndexedDB không phải kho bí mật. Không lưu token hoặc dữ liệu xác thực nhạy cảm nếu không có thiết kế bảo vệ phù hợp.
+**"Service Worker caches are safe places to store tokens."** CacheStorage and IndexedDB are not secret vaults. Never store tokens or sensitive authentication data without an appropriate protection design.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-### Câu 1
+### Question 1
 
-Một worker mới đã cài đặt thành công nhưng vẫn ở trạng thái installed trong khi tab cũ còn mở. Trạng thái này thường có nghĩa gì?
+A new worker installed successfully yet remains in the `installed` state while older tabs stay open. What does this state typically mean?
 
-A. Worker mới đã bị xóa.  
-B. Worker mới đang waiting để worker cũ nhường quyền điều khiển.  
-C. Máy chủ đã mất kết nối.  
-D. CacheStorage bị hỏng.
+A. The new worker was deleted.  
+B. The new worker is `waiting` for the old worker to release control.  
+C. The server lost connectivity.  
+D. CacheStorage is corrupted.
 
-**Đáp án: B.** Với một registration đang có active worker điều khiển client, worker mới thường chờ đến khi client cũ không còn được điều khiển.
+**Answer: B.** When a registration has an active worker controlling clients, a new worker usually waits until old clients are no longer controlled.
 
-### Câu 2
+### Question 2
 
-API nào yêu cầu worker đang waiting bỏ qua giai đoạn chờ?
+Which API requests a `waiting` worker to skip the waiting phase?
 
-A. clients.claim().  
-B. registration.unregister().  
-C. self.skipWaiting().  
-D. caches.delete().
+A. `clients.claim()`.  
+B. `registration.unregister()`.  
+C. `self.skipWaiting()`.  
+D. `caches.delete()`.
 
-**Đáp án: C.** skipWaiting thúc đẩy worker waiting chuyển sang activate sớm hơn.
+**Answer: C.** `skipWaiting` advances a waiting worker toward activation sooner.
 
-### Câu 3
+### Question 3
 
-Vai trò của clients.claim() là gì?
+What is the role of `clients.claim()`?
 
-A. Xóa cache cũ.  
-B. Cho worker active nhận quyền điều khiển các client phù hợp trong scope.  
-C. Tải lại mọi tab.  
-D. Kiểm tra script mới.
+A. Delete old caches.  
+B. Allow an active worker to take control of matching clients in scope.  
+C. Reload every tab.  
+D. Check for new scripts.
 
-**Đáp án: B.** clients.claim() không tự reload trang; controllerchange có thể được phát khi controller thay đổi.
+**Answer: B.** `clients.claim()` does not reload pages; `controllerchange` may fire when the controller changes.
 
-### Câu 4
+### Question 4
 
-Nếu cache.addAll() thất bại trong install event, điều gì thường xảy ra?
+If `cache.addAll()` fails during the `install` event, what typically happens?
 
-A. Worker mới vẫn active.  
-B. Worker mới cài đặt thất bại và trở thành redundant; worker cũ tiếp tục.  
-C. Trình duyệt tự xóa mọi cache.  
-D. Mọi tab tự reload.
+A. The new worker still becomes active.  
+B. The new worker fails installation and becomes `redundant`; the old worker continues.  
+C. The browser wipes all caches.  
+D. Every tab reloads automatically.
 
-**Đáp án: B.** install event reject làm worker mới không thể thay worker active.
+**Answer: B.** A rejected `install` event prevents the new worker from replacing the active worker.
 
-### Câu 5
+### Question 5
 
-Vì sao cần cache name có namespace riêng?
+Why are namespaced cache names needed?
 
-A. Để tăng tốc DNS.  
-B. Để chỉ xóa cache của ứng dụng mình khi activate.  
-C. Để thay đổi origin.  
-D. Để bỏ qua HTTPS.
+A. To speed up DNS.  
+B. To delete only your own application's caches during `activate`.  
+C. To change the origin.  
+D. To bypass HTTPS.
 
-**Đáp án: B.** CacheStorage dùng chung theo origin; xóa cache không phân biệt có thể phá ứng dụng khác.
+**Answer: B.** CacheStorage is shared per origin; deleting caches indiscriminately can break other apps.
 
-### Câu 6
+### Question 6
 
-Một trang cũ vẫn yêu cầu app.abc123.js sau khi worker mới active. Cách vận hành phù hợp là gì?
+An older page still requests `app.abc123.js` after the new worker activates. What is the appropriate operational practice?
 
-A. Xóa ngay toàn bộ asset cũ.  
-B. Giữ asset có hash cũ trên server trong thời gian chuyển tiếp.  
-C. Chặn mọi request GET.  
-D. Gửi POST để thay file.
+A. Delete all older assets immediately.  
+B. Keep older hashed assets on the server during the transition window.  
+C. Block all GET requests.  
+D. Send a POST to swap the file.
 
-**Đáp án: B.** Tab cũ có thể tiếp tục tham chiếu asset cũ cho đến khi reload.
+**Answer: B.** Open older tabs can continue referencing older assets until they reload.
 
-### Câu 7
+### Question 7
 
-updateViaCache có giá trị none có ý nghĩa gì?
+What does setting `updateViaCache` to `none` mean?
 
-A. Không sử dụng CacheStorage.  
-B. Bỏ qua HTTP cache cho script Service Worker chính và các script import khi kiểm tra update.  
-C. Tắt mọi cache của trình duyệt.  
-D. Xóa cache API.
+A. Disable CacheStorage completely.  
+B. Bypass HTTP cache for both the main Service Worker script and imported scripts during update checks.  
+C. Disable all browser caching.  
+D. Clear the Cache API.
 
-**Đáp án: B.** updateViaCache điều chỉnh cách dùng HTTP cache cho script worker và các script import.
+**Answer: B.** `updateViaCache` controls HTTP cache usage for the worker script and its imported scripts.
 
-### Câu 8
+### Question 8
 
-registration.update() bảo đảm điều gì?
+What does `registration.update()` guarantee?
 
-A. Luôn kích hoạt worker mới.  
-B. Yêu cầu trình duyệt thực hiện kiểm tra update.  
-C. Tự động xóa cache cũ.  
-D. Tự reload trang.
+A. Always activates a new worker.  
+B. Requests the browser to perform an update check.  
+C. Automatically clears old caches.  
+D. Automatically reloads the page.
 
-**Đáp án: B.** Kết quả còn phụ thuộc nội dung script, mạng, cache và điều kiện cập nhật.
+**Answer: B.** Outcomes still depend on script contents, network, cache headers, and update conditions.
 
-### Câu 9
+### Question 9
 
-Vì sao skipWaiting tự động có thể gây lỗi?
+Why can automatic `skipWaiting` cause errors?
 
-A. Nó thay đổi scheme của trang.  
-B. Worker mới có thể hoạt động trong khi tab cũ vẫn chạy mã ứng dụng cũ.  
-C. Nó xóa cookie HttpOnly.  
-D. Nó tắt HTTPS.
+A. It changes the page's scheme.  
+B. The new worker can start running while old tabs still run old application code.  
+C. It deletes `HttpOnly` cookies.  
+D. It disables HTTPS.
 
-**Đáp án: B.** Worker mới và client cũ có thể không tương thích về asset, API hoặc cấu trúc dữ liệu.
+**Answer: B.** The new worker and older clients may be incompatible across assets, APIs, or data structures.
 
-### Câu 10
+### Question 10
 
-Rollback Service Worker cần điều kiện nào để trình duyệt nhận bản rollback?
+What condition is required for a Service Worker rollback so browsers pick up the rollback version?
 
-A. Chỉ thay đổi số phiên bản ở API.  
-B. Phục vụ nội dung script khác worker hiện tại và để trình duyệt kiểm tra update.  
-C. Xóa mọi file asset.  
-D. Đổi tên domain.
+A. Change only a version number in an API.  
+B. Serve script contents differing from the current worker and let the browser run an update check.  
+C. Delete all asset files.  
+D. Rename the domain.
 
-**Đáp án: B.** Thuật toán update dựa vào nội dung script, không dựa riêng vào số phiên bản semver.
+**Answer: B.** The update algorithm compares script contents, not semantic version strings alone.
 
-### Câu 11
+### Question 11
 
-Vì sao không nên cache mọi response API trong Service Worker?
+Why should you not cache every API response inside a Service Worker?
 
-A. API không thể dùng GET.  
-B. Response có thể chứa dữ liệu riêng tư hoặc phụ thuộc tài khoản và cần chính sách cache riêng.  
-C. Cache API chỉ lưu HTML.  
-D. CacheStorage không hỗ trợ JSON.
+A. APIs cannot use GET.  
+B. Responses may contain private or account-specific data requiring dedicated caching policies.  
+C. The Cache API only stores HTML.  
+D. CacheStorage does not support JSON.
 
-**Đáp án: B.** Chỉ cache dữ liệu công khai hoặc dữ liệu đã có thiết kế phân vùng, hết hạn và quyền riêng tư phù hợp.
+**Answer: B.** Cache only public data or data with well-designed partitioning, expiration, and privacy controls.
 
-### Câu 12
+### Question 12
 
-Khi cần retire Service Worker, gọi unregister() có nghĩa gì?
+When retiring a Service Worker, what does calling `unregister()` mean?
 
-A. Mọi client hiện tại lập tức bị đóng.  
-B. Registration được hủy, nhưng client đang được điều khiển có thể tiếp tục theo vòng đời hiện tại.  
-C. Máy chủ tự xóa sw.js.  
-D. Browser tự xóa toàn bộ CacheStorage của origin.
+A. Every current client is closed immediately.  
+B. The registration is removed, while currently controlled clients may continue through their current lifecycle.  
+C. The server deletes `sw.js` automatically.  
+D. The browser wipes all CacheStorage for the origin.
 
-**Đáp án: B.** Cần phối hợp release cuối, dọn cache có giới hạn và kiểm tra client đang mở.
+**Answer: B.** Coordinate a final release, scoped cache cleanup, and checks on open clients.
 
-## 16. Thuật ngữ cần nhớ
+## 16. Glossary
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Service Worker | Worker do trình duyệt quản lý, xử lý sự kiện và request trong scope |
-| Registration | Đăng ký Service Worker gắn với script URL và scope |
-| Scope | Phạm vi URL mà worker có thể điều khiển |
-| Installing | Trạng thái worker đang cài đặt |
-| Waiting | Worker đã cài nhưng đang chờ worker cũ nhường quyền |
-| Activating | Worker đang chạy activate event |
-| Activated | Worker đã active |
-| Redundant | Worker không còn được sử dụng |
-| skipWaiting | Yêu cầu worker waiting bỏ qua giai đoạn chờ |
-| clients.claim | Yêu cầu worker active nhận client phù hợp trong scope |
-| controllerchange | Sự kiện khi controller của trang thay đổi |
-| updatefound | Sự kiện registration bắt đầu cài worker mới |
-| CacheStorage | API lưu và truy xuất các cache theo origin |
-| Precache | Tải và lưu trước tài nguyên trong install |
-| updateViaCache | Cấu hình dùng HTTP cache cho script worker và script import |
-| Rollback | Phát hành lại một phiên bản đã biết là tốt để khôi phục hoạt động |
-| Immutable asset | Tài nguyên có URL gắn với nội dung, không thay đổi tại cùng URL |
+| Service Worker | Browser-managed worker handling events and requests within a scope |
+| Registration | Service Worker registration bound to a script URL and scope |
+| Scope | URL path range a worker can control |
+| Installing | State of a worker currently running installation |
+| Waiting | Installed worker waiting for the old worker to release control |
+| Activating | Worker currently executing its `activate` event |
+| Activated | Worker that is active |
+| Redundant | Worker no longer in use |
+| skipWaiting | Requests a waiting worker to bypass the waiting phase |
+| clients.claim | Requests an active worker to claim matching clients in scope |
+| controllerchange | Event fired when a page's controller changes |
+| updatefound | Event fired when a registration begins installing a new worker |
+| CacheStorage | Origin-scoped API for storing and retrieving caches |
+| Precache | Fetching and caching resources ahead of time during `install` |
+| updateViaCache | Configuration governing HTTP cache usage for worker scripts and imports |
+| Rollback | Re-releasing a known-good version to restore operation |
+| Immutable asset | Resource with a content-addressed URL that never mutates at that URL |
 
-## Tài liệu tham khảo
+## References
 
-- MDN Web Docs — [Service Worker API](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API): tổng quan kiến trúc và vòng đời Service Worker.
-- MDN Web Docs — [ServiceWorkerRegistration.update()](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerRegistration/update): kiểm tra bản cập nhật script.
-- MDN Web Docs — [ServiceWorkerRegistration.updateViaCache](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerRegistration/updateViaCache): cách cấu hình HTTP cache cho script worker và script import.
-- MDN Web Docs — [ServiceWorkerGlobalScope.skipWaiting()](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerGlobalScope/skipWaiting): bỏ qua giai đoạn waiting.
-- MDN Web Docs — [Clients.claim()](https://developer.mozilla.org/en-US/docs/Web/API/Clients/claim): nhận quyền điều khiển client trong scope.
-- MDN Web Docs — [ServiceWorkerRegistration.updatefound](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerRegistration/updatefound_event): sự kiện phát hiện worker mới.
-- MDN Web Docs — [ServiceWorkerContainer.controllerchange](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerContainer/controllerchange_event): sự kiện thay đổi controller.
-- MDN Web Docs — [Cache](https://developer.mozilla.org/en-US/docs/Web/API/Cache): lưu và truy xuất response trong CacheStorage.
-- W3C — [Service Workers specification](https://w3c.github.io/ServiceWorker/): thuật toán registration, update và lifecycle.
-- web.dev — [The service worker lifecycle](https://web.dev/articles/service-worker-lifecycle): giải thích vòng đời và chiến lược cập nhật.
+- MDN Web Docs — [Service Worker API](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API): overview of Service Worker architecture and lifecycle.
+- MDN Web Docs — [ServiceWorkerRegistration.update()](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerRegistration/update): checking for script updates.
+- MDN Web Docs — [ServiceWorkerRegistration.updateViaCache](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerRegistration/updateViaCache): configuring HTTP caching for worker scripts and imports.
+- MDN Web Docs — [ServiceWorkerGlobalScope.skipWaiting()](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerGlobalScope/skipWaiting): bypassing the waiting phase.
+- MDN Web Docs — [Clients.claim()](https://developer.mozilla.org/en-US/docs/Web/API/Clients/claim): taking control of clients in scope.
+- MDN Web Docs — [ServiceWorkerRegistration.updatefound](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerRegistration/updatefound_event): event detecting a new worker.
+- MDN Web Docs — [ServiceWorkerContainer.controllerchange](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerContainer/controllerchange_event): event on controller change.
+- MDN Web Docs — [Cache](https://developer.mozilla.org/en-US/docs/Web/API/Cache): storing and retrieving responses in CacheStorage.
+- W3C — [Service Workers specification](https://w3c.github.io/ServiceWorker/): registration, update, and lifecycle algorithms.
+- web.dev — [The service worker lifecycle](https://web.dev/articles/service-worker-lifecycle): explanation of lifecycle and update strategies.
 
-Các chi tiết lifecycle và chính sách cache có thể khác theo trình duyệt và phiên bản. Khi phát hành, hãy kiểm thử trên các trình duyệt mục tiêu, giữ asset cũ trong thời gian chuyển tiếp và xác minh rollback bằng hành vi thực tế.
-
+Lifecycle details and caching policies may vary across browsers and versions. When releasing, test across target browsers, retain older assets during transition periods, and verify rollbacks through live behavior.

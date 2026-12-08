@@ -1,46 +1,46 @@
-# Quy trình truy vết từ yêu cầu phân giải tới đăng ký, đồ thị và vòng đời
+# Tracing Workflow from Resolution Request to Registration, Graph, and Lifecycle
 
-Khi ứng dụng Java dùng **Dependency Injection (DI)** khởi động thất bại hoặc một service nhận sai cộng tác viên, thông báo lỗi đầu tiên thường chưa giải thích hết nguyên nhân. Ví dụ, màn hình có thể chỉ hiển thị “không tạo được `CheckoutHandler`”, trong khi vấn đề thực sự là một `AuditClient` chưa được đăng ký, một qualifier chọn sai implementation, hoặc một dependency có vòng đời theo request bị giữ trong singleton.
+When a Java application using **Dependency Injection (DI)** fails to start or a service receives the wrong collaborator, the first error message often fails to explain the whole cause. For instance, the screen may display only "cannot create `CheckoutHandler`", while the real problem is an unregistered `AuditClient`, a qualifier selecting the wrong implementation, or a request-scoped dependency retained inside a singleton.
 
-Để chẩn đoán đáng tin cậy, ta cần theo dõi **toàn bộ đường đi từ yêu cầu phân giải (*resolution request*) tới registration/binding, object graph, scope và quyền sở hữu tài nguyên**. Không nên sửa bằng cách thêm `new`, đổi annotation hoặc chuyển mọi bean thành singleton trước khi biết lỗi nằm ở đâu.
+To diagnose reliably, we must trace **the entire path from the resolution request to registration/binding, object graph, scope, and resource ownership**. Do not fix by inserting `new`, tweaking annotations, or turning every bean into a singleton before knowing where the bug lies.
 
-Bài thuộc chương **Chẩn đoán DI** của module Dependency Injection, tiếp nối constructor injection, Inversion of Control (IoC), composition root, scope và lifecycle. Ta sẽ học quy trình truy vết có thể áp dụng cho **DI thủ công** lẫn **DI container**, rồi thực hành bằng Java 17 thuần với một resolver nhỏ có khả năng ghi sự kiện. Ví dụ không cần framework và không thay thế container production.
+This lesson belongs to the **DI Diagnostics** chapter of the Dependency Injection module, building on constructor injection, Inversion of Control (IoC), composition root, scope, and lifecycle. We will learn a tracing workflow applicable to both **manual DI** and **DI containers**, then practice in plain Java 17 with a small event-recording resolver. The example requires no framework and does not replace a production container.
 
-> **Nguyên tắc:** một lần phân giải có nhiều quyết định độc lập: *yêu cầu kiểu gì*, *binding nào đáp ứng*, *cần xây graph nào*, *instance được chia sẻ trong scope nào*, *ai giữ và đóng resource*. Chẩn đoán phải xác định quyết định sai trước khi thay đổi cách lắp ghép.
+> **Principle:** a single resolution involves multiple independent decisions: *what type is requested*, *which binding satisfies it*, *what graph must be built*, *in what scope is the instance shared*, and *who holds and closes the resource*. Diagnostics must pinpoint the wrong decision before changing wiring.
 
-## 1. Nhận diện triệu chứng và phân loại vị trí lỗi
+## 1. Identifying Symptoms and Classifying Fault Locations
 
-Các triệu chứng DI thường có biểu hiện giống nhau nhưng nguyên nhân khác nhau:
+DI symptoms often look alike while having distinct causes:
 
-| Triệu chứng | Câu hỏi đầu tiên | Ví dụ nguyên nhân |
+| Symptom | First Question | Example Causes |
 |---|---|---|
-| “No bean/binding for X” | X được yêu cầu từ đường nào? | Chưa đăng ký interface, registration không thuộc profile hiện tại |
-| “Multiple candidates for X” | Có bao nhiêu binding, qualifier nào được chọn? | Hai implementation cùng thỏa contract, thiếu lựa chọn tường minh |
-| “Circular dependency” | Chu trình nằm trên đường constructor nào? | A cần B, B lại cần A |
-| “Cannot resolve scoped dependency” | Đang phân giải bên trong scope nào? | Request dependency được yêu cầu ngoài request |
-| Service của request B dùng dữ liệu request A | Instance nào bị giữ lâu hơn hợp đồng? | Singleton giữ request context hoặc session |
-| Đã shutdown nhưng vẫn có task gọi client | Ai dừng nhận việc và ai đóng client trước? | Consumer chưa drain đã đóng pool |
-| Tạo service thành công nhưng lần gọi đầu mới lỗi | Registration được validate lúc nào? | Lazy resolution, config lỗi hoặc hạ tầng mất sẵn sàng |
-| Test pass nhưng production dùng sai implementation | Graph test khác graph production ở đâu? | Qualifier, profile, override, feature flag hoặc tenant setting |
+| "No bean/binding for X" | Along which path is X requested? | Unregistered interface, registration outside current profile |
+| "Multiple candidates for X" | How many bindings exist, which qualifier is selected? | Two implementations satisfy contract, missing explicit choice |
+| "Circular dependency" | Which constructor path forms the cycle? | A requires B, and B requires A |
+| "Cannot resolve scoped dependency" | Inside which scope is resolution running? | Request dependency requested outside a request |
+| Request B's service uses request A's data | Which instance is retained longer than its contract? | Singleton holds request context or session |
+| Tasks still call client after shutdown | Who stops intake and who closes client first? | Pool closed before consumers drained |
+| Service created fine, yet first call fails | When is registration validated? | Lazy resolution, bad config, or unavailable infrastructure |
+| Tests pass yet production uses wrong implementation | Where does test graph differ from production graph? | Qualifiers, profiles, overrides, feature flags, or tenant settings |
 
-Đừng lập tức quy mọi lỗi tới framework. Nếu constructor đòi `PaymentGateway` nhưng không có binding, đây là **lỗi composition**. Nếu gateway đã được cấp nhưng network timeout, đó là **lỗi vận hành của collaborator**. Nếu gateway trả kết quả sai nghiệp vụ, đây là **lỗi hành vi hoặc hợp đồng**, không phải lỗi resolver.
+Do not immediately blame the framework for every failure. If a constructor demands `PaymentGateway` with no binding, that is a **composition error**. If the gateway was supplied yet the network times out, that is an **operational error of the collaborator**. If the gateway returns wrong business outcomes, that is a **behavior or contract bug**, not a resolver error.
 
-Một phương pháp chẩn đoán tốt tách ba lớp:
+A sound diagnostic method separates three layers:
 
-1. **Composition:** type, registration, selection, constructor và graph.
-2. **Lifetime:** scope, cache, thời gian sống, quyền đóng và dependency bị giữ lâu.
-3. **Execution:** lời gọi nghiệp vụ, timeout, network, transaction và dữ liệu phản hồi.
+1. **Composition:** types, registrations, selection, constructors, and graph.
+2. **Lifetime:** scope, caching, lifespan, closing authority, and overly long-retained dependencies.
+3. **Execution:** business calls, timeouts, networking, transactions, and response data.
 
-Lớp thứ ba có thể cần fake, integration test hoặc health check; không nên cố “sửa binding” để che sự cố runtime.
+The third layer may call for fakes, integration tests, or health checks; do not try to "fix bindings" to mask runtime incidents.
 
-## 2. Quy trình chuẩn: từ yêu cầu phân giải đến resource shutdown
+## 2. Standard Workflow: From Resolution Request to Resource Shutdown
 
-Giả sử HTTP request cần một `CheckoutHandler`. Graph dự định:
+Suppose an HTTP request needs a `CheckoutHandler`. Intended graph:
 
 ```text
                   Composition root
                          │
-             register / chọn factory
+             register / pick factory
                          │
                          ▼
   RequestScope(REQ-1).resolve(CheckoutHandler)
@@ -59,79 +59,79 @@ Giả sử HTTP request cần một `CheckoutHandler`. Graph dự định:
    scope=APP scope=APP         scope=APP
 ```
 
-Các bước cần kiểm tra theo đúng thứ tự:
+Steps to check in strict order:
 
-1. **Yêu cầu:** thành phần nào gọi `resolve(CheckoutHandler.class)`? Có một request scope hợp lệ không?
+1. **Request:** which component invokes `resolve(CheckoutHandler.class)`? Is there a valid request scope?
 
-2. **Đăng ký:** container hoặc composition root biết cách tạo `CheckoutHandler` không? Binding của nó có thuộc môi trường hiện hành không?
+2. **Registration:** does the container or composition root know how to build `CheckoutHandler`? Does its binding belong to the active environment?
 
-3. **Lựa chọn:** có nhiều implementation, qualifier, name hoặc key không? Quy tắc ưu tiên có tường minh không?
+3. **Selection:** are there multiple implementations, qualifiers, names, or keys? Are precedence rules explicit?
 
-4. **Đồ thị:** từ constructor/factory của handler, những collaborator nào tiếp tục được yêu cầu? Đường nào thiếu binding hoặc tạo vòng?
+4. **Graph:** from the handler's constructor/factory, which collaborators are requested next? Which path lacks a binding or forms a cycle?
 
-5. **Scope/cache:** mỗi dependency là application-wide, request-scoped hay transient? Phân giải lần hai có được dùng lại instance đúng phạm vi không?
+5. **Scope/cache:** is each dependency application-wide, request-scoped, or transient? Does a second resolution reuse the right instance within scope?
 
-6. **Khởi tạo:** factory/constructor có ném lỗi, trả null, gọi network hoặc thực hiện tác dụng phụ không?
+6. **Construction:** does the factory/constructor throw, return null, hit the network, or perform side effects?
 
-7. **Vòng đời:** request kết thúc thì resource nào đóng? Khi ứng dụng dừng, consumer nào phải ngừng trước client/pool dùng chung?
+7. **Lifecycle:** when the request ends, which resources close? When the app stops, which consumers must stop before shared clients/pools?
 
-Sơ đồ chẩn đoán tổng quát:
+General diagnostic diagram:
 
 ```text
 REQUEST: resolve(T)
         │
         ▼
-Có binding cho T? ─── không ──► MISSING_BINDING
-        │ có
+Binding for T exists? ── no ───► MISSING_BINDING
+        │ yes
         ▼
-Chọn đúng key/qualifier? ─────► AMBIGUOUS / WRONG_BINDING
+Right key/qualifier picked? ───► AMBIGUOUS / WRONG_BINDING
         │
         ▼
-Scope hiện tại hợp lệ? ── không ► MISSING_SCOPE
+Current scope valid? ─── no ───► MISSING_SCOPE
         │
         ▼
-Dependency sống lâu có giữ
-request dependency? ─── có ───► CAPTIVE_DEPENDENCY
+Long-lived dependency holds
+request dependency? ──── yes ──► CAPTIVE_DEPENDENCY
         │
         ▼
-T có đang nằm trên đường xây? ─► CYCLE
+T already on build path? ──────► CYCLE
         │
         ▼
-Có instance cached hợp lệ?
+Valid cached instance exists?
        / \
-      có  không
+     yes  no
       │     │
       ▼     ▼
     REUSE  resolve dependencies → CREATE
       │     │
       └──┬──┘
          ▼
-     Dùng đối tượng
+     Use object
          │
          ▼
   Stop/drain → close scope → close app resources
 ```
 
-Các nhãn lỗi là **mã phân loại trong bài thực hành**, không phải mã lỗi tiêu chuẩn dùng chung của mọi DI container.
+Error labels are **classification codes for this practice lesson**, not universal standard error codes across all DI containers.
 
-## 3. Thu thập chứng cứ trước khi thay đổi graph
+## 3. Gathering Evidence Before Changing the Graph
 
-Khi gặp lỗi DI, nên ghi lại một bộ dữ liệu tối thiểu:
+When encountering a DI failure, record a minimal set of facts:
 
-| Chứng cứ | Ví dụ | Vì sao quan trọng |
+| Evidence | Example | Why It Matters |
 |---|---|---|
-| **Resolution target** | `CheckoutHandler` | Cho biết yêu cầu bắt đầu từ đâu |
-| **Entry point** | HTTP controller, worker, CLI startup | Biết ranh giới mở scope |
-| **Binding/key** | `AuditClient → RealAuditClient` | Xác định implementation thực tế |
-| **Qualifier/profile** | `@Qualifier("primary")`, `prod` | Phân biệt nhiều candidate |
-| **Dependency path** | `Handler → Ledger → AuditClient` | Chỉ ra nơi thiếu/sai binding |
-| **Scope của từng node** | APP / REQUEST / TRANSIENT | Phát hiện lifetime mismatch |
-| **Instance identity** | Cùng hay khác tham chiếu giữa hai request | Xác nhận caching và chia sẻ |
-| **Thời điểm lỗi** | Compile, startup, first resolve, request, shutdown | Khoanh vùng cơ chế lỗi |
-| **Ownership** | Root sở hữu pool, request sở hữu session | Khoanh vùng lỗi đóng/leak |
-| **Điều kiện runtime** | Config, feature flag, tenant, phiên bản deploy | Giải thích graph khác giữa môi trường |
+| **Resolution target** | `CheckoutHandler` | Shows where the request started |
+| **Entry point** | HTTP controller, worker, CLI startup | Identifies scope-opening boundary |
+| **Binding/key** | `AuditClient → RealAuditClient` | Identifies the actual implementation |
+| **Qualifier/profile** | `@Qualifier("primary")`, `prod` | Distinguishes multiple candidates |
+| **Dependency path** | `Handler → Ledger → AuditClient` | Pinpoints where binding is missing/wrong |
+| **Scope of each node** | APP / REQUEST / TRANSIENT | Detects lifetime mismatches |
+| **Instance identity** | Same or different reference across two requests | Confirms caching and sharing |
+| **Failure timing** | Compile, startup, first resolve, request, shutdown | Isolates failure mechanism |
+| **Ownership** | Root owns pool, request owns session | Isolates close/leak bugs |
+| **Runtime conditions** | Config, feature flags, tenant, deploy version | Explains graph differences across environments |
 
-Một dependency path tốt hơn thông báo chung chung “không tạo được handler”:
+A dependency path is far better than a generic "cannot create handler" message:
 
 ```text
 MISSING_BINDING
@@ -143,13 +143,13 @@ MISSING_BINDING
   scope  : REQ-1
 ```
 
-Với **DI thủ công**, đường dẫn thường thấy ở các lời gọi `new` và constructor trong composition root. Với **container**, đường dẫn có thể nằm trong exception cause chain, debug log, graph report hoặc generated source. Nếu container chưa cung cấp đường dẫn, có thể bổ sung test composition hoặc diagnostics ở ranh giới ứng dụng thay vì đưa logging chi tiết vào mọi business service.
+With **manual DI**, the path is usually visible in `new` calls and constructors in the composition root. With a **container**, the path may appear in the exception cause chain, debug logs, graph reports, or generated sources. If the container does not expose a path, you can add composition tests or diagnostics at the application boundary rather than scattering verbose logging across every business service.
 
-**Tránh ghi secret vào log.** Trường dùng để chẩn đoán nên là tên type, key, lifetime, mã correlation và phiên bản cấu hình; không ghi password, token, toàn bộ request DTO hay dữ liệu nhạy cảm chỉ để tìm binding.
+**Avoid writing secrets into logs.** Diagnostic fields should be type names, keys, lifetimes, correlation IDs, and configuration versions; never log passwords, tokens, full request DTOs, or sensitive data just to find a binding.
 
-## 4. Đọc đúng registration và quy tắc chọn implementation
+## 4. Reading Registrations and Implementation Selection Rules Properly
 
-Một interface có thể có nhiều implementation:
+An interface may have multiple implementations:
 
 ```java
 interface AuditClient {
@@ -160,29 +160,29 @@ final class LocalAuditClient implements AuditClient { /* ... */ }
 final class RemoteAuditClient implements AuditClient { /* ... */ }
 ```
 
-Nếu `RequestLedger` cần `AuditClient`, hệ thống phải xác định **implementation nào đang được cấp**. Trong Java thuần:
+If `RequestLedger` needs `AuditClient`, the system must determine **which implementation is supplied**. In plain Java:
 
 ```java
 AuditClient audit = new RemoteAuditClient(settings);
 RequestLedger ledger = new RequestLedger(audit);
 ```
 
-Trong container, việc chọn có thể dựa vào qualifier, name, type key, profile hoặc factory. Không có một quy tắc “cứ có hai implementation thì container chọn lớp mới nhất” áp dụng cho mọi framework. Một số container báo ambiguous binding, một số dùng default/primary/registration precedence, một số yêu cầu lựa chọn rõ ràng.
+In a container, selection can rely on qualifiers, names, type keys, profiles, or factories. There is no universal rule like "with two implementations, the container picks the newest class" across all frameworks. Some containers report ambiguous bindings, some use default/primary/registration precedence, and some require explicit choice.
 
-Khi chẩn đoán, hãy đặt câu hỏi theo thứ tự:
+When diagnosing, ask in order:
 
-1. **Registration có tồn tại không?** Có thực sự được tải trong process và profile đang chạy?
-2. **Key có khớp không?** `Catalog` khác `Catalog<Product>` nếu container xét generic type; qualifier `local` khác `remote`.
-3. **Có nhiều candidate không?** Nếu có, cơ chế chọn nào được cấu hình?
-4. **Registration có bị override không?** Test module, profile, plugin hoặc module khác có thay binding không?
-5. **Factory trả implementation nào?** Factory có đọc biến môi trường hoặc key theo tenant không?
-6. **Lựa chọn được cố định lúc nào?** Startup, request hay theo mỗi lần gọi?
+1. **Does the registration exist?** Was it actually loaded in the running process and profile?
+2. **Does the key match?** `Catalog` differs from `Catalog<Product>` if the container checks generic types; qualifier `local` differs from `remote`.
+3. **Are there multiple candidates?** If so, what selection mechanism is configured?
+4. **Was the registration overridden?** Did a test module, profile, plugin, or another module replace the binding?
+5. **Which implementation does the factory return?** Does the factory read environment variables or tenant keys?
+6. **When is the choice fixed?** Startup, request, or per invocation?
 
-Nếu vấn đề là missing binding, chỉ thêm binding đúng có thể đủ. Nếu lựa chọn sai, cần sửa **chính sách selection**. Nếu scope sai, đổi qualifier không giải quyết việc resource bị giữ lâu.
+If the issue is a missing binding, adding the right binding may suffice. If the choice is wrong, fix the **selection policy**. If the scope is wrong, changing qualifiers will not fix overly long resource retention.
 
-## 5. Object graph: lần theo đường constructor thay vì đoán theo tên class
+## 5. Object Graph: Follow Constructor Paths Rather Than Guessing from Class Names
 
-Một node trong graph đại diện cho **một dependency cần giải quyết**, còn cạnh `A → B` có nghĩa A phụ thuộc vào B:
+A node in the graph represents a **dependency to resolve**, and an edge `A → B` means A depends on B:
 
 ```text
 CheckoutHandler → CheckoutService → Catalog
@@ -190,9 +190,9 @@ CheckoutHandler → CheckoutService → Catalog
                  └→ RequestLedger → AuditClient
 ```
 
-Nếu `AuditClient` chưa được bind, lỗi phát sinh từ một node sâu trong graph. Chỉ đọc constructor của `CheckoutHandler` có thể chưa thấy node đó.
+If `AuditClient` is unbound, the failure originates deep in the graph. Reading `CheckoutHandler`'s constructor alone might miss that node.
 
-Khi nghi có chu trình:
+When suspecting a cycle:
 
 ```text
 ServiceA → ServiceB → ServiceC
@@ -200,26 +200,26 @@ ServiceA → ServiceB → ServiceC
    └────────────────────┘
 ```
 
-Cần xác định **đường phụ thuộc đang được xây**, không chỉ thấy các class có tham chiếu tới nhau ở runtime. Constructor cycle thường khiến không thể tạo bất kỳ instance hoàn chỉnh nào, trừ khi framework có cơ chế lazy/proxy/provider và semantics tương ứng.
+Identify the **dependency path being constructed**, not merely classes holding runtime references to each other. Constructor cycles usually make it impossible to instantiate any complete object, unless the framework provides lazy/proxy/provider mechanisms and corresponding semantics.
 
-Inject `Provider<ServiceB>` có thể trì hoãn một cạnh nhưng không tự sửa mô hình sai. Nếu A và B thực sự cần nhau để khởi tạo, vẫn phải phân chia lại trách nhiệm, tách một collaborator thứ ba hoặc thay cách giao tiếp giữa chúng.
+Injecting `Provider<ServiceB>` can defer an edge yet does not fix a flawed model itself. If A and B genuinely require each other to initialize, you still need to split responsibilities, extract a third collaborator, or change how they communicate.
 
-**Phân biệt constructor cycle với lời gọi method đệ quy:** graph constructor không có chu trình không bảo đảm các lời gọi nghiệp vụ không bao giờ gọi qua lại vô hạn; đó là một loại bug khác.
+**Distinguish constructor cycles from recursive method calls:** an acyclic constructor graph does not guarantee business calls never recurse infinitely; that is a different class of bug.
 
-## 6. Thực hành Java 17: resolver tối giản có trace
+## 6. Java 17 Practice: Minimal Resolver with Tracing
 
-Ta xây một container nhỏ để quan sát từng bước:
+We build a small container to observe every step:
 
-- `register(key, lifetime, factory)` đăng ký cách tạo type.
-- `resolve(key)` tìm dependency cấp ứng dụng.
-- `openRequest(id).resolve(key)` tìm dependency trong request scope.
-- Mỗi bước tạo hoặc tái sử dụng instance được ghi vào danh sách sự kiện.
-- Các lỗi thiếu binding, thiếu scope, dependency request bị singleton giữ và chu trình constructor có **mã và path**.
-- Resource application/request implement `Managed` được đóng theo phạm vi do owner quản lý.
+- `register(key, lifetime, factory)` registers how to build a type.
+- `resolve(key)` resolves an application-level dependency.
+- `openRequest(id).resolve(key)` resolves a dependency inside a request scope.
+- Every instance creation or reuse step is recorded in an event list.
+- Missing binding, missing scope, request dependency captured by singleton, and constructor cycle errors emit **codes and paths**.
+- Application/request resources implementing `Managed` are closed within owner-managed scopes.
 
-Đây là **mô hình học tập**, không phải container production: không có reflection, qualifier, generic key đầy đủ, đăng ký động đa luồng, proxy, async scope propagation hoặc cơ chế vòng đời của framework. Chúng ta dùng factory Java tường minh để tập trung vào **quy trình chẩn đoán**, không vào thuật toán quét class.
+This is an **educational model**, not a production container: no reflection, qualifiers, full generic keys, concurrent dynamic registration, proxies, async scope propagation, or framework lifecycle hooks. We use explicit Java factories to focus on the **diagnostic workflow**, not class-scanning algorithms.
 
-### 6.1. Mã nguồn đầy đủ: `DiDiagnosticsDemo.java`
+### 6.1. Complete Source Code: `DiDiagnosticsDemo.java`
 
 ```java
 import java.util.ArrayDeque;
@@ -824,14 +824,14 @@ public final class DiDiagnosticsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac DiDiagnosticsDemo.java
 java DiDiagnosticsDemo
 ```
 
-Kết quả dự kiến (dòng sự kiện theo thứ tự thực thi):
+Expected output (events in execution order):
 
 ```text
 REQ-1 total=120000
@@ -855,11 +855,11 @@ CLOSE RequestLedger REQ-2
 CLOSE AuditClient
 ```
 
-Đường `LOOKUP` cũng được lưu trong `events` nhưng không in hết ra màn hình để tránh quá dài. Nếu cần chẩn đoán sâu, thay điều kiện in ở cuối `main` bằng `events.forEach(System.out::println)` để thấy cả registration và dependency path.
+`LOOKUP` trails are also stored in `events` but omitted from stdout to avoid excessive length. For deep diagnostics, change the print filter at the end of `main` to `events.forEach(System.out::println)` to see registrations and dependency paths as well.
 
-### 6.2. Đọc log từ request đầu tiên
+### 6.2. Reading the Log from the First Request
 
-Một phần trace `LOOKUP` của request đầu có thể trông như:
+Part of the `LOOKUP` trace for the first request looks like:
 
 ```text
 LOOKUP CheckoutHandler -> REQUEST
@@ -872,45 +872,45 @@ LOOKUP CheckoutHandler -> RequestLedger -> RequestContext -> REQUEST
 LOOKUP CheckoutHandler -> RequestLedger -> AuditClient -> APPLICATION
 ```
 
-Cách đọc:
+How to read it:
 
-1. `CheckoutHandler` được yêu cầu từ `RequestScope`.
-2. Registration của handler yêu cầu `CheckoutService`, `RequestContext` và `RequestLedger`.
-3. `CheckoutService` cần `Catalog` và `PricePolicy`. Cả ba được tạo ở application scope.
-4. `RequestContext` được tạo trong request scope; khi `RequestLedger` yêu cầu lại, resolver dùng instance đã cache.
-5. `RequestLedger` dùng một `AuditClient` application-wide. Nó ghi audit nhưng **không đóng client**.
-6. Khi request kết thúc, chỉ `RequestLedger` được đóng. `AuditClient` vẫn sống để request tiếp theo dùng.
-7. Khi mọi request đã đóng, application owner mới đóng `AuditClient`.
+1. `CheckoutHandler` is requested from `RequestScope`.
+2. The handler's registration requests `CheckoutService`, `RequestContext`, and `RequestLedger`.
+3. `CheckoutService` needs `Catalog` and `PricePolicy`. All three are built at application scope.
+4. `RequestContext` is built in request scope; when `RequestLedger` requests it again, the resolver reuses the cached instance.
+5. `RequestLedger` uses an application-wide `AuditClient`. It records audit entries yet **does not close the client**.
+6. When the request ends, only `RequestLedger` closes. `AuditClient` remains alive for subsequent requests.
+7. Once all requests have closed, the application owner closes `AuditClient`.
 
-Một **binding key** không nhất thiết trùng concrete class: trace hiển thị `Catalog`, còn object thật là `InMemoryCatalog` vì factory trả implementation đó. Production diagnostics nên ghi cả key và implementation nếu cần truy vết.
+A **binding key** does not necessarily match the concrete class: the trace prints `Catalog`, while the real object is `InMemoryCatalog` because the factory returns that implementation. Production diagnostics should log both key and implementation when tracing is needed.
 
-### 6.3. Các giới hạn quan trọng
+### 6.3. Important Limitations
 
-Resolver này không dùng reflection, không có qualifier và chỉ hỗ trợ **một registration cho mỗi `Class<?>`**. `APPLICATION`/`REQUEST` dùng cache; `TRANSIENT` tạo mới mỗi lần resolve. Nhưng chương trình **không tự dispose transient `Managed`**: nếu muốn tạo disposable transient, cần bổ sung hợp đồng ownership riêng và test.
+This resolver uses no reflection, has no qualifiers, and supports only **one registration per `Class<?>`**. `APPLICATION`/`REQUEST` use caching; `TRANSIENT` creates a new instance per resolve. However, the program **does not automatically dispose of transient `Managed` instances**: if you want disposable transients, you must add a dedicated ownership contract and tests.
 
-Ví dụ chạy **tuần tự, một thread**. `ArrayList`, `HashMap` và các biến `boolean` không phải cơ chế quản lý scope an toàn khi nhiều request đồng thời. Container thật cần đồng bộ, request-context propagation, shutdown coordination và kiểm soát các tác vụ bất đồng bộ.
+The example runs **sequentially, single-threaded**. `ArrayList`, `HashMap`, and `boolean` flags are not thread-safe scope management mechanisms under concurrent requests. Real containers need synchronization, request-context propagation, shutdown coordination, and control over asynchronous tasks.
 
-Các check scope trong `resolveInside` minh họa **một quy tắc chẩn đoán có chủ ý**, không phải bảo đảm mọi container đều tự phát hiện captive dependency. Một số container có proxy/provider và validation với ngữ nghĩa khác. Không nên dùng resolver tối giản này làm dependency framework sản xuất.
+The scope checks in `resolveInside` illustrate **one deliberate diagnostic rule**, not a guarantee that every container automatically detects captive dependencies. Some containers have proxies/providers and validation with different semantics. Do not use this minimal resolver as a production dependency framework.
 
-## 7. Thực hành chủ động tạo các lỗi DI và kiểm tra path
+## 7. Deliberately Triggering DI Errors and Verifying Paths
 
-Một quá trình chẩn đoán tốt phải tái hiện được lỗi có kiểm soát. Ta sẽ viết chương trình thứ hai, đăng ký graph cố ý sai và kiểm tra **mã lỗi** cùng **đường dẫn** mà resolver báo.
+A good diagnostic process must reproduce errors deterministically. We will write a second program registering intentionally broken graphs and asserting the **error codes** and **paths** reported by the resolver.
 
-Các trường hợp:
+Test cases:
 
-| Mã trong demo | Lỗi cố ý | Dấu hiệu quan trọng |
+| Code in Demo | Intentional Fault | Key Signal |
 |---|---|---|
-| `MISSING_BINDING` | Factory yêu cầu type không đăng ký | Path chỉ tới type bị thiếu |
-| `DUPLICATE_BINDING` | Đăng ký lại cùng key | Lỗi ngay lúc register, không ghi đè ngầm |
-| `CIRCULAR_DEPENDENCY` | A → B → A | Path cho thấy vòng constructor |
-| `MISSING_REQUEST_SCOPE` | Resolve request dependency tại app root | Không có request boundary hợp lệ |
-| `CAPTIVE_REQUEST` | App-scoped factory giữ request dependency | Sai lifetime của parent và child |
-| `FACTORY_FAILED` | Factory/constructor ném exception | Biết type đang tạo và giữ cause |
-| **Lifecycle assertion** | Đóng request trước app | Resource đúng owner, đúng thứ tự |
+| `MISSING_BINDING` | Factory requests unregistered type | Path points to missing type |
+| `DUPLICATE_BINDING` | Registering same key twice | Fails immediately on register, no silent overwrite |
+| `CIRCULAR_DEPENDENCY` | A → B → A | Path shows constructor cycle |
+| `MISSING_REQUEST_SCOPE` | Resolve request dependency at app root | No valid request boundary |
+| `CAPTIVE_REQUEST` | App-scoped factory retains request dependency | Lifetime mismatch between parent and child |
+| `FACTORY_FAILED` | Factory/constructor throws exception | Identifies type being constructed and preserves cause |
+| **Lifecycle assertion** | Request closes before app | Resources owned and ordered right |
 
-### 7.1. Mã nguồn đầy đủ: `DiDiagnosticsCheck.java`
+### 7.1. Complete Source Code: `DiDiagnosticsCheck.java`
 
-Lưu cùng thư mục với `DiDiagnosticsDemo.java`:
+Save in the same directory as `DiDiagnosticsDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -1111,61 +1111,61 @@ public final class DiDiagnosticsCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac DiDiagnosticsDemo.java DiDiagnosticsCheck.java
 java DiDiagnosticsCheck
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS
 ```
 
-Kiểm thử này dùng **Java thuần**, không có DI container bên ngoài, mock framework hay kết nối mạng. Các lỗi được tạo một cách xác định; nếu mã lỗi hoặc path khác mong đợi, test báo lỗi thay vì che thông tin chẩn đoán.
+This test uses **plain Java**, with no external DI container, mocking framework, or network connections. Errors are triggered deterministically; if error codes or paths differ from expectations, the test fails rather than masking diagnostic info.
 
-### 7.2. Đọc ba lỗi điển hình
+### 7.2. Reading Three Typical Errors
 
-**Thiếu registration:**
+**Missing registration:**
 
 ```text
 MISSING_BINDING path=RequiresUnknown -> UnknownDependency
 detail=No factory registered
 ```
 
-Không nên sửa bằng cách cho `RequiresUnknown` tự `new UnknownDependency()`. Đó là đưa quyết định composition vào consumer. Hãy đăng ký một factory/implementation phù hợp tại root và test đường phân giải.
+Do not fix by letting `RequiresUnknown` call `new UnknownDependency()` itself. That pushes composition decisions into the consumer. Register an appropriate factory/implementation at the root and test the resolution path.
 
-**Vòng constructor:**
+**Constructor cycle:**
 
 ```text
 CIRCULAR_DEPENDENCY path=CycleA -> CycleB -> CycleA
 detail=Constructor path repeats a type
 ```
 
-Đường lặp cho thấy A và B cần nhau **trước khi có instance hoàn chỉnh**. Tìm ranh giới trách nhiệm cần tách; tránh dùng proxy hoặc lazy chỉ để làm mất thông báo nếu vòng thiết kế vẫn bất hợp lý.
+The repeating path shows A and B need each other **before a complete instance exists**. Identify responsibility boundaries to separate; avoid adding proxies or laziness merely to silence the message when the design cycle remains illogical.
 
-**Giữ nhầm request dependency:**
+**Captive request dependency:**
 
 ```text
 CAPTIVE_REQUEST path=CaptiveSingleton -> RequestLedger
 detail=Application object captures request object
 ```
 
-Nếu một application-scoped instance nắm trực tiếp `RequestLedger` đã được tạo trong request, nó có thể giữ state request sau khi request kết thúc. Giải pháp thường là thay lifetime của consumer, truyền dữ liệu theo method, hoặc inject factory/provider có hợp đồng mở dependency trong scope hợp lệ. Không sửa bằng cách đổi `RequestLedger` thành singleton nếu nó giữ transaction hoặc dữ liệu request.
+If an application-scoped instance directly retains a `RequestLedger` created in a request, it can retain request state past request completion. Solutions typically involve changing the consumer's lifetime, passing data via method parameters, or injecting a factory/provider contracted to open dependencies within a valid scope. Do not fix by turning `RequestLedger` into a singleton if it holds transactions or request data.
 
-## 8. Cách đọc cache hit và identity theo scope
+## 8. Reading Cache Hits and Identity by Scope
 
-Một lần `resolve(X)` không nhất thiết luôn gọi constructor. Cần phân biệt:
+A call to `resolve(X)` does not always invoke a constructor. Distinguish:
 
-| Lifetime | Trong demo | Điều cần xác minh |
+| Lifetime | In the Demo | What to Verify |
 |---|---|---|
-| `APPLICATION` | Có một instance cho mỗi key trong `TraceContainer` | Hai request cùng root có dùng lại đúng instance không? |
-| `REQUEST` | Có một instance cho mỗi key trong một `RequestScope` | Trong request giống nhau, khác request là khác instance không? |
-| `TRANSIENT` | Factory được gọi mỗi lần resolve, không cache | Có thực sự resolve lại không, hay một singleton giữ instance đã được cấp? |
+| `APPLICATION` | One instance per key in `TraceContainer` | Do two requests on the same root reuse the exact same instance? |
+| `REQUEST` | One instance per key inside one `RequestScope` | Same instance within a request, different instances across requests? |
+| `TRANSIENT` | Factory runs on every resolve, uncached | Is it actually re-resolved, or did a singleton retain the provided instance? |
 
-Ví dụ trace:
+Example trace:
 
 ```text
 CREATE CheckoutService scope=APPLICATION
@@ -1177,56 +1177,56 @@ CREATE RequestLedger scope=REQUEST
 CLOSE RequestLedger REQ-2
 ```
 
-Nếu cùng một request mà `RequestLedger` được tạo hai lần không có chủ ý, hãy kiểm tra liệu có **hai request scope khác nhau** đang bị mở trong cùng đường xử lý. Nếu hai request khác nhau dùng cùng `RequestLedger`, cần kiểm tra có object nào giữ instance bên ngoài scope hay không.
+If within a single request `RequestLedger` is unexpectedly created twice, check whether **two separate request scopes** are being opened along the same execution path. If two distinct requests share the same `RequestLedger`, check whether some object retains the instance outside the scope.
 
-Không nên kết luận phạm vi chỉ bằng tên annotation. Một container có thể có nhiều context hoặc nested scope. Singleton thường là **một instance trong phạm vi container/registration**, không phải duy nhất toàn JVM.
+Do not deduce scope solely from an annotation name. A container can have multiple contexts or nested scopes. Singleton usually means **one instance within a container/registration scope**, not unique across the entire JVM.
 
-**Transient không có nghĩa mỗi lần gọi method lại có object mới.** Nếu `ReportService` singleton nhận một transient trực tiếp trong constructor, nó có thể giữ object đó suốt đời service. Khi muốn mỗi thao tác có instance mới, hãy inject factory/provider và gọi ở ranh giới thích hợp.
+**Transient does not mean every method call gets a new object.** If a singleton `ReportService` receives a transient directly in its constructor, it may retain that object for the service's entire life. When every operation needs a fresh instance, inject a factory/provider and invoke it at the appropriate boundary.
 
-## 9. Truy vết vòng đời và quyền đóng tài nguyên
+## 9. Tracing Lifecycle and Resource-Closing Authority
 
-Sau khi graph đã lắp thành công, chẩn đoán DI chưa kết thúc. Resource có thể bị đóng sai thứ tự, không được đóng hoặc bị đóng bởi một consumer không sở hữu nó.
+After the graph wires cleanly, DI diagnostics are not finished. Resources can still close out of order, fail to close, or be closed by a consumer that does not own them.
 
-Trong demo:
+In the demo:
 
 ```text
 RequestScope REQ-1
    └── RequestLedger  ──uses──► AuditClient
-          close lúc                    │
-          request kết thúc             │
-                                      ▼
-                          Application owner
-                          close khi app shutdown
+          closes at                    │
+          request end                  │
+                                       ▼
+                           Application owner
+                           closes at app shutdown
 ```
 
-Thứ tự chính xác:
+Exact ordering:
 
 ```text
-Tạo AuditClient APPLICATION
-  → Tạo RequestLedger REQUEST
-  → Xử lý request
-  → Đóng RequestLedger
-  → Những request khác vẫn có thể dùng AuditClient
-  → Đóng AuditClient khi app kết thúc
+Create AuditClient APPLICATION
+  → Create RequestLedger REQUEST
+  → Process request
+  → Close RequestLedger
+  → Other requests can still use AuditClient
+  → Close AuditClient when app shuts down
 ```
 
-Nếu `RequestLedger.close()` còn cần `AuditClient` sống để flush, việc đóng client trước ledger sẽ gây lỗi. Trong hệ thống thật, cần dừng nhận công việc mới, đợi in-flight work hoàn thành hoặc hủy theo chính sách, đóng resource theo scope rồi mới đóng pool/client nền.
+If `RequestLedger.close()` still needs `AuditClient` alive to flush, closing the client before the ledger will fail. In real systems, stop accepting new work, await in-flight work completion or cancel per policy, close per-scope resources, and only then close underlying pools/clients.
 
-### Phân biệt ba sự cố lifecycle
+### Distinguishing Three Lifecycle Incidents
 
-| Sự cố | Dấu hiệu | Kiểm tra |
+| Incident | Signs | What to Check |
 |---|---|---|
-| **Đóng sớm** | “client already closed” ở request đang chạy | Resource có bị đóng bởi consumer thay vì owner? Shutdown có drain không? |
-| **Không đóng** | Tăng connection/thread/file descriptor sau nhiều request | Request scope có `close()` trong `finally`/`try-with-resources` không? |
-| **Đóng lặp** | Lỗi khi nhiều component cùng shutdown | Có nhiều owner cho cùng một instance không? Contract `close()` có idempotent không? |
+| **Premature close** | "client already closed" during active request | Did a consumer close the resource instead of the owner? Did shutdown drain first? |
+| **Missing close** | Growing connections/threads/file descriptors across requests | Does request scope call `close()` in `finally`/`try-with-resources`? |
+| **Duplicate close** | Errors when multiple components shut down together | Are there multiple owners for one instance? Is the `close()` contract idempotent? |
 
-`try-with-resources` hữu ích vì đóng resource khi thoát scope kể cả khi method ném lỗi. Tuy nhiên, **không được suy ra mọi resource đều được phép đóng bởi nơi đang sử dụng nó**. Nếu caller chỉ mượn pool, caller không nên gọi `pool.close()` sau một request.
+`try-with-resources` helps by closing resources upon leaving a scope even when methods throw. However, **never assume every resource may be closed by whichever code uses it**. If a caller only borrows from a pool, the caller should not call `pool.close()` after a single request.
 
-Khi startup thất bại giữa chừng, composition root phải cleanup những resource đã tạo thành công mà chưa bàn giao; factory phải tự dọn phần cấp phát dở **trước khi trả instance**. Nếu cleanup ném exception, cần giữ lỗi chính và đưa lỗi cleanup vào suppressed exceptions theo hợp đồng Java, thay vì làm mất nguyên nhân ban đầu.
+When startup fails midway, the composition root must clean up already-created resources that were not handed off; factories must clean up partial allocations **before throwing/returning failure**. If cleanup throws an exception, preserve the primary failure and attach cleanup errors as suppressed exceptions per Java's contract, rather than losing the original cause.
 
-## 10. Đừng nhầm lỗi constructor với lỗi sẵn sàng của hạ tầng
+## 10. Do Not Confuse Constructor Failures with Infrastructure Readiness Failures
 
-Một dependency có thể hợp lệ về DI nhưng chưa sẵn sàng thực hiện I/O:
+A dependency can be DI-valid yet unready to perform I/O:
 
 ```text
 Registration OK
@@ -1235,126 +1235,126 @@ Registration OK
 Object graph OK
      │
      ▼
-Constructor hoàn tất
+Constructor completes
      │
      ▼
-Readiness probe? ── dependency chưa sẵn sàng
+Readiness probe? ── dependency unready
      │
      ▼
-Chưa mở nhận việc / degraded mode theo policy
+Do not accept work yet / degraded mode per policy
 ```
 
-Ví dụ `DataSource` đã được inject vào repository nhưng database không kết nối được. Không có thiếu binding hay cycle; lỗi nằm ở readiness/transport. Đổi `@Qualifier` không chữa được database outage.
+For example, `DataSource` is injected into the repository yet the database is unreachable. There is no missing binding or cycle; the failure is in readiness/transport. Changing `@Qualifier` will not cure a database outage.
 
-Một quy trình chẩn đoán nên hỏi:
+A diagnostic workflow should ask:
 
-- **Lỗi xảy ra trước khi constructor trả về hay khi use case gọi dependency?**
-- **Constructor có thực hiện network I/O hoặc nạp dữ liệu tốn kém không?** Nếu có, có đang trộn tạo object và readiness không?
-- **Đã validate cấu hình cục bộ chưa?** URL, mode, credential presence, key/qualifier.
-- **Readiness có kiểm tra đúng dependency bắt buộc để nhận công việc không?**
-- **Có phân biệt cấu hình sai cố định với dependency tạm thời unavailable/timeout không?**
-- **Khi probe thành công, code xử lý request vẫn có đường phản ứng với sự cố sau đó không?**
+- **Did the error occur before the constructor returned or when the use case called the dependency?**
+- **Does the constructor perform network I/O or expensive data loading?** If so, is it mixing object creation and readiness?
+- **Was local configuration validated?** URL, mode, credential presence, key/qualifier.
+- **Does readiness check the exact dependencies mandatory to accept work?**
+- **Are permanent misconfigurations distinguished from transient dependency unavailability/timeouts?**
+- **Once probes succeed, does request-handling code still handle subsequent outages gracefully?**
 
-**Constructor injection giúp kiểm thử bằng fake**: dùng fake `DataSource` hoặc `RateGateway` để tách lỗi lắp ghép khỏi lỗi network. Với DI container, eager bean initialization và readiness check có thể chạy ở các giai đoạn khác nhau; cần đọc hợp đồng framework cụ thể.
+**Constructor injection aids testing with fakes**: use a fake `DataSource` or `RateGateway` to separate wiring errors from network errors. With DI containers, eager bean initialization and readiness checks can run in different phases; read the specific framework's contract.
 
-## 11. Truy vết container thực: chuyển khái niệm thành thao tác
+## 11. Tracing Real Containers: Translating Concepts into Actions
 
-Một DI container thông dụng có thể tạo graph bằng runtime reflection, mã sinh trước runtime, factory method hoặc kết hợp nhiều cách. Tên API khác nhau, nhưng chuỗi chẩn đoán giữ nguyên.
+Production DI containers may build graphs via runtime reflection, ahead-of-time code generation, factory methods, or a hybrid. API names differ, yet the diagnostic chain stays identical.
 
-| Câu hỏi | Với Java thuần | Với DI container |
+| Question | In Plain Java | In a DI Container |
 |---|---|---|
-| Ai yêu cầu dependency? | Tìm lời gọi `new`/`factory.create` hoặc `resolve` ở root | Tìm entry point, bean creation/resolve request, stack trace |
-| Binding nằm ở đâu? | Đoạn `register(...)` hoặc câu lệnh chọn implementation | Configuration, qualifier, profile, module registration |
-| Node tiếp theo trong graph là gì? | Đọc constructor/factory và các tham số | Dependency graph, injection metadata, error path |
-| Vì sao instance được dùng lại? | Theo map cache của application/request | Scope rule và context hiện hành |
-| Vì sao lỗi chỉ xuất hiện lần đầu gọi? | Factory lazy hoặc startup không đi qua nhánh đó | Lazy bean/provider/request-specific resolution |
-| Ai đóng bean/resource? | Composition root, `try-with-resources` | Container lifecycle, context shutdown, custom owner |
-| Lỗi khởi tạo có cleanup không? | Code `try`/`finally` trong root | Hợp đồng khởi động thất bại của framework, test |
+| Who requested the dependency? | Search `new`/`factory.create` or `resolve` calls in root | Check entry point, bean creation/resolve request, stack trace |
+| Where is the binding? | `register(...)` block or implementation selection statement | Configuration, qualifier, profile, module registration |
+| What is the next node in the graph? | Read constructor/factory and parameters | Dependency graph, injection metadata, error path |
+| Why is the instance reused? | Application/request cache maps | Scope rules and current active context |
+| Why did failure appear only on first call? | Lazy factory or startup skipped that branch | Lazy bean/provider/request-specific resolution |
+| Who closes the bean/resource? | Composition root, `try-with-resources` | Container lifecycle, context shutdown, custom owner |
+| Does init failure clean up? | `try`/`finally` code in root | Framework startup-failure contract, tests |
 
-Một số container có tính năng validate graph tại build hoặc startup, nhưng không thể suy ra **mọi nhánh phụ thuộc đều đã được kiểm tra**. Binding động theo tenant, profile, plugin hoặc request vẫn có thể lỗi lúc runtime. Code generation/AOT có thể phát hiện một số vấn đề sớm nhưng không chứng minh network, credential hoặc tài nguyên bên ngoài luôn sẵn sàng.
+Some containers validate graphs at build or startup time, yet you cannot infer **every dependency branch has been checked**. Dynamic bindings per tenant, profile, plugin, or request can still fail at runtime. Code generation/AOT can catch some issues early yet does not prove networks, credentials, or external resources are always ready.
 
-### Cẩn thận với Service Locator
+### Watch Out for Service Locator
 
-Khi một business service gọi:
+When a business service calls:
 
 ```java
-// Pseudocode phản ví dụ.
+// Anti-pattern pseudocode.
 PaymentGateway gateway =
     globalContainer.resolve(PaymentGateway.class);
 ```
 
-phụ thuộc thật bị ẩn khỏi constructor. Việc chẩn đoán đòi tìm các lần lookup bên trong method, có thể bị thay đổi theo nhánh runtime. Tốt hơn là inject `PaymentGateway` hoặc một `PaymentGatewaySelector` có hợp đồng hẹp từ composition root.
+real dependencies are hidden from the constructor. Diagnosing requires hunting for lookups inside methods, which can vary across runtime branches. It is better to inject `PaymentGateway` or a narrowly contracted `PaymentGatewaySelector` from the composition root.
 
-Việc gọi API container **tại composition root** để lấy một dependency rồi cấp nó cho service không đồng nghĩa business service dùng Service Locator. Ranh giới quyết định là **nơi lookup xảy ra** và **consumer có công khai collaborator cần thiết hay không**.
+Calling container APIs **inside the composition root** to fetch a dependency and pass it to a service does not mean the business service uses Service Locator. The deciding boundary is **where the lookup occurs** and **whether the consumer exposes its required collaborators**.
 
-## 12. Sự khác nhau giữa lỗi đăng ký và lỗi điều phối nghiệp vụ
+## 12. Difference Between Registration Bugs and Business Orchestration Bugs
 
-Một service có thể nhận đủ dependencies và vẫn chạy sai thứ tự chiến lược:
+A service can receive complete dependencies and still execute the wrong strategy order:
 
 ```java
 List<RateStrategy> ordered = List.of(
-    new StandardRate(),  // catch-all ở đầu
+    new StandardRate(),  // catch-all at the front
     new ExpressRate()
 );
 ```
 
-Nếu `StandardRate.supports(...)` luôn `true`, `ExpressRate` không bao giờ được thử. DI graph **hoàn toàn hợp lệ về type và scope**, nhưng lựa chọn nghiệp vụ sai.
+If `StandardRate.supports(...)` always returns `true`, `ExpressRate` is never tried. The DI graph is **100% valid in types and scopes**, yet business selection is wrong.
 
-Vì vậy, ở giai đoạn sau khi xác nhận graph đúng, còn phải kiểm tra:
+Therefore, after confirming the graph is right, you must still check:
 
-1. **Thứ tự collection injection** có phải quy tắc nghiệp vụ không?
-2. **Decorator chain** có đặt logging, retry, validation hoặc transaction đúng lớp ngoài/lớp trong không?
-3. **Default/qualifier** có chọn đúng strategy cho từng môi trường không?
-4. **Fake test** có chứng minh selected implementation và số lần gọi không?
-5. **Tác dụng phụ** có xảy ra một lần hay bị retry/lặp không?
+1. **Is collection injection ordering** a business rule?
+2. **Does the decorator chain** layer logging, retries, validation, or transactions in the right outer/inner order?
+3. **Do defaults/qualifiers** pick the right strategy for each environment?
+4. **Do fake tests** prove the selected implementation and call counts?
+5. **Do side effects** occur once or get retried/duplicated?
 
-Một lỗi output sai không nhất thiết bắt nguồn từ DI. Resolver chỉ bảo đảm cung cấp một graph theo registration; nó không chứng minh công thức giá, thứ tự pipeline hoặc retry semantics đúng.
+Wrong output does not necessarily originate from DI. The resolver only guarantees supplying a graph matching registrations; it does not prove pricing formulas, pipeline ordering, or retry semantics are correct.
 
-## 13. Quy trình xử lý sự cố trên môi trường chạy
+## 13. Runtime Incident Troubleshooting Runbook
 
-Khi nhận một incident liên quan dependency, có thể làm theo runbook sau:
+When receiving a dependency-related incident, follow this runbook:
 
-1. **Khoanh thời điểm:** startup, first request, request dưới tải hay shutdown? Ghi phiên bản ứng dụng và cấu hình liên quan.
+1. **Pinpoint timing:** startup, first request, request under load, or shutdown? Record app version and relevant config.
 
-2. **Xác định target:** type/service đầu tiên được yêu cầu tạo hoặc dùng, cùng request/job ID nếu có.
+2. **Identify target:** the first type/service requested to be created or used, plus request/job ID if available.
 
-3. **Lấy dependency path:** đọc chuỗi nguyên nhân trong exception và trace; xác định **node đầu tiên thực sự thất bại**, không chỉ node ngoài cùng.
+3. **Extract dependency path:** read exception cause chains and traces; identify the **first actually failing node**, not just the outermost one.
 
-4. **Kiểm tra registration:** type, qualifier, profile, module, key và factory thực tế. Nếu nhiều binding, xem quy tắc chọn; nếu thiếu, xác định vì sao registration không được tải.
+4. **Check registration:** type, qualifier, profile, module, key, and actual factory. If multiple bindings exist, check selection rules; if missing, determine why registration was not loaded.
 
-5. **Kiểm tra graph:** thiếu constructor argument, vòng dependency, factory null/lỗi hoặc lệch version/classpath.
+5. **Inspect graph:** missing constructor arguments, dependency cycles, null/failing factories, or version/classpath mismatches.
 
-6. **Kiểm tra scope:** request hiện tại có hợp lệ không; instance có được tái sử dụng đúng; singleton có giữ request state không?
+6. **Inspect scope:** is the current request valid; are instances reused properly; does a singleton retain request state?
 
-7. **Kiểm tra lifecycle:** request/transaction có đóng đúng owner; client dùng chung có bị đóng sớm hay không đóng; có task chưa drain khi shutdown không?
+7. **Inspect lifecycle:** do requests/transactions close under the right owner; are shared clients closed prematurely or left unclosed; are tasks undrained on shutdown?
 
-8. **Kiểm tra readiness và I/O:** nếu graph đúng, chuyển sang xác minh client/transport/credential/deadline, đừng tiếp tục chỉnh binding để “thử vận may”.
+8. **Check readiness and I/O:** if the graph is right, verify clients/transport/credentials/deadlines rather than tweaking bindings "to try your luck."
 
-9. **Tái hiện có kiểm soát:** dùng một composition test hoặc fake đưa ra mã lỗi/path hoặc identity mong đợi. Hạn chế lệ thuộc hạ tầng thật cho unit test.
+9. **Reproduce under control:** write a composition test or fake yielding the expected error code/path or identity. Minimize reliance on real infrastructure for unit tests.
 
-10. **Sửa đúng ranh giới, thêm regression test:** thay registration ở root, sửa scope hoặc refactor dependency cycle; lưu lại trace trước/sau và xác nhận đường lỗi được xử lý.
+10. **Fix at the right boundary, add regression tests:** update root registration, fix scope, or refactor dependency cycles; capture before/after traces and confirm the failure path is handled.
 
-Ví dụ mẫu báo cáo cho một lỗi:
+Example report template for an incident:
 
 ```text
-Incident: CheckoutHandler không khởi động trong profile prod
+Incident: CheckoutHandler fails to start in prod profile
 Resolution target: CheckoutHandler
 First failing node: AuditClient
 Dependency path: CheckoutHandler -> RequestLedger -> AuditClient
-Finding: prod profile không đăng ký AuditClient
-Scope: REQUEST -> APPLICATION hợp lệ
-Action: đăng ký đúng AuditClient tại composition root
-Validation: composition test cho prod profile + startup readiness
-Ownership: app root vẫn chịu trách nhiệm đóng AuditClient
+Finding: prod profile does not register AuditClient
+Scope: REQUEST -> APPLICATION valid
+Action: register right AuditClient in composition root
+Validation: composition test for prod profile + startup readiness
+Ownership: app root remains responsible for closing AuditClient
 ```
 
-Không cần in toàn bộ request hoặc secret để chứng minh đường phụ thuộc sai.
+You do not need to print full requests or secrets to prove a broken dependency path.
 
-## 14. Quan sát có cấu trúc và giới hạn logging
+## 14. Structured Observability and Logging Limits
 
-Với ứng dụng lớn, trace cần đủ để điều tra nhưng không làm ngập log:
+In large applications, traces must suffice for investigation without flooding logs:
 
-| Thuộc tính event | Giá trị minh họa |
+| Event Attribute | Illustrative Value |
 |---|---|
 | `phase` | `lookup`, `select`, `create`, `reuse`, `dispose` |
 | `key` | `AuditClient` |
@@ -1363,104 +1363,104 @@ Với ứng dụng lớn, trace cần đủ để điều tra nhưng không làm
 | `path` | `Handler/RequestLedger/AuditClient` |
 | `correlationId` | `REQ-1` |
 | `outcome` | `ok`, `missing_binding`, `scope_error` |
-| `durationMs` | Chỉ ghi khi có đo thực tế |
-| `configVersion` | Phiên bản cấu hình không chứa secret |
+| `durationMs` | Recorded only when actually measured |
+| `configVersion` | Secret-free configuration version |
 
-Trong production, không nhất thiết log **mọi** resolution thành công. Có thể bật debug theo môi trường, lấy mẫu, tổng hợp metric số lần tạo/reuse/dispose và lưu error path khi thất bại. Nếu một singleton được dùng hàng triệu lần, log mỗi cache hit có thể trở thành chi phí đáng kể.
+In production, you do not necessarily log **every** successful resolution. You can enable debug by environment, sample events, aggregate create/reuse/dispose metrics, and capture error paths on failure. If a singleton is used millions of times, logging every cache hit can become substantial overhead.
 
-**Instance identity** có thể hữu ích để phát hiện chia sẻ sai, nhưng không nên phụ thuộc vào `hashCode()` như định danh toàn cục: các object có thể override hash code, có thể trùng và không bảo đảm ổn định trên các process. Nếu cần trace chính xác, tạo ID chẩn đoán theo owner/scope và giới hạn vòng đời ID.
+**Instance identity** helps spot improper sharing, yet do not rely on `hashCode()` as a global identifier: objects can override hash codes, collide, and lack stability across processes. For accurate tracing, generate owner/scope-scoped diagnostic IDs with bounded lifetimes.
 
-Quan sát lifecycle nên ghi được **bao nhiêu resource đang mở**, không chỉ số lần gọi `close()`. Một resource có thể đóng thành công nhưng còn callback đang hoạt động, hoặc `close()` chỉ trả connection về pool. Phải hiểu hợp đồng thư viện khi chọn metric.
+Lifecycle observability should track **how many resources remain open**, not merely `close()` call counts. A resource may close while callbacks still run, or `close()` might simply return a connection to a pool. Understand library contracts when choosing metrics.
 
-## 15. Những lỗi chẩn đoán dễ gặp
+## 15. Common Diagnostic Mistakes
 
-| Phản ứng vội | Vì sao sai | Cách xử lý tốt hơn |
+| Hasty Reaction | Why It Is Wrong | Better Approach |
 |---|---|---|
-| Thấy missing binding thì thêm `new` trong service | Biến consumer thành nơi tạo collaborator | Sửa registration ở composition root |
-| Có hai implementation thì xóa một bất kỳ | Có thể xóa lựa chọn hợp lệ ở môi trường khác | Kiểm tra qualifier, profile và selection rule |
-| Có cycle thì thêm lazy/provider ở khắp nơi | Che chu trình trách nhiệm, có thể lỗi muộn | Vẽ dependency path và tách vòng nếu cần |
-| Có scope mismatch thì đổi tất cả thành singleton | Rò request state, transaction hoặc dữ liệu tenant | Sửa lifetime/parameter/factory ở đúng ranh giới |
-| Nhìn một lần resolve thành công rồi kết luận mọi nhánh ổn | Lazy/dynamic registration có thể chưa được dùng | Test composition cho cấu hình và entry point quan trọng |
-| Lấy timeout làm bằng chứng thiếu binding | Timeout là execution/transport failure | Kiểm tra readiness, client và dependency runtime |
-| Chỉ kiểm tra được giá trị trả về | Không thấy resource leak hoặc sai thứ tự chọn | Test interaction, instance identity và close |
-| Dùng `System.identityHashCode` làm ID toàn hệ thống | Không phải định danh duy nhất bền vững | Dùng ID theo scope/correlation rõ |
-| Log toàn bộ cấu hình và request để tìm graph | Có thể lộ secret hoặc dữ liệu nhạy cảm | Log type/key/path và thông tin tối thiểu |
-| Cho rằng DI container luôn đóng mọi transient | Semantics khác nhau và có thể không có owner | Đọc hợp đồng disposal và test |
-| Đóng application khi còn request mở | Consumer có thể còn dùng client | Stop/drain request trước khi dispose root |
-| Nhầm factory constructor failure với lỗi nghiệp vụ | Sửa sai tầng; dễ che bug thực | Xác định thời điểm lỗi và cause chain |
+| See missing binding and add `new` inside service | Turns consumer into collaborator creator | Fix registration in composition root |
+| See two implementations and randomly delete one | May delete valid choice for another environment | Inspect qualifiers, profiles, and selection rules |
+| See cycle and add lazy/providers everywhere | Hides responsibility cycle, shifts failures late | Draw dependency path and break cycle if needed |
+| See scope mismatch and turn all into singletons | Leaks request state, transactions, or tenant data | Fix lifetime/parameters/factories at right boundaries |
+| See one resolve succeed and conclude all branches are fine | Lazy/dynamic registrations may remain unexercised | Test composition for key configs and entry points |
+| Treat timeout as proof of missing binding | Timeout is an execution/transport failure | Check readiness, clients, and runtime dependencies |
+| Assert only return values | Misses resource leaks or wrong strategy order | Test interactions, instance identity, and closes |
+| Use `System.identityHashCode` as system-wide ID | Not a sustainably unique identifier | Use clear scope/correlation IDs |
+| Log full configuration and requests to trace graph | Can leak secrets or sensitive data | Log type/key/path and minimal info |
+| Assume DI container always closes all transients | Semantics vary and owner may not exist | Read disposal contracts and test |
+| Close application while requests remain open | Consumers may still use clients | Stop/drain requests before disposing root |
+| Confuse factory constructor failure with business bug | Fixes wrong layer; masks real bug | Check failure timing and cause chain |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập 1 — Thiếu binding sâu trong graph
+### Exercise 1 — Deep Missing Binding in the Graph
 
-Từ `DiDiagnosticsDemo.configured(...)`, bỏ registration của `AuditClient` trong **bản sao thực hành**. Resolve `CheckoutHandler` trong request scope và ghi lại đường `LOOKUP` dẫn tới lỗi.
+Starting from a **practice copy** of `DiDiagnosticsDemo.configured(...)`, remove the `AuditClient` registration. Resolve `CheckoutHandler` inside a request scope and record the `LOOKUP` trail leading to failure.
 
-**Tiêu chí đạt:** báo `MISSING_BINDING` với path `CheckoutHandler -> RequestLedger -> AuditClient`; không sửa `RequestLedger` để tự tạo client.
+**Success criteria:** reports `MISSING_BINDING` with path `CheckoutHandler -> RequestLedger -> AuditClient`; do not modify `RequestLedger` to construct the client itself.
 
-### Bài tập 2 — Sai scope trong singleton
+### Exercise 2 — Wrong Scope in a Singleton
 
-Tạo `ReportService` application-scoped nhưng constructor nhận `RequestContext`. Resolve trong request, quan sát `CAPTIVE_REQUEST`. Chọn một trong ba phương án sửa và giải thích: `ReportService` theo request, truyền context qua method, hoặc inject provider có scope hợp lệ.
+Create an application-scoped `ReportService` whose constructor accepts `RequestContext`. Resolve inside a request, observe `CAPTIVE_REQUEST`. Pick one of three fixes and explain: making `ReportService` request-scoped, passing context via methods, or injecting a properly scoped provider.
 
-**Tiêu chí đạt:** request A và B không chia sẻ instance chứa state request; không đổi `RequestContext` thành singleton chỉ để vượt validation.
+**Success criteria:** requests A and B do not share an instance containing request state; do not turn `RequestContext` into a singleton just to bypass validation.
 
-### Bài tập 3 — Chu trình constructor và trách nhiệm
+### Exercise 3 — Constructor Cycle and Responsibilities
 
-Tạo `ServiceA(ServiceB)` và `ServiceB(ServiceA)`. Xác nhận trace vòng, sau đó tách một collaborator độc lập như `Notifier` để loại bỏ vòng không cần thiết.
+Create `ServiceA(ServiceB)` and `ServiceB(ServiceA)`. Verify the cycle trace, then extract an independent collaborator such as `Notifier` to break the unnecessary cycle.
 
-**Tiêu chí đạt:** đường xây mới không có type lặp; test không chỉ tắt cycle detection.
+**Success criteria:** new build path has no repeating types; tests do not simply disable cycle detection.
 
-### Bài tập 4 — Thay binding bằng fake
+### Exercise 4 — Swapping a Binding with a Fake
 
-Đăng ký một `Catalog` fake trả giá 123 VND, giữ `CheckoutService` và `CheckoutHandler` không đổi. Kiểm tra tổng của hai sản phẩm là 246 VND.
+Register a fake `Catalog` returning 123 VND, leaving `CheckoutService` and `CheckoutHandler` untouched. Verify the total for two items is 246 VND.
 
-**Tiêu chí đạt:** quyết định implementation chỉ nằm ở registration/composition; use case không dùng `GlobalContainer.get(...)`.
+**Success criteria:** implementation choice lives strictly in registration/composition; use cases never call `GlobalContainer.get(...)`.
 
-### Bài tập 5 — Kiểm tra tài nguyên sau shutdown
+### Exercise 5 — Verifying Resources After Shutdown
 
-Dùng `events` xác minh `CLOSE RequestLedger REQ-1` xuất hiện trước `CLOSE AuditClient`. Thử gọi `app.close()` khi một scope còn mở, xác nhận coordinator từ chối; đóng scope rồi đóng app.
+Use `events` to verify `CLOSE RequestLedger REQ-1` appears before `CLOSE AuditClient`. Try calling `app.close()` while a scope remains open and verify the coordinator rejects it; close the scope and then close the app.
 
-**Tiêu chí đạt:** không để request dùng client đã đóng; báo lỗi có nguyên nhân khi thứ tự shutdown sai.
+**Success criteria:** never let requests use closed clients; throw informative errors when shutdown order is violated.
 
-### Bài tập 6 — Thời điểm validate registration
+### Exercise 6 — Timing of Registration Validation
 
-Bổ sung một registration cho service không được `resolve` trong `main`, nhưng factory của nó yêu cầu dependency chưa đăng ký. Quan sát chương trình vẫn có thể tạo những graph khác. Thảo luận vì sao **đăng ký thành công không đồng nghĩa toàn bộ graph đã được kiểm tra**.
+Add a registration for a service never `resolve`d in `main`, whose factory requests an unregistered dependency. Observe the program can still assemble other graphs. Discuss why **successful registration does not equal full graph validation**.
 
-**Tiêu chí đạt:** nêu rõ khác biệt giữa registry validation, eager graph validation, lazy resolution và readiness.
+**Success criteria:** clearly distinguish registry validation, eager graph validation, lazy resolution, and readiness.
 
-### Bài tập 7 — Phát hiện registration trùng
+### Exercise 7 — Detecting Duplicate Registrations
 
-Thêm một binding thứ hai cho `Catalog.class`, xác nhận `DUPLICATE_BINDING`. Sau đó thiết kế một cách chọn nhiều implementation dựa trên key như `CatalogMode` hoặc qualifier thay vì ghi đè âm thầm.
+Add a second binding for `Catalog.class`, verifying `DUPLICATE_BINDING`. Then design a way to select among multiple implementations using a key such as `CatalogMode` or a qualifier instead of silently overwriting.
 
-### Bài tập 8 — Tạo báo cáo chẩn đoán
+### Exercise 8 — Writing a Diagnostic Report
 
-Viết một báo cáo ngắn cho lỗi `RequestLedger` bị giữ trong singleton với các trường: target, path, registration, scope, symptom, root cause, fix và regression test. Không in toàn bộ dữ liệu của request vào log.
+Write a short report for a bug where `RequestLedger` is retained inside a singleton, containing fields: target, path, registration, scope, symptom, root cause, fix, and regression test. Do not print full request data in logs.
 
-### Bài tập 9 — Phân biệt sự cố hạ tầng với sự cố DI
+### Exercise 9 — Distinguishing Infrastructure Incidents from DI Incidents
 
-Cho fake `AuditClient` ném một exception biểu diễn network unavailable ngay lúc `append(...)`. So sánh với việc **không đăng ký** `AuditClient`. Khi nào lỗi xuất hiện? Vì sao cách sửa khác nhau?
+Have a fake `AuditClient` throw an exception representing network unavailability during `append(...)`. Compare that with **not registering** `AuditClient`. When does each failure surface? Why do the fixes differ?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao phải bắt đầu từ resolution target và đường phụ thuộc thay vì chỉ đọc exception ngoài cùng?
-2. Binding key khác implementation cụ thể như thế nào?
-3. Khi nhiều implementation cùng thỏa interface, tiêu chí chọn được xác định ở đâu?
-4. Constructor cycle khác với một vòng lời gọi method ở runtime ra sao?
-5. Vì sao request-scoped dependency không nên bị singleton giữ trực tiếp?
-6. Hai lần `resolve` có luôn tạo hai instance không?
-7. Container khởi động thành công có bảo đảm mọi lazy binding đều hợp lệ không?
-8. Một dependency được tạo thành công có chứng minh database sẵn sàng không?
-9. Vì sao request phải đóng trước application-scoped client?
-10. Tại sao test chọn đúng policy/strategy không thể thay thế chỉ bằng kiểm tra graph có đủ kiểu?
-11. Trong Java thuần, nơi nào tương ứng với registration của DI container?
-12. Những trường nào nên đưa vào trace để vừa hỗ trợ chẩn đoán vừa tránh lộ dữ liệu?
+1. Why must you start from the resolution target and dependency path rather than reading only the outermost exception?
+2. How does a binding key differ from a concrete implementation?
+3. When multiple implementations satisfy an interface, where are selection criteria determined?
+4. How does a constructor cycle differ from a runtime recursive method-call loop?
+5. Why shouldn't a request-scoped dependency be retained directly by a singleton?
+6. Do two calls to `resolve` always create two instances?
+7. Does successful container startup guarantee all lazy bindings are valid?
+8. Does successfully constructing a dependency prove the database is ready?
+9. Why must requests close before an application-scoped client?
+10. Why can't testing that the right policy/strategy is picked be replaced merely by checking that the graph has compatible types?
+11. In plain Java, what corresponds to a DI container's registrations?
+12. Which fields belong in a trace to aid diagnostics without leaking data?
 
-**Gợi ý:** (1) path chỉ ra node gốc; (2) key là hợp đồng yêu cầu, implementation là object được factory tạo; (3) composition/qualifier/profile/factory; (4) một bên cản xây graph, bên kia là hành vi gọi; (5) lifetime và dữ liệu request bị giữ quá hạn; (6) không, phụ thuộc scope/cache; (7) không, còn nhánh lazy/dynamic; (8) không, readiness riêng; (9) tránh sử dụng resource đã đóng; (10) thứ tự nghiệp vụ nằm ngoài kiểm tra type; (11) composition root/factory map; (12) type, scope, path, mã lỗi, correlation ID an toàn.
+**Hints:** (1) path reveals root node; (2) key is requested contract, implementation is object produced by factory; (3) composition/qualifier/profile/factory; (4) one blocks building the graph, the other is runtime call behavior; (5) lifetime and request data get retained past expiry; (6) no, depends on scope/cache; (7) no, lazy/dynamic branches remain; (8) no, readiness is separate; (9) prevents using closed resources; (10) business ordering lies outside type checks; (11) composition root/factory map; (12) type, scope, path, error code, safe correlation ID.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Chẩn đoán DI theo chuỗi:** yêu cầu phân giải → registration/selection → dependency path → scope/cache → constructor/factory → vòng đời và ownership.
-- **Lỗi composition khác lỗi execution:** thiếu binding, vòng constructor và scope mismatch không phải timeout/database outage.
-- **Tường minh giúp truy vết:** constructor injection và composition root cho thấy collaborator thật; tránh giấu chúng sau Service Locator.
-- **Scope quyết định quyền chia sẻ instance, ownership quyết định ai đóng.** Request resource đóng khi request kết thúc, còn client dùng chung đóng sau khi các consumer ngừng sử dụng.
-- **Một trace tốt ghi key, path, scope, outcome và thời điểm lỗi**, không cần sao chép secret hoặc toàn bộ request.
-- **Java 17 thuần đủ để luyện quy trình chẩn đoán:** registry nhỏ, fake test và danh sách sự kiện giúp quan sát missing binding, duplicate binding, cycle, captive dependency, reuse và disposal trước khi dùng công cụ chẩn đoán của DI container thực tế.
+- **Diagnose DI sequentially:** resolution request → registration/selection → dependency path → scope/cache → constructor/factory → lifecycle and ownership.
+- **Composition errors differ from execution errors:** missing bindings, constructor cycles, and scope mismatches are not timeouts/database outages.
+- **Explicitness aids tracing:** constructor injection and composition roots expose real collaborators; avoid hiding them behind Service Locator.
+- **Scope governs instance sharing; ownership governs who closes.** Request resources close when requests end, while shared clients close after consumers stop using them.
+- **A good trace records key, path, scope, outcome, and timing**, without copying secrets or entire requests.
+- **Plain Java 17 suffices to practice the diagnostic workflow:** a small registry, fake tests, and event lists help observe missing bindings, duplicate bindings, cycles, captive dependencies, reuse, and disposal before adopting real DI container diagnostic tools.

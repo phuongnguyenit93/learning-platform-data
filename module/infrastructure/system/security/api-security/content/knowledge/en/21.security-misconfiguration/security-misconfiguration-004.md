@@ -1,14 +1,14 @@
-# Gateway và origin có policy không đồng nhất
+# Inconsistent policies between gateway and origin
 
-Trong kiến trúc API, request thường đi qua nhiều lớp trước khi tới ứng dụng: CDN, load balancer, API gateway, reverse proxy, service mesh và origin service. Mỗi lớp có thể thực hiện một phần kiểm soát bảo mật như TLS, authentication, authorization, WAF, rate limit, giới hạn body hoặc kiểm tra đường dẫn.
+In API architectures, requests typically pass through multiple layers before reaching the application: CDN, load balancer, API gateway, reverse proxy, service mesh, and origin service. Each layer may enforce part of the security controls, such as TLS, authentication, authorization, WAF, rate limiting, body size limits, or path checks.
 
-Rủi ro xuất hiện khi các lớp này hiểu request khác nhau hoặc áp dụng policy khác nhau. Gateway có thể chặn `/admin`, nhưng origin vẫn cho phép truy cập trực tiếp. Gateway xác minh JWT, nhưng origin lại tin một header `X-User-Role` do client tự gửi. Gateway giới hạn `POST`, trong khi origin còn hỗ trợ `PUT` hoặc method override. Gateway và origin chuẩn hóa URL khác nhau, khiến một request bị gateway kiểm tra như route thông thường nhưng origin xử lý như endpoint quản trị.
+Risk arises when these layers interpret requests differently or enforce inconsistent policies. The gateway may block `/admin`, while the origin still permits direct access. The gateway may verify JWTs, while the origin trusts a client-supplied `X-User-Role` header. The gateway may restrict to `POST`, while the origin still accepts `PUT` or method overrides. The gateway and origin may normalize URLs differently, causing a request to be checked as a regular route by the gateway but processed as an administrative endpoint by the origin.
 
-**Gateway là một điểm thực thi policy quan trọng, nhưng origin vẫn phải bảo vệ tài nguyên và nghiệp vụ của chính nó.** Các lớp cần thống nhất cách diễn giải request, danh tính, quyền, giới hạn tài nguyên và hành vi lỗi. Nếu gateway là lớp duy nhất có kiểm soát, bất kỳ đường truy cập trực tiếp hoặc sai lệch cấu hình nào cũng có thể bỏ qua toàn bộ ranh giới bảo mật.
+**The gateway is an important policy enforcement point, but the origin must still protect its own resources and business logic.** All layers must agree on how requests, identities, permissions, resource limits, and error behaviors are interpreted. If the gateway is the only layer enforcing controls, any direct access path or configuration drift can bypass the entire security boundary.
 
-## 1. Gateway và origin nằm ở đâu trong luồng request?
+## 1. Where do the gateway and origin sit in the request flow?
 
-Gateway thường là điểm vào tập trung để định tuyến request, xác thực token, áp dụng quota, WAF, logging và chuyển tiếp tới backend. Origin là dịch vụ hoặc máy chủ thực sự cung cấp API và xử lý dữ liệu/nghiệp vụ. Một hệ thống có thể có nhiều proxy trung gian, vì vậy cần xác định chính xác đâu là ranh giới tin cậy và nơi nào thực thi từng policy.
+The gateway usually serves as a centralized entry point to route requests, validate tokens, enforce quotas, apply WAF rules, log traffic, and forward requests to the backend. The origin is the service or server that actually provides the API and executes data/business operations. A system may have multiple intermediary proxies, so it is essential to define exact trust boundaries and where each policy is enforced.
 
 ```mermaid
 flowchart LR
@@ -21,113 +21,113 @@ flowchart LR
     O -.->|Business authZ, validation| OLOG[Origin audit]
 ```
 
-Ví dụ một request `GET /api/accounts/acc-17` có thể được xử lý qua các lớp:
+For example, a `GET /api/accounts/acc-17` request may flow through these layers:
 
-1. CDN kết thúc TLS công khai và chuyển tiếp request.
-2. Gateway xác minh access token, kiểm tra quota và định tuyến tới `account-api`.
-3. Service mesh xác minh workload identity của gateway hoặc proxy gọi trực tiếp.
-4. Origin kiểm tra token hoặc identity assertion đã được xác minh, xác định principal và quyền đọc account cụ thể.
-5. Origin kiểm tra tenant, trạng thái nghiệp vụ, lọc field và truy vấn dữ liệu.
+1. The CDN terminates public TLS and forwards the request.
+2. The gateway validates the access token, checks quotas, and routes to `account-api`.
+3. The service mesh verifies the workload identity of the gateway or direct calling proxy.
+4. The origin verifies the token or validated identity assertion, determines the principal, and checks permission to read the specific account.
+5. The origin checks tenant membership, business state, filters fields, and queries data.
 
-Không phải mọi hệ thống cần tất cả lớp. Điều quan trọng là có sơ đồ luồng thực tế, biết TLS kết thúc ở đâu, header nào được thêm/xóa, danh tính nào được chuyển tiếp và policy nào được thực thi tại từng hop.
+Not every system needs every layer. What matters is having an accurate flow diagram, knowing where TLS terminates, which headers are added or stripped, which identity is forwarded, and which policy is enforced at each hop.
 
-### 1.1. Phân biệt gateway policy và origin policy
+### 1.1. Distinguishing gateway policy and origin policy
 
-| Lớp | Trách nhiệm thường gặp | Ví dụ kiểm soát |
+| Layer | Typical responsibilities | Control examples |
 |---|---|---|
-| CDN/edge | Lọc traffic biên, TLS, cache và chống DDoS | TLS policy, WAF rule, cache behavior |
-| API gateway | Điểm vào API, định tuyến và policy dùng chung | Token validation, client quota, route/method allowlist |
-| Service mesh/proxy | Bảo vệ giao tiếp service-to-service | mTLS, workload identity, network authorization |
-| Origin service | Bảo vệ dữ liệu và nghiệp vụ cụ thể | Object/function authorization, validation, business limits |
-| Data layer | Ràng buộc truy cập dữ liệu và tính toàn vẹn | Tenant scoping, transaction, row-level controls nếu có |
+| CDN/edge | Edge traffic filtering, TLS, caching, and DDoS mitigation | TLS policy, WAF rules, cache behavior |
+| API gateway | API entry point, routing, and shared policies | Token validation, client quotas, route/method allowlists |
+| Service mesh/proxy | Securing service-to-service communication | mTLS, workload identity, network authorization |
+| Origin service | Protecting specific data and business logic | Object/function authorization, validation, business limits |
+| Data layer | Enforcing data access and integrity constraints | Tenant scoping, transactions, row-level controls if applicable |
 
-Gateway thường phù hợp để áp dụng policy tổng quát và giảm traffic xấu trước khi vào hệ thống. Origin hiểu dữ liệu, trạng thái và quan hệ nghiệp vụ nên cần tự kiểm tra những điều kiện chỉ nó mới biết. Một lớp không thể thay thế hoàn toàn lớp còn lại.
+The gateway is well suited for broad policies and filtering bad traffic before it enters the system. The origin understands data, state, and business relationships and must enforce conditions only it knows. Neither layer can fully replace the other.
 
-### 1.2. Policy phải được phân công rõ ràng
+### 1.2. Policies must be assigned clear ownership
 
-Không nhất thiết phải lặp lại mọi kiểm tra ở mọi tầng. Cần xác định kiểm soát nào là bắt buộc tại gateway, kiểm soát nào phải có ở origin và kiểm soát nào được chia sẻ qua một cơ chế tin cậy.
+It is not necessary to duplicate every check at every layer. Define which controls are mandatory at the gateway, which must live at the origin, and which are shared via a trusted mechanism.
 
-Ví dụ:
+For example:
 
-- Gateway xác minh chữ ký token, issuer, audience và thời hạn trước khi chuyển request.
-- Origin vẫn kiểm tra principal có quyền `account:read` trên đúng account và tenant.
-- Gateway áp quota theo client và route; origin giới hạn chi phí truy vấn, batch size và số object trả về.
-- Gateway loại bỏ header identity do client gửi; origin chỉ tin assertion từ gateway qua kênh đã xác thực.
-- Origin không phụ thuộc vào một route UI hoặc WAF rule để bảo vệ action nhạy cảm.
+- The gateway verifies token signature, issuer, audience, and expiration before forwarding requests.
+- The origin still checks that the principal has `account:read` on the specific account and tenant.
+- The gateway enforces client and route quotas; the origin caps query cost, batch size, and returned object count.
+- The gateway strips client-supplied identity headers; the origin trusts assertions only from the gateway over an authenticated channel.
+- The origin does not rely on a UI route or WAF rule to protect sensitive actions.
 
-Policy cần có owner, source of truth, phiên bản và cách kiểm thử. Nếu gateway và origin mỗi nơi tự cấu hình bằng tay, sai lệch sẽ tích lũy theo thời gian.
+Policies need an owner, a source of truth, versioning, and tests. If the gateway and origin are configured manually in isolation, divergence accumulates over time.
 
-## 2. Những dạng policy không đồng nhất thường gặp
+## 2. Common forms of policy inconsistency
 
-Một số ví dụ điển hình:
+Typical examples:
 
-| Gateway | Origin | Rủi ro |
+| Gateway | Origin | Risk |
 |---|---|---|
-| Chặn route `/admin/*` | Origin vẫn expose endpoint admin qua ingress khác | Bypass gateway hoặc dùng route alias |
-| Chỉ cho `GET` | Origin chấp nhận `POST`, `PUT`, `PATCH`, `DELETE` | Gọi action ngoài dự kiến |
-| Xác minh JWT | Origin tin `X-User-Id` hoặc `X-Role` không được xác thực | Giả mạo principal/role |
-| Giới hạn body 1 MB | Origin nhận body lớn hơn qua đường nội bộ/direct | Resource exhaustion |
-| Rate limit theo API key | Origin không có giới hạn chi phí hoặc concurrency | Abuse qua credential hợp lệ hoặc đường bypass |
-| Chuẩn hóa path theo một quy tắc | Origin decode/normalize lần nữa theo quy tắc khác | Route confusion và authorization bypass |
-| TLS bắt buộc ở edge | Origin HTTP port có thể truy cập từ mạng rộng | Traffic nội bộ bị nghe lén/giả mạo |
-| Cache response theo URL | Origin tạo response riêng theo user/tenant | Dữ liệu của người này có thể được trả cho người khác |
-| Gateway ẩn lỗi nội bộ | Origin trả stack trace qua ingress phụ | Rò rỉ thông tin triển khai |
+| Blocks `/admin/*` | Origin still exposes admin endpoints via another ingress | Bypassing the gateway or using route aliases |
+| Allows only `GET` | Origin accepts `POST`, `PUT`, `PATCH`, `DELETE` | Invoking unintended actions |
+| Verifies JWT | Origin trusts unauthenticated `X-User-Id` or `X-Role` | Spoofing principals/roles |
+| Enforces 1 MB body limit | Origin accepts larger bodies via internal/direct path | Resource exhaustion |
+| Rate limits by API key | Origin lacks cost or concurrency limits | Abuse via valid credentials or bypass paths |
+| Normalizes paths by one rule | Origin decodes/normalizes again by a different rule | Route confusion and authorization bypass |
+| Enforces TLS at edge | Origin HTTP port is reachable from a broad network | Internal traffic interception/spoofing |
+| Caches responses by URL | Origin produces user/tenant-specific responses | One user's data served to another |
+| Gateway hides internal errors | Origin returns stack traces via a secondary ingress | Implementation detail leakage |
 
-Sai lệch có thể là lỗi cấu hình, khác biệt phiên bản phần mềm, route mới chưa được thêm policy, một ingress cũ còn tồn tại hoặc giả định sai về header do proxy chuyển tiếp.
+Inconsistencies can stem from configuration mistakes, software version differences, new routes missing policies, lingering legacy ingresses, or wrong assumptions about proxy-forwarded headers.
 
-## 3. Origin bị truy cập trực tiếp: gateway không còn là ranh giới
+## 3. Direct origin access: the gateway ceases to be a boundary
 
-Một lỗi kiến trúc phổ biến là cho rằng mọi request tới origin đều đã đi qua gateway. Trên thực tế, origin có thể vẫn được truy cập từ Internet, mạng nội bộ rộng, VPN, một load balancer cũ hoặc một service khác.
+A common architectural mistake is assuming every request reaching the origin passed through the gateway. In reality, the origin may still be reachable from the Internet, a broad internal network, a VPN, a legacy load balancer, or another service.
 
-Ví dụ:
+Example:
 
 ```text
 Internet --> api.example.com --> Gateway --> account-api
 
-Nhưng origin còn có địa chỉ:
+Yet the origin also has the address:
 Internet / partner network --> account-origin.internal.example
 ```
 
-Nếu `account-origin.internal.example` có thể được gọi trực tiếp, attacker có thể bỏ qua WAF, rate limit, authentication hoặc route policy của gateway.
+If `account-origin.internal.example` can be called directly, attackers can bypass the gateway's WAF, rate limits, authentication, or route policies.
 
-### 3.1. Giới hạn network path tới origin
+### 3.1. Restricting network paths to the origin
 
-Các biện pháp thường dùng:
+Common controls:
 
-- Đặt origin trong private network hoặc subnet không có public ingress khi kiến trúc cho phép.
-- Firewall/security group chỉ cho phép nguồn gateway, load balancer hoặc service mesh đã định danh kết nối tới origin port.
-- Tắt public listener hoặc ingress cũ không còn cần thiết.
-- Dùng mTLS giữa gateway/proxy và origin để xác thực workload gọi trực tiếp.
-- Nếu dùng private link, tunnel hoặc overlay network, vẫn xác minh workload identity và policy ở tầng ứng dụng.
-- Kiểm tra IPv4 và IPv6; không để chỉ IPv4 bị giới hạn trong khi origin vẫn public qua IPv6.
+- Place the origin in a private network or subnet without public ingress when architecture allows.
+- Configure firewalls/security groups to allow connections to origin ports only from identified gateways, load balancers, or service meshes.
+- Remove unused public listeners or legacy ingresses.
+- Use mTLS between the gateway/proxy and origin to authenticate calling workloads directly.
+- When using private links, tunnels, or overlay networks, still verify workload identity and application-layer policies.
+- Inspect both IPv4 and IPv6; do not restrict only IPv4 while leaving the origin public over IPv6.
 
-Network restriction giảm đường bypass, nhưng không đủ để cấp quyền nghiệp vụ. Một gateway bị xâm nhập hoặc một workload nội bộ bị chiếm quyền vẫn có thể gọi origin; origin cần kiểm tra action và resource theo principal đã xác minh.
+Network restrictions reduce bypass paths, but do not grant business permissions. A compromised gateway or hijacked internal workload can still call the origin; the origin must enforce action and resource checks for the verified principal.
 
-### 3.2. Kiểm tra mọi ingress và listener
+### 3.2. Auditing all ingresses and listeners
 
-Origin có thể có nhiều listener hoặc đường vào:
+An origin may have multiple listeners or entry paths:
 
-- Public load balancer và internal load balancer.
-- HTTP và HTTPS port cùng tồn tại.
-- IPv4 và IPv6.
-- Kubernetes Service, Ingress, NodePort hoặc port-forward.
-- Debug/management port.
-- Sidecar, service mesh gateway hoặc legacy reverse proxy.
-- Endpoint dành cho health check hoặc batch worker.
+- Public load balancers and internal load balancers.
+- Coexisting HTTP and HTTPS ports.
+- IPv4 and IPv6.
+- Kubernetes Services, Ingresses, NodePorts, or port-forwards.
+- Debug/management ports.
+- Sidecars, service mesh gateways, or legacy reverse proxies.
+- Endpoints for health checks or batch workers.
 
-Kiểm kê cả listener đang hoạt động và listener được tạo tự động bởi nền tảng. Đừng chỉ kiểm tra DNS public hoặc cấu hình gateway chính.
+Inventory both active listeners and listeners created automatically by the platform. Never inspect only public DNS or the primary gateway configuration.
 
-### 3.3. Default virtual host và route không xác định
+### 3.3. Default virtual hosts and unmatched routes
 
-Nếu origin dùng virtual host, request có Host không khớp có thể rơi vào default server block. Default route không nên trả nội dung ứng dụng, directory listing hoặc trang quản trị. Hãy cấu hình default host từ chối request hoặc trả response tối thiểu, đồng thời xác minh Host/SNI theo allowlist.
+If the origin uses virtual hosts, requests with a mismatched `Host` may fall into a default server block. The default route should not serve application content, directory listings, or administrative pages. Configure the default host to reject requests or return a minimal response, and validate `Host`/SNI against an allowlist.
 
-Không dựa vào Host header do client gửi để chọn tenant, callback URL hoặc base URL đáng tin cậy nếu header đó chưa được proxy xác minh và chuẩn hóa.
+Do not rely on client-supplied `Host` headers to select tenants, callback URLs, or trusted base URLs unless the proxy has verified and normalized that header.
 
-## 4. Authentication phải nhất quán qua các hop
+## 4. Authentication must remain consistent across hops
 
-Gateway có thể xác minh access token rồi chuyển thông tin principal cho origin. Rủi ro xuất hiện khi origin không biết thông tin đó đến từ đâu hoặc tin header do client tự tạo.
+The gateway may validate an access token and pass principal details to the origin. Risk arises when the origin does not verify where those details came from or trusts headers forged by clients.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```http
 GET /api/admin/users HTTP/1.1
@@ -136,19 +136,19 @@ X-User-Id: admin-1
 X-User-Role: ADMIN
 ```
 
-Nếu origin tin các header này mà không xác minh gateway hoặc token, caller có thể tự khai báo danh tính quyền cao.
+If the origin trusts these headers without verifying the gateway or token, callers can self-assert high-privilege identities.
 
-### 4.1. Hai mô hình phổ biến
+### 4.1. Two common patterns
 
-**Mô hình A: origin tự xác minh access token.** Gateway chuyển tiếp token gốc hoặc token được cấp cho đúng audience của origin. Origin tự kiểm tra chữ ký/issuer/audience/expiry/scope theo policy.
+**Pattern A: the origin verifies the access token itself.** The gateway forwards the original token or a token issued for the origin's exact audience. The origin validates signature, issuer, audience, expiry, and scopes per policy.
 
-**Mô hình B: gateway xác minh và chuyển identity assertion.** Gateway xác thực token rồi tạo assertion có chữ ký hoặc truyền principal qua một kênh mTLS tin cậy. Origin chỉ chấp nhận assertion từ gateway được định danh, kiểm tra issuer/audience/time/signature và không cho client gửi assertion giả trực tiếp.
+**Pattern B: the gateway verifies and forwards an identity assertion.** The gateway authenticates the token and then produces a signed assertion or passes the principal over a trusted mTLS channel. The origin accepts assertions only from identified gateways, verifies issuer, audience, timestamps, and signature, and prevents clients from injecting forged assertions directly.
 
-Không nên trộn hai mô hình một cách mơ hồ. Ví dụ, gateway xác minh token nhưng origin lại ưu tiên `X-Role` nếu có; một header không đáng tin có thể ghi đè identity đã xác minh.
+Do not ambiguously mix these two patterns. For example, if the gateway verifies tokens yet the origin prioritizes `X-Role` when present, an untrusted header can override the verified identity.
 
-### 4.2. Xóa header do client gửi trước khi thêm header tin cậy
+### 4.2. Stripping client-supplied headers before adding trusted headers
 
-Nếu gateway dùng header để chuyển principal, gateway cần xóa mọi header cùng tên đến từ client rồi tự tạo lại từ thông tin đã xác minh. Ví dụ các header nội bộ có thể gồm:
+If the gateway uses headers to forward principal data, it must strip any incoming headers with those names from the client and regenerate them from verified information. Internal headers might look like:
 
 ```text
 X-Authenticated-Subject
@@ -157,21 +157,21 @@ X-Authenticated-Tenant
 X-Identity-Issuer
 ```
 
-Tên header chỉ là ví dụ. Không nên dùng tên dễ bị nhầm với header public hoặc cho phép client override. Tốt hơn là dùng assertion có chữ ký hoặc một giao thức identity nội bộ đã được định nghĩa, kết hợp mTLS và network restriction.
+These header names are examples only. Avoid names easily confused with public headers or overridable by clients. Better yet, use signed assertions or a well-defined internal identity protocol combined with mTLS and network restrictions.
 
-Origin phải từ chối request có identity assertion thiếu, sai issuer/audience, hết hạn hoặc đến từ peer không được tin. Không được coi header identity là đáng tin chỉ vì request có vẻ đến từ mạng nội bộ.
+The origin must reject requests whose identity assertions are missing, have wrong issuer/audience, are expired, or arrive from untrusted peers. Never treat identity headers as trustworthy simply because a request appears to come from the internal network.
 
-### 4.3. Audience và delegation
+### 4.3. Audience and delegation
 
-Token dành cho gateway không nhất thiết dành cho origin. Nếu origin nhận access token, token cần có audience phù hợp với API đó. Không dùng ID token làm access token và không chuyển tiếp token tới service không nằm trong audience.
+A token meant for the gateway is not necessarily valid for the origin. If the origin receives an access token, the token must carry an audience appropriate for that API. Never use ID tokens as access tokens and never forward tokens to services outside the intended audience.
 
-Nếu gateway gọi origin thay mặt user, origin cần biết caller trực tiếp là workload gateway và user context đã được ủy quyền. Có thể dùng token exchange hoặc assertion theo hợp đồng. Không truyền một `userId` tự khai báo rồi coi đó là delegation.
+If the gateway calls the origin on a user's behalf, the origin must know the direct caller is the gateway workload and that the user context was authorized. Use token exchange or contractual assertions. Never pass a self-declared `userId` and treat it as delegation.
 
-## 5. Authorization phải được thực thi ở origin
+## 5. Authorization must be enforced at the origin
 
-Gateway có thể kiểm tra scope chung như `accounts.read`, nhưng thường không biết quan hệ giữa principal và account cụ thể. Origin cần kiểm tra quyền trên object, function và field dựa trên dữ liệu nghiệp vụ.
+The gateway can verify broad scopes like `accounts.read`, but usually does not know the relationship between a principal and a specific account. The origin must enforce object-, function-, and field-level permissions based on business data.
 
-Ví dụ:
+Example:
 
 ```pseudo
 principal = verifiedPrincipal(request)
@@ -186,194 +186,194 @@ if not authorization.can(principal, "account:read", account):
 return accountResponseFor(principal, account)
 ```
 
-Không được giả định request đã qua gateway nghĩa là user đã được phép đọc mọi object. Gateway xác minh danh tính hoặc scope ở mức tổng quát; origin quyết định quyền cụ thể và kiểm tra trạng thái nghiệp vụ.
+Do not assume that passing through the gateway means a user is authorized to read every object. The gateway checks identity or coarse scopes; the origin determines specific permissions and checks business state.
 
 ### 5.1. Function-level authorization
 
-Một route như `/api/admin/users/{id}/disable` cần permission cụ thể như `user:disable`. Không được dựa vào việc gateway chỉ công bố route cho một nhóm client hoặc ẩn menu admin ở UI. Origin cần kiểm tra permission trước side effect.
+A route like `/api/admin/users/{id}/disable` requires a specific permission such as `user:disable`. Never rely on the gateway exposing the route only to certain clients or the UI hiding admin menus. The origin must verify permissions before executing side effects.
 
 ### 5.2. Object-level authorization
 
-Origin phải ràng buộc ID với tenant/owner/relationship. Nếu gateway lọc query parameter `tenantId` nhưng origin tin body hoặc route param khác, request có thể vượt phạm vi. Principal và tenant phải đến từ context đã xác minh; object relationship phải được kiểm tra trong service/data layer.
+The origin must bind IDs to tenant, owner, and relationships. If the gateway filters a `tenantId` query parameter while the origin trusts a body field or another route parameter, requests can escape scope. Principal and tenant must come from the verified context; object relationships must be checked in the service/data layer.
 
 ### 5.3. Property-level authorization
 
-Gateway thường không hiểu field-level permission của response. Origin cần dùng DTO/allowlist và lọc field nhạy cảm trước khi trả dữ liệu. Không serialize raw entity chỉ vì gateway đã xác thực user.
+Gateways generally do not understand response field-level permissions. The origin must use DTOs/allowlists and filter sensitive fields before returning data. Never serialize raw entities merely because the gateway authenticated the user.
 
-## 6. Chuẩn hóa URL, path và HTTP method nhất quán
+## 6. Consistent URL, path, and HTTP method normalization
 
-Một request có thể được diễn giải khác nhau ở gateway và origin nếu hai bên decode hoặc normalize path khác nhau. Đây là nguồn của route bypass, access control mismatch và đôi khi là request smuggling ở tầng HTTP.
+A request can be interpreted differently by the gateway and origin if they decode or normalize paths differently. This is a source of route bypasses, access control mismatches, and sometimes HTTP request smuggling.
 
-Các dạng cần kiểm tra:
+Patterns to test:
 
-- Dấu `/` kép: `/api//admin`.
-- Dot segment: `/api/public/../admin`.
-- Percent encoding: `%2f`, `%2e`, `%252f` hoặc ký tự encoded nhiều lần.
-- Backslash `\` trong môi trường/framework có cách xử lý khác nhau.
-- Chữ hoa/chữ thường và trailing slash.
-- Semicolon/path parameter hoặc matrix parameter.
-- Unicode normalization và IDN nếu route có thành phần Unicode.
-- Duplicate slash, encoded null byte hoặc ký tự điều khiển bị proxy/framework từ chối khác nhau.
+- Double slashes: `/api//admin`.
+- Dot segments: `/api/public/../admin`.
+- Percent encoding: `%2f`, `%2e`, `%252f`, or multi-encoded characters.
+- Backslashes `\` across environments/frameworks with different handling.
+- Case sensitivity and trailing slashes.
+- Semicolons/path parameters or matrix parameters.
+- Unicode normalization and IDN when routes contain Unicode components.
+- Duplicate slashes, encoded null bytes, or control characters rejected differently by proxies and frameworks.
 
-Ví dụ, gateway có thể kiểm tra raw path `/api/public/%2e%2e/admin` như một route public, nhưng origin decode rồi normalize thành `/api/admin`. Khi đó policy đã được áp dụng trên một route khác với route thực thi.
+For instance, the gateway may evaluate the raw path `/api/public/%2e%2e/admin` as a public route, while the origin decodes and normalizes it to `/api/admin`. Policy was then evaluated on a different route than the one executed.
 
-### 6.1. Một quy tắc canonicalization
+### 6.1. A single canonicalization rule
 
-Hệ thống nên thống nhất:
+The system should agree on:
 
-1. Lớp nào chịu trách nhiệm parse request target và decode path.
-2. Những dạng encoding nào được chấp nhận hoặc từ chối.
-3. Thứ tự decode, normalize dot segment và route matching.
-4. Path được dùng cho authorization, logging, cache key và routing có giống nhau không.
-5. Request mơ hồ hoặc không chuẩn có bị từ chối sớm không.
+1. Which layer is responsible for parsing the request target and decoding the path.
+2. Which encoding forms are accepted or rejected.
+3. The order of decoding, dot-segment normalization, and route matching.
+4. Whether the path used for authorization, logging, cache keys, and routing is identical.
+5. Whether ambiguous or malformed requests are rejected early.
 
-Không nên decode nhiều lần ở nhiều lớp. Một lựa chọn an toàn thường là từ chối path có encoding không hợp lệ hoặc mơ hồ, sau đó dùng một canonical path duy nhất cho routing và policy. Cần kiểm thử theo hành vi thực tế của proxy và framework đang dùng.
+Do not decode multiple times across layers. A safe approach is often to reject paths with invalid or ambiguous encodings, then pass a single canonical path for routing and policy evaluation. Test according to the actual behavior of your proxy and framework.
 
-### 6.2. HTTP method và method override
+### 6.2. HTTP methods and method override
 
-Gateway và origin phải thống nhất method được hỗ trợ. Kiểm tra cả `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` và method tùy chỉnh nếu có. Không mặc định rằng chỉ `POST` gây side effect.
+The gateway and origin must agree on supported methods. Check `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, and any custom methods. Never assume only `POST` causes side effects.
 
-Một số framework hỗ trợ method override qua query parameter hoặc header như `X-HTTP-Method-Override`. Nếu gateway không xét override nhưng origin có, caller có thể biến request được gateway cho phép thành action khác. Hãy tắt method override nếu không cần; nếu cần, chuẩn hóa trước khi authorization và chỉ chấp nhận nguồn override đã định nghĩa.
+Some frameworks support method overrides via query parameters or headers such as `X-HTTP-Method-Override`. If the gateway ignores overrides while the origin honors them, callers can turn a gateway-permitted request into a different action. Disable method override if unused; if needed, normalize before authorization and accept overrides only from defined sources.
 
-### 6.3. Route rewrite và alias
+### 6.3. Route rewrites and aliases
 
-Gateway có thể rewrite `/v1/users` thành `/internal/user-service/users`. Policy phải được gắn với route/action thực tế, không chỉ path public. Cần kiểm tra mọi alias, API version cũ và route nội bộ để tránh một endpoint được bảo vệ còn endpoint khác thực hiện cùng chức năng nhưng thiếu rule.
+The gateway may rewrite `/v1/users` to `/internal/user-service/users`. Policies must attach to the actual route/action, not just the public path. Inspect every alias, legacy API version, and internal route so one endpoint is not protected while another performing the same function lacks rules.
 
-## 7. Request smuggling và khác biệt parser giữa các lớp
+## 7. Request smuggling and parser discrepancies across layers
 
-HTTP request smuggling có thể xảy ra khi proxy/gateway và origin không thống nhất cách xác định ranh giới request. Một lớp có thể dùng `Content-Length`, lớp khác xử lý `Transfer-Encoding` hoặc HTTP/2-to-HTTP/1 translation khác nhau. Kẻ tấn công có thể khiến một phần request bị hiểu là request tiếp theo hoặc được chuyển tới backend khác với policy ban đầu.
+HTTP request smuggling can occur when the proxy/gateway and origin disagree on request boundaries. One layer may use `Content-Length`, another may process `Transfer-Encoding`, or HTTP/2-to-HTTP/1 translation may differ. Attackers can make part of a request be parsed as the next request or routed to a backend under a different policy.
 
-Các điểm cần quản lý:
+Areas to control:
 
-- Từ chối request có framing mơ hồ hoặc header framing xung đột.
-- Chuẩn hóa và kiểm tra `Content-Length`/`Transfer-Encoding` theo parser chuẩn.
-- Cập nhật proxy, gateway và server để xử lý các biến thể request smuggling đã biết.
-- Cẩn trọng khi chuyển HTTP/2 sang HTTP/1.1; kiểm tra cách gateway tạo request backend.
-- Không cho phép duplicate header nhạy cảm được diễn giải khác nhau giữa các hop.
-- Kiểm thử connection reuse, keep-alive, pipelining và backend pool theo cấu hình thực tế.
+- Reject requests with ambiguous framing or conflicting framing headers.
+- Normalize and validate `Content-Length`/`Transfer-Encoding` with compliant parsers.
+- Keep proxies, gateways, and servers updated against known request smuggling variants.
+- Exercise care when translating HTTP/2 to HTTP/1.1; verify how the gateway constructs backend requests.
+- Reject duplicate sensitive headers that could be interpreted differently across hops.
+- Test connection reuse, keep-alive, pipelining, and backend pools under actual configurations.
 
-Không nên tự viết parser HTTP hoặc dùng regex để xác định request boundary. Hãy dùng implementation được cập nhật và cấu hình proxy/backend theo khuyến nghị của nhà cung cấp. Request không hợp lệ cần bị từ chối ở lớp đầu tiên trước khi được chuyển tiếp.
+Do not hand-roll HTTP parsers or use regexes to determine request boundaries. Use up-to-date implementations and configure proxies/backends according to vendor guidance. Invalid requests must be rejected at the first layer before forwarding.
 
-## 8. Header, Host, Forwarded và trust boundary
+## 8. Headers, Host, Forwarded, and trust boundaries
 
-Proxy thường thêm các header như `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto` hoặc `X-Forwarded-Host`. Origin có thể dùng chúng để tạo absolute URL, xác định IP client, redirect hoặc áp policy. Nếu origin tin header do client tự gửi, attacker có thể giả mạo nguồn hoặc scheme.
+Proxies often add headers such as `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, or `X-Forwarded-Host`. Origins may use them to construct absolute URLs, identify client IPs, issue redirects, or enforce policies. If the origin trusts client-supplied headers, attackers can spoof source or scheme.
 
 ### 8.1. Forwarded headers
 
-Gateway cần xóa hoặc ghi đè các forwarded header đến từ client theo một quy tắc rõ ràng. Origin chỉ nên tin header được thêm bởi proxy trong trust list đã cấu hình. Nếu có nhiều proxy, phải xác định chính xác số hop và cách parse chuỗi `X-Forwarded-For`/`Forwarded`.
+The gateway must strip or overwrite client-supplied forwarded headers under a clear rule. The origin should trust headers only when added by proxies in a configured trust list. Across multiple proxies, determine the exact hop count and how `X-Forwarded-For`/`Forwarded` chains are parsed.
 
-Không lấy phần tử đầu hoặc cuối một cách tùy tiện. Khi request có thể đi qua CDN, load balancer và gateway, mỗi lớp có thể thêm địa chỉ khác nhau. Hãy dùng danh sách proxy tin cậy và thuật toán parse theo topology.
+Do not arbitrarily pick the first or last element. When requests traverse a CDN, load balancer, and gateway, each layer may append different addresses. Use a trusted proxy list and a parsing algorithm matched to the topology.
 
-### 8.2. Host và scheme
+### 8.2. Host and scheme
 
-Host header có thể ảnh hưởng absolute URL, password reset link, OAuth redirect hoặc tenant routing. Gateway và origin cần allowlist hostname hợp lệ, đồng thời xác minh TLS SNI/certificate theo cấu hình. Không dùng Host tùy ý để tạo URL gửi email hoặc redirect.
+The `Host` header can influence absolute URLs, password reset links, OAuth redirects, or tenant routing. Both gateway and origin must allowlist valid hostnames and verify TLS SNI/certificates per configuration. Never use an arbitrary `Host` header to generate emailed URLs or redirects.
 
-`X-Forwarded-Proto: https` chỉ đáng tin khi được proxy tin cậy ghi đè và origin chỉ nhận traffic từ proxy đó. Nếu client có thể tự gửi header này, origin có thể nghĩ request HTTP không an toàn là HTTPS và tạo cookie/redirect sai.
+`X-Forwarded-Proto: https` is trustworthy only when overwritten by a trusted proxy and the origin accepts traffic solely from that proxy. If clients can send this header themselves, the origin may mistake insecure HTTP requests for HTTPS and issue improper cookies or redirects.
 
-### 8.3. IP allowlist
+### 8.3. IP allowlists
 
-IP allowlist ở gateway không đủ nếu origin public hoặc có ingress khác. Nếu origin dùng IP để nhận diện gateway, cần giới hạn network path và kết hợp mTLS/workload identity. IP có thể thay đổi khi autoscaling hoặc qua NAT; quản lý allowlist bằng cơ chế tự động, có owner và kiểm thử sau mỗi thay đổi hạ tầng.
+An IP allowlist at the gateway is insufficient if the origin is public or has other ingresses. If the origin uses IP addresses to identify the gateway, restrict network paths and combine with mTLS/workload identity. IPs can change during autoscaling or NAT; manage allowlists with automated mechanisms, assign owners, and test after infrastructure changes.
 
-## 9. TLS và mTLS giữa gateway với origin
+## 9. TLS and mTLS between gateway and origin
 
-Kết thúc TLS tại edge giúp quản lý certificate tập trung, nhưng đoạn từ gateway tới origin vẫn là một trust boundary. Nếu traffic đi qua mạng dùng chung hoặc có workload không tin cậy, HTTP nội bộ có thể bị nghe lén hoặc giả mạo.
+Terminating TLS at the edge centralizes certificate management, yet the segment from gateway to origin remains a trust boundary. If traffic crosses a shared network or hosts untrusted workloads, internal HTTP traffic can be eavesdropped on or spoofed.
 
-Các lựa chọn:
+Options:
 
-- TLS từ gateway tới origin với certificate server được xác minh đúng hostname/SAN.
-- mTLS để origin xác minh workload gateway và gateway xác minh origin.
-- Service mesh tự động cấp/rotate workload certificate và áp policy kết nối.
-- Network segmentation bổ sung để chỉ workload cần thiết có thể kết nối.
+- TLS from gateway to origin with server certificates verified for hostname/SAN.
+- mTLS so the origin verifies the gateway workload and the gateway verifies the origin.
+- Service mesh automatically issuing/rotating workload certificates and enforcing connection policies.
+- Additional network segmentation so only required workloads can connect.
 
-Nếu dùng mTLS, origin không nên cho phép mọi certificate nội bộ truy cập mọi route. Certificate xác thực workload; authorization policy vẫn phải giới hạn action/resource. Cần tách trust domain giữa dev/staging/production và xoay certificate an toàn.
+When using mTLS, the origin must not allow every internal certificate to call every route. Certificates authenticate workloads; authorization policies must still restrict actions and resources. Separate trust domains across dev/staging/production and rotate certificates safely.
 
-Không tắt certificate verification để “sửa lỗi kết nối nội bộ”. Không dùng `verify=false`, trust-all manager hoặc bỏ qua hostname verification. Nếu certificate lỗi, sửa trust chain, SAN, SNI và rotation.
+Never disable certificate verification to “fix internal connection errors.” Never use `verify=false`, trust-all managers, or skip hostname verification. If certificates fail, fix the trust chain, SAN, SNI, and rotation.
 
-## 10. Rate limit, quota và giới hạn tài nguyên ở cả hai lớp
+## 10. Rate limits, quotas, and resource limits at both layers
 
-Gateway là nơi phù hợp để chặn burst sớm, áp quota theo API key/client/tenant và bảo vệ service khỏi traffic quá mức. Tuy nhiên, origin vẫn cần giới hạn chi phí thực thi vì:
+The gateway is well suited for blocking bursts early, enforcing quotas per API key/client/tenant, and shielding services from excessive traffic. However, the origin still needs execution-cost limits because:
 
-- Có đường gọi nội bộ hoặc direct origin không qua gateway.
-- Một request hợp lệ vẫn có thể gây query nặng, batch lớn hoặc response rất lớn.
-- Gateway chỉ nhìn thấy request count, không nhất thiết biết chi phí database hoặc business action.
-- Một client hợp lệ bị chiếm quyền có thể nằm trong quota chung.
+- Internal or direct origin paths may bypass the gateway.
+- A single valid request can still trigger expensive queries, huge batches, or massive responses.
+- The gateway sees only request counts, not necessarily database cost or business actions.
+- A compromised legitimate client may operate within shared quotas.
 
-### 10.1. Chia trách nhiệm
+### 10.1. Dividing responsibilities
 
-| Kiểm soát | Gateway | Origin |
+| Control | Gateway | Origin |
 |---|---|---|
-| Rate limit theo IP/client/API key | Có thể áp dụng ở edge | Có thể bổ sung theo principal/tenant/action |
-| Quota theo tenant/hợp đồng | Thích hợp cho quota tổng | Kiểm tra quota nghiệp vụ và usage thực tế |
-| Body size | Giới hạn sớm | Kiểm tra lại giới hạn parser/domain cần thiết |
-| Page size/batch size | Có thể áp dụng default | Bắt buộc validate theo nghiệp vụ và resource cost |
-| Concurrency/queue | Giới hạn upstream/connection | Giới hạn worker, DB pool và operation |
-| Timeout | Timeout kết nối/response giữa các hop | Deadline cho DB và downstream calls |
+| Rate limit by IP/client/API key | Can be enforced at edge | Can supplement by principal/tenant/action |
+| Quota by tenant/contract | Suitable for aggregate quotas | Checks business quotas and actual usage |
+| Body size | Enforced early | Re-checks parser/domain limits as needed |
+| Page size/batch size | Can apply defaults | Must validate against business rules and resource cost |
+| Concurrency/queue | Limits upstream/connections | Limits workers, DB pools, and operations |
+| Timeouts | Connection/response timeouts across hops | Deadlines for DB and downstream calls |
 
-Không nên giả định giới hạn tại gateway tự động có hiệu lực trên origin. Hãy kiểm thử bằng cách gọi từng ingress và xác minh cùng một policy được áp dụng hoặc origin có lớp bảo vệ tương đương.
+Do not assume gateway limits automatically protect the origin. Test each ingress and verify that the same policy applies or the origin maintains equivalent safeguards.
 
-### 10.2. Retry và idempotency
+### 10.2. Retries and idempotency
 
-Gateway hoặc client có thể retry request khi timeout. Nếu origin xử lý giao dịch không idempotent, retry có thể tạo thanh toán hoặc đơn hàng trùng. Cần xác định lớp nào retry, giới hạn số lần, dùng exponential backoff có jitter và yêu cầu idempotency key cho action phù hợp.
+The gateway or client may retry requests on timeout. If the origin processes non-idempotent transactions, retries can create duplicate payments or orders. Define which layer retries, cap retry attempts, use exponential backoff with jitter, and require idempotency keys for applicable actions.
 
-Gateway không nên retry mọi `POST` chỉ vì upstream timeout; origin có thể đã commit side effect nhưng response bị mất. Origin cần lưu trạng thái idempotency và trả lại kết quả nhất quán.
+The gateway should not blindly retry every `POST` just because an upstream timed out; the origin may have already committed side effects while the response was lost. The origin must persist idempotency state and return consistent results.
 
-## 11. Body size, content type, timeout và decompression
+## 11. Body size, content type, timeouts, and decompression
 
-Gateway và origin cần thống nhất giới hạn request body, header size, multipart upload, content type và timeout. Nếu gateway cho body 1 MB nhưng origin cho 100 MB, direct ingress có thể trở thành đường resource exhaustion. Nếu gateway giới hạn compressed size nhưng origin giải nén không giới hạn, một payload nhỏ có thể tạo ra dữ liệu rất lớn.
+The gateway and origin must align on request body limits, header limits, multipart uploads, content types, and timeouts. If the gateway caps bodies at 1 MB while the origin allows 100 MB, a direct ingress becomes a resource exhaustion path. If the gateway limits compressed size while the origin decompresses without bounds, a small payload can expand into massive data.
 
-Các kiểm soát:
+Controls:
 
-- Giới hạn cả compressed và decompressed body size.
-- Giới hạn số lượng header, độ dài header và số phần multipart.
-- Kiểm tra `Content-Type` và định dạng thực tế tại origin; không chỉ tin extension hoặc header.
-- Đặt timeout đọc request, xử lý ứng dụng và downstream dependency.
-- Có giới hạn cho upload, streaming và request chưa hoàn tất.
-- Không để proxy và origin có timeout mâu thuẫn khiến request bị treo hoặc client retry lặp.
+- Limit both compressed and decompressed body sizes.
+- Limit header count, header length, and multipart part count.
+- Validate `Content-Type` and actual format at the origin; do not trust extensions or headers alone.
+- Set timeouts for reading requests, application processing, and downstream dependencies.
+- Bound uploads, streaming, and incomplete requests.
+- Avoid conflicting proxy and origin timeouts that leave requests hanging or trigger retry loops.
 
-Gateway có thể từ chối sớm request vượt giới hạn; origin vẫn cần validate cấu trúc và domain input. Một request dưới giới hạn byte vẫn có thể chứa JSON lồng quá sâu, số phần tử quá lớn hoặc biểu thức truy vấn tốn tài nguyên.
+The gateway can reject oversized requests early; the origin must still validate structure and domain inputs. A request under the byte limit can still contain deeply nested JSON, excessive array elements, or costly query expressions.
 
-## 12. WAF, CORS và security headers không thay thế origin authorization
+## 12. WAF, CORS, and security headers do not replace origin authorization
 
-WAF có thể phát hiện mẫu tấn công phổ biến như payload injection, scanner hoặc request bất thường. Nhưng WAF không hiểu đầy đủ quyền trên từng object và business flow. False positive có thể chặn request hợp lệ; false negative có thể bỏ lọt payload mới hoặc cách mã hóa khác.
+A WAF can detect common attack patterns such as injection payloads, scanners, or anomalous requests. However, a WAF does not fully understand per-object permissions and business flows. False positives can block legitimate requests; false negatives can miss novel payloads or alternative encodings.
 
-CORS là cơ chế trình duyệt kiểm soát JavaScript từ origin nào được đọc response. Nó không ngăn `curl`, mobile app hoặc server-to-server client gọi API. Không dùng CORS allowlist làm authorization.
+CORS is a browser mechanism controlling which origins' JavaScript can read responses. It does not prevent `curl`, mobile apps, or server-to-server clients from calling the API. Never use a CORS allowlist as authorization.
 
-Security headers như HSTS, CSP, `X-Content-Type-Options` và `Referrer-Policy` có vai trò riêng trong browser security. Chúng không chứng minh user có quyền truy cập object hoặc action ở origin API.
+Security headers like HSTS, CSP, `X-Content-Type-Options`, and `Referrer-Policy` serve specific roles in browser security. They do not prove a user has permission to access an object or action on the origin API.
 
-Gateway có thể thêm security header, nhưng origin và các endpoint phục vụ qua ingress khác cũng cần cấu hình phù hợp. Tránh thêm header trùng hoặc giá trị mâu thuẫn ở nhiều lớp; xác định một nơi sở hữu header và kiểm tra response cuối cùng.
+The gateway can inject security headers, but the origin and endpoints served through other ingresses must also be configured properly. Avoid adding duplicate headers or conflicting values across layers; designate a single header owner and inspect the final response.
 
-## 13. Cache policy phải phù hợp với danh tính và response
+## 13. Cache policies must align with identity and responses
 
-Gateway/CDN có thể cache response để giảm tải. Nếu response phụ thuộc principal, tenant, role hoặc object permission, cache key chỉ dựa trên URL có thể trả dữ liệu của user này cho user khác.
+Gateways/CDNs can cache responses to reduce load. If a response depends on principal, tenant, role, or object permissions, caching strictly by URL can serve one user's data to another.
 
-Ví dụ:
+Example:
 
-1. Alice gọi `GET /api/profile` và nhận dữ liệu cá nhân.
-2. Gateway cache response theo URL.
-3. Bob gọi cùng URL và nhận response của Alice mà không chạy origin authorization.
+1. Alice calls `GET /api/profile` and receives her personal data.
+2. The gateway caches the response by URL.
+3. Bob calls the same URL and receives Alice's response without running origin authorization.
 
-Với response riêng tư, dùng `Cache-Control: private` hoặc `no-store` tùy yêu cầu. Nếu cần cache tại gateway, key phải bao gồm mọi dimension ảnh hưởng representation và quyền; điều này cần được thiết kế cẩn thận vì token/role có thể thay đổi. Invalidate cache khi quyền hoặc dữ liệu thay đổi.
+For private responses, use `Cache-Control: private` or `no-store` as required. If caching at the gateway is needed, the cache key must include every dimension affecting representation and authorization; this requires careful design because tokens/roles can change. Invalidate caches when permissions or data change.
 
-Không cache response lỗi xác thực/authorization hoặc response chứa `Set-Cookie` theo cách có thể chia sẻ giữa người dùng. Kiểm thử cả `GET`, `HEAD`, `304 Not Modified`, ETag, `Vary`, CDN và cache của origin. `Vary: Authorization` không thay thế việc xác minh cấu hình cache thực tế.
+Do not cache authentication/authorization error responses or responses containing `Set-Cookie` in a way shareable across users. Test `GET`, `HEAD`, `ETag`, `304 Not Modified`, `Vary`, CDNs, and origin caches. `Vary: Authorization` does not replace verifying actual cache behavior.
 
-## 14. Error handling và thông tin lộ ra ở từng lớp
+## 14. Error handling and information exposure at each layer
 
-Gateway có thể trả lỗi JSON chuẩn, trong khi origin trả stack trace hoặc trang debug khi bị gọi trực tiếp. Điều này tạo ra khác biệt vừa gây khó hiểu cho client vừa có thể lộ framework, đường dẫn file, SQL hoặc internal hostname.
+The gateway might return standardized JSON errors while the origin returns stack traces or debug pages when reached directly. This creates inconsistencies that confuse clients and can leak frameworks, file paths, SQL, or internal hostnames.
 
-Hãy thống nhất:
+Align on:
 
-- Status code và error schema công khai.
-- Request ID/correlation ID để hỗ trợ điều tra.
-- Thông báo lỗi không chứa stack trace, token, secret hoặc dữ liệu nội bộ.
-- Chi tiết kỹ thuật được giữ trong log nội bộ có kiểm soát.
-- Cách xử lý lỗi khi gateway không kết nối được origin.
-- Không để default error page hoặc debug endpoint public.
+- Public status codes and error schemas.
+- Request IDs / correlation IDs to aid investigation.
+- Error messages free of stack traces, tokens, secrets, or internal data.
+- Keeping technical details inside access-controlled internal logs.
+- Error handling when the gateway cannot reach the origin.
+- Ensuring default error pages and debug endpoints are never public.
 
-Không nên biến mọi lỗi thành `200 OK` hoặc trả response giả thành công. Client cần phân biệt lỗi authentication, authorization, validation, rate limit và dependency failure để xử lý đúng.
+Do not turn every error into `200 OK` or return fake success responses. Clients need to distinguish authentication, authorization, validation, rate-limit, and dependency-failure errors to handle them properly.
 
-## 15. Ví dụ policy phân chia giữa gateway và origin
+## 15. Example policy split between gateway and origin
 
-Một policy minh họa cho API quản lý account:
+An illustrative policy for an account management API:
 
 ```yaml
 gateway:
@@ -411,11 +411,11 @@ origin:
     concurrentExportsPerTenant: 2
 ```
 
-Đây là ví dụ mô tả, không phải schema chuẩn của gateway hoặc framework. Các giá trị cần được hiệu chỉnh theo SLO, năng lực hệ thống và hợp đồng client. Điểm quan trọng là gateway và origin có trách nhiệm bổ sung cho nhau, cùng xác định identity và route/action.
+This is a conceptual example, not a standard schema for any specific gateway or framework. Values must be tuned to SLOs, system capacity, and client contracts. The key point is that gateway and origin have complementary responsibilities and agree on identity and route/action semantics.
 
-### 15.1. Không chỉ tin vào cấu hình gateway
+### 15.1. Do not rely solely on gateway configuration
 
-Origin có thể kiểm tra:
+The origin can verify:
 
 ```pseudo
 if request.peer is not trustedGatewayWorkload:
@@ -435,61 +435,61 @@ validateRequestAndBusinessLimits(request)
 executeBusinessOperation()
 ```
 
-Origin không nên tự tin vào một `X-Authenticated-Role` hoặc `X-Forwarded-User` chỉ vì header xuất hiện. `verifyTrustedIdentityAssertion` cần kiểm tra nguồn gửi, chữ ký/issuer/audience/time hoặc token theo kiến trúc.
+The origin should not blindly trust `X-Authenticated-Role` or `X-Forwarded-User` simply because the header is present. `verifyTrustedIdentityAssertion` must verify the sender, signature/issuer/audience/timestamps, or token per architecture.
 
-## 16. Quản lý cấu hình và ngăn policy drift
+## 16. Configuration management and preventing policy drift
 
-Policy không đồng nhất thường phát sinh khi gateway và origin được triển khai bởi nhóm khác nhau, cấu hình lưu ở nhiều nơi hoặc route mới không được cập nhật vào mọi lớp.
+Policy inconsistency often arises when gateway and origin are deployed by different teams, configurations live in scattered places, or new routes are not updated across all layers.
 
-Các thực hành hữu ích:
+Helpful practices:
 
-- Quản lý route, method, auth policy, quota và body limit bằng configuration as code.
-- Định nghĩa owner cho từng API/route và nơi lưu source of truth.
-- Dùng template/module dùng chung cho gateway và service bootstrap, nhưng cho phép policy nghiệp vụ riêng ở origin.
-- Review thay đổi route, method, audience, header trust và ingress như thay đổi bảo mật.
-- Version hóa policy và ghi lại ai thay đổi, lý do, thời điểm.
-- Dùng canary hoặc staged rollout khi thay đổi gateway/mesh policy.
-- Phát hiện drift giữa cấu hình mong muốn và cấu hình đang chạy.
-- Xóa endpoint, listener, DNS và ingress cũ khi migration hoàn tất.
+- Manage routes, methods, auth policies, quotas, and body limits as configuration as code.
+- Define an owner and source of truth for each API/route.
+- Use shared templates/modules for gateway and service bootstrapping while allowing origin-specific business policies.
+- Review changes to routes, methods, audiences, header trust, and ingresses as security changes.
+- Version policies and record who changed what, why, and when.
+- Use canary or staged rollouts when changing gateway/mesh policies.
+- Detect drift between desired configuration and running configuration.
+- Remove legacy endpoints, listeners, DNS records, and ingresses once migrations finish.
 
-Không nên sao chép một file policy chung sang nhiều service rồi để mỗi nơi tự sửa không kiểm soát. Có thể dùng policy bundle hoặc generated config, nhưng phải có test xác minh output của từng gateway/origin.
+Do not copy a shared policy file across services and let each one modify it uncontrolled. Policy bundles or generated configs can help, provided tests verify the outputs of each gateway/origin.
 
-### 16.1. Kiểm tra policy khi build và deploy
+### 16.1. Checking policies at build and deploy time
 
-CI/CD có thể kiểm tra:
+CI/CD can verify:
 
-- Mọi route public có authentication requirement rõ ràng, trừ endpoint public đã được phê duyệt.
-- Mọi action nhạy cảm có authorization rule ở origin.
-- Không có ingress public ngoài gateway dự kiến.
-- Không có default allow hoặc wildcard route quá rộng.
-- Body, header, timeout, retry và cache policy nằm trong giới hạn được phê duyệt.
-- Hostname, issuer, audience, trust bundle và mTLS profile khớp môi trường.
-- Cấu hình production không bật debug hoặc trust-all certificate.
+- Every public route has explicit authentication requirements, except approved public endpoints.
+- Every sensitive action has an origin authorization rule.
+- No public ingress exists outside the intended gateway.
+- No default allow or overly broad wildcard routes exist.
+- Body, header, timeout, retry, and cache policies remain within approved bounds.
+- Hostnames, issuers, audiences, trust bundles, and mTLS profiles match the environment.
+- Production configurations do not enable debug mode or trust-all certificates.
 
-Static check không thay thế integration test. Cần kiểm thử traffic thật qua các hop để xác minh proxy rewrite, header stripping và route matching.
+Static checks do not replace integration tests. Test real traffic across hops to verify proxy rewrites, header stripping, and route matching.
 
-## 17. Kiểm thử tính nhất quán gateway-origin
+## 17. Testing gateway-origin consistency
 
-Kiểm thử cần so sánh cùng request qua public gateway và đường gọi origin được kiểm soát trong môi trường test. Không mở origin public chỉ để thử; có thể dùng network test runner trong private environment.
+Tests should compare the same request sent through the public gateway and a controlled origin call path in a test environment. Never open the origin publicly just to test; use a network test runner inside the private environment.
 
-### 17.1. Ma trận test cơ bản
+### 17.1. Basic test matrix
 
-| Tình huống | Qua gateway | Gọi origin trực tiếp trong test | Kết quả mong đợi |
+| Scenario | Through gateway | Direct origin call in test | Expected result |
 |---|---|---|---|
-| Không có credential | Bị từ chối theo policy | Không thể kết nối hoặc bị từ chối | Không có đường bypass |
-| Token sai issuer/audience/expired | Bị từ chối | Origin cũng không tin assertion/token sai | Không thực thi action |
-| Header `X-Role: ADMIN` giả | Bị bỏ qua | Origin từ chối assertion không tin cậy | Không nâng quyền |
-| User hợp lệ nhưng sai tenant/object | Origin từ chối object | Origin vẫn từ chối | Không có BOLA |
-| Method không được hỗ trợ | Gateway từ chối | Origin từ chối | Không có method bypass |
-| Encoded path/dot segment/duplicate slash | Cùng canonicalization hoặc từ chối | Origin không route sang endpoint nhạy cảm | Không có path confusion |
-| Body vượt giới hạn | Bị giới hạn ở edge | Origin cũng giới hạn | Không có resource bypass |
-| Request smuggling/framing mơ hồ | Bị từ chối ở proxy | Không có parser disagreement | Không tạo request backend ngoài ý muốn |
-| Response riêng tư được cache | Cache không chia sẻ sai | Origin trả theo principal | Không rò rỉ cross-user |
-| Origin ingress không qua gateway | Không áp dụng | Network/mTLS policy chặn | Không thể bypass edge |
+| Missing credentials | Rejected per policy | Unreachable or rejected | No bypass path |
+| Wrong issuer/audience/expired token | Rejected | Origin also rejects invalid assertion/token | Action not executed |
+| Forged `X-Role: ADMIN` header | Ignored | Origin rejects untrusted assertion | No privilege escalation |
+| Valid user, wrong tenant/object | Origin denies object | Origin still denies | No BOLA |
+| Unsupported method | Gateway rejects | Origin rejects | No method bypass |
+| Encoded path/dot segment/duplicate slash | Same canonicalization or rejected | Origin does not route to sensitive endpoint | No path confusion |
+| Oversized body | Capped at edge | Origin also caps | No resource bypass |
+| Request smuggling/ambiguous framing | Rejected at proxy | No parser disagreement | No unintended backend requests |
+| Private response cached | Cache not mis-shared | Origin responds per principal | No cross-user leak |
+| Origin ingress bypassing gateway | N/A | Blocked by network/mTLS policy | Cannot bypass edge |
 
-### 17.2. Kiểm thử route normalization
+### 17.2. Testing route normalization
 
-Tạo test cho path gốc và các biến thể encoding, ví dụ:
+Write tests for the canonical path and encoding variants, such as:
 
 ```text
 /api/accounts/acc-17
@@ -500,91 +500,91 @@ Tạo test cho path gốc và các biến thể encoding, ví dụ:
 /api/accounts%252fadmin
 ```
 
-Kết quả cần được định nghĩa theo framework/proxy thực tế. Có thể từ chối các dạng không chuẩn thay vì cố gắng hỗ trợ. Điều quan trọng là gateway không được kiểm tra một route trong khi origin thực thi route khác.
+Expected behavior must align with your actual framework and proxy. Rejecting non-canonical forms is often preferable to trying to support them. What matters is that the gateway never inspects one route while the origin executes another.
 
-### 17.3. Kiểm thử header spoofing và TLS
+### 17.3. Testing header spoofing and TLS
 
-- Gửi `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto` giả từ client.
-- Gửi identity header như `X-User-Id`, `X-Role` hoặc `X-Authenticated-Subject` giả.
-- Kết nối tới origin bằng certificate không được tin, certificate sai SAN hoặc không có client certificate khi mTLS bắt buộc.
-- Thử gọi origin qua IPv4, IPv6, hostname cũ và ingress nội bộ.
-- Xác minh origin chỉ tin proxy/workload đúng và không chấp nhận request trực tiếp ngoài policy.
+- Send forged `X-Forwarded-For`, `X-Forwarded-Host`, and `X-Forwarded-Proto` headers from clients.
+- Send forged identity headers such as `X-User-Id`, `X-Role`, or `X-Authenticated-Subject`.
+- Connect to the origin with an untrusted certificate, wrong-SAN certificate, or without a client certificate when mTLS is mandatory.
+- Probe the origin via IPv4, IPv6, old hostnames, and internal ingresses.
+- Verify the origin trusts only authorized proxies/workloads and rejects direct requests outside policy.
 
-### 17.4. Kiểm thử cache và retry
+### 17.4. Testing caching and retries
 
-- Làm nóng cache bằng user có quyền cao rồi gọi bằng user quyền thấp.
-- Thử `GET`/`HEAD`, ETag và `304` để kiểm tra cache representation.
-- Làm timeout sau khi origin commit để kiểm tra gateway retry không tạo giao dịch trùng.
-- Kiểm tra `Retry-After`, rate limit và quota có nhất quán giữa gateway và origin.
+- Warm the cache with a high-privilege user, then request with a low-privilege user.
+- Test `GET`/`HEAD`, `ETag`, and `304` to inspect cached representations.
+- Induce a timeout after origin commit to verify gateway retries do not create duplicate transactions.
+- Verify `Retry-After`, rate limits, and quotas are consistent between gateway and origin.
 
-## 18. Logging, monitoring và phát hiện sai lệch
+## 18. Logging, monitoring, and divergence detection
 
-Để điều tra policy mismatch, cần correlation ID xuyên suốt các hop. Log gateway và origin nên có cùng request ID hoặc trace ID để xác định request được nhận diện và xử lý khác nhau ở đâu.
+To investigate policy mismatches, propagate correlation IDs across all hops. Gateway and origin logs should share the same request ID or trace ID to pinpoint where a request was interpreted or handled differently.
 
-Thông tin có thể ghi:
+Fields to record:
 
-- Route template, method và API version sau khi chuẩn hóa.
-- Gateway route/policy ID và origin service/version.
-- Principal/client/tenant đã xác minh ở mức identifier cần thiết.
-- Kết quả authentication, authorization, rate limit và validation.
-- Peer workload identity hoặc ingress path.
-- Request ID/trace ID, status, latency và reason code.
-- Policy version/config revision được áp dụng.
+- Normalized route template, method, and API version.
+- Gateway route/policy ID and origin service/version.
+- Verified principal/client/tenant at an appropriate identifier level.
+- Authentication, authorization, rate-limit, and validation outcomes.
+- Peer workload identity or ingress path.
+- Request ID/trace ID, status, latency, and reason code.
+- Applied policy version / config revision.
 
-Không ghi access token, API key, session cookie, private key hoặc body nhạy cảm. Forwarded headers có thể chứa IP cá nhân; chỉ lưu theo chính sách dữ liệu và retention phù hợp.
+Do not log access tokens, API keys, session cookies, private keys, or sensitive payloads. Forwarded headers may contain personal IPs; store them strictly per data and retention policies.
 
-Các tín hiệu cần theo dõi:
+Signals to monitor:
 
-- Request tới origin không có gateway identity hoặc đến từ network path không mong đợi.
-- Tỷ lệ request bị gateway từ chối nhưng origin lại ghi nhận request tương tự thành công.
-- Route/method không có trong inventory hoặc API version cũ vẫn được gọi.
-- Authentication/authorization decision khác nhau giữa gateway và origin.
-- Tăng 401/403/404, request có path encoding bất thường hoặc duplicate header.
-- Origin traffic không khớp gateway forwarded traffic volume.
-- Policy revision giữa gateway và origin lệch phiên bản ngoài kế hoạch.
-- Certificate sắp hết hạn, mTLS handshake failure hoặc direct ingress mới xuất hiện.
+- Requests reaching the origin without a gateway identity or from unexpected network paths.
+- Cases where the gateway rejects requests yet the origin logs similar requests succeeding.
+- Uninventoried routes/methods or deprecated API versions still receiving calls.
+- Divergent authentication/authorization decisions between gateway and origin.
+- Spikes in 401/403/404 responses, unusual path encodings, or duplicate headers.
+- Origin traffic diverging from gateway-forwarded traffic volume.
+- Unplanned version skew between gateway and origin policy revisions.
+- Expiring certificates, mTLS handshake failures, or newly appearing direct ingresses.
 
-Không chỉ so sánh tổng request count; retry, health check, internal call và cache hit có thể làm số liệu khác nhau. Dùng request ID/trace ID và phân loại traffic để tìm chênh lệch có ý nghĩa.
+Do not compare raw total request counts alone; retries, health checks, internal calls, and cache hits naturally shift totals. Use request IDs/trace IDs and traffic classification to surface meaningful discrepancies.
 
-## 19. Checklist trước khi phát hành thay đổi gateway hoặc origin
+## 19. Pre-release checklist for gateway or origin changes
 
-- [ ] Có sơ đồ đầy đủ các hop từ client tới origin và các ingress khác.
-- [ ] Origin không public hoặc chỉ nhận traffic từ nguồn/proxy/workload được tin cậy.
-- [ ] IPv4, IPv6, listener, port, load balancer và ingress cũ đã được kiểm tra.
-- [ ] Default virtual host từ chối host không hợp lệ; Host/SNI được allowlist.
-- [ ] TLS/mTLS giữa gateway và origin được xác minh đúng certificate/SAN; không tắt verification.
-- [ ] Header identity/forwarded do client gửi được xóa hoặc ghi đè tại proxy tin cậy.
-- [ ] Origin chỉ tin identity assertion từ nguồn đã xác thực và kiểm tra issuer/audience/time/signature.
-- [ ] Authentication và audience phù hợp với từng origin API.
-- [ ] Origin thực thi function, object, tenant và field authorization trước side effect/response.
-- [ ] Gateway và origin thống nhất path normalization, method, method override và route rewrite.
-- [ ] Request framing/duplicate header được parser xử lý nhất quán; proxy/backend đã cập nhật.
-- [ ] Body, header, upload, decompression, timeout, concurrency và retry có giới hạn ở cả hai lớp.
-- [ ] Rate limit/quota có nhiều dimension; origin bảo vệ chi phí nghiệp vụ và dependency.
-- [ ] WAF/CORS/security headers không bị xem là thay thế authorization.
-- [ ] Cache policy không chia sẻ response theo URL khi dữ liệu phụ thuộc principal/tenant.
-- [ ] Error response không lộ stack trace hoặc thông tin nội bộ qua ingress phụ.
-- [ ] Cấu hình được quản lý/version hóa, có owner, review và drift detection.
-- [ ] Có integration tests qua gateway và đường origin được kiểm soát cho các trường hợp bypass.
-- [ ] Log/trace có correlation ID xuyên suốt nhưng không chứa credential hoặc payload nhạy cảm.
+- [ ] Maintain a complete diagram of hops from client to origin and all other ingresses.
+- [ ] Origin is non-public or accepts traffic solely from trusted sources/proxies/workloads.
+- [ ] IPv4, IPv6, listeners, ports, load balancers, and legacy ingresses have been audited.
+- [ ] Default virtual hosts reject invalid hosts; `Host`/SNI are allowlisted.
+- [ ] TLS/mTLS between gateway and origin verifies certificates/SANs; verification is never disabled.
+- [ ] Client-supplied identity/forwarded headers are stripped or overwritten at trusted proxies.
+- [ ] Origin trusts identity assertions only from authenticated sources and verifies issuer/audience/time/signature.
+- [ ] Authentication and audiences match each origin API.
+- [ ] Origin enforces function, object, tenant, and field authorization before side effects/responses.
+- [ ] Gateway and origin agree on path normalization, methods, method overrides, and route rewrites.
+- [ ] Request framing/duplicate headers are handled consistently by parsers; proxies/backends are up to date.
+- [ ] Body, header, upload, decompression, timeout, concurrency, and retry limits exist at both layers.
+- [ ] Rate limits/quotas cover multiple dimensions; origin protects business costs and dependencies.
+- [ ] WAF/CORS/security headers are not treated as replacements for authorization.
+- [ ] Cache policies do not share responses by URL when data depends on principal/tenant.
+- [ ] Error responses do not leak stack traces or internal information through secondary ingresses.
+- [ ] Configurations are managed/versioned with owners, reviews, and drift detection.
+- [ ] Integration tests cover both gateway paths and controlled origin paths for bypass cases.
+- [ ] Logs/traces carry end-to-end correlation IDs without credentials or sensitive payloads.
 
-## 20. Nguyên tắc cần ghi nhớ
+## 20. Key takeaways
 
-Gateway và origin là hai lớp có trách nhiệm khác nhau nhưng phải nhất quán. Gateway giúp kiểm soát điểm vào, định tuyến, authentication tổng quát, WAF và giới hạn traffic. Origin hiểu dữ liệu và nghiệp vụ nên phải kiểm tra quyền trên function, object, tenant và field, đồng thời validate input và giới hạn chi phí thực thi.
+The gateway and origin carry different responsibilities yet must remain consistent. The gateway controls entry points, routing, coarse authentication, WAF, and traffic limits. The origin understands data and business logic and must therefore enforce function-, object-, tenant-, and field-level permissions while validating inputs and bounding execution costs.
 
-Đừng giả định mọi request đều đi qua gateway. Hãy đóng hoặc giới hạn direct ingress, kiểm tra cả IPv4/IPv6, port quản trị và listener cũ. Nếu gateway chuyển identity qua header, phải xóa header do client gửi và bảo vệ assertion bằng mTLS/chữ ký hoặc cơ chế tin cậy tương đương. Không tin `X-Role`, `X-Forwarded-For` hoặc `X-Forwarded-Proto` nếu chưa xác minh nguồn.
+Never assume all requests arrive via the gateway. Close or restrict direct ingresses, check both IPv4/IPv6, management ports, and old listeners. When the gateway passes identity via headers, strip client-supplied headers and protect assertions with mTLS, signatures, or equivalent trust mechanisms. Never trust `X-Role`, `X-Forwarded-For`, or `X-Forwarded-Proto` without verifying their origin.
 
-Gateway và origin cần thống nhất cách parse path, method, header, request framing, body limit, timeout, cache và retry. Một route được bảo vệ ở gateway nhưng có alias hoặc cách normalize khác ở origin vẫn có thể bị bypass. Quản lý policy as code, kiểm thử integration qua các hop và theo dõi drift để phát hiện sai lệch sau deploy.
+The gateway and origin must align on how paths, methods, headers, request framing, body limits, timeouts, caching, and retries are handled. A route protected at the gateway can still be bypassed through an alias or differing normalization at the origin. Manage policy as code, run integration tests across hops, and monitor drift to catch divergence after deployment.
 
-Một phép kiểm tra thực tế là gửi cùng một bộ request hợp lệ, thiếu credential, sai role, sai tenant và path encoding bất thường qua gateway và origin test ingress. Kết quả phải phù hợp với policy đã định nghĩa; origin không được cho phép request mà chỉ bị chặn nhờ một rule gateway có thể bị bỏ qua.
+A practical check is to send the exact same suite of requests—valid, unauthenticated, wrong role, wrong tenant, and abnormal path encodings—through both the gateway and a test origin ingress. Results must match the defined policy; the origin must never permit a request that was only blocked by a gateway rule that could be bypassed.
 
-## Tài liệu tham khảo
+## References
 
 - OWASP API Security Top 10 (2023) — API8:2023 Security Misconfiguration.
-- OWASP REST Security Cheat Sheet — TLS, access control, HTTP methods và error handling.
-- OWASP HTTP Headers Cheat Sheet — forwarded headers và security headers.
-- RFC 9110 — HTTP Semantics: request target, method, fields và representation.
+- OWASP REST Security Cheat Sheet — TLS, access control, HTTP methods, and error handling.
+- OWASP HTTP Headers Cheat Sheet — forwarded headers and security headers.
+- RFC 9110 — HTTP Semantics: request target, method, fields, and representation.
 - RFC 9112 — HTTP/1.1: message syntax and routing.
-- RFC 9113 — HTTP/2: framing và protocol behavior.
+- RFC 9113 — HTTP/2: framing and protocol behavior.
 - RFC 8446 — TLS 1.3.
-- OWASP Web Security Testing Guide — kiểm thử cấu hình, access control và request smuggling.
+- OWASP Web Security Testing Guide — configuration, access control, and request smuggling testing.

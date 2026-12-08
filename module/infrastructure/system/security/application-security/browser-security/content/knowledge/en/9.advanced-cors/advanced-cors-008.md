@@ -1,93 +1,93 @@
-# Thiết kế allowlist CORS
+# Designing a CORS Allowlist
 
-> **Chương:** CORS nâng cao  
-> **Học phần:** Application Security — Browser Security (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`)
+> **Chapter:** Advanced CORS  
+> **Module:** Application Security — Browser Security (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`)
 
-Một allowlist CORS tốt phải trả lời được câu hỏi: **những origin nào thực sự cần được JavaScript đọc response từ API này?** Câu trả lời cần chính xác tới scheme, host và port; có chủ sở hữu, môi trường và mục đích rõ ràng; được áp dụng nhất quán ở ứng dụng, gateway và cache. Một danh sách domain gốc hoặc một wildcard tiện lợi thường che giấu những ranh giới tin cậy khác nhau.
+A sound CORS allowlist must answer the question: **which origins genuinely need JavaScript to read responses from this API?** The answer must be precise down to scheme, host, and port; have a clear owner, environment, and purpose; and be enforced consistently across the application, gateway, and caches. A list of root domains or a convenient wildcard often conceals different trust boundaries.
 
-Thiết kế allowlist là bài toán quản lý quyền đọc response trong browser. Nó không xác thực người dùng, không cấp quyền truy cập tài nguyên và không thay thế CSRF protection. Server vẫn phải kiểm tra danh tính, quyền theo tài nguyên và quy tắc nghiệp vụ ở mọi request.
+Allowlist design is the problem of managing response read permissions in the browser. It does not authenticate users, grant resource access permissions, or replace CSRF protection. The server must still verify identity, per-resource permissions, and business rules on every request.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Xác định origin hợp lệ theo bộ ba `scheme + host + port`.
-2. Thiết kế allowlist exact-match, phân tách theo môi trường và loại endpoint.
-3. Xử lý nhu cầu origin động của tenant mà không phản chiếu tùy ý header `Origin`.
-4. Chọn chính sách credentials, method, request header và response header tối thiểu.
-5. Phối hợp CORS với cookie, CSRF, subdomain, reverse proxy và cache.
-6. Viết kiểm thử dương tính/âm tính cho allowlist, preflight và response lỗi.
-7. Lập quy trình thêm, rà soát, thu hồi và giám sát origin được phép.
+1. Define valid origins by the tuple `scheme + host + port`.
+2. Design an exact-match allowlist separated by environment and endpoint category.
+3. Handle dynamic tenant origin needs without arbitrarily reflecting the `Origin` header.
+4. Select minimal credentials, method, request-header, and response-header policies.
+5. Coordinate CORS with cookies, CSRF, subdomains, reverse proxies, and caching.
+6. Write positive and negative tests for the allowlist, preflight, and error responses.
+7. Establish processes to add, review, revoke, and monitor permitted origins.
 
-## 2. Bắt đầu từ ranh giới origin
+## 2. Starting from the Origin Boundary
 
-Origin là bộ ba:
+An origin is the tuple:
 
 ```text
 scheme + host + port
 ```
 
-Ví dụ, các giá trị sau là những origin khác nhau:
+For example, the following values are distinct origins:
 
-| Origin | Lý do |
+| Origin | Reason |
 | --- | --- |
-| `https://app.example.com` | Origin ứng dụng chính |
-| `http://app.example.com` | Khác scheme |
-| `https://app.example.com:8443` | Khác port |
-| `https://admin.example.com` | Khác host |
-| `https://app.example.net` | Khác host và registrable domain |
+| `https://app.example.com` | Primary application origin |
+| `http://app.example.com` | Different scheme |
+| `https://app.example.com:8443` | Different port |
+| `https://admin.example.com` | Different host |
+| `https://app.example.net` | Different host and registrable domain |
 
-Path không thuộc origin. `https://app.example.com/dashboard` và `https://app.example.com/settings` cùng origin. Vì vậy, CORS allowlist không thể phân biệt hai ứng dụng chỉ bằng path nếu chúng dùng chung origin. Nếu hai ứng dụng có mức độ tin cậy khác nhau, hãy cân nhắc triển khai trên các origin riêng.
+Paths are not part of an origin. `https://app.example.com/dashboard` and `https://app.example.com/settings` share the same origin. Therefore, a CORS allowlist cannot distinguish two applications solely by path if they share an origin. If two applications have different trust levels, consider deploying them on separate origins.
 
-Giá trị request header `Origin` được browser gửi theo dạng serialized origin, ví dụ:
+The `Origin` request header is sent by browsers as a serialized origin, for example:
 
 ```http
 Origin: https://app.example.com
 ```
 
-Nó không chứa path, query hoặc fragment. Một số ngữ cảnh opaque origin được biểu diễn bằng `Origin: null`; giá trị này không nên được cho phép theo mặc định.
+It contains no path, query, or fragment. Some opaque-origin contexts are represented as `Origin: null`; this value should not be permitted by default.
 
-## 3. Nguyên tắc thiết kế allowlist
+## 3. Allowlist Design Principles
 
-Một allowlist có thể được review và vận hành tốt nên tuân thủ các nguyên tắc sau:
+A reviewable and maintainable allowlist should follow these principles:
 
-1. **Exact match:** so sánh origin đầy đủ, không so chuỗi con hoặc domain suffix mơ hồ.
-2. **Least privilege:** chỉ thêm origin cần thiết cho endpoint và luồng người dùng cụ thể.
-3. **Phân tách môi trường:** production, staging, preview và local development có cấu hình riêng.
-4. **Tin cậy theo chủ sở hữu:** chỉ cho phép origin do tổ chức kiểm soát và có người chịu trách nhiệm.
-5. **Credentials có chủ đích:** chỉ bật khi cần cookie hoặc HTTP credentials; không kết hợp tùy tiện với wildcard.
-6. **Không phụ thuộc CORS để bảo vệ API:** xác thực, phân quyền và chống CSRF phải độc lập.
-7. **Có thể thu hồi:** origin cần có ngày rà soát, chủ sở hữu và quy trình loại bỏ khi không còn sử dụng.
-8. **Kiểm thử ở đường đi thực:** xác minh response qua ứng dụng, proxy, CDN và browser.
+1. **Exact match:** compare the full origin, not substrings or ambiguous domain suffixes.
+2. **Least privilege:** add only origins needed by specific endpoints and user flows.
+3. **Environment separation:** production, staging, preview, and local development have separate configurations.
+4. **Trust by ownership:** permit only origins controlled by the organization with an accountable owner.
+5. **Intentional credentials:** enable only when cookies or HTTP credentials are needed; never combine arbitrarily with wildcards.
+6. **Never rely on CORS to protect APIs:** authentication, authorization, and CSRF defenses must be independent.
+7. **Revocable:** origins need review dates, owners, and a removal process when no longer in use.
+8. **Test on the real path:** verify responses through the app, proxy, CDN, and browser.
 
-## 4. Xây dựng danh sách từ nhu cầu thực tế
+## 4. Building the List from Real Needs
 
-Đừng bắt đầu bằng câu hỏi “có thể cho phép domain nào?”. Hãy lập bản đồ các client thực sự cần đọc response:
+Do not start with the question "which domains could we allow?" Map out the clients that actually need to read responses:
 
-| Client | Origin production | Cần cookie? | API cần đọc | Chủ sở hữu |
+| Client | Production Origin | Needs Cookies? | APIs to Read | Owner |
 | --- | --- | --- | --- | --- |
-| Web app | `https://app.example.com` | Có, session cookie | Profile, orders | Nhóm Web |
-| Admin portal | `https://admin.example.com` | Có, session cookie riêng | Admin API | Nhóm Platform |
-| Public docs | `https://docs.example.com` | Không | API tài liệu công khai | Nhóm Docs |
-| Local development | `http://localhost:5173` | Chỉ trong môi trường dev | API dev | Nhóm phát triển |
+| Web app | `https://app.example.com` | Yes, session cookie | Profile, orders | Web Team |
+| Admin portal | `https://admin.example.com` | Yes, separate session cookie | Admin API | Platform Team |
+| Public docs | `https://docs.example.com` | No | Public docs API | Docs Team |
+| Local development | `http://localhost:5173` | Only in dev environment | Dev API | Dev Team |
 
-Bảng này giúp phát hiện rằng không phải mọi client đều cần cùng quyền. Public docs có thể chỉ cần đọc một tập dữ liệu công khai với `Access-Control-Allow-Origin: *` và không credentials. Web app và admin portal có thể cần origin chính xác cùng credentials. Local development không nên tự động được đưa vào allowlist production.
+This table reveals that not all clients need the same permissions. Public docs may only need to read a public dataset with `Access-Control-Allow-Origin: *` and no credentials. Web app and admin portal may need exact origins with credentials. Local development should never be automatically included in the production allowlist.
 
-Nên xác định allowlist theo **nhóm API hoặc policy** thay vì áp dụng một danh sách rộng cho mọi endpoint. Ví dụ API công khai, API tài khoản và API quản trị có thể có yêu cầu CORS khác nhau.
+Define allowlists per **API group or policy** instead of applying one broad list across every endpoint. For instance, public APIs, account APIs, and administrative APIs can have different CORS requirements.
 
-## 5. Exact-match và chuẩn hóa origin
+## 5. Exact-Match and Origin Normalization
 
-Không dùng những cách kiểm tra lỏng lẻo như:
+Do not use loose checks such as:
 
 ```js
-// Sai: có thể chấp nhận evil-example.com
+// Wrong: can accept evil-example.com
 origin.endsWith("example.com");
 
-// Sai: có thể chấp nhận example.com.attacker.test
+// Wrong: can accept example.com.attacker.test
 origin.includes("example.com");
 ```
 
-Một cách tiếp cận an toàn hơn là cấu hình các serialized origin đã được chuẩn hóa và so sánh chính xác:
+A safer approach is to configure normalized serialized origins and compare them strictly:
 
 ```js
 const allowedOrigins = new Set([
@@ -103,7 +103,7 @@ function isAllowedOrigin(origin) {
   try {
     const parsed = new URL(origin);
 
-    // Origin header phải là serialized origin, không phải URL có path.
+    // Origin header must be a serialized origin, not a URL with a path.
     if (parsed.origin !== origin) return false;
 
     return allowedOrigins.has(parsed.origin);
@@ -113,38 +113,38 @@ function isAllowedOrigin(origin) {
 }
 ```
 
-Trong cấu hình, cần lưu origin theo dạng canonical mà browser sử dụng: scheme và hostname viết thường, IDN ở dạng chuẩn hóa, port mặc định được lược bỏ. Không tự viết bộ canonicalization bằng regex. Exact-match cũng giúp từ chối các giá trị sai định dạng, URL có path và giá trị không nằm trong allowlist.
+In configuration, store origins in the canonical form browsers use: lowercase scheme and hostname, canonicalized IDN, and default ports omitted. Never hand-roll canonicalization with regexes. Exact-match also rejects malformed values, URLs containing paths, and values outside the allowlist.
 
-Nếu hệ thống cần chấp nhận nhiều dạng nhập từ quản trị viên, hãy chuẩn hóa và xác thực **tại thời điểm cấu hình**, rồi lưu serialized origin chuẩn. Khi xử lý request, so sánh với giá trị đã chuẩn hóa; không vừa parse vừa tự suy diễn quyền từ chuỗi tùy ý.
+If the system must accept varied admin inputs, normalize and validate **at configuration time**, then store the canonical serialized origin. At request time, compare against the normalized value; do not parse and infer permissions dynamically from arbitrary strings.
 
-## 6. Không cho phép mọi subdomain theo mặc định
+## 6. Do Not Allow All Subdomains by Default
 
-Một quy tắc như “mọi host kết thúc bằng `.example.com` đều đáng tin” chỉ an toàn nếu toàn bộ namespace đó được quản trị cùng mức độ tin cậy. Trên thực tế, subdomain có thể do nhóm khác quản lý, trỏ tới dịch vụ SaaS, chứa nội dung người dùng hoặc bị bỏ quên sau khi ngừng triển khai.
+A rule like "any host ending in `.example.com` is trusted" is safe only if the entire namespace is governed at the same trust level. In practice, subdomains may be managed by other teams, point to SaaS services, host user-uploaded content, or sit forgotten after decommissioning.
 
-Ví dụ:
+For example:
 
 ```text
-https://app.example.com       → web app do tổ chức kiểm soát
-https://support.example.com   → dịch vụ hỗ trợ của nhà cung cấp
-https://uploads.example.com   → nội dung do người dùng tải lên
-https://old.example.com       → ứng dụng cũ chưa được bảo trì
+https://app.example.com       → organization-controlled web app
+https://support.example.com   → vendor support service
+https://uploads.example.com   → user-uploaded content
+https://old.example.com       → unmaintained legacy application
 ```
 
-Các host có thể cùng site nhưng khác origin. Cho phép toàn bộ subdomain có thể trao quyền đọc response cho một origin có mức độ tin cậy thấp hơn.
+Hosts can be same-site yet different origins. Allowing all subdomains can grant response-reading permission to an origin with a lower trust level.
 
-Nếu thật sự cần wildcard subdomain, phải có tối thiểu:
+If wildcard subdomains are truly necessary, ensure at a minimum:
 
-- Quy trình cấp phát và thu hồi subdomain được quản lý tập trung.
-- Không có subdomain trỏ tới dịch vụ bên thứ ba mà tổ chức không kiểm soát quyền sở hữu.
-- Kiểm soát tenant và nội dung người dùng, không cho họ chạy script tùy ý trên origin được tin cậy.
-- Giám sát DNS/CNAME, chứng chỉ và trạng thái dịch vụ.
-- Rà soát định kỳ các host còn hoạt động và chủ sở hữu hiện tại.
+- Centralized provisioning and decommissioning processes for subdomains.
+- No subdomains pointing to third-party services outside the organization's ownership control.
+- Controls on tenants and user content preventing arbitrary script execution on trusted origins.
+- Monitoring of DNS/CNAME records, certificates, and service status.
+- Periodic reviews of active hosts and current owners.
 
-Ngay cả khi đã có những kiểm soát này, exact allowlist thường dễ review hơn.
+Even with these controls in place, an exact allowlist is usually easier to audit.
 
-## 7. Phân tách môi trường và preview deployment
+## 7. Separating Environments and Preview Deployments
 
-Không nên dùng chung một allowlist cho mọi môi trường:
+Do not share one allowlist across every environment:
 
 ```text
 Production:
@@ -159,27 +159,27 @@ Development:
   http://localhost:5173
 ```
 
-Đây chỉ là ví dụ minh họa. Tên miền và port thực tế phải lấy từ hệ thống triển khai. Quy tắc quan trọng:
+These are illustrative examples only. Actual domain names and ports must come from your deployment systems. Key rules:
 
-- Localhost chỉ được bật ở môi trường phát triển cần thiết.
-- Không đưa origin preview dùng chung của nền tảng hosting vào production allowlist nếu người ngoài có thể tạo preview hoặc chiếm quyền project.
-- Nếu cần kiểm thử preview, cấp origin riêng cho từng môi trường/nhóm và có thời hạn thu hồi.
-- Không tự động chấp nhận mọi subdomain của domain staging chỉ vì domain đó thuộc công ty.
-- Tránh dùng HTTP ở môi trường production; chỉ chấp nhận HTTPS origin theo yêu cầu bảo mật của ứng dụng.
+- Localhost must be enabled only in development environments where needed.
+- Never include shared hosting preview origins in a production allowlist if external parties can spin up previews or take over projects.
+- If preview testing is needed, provision dedicated origins per environment/team with expiration and revocation.
+- Do not automatically accept every subdomain of a staging domain simply because the domain belongs to the company.
+- Avoid HTTP in production; accept only HTTPS origins per application security requirements.
 
-Việc kiểm tra origin là kiểm tra scheme, host và port đầy đủ. `http://localhost:5173` và `https://localhost:5173` là hai origin khác nhau; `http://localhost:5173` cũng khác `http://localhost:3000`.
+Origin validation checks full scheme, host, and port. `http://localhost:5173` and `https://localhost:5173` are two distinct origins; `http://localhost:5173` also differs from `http://localhost:3000`.
 
-## 8. Credentials: tách policy public và policy phiên đăng nhập
+## 8. Credentials: Separating Public Policy from Session Policy
 
-Một API công khai không cần cookie có thể dùng:
+A public API that does not need cookies can use:
 
 ```http
 Access-Control-Allow-Origin: *
 ```
 
-và không bật `Access-Control-Allow-Credentials`. Đây là lựa chọn hợp lý nếu dữ liệu thật sự công khai và không có response riêng theo người dùng.
+without enabling `Access-Control-Allow-Credentials`. This is a reasonable choice if data is genuinely public and responses are not user-specific.
 
-API dùng cookie phiên thường cần origin cụ thể:
+An API using session cookies normally needs a specific origin:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -187,7 +187,7 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Frontend cần yêu cầu Fetch gửi credentials:
+The frontend must instruct Fetch to send credentials:
 
 ```js
 fetch("https://api.example.com/account", {
@@ -195,62 +195,62 @@ fetch("https://api.example.com/account", {
 });
 ```
 
-Với credentialed response:
+For credentialed responses:
 
-- `Access-Control-Allow-Origin` phải là origin cụ thể được chấp nhận; không dùng `*`.
-- `Access-Control-Allow-Credentials` phải có giá trị chính xác `true`.
-- Cookie vẫn phải thỏa `Domain`/host-only, `Path`, `Secure`, `SameSite` và chính sách browser.
-- CORS không thay thế CSRF token hoặc kiểm tra nguồn request.
+- `Access-Control-Allow-Origin` must be an accepted specific origin; never `*`.
+- `Access-Control-Allow-Credentials` must be the exact value `true`.
+- Cookies must still satisfy `Domain`/host-only scope, `Path`, `Secure`, `SameSite`, and browser policies.
+- CORS does not replace CSRF tokens or request-origin checks.
 
-Không nên bật credentials cho toàn bộ API chỉ vì một vài endpoint cần session. Nếu framework/middleware chỉ hỗ trợ policy toàn cục, cân nhắc tách route hoặc tạo policy riêng để giảm phạm vi.
+Do not enable credentials across the entire API just because a few endpoints require sessions. If a framework/middleware only supports global policies, consider splitting routes or creating separate policies to narrow scope.
 
-## 9. Thiết kế method và header theo endpoint
+## 9. Designing Methods and Headers per Endpoint
 
-Preflight kiểm tra method và request header không safelisted. Chỉ công bố những giá trị client thật sự cần:
+Preflight checks non-safelisted methods and request headers. Expose only the values the client actually needs:
 
 ```http
 Access-Control-Allow-Methods: GET, POST, PATCH
 Access-Control-Allow-Headers: Content-Type, Authorization, X-CSRF-Token
 ```
 
-Không cần mở `DELETE`, `PUT` hoặc các header tùy chỉnh nếu client không sử dụng. Tuy nhiên, cần nhớ **Allow-Methods không phải authorization**: client có thể gọi API bằng công cụ khác, và server phải kiểm tra quyền trên method thực tế.
+There is no need to allow `DELETE`, `PUT`, or custom headers if the client does not use them. However, remember **`Allow-Methods` is not authorization**: clients can call APIs with other tools, and the server must enforce permissions on the actual method.
 
-Nếu frontend cần đọc response header ngoài nhóm safelisted:
+If the frontend needs to read non-safelisted response headers:
 
 ```http
 Access-Control-Expose-Headers: X-Request-Id, Content-Disposition
 ```
 
-Hãy phân biệt:
+Keep the distinction clear:
 
-| Header | Hướng áp dụng | Mục đích |
+| Header | Applied Direction | Purpose |
 | --- | --- | --- |
-| `Access-Control-Allow-Headers` | Request | Cho phép client gửi header không safelisted sau preflight |
-| `Access-Control-Expose-Headers` | Response | Cho phép JavaScript đọc response header bổ sung |
+| `Access-Control-Allow-Headers` | Request | Allows the client to send non-safelisted headers after preflight |
+| `Access-Control-Expose-Headers` | Response | Allows JavaScript to read additional response headers |
 
-Đừng công bố các response header chứa thông tin nội bộ hoặc bí mật nếu frontend không cần đọc chúng.
+Do not expose response headers containing internal details or secrets if the frontend does not need to read them.
 
-## 10. Xử lý origin động và multi-tenant
+## 10. Handling Dynamic Origins and Multi-Tenant Setups
 
-Một số sản phẩm cho phép khách hàng cấu hình custom domain, ví dụ:
+Some products let customers configure custom domains, such as:
 
 ```text
 https://portal.customer-a.test
 https://portal.customer-b.test
 ```
 
-Không thể dùng một allowlist tĩnh nhỏ nếu số tenant thay đổi liên tục. Nhưng cách giải quyết không phải phản chiếu mọi origin. Cần một **registry origin có kiểm soát**.
+A small static allowlist cannot work if tenants change continuously. Yet the solution is not reflecting every origin. A **controlled origin registry** is needed.
 
-Một quy trình phù hợp:
+A sound workflow:
 
-1. Tenant đăng ký custom origin trong giao diện quản trị đã xác thực.
-2. Hệ thống xác minh quyền kiểm soát domain bằng DNS TXT, HTTP challenge hoặc quy trình xác minh tương đương.
-3. Lưu serialized origin đã chuẩn hóa, tenant sở hữu, trạng thái xác minh và thời điểm xác minh.
-4. Chỉ kích hoạt origin sau khi xác minh hoàn tất và domain không thuộc trạng thái bị thu hồi.
-5. Khi xử lý request, tra cứu **exact origin** trong registry và kiểm tra trạng thái tenant.
-6. Khi tenant ngừng sử dụng hoặc mất quyền kiểm soát domain, thu hồi origin và xóa cache liên quan.
+1. The tenant registers a custom origin in an authenticated admin UI.
+2. The system verifies domain control via DNS TXT, HTTP challenge, or an equivalent verification flow.
+3. Store the normalized serialized origin, owning tenant, verification status, and verification timestamp.
+4. Activate the origin only after verification completes and the domain is not in a revoked state.
+5. On incoming requests, look up the **exact origin** in the registry and verify tenant status.
+6. When the tenant stops using or loses control of the domain, revoke the origin and invalidate related caches.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```js
 async function findAllowedTenantOrigin(origin) {
@@ -275,36 +275,36 @@ async function findAllowedTenantOrigin(origin) {
 }
 ```
 
-Đoạn mã minh họa cách tìm bản ghi đã xác minh; trong hệ thống thật cần kiểm soát quyền tenant, trạng thái domain, cache, race condition và lỗi registry. **Xác minh domain một lần không có nghĩa quyền kiểm soát không thể thay đổi mãi mãi**: cần theo dõi hết hạn, thay đổi DNS và thu hồi.
+This snippet illustrates looking up a verified record; real systems must handle tenant permissions, domain status, caching, race conditions, and registry failures. **One-time domain verification does not mean control can never change**: monitor expiration, DNS changes, and revocations.
 
-Không dùng `Origin` để xác định tenant của dữ liệu thay cho session/token. Origin có thể giúp chọn quyền đọc response cho browser; tenant và người dùng của request vẫn phải được xác định bằng cơ chế xác thực server-side.
+Never use `Origin` to determine the data tenant in place of session/token authentication. `Origin` can help select browser response-reading permissions; the request's tenant and user must still be determined by server-side authentication.
 
-## 11. `Vary: Origin` và thiết kế cache
+## 11. `Vary: Origin` and Cache Design
 
-Khi server trả origin cụ thể theo request, response thay đổi theo `Origin`. Hãy thêm:
+When the server returns a request-specific origin, the response varies by `Origin`. Add:
 
 ```http
 Vary: Origin
 ```
 
-Điều này giúp HTTP cache phân biệt các response dựa trên giá trị request header `Origin`. Nếu dùng origin động, cache proxy/CDN phải giữ đúng `Vary` và cache key tương ứng.
+This helps HTTP caches distinguish responses based on the `Origin` request header. When using dynamic origins, caching proxies/CDNs must preserve `Vary` and matching cache keys.
 
-Với response cá nhân hóa theo session, CORS không quyết định response có thể được cache công khai hay không. Cần policy cache riêng, ví dụ:
+For session-personalized responses, CORS does not determine whether a response may be publicly cached. Use a separate cache policy, for example:
 
 ```http
 Cache-Control: private, no-store
 Vary: Origin
 ```
 
-Chọn `private` hoặc `no-store` theo yêu cầu dữ liệu và trải nghiệm. `Vary: Origin` không phân biệt người dùng; nó không thay thế cache key an toàn cho session. Tránh cache response tài khoản trên shared CDN chỉ dựa vào URL.
+Choose `private` or `no-store` based on data and UX requirements. `Vary: Origin` does not separate users; it does not replace safe session cache keys. Avoid caching account responses on shared CDNs keyed solely by URL.
 
-Preflight còn có cache riêng do browser quản lý qua `Access-Control-Max-Age`. Nếu hạ quyền origin, không nên coi việc thay allowlist là đủ để ngăn mọi request tức thời: kết quả preflight đã cache có thể còn hiệu lực trong một khoảng thời gian. Response thực tế vẫn cần có CORS header phù hợp, và server phải tiếp tục kiểm tra authorization. Thu hồi quyền thao tác phải được thực hiện ở server, không phụ thuộc vào việc cache preflight hết hạn.
+Preflights also have a separate browser-managed cache controlled via `Access-Control-Max-Age`. When revoking an origin's permissions, do not assume updating the allowlist immediately stops every request: cached preflight results may remain valid for some duration. The actual response still needs matching CORS headers, and the server must continue enforcing authorization. Revoking operational permissions must happen on the server rather than waiting for preflight caches to expire.
 
-Nếu hạ tầng còn cache response `OPTIONS` bằng HTTP cache hoặc CDN, phải kiểm tra cache key cho cả `Origin`, `Access-Control-Request-Method` và `Access-Control-Request-Headers` (thường thể hiện qua `Vary` tương ứng), hoặc tắt shared caching cho preflight. `Access-Control-Max-Age` điều khiển CORS-preflight cache của browser; nó không tự cấu hình cache ở proxy/CDN.
+If infrastructure also caches `OPTIONS` responses in an HTTP cache or CDN, verify cache keys for `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers` (typically reflected via corresponding `Vary` headers), or disable shared caching for preflights. `Access-Control-Max-Age` governs the browser's CORS-preflight cache; it does not configure proxy/CDN caching.
 
-## 12. Ví dụ middleware CORS theo allowlist
+## 12. Allowlist-Based CORS Middleware Example
 
-Ví dụ dưới đây minh họa một middleware cho API dùng credentials với hai origin production được phép. Nó cần được điều chỉnh theo framework, router và yêu cầu endpoint:
+The example below illustrates middleware for an API using credentials with two permitted production origins. It must be adapted to your framework, router, and endpoint requirements:
 
 ```js
 const allowedOrigins = new Set([
@@ -330,7 +330,7 @@ function corsMiddleware(req, res, next) {
   const origin = req.headers.origin;
   const allowed = isAllowedOrigin(origin);
 
-  // Policy response thay đổi theo Origin.
+  // Response policy varies by Origin.
   res.vary("Origin");
 
   if (allowed) {
@@ -355,55 +355,55 @@ function corsMiddleware(req, res, next) {
 }
 ```
 
-Các điểm cần bổ sung khi triển khai:
+Additional considerations for production deployment:
 
-- Middleware phải chạy trước những nhánh trả response sớm nếu frontend cần đọc các lỗi `401`, `403`, `404` hoặc `500`.
-- Không yêu cầu cookie phiên để trả lời preflight; request `OPTIONS` cần được router/proxy chuyển tiếp đúng.
-- Chỉ bật `Access-Control-Allow-Credentials` cho route cần credentials; ví dụ này cố ý minh họa một policy dành cho nhóm API phiên đăng nhập.
-- Nếu origin không hợp lệ, không trả `Access-Control-Allow-Origin`. Việc server có trả lỗi hay tiếp tục xử lý request là quyết định route/server; CORS không phải authorization.
-- Nếu cho phép origin động, tra cứu registry đã xác minh thay cho `Set` tĩnh, nhưng phải có timeout, cache invalidation và fail-closed khi registry lỗi.
-- Tránh để cả reverse proxy lẫn ứng dụng cùng thêm ACAO khiến response có nhiều giá trị.
+- Middleware must run before branches returning early responses if the frontend needs to read `401`, `403`, `404`, or `500` errors.
+- Do not require session cookies to answer preflight; `OPTIONS` requests must be forwarded properly by routers/proxies.
+- Enable `Access-Control-Allow-Credentials` only for routes requiring credentials; this example intentionally depicts a policy for a login-session API group.
+- If the origin is invalid, omit `Access-Control-Allow-Origin`. Whether the server returns an error or continues processing the request is a route/server decision; CORS is not authorization.
+- If permitting dynamic origins, query a verified registry instead of a static `Set`, with timeouts, cache invalidation, and fail-closed behavior on registry errors.
+- Avoid having both a reverse proxy and the application add ACAO, resulting in duplicate header values.
 
-## 13. Phân biệt CORS policy với bảo vệ API
+## 13. Distinguishing CORS Policy from API Protection
 
-Một API an toàn cần nhiều quyết định độc lập:
+A secure API requires multiple independent decisions:
 
 ```mermaid
 flowchart TD
-    A["HTTP request tới API"] --> B["Server xác thực session/token"]
-    B --> C{"Danh tính hợp lệ?"}
-    C -->|"Không"| X["401 Unauthorized"]
-    C -->|"Có"| D["Kiểm tra CSRF nếu dùng cookie"]
-    D --> E{"Request hợp lệ?"}
-    E -->|"Không"| Y["403 / từ chối"]
-    E -->|"Có"| F["Kiểm tra quyền trên tài nguyên"]
-    F --> G{"Được phép?"}
-    G -->|"Không"| Z["403 / 404"]
-    G -->|"Có"| H["Xử lý nghiệp vụ"]
-    H --> I["Tạo response"]
-    I --> J["Thêm CORS header nếu origin được phép đọc"]
+    A["HTTP request to API"] --> B["Server authenticates session/token"]
+    B --> C{"Valid identity?"}
+    C -->|"No"| X["401 Unauthorized"]
+    C -->|"Yes"| D["Check CSRF if using cookies"]
+    D --> E{"Valid request?"}
+    E -->|"No"| Y["403 / reject"]
+    E -->|"Yes"| F["Check resource permissions"]
+    F --> G{"Allowed?"}
+    G -->|"No"| Z["403 / 404"]
+    G -->|"Yes"| H["Execute business logic"]
+    H --> I["Build response"]
+    I --> J["Add CORS headers if origin is permitted to read"]
 ```
 
-Server không được bỏ qua xác thực hoặc authorization vì origin nằm trong allowlist. Ngược lại, một request từ origin không có CORS permission vẫn có thể tới server; nếu request được xác thực và có quyền thì server phải xử lý theo chính sách API. CORS quyết định browser chia sẻ response với JavaScript, không quyết định server có thực hiện nghiệp vụ hay không.
+The server must never skip authentication or authorization because an origin is in the allowlist. Conversely, a request from an origin without CORS permission can still reach the server; if the request is authenticated and authorized, the server must handle it per API policy. CORS decides whether the browser shares the response with JavaScript, not whether the server executes business logic.
 
-Với API dùng cookie, cần đánh giá CSRF riêng. Các biện pháp có thể gồm CSRF token, kiểm tra `Origin`/`Referer`, Fetch Metadata và cookie `SameSite`. `Origin` trong CORS allowlist không phải danh tính user, còn request same-site từ subdomain khác origin vẫn có thể cần kiểm tra CSRF.
+For cookie-authenticated APIs, evaluate CSRF separately. Controls can include CSRF tokens, `Origin`/`Referer` checks, Fetch Metadata, and `SameSite` cookies. An `Origin` in a CORS allowlist is not a user identity, and same-site requests from cross-origin subdomains may still require CSRF checks.
 
-## 14. Kiểm thử allowlist: ma trận dương tính và âm tính
+## 14. Testing the Allowlist: Positive and Negative Matrix
 
-Một bộ kiểm thử nên chứng minh cả origin được phép lẫn origin phải bị từ chối.
+A test suite should prove both permitted origins and origins that must be rejected.
 
-| Giá trị `Origin` | Kỳ vọng nếu chỉ allowlist `https://app.example.com` |
+| `Origin` Value | Expected if Only `https://app.example.com` Is Allowlisted |
 | --- | --- |
-| `https://app.example.com` | Cho phép |
-| `http://app.example.com` | Từ chối — sai scheme |
-| `https://app.example.com:8443` | Từ chối — sai port |
-| `https://admin.example.com` | Từ chối — host không được khai báo |
-| `https://evil-example.com` | Từ chối — hostname giả mạo |
-| `https://app.example.com.attacker.test` | Từ chối — suffix giả mạo |
-| `null` | Từ chối theo mặc định |
-| Header thiếu | Không thêm ACAO; không coi đó là xác thực thất bại |
+| `https://app.example.com` | Allowed |
+| `http://app.example.com` | Rejected — wrong scheme |
+| `https://app.example.com:8443` | Rejected — wrong port |
+| `https://admin.example.com` | Rejected — undeclared host |
+| `https://evil-example.com` | Rejected — spoofed hostname |
+| `https://app.example.com.attacker.test` | Rejected — spoofed suffix |
+| `null` | Rejected by default |
+| Missing header | Omit ACAO; do not treat as authentication failure |
 
-Ví dụ unit test đơn giản:
+Simple unit test example:
 
 ```js
 const cases = [
@@ -424,91 +424,91 @@ for (const [origin, expected] of cases) {
 }
 ```
 
-Ngoài unit test, cần integration test kiểm tra header response thực tế qua server và proxy. Unit test xác minh logic allowlist; nó không chứng minh CDN, middleware, cookie và browser vận hành đúng.
+Beyond unit tests, run integration tests inspecting actual response headers through servers and proxies. Unit tests verify allowlist logic; they do not prove CDNs, middleware, cookies, and browsers operate properly.
 
-## 15. Thực hành kiểm chứng trong môi trường lab
+## 15. Hands-On Verification in a Lab Environment
 
-Chỉ dùng domain và tài khoản thử nghiệm mà bạn kiểm soát. Không dùng các bài thử này để dò tìm hoặc đọc dữ liệu trên hệ thống bên ngoài.
+Use only test domains and test accounts you control. Never use these tests to probe or read data on external systems.
 
-### Bài thử A — Xác minh exact origin
+### Test A — Verifying Exact Origin
 
-1. Cấu hình API lab chỉ cho phép `https://app.lab.example.test`.
-2. Gửi request lần lượt từ origin được phép, một subdomain khác, một scheme khác và một port khác.
-3. Quan sát `Access-Control-Allow-Origin` trong response và khả năng đọc response từ JavaScript.
+1. Configure a lab API to allow only `https://app.lab.example.test`.
+2. Send requests sequentially from the allowed origin, another subdomain, a different scheme, and a different port.
+3. Observe `Access-Control-Allow-Origin` in responses and whether JavaScript can read the response.
 
-**Kỳ vọng:** Chỉ origin chính xác được trả ACAO. Origin khác có thể vẫn gửi một số request, nhưng browser không cho JavaScript đọc response nếu thiếu quyền CORS.
+**Expected:** Only the exact origin receives ACAO. Other origins may still send certain requests, yet the browser prevents JavaScript from reading responses without CORS permission.
 
-### Bài thử B — Thử thu hồi origin
+### Test B — Testing Origin Revocation
 
-1. Thêm một origin thử nghiệm vào allowlist và xác nhận request đọc được response.
-2. Xóa origin khỏi allowlist.
-3. Thử lại sau khi xóa cache preflight và cả khi cache còn hiệu lực.
+1. Add a test origin to the allowlist and confirm requests can read responses.
+2. Remove the origin from the allowlist.
+3. Re-test after clearing the preflight cache and also while the cache is still valid.
 
-**Kỳ vọng:** Response mới không cấp quyền đọc cho origin đã thu hồi. Dù browser còn cache kết quả preflight, server vẫn kiểm tra authorization và response thực tế vẫn phải có ACAO phù hợp. Thu hồi quyền nghiệp vụ cần được thực hiện ở server ngay lập tức.
+**Expected:** New responses no longer grant read access to the revoked origin. Even if the browser retains a cached preflight result, the server still checks authorization and the actual response still needs a valid ACAO. Revoking business permissions must happen immediately on the server.
 
-### Bài thử C — Dynamic tenant origin
+### Test C — Dynamic Tenant Origin
 
-Tạo hai tenant lab với custom domain đã xác minh và một domain chưa xác minh. Cho registry trả về trạng thái active/verified. Gọi API từ ba origin tương ứng.
+Create two lab tenants with verified custom domains and one unverified domain. Have the registry return active/verified status. Call the API from the three corresponding origins.
 
-**Kỳ vọng:** Chỉ origin đã xác minh, active và gắn với policy được phép nhận ACAO. Domain chưa xác minh hoặc đã thu hồi bị từ chối. Không dùng wildcard để thay registry.
+**Expected:** Only origins that are verified, active, and bound to the policy receive ACAO. Unverified or revoked domains are rejected. Do not use wildcards instead of a registry.
 
-### Bài thử D — Cache và response cá nhân
+### Test D — Caching and Personalized Responses
 
-Gọi cùng endpoint bằng hai origin hợp lệ, kiểm tra `Vary: Origin`, `Cache-Control` và cache tại proxy/CDN. Dùng hai tài khoản thử nghiệm để xác minh response không bị dùng chung giữa session.
+Call the same endpoint from two valid origins, inspecting `Vary: Origin`, `Cache-Control`, and proxy/CDN caches. Use two test accounts to verify responses are not shared across sessions.
 
-**Kỳ vọng:** Cache phân biệt origin khi ACAO thay đổi và không làm lộ response cá nhân giữa các user. `Vary: Origin` không thay thế cache policy theo session.
+**Expected:** Caches distinguish origins when ACAO varies and do not leak personal responses between users. `Vary: Origin` does not replace session-aware cache policies.
 
-### Bài thử E — CORS không cấp quyền API
+### Test E — CORS Does Not Grant API Permissions
 
-Từ origin hợp lệ, gọi endpoint lab với user A để đọc tài nguyên của user B. Sau đó gọi cùng API bằng client HTTP độc lập không có `Origin`.
+From a valid origin, call a lab endpoint as user A to read user B's resource. Then call the same API with a standalone HTTP client without `Origin`.
 
-**Kỳ vọng:** Server từ chối truy cập trái phép theo quyền tài nguyên, bất kể origin được allowlist hay request có CORS header hay không.
+**Expected:** The server rejects unauthorized access based on resource permissions, regardless of whether the origin is allowlisted or the request carries CORS headers.
 
-## 16. Vận hành allowlist trong vòng đời sản phẩm
+## 16. Operating the Allowlist Across the Product Lifecycle
 
-Allowlist thay đổi cùng sản phẩm. Hãy quản lý nó như một cấu hình bảo mật có chủ sở hữu:
+Allowlists evolve alongside the product. Manage them as owned security configuration:
 
-- **Đề xuất:** Người yêu cầu nêu origin đầy đủ, endpoint, lý do cần đọc response, yêu cầu credentials và môi trường.
-- **Xác minh:** Kiểm tra domain thuộc quyền quản lý, TLS hoạt động, ứng dụng có kiểm soát bảo mật tương đương và không cho người ngoài tùy ý triển khai nội dung.
-- **Phê duyệt:** Chủ sở hữu API/security review tác động dữ liệu, CSRF, subdomain, cookie và cache.
-- **Triển khai:** Thay đổi cấu hình qua quy trình version control/config management; tránh sửa thủ công không truy vết.
-- **Kiểm thử:** Chạy ma trận positive/negative, preflight, credentialed response và integration test qua gateway.
-- **Giám sát:** Ghi nhận origin không được phép, lỗi preflight và thay đổi cấu hình; không log token, cookie hoặc dữ liệu cá nhân.
-- **Rà soát:** Định kỳ xác nhận origin còn hoạt động, còn chủ sở hữu và còn nhu cầu.
-- **Thu hồi:** Xóa origin khỏi allowlist/registry, làm mới cache cấu hình, kiểm tra CDN và ghi nhận thời điểm thu hồi.
+- **Request:** The requester specifies the full origin, endpoints, reason for reading responses, credential needs, and environment.
+- **Verify:** Confirm the domain is under organizational control, TLS is active, the app has commensurate security controls, and external users cannot deploy arbitrary content there.
+- **Approve:** API/security owners review data impact, CSRF, subdomains, cookies, and caching.
+- **Deploy:** Apply config changes via version control/config management; avoid untracked manual edits.
+- **Test:** Run positive/negative matrices, preflights, credentialed responses, and integration tests through the gateway.
+- **Monitor:** Log disallowed origins, preflight failures, and config changes; never log tokens, cookies, or personal data.
+- **Review:** Periodically confirm each origin remains active, owned, and necessary.
+- **Revoke:** Remove the origin from the allowlist/registry, refresh config caches, check CDNs, and record the revocation time.
 
-Không ghi toàn bộ giá trị header nhạy cảm vào log nếu có nguy cơ chứa dữ liệu không cần thiết. Origin thường không phải bí mật, nhưng log cần giới hạn, có cấu trúc và tránh lưu thông tin request/response riêng tư.
+Avoid logging full sensitive header values if there is risk of capturing unnecessary data. Origins are typically not secrets, yet logs should remain bounded, structured, and free of private request/response details.
 
-## 17. Checklist review trước khi phát hành
+## 17. Pre-Release Review Checklist
 
-- [ ] Danh sách origin có lý do nghiệp vụ và chủ sở hữu rõ ràng.
-- [ ] So sánh exact serialized origin, gồm scheme, host và port.
-- [ ] Không phản chiếu Origin tùy ý; mặc định từ chối `null`.
-- [ ] Không dùng substring/suffix matching thiếu ranh giới.
-- [ ] Không tin toàn bộ subdomain nếu namespace không cùng mức độ quản trị.
-- [ ] Production, staging, preview và development có policy riêng.
-- [ ] Chỉ bật credentials trên endpoint thực sự cần; không kết hợp ACAO `*` với credentials.
-- [ ] Method, request header và exposed response header được thu hẹp theo nhu cầu.
-- [ ] `Vary: Origin` được giữ qua proxy/CDN khi response phụ thuộc Origin.
-- [ ] Response cá nhân có cache policy phù hợp, không phụ thuộc riêng vào `Vary`.
-- [ ] Preflight và response lỗi được kiểm thử trên đường đi thực tế.
-- [ ] Tenant origin được xác minh, gắn tenant, có trạng thái và có thể thu hồi.
-- [ ] Authentication, authorization và CSRF protection độc lập với CORS.
-- [ ] Có kiểm thử âm tính và quy trình rà soát/thu hồi origin.
+- [ ] Every origin in the list has a clear business justification and owner.
+- [ ] Compares exact serialized origins, including scheme, host, and port.
+- [ ] Does not reflect arbitrary `Origin` values; rejects `null` by default.
+- [ ] Does not use unbounded substring/suffix matching.
+- [ ] Does not trust all subdomains unless the namespace has uniform governance.
+- [ ] Production, staging, preview, and development have separate policies.
+- [ ] Enables credentials only on endpoints that genuinely need them; never combines ACAO `*` with credentials.
+- [ ] Methods, request headers, and exposed response headers are scoped tightly to actual needs.
+- [ ] `Vary: Origin` is preserved through proxies/CDNs when responses depend on `Origin`.
+- [ ] Personal responses have appropriate cache policies rather than relying solely on `Vary`.
+- [ ] Preflights and error responses have been tested on the real path.
+- [ ] Tenant origins are verified, tenant-bound, stateful, and revocable.
+- [ ] Authentication, authorization, and CSRF protection operate independently of CORS.
+- [ ] Negative tests and origin review/revocation procedures are in place.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao allowlist nên so sánh cả scheme, host và port thay vì chỉ tên miền gốc?
-2. `endsWith("example.com")` có thể chấp nhận origin nào không mong muốn?
-3. Khi nào wildcard subdomain có thể chấp nhận được, và những rủi ro nào cần quản lý?
-4. Vì sao local development và preview deployment không nên tự động xuất hiện trong production allowlist?
-5. Một SaaS multi-tenant có custom domain nên xác minh và lưu origin ra sao?
-6. `Vary: Origin` có giải quyết việc cache response theo session không?
-7. Khi origin đã bị thu hồi nhưng preflight cache chưa hết hạn, lớp nào vẫn phải ngăn thao tác không được phép?
-8. Vì sao origin được allowlist không đồng nghĩa user có quyền đọc tài nguyên API?
+1. Why should an allowlist compare scheme, host, and port instead of just the root domain?
+2. Which unintended origins could `endsWith("example.com")` accept?
+3. When might wildcard subdomains be acceptable, and what risks must be managed?
+4. Why should local development and preview deployments not appear automatically in the production allowlist?
+5. How should a multi-tenant SaaS with custom domains verify and store origins?
+6. Does `Vary: Origin` solve session-scoped response caching?
+7. When an origin has been revoked but the preflight cache has not expired, which layer must still block unauthorized actions?
+8. Why does an allowlisted origin not mean the user is authorized to read an API resource?
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-Thiết kế allowlist CORS bắt đầu từ client thật sự cần đọc response và ranh giới tin cậy của từng origin. Hãy ưu tiên **exact match, least privilege, tách môi trường, quản lý chủ sở hữu, kiểm soát credentials, cache đúng và quy trình thu hồi**. Origin động của tenant cần được xác minh và quản lý như một registry, không phải phản chiếu tùy ý request header.
+Designing a CORS allowlist starts with the clients that genuinely need to read responses and the trust boundaries of each origin. Prioritize **exact matching, least privilege, environment isolation, ownership management, credential control, proper caching, and revocation workflows**. Dynamic tenant origins must be verified and governed as a registry, never echoed arbitrarily from request headers.
 
-CORS chỉ điều khiển browser có chia sẻ response với JavaScript hay không. **Server vẫn phải xác thực, phân quyền theo tài nguyên, chống CSRF và kiểm tra nghiệp vụ cho từng request.** Một allowlist đúng giúp thu hẹp bề mặt tích hợp; nó không biến origin thành danh tính hoặc quyền truy cập API.
+CORS only controls whether the browser shares responses with JavaScript. **The server must still authenticate, authorize per resource, protect against CSRF, and validate business logic for every request.** A sound allowlist narrows integration surface; it does not turn an origin into user identity or API authorization.

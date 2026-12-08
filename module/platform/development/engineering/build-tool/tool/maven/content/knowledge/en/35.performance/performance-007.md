@@ -1,41 +1,41 @@
-# Chọn đúng mô-đun cần build và hiểu phạm vi kiểm chứng bị giảm trong Maven
+# Selecting the Right Modules to Build and Understanding Reduced Verification Scope in Maven
 
-## 1. Vì sao build nhanh chưa chắc kiểm chứng đủ?
+## 1. Why Is a Fast Build Not Necessarily Sufficient Verification?
 
-Trong nhóm **Hiệu năng**, Maven multi-module cho phép nhà phát triển chỉ biên dịch và kiểm thử phần họ cần thay vì luôn build cả repository. Đó là ưu điểm lớn khi một dự án có nhiều modules, nhưng cần phân biệt:
+In the **Performance** track, multi-module Maven lets developers compile and test only the slice they need instead of always building the entire repository. That is a major advantage in large projects, yet you must distinguish:
 
-- **Build thành công cho một module**: chỉ các phase/plugin goals của module được chọn đã chạy thành công.
-- **Build thành công cho module và các upstream dependencies**: đã kiểm tra tập upstream mà Maven reactor nhận diện, nhưng chưa kiểm tra mọi consumer downstream.
-- **Build thành công cho module và downstream dependents**: đã mở rộng phạm vi sang modules phụ thuộc vào code được sửa, nhưng vẫn không bảo đảm mọi module độc lập hoặc runtime integration đã được test.
-- **Full reactor thành công**: tất cả modules do root aggregator thu thập đã đi qua các phases/goals được cấu hình, nhưng external end-to-end/security checks chưa cấu hình vẫn không tự chạy.
+- **Successful build for a single module:** only the phases and plugin goals of the selected module ran and passed.
+- **Successful build for a module and its upstream dependencies:** checks the upstream set recognized by the Maven reactor, but leaves downstream consumers untested.
+- **Successful build for a module and its downstream dependents:** expands scope to modules depending on the changed code, yet still does not guarantee unrelated modules or runtime integrations were tested.
+- **Full reactor success:** every module collected by the root aggregator executed configured phases/goals, though unconfigured external end-to-end or security checks still do not run automatically.
 
-Ví dụ:
+Example:
 
 ```text
 root (pom)
 ├── math-core ──> pricing-service ──> store-cli
-└── analytics  (không có dependency edge với các module trên)
+└── analytics  (no dependency edge to the modules above)
 ```
 
-Chiều mũi tên: consumer nằm bên phải **phụ thuộc** provider bên trái.
+Arrow direction: the consumer on the right **depends on** the provider on the left.
 
-Nếu chỉ build store-cli cùng upstream, test của analytics không chạy. Nếu chỉ test math-core, thay đổi API/behavior của math-core có thể khiến pricing-service và store-cli hỏng nhưng không được phát hiện.
+If you build only `store-cli` and its upstream dependencies, `analytics` tests do not run. If you test only `math-core`, an API or behavioral change in `math-core` can break `pricing-service` and `store-cli` unnoticed.
 
-**Thông điệp cốt lõi:** Maven `-pl`, `-am` và `-amd` là công cụ **chọn phạm vi build**. Mỗi lệnh partial green phải được ghi rõ **những gì đã và chưa kiểm chứng**; đừng tuyên bố một phần là toàn bộ.
+**Core message:** Maven `-pl`, `-am`, and `-amd` are **build-scope selectors**. Every partial green build must explicitly state **what was and was not verified**; never claim a subset represents the whole.
 
-Mục tiêu bài này:
-1. Hiểu Maven reactor thu thập, sắp xếp và build modules thế nào.
-2. Dùng `-pl`, `-am`, `-amd`, `-rf`, `-N`, `-f` đúng ngữ nghĩa.
-3. Xây project Maven Java 17 có 4 Java modules và 8 JUnit tests.
-4. Tự chứng minh một partial build có thể PASS khi một module khác FAIL.
-5. Tự chứng minh chỉ chạy test ở core có thể bỏ sót regression downstream.
-6. Xây CI policy fast-feedback đi kèm full-verification gate, không hy sinh an toàn để rút ngắn thời gian.
+Objectives of this lesson:
+1. Understand how the Maven reactor collects, sorts, and builds modules.
+2. Use `-pl`, `-am`, `-amd`, `-rf`, `-N`, and `-f` with their exact semantics.
+3. Build a Java 17 Maven project with 4 Java modules and 8 JUnit tests.
+4. Prove firsthand that a partial build can PASS while another module FAILS.
+5. Prove firsthand that testing only `core` can miss a downstream regression.
+6. Design a CI policy pairing fast feedback with a full-verification gate without sacrificing safety for speed.
 
-Ví dụ dùng Maven **3.9.x**, Java **17**, Surefire **3.5.2** và JUnit Jupiter **5.11.4**. Các version ghim để ví dụ nhất quán, không khẳng định chúng là phiên bản mới nhất.
+The examples use Maven **3.9.x**, Java **17**, Surefire **3.5.2**, and JUnit Jupiter **5.11.4**. Versions are pinned for consistency, not as claims of being the latest releases.
 
-## 2. Aggregator, parent và Maven reactor
+## 2. Aggregator, Parent, and Maven Reactor
 
-Trong Maven, một root POM có thể khai báo modules:
+In Maven, a root POM can declare modules:
 
 ```xml
 <packaging>pom</packaging>
@@ -46,47 +46,47 @@ Trong Maven, một root POM có thể khai báo modules:
 </modules>
 ```
 
-Khi chạy Maven từ root, **reactor**:
-- **Collects** các module trong aggregator, bao gồm modules ở những cấp lồng nhau.
-- **Sorts** chúng theo dependency/parent/plugin/extension relationships có thật.
-- **Builds** đúng tập được chọn theo CLI options.
+When Maven runs from the root, the **reactor**:
+- **Collects** modules listed by the aggregator, including nested levels.
+- **Sorts** them according to actual dependency, parent, plugin, and extension relationships.
+- **Builds** the selected subset per CLI flags.
 
-Aggregation (`<modules>`) và inheritance (`<parent>`) là **hai khái niệm khác nhau**: một child có thể kế thừa parent mà không được aggregator hiện tại thu thập, hoặc được aggregator thu thập mà không kế thừa root làm parent.
+Aggregation (`<modules>`) and inheritance (`<parent>`) are **two distinct concepts**: a child can inherit from a parent without being aggregated by the current aggregator, or be aggregated without inheriting from the root as its parent.
 
-### 2.1. Thứ tự trong <modules> không thay dependency graph
+### 2.1. `<modules>` Order Does Not Override the Dependency Graph
 
-Maven reactor sorts theo:
-- Project dependency của module A vào module B trong cùng reactor.
-- Plugin declaration khi plugin thực sự là project của reactor.
-- Plugin dependency, build extension và quan hệ parent trong reactor.
-- Thứ tự `<modules>` khi không có quan hệ nào khác buộc ưu tiên.
+The Maven reactor sorts by:
+- Project dependencies of module A on module B within the same reactor.
+- Plugin declarations when a plugin is itself built inside the reactor.
+- Plugin dependencies, build extensions, and parent relationships within the reactor.
+- `<modules>` order only when no other relationship requires precedence.
 
-Vì vậy, ngay cả khi root POM liệt kê `store-cli` trước `math-core`, Maven vẫn build math-core trước pricing-service rồi store-cli khi dependencies được khai báo.
+Thus, even if the root POM lists `store-cli` before `math-core`, Maven still builds `math-core` before `pricing-service` and `store-cli` once dependencies are declared.
 
-**Đừng nhầm:** chỉ khai báo version tại `dependencyManagement` hoặc `pluginManagement` **không tạo ra instantiated dependency edge** cho reactor sort. Muốn có quan hệ runtime/build thật thì các module phải khai báo dependency/plugin tương ứng.
+**Do not confuse:** merely declaring a version in `dependencyManagement` or `pluginManagement` **does not create an instantiated dependency edge** for reactor sorting. Modules must declare the actual dependency or plugin to establish a real build/runtime edge.
 
-### 2.2. Maven graph không phải toàn bộ kiến trúc hệ thống
+### 2.2. The Maven Graph Is Not the Entire System Architecture
 
-Một module HTTP client gọi service bằng URL, test contract dùng shared JSON file, database migration hoặc message consumer không có Maven dependency trực tiếp vẫn có thể chịu tác động khi code thay đổi. Reactor **không tự suy ra toàn bộ runtime graph**. Điều này là lý do `-amd` có thể hữu ích nhưng không thay thế full/integration/contract tests.
+An HTTP client module calling a service by URL, contract tests sharing a JSON file, database migrations, or message consumers without direct Maven dependencies can still break when code changes. The Reactor **cannot infer the entire runtime graph**. This is why `-amd` helps, yet cannot replace full, integration, or contract tests.
 
-## 3. Bảng các CLI options
+## 3. CLI Options Table
 
-| Viết tắt | Tên đầy đủ | Ý nghĩa | Cảnh báo |
+| Short | Long | Meaning | Caveat |
 | --- | --- | --- | --- |
-| `-pl` | `--projects` | Chọn modules cụ thể trong reactor | Không tự kéo upstream/downstream |
-| `-am` | `--also-make` | Build thêm các reactor dependencies cần thiết cho tập đã chọn | Không tự build consumer |
-| `-amd` | `--also-make-dependents` | Build thêm các reactor projects phụ thuộc vào tập đã chọn | Upstream khác có thể cần build |
-| `-rf` | `--resume-from` | Resume từ một module trong thứ tự reactor | Không tính lại dependency closure |
-| `-N` | `--non-recursive` | Chỉ build current POM, không descend modules | Root-only PASS không phải full PASS |
-| `-f` | `--file` | Chỉ ra POM khởi đầu | Child POM không mặc nhiên thu thập siblings |
-| `-ff` | `--fail-fast` | Dừng sớm khi lỗi, mặc định | Modules sau có thể chưa chạy |
-| `-fae` | `--fail-at-end` | Tiếp tục những modules còn có thể build, báo FAIL cuối | Phụ thuộc failed module vẫn có thể SKIPPED |
-| `-fn` | `--fail-never` | Giữ exit code 0 ngay cả khi module FAIL | **Không dùng cho required CI gates** |
-| `-T` | `--threads` | Parallelize các modules độc lập | Không thay test selection, cần thread-safe plugins |
+| `-pl` | `--projects` | Select specific modules in the reactor | Does not pull upstream/downstream automatically |
+| `-am` | `--also-make` | Also build required upstream reactor dependencies for the selection | Does not build downstream consumers |
+| `-amd` | `--also-make-dependents` | Also build reactor projects that depend on the selection | Other upstream branches may still need building |
+| `-rf` | `--resume-from` | Resume from a module in reactor order | Does not recompute dependency closure |
+| `-N` | `--non-recursive` | Build only the current POM without descending into modules | Root-only PASS is not a full PASS |
+| `-f` | `--file` | Specify the starting POM | Child POMs do not collect siblings automatically |
+| `-ff` | `--fail-fast` | Stop early on failure (default) | Later modules may not run |
+| `-fae` | `--fail-at-end` | Continue independent modules, fail at the end | Dependents of failed modules may still be `SKIPPED` |
+| `-fn` | `--fail-never` | Keep exit code 0 even when modules fail | **Never use in required CI gates** |
+| `-T` | `--threads` | Build independent modules in parallel | Does not alter test selection; needs thread-safe plugins |
 
-### 3.1. -pl chọn path hoặc tọa độ project
+### 3.1. `-pl` Selects by Path or Project Coordinates
 
-Từ reactor root:
+From the reactor root:
 
 ```bash
 mvn -pl store-cli verify
@@ -95,50 +95,50 @@ mvn -pl dev.course:store-cli verify
 mvn -pl :math-core,:analytics verify
 ```
 
-- `store-cli` là **relative path** của module.
-- `:store-cli` chọn `artifactId=store-cli`.
-- `dev.course:store-cli` chọn tọa độ groupId:artifactId.
-- Dấu phẩy cho phép chọn nhiều projects.
+- `store-cli` is the module's **relative path**.
+- `:store-cli` matches `artifactId=store-cli`.
+- `dev.course:store-cli` matches `groupId:artifactId`.
+- Commas select multiple projects.
 
-Chọn theo path và artifactId không phải lúc nào cũng đồng nghĩa: thư mục có thể mang tên khác artifactId. Nếu Maven báo project không nằm trong reactor, kiểm tra root aggregator, module path, groupId và artifactId.
+Selecting by path and by `artifactId` are not always identical: a directory name may differ from its `artifactId`. If Maven reports a project is not in the reactor, verify the root aggregator, module path, `groupId`, and `artifactId`.
 
-### 3.2. -am: mở rộng về phía dependencies (upstream)
+### 3.2. `-am`: Expanding Upstream (Dependencies)
 
 ```bash
 mvn -pl :store-cli -am clean verify
 ```
 
-Với graph ở bài:
-- math-core được chọn vì pricing-service cần nó.
-- pricing-service được chọn vì store-cli cần nó.
-- store-cli là module yêu cầu.
-- analytics vẫn **không được chọn** vì độc lập.
+On this lesson's graph:
+- `math-core` is selected because `pricing-service` needs it.
+- `pricing-service` is selected because `store-cli` needs it.
+- `store-cli` is the requested module.
+- `analytics` remains **unselected** because it is independent.
 
-Một parent POM cũng có thể nằm trong tập build vì quan hệ parent; khi đánh giá số Java tests, hãy đếm modules Java chứ không phải tất cả projects trong reactor summary.
+The parent POM may also appear in the build set due to the parent relationship; when counting Java tests, count Java modules rather than every project in the reactor summary.
 
-`-am` **không tự build tất cả external dependencies** ở remote repository; nó chỉ thêm upstream projects **đang có trong reactor**, còn external artifacts được Maven resolve theo cấu hình repositories bình thường.
+`-am` **does not rebuild external dependencies** from remote repositories; it only adds upstream projects **present in the reactor**, while external artifacts resolve normally from configured repositories.
 
-### 3.3. -amd: mở rộng về phía modules tiêu thụ (downstream)
+### 3.3. `-amd`: Expanding Downstream (Consumers)
 
 ```bash
 mvn -pl :math-core -amd clean verify
 ```
 
-Với graph ví dụ, có math-core, pricing-service và store-cli vì hai modules sau phụ thuộc trực tiếp/gián tiếp vào math-core. Analytics không bị chọn.
+On the sample graph, this builds `math-core`, `pricing-service`, and `store-cli` because the latter two depend directly or transitively on `math-core`. `analytics` is excluded.
 
-Đây là hướng thích hợp khi sửa shared library: build downstream có thể phát hiện lỗi không xuất hiện trong unit tests của thư viện đó.
+This is the right direction when modifying a shared library: building downstream modules can catch regressions invisible to the library's own unit tests.
 
-**Cần nhớ:** những downstream modules có thể phụ thuộc các upstream khác không thuộc subset đã chọn; trong dự án lớn, cân nhắc thêm `-am` hoặc chạy full reactor để bảo đảm các artifact nội bộ có thể resolve từ source hiện tại.
+**Remember:** downstream modules might also depend on other upstream modules outside the selected subset; in larger projects, consider combining `-am` or running the full reactor so internal artifacts resolve from current source.
 
-### 3.4. Kết hợp -am và -amd
+### 3.4. Combining `-am` and `-amd`
 
 ```bash
 mvn -pl :math-core -amd -am clean verify
 ```
 
-Ý đồ là chọn module gốc, các modules phụ thuộc vào nó và dependencies cần thiết. **Tập thực tế vẫn phải được xác minh ở Reactor Build Order/Summary**; không suy ra rằng tổ hợp này tương đương build toàn bộ repository.
+The intent is to select the target module, modules that depend on it, and all dependencies they need. **Always verify the actual set in Reactor Build Order/Summary**; never assume this combination equals building the entire repository.
 
-### 3.5. -rf, -N và -f không thay thế -am
+### 3.5. `-rf`, `-N`, and `-f` Do Not Replace `-am`
 
 ```bash
 mvn -rf :pricing-service verify
@@ -146,31 +146,31 @@ mvn -N verify
 mvn -f path/to/reactor-scope-lab/pom.xml -pl :store-cli -am verify
 ```
 
-- `-rf` tiếp tục **theo thứ tự reactor** từ một project, không tự build lại upstream.
-- `-N` chỉ xử lý POM hiện tại; ở root packaging=pom, children tests không chạy.
-- `-f` định vị starting POM. Maven 3.9.x từ child POM không tự build sibling modules chỉ vì chúng dùng cùng parent; khi muốn full root reactor, trỏ tới root POM.
+- `-rf` resumes **along reactor order** from a project without automatically rebuilding earlier upstream modules.
+- `-N` processes only the current POM; at a `packaging=pom` root, child tests do not run.
+- `-f` sets the starting POM. Maven 3.9.x started from a child POM does not build sibling modules just because they share a parent; point to the root POM for the full reactor.
 
-## 4. Ma trận phạm vi trong dự án ví dụ
+## 4. Scope Matrix in the Sample Project
 
-Trong bảng, chỉ liệt kê 4 Java modules; root parent có thể được Maven chọn thêm tùy quan hệ.
+The table lists only the 4 Java modules; Maven may also include the root parent depending on relationships.
 
-| Lệnh | Java modules được kiểm tra | Java modules không được kiểm chứng |
+| Command | Java Modules Checked | Java Modules Left Unverified |
 | --- | --- | --- |
-| `mvn clean verify` | math-core, pricing-service, store-cli, analytics | Không |
-| `mvn -pl :store-cli verify` | store-cli (cần upstream artifacts đã resolve) | math-core, pricing-service, analytics |
-| `mvn -pl :store-cli -am verify` | math-core, pricing-service, store-cli | analytics |
-| `mvn -pl :math-core verify` | math-core | pricing-service, store-cli, analytics |
-| `mvn -pl :math-core -amd verify` | math-core, pricing-service, store-cli | analytics |
-| `mvn -pl :pricing-service -am verify` | math-core, pricing-service | store-cli, analytics |
-| `mvn -pl :pricing-service -amd verify` | pricing-service, store-cli | math-core, analytics |
-| `mvn -pl :analytics verify` | analytics | math-core, pricing-service, store-cli |
-| `mvn -N verify` | Chỉ parent POM | Cả bốn Java modules |
+| `mvn clean verify` | `math-core`, `pricing-service`, `store-cli`, `analytics` | None |
+| `mvn -pl :store-cli verify` | `store-cli` (requires upstream artifacts already resolvable) | `math-core`, `pricing-service`, `analytics` |
+| `mvn -pl :store-cli -am verify` | `math-core`, `pricing-service`, `store-cli` | `analytics` |
+| `mvn -pl :math-core verify` | `math-core` | `pricing-service`, `store-cli`, `analytics` |
+| `mvn -pl :math-core -amd verify` | `math-core`, `pricing-service`, `store-cli` | `analytics` |
+| `mvn -pl :pricing-service -am verify` | `math-core`, `pricing-service` | `store-cli`, `analytics` |
+| `mvn -pl :pricing-service -amd verify` | `pricing-service`, `store-cli` | `math-core`, `analytics` |
+| `mvn -pl :analytics verify` | `analytics` | `math-core`, `pricing-service`, `store-cli` |
+| `mvn -N verify` | Parent POM only | All four Java modules |
 
-**Các lệnh không có -am cần thận trọng với local repository.** Nếu build trước đã install một version nội bộ cũ, Maven có thể compile/test consumer với artifact đó thay vì source module mới nhất. Nếu local cache sạch và không có internal artifact, Maven có thể FAIL khi resolve dependency. Cả hai tình huống đều không có nghĩa source upstream hiện tại đã được kiểm chứng.
+**Commands without `-am` require caution regarding the local repository.** If an earlier build installed an older internal version, Maven may compile and test consumers against that stale artifact instead of current upstream source. If the local cache is clean with no internal artifact, Maven fails during dependency resolution. Neither case proves current upstream source was verified.
 
-## 5. Cấu trúc dự án Maven Java 17 đầy đủ
+## 5. Complete Java 17 Maven Project Structure
 
-Tạo trong một thư mục thí nghiệm mới:
+Create in a fresh lab directory:
 
 ```text
 reactor-scope-lab/
@@ -197,11 +197,11 @@ reactor-scope-lab/
         └── test/java/dev/course/analytics/StatsTest.java
 ```
 
-Lab có **4 Java modules × 2 unit tests = 8 unit tests**. Không dùng network service hoặc DB thật; lần Maven đầu có thể cần tải plugins/JUnit từ repository.
+The lab contains **4 Java modules x 2 unit tests = 8 unit tests**. It uses no network service or real DB; the first Maven run may download plugins and JUnit from repositories.
 
-### 5.1. Root pom.xml
+### 5.1. Root `pom.xml`
 
-Tạo `reactor-scope-lab/pom.xml`:
+Create `reactor-scope-lab/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -214,7 +214,7 @@ Tạo `reactor-scope-lab/pom.xml`:
     <version>1.0.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
-    <!-- Consumer cố ý đứng trước provider -->
+    <!-- Consumer intentionally listed before provider -->
     <modules>
         <module>store-cli</module>
         <module>analytics</module>
@@ -227,7 +227,7 @@ Tạo `reactor-scope-lab/pom.xml`:
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
 
-    <!-- Cả 4 children đều cần JUnit để chạy unit tests -->
+    <!-- All 4 children need JUnit for unit tests -->
     <dependencies>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
@@ -267,9 +267,9 @@ Tạo `reactor-scope-lab/pom.xml`:
 </project>
 ```
 
-Root đóng vai trò **aggregator và parent**. Các children kế thừa phiên bản Java, JUnit test dependency, Compiler/Surefire/JAR plugins. Root packaging=pom không tự có unit tests, cũng không phải JAR executable.
+Root serves as **aggregator and parent**. Children inherit the Java version, JUnit test dependency, and Compiler/Surefire/JAR plugins. Root `packaging=pom` has no unit tests of its own and is not an executable JAR.
 
-### 5.2. math-core/pom.xml
+### 5.2. `math-core/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -287,7 +287,7 @@ Root đóng vai trò **aggregator và parent**. Các children kế thừa phiên
 </project>
 ```
 
-### 5.3. pricing-service/pom.xml
+### 5.3. `pricing-service/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -312,9 +312,9 @@ Root đóng vai trò **aggregator và parent**. Các children kế thừa phiên
 </project>
 ```
 
-Dependency thật vào math-core tạo graph edge. Một version chỉ nằm trong `dependencyManagement` không tương đương với dependency đã được khai báo như ở đây.
+An actual dependency on `math-core` creates the graph edge. A version merely placed in `dependencyManagement` is not equivalent to an explicit dependency declaration like this.
 
-### 5.4. store-cli/pom.xml
+### 5.4. `store-cli/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -339,9 +339,9 @@ Dependency thật vào math-core tạo graph edge. Một version chỉ nằm tro
 </project>
 ```
 
-store-cli phụ thuộc pricing-service; pricing-service lại phụ thuộc math-core. Maven sẽ build upstream modules trước consumer nếu chúng cùng tham gia reactor.
+`store-cli` depends on `pricing-service`; `pricing-service` depends on `math-core`. Maven builds upstream modules before consumers whenever they are in the reactor together.
 
-### 5.5. analytics/pom.xml
+### 5.5. `analytics/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -359,11 +359,11 @@ store-cli phụ thuộc pricing-service; pricing-service lại phụ thuộc mat
 </project>
 ```
 
-analytics kế thừa root configuration nhưng **không có project dependency** với chuỗi math-core → pricing-service → store-cli, nên phép chọn module theo graph chuỗi này không tự kéo analytics.
+`analytics` inherits root configuration but has **no project dependency** on the `math-core -> pricing-service -> store-cli` chain, so graph-based module selection on that chain does not automatically pull in `analytics`.
 
-## 6. Java source và unit tests
+## 6. Java Sources and Unit Tests
 
-### 6.1. math-core/Calculator.java
+### 6.1. `math-core/Calculator.java`
 
 ```java
 package dev.course.math;
@@ -382,9 +382,9 @@ public final class Calculator {
 }
 ```
 
-Tệp tại `math-core/src/main/java/dev/course/math/Calculator.java`.
+File at `math-core/src/main/java/dev/course/math/Calculator.java`.
 
-### 6.2. math-core/CalculatorTest.java
+### 6.2. `math-core/CalculatorTest.java`
 
 ```java
 package dev.course.math;
@@ -406,9 +406,9 @@ class CalculatorTest {
 }
 ```
 
-Tệp tại `math-core/src/test/java/dev/course/math/CalculatorTest.java`. Có **2 unit tests**, chưa kiểm tra mọi đầu vào mà downstream consumers có thể dùng.
+File at `math-core/src/test/java/dev/course/math/CalculatorTest.java`. It has **2 unit tests**, which do not cover every input downstream consumers might pass.
 
-### 6.3. pricing-service/PriceService.java
+### 6.3. `pricing-service/PriceService.java`
 
 ```java
 package dev.course.pricing;
@@ -422,16 +422,16 @@ public final class PriceService {
     public static int total(int unitPrice, int quantity) {
         if (unitPrice < 0 || quantity < 0) {
             throw new IllegalArgumentException(
-                    "Giá và số lượng phải không âm");
+                    "Price and quantity must be non-negative");
         }
         return Calculator.multiply(unitPrice, quantity);
     }
 }
 ```
 
-Tệp tại `pricing-service/src/main/java/dev/course/pricing/PriceService.java`.
+File at `pricing-service/src/main/java/dev/course/pricing/PriceService.java`.
 
-### 6.4. pricing-service/PriceServiceTest.java
+### 6.4. `pricing-service/PriceServiceTest.java`
 
 ```java
 package dev.course.pricing;
@@ -455,9 +455,9 @@ class PriceServiceTest {
 }
 ```
 
-Tệp tại `pricing-service/src/test/java/dev/course/pricing/PriceServiceTest.java`. Có **2 unit tests**; một case kiểm tra luồng consumer với 12×3.
+File at `pricing-service/src/test/java/dev/course/pricing/PriceServiceTest.java`. It has **2 unit tests**; one exercises the consumer flow with `12 x 3`.
 
-### 6.5. store-cli/App.java
+### 6.5. `store-cli/App.java`
 
 ```java
 package dev.course.cli;
@@ -478,13 +478,13 @@ public final class App {
 }
 ```
 
-Tệp tại `store-cli/src/main/java/dev/course/cli/App.java`. Với classpath đầy đủ, stdout **chính xác**:
+File at `store-cli/src/main/java/dev/course/cli/App.java`. With the full classpath, **exact stdout**:
 
 ```text
 TOTAL=36
 ```
 
-### 6.6. store-cli/AppTest.java
+### 6.6. `store-cli/AppTest.java`
 
 ```java
 package dev.course.cli;
@@ -507,9 +507,9 @@ class AppTest {
 }
 ```
 
-Tệp tại `store-cli/src/test/java/dev/course/cli/AppTest.java`.
+File at `store-cli/src/test/java/dev/course/cli/AppTest.java`.
 
-### 6.7. analytics/Stats.java
+### 6.7. `analytics/Stats.java`
 
 ```java
 package dev.course.analytics;
@@ -524,9 +524,9 @@ public final class Stats {
 }
 ```
 
-Tệp tại `analytics/src/main/java/dev/course/analytics/Stats.java`.
+File at `analytics/src/main/java/dev/course/analytics/Stats.java`.
 
-### 6.8. analytics/StatsTest.java
+### 6.8. `analytics/StatsTest.java`
 
 ```java
 package dev.course.analytics;
@@ -548,27 +548,27 @@ class StatsTest {
 }
 ```
 
-Tệp tại `analytics/src/test/java/dev/course/analytics/StatsTest.java`.
+File at `analytics/src/test/java/dev/course/analytics/StatsTest.java`.
 
-**Chốt số tests:** CalculatorTest 2 + PriceServiceTest 2 + AppTest 2 + StatsTest 2 = **8**. Các tests không yêu cầu database hoặc service ngoài, nên phù hợp lab về phạm vi reactor.
+**Test count summary:** `CalculatorTest` 2 + `PriceServiceTest` 2 + `AppTest` 2 + `StatsTest` 2 = **8**. Tests require no database or external service, fitting a reactor-scope lab cleanly.
 
-## 7. Mốc kiểm chứng chuẩn: build toàn bộ từ root
+## 7. Standard Baseline: Full Build from Root
 
-Từ thư mục `reactor-scope-lab`:
+From `reactor-scope-lab`:
 
 ```bash
 mvn -version
 mvn -B -ntp clean verify
 ```
 
-Khi JDK/Maven/plugins resolve bình thường:
-- Maven thu thập root + bốn children.
-- math-core chạy trước pricing-service; pricing-service chạy trước store-cli.
-- Analytics không có dependency edge với chuỗi trên; vị trí tương đối của analytics không cần cố định.
-- Surefire chạy **2 tests trong mỗi Java module**, tổng **8 tests**.
-- Maven build 4 ordinary JARs và in Reactor Summary.
+When JDK/Maven/plugins resolve normally:
+- Maven collects root + four children.
+- `math-core` builds before `pricing-service`; `pricing-service` builds before `store-cli`.
+- `analytics` has no dependency edge to that chain; its relative position is unconstrained.
+- Surefire runs **2 tests in each Java module**, totaling **8 tests**.
+- Maven builds 4 ordinary JARs and prints the Reactor Summary.
 
-Log minh họa rút gọn, **không phải full raw log**:
+Abbreviated illustrative log, **not a full raw log**:
 
 ```text
 math-core       Tests run: 2, Failures: 0
@@ -578,102 +578,102 @@ analytics       Tests run: 2, Failures: 0
 BUILD SUCCESS
 ```
 
-Để chạy Java main từ root trên Linux/macOS:
+To run Java `main` from root on Linux/macOS:
 
 ```bash
 java -cp "store-cli/target/classes:pricing-service/target/classes:math-core/target/classes" dev.course.cli.App
 ```
 
-Trên Windows PowerShell/cmd, separator classpath là dấu chấm phẩy:
+On Windows PowerShell/cmd, the classpath separator is a semicolon:
 
 ```powershell
 java -cp "store-cli/target/classes;pricing-service/target/classes;math-core/target/classes" dev.course.cli.App
 ```
 
-Kết quả:
+Output:
 
 ```text
 TOTAL=36
 ```
 
-Không mặc định chạy `java -jar store-cli/target/store-cli-1.0.0-SNAPSHOT.jar`, vì POM không cấu hình manifest `Main-Class` hay fat JAR. Lệnh `java -cp ...` ở trên phù hợp với source lab.
+Do not assume `java -jar store-cli/target/store-cli-1.0.0-SNAPSHOT.jar` works, because the POM configures neither a `Main-Class` manifest entry nor a fat JAR. The `java -cp ...` command above matches the lab setup.
 
-## 8. Partial build cho module ứng dụng
+## 8. Partial Build for the Application Module
 
 ```bash
 mvn -B -ntp -pl :store-cli -am clean verify
 ```
 
-Các Java modules được chạy:
-- math-core: 2 unit tests.
-- pricing-service: 2 unit tests.
-- store-cli: 2 unit tests.
-- analytics: **NOT SELECTED**.
+Java modules executed:
+- `math-core`: 2 unit tests.
+- `pricing-service`: 2 unit tests.
+- `store-cli`: 2 unit tests.
+- `analytics`: **NOT SELECTED**.
 
-Kết quả trong healthy lab: **6 tests** PASS, Maven BUILD SUCCESS. Đây là **partial verification**. Việc analytics không có report mới không thể diễn giải là analytics đã PASS.
+Result in a healthy lab: **6 tests** PASS, Maven `BUILD SUCCESS`. This is **partial verification**. The absence of a fresh `analytics` report must never be interpreted as `analytics` having passed.
 
-So với:
+Compare against:
 
 ```bash
 mvn -B -ntp -pl :store-cli clean verify
 ```
 
-lệnh **không có -am** cần dependency artifacts của pricing-service/math-core đã resolve được từ local/remote repositories. Có hai khả năng:
-1. Không có artifacts: Maven FAIL do dependency resolution, trước khi tests chạy.
-2. Có artifacts cũ: Maven có thể dùng binaries stale và PASS, nhưng **không kiểm tra source upstream hiện tại**.
+The command **without `-am`** expects `pricing-service` and `math-core` dependency artifacts to be resolvable from local/remote repositories. Two outcomes are possible:
+1. No artifacts exist: Maven FAILS during dependency resolution before tests ever run.
+2. Old artifacts exist: Maven can consume stale binaries and PASS while **not testing current upstream source**.
 
-Nếu đang sửa project nhiều modules trong cùng Git tree, `-am` thường đáng tin hơn cho feedback của selected module.
+When editing multiple modules in the same Git tree, `-am` is generally much more trustworthy for verifying the selected module.
 
-## 9. Thí nghiệm 1: partial PASS khi module độc lập FAIL
+## 9. Experiment 1: Partial PASS While an Independent Module FAILS
 
-Chỉ áp dụng trong project lab. Sửa tạm một assertion trong `analytics/StatsTest.java`:
+Apply this only inside the lab project. Temporarily edit one assertion in `analytics/StatsTest.java`:
 
-Từ:
+From:
 
 ```java
 assertEquals(3.5, Stats.average(3, 4));
 ```
 
-sang:
+to:
 
 ```java
 assertEquals(9.9, Stats.average(3, 4));
 ```
 
-Vẫn compile được, nhưng Stats.average(3,4) thật ra trả 3.5 nên unit test `computesAverage` FAIL.
+It still compiles, yet `Stats.average(3, 4)` returns 3.5 so the `computesAverage` unit test FAILS.
 
-### 9.1. Chạy subset không có analytics
+### 9.1. Running the Subset Without `analytics`
 
 ```bash
 mvn -B -ntp -pl :store-cli -am clean verify
 ```
 
 Expected:
-- 6 tests của math-core, pricing-service, store-cli PASS.
-- Analytics không được chọn nên **test lỗi không chạy**.
-- Maven BUILD SUCCESS **cho tập được chọn**, không phải cho toàn dự án.
+- 6 tests across `math-core`, `pricing-service`, and `store-cli` PASS.
+- `analytics` is not selected, so the **failing test never runs**.
+- Maven prints `BUILD SUCCESS` **for the selected subset**, not for the whole project.
 
-### 9.2. Chạy full reactor
+### 9.2. Running the Full Reactor
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Lúc này analytics test FAIL và Maven báo BUILD FAILURE khi tới module đó. Những module khác có thể chạy hoặc không tùy reactor order và fail-fast policy.
+Now the `analytics` test FAILS and Maven reports `BUILD FAILURE` when it reaches that module. Whether other modules run depends on reactor order and fail-fast policy.
 
-**Khôi phục assertion đúng**:
+**Restore the valid assertion**:
 
 ```java
 assertEquals(3.5, Stats.average(3, 4));
 ```
 
-Không commit mutation cố ý. Ý nghĩa: không được biến một build xanh vì **bỏ module** thành bằng chứng “toàn project đã PASS”.
+Never commit an intentional mutation. Takeaway: never turn a green build achieved by **omitting a module** into a claim that "the entire project passed."
 
-## 10. Thí nghiệm 2: core PASS nhưng consumer có hồi quy
+## 10. Experiment 2: `core` Passes While a Consumer Regresses
 
-Một lỗi upstream có thể không được unit tests của chính upstream phát hiện.
+An upstream bug can slip past the upstream module's own unit tests.
 
-Trong lab, `CalculatorTest` chỉ test phép nhân 3×4. Sửa tạm Calculator.multiply thành:
+In the lab, `CalculatorTest` only tests `3 x 4`. Temporarily mutate `Calculator.multiply` to:
 
 ```java
 public static int multiply(int left, int right) {
@@ -682,37 +682,37 @@ public static int multiply(int left, int right) {
 }
 ```
 
-Đây là **mutation giả lập lỗi**, không phải business logic hợp lệ.
+This is a **fault-injection mutation**, not valid business logic.
 
-- Core test `multiply(3,4)` vẫn trả 12 → PASS.
-- PricingService test `total(12,3)` nay trả 35 thay vì 36 → FAIL.
-- Store CLI message cũng bị ảnh hưởng, có thể trả TOTAL=35.
+- Core test `multiply(3, 4)` still returns 12 -> PASS.
+- `PricingService` test `total(12, 3)` now returns 35 instead of 36 -> FAIL.
+- `Store CLI` message is also affected, returning `TOTAL=35`.
 
-### 10.1. Chỉ build core
+### 10.1. Building Only `core`
 
 ```bash
 mvn -B -ntp -pl :math-core -am clean verify
 ```
 
-Maven có thể BUILD SUCCESS vì math-core tests không cover case 12×3. Nhưng đó **không phải kiểm chứng consumer**.
+Maven can report `BUILD SUCCESS` because `math-core` tests do not exercise `12 x 3`. Yet that **does not verify consumers**.
 
-### 10.2. Chạy downstream
+### 10.2. Running Downstream Dependents
 
 ```bash
 mvn -B -ntp -pl :math-core -amd clean verify
 ```
 
-Với graph mẫu, Maven thêm pricing-service và store-cli. PriceServiceTest phải phát hiện giá trị 35 ≠ 36 và FAIL; nếu Maven dừng fail-fast, AppTest có thể chưa chạy.
+On the sample graph, Maven adds `pricing-service` and `store-cli`. `PriceServiceTest` catches `35 != 36` and FAILS; if Maven stops fail-fast, `AppTest` may not run yet.
 
-Trên reactor phức tạp có thể dùng:
+On complex reactors you can use:
 
 ```bash
 mvn -B -ntp -pl :math-core -amd -am clean verify
 ```
 
-để xem cả downstream và upstream dependencies cần thiết. Kiểm tra Reactor Build Order/Summary thay vì giả định lệnh bao phủ tất cả.
+to include both downstream dependents and any required upstream dependencies. Inspect Reactor Build Order/Summary instead of assuming full coverage.
 
-**Khôi phục Calculator.multiply**:
+**Restore `Calculator.multiply`**:
 
 ```java
 public static int multiply(int left, int right) {
@@ -720,95 +720,95 @@ public static int multiply(int left, int right) {
 }
 ```
 
-Sau đó:
+Then run:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Kỳ vọng 8 tests PASS. Mutation này chứng minh **-am và -amd trả lời hai câu hỏi khác nhau**: build dependencies cần cho module đã chọn, và kiểm thử những consumers phụ thuộc module bị sửa.
+Expect 8 tests to PASS. This mutation proves **`-am` and `-amd` answer two different questions**: building dependencies needed by the selected module versus testing consumers that depend on a modified module.
 
-## 11. -rf và failure modes: không hiểu nhầm resume
+## 11. `-rf` and Failure Modes: Do Not Misunderstand Resume
 
-Nếu một module fail, Maven có thể gợi ý:
+When a module fails, Maven may suggest:
 
 ```bash
 mvn -rf :pricing-service verify
 ```
 
-Ý nghĩa: resume từ pricing-service **theo reactor order**. Nó không tự build lại tất cả upstream source nằm trước điểm resume và không phải thuật toán chọn tập downstream cần regression test.
+Meaning: resume from `pricing-service` **in reactor order**. It does not rebuild earlier upstream sources before the resume point, nor is it an algorithm selecting downstream regression tests.
 
-Ví dụ math-core đã từng được build trong reactor thất bại nhưng chưa `install` vào local repo, chạy `-rf :pricing-service` có thể:
-- Fail vì không tìm thấy math-core SNAPSHOT artifact.
-- Dùng cached math-core artifact cũ từ local repository.
-- Bỏ qua source thay đổi ở upstream sau lần build trước.
+For instance, if `math-core` was built in a failed reactor run without running `install` to the local repo, running `-rf :pricing-service` can:
+- Fail because the `math-core` SNAPSHOT artifact cannot be found.
+- Resolve an older cached `math-core` artifact from the local repository.
+- Miss upstream source edits made after the earlier run.
 
-Khi cần xác minh từ source mới, thường an toàn hơn:
+When verifying fresh source, it is generally safer to run:
 
 ```bash
 mvn -B -ntp -pl :pricing-service -am clean verify
 ```
 
-Nếu thay đổi ảnh hưởng store-cli:
+Or if changes affect `store-cli`:
 
 ```bash
 mvn -B -ntp -pl :pricing-service -amd -am clean verify
 ```
 
-Hoặc full reactor khi cần release-level confidence.
+Or the full reactor when release-level confidence is needed.
 
-### 11.1. -fae, -ff và -fn
+### 11.1. `-fae`, `-ff`, and `-fn`
 
-- `-ff` (default): fail sớm, một số modules còn lại có thể SKIPPED.
-- `-fae`: tiếp tục modules vẫn có thể build và báo failure cuối, hữu ích để thu nhiều kết quả lỗi.
-- `-fn`: fail never, Maven có thể trả exit code 0 dù một module báo lỗi; **không dùng trong required CI jobs**, vì có thể che test failures.
+- `-ff` (default): fail fast; remaining modules may be `SKIPPED`.
+- `-fae`: continue buildable modules and fail at the end, helpful for collecting multiple errors at once.
+- `-fn`: fail never; Maven can return exit code 0 even when modules fail; **never use in required CI jobs**, as it masks test failures.
 
-Nếu muốn giữ reports khi build đỏ, CI có cơ chế upload chạy cả khi thất bại. Đừng bật fail-never chỉ để giữ logs.
+If you want to upload reports on a red build, use CI artifact steps configured to run on failure rather than enabling fail-never.
 
-## 12. Phạm vi tests và quality gates bị hẹp theo module selection
+## 12. Tests and Quality Gates Narrow Along with Module Selection
 
-Các Maven phases chạy trên **tập selected projects**. Nếu module không được chọn, các plugin executions của nó không chạy.
+Maven phases run on the **selected projects**. If a module is omitted, none of its plugin executions run.
 
-| Loại kiểm chứng | Full reactor | -pl/-am/-amd partial |
+| Verification Type | Full Reactor | `-pl`/`-am`/`-amd` Partial |
 | --- | --- | --- |
-| Java compiler | Selected Java projects của toàn reactor | Selected subset |
-| Surefire | Unit tests trong modules đã build | Unit tests chỉ của selected modules |
-| Failsafe | Integration tests nếu plugin/executions đã cấu hình | IT ở các selected modules có cấu hình |
-| Checkstyle/PMD/SpotBugs | Static analysis/gates nếu đã bật | Chỉ các modules được chọn có goal phù hợp |
-| JaCoCo | Coverage theo modules được instrument/test | Coverage chỉ là subset |
-| Aggregate reports | Phụ thuộc plugin và toàn bộ inputs | Có thể thiếu modules không build |
-| Reactor Summary | Trạng thái các projects trong invocation | Không phải status của mọi module trong repository |
+| Java compiler | All selected Java projects in reactor | Selected subset |
+| Surefire | Unit tests in all built modules | Unit tests only in selected modules |
+| Failsafe | Integration tests if configured | ITs only in configured selected modules |
+| Checkstyle/PMD/SpotBugs | Static analysis/gates if enabled | Only selected modules with matching goals |
+| JaCoCo | Coverage across instrumented/tested modules | Coverage of subset only |
+| Aggregate reports | Covers all configured inputs | May miss unbuilt modules |
+| Reactor Summary | Status of projects in this invocation | Not the status of every module in the repository |
 
-**POM lab chỉ cài Surefire, không cài Failsafe/JaCoCo/Checkstyle.** Vì thế gọi `verify` ở lab chỉ chạy những goals thực sự được bind, chứ không tự kích hoạt mọi kiểu quality gate.
+**The lab POM configures only Surefire, not Failsafe, JaCoCo, or Checkstyle.** Calling `verify` in the lab runs only the actually bound goals rather than magically triggering every quality gate.
 
-Nếu dashboard coverage nhận JaCoCo data chỉ từ math-core/pricing-service/store-cli, không được trình bày đó là **coverage của cả analytics**. Các modules không có report mới phải được đánh dấu **NOT RUN/NOT VERIFIED**, không được suy luận zero failures.
+If a coverage dashboard receives JaCoCo data only from `math-core`/`pricing-service`/`store-cli`, never present it as **coverage including `analytics`**. Unexecuted modules must be marked **NOT RUN / NOT VERIFIED**, never assumed to have zero failures.
 
-### 12.1. Giới hạn của Maven dependency graph
+### 12.1. Limits of the Maven Dependency Graph
 
-Những liên kết này có thể không tạo `-amd` edge:
-- HTTP/REST call giữa hai services không phụ thuộc nhau trong POM.
-- Kafka/event payload hoặc queue schema shared qua file.
-- Database migrations dùng chung.
-- Reflection, ServiceLoader hoặc module được đọc bằng tên chuỗi.
-- Frontend calling backend qua API contract.
-- Shared CI scripts, parent POM, BOM, toolchain hoặc resource generator.
+These couplings may create no `-amd` edge:
+- HTTP/REST calls between two services with no POM dependency on each other.
+- Kafka/event payloads or queue schemas shared via files.
+- Shared database migrations.
+- Reflection, `ServiceLoader`, or modules referenced by string names.
+- Frontend calling backend over an API contract.
+- Shared CI scripts, parent POMs, BOMs, toolchains, or resource generators.
 
-Do đó sau khi sửa shared infrastructure hoặc public contract, một narrow reactor có thể chưa đủ; cần explicit contract tests/e2e/full build.
+Therefore, after changing shared infrastructure or public contracts, a narrow reactor is often insufficient; run explicit contract, E2E, or full builds.
 
-## 13. Đọc Reactor Summary để báo cáo trung thực
+## 13. Reading Reactor Summary to Report Honestly
 
-Sau selective build, hãy ghi lại:
+After a selective build, record:
 
-1. Maven command nguyên văn, gồm `-pl/-am/-amd/-rf/-N`.
-2. Starting POM/root, Maven/JDK/tool versions.
-3. Reactor Build Order (modules được thu thập và chọn).
-4. Reactor Summary (SUCCESS, FAILURE, SKIPPED).
-5. Test report counts và Maven goals thực sự được thực thi.
-6. Modules **không được chọn**.
-7. Các quality/integration gates không chạy hoặc chưa cấu hình.
-8. CI job exit code, thay vì chỉ nhìn badge xanh.
+1. Exact Maven command verbatim, including `-pl/-am/-amd/-rf/-N`.
+2. Starting POM/root and Maven/JDK/tool versions.
+3. Reactor Build Order (collected and selected modules).
+4. Reactor Summary (`SUCCESS`, `FAILURE`, `SKIPPED`).
+5. Test report counts and Maven goals actually executed.
+6. Modules **not selected**.
+7. Quality/integration gates that did not run or are unconfigured.
+8. CI job exit code, rather than looking solely at a green badge.
 
-Một báo cáo minh họa:
+An illustrative report:
 
 ```text
 Mode: PARTIAL_REACTOR
@@ -821,30 +821,30 @@ Full repository verification: NOT CLAIMED
 Maven result: BUILD SUCCESS
 ```
 
-Đây là **định dạng báo cáo do nhóm đề xuất**, không phải Maven tự in nguyên văn. Khác biệt quan trọng: một module **NOT SELECTED** khác một module **SKIPPED sau failure**, và cả hai đều khác **PASS**.
+This is a **team-recommended report format**, not verbatim Maven output. Crucial distinction: a **NOT SELECTED** module differs from a module **SKIPPED after failure**, and both differ from **PASS**.
 
-## 14. CI strategy: nhanh ở PR, đầy đủ trước phát hành
+## 14. CI Strategy: Fast on PRs, Complete Before Release
 
-Một chính sách thực tế có thể dùng hai lớp.
+A practical policy can use two tiers.
 
-**Fast feedback trên pull request:**
-- Xác định module chứa thay đổi.
-- Chạy `-pl ... -am` để build dependencies nội bộ đang phát triển.
-- Nếu sửa shared core, chạy thêm downstream `-amd` khi thích hợp.
-- Ghi rõ những modules chưa được chạy.
-- Khi path mapping hoặc impact không chắc, chạy full reactor.
-- Không dùng skipTests hoặc fail-never như cách ép green.
+**Fast feedback on pull requests:**
+- Identify which modules contain changes.
+- Run `-pl ... -am` to build internal dependencies under active development.
+- If a shared core module changed, add downstream `-amd` when appropriate.
+- Explicitly report which modules did not run.
+- Whenever path mapping or impact is uncertain, run the full reactor.
+- Never use `skipTests` or `fail-never` to force a green status.
 
-**Full verification trên main/release hoặc trước merge theo policy:**
-- Chạy root `mvn -B -ntp clean verify`.
-- Chạy integration/contract/end-to-end/security gates đã cấu hình.
-- Trường hợp thay parent POM, dependencyManagement, pluginManagement, BOM, wrapper/JDK/toolchain, API/schema hoặc CI scripts thường nên trigger full.
-- Dùng metadata và reports để xác nhận mọi module cần thiết thực sự được kiểm chứng.
-- Không deploy nếu full required gates fail.
+**Full verification on `main`/release or pre-merge per policy:**
+- Run root `mvn -B -ntp clean verify`.
+- Run configured integration, contract, end-to-end, and security gates.
+- Changes to parent POM, `dependencyManagement`, `pluginManagement`, BOM, wrapper/JDK/toolchain, APIs/schemas, or CI scripts should typically trigger a full build.
+- Use metadata and reports to confirm every required module was genuinely verified.
+- Never deploy if required full gates fail.
 
-### 14.1. GitHub Actions minh họa hai mức
+### 14.1. Illustrative Two-Tier GitHub Actions Workflow
 
-Workflow sau là mẫu để hiểu phạm vi, **không tự suy ra changed modules**. Ví dụ fast job luôn chọn store-cli + upstream; full job chạy khi push main. Nếu tổ chức cần full verification **trước merge**, hãy mở rộng full job sang pull_request và đặt làm required check.
+The following sample demonstrates scope **without auto-detecting changed modules**. The `fast` job always selects `store-cli` + upstream; the `full` job runs on pushes to `main`. If your organization requires full verification **before merge**, extend `full` to `pull_request` and mark it a required check.
 
 ```yaml
 name: Maven module-scope verification
@@ -900,26 +900,26 @@ jobs:
           retention-days: 7
 ```
 
-**Vì sao hai jobs khác nhau?** Fast job phát hiện lỗi sớm trong chuỗi store-cli; full job mới kiểm tra analytics. Upload-artifact giữ file XML khi Maven FAIL, **không tự sửa exit code hoặc tạo JUnit reports cho modules không chạy**.
+**Why do these two jobs differ?** `fast` catches regressions quickly in the `store-cli` chain; only `full` tests `analytics`. `upload-artifact` preserves XML files when Maven FAILS, **without altering exit codes or creating JUnit reports for modules that never ran**.
 
-Trong dự án thực, pin actions theo policy, kiểm soát retention và secrets; không đưa release credentials vào PR jobs không đáng tin.
+In production projects, pin actions per policy and govern retention and secrets; never expose release credentials to untrusted PR jobs.
 
-### 14.2. Automatic changed-module selection cần fail closed
+### 14.2. Automatic Changed-Module Selection Must Fail Closed
 
-Khi triển khai script chọn modules từ Git diff:
+When scripting module selection from Git diffs:
 
-- Map path đã đổi sang Maven module đúng, không suy luận bằng tên file.
-- Các file shared (root POM, BOM, .mvn, wrapper, toolchains, plugin config, generated schema) có thể ảnh hưởng toàn reactor.
-- Mở rộng upstream/downstream dựa trên graph thật.
-- Bổ sung contract/test ownership map cho cross-service edges không trong Maven.
-- Nếu không xác định được module bị ảnh hưởng, **full build** thay vì “chạy ít nhất cho nhanh”.
-- Cho reviewer thấy selected và unselected modules; không đánh dấu omitted modules PASS.
+- Map modified paths accurately to Maven modules rather than guessing by filename.
+- Shared files (root POM, BOM, `.mvn`, wrapper, toolchains, plugin configs, generated schemas) can affect the entire reactor.
+- Expand upstream/downstream along the true dependency graph.
+- Maintain an explicit contract/test ownership map for cross-service edges outside Maven.
+- Whenever affected modules cannot be determined with certainty, **fall back to a full build** rather than "running the minimum to stay fast."
+- Show reviewers both selected and unselected modules; never mark omitted modules PASS.
 
-Một PR chạm parent plugin version có thể làm tất cả module behavior đổi dù không sửa Java source nào. Đây là tình huống cần full verification rõ ràng.
+A PR changing a parent plugin version can change every module's behavior even without editing a single Java file. That clearly requires full verification.
 
-## 15. Tối ưu hiệu năng nhưng phải đo đúng
+## 15. Optimizing Performance While Measuring Accurately
 
-Có thể so ba lệnh:
+You can compare three commands:
 
 ```bash
 mvn -B -ntp clean verify
@@ -927,42 +927,42 @@ mvn -B -ntp -pl :store-cli -am clean verify
 mvn -B -ntp -pl :math-core -amd clean verify
 ```
 
-Ghi elapsed time, CPU, memory, cache state và số tests/modules thực sự chạy. Không tuyên bố “tiết kiệm X%” nếu chưa đo trong project thật.
+Record elapsed time, CPU, memory, cache state, and the actual counts of tests and modules run. Never claim "saves X%" without measuring on the real project.
 
-So sánh có ý nghĩa khi:
-- Cùng JDK/Maven/plugin versions và cấu hình build.
-- Cùng loại runner hoặc được normalise theo hardware.
-- Phân biệt cold cache với warm cache, tránh so hai môi trường khác hẳn.
-- Dùng `clean` khi phép đo cần chắc chắn build output mới.
-- Ghi chính xác phần verification được bỏ qua.
+A comparison is meaningful when:
+- JDK/Maven/plugin versions and build configs match.
+- Runner class is identical or normalized for hardware.
+- Cold vs. warm caches are distinguished instead of comparing completely different environments.
+- `clean` is used when measurements require fresh build outputs.
+- The exact omitted verification scope is recorded.
 
-Một số lựa chọn khác như `-T 1C` (parallel reactor), compiler incrementality hoặc build cache có thể giảm thời gian **mà không cố tình loại modules**, nhưng phải kiểm tra thread-safe plugins và shared test resources. Đừng giả định parallel build luôn nhanh hơn hoặc ổn định hơn.
+Other options such as `-T 1C` (parallel reactor), compiler incrementality, or build caching can reduce duration **without dropping modules**, provided plugins are thread-safe and test resources are isolated. Never assume parallel builds are automatically faster or more stable.
 
 ## 16. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `-pl :store-cli` không tìm thấy pricing-service | Upstream SNAPSHOT chưa install | Chạy từ root với `-am` |
-| `-pl store-cli` không tìm module | Path khác artifactId/cwd sai | Kiểm tra path hoặc `:artifactId` |
-| Maven nói module không thuộc reactor | Starting POM không thu thập module | Chạy từ root hoặc `-f root/pom.xml` |
-| `-am` không chạy consumer | -am chỉ kéo upstream | Dùng `-amd` khi cần downstream |
-| `-amd` không chạy HTTP consumer | Không có Maven dependency edge | Thêm explicit integration/contract tests |
-| Partial PASS nhưng analytics FAIL | analytics bị omit | Full build và báo phạm vi đúng |
-| Core unit tests PASS, pricing regression FAIL | Case dùng ở consumer chưa được cover ở core | Chạy downstream tests |
-| `-rf` dùng dependency cũ | Bỏ qua earlier upstream modules | `-pl ... -am` hoặc full |
-| `-N verify` không có Surefire reports | Chỉ parent packaging=pom | Bỏ -N |
-| `-f child/pom.xml` không build siblings | Maven 3 starting POM không phải aggregator | Dùng root reactor |
-| Test reports có từ run cũ | Workspace/target không clean | Xem build ID/timestamp, clean theo policy |
-| Coverage aggregate thấp/khác | Partial coverage subset | Không gọi là full coverage |
-| Module SKIPPED trong Summary | Failure sớm hoặc dependency fail | Không tính module SKIPPED là PASS |
-| CI pipeline PASS dù module FAIL | `-fn` hoặc shell che exit code | Giữ Maven exit code |
-| `dependencyManagement` không đổi sorting | Chưa có instantiated dependency | Khai báo dependency thực |
-| Module version mismatch | Internal GAV lệch reactor | Kiểm tra effective POM và version |
-| Graph selector bỏ sót module runtime | Coupling ngoài Maven graph | Full/contract/e2e tests |
-| Tests chạy qua IDE nhưng Maven report không có | IDE test runner khác Surefire | Chạy Maven goals trong IDE |
-| Parallel reactor flaky | Tests/plugins dùng shared state | Giới hạn -T, cô lập resources |
+| `-pl :store-cli` cannot find `pricing-service` | Upstream SNAPSHOT not installed | Run from root with `-am` |
+| `-pl store-cli` cannot find module | Path differs from `artifactId` or wrong cwd | Verify path or use `:artifactId` |
+| Maven says module is not in reactor | Starting POM does not aggregate module | Run from root or `-f root/pom.xml` |
+| `-am` does not run consumers | `-am` only pulls upstream | Use `-amd` for downstream |
+| `-amd` misses HTTP consumer | No Maven dependency edge exists | Add explicit integration/contract tests |
+| Partial PASS yet `analytics` fails | `analytics` was omitted | Run full build and report exact scope |
+| Core unit tests PASS, pricing regression FAILS | Consumer case uncovered in core | Run downstream tests |
+| `-rf` uses stale dependency | Skipped earlier upstream modules | Use `-pl ... -am` or full build |
+| `-N verify` produces no Surefire reports | Only `packaging=pom` parent ran | Remove `-N` |
+| `-f child/pom.xml` does not build siblings | Maven 3 starting POM is not an aggregator | Use root reactor |
+| Test reports remain from earlier run | Uncleaned workspace/`target` | Check build ID/timestamps, clean per policy |
+| Low/skewed aggregate coverage | Partial coverage subset | Do not label as full coverage |
+| Module `SKIPPED` in Summary | Early failure or upstream failure | Never count `SKIPPED` as `PASS` |
+| CI pipeline passes despite module failure | `-fn` or shell swallowed exit code | Preserve Maven's exit code |
+| `dependencyManagement` does not change sorting | No instantiated dependency exists | Declare an actual dependency |
+| Module version mismatch | Internal GAV out of sync in reactor | Inspect effective POM and versions |
+| Graph selector misses runtime module | Coupling outside Maven graph | Run full/contract/E2E tests |
+| Tests pass in IDE without Maven reports | IDE test runner differs from Surefire | Run Maven goals in IDE |
+| Parallel reactor is flaky | Tests/plugins share mutable state | Cap `-T`, isolate resources |
 
-Lệnh xác minh cấu hình:
+Configuration verification commands:
 
 ```bash
 mvn -version
@@ -971,92 +971,92 @@ mvn -B -ntp -pl :store-cli -am validate
 mvn -B -ntp clean verify
 ```
 
-Khi chạy dependency goal:
+When running the dependency goal:
 
 ```bash
 mvn -pl :store-cli -am dependency:tree
 ```
 
-Output phụ thuộc những modules/goals được chọn và external artifact resolution. Đây không phải full map của runtime HTTP/event/database relationships.
+Output depends on selected modules/goals and external artifact resolution. It is not a full map of runtime HTTP, event, or database relationships.
 
-## 17. Bài tập tự luyện
+## 17. Self-Practice Exercises
 
-1. Nêu ba bước của Maven reactor: collect, sort, build.
-2. Aggregator có `<modules>` khác với parent inheritance ở đâu?
-3. Vì sao math-core được build trước store-cli dù đứng sau trong root modules list?
-4. Vì sao dependencyManagement không tự sinh module dependency edge?
-5. Phân biệt `-pl store-cli`, `-pl :store-cli` và `-pl dev.course:store-cli`.
-6. Chạy `-pl :store-cli -am verify`, liệt kê các Java modules và số tests chạy.
-7. Analytics có được kiểm chứng trong câu 6 không?
-8. Chạy `-pl :math-core -amd verify`, liệt kê dependents.
-9. Vì sao -am không tự kiểm thử mọi downstream consumer?
-10. Vì sao -amd không nhận diện cross-service HTTP dependency nếu POM không có edge?
-11. `-rf :pricing-service` có tự rebuild math-core từ source mới không?
-12. Vì sao `-N verify` rất nhanh nhưng không xác nhận child tests?
-13. Tạo 5 POM, 8 Java files và chạy full reactor; xác minh **8 unit tests**.
-14. Chạy Java App với đúng cross-platform classpath và xác nhận stdout `TOTAL=36`.
-15. Cố ý làm analytics test fail, vì sao store-cli partial build vẫn có thể PASS?
-16. Khi chạy full build với analytics mutation, module nào gây FAILURE?
-17. Khôi phục analytics rồi tạo bug giả trong Calculator.multiply với left>10.
-18. Vì sao math-core tests vẫn PASS nhưng PriceServiceTest FAIL?
-19. Dùng `-amd` để phát hiện regression downstream.
-20. Tại sao cần khôi phục mutation tests trước commit?
-21. Khi Maven reactor `-fae`, modules nào còn có thể chạy sau failure?
-22. Vì sao `-fn` không nên dùng cho required CI gate?
-23. Nếu JaCoCo chỉ có report ở selected modules, có thể gọi là coverage toàn project không?
-24. Nếu một E2E test ở module độc lập, `-am` có tự chạy nó không?
-25. Khi thay parent POM/BOM/plugin version, CI nên dùng phạm vi nào?
-26. Định nghĩa rõ PASS, NOT SELECTED, SKIPPED, NOT CONFIGURED.
-27. Trình bày hai jobs fast và full trong workflow mẫu; khi nào cần full trước merge?
-28. Nêu ba loại runtime coupling mà Maven dependency graph không tự biết.
-29. Khi đo thời gian build, những điều kiện cache/JDK/tests cần thống nhất?
-30. Vì sao một xanh từ selected reactor không đủ làm release approval?
+1. List the three phases of the Maven reactor: collect, sort, build.
+2. How does an aggregator with `<modules>` differ from parent inheritance?
+3. Why does `math-core` build before `store-cli` even though it appears later in the root `<modules>` list?
+4. Why does `dependencyManagement` not create a module dependency edge automatically?
+5. Distinguish `-pl store-cli`, `-pl :store-cli`, and `-pl dev.course:store-cli`.
+6. Run `-pl :store-cli -am verify`, and list the Java modules and test counts executed.
+7. Is `analytics` verified in question 6?
+8. Run `-pl :math-core -amd verify`, and list the dependents.
+9. Why does `-am` not automatically test downstream consumers?
+10. Why does `-amd` not detect a cross-service HTTP dependency if the POM lacks an edge?
+11. Does `-rf :pricing-service` automatically rebuild `math-core` from fresh source?
+12. Why is `-N verify` very fast yet does not verify child tests?
+13. Create the 5 POMs and 8 Java files and run the full reactor; verify **8 unit tests**.
+14. Run the Java `App` with the proper cross-platform classpath and verify stdout `TOTAL=36`.
+15. Intentionally break the `analytics` test; why can the `store-cli` partial build still PASS?
+16. When running the full build with the `analytics` mutation, which module causes `FAILURE`?
+17. Restore `analytics`, then inject the bug in `Calculator.multiply` for `left > 10`.
+18. Why do `math-core` tests still PASS while `PriceServiceTest` FAILS?
+19. Use `-amd` to catch the downstream regression.
+20. Why should test mutations be reverted before committing?
+21. With Maven reactor `-fae`, which modules can still run after a failure?
+22. Why should `-fn` never be used in a required CI gate?
+23. If JaCoCo reports exist only for selected modules, can that be called project-wide coverage?
+24. If an E2E test lives in an independent module, will `-am` run it automatically?
+25. When modifying parent POM, BOM, or plugin versions, what scope should CI run?
+26. Clearly define `PASS`, `NOT SELECTED`, `SKIPPED`, and `NOT CONFIGURED`.
+27. Explain the `fast` and `full` jobs in the sample workflow; when is `full` needed before merge?
+28. List three kinds of runtime coupling invisible to the Maven dependency graph.
+29. When timing builds, which cache/JDK/test conditions must stay aligned?
+30. Why is a green partial reactor alone insufficient for release approval?
 
-## 18. Checklist chọn phạm vi đúng
+## 18. Scope Selection Checklist
 
-- [ ] Đã xác định Maven version và root aggregator.
-- [ ] Biết modules nào được reactor thu thập.
-- [ ] Chọn path hoặc coordinates đúng cho -pl.
-- [ ] Hiểu upstream vs downstream theo dependencies thực tế.
-- [ ] Có -am nếu cần source-built internal dependencies.
-- [ ] Có -amd/contract tests nếu core change ảnh hưởng consumers.
-- [ ] Không phụ thuộc stale cached SNAPSHOT artifacts mà không biết.
-- [ ] Không hiểu -rf là closure, không hiểu -N là full build.
-- [ ] Không dùng -fn hoặc skipTests để làm CI green giả.
-- [ ] Sau build xem Reactor Build Order và Summary.
-- [ ] Ghi rõ test counts của selected và omitted modules.
-- [ ] Không đánh dấu NOT SELECTED/SKIPPED là PASS.
-- [ ] Failsafe/quality/coverage goals có bind và chạy thật nếu policy yêu cầu.
-- [ ] Cross-service runtime dependencies có mapping/test riêng.
-- [ ] Shared config, BOM, parent POM, wrapper/toolchain change trigger full build.
-- [ ] Full reactor và release gates thực sự chạy trước publish/deploy.
-- [ ] Hiệu năng đo bằng dữ liệu thật, không suy từ số modules đơn thuần.
+- [ ] Identified Maven version and root aggregator.
+- [ ] Know which modules are collected by the reactor.
+- [ ] Selected exact paths or coordinates for `-pl`.
+- [ ] Understood upstream vs. downstream per real dependencies.
+- [ ] Used `-am` when source-built internal dependencies are needed.
+- [ ] Used `-amd`/contract tests when core changes impact consumers.
+- [ ] Avoided silently relying on stale cached SNAPSHOT artifacts.
+- [ ] Neither mistook `-rf` for closure nor `-N` for a full build.
+- [ ] Never used `-fn` or `skipTests` to force a fake green CI run.
+- [ ] Inspected Reactor Build Order and Summary after building.
+- [ ] Recorded test counts for both selected and omitted modules.
+- [ ] Never marked `NOT SELECTED` or `SKIPPED` modules as `PASS`.
+- [ ] Verified Failsafe/quality/coverage goals actually bind and run if required by policy.
+- [ ] Maintained separate mapping/tests for cross-service runtime dependencies.
+- [ ] Triggered full builds on shared config, BOM, parent POM, wrapper, or toolchain edits.
+- [ ] Verified full reactor and release gates actually run before publishing/deploying.
+- [ ] Measured performance with real data rather than extrapolating solely from module counts.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Maven selective reactor builds giúp tăng tốc feedback, nhưng đồng thời thu hẹp bằng chứng chất lượng.**
+**Maven selective reactor builds accelerate feedback while narrowing quality evidence.**
 
-- `-pl` chọn module.
-- `-am` thêm các reactor dependencies **phía upstream**.
-- `-amd` thêm các reactor dependents **phía downstream**.
-- `-rf` resume theo build order; `-N` chỉ current POM; `-f` thay starting POM.
-- Full root `mvn clean verify` kiểm tra phạm vi rộng hơn, nhưng các external integration/security checks vẫn cần được cấu hình rõ.
+- `-pl` selects modules.
+- `-am` adds **upstream** reactor dependencies.
+- `-amd` adds **downstream** reactor dependents.
+- `-rf` resumes along build order; `-N` builds only the current POM; `-f` changes the starting POM.
+- Full root `mvn clean verify` tests a wider scope, though external integration and security checks still require explicit configuration.
 
-Lab Java 17 chứng minh full reactor chạy **8 unit tests**, còn `-pl :store-cli -am verify` chỉ chạy **6 tests** và bỏ qua analytics. Một lỗi cố ý tại math-core có thể lọt qua unit tests của core nhưng bị phát hiện bởi PriceServiceTest khi chạy downstream bằng `-amd`. Chương trình App đúng in:
+The Java 17 lab demonstrates that the full reactor runs **8 unit tests**, whereas `-pl :store-cli -am verify` runs only **6 tests** and omits `analytics`. An injected bug in `math-core` slips past `core`'s own tests yet is caught by `PriceServiceTest` when testing downstream with `-amd`. A healthy `App` prints:
 
 ```text
 TOTAL=36
 ```
 
-**Một kết quả BUILD SUCCESS chỉ có ý nghĩa cùng với phạm vi module, goals và tests thực sự đã chạy.** Dùng partial builds cho vòng phản hồi nhanh; giữ full/contract/release gates ở vị trí cần bảo đảm chất lượng toàn hệ thống.
+**A `BUILD SUCCESS` result is meaningful only alongside the exact modules, goals, and tests that actually ran.** Use partial builds for rapid inner-loop feedback; keep full, contract, and release gates in place where system-wide correctness must be assured.
 
-## 20. Tài liệu chính thức
+## 20. Official Documentation
 
 - [Apache Maven — Guide to Working with Multiple Modules (Maven 3)](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
 - [Apache Maven — POM Reference](https://maven.apache.org/pom.html)
 - [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven — CLI Reference](https://maven.apache.org/ref/current/maven-embedder/cli.html)
-- [Apache Maven — Multiple Subprojects in Maven 4 (để đối chiếu khác biệt)](https://maven.apache.org/guides/mini/guide-multiple-subprojects-4.html)
+- [Apache Maven — Multiple Subprojects in Maven 4 (for contrasting differences)](https://maven.apache.org/guides/mini/guide-multiple-subprojects-4.html)
 - [Apache Maven Surefire — Test Inclusion/Exclusion](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html)
 - [Apache Maven Surefire — Overview](https://maven.apache.org/surefire/maven-surefire-plugin/)
 - [Apache Maven Failsafe — Overview](https://maven.apache.org/surefire/maven-failsafe-plugin/)

@@ -1,33 +1,33 @@
-# Thiết kế Controller và các hành động
+# Designing the Controller and Actions
 
-Trong ví dụ quản lý sách của module **MODEL_VIEW_CONTROLLER**, Controller là điểm tiếp nhận các tương tác từ người dùng và điều phối chúng đến chức năng ứng dụng phù hợp. Một Controller tốt giúp luồng từ request đến kết quả có thể đọc, kiểm thử và bảo trì: nhận dữ liệu, kiểm tra hợp lệ ở mức giao thức, gọi use case, rồi chọn View hoặc response. Controller không nên trở thành nơi chứa toàn bộ quy tắc quản lý sách, truy vấn database và xử lý giao diện.
+In the book management example of the **MODEL_VIEW_CONTROLLER** module, the Controller is the entry point that receives user interactions and dispatches them to the appropriate application features. A well-designed Controller keeps the request-to-result flow readable, testable, and maintainable: receive data, validate at the protocol boundary, invoke a use case, and choose a View or response. The Controller should not become the place that holds all book management rules, database queries, and UI rendering logic.
 
-Bài học thuộc chương **Minh họa quản lý sách**. Ta sẽ thiết kế các hành động phổ biến như xem danh sách, tìm kiếm, xem chi tiết, tạo, sửa, xóa và thay đổi trạng thái sách. Qua đó, bài học làm rõ cách đặt route, tổ chức method của Controller, binding và validation form, chuyển hướng sau khi ghi dữ liệu, xử lý lỗi, bảo mật, phân quyền, kiểm soát cập nhật đồng thời và kiểm thử các luồng MVC bằng Java Spring MVC.
+This lesson belongs to the **Book Management Example** chapter. We will design common actions such as listing, searching, viewing details, creating, editing, deleting, and changing book status. Through this, the lesson clarifies route design, Controller method organization, form binding and validation, post-write redirects, error handling, security, authorization, concurrent update control, and testing MVC flows with Java Spring MVC.
 
-## 1. Bài toán quản lý sách
+## 1. The Book Management Problem
 
-Giả sử ứng dụng quản lý một thư viện có các chức năng:
+Suppose the application manages a library with the following features:
 
-- Xem danh sách sách và phân trang.
-- Tìm kiếm theo tiêu đề, ISBN, tác giả hoặc danh mục.
-- Xem thông tin chi tiết một cuốn sách.
-- Tạo sách mới.
-- Sửa thông tin sách.
-- Xóa hoặc lưu trữ sách.
-- Đánh dấu sách đã xuất bản hoặc ngừng lưu hành.
-- Quản lý trạng thái sẵn sàng cho mượn.
+- View the book list with pagination.
+- Search by title, ISBN, author, or category.
+- View detailed information for a book.
+- Create a new book.
+- Edit book information.
+- Delete or archive a book.
+- Mark a book as published or discontinued.
+- Manage borrowing availability status.
 
-Mỗi chức năng bắt đầu từ một tương tác, nhưng không phải mọi tương tác đều có cùng ý nghĩa. Xem danh sách là thao tác đọc; tạo và sửa là thao tác thay đổi trạng thái; xóa hoặc chuyển trạng thái có thể cần quyền cao hơn và quy tắc nghiệp vụ riêng.
+Each feature begins from an interaction, but not all interactions carry the same weight. Viewing a list is a read operation; creating and editing are state-changing operations; deleting or changing status may require higher privileges and specific business rules.
 
-Controller đóng vai trò điều phối những hành động này. Nó nhận request HTTP, chuyển dữ liệu sang kiểu phù hợp, gọi application service hoặc use case, rồi trả về View, redirect hoặc response. Quy tắc như ISBN có được trùng không, sách đang được mượn có được xóa không, hoặc người dùng nào được sửa sách phải được thực thi ở application/domain layer và các lớp bảo mật phía server.
+The Controller coordinates these actions. It receives HTTP requests, converts data into appropriate types, invokes the application service or use case, and returns a View, redirect, or response. Rules such as whether ISBNs may be duplicated, whether a currently borrowed book can be deleted, or which users may edit books must be enforced in the application/domain layer and server-side security layers.
 
-### 1.1. Luồng tổng quát
+### 1.1. Overall Flow
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng"] --> V["View: danh sách / form / chi tiết"]
+    U["User"] --> V["View: list / form / details"]
     V -->|"HTTP request"| C["BookController"]
-    C --> B["Binding và validation"]
+    C --> B["Binding and validation"]
     B --> A["Application service / use case"]
     A --> D["Domain rules"]
     A --> R["Repository"]
@@ -35,91 +35,91 @@ flowchart TD
     DB --> R
     R --> A
     A --> C
-    C -->|"ViewModel hoặc redirect"| V
+    C -->|"ViewModel or redirect"| V
 ~~~
 
-Sơ đồ mô tả luồng điển hình của ứng dụng server-rendered MVC. Controller là adapter web. Application service điều phối hành động; domain model bảo vệ quy tắc; repository chịu trách nhiệm truy cập dữ liệu; View chỉ trình bày kết quả được cung cấp.
+The diagram shows the typical flow of a server-rendered MVC application. The Controller is the web adapter. The application service orchestrates actions; the domain model protects rules; the repository handles data access; and the View simply presents the supplied results.
 
-## 2. Xác định trách nhiệm trước khi viết Controller
+## 2. Defining Responsibilities Before Writing the Controller
 
-Một Controller thường đảm nhiệm những việc sau:
+A Controller typically handles the following tasks:
 
-1. Nhận request và các tham số route/query/form.
-2. Binding dữ liệu HTTP thành request object.
-3. Kiểm tra validation ở mức đầu vào.
-4. Gọi đúng use case hoặc application service.
-5. Chuyển kết quả thành dữ liệu cho View hoặc response.
-6. Chọn trang, redirect hoặc HTTP status phù hợp.
-7. Chuyển lỗi ở ranh giới web thành phản hồi dễ hiểu.
+1. Receive requests and route/query/form parameters.
+2. Bind HTTP data into request objects.
+3. Perform input-level validation.
+4. Invoke the appropriate use case or application service.
+5. Transform the result into data for the View or response.
+6. Select the appropriate page, redirect, or HTTP status.
+7. Translate web-boundary errors into understandable responses.
 
-Controller không nên:
+A Controller should not:
 
-- Viết SQL hoặc tự thao tác EntityManager.
-- Chứa quy tắc nghiệp vụ dài như quyết định trạng thái xuất bản.
-- Tự kiểm tra quyền bằng cách chỉ ẩn nút trên giao diện.
-- Nhận trực tiếp JPA entity làm form input.
-- Trả entity persistence ra JSON không kiểm soát.
-- Tự định nghĩa lại cùng một quy tắc ở nhiều endpoint.
-- Giữ trạng thái nghiệp vụ trong field của Controller giữa các request.
+- Write SQL or interact with EntityManager directly.
+- Contain lengthy business rules such as deciding publication status.
+- Enforce permissions merely by hiding buttons in the UI.
+- Accept a JPA entity directly as form input.
+- Return persistence entities as uncontrolled JSON.
+- Redefine the same business rule across multiple endpoints.
+- Hold per-request business state in Controller fields across requests.
 
-Controller của Spring thường là singleton bean. Không đặt dữ liệu riêng của một request vào field mutable của Controller vì nhiều request có thể chạy đồng thời.
+Spring Controllers are typically singleton beans. Do not store per-request data in mutable Controller fields because multiple requests can execute concurrently.
 
-### 2.1. Phân biệt action, endpoint và use case
+### 2.1. Distinguishing Action, Endpoint, and Use Case
 
-Ba khái niệm có liên quan nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Endpoint/route | Địa chỉ và HTTP method nhận request | GET /books/42 |
-| Controller action | Method nhận request và điều phối | BookController.detail(...) |
-| Use case | Hành động ứng dụng có ý nghĩa nghiệp vụ | GetBookDetails, UpdateBook |
+| Endpoint/route | Address and HTTP method receiving requests | GET /books/42 |
+| Controller action | Method receiving the request and coordinating | BookController.detail(...) |
+| Use case | Application action with business meaning | GetBookDetails, UpdateBook |
 
-Một use case có thể được gọi từ nhiều adapter như MVC Controller, REST Controller hoặc message consumer. Controller action là phần chuyển giao thức HTTP thành lời gọi use case.
+One use case can be invoked from multiple adapters such as an MVC Controller, a REST Controller, or a message consumer. A Controller action is the piece that translates the HTTP protocol into a use case call.
 
-## 3. Thiết kế route cho các hành động quản lý sách
+## 3. Designing Routes for Book Management Actions
 
-Route nên diễn đạt tài nguyên và hành động theo cách nhất quán. Với ứng dụng web dùng form HTML, có thể dùng bảng sau:
+Routes should express resources and actions consistently. For a web application using HTML forms, the following table can be used:
 
-| HTTP method | Route | Controller action | Mục đích |
+| HTTP method | Route | Controller action | Purpose |
 |---|---|---|---|
-| GET | /books | list | Xem và tìm kiếm danh sách |
-| GET | /books/{id} | detail | Xem chi tiết |
-| GET | /books/new | createForm | Hiển thị form tạo |
-| POST | /books | create | Tạo sách |
-| GET | /books/{id}/edit | editForm | Hiển thị form sửa |
-| POST | /books/{id} | update | Cập nhật sách từ form |
-| POST | /books/{id}/delete | delete | Yêu cầu xóa sách |
-| POST | /books/{id}/publication | changePublication | Thay đổi trạng thái xuất bản |
+| GET | /books | list | View and search list |
+| GET | /books/{id} | detail | View details |
+| GET | /books/new | createForm | Display create form |
+| POST | /books | create | Create book |
+| GET | /books/{id}/edit | editForm | Display edit form |
+| POST | /books/{id} | update | Update book from form |
+| POST | /books/{id}/delete | delete | Request book deletion |
+| POST | /books/{id}/publication | changePublication | Change publication status |
 
-Với REST API, cập nhật thường dùng PUT hoặc PATCH và xóa dùng DELETE. Form HTML tiêu chuẩn chỉ gửi GET hoặc POST; một ứng dụng có thể dùng POST cho form cập nhật/xóa, hoặc cấu hình hidden method filter để hỗ trợ PUT/DELETE. Dù chọn cách nào, route cần nhất quán và không dùng GET cho hành động thay đổi trạng thái.
+For REST APIs, updates typically use PUT or PATCH and deletions use DELETE. Standard HTML forms only send GET or POST; an application may use POST for update/delete forms, or configure a hidden method filter to support PUT/DELETE. Regardless of the choice, routes must be consistent and must not use GET for state-changing actions.
 
-### 3.1. GET phải an toàn
+### 3.1. GET Must Be Safe
 
-GET được dùng để đọc dữ liệu và không nên tạo tác dụng phụ nghiệp vụ. Ví dụ:
+GET is used to read data and should not cause business side effects. For example:
 
-- GET /books hiển thị danh sách.
-- GET /books/42 hiển thị chi tiết.
-- GET /books/42/delete không được thực sự xóa sách.
+- GET /books displays the list.
+- GET /books/42 displays details.
+- GET /books/42/delete must not actually delete the book.
 
-Nếu xóa bằng GET, trình duyệt, crawler, prefetch hoặc một liên kết bị mở ngoài ý muốn có thể kích hoạt thao tác phá hủy dữ liệu. Xóa cần một request thay đổi trạng thái, thường là POST trong form HTML hoặc DELETE trong API.
+If deletion happens on GET, browsers, crawlers, prefetching, or an accidentally opened link can trigger destructive operations. Deletion requires a state-changing request, typically POST in HTML forms or DELETE in APIs.
 
-### 3.2. Route nên ổn định và dễ hiểu
+### 3.2. Routes Should Be Stable and Intuitive
 
-Dùng danh từ số nhiều cho collection và ID cho tài nguyên cụ thể. Tránh tạo route chỉ dựa trên tên method Java hoặc nhồi nhiều tham số vào path nếu chúng thực chất là bộ lọc.
+Use plural nouns for collections and IDs for specific resources. Avoid creating routes based purely on Java method names or stuffing many parameters into the path when they are actually filters.
 
-Các bộ lọc danh sách thường nằm trong query string:
+List filters typically live in the query string:
 
 ~~~text
 /books?keyword=java&category=programming&page=0&size=20&sort=title
 ~~~
 
-Query string giúp bookmark, chia sẻ và khôi phục trạng thái tìm kiếm. Khi bộ lọc thay đổi, nên đưa page về trang đầu để tránh trang hiện tại vượt quá phạm vi kết quả mới.
+Query strings support bookmarking, sharing, and restoring search state. When filters change, reset page back to the first page to avoid the current page exceeding the new result range.
 
-## 4. Thiết kế hợp đồng request và ViewModel
+## 4. Designing Request and ViewModel Contracts
 
-Không bind trực tiếp entity vào form. Mỗi request nên chỉ chứa dữ liệu client được phép gửi.
+Do not bind entities directly to forms. Each request should contain only the data the client is allowed to send.
 
-### 4.1. Form tìm kiếm
+### 4.1. Search Form
 
 ~~~java
 public record BookSearchForm(
@@ -137,9 +137,9 @@ public record BookSearchForm(
 ) {}
 ~~~
 
-Các giá trị page và size cần có default ở Controller hoặc một request mapper. Server phải giới hạn size tối đa để tránh request yêu cầu quá nhiều dữ liệu.
+page and size values need defaults in the Controller or a request mapper. The server must enforce a maximum size limit to prevent requests from asking for excessive data.
 
-### 4.2. Form tạo sách
+### 4.2. Create Book Form
 
 ~~~java
 public record CreateBookForm(
@@ -171,9 +171,9 @@ public record CreateBookForm(
 ) {}
 ~~~
 
-Form chỉ nhận các giá trị người dùng được phép cung cấp. ID tenant, ngày tạo, người tạo, trạng thái kiểm duyệt và số bản sao thực tế có thể do server hoặc use case quyết định.
+The form only accepts values users are permitted to provide. Tenant ID, creation date, creator, moderation status, and actual copy counts can be determined by the server or use case.
 
-### 4.3. Form cập nhật sách
+### 4.3. Update Book Form
 
 ~~~java
 public record UpdateBookForm(
@@ -207,11 +207,11 @@ public record UpdateBookForm(
 ) {}
 ~~~
 
-Trường version dùng cho optimistic locking. Nếu hệ thống chưa cần kiểm soát cập nhật đồng thời, có thể chưa đưa trường này vào form; khi thêm cần giữ nó trong hợp đồng và kiểm tra stale update ở server.
+The version field is used for optimistic locking. If the system does not yet need concurrent update control, this field may be omitted; once added, keep it in the contract and check for stale updates on the server.
 
-### 4.4. ViewModel không phải request object
+### 4.4. ViewModels Are Not Request Objects
 
-Dữ liệu cho trang chi tiết có thể khác form cập nhật:
+Data for the detail page can differ from the update form:
 
 ~~~java
 public record BookDetailViewModel(
@@ -227,13 +227,13 @@ public record BookDetailViewModel(
 ) {}
 ~~~
 
-ViewModel có thể chứa chuỗi đã định dạng và các cờ phục vụ hiển thị. Các cờ canEdit/canDelete chỉ giúp View hiển thị đúng thao tác; use case vẫn phải kiểm tra quyền khi request thực sự được gửi.
+A ViewModel can hold formatted strings and presentation flags. Flags like canEdit/canDelete only help the View show appropriate actions; the use case must still check permissions when an actual request is submitted.
 
-## 5. Controller action đọc dữ liệu
+## 5. Read Controller Actions
 
-Các action đọc thường đơn giản hơn action ghi. Controller nhận tham số, gọi query service và đưa kết quả vào Model.
+Read actions are usually simpler than write actions. The Controller receives parameters, calls the query service, and puts the results into the Model.
 
-### 5.1. Danh sách và tìm kiếm
+### 5.1. List and Search
 
 ~~~java
 @Controller
@@ -276,11 +276,11 @@ public class BookController {
 }
 ~~~
 
-Trong Spring MVC, BindingResult phải đứng ngay sau tham số được validate. Nếu đặt một tham số khác xen giữa, lỗi binding/validation có thể được xử lý theo cách không mong muốn.
+In Spring MVC, BindingResult must come immediately after the validated parameter. If another parameter is placed in between, binding/validation errors may be handled unexpectedly.
 
-Controller giới hạn size như một lớp bảo vệ bổ sung. Trong hệ thống thực tế, request mapper hoặc service cần từ chối giá trị ngoài hợp đồng rõ ràng thay vì chỉ âm thầm sửa mọi input.
+The Controller caps size as an extra safeguard. In a real system, the request mapper or service should explicitly reject out-of-contract values instead of silently altering every input.
 
-### 5.2. Xem chi tiết
+### 5.2. View Details
 
 ~~~java
 @GetMapping("/{id}")
@@ -294,15 +294,15 @@ public String detail(
 }
 ~~~
 
-Query service có thể trả projection/ViewModel đã chuẩn bị sẵn. Controller không cần tải entity rồi tự duyệt quan hệ tác giả, danh mục hoặc bản sao. Điều này giúp tránh lazy loading và giữ hợp đồng View rõ ràng.
+The query service can return a pre-built projection/ViewModel. The Controller does not need to load the entity and traverse author, category, or copy relationships manually. This avoids lazy loading issues and keeps the View contract clear.
 
-Nếu không tìm thấy sách, query service có thể ném lỗi BookNotFoundException. Exception handler ở ranh giới web sẽ chuyển lỗi đó thành trang 404 hoặc response tương ứng.
+If the book is not found, the query service can throw BookNotFoundException. An exception handler at the web boundary will convert that error into a 404 page or corresponding response.
 
-## 6. Action hiển thị form tạo và sửa
+## 6. Actions Displaying Create and Edit Forms
 
-Hiển thị form là request GET. Nó không ghi dữ liệu. Controller có thể chuẩn bị danh sách tác giả, danh mục hoặc các lựa chọn khác cho View.
+Displaying a form is a GET request. It does not write data. The Controller can prepare lists of authors, categories, or other options for the View.
 
-### 6.1. Form tạo
+### 6.1. Create Form
 
 ~~~java
 @GetMapping("/new")
@@ -316,9 +316,9 @@ public String createForm(Model model) {
 }
 ~~~
 
-Ví dụ khởi tạo record với null cần khớp constructor và chính sách validation của dự án. Có thể dùng factory hoặc form class mutable có constructor mặc định nếu template engine cần binding theo cách đó.
+Initializing a record with nulls must match the project's constructor and validation policies. You can use a factory or a mutable form class with a default constructor if the template engine requires binding that way.
 
-### 6.2. Form sửa
+### 6.2. Edit Form
 
 ~~~java
 @GetMapping("/{id}/edit")
@@ -334,11 +334,11 @@ public String editForm(
 }
 ~~~
 
-Query service cần kiểm tra người dùng có quyền xem form sửa và tài nguyên thuộc phạm vi dữ liệu được phép. Không dựa vào việc link sửa chỉ xuất hiện với admin ở trang chi tiết.
+The query service needs to verify the user has permission to view the edit form and that the resource falls within allowed data scope. Do not rely on the edit link being shown only to admins on the detail page.
 
-## 7. Action tạo sách
+## 7. Create Book Action
 
-Action POST tạo sách nhận form, validation, chuyển sang command và gọi use case. Khi thành công, Controller thường redirect sang trang chi tiết.
+The POST create action accepts the form, validates it, converts it to a command, and calls the use case. On success, the Controller typically redirects to the detail page.
 
 ~~~java
 @PostMapping
@@ -366,29 +366,29 @@ public String create(
         )
     );
 
-    redirect.addFlashAttribute("message", "Đã tạo sách.");
+    redirect.addFlashAttribute("message", "Book created.");
     return "redirect:/books/" + id;
 }
 ~~~
 
-Controller không tự kiểm tra ISBN có tồn tại hay không bằng cách gọi repository trực tiếp. Command service/domain sẽ kiểm tra quy tắc nghiệp vụ như ISBN duy nhất, tác giả hợp lệ và giá không âm.
+The Controller does not check whether the ISBN exists by calling the repository directly. The command service/domain enforces business rules such as unique ISBN, valid author, and non-negative price.
 
-### 7.1. Validation có hai lớp
+### 7.1. Two Layers of Validation
 
-Validation đầu vào và quy tắc nghiệp vụ không hoàn toàn giống nhau:
+Input validation and business rules are not completely identical:
 
-| Loại | Ví dụ | Vị trí thường phù hợp |
+| Type | Example | Typically Appropriate Location |
 |---|---|---|
-| Validation cấu trúc | Tiêu đề không rỗng, ISBN đúng độ dài | Request DTO / Bean Validation |
-| Validation nghiệp vụ | ISBN chưa được dùng, tác giả còn hoạt động | Application/domain service |
-| Authorization | Người dùng được phép tạo sách trong thư viện này | Security/application layer |
-| Constraint dữ liệu | ISBN unique trong database | Database constraint + xử lý lỗi |
+| Structural validation | Non-blank title, valid ISBN length | Request DTO / Bean Validation |
+| Business validation | ISBN not yet used, author still active | Application/domain service |
+| Authorization | User is allowed to create books in this library | Security/application layer |
+| Data constraints | Unique ISBN in database | Database constraint + error handling |
 
-Một request có thể vượt qua @Valid nhưng vẫn thất bại vì ISBN trùng hoặc tác giả đã bị khóa. Controller cần xử lý lỗi use case để hiển thị thông báo phù hợp.
+A request can pass @Valid yet still fail due to a duplicate ISBN or locked author. The Controller needs to handle use case errors to display appropriate messages.
 
-## 8. Action cập nhật sách
+## 8. Update Book Action
 
-Action cập nhật nhận ID từ route và các trường được phép sửa từ form. Không tin ID hoặc tenant do form gửi nếu server có thể xác định từ path và security context.
+The update action receives the ID from the route and editable fields from the form. Do not trust an ID or tenant submitted in the form when the server can determine them from the path and security context.
 
 ~~~java
 @PostMapping("/{id}")
@@ -419,18 +419,18 @@ public String update(
         )
     );
 
-    redirect.addFlashAttribute("message", "Đã cập nhật sách.");
+    redirect.addFlashAttribute("message", "Book updated.");
     return "redirect:/books/" + id;
 }
 ~~~
 
-Use case tải sách hiện có, kiểm tra quyền và cập nhật qua hành vi nghiệp vụ. Không tạo một entity mới chỉ từ form rồi save đè lên entity cũ vì cách đó có thể bỏ qua field nội bộ, quan hệ hoặc quy tắc chuyển trạng thái.
+The use case loads the existing book, checks permissions, and updates through business behavior. Do not create a new entity solely from the form and save it over the old entity, as that can drop internal fields, relationships, or state transition rules.
 
-### 8.1. Cập nhật đồng thời
+### 8.1. Concurrent Updates
 
-Giả sử hai thủ thư cùng mở form sửa một cuốn sách. Người thứ hai lưu sau khi người thứ nhất đã cập nhật. Nếu không có concurrency control, dữ liệu mới hơn có thể bị ghi đè âm thầm.
+Suppose two librarians open the edit form for the same book at the same time. The second saves after the first has already updated. Without concurrency control, the newer data can be silently overwritten.
 
-JPA hỗ trợ optimistic locking bằng @Version:
+JPA supports optimistic locking with @Version:
 
 ~~~java
 @Entity
@@ -445,7 +445,7 @@ public class BookEntity {
 }
 ~~~
 
-Annotation @Version bảo vệ cuộc đua ghi xảy ra sau khi entity được tải trong transaction hiện tại. Với form đã mở từ trước, use case còn phải so sánh version gửi lên với version hiện tại trước khi áp dụng thay đổi:
+The @Version annotation protects against a write race occurring after the entity is loaded in the current transaction. For forms opened beforehand, the use case must also compare the submitted version with the current version before applying changes:
 
 ~~~java
 BookEntity book = repository.findById(command.bookId())
@@ -468,15 +468,15 @@ book.updateDetails(
 );
 ~~~
 
-Sau bước so sánh này, @Version tiếp tục bảo vệ trường hợp một transaction khác cập nhật bản ghi trước khi transaction hiện tại flush. Ứng dụng nên ánh xạ cả hai tình huống stale update thành thông báo yêu cầu người dùng tải lại dữ liệu. Version do server/database quản lý; giá trị gửi từ form chỉ là mốc để phát hiện form đã cũ, không phải giá trị được phép ghi trực tiếp.
+After this comparison step, @Version continues to protect against another transaction updating the record before the current transaction flushes. The application should map both stale-update cases into a message asking the user to reload the data. The version is managed by the server/database; the value sent from the form is merely a marker to detect stale forms, not a value permitted to be directly overwritten.
 
-## 9. Action xóa và thay đổi trạng thái
+## 9. Delete and State-Change Actions
 
-Xóa là thao tác có tác động lớn. Hệ thống cần xác định xóa cứng hay soft delete, điều kiện xóa và quyền thực hiện.
+Deletion is a high-impact operation. The system needs to define hard delete vs. soft delete, deletion conditions, and permissions.
 
-### 9.1. Xác nhận xóa bằng GET, thực hiện bằng POST
+### 9.1. Confirm Deletion with GET, Execute with POST
 
-GET có thể hiển thị trang xác nhận:
+GET can display a confirmation page:
 
 ~~~java
 @GetMapping("/{id}/delete")
@@ -486,7 +486,7 @@ public String confirmDelete(@PathVariable UUID id, Model model) {
 }
 ~~~
 
-POST mới thực hiện thao tác:
+POST actually performs the operation:
 
 ~~~java
 @PostMapping("/{id}/delete")
@@ -495,30 +495,30 @@ public String delete(
     RedirectAttributes redirect
 ) {
     bookCommands.delete(id);
-    redirect.addFlashAttribute("message", "Đã xóa sách.");
+    redirect.addFlashAttribute("message", "Book deleted.");
     return "redirect:/books";
 }
 ~~~
 
-Trong form HTML, cần có CSRF token khi Spring Security được cấu hình CSRF protection. Không tắt CSRF chỉ để form hoạt động. Việc kiểm tra quyền xóa phải diễn ra trong use case hoặc security policy phía server.
+In HTML forms, a CSRF token is required when Spring Security is configured with CSRF protection. Do not disable CSRF just to make a form work. Delete permission checks must take place in the use case or server-side security policy.
 
-### 9.2. Xóa cứng hay lưu trữ?
+### 9.2. Hard Delete or Archive?
 
-Một cuốn sách có thể đã xuất hiện trong lịch sử mượn hoặc giao dịch. Xóa cứng có thể phá vỡ tham chiếu và audit trail. Nhiều hệ thống chọn trạng thái archived hoặc deletedAt để ẩn sách khỏi danh sách đang hoạt động mà vẫn giữ lịch sử.
+A book may have appeared in borrowing history or transactions. Hard deletion can break references and audit trails. Many systems choose an archived status or deletedAt timestamp to hide the book from active lists while retaining history.
 
-Quy tắc xóa có thể là:
+Deletion rules might include:
 
-- Không xóa nếu sách đang được mượn.
-- Không xóa nếu còn bản sao đang lưu thông.
-- Chỉ quản trị viên mới được xóa.
-- Cho phép lưu trữ thay vì xóa cứng.
-- Ghi audit event cho thao tác thay đổi.
+- Do not delete if the book is currently borrowed.
+- Do not delete if circulating copies remain.
+- Only administrators can delete.
+- Allow archiving instead of hard deletion.
+- Record an audit event for the modifying operation.
 
-Những quyết định này thuộc nghiệp vụ, không nên chỉ được viết trong Controller.
+These decisions belong to business logic and should not be written solely inside the Controller.
 
-### 9.3. Thay đổi trạng thái là use case riêng
+### 9.3. State Changes Are Separate Use Cases
 
-Không nên cho form cập nhật tổng quát nhận một field status rồi để client chuyển bất kỳ trạng thái nào. Các chuyển trạng thái quan trọng có thể cần hành động riêng:
+Do not let a general update form accept a status field and allow clients to switch to arbitrary states. Critical state transitions may need dedicated actions:
 
 ~~~java
 @PostMapping("/{id}/publication")
@@ -528,71 +528,71 @@ public String changePublication(
     RedirectAttributes redirect
 ) {
     bookCommands.changePublication(id, action);
-    redirect.addFlashAttribute("message", "Đã cập nhật trạng thái xuất bản.");
+    redirect.addFlashAttribute("message", "Publication status updated.");
     return "redirect:/books/" + id;
 }
 ~~~
 
-Use case kiểm tra transition hợp lệ. Ví dụ, sách đang chờ duyệt có thể được xuất bản hoặc từ chối; sách đã lưu trữ có thể không được xuất bản lại nếu thiếu quy trình phục hồi. Không cho client tự đặt một trạng thái tùy ý.
+The use case verifies valid transitions. For example, a book pending review can be published or rejected; an archived book may not be republished without a restoration workflow. Do not let clients set arbitrary statuses directly.
 
-## 10. Post/Redirect/Get và giữ trạng thái form
+## 10. Post/Redirect/Get and Preserving Form State
 
-Sau khi POST tạo hoặc cập nhật thành công, nên dùng **Post/Redirect/Get (PRG)**:
+After a successful create or update POST, use **Post/Redirect/Get (PRG)**:
 
-1. Trình duyệt gửi POST.
-2. Server xử lý và lưu dữ liệu.
-3. Server trả redirect.
-4. Trình duyệt gửi GET đến trang kết quả.
+1. The browser sends POST.
+2. The server processes and saves data.
+3. The server returns a redirect.
+4. The browser sends GET to the result page.
 
-Điều này tránh việc refresh trang kết quả gửi lại POST theo cách thông thường và giúp URL sau cùng có thể bookmark.
+This avoids refreshing the result page and re-submitting the POST under normal behavior, and makes the final URL bookmarkable.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller as Controller
     participant Service as Command Service
     participant DB as Database
 
-    User->>Browser: Submit form tạo sách
+    User->>Browser: Submit create book form
     Browser->>Controller: POST /books
     Controller->>Service: create(command)
     Service->>DB: INSERT
-    DB-->>Service: ID sách
-    Service-->>Controller: ID sách
+    DB-->>Service: Book ID
+    Service-->>Controller: Book ID
     Controller-->>Browser: 303 Redirect /books/{id}
     Browser->>Controller: GET /books/{id}
-    Controller-->>Browser: 200 HTML chi tiết
+    Controller-->>Browser: 200 Details HTML
 ~~~
 
-Spring có thể tạo redirect qua chuỗi return "redirect:/books/" + id. Với redirect sau POST, cần xác định status và hành vi flash attribute theo framework/configuration. Flash attribute giúp hiển thị thông báo một lần ở request GET kế tiếp.
+Spring can create a redirect via returning `"redirect:/books/" + id`. With redirects after POST, configure status codes and flash attribute behavior per framework settings. Flash attributes allow displaying a one-time notice on the subsequent GET request.
 
-### 10.1. PRG không thay thế idempotency
+### 10.1. PRG Does Not Replace Idempotency
 
-PRG giảm việc gửi lại form khi refresh trang sau khi redirect, nhưng không bảo đảm request chỉ được xử lý một lần. Người dùng có thể nhấn nút nhiều lần, trình duyệt gửi lại do mạng hoặc client retry.
+PRG reduces duplicate form submissions when refreshing after a redirect, but it does not guarantee a request is processed only once. Users can double-click buttons, browsers can retry on network errors, or clients can resend requests.
 
-Với thao tác tạo có nguy cơ trùng, dùng ràng buộc nghiệp vụ như ISBN unique, idempotency key hoặc cơ chế chống submit lặp phù hợp. Database unique constraint vẫn là lớp bảo vệ cuối cùng cho tính duy nhất.
+For creation operations with duplication risks, use business constraints such as unique ISBNs, idempotency keys, or appropriate duplicate-submission safeguards. A database unique constraint remains the final safeguard for uniqueness.
 
-### 10.2. Giữ dữ liệu khi validation lỗi
+### 10.2. Preserving Data When Validation Fails
 
-Khi form không hợp lệ, trả lại cùng View và giữ dữ liệu người dùng đã nhập. Controller cần nạp lại danh sách tham chiếu như tác giả và danh mục; nếu thiếu, template có thể không render được hoặc làm mất lựa chọn.
+When a form is invalid, return the same View and preserve the user-entered data. The Controller needs to reload reference lists such as authors and categories; otherwise, templates may fail to render or lose selections.
 
-Không redirect sau validation lỗi nếu dữ liệu lỗi và BindingResult cần được giữ lại, trừ khi ứng dụng có cơ chế lưu form state riêng.
+Do not redirect after a validation failure if error details and BindingResult need to be preserved, unless the application has a dedicated mechanism for persisting form state.
 
-## 11. Xử lý lỗi ở ranh giới Controller
+## 11. Error Handling at the Controller Boundary
 
-Một Controller cần phân biệt các nhóm lỗi:
+A Controller needs to distinguish error categories:
 
-| Lỗi | Ví dụ | Phản hồi phù hợp |
+| Error | Example | Appropriate Response |
 |---|---|---|
-| Binding/validation | Giá âm, tiêu đề rỗng | Hiển thị form và lỗi tại trường |
-| Not found | ID sách không tồn tại | Trang 404 hoặc API 404 |
-| Forbidden | Người dùng không có quyền sửa | 403 hoặc trang từ chối |
-| Conflict | ISBN trùng, version đã cũ | 409 hoặc form thông báo xung đột |
-| Business rule | Sách đang được mượn nên không thể xóa | Form/detail với thông báo rõ |
-| Unexpected error | Database unavailable | Trang lỗi chung, log nội bộ |
+| Binding/validation | Negative price, blank title | Display form with field errors |
+| Not found | Book ID does not exist | 404 page or API 404 |
+| Forbidden | User lacks edit permission | 403 or access denied page |
+| Conflict | Duplicate ISBN, stale version | 409 or conflict notice form |
+| Business rule | Book is currently borrowed so cannot be deleted | Form/details with clear message |
+| Unexpected error | Database unavailable | Generic error page, internal logging |
 
-### 11.1. ControllerAdvice cho lỗi web
+### 11.1. ControllerAdvice for Web Errors
 
 ~~~java
 @ControllerAdvice
@@ -607,77 +607,77 @@ public class BookWebExceptionHandler {
     public String handleConflict(Model model) {
         model.addAttribute(
             "message",
-            "Thông tin sách đã thay đổi hoặc xung đột với dữ liệu hiện tại."
+            "Book information has changed or conflicts with current data."
         );
         return "error/conflict";
     }
 }
 ~~~
 
-Ví dụ rút gọn. Trong ứng dụng thật, handler cần phân biệt request HTML và REST API; không nên trả cùng một template cho endpoint JSON. Không đưa stack trace, SQL, tên bảng hoặc dữ liệu nhạy cảm vào thông báo cho người dùng.
+Condensed example. In a real application, handlers must distinguish HTML requests from REST API requests; do not return an HTML template for a JSON endpoint. Do not include stack traces, SQL, table names, or sensitive data in user-facing messages.
 
-### 11.2. Lỗi nghiệp vụ cần có mã hoặc loại rõ ràng
+### 11.2. Business Errors Need Clear Codes or Types
 
-Không nên dùng một RuntimeException chung cho mọi trường hợp. Các lỗi như BookNotFound, DuplicateIsbn, BookCurrentlyBorrowed và StaleBookUpdate có ý nghĩa khác nhau và có thể ánh xạ sang UI khác nhau.
+Do not use a generic RuntimeException for every case. Errors like BookNotFound, DuplicateIsbn, BookCurrentlyBorrowed, and StaleBookUpdate have different meanings and may map to different UI behaviors.
 
-Thông báo người dùng nên được viết theo ngữ cảnh, còn log nội bộ ghi thông tin kỹ thuật cần thiết với correlation ID. Không đưa toàn bộ exception message từ database ra View.
+User messages should be contextual, while internal logs record necessary technical details with a correlation ID. Do not pass raw database exception messages directly to the View.
 
-## 12. Bảo mật và phân quyền cho từng action
+## 12. Security and Authorization for Each Action
 
-Controller là ranh giới HTTP nhưng không phải lớp duy nhất bảo vệ ứng dụng. Mỗi use case phải xác minh quyền thực hiện thao tác trên tài nguyên cụ thể.
+The Controller is the HTTP boundary, not the only layer protecting the application. Each use case must verify permission to perform the operation on the specific resource.
 
-### 12.1. Authentication và authorization
+### 12.1. Authentication and Authorization
 
-- Authentication xác định người dùng là ai.
-- Authorization xác định người dùng có được thực hiện hành động này trên tài nguyên này không.
+- Authentication identifies who the user is.
+- Authorization determines whether that user is allowed to perform this action on this resource.
 
-Có thể dùng method security như @PreAuthorize ở application service hoặc security policy riêng. Dù kiểm tra ở đâu, phải kiểm tra phía server và áp dụng cho mọi adapter gọi use case.
+Method security such as @PreAuthorize can be used on application services or a dedicated security policy. Regardless of where checks live, they must be enforced server-side and apply to every adapter invoking the use case.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PreAuthorize("hasAuthority('BOOK_EDIT')")
 public void update(UpdateBookCommand command) {
-    // Tải sách, kiểm tra tenant/ownership và cập nhật
+    // Load book, check tenant/ownership, and update
 }
 ~~~
 
-Chỉ kiểm tra role chung có thể chưa đủ. Cần kiểm tra sách có thuộc thư viện/tenant mà người dùng được phép quản lý không.
+Checking only a broad role may be insufficient. Verify whether the book belongs to the library/tenant the user is permitted to manage.
 
-### 12.2. CSRF cho form thay đổi trạng thái
+### 12.2. CSRF for State-Changing Forms
 
-Với session cookie authentication, form POST/PUT/DELETE cần CSRF protection. Spring Security thường tích hợp token vào form template. Không dùng GET cho create, update, delete hoặc đổi trạng thái.
+With session cookie authentication, POST/PUT/DELETE forms require CSRF protection. Spring Security typically integrates tokens into form templates. Do not use GET for create, update, delete, or state changes.
 
-CORS và CSRF là hai cơ chế khác nhau. CORS không thay thế CSRF protection cho ứng dụng dùng cookie.
+CORS and CSRF are two different mechanisms. CORS does not replace CSRF protection for cookie-authenticated applications.
 
-### 12.3. Mass assignment
+### 12.3. Mass Assignment
 
-Không nhận BookEntity trực tiếp qua @ModelAttribute. Dùng request DTO allowlist để client chỉ có thể gửi field được phép. ID tenant, người tạo, trạng thái kiểm duyệt và version do server kiểm soát theo hợp đồng.
+Do not accept BookEntity directly via @ModelAttribute. Use an allowlisted request DTO so clients can submit only permitted fields. Tenant ID, creator, moderation status, and version are controlled by the server per contract.
 
-### 12.4. Kiểm tra quyền trên từng ID
+### 12.4. Per-ID Permission Checks
 
-Một người dùng có thể được phép xem một số sách nhưng không được sửa tất cả. Mỗi action phải kiểm tra quyền trên ID được truyền vào. Việc ẩn nút edit/delete trong View chỉ là trải nghiệm giao diện, không phải kiểm soát truy cập.
+A user may be allowed to view certain books but not edit all of them. Each action must verify permissions on the supplied ID. Hiding edit/delete buttons in the View is purely a UX concern, not access control.
 
-## 13. Phân trang, lọc và sắp xếp ở action danh sách
+## 13. Pagination, Filtering, and Sorting in the List Action
 
-Action list thường nhận nhiều query parameter. Cần giới hạn và chuẩn hóa:
+The list action typically receives multiple query parameters. They must be bounded and normalized:
 
-- Keyword có độ dài tối đa.
-- Category chỉ nhận giá trị hỗ trợ.
-- Page không âm.
-- Size có default và maximum.
-- Sort field dùng allowlist.
-- Direction chỉ ASC hoặc DESC.
+- Maximum length for keyword.
+- Category accepts only supported values.
+- Page is non-negative.
+- Size has a default and maximum.
+- Sort field uses an allowlist.
+- Direction is only ASC or DESC.
 
-Không ghép trực tiếp sort parameter vào SQL. Sắp xếp và lọc phải được áp dụng ở query layer trước khi giới hạn trang. Với bảng lớn, cân nhắc offset hoặc keyset pagination theo cách người dùng điều hướng.
+Do not concatenate sort parameters directly into SQL. Sorting and filtering must be applied at the query layer before limiting the page. For large tables, consider offset or keyset pagination depending on how users navigate.
 
-Controller không nên tự tải toàn bộ danh sách rồi filter/sort trong bộ nhớ. Query service/repository nên trả page hoặc slice với projection phù hợp.
+The Controller should not load the entire list and filter/sort in memory. The query service/repository should return a page or slice with an appropriate projection.
 
-## 14. Tách Controller theo phạm vi chức năng
+## 14. Splitting Controllers by Functional Scope
 
-Một Controller quá lớn có thể quản lý danh sách, import, xuất báo cáo, quản trị tác giả, kiểm duyệt, mượn trả và xóa. Khi đó, mỗi method có thể dùng nhiều dependency và khó kiểm thử.
+An oversized Controller might manage listing, importing, report exporting, author administration, moderation, borrowing/returning, and deletion. In that situation, every method pulls in many dependencies and becomes hard to test.
 
-Có thể tách theo nhóm hành động:
+You can split by action group:
 
 ~~~text
 books/
@@ -703,13 +703,13 @@ books/
     JpaBookQueryAdapter.java
 ~~~
 
-Không cần tạo một Controller cho từng method. Tách khi nhóm hành động có quyền, luồng hoặc phụ thuộc khác nhau. Ví dụ, BookPageController phục vụ trang đọc/tìm kiếm, BookAdminController xử lý thao tác quản trị và BookApiController công bố hợp đồng JSON.
+There is no need to create one Controller per method. Split when action groups have different permissions, flows, or dependencies. For example, BookPageController serves read/search pages, BookAdminController handles administrative operations, and BookApiController exposes the JSON contract.
 
-## 15. Kiểm thử Controller và hành động
+## 15. Testing Controllers and Actions
 
-Kiểm thử nên xác nhận cả phản hồi HTTP lẫn việc Controller gọi đúng use case. Không cần khởi động database thật khi chỉ kiểm tra binding, validation và tên View.
+Tests should verify both the HTTP response and that the Controller calls the right use case. You do not need to start a real database just to test binding, validation, and View names.
 
-### 15.1. Controller slice test với MockMvc
+### 15.1. Controller Slice Test with MockMvc
 
 ~~~java
 @WebMvcTest(BookController.class)
@@ -730,11 +730,11 @@ class BookControllerTest {
         given(bookQueries.getDetail(id))
             .willReturn(new BookDetailViewModel(
                 id,
-                "Thiết kế hệ thống",
+                "System Design",
                 "9780000000001",
-                "Nguyễn An",
-                "Công nghệ",
-                "250.000 đ",
+                "Nguyen An",
+                "Technology",
+                "250,000 VND",
                 "PUBLISHED",
                 true,
                 true
@@ -748,88 +748,88 @@ class BookControllerTest {
 }
 ~~~
 
-Tên annotation mock bean có thể phụ thuộc phiên bản Spring Boot. Nếu dự án dùng phiên bản cũ hơn, có thể dùng @MockBean; với phiên bản mới, @MockitoBean có thể được hỗ trợ. Hãy dùng API đúng phiên bản của dự án.
+The mock bean annotation name may depend on the Spring Boot version. Older projects may use @MockBean; newer versions may support @MockitoBean. Use the API matching your project's version.
 
-### 15.2. Kiểm thử validation
+### 15.2. Testing Validation
 
-- Gửi form thiếu tiêu đề.
-- Gửi ISBN sai định dạng.
-- Gửi giá âm.
-- Xác nhận không gọi command service khi validation thất bại.
-- Xác nhận form và danh sách tham chiếu được trả lại.
-- Xác nhận lỗi gắn với đúng field.
+- Submit form with missing title.
+- Submit malformed ISBN.
+- Submit negative price.
+- Verify the command service is not called when validation fails.
+- Verify the form and reference lists are returned.
+- Verify errors are attached to the right fields.
 
-### 15.3. Kiểm thử action ghi
+### 15.3. Testing Write Actions
 
-- Tạo sách thành công trả redirect đến chi tiết.
-- ISBN trùng hiển thị conflict phù hợp.
-- Cập nhật sách không thuộc tenant bị từ chối.
-- Xóa sách đang được mượn thất bại theo quy tắc.
-- Version cũ được xử lý như stale update.
-- Request thiếu CSRF token bị từ chối khi CSRF protection được bật.
-- Người dùng không đủ quyền không thể gọi action dù biết URL.
+- Successful book creation returns a redirect to details.
+- Duplicate ISBN displays an appropriate conflict.
+- Updating a book outside the tenant is rejected.
+- Deleting a currently borrowed book fails per rules.
+- Old version is handled as a stale update.
+- Requests missing a CSRF token are rejected when CSRF protection is enabled.
+- Unauthorized users cannot invoke actions even if they know the URL.
 
-### 15.4. Integration và end-to-end test
+### 15.4. Integration and End-to-End Tests
 
-Controller slice test không xác nhận toàn bộ wiring hoặc SQL. Cần thêm integration test cho repository, transaction, constraint và optimistic locking. End-to-end test có thể xác nhận người dùng hoàn thành một luồng từ form tạo sách đến trang chi tiết.
+Controller slice tests do not verify full wiring or SQL. Add integration tests for repositories, transactions, constraints, and optimistic locking. End-to-end tests can verify that a user completes a flow from the create book form to the detail page.
 
-Không dùng một test end-to-end lớn để thay thế toàn bộ unit/controller test. Mỗi loại test nên tập trung vào ranh giới mà nó xác nhận.
+Do not use one large end-to-end test to replace all unit/controller tests. Each test type should focus on the boundary it verifies.
 
-## 16. Những sai lầm thường gặp khi thiết kế Controller
+## 16. Common Mistakes When Designing Controllers
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Controller chứa toàn bộ nghiệp vụ | Method dài, khó test và tái sử dụng | Gọi application service/use case |
-| Controller gọi trực tiếp SQL/JPA | Coupling với persistence | Dùng query/command service hoặc port |
-| Bind form vào entity | Mass assignment và ghi đè field | Request DTO allowlist |
-| Dùng GET để xóa hoặc cập nhật | Có thể bị kích hoạt ngoài ý muốn | POST/PUT/PATCH/DELETE phù hợp |
-| Không dùng PRG sau POST | Refresh có thể gửi lại form | Redirect đến GET sau khi thành công |
-| Chỉ ẩn nút theo role | Endpoint vẫn có thể bị gọi trực tiếp | Authorization phía server |
-| Không giới hạn page size | Request có thể gây tải lớn | Default, maximum và validation |
-| Trả entity trực tiếp ra JSON | Lộ field, vòng serialization, coupling schema | Response DTO/projection |
-| Dùng một Controller cho mọi chức năng | Quá nhiều dependency và trách nhiệm | Tách theo phạm vi/use case |
-| Bắt mọi exception rồi trả trang chung | Mất ngữ nghĩa lỗi và khó debug | Exception type và mapping rõ |
-| Không xử lý cập nhật đồng thời | Ghi đè dữ liệu mới | Optimistic locking/version |
-| Nghĩ PRG bảo đảm thao tác chỉ chạy một lần | Retry vẫn có thể tạo tác dụng phụ lặp | Unique constraint/idempotency khi cần |
+| Controller contains all business logic | Long methods, hard to test and reuse | Call application service/use case |
+| Controller calls SQL/JPA directly | Coupling to persistence | Use query/command service or port |
+| Bind form to entity | Mass assignment and field overwrites | Allowlisted Request DTO |
+| Use GET to delete or update | Can be triggered unintentionally | Use appropriate POST/PUT/PATCH/DELETE |
+| Skip PRG after POST | Refresh can resubmit form | Redirect to GET after success |
+| Only hide buttons by role | Endpoints can still be called directly | Server-side authorization |
+| Do not bound page size | Requests can cause heavy load | Defaults, maximums, and validation |
+| Return entity directly as JSON | Leaked fields, serialization cycles, schema coupling | Response DTO/projection |
+| Use one Controller for every feature | Too many dependencies and responsibilities | Split by scope/use case |
+| Catch all exceptions and return generic page | Lost error semantics, hard to debug | Clear exception types and mappings |
+| Ignore concurrent updates | Newer data overwritten | Optimistic locking/versioning |
+| Assume PRG guarantees single execution | Retries can still cause duplicate side effects | Unique constraints/idempotency where needed |
 
-## 17. Checklist thiết kế Controller quản lý sách
+## 17. Book Management Controller Design Checklist
 
-### Route và action
+### Routes and Actions
 
-- [ ] Route và HTTP method phản ánh đúng thao tác đọc/ghi.
-- [ ] GET chỉ đọc và không tạo tác dụng phụ.
-- [ ] Mỗi action có một mục đích rõ ràng.
-- [ ] Tên method thể hiện hành động và tài nguyên.
-- [ ] Bộ lọc nằm trong query parameter, không nhồi vào logic Controller.
+- [ ] Routes and HTTP methods accurately reflect read/write operations.
+- [ ] GET only reads and causes no side effects.
+- [ ] Each action has one clear purpose.
+- [ ] Method names express both the action and resource.
+- [ ] Filters live in query parameters rather than stuffed into Controller logic.
 
-### Request và response
+### Requests and Responses
 
-- [ ] Form dùng request DTO thay vì persistence entity.
-- [ ] BindingResult đặt ngay sau tham số được validate.
-- [ ] View nhận ViewModel/projection phù hợp.
-- [ ] Response API có DTO và allowlist field.
-- [ ] Không đưa tenant, audit hoặc field nội bộ ra output.
+- [ ] Forms use request DTOs instead of persistence entities.
+- [ ] BindingResult is placed immediately after the validated parameter.
+- [ ] Views receive appropriate ViewModels/projections.
+- [ ] API responses use DTOs and field allowlists.
+- [ ] Tenant, audit, or internal fields are not leaked in output.
 
-### Nghiệp vụ và bảo mật
+### Business Logic and Security
 
-- [ ] Quy tắc ISBN, trạng thái và xóa nằm trong application/domain layer.
-- [ ] Authorization được kiểm tra trên server và đúng tài nguyên.
-- [ ] Form ghi dữ liệu có CSRF protection khi dùng session cookie.
-- [ ] Tenant/owner được xác định từ ngữ cảnh đáng tin cậy.
-- [ ] Cập nhật đồng thời được xử lý theo yêu cầu.
-- [ ] Các thao tác dễ bị retry có chính sách idempotency phù hợp.
+- [ ] Rules for ISBN, status, and deletion live in the application/domain layer.
+- [ ] Authorization is checked on the server for the specific resource.
+- [ ] Write forms have CSRF protection when using session cookies.
+- [ ] Tenant/owner is derived from a trusted context.
+- [ ] Concurrent updates are handled as required.
+- [ ] Retry-prone operations have appropriate idempotency policies.
 
-### Lỗi và kiểm thử
+### Errors and Testing
 
-- [ ] Validation lỗi trả lại form cùng dữ liệu tham chiếu.
-- [ ] Not found, forbidden, conflict và lỗi hệ thống được phân biệt.
-- [ ] POST thành công dùng redirect theo PRG khi phù hợp.
-- [ ] Controller test xác nhận binding, gọi use case và response.
-- [ ] Integration test xác nhận persistence, transaction và constraint.
-- [ ] Có test quyền truy cập, CSRF và cập nhật đồng thời.
+- [ ] Validation errors return the form along with reference data.
+- [ ] Not found, forbidden, conflict, and system errors are distinguished.
+- [ ] Successful POST uses redirect via PRG where appropriate.
+- [ ] Controller tests verify binding, use case invocation, and responses.
+- [ ] Integration tests verify persistence, transactions, and constraints.
+- [ ] Tests exist for access permissions, CSRF, and concurrent updates.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Trong ví dụ quản lý sách, Controller là điểm chuyển đổi giữa giao thức HTTP và các hành động của ứng dụng. Mỗi action nên nhận input theo hợp đồng rõ ràng, kiểm tra dữ liệu ở mức phù hợp, gọi use case và chọn View hoặc response. Các quy tắc như ISBN duy nhất, quyền sửa, điều kiện xóa và chuyển trạng thái cần được bảo vệ ở application/domain layer.
+In the book management example, the Controller is the translation point between the HTTP protocol and application actions. Each action should accept input under a clear contract, validate data at the appropriate level, call a use case, and choose a View or response. Rules such as unique ISBNs, edit permissions, deletion conditions, and state transitions must be protected in the application/domain layer.
 
-Khi thiết kế đúng ranh giới, BookController dễ đọc và tập trung vào luồng request; request DTO ngăn client gửi field ngoài ý muốn; ViewModel giữ hợp đồng trình bày ổn định; application service thực thi quy tắc; repository quản lý persistence. Kết hợp route nhất quán, PRG, authorization, xử lý lỗi và kiểm thử ở từng tầng sẽ tạo nên một luồng MVC quản lý sách dễ mở rộng và đáng tin cậy.
+When boundaries are well designed, BookController stays readable and focused on request flow; request DTOs prevent clients from sending unwanted fields; ViewModels keep presentation contracts stable; application services enforce rules; and repositories manage persistence. Combining consistent routes, PRG, authorization, error handling, and layer-by-layer testing yields a scalable and reliable book management MVC flow.

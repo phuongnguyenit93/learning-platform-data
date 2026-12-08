@@ -1,10 +1,10 @@
-# Dọn dẹp tài nguyên khi advice hoặc mã gốc thất bại trong AOP
+# Resource Cleanup When Advice or Target Code Fails in AOP
 
-## 1. Tại sao cleanup là một phần của hợp đồng?
+## 1. Why Is Cleanup Part of the Contract?
 
-Trong **Aspect-Oriented Programming (AOP)**, một lời gọi nghiệp vụ có thể đi qua nhiều **advice**: before, after returning, after throwing, after/finally và around. Advice có thể mở kết nối, file, trace span, lock, resource lease, buffer, transaction context hoặc một scope dữ liệu theo thread. Mã nghiệp vụ gốc cũng có thể mở tài nguyên riêng.
+In **Aspect-Oriented Programming (AOP)**, a business call may traverse multiple **advices**: before, after-returning, after-throwing, after/finally, and around. An advice may open connections, files, trace spans, locks, resource leases, buffers, transaction contexts, or thread-bound data scopes. Core business code may also open its own resources.
 
-Nếu lời gọi thất bại ở bất kỳ mắt xích nào, control flow không tiếp tục theo đường bình thường. Tài nguyên đã mở phải được đóng theo **ownership/lifecycle contract** ngay cả khi target throw, advice throw, hoặc chính bước cleanup gặp lỗi.
+If the call fails at any link in the chain, control flow does not follow the normal path. Acquired resources must be released per the **ownership/lifecycle contract** even when the target throws, an advice throws, or the cleanup step itself fails.
 
 ~~~text
 Caller
@@ -30,45 +30,45 @@ Before advice -> Target method -> After advice
                Caller result/error
 ~~~
 
-Năm bất biến cần thiết:
+Five essential invariants:
 
-1. **Không leak:** tài nguyên đã acquire phải được release hoặc chuyển giao ownership rõ ràng.
-2. **Không double-release:** không đóng hai lần nếu resource không hỗ trợ.
-3. **Không close khi chưa acquire:** lỗi trong acquisition cần chỉ dọn những thành phần đã thành công.
-4. **Không làm mất primary exception:** lỗi cleanup thứ cấp cần có chỗ ghi nhận, ví dụ suppressed exceptions.
-5. **Không thay đổi ngữ nghĩa nghiệp vụ vô tình:** logging, metrics hoặc trace cleanup không được tùy tiện đổi return/exception.
+1. **No leaks:** acquired resources must be released or have ownership explicitly transferred.
+2. **No double-release:** do not close twice if the resource does not support it.
+3. **Do not close what was never acquired:** failures during acquisition should clean up only what succeeded.
+4. **Do not lose the primary exception:** secondary cleanup failures need a place to be recorded, such as suppressed exceptions.
+5. **Do not unintentionally alter business semantics:** logging, metrics, or trace cleanup must not arbitrarily alter returns or exceptions.
 
-Mục tiêu không chỉ là viết finally, mà là **định nghĩa chính xác ai sở hữu resource, resource sống đến khi nào, exception nào caller nhìn thấy và các lỗi cleanup được bảo tồn như thế nào**.
+The goal is not merely writing `finally`, but **precisely defining who owns each resource, how long it lives, which exception the caller sees, and how cleanup failures are preserved**.
 
-Bài tập trung AOP cơ bản và nâng cao nói chung. Ví dụ Java 17 dùng các hàm bảo vệ mô phỏng các advice scopes, không tự triển khai compiler hay bytecode weaving. Các quy tắc cụ thể của một ngôn ngữ AOP và thứ tự advice cần được kiểm tra theo công cụ thực tế.
+This lesson focuses on general basic and advanced AOP. The Java 17 example uses guard functions to simulate advice scopes, without implementing a compiler or bytecode weaving. Specific AOP language rules and advice ordering must be verified against the actual tool.
 
-## 2. Đâu là vị trí có thể phát sinh lỗi?
+## 2. Where Can Failures Occur?
 
-| Vị trí | Dạng lỗi | Câu hỏi cleanup |
+| Location | Failure Mode | Cleanup Question |
 |---|---|---|
-| Before advice | Authorization/validation throw | Tài nguyên trước đó có được release không? |
-| Acquire resource | Mở file/kết nối thất bại | Những resources đã mở trước đó được dọn chưa? |
-| Around trước proceed | Setup trace/context fail | Target chưa chạy, outer resources có owner không? |
-| Target/proceed | Business exception | Resources trong mọi nested scopes có release không? |
-| Around sau proceed | Convert result / telemetry throw | Target đã return nhưng caller thấy exception? |
-| After returning | Reporter hoặc metric fail | Có đổi normal return thành error? |
-| After throwing | Logger error | Có che exception gốc? |
-| After/finally | Close/unlock throw | Giữ lỗi chính hay để lỗi cleanup thay thế? |
-| Transaction completion | Commit/rollback fail | Có xác định được durable outcome không? |
-| Async completion | Task fail sau khi method return | Có đóng resource quá sớm không? |
-| Retry | Nhiều lần proceed | Resource cần sống per attempt hay per request? |
+| Before advice | Authorization/validation throws | Are previously acquired resources released? |
+| Acquire resource | Opening file/connection fails | Are earlier opened resources cleaned up? |
+| Around before `proceed` | Trace/context setup fails | Target never ran; do outer resources have owners? |
+| Target/`proceed` | Business exception | Are resources in all nested scopes released? |
+| Around after `proceed` | Result conversion / telemetry throws | Target returned, yet caller sees an exception? |
+| After-returning | Reporter or metric fails | Does a normal return turn into an error? |
+| After-throwing | Logger error | Does it mask the original exception? |
+| After/finally | Close/unlock throws | Keep primary error or let cleanup error replace it? |
+| Transaction completion | Commit/rollback fails | Can durable outcome be determined? |
+| Async completion | Task fails after method returns | Was a resource closed too early? |
+| Retry | Multiple `proceed` calls | Should the resource live per attempt or per request? |
 
-Một operation có thể có **hơn một lỗi**. Ví dụ target throw X, inner resource close throw Y, outer resource close throw Z. Không thể chỉ chọn ngẫu nhiên exception cuối cùng; phải xác định **primary/secondary policy**.
+One operation can produce **more than one error**. For example, the target throws X, inner resource close throws Y, and outer resource close throws Z. You cannot simply pick the last exception at random; you must define a **primary/secondary policy**.
 
-## 3. Một lời gọi, nhiều scopes và cleanup LIFO
+## 3. One Call, Multiple Scopes, and LIFO Cleanup
 
-Với around composition:
+With around composition:
 
 ~~~text
 A(B(Target))
 ~~~
 
-A acquire resource A trước; B acquire resource B sau. Khi unwind, B cleanup trước rồi A cleanup.
+A acquires resource A first; B acquires resource B second. Upon unwinding, B cleans up first and then A cleans up.
 
 ~~~text
 open A
@@ -78,18 +78,18 @@ open A
 close A
 ~~~
 
-Đây là mô hình **last-in, first-out (LIFO)**, tương thích nested try/finally hoặc try-with-resources.
+This is the **last-in, first-out (LIFO)** model, matching nested `try/finally` or `try-with-resources`.
 
-**Đặt close sau proceed không đủ:**
+**Placing `close` after `proceed` is not enough:**
 
 ~~~text
 resource = acquire()
-result = proceed()    // có thể throw
-resource.close()      // sẽ bị bỏ qua khi throw
+result = proceed()    // may throw
+resource.close()      // skipped when throwing
 return result
 ~~~
 
-Mẫu an toàn hơn:
+Safer pattern:
 
 ~~~text
 resource = acquire()
@@ -99,19 +99,19 @@ finally:
     resource.close()
 ~~~
 
-Finally có cơ hội chạy khi return/throw theo control-flow thông thường, nhưng **close tự nó vẫn có thể throw**, hoặc process có thể crash trước khi cleanup. Không được biến “finally đã bắt đầu” thành “resource release đã thành công”.
+`finally` gets a chance to run on normal return/throw control flow, yet **`close` itself can still throw**, or the process can crash before cleanup. Do not equate "entered `finally`" with "resource release succeeded".
 
-### 3.1. Trường hợp outer/inner advice cùng throw
+### 3.1. When Both Outer and Inner Advice Throw
 
-Giả sử B.close throw trong khi Target đã throw. Outer A vẫn phải chạy cleanup nếu nó có finally thích hợp. Nếu A.close cũng throw, phải giữ đủ thông tin của tất cả lỗi cần chẩn đoán. Ngôn ngữ Java cho phép lưu các lỗi thứ cấp qua **suppressed exceptions**, nhưng một try/finally viết tay không tự bảo đảm điều đó.
+Suppose `B.close` throws while `Target` already threw. Outer A must still run cleanup if it has a proper `finally`. If `A.close` also throws, preserve enough information from all errors for diagnostics. Java allows storing secondary errors as **suppressed exceptions**, though hand-written `try/finally` does not do this automatically.
 
-### 3.2. Không có thứ tự áp dụng AOP phổ quát
+### 3.2. No Universal AOP Application Order
 
-Thứ tự trước/sau/around giữa nhiều aspect phụ thuộc **precedence**, loại join point và engine. Không suy ra một outer advice cố định chỉ từ tên class, thứ tự file hay annotation. Bài dùng mô hình A(B(Target)) để làm rõ semantics, không khẳng định đây là thứ tự mặc định của mọi bộ dệt.
+Before/after/around ordering across multiple aspects depends on **precedence**, join point kind, and the engine. Do not infer a fixed outer advice purely from class names, file order, or annotations. This lesson uses `A(B(Target))` to clarify semantics, not to claim it is every weaver's default order.
 
-## 4. Before advice có thể làm mọi inner advice biến mất
+## 4. Before Advice Can Prevent Inner Advices from Running
 
-Before advice có thể ném exception **trước khi proceed hoặc target bắt đầu**. Khi ấy các advice nằm sâu bên trong có thể chưa từng được kích hoạt.
+A before advice can throw an exception **before `proceed` or the target begins**. In that case, advices nested deeper inside may never have been activated.
 
 ~~~text
 Outer around: acquire A
@@ -120,31 +120,31 @@ Outer around: finally close A
 Caller receives AccessDenied
 ~~~
 
-Nếu trước khi throw, before advice tự acquire resource và không có local finally thì tài nguyên có thể rò. Không được mặc định after returning/after throwing của một join point sẽ bù lại lỗi phát sinh **trong chính before advice trước khi join point chạy**; semantics thật phụ thuộc cấu trúc.
+If, before throwing, the before advice acquired a resource itself without a local `finally`, that resource can leak. Do not assume after-returning or after-throwing on a join point will compensate for an error thrown **inside the before advice before the join point runs**; actual semantics depend on structure.
 
-Thiết kế tốt là bao các thao tác dễ lỗi bằng **một around scope có cleanup rõ**, hoặc bảo vệ từng resource do before advice acquire tại chỗ.
+Good design wraps fallible operations in **an around scope with explicit cleanup**, or protects any resource acquired by a before advice locally.
 
-### 4.1. Nếu before advice chưa acquire?
+### 4.1. What If Before Advice Has Not Acquired Yet?
 
-Không close tài nguyên chưa tồn tại. Nếu before validation throw trước khi mở file, close(file) sẽ không có ý nghĩa. Nếu acquire thất bại giữa chừng, code tạo resource phải dọn những phần đã sở hữu trước khi lỗi phát ra.
+Do not close a resource that does not exist yet. If before validation throws before opening a file, `close(file)` makes no sense. If acquisition fails mid-way, the creation code must clean up whatever parts it already owned before throwing.
 
-## 5. After returning, after throwing và after/finally khác nhau
+## 5. After-Returning, After-Throwing, and After/Finally Differ
 
-**After returning** thích hợp để ghi nhận một join point được quan sát đã trả bình thường. Nó **không** bảo đảm chạy khi target throw, nên không đủ cho cleanup tài nguyên cần dọn trên mọi đường.
+**After-returning** is suited for recording that an observed join point returned normally. It is **not** guaranteed to run when the target throws, so it is insufficient for cleanup required on all paths.
 
-**After throwing** ghi nhận exception thoát khỏi join point; nó **không** dọn trên normal return, vì thế cũng không đủ làm cleanup duy nhất.
+**After-throwing** observes exceptions escaping the join point; it does **not** clean up on normal return, so it too is insufficient as the sole cleanup mechanism.
 
-**After/finally** thường bao cả hai đường exit theo semantics engine, phù hợp cho thao tác cần chạy dù thành công hay thất bại. Tuy nhiên nếu chính finally advice throw, nó có thể che lỗi cũ nếu không có cơ chế giữ secondary error.
+**After/finally** generally covers both exit paths per engine semantics, making it suited for work that must run on both success and failure. However, if the finally advice itself throws, it can mask earlier errors unless secondary-error preservation is in place.
 
-**Around** bao toàn bộ continuation và có thể kiểm soát vòng đời acquire/use/release. Nó còn có thể short-circuit hoặc proceed nhiều lần (tùy engine); do đó cần test resource lifetime cho từng kiểu flow.
+**Around** wraps the full continuation and can control the acquire/use/release lifecycle. It can also short-circuit or `proceed` multiple times (depending on the engine); therefore, resource lifetimes must be tested for every flow.
 
-### 5.1. Không đồng nhất after returning với operation success
+### 5.1. Do Not Equate After-Returning with Operation Success
 
-Business method có thể return OK nhưng outer transaction còn chưa commit, hoặc resource close về sau throw. Một after returning gắn tại method body không chứng minh **toàn bộ transaction/operation hoàn tất**.
+A business method may return OK while an outer transaction has not yet committed, or a resource `close` may throw afterward. An after-returning attached to the method body does not prove **the entire transaction/operation completed**.
 
-Ghi log rõ mốc **business-returned**, **resource-closed** hay **transaction-committed**, thay vì dùng một nhãn SUCCESS mơ hồ.
+Log distinct milestones—**`business-returned`**, **`resource-closed`**, or **`transaction-committed`**—rather than an ambiguous `SUCCESS` label.
 
-## 6. Java try/finally: bảo đảm gọi cleanup theo control-flow
+## 6. Java `try/finally`: Guaranteeing Cleanup Calls in Control Flow
 
 ~~~java
 Lease lease = acquire();
@@ -155,9 +155,9 @@ try {
 }
 ~~~
 
-Đây là snippet minh họa, không độc lập vì chưa định nghĩa Lease/acquire/execute. Khi execute return hoặc throw thông thường, finally chạy trước khi control flow rời operation.
+This is an illustrative snippet, not standalone since `Lease`/`acquire`/`execute` are undefined. When `execute` returns or throws normally, `finally` runs before control flow leaves the operation.
 
-**Nhưng nếu finally throw, nó có thể thay thế exception gốc**:
+**However, if `finally` throws, it can replace the original exception:**
 
 ~~~java
 try {
@@ -167,13 +167,13 @@ try {
 }
 ~~~
 
-Caller có thể chỉ thấy cleanup-failed. Lỗi core-failed không tự trở thành suppressed trong dạng finally này. Đây là lý do nên xem xét try-with-resources hoặc một cơ chế ghi nhận primary/secondary được viết/test đúng.
+The caller may see only `cleanup-failed`. `core-failed` does not automatically become suppressed in this `finally` form. That is why you should consider `try-with-resources` or a properly written and tested primary/secondary recording mechanism.
 
-Không cam kết finally luôn chạy dưới mọi tình huống vật lý. JVM/process crash, termination đột ngột, lỗi hệ thống hoặc mất điện có thể cắt ngang cleanup.
+Do not promise `finally` runs under all physical conditions. JVM/process crashes, abrupt termination, system errors, or power loss can cut off cleanup.
 
-## 7. Java try-with-resources và AutoCloseable
+## 7. Java `try-with-resources` and `AutoCloseable`
 
-Try-with-resources gọi close() trên tài nguyên **AutoCloseable** khi kết thúc block. Những resources đã khai báo được đóng theo thứ tự ngược lúc khởi tạo thành công.
+`try-with-resources` calls `close()` on **`AutoCloseable`** resources at block exit. Declared resources are closed in the reverse order of successful initialization.
 
 ~~~java
 try (Lease lease = acquire()) {
@@ -181,30 +181,30 @@ try (Lease lease = acquire()) {
 }
 ~~~
 
-Nếu body throw X và close throw Y:
+If the body throws X and `close` throws Y:
 
-- **X là primary exception**.
-- **Y được lưu trong X.getSuppressed()**.
-- Caller có thể phân tích cả hai mà không mất lỗi gốc.
+- **X is the primary exception**.
+- **Y is stored in `X.getSuppressed()`**.
+- The caller can inspect both without losing the original error.
 
-Nếu body bình thường nhưng close throw Y:
+If the body succeeds yet `close` throws Y:
 
-- Toàn operation thoát bằng **Y**, không phải normal return.
-- Một đoạn trong body ghi “business returned” có thể đã chạy, nhưng caller không nhận được kết quả bình thường.
+- The entire operation exits with **Y**, not a normal return.
+- Code in the body logging "business returned" may have executed, yet the caller receives no normal result.
 
-Nếu acquire nhiều resources rồi bước khởi tạo resource sau thất bại, các resources đã mở thành công trước đó được đóng theo semantics try-with-resources. Nếu bản thân một constructor acquire tài nguyên nội bộ rồi throw trước khi trả object AutoCloseable, constructor/factory phải dọn phần nó đã sở hữu.
+If multiple resources are declared and initializing a later resource fails, previously opened resources are closed per `try-with-resources` semantics. If a constructor itself acquires internal native handles and throws before returning the `AutoCloseable` object, the constructor/factory must clean up what it already owns.
 
-### 7.1. AutoCloseable có luôn idempotent?
+### 7.1. Is `AutoCloseable` Always Idempotent?
 
-Không được giả định. Một resource có thể cho phép close nhiều lần; một resource khác có thể báo lỗi hoặc sinh side effect nếu close lặp. Đọc hợp đồng implementation và tránh double ownership.
+Never assume so. One resource may allow multiple `close` calls; another may throw or trigger side effects on repeated `close`. Read the implementation's contract and avoid dual ownership.
 
-## 8. Primary, suppressed và cause: đừng nhầm
+## 8. Primary, Suppressed, and Cause: Do Not Confuse Them
 
-**Primary exception:** lỗi chính đi ra khỏi phạm vi.
+**Primary exception:** the main error exiting the scope.
 
-**Suppressed exception:** lỗi phụ được gắn qua Throwable.addSuppressed/getSuppressed, thường do close thất bại khi body đã throw.
+**Suppressed exception:** a secondary error attached via `Throwable.addSuppressed`/`getSuppressed`, typically when `close` fails after the body already threw.
 
-**Cause:** lý do gây ra một exception wrapper, được gắn bằng cause chain, không đồng nghĩa suppressed.
+**Cause:** the underlying reason an exception wrapper was created, linked via the cause chain—not synonymous with suppressed.
 
 ~~~text
 IllegalStateException: core-failed
@@ -212,20 +212,20 @@ IllegalStateException: core-failed
     IllegalStateException: close-failed
 ~~~
 
-Một try-with-resources có nhiều AutoCloseable có thể chứa **nhiều suppressed errors**. Không chỉ log primary rồi bỏ suppressed, vì đó có thể là dấu hiệu rò connection hoặc failure trong cleanup.
+A `try-with-resources` block with multiple `AutoCloseable`s can hold **multiple suppressed errors**. Do not log only the primary and ignore suppressed errors, as they can signal leaked connections or cleanup failures.
 
-### 8.1. Những điều không nên giả định
+### 8.1. Assumptions to Avoid
 
-- Primary luôn từ target: before, around, after hoặc close cũng có thể là primary.
-- Finally throw tự động bị suppressed: không đúng với plain try/finally.
-- Close throw chứng minh resource chưa từng được dọn: chỉ biết close đã báo lỗi, trạng thái cuối phụ thuộc resource.
-- Close return bình thường chứng minh đã flush bền vững ra remote system: còn phụ thuộc contract I/O và durability.
+- Primary always comes from target: before, around, after, or close can also be primary.
+- Throws in `finally` are automatically suppressed: false for plain `try/finally`.
+- `close` throwing proves the resource was never cleaned up: you only know `close` reported an error; final state depends on the resource.
+- `close` returning normally proves data was durably flushed to a remote system: depends on I/O and durability contracts.
 
-## 9. Ví dụ Java 17 chạy được: sáu đường lỗi
+## 9. Runnable Java 17 Example: Six Failure Paths
 
-Chương trình sau mô phỏng advice-like guard, before, target, after-like observation, Lease.close và outer finally. Dùng JDK 17 thuần; không phải một bytecode weaver hay một bộ công cụ AOP.
+The following program simulates an advice-like guard, before, target, after-like observation, `Lease.close`, and outer `finally`. It uses plain JDK 17; it is not a bytecode weaver or an AOP toolkit.
 
-Tạo file **AdviceCleanupDemo.java**:
+Create the file **`AdviceCleanupDemo.java`**:
 
 ~~~java
 public class AdviceCleanupDemo {
@@ -299,14 +299,14 @@ public class AdviceCleanupDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 AdviceCleanupDemo.java
 java AdviceCleanupDemo
 ~~~
 
-**Stdout chính xác đã được kiểm chứng:**
+**Verified exact stdout:**
 
 ~~~text
 === success ===
@@ -363,63 +363,63 @@ caller:suppressed close-failed
 
 ### 9.1. Success
 
-Resource được mở, core chạy, đoạn quan sát core return chạy, close thực thi rồi outer finally chạy. Caller nhận OK.
+The resource is opened, core runs, core-return observation runs, `close` executes, and then outer `finally` runs. The caller receives `OK`.
 
-### 9.2. Before fail
+### 9.2. Before Fails
 
-Before ném lỗi **trước khi Lease tồn tại**, vì vậy không có open/close. Outer finally vẫn chạy. Nếu before tự acquire một resource phần nào rồi fail, nó vẫn phải cleanup phần đó, nhưng demo không có phần acquire trước lỗi này.
+Before throws **before `Lease` exists**, so there is no open/close. Outer `finally` still runs. If before had acquired a partial resource and then failed, it would still have to clean up that resource, though this demo has no acquisition prior to that error.
 
-### 9.3. Core fail
+### 9.3. Core Fails
 
-Core throw **core-failed**, try-with-resources vẫn close và finally vẫn chạy. Đoạn quan sát core return không chạy.
+Core throws **`core-failed`**; `try-with-resources` still closes and `finally` still runs. Core-return observation does not run.
 
-### 9.4. Core fail và close fail
+### 9.4. Core Fails and Close Fails
 
-Core error là primary. Close error được giữ trong **getSuppressed()**, nên caller in cả core-failed và close-failed.
+The core error is primary. The close error is retained in **`getSuppressed()`**, so the caller prints both `core-failed` and `close-failed`.
 
-### 9.5. Core thành công nhưng close fail
+### 9.5. Core Succeeds Yet Close Fails
 
-Đoạn after-like nhận thấy core return, nhưng close throw và caller không nhận OK. Điều này cho thấy **body returned không đồng nghĩa overall operation returned**.
+The after-like segment observes core returning, yet `close` throws and the caller does not receive `OK`. This shows that **the body returning does not mean the overall operation returned**.
 
-### 9.6. After-like và close cùng fail
+### 9.6. Both After-Like and Close Fail
 
-After-like ném **after-failed** trước lúc rời try-with-resources. Close throw tiếp, nhưng after-failed là primary; close-failed suppressed.
+After-like throws **`after-failed`** before leaving `try-with-resources`. `close` throws next, yet `after-failed` is primary; `close-failed` is suppressed.
 
-**Lưu ý:** after-like là code Java đặt trong try block để minh họa, không phải một advice implementation có semantics chung cho mọi engine AOP.
+**Note:** after-like is Java code placed inside the `try` block for illustration, not an advice implementation with universal semantics across all AOP engines.
 
-## 10. Ownership: phân biệt own và borrow
+## 10. Ownership: Distinguish Owning from Borrowing
 
-**Owner của resource** là scope/component có trách nhiệm cuối cùng để release. Một resource nên có ownership rõ, thay vì mọi advice có reference đều nghĩ có quyền close.
+The **owner of a resource** is the scope/component ultimately responsible for releasing it. Every resource should have clear ownership rather than every advice holding a reference assuming it has the right to close it.
 
-| Resource | Owner ví dụ | Cleanup |
+| Resource | Example Owner | Cleanup |
 |---|---|---|
-| File mở trong advice | Advice đó | try-with-resources |
-| Temporary buffer | Scope tạo nó | release/recycle nếu contract yêu cầu |
-| Trace span mở tại boundary | Scope tạo span | mark error/end |
-| Lock do advice acquire | Advice giữ lock | unlock đúng thread/scope |
-| Transaction context | Boundary transaction | commit/rollback/restore/release |
-| Connection do caller cấp cho target | Caller hoặc owner đã thỏa thuận | Advice chỉ borrow |
-| Stream được trả cho caller | Caller sau khi ownership transfer | Caller close theo API |
+| File opened inside advice | That advice | `try-with-resources` |
+| Temporary buffer | Scope that created it | release/recycle if contract requires |
+| Trace span opened at boundary | Scope that created span | mark error/end |
+| Lock acquired by advice | Advice holding lock | unlock on right thread/scope |
+| Transaction context | Transaction boundary | commit/rollback/restore/release |
+| Connection passed by caller to target | Caller or agreed owner | Advice only borrows |
+| Stream returned to caller | Caller after ownership transfer | Caller closes per API |
 
-**Mượn resource không đồng nghĩa sở hữu nó.** Nếu advice chỉ nhận connection từ transaction đang hoạt động, đóng connection trước khi transaction owner kết thúc có thể phá operation.
+**Borrowing a resource does not mean owning it.** If an advice merely receives a connection from an active transaction, closing the connection before the transaction owner finishes can break the operation.
 
-### 10.1. Khi resource được trả ra ngoài
+### 10.1. When a Resource Is Returned Outward
 
-Nếu target trả một InputStream để caller đọc tiếp, advice không được mở stream rồi **close ngay trong finally trước khi caller dùng**, trừ khi API cố ý trả dữ liệu đã đọc vào memory hoặc một abstraction khác. Vòng đời stream cần kéo dài qua caller usage hoặc ownership phải được chuyển cho caller.
+If a target returns an `InputStream` for the caller to read afterward, an advice must not open the stream and **close it immediately in `finally` before the caller uses it**, unless the API intentionally returns data already read into memory or another abstraction. The stream's lifetime must outlast caller usage, or ownership must be transferred to the caller.
 
-### 10.2. Ownership transfer và close-once
+### 10.2. Ownership Transfer and Close-Once
 
-Chuyển ownership cần một hợp đồng chính xác: khi nào transfer thành công, nếu transfer fail ai close, có còn holder cũ sử dụng hay không. Một wrapper close-once không tự sửa lỗi race hoặc transfer không rõ.
+Transferring ownership needs a precise contract: when transfer succeeds, who closes if transfer fails, and whether the old holder can still use it. A close-once wrapper does not automatically fix races or ambiguous transfer.
 
-## 11. Resource acquisition có thể thất bại từng phần
+## 11. Resource Acquisition Can Fail Partially
 
-Giả sử một aspect:
+Suppose an aspect:
 
-1. Mở connection A.
-2. Mở file B.
-3. Đăng ký listener C.
+1. Opens connection A.
+2. Opens file B.
+3. Registers listener C.
 
-Nếu bước 2 throw, A cần release. Nếu bước 3 throw, cả A/B cần cleanup.
+If step 2 throws, A must be released. If step 3 throws, both A and B must be cleaned up.
 
 ~~~text
 acquire A
@@ -437,36 +437,36 @@ finally:
     release A
 ~~~
 
-Đây là giả mã minh họa LIFO, không phải Java chạy độc lập.
+This is pseudocode illustrating LIFO, not standalone Java.
 
-Nested try-with-resources có thể thực hiện việc đóng những AutoCloseable đã được khởi tạo thành công khi resource khai báo sau thất bại. Nhưng nếu constructor/factory cấp phát một số native handles rồi throw trước khi trả object, phải tự dọn những handles đó bên trong acquisition implementation.
+Nested `try-with-resources` can close previously initialized `AutoCloseable`s when a later resource declaration fails. However, if a constructor or factory allocates native handles and throws before returning an object, it must clean up those handles inside the acquisition implementation.
 
-## 12. Khi resource close cũng thất bại
+## 12. When Resource `close` Also Fails
 
-Một lỗi cleanup có hai chiều:
+A cleanup failure has two dimensions:
 
-- **Độ tin cậy:** tài nguyên có thể đã/ chưa được release, cần cảnh báo/đo trạng thái.
-- **Ngoại lệ:** caller có thể cần xem failure theo error contract.
+- **Reliability:** the resource might or might not have been released; alerts/state tracking are needed.
+- **Exceptions:** the caller may need to see the failure per the error contract.
 
-### 12.1. Target đã throw
+### 12.1. Target Already Threw
 
-Ưu tiên giữ target exception khi nó là lỗi nghiệp vụ chính, đính kèm close failure thành secondary/suppressed. Try-with-resources cung cấp cấu trúc phù hợp cho AutoCloseable.
+Prefer keeping the target exception when it is the primary business error, attaching the close failure as secondary/suppressed. `try-with-resources` provides the right structure for `AutoCloseable`.
 
-### 12.2. Target bình thường
+### 12.2. Target Returned Normally
 
-Nếu close là điều kiện để operation hoàn tất, close throw có thể là primary và caller không nhận normal result. Ví dụ flush buffer hoặc close stream có thể phát hiện lỗi I/O sau khi body đã ghi dữ liệu.
+If `close` is required for the operation to complete, a `close` throw may be the primary error and the caller receives no normal result. For example, flushing a buffer or closing a stream can detect an I/O failure after the body wrote data.
 
-### 12.3. Logger fail trong cleanup
+### 12.3. Logger Fails During Cleanup
 
-Nếu mục tiêu của logger chỉ là observability best-effort, lỗi exporter thường không nên vô tình che business error. Với audit bắt buộc, failure có thể yêu cầu fail-closed, nhưng phải là chính sách rõ, không do IOException tình cờ từ reporter.
+If a logger's purpose is best-effort observability, exporter failures generally should not accidentally mask business errors. For mandatory auditing, failure may require fail-closed behavior, yet that must be an explicit policy—not an accidental `IOException` from a reporter.
 
-### 12.4. Cleanup failure không luôn retry được
+### 12.4. Cleanup Failures Are Not Always Retryable
 
-Nếu close có thể commit/flush tác vụ đã xảy ra, retry toàn bộ business operation khi close throw có thể tạo duplicate. Hãy xác minh resource state, idempotency và error recovery semantics.
+If `close` commits or flushes work that already happened, retrying the entire business operation when `close` throws can create duplicates. Verify resource state, idempotency, and error recovery semantics.
 
-## 13. Lock và Semaphore: release chỉ khi đã acquire
+## 13. Locks and Semaphores: Release Only What Was Acquired
 
-Với lock, resource contract khác file:
+For locks, the resource contract differs from files:
 
 ~~~java
 lock.lock();
@@ -477,102 +477,102 @@ try {
 }
 ~~~
 
-Đây là snippet minh họa, chưa có lock/proceed. Cách đặt try ngay sau lock.lock phù hợp nếu lock() chỉ return sau khi acquire thành công theo contract. Với tryLock trả boolean hoặc lockInterruptibly ném InterruptedException, cần kiểm tra có thực sự acquire trước khi unlock.
+This is an illustrative snippet without `lock`/`proceed` defined. Placing `try` right after `lock.lock` works if `lock()` only returns after acquiring successfully per contract. With `tryLock` returning a boolean or `lockInterruptibly` throwing `InterruptedException`, verify acquisition actually succeeded before unlocking.
 
-Với Semaphore, chỉ **release permit đã acquire**. Nếu acquire throw/interrupted trước khi lấy permit mà finally vẫn release, số permit có thể sai.
+For `Semaphore`, **release only acquired permits**. If acquire throws or is interrupted before obtaining a permit and `finally` still releases, permit counts become corrupted.
 
-### 13.1. Thread affinity
+### 13.1. Thread Affinity
 
-Một số lock chỉ được unlock bởi thread owner. Nếu advice mở resource ở thread A nhưng cleanup callback chạy ở thread B, có thể vi phạm contract. **Không di chuyển cleanup sang thread khác** chỉ vì dùng future callback mà chưa xác minh resource hỗ trợ.
+Some locks may only be unlocked by the owning thread. If an advice acquires a resource on thread A while a cleanup callback runs on thread B, it can violate the contract. **Do not move cleanup to another thread** merely by using a future callback without verifying the resource supports it.
 
-## 14. ThreadLocal context: restore thay vì clear tùy tiện
+## 14. `ThreadLocal` Context: Restore Rather Than Arbitrarily Clearing
 
-Một nested advice có thể ghi trace/security context vào ThreadLocal:
+A nested advice may store trace/security context in a `ThreadLocal`:
 
 ~~~text
-Trước inner advice: Context = A
-Trong inner advice: Context = B
-Sau inner advice: Context phải trở về A
+Before inner advice: Context = A
+Inside inner advice: Context = B
+After inner advice: Context must return to A
 ~~~
 
-Nếu inner finally chỉ **remove** mà không biết A tồn tại, nó phá outer context. Với scope lồng nhau, hãy lưu previous value và restore trong finally.
+If the inner `finally` blindly calls **`remove`** without knowing A existed, it destroys the outer context. For nested scopes, save the previous value and restore it in `finally`.
 
-Với một request scope do chính bạn tạo mới, remove có thể đúng nếu không có prior value. Hãy tài liệu hóa rõ khác biệt.
+For a brand-new request scope you created with no prior value, `remove` may be right. Document the difference explicitly.
 
-Không để context từ request cũ rò sang request mới trên worker thread tái sử dụng. Các thread-local state có thể ảnh hưởng tracing, security, locale hoặc transactional routing; lỗi cleanup context là lỗi correctness, không chỉ sai log.
+Never allow context from a previous request to leak into a new request on a reused worker thread. Thread-local state can affect tracing, security, locale, or transactional routing; context cleanup bugs are correctness bugs, not just log noise.
 
-## 15. Retry làm thay đổi resource lifetime
+## 15. Retries Alter Resource Lifetimes
 
-Xét:
+Consider:
 
 ~~~text
 Retry(Resource(Target))
 ~~~
 
-Nếu Retry gọi proceed ba lần, mỗi attempt có thể vào Resource mới, acquire và close mới. Điều này phù hợp nếu mỗi attempt cần một transaction/connection scope độc lập.
+If `Retry` invokes `proceed` three times, each attempt can enter `Resource` anew, acquiring and closing fresh resources. This fits when each attempt requires an independent transaction or connection scope.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 Resource(Retry(Target))
 ~~~
 
-Có thể chỉ mở một resource rồi chạy nhiều attempts trong cùng scope. Điều này có thể không phù hợp nếu resource đã ở trạng thái lỗi hoặc transaction bị đánh dấu rollback-only.
+opens one resource and runs multiple attempts within the same scope. This can be wrong if the resource is already in a broken state or the transaction is marked rollback-only.
 
-### 15.1. Idempotency khi retry
+### 15.1. Idempotency Under Retry
 
-Một attempt có thể tạo side effect rồi throw lúc close/commit. Caller không biết outcome cuối có thành công không. Retry mà không có idempotency key/reconciliation có thể nhân đôi order, payment hoặc message.
+An attempt may produce a side effect and then throw during `close`/`commit`. The caller does not know whether the final outcome succeeded. Retrying without an idempotency key or reconciliation can duplicate orders, payments, or messages.
 
-### 15.2. Lỗi của các attempts trước
+### 15.2. Errors from Earlier Attempts
 
-Nếu chỉ ném exception của attempt cuối, lỗi cleanup ở các attempts trước có thể bị mất. Logging/trace có thể giữ attempt ID và secondary diagnostics, hoặc error contract có thể tổng hợp các lỗi; nhưng không được tự tạo cause/suppressed cycle.
+If only the final attempt's exception is thrown, cleanup failures from earlier attempts can be lost. Logging/tracing can preserve attempt IDs and secondary diagnostics, or the error contract can aggregate errors—without ever creating a cause/suppressed cycle.
 
-## 16. Async và cancellation
+## 16. Async and Cancellation
 
-Một around advice đơn giản:
+A naive around advice:
 
 ~~~text
 resource = open()
 try:
-    return proceed()  // trả CompletableFuture rất nhanh
+    return proceed()  // returns CompletableFuture immediately
 finally:
     resource.close()
 ~~~
 
-Nếu future vẫn đang chạy và cần resource ấy, close đã xảy ra **quá sớm**. Cần thiết kế vòng đời resource theo **actual task completion**, không chỉ thời điểm method trả handle.
+If the future is still running and needs that resource, `close` happened **too early**. Resource lifetimes must align with **actual task completion**, not just when the method returns a handle.
 
-Nhưng không được tùy tiện chuyển lock/transaction/thread-bound context sang async callback: thread affinity và resource manager constraints có thể khiến việc dọn trên thread khác sai.
+Still, do not casually move locks, transactions, or thread-bound contexts into async callbacks: thread affinity and resource manager constraints can make cleanup on another thread invalid.
 
-### 16.1. Cancellation không đồng nghĩa task đã dừng
+### 16.1. Cancellation Does Not Mean the Task Has Stopped
 
-Cancel request có thể tới khi task đang thực thi, hoặc khi child operations vẫn giữ resource. Hãy xác định:
+A cancel request can arrive while a task is executing or child operations still hold resources. Determine:
 
-- Khi nào task thật ngừng sử dụng resource?
-- Ai được quyền cancel và release?
-- Release có được gọi đúng một lần qua race giữa complete/error/cancel?
-- Cleanup có blocking không?
-- Có cần interrupt signal không?
-- Context/correlation ID được truyền bằng cách nào?
+- When does the task actually stop using the resource?
+- Who is authorized to cancel and release?
+- Is release guaranteed to execute exactly once across races between complete/error/cancel?
+- Is cleanup blocking?
+- Is an interrupt signal needed?
+- How are context/correlation IDs propagated?
 
-### 16.2. InterruptedException
+### 16.2. `InterruptedException`
 
-Nếu code bị InterruptedException, thường cần rethrow khi API cho phép hoặc restore interrupt flag nếu phải catch và tiếp tục theo policy; không nuốt interruption để che cancellation. Resource cleanup nên chạy trong finally nếu đã acquire.
+If code hits `InterruptedException`, usually rethrow when the API permits, or restore the interrupt flag if catching and continuing per policy; do not swallow interruption to mask cancellation. Resource cleanup should still run in `finally` if acquired.
 
-## 17. Reflection và hợp đồng exception
+## 17. Reflection and Exception Contracts
 
-Proxy/interceptor qua reflection có thể nhận **InvocationTargetException** bọc lỗi target. Nếu handler chuyển thẳng wrapper, caller có thể nhận loại exception khác với hợp đồng method.
+A proxy/interceptor using reflection may receive **`InvocationTargetException`** wrapping the target's error. If the handler propagates the wrapper directly, the caller may receive a different exception type than the method contract specifies.
 
-Khi cần preserve target error, lấy cause theo contract, đồng thời bảo toàn suppressed exceptions và stack/context cần thiết. Không catch Throwable rồi biến tất cả thành một RuntimeException không có cause.
+When preserving target errors, unwrap the cause per contract while preserving suppressed exceptions and necessary stack/context. Do not catch `Throwable` and turn everything into a `RuntimeException` without a cause.
 
-**Checked exceptions** còn phụ thuộc method signature và invocation API; với JDK dynamic proxy, undeclared checked exception có quy tắc wrapping riêng. Hãy kiểm tra interface contract trước khi translate error.
+**Checked exceptions** also depend on method signatures and invocation APIs; with JDK dynamic proxies, undeclared checked exceptions have specific wrapping rules. Check the interface contract before translating errors.
 
-### 17.1. Error nghiêm trọng
+### 17.1. Critical `Error`s
 
-Finally thường được thực hiện trong stack unwinding thông thường kể cả khi một Error được throw, nhưng các tình huống process termination/crash không cho bảo đảm. Không tự swallow mọi Error rồi giả vờ resource cleanup làm chương trình an toàn để tiếp tục.
+`finally` usually executes during normal stack unwinding even when an `Error` is thrown, though process termination/crash scenarios offer no guarantees. Do not swallow all `Error`s and pretend resource cleanup makes the program safe to keep running.
 
-## 18. Resource management và transaction
+## 18. Resource Management and Transactions
 
-Transaction aspect có thể phải phân biệt:
+A transaction aspect may need to distinguish:
 
 ~~~text
 begin transaction
@@ -581,30 +581,30 @@ try:
     commit
     return result
 catch:
-    rollback nếu policy cho phép
+    rollback if policy permits
     rethrow
 finally:
     restore transaction context
     release connection
 ~~~
 
-Commit, rollback, context restore và connection release là những bước **khác nhau**.
+Commit, rollback, context restoration, and connection release are **distinct steps**.
 
-- Business throw trước commit: rollback có thể được thực hiện theo policy.
-- Commit throw: durable outcome có thể không chắc chắn; rollback attempt không chứng minh rollback đã thành công.
-- Rollback throw: phải giữ thông tin về business error và rollback error.
-- Release connection throw: có thể khiến caller nhìn thấy lỗi sau khi transaction đã xong.
-- Logging trong finally throw: có thể che lỗi quan trọng.
+- Business throws before commit: rollback may be executed per policy.
+- Commit throws: durable outcome may be uncertain; a rollback attempt does not prove rollback succeeded.
+- Rollback throws: preserve information about both the business error and the rollback error.
+- Releasing the connection throws: caller may see an error after the transaction already finished.
+- Logging in `finally` throws: may mask critical errors.
 
-Không coi close() của một connection bất kỳ là đồng nghĩa commit/rollback. Khi transaction manager có state machine riêng, phải tuân thủ API và visibility của nó.
+Do not treat `close()` on an arbitrary connection as synonymous with commit/rollback. When a transaction manager has its own state machine, adhere to its API and visibility rules.
 
-### 18.1. Side effects ngoài transaction
+### 18.1. Side Effects Outside the Transaction
 
-Một email gửi đi, HTTP call hoặc event publish trước khi target throw không tự được hoàn tác bằng database rollback. Cleanup resource đúng **không tạo atomicity cho mọi side effect**. Outbox, idempotency hoặc compensation cần được thiết kế theo nghiệp vụ.
+An email sent, HTTP call made, or event published before the target throws is not automatically undone by a database rollback. Proper resource cleanup **does not provide atomicity for all side effects**. Outbox, idempotency, or compensation must be designed at the business level.
 
-## 19. Reentrancy và các advice tự gọi chính nó
+## 19. Reentrancy and Advice Triggering Itself
 
-Một logging advice có thể gọi logger.write. Nếu pointcut chọn cả logger.write, hệ thống có thể rơi vào recursion:
+A logging advice may call `logger.write`. If the pointcut also selects `logger.write`, the system can enter recursion:
 
 ~~~text
 logging advice
@@ -614,197 +614,197 @@ logging advice
               -> ...
 ~~~
 
-Các hướng phòng tránh:
+Avoidance strategies:
 
-- Exclude infrastructure methods khỏi pointcut phù hợp.
-- Dùng reentrancy guard có scope đúng nếu engine hỗ trợ.
-- Restore guard trong finally dù logger throw.
-- Tránh global mutable guard không thread-safe.
-- Test nested calls, multi-thread và trường hợp logger throw.
+- Exclude infrastructure methods from the relevant pointcut.
+- Use a properly scoped reentrancy guard if the engine supports it.
+- Restore the guard in `finally` even if the logger throws.
+- Avoid thread-unsafe global mutable guards.
+- Test nested calls, multithreading, and cases where the logger throws.
 
-Nested advice hợp lệ vẫn có thể cần nhiều scopes. Phân biệt nested business operations có chủ ý với recursion vô hạn do instrumentation.
+Legitimate nested advice may still need multiple scopes. Distinguish intentional nested business operations from infinite instrumentation recursion.
 
-## 20. Observability: đo cleanup đúng tầng
+## 20. Observability: Measure Cleanup at the Right Layer
 
-Nếu chỉ log **finally entered**, không chứng minh resource release thành công. Theo dõi:
+Logging only **`finally entered`** does not prove resource release succeeded. Track:
 
-| Sự kiện | Ý nghĩa |
+| Event | Meaning |
 |---|---|
-| acquire.start | Bắt đầu lấy quyền sở hữu |
-| acquire.success | Resource thuộc ownership của scope |
-| release.attempt | Cleanup được gọi |
-| release.success | Cleanup báo thành công |
-| release.failure | Cleanup báo lỗi |
-| operation.primary.failure | Lỗi chính |
-| operation.suppressed.failure | Secondary error |
-| operation.completed | Scope hoàn tất theo định nghĩa |
+| `acquire.start` | Started acquiring ownership |
+| `acquire.success` | Resource is now owned by the scope |
+| `release.attempt` | Cleanup was invoked |
+| `release.success` | Cleanup reported success |
+| `release.failure` | Cleanup reported an error |
+| `operation.primary.failure` | Primary error |
+| `operation.suppressed.failure` | Secondary error |
+| `operation.completed` | Scope completed as defined |
 
-Có thể gắn **requestId, attemptId, resourceId, ownerScope, joinPointKind, exceptionType**. Không lưu credentials, token hoặc dữ liệu nhạy cảm trong exception messages.
+Attach **`requestId`, `attemptId`, `resourceId`, `ownerScope`, `joinPointKind`, `exceptionType`**. Never store credentials, tokens, or sensitive data in exception messages.
 
-Số acquire bằng số release **attempts** chỉ chứng minh release được gọi, không chứng minh hệ thống đã giải phóng tài nguyên vật lý. Phân biệt success/failure/unknown theo contract.
+Acquire count equaling release **attempts** proves only that release was invoked, not that the system freed physical resources. Distinguish success/failure/unknown per contract.
 
-## 21. Ma trận kiểm thử
+## 21. Testing Matrix
 
-| Tình huống | Cleanup | Caller/diagnostic |
+| Scenario | Cleanup | Caller/Diagnostic |
 |---|---|---|
-| Before fail trước acquire | Không close resource chưa có | Before error |
-| Acquire một phần rồi fail | Dọn phần đã acquire | Acquire error, close secondary nếu có |
-| Target return | Close đúng một lần | Return khi close success |
-| Target throw | Close đúng một lần | Target primary |
-| Target throw + close throw | Attempt close | Target primary, close suppressed |
-| Target return + close throw | Attempt close | Close error có thể là primary |
-| After-like throw | Outer cleanup chạy | After primary |
+| Before fails prior to acquire | Do not close unacquired resource | Before error |
+| Partial acquire then fail | Clean up acquired parts | Acquire error, close secondary if any |
+| Target returns | Close exactly once | Return when close succeeds |
+| Target throws | Close exactly once | Target primary |
+| Target throws + close throws | Attempt close | Target primary, close suppressed |
+| Target returns + close throws | Attempt close | Close error may be primary |
+| After-like throws | Outer cleanup runs | After primary |
 | After-like + close throw | Attempt close | After primary, close suppressed |
-| Hai resources lồng nhau | Đóng inner trước outer | Giữ primary và các suppressed |
-| Advice short-circuit | Không proceed | Cleanup resource đã mở |
-| Retry ba attempts | Acquire/release đúng scope | Attempt metrics/exception chain |
-| Async chưa hoàn tất | Không close quá sớm | Future completion semantics |
-| Cancellation | Không use-after-close | Cancel/error contract |
-| ThreadLocal nested | Restore giá trị trước | Không context leak |
-| Logger throw trong catch | Không vô tình che lỗi gốc | Original error còn truy vết |
-| Commit/rollback error | Cleanup context theo policy | Không đoán outcome |
-| Lock không acquire | Không unlock sai | Permit/ownership invariant |
-| Multi-thread | Không release sai thread/race | Test concurrency |
+| Two nested resources | Close inner before outer | Keep primary and all suppressed |
+| Advice short-circuits | No `proceed` | Clean up any opened resources |
+| Retry three attempts | Acquire/release per proper scope | Attempt metrics/exception chain |
+| Async not yet complete | Do not close too early | Future completion semantics |
+| Cancellation | No use-after-close | Cancel/error contract |
+| Nested `ThreadLocal` | Restore prior value | No context leak |
+| Logger throws in `catch` | Do not accidentally mask root error | Original error remains traceable |
+| Commit/rollback error | Clean up context per policy | Do not guess outcome |
+| Lock not acquired | Do not unlock wrongly | Permit/ownership invariant |
+| Multithreaded | No wrong-thread release/races | Concurrency tests |
 
-### 21.1. Fault injection
+### 21.1. Fault Injection
 
-Hãy cố ý gây lỗi tại các giai đoạn: trước acquire, giữa nhiều acquires, trong target, trong after-like, trong inner close, trong outer close, khi logging failure, trong retry và khi async callback xử lý. Với từng ca kiểm tra:
+Intentionally inject failures at: before acquire, mid-way among multiple acquires, inside target, inside after-like, inside inner close, inside outer close, during logging failure, during retry, and inside async callbacks. For each test case verify:
 
-1. Resource nào đã thật sự được mở.
-2. Resource nào đã được close attempt.
-3. Thứ tự close có đúng ownership/LIFO không.
-4. Caller nhận primary exception nào.
-5. Suppressed/cause có còn đầy đủ.
-6. Không có double close/use-after-close.
-7. ThreadLocal/lock state được restore.
-8. Không có side effect trái policy.
+1. Which resources were actually opened.
+2. Which resources had close attempted.
+3. Whether close order matched ownership/LIFO.
+4. Which primary exception the caller received.
+5. Whether suppressed/cause remained intact.
+6. No double-close or use-after-close occurred.
+7. `ThreadLocal`/lock state was restored.
+8. No policy-violating side effects occurred.
 
-## 22. Những lỗi thường gặp
+## 22. Common Mistakes
 
-**Lỗi 1 — Đặt close sau proceed.** Proceed throw sẽ bỏ qua close.
+**Mistake 1 — Putting `close` after `proceed`.** If `proceed` throws, `close` is skipped.
 
-**Lỗi 2 — Dọn chỉ trong after returning.** Target throw làm mất cleanup.
+**Mistake 2 — Cleaning up only in after-returning.** Target throws lose cleanup.
 
-**Lỗi 3 — Chỉ dùng after throwing.** Normal return vẫn cần release.
+**Mistake 3 — Using only after-throwing.** Normal returns still require release.
 
-**Lỗi 4 — Finally throw che lỗi gốc.** Cần policy primary/secondary, try-with-resources khi phù hợp.
+**Mistake 4 — `finally` throw masking the original error.** Need a primary/secondary policy and `try-with-resources` where suitable.
 
-**Lỗi 5 — Cho rằng finally luôn chạy dù JVM/process crash.** Không đúng.
+**Mistake 5 — Assuming `finally` runs even on JVM/process crash.** False.
 
-**Lỗi 6 — Gọi close dù acquire fail trước đó.** Có thể NPE hoặc release sai resource.
+**Mistake 6 — Calling `close` even if acquire failed earlier.** Can cause NPE or release the wrong resource.
 
-**Lỗi 7 — Không dọn khi acquire được một phần.** Tài nguyên mở trước bước lỗi có thể leak.
+**Mistake 7 — Failing to clean up after partial acquisition.** Resources opened before the failing step can leak.
 
-**Lỗi 8 — Close resource chỉ được mượn.** Gây use-after-close cho owner thực.
+**Mistake 8 — Closing a borrowed resource.** Causes use-after-close for the real owner.
 
-**Lỗi 9 — Close hai lần và cho rằng idempotent.** Không được giả định từ AutoCloseable chung.
+**Mistake 9 — Closing twice and assuming idempotency.** Cannot be assumed from `AutoCloseable` in general.
 
-**Lỗi 10 — Coi suppressed là cause.** Hai quan hệ exception khác nhau.
+**Mistake 10 — Treating `suppressed` as `cause`.** Two different exception relationships.
 
-**Lỗi 11 — Logging failure làm thay exception nghiệp vụ.** Có thể ảnh hưởng rollback/caller.
+**Mistake 11 — Letting logging failures alter business exceptions.** Can affect rollback and callers.
 
-**Lỗi 12 — Return stream đã bị finally close.** Resource lifetime không khớp ownership transfer.
+**Mistake 12 — Returning a stream already closed by `finally`.** Resource lifetime mismatches ownership transfer.
 
-**Lỗi 13 — Retry trong một resource scope đã hỏng.** Có thể dùng lại transaction rollback-only.
+**Mistake 13 — Retrying inside a broken resource scope.** Can reuse a rollback-only transaction.
 
-**Lỗi 14 — Async method trả future nên close ngay.** Task có thể vẫn cần resource.
+**Mistake 14 — Closing immediately because an async method returned a future.** The task may still need the resource.
 
-**Lỗi 15 — Cleanup lock trên thread khác.** Có thể vi phạm thread ownership.
+**Mistake 15 — Cleaning up a lock on another thread.** Can violate thread ownership.
 
-**Lỗi 16 — Remove ThreadLocal phá outer context.** Nested scope cần restore previous value.
+**Mistake 16 — `remove` on `ThreadLocal` breaking outer context.** Nested scopes must restore the previous value.
 
-**Lỗi 17 — Audit chỉ đo finally entered.** Không biết release có thành công.
+**Mistake 17 — Auditing only `finally entered`.** Does not tell whether release succeeded.
 
-**Lỗi 18 — Logger bị pointcut intercept chính nó.** Gây reentrancy/recursion.
+**Mistake 18 — Pointcut intercepting the logger itself.** Causes reentrancy/recursion.
 
-**Lỗi 19 — Coi close/rollback như nhau.** Transaction outcome khác connection/resource cleanup.
+**Mistake 19 — Treating close and rollback as identical.** Transaction outcome differs from connection/resource cleanup.
 
-**Lỗi 20 — Tin cleanup đúng nghĩa mọi side effect được undo.** External effects cần idempotency/compensation/outbox.
+**Mistake 20 — Believing proper cleanup undoes all side effects.** External effects need idempotency/compensation/outbox.
 
-## 23. Checklist triển khai
+## 23. Implementation Checklist
 
-1. **Liệt kê resource** mà mỗi advice và target có thể acquire.
-2. **Chỉ định owner** cụ thể, phân biệt borrow/transfer.
-3. **Chọn lifetime** theo invocation, request, attempt hoặc async completion.
-4. **Đọc contract** của close/unlock/commit/rollback/context restore.
-5. **Dùng scope cleanup đúng**: try-with-resources hoặc finally phù hợp.
-6. **Bảo vệ acquire một phần** và chỉ release các resources đã có.
-7. **Quy định primary/secondary exceptions** và logging không che lỗi.
-8. **Kiểm tra advice precedence**, short-circuit và proceed nhiều lần.
-9. **Xem xét concurrency/async** và thread affinity.
-10. **Xác định retry/idempotency** cho failure tại close/commit.
-11. **Kiểm tra reentrancy** nếu advice gọi infrastructure.
-12. **Viết tests success, target throw, advice throw và close throw**.
-13. **Theo dõi metrics release success/failure**, không chỉ finally count.
-14. **Tài liệu hóa giới hạn** của engine AOP và tài nguyên.
+1. **List every resource** each advice and target may acquire.
+2. **Assign an explicit owner**, distinguishing borrowing from transfer.
+3. **Choose lifetimes** per invocation, request, attempt, or async completion.
+4. **Read the contracts** for close, unlock, commit, rollback, and context restoration.
+5. **Use proper cleanup scopes**: `try-with-resources` or suitable `finally`.
+6. **Guard partial acquisitions** and release only acquired resources.
+7. **Specify primary/secondary exception rules** and non-masking logging.
+8. **Check advice precedence**, short-circuiting, and multiple `proceed` calls.
+9. **Account for concurrency/async** and thread affinity.
+10. **Define retry/idempotency** for failures during close/commit.
+11. **Check reentrancy** if advice invokes infrastructure.
+12. **Write tests for success, target throw, advice throw, and close throw**.
+13. **Track `release.success`/`release.failure` metrics**, not just `finally` counts.
+14. **Document limitations** of the AOP engine and resources.
 
-## 24. Câu hỏi ôn tập
+## 24. Review Questions
 
-**Câu 1.** Vì sao resource.close sau proceed mà không có finally có thể leak?
+**Q1.** Why can `resource.close` after `proceed` without `finally` leak?
 
-**Đáp:** Nếu proceed throw, control flow bỏ qua close.
+**A:** If `proceed` throws, control flow skips `close`.
 
-**Câu 2.** Finally có đảm bảo close thành công không?
+**Q2.** Does `finally` guarantee `close` succeeds?
 
-**Đáp:** Không, nó chỉ tạo cơ hội gọi cleanup trên đường rời scope thông thường; close có thể throw.
+**A:** No, it only provides a chance to invoke cleanup along normal scope-exit paths; `close` itself can throw.
 
-**Câu 3.** Body throw X, close throw Y trong try-with-resources: caller thấy gì?
+**Q3.** Body throws X, `close` throws Y in `try-with-resources`: what does the caller see?
 
-**Đáp:** X là primary, Y thường ở X.getSuppressed().
+**A:** X is primary, and Y is typically in `X.getSuppressed()`.
 
-**Câu 4.** Body return OK, close throw Y: caller nhận OK không?
+**Q4.** Body returns OK, `close` throws Y: does the caller receive OK?
 
-**Đáp:** Không; operation thoát bằng Y.
+**A:** No; the operation exits with Y.
 
-**Câu 5.** Before throw trước khi Lease được tạo: có close Lease không?
+**Q5.** Before throws before `Lease` is created: should `Lease` be closed?
 
-**Đáp:** Không. Chưa acquire thì không close.
+**A:** No. What was never acquired must not be closed.
 
-**Câu 6.** Acquire A thành công, acquire B throw: A phải thế nào?
+**Q6.** Acquire A succeeds, acquire B throws: what must happen to A?
 
-**Đáp:** A cần cleanup theo ownership contract; nested try-with-resources giúp việc này.
+**A:** A must be cleaned up per the ownership contract; nested `try-with-resources` helps enforce this.
 
-**Câu 7.** After returning có thể thay thế finally để release resource không?
+**Q7.** Can after-returning replace `finally` for releasing resources?
 
-**Đáp:** Không, vì nó không bao đường target throw.
+**A:** No, because it does not cover the target-throw path.
 
-**Câu 8.** Tại sao logging exception trong finally nguy hiểm?
+**Q8.** Why is a logging exception in `finally` dangerous?
 
-**Đáp:** Nó có thể che primary và thay outcome của tầng ngoài.
+**A:** It can mask the primary error and alter the outcome seen by outer layers.
 
-**Câu 9.** Retry(Resource(Target)) khác Resource(Retry(Target)) ra sao?
+**Q9.** How does `Retry(Resource(Target))` differ from `Resource(Retry(Target))`?
 
-**Đáp:** Cấu trúc đầu có thể acquire/close mỗi attempt, cấu trúc sau dùng một scope cho nhiều attempts.
+**A:** The first can acquire/close per attempt, while the second shares one scope across multiple attempts.
 
-**Câu 10.** CompletableFuture chưa completed nhưng around finally close resource ngay: có nguy cơ gì?
+**Q10.** `CompletableFuture` is not yet completed, yet around `finally` closes the resource right away: what is the risk?
 
-**Đáp:** Async task có thể use-after-close; cần scope theo lifetime thực.
+**A:** The async task can suffer use-after-close; scopes must match actual lifetimes.
 
-**Câu 11.** Có thể unlock bất kể lock.lockInterruptibly có thành công không?
+**Q11.** Can you unlock regardless of whether `lock.lockInterruptibly` succeeded?
 
-**Đáp:** Không; chỉ unlock sau khi đã acquire hợp lệ.
+**A:** No; unlock only after valid acquisition.
 
-**Câu 12.** Nested ThreadLocal scope chỉ remove trong finally có luôn đúng?
+**Q12.** Is only calling `remove` on a nested `ThreadLocal` scope in `finally` always right?
 
-**Đáp:** Không, nếu outer scope có context cũ thì phải restore nó.
+**A:** No; if an outer scope had a prior context, it must be restored.
 
-**Câu 13.** Suppressed exceptions có phải cause chain không?
+**Q13.** Are suppressed exceptions the same as a cause chain?
 
-**Đáp:** Không, suppressed lưu lỗi thứ cấp trong lúc unwind/cleanup.
+**A:** No; `suppressed` stores secondary errors encountered during unwinding/cleanup.
 
-**Câu 14.** Commit throw có đồng nghĩa database chắc đã rollback không?
+**Q14.** Does a commit throw mean the database definitely rolled back?
 
-**Đáp:** Không; outcome có thể uncertain.
+**A:** No; the outcome can be uncertain.
 
-**Câu 15.** Aspect trả InputStream đã đóng do finally thì sai ở đâu?
+**Q15.** An aspect returns an `InputStream` already closed by `finally`—what is wrong?
 
-**Đáp:** Resource ownership/lifetime không phù hợp với API caller cần sử dụng.
+**A:** Resource ownership/lifetime does not match the API the caller needs to use.
 
-**Câu 16.** Vì sao cần đếm release.success riêng release.attempt?
+**Q16.** Why must `release.success` be counted separately from `release.attempt`?
 
-**Đáp:** Bước release có thể chạy nhưng throw; không được kết luận resource đã dọn thành công.
+**A:** The release step may run yet throw; you cannot conclude the resource was cleaned up successfully.
 
-## 25. Sơ đồ ghi nhớ
+## 25. Memory Diagram
 
 ~~~text
 Caller
@@ -836,21 +836,21 @@ Outer around: acquire A
   v
 Caller result/error
 
-Bất biến:
-- Owner rõ, scope rõ.
-- Dọn những resource đã acquire.
-- Đóng inner trước outer khi phù hợp.
-- Không vô ý che primary exception.
-- Đừng coi cleanup attempt là cleanup success.
+Invariants:
+- Clear owner, clear scope.
+- Clean up only acquired resources.
+- Close inner before outer where appropriate.
+- Do not accidentally mask primary exceptions.
+- Do not equate cleanup attempt with cleanup success.
 ~~~
 
-**Kết luận:** khi advice hoặc mã gốc thất bại, việc dọn tài nguyên phải được thiết kế theo **ownership, scope, exception contract và precedence**. Với Java, dùng try/finally và try-with-resources đúng chỗ, tận dụng suppressed exceptions để bảo tồn lỗi cleanup thứ cấp. Với retry, transaction, thread-local context và async, hãy mở rộng phân tích từ method return tới **vòng đời thật của tài nguyên** và kiểm thử fault injection đầy đủ.
+**Conclusion:** When advice or core code fails, resource cleanup must be designed around **ownership, scope, exception contracts, and precedence**. In Java, use `try/finally` and `try-with-resources` appropriately, leveraging suppressed exceptions to preserve secondary cleanup errors. With retries, transactions, thread-local contexts, and async work, extend your analysis beyond method return to **the actual lifetime of each resource**, and verify thoroughly with fault-injection tests.
 
-## Tài liệu đối chiếu
+## References
 
-- [Java SE 17 — AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): vòng đời close và AutoCloseable contract.
-- [Java Language Specification SE 17 — try](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20): try/finally và try-with-resources.
-- [Java SE 17 — Throwable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html): suppressed exceptions và cause.
+- [Java SE 17 — AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html): `close` lifecycle and the `AutoCloseable` contract.
+- [Java Language Specification SE 17 — try](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20): `try/finally` and `try-with-resources`.
+- [Java SE 17 — Throwable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html): suppressed exceptions and cause.
 - [Java SE 17 — InvocationTargetException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InvocationTargetException.html): reflection exception wrapper.
-- [Java SE 17 — CompletableFuture](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CompletableFuture.html): completion/cancellation trong async APIs.
-- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): mô hình join point, advice và precedence ở một ngôn ngữ AOP cụ thể.
+- [Java SE 17 — CompletableFuture](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CompletableFuture.html): completion and cancellation in async APIs.
+- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): join point model, advice, and precedence in a concrete AOP language.

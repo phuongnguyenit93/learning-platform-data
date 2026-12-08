@@ -1,35 +1,35 @@
-# Phân biệt set, convention và giá trị được suy ra
+# Distinguishing `set`, `convention`, and Derived Values
 
-**Chủ đề:** Build Tool Gradle  
-**Nhóm kiến thức:** Provider và cấu hình lười
+**Topic:** Gradle Build Tool  
+**Knowledge Group:** Providers and Lazy Configuration
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Property<T>** (có thể cấu hình) với **Provider<T>** (nguồn giá trị chỉ để đọc), cũng như giá trị mặc định và giá trị được gán tường minh.
-2. Dự đoán kết quả khi dùng **convention(value/provider)**, **set(value/provider)**, **unset()** và **Provider.orElse(...)** theo đúng thứ tự ưu tiên.
-3. Tạo **giá trị được suy ra (derived value)** từ nguồn khác qua **map**, **flatMap**, **zip**, rồi gắn nguồn ấy vào Property thay vì lấy giá trị sớm.
-4. Nhận diện trạng thái **có giá trị**, **không có giá trị** và các thời điểm giá trị bị **finalize**.
-5. Cấu hình một custom task bằng **Property<String>** và **@Input**, chạy các lệnh Gradle để kiểm chứng giá trị mặc định, override, fallback và propagation.
-6. Tránh lỗi phổ biến khi cấu hình plugin/task: gọi get() quá sớm, nghĩ convention ghi đè set, nhầm Provider với Property hoặc tự cắt đứt quan hệ phụ thuộc task.
+1. Distinguish **Property<T>** (configurable) from **Provider<T>** (read-only value source), as well as default values and explicitly assigned values.
+2. Predict results when using **convention(value/provider)**, **set(value/provider)**, **unset()**, and **Provider.orElse(...)** according to precedence rules.
+3. Create **derived values** from other sources via **map**, **flatMap**, and **zip**, and wire those sources into a Property rather than reading values prematurely.
+4. Identify **present**, **absent**, and **finalized** value states.
+5. Configure a custom task with **Property<String>** and **@Input**, and run Gradle commands to verify defaults, overrides, fallbacks, and propagation.
+6. Avoid common plugin/task configuration mistakes: calling `get()` too early, thinking `convention` overrides `set`, confusing `Provider` with `Property`, or severing task dependencies.
 
-**Ý chính:** **convention** thiết lập *mặc định*; **set** thiết lập *giá trị tường minh* (có thể lấy từ một Provider); còn **giá trị được suy ra** là Provider tạo bởi phép biến đổi hoặc kết hợp những nguồn khác. Giá trị suy ra **không tự động thắng** convention hay set: thắng hay thua phụ thuộc bạn nối Provider ấy bằng **set(...)**, **convention(...)** hay **orElse(...)**.
+**Core idea:** **convention** sets a *default*; **set** sets an *explicit value* (which can come from a Provider); and a **derived value** is a Provider created by transforming or combining other sources. A derived value **does not automatically beat** `convention` or `set`: which source wins depends on whether you connect that Provider using **set(...)**, **convention(...)**, or **orElse(...)**.
 
-## 1. Đầu tiên phải hiểu Property và Provider
+## 1. First, Understand `Property` and `Provider`
 
-Gradle có mô hình Provider API để mô tả **nguồn dữ liệu**, **quan hệ biến đổi** và **thời điểm tiêu thụ giá trị**. Nó hỗ trợ lazy configuration: build có thể nối các cấu hình trước khi phải truy vấn giá trị thật.
+Gradle uses the Provider API to describe **data sources**, **transformation relationships**, and **consumption timing**. It supports lazy configuration: a build can wire configurations together before querying actual values.
 
-| Khái niệm | Kiểu điển hình | Có thể thay đổi nguồn/giá trị? | Dùng để làm gì? |
+| Concept | Typical Type | Can Source/Value Be Changed? | What Is It Used For? |
 |---|---|---|---|
-| **Provider<T>** | Provider<String> | Người nhận không gọi set trên Provider | Đọc giá trị từ một nguồn, biến đổi hoặc kết hợp các Provider |
-| **Property<T>** | Property<String> | Có thể set, convention và quản lý vòng đời | Thuộc tính đầu vào của extension/task, giữ giá trị tường minh hoặc mặc định |
-| **Property cụ thể cho file** | RegularFileProperty, DirectoryProperty | Có | Dẫn đường tới file/thư mục, đồng thời hỗ trợ nối lazy với output của task |
-| **Property collection** | ListProperty<T>, SetProperty<T>, MapProperty<K,V> | Có; còn có add/put thích hợp | Lưu cấu hình tập hợp với cơ chế đóng góp giá trị theo phần tử |
+| **Provider<T>** | Provider<String> | Consumers cannot call `set` on a Provider | Reading a value from a source, transforming, or combining Providers |
+| **Property<T>** | Property<String> | Supports `set`, `convention`, and lifecycle management | Input property of an extension/task holding an explicit value or default |
+| **File-specific Property** | RegularFileProperty, DirectoryProperty | Yes | Pointing to a file/directory while supporting lazy wiring to task outputs |
+| **Collection Property** | ListProperty<T>, SetProperty<T>, MapProperty<K,V> | Yes; also provides `add`/`put` | Storing collection config with element-wise contribution support |
 
-**Property<T> mở rộng Provider<T>.** Vì vậy một Property có thể dùng ở nơi cần Provider, nhưng một Provider thuần không có phương thức set để người dùng tùy ý thay đổi nó.
+**`Property<T>` extends `Provider<T>`.** Therefore a Property can be passed wherever a Provider is expected, whereas a plain Provider has no `set` method for users to modify it directly.
 
-Ví dụ Groovy DSL trong build.gradle:
+Groovy DSL example in `build.gradle`:
 
 ~~~groovy
 def language = objects.property(String)
@@ -47,20 +47,20 @@ tasks.register('showLanguage') {
 }
 ~~~
 
-Nếu chỉ có đoạn này và không có cấu hình khác thay language, các dòng do action in là:
+With only this snippet and no other configuration changing `language`, the lines printed by the action are:
 
 ~~~text
 language=Java
 derived=Java 17
 ~~~
 
-**Cơ chế:** objects.property(String) tạo Property<String> chưa có giá trị; convention('Java') cấp mặc định; map tạo một **Provider<String> mới**; khi task đọc derived.get(), Provider tính dựa trên giá trị language hiện tại theo vòng đời Gradle.
+**Mechanism:** `objects.property(String)` creates an unconfigured `Property<String>`; `convention('Java')` provides the default; `map` creates a **new `Provider<String>`**; when the task reads `derived.get()`, the Provider computes based on the current value of `language` in the Gradle lifecycle.
 
-Đây là ví dụ ngắn để nhìn mô hình; khi viết task/plugin nghiêm túc, hãy nối cả giá trị suy ra vào Property có annotation @Input của task, thay vì chụp các biến của script trong doLast. Ví dụ đầy đủ ở mục 6 dùng task type như vậy.
+This is a short snippet to visualize the model; when writing serious tasks/plugins, wire derived values into a `@Input`-annotated task `Property` instead of capturing script variables inside `doLast`. The complete example in section 6 uses such a task type.
 
-### 1.1. Giá trị được suy ra không phải bản copy cố định
+### 1.1. A Derived Value Is Not a Static Copy
 
-Xem hai cách:
+Compare two approaches:
 
 ~~~groovy
 def version = objects.property(String)
@@ -70,50 +70,50 @@ def lazyTag = version.map { value -> 'v' + value }
 def eagerTag = 'v' + version.get()
 ~~~
 
-- lazyTag là **Provider** nối với version. Khi đọc trong thời điểm hợp lệ, Gradle truy vấn phiên bản từ nguồn hiện tại.
-- eagerTag là **String** đã tính ngay tại dòng khai báo; nếu sau đó version được cấu hình bằng một giá trị khác, eagerTag không tự cập nhật.
-- Lệnh get() tại configuration phase có thể lấy giá trị quá sớm, làm giảm tính linh hoạt và ảnh hưởng configuration cache/quan hệ phụ thuộc task.
+- `lazyTag` is a **Provider** connected to `version`. When read at a valid time, Gradle queries the version from the current source.
+- `eagerTag` is a **String** computed immediately on the declaration line; if `version` is later configured with a different value, `eagerTag` does not update automatically.
+- Calling `get()` during the configuration phase can retrieve the value too early, reducing flexibility and affecting the configuration cache and task dependency tracking.
 
-**Không suy luận rằng Provider luôn được tính lại vô hạn:** Gradle có quy tắc truy vấn, kiểm tra input và finalization theo vòng đời build. Điều cần nhớ là **đường nối nguồn còn tồn tại** cho đến khi giá trị được chốt, và code của bạn không tự biến nó thành String tĩnh giữa lúc cấu hình.
+**Do not assume a Provider is recomputed infinitely:** Gradle applies query, input validation, and finalization rules across the build lifecycle. What to remember is that **the source link stays alive** until the value is finalized, and your code should not turn it into a static `String` mid-configuration.
 
-## 2. convention: đặt giá trị mặc định có thể được ghi đè
+## 2. `convention`: Setting an Overridable Default Value
 
-convention(value) hoặc convention(provider) là cách nói:
+`convention(value)` or `convention(provider)` means:
 
-> Nếu chưa có giá trị tường minh cho Property này thì sử dụng nguồn mặc định đã khai báo.
+> If no explicit value has been set for this Property yet, use the declared default source.
 
 ~~~groovy
 def greeting = objects.property(String)
 greeting.convention('Xin chào')
 ~~~
 
-Trong trạng thái chưa có set(...), greeting.get() trả **Xin chào**.
+With no `set(...)`, `greeting.get()` returns **Xin chào**.
 
-Nếu plugin đặt convention trước, người sử dụng plugin có thể cấu hình riêng bằng set:
+If a plugin sets the convention first, plugin consumers can configure their own value using `set`:
 
 ~~~groovy
 greeting.set('Chào bạn')
 ~~~
 
-Lúc này greeting.get() trả **Chào bạn**.
+Now `greeting.get()` returns **Chào bạn**.
 
-**Quan trọng:** convention không phải mệnh lệnh “luôn dùng giá trị này”. Nó thiết kế cho plugin **đặt default** và để người sử dụng **override**. Vì thế, plugin cần viết:
+**Important:** `convention` is not an order to “always use this value.” It is designed for plugins to **set defaults** and let users **override** them. Thus, a plugin should write:
 
 ~~~groovy
-// Trong logic plugin hoặc cấu hình dùng chung:
+// Inside plugin logic or shared configuration:
 greeting.convention('Xin chào')
 ~~~
 
-Sau đó build script của người dùng có thể ghi:
+Then a user's build script can write:
 
 ~~~groovy
-// Trong cấu hình cụ thể:
+// In specific configuration:
 greeting.set('Chào đội Java')
 ~~~
 
-Khi dữ liệu không nhạy cảm và không có yêu cầu override, cả hai cách có thể tạo ra một giá trị ban đầu như nhau; nhưng **ý nghĩa API và quyền cấu hình của người dùng khác nhau**.
+When data is non-sensitive and no override is needed, both approaches may yield the same initial value; however, **the API intent and user configuration rights differ**.
 
-### 2.1. Convention có thể đến từ Provider
+### 2.1. A Convention Can Come from a Provider
 
 ~~~groovy
 def fallbackName = providers.gradleProperty('appName')
@@ -123,53 +123,53 @@ def displayName = objects.property(String)
 displayName.convention(fallbackName)
 ~~~
 
-- providers.gradleProperty('appName') đọc một **project property** từ những nguồn chuẩn của Gradle.
-- orElse('Gradle') cấp fallback nếu nguồn project property không có giá trị.
-- displayName.convention(fallbackName) dùng Provider đó làm **default**, chứ chưa gán tường minh.
-- Nếu project property appName được cung cấp, default hiển thị tên ấy, trừ khi displayName bị set riêng.
+- `providers.gradleProperty('appName')` reads a **project property** from Gradle's standard sources.
+- `orElse('Gradle')` provides a fallback if the project property source has no value.
+- `displayName.convention(fallbackName)` uses that Provider as a **default**, rather than an explicit assignment.
+- If the `appName` project property is supplied, the default shows that name, unless `displayName` is explicitly `set`.
 
-Khi dùng -PappName=Demo, Provider của appName có thể mang giá trị Demo; nhưng nếu build script gọi displayName.set('Tên khác'), **Tên khác** vẫn thắng vì đó là giá trị tường minh của displayName.
+When using `-PappName=Demo`, the `appName` Provider can carry `Demo`; however, if the build script calls `displayName.set('Other Name')`, **Other Name** still wins because it is `displayName`'s explicit value.
 
-### 2.2. Convention khác Provider.orElse
+### 2.2. `convention` Differs from `Provider.orElse`
 
-Hai dòng sau thuộc **hai cấp cấu hình khác nhau**:
+These two lines belong to **two different configuration levels**:
 
 ~~~groovy
-displayName.convention('Mặc định từ Property')
+displayName.convention('Property Default')
 
 def effectiveName = providers.gradleProperty('appName')
-    .orElse('Fallback của Provider')
+    .orElse('Provider Fallback')
 ~~~
 
-- convention(...) gắn giá trị mặc định cho một **Property có thể thay đổi**.
-- orElse(...) tạo Provider có fallback khi **Provider nguồn không có giá trị**. Nó không sửa source và không tạo một “mặc định chung” cho mọi Property.
-- Khi dùng displayName.set(effectiveName), Provider có fallback được dùng làm **giá trị tường minh** của displayName, vì được truyền vào set.
-- Khi dùng displayName.convention(effectiveName), Provider có fallback trở thành **mặc định** của displayName.
+- `convention(...)` attaches a default value to a **mutable Property**.
+- `orElse(...)` creates a Provider with a fallback when **the source Provider has no value**. It does not modify the source and does not create a “global default” for arbitrary Properties.
+- With `displayName.set(effectiveName)`, the Provider with fallback becomes the **explicit value** of `displayName`, because it was passed to `set`.
+- With `displayName.convention(effectiveName)`, the Provider with fallback becomes the **default** of `displayName`.
 
-Vì vậy, hai biểu thức cùng chứa chữ “mặc định” nhưng không thể coi là hoàn toàn tương đương.
+Thus, although both expressions involve the word “default,” they cannot be treated as fully equivalent.
 
-## 3. set: thiết lập giá trị tường minh và thay nguồn hiện có
+## 3. `set`: Assigning an Explicit Value and Replacing Existing Sources
 
-### 3.1. set với giá trị cụ thể
+### 3.1. `set` with a Concrete Value
 
 ~~~groovy
 def label = objects.property(String)
-label.convention('Mặc định')
-label.set('Tường minh')
+label.convention('Default')
+label.set('Explicit')
 ~~~
 
-Kết quả label.get() là **Tường minh**. set(value) thay giá trị tường minh trước đó và được ưu tiên hơn convention.
+The result of `label.get()` is **Explicit**. `set(value)` replaces any prior explicit value and takes priority over `convention`.
 
-Bạn có thể set nhiều lần **khi Property vẫn được phép cấu hình**:
+You can call `set` multiple times **while the Property is still configurable**:
 
 ~~~groovy
 label.set('A')
 label.set('B')
 ~~~
 
-Nếu chưa finalize, giá trị cuối được gán là **B**. Tuy nhiên, một build tốt nên cấu hình một cách có chủ đích; không nên rải nhiều set ở các plugin, subproject và task rồi dựa vào thứ tự tình cờ.
+If not yet finalized, the last assigned value is **B**. However, a clean build should configure intentionally; avoid scattering multiple `set` calls across plugins, subprojects, and tasks and relying on accidental ordering.
 
-### 3.2. set với Provider: rõ ràng nhất để giữ tính lazy
+### 3.2. `set` with a Provider: The Cleanest Way to Keep Laziness
 
 ~~~groovy
 def base = objects.property(String)
@@ -182,62 +182,62 @@ result.convention('backup')
 result.set(source)
 ~~~
 
-result.get() nhận **service-api**. Ở đây set(source) không lập tức biến Provider thành String; Property kết nối với Provider làm nguồn tường minh. Nếu base được cấu hình trước khi Gradle chốt giá trị result, nguồn suy ra có thể phản ánh cấu hình mới.
+`result.get()` receives **service-api**. Here `set(source)` does not immediately collapse the Provider into a String; the Property connects to the Provider as its explicit source. If `base` is configured before Gradle finalizes `result`, the derived source reflects the updated configuration.
 
-**Lợi ích:** Không phải gọi source.get() trong configuration phase. Gradle giữ được thông tin nguồn, và có thể chuyển tiếp quan hệ phụ thuộc task khi Provider là output của một task được khai báo đúng.
+**Benefit:** No need to call `source.get()` during the configuration phase. Gradle preserves source metadata, and can propagate task dependencies when the Provider is the output of a properly declared task.
 
-### 3.3. Bảng hành vi cốt lõi
+### 3.3. Core Behavior Table
 
-Giả sử p là Property<String> mới tạo. Mỗi dòng trong bảng biểu diễn **một kịch bản độc lập**:
+Suppose `p` is a newly created `Property<String>`. Each row in the table represents **an independent scenario**:
 
-| Cấu hình | Giá trị hiệu lực khi truy vấn | Vì sao? |
+| Configuration | Effective Value When Queried | Why? |
 |---|---|---|
-| Không set, không convention | **Không có giá trị** | Property chưa được cấu hình |
-| p.convention('A') | A | Có default |
-| p.convention('A'); p.set('B') | B | set thắng convention |
-| p.set('B'); p.convention('A') | B | convention mới không ghi đè giá trị tường minh |
-| p.set('B'); p.set('C') | C | set sau thay giá trị tường minh trước |
-| p.convention('A'); p.set(providerOfB) | B nếu provider có B | Provider của set là nguồn tường minh |
-| p.convention('A'); p.set(providerWithoutValue) | **Không có giá trị** | Explicit Provider không có giá trị vẫn che convention |
-| p.convention('A'); p.set('B'); p.unset() | A | unset bỏ giá trị tường minh để dùng convention |
-| p.convention('A'); p.unsetConvention() | **Không có giá trị** nếu chưa set | Bỏ nguồn default |
-| p.convention('A'); p.set('B'); p.unsetConvention() | B | B vẫn được set tường minh |
+| No `set`, no `convention` | **No value** | Property has not been configured |
+| `p.convention('A')` | A | Has a default |
+| `p.convention('A'); p.set('B')` | B | `set` beats `convention` |
+| `p.set('B'); p.convention('A')` | B | New `convention` does not overwrite explicit value |
+| `p.set('B'); p.set('C')` | C | Later `set` replaces earlier explicit value |
+| `p.convention('A'); p.set(providerOfB)` | B if provider has B | Provider passed to `set` is the explicit source |
+| `p.convention('A'); p.set(providerWithoutValue)` | **No value** | An explicit Provider with no value still shadows `convention` |
+| `p.convention('A'); p.set('B'); p.unset()` | A | `unset` clears explicit value so `convention` applies |
+| `p.convention('A'); p.unsetConvention()` | **No value** if not set | Removes default source |
+| `p.convention('A'); p.set('B'); p.unsetConvention()` | B | B is still explicitly set |
 
-**Điểm rất dễ sai:** Khi set bằng một **Provider không có giá trị**, Gradle **không tự quay về convention**. Việc “đã set một Provider” là lựa chọn nguồn tường minh; nếu Provider ấy không present, Property cũng có thể không present.
+**A very common pitfall:** When calling `set` with a **Provider that has no value**, Gradle **does not automatically fall back to `convention`**. Calling “`set` with a Provider” chooses an explicit source; if that Provider is not present, the Property can also be absent.
 
-Nếu bạn muốn **fallback** trước khi set, hãy đặt fallback ở nguồn:
+If you want a **fallback** before calling `set`, put the fallback on the source:
 
 ~~~groovy
 def fromCli = providers.gradleProperty('optionalName')
-def withFallback = fromCli.orElse('Tên mặc định')
+def withFallback = fromCli.orElse('Default Name')
 
 def p = objects.property(String)
-p.convention('Default của Property')
+p.convention('Property Default')
 p.set(withFallback)
 ~~~
 
-Khi optionalName thiếu, p.get() là **Tên mặc định** do **orElse**, chứ không phải **Default của Property**. Không nên dựa vào convention để xử lý trường hợp Provider tường minh bị thiếu.
+When `optionalName` is missing, `p.get()` is **Default Name** from **orElse**, not **Property Default**. Do not rely on `convention` to handle an absent explicit Provider.
 
-### 3.4. unset và bỏ convention
+### 3.4. `unset` and Removing a Convention
 
-Với Gradle mới hỗ trợ API này, bạn có thể gọi:
+In modern Gradle versions supporting this API, you can call:
 
 ~~~groovy
 def p = objects.property(String)
 p.convention('A')
 p.set('B')
-p.unset()  // quay về convention
+p.unset()  // falls back to convention
 ~~~
 
-Lúc đó p.get() là A. **unset()** loại bỏ lựa chọn tường minh, còn **unsetConvention()** loại bỏ default. Hai thao tác độc lập. Gradle hỗ trợ SupportsConvention.unset()/unsetConvention() từ Gradle 8.7; nếu dùng bản cũ, kiểm tra JavaDoc/Gradle version và cơ chế bỏ giá trị tương ứng (ví dụ set(null) của Property<T> khi đủ điều kiện).
+Then `p.get()` is A. **`unset()`** removes the explicit choice, while **`unsetConvention()`** removes the default. The two operations are independent. Gradle has supported `SupportsConvention.unset()`/`unsetConvention()` since Gradle 8.7; on older versions, check JavaDoc/Gradle version and corresponding clearing mechanisms (such as `Property<T>.set(null)` where eligible).
 
-**Lưu ý về null:** Property.set(null) có thể loại bỏ giá trị tường minh để convention được dùng, nhưng chữ null dễ gây nhầm với overload set(Provider) trong Groovy và không phải cách diễn đạt rõ ý nhất. Trong ví dụ Gradle hiện đại, dùng unset() giúp mục đích dễ đọc hơn.
+**Note on `null`:** `Property.set(null)` can clear the explicit value so `convention` takes effect, but `null` can cause ambiguity with the `set(Provider)` overload in Groovy and is not the clearest expression of intent. In modern Gradle examples, `unset()` makes intent much more readable.
 
-## 4. Giá trị được suy ra (derived values) và các phép biến đổi
+## 4. Derived Values and Transformations
 
-Một **derived Provider** là nguồn dữ liệu mới được định nghĩa bằng một hoặc nhiều nguồn trước đó. Nó không cần được ghi cố định thành String ở lúc khai báo.
+A **derived Provider** is a new data source defined in terms of one or more preceding sources. It does not need to be materialized into a fixed `String` at declaration time.
 
-### 4.1. map: biến đổi một giá trị thành giá trị thường
+### 4.1. `map`: Transforming a Value into a Plain Value
 
 ~~~groovy
 def moduleName = providers.gradleProperty('moduleName')
@@ -248,9 +248,9 @@ def artifactName = moduleName.map { name ->
 }
 ~~~
 
-moduleName là Provider<String>; artifactName cũng là Provider<String>. Khi moduleName có giá trị catalog, artifactName trả catalog-service. Khi truyền -PmoduleName=payment thì artifactName có thể trả payment-service.
+`moduleName` is a `Provider<String>`; `artifactName` is also a `Provider<String>`. When `moduleName` has value `catalog`, `artifactName` yields `catalog-service`. Passing `-PmoduleName=payment` lets `artifactName` yield `payment-service`.
 
-**map** thích hợp khi hàm biến đổi nhận một T và trả về giá trị U thường: thêm tiền tố, đổi định dạng, phân tích số, tạo tên file, tính một cấu hình.
+**`map`** is appropriate when the transformation takes a `T` and returns a plain `U`: adding prefixes, formatting, parsing numbers, building filenames, computing a setting.
 
 ~~~groovy
 def count = providers.gradleProperty('threadCount')
@@ -258,11 +258,11 @@ def count = providers.gradleProperty('threadCount')
     .map { text -> Integer.parseInt(text) }
 ~~~
 
-Nếu threadCount=8, Provider mới chứa số nguyên 8. Nếu text không phải số hợp lệ, lỗi parse có thể xuất hiện khi Provider được đọc; map không phải bộ kiểm tra tự sửa dữ liệu. Hãy báo lỗi cấu hình có ý nghĩa khi parse fail.
+If `threadCount=8`, the new Provider holds the integer `8`. If `text` is not a valid number, the parsing error can surface when the Provider is read; `map` is not an auto-correcting validator. Provide clear configuration error messages when parsing fails.
 
-### 4.2. flatMap: chọn hoặc lấy một Provider khác
+### 4.2. `flatMap`: Selecting or Chaining Another Provider
 
-Khi biến đổi không trả giá trị thường mà trả **Provider<U>**, dùng **flatMap**:
+When the transformation returns not a plain value but a **`Provider<U>`**, use **`flatMap`**:
 
 ~~~groovy
 def mode = objects.property(String)
@@ -276,14 +276,14 @@ def selectedUrl = mode.flatMap { currentMode ->
 }
 ~~~
 
-- Khi mode=dev, selectedUrl lấy từ devUrl.
-- Khi mode được set('prod') trước lúc chốt, selectedUrl lấy từ prodUrl.
-- flatMap tránh cấu trúc lồng Provider<Provider<String>> và giữ quan hệ tới nguồn được chọn.
-- Ở ví dụ trên, giá trị URL là dữ liệu minh họa; không thực hiện request HTTP.
+- When `mode=dev`, `selectedUrl` draws from `devUrl`.
+- When `mode` is set via `set('prod')` before finalization, `selectedUrl` draws from `prodUrl`.
+- `flatMap` avoids nested `Provider<Provider<String>>` structures and preserves the link to the chosen source.
+- In this example, the URL values are illustrative data; no HTTP requests are executed.
 
-**Không dùng map để trả Provider rồi tưởng đã nhận String.** Nếu closure trả một Provider, map sẽ tạo Provider của đối tượng Provider; muốn nối trực tiếp tới giá trị do Provider kia cung cấp, hãy dùng flatMap.
+**Do not use `map` to return a `Provider` thinking you received a `String`.** If the closure returns a Provider, `map` creates a Provider of a Provider object; to connect directly to the value supplied by that inner Provider, use `flatMap`.
 
-### 4.3. zip: kết hợp hai nguồn
+### 4.3. `zip`: Combining Two Sources
 
 ~~~groovy
 def first = objects.property(String)
@@ -297,14 +297,14 @@ def sentence = first.zip(second) { a, b ->
 }
 ~~~
 
-Kết quả khi đọc sentence là **Xin chào, Gradle!**.
+Reading `sentence` yields **Xin chào, Gradle!**.
 
-- first và second có thể có nguồn độc lập.
-- sentence là Provider mới; bản thân sentence **không phải** Property có thể set.
-- Nếu một đầu vào không present, kết quả kết hợp có thể không present; muốn fallback, bổ sung orElse cho nguồn thích hợp hoặc cho Provider kết quả.
-- Không cần gọi first.get() hoặc second.get() để ghép chúng trong configuration phase.
+- `first` and `second` can have independent sources.
+- `sentence` is a new Provider; `sentence` itself is **not** a Property you can call `set` on.
+- If either input is absent, the combined result can be absent; to have a fallback, add `orElse` to the relevant source or the resulting Provider.
+- There is no need to call `first.get()` or `second.get()` to join them during the configuration phase.
 
-### 4.4. orElse: fallback của Provider, không phải set hay convention
+### 4.4. `orElse`: Provider Fallback, Not `set` or `convention`
 
 ~~~groovy
 def region = providers.gradleProperty('region')
@@ -313,12 +313,12 @@ def region = providers.gradleProperty('region')
 def message = region.map { value -> 'region=' + value }
 ~~~
 
-Nếu region chưa được cung cấp, message nhận region=local. Khi chạy -Pregion=ap-southeast-1, message nhận region=ap-southeast-1. **orElse không sửa** nội dung gradle.properties và không có tác dụng lên các Property khác, trừ khi bạn kết nối Provider này vào chúng.
+If `region` is not provided, `message` gets `region=local`. Running `-Pregion=ap-southeast-1` gives `message` `region=ap-southeast-1`. **`orElse` does not modify** `gradle.properties` and has no effect on other Properties unless you connect this Provider to them.
 
-### 4.5. Sơ đồ đường đi của một giá trị
+### 4.5. Diagram of a Value's Path
 
 ~~~text
-gradle.properties hoặc -PprojectProperty
+gradle.properties or -PprojectProperty
             |
             v
 providers.gradleProperty('recipient') --orElse('Gradle')--> Provider<String>
@@ -338,19 +338,19 @@ Property<String> prefix --convention('Xin chào')------------------+
                   +-----------------+-----------------+
                   |                                   |
           task.label.convention(...)          task.label.set(...)
-             default suy ra                  explicit suy ra
+             derived default                  derived explicit
                   |                                   |
-         người dùng có thể set                  convention khác
-          giá trị tường minh                  không thắng được
+         user can still set                   another convention
+           an explicit value                    cannot beat it
 ~~~
 
-Một Provider **được suy ra** không có “độ ưu tiên” độc lập. Nguồn nào thắng phụ thuộc vị trí trong mô hình cấu hình: đầu vào của zip/map/flatMap, Provider.orElse, và việc Property tiêu thụ nguồn bằng set hay convention.
+A **derived** Provider has no independent “priority.” Which source wins depends on its position in the configuration model: inputs to `zip`/`map`/`flatMap`, `Provider.orElse`, and whether the consuming Property attaches the source via `set` or `convention`.
 
-## 5. Chọn set hay convention khi thiết kế plugin và task?
+## 5. Choosing `set` or `convention` When Designing Plugins and Tasks
 
-### 5.1. Khi bạn là người viết plugin
+### 5.1. When You Are the Plugin Author
 
-Plugin thường nên đặt giá trị **mặc định có thể cấu hình lại** bằng convention:
+Plugins should typically set **reconfigurable defaults** using `convention`:
 
 ~~~groovy
 abstract class PublishOptions {
@@ -361,7 +361,7 @@ def options = extensions.create('publishOptions', PublishOptions)
 options.channel.convention('preview')
 ~~~
 
-Đây là ví dụ một **đoạn trong build.gradle** để hiểu mô hình (chưa có task publish thật). Người sử dụng có thể ghi:
+This is a **snippet inside `build.gradle`** to illustrate the model (without a real publish task). Users can write:
 
 ~~~groovy
 publishOptions {
@@ -369,11 +369,11 @@ publishOptions {
 }
 ~~~
 
-Nếu plugin dùng set('preview') để đặt giá trị mặc định, nó đã tạo một **giá trị tường minh** và dễ có xung đột khi plugin khác cũng set vào Property. Với hợp đồng public extension, convention thể hiện ý định cho phép ghi đè rõ ràng hơn.
+If a plugin uses `set('preview')` for a default value, it creates an **explicit value** and easily conflicts if another plugin also calls `set` on the Property. For public extension contracts, `convention` expresses overridability much more clearly.
 
-### 5.2. Khi bạn là người tiêu thụ extension
+### 5.2. When You Are the Extension Consumer
 
-Ở build script:
+In a build script:
 
 ~~~groovy
 publishOptions {
@@ -381,7 +381,7 @@ publishOptions {
 }
 ~~~
 
-Đây là một override rõ ràng, nên dùng set. Nếu giá trị phụ thuộc môi trường:
+This is an explicit override, so `set` should be used. If the value depends on the environment:
 
 ~~~groovy
 publishOptions {
@@ -392,11 +392,11 @@ publishOptions {
 }
 ~~~
 
-Cách này nối Provider để giữ tính lazy. Người đọc thấy nguồn nào quyết định channel và fallback khi thiếu.
+This wires the Provider to preserve laziness. Readers can see which source determines `channel` and the fallback when absent.
 
-### 5.3. Khi cấu hình task
+### 5.3. When Configuring Tasks
 
-Một task type có đầu vào được mô tả bằng managed Property:
+A task type whose input is modeled by a managed Property:
 
 ~~~groovy
 import org.gradle.api.DefaultTask
@@ -415,9 +415,9 @@ abstract class PrintChannel extends DefaultTask {
 }
 ~~~
 
-Đây là **định nghĩa task type**, chưa đủ để chạy độc lập cho đến khi đặt nó trong một build.gradle và đăng ký task. Input property có @Input giúp Gradle nhận biết giá trị được sử dụng khi quyết định task execution/up-to-date. Nó cũng giúp Gradle thực hiện các kiểm tra giá trị bắt buộc ở thời điểm thực thi.
+This is a **task type definition**; it cannot run standalone until placed in a `build.gradle` with a task registered. An input property annotated with `@Input` helps Gradle recognize the value used when deciding task execution/up-to-date status. It also lets Gradle perform required-value validation before execution.
 
-Khi đăng ký:
+When registering:
 
 ~~~groovy
 tasks.register('printChannel', PrintChannel) {
@@ -428,13 +428,13 @@ tasks.register('printChannel', PrintChannel) {
 }
 ~~~
 
-Một người dùng có thể cấu hình channel tường minh sau đó qua named('printChannel') nếu plugin/task hợp đồng cho phép. Khi thiết kế plugin nhiều module, ưu tiên **extension cấp plugin có convention** được nối vào **input của task**, rồi cho task tiêu thụ dữ liệu đó; tránh rải set cứng vào hàng trăm task.
+A user can explicitly configure `channel` later via `named('printChannel')` if the plugin/task contract allows it. When designing a multi-module plugin, prefer a **plugin-level extension with `convention`** wired into **task inputs**, letting tasks consume that data rather than scattering hardcoded `set` calls across hundreds of tasks.
 
-## 6. Thực hành hoàn chỉnh: thử mọi nhánh bằng Java 17 và Gradle Groovy DSL
+## 6. Complete Hands-On: Testing Every Branch with Java 17 and Gradle Groovy DSL
 
-Ví dụ sau là **một dự án chạy được**, gồm các task custom minh họa Provider và một ứng dụng Java 17 nhỏ để kiểm tra toolchain. Java main là ví dụ độc lập với nguồn Property của Gradle; task show* mới là nơi chứng minh quy tắc set/convention/derived value.
+The following example is a **runnable project**, containing custom tasks illustrating Providers and a small Java 17 application verifying the toolchain. The Java `main` is independent of Gradle Property sources; the `show*` tasks demonstrate the `set`/`convention`/derived value rules.
 
-### 6.1. Cấu trúc dự án
+### 6.1. Project Structure
 
 ~~~text
 property-lab/
@@ -447,7 +447,7 @@ property-lab/
                 └── App.java
 ~~~
 
-Khi tạo Wrapper, sẽ có thêm gradlew, gradlew.bat và thư mục gradle/wrapper/. Nên dùng một bản Gradle tương thích với JDK/toolchain đã chọn. Ở máy chưa có Gradle Wrapper, dùng bản Gradle đã cài chạy **gradle wrapper** một lần rồi commit các tệp Wrapper vào Git. Những lần tiếp theo gọi ./gradlew trên Linux/macOS hoặc .\gradlew.bat trên Windows.
+Generating the Wrapper adds `gradlew`, `gradlew.bat`, and `gradle/wrapper/`. Use a Gradle version compatible with the chosen JDK/toolchain. On a machine without a Gradle Wrapper yet, run **gradle wrapper** once using an installed Gradle and commit the Wrapper files to Git. Subsequent runs invoke `./gradlew` on Linux/macOS or `.\gradlew.bat` on Windows.
 
 **settings.gradle**
 
@@ -455,7 +455,7 @@ Khi tạo Wrapper, sẽ có thêm gradlew, gradlew.bat và thư mục gradle/wra
 rootProject.name = 'property-lab'
 ~~~
 
-**build.gradle** (một file đầy đủ, Groovy DSL):
+**build.gradle** (complete single file, Groovy DSL):
 
 ~~~groovy
 import org.gradle.api.DefaultTask
@@ -477,7 +477,7 @@ application {
     mainClass = 'demo.App'
 }
 
-// Task type có đầu vào được Gradle quản lý.
+// Task type with Gradle-managed input.
 abstract class PrintValue extends DefaultTask {
     @Input
     abstract Property<String> getValueToPrint()
@@ -488,7 +488,7 @@ abstract class PrintValue extends DefaultTask {
     }
 }
 
-// Hai Property nguồn và một Provider được suy ra.
+// Two source Properties and one derived Provider.
 def prefix = objects.property(String)
 prefix.convention('Xin chào')
 
@@ -501,37 +501,37 @@ def greeting = prefix.zip(recipient) { a, b ->
     a + ', ' + b + '!'
 }
 
-// Task 1: convention là một Provider suy ra.
+// Task 1: convention is a derived Provider.
 tasks.register('showConvention', PrintValue) {
     group = 'verification'
-    description = 'Giá trị mặc định được suy ra'
+    description = 'Derived default value'
     valueToPrint.convention(greeting)
 }
 
-// Task 2: set một String tường minh thắng convention.
+// Task 2: explicit String via set beats convention.
 tasks.register('showExplicit', PrintValue) {
     group = 'verification'
-    description = 'Giá trị tường minh thắng mặc định'
+    description = 'Explicit value beats default'
     valueToPrint.convention(greeting)
-    valueToPrint.set('Được đặt bằng set')
+    valueToPrint.set('Set via set')
 }
 
-// Task 3: set một Provider cũng là gán tường minh.
+// Task 3: setting a Provider is also an explicit assignment.
 tasks.register('showFromProvider', PrintValue) {
     group = 'verification'
-    description = 'Nguồn tường minh được suy ra từ Provider'
-    valueToPrint.convention('fallback của task')
+    description = 'Explicit source derived from Provider'
+    valueToPrint.convention('task fallback')
     valueToPrint.set(greeting)
 }
 
-// Task 4: default đơn giản, không có set.
+// Task 4: simple default, no set.
 tasks.register('showLiteralDefault', PrintValue) {
     group = 'verification'
-    description = 'Convention bằng một String'
-    valueToPrint.convention('Mặc định trực tiếp')
+    description = 'Convention using a String'
+    valueToPrint.convention('Direct default')
 }
 
-// Task run có nhờ plugin application.
+// run task provided by the application plugin.
 tasks.named('run', JavaExec) {
     args 'Gradle'
 }
@@ -553,9 +553,9 @@ public final class App {
 }
 ~~~
 
-### 6.2. Kiểm tra bốn cách cấu hình
+### 6.2. Testing Four Configuration Styles
 
-Trên Linux/macOS, chạy riêng từng task để nhìn stdout chính xác:
+On Linux/macOS, run each task individually to observe exact stdout:
 
 ~~~bash
 ./gradlew -q showLiteralDefault
@@ -564,7 +564,7 @@ Trên Linux/macOS, chạy riêng từng task để nhìn stdout chính xác:
 ./gradlew -q showFromProvider
 ~~~
 
-Trên PowerShell, thay ./gradlew bằng .\gradlew.bat:
+On PowerShell, replace `./gradlew` with `.\gradlew.bat`:
 
 ~~~powershell
 .\gradlew.bat -q showLiteralDefault
@@ -573,12 +573,12 @@ Trên PowerShell, thay ./gradlew bằng .\gradlew.bat:
 .\gradlew.bat -q showFromProvider
 ~~~
 
-Khi không có project property recipient được cấp từ CLI, môi trường hay gradle.properties, **đầu ra action của từng task** lần lượt là:
+When no `recipient` project property is supplied from CLI, environment, or `gradle.properties`, **each task's action output** is respectively:
 
 **showLiteralDefault:**
 
 ~~~text
-value=Mặc định trực tiếp
+value=Direct default
 ~~~
 
 **showConvention:**
@@ -590,7 +590,7 @@ value=Xin chào, Gradle!
 **showExplicit:**
 
 ~~~text
-value=Được đặt bằng set
+value=Set via set
 ~~~
 
 **showFromProvider:**
@@ -599,18 +599,18 @@ value=Được đặt bằng set
 value=Xin chào, Gradle!
 ~~~
 
-Giải thích:
+Explanation:
 
-- showLiteralDefault lấy String mặc định trực tiếp.
-- showConvention dùng greeting Provider như **mặc định**.
-- showExplicit có cùng convention nhưng **set String** nên override.
-- showFromProvider cũng có convention nhưng **set Provider**, nên lấy giá trị từ greeting dù fallback của task là một String khác.
+- `showLiteralDefault` takes the direct default String.
+- `showConvention` uses the `greeting` Provider as a **default**.
+- `showExplicit` has the same convention, but **set String** overrides it.
+- `showFromProvider` also has a convention, yet **set Provider** takes its value from `greeting` even though the task's fallback is a different String.
 
-Những dòng trên là stdout do @TaskAction tạo, không bao gồm log khác của Gradle.
+These lines are stdout generated by `@TaskAction`, excluding other Gradle logs.
 
-### 6.3. Đổi nguồn đầu vào mà không sửa build.gradle
+### 6.3. Changing Input Source Without Modifying `build.gradle`
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew -q showConvention -Precipient=Mai
@@ -618,7 +618,7 @@ Chạy:
 ./gradlew -q showFromProvider -Precipient=Mai
 ~~~
 
-Đầu ra từng lệnh:
+Output of each command:
 
 **showConvention:**
 
@@ -629,7 +629,7 @@ value=Xin chào, Mai!
 **showExplicit:**
 
 ~~~text
-value=Được đặt bằng set
+value=Set via set
 ~~~
 
 **showFromProvider:**
@@ -638,11 +638,11 @@ value=Được đặt bằng set
 value=Xin chào, Mai!
 ~~~
 
-Bạn không cần set lại greeting bằng tay. recipient có convention lấy nguồn từ providers.gradleProperty('recipient'); khi -Precipient=Mai được Gradle nhìn thấy, giao thức Provider đổi nguồn hiệu lực và zip tạo câu mới.
+You did not have to manually re-set `greeting`. `recipient` has a convention sourced from `providers.gradleProperty('recipient')`; when `-Precipient=Mai` is seen by Gradle, the Provider protocol switches the effective source and `zip` creates the new sentence.
 
-Nhưng showExplicit vẫn không đổi vì **set('Được đặt bằng set')** đã chọn nguồn tường minh, mạnh hơn convention(greeting).
+However, `showExplicit` stays unchanged because **`set('Set via set')`** chose an explicit source, stronger than `convention(greeting)`.
 
-### 6.4. Chạy ứng dụng Java 17
+### 6.4. Running the Java 17 Application
 
 Linux/macOS:
 
@@ -656,19 +656,19 @@ PowerShell:
 .\gradlew.bat -q run
 ~~~
 
-Đầu ra **Java main** là:
+The **Java main** output is:
 
 ~~~text
 Java 17: Gradle
 ~~~
 
-Nếu Java toolchain 17 chưa được cung cấp và chưa có cơ chế auto-download được cấu hình, Gradle có thể không tìm được JDK phù hợp; đây là vấn đề môi trường chứ không liên quan set/convention.
+If a Java 17 toolchain is not available and auto-download is not configured, Gradle may fail to find a matching JDK; that is an environment issue unrelated to `set`/`convention`.
 
-Mã App.java **không đọc trực tiếp các Property của Gradle**. Dự án cố ý giữ Java main đơn giản để làm rõ rằng Provider/Property là mô hình cấu hình **build**, và muốn truyền sang JVM ứng dụng cần cấu hình args/systemProperty hoặc cơ chế runtime thích hợp. Lệnh run ở trên chỉ truyền 'Gradle' như đối số cố định.
+`App.java` **does not read Gradle Properties directly**. The project intentionally keeps the Java `main` simple to clarify that Provider/Property is a **build** configuration model, and passing values to the application JVM requires configuring `args`/`systemProperty` or an appropriate runtime mechanism. The `run` command above only passes `'Gradle'` as a fixed argument.
 
-### 6.5. Đọc giá trị trong pha cấu hình và pha thực thi
+### 6.5. Reading Values in the Configuration Phase vs. Execution Phase
 
-Trong build.gradle, mã:
+In `build.gradle`, this code:
 
 ~~~groovy
 def early = greeting.get()
@@ -679,58 +679,58 @@ tasks.register('showEarly') {
 }
 ~~~
 
-là ví dụ **không nên sử dụng làm thiết kế mặc định**, vì greeting.get() xảy ra **ngay khi cấu hình build script**, trước khi mọi plugin và task được hoàn tất cấu hình. Nếu sau đó có nơi set lại prefix/recipient, biến early không tự thay đổi; với task outputs được suy ra còn có thể làm mất thông tin producer dependency.
+is an example **not to use as a default design**, because `greeting.get()` occurs **immediately when configuring the build script**, before all plugins and tasks finish configuring. If `prefix`/`recipient` is later modified elsewhere, `early` does not update automatically; for derived task outputs, it can also lose producer dependency metadata.
 
-Thay vì thế, task PrintValue trong ví dụ chính nối valueToPrint.convention(greeting) hoặc valueToPrint.set(greeting). Gradle đọc giá trị khi task cần đầu vào; @Input khai báo rõ dữ liệu để kiểm tra up-to-date và caching theo quy tắc của Gradle.
+Instead, the `PrintValue` task in the main example wires `valueToPrint.convention(greeting)` or `valueToPrint.set(greeting)`. Gradle reads the value when the task needs its input; `@Input` clearly declares the data for up-to-date checking and caching under Gradle's rules.
 
-## 7. Tình huống nâng cao: Provider vắng mặt và fallback thật sự
+## 7. Advanced Scenarios: Absent Providers and Genuine Fallbacks
 
-### 7.1. Một Provider không có giá trị
+### 7.1. A Provider with No Value
 
 ~~~groovy
 def missing = providers.gradleProperty('optionalKey')
 
 def p = objects.property(String)
-p.convention('Default của p')
+p.convention('Default of p')
 p.set(missing)
 ~~~
 
-Nếu không có optionalKey trong các nguồn project property chuẩn, missing không present, và p cũng **không có giá trị** khi truy vấn. Giá trị Default của p không tự cứu được vì p đã được set bằng nguồn tường minh. Gọi p.get() có thể ném lỗi thiếu giá trị.
+If `optionalKey` is absent from standard project property sources, `missing` is not present, and `p` also has **no value** when queried. `Default of p` cannot rescue it because `p` was explicitly set to a source. Calling `p.get()` can throw a missing-value error.
 
-Để kiểm tra an toàn:
+To check safely:
 
 ~~~groovy
 println p.isPresent()
-println p.getOrElse('Fallback khi đọc')
+println p.getOrElse('Fallback on read')
 ~~~
 
-Đây là hai dòng minh họa truy vấn. Trong trường hợp thiếu giá trị, chúng lần lượt in false và Fallback khi đọc. **getOrElse** chỉ cung cấp fallback cho lần truy vấn Provider; không sửa trạng thái p, không đồng nghĩa p.convention(...).
+These are two lines illustrating queries. When the value is missing, they print `false` and `Fallback on read` respectively. **`getOrElse`** only supplies a fallback for that single Provider read; it does not alter `p`'s state and is not equivalent to `p.convention(...)`.
 
-### 7.2. Sửa bằng fallback ở nguồn hoặc bỏ explicit value
+### 7.2. Fixing with a Source Fallback or Clearing the Explicit Value
 
-Hai lựa chọn tùy mục tiêu:
+Two options depending on your goal:
 
 ~~~groovy
 def optional = providers.gradleProperty('optionalKey')
 
 def a = objects.property(String)
-a.convention('Default của a')
-a.set(optional.orElse('Fallback của nguồn'))
+a.convention('Default of a')
+a.set(optional.orElse('Source fallback'))
 
 def b = objects.property(String)
-b.convention('Default của b')
-b.set('Tạm thời')
+b.convention('Default of b')
+b.set('Temporary')
 b.unset()
 ~~~
 
-Khi optionalKey thiếu:
+When `optionalKey` is missing:
 
-- a.get() nhận **Fallback của nguồn** vì a đã set bằng Provider có orElse.
-- b.get() nhận **Default của b** vì unset đã loại bỏ explicit value.
+- `a.get()` gets **Source fallback** because `a` was set to a Provider with `orElse`.
+- `b.get()` gets **Default of b** because `unset` removed the explicit value.
 
-Nếu muốn giữ quy tắc “người dùng không cung cấp thì dùng convention của Property”, có thể **không gọi set** khi thiếu giá trị, hoặc thiết kế chuỗi Provider để fallback đúng tại nơi cần.
+If you want to preserve the rule “use the Property's convention when the user provides nothing,” either **avoid calling `set`** when absent, or design the Provider chain so the fallback sits where needed.
 
-### 7.3. Một Provider bị biến đổi nhưng vẫn không có giá trị
+### 7.3. A Transformed Provider That Remains Absent
 
 ~~~groovy
 def optional = providers.gradleProperty('nonexistent')
@@ -739,7 +739,7 @@ def upper = optional.map { value ->
 }
 ~~~
 
-Nếu optional không present, upper cũng không present; closure trong map sẽ không tự tạo giá trị. Muốn có default:
+If `optional` is not present, `upper` is also not present; the closure in `map` does not invent a value. To get a default:
 
 ~~~groovy
 def safeUpper = optional
@@ -747,13 +747,13 @@ def safeUpper = optional
     .map { value -> value.toUpperCase(java.util.Locale.ROOT) }
 ~~~
 
-Khi optional thiếu, safeUpper trả **DEFAULT**. Đây là một ví dụ vì sao cần phân biệt **biến đổi** với **fallback**.
+When `optional` is missing, `safeUpper` returns **DEFAULT**. This illustrates why **transformation** must be distinguished from **fallback**.
 
-## 8. Vòng đời của Property: lúc nào có thể thay đổi?
+## 8. Property Lifecycle: When Can It Change?
 
-Một Property có thể đang ở trạng thái chưa có giá trị, có convention, có explicit value/provider, hoặc đã được chốt (finalized). Khi Gradle thực thi task, một số đầu vào của task được Gradle chốt để tránh thay đổi giữa chừng.
+A Property may be unconfigured, have a convention, have an explicit value/provider, or be finalized. When Gradle executes a task, task inputs are finalized by Gradle to prevent mid-execution changes.
 
-### 8.1. finalizeValue
+### 8.1. `finalizeValue`
 
 ~~~groovy
 def p = objects.property(String)
@@ -762,11 +762,11 @@ p.set('B')
 p.finalizeValue()
 ~~~
 
-Sau finalizeValue(), p có giá trị **B** cố định. Nếu code tiếp tục gọi p.set('C'), Gradle sẽ ném lỗi vì nguồn/giá trị không còn được phép thay đổi.
+After `finalizeValue()`, `p` has the fixed value **B**. If subsequent code calls `p.set('C')`, Gradle throws an error because the source/value may no longer be modified.
 
-Nếu p đang lấy từ Provider, finalizeValue() sẽ **đọc Provider và chốt giá trị nhận được tại thời điểm gọi**, sau đó không tiếp tục theo dõi nguồn Provider để cập nhật p. Vì thế gọi finalize quá sớm có thể chốt một giá trị chưa đúng ý.
+If `p` is backed by a Provider, `finalizeValue()` will **read the Provider and lock in the received value at the time of the call**, stopping further tracking of the Provider source for updates to `p`. Hence calling `finalizeValue` too early can lock in an unintended value.
 
-### 8.2. finalizeValueOnRead
+### 8.2. `finalizeValueOnRead`
 
 ~~~groovy
 def p = objects.property(String)
@@ -774,11 +774,11 @@ p.convention('A')
 p.finalizeValueOnRead()
 ~~~
 
-Gradle đợi cho đến **lần đọc giá trị kế tiếp** rồi mới chốt. Trước lần đọc ấy, p vẫn có thể được cấu hình theo quy tắc của nó; sau lần đọc, các thay đổi tiếp theo sẽ bị từ chối.
+Gradle waits until **the next read of the value** before finalizing. Before that read, `p` can still be configured per its rules; after the read, subsequent mutations are rejected.
 
-Dùng khi muốn kết thúc cấu hình ở thời điểm tiêu thụ giá trị, thay vì chốt ngay tại thời điểm khai báo.
+Use this when you want to finish configuration at value consumption time rather than locking immediately at declaration time.
 
-### 8.3. disallowChanges
+### 8.3. `disallowChanges`
 
 ~~~groovy
 def base = objects.property(String)
@@ -789,27 +789,27 @@ p.set(base)
 p.disallowChanges()
 ~~~
 
-disallowChanges() **cấm thay đổi trực tiếp nguồn/giá trị trên p** bằng những lời gọi như p.set(...). Khác với finalizeValue(), nó **không lập tức truy vấn và đóng băng** Provider hiện có; nếu base còn có thể thay đổi hợp lệ trước khi p được finalize, giá trị nguồn vẫn có thể tiếp tục được theo dõi.
+`disallowChanges()` **forbids direct changes to `p`'s source/value** via calls like `p.set(...)`. Unlike `finalizeValue()`, it **does not immediately query and freeze** the current Provider; if `base` can still legally change before `p` is finalized, the source value can continue to be tracked.
 
-Bảng so sánh:
+Comparison table:
 
-| API | Khi nào đọc/khóa giá trị? | Khi nào dùng? |
+| API | When Does It Read/Lock the Value? | When to Use? |
 |---|---|---|
-| **set(...)** | Gán explicit value/source; chưa nhất thiết truy vấn Provider | Cho người dùng hoặc build logic đặt cấu hình rõ ràng |
-| **convention(...)** | Cung cấp default khi chưa có explicit source/value | Plugin đặt giá trị khởi đầu có thể override |
-| **finalizeValue()** | Truy vấn giá trị và chốt ngay | Khi cấu hình đã đầy đủ và cần cố định |
-| **finalizeValueOnRead()** | Chốt ở lần đọc kế tiếp | Khi muốn trì hoãn chốt đến lúc thực sự đọc |
-| **disallowChanges()** | Khóa việc thay source trực tiếp, chưa tự đọc nguồn | Sau khi wiring nguồn hoàn tất nhưng vẫn cần lazy source |
-| **unset()** | Bỏ explicit source/value, cho convention được chọn | Khi muốn trở về default |
-| **unsetConvention()** | Bỏ nguồn default | Khi muốn Property không còn convention |
+| **set(...)** | Assigns explicit value/source; does not necessarily query Provider | For users or build logic to set explicit configuration |
+| **convention(...)** | Supplies default when no explicit source/value exists | For plugins to set overridable initial values |
+| **finalizeValue()** | Queries value and locks immediately | When configuration is complete and must be frozen |
+| **finalizeValueOnRead()** | Finalizes on the next read | When wanting to defer locking until actual read |
+| **disallowChanges()** | Locks direct source changes without eagerly reading source | After source wiring is done while still needing lazy evaluation |
+| **unset()** | Clears explicit source/value, letting convention take effect | When wanting to revert to default |
+| **unsetConvention()** | Clears default source | When wanting the Property to have no convention |
 
-**Không dùng finalization như cách giải quyết lỗi thiếu Provider.** Một Provider thiếu giá trị khi được chốt vẫn có thể gây lỗi. Hãy sửa nguồn, fallback và thứ tự wiring trước.
+**Do not use finalization as a fix for a missing Provider error.** A Provider lacking a value when finalized will still fail. Fix the source, fallback, and wiring order first.
 
-## 9. Giá trị suy ra từ output của task: giữ quan hệ phụ thuộc tự động
+## 9. Values Derived from Task Outputs: Preserving Automatic Dependencies
 
-Provider API đặc biệt hữu ích khi **một task tạo file** và **task khác tiêu thụ file**. Nếu đầu ra được khai báo đúng, việc nối Provider có thể giúp Gradle xác định task producer cần chạy.
+The Provider API is especially valuable when **one task creates a file** and **another task consumes it**. When outputs are declared properly, wiring Providers allows Gradle to determine which producer task needs to run.
 
-Đây là **mã minh họa cơ chế** đặt trong build.gradle của project đã có những loại task tương ứng. Nó không phải chương trình độc lập thay thế ví dụ đầy đủ ở mục 6.
+This is **mechanism-illustrative code** placed in a `build.gradle` of a project with those task types. It is not a standalone program replacing the full example in section 6.
 
 ~~~groovy
 import org.gradle.api.DefaultTask
@@ -846,7 +846,7 @@ abstract class ReadText extends DefaultTask {
 }
 
 def producer = tasks.register('produceText', ProduceText) {
-    content.convention('Xin chào từ task producer')
+    content.convention('Hello from producer task')
     outputFile.set(layout.buildDirectory.file('generated/message.txt'))
 }
 
@@ -855,152 +855,152 @@ tasks.register('readText', ReadText) {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- ProduceText có **@OutputFile RegularFileProperty** được khai báo trực tiếp trên managed task property.
-- ReadText có **@InputFile RegularFileProperty** để Gradle theo dõi đầu vào file.
-- producer là **TaskProvider<ProduceText>**, không phải task instance đã phải được tạo ngay.
-- producer.flatMap { task -> task.outputFile } lấy **Provider của output file** và giữ quan hệ task producer; khi chạy readText, Gradle biết producer cần được thực thi nếu thích hợp.
-- Không cần tự chèn dependsOn chỉ để nối file output này; Provider mang quan hệ phụ thuộc nhiệm vụ sản xuất dữ liệu.
-- Câu lệnh content.get() và inputFile.get() chỉ xuất hiện **bên trong TaskAction**, khi thực thi; không có việc đọc output file trước khi producer tạo nó.
+- `ProduceText` has **`@OutputFile RegularFileProperty`** declared directly on a managed task property.
+- `ReadText` has **`@InputFile RegularFileProperty`** so Gradle tracks the file input.
+- `producer` is a **`TaskProvider<ProduceText>`**, not an immediately instantiated task.
+- `producer.flatMap { task -> task.outputFile }` retrieves the **Provider of the output file** and preserves the producer task relationship; when running `readText`, Gradle knows the producer needs to run if applicable.
+- No manual `dependsOn` is required to connect this output file; the Provider carries the data-production dependency.
+- `content.get()` and `inputFile.get()` appear **only inside `TaskAction`** during execution; the output file is never read before the producer creates it.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew -q readText
 ~~~
 
-Đầu ra do task đọc tạo ra là:
+Output produced by the reading task is:
 
 ~~~text
-Xin chào từ task producer
+Hello from producer task
 ~~~
 
-**Lưu ý:** Nếu dùng một Provider rời rạc kiểu providers.provider { producer.get().outputFile.get().asFile } để tự bao task output, Gradle có thể mất dấu quan hệ task dependency. Hãy nối từ TaskProvider tới output Property có annotation bằng **flatMap**, rồi chuyển thành dữ liệu khác bằng **map** khi cần. Không lấy File rồi đọc text ngay ở cấu hình build.
+**Note:** If you use an isolated Provider like `providers.provider { producer.get().outputFile.get().asFile }` to wrap a task output yourself, Gradle can lose track of the task dependency. Wire from `TaskProvider` to the annotated output `Property` via **`flatMap`**, then transform into other data with **`map`** when needed. Never grab the `File` and read text during build configuration.
 
-## 10. Quy tắc chọn API theo ý định
+## 10. Rules for Choosing an API by Intent
 
-| Bạn muốn... | Nên sử dụng | Tránh nhầm với... |
+| You Want to... | Use | Avoid Confusing With... |
 |---|---|---|
-| Plugin đặt giá trị mặc định có thể override | property.convention(value) | property.set(value) nếu người dùng cần quyền override rõ |
-| Plugin đặt default lấy từ một nguồn khác | property.convention(provider) | provider.get() ngay khi cấu hình |
-| Người dùng ghi đè bằng literal | property.set(value) | convention(value) |
-| Người dùng ghi đè bằng nguồn động | property.set(provider) | map mà không nối vào Property |
-| Giá trị mới được tính từ một nguồn | provider.map { ... } | get rồi ghép String sớm |
-| Chọn một Provider khác theo trạng thái | provider.flatMap { ... } | map trả Provider lồng nhau |
-| Kết hợp hai nguồn | first.zip(second) { a, b -> ... } | gọi get cho từng nguồn quá sớm |
-| Có fallback khi nguồn thiếu | provider.orElse(value/provider) | kỳ vọng convention sẽ cứu explicit missing provider |
-| Quay về default khi đã set | property.unset() | đổi default bằng set |
-| Chặn thay cấu hình sau một thời điểm | finalizeValue()/finalizeValueOnRead()/disallowChanges() | nghĩ ba phương thức có cùng thời điểm đọc |
-| Truy cập output file do task khác tạo | taskProvider.flatMap { it.outputFile } | tự lấy File bằng get hoặc provider tự chế làm mất task dependency |
+| Plugin sets an overridable default | `property.convention(value)` | `property.set(value)` when users need clear override rights |
+| Plugin sets a default from another source | `property.convention(provider)` | `provider.get()` during configuration |
+| User overrides with a literal | `property.set(value)` | `convention(value)` |
+| User overrides with a dynamic source | `property.set(provider)` | `map` without wiring into a Property |
+| Compute a new value from one source | `provider.map { ... }` | `get` followed by early String concatenation |
+| Select another Provider based on state | `provider.flatMap { ... }` | `map` returning a nested Provider |
+| Combine two sources | `first.zip(second) { a, b -> ... }` | calling `get` on each source too early |
+| Provide fallback when source is absent | `provider.orElse(value/provider)` | expecting `convention` to rescue an explicit missing provider |
+| Revert to default after `set` | `property.unset()` | changing the default via `set` |
+| Block configuration changes after a point | `finalizeValue()`/`finalizeValueOnRead()`/`disallowChanges()` | assuming all three methods read at the same time |
+| Access an output file created by another task | `taskProvider.flatMap { it.outputFile }` | grabbing `File` via `get` or custom provider dropping task dependency |
 
-**Thói quen tốt:** Trong plugin, khai báo managed property cho input/output, áp dụng convention cho default, cho build script set theo nhu cầu, dùng Provider để suy ra giá trị và nối trực tiếp vào task. Dùng get() chủ yếu tại điểm tiêu thụ hợp lệ, đặc biệt là TaskAction, khi Gradle cần giá trị thật.
+**Good habit:** In plugins, declare managed properties for inputs/outputs, apply `convention` for defaults, let build scripts `set` as needed, use Providers to derive values, and wire directly into tasks. Use `get()` primarily at valid consumption sites—especially `TaskAction`—when Gradle needs the actual value.
 
-## 11. Những lỗi phổ biến và hướng sửa
+## 11. Common Mistakes and Fixes
 
-### Lỗi 1: Người dùng set rồi, nhưng plugin lại gọi convention và tưởng nó sẽ ghi đè
+### Mistake 1: User Called `set`, Plugin Later Calls `convention` Expecting to Override
 
-**Triệu chứng:** Plugin đặt convention('default'), user set('custom'), nhưng task vẫn dùng custom.
+**Symptom:** Plugin sets `convention('default')`, user calls `set('custom')`, yet task still uses `custom`.
 
-**Giải thích:** Đây là hành vi đúng. set là lựa chọn tường minh, convention là fallback. Nếu plugin bắt buộc một giá trị không thể thay, phải thiết kế hợp đồng rõ ràng và cơ chế kiểm tra/finalize phù hợp; không cố gọi convention liên tục để “ép” giá trị.
+**Explanation:** This is the expected behavior. `set` is an explicit choice; `convention` is a fallback. If a plugin must enforce an unchangeable value, it must design a clear contract and proper validation/finalization; do not repeatedly call `convention` trying to “force” a value.
 
-### Lỗi 2: Provider không có giá trị nhưng Property không rơi về convention
+### Mistake 2: Provider Has No Value, Yet Property Does Not Fall Back to `convention`
 
-**Triệu chứng:** p.convention('A'); p.set(providers.gradleProperty('missing')); p.get() báo thiếu giá trị.
+**Symptom:** `p.convention('A'); p.set(providers.gradleProperty('missing')); p.get()` reports missing value.
 
-**Giải thích:** Bạn đã chọn explicit source là Provider không present. Dùng provider.orElse('B') trước khi set, hoặc bỏ explicit source bằng unset nếu thực sự muốn quay về convention.
+**Explanation:** You selected an explicit source that is an absent Provider. Use `provider.orElse('B')` before `set`, or clear the explicit source with `unset` if you truly want to revert to `convention`.
 
-### Lỗi 3: get() quá sớm
+### Mistake 3: Calling `get()` Too Early
 
-**Triệu chứng:** Giá trị được lấy trước khi plugin khác cấu hình xong; task dùng output sai hoặc configuration cache hoạt động kém.
+**Symptom:** Value is retrieved before other plugins finish configuring; tasks receive wrong outputs or configuration cache behaves poorly.
 
-**Cách sửa:** Thay biến String được chụp từ provider.get() bằng Provider được nối tới Property của task. Dùng map/flatMap/zip, để Gradle quyết định khi nào cần đọc giá trị.
+**Fix:** Replace the String variable captured from `provider.get()` with a Provider wired to the task's Property. Use `map`/`flatMap`/`zip`, letting Gradle decide when to read the value.
 
-### Lỗi 4: Nhầm map và flatMap
+### Mistake 4: Confusing `map` and `flatMap`
 
-**Triệu chứng:** map { ... } trả một Provider thay vì String/File mong muốn, dẫn đến cấu trúc lồng hoặc sai kiểu.
+**Symptom:** `map { ... }` returns a `Provider` instead of the expected `String`/`File`, causing nesting or type mismatches.
 
-**Cách sửa:** map cho phép biến đổi trả **giá trị thường**; flatMap dùng khi hàm biến đổi trả về **Provider**. Với output của một task, ưu tiên taskProvider.flatMap để giữ dependency.
+**Fix:** `map` is for transformations returning a **plain value**; `flatMap` is used when the transformation returns a **Provider**. For a task's output, prefer `taskProvider.flatMap` to preserve dependencies.
 
-### Lỗi 5: Sai kiểu Property
+### Mistake 5: Wrong Property Type
 
-**Triệu chứng:** Property<Integer> nhận String không thể parse, hoặc Property<RegularFile> được gán đường dẫn thô không phù hợp.
+**Symptom:** `Property<Integer>` receives an unparseable String, or `Property<RegularFile>` receives an inappropriate raw path.
 
-**Cách sửa:** Dùng map chuyển kiểu theo quy tắc rõ ràng, ví dụ Integer.parseInt, và dùng RegularFileProperty/DirectoryProperty cùng layout API cho đường dẫn file. Không ép mọi cấu hình thành Property<String> nếu dữ liệu thực sự là số, boolean, file hoặc collection.
+**Fix:** Use `map` to convert types with clear rules, such as `Integer.parseInt`, and use `RegularFileProperty`/`DirectoryProperty` with the layout API for file paths. Do not force every setting into `Property<String>` when the data is actually a number, boolean, file, or collection.
 
-### Lỗi 6: Không khai báo @Input hoặc @OutputFile
+### Mistake 6: Missing `@Input` or `@OutputFile`
 
-**Triệu chứng:** Task output được cache/up-to-date sai, hoặc Gradle không biết input của consumer đến từ task nào.
+**Symptom:** Task outputs are cached/up-to-date incorrectly, or Gradle does not know which task produced a consumer's input.
 
-**Cách sửa:** Tạo custom task type với managed Property và annotation tương ứng. Tránh đọc file tự phát trong cấu hình và task action mà không mô tả đầu vào/đầu ra.
+**Fix:** Create custom task types with managed Properties and corresponding annotations. Avoid ad-hoc file reading during configuration or task actions without describing inputs/outputs.
 
-### Lỗi 7: Muốn thay giá trị sau khi task bắt đầu chạy
+### Mistake 7: Trying to Change a Value After a Task Starts Running
 
-**Triệu chứng:** set(...) ném IllegalStateException vì Property đã được finalized.
+**Symptom:** `set(...)` throws `IllegalStateException` because the Property is already finalized.
 
-**Cách sửa:** Đặt cấu hình trước khi thực thi; không sửa input đang dùng khi task action chạy. Tách giá trị phát sinh trong execution thành output của task hoặc provider đúng mô hình.
+**Fix:** Configure values before execution; do not mutate inputs in use while a task action runs. Separate values generated during execution into task outputs or properly modeled providers.
 
-### Lỗi 8: Coi convention của Property và precedence từ CLI là một
+### Mistake 8: Equating Property `convention` with CLI Precedence
 
-**Triệu chứng:** Nghĩ -P luôn “thắng” set trên một Property bất kể build script làm gì.
+**Symptom:** Thinking `-P` always “beats” `set` on a Property regardless of what the build script does.
 
-**Giải thích:** -P đặt **project property** trong hệ nguồn của providers.gradleProperty('key'). Nếu một Property khác đã set('literal') tường minh, việc -P đổi nguồn project property chỉ ảnh hưởng khi Property ấy **thật sự nối** với Provider đó. Thứ tự ưu tiên CLI/user/project là của project property; còn set/convention là của Property đang được cấu hình.
+**Explanation:** `-P` sets a **project property** within the source system of `providers.gradleProperty('key')`. If a Property already called `set('literal')` explicitly, changing the project property via `-P` only affects that Property if it is **actually wired** to that Provider. CLI/user/project precedence applies to project properties; `set`/`convention` applies to the Property being configured.
 
-### Lỗi 9: Bảo rằng derived Provider luôn tự cập nhật sau khi finalize
+### Mistake 9: Assuming a Derived Provider Always Updates After Finalization
 
-**Triệu chứng:** Đã finalizeValue() nhưng mong Property theo dõi Provider nguồn ở các lần thay đổi sau.
+**Symptom:** Called `finalizeValue()` yet expected the Property to keep tracking later changes to the source Provider.
 
-**Cách sửa:** Hoãn finalize đến thời điểm thích hợp và giữ Provider wiring. Không sửa các input sau khi giá trị đã chốt.
+**Fix:** Defer finalization until the appropriate time and keep Provider wiring intact. Do not modify inputs after values have been finalized.
 
-### Lỗi 10: Khởi tạo một Provider tùy ý rồi tưởng Gradle tự thêm dependency task
+### Mistake 10: Creating an Arbitrary Provider and Expecting Gradle to Add a Task Dependency
 
-**Triệu chứng:** Consumer chạy trước producer hoặc file output chưa tồn tại.
+**Symptom:** Consumer runs before producer or reports missing output file.
 
-**Cách sửa:** Dùng output Property được đánh dấu @OutputFile/@OutputDirectory và taskProvider.flatMap; tránh tự bọc tham chiếu vào task bằng một providers.provider { ... } tách rời.
+**Fix:** Use an output Property annotated with `@OutputFile`/`@OutputDirectory` and `taskProvider.flatMap`; avoid wrapping task references inside a detached `providers.provider { ... }`.
 
-## 12. Bài tập tự đánh giá
+## 12. Self-Assessment Exercises
 
-**Bài 1 — Convention và set.** Một Property<String> mới được gọi p.convention('A'), p.set('B'), p.convention('C'). Khi p.get(), kết quả là gì và vì sao?
+**Exercise 1 — `convention` and `set`.** On a new `Property<String>`, you call `p.convention('A')`, `p.set('B')`, `p.convention('C')`. What does `p.get()` return and why?
 
-**Bài 2 — Provider thiếu.** p.convention('A') rồi p.set(providers.gradleProperty('unknown')), trong khi unknown không được khai báo. p.get() chắc chắn trả A không? Có hai hướng nào để sửa?
+**Exercise 2 — Absent Provider.** `p.convention('A')` then `p.set(providers.gradleProperty('unknown'))`, where `unknown` is undeclared. Is `p.get()` guaranteed to return `A`? What are two ways to fix this?
 
-**Bài 3 — Giá trị được suy ra.** base có convention('order'), derived = base.map { it + '-service' }. Sau đó base.set('invoice') trước khi derived được truy vấn. Derived được kỳ vọng mang giá trị gì nếu chưa finalization?
+**Exercise 3 — Derived value.** `base` has `convention('order')`, `derived = base.map { it + '-service' }`. Later `base.set('invoice')` is called before `derived` is queried. What value is `derived` expected to yield if not yet finalized?
 
-**Bài 4 — Map và flatMap.** Một closure chọn Provider endpoint theo giá trị của environment. Nên dùng map hay flatMap? Tại sao?
+**Exercise 4 — `map` and `flatMap`.** A closure selects an endpoint `Provider` based on `environment`. Should you use `map` or `flatMap`? Why?
 
-**Bài 5 — Zip.** prefix có default 'Hi', recipient có default 'Alice', câu = prefix.zip(recipient) { a, b -> a + ' ' + b }. Khi recipient.set('Bob') được cấu hình hợp lệ trước khi chốt, câu sẽ là gì?
+**Exercise 5 — `zip`.** `prefix` defaults to `'Hi'`, `recipient` defaults to `'Alice'`, `sentence = prefix.zip(recipient) { a, b -> a + ' ' + b }`. When `recipient.set('Bob')` is validly configured before locking, what will `sentence` be?
 
-**Bài 6 — Fallback.** Một user muốn khi không có -Pregion thì dùng local, nhưng khi có -Pregion thì dùng giá trị CLI. Nên dùng providers.gradleProperty('region').orElse('local') hay set cứng 'local'?
+**Exercise 6 — Fallback.** A user wants `local` when `-Pregion` is absent, and the CLI value when `-Pregion` is present. Should you use `providers.gradleProperty('region').orElse('local')` or hardcode `set('local')`?
 
-**Bài 7 — Finalization.** Sau p.set(sourceProvider); p.finalizeValue(), sourceProvider được thay đổi. p còn tự lấy giá trị mới không? Khác gì với disallowChanges?
+**Exercise 7 — Finalization.** After `p.set(sourceProvider); p.finalizeValue()`, `sourceProvider` is changed. Does `p` automatically pick up the new value? How does this differ from `disallowChanges`?
 
-**Bài 8 — Task outputs.** Bạn cần nối outputFile (RegularFileProperty có @OutputFile) của task generate vào inputFile của task consume. Nên chọn taskProvider.flatMap { it.outputFile } hay gọi taskProvider.get().outputFile.get().asFile ngay trong configuration?
+**Exercise 8 — Task outputs.** You need to connect `outputFile` (`RegularFileProperty` with `@OutputFile`) of task `generate` to `inputFile` of task `consume`. Should you use `taskProvider.flatMap { it.outputFile }` or call `taskProvider.get().outputFile.get().asFile` during configuration?
 
-**Bài 9 — CLI và explicit set.** build script có output.set('manual'), còn sourceProvider lấy từ -Pname=cli. Nếu output không nối với sourceProvider thì -P có tự thay output thành cli không?
+**Exercise 9 — CLI and explicit `set`.** A build script has `output.set('manual')`, while `sourceProvider` comes from `-Pname=cli`. If `output` is not wired to `sourceProvider`, will `-P` automatically change `output` to `cli`?
 
-**Bài 10 — Task input.** Vì sao khai báo @Input Property<String> trên custom task đáng tin hơn việc để task tự đọc một String/biến toàn cục không có mô tả input?
+**Exercise 10 — Task input.** Why is declaring `@Input Property<String>` on a custom task more reliable than letting a task read a plain `String`/global variable without an input annotation?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **B**: set tường minh thắng convention, kể cả khi convention sau được thay thành C.
-2. **Không**: Provider explicit không present có thể che convention; sửa bằng provider.orElse('B') trước set hoặc unset explicit source để quay về A.
-3. **invoice-service**, miễn giá trị chưa bị chốt và chuỗi Provider còn được nối đúng.
-4. **flatMap**, vì closure trả về Provider của endpoint được chọn.
+1. **B**: explicit `set` wins over `convention`, even if `convention` is later changed to `C`.
+2. **No**: an absent explicit Provider can shadow `convention`; fix with `provider.orElse('B')` before `set` or `unset` the explicit source to fall back to `A`.
+3. **invoice-service**, provided the value is not yet finalized and the Provider chain remains properly connected.
+4. **flatMap**, because the closure returns a `Provider` for the chosen endpoint.
 5. **Hi Bob**.
-6. Dùng providers.gradleProperty('region').orElse('local'), rồi nối Provider vào Property cần tiêu thụ theo set/convention phù hợp.
-7. **Không**: finalize chốt giá trị và không theo dõi nguồn nữa; disallowChanges khóa việc sửa trực tiếp p nhưng chưa tự tính/chốt nguồn.
-8. Dùng **taskProvider.flatMap { it.outputFile }** để giữ task dependency và lazy wiring.
-9. **Không**: -P chỉ thay nguồn project property được đọc; output đã set literal tường minh.
-10. @Input cho Gradle biết giá trị đầu vào để kiểm tra, chốt và quyết định việc thực thi; biến ngoài mô hình input có thể làm cache/up-to-date sai.
+6. Use `providers.gradleProperty('region').orElse('local')`, then wire the Provider into the consuming Property via appropriate `set` or `convention`.
+7. **No**: `finalizeValue` locks the value and stops tracking the source; `disallowChanges` blocks direct changes to `p` without immediately computing/locking the source.
+8. Use **`taskProvider.flatMap { it.outputFile }`** to preserve task dependency and lazy wiring.
+9. **No**: `-P` only updates the project property source being read; `output` was explicitly set to a literal.
+10. `@Input` lets Gradle know the input value for validation, finalization, and execution decisions; variables outside the input model can cause incorrect caching/up-to-date results.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Gradle User Manual — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): Property, Provider, map/flatMap/zip/orElse và managed properties.
-- [Gradle JavaDoc — Property](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/Property.html): quy tắc chi tiết của set, convention, set(Provider), unset và finalize.
-- [Gradle JavaDoc — SupportsConvention](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/SupportsConvention.html): unset và unsetConvention.
-- [Gradle JavaDoc — HasConfigurableValue](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/HasConfigurableValue.html): finalizeValue, finalizeValueOnRead, disallowChanges.
-- [Gradle User Manual — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): tránh get() quá sớm, nối output task qua Provider, khai báo input/output.
-- [Gradle User Manual — Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): task type, annotation và cấu hình lazy.
-- [Gradle User Manual — Build Environment](https://docs.gradle.org/current/userguide/build_environment.html): nguồn project properties, ví dụ -P, environment và gradle.properties.
+- [Gradle User Manual — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): Property, Provider, `map`/`flatMap`/`zip`/`orElse`, and managed properties.
+- [Gradle JavaDoc — Property](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/Property.html): detailed rules for `set`, `convention`, `set(Provider)`, `unset`, and finalization.
+- [Gradle JavaDoc — SupportsConvention](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/SupportsConvention.html): `unset` and `unsetConvention`.
+- [Gradle JavaDoc — HasConfigurableValue](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/HasConfigurableValue.html): `finalizeValue`, `finalizeValueOnRead`, `disallowChanges`.
+- [Gradle User Manual — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): avoiding early `get()`, wiring task outputs via Provider, declaring inputs/outputs.
+- [Gradle User Manual — Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): task types, annotations, and lazy configuration.
+- [Gradle User Manual — Build Environment](https://docs.gradle.org/current/userguide/build_environment.html): project property sources such as `-P`, environment, and `gradle.properties`.
 
-**Ghi nhớ:** **convention** là mặc định; **set** chọn giá trị/nguồn tường minh; **map, flatMap và zip** suy ra Provider mới; **orElse** cung cấp fallback khi Provider thiếu. Hãy nối Provider vào Property có khai báo đầu vào và để Gradle truy vấn đúng thời điểm, thay vì get() sớm. Khi cần cố định giá trị, dùng finalization có chủ đích theo vòng đời cấu hình.
+**Remember:** **convention** is the default; **set** selects an explicit value/source; **map, flatMap, and zip** derive new Providers; **orElse** supplies a fallback when a Provider is absent. Wire Providers into input-annotated Properties and let Gradle query them at the right time instead of calling `get()` early. When values must be fixed, apply finalization deliberately according to the configuration lifecycle.

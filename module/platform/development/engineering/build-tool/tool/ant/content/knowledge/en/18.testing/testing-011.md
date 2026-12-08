@@ -1,14 +1,14 @@
-# Quản lý dữ liệu kiểm thử, tài nguyên và dọn dẹp môi trường
+# Managing Test Data, Resources, and Environment Cleanup
 
-Một quy trình kiểm thử bằng Apache Ant không chỉ có bước biên dịch và gọi test runner. Test còn cần dữ liệu đầu vào, tệp cấu hình, ảnh hoặc tài nguyên mẫu, thư mục làm việc riêng và nơi lưu báo cáo. Sau khi chạy, những dữ liệu tạm phải được dọn dẹp có kiểm soát để lần chạy tiếp theo bắt đầu từ trạng thái dự đoán được.
+A testing workflow in Apache Ant is not limited to compiling and invoking a test runner. Tests also require input data, configuration files, sample images or resources, a dedicated working directory, and a place to store reports. Afterward, temporary data must be cleaned up in a controlled manner so the next run starts from a predictable state.
 
-Nếu các lần chạy dùng chung một thư mục dữ liệu, một test có thể làm thay đổi fixture của test khác. Nếu không dọn output cũ, test có thể vô tình đọc kết quả từ lần chạy trước. Nếu xóa nhầm thư mục nguồn hoặc thư mục làm việc của người dùng, thao tác cleanup có thể gây mất dữ liệu.
+If runs share a single data directory, one test might mutate another test's fixtures. If stale outputs are not cleaned, tests might accidentally read results from a prior run. If a source directory or a user's working directory is deleted by mistake, cleanup operations can cause data loss.
 
-Bài học này trình bày cách tổ chức dữ liệu kiểm thử, sao chép tài nguyên vào test classpath, tạo vùng làm việc riêng, điều phối setup và cleanup bằng target Ant, giữ lại báo cáo khi có lỗi và làm cho test có thể chạy lặp lại trên máy phát triển lẫn CI.
+This lesson explains how to organize test data, copy resources onto the test classpath, create an isolated workspace, coordinate setup and cleanup with Ant targets, preserve reports on failure, and make tests repeatable on developer machines and CI.
 
-## 1. Tách mã nguồn, tài nguyên và dữ liệu kiểm thử
+## 1. Separating source code, resources, and test data
 
-Một cấu trúc dự án Java thường dùng:
+A common Java project structure:
 
 ```text
 project/
@@ -30,36 +30,36 @@ project/
     └── test-reports/
 ```
 
-Mỗi khu vực có một mục đích:
+Each area has a specific purpose:
 
-| Thư mục | Nội dung | Cách sử dụng |
+| Directory | Contents | Usage |
 |---|---|---|
-| `src/main/java` | Mã nguồn ứng dụng | Biên dịch thành lớp chính |
-| `src/main/resources` | Tài nguyên runtime của ứng dụng | Đưa vào output chính hoặc JAR |
-| `src/test/java` | Mã nguồn kiểm thử | Biên dịch riêng với test classpath |
-| `src/test/resources` | Tài nguyên cần trên test classpath | Sao chép vào thư mục test classes |
-| `test-data` | Fixture đầu vào và dữ liệu mong đợi | Copy vào vùng làm việc của test khi cần |
-| `build/test-work` | Tệp tạm do test tạo hoặc sửa | Xóa và tạo lại cho mỗi lần chạy |
-| `build/test-reports` | Báo cáo kết quả test | Giữ lại để phân tích khi test thất bại |
+| `src/main/java` | Application source code | Compiled into main classes |
+| `src/main/resources` | Application runtime resources | Included in main output or JAR |
+| `src/test/java` | Test source code | Compiled separately with test classpath |
+| `src/test/resources` | Resources needed on the test classpath | Copied into test classes directory |
+| `test-data` | Input fixtures and expected data | Copied into test workspace when needed |
+| `build/test-work` | Temporary files created or modified by tests | Deleted and recreated for each run |
+| `build/test-reports` | Test result reports | Preserved for analysis when tests fail |
 
-Không phải dự án nào cũng cần đủ các thư mục này. Điều quan trọng là phân biệt tài nguyên thuộc ứng dụng, tài nguyên chỉ dành cho test và dữ liệu có thể bị test thay đổi.
+Not every project needs all of these directories. What matters is distinguishing application resources, test-only resources, and data that tests may modify.
 
-## 2. Phân loại dữ liệu kiểm thử
+## 2. Classifying test data
 
-Trước khi viết target, hãy xác định dữ liệu nào là nguồn cố định, dữ liệu nào được tạo ra trong lúc test và dữ liệu nào là kết quả.
+Before writing targets, identify which data is fixed source data, which is generated during tests, and which is output.
 
-### Fixture cố định
+### Fixed fixtures
 
-Fixture là dữ liệu mẫu được chuẩn bị trước, chẳng hạn:
+Fixtures are pre-prepared sample data, such as:
 
-- Tệp JSON hoặc XML đại diện cho một yêu cầu hợp lệ.
-- Tệp CSV chứa một bộ bản ghi mẫu.
-- Ảnh hoặc tài liệu nhỏ dùng để kiểm thử xử lý tệp.
-- Nội dung dự kiến để so sánh với kết quả thực tế.
+- JSON or XML files representing a valid request.
+- CSV files containing a sample set of records.
+- Small images or documents used to test file processing.
+- Expected content for comparison against actual results.
 
-Fixture cố định nên được xem như dữ liệu chỉ đọc. Test có thể đọc chúng nhưng không nên sửa trực tiếp file trong repository.
+Fixed fixtures should be treated as read-only data. Tests may read them, but should not modify files directly in the repository.
 
-Ví dụ:
+Example:
 
 ```text
 test-data/
@@ -70,25 +70,25 @@ test-data/
     └── customer-normalized.json
 ```
 
-### Dữ liệu được tạo trong lúc test
+### Data created during tests
 
-Một số test cần tạo tệp hoặc bản ghi riêng cho từng lần chạy. Dữ liệu đó nên nằm trong thư mục làm việc tạm, ví dụ `build/test-work/`. Test có thể thay đổi hoặc xóa dữ liệu ở đây mà không làm ảnh hưởng fixture gốc.
+Some tests need to create files or records per run. That data should reside in a temporary working directory, such as `build/test-work/`. Tests can modify or delete data here without affecting original fixtures.
 
-### Dữ liệu mong đợi và báo cáo
+### Expected data and reports
 
-Dữ liệu mong đợi là đầu vào để so sánh kết quả. Báo cáo test là đầu ra phục vụ chẩn đoán. Hai nhóm này có vòng đời khác nhau:
+Expected data is input for comparing results. Test reports are diagnostic outputs. These two groups have different lifecycles:
 
-- Fixture mong đợi thường được lưu cùng source control.
-- Báo cáo được tạo mới trong mỗi lần chạy và thường được giữ lại khi CI thất bại.
-- Tệp tạm được dọn sau test, trừ khi cần giữ lại để điều tra lỗi.
+- Expected fixtures are typically stored alongside source control.
+- Reports are generated fresh in every run and usually preserved when CI fails.
+- Temporary files are cleaned up after tests, unless kept to investigate an error.
 
-Không nên đặt fixture gốc, dữ liệu tạm và báo cáo vào cùng một thư mục rồi xóa toàn bộ sau mỗi lần chạy.
+Do not place original fixtures, temporary data, and reports in the same directory and delete the whole thing after every run.
 
-## 3. Biên dịch mã nguồn và tài nguyên kiểm thử
+## 3. Compiling test source code and resources
 
-Mã nguồn test cần được biên dịch riêng và thường tham chiếu các lớp ứng dụng cùng thư viện test.
+Test source code must be compiled separately and typically references application classes along with test libraries.
 
-Ví dụ khai báo property và classpath:
+Example property and classpath declarations:
 
 ```xml
 <project name="sample-tests" default="test" basedir=".">
@@ -146,19 +146,19 @@ Ví dụ khai báo property và classpath:
 </project>
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `compile` biên dịch mã nguồn chính vào `build/classes`.
-2. Tài nguyên chính được copy vào cùng output để ứng dụng có thể đọc từ classpath.
-3. `compile-test` phụ thuộc vào `compile`, nên lớp ứng dụng có sẵn trước khi biên dịch test.
-4. Test classpath chứa output chính, output test và thư viện test.
-5. Tài nguyên trong `src/test/resources` được copy vào `build/test-classes`, đúng vị trí để test đọc qua classloader.
+1. `compile` compiles main source code into `build/classes`.
+2. Main resources are copied into the same output so the application can load them from the classpath.
+3. `compile-test` depends on `compile`, so application classes are available before compiling tests.
+4. The test classpath contains main output, test output, and test libraries.
+5. Resources in `src/test/resources` are copied into `build/test-classes`, the exact location for tests to load via the classloader.
 
-`erroronmissingdir="false"` hữu ích khi dự án cho phép thư mục tài nguyên chưa tồn tại. Nếu thư mục là thành phần bắt buộc, hãy bỏ thuộc tính này để build báo lỗi khi thiếu.
+`erroronmissingdir="false"` is useful when a project allows a resource directory not to exist yet. If the directory is a mandatory component, omit this attribute so the build errors when it is missing.
 
-### Đọc test resource từ Java
+### Reading test resources from Java
 
-Nếu `src/test/resources/fixtures/customer.json` được copy vào `build/test-classes/fixtures/customer.json`, test có thể đọc qua classloader:
+If `src/test/resources/fixtures/customer.json` is copied to `build/test-classes/fixtures/customer.json`, tests can read it via the classloader:
 
 ```java
 try (var input = getClass().getClassLoader()
@@ -170,19 +170,19 @@ try (var input = getClass().getClassLoader()
 }
 ```
 
-Cách đọc này không phụ thuộc vào thư mục terminal đang đứng. Nó cũng hoạt động khi test resource được đóng gói trong một JAR trên classpath.
+This reading approach does not depend on the current terminal directory. It also works when test resources are packaged inside a JAR on the classpath.
 
-Nếu test cần sửa nội dung tệp, hãy copy fixture sang vùng làm việc trước rồi mới sửa bản sao.
+If tests need to modify file contents, copy the fixture to the working area first and only edit the copy.
 
-## 4. Chuẩn bị dữ liệu và thư mục làm việc cho test
+## 4. Preparing test data and the working directory
 
-Một target chuẩn bị thường làm ba việc:
+A preparation target typically does three things:
 
-- Xóa dữ liệu tạm còn sót từ lần chạy trước.
-- Tạo thư mục làm việc mới.
-- Copy fixture vào đó.
+- Deletes temporary data left over from the previous run.
+- Creates a new working directory.
+- Copies fixtures into it.
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="test.data.dir" location="test-data"/>
@@ -202,11 +202,11 @@ Ví dụ:
 </target>
 ```
 
-Target này bảo đảm test bắt đầu với một bản sao fixture mới. Nếu test ghi đè hoặc xóa tệp trong `build/test-work/input`, dữ liệu gốc trong `test-data/input` vẫn được giữ nguyên.
+This target guarantees tests start with a fresh copy of fixtures. If tests overwrite or delete files inside `build/test-work/input`, the original data in `test-data/input` remains intact.
 
-### Truyền đường dẫn làm việc cho test
+### Passing the working path to tests
 
-Task test runner có thể truyền property vào JVM kiểm thử. Với task JUnit cổ điển của Ant:
+The test runner task can pass properties to the test JVM. With Ant's classic JUnit task:
 
 ```xml
 <junit fork="true">
@@ -216,19 +216,19 @@ Task test runner có thể truyền property vào JVM kiểm thử. Với task J
 </junit>
 ```
 
-Trong Java test, đọc bằng:
+In a Java test, read it with:
 
 ```java
 String workDir = System.getProperty("test.work.dir");
 ```
 
-Như vậy test không phải hard-code đường dẫn `build/test-work`. Có thể thay đổi thư mục làm việc qua property của Ant hoặc cấu hình CI.
+Thus tests do not have to hardcode the `build/test-work` path. The working directory can be changed via an Ant property or CI configuration.
 
-## 5. Tạo dữ liệu test riêng cho từng lần chạy
+## 5. Creating separate test data for each run
 
-Nếu nhiều lần chạy hoặc nhiều test cùng ghi vào một thư mục, chúng có thể ghi đè dữ liệu của nhau. Điều này đặc biệt dễ xảy ra khi bật parallel testing hoặc chạy nhiều job trên cùng workspace.
+If multiple runs or multiple tests write to the same directory, they can overwrite each other's data. This is especially likely when parallel testing is enabled or multiple jobs run on the same workspace.
 
-Có thể thêm mã định danh cho vùng làm việc:
+You can add an identifier to the workspace:
 
 ```xml
 <property name="test.run.id" value="local"/>
@@ -237,32 +237,32 @@ Có thể thêm mã định danh cho vùng làm việc:
     location="build/test-work/${test.run.id}"/>
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ant -Dtest.run.id=ci-1042 test
 ```
 
-test sử dụng `build/test-work/ci-1042`. Một job khác có thể dùng mã khác để tránh ghi chung dữ liệu.
+tests use `build/test-work/ci-1042`. Another job can use a different identifier to avoid writing to shared data.
 
-Nếu các test chạy song song trong cùng một JVM hoặc cùng một job, chỉ tạo thư mục riêng cho job vẫn chưa đủ. Mỗi test hoặc mỗi worker cần tên thư mục con duy nhất, hoặc test phải tự tạo file tạm bằng API phù hợp của Java/JUnit. Tránh dùng tên cố định như `output.txt` cho nhiều test đồng thời.
+If tests run in parallel within the same JVM or the same job, creating a per-job directory alone is not enough. Each test or each worker needs a unique subdirectory name, or tests must create temporary files themselves using an appropriate Java/JUnit API. Avoid using fixed filenames like `output.txt` across concurrent tests.
 
-### Dữ liệu cơ sở dữ liệu
+### Database data
 
-Với test có sử dụng database:
+For tests using a database:
 
-- Tạo schema hoặc bộ dữ liệu dành riêng cho test.
-- Dùng khóa định danh riêng cho từng test hoặc từng lượt chạy.
-- Đưa database về trạng thái xác định trước khi test bắt đầu.
-- Dùng transaction rollback khi phù hợp với kiến trúc kiểm thử.
-- Không trỏ target test thông thường vào database production.
-- Xóa đúng các bản ghi do test tạo, tránh lệnh xóa rộng không có điều kiện.
+- Create a dedicated test schema or dataset.
+- Use unique identifying keys per test or per run.
+- Reset the database to a deterministic state before tests begin.
+- Use transaction rollbacks where appropriate for the test architecture.
+- Never point regular test targets at a production database.
+- Delete only records created by tests, avoiding unconditional broad deletes.
 
-Ant có thể điều phối script hoặc công cụ chuẩn bị database, nhưng quy tắc tạo và hoàn nguyên fixture nên được thiết kế rõ ràng. Không nên phụ thuộc vào việc một test chạy trước để tạo dữ liệu cho test khác.
+Ant can orchestrate scripts or database preparation tools, but fixture creation and restoration rules should be designed explicitly. Do not rely on an earlier test running first to create data for another test.
 
-## 6. Chạy test và lưu báo cáo
+## 6. Running tests and saving reports
 
-Task JUnit cổ điển của Ant có thể chạy một nhóm test và ghi báo cáo:
+Ant's classic JUnit task can run a group of tests and write reports:
 
 ```xml
 <target name="run-tests" depends="prepare-test-data">
@@ -292,23 +292,23 @@ Task JUnit cổ điển của Ant có thể chạy một nhóm test và ghi báo
 </target>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `fork="true"` chạy test trong JVM riêng.
-- `test.classpath` cung cấp lớp ứng dụng, lớp test và thư viện cần cho test.
-- `sysproperty` truyền thư mục dữ liệu vào JVM test.
-- Các formatter tạo log hoặc XML report theo cấu hình.
-- `batchtest` tìm các lớp test khớp pattern.
-- `failureproperty` và `errorproperty` ghi nhận trạng thái thất bại để build có thể xử lý sau khi task test kết thúc.
-- `haltonfailure="false"` và `haltonerror="false"` cho phép target tiếp tục để thực hiện bước cleanup và quyết định trạng thái build sau đó.
+- `fork="true"` runs tests in a separate JVM.
+- `test.classpath` provides application classes, test classes, and libraries needed for tests.
+- `sysproperty` passes the data directory into the test JVM.
+- Formatters generate logs or XML reports as configured.
+- `batchtest` locates test classes matching the pattern.
+- `failureproperty` and `errorproperty` record failure status so the build can process it after the test task finishes.
+- `haltonfailure="false"` and `haltonerror="false"` allow the target to proceed to run cleanup and determine the build status afterward.
 
-Task `junit` thuộc nhóm task mở rộng của Ant và cần thư viện JUnit cùng dependency tương thích theo tài liệu phiên bản đang dùng. Classpath lồng trong `<junit>` là classpath của test runner và các lớp test; nó không thay thế việc cài task implementation cần thiết cho Ant.
+The `junit` task belongs to Ant's optional tasks and requires the JUnit library and compatible dependencies per the documentation for the version in use. The nested classpath in `<junit>` is the classpath of the test runner and test classes; it does not substitute for installing the required task implementation for Ant.
 
-Với JUnit Platform, Ant có task `junitlauncher` ở các phiên bản hỗ trợ. Cú pháp và cách khai báo engine khác với task `junit` cổ điển. Hãy dùng task phù hợp với phiên bản framework và Ant của dự án.
+For JUnit Platform, Ant provides the `junitlauncher` task in supported versions. Its syntax and engine declaration differ from the classic `junit` task. Use the task suited to the project's framework and Ant versions.
 
-## 7. Dọn dữ liệu sau khi test
+## 7. Cleaning up data after tests
 
-Cleanup nên được thiết kế theo phạm vi hẹp. Nếu test tạo dữ liệu dưới `build/test-work`, target dọn dẹp chỉ nên xóa thư mục đó:
+Cleanup should be narrowly scoped. If tests create data under `build/test-work`, the cleanup target should delete only that directory:
 
 ```xml
 <target name="clean-test-data">
@@ -316,9 +316,9 @@ Cleanup nên được thiết kế theo phạm vi hẹp. Nếu test tạo dữ l
 </target>
 ```
 
-Không dùng đường dẫn quá rộng như ${basedir} hoặc thư mục cha chứa cả mã nguồn và fixture. Đặc biệt, không ghép đường dẫn cleanup từ property không được kiểm soát nếu giá trị đó có thể trỏ ra ngoài workspace dự án.
+Do not use overly broad paths such as `${basedir}` or a parent directory containing both source code and fixtures. In particular, do not construct a cleanup path from an unchecked property if its value could point outside the project workspace.
 
-Có thể tách cleanup dữ liệu test khỏi cleanup toàn bộ build:
+You can separate test data cleanup from full build output cleanup:
 
 ```xml
 <target name="clean-test-data">
@@ -333,11 +333,11 @@ Có thể tách cleanup dữ liệu test khỏi cleanup toàn bộ build:
 <target name="clean-test" depends="clean-test-data,clean-test-output"/>
 ```
 
-Việc tách target giúp bạn chọn giữ báo cáo hay xóa toàn bộ output. Trong CI, thường nên giữ báo cáo test khi job thất bại để có thể tải artifact và phân tích nguyên nhân.
+Splitting targets lets you choose between keeping reports or deleting all outputs. In CI, it is usually best to preserve test reports when a job fails so artifacts can be downloaded and root causes analyzed.
 
-### Dọn dữ liệu sau khi test nhưng vẫn giữ báo cáo
+### Cleaning data after tests while keeping reports
 
-Một quy trình có thể chạy test, xóa vùng dữ liệu tạm rồi mới làm build thất bại nếu có test lỗi:
+A workflow can run tests, delete temporary data directories, and only then fail the build if any test had errors:
 
 ```xml
 <target name="test" depends="run-tests">
@@ -345,21 +345,21 @@ Một quy trình có thể chạy test, xóa vùng dữ liệu tạm rồi mới
 
     <fail
         if="tests.failed"
-        message="Có test thất bại. Xem báo cáo trong ${test.report.dir}."/>
+        message="Some tests failed. See reports in ${test.report.dir}."/>
 
     <fail
         if="tests.error"
-        message="Có lỗi khi chạy test. Xem báo cáo trong ${test.report.dir}."/>
+        message="Errors occurred while running tests. See reports in ${test.report.dir}."/>
 </target>
 ```
 
-Trong cấu hình này, task JUnit được yêu cầu không dừng target ngay khi test thất bại; Ant có thể tiếp tục đến lệnh `delete` và sau đó phát tín hiệu build thất bại bằng `fail`. Báo cáo nằm ngoài `test.work.dir`, nên vẫn còn để phân tích.
+In this configuration, the JUnit task is instructed not to halt the target immediately when tests fail; Ant can proceed to the `delete` command and then signal build failure with `fail`. Reports reside outside `test.work.dir`, so they remain available for analysis.
 
-Đây là mẫu xử lý cho các kết quả thất bại mà task JUnit ghi nhận qua property. Nếu task ném lỗi cấu hình hoặc lỗi Ant nghiêm trọng trước khi tới bước cleanup, các target phía sau vẫn có thể không chạy. Vì vậy, test code cũng nên tự giải phóng tài nguyên trong `finally`, `@AfterEach` hoặc cơ chế teardown tương ứng của framework.
+This pattern handles failure results recorded by the JUnit task via properties. If the task throws a configuration error or a severe Ant error before reaching the cleanup step, subsequent targets may still not run. Therefore, test code should also release resources itself in `finally`, `@AfterEach`, or the framework's corresponding teardown mechanism.
 
-## 8. Giữ lại dữ liệu khi cần điều tra lỗi
+## 8. Preserving data when investigating failures
 
-Đôi khi dữ liệu tạm là bằng chứng quan trọng để tái hiện lỗi. Bạn có thể cho phép người gọi giữ lại vùng làm việc bằng một property:
+Sometimes temporary data is crucial evidence for reproducing a bug. You can allow callers to keep the working area using a property:
 
 ```xml
 <target name="clean-test-data" unless="keep.test.data">
@@ -367,44 +367,44 @@ Trong cấu hình này, task JUnit được yêu cầu không dừng target ngay
 </target>
 ```
 
-Chạy bình thường:
+Normal run:
 
 ```bash
 ant test
 ```
 
-Target cleanup được thực hiện và xóa dữ liệu tạm.
+The cleanup target executes and deletes temporary data.
 
-Giữ dữ liệu để điều tra:
+Keep data for investigation:
 
 ```bash
 ant -Dkeep.test.data=true test
 ```
 
-Target có `unless="keep.test.data"` sẽ bị bỏ qua nếu property tồn tại.
+A target with `unless="keep.test.data"` is skipped if the property exists.
 
-Lưu ý, thuộc tính `if` và `unless` trên target kiểm tra **sự tồn tại của property**, không đánh giá chuỗi `true` hoặc `false` như boolean. Vì vậy, nếu truyền `-Dkeep.test.data=false`, property vẫn tồn tại và cleanup vẫn bị bỏ qua. Nếu cần kiểm tra giá trị boolean thực sự, hãy tạo property điều kiện bằng task `<condition>` rồi dùng tên property kết quả.
+Note that `if` and `unless` attributes on targets check for **the existence of the property**, rather than evaluating strings `true` or `false` as booleans. Therefore, passing `-Dkeep.test.data=false` still defines the property, and cleanup will still be skipped. If true boolean value checking is needed, create a conditional property using the `<condition>` task and use the resulting property name.
 
-Khi giữ dữ liệu test, hãy ghi rõ đường dẫn được giữ trong log và tránh lưu dữ liệu nhạy cảm vào artifact CI. Sau khi đã thu thập đủ thông tin, dùng target cleanup để xóa vùng làm việc.
+When preserving test data, log the kept path clearly and avoid saving sensitive data into CI artifacts. Once enough information has been gathered, use the cleanup target to delete the working directory.
 
-## 9. Quản lý tài nguyên ngoài hệ thống tệp
+## 9. Managing resources outside the filesystem
 
-Một test có thể sử dụng thêm tài nguyên như:
+Tests may use additional resources such as:
 
-- Database hoặc schema riêng.
-- Queue, bucket hoặc thư mục chia sẻ.
-- Process phụ hoặc server test cục bộ.
-- Socket, port hoặc kết nối mạng.
-- Tài khoản test và dữ liệu xác thực.
+- Dedicated databases or schemas.
+- Queues, buckets, or shared directories.
+- Auxiliary processes or local test servers.
+- Sockets, ports, or network connections.
+- Test accounts and authentication credentials.
 
-Ant có thể gọi script chuẩn bị và dọn dẹp những tài nguyên này thông qua target hoặc task phù hợp. Tuy nhiên, cần có quy tắc sở hữu rõ ràng: tài nguyên nào do test tạo thì test hoặc quy trình teardown phải chịu trách nhiệm giải phóng.
+Ant can invoke scripts to prepare and clean up these resources through appropriate targets or tasks. However, clear ownership rules are needed: whichever test creates a resource must be responsible—either in the test or teardown workflow—for releasing it.
 
-Ví dụ quy trình ở mức target:
+Example target-level workflow:
 
 ```xml
 <target name="prepare-integration-test">
     <echo message="Preparing isolated integration-test environment"/>
-    <!-- Gọi công cụ/script đã được dự án quản lý để tạo tài nguyên test -->
+    <!-- Invoke project-managed tool/script to create test resources -->
 </target>
 
 <target name="integration-test" depends="prepare-integration-test">
@@ -413,30 +413,30 @@ Ví dụ quy trình ở mức target:
 
 <target name="teardown-integration-test">
     <echo message="Release integration-test resources"/>
-    <!-- Gọi công cụ/script teardown tương ứng -->
+    <!-- Invoke corresponding teardown tool/script -->
 </target>
 ```
 
-Đây là khung điều phối. Các lệnh tạo và xóa thực tế phụ thuộc hạ tầng của dự án. Script teardown cần nhận đúng mã định danh tài nguyên đã tạo để chỉ xóa tài nguyên của lần test hiện tại.
+This is an orchestration skeleton. Actual creation and deletion commands depend on project infrastructure. The teardown script must receive the exact identifier of created resources so it deletes only resources belonging to the current test run.
 
-Với process hoặc kết nối được tạo từ mã Java, hãy đóng chúng trong `finally` hoặc `try-with-resources`. Không nên chỉ trông chờ target `clean` cuối build vì test có thể bị hủy giữa chừng hoặc JVM có thể kết thúc bất thường.
+For processes or connections created from Java code, close them inside `finally` or `try-with-resources`. Do not rely solely on a `clean` target at the end of the build because tests may be canceled midway or the JVM may exit abnormally.
 
-## 10. Bảo đảm test có thể chạy lặp lại
+## 10. Ensuring tests are repeatable
 
-Một test tốt nên cho kết quả giống nhau khi chạy độc lập, chạy lại nhiều lần hoặc chạy trên máy CI. Để đạt điều đó:
+A good test should produce the same result when run standalone, rerun multiple times, or run on a CI machine. To achieve that:
 
-- Không sửa fixture gốc trong source control.
-- Tạo lại dữ liệu đầu vào cần thay đổi ở mỗi lần chạy.
-- Dùng thư mục làm việc riêng cho từng job hoặc từng test song song.
-- Xóa output cũ trước khi tạo fixture mới.
-- Không phụ thuộc thứ tự chạy giữa các test.
-- Cố định timezone, locale và encoding nếu kết quả phụ thuộc môi trường.
-- Đặt cấu hình endpoint và thông tin test qua property rõ ràng.
-- Không dùng dữ liệu production trong test thông thường.
-- Lưu báo cáo ở thư mục riêng để cleanup dữ liệu tạm không xóa mất báo cáo.
-- Dùng teardown trong test code để giải phóng tài nguyên ngay cả khi assertion thất bại.
+- Do not modify original fixtures in source control.
+- Recreate mutable input data on each run.
+- Use a separate working directory per job or per parallel test.
+- Delete old outputs before creating fresh fixtures.
+- Do not depend on execution order between tests.
+- Pin timezone, locale, and encoding if results depend on the environment.
+- Supply endpoint configuration and test settings through explicit properties.
+- Never use production data in regular tests.
+- Store reports in a separate directory so temporary data cleanup does not delete reports.
+- Use teardown in test code to release resources even when assertions fail.
 
-Ví dụ cố định timezone và encoding cho JVM test:
+Example pinning timezone and encoding for the test JVM:
 
 ```xml
 <junit fork="true" printsummary="yes">
@@ -447,11 +447,11 @@ Ví dụ cố định timezone và encoding cho JVM test:
 </junit>
 ```
 
-`file.encoding` và cách JVM xử lý encoding mặc định có thể phụ thuộc phiên bản Java. Với tệp, tốt hơn nên chỉ định encoding trực tiếp trong API đọc/ghi thay vì chỉ dựa vào giá trị mặc định của JVM. Ví dụ, dùng `StandardCharsets.UTF_8` trong mã Java khi đọc dữ liệu UTF-8.
+`file.encoding` and how the JVM handles default encodings can depend on the Java version. For files, it is better to specify the encoding directly in read/write APIs instead of relying solely on JVM defaults. For example, use `StandardCharsets.UTF_8` in Java code when reading UTF-8 data.
 
-## 11. Ví dụ build file tổng hợp
+## 11. Complete combined build file example
 
-Ví dụ sau ghép các bước compile, copy tài nguyên, chuẩn bị fixture, chạy test, cleanup và giữ báo cáo:
+The following example combines compile, resource copying, fixture preparation, test execution, cleanup, and report preservation:
 
 ```xml
 <project name="test-lifecycle" default="test" basedir=".">
@@ -563,52 +563,52 @@ Ví dụ sau ghép các bước compile, copy tài nguyên, chuẩn bị fixture
 </project>
 ```
 
-Chạy test:
+Run tests:
 
 ```bash
 ant test
 ```
 
-Chạy với mã định danh riêng:
+Run with a specific identifier:
 
 ```bash
 ant -Dtest.run.id=ci-1042 test
 ```
 
-Xóa toàn bộ dữ liệu test và báo cáo:
+Delete all test data and reports:
 
 ```bash
 ant clean-test
 ```
 
-Trong ví dụ, target `test` xóa thư mục làm việc của lượt chạy hiện tại nhưng giữ lại `test-reports`. Target `clean-test` mới xóa cả báo cáo và test classes. Hãy điều chỉnh vòng đời này theo yêu cầu CI: nếu cần giữ báo cáo khi job thất bại, đừng gọi `clean-test` ngay sau khi test.
+In this example, the `test` target deletes the current run's working directory while keeping `test-reports`. Only `clean-test` deletes both reports and test classes. Adjust this lifecycle to CI requirements: if reports must be preserved when a job fails, do not invoke `clean-test` right after tests.
 
-Lưu ý: target `prepare-test` gọi `clean-test-data` để tạo trạng thái mới. Nếu chạy nhiều job song song trong cùng một workspace, cách xóa toàn bộ `test.work.dir` này không an toàn cho các job khác. Khi chạy song song, hãy dùng workspace riêng cho mỗi job hoặc chỉ xóa thư mục có mã định danh hiện tại trước khi chuẩn bị dữ liệu.
+Note: the `prepare-test` target calls `clean-test-data` to establish a fresh state. If running multiple jobs in parallel inside the same workspace, deleting the entire `test.work.dir` like this is unsafe for other jobs. When running in parallel, use a separate workspace per job or delete only the directory matching the current run identifier before preparing data.
 
-## 12. Những lỗi thường gặp
+## 12. Common errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Test đọc được tài nguyên trên máy cá nhân nhưng lỗi trên CI | Tài nguyên chưa được copy vào test classpath hoặc đường dẫn phụ thuộc working directory | Copy `src/test/resources` vào test classes và đọc bằng classloader |
-| Test thất bại khi chạy lần thứ hai | Dữ liệu hoặc output từ lần trước còn sót | Dọn thư mục làm việc trước khi tạo fixture |
-| Fixture trong repository bị thay đổi | Test sửa trực tiếp file nguồn | Copy fixture sang vùng làm việc rồi chỉ sửa bản sao |
-| Nhiều test ghi đè cùng một file | Dùng chung tên tệp hoặc thư mục khi chạy song song | Tạo vùng làm việc riêng theo test/job |
-| Build báo thành công dù test thất bại | Task test được cấu hình không dừng build nhưng không kiểm tra property kết quả | Dùng `failureproperty`/`errorproperty` và `fail` sau cleanup |
-| Báo cáo biến mất sau khi test lỗi | Cleanup xóa cả thư mục chứa báo cáo | Tách `test-work` và `test-reports` |
-| Cleanup xóa nhầm dữ liệu | Đường dẫn xóa quá rộng hoặc property trỏ sai | Chỉ xóa thư mục con chuyên dụng, kiểm tra property và base directory |
-| Tài nguyên có encoding khác nhau giữa các máy | Dựa vào encoding mặc định của JVM hoặc hệ điều hành | Chỉ định UTF-8 rõ ràng trong build và mã đọc/ghi |
-| Test phụ thuộc thứ tự chạy | Một test tạo dữ liệu cho test khác | Mỗi test tự chuẩn bị fixture và teardown của mình |
+| Tests read resources on local machine but fail on CI | Resources not copied to test classpath or paths depend on working directory | Copy `src/test/resources` to test classes and read via classloader |
+| Tests fail on the second run | Leftover data or outputs from previous run | Clean the working directory before creating fixtures |
+| Fixtures in repository are modified | Tests edit source files directly | Copy fixtures to the working area and edit only the copy |
+| Multiple tests overwrite the same file | Shared filename or directory during parallel runs | Create separate working areas per test/job |
+| Build reports success even though tests failed | Test task configured not to halt build without checking result properties | Use `failureproperty`/`errorproperty` and `fail` after cleanup |
+| Reports disappear after test failures | Cleanup deletes the directory containing reports too | Separate `test-work` and `test-reports` |
+| Cleanup deletes wrong data | Deletion path too broad or mispointed property | Delete only dedicated subdirectories; verify properties and base directory |
+| Resources have different encodings across machines | Relying on JVM or OS default encoding | Explicitly specify UTF-8 in build and read/write code |
+| Tests depend on execution order | One test creates data for another test | Have each test prepare its own fixtures and teardown |
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-- Tách mã nguồn test, test resources, fixture gốc, dữ liệu tạm và báo cáo thành các vùng riêng.
-- Không sửa trực tiếp fixture trong repository; copy sang thư mục làm việc trước khi test thay đổi dữ liệu.
-- Đưa `src/test/resources` vào test classpath để test đọc bằng classloader.
-- Tạo dữ liệu riêng theo lượt chạy hoặc theo test khi có khả năng chạy song song.
-- Dùng target setup để chuẩn bị fixture và target cleanup để dọn đúng vùng dữ liệu tạm.
-- Giữ báo cáo test ở thư mục riêng để vẫn có thể phân tích khi test thất bại.
-- Kết hợp `failureproperty`, `errorproperty` và `fail` nếu cần cleanup trước khi đánh dấu build thất bại.
-- Dùng teardown trong test code để đóng tài nguyên ngay cả khi assertion hoặc test runner gặp lỗi.
-- Không dùng dữ liệu production cho test thông thường và không xóa thư mục ngoài phạm vi được kiểm soát.
+- Separate test source code, test resources, original fixtures, temporary data, and reports into distinct areas.
+- Do not modify fixtures directly in the repository; copy them to a working directory before tests mutate data.
+- Put `src/test/resources` on the test classpath so tests load them via the classloader.
+- Create isolated data per run or per test when parallel execution is possible.
+- Use a setup target to prepare fixtures and a cleanup target to clean only the temporary data area.
+- Keep test reports in a dedicated directory so they can still be analyzed when tests fail.
+- Combine `failureproperty`, `errorproperty`, and `fail` if cleanup is needed before marking the build failed.
+- Use teardown in test code to close resources even when assertions or the test runner encounter errors.
+- Do not use production data for regular tests and do not delete directories outside controlled scopes.
 
-Một quy trình test đáng tin cậy bắt đầu từ dữ liệu đầu vào xác định, chạy trong vùng làm việc riêng và kết thúc bằng cleanup có phạm vi rõ ràng. Khi fixture, tài nguyên, báo cáo và dữ liệu tạm có vòng đời riêng, test sẽ dễ chạy lại, dễ chẩn đoán và ổn định hơn trên CI.
+A reliable testing workflow starts with deterministic input data, runs in an isolated working area, and ends with clearly scoped cleanup. When fixtures, resources, reports, and temporary data have separate lifecycles, tests become easier to repeat, easier to diagnose, and more stable in CI.

@@ -1,87 +1,87 @@
-# Session persistence, connection draining và giới hạn kết nối trên Alibaba Cloud
+# Session Persistence, Connection Draining, and Connection Limits on Alibaba Cloud
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud bằng các dịch vụ như VPC, ECS, OSS, cơ sở dữ liệu, container, serverless và tích hợp sự kiện. Khi lưu lượng được đặt sau **Server Load Balancer (SLB)**, một ứng dụng không chỉ cần đưa request tới máy đang khỏe, mà còn phải xử lý ba câu hỏi: **người dùng có cần quay lại cùng backend không, làm cách nào ngừng một backend mà không cắt các request đang xử lý, và hệ thống có chịu được số lượng request/kết nối đang tăng không?**
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud using services such as VPC, ECS, OSS, databases, containers, serverless, and event integration. When traffic sits behind **Server Load Balancer (SLB)**, an application must do more than route requests to healthy hosts—it must answer three questions: **do users need to return to the same backend, how do we take a backend offline without dropping in-flight requests, and can the system handle growing request/connection counts?**
 
-Ba nhóm cơ chế tương ứng là **session persistence** (sticky session), **connection draining** (rút kết nối trước khi ngừng phục vụ) và **connection capacity/limits** (khả năng xử lý kết nối). Chúng tương tác với nhau nhưng giải quyết các vấn đề khác nhau. Chọn và kiểm thử đúng cả ba giúp hệ thống cân bằng tải có tính sẵn sàng, khả năng mở rộng và chi phí vận hành phù hợp.
+The three corresponding mechanism groups are **session persistence** (sticky sessions), **connection draining** (gracefully draining connections before shutdown), and **connection capacity/limits**. They interact with one another while solving distinct problems. Choosing and testing all three properly gives a load-balanced system the right availability, scalability, and operational cost.
 
-> Bài thuộc chương **DNS và cân bằng tải**. Phần hướng dẫn tập trung vào Application Load Balancer (**ALB**), Network Load Balancer (**NLB**) và Classic Load Balancer (**CLB**) của Alibaba Cloud. Tính năng, thời gian chờ và hạn mức thay đổi theo loại sản phẩm, phiên bản, Region và chế độ triển khai; phải kiểm tra cấu hình thực tế trước khi thay đổi hệ thống production.
+> This lesson belongs to the **DNS and Load Balancing** chapter. Guidance focuses on Alibaba Cloud Application Load Balancer (**ALB**), Network Load Balancer (**NLB**), and Classic Load Balancer (**CLB**). Features, timeouts, and limits vary by product type, edition, Region, and deployment mode; verify live configuration before modifying production systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **application session**, **TCP connection**, **HTTP keep-alive** và **sticky session** trên load balancer.
-2. Giải thích cookie persistence của ALB/CLB và thuật toán source-IP hashing của NLB, cũng như các giới hạn khi backend thay đổi.
-3. Tổ chức quy trình rút backend bằng **health check**, **ngừng nhận request mới**, **connection draining** và **graceful shutdown** tại ứng dụng.
-4. Phân biệt **QPS/RPS**, **CPS** (new connections/second), **concurrent connections**, băng thông, timeout và **LCU** dùng để tính phí.
-5. Thiết kế bài kiểm thử sticky session, request chậm, WebSocket và tải kết nối; biết các số liệu CloudMonitor nên quan sát.
-6. Chọn cơ chế phù hợp cho website có đăng nhập, API stateless, ứng dụng TCP/gRPC và quy trình rolling update nhiều Zone.
-7. Chẩn đoán nguyên nhân request mất session, bị ngắt trong lúc deploy hoặc không kết nối được khi lưu lượng tăng.
+1. Distinguish **application sessions**, **TCP connections**, **HTTP keep-alive**, and **sticky sessions** on load balancers.
+2. Explain ALB/CLB cookie persistence and NLB source-IP hashing, along with their limitations when backends change.
+3. Organize backend removal workflows using **health checks**, **stopping new requests**, **connection draining**, and **graceful shutdown** inside the app.
+4. Distinguish **QPS/RPS**, **CPS** (new connections/second), **concurrent connections**, bandwidth, timeouts, and billing **LCUs**.
+5. Design test cases for sticky sessions, slow requests, WebSockets, and connection load; identify key CloudMonitor metrics to watch.
+6. Choose appropriate mechanisms for login-based websites, stateless APIs, TCP/gRPC apps, and multi-Zone rolling updates.
+7. Diagnose causes of dropped sessions, cut connections during deployments, or connection failures under rising traffic.
 
-## 2. Các lớp cần phân biệt: DNS, load balancer, TCP và phiên ứng dụng
+## 2. Layers to Distinguish: DNS, Load Balancer, TCP, and Application Sessions
 
-Giả sử `app.example.com` được cấu hình bằng **CNAME** trỏ đến tên miền ALB. Hai ECS `app-a` và `app-b` xử lý các request HTTP, còn dữ liệu đăng nhập/giỏ hàng được lưu trong một kho dùng chung.
+Suppose `app.example.com` is configured via **CNAME** pointing to an ALB domain name. Two ECS instances `app-a` and `app-b` handle HTTP requests, while login/cart data is stored in a shared store.
 
 ~~~mermaid
 flowchart TB
-    C["Browser / API client"] -->|"Tra DNS app.example.com"| DNS["DNS: CNAME tới tên miền ALB"]
-    DNS -->|"Phân giải địa chỉ dịch vụ"| LB["ALB HTTPS listener :443"]
-    C -->|"HTTPS: nhiều request / connection"| LB
-    subgraph VPC["VPC trong một Region"]
+    C["Browser / API client"] -->|"Lookup DNS app.example.com"| DNS["DNS: CNAME to ALB domain"]
+    DNS -->|"Resolve service address"| LB["ALB HTTPS listener :443"]
+    C -->|"HTTPS: multiple requests / connections"| LB
+    subgraph VPC["VPC in one Region"]
       LB --> SG["ALB server group"]
       SG --> A["ECS app-a — Zone A"]
       SG --> B["ECS app-b — Zone B"]
-      A --> SH["Redis / database lưu session dùng chung"]
+      A --> SH["Shared Redis / session database"]
       B --> SH
     end
-    OBS["CloudMonitor + access log + application metrics"] -.-> LB
+    OBS["CloudMonitor + access logs + application metrics"] -.-> LB
     OBS -.-> A
     OBS -.-> B
 ~~~
 
-| Khái niệm | Cấp hoạt động | Ý nghĩa |
+| Concept | Operating layer | Meaning |
 | --- | --- | --- |
-| **DNS record và TTL** | Phân giải tên miền | Xác định địa chỉ load balancer mà client tìm đến; không lưu trạng thái phiên đăng nhập và không buộc request đến một ECS. |
-| **Load-balancing algorithm** | Listener/server group | Chọn backend bằng round robin, weighted round robin, least connections, hash hoặc cơ chế khác mà sản phẩm hỗ trợ. |
-| **Session persistence (stickiness)** | Quy tắc chọn backend | Cố gắng gửi các request liên tiếp của cùng một client tới cùng backend khi điều kiện persistence còn hợp lệ. |
-| **TCP connection** | Giao vận | Kết nối nguồn/đích/port/protocol; một kết nối HTTP keep-alive có thể xử lý nhiều request, đặc biệt HTTP/2 có multiplexing. |
-| **Application session** | Ứng dụng | Trạng thái giỏ hàng, đăng nhập, giao dịch hoặc ngữ cảnh người dùng, thường được định danh bởi token/cookie ứng dụng. |
-| **Health check** | Load balancer và backend | Phát hiện backend phù hợp để tiếp nhận lưu lượng; không kiểm chứng toàn bộ nghiệp vụ nếu endpoint kiểm tra quá đơn giản. |
-| **Connection draining** | Thay đổi vòng đời backend | Cho phép request/kết nối đã thiết lập có khoảng thời gian hoàn thành khi backend ngừng nhận lưu lượng mới. |
-| **Graceful shutdown** | Chính ứng dụng/OS | Dừng nhận công việc mới, hoàn thành việc đang xử lý, đóng socket và giải phóng tài nguyên trước khi tiến trình thoát. |
+| **DNS record and TTL** | Domain resolution | Determines the load balancer address clients reach; stores no login state and does not pin requests to an ECS. |
+| **Load-balancing algorithm** | Listener/server group | Picks backends via round robin, weighted round robin, least connections, hash, or other product-supported methods. |
+| **Session persistence (stickiness)** | Backend selection rule | Tries to route consecutive requests from the same client to the same backend while persistence conditions remain valid. |
+| **TCP connection** | Transport | Source/destination IP/port/protocol tuple; one HTTP keep-alive connection can carry many requests, and HTTP/2 adds multiplexing. |
+| **Application session** | Application | Cart, login, transaction, or user context state, typically identified by an application token/cookie. |
+| **Health check** | Load balancer and backend | Detects eligible backends to receive traffic; does not verify all business logic if the probe endpoint is too simple. |
+| **Connection draining** | Backend lifecycle changes | Gives established requests/connections time to finish when a backend stops taking new traffic. |
+| **Graceful shutdown** | Application/OS itself | Stops accepting new work, finishes in-flight tasks, closes sockets, and releases resources before process exit. |
 
-**Ví dụ phân biệt:** người dùng đăng nhập bằng cookie `SESSION_ID` của ứng dụng, trong khi ALB có thể thêm cookie `SERVERID` để ghi nhớ backend. Hai cookie có mục đích khác nhau. Nếu `app-a` ngừng hoạt động, ALB có thể chuyển request sang `app-b`; nếu state của `SESSION_ID` chỉ được lưu trong RAM của `app-a`, người dùng vẫn mất phiên dù ALB hoạt động đúng.
+**Illustrative distinction:** a user logs in with the application's `SESSION_ID` cookie, while ALB can insert a `SERVERID` cookie to remember the backend. The two cookies serve different purposes. If `app-a` stops, ALB routes requests to `app-b`; if `SESSION_ID` state lived only in `app-a`'s RAM, the user still loses their session even though ALB worked correctly.
 
-**DNS không thực hiện connection draining.** Giảm TTL hay chuyển CNAME có thể ảnh hưởng các lần phân giải tên về sau; kết nối TCP, DNS cache và phiên đang mở không biến mất hoặc được di chuyển đồng bộ chỉ vì bản ghi DNS thay đổi. Để đổi backend phía sau **một** load balancer đang chạy, thao tác trên server group và chính sách draining thích hợp.
+**DNS does not perform connection draining.** Lowering TTL or switching a CNAME affects future name lookups; open TCP connections, DNS caches, and active sessions do not vanish or migrate synchronously just because a DNS record changed. To swap backends behind **one** running load balancer, operate on server groups and proper draining policies.
 
-## 3. Session persistence: giữ request của một client về cùng backend
+## 3. Session Persistence: Routing a Client's Requests Back to the Same Backend
 
-### 3.1. Vì sao cần sticky session?
+### 3.1. Why Sticky Sessions?
 
-Xét một ứng dụng phiên đăng nhập được lưu trong bộ nhớ của từng ECS:
+Consider an application storing login sessions in each ECS's local memory:
 
 ~~~text
-Request 1: Client A -> ALB -> app-a -> tạo trạng thái session trong RAM app-a
-Request 2: Client A -> ALB -> app-b -> app-b không có trạng thái đó
-Kết quả: có thể bị yêu cầu đăng nhập lại hoặc mất giỏ hàng
+Request 1: Client A -> ALB -> app-a -> creates session state in app-a RAM
+Request 2: Client A -> ALB -> app-b -> app-b lacks that state
+Result: user may be forced to log in again or lose their cart
 ~~~
 
-Bật sticky session có thể giảm hiện tượng này khi backend **còn hoạt động** và client giữ được định danh persistence. Tuy nhiên, khi một backend bị lỗi, bị rút khỏi server group hoặc hết hạn cookie, request có thể được gửi sang backend khác. Vì vậy:
+Enabling sticky sessions reduces this issue while the backend **stays healthy** and the client preserves the persistence identifier. However, when a backend fails, is removed from the server group, or its cookie expires, requests may shift to another backend. Therefore:
 
-- **Sticky session là tối ưu định tuyến theo phiên**, không phải cơ chế bảo đảm tính bền vững của dữ liệu phiên.
-- Với production có yêu cầu HA/rolling deploy, ưu tiên **stateless app server**; dùng signed token khi phù hợp hoặc lưu session trong kho dữ liệu dùng chung như Redis/database, với TTL, mã hóa và HA.
-- Nếu ứng dụng bắt buộc có state cục bộ (ví dụ WebSocket session), cần thiết kế reconnect, resume và đồng bộ thông tin cần thiết khi backend thay đổi.
+- **Sticky sessions optimize routing affinity**, not durable session data storage.
+- For production requiring HA/rolling deploys, prefer **stateless app servers**; use signed tokens where appropriate or store sessions in a shared data store like Redis/database with TTL, encryption, and HA.
+- If an app inherently holds local state (such as WebSocket sessions), design reconnect, resume, and state sync across backend changes.
 
-### 3.2. ALB: cookie insert và cookie rewrite
+### 3.2. ALB: Cookie Insert and Cookie Rewrite
 
-ALB phân phối request L7 (HTTP/HTTPS/QUIC theo listener hỗ trợ). Với **server group loại Server/IP** và ALB edition hỗ trợ, bật session persistence tại **ALB → Server Groups → Edit Server Group → Session Persistence**, sau đó chọn phương thức cookie:
+ALB distributes L7 requests (HTTP/HTTPS/QUIC per supported listeners). For **Server/IP server groups** in eligible ALB editions, enable session persistence at **ALB → Server Groups → Edit Server Group → Session Persistence**, then pick a cookie mode:
 
-| Phương thức | Cách hoạt động | Cần cấu hình |
+| Mode | How it works | What to configure |
 | --- | --- | --- |
-| **Insert Cookie** | ALB chèn `SERVERID`; theo tài liệu hiện hành, ALB còn chèn `SERVERCORSID` có thuộc tính `SameSite=None` phục vụ các kịch bản cross-origin. Những request tiếp theo gửi cookie phù hợp sẽ được định tuyến về backend đã ghi nhận. | Bật persistence và đặt **Session Persistence Timeout**; thời gian hợp lệ được tài liệu nêu là **1–86.400 giây**. |
-| **Rewrite Cookie** | Backend phát hành một cookie có tên do ứng dụng chọn; ALB viết lại giá trị cookie để sử dụng cho việc định tuyến các request sau. | Chỉ định **Cookie Name** trong ALB; backend phải chủ động tạo cookie và quản lý vòng đời của nó. |
+| **Insert Cookie** | ALB inserts `SERVERID`; per current docs, ALB also inserts `SERVERCORSID` with `SameSite=None` for cross-origin scenarios. Subsequent requests carrying the matching cookie route to the recorded backend. | Enable persistence and set **Session Persistence Timeout**; docs specify valid range **1–86,400 seconds**. |
+| **Rewrite Cookie** | The backend issues a cookie named by the app; ALB rewrites the cookie value to route subsequent requests. | Specify **Cookie Name** in ALB; backend must actively issue the cookie and manage its lifecycle. |
 
-Ví dụ với insert cookie:
+Insert-cookie example:
 
 ~~~text
 Client                         ALB                         app-a
@@ -94,211 +94,211 @@ Client                         ALB                         app-a
   | <--------- Response ---------|<--------- Response ---------|
 ~~~
 
-**Giới hạn và lưu ý quan trọng của ALB:**
+**Important ALB limits and notes:**
 
-- **ALB Extensible Edition không hỗ trợ session persistence** theo tài liệu hiện hành. Với Basic/Standard/WAF-enabled cần kiểm tra tính năng và giới hạn theo phiên bản đang sử dụng.
-- Session persistence không hỗ trợ khi **cross-zone load balancing bị tắt** trong server group tương ứng. Cần xem lại thiết kế Zone nếu vừa muốn bám backend vừa muốn tối ưu route cùng Zone.
-- Không cần thiết lập persistence cho **Function Compute server group** theo cơ chế này.
-- Nếu timeout quá dài, client cũ liên tục đến các backend cũ, gây **mất cân bằng tải** khi tăng số backend; quá ngắn có thể làm mất hiệu quả stickiness.
-- Cookies của ALB chỉ có tác dụng nếu client **lưu và gửi lại cookie**; API client tự viết, curl, cross-origin credentials hoặc cookie policy của browser đều có thể ảnh hưởng.
-- Nếu backend đang không khỏe, load balancer có thể phải định tuyến khác; **không giả định cookie còn hiệu lực sẽ buộc ALB gửi request vào backend đã hỏng**.
+- **ALB Extensible Edition does not support session persistence** per current docs. For Basic/Standard/WAF-enabled, verify feature support and limits for your exact edition.
+- Session persistence is unsupported when **cross-zone load balancing is disabled** on that server group. Review Zone design if you want both stickiness and same-Zone optimization.
+- Do not configure persistence this way for **Function Compute server groups**.
+- Overly long timeouts keep old clients pinned to old backends, causing **load imbalance** when scaling out; overly short timeouts defeat stickiness.
+- ALB cookies work only if clients **store and resend cookies**; custom API clients, `curl`, cross-origin credentials, or browser cookie policies can interfere.
+- If a backend becomes unhealthy, the load balancer may reroute; **do not assume a valid cookie forces ALB to send requests into a broken backend**.
 
-### 3.3. CLB: bám theo IP hoặc cookie tùy listener
+### 3.3. CLB: Pinning by IP or Cookie Depending on Listener
 
-Trong **Classic Load Balancer**, cơ chế persistence phụ thuộc tầng listener:
+In **Classic Load Balancer**, persistence depends on listener layer:
 
-| CLB listener | Cơ chế | Giới hạn thời gian theo FAQ |
+| CLB listener | Mechanism | Time limits per FAQ |
 | --- | --- | --- |
-| **TCP/UDP (L4)** | Bám backend dựa trên **source IP** của client. | Tối đa **3.600 giây** cho persistence L4 theo tài liệu FAQ. |
-| **HTTP/HTTPS (L7)** | **Cookie insert** hoặc **cookie rewrite** tương tự nguyên tắc ALB. | Insert cookie **1–86.400 giây**; rewrite cookie do ứng dụng quản lý vòng đời. |
+| **TCP/UDP (L4)** | Sticks to backend based on client **source IP**. | Up to **3,600 seconds** for L4 persistence per FAQ docs. |
+| **HTTP/HTTPS (L7)** | **Cookie insert** or **cookie rewrite** similar in principle to ALB. | Insert cookie **1–86,400 seconds**; rewrite cookie lifecycle managed by app. |
 
-Một số tình huống cần kiểm tra riêng cho CLB:
+CLB-specific scenarios to verify:
 
-- Với HTTP/HTTPS cookie insertion, các phản hồi **4xx** có thể không chèn cookie theo cách mong đợi.
-- Một luồng **302 redirect** có thể làm thay đổi `SERVERID` hoặc khiến kiểm thử bị hiểu nhầm.
-- Source IP persistence không giúp phân biệt nhiều người dùng nằm sau **cùng một NAT proxy**; tất cả có thể bị hút về cùng backend, gây lệch tải.
-- L4 persistence **không dựa trên user session cookie** và không bảo đảm trạng thái đăng nhập ở tầng ứng dụng.
+- With HTTP/HTTPS cookie insertion, **4xx** responses may not insert cookies as expected.
+- A **302 redirect** flow can change `SERVERID` or cause misleading test observations.
+- Source IP persistence cannot distinguish multiple users behind **the same NAT proxy**; all may funnel onto one backend, skewing load.
+- L4 persistence **is not based on user session cookies** and does not guarantee application-layer login state.
 
-### 3.4. NLB: connection affinity và thuật toán hash ở L4
+### 3.4. NLB: Connection Affinity and L4 Hashing Algorithms
 
-**Network Load Balancer** hoạt động ở L4. Với server group loại và listener tương ứng, lựa chọn thuật toán phân phối có thể gồm:
+**Network Load Balancer** operates at L4. Depending on server group and listener types, scheduling options include:
 
-- **Source IP Hashing**: dùng consistent hashing theo **source IP**; request/connection cùng source IP có xu hướng được chọn về cùng backend.
-- **Four-element Hashing**: hash bốn trường **source IP, destination IP, source port, destination port**, thích hợp phân phối theo luồng kết nối.
-- **Round Robin / Weighted Round Robin**: phân phối lần lượt hoặc theo trọng số; không cam kết cùng client quay về cùng máy.
-- **QUIC ID Hashing**: dùng QUIC Connection ID trong kịch bản được hỗ trợ.
+- **Source IP Hashing**: uses consistent hashing on **source IP**; requests/connections from the same source IP tend to hit the same backend.
+- **Four-element Hashing**: hashes four fields **source IP, destination IP, source port, destination port**, suited for per-flow distribution.
+- **Round Robin / Weighted Round Robin**: distributes sequentially or by weight; does not guarantee the same client returns to the same host.
+- **QUIC ID Hashing**: hashes on QUIC Connection ID in supported scenarios.
 
-Tại NLB Console, vào **NLB → Server Groups → Create/Edit → Scheduling Algorithm** và chọn thuật toán theo giao thức, phiên bản, server group. Đừng diễn giải `Source IP Hashing` như một HTTP cookie: NLB không cần đọc `SESSION_ID` hay `SERVERID` ở L7 để áp dụng thuật toán này.
+In the NLB Console, go to **NLB → Server Groups → Create/Edit → Scheduling Algorithm** and choose based on protocol, edition, and server group. Never interpret `Source IP Hashing` like an HTTP cookie: NLB does not read `SESSION_ID` or `SERVERID` at L7 to apply this algorithm.
 
-**Giới hạn của affinity theo IP:** hai người dùng ở công ty có thể chia sẻ một public IP do NAT; địa chỉ IP của một người dùng có thể đổi khi chuyển Wi-Fi/4G hoặc dùng proxy; danh sách backend và trọng số có thể đổi khi scale. Do đó hash theo IP không phải danh tính ứng dụng và không bảo đảm liên kết backend bất biến.
+**Limits of IP-based affinity:** two corporate users can share one public IP via NAT; one user's IP can change when switching Wi-Fi/4G or using proxies; backend lists and weights change during scaling. Hence IP hashing is not an application identity and does not guarantee immutable backend pinning.
 
-### 3.5. Chọn cách giữ trạng thái
+### 3.5. Choosing How to Maintain State
 
-| Bài toán | Gợi ý |
+| Use case | Recommendation |
 | --- | --- |
-| Website cũ lưu session trên từng ECS | Có thể bật ALB/CLB cookie persistence trong giai đoạn chuyển đổi, nhưng cần lộ trình tách session state khỏi bộ nhớ máy. |
-| API REST stateless, token xác thực độc lập | Thường **không cần** session persistence; ưu tiên phân tải đều và mở rộng backend. |
-| WebSocket/long polling | Một kết nối đã mở thường cố định vào một backend; cần thiết kế reconnect và khôi phục state sau khi ngắt, đồng thời chọn draining timeout thích hợp. |
-| Dịch vụ TCP nhiều kết nối ngắn | Chọn NLB, đánh giá source IP/four-tuple hashing và phân bố thực tế theo NAT. |
-| Ứng dụng stateful yêu cầu không mất giỏ hàng sau failover | Lưu state dùng chung và kiểm thử failover; **sticky session một mình không đáp ứng yêu cầu**. |
+| Legacy website storing sessions per ECS | Optionally enable ALB/CLB cookie persistence during transition, with a roadmap to externalize session state from host memory. |
+| Stateless REST API with self-contained access tokens | Usually **no session persistence needed**; prioritize even load balancing and backend scaling. |
+| WebSocket / long polling | An open connection stays pinned to one backend; design reconnect and state recovery after disconnect, and tune draining timeouts. |
+| TCP service with many short connections | Pick NLB, evaluate source IP/four-tuple hashing and real NAT distribution. |
+| Stateful app requiring zero cart loss after failover | Store shared state and test failover; **sticky sessions alone cannot meet the requirement**. |
 
-## 4. Connection draining: rút backend mà giảm gián đoạn
+## 4. Connection Draining: Removing Backends with Minimal Disruption
 
-### 4.1. Draining có tác dụng gì?
+### 4.1. What Does Draining Do?
 
-Khi cần vá lỗi, nâng cấp ECS, đổi container image hoặc thu hẹp server group, nếu loại backend rồi đóng tiến trình ngay lập tức, một số HTTP request, WebSocket hoặc kết nối TCP đang chạy có thể bị cắt. **Connection draining** cho backend đã nhận công việc một **khoảng thời gian rút kết nối**, đồng thời tránh giao công việc mới cho backend sắp dừng.
+When patching, upgrading ECS, swapping container images, or scaling down a server group, removing a backend and immediately killing its process can sever active HTTP requests, WebSockets, or TCP connections. **Connection draining** grants a retiring backend a **drain grace window** to finish in-flight work while stopping new work from landing on it.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant LB as ALB/NLB
-    participant A as app-a (đang rút)
+    participant A as app-a (draining)
     participant B as app-b (healthy)
-    C->>LB: Request 1 (xử lý chậm)
-    LB->>A: Chuyển Request 1
-    Note over LB,A: Bắt đầu draining / remove backend
-    C->>LB: Request 2 mới
-    LB->>B: Chuyển Request 2
-    A-->>LB: Hoàn thành Request 1 nếu kịp timeout
+    C->>LB: Request 1 (slow processing)
+    LB->>A: Forward Request 1
+    Note over LB,A: Start draining / remove backend
+    C->>LB: New Request 2
+    LB->>B: Forward Request 2
+    A-->>LB: Finish Request 1 before timeout
     LB-->>C: Response 1
-    B-->>LB: Hoàn thành Request 2
+    B-->>LB: Finish Request 2
     LB-->>C: Response 2
-    Note over A: Hết draining timeout hoặc hoàn tất rồi dừng an toàn
+    Note over A: Drain timeout expires or completes, then shut down safely
 ~~~
 
-Thời gian draining cần đủ để công việc đã nhận hoàn tất, nhưng không được vô hạn. Nếu timeout hết trong khi kết nối vẫn chạy, load balancer **có thể chủ động đóng kết nối**. Vì vậy draining là **giới hạn thời gian chuyển tiếp**, không phải cam kết mọi request dài đều thành công.
+Draining duration must be long enough for existing work to finish, yet not infinite. If the timeout expires while connections remain open, the load balancer **may actively close the connections**. Thus draining is a **bounded transition window**, not a guarantee every long-running request succeeds.
 
-### 4.2. ALB: cấu hình và giới hạn
+### 4.2. ALB: Configuration and Limits
 
-Theo tài liệu ALB hiện hành:
+Per current ALB documentation:
 
-- **Standard** và **WAF-enabled ALB** hỗ trợ connection draining; **Basic** và **Extensible Edition** không hỗ trợ.
-- Cấu hình ở **ALB → Server Groups → Edit Server Group → Advanced Settings → Connection Draining**.
-- **Connection Draining Timeout** cho phép **0–900 giây**, mặc định **300 giây** trong phần cấu hình server group được tài liệu mô tả. Giá trị **0** nghĩa là cắt kết nối ngay.
-- Hỗ trợ xử lý các phiên **HTTP** và **WebSocket**; không áp dụng cho server group loại Function Compute theo tính năng này.
-- ALB áp dụng draining khi **gỡ backend** hoặc khi **health check lỗi do vấn đề của backend**. Không suy diễn mọi lần sửa cấu hình server group đều kích hoạt đúng chu trình draining.
-- Với request HTTP, nên đặt **draining timeout lớn hơn connection request timeout** của listener, để request đang thực thi có cơ hội hoàn thành trước khi ALB cắt phiên.
+- **Standard** and **WAF-enabled ALB** support connection draining; **Basic** and **Extensible Edition** do not.
+- Configured at **ALB → Server Groups → Edit Server Group → Advanced Settings → Connection Draining**.
+- **Connection Draining Timeout** allows **0–900 seconds**, defaulting to **300 seconds** in documented server group settings. A value of **0** drops connections immediately.
+- Supports **HTTP** and **WebSocket** sessions; does not apply to Function Compute server groups under this feature.
+- ALB triggers draining when **removing a backend** or when **health checks fail due to backend issues**. Do not assume every server group edit triggers the exact draining cycle.
+- For HTTP requests, set **draining timeout larger than listener connection request timeout**, giving in-flight requests a chance to complete before ALB cuts the session.
 
-Ví dụ: API có các request dài tối đa khoảng 45 giây và listener request timeout 60 giây. Một draining timeout **90 giây** là điểm bắt đầu hợp lý để **thử nghiệm**, có thêm dự phòng cho độ trễ mạng và giải phóng tài nguyên. Đây không phải giá trị bắt buộc của Alibaba Cloud; lựa chọn cuối cùng phải dựa trên phân bố request duration và kiểm thử.
+Example: an API has max request durations around 45 seconds and listener request timeout 60 seconds. A **90-second** draining timeout is a sensible starting point for **testing**, adding margin for network latency and resource cleanup. This is not a mandatory Alibaba Cloud value; base final numbers on measured request duration distributions and tests.
 
-### 4.3. NLB: draining cho kết nối TCP/UDP
+### 4.3. NLB: Draining for TCP/UDP Connections
 
-Với NLB, bật connection draining tại **NLB → Server Groups → Edit** cho loại backend phù hợp:
+On NLB, enable connection draining at **NLB → Server Groups → Edit** for eligible backend types:
 
-- Mặc định **disabled**.
-- Khi bật, đặt timeout **0–900 giây**; **0** là ngắt ngay.
-- Khi backend bị gỡ hoặc fail health check, NLB ngừng đưa **kết nối mới** đến backend; kết nối hiện có được duy trì theo chính sách draining.
-- Nếu **disabled**, tài liệu NLB hiện hành cho biết NLB **không chủ động cắt các kết nối đang tồn tại ngay lập tức**; chúng có thể duy trì đến khi client đóng hoặc session hết hạn. Bật draining thêm **mốc thời gian tối đa** để chủ động đóng sau khi hết hạn.
+- **Disabled** by default.
+- When enabled, set timeout **0–900 seconds**; **0** disconnects immediately.
+- When a backend is removed or fails health checks, NLB stops routing **new connections** to it; existing connections remain governed by draining policy.
+- When **disabled**, current NLB docs note NLB **does not actively terminate existing connections right away**; they can persist until closed by clients or session expiration. Enabling draining enforces a **maximum deadline** to actively close them upon expiration.
 
-Với giao thức **WebSocket**, TCP dài hạn hoặc streaming nhiều phút, một timeout ngắn có thể làm ngắt client. Ngược lại, timeout quá dài có thể khiến việc loại backend/giải phóng tài nguyên kéo dài. Cần kết hợp **reconnect/backoff ở client**, giao thức resume và **giám sát số connection còn mở**.
+For **WebSockets**, long-lived TCP, or multi-minute streams, too short a timeout disconnects clients prematurely. Conversely, too long a timeout slows backend removal/reclamation. Combine **client reconnect/backoff**, resume protocols, and **monitoring open connection counts**.
 
-### 4.4. Draining tại load balancer khác graceful shutdown tại ứng dụng
+### 4.4. Load Balancer Draining vs. Application Graceful Shutdown
 
-Một quy trình rolling update có thể theo thứ tự:
+A rolling update sequence can follow:
 
-1. **Chuẩn bị backend mới**: khởi động phiên bản mới, xác minh health check, dependencies và năng lực xử lý.
-2. **Mở rộng server group**: thêm backend mới và đợi trạng thái healthy; nếu có sticky session, quan sát việc client cũ vẫn còn được định tuyến vào backend cũ.
-3. **Đưa backend cũ vào trạng thái rút**: chủ động loại/điều chỉnh backend trong server group theo quy trình sản phẩm, kiểm tra draining bắt đầu.
-4. **Ngừng nhận công việc mới trong ứng dụng**: thiết kế readiness/HTTP shutdown, ngừng lấy job mới từ queue, không bắt đầu transaction dài không cần thiết.
-5. **Đợi request và kết nối đang chạy**: quan sát số request in-flight, active connections, error rate và timeout.
-6. **Dừng tiến trình/giải phóng ECS hoặc container**: chỉ khi đã hết tải cần giữ hoặc thời hạn grace period cho phép.
-7. **Xác nhận sau triển khai**: kiểm tra p95/p99 latency, tỷ lệ lỗi, số kết nối bị reset, session/logout và logging.
+1. **Prepare new backends**: launch new version, verify health checks, dependencies, and capacity.
+2. **Expand server group**: add new backends and wait for healthy status; if sticky sessions exist, observe existing clients still hitting old backends.
+3. **Drain old backends**: remove/adjust old backends in the server group via product workflow, confirming draining starts.
+4. **Stop taking new work in the app**: flip readiness/HTTP shutdown, stop polling new queue jobs, avoid starting unneeded long transactions.
+5. **Wait for in-flight requests and connections**: monitor active requests, active connections, error rates, and timeouts.
+6. **Stop process / terminate ECS or container**: only after active load drains or the grace period permits.
+7. **Post-deploy verification**: check p95/p99 latency, error rates, reset connections, sessions/logouts, and logs.
 
-**Đặc biệt với Kubernetes ACK:** thời gian `terminationGracePeriodSeconds`, `preStop`, readiness probe và quy trình cập nhật Endpoint/target của load balancer phải phối hợp với draining timeout. Không đặt grace period 10 giây rồi giả định ALB có 120 giây để chờ request nếu container đã bị terminate sau 10 giây.
+**Specifically for Kubernetes ACK:** `terminationGracePeriodSeconds`, `preStop` hooks, readiness probes, and load balancer Endpoint/target sync must align with draining timeout. Never set a 10-second pod grace period expecting ALB to preserve requests for 120 seconds if the container is already killed at 10 seconds.
 
-### 4.5. Tương tác giữa persistence và draining
+### 4.5. Interaction Between Persistence and Draining
 
-Giả sử client đang có cookie sticky tới `app-a`. Khi `app-a` bắt đầu draining, ALB cần ngừng cấp việc mới cho backend đó theo hành vi sản phẩm; các request mới có thể phải đến `app-b`. Nếu session chỉ có trong RAM `app-a`, client sẽ mất trạng thái ngay lúc chuyển. Vì vậy:
+Suppose a client holds a sticky cookie pointing to `app-a`. Once `app-a` begins draining, ALB must stop assigning new work to it per product behavior; new requests may move to `app-b`. If session state lived solely in `app-a`'s RAM, the client loses state immediately on transition. Thus:
 
-- Draining giúp **hoàn tất công việc hiện tại**, không **di chuyển dữ liệu session**.
-- Sticky session giúp **giữ vị trí xử lý request mới khi backend còn hợp lệ**, không **phục hồi phiên sau khi backend bị rút**.
-- Session store dùng chung, idempotency key, retry có kiểm soát và thiết kế checkpoint giải quyết những bài toán mà hai tính năng trên không tự xử lý được.
+- Draining helps **finish current work**, not **migrate session data**.
+- Sticky sessions help **keep new requests on the same backend while valid**, not **recover sessions after backend removal**.
+- Shared session stores, idempotency keys, controlled retries, and checkpoints solve what those two features cannot handle on their own.
 
-## 5. Giới hạn kết nối: các chỉ số không thể thay thế nhau
+## 5. Connection Limits: Metrics That Cannot Substitute for One Another
 
-### 5.1. RPS/QPS, CPS và concurrent connections
+### 5.1. RPS/QPS, CPS, and Concurrent Connections
 
-| Chỉ số | Ký hiệu | Đơn vị | Ý nghĩa |
+| Metric | Symbol | Unit | Meaning |
 | --- | --- | --- | --- |
-| **Requests per second / Queries per second** | RPS/QPS | request/s | Số request HTTP/HTTPS được xử lý mỗi giây. |
-| **New connections per second** | CPS | connection/s | Tốc độ thiết lập TCP/UDP connection mới trong một giây. |
-| **Concurrent connections** | CC | connection | Số kết nối hiện đang được xử lý tại một thời điểm. |
-| **Active connections** | — | connection | Thường là TCP ở trạng thái `ESTABLISHED` theo định nghĩa metric của sản phẩm. |
-| **Inactive connections** | — | connection | Các kết nối TCP không ở `ESTABLISHED` và/hoặc UDP được thống kê tùy metric. |
-| **Bytes transferred/bandwidth** | — | byte, bit/s | Lượng dữ liệu và tốc độ truyền; ảnh hưởng hiệu năng/cước. |
-| **Connection/request timeout** | — | giây | Khi kết nối rỗi hoặc request chậm, load balancer/ứng dụng có thể ngắt. |
-| **LCU (Load Balancer Capacity Unit)** | LCU | đơn vị quy đổi để tính phí | Đo mức sử dụng theo nhiều chiều; **LCU billing không đồng nghĩa giới hạn kỹ thuật cứng**. |
+| **Requests per second / Queries per second** | RPS/QPS | request/s | HTTP/HTTPS requests processed per second. |
+| **New connections per second** | CPS | connection/s | Rate of establishing new TCP/UDP connections per second. |
+| **Concurrent connections** | CC | connection | Connections simultaneously handled at a given instant. |
+| **Active connections** | — | connection | Typically TCP connections in `ESTABLISHED` state per product metric definition. |
+| **Inactive connections** | — | connection | TCP connections not in `ESTABLISHED` and/or UDP tracked per metric definition. |
+| **Bytes transferred / bandwidth** | — | byte, bit/s | Data volume and transfer rate; impacts performance/billing. |
+| **Connection/request timeout** | — | seconds | When connections sit idle or requests run slow, the LB/app may close them. |
+| **LCU (Load Balancer Capacity Unit)** | LCU | billing unit | Measures consumption across dimensions; **LCU billing is not a hard technical cap**. |
 
-**Ví dụ định lượng:** 1.000 connection mới mỗi giây, mỗi connection sống trung bình **120 giây** thì mức đồng thời ở trạng thái ổn định xấp xỉ:
+**Quantitative example:** 1,000 new connections per second, each lasting an average of **120 seconds**, yields steady-state concurrency of roughly:
 
 \[
 \text{CC} \approx \text{CPS} \times \text{mean connection lifetime}
 = 1{,}000 \times 120 = 120{,}000.
 \]
 
-Đây là cách ước tính theo **Little's Law** khi lưu lượng tương đối ổn định, chứ không phải quota của Alibaba Cloud. Nếu dùng HTTP/2 multiplexing hoặc HTTP keep-alive, **một TCP connection có thể vận chuyển nhiều request**: hệ thống có thể đạt **QPS cao nhưng CPS thấp**. Nếu client mở/đóng TCP liên tục thì CPS tăng dù QPS không đổi.
+This is an estimate via **Little's Law** under relatively steady traffic, not an Alibaba Cloud quota. With HTTP/2 multiplexing or HTTP keep-alive, **one TCP connection can carry many requests**: a system can achieve **high QPS with low CPS**. If clients open/close TCP constantly, CPS rises even if QPS stays flat.
 
-Ngược lại, 10.000 WebSocket đang mở có thể làm **concurrent connections cao** dù số request HTTP mới rất thấp. Không thể dự đoán khả năng chịu tải chỉ bằng một chỉ số.
+Conversely, 10,000 open WebSockets create **high concurrent connections** even with very few new HTTP requests. Never predict capacity from a single metric.
 
-### 5.2. Giới hạn sản phẩm và cấu hình cần tra cứu
+### 5.2. Product Limits and Settings to Look Up
 
-| Sản phẩm/đặc điểm | Giá trị tham khảo từ tài liệu chính thức | Cần hiểu đúng |
+| Product / feature | Reference value from official docs | How to interpret accurately |
 | --- | --- | --- |
-| **ALB upgraded**, giới hạn connection đến **một backend/IP** trong **một Zone** | **250.000 concurrent connections**, theo trang quota ALB hiện hành | Giới hạn áp dụng cho upgraded ALB; vượt có thể gây lỗi phân bổ port. Phân phối thêm backend/IP giúp giảm tải lên một đích. |
-| **ALB listener** idle connection timeout | **1–600 giây**, mặc định **15 giây** theo listener docs hiện hành | Idle timeout không phải session cookie timeout hay draining timeout. |
-| **ALB listener** connection request timeout | **1–600 giây** trong advanced settings | Giới hạn thời gian request, phải phối hợp với request lâu và draining. |
-| **ALB server group** insert-cookie persistence | **1–86.400 giây** | Hết hạn sticky không có nghĩa application session hết hạn theo cùng thời điểm. |
-| **ALB Standard/WAF** connection draining | **0–900 giây**, mặc định **300 giây** | Trên server group; không hỗ trợ ở Basic/Extensible theo tài liệu hiện hành. |
-| **NLB** connection draining | **0–900 giây**, mặc định tắt | Khi bật, timeout giới hạn thời gian giữ kết nối sau khi rút backend. |
-| **NLB per VIP**, khả năng hiệu năng tối đa công bố | **200.000 new connections/s**, **5.000.000 concurrent connections** trên mỗi VIP | Giá trị cực đại của thiết kế tự mở rộng, không phải số được bảo đảm ngay lập tức cho mọi tài khoản, Region hoặc workload. |
-| **CLB** persistence | L4 source-IP tối đa **3.600 giây**, L7 insert cookie tối đa **86.400 giây** | Khả năng kết nối CLB phụ thuộc **instance specification** và loại listener; tra thông số của instance thật. |
+| **Upgraded ALB**, connections to **one backend/IP** in **one Zone** | **250,000 concurrent connections**, per current ALB quotas page | Applies to upgraded ALB; exceeding it can cause port allocation errors. Adding backends/IPs spreads per-target load. |
+| **ALB listener** idle connection timeout | **1–600 seconds**, default **15 seconds** per current listener docs | Idle timeout is not session cookie timeout or draining timeout. |
+| **ALB listener** connection request timeout | **1–600 seconds** in advanced settings | Caps request time; coordinate with long requests and draining. |
+| **ALB server group** insert-cookie persistence | **1–86,400 seconds** | Sticky expiry does not imply application session expires simultaneously. |
+| **ALB Standard/WAF** connection draining | **0–900 seconds**, default **300 seconds** | On server group; unsupported on Basic/Extensible per current docs. |
+| **NLB** connection draining | **0–900 seconds**, disabled by default | When enabled, timeout caps connection retention after backend removal. |
+| **NLB per VIP**, maximum published performance | **200,000 new connections/s**, **5,000,000 concurrent connections** per VIP | Auto-scaling ceiling by design, not an instant guarantee for every account, Region, or workload. |
+| **CLB** persistence | L4 source-IP up to **3,600 seconds**, L7 insert cookie up to **86,400 seconds** | CLB connection capacity depends on **instance specification** and listener type; check live instance specs. |
 
-NLB có thể tự mở rộng năng lực VIP theo tải; theo tài liệu, tổng khả năng instance phụ thuộc số Zone/VIP, nhưng **thời gian scale, quota tài khoản, loại listener, đường truyền, bộ xử lý TLS và năng lực backend** đều có thể trở thành điểm nghẽn sớm hơn. Không sử dụng giá trị **5 triệu** như một SLA bảo đảm cho bất kỳ bài test đơn lẻ nào.
+NLB can auto-scale VIP capacity with load; per docs, total instance capacity depends on Zones/VIPs, yet **scaling ramp time, account quotas, listener types, network links, TLS handshakes, and backend capacity** can bottleneck sooner. Never treat **5 million** as a guaranteed SLA for a single spike test.
 
-**ALB upgraded:** các instance tạo từ 25/02/2025 mặc định dùng kiến trúc upgraded theo thông báo sản phẩm; kiểm tra trạng thái instance hiện có trước khi áp hạn mức/quy tắc dành riêng cho upgraded ALB.
+**Upgraded ALB:** instances created from 2025-02-25 onward default to the upgraded architecture per product announcements; check existing instance status before applying limits/rules specific to upgraded ALBs.
 
-### 5.3. Hệ số LCU khác hạn mức kết nối
+### 5.3. LCU Factors Differ from Connection Limits
 
-ALB/NLB có thể tính phí bằng các **LCU** dựa trên mức sử dụng theo các chiều như:
+ALB/NLB may bill via **LCUs** based on consumption across dimensions such as:
 
-- **New connections**: cao khi client tạo nhiều kết nối ngắn.
-- **Concurrent connections**: cao với keep-alive, TCP session, WebSocket tồn tại lâu.
-- **Processed bytes**: cao khi truyền file, hình ảnh hoặc streaming.
-- **Rule evaluations** (ALB): tăng khi nhiều rule được đánh giá, theo quy tắc sản phẩm.
+- **New connections**: high when clients open many short-lived connections.
+- **Concurrent connections**: high for keep-alive, TCP sessions, long-lived WebSockets.
+- **Processed bytes**: high for file transfers, images, or streaming.
+- **Rule evaluations** (ALB): rises when many rules are evaluated, per product rules.
 
-Không suy ra rằng “LCU cho 3.000 connections” nghĩa là load balancer chỉ cho tối đa 3.000 kết nối. **Hệ số LCU là đơn vị quy đổi chi phí**, còn **capacity/quota** là giới hạn kỹ thuật riêng và phải đọc bảng quota tương ứng. Dự toán cần xem **giờ cao điểm** thay vì chỉ dùng tổng request mỗi ngày.
+Never deduce that "1 LCU equals 3,000 connections" means the load balancer caps out at 3,000 connections. **LCU is a billing conversion unit**, whereas **capacity/quota** is a separate technical limit found in the quota docs. Estimate bills using **peak hours** rather than daily request totals alone.
 
-### 5.4. Thiết kế tránh cạn kết nối ở tầng backend
+### 5.4. Designing to Avoid Backend Connection Exhaustion
 
-Ngay cả khi ALB/NLB chưa chạm mức giới hạn, backend có thể nghẽn vì:
+Even before ALB/NLB hits any limit, backends can bottleneck due to:
 
-- **File descriptors** hoặc `ulimit -n` quá nhỏ; tiến trình không nhận thêm socket.
-- **Thread/event-loop/worker pool** bị bão hòa, request queue tăng.
-- **Database connection pool** hết số kết nối; request đang chờ DB làm tăng concurrency.
-- **Keep-alive/idle timeout** không phối hợp giữa client, LB và backend; tạo nhiều socket chờ.
-- **Source-port exhaustion/SNAT**, nhất là luồng qua NAT hoặc ít backend IP.
-- **Một backend bị dồn tải** do sticky session quá dài hoặc nhiều client cùng IP qua proxy.
-- **Timeout/retry storm**: client đồng loạt retry khi backend chậm khiến CPS/QPS tăng hơn tải gốc.
+- **File descriptors** or `ulimit -n` too low; process stops accepting sockets.
+- **Thread/event-loop/worker pool** saturation, backing up request queues.
+- **Database connection pool** exhaustion; requests waiting on DB inflate concurrency.
+- **Mismatched keep-alive/idle timeouts** across client, LB, and backend, leaving lingering sockets.
+- **Source-port exhaustion / SNAT**, especially through NAT or with too few backend IPs.
+- **Hot-spotting one backend** due to overly long sticky sessions or many clients behind one proxy IP.
+- **Timeout/retry storms**: clients retrying en masse against slow backends multiply CPS/QPS above baseline load.
 
-Ví dụ: ALB khỏe nhưng mỗi ECS chỉ có 100 DB connections. Với 8.000 request đồng thời cần DB, pool có thể trở thành nút thắt ngay cả khi ALB hỗ trợ hàng trăm nghìn connection. Hãy đo thời gian chờ DB pool và hạn chế concurrency ở ứng dụng, đồng thời scale backend/DB đúng chỗ.
+Example: ALB is healthy, yet each ECS has only 100 DB connections. Under 8,000 concurrent DB-bound requests, the DB pool becomes the bottleneck even though ALB handles hundreds of thousands of connections. Measure DB pool wait times, bound application concurrency, and scale backends/DBs in the right places.
 
-## 6. Thiết kế mẫu: API đa Zone và rolling deployment
+## 6. Reference Design: Multi-Zone API and Rolling Deployment
 
-### 6.1. Kiến trúc được đề xuất
+### 6.1. Recommended Architecture
 
 ~~~mermaid
 flowchart TB
-  User["Browser / API / WebSocket"] --> DNS["DNS: app.example.com\nCNAME tới ALB domain"]
+  User["Browser / API / WebSocket"] --> DNS["DNS: app.example.com\nCNAME to ALB domain"]
   DNS --> ALB["Internet-facing ALB\nHTTPS listener :443"]
   ALB --> G["Server Group\nhealth check + draining"]
-  subgraph VPC["VPC cùng Region, nhiều Zone"]
+  subgraph VPC["VPC in same Region, multiple Zones"]
     G --> A["ECS app-a\nZone A"]
     G --> B["ECS app-b\nZone B"]
     G --> C["ECS app-c\nZone B"]
-    A --> S["Session state / cache dùng chung"]
+    A --> S["Shared session state / cache"]
     B --> S
     C --> S
-    A --> DB["RDS theo cấu hình HA"]
+    A --> DB["HA-configured RDS"]
     B --> DB
     C --> DB
   end
@@ -306,35 +306,35 @@ flowchart TB
   MON -.-> G
 ~~~
 
-Quyết định đề xuất:
+Recommended decisions:
 
-- **DNS:** dùng CNAME trỏ đến **tên miền ALB** theo hướng dẫn Alibaba Cloud; không hard-code VIP động vào record A khi sản phẩm không khuyến nghị.
-- **Session:** với REST API có access token và stateless backend, để **persistence off**; nếu ứng dụng cần stickiness tạm thời, bật **insert cookie** với timeout gần thời lượng phiên nghiệp vụ và kiểm thử sự phân tải.
-- **Draining:** bật trên server group hỗ trợ; chọn timeout dựa trên **request duration p99** và hành vi WebSocket.
-- **Health check:** dùng endpoint `/healthz` hoặc readiness phản ánh khả năng tiếp nhận request; không đưa các truy vấn nặng làm health check.
-- **Capacity:** theo dõi CPS, CC, QPS, request duration, 4xx/5xx, timeout và backend load; thiết lập ngưỡng cảnh báo và kịch bản scale.
-- **Khôi phục:** backend mới phải có cấu hình, schema, session store và kết nối DB cần thiết trước khi nhận production traffic.
+- **DNS:** point a CNAME to the **ALB domain name** per Alibaba Cloud guidance; do not hardcode dynamic VIPs into A records when unsupported by product guidance.
+- **Sessions:** for REST APIs with access tokens and stateless backends, leave **persistence off**; if temporary stickiness is required, enable **insert cookie** with timeout near business session length and verify load distribution.
+- **Draining:** enable on supported server groups; pick timeout based on **p99 request duration** and WebSocket behavior.
+- **Health checks:** use `/healthz` or a readiness endpoint reflecting request acceptance capability; avoid heavy queries in health checks.
+- **Capacity:** monitor CPS, CC, QPS, request duration, 4xx/5xx, timeouts, and backend load; configure alert thresholds and scaling plans.
+- **Recovery:** new backends must already have required config, schemas, session stores, and DB connectivity before receiving production traffic.
 
-### 6.2. Tình huống thay thế một ECS khi đang có 500 session
+### 6.2. Scenario: Replacing One ECS While Serving 500 Sessions
 
-Giả sử `app-a` phục vụ 500 session; một số client đang WebSocket 10 phút, phần lớn request dưới 2 giây.
+Suppose `app-a` holds 500 sessions; a few clients run 10-minute WebSockets, while most requests take under 2 seconds.
 
-1. Thêm `app-c`, đợi health check khỏe và quan sát số request mới.
-2. Bật draining 120 giây như một **giả định thử nghiệm**; đặt application graceful shutdown phù hợp, **dài hơn khoảng rút kết nối khi hạ tầng chạy cho phép**.
-3. Đưa `app-a` ra khỏi khả năng nhận request mới.
-4. Quan sát `app-a` còn bao nhiêu connection; các WebSocket 10 phút có thể bị đóng ở 120 giây, nên client cần reconnect sang `app-b`/`app-c`.
-5. Vì session state được lưu dùng chung, request chuyển backend không làm mất đăng nhập; nếu chỉ lưu tại `app-a` thì 500 session có thể gặp lỗi dù draining hoàn tất.
-6. Khi hoàn thành, kiểm tra 5xx/timeout, tỷ lệ reconnect, kết nối bị drop và khả năng rollback.
+1. Add `app-c`, wait for healthy status, and verify new requests land on it.
+2. Enable 120-second draining as a **test assumption**; set application graceful shutdown appropriately, **longer than the drain window where infrastructure allows**.
+3. Remove `app-a` from receiving new requests.
+4. Watch remaining connections on `app-a`; 10-minute WebSockets may close at 120 seconds, so clients must reconnect to `app-b`/`app-c`.
+5. Because session state is shared, migrating backends preserves logins; if stored solely on `app-a`, 500 sessions could break even when draining finishes cleanly.
+6. Upon completion, check 5xx/timeouts, reconnect rates, dropped connections, and rollback readiness.
 
-Không nên đặt draining **900 giây** theo thói quen “càng dài càng tốt”. Chọn thời gian theo đặc điểm traffic, chính sách deploy, hiệu năng hệ thống và khả năng duy trì backend cũ.
+Do not set draining to **900 seconds** out of a "longer is always better" habit. Choose durations matching traffic profiles, deploy policies, system performance, and ability to keep old backends alive.
 
-## 7. Thực hành ALB: cấu hình, kiểm thử sticky session và draining
+## 7. Hands-On ALB Lab: Configuring and Testing Sticky Sessions and Draining
 
-### 7.1. Môi trường lab
+### 7.1. Lab Environment
 
-Chuẩn bị một ALB edition có hỗ trợ cả hai tính năng (ví dụ **Standard ALB**), một HTTPS/HTTP listener, server group loại **Server** và hai ECS `ecs-a`, `ecs-b` ở VPC cùng Region, tốt nhất khác Zone. Cả hai ECS trả về **backend ID** khác nhau trên endpoint `/backend`.
+Prepare an ALB edition supporting both features (e.g., **Standard ALB**), an HTTPS/HTTP listener, a **Server**-type server group, and two ECS instances `ecs-a` and `ecs-b` in the same Region VPC, ideally in different Zones. Both ECS instances return distinct **backend IDs** on `/backend`.
 
-Ví dụ response khi được gửi tới `ecs-a`:
+Example response from `ecs-a`:
 
 ~~~json
 {
@@ -344,19 +344,19 @@ Ví dụ response khi được gửi tới `ecs-a`:
 }
 ~~~
 
-Response mẫu từ `ecs-b` sẽ có `"backend": "ecs-b"`. Tên miền thử nghiệm `app.example.com` và các địa chỉ private chỉ minh họa; thay bằng tài nguyên lab hợp lệ, dùng HTTPS/TLS đúng chứng chỉ.
+Sample response from `ecs-b` will return `"backend": "ecs-b"`. Test domain `app.example.com` and private addresses are illustrative; substitute authorized lab resources using valid HTTPS/TLS certificates.
 
-**Quyền và chi phí:** tài khoản cần quyền RAM cho ALB, server group, listener và ECS; kiểm soát security group chỉ cho phép traffic ALB tới backend port; bảo đảm không đưa ứng dụng lab đang thử nghiệm ra public mà thiếu xác thực. ALB và ECS có thể phát sinh phí ngay cả khi không có request.
+**Permissions and cost:** the account needs RAM permissions for ALB, server groups, listeners, and ECS; restrict security groups so only ALB traffic reaches backend ports; ensure test lab apps are not exposed publicly without authentication. ALB and ECS can accrue charges even with zero requests.
 
-### 7.2. Bước 1 — Kiểm thử baseline khi không bật sticky
+### 7.2. Step 1 — Baseline Test Without Stickiness
 
-1. Đưa hai backend vào server group với trọng số bằng nhau, đợi health check **healthy**.
-2. Chưa bật session persistence; dùng một client gọi liên tiếp endpoint `/backend`, **không** truyền cookie.
-3. Ghi nhận `backend`, status code và header; với weighted round robin, request có thể được phân phối qua cả hai backend.
-4. Không lấy **thứ tự xen kẽ tuyệt đối** làm tiêu chí pass: thuật toán, keep-alive, concurrency và trạng thái backend có thể ảnh hưởng kết quả.
+1. Add both backends to the server group with equal weights and wait for **healthy**.
+2. Leave session persistence off; call `/backend` repeatedly from a client **without** sending cookies.
+3. Record `backend`, status codes, and headers; under weighted round robin, requests should distribute across both backends.
+4. Do not require **strict alternating order** as pass criteria: algorithms, keep-alive, concurrency, and backend state affect order.
 
 ~~~bash
-# Thay URL bằng tên miền lab có chứng chỉ hợp lệ.
+# Replace URL with a lab domain having a valid certificate.
 for i in 1 2 3 4 5 6 7 8; do
   curl --fail-with-body --silent --show-error \
     https://app.example.com/backend
@@ -364,26 +364,26 @@ for i in 1 2 3 4 5 6 7 8; do
 done
 ~~~
 
-### 7.3. Bước 2 — Bật cookie persistence
+### 7.3. Step 2 — Enable Cookie Persistence
 
-Trong ALB Console:
+In the ALB Console:
 
-1. Chọn Region và đúng server group.
+1. Select Region and exact server group.
 2. **Edit Server Group → Session Persistence → Enable**.
-3. Chọn **Insert Cookie**; đặt timeout thử nghiệm, ví dụ **120 giây**.
-4. Lưu và kiểm tra các request sau khi cấu hình. Nếu muốn **Rewrite Cookie**, phải để ứng dụng phát hành cookie thích hợp và khai báo tên đúng ở ALB.
-5. Không tắt cross-zone load balancing trong tình huống cần dùng persistence.
+3. Pick **Insert Cookie**; set a test timeout, e.g., **120 seconds**.
+4. Save and test subsequent requests. For **Rewrite Cookie**, the app must emit the cookie and its exact name must be declared in ALB.
+5. Do not disable cross-zone load balancing when persistence is required.
 
-Dùng một **cookie jar** cho **cùng một client**:
+Use a **cookie jar** representing **one client**:
 
 ~~~bash
-# Ghi cookie ALB phát hành từ response đầu tiên.
+# Save the ALB-issued cookie from the first response.
 curl --fail-with-body --silent --show-error \
   --dump-header headers.txt \
   --cookie-jar sticky.cookies \
   https://app.example.com/backend
 
-# Gửi lại cookie đã lưu và cập nhật jar theo response.
+# Resend saved cookie and update jar from responses.
 for i in 1 2 3 4 5; do
   curl --fail-with-body --silent --show-error \
     --cookie sticky.cookies --cookie-jar sticky.cookies \
@@ -391,155 +391,155 @@ for i in 1 2 3 4 5; do
   printf '\n'
 done
 
-# Xem Set-Cookie trong response, chú ý không đăng cookie thật lên công khai.
+# Inspect Set-Cookie in response; avoid posting real cookies publicly.
 grep -i '^set-cookie:' headers.txt
 ~~~
 
-**Kết quả mong đợi:** trong lúc hai backend khỏe và cookie chưa hết hạn, các request dùng cùng cookie jar có xu hướng trả cùng `backend`. Hãy kiểm tra lại trên trình duyệt thật nếu ứng dụng dùng CORS, SameSite hoặc nhiều domain. Cookie `SERVERID` là thông tin hỗ trợ điều phối, **không** phải chứng chỉ xác thực người dùng; đừng dùng nó làm căn cứ cấp quyền ứng dụng.
+**Expected result:** while both backends stay healthy and the cookie has not expired, requests sharing the cookie jar tend to return the same `backend`. Retest in a real browser if the app relies on CORS, `SameSite`, or multiple domains. `SERVERID` is a routing hint, **not** a user authentication credential; never rely on it for authorization.
 
-### 7.4. Bước 3 — Kiểm thử draining với request chậm
+### 7.4. Step 3 — Test Draining with Slow Requests
 
-Giả sử ứng dụng có endpoint `/slow?seconds=20` giữ request trong khoảng 20 giây và sau đó trả backend ID. Chỉ tạo endpoint này trong **lab** hoặc môi trường tải kiểm soát; không mở một API tùy ý giữ request dài cho người dùng Internet công cộng.
+Suppose the app exposes `/slow?seconds=20`, holding the request for ~20 seconds before returning the backend ID. Create such an endpoint only in a **lab** or controlled load environment; never expose an arbitrary slow-request endpoint publicly on the Internet.
 
-1. Trong server group, bật **Connection Draining** và đặt **60 giây** để thử (timeout listener phải phù hợp).
-2. Gọi endpoint chậm từ một terminal và ghi lại thời điểm bắt đầu.
-3. Trong khi request còn chạy, **remove `ecs-a`** hoặc thực hiện thao tác đưa nó khỏi nhóm đích theo quy trình sản phẩm. Đảm bảo request đang kiểm tra **thực sự được `ecs-a` xử lý**; nếu không, phép thử không chứng minh draining của `ecs-a`.
-4. Gửi request `/backend` mới; kỳ vọng đi tới `ecs-b` khi `ecs-a` đã ngừng nhận tải mới.
-5. Quan sát response request chậm có được trả trước khi hết timeout 60 giây không; kiểm tra CloudMonitor/ALB log và ứng dụng.
-6. Lặp lại với thời gian xử lý dài hơn timeout để quan sát phản hồi lỗi/ngắt kết nối theo thiết kế; chỉ chạy trong lab an toàn.
+1. On the server group, enable **Connection Draining** set to **60 seconds** for testing (ensure listener timeout is compatible).
+2. Call the slow endpoint from one terminal and record the start timestamp.
+3. While the request is still running, **remove `ecs-a`** or initiate backend removal per product workflow. Confirm the slow request under test **actually landed on `ecs-a`**; otherwise the test does not verify draining on `ecs-a`.
+4. Send new `/backend` requests; expect them to hit `ecs-b` once `ecs-a` stops taking new load.
+5. Verify whether the slow request finishes before the 60-second timeout; inspect CloudMonitor/ALB logs and app logs.
+6. Repeat with a duration longer than the timeout to observe expected disconnect/error behavior; run safely in lab only.
 
 ~~~bash
-# Thử request lâu. Không đặt --max-time thấp hơn thời gian app cần.
+# Test slow request. Do not set --max-time lower than app execution time.
 time curl --silent --show-error --max-time 40 \
   https://app.example.com/slow?seconds=20
 ~~~
 
-**Không** giải phóng ECS hoặc kill tiến trình ngay lúc bắt đầu draining, vì điều đó có thể cắt request dù ALB vẫn có thời gian giữ kết nối. Khi test WebSocket, thêm kịch bản reconnect và ngắt kết nối có kiểm soát.
+**Do not** release the ECS or kill the process the instant draining starts, as doing so cuts the request even while ALB preserves the connection window. When testing WebSockets, add controlled reconnect and disconnect scenarios.
 
-### 7.5. Bước 4 — Kiểm thử NLB/CLB theo mục tiêu phù hợp
+### 7.5. Step 4 — Test NLB/CLB Appropriately
 
-Nếu dịch vụ là TCP/UDP thay vì HTTP:
+If the service is TCP/UDP rather than HTTP:
 
-- Tạo NLB server group có hai backend, chọn thuật toán `Source IP Hashing` và kiểm tra các client với **source IP khác nhau**, bao gồm client cùng NAT để thấy khả năng lệch tải.
-- Bật connection draining của NLB, đặt timeout thử nghiệm rồi gỡ một backend trong lúc có kết nối TCP đang mở; quan sát thời gian đóng và retry.
-- Với CLB HTTP/HTTPS, thực hiện kiểm thử `SERVERID`/cookie tương tự ALB; với CLB TCP/UDP, phân tích source-IP stickiness.
+- Create an NLB server group with two backends, choose `Source IP Hashing`, and test clients from **different source IPs**, including clients sharing a NAT to observe skew.
+- Enable NLB connection draining, set a test timeout, and remove a backend while TCP connections remain open; observe close timing and retries.
+- For CLB HTTP/HTTPS, run `SERVERID`/cookie tests similar to ALB; for CLB TCP/UDP, verify source-IP stickiness.
 
-Đừng dùng `curl --cookie` để kiểm chứng affinity của một listener TCP thuần; công cụ và phép thử phải tương ứng **tầng giao thức**.
+Never use `curl --cookie` to test affinity on a raw TCP listener; tools and tests must match the **protocol layer**.
 
-### 7.6. Bước 5 — Thu dọn
+### 7.6. Step 5 — Cleanup
 
-Sau lab, xác minh không có khách hàng hoặc DNS production phụ thuộc vào ALB. Xem dependency của backend/server group/listener, xóa tài nguyên thử theo quy trình được phép và kiểm tra hóa đơn, cảnh báo và access log. Không xóa ngay Redis, database, ECS hoặc những tài nguyên chung đang được ứng dụng khác dùng.
+After the lab, verify no customers or production DNS depend on the test ALB. Check dependencies across backends/server groups/listeners, delete test resources via authorized workflows, and review bills, alerts, and access logs. Never delete shared Redis, databases, ECS, or common resources used by other apps.
 
-## 8. Giám sát giới hạn và lập kế hoạch tải
+## 8. Monitoring Limits and Load Planning
 
-### 8.1. Những metric nên đặt lên dashboard
+### 8.1. Metrics to Put on Dashboards
 
-| Nhóm | Metric/quan sát gợi ý | Điều muốn phát hiện |
+| Group | Suggested metrics / observations | What to detect |
 | --- | --- | --- |
-| **Connection rate** | New connections/s (ví dụ NLB `InstanceNewConnection`) | Spike khi client retry, reconnect, DDoS, TLS handshake tạo tải. |
-| **Concurrent connections** | ALB `LoadBalancerMaxConnection`, NLB `InstanceMaxConnection` | Tải các connection sống lâu, so với giới hạn và năng lực backend. |
-| **Active/drop connections** | NLB `InstanceActiveConnection`, `InstanceDropConnection` | Socket đang mở và kết nối bị rơi bất thường. |
-| **Requests và errors** | QPS, HTTP 4xx/5xx, backend response time | Ứng dụng nghẽn hoặc lỗi sau thay đổi cấu hình/rollout. |
-| **Backend health** | Healthy/unhealthy host count, health-check failures | Backend chưa sẵn sàng hoặc mất tính đa Zone. |
-| **Sticky behavior** | Phân bố request theo backend ID, session migration/relogin | Độ lệch tải do persistence, session store lỗi hoặc cookie không được gửi. |
-| **Draining** | Active/in-flight requests trên backend cũ, socket resets và deploy duration | Backend bị kill sớm, timeout quá ngắn hoặc long-lived connection kéo dài. |
-| **Capacity bottleneck** | CPU, memory, FD, app queue, DB pool waits, Redis errors | Nút thắt ở ECS/ACK/RDS trước khi đạt thông số load balancer. |
-| **Cost** | LCU, processed bytes, EIP/public bandwidth, SLS log volume | Mức sử dụng khiến phí tăng và cấu hình vượt nhu cầu. |
+| **Connection rate** | New connections/s (e.g., NLB `InstanceNewConnection`) | Spikes from client retries, reconnects, DDoS, TLS handshake bursts. |
+| **Concurrent connections** | ALB `LoadBalancerMaxConnection`, NLB `InstanceMaxConnection` | Long-lived connection load vs. limits and backend capacity. |
+| **Active/drop connections** | NLB `InstanceActiveConnection`, `InstanceDropConnection` | Open sockets and abnormal dropped connections. |
+| **Requests and errors** | QPS, HTTP 4xx/5xx, backend response time | App bottlenecks or errors after config changes/rollouts. |
+| **Backend health** | Healthy/unhealthy host count, health-check failures | Unready backends or loss of multi-Zone redundancy. |
+| **Sticky behavior** | Request split by backend ID, session migrations/relogins | Skew from persistence, failing session store, or dropped cookies. |
+| **Draining** | Active/in-flight requests on retiring backends, socket resets, deploy duration | Premature process kills, short timeouts, or lingering long-lived connections. |
+| **Capacity bottlenecks** | CPU, memory, FD, app queues, DB pool waits, Redis errors | ECS/ACK/RDS bottlenecks reached prior to LB limits. |
+| **Cost** | LCU, processed bytes, EIP/public bandwidth, SLS log volume | Cost-driving usage and over-provisioned setups. |
 
-NLB CloudMonitor có namespace **`acs_nlb`**; metric và chiều dimension (instance, listener, VIP/Zone) được tài liệu nêu cụ thể. Với ALB, dùng danh sách metric của ALB CloudMonitor đang áp dụng cho edition/instance. Khi dùng log access qua **Simple Log Service (SLS)**, tính cả chi phí lưu trữ, truy vấn và retention.
+NLB CloudMonitor uses namespace **`acs_nlb`**; metrics and dimensions (instance, listener, VIP/Zone) are detailed in docs. For ALB, use the ALB CloudMonitor metrics applicable to your edition/instance. When shipping access logs to **Simple Log Service (SLS)**, include storage, query, and retention costs.
 
-### 8.2. Xây dựng tải thử có căn cứ
+### 8.2. Designing Grounded Load Tests
 
-Không chạy tải áp lực trên production hoặc tài nguyên không được phép. Thực hiện trong một môi trường lab đủ cách ly, tăng dần tải và ghi lại các biểu đồ:
+Never run stress loads against production or unauthorized resources. In a properly isolated lab environment, ramp load incrementally and record graphs:
 
-1. **Baseline:** 1–10 client, request ngắn, kiểm tra status/route.
-2. **Sticky load:** cùng cookie jar liên tục; so backend distribution khi thêm máy mới hoặc đổi trọng số.
-3. **Keep-alive/HTTP2:** cùng QPS nhưng tái sử dụng kết nối để đo CPS và CC.
-4. **Connection churn:** tạo/đóng kết nối liên tục để đánh giá CPS, TLS CPU và port churn.
-5. **Long-lived connections:** WebSocket/gRPC/TCP, đánh giá concurrent connections, idle timeout và draining.
-6. **Failure and rollout:** backend unhealthy, remove backend, deploy ACK/ECS; quan sát error/reconnect, DB pool, connection resets.
-7. **Cost:** xem mức tăng LCU, băng thông và lưu log khi nâng tải.
+1. **Baseline:** 1–10 clients, short requests, verify status/routing.
+2. **Sticky load:** continuous runs sharing a cookie jar; compare backend skew when adding hosts or changing weights.
+3. **Keep-alive/HTTP2:** identical QPS with connection reuse to measure CPS vs. CC.
+4. **Connection churn:** rapidly opening/closing connections to evaluate CPS, TLS CPU, and port churn.
+5. **Long-lived connections:** WebSocket/gRPC/TCP, evaluating concurrent connections, idle timeouts, and draining.
+6. **Failure and rollout:** unhealthy backends, backend removal, ACK/ECS deploys; observe errors/reconnects, DB pools, and connection resets.
+7. **Cost:** monitor LCU, bandwidth, and log growth as load increases.
 
-Một bảng kết quả tối thiểu nên gồm:
+A minimal results table should include:
 
-| Thời điểm thử | QPS/RPS | CPS | CC | HTTP 5xx/drop | p95 latency | Healthy backends | Ghi chú |
+| Test phase | QPS/RPS | CPS | CC | HTTP 5xx/drops | p95 latency | Healthy backends | Notes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| Baseline | Đo | Đo | Đo | Đo | Đo | Đo | Persistence off |
-| Persistence on | Đo | Đo | Đo | Đo | Đo | Đo | Cookie 120s |
-| Add backend | Đo | Đo | Đo | Đo | Đo | Đo | Quan sát tải lệch |
-| Draining | Đo | Đo | Đo | Đo | Đo | Đo | Rút backend chậm |
-| Long-lived | Đo | Đo | Đo | Đo | Đo | Đo | WebSocket/TCP |
+| Baseline | Measure | Measure | Measure | Measure | Measure | Measure | Persistence off |
+| Persistence on | Measure | Measure | Measure | Measure | Measure | Measure | Cookie 120s |
+| Add backend | Measure | Measure | Measure | Measure | Measure | Measure | Observe load skew |
+| Draining | Measure | Measure | Measure | Measure | Measure | Measure | Slow backend removal |
+| Long-lived | Measure | Measure | Measure | Measure | Measure | Measure | WebSocket/TCP |
 
-Các ô “Đo” cần thay bằng số liệu thực tế thu được; tài liệu không tự đặt con số giả làm kết quả benchmark.
+Replace "Measure" cells with real observed numbers; this document intentionally avoids fabricating benchmark numbers.
 
-## 9. Khắc phục sự cố theo triệu chứng
+## 9. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common causes | How to check |
 | --- | --- | --- |
-| Cùng người dùng lúc vào `ecs-a`, lúc vào `ecs-b` | Persistence chưa bật, cookie bị bỏ, hết hạn, ALB edition không hỗ trợ, backend lỗi | Xem server group, cookie `SERVERID`/`SERVERCORSID`, health, CORS và domain |
-| Browser giữ login được, curl cứ đổi backend | Curl mặc định không lưu và gửi lại cookie | Dùng `--cookie-jar` và `--cookie`, kiểm tra header |
-| CLB HTTP 4xx/302 làm sticky có vẻ thất bại | Cookie insertion/redirect có hành vi đặc biệt | Xem response status, header và SERVERID; thử endpoint 200 và đối chiếu tài liệu CLB |
-| Lưu lượng bị dồn vào một ECS | Cookie timeout dài, source IP hash gom client sau NAT, trọng số sai | Xem phân bố request theo backend, top source IP và session persistence |
-| Sau khi gỡ backend, request đang chạy bị 502/reset | Draining không bật, timeout quá ngắn, ứng dụng đã dừng trước khi drain | So draining setting với app shutdown, listener timeout, thời điểm terminate |
-| NLB tắt draining nhưng connection chưa ngắt sau remove | Theo mô hình NLB, connection cũ có thể sống đến khi client đóng/session expire | Nếu cần thời hạn chấm dứt rõ, bật draining và chọn timeout |
-| WebSocket bị ngắt theo chu kỳ khi deploy | Draining timeout ngắn hơn tuổi kết nối, client không reconnect | Kiểm tra close code và log, bổ sung reconnect/resume |
-| Client gặp lỗi sau thời gian không hoạt động | ALB/NLB idle timeout, backend keep-alive timeout hoặc firewall timeouts | Xem timeout cả client–LB và LB–backend, log idle |
-| Có QPS thấp nhưng hàng trăm nghìn CC | TCP/WebSocket giữ lâu hoặc idle connections lớn | Xem active/inactive CC, socket age, keep-alive, timeout |
-| CPS tăng cao sau rollout | Retry storm, health check chập chờn, không tái sử dụng kết nối | Đo new connection, TLS handshake, client retry/backoff |
-| ALB có lỗi port allocation tới một backend | Hạn mức connection từ một Zone tới backend/IP trên upgraded ALB bị chạm | Đối chiếu quota 250.000/Zone/backend IP, thêm backend/IP, kiểm tra vSwitch IP reserve |
-| Số liệu LCU tăng nhưng client count ít | Persistent connections lớn, chuyển nhiều dữ liệu hoặc rule evaluations | Phân tích ba/bốn chiều billing, không chỉ đếm người dùng |
-| Sau cập nhật DNS vẫn đến endpoint cũ | DNS TTL, recursive cache hoặc TCP connection cũ vẫn mở | Kiểm tra `dig`, cache, client DNS và connection hiện tại; phân biệt DNS cutover với backend draining |
+| Same user hits `ecs-a` then `ecs-b` | Persistence off, cookie dropped, expired, unsupported ALB edition, backend unhealthy | Check server group, `SERVERID`/`SERVERCORSID` cookies, health, CORS, and domain |
+| Browser stays logged in while `curl` hops backends | `curl` does not store/send cookies by default | Use `--cookie-jar` and `--cookie`, inspect headers |
+| CLB HTTP 4xx/302 makes stickiness seem broken | Special cookie insertion/redirect behavior | Check response status, headers, and `SERVERID`; test a 200 endpoint and check CLB docs |
+| Traffic piles onto one ECS | Long cookie timeout, source IP hash grouping NAT users, wrong weights | Inspect per-backend request counts, top source IPs, and session persistence |
+| After removing backend, in-flight requests get 502/reset | Draining off, timeout too short, app killed before drain completed | Compare drain settings against app shutdown, listener timeouts, and kill timestamp |
+| NLB draining off yet connections stay alive after removal | Per NLB behavior, old connections live until client closes or session expires | Enable draining with a chosen timeout if a strict cutoff deadline is required |
+| WebSockets drop periodically on deploys | Draining timeout shorter than connection age, client lacks reconnect | Check close codes and logs; add reconnect/resume |
+| Clients error after idle periods | ALB/NLB idle timeout, backend keep-alive timeout, or firewall timeouts | Check client–LB and LB–backend timeouts and idle logs |
+| Low QPS yet hundreds of thousands of CC | Long-lived TCP/WebSockets or large idle connection pools | Inspect active/inactive CC, socket ages, keep-alive, timeouts |
+| CPS spikes after rollout | Retry storms, flapping health checks, disabled connection reuse | Measure new connections, TLS handshakes, client retry/backoff |
+| ALB hits port allocation errors to one backend | Upgraded ALB single-Zone per-backend/IP connection limit reached | Check 250,000/Zone/backend IP quota, add backends/IPs, verify vSwitch IP reserve |
+| LCU metrics rise despite low client count | High persistent connections, heavy data transfer, or rule evaluations | Break down the 3–4 billing dimensions instead of counting users alone |
+| After DNS update, traffic still reaches old endpoint | DNS TTL, recursive caches, or open old TCP connections | Check `dig`, caches, client DNS, and active connections; separate DNS cutover from backend draining |
 
-**Trình tự điều tra:** xác nhận DNS/listener → kiểm tra server group/persistence → xem health và trạng thái backend → kiểm tra cookie/hash/connection → đối chiếu timeout/draining → quan sát CloudMonitor và access log → kiểm tra app/DB pool. Tránh mở toàn quyền mạng hoặc thay toàn bộ thuật toán cân bằng tải khi chưa xác định lỗi ở lớp nào.
+**Investigation order:** confirm DNS/listeners → check server groups/persistence → check backend health and status → check cookies/hashes/connections → align timeouts/draining → inspect CloudMonitor and access logs → inspect app/DB pools. Avoid opening all network ports or swapping scheduling algorithms wholesale before isolating the failing layer.
 
-## 10. Bài tập tổng hợp và tiêu chí đánh giá
+## 10. Comprehensive Exercise and Assessment Criteria
 
-**Bối cảnh:** nền tảng đào tạo trực tuyến chạy sau một ALB Standard trên Alibaba Cloud. Hai ECS `app-a` (Zone A), `app-b` (Zone B) xử lý HTTPS, mỗi ECS còn lưu một phần session trong bộ nhớ. Hệ thống muốn tăng lên bốn ECS. Bài học livestream sử dụng WebSocket, giao dịch đăng ký khóa học có request kéo dài đến 35 giây. Trong đợt deploy trước, người học bị đăng xuất và đôi khi nhận 502.
+**Context:** an online training platform sits behind a Standard ALB on Alibaba Cloud. Two ECS instances `app-a` (Zone A) and `app-b` (Zone B) serve HTTPS, while each ECS still holds some session state in memory. The team wants to scale to four ECS instances. Live classes use WebSockets, and course enrollment requests can take up to 35 seconds. During the previous deploy, learners were logged out and occasionally saw 502 errors.
 
-### Yêu cầu
+### Requirements
 
-1. Vẽ sơ đồ DNS → ALB listener → server group → hai/ bốn ECS → kho session dùng chung; ghi rõ các thành phần ở tầng nào.
-2. Phân biệt ứng dụng nên để **persistence on/off** trong giai đoạn chuyển đổi. Đề xuất thời gian cookie thử nghiệm, giải thích vì sao thời gian này **không bằng** thời hạn xác thực `SESSION_ID`.
-3. Lập kế hoạch đưa state từ RAM của từng ECS sang Redis/database có HA; đề xuất phép thử khi một ECS bị kill giữa phiên.
-4. Chọn **draining timeout** tương ứng request 35 giây, listener request timeout và các WebSocket lâu hơn; mô tả điều kiện cần có ở client để WebSocket phục hồi sau khi bị đóng.
-5. Mô tả rolling update: thêm backend mới, đợi healthy, rút backend cũ, giữ graceful shutdown và theo dõi metrics.
-6. Định nghĩa dashboard tối thiểu gồm **QPS, CPS, CC, p95, HTTP 5xx, reconnect WebSocket, số backend healthy, CPU và DB pool wait**.
-7. Một bài kiểm thử có 800 new connections/s, mỗi kết nối sống trung bình 90 giây. Dùng công thức ước tính CC trong điều kiện ổn định; giải thích vì sao con số không bằng số request HTTP đang chạy nếu keep-alive.
-8. Đội phát triển đề nghị dùng NLB Source IP Hashing để thay cookie, trong khi người dùng chủ yếu đi qua proxy của trường học. Chỉ ra tác động lên phân phối tải và lý do cần hoặc không cần sticky.
-9. Sau khi tăng số ECS, traffic vẫn chủ yếu dồn vào backend cũ. Kiểm tra các khả năng từ session cookie, source-IP hash, thuật toán và trọng số trước khi tăng thêm ECS.
+1. Diagram DNS → ALB listener → server group → two/four ECS → shared session store, labeling each component's layer.
+2. Explain whether the app should keep **persistence on/off** during the migration phase. Propose a test cookie timeout and explain why it **differs** from `SESSION_ID` auth expiration.
+3. Plan moving session state out of per-ECS RAM into HA Redis/database; design a test where one ECS is killed mid-session.
+4. Pick a **draining timeout** suited for 35-second requests, listener request timeouts, and longer WebSockets; describe what clients need to recover after WebSocket closure.
+5. Outline a rolling update: add new backends, wait for healthy, drain old backends, maintain graceful shutdown, and monitor metrics.
+6. Define a minimal dashboard covering **QPS, CPS, CC, p95, HTTP 5xx, WebSocket reconnects, healthy backend count, CPU, and DB pool waits**.
+7. A load test generates 800 new connections/s with an average connection lifetime of 90 seconds. Estimate steady-state CC; explain why this differs from active HTTP request count under keep-alive.
+8. Developers propose replacing cookies with NLB Source IP Hashing while learners primarily connect through campus proxies. Highlight the load distribution impact and why stickiness is or isn't needed.
+9. After adding ECS instances, traffic still concentrates on old backends. List checks across session cookies, source-IP hashing, scheduling algorithms, and weights before provisioning even more ECS.
 
-**Gợi ý kết quả cho câu 7:** \(800 \times 90 = 72{,}000\) concurrent connections **ước tính** trong điều kiện ổn định; phải so với số đo thực tế của load balancer và backend.
+**Hint for item 7:** \(800 \times 90 = 72{,}000\) **estimated** concurrent connections in steady state; validate against actual load balancer and backend measurements.
 
-### Tiêu chí đạt
+### Pass Criteria
 
-| Nhóm | Dấu hiệu đạt |
+| Category | Evidence of mastery |
 | --- | --- |
-| **Hiểu persistence** | Không nhầm cookie ALB với cookie đăng nhập; nêu được giới hạn khi backend không khỏe |
-| **Hiểu draining** | Có phân biệt backend rút request mới, tiếp tục request đang chạy và graceful shutdown |
-| **Hiểu capacity** | Phân biệt được QPS, CPS, CC, idle timeout, quota và LCU tính phí |
-| **Kiến trúc** | Đã tính session store dùng chung, multi-zone, health check và khả năng rollback |
-| **Kiểm chứng** | Có test với cookie jar, request chậm, WebSocket, backend removal và dashboard tải |
-| **An toàn/vận hành** | Có kiểm soát quyền RAM, SG, phí và không đưa lab load test lên production trái phép |
+| **Persistence** | Distinguishes ALB cookies from login cookies; states limits when backends fail |
+| **Draining** | Separates stopping new requests, completing in-flight work, and graceful shutdown |
+| **Capacity** | Distinguishes QPS, CPS, CC, idle timeouts, technical quotas, and billing LCUs |
+| **Architecture** | Accounts for shared session store, multi-zone, health checks, and rollback |
+| **Verification** | Tests with cookie jars, slow requests, WebSockets, backend removal, and load dashboards |
+| **Safety/Operations** | Controls RAM permissions, SGs, costs, and never runs unauthorized load tests in production |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Bật sticky session có bảo đảm ứng dụng không mất session khi ECS chết không? Vì sao?
-2. Trong ALB, insert cookie và rewrite cookie khác nhau thế nào?
-3. Tại sao dùng Source IP Hashing trên NLB có thể gây lệch tải khi người dùng chung một proxy?
-4. Connection draining có cho phép một WebSocket tồn tại vô hạn sau khi backend bị rút không?
-5. Nếu backend bị kill sau 5 giây nhưng ALB có draining timeout 60 giây, request 20 giây có chắc thành công không?
-6. 10.000 request/s tương đương 10.000 new TCP connections/s không? Khi nào khác?
-7. LCU billing có phải quota cứng của số connection load balancer không?
-8. Cần quan sát những metric nào khi client gặp lỗi `connection reset` trong lúc deploy?
-9. Sửa DNS CNAME có tự chuyển các TCP connection đang mở sang backend mới không?
+1. Does enabling sticky sessions guarantee the app never loses sessions if an ECS dies? Why or why not?
+2. On ALB, how do insert cookie and rewrite cookie differ?
+3. Why can NLB Source IP Hashing cause load skew when users share a proxy?
+4. Does connection draining let a WebSocket stay alive indefinitely after removing a backend?
+5. If a backend process is killed after 5 seconds while ALB has a 60-second draining timeout, will a 20-second request finish?
+6. Does 10,000 requests/s equal 10,000 new TCP connections/s? When do they diverge?
+7. Is LCU billing a hard technical quota on load balancer connections?
+8. Which metrics should be checked if clients report `connection reset` during deployments?
+9. Does updating a DNS CNAME automatically migrate open TCP connections to a new backend?
 
-**Định hướng đáp án:** (1) Không, phải có session state dùng chung/failover; (2) ALB tự phát cookie so với backend phát cookie để ALB viết lại; (3) nhiều user có chung source IP; (4) không, bị giới hạn theo timeout; (5) không, ứng dụng đã dừng; (6) không, keep-alive/HTTP2 làm nhiều request dùng chung connection; (7) không; (8) draining, backend termination, resets, active connections, timeouts, 5xx và health; (9) không.
+**Answer key guidance:** (1) No, a shared/HA session store is required; (2) ALB generates its own cookie vs. backend issues cookie for ALB to rewrite; (3) many users share one source IP; (4) no, bounded by timeout; (5) no, the app process already exited; (6) no, keep-alive/HTTP2 multiplexes requests onto shared connections; (7) no; (8) draining, backend termination, resets, active connections, timeouts, 5xx, and health; (9) no.
 
-## 11. Ghi nhớ và tài liệu chính thức
+## 11. Takeaways and Official Documentation
 
-**Session persistence quyết định xu hướng cùng client đến cùng backend; connection draining giảm rủi ro cắt công việc khi backend rút; connection limits yêu cầu đo đồng thời nhiều chiều: CPS, CC, QPS, băng thông và năng lực backend.** Một kiến trúc cân bằng tải tốt còn cần session store HA, health check, graceful shutdown, theo dõi CloudMonitor/SLS, cấu hình DNS chính xác và quy trình triển khai có rollback.
+**Session persistence governs affinity for returning clients to the same backend; connection draining reduces dropped in-flight work during backend removal; connection limits require tracking multiple dimensions at once: CPS, CC, QPS, bandwidth, and backend capacity.** A solid load-balancing design also requires HA session stores, health checks, graceful shutdown, CloudMonitor/SLS observability, accurate DNS, and rollback-ready deployment workflows.
 
-### Tài liệu Alibaba Cloud tham khảo
+### Alibaba Cloud Reference Documentation
 
 - [ALB — Configure session persistence](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-session-persistence-1)
 - [ALB — Create and manage server groups (persistence, draining, ranges)](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-a-server-group)

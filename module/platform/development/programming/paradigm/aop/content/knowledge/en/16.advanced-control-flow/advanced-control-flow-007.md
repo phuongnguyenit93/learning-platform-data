@@ -1,10 +1,10 @@
-# Luồng bất đồng bộ, callback và giới hạn suy diễn quan hệ gọi trong AOP
+# Asynchronous Flows, Callbacks, and Limits of Inferring Call Relationships in AOP
 
-> **Mục tiêu học tập:** Hiểu điểm khác nhau giữa lời gọi đồng bộ, tác vụ bất đồng bộ, callback, continuation và luồng điều khiển động trong Aspect-Oriented Programming (AOP). Phân biệt **đăng ký callback** với **thực thi callback**, **method trả Future** với **công việc hoàn tất**, **quan hệ call-stack** với **quan hệ nhân quả logic**. Nhận ra giới hạn của pointcut dựa trên control flow khi chuyển thread; biết dùng metadata tương quan tường minh, dọn context, xử lý lỗi và kiểm thử. Bài nói về các khái niệm Aspect cơ bản/nâng cao nói chung, không gắn với một framework AOP cụ thể. Hai chương trình Java 17 độc lập có lệnh chạy và đầu ra xác định.
+> **Learning Objectives:** Understand the differences among synchronous calls, asynchronous tasks, callbacks, continuations, and dynamic control flow in Aspect-Oriented Programming (AOP). Distinguish **callback registration** from **callback execution**, **a method returning a Future** from **task completion**, and **call-stack relationships** from **logical causal relationships**. Recognize the limits of control-flow pointcuts when hopping threads; know how to use explicit correlation metadata, clean up context, handle errors, and write tests. This article discusses general basic/advanced Aspect concepts, not tied to a specific AOP framework. Two standalone Java 17 programs include run commands and deterministic output.
 
-## 1. Vì sao bất đồng bộ thay đổi cách hiểu “ai gọi ai”?
+## 1. Why Does Asynchronous Execution Change How We Interpret "Who Calls Whom"?
 
-Trong một call stack đồng bộ, khi A gọi B, có thể quan sát:
+In a synchronous call stack, when A calls B, we can observe:
 
 ~~~text
 A enters
@@ -13,7 +13,7 @@ A enters
 A returns
 ~~~
 
-Trong mô hình bất đồng bộ:
+In an asynchronous model:
 
 ~~~text
 Thread T1:
@@ -29,34 +29,34 @@ Some callback:
     observes completion
 ~~~
 
-B vẫn có thể thuộc cùng yêu cầu logic với A, nhưng lúc B thực thi, **stack frame của A có thể đã biến mất**. Việc A đã gửi task không chứng minh B đang chạy dưới dynamic call stack của A.
+B may still belong to the same logical request as A, yet when B executes, **A's stack frame may have already vanished**. The fact that A submitted the task does not prove B is running beneath A's dynamic call stack.
 
-Vì vậy phải tách ba câu hỏi: **ai lập lịch công việc**, **ai đang thực thi trên thread hiện tại**, và **quan hệ logic/nhân quả giữa hai bước được biểu diễn ra sao**.
+Therefore, separate three questions: **who schedules the work**, **who is currently executing on the present thread**, and **how the logical/causal relationship between the two steps is represented**.
 
-## 2. Các khái niệm AOP nền tảng
+## 2. Foundational AOP Concepts
 
-**Join point** là một loại điểm/sự kiện trong mô hình thực thi mà công cụ có thể nhận diện. **Pointcut** là điều kiện chọn điểm. **Advice** là hành vi bổ sung tại điểm được chọn. **Weaving hoặc interception** là cơ chế kết hợp advice với chương trình.
+A **join point** is a kind of point/event in the execution model that the tool can recognize. A **pointcut** is a condition selecting points. **Advice** is additional behavior at selected points. **Weaving or interception** is the mechanism combining advice with the program.
 
-Một số mô hình có pointcut dựa trên **dynamic control flow**: chọn những join point nằm trong phạm vi hoạt động động của một join point khác. Điều đó không tự đồng nghĩa logical flow qua nhiều thread.
+Some models have pointcuts based on **dynamic control flow**: selecting join points lying within the active dynamic scope of another join point. That does not automatically equate to logical flow across multiple threads.
 
-Không phải mọi công cụ AOP đều hỗ trợ callback registration, callback execution, task submission, constructor, field access hoặc method call với cùng độ bao phủ. Phải kiểm tra **join point model** và **runtime path** trước khi kết luận một event có thể được advice quan sát.
+Not every AOP tool supports callback registration, callback execution, task submission, constructors, field accesses, or method calls with the same coverage. Verify the **join point model** and **runtime path** before concluding an event can be observed by advice.
 
-## 3. Bốn loại quan hệ cần phân biệt
+## 3. Four Types of Relationships to Distinguish
 
-| Quan hệ | Ý nghĩa | Ví dụ |
+| Relationship | Meaning | Example |
 |---|---|---|
-| **Synchronous call** | Lời gọi trong call stack hiện tại | handle gọi validate |
-| **Submission** | Đưa công việc vào hệ lập lịch | executor.submit |
-| **Completion dependency** | Stage sau phụ thuộc sự hoàn tất của stage trước | thenApply sau supplyAsync |
-| **Logical correlation** | Hai hoạt động được gắn cùng ngữ cảnh yêu cầu | cùng traceId |
+| **Synchronous call** | Call on the current call stack | handle calls validate |
+| **Submission** | Handing work off to a scheduler | executor.submit |
+| **Completion dependency** | Later stage depends on completion of earlier stage | thenApply after supplyAsync |
+| **Logical correlation** | Two operations tagged with the same request context | same traceId |
 
-Cùng traceId **không chứng minh** hai hoạt động có quan hệ caller/callee trực tiếp. Completion dependency **không chứng minh** callback cùng stack với method đăng ký nó.
+Sharing a traceId **does not prove** two operations have a direct caller/callee relationship. A completion dependency **does not prove** the callback shares a stack with the method that registered it.
 
-Một sơ đồ AOP đúng cần xác định **mỗi loại quan hệ dựa trên dữ kiện nào**, không gộp tất cả thành “flow”.
+A proper AOP diagram must identify **which evidence backs each kind of relationship**, rather than collapsing everything into "flow."
 
-## 4. Đồng bộ: phạm vi cflow còn trên stack
+## 4. Synchronous: `cflow` Scope Remains on the Stack
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 process()
@@ -66,36 +66,36 @@ process()
 process() returns
 ~~~
 
-Nếu công cụ AOP có control-flow pointcut, các join point của validate, check hoặc load có thể được chọn theo phạm vi process **khi process đang hoạt động**, theo chính xác định nghĩa của công cụ.
+If the AOP tool has control-flow pointcuts, join points for validate, check, or load can be selected under process's scope **while process is active**, strictly per the tool's definition.
 
-Các lưu ý:
+Notes:
 
-- Pointcut theo control flow là điều kiện **động**, không chỉ nhìn biểu đồ gọi tĩnh.
-- Các nhánh không được thực thi không tạo join point runtime tương ứng.
-- Recursive/nested calls có nhiều invocation của cùng method.
-- Một around advice phía ngoài có thể short-circuit khiến điểm phía trong không xuất hiện.
-- Một số mô hình phân biệt tính cả điểm mở đầu control flow với chỉ tính các điểm phía dưới, thường bằng các biểu thức như cflow/cflowbelow.
+- A control-flow pointcut is a **dynamic** condition, not just looking at a static call graph.
+- Unexecuted branches do not produce corresponding runtime join points.
+- Recursive/nested calls have multiple invocations of the same method.
+- An outer around advice can short-circuit, preventing inner points from occurring.
+- Some models distinguish including the flow-opening point from selecting only points below it, typically via expressions like cflow/cflowbelow.
 
-Tên và ngữ nghĩa các biểu thức đó **không phải API chung của mọi AOP runtime**.
+The names and semantics of such expressions **are not a universal API across every AOP runtime**.
 
-## 5. Chuyển thread: cflow không mặc nhiên đi theo task
+## 5. Thread Hop: `cflow` Does Not Inherently Follow the Task
 
-Khi A submit Runnable rồi return:
+When A submits a Runnable and then returns:
 
 ~~~text
 T1 stack: A → executor.submit(...) → return
 T2 stack: workerLoop → task.run() → work()
 ~~~
 
-Task chạy trên T2 có **call stack khác**. Một pointcut quan sát động cflow của A trên T1 không tự mở rộng sang T2 chỉ vì task đã được A tạo.
+The task running on T2 has a **different call stack**. A pointcut dynamically observing A's cflow on T1 does not automatically extend to T2 simply because the task was created by A.
 
-Một engine có thể có extension hỗ trợ ngữ cảnh bất đồng bộ, nhưng phải xem hợp đồng của extension. Nếu không, cần một **correlation/scope propagation** rõ ràng, độc lập với ngữ nghĩa call stack.
+An engine might provide an extension supporting async context, yet you must check that extension's contract. Otherwise, you need explicit **correlation/scope propagation**, independent of call-stack semantics.
 
-**Logical request lifetime có thể dài hơn lifetime của từng method invocation hoặc từng thread.**
+**Logical request lifetime can outlive the lifetime of individual method invocations or individual threads.**
 
-## 6. Method call khác method execution
+## 6. Method Call Differs from Method Execution
 
-Trong code bất đồng bộ có những sự kiện khác nhau:
+In asynchronous code, there are distinct events:
 
 ~~~text
 Caller calls executor.submit(task)
@@ -104,15 +104,15 @@ Worker later calls task.run()
 Task executes work()
 ~~~
 
-Nếu mô hình hỗ trợ cả method call và method execution, mỗi sự kiện có thể có join point riêng. Một aspect trên **method call của submit** không tự động là aspect trên **method execution của run**.
+If the model supports both method call and method execution, each event can have its own join point. An aspect on the **method call of submit** is not automatically an aspect on the **method execution of run**.
 
-Một proxy bao executor có thể quan sát việc submit nhưng không chắc quan sát code bên trong Runnable. Một cơ chế weaving method execution có thể quan sát task.run khi bytecode ấy đã được dệt, nhưng vẫn không tự suy ra request cha từ thread khác.
+A proxy wrapping an executor can observe submission without necessarily observing code inside the Runnable. A method-execution weaving mechanism can observe task.run if that bytecode was woven, yet still cannot automatically infer the parent request from another thread.
 
-Do đó **độ bao phủ can thiệp** và **gắn quan hệ nhân quả** là hai bài toán độc lập.
+Hence **interception coverage** and **assigning causal relationships** are two independent problems.
 
-## 7. Callback registration khác callback execution
+## 7. Callback Registration Differs from Callback Execution
 
-Xét:
+Consider:
 
 ~~~text
 future.thenApply(callback)   // registration
@@ -120,34 +120,34 @@ future.thenApply(callback)   // registration
 callback.apply(value)        // execution
 ~~~
 
-Registration không đồng nghĩa execution. Callback có thể chạy sau, trên thread khác, hoặc nhánh callback kiểu success có thể không chạy nếu upstream future hoàn tất exceptionally.
+Registration does not mean execution. The callback may run later, on another thread, or a success-branch callback may never run if the upstream future completes exceptionally.
 
-Khi viết advice, hỏi:
+When writing advice, ask:
 
-1. Đang chọn lời gọi API đăng ký callback?
-2. Đang chọn method execution của callback?
-3. Đang chọn event future hoàn tất?
-4. Đang chọn kết quả cuối của cả chuỗi?
+1. Am I selecting the API call that registers the callback?
+2. Am I selecting the method execution of the callback?
+3. Am I selecting the future completion event?
+4. Am I selecting the final outcome of the entire chain?
 
-Bốn event này không thể tự thay nhau. Một log “callback registered” không chứng minh callback đã chạy, càng không chứng minh nó đã thành công.
+These four events cannot substitute for one another. A "callback registered" log does not prove the callback ran, let alone that it succeeded.
 
-## 8. Callback không bảo đảm luôn có thread mới
+## 8. Callbacks Are Not Guaranteed to Always Get a New Thread
 
-Với CompletableFuture, các dependent actions dạng không Async có thể chạy trên một thread tham gia completion hoặc thực hiện dependent registration theo hợp đồng API. Những dạng Async sử dụng facility/executor được xác định.
+With CompletableFuture, non-Async dependent actions may run on a thread participating in completion or performing dependent registration per the API contract. Async variants use the designated facility/executor.
 
-Đừng suy rằng:
+Do not assume:
 
-- thenApply luôn chạy trên thread đăng ký.
-- thenApplyAsync luôn mở thread mới cho từng callback.
-- Callback nào đăng ký trước chắc chắn thực thi trước.
-- Một callback đang chạy có cùng ThreadLocal context với caller.
-- Callback được đăng ký một lần thì phần thân chắc chắn được vào một lần trong mọi kết quả completion.
+- thenApply always runs on the registering thread.
+- thenApplyAsync always spawns a brand-new thread for every callback.
+- Whichever callback is registered first is guaranteed to execute first.
+- A running callback has the same ThreadLocal context as the caller.
+- If a callback is registered once, its body is guaranteed to be entered once across all completion outcomes.
 
-Hãy dùng executor và ranh giới completion thật để xác định điều được phép kết luận.
+Use actual executors and completion boundaries to determine what conclusions are valid.
 
-## 9. Method trả Future chưa phải task hoàn tất
+## 9. Method Returning Future Is Not Task Completion
 
-Một operation có thể:
+An operation can:
 
 ~~~text
 submitAsync()
@@ -160,19 +160,19 @@ later:
     future completes
 ~~~
 
-Advice quanh method submitAsync có thể thấy **normal return** ngay khi trả handle. Nếu task sau đó ném exception, một after-throwing advice chỉ quanh method submitAsync không nhất thiết thấy lỗi ấy.
+Advice around method submitAsync may see a **normal return** as soon as the handle is returned. If the task later throws an exception, an after-throwing advice solely around submitAsync will not necessarily see that error.
 
-Cần phân biệt:
+Distinguish:
 
-- **Submission latency:** thời gian caller thực hiện lời gọi lập lịch.
-- **Execution duration:** thời gian worker thực sự chạy task.
-- **End-to-end latency:** thời gian từ root boundary tới logical completion đã định nghĩa.
+- **Submission latency:** time spent by the caller making the scheduling call.
+- **Execution duration:** time spent by the worker actually running the task.
+- **End-to-end latency:** time from root boundary to defined logical completion.
 
-Không đặt tên metric end-to-end nếu advice chỉ đo tới lúc method trả Future.
+Do not name a metric end-to-end if advice measures only up to the Future return.
 
-## 10. ThreadLocal không tự là context của request async
+## 10. ThreadLocal Does Not Automatically Become Async Request Context
 
-Java ThreadLocal gắn giá trị với **thread hiện tại**. Nếu caller T1 set requestId=R1 rồi submit task cho T2, ThreadLocal thường trên T2 không tự có R1.
+Java ThreadLocal attaches values to the **current thread**. If caller T1 sets requestId=R1 and then submits a task for T2, a normal ThreadLocal on T2 does not automatically hold R1.
 
 ~~~text
 T1: context=R1
@@ -182,25 +182,25 @@ T2: context may be absent
     execute task
 ~~~
 
-T2 còn có thể mang **stale context từ task trước** nếu code quên cleanup trên thread pool.
+T2 can also carry **stale context from a previous task** if code forgets cleanup on a thread pool.
 
-Vì vậy cần:
+Therefore:
 
-- Capture một snapshot được phép ở ranh giới submit.
-- Truyền tường minh snapshot tới task/callback.
-- Worker tự cài scope trên thread thực thi.
-- Worker dọn scope trong finally hoặc cơ chế tương đương khi hoàn tất.
-- Không cố remove entry của worker từ caller thread.
+- Capture an allowed snapshot at the submission boundary.
+- Pass the snapshot explicitly to the task/callback.
+- Have the worker install scope on the executing thread itself.
+- Have the worker clean up scope in finally or an equivalent mechanism upon completion.
+- Do not try to remove the worker's entry from the caller thread.
 
-Correlation ID được sao chép đúng không đồng nghĩa dynamic cflow pointcut đã mở rộng qua thread.
+A properly copied correlation ID does not mean a dynamic cflow pointcut expanded across threads.
 
-## 11. Ví dụ Java 17 số 1: giới hạn ThreadLocal qua executor
+## 11. Java 17 Example #1: ThreadLocal Limits Across an Executor
 
-Chương trình dùng một executor có một worker, để thứ tự output xác định. Nó cho thấy lời gọi đồng bộ thấy context, task không bọc không tự thấy, task có snapshot cài context đúng rồi remove.
+This program uses a single-worker executor so output order is deterministic. It shows synchronous calls see context, unwrapped tasks do not automatically see it, and snapshot-wrapped tasks install context properly and then remove it.
 
-Đây là Java thuần, **không phải một engine weaving**.
+This is plain Java, **not a weaving engine**.
 
-Lưu **AsyncBoundaryDemo.java**:
+Save **`AsyncBoundaryDemo.java`**:
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -253,14 +253,14 @@ public class AsyncBoundaryDemo {
 }
 ~~~
 
-Chạy bằng JDK 17:
+Run with JDK 17:
 
 ~~~bash
 javac AsyncBoundaryDemo.java
 java AsyncBoundaryDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 [main] context=REQ-1
@@ -272,21 +272,21 @@ java AsyncBoundaryDemo
 [main] cleared=null
 ~~~
 
-### 11.1. Đọc kết quả
+### 11.1. Reading the Output
 
-Lời gọi synchronousWork dùng **cùng main thread** nên thấy REQ-1. Task unwrapped chạy trên worker khác nên không có ThreadLocal của main. Task wrapped được truyền snapshot qua lambda và chủ động set trên worker.
+The `synchronousWork` call uses **the same main thread** and therefore sees REQ-1. The unwrapped task runs on another worker and lacks main's ThreadLocal. The wrapped task receives the snapshot via the lambda and explicitly sets it on the worker.
 
-Worker remove không ảnh hưởng ThreadLocal entry của main, vì mỗi thread có binding riêng. Main remove trong finally của chính nó.
+The worker's remove does not affect main's ThreadLocal entry, because each thread has its own binding. Main removes in its own finally block.
 
-### 11.2. Giới hạn của demo
+### 11.2. Limitations of the Demo
 
-Task wrapped dùng set/remove đơn giản vì worker ban đầu không có context cha hợp lệ. Nếu nested scope có previous context, cần **restore previous**, không remove mù quáng.
+The wrapped task uses simple set/remove because the worker initially had no valid parent context. If a nested scope has a previous context, you must **restore previous**, rather than blindly removing.
 
-Ví dụ chỉ truyền một String không nhạy cảm. Trong thực tế, snapshot nên bất biến, nhỏ và chỉ gồm dữ liệu được phép. Context logic cần lifecycle riêng nếu task sống lâu hơn request ban đầu.
+The example passes only a non-sensitive String. In practice, snapshots should be immutable, small, and contain only permitted data. Logical context needs its own lifecycle if the task outlives the initial request.
 
-## 12. Root scope và nested scope không được dọn giống nhau
+## 12. Root Scope and Nested Scope Must Not Clean Up Identically
 
-Một scope gốc:
+A root scope:
 
 ~~~text
 before: no context
@@ -295,7 +295,7 @@ execute
 close A: remove
 ~~~
 
-Một scope lồng:
+A nested scope:
 
 ~~~text
 enter A
@@ -304,29 +304,29 @@ enter A
 close A: remove
 ~~~
 
-Nếu mọi advice luôn remove ở cuối, inner B có thể phá context của A trong cùng call stack.
+If every advice always calls remove at the end, inner B can destroy A's context on the same call stack.
 
-Một scope abstraction nên lưu:
+A scope abstraction should record:
 
-1. Previous value trước khi enter.
+1. Previous value before enter.
 2. Owner thread.
 3. Installed value.
-4. Trạng thái đã đóng.
-5. Quy tắc close LIFO.
+4. Closed status.
+5. LIFO closing rule.
 
-**ThreadLocal.remove từ thread khác chỉ tác động tới thread đang gọi**, không dọn hộ worker. Với async, mỗi execution boundary nên tự open/close scope.
+**Calling `ThreadLocal.remove` from another thread affects only the calling thread**, not the worker. For async, each execution boundary should open/close its own scope.
 
-## 13. InheritableThreadLocal không giải quyết per-task propagation
+## 13. `InheritableThreadLocal` Does Not Solve Per-Task Propagation
 
-InheritableThreadLocal có khả năng khởi tạo giá trị cho thread con khi thread được tạo. Thread pool lại thường giữ worker sống lâu và giao rất nhiều task sau đó.
+InheritableThreadLocal can initialize values for a child thread when the thread is created. Thread pools, however, keep workers alive long-term and dispatch many tasks to them afterward.
 
-Một value được kế thừa lúc tạo worker **không đại diện chắc chắn cho request hiện tại** khi worker chạy task thứ mười nghìn.
+A value inherited at worker creation time **does not reliably represent the current request** when the worker runs its ten-thousandth task.
 
-Không xem InheritableThreadLocal là cơ chế truyền ngữ cảnh cho mỗi submit mặc định. Cần kiểm tra thời điểm tạo thread, ranh giới task, capture, cleanup và nguồn dữ liệu.
+Do not treat InheritableThreadLocal as a default per-submit context propagation mechanism. Check thread creation timing, task boundaries, capture, cleanup, and data sources.
 
-## 14. CompletableFuture có nhiều ranh giới completion
+## 14. `CompletableFuture` Has Multiple Completion Boundaries
 
-Một chuỗi:
+A chain:
 
 ~~~text
 Caller registers supplier
@@ -344,20 +344,20 @@ callback executes
 downstream future G completes
 ~~~
 
-Điều quan trọng:
+Important facts:
 
-- F trả về caller trước khi F hoàn tất là điều bình thường.
-- Callback được **đăng ký** không có nghĩa đã chạy.
-- Một nhánh success callback có thể không thực thi khi F exceptional.
-- Callback có thể tự lỗi, khiến G exceptional dù F normal.
-- Callback recovery có thể khiến G normal dù F exceptional.
-- G có outcome riêng, không chỉ là “một log bổ sung” của F.
+- F returning to the caller before F completes is normal.
+- A callback being **registered** does not mean it ran.
+- A success-branch callback may never execute when F is exceptional.
+- A callback can fail itself, making G exceptional even though F was normal.
+- A recovery callback can make G normal even though F was exceptional.
+- G has its own outcome, not merely "an extra log" for F.
 
-Để đo logical request, phải chọn đúng future/stage đại diện cho ranh giới completion cần quan sát.
+To measure a logical request, pick the exact future/stage representing the completion boundary to observe.
 
-## 15. TraceId, spanId và parent không tự suy ra từ stack khác thread
+## 15. TraceId, SpanId, and Parent Are Not Automatically Inferred from Cross-Thread Stacks
 
-Một mô hình quan sát có thể có:
+An observability model may have:
 
 ~~~text
 traceId = T-1
@@ -366,24 +366,24 @@ task span = A, parent=R
 callback span = C, parent=A
 ~~~
 
-Các quan hệ parent được **mô hình hóa tường minh**, không tự xuất hiện từ việc task có cùng traceId.
+Parent relationships are **explicitly modeled**, not automatically emerging from tasks sharing the same traceId.
 
-Hai events cùng traceId chỉ chứng minh chúng được gắn cùng mã tương quan trong dữ liệu. Từ đó không tự suy:
+Two events sharing a traceId prove only that they were tagged with the same correlation ID in data. From that, do not infer:
 
-- Event thứ nhất gọi trực tiếp event thứ hai.
-- Chúng chạy trên cùng thread.
-- Chúng thuộc cùng dynamic control flow pointcut.
-- Chúng có quan hệ parent-child.
-- Cả hai thành công.
-- Metadata có nguồn tin cậy.
+- The first event directly called the second event.
+- They ran on the same thread.
+- They belong to the same dynamic control-flow pointcut.
+- They have a parent-child relationship.
+- Both succeeded.
+- The metadata came from a trusted source.
 
-Với fan-in, một event có thể phụ thuộc nhiều nguồn và cần **links** hoặc mô hình dependency khác thay vì gán bừa một parent duy nhất.
+With fan-in, an event can depend on multiple sources and need **links** or another dependency model instead of arbitrarily assigning a single parent.
 
-## 16. Ví dụ Java 17 số 2: callback và causal metadata tường minh
+## 16. Java 17 Example #2: Callbacks and Explicit Causal Metadata
 
-Ví dụ dùng record bất biến mang traceId/spanId/parentSpanId qua các stage, rồi minh họa exceptional completion và recovery.
+This example uses an immutable record carrying traceId/spanId/parentSpanId across stages, then illustrates exceptional completion and recovery.
 
-Lưu **AsyncCallbackTraceDemo.java**:
+Save **`AsyncCallbackTraceDemo.java`**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -462,14 +462,14 @@ public class AsyncCallbackTraceDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17:
+Compile and run on JDK 17:
 
 ~~~bash
 javac AsyncCallbackTraceDemo.java
 java AsyncCallbackTraceDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 [caller] trace=T-1 span=root parent=-
@@ -481,39 +481,39 @@ java AsyncCallbackTraceDemo
 [caller] error-result=RECOVERED
 ~~~
 
-### 16.1. Cha–con là metadata đã thiết kế
+### 16.1. Parent–Child Is Designed Metadata
 
-Task có parent=root **vì code đặt vậy**; callback có parent=task **vì StepResult đưa metadata từ task sang callback**. Không có thao tác suy từ call stack của main sang worker.
+Task has parent=root **because the code set it so**; callback has parent=task **because StepResult passed metadata from task to callback**. Nothing inferred it from main's call stack to the worker.
 
-Đây là ví dụ về cách xây một **correlation model có chủ đích**, chứ không chứng minh mọi async callback phải là span con của future supplier.
+This is an example of building an **intentional correlation model**, not proof that every async callback must be a child span of the future supplier.
 
-### 16.2. Vì sao error callback thấy boom?
+### 16.2. Why Does the Error Callback See `boom`?
 
-Supplier thất bại, failed future hoàn tất exceptionally. handleAsync nhận error, unwrap một lớp CompletionException nếu có và ghi IllegalStateException: boom.
+The supplier failed, so the failed future completed exceptionally. `handleAsync` receives `error`, unwraps one `CompletionException` layer if present, and logs `IllegalStateException: boom`.
 
-Sau khi handleAsync trả RECOVERED, **downstream future hoàn tất bình thường**. Điều này không làm task gốc “chưa từng thất bại”.
+After `handleAsync` returns `RECOVERED`, **the downstream future completes normally**. That does not mean the original task "never failed."
 
-Nên phân biệt **attempt failure** với **recovered final outcome**.
+Separate **attempt failure** from **recovered final outcome**.
 
-### 16.3. Vì sao stdout ổn định?
+### 16.3. Why Is Stdout Deterministic?
 
-Single-thread executor thực thi các task được xếp lịch; caller join vào downstream future trước khi lập lịch nhánh lỗi. Do đó thứ tự các dòng trong ví dụ được xác định mà không cần đoán thread scheduling.
+The single-thread executor runs scheduled tasks sequentially; the caller joins on the downstream future before scheduling the error branch. Hence line ordering in the example is deterministic without guessing thread scheduling.
 
-Không suy từ điều này rằng callback của mọi thư viện hoặc các tác vụ trên nhiều worker luôn có cùng thứ tự.
+Do not infer from this that callbacks in every library or tasks across multiple workers always share a fixed order.
 
-## 17. CompletionException và ExecutionException
+## 17. `CompletionException` and `ExecutionException`
 
-Trong Java, lời gọi CompletableFuture.join có thể ném CompletionException bao lỗi gốc. Future.get có thể ném ExecutionException cùng các checked exceptions khác theo API.
+In Java, calling `CompletableFuture.join` can throw `CompletionException` wrapping the root error. `Future.get` can throw `ExecutionException` along with other checked exceptions per API.
 
-Nếu một advice chỉ log lớp wrapper, người đọc có thể không biết lỗi thực sự bắt đầu ở task hay callback nào.
+If advice logs only the wrapper class, readers may not know which task or callback actually originated the error.
 
-Cần kiểm tra **cause chain** phù hợp, nhưng cũng phải biết exception mới có thể được tạo ở callback và trở thành nguyên nhân của downstream failure.
+Inspect the **cause chain** properly, while also recognizing that a new exception may be thrown in a callback and become the cause of a downstream failure.
 
-Đừng dùng việc outer method trả bình thường để kết luận không có async exception. **Exception của task thường được lưu ở future hoặc truyền qua completion callback**, không nhất thiết thoát qua stack của caller khi submit.
+Do not use an outer method's normal return to conclude there was no async exception. **Task exceptions are usually stored on the future or passed to completion callbacks**, rather than exiting through the caller's stack at submission time.
 
-## 18. Recovery và observability phải phân biệt ranh giới
+## 18. Recovery and Observability Must Distinguish Boundaries
 
-Giả sử một task ném IOException E; callback recovery đọc lỗi rồi trả fallback.
+Suppose a task throws IOException E; a recovery callback reads the error and returns a fallback.
 
 ~~~text
 Task A: FAILED(E)
@@ -523,13 +523,13 @@ Recovery callback: returns FALLBACK
 Request result stage: NORMAL(FALLBACK)
 ~~~
 
-Một observer của task có thể ghi failed, trong khi một observer của stage cuối ghi recovered success. Hai kết luận không mâu thuẫn nếu được đặt tên rõ.
+An observer of the task may record failed, while an observer of the final stage records recovered success. The two conclusions do not conflict if named clearly.
 
-Tuy nhiên, fallback phải có nghĩa nghiệp vụ. Một callback không được “nuốt lỗi” chỉ vì muốn giảm số log nếu caller cần exception để rollback, retry hoặc báo lỗi.
+However, a fallback must make business sense. A callback must not "swallow errors" merely to reduce log counts if callers need the exception to roll back, retry, or fail fast.
 
-## 19. Fan-out tạo nhiều nhánh không có caller trực tiếp
+## 19. Fan-Out Creates Multiple Branches Without a Direct Caller
 
-Một request có thể submit hai tasks độc lập:
+A request can submit two independent tasks:
 
 ~~~text
             Request R
@@ -539,30 +539,30 @@ Một request có thể submit hai tasks độc lập:
              Combine
 ~~~
 
-Task A không nhất thiết gọi Task B. Dù log A xuất hiện trước log B, thứ tự log chưa chứng minh quan hệ trực tiếp.
+Task A does not necessarily call Task B. Even if log A appears before log B, log order does not prove a direct call relationship.
 
-Bước Combine phụ thuộc cả A và B, vì vậy một mô hình chỉ cho một parent không biểu diễn đủ mọi dependency. Có thể dùng links hoặc một causal graph phù hợp.
+The Combine step depends on both A and B, so a single-parent model cannot represent all dependencies. You can use links or an appropriate causal graph.
 
-Không dùng timestamp đơn lẻ để tự phát minh causal edge: scheduling, buffering, clock accuracy và đồng bộ hóa đều ảnh hưởng thứ tự quan sát.
+Do not use timestamps alone to invent causal edges: scheduling, buffering, clock accuracy, and synchronization all affect observed order.
 
-## 20. Fan-in, allOf và điều kiện hoàn tất
+## 20. Fan-In, `allOf`, and Completion Conditions
 
-Khi nhiều futures được kết hợp, phải phân biệt:
+When multiple futures are combined, distinguish:
 
-- Từng task đã **bắt đầu** chưa.
-- Từng future đã **hoàn tất** chưa.
-- Kết quả normal hay exceptional.
-- Bước aggregate có thật sự chạy không.
-- Aggregate có chỉ chạy khi các dependency normal?
-- Caller chờ future nào: một nhánh hay kết quả tổng hợp?
+- Whether each task has **started**.
+- Whether each future has **completed**.
+- Whether outcomes were normal or exceptional.
+- Whether the aggregate step actually ran.
+- Whether aggregate runs only when dependencies are normal.
+- Which future the caller awaits: one branch or the combined result?
 
-Một advice quan sát submit của Task A chưa đủ chứng minh Task B đã hoàn tất, và cũng chưa đủ để đánh dấu request end-to-end thành công.
+Advice observing Task A's submission is not enough to prove Task B completed, nor enough to mark the end-to-end request successful.
 
-Nếu aggregate future exceptional, kiểm tra nguyên nhân từ dependency hoặc callback thay vì gán lỗi cho method submit.
+If the aggregate future is exceptional, inspect causes from dependencies or callbacks rather than attributing the error to the submit method.
 
-## 21. Multiple callbacks không mặc nhiên là một chuỗi
+## 21. Multiple Callbacks Are Not Inherently a Chain
 
-Một future có thể có callback A, B, C **đăng ký độc lập**. Chúng có thể là ba dependent actions trên cùng upstream stage, không phải A gọi B rồi B gọi C.
+A single future can have callbacks A, B, C **registered independently**. They can be three dependent actions on the same upstream stage, not A calling B and B calling C.
 
 ~~~text
 Future F
@@ -571,13 +571,13 @@ Future F
   +-- callback C
 ~~~
 
-Đừng lập parent span theo thứ tự log A, B, C rồi suy chuỗi A→B→C. Nếu chúng là sibling dependencies, model phải phản ánh mối quan hệ ấy.
+Do not assign parent spans from the log order A, B, C and infer an A→B→C chain. If they are sibling dependencies, the model must reflect that relationship.
 
-Một callback object được đăng ký tại nhiều nơi cũng khác với **một lần execution cụ thể** của callback.
+A callback object registered in multiple places also differs from **one specific execution** of that callback.
 
-## 22. Retry có thể tạo nhiều task attempts
+## 22. Retries Can Produce Multiple Task Attempts
 
-Một logical request R có thể:
+A logical request R can have:
 
 ~~~text
 R
@@ -586,15 +586,15 @@ R
  +-- Final outcome: OK
 ~~~
 
-Nếu metric đếm request và metric đếm task attempts, hai số có thể khác.
+If metrics count requests and task attempts, the two numbers can differ.
 
-Một around advice bên ngoài retry có thể chạy một lần, trong khi advice bên trong retry được vào nhiều lần. Với retry bất đồng bộ, các attempts có thể chạy trên những thread khác nhau và có future riêng.
+An around advice outside retry may run once, whereas advice inside retry is entered multiple times. With async retries, attempts can run on different threads and produce distinct futures.
 
-Một attempt thất bại không chứng minh mọi side effect của nó đã được hoàn tác. Retry cần chính sách idempotency và exception classification rõ.
+A failed attempt does not prove all its side effects were rolled back. Retries require clear idempotency and exception classification policies.
 
-## 23. Timeout và cancellation không chứng minh task đã dừng
+## 23. Timeouts and Cancellation Do Not Prove a Task Stopped
 
-Caller có thể timeout tại T1, nhưng task vẫn chạy tới T2.
+The caller may time out at T1, while the task keeps running until T2.
 
 ~~~text
 Caller stops waiting at T1
@@ -602,236 +602,236 @@ Worker finishes at T2
 T1 precedes T2
 ~~~
 
-Không được suy khi Future.cancel được gọi thì mọi join point của task đã ngừng xuất hiện ngay.
+Do not assume that once `Future.cancel` is called, all join points inside the task stop occurring immediately.
 
-Nếu policy dùng ThreadLocal cho worker, cleanup phải được thực hiện khi **worker scope thực sự kết thúc**, không phải bằng ThreadLocal.remove từ caller thread.
+If a policy uses ThreadLocal on the worker, cleanup must execute when the **worker scope actually finishes**, not by calling `ThreadLocal.remove` from the caller thread.
 
-Tracing nên phân biệt các event như cancel_requested, task_cancelled và task_completed_after_timeout nếu phù hợp.
+Tracing should distinguish events such as `cancel_requested`, `task_cancelled`, and `task_completed_after_timeout` when appropriate.
 
-## 24. Happens-before không phải call-stack ancestry
+## 24. Happens-Before Is Not Call-Stack Ancestry
 
-Một số API đồng bộ Java có **memory consistency guarantees**; ví dụ Future.get trong ExecutorService giúp quan sát kết quả/tác dụng bộ nhớ sau khi task hoàn tất theo hợp đồng.
+Some Java concurrency APIs have **memory consistency guarantees**; for instance, `Future.get` on `ExecutorService` makes memory effects visible after task completion per contract.
 
-Nhưng:
+However:
 
-- **Happens-before** là quan hệ trong Java Memory Model.
-- **Completion dependency** là quan hệ giữa stages theo API.
-- **Stack ancestry** là quan hệ caller/callee đang hoạt động.
-- **Trace parent/link** là mô hình quan sát được thiết kế.
+- **Happens-before** is a relation in the Java Memory Model.
+- **Completion dependency** is an API-level stage relationship.
+- **Stack ancestry** is an active caller/callee relationship.
+- **Trace parent/link** is a designed observability model.
 
-Chúng không tự thay nhau. Một task có thể có một kết quả được công bố an toàn cho caller mà không bao giờ nằm trên cùng call stack với caller.
+They do not substitute for one another. A task can publish a result safely to a caller without ever sitting on the same call stack as the caller.
 
-## 25. Proxy/weaving và callback coverage
+## 25. Proxy/Weaving and Callback Coverage
 
-Một proxy chặn executor.submit có thể chỉ quan sát **submission**. Nếu task.run không đi qua proxy, advice của proxy trên submit không tự ghi nhận execution trong task.
+A proxy intercepting `executor.submit` may observe only **submission**. If `task.run` does not go through a proxy, proxy advice on submit will not automatically record execution inside the task.
 
-Một bytecode weaving engine có thể quan sát task.run nếu class và loại method execution được hỗ trợ, nhưng điều đó vẫn chưa cho biết **request logic nào đã tạo task**.
+A bytecode weaving engine may observe `task.run` if the class and method execution kind are supported, yet that still does not tell **which logical request created the task**.
 
-Đặc biệt, self-invocation, method final/static/private và class loading có thể ảnh hưởng một số cơ chế proxy hoặc weaving khác nhau. Không áp dụng một quy tắc duy nhất cho mọi engine.
+In particular, self-invocation, final/static/private methods, and class loading can affect different proxy or weaving mechanisms differently. Do not apply a single blanket rule across all engines.
 
-Cần kiểm thử **đường gọi thật**, không chỉ biểu thức pointcut.
+Test the **actual call paths**, not just pointcut expressions.
 
-## 26. Security và dữ liệu context
+## 26. Security and Context Data
 
-Trace context có thể chứa actor hoặc tenant. Một snapshot đưa sang worker phải được kiểm duyệt:
+Trace context may carry actor or tenant info. A snapshot sent to a worker must be vetted:
 
-- Không tự sao chép token, cookie hoặc raw payload khi không cần.
-- Actor/tenant phải đến từ nguồn được xác thực.
-- Không dùng traceId trùng như chứng cứ authorization.
-- Không giữ object graph lớn qua future có lifetime dài.
-- Không dùng static mutable currentRequest trong aspect singleton.
-- Không để request B nhận stale context của A vì thread pool reuse.
-- Không đưa requestId của từng event vào metrics label có cardinality vô hạn.
+- Do not automatically copy tokens, cookies, or raw payloads unnecessarily.
+- Actor/tenant must come from an authenticated source.
+- Do not use matching traceIds as evidence of authorization.
+- Do not retain large object graphs across long-lived futures.
+- Do not use a static mutable `currentRequest` in a singleton aspect.
+- Do not let request B inherit stale context from A via thread pool reuse.
+- Do not put per-event `requestId` into metrics labels with unbounded cardinality.
 
-Record bất biến giúp giảm rủi ro shared mutation nhưng **không tự bảo đảm nguồn metadata đáng tin**.
+Immutable records reduce shared-mutation risks yet **do not by themselves guarantee the metadata source is trustworthy**.
 
-## 27. Ma trận kiểm thử bắt buộc
+## 27. Mandatory Test Matrix
 
-| Tình huống | Điều kiểm tra |
+| Scenario | What to test |
 |---|---|
-| Đồng bộ A gọi B | Stack relation đúng tại runtime |
-| A submit task rồi return | Task execution khác submission |
-| Method trả Future | Không đồng nhất với task completed |
-| Callback registration | Không đếm như callback execution |
-| Worker ThreadLocal mặc định | Không tự copy context caller |
-| Task wrapper có snapshot | Worker thấy context đúng |
-| Worker finally cleanup | Task tiếp theo không thấy stale context |
-| Callback đã đăng ký trên future thất bại | Success transform không bị đánh dấu đã chạy |
+| Synchronous A calls B | Stack relationship valid at runtime |
+| A submits task then returns | Task execution differs from submission |
+| Method returning Future | Not equated with task completion |
+| Callback registration | Not counted as callback execution |
+| Default worker ThreadLocal | Caller context not auto-copied |
+| Task wrapper with snapshot | Worker sees proper context |
+| Worker finally cleanup | Next task sees no stale context |
+| Callback registered on failed future | Success transform not marked as having run |
 | handle recovery | Upstream failed, downstream normal |
-| Callback tự ném lỗi | Downstream future exceptional |
-| Fan-out A/B | Không bịa A là parent B |
-| Fan-in aggregate | Quan hệ nhiều dependencies được biểu diễn |
-| Retry hai attempts | Request count khác attempt count |
-| Timeout trước task stop | Không ghi task hoàn tất sai |
-| Callback trên executor khác | Scope mở/đóng đúng thread |
-| Direct target call | Không mặc định đi qua proxy |
-| Data context nhạy cảm | Snapshot tối thiểu, nguồn đáng tin |
-| Nested context | Restore previous đúng LIFO |
+| Callback throws error itself | Downstream future exceptional |
+| Fan-out A/B | Do not invent A as B's parent |
+| Fan-in aggregate | Multi-dependency relations represented |
+| Retry with two attempts | Request count differs from attempt count |
+| Timeout before task stops | Task not falsely recorded as finished |
+| Callback on another executor | Scope opens/closes on proper thread |
+| Direct target call | Not assumed to pass through proxy |
+| Sensitive context data | Minimal snapshot, trusted source |
+| Nested context | Restores previous cleanly in LIFO order |
 
-Với concurrent tests, tránh assert một total order chưa được API bảo đảm. Hãy assert **quan hệ thực sự được bảo đảm** và những dữ liệu có ý nghĩa nghiệp vụ.
+In concurrent tests, avoid asserting a total order not guaranteed by the API. Assert **guarantees actually provided** and business-meaningful data.
 
-## 28. Quy trình chẩn đoán khi quan hệ gọi sai
+## 28. Diagnostic Procedure When Call Relationships Are Wrong
 
-1. Xác định event là call, execution, submit, registration, callback invocation hay completion.
-2. Kiểm tra loại join point được engine hỗ trợ.
-3. Xác minh call đi qua proxy hoặc bytecode đã được dệt.
-4. Xác định thread nào đang chạy từng event.
-5. Xác định future/stage nào là upstream/downstream.
-6. Kiểm tra callback được đăng ký lúc nào và có thực sự chạy không.
-7. Kiểm tra executor và dạng callback Async/non-Async.
-8. Tìm nơi capture và propagate context.
-9. Kiểm tra scope cleanup và stale ThreadLocal.
-10. Phân biệt traceId với spanId và parent/link.
-11. Kiểm tra fan-out/fan-in và nhiều dependencies.
-12. Phân biệt attempt failure với final outcome.
-13. Xem exception cause và completion wrapper.
-14. Kiểm tra cancellation/timeout khi task vẫn chạy.
-15. Tạo test tái hiện có executor/scope rõ ràng.
+1. Determine whether the event is call, execution, submit, registration, callback invocation, or completion.
+2. Check join point kinds supported by the engine.
+3. Verify the call passes through a proxy or woven bytecode.
+4. Identify which thread runs each event.
+5. Identify which futures/stages are upstream/downstream.
+6. Check when the callback was registered and whether it actually ran.
+7. Check the executor and Async/non-Async callback variant.
+8. Locate where context is captured and propagated.
+9. Check scope cleanup and stale ThreadLocals.
+10. Distinguish traceId from spanId and parent/link.
+11. Check fan-out/fan-in and multiple dependencies.
+12. Distinguish attempt failure from final outcome.
+13. Inspect exception causes and completion wrappers.
+14. Check cancellation/timeout while tasks keep running.
+15. Write a reproducible test with explicit executor/scope.
 
-Không chỉ sửa thứ tự logging cho “đúng” nếu metadata về causal edges vẫn sai.
+Do not just tweak logging order to look "right" while causal edge metadata remains wrong.
 
-## 29. Những ngộ nhận thường gặp
+## 29. Common Misconceptions
 
-**Ngộ nhận 1:** callback đăng ký đồng nghĩa callback chạy.
+**Misconception 1:** callback registration means the callback ran.
 
-**Ngộ nhận 2:** method trả Future nghĩa là task xong.
+**Misconception 2:** a method returning a Future means the task is done.
 
-**Ngộ nhận 3:** dynamic control flow của caller tự kéo dài qua thread pool.
+**Misconception 3:** the caller's dynamic control flow automatically spans across thread pools.
 
-**Ngộ nhận 4:** ThreadLocal tự mang context tới worker.
+**Misconception 4:** ThreadLocal automatically carries context to workers.
 
-**Ngộ nhận 5:** InheritableThreadLocal tự truyền đúng value cho từng task trong pool.
+**Misconception 5:** InheritableThreadLocal automatically passes the right value for each pooled task.
 
-**Ngộ nhận 6:** cùng traceId chứng minh trực tiếp caller/callee.
+**Misconception 6:** sharing a traceId proves direct caller/callee relation.
 
-**Ngộ nhận 7:** log A trước B chứng minh A tạo B.
+**Misconception 7:** logging A before B proves A created B.
 
-**Ngộ nhận 8:** mọi callbacks của một future có parent là callback trước.
+**Misconception 8:** every callback on a future has the previous callback as its parent.
 
-**Ngộ nhận 9:** chỉ cần chặn submit thì đã đo task execution duration.
+**Misconception 9:** intercepting submit suffices to measure task execution duration.
 
-**Ngộ nhận 10:** after-returning của method submit chứng minh logical work succeeded.
+**Misconception 10:** after-returning on a submit method proves logical work succeeded.
 
-**Ngộ nhận 11:** after-throwing quanh submit tự thấy exception task ném sau này.
+**Misconception 11:** after-throwing around submit automatically sees exceptions thrown later by the task.
 
-**Ngộ nhận 12:** retry chỉ lặp business, không lặp advice bên trong.
+**Misconception 12:** retries repeat only business logic, not inner advice.
 
-**Ngộ nhận 13:** Future.cancel chắc chắn ngừng task lập tức.
+**Misconception 13:** Future.cancel guarantees the task stops immediately.
 
-**Ngộ nhận 14:** quan hệ happens-before tự định nghĩa trace parent.
+**Misconception 14:** happens-before relationships automatically define trace parents.
 
-**Ngộ nhận 15:** task.run được weave tự có parent request metadata.
+**Misconception 15:** woven task.run automatically possesses parent request metadata.
 
-Các lỗi này có chung gốc: **đồng nhất các boundary khác nhau**.
+These mistakes share one root cause: **equating different boundaries**.
 
-## 30. Checklist thiết kế advice cho hệ bất đồng bộ
+## 30. Design Checklist for Advice in Asynchronous Systems
 
-- [ ] Đã định nghĩa event mình cần quan sát chính xác chưa?
-- [ ] Pointcut chỉ chọn loại join point được công cụ hỗ trợ?
-- [ ] Có phân biệt submit với task start và completion?
-- [ ] Có phân biệt callback registration với execution?
-- [ ] Có phân biệt method return với Future completion?
-- [ ] Có dùng dynamic cflow đúng giới hạn, không suy xuyên thread tùy ý?
-- [ ] Có snapshot context được tạo và truyền tại boundary đúng?
-- [ ] Worker tự mở và dọn context đúng thread?
-- [ ] Nested context restore previous đúng LIFO?
-- [ ] Có phân biệt parent với link và correlation?
-- [ ] Fan-out/fan-in được mô hình hóa đúng dependencies?
-- [ ] Recovery và retry được tính đúng theo attempts/outcomes?
-- [ ] Có theo dõi exceptional completion và cause?
-- [ ] Timeout/cancel không bị coi là task stop tức thời?
-- [ ] Không ghi dữ liệu nhạy cảm hoặc raw context quá mức?
-- [ ] Tests không giả định thread scheduling/order vô căn cứ?
-- [ ] Có integration test về proxy/weaving coverage thực tế?
+- [ ] Have I defined the exact event I need to observe?
+- [ ] Does the pointcut select only join point kinds supported by the tool?
+- [ ] Have I distinguished submission from task start and completion?
+- [ ] Have I distinguished callback registration from execution?
+- [ ] Have I distinguished method return from Future completion?
+- [ ] Am I using dynamic cflow within its bounds, without assuming arbitrary cross-thread extension?
+- [ ] Is a context snapshot created and passed at the right boundary?
+- [ ] Does the worker open and clean up context on the right thread?
+- [ ] Does nested context restore previous cleanly in LIFO order?
+- [ ] Have I distinguished parent from link and correlation?
+- [ ] Are fan-out/fan-in dependencies modeled accurately?
+- [ ] Are recovery and retry counted properly by attempts/outcomes?
+- [ ] Are exceptional completions and causes tracked?
+- [ ] Are timeouts/cancellations not treated as instant task stops?
+- [ ] Am I avoiding logging sensitive data or excessive raw context?
+- [ ] Do tests avoid unfounded thread-scheduling/ordering assumptions?
+- [ ] Is there an integration test verifying actual proxy/weaving coverage?
 
-## 31. Bài tập tự kiểm tra
+## 31. Self-Check Questions
 
-### Câu 1: cflow và executor
+### Question 1: cflow and Executors
 
-A submit task rồi return. Task chạy trên thread khác sau đó. Có mặc định task thuộc dynamic cflow đang hoạt động của A không?
+A submits a task and returns. The task runs on another thread later. Does the task belong by default to A's active dynamic cflow?
 
-**Đáp án:** không. Scheduling relation và call-stack extent là hai khái niệm khác nhau.
+**Answer:** no. Scheduling relationships and call-stack extent are two different concepts.
 
-### Câu 2: Callback
+### Question 2: Callbacks
 
-Log cho thấy đã đăng ký thenApply nhưng future upstream hoàn tất exceptionally. Có chứng minh transform chạy không?
+Logs show `thenApply` was registered, yet the upstream future completed exceptionally. Does that prove the transform ran?
 
-**Đáp án:** không. Callback normal thường không được vào trên exceptional path.
+**Answer:** no. Normal callbacks are usually not entered on exceptional paths.
 
-### Câu 3: Method return
+### Question 3: Method Return
 
-Advice quanh submitWork thấy return Future bình thường. Có chắc work đã xong?
+Advice around `submitWork` observes a normal Future return. Is the work guaranteed done?
 
-**Đáp án:** không. Task có thể chạy sau và thất bại.
+**Answer:** no. The task may run later and fail.
 
-### Câu 4: TraceId
+### Question 4: TraceId
 
-A và B có traceId=T1. Có chắc A trực tiếp gọi B?
+A and B have traceId=T1. Did A necessarily call B directly?
 
-**Đáp án:** không. Cần parent/link hoặc causal edge có bằng chứng.
+**Answer:** no. You need evidence-backed parent/link or causal edges.
 
-### Câu 5: ThreadLocal
+### Question 5: ThreadLocal
 
-Caller set context=R1, worker dùng cùng ThreadLocal key. Worker có tự nhận R1 không?
+Caller sets context=R1, and worker uses the same ThreadLocal key. Does worker automatically receive R1?
 
-**Đáp án:** ThreadLocal thường không tự chuyển value qua thread. Cần propagation thích hợp.
+**Answer:** ThreadLocal usually does not transfer values across threads automatically. Appropriate propagation is needed.
 
-### Câu 6: Fan-in
+### Question 6: Fan-in
 
-Một callback kết hợp hai futures A/B. Có phải callback chỉ cần parent=A vì A log trước B?
+A callback combines two futures A/B. Must the callback have only parent=A because A logged before B?
 
-**Đáp án:** không. Nó phụ thuộc cả hai; có thể cần links/graph dependencies.
+**Answer:** no. It depends on both; links/dependency graphs may be needed.
 
-### Câu 7: Recovery
+### Question 7: Recovery
 
-Task ném lỗi, handle callback trả RECOVERED. Có phải task thành công?
+Task throws an error, and a handle callback returns RECOVERED. Did the task succeed?
 
-**Đáp án:** không. Upstream thất bại, downstream được phục hồi.
+**Answer:** no. Upstream failed, downstream recovered.
 
-### Câu 8: Retry
+### Question 8: Retry
 
-Một request retry ba attempts. Số request và số attempts có cần bằng nhau?
+A request retries three attempts. Must request count and attempt count be equal?
 
-**Đáp án:** không.
+**Answer:** no.
 
-### Câu 9: Timeout
+### Question 9: Timeout
 
-Caller timeout trước khi worker dừng. Có thể đánh dấu task hoàn tất ngay lúc caller timeout không?
+Caller times out before worker stops. Can the task be marked completed right when caller times out?
 
-**Đáp án:** không nếu metric định nghĩa task actual completion.
+**Answer:** no if the metric defines actual task completion.
 
-### Câu 10: Proxy
+### Question 10: Proxy
 
-Proxy chặn submit nhưng callback thực thi bên ngoài proxy. Advice trên submit có tự đo callback execution không?
+A proxy intercepts submit, yet the callback executes outside the proxy. Does advice on submit automatically measure callback execution?
 
-**Đáp án:** không. Cần instrumentation đúng boundary thực thi.
+**Answer:** no. Instrumentation at the actual execution boundary is needed.
 
-### Câu 11: Happens-before
+### Question 11: Happens-before
 
-Một Future.get hoàn tất và có memory guarantee. Có tự chứng minh worker đang nằm trên stack của caller không?
+`Future.get` completes and provides memory guarantees. Does that automatically prove the worker was on the caller's stack?
 
-**Đáp án:** không. Memory ordering khác call-stack ancestry.
+**Answer:** no. Memory ordering differs from call-stack ancestry.
 
-### Câu 12: Cleanup
+### Question 12: Cleanup
 
-Task A để ThreadLocal=R1 trên pool worker. Task B chạy sau. Nguy cơ gì?
+Task A leaves ThreadLocal=R1 on a pool worker. Task B runs afterward. What is the risk?
 
-**Đáp án:** B có thể dùng stale context R1. Cần finally/Scope cleanup trên worker.
+**Answer:** B can read stale context R1. `finally`/scoped cleanup on the worker is required.
 
-## 32. Tổng kết
+## 32. Summary
 
-**Luồng bất đồng bộ, callback và continuation làm thay đổi cách diễn giải quan hệ gọi**: logical request có thể tiếp tục sau khi method caller đã trả và trên các thread khác nhau. Không nên lấy quan hệ call stack trong một thread để suy mọi causal edge của tác vụ đã lập lịch.
+**Asynchronous flows, callbacks, and continuations change how call relationships are interpreted**: a logical request can continue after the calling method has returned and across different threads. One should not use call-stack relationships on one thread to infer every causal edge of scheduled tasks.
 
-Các nguyên tắc chính:
+Key principles:
 
-- **Registration, execution và completion là ba ranh giới khác nhau.**
-- **Method trả Future không đồng nghĩa Future đã hoàn tất.**
-- **Dynamic cflow không mặc định đi theo async task qua thread.**
-- **ThreadLocal cần propagation và cleanup rõ trên mỗi execution boundary.**
-- **TraceId chung chỉ là correlation, không tự chứng minh parent–child.**
-- **Fan-out/fan-in tạo graph dependencies, không phải luôn một cây caller/callee.**
-- **Retry, recovery, exception, cancellation và timeout khiến outcome của từng tầng khác nhau.**
-- **Pointcut/weaving coverage và metadata nhân quả phải được xác minh riêng.**
-- **Kiểm thử nên chứng minh event boundary, task count, callback execution, cause và scope isolation**, không chỉ có hai dòng log cùng một requestId.
+- **Registration, execution, and completion are three separate boundaries.**
+- **A method returning a Future does not mean the Future has completed.**
+- **Dynamic cflow does not follow async tasks across threads by default.**
+- **ThreadLocal requires explicit propagation and cleanup at every execution boundary.**
+- **Sharing a traceId is only correlation, not proof of parent–child.**
+- **Fan-out/fan-in create dependency graphs, not always a caller/callee tree.**
+- **Retries, recovery, exceptions, cancellation, and timeouts make per-layer outcomes differ.**
+- **Pointcut/weaving coverage and causal metadata must be verified independently.**
+- **Tests should prove event boundaries, task counts, callback execution, causes, and scope isolation**, not just two log lines sharing one requestId.
 
-**Câu hỏi quan trọng trước khi viết một async aspect:** *Tôi đang quan sát lời gọi đồng bộ, sự kiện lập lịch, task execution, callback invocation hay logical completion — và bằng chứng nào cho phép tôi nối sự kiện này với phần còn lại của công việc?*
+**Critical question before writing an async aspect:** *Am I observing a synchronous call, a scheduling event, a task execution, a callback invocation, or logical completion — and what evidence permits me to connect this event to the rest of the work?*

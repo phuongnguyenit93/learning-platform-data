@@ -1,21 +1,21 @@
-# Root project, subproject, đường dẫn thư mục và Gradle project path
+# Root Project, Subproject, Directory Path, and Gradle Project Path
 
-## 1. Mục tiêu và bức tranh tổng thể
+## 1. Objectives and Big Picture
 
-Trong Gradle, một *build* có thể quản lý một dự án hoặc nhiều dự án con (*multi-project build*). Để hiểu và cấu hình đúng, cần phân biệt bốn khái niệm:
+In Gradle, a *build* can manage a single project or multiple subprojects (*multi-project build*). To understand and configure it properly, distinguish four concepts:
 
-1. **Root project:** dự án gốc của một build, làm điểm đầu của cây project.
-2. **Subproject:** một project được khai báo là phần tử con trong cùng build, có cấu hình và task riêng.
-3. **Đường dẫn thư mục (filesystem path):** vị trí vật lý trên ổ đĩa, ví dụ `/work/shop/app` hoặc `C:\work\shop\app`.
-4. **Gradle project path:** định danh logic của một project trong cây Gradle, ví dụ `:`, `:app` hoặc `:services:billing`; dấu `:` là dấu phân cách cấp, không phải dấu phân cách thư mục.
+1. **Root project:** the top-level project of a build, serving as the root node of the project tree.
+2. **Subproject:** a project declared as a child element within the same build, with its own configuration and tasks.
+3. **Directory path (filesystem path):** physical location on disk, such as `/work/shop/app` or `C:\work\shop\app`.
+4. **Gradle project path:** logical identifier of a project in the Gradle tree, such as `:`, `:app`, or `:services:billing`; `:` is the hierarchy separator, not a directory separator.
 
-**Quy tắc cốt lõi:** `settings.gradle` (Groovy DSL) hoặc `settings.gradle.kts` (Kotlin DSL) quyết định project nào tham gia build và mối quan hệ cha–con. Vị trí thư mục thường tương ứng với project path theo quy ước, nhưng có thể cấu hình khác đi.
+**Core rule:** `settings.gradle` (Groovy DSL) or `settings.gradle.kts` (Kotlin DSL) determines which projects participate in the build and their parent–child relationships. Directory locations normally correspond to project paths by convention, but can be configured differently.
 
-Hiểu được sự khác biệt này giúp bạn đọc cấu trúc project trong IDE, viết `implementation project(':...')`, chạy đúng task và xử lý lỗi `Project with path '...' could not be found`.
+Understanding these distinctions helps you read project layouts in an IDE, write `implementation project(':...')`, run the right tasks, and diagnose `Project with path '...' could not be found` errors.
 
-## 2. Một build, nhiều project: ai là gốc, ai là con?
+## 2. One Build, Many Projects: Who Is Root, Who Is Child?
 
-Xét cấu trúc dự án ví dụ:
+Consider the example project layout:
 
 ~~~text
 shop/
@@ -27,14 +27,14 @@ shop/
     └── build.gradle
 ~~~
 
-Nội dung `shop/settings.gradle`:
+Contents of `shop/settings.gradle`:
 
 ~~~groovy
 rootProject.name = 'shop'
 include(':app', ':catalog')
 ~~~
 
-Gradle xây dựng cây project logic:
+Gradle constructs the logical project tree:
 
 ~~~text
 :                    root project, name = shop
@@ -42,69 +42,69 @@ Gradle xây dựng cây project logic:
 └── :catalog         subproject catalog
 ~~~
 
-- **Build** là toàn bộ cấu hình và vòng đời thực hiện từ settings, một hoặc nhiều project, plugin và task.
-- **Root project** vẫn là một `Project` bình thường, có thể có plugin, dependencies, tasks và `build.gradle` riêng. Nó không mặc nhiên chứa toàn bộ mã nguồn của các subproject.
-- **Subproject** cũng là một `Project`, không chỉ là “thư mục con”. Chỉ thêm thư mục `reports/` mà không khai báo trong `settings.gradle` sẽ không tạo ra `:reports`.
-- Với ví dụ trên, `:app` và `:catalog` là hai project cùng cấp (*siblings*) vì đều là con trực tiếp của `:`. Chúng không tự động phụ thuộc mã nguồn hoặc task của nhau.
-- `rootProject.name = 'shop'` đặt **tên** của root project; **project path** của gốc vẫn luôn là `:`, không phải `:shop`.
+- **Build** is the entire configuration and execution lifecycle encompassing settings, one or more projects, plugins, and tasks.
+- **Root project** is still a regular `Project`, capable of having its own plugins, dependencies, tasks, and `build.gradle`. It does not automatically contain all source code of its subprojects.
+- **Subproject** is also a `Project`, not merely a "subdirectory". Simply adding a `reports/` directory without declaring it in `settings.gradle` will not create `:reports`.
+- In the example above, `:app` and `:catalog` are sibling projects (*siblings*) because both are direct children of `:`. They do not automatically depend on each other's source code or tasks.
+- `rootProject.name = 'shop'` sets the **name** of the root project; the root's **project path** is always `:`, never `:shop`.
 
-Root `build.gradle` có thể không tồn tại nếu root chỉ có vai trò điều phối; `settings.gradle` mới là nơi xác định thành viên của multi-project build. Mỗi subproject có thể có `build.gradle` của mình; plugin áp dụng trong một subproject không tự động áp dụng cho các project còn lại.
+The root `build.gradle` does not have to exist if the root plays only a coordinating role; `settings.gradle` is what defines the members of a multi-project build. Each subproject can have its own `build.gradle`; plugins applied in one subproject do not automatically apply to the remaining projects.
 
-## 3. Phân biệt project name, project path, projectDir và đường dẫn task
+## 3. Distinguishing Project Name, Project Path, `projectDir`, and Task Path
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| `rootProject.name` | `shop` | Tên hiển thị và danh tính build gốc |
-| `project.name` của `:app` | `app` | Tên project tại nút hiện tại |
-| `project.path` | `:app` hoặc `:services:billing` | Địa chỉ logic trong cây project Gradle |
-| `project.projectDir` | `/work/shop/app` | Thư mục vật lý của project |
-| `rootProject.projectDir` / `rootDir` | `/work/shop` | Thư mục vật lý của root project |
-| `layout.projectDirectory` | Directory của project | API Gradle cung cấp vị trí project để xây dựng đường dẫn file |
-| `build.gradle` | `app/build.gradle` | Script cấu hình project (Groovy DSL) |
-| `settings.gradle` | `shop/settings.gradle` | Script khai báo cấu trúc build và các project tham gia |
-| Task name | `compileJava` | Tên một task trong một project |
-| Task path | `:app:compileJava` | Định danh task: project path + tên task |
+| `rootProject.name` | `shop` | Display name and identity of the root build |
+| `project.name` of `:app` | `app` | Project name at the current node |
+| `project.path` | `:app` or `:services:billing` | Logical address in the Gradle project tree |
+| `project.projectDir` | `/work/shop/app` | Physical directory of the project |
+| `rootProject.projectDir` / `rootDir` | `/work/shop` | Physical directory of the root project |
+| `layout.projectDirectory` | Project's directory | Gradle API providing the project's location for constructing file paths |
+| `build.gradle` | `app/build.gradle` | Project configuration script (Groovy DSL) |
+| `settings.gradle` | `shop/settings.gradle` | Script declaring the build structure and participating projects |
+| Task name | `compileJava` | Name of a task inside a project |
+| Task path | `:app:compileJava` | Task identifier: project path + task name |
 
-`:` là project path của root project; `:app` là project path của ứng dụng; `:app:run` là **task path**, trỏ tới task `run` thuộc project `:app`. Không được nhầm project `:app:run` với một project con có tên `run` khi đang nói về lệnh chạy task.
+`:` is the root project path; `:app` is the application project path; `:app:run` is a **task path**, pointing to task `run` in project `:app`. Do not confuse `:app:run` with a subproject named `run` when discussing task execution commands.
 
-**Thư mục và project path có thể giống nhau nhưng không đồng nhất:**
+**Directory paths and project paths may resemble each other, but they are not identical:**
 
 ~~~text
-Đường dẫn vật lý: /work/shop/services/billing
+Physical path:       /work/shop/services/billing
 Gradle project path: :services:billing
-Đường dẫn task:   :services:billing:build
+Task path:           :services:billing:build
 ~~~
 
-Trên Windows, đường dẫn vật lý dùng ký tự `\`; Gradle project path vẫn dùng dấu `:` trên mọi hệ điều hành.
+On Windows, physical paths use `\`; Gradle project paths still use `:` on every operating system.
 
-## 4. Gradle tạo cây project vào thời điểm nào?
+## 4. When Does Gradle Construct the Project Tree?
 
-Ở mức khái quát, Gradle có ba giai đoạn:
+Broadly speaking, Gradle has three phases:
 
-1. **Initialization:** tìm/đọc `settings.gradle(.kts)`, thiết lập root project và các subproject đã `include(...)`; tạo mô tả và đối tượng Project tương ứng.
-2. **Configuration:** đánh giá các `build.gradle(.kts)` liên quan, áp dụng plugin, đăng ký/cấu hình task và chuẩn bị task graph.
-3. **Execution:** thực hiện các task được yêu cầu cùng các task phụ thuộc cần thiết.
+1. **Initialization:** locates/reads `settings.gradle(.kts)`, sets up the root project and `include(...)`d subprojects; creates descriptors and corresponding `Project` objects.
+2. **Configuration:** evaluates the relevant `build.gradle(.kts)` files, applies plugins, registers/configures tasks, and prepares the task graph.
+3. **Execution:** runs the requested tasks along with required dependent tasks.
 
-Sự phân chia này giải thích tại sao **đặt một `build.gradle` vào thư mục chưa đủ để thư mục đó thành subproject**: Gradle phải biết đến project đó qua settings trước khi cấu hình build script của nó.
+This division explains why **placing a `build.gradle` in a directory is not enough to make that directory a subproject**: Gradle must learn about the project through settings before configuring its build script.
 
-Ví dụ trong `settings.gradle`:
+For example, in `settings.gradle`:
 
 ~~~groovy
 rootProject.name = 'shop'
 include(':app')
 ~~~
 
-Tệp `catalog/build.gradle` có tồn tại cũng chưa khiến `:catalog` tham gia build nếu chưa được `include(':catalog')`. Ngược lại, khi đã include mà thư mục `catalog/` chưa tồn tại, Gradle 9.0 trở lên kiểm tra nghiêm ngặt hơn: thư mục project phải tồn tại và có thể ghi; không nên tạo project rỗng vô tình.
+Even if `catalog/build.gradle` exists, `:catalog` will not participate in the build unless `include(':catalog')` is declared. Conversely, if a project is included without its directory `catalog/` existing yet, Gradle 9.0 and later enforce stricter checks: the project directory must exist and be writable; avoid accidentally creating empty phantom projects.
 
-### Vai trò khác nhau của hai tệp cấu hình
+### Different Roles of the Two Configuration Files
 
-- `settings.gradle` xác định *project nào*, tên root, cách nối project path với thư mục, cùng những thiết lập build như plugin management hoặc dependency resolution management.
-- `build.gradle` của mỗi project mô tả *project đó làm gì*: plugin, dependencies, tasks, compiler/toolchain, artifact, test và các tùy chọn build.
-- `settings.gradle.kts`/`build.gradle.kts` là các biến thể Kotlin DSL. Ví dụ thực hành bên dưới nhất quán dùng Groovy DSL; chuyển sang Kotlin DSL cần đổi cú pháp cho phù hợp.
+- `settings.gradle` determines *which projects*, the root name, how project paths map to directories, and build-level settings such as plugin management or dependency resolution management.
+- Each project's `build.gradle` describes *what that project does*: plugins, dependencies, tasks, compiler/toolchain settings, artifacts, tests, and build options.
+- `settings.gradle.kts`/`build.gradle.kts` are the Kotlin DSL variants. The hands-on example below consistently uses Groovy DSL; converting to Kotlin DSL requires adjusting syntax accordingly.
 
-## 5. Ví dụ thực hành Java 17: root có app và thư viện
+## 5. Java 17 Hands-On Example: Root with App and Library
 
-Ví dụ này độc lập và có thể chạy với **JDK 17**, một bản Gradle tương thích hoặc Gradle Wrapper phù hợp. Tạo chính xác cấu trúc sau:
+This example is self-contained and runnable with **JDK 17** and a compatible Gradle installation or Gradle Wrapper. Create this exact structure:
 
 ~~~text
 structure-demo/
@@ -128,7 +128,7 @@ structure-demo/
                         └── Greeter.java
 ~~~
 
-### 5.1. Khai báo thành viên của build ở root
+### 5.1. Declaring Build Members at the Root
 
 `structure-demo/settings.gradle`:
 
@@ -137,7 +137,7 @@ rootProject.name = 'structure-demo'
 include(':app', ':library')
 ~~~
 
-Hai lời khai báo có ý nghĩa khác nhau: `rootProject.name` đặt tên gốc; `include` khai báo hai subproject. Các thư mục `app/` và `library/` phải được tạo thật trước khi chạy build.
+The two statements have distinct meanings: `rootProject.name` names the root; `include` declares two subprojects. Both `app/` and `library/` directories must physically exist before running the build.
 
 `structure-demo/build.gradle`:
 
@@ -147,9 +147,9 @@ plugins {
 }
 ~~~
 
-Ở đây root chỉ áp dụng plugin `base` cho một số task vòng đời nền tảng; root **không chứa** mã Java để biên dịch và không tự động trở thành project Java chỉ vì project con có mã Java. Tệp root này cũng có thể được bỏ đi đối với ví dụ đơn giản, nhưng giữ lại để thấy cấu hình ở root và ở subproject là hai phạm vi riêng.
+Here, the root applies only the `base` plugin for foundational lifecycle tasks; the root **contains no** Java code to compile and does not automatically become a Java project just because child projects contain Java code. This root file can also be omitted for simple examples, but keeping it highlights that root configuration and subproject configuration are separate scopes.
 
-### 5.2. Khai báo project thư viện
+### 5.2. Declaring the Library Project
 
 `structure-demo/library/build.gradle`:
 
@@ -180,9 +180,9 @@ public final class Greeter {
 }
 ~~~
 
-Plugin `java-library` cung cấp các task và configurations dành cho thư viện Java. Class `Greeter` là `public` nên project ứng dụng có thể sử dụng khi được đưa vào compile classpath.
+The `java-library` plugin provides tasks and configurations tailored for Java libraries. Class `Greeter` is `public`, so the application project can use it when placed on the compile classpath.
 
-### 5.3. Khai báo project ứng dụng
+### 5.3. Declaring the Application Project
 
 `structure-demo/app/build.gradle`:
 
@@ -220,13 +220,13 @@ public final class Main {
 }
 ~~~
 
-Dòng `implementation project(':library')` khai báo **project dependency**: `:app` tiêu thụ mã/artifact của `:library`. Nó không tìm thư mục có tên `library` bằng một lệnh mở file thủ công; Gradle phân giải project path trong graph của build.
+The line `implementation project(':library')` declares a **project dependency**: `:app` consumes code/artifacts from `:library`. It does not locate a directory named `library` via manual file opening; Gradle resolves the project path within the build's graph.
 
-Gradle sẽ tổ chức các task cần thiết để biên dịch `:library` trước khi phần mã của `:app` cần thư viện đó. Đường dẫn package Java `example.library` **không phải** project path: package dùng dấu chấm và là không gian tên trong mã Java; project path dùng dấu hai chấm và là địa chỉ trong Gradle.
+Gradle schedules the necessary tasks to compile `:library` before the parts of `:app` that require it. The Java package path `example.library` is **not** a project path: packages use dots and define namespaces in Java code, whereas project paths use colons and define addresses in Gradle.
 
-### 5.4. Chạy và xác minh
+### 5.4. Running and Verifying
 
-Ở thư mục `structure-demo/`, nếu đã cài Gradle tương thích, dùng:
+In `structure-demo/`, with a compatible Gradle installed, run:
 
 ~~~bash
 gradle projects
@@ -235,43 +235,43 @@ gradle :library:jar
 gradle :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Stdout của riêng lệnh `gradle :app:run --quiet` trong ví dụ này:
+`stdout` of `gradle :app:run --quiet` alone in this example:
 
 ~~~text
 Hello from library
 ~~~
 
-Các lệnh còn lại chủ yếu in thông tin Gradle, danh sách project, tác vụ hoặc đồ thị dependency, nên nội dung log thay đổi tùy phiên bản và môi trường.
+The remaining commands print Gradle information, project lists, tasks, or dependency graphs, so exact log output varies by version and environment.
 
-Để dùng **Gradle Wrapper**, trước hết tạo Wrapper khi có Gradle đã cài:
+To use the **Gradle Wrapper**, generate the Wrapper first using an installed Gradle:
 
 ~~~bash
 gradle wrapper
 ~~~
 
-Khi các file wrapper đã được tạo và lưu cùng dự án, sử dụng lệnh tương ứng với hệ điều hành:
+Once Wrapper files are generated and saved with the project, use the command matching your OS:
 
 ~~~bash
 # macOS/Linux
 ./gradlew :app:run --quiet
 ./gradlew projects
 
-# Windows (PowerShell hoặc cmd)
+# Windows (PowerShell or cmd)
 gradlew.bat :app:run --quiet
 gradlew.bat projects
 ~~~
 
-Wrapper giúp nhóm/CI dùng phiên bản Gradle được dự án chỉ định. Nó **không thay thế JDK phù hợp** để chạy Gradle và biên dịch mã nguồn; cấu hình Java toolchain ở trên yêu cầu có sẵn hoặc có cơ chế cung cấp JDK 17 phù hợp.
+The Wrapper ensures teammates and CI run the project's designated Gradle version. It **does not replace a suitable JDK** to run Gradle and compile sources; the Java toolchain configuration above requires JDK 17 to be available or provisioned.
 
-### 5.5. Vì sao có thể chạy task của thư viện từ root?
+### 5.5. Why Can a Library Task Be Run from the Root?
 
-`gradle :library:jar` dùng một task path tuyệt đối: tìm project `:library` rồi chạy task `jar` của project đó. `gradle :app:run` tìm project `:app` rồi chạy task `run` do plugin `application` cung cấp. Bạn không cần `cd library` hoặc `cd app` để chạy từng task.
+`gradle :library:jar` uses an absolute task path: it locates project `:library` and executes its `jar` task. `gradle :app:run` locates `:app` and executes the `run` task provided by `application`. You do not need to `cd library` or `cd app` to run each task.
 
-Nếu chạy `gradle build` từ root, Gradle xử lý task selector `build` trên phạm vi project liên quan trong cây, thường bao gồm các subproject có task mang tên đó. Khi muốn chỉ rõ mục tiêu, viết **fully qualified task path** `:app:build` hoặc `:library:build`. Lưu ý task được chọn vẫn có thể kéo theo task ở project khác qua dependency graph.
+If you run `gradle build` from the root, Gradle applies the task selector `build` across relevant projects in the tree, usually including subprojects that have a task with that name. When you want a specific target, write a **fully qualified task path** such as `:app:build` or `:library:build`. Note that the selected task can still pull in tasks from another project via the dependency graph.
 
-## 6. Project path lồng nhiều cấp: đọc như một cây
+## 6. Deeply Nested Project Paths: Reading Them Like a Tree
 
-Giả sử một hệ thống có thư mục:
+Suppose a system has the following directory layout:
 
 ~~~text
 commerce/
@@ -286,7 +286,7 @@ commerce/
         └── build.gradle
 ~~~
 
-Trong `commerce/settings.gradle`:
+In `commerce/settings.gradle`:
 
 ~~~groovy
 rootProject.name = 'commerce'
@@ -294,7 +294,7 @@ include(':apps:storefront')
 include(':services:billing', ':services:shipping')
 ~~~
 
-Bây giờ cây project logic là:
+Now the logical project tree is:
 
 ~~~text
 :
@@ -305,26 +305,26 @@ Bây giờ cây project logic là:
     └── :services:shipping
 ~~~
 
-Các nút trung gian `:apps` và `:services` là project trong cây dù không có `build.gradle` riêng. Với Gradle 9+, thư mục của mọi project được khai báo, kể cả cấp trung gian, phải tồn tại và có thể ghi. Các project trung gian không mặc nhiên có task Java vì chưa áp dụng Java plugin.
+Intermediate nodes `:apps` and `:services` are projects in the tree even without their own `build.gradle`. Starting in Gradle 9+, every declared project's directory—including intermediate levels—must exist and be writable. Intermediate projects do not automatically have Java tasks unless a Java plugin is applied to them.
 
-Cách đọc `:services:billing` là: từ root `:`, đi vào project `services`, rồi đi vào project con `billing`. Dấu `:` đầu tiên giúp nhận diện đường dẫn project tuyệt đối. Một số API/khai báo `include` chấp nhận đường dẫn không có dấu `:` đầu; trong lệnh chạy task và khai báo dependency, viết đầy đủ `:services:billing` để rõ ràng.
+Read `:services:billing` as: from root `:`, go into project `services`, then into child project `billing`. The leading `:` identifies an absolute project path. Some `include` APIs/declarations accept paths without a leading `:`; in task commands and dependency declarations, write `:services:billing` in full for clarity.
 
-Ví dụ đường dẫn task:
+Task path examples:
 
 ~~~bash
 gradle :services:billing:tasks
 gradle :services:billing:build
 ~~~
 
-Lệnh thứ hai chỉ có thể thành công khi project `:services:billing` có task `build` (chẳng hạn được tạo bởi plugin `java`, `java-library`, `application` hoặc `base`). Việc có tên project trong settings chưa tự tạo mọi task.
+The second command can succeed only if `:services:billing` has a `build` task (such as one created by `java`, `java-library`, `application`, or `base`). Simply naming a project in settings does not automatically create tasks.
 
-**Quan hệ cha–con không phải quan hệ code dependency.** `:services` là project cha về cấu trúc Gradle; `:services:billing` chưa tự động phụ thuộc output của `:services`, và `:services:shipping` cũng không tự động phụ thuộc `:services:billing`. Muốn dùng thư viện của project khác, hãy khai báo dependency cụ thể.
+**Parent–child relationship is not a code dependency relationship.** `:services` is a structural parent in the Gradle tree; `:services:billing` does not automatically depend on `:services`'s outputs, nor does `:services:shipping` automatically depend on `:services:billing`. To use another project's library, declare an explicit dependency.
 
-## 7. Project path không bắt buộc khớp đường dẫn thư mục
+## 7. Project Paths Do Not Have to Match Directory Paths
 
-Mặc định, Gradle ánh xạ mỗi đoạn của project path thành một đoạn đường dẫn thư mục tương ứng (theo settings directory/root directory). Nhưng đôi khi project được tổ chức vật lý khác với tên logic.
+By default, Gradle maps each segment of a project path to a matching directory segment (relative to the settings/root directory). Sometimes, however, the physical layout differs from the logical name.
 
-Ví dụ muốn giữ project path `:library` nhưng mã nguồn nằm tại `components/shared-library`:
+For example, suppose you want to keep project path `:library` while storing its sources at `components/shared-library`:
 
 ~~~text
 structure-demo/
@@ -336,7 +336,7 @@ structure-demo/
         └── build.gradle
 ~~~
 
-Thay `settings.gradle` của ví dụ ở mục 5 bằng:
+Replace `settings.gradle` from Section 5 with:
 
 ~~~groovy
 rootProject.name = 'structure-demo'
@@ -345,49 +345,49 @@ include(':app', ':library')
 project(':library').projectDir = file('components/shared-library')
 ~~~
 
-Ở đây:
+Here:
 
-| Thứ cần tra cứu | Kết quả |
+| Item to Look Up | Result |
 | --- | --- |
-| Project path của thư viện | `:library` |
+| Library project path | `:library` |
 | Project name | `library` |
 | Physical project directory | `components/shared-library` |
-| Build script mặc định | `components/shared-library/build.gradle` |
-| Dependency từ ứng dụng | `implementation project(':library')` |
-| Task path của thư viện | `:library:jar` |
+| Default build script | `components/shared-library/build.gradle` |
+| Dependency from app | `implementation project(':library')` |
+| Library task path | `:library:jar` |
 
-Điểm quan trọng là **chỉ đổi nơi Gradle tìm nội dung project**; không cần sửa `implementation project(':library')` trong `app/build.gradle` nếu project path không đổi.
+Crucially, **only where Gradle finds the project contents changes**; you do not need to edit `implementation project(':library')` in `app/build.gradle` if the project path stays the same.
 
-Với ví dụ này, bạn cần thật sự **di chuyển toàn bộ thư mục nội dung thư viện** từ `library/` sang `components/shared-library/`, bao gồm tệp build và mã nguồn. Nếu chỉ sửa `projectDir` nhưng chưa có thư mục đích, Gradle sẽ thất bại do không tìm được thư mục project hợp lệ.
+For this example, you must actually **move the entire library directory contents** from `library/` to `components/shared-library/`, including the build script and source code. If you change `projectDir` without the target directory existing, Gradle fails because it cannot find a valid project directory.
 
-Có thể khai báo project descriptor này trong settings vì tại thời điểm đó Gradle đang xác định thành viên và vị trí của build. Không nên tìm cách “đổi projectDir” trong phần code tùy tiện của các task đã chạy: project directory là thông tin cấu trúc đã được xác lập ở giai đoạn initialization.
+You can configure this project descriptor in settings because that is when Gradle determines build membership and locations. Do not attempt to "change `projectDir`" inside arbitrary task code at runtime: project directories are structural metadata established during initialization.
 
-### Đổi tên thư mục so với đổi tên project
+### Renaming Directories vs. Renaming Projects
 
-- Chuyển `library/` thành `components/shared-library/` và sửa `projectDir`: project path có thể giữ nguyên `:library`.
-- Thay `include(':library')` bằng `include(':shared')`: project path logic trở thành `:shared`; chỗ tham chiếu `project(':library')` phải được cập nhật phù hợp.
-- Thay `rootProject.name`: tên root thay đổi, nhưng root path vẫn `:`; project path `:app` không tự nhiên thành `:new-root-name:app`.
+- Move `library/` to `components/shared-library/` and set `projectDir`: the project path can remain `:library`.
+- Change `include(':library')` to `include(':shared')`: the logical project path becomes `:shared`; references to `project(':library')` must be updated accordingly.
+- Change `rootProject.name`: the root's name changes, yet the root path remains `:`; project path `:app` does not automatically become `:new-root-name:app`.
 
-Tên thư mục, tên project và tên artifact (ví dụ JAR) có thể được cấu hình độc lập. Đừng suy ra project path chỉ bằng việc nhìn tên thư mục trong File Explorer.
+Directory names, project names, and artifact names (such as JAR names) can be configured independently. Do not deduce a project path merely by looking at folder names in File Explorer.
 
-## 8. Đường dẫn trong build script: tương đối với cái gì?
+## 8. Paths in Build Scripts: Relative to What?
 
-Sự nhầm lẫn thường xuất hiện khi build script dùng file tương đối.
+Confusion often arises when build scripts use relative file paths.
 
-| Tình huống | Ví dụ | Vị trí cần nghĩ đến |
+| Situation | Example | Base Location to Think Of |
 | --- | --- | --- |
-| File thuộc project hiện tại | `file('src/main/resources')` trong `app/build.gradle` | Thư mục project `:app` |
-| File thuộc root project | `rootProject.file('config/checkstyle.xml')` | Thư mục root project |
-| File trong API layout của project | `layout.projectDirectory.file('src/main/resources/app.yml')` | Directory của project hiện tại |
-| Đường dẫn trong settings khi cấu hình descriptor | `project(':app').projectDir = file('modules/app')` | Đường dẫn được giải quyết từ nơi chứa settings |
-| Project dependency | `project(':library')` | Project trong graph Gradle, **không phải** file trên đĩa |
-| Task gọi từ command line | `:app:compileJava` | Task thuộc project `:app`, **không phải** đường dẫn thư mục |
+| File belonging to current project | `file('src/main/resources')` in `app/build.gradle` | Project directory of `:app` |
+| File belonging to root project | `rootProject.file('config/checkstyle.xml')` | Root project directory |
+| File via project layout API | `layout.projectDirectory.file('src/main/resources/app.yml')` | Current project's directory |
+| Path in settings configuring descriptor | `project(':app').projectDir = file('modules/app')` | Resolved relative to where settings resides |
+| Project dependency | `project(':library')` | Project in the Gradle graph, **not** a file on disk |
+| Task invoked from CLI | `:app:compileJava` | Task in project `:app`, **not** a directory path |
 
-Đường dẫn tương đối trong `app/build.gradle` thường được giải quyết theo **project directory** của `:app`, không phải thư mục shell nơi bạn đang đứng. Với settings, đường dẫn dùng để ánh xạ descriptor nên được hiểu theo settings directory.
+Relative paths in `app/build.gradle` are typically resolved relative to `:app`'s **project directory**, not the shell working directory where you invoked the command. In settings, paths used to map descriptors should be understood relative to the settings directory.
 
-Ví dụ khi thư viện được remap sang `components/shared-library`, trong `components/shared-library/build.gradle`, `file('src/main/java')` vẫn trỏ tới thư mục `components/shared-library/src/main/java`. Nếu viết code phụ thuộc vào thư mục shell hiện tại như `new File('src/main/java')`, có thể tạo hành vi khó dự đoán; nên dùng `layout.projectDirectory` hoặc API `project.file(...)`.
+For instance, when the library is remapped to `components/shared-library`, inside `components/shared-library/build.gradle`, `file('src/main/java')` still points to `components/shared-library/src/main/java`. Writing code that depends on the shell's current working directory, such as `new File('src/main/java')`, leads to unpredictable behavior; prefer `layout.projectDirectory` or `project.file(...)`.
 
-Để kiểm tra vị trí, có thể chạy:
+To inspect paths, you can run:
 
 ~~~bash
 gradle projects
@@ -395,11 +395,11 @@ gradle :app:properties
 gradle :library:properties
 ~~~
 
-Trong output của task `properties`, tìm các thuộc tính như `name`, `path` và `projectDir`. Với nhiều dự án lớn, lệnh này có thể in nhiều cấu hình, nên lọc trên terminal nếu cần.
+In the `properties` task output, look for attributes such as `name`, `path`, and `projectDir`. On large projects this prints extensive output, so filter in the terminal if needed.
 
-## 9. Task path khác project path và ảnh hưởng của cwd
+## 9. Task Paths Differ from Project Paths and Working Directory Effects
 
-Tại root của ví dụ `structure-demo`:
+At the root of `structure-demo`:
 
 ~~~bash
 gradle :app:compileJava
@@ -408,30 +408,30 @@ gradle :library:jar
 gradle :app:run --quiet
 ~~~
 
-Đây là các **task path đầy đủ**, vì thế việc chọn task không phụ thuộc vào cách viết tắt tên task. Ví dụ `:app:compileJava` gồm project `:app` và task `compileJava`; còn `:app` chỉ là project path.
+These are **fully qualified task paths**, so task selection does not depend on task name abbreviations. For example, `:app:compileJava` consists of project `:app` and task `compileJava`; `:app` alone is just a project path.
 
-Ngược lại:
+By contrast:
 
 ~~~bash
 gradle build
 ~~~
 
-Là một **task selector không chỉ rõ project**. Khi chạy từ root, Gradle có thể chạy task `build` trên nhiều project trong cây. Phạm vi còn liên quan tới vị trí bạn khởi chạy Gradle. Các task đặc biệt dạng trợ giúp như `help` hoặc `dependencies` có quy tắc chọn/hiển thị hẹp hơn, nên không nên suy từ một lệnh ra mọi lệnh.
+is an **unqualified task selector**. When run from the root, Gradle may execute `build` across multiple projects in the tree. Scope also depends on where you invoke Gradle. Special helper tasks like `help` or `dependencies` have narrower selection/display rules, so do not generalize from one command to every command.
 
-Mẹo an toàn khi automation và CI: dùng đường dẫn task đầy đủ, ví dụ `:app:build`, khi bạn muốn mục tiêu rõ ràng. Tuy nhiên chạy `:app:build` có thể kích hoạt các task của `:library` vì `:app` khai báo dependency tới `:library`; đó là quan hệ phụ thuộc thực thi hợp lệ.
+A safe tip for automation and CI: use fully qualified task paths, such as `:app:build`, whenever you want an explicit target. Still, running `:app:build` can trigger `:library` tasks because `:app` depends on `:library`; that is a valid execution dependency.
 
-**Một trường hợp dễ nhầm:** package Java `example.app`, project path `:app`, class `example.app.Main` và task path `:app:run` là bốn cách đặt tên ở bốn lớp khác nhau. Chúng có thể trùng từ “app” nhưng không được Gradle tự quy đổi qua lại.
+**An easy-to-confuse case:** Java package `example.app`, project path `:app`, class `example.app.Main`, and task path `:app:run` are four identifiers across four different layers. They may share the word "app", but Gradle does not automatically translate between them.
 
-## 10. Project relationship, dependency và thư mục độc lập
+## 10. Project Relationships, Dependencies, and Independent Directories
 
-Trong `settings.gradle`:
+In `settings.gradle`:
 
 ~~~groovy
 rootProject.name = 'structure-demo'
 include(':app', ':library')
 ~~~
 
-Lời gọi `include` **chỉ thiết lập thành viên/đường dẫn**. Nó không nói `:app` dùng code `:library`. Dòng:
+The `include` call **only establishes membership and paths**. It does not say `:app` uses `:library`'s code. The block:
 
 ~~~groovy
 dependencies {
@@ -439,19 +439,19 @@ dependencies {
 }
 ~~~
 
-Trong `app/build.gradle` mới tạo dependency thực sự giữa hai project. Gradle dựa vào quan hệ đó để giải quyết các thành phần được công bố bởi thư viện (ví dụ Java classes) và sắp xếp các task build cần thiết.
+in `app/build.gradle` is what creates the actual dependency between the two projects. Gradle relies on that relationship to resolve published components from the library (such as Java classes) and schedule the needed build tasks.
 
-Đừng dùng thao tác chép file JAR thủ công như cách mặc định để hai subproject trao đổi mã khi có thể dùng project dependency. Project dependency giữ được thông tin variant, classpath và quan hệ build rõ ràng hơn.
+Do not manually copy JAR files as the default way for two subprojects to exchange code when a project dependency can be used. Project dependencies preserve variant metadata, classpaths, and clean build relationships.
 
-Nếu có rất nhiều subproject, đừng tạo một khối `allprojects { ... }` lớn ở root chỉ để tiện điều khiển mọi project. Cân nhắc chia sẻ convention thông qua plugin phù hợp hoặc build logic riêng, giữ mỗi project có trách nhiệm rõ và tránh cấu hình chéo không cần thiết. Nguyên tắc này giúp cấu trúc build dễ bảo trì, nhất là khi muốn sử dụng cấu hình song song, build cache hoặc configuration cache.
+If you have many subprojects, avoid putting a huge `allprojects { ... }` block at the root just for convenience. Consider sharing conventions via dedicated plugins or separate build logic, keeping each project's responsibilities clear and avoiding unnecessary cross-configuration. This keeps builds maintainable, especially when enabling parallel execution, build cache, or configuration cache.
 
-## 11. Multi-project build và composite build không giống nhau
+## 11. Multi-Project Builds and Composite Builds Are Not the Same
 
-- **Multi-project build:** một settings file khai báo root và subprojects bằng `include(':app', ':library')`. Các project ở chung một cây Gradle cho build đó.
-- **Composite build:** một build có thể tham gia cùng build độc lập khác bằng `includeBuild('build-logic')` hoặc cơ chế tương tự. Build được include có settings, root project và cây project riêng; nó **không đơn giản trở thành subproject** `:build-logic` của root hiện tại.
-- **`buildSrc`:** thư mục đặc biệt Gradle có thể tự build để cung cấp build logic cho build chính; không nên nhầm với subproject ứng dụng mà bạn khai báo qua `include(...)`.
+- **Multi-project build:** a single settings file declares the root and subprojects with `include(':app', ':library')`. Projects share one Gradle tree for that build.
+- **Composite build:** a build can incorporate another independent build via `includeBuild('build-logic')` or a similar mechanism. The included build has its own settings, root project, and project tree; it **does not simply become subproject `:build-logic`** of the current root.
+- **`buildSrc`:** a special directory Gradle builds automatically to supply build logic to the main build; do not confuse it with an application subproject declared via `include(...)`.
 
-Ví dụ ý tưởng trong settings:
+Conceptual example in settings:
 
 ~~~groovy
 rootProject.name = 'structure-demo'
@@ -459,108 +459,108 @@ include(':app', ':library')
 includeBuild('build-logic')
 ~~~
 
-Đoạn này chỉ minh họa cấu trúc: `build-logic/` phải là **một Gradle build hợp lệ, đã được tạo và cấu hình riêng**. Nó không phải project thứ ba cùng cấp theo nghĩa `include(':build-logic')`. Một composite build có cách đặt tên, giải quyết dependency và thực thi task xuyên build riêng; tránh suy ra địa chỉ của included build từ công thức project path của multi-project build.
+This snippet illustrates structure only: `build-logic/` must be a **valid, separately created and configured Gradle build**. It is not a third sibling project in the sense of `include(':build-logic')`. A composite build has its own naming, dependency substitution, and cross-build task execution semantics; avoid deriving an included build's address from multi-project path rules.
 
-## 12. Những lỗi thường gặp và cách kiểm tra
+## 12. Common Errors and Diagnostic Checks
 
 ### 12.1. `Project with path ':library' could not be found`
 
-**Nguyên nhân thường gặp:** `:library` chưa được khai báo bằng `include` trong settings của build hiện tại, hoặc project đã đổi tên/path nhưng dependency vẫn giữ tên cũ.
+**Common causes:** `:library` is not declared with `include` in the current build's settings, or the project was renamed/moved in settings while the dependency still references the old path.
 
-**Cách kiểm tra:**
-1. Mở đúng `settings.gradle(.kts)` của build.
-2. Chạy `gradle projects` để thấy project path có thực.
-3. Đối chiếu với `project(':library')` trong dependencies.
-4. Khi dùng composite build, xác định lại build nào sở hữu project/coordinate liên quan.
+**How to check:**
+1. Open the build's actual `settings.gradle(.kts)`.
+2. Run `gradle projects` to see the real project paths.
+3. Compare against `project(':library')` in `dependencies`.
+4. When using composite builds, verify which build owns the relevant project/coordinates.
 
-Không giải quyết lỗi này bằng cách chỉ tạo thêm thư mục `library/` trong khi settings vẫn thiếu khai báo.
+Do not try to fix this by merely creating an empty `library/` directory while settings still omits the declaration.
 
-### 12.2. Project được include nhưng Gradle không tìm thấy thư mục
+### 12.2. Project Is Included, but Gradle Cannot Find Its Directory
 
-**Nguyên nhân:** Ánh xạ mặc định từ `:services:billing` tới `services/billing` không đúng layout thật, hoặc thư mục chưa tồn tại/có quyền truy cập không phù hợp. Từ Gradle 9.0, directory của project phải tồn tại và ghi được.
+**Cause:** The default mapping from `:services:billing` to `services/billing` does not match the actual layout, or the directory does not exist or lacks appropriate permissions. From Gradle 9.0, project directories must exist and be writable.
 
-**Cách sửa:** tạo thư mục cần thiết (kể cả thư mục project trung gian), hoặc thiết lập `project(':services:billing').projectDir = file('đường/dẫn/thật')` trong settings. Không đoán đường dẫn từ task path hay package Java.
+**Fix:** Create the required directories (including intermediate project directories), or set `project(':services:billing').projectDir = file('actual/path')` in settings. Do not guess directory paths from task paths or Java packages.
 
-### 12.3. Có thư mục và `build.gradle` nhưng `gradle projects` không liệt kê
+### 12.3. Directory and `build.gradle` Exist, Yet `gradle projects` Does Not List It
 
-**Nguyên nhân:** chưa `include` project trong settings, hoặc đang gọi Gradle từ build khác.
+**Cause:** The project was not `include`d in settings, or you are invoking Gradle from a different build.
 
-**Cách sửa:** xác định root/settings thực sự, khai báo project trong settings rồi chạy lại `gradle projects`. Việc file build script tồn tại không đồng nghĩa Gradle đã đưa nó vào cây project.
+**Fix:** Identify the real root/settings, declare the project in settings, and re-run `gradle projects`. Having a build script on disk does not mean Gradle has added it to the project tree.
 
 ### 12.4. `Task 'build' not found in project ':x'`
 
-**Nguyên nhân:** project `:x` có tồn tại nhưng chưa áp dụng plugin tạo task `build`, hoặc dùng sai task name.
+**Cause:** Project `:x` exists, but no plugin creating the `build` task has been applied, or the task name is misspelled.
 
-**Cách sửa:** chạy `gradle :x:tasks --all` để xem task có thật; kiểm tra plugin trong `x/build.gradle`. Đừng đồng nhất sự tồn tại của project với sự tồn tại của task.
+**Fix:** Run `gradle :x:tasks --all` to inspect available tasks; check plugins in `x/build.gradle`. Do not equate a project's existence with task availability.
 
-### 12.5. Chạy `gradle build` khiến nhiều subproject cùng build
+### 12.5. Running `gradle build` Builds Multiple Subprojects Together
 
-**Nguyên nhân:** lệnh ngắn không có project path được hiểu như task selector trong cây project liên quan.
+**Cause:** An unqualified command without a project path is interpreted as a task selector across the relevant project tree.
 
-**Cách sửa:** dùng `gradle :app:build` khi cần chọn đúng project. Nếu dependency bắt buộc phải xây phần của project khác, Gradle vẫn thực hiện các task phụ thuộc hợp lệ.
+**Fix:** Use `gradle :app:build` when targeting a specific project. If dependencies require building parts of another project, Gradle will still run those valid dependent tasks.
 
-### 12.6. Dependency giữa hai project không tìm thấy class
+### 12.6. Inter-Project Dependency Cannot Find Classes
 
-**Nguyên nhân có thể:** thiếu `implementation project(':library')`, dùng sai project path, class Java chưa `public`, cấu trúc source set sai, package/import sai hoặc lỗi compilation.
+**Possible causes:** missing `implementation project(':library')`, wrong project path, Java class not `public`, incorrect source set structure, wrong package/import, or compilation errors.
 
-**Cách sửa:** xác minh `gradle projects`, `gradle :app:dependencies --configuration compileClasspath` và `gradle :app:compileJava`; kiểm tra file Java và đúng package. Việc xếp hai thư mục cạnh nhau không tự tạo Java classpath.
+**Fix:** Verify `gradle projects`, `gradle :app:dependencies --configuration compileClasspath`, and `gradle :app:compileJava`; inspect Java files and packages. Placing two directories side by side does not automatically wire Java classpaths.
 
-### 12.7. Di chuyển thư mục khiến CI hoặc IDE lỗi
+### 12.7. Moving a Directory Breaks CI or IDE
 
-**Nguyên nhân:** đã đổi vị trí vật lý nhưng settings, projectDir, đường dẫn đọc file hoặc task script còn phụ thuộc vị trí cũ.
+**Cause:** Physical location changed while settings, `projectDir`, file-reading paths, or task scripts still assume the old location.
 
-**Cách sửa:** cập nhật ánh xạ trong settings, dùng `project.file(...)`/`layout.projectDirectory` cho file thuộc project, chạy `gradle projects` và build bằng wrapper ở môi trường sạch. Chỉ cập nhật các tham chiếu project path khi bản thân định danh logic thực sự thay đổi.
+**Fix:** Update mappings in settings, use `project.file(...)`/`layout.projectDirectory` for project-owned files, run `gradle projects`, and build with the Wrapper in a clean environment. Update project path references only if the logical identifier itself actually changed.
 
-## 13. Bài tập áp dụng có đáp án
+## 13. Applied Exercises with Answers
 
-**Bài tập 1 — Phân biệt các loại đường dẫn**
+**Exercise 1 — Distinguishing path types**
 
-Có root tên `warehouse`, project `:services:stock`, thư mục vật lý mặc định là `/repo/warehouse/services/stock`. Hãy chỉ ra project path của root, project path của stock và task path để build stock.
+A root is named `warehouse`, project `:services:stock`, with default physical directory `/repo/warehouse/services/stock`. Identify the root's project path, stock's project path, and the task path to build stock.
 
-**Đáp án:** root là `:`, stock là `:services:stock`, task path là `:services:stock:build` (nếu task `build` tồn tại). Tên `warehouse` không xuất hiện trong project path.
+**Answer:** root is `:`, stock is `:services:stock`, and the task path is `:services:stock:build` (assuming `build` exists). The name `warehouse` does not appear in project paths.
 
-**Bài tập 2 — Một thư mục mới có tự thành project không?**
+**Exercise 2 — Does a new directory automatically become a project?**
 
-Bạn tạo thư mục `reporting/` và file `reporting/build.gradle` nhưng không sửa settings. Chạy `gradle projects` có chắc thấy `:reporting` không?
+You create `reporting/` and `reporting/build.gradle` without editing settings. Is `gradle projects` guaranteed to show `:reporting`?
 
-**Đáp án:** Không. Cần thêm `include(':reporting')` vào settings của build. Kiểm tra thư mục thật có tồn tại và ghi được.
+**Answer:** No. You must add `include(':reporting')` to the build's settings. Also verify the physical directory exists and is writable.
 
-**Bài tập 3 — Di chuyển thư viện, giữ API dependency**
+**Exercise 3 — Moving a library while preserving dependency API**
 
-Ban đầu project `:library` nằm ở `library/`. Bạn muốn chuyển sang `modules/common-lib/` nhưng vẫn giữ `implementation project(':library')`. Sửa phần nào?
+Initially `:library` lives at `library/`. You want to move it to `modules/common-lib/` while keeping `implementation project(':library')`. What do you change?
 
-**Đáp án:** di chuyển nội dung thư mục và thêm vào `settings.gradle` sau `include(':library')`:
+**Answer:** move the directory contents and add to `settings.gradle` after `include(':library')`:
 
 ~~~groovy
 project(':library').projectDir = file('modules/common-lib')
 ~~~
 
-Project path logic không thay đổi, vì vậy dòng dependency dùng `:library` vẫn hợp lệ.
+The logical project path stays unchanged, so dependencies referencing `:library` remain valid.
 
-**Bài tập 4 — Parent project có đồng nghĩa với Java dependency không?**
+**Exercise 4 — Does a parent project imply a Java dependency?**
 
-Có `:services` và `:services:billing`. Billing có tự được đưa class Java của services vào classpath không?
+You have `:services` and `:services:billing`. Does billing automatically receive Java classes from services on its classpath?
 
-**Đáp án:** Không. Quan hệ parent–child trong project tree và project dependency là hai quan hệ khác nhau. Phải khai báo dependency phù hợp nếu thật sự cần sử dụng artifact của một project khác.
+**Answer:** No. Parent–child relationships in the project tree and project dependencies are separate relationships. You must declare an explicit dependency if you genuinely need another project's artifact.
 
-**Bài tập 5 — Chọn đúng task**
+**Exercise 5 — Targeting the right task**
 
-Muốn chỉ yêu cầu Gradle chạy test của `:app` thay vì dùng task selector trên nhiều project, nên gọi thế nào?
+To tell Gradle to run tests only for `:app` instead of using a selector across multiple projects, how should you invoke it?
 
-**Đáp án:** `gradle :app:test`. Nó chọn task `test` của `:app`; mọi task phụ thuộc thực sự vẫn được chạy theo graph.
+**Answer:** `gradle :app:test`. It selects `:app`'s `test` task; any genuine task dependencies still run according to the graph.
 
-## 14. Tóm tắt các quy tắc phải nhớ
+## 14. Summary of Rules to Remember
 
-1. **Root project có path `:`, dù tên root là gì.**
-2. **Subproject là nút được khai báo qua settings**; một thư mục bình thường chưa đủ.
-3. **Project path dùng dấu `:`, filesystem path dùng dấu phân cách của hệ điều hành.**
-4. **Project path thường ánh xạ tới thư mục tương ứng nhưng có thể đổi bằng `projectDir`** mà không đổi định danh logic.
-5. **Task path = project path + task name**; `:app:build` là task, `:app` là project.
-6. **Quan hệ cha–con không tự tạo dependency giữa các artifact**; dùng `implementation project(':...')` hoặc configuration phù hợp.
-7. **Dùng `gradle projects` để xem graph và task path đầy đủ khi gọi build cụ thể.**
-8. **Với Gradle 9+, kiểm tra directory project tồn tại và writable**, nhất là khi dùng đường dẫn nested hoặc remap.
+1. **The root project path is `:`, regardless of the root's name.**
+2. **A subproject is a node declared in settings**; a plain directory is not enough.
+3. **Project paths use `:`; filesystem paths use OS separators.**
+4. **Project paths map to matching directories by default, but can be remapped via `projectDir`** without changing the logical identifier.
+5. **Task path = project path + task name**; `:app:build` is a task, whereas `:app` is a project.
+6. **Parent–child hierarchy does not create artifact dependencies**; use `implementation project(':...')` or the appropriate configuration.
+7. **Use `gradle projects` to inspect the tree and fully qualified task paths when targeting specific builds.**
+8. **On Gradle 9+, verify project directories exist and are writable**, especially with nested or remapped paths.
 
-Tài liệu chính thức để tìm hiểu tiếp:
+Official documentation for further reading:
 - [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html)
 - [Gradle — Structuring Multi-Project Builds](https://docs.gradle.org/current/userguide/intro_multi_project_builds.html)
 - [Gradle — Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html)

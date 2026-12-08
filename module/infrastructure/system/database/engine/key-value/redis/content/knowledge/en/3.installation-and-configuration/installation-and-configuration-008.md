@@ -1,204 +1,204 @@
-# Cấu hình thời gian chờ, TCP keepalive và giới hạn kết nối trong Redis
+# Configuring Timeout, TCP Keepalive, and Connection Limits in Redis
 
-Redis phục vụ nhiều client qua kết nối TCP tồn tại lâu dài. Một kết nối có thể đang xử lý lệnh, đang rảnh trong connection pool, chờ dữ liệu Pub/Sub hoặc bị gián đoạn do mạng. Vì vậy, quản lý kết nối cần trả lời ba câu hỏi khác nhau: Redis có nên đóng client lâu không gửi lệnh không, mạng có phát hiện được đầu bên kia đã biến mất không, và máy chủ có đủ tài nguyên để chấp nhận thêm kết nối không?
+Redis serves many clients over long-lived TCP connections. A connection may be processing a command, sitting idle in a connection pool, waiting for Pub/Sub messages, or interrupted by the network. Connection management therefore needs to answer three distinct questions: should Redis close a client that has not sent commands for a long time, can the network detect when the other peer has disappeared, and does the server have enough resources to accept additional connections?
 
-Bài này tập trung vào các tham số **timeout**, **tcp-keepalive** và **maxclients** ở phía Redis, cùng cách kiểm tra và vận hành chúng. Ngữ cảnh thực hành là một ứng dụng Java dùng Redis để cache hoặc lưu dữ liệu khóa–giá trị, nhưng nguyên tắc cũng áp dụng cho ứng dụng sử dụng String, Hash, Set, Sorted Set và Streams.
+This lesson focuses on the **timeout**, **tcp-keepalive**, and **maxclients** parameters on the Redis side, along with how to verify and operate them. The practical context is a Java application using Redis for caching or key–value storage, though the same principles apply to applications using Strings, Hashes, Sets, Sorted Sets, and Streams.
 
-## 1. Phân biệt ba tham số
+## 1. Distinguishing the Three Parameters
 
-| Tham số trong Redis | Đơn vị | Tác dụng chính | Giá trị mặc định thường gặp trong Redis tự triển khai |
+| Redis Parameter | Unit | Primary Effect | Common Default in Self-Hosted Redis |
 | --- | --- | --- | --- |
-| **timeout** | Giây | Đóng kết nối client thông thường khi không có hoạt động ở tầng giao thức Redis quá lâu | **0** (không tự ngắt chỉ vì idle) |
-| **tcp-keepalive** | Giây | Yêu cầu hệ điều hành dùng TCP keepalive để thăm dò kết nối nhàn rỗi và hỗ trợ giữ trạng thái qua thiết bị mạng | **300** |
-| **maxclients** | Số kết nối | Giới hạn số client được Redis chấp nhận đồng thời | **10000** |
+| **timeout** | Seconds | Closes normal client connections after prolonged inactivity at the Redis protocol layer | **0** (do not disconnect solely for being idle) |
+| **tcp-keepalive** | Seconds | Instructs the OS to use TCP keepalive to probe idle connections and help maintain state across network devices | **300** |
+| **maxclients** | Number of connections | Caps the number of concurrent clients Redis accepts | **10000** |
 
-Các giá trị trong cột cuối là cấu hình phổ biến của Redis Open Source, không phải cam kết cho mọi phiên bản, bản phân phối hoặc dịch vụ managed Redis. Luôn kiểm tra máy chủ thực tế bằng **CONFIG GET**.
+The values in the last column are common Redis Open Source defaults, not guarantees for every version, distribution, or managed Redis service. Always inspect the actual server with **CONFIG GET**.
 
-Ba tham số nằm ở ba lớp xử lý:
+The three parameters operate at three different layers:
 
-- **timeout**: Redis đánh giá thời gian kể từ tương tác có ý nghĩa với client. Đặt bằng 0 để tắt việc đóng kết nối do nhàn rỗi theo chính sách này.
-- **tcp-keepalive**: Hệ điều hành trao đổi gói kiểm tra ở tầng TCP. Đây không phải lệnh **PING** của Redis, không làm mới TTL của khóa và không thay cho thời gian chờ lệnh của ứng dụng.
-- **maxclients**: Redis quyết định có nhận thêm client hay không. Nó không quyết định một lệnh Redis được thực thi nhanh hay chậm.
+- **timeout**: Redis measures elapsed time since meaningful client interaction. Set to 0 to disable idle connection closing under this policy.
+- **tcp-keepalive**: The OS exchanges probe packets at the TCP layer. This is not a Redis **PING** command, does not refresh key TTLs, and does not replace application command timeouts.
+- **maxclients**: Redis decides whether to accept new clients. It does not determine whether a Redis command executes fast or slowly.
 
-Ví dụ, **timeout 600**, **tcp-keepalive 120**, **maxclients 2000** có nghĩa là: Redis có thể đóng một kết nối thông thường sau khoảng hơn 600 giây không có hoạt động; hệ điều hành có thể thăm dò socket bằng TCP keepalive theo chính sách tương ứng; và Redis giới hạn tối đa khoảng 2.000 kết nối client đồng thời, với điều kiện giới hạn tài nguyên của hệ điều hành cho phép.
+For example, **timeout 600**, **tcp-keepalive 120**, **maxclients 2000** means: Redis may close a normal connection after more than about 600 seconds of inactivity; the OS may probe sockets with TCP keepalive per the corresponding policy; and Redis caps concurrent client connections at roughly 2,000, provided OS resource limits allow.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Java / connection pool"] --> B["TCP qua mạng, NAT hoặc proxy"]
-    B --> C["Redis nhận kết nối"]
-    C --> D{"Đã đạt maxclients?"}
-    D -->|Có| E["Từ chối client mới"]
-    D -->|Chưa| F["Client được phục vụ"]
-    F --> G["Redis theo dõi idle: timeout"]
-    F --> H["Hệ điều hành theo dõi TCP: tcp-keepalive"]
-    G --> I["Có thể đóng client nhàn rỗi"]
-    H --> J["Thăm dò peer và hỗ trợ giữ kết nối mạng"]
+    A["Java application / connection pool"] --> B["TCP over network, NAT, or proxy"]
+    B --> C["Redis accepts connection"]
+    C --> D{"Reached maxclients?"}
+    D -->|Yes| E["Reject new client"]
+    D -->|No| F["Client served"]
+    F --> G["Redis tracks idle time: timeout"]
+    F --> H["OS tracks TCP: tcp-keepalive"]
+    G --> I["May close idle client"]
+    H --> J["Probes peer and helps keep network state alive"]
 ~~~
 
-**Lưu ý:** hai nhánh **timeout** và **tcp-keepalive** hoạt động độc lập. Gói TCP keepalive không được tính như một lệnh Redis để đặt lại bộ đếm idle của Redis.
+**Note:** the **timeout** and **tcp-keepalive** branches work independently. TCP keepalive packets do not count as Redis commands to reset Redis's idle timer.
 
-## 2. Cấu hình timeout: xử lý kết nối nhàn rỗi
+## 2. Configuring `timeout`: Handling Idle Connections
 
-### 2.1. Ý nghĩa và cách chọn
+### 2.1. Meaning and How to Choose
 
-Trong tệp cấu hình Redis:
+In the Redis configuration file:
 
 ~~~conf
-# 0: không đóng client chỉ vì không gửi lệnh trong một khoảng thời gian.
+# 0: do not close clients solely for not sending commands over a period of time.
 timeout 0
 
-# Ví dụ khác: đặt giới hạn nhàn rỗi 10 phút.
+# Another example: set a 10-minute idle limit.
 # timeout 600
 ~~~
 
-Nếu cấu hình **timeout 600**, Redis có thể đóng các kết nối client thông thường đã rảnh hơn 600 giây. Việc kiểm tra xảy ra trong vòng xử lý định kỳ nên không cần mong chờ đóng đúng đến từng mili giây.
+If configured as **timeout 600**, Redis may close normal client connections that have been idle for over 600 seconds. Checks happen in a periodic loop, so do not expect closing down to exact millisecond precision.
 
-Redis xử lý một số loại client đặc biệt theo quy tắc riêng, chẳng hạn kết nối replication, Pub/Sub hoặc client đang bị block bởi lệnh chờ. Vì vậy không nên giả định mọi loại kết nối đều bị cắt chính xác theo cùng một ngưỡng **timeout**. Đối với từng phiên bản Redis và kiểu kết nối, hãy kiểm chứng trong môi trường thử nghiệm.
+Redis handles special client types according to separate rules, such as replication links, Pub/Sub clients, or clients blocked by blocking commands. Thus, do not assume every connection type is cut at the exact same **timeout** threshold. Verify behavior in a test environment for your specific Redis version and connection type.
 
-**Khi nào nên dùng timeout 0?** Khi ứng dụng sử dụng các kết nối lâu dài hoặc một connection pool quản lý việc tái sử dụng, tái kết nối và loại bỏ socket hỏng. Đây thường là lựa chọn ít gây bất ngờ nếu ứng dụng có những khoảng rảnh dài.
+**When should you use timeout 0?** When applications use long-lived connections or a connection pool that manages reuse, reconnection, and discarding broken sockets. This is usually the least surprising option when applications have long quiet periods.
 
-**Khi nào nên dùng timeout dương?** Khi hệ thống có nhiều client thông thường được tạo ra rồi bỏ quên, hoặc chính sách vận hành yêu cầu thu hồi kết nối rảnh. Chọn mức đủ lớn so với chu kỳ sử dụng thực tế và bảo đảm ứng dụng xử lý được việc Redis chủ động đóng kết nối.
+**When should you use a positive timeout?** When a system creates many ordinary clients that get abandoned, or operational policy requires reclaiming idle connections. Pick a value large enough relative to real usage cycles and ensure applications handle Redis actively closing connections.
 
-### 2.2. Tương tác với pool kết nối
+### 2.2. Interaction with Connection Pools
 
-Giả sử 20 ứng dụng Java giữ mỗi ứng dụng 8 kết nối tới một Redis node. Khi ít truy cập, các socket trong pool có thể nhàn rỗi nhiều phút. Nếu **timeout 60** mà pool không kiểm tra hoặc tái tạo kết nối, lần mượn kết nối tiếp theo có thể gặp lỗi socket đã đóng.
+Suppose 20 Java application instances each keep 8 connections to one Redis node. During low traffic, sockets in the pool may stay idle for several minutes. With **timeout 60**, if the pool neither validates nor recreates connections, the next borrow may fail with a closed-socket error.
 
-Các biện pháp phù hợp gồm:
+Appropriate measures include:
 
-1. Tránh tạo Redis client hoặc kết nối mới cho từng HTTP request. Sử dụng vòng đời kết nối do thư viện quản lý.
-2. Nếu cấu hình **timeout** dương, kiểm tra cơ chế xác thực kết nối trước khi mượn, tự reconnect, loại bỏ kết nối lỗi và thời gian lưu idle của pool.
-3. Không gán thời gian chờ Redis server theo đúng thời gian timeout của truy vấn. Đây là hai vấn đề khác nhau.
-4. Với Pub/Sub, Streams consumer hoặc thao tác blocking, kiểm tra riêng hành vi kết nối vì có thể có những quãng không phát sinh lệnh từ phía client.
+1. Avoid creating a new Redis client or connection per HTTP request. Use library-managed connection lifecycles.
+2. When **timeout** is positive, review connection validation before borrowing, auto-reconnect, eviction of broken connections, and pool idle eviction settings.
+3. Do not set the Redis server idle timeout equal to query execution timeout. Those are two separate concerns.
+4. For Pub/Sub, Streams consumers, or blocking operations, test connection behavior separately because long intervals may occur with no commands sent from the client side.
 
-Trong **CLIENT LIST**, thuộc tính **idle** cho biết số giây client không có tương tác gần đây theo cách Redis ghi nhận; dùng kết hợp với **age** (thời gian tồn tại kết nối) và **flags** để phân tích client nào đang tồn tại lâu nhưng ít hoạt động.
+In **CLIENT LIST**, the **idle** attribute shows how many seconds the client has had no recent interaction as tracked by Redis; combine it with **age** (connection age) and **flags** to investigate clients holding long-lived but mostly inactive connections.
 
-## 3. Cấu hình tcp-keepalive: kiểm tra kết nối ở tầng TCP
+## 3. Configuring `tcp-keepalive`: Checking Connections at the TCP Layer
 
-### 3.1. Cơ chế
+### 3.1. Mechanism
 
 ~~~conf
-# Bật TCP keepalive với khoảng thời gian 120 giây.
+# Enable TCP keepalive with a 120-second interval.
 tcp-keepalive 120
 
-# Tắt thiết lập TCP keepalive từ Redis.
+# Disable TCP keepalive setup from Redis.
 # tcp-keepalive 0
 ~~~
 
-Khi bật, Redis sử dụng cơ chế TCP keepalive của hệ điều hành cho socket phù hợp. Khi không có dữ liệu truyền trong một khoảng thời gian, TCP có thể gửi gói thăm dò và chờ phản hồi. Cơ chế này giúp:
+When enabled, Redis activates the OS TCP keepalive mechanism on eligible sockets. After a period with no data transmitted, TCP can send probe packets and wait for a response. This helps:
 
-- Phát hiện kết nối tới client đã mất mà ứng dụng chưa kịp nhận ra.
-- Hạn chế tình huống bộ định tuyến, NAT, firewall hoặc load balancer xóa trạng thái của kết nối TCP chỉ vì im lặng quá lâu.
-- Dọn dẹp tài nguyên của kết nối hỏng sau khi cơ chế thăm dò của TCP xác nhận peer không còn đáp ứng.
+- Detect connections to clients that vanished before the application noticed.
+- Reduce cases where routers, NATs, firewalls, or load balancers drop TCP connection state simply due to prolonged silence.
+- Clean up resources of dead connections once TCP probing confirms the peer no longer responds.
 
-**Không được hiểu tcp-keepalive 120 là Redis chắc chắn cắt socket chết sau đúng 120 giây.** Thời điểm bắt đầu gửi probe, khoảng cách giữa các lần gửi, số lần thử lại và thời gian phát hiện lỗi phụ thuộc hệ điều hành cùng cách Redis thiết lập socket. Thời gian phát hiện lỗi thường lớn hơn thời gian cấu hình.
+**Do not interpret tcp-keepalive 120 as Redis guaranteed to drop dead sockets after exactly 120 seconds.** When probing begins, probe intervals, retry counts, and total failure-detection time depend on the operating system and how Redis configures socket options. Failure detection time is typically longer than the configured value.
 
-TCP keepalive cũng **không đảm bảo** kết nối sẽ sống qua mọi proxy: một số thiết bị tính thời gian idle khác nhau, đóng phiên theo giới hạn riêng hoặc không coi probe là lưu lượng hợp lệ. Phải kiểm tra đường truyền thực tế.
+TCP keepalive also **does not guarantee** connections survive every proxy: some middleboxes count idle time differently, close sessions by hard limits, or do not treat probes as valid traffic. Always test along the real network path.
 
-### 3.2. Tương tác với timeout
+### 3.2. Interaction with `timeout`
 
-Giả sử một client còn kết nối mạng nhưng không gửi lệnh Redis trong 10 phút:
+Suppose a client stays connected on the network without sending a Redis command for 10 minutes:
 
-| Cấu hình | Hành vi có thể quan sát |
+| Configuration | Observable Behavior |
 | --- | --- |
-| **timeout 0**, **tcp-keepalive 120** | Redis không đóng chỉ vì idle; TCP có thể gửi các gói thăm dò trong lúc kết nối rảnh. |
-| **timeout 180**, **tcp-keepalive 60** | TCP thăm dò khi idle, nhưng Redis vẫn có thể đóng client thông thường sau khoảng hơn 180 giây không tương tác Redis. |
-| **timeout 600**, **tcp-keepalive 0** | Redis áp dụng chính sách idle 600 giây; Redis không chủ động bật TCP keepalive cho socket theo tham số này. |
+| **timeout 0**, **tcp-keepalive 120** | Redis does not close for idle; TCP may send probe packets while the connection is quiet. |
+| **timeout 180**, **tcp-keepalive 60** | TCP probes while idle, yet Redis can still close normal clients after more than ~180 seconds without Redis interaction. |
+| **timeout 600**, **tcp-keepalive 0** | Redis applies the 600-second idle policy; Redis does not actively enable TCP keepalive on sockets via this setting. |
 
-Nếu proxy ngắt kết nối sau 120 giây không có gói TCP, đặt **tcp-keepalive 300** có thể quá muộn. Cần xem chính sách của proxy trước khi chọn giá trị và thử nghiệm cùng thiết bị mạng. Nếu cần bảo đảm một phiên ứng dụng luôn hoạt động, có thể bổ sung heartbeat cấp ứng dụng như **PING** theo nhu cầu; heartbeat này tạo ra lệnh Redis thực sự, khác với TCP keepalive.
+If a proxy drops connections after 120 seconds without TCP packets, setting **tcp-keepalive 300** is too late. Check proxy policies before picking a value and test across network gear. To guarantee an application session stays active, add an application-level heartbeat such as **PING** if needed; that sends an actual Redis command, unlike TCP keepalive.
 
-### 3.3. Hệ điều hành có vai trò gì?
+### 3.3. What Role Does the OS Play?
 
-Để đánh giá hành vi trên Linux, có thể tham khảo:
+To inspect behavior on Linux, you can check:
 
 ~~~bash
-# Giá trị keepalive mặc định của hệ điều hành.
+# Default OS keepalive values.
 sysctl net.ipv4.tcp_keepalive_time
 sysctl net.ipv4.tcp_keepalive_intvl
 sysctl net.ipv4.tcp_keepalive_probes
 
-# Quan sát socket; quyền và thông tin hiển thị tùy môi trường.
+# Inspect sockets; permissions and visible details depend on environment.
 ss -tan
 ~~~
 
-Một số phiên bản Redis thiết lập tham số keepalive riêng trên từng socket, nên giá trị hệ thống ở trên **không nhất thiết là ngưỡng đang áp dụng cho socket Redis**. Không thay đổi sysctl toàn máy chỉ để sửa một cấu hình Redis khi chưa xác định nguyên nhân.
+Some Redis versions set per-socket keepalive options directly, so the system-wide sysctl values above are **not necessarily the thresholds applied to Redis sockets**. Never change host-wide sysctl values just to work around a Redis setting without diagnosing the root cause.
 
-## 4. Cấu hình maxclients: giới hạn số kết nối đồng thời
+## 4. Configuring `maxclients`: Limiting Concurrent Connections
 
-### 4.1. maxclients kiểm soát điều gì?
+### 4.1. What Does `maxclients` Control?
 
 ~~~conf
-# Ví dụ giới hạn tối đa 2.000 kết nối client đồng thời.
+# Example capping concurrent client connections at 2,000.
 maxclients 2000
 ~~~
 
-Khi đạt giới hạn, Redis không tiếp nhận thêm client mới; phía client có thể nhận thông báo **ERR max number of clients reached** hoặc thấy kết nối bị đóng, tùy cách thư viện báo lỗi. Thống kê **rejected_connections** giúp nhận diện hiện tượng từ chối do vượt giới hạn client.
+Once the limit is reached, Redis rejects additional new clients; the client side may receive **ERR max number of clients reached** or see the connection closed, depending on how the client library surfaces errors. The **rejected_connections** statistic helps detect rejections caused by exceeding the client cap.
 
-**maxclients không phải số request mỗi giây**, cũng không phải số lệnh Redis đang chạy đồng thời. Một kết nối đang sống có thể thực hiện rất nhiều lệnh theo thời gian; một kết nối rảnh vẫn chiếm suất client. Tăng số kết nối không đồng nghĩa tăng throughput.
+**maxclients is not requests per second**, nor the number of Redis commands running simultaneously. One live connection can execute many commands over time; an idle connection still consumes a client slot. Increasing connection count does not automatically increase throughput.
 
-Giới hạn thực tế còn phụ thuộc số **file descriptor** của tiến trình Redis. Redis cần descriptor cho client và cho các hoạt động nội bộ, nên không thể sử dụng toàn bộ giới hạn mở tệp chỉ cho client. Nếu hệ điều hành không cho đủ descriptor, Redis có thể hạ giới hạn khả dụng khi khởi động hoặc từ chối tăng tham số. Hãy đọc log lúc khởi động để biết giới hạn thực tế.
+The effective limit also depends on the Redis process's **file descriptor** limit. Redis needs descriptors for clients as well as internal operations, so it cannot allocate the entire open-file limit solely to clients. If the OS provides too few descriptors, Redis may lower the usable limit at startup or refuse raising the parameter. Read startup logs to see the actual active cap.
 
-### 4.2. Tính toán dung lượng theo ứng dụng
+### 4.2. Sizing Capacity by Application
 
-Ước tính số kết nối tới **từng Redis node**:
+Estimate connections **per Redis node**:
 
-**Số kết nối dự kiến = tổng (số replica ứng dụng × số kết nối tới node của mỗi replica) + kết nối dành cho công cụ/giám sát + phần dự phòng.**
+**Expected connections = sum (application replicas × connections to that node per replica) + tooling/monitoring connections + headroom.**
 
-Ví dụ một hệ thống có:
+Example system:
 
-- 24 pod ứng dụng Java, mỗi pod tối đa 12 kết nối tới cùng một Redis node: **24 × 12 = 288**.
-- 20 kết nối từ công cụ giám sát, tác vụ vận hành và ứng dụng khác: **20**.
-- Tạm dự phòng thêm 50% cho giai đoạn triển khai đồng thời, tái kết nối hoặc tăng tải: **(288 + 20) × 1,5 = 462**.
+- 24 Java application pods, each opening up to 12 connections to the same Redis node: **24 × 12 = 288**.
+- 20 connections from monitoring tools, operational scripts, and other apps: **20**.
+- Add 50% headroom for rolling deployments, reconnect storms, or traffic spikes: **(288 + 20) × 1.5 = 462**.
 
-Từ phép tính này có thể cân nhắc một ngưỡng lớn hơn 462; **maxclients 1000** hoặc **2000** đều có thể đủ cho mô hình ví dụ nếu tài nguyên cho phép. Ngưỡng chính xác phải dựa trên quan sát tải và kế hoạch tăng trưởng. Trong Redis Cluster, cần tính riêng theo từng node hoặc shard vì mỗi node nhận các kết nối của riêng mình.
+From this calculation, a threshold above 462 makes sense; **maxclients 1000** or **2000** could both suffice for this example if resources allow. The exact threshold must be based on observed load and growth plans. In Redis Cluster, calculate separately per node or shard because each node receives its own connections.
 
-Không nên tăng **maxclients** vô hạn: socket, cấu trúc dữ liệu mỗi client, bộ đệm đầu vào/đầu ra, TLS và hoạt động quản lý kết nối đều tiêu tốn RAM, CPU hoặc tài nguyên hệ thống. Đặc biệt, client Pub/Sub hoặc client đọc chậm có thể tích lũy output buffer; giới hạn cho bộ đệm đầu ra được quản lý bằng chính sách khác như **client-output-buffer-limit**.
+Do not raise **maxclients** indefinitely: sockets, per-client structures, input/output buffers, TLS state, and connection management all consume RAM, CPU, or OS resources. In particular, Pub/Sub clients or slow readers can accumulate large output buffers; output buffer caps are managed by a separate policy such as **client-output-buffer-limit**.
 
-### 4.3. Giới hạn file descriptor của tiến trình
+### 4.3. Process File Descriptor Limits
 
-Trên Linux, kiểm tra giới hạn thực tế của tiến trình Redis. Nếu Redis chạy bằng systemd, có thể kiểm tra thuộc tính **LimitNOFILE** của service tương ứng:
+On Linux, inspect the actual limit of the Redis process. If Redis runs under systemd, check the **LimitNOFILE** property of the corresponding service:
 
 ~~~bash
-# Tên service có thể là redis-server, redis hoặc tên riêng của môi trường.
+# Service name may be redis-server, redis, or environment-specific.
 systemctl show redis-server -p LimitNOFILE
 ~~~
 
-Trong môi trường do bạn quản trị, một ví dụ cấu hình override systemd là:
+In an environment you administer, an example systemd drop-in override is:
 
 ~~~ini
 [Service]
 LimitNOFILE=65536
 ~~~
 
-Cần đặt nội dung này trong override của đúng service (ví dụ mở bằng **sudo systemctl edit redis-server**), sau đó áp dụng thay đổi và khởi động lại tiến trình theo quy trình vận hành. **LimitNOFILE** của systemd áp dụng cho tiến trình service; chạy **ulimit -n** ở terminal đăng nhập không đủ để suy ra giới hạn đang dùng của Redis.
+Place this inside the override for the right service (e.g., opened with **sudo systemctl edit redis-server**), then reload and restart the process per operational procedures. systemd's **LimitNOFILE** applies to the service process; running **ulimit -n** in a login shell is not enough to infer the limit Redis actually runs with.
 
-Giới hạn OS, chính sách container/orchestrator và khả năng tài nguyên thực tế phải tương thích trước khi nâng **maxclients**. Với managed Redis, việc chỉnh file descriptor hoặc tham số client có thể thuộc quyền của nhà cung cấp.
+OS limits, container/orchestrator policies, and real hardware resources must be compatible before raising **maxclients**. With managed Redis, adjusting file descriptors or client caps may belong solely to the provider.
 
-## 5. Mẫu cấu hình và cách áp dụng an toàn
+## 5. Sample Configuration and Safe Rollout
 
-Giả sử hệ thống có nhiều dịch vụ Java dùng kết nối lâu dài, ứng dụng tự xử lý reconnect và cần giữ phiên qua các thiết bị mạng. Một cấu hình **tham khảo** trong **redis.conf**:
+Suppose a system has several Java services using long-lived connections, with apps handling reconnects and needing sessions preserved across network gear. A **reference** configuration in **redis.conf**:
 
 ~~~conf
 ########################################
-# Connection management - ví dụ, không phải giá trị bắt buộc
+# Connection management - example, not mandatory values
 ########################################
 
-# Ứng dụng tự quản lý pool và tái kết nối.
+# Applications manage pooling and reconnection themselves.
 timeout 0
 
-# Thăm dò kết nối ở tầng TCP; phải kiểm tra chính sách proxy/NAT.
+# Probe connections at TCP layer; verify proxy/NAT policies.
 tcp-keepalive 120
 
-# Dựa trên sức chứa server và tổng pool dự kiến.
+# Based on server capacity and expected total pool sizes.
 maxclients 2000
 ~~~
 
-Nếu muốn chủ động thu hồi client thông thường bỏ không quá 10 phút, thay dòng **timeout 0** bằng **timeout 600**, đồng thời kiểm tra lại connection pool.
+If you want to actively reclaim ordinary clients idle for over 10 minutes, replace **timeout 0** with **timeout 600**, and review connection pool settings accordingly.
 
-Có hai đường áp dụng cấu hình:
+There are two paths to apply configuration:
 
-**Cấu hình bền vững:** chỉnh file cấu hình hoặc tham số triển khai chính thức đang được Redis tải khi khởi động, sau đó áp dụng theo quy trình của dịch vụ. Với container hoặc managed Redis, nguồn cấu hình có thể là manifest, command line hoặc bảng điều khiển; cần sửa tại nơi thực sự quản lý cấu hình.
+**Persistent configuration:** edit the official configuration file or deployment parameters loaded by Redis at startup, then apply through the service's rollout process. In containers or managed Redis, the configuration source may be a manifest, command line, or control panel; edit at the actual source of truth.
 
-**Thay đổi khi đang chạy:** dùng **CONFIG SET** (khi tài khoản ACL có quyền và phiên bản Redis hỗ trợ tham số đó). Ví dụ trong môi trường thử nghiệm:
+**Runtime change:** use **CONFIG SET** (when the ACL account has permission and the Redis version supports that parameter). Example in a test environment:
 
 ~~~bash
 redis-cli CONFIG SET timeout 600
@@ -206,11 +206,11 @@ redis-cli CONFIG SET tcp-keepalive 120
 redis-cli CONFIG SET maxclients 2000
 ~~~
 
-**CONFIG SET** thay đổi giá trị đang hoạt động nhưng có thể không tồn tại sau restart. **CONFIG REWRITE** có thể ghi lại cấu hình vào file khi Redis được khởi chạy với file cấu hình có thể ghi và tính năng được phép sử dụng; trong dịch vụ do nền tảng quản lý, không nên dựa vào lệnh này thay cho nguồn cấu hình chính thức. Đừng thay đổi giới hạn kết nối trực tiếp trên production nếu chưa kiểm tra dung lượng descriptor và ảnh hưởng tới ứng dụng.
+**CONFIG SET** alters running values but may not survive a restart. **CONFIG REWRITE** can write settings back to the file when Redis was started with a writable config file and the command is permitted; in platform-managed services, do not rely on it in place of the official configuration source. Never alter connection limits directly in production without first verifying descriptor capacity and application impact.
 
-## 6. Kiểm tra cấu hình và số liệu thực tế
+## 6. Inspecting Actual Configuration and Metrics
 
-Chạy các lệnh sau bằng tài khoản có quyền vận hành phù hợp trên môi trường cần kiểm tra:
+Run these commands with an account having appropriate operational permissions in the target environment:
 
 ~~~bash
 redis-cli CONFIG GET timeout
@@ -222,39 +222,39 @@ redis-cli INFO stats
 redis-cli CLIENT LIST
 ~~~
 
-Nếu Redis có xác thực hoặc TLS, cần cấu hình **redis-cli** dùng cơ chế kết nối phù hợp; tránh nhập mật khẩu vào command line dễ bị lưu trong lịch sử shell.
+If Redis enforces authentication or TLS, configure **redis-cli** with the appropriate connection flags; avoid entering passwords directly on the command line where they get stored in shell history.
 
-| Chỉ số / thuộc tính | Xem ở đâu | Cách diễn giải |
+| Metric / Attribute | Where to Check | Interpretation |
 | --- | --- | --- |
-| **connected_clients** | **INFO clients** | Số client đang kết nối tới Redis tại thời điểm truy vấn. |
-| **rejected_connections** | **INFO stats** | Tổng số kết nối bị từ chối từ khi bộ đếm được khởi tạo; phải quan sát mức tăng theo thời gian. |
-| **total_connections_received** | **INFO stats** | Tổng số kết nối Redis đã nhận trong khoảng hoạt động của bộ đếm; tăng nhanh bất thường có thể do tạo kết nối liên tục. |
-| **age**, **idle**, **flags**, **name**, **addr** | **CLIENT LIST** | Điều tra client nào giữ socket lâu, đang rảnh hoặc thuộc nhóm kết nối đặc biệt. |
-| **maxclients** | **CONFIG GET maxclients** | Ngưỡng Redis đang áp dụng; đối chiếu với số client và tài nguyên OS. |
+| **connected_clients** | **INFO clients** | Number of clients currently connected to Redis at query time. |
+| **rejected_connections** | **INFO stats** | Total connections rejected since counters initialized; watch the rate of increase over time. |
+| **total_connections_received** | **INFO stats** | Total connections accepted during counter lifetime; unusually rapid growth may indicate constant connection churn. |
+| **age**, **idle**, **flags**, **name**, **addr** | **CLIENT LIST** | Investigate which clients hold sockets longest, sit idle, or belong to special client groups. |
+| **maxclients** | **CONFIG GET maxclients** | Threshold currently enforced by Redis; compare against client counts and OS resources. |
 
-Chẳng hạn **connected_clients = 950**, **maxclients = 1000** và **rejected_connections** tăng liên tục là dấu hiệu cần xem lại giới hạn và cách mở connection. Ngược lại, **connected_clients = 100** nhưng một lệnh đọc bị timeout không chứng minh Redis thiếu suất kết nối; cần xem latency, mạng, bộ đệm và cấu hình timeout của client.
+For instance, **connected_clients = 950**, **maxclients = 1000**, and steadily climbing **rejected_connections** signals a need to review limits and connection creation behavior. Conversely, **connected_clients = 100** while a read command times out does not indicate Redis is out of connection slots; inspect latency, networking, buffers, and client timeout settings.
 
-### Quy trình chẩn đoán nhanh
+### Quick Diagnostic Workflow
 
-1. Xác định lỗi xảy ra **khi kết nối mới**, **sau quãng idle** hay **khi lệnh đang chạy**. Ba tình huống thường có nguyên nhân khác nhau.
-2. Đọc **CONFIG GET** để xác nhận tham số thực tế, không chỉ đọc file cấu hình được cho là đang dùng.
-3. Đo **connected_clients** và tốc độ tăng của **rejected_connections** trong lúc lỗi; theo dõi thời điểm deploy, scale pod và failover.
-4. Dùng **CLIENT LIST** để xem tuổi thọ, thời gian idle và loại client. Kết hợp log ứng dụng, log Redis và metric của proxy/load balancer.
-5. Khi cần điều chỉnh, thử trên staging có đường mạng tương đương; thay đổi một nhóm thông số một lần và theo dõi số lần reconnect, lỗi và độ trễ.
+1. Identify whether errors happen **on new connections**, **after an idle period**, or **while commands are running**. These three cases usually have different causes.
+2. Read **CONFIG GET** to verify actual active settings rather than assuming from a file thought to be in use.
+3. Measure **connected_clients** and the growth rate of **rejected_connections** during errors; correlate with deploys, pod scaling, and failovers.
+4. Use **CLIENT LIST** to inspect connection age, idle duration, and client type. Combine with application logs, Redis logs, and proxy/load-balancer metrics.
+5. When tuning, test in staging with an equivalent network path; change one group of parameters at a time and monitor reconnect rates, errors, and latency.
 
-## 7. Phân biệt timeout phía Redis với timeout phía Java
+## 7. Distinguishing Redis-Side Timeouts from Java-Side Timeouts
 
-Một client Redis trong Java thường có nhiều bộ đếm thời gian riêng:
+A Redis client in Java typically maintains several separate timers:
 
-| Loại | Được cấu hình ở đâu | Ý nghĩa |
+| Type | Where Configured | Meaning |
 | --- | --- | --- |
-| **Redis timeout** | Redis server | Client thông thường quá lâu không tương tác có thể bị đóng kết nối. |
-| **Redis tcp-keepalive** | Redis server / socket TCP | Hệ điều hành thăm dò socket ở tầng TCP. |
-| **Connect timeout** | Thư viện Java / framework | Thời gian tối đa chờ thiết lập kết nối. |
-| **Command/read timeout** | Thư viện Java / framework | Thời gian tối đa ứng dụng chờ kết quả thao tác Redis. |
-| **Pool wait timeout** | Connection pool | Thời gian chờ mượn một kết nối khả dụng khi pool đã hết suất. |
+| **Redis timeout** | Redis server | Ordinary clients inactive for too long may have their connection closed. |
+| **Redis tcp-keepalive** | Redis server / TCP socket | OS probes the socket at the TCP layer. |
+| **Connect timeout** | Java library / framework | Maximum wait time to establish a connection. |
+| **Command/read timeout** | Java library / framework | Maximum wait time for the application to receive a Redis operation's result. |
+| **Pool wait timeout** | Connection pool | Wait time to borrow an available connection when the pool is exhausted. |
 
-Ví dụ trong ứng dụng Spring Boot sử dụng Spring Data Redis và Lettuce, các thuộc tính thường gặp là:
+For example, in a Spring Boot application using Spring Data Redis and Lettuce, common properties are:
 
 ~~~yaml
 spring:
@@ -271,46 +271,46 @@ spring:
           min-idle: 0
 ~~~
 
-Đây là **ví dụ cấu hình phía ứng dụng**, không đặt các tham số **timeout**, **tcp-keepalive** hoặc **maxclients** của Redis server. Cấu hình pool phụ thuộc việc ứng dụng bật pooling và thư viện pool phù hợp; nhiều trường hợp Lettuce có thể chia sẻ kết nối thread-safe, không cần tạo một pool lớn cho từng thành phần. Tên thuộc tính cũng cần đối chiếu với phiên bản Spring Boot đang sử dụng.
+This is an **application-side configuration example**; it does not set Redis server's **timeout**, **tcp-keepalive**, or **maxclients** parameters. Pool settings apply depending on whether pooling is enabled and the pooling library is present; in many cases Lettuce shares a thread-safe connection without needing a large pool per component. Property names should also be verified against your Spring Boot version.
 
-Tổng số connection thực tế thường bị nhân lên theo số replica ứng dụng, số Redis node mà ứng dụng truy cập, số pool độc lập và các dịch vụ phụ trợ. Nếu 40 pod cùng khai báo **max-active: 50** và đều mở đủ pool tới một node, lý thuyết có thể có khoảng **2.000 kết nối** chỉ từ nhóm ứng dụng đó. Nên tối ưu cách dùng kết nối và số lượng pool trước khi đơn giản tăng **maxclients**.
+Total real connections multiply with application replicas, number of Redis nodes accessed, independent pools, and sidecar/auxiliary services. If 40 pods each declare **max-active: 50** and fill their pools against a single node, theoretically around **2,000 connections** could originate from that application group alone. Optimize connection usage and pool count before simply increasing **maxclients**.
 
-## 8. Những lỗi cấu hình thường gặp
+## 8. Common Configuration Errors
 
-| Hiện tượng | Khả năng cần kiểm tra | Hành động ưu tiên |
+| Symptom | Possibilities to Check | Priority Action |
 | --- | --- | --- |
-| Lệnh đầu tiên sau nhiều phút rảnh gặp lỗi “connection reset/closed” | **timeout** Redis dương; proxy/NAT ngắt phiên; pool dùng lại socket hỏng | Kiểm tra Redis timeout, chính sách idle của proxy và khả năng kiểm tra/reconnect của client. |
-| Kết nối im lặng bị mất sau một khoảng cố định trên mạng có load balancer | Giới hạn idle của thiết bị trung gian; **tcp-keepalive** quá dài hoặc không có tác dụng qua thiết bị đó | Xem timeout của thiết bị và thử TCP keepalive/heartbeat ở tầng ứng dụng phù hợp. |
-| Lỗi “max number of clients reached” khi tăng số pod | Tổng số connection chạm **maxclients**; pool mở quá nhiều kết nối | Đối chiếu **connected_clients**, **rejected_connections**, công thức tính số pool, và giới hạn OS. |
-| Tăng **maxclients** thất bại hoặc Redis tự hạ ngưỡng | Không đủ file descriptor cho Redis process | Kiểm tra giới hạn tiến trình/container, log khởi động và yêu cầu tài nguyên nội bộ. |
-| Ứng dụng báo command timeout nhưng Redis chưa đầy client | Lệnh chậm, mạng, hàng đợi, độ trễ hệ thống, hoặc timeout client đặt quá thấp | Điều tra latency, lệnh nặng, tải CPU, mạng và thời gian chờ phía thư viện Java. |
-| Sau restart các giá trị quay về như cũ | Chỉ áp dụng bằng **CONFIG SET**; sửa nhầm file hoặc cấu hình bị nền tảng ghi đè | Cập nhật nguồn cấu hình thực sự dùng lúc startup và xác minh bằng **CONFIG GET**. |
+| First command after several idle minutes fails with "connection reset/closed" | Positive Redis **timeout**; proxy/NAT dropped session; pool reused stale socket | Check Redis timeout, proxy idle policy, and client validation/reconnect behavior. |
+| Silent connections drop after a fixed interval behind a load balancer | Middlebox idle limit; **tcp-keepalive** too long or ineffective through that device | Check device timeout and test appropriate TCP keepalive / app-layer heartbeat. |
+| "max number of clients reached" when scaling pods up | Total connections hit **maxclients**; pools opening too many connections | Check **connected_clients**, **rejected_connections**, pool sizing math, and OS limits. |
+| Raising **maxclients** fails or Redis lowers the cap itself | Insufficient file descriptors for the Redis process | Check process/container limits, startup logs, and internal resource requirements. |
+| App reports command timeout while Redis has spare client slots | Slow commands, network, queueing, system latency, or client timeout set too low | Investigate latency, heavy commands, CPU load, network, and Java client timeouts. |
+| Values revert after restart | Applied only via **CONFIG SET**; edited wrong file or overwritten by platform | Update the actual startup configuration source and verify with **CONFIG GET**. |
 
-Hai điểm bổ sung khi phân tích sự cố:
+Two extra notes when analyzing incidents:
 
-- **tcp-backlog** là số kết nối TCP đang chờ được chấp nhận ở lớp listen backlog, khác với **maxclients** là số client Redis được phép duy trì đồng thời. Một đợt kết nối mới quá dồn dập có thể gặp vấn đề backlog hoặc mạng ngay cả khi **connected_clients** còn thấp.
-- **client-output-buffer-limit** điều chỉnh mức bộ đệm đầu ra cho những nhóm client nhất định, không phải giới hạn số kết nối. Client đọc dữ liệu quá chậm có thể bị đóng vì bộ đệm đầu ra, kể cả khi **timeout 0**.
+- **tcp-backlog** is the listen backlog of TCP connections waiting to be accepted, distinct from **maxclients**, which is the number of concurrent clients Redis permits. A sudden burst of new connections can hit backlog or network limits even while **connected_clients** remains low.
+- **client-output-buffer-limit** bounds output buffer growth for certain client classes, not total connection count. Clients reading data too slowly may be disconnected for exceeding output buffer limits even when **timeout 0**.
 
-## 9. Bài thực hành có kiểm soát
+## 9. Controlled Practice Lab
 
-Thực hiện trong một Redis local hoặc staging tách biệt. Mục tiêu là phân biệt việc Redis đóng client do rảnh, TCP keepalive và ngưỡng kết nối:
+Run in an isolated local or staging Redis instance. The goal is to distinguish Redis idle disconnection, TCP keepalive, and connection caps:
 
-**Bước 1 — Lấy số liệu nền.** Dùng **CONFIG GET** cho ba tham số, **INFO clients** và **INFO stats** để ghi nhận trước khi sửa.
+**Step 1 — Capture baseline metrics.** Run **CONFIG GET** for all three parameters, **INFO clients**, and **INFO stats** before editing anything.
 
-**Bước 2 — Quan sát timeout.** Thử **CONFIG SET timeout 30**, mở một kết nối thông thường và để kết nối đó không gửi lệnh hơn 30 giây. Kiểm tra bằng **CLIENT LIST** từ một kết nối quản trị khác và quan sát cách client ban đầu phản ứng. Một số chương trình, bao gồm CLI hoặc thư viện Java, có thể tự kết nối lại nên thao tác **PING** tiếp theo thành công chưa đủ để kết luận socket cũ vẫn còn.
+**Step 2 — Observe timeout.** Try **CONFIG SET timeout 30**, open a regular connection, and leave it without sending commands for over 30 seconds. Inspect with **CLIENT LIST** from another admin connection and observe how the first client reacts. Some tools, including CLIs or Java libraries, automatically reconnect, so a subsequent successful **PING** is not enough to conclude the old socket stayed open.
 
-**Bước 3 — Quan sát TCP keepalive.** Trả **timeout** về **0**, thử **tcp-keepalive 15** và theo dõi hoạt động socket ở máy chủ/máy khách bằng công cụ mạng. Không kỳ vọng TCP keepalive tạo thêm lệnh trong Redis hoặc thay đổi TTL của dữ liệu.
+**Step 3 — Observe TCP keepalive.** Set **timeout** back to **0**, try **tcp-keepalive 15**, and monitor socket activity on server/client using network tools. Do not expect TCP keepalive to create commands in Redis or alter key TTLs.
 
-**Bước 4 — Kiểm tra giới hạn client.** Chọn một giá trị **maxclients** thấp nhưng vẫn đủ cho kết nối quản trị và những dịch vụ đang dùng môi trường thử nghiệm; tạo nhiều client độc lập có kiểm soát rồi theo dõi **connected_clients** và **rejected_connections**. Nếu cần tăng tham số trở lại, xác nhận giới hạn file descriptor trước.
+**Step 4 — Test client limit.** Pick a low **maxclients** value that still leaves room for your admin connection and any active lab services; open multiple independent clients in a controlled way and monitor **connected_clients** and **rejected_connections**. Before raising the limit back up, verify file descriptor limits.
 
-**Bước 5 — Khôi phục.** Đưa các giá trị về cấu hình ban đầu đã ghi nhận và kiểm tra lại bằng **CONFIG GET**. Nếu thử trên một instance có file cấu hình riêng, bảo đảm không để **CONFIG REWRITE** vô tình lưu các tham số thử nghiệm.
+**Step 5 — Restore.** Return all parameters to the recorded baseline values and re-verify with **CONFIG GET**. If testing on an instance with its own config file, make sure **CONFIG REWRITE** does not accidentally persist experimental settings.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao **tcp-keepalive 60** không ngăn được Redis đóng client thông thường khi **timeout 300** đã hết?
-2. Với 50 pod, mỗi pod tối đa 16 kết nối tới cùng một node, cần tính thêm những nguồn kết nối nào trước khi chọn **maxclients**?
-3. **rejected_connections** tăng nhưng **connected_clients** đã hạ sau sự cố: điều này có đủ để khẳng định hiện tại server vẫn bị quá giới hạn không?
-4. Nếu Redis có **timeout 0** mà client vẫn bị ngắt sau đúng 5 phút, bạn sẽ kiểm tra những lớp nào trên đường truyền?
-5. Thay đổi **maxclients** bằng **CONFIG SET** rồi restart bị mất giá trị: phải xác định lại nguồn cấu hình nào?
+1. Why does **tcp-keepalive 60** not prevent Redis from closing a normal client once **timeout 300** expires?
+2. With 50 pods, each opening up to 16 connections to the same node, what additional connection sources must you account for before choosing **maxclients**?
+3. **rejected_connections** increased, yet **connected_clients** has dropped since the incident: is that enough to conclude the server is still over the limit right now?
+4. If Redis has **timeout 0** yet clients still disconnect after exactly 5 minutes, which layers along the network path would you inspect?
+5. You changed **maxclients** with **CONFIG SET** and lost the value after restart: which configuration sources must you check?
 
-Việc lựa chọn ba tham số cần dựa trên **vòng đời kết nối của ứng dụng**, **giới hạn mạng và hệ điều hành** và **số kết nối đo được trên từng Redis node**. Theo dõi các chỉ số thực tế sau khi thay đổi giúp phát hiện sớm trường hợp client reconnect liên tục, cạn suất kết nối hoặc giữ quá nhiều socket không cần thiết.
+Choosing these three parameters should be grounded in **application connection lifecycles**, **network and OS limits**, and **measured connections per Redis node**. Monitoring live metrics after changes helps catch rapid reconnect loops, connection exhaustion, or excessive unused sockets early.

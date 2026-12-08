@@ -1,283 +1,283 @@
-# Kết hợp Auto Scaling và lịch tắt môi trường ngoài giờ
+# Combining Auto Scaling and Off-Hours Environment Shutdown Schedules
 
-Trong quá trình học và triển khai ứng dụng trên Alibaba Cloud, môi trường phát triển (`dev`), kiểm thử (`test`), tích hợp (`staging`) và demo thường chỉ có người dùng trong giờ làm việc. Tuy nhiên, các ECS instance hoặc worker nodes vẫn có thể chạy cả đêm và cuối tuần, trong khi ứng dụng không phát sinh giao dịch có ích. Ngược lại, việc dừng mọi máy lúc 18:00 để cắt chi phí có thể khiến **Auto Scaling tạo lại máy**, làm thất lạc dữ liệu tạm, phá vỡ lịch CI/CD hoặc không kịp khôi phục môi trường vào sáng hôm sau.
+While learning and deploying applications on Alibaba Cloud, development (`dev`), testing (`test`), staging (`staging`), and demo environments typically only serve users during working hours. Yet ECS instances or worker nodes often keep running nights and weekends while generating zero useful transactions. Conversely, blindly stopping every VM at 18:00 to cut costs can trigger **Auto Scaling to spin instances back up**, lose temporary data, break CI/CD pipelines, or fail to bring environments back up in time the next morning.
 
-Bài thuộc chương **Quản lý chi phí** của module `CLOUD_PROVIDERS_ALIBABA`. Với định hướng thiết kế và vận hành an toàn trên Alibaba Cloud, từ tài khoản, RAM, VPC, ECS, OSS, ApsaraDB RDS đến container, serverless, tích hợp sự kiện và quan sát hệ thống, mục tiêu là xây dựng một chính sách có thể **tự tăng năng lực khi cần, giảm hoặc dừng tài nguyên khi không cần và đo được chi phí thật** mà không làm suy giảm mức phục vụ đã cam kết.
+This lesson belongs to the **Cost Management** chapter of module `CLOUD_PROVIDERS_ALIBABA`. Guided by safe design and operations on Alibaba Cloud—from accounts, RAM, VPC, ECS, OSS, and ApsaraDB RDS to containers, serverless, event integration, and observability—the goal is building a policy that **scales capacity up when needed, shrinks or stops resources when idle, and measures real cost savings** without degrading committed service levels.
 
-Hai cơ chế liên quan nhưng **không tương đương**:
+Two related mechanisms are **not equivalent**:
 
-- **Auto Scaling (ESS):** điều chỉnh số lượng ECS hoặc tài nguyên hỗ trợ trong **scaling group** theo lịch (scheduled tasks) hoặc điều kiện đo được (event-triggered/target tracking tasks). Scale-in thường **loại bỏ hoặc giải phóng instance do nhóm quản lý** theo lifecycle, không phải chỉ tắt hệ điều hành.
-- **CloudOps Orchestration Service (OOS):** lên lịch **start/stop** những ECS độc lập hoặc các loại tài nguyên được hỗ trợ, với chế độ dừng và điều kiện tính phí riêng. Không nên dùng OOS tắt thủ công máy đang bị Auto Scaling/ACK node pool điều khiển vì controller có thể phục hồi instance hoặc thay node.
+- **Auto Scaling (ESS):** adjusts the count of ECS or supported resources in a **scaling group** via schedules (scheduled tasks) or measured conditions (event-triggered/target tracking tasks). Scale-in typically **removes or releases group-managed instances** per lifecycle rules, rather than merely halting the OS.
+- **CloudOps Orchestration Service (OOS):** schedules **start/stop** actions on standalone ECS or supported resource types, with specific stop modes and billing behaviors. Never manually stop instances controlled by Auto Scaling or an ACK node pool via OOS, because the controller will recreate instances or replace nodes.
 
-**Thông điệp chính:** giảm số lượng máy, đưa máy vào trạng thái `Stopped` và thực sự dừng tính phí compute là **ba kết quả khác nhau**. Muốn tiết kiệm, phải hiểu **ai đang quản lý vòng đời instance**, billing mode, nguồn dữ liệu cần giữ và hiệu quả đo được trên hóa đơn.
+**Key takeaway:** reducing instance counts, putting VMs into `Stopped`, and actually halting compute billing are **three different outcomes**. Real savings require knowing **who owns the instance lifecycle**, the billing mode, which data must persist, and verified results on the bill.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt scheduled scaling, metric-based scaling, scheduled start/stop và tự động scale-to-zero; chọn đúng kỹ thuật theo loại workload.
-2. Thiết kế lịch hoạt động cho môi trường dev/test theo thời gian địa phương, ngày làm việc, ngày nghỉ, maintenance window và ngoại lệ `keep-alive`.
-3. Phối hợp **minimum, maximum, expected instance count** với scaling rules mà không gây xung đột giữa lịch và metric.
-4. Sử dụng OOS để dừng ECS **pay-as-you-go** bằng Economical Mode khi đủ điều kiện; xác minh phần chi phí nào tiếp tục tính.
-5. Đảm bảo ECS/ACK, application, CI/CD, RDS, OSS, lưu trữ và mạng được **drain/start** theo thứ tự an toàn.
-6. Tính toán số **instance-hours**, dự báo mức tiết kiệm và xác minh bằng Expenses and Costs, resource tags và monitoring.
-7. Xây dựng guardrails, quy trình rollback và bài thực hành chứng minh môi trường tự khởi động đúng lịch, tự mở rộng khi có tải và không hoạt động ngoài giờ trái phép.
+1. Distinguish scheduled scaling, metric-based scaling, scheduled start/stop, and automatic scale-to-zero; choose the right technique per workload.
+2. Design schedules for dev/test environments around local time, workdays, holidays, maintenance windows, and `keep-alive` exceptions.
+3. Coordinate **minimum, maximum, and expected instance counts** with scaling rules so schedules and metrics do not fight each other.
+4. Use OOS to stop **pay-as-you-go** ECS instances in Economical Mode when eligible, verifying which charges continue.
+5. Ensure ECS/ACK, applications, CI/CD, RDS, OSS, storage, and networking **drain and start** in a safe order.
+6. Calculate **instance-hours**, forecast savings, and verify via Expenses and Costs, resource tags, and monitoring.
+7. Build guardrails, rollback workflows, and a lab proving environments start on schedule, scale under load, and stay off outside hours.
 
-## 1. Kịch bản hệ thống và vấn đề tối ưu
+## 1. System Scenario and Optimization Challenge
 
-Giả sử doanh nghiệp có ba môi trường:
+Suppose an organization runs four environments:
 
-| Môi trường | Mục đích | Thời gian cần phục vụ | Chính sách ban đầu |
+| Environment | Purpose | Active Hours Needed | Initial Policy |
 |---|---|---|---|
-| `prod` | Khách hàng tạo đơn, thanh toán, xử lý sự kiện. | 24/7 theo SLO. | Duy trì capacity tối thiểu an toàn; Auto Scaling điều chỉnh theo traffic, **không tự scale về 0**. |
-| `staging` | Kiểm thử release, tích hợp, UAT. | Chủ yếu ngày làm việc; có thể có test đêm. | Scheduled baseline + event-based scaling; có ngoại lệ khi chạy test. |
-| `dev` | Môi trường theo nhóm hoặc dự án cá nhân. | Thứ Hai–Thứ Sáu, ví dụ 09:00–18:00 giờ Việt Nam. | Có thể scale group về 0 hoặc stop ECS độc lập ngoài giờ sau khi kiểm tra workload. |
-| `performance-lab` | Load test định kỳ. | Theo lịch chạy test được phê duyệt. | Tạo/cấp phát trước test; giám sát, tự giải phóng sau test. |
+| `prod` | Customer orders, payments, event processing. | 24/7 per SLO. | Maintain safe minimum capacity; Auto Scaling adjusts to traffic, **never auto-scales to 0**. |
+| `staging` | Release testing, integration, UAT. | Primarily workdays; occasional night tests. | Scheduled baseline + event-based scaling; exceptions for active test runs. |
+| `dev` | Team or individual developer environments. | Monday–Friday, e.g., 09:00–18:00 Vietnam time. | Can scale groups to 0 or stop standalone ECS off-hours after verifying workloads. |
+| `performance-lab` | Periodic load tests. | Per approved test schedule. | Provision before tests; monitor and release automatically afterward. |
 
-Tài nguyên gắn vào các môi trường có thể gồm ECS (máy chạy Spring Boot), worker ACK, ALB, VPC, NAT Gateway, RDS, OSS, SLS và backup/snapshot. Không phải tất cả đều tiết kiệm chỉ bằng cách tắt ECS:
+Resources across these environments may include ECS (running Spring Boot), ACK workers, ALB, VPC, NAT Gateway, RDS, OSS, SLS, and backups/snapshots. Not everything saves money merely by stopping ECS:
 
-- **Compute:** trả theo thời gian sử dụng hoặc cam kết mua; có thể giảm khi scale-in hoặc một số stop modes.
-- **Đĩa và dữ liệu:** system/data disks, snapshots, OSS objects, RDS storage và backup có vòng đời tính phí riêng.
-- **Mạng:** EIP, NAT Gateway, ALB và data transfer có thể tiếp tục tính phí theo cấu hình.
-- **Platform:** phí quản lý ACK, dịch vụ cơ sở dữ liệu, telemetry và các dịch vụ đi kèm có thể tồn tại kể cả khi số pod/instance bằng 0.
-- **License/commitment:** subscription, reserved capacity, savings plans hay cam kết có thể có chi phí không biến mất khi tắt VM.
+- **Compute:** billed by usage duration or purchase commitment; can drop on scale-in or specific stop modes.
+- **Disks and data:** system/data disks, snapshots, OSS objects, RDS storage, and backups have separate billing lifecycles.
+- **Networking:** EIPs, NAT Gateways, ALBs, and data transfer can keep billing based on configuration.
+- **Platform:** ACK management fees, managed databases, telemetry, and add-on services can persist even at zero pods/instances.
+- **Licenses/commitments:** subscriptions, reserved capacity, or savings plans may carry fixed costs that do not vanish when VMs stop.
 
-### 1.1. Quan hệ giữa các bộ điều khiển
+### 1.1. Relationship Between Controllers
 
 ~~~mermaid
 flowchart TD
-  CI[CI/CD + lịch làm việc] --> POLICY[Policy controller / lịch đã duyệt]
+  CI[CI/CD + work schedule] --> POLICY[Policy controller / approved schedule]
   POLICY -->|Scheduled tasks| ESS[Auto Scaling group]
   POLICY -->|Scheduled start/stop| OOS[CloudOps Orchestration Service]
   METRIC[CloudMonitor: CPU / QPS / metric] -->|Event triggered| ESS
-  ESS --> ECS[ECS trong scaling group]
-  OOS --> SOLO[ECS độc lập dev/test]
+  ESS --> ECS[ECS in scaling group]
+  OOS --> SOLO[Standalone dev/test ECS]
   ACK[ACK HPA + node autoscaling] --> NODES[ACK managed node pools]
-  RDS[(RDS / OSS / SLS / backup)] -. phụ thuộc .-> ECS
-  RDS -. phụ thuộc .-> SOLO
-  FIN[Expenses and Costs + tagging] -. đo chi phí .-> POLICY
+  RDS[(RDS / OSS / SLS / backup)] -. depends on .-> ECS
+  RDS -. depends on .-> SOLO
+  FIN[Expenses and Costs + tagging] -. measures cost .-> POLICY
   OBS[ARMS / CloudMonitor / SLS] -. health + alerts .-> POLICY
 ~~~
 
-**Tránh nhiều controller cùng thay một tài nguyên:** một ECS instance nằm trong ESS scaling group có thể bị hệ thống tự bảo trì/recreate khi thiếu capacity; OOS `StopInstance` trực tiếp trên instance đó không phải cách đóng scaling group đáng tin cậy. Tương tự, node ACK được quản lý qua node pool và cluster autoscaler, cần thao tác ở tầng workload/node pool thích hợp.
+**Avoid having multiple controllers mutate the same resource:** an ECS instance inside an ESS scaling group may be auto-recovered/recreated if capacity drops; calling OOS `StopInstance` directly on that member is not a reliable way to shut down a scaling group. Likewise, ACK nodes are managed through node pools and the cluster autoscaler and must be operated at the workload/node-pool tier.
 
-### 1.2. Chọn chiến lược theo loại tài nguyên
+### 1.2. Selecting Strategy by Resource Type
 
-| Loại tài nguyên | Giải pháp ưu tiên | Tại sao? | Điều kiện kiểm tra |
+| Resource Type | Preferred Solution | Why? | Checks Required |
 |---|---|---|---|
-| ECS stateless trong ESS scaling group | Scheduled task chỉnh minimum/expected capacity; metrics vẫn quản lý phần elastic. | Tập trung thay đổi desired state qua controller có quyền sở hữu. | Scale-in policy, warm-up, tags, lifecycle hooks, khả năng min=0. |
-| ECS độc lập chạy dev/test | OOS scheduled start/stop với Economical Mode khi đủ điều kiện. | Giữ instance identity và disks, giảm phí compute ngoài giờ. | Pay-as-you-go/VPC, instance type hỗ trợ, nguy cơ không có capacity lúc restart. |
-| ACK worker nodes | Kubernetes workload scaling + ACK node autoscaling/node pool policy. | Pod scheduling và node lifecycle gắn với nhau. | HPA minReplicas, PDB, daemonsets, local storage, cluster fee. |
-| RDS dev/test | Đánh giá OOS stop/start **chỉ với loại RDS đủ điều kiện**. | Dừng DB có thể giảm một phần chi phí nhưng không giống ECS. | Engine, edition, billing, backup, storage, HA, khởi động lại và SLA. |
-| OSS, snapshots, backup | Lifecycle/retention policy, tối ưu storage class và dung lượng. | Không có trạng thái “tắt OSS” tương đương dừng ECS. | RPO/RTO, compliance, retrieval, chi phí API/egress. |
-| ALB/NAT/EIP/SLS | Tối ưu cấu hình hoặc giải phóng khi thật sự không cần qua IaC/change review. | Phí nền tảng có thể tồn tại dù backend bằng 0. | Phụ thuộc DNS/network, retention log và khả năng dựng lại. |
-| Workload sự kiện/serverless | Khả năng scale theo event/concurrency của dịch vụ. | Tránh duy trì VM chờ khi tác vụ thưa. | Startup latency, concurrency, timeouts, quotas và chi phí theo invocation. |
+| Stateless ECS in ESS scaling group | Scheduled task adjusting minimum/expected capacity; metrics manage elastic burst. | Centralizes desired state through the owning controller. | Scale-in policy, warm-up, tags, lifecycle hooks, `min=0` support. |
+| Standalone dev/test ECS | OOS scheduled start/stop using Economical Mode when eligible. | Preserves instance identity and disks while cutting off-hour compute. | Pay-as-you-go/VPC, supported family, restart stockout risk. |
+| ACK worker nodes | Kubernetes workload scaling + ACK node autoscaling/node pool policies. | Pod scheduling and node lifecycles are coupled. | HPA `minReplicas`, PDBs, DaemonSets, local storage, cluster fees. |
+| Dev/test RDS | Evaluate OOS stop/start **only for eligible RDS types**. | Stopping a DB cuts some fees differently from ECS. | Engine, edition, billing, backups, storage, HA, restart behavior, SLA. |
+| OSS, snapshots, backups | Lifecycle/retention policies, storage class and size tuning. | No "stop OSS" switch equivalent to stopping ECS. | RPO/RTO, compliance, retrieval, API/egress fees. |
+| ALB/NAT/EIP/SLS | Tune specs or release when truly unused via IaC/change review. | Baseline fees can persist even with 0 backends. | DNS/network dependencies, log retention, rebuildability. |
+| Event/serverless workloads | Native event/concurrency scaling. | Avoids keeping idle VMs running for sparse tasks. | Startup latency, concurrency, timeouts, quotas, per-invocation pricing. |
 
-## 2. Auto Scaling theo lịch và theo metric bổ sung cho nhau
+## 2. Scheduled Scaling and Metric-Based Scaling Complement Each Other
 
-ESS hỗ trợ **scheduled tasks** đặt thời điểm thực thi một scaling rule hoặc trực tiếp điều chỉnh **Minimum, Maximum, Expected Number of Instances** của scaling group. Nó cũng hỗ trợ event-triggered tasks/target tracking để điều chỉnh khi CPU hoặc các metric khác vượt điều kiện.
+ESS supports **scheduled tasks** that trigger a scaling rule at a set time or directly adjust a scaling group's **Minimum, Maximum, and Expected Number of Instances**. It also supports event-triggered / target tracking tasks adjusting capacity when CPU or other metrics cross thresholds.
 
-### 2.1. Hiểu đúng minimum, maximum và expected capacity
+### 2.1. Understanding Minimum, Maximum, and Expected Capacity
 
-| Thuộc tính | Ý nghĩa | Tác dụng với lịch tắt |
+| Attribute | Meaning | Effect on Shutdown Schedules |
 |---|---|---|
-| `MinSize` / Minimum Instances | Mức sàn ESS cần duy trì. | Nếu còn 1, không thể yêu cầu group duy trì 0 ổn định. |
-| `MaxSize` / Maximum Instances | Số lượng trần group được phép mở rộng. | Giới hạn chi phí/quota trong giờ làm việc và ngoài giờ. |
-| `ExpectedNumber` / Expected Instances | Số instance mục tiêu khi group đã bật tính năng expected instances. | Scheduled task có thể đổi giá trị để đẩy group về capacity cần thiết. |
-| `Scaling rule` | Quy tắc thêm/bớt hoặc target tracking theo metric. | Cho phép burst trên mức nền nếu min/max hợp lệ. |
-| `Scheduled task` | Tác vụ thực hiện tại giờ cố định/lặp lại. | Chuyển baseline giữa giờ làm việc và ngoài giờ. |
-| `Cooldown` / warm-up | Thời gian tránh hoặc điều tiết scaling quá dày và đợi instance sẵn sàng. | Cần tính trong lịch khởi động trước giờ làm việc. |
+| `MinSize` / Minimum Instances | Floor ESS must maintain. | If left at 1, the group cannot stay steadily at 0. |
+| `MaxSize` / Maximum Instances | Ceiling the group may scale up to. | Caps cost/quota during business hours and off-hours. |
+| `ExpectedNumber` / Expected Instances | Target instance count when enabled on the group. | Scheduled tasks update this to drive capacity up or down. |
+| `Scaling rule` | Step or target-tracking rules driven by metrics. | Allows elastic bursts above baseline within min/max. |
+| `Scheduled task` | Task executing at fixed/recurring times. | Shifts baseline between business hours and off-hours. |
+| `Cooldown` / warm-up | Prevents thrashing and waits for instances to initialize. | Must be budgeted into pre-workday startup schedules. |
 
-Theo tài liệu **Auto Scaling – Overview of scheduled tasks** (17/07/2026), nếu scaling group **không bật Expected Instances khi tạo**, scheduled task chỉ có thể cấu hình minimum/maximum; nếu **đã bật expected instances**, khi task đặt min/max thì phải đặt cả expected, nếu không activity có thể bị từ chối. Đọc cấu hình group thực tế trước khi áp mẫu.
+Per **Auto Scaling – Overview of scheduled tasks** (17/07/2026), if a scaling group **did not enable Expected Instances at creation**, scheduled tasks can only configure min/max; if **expected instances is enabled**, setting min/max in a task also requires setting expected, or the activity may be rejected. Inspect the actual group configuration before applying templates.
 
-### 2.2. Mẫu base + elastic capacity
+### 2.2. Base + Elastic Capacity Pattern
 
-Thay vì để CPU rule và scheduled task tranh nhau thay desired count, chia trách nhiệm:
+Instead of letting CPU rules and scheduled tasks fight over desired count, split responsibilities:
 
-- **Scheduled task:** xác định **mức nền tối thiểu** theo giờ làm việc và sau giờ.
-- **Target tracking/event-based scaling:** tăng/giảm **phần công suất đàn hồi** phía trên mức nền trong min/max.
-- **Cost guardrail:** giới hạn upper bound, loại máy, region và tổng chi phí.
+- **Scheduled task:** sets the **minimum baseline** for work hours and off-hours.
+- **Target tracking/event-based scaling:** expands/contracts **elastic capacity** above baseline within min/max.
+- **Cost guardrail:** bounds upper limits, instance types, regions, and total spend.
 
-Ví dụ `staging` cần 2 ECS trong giờ UAT, có thể mở tới 5 khi chạy test:
+Example `staging` needing 2 ECS during UAT hours and bursting up to 5 during tests:
 
-| Giai đoạn | Min | Expected | Max | Metric-based scaling |
+| Phase | Min | Expected | Max | Metric-Based Scaling |
 |---|---:|---:|---:|---|
-| Trước UAT | 0 | 0 | 2 | Có thể tắt hoặc giữ theo policy; nếu bật, có thể kích hoạt scale-out. |
-| 08:30–18:30 ngày làm việc | 2 | 2 | 5 | Cho phép scale out khi nhu cầu tăng và scale in không thấp hơn 2. |
-| Sau UAT | 0 | 0 | 2 | Cần tránh metric cũ/cảnh báo kích hoạt lại tài nguyên không mong muốn. |
+| Before UAT | 0 | 0 | 2 | Disabled or policy-gated; if active, could trigger scale-out. |
+| 08:30–18:30 workdays | 2 | 2 | 5 | Scales out under load and never scales in below 2. |
+| After UAT | 0 | 0 | 2 | Must prevent stale metrics/alarms from relaunching unwanted nodes. |
 
-Tài liệu chính thức **Best practices for coordinating scheduled and event-triggered tasks** (17/07/2026) nêu rõ việc chỉ sửa **Expected Instances** có thể bị target tracking/event task ghi đè trước khi hoạt động scaling hoàn tất. Cách được khuyến nghị là đặt **đồng thời Minimum và Expected Instances** khi muốn bảo vệ baseline, còn event tasks mở rộng bên trên mức nền.
+Official **Best practices for coordinating scheduled and event-triggered tasks** (17/07/2026) warns that updating only **Expected Instances** can be overwritten by target-tracking/event tasks before scaling finishes. The recommended pattern sets **both Minimum and Expected Instances** to protect the baseline while event tasks expand above it.
 
-**Một điểm cần thận trọng:** thiết lập `min=0` và `expected=0` **không tự bảo đảm duy trì zero** nếu vẫn còn event-triggered scaling rule có quyền nâng expected. Muốn ngoài giờ thật sự bằng 0, phải thiết kế guardrail kiểm soát trigger, ví dụ giới hạn max theo lịch khi hợp lệ, tạm tắt event task theo quy trình hoặc tách nhóm theo mục đích. Sau thay đổi, kiểm tra thực tế rằng group không tự khởi tạo lại.
+**Caution:** setting `min=0` and `expected=0` **does not guarantee staying at zero** if an active event-triggered rule can still raise `expected`. To reliably stay at 0 off-hours, add trigger guardrails—such as tightening max on schedule where valid, pausing event tasks via workflow, or separating groups by purpose. Verify afterward that the group does not self-relaunch.
 
-### 2.3. Không dùng một quy tắc tuyệt đối cho production
+### 2.3. Never Apply a Rigid Zero Rule to Production
 
-Trong `prod`, scale-in về 0 có thể phá SLO. Một nhóm ALB backend cần luôn có số replica khỏe, khả năng chống lỗi AZ và năng lực xử lý lưu lượng nền hoặc webhook chưa dự báo. Vì vậy lựa chọn thường là **sàn capacity cao hơn 0 + scheduled baseline + elastic burst**. Với môi trường dev/test có lịch sử dụng chắc chắn, có thể dùng min 0, nhưng phải có đường **prewarm trước giờ làm việc** và phương án start thủ công khi cần.
+In `prod`, scaling to 0 breaks SLOs. An ALB backend group must maintain healthy replicas, AZ fault tolerance, and capacity for background traffic or unannounced webhooks. Thus the typical choice is a **non-zero floor + scheduled baseline + elastic burst**. Dev/test environments with predictable schedules can use `min=0`, provided they **prewarm before work hours** and support manual on-demand start.
 
 ~~~mermaid
 flowchart LR
-  WK[Giờ làm việc / UAT] --> BASE[Scheduled task đặt min + expected]
+  WK[Work hours / UAT] --> BASE[Scheduled task sets min + expected]
   LOAD[CPU / QPS / custom metric] --> BURST[Event-triggered scaling]
   BASE --> GROUP[ESS Group]
   BURST --> GROUP
-  GROUP --> CAP[Capacity thực tế: trong min/max]
-  CAP --> HEALTH[Kiểm tra ECS + ALB + ứng dụng]
-  HEALTH -. cảnh báo .-> WK
+  GROUP --> CAP[Actual capacity: within min/max]
+  CAP --> HEALTH[Verify ECS + ALB + app]
+  HEALTH -. alert .-> WK
 ~~~
 
-## 3. Lập lịch: giờ địa phương, ngày nghỉ và thời gian khởi động
+## 3. Scheduling: Local Time, Holidays, and Startup Buffers
 
-### 3.1. Lịch ví dụ ở Việt Nam
+### 3.1. Example Schedule in Vietnam
 
-Giả định nhóm làm việc **thứ Hai–thứ Sáu, 09:00–18:00 (Asia/Ho_Chi_Minh, UTC+7)**. Môi trường cần 20 phút để cấp ECS, khởi động Spring Boot, chờ RDS và kiểm tra synthetic API. Lịch hợp lý hơn là:
+Suppose a team works **Monday–Friday, 09:00–18:00 (Asia/Ho_Chi_Minh, UTC+7)**. The environment needs 20 minutes to provision ECS, boot Spring Boot, connect to RDS, and pass synthetic API checks. A practical schedule is:
 
-| Thời điểm địa phương | Hoạt động | Mục tiêu |
+| Local Time | Action | Goal |
 |---|---|---|
-| **08:40** | Scheduled scale-out / OOS start. | Có thời gian warm-up trước 09:00. |
-| **08:40–09:00** | Boot, readiness, smoke test, đồng bộ secrets/cấu hình. | Môi trường phục vụ tốt lúc người dùng bắt đầu. |
-| **09:00–18:00** | Target tracking/Auto Scaling theo metric và policy. | Tăng giảm công suất theo tải, giới hạn chi phí. |
-| **18:00–18:20** | Đợi CI/CD/test kết thúc, drain kết nối, lưu trạng thái. | Không cắt phiên/giao dịch đang chạy. |
-| **18:20** | Scheduled scale-in hoặc OOS stop. | Giảm compute ngoài giờ. |
-| **Ngoài giờ / cuối tuần** | Giữ mức nền được phê duyệt, kiểm tra alarm và ngoại lệ. | Không phục hồi trái ý hoặc mất khả năng can thiệp khẩn cấp. |
+| **08:40** | Scheduled scale-out / OOS start. | Allow warm-up buffer before 09:00. |
+| **08:40–09:00** | Boot, readiness, smoke tests, sync secrets/configs. | Environment healthy when users arrive. |
+| **09:00–18:00** | Target tracking/Auto Scaling by metrics and policy. | Adjust capacity to load within budget bounds. |
+| **18:00–18:20** | Wait for CI/CD/tests to finish, drain connections, persist state. | Avoid cutting active sessions/transactions. |
+| **18:20** | Scheduled scale-in or OOS stop. | Cut off-hours compute. |
+| **Off-hours / weekends** | Hold approved floor, monitor alarms and exceptions. | Prevent unintended relaunches while retaining emergency override. |
 
-Các mốc **08:40/18:20** chỉ là ví dụ, phụ thuộc giờ sử dụng thực tế; lịch chạy tác vụ scaling không đồng nghĩa ứng dụng đã **Ready** ngay lúc đó.
+The **08:40/18:20** times are illustrative and depend on actual usage; a scaling task firing does not mean the application is immediately **Ready**.
 
-### 3.2. Auto Scaling cron dùng UTC
+### 3.2. Auto Scaling Cron Uses UTC
 
-Tài liệu **Overview of scheduled tasks** của Auto Scaling nêu cron có **5 trường** theo thứ tự phút, giờ, ngày tháng, tháng, thứ trong tuần; biểu thức cron sử dụng **UTC+0**, cần chuyển từ giờ địa phương.
+Auto Scaling's **Overview of scheduled tasks** specifies 5-field cron expressions (minute, hour, day-of-month, month, day-of-week) evaluated in **UTC+0**, requiring conversion from local time.
 
-Ví dụ các mốc mỗi ngày (chưa lọc thứ Bảy/Chủ nhật):
+Example daily marks (prior to filtering Saturday/Sunday):
 
 ~~~text
 08:40 Asia/Ho_Chi_Minh  = 01:40 UTC  -> 40 1 * * ?
 18:20 Asia/Ho_Chi_Minh  = 11:20 UTC  -> 20 11 * * ?
 ~~~
 
-**Không áp trực tiếp hai cron mỗi ngày nếu mục tiêu chỉ chạy ngày làm việc.** Dùng recurrence theo tuần (thứ Hai–thứ Sáu) hoặc cron có trường day-of-week được kiểm tra chính xác với tài liệu/giao diện hiện hành; kiểm tra cách biểu diễn thứ trong tuần, lịch nghỉ và *Execution Time Preview* trước khi bật production. Một số ví dụ tài liệu có quy ước day-of-week khác nhau, vì vậy không nên đoán ký hiệu chỉ từ thói quen crontab của Linux.
+**Do not blindly deploy daily crons if the goal is weekdays only.** Use weekly recurrence (Monday–Friday) or verify the exact day-of-week syntax against current UI/documentation; inspect weekday numbering, holiday calendars, and *Execution Time Preview* before enabling. Some docs use different weekday conventions, so never guess solely from Linux crontab habits.
 
-- Nếu team hoạt động theo múi giờ có **DST**, dùng lịch và quy trình chuyển đổi có xem xét daylight saving; UTC cố định không tự bám giờ địa phương khi DST đổi.
-- Với cron Auto Scaling, **first execution** và **recurrence end time** phải phù hợp; theo tài liệu, thời điểm Executed At không vượt quá **90 ngày** từ ngày tạo/sửa scheduled task. Nên kiểm tra cách nền tảng định nghĩa recurrence cho tác vụ chạy dài hạn.
-- Một cron scheduled task đơn lẻ được hỗ trợ chạy **không quá một lần mỗi 5 phút**; không dùng cron nhiều lần/giây để mô phỏng event-based scaling.
-- Đừng quên **ngày nghỉ lễ, đợt load test cuối tuần, ca đêm, demo khách hàng hoặc chạy migration**. Cần owner phê duyệt ngoại lệ có thời hạn và tự động quay lại chính sách chuẩn sau ngoại lệ.
+- If teams operate in time zones with **DST**, plan schedule adjustments around daylight saving transitions; fixed UTC does not automatically track local DST shifts.
+- For Auto Scaling cron tasks, **first execution** and **recurrence end time** must align; docs specify `Executed At` cannot exceed **90 days** from task creation/modification. Check how the platform handles recurrence for long-running tasks.
+- A single cron scheduled task runs **at most once every 5 minutes**; do not abuse rapid crons to simulate event-based scaling.
+- Account for **public holidays, weekend load tests, night shifts, customer demos, and migrations**. Require an owner-approved time-bound exception that automatically reverts to the standard policy.
 
-### 3.3. Quy tắc ưu tiên khi lịch và metric xung đột
+### 3.3. Precedence Rules When Schedules and Metrics Collide
 
-Lịch tắt và metric scaling có thể tạo “đấu kéo”:
+Shutdown schedules and metric scaling can enter a tug-of-war:
 
 ~~~text
-18:20 scheduled task đặt expected=0
-18:20:30 event-triggered task thấy CPU cao từ batch cuối ngày
-18:21 Auto Scaling tăng expected/instance
-18:30 controller muốn tắt lại
-... tài nguyên tạo rồi xóa liên tục, phát sinh lỗi và chi phí ...
+18:20 scheduled task sets expected=0
+18:20:30 event-triggered task sees high CPU from end-of-day batch
+18:21 Auto Scaling raises expected/instances
+18:30 controller tries to shut down again
+... resources thrash up and down, causing errors and wasted spend ...
 ~~~
 
-**Giải pháp:** xác định thứ tự và quyền sở hữu:
+**Resolution:** define explicit order and ownership:
 
-1. Ngoài giờ **không có traffic cần phục vụ**: pause batch/test có kiểm soát, hạ HPA/metric triggers hoặc giới hạn capacity phù hợp theo khả năng ESS. Xác minh group hội tụ về 0 và không tự scale out.
-2. Ngoài giờ **vẫn có test hoặc background job**: không yêu cầu 0; giữ số instance nền cần thiết hoặc đưa job sang scheduled serverless/worker theo SLA đã định.
-3. Trong giờ làm việc: đặt min/expected để prewarm, sau đó metric-based scaling mở rộng trên nền khi có load.
-4. Khi on-call **override** lịch vì sự cố: dùng một override flag/record có owner, lý do, TTL và log thay đổi. Không sửa lịch vĩnh viễn chỉ để xử lý một lần demo.
+1. Off-hours with **no needed traffic**: pause batches/tests safely, lower HPA/metric triggers, or cap capacity per ESS capabilities. Verify the group converges to 0 without relaunching.
+2. Off-hours with **legitimate tests or background jobs**: do not force 0; retain baseline instances or move jobs to scheduled serverless/workers per SLA.
+3. Work hours: set min/expected to prewarm, then let metric scaling expand above baseline under load.
+4. When on-call **overrides** the schedule during an incident: use a tracked override flag/record with owner, reason, TTL, and audit log. Never permanently break the schedule for a one-off demo.
 
-**Ghi nhớ:** Auto Scaling là bộ điều khiển desired state. Việc vừa đặt lịch giảm capacity vừa gọi `StopInstance` thủ công trên thành viên của group là thiết kế sai về ranh giới quản lý.
+**Remember:** Auto Scaling is the desired-state controller. Mixing a scale-down schedule with manual `StopInstance` calls on group members violates ownership boundaries.
 
-## 4. Thực hành A: Scheduled tasks trên Auto Scaling group
+## 4. Practice A: Scheduled Tasks on an Auto Scaling Group
 
-Đây là phương án dành cho **nhóm ECS do ESS quản lý**. Các thao tác dưới đây được mô tả theo khả năng của Auto Scaling console năm 2026; tên tab có thể thay đổi. Nên thực hành trước trên scaling group lab không chứa dữ liệu production.
+This option suits **ESS-managed ECS groups**. Steps below follow 2026 Auto Scaling console capabilities; exact tab names may vary. Practice on a lab scaling group holding no production data first.
 
-### 4.1. Chuẩn bị scaling group
+### 4.1. Prepare the Scaling Group
 
-1. **Kiểm tra group hiện tại:** account, region, VPC/vSwitch, security groups, instance configuration, launch template, tags, health check, Min/Max/Expected Instances và danh sách scaling rules. Chỉ làm trên resource có owner rõ.
-2. **Xác định tính chất workload:** instance được xem là stateless hoặc có dữ liệu đã được đưa ra OSS/RDS/NAS và backup thích hợp. Không dựa vào dữ liệu duy nhất trong ổ đĩa local của member instance.
-3. **Kiểm tra billing và chi phí:** ECS có thể là pay-as-you-go, subscription hoặc spot; việc group scale-in có tác động khác so với chỉ Stop. Kiểm tra life cycle/release policy, dữ liệu đĩa, load balancer registration và warm-up.
-4. **Đánh giá giới hạn:** định nghĩa giờ sử dụng, số instance thấp nhất và cao nhất, giới hạn vùng/loại máy, ngân sách, thời gian tạo mới và tài nguyên cần sống suốt giờ ngoài.
-5. **Đảm bảo ứng dụng sẵn sàng:** cấu hình start scripts/launch template, secret injection, dependency startup, ALB health check và log/monitoring. Nếu instance mới phải được cấu hình thủ công, lịch scale-to-zero sẽ khiến môi trường khó phục hồi.
+1. **Inspect the current group:** account, region, VPC/vSwitch, security groups, instance configuration, launch template, tags, health checks, Min/Max/Expected Instances, and scaling rules. Operate only on resources with clear owners.
+2. **Verify workload nature:** instances are stateless or persist data to OSS/RDS/NAS with proper backups. Never rely on unique data living solely on a member instance's local disk.
+3. **Check billing and costs:** ECS may be pay-as-you-go, subscription, or spot; group scale-in behaves differently from Stop. Review lifecycle/release policies, disk retention, load balancer registration, and warm-up.
+4. **Define bounds:** active hours, min/max instance counts, zone/instance-type limits, budget, provisioning time, and resources that stay alive off-hours.
+5. **Automate app readiness:** startup scripts/launch templates, secret injection, dependency startup, ALB health checks, and logging/monitoring. If new instances need manual setup, scale-to-zero schedules will break recovery.
 
-### 4.2. Tạo scheduled scale-out trước giờ làm việc
+### 4.2. Create Pre-Workday Scheduled Scale-Out
 
-Trong **Auto Scaling console → Scaling Groups → chọn group → Scaling Rules and Tasks / Scheduled Tasks → Create Scheduled Task**:
+In **Auto Scaling console → Scaling Groups → select group → Scaling Rules and Tasks / Scheduled Tasks → Create Scheduled Task**:
 
-1. Đặt tên dễ tìm: `dev-shop-ess-start-workday`.
-2. Chọn `Scaling Method = Configure Number of Instances in Scaling Group` nếu group hỗ trợ.
-3. Với nhóm lab bật Expected Instances, đặt **Minimum = 2, Expected = 2**, và Maximum đủ cho burst (ví dụ 4 hoặc 5) theo cấu hình/validation của group.
-4. Đặt `Executed At` thành **08:40 giờ Việt Nam** tương ứng timezone/cron theo giao diện, recurrence các ngày làm việc.
-5. Chọn cửa sổ retry của scheduled task theo chính sách, và ghi nhận điều kiện on-call khi scale-out thất bại.
-6. Xác minh **first run, recurring next run, policy impact**, sau đó dùng trang scaling activity và ECS instances kiểm tra việc thực thi.
+1. Give a searchable name: `dev-shop-ess-start-workday`.
+2. Select `Scaling Method = Configure Number of Instances in Scaling Group` if supported.
+3. For lab groups with Expected Instances enabled, set **Minimum = 2, Expected = 2**, and Maximum high enough for bursts (e.g., 4 or 5) per group validation.
+4. Set `Executed At` to **08:40 Vietnam time** converted per UI timezone/cron settings, recurring on workdays.
+5. Set the scheduled task retry window per policy and define on-call alerts if scale-out fails.
+6. Verify **first run, recurring next run, and policy impact**, then check scaling activities and ECS instances to confirm execution.
 
-Nếu group **không bật Expected Instances** từ khi tạo, không áp các field expected theo mẫu trên; dùng biến thể chỉ chỉnh min/max hoặc scaling rules mà tài liệu cho phép, đảm bảo kết quả đủ 2 instance sau warm-up. Tính năng/cách cấu hình cần xác nhận theo loại group.
+If the group **did not enable Expected Instances** at creation, omit expected fields from the template above; adjust min/max or scaling rules as permitted by docs, ensuring 2 instances reach Ready after warm-up. Confirm exact options for your group type.
 
-### 4.3. Tạo scheduled scale-in và kiểm tra hội tụ
+### 4.3. Create Scheduled Scale-In and Verify Convergence
 
-Tạo task thứ hai `dev-shop-ess-stop-workday`:
+Create a second task `dev-shop-ess-stop-workday`:
 
-- Chạy lúc **18:20 ngày làm việc**, sau cửa sổ drain.
-- Với môi trường cho phép scale-to-zero, đặt **Minimum = 0, Expected = 0** và trần Maximum phù hợp. Để thực sự ngăn scale-out ngoài giờ, phải xem policy event-triggered và max tương ứng. Không giả định thay expected luôn giữ được zero.
-- Với môi trường cần một worker nền, dùng **Minimum = 1, Expected = 1** để vẫn phục vụ job theo lịch.
-- Đặt stop condition: không có job quan trọng đang chạy, không có dữ liệu duy nhất trên disk, readiness/trạng thái workload cho phép scale-in và có backup.
+- Run at **18:20 on workdays**, after the drain window.
+- For environments permitting scale-to-zero, set **Minimum = 0, Expected = 0** and an appropriate Maximum cap. To reliably block off-hours scale-out, check event-triggered policies and max bounds—never assume updating `expected` guarantees zero.
+- For environments needing a background worker, set **Minimum = 1, Expected = 1** to keep serving scheduled jobs.
+- Enforce stop preconditions: no critical running jobs, no unique local disk state, workload readiness allows scale-in, and backups exist.
 
-**Đặc biệt quan trọng:** khi scale-in, ESS có thể loại bỏ hoặc release ECS instances theo logic group/lifecycle. Điều này **không giống** dừng ECS và giữ instance ID + system disk trong Economical Mode. Với dữ liệu lưu trên instance, xác minh chính sách storage/lifecycle; không chọn scale-to-zero nếu việc mất một member instance sẽ làm mất dữ liệu.
+**Crucial distinction:** on scale-in, ESS can remove or release ECS instances per group/lifecycle rules. That is **not the same** as stopping an ECS instance and retaining its instance ID + system disk in Economical Mode. For instance-stored data, verify storage/lifecycle policies; never enable scale-to-zero if losing a member instance loses data.
 
-### 4.4. Phối hợp target tracking/metric scaling
+### 4.4. Coordinating Target Tracking / Metric Scaling
 
-Ví dụ target tracking CPU với Min=2 trong giờ làm việc và Max=5:
+Example CPU target tracking with Min=2 during work hours and Max=5:
 
-| Mốc | Min | Expected gốc | CPU metric | Hành vi cần quan sát |
+| Time | Min | Initial Expected | CPU Metric | Expected Behavior |
 |---|---:|---:|---|---|
-| 08:40 | 2 | 2 | Thấp | Prewarm 2 ECS. |
-| 10:00 | 2 | ≥2 | Cao | ESS có thể scale lên 3–5 theo chính sách. |
-| 16:00 | 2 | ≥2 | Thấp | ESS có thể giảm xuống, nhưng không dưới 2. |
-| 18:20 | 0 | 0 | Cao do job còn chạy | **Xung đột có thể xảy ra**; cần xử lý job/metric task. |
-| 19:00 | 0 | 0 | Không còn nhu cầu | Group về 0 nếu không có rule nào đưa lên. |
+| 08:40 | 2 | 2 | Low | Prewarm 2 ECS. |
+| 10:00 | 2 | ≥2 | High | ESS scales out to 3–5 per policy. |
+| 16:00 | 2 | ≥2 | Low | ESS scales in, never below 2. |
+| 18:20 | 0 | 0 | High due to lingering job | **Conflict possible**; must handle job/metric task. |
+| 19:00 | 0 | 0 | Idle | Group settles at 0 if no rule raises it. |
 
-Không dùng `CPU < 30%` như bằng chứng chắc chắn môi trường có thể tắt. Có thể còn build job, test giữ session, cron, message backlog hoặc long-running transaction. Trước khi thay capacity, đo **nghiệp vụ đang chạy** và cho phép graceful drain.
+Do not treat `CPU < 30%` as proof an environment is safe to shut down. Active build jobs, held test sessions, crons, queue backlogs, or long transactions may still be running. Measure **active business work** and enforce graceful draining before cutting capacity.
 
-### 4.5. Cấu hình idempotency và khôi phục lỗi
+### 4.5. Idempotency and Failure Recovery
 
-- Scheduled task nên có **tên/logical purpose riêng**, không tạo task mới mỗi lần CI/CD chạy. Sử dụng IaC/state hoặc reconcile để sửa task hiện có.
-- Dừng job không có nghĩa giảm capacity đã thành công; kiểm tra **actual instance count, scaling activities và ALB backend readiness**.
-- Nếu xảy ra lỗi quota hoặc vùng thiếu capacity, thử instance types/vSwitch ở nhiều AZ đã được phê duyệt, tăng prewarm window hoặc điều chỉnh thiết kế.
-- Nếu có alert nhóm instance dưới baseline, phân biệt **giờ làm việc** và **ngoài giờ** để tránh cảnh báo giả liên tục.
-- Đối với sự cố, giữ chức năng **manual override** với quyền có kiểm soát và TTL; không xóa scheduled task không có biên bản.
+- Give scheduled tasks **stable logical names/purposes** instead of creating duplicate tasks on every CI/CD run. Use IaC/state or reconciliation to update existing tasks.
+- Stopping jobs does not prove capacity actually dropped; verify **actual instance count, scaling activities, and ALB backend health**.
+- On quota or zone stockout errors, configure approved multi-AZ instance types/vSwitches, extend prewarm windows, or adjust design.
+- For alerts when instance count drops below baseline, separate **work hours** from **off-hours** to prevent nightly false alarms.
+- For incidents, provide a **manual override** with scoped permissions and TTL; never delete scheduled tasks without an audit trail.
 
-## 5. Thực hành B: OOS scheduled stop/start cho ECS độc lập
+## 5. Practice B: OOS Scheduled Stop/Start for Standalone ECS
 
-Với máy dev/test **không nằm trong scaling group/node pool**, Alibaba Cloud cung cấp **CloudOps Orchestration Service (OOS)** để tự động start/stop. Theo tài liệu OOS cập nhật tháng 9/2026, các tác vụ scheduled startup/shutdown hỗ trợ **ECS và một số ApsaraDB RDS instances** theo khả năng dịch vụ, cùng các tùy chọn lịch, timezone, stop mode và rate control.
+For dev/test instances **outside scaling groups and node pools**, Alibaba Cloud **CloudOps Orchestration Service (OOS)** automates scheduled start/stop. Per OOS docs updated September 2026, scheduled startup/shutdown tasks support **ECS and selected ApsaraDB RDS instances** per service capabilities, with schedule, timezone, stop mode, and rate control options.
 
-### 5.1. Economical Mode của ECS: khi nào thực sự tiết kiệm?
+### 5.1. ECS Economical Mode: When Does It Actually Save Money?
 
-| Tình trạng ECS | Compute billing | Storage / network / rủi ro |
+| ECS State | Compute Billing | Storage / Network / Risks |
 |---|---|---|
-| `Running`, pay-as-you-go | Tiếp tục tính theo cấu hình compute. | Đĩa, EIP, snapshots và dịch vụ đi kèm có phí riêng. |
-| `Stopped`, **Standard Mode** (pay-as-you-go) | **Vẫn có thể tính phí compute** như khi chạy. | Dữ liệu và capacity được giữ, restart thường thuận lợi hơn. |
-| `Stopped`, **Economical Mode** (pay-as-you-go đủ điều kiện) | Ngừng tính compute vCPU/memory/GPU và một số thành phần tương ứng theo quy định. | **Disks, EIP, snapshots** và các thành phần khác vẫn có thể tính phí; public IP do hệ thống tự cấp có thể thay đổi sau start. |
-| `Stopped`, subscription | Tiền subscription vẫn gắn với thời hạn trả trước, stop không hoàn lại phí đã trả. | Vẫn phải tính storage/network phụ thuộc, không tối ưu bằng stop để giảm phí cam kết. |
-| ECS **released** | Không tiếp tục tính compute của instance đã giải phóng. | Nguy cơ mất system/data disks, metadata, dữ liệu theo chính sách release; không dùng như thao tác stop bảo toàn dữ liệu. |
+| `Running`, pay-as-you-go | Billed per compute specification. | Disks, EIPs, snapshots, and add-ons bill separately. |
+| `Stopped`, **Standard Mode** (pay-as-you-go) | **Compute charges can continue** as if running. | Data and capacity retained; restarts are usually more reliable. |
+| `Stopped`, **Economical Mode** (eligible pay-as-you-go) | Stops vCPU/memory/GPU and eligible compute charges per rules. | **Disks, EIPs, snapshots**, and other components continue billing; system-assigned public IPs may change on start. |
+| `Stopped`, subscription | Subscription cost remains tied to prepaid term; stopping does not refund fees. | Dependent storage/network fees remain; stopping does not cut committed compute spend. |
+| ECS **released** | Compute billing stops for released instance. | Releases system/data disks, metadata, and data per release policy; never use as a data-preserving stop. |
 
-**Điều kiện Economical Mode** theo tài liệu ECS gồm: instance **pay-as-you-go** (bao gồm trường hợp spot phù hợp), **thuộc VPC**, instance family **không có local disk** và **không dùng persistent memory**. Khi dừng chế độ này, tài nguyên compute được trả về kho capacity của vùng; nếu hết inventory, **khởi động lại có thể thất bại** (`OperationDenied.NoStock`). Public IP do ECS tự cấp có thể bị giải phóng và đổi khi start lại; EIP có thể giữ định danh mạng theo cấu hình nhưng bản thân EIP tiếp tục phát sinh phí.
+**Economical Mode eligibility** per ECS docs: **pay-as-you-go** instance (including applicable spot cases), **inside a VPC**, instance family **without local disks**, and **not using persistent memory**. When stopped in this mode, compute capacity returns to the region's pool; if stock runs out, **restart can fail** (`OperationDenied.NoStock`). System-assigned ECS public IPs may be released and change on restart; EIPs retain their network identity per config yet continue incurring charges.
 
-**Sai lầm phổ biến:** chạy `shutdown`, `halt` hay `poweroff` bên trong OS **không kích hoạt Economical Mode**; phải dùng thao tác stop đúng qua **ECS console/API/CLI hoặc OOS** với stop mode phù hợp. Cũng không suy đoán stop vào Economical Mode chỉ từ API response thành công: với instance không đủ điều kiện, hệ thống có thể đưa vào Standard Mode mà không báo lỗi tương ứng; kiểm tra trạng thái/mode sau khi dừng và billing thực tế.
+**Common mistake:** running `shutdown`, `halt`, or `poweroff` inside the OS **does not trigger Economical Mode**; you must stop via **ECS console/API/CLI or OOS** with the right stop mode. Also do not assume Economical Mode took effect merely because the Stop API returned success: for ineligible instances, the platform may fall back to Standard Mode without throwing that error; verify actual stop mode afterward and check real billing.
 
-### 5.2. Tạo lịch trong OOS
+### 5.2. Creating a Schedule in OOS
 
-Một quy trình an toàn theo tài liệu **CloudOps Orchestration Service – Scheduled startup/shutdown**:
+Safe workflow per **CloudOps Orchestration Service – Scheduled startup/shutdown**:
 
-1. **Gắn tags cho ECS độc lập** đã được owner duyệt, ví dụ `environment=dev`, `auto_schedule=true`, `owner=platform-lab`. Nếu dùng tag selection, phải bảo vệ quyền sửa tag để người không có quyền không thể đưa instance production vào phạm vi.
-2. Vào **OOS → Common O&M Tasks → Scheduled startup/shutdown → Create**.
-3. Nhập **Task Name**, chọn **Execution Cycle**, **Task Type** (`Startup Before Stop` hoặc `Stop Before Startup` tùy chu kỳ), **Time Zone**, **Shutdown time**, **Startup time** và thời gian kết thúc.
-4. Chọn **Resource Type = ECS**, chọn instance theo tag hoặc danh sách đã kiểm tra, đúng region. Với nhiều region, xem **Quick Setup → scheduled startup/shutdown**.
-5. Chọn **Stop Mode = Economical Mode** nếu instance đủ điều kiện và môi trường chấp nhận rủi ro restart; nếu không, dùng Standard Mode nhưng **không báo cáo tiết kiệm compute như Economical Mode**.
-6. Trong **Advanced Options** chọn rate control/concurrency hoặc batch control, error threshold phù hợp để không stop/start hàng loạt gây storm.
-7. Lưu task, xem **Execution Time Preview**, **Pending Executions** và **Historical Executions**; chạy thử một máy lab trước khi mở rộng.
-8. Sau mỗi lần stop/start, kiểm tra trạng thái instance, stop mode, ứng dụng và bill để biết tác vụ đã đạt mục tiêu.
+1. **Tag standalone ECS instances** approved by owners, e.g., `environment=dev`, `auto_schedule=true`, `owner=platform-lab`. If selecting by tags, restrict tag-editing permissions so unauthorized users cannot pull production instances into scope.
+2. Open **OOS → Common O&M Tasks → Scheduled startup/shutdown → Create**.
+3. Enter **Task Name**, select **Execution Cycle**, **Task Type** (`Startup Before Stop` or `Stop Before Startup`), **Time Zone**, **Shutdown time**, **Startup time**, and end date.
+4. Select **Resource Type = ECS**, targeting verified instances by tag or explicit list in the target region. For multi-region setups, check **Quick Setup → scheduled startup/shutdown**.
+5. Choose **Stop Mode = Economical Mode** if instances are eligible and the environment accepts restart risk; otherwise use Standard Mode without **claiming Economical Mode compute savings**.
+6. Under **Advanced Options**, set rate control/concurrency/batching and error thresholds to avoid bulk stop/start storms.
+7. Save the task, inspect **Execution Time Preview**, **Pending Executions**, and **Historical Executions**; pilot on one lab VM before expanding.
+8. After each cycle, verify instance state, stop mode, app health, and billing to confirm the task achieved its goal.
 
-**Lưu ý:** OOS cung cấp template và tính năng lặp theo lịch; không tự bảo đảm services trong OS start lại thành công. Cấu hình `systemd`/container runtime/Java service và startup dependencies phải bảo đảm máy mới có thể boot vào trạng thái phục vụ mà không cần thao tác thủ công.
+**Note:** OOS handles scheduled API invocations, not OS-internal service recovery. Configure `systemd`/container runtimes/Java services and startup dependencies so booted VMs recover cleanly without manual intervention.
 
-### 5.3. Ví dụ CLI để hiểu stop mode (không chạy trên production)
+### 5.3. CLI Example to Understand Stop Mode (Do Not Run on Production)
 
-Dưới đây là lệnh **minh họa API** được tài liệu ECS mô tả. Chỉ sử dụng trên instance lab do bạn sở hữu và khi đã hiểu tác động:
+Below is an **API illustration** from ECS documentation. Run only on lab instances you own once you understand the impact:
 
 ~~~bash
-# Thay region và instance ID lab; lệnh Stop thực sự gây gián đoạn.
+# Replace with lab region and instance ID; Stop genuinely interrupts workloads.
 aliyun ecs StopInstance \
   --RegionId cn-hangzhou \
   --InstanceId i-example-lab-instance \
@@ -286,122 +286,122 @@ aliyun ecs StopInstance \
   --DryRun false
 ~~~
 
-- `StoppedMode=StopCharging` yêu cầu Economical Mode, còn `KeepCharging` là Standard Mode.
-- `ForceStop=false` cho phép dừng bình thường; không dùng force stop như lựa chọn mặc định vì có thể làm mất dữ liệu chưa flush.
-- API `StopInstance` hoạt động **bất đồng bộ**: `Stopping` chưa phải `Stopped`. Truy vấn `DescribeInstances` hoặc `DescribeInstanceStatus` để xác nhận.
-- Mục tiêu tối ưu chi phí chỉ đạt khi đúng **Economical Mode**, không phải chỉ thấy chữ `Stopped`. Sau start, kiểm tra inventory, địa chỉ IP, health check và connection tới phụ thuộc.
+- `StoppedMode=StopCharging` requests Economical Mode, whereas `KeepCharging` selects Standard Mode.
+- `ForceStop=false` performs a graceful OS shutdown; avoid force-stopping by default to prevent unflushed data loss.
+- `StopInstance` is **asynchronous**: `Stopping` is not yet `Stopped`. Poll `DescribeInstances` or `DescribeInstanceStatus` to confirm.
+- Cost savings occur only when **Economical Mode** actually takes effect, not simply seeing `Stopped`. After starting, verify inventory, IP addresses, health checks, and dependency connectivity.
 
-### 5.4. Rủi ro khi khởi động trở lại
+### 5.4. Restart Risks
 
-| Rủi ro | Cách phát hiện | Hành động phòng ngừa |
+| Risk | How to Detect | Prevention |
 |---|---|---|
-| Không có capacity cho instance type/AZ | `OperationDenied.NoStock` hoặc trạng thái start không đạt. | Prewarm sớm hơn, cân nhắc instance type/AZ thay thế theo change review. |
-| Public IP thay đổi | Health check/DNS/client còn trỏ IP cũ. | Dùng EIP hoặc ALB/DNS abstraction thích hợp; tính phí còn lại. |
-| Service không tự chạy | ECS `Running` nhưng API health fail. | `systemd` restart policy, cloud-init, kiểm tra secret/config và readiness. |
-| Disk đầy hoặc filesystem cần kiểm tra | Boot/service fail sau shutdown hoặc patch. | Theo dõi CloudMonitor/log, kiểm tra storage và backup trước khi thay đổi. |
-| CI/CD hoặc test cần môi trường vào buổi tối | Người dùng báo test bị cắt. | Có override có TTL và request flow; không tắt nhầm job. |
-| Environment chứa state duy nhất trên máy | Bị gián đoạn/mất dữ liệu do xử lý không đúng. | Backup, externalize state và chọn Standard Mode/không dừng khi bắt buộc. |
+| No capacity for instance type/AZ | `OperationDenied.NoStock` or start fails. | Prewarm earlier; keep pre-approved alternate instance types/AZs. |
+| Public IP changes | Health checks/DNS/clients still hit old IP. | Use EIP or ALB/DNS abstractions; account for remaining fees. |
+| Service fails to auto-start | ECS `Running` yet API health fails. | `systemd` restart policies, cloud-init, secret/config checks, readiness probes. |
+| Disk full or fsck needed | Boot/service fails post-shutdown or patching. | Monitor CloudMonitor/logs; check storage and backups beforehand. |
+| CI/CD or tests need evening access | Users report aborted tests. | Provide TTL-based overrides and request workflows; avoid cutting active jobs. |
+| Unique state stored locally | Interrupted/lost data from improper stop. | Back up, externalize state, and use Standard Mode or exclude from stopping. |
 
-**Phân biệt rõ:** một **standalone ECS được stop trong Economical Mode** giữ system/data cloud disks và private IP theo điều kiện, còn **instance bị scale-in/release bởi ESS** có lifecycle khác và có thể mất đĩa. Không dùng hai từ “stop” và “scale-in” thay cho nhau trong runbook.
+**Clear distinction:** a **standalone ECS stopped in Economical Mode** retains system/data cloud disks and private IPs per rules, whereas an **instance scaled in/released by ESS** follows group lifecycle rules and can lose disks. Never use "stop" and "scale-in" interchangeably in runbooks.
 
-## 6. ACK và các dịch vụ phụ thuộc: scale application khác scale node
+## 6. ACK and Dependencies: Scaling Applications Differs from Scaling Nodes
 
-Một kiến trúc **ACK** có ít nhất hai tầng đàn hồi:
+An **ACK** architecture has at least two elastic layers:
 
-1. **Workload/pod scaling:** số replica Deployment hoặc HPA thay đổi theo CPU, traffic hoặc custom metrics.
-2. **Node scaling:** số ECS nodes tăng/giảm trong node pool khi pod scheduling demand và chính sách cluster cho phép.
+1. **Workload/pod scaling:** Deployment replicas or HPA scaling based on CPU, traffic, or custom metrics.
+2. **Node scaling:** ECS node counts adjusting in node pools as Pod scheduling demand and cluster policies allow.
 
-Muốn tiết kiệm ngoài giờ, phải kiểm soát **cả hai**. Nếu HPA giữ 10 pods ngoài giờ, node autoscaler có thể tiếp tục giữ hoặc tạo nodes. Nếu node pool ép về 0 trong khi Deployment vẫn yêu cầu 10 pods, tất cả pods có thể rơi vào `Pending` và cluster autoscaler sẽ thử cấp node trở lại.
+Saving money off-hours requires controlling **both**. If HPA keeps 10 pods running at night, the node autoscaler will keep or re-add nodes. If the node pool is forced to 0 while Deployments still demand 10 pods, pods fall into `Pending` and the cluster autoscaler tries provisioning nodes again.
 
-### 6.1. Trình tự scale-down an toàn ở môi trường dev/test ACK
+### 6.1. Safe Off-Hours Scale-Down Sequence in ACK Dev/Test
 
-1. Chụp trạng thái: namespace, Deployments, ReplicaSets, HPA, node pools, `PodDisruptionBudget`, pending jobs, storage/PVC và services.
-2. Đợi CI/CD, migration, integration tests, queue consumers hoàn tất theo deadline; yêu cầu owner `keep-alive` nếu cần.
-3. Dừng nhận công việc mới hoặc bật maintenance mode, graceful shutdown để không hủy transaction đang chạy; xác minh drain và backup.
-4. Điều chỉnh **desired replicas/HPA minReplicas** của **workload đã được duyệt** về mức thấp hoặc 0. Thao tác tay vào `Deployment.spec.replicas` sẽ có thể bị HPA/GitOps ghi đè; phải phối hợp controller và trạng thái declarative.
-5. Để ACK node autoscaling giảm nodes hoặc thay đổi policy/node pool đúng theo khả năng hỗ trợ; **không dùng OOS dừng trực tiếp ECS node**.
-6. Kiểm tra `Pending` pods, node lifecycle, load balancer health và trạng thái resource group. Đừng xóa nodes có local data/`hostPath` hoặc stateful workload khi chưa xử lý dữ liệu.
-7. Ngoài giờ, theo dõi phát sinh nodes mới, ECS instance-hours, logs và lỗi báo động do scale-down chủ ý.
+1. Snapshot state: namespaces, Deployments, ReplicaSets, HPA, node pools, `PodDisruptionBudget`, pending jobs, storage/PVCs, and services.
+2. Wait for CI/CD, migrations, integration tests, and queue consumers to finish by deadline; allow owners to request `keep-alive`.
+3. Stop new work intake or enter maintenance mode, draining gracefully so in-flight transactions finish cleanly; verify drain and backups.
+4. Adjust **desired replicas / HPA `minReplicas`** of **approved workloads** down or to 0. Manually patching `Deployment.spec.replicas` will be overwritten by HPA/GitOps; coordinate through controllers and declarative state.
+5. Let ACK node autoscaling shrink nodes or adjust pool policies via supported mechanisms; **never stop worker ECS nodes directly with OOS**.
+6. Inspect `Pending` pods, node lifecycle, load balancer health, and resource group state. Never delete nodes holding local/`hostPath` data or stateful workloads without migrating data first.
+7. Off-hours, monitor for unexpected node launches, ECS instance-hours, logs, and alerts triggered by intentional scale-down.
 
-Theo tài liệu **ACK node pool** (2026), khi node pool scale-in, hệ thống có thể **release ECS node và các disks gắn theo lifecycle của node**; dữ liệu trên local disks có thể bị mất vĩnh viễn. Đây là lý do bảo vệ dữ liệu qua PVC/storage backend có quy trình phù hợp, không lưu state nghiệp vụ duy nhất vào `hostPath`.
+Per 2026 **ACK node pool** docs, when a node pool scales in, the platform can **release ECS nodes and lifecycle-bound disks**, permanently wiping local disk data. Store durable state in properly managed PVCs/storage backends, never relying solely on `hostPath` for business state.
 
-### 6.2. Trình tự khởi động sáng hôm sau
+### 6.2. Next-Morning Startup Sequence
 
-1. Đảm bảo nguồn dữ liệu RDS/Redis/OSS được dùng và connection/network sẵn sàng; nếu có lịch riêng, bật dependency trước.
-2. Khôi phục policy/node pool capacity phù hợp, chờ ECS nodes join cluster và `Ready`.
-3. Đưa HPA/replica target về mức business hours; kiểm tra image pull, secrets, config, DNS và readiness.
-4. Chờ rollout đạt `Available`, smoke test API qua ALB và thử một transaction giả lập an toàn.
-5. Mở lại traffic/test runners, xác nhận metrics/alerts có dữ liệu mới; nếu không đạt deadline bắt đầu làm việc, gửi cảnh báo cho on-call.
+1. Verify RDS/Redis/OSS data dependencies and network connectivity are ready; start dependencies first if scheduled separately.
+2. Restore node pool policies/capacities and wait for ECS nodes to join and become `Ready`.
+3. Restore HPA/replica targets to business-hour levels; check image pulls, secrets, configs, DNS, and readiness.
+4. Wait for rollouts to reach `Available`, smoke-test APIs through ALB, and run a safe synthetic transaction.
+5. Re-open traffic/test runners, confirm fresh metrics/alerts arrive, and alert on-call if readiness misses the morning deadline.
 
-### 6.3. Những thành phần không được tự coi là “tắt được”
+### 6.3. Components You Cannot Simply Assume Are "Switchable Off"
 
-| Thành phần | Cẩn trọng |
+| Component | Caution |
 |---|---|
-| ACK control plane / managed components | Không dừng như ECS member tùy tiện; phí cluster/quản lý có thể tồn tại. |
-| CoreDNS, CNI, monitoring, ingress controller | Thường cần cho chính việc boot và vận hành cluster; không giảm về 0 nếu làm mất chức năng cần thiết. |
-| Persistent Volume / NAS / OSS | Có lifecycle, phí và quyền riêng; không xóa dữ liệu để bớt node. |
-| RDS/Redis | Dừng có thể làm lỗi các service còn chạy, backup và test; cần thứ tự, policy theo engine. |
-| ALB/NAT/EIP | Có thể phát sinh phí dù nodes không còn; thay đổi cần IaC/review. |
-| HPA, GitOps/ArgoCD, KEDA (nếu dùng) | Các controller có thể tự đưa replica lên lại nếu desired state không đổi. |
-| CronJobs, scheduled tests và MQ consumers | Có thể đánh thức workload ngoài giờ; cần lịch hoặc pause độc lập. |
+| ACK control plane / managed components | Cannot be stopped like arbitrary ECS workers; cluster/management fees may persist. |
+| CoreDNS, CNI, monitoring, ingress controllers | Usually required for cluster boot and operation; never scale to 0 if critical functions break. |
+| Persistent Volumes / NAS / OSS | Have independent lifecycles, charges, and permissions; never delete data just to drop nodes. |
+| RDS/Redis | Stopping breaks active callers, backups, and tests; requires ordering and engine-specific policies. |
+| ALB/NAT/EIP | May continue billing even with zero backend nodes; changes require IaC/review. |
+| HPA, GitOps/ArgoCD, KEDA (if used) | Controllers reconcile replicas back up if declarative desired state is unchanged. |
+| CronJobs, scheduled tests, MQ consumers | Can wake workloads off-hours; need matching schedules or explicit pauses. |
 
-Mục tiêu giảm chi phí không phải “càng ít pod càng tốt”, mà là **số lượng tài nguyên vừa đủ và đúng thời điểm, không mất khả năng khôi phục**.
+Cost optimization is not "as few pods as possible," but **the right resources at the right time without losing recoverability**.
 
-## 7. Dừng cơ sở dữ liệu và xử lý phụ thuộc đúng thứ tự
+## 7. Stopping Databases and Ordering Dependencies Safely
 
-OOS có tài liệu về scheduled startup/shutdown cho **ECS và ApsaraDB RDS**. Điều đó **không đồng nghĩa mọi RDS edition/engine/billing mode đều có thể dừng** hoặc việc dừng sẽ loại bỏ toàn bộ chi phí. Phải kiểm tra tính năng start/stop và billing của **instance cụ thể** trước khi đưa vào lịch.
+OOS documents scheduled startup/shutdown for **ECS and ApsaraDB RDS**. That **does not mean every RDS edition/engine/billing mode can be stopped** or that stopping eliminates all charges. Verify start/stop support and billing rules for the **exact instance** before scheduling it.
 
-Ví dụ một môi trường dev/test:
+Example dev/test environment:
 
 ~~~mermaid
 flowchart TD
-  subgraph Down["Shutdown ngoài giờ"]
-    A[Dừng nhận test/job mới] --> B[Đợi và drain request]
-    B --> C[Flush dữ liệu, xác minh backup]
-    C --> D[Scale down app/consumer]
-    D --> E[Stop ECS và các tài nguyên đủ điều kiện]
-    E --> F[Cuối cùng mới dừng DB nếu được hỗ trợ]
+  subgraph Down["Off-hours shutdown"]
+    A[Stop accepting new tests/jobs] --> B[Wait and drain requests]
+    B --> C[Flush data, verify backups]
+    C --> D[Scale down apps/consumers]
+    D --> E[Stop ECS and eligible resources]
+    E --> F[Stop DB last if supported]
   end
-  subgraph Up["Start trước giờ làm việc"]
-    G[Khởi động DB/cache/dependency]
-    G --> H[Chờ health và schema]
-    H --> I[Start ECS hoặc scale nodes]
-    I --> J[Đợi app readiness + smoke test]
-    J --> K[Mở CI/CD và traffic]
+  subgraph Up["Pre-workday startup"]
+    G[Start DB/cache/dependencies]
+    G --> H[Wait for health and schema]
+    H --> I[Start ECS or scale nodes]
+    I --> J[Wait for app readiness + smoke test]
+    J --> K[Open CI/CD and traffic]
   end
 ~~~
 
-Với các dịch vụ **stateful** (RDS, dữ liệu trong ECS), cần đảm bảo backup/snapshot phù hợp RPO, kết nối không còn transaction đang thực thi và không có tác vụ định kỳ chạy sau shutdown. Với OSS và serverless/event processing, không có thao tác stop tương đương; có thể cần tạm dừng producers/consumers hoặc xử lý event backlog vào giờ hoạt động kế tiếp.
+For **stateful** services (RDS, data on ECS), verify backups/snapshots match RPO, no active transactions remain, and no cron jobs fire post-shutdown. OSS and serverless/event pipelines lack a stop switch; you may need to pause producers/consumers or drain event backlogs when business hours resume.
 
-**Cảnh báo về dữ liệu:** nếu producer ngoài giờ vẫn ghi message vào RocketMQ nhưng consumer bị scale về 0, backlog và độ trễ fulfillment tăng. Nếu SLA yêu cầu xử lý trong 15 phút, môi trường đó **không thể** đơn giản tắt consumer suốt 14 giờ. Cần giữ một worker nền, dùng Function Compute/event-driven processing phù hợp hoặc thay yêu cầu SLA qua quyết định kinh doanh.
+**Data warning:** if off-hours producers keep pushing messages into RocketMQ while consumers scale to 0, backlogs and fulfillment latency grow. If SLAs mandate 15-minute processing, you **cannot** simply leave consumers off for 14 hours. Keep a baseline worker, use event-driven Function Compute where suitable, or revise the SLA via business sign-off.
 
-### 7.1. Vì sao cần lịch dạng orchestration thay vì hai đồng hồ độc lập?
+### 7.1. Why Orchestrated Ordering Beats Two Independent Clocks
 
-Nếu “DB stop 18:00” và “application stop 18:20”, application sẽ lỗi database liên tục trong 20 phút, gây alert và retry storm. Ngược lại, nếu “app start 08:40” và “DB start 09:00”, app có thể không ready đúng giờ.
+If "DB stops at 18:00" and "app stops at 18:20," the app throws continuous database errors for 20 minutes, triggering alerts and retry storms. Conversely, if "app starts at 08:40" and "DB starts at 09:00," the app fails morning readiness.
 
-Dùng **runbook nhiều bước có kiểm tra hậu điều kiện**: dừng workload trước dependency, khởi động dependency trước workload, chờ health ở mỗi bước và có timeout/fallback. Nếu thực tế dùng hai scheduled tasks riêng, phải đặt đủ khoảng đệm, theo dõi trạng thái và bảo đảm không bị xung đột vào ngày nghỉ hoặc khi OOS job trễ.
+Use a **multi-step runbook with postcondition checks**: stop workloads before dependencies, start dependencies before workloads, verify health at each step, and include timeouts/fallbacks. If separate scheduled tasks are used, leave generous buffers, monitor states, and handle holiday or OOS job delays safely.
 
-### 7.2. Ngoại lệ hợp lệ
+### 7.2. Valid Exceptions
 
-| Ngoại lệ | Phương án |
+| Exception | Handling |
 |---|---|
-| QA chạy automation qua đêm | Override `keep_alive_until` có owner, lý do, thời hạn. |
-| Demo khách hàng sáng sớm | Prewarm sớm hơn, chạy synthetic check trước demo. |
-| Migration hoặc backup trước ngày nghỉ | Chặn scale-in tới khi job complete và được phê duyệt. |
-| Incident production cần staging để debug | On-call có quyền tạm giữ staging, không phá lịch lâu dài. |
-| Test ở nhiều múi giờ | Lịch theo team/workload, không hardcode 18:00 Việt Nam. |
-| Resource không có backup hoặc dữ liệu không thể dựng lại | Không đặt lịch tắt cho tới khi đạt điều kiện dữ liệu. |
+| QA running overnight automation | Time-bound `keep_alive_until` override with owner, reason, and expiry. |
+| Early-morning customer demo | Prewarm earlier and run synthetic checks ahead of the demo. |
+| Pre-holiday migration or backup | Block scale-in until the job completes and gets signed off. |
+| Production incident needing staging for debugging | On-call holds staging temporarily without breaking long-term schedules. |
+| Multi-timezone testing teams | Schedule per team/workload rather than hardcoding 18:00 Vietnam time. |
+| Unbacked-up or non-rebuildable stateful resources | Exclude from shutdown schedules until data safety prerequisites pass. |
 
-## 8. Bảo mật và guardrails cho tự động hóa tắt/bật
+## 8. Security and Guardrails for Automated Stop/Start
 
-Một lịch dừng máy là **automation có tác động thực**. Nếu policy hoặc tag bị thay nhầm, nó có thể làm ngừng môi trường production, tạo lỗi lan truyền hoặc mất dữ liệu. Vì vậy, cost optimization phải được quản trị như một quy trình change management.
+A shutdown schedule is **mutation automation with blast radius**. A bad policy or mistyped tag can halt production, trigger cascading failures, or cause data loss. Manage cost automation under formal change management.
 
-### 8.1. Tagging và tiêu chí chọn tài nguyên
+### 8.1. Tagging and Resource Selection Criteria
 
-Ví dụ chuẩn tag của tổ chức:
+Example organizational tag standard:
 
 ~~~yaml
-# CHÍNH SÁCH THIẾT KẾ; không phải file cấu hình OOS/ESS hợp lệ.
+# DESIGN POLICY ONLY; not a valid OOS/ESS configuration file.
 resource_classification:
   required_tags:
     environment: [dev, test, staging, production]
@@ -424,75 +424,75 @@ resource_classification:
     - "resource is in active incident / maintenance"
 ~~~
 
-Đây chỉ là **ý tưởng chính sách**, không phải YAML mà cloud console tự thực thi. Cần triển khai bộ kiểm tra riêng, IAM permissions và test trên account lab. Tag `environment=dev` **một mình không đủ** để cho phép dừng máy; nên dùng **explicit opt-in** `auto_schedule=true`, resource allowlist hoặc policy được chủ sở hữu duyệt.
+This is only a **policy concept**, not YAML natively executed by cloud consoles. Enforce it via custom checks, IAM restrictions, and lab testing. Tag `environment=dev` **alone is insufficient** to permit stopping; require **explicit opt-in** (`auto_schedule=true`), allowlists, or owner-approved policies.
 
-Những vấn đề cần kiểm soát:
+Controls to enforce:
 
-- **Tag spoofing:** một principal có quyền sửa tag không được tự đưa instance quan trọng vào phạm vi OOS scheduler mà không qua approval.
-- **Chuyển môi trường:** nếu một ECS từ `dev` được dùng tạm cho sự cố production, scheduler phải biết trạng thái bảo vệ mới trước giờ tắt.
-- **Tài nguyên mới:** auto-created ECS hoặc ACK nodes có thể chưa mang tag đúng; dùng tagging ở nguồn IaC/scaling template và phát hiện drift.
-- **Không có owner:** nên mặc định **không tự động tắt** cho tới khi phân loại, thay vì tự suy đoán “chắc là máy bỏ quên”.
-- **Override TTL:** ngoại lệ ngoài giờ phải tự hết hạn và lưu lý do/người cấp, tránh môi trường bị giữ chạy vô thời hạn.
+- **Tag spoofing:** principals able to edit tags must not pull critical instances into OOS scheduler scope without approval.
+- **Environment promotion:** if a `dev` ECS is temporarily pressed into a production incident, the scheduler must recognize its protected status before stop time.
+- **New resources:** auto-created ECS or ACK nodes may lack proper tags; enforce tagging in IaC/launch templates and detect drift.
+- **Ownerless resources:** default to **do not auto-stop** until classified, rather than guessing "must be forgotten."
+- **Override TTL:** off-hours exceptions must auto-expire and log reason/approver so environments do not stay running indefinitely.
 
-### 8.2. RAM least privilege và audit
+### 8.2. RAM Least Privilege and Auditing
 
-Tách role theo nhiệm vụ:
+Separate roles by duty:
 
-| Role | Quyền cần xem xét | Không nên có |
+| Role | Permissions to Consider | Should Not Have |
 |---|---|---|
-| `schedule-admin` | Tạo/sửa/bật/tắt OOS hoặc ESS scheduled tasks cho tài nguyên được duyệt. | Quyền quản trị toàn tài khoản không liên quan. |
-| `schedule-execution-role` | Start/Stop ECS mục tiêu hoặc chỉnh nhóm ESS theo đúng action/resource được hỗ trợ. | `AdministratorAccess` hoặc quyền xóa RDS/OSS tùy tiện. |
-| `schedule-auditor` | Xem task, execution history, scaling activities và billing. | Quyền stop/scale hoặc sửa IAM. |
-| `emergency-override` | Giữ môi trường chạy có thời hạn theo quy trình on-call. | Quyền vĩnh viễn, không có audit hoặc cấp cho CI runner mặc định. |
+| `schedule-admin` | Create/edit/enable/disable OOS or ESS scheduled tasks for approved targets. | Broad unrelated account-admin rights. |
+| `schedule-execution-role` | Start/Stop target ECS or adjust ESS groups per exact supported actions/resources. | `AdministratorAccess` or arbitrary RDS/OSS deletion rights. |
+| `schedule-auditor` | Read tasks, execution history, scaling activities, and billing. | Stop/scale or IAM modification permissions. |
+| `emergency-override` | Keep environments running temporarily per on-call procedure. | Permanent unaudited rights or default grants to CI runners. |
 
-- Dùng **RAM roles/STS** và service-linked roles theo cơ chế được OOS/ESS hỗ trợ, không nhúng AccessKey Secret vào CronJob hoặc shell script.
-- Giới hạn quyền **theo account, region, resource IDs/tags và API action khi khả dụng**; từng dịch vụ/action có thể có giới hạn hỗ trợ resource-level permissions.
-- Tách tài khoản production và dev/test bằng Resource Directory khi thích hợp, tối thiểu xác định ranh giới quyền tắt/bật.
-- Bật **ActionTrail** và log OOS/ESS để thấy ai sửa lịch, ai chạy task, resource nào bị dừng/start, lỗi và request IDs.
-- Đặt cảnh báo cho `StopInstance` hoặc thay scaling group **ngoài khung giờ được duyệt**, đồng thời cảnh báo khi có người xóa/suspend scheduled task mà không có change request.
+- Use **RAM roles/STS** and service-linked roles supported by OOS/ESS; never hardcode AccessKey Secrets in CronJobs or shell scripts.
+- Scope permissions **by account, region, resource IDs/tags, and API action where supported**; check individual service/action resource-level permission support.
+- Separate production and dev/test accounts via Resource Directory where appropriate, ensuring clear start/stop boundaries.
+- Enable **ActionTrail** and OOS/ESS logs to see who edited schedules, ran tasks, started/stopped which resources, errors, and request IDs.
+- Alert on `StopInstance` or scaling-group edits **outside approved windows**, and whenever someone deletes or suspends a scheduled task without a change request.
 
-**Quy tắc phê duyệt:** scale-down lớn, OOS stop hàng loạt, xóa ECS hoặc giảm RDS/ACK đều phải có cơ chế rollback và owner, nhất là trong môi trường staging dùng để chứng thực release.
+**Approval rule:** major scale-downs, bulk OOS stops, ECS releases, or RDS/ACK reductions require rollback plans and owners, especially in staging environments gating releases.
 
-### 8.3. Logic kiểm tra trước hành động
+### 8.3. Pre-Action Decision Logic
 
 ~~~mermaid
 flowchart TD
-  A[Lịch kích hoạt] --> B[Đọc account, region, tags, owner, active jobs]
-  B --> C{Tài nguyên thuộc scope được duyệt?}
-  C -->|Không| D[Skip + cảnh báo phân loại]
-  C -->|Có| E{Incident, override hoặc test đang chạy?}
-  E -->|Có| F[Giữ hoạt động, log reason + TTL]
-  E -->|Không| G{Có dữ liệu stateful hoặc resource được managed bởi controller khác?}
-  G -->|Có| H[Chuyển sang runbook/controller đúng loại]
-  G -->|Không| I[Drain + stop/scale theo API đúng]
-  H --> J[Kiểm tra hậu điều kiện]
+  A[Schedule triggers] --> B[Read account, region, tags, owner, active jobs]
+  B --> C{Resource in approved scope?}
+  C -->|No| D[Skip + alert for classification]
+  C -->|Yes| E{Incident, override, or active test running?}
+  E -->|Yes| F[Keep running, log reason + TTL]
+  E -->|No| G{Stateful data or managed by another controller?}
+  G -->|Yes| H[Route to proper runbook/controller]
+  G -->|No| I[Drain + stop/scale via proper API]
+  H --> J[Verify postconditions]
   I --> J
-  J --> K{Trạng thái và chi phí phù hợp?}
-  K -->|Có| L[Ghi nhận kết quả + metric]
-  K -->|Không| M[Escalate / rollback an toàn]
+  J --> K{State and cost aligned?}
+  K -->|Yes| L[Record outcome + metrics]
+  K -->|No| M[Escalate / safe rollback]
 ~~~
 
-Trong thiết kế thực tế, nguồn `active_jobs` không nên chỉ dựa trên một flag dễ bị race condition. Cần có lease hoặc trạng thái job đáng tin, thời gian grace period và cơ chế chặn job mới trước khi drain. Nếu chỉ “kiểm tra chưa có job” rồi dừng ngay, một job có thể bắt đầu giữa hai bước. Khi có đồng thời nhiều schedulers, sử dụng lock hoặc cơ chế orchestration thống nhất.
+In production designs, `active_jobs` should not rely on a single race-prone flag. Use reliable job leases or states, grace periods, and intake locks before draining. Checking "no job right now" and stopping immediately invites race conditions where a job starts mid-step. When multiple schedulers exist, use locks or unified orchestration.
 
-## 9. Tính toán mức tiết kiệm: compute-hours chưa phải hóa đơn
+## 9. Calculating Savings: Compute-Hours Are Not the Whole Bill
 
-### 9.1. Mô hình chi phí cơ bản
+### 9.1. Basic Cost Model
 
-Xét một nhóm `dev` gồm **3 ECS pay-as-you-go** cùng cấu hình. Để đơn giản, giả định mức phí compute **0,25 USD/instance-giờ** và tổng phí cloud disks còn tồn tại là **0,03 USD/instance-giờ**. Hai đơn giá **chỉ dùng cho bài toán giả lập**, **không phải bảng giá Alibaba Cloud**.
+Consider a `dev` group of **3 identical pay-as-you-go ECS instances**. For simplicity, assume compute costs **USD 0.25/instance-hour** and retained cloud disks cost **USD 0.03/instance-hour**. Both unit rates are **strictly for this synthetic exercise**, **not Alibaba Cloud pricing**.
 
-Có 168 giờ trong một tuần. Nếu các máy chạy 24/7:
-
-\[
-H_{\mathrm{baseline}} = 3 \times 168 = 504\ \text{instance-hours/tuần}
-\]
-
-Giả sử chính sách cần 10 giờ/ngày (đã gồm warm-up + drain) trong 5 ngày làm việc:
+There are 168 hours in a week. Running 24/7:
 
 \[
-H_{\mathrm{scheduled}} = 3 \times 10 \times 5 = 150\ \text{instance-hours/tuần}
+H_{\mathrm{baseline}} = 3 \times 168 = 504\ \text{instance-hours/week}
 \]
 
-Số instance-hours tránh được:
+Suppose policy requires 10 hours/day (including warm-up + drain) across 5 workdays:
+
+\[
+H_{\mathrm{scheduled}} = 3 \times 10 \times 5 = 150\ \text{instance-hours/week}
+\]
+
+Instance-hours avoided:
 
 \[
 H_{\mathrm{saved}} = 504 - 150 = 354
@@ -500,35 +500,35 @@ H_{\mathrm{saved}} = 504 - 150 = 354
 
 \[
 \text{Compute Saving Rate} = \frac{354}{504}\times100\%
-\approx 70{,}24\%
+\approx 70.24\%
 \]
 
-Tiền compute trong ví dụ:
+Compute charges in the example:
 
-- **Trước lịch:** \(504 \times 0{,}25 = 126{,}00\) USD/tuần.
-- **Sau lịch:** \(150 \times 0{,}25 = 37{,}50\) USD/tuần.
-- **Tiết kiệm compute giả định:** **88,50 USD/tuần**.
+- **Before schedule:** \(504 \times 0.25 = 126.00\) USD/week.
+- **After schedule:** \(150 \times 0.25 = 37.50\) USD/week.
+- **Hypothetical compute savings:** **USD 88.50/week**.
 
-Nếu cloud disks vẫn được giữ trong cả tuần ở mức giả định 0,03 USD/instance-giờ:
+If cloud disks remain retained all week at the hypothetical USD 0.03/instance-hour:
 
 \[
-C_{\mathrm{disk}} = 3 \times 168 \times 0{,}03 = 15{,}12\ \mathrm{USD/tuần}
+C_{\mathrm{disk}} = 3 \times 168 \times 0.03 = 15.12\ \mathrm{USD/week}
 \]
 
-| Khoản | Chạy 24/7 | Có lịch |
+| Item | 24/7 Run | Scheduled |
 |---|---:|---:|
-| Compute | 126,00 USD | 37,50 USD |
-| Cloud disks vẫn được giữ | 15,12 USD | 15,12 USD |
-| **Tổng hai khoản giả định** | **141,12 USD** | **52,62 USD** |
-| **Chênh lệch** | | **88,50 USD (~62,7%)** |
+| Compute | USD 126.00 | USD 37.50 |
+| Retained cloud disks | USD 15.12 | USD 15.12 |
+| **Sum of two hypothetical items** | **USD 141.12** | **USD 52.62** |
+| **Difference** | | **USD 88.50 (~62.7%)** |
 
-Ví dụ này chưa bao gồm ALB, EIP, snapshots, NAT, OSS, RDS, SLS, backup, data transfer, bản quyền, thuế, discounts và các khoản commitment. **Không được báo cáo “giảm 70,24% tổng hóa đơn”** dựa trên tiết kiệm compute 70,24%.
+This example excludes ALB, EIP, snapshots, NAT, OSS, RDS, SLS, backups, data transfer, licenses, taxes, discounts, and commitments. **Never claim "70.24% total bill reduction"** from a 70.24% compute saving alone.
 
-Đối với OOS dừng ECS Economical Mode, giả sử cấu hình và tiêu chí đủ điều kiện, **compute billing** có thể giảm theo giờ dừng nhưng **disks/EIP** tiếp tục có phí. Nếu là Standard Mode hoặc subscription, con số tiết kiệm compute ở trên **không áp dụng**. Với ESS scale-in/release, storage có thể cũng thay đổi chi phí nhưng phải xem lifecycle và bảo toàn dữ liệu, không được so sánh như các instance giữ disk vĩnh viễn.
+For OOS stopping ECS in Economical Mode, assuming eligibility and config hold, **compute billing** can drop for stopped hours while **disks/EIPs** keep billing. For Standard Mode or subscriptions, the compute savings above **do not apply**. For ESS scale-in/release, storage may also drop, yet lifecycle and data preservation rules apply—do not compare them identically to instances keeping permanent disks.
 
-### 9.2. Sửa công thức theo chi phí thực tế
+### 9.2. Adjusting the Formula for Actual Bills
 
-Khi có billing data, xét:
+With real billing data, evaluate:
 
 \[
 C_{\mathrm{before}} =
@@ -544,117 +544,117 @@ C_{\mathrm{after}} -
 C_{\mathrm{extra\ automation/restore}}
 \]
 
-Trong đó khoản `extra automation/restore` có thể gồm chi phí OOS task, snapshot, extra logs, network/data transfer, các tài nguyên prewarm/restore, và chi phí nhân sự kiểm tra. Không tự mặc định OOS task có mức phí cố định: đối chiếu biểu phí loại tính năng và account/region đang dùng.
+Where `extra automation/restore` can include OOS task charges, snapshots, extra logs, network/data transfer, prewarm/restore resources, and engineering verification time. Never assume OOS tasks carry a fixed universal price: check feature pricing for your account/region.
 
-**Tránh hai phép so sánh sai:**
+**Avoid two flawed comparisons:**
 
-1. So tuần ít traffic có lịch với tuần cao điểm không lịch, rồi gán toàn bộ chênh lệch cho scheduler. Nên so cùng loại tuần/traffic và baseline điều chỉnh theo seasonality.
-2. Chỉ xem số ECS `Stopped` trong console mà không xem **billing item/savings actual**; Standard Mode vẫn có thể tính compute.
+1. Comparing a low-traffic scheduled week to a peak-traffic unscheduled week and crediting the entire delta to the scheduler. Compare equivalent traffic/weeks and adjust baselines for seasonality.
+2. Looking only at ECS `Stopped` counts in the console without checking **actual billing items/savings**; Standard Mode can keep charging compute.
 
-### 9.3. KPI đề xuất
+### 9.3. Recommended KPIs
 
-| Chỉ số | Mục đích | Cách kiểm tra |
+| Metric | Purpose | How to Verify |
 |---|---|---|
-| `scheduled_resource_hours` | Số giờ thực sự cần tài nguyên. | Từ lịch đã duyệt và workload activity. |
-| `actual_running_instance_hours` | Compute-hours thực tế. | Resource state history + billing usage; tính theo loại instance. |
-| `overnight_running_hours` | Giờ tài nguyên chạy ngoài thời gian cho phép. | Alert theo tag/account/region và OOS/ESS execution history. |
-| `scheduled_task_success_rate` | Tác vụ start/stop có thực thi không. | OOS execution status hoặc ESS scaling activities. |
-| `economical_mode_coverage` | Bao nhiêu ECS dừng đúng mode. | DescribeInstances/console và hóa đơn. |
-| `morning_readiness_slo` | Môi trường Ready đúng giờ hay không. | Synthetic API/ACK readiness/ALB health trước 09:00. |
-| `auto_scaling_relaunches` | Scale-to-zero có bị controller bật lại không. | ESS events, instance count ngoài giờ. |
-| `cost_per_environment` | Mức chi phí dev/test/prod theo ownership. | Expenses and Costs + cost center tags. |
-| `cost_per_test_run` | Chi phí cho một lần CI/integration/performance test. | Billing, runner duration, số resources và job ID. |
-| `manual_override_hours` | Giờ môi trường giữ chạy theo ngoại lệ. | Override records có TTL và owner. |
+| `scheduled_resource_hours` | Hours resources are genuinely needed. | From approved schedules and workload activity. |
+| `actual_running_instance_hours` | Actual compute-hours consumed. | Resource state history + billing usage, by instance type. |
+| `overnight_running_hours` | Hours running outside permitted windows. | Alerts by tag/account/region and OOS/ESS history. |
+| `scheduled_task_success_rate` | Whether start/stop tasks executed cleanly. | OOS execution status or ESS scaling activities. |
+| `economical_mode_coverage` | Share of stopped ECS using the right mode. | `DescribeInstances`/console and invoices. |
+| `morning_readiness_slo` | Whether environments reach Ready on time. | Synthetic API/ACK readiness/ALB health before 09:00. |
+| `auto_scaling_relaunches` | Whether controllers relaunched scale-to-zero instances. | ESS events, off-hours instance counts. |
+| `cost_per_environment` | Spend across dev/test/prod by owner. | Expenses and Costs + cost center tags. |
+| `cost_per_test_run` | Cost per CI/integration/performance run. | Billing, runner duration, resource count, job ID. |
+| `manual_override_hours` | Hours kept running via exceptions. | Override records with TTL and owner. |
 
-Các tên metric là **schema đo lường đề xuất**, không phải metric sẵn có trong mọi sản phẩm. Dùng một dashboard thể hiện **trước/sau** theo giờ địa phương: desired vs actual instances, scale activity, state/mode của ECS, OOS job status, ALB health và chi phí có độ trễ.
+These metric names are a **proposed measurement schema**, not built-in metrics across every product. Build a **before/after** dashboard in local time tracking desired vs. actual instances, scaling activities, ECS state/mode, OOS job status, ALB health, and delayed billing spend.
 
-## 10. Quan sát và cảnh báo khi scheduler không đạt mục tiêu
+## 10. Observability and Alerting When Schedulers Miss Targets
 
-Một giải pháp cost-aware cần hai loại alert đối xứng:
+A cost-aware design needs two symmetrical alert pairs:
 
-- **Availability alert:** môi trường chưa khởi động hoặc chưa Ready **trước giờ cần phục vụ**.
-- **Waste alert:** môi trường vẫn hoạt động **ngoài giờ** mà không có ngoại lệ hợp lệ.
+- **Availability alert:** environment failed to start or reach Ready **before business hours**.
+- **Waste alert:** environment stayed active **off-hours** without a valid exception.
 
-| Cảnh báo | Dấu hiệu | Hành động |
+| Alert | Symptom | Action |
 |---|---|---|
-| Sáng không khởi động được | Scheduled task failed, ECS `Stopped`, ACK nodes không `Ready`. | Kiểm tra task history, quota, inventory, OOS/ESS role và dependent services. |
-| APP chưa sẵn sàng sau start | ECS `Running` nhưng ALB unhealthy, synthetic fail. | Xem startup logs, systemd, container, RDS/Redis/secret/DNS. |
-| Không scale-down cuối ngày | Expected/actual còn cao, OOS failed hoặc workload đang bận. | Xác minh override/job; giảm an toàn, không tắt ép nếu có giao dịch. |
-| Controller tạo instance lại ngoài giờ | ESS scaling activities sau scheduled scale-in. | Kiểm tra metric/event-triggered tasks, Min/Max/Expected và ACK/HPA/GitOps. |
-| Dừng không tiết kiệm compute | ECS `Stopped` nhưng bill compute không giảm. | Kiểm tra Standard vs Economical Mode, subscription và billing latency. |
-| RAM/OOS mất quyền | AccessDenied, không execute được task. | Kiểm tra role/trust/policy, credential và ActionTrail; không cấp Admin rộng. |
-| Dừng máy có dữ liệu mất | Job hoặc application data bị thiếu sau scale-in. | Kích hoạt backup/restore runbook và incident review; không scale tiếp. |
-| Cost không giảm so với dự báo | ALB/EIP/NAT/RDS/SLS/storage còn phí; resources mới. | Phân tích bill theo dịch vụ/region/tag, update mô hình. |
+| Morning startup failed | Scheduled task failed, ECS `Stopped`, ACK nodes not `Ready`. | Inspect task history, quotas, stock, OOS/ESS roles, and dependencies. |
+| App not ready post-start | ECS `Running` yet ALB unhealthy, synthetics fail. | Check startup logs, systemd, containers, RDS/Redis/secrets/DNS. |
+| Failed evening scale-down | Expected/actual stays high, OOS failed, or workload busy. | Check overrides/jobs; scale down safely without killing active transactions. |
+| Controller relaunches instances off-hours | ESS scaling activities after scheduled scale-in. | Inspect metric/event tasks, Min/Max/Expected, and ACK/HPA/GitOps. |
+| Stopped yet compute bill didn't drop | ECS `Stopped` yet compute charges persist. | Check Standard vs. Economical Mode, subscriptions, and billing latency. |
+| RAM/OOS lost permissions | `AccessDenied`, tasks fail to run. | Check role/trust/policy, credentials, and ActionTrail; avoid broad Admin grants. |
+| Data lost on instance stop | Jobs or app data missing post-scale-in. | Trigger backup/restore runbook and incident review; halt further scaling. |
+| Cost didn't meet forecast | ALB/EIP/NAT/RDS/SLS/storage still billing; new resources created. | Analyze bill by service/region/tag; update cost model. |
 
-CloudMonitor, ARMS, SLS và **Expenses and Costs** có thể bổ sung nhau. Khi ECS đã chủ đích stopped, thiếu metric CPU không nhất thiết là outage; rule phải nhận biết **đúng thời gian được phép dừng**. Ngược lại, mất metric ở một ECS đáng lẽ phải chạy lúc 09:00 là tín hiệu cần điều tra.
+CloudMonitor, ARMS, SLS, and **Expenses and Costs** complement each other. When ECS is intentionally stopped, missing CPU metrics is not an outage; alerting rules must recognize **scheduled shutdown windows**. Conversely, missing metrics on an ECS scheduled to run at 09:00 requires immediate investigation.
 
-### 10.1. Phân biệt trạng thái task và trạng thái nghiệp vụ
+### 10.1. Separating Task Status from Business Readiness
 
-Một OOS execution báo `Success` có thể chỉ chứng minh API StopInstance/StartInstance được gọi đúng, không bảo đảm:
+An OOS execution reporting `Success` only confirms `StopInstance`/`StartInstance` APIs succeeded—it does not guarantee:
 
-- ECS đã đạt `Stopped` **đúng stop mode**.
-- RDS hoặc dependency đã hoàn tất startup.
-- Spring Boot đã hoàn thành migration/config và readiness.
-- ALB health và synthetic API đã tốt.
-- Chi phí theo hóa đơn đã giảm đúng như mô hình.
+- ECS reached `Stopped` in the **intended stop mode**.
+- RDS or dependencies finished starting up.
+- Spring Boot completed migrations/configs and readiness probes.
+- ALB health and synthetic APIs pass.
+- Billed spend dropped as modeled.
 
-Vì vậy cần **postcondition checks** sau automation: thực thể trạng thái đích, readiness/synthetic và cost trend. Nếu một postcondition thất bại, không đánh dấu lịch hoàn thành hoàn toàn và cần có owner xử lý.
+Add **postcondition checks** after automation: target entity state, readiness/synthetic probes, and cost trends. If any postcondition fails, do not mark the schedule fully healthy and route to an owner.
 
-### 10.2. Chi phí tăng do startup storm
+### 10.2. Startup Storm Overhead
 
-Một môi trường có 30 ECS và hàng trăm pod đều khởi động đúng 08:40 có thể gây:
+Booting 30 ECS instances and hundreds of pods simultaneously at 08:40 can trigger:
 
-- ECS API throttling hoặc thiếu inventory trong AZ.
-- Docker image pull burst làm network/registry quá tải.
-- Spring Boot/JVM warm-up và connection pools dồn vào RDS.
-- Startup scripts chạy migration/test cùng lúc.
-- ALB backend health trễ, gây 502/503 khi người dùng vừa vào.
+- ECS API throttling or AZ stock exhaustion.
+- Docker image pull bursts saturating network/registries.
+- Spring Boot/JVM warm-ups and connection pools slamming RDS.
+- Startup scripts running migrations/tests concurrently.
+- ALB health lag causing 502/503s as users log in.
 
-**Biện pháp:** giới hạn OOS task concurrency, prewarm theo batch, jitter cho startup, connection pool limits và autoscaling quota; chờ health trước khi mở traffic. Cần cân đối thêm 10–20 phút prewarm với chi phí tiết kiệm và độ tin cậy thực tế.
+**Mitigations:** cap OOS task concurrency, prewarm in batches, jitter startups, bound connection pools and autoscaling quotas, and gate traffic on health checks. Balance an extra 10–20 minutes of prewarm cost against operational reliability.
 
-## 11. Runbook khi lịch tắt/bật gây sự cố
+## 11. Incident Runbooks for Schedule Failures
 
-### 11.1. Sáng thứ Hai: môi trường dev không lên đúng giờ
+### 11.1. Monday Morning: Dev Environment Not Up on Time
 
-**Trigger:** đã qua thời điểm readiness đã cam kết nhưng synthetic API fail, ECS không đủ số lượng hoặc ACK pods Pending. **Owner:** platform/on-call và service owner.
+**Trigger:** past committed readiness time, synthetic APIs fail, ECS count short, or ACK pods Pending. **Owners:** platform/on-call and service owner.
 
-1. **Xác định scope:** account, region, scaling group, OOS execution ID, scheduled task, override flag và số instance mong đợi.
-2. **Kiểm tra lịch:** recurrence/UTC/timezone, ngày nghỉ, ngày đầu tiên thực thi, task enabled/disabled, execution history và lỗi IAM.
-3. **Kiểm tra capacity:** group Min/Max/Expected, scaling activities, ECS inventory/quota, instance type, vSwitch/AZ, SG, EIP và launch template.
-4. **Kiểm tra dependencies:** RDS/Redis chưa Ready? Node ACK Ready nhưng pod CrashLoopBackOff? Secrets, image registry, ALB health hoặc DNS lỗi?
-5. **Phục hồi:** nếu thiếu capacity do OOS Economical Mode, xem khả năng start lại; nếu inventory không có, dùng phương án instance type/zone được duyệt. Nếu scheduled group không đạt target, điều chỉnh qua **controller ESS**, không tạo instance rời ngoài state một cách tùy tiện.
-6. **Đánh giá tác động:** nếu môi trường đang chặn release quan trọng, escalate và ghi mốc downtime, không che alert “startup failed”.
-7. **Xác minh:** đủ ECS/ACK replicas, service health tốt, synthetic API và một bài test nghiệp vụ an toàn thành công; ghi actual readiness time.
+1. **Identify scope:** account, region, scaling group, OOS execution ID, scheduled task, override flag, and expected count.
+2. **Check schedule:** recurrence/UTC/timezone, holidays, first execution date, enabled/disabled state, execution history, and IAM errors.
+3. **Check capacity:** group Min/Max/Expected, scaling activities, ECS stock/quotas, instance types, vSwitch/AZ, SGs, EIPs, and launch template.
+4. **Check dependencies:** RDS/Redis not Ready? ACK nodes Ready while pods `CrashLoopBackOff`? Secrets, registry, ALB health, or DNS broken?
+5. **Recover:** if OOS Economical Mode hits stockout, retry or switch to pre-approved alternate instance type/zone. If a scheduled group misses target, adjust via the **ESS controller**, not by creating rogue un-tracked instances.
+6. **Assess impact:** if blocking a critical release, escalate and log downtime without masking the "startup failed" alert.
+7. **Verify:** full ECS/ACK replicas Ready, healthy services, passing synthetic API and safe business test; log actual readiness timestamp.
 
-**Không nên:** liên tục `StartInstance` khi gặp `OperationDenied.NoStock`, force restart RDS chưa rõ trạng thái hoặc tạo ECS mới bằng tài khoản cá nhân rồi bỏ quên chi phí.
+**Avoid:** spamming `StartInstance` on `OperationDenied.NoStock`, force-rebooting RDS in unknown states, or spinning up personal-account VMs and forgetting their bills.
 
-### 11.2. Sau giờ làm: ECS vẫn chạy dù scheduler đã thực hiện
+### 11.2. After Hours: ECS Still Running Despite Schedule
 
-**Trigger:** cảnh báo `overnight_running_hours` tăng, hóa đơn không giảm hoặc task báo `Success` nhưng ECS vẫn `Running`.
+**Trigger:** rising `overnight_running_hours`, bills not dropping, or task says `Success` while ECS remains `Running`.
 
-1. Đối chiếu đúng account/region/tag và instance ownership; có thể instance mới không khớp bộ lọc task.
-2. Xem **ESS actual vs expected/min**, metric-based scaling rule và lịch có chạy trùng không; xác định liệu HPA/ACK có tạo workload mới.
-3. Với ECS độc lập, xem OOS execution history, chế độ dừng, return error và instance system event; task timeout không chứng minh lệnh stop đã thất bại.
-4. Nếu môi trường đang có test/CI job hoặc override hợp lệ, ghi nhận **reason** và thời hạn. Không ép tắt vì thấy CPU thấp.
-5. Nếu thực sự không có tác vụ, chọn thao tác giảm capacity qua đúng controller, có drain và verification.
-6. Đối chiếu billing theo giờ/dịch vụ vào ngày sau vì hóa đơn có thể có độ trễ; không suy diễn từ snapshot console.
+1. Check exact account/region/tags and instance ownership; new instances may miss task filters.
+2. Inspect **ESS actual vs. expected/min**, metric scaling rules, and overlapping schedules; check if HPA/ACK created new workloads.
+3. For standalone ECS, check OOS execution history, stop mode, returned errors, and instance system events; a task timeout doesn't prove stop failed.
+4. If valid CI/test jobs or overrides are active, log the **reason** and expiration. Never kill active work solely because CPU looks low.
+5. If truly idle, shrink capacity via the owning controller with drain and verification.
+6. Reconcile hourly/service bills the next day due to billing lag; do not conclude solely from a console snapshot.
 
-### 11.3. Scheduled scale-in làm mất dữ liệu hoặc ngắt giao dịch
+### 11.3. Scheduled Scale-In Caused Data Loss or Dropped Transactions
 
-Đây là **incident về độ tin cậy**, không phải chỉ là lỗi tối ưu chi phí.
+This is a **reliability incident**, not merely a cost-optimization glitch.
 
-1. Dừng ngay automation giảm capacity đối với những resource tương tự, xác định nguồn dữ liệu đã bị ảnh hưởng.
-2. Bảo toàn log và bằng chứng: ESS scaling activities, resource IDs, job trace, OOS execution, CI/CD, retention/backup.
-3. Kiểm tra backups/snapshots/OSS/RDS và khả năng restore, không chạy tiếp task có thể xóa instance/stateful disks.
-4. Phối hợp application owner/DBA/IC chọn recovery point, rollback hoặc bù giao dịch. Không cố khôi phục bằng cách tạo lại instance trùng tên và giả định dữ liệu cũ còn đó.
-5. Chỉ bật lại schedule sau khi có test chứng minh app state đã externalize, drain hoàn tất và scale-in không làm hỏng dữ liệu.
+1. Immediately halt capacity-reduction automation on similar resources and identify affected data sources.
+2. Preserve logs and evidence: ESS scaling activities, resource IDs, job traces, OOS executions, CI/CD runs, retention/backups.
+3. Check backups/snapshots/OSS/RDS and restore points; do not run tasks that could delete remaining disks/instances.
+4. Work with app owners/DBAs/IC to choose recovery points, rollbacks, or compensating transactions. Never assume recreating an instance with the same name restores lost local data.
+5. Re-enable schedules only after testing proves state is externalized, draining finishes cleanly, and scale-in preserves data.
 
-### 11.4. Tạm giữ môi trường cho sự cố hoặc demo
+### 11.4. Holding an Environment Temporarily for Incidents or Demos
 
-Cần **override theo thời gian**:
+Use **time-bound overrides**:
 
 ~~~yaml
-# Mẫu record quản trị, không phải cú pháp thực thi trực tiếp của OOS.
+# Governance record template, not directly executable OOS syntax.
 environment: staging
 resource_owner: platform-team
 override:
@@ -668,21 +668,21 @@ override:
   notify_on_expiry: true
 ~~~
 
-Trước khi hết TTL, hệ thống cần thông báo owner; sau TTL, quay lại **desired schedule** nếu không còn công việc, nhưng vẫn chạy preflight/drain. Đừng tự động xóa hoặc tắt ngay một ứng dụng còn active transaction chỉ vì thời hạn override vừa hết.
+Notify owners before TTL expires; upon expiration, revert to the **desired schedule** if idle, still executing preflight/drain checks. Never abruptly kill an active transaction just because the override clock ticked past expiry.
 
-## 12. Thiết kế theo IaC: lịch là một phần của desired state
+## 12. IaC Design: Schedules as Part of Desired State
 
-Không nên lập lịch OOS trên console rồi để IaC không biết gì, hoặc cấu hình scheduler bằng cron riêng mà ESS vẫn có scheduled tasks khác. Một thiết kế có thể kiểm toán gồm:
+Do not click OOS schedules into the console behind IaC's back, or manage custom cron jobs alongside separate ESS scheduled tasks. An auditable design includes:
 
-- **Source of truth:** cấu hình cho mỗi environment (owner, time zone, working days, baseline, peak max, exclusions, budget).
-- **Controller ownership:** ESS scheduled task cho scaling group; OOS scheduled start/stop cho standalone ECS; ACK node/workload controllers cho Kubernetes.
-- **Plan/approval:** mọi thay đổi Min/Max, OOS target filter, stop mode hoặc recurring schedule phải có review và kiểm thử.
-- **Drift detection:** so sánh cấu hình lịch hiện hành với IaC, phát hiện người sửa ngoài quy trình.
-- **Reconciliation:** khi task bị chạy lại hoặc CI job retry, không tạo lịch trùng; cập nhật đúng scheduled task theo ID.
-- **State/history:** lưu schedule ID, task execution, resource IDs, tag filters, version, người phê duyệt, kết quả hậu kiểm.
-- **Cost verification:** thời gian/số lượng ECS thực tế, instance families, billing details, leftover services và cost center.
+- **Source of truth:** environment configs (owner, timezone, workdays, baseline, peak max, exclusions, budget).
+- **Controller ownership:** ESS scheduled tasks for scaling groups; OOS scheduled start/stop for standalone ECS; ACK node/workload controllers for Kubernetes.
+- **Plan/approval:** changes to Min/Max, OOS target filters, stop modes, or recurring schedules require review and testing.
+- **Drift detection:** diff live schedules against IaC to catch out-of-band console edits.
+- **Reconciliation:** CI retries update existing scheduled tasks by ID rather than creating duplicates.
+- **State/history:** record schedule IDs, task runs, resource IDs, tag filters, versions, approvers, and post-check outcomes.
+- **Cost verification:** track actual ECS runtime/counts, instance families, billing details, leftover services, and cost centers.
 
-Ví dụ **hợp đồng cấu hình logic** mà một pipeline hoặc policy service có thể đọc để tạo tài nguyên qua SDK/ROS/Terraform phù hợp:
+Example **logical configuration contract** that a pipeline or policy service could translate into SDK/ROS/Terraform resources:
 
 ~~~yaml
 apiVersion: finops.platform.example/v1
@@ -724,123 +724,123 @@ spec:
     requireMorningSmokeTest: true
 ~~~
 
-**Không triển khai nguyên YAML trên như manifest Kubernetes, Terraform resource hay OOS template**: đây là **schema thiết kế nội bộ**, chưa có controller nào tự thực thi. Trong production phải chuyển thành các API/DSL tương ứng, có type/validation và xử lý timezone/cron theo đúng dịch vụ.
+**Never deploy this raw YAML as a Kubernetes manifest, Terraform resource, or OOS template**: it is an **internal design schema** with no built-in controller. Production implementations must translate it to service-specific APIs/DSLs with strong typing, validation, and proper timezone/cron conversion.
 
-### 12.1. Tại sao cần preflight khi apply?
+### 12.1. Why Preflight Checks Are Needed Before Apply
 
-Một kế hoạch cần từ chối cấu hình:
+A plan should reject configurations that:
 
-- Có `environment=production` nhưng `offHours.expected=0` mà chưa được exception/hồ sơ SLO phê duyệt.
-- Có mục tiêu OOS trỏ vào ECS thuộc ESS group hoặc ACK node pool.
-- Yêu cầu Economical Mode cho subscription hoặc instance family không đủ điều kiện.
-- Có `min > expected`, `expected > max` hoặc min/max không được API nhóm hiện tại hỗ trợ.
-- Lịch tắt bắt đầu trước khi CI/CD/test job kết thúc hoặc trước khi job có khả năng checkpoint.
-- Có IAM role thiếu quyền, stop mode không xác định, target selection quá rộng hoặc thay nhiều regions ngoài scope.
-- Thiếu budget cap, owner, rollback path, recovery test hoặc cảnh báo morning readiness.
+- Target `environment=production` with `offHours.expected=0` lacking an approved exception/SLO record.
+- Point OOS directly at ECS instances belonging to an ESS group or ACK node pool.
+- Request Economical Mode for subscriptions or ineligible instance families.
+- Have `min > expected`, `expected > max`, or min/max unsupported by the group API.
+- Schedule shutdown before CI/CD/tests end or before jobs can checkpoint.
+- Reference under-privileged IAM roles, undefined stop modes, overly broad target selectors, or out-of-scope regions.
+- Lack budget caps, owners, rollback paths, recovery tests, or morning readiness alerts.
 
-**Guardrails chỉ có tác dụng khi được thực thi** tại pipeline hoặc controller. Một comment trong YAML không ngăn được thao tác phá hủy ngoài production.
+**Guardrails only work when enforced** by pipelines or controllers. Comments inside YAML never prevent destructive changes outside production.
 
-## 13. Bài thực hành: tiết kiệm chi phí cho môi trường dev/test
+## 13. Lab Exercise: Cutting Costs on Dev/Test Environments
 
-**Bối cảnh:** nhóm phát triển hệ thống đặt hàng `shop-dev` có một nhóm ESS gồm tối đa 4 ECS stateless để chạy integration tests, một ECS dev độc lập và một RDS test được dùng trong giờ làm việc. Mục tiêu làm việc **09:00–18:00 thứ Hai–thứ Sáu, Asia/Ho_Chi_Minh**, với readiness trước 09:00. Dùng **sandbox/lab account và dữ liệu giả**, không tự ý tắt production.
+**Context:** the `shop-dev` team runs an ESS group of up to 4 stateless ECS instances for integration tests, one standalone dev ECS, and one test RDS used during work hours. Target active hours are **09:00–18:00 Monday–Friday, Asia/Ho_Chi_Minh**, ready before 09:00. Use **sandbox/lab accounts and synthetic data**; never shut down production.
 
-### 13.1. Nhiệm vụ theo bước
+### 13.1. Step-by-Step Tasks
 
-1. **Inventory:** liệt kê account, region, ESS groups, ECS standalone, ACK nodes (nếu có), RDS, OSS, EIP, ALB, disks, backup, môi trường và cost center. Đánh dấu resource nào **có controller quản lý** và resource nào có dữ liệu stateful.
-2. **Phân loại:** chọn ESS scheduled scaling cho group, OOS cho ECS độc lập. Với RDS, đánh giá engine/billing trước khi quyết định có dừng hay không; OSS/backup giữ theo retention.
-3. **Thiết kế lịch:** lập bảng local time, UTC, recurrence Mon–Fri, ngày nghỉ, prewarm/drain và override. Tạo preview của 2 kỳ kế tiếp để kiểm tra thứ/ngày.
-4. **Đặt group capacity:** xác định Min/Expected/Max trong/ngoài giờ, rule metric-based và phương án ngăn controller tự scale-out sau giờ làm.
-5. **Cấu hình OOS:** chọn tag allowlist, stop mode, time zone, startup/shutdown time, rate control. Không dùng ECS thuộc ESS group làm target.
-6. **Thực hành scale-out:** gọi chạy task trong lab theo quy trình được hỗ trợ hoặc dùng lịch test, chờ ECS/ACK Ready và synthetic request thành công.
-7. **Thực hành scale-down:** kết thúc test, drain request, kiểm tra không còn job, xem ESS thu hẹp về capacity mục tiêu và ECS standalone thực sự dừng đúng mode.
-8. **Fault injection an toàn:** mô phỏng OOS task failed, ESS group không có inventory, scheduled task bị disabled hoặc event task scale-out lại ngoài giờ; ghi cách cảnh báo và phục hồi.
-9. **Đo chi phí:** dùng mô hình instance-hours và billing details để so sánh một tuần baseline với một tuần có lịch, tách compute/storage/network/platform.
-10. **Báo cáo:** trình bày policy, kế hoạch rollback, độ sẵn sàng 09:00, số giờ tránh được và chi phí ròng. Đảm bảo dọn tài nguyên lab và không để lịch vượt thời hạn sử dụng.
+1. **Inventory:** list accounts, regions, ESS groups, standalone ECS, ACK nodes (if any), RDS, OSS, EIP, ALB, disks, backups, environments, and cost centers. Flag **controller-managed** and **stateful** resources.
+2. **Classify:** choose ESS scheduled scaling for the group, OOS for standalone ECS. For RDS, assess engine/billing before deciding whether to stop; retain OSS/backups per retention rules.
+3. **Design schedule:** table local time, UTC, Mon–Fri recurrence, holidays, prewarm/drain windows, and overrides. Preview the next two executions to verify weekdays/dates.
+4. **Set group capacity:** define work/off-hour Min/Expected/Max, metric rules, and safeguards preventing unintended off-hour scale-out.
+5. **Configure OOS:** set tag allowlist, stop mode, timezone, start/stop times, and rate control. Never target ESS-managed ECS.
+6. **Practice scale-out:** run the lab task per supported workflow or test schedule, wait for ECS/ACK Ready, and pass a synthetic request.
+7. **Practice scale-down:** finish tests, drain requests, verify zero active jobs, confirm ESS contracts to target capacity, and verify standalone ECS enters the right stop mode.
+8. **Safe fault injection:** simulate OOS task failure, ESS stockout, disabled scheduled task, or off-hours event scale-out; document alerts and recovery.
+9. **Measure costs:** use the instance-hours model and billing details to compare a baseline week against a scheduled week, separating compute/storage/network/platform.
+10. **Report:** document policies, rollback plans, 09:00 readiness, hours saved, and net cost. Clean up lab resources and remove temporary schedules.
 
-### 13.2. Ma trận kiểm thử
+### 13.2. Test Matrix
 
-| Kiểm thử | Điều kiện / lỗi giả lập | Hậu điều kiện bắt buộc |
+| Test | Condition / Simulated Fault | Mandatory Postcondition |
 |---|---|---|
-| ESS prewarm | Scheduled task chạy 08:40. | Desired capacity đặt đúng và ứng dụng Ready trước 09:00. |
-| Burst tải giờ làm | CPU/QPS tăng có kiểm soát. | Scale lên trong Max và không mất baseline Min. |
-| Off-hour scale-in | Không có job active lúc 18:20. | Group về target theo policy, không bị event task mở lại vô ý. |
-| Override ngoài giờ | Owner có test hợp lệ và TTL. | Môi trường giữ đủ capacity, có audit, quay về lịch chuẩn sau TTL. |
-| OOS Economical Mode | ECS pay-as-you-go VPC đủ điều kiện. | `Stopped` đúng mode; compute item giảm theo billing sau độ trễ. |
-| Standard Mode | ECS dừng nhưng stop mode không phải Economical. | Không báo cáo compute savings nếu phí còn tiếp tục. |
-| Capacity shortage khi start | Mock response `NoStock`. | Alert và đường thay instance type/AZ được duyệt; không retry vô hạn. |
-| State trên ACK node | Pod có `hostPath`/dữ liệu local. | Không scale-in cho tới khi dữ liệu được externalize/backup. |
-| RDS chưa lên | DB start trễ hơn app. | App không được mở traffic sớm; chờ dependency + smoke test. |
-| Scheduled task bị vô hiệu | Không có execution ngày kế. | Có alert và owner khôi phục; không âm thầm chạy 24/7. |
-| Holiday/weekend | Ngày nghỉ hoặc thứ Bảy/Chủ nhật. | Lịch không tự bật nếu không có ngoại lệ/nhu cầu. |
-| Sai timezone | Cron nhập 08:40 UTC thay vì 01:40 UTC. | Preview phát hiện lệch 7 giờ trước khi áp dụng. |
-| Permission drift | OOS role bị thu hồi quyền. | Task báo AccessDenied, có escalation; không cấp FullAccess rộng. |
-| Cost mismatch | ECS stopped nhưng bill compute không giảm. | Chẩn đoán stop mode/billing method/phí lưu trữ trước khi báo cáo. |
+| ESS prewarm | Scheduled task fires at 08:40. | Desired capacity set accurately; app Ready before 09:00. |
+| Workday load burst | Controlled CPU/QPS spike. | Scales up within Max without losing Min baseline. |
+| Off-hour scale-in | No active jobs at 18:20. | Group returns to policy target without accidental event relaunch. |
+| Off-hour override | Owner has valid test and TTL. | Capacity preserved, audited, reverts to standard schedule after TTL. |
+| OOS Economical Mode | Eligible VPC pay-as-you-go ECS. | `Stopped` in right mode; compute billing drops after lag. |
+| Standard Mode | ECS stops without Economical mode. | Never claim compute savings while charges persist. |
+| Capacity shortage on start | Mock `NoStock` response. | Alert fires and pre-approved fallback type/AZ triggers; no infinite retries. |
+| State on ACK node | Pod uses `hostPath`/local data. | Never scale in until data is externalized/backed up. |
+| RDS slow to start | DB starts slower than app. | Traffic stays gated until dependencies + smoke tests pass. |
+| Disabled scheduled task | No execution next day. | Alert fires and owner restores; never silently stays 24/7. |
+| Holiday/weekend | Holiday or Sat/Sun. | Schedule stays off unless exception/demand exists. |
+| Wrong timezone | Cron entered as 08:40 UTC instead of 01:40 UTC. | Preview catches the 7-hour shift prior to rollout. |
+| Permission drift | OOS role loses permissions. | Task reports `AccessDenied`, escalates; never grant broad FullAccess. |
+| Cost mismatch | ECS stopped yet compute bill stays flat. | Diagnose stop mode/billing method/storage charges before reporting. |
 
-### 13.3. Tiêu chí đánh giá
+### 13.3. Evaluation Criteria
 
-- **An toàn:** không dừng production, không xóa dữ liệu, không chạm ECS do controller khác quản lý.
-- **Đúng controller:** ESS và OOS không cùng điều khiển vòng đời một instance.
-- **Đúng lịch:** UTC/local timezone được chuyển đúng, có prewarm/health, ngày làm việc/ngoại lệ hợp lý.
-- **Tối ưu thực:** group giảm instance đúng policy, ECS standalone dừng Economical Mode khi đủ điều kiện; bill phân tách compute và phí còn lại.
-- **Ổn định:** event-triggered tasks không phá baseline, môi trường sẵn sàng sáng hôm sau, giới hạn scale-out và startup storm.
-- **Có kiểm chứng:** lưu OOS execution IDs, ESS scaling activities, before/after count, readiness/synthetic test và billing evidence.
-- **Có vận hành:** runbook, alerts, RAM least privilege, tags, budget/override TTL và cleanup hoạt động.
+- **Safety:** never touches production, preserves data, never overrides external instance controllers.
+- **Controller boundaries:** ESS and OOS never fight over the same instance lifecycle.
+- **Schedule accuracy:** local/UTC conversions, prewarm/health buffers, workdays, and exceptions aligned.
+- **Real optimization:** groups scale per policy, eligible standalone ECS stop in Economical Mode; bills separate compute from residual charges.
+- **Stability:** event tasks respect baselines, morning readiness holds, scale-out caps and startup storm controls work.
+- **Verifiability:** captures OOS execution IDs, ESS scaling activities, before/after counts, readiness/synthetic checks, and billing evidence.
+- **Operability:** runbooks, alerts, RAM least privilege, tags, budget/override TTLs, and cleanup verified.
 
-## 14. Các sai lầm cần tránh
+## 14. Pitfalls to Avoid
 
-**“Stop ECS là hết phí.”** Sai với Standard Mode hoặc subscription; ngay cả Economical Mode vẫn có phí cloud disks, EIP và nhiều dịch vụ khác.
+**"Stopping ECS stops all fees."** False for Standard Mode or subscriptions; even Economical Mode continues billing cloud disks, EIPs, and other services.
 
-**“Chỉ đặt expected=0 lúc tối là được.”** Event-triggered rule có thể ghi đè expected hoặc tăng lại capacity. Phải quản lý cả min/max, rule ownership và actual state.
+**"Just set expected=0 at night."** Event-triggered rules can overwrite `expected` or scale capacity back up. Manage min/max, rule ownership, and actual state.
 
-**“Có Autoscaling nên không cần lịch.”** Autoscaling theo metric không luôn biết rằng không có người cần môi trường ngoài giờ; MinSize cao giữ tài nguyên chạy suốt đêm. Lịch giúp điều chỉnh baseline đã biết trước.
+**"We have Autoscaling, so schedules aren't needed."** Metric autoscaling doesn't know nobody needs the environment off-hours; high `MinSize` keeps nodes running all night. Schedules adjust known baselines.
 
-**“Tắt bằng OOS mọi ECS trong tag environment=dev.”** Một số có thể thuộc ESS/ACK và bị recreate hoặc tạo gián đoạn. Cần kiểm tra controller và dùng explicit opt-in.
+**"Use OOS to stop every ECS tagged environment=dev."** Some belong to ESS/ACK and get recreated or disrupted. Check controllers and require explicit opt-in.
 
-**“Shutdown trong Linux sẽ dừng compute billing.”** OS shutdown không kích hoạt ECS Economical Mode. Chỉ dừng qua API/console/OOS với stop mode được hỗ trợ mới có ý nghĩa này.
+**"Linux `shutdown` stops compute billing."** OS shutdown never triggers ECS Economical Mode. Only console/API/OOS stops using supported stop modes do.
 
-**“ACK có thể scale node về 0 mà không quan tâm pods.”** HPA, daemonsets, pods Pending, node autoscaler và PDB có thể ngăn scale-in hoặc buộc scale-out trở lại; scale-in node còn có nguy cơ làm mất local disk data.
+**"ACK can scale nodes to 0 without checking pods."** HPA, DaemonSets, Pending pods, node autoscalers, and PDBs can block scale-in or force scale-out; node scale-in can also destroy local disk data.
 
-**“Dừng RDS giống dừng một VM.”** RDS là dịch vụ dữ liệu có backup/HA/engine/billing constraints và ứng dụng phụ thuộc; phải kiểm tra hỗ trợ, RPO/RTO và thứ tự tắt/bật.
+**"Stopping RDS is just like stopping a VM."** RDS is a managed data service with backup/HA/engine/billing rules and callers; verify support, RPO/RTO, and start/stop ordering.
 
-**“Cứ 09:00 start là 09:00 sử dụng được.”** Còn provisioning, health check, image pull, JVM startup, DB readiness và có thể thiếu inventory. Nên prewarm đủ sớm và đo readiness.
+**"Starting at 09:00 means usable at 09:00."** Provisioning, health checks, image pulls, JVM startup, DB readiness, and stockouts take time. Prewarm early and verify readiness.
 
-**“Giảm số máy 70% thì hóa đơn giảm 70%.”** Storage, mạng, platform, discounts và chi phí một lần có thể không giảm tương ứng. Chỉ báo savings khi đối chiếu billing.
+**"Cutting instance count 70% cuts the bill 70%."** Storage, networking, platform fees, discounts, and one-time costs do not drop proportionally. Report savings only after billing reconciliation.
 
-**“Tiết kiệm chi phí là được phép giảm mọi thứ xuống 0.”** Yêu cầu dịch vụ, dữ liệu, security monitoring và backup quan trọng hơn khoản tiết kiệm nhỏ. Có môi trường phải giữ mức nền hoặc không được lên lịch tắt.
+**"Cost cutting lets us zero out everything."** Service SLAs, data safety, security monitoring, and backups outrank minor savings. Some environments require baselines or must never auto-stop.
 
-## 15. Checklist triển khai production-ready
+## 15. Production-Ready Implementation Checklist
 
-- [ ] Mỗi environment có owner, timezone, lịch, exception rules và cost center rõ ràng.
-- [ ] Đã inventory resource type, account, region, billing mode, controller và data persistence.
-- [ ] Scope OOS/ESS dùng explicit opt-in, loại production và resource critical.
-- [ ] ESS Min/Max/Expected được kiểm tra, scheduled rules tương thích event-triggered/target tracking.
-- [ ] Không dùng OOS `StopInstance` lên thành viên ESS group hay node pool ACK.
-- [ ] ECS Economical Mode đã kiểm tra điều kiện, rủi ro public IP và capacity khi start.
-- [ ] ACK HPA/node autoscaler, queue workers, CronJobs và GitOps đã xử lý desired state đúng lịch.
-- [ ] RDS/Redis/OSS/ALB/NAT/EIP/backup có chính sách độc lập và không bị dừng trái yêu cầu.
-- [ ] Lịch chuyển đúng local time/UTC, có weekend/holiday exceptions và startup preview.
-- [ ] Có prewarm, drain, graceful shutdown, thứ tự start/stop và smoke tests trước khi mở traffic.
-- [ ] Có RAM least privilege/STS, ActionTrail, OOS/ESS logs và cảnh báo khi lịch bị sửa.
-- [ ] Có override có TTL, thủ tục approval và rollback sau incident.
-- [ ] Có alert môi trường chưa Ready đúng giờ và cảnh báo ECS còn chạy ngoài giờ.
-- [ ] Có báo cáo actual running hours, compute/storage/network/platform cost và cost per environment.
-- [ ] Đã diễn tập fail to start, NoStock, disabled task, metric conflict, RDS chậm và thiếu quyền.
-- [ ] Đã dọn lab, hủy/sửa lịch không dùng và lập lịch rà lại chính sách khi nhu cầu thay đổi.
+- [ ] Every environment has an explicit owner, timezone, schedule, exception rules, and cost center.
+- [ ] Inventoried resource types, accounts, regions, billing modes, owning controllers, and data persistence.
+- [ ] OOS/ESS scopes use explicit opt-in, excluding production and critical resources.
+- [ ] ESS Min/Max/Expected verified; scheduled rules align cleanly with event-triggered/target tracking rules.
+- [ ] OOS `StopInstance` never targets ESS group members or ACK node pools.
+- [ ] ECS Economical Mode eligibility, public IP impact, and restart stock risks verified.
+- [ ] ACK HPA/node autoscaler, queue workers, CronJobs, and GitOps reconcile desired state on schedule.
+- [ ] RDS/Redis/OSS/ALB/NAT/EIP/backups have independent policies and are never stopped improperly.
+- [ ] Schedules convert local/UTC accurately, handling weekends/holidays with startup previews.
+- [ ] Prewarm, drain, graceful shutdown, ordered start/stop, and pre-traffic smoke tests enforced.
+- [ ] RAM least privilege/STS, ActionTrail, OOS/ESS logs, and schedule-tamper alerts active.
+- [ ] TTL overrides, approvals, and post-incident rollback workflows established.
+- [ ] Dual alerts active for missed morning readiness and unexpected off-hours running instances.
+- [ ] Dashboards track actual running hours, compute/storage/network/platform costs, and cost per environment.
+- [ ] Rehearsed startup failures, `NoStock`, disabled tasks, metric conflicts, slow RDS, and missing permissions.
+- [ ] Lab cleaned up, obsolete schedules removed, and policy reviews scheduled as demand evolves.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-Những trang sau là nguồn để kiểm tra cú pháp/thao tác hiện hành và giới hạn theo dịch vụ, instance type, region, billing method. Không sử dụng đơn giá giả lập trong bài làm báo giá Alibaba Cloud.
+Use these sources to verify current syntax, operations, and limits by service, instance type, region, and billing method. Never use synthetic lesson unit prices in real Alibaba Cloud quotes.
 
-1. [Alibaba Cloud Auto Scaling – Overview of scheduled tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/overview-8) (cập nhật 17/07/2026): min/max/expected, recurrence và cron UTC.
-2. [Alibaba Cloud Auto Scaling – Configure the numbers of instances by scheduled tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/configure-the-maximum-minimum-and-expected-numbers-of-instances-by-using-scheduled-tasks): điều chỉnh capacity qua lịch.
-3. [Alibaba Cloud Auto Scaling – Best practices for scheduled and event-triggered tasks](https://www.alibabacloud.com/help/en/auto-scaling/use-cases/use-scheduled-and-event-triggered-tasks) (cập nhật 17/07/2026): xung đột expected count và base + elastic capacity.
-4. [Alibaba Cloud Auto Scaling – Scheduled scaling for ECS instances](https://www.alibabacloud.com/help/en/auto-scaling/getting-started/scheduled-automatic-scaling-of-ecs-instances): ví dụ tạo scaling rules và scheduled tasks.
-5. [Alibaba Cloud CloudOps Orchestration Service – Scheduled startup/shutdown](https://www.alibabacloud.com/help/en/oos/getting-started/start-or-shut-down-ecs-instances-at-a-scheduled-time) (cập nhật 04/09/2026): ECS/RDS, timezone, stop mode, rate control.
-6. [Alibaba Cloud OOS – Reduce costs with scheduled startup and shutdown](https://www.alibabacloud.com/help/en/oos/use-cases/scheduled-startup-and-shutdown) (cập nhật 20/08/2026): tags, multi-region setup và execution history.
-7. [Alibaba Cloud ECS – Economical mode for pay-as-you-go instances](https://www.alibabacloud.com/help/en/ecs/user-guide/economical-mode) (cập nhật 20/07/2026): điều kiện, tài nguyên còn tính phí, rủi ro restart và public IP.
-8. [Alibaba Cloud ECS – Stop an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/stop-an-instance) (cập nhật 28/04/2026): các mode dừng và tác động billing.
-9. [Alibaba Cloud ECS – StopInstance API](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-stopinstance) (cập nhật 14/09/2026): `StoppedMode`, `ForceStop` và trạng thái bất đồng bộ.
-10. [Alibaba Cloud ACK – Auto scaling overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/auto-scaling-overview/): workload scaling khác node scaling.
-11. [Alibaba Cloud ACK – Scale a node pool](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/scale-a-node-pool) (cập nhật 21/09/2026): expected nodes, release node và vòng đời disk.
-12. [Alibaba Cloud ACK – Enable node autoscaling](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/auto-scaling-of-nodes): min/max, scheduling và scale-in risks.
-13. [Alibaba Cloud Expenses and Costs – Billing troubleshooting](https://www.alibabacloud.com/help/en/user-center/bill-solution-troubleshooting-manual-for-common-consumer-bill-questions): cách rà chi phí ECS không giảm sau stop.
+1. [Alibaba Cloud Auto Scaling – Overview of scheduled tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/overview-8) (updated 17/07/2026): min/max/expected, recurrence, and UTC cron.
+2. [Alibaba Cloud Auto Scaling – Configure the numbers of instances by scheduled tasks](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/configure-the-maximum-minimum-and-expected-numbers-of-instances-by-using-scheduled-tasks): scheduled capacity adjustments.
+3. [Alibaba Cloud Auto Scaling – Best practices for scheduled and event-triggered tasks](https://www.alibabacloud.com/help/en/auto-scaling/use-cases/use-scheduled-and-event-triggered-tasks) (updated 17/07/2026): expected count conflicts and base + elastic capacity.
+4. [Alibaba Cloud Auto Scaling – Scheduled scaling for ECS instances](https://www.alibabacloud.com/help/en/auto-scaling/getting-started/scheduled-automatic-scaling-of-ecs-instances): examples for scaling rules and scheduled tasks.
+5. [Alibaba Cloud CloudOps Orchestration Service – Scheduled startup/shutdown](https://www.alibabacloud.com/help/en/oos/getting-started/start-or-shut-down-ecs-instances-at-a-scheduled-time) (updated 04/09/2026): ECS/RDS, timezone, stop mode, rate control.
+6. [Alibaba Cloud OOS – Reduce costs with scheduled startup and shutdown](https://www.alibabacloud.com/help/en/oos/use-cases/scheduled-startup-and-shutdown) (updated 20/08/2026): tags, multi-region setup, and execution history.
+7. [Alibaba Cloud ECS – Economical mode for pay-as-you-go instances](https://www.alibabacloud.com/help/en/ecs/user-guide/economical-mode) (updated 20/07/2026): eligibility, continuing charges, restart and public IP risks.
+8. [Alibaba Cloud ECS – Stop an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/stop-an-instance) (updated 28/04/2026): stop modes and billing impacts.
+9. [Alibaba Cloud ECS – StopInstance API](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-stopinstance) (updated 14/09/2026): `StoppedMode`, `ForceStop`, and asynchronous state.
+10. [Alibaba Cloud ACK – Auto scaling overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/auto-scaling-overview/): workload scaling vs. node scaling.
+11. [Alibaba Cloud ACK – Scale a node pool](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/scale-a-node-pool) (updated 21/09/2026): expected nodes, node release, and disk lifecycle.
+12. [Alibaba Cloud ACK – Enable node autoscaling](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/auto-scaling-of-nodes): min/max, scheduling, and scale-in risks.
+13. [Alibaba Cloud Expenses and Costs – Billing troubleshooting](https://www.alibabacloud.com/help/en/user-center/bill-solution-troubleshooting-manual-for-common-consumer-bill-questions): diagnosing why ECS costs stay flat post-stop.

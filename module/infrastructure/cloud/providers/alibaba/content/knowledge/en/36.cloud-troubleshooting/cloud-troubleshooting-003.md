@@ -1,60 +1,60 @@
-# Lỗi DNS hoặc TLS trên đường truy cập ứng dụng
+# DNS or TLS Failures Along the Application Access Path
 
-> **Chương:** Khắc phục sự cố  
+> **Chapter:** Troubleshooting  
 > **Module:** CLOUD_PROVIDERS_ALIBABA  
-> **Bối cảnh:** Xây dựng và vận hành ứng dụng Spring Boot, ECS/ACK, VPC, OSS, RDS, container và các dịch vụ Alibaba Cloud. Trọng tâm bài học là truy tìm nguyên nhân truy cập thất bại trên đường DNS → kết nối mạng → TLS → HTTP, đồng thời bảo đảm an toàn, tính sẵn có, khả năng quan sát và chi phí xử lý sự cố hợp lý.
+> **Context:** Building and operating Spring Boot, ECS/ACK, VPC, OSS, RDS, containers, and Alibaba Cloud services. This lesson focuses on tracing access failures along the DNS → network connectivity → TLS → HTTP path while maintaining safety, availability, observability, and reasonable troubleshooting cost.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt lỗi **phân giải tên miền**, **TCP/network**, **TLS handshake/chứng chỉ**, **HTTP routing** và **backend application**.
-2. Vẽ đường truy cập thực từ client qua DNS, CDN/WAF, ALB/SLB, ECS/ACK đến ứng dụng; nhận ra mỗi chặng có thể có tên miền và phiên TLS riêng.
-3. Dùng các lệnh **dig, nslookup, Resolve-DnsName, curl, OpenSSL và kubectl** ở chế độ đọc/kiểm tra phù hợp để thu thập bằng chứng.
-4. Chẩn đoán bản ghi **A/AAAA/CNAME/NS/TXT**, delegation, TTL, negative cache, DNSSEC, split-horizon DNS và Private Zone của Alibaba Cloud.
-5. Kiểm tra **certificate SAN, hiệu lực, chain, SNI, TLS version/cipher, HTTP Host** và hiểu tại sao dùng IP thay domain làm sai kết quả.
-6. Xác định certificate được trình bày bởi **ALB**, **CDN/WAF edge** hay **ECS/Nginx origin**, tránh sửa nhầm tầng.
-7. Chẩn đoán lỗi **502/503/504**, HTTPS redirect loop, origin fetch HTTPS, mTLS và Java `SSLHandshakeException`.
-8. Đưa ra quy trình giảm thiểu an toàn, xác nhận lại sau thay đổi, lưu bằng chứng và phòng ngừa tái diễn.
-9. Thực hiện một bài lab không đụng vào domain/bucket/production của người khác.
+1. Distinguish failures in **name resolution**, **TCP/network**, **TLS handshake/certificates**, **HTTP routing**, and **backend application**.
+2. Map the actual access path from client through DNS, CDN/WAF, ALB/SLB, and ECS/ACK to the application; recognize that each hop may have its own hostname and TLS session.
+3. Use **dig, nslookup, Resolve-DnsName, curl, OpenSSL, and kubectl** in appropriate read/inspection modes to gather evidence.
+4. Diagnose **A/AAAA/CNAME/NS/TXT** records, delegation, TTL, negative caching, DNSSEC, split-horizon DNS, and Alibaba Cloud Private Zone.
+5. Inspect **certificate SANs, validity, chains, SNI, TLS versions/ciphers, and HTTP Host**, and understand why substituting an IP for a domain skews results.
+6. Determine whether a certificate is presented by **ALB**, **CDN/WAF edge**, or **ECS/Nginx origin**, avoiding fixes on the wrong tier.
+7. Diagnose **502/503/504**, HTTPS redirect loops, HTTPS origin fetch, mTLS, and Java `SSLHandshakeException`.
+8. Apply safe mitigation workflows, re-verify after changes, preserve evidence, and prevent recurrence.
+9. Complete a lab without touching someone else's domain, bucket, or production environment.
 
-**Tình huống xuyên suốt:** API đặt hàng `api.shop.example.com` được phục vụ từ ứng dụng Spring Boot trên ACK hoặc ECS, phía trước có ALB; có thể bật CDN/WAF cho website. Một buổi sáng, khách báo lúc không tìm thấy máy chủ, lúc nhận cảnh báo chứng chỉ, lúc trả 502. Các lỗi có vẻ giống nhau từ phía người dùng nhưng **đòi hỏi cách chẩn đoán khác nhau**. Bài học hướng dẫn xác định chặng hỏng trước khi thay cấu hình.
+**Running scenario:** the ordering API `api.shop.example.com` is served by a Spring Boot app on ACK or ECS behind an ALB; CDN/WAF may be enabled for the site. One morning, users report intermittent "server not found," certificate warnings, and 502 responses. These errors look similar to end users yet **require different diagnostic procedures**. This lesson walks through isolating the broken hop before editing configurations.
 
-> **Lưu ý an toàn:** Tất cả host `example.com` và IP `203.0.113.10`, `198.51.100.20` trong ví dụ đều là tên/địa chỉ dành cho tài liệu. Chỉ thay bằng domain/IP của **hệ thống bạn được phép kiểm tra**. Các lệnh kiểm tra là ví dụ quan sát; không được vô hiệu hóa xác minh TLS, quét diện rộng hoặc thay DNS production chỉ để “thử cho biết”.
+> **Safety note:** All `example.com` hostnames and `203.0.113.10`, `198.51.100.20` IPs in examples are documentation placeholders. Replace them only with domains/IPs of **systems you are authorized to test**. Inspection commands are observational examples; never disable TLS verification, run broad scans, or alter production DNS just to "try things out."
 
-## 2. Mô hình đường truy cập: đừng gộp mọi lỗi thành “mạng”
+## 2. Access Path Model: Do Not Lump Everything Under "Network"
 
-Một request HTTPS thường phải đi qua nhiều giai đoạn:
+A typical HTTPS request traverses multiple stages:
 
 ~~~mermaid
 flowchart LR
     U["Browser / Mobile / Java Client"] --> R["Recursive DNS Resolver"]
     R --> NS["Authoritative DNS / Alibaba Cloud DNS"]
-    U --> EDGE["CDN / WAF / ESA (nếu có)"]
+    U --> EDGE["CDN / WAF / ESA (if present)"]
     EDGE --> ALB["ALB / NLB / Gateway"]
     ALB --> APP["ECS / ACK Spring Boot"]
     APP --> DB["RDS / Tair / OSS"]
-    U -. "Không có edge: trực tiếp" .-> ALB
+    U -. "No edge: direct" .-> ALB
     APP --> PRIV["Private Zone / internal DNS"]
     PRIV --> DB
 ~~~
 
-**Bốn giai đoạn bắt buộc phân biệt:**
+**Four stages that must be separated:**
 
-| Giai đoạn | Điều phải thành công | Dấu hiệu nếu thất bại |
+| Stage | What Must Succeed | Symptoms on Failure |
 | --- | --- | --- |
-| **DNS** | Resolver trả kết quả phù hợp cho hostname và record type | `NXDOMAIN`, `SERVFAIL`, `Could not resolve host` |
-| **IP/TCP** | Client nối được đến IP và cổng cần thiết | Connection timed out, refused, no route |
-| **TLS** | Hai bên thỏa thuận phiên bản/cipher, server trình chứng chỉ hợp lệ, client xác minh thành công | `certificate verify failed`, `ERR_CERT_COMMON_NAME_INVALID`, handshake alert |
-| **HTTP/app** | Request có Host/path đúng, được route tới backend khỏe và trả response phù hợp | 301/302 sai, 403, 404, 502, 503, 504, 500 |
+| **DNS** | Resolver returns a valid answer for the hostname and record type | `NXDOMAIN`, `SERVFAIL`, `Could not resolve host` |
+| **IP/TCP** | Client reaches the target IP and required port | Connection timed out, refused, no route |
+| **TLS** | Both sides negotiate version/cipher, server presents a valid cert, client verifies it | `certificate verify failed`, `ERR_CERT_COMMON_NAME_INVALID`, handshake alert |
+| **HTTP/app** | Request carries valid Host/path, routes to a healthy backend, returns expected response | Wrong 301/302, 403, 404, 502, 503, 504, 500 |
 
-**HTTP 502 nghĩa là đã có một tầng HTTP trả lời** (ví dụ CDN hoặc ALB). Trong tình huống đó DNS/TCP/TLS của chặng **client → tầng trả 502** thường đã hoạt động. Sự cố có thể nằm ở **chặng tầng đó → origin/backend**, chứ không nhất thiết DNS public hỏng.
+**HTTP 502 means an HTTP layer already responded** (e.g., CDN or ALB). In that case, DNS/TCP/TLS on the **client → 502-returning layer** hop generally already succeeded. The fault likely lies on the **layer → origin/backend** hop, not necessarily broken public DNS.
 
-**HTTPS timeout không luôn là “SSL lỗi”.** Nếu TCP handshake chưa thiết lập thì chưa có TLS handshake để phân tích; trước hết kiểm tra DNS, route, listener, Security Group, firewall, NACL và đường mạng.
+**HTTPS timeout is not always "SSL error."** If the TCP handshake never establishes, there is no TLS handshake to analyze; check DNS, routes, listeners, Security Groups, firewalls, NACLs, and network paths first.
 
-### 2.1. Một yêu cầu có thể có nhiều phiên TLS
+### 2.1. A Single Request Can Involve Multiple TLS Sessions
 
-Ví dụ website bật CDN với HTTPS origin fetch:
+For example, a website using CDN with HTTPS origin fetch:
 
 ~~~mermaid
 sequenceDiagram
@@ -64,329 +64,329 @@ sequenceDiagram
     participant ALB as ALB HTTPS Listener
     participant O as Spring Boot Origin
     C->>DNS: Query api.shop.example.com
-    DNS-->>C: CNAME / IP edge
+    DNS-->>C: CNAME / Edge IP
     C->>E: TLS #1, SNI=api.shop.example.com
     E-->>C: Edge certificate
-    E->>ALB: TLS #2, origin SNI phù hợp
+    E->>ALB: TLS #2, matching origin SNI
     ALB-->>E: ALB certificate
-    ALB->>O: HTTP hoặc HTTPS tùy backend
+    ALB->>O: HTTP or HTTPS depending on backend
     O-->>ALB: HTTP response
     ALB-->>E: Response
     E-->>C: Response
 ~~~
 
-Nếu **edge certificate** đã hết hạn, browser báo lỗi trước khi đến ALB. Nếu **origin certificate** không khớp SNI, người dùng có thể nhận 502 từ CDN dù browser thấy **certificate edge vẫn hợp lệ**. Nếu ALB dùng HTTP đến backend, sẽ **không có TLS giữa ALB và app**; muốn end-to-end encryption phải cấu hình đúng từng chặng và đánh giá giới hạn sản phẩm.
+If the **edge certificate** expires, browsers fail before reaching ALB. If the **origin certificate** fails SNI verification, users may get 502 from CDN even though browsers see a **valid edge certificate**. If ALB talks HTTP to the backend, there is **no TLS between ALB and the app**; end-to-end encryption requires configuring each hop properly within product constraints.
 
-## 3. Triage ban đầu: thu thập bằng chứng rồi mới sửa
+## 3. Initial Triage: Collect Evidence Before Editing
 
-Khi có incident, cần ghi **thời điểm, triệu chứng và phạm vi**, không thử nhiều thay đổi đồng thời.
+During an incident, record **timestamps, symptoms, and scope** rather than making multiple simultaneous changes.
 
-| Câu hỏi | Ý nghĩa chẩn đoán |
+| Question | Diagnostic Significance |
 | --- | --- |
-| Ai lỗi? | Tất cả người dùng hay chỉ một ISP, region, VPC, thiết bị hoặc Java client? |
-| Lỗi bắt đầu khi nào? | Sau chỉnh DNS/NS, cấp chứng chỉ, deploy ALB, bật CDN, cập nhật WAF hay sau renew? |
-| Chính xác thông báo gì? | `NXDOMAIN` khác `ERR_CERT_DATE_INVALID`, `502` khác `Connection refused` |
-| Domain nào? | `api.example.com`, `www.example.com` hay hostname nội bộ? |
-| Lớp truy cập nào đang trả lời? | Edge CDN/WAF, ALB, ECS/Nginx, Ingress, Spring Boot |
-| Dữ liệu log có correlation không? | Request ID, trace ID, timestamp UTC, edge/ALB/backend status |
-| Có thể tái hiện từ đâu? | Client ngoài Internet, một ECS trong VPC, ACK Pod, máy trực |
-| Hành động gần nhất? | ActionTrail, pipeline deploy, DNS modification, certificate binding |
+| Who is failing? | All users, or only one ISP, region, VPC, device, or Java client? |
+| When did it start? | After DNS/NS edits, cert issuance, ALB deploy, CDN activation, WAF update, or renewal? |
+| What is the exact message? | `NXDOMAIN` differs from `ERR_CERT_DATE_INVALID`; `502` differs from `Connection refused` |
+| Which domain? | `api.example.com`, `www.example.com`, or an internal hostname? |
+| Which access layer is answering? | Edge CDN/WAF, ALB, ECS/Nginx, Ingress, Spring Boot |
+| Are logs correlated? | Request ID, trace ID, UTC timestamp, edge/ALB/backend status |
+| Where can it be reproduced? | Internet client, VPC ECS, ACK Pod, on-call machine |
+| What changed recently? | ActionTrail, deployment pipeline, DNS changes, certificate bindings |
 
-**Mục tiêu 5–10 phút đầu:** phân loại **DNS / TCP / TLS / HTTP / backend**, xác định **blast radius** và **thay đổi gần nhất**. Đây là mục tiêu vận hành đề xuất, không phải cam kết thời gian xử lý.
+**First 5–10 minute goal:** classify **DNS / TCP / TLS / HTTP / backend**, determine **blast radius**, and identify the **most recent change**. This is a recommended operational target, not a guaranteed resolution SLA.
 
-### 3.1. Ma trận triệu chứng nhanh
+### 3.1. Quick Symptom Matrix
 
-| Triệu chứng | Nghi phạm đầu tiên | Kiểm tra mở đầu |
+| Symptom | First Suspect | Initial Check |
 | --- | --- | --- |
-| `Could not resolve host` | DNS, resolver, record, Private Zone | `dig A/AAAA/CNAME` hoặc `Resolve-DnsName` |
-| `NXDOMAIN` | Không có tên tại DNS đáp ứng, delegation, negative cache | Authoritative NS, exact hostname |
-| `SERVFAIL` | Resolver/upstream, DNSSEC validation, quyền/trục trặc DNS | So sánh resolver, `dig +dnssec`, authoritative |
-| Resolve ra IP cũ | Resolver cache, TTL cũ, NS chưa đổi, split DNS | So authoritative với resolver đang dùng |
-| `Connection timed out` | Network, firewall, listener không reachable | Test TCP 443, route, SG, NACL |
-| `Connection refused` | Port không lắng nghe hoặc middlebox từ chối | Listener/backend process |
-| `ERR_CERT_COMMON_NAME_INVALID` | SAN không chứa hostname, sai SNI/cert tầng edge | `openssl s_client -servername` |
-| `ERR_CERT_DATE_INVALID` | Expired/not-yet-valid cert hoặc clock client | NotBefore/NotAfter + thời gian UTC |
-| `unable to get local issuer certificate` | Missing intermediate/CA trust khác nhau | `-showcerts`, chain và trust store |
-| `handshake failure` | TLS protocol/cipher, mTLS, SNI, key/cert, policy | OpenSSL/curl và TLS security policy |
-| HTTP `502` | Lỗi edge→origin hoặc ALB→backend | Layer trả 502 + access/upstream logs |
-| HTTP `503` | Không có backend khỏe, bảo trì/quota hoặc upstream unavailable | ALB server group, health checks |
-| HTTP `504` | Upstream timeout | Backend response time và timeout chain |
-| `ERR_TOO_MANY_REDIRECTS` | Redirect loop giữa edge, ALB và origin | Chuỗi `Location`, X-Forwarded-Proto |
-| Chỉ lỗi từ Java | JVM truststore, SNI/TLS policy, proxy | Java exception và so sánh curl từ cùng host |
+| `Could not resolve host` | DNS, resolver, record, Private Zone | `dig A/AAAA/CNAME` or `Resolve-DnsName` |
+| `NXDOMAIN` | Name absent in answering DNS, delegation, negative cache | Authoritative NS, exact hostname |
+| `SERVFAIL` | Resolver/upstream, DNSSEC validation, DNS permissions/fault | Compare resolvers, `dig +dnssec`, authoritative |
+| Resolves to stale IP | Resolver cache, old TTL, NS not switched, split DNS | Compare authoritative vs active resolver |
+| `Connection timed out` | Network, firewall, unreachable listener | Test TCP 443, route, SG, NACL |
+| `Connection refused` | Port not listening or middlebox rejecting | Listener/backend process |
+| `ERR_CERT_COMMON_NAME_INVALID` | SAN lacks hostname, wrong SNI/edge cert | `openssl s_client -servername` |
+| `ERR_CERT_DATE_INVALID` | Expired/not-yet-valid cert or client clock skew | NotBefore/NotAfter + UTC time |
+| `unable to get local issuer certificate` | Missing intermediate/CA trust mismatch | `-showcerts`, chain, and trust store |
+| `handshake failure` | TLS protocol/cipher, mTLS, SNI, key/cert, policy | OpenSSL/curl and TLS security policy |
+| HTTP `502` | Edge→origin or ALB→backend failure | Layer returning 502 + access/upstream logs |
+| HTTP `503` | No healthy backend, maintenance/quota, or upstream unavailable | ALB server group, health checks |
+| HTTP `504` | Upstream timeout | Backend response time and timeout chain |
+| `ERR_TOO_MANY_REDIRECTS` | Redirect loop across edge, ALB, and origin | `Location` chain, `X-Forwarded-Proto` |
+| Fails only from Java | JVM truststore, SNI/TLS policy, proxy | Java exception and compare with `curl` from same host |
 
-Các mã HTTP có thể được tạo bởi app hoặc một tầng proxy. Luôn xác định **server nào phát sinh status**, đừng mặc định mọi 502 đều do ALB.
+HTTP status codes can be generated by the app or a proxy layer. Always identify **which server originated the status**—never assume every 502 comes from ALB.
 
-## 4. DNS cơ bản đủ để khắc phục sự cố
+## 4. DNS Fundamentals Needed for Troubleshooting
 
-### 4.1. Những record cần biết
+### 4.1. Records to Know
 
-| Record | Ý nghĩa | Ví dụ |
+| Record | Meaning | Example |
 | --- | --- | --- |
-| **A** | Hostname → địa chỉ IPv4 | `api.example.com → 203.0.113.10` |
-| **AAAA** | Hostname → địa chỉ IPv6 | `api.example.com → 2001:db8::10` |
-| **CNAME** | Hostname là alias đến canonical name khác | `www.example.com → customer-cdn.example.net` |
-| **NS** | Nameserver có thẩm quyền cho zone/delegation | `example.com → ns1...` |
-| **SOA** | Metadata zone, liên quan negative caching | Serial và trường TTL liên quan |
-| **TXT** | Xác minh domain, SPF, một số thử thách chứng chỉ | `_acme-challenge.example.com TXT ...` |
-| **CAA** | Chính sách CA được phép phát hành chứng chỉ | `example.com CAA ...` |
-| **DS / DNSKEY** | Chuỗi xác thực DNSSEC | Dùng kiểm tra chain-of-trust |
+| **A** | Hostname → IPv4 address | `api.example.com → 203.0.113.10` |
+| **AAAA** | Hostname → IPv6 address | `api.example.com → 2001:db8::10` |
+| **CNAME** | Hostname is an alias to another canonical name | `www.example.com → customer-cdn.example.net` |
+| **NS** | Authoritative nameservers for zone/delegation | `example.com → ns1...` |
+| **SOA** | Zone metadata, governs negative caching | Serial and related TTL fields |
+| **TXT** | Domain verification, SPF, some cert challenges | `_acme-challenge.example.com TXT ...` |
+| **CAA** | Policy specifying CAs allowed to issue certs | `example.com CAA ...` |
+| **DS / DNSKEY** | DNSSEC validation chain | Used to verify chain-of-trust |
 
-**CNAME không được đồng thời có A/AAAA hay những record khác cùng owner name** theo nguyên tắc DNS; có các biến thể ALIAS/ANAME ở một số nhà cung cấp, nhưng không được suy rằng Alibaba Cloud DNS có cú pháp giống mọi provider. Đặc biệt với zone apex (`example.com`), cần kiểm tra khả năng record của đúng sản phẩm trước khi dùng CNAME.
+**A CNAME cannot coexist with A/AAAA or other records at the same owner name** under standard DNS rules; while some providers offer ALIAS/ANAME variants, never assume Alibaba Cloud DNS shares syntax with every provider. Especially at the zone apex (`example.com`), verify product record support before attempting CNAME-like setups.
 
-### 4.2. Ba tầng dữ liệu DNS hay bị nhầm
+### 4.2. Three Frequently Confused DNS Data Layers
 
-1. **Registrar/registry delegation:** Domain đang trỏ tới NS nào? Có vừa đổi DNS provider không?
-2. **Authoritative zone:** DNS provider thực sự có bản ghi gì và routing line nào đang áp dụng?
-3. **Recursive resolver/client cache:** Máy người dùng hiện nhận dữ liệu gì, TTL còn lại và có DNS nội bộ/DoH/hosts file không?
+1. **Registrar/registry delegation:** Which NS records does the domain point to? Was the DNS provider just changed?
+2. **Authoritative zone:** What records and routing lines actually exist at the DNS provider?
+3. **Recursive resolver/client cache:** What answer is the user's machine receiving, what TTL remains, and are internal DNS/DoH/hosts files involved?
 
-Nếu authoritative record đã đúng nhưng một số resolver vẫn cũ, chưa chắc Alibaba Cloud DNS bị lỗi: recursive resolver lưu kết quả theo **TTL của bản cũ**. Nếu authoritative bản thân không có record đúng, **chờ cache không giải quyết được cấu hình sai**.
+If the authoritative record is right yet some resolvers return stale data, Alibaba Cloud DNS is not necessarily broken: recursive resolvers cache results up to the **old record's TTL**. If the authoritative zone itself lacks the right record, **waiting for caches to clear will not fix a misconfiguration**.
 
-**“DNS propagation” không phải một công tắc toàn cầu.** Kết quả có thể khác giữa ISP, mạng doanh nghiệp, các recursive resolver và bộ nhớ cache của trình duyệt/hệ điều hành. Khi đổi NS/delegation, cache ở các lớp cha và registrar có thể tồn tại lâu hơn thay đổi một record A.
+**"DNS propagation" is not a global switch.** Results can vary across ISPs, corporate networks, recursive resolvers, and browser/OS caches. When changing NS/delegation, parent and registrar caches can outlive a single A record change.
 
-### 4.3. Phân biệt NXDOMAIN, NODATA và SERVFAIL
+### 4.3. Distinguishing NXDOMAIN, NODATA, and SERVFAIL
 
-- **NXDOMAIN:** tên được truy vấn không tồn tại theo câu trả lời DNS hiện hành.
-- **NOERROR nhưng không có answer thuộc type yêu cầu:** tên có thể tồn tại nhưng **không có A**, dù có AAAA/TXT hoặc bản ghi loại khác. Không gọi đây là NXDOMAIN.
-- **SERVFAIL:** resolver không hoàn thành việc phân giải; có thể do DNSSEC validation, upstream hoặc lỗi tạm. Không mặc định là hostname không tồn tại.
-- **REFUSED:** server không chấp nhận truy vấn theo chính sách; thử đúng DNS server/zone trước khi nghi ngờ tên bị xóa.
+- **NXDOMAIN:** the queried name does not exist per the current DNS response.
+- **NOERROR with no answer for the requested type:** the name exists, yet **has no A record**, even if AAAA/TXT or other types exist. Do not call this NXDOMAIN.
+- **SERVFAIL:** the resolver could not complete resolution; may stem from DNSSEC validation, upstream issues, or transient errors. Do not assume the hostname is deleted.
+- **REFUSED:** the server refuses the query by policy; check the target DNS server/zone before suspecting deletion.
 
-**DNSSEC** cần chuỗi chữ ký hợp lệ. DS ở registrar không khớp DNSKEY của authoritative zone có thể gây SERVFAIL tại validating resolver ngay cả khi authoritative trả record nhìn có vẻ đúng.
+**DNSSEC** requires a valid signature chain. A registrar DS record mismatching the authoritative zone's DNSKEY causes SERVFAIL on validating resolvers even when authoritative answers look correct.
 
-## 5. Quy trình kiểm tra DNS public bằng lệnh read-only
+## 5. Read-Only Public DNS Inspection Procedure
 
-Thực hiện trên máy Linux/macOS có `dig` hoặc một máy ECS được phép kiểm tra. Những lệnh này chỉ truy vấn DNS; tránh chạy trong vòng lặp dày đặc vào production.
+Run on a Linux/macOS host with `dig` or an authorized ECS instance. These commands only query DNS; avoid tight loops against production.
 
-### 5.1. Kiểm tra A, AAAA, CNAME và NS
+### 5.1. Inspecting A, AAAA, CNAME, and NS
 
 ~~~bash
-# Thay bằng domain thuộc hệ thống được phép kiểm tra.
+# Replace with a domain you are authorized to test.
 dig api.example.com A
 dig api.example.com AAAA
 dig api.example.com CNAME
 
-# Xác định authoritative nameservers của zone cha.
+# Identify authoritative nameservers of the parent zone.
 dig example.com NS
 dig +trace api.example.com A
 ~~~
 
-**Cách đọc:**
+**How to read:**
 
- - `status: NOERROR` kèm `ANSWER SECTION` phù hợp: có record, nhưng chưa chứng minh IP/backend truy cập được.
-- `status: NXDOMAIN`: tra lại **exact FQDN**, delegation, Private Zone và cache âm.
-- `+trace`: xem đường delegation khi có thể; một số mạng/firewall chặn truy vấn cần thiết, kết quả có thể thiếu.
-- **A và AAAA cùng tồn tại**: một nhóm client có thể chọn IPv6, nhóm khác IPv4. Phải kiểm tra cả hai.
+- `status: NOERROR` with an appropriate `ANSWER SECTION`: record exists, though it does not prove IP/backend reachability.
+- `status: NXDOMAIN`: re-check **exact FQDN**, delegation, Private Zone, and negative cache.
+- `+trace`: inspects delegation path when possible; some networks/firewalls block required queries, producing partial results.
+- **Both A and AAAA exist**: one client group may choose IPv6 while another uses IPv4. Always check both.
 
-### 5.2. So sánh authoritative với recursive
+### 5.2. Comparing Authoritative vs Recursive
 
 ~~~bash
-# Ví dụ public recursive resolver; chỉ dùng nếu chính sách mạng cho phép.
+# Example public recursive resolvers; use only if network policy permits.
 dig @1.1.1.1 api.example.com A
 dig @8.8.8.8 api.example.com A
 
-# Sau khi xác minh đúng NS có thẩm quyền qua delegation:
+# After verifying the real authoritative NS via delegation:
 dig @ns1.example-dns.net api.example.com A
 ~~~
 
-**`ns1.example-dns.net` chỉ là placeholder**. Dùng tên authoritative **thực tế** tra được từ zone/registrar, không nhập một NS tùy ý rồi coi kết quả đó đại diện cho Alibaba Cloud DNS. Với geolocation/line-based routing, các DNS server hoặc requester có thể nhận answer khác có chủ đích; phải so với **chính sách routing thực tế**.
+**`ns1.example-dns.net` is only a placeholder**. Use the **actual** authoritative NS obtained from the zone/registrar rather than picking an arbitrary NS and treating it as Alibaba Cloud DNS. With geolocation/line-based routing, different DNS servers or clients may intentionally receive different answers; compare against the **actual routing policy**.
 
-### 5.3. Kiểm tra record mục tiêu và cache
+### 5.3. Checking Target Records and Caching
 
 ~~~bash
-# Kiểm tra kết quả CNAME và các cấp alias:
+# Inspect CNAME target and alias chain:
 dig www.example.com CNAME
 dig www.example.com A
 
-# Kiểm tra TXT cho thao tác xác minh domain/chứng chỉ:
+# Inspect TXT for domain/certificate validation:
 dig _acme-challenge.example.com TXT
 
-# Kiểm tra TTL còn lại của response từ resolver:
+# Check remaining TTL returned by the resolver:
 dig api.example.com A +noall +answer
 ~~~
 
-TTL hiển thị trong answer từ recursive resolver là **thời gian còn lại theo góc nhìn của resolver đó**, không phải chắc chắn giá trị TTL mới được cấu hình tại authoritative. Với **negative caching**, tên vừa được tạo có thể vẫn bị một resolver coi là không tồn tại cho đến khi negative cache hết hạn.
+The TTL returned by a recursive resolver is **the remaining time from that resolver's perspective**, not necessarily the newly configured authoritative TTL. With **negative caching**, a newly created name may still be treated as nonexistent until the negative cache expires.
 
-### 5.4. Công cụ Windows
+### 5.4. Windows Tools
 
 ~~~powershell
-# PowerShell có Resolve-DnsName trên Windows tương thích.
+# PowerShell provides Resolve-DnsName on compatible Windows versions.
 Resolve-DnsName api.example.com -Type A
 Resolve-DnsName api.example.com -Type AAAA
 Resolve-DnsName example.com -Type NS
 
-# Kiểm tra kết nối cổng TCP, không kiểm chứng TLS certificate.
+# Test TCP port connectivity; does not validate TLS certificates.
 Test-NetConnection api.example.com -Port 443
 
-# Dùng nslookup nếu không có dig.
+# Use nslookup if dig is unavailable.
 nslookup -type=CNAME www.example.com
 ~~~
 
-Kết quả `TcpTestSucceeded: True` chỉ cho biết có thể mở kết nối TCP; **chưa chứng minh TLS hoặc HTTP hoạt động**. Không gọi PowerShell alias `curl` mà không xác định phiên bản: trên Windows PowerShell cũ, `curl` có thể là alias cho `Invoke-WebRequest`; dùng `curl.exe` nếu có bản curl thực.
+`TcpTestSucceeded: True` shows only that a TCP socket opened; **it does not prove TLS or HTTP works**. Never call the PowerShell `curl` alias blindly: on legacy Windows PowerShell, `curl` aliases `Invoke-WebRequest`; invoke `curl.exe` when actual curl is installed.
 
-## 6. Alibaba Cloud DNS public: nguyên nhân thường gặp
+## 6. Alibaba Cloud Public DNS: Common Root Causes
 
-Theo tài liệu Alibaba Cloud DNS năm 2026, các nhóm lỗi nổi bật:
+According to 2026 Alibaba Cloud DNS documentation, prominent failure groups include:
 
-1. **Domain expired/suspended:** registrar chặn hoạt động hoặc domain hết hạn.
-2. **Sai NS delegation:** console Alibaba Cloud DNS có record nhưng registrar vẫn chỉ tới provider khác.
-3. **Thay NS chưa hoàn tất:** nhà cung cấp cũ và mới chưa đồng bộ record; người dùng nhận kết quả khác.
-4. **Sai subdomain/delegation:** `shop.example.com` có NS riêng nên không dùng record của parent zone.
-5. **Không có default DNS line:** một số requester không khớp line cụ thể và thiếu fallback.
-6. **Record conflict:** CNAME xung đột với A/AAAA hoặc nhiều record sai host.
-7. **TTL/cache cũ:** authoritative mới đúng nhưng recursive chưa hết TTL từ trước.
-8. **CNAME đích sai hoặc không tồn tại:** alias tới endpoint CDN/ALB đã đổi, disable hoặc xóa.
-9. **DNSSEC chain lỗi:** trả SERVFAIL ở resolver xác minh, người khác có thể thấy record.
-10. **IPv6 AAAA lỗi:** máy IPv4 hoạt động nhưng client ưu tiên IPv6 kết nối hỏng.
+1. **Domain expired/suspended:** registrar holds the domain or registration lapsed.
+2. **Wrong NS delegation:** Alibaba Cloud DNS console holds records, yet the registrar still points to another provider.
+3. **Incomplete NS migration:** old and new providers are out of sync on records; users see inconsistent answers.
+4. **Subdomain/delegation mismatch:** `shop.example.com` has its own NS delegation and ignores parent zone records.
+5. **Missing default DNS line:** some requesters match no specific line and lack a fallback.
+6. **Record conflict:** CNAME collides with A/AAAA or duplicate records on the wrong host.
+7. **Stale TTL/cache:** authoritative record is updated, yet recursive resolvers still hold prior TTLs.
+8. **Invalid or missing CNAME target:** alias points to a changed, disabled, or deleted CDN/ALB endpoint.
+9. **Broken DNSSEC chain:** validating resolvers return SERVFAIL while non-validating resolvers succeed.
+10. **Broken IPv6 AAAA:** IPv4 hosts work, while IPv6-preferring clients fail to connect.
 
-### 6.1. Phân biệt đổi record và đổi DNS provider
+### 6.1. Distinguishing Record Changes from DNS Provider Changes
 
-**Đổi record A/CNAME:** cần xác nhận authoritative zone đúng, sau đó theo dõi các resolver cache dựa trên TTL trước thay đổi.
+**Changing A/CNAME records:** confirm the authoritative zone is right, then monitor recursive caches based on the pre-change TTL.
 
-**Đổi NS provider:** phải cấu hình record tương thích trên **cả provider cũ và mới** trong giai đoạn chuyển, kiểm tra email MX/TXT, CAA, DNSSEC, CDN CNAME và các subdomain delegation. Tài liệu Alibaba Cloud cho biết thay NS có thể mất đến khoảng **48 giờ** tùy chuỗi cache/delegation; không mặc định mọi client sẽ cập nhật ngay.
+**Changing NS provider:** configure matching records on **both old and new providers** during transition, checking email MX/TXT, CAA, DNSSEC, CDN CNAMEs, and subdomain delegations. Alibaba Cloud documentation notes NS propagation can take up to roughly **48 hours** depending on cache/delegation chains; do not expect all clients to switch instantly.
 
-### 6.2. Quy trình xử lý record không có hiệu lực
+### 6.2. Workflow When a Record Appears Ineffective
 
 ~~~text
-Người dùng nhận IP sai/không có record
+Users get wrong IP / missing record
    ↓
-Kiểm tra registrar NS có trỏ đúng nơi quản lý?
-   ├─ Không → sửa delegation theo change plan, đồng bộ cả 2 DNS provider
-   └─ Có
+Does registrar NS point to the right management provider?
+   ├─ No → fix delegation per change plan, sync both DNS providers
+   └─ Yes
        ↓
-Kiểm tra authoritative answer theo đúng FQDN/record type/routing line
-       ├─ Sai → sửa record/chính sách authoritative có phê duyệt
-       └─ Đúng
+Check authoritative answer for exact FQDN/record type/routing line
+       ├─ Wrong → fix authoritative record/policy with approval
+       └─ Right
            ↓
-So sánh recursive tại khu vực lỗi, TTL và cache âm
-           ├─ Cache cũ → theo dõi TTL, không sửa liên tục
-           └─ Vẫn lỗi → DNSSEC, ISP, private resolver, DoH, hosts file
+Compare recursive answers in affected area, TTL, and negative cache
+           ├─ Stale cache → monitor TTL, avoid repeated edits
+           └─ Still failing → DNSSEC, ISP, private resolver, DoH, hosts file
 ~~~
 
-**Đừng xóa record cũ rồi tạo lại nhiều lần khi chưa phân biệt authoritative và cache.** Việc này tạo thêm thay đổi, khó rollback và làm tăng thời gian xác định nguyên nhân.
+**Do not repeatedly delete and recreate records before separating authoritative state from caching.** That creates extra churn, complicates rollback, and slows down root-cause isolation.
 
-## 7. Private Zone và split-horizon DNS trong VPC
+## 7. Private Zone and Split-Horizon DNS in VPC
 
-Một hệ thống chạy trên ECS/ACK có thể dùng **Alibaba Cloud DNS Private Zone** cho hostname nội bộ. Tên giống nhau có thể cho kết quả khác giữa Internet và VPC:
+Systems on ECS/ACK may use **Alibaba Cloud DNS Private Zone** for internal hostnames. The same name can resolve differently on the Internet vs inside a VPC:
 
 ~~~text
 Internet:
-  db.example.com → public DNS answer hoặc không tồn tại
+  db.example.com → public DNS answer or nonexistent
 
-ECS trong VPC được gắn Private Zone:
+ECS in VPC attached to Private Zone:
   db.example.com → 10.30.2.15
 
-ECS trong VPC khác chưa liên kết zone:
-  db.example.com → public answer, NXDOMAIN hoặc DNS forwarding path khác
+ECS in unattached VPC:
+  db.example.com → public answer, NXDOMAIN, or another DNS forwarding path
 ~~~
 
-Đây là **split-horizon DNS** có chủ đích, không tự động là lỗi. Tuy nhiên nếu Private Zone không có record hoặc gắn **effective scope** sai, ứng dụng trong VPC có thể không phân giải được dù máy bên ngoài nhìn thấy bản public đúng.
+This is intentional **split-horizon DNS**, not automatically a bug. However, if a Private Zone lacks a record or has the wrong **effective scope**, apps inside the VPC may fail to resolve even when external machines see the right public record.
 
-### 7.1. Những điều cần kiểm tra
+### 7.1. What to Check
 
-- Zone đã được tạo trong **đúng account và region/scope** chưa?
-- VPC đang chạy ECS/ACK có nằm trong **Effective Scope** của zone không?
-- Có record đúng **type, hostname, private IP** hay không?
-- Có **private/public zone trùng tên** và private zone đang che các record public không?
-- Hệ thống dùng DNS resolver mặc định VPC, custom recursive resolver, CoreDNS hay DNS forwarder?
-- Query có bị chặn bởi network ACL/security appliance hay quy tắc forwarding tới IDC không?
-- Khi kết nối hybrid, on-prem DNS có forwarding rule đúng tới Alibaba Cloud private DNS không?
+- Was the zone created in the **right account and region/scope**?
+- Is the VPC running ECS/ACK included in the zone's **Effective Scope**?
+- Does the record have the exact **type, hostname, and private IP**?
+- Do **overlapping private/public zones** exist where the private zone shadows public records?
+- Does the system use the default VPC DNS resolver, a custom recursive resolver, CoreDNS, or a DNS forwarder?
+- Are queries blocked by network ACLs, security appliances, or IDC forwarding rules?
+- In hybrid setups, does on-prem DNS have proper forwarding rules to Alibaba Cloud private DNS?
 
-Tài liệu Private Zone ghi rằng **record private có thể ghi đè public trong scope** và **gắn zone nhưng không có record** có thể khiến truy vấn từ VPC thất bại, tùy cấu hình recursive fallback. Do đó không lấy kết quả `dig` trên laptop Internet để kết luận về DNS mà ACK Pod đang dùng.
+Private Zone documentation notes that **private records can override public ones within scope** and that **attaching a zone without a matching record** can cause VPC queries to fail depending on recursive fallback configuration. Never use `dig` on an Internet laptop to draw conclusions about DNS inside an ACK Pod.
 
-### 7.2. Kiểm tra từ đúng nguồn xảy ra lỗi
+### 7.2. Test from the Exact Failing Source
 
 ~~~bash
-# Chạy bên trong ECS được cấp quyền tại VPC xảy ra lỗi.
+# Run inside an authorized ECS within the failing VPC.
 getent hosts db.example.com
 dig db.example.com A
 
-# Kiểm tra resolver hệ thống; không in thông tin nhạy cảm ra kênh công cộng.
+# Inspect system resolver; do not leak sensitive info to public channels.
 cat /etc/resolv.conf
 ~~~
 
-Trên Kubernetes, file `/etc/resolv.conf` của Pod thường trỏ tới **cluster DNS (CoreDNS)**. DNS policy, search domains, `ndots` và custom DNSConfig cũng ảnh hưởng kết quả; không đồng nhất hostname đủ FQDN với short name của Service.
+On Kubernetes, a Pod's `/etc/resolv.conf` usually points to **cluster DNS (CoreDNS)**. DNS policies, search domains, `ndots`, and custom DNSConfig all affect lookups; do not conflate full FQDNs with short Service names.
 
 ~~~bash
-# Chỉ dùng namespace/Pod test mà bạn được phép truy cập.
+# Use only a test namespace/Pod you are authorized to access.
 kubectl -n shop-dev exec deploy/shop-api -- cat /etc/resolv.conf
 
-# Nếu image có công cụ DNS:
+# If the image includes DNS utilities:
 kubectl -n shop-dev exec deploy/shop-api -- nslookup db.example.com
 ~~~
 
-**Chú ý:** image container có thể không cài `nslookup`, `dig` hoặc shell; việc lệnh thiếu binary **không chứng minh DNS lỗi**. Không thêm quyền đặc biệt hoặc cài tiện ích trực tiếp vào production container nếu chưa duyệt; dùng Pod debug đã được cấp quyền và dữ liệu thử.
+**Note:** container images often lack `nslookup`, `dig`, or a shell; missing binaries **do not prove DNS is broken**. Do not add extra privileges or install utilities directly into production containers without approval; use an authorized debug Pod with test data.
 
-## 8. Tách lỗi TCP/network khỏi DNS và TLS
+## 8. Separating TCP/Network Errors from DNS and TLS
 
-Sau khi DNS cho IP, ứng dụng phải kết nối đúng **đích và cổng**.
+Once DNS returns an IP, the app must connect to the right **destination and port**.
 
-### 8.1. Kiểm tra TCP 443
+### 8.1. Testing TCP 443
 
 ~~~bash
-# Kiểm tra endpoint HTTPS, không gửi payload nghiệp vụ.
+# Inspect HTTPS endpoint without sending business write payloads.
 curl -v --connect-timeout 5 --max-time 15 \
   -o /dev/null https://api.example.com/health
 
-# Với một công cụ thường có trên Linux:
+# Using a common Linux utility:
 nc -vz -w 5 api.example.com 443
 ~~~
 
-`curl -v` hiển thị địa chỉ IP kết nối, ALPN/TLS và HTTP; có thể in URL, headers, cookie nếu có. Chỉ dùng endpoint test và **không đưa Authorization token hoặc PII vào lệnh/log**. `nc` không phải máy nào cũng được cài; trên Windows dùng `Test-NetConnection`.
+`curl -v` prints the connected IP, ALPN/TLS details, and HTTP exchange; it may display URLs, headers, and cookies if present. Use test endpoints only and **never include Authorization tokens or PII in commands/logs**. `nc` may not be installed everywhere; on Windows use `Test-NetConnection`.
 
-### 8.2. Những lớp mạng cần rà soát trên Alibaba Cloud
+### 8.2. Network Layers to Audit on Alibaba Cloud
 
-| Lớp | Lỗi điển hình |
+| Layer | Typical Failure |
 | --- | --- |
-| Public domain → endpoint | Trỏ nhầm EIP, instance đã xóa, CNAME cũ |
-| EIP/NAT/network path | Không có route/Internet exposure đúng; NAT dùng cho outbound không tự cung cấp inbound |
-| ALB/NLB listener | Chưa có listener `443` hoặc protocol sai |
-| ECS Security Group | Chặn port backend từ đúng nguồn ALB |
-| VPC route/NACL | Chặn đường tới ECS/ACK hoặc response traffic |
-| ACK Service/Ingress | Service targetPort sai, endpoints trống hoặc Ingress controller lỗi |
-| App process | Spring Boot không bind đúng address/port, crash hoặc không Ready |
-| Proxy/enterprise egress | Firewall outbound, HTTP proxy, TLS inspection ảnh hưởng client |
+| Public domain → endpoint | Wrong EIP, deleted instance, stale CNAME |
+| EIP/NAT/network path | Missing route/Internet exposure; outbound NAT does not grant inbound |
+| ALB/NLB listener | Missing `443` listener or wrong protocol |
+| ECS Security Group | Blocks backend port from the actual ALB source |
+| VPC route/NACL | Blocks path to ECS/ACK or return traffic |
+| ACK Service/Ingress | Wrong Service `targetPort`, empty endpoints, or failing Ingress controller |
+| App process | Spring Boot bound to wrong address/port, crashed, or NotReady |
+| Proxy/enterprise egress | Outbound firewall, HTTP proxy, or TLS inspection affecting client |
 
-**Phân loại lỗi:** DNS trả IP đúng nhưng TCP 443 timeout → xử lý network/listener trước. TCP mở được nhưng OpenSSL handshake fail → đi vào TLS. TLS thành công nhưng HTTP 502 → kiểm tra proxy/backend/health check.
+**Fault classification:** DNS returns right IP yet TCP 443 times out → fix network/listener first. TCP opens yet OpenSSL handshake fails → dive into TLS. TLS succeeds yet HTTP 502 returns → inspect proxy/backend/health checks.
 
-**Ping không phải phép thử cổng HTTPS.** ICMP bị chặn không chứng minh TCP 443 hỏng; ngược lại ping thành công không bảo đảm listener 443 hoạt động.
+**Ping is not an HTTPS port test.** Blocked ICMP does not mean TCP 443 is down; conversely, ping success does not guarantee a 443 listener works.
 
-## 9. TLS căn bản: biết đang kiểm tra điều gì
+## 9. TLS Basics: Know What You Are Testing
 
-Một TLS handshake thường gồm:
+A TLS handshake typically follows:
 
-1. Client gửi **ClientHello** với phiên bản/cipher/ALPN và thường có **SNI hostname**.
-2. Server chọn protocol/cipher, trình **certificate chain**, chứng minh sở hữu private key và hoàn tất các bước theo TLS version.
-3. Client xác minh **hostname trong SAN**, thời hạn chứng chỉ, chain tới trust anchor, chính sách CA/trust, và các yêu cầu bảo mật khác.
-4. Nếu có **mTLS**, server còn yêu cầu và xác minh certificate của client.
-5. Khi kênh TLS thành công, tầng HTTP mới gửi **Host/:authority, path, headers và body**.
+1. Client sends **ClientHello** with versions/ciphers/ALPN and usually the **SNI hostname**.
+2. Server selects protocol/cipher, presents the **certificate chain**, proves private key possession, and completes handshake steps per TLS version.
+3. Client verifies **hostname in SAN**, validity dates, chain to a trust anchor, CA/trust policies, and security requirements.
+4. With **mTLS**, the server also requests and verifies a client certificate.
+5. Only after TLS succeeds does HTTP send **Host/`:authority`, path, headers, and body**.
 
-**SNI khác Host header:**
+**SNI differs from the Host header:**
 
-- **SNI** thuộc TLS; giúp phía nhận chọn **certificate** và virtual server trong handshake.
-- **HTTP Host** (HTTP/1.1) hoặc **:authority** (HTTP/2) dùng để định tuyến request khi TLS đã thiết lập.
-- Có thể cùng là `api.example.com`, nhưng hai giá trị **không tự đồng nhất**.
-- Kết nối đến một **IP** không kèm hostname/SNI đúng có thể nhận **default certificate**, gây chẩn đoán sai.
+- **SNI** belongs to TLS; it tells the server which **certificate** and virtual server to select during handshake.
+- **HTTP Host** (HTTP/1.1) or **`:authority`** (HTTP/2) routes the request once TLS is established.
+- Both may equal `api.example.com`, yet they are **not automatically identical**.
+- Connecting directly to an **IP** without the proper hostname/SNI may receive a **default certificate**, causing misdiagnosis.
 
-### 9.1. Phân biệt cert name, validity và chain
+### 9.1. Distinguishing Cert Name, Validity, and Chain
 
-| Thành phần | Câu hỏi xác minh |
+| Component | Verification Question |
 | --- | --- |
-| **SAN (Subject Alternative Name)** | Host người dùng truy cập có trong SAN/wildcard hợp lệ không? |
-| **NotBefore / NotAfter** | Chứng chỉ đã có hiệu lực và chưa hết hạn tại UTC client/server? |
-| **Intermediate chain** | Server đã gửi đủ intermediate mà client cần để xây trust path? |
-| **Root CA trust** | Client/JVM/OS có tin CA gốc hoặc CA nội bộ? |
-| **Private key match** | Chứng chỉ triển khai có khớp khóa riêng được dùng? |
-| **TLS version/cipher** | Client và server có bộ giao thức chung được phép? |
-| **SNI** | Client/edge/origin có gửi đúng hostname để chọn cert? |
-| **mTLS** | Server có yêu cầu client cert? Client có đúng cert và key? |
+| **SAN (Subject Alternative Name)** | Does the SAN/valid wildcard include the host the user accesses? |
+| **NotBefore / NotAfter** | Is the certificate currently valid against UTC time on client/server? |
+| **Intermediate chain** | Did the server send all intermediates needed to build a trust path? |
+| **Root CA trust** | Does the client/JVM/OS trust the root or internal CA? |
+| **Private key match** | Does the deployed certificate match the active private key? |
+| **TLS version/cipher** | Do client and server share an allowed protocol/cipher suite? |
+| **SNI** | Do client/edge/origin send the right hostname to select the cert? |
+| **mTLS** | Does the server demand a client cert, and does the client supply valid cert + key? |
 
-**Wildcard:** `*.example.com` thường bao phủ `api.example.com`, nhưng **không** tự bao phủ `example.com` hoặc `v2.api.example.com`; kiểm tra SAN thực thay vì suy diễn.
+**Wildcards:** `*.example.com` normally covers `api.example.com`, yet **does not** automatically cover `example.com` or `v2.api.example.com`; inspect the actual SAN rather than guessing.
 
-## 10. Kiểm tra TLS bằng OpenSSL và curl
+## 10. Inspecting TLS with OpenSSL and curl
 
-### 10.1. Xem chứng chỉ thật sự được trình bày
+### 10.1. View the Actual Certificate Presented
 
 ~~~bash
-# Dùng đúng hostname ở SNI và hostname verification.
+# Use exact hostname for both SNI and hostname verification.
 openssl s_client \
   -connect api.example.com:443 \
   -servername api.example.com \
@@ -395,32 +395,32 @@ openssl s_client \
   -showcerts < /dev/null
 ~~~
 
-Phân tích đầu ra:
+Analyze output:
 
-- **Server certificate/SAN**: có khớp tên người dùng truy cập?
-- **Issuer/chain**: trung gian có thiếu?
-- **Verification/Verify return code**: kết quả kiểm tra theo trust store của máy chạy OpenSSL.
-- **Protocol / Cipher**: phiên bản TLS và cipher đã thương lượng.
-- **TLS alert/handshake failure**: cần kiểm tra phiên bản, SNI, policy và mTLS.
+- **Server certificate/SAN**: matches the name users visit?
+- **Issuer/chain**: any missing intermediate?
+- **Verification/Verify return code**: verification outcome against the local machine's trust store.
+- **Protocol / Cipher**: negotiated TLS version and cipher.
+- **TLS alert/handshake failure**: inspect versions, SNI, policies, and mTLS.
 
-OpenSSL có khác biệt theo phiên bản; nếu tham số `-verify_hostname` không được hỗ trợ trên môi trường cũ, **không thay bằng “bỏ xác minh và coi thành công”**. Dùng phiên bản công cụ phù hợp hoặc xác minh bằng client có trust store được quản lý.
+OpenSSL options vary by version; if `-verify_hostname` is unsupported in an older build, **do not replace it with "skip verification and call it a pass."** Use an up-to-date tool or verify via a client with a managed trust store.
 
-### 10.2. Chỉ trích xuất trường chứng chỉ để xem hạn
+### 10.2. Extract Only Certificate Fields to Check Expiry
 
 ~~~bash
-# Chỉ in thông tin công khai của leaf certificate, không in private key.
+# Prints only public metadata of the leaf certificate, never private keys.
 openssl s_client \
   -connect api.example.com:443 \
   -servername api.example.com < /dev/null 2>/dev/null \
   | openssl x509 -noout -subject -issuer -dates -ext subjectAltName
 ~~~
 
-Lệnh này hữu ích cho leaf certificate, nhưng **không tự chứng minh chain đầy đủ** vì phần `openssl x509` chỉ đọc một certificate. Muốn kiểm tra chain phải xem `s_client -showcerts` hoặc dùng công cụ đánh giá toàn bộ chuỗi.
+Useful for leaf certificate details, yet **does not prove a complete chain** since `openssl x509` parses only one certificate. To inspect the chain, examine `s_client -showcerts` or use a full-chain validator.
 
-### 10.3. Thử TLS 1.2 và TLS 1.3
+### 10.3. Test TLS 1.2 and TLS 1.3
 
 ~~~bash
-# Kiểm thử protocol support tại endpoint được ủy quyền.
+# Test protocol support against an authorized endpoint.
 openssl s_client -connect api.example.com:443 \
   -servername api.example.com -tls1_2 < /dev/null
 
@@ -428,146 +428,146 @@ openssl s_client -connect api.example.com:443 \
   -servername api.example.com -tls1_3 < /dev/null
 ~~~
 
-**Một lần test không thành công** có thể do OpenSSL build trên máy client thiếu TLS 1.3, middlebox hoặc policy endpoint, không nhất thiết server không hỗ trợ. Không bật TLS 1.0/1.1 trở lại chỉ để chữa thiết bị cũ mà chưa đánh giá chính sách bảo mật và phương án nâng cấp client.
+**A single failed test** could mean the client's OpenSSL build lacks TLS 1.3, a middlebox interferes, or endpoint policy restricts it—not necessarily that the server lacks support. Never re-enable TLS 1.0/1.1 just to appease legacy devices without security policy review and a client upgrade plan.
 
-### 10.4. Phân biệt DNS sai và TLS sai bằng `--resolve`
+### 10.4. Distinguish DNS Errors from TLS Errors with `--resolve`
 
 ~~~bash
-# IP TEST-NET-3 là placeholder; thay bằng một IP của endpoint được phép kiểm thử.
+# TEST-NET-3 IP is a placeholder; replace with an authorized endpoint IP.
 curl -v --connect-timeout 5 --max-time 15 \
   --resolve api.example.com:443:203.0.113.10 \
   https://api.example.com/health
 ~~~
 
-`--resolve` buộc client kết nối tới IP cụ thể **trong lần thử đó**, nhưng vẫn dùng hostname trong URL cho **SNI/Host và kiểm tra certificate**. Nó giúp xác định DNS đang trỏ nhầm hay endpoint mới có vấn đề, đồng thời **không phải thay file hosts toàn hệ thống**.
+`--resolve` pins the target IP **for that single invocation** while preserving the URL hostname for **SNI/Host and certificate validation**. It separates wrong DNS from broken new endpoints without **editing system-wide hosts files**.
 
-**Giới hạn quan trọng:** Trỏ thẳng vào origin để bỏ qua CDN/WAF chỉ được làm trên **endpoint đã được owner cho phép**, vì có thể vượt cơ chế bảo vệ sản xuất và gây kết luận sai về đường đi thật. Không dùng `curl -k` / `--insecure` làm phương án khắc phục TLS production; tùy chọn đó bỏ qua xác minh và che lỗi chứng chỉ thực sự.
+**Important limit:** bypassing CDN/WAF directly to the origin must only target **owner-authorized endpoints**, as it circumvents production edge defenses and may misrepresent real traffic paths. Never use `curl -k` / `--insecure` as a production fix; it skips verification and masks real certificate flaws.
 
-## 11. Certificate Management Service và ALB HTTPS listener
+## 11. Certificate Management Service and ALB HTTPS Listeners
 
-Trong Alibaba Cloud, **Certificate Management Service** quản lý certificate; **ALB** có HTTPS/QUIC listeners cần bind certificate phù hợp. **Chứng chỉ đã được cấp** không đồng nghĩa đã **được triển khai trên mọi listener**.
+On Alibaba Cloud, **Certificate Management Service** manages certificates, while **ALB** HTTPS/QUIC listeners bind them. **An issued certificate is not automatically deployed to every listener.**
 
-### 11.1. Checklist ALB
+### 11.1. ALB Checklist
 
-1. Mở **ALB Console → Instances → đúng instance → Listeners**.
-2. Chọn listener HTTPS đúng **port, region, VPC và account**.
-3. Kiểm tra **default server certificate** và **additional certificates** (nếu multi-domain/SNI).
-4. Xác minh SAN, hiệu lực, issuer và certificate binding.
-5. Kiểm tra **TLS security policy**, phiên bản TLS/cipher hỗ trợ cho client.
-6. Kiểm tra nếu bật **mTLS**, client CA bundle và phạm vi edition/tính năng.
-7. Kiểm tra listener forwarding rule tới **server group/backend**, health check, backend protocol và port.
-8. Đối chiếu kết quả `openssl s_client` từ bên ngoài với certificate trên listener.
+1. Open **ALB Console → Instances → target instance → Listeners**.
+2. Select the HTTPS listener matching **port, region, VPC, and account**.
+3. Inspect the **default server certificate** and **additional certificates** (for multi-domain/SNI).
+4. Verify SANs, validity dates, issuer, and certificate binding.
+5. Check the **TLS security policy** and supported TLS versions/ciphers for clients.
+6. If **mTLS** is enabled, verify client CA bundles and edition/feature scope.
+7. Inspect forwarding rules to the **server group/backend**, health check, backend protocol, and port.
+8. Cross-check external `openssl s_client` results against the listener's bound certificate.
 
-Theo tài liệu ALB cập nhật 2026, listener có thể gắn **default certificate** và additional certs cho nhiều hostname. ALB dùng **SNI** để chọn certificate theo hostname; **exact match** thường được ưu tiên hơn wildcard trong các điều kiện lựa chọn. Nếu client không gửi SNI hoặc dùng tên không có cert tương ứng, có thể nhận **default cert** và báo domain mismatch.
+Per 2026 ALB documentation, listeners support a **default certificate** plus additional SNI certificates. ALB uses **SNI** to pick certificates by hostname; **exact matches** typically take precedence over wildcards under selection rules. If a client omits SNI or uses an unmatched hostname, ALB may serve the **default cert**, triggering a domain mismatch.
 
-### 11.2. Vì sao “đã renew rồi” vẫn thấy chứng chỉ cũ?
+### 11.2. Why "Renewed" Still Shows the Old Certificate
 
-- Đã gia hạn **quyền sử dụng/đặt mua**, nhưng **certificate mới chưa được CA cấp**.
-- Certificate mới đã cấp nhưng **ALB listener vẫn bind certificate cũ**.
-- Chỉ cập nhật ALB, còn client thực tế đi qua **CDN/WAF edge** vẫn dùng cert khác.
-- Có **nhiều ALB listeners, region hoặc account**; chỉ sửa một nơi.
-- Một số client vẫn kết nối tới IP/edge cũ do DNS cache.
-- Có **ECS/Nginx HTTPS termination** độc lập chưa reload cấu hình.
+- You renewed the **subscription/order**, yet the **new certificate has not been issued by the CA**.
+- The new cert was issued, yet the **ALB listener still binds the old certificate**.
+- Only ALB was updated while clients actually connect through a **CDN/WAF edge** holding another cert.
+- **Multiple ALB listeners, regions, or accounts** exist and only one was updated.
+- Some clients still hit old IPs/edges due to DNS caching.
+- An independent **ECS/Nginx HTTPS terminator** was not reloaded.
 
-Tài liệu Certificate Management Service nhấn mạnh: **renewal không tự đồng nghĩa phát hành/deploy certificate mới**; tự động hóa phụ thuộc tính năng managed/hosting và đích triển khai. Cần xem trạng thái **Issued, Deployed, Bound Domains** và kiểm tra **certificate mà client thật sự nhận**.
+Certificate Management Service documentation emphasizes: **renewal does not automatically equal certificate issuance/deployment**; automation depends on managed/hosting features and deployment targets. Check **Issued, Deployed, and Bound Domains** states, and verify the **certificate clients actually receive**.
 
-### 11.3. mTLS không phải lỗi certificate thông thường
+### 11.3. mTLS Is Not an Ordinary Certificate Error
 
-Nếu ALB listener hỗ trợ và đã bật **mutual TLS**, server có thể yêu cầu client certificate. Client không cung cấp certificate hợp lệ có thể nhận TLS alert hoặc lỗi xác thực **dù server certificate hoàn toàn đúng**.
+If an ALB listener supports and enables **mutual TLS**, the server demands a client certificate. A client without a valid cert receives a TLS alert or auth error **even when the server certificate is completely valid**.
 
-Cần xác minh:
+Verify:
 
-- Tính năng mTLS có được bật đúng edition/listener hỗ trợ?
-- CA certificate/trust policy nào ALB dùng để xác thực client?
-- Client có cert + private key + chain đúng và chưa hết hạn?
-- Client TLS library có gửi cert khi được yêu cầu?
-- Có phân biệt certificate **phục vụ server** và certificate **phục vụ client** trong hồ sơ?
+- Is mTLS enabled on a supported edition/listener?
+- Which CA certificate/trust policy does ALB use to validate clients?
+- Does the client have a valid, unexpired cert + private key + chain?
+- Does the client TLS library actually send the cert when challenged?
+- Are **server-side** and **client-side** certificates clearly separated in records?
 
-Không tắt mTLS cho toàn bộ production như cách “chữa nhanh” khi chưa có approval bảo mật.
+Never disable mTLS across production as a "quick fix" without security approval.
 
-## 12. CDN/WAF/edge: hai lớp chứng chỉ và origin fetch
+## 12. CDN/WAF/Edge: Two Certificate Layers and Origin Fetch
 
-Khi domain public CNAME tới **CDN hoặc WAF ở chế độ proxy**, browser không trực tiếp thương lượng TLS với ECS/ALB origin trong mọi trường hợp.
+When a public domain CNAMEs to **CDN or proxy-mode WAF**, browsers do not always negotiate TLS directly with the ECS/ALB origin.
 
 ~~~mermaid
 flowchart LR
     C["Browser"] -->|"DNS CNAME / TLS Client→Edge"| E["CDN/WAF Edge"]
-    E -->|"Origin fetch HTTP hoặc HTTPS"| O["ALB / Nginx Origin"]
+    E -->|"Origin fetch HTTP or HTTPS"| O["ALB / Nginx Origin"]
     O --> APP["Application"]
-    E -->|"Edge SSL certificate"| CERT1["Certificate edge"]
-    O -->|"Origin SSL certificate nếu HTTPS"| CERT2["Certificate origin"]
+    E -->|"Edge SSL certificate"| CERT1["Edge certificate"]
+    O -->|"Origin SSL certificate if HTTPS"| CERT2["Origin certificate"]
 ~~~
 
-### 12.1. Lỗi ở edge certificate
+### 12.1. Edge Certificate Failures
 
-**Triệu chứng:** Trình duyệt báo `ERR_CERT_DATE_INVALID` hoặc `ERR_CERT_COMMON_NAME_INVALID` ngay khi truy cập site, bất kể backend ứng dụng có đang khỏe hay không.
+**Symptom:** browsers show `ERR_CERT_DATE_INVALID` or `ERR_CERT_COMMON_NAME_INVALID` immediately on access regardless of backend health.
 
-**Kiểm tra:**
-1. `dig` xác định domain đi qua CNAME/edge đúng chưa.
-2. `openssl s_client` đến domain public để lấy cert **edge**.
-3. Trong CDN/WAF Console, xem certificate **đã gắn đúng accelerated/protected domain** chưa.
-4. Kiểm tra cả apex và `www`/`api`; cert cho `www.example.com` không mặc nhiên bao phủ `example.com`.
-5. Nếu đổi chứng chỉ, xác minh từ nhiều vantage point và theo dõi thời gian phân phối cấu hình.
+**Checks:**
+1. Run `dig` to confirm the domain routes via the expected CNAME/edge.
+2. Run `openssl s_client` against the public domain to inspect the **edge** cert.
+3. In the CDN/WAF Console, check that the certificate is **bound to the exact accelerated/protected domain**.
+4. Check both apex and `www`/`api`; a `www.example.com` cert does not automatically cover `example.com`.
+5. After updating a cert, verify from multiple vantage points and allow configuration rollout propagation time.
 
-**Sửa origin certificate đơn lẻ không chữa edge certificate hết hạn.**
+**Replacing only the origin certificate will not fix an expired edge certificate.**
 
-### 12.2. Lỗi ở origin HTTPS
+### 12.2. Origin HTTPS Failures
 
-**Triệu chứng:** Browser thấy cert edge hợp lệ, nhưng CDN trả **502** hoặc origin fetch failure khi edge kết nối qua HTTPS.
+**Symptom:** browsers see a valid edge cert, yet CDN returns **502** or origin fetch failure when connecting over HTTPS.
 
-**Nguyên nhân phổ biến theo tài liệu CDN:**
+**Common causes per CDN docs:**
 
-- Origin chỉ nghe HTTP/80, trong khi edge cố fetch HTTPS/443.
-- Port origin fetch không đúng.
-- Origin dùng virtual host theo **SNI**, nhưng edge gửi sai hoặc không gửi SNI.
-- Origin Host khác hostname mà web server route; trả 400/404 hoặc chọn site sai.
-- Origin certificate hết hạn, thiếu intermediate, self-signed không được trust hoặc không chứa hostname edge dùng để xác minh.
-- Security Group/firewall chỉ cho client trực tiếp nhưng chặn IP nguồn origin fetch.
-- Timeout/overload tại origin.
+- Origin listens only on HTTP/80 while edge tries HTTPS/443 origin fetch.
+- Incorrect origin fetch port.
+- Origin relies on **SNI** virtual hosting, while edge sends the wrong SNI or omits it.
+- Origin Host differs from the hostname the web server routes; returns 400/404 or hits wrong site.
+- Origin certificate is expired, missing intermediates, untrusted self-signed, or lacks the hostname edge verifies.
+- Security Group/firewall allows direct clients yet blocks edge origin-fetch source IPs.
+- Timeout/overload at the origin.
 
-### 12.3. Phân biệt Origin Host và Origin SNI
+### 12.3. Distinguishing Origin Host vs Origin SNI
 
-| Giá trị | Tầng | Dùng làm gì? |
+| Setting | Layer | Purpose |
 | --- | --- | --- |
-| **Origin SNI** | TLS ClientHello từ CDN đến origin | Chọn chứng chỉ/vhost TLS |
-| **Origin Host** | HTTP request từ CDN đến origin | Chọn virtual host và routing ứng dụng |
-| **Origin address** | IP/DNS nơi CDN kết nối | Xác định đích TCP |
-| **Origin protocol** | HTTP hay HTTPS | Xác định có TLS tại origin hay không |
+| **Origin SNI** | TLS ClientHello from CDN to origin | Selects TLS certificate/vhost |
+| **Origin Host** | HTTP request from CDN to origin | Selects HTTP virtual host and app routing |
+| **Origin address** | IP/DNS CDN connects to | Determines TCP destination |
+| **Origin protocol** | HTTP or HTTPS | Determines whether origin hop uses TLS |
 
-Ví dụ origin thực sự phục vụ `origin.shop.example.com` với cert cho tên đó. Nếu edge gửi **SNI=api.shop.example.com** nhưng origin chỉ có cert `origin.shop.example.com`, xác minh TLS có thể thất bại. Phải **khớp SNI với SAN và virtual host** của origin; không đổi bừa Host/SNI nếu app route theo hostname khác.
+Suppose the origin actually serves `origin.shop.example.com` with a cert for that name. If the edge sends **SNI=api.shop.example.com** while the origin only holds a cert for `origin.shop.example.com`, TLS verification can fail. **Align SNI with the origin's SAN and vhost**; do not blindly change Host/SNI if app routing depends on another hostname.
 
-### 12.4. Kiểm tra nguồn không qua edge
+### 12.4. Testing Origin Without Crossing the Edge
 
 ~~~bash
-# Chỉ sử dụng khi có quyền test trực tiếp origin/IP.
+# Use only when authorized to test origin/IP directly.
 curl -v --resolve origin.shop.example.com:443:198.51.100.20 \
   https://origin.shop.example.com/health
 ~~~
 
-So sánh:
+Compare:
 
-- **Public hostname lỗi, origin tốt:** điều tra CDN/WAF edge, CNAME, origin SNI/Host, edge→origin path.
-- **Origin cũng lỗi TLS:** điều tra cert/listener/Nginx/ALB tại origin.
-- **Origin TLS tốt nhưng 502 vẫn có:** xem edge source IP allowlist, Host header, backend errors hoặc timeout.
+- **Public hostname fails, origin succeeds:** investigate CDN/WAF edge, CNAME, origin SNI/Host, edge→origin path.
+- **Origin also fails TLS:** investigate cert/listener/Nginx/ALB at origin.
+- **Origin TLS succeeds yet 502 persists:** inspect edge source IP allowlists, Host header, backend errors, or timeouts.
 
-**Không công bố IP origin nhạy cảm trong ticket public.** Nếu hệ thống dùng WAF/CDN để bảo vệ production, phép thử origin phải được duyệt và không dùng để truy cập dữ liệu khách.
+**Never publish sensitive origin IPs in public tickets.** Where WAF/CDN protects production, origin tests require approval and must never access customer data.
 
-## 13. HTTPS termination tại ECS/Nginx hoặc ACK Ingress
+## 13. HTTPS Termination at ECS/Nginx or ACK Ingress
 
-Không phải ứng dụng nào cũng terminate TLS tại ALB. Một số kiến trúc dùng Nginx trên ECS hoặc ingress controller trong ACK.
+Not all architectures terminate TLS at ALB. Some use Nginx on ECS or an Ingress controller in ACK.
 
-### 13.1. Nginx: cấu hình tham khảo
+### 13.1. Nginx: Reference Configuration
 
 ~~~nginx
 server {
     listen 443 ssl;
     server_name api.example.com;
 
-    # Path được quản lý bởi hệ thống cấp cert của tổ chức.
+    # Paths managed by the organization's certificate system.
     ssl_certificate     /etc/nginx/tls/fullchain.pem;
     ssl_certificate_key /etc/nginx/tls/server.key;
 
-    # Chính sách TLS phải phù hợp với tiêu chuẩn tổ chức/client.
+    # TLS policy must match org/client standards.
     ssl_protocols TLSv1.2 TLSv1.3;
 
     location / {
@@ -578,21 +578,21 @@ server {
 }
 ~~~
 
-**Đây chỉ là đoạn cấu hình học tập.** Chưa bao gồm đầy đủ proxy headers, bảo vệ header tin cậy, timeout, logging, security hardening và thực tế triển khai của từng phiên bản Nginx. **Private key không được đưa vào Git hoặc log**.
+**This snippet is for study only.** It omits full proxy headers, trusted-header sanitization, timeouts, logging, security hardening, and Nginx version specifics. **Never store private keys in Git or logs.**
 
-Khi được ủy quyền thay cert trên máy Nginx:
+When authorized to update a cert on an Nginx host:
 
-1. Xác minh cert và private key khớp, file fullchain có intermediate đúng.
-2. Kiểm tra quyền file: web server phải đọc được cert/key, user khác không được quyền quá rộng.
-3. Chạy `nginx -t` sau khi đổi cấu hình trên host được phép.
-4. Chỉ reload/restart trong change window hoặc theo quy trình vận hành.
-5. Test **từ bên ngoài** với đúng SNI/Host; xác minh NotAfter và SAN thực chạy.
+1. Verify certificate and private key match, and `fullchain` contains needed intermediates.
+2. Check file permissions: web server can read cert/key without overly broad permissions for other users.
+3. Run `nginx -t` after config edits on the authorized host.
+4. Reload/restart only inside a change window or per operational procedure.
+5. Test **externally** with exact SNI/Host; verify active NotAfter and SAN.
 
-**Đã chép PEM mới lên disk nhưng không reload Nginx** có thể khiến TLS listener tiếp tục dùng cert cũ. Nếu SSL nằm ở ALB thì **sửa Nginx origin sẽ không thay cert client nhận từ ALB**.
+**Writing new PEM files to disk without reloading Nginx** leaves the TLS listener serving the old certificate. If SSL terminates at ALB, **updating Nginx at the origin will not change the cert clients receive from ALB**.
 
-### 13.2. ACK Ingress và Kubernetes TLS Secret
+### 13.2. ACK Ingress and Kubernetes TLS Secrets
 
-Với ACK, controller có thể terminate TLS qua Ingress hoặc Gateway:
+In ACK, controllers can terminate TLS via Ingress or Gateway:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -618,9 +618,9 @@ spec:
                   number: 8080
 ~~~
 
-**Lưu ý:** Đây là ví dụ cấu trúc Kubernetes Ingress phổ biến, không cam kết mọi **ALB Ingress Controller** hay mọi lớp ACK xử lý đúng cùng annotation/TLS Secret theo cách này. Chọn ingress class/controller và cơ chế certificate binding đúng tài liệu controller cụ thể; khi ALB controller terminate TLS tại ALB, certificate có thể được quản lý qua **Certificate Management Service/ALB resource**, không đơn giản là Secret như Nginx Ingress.
+**Note:** this shows standard Kubernetes Ingress structure, not a guarantee that every **ALB Ingress Controller** or ACK tier uses the exact same annotations or TLS Secret handling. Pick ingress class/controller and certificate binding per the specific controller docs; when ALB controller terminates TLS at ALB, certificates may be managed via **Certificate Management Service/ALB resources** rather than plain Secrets like Nginx Ingress.
 
-Kiểm tra read-only:
+Read-only inspection:
 
 ~~~bash
 kubectl -n shop-dev get ingress shop-api
@@ -629,132 +629,132 @@ kubectl -n shop-dev get service shop-api
 kubectl -n shop-dev get endpoints shop-api
 ~~~
 
-**Không in giá trị Kubernetes TLS Secret/private key** vào log/ticket. Nếu cần xác minh certificate đã dùng, xem metadata/thumbprint phù hợp và certificate mà client nhận qua `openssl s_client`, không dump cả Secret.
+**Never print Kubernetes TLS Secret contents/private keys** into logs or tickets. Verify active certificates via safe metadata/thumbprints and external `openssl s_client`, not by dumping the Secret.
 
-## 14. Backend trả 502/503/504: DNS và TLS có thể đã qua
+## 14. Backend Returns 502/503/504: DNS and TLS May Have Passed
 
-Tài liệu ALB 2026 hướng dẫn dùng **access logs và upstream_status** để phân biệt trạng thái backend và trạng thái ALB trả cho client.
+2026 ALB docs recommend **access logs and `upstream_status`** to separate backend status from what ALB returned to the client.
 
-| Mã | Ý nghĩa chung | Hướng kiểm tra |
+| Code | General Meaning | Inspection Path |
 | --- | --- | --- |
-| **400** | Header/SNI/Host hoặc request không hợp lệ; có thể do origin virtual host | Host/Origin SNI, HTTP headers |
-| **403** | WAF/ACL/ứng dụng từ chối; cũng có thể do backend health check bị chặn | WAF rules, SG, app auth |
-| **404** | Route/path/host không khớp, health path sai | ALB rule, ingress, Spring Boot mapping |
-| **502** | Proxy/ALB không nhận response hợp lệ hoặc backend tự trả 502 | Layer phát sinh, `upstream_status`, origin TLS |
-| **503** | Không có backend khỏe, hết capacity hoặc maintenance | Server group, health checks, replica |
-| **504** | Proxy đợi upstream quá thời hạn | App latency, DB, network, timeout |
-| **500** | Backend application exception hoặc proxy tạo lỗi | Correlate request ID và application logs |
+| **400** | Invalid header/SNI/Host or request; possibly origin vhost | Host/Origin SNI, HTTP headers |
+| **403** | Rejected by WAF/ACL/app; or backend health check blocked | WAF rules, SG, app auth |
+| **404** | Route/path/host mismatch, wrong health path | ALB rule, ingress, Spring Boot mapping |
+| **502** | Proxy/ALB received invalid response or backend returned 502 | Originating layer, `upstream_status`, origin TLS |
+| **503** | No healthy backends, out of capacity, or maintenance | Server group, health checks, replicas |
+| **504** | Proxy timed out waiting for upstream | App latency, DB, network, timeouts |
+| **500** | Backend app exception or proxy error | Correlate request ID and application logs |
 
-### 14.1. ALB health check không giống truy cập người dùng
+### 14.1. ALB Health Checks Differ from User Traffic
 
-ALB health check có thể dùng **protocol, port, path và Host riêng**. Một Spring Boot app trả 200 khi client gửi `Host: api.example.com` nhưng trả 404 cho health check nếu health check domain sai.
+ALB health checks can use a **separate protocol, port, path, and Host**. A Spring Boot app might return 200 when a client sends `Host: api.example.com` yet return 404 to health checks if the health check domain is wrong.
 
 Checklist:
 
-1. Đúng **HTTP hay HTTPS**? Đừng dùng HTTP health check với backend chỉ nhận HTTPS.
-2. Đúng **backend port** và đường đi VPC/SG?
-3. Đúng **health check path**, ví dụ `/actuator/health/readiness` nếu endpoint được bật?
-4. Đúng **Host header/health check domain** nếu vhost routing yêu cầu?
-5. Backend trả mã HTTP nào, mất bao lâu? Có quá tải?
-6. Có health check từ tất cả AZ/đường ALB liên quan không?
+1. Correct **HTTP vs HTTPS**? Never point an HTTP check at an HTTPS-only backend.
+2. Correct **backend port** and VPC/SG path?
+3. Correct **health check path**, e.g., `/actuator/health/readiness` if enabled?
+4. Correct **Host header/health check domain** if vhost routing requires it?
+5. Which HTTP status and latency does the backend return? Is it overloaded?
+6. Are health checks passing from all relevant AZs/ALB paths?
 
-**Không coi 401/403/404 là “healthy” chỉ để chuyển status xanh** khi ứng dụng thực sự lỗi; điều chỉnh endpoint health cho chính xác và bảo vệ phù hợp.
+**Do not mark 401/403/404 as "healthy" just to turn status green** when the app is actually failing; fix the health endpoint accurately and protect it properly.
 
-### 14.2. Client-facing TLS OK nhưng backend TLS fail
+### 14.2. Client-Facing TLS OK Yet Backend TLS Fails
 
-Nếu ALB listener HTTPS forward tới backend HTTPS, đó là **hai chặng TLS riêng**. Cần kiểm tra chính sách giữa load balancer và backend theo tính năng hiện hành: backend SSL/TLS version, port, certificate expectations và SNI/host nếu hỗ trợ. Không nhầm việc browser tin ALB cert với việc ALB có thể kết nối backend.
+If an HTTPS ALB listener forwards to an HTTPS backend, those are **two separate TLS hops**. Inspect the policy between load balancer and backend per current feature support: backend SSL/TLS version, port, certificate expectations, and SNI/host if supported. Never confuse a browser trusting ALB's cert with ALB being able to connect to the backend.
 
-## 15. Lỗi redirect, HSTS và mixed content
+## 15. Redirect Loops, HSTS, and Mixed Content
 
-### 15.1. Redirect loop do thiếu thông tin scheme
+### 15.1. Redirect Loop from Missing Scheme Info
 
-Một kiến trúc thường gặp:
+A common architecture:
 
 ~~~text
 Browser HTTPS → CDN/ALB HTTPS termination
                        ↓
-                HTTP đến Nginx/App
+                HTTP to Nginx/App
                        ↓
-App tưởng request là HTTP, redirect sang HTTPS
+App thinks request is HTTP, redirects to HTTPS
                        ↓
-Browser lại HTTPS → lặp
+Browser requests HTTPS again → loop
 ~~~
 
-Nếu app dựa vào **X-Forwarded-Proto**, phải cấu hình đúng ở load balancer/proxy và chỉ tin những proxy được ủy quyền. Không cho client tùy ý cung cấp header này để đánh lừa scheme/security decisions.
+If the app relies on **`X-Forwarded-Proto`**, configure it accurately on load balancers/proxies and trust only authorized proxies. Never let arbitrary Internet clients spoof this header to bypass scheme/security checks.
 
-Dùng:
+Run:
 
 ~~~bash
-# Chỉ kiểm tra headers/redirect công khai, tránh endpoint có dữ liệu cá nhân.
+# Inspect public headers/redirects only; avoid endpoints with personal data.
 curl -sS -D - -o /dev/null --max-redirs 0 https://api.example.com/
 curl -sS -L -D - -o /dev/null --max-redirs 5 https://api.example.com/
 ~~~
 
-Kiểm tra từng `HTTP/1.1 301` hoặc `302` và `Location`. Lệnh `-L` có thể theo nhiều redirect; dùng `--max-redirs` để không rơi vào loop dài. Với API dùng POST, redirect có thể ảnh hưởng method/body; không thử POST thật chỉ để kiểm chứng.
+Check each `HTTP/1.1 301` or `302` and its `Location`. `-L` follows redirects; use `--max-redirs` to avoid long loops. For POST APIs, redirects can alter methods/bodies; never send real mutating POSTs just to test.
 
-**Trường hợp cụ thể ALB:** Tài liệu ALB cảnh báo cấu hình redirect HTTP→HTTPS dùng biến `port` sai có thể tạo URL `https://domain:80/`. Với HTTPS chuẩn, cấu hình redirect port phù hợp là **443**, không phải giữ 80 từ request nguồn.
+**Specific ALB case:** ALB docs warn that an HTTP→HTTPS redirect rule misusing a `port` variable can produce `https://domain:80/`. For standard HTTPS, configure redirect port **443**, rather than preserving port 80 from the incoming request.
 
-### 15.2. HSTS và cache của browser
+### 15.2. HSTS and Browser Caching
 
-- **HSTS** khiến browser nâng HTTP thành HTTPS theo policy đã nhận trước đó, kể cả khi tester nhập `http://`.
-- Browser có thể cache DNS, connection, HSTS hoặc kết quả 301; thử **client sạch/incognito** và so sánh lệnh CLI.
-- HSTS **preload** là quyết định lâu dài có tác động lớn tới subdomains; không bật/chỉnh `includeSubDomains` bừa khi một số subdomain chưa có HTTPS.
-- Nếu HTTPS chưa hoạt động, một domain đã được preload có thể khó dùng HTTP tạm để cứu ngay; ưu tiên sửa TLS.
-- **Mixed content:** trang HTTPS nhúng HTTP script, ảnh, iframe hoặc API khiến browser chặn/cảnh báo; không phải lỗi TLS handshake của trang gốc.
+- **HSTS** forces browsers to upgrade HTTP to HTTPS per a previously cached policy, even if the tester types `http://`.
+- Browsers cache DNS, connections, HSTS, and 301s; test with a **clean/incognito client** and compare against CLI tools.
+- HSTS **preload** is a long-term decision with broad subdomain impact; never enable `includeSubDomains` carelessly if some subdomains lack HTTPS.
+- If HTTPS breaks, a preloaded domain cannot easily fall back to HTTP as an emergency workaround; prioritize fixing TLS.
+- **Mixed content:** an HTTPS page loading HTTP scripts, images, iframes, or APIs causes browser blocks/warnings; this is not a TLS handshake failure on the main page.
 
-### 15.3. TLS certificate hợp lệ nhưng browser vẫn “Not secure”
+### 15.3. Valid TLS Certificate Yet Browser Shows "Not Secure"
 
-Ngoài cert/chain, có thể có mixed content, form đăng nhập qua HTTP, chuyển hướng về origin không an toàn hoặc nội dung từ third-party. Xem **browser developer tools → Security/Console/Network** để biết request nào bị chặn; không sửa toàn bộ cert khi chỉ một asset HTTP bị lỗi.
+Beyond cert/chain, causes include mixed content, HTTP login forms, redirects to insecure origins, or third-party assets. Check **browser developer tools → Security/Console/Network** to see which request failed; do not replace working certs when a single HTTP asset is at fault.
 
-## 16. Java/Spring Boot: lỗi TLS từ ứng dụng gọi ra ngoài
+## 16. Java/Spring Boot: Outbound TLS Failures from the Application
 
-Một hướng lỗi khác: **khách truy cập Spring Boot qua HTTPS thành công**, nhưng **Spring Boot gọi RDS/Redis/API đối tác qua TLS lại thất bại**.
+The reverse failure pattern: **clients reach Spring Boot over HTTPS fine**, yet **Spring Boot fails TLS calls to RDS/Redis/partner APIs**.
 
-### 16.1. Các ngoại lệ đáng chú ý
+### 16.1. Notable Java Exceptions
 
-| Lỗi trong Java | Nghi phạm | Kiểm tra |
+| Java Exception | Suspect | Check |
 | --- | --- | --- |
-| `UnknownHostException` | DNS resolver trong container/JVM, Private Zone, CoreDNS | Kiểm tra FQDN tại Pod và namespace |
-| `ConnectException: Connection refused` | Port/service chưa lắng nghe | Endpoint/SG/listener |
-| `SocketTimeoutException: connect timed out` | Route, firewall, network | Đường TCP từ nơi chạy app |
-| `SSLHandshakeException: PKIX path building failed` | JVM truststore không tin CA/intermediate | Certificate chain, truststore được áp dụng |
-| `CertificateExpiredException` | Server cert hết hạn hoặc clock sai | NotBefore/NotAfter và thời gian |
-| `No subject alternative DNS name matching` | SAN không khớp hostname | SNI/URL, cert SAN |
-| `handshake_failure` | Protocol/cipher, mTLS, client cert | TLS policy, JDK và endpoint |
-| `No appropriate protocol` | Java client không hỗ trợ hoặc đã disable version yêu cầu | JDK config và TLS security policy |
+| `UnknownHostException` | Container/JVM DNS resolver, Private Zone, CoreDNS | Check FQDN from inside the Pod and namespace |
+| `ConnectException: Connection refused` | Port/service not listening | Endpoint/SG/listener |
+| `SocketTimeoutException: connect timed out` | Route, firewall, network | TCP path from app runtime host |
+| `SSLHandshakeException: PKIX path building failed` | JVM truststore lacks CA/intermediate | Certificate chain, active truststore |
+| `CertificateExpiredException` | Expired server cert or clock skew | NotBefore/NotAfter and system clock |
+| `No subject alternative DNS name matching` | SAN does not match hostname | SNI/URL, cert SAN |
+| `handshake_failure` | Protocol/cipher, mTLS, client cert | TLS policy, JDK, and endpoint |
+| `No appropriate protocol` | Java client lacks or disabled required TLS version | JDK config and TLS security policy |
 
-**Cẩn thận:** `PKIX path building failed` có thể xảy ra ngay cả khi trình duyệt trên laptop hoạt động, vì **JVM truststore khác OS/browser trust store**, hoặc app dùng JDK/truststore tùy biến chưa cập nhật CA.
+**Caution:** `PKIX path building failed` can happen even when a laptop browser succeeds because the **JVM truststore differs from the OS/browser trust store**, or the app uses a custom JDK/truststore lacking updated CAs.
 
-### 16.2. Quy trình điều tra Java không làm lộ secret
+### 16.2. Secret-Safe Java Investigation Workflow
 
-1. Ghi **full exception class**, thông điệp đầu tiên, source host, đích FQDN/port, JDK version, không ghi credentials.
-2. Từ **chính ECS/Pod đang lỗi**, kiểm tra DNS và TCP.
-3. Dùng OpenSSL/curl với đúng hostname để xác định cert/chain mà host có thể thấy.
-4. Kiểm tra **JVM truststore path**, certificates đã tin, proxy/SSL inspection và Java TLS version.
-5. Với private CA, nhập đúng CA vào truststore theo change control; không dùng trust-all certificate manager hoặc vô hiệu hóa hostname verification.
-6. Kiểm tra mTLS nếu API đối tác yêu cầu client certificate.
-7. Kiểm tra connection pooling, DNS cache của JVM và sự thay đổi endpoint nếu issue chỉ xuất hiện sau DNS cutover.
-8. Kiểm thử trong dev/staging bằng chứng chỉ và đường truy cập tương đương; redeploy/restart khi thay truststore/runtime cần thiết.
+1. Record the **full exception class**, primary message, source host, target FQDN/port, and JDK version without credentials.
+2. From the **exact failing ECS/Pod**, test DNS and TCP.
+3. Run OpenSSL/curl with the exact hostname to inspect the cert/chain visible from that host.
+4. Inspect **JVM truststore path**, trusted CAs, proxy/SSL inspection, and Java TLS versions.
+5. For private CAs, import the CA into the truststore under change control; never use a trust-all manager or disable hostname verification.
+6. Check mTLS if the partner API demands a client certificate.
+7. Check connection pooling, JVM DNS caching, and endpoint updates if errors started after DNS cutover.
+8. Test in dev/staging with matching certs and paths; redeploy/restart when truststore/runtime updates require it.
 
-**Không bật `javax.net.debug=all` lâu dài trên production**: log handshake có thể rất nhiều và tùy ngữ cảnh làm lộ metadata/chi tiết không nên công khai. Nếu được phép thu debug, dùng phạm vi hẹp, thời gian ngắn, mask/redact và retention riêng.
+**Never leave `javax.net.debug=all` enabled long-term in production**: handshake logs are massive and depending on context may expose metadata/details unsuitable for broad access. If approved for brief capture, keep scope narrow, timeboxed, masked/redacted, and separately retained.
 
-### 16.3. Một phép kiểm tra quan trọng: cùng vantage point
+### 16.3. Key Check: Match the Vantage Point
 
-Nếu test laptop chạy `curl` thành công nhưng ACK Pod lỗi, **không** kết luận API đối tác luôn khỏe. Pod có thể:
+If `curl` on a laptop succeeds while an ACK Pod fails, **do not** conclude the partner API is universally reachable. The Pod may:
 
-- Dùng Private Zone/cluster DNS khác.
-- Đi qua NAT/egress IP khác (đối tác có IP allowlist).
-- Dùng proxy outbound/TLS inspection.
-- Có JDK truststore hoặc phiên bản TLS khác.
-- Bị NetworkPolicy, Security Group hoặc egress firewall chặn.
+- Use a different Private Zone/cluster DNS.
+- Egress through a different NAT/IP (if the partner uses an IP allowlist).
+- Hit an outbound proxy/TLS inspection appliance.
+- Have a different JDK truststore or TLS version.
+- Be blocked by NetworkPolicy, Security Group, or egress firewall.
 
-Luôn tái hiện từ **nơi chính request lỗi được thực hiện** và so với một nơi khỏe.
+Always reproduce from **where the failing request actually originates**, and compare against a healthy vantage point.
 
-## 17. DNSSEC, IPv6 và những lỗi khó tái hiện
+## 17. DNSSEC, IPv6, and Hard-to-Reproduce Failures
 
-### 17.1. DNSSEC gây SERVFAIL theo vùng
+### 17.1. DNSSEC Causing Regional SERVFAIL
 
-Nếu DNSSEC đang bật, cần đồng bộ **DS record ở registrar** và **DNSKEY/RRSIG ở authoritative**. Khi đổi DNS provider, DS cũ có thể không khớp khóa của nhà cung cấp mới: validating resolver trả SERVFAIL, một số resolver khác vẫn phân giải được.
+When DNSSEC is enabled, the **registrar's DS record** and **authoritative DNSKEY/RRSIG** must stay synchronized. During a DNS provider migration, stale DS records fail to match the new provider's keys: validating resolvers return SERVFAIL while non-validating ones still resolve.
 
 ~~~bash
 dig example.com DS +dnssec
@@ -762,214 +762,214 @@ dig example.com DNSKEY +dnssec
 dig api.example.com A +dnssec
 ~~~
 
-**Không tắt DNSSEC tùy tiện trên production.** Khi cần chuyển DNS provider, theo quy trình chính thức để quản lý DS và khóa; việc bật/tắt sai thứ tự có thể gây outage. Tài liệu Alibaba Cloud nhấn mạnh cần xử lý DS ở registrar theo thứ tự khi vô hiệu hóa DNSSEC.
+**Never disable DNSSEC casually in production.** Follow formal procedures to manage DS records and keys during provider migrations; disabling/enabling out of order can trigger an outage. Alibaba Cloud docs emphasize handling registrar DS records in the right sequence when disabling DNSSEC.
 
-### 17.2. IPv6 AAAA sai
+### 17.2. Broken IPv6 AAAA Records
 
-- Browser/OS hiện đại có thể thử IPv6 và IPv4 theo chính sách kết nối riêng.
-- A record đúng nhưng AAAA trỏ tới IP chưa có listener, security policy hoặc route có thể gây lỗi không đồng đều.
-- Đo riêng IPv4/IPv6, kiểm tra **IPv6 support** của CDN/ALB và backend theo region/edition.
+- Modern browsers/OSes race or prefer IPv6 and IPv4 per internal connection policies.
+- A valid A record paired with an AAAA record pointing to an unconfigured IP, blocked security rule, or missing route yields inconsistent failures.
+- Test IPv4/IPv6 separately and verify **IPv6 support** on CDN/ALB and backends per region/edition.
 
 ~~~bash
-# Chỉ thử endpoint được phép, giới hạn thời gian.
+# Test authorized endpoints only, with timeouts.
 curl -4 -v --connect-timeout 5 --max-time 15 https://api.example.com/health
 curl -6 -v --connect-timeout 5 --max-time 15 https://api.example.com/health
 ~~~
 
-`curl -6` thất bại cũng có thể do **mạng client không có IPv6**, không tự kết luận AAAA hoặc server hỏng.
+A failed `curl -6` can also indicate **the client network lacks IPv6**—do not automatically blame AAAA or the server.
 
-### 17.3. DNS over HTTPS (DoH), VPN và file hosts
+### 17.3. DNS over HTTPS (DoH), VPN, and Hosts Files
 
-Khi chỉ một máy lỗi:
+When only one machine fails:
 
-- Kiểm tra DNS resolver được hệ điều hành hoặc browser dùng.
-- Browser dùng **DoH** có thể bỏ qua DNS nội bộ, gây khác biệt.
-- VPN/enterprise DNS có thể trả private IP không reachable khi ở ngoài mạng.
-- File hosts có thể ghim IP cũ, bỏ qua DNS thật.
-- Proxy có thể tự phân giải DNS ở phía proxy, không phải ở máy client.
-- Các cache TLS/HTTP/301 có thể khiến thay DNS không hiện hiệu ứng ngay.
+- Check which DNS resolver the OS or browser uses.
+- Browsers using **DoH** can bypass internal DNS, causing discrepancies.
+- VPN/corporate DNS may return private IPs unreachable outside the corporate network.
+- A local hosts file can pin a stale IP, bypassing real DNS.
+- Proxies can resolve DNS on the proxy side rather than on the client machine.
+- TLS/HTTP/301 caches can mask recent DNS updates.
 
-Thử từ một client độc lập giúp khoanh vùng nhưng **không được kết luận “ISP lỗi” nếu chưa có dữ liệu từ resolver/network cùng khu vực**.
+Testing from an independent client helps isolate the problem, yet **never conclude "ISP fault" without resolver/network data from that region**.
 
-## 18. Quy trình điều tra end-to-end theo tầng
+## 18. End-to-End Layered Investigation Flow
 
-Đây là **runbook đọc/quan sát** cho một incident HTTPS. Chỉ làm hành động ghi/sửa sau change approval.
+This is a **read/observation runbook** for an HTTPS incident. Execute write/edit actions only after change approval.
 
 ~~~mermaid
 flowchart TD
-    S["Nhận sự cố: domain, thời điểm, client, mã lỗi"] --> DNS{"DNS trả đúng? A/AAAA/CNAME/NS"}
-    DNS -->|"Không"| D1["Kiểm tra authoritative, TTL, delegation, Private Zone, DNSSEC"]
-    DNS -->|"Có"| TCP{"TCP tới endpoint:443 hoạt động?"}
-    TCP -->|"Không"| N1["Route, SG, NACL, listener, public/private path"]
-    TCP -->|"Có"| TLS{"TLS handshake và hostname verify PASS?"}
-    TLS -->|"Không"| T1["Certificate, SAN, chain, SNI, trust, mTLS, cipher"]
-    TLS -->|"Có"| HTTP{"HTTP status/redirect đúng?"}
-    HTTP -->|"Không"| H1["Edge→origin, ALB health, Host, backend, timeout, app"]
-    HTTP -->|"Có"| OK["Kiểm tra nghiệp vụ, monitor nhiều vantage point"]
-    D1 --> V["Thay đổi có phê duyệt, xác minh lại"]
+    S["Incident received: domain, time, client, error"] --> DNS{"DNS returns expected A/AAAA/CNAME/NS?"}
+    DNS -->|"No"| D1["Check authoritative, TTL, delegation, Private Zone, DNSSEC"]
+    DNS -->|"Yes"| TCP{"TCP to endpoint:443 succeeds?"}
+    TCP -->|"No"| N1["Route, SG, NACL, listener, public/private path"]
+    TCP -->|"Yes"| TLS{"TLS handshake & hostname verify PASS?"}
+    TLS -->|"No"| T1["Certificate, SAN, chain, SNI, trust, mTLS, cipher"]
+    TLS -->|"Yes"| HTTP{"HTTP status/redirect valid?"}
+    HTTP -->|"No"| H1["Edge→origin, ALB health, Host, backend, timeout, app"]
+    HTTP -->|"Yes"| OK["Verify business flow, monitor multiple vantage points"]
+    D1 --> V["Approved change, re-verify"]
     N1 --> V
     T1 --> V
     H1 --> V
     V --> DNS
 ~~~
 
-### 18.1. Checklist 12 bước
+### 18.1. 12-Step Checklist
 
-1. Ghi **incident ID**, client/vantage point, timezone, lỗi gốc, request ID và thời điểm.
-2. Xác định **hostname chính xác** và request path (không đính kèm secret/query PII).
-3. Tra **NS/delegation**, A/AAAA/CNAME từ authoritative và recursive resolver.
-4. Nếu lỗi VPC-only, kiểm tra **Private Zone effective scope, CoreDNS và DNS forwarding**.
-5. Đo TCP tới **đúng endpoint** và cổng.
-6. Dùng `openssl s_client` với **SNI chính xác**, kiểm tra SAN, chain, validity, version/cipher.
-7. Xác định **tầng terminate TLS**: edge, ALB, ECS/Nginx hay Ingress.
-8. Nếu qua CDN/WAF, kiểm tra **origin protocol, port, Host, SNI** và origin certificate.
-9. Nếu TLS ổn, phân tích **status HTTP, redirects, ALB/CDN upstream_status**.
-10. Kiểm tra **backend health, Service endpoints, Spring Boot health và database/dependency**.
-11. Chỉ sửa **một lớp đã khoanh vùng**, có rollback/approval; tránh đồng thời đổi NS, cert và routing.
-12. Xác minh từ **client đang lỗi, client khỏe và vị trí khác**; lưu bằng chứng và cập nhật runbook.
+1. Record **incident ID**, client/vantage point, timezone, exact error, request ID, and timestamp.
+2. Identify the **exact hostname** and request path (strip secrets/query PII).
+3. Query **NS/delegation** and A/AAAA/CNAME from authoritative and recursive resolvers.
+4. For VPC-only errors, inspect **Private Zone effective scope, CoreDNS, and DNS forwarding**.
+5. Test TCP to the **exact endpoint** and port.
+6. Run `openssl s_client` with the **exact SNI**, verifying SAN, chain, validity, and version/cipher.
+7. Identify the **TLS termination tier**: edge, ALB, ECS/Nginx, or Ingress.
+8. If behind CDN/WAF, check **origin protocol, port, Host, SNI**, and origin certificate.
+9. Once TLS passes, analyze **HTTP status, redirects, and ALB/CDN `upstream_status`**.
+10. Inspect **backend health, Service endpoints, Spring Boot health, and DB/dependencies**.
+11. Edit **only the single isolated layer**, with rollback/approval; avoid changing NS, certs, and routing simultaneously.
+12. Verify from the **failing client, a healthy client, and external locations**; save evidence and update the runbook.
 
-## 19. Bốn tình huống sự cố thực tế
+## 19. Four Real-World Incident Scenarios
 
-### 19.1. Case A — Đổi NS sang Alibaba Cloud DNS, khách ở một ISP bị NXDOMAIN
+### 19.1. Case A — Migrated NS to Alibaba Cloud DNS, Users on One ISP Get NXDOMAIN
 
-**Bối cảnh:** Tổ chức chuyển authoritative DNS provider trong tối qua. Người vận hành thấy record A ở Alibaba Cloud DNS đúng nhưng một số khách vẫn không vào được.
+**Context:** the org switched authoritative DNS providers last night. Operators see the right A record in Alibaba Cloud DNS, yet some customers still cannot connect.
 
-**Giả thuyết có thể kiểm chứng:**
+**Testable hypotheses:**
 
-- Registrar/registry delegation chưa đồng nhất; một số recursive resolver dùng NS cũ.
-- DNS provider cũ không còn record trước khi hết thời gian cache/delegation.
-- Negative cache còn giữ NXDOMAIN.
-- DNSSEC DS cũ không khớp key mới, làm một số resolver SERVFAIL.
-- Một subdomain có NS riêng không được chuyển đủ.
+- Registrar/registry delegation is inconsistent; some recursive resolvers still query old NS.
+- Old DNS provider dropped records before cache/delegation expired.
+- Negative cache still holds NXDOMAIN.
+- Old DNSSEC DS fails to match new keys, returning SERVFAIL on validating resolvers while others resolve.
+- A subdomain with separate NS delegation was not fully migrated.
 
-**Cách xử lý:**
+**Resolution:**
 
-1. So sánh NS tại registrar, parent delegation và authoritative thực.
-2. Query trực tiếp **cả old/new authoritative** từ vùng được phép.
-3. Xem TTL và câu trả lời NXDOMAIN/SERVFAIL thực của ISP lỗi.
-4. Khôi phục record tương thích ở provider cũ trong thời gian chuyển nếu quy trình cho phép.
-5. Nếu DNSSEC liên quan, xử lý DS/key theo đúng hướng dẫn và phê duyệt.
-6. Theo dõi nhiều resolver đến khi thống nhất, tránh thay NS liên tục.
+1. Compare NS at registrar, parent delegation, and live authoritative servers.
+2. Query **both old and new authoritative servers** directly from an authorized host.
+3. Inspect TTL and actual NXDOMAIN/SERVFAIL responses from the failing ISP.
+4. Restore matching records on the old provider during transition if policy allows.
+5. If DNSSEC is active, handle DS/keys per approved procedure.
+6. Monitor multiple resolvers until converged rather than flipping NS repeatedly.
 
-**Không kết luận:** “TTL 60 giây nên toàn bộ Internet đã cập nhật sau 60 giây”. NS/delegation và cache âm có hành vi khác.
+**Do not conclude:** "TTL is 60 seconds, so the entire Internet updated in 60 seconds." NS/delegation and negative caches behave differently.
 
-### 19.2. Case B — Renew certificate nhưng browser vẫn nhận cert hết hạn
+### 19.2. Case B — Certificate Renewed, Yet Browsers Receive the Expired Cert
 
-**Bối cảnh:** Certificate Management Service đã cấp cert mới. ALB listener được cập nhật, nhưng browser vẫn báo `ERR_CERT_DATE_INVALID`.
+**Context:** Certificate Management Service issued a new cert and ALB listener was updated, yet browsers still report `ERR_CERT_DATE_INVALID`.
 
-**Đường điều tra:**
+**Diagnostic trace:**
 
 ~~~text
 DNS query:
-  api.example.com → CNAME tới CDN edge
+  api.example.com → CNAME to CDN edge
 Browser TLS peer:
-  CDN edge certificate (đã hết hạn)
+  CDN edge certificate (expired)
 ALB origin TLS peer:
-  ALB certificate (đã cập nhật mới)
+  ALB certificate (newly updated)
 Root cause:
-  Chưa deploy certificate mới trên CDN edge
+  New certificate not yet deployed to CDN edge
 ~~~
 
-**Khắc phục:** Dùng quy trình quản lý certificate của CDN/WAF đúng domain; kiểm tra SAN, NotAfter, TLS handshake từ client; thiết lập owner cho **mọi endpoint terminate TLS** và cảnh báo expiry. Không đổi ALB certificate nhiều lần khi bằng chứng chỉ ra edge.
+**Fix:** follow the CDN/WAF certificate deployment workflow for the exact domain; verify SAN, NotAfter, and client-side TLS handshake; assign owners for **every TLS termination point** and add expiry alerts. Stop repeatedly rebinding ALB certs when evidence points to the edge.
 
-### 19.3. Case C — CDN HTTPS trả 502, ALB trực tiếp chạy tốt
+### 19.3. Case C — CDN HTTPS Returns 502, Direct ALB Works
 
-**Bối cảnh:** Edge HTTPS handshake thành công, CDN trả 502. Đội backend kiểm tra ứng dụng và database đều khỏe.
+**Context:** Edge HTTPS handshake succeeds, CDN returns 502. Backend team verifies app and DB are healthy.
 
-**Phát hiện có thể xảy ra:**
+**Likely findings:**
 
-- CDN origin fetch HTTPS, ALB origin listener 443 có cert cho `origin.shop.example.com`.
-- CDN gửi `Origin SNI=api.shop.example.com`; cert origin không chứa hostname đó.
-- Origin SSL validation thất bại, edge trả 502.
+- CDN fetches origin over HTTPS; ALB origin listener 443 holds a cert for `origin.shop.example.com`.
+- CDN sends `Origin SNI=api.shop.example.com`; the origin cert lacks that hostname.
+- Origin SSL validation fails, so edge returns 502.
 
-**Khắc phục:** Kiểm tra origin SNI/Host và certificate SAN; cấu hình **đúng hostname được origin phục vụ**, giữ TLS validation, test từ đường được phép. Đồng thời rà soát backend health/port và CDN origin logs để phân biệt từ chối TLS với timeout.
+**Fix:** check origin SNI/Host and cert SAN; configure the **exact hostname served by origin** while keeping TLS verification enabled, then test from an authorized path. Also check backend health/port and CDN origin logs to separate TLS rejection from timeouts.
 
-**Không dùng:** Tắt verify certificate hoặc chuyển toàn bộ traffic khách hàng về origin public để chữa tạm khi chưa đánh giá bảo mật.
+**Avoid:** disabling certificate verification or shifting all customer traffic directly to the public origin as a workaround without security review.
 
-### 19.4. Case D — Chỉ ACK Pod không phân giải được internal DB hostname
+### 19.4. Case D — Only ACK Pods Fail to Resolve Internal DB Hostname
 
-**Bối cảnh:** Laptop truy cập public `db.example.com` bình thường, nhưng `shop-api` trên ACK bị `UnknownHostException` sau khi chuyển VPC.
+**Context:** laptops resolve public `db.example.com` normally, while `shop-api` on ACK throws `UnknownHostException` after a VPC move.
 
-**Điểm phát hiện:**
+**Findings:**
 
-- Private Zone `example.com` có effective scope gắn VPC cũ.
-- ACK cluster nằm trong VPC mới không được gắn zone.
-- Hoặc zone đã gắn VPC mới nhưng thiếu record `db`, che kết quả public.
-- CoreDNS/forwarding rule khác vì team đã thay DNS policy.
+- Private Zone `example.com` has effective scope bound to the old VPC.
+- The ACK cluster sits in a new VPC not attached to the zone.
+- Or the zone is attached to the new VPC yet lacks the `db` record, shadowing the public answer.
+- CoreDNS/forwarding rules differ due to a DNS policy change.
 
-**Khắc phục:** Kiểm tra authoritative Private Zone, effective scope theo VPC/account/region, record và DNS của Pod. Thay đổi sau review, test từ **Pod trong cùng namespace/VPC** và kiểm tra lại kết nối TCP/TLS DB; không sửa public DNS khi lỗi chỉ nằm trong private resolution.
+**Fix:** inspect authoritative Private Zone, effective scope by VPC/account/region, records, and Pod DNS. Apply reviewed changes, test from a **Pod in the same namespace/VPC**, and verify DB TCP/TLS connectivity; never alter public DNS for a private resolution failure.
 
-## 20. Giảm thiểu sự cố mà không tạo thêm rủi ro
+## 20. Mitigating Incidents Without Introducing New Risk
 
-### 20.1. Ưu tiên biện pháp có thể đảo ngược
+### 20.1. Prefer Reversible Measures
 
-| Vấn đề đã xác minh | Biện pháp có thể cân nhắc | Điều kiện |
+| Verified Issue | Measure to Consider | Condition |
 | --- | --- | --- |
-| Authoritative record sai | Sửa record về endpoint đúng | Có owner approval, ghi before/after và TTL |
-| New NS chưa hoàn tất | Giữ zone tương thích trên old/new provider | Không xóa record cũ vội |
-| Certificate edge hết hạn | Deploy cert mới đúng domain vào edge | Cert SAN/chain hợp lệ, xác minh handshake |
-| ALB thiếu additional certificate | Bind certificate đúng SNI | Rà listener và edition, tránh chạm domain khác |
-| Origin SNI sai | Chỉnh origin SNI/Host theo cert/vhost | Không vô hiệu hóa TLS validation |
-| TLS policy quá chặt cho client được phép | Nâng client; đánh giá policy tương thích | Không tự hạ chuẩn trên toàn production |
-| mTLS client thiếu cert | Cấp đúng client credential/trust | Không tắt mTLS cho mọi người |
-| Private Zone scope sai | Gắn VPC/forwarder đúng | Test từ trong VPC, không phát tán private info |
-| Redirect loop | Sửa scheme/proxy trust/redirect port | Không làm lộ HTTP plain-text |
-| ALB backend Unhealthy | Sửa path/protocol/port/SG hoặc app health | Không “allow” mọi status lỗi |
+| Wrong authoritative record | Update record to correct endpoint | Owner approval, record before/after and TTL |
+| Incomplete NS cutover | Keep compatible zones on old/new providers | Do not delete old records prematurely |
+| Expired edge cert | Deploy valid new cert for domain at edge | Valid SAN/chain, verify handshake |
+| ALB missing additional cert | Bind cert matching SNI | Verify listener and edition; avoid touching unrelated domains |
+| Wrong Origin SNI | Align origin SNI/Host with cert/vhost | Keep TLS validation enabled |
+| Overly strict TLS policy for allowed client | Upgrade client; evaluate compatibility policy | Never lower baseline across all production |
+| mTLS client missing cert | Issue valid client credential/trust | Never disable mTLS globally |
+| Wrong Private Zone scope | Attach correct VPC/forwarder | Test from inside VPC; do not leak private details |
+| Redirect loop | Fix scheme/proxy trust/redirect port | Never expose plaintext HTTP |
+| ALB backend Unhealthy | Fix path/protocol/port/SG or app health | Never "allow" error status codes |
 
-### 20.2. Điều tuyệt đối tránh trong xử lý nhanh
+### 20.2. What to Strictly Avoid in Emergency Fixes
 
-- Không dùng `curl -k` hoặc Java trust-all làm **giải pháp lâu dài**.
-- Không thay DNS trực tiếp trên registrar theo kiểu thử nhiều lần mà không backup zone.
-- Không mở `0.0.0.0/0` vào port quản trị/backend chỉ để test.
-- Không chuyển WAF/CDN sang bypass public origin nếu không có phương án bảo vệ tương đương.
-- Không xóa HSTS preload hoặc tắt HTTPS mà chưa hiểu tác động đến client.
-- Không paste **private key, JWT, database password, cookie hoặc URL chứa PII** vào ticket, chat và pipeline logs.
-- Không coi test thành công trên một máy là khẳng định mọi ISP/VPC/IPv6 đều ổn.
-- Không dùng restart hàng loạt backend khi bằng chứng cho thấy **DNS authoritative** hoặc **edge cert** lỗi.
+- Never use `curl -k` or Java trust-all as a **long-term fix**.
+- Never repeatedly edit DNS at the registrar without backing up the zone.
+- Never open `0.0.0.0/0` on admin/backend ports just to test.
+- Never bypass WAF/CDN straight to a public origin without equivalent protection.
+- Never remove HSTS preload or disable HTTPS without understanding client impact.
+- Never paste **private keys, JWTs, DB passwords, cookies, or PII-bearing URLs** into tickets, chats, or pipeline logs.
+- Never treat one machine's success as proof for every ISP/VPC/IPv6 client.
+- Never mass-restart backends when evidence shows **authoritative DNS** or **edge cert** failure.
 
-## 21. Quan sát, log và bằng chứng sau xử lý
+## 21. Observability, Logs, and Post-Incident Evidence
 
-### 21.1. Nguồn dữ liệu nên liên kết
+### 21.1. Data Sources to Correlate
 
-| Thành phần | Bằng chứng cần thu |
+| Component | Evidence to Capture |
 | --- | --- |
-| Public DNS | NS, A/AAAA/CNAME, answer, TTL, rcode theo resolver/vùng |
-| Private Zone | Effective Scope, zone/record, forwarding, query source |
+| Public DNS | NS, A/AAAA/CNAME, answers, TTL, rcode across resolvers/regions |
+| Private Zone | Effective Scope, zone/records, forwarding, query source |
 | CDN/WAF | CNAME, edge TLS cert, origin protocol/SNI/Host, response status |
 | ALB | Listener/cert/TLS policy, access logs, upstream status, health checks |
 | ECS/ACK | Security Group, Service/Ingress/Endpoints, Pod logs, app readiness |
 | Spring Boot | Exceptions, latency, correlation ID, outbound DNS/TLS errors |
 | Certificate Management | Issued/Deployed, SAN, NotBefore/NotAfter, renewal/hosting |
-| ActionTrail/CI | Thay đổi gần nhất, người thực hiện, rollback/approval |
-| CloudMonitor/SLS/ARMS | Availability, 5xx, TLS fail/health check, traces và alert |
+| ActionTrail/CI | Recent changes, actor, rollback/approval |
+| CloudMonitor/SLS/ARMS | Availability, 5xx, TLS failures/health checks, traces, and alerts |
 
-**Tài liệu lưu bằng chứng** cần tránh xuất response body nhạy cảm. Ưu tiên công cụ chỉ đọc, filter theo khoảng thời gian, request ID, source region và mã lỗi. Không đăng tải toàn bộ HAR có cookie/Authorization nếu chưa mask.
+**Evidence archives** should omit sensitive response bodies. Favor read-only tools filtered by time window, request ID, source region, and error codes. Never upload full HAR files containing cookies/Authorization headers unmasked.
 
-### 21.2. Mẫu incident report
+### 21.2. Sample Incident Report
 
 ~~~yaml
-# Mẫu quản lý sự cố nội bộ, không phải API Alibaba Cloud.
+# Internal incident management template, not an Alibaba Cloud API.
 incident_id: "INC-DNS-TLS-EXAMPLE-003"
 start_time_utc: "2026-11-29T04:15:00Z"
 service: "shop-api"
 hostname: "api.example.com"
 scope:
-  affected_clients: "Một phần người dùng IPv6 / ISP cụ thể"
+  affected_clients: "Subset of IPv6 / specific ISP users"
   regions: ["region-A"]
 symptom:
   client_error: "ERR_CERT_COMMON_NAME_INVALID"
   http_status: null
   observed_stage: "TLS handshake Client -> CDN"
 evidence:
-  authoritative_dns: "NS và CNAME phù hợp"
-  recursive_dns: "Kết quả resolver được ghi ở phụ lục bảo vệ"
-  certificate_san: "Không chứa api.example.com"
+  authoritative_dns: "NS and CNAME match"
+  recursive_dns: "Resolver outputs recorded in protected appendix"
+  certificate_san: "Does not contain api.example.com"
   tls_peer: "CDN edge"
-  last_change: "Thay certificate binding lúc 04:00 UTC"
-hypothesis: "Edge certificate không phủ domain"
+  last_change: "Certificate binding updated at 04:00 UTC"
+hypothesis: "Edge certificate does not cover domain"
 remediation:
   change_id: "CHG-EXAMPLE"
-  action: "Bind cert đã phát hành phù hợp SAN lên CDN"
+  action: "Bind issued cert with matching SAN to CDN"
 verification:
   tls_hostname_check: "PASS"
   dns_check: "PASS"
@@ -977,206 +977,206 @@ verification:
   time_to_detect_minutes: 5
   time_to_recover_minutes: 24
 follow_up:
-  - "Expiry/SAN monitoring cho mọi TLS termination point"
-  - "Pre-deploy check multi-host SAN"
+  - "Expiry/SAN monitoring for every TLS termination point"
+  - "Pre-deploy multi-host SAN check"
 owner: "platform-sre"
 ~~~
 
-Các mốc thời gian và dữ kiện chỉ **minh họa**. Trong thực tế phải ghi từ log/ticket đã kiểm chứng, không điền PASS khi chưa quan sát. Không lưu raw private key, PII hoặc secret bên trong evidence.
+Timestamps and details are **illustrative only**. In practice, populate strictly from verified logs/tickets—never mark PASS without observing it. Never store raw private keys, PII, or secrets inside evidence.
 
-## 22. Phòng ngừa lỗi DNS/TLS bằng thay đổi có kiểm soát
+## 22. Preventing DNS/TLS Failures Through Controlled Changes
 
-### 22.1. Trước khi đổi DNS/NS
+### 22.1. Before Changing DNS/NS
 
-1. Export/copy **đủ các record và routing policies**: A, AAAA, CNAME, MX, TXT, CAA, NS, SRV, DNSSEC.
-2. Kiểm tra **registrar delegation**, subdomain delegation và chính sách DNSSEC.
-3. Chuẩn bị authoritative zone mới và kiểm chứng **trực tiếp** trước cutover.
-4. Hạ TTL **trước change window đủ sớm** nếu được phép; cache cũ vẫn tuân TTL cũ.
-5. Lập danh sách client/ISP/vantage points và business smoke tests.
-6. Có kế hoạch coexistence old/new provider và rollback; tránh dual-writer DNS thiếu quản lý.
+1. Export/copy **all records and routing policies**: A, AAAA, CNAME, MX, TXT, CAA, NS, SRV, DNSSEC.
+2. Check **registrar delegation**, subdomain delegations, and DNSSEC policies.
+3. Build the new authoritative zone and verify answers **directly** before cutover.
+4. Lower TTL **well ahead of the change window** if permitted; old caches still honor old TTLs.
+5. Prepare a list of client/ISP/vantage points and business smoke tests.
+6. Plan old/new provider coexistence and rollback; avoid unmanaged dual-writer DNS edits.
 
-### 22.2. Trước khi thay certificate/TLS policy
+### 22.2. Before Changing Certificates/TLS Policies
 
-1. Tìm **mọi termination points**: CDN, WAF, ALB, Nginx, Ingress, gateway và origin.
-2. Kiểm tra full **SAN list** bao phủ apex/`www`/`api`/subdomains cần thiết.
-3. Kiểm tra CA chain, thuật toán, TLS policy, hỗ trợ client cũ được phép.
-4. Xác định mTLS/CA client nếu có.
-5. Kiểm tra certificate **Issued** và **Deployed**, không chỉ renewal paid.
-6. Thay đổi có staged verification và rollback an toàn.
-7. Từ nhiều mạng kiểm tra `openssl s_client`/browser và synthetic requests.
-8. Duy trì cảnh báo sắp hết hạn **30/14/7 ngày** là ví dụ policy; chọn cadence phù hợp CA/Managed Service và đội trực.
+1. Inventory **all termination points**: CDN, WAF, ALB, Nginx, Ingress, gateways, and origins.
+2. Verify the full **SAN list** covers apex/`www`/`api`/required subdomains.
+3. Check CA chain, algorithms, TLS policy, and approved legacy client compatibility.
+4. Identify mTLS/client CAs if applicable.
+5. Verify the certificate is both **Issued** and **Deployed**, not merely paid for renewal.
+6. Use staged verification and a safe rollback.
+7. Test across multiple networks with `openssl s_client`/browser and synthetic requests.
+8. Maintain expiry alerts—e.g., **30/14/7 days** as a sample policy; match cadence to CA/Managed Service and on-call workflows.
 
-### 22.3. Monitoring chủ động
+### 22.3. Proactive Monitoring
 
-| Canary/monitor | Tín hiệu |
+| Canary/Monitor | Signal |
 | --- | --- |
-| DNS public | Kết quả NS/A/AAAA/CNAME từ nhiều resolver, rcode, TTL |
-| DNS private | Resolve thành công từ ECS/ACK trong từng VPC trọng yếu |
-| TLS handshake | Kết quả hostname verification, SAN/chain và ngày hết hạn |
-| HTTPS synthetic | Truy cập domain/path bằng SNI và Host thực, HTTP status |
-| Origin fetch | CDN/WAF 5xx, ALB upstream_status và backend health |
-| App | p95/p99, error rate, SSLHandshakeException/UnknownHostException |
-| Security | Thay DNS record, NS, certificate binding, TLS policy, SG |
-| Cost | Số lượng check, log retention, CDN/WAF HTTPS traffic và region probe |
+| Public DNS | NS/A/AAAA/CNAME results across resolvers, rcode, TTL |
+| Private DNS | Successful resolution from ECS/ACK inside each critical VPC |
+| TLS handshake | Hostname verification result, SAN/chain, and expiration date |
+| HTTPS synthetic | Domain/path reachability using real SNI and Host, HTTP status |
+| Origin fetch | CDN/WAF 5xx, ALB `upstream_status`, and backend health |
+| App | p95/p99, error rate, `SSLHandshakeException`/`UnknownHostException` |
+| Security | Edits to DNS records, NS, certificate bindings, TLS policies, SGs |
+| Cost | Probe volume, log retention, CDN/WAF HTTPS traffic, and regional probes |
 
-Không nên cấu hình monitor “tin mọi cert” hoặc chỉ kiểm tra TCP 443 rồi báo site xanh. Một probe HTTPS nên **kiểm chứng CA/hostname** và thực hiện một request an toàn có thể xác định kết quả.
+Never configure a monitor to "trust any cert" or merely check TCP 443 and report green. An HTTPS probe should **verify CA/hostname** and run a safe deterministic request.
 
-## 23. Bài thực hành: chẩn đoán DNS và TLS trong môi trường lab
+## 23. Hands-On Lab: Diagnosing DNS and TLS in a Lab Environment
 
-**Mục tiêu:** Xác định tầng lỗi và thu thập bằng chứng trước khi đề xuất sửa. Không cần tạo endpoint công khai có phí; có thể thực hành một phần chỉ bằng ví dụ log/response giả lập.
+**Goal:** identify the failing layer and gather evidence before proposing a fix. No paid public endpoints are strictly required; parts can be practiced using simulated logs/responses.
 
-### Phần A — Thiết kế đường truy cập
+### Part A — Map the Access Path
 
-Giả sử:
+Assume:
 
-- `api.example.com` là public hostname.
-- DNS public có CNAME đến CDN.
-- CDN origin fetch HTTPS tới ALB.
-- ALB proxy tới Spring Boot chạy trên ECS/ACK.
-- `db.internal.example.com` được resolve trong Private Zone của VPC.
-- Một số client IPv6 không truy cập được.
+- `api.example.com` is the public hostname.
+- Public DNS CNAMEs to CDN.
+- CDN origin-fetches HTTPS to ALB.
+- ALB proxies to Spring Boot on ECS/ACK.
+- `db.internal.example.com` resolves in the VPC's Private Zone.
+- Some IPv6 clients fail to connect.
 
-Hãy vẽ đủ **DNS public/private**, **TLS Client→Edge**, **TLS Edge→ALB**, **HTTP/TLS ALB→App** và **App→DB**. Ghi mỗi lớp certificate, DNS owner và log source.
+Diagram **public/private DNS**, **TLS Client→Edge**, **TLS Edge→ALB**, **HTTP/TLS ALB→App**, and **App→DB**. Document each layer's certificate, DNS owner, and log source.
 
-### Phần B — Chẩn đoán qua bằng chứng giả lập
+### Part B — Diagnose from Simulated Evidence
 
-| Bài thử | Kết quả giả lập | Phân loại đúng |
+| Test | Simulated Output | Correct Classification |
 | --- | --- | --- |
-| `dig api.example.com A` | NOERROR, đúng CNAME/answer | DNS public cơ bản hoạt động |
-| `curl -4` | HTTPS 200 | IPv4 path hoạt động |
-| `curl -6` | Timeout | Cần phân biệt IPv6 client/network và AAAA/endpoint |
-| `openssl s_client -servername api.example.com` | Cert SAN chỉ có `www.example.com` | TLS hostname mismatch |
-| CDN access log | 502 origin fetch | Edge→origin hoặc backend, không tự là DNS |
-| ALB health | Unhealthy, health path trả 404 | Backend health path/Host sai |
-| ECS trong VPC B | Private Zone NXDOMAIN | Scope/record/forwarding cần xem |
-| Java log | PKIX path building failed | JVM truststore/chain khác browser |
+| `dig api.example.com A` | NOERROR, expected CNAME/answer | Basic public DNS works |
+| `curl -4` | HTTPS 200 | IPv4 path works |
+| `curl -6` | Timeout | Must distinguish client/network IPv6 from AAAA/endpoint |
+| `openssl s_client -servername api.example.com` | Cert SAN contains only `www.example.com` | TLS hostname mismatch |
+| CDN access log | 502 origin fetch | Edge→origin or backend, not automatically DNS |
+| ALB health | Unhealthy, health path returns 404 | Wrong backend health path/Host |
+| ECS in VPC B | Private Zone NXDOMAIN | Inspect scope/records/forwarding |
+| Java log | PKIX path building failed | JVM truststore/chain differs from browser |
 
-Hãy viết **bằng chứng cần thêm** cho từng dòng, tránh sửa ngay khi mới có một quan sát.
+Write **what additional evidence is needed** per row rather than jumping to a fix from a single observation.
 
-### Phần C — Lệnh kiểm tra không phá hủy
+### Part C — Non-Destructive Inspection Commands
 
-Với domain và endpoint **được cấp quyền**:
+For **authorized** domains and endpoints:
 
-1. Dùng `dig/nslookup/Resolve-DnsName` xem A/AAAA/CNAME/NS.
-2. So authoritative và recursive; ghi TTL, rcode, tên resolver.
-3. Dùng `curl -v` xác định IP kết nối và HTTP status.
-4. Dùng `openssl s_client -servername` xác minh hostname, NotAfter, issuer/chain.
-5. Dùng `curl --resolve` với IP test để so DNS path và origin path nếu được ủy quyền.
-6. Đối chiếu listener/certificate tại ALB hoặc CDN ở chế độ **read-only**.
-7. Nếu thử Private Zone, chạy DNS lookup từ một ECS/Pod lab **cùng VPC**.
-8. Lưu kết quả đã redact và ghi **giả thuyết, phép thử bác bỏ, kết luận**.
+1. Use `dig/nslookup/Resolve-DnsName` to inspect A/AAAA/CNAME/NS.
+2. Compare authoritative vs recursive; record TTL, rcode, resolver name.
+3. Use `curl -v` to inspect connected IP and HTTP status.
+4. Use `openssl s_client -servername` to verify hostname, NotAfter, issuer/chain.
+5. Use `curl --resolve` with a test IP to compare DNS path vs origin path if authorized.
+6. Inspect ALB or CDN listeners/certificates in **read-only** mode.
+7. For Private Zone checks, run lookups from a lab ECS/Pod **in the same VPC**.
+8. Save redacted outputs and document **hypotheses, disproving tests, and conclusions**.
 
-Không yêu cầu người học dùng `--insecure`, xóa cert, sửa DNS production hoặc tắt WAF/TLS để làm lab.
+Learners must never use `--insecure`, delete certs, alter production DNS, or disable WAF/TLS for lab work.
 
-### Phần D — Diễn tập change và post-change verification trên giấy
+### Part D — Tabletop Change and Post-Change Verification Drill
 
-Case 1: NS cũ và mới có record khác nhau → soạn kế hoạch đồng bộ/cutover theo TTL, DNSSEC và rollback.
+Case 1: Old and new NS hold differing records → draft a sync/cutover plan covering TTL, DNSSEC, and rollback.
 
-Case 2: Certificate vừa renew nhưng edge vẫn trả cert cũ → xác định termination point và thủ tục deploy.
+Case 2: Cert renewed yet edge returns old cert → locate termination point and deployment steps.
 
-Case 3: CDN origin 502 do SNI sai → mô tả cách đặt origin Host/SNI phù hợp cert mà không bỏ xác minh.
+Case 3: CDN origin 502 from wrong SNI → describe setting origin Host/SNI to match cert without disabling verification.
 
-Case 4: Chỉ Java client lỗi PKIX → phân biệt JVM truststore với browser truststore và thử từ cùng VPC.
+Case 4: Only Java client fails PKIX → separate JVM truststore from browser truststore and test from the same VPC.
 
-Case 5: ALB trả `https://domain:80/` khi redirect → xác định redirect port có thể sai.
+Case 5: ALB redirects to `https://domain:80/` → identify likely misconfigured redirect port.
 
-### Phần E — Tiêu chí đạt
+### Part E — Acceptance Criteria
 
-Bài đạt khi người học:
+Learners pass when they:
 
-- Phân loại đúng **DNS vs TCP vs TLS vs HTTP/backend**.
-- Chỉ ra đúng **lớp phát sinh certificate hoặc response**.
-- Biết so sánh **authoritative và recursive DNS** và giải thích TTL/negative cache.
-- Biết dùng SNI trong phép kiểm OpenSSL và `curl --resolve` khi có quyền.
-- Giải thích được **edge cert vs origin cert**, **Origin SNI vs Origin Host**.
-- Có biện pháp khắc phục **không vô hiệu hóa bảo mật**.
-- Ghi được bằng chứng trước/sau, kiểm chứng từ nhiều vantage points và một kế hoạch rollback.
+- Correctly separate **DNS vs TCP vs TLS vs HTTP/backend**.
+- Pinpoint the exact **layer presenting the certificate or generating the response**.
+- Compare **authoritative vs recursive DNS** and explain TTL/negative caching.
+- Use SNI in OpenSSL checks and `curl --resolve` when authorized.
+- Explain **edge cert vs origin cert** and **Origin SNI vs Origin Host**.
+- Propose fixes **without disabling security controls**.
+- Record before/after evidence, multi-vantage verification, and a rollback plan.
 
-## 24. Những sai lầm thường gặp và cách tránh
+## 24. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Hậu quả | Cách đúng hơn |
+| Mistake | Consequence | Better Approach |
 | --- | --- | --- |
-| Gọi mọi lỗi HTTPS là “DNS lỗi” | Sửa nhầm NS/record khi cert hết hạn | Chia DNS → TCP → TLS → HTTP |
-| Sửa cert origin khi edge trả cert cũ | Browser vẫn lỗi | Xác định TLS termination thực |
-| Dùng IP trong URL HTTPS để kiểm tra cert | Thiếu SNI, Host và hostname verify | Dùng domain hoặc `--resolve` |
-| Sử dụng `curl -k` làm cách chữa | Che MITM/CA/SAN errors | Sửa chain/hostname/trust |
-| Chỉ hỏi một recursive resolver | Bỏ cache/ISP/split DNS | So nhiều resolver và authoritative |
-| Coi record Alibaba console là authoritative bất kể NS | Thay sai provider | Kiểm tra registrar/delegation |
-| Giảm TTL sau đổi NS rồi chờ 60 giây | Không tác dụng trên cache cũ | Hạ trước change window, giữ old provider |
-| Bỏ qua AAAA record | Một nhóm client IPv6 lỗi | Kiểm thử hai address families |
-| Nhầm NXDOMAIN với NODATA | Xóa/đổi record không cần thiết | Đọc RCODE và record type |
-| Không kiểm tra DNSSEC khi SERVFAIL | Không xác định DS/key mismatch | Xem chain và quy trình registrar |
-| Dùng public DNS kết luận Private Zone đã đúng | ECS/ACK vẫn không resolve | Test từ VPC và effective scope |
-| Bật Private Zone trùng domain nhưng không thêm record | Che public record trong VPC | Kiểm tra recursive fallback/scope |
-| Cho rằng ALB cert hợp lệ nghĩa là CDN cert hợp lệ | Client vẫn cảnh báo | Kiểm tra mọi TLS hop |
-| Không phân biệt SNI và Host | 502/400/404 khi origin fetch | Kiểm tra TLS SNI và HTTP Host riêng |
-| Thấy 502 rồi restart Spring Boot liên tục | Tăng ảnh hưởng khi origin TLS sai | Access/upstream log và health check |
-| Coi TCP 443 mở là HTTPS hoạt động | Không phát hiện cert/redirect | TLS verify + business smoke |
-| Chấp nhận HTTP 200 nhưng không xét mixed content | Browser vẫn cảnh báo | Devtools Security/Console |
-| Tắt mTLS để client cũ truy cập | Mất biện pháp xác thực | Sửa client certificate/CA |
-| Chỉ test từ laptop | Bỏ PrivateZone/JVM/egress khác | Tái hiện từ nguồn lỗi |
-| Dump TLS key và HAR vào ticket | Rò dữ liệu và secrets | Chỉ lưu metadata/redacted evidence |
-| Bật TLS policy yếu vĩnh viễn | Tăng rủi ro bảo mật | Nâng client, thay đổi có kiểm soát |
-| Không post-change verify đa vùng | Một ISP/edge vẫn lỗi | Multi-vantage synthetic + monitoring |
+| Calling every HTTPS error "DNS issue" | Edits wrong NS/records when cert expired | Separate DNS → TCP → TLS → HTTP |
+| Fixing origin cert when edge serves stale cert | Browsers keep failing | Identify actual TLS termination tier |
+| Using raw IP in HTTPS URL to test cert | Lacks SNI, Host, and hostname verification | Use domain or `--resolve` |
+| Using `curl -k` as a fix | Hides MITM/CA/SAN errors | Fix chain/hostname/trust |
+| Querying only one recursive resolver | Misses cache/ISP/split DNS differences | Compare multiple resolvers and authoritative |
+| Treating Alibaba console records as authoritative regardless of NS | Edits wrong provider | Check registrar/delegation |
+| Lowering TTL after NS change and waiting 60s | No effect on cached old records | Lower ahead of change window; retain old provider |
+| Ignoring AAAA records | IPv6 client cohort fails | Test both address families |
+| Confusing NXDOMAIN with NODATA | Unnecessary record deletion/edits | Read RCODE and record type |
+| Skipping DNSSEC check on SERVFAIL | Misses DS/key mismatch | Verify chain and registrar procedures |
+| Using public DNS to declare Private Zone healthy | ECS/ACK still fails resolution | Test inside VPC and inspect effective scope |
+| Enabling overlapping Private Zone without records | Shadows public records inside VPC | Check recursive fallback/scope |
+| Assuming valid ALB cert means valid CDN cert | Clients still see warnings | Inspect every TLS hop |
+| Confusing SNI and Host | 502/400/404 during origin fetch | Check TLS SNI and HTTP Host separately |
+| Restarting Spring Boot repeatedly on 502 | Worsens impact when origin TLS is wrong | Check access/upstream logs and health checks |
+| Treating open TCP 443 as working HTTPS | Misses cert/redirect failures | Verify TLS + run business smoke tests |
+| Accepting HTTP 200 without checking mixed content | Browsers still warn | Inspect DevTools Security/Console |
+| Turning off mTLS for legacy clients | Loses mutual authentication | Provision valid client cert/CA |
+| Testing only from laptop | Misses PrivateZone/JVM/egress differences | Reproduce from failing vantage point |
+| Pasting TLS keys and HARs into tickets | Leaks secrets and sensitive data | Store only metadata/redacted evidence |
+| Enabling weak TLS policies permanently | Increases security risk | Upgrade clients; make controlled changes |
+| Skipping multi-region post-change checks | One ISP/edge remains broken | Multi-vantage synthetics + monitoring |
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Vì sao HTTP 502 từ CDN thường cho biết DNS/TLS client→edge đã hoạt động?
-2. Phân biệt **NXDOMAIN**, **NOERROR không có A** và **SERVFAIL**.
-3. Tại sao bản ghi A đã đúng ở console nhưng khách vẫn thấy IP cũ?
-4. Khi đổi authoritative NS, vì sao phải giữ record tương thích trên provider cũ và mới trong giai đoạn chuyển?
-5. Private Zone được liên kết với VPC A nhưng ACK cluster nằm trong VPC B. Điều gì có thể xảy ra?
-6. DNSSEC DS ở registrar không khớp DNSKEY gây hiện tượng gì?
-7. Vì sao test `https://203.0.113.10` có thể báo sai certificate dù `https://api.example.com` hợp lệ?
-8. SNI và HTTP Host header dùng ở các tầng nào?
-9. Chứng chỉ `*.example.com` có bao phủ `v2.api.example.com` không?
-10. Vì sao chứng chỉ được cấp mới chưa chắc certificate người dùng nhận đã đổi?
-11. Nếu browser nhận cert CDN hợp lệ nhưng CDN 502 khi origin HTTPS, ba nghi phạm là gì?
-12. Cách kiểm tra origin SNI có cần bỏ xác minh TLS không?
-13. Cần kiểm tra gì khi ALB health check trả 404, còn ứng dụng trực tiếp trả 200?
-14. Tại sao `curl -k` làm mất giá trị của phép kiểm TLS?
-15. Làm thế nào phân biệt lỗi TCP timeout với TLS handshake failure?
-16. Java `PKIX path building failed` có thể xảy ra khi Chrome hoạt động bình thường không? Vì sao?
-17. Khi đổi ConfigMap/DNS của ACK, tại sao cần test từ Pod/ECS cùng VPC?
-18. Một hệ thống chỉ lỗi trên IPv6 cần thêm bằng chứng gì?
-19. Vì sao HSTS có thể làm browser tự truy cập HTTPS dù người dùng gõ HTTP?
-20. Thế nào là bằng chứng đủ mạnh để đóng incident: chỉ HTTP 200 trên một laptop, hay cần nhiều phép kiểm?
-21. Khi client nhận URL `https://domain:80/` sau redirect, điểm nào cần xem ở ALB?
-22. Có nên tắt mTLS khi một client không gửi certificate? Vì sao?
-23. Sau khi khắc phục certificate, những cảnh báo nào giúp tránh tái diễn?
-24. Vì sao một lần `nslookup` từ Internet không chứng minh DNS forwarding từ IDC tới VPC đúng?
-25. Khi hai thay đổi DNS và certificate xảy ra gần nhau, làm sao tránh sửa sai tầng?
+1. Why does an HTTP 502 from CDN usually indicate client→edge DNS/TLS succeeded?
+2. Distinguish **NXDOMAIN**, **NOERROR without A**, and **SERVFAIL**.
+3. Why might an A record look correct in the console while users still get an old IP?
+4. When changing authoritative NS, why keep matching records on both old and new providers during migration?
+5. A Private Zone is bound to VPC A while the ACK cluster is in VPC B. What can happen?
+6. What happens when a registrar's DNSSEC DS fails to match DNSKEY?
+7. Why can `https://203.0.113.10` report a cert error even when `https://api.example.com` is valid?
+8. At which layers are SNI and HTTP Host headers used?
+9. Does `*.example.com` cover `v2.api.example.com`?
+10. Why does a newly issued certificate not guarantee users receive the new cert?
+11. If browsers receive a valid CDN cert yet CDN returns 502 on HTTPS origin fetch, what are three suspects?
+12. Does checking origin SNI require disabling TLS verification?
+13. What should you check when ALB health checks return 404 while direct app requests return 200?
+14. Why does `curl -k` defeat the purpose of a TLS check?
+15. How do you distinguish a TCP timeout from a TLS handshake failure?
+16. Can Java throw `PKIX path building failed` while Chrome works normally? Why?
+17. After editing ACK ConfigMap/DNS, why test from a Pod/ECS in the same VPC?
+18. What extra evidence is needed when a system fails only on IPv6?
+19. Why can HSTS cause browsers to hit HTTPS even when users type HTTP?
+20. Is HTTP 200 on one laptop enough to close an incident, or are broader checks needed?
+21. When a client receives `https://domain:80/` after a redirect, what should you check in ALB?
+22. Should you disable mTLS when one client fails to send a certificate? Why?
+23. After fixing a certificate, which alerts help prevent recurrence?
+24. Why does a public `nslookup` from the Internet not prove IDC-to-VPC DNS forwarding works?
+25. When DNS and certificate changes happen close together, how do you avoid editing the wrong tier?
 
-**Gợi ý:** (1) Edge đã trả HTTP. (2) Tên không tồn tại, tên có nhưng không có type, resolver thất bại. (3) TTL/cache/sai NS. (4) Delegation/cache không đồng thời. (5) Private resolution sai/NXDOMAIN. (6) Validation SERVFAIL. (7) Thiếu SNI/hostname. (8) TLS vs HTTP. (9) Không. (10) Binding/edge/origin khác. (11) Origin protocol, SNI/Host, cert/port. (12) Không. (13) Path/Host/protocol. (14) Bỏ CA/hostname verify. (15) TCP test rồi OpenSSL. (16) JVM truststore khác. (17) Resolver/scope khác. (18) A/AAAA, client IPv6, route/listener. (19) Browser upgrade. (20) Multi-vantage, TLS verify, nghiệp vụ/log. (21) Redirect port phải là 443. (22) Không, phải cấp đúng client cert. (23) Expiry/SAN/chain/deployment checks. (24) Private Zone/forwarder. (25) Triage từng chặng, lưu before/after.
+**Hints:** (1) Edge already returned HTTP. (2) Nonexistent name, name exists without record type, resolver failure. (3) TTL/cache/wrong NS. (4) Unsynchronized delegation/caches. (5) Missing private resolution/NXDOMAIN. (6) Validation SERVFAIL. (7) Missing SNI/hostname. (8) TLS vs HTTP. (9) No. (10) Binding/edge/origin mismatch. (11) Origin protocol, SNI/Host, cert/port. (12) No. (13) Path/Host/protocol. (14) Skips CA/hostname verification. (15) TCP test then OpenSSL. (16) Separate JVM truststore. (17) Different resolver/scope. (18) A/AAAA, client IPv6, route/listener. (19) Browser upgrade policy. (20) Multi-vantage, TLS verification, business flows/logs. (21) Redirect port should be 443. (22) No, issue valid client cert. (23) Expiry/SAN/chain/deployment checks. (24) Private Zone/forwarder path. (25) Layer-by-layer triage, before/after records.
 
-## 26. Tài liệu tham khảo chính thức
+## 26. Official References
 
-Các liên kết được đối chiếu với **Alibaba Cloud Documentation Center năm 2026**. Khi triển khai thực tế cần kiểm tra đúng region, edition, console path, tính năng listener/SSL và chính sách tổ chức. Tài liệu không thay thế quy trình phê duyệt thay đổi ở hệ thống production.
+Links reflect the **2026 Alibaba Cloud Documentation Center**. Always verify exact region, edition, console paths, listener/SSL capabilities, and org policies before acting. Documentation does not replace production change approvals.
 
-1. [Alibaba Cloud DNS — Troubleshoot DNS resolution issues](https://www.alibabacloud.com/help/en/dns/pubz-quick-troubleshooting-of-problems-not-effective) — phân loại vấn đề authoritative/recursive, cache và region.
-2. [Alibaba Cloud DNS — DNS resolution FAQ](https://www.alibabacloud.com/help/en/dns/pubz-parse-does-not-take-effect-unable-to-access-website-faq) — lỗi record, TTL, CNAME, TXT và xác minh.
-3. [Alibaba Cloud DNS — Why is my domain not resolving?](https://www.alibabacloud.com/help/en/dns/why-does-domain-name-resolution-not-take-effect) — domain expiry, NS/delegation, subdomain, default line.
+1. [Alibaba Cloud DNS — Troubleshoot DNS resolution issues](https://www.alibabacloud.com/help/en/dns/pubz-quick-troubleshooting-of-problems-not-effective) — authoritative/recursive checks, caching, and regions.
+2. [Alibaba Cloud DNS — DNS resolution FAQ](https://www.alibabacloud.com/help/en/dns/pubz-parse-does-not-take-effect-unable-to-access-website-faq) — record errors, TTL, CNAME, TXT, and verification.
+3. [Alibaba Cloud DNS — Why is my domain not resolving?](https://www.alibabacloud.com/help/en/dns/why-does-domain-name-resolution-not-take-effect) — domain expiry, NS/delegation, subdomains, default line.
 4. [Alibaba Cloud DNS — Private Zone effective scope](https://www.alibabacloud.com/help/en/dns/pvtz-effective-scope-settings) — zone/VPC association.
-5. [Alibaba Cloud DNS — Private Zone quick start](https://www.alibabacloud.com/help/en/dns/pvtz-quickly-use-the-built-in-domain-name-resolution) — private authoritative records và fallback.
-6. [Alibaba Cloud DNS — DNSSEC](https://www.alibabacloud.com/help/en/dns/pubz-dnssec) — DS/DNSKEY và thứ tự tắt khi migration.
-7. [Alibaba Cloud DNS — Migrate DNS with minimal interruption](https://www.alibabacloud.com/help/en/dns/pubz-how-to-smoothly-migrate-domain-name-resolution-to-alibaba-cloud-dns) — đồng bộ NS/records và kiểm chứng.
-8. [Certificate Management Service — Troubleshoot certificate deployment](https://www.alibabacloud.com/help/en/ssl-certificate/troubleshoot-ssl-certificate-deployment-failures) — domain mismatch, chain, key và các proxy.
-9. [Certificate Management Service — Incomplete certificate chain](https://www.alibabacloud.com/help/en/ssl-certificate/the-certificate-chain-is-incomplete) — kiểm tra bằng OpenSSL `s_client`.
-10. [Certificate Management Service — Renewal and expiration](https://www.alibabacloud.com/help/en/ssl-certificate/ssl-official-certificate-renewal) — renewal không đồng nghĩa deploy.
-11. [ALB — Manage certificates](https://www.alibabacloud.com/help/en/slb/application-load-balancer/manage-certificates) — default/additional certs, SNI và mTLS.
-12. [ALB — Create and manage listeners](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-listeners) — HTTPS/QUIC listener và security policies.
-13. [ALB — TLS security policies](https://www.alibabacloud.com/help/en/slb/application-load-balancer/tls-security-policies) — protocol/cipher và client compatibility.
-14. [ALB — Troubleshoot health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/how-do-i-troubleshoot-health-check-errors) — Host/path/protocol và backend.
-15. [ALB — Error status codes](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/alb-exception-status-code-description) — upstream_status, 502/503/504.
-16. [CDN — HTTPS troubleshooting guide](https://www.alibabacloud.com/help/en/cdn/user-guide/https-troubleshooting-guide) — cert, TLS, mixed content, redirect và origin fetch.
-17. [CDN — Configure origin SNI](https://www.alibabacloud.com/help/en/cdn/user-guide/configure-sni) — Origin SNI khác Origin Host.
-18. [CDN — Troubleshoot origin fetch](https://www.alibabacloud.com/help/en/cdn/user-guide/back-to-origin-troubleshooting) — 502 và origin certificate.
-19. [CDN — Configure HTTPS certificate](https://www.alibabacloud.com/help/en/cdn/user-guide/configure-an-ssl-certificate) — cert trên edge.
-20. [CDN — Configure origin protocol](https://www.alibabacloud.com/help/en/cdn/user-guide/configure-the-origin-protocol-policy) — HTTP/HTTPS edge→origin.
+5. [Alibaba Cloud DNS — Private Zone quick start](https://www.alibabacloud.com/help/en/dns/pvtz-quickly-use-the-built-in-domain-name-resolution) — private authoritative records and fallback.
+6. [Alibaba Cloud DNS — DNSSEC](https://www.alibabacloud.com/help/en/dns/pubz-dnssec) — DS/DNSKEY and safe disable ordering during migration.
+7. [Alibaba Cloud DNS — Migrate DNS with minimal interruption](https://www.alibabacloud.com/help/en/dns/pubz-how-to-smoothly-migrate-domain-name-resolution-to-alibaba-cloud-dns) — NS/record sync and verification.
+8. [Certificate Management Service — Troubleshoot certificate deployment](https://www.alibabacloud.com/help/en/ssl-certificate/troubleshoot-ssl-certificate-deployment-failures) — domain mismatch, chain, keys, and proxies.
+9. [Certificate Management Service — Incomplete certificate chain](https://www.alibabacloud.com/help/en/ssl-certificate/the-certificate-chain-is-incomplete) — verifying with OpenSSL `s_client`.
+10. [Certificate Management Service — Renewal and expiration](https://www.alibabacloud.com/help/en/ssl-certificate/ssl-official-certificate-renewal) — renewal does not equal deployment.
+11. [ALB — Manage certificates](https://www.alibabacloud.com/help/en/slb/application-load-balancer/manage-certificates) — default/additional certs, SNI, and mTLS.
+12. [ALB — Create and manage listeners](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-listeners) — HTTPS/QUIC listeners and security policies.
+13. [ALB — TLS security policies](https://www.alibabacloud.com/help/en/slb/application-load-balancer/tls-security-policies) — protocols/ciphers and client compatibility.
+14. [ALB — Troubleshoot health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/how-do-i-troubleshoot-health-check-errors) — Host/path/protocol and backend.
+15. [ALB — Error status codes](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/alb-exception-status-code-description) — `upstream_status`, 502/503/504.
+16. [CDN — HTTPS troubleshooting guide](https://www.alibabacloud.com/help/en/cdn/user-guide/https-troubleshooting-guide) — certs, TLS, mixed content, redirects, and origin fetch.
+17. [CDN — Configure origin SNI](https://www.alibabacloud.com/help/en/cdn/user-guide/configure-sni) — Origin SNI vs Origin Host.
+18. [CDN — Troubleshoot origin fetch](https://www.alibabacloud.com/help/en/cdn/user-guide/back-to-origin-troubleshooting) — 502 and origin certificates.
+19. [CDN — Configure HTTPS certificate](https://www.alibabacloud.com/help/en/cdn/user-guide/configure-an-ssl-certificate) — edge certificates.
+20. [CDN — Configure origin protocol](https://www.alibabacloud.com/help/en/cdn/user-guide/configure-the-origin-protocol-policy) — edge→origin HTTP/HTTPS.
 21. [Kubernetes — DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/) — Pod DNS policy, CoreDNS.
-22. [OpenSSL — s_client manual](https://docs.openssl.org/3.0/man1/openssl-s_client/) — tham số SNI, certificate verification.
-23. [curl — Command line options](https://curl.se/docs/manpage.html) — `--resolve`, `-v`, TLS verify và redirect.
+22. [OpenSSL — s_client manual](https://docs.openssl.org/3.0/man1/openssl-s_client/) — SNI and certificate verification options.
+23. [curl — Command line options](https://curl.se/docs/manpage.html) — `--resolve`, `-v`, TLS verification, and redirects.
 
 ---
 
-**Ghi nhớ:** Khắc phục lỗi DNS/TLS không bắt đầu bằng restart ứng dụng hay thay chứng chỉ ngẫu nhiên. Hãy xác định **hostname và vantage point**, kiểm tra **DNS authoritative/recursive**, **TCP**, **TLS peer/certificate/SNI**, rồi **HTTP route và backend**. Với Alibaba Cloud có thể tồn tại **nhiều tầng terminate TLS** và **nhiều phạm vi DNS public/private**; chỉ sửa đúng tầng đã được chứng minh, giữ xác minh bảo mật và xác nhận bằng **bằng chứng trước/sau cùng phép thử từ nhiều nguồn**.
+**Takeaway:** Troubleshooting DNS/TLS never starts with restarting applications or swapping certificates blindly. Identify the **hostname and vantage point**, check **authoritative/recursive DNS**, **TCP**, **TLS peer/certificate/SNI**, and then **HTTP routes and backends**. Alibaba Cloud architectures can have **multiple TLS termination layers** and **both public and private DNS scopes**; fix only the proven layer, preserve security verification, and confirm resolution with **before/after evidence across multiple vantage points**.

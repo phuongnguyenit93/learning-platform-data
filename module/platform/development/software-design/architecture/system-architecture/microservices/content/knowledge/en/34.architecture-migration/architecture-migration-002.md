@@ -1,19 +1,19 @@
-# Chuẩn hóa mô-đun trước khi tách tiến trình khi phù hợp
+# Modularizing Before Extracting Processes When Appropriate
 
-> **Chủ đề:** Software Design / Software Architecture / System Architecture / Microservices  
-> **Nhóm kiến thức:** Chuyển đổi kiến trúc (Architecture Modernization)  
-> **Mục tiêu:** Biết cách làm rõ ranh giới mô-đun, quyền sở hữu dữ liệu, dependency và hợp đồng nội bộ trước khi tách một phần ứng dụng thành tiến trình hoặc service độc lập; hiểu vì sao modularization là bước giảm coupling, cách kiểm chứng boundary và cách chọn đúng thời điểm tách mà không biến một monolith khó bảo trì thành một distributed monolith khó vận hành hơn.
+> **Topic:** Software Design / Software Architecture / System Architecture / Microservices  
+> **Knowledge Area:** Architecture Modernization  
+> **Goal:** Learn how to clarify module boundaries, data ownership, dependencies, and internal contracts before extracting part of an application into an independent process or service; understand why modularization reduces coupling, how to verify boundaries, and how to choose the right moment to split without turning a hard-to-maintain monolith into an even harder-to-operate distributed monolith.
 
-## 1. Vì sao nên chuẩn hóa mô-đun trước khi tách tiến trình?
+## 1. Why Modularize Before Extracting Processes?
 
-Một ứng dụng nguyên khối thường được triển khai như một tiến trình, nhưng bên trong có thể chứa nhiều domain và module. Khi tổ chức muốn chuyển sang microservices, phản xạ thường là chọn một nhóm class, tạo một repository mới, dựng container và chuyển code sang service riêng.
+A monolithic application is typically deployed as a single process, yet internally it can contain multiple domains and modules. When an organization wants to move to microservices, the knee-jerk reaction is often to pick a group of classes, create a new repository, spin up a container, and move the code into a separate service.
 
-Cách làm đó có thể tạo thêm một tiến trình mà **không làm rõ quyền sở hữu, dữ liệu và hợp đồng**. Các module mới vẫn phụ thuộc vào class nội bộ, truy vấn chung database, gọi ngược qua lại hoặc cùng cần release. Kết quả là distributed monolith: hệ thống phân tán qua network nhưng coupling vẫn chặt, trong khi chi phí deploy, tracing, retry, timeout và incident tăng lên.
+That approach can create another process **without clarifying ownership, data, and contracts**. The new modules still depend on internal classes, query a shared database, call each other back and forth, or require synchronized releases. The result is a distributed monolith: a system distributed over the network that remains tightly coupled, while deployment, tracing, retry, timeout, and incident costs increase.
 
-Chuẩn hóa mô-đun trước giúp tìm ranh giới có ý nghĩa khi code vẫn còn trong cùng một process. Ta có thể thay đổi interface, kiểm soát dependency, tách ownership dữ liệu và kiểm thử contract với chi phí thấp hơn so với lúc đã có network và nhiều deployment unit.
+Modularizing first helps uncover meaningful boundaries while the code is still in the same process. Interfaces can be reshaped, dependencies controlled, data ownership separated, and contracts tested at lower cost than once networks and multiple deployment units are involved.
 
 ~~~text
-Trước khi modularize
+Before modularization
 
 +---------------------------------------------------+
 |                 Monolithic Application            |
@@ -27,7 +27,7 @@ Trước khi modularize
 |  Implicit calls, shared tables, hidden coupling   |
 +---------------------------------------------------+
 
-Sau khi modularize trong cùng process
+After modularization in the same process
 
 +---------------------------------------------------+
 |                 Modular Monolith                  |
@@ -45,7 +45,7 @@ Sau khi modularize trong cùng process
 |  Explicit interfaces, owned data, checked deps    |
 +---------------------------------------------------+
 
-Chỉ tách tiến trình khi boundary đã có bằng chứng
+Extract processes only when boundaries are evidenced
 
 Order Process ---> Customer Process
       |
@@ -54,84 +54,84 @@ Order Process ---> Customer Process
       +----------> Billing Process
 ~~~
 
-**Modularization không phải bước trang trí trước microservices.** Đây là quá trình biến các phụ thuộc ngầm thành hợp đồng rõ, để biết phần nào có thể thay đổi độc lập, phần nào cần phối hợp và phần nào chưa nên tách.
+**Modularization is not a decorative prelude to microservices.** It is the process of turning implicit dependencies into explicit contracts so you can tell which parts can change independently, which require coordination, and which should not be split yet.
 
-Một modular monolith tốt có thể là kiến trúc đích trong thời gian dài. Tách tiến trình là một lựa chọn sau khi có lý do cụ thể như scale độc lập, failure isolation, ownership tổ chức hoặc yêu cầu bảo mật; không phải kết quả bắt buộc của việc modularize.
+A well-structured modular monolith can serve as the target architecture for a long time. Process extraction is an option chosen when backed by concrete reasons such as independent scaling, failure isolation, organizational ownership, or security requirements—not a mandatory outcome of modularization.
 
-## 2. Phân biệt module, component, process và service
+## 2. Distinguishing Module, Component, Process, and Service
 
-Các từ này thường được dùng lẫn nhau, nhưng chúng mô tả những ranh giới khác nhau:
+These terms are often used interchangeably, yet they describe different boundaries:
 
-| Khái niệm | Ranh giới | Đặc điểm |
+| Concept | Boundary | Characteristics |
 |---|---|---|
-| Package / namespace | Tổ chức code | Giúp nhóm class; không tự ngăn dependency |
-| Module | Ranh giới trách nhiệm và API trong codebase | Có interface, implementation và quy tắc phụ thuộc |
-| Component | Đơn vị cấu thành có trách nhiệm rõ | Có thể nằm trong một module hoặc gồm nhiều module |
-| Process | Không gian thực thi độc lập của hệ điều hành/container | Có memory, lifecycle, failure và resource riêng |
-| Service | Năng lực nghiệp vụ được cung cấp qua contract | Có owner, API/event, vận hành và lifecycle |
-| Microservice | Service nhỏ với boundary và ownership độc lập | Thường deploy, scale và vận hành riêng |
+| Package / namespace | Code organization | Groups classes; does not automatically prevent dependencies |
+| Module | Responsibility and API boundary within a codebase | Has interface, implementation, and dependency rules |
+| Component | Building block with clear responsibility | May reside in one module or span several modules |
+| Process | Independent OS/container execution space | Has separate memory, lifecycle, failure, and resources |
+| Service | Business capability provided via a contract | Has owner, APIs/events, operations, and lifecycle |
+| Microservice | Small service with independent boundary and ownership | Typically deployed, scaled, and operated independently |
 
-Một package tên inventory không chứng minh Inventory là module độc lập. Nếu Order có thể import class implementation, sửa trực tiếp bảng inventory và gọi static method nội bộ, ranh giới chưa được bảo vệ.
+A package named `inventory` does not prove Inventory is an independent module. If Order can import implementation classes, directly modify inventory tables, and call internal static methods, the boundary is unprotected.
 
-Ngược lại, một module có thể là một service nghiệp vụ rõ ràng dù chưa chạy ở process riêng. Nó đã có thể có:
-- Public interface được công bố.
-- Internal implementation không bị consumer truy cập.
+Conversely, a module can act as a clear business service even before running in its own process. It can already have:
+- A published public interface.
+- Internal implementation inaccessible to consumers.
 - Data ownership.
-- Dependency direction.
-- Test cho contract và invariant.
-- Owner và cách thay đổi có kiểm soát.
+- Controlled dependency direction.
+- Tests for contracts and invariants.
+- An owner and controlled change process.
 
-**Ranh giới logic và ranh giới triển khai không bắt buộc phải trùng ngay từ đầu.** Hãy làm rõ logic trước, rồi quyết định deployment topology theo nhu cầu.
+**Logical boundaries and deployment boundaries do not have to match from day one.** Clarify logical boundaries first, then decide deployment topology based on need.
 
-## 3. Mục tiêu của modularization
+## 3. Goals of Modularization
 
-Một module được chuẩn hóa tốt thường đạt những kết quả sau:
+A well-modularized module typically achieves:
 
-1. **Cohesion cao:** các hành vi và dữ liệu phục vụ cùng một trách nhiệm nghiệp vụ ở gần nhau.
-2. **Coupling thấp và tường minh:** consumer chỉ phụ thuộc interface được công bố, không truy cập implementation.
-3. **Ownership rõ:** biết nhóm nào quyết định semantics, dữ liệu và thay đổi.
-4. **Data boundary:** module quản lý dữ liệu của mình và không để module khác sửa trực tiếp.
-5. **Dependency direction có kiểm soát:** không có vòng phụ thuộc tùy tiện.
-6. **Contract có thể kiểm thử:** behavior ở boundary được mô tả và test.
-7. **Thay đổi có phạm vi:** refactor bên trong không buộc mọi module khác sửa theo.
-8. **Khả năng vận hành:** biết module cần tài nguyên, telemetry và failure behavior nào.
-9. **Khả năng tách có căn cứ:** nếu cần, interface hiện có có thể chuyển từ call nội bộ sang network contract với thay đổi được dự đoán.
-10. **Không tạo abstraction vô ích:** số module và lớp interface phản ánh trách nhiệm thực, không chỉ tăng số folder.
+1. **High cohesion:** behaviors and data serving the same business responsibility stay together.
+2. **Low, explicit coupling:** consumers depend only on published interfaces, never on internal implementation.
+3. **Clear ownership:** it is clear which team decides semantics, data, and changes.
+4. **Data boundary:** the module manages its own data and prevents other modules from modifying it directly.
+5. **Controlled dependency direction:** no arbitrary circular dependencies.
+6. **Testable contracts:** behavior at the boundary is specified and tested.
+7. **Scoped changes:** internal refactoring does not force all other modules to change.
+8. **Operability:** resource needs, telemetry, and failure behavior of the module are understood.
+9. **Evidenced extractability:** if needed, existing interfaces can shift from in-process calls to network contracts with predictable changes.
+10. **No pointless abstractions:** the number of modules and interface layers reflects real responsibilities rather than merely multiplying folders.
 
-Mục tiêu không phải tạo nhiều module nhất có thể. Một module quá nhỏ, chỉ bọc một class và không có ownership riêng, có thể tăng ceremony mà không tạo boundary hữu ích.
+The goal is not to maximize the number of modules. An overly tiny module wrapping a single class without distinct ownership can add ceremony without creating a useful boundary.
 
-## 4. Bắt đầu từ domain và use case, không bắt đầu từ package hiện tại
+## 4. Start from Domains and Use Cases, Not Existing Packages
 
-Một cách phân chia theo kỹ thuật như controller, service, repository có thể giúp tổ chức code, nhưng chưa chắc tạo boundary nghiệp vụ. Ví dụ mọi controller ở một module, mọi repository ở module khác khiến một thay đổi nghiệp vụ phải đi qua nhiều package và các module phụ thuộc lẫn nhau.
+Technical layering such as controller, service, and repository helps organize code, but does not necessarily create business boundaries. Putting all controllers in one module and all repositories in another forces a single business change across multiple packages and creates mutual module dependencies.
 
-Hãy bắt đầu bằng các capability và use case:
-- Quản lý catalog và giá.
-- Quản lý tồn kho và reservation.
-- Tạo và theo dõi đơn hàng.
-- Tính phí và xử lý thanh toán.
-- Quản lý tài khoản khách hàng.
-- Giao hàng và theo dõi fulfillment.
-- Gửi thông báo.
+Start with capabilities and use cases:
+- Catalog and pricing management.
+- Inventory and reservation management.
+- Order creation and tracking.
+- Fee calculation and payment processing.
+- Customer account management.
+- Delivery and fulfillment tracking.
+- Sending notifications.
 
-Sau đó tìm các nhóm dữ liệu, quy tắc và hành vi thay đổi cùng nhau. Một bounded context có thể chứa nhiều use case nhưng chia sẻ một mô hình nhất quán.
+Then group data, rules, and behaviors that change together. A bounded context may contain multiple use cases while sharing one consistent model.
 
-### 4.1. Dùng domain language để phát hiện boundary
+### 4.1. Using Domain Language to Discover Boundaries
 
-Từ ngữ giống nhau không nhất thiết có cùng semantics. “Customer” trong Sales, Billing, Support và Fulfillment có thể mô tả những vai trò khác nhau. Đừng tạo một Customer module khổng lồ chỉ vì các bảng đều có customer_id.
+Identical terms do not necessarily carry identical semantics. "Customer" in Sales, Billing, Support, and Fulfillment may describe different roles. Do not create a giant Customer module simply because tables share a `customer_id`.
 
-Một workshop domain có thể ghi:
-- Actor và mục tiêu nghiệp vụ.
-- Command hoặc hành động.
-- Event phát sinh.
-- Invariant phải bảo vệ.
-- Dữ liệu được sở hữu.
-- Các thuật ngữ gây nhầm.
-- Hệ thống/nhóm đang thực hiện trách nhiệm.
-- Tần suất thay đổi và điểm xung đột.
+A domain workshop can capture:
+- Actors and business goals.
+- Commands or actions.
+- Emitted events.
+- Invariants to protect.
+- Owned data.
+- Confusing or overloaded terms.
+- Systems/teams currently fulfilling each responsibility.
+- Change frequency and conflict hotspots.
 
-### 4.2. Event storming và domain mapping
+### 4.2. Event Storming and Domain Mapping
 
-Một sơ đồ sự kiện đơn giản:
+A simple event flow:
 
 ~~~text
 Customer places order
@@ -160,34 +160,34 @@ OrderConfirmed
        +--> CustomerNotified
 ~~~
 
-Sơ đồ giúp nhận ra:
-- Ai sở hữu từng trạng thái?
-- Event nào là sự kiện nghiệp vụ đã xảy ra?
-- Ai chỉ phát lệnh, ai xác nhận kết quả?
-- Có bước nào cần transaction đồng bộ?
-- Có bước nào phù hợp async?
-- Khi lỗi, ai chịu trách nhiệm compensation hoặc reconciliation?
+The diagram helps reveal:
+- Who owns each state?
+- Which events represent business facts that have occurred?
+- Who only issues commands vs. who confirms outcomes?
+- Which steps require synchronous transactions?
+- Which steps suit asynchronous processing?
+- On failure, who is responsible for compensation or reconciliation?
 
-Không lấy tên event làm boundary một cách máy móc. Một event có thể được nhiều consumer sử dụng; ownership nằm ở domain tạo ra ý nghĩa sự kiện.
+Do not mechanically treat every event name as a boundary. One event may serve many consumers; ownership belongs to the domain that defines the event's meaning.
 
-## 5. Tìm dấu hiệu coupling trong code hiện tại
+## 5. Finding Coupling Signals in Existing Code
 
-Trước khi sửa, lập bản đồ dependency ở mức module và các điểm truy cập dữ liệu. Tìm những dấu hiệu:
+Before modifying code, map module-level dependencies and data access points. Look for signs such as:
 
-- Module A import class implementation của module B.
-- Nhiều module ghi cùng bảng hoặc cùng aggregate.
-- Shared utility chứa nghiệp vụ của nhiều domain.
-- Static global state được nhiều module sử dụng.
-- Circular dependencies giữa package/module.
-- Một module cần biết cấu trúc bảng nội bộ của module khác.
-- Consumer đọc field nội bộ thay vì gọi API.
-- Một thay đổi thường chạm nhiều nhóm class không liên quan.
-- Một test cần khởi động gần như toàn ứng dụng để kiểm tra logic nhỏ.
-- Một module không thể triển khai hoặc rollback mà không ảnh hưởng nhiều phần.
+- Module A imports implementation classes of Module B.
+- Multiple modules write to the same table or aggregate.
+- Shared utilities contain business logic from multiple domains.
+- Static global state is used across modules.
+- Circular dependencies between packages/modules.
+- One module needs to know another module's internal table structure.
+- Consumers read internal fields instead of calling APIs.
+- A change frequently touches multiple unrelated groups of classes.
+- A test must boot nearly the entire application to verify small logic.
+- A module cannot be deployed or rolled back without impacting many parts.
 
-### 5.1. Dependency graph
+### 5.1. Dependency Graph
 
-Có thể mô hình hóa module như node, dependency như edge:
+Modules can be modeled as nodes and dependencies as edges:
 
 ~~~text
 Web API
@@ -204,31 +204,31 @@ Customer Store
 Billing Module ------> Payment Provider
 ~~~
 
-Đây là ví dụ topology, không phải gợi ý để Order được phép truy cập Inventory Store. Dependency nên hướng tới public API của module, không phải storage implementation.
+This illustrates topology, not a suggestion that Order may access Inventory Store. Dependencies should point to a module's public API, never its storage implementation.
 
-### 5.2. Dùng static analysis và build graph
+### 5.2. Using Static Analysis and Build Graphs
 
-Công cụ có thể giúp:
-- Phát hiện package cycles.
-- Tìm import vượt boundary.
-- Xác định module không có consumer.
-- Tìm class được dùng xuyên nhiều domain.
-- Kiểm tra module chỉ phụ thuộc API module khác.
-- Xác định module có dependency graph quá rộng.
-- Tìm shared mutable state.
-- Phát hiện module có test/build phụ thuộc toàn bộ monolith.
+Tooling can help:
+- Detect package cycles.
+- Find cross-boundary imports.
+- Identify modules with no consumers.
+- Find classes used across multiple domains.
+- Verify modules depend only on other modules' APIs.
+- Identify modules with overly wide dependency graphs.
+- Find shared mutable state.
+- Detect modules whose tests/builds depend on the whole monolith.
 
-Các công cụ Java có thể gồm Maven/Gradle module graph, ArchUnit, jQAssistant hoặc dependency analysis. Chọn công cụ phù hợp codebase; không cần cài tất cả. Kết quả static analysis cần review ngữ nghĩa, vì một dependency hợp lệ không phải lúc nào cũng nên bị chặn.
+Java tooling may include Maven/Gradle module graphs, ArchUnit, jQAssistant, or dependency analysis tools. Pick tools fitting the codebase; there is no need to install all of them. Static analysis results require semantic review, since a valid dependency should not always be blocked.
 
-### 5.3. Không chỉ đếm số import
+### 5.3. Do Not Only Count Imports
 
-Một module có ít import nhưng gọi một shared database procedure có thể coupling rất mạnh. Một module có nhiều dependency qua interface ổn định có thể ít coupling hơn. Hãy đánh giá **chi phí thay đổi và semantics**, không chỉ số cạnh trong graph.
+A module with few imports that calls a shared database procedure may be very tightly coupled. A module with many dependencies through stable interfaces may be looser. Evaluate **cost of change and semantics**, not just edge counts in a graph.
 
-## 6. Xác định public API và internal implementation
+## 6. Defining Public APIs and Internal Implementations
 
-Mỗi module nên có một bề mặt công khai nhỏ, ổn định, mô tả những hành động consumer được phép yêu cầu và kết quả được đảm bảo.
+Each module should have a small, stable public surface describing actions consumers may request and guaranteed outcomes.
 
-Ví dụ Order Module:
+Example Order Module:
 
 ~~~text
 order/
@@ -244,11 +244,11 @@ order/
     adapters/
 ~~~
 
-Consumer được phép gọi OrderCommands hoặc OrderQueries. Consumer không được import internal.persistence.OrderRepository hoặc tự thao tác bảng orders.
+Consumers are allowed to call `OrderCommands` or `OrderQueries`. Consumers must not import `internal.persistence.OrderRepository` or manipulate the `orders` table directly.
 
-### 6.1. API module nên diễn đạt use case
+### 6.1. Module APIs Should Express Use Cases
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface OrderCommands {
@@ -261,41 +261,41 @@ public interface OrderQueries {
 }
 ~~~
 
-Các kiểu dữ liệu ở đây là contract. Chúng nên nhỏ và có ý nghĩa nghiệp vụ, không expose entity ORM hoặc class framework cụ thể.
+The data types here are contracts. They should be small and carry business meaning, not expose ORM entities or framework-specific classes.
 
-### 6.2. Không expose implementation detail
+### 6.2. Do Not Expose Implementation Details
 
-Tránh public:
-- Entity JPA gắn với schema nội bộ.
-- Repository interface cho phép query tùy ý.
-- Mutable collection dùng chung.
-- Internal exception class gắn framework.
-- Cấu hình connection hoặc transaction manager.
+Avoid making public:
+- JPA entities tied to internal schemas.
+- Repository interfaces allowing arbitrary queries.
+- Shared mutable collections.
+- Internal framework-coupled exception classes.
+- Connection or transaction manager configurations.
 - Table/column names.
-- Internal domain service mà consumer không nên điều khiển.
+- Internal domain services that consumers should not control.
 
-Nếu public API trả JPA entity, consumer có thể vô tình dựa vào lazy loading, quan hệ và cột mới; việc đổi ORM hoặc schema sẽ trở thành breaking change.
+If a public API returns a JPA entity, consumers may inadvertently rely on lazy loading, relationships, and new columns; changing the ORM or schema then becomes a breaking change.
 
-### 6.3. Interface không tự tạo ra boundary
+### 6.3. An Interface Alone Does Not Create a Boundary
 
-Một interface tên IOrderService nhưng nhận mọi bảng và trả object chung có thể chỉ là lớp bọc. Boundary thực sự cần:
-- Hành vi có trách nhiệm.
+An interface named `IOrderService` that accepts every table and returns generic objects may be just a wrapper. A real boundary requires:
+- Accountable behavior.
 - Data ownership.
-- Invariant.
-- Quy tắc dependency.
-- Contract và test.
-- Consumer không truy cập phần nội bộ.
+- Invariants.
+- Dependency rules.
+- Contracts and tests.
+- Consumers blocked from accessing internals.
 
-## 7. Enforce dependency direction
+## 7. Enforcing Dependency Direction
 
-Một cấu trúc module có thể quy định:
-- Application layer gọi domain và port.
-- Adapter triển khai port để nối DB/API.
-- Module khác chỉ gọi public API.
-- Domain không phụ thuộc framework hoặc module ngoài nếu kiến trúc yêu cầu.
-- Infrastructure không được import ngược business implementation.
+A module structure can enforce:
+- Application layer calls domain and ports.
+- Adapters implement ports to connect to DBs/APIs.
+- Other modules call only the public API.
+- Domain does not depend on frameworks or external modules if dictated by the architecture.
+- Infrastructure must not import business implementations in reverse.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order Public API
@@ -314,13 +314,13 @@ Order Adapters implement ports
        +---- External Payment API
 ~~~
 
-Sơ đồ có thể thay đổi tùy kiến trúc; điểm quan trọng là dependency có hướng và được kiểm tra.
+The diagram can vary by architecture; what matters is that dependencies are directional and verified.
 
-### 7.1. Dependency inversion
+### 7.1. Dependency Inversion
 
-Domain/application không cần biết JDBC, Kafka hay HTTP client cụ thể. Nó định nghĩa port cho nhu cầu của mình; adapter triển khai port.
+Domain/application code does not need to know specific JDBC, Kafka, or HTTP client details. It defines ports for its needs; adapters implement those ports.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface InventoryReservationPort {
@@ -342,24 +342,24 @@ public final class PlaceOrderHandler {
 }
 ~~~
 
-Đoạn mã là minh họa boundary, không phải implementation hoàn chỉnh. Trong code thực tế cần xử lý transaction, idempotency, errors và domain invariants. Port nên thuộc về consumer/domain cần capability, không nhất thiết được đặt trong module provider nếu điều đó tạo dependency ngược.
+This snippet illustrates a boundary, not a complete implementation. Real code must handle transactions, idempotency, errors, and domain invariants. Ports should belong to the consumer/domain needing the capability, not necessarily placed inside the provider module if doing so creates reverse dependencies.
 
-### 7.2. Tránh abstraction quá sớm
+### 7.2. Avoid Premature Abstraction
 
-Không tạo interface cho mọi class chỉ để “dễ tách service”. Interface có ích khi mô tả contract, tạo điểm thay thế có ý nghĩa hoặc cô lập dependency. Một interface một implementation, không có boundary và không có consumer độc lập, có thể chỉ tăng indirection.
+Do not create an interface for every class just to make it "easy to split services." Interfaces are useful when expressing contracts, creating meaningful substitution points, or isolating dependencies. A one-implementation interface without a boundary or independent consumer may simply add indirection.
 
-## 8. Data ownership là phần quan trọng nhất của modularization
+## 8. Data Ownership Is the Most Important Part of Modularization
 
-Một module không thực sự sở hữu domain nếu mọi module khác có thể sửa trực tiếp dữ liệu của nó.
+A module does not truly own its domain if any other module can directly modify its data.
 
-Trong modular monolith, các module có thể cùng dùng một database server, nhưng cần phân biệt:
-- **Shared database infrastructure:** có thể dùng chung engine/cluster.
-- **Owned schema/table:** một module chịu trách nhiệm về cấu trúc và invariant.
-- **Cross-module query:** qua API hoặc projection đã công bố.
-- **Cross-module write:** qua command/API hoặc event workflow được quản lý.
-- **Shared transaction:** dấu hiệu cần xem lại boundary và business invariant.
+In a modular monolith, modules may share a database server, yet you must distinguish:
+- **Shared database infrastructure:** sharing an engine/cluster is possible.
+- **Owned schema/tables:** one module is responsible for structure and invariants.
+- **Cross-module queries:** via published APIs or projections.
+- **Cross-module writes:** via managed commands/APIs or event workflows.
+- **Shared transactions:** a signal to re-examine boundaries and business invariants.
 
-Ví dụ:
+Example:
 
 ~~~text
 One PostgreSQL cluster
@@ -377,43 +377,43 @@ Order code cannot UPDATE inventory tables directly.
 Inventory changes its own state and returns a contract result.
 ~~~
 
-Schema riêng không tự bảo vệ nếu mọi code dùng cùng database user có quyền ghi tất cả. Có thể tăng enforcement bằng DB grants, separate repositories, module APIs và CI checks.
+Separate schemas do not protect themselves if all code uses the same database user with write permissions everywhere. Enforcement can be strengthened via DB grants, separate repositories, module APIs, and CI checks.
 
-### 8.1. Không dùng shared entity làm mô hình liên module
+### 8.1. Do Not Use Shared Entities as Cross-Module Models
 
-Nếu Order, Billing và Fulfillment cùng import CustomerEntity, thêm field mới hoặc thay mapping có thể ảnh hưởng tất cả. Mỗi module nên dùng representation phù hợp mục đích:
-- CustomerRef.
-- BillingParty.
-- DeliveryRecipient.
-- SupportContact.
+If Order, Billing, and Fulfillment all import `CustomerEntity`, adding a field or changing a mapping can impact everyone. Each module should use a purpose-fit representation:
+- `CustomerRef`.
+- `BillingParty`.
+- `DeliveryRecipient`.
+- `SupportContact`.
 
-Các representation có thể ánh xạ về cùng một người nhưng không có nghĩa phải là một class dùng chung.
+These representations may map to the same person, but that does not mean they must share one class.
 
-### 8.2. Module có thể sở hữu read projection
+### 8.2. Modules Can Own Read Projections
 
-Một module cần hiển thị thông tin từ module khác có thể giữ projection được phép để tối ưu query, nhưng phải có:
-- Contract field rõ.
+A module needing to display information from another module may maintain an authorized projection to optimize queries, provided it defines:
+- Explicit field contract.
 - Source/version.
-- Quy tắc cập nhật.
-- Semantics eventual consistency.
+- Update rules.
+- Eventual consistency semantics.
 - Deletion/correction propagation.
-- Owner và retention.
+- Owner and retention.
 
-Projection không phải quyền tự do copy toàn bộ bảng. Nó là một bản sao có mục đích và hợp đồng.
+A projection is not a license to copy an entire table freely. It is a purposeful copy governed by a contract.
 
-### 8.3. Cross-module transaction
+### 8.3. Cross-Module Transactions
 
-Nếu một use case cần cập nhật hai schema trong cùng process, có thể tạm dùng một transaction DB chung. Tuy nhiên hãy hỏi:
-- Có invariant nào thực sự đòi atomic update không?
-- Hai module có đang sở hữu cùng một aggregate?
-- Có thể tách workflow thành reservation/confirmation với compensation không?
-- Khi chuyển sang process riêng, semantics có thay đổi không?
+If a use case needs to update two schemas within the same process, a shared DB transaction can temporarily be used. However, ask:
+- Is there an invariant that truly requires an atomic update?
+- Are two modules actually owning the same aggregate?
+- Can the workflow be split into reservation/confirmation with compensation?
+- When moving to separate processes, will semantics change?
 
-Không nên vội thay mọi transaction bằng event async. Nhưng cũng không nên giữ một transaction xuyên nhiều domain chỉ vì code hiện nằm cùng process, nếu boundary tương lai cần độc lập.
+Do not rush to replace every transaction with async events. Yet do not keep a cross-domain transaction solely because code currently shares a process, if future boundaries need independence.
 
-## 9. Quy tắc chống circular dependency
+## 9. Rules Against Circular Dependencies
 
-Circular dependency làm cho module không thể thay đổi riêng. Ví dụ:
+Circular dependencies prevent modules from changing independently. Example:
 
 ~~~text
 Order Module ---> Customer Module
@@ -422,25 +422,25 @@ Order Module ---> Customer Module
      +------------- Notification Module
 ~~~
 
-Một vòng có thể khiến build/test/deploy phải hiểu nhiều module cùng lúc. Cách xử lý:
-- Xác định capability nào thuộc domain nào.
-- Chuyển interface về phía consumer cần nó.
-- Dùng domain event cho thông báo sau khi sự kiện đã xảy ra.
-- Tạo shared kernel nhỏ chỉ khi semantics thật sự ổn định và ownership chung được chấp nhận.
-- Tách orchestration ra application/workflow module khi có trách nhiệm riêng.
-- Loại bỏ tiện ích “shared” nhưng chứa logic domain.
+A cycle can force builds/tests/deployments to understand multiple modules at once. Remedies:
+- Clarify which capability belongs to which domain.
+- Move the interface to the consumer that needs it.
+- Use domain events for notifications after something has occurred.
+- Create a small shared kernel only when semantics are genuinely stable and shared ownership is accepted.
+- Extract orchestration into an application/workflow module when it has distinct responsibilities.
+- Eliminate "shared" utilities containing domain logic.
 
-Không phải mọi vòng import đều có thể sửa bằng event. Nếu hai module luôn cần một transaction/invariant duy nhất, có thể chúng chưa phải hai boundary độc lập.
+Not every import cycle can be fixed with events. If two modules always require a single transaction/invariant, they may not yet be two independent boundaries.
 
-### 9.1. Kiểm tra vòng dependency trong CI
+### 9.1. Checking Dependency Cycles in CI
 
-Một architecture test có thể xác nhận module A không phụ thuộc module B internal, hoặc graph không có cycle. Test nên dựa trên boundary có chủ sở hữu, không chỉ cấm mọi dependency.
+An architecture test can verify that Module A does not depend on Module B's internals, or that the graph has no cycles. Tests should reflect owned boundaries rather than blindly banning all dependencies.
 
-Khi có ngoại lệ, ghi rõ lý do, phạm vi và kế hoạch xem lại. Không để suppression annotation tồn tại vô thời hạn mà không ai quản lý.
+When exceptions exist, document the reason, scope, and review plan. Never leave suppression annotations indefinitely unmanaged.
 
-## 10. Chuẩn hóa build và repository structure
+## 10. Standardizing Build and Repository Structure
 
-Có thể tổ chức modular monolith theo Maven multi-module:
+A modular monolith can be organized as a Maven multi-module build:
 
 ~~~text
 commerce/
@@ -461,7 +461,7 @@ commerce/
     pom.xml
 ~~~
 
-Hoặc Gradle multi-project:
+Or Gradle multi-project:
 
 ~~~text
 commerce/
@@ -479,70 +479,70 @@ commerce/
       implementation/
 ~~~
 
-Đây là hai lựa chọn, không phải cấu trúc bắt buộc. Có thể bắt đầu với một build và package boundary rồi tách build module khi cần. Mục tiêu là enforce dependency và build nhanh, không phải tạo nhiều artifact nhất.
+These are two options, not mandatory layouts. You can start with a single build and package boundaries, then extract build modules when needed. The goal is enforcing dependencies and fast builds, not maximizing artifact counts.
 
-### 10.1. Chọn granularity vừa phải
+### 10.1. Choosing Moderate Granularity
 
-Một module quá lớn có thể chứa nhiều domain không liên quan; module quá nhỏ tạo hàng chục API module và build dependency không cần thiết.
+An overly large module may bundle unrelated domains; overly tiny modules create dozens of API modules and unnecessary build dependencies.
 
-Đánh giá:
-- Một nhóm trách nhiệm có thể mô tả rõ không?
-- Các class có thay đổi cùng nhau không?
-- Có owner rõ không?
-- Có dữ liệu và invariant riêng không?
-- Consumer cần API nào?
-- Có lý do scale/deploy độc lập trong tương lai không?
-- Module có quá nhiều phụ thuộc chéo không?
+Evaluate:
+- Can a group of responsibilities be clearly described?
+- Do the classes change together?
+- Is there a clear owner?
+- Does it have distinct data and invariants?
+- What APIs do consumers need?
+- Is there a future reason for independent scaling/deployment?
+- Does the module have too many cross-cutting dependencies?
 
-Một bounded context có thể chứa nhiều package; một module build có thể chứa vài component. Không ép một bounded context = một Maven artifact = một microservice trong mọi trường hợp.
+One bounded context may contain multiple packages; one build module may hold several components. Do not force one bounded context = one Maven artifact = one microservice in every case.
 
-## 11. Chuẩn hóa các contract nội bộ trước khi có network
+## 11. Standardizing Internal Contracts Before Introducing Networks
 
-Call nội bộ thường nhanh và không có serialization. Khi tách process, các giả định ngầm sẽ lộ ra:
-- Call có thể timeout.
-- Response có thể mất dù server đã xử lý.
-- Caller có thể retry và tạo duplicate.
-- Payload cần versioning.
-- Network latency và partial failure xuất hiện.
-- Authentication/authorization phải qua boundary.
-- Schema evolution cần backward compatibility.
+In-process calls are fast and avoid serialization. Once processes are split, hidden assumptions surface:
+- Calls can time out.
+- Responses can be lost even after the server processed the request.
+- Callers can retry and create duplicates.
+- Payloads require versioning.
+- Network latency and partial failures emerge.
+- Authentication/authorization must cross boundaries.
+- Schema evolution requires backward compatibility.
 
-Vì vậy API module nên được thiết kế với semantics đủ rõ:
-- Command và query khác nhau.
-- Input validation và error classification.
-- Idempotency cho command có side effect.
-- Deadline/timeout expectation.
+Therefore, module APIs should be designed with sufficiently clear semantics:
+- Commands and queries are distinct.
+- Input validation and error classification.
+- Idempotency for side-effecting commands.
+- Deadline/timeout expectations.
 - Pagination/size limits.
-- Consistency guarantee.
+- Consistency guarantees.
 - Event publication semantics.
-- Data classification và consumer purpose.
+- Data classification and consumer purpose.
 
-Không cần mô phỏng network cho mọi method. Nhưng các use case có khả năng thành service boundary nên tránh dựa vào object mutable, thread-local, shared transaction hoặc exception framework không thể biểu diễn qua contract.
+You do not need to simulate a network for every method. However, use cases likely to become service boundaries should avoid relying on mutable objects, thread-locals, shared transactions, or framework exceptions that cannot be expressed over a contract.
 
-### 11.1. Command/query separation ở mức phù hợp
+### 11.1. Command/Query Separation at an Appropriate Level
 
-Ví dụ:
-- PlaceOrder là command có side effect.
-- FindOrderSummary là query.
-- OrderConfirmed là event mô tả điều đã xảy ra.
+Example:
+- `PlaceOrder` is a side-effecting command.
+- `FindOrderSummary` is a query.
+- `OrderConfirmed` is an event describing what happened.
 
-Không dùng một method kiểu process(data) vừa đọc, ghi, phát event và trả mọi trạng thái. Contract rõ giúp consumer hiểu semantics, test được và sau này chuyển transport dễ hơn.
+Avoid a generic `process(data)` method that reads, writes, emits events, and returns arbitrary states all at once. Clear contracts help consumers understand semantics, enable testing, and simplify later transport changes.
 
-### 11.2. Error contract
+### 11.2. Error Contracts
 
-Phân biệt:
-- Validation/business rejection.
+Distinguish:
+- Validation/business rejections.
 - Resource not found.
-- Conflict hoặc state transition không hợp lệ.
-- Authentication/authorization failure.
-- Dependency unavailable/timeout.
-- Internal unexpected failure.
+- Conflicts or invalid state transitions.
+- Authentication/authorization failures.
+- Dependency unavailable/timeouts.
+- Unexpected internal failures.
 
-Khi tách process, các exception trong JVM không thể đi nguyên trạng qua network. Hãy định nghĩa error code/domain result và retryability. Không retry lỗi business permanent như OUT_OF_STOCK theo cách vô hạn.
+When splitting processes, in-JVM exceptions cannot cross the network unchanged. Define error codes/domain results and retryability. Never infinitely retry permanent business errors such as `OUT_OF_STOCK`.
 
-## 12. Tách dần bằng adapter thay vì viết lại toàn bộ
+## 12. Extracting Gradually via Adapters Instead of Full Rewrites
 
-Một chiến lược hữu ích là giữ module boundary ổn định và thay implementation phía sau interface.
+A useful strategy is keeping the module boundary stable and swapping implementations behind the interface.
 
 ~~~text
 Before extraction
@@ -573,71 +573,71 @@ RemoteInventoryAdapter
 Inventory API (separate process)
 ~~~
 
-Consumer vẫn phụ thuộc cùng port; chỉ adapter thay đổi từ local call sang HTTP/gRPC/message client. Điều này giảm phạm vi refactor, nhưng **không có nghĩa mọi local method đều nên trở thành remote API**. Chỉ những use case có contract và failure semantics phù hợp mới nên chuyển.
+The consumer continues depending on the same port; only the adapter switches from a local call to an HTTP/gRPC/message client. This minimizes refactoring scope, though **it does not mean every local method should become a remote API**. Only use cases with suitable contracts and failure semantics should be migrated.
 
-### 12.1. Anti-corruption layer
+### 12.1. Anti-Corruption Layer
 
-Adapter có thể chuyển đổi mô hình nội bộ sang contract bên ngoài:
-- Domain value objects ↔ wire DTO.
+Adapters can translate between internal models and external contracts:
+- Domain value objects ↔ wire DTOs.
 - Domain errors ↔ HTTP/gRPC errors.
-- Local transaction context ↔ request deadline.
+- Local transaction context ↔ request deadlines.
 - Internal IDs ↔ public opaque references.
-- Event semantics ↔ schema version.
+- Event semantics ↔ schema versions.
 
-Lớp chuyển đổi giữ domain không phụ thuộc framework/network và cho phép provider đổi implementation mà không lan thay đổi.
+The translation layer keeps the domain free from framework/network dependencies and lets providers change implementations without cascading changes.
 
-### 12.2. Không để adapter trở thành một service locator
+### 12.2. Do Not Let Adapters Become a Service Locator
 
-Một interface chung kiểu invoke(serviceName, methodName, payload) có thể che giấu dependency và mất type safety. Dùng port theo capability và adapter cụ thể, để consumer biết rõ nó phụ thuộc năng lực nào.
+A generic interface like `invoke(serviceName, methodName, payload)` hides dependencies and loses type safety. Use capability-focused ports and concrete adapters so consumers explicitly know which capabilities they depend on.
 
-## 13. Test boundary trước khi tách
+## 13. Testing Boundaries Before Extraction
 
-Một bộ test nhiều tầng:
+A multi-layered test suite:
 
-| Loại test | Điều cần xác nhận |
+| Test type | What to verify |
 |---|---|
-| Unit test | Domain rules và invariant của module |
-| Module integration test | API module và implementation phối hợp đúng |
-| Architecture test | Dependency direction, no cycle, internal package isolation |
-| Contract test | Consumer và provider đồng ý về behavior/schema |
-| Persistence test | Mapping, transaction, migration và data ownership |
-| Workflow test | Saga/transaction behavior qua các module |
-| Performance test | Query count, latency và resource profile |
-| Failure simulation | Timeout, duplicate command, dependency unavailable |
-| Security test | Authorization, tenant isolation, data minimization |
-| Migration test | Phiên bản cũ/mới cùng hoạt động trong rollout |
+| Unit tests | Module domain rules and invariants |
+| Module integration tests | Module API and implementation work together properly |
+| Architecture tests | Dependency direction, no cycles, internal package isolation |
+| Contract tests | Consumer and provider agree on behavior/schema |
+| Persistence tests | Mapping, transactions, migrations, and data ownership |
+| Workflow tests | Saga/transaction behavior across modules |
+| Performance tests | Query counts, latency, and resource profiles |
+| Failure simulation | Timeouts, duplicate commands, dependency unavailability |
+| Security tests | Authorization, tenant isolation, data minimization |
+| Migration tests | Old/new versions operating together during rollout |
 
-Không cần chạy mọi test ở mọi commit nếu chi phí quá lớn; nhưng các contract và architecture rules có thể chạy thường xuyên, còn full workflow/performance/failure tests theo pipeline phù hợp.
+You do not need to run every test on every commit if cost is prohibitive; however, contract and architecture rules can run frequently, while full workflow/performance/failure tests run in appropriate pipelines.
 
-### 13.1. Test nội bộ không được phụ thuộc implementation detail
+### 13.1. Internal Tests Must Not Depend on Implementation Details
 
-Consumer test nên gọi public API và kiểm behavior, không mock private repository hoặc assert tên table của module khác. Nếu test cần biết implementation, có thể boundary đang bị xuyên qua.
+Consumer tests should call public APIs and assert behavior, not mock private repositories or assert another module's table names. If tests require knowledge of internals, the boundary is likely being breached.
 
-### 13.2. Test dữ liệu và side effects
+### 13.2. Testing Data and Side Effects
 
-Đặc biệt với command:
-- Cùng idempotency key gửi hai lần không tạo hai reservation/payment.
-- Duplicate event không áp dụng side effect lặp.
-- Out-of-order event không làm state lùi sai.
-- Rollback/compensation xử lý trạng thái không xác định.
-- Projection cập nhật version đúng.
-- Deletion/correction propagation hoạt động.
-- Error không làm mất dữ liệu hoặc báo thành công giả.
+Especially for commands:
+- Sending the same idempotency key twice does not create two reservations/payments.
+- Duplicate events do not apply side effects repeatedly.
+- Out-of-order events do not regress state incorrectly.
+- Rollback/compensation handles uncertain states.
+- Projections update versions accurately.
+- Deletion/correction propagation works.
+- Errors do not lose data or report false success.
 
-## 14. Đưa architecture fitness functions vào CI
+## 14. Putting Architecture Fitness Functions into CI
 
-Quy tắc boundary nên có cách thực thi tự động:
-- Module A không import module B internal.
-- Không có cycle giữa bounded contexts.
-- Public API không expose persistence entity.
-- Domain package không phụ thuộc web/framework nếu đó là nguyên tắc đã chọn.
-- Event schema có compatibility check.
-- API diff phát hiện breaking change.
-- Các module không dùng shared database repository ngoài owner.
-- Không có secret/PII trong event hoặc log fixture.
-- Build/test của module có thể chạy độc lập trong phạm vi cần thiết.
+Boundary rules should have automated enforcement:
+- Module A does not import Module B internals.
+- No cycles between bounded contexts.
+- Public APIs do not expose persistence entities.
+- Domain packages do not depend on web/frameworks if that is an adopted principle.
+- Event schemas have compatibility checks.
+- API diffs detect breaking changes.
+- Modules do not use shared database repositories outside the owner.
+- No secrets/PII in events or log fixtures.
+- Module builds/tests can run independently within appropriate scope.
 
-Ví dụ với ArchUnit có thể mô tả:
+For example, using ArchUnit:
 
 ~~~java
 @AnalyzeClasses(packages = "com.example")
@@ -652,31 +652,31 @@ class ModuleBoundaryTest {
 }
 ~~~
 
-Đoạn mã minh họa ý tưởng và cần điều chỉnh package/rule theo phiên bản ArchUnit. Nó không chứng minh module boundary hoàn chỉnh: reflection, SQL, shared database và runtime configuration có thể tạo coupling không thấy qua import.
+This snippet illustrates the idea and must have packages/rules adjusted to the ArchUnit version. It does not prove complete module boundaries: reflection, SQL, shared databases, and runtime configuration can create coupling invisible to import checks.
 
-### 14.1. Fail fast hay cảnh báo?
+### 14.1. Fail Fast or Warn?
 
-- Vi phạm bảo mật, data ownership hoặc contract breaking: thường cần chặn.
-- Vi phạm convention nhẹ: có thể cảnh báo trong giai đoạn chuyển đổi.
-- Legacy exception: cần owner, ticket/ADR, phạm vi và thời hạn.
-- Rule mới: chạy ở report mode trước, đánh giá false positives rồi bật enforcement theo lộ trình.
+- Security, data ownership, or contract-breaking violations: usually require blocking.
+- Minor convention violations: can warn during transition phases.
+- Legacy exceptions: require owner, ticket/ADR, scope, and expiration date.
+- New rules: run in report mode first, evaluate false positives, then enable enforcement on a roadmap.
 
-Không bật một architecture rule trên toàn codebase legacy rồi chặn mọi release mà không có migration plan. Nhưng cũng không để warning tồn tại mãi mà không ai xử lý.
+Do not enable an architecture rule across an entire legacy codebase and block all releases without a migration plan. Conversely, do not leave warnings indefinitely unmanaged.
 
-## 15. Chuẩn hóa database migration và schema ownership
+## 15. Standardizing Database Migrations and Schema Ownership
 
-Một module sở hữu dữ liệu phải sở hữu cả thay đổi schema:
+A module owning data must also own schema changes:
 - Migration scripts.
-- Index và constraint.
-- Data migration.
+- Indexes and constraints.
+- Data migrations.
 - Backup/restore assumptions.
-- Performance profile.
+- Performance profiles.
 - Retention/deletion.
-- Version compatibility với code cũ/mới.
+- Version compatibility with old/new code.
 
-Nếu nhiều module cùng chạy migration vào một shared schema mà không có owner, một release có thể phá module khác.
+If multiple modules run migrations against a shared schema without an owner, one release can break another module.
 
-### 15.1. Expand-and-contract cho schema
+### 15.1. Expand-and-Contract for Schemas
 
 ~~~text
 Phase 1: Expand
@@ -692,149 +692,149 @@ Phase 3: Contract
   Remove old field/index only after no consumer needs it
 ~~~
 
-Dual-write có thể tạo consistency issues; nếu dùng phải có cách reconcile và metric. Không giữ hai nguồn sự thật lâu dài mà không định nghĩa source of truth.
+Dual-writes can introduce consistency issues; if used, include reconciliation and metrics. Do not maintain two sources of truth long-term without defining the authoritative source of truth.
 
-### 15.2. Migration khi vẫn là một process
+### 15.2. Migrations While Still a Single Process
 
-Ngay cả modular monolith cần hỗ trợ code cũ và schema mới trong rolling deployment nếu có nhiều instance. Dùng migration có thể chạy an toàn theo thứ tự và rollback/forward-fix plan rõ.
+Even a modular monolith must support old code and new schemas during rolling deployments across multiple instances. Use migrations that execute safely in sequence with a clear rollback/forward-fix plan.
 
-### 15.3. Chuẩn hóa data access boundary
+### 15.3. Standardizing Data Access Boundaries
 
-Một module khác có thể cần dữ liệu từ owner:
-- Gọi public query API.
-- Subscribe event và xây projection tối thiểu.
-- Dùng reporting/read model được phê duyệt.
-- Chia sẻ một schema read-only có contract rõ trong trường hợp đặc biệt.
+Another module needing data from an owner can:
+- Call a public query API.
+- Subscribe to events and build a minimal projection.
+- Use an approved reporting/read model.
+- Share a read-only schema with a clear contract in exceptional cases.
 
-Không cho phép truy cập trực tiếp bảng vì “cùng database nên nhanh hơn” mà không đánh giá coupling và ownership.
+Never allow direct table access simply because "it's the same database so it's faster" without assessing coupling and ownership.
 
-## 16. Khi nào module đã đủ sẵn sàng để tách process?
+## 16. When Is a Module Ready for Process Extraction?
 
-Không có một con số duy nhất, nhưng các tín hiệu mạnh gồm:
+There is no single magic number, but strong signals include:
 
 **Domain clarity**
-- Trách nhiệm và language rõ.
-- Invariant được sở hữu.
-- Không cần sửa trực tiếp data của module khác.
+- Clear responsibilities and domain language.
+- Owned invariants.
+- No need to directly modify another module's data.
 
 **Interface stability**
-- Public API nhỏ, có semantics và version.
-- Consumer được inventory.
-- Contract tests có bằng chứng.
-- Error/idempotency/timeout được định nghĩa.
+- Small public API with defined semantics and versioning.
+- Inventoried consumers.
+- Evidenced contract tests.
+- Defined error/idempotency/timeout behavior.
 
 **Data autonomy**
-- Module sở hữu schema hoặc data store.
-- Migration và backup có owner.
-- Cross-module data needs được giải quyết bằng API/event/projection.
-- Không có hidden shared writes.
+- Module owns its schema or data store.
+- Migrations and backups have an owner.
+- Cross-module data needs are resolved via APIs/events/projections.
+- No hidden shared writes.
 
 **Operational readiness**
-- Có SLO/SLI và dashboard.
-- Có log/trace/correlation.
-- Có runbook, alert, on-call owner.
-- Có deploy/rollback và resource budget.
-- Biết behavior khi dependency chậm/lỗi.
+- Defined SLOs/SLIs and dashboards.
+- Logs/traces/correlation IDs in place.
+- Runbooks, alerts, on-call owner ready.
+- Deployment/rollback and resource budgets established.
+- Behavior under slow/failing dependencies understood.
 
 **Organizational readiness**
-- Có team hoặc owner đủ năng lực.
-- Có trách nhiệm vận hành sau tách.
-- Có ngân sách platform/support.
-- Lý do tách được thống nhất.
+- Capable team or owner assigned.
+- Post-extraction operational accountability accepted.
+- Platform/support budget available.
+- Rationale for extraction agreed upon.
 
 **Business/technical benefit**
-- Có nhu cầu scale khác biệt.
-- Có lợi ích failure isolation/security isolation.
-- Có release autonomy thực tế.
-- Có constraint pháp lý/region phù hợp.
-- Lợi ích lớn hơn chi phí network và vận hành.
+- Distinct scaling needs.
+- Failure isolation/security isolation benefits.
+- Practical release autonomy.
+- Suitable legal/regional constraints.
+- Benefits outweigh network and operational costs.
 
-### 16.1. Không bắt buộc đạt 100% mọi tiêu chí
+### 16.1. 100% Across All Criteria Is Not Mandatory
 
-Một số tiêu chí là hard guardrails như bảo mật, quyền dữ liệu và correctness. Những tiêu chí khác có thể được cải thiện sau khi tách, miễn có mitigation và owner. Hãy phân loại rủi ro:
-- Không thể chấp nhận nếu thiếu.
-- Có thể chấp nhận tạm thời với kiểm soát bù trừ.
-- Có thể hoàn thiện sau vì blast radius thấp.
-- Không cần cho use case này.
+Some criteria are hard guardrails, such as security, data ownership, and correctness. Others can be improved post-extraction, provided mitigations and owners exist. Classify risks:
+- Unacceptable if missing.
+- Temporarily acceptable with compensating controls.
+- Can be refined later due to low blast radius.
+- Not required for this use case.
 
-## 17. Khi nào chưa nên tách?
+## 17. When Should You Not Extract Yet?
 
-Giữ module trong cùng process thường hợp lý nếu:
-- Hai phần luôn cần một transaction atomic chung.
-- Domain model còn biến động và boundary chưa rõ.
-- Các phần thay đổi cùng nhau.
-- Không có owner/team vận hành độc lập.
-- Workload chưa cần scale khác biệt.
-- Tách tạo thêm latency và failure modes nhưng không giải quyết vấn đề.
-- Chưa có monitoring, deployment và incident capability.
-- Shared data access chưa được xử lý.
-- Service mới chỉ là CRUD facade quanh cùng bảng.
-- API nội bộ chưa có semantics, error và idempotency.
-- Tổ chức chưa có khả năng xử lý distributed tracing và on-call.
+Keeping modules in the same process generally makes sense if:
+- Two parts always require a shared atomic transaction.
+- The domain model is still volatile and boundaries are unclear.
+- The parts change together.
+- There is no independent owner/team to operate it.
+- Workloads do not yet require distinct scaling.
+- Splitting adds latency and failure modes without solving a problem.
+- Basic monitoring, deployment, and incident capabilities are missing.
+- Shared data access has not been resolved.
+- The new service would just be a CRUD facade around the same tables.
+- Internal APIs lack semantics, error handling, and idempotency.
+- The organization lacks capability to handle distributed tracing and on-call.
 
-Không tách bây giờ không phải thất bại. Một modular monolith có boundary tốt giúp giữ lựa chọn mở mà không phải gánh chi phí process phân tán quá sớm.
+Not extracting right now is not a failure. A modular monolith with clean boundaries keeps options open without incurring distributed process costs prematurely.
 
-## 18. Lợi ích và chi phí của process boundary
+## 18. Benefits and Costs of a Process Boundary
 
-| Lợi ích tiềm năng | Chi phí/rủi ro đi kèm |
+| Potential benefits | Associated costs/risks |
 |---|---|
-| Scale độc lập | Network, deployment và resource overhead |
-| Failure isolation | Partial failure, timeout, retry |
-| Team ownership độc lập | On-call, skill và operational toil |
-| Security boundary riêng | Identity, mTLS, secret rotation |
-| Release riêng | Versioning, compatibility và migration |
-| Runtime/storage riêng | Data synchronization và consistency |
-| Blast radius nhỏ hơn | Distributed tracing và incident coordination |
-| Chọn công nghệ phù hợp | Supply chain, patching, platform support |
-| Deploy/rollback độc lập | Backward/forward compatibility |
-| Khả năng phân vùng dữ liệu | Cross-service query/transaction phức tạp |
+| Independent scaling | Network, deployment, and resource overhead |
+| Failure isolation | Partial failures, timeouts, retries |
+| Independent team ownership | On-call, skills, and operational toil |
+| Separate security boundary | Identity, mTLS, secret rotation |
+| Independent releases | Versioning, compatibility, and migrations |
+| Separate runtime/storage | Data synchronization and consistency |
+| Smaller blast radius | Distributed tracing and incident coordination |
+| Tailored technology choices | Supply chain, patching, platform support |
+| Independent deploy/rollback | Backward/forward compatibility |
+| Data partitioning capability | Complex cross-service queries/transactions |
 
-Lợi ích chỉ tồn tại khi tổ chức thực sự khai thác được boundary. Một service có database riêng nhưng không có owner, không có SLO và vẫn release đồng bộ có thể chỉ tăng chi phí.
+Benefits materialize only when the organization actually leverages the boundary. A service with its own database that lacks an owner, lacks SLOs, and still releases in lockstep may only increase cost.
 
-### 18.1. Cost model tối thiểu
+### 18.1. Minimum Cost Model
 
-Trước khi tách, ước lượng:
-- Runtime/container và memory overhead.
-- Network calls và data serialization.
-- Database connections, storage và replication.
-- Broker, retry/DLQ, schema registry.
+Before extracting, estimate:
+- Runtime/container and memory overhead.
+- Network calls and data serialization.
+- Database connections, storage, and replication.
+- Brokers, retry/DLQ, schema registry.
 - Logging, metrics, tracing.
-- Build/deploy pipeline.
-- Security scanning, secrets và IAM.
+- Build/deploy pipelines.
+- Security scanning, secrets, and IAM.
 - On-call/support time.
 - Migration/backfill.
-- Failure handling và reconciliation.
+- Failure handling and reconciliation.
 
-So với lợi ích:
-- Giảm lead time.
-- Giảm shared release coupling.
-- Scale cost hiệu quả hơn.
-- Giảm blast radius.
-- Tăng security isolation.
-- Cho phép team ownership rõ.
+Compare against benefits:
+- Reduced lead time.
+- Reduced shared release coupling.
+- More cost-effective scaling.
+- Smaller blast radius.
+- Stronger security isolation.
+- Clear team ownership.
 
-Không nhất thiết tính mọi khoản chính xác từ đầu; cần nêu assumptions, range và cách kiểm chứng sau rollout.
+Exact upfront figures for every item are not required; state assumptions, ranges, and how to validate post-rollout.
 
-## 19. Chiến lược tách dần: strangler và branch by abstraction
+## 19. Incremental Extraction Strategies: Strangler and Branch by Abstraction
 
-### 19.1. Branch by abstraction
+### 19.1. Branch by Abstraction
 
-Tạo interface ổn định trước, chuyển các caller sang interface, sau đó thay implementation:
-1. Xác định use case cần tách.
-2. Tạo port/interface và DTO.
-3. Bọc implementation cũ trong adapter.
-4. Chuyển caller sang interface.
-5. Chạy contract/behavior tests.
-6. Thêm remote adapter song song.
-7. Route traffic theo feature flag/canary.
-8. So sánh kết quả và chuyển dần.
-9. Gỡ implementation cũ khi an toàn.
+Establish a stable interface first, migrate callers to it, then swap implementations:
+1. Identify the use case to extract.
+2. Create ports/interfaces and DTOs.
+3. Wrap the old implementation in an adapter.
+4. Migrate callers to the interface.
+5. Run contract/behavior tests.
+6. Add a remote adapter alongside.
+7. Route traffic via feature flags/canary.
+8. Compare results and shift gradually.
+9. Remove the old implementation when safe.
 
-Điều này giúp tránh big-bang rewrite và giữ đường rollback.
+This avoids big-bang rewrites and preserves a rollback path.
 
-### 19.2. Strangler pattern
+### 19.2. Strangler Pattern
 
-Một façade hoặc routing layer chuyển từng capability sang implementation mới:
+A facade or routing layer migrates capabilities one by one to a new implementation:
 
 ~~~text
 Clients
@@ -847,24 +847,24 @@ Stable Facade / API
    +----> New service
 ~~~
 
-Ban đầu một số request đi legacy, một số đi service mới. Khi migration hoàn tất, bỏ đường legacy. Cần đảm bảo không có hai nơi cùng xử lý một side effect và có source of truth rõ.
+Initially some requests go to legacy and some to the new service. Once migration finishes, remove the legacy path. Ensure two places do not both execute a side effect and that the source of truth is clear.
 
-### 19.3. Tránh dual-write không kiểm soát
+### 19.3. Avoiding Uncontrolled Dual-Writes
 
-Nếu ứng dụng ghi cả database cũ và database mới trên request path, một write có thể thành công ở một nơi và thất bại ở nơi khác. Có thể dùng:
+If the application writes to both the old and new databases on the request path, one write may succeed while the other fails. Options include:
 - Outbox + CDC.
-- Backfill và reconciliation.
-- Idempotent consumer.
-- Version/timestamp theo semantics đáng tin.
+- Backfill and reconciliation.
+- Idempotent consumers.
+- Versions/timestamps with reliable semantics.
 - Shadow reads.
-- Cutover theo key/tenant khi có khả năng.
-- Rollback plan xác định source of truth.
+- Cutover by key/tenant when feasible.
+- A rollback plan identifying the source of truth.
 
-Không giả định hai database commit đồng thời chỉ vì code gọi cả hai. Một distributed transaction có thể được thiết kế nhưng có chi phí và failure semantics riêng.
+Do not assume two databases commit simultaneously simply because code calls both. A distributed transaction can be designed, but it carries its own costs and failure semantics.
 
-## 20. Ví dụ từng bước: tách Inventory khỏi monolith
+## 20. Step-by-Step Example: Extracting Inventory from a Monolith
 
-### Hiện trạng
+### Current State
 
 ~~~text
 Monolith
@@ -877,20 +877,20 @@ Monolith
   SharedDatabase
 ~~~
 
-OrderService gọi InventoryService nội bộ, nhưng cũng trực tiếp cập nhật bảng inventory. Một batch job khác trừ stock trực tiếp. InventoryService không có owner rõ.
+OrderService calls InventoryService internally, yet also updates the inventory table directly. Another batch job deducts stock directly. InventoryService lacks a clear owner.
 
-### Bước 1 — Xác định invariant và source of truth
+### Step 1 — Define Invariants and Source of Truth
 
-Inventory sở hữu:
+Inventory owns:
 - SKU/location stock.
 - Reservation state.
-- Quy tắc không oversell.
-- Expiry/cancel reservation.
-- Stock adjustment audit.
+- No-oversell rules.
+- Reservation expiry/cancellation.
+- Stock adjustment audits.
 
-Order chỉ gửi lệnh reserve/release/confirm và nhận kết quả.
+Order only sends reserve/release/confirm commands and receives results.
 
-### Bước 2 — Tạo public API
+### Step 2 — Create a Public API
 
 ~~~java
 public interface InventoryReservations {
@@ -900,49 +900,49 @@ public interface InventoryReservations {
 }
 ~~~
 
-DTO chứa quantity, SKU, location, order reference, idempotency key và semantics cần thiết. Không expose InventoryEntity.
+DTOs include quantity, SKU, location, order reference, idempotency key, and required semantics. Do not expose `InventoryEntity`.
 
-### Bước 3 — Chuyển mọi write về owner
+### Step 3 — Move All Writes to the Owner
 
-- Order không update inventory table.
-- Batch job gọi Inventory API hoặc được chuyển thành job do Inventory sở hữu.
-- Admin adjustment đi qua command có audit.
-- Read model được cấp rõ nếu cần.
+- Order stops updating the inventory table.
+- Batch jobs call the Inventory API or become jobs owned by Inventory.
+- Admin adjustments go through audited commands.
+- Read models are explicitly provided if needed.
 
-### Bước 4 — Kiểm dependency
+### Step 4 — Check Dependencies
 
-- Cấm import Inventory internal.
-- Cấm query inventory tables từ module khác.
-- Test không oversell khi hai request cạnh tranh.
-- Test duplicate reserve command.
-- Kiểm transaction và event semantics.
+- Forbid importing Inventory internals.
+- Forbid querying inventory tables from other modules.
+- Test against overselling under concurrent requests.
+- Test duplicate reserve commands.
+- Verify transaction and event semantics.
 
-### Bước 5 — Đo baseline
+### Step 5 — Measure Baselines
 
 - Reservation p95/p99.
-- Lock wait và DB throughput.
+- Lock waits and DB throughput.
 - Oversell/duplicate rate.
-- Tỷ lệ release/cancel bị kẹt.
-- Thời gian deploy các thay đổi liên quan stock.
-- Số nhóm phải phối hợp.
+- Rate of stuck releases/cancellations.
+- Deployment lead time for stock-related changes.
+- Number of teams requiring coordination.
 
-### Bước 6 — Quyết định có tách process không
+### Step 6 — Decide Whether to Extract a Process
 
-Nếu Inventory có tải độc lập, cần scale khác, có owner và operational readiness, có thể tạo Inventory process. Nếu chưa, tiếp tục modular monolith vẫn là lựa chọn tốt.
+If Inventory has an independent load profile, needs different scaling, and has an owner plus operational readiness, an Inventory process can be created. If not, keeping it in a modular monolith remains a strong choice.
 
-### Bước 7 — Tạo remote adapter và rollout
+### Step 7 — Build Remote Adapter and Roll Out
 
-Order tiếp tục gọi interface. Adapter HTTP/gRPC thay adapter local. Canary theo traffic có kiểm soát, idempotency giữ side effect an toàn, timeout/retry theo contract. So sánh latency, correctness và failure.
+Order continues calling the interface. An HTTP/gRPC adapter replaces the local adapter. Canary under controlled traffic; idempotency keeps side effects safe, with timeouts/retries matching the contract. Compare latency, correctness, and failures.
 
-### Bước 8 — Chuyển data ownership
+### Step 8 — Transfer Data Ownership
 
-Migration dữ liệu, backfill, validate, switch read/write, giữ rollback window. Gỡ shared writes sau khi xác nhận không còn consumer.
+Migrate data, backfill, validate, switch reads/writes, and keep a rollback window. Remove shared writes once verified no consumers remain.
 
-**Kết quả mong đợi:** Inventory trở thành một domain có ownership trước khi trở thành một deployment unit. Tách process chỉ là bước thay đổi topology của boundary đã được chuẩn hóa.
+**Expected outcome:** Inventory becomes an owned domain before becoming a deployment unit. Process extraction is merely a topology change on an already standardized boundary.
 
-## 21. Ví dụ cấu trúc Java theo module
+## 21. Example Modular Java Project Structure
 
-Một layout minh họa:
+An illustrative layout:
 
 ~~~text
 src/
@@ -978,255 +978,255 @@ src/
       inventory/
 ~~~
 
-Tùy framework, module boundaries có thể được enforce bằng Java module system, Maven/Gradle subprojects hoặc package-level architecture tests.
+Depending on the framework, module boundaries can be enforced via the Java module system, Maven/Gradle subprojects, or package-level architecture tests.
 
-### 21.1. Public API và implementation visibility
+### 21.1. Public API and Implementation Visibility
 
-Nếu dùng Java modules (JPMS), có thể export package API và giữ package internal không export. Nếu dùng Maven/Gradle, có thể tách artifact api/implementation. Nếu chỉ dùng package conventions, cần architecture tests để tránh code khác import internal.
+With Java modules (JPMS), you can export API packages and keep internal packages unexported. With Maven/Gradle, you can separate `api` and `implementation` artifacts. With package conventions alone, architecture tests are needed to prevent cross-module internal imports.
 
-Mỗi cách có trade-off:
-- JPMS giúp encapsulation ở runtime/build nhưng cần cấu hình module system.
-- Build subprojects enforce dependency mạnh hơn nhưng thêm build complexity.
-- Package convention đơn giản nhưng phụ thuộc test/lint.
-- Một repository với module ownership có thể đủ cho giai đoạn đầu.
+Each approach has trade-offs:
+- JPMS enforces encapsulation at runtime/build time but requires module system configuration.
+- Build subprojects enforce dependencies more strictly but add build complexity.
+- Package conventions are simple but rely on tests/linting.
+- One repository with module ownership may suffice initially.
 
-### 21.2. Không lạm dụng shared-kernel module
+### 21.2. Do Not Overuse a Shared-Kernel Module
 
-Một shared-kernel chỉ nên chứa khái niệm ổn định được các context đồng sở hữu. Nếu nó trở thành nơi gom mọi DTO, utility, enum và entity, nó sẽ thành dependency trung tâm khiến mọi thay đổi lan rộng.
+A shared kernel should contain only stable concepts jointly owned by contexts. If it becomes a dumping ground for every DTO, utility, enum, and entity, it turns into a central dependency causing every change to ripple widely.
 
-Ưu tiên duplication nhỏ, có chủ đích ở boundary hơn là tạo coupling mạnh chỉ để tránh vài dòng mapping.
+Prefer small, intentional duplication at boundaries over tight coupling just to avoid a few lines of mapping.
 
-## 22. Đánh giá module boundary bằng thay đổi thực tế
+## 22. Evaluating Module Boundaries Using Real Changes
 
-Một cách hữu ích là chọn 3–5 thay đổi gần đây và xem:
-- Những module nào bị sửa?
-- Những nhóm nào phải phối hợp?
-- Có phải đổi schema dùng chung?
-- Test nào phải cập nhật?
-- Deploy nào phải đồng bộ?
-- Incident/risk nào có thể phát sinh?
-- Những thay đổi nào chỉ là implementation detail nhưng đã lan ra ngoài?
+A helpful exercise is picking 3–5 recent changes and checking:
+- Which modules were modified?
+- Which teams had to coordinate?
+- Did a shared schema have to change?
+- Which tests had to be updated?
+- Which deployments had to be synchronized?
+- What incidents/risks could arise?
+- Which implementation-detail changes leaked outward?
 
-Nếu một module được cho là độc lập nhưng mọi feature đều sửa 5 module khác, có thể:
-- Boundary sai.
-- API quá thấp cấp.
-- Domain ownership mờ.
-- Shared data model quá lớn.
-- Event semantics không ổn định.
-- Orchestration đặt sai chỗ.
+If a supposedly independent module requires editing 5 other modules for every feature, possibly:
+- Boundaries are wrong.
+- APIs are too low-level.
+- Domain ownership is blurry.
+- Shared data models are too large.
+- Event semantics are unstable.
+- Orchestration is placed in the wrong spot.
 
-### 22.1. Change coupling
+### 22.1. Change Coupling
 
-Có thể đo tỷ lệ hai module thường xuyên thay đổi cùng nhau trong các commit/PR liên quan. Đây chỉ là tín hiệu gợi ý: một PR refactor lớn có thể sửa nhiều module nhưng không chứng minh coupling runtime. Kết hợp với dependency graph, issue/feature mapping và phỏng vấn team.
+You can measure how often two modules change together across related commits/PRs. This is only a suggestive signal: a large refactoring PR may touch multiple modules without proving runtime coupling. Combine with dependency graphs, issue/feature mapping, and team interviews.
 
-### 22.2. Consumer count và API stability
+### 22.2. Consumer Count and API Stability
 
-Một public API có 20 consumer không nhất thiết sai; nhưng thay đổi nó sẽ có coordination cost cao. Có thể:
-- Tách contract theo use case.
-- Thêm adapter.
-- Giảm consumer phụ thuộc field không cần thiết.
-- Dùng event/projection cho một số read use case.
-- Giữ API cũ trong migration window.
-- Không cho consumer truy cập internal schema.
+A public API with 20 consumers is not necessarily wrong, though changing it carries high coordination cost. Options:
+- Split contracts by use case.
+- Add adapters.
+- Reduce consumer reliance on unnecessary fields.
+- Use events/projections for certain read use cases.
+- Keep old APIs during migration windows.
+- Prevent consumers from accessing internal schemas.
 
-## 23. Những quyết định cần ghi vào ADR
+## 23. Decisions to Record in ADRs
 
-Khi chuẩn hóa boundary có tác động lớn, ADR nên ghi:
-- Vấn đề hiện tại và evidence.
-- Module/domain được đề xuất.
-- Invariant và data ownership.
+When standardizing boundaries with broad impact, an ADR should record:
+- Current problem and evidence.
+- Proposed module/domain.
+- Invariants and data ownership.
 - Public APIs/events.
 - Dependency direction.
-- Những consumer bị ảnh hưởng.
+- Affected consumers.
 - Transaction/consistency semantics.
 - Failure/timeout/idempotency behavior.
-- Deployment topology hiện tại và mục tiêu.
+- Current and target deployment topology.
 - Migration/backfill/rollback.
-- SLO và observability.
+- SLOs and observability.
 - Security/data classification.
-- Chi phí và trade-off.
-- Người quyết định, owner và thời điểm review.
+- Costs and trade-offs.
+- Decision-makers, owner, and review date.
 
-Không cần ADR cho mọi package. Tập trung các quyết định khó đảo ngược, có tác động liên team hoặc làm thay đổi ranh giới dữ liệu.
+Not every package needs an ADR. Focus on hard-to-reverse decisions, cross-team impacts, or data boundary changes.
 
-## 24. Những dấu hiệu cần dừng và thiết kế lại
+## 24. Signals to Stop and Redesign
 
-Trong quá trình modularization hoặc extraction, dừng để xem lại nếu:
-- Module API có hàng trăm method chung chung.
-- Mọi module đều import shared-kernel.
-- Một module không thể test nếu khởi động toàn ứng dụng.
-- Nhiều module ghi cùng aggregate.
-- Một command cần synchronous call qua quá nhiều service.
-- Một thay đổi đơn giản buộc release hàng loạt.
-- Remote adapter chỉ chuyển nguyên internal entity.
-- Retry tạo duplicate side effects.
-- Read projection không có version hoặc reconciliation.
-- Module không có owner/on-call sau khi tách.
-- Chi phí tracing/incident tăng mà không có lợi ích nghiệp vụ.
-- Số service tăng nhưng lead time, reliability và unit cost xấu đi.
+During modularization or extraction, pause and re-evaluate if:
+- Module APIs have hundreds of generic methods.
+- Every module imports the shared kernel.
+- A module cannot be tested without starting the entire application.
+- Multiple modules write to the same aggregate.
+- One command requires synchronous calls across too many services.
+- A simple change forces bulk releases.
+- Remote adapters pass internal entities verbatim.
+- Retries create duplicate side effects.
+- Read projections lack versions or reconciliation.
+- Modules lack owners/on-call after extraction.
+- Tracing/incident costs rise without business benefit.
+- Service counts rise while lead time, reliability, and unit cost worsen.
 
-Không cố hoàn thành extraction chỉ vì đã có roadmap. Có thể dừng ở modular monolith và thu được phần lớn lợi ích từ boundary.
+Do not force finishing extraction merely because it is on a roadmap. Stopping at a modular monolith can capture most boundary benefits.
 
-## 25. Anti-pattern khi chuẩn hóa và tách mô-đun
+## 25. Anti-Patterns When Modularizing and Extracting
 
-**Tách theo layer kỹ thuật:** tạo Controller Service, Repository Service riêng khiến mọi thay đổi nghiệp vụ phải gọi qua nhiều tiến trình. Tách theo domain/capability và ownership.
+**Splitting by technical layers:** creating separate Controller Services and Repository Services forces every business change across multiple processes. Split by domain/capability and ownership.
 
-**Một class = một module:** granularity quá nhỏ làm dependency graph và build phức tạp. Module phải có trách nhiệm có ý nghĩa.
+**One class = one module:** overly fine granularity complicates dependency graphs and builds. Modules must have meaningful responsibilities.
 
-**Chỉ đổi package name:** code vẫn truy cập shared table, static state và internal class. Cần enforce interface/data boundary.
+**Only renaming packages:** code still accesses shared tables, static state, and internal classes. Enforce interface/data boundaries.
 
-**Shared database không có owner:** mọi nhóm sửa schema, migration và invariant lẫn nhau. Chỉ định owner và giới hạn quyền ghi.
+**Ownerless shared database:** teams overwrite each other's schemas, migrations, and invariants. Assign owners and restrict write privileges.
 
-**Expose ORM entity:** storage model trở thành public API. Dùng DTO/contract có semantics.
+**Exposing ORM entities:** storage models become public APIs. Use semantic DTOs/contracts.
 
-**Một shared-kernel khổng lồ:** mọi domain phụ thuộc cùng model và release. Giữ shared concepts nhỏ và ổn định.
+**A giant shared kernel:** every domain depends on the same model and release. Keep shared concepts small and stable.
 
-**Tách process trước khi hiểu transaction:** chuyển call thành network nhưng vẫn giả định atomic. Xác định saga, compensation và consistency trước.
+**Extracting processes before understanding transactions:** turning calls into network hops while assuming atomicity. Define sagas, compensation, and consistency first.
 
-**Big-bang rewrite:** thay cả domain, data store và API cùng lúc. Dùng branch-by-abstraction, strangler và migration từng bước.
+**Big-bang rewrite:** replacing domain, data store, and API simultaneously. Use branch by abstraction, strangler pattern, and incremental migration.
 
-**Dual-write không reconciliation:** hai nguồn dữ liệu lệch nhau sau lỗi. Dùng outbox, idempotency và đối soát.
+**Unreconciled dual-writes:** two data sources diverge after failures. Use outbox, idempotency, and reconciliation.
 
-**Đưa mọi method thành HTTP endpoint:** tạo chatty network và API quá thấp cấp. Chọn coarse-grained use case có semantics.
+**Turning every method into an HTTP endpoint:** creates chatty networks and overly granular APIs. Choose coarse-grained, semantic use cases.
 
-**Giả định local call và remote call tương đương:** remote có latency, timeout, duplicate và partial failure. Thiết kế adapter/failure contract.
+**Assuming local and remote calls are equivalent:** remote calls involve latency, timeouts, duplicates, and partial failures. Design adapters/failure contracts.
 
-**Tách service không có owner:** không ai trực on-call hoặc quản schema. Chỉ tách khi ownership và năng lực vận hành rõ.
+**Extracting ownerless services:** nobody handles on-call or schema stewardship. Extract only with clear ownership and operational capacity.
 
-**Tối ưu số module:** chia package để báo cáo tiến độ. Đánh giá coupling, change scope và outcome.
+**Optimizing module count:** splitting packages just to report progress. Evaluate coupling, change scope, and outcomes.
 
-**Chỉ dùng static analysis:** import graph sạch nhưng vẫn query chung DB hoặc share event payload. Kết hợp runtime/data/operational evidence.
+**Relying solely on static analysis:** clean import graphs can still hide shared DB queries or shared event payloads. Combine runtime/data/operational evidence.
 
-**Không có migration plan:** cutover xong mới phát hiện consumer cũ hoặc dữ liệu sai. Có inventory, shadow validation và rollback.
+**No migration plan:** discovering legacy consumers or corrupted data only after cutover. Maintain inventories, shadow validation, and rollbacks.
 
-## 26. Bài tập: chuẩn hóa Catalog trước khi tách
+## 26. Exercise: Modularizing Catalog Before Extraction
 
-Một monolith có:
-- ProductController.
-- ProductService.
-- PriceService.
-- InventoryService.
-- SearchRepository.
-- Một bảng product được nhiều module cập nhật.
-- Search index nhận full product object.
-- Một batch job sửa price trực tiếp.
-- Một số API trả JPA entity.
+A monolith contains:
+- `ProductController`.
+- `ProductService`.
+- `PriceService`.
+- `InventoryService`.
+- `SearchRepository`.
+- A product table updated by multiple modules.
+- A search index receiving full product objects.
+- A batch job modifying prices directly.
+- Some APIs returning JPA entities.
 
-Nhóm muốn tách Catalog thành service mới.
+The team wants to extract Catalog into a new service.
 
-### Câu hỏi
+### Questions
 
-1. Catalog sở hữu những invariant và dữ liệu nào?
-2. Price có cùng bounded context với Catalog hay là capability riêng? Cần bằng chứng gì?
-3. Inventory có nên sửa bảng product không?
-4. Search cần những trường nào và có cần nhận mọi PII/field nội bộ không?
-5. API nào là public use case và API nào chỉ là repository access?
-6. Những transaction nào hiện xuyên domain?
-7. Consumer nào phụ thuộc JPA entity hoặc column names?
-8. Làm sao chuyển batch job về owner?
-9. Có thể tách Catalog process trước hay cần modularize/contract test?
-10. Những metric nào xác nhận việc tách mang lại lợi ích?
+1. Which invariants and data does Catalog own?
+2. Is Price in the same bounded context as Catalog or a separate capability? What evidence is needed?
+3. Should Inventory modify the product table?
+4. Which fields does Search need, and does it need all PII/internal fields?
+5. Which APIs represent public use cases, and which are merely repository access?
+6. Which transactions currently cross domains?
+7. Which consumers depend on JPA entities or column names?
+8. How should the batch job be moved back to its owner?
+9. Should the Catalog process be extracted first, or should modularization/contract tests come first?
+10. Which metrics confirm that extraction delivers value?
 
-### Hướng giải gợi ý
+### Suggested Solution Direction
 
-- Vẽ data ownership và invariant trước khi chọn deployment.
-- Tách product catalog facts, pricing rules và inventory availability theo semantics thật; không mặc định tất cả một module chỉ vì cùng trang sản phẩm.
-- Cấm direct writes xuyên module; batch job gọi owner API/command.
-- Tạo DTO/event projection tối thiểu cho Search, versioned và có invalidation/rebuild policy.
-- Thay public JPA entities bằng contract DTO.
-- Kiểm dependency graph, module tests và cross-module transactions.
-- Đo change coupling, catalog p99, search freshness, release lead time, data mismatch và operational cost.
-- Chỉ tách process nếu cần scale/release/isolation và đã có owner, SLO, runbook.
+- Map data ownership and invariants before choosing deployment topology.
+- Separate product catalog facts, pricing rules, and inventory availability by true semantics; do not assume everything belongs in one module just because it appears on the same product page.
+- Ban cross-module direct writes; batch jobs call the owner API/commands.
+- Create minimal, versioned DTO/event projections for Search with invalidation/rebuild policies.
+- Replace public JPA entities with contract DTOs.
+- Verify dependency graphs, module tests, and cross-module transactions.
+- Measure change coupling, catalog p99, search freshness, release lead time, data mismatches, and operational costs.
+- Extract a separate process only if scaling/release/isolation is needed and an owner, SLOs, and runbooks are in place.
 
-## 27. Lộ trình thực hiện theo từng giai đoạn
+## 27. Phased Implementation Roadmap
 
-### Giai đoạn 1 — Discover
+### Phase 1 — Discover
 
-- Chọn một domain có pain point rõ.
-- Lập dependency graph và data map.
-- Xác định use cases, invariant, owner và consumers.
-- Đo baseline: change scope, latency, incidents, query/data access.
-- Ghi các hidden coupling và risk.
+- Select a domain with a clear pain point.
+- Build dependency graphs and data maps.
+- Identify use cases, invariants, owners, and consumers.
+- Measure baselines: change scope, latency, incidents, query/data access.
+- Document hidden coupling and risks.
 
-### Giai đoạn 2 — Define boundary
+### Phase 2 — Define Boundaries
 
-- Xác định public API và internal packages.
-- Xác định data owner và schema/table ownership.
-- Phân loại command, query và event.
-- Đặt dependency direction.
-- Định nghĩa error, idempotency và consistency.
-- Thống nhất contract với consumer liên quan.
+- Define public APIs and internal packages.
+- Assign data owners and schema/table ownership.
+- Classify commands, queries, and events.
+- Establish dependency direction.
+- Define error, idempotency, and consistency rules.
+- Align contracts with relevant consumers.
 
-### Giai đoạn 3 — Enforce inside the monolith
+### Phase 3 — Enforce Inside the Monolith
 
-- Tạo module/package/build boundary.
-- Chuyển consumer sang public API.
-- Xóa direct imports và direct table writes.
-- Tách DTO khỏi ORM entities.
-- Thêm architecture tests và contract tests.
-- Xử lý circular dependencies.
-- Tổ chức migration và test dữ liệu.
+- Establish module/package/build boundaries.
+- Migrate consumers to public APIs.
+- Remove direct imports and direct table writes.
+- Decouple DTOs from ORM entities.
+- Add architecture tests and contract tests.
+- Resolve circular dependencies.
+- Organize migrations and data tests.
 
-### Giai đoạn 4 — Prove modularity
+### Phase 4 — Prove Modularity
 
-- Thực hiện vài thay đổi chỉ trong module.
-- Xác nhận module test/build được độc lập trong phạm vi phù hợp.
-- Kiểm tra data ownership.
-- Đo cross-module change coupling.
-- Thử lỗi dependency giả lập qua adapter.
-- Đánh giá SLO, security và operational readiness.
+- Deliver several changes confined within the module.
+- Verify module tests/builds can run independently within appropriate scope.
+- Validate data ownership.
+- Measure cross-module change coupling.
+- Simulate dependency failures through adapters.
+- Assess SLOs, security, and operational readiness.
 
-### Giai đoạn 5 — Decide extraction
+### Phase 5 — Decide Extraction
 
-- Viết ADR với lý do cụ thể.
-- So sánh giữ cùng process với tách process.
-- Tính chi phí network, deployment, observability và on-call.
-- Xác nhận team owner và capacity.
-- Chọn rollout/migration/rollback.
-- Đặt success criteria và review date.
+- Write an ADR with concrete rationale.
+- Compare keeping the same process vs. extracting a process.
+- Account for network, deployment, observability, and on-call costs.
+- Confirm team owner and capacity.
+- Choose rollout/migration/rollback strategies.
+- Set success criteria and a review date.
 
-### Giai đoạn 6 — Extract gradually
+### Phase 6 — Extract Gradually
 
-- Xây service/adapter mới.
-- Backfill và validate data.
+- Build the new service/adapter.
+- Backfill and validate data.
 - Canary traffic.
-- Kiểm correctness, latency, failure và cost.
-- Chuyển dần read/write theo source-of-truth plan.
-- Loại bỏ implementation cũ khi có bằng chứng.
-- Cập nhật service catalog, contracts và runbooks.
+- Monitor correctness, latency, failures, and costs.
+- Gradually switch reads/writes per the source-of-truth plan.
+- Retire the old implementation once evidenced.
+- Update service catalogs, contracts, and runbooks.
 
-## 28. Checklist trước khi tách module thành process
+## 28. Pre-Extraction Checklist
 
-1. **Domain:** Trách nhiệm và thuật ngữ có nhất quán, có invariant rõ?
-2. **Ownership:** Một nhóm chịu trách nhiệm code, data, deploy và on-call?
-3. **Cohesion:** Hành vi/dữ liệu thay đổi cùng nhau nằm trong boundary?
-4. **Public API:** Consumer chỉ phụ thuộc contract nhỏ và ổn định?
-5. **Internal encapsulation:** Không import implementation hoặc ORM entities xuyên module?
-6. **Dependency graph:** Không có cycle hoặc dependency ẩn không được chấp thuận?
-7. **Data ownership:** Một owner kiểm soát write path, schema và migration?
-8. **Cross-module access:** Query/write qua API/event/projection có contract?
-9. **Transaction:** Atomicity, saga/compensation và consistency đã được hiểu?
-10. **Contract semantics:** Error, timeout, idempotency, pagination, versioning rõ?
-11. **Compatibility:** Old/new consumer/provider có thể cùng hoạt động khi rollout?
-12. **Testing:** Unit, module, architecture, contract, persistence và failure tests?
-13. **Observability:** SLO, trace, metrics, log redaction, dashboard và alert?
-14. **Security:** Identity, authorization, secret, tenant isolation và data minimization?
-15. **Capacity:** Load, concurrency, rate limits, connection pool và headroom?
-16. **Operations:** Runbook, on-call, deploy, rollback, readiness và graceful shutdown?
-17. **Migration:** Backfill, shadow read, reconciliation, cutover và rollback?
-18. **Benefit:** Scale/failure/release/security isolation có lợi ích được mô tả?
-19. **Cost:** Network, infra, monitoring, cognitive load và support được tính?
-20. **Review:** Có success criteria, owner, deadline và quyết định giữ/gộp/tách lại?
+1. **Domain:** Are responsibilities and terminology consistent, with clear invariants?
+2. **Ownership:** Is a single team accountable for code, data, deployment, and on-call?
+3. **Cohesion:** Do behaviors/data that change together reside within the boundary?
+4. **Public API:** Do consumers depend only on a small, stable contract?
+5. **Internal encapsulation:** Are cross-module imports of implementations or ORM entities prevented?
+6. **Dependency graph:** Are there no cycles or unapproved hidden dependencies?
+7. **Data ownership:** Does one owner control write paths, schemas, and migrations?
+8. **Cross-module access:** Are queries/writes routed via contracted APIs/events/projections?
+9. **Transactions:** Are atomicity, sagas/compensation, and consistency understood?
+10. **Contract semantics:** Are errors, timeouts, idempotency, pagination, and versioning clear?
+11. **Compatibility:** Can old/new consumers/providers coexist during rollout?
+12. **Testing:** Are unit, module, architecture, contract, persistence, and failure tests in place?
+13. **Observability:** Are SLOs, traces, metrics, log redaction, dashboards, and alerts ready?
+14. **Security:** Are identity, authorization, secrets, tenant isolation, and data minimization enforced?
+15. **Capacity:** Are load, concurrency, rate limits, connection pools, and headroom sized?
+16. **Operations:** Are runbooks, on-call, deploy, rollback, readiness, and graceful shutdown ready?
+17. **Migration:** Are backfill, shadow reads, reconciliation, cutover, and rollback planned?
+18. **Benefit:** Are scaling/failure/release/security isolation benefits articulated?
+19. **Cost:** Are network, infra, monitoring, cognitive load, and support costs accounted for?
+20. **Review:** Are success criteria, owner, deadline, and keep/merge/re-split triggers defined?
 
-## 29. Ghi nhớ cốt lõi
+## 29. Key Takeaways
 
-- **Chuẩn hóa mô-đun trước khi tách process giúp biến dependency ngầm thành boundary rõ**, giảm rủi ro tạo distributed monolith.
-- **Module được xác định bằng trách nhiệm, invariant, ownership và contract**, không chỉ bởi package hoặc số lượng class.
-- **Public API phải che giấu implementation**, consumer không truy cập internal class, ORM entity hoặc database table của module khác.
-- **Data ownership là nền tảng:** một module chịu trách nhiệm write path, schema, migration và tính đúng của dữ liệu mình sở hữu.
-- **Dependency direction, cycle checks và architecture tests** biến boundary thành quy tắc có thể kiểm chứng.
-- **Local call và remote call có failure semantics khác nhau.** Trước khi tách, làm rõ timeout, retry, idempotency, consistency, error và event behavior.
-- **Branch by abstraction và strangler pattern** cho phép chuyển dần mà vẫn giữ đường rollback và source of truth rõ.
-- **Không phải module nào cũng cần thành microservice.** Giữ modular monolith là lựa chọn trưởng thành nếu process boundary không mang lại lợi ích lớn hơn chi phí.
-- **Chỉ tách khi có lý do và bằng chứng:** scale độc lập, failure/security isolation, release autonomy hoặc ownership có lợi ích thực.
-- **Đo kết quả sau mỗi bước:** change coupling, lead time, reliability, correctness, operational toil và unit cost; số service chỉ là inventory.
+- **Modularizing before extracting processes turns implicit dependencies into explicit boundaries**, reducing the risk of creating a distributed monolith.
+- **Modules are defined by responsibilities, invariants, ownership, and contracts**, not merely by packages or class counts.
+- **Public APIs must hide implementations**; consumers must not access internal classes, ORM entities, or another module's database tables.
+- **Data ownership is foundational:** a module owns the write path, schema, migrations, and correctness of its data.
+- **Dependency direction, cycle checks, and architecture tests** turn boundaries into verifiable rules.
+- **Local calls and remote calls have different failure semantics.** Clarify timeouts, retries, idempotency, consistency, errors, and event behavior before splitting.
+- **Branch by abstraction and the strangler pattern** allow gradual transitions while preserving rollback paths and clear sources of truth.
+- **Not every module needs to become a microservice.** Keeping a modular monolith is a mature choice when a process boundary does not yield benefits outweighing its costs.
+- **Split only with clear rationale and evidence:** independent scaling, failure/security isolation, release autonomy, or real ownership benefits.
+- **Measure outcomes after every step:** change coupling, lead time, reliability, correctness, operational toil, and unit costs; service count is merely an inventory number.

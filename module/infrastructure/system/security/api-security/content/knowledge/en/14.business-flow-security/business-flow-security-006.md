@@ -1,12 +1,12 @@
-# Approval, separation of duties và four-eyes
+# Approval, Separation of Duties, and Four-Eyes
 
-Một request đã qua xác thực và có đủ quyền gọi endpoint vẫn có thể tạo ra rủi ro nếu nó thực hiện một hành động quan trọng mà không có kiểm tra độc lập. Ví dụ, một nhân viên tạo lệnh chuyển tiền rồi tự phê duyệt; người tạo tài khoản nhà cung cấp đồng thời tự xác nhận tài khoản đó; hoặc một quản trị viên thay đổi hạn mức và áp dụng thay đổi ngay trong cùng một phiên.
+An authenticated request with sufficient permissions to call an endpoint can still pose a risk if it performs a critical action without independent verification. For example, an employee creates a money transfer instruction and then self-approves it; the person creating a supplier account simultaneously self-confirms that account; or an administrator alters a limit and applies the change within the same session.
 
-Với các hành động có ảnh hưởng lớn, API cần bảo vệ cả **luồng nghiệp vụ** chứ không chỉ từng request riêng lẻ. Approval (phê duyệt), separation of duties (SoD – phân tách nhiệm vụ) và four-eyes (nguyên tắc hai người kiểm tra) giúp bảo đảm một người không thể tự khởi tạo và hoàn tất toàn bộ hành động nhạy cảm. Các kiểm soát này phải được thực thi ở server, gắn với đúng nội dung được duyệt, trạng thái hiện tại và danh tính người thực hiện.
+For high-impact actions, APIs must protect the entire **business flow** rather than just individual requests. Approval, separation of duties (SoD), and the four-eyes principle (two-person review) help ensure one person cannot unilaterally initiate and complete an entire sensitive action. These controls must be enforced on the server and bound to the exact approved content, current state, and actor identity.
 
-## 1. Vì sao một endpoint hợp lệ vẫn có thể tạo ra giao dịch sai?
+## 1. Why can a valid endpoint still create an erroneous transaction?
 
-Giả sử API cung cấp:
+Suppose an API provides:
 
 ```http
 POST /api/v1/transfers
@@ -21,61 +21,61 @@ Content-Type: application/json
 }
 ```
 
-Người gọi có thể có quyền tạo lệnh chuyển tiền và request có thể hợp lệ về kiểu dữ liệu, số dư và tài khoản. Nhưng nếu hệ thống lập tức chuyển tiền sau request này, một tài khoản bị chiếm quyền hoặc một nhân viên có quyền tạo lệnh có thể gây thiệt hại lớn mà không có người thứ hai kiểm tra.
+The caller may hold permission to create transfer instructions and the request may be valid in data types, balance, and accounts. Yet if the system immediately transfers the money after this request, a compromised account or a single employee authorized to create instructions could cause severe damage without a second person reviewing it.
 
-Vấn đề nằm ở quy trình: ai được tạo yêu cầu, ai được xem và phê duyệt, ai được thực thi, nội dung nào đã được phê duyệt và liệu nội dung có bị thay đổi sau phê duyệt hay không. Kiểm tra `hasAuthority('transfer:create')` tại controller không trả lời đầy đủ các câu hỏi đó.
+The issue lies in the process: who can create requests, who can view and approve them, who can execute them, what content was approved, and whether content was modified after approval. Checking `hasAuthority('transfer:create')` at the controller does not fully answer these questions.
 
-Những hành động thường cần kiểm soát theo luồng gồm:
+Actions commonly requiring flow-level controls include:
 
-- Chuyển tiền, hoàn tiền, điều chỉnh số dư hoặc thay đổi hạn mức tín dụng.
-- Thay đổi thông tin tài khoản nhận tiền, nhà cung cấp hoặc thông tin thanh toán.
-- Cấp hoặc thu hồi quyền quản trị, thay đổi vai trò và chính sách truy cập.
-- Phê duyệt đơn hàng lớn, chiết khấu đặc biệt, hợp đồng hoặc khoản chi.
-- Xuất dữ liệu nhạy cảm, xóa dữ liệu hàng loạt hoặc thay đổi cấu hình production.
-- Mở khóa tài khoản, bỏ cờ rủi ro hoặc thay đổi trạng thái kiểm soát.
+- Money transfers, refunds, balance adjustments, or changing credit limits.
+- Modifying payout account details, suppliers, or payment information.
+- Granting or revoking administrative rights, changing roles, and access policies.
+- Approving large orders, special discounts, contracts, or disbursements.
+- Exporting sensitive data, bulk deleting data, or modifying production configurations.
+- Unlocking accounts, clearing risk flags, or changing control states.
 
-Không phải mọi thao tác đều cần bốn mắt. Mức kiểm soát phải dựa trên giá trị, khả năng đảo ngược, mức độ nhạy cảm, quy định nội bộ và hậu quả nếu một người hoặc một credential bị xâm phạm.
+Not every operation needs four-eyes review. Control levels must be based on value, reversibility, sensitivity, internal policies, and consequences if one person or one credential is compromised.
 
-## 2. Approval, SoD và four-eyes là gì?
+## 2. What are approval, SoD, and four-eyes?
 
-Ba khái niệm liên quan nhưng không đồng nghĩa:
+The three concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Approval | Một chủ thể có thẩm quyền xem xét và quyết định cho phép hoặc từ chối yêu cầu | Quản lý duyệt khoản chi |
-| Separation of duties (SoD) | Phân chia các bước hoặc quyền quan trọng cho những vai trò/chủ thể khác nhau để giảm khả năng một người tự kiểm soát toàn bộ quy trình | Người tạo nhà cung cấp không được tự duyệt nhà cung cấp đó |
-| Four-eyes principle | Một hành động cần ít nhất hai người độc lập tham gia kiểm tra/phê duyệt theo chính sách | Người lập lệnh và một người khác xác nhận lệnh chuyển tiền |
+| Approval | An authorized subject reviews and decides to allow or reject a request | Manager approves an expense |
+| Separation of duties (SoD) | Dividing critical steps or permissions across different roles/subjects to reduce the chance of one person controlling the whole process | Supplier creator cannot self-approve that supplier |
+| Four-eyes principle | An action requires at least two independent people to participate in review/approval per policy | Instruction creator and another person confirm a transfer |
 
-Four-eyes là một dạng kiểm soát SoD. Một quy trình SoD có thể có nhiều hơn hai vai trò, chẳng hạn người yêu cầu, người phê duyệt, người thực thi và người kiểm toán. Một quy trình four-eyes có thể chỉ cần hai người phê duyệt độc lập, nhưng với một số nghiệp vụ, người tạo và người thực thi cũng phải là các chủ thể riêng.
+Four-eyes is a form of SoD control. An SoD workflow can involve more than two roles, such as requester, approver, executor, and auditor. A four-eyes workflow may only require two independent approvers, though for some business processes, the creator and executor must also be separate subjects.
 
-**Hai lần bấm nút không phải là four-eyes.** Hai request từ cùng một tài khoản, hai session của cùng một người hoặc hai API call với cùng danh tính đều chỉ là một principal. Hệ thống phải xác minh hai danh tính độc lập theo chính sách tổ chức.
+**Clicking a button twice is not four-eyes.** Two requests from the same account, two sessions of the same person, or two API calls under the same identity all represent a single principal. The system must verify two independent identities according to organizational policy.
 
-## 3. Xác định vai trò và ranh giới nhiệm vụ
+## 3. Defining roles and duty boundaries
 
-Trước khi thiết kế endpoint, hãy mô tả các vai trò trong quy trình. Một luồng thanh toán có thể có:
+Before designing endpoints, describe the roles in the process. A payment flow might have:
 
-| Vai trò | Trách nhiệm | Quyền cần giới hạn |
+| Role | Responsibility | Permissions to restrict |
 |---|---|---|
-| Maker / Requester | Tạo và gửi yêu cầu | Không tự phê duyệt yêu cầu của chính mình |
-| Checker / Approver | Kiểm tra nội dung và quyết định | Chỉ duyệt trong hạn mức, phạm vi và loại giao dịch được cấp |
-| Executor | Thực hiện hành động sau khi đủ phê duyệt | Chỉ thực thi yêu cầu đang ở trạng thái hợp lệ |
-| Auditor | Kiểm tra lịch sử và bằng chứng | Thường chỉ đọc audit, không sửa quyết định đã ghi |
+| Maker / Requester | Creates and submits requests | Cannot self-approve their own requests |
+| Checker / Approver | Reviews content and decides | Approves only within granted limits, scope, and transaction types |
+| Executor | Performs action after sufficient approval | Executes only requests in a valid state |
+| Auditor | Reviews history and evidence | Typically read-only on audits, cannot alter recorded decisions |
 
-Một tổ chức nhỏ có thể cho phép một người vừa là approver vừa là executor trong một số trường hợp. Tuy nhiên, chính sách phải nêu rõ những vai trò nào bắt buộc tách biệt. Với giao dịch rủi ro cao, có thể yêu cầu maker, checker và executor là ba người khác nhau.
+A small organization might allow one person to act as both approver and executor in certain cases. However, policy must explicitly state which roles must remain separate. For high-risk transactions, maker, checker, and executor may be required to be three distinct people.
 
-SoD có thể áp dụng ở nhiều cấp:
+SoD can be enforced at multiple levels:
 
-- **Theo người:** cùng một người không được tạo và duyệt cùng yêu cầu.
-- **Theo vai trò:** một vai trò không được nắm đồng thời hai quyền xung đột trong cùng quy trình.
-- **Theo tài nguyên:** người duyệt chỉ xử lý yêu cầu thuộc đơn vị, tenant hoặc tài khoản mình quản lý.
-- **Theo hạn mức:** approver chỉ được duyệt đến một giá trị nhất định hoặc một nhóm giao dịch nhất định.
-- **Theo giai đoạn:** người thực hiện một bước không được tự xác nhận bước kế tiếp.
+- **By person:** the same person cannot create and approve the same request.
+- **By role:** a single role cannot hold two conflicting permissions within the same workflow.
+- **By resource:** approvers only handle requests belonging to units, tenants, or accounts they manage.
+- **By threshold:** approvers may only approve up to a specific value or a specific transaction group.
+- **By stage:** the person performing one step cannot self-confirm the subsequent step.
 
-Không chỉ kiểm tra tên role. Một user có thể có nhiều role, được ủy quyền tạm thời hoặc thuộc nhiều nhóm. Policy phải đánh giá toàn bộ quyền hiệu lực và các xung đột nhiệm vụ tại thời điểm ra quyết định.
+Do not check role names alone. A user may hold multiple roles, receive temporary delegations, or belong to multiple groups. Policies must evaluate full effective permissions and duty conflicts at decision time.
 
-## 4. Thiết kế workflow với trạng thái tường minh
+## 4. Designing workflows with explicit states
 
-Một workflow phê duyệt nên được mô hình hóa bằng state machine. Ví dụ:
+An approval workflow should be modeled with a state machine. Example:
 
 ```mermaid
 stateDiagram-v2
@@ -95,16 +95,16 @@ stateDiagram-v2
     COMPLETED --> [*]
 ```
 
-Trạng thái là ví dụ; hệ thống thực tế có thể cần `ON_HOLD`, `NEEDS_REVISION`, `PARTIALLY_APPROVED` hoặc trạng thái khác. Điều quan trọng là mỗi chuyển trạng thái có:
+These states are examples; real systems may need `ON_HOLD`, `NEEDS_REVISION`, `PARTIALLY_APPROVED`, or other states. What matters is that each state transition defines:
 
-- Actor được phép thực hiện.
-- Trạng thái nguồn hợp lệ.
-- Điều kiện nghiệp vụ và điều kiện SoD.
-- Dữ liệu cần kiểm tra trước khi chuyển.
-- Audit event phải ghi lại.
-- Quy tắc retry, timeout, hủy và xử lý lỗi.
+- Actors permitted to perform it.
+- Valid source states.
+- Business conditions and SoD conditions.
+- Data to validate before transitioning.
+- Audit events to record.
+- Rules for retries, timeouts, cancellations, and error handling.
 
-Không cho client cập nhật tùy ý `status` bằng một endpoint chung như:
+Do not let clients arbitrarily update `status` via a generic endpoint such as:
 
 ```http
 PATCH /api/v1/transfers/123
@@ -112,102 +112,102 @@ PATCH /api/v1/transfers/123
 { "status": "APPROVED" }
 ```
 
-Thay vào đó, cung cấp command endpoint có ý nghĩa nghiệp vụ như `POST /transfers/{id}/submit`, `POST /transfers/{id}/approvals` hoặc `POST /transfers/{id}/cancel`. Server tự xác định trạng thái tiếp theo sau khi kiểm tra policy và điều kiện.
+Instead, provide business-meaningful command endpoints such as `POST /transfers/{id}/submit`, `POST /transfers/{id}/approvals`, or `POST /transfers/{id}/cancel`. The server determines the next state after evaluating policy and conditions.
 
-## 5. Phê duyệt phải gắn với đúng nội dung được duyệt
+## 5. Approvals must bind to the exact approved content
 
-Một lỗi nghiêm trọng là approver duyệt một bản xem trước, sau đó request được sửa trước khi thực thi. Khi đó, audit cho thấy đã có approval nhưng nội dung được thực hiện khác nội dung đã xem.
+A serious flaw occurs when an approver approves a preview, and the request is subsequently modified before execution. In that case, audits show an approval existed, yet the executed content differs from what was viewed.
 
-Ví dụ:
+Example:
 
-1. Maker gửi lệnh chuyển 5 triệu đồng tới tài khoản A.
-2. Approver xem và phê duyệt lệnh đó.
-3. Một API cập nhật thay tài khoản nhận thành B và số tiền thành 500 triệu đồng.
-4. Executor thực hiện nội dung mới bằng approval cũ.
+1. Maker submits a 5 million VND transfer to account A.
+2. Approver views and approves that instruction.
+3. An update API changes the recipient account to B and the amount to 500 million VND.
+4. Executor executes the new content using the old approval.
 
-Để ngăn lỗi này, approval phải gắn với một phiên bản bất biến của yêu cầu. Có thể lưu:
+To prevent this flaw, approval must bind to an immutable version of the request. You can store:
 
-- `request_id` và `request_version`.
-- Bản snapshot hoặc canonical representation của các trường có ý nghĩa nghiệp vụ.
-- Hash của nội dung đã chuẩn hóa, ví dụ `payload_hash`.
-- Người duyệt, quyết định, thời điểm và lý do.
-- Chính sách/hạn mức được áp dụng tại thời điểm phê duyệt.
+- `request_id` and `request_version`.
+- A snapshot or canonical representation of business-significant fields.
+- A hash of the normalized content, e.g., `payload_hash`.
+- Approver, decision, timestamp, and reason.
+- Policy/threshold applied at approval time.
 
-Hash phải do server tính từ dữ liệu chuẩn hóa; không tin hash do client gửi. Approver phải nhìn thấy cùng nội dung mà server sẽ thực thi. Nếu bất kỳ trường quan trọng nào thay đổi sau khi gửi duyệt, hệ thống cần tăng version, vô hiệu hóa các approval cũ và yêu cầu submit/approval lại.
+Hashes must be computed server-side from normalized data; never trust client-submitted hashes. Approvers must view the exact content the server will execute. If any critical field changes after submission, the system must increment the version, invalidate prior approvals, and require re-submission/re-approval.
 
-Các trường thường cần ràng buộc gồm người thụ hưởng, tài khoản nguồn/đích, số tiền, loại tiền, mục đích, thời hạn, điều khoản, quyền được cấp và phạm vi tài nguyên. Không chỉ hash một phần payload nếu phần bị bỏ qua có thể làm thay đổi ý nghĩa giao dịch.
+Fields commonly needing binding include beneficiary, source/destination accounts, amount, currency, purpose, duration, terms, granted permissions, and resource scope. Do not hash only part of the payload if omitted fields can change the transaction's meaning.
 
-### Canonicalization và hash
+### Canonicalization and hashing
 
-Hash chỉ ổn định nếu dữ liệu được chuẩn hóa nhất quán. Cần quy định cách xử lý thứ tự field, số thập phân, timezone, Unicode, giá trị null, mảng và field mặc định. Có thể lưu snapshot đã chuẩn hóa cùng hash để phục vụ đối chiếu và audit.
+Hashes are only stable if data is normalized consistently. Rules must specify handling of field ordering, decimals, timezones, Unicode, nulls, arrays, and default fields. The normalized snapshot can be stored alongside the hash for comparison and auditing.
 
-Không dùng JSON serialization tùy ý từ nhiều phiên bản ứng dụng làm nguồn canonical duy nhất nếu thứ tự hoặc cách biểu diễn có thể thay đổi. Định nghĩa một schema/version cho snapshot, chuẩn hóa theo quy tắc rõ ràng và kiểm tra hash lại trước khi thực thi.
+Do not rely on arbitrary JSON serialization across multiple application versions as the sole canonical source if ordering or representation can vary. Define a schema/version for snapshots, normalize via clear rules, and re-verify the hash before execution.
 
-## 6. Quy tắc độc lập của người phê duyệt
+## 6. Rules for approver independence
 
-Một quyết định four-eyes cần xác định thế nào là hai người độc lập. Tối thiểu, requester và approver phải là hai principal khác nhau theo danh tính đã xác thực. Với chính sách nghiêm ngặt hơn, có thể cần kiểm tra:
+A four-eyes decision must define what constitutes two independent people. At a minimum, requester and approver must be two distinct principals by authenticated identity. Under stricter policies, checks may also require:
 
-- Không cùng `user_id` hoặc cùng identity gốc trong hệ thống SSO.
-- Không phải cùng service account hoặc tài khoản dùng chung.
-- Không nằm trong danh sách xung đột lợi ích hoặc cùng người sở hữu quyền kiểm soát.
-- Approver không phải người tạo/thay đổi dữ liệu cuối cùng đang được duyệt.
-- Không dùng một tài khoản quản trị khẩn cấp để vừa tạo vừa tự phê duyệt.
+- Not the same `user_id` or underlying identity in the SSO system.
+- Not the same service account or shared account.
+- Not on a conflict-of-interest list or controlled by the same owner.
+- The approver is not the person who created/last modified the data being approved.
+- Not using an emergency admin account to both create and self-approve.
 
-Không thể chứng minh hai con người độc lập chỉ bằng hai username nếu một người có thể kiểm soát cả hai tài khoản. Với quy trình rủi ro cao, cần chính sách danh tính, MFA, quản lý tài khoản đặc quyền và audit đủ mạnh. Việc phát hiện cùng thiết bị hoặc cùng IP có thể là tín hiệu bổ sung, nhưng không nên tự động coi đó là bằng chứng duy nhất vì nhiều người có thể dùng chung mạng hoặc thiết bị quản lý.
+Two independent humans cannot be proven merely by two usernames if one person controls both accounts. For high-risk workflows, strong identity policies, MFA, privileged account management, and auditing are required. Detecting the same device or same IP can be a supplementary signal, though it should not automatically serve as sole proof since multiple people may share a network or managed device.
 
-### Approver phải có quyền trên đúng yêu cầu
+### Approver must hold authority on the specific request
 
-Không phải mọi người có role `APPROVER` đều có quyền duyệt mọi yêu cầu. Cần kiểm tra:
+Not everyone with an `APPROVER` role is authorized to approve every request. Check:
 
-- Tenant, đơn vị, project hoặc tài khoản nằm trong phạm vi quản lý.
-- Loại nghiệp vụ và loại hành động được cấp.
-- Hạn mức tiền hoặc mức độ rủi ro.
-- Trạng thái yêu cầu và thời hạn phê duyệt.
-- Xung đột nhiệm vụ với requester, editor, beneficiary hoặc executor.
-- Trạng thái tài khoản, quyền hiệu lực và xác thực tăng cường nếu cần.
+- Tenant, unit, project, or account within their management scope.
+- Granted business type and action type.
+- Monetary limits or risk level.
+- Request status and approval deadline.
+- Duty conflicts with requester, editor, beneficiary, or executor.
+- Account status, effective permissions, and step-up authentication if needed.
 
-Quyền approver nên được đánh giá ở thời điểm ra quyết định. Nếu quyền đã bị thu hồi, tài khoản bị khóa hoặc approver không còn thuộc đơn vị quản lý, quyết định mới phải bị từ chối theo policy. Với approval đã ghi nhận trước đó, tổ chức cần quy định rõ trường hợp nào phải đánh giá lại khi quyền hoặc vai trò thay đổi.
+Approver permissions should be evaluated at decision time. If permissions were revoked, the account locked, or the approver no longer belongs to the managing unit, new decisions must be rejected per policy. For previously recorded approvals, the organization must explicitly define when re-evaluation is required upon permission or role changes.
 
-## 7. Quorum và hạn mức phê duyệt
+## 7. Quorum and approval thresholds
 
-Một số giao dịch chỉ cần một approver độc lập; giao dịch lớn hoặc nhạy cảm có thể cần hai hay nhiều người. Quorum là số lượng hoặc tổ hợp quyết định cần đạt để workflow chuyển sang trạng thái được phê duyệt.
+Some transactions require only one independent approver; large or sensitive transactions may require two or more. Quorum is the count or combination of decisions needed for a workflow to transition to approved.
 
-Ví dụ:
+Example:
 
-| Giá trị giao dịch | Điều kiện minh họa |
+| Transaction value | Illustrative condition |
 |---|---|
-| Đến 10 triệu VND | Một approver khác requester |
-| Trên 10 đến 100 triệu VND | Một manager trong đúng đơn vị |
-| Trên 100 đến 500 triệu VND | Hai approver độc lập, trong đó có một finance manager |
-| Trên 500 triệu VND | Hai approver độc lập và một approver thuộc cấp kiểm soát cao hơn |
+| Up to 10 million VND | One approver different from requester |
+| Over 10 to 100 million VND | One manager within the right unit |
+| Over 100 to 500 million VND | Two independent approvers, including one finance manager |
+| Over 500 million VND | Two independent approvers and one higher-tier control approver |
 
-Các con số chỉ minh họa. Hạn mức thực tế phải do tổ chức và quy định nghiệp vụ xác định. Policy cần xác định cách tính giá trị: theo từng giao dịch, tổng giá trị liên quan trong một khoảng thời gian, tổng lệnh cùng người thụ hưởng hay tổng giao dịch được chia nhỏ.
+These numbers are illustrative only. Actual thresholds must be defined by the organization and business regulations. Policy must specify how value is calculated: per transaction, cumulative related value within a window, cumulative instructions to the same beneficiary, or total split transactions.
 
-Nếu chỉ xét từng request, attacker có thể chia một khoản lớn thành nhiều khoản nhỏ để né ngưỡng. Có thể phát hiện và gộp các giao dịch liên quan theo account, beneficiary, requester, thời gian hoặc mục đích; việc gộp phải dựa trên quy tắc nghiệp vụ minh bạch.
+If evaluating only individual requests, attackers can split a large sum into smaller amounts to evade thresholds. Related transactions can be detected and aggregated by account, beneficiary, requester, time, or purpose; aggregation must rely on transparent business rules.
 
-Quorum cũng cần xử lý quyết định trái chiều. Ví dụ, một người duyệt và một người từ chối thì yêu cầu có bị từ chối ngay, cần thêm người phân xử hay chuyển sang trạng thái cần xem xét? Không để logic đếm số lượng đơn giản vô tình cho phép một approval vượt qua một rejection theo chính sách.
+Quorums must also handle conflicting decisions. For instance, if one person approves and one rejects, is the request rejected immediately, escalated to an arbitrator, or moved to a review state? Do not let naive counting logic accidentally allow an approval to override a rejection against policy.
 
-## 8. Tách quyền tạo, duyệt, sửa, hủy và thực thi
+## 8. Separating permissions to create, approve, edit, cancel, and execute
 
-Một ma trận quyền giúp phát hiện xung đột nhiệm vụ trước khi triển khai:
+A permission matrix helps uncover duty conflicts before implementation:
 
-| Hành động | Maker | Approver | Executor | Auditor |
+| Action | Maker | Approver | Executor | Auditor |
 |---|---:|---:|---:|---:|
-| Tạo bản nháp | Có | Theo policy | Không | Không |
-| Gửi yêu cầu | Có | Không | Không | Không |
-| Xem nội dung chờ duyệt | Có | Có trong phạm vi | Có khi cần thực thi | Có theo quyền đọc |
-| Duyệt/từ chối | Không với yêu cầu của mình | Có | Không nếu policy yêu cầu tách | Không |
-| Sửa nội dung sau khi gửi | Theo luồng trả lại/hủy | Không sửa thay maker | Không | Không |
-| Thực thi | Không | Không | Có sau khi đủ điều kiện | Không |
-| Xem audit | Theo phạm vi | Theo phạm vi | Theo phạm vi | Có |
+| Create draft | Yes | Per policy | No | No |
+| Submit request | Yes | No | No | No |
+| View pending content | Yes | Yes within scope | Yes when executing | Yes per read rights |
+| Approve/reject | No on own requests | Yes | No if policy separates | No |
+| Edit content after submission | Via return/cancel flow | Do not edit on maker's behalf | No | No |
+| Execute | No | No | Yes once conditions met | No |
+| View audit | Within scope | Within scope | Within scope | Yes |
 
-Đây là ma trận mẫu, không phải mặc định bắt buộc cho mọi tổ chức. Có thể có nghiệp vụ mà approver đồng thời thực thi, nhưng không được để requester tự phê duyệt khi policy yêu cầu độc lập.
+This is a sample matrix, not a mandatory default for all organizations. Some processes allow approvers to also execute, but requesters must never self-approve when policy requires independence.
 
-Đặc biệt, cần tách quyền **sửa** sau khi submit. Nếu approver có thể sửa trực tiếp số tiền hoặc người thụ hưởng, quyết định phê duyệt không còn phản ánh nội dung ban đầu. Nếu cần chỉnh sửa, hãy trả yêu cầu về maker hoặc tạo version mới và yêu cầu phê duyệt lại.
+In particular, separate **edit** rights after submission. If an approver can directly alter the amount or beneficiary, the approval decision no longer reflects the original content. If edits are needed, return the request to the maker or create a new version requiring re-approval.
 
-## 9. Thiết kế API cho approval workflow
+## 9. Designing APIs for approval workflows
 
-Một API dễ kiểm soát có thể tách command theo từng bước:
+A controllable API can separate commands per step:
 
 ```http
 POST /api/v1/transfers
@@ -221,18 +221,18 @@ POST /api/v1/transfers/{id}/execute
 GET  /api/v1/transfers/{id}/audit
 ```
 
-Các endpoint cần được bảo vệ riêng:
+Endpoints must be protected individually:
 
-- `POST /transfers`: yêu cầu scope tạo và quyền trên tài khoản nguồn, beneficiary cùng tenant.
-- `POST /submit`: chỉ maker hoặc người được ủy quyền hợp lệ mới gửi bản nháp; server đóng băng version được gửi duyệt.
-- `GET /approval-view`: chỉ approver phù hợp được xem đầy đủ thông tin cần thiết; dữ liệu nhạy cảm phải được che theo vai trò.
-- `POST /approvals`: actor lấy từ security context; body chỉ chứa quyết định, lý do và version/ETag mà approver đã xem.
-- `POST /reject`: yêu cầu lý do theo policy và ghi audit.
-- `POST /cancel`: chỉ actor được phép hủy trong trạng thái và thời điểm phù hợp.
-- `POST /execute`: chỉ executor hoặc worker được cấp quyền; kiểm tra lại quorum, version, expiry và trạng thái trước side effect.
-- `GET /audit`: chỉ role được phép xem lịch sử; không cho sửa/xóa audit event.
+- `POST /transfers`: requires creation scope and rights on source account, beneficiary, and tenant.
+- `POST /submit`: only maker or valid delegate can submit drafts; server freezes the version submitted for approval.
+- `GET /approval-view`: only eligible approvers see full required details; sensitive data is masked by role.
+- `POST /approvals`: actor is taken from security context; body contains only decision, reason, and the version/ETag the approver viewed.
+- `POST /reject`: requires a reason per policy and logs an audit.
+- `POST /cancel`: only actors permitted to cancel in valid states and timing.
+- `POST /execute`: only authorized executors or workers; re-checks quorum, version, expiry, and state before side effects.
+- `GET /audit`: only roles permitted to view history; disallow modifying/deleting audit events.
 
-Ví dụ body phê duyệt:
+Example approval body:
 
 ```http
 POST /api/v1/transfers/7f12/approvals HTTP/1.1
@@ -243,15 +243,15 @@ Content-Type: application/json
 
 {
   "decision": "APPROVE",
-  "comment": "Đã đối chiếu chứng từ và thông tin thụ hưởng"
+  "comment": "Verified supporting documents and beneficiary details"
 }
 ```
 
-Không nhận `approverId` từ body. Server lấy actor từ danh tính đã xác thực. `If-Match` hoặc trường version trong command giúp bảo đảm approver đang quyết định trên phiên bản đã xem. `Idempotency-Key` giúp tránh ghi nhận hai lần do client retry; server vẫn phải xác định cùng key được dùng với payload nào và phạm vi lưu khóa.
+Do not accept `approverId` from the body. The server derives the actor from authenticated identity. `If-Match` or a version field in the command ensures the approver decides on the version they viewed. `Idempotency-Key` prevents double recording from client retries; the server must still validate which payload and lock scope the key applies to.
 
-## 10. Ví dụ mô hình dữ liệu
+## 10. Example data model
 
-Một mô hình đơn giản có thể tách yêu cầu, snapshot, approval và audit:
+A simple model can separate requests, snapshots, approvals, and audits:
 
 ```sql
 CREATE TABLE approval_requests (
@@ -294,13 +294,13 @@ CREATE TABLE approval_audit_events (
 );
 ```
 
-Schema trên mang tính minh họa. Hệ thống thực tế cần foreign key, index, retention, tenant isolation, enum/check constraint, versioning và quyền truy cập database phù hợp. Nếu cho phép nhiều stage hoặc nhiều loại quorum, có thể tách bảng policy, approval stage, approver eligibility và approval requirement. Audit nên được lưu theo cơ chế append-only hoặc có kiểm soát toàn vẹn phù hợp.
+The schema above is illustrative. Production systems need appropriate foreign keys, indexes, retention, tenant isolation, enum/check constraints, versioning, and database access permissions. If supporting multiple stages or quorum types, policy, approval stage, approver eligibility, and approval requirement tables can be separated. Audits should be stored in an append-only manner or with appropriate integrity controls.
 
-Unique constraint giúp một approver không tạo nhiều quyết định cho cùng một request version. Nó không tự bảo đảm hai approver khác nhau; service vẫn phải kiểm tra distinct principal và policy. Cũng cần xử lý trường hợp một người có nhiều account hoặc được đại diện qua nhiều danh tính.
+The unique constraint stops a single approver from recording multiple decisions for the same request version. It does not guarantee two distinct approvers on its own; the service must still verify distinct principals and policy. Also handle cases where one person has multiple accounts or is represented via multiple identities.
 
-## 11. Ví dụ xử lý approval trong Spring Boot
+## 11. Example approval handling in Spring Boot
 
-Đoạn code dưới đây minh họa các kiểm tra cốt lõi. Repository có thể dùng pessimistic lock hoặc optimistic locking tùy tải và mô hình dữ liệu:
+The code below illustrates core checks. Repositories can use pessimistic or optimistic locking depending on load and data model:
 
 ```java
 @Transactional
@@ -349,153 +349,153 @@ public ApprovalResult approve(
 }
 ```
 
-Đây là ví dụ khung, không phải lớp service hoàn chỉnh có thể biên dịch ngay. Cần bảo đảm `findByIdForUpdate` thật sự khóa đúng bản ghi trong transaction; `approvalPolicy` kiểm tra tenant, loại nghiệp vụ, hạn mức, quyền hiệu lực và xung đột SoD; việc lưu decision và cập nhật trạng thái diễn ra nguyên tử. Nếu dùng optimistic locking, cần xử lý conflict và yêu cầu client tải lại phiên bản mới.
+This is a skeleton example, not a complete ready-to-compile service class. Ensure `findByIdForUpdate` genuinely locks the right row inside the transaction; `approvalPolicy` checks tenant, business type, limits, effective permissions, and SoD conflicts; saving the decision and updating status occur atomically. If using optimistic locking, handle conflicts and instruct the client to reload the new version.
 
-Không dùng `requesterId` hoặc `approverId` do client gửi để quyết định SoD. `Actor` phải được tạo từ security context sau khi xác minh token hoặc session. Với tổ chức cần chống một người dùng nhiều tài khoản, policy cần ánh xạ về identity gốc được quản lý tập trung.
+Do not use `requesterId` or `approverId` sent by the client to decide SoD. `Actor` must be constructed from the security context after verifying tokens or sessions. For organizations needing to prevent one person using multiple accounts, policy must map back to a centrally managed root identity.
 
-## 12. Chống sửa đổi sau phê duyệt và TOCTOU
+## 12. Preventing post-approval modification and TOCTOU
 
-TOCTOU (Time-of-check to time-of-use) xảy ra khi hệ thống kiểm tra một điều kiện tại một thời điểm nhưng sử dụng dữ liệu ở thời điểm sau, trong khi dữ liệu có thể đã thay đổi. Approval workflow có nguy cơ này nếu:
+TOCTOU (Time-of-check to time-of-use) occurs when the system checks a condition at one point in time yet uses data at a later point, during which the data may have changed. Approval workflows face this risk if:
 
-- Approver kiểm tra payload version 4 nhưng executor tải version 5.
-- Hạn mức hoặc quyền của approver thay đổi sau khi duyệt.
-- Tài khoản nguồn bị khóa hoặc không còn đủ số dư trước lúc thực thi.
-- Beneficiary bị đưa vào danh sách chặn sau khi phê duyệt.
-- Hai executor đồng thời nhận cùng một yêu cầu.
+- The approver checks payload version 4 yet the executor loads version 5.
+- The approver's limits or permissions change after approval.
+- The source account is locked or has insufficient balance before execution.
+- The beneficiary is placed on a blocklist after approval.
+- Two executors concurrently claim the same request.
 
-Trước khi thực thi, server cần kiểm tra lại các điều kiện có thể thay đổi và ràng buộc hành động với đúng version/hash đã được duyệt. Nếu nội dung thay đổi, approval không còn hợp lệ. Nếu điều kiện nghiệp vụ thay đổi, policy phải quyết định yêu cầu cần phê duyệt lại, bị từ chối hay chuyển sang trạng thái xem xét.
+Before executing, the server must re-verify mutable conditions and bind the action to the exact approved version/hash. If content changed, the approval is no longer valid. If business conditions changed, policy must decide whether the request needs re-approval, is rejected, or moves to a review state.
 
-Không phải mọi điều kiện đều cần giữ nguyên từ lúc duyệt đến lúc thực thi. Ví dụ, số dư có thể được kiểm tra lại tại thời điểm thực thi thay vì yêu cầu approver duyệt lại chỉ vì một giao dịch khác đã làm thay đổi số dư. Hãy phân biệt dữ liệu **đã được phê duyệt** (beneficiary, amount, purpose) với điều kiện **phải còn đúng khi thực thi** (account active, balance, sanctions status). Cả hai phải được định nghĩa rõ.
+Not every condition needs to stay unchanged from approval to execution. For example, balance can be re-checked at execution time instead of forcing re-approval just because another transaction altered the balance. Distinguish **approved data** (beneficiary, amount, purpose) from conditions that **must still hold at execution** (account active, balance, sanctions status). Both must be clearly defined.
 
-## 13. Thực thi đúng một lần theo hiệu quả nghiệp vụ
+## 13. Executing once with business effectiveness
 
-Một executor có thể gửi request thực thi rồi bị timeout trước khi nhận response. Nếu retry tạo ra side effect lần hai, hệ thống có thể chuyển tiền hoặc phát hành lệnh nhiều lần. Cần thiết kế idempotency và trạng thái thực thi.
+An executor might send an execution request and time out before receiving a response. If retries create a second side effect, the system could transfer money or dispatch instructions multiple times. Design idempotency and execution states.
 
-Một quy trình có thể:
+A workflow can:
 
-1. Khóa hoặc claim request ở trạng thái `APPROVED` bằng cập nhật có điều kiện.
-2. Kiểm tra lại approval quorum, version/hash, deadline, trạng thái account và policy cần thiết.
-3. Ghi nhận `execution_id` hoặc idempotency key duy nhất cho nghiệp vụ.
-4. Gửi command tới hệ thống đích bằng cùng một idempotency key.
-5. Lưu kết quả và chuyển trạng thái sang `COMPLETED` hoặc `FAILED` theo kết quả xác thực.
-6. Khi retry, tra cứu kết quả theo execution ID và không tạo side effect mới cho cùng thao tác.
+1. Lock or claim the `APPROVED` request via a conditional update.
+2. Re-verify approval quorum, version/hash, deadline, account state, and required policies.
+3. Record a unique `execution_id` or idempotency key for the business operation.
+4. Send the command to the target system using the same idempotency key.
+5. Save the outcome and transition state to `COMPLETED` or `FAILED` based on verified results.
+6. On retry, look up the result by execution ID and create no new side effects for the same operation.
 
-Nếu gọi hệ thống ngoài trong cùng luồng, không thể dựa vào transaction database cục bộ để bảo đảm atomicity với hệ thống bên ngoài. Có thể dùng transactional outbox, saga hoặc cơ chế idempotency của nhà cung cấp. Cần xử lý rõ trường hợp timeout không biết kết quả, callback đến trễ, callback lặp và trạng thái đối soát.
+If calling external systems in the same flow, local database transactions cannot guarantee atomicity with external systems. Transactional outboxes, sagas, or provider idempotency mechanisms can be used. Explicitly handle unknown-outcome timeouts, late callbacks, duplicate callbacks, and reconciliation states.
 
-## 14. Expiry, timeout, từ chối và hủy yêu cầu
+## 14. Expiry, timeouts, rejections, and cancellations
 
-Approval cần có thời hạn để tránh yêu cầu nằm chờ vô hạn hoặc được duyệt sau khi ngữ cảnh đã cũ. Một yêu cầu có thể hết hạn khi:
+Approvals need expiration times to prevent requests from waiting indefinitely or getting approved after context goes stale. A request can expire when:
 
-- Quá `approval_deadline`.
-- Dữ liệu hoặc báo giá tham chiếu đã hết hiệu lực.
-- Người yêu cầu bị khóa hoặc không còn quyền thực hiện.
-- Beneficiary, tài khoản hoặc resource không còn hợp lệ.
-- Chính sách yêu cầu phải gửi lại sau một khoảng thời gian.
+- Past `approval_deadline`.
+- Referenced data or quotes have expired.
+- The requester is locked or no longer holds execution permissions.
+- The beneficiary, account, or resource is no longer valid.
+- Policy requires re-submission after a period.
 
-Hết hạn không nên chỉ là một nhãn hiển thị. Server phải từ chối approval và execution sau deadline, kể cả khi một job nền chưa kịp cập nhật trạng thái thành `EXPIRED`. Thời gian được kiểm tra theo clock server đáng tin cậy và lưu UTC.
+Expiration should not be merely a display label. The server must reject approvals and executions after the deadline, even if a background job has not yet updated the status to `EXPIRED`. Time is checked against a trusted server clock and stored in UTC.
 
-Từ chối cần ghi actor, thời điểm và lý do theo chính sách. Hủy yêu cầu cần xác định ai được hủy và ở trạng thái nào. Sau khi đã thực thi, không thể coi `CANCELLED` là cách xóa dấu vết; nếu cần đảo ngược giao dịch, phải tạo một nghiệp vụ bù trừ hoặc reversal có approval riêng.
+Rejections must record actor, timestamp, and reason per policy. Cancellations must define who can cancel and in which states. Once executed, `CANCELLED` cannot be treated as erasing traces; if reversing a transaction is necessary, create a compensating operation or reversal with its own approval.
 
-## 15. Delegation, vắng mặt và người phê duyệt thay thế
+## 15. Delegation, absence, and substitute approvers
 
-Trong vận hành thực tế, approver có thể nghỉ phép hoặc chuyển đơn vị. Hệ thống có thể hỗ trợ delegation, nhưng quyền ủy quyền cần được quản lý như một policy có thời hạn:
+In real operations, approvers may go on leave or transfer units. Systems can support delegation, yet delegated authority must be governed like a time-bounded policy:
 
-- Người ủy quyền phải có quyền được phép ủy quyền.
-- Người nhận ủy quyền phải đủ điều kiện cho loại giao dịch và hạn mức.
-- Phạm vi, thời hạn bắt đầu/kết thúc và lý do phải được lưu lại.
-- Không được ủy quyền theo cách phá vỡ SoD, ví dụ requester ủy quyền cho chính mình qua một tài khoản khác.
-- Audit phải ghi người quyết định thực tế và người đã ủy quyền.
-- Khi delegation hết hạn hoặc bị thu hồi, các quyết định mới phải bị từ chối.
+- The delegator must hold permission to delegate.
+- The delegate must qualify for the transaction type and threshold.
+- Scope, start/end timeframe, and reason must be recorded.
+- Delegation must not bypass SoD, e.g., a requester delegating to themselves via another account.
+- Audits must record both the actual decision-maker and the delegator.
+- When delegation expires or is revoked, new decisions must be rejected.
 
-Không nên tự động chuyển mọi approval đang chờ cho một tài khoản quản trị chung. Với giao dịch nhạy cảm, có thể yêu cầu phân công approver cụ thể và xác thực tăng cường.
+Do not automatically route all pending approvals to a shared admin account. For sensitive transactions, assigning specific approvers and step-up authentication may be required.
 
-## 16. Break-glass và phê duyệt khẩn cấp
+## 16. Break-glass and emergency approvals
 
-Một số sự cố cần hành động nhanh hơn quy trình bình thường, ví dụ khóa credential bị xâm nhập hoặc ngăn giao dịch gian lận. Break-glass là cơ chế truy cập/điều khiển khẩn cấp được giới hạn chặt, không phải một role quản trị thường trực để bỏ qua mọi kiểm soát.
+Some incidents require faster action than normal procedures, such as locking a compromised credential or stopping a fraudulent transaction. Break-glass is a tightly bounded emergency access/control mechanism, not a standing admin role to bypass all controls.
 
-Một policy break-glass nên quy định:
+A break-glass policy should specify:
 
-- Trường hợp nào được kích hoạt và ai có thẩm quyền.
-- Danh tính đặc quyền riêng, MFA hoặc step-up authentication.
-- Phạm vi hành động và thời hạn quyền tạm thời.
-- Lý do bắt buộc và ticket/incident tham chiếu.
-- Ghi audit bất biến và cảnh báo tức thời.
-- Review hậu kiểm độc lập trong thời hạn xác định.
-- Thu hồi quyền khẩn cấp sau khi sự cố được xử lý.
+- Which scenarios trigger it and who has authority.
+- Separate privileged identities, MFA, or step-up authentication.
+- Action scope and temporary permission duration.
+- Mandatory justification and ticket/incident reference.
+- Immutable audit logging and immediate alerts.
+- Independent post-incident review within a defined timeframe.
+- Revoking emergency permissions once the incident is resolved.
 
-Nếu không thể có phê duyệt thứ hai trước hành động vì tính khẩn cấp, cần quy trình hậu kiểm bắt buộc và giới hạn phạm vi tác động. Không nên dùng break-glass để thực hiện giao dịch thường ngày hoặc để hợp thức hóa việc một người tự duyệt yêu cầu của mình.
+If a second approval cannot occur prior to action due to urgency, a mandatory post-event review process and blast-radius limits are required. Never use break-glass for routine transactions or to legitimize someone self-approving their own request.
 
-## 17. Audit trail và bằng chứng phê duyệt
+## 17. Audit trail and approval evidence
 
-Audit phải trả lời được ai tạo yêu cầu, ai sửa, ai gửi duyệt, ai đã xem, ai duyệt hoặc từ chối, nội dung version nào được duyệt, ai thực thi và kết quả cuối cùng. Một bản ghi audit hữu ích thường có:
+Audits must answer who created the request, who edited it, who submitted it, who viewed it, who approved or rejected it, which content version was approved, who executed it, and what the final outcome was. A useful audit record typically includes:
 
-- Request ID, tenant, loại nghiệp vụ và version.
-- Actor ID, loại actor, service/client identity và vai trò tại thời điểm hành động.
-- Hành động, quyết định, thời điểm và lý do.
-- Payload hash/snapshot reference đã được duyệt.
-- Approval policy/version, quorum yêu cầu và các approval đã tích lũy.
-- Request ID, correlation ID, execution ID và kết quả từ hệ thống đích.
-- Thông tin xác thực tăng cường đã dùng ở mức metadata, không lưu OTP, password hay token.
+- Request ID, tenant, business type, and version.
+- Actor ID, actor type, service/client identity, and role at the time of action.
+- Action, decision, timestamp, and reason.
+- Approved payload hash/snapshot reference.
+- Approval policy/version, required quorum, and accumulated approvals.
+- Request ID, correlation ID, execution ID, and target system outcome.
+- Step-up authentication metadata used, without storing OTPs, passwords, or tokens.
 
-Audit event nên append-only, được giới hạn quyền sửa/xóa và có retention phù hợp. Với yêu cầu toàn vẹn cao, có thể dùng hash chaining, chữ ký hoặc lưu trữ chống sửa đổi. Không ghi toàn bộ payload nhạy cảm nếu snapshot an toàn hoặc tham chiếu bất biến đã đủ; cần kiểm soát truy cập audit như dữ liệu nhạy cảm.
+Audit events should be append-only, protected from edit/delete permissions, and retained appropriately. For high-integrity requirements, hash chaining, signatures, or tamper-resistant storage can be used. Avoid logging full sensitive payloads if secure snapshots or immutable references suffice; govern audit access as sensitive data.
 
-## 18. Kiểm thử approval và SoD
+## 18. Testing approvals and SoD
 
-Kiểm thử phải bao gồm các đường hợp lệ và các cách cố tình phá vỡ thứ tự hoặc vai trò:
+Testing must include valid paths and deliberate attempts to break ordering or roles:
 
-| Nhóm test | Tình huống |
+| Test category | Scenario |
 |---|---|
-| Self-approval | Requester gửi approval cho chính request của mình |
-| Identity independence | Hai request dùng cùng user, cùng identity gốc hoặc cùng service account |
-| Role conflict | User có nhiều role xung đột hoặc approver không thuộc đơn vị quản lý |
-| Scope/limit | Approver duyệt sai tenant, sai loại nghiệp vụ hoặc vượt hạn mức |
-| Quorum | Một approval chưa đủ; hai approver trùng identity; approval và rejection xung đột |
-| Payload binding | Sửa amount, beneficiary, tenant hoặc field quan trọng sau khi một người đã duyệt |
-| Version race | Hai approver gửi quyết định đồng thời trên cùng version |
-| State transition | Duyệt trước submit, thực thi trước quorum, hủy sau khi hoàn tất |
-| Expiry | Duyệt hoặc thực thi ngay sau deadline; job hết hạn chạy trễ |
-| Replay/idempotency | Gửi lặp approval, execute hoặc callback từ hệ thống ngoài |
-| Delegation | Ủy quyền hết hạn, vượt phạm vi hoặc phá vỡ SoD |
-| Break-glass | Kích hoạt không đủ điều kiện, thiếu hậu kiểm hoặc quyền không bị thu hồi |
-| Audit | Thiếu actor, sai version/hash, sửa/xóa audit hoặc thiếu execution result |
+| Self-approval | Requester submits an approval for their own request |
+| Identity independence | Two requests use the same user, same root identity, or same service account |
+| Role conflict | User holds conflicting roles or approver is outside the managing unit |
+| Scope/limit | Approver approves wrong tenant, wrong business type, or exceeds threshold |
+| Quorum | Single approval insufficient; two approvers share identity; conflicting approval and rejection |
+| Payload binding | Modifying amount, beneficiary, tenant, or critical field after one person approved |
+| Version race | Two approvers submit decisions concurrently on the same version |
+| State transition | Approving before submit, executing before quorum, canceling after completion |
+| Expiry | Approving or executing right after deadline; expiry job runs late |
+| Replay/idempotency | Resending approval, execute, or external system callbacks |
+| Delegation | Expired delegation, out-of-scope delegation, or SoD bypass |
+| Break-glass | Invoked without qualifying conditions, missing post-review, or permissions not revoked |
+| Audit | Missing actor, mismatched version/hash, editing/deleting audits, or missing execution result |
 
-Test nên xác nhận cả response, trạng thái workflow, bản ghi decision, audit và side effect. Ví dụ, request self-approval trả `403` nhưng vẫn tạo approval record là lỗi. Một request bị từ chối do payload hash không khớp nhưng vẫn phát lệnh thanh toán cũng là lỗi nghiêm trọng.
+Tests should verify response, workflow state, decision records, audits, and side effects. For example, a self-approval request returning `403` yet still inserting an approval record is a bug. A request rejected for payload hash mismatch yet still dispatching a payment instruction is also a critical flaw.
 
-Nên có test tích hợp với nhiều actor và tenant, test đồng thời cho quorum và execution claim, cùng kiểm thử retry khi hệ thống ngoài timeout. Policy thay đổi cần có test hồi quy để tránh vô tình mở rộng quyền approver.
+Include integration tests with multiple actors and tenants, concurrency tests for quorum and execution claiming, and retry tests when external systems time out. Policy changes require regression tests to avoid inadvertently expanding approver permissions.
 
-## 19. Giám sát hoạt động phê duyệt
+## 19. Monitoring approval operations
 
-Metric và cảnh báo có thể theo dõi:
+Metrics and alerts to track:
 
-- Tỷ lệ yêu cầu chờ quá lâu, bị từ chối hoặc hết hạn.
-- Số lần requester thử tự duyệt hoặc approver bị từ chối do xung đột SoD.
-- Giao dịch vượt ngưỡng, giao dịch chia nhỏ hoặc nhiều request cùng beneficiary.
-- Approver đột ngột duyệt khối lượng lớn hoặc duyệt ngoài giờ/mẫu thông thường.
-- Thay đổi payload/version sau khi submit hoặc approval bị vô hiệu hóa.
-- Nhiều lần retry execution, callback lặp hoặc trạng thái `EXECUTING` kéo dài.
-- Sử dụng break-glass, delegation và thay đổi policy/quorum.
+- Rate of requests pending too long, rejected, or expired.
+- Attempts by requesters to self-approve or approvers rejected due to SoD conflicts.
+- Transactions exceeding thresholds, split transactions, or multiple requests to the same beneficiary.
+- Approvers suddenly approving large volumes or approving outside normal hours/patterns.
+- Payload/version changes after submission or invalidated approvals.
+- Repeated execution retries, duplicate callbacks, or prolonged `EXECUTING` states.
+- Use of break-glass, delegation, and changes to policies/quorums.
 
-Một tín hiệu bất thường không tự động chứng minh gian lận. Hãy kết hợp bối cảnh công việc, lịch trực, thay đổi nhân sự và audit để điều tra. Cảnh báo cần chỉ ra request ID, actor, approver, version và hành động bị ảnh hưởng, đồng thời không đưa bí mật vào nội dung thông báo.
+An anomaly does not automatically prove fraud. Combine work context, on-call schedules, staffing changes, and audits to investigate. Alerts should pinpoint request ID, actor, approver, version, and affected action, while omitting secrets from notification bodies.
 
-## 20. Checklist thiết kế approval workflow
+## 20. Checklist for designing approval workflows
 
-- [ ] Xác định hành động nào cần approval, SoD hoặc four-eyes dựa trên rủi ro.
-- [ ] Phân vai maker, checker, executor và auditor; mô tả rõ xung đột nhiệm vụ.
-- [ ] Mô hình hóa workflow bằng trạng thái và chuyển trạng thái hợp lệ.
-- [ ] Không cho client tự set `APPROVED`, `EXECUTED` hoặc trạng thái nội bộ khác.
-- [ ] Approval gắn với request ID, version và payload hash/snapshot do server tạo.
-- [ ] Mọi thay đổi quan trọng sau submit làm mất hiệu lực approval cũ và yêu cầu duyệt lại.
-- [ ] Actor lấy từ security context; không nhận approver ID hoặc role từ body.
-- [ ] Kiểm tra requester khác approver và kiểm tra identity gốc khi policy yêu cầu.
-- [ ] Approver có quyền trên đúng tenant, loại nghiệp vụ, object và hạn mức.
-- [ ] Quorum, quyết định trái chiều, deadline, delegation và hủy được định nghĩa rõ.
-- [ ] Thực thi kiểm tra lại trạng thái, version/hash, điều kiện nghiệp vụ và quyền cần thiết.
-- [ ] Execution và callback có idempotency, chống replay và xử lý timeout rõ ràng.
-- [ ] Break-glass có phạm vi hẹp, thời hạn, audit và hậu kiểm độc lập.
-- [ ] Audit trail lưu actor, approver, version, payload hash, policy và kết quả thực thi.
-- [ ] Test self-approval, identity trùng, payload mutation, race condition, quorum và side effect.
-- [ ] Có metric/cảnh báo cho approval bất thường, quá hạn, delegation và break-glass.
+- [ ] Identify which actions need approval, SoD, or four-eyes based on risk.
+- [ ] Separate maker, checker, executor, and auditor roles; clearly document duty conflicts.
+- [ ] Model the workflow with explicit states and valid state transitions.
+- [ ] Prevent clients from directly setting `APPROVED`, `EXECUTED`, or other internal states.
+- [ ] Bind approvals to request ID, version, and server-generated payload hash/snapshot.
+- [ ] Any critical change after submission invalidates prior approvals and requires re-approval.
+- [ ] Derive actor from security context; never accept approver ID or role from request body.
+- [ ] Verify requester differs from approver and check root identity where policy requires.
+- [ ] Approver holds rights on the exact tenant, business type, object, and threshold.
+- [ ] Quorum, conflicting decisions, deadlines, delegation, and cancellation are clearly defined.
+- [ ] Execution re-checks state, version/hash, business conditions, and required permissions.
+- [ ] Execution and callbacks have idempotency, anti-replay, and clear timeout handling.
+- [ ] Break-glass has narrow scope, expiration, auditing, and independent post-review.
+- [ ] Audit trail records actor, approver, version, payload hash, policy, and execution outcome.
+- [ ] Tests cover self-approval, duplicate identities, payload mutation, race conditions, quorum, and side effects.
+- [ ] Metrics/alerts cover anomalous approvals, overdue items, delegation, and break-glass.
 
-## Kết luận
+## Conclusion
 
-Approval, separation of duties và four-eyes bảo vệ các hành động mà một người hoặc một credential không nên tự khởi tạo, xác nhận và hoàn tất. Để kiểm soát có hiệu lực, API phải mô hình hóa workflow bằng trạng thái rõ ràng, phân biệt maker/checker/executor, xác minh danh tính độc lập, giới hạn quyền phê duyệt theo object và hạn mức, đồng thời gắn quyết định với đúng version nội dung được duyệt. Trước khi thực thi, hệ thống cần kiểm tra lại các điều kiện quan trọng, chống retry/replay và ghi audit đầy đủ. Nhờ vậy, kiểm soát không dừng ở một nút “Approve” trên giao diện mà trở thành quy tắc nghiệp vụ được server thực thi xuyên suốt.
+Approval, separation of duties, and four-eyes protect actions that one person or one credential should not unilaterally initiate, confirm, and finalize. For controls to be effective, APIs must model workflows with explicit states, separate maker/checker/executor duties, verify independent identities, scope approval rights by object and threshold, and bind decisions to the exact approved content version. Prior to execution, systems must re-verify critical conditions, prevent retries/replays, and maintain complete audit trails. Consequently, controls do not stop at an "Approve" button in the UI, but become server-enforced business rules end-to-end.

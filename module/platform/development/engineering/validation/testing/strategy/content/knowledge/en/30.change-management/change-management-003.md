@@ -1,325 +1,325 @@
-# Cập nhật rủi ro và phân bổ kiểm thử theo bằng chứng mới
+# Updating Risks and Reallocating Testing Based on New Evidence
 
-## 1. Vì sao chiến lược kiểm thử phải thay đổi theo bằng chứng?
+## 1. Why must a test strategy adapt to new evidence?
 
-Chiến lược kiểm thử thường được lập từ yêu cầu, kiến trúc, phân tích rủi ro và hiểu biết tại một thời điểm. Nhưng sản phẩm, phụ thuộc, môi trường và cách người dùng sử dụng luôn thay đổi. Sau khi có thêm bằng chứng, một giả định ban đầu có thể không còn đúng: lỗi mới xuất hiện ở một luồng ít được chú ý, một dependency đổi phiên bản, telemetry cho thấy một khu vực thường xuyên suy giảm, khách hàng báo một tình huống chưa có trong test suite hoặc một thay đổi kiến trúc làm tăng phạm vi ảnh hưởng.
+A test strategy is typically built from requirements, architecture, risk analysis, and knowledge available at a given point in time. However, the product, dependencies, environments, and user behavior constantly evolve. Once new evidence emerges, an initial assumption may no longer hold: new bugs appear in a less-watched flow, a dependency changes versions, telemetry shows recurring degradation in an area, customers report a scenario absent from the test suite, or an architectural change widens the blast radius.
 
-Nếu nhóm tiếp tục chạy cùng một bộ test theo lịch cũ mà không cập nhật đánh giá rủi ro, nguồn lực có thể bị dành quá nhiều cho vùng đã ổn định trong khi rủi ro mới chưa được kiểm tra. Ngược lại, phản ứng với từng tín hiệu nhỏ bằng cách thay đổi toàn bộ suite có thể làm pipeline chậm, tăng chi phí và khiến phạm vi kiểm thử thiếu ổn định.
+If a team continues running the same test suite on an old schedule without updating its risk assessment, resources may be over-allocated to stable areas while new risks remain untested. Conversely, reacting to every minor signal by overhauling the entire suite can slow down the pipeline, raise costs, and destabilize test scope.
 
-**Cập nhật rủi ro và phân bổ kiểm thử theo bằng chứng mới** là quy trình có kiểm soát để:
+**Updating risks and reallocating testing based on new evidence** is a controlled process to:
 
-- Thu thập và đánh giá bằng chứng mới từ phát triển, kiểm thử và vận hành.
-- Xác định bằng chứng làm thay đổi giả định, khả năng xảy ra, tác động hoặc mức độ bất định của rủi ro nào.
-- Cập nhật risk register, impact map và liên kết requirement–risk–test.
-- Điều chỉnh phạm vi, thứ tự, tần suất, môi trường và mức đầu tư kiểm thử.
-- Giữ các kiểm thử bắt buộc và ghi nhận rõ mọi khoảng trống hoặc ngoại lệ.
-- Theo dõi kết quả sau điều chỉnh để biết quyết định có cải thiện khả năng phát hiện rủi ro hay không.
+- Collect and evaluate new evidence from development, testing, and operations.
+- Identify which risk assumptions, likelihoods, impacts, or uncertainty levels are altered by the evidence.
+- Update the risk register, impact map, and requirement–risk–test links.
+- Adjust testing scope, execution order, cadence, environments, and investment.
+- Preserve mandatory checks and clearly record any gaps or exceptions.
+- Monitor results after adjustment to see whether decisions improved risk detection.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, chiến lược kiểm thử cần vừa ổn định để có thể vận hành và so sánh, vừa thích ứng khi bằng chứng đủ mạnh cho thấy ưu tiên đã thay đổi. Điều chỉnh phải có lý do, người chịu trách nhiệm, thời điểm áp dụng và cách đánh giá hiệu quả.
+Within **VALIDATION_TESTING_STRATEGY**, a test strategy needs to be stable enough to operate and compare consistently, yet adaptable when strong evidence shows priorities have shifted. Adjustments must have rationale, an owner, an effective date, and an effectiveness evaluation method.
 
-## 2. Mối quan hệ giữa thay đổi, bằng chứng, rủi ro và kiểm thử
+## 2. Relationship between change, evidence, risk, and testing
 
-Các yếu tố tạo thành một vòng phản hồi:
+These elements form a feedback loop:
 
 ~~~text
-Thay đổi sản phẩm / tín hiệu mới / kết quả kiểm thử
+Product change / new signals / test results
                      |
                      v
-            Thu thập và xác minh evidence
+        Collect and verify evidence
                      |
                      v
-           Xác định giả định bị tác động
+       Identify affected assumptions
                      |
                      v
-       Cập nhật risk register và impact map
+   Update risk register and impact map
                      |
                      v
-      Chọn hành động kiểm thử theo mức rủi ro
+    Select test actions by risk level
                      |
                      v
-      Điều chỉnh suite, thứ tự, môi trường, tần suất
+Adjust suite, order, environment, cadence
                      |
                      v
-        Chạy test và đánh giá bằng chứng mới
+    Run tests and evaluate new evidence
                      |
                      v
-         Review hiệu quả và cập nhật tiếp
+  Review effectiveness and update further
 ~~~
 
-Không phải mọi thay đổi đều cần viết thêm test. Một số thay đổi yêu cầu chạy lại test hiện có, mở rộng dữ liệu, tăng tần suất giám sát, bổ sung kiểm tra ở tầng khác hoặc giảm phạm vi rollout. Một số bằng chứng có thể làm giảm rủi ro, nhưng chỉ khi chúng đủ liên quan và đáng tin cậy.
+Not every change requires writing new tests. Some changes require re-running existing tests, expanding data, increasing monitoring frequency, adding checks at another layer, or narrowing rollout scope. Some evidence can lower risk, but only when it is sufficiently relevant and reliable.
 
-Ví dụ, nếu production incident cho thấy đơn hàng bị tạo trùng khi consumer nhận event nhiều lần, nhóm có thể:
+For example, if a production incident reveals duplicate orders created when a consumer receives an event multiple times, the team can:
 
-- Tăng đánh giá rủi ro về idempotency và xử lý message trùng.
-- Bổ sung test cho delivery at-least-once, retry và xử lý song song.
-- Thêm kiểm tra contract hoặc integration giữa provider và consumer.
-- Kiểm tra dữ liệu trùng và khả năng đối soát.
-- Tăng monitoring cho duplicate-order signal.
-- Đánh giá lại thứ tự chạy các test liên quan trước release.
+- Increase the risk rating for idempotency and duplicate message handling.
+- Add tests for at-least-once delivery, retries, and concurrent processing.
+- Add contract or integration checks between provider and consumer.
+- Check for duplicate data and reconciliation capability.
+- Increase monitoring for duplicate-order signals.
+- Re-evaluate the execution order of related pre-release tests.
 
-Chỉ thêm một test cho trường hợp tái hiện incident mà không cập nhật rủi ro, phụ thuộc và các consumer liên quan có thể để lại khoảng trống tương tự ở nơi khác.
+Simply adding one incident reproduction test without updating risks, dependencies, and related consumers can leave similar gaps elsewhere.
 
-## 3. Nguồn bằng chứng mới cần theo dõi
+## 3. New evidence sources to monitor
 
-### 3.1. Kết quả kiểm thử
+### 3.1. Test results
 
-Các tín hiệu từ test suite gồm:
+Signals from the test suite include:
 
-- Test fail mới hoặc lỗi hồi quy được phát hiện.
-- Flaky test tăng hoặc test chỉ fail trên một môi trường.
-- Test bị blocked, not run hoặc inconclusive kéo dài.
-- Mutation testing cho thấy assertion không phát hiện thay đổi đáng lẽ phải bị bắt.
-- Contract test phát hiện provider/consumer không tương thích.
-- Test hiệu năng cho thấy latency hoặc throughput suy giảm.
-- Kiểm thử bảo mật phát hiện lỗ hổng hoặc đường truy cập vượt quyền.
-- Test thủ công/exploratory tìm thấy hành vi chưa có trong kịch bản.
+- New test failures or detected regressions.
+- Rising flaky tests or tests failing in only one environment.
+- Tests persistently blocked, not run, or inconclusive.
+- Mutation testing showing assertions miss changes they should catch.
+- Contract tests detecting provider/consumer incompatibilities.
+- Performance tests showing latency or throughput degradation.
+- Security testing uncovering vulnerabilities or privilege escalation paths.
+- Manual/exploratory testing discovering behaviors absent from scripts.
 
-Một test fail không tự động chứng minh sản phẩm có defect. Cần xác minh build, môi trường, dữ liệu, test logic và khả năng tái hiện. Tuy nhiên, ngay cả khi nguyên nhân là môi trường hoặc test, sự kiện đó vẫn có thể cung cấp bằng chứng về độ tin cậy của pipeline hoặc khả năng quan sát.
+A failing test does not automatically prove a product defect. Verify the build, environment, data, test logic, and reproducibility. However, even if the cause is environmental or test-related, the event still provides evidence about pipeline reliability or observability.
 
-### 3.2. Defect và incident
+### 3.2. Defects and incidents
 
-Defect, escaped defect, incident và post-incident review có thể làm thay đổi đánh giá rủi ro:
+Defects, escaped defects, incidents, and post-incident reviews can alter risk assessments:
 
-- Lỗi đã xuất hiện ở production dù regression suite trước đó đạt.
-- Một defect lặp lại sau khi đã sửa.
-- Một lỗi có mức severity cao hơn dự kiến.
-- Workaround không hoạt động trong điều kiện thực tế.
-- Thời gian phát hiện hoặc khôi phục dài hơn mục tiêu.
-- Nguyên nhân gốc liên quan đến dependency, dữ liệu, concurrency hoặc cấu hình chưa được kiểm thử.
+- A bug appearing in production despite the prior regression suite passing.
+- A defect recurring after being fixed.
+- A bug having higher severity than anticipated.
+- Workarounds failing under real-world conditions.
+- Time to detect or recover exceeding targets.
+- Root causes involving untested dependencies, data, concurrency, or configuration.
 
-Không chỉ lấy số lượng defect làm bằng chứng. Cần xem loại lỗi, tác động, tần suất, điều kiện xảy ra, mức độ phơi nhiễm và các kiểm soát đã thất bại.
+Do not rely solely on defect counts as evidence. Examine defect types, impact, frequency, occurrence conditions, exposure, and which controls failed.
 
-### 3.3. Telemetry và vận hành
+### 3.3. Telemetry and operations
 
-Metric, log, trace, RUM, synthetic monitoring và business event cung cấp tín hiệu về hành vi hệ thống:
+Metrics, logs, traces, RUM, synthetic monitoring, and business events provide signals on system behavior:
 
-- Error rate hoặc latency tăng sau một thay đổi.
-- Queue lag, retry hoặc dead-letter message tăng.
-- Một vùng, tenant, trình duyệt hoặc phiên bản có tỷ lệ lỗi cao hơn.
-- Dữ liệu nghiệp vụ không nhất quán dù API trả mã thành công.
-- Saturation hoặc resource usage tăng theo tải.
-- SLO hoặc error budget bị tiêu thụ nhanh.
-- Alert hoặc incident xuất hiện ở một dependency cụ thể.
+- Error rate or latency rising after a change.
+- Increasing queue lag, retries, or dead-letter messages.
+- A region, tenant, browser, or version experiencing higher error rates.
+- Business data inconsistency despite successful API status codes.
+- Saturation or resource usage climbing under load.
+- SLO or error budget burning rapidly.
+- Alerts or incidents occurring on a specific dependency.
 
-Một bất thường trong telemetry có thể do lưu lượng, mùa vụ, dữ liệu hoặc thay đổi đo lường. Trước khi đổi test strategy, cần kiểm tra nguồn, thời gian, phân đoạn và mối liên hệ với phiên bản.
+A telemetry anomaly may result from traffic, seasonality, data, or instrumentation changes. Before altering the test strategy, check the source, timing, segmentation, and correlation with releases.
 
-### 3.4. Thay đổi sản phẩm và kiến trúc
+### 3.4. Product and architectural changes
 
-Các thay đổi có thể làm phát sinh hoặc thay đổi rủi ro:
+Changes that can introduce or alter risks:
 
-- API, event, schema hoặc contract thay đổi.
-- Thêm/bỏ service hoặc chuyển quyền sở hữu.
-- Thay đổi luồng dữ liệu, queue, cache hoặc storage.
-- Nâng cấp runtime, framework, thư viện hoặc base image.
-- Thay đổi authentication, authorization hoặc secret handling.
-- Chuyển cloud/region, mạng, gateway hoặc database.
-- Thay đổi feature flag, rollout strategy hoặc tenant model.
-- Thêm tính năng AI, thuật toán hoặc logic quyết định mới.
+- API, event, schema, or contract changes.
+- Adding/removing services or transferring ownership.
+- Changing data flows, queues, caches, or storage.
+- Upgrading runtime, framework, libraries, or base images.
+- Changing authentication, authorization, or secret handling.
+- Migrating cloud/region, network, gateway, or database.
+- Changing feature flags, rollout strategies, or tenant models.
+- Adding AI features, algorithms, or new decision logic.
 
-Impact analysis cần xem cả tác động trực tiếp và đường phụ thuộc gián tiếp. Một thay đổi trong thư viện xác thực dùng chung có thể ảnh hưởng nhiều service dù chỉ một repository được sửa.
+Impact analysis must consider both direct impact and indirect dependency paths. A change in a shared authentication library can affect multiple services even if only one repository is modified.
 
-### 3.5. Người dùng, khách hàng và nghiệp vụ
+### 3.5. Users, customers, and business
 
-Phản hồi từ support, khách hàng, product owner và domain expert có thể cho thấy:
+Feedback from support, customers, product owners, and domain experts can reveal:
 
-- Một luồng ít dùng nhưng hậu quả lớn.
-- Một tổ hợp dữ liệu hoặc thao tác thực tế chưa được mô phỏng.
-- Quy tắc nghiệp vụ thay đổi nhưng test chưa cập nhật.
-- Một nhóm người dùng gặp vấn đề mà số liệu tổng thể che khuất.
-- Workaround hoặc hướng dẫn hiện tại không đáp ứng nhu cầu.
+- A rarely used flow with high consequences.
+- A real-world combination of data or actions not yet simulated.
+- Business rule changes not yet reflected in tests.
+- A user segment experiencing issues masked by aggregate metrics.
+- Existing workarounds or documentation failing to meet needs.
 
-Phản hồi cần được chuyển thành mô tả điều kiện, hành vi mong đợi và mức tác động có thể kiểm chứng. Không nên tự động biến mọi yêu cầu cá nhân thành test bắt buộc; cần xác nhận tính đại diện và rủi ro.
+Feedback must be translated into verifiable conditions, expected behaviors, and impact levels. Do not automatically turn every individual request into a mandatory test; verify representativeness and risk.
 
-### 3.6. Bảo mật, tuân thủ và thay đổi bên ngoài
+### 3.6. Security, compliance, and external changes
 
-Threat intelligence, security advisory, audit finding, thay đổi luật/chính sách, yêu cầu hợp đồng hoặc sự cố từ nhà cung cấp có thể làm thay đổi mức rủi ro. Những bằng chứng này có thể yêu cầu kiểm thử chuyên môn, rà soát quyền, kiểm tra dependency hoặc xác nhận lưu trữ dữ liệu.
+Threat intelligence, security advisories, audit findings, legal/policy updates, contractual requirements, or vendor incidents can alter risk levels. This evidence may require specialized testing, permission reviews, dependency checks, or data retention verification.
 
-Với nghĩa vụ bắt buộc, cần tham vấn người có thẩm quyền chuyên môn. Không hạ mức kiểm thử chỉ vì rủi ro chưa từng xảy ra trong nội bộ.
+For mandatory obligations, consult subject-matter authorities. Do not downgrade testing solely because a risk has never materialized internally.
 
-## 4. Đánh giá chất lượng và mức liên quan của bằng chứng
+## 4. Evaluating evidence quality and relevance
 
-Không phải mọi tín hiệu đều có trọng lượng như nhau. Trước khi thay đổi risk rating hoặc test allocation, đánh giá bằng chứng theo các chiều:
+Not all signals carry equal weight. Before changing a risk rating or test allocation, evaluate evidence across these dimensions:
 
-| Chiều đánh giá | Câu hỏi |
+| Dimension | Question |
 |---|---|
-| Relevance | Bằng chứng có liên quan trực tiếp đến service, hành vi hoặc rủi ro đang xét không? |
-| Reliability | Nguồn có đáng tin, phương pháp có phù hợp và dữ liệu có bị lỗi không? |
-| Recency | Bằng chứng có còn đại diện cho phiên bản và điều kiện hiện tại không? |
-| Reproducibility | Có thể tái hiện hoặc kiểm chứng độc lập không? |
-| Coverage | Bằng chứng phản ánh một trường hợp riêng lẻ hay một tập điều kiện rộng hơn? |
-| Severity | Hậu quả quan sát được hoặc có thể suy ra nghiêm trọng đến đâu? |
-| Exposure | Có bao nhiêu người dùng, tenant, service hoặc giao dịch bị phơi nhiễm? |
-| Uncertainty | Điều gì vẫn chưa biết và cần kiểm tra thêm? |
+| Relevance | Does the evidence directly relate to the service, behavior, or risk under consideration? |
+| Reliability | Is the source trustworthy, is the method sound, and is the data free of errors? |
+| Recency | Does the evidence still represent the current version and conditions? |
+| Reproducibility | Can it be reproduced or independently verified? |
+| Coverage | Does the evidence reflect an isolated case or a broader set of conditions? |
+| Severity | How serious is the observed or inferred consequence? |
+| Exposure | How many users, tenants, services, or transactions are exposed? |
+| Uncertainty | What remains unknown and requires further checking? |
 
-### 4.1. Xác minh nguồn và ngữ cảnh
+### 4.1. Verifying source and context
 
-Với test report, xác nhận build ID, commit, suite version, environment ID, test data và run ID. Với incident, xác nhận mốc thời gian, phạm vi ảnh hưởng, phiên bản và kết luận điều tra. Với telemetry, kiểm tra độ trễ, sampling, metric definition và thay đổi dashboard.
+For test reports, confirm build ID, commit, suite version, environment ID, test data, and run ID. For incidents, confirm timeline, affected scope, version, and investigation findings. For telemetry, check lag, sampling, metric definitions, and dashboard changes.
 
-Không so sánh trực tiếp hai kết quả nếu môi trường, workload, mẫu số hoặc định nghĩa khác nhau mà chưa điều chỉnh.
+Do not directly compare two results if environments, workloads, denominators, or definitions differ without adjustment.
 
-### 4.2. Phân biệt sự kiện, giả thuyết và kết luận
+### 4.2. Distinguishing facts, hypotheses, and conclusions
 
-Ví dụ:
+Example:
 
-- **Sự kiện:** p95 latency tăng từ baseline trong 20 phút sau rollout ở một region.
-- **Giả thuyết:** truy vấn mới làm tăng lock wait.
-- **Bằng chứng bổ sung:** trace và database metric cho thấy thời gian chờ khóa tăng trên endpoint đã thay đổi.
-- **Kết luận tạm thời:** thay đổi truy vấn có liên quan đến suy giảm ở region đó.
+- **Fact:** p95 latency rose above baseline for 20 minutes after a rollout in one region.
+- **Hypothesis:** the new query increases lock wait.
+- **Additional evidence:** traces and database metrics show increased lock wait times on the modified endpoint.
+- **Tentative conclusion:** the query change is linked to degradation in that region.
 
-Ghi riêng các mức này giúp tránh cập nhật risk register bằng một giả thuyết chưa được xác minh như thể đó là nguyên nhân đã kết luận.
+Separating these levels prevents updating the risk register with an unverified hypothesis as if it were a confirmed cause.
 
-### 4.3. Đánh giá bằng chứng trái chiều
+### 4.3. Evaluating conflicting evidence
 
-Nếu test staging đạt nhưng production telemetry xấu, không chọn một nguồn để bỏ qua nguồn còn lại. Xem khác biệt dữ liệu, tải, cấu hình, dependency và phân đoạn. Nếu hai test độc lập cho kết quả khác nhau, xác định điều kiện khiến kết quả phân kỳ.
+If staging tests pass but production telemetry looks bad, do not pick one source and ignore the other. Inspect differences in data, load, configuration, dependencies, and segmentation. If two independent tests give different results, identify the conditions causing divergence.
 
-Bằng chứng trái chiều thường làm tăng mức bất định và có thể cần test bổ sung. Chỉ giảm rủi ro khi có giải thích hợp lý và được kiểm chứng.
+Conflicting evidence generally increases uncertainty and may require additional testing. Lower risk only when a plausible explanation is found and verified.
 
-## 5. Cập nhật risk register
+## 5. Updating the risk register
 
-### 5.1. Những trường thông tin cần xem lại
+### 5.1. Fields to review
 
-Với mỗi rủi ro bị tác động, xem xét:
+For each affected risk, examine:
 
-- Risk ID và mô tả sự kiện không mong muốn.
-- Tài sản, hành vi, service và người dùng liên quan.
-- Nguyên nhân hoặc điều kiện kích hoạt.
-- Khả năng xảy ra và cơ sở đánh giá.
-- Tác động nếu xảy ra.
-- Phạm vi phơi nhiễm.
-- Khả năng phát hiện trước/sau khi ảnh hưởng người dùng.
-- Khả năng khôi phục hoặc đảo ngược.
-- Kiểm soát hiện tại và bằng chứng hiệu lực.
-- Rủi ro còn lại sau kiểm soát.
-- Owner, hành động và ngày review tiếp.
+- Risk ID and description of the unwanted event.
+- Related assets, behaviors, services, and users.
+- Root causes or triggering conditions.
+- Likelihood and basis for assessment.
+- Impact if it occurs.
+- Exposure scope.
+- Detectability before/after affecting users.
+- Recoverability or reversibility.
+- Current controls and evidence of effectiveness.
+- Residual risk after controls.
+- Owner, actions, and next review date.
 
-Không cập nhật một điểm số tổng hợp mà bỏ mất mô tả và giả định. Hai rủi ro có cùng điểm số có thể cần cách kiểm thử rất khác nhau.
+Do not update a composite score while dropping the description and assumptions. Two risks with the same score may require very different testing approaches.
 
-### 5.2. Phân biệt rủi ro vốn có và rủi ro còn lại
+### 5.2. Distinguishing inherent risk from residual risk
 
-Rủi ro vốn có là mức rủi ro trước khi tính các kiểm soát. Rủi ro còn lại là phần rủi ro sau khi đã xem xét kiểm soát và bằng chứng hiện có.
+Inherent risk is the risk level before accounting for controls. Residual risk is the remaining risk after considering existing controls and evidence.
 
-Ví dụ, rủi ro xử lý giao dịch trùng có thể được giảm bởi idempotency, unique constraint, reconciliation và test retry. Nếu incident mới cho thấy consumer có thể xử lý lại event sau timeout, hiệu lực của các kiểm soát cần được xem lại. Không tiếp tục dùng risk rating cũ chỉ vì các test trước đây đã đạt.
+For example, the risk of duplicate transaction processing can be mitigated by idempotency, unique constraints, reconciliation, and retry tests. If a new incident shows a consumer can reprocess an event after a timeout, the effectiveness of those controls must be re-evaluated. Do not keep the old risk rating just because past tests passed.
 
-### 5.3. Cập nhật khả năng, tác động và bất định
+### 5.3. Updating likelihood, impact, and uncertainty
 
-Một bằng chứng mới có thể:
+New evidence can:
 
-- Tăng khả năng xảy ra vì lỗi đã được tái hiện.
-- Tăng tác động vì phạm vi ảnh hưởng lớn hơn dự kiến.
-- Tăng phơi nhiễm vì một feature flag được bật cho nhiều tenant.
-- Giảm khả năng phát hiện vì monitoring không có tín hiệu phù hợp.
-- Giảm khả năng khôi phục vì migration không đảo ngược được.
-- Tăng bất định vì kết quả staging và production mâu thuẫn.
+- Increase likelihood because the failure has been reproduced.
+- Increase impact because the blast radius is larger than expected.
+- Increase exposure because a feature flag is enabled for more tenants.
+- Decrease detectability because monitoring lacks a suitable signal.
+- Decrease recoverability because a migration is irreversible.
+- Increase uncertainty because staging and production results conflict.
 
-Không phải lúc nào cũng cần tăng hoặc giảm một điểm số. Có thể giữ mức risk rating nhưng cập nhật giả định, phạm vi hoặc hành động cần thiết.
+It is not always necessary to raise or lower a score. You can keep the risk rating while updating assumptions, scope, or required actions.
 
-### 5.4. Tránh độ chính xác giả
+### 5.4. Avoiding false precision
 
-Ma trận xác suất/tác động có thể giúp ưu tiên, nhưng không nên diễn giải một con số như xác suất chính xác nếu không có dữ liệu phù hợp. Với sự kiện hiếm nhưng hậu quả rất lớn, cần dùng ngưỡng chính sách và đánh giá chuyên môn. Ghi rõ mức tin cậy, khoảng bất định và lý do phân loại.
+Probability/impact matrices can help prioritize, but a number should not be interpreted as an exact probability without adequate data. For rare but catastrophic events, apply policy thresholds and expert judgment. Record confidence levels, uncertainty ranges, and classification rationale.
 
-## 6. Từ rủi ro mới đến quyết định phân bổ kiểm thử
+## 6. From updated risk to test allocation decisions
 
-Khi rủi ro thay đổi, nhóm cần quyết định kiểm thử nào cần tăng, giữ, chuyển, bổ sung hoặc giảm. Một quyết định phân bổ tốt trả lời:
+When risks change, the team needs to decide which tests to increase, retain, shift, add, or reduce. A good allocation decision answers:
 
-- Rủi ro nào cần bằng chứng mới?
-- Hành vi hoặc điều kiện nào chưa được kiểm tra?
-- Test nào hiện có có thể tái sử dụng?
-- Cần thêm test ở tầng nào?
-- Test chạy ở môi trường, dữ liệu và cấu hình nào?
-- Khi nào chạy và kết quả sẽ ảnh hưởng đến quyết định nào?
-- Ai sở hữu test, bằng chứng và hành động?
+- Which risks need new evidence?
+- Which behaviors or conditions are untested?
+- Which existing tests can be reused?
+- At which layers should tests be added?
+- In which environments, data, and configurations should tests run?
+- When do they run and which decisions will the results inform?
+- Who owns the tests, evidence, and actions?
 
-### 6.1. Tăng kiểm thử ở vùng rủi ro tăng
+### 6.1. Increasing testing in areas of rising risk
 
-Có thể:
+Options include:
 
-- Bổ sung scenario hoặc boundary case.
-- Mở rộng test data theo phân bố thực tế.
-- Thêm negative, concurrency, retry hoặc failure-path test.
-- Tăng số lần chạy hoặc chạy trên nhiều cấu hình.
-- Thêm contract/integration test cho dependency liên quan.
-- Chạy performance, security hoặc data integrity test chuyên sâu.
-- Tăng tần suất kiểm thử trong giai đoạn rollout.
+- Adding scenarios or boundary cases.
+- Expanding test data to match real distributions.
+- Adding negative, concurrency, retry, or failure-path tests.
+- Increasing run frequency or running across multiple configurations.
+- Adding contract/integration tests for relevant dependencies.
+- Running deeper performance, security, or data integrity tests.
+- Increasing testing frequency during rollout.
 
-Tăng số lượng test không phải mục tiêu tự thân. Chọn test có khả năng cung cấp bằng chứng cho rủi ro cụ thể.
+Increasing test count is not a goal in itself. Select tests capable of providing evidence for the specific risk.
 
-### 6.2. Giữ kiểm thử bắt buộc
+### 6.2. Retaining mandatory tests
 
-Các kiểm thử bắt buộc theo policy, hợp đồng, bảo mật, an toàn hoặc yêu cầu release vẫn phải được thực hiện. Phân bổ lại nguồn lực không có nghĩa bỏ các kiểm soát bắt buộc để dành thời gian cho một rủi ro mới.
+Checks mandated by policy, contracts, security, safety, or release requirements must still be executed. Reallocating resources does not mean dropping mandatory controls to make room for a new risk.
 
-Nếu không thể chạy một kiểm thử bắt buộc, cần dùng quy trình blocked/waiver phù hợp với thẩm quyền và chính sách. Không tự đổi phân loại test từ hard gate sang advisory.
+If a mandatory check cannot run, follow a blocked/waiver process with appropriate authority and policy compliance. Do not unilaterally downgrade a test from a hard gate to advisory.
 
-### 6.3. Chạy lại test hiện có khi bằng chứng thay đổi điều kiện
+### 6.3. Re-running existing tests when evidence changes conditions
 
-Không nhất thiết phải viết test mới nếu test hiện có đã bao phủ hành vi nhưng chưa chạy trên phiên bản, dữ liệu hoặc môi trường mới. Khi đó, có thể chạy lại trên đúng điều kiện, xác minh tính hiệu lực của kết quả cũ và ghi rõ phạm vi.
+Writing new tests is not always required if existing tests already cover the behavior but have not run on the new version, data, or environment. In that case, re-run under the updated conditions, verify validity of prior results, and record the scope.
 
-### 6.4. Bổ sung tầng kiểm thử phù hợp
+### 6.4. Adding the appropriate test layer
 
-Một incident production có thể cho thấy unit test không đủ vì lỗi nằm ở serialization hoặc retry giữa hai service. Giải pháp có thể là component test, contract test hoặc integration test, không chỉ thêm một unit test mô phỏng chi tiết triển khai.
+A production incident might show that unit tests are insufficient because the bug lies in serialization or retries between two services. The solution may be component tests, contract tests, or integration tests—not just adding another unit test mocking implementation details.
 
-Chọn tầng kiểm thử sao cho bằng chứng đủ gần với điều kiện gây lỗi nhưng vẫn ổn định, nhanh và có thể bảo trì.
+Choose a test layer where evidence is close enough to failure conditions while remaining stable, fast, and maintainable.
 
-### 6.5. Điều chỉnh thứ tự và thời điểm chạy
+### 6.5. Adjusting execution order and timing
 
-Rủi ro cao và test phản hồi nhanh có thể được đưa lên sớm trong pipeline. Test dài hoặc phụ thuộc môi trường đặc biệt có thể chạy ở stage phù hợp, miễn hoàn tất trước gate cần bằng chứng. Khi rủi ro mới xuất hiện trong production, có thể tăng test sau deploy hoặc bổ sung canary check.
+High-risk and fast-feedback tests can be moved earlier in the pipeline. Long-running tests or those needing specialized environments can run at an appropriate stage, provided they finish before the gate requiring their evidence. When new risks emerge in production, post-deploy tests or canary checks can be increased.
 
-### 6.6. Giảm hoặc nghỉ test có căn cứ
+### 6.6. Justified reduction or retirement of tests
 
-Có thể giảm tần suất hoặc retire một test khi:
+A test can be run less frequently or retired when:
 
-- Hành vi không còn tồn tại hoặc yêu cầu đã bị loại bỏ.
-- Test trùng lặp và có bằng chứng thay thế tốt hơn.
-- Rủi ro đã thay đổi do kiến trúc hoặc kiểm soát khác.
-- Chi phí bảo trì lớn hơn giá trị bằng chứng trong phạm vi đã đánh giá.
+- The behavior no longer exists or the requirement was removed.
+- The test is redundant and better alternative evidence exists.
+- The risk has changed due to architecture or other controls.
+- Maintenance cost outweighs evidence value within the assessed scope.
 
-Việc giảm phải có impact analysis, consumer review, owner và quyết định lưu/retire. Không xóa test chỉ vì test fail hoặc làm pipeline chậm.
+Reduction must have impact analysis, consumer review, an owner, and a retain/retire decision. Do not delete a test simply because it fails or slows down the pipeline.
 
-## 7. Ưu tiên phân bổ khi nguồn lực có hạn
+## 7. Prioritizing allocation with limited resources
 
-Không phải mọi rủi ro đều có thể được kiểm tra đồng thời. Có thể dùng mô hình ưu tiên định tính:
+Not every risk can be tested simultaneously. A qualitative prioritization model can be used:
 
-| Mức ưu tiên | Điều kiện gợi ý | Hành động kiểm thử |
+| Priority | Suggested Criteria | Testing Action |
 |---|---|---|
-| P0 – Khẩn cấp | Rủi ro nghiêm trọng, đang ảnh hưởng người dùng hoặc có thể vi phạm yêu cầu bắt buộc | Điều tra và kiểm tra ngay; cân nhắc dừng rollout/incident response |
-| P1 – Cao | Tác động lớn, thay đổi mới, bằng chứng gần đây làm tăng rủi ro | Ưu tiên trong pipeline/release gate; bổ sung test trực tiếp |
-| P2 – Trung bình | Có rủi ro đáng kể nhưng phạm vi hoặc khả năng xảy ra giới hạn | Lên kế hoạch test theo sprint hoặc trước mốc release |
-| P3 – Thấp | Tác động nhỏ, có kiểm soát khác và chưa có tín hiệu mới | Duy trì kiểm tra định kỳ, theo dõi xu hướng |
+| P0 – Critical | Severe risk, actively affecting users, or potentially violating mandatory requirements | Investigate and test immediately; consider halting rollout / incident response |
+| P1 – High | Major impact, new changes, recent evidence increasing risk | Prioritize in pipeline/release gate; add direct tests |
+| P2 – Medium | Significant risk, but scope or likelihood is limited | Schedule testing within the sprint or before a release milestone |
+| P3 – Low | Minor impact, other controls exist, and no new signals | Maintain periodic checks, monitor trends |
 
-Thang này chỉ là ví dụ. Chính sách nội bộ có thể dùng tên và tiêu chí khác. Rủi ro về an toàn, bảo mật, quyền riêng tư hoặc nghĩa vụ bắt buộc cần áp dụng quy trình chuyên môn, không bị hạ ưu tiên chỉ vì ít xảy ra.
+This scale is only an example. Internal policies may use different names and criteria. Safety, security, privacy, or mandatory compliance risks must follow specialized processes and not be deprioritized solely for low likelihood.
 
-### 7.1. Cân nhắc giá trị thông tin của test
+### 7.1. Considering the information value of a test
 
-Khi chọn giữa nhiều test, xem test nào có khả năng thay đổi quyết định:
+When choosing among multiple tests, see which test is most likely to change a decision:
 
-- Test có thể phát hiện hậu quả nghiêm trọng mà kiểm soát hiện tại bỏ sót không?
-- Test có kiểm tra giả định đang bị nghi ngờ không?
-- Kết quả có thể thu được trong thời gian phù hợp không?
-- Có thể tái sử dụng test ở nhiều release hoặc service không?
-- Test có đủ ổn định để làm gate không?
-- Có test khác cung cấp bằng chứng tương đương với chi phí thấp hơn không?
+- Can the test detect severe consequences missed by current controls?
+- Does the test check an assumption currently in doubt?
+- Can results be obtained within an appropriate timeframe?
+- Can the test be reused across releases or services?
+- Is the test stable enough to act as a gate?
+- Does another test provide equivalent evidence at lower cost?
 
-Một test có giá trị thông tin cao có thể được ưu tiên dù số lượng scenario ít. Một test tốn kém nhưng kiểm tra rủi ro hiếm và nghiêm trọng có thể cần chạy trước release thay vì trong mọi commit.
+A test with high information value may be prioritized even if it has few scenarios. An expensive test covering a rare, severe risk may need to run pre-release rather than on every commit.
 
-### 7.2. Không để ưu tiên làm mất tính đại diện
+### 7.2. Do not let prioritization sacrifice representativeness
 
-Chỉ chạy test trên vùng dễ nhất có thể tạo ra kết quả nhanh nhưng không đại diện. Nếu rủi ro phụ thuộc dữ liệu lớn, concurrency, tenant hoặc khu vực địa lý, phải bảo đảm test được phân bổ tới điều kiện đó ở một giai đoạn phù hợp.
+Running tests only on the easiest areas can yield fast but unrepresentative results. If risk depends on large data volumes, concurrency, tenants, or geographic regions, ensure tests are allocated to those conditions at an appropriate stage.
 
-## 8. Liên kết thay đổi với impact analysis và traceability
+## 8. Linking changes with impact analysis and traceability
 
-### 8.1. Lập bản đồ thay đổi
+### 8.1. Mapping the change
 
-Với mỗi change, ghi:
+For each change, record:
 
-- Change ID, commit/build và thời điểm.
-- Thành phần, API, schema, config hoặc dependency bị thay đổi.
-- Service provider và consumer liên quan.
-- Hành trình nghiệp vụ hoặc dữ liệu bị ảnh hưởng.
-- Requirement và risk ID liên quan.
-- Test suite hiện có và bằng chứng gần nhất.
+- Change ID, commit/build, and timestamp.
+- Modified components, APIs, schemas, configs, or dependencies.
+- Related service providers and consumers.
+- Affected business journeys or data.
+- Related requirement and risk IDs.
+- Existing test suites and latest evidence.
 
-### 8.2. Từ impact map đến test selection
+### 8.2. From impact map to test selection
 
-Có thể biểu diễn mối liên hệ:
+Relationships can be represented as:
 
 ~~~text
 Change
@@ -339,141 +339,141 @@ Change
                         +--> Monitoring / Operational control
 ~~~
 
-Traceability giúp xác định test nào bị ảnh hưởng và rủi ro nào chưa có bằng chứng. Nó cũng giúp tránh chạy lại toàn bộ suite khi chỉ một vùng nhỏ thay đổi, nếu impact analysis đủ tin cậy.
+Traceability helps identify which tests are impacted and which risks lack evidence. It also helps avoid re-running the entire suite when only a small area changes, provided impact analysis is reliable enough.
 
-### 8.3. Cập nhật liên kết sau khi thêm hoặc bỏ test
+### 8.3. Updating links after adding or removing tests
 
-Khi thêm test, liên kết test với risk/requirement và ghi điều kiện chạy. Khi bỏ test, đánh giá xem rủi ro còn được kiểm soát bởi test khác, monitoring hay biện pháp nào. Khi test bị quarantine, traceability phải thể hiện khoảng trống đang tồn tại.
+When adding a test, link it to risks/requirements and document execution conditions. When removing a test, assess whether the risk remains controlled by other tests, monitoring, or other measures. When a test is quarantined, traceability must reflect the existing gap.
 
-## 9. Quy trình cập nhật rủi ro và phân bổ kiểm thử
+## 9. Process for updating risks and reallocating testing
 
-### Bước 1: Tiếp nhận tín hiệu
+### Step 1: Receive the signal
 
-Ghi nhận defect, incident, test result, telemetry anomaly, change request, phản hồi khách hàng hoặc security advisory. Mỗi tín hiệu cần nguồn, thời điểm, phạm vi và người gửi.
+Log the defect, incident, test result, telemetry anomaly, change request, customer feedback, or security advisory. Each signal needs a source, timestamp, scope, and submitter.
 
-### Bước 2: Xác minh bằng chứng
+### Step 2: Verify the evidence
 
-Kiểm tra phiên bản, điều kiện, dữ liệu, độ tin cậy và khả năng tái hiện. Phân biệt sự kiện, giả thuyết và kết luận. Nếu chưa đủ, tạo hành động bổ sung bằng chứng.
+Check version, conditions, data, reliability, and reproducibility. Distinguish facts, hypotheses, and conclusions. If insufficient, create an action to gather more evidence.
 
-### Bước 3: Xác định rủi ro bị tác động
+### Step 3: Identify affected risks
 
-Liên kết tín hiệu với requirement, service, user journey, dependency và risk ID. Nếu chưa có risk record phù hợp, tạo hoặc đề xuất một rủi ro mới theo quy trình quản lý.
+Link the signal to requirements, services, user journeys, dependencies, and risk IDs. If no matching risk record exists, create or propose a new risk per management procedures.
 
-### Bước 4: Đánh giá thay đổi mức rủi ro
+### Step 4: Assess risk level changes
 
-Xem lại khả năng, tác động, phơi nhiễm, khả năng phát hiện, khôi phục và bất định. Ghi giả định thay đổi, mức độ tin cậy và lý do cập nhật.
+Review likelihood, impact, exposure, detectability, recoverability, and uncertainty. Record altered assumptions, confidence level, and update rationale.
 
-### Bước 5: Chọn hành động kiểm thử
+### Step 5: Select testing actions
 
-Quyết định chạy lại, mở rộng, bổ sung, chuyển tầng, tăng tần suất, đổi môi trường hoặc giảm test. Xác định kiểm thử bắt buộc và những giới hạn không thể miễn trừ.
+Decide to re-run, expand, add, shift layers, increase cadence, change environments, or reduce tests. Identify mandatory tests and non-waivable constraints.
 
-### Bước 6: Cập nhật suite và kế hoạch
+### Step 6: Update suites and plans
 
-Tạo hoặc sửa test, cập nhật data/fixture, trigger, thứ tự pipeline, môi trường, owner và expected result. Cập nhật impact map và liên kết traceability.
+Create or modify tests, update data/fixtures, triggers, pipeline order, environments, owners, and expected results. Update impact maps and traceability links.
 
-### Bước 7: Thực thi và thu thập kết quả
+### Step 7: Execute and collect results
 
-Chạy test trên đúng build và điều kiện. Lưu report, log, trace, dữ liệu seed và các trạng thái failed/blocked/not run. Không coi test chưa chạy là đạt.
+Run tests on the target build and conditions. Store reports, logs, traces, seed data, and failed/blocked/not-run statuses. Do not treat unexecuted tests as passing.
 
-### Bước 8: Review quyết định và residual risk
+### Step 8: Review decisions and residual risk
 
-Đánh giá bằng chứng mới có giảm bất định hoặc rủi ro không. Nếu rủi ro vẫn cao, đề xuất biện pháp khác như giảm rollout, thêm monitoring, hoãn release hoặc escalation.
+Assess whether new evidence reduced uncertainty or risk. If risk remains high, propose other measures such as limiting rollout, adding monitoring, delaying release, or escalating.
 
-### Bước 9: Ghi nhận và theo dõi
+### Step 9: Record and monitor
 
-Cập nhật risk register, decision log, test ownership và hạn review. Theo dõi hiệu quả của điều chỉnh trong release hoặc chu kỳ tiếp theo.
+Update the risk register, decision log, test ownership, and review deadline. Track the effectiveness of adjustments in subsequent releases or cycles.
 
-## 10. Quản lý thay đổi trong test strategy
+## 10. Managing changes in the test strategy
 
-### 10.1. Ghi lý do cho mọi điều chỉnh có ý nghĩa
+### 10.1. Document rationale for every meaningful adjustment
 
-Một change record nên nêu:
+A change record should state:
 
-- Bằng chứng kích hoạt thay đổi.
-- Rủi ro và giả định bị tác động.
-- Phạm vi test được thêm, sửa, chuyển hoặc bỏ.
-- Tác động lên thời gian pipeline, chi phí và môi trường.
-- Test bắt buộc vẫn được giữ như thế nào.
-- Owner, reviewer và ngày hiệu lực.
-- Cách đánh giá hiệu quả sau thay đổi.
+- Evidence triggering the change.
+- Affected risks and assumptions.
+- Scope of tests added, modified, moved, or removed.
+- Impact on pipeline duration, cost, and environments.
+- How mandatory tests are preserved.
+- Owner, reviewer, and effective date.
+- How post-change effectiveness will be evaluated.
 
-### 10.2. Phiên bản hóa test strategy và risk register
+### 10.2. Versioning the test strategy and risk register
 
-Lưu lịch sử thay đổi cho risk rating, suite, test selection rule, gate và ngưỡng. Khi điều tra incident, nhóm cần biết chiến lược và bằng chứng nào đã có tại thời điểm release, không chỉ trạng thái hiện tại.
+Maintain change history for risk ratings, suites, test selection rules, gates, and thresholds. When investigating an incident, the team needs to know which strategy and evidence existed at release time, not just the current state.
 
-### 10.3. Phê duyệt thay đổi có ảnh hưởng lớn
+### 10.3. Approving high-impact changes
 
-Thay đổi làm bỏ test bắt buộc, hạ mức rủi ro, đổi ngưỡng gate hoặc thay đổi bằng chứng tuân thủ cần review bởi vai trò có thẩm quyền. Điều chỉnh nhỏ như bổ sung một test vào suite có thể theo quy trình review kỹ thuật thông thường.
+Changes that remove mandatory tests, downgrade risk levels, change gate thresholds, or alter compliance evidence require review by an authorized role. Minor adjustments like adding a test to a suite can follow standard technical review processes.
 
-### 10.4. Giữ tính ổn định của pipeline
+### 10.4. Keeping the pipeline stable
 
-Không liên tục thay đổi thứ tự và phạm vi test chỉ dựa trên một tín hiệu nhiễu. Có thể dùng ngưỡng xác minh, cửa sổ quan sát hoặc review của test lead trước khi thay đổi chính thức. Với rủi ro khẩn cấp, áp dụng kiểm soát tạm thời ngay nhưng ghi rõ thời hạn và điều kiện review.
+Do not continuously alter test order and scope based on a single noisy signal. Use verification thresholds, observation windows, or test lead reviews before formal changes. For urgent risks, apply temporary controls immediately while specifying an expiration time and review conditions.
 
-## 11. Đánh giá hiệu quả sau khi phân bổ lại kiểm thử
+## 11. Evaluating effectiveness after reallocating testing
 
-Không đánh giá thành công chỉ bằng số test được thêm. Cần xem thay đổi có cải thiện khả năng phát hiện và quyết định hay không:
+Do not judge success solely by the number of tests added. Examine whether changes improved detection and decision-making:
 
-| Chỉ số/quan sát | Câu hỏi |
+| Metric / Observation | Question |
 |---|---|
-| Risk coverage | Rủi ro mới có test hoặc kiểm soát cung cấp bằng chứng chưa? |
-| Detection effectiveness | Test mới có phát hiện lỗi hoặc sai lệch mà trước đây bị bỏ sót không? |
-| Escaped defects | Lỗi cùng loại có tiếp tục lọt sau release không? |
-| Test stability | Test mới có ổn định và ít false positive không? |
-| Feedback time | Thời gian phát hiện rủi ro có phù hợp với mốc quyết định không? |
-| Pipeline cost | Thời gian và tài nguyên tăng bao nhiêu, có hợp lý không? |
-| Residual risk | Rủi ro còn lại và bất định có giảm không? |
-| Operational signals | Monitoring có phát hiện được tình huống mà test không bao phủ không? |
-| Maintenance burden | Owner có thể duy trì test và dữ liệu lâu dài không? |
+| Risk coverage | Do updated risks have tests or controls providing evidence? |
+| Detection effectiveness | Do new tests catch bugs or deviations previously missed? |
+| Escaped defects | Do bugs of the same type continue escaping post-release? |
+| Test stability | Are new tests stable with low false positives? |
+| Feedback time | Is risk detection timing aligned with decision milestones? |
+| Pipeline cost | How much did duration and resources increase, and is it justified? |
+| Residual risk | Have remaining risk and uncertainty decreased? |
+| Operational signals | Does monitoring detect scenarios not covered by tests? |
+| Maintenance burden | Can owners sustain the tests and data long-term? |
 
-Nếu test mới không cung cấp bằng chứng hữu ích, cần xem lại thiết kế, assertion, dữ liệu hoặc tầng kiểm thử. Nếu suite tăng mạnh nhưng pipeline chậm và flaky, có thể cần tối ưu hoặc chuyển test sang stage khác, miễn không làm mất kiểm soát bắt buộc.
+If new tests fail to deliver useful evidence, revisit test design, assertions, data, or test layers. If the suite grows substantially making the pipeline slow and flaky, optimize or move tests to another stage without losing mandatory controls.
 
-## 12. Ví dụ thực tế
+## 12. Practical examples
 
-### Ví dụ A: Incident tạo đơn trùng làm thay đổi ưu tiên hồi quy
+### Example A: Duplicate-order incident shifts regression priorities
 
-Một incident cho thấy khi message được gửi lại sau timeout, order consumer tạo hai đơn cho cùng một yêu cầu. Trước đó, suite chỉ kiểm tra một lần publish và một lần consume.
+An incident showed that when a message was re-sent after a timeout, the order consumer created two orders for the same request. Previously, the suite only tested one publish and one consume.
 
-Nhóm xác minh incident bằng correlation ID và dữ liệu đã làm sạch. Risk register được cập nhật để tăng mức rủi ro về idempotency, retry và xử lý đồng thời. Test allocation được điều chỉnh:
+The team verified the incident using correlation IDs and sanitized data. The risk register was updated to raise risk for idempotency, retries, and concurrent processing. Test allocation was adjusted:
 
-- Thêm integration test gửi cùng event nhiều lần.
-- Thêm concurrency test cho hai consumer xử lý đồng thời.
-- Kiểm tra unique constraint và idempotency key.
-- Bổ sung reconciliation test cho dữ liệu trùng.
-- Thêm business metric theo dõi duplicate order.
+- Added integration tests publishing the same event multiple times.
+- Added concurrency tests for two consumers processing simultaneously.
+- Verified unique constraints and idempotency keys.
+- Added reconciliation tests for duplicate data.
+- Added a business metric tracking duplicate orders.
 
-Những test này được đặt trước release gate vì rủi ro liên quan trực tiếp đến giao dịch.
+These tests were placed before the release gate because the risk directly impacts transactions.
 
-### Ví dụ B: Dependency nâng phiên bản làm tăng rủi ro tương thích
+### Example B: Dependency upgrade raises compatibility risk
 
-Một thư viện serialization được nâng cấp. Unit test của service vẫn đạt, nhưng contract test của một consumer phát hiện trường optional field được serialize khác trước.
+A serialization library was upgraded. Service unit tests still passed, but a consumer's contract test detected an optional field being serialized differently.
 
-Nhóm cập nhật impact map cho tất cả provider/consumer sử dụng thư viện, không chỉ repository đã nâng cấp. Bổ sung contract compatibility test và test dữ liệu cũ/mới. Những service có consumer quan trọng được ưu tiên chạy trước. Risk rating chỉ giảm sau khi các phiên bản liên quan có bằng chứng tương thích.
+The team updated the impact map for all providers/consumers using the library, not just the upgraded repository. Added contract compatibility tests and old/new data tests. Services with critical consumers were prioritized to run first. The risk rating was lowered only after relevant versions had compatibility evidence.
 
-### Ví dụ C: Telemetry phát hiện suy giảm theo vùng
+### Example C: Telemetry detects regional degradation
 
-Sau rollout, tỷ lệ lỗi tổng thể gần như không đổi nhưng một region có p95 latency tăng mạnh. Trace cho thấy request tới một database replica ở vùng đó chậm hơn.
+After rollout, the overall error rate remained nearly unchanged, but one region experienced a sharp increase in p95 latency. Traces showed requests to a database replica in that region were slower.
 
-Nhóm không kết luận toàn bộ dịch vụ suy giảm đồng đều. Họ phân đoạn risk record theo region, thêm test truy vấn trên cấu hình gần với region bị ảnh hưởng và điều chỉnh rollout để giữ vùng đó ở mức traffic giới hạn. Monitoring được bổ sung cho replication lag và latency theo region.
+The team did not conclude the entire service degraded uniformly. They segmented the risk record by region, added query tests on configurations matching the affected region, and adjusted rollout to keep traffic limited in that region. Monitoring was added for replication lag and per-region latency.
 
-### Ví dụ D: Phản hồi khách hàng chỉ ra tình huống dữ liệu hiếm
+### Example D: Customer feedback reveals a rare data scenario
 
-Khách hàng báo cáo báo cáo số dư sai khi tài khoản có giao dịch đảo ngược và múi giờ khác nhau. Bộ test hiện tại chỉ dùng dữ liệu giao dịch thông thường.
+Customers reported incorrect balance reports when accounts had reversal transactions across different timezones. The existing test suite used only standard transaction data.
 
-Domain expert xác nhận quy tắc thời điểm ghi nhận và đảo ngược. Nhóm cập nhật risk register cho tính đúng đắn của báo cáo, bổ sung dataset có timezone, giao dịch bù trừ và thứ tự sự kiện khác nhau. Test được đặt ở service/component và integration level để kiểm tra cả tính toán lẫn đồng bộ dữ liệu.
+A domain expert confirmed posting-time and reversal rules. The team updated the risk register for report accuracy and added datasets featuring timezones, offsetting transactions, and varying event orders. Tests were placed at service/component and integration levels to check both calculations and data synchronization.
 
-### Ví dụ E: Security advisory làm thay đổi phạm vi kiểm thử
+### Example E: Security advisory alters test scope
 
-Một advisory mới liên quan đến thư viện xác thực đang được sử dụng. Dù chưa có incident, bằng chứng về lỗ hổng làm tăng rủi ro của các luồng xác thực.
+A new advisory affected the authentication library in use. Even without an incident, vulnerability evidence raised the risk of authentication flows.
 
-Security owner xác định phiên bản bị ảnh hưởng và phạm vi sử dụng. Nhóm ưu tiên dependency scan, kiểm tra cấu hình, authentication/authorization regression và kiểm thử session/token. Release có thể bị chặn theo policy cho đến khi phiên bản an toàn được triển khai hoặc có quyết định chuyên môn hợp lệ.
+The security owner identified affected versions and usage scope. The team prioritized dependency scans, configuration checks, authentication/authorization regression, and session/token tests. Releases could be blocked per policy until a safe version was deployed or a valid expert decision was made.
 
-### Ví dụ F: Giảm tần suất một suite đã ổn định
+### Example F: Reducing cadence of a stabilized suite
 
-Một suite kiểm tra một cấu hình cũ đã được thay thế hoàn toàn. Telemetry, dependency inventory và change history xác nhận cấu hình không còn được triển khai; suite mới kiểm tra đường thay thế.
+A suite tested a legacy configuration that had been completely replaced. Telemetry, dependency inventory, and change history confirmed the configuration was no longer deployed; a new suite covered the replacement path.
 
-Nhóm review consumer, rủi ro được bảo vệ và bằng chứng thay thế trước khi giảm tần suất rồi retire suite cũ. Lịch sử report được giữ theo retention policy. Quyết định được ghi trong change log để tránh xóa test chỉ vì không còn thấy lỗi.
+The team reviewed consumers, protected risks, and replacement evidence before reducing cadence and retiring the old suite. Report history was kept per retention policy. The decision was logged in the change log to avoid deleting tests simply because failures stopped occurring.
 
-## 13. Mẫu ghi nhận cập nhật rủi ro và test allocation
+## 13. Template for recording risk updates and test allocation
 
 ~~~yaml
 strategy_adjustment:
@@ -531,78 +531,78 @@ follow_up:
   review_date: "2026-11-23"
 ~~~
 
-Đây là mẫu khái niệm. Risk level, priority, tên owner, ngưỡng và ngày phải phản ánh dữ liệu thực tế. Không dùng giá trị mẫu như đánh giá rủi ro mặc định.
+This is a conceptual template. Risk levels, priorities, owner names, thresholds, and dates must reflect real data. Do not use template values as default risk assessments.
 
-## 14. Mẫu quyết định phân bổ kiểm thử
+## 14. Test allocation decision template
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| Trigger | Bằng chứng hoặc thay đổi làm phát sinh review |
-| Evidence reference | Link/ID report, incident, trace hoặc change |
-| Affected risks | Risk ID và mô tả thay đổi |
-| Assumptions changed | Giả định nào không còn đúng |
-| Test action | Add, modify, rerun, move, increase cadence, reduce hoặc retire |
-| Rationale | Vì sao hành động này cung cấp bằng chứng phù hợp |
-| Scope and environment | Build, service, dữ liệu, môi trường và dependency |
-| Owner/reviewer | Người thực hiện và người review |
-| Mandatory constraints | Những test/gate bắt buộc không được bỏ |
-| Effective date | Khi nào thay đổi có hiệu lực |
-| Success criteria | Bằng chứng nào cho thấy điều chỉnh có hiệu quả |
-| Review date | Khi nào đánh giá lại |
+| Trigger | Evidence or change prompting the review |
+| Evidence reference | Link/ID of report, incident, trace, or change |
+| Affected risks | Risk IDs and description of change |
+| Assumptions changed | Which assumptions no longer hold |
+| Test action | Add, modify, rerun, move, increase cadence, reduce, or retire |
+| Rationale | Why this action provides appropriate evidence |
+| Scope and environment | Build, service, data, environment, and dependencies |
+| Owner/reviewer | Executor and reviewer |
+| Mandatory constraints | Mandatory tests/gates that cannot be dropped |
+| Effective date | When the change takes effect |
+| Success criteria | Evidence demonstrating the adjustment is effective |
+| Review date | When to re-evaluate |
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-- **Chỉ phản ứng với lỗi mới bằng cách thêm test:** bỏ qua nguyên nhân, dependency và rủi ro liên quan.
-- **Coi mọi tín hiệu là bằng chứng chắc chắn:** không xác minh nguồn, phiên bản và điều kiện.
-- **Chỉ dùng số lượng defect:** bỏ qua severity, exposure và khả năng phát hiện.
-- **Cập nhật risk score mà không ghi lý do:** không thể giải thích vì sao ưu tiên thay đổi.
-- **Không liên kết risk với test:** nhóm không biết test nào bảo vệ rủi ro mới.
-- **Chạy lại toàn bộ suite cho mọi thay đổi:** lãng phí tài nguyên và làm chậm phản hồi.
-- **Chỉ chạy test mới mà bỏ regression cũ:** tạo khoảng trống ở hành vi đã ổn định.
-- **Hạ mức kiểm thử bắt buộc để dành tài nguyên:** vi phạm policy và che giấu rủi ro.
-- **Tăng test mà không có owner:** suite nhanh chóng lỗi thời hoặc flaky.
-- **Thay đổi liên tục theo telemetry nhiễu:** pipeline mất ổn định và khó so sánh.
-- **Không phân biệt giả thuyết với nguyên nhân đã xác nhận:** quyết định sai phạm vi.
-- **Retire test không review consumer:** làm mất bằng chứng mà nhóm khác đang sử dụng.
-- **Không đánh giá tác động lên thời gian pipeline:** điều chỉnh làm chậm release mà không tăng giá trị.
-- **Không theo dõi hiệu quả sau điều chỉnh:** không biết test mới có giảm rủi ro hay chỉ tăng hoạt động.
+- **Reacting to new bugs only by adding a test:** ignoring root causes, dependencies, and related risks.
+- **Treating every signal as hard evidence:** failing to verify source, version, and conditions.
+- **Using defect counts alone:** ignoring severity, exposure, and detectability.
+- **Updating risk scores without rationale:** unable to explain why priorities shifted.
+- **Not linking risks to tests:** the team does not know which tests guard new risks.
+- **Re-running the entire suite for every change:** wasting resources and slowing feedback.
+- **Running only new tests and skipping old regression:** creating gaps in previously stable behavior.
+- **Downgrading mandatory tests to free up resources:** violating policy and masking risk.
+- **Adding tests without owners:** suites quickly become outdated or flaky.
+- **Making constant changes based on noisy telemetry:** destabilizing the pipeline and hindering comparisons.
+- **Failing to distinguish hypotheses from confirmed causes:** mis-scoping decisions.
+- **Retiring tests without consumer review:** removing evidence another team relies on.
+- **Not assessing impact on pipeline duration:** adjustments slow releases without adding value.
+- **Not tracking post-adjustment effectiveness:** not knowing if new tests reduced risk or merely increased activity.
 
-## 16. Checklist cập nhật rủi ro và phân bổ kiểm thử
+## 16. Checklist for updating risks and reallocating testing
 
-### Khi tiếp nhận bằng chứng mới
+### Upon receiving new evidence
 
-- [ ] Nguồn, thời điểm, phiên bản và phạm vi bằng chứng được ghi.
-- [ ] Độ tin cậy, tính liên quan và giới hạn được đánh giá.
-- [ ] Sự kiện, giả thuyết và kết luận được phân biệt.
-- [ ] Bằng chứng trái chiều được xem xét.
-- [ ] Dữ liệu nhạy cảm được bảo vệ.
+- [ ] Source, timestamp, version, and scope of evidence are recorded.
+- [ ] Reliability, relevance, and limitations are assessed.
+- [ ] Facts, hypotheses, and conclusions are distinguished.
+- [ ] Conflicting evidence is examined.
+- [ ] Sensitive data is protected.
 
-### Khi cập nhật rủi ro
+### When updating risks
 
-- [ ] Risk ID, requirement, service và user journey liên quan được xác định.
-- [ ] Khả năng, tác động, exposure, detection và recovery được xem lại.
-- [ ] Giả định cũ và giả định mới được ghi.
-- [ ] Rủi ro vốn có và rủi ro còn lại được phân biệt.
-- [ ] Owner và ngày review tiếp được cập nhật.
+- [ ] Related Risk IDs, requirements, services, and user journeys are identified.
+- [ ] Likelihood, impact, exposure, detection, and recovery are reviewed.
+- [ ] Old and new assumptions are recorded.
+- [ ] Inherent risk and residual risk are distinguished.
+- [ ] Owners and next review dates are updated.
 
-### Khi phân bổ lại kiểm thử
+### When reallocating tests
 
-- [ ] Test action gắn với rủi ro cụ thể.
-- [ ] Đã xem xét tái sử dụng test hiện có trước khi viết mới.
-- [ ] Tầng, dữ liệu, môi trường, tần suất và thứ tự chạy phù hợp.
-- [ ] Test bắt buộc và hard gate được giữ.
-- [ ] Test bị giảm hoặc retire có impact analysis và phê duyệt phù hợp.
-- [ ] Có owner, reviewer và expected result.
+- [ ] Test actions are tied to specific risks.
+- [ ] Reusing existing tests was considered before writing new ones.
+- [ ] Layers, data, environments, cadence, and execution order are appropriate.
+- [ ] Mandatory tests and hard gates are preserved.
+- [ ] Reduced or retired tests have impact analysis and proper approval.
+- [ ] Owners, reviewers, and expected results are defined.
 
-### Sau khi điều chỉnh
+### After adjustment
 
-- [ ] Test chạy trên đúng build và điều kiện.
-- [ ] Report và artifact có thể truy xuất.
-- [ ] Risk register và traceability được cập nhật.
-- [ ] Có tiêu chí đánh giá hiệu quả và ngày review.
-- [ ] Theo dõi tác động lên pipeline, độ ổn định và chi phí.
-- [ ] Rủi ro còn lại hoặc khoảng trống chưa giải quyết được công khai.
+- [ ] Tests run on the target build and conditions.
+- [ ] Reports and artifacts are traceable.
+- [ ] Risk register and traceability are updated.
+- [ ] Success criteria and a review date are set.
+- [ ] Pipeline impact, stability, and cost are monitored.
+- [ ] Residual risks or unresolved gaps are made visible.
 
-## Kết luận
+## Conclusion
 
-Cập nhật rủi ro và phân bổ kiểm thử theo bằng chứng mới là vòng phản hồi liên tục giữa thay đổi, kết quả kiểm thử, defect, incident, telemetry và quyết định chất lượng. Nhóm cần xác minh bằng chứng, phân biệt sự kiện với giả thuyết, cập nhật risk register và impact map, rồi chọn hành động kiểm thử có giá trị thông tin phù hợp. Việc thêm, sửa, chạy lại, chuyển tầng, tăng tần suất hoặc retire test phải có lý do, owner, ràng buộc và tiêu chí đánh giá. Khi test bắt buộc được bảo toàn, quyết định được phiên bản hóa và hiệu quả được review, chiến lược kiểm thử có thể thích ứng với rủi ro thực tế mà vẫn duy trì tính nhất quán và khả năng truy vết.
+Updating risks and reallocating testing based on new evidence is a continuous feedback loop between changes, test results, defects, incidents, telemetry, and quality decisions. Teams must verify evidence, separate facts from hypotheses, update the risk register and impact map, and choose test actions with appropriate information value. Adding, modifying, re-running, shifting layers, increasing cadence, or retiring tests must have rationale, an owner, constraints, and evaluation criteria. When mandatory tests are preserved, decisions are versioned, and effectiveness is reviewed, the test strategy can adapt to real risks while maintaining consistency and traceability.

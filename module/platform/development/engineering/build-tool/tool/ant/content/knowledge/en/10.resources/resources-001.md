@@ -1,54 +1,54 @@
-# `Resource` và `ResourceCollection` trong mô hình dữ liệu Ant
+# `Resource` and `ResourceCollection` in the Ant Data Model
 
-Apache Ant không chỉ mô tả các bước build bằng target và task. Nó còn có một mô hình dữ liệu để biểu diễn những thứ mà task cần đọc, sao chép, ghép nối hoặc đưa vào classpath. Hai khái niệm quan trọng trong mô hình này là `Resource` và `ResourceCollection`.
+Apache Ant does more than describe build steps using targets and tasks. It also has a data model to represent the items that tasks need to read, copy, concatenate, or place on a classpath. Two key concepts in this model are `Resource` and `ResourceCollection`.
 
-`Resource` biểu diễn một tài nguyên riêng lẻ, chẳng hạn một tệp, một mục bên trong tệp ZIP hoặc một chuỗi văn bản. `ResourceCollection` biểu diễn một tập hợp các tài nguyên. Các kiểu dữ liệu như `FileSet`, `FileList`, `DirSet` và `Path` giúp mô tả những tập hợp đó để nhiều task có thể tái sử dụng.
+A `Resource` represents a single resource, such as a file, an entry inside a ZIP file, or a text string. A `ResourceCollection` represents a collection of resources. Data types such as `FileSet`, `FileList`, `DirSet`, and `Path` help describe those collections so multiple tasks can reuse them.
 
-## 1. Vì sao Ant cần mô hình Resource?
+## 1. Why Does Ant Need the Resource Model?
 
-Nếu một task chỉ làm việc với đường dẫn tệp, buildfile sẽ khó mô tả các nguồn dữ liệu khác nhau. Một task sao chép có thể cần lấy nhiều tệp từ một thư mục; task biên dịch cần tập hợp JAR trong classpath; task ghép nội dung có thể cần đọc cả tệp và chuỗi được tạo trong build.
+If a task only worked with file paths, buildfiles would have difficulty describing different data sources. A copy task may need to take many files from a directory; a compilation task needs a set of JARs in a classpath; a content concatenation task may need to read both files and strings generated during the build.
 
-Mô hình Resource cung cấp một cách biểu diễn chung cho các nguồn dữ liệu này. Task có thể nhận một hoặc nhiều Resource thay vì phải biết mọi chi tiết về nơi dữ liệu được lưu.
+The Resource model provides a common representation for these data sources. A task can accept one or more Resources instead of needing to know every detail about where the data is stored.
 
-Ví dụ, các nguồn sau đều có thể được biểu diễn như tài nguyên:
+For example, all of the following sources can be represented as resources:
 
-- Một tệp `application.properties` trên hệ thống tệp.
-- Một mục `config/application.properties` bên trong tệp ZIP.
-- Một chuỗi văn bản được khai báo trực tiếp trong `build.xml`.
-- Một tài nguyên được tìm thấy thông qua classpath của Java.
-- Một nội dung có nguồn từ URL, nếu task và cấu hình cho phép truy cập.
+- An `application.properties` file on the filesystem.
+- A `config/application.properties` entry inside a ZIP file.
+- A text string declared directly in `build.xml`.
+- A resource located via the Java classpath.
+- Content sourced from a URL, if the task and configuration allow access.
 
-Không phải task nào cũng hỗ trợ mọi loại Resource. Khi chọn nguồn dữ liệu, cần kiểm tra task có chấp nhận `ResourceCollection` tổng quát hay chỉ nhận các kiểu dữ liệu cụ thể như `FileSet` hoặc `Path`.
+Not every task supports every type of Resource. When choosing a data source, check whether the task accepts a general `ResourceCollection` or only specific data types such as `FileSet` or `Path`.
 
-## 2. `Resource` là gì?
+## 2. What Is a `Resource`?
 
-`Resource` là abstraction đại diện cho một tài nguyên đơn lẻ. Nó cung cấp thông tin và khả năng truy cập nội dung theo cách không buộc task phải giả định rằng tài nguyên luôn là một tệp thông thường.
+`Resource` is an abstraction representing a single resource. It provides metadata and content access in a way that does not force a task to assume the resource is always a regular file.
 
-Một Resource thường có thể cung cấp các thông tin như:
+A Resource can typically provide information such as:
 
-| Thông tin | Ý nghĩa |
+| Information | Meaning |
 |---|---|
-| Tên tài nguyên | Tên hoặc định danh mà tài nguyên dùng trong ngữ cảnh của nó |
-| Trạng thái tồn tại | Tài nguyên có hiện diện hay có thể truy cập được hay không |
-| Thời điểm sửa đổi | Thời gian sửa đổi gần nhất nếu nguồn cung cấp thông tin này |
-| Kích thước | Số byte của nội dung nếu xác định được |
-| Loại tài nguyên | Cho biết tài nguyên có phải thư mục hay không, nếu thuộc tính này có ý nghĩa |
-| Luồng nội dung | Cách đọc dữ liệu của tài nguyên thông qua input stream |
+| Resource name | The name or identifier that the resource uses in its context |
+| Existence status | Whether the resource is present or accessible |
+| Modification time | The last modified timestamp, if the source provides this information |
+| Size | The number of bytes of content, if determinable |
+| Resource type | Indicates whether the resource is a directory, if this property is meaningful |
+| Content stream | A way to read the resource's data via an input stream |
 
-Các loại Resource có thể có nguồn dữ liệu khác nhau. Ví dụ:
+Different Resource types can have different data sources. For example:
 
-- `FileResource`: đại diện cho một tệp hoặc thư mục trên hệ thống tệp.
-- `URLResource`: đại diện cho tài nguyên được định vị bằng URL.
-- `ZipResource`: đại diện cho tài nguyên bên trong kho lưu trữ ZIP.
-- `StringResource`: đại diện cho nội dung chuỗi văn bản.
-- `JavaResource`: đại diện cho tài nguyên được tìm kiếm thông qua classpath.
-- `PropertyResource`: đại diện cho giá trị property dưới dạng tài nguyên.
+- `FileResource`: represents a file or directory on the filesystem.
+- `URLResource`: represents a resource located by a URL.
+- `ZipResource`: represents a resource inside a ZIP archive.
+- `StringResource`: represents text string content.
+- `JavaResource`: represents a resource looked up via the classpath.
+- `PropertyResource`: represents a property value as a resource.
 
-Resource không nhất thiết có thể ghi. Nhiều tài nguyên chỉ cung cấp khả năng đọc; việc ghi dữ liệu phụ thuộc loại Resource và task sử dụng nó. Vì vậy, không nên mặc định rằng có thể dùng mọi Resource làm đích đầu ra.
+A Resource is not necessarily writable. Many resources only provide read access; writing data depends on the Resource type and the task using it. Therefore, you should not assume every Resource can be used as an output destination.
 
-## 3. Khai báo một Resource trong buildfile
+## 3. Declaring a Resource in a Buildfile
 
-Ant cung cấp các kiểu dữ liệu tài nguyên có thể được lồng vào task hoặc resource container. Ví dụ dưới đây dùng `StringResource` trong task `concat` để ghép các đoạn văn bản:
+Ant provides resource data types that can be nested inside a task or a resource container. The example below uses `StringResource` in the `concat` task to concatenate text snippets:
 
 ```xml
 <project name="resource-demo" default="create-message" basedir=".">
@@ -64,9 +64,9 @@ Ant cung cấp các kiểu dữ liệu tài nguyên có thể được lồng v�
 </project>
 ```
 
-Mỗi phần tử `<string>` biểu diễn một Resource chứa văn bản. Task `<concat>` đọc các tài nguyên theo thứ tự được cung cấp và ghi nội dung ghép vào `build/message.txt`.
+Each `<string>` element represents a Resource containing text. The `<concat>` task reads the resources in the order provided and writes the concatenated content to `build/message.txt`.
 
-Một ví dụ khác là dùng tệp làm Resource:
+Another example is using a file as a Resource:
 
 ```xml
 <concat destfile="build/combined.txt" encoding="UTF-8">
@@ -75,15 +75,15 @@ Một ví dụ khác là dùng tệp làm Resource:
 </concat>
 ```
 
-Ở đây, `<file>` đại diện cho nội dung tệp `README.md`, còn `<string>` đại diện cho đoạn văn bản bổ sung. Cả hai đều là tài nguyên riêng lẻ mà task ghép nội dung có thể đọc.
+Here, `<file>` represents the content of `README.md`, and `<string>` represents the appended text snippet. Both are individual resources that the concatenation task can read.
 
-Các tên phần tử cụ thể phụ thuộc loại Resource. Khi dùng loại tài nguyên ít gặp hoặc lồng vào task cụ thể, hãy kiểm tra tài liệu Ant của phiên bản đang chạy để xác nhận cú pháp và khả năng hỗ trợ.
+Specific element names depend on the Resource type. When using less common resource types or nesting them into a specific task, check the Ant documentation for the version you are running to confirm syntax and support.
 
-## 4. `ResourceCollection` là gì?
+## 4. What Is a `ResourceCollection`?
 
-`ResourceCollection` là abstraction biểu diễn một tập hợp các Resource. Thay vì truyền từng tệp hoặc từng tài nguyên riêng lẻ, buildfile có thể mô tả một tập hợp bằng điều kiện chọn, danh sách tường minh hoặc cấu trúc kết hợp.
+`ResourceCollection` is an abstraction representing a set of Resources. Instead of passing individual files or resources one by one, a buildfile can describe a collection using selection conditions, an explicit list, or a composite structure.
 
-Ví dụ, một `FileSet` chọn tất cả tệp XML trong thư mục cấu hình:
+For example, a `FileSet` selects all XML files in the configuration directory:
 
 ```xml
 <fileset dir="src/config">
@@ -91,26 +91,26 @@ Ví dụ, một `FileSet` chọn tất cả tệp XML trong thư mục cấu hì
 </fileset>
 ```
 
-`FileSet` là một ResourceCollection gồm các tài nguyên tệp phù hợp với mẫu include/exclude. Task nhận tập hợp này có thể duyệt từng Resource để thực hiện công việc.
+`FileSet` is a ResourceCollection consisting of file resources matching include/exclude patterns. A task receiving this collection can iterate over each Resource to perform its work.
 
-Một số ResourceCollection thường gặp:
+Some common ResourceCollections:
 
-| Kiểu | Mục đích |
+| Type | Purpose |
 |---|---|
-| `FileSet` | Chọn tệp theo mẫu include/exclude bên dưới một thư mục gốc |
-| `FileList` | Khai báo danh sách tệp cụ thể |
-| `DirSet` | Chọn các thư mục theo mẫu |
-| `Path` | Biểu diễn một đường dẫn gồm nhiều phần tử, thường dùng cho classpath |
-| `ZipFileSet` | Chọn các mục trong một tệp ZIP |
-| `Union` | Kết hợp nhiều ResourceCollection và loại bỏ phần tử trùng theo quy tắc của kiểu collection |
-| `Intersection` | Lấy các tài nguyên cùng xuất hiện trong những collection được kết hợp |
-| `Difference` | Lấy các tài nguyên thuộc collection thứ nhất nhưng không thuộc collection so sánh |
+| `FileSet` | Selects files matching include/exclude patterns under a root directory |
+| `FileList` | Declares an explicit list of files |
+| `DirSet` | Selects directories matching patterns |
+| `Path` | Represents a path consisting of multiple elements, commonly used for classpaths |
+| `ZipFileSet` | Selects entries inside a ZIP file |
+| `Union` | Combines multiple ResourceCollections and removes duplicates according to the collection type's rules |
+| `Intersection` | Selects resources that appear in all combined collections |
+| `Difference` | Selects resources belonging to the first collection but not the comparison collections |
 
-Một collection có thể rỗng, chứa một phần tử hoặc chứa rất nhiều phần tử. Số lượng phần tử phụ thuộc dữ liệu và quy tắc chọn tại thời điểm Ant xử lý collection.
+A collection can be empty, contain one element, or contain many elements. The number of elements depends on the data and selection rules at the time Ant processes the collection.
 
-## 5. Dùng `FileSet` làm ResourceCollection
+## 5. Using `FileSet` as a ResourceCollection
 
-`FileSet` là một trong những kiểu ResourceCollection được sử dụng thường xuyên nhất. Nó chọn tệp dựa trên thư mục gốc và các mẫu include/exclude.
+`FileSet` is one of the most frequently used ResourceCollection types. It selects files based on a root directory and include/exclude patterns.
 
 ```xml
 <project name="fileset-demo" default="copy-resources" basedir=".">
@@ -132,22 +132,22 @@ Một collection có thể rỗng, chứa một phần tử hoặc chứa rất 
 </project>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `dir` xác định thư mục gốc để tìm tệp.
-- `include` chọn tất cả tệp `.properties` và `.xml` ở mọi cấp thư mục.
-- `exclude` loại các tệp nằm trong nhánh `local`.
-- `<copy>` nhận ResourceCollection do `FileSet` cung cấp và sao chép các tài nguyên phù hợp.
+- `dir` specifies the root directory to search for files.
+- `include` selects all `.properties` and `.xml` files at any directory depth.
+- `exclude` excludes files located under the `local` branch.
+- `<copy>` receives the ResourceCollection provided by `FileSet` and copies the matching resources.
 
-Mẫu `**/*.xml` có nghĩa là tệp XML ở thư mục gốc hoặc trong các thư mục con. Nếu cần giới hạn ở một thư mục cụ thể, hãy điều chỉnh mẫu tương ứng.
+The pattern `**/*.xml` means XML files in the root directory or in subdirectories. If you need to restrict it to a specific directory, adjust the pattern accordingly.
 
-## 6. So sánh `FileSet`, `FileList` và `Path`
+## 6. Comparing `FileSet`, `FileList`, and `Path`
 
-Ba kiểu dữ liệu này đều có thể mô tả tập hợp tài nguyên, nhưng phục vụ mục đích khác nhau.
+All three data types can describe collections of resources, but they serve different purposes.
 
 ### `FileSet`
 
-Chọn tệp theo quy tắc. Phù hợp khi cần lấy mọi tệp đáp ứng mẫu trong một cây thư mục:
+Selects files by rules. Suitable when you need all files matching a pattern in a directory tree:
 
 ```xml
 <fileset dir="src">
@@ -158,17 +158,17 @@ Chọn tệp theo quy tắc. Phù hợp khi cần lấy mọi tệp đáp ứng 
 
 ### `FileList`
 
-Khai báo các tệp cụ thể khi danh sách đầu vào đã biết:
+Declares specific files when the input list is already known:
 
 ```xml
 <filelist dir="config" files="application.xml,logging.xml,database.xml"/>
 ```
 
-Khác với `FileSet`, `FileList` không quét thư mục theo mẫu để tìm tất cả tệp phù hợp; nó mô tả các tên tệp được liệt kê. Nếu quy trình cần các tệp phải tồn tại, hãy để task tiêu thụ collection kiểm tra và báo lỗi phù hợp.
+Unlike `FileSet`, `FileList` does not scan a directory by pattern to find all matching files; it describes the listed filenames. If the process requires the files to exist, let the consuming task check and report errors appropriately.
 
 ### `Path`
 
-`Path` biểu diễn danh sách vị trí theo ngữ nghĩa đường dẫn, thường dùng cho classpath hoặc các thuộc tính tương tự:
+`Path` represents a list of locations with path semantics, commonly used for classpaths or similar attributes:
 
 ```xml
 <path id="compile.classpath">
@@ -177,7 +177,7 @@ Khác với `FileSet`, `FileList` không quét thư mục theo mẫu để tìm 
 </path>
 ```
 
-Có thể tham chiếu path này trong task biên dịch:
+This path can be referenced in a compilation task:
 
 ```xml
 <javac srcdir="src/main/java"
@@ -187,11 +187,11 @@ Có thể tham chiếu path này trong task biên dịch:
 </javac>
 ```
 
-`Path` là ResourceCollection nhưng mang ý nghĩa đường dẫn. Không nên dùng nó thay cho `FileSet` khi yêu cầu thực tế là chọn tệp theo include/exclude để sao chép.
+`Path` is a ResourceCollection, but it carries path semantics. Do not use it instead of `FileSet` when the actual requirement is selecting files by include/exclude patterns for copying.
 
-## 7. Gom nhiều ResourceCollection
+## 7. Grouping Multiple ResourceCollections
 
-Một task có thể nhận nhiều collection. Ví dụ, khi sao chép tài nguyên từ cả thư mục chính và thư mục cấu hình:
+A task can accept multiple collections. For example, when copying resources from both the main directory and the configuration directory:
 
 ```xml
 <copy todir="build/resources">
@@ -200,9 +200,9 @@ Một task có thể nhận nhiều collection. Ví dụ, khi sao chép tài ngu
 </copy>
 ```
 
-Task nhận các tài nguyên từ cả hai FileSet. Cần chú ý trường hợp hai collection chứa những tệp có cùng đường dẫn tương đối hoặc cùng tên đích; khi đó có thể xảy ra xung đột đầu ra hoặc kết quả phụ thuộc cấu hình sao chép. Nên tổ chức thư mục đích rõ ràng hoặc tách các nhóm tài nguyên thành các bước copy riêng.
+The task receives resources from both FileSets. Pay attention to cases where two collections contain files with the same relative path or the same destination name; output conflicts may occur or results may depend on copy settings. Organize destination directories clearly or separate resource groups into distinct copy steps.
 
-Ant cũng có các collection dùng để kết hợp tập hợp. Ví dụ `union` gom nhiều collection thành một tập hợp:
+Ant also provides collections for combining sets. For example, `union` groups multiple collections into one collection:
 
 ```xml
 <union id="all.config.files">
@@ -216,11 +216,11 @@ Ant cũng có các collection dùng để kết hợp tập hợp. Ví dụ `uni
 </target>
 ```
 
-`union` hữu ích khi cần gom các nguồn vào một collection có thể tham chiếu. `intersection` và `difference` phục vụ những phép so sánh tập hợp tương ứng. Với các collection phức tạp, hãy kiểm tra kiểu phần tử, quy tắc trùng lặp và khả năng tương thích với task tiêu thụ.
+`union` is useful when you need to combine sources into a referenceable collection. `intersection` and `difference` serve their respective set operations. For complex collections, verify element types, duplicate rules, and compatibility with the consuming task.
 
-## 8. Tái sử dụng ResourceCollection bằng `id` và `refid`
+## 8. Reusing a ResourceCollection with `id` and `refid`
 
-Khi nhiều target cần cùng một tập hợp tài nguyên, có thể khai báo collection một lần với `id`, sau đó tham chiếu bằng `refid`.
+When multiple targets need the same set of resources, you can declare the collection once with `id` and then reference it with `refid`.
 
 ```xml
 <project name="reusable-collection" default="copy-all" basedir=".">
@@ -240,36 +240,36 @@ Khi nhiều target cần cùng một tập hợp tài nguyên, có thể khai b�
 </project>
 ```
 
-`id` đặt tên tham chiếu cho datatype. `refid` yêu cầu Ant sử dụng lại đối tượng đã khai báo thay vì định nghĩa lại toàn bộ include/exclude. Cách này giúp các target dùng chung một định nghĩa tập hợp và giảm nguy cơ mỗi target chọn một nhóm tệp khác nhau do cấu hình bị lặp.
+`id` assigns a reference name to the datatype. `refid` tells Ant to reuse the declared object instead of redefining all include/exclude rules. This lets targets share a single collection definition and reduces the risk of each target selecting a different set of files due to duplicated configuration.
 
-Một reference phải trỏ tới đối tượng đã được khai báo và phải tương thích với vị trí sử dụng. Không thể dùng tùy tiện một reference của kiểu dữ liệu bất kỳ ở nơi yêu cầu một kiểu khác. Hãy kiểm tra tài liệu task nếu chưa rõ kiểu dữ liệu được chấp nhận.
+A reference must point to an already declared object and must be compatible with the location where it is used. You cannot arbitrarily use a reference of any data type where a different type is required. Check the task documentation if you are unsure which data types are accepted.
 
-## 9. ResourceCollection tổng quát và thuộc tính filesystem-only
+## 9. General ResourceCollections and the Filesystem-Only Property
 
-Không phải ResourceCollection nào cũng chỉ chứa tệp thông thường. Ví dụ, một collection có thể chứa chuỗi văn bản hoặc tài nguyên từ archive. Ant cung cấp thuộc tính API `isFilesystemOnly()` để cho biết collection có chỉ chứa tài nguyên dựa trên hệ thống tệp hay không.
+Not every ResourceCollection contains only regular files. For example, a collection may contain text strings or resources from an archive. Ant provides the API property `isFilesystemOnly()` to indicate whether a collection contains only filesystem-backed resources.
 
-Điều này quan trọng vì một số task cần đường dẫn tệp thật để gọi công cụ bên ngoài, trong khi task khác có thể đọc nội dung qua stream và làm việc với nhiều loại Resource.
+This matters because some tasks need real file paths to invoke external tools, whereas other tasks can read content via streams and work with many Resource types.
 
-| Loại collection | Đặc điểm |
+| Collection type | Characteristics |
 |---|---|
-| FileSet chỉ chứa tệp trên đĩa | Thường là filesystem-only |
-| Path gồm các phần tử file/directory | Thường được dùng như danh sách đường dẫn trên hệ thống tệp |
-| Collection chứa StringResource | Không phải filesystem-only |
-| Collection chứa tài nguyên archive hoặc URL | Có thể không phải filesystem-only tùy loại và cách biểu diễn |
+| FileSet containing only files on disk | Usually filesystem-only |
+| Path consisting of file/directory elements | Usually used as a list of filesystem paths |
+| Collection containing StringResource | Not filesystem-only |
+| Collection containing archive or URL resources | May not be filesystem-only depending on type and representation |
 
-Vì thế, trước khi truyền một ResourceCollection vào task, hãy xác nhận task có hỗ trợ resource tổng quát hay yêu cầu tài nguyên có thể chuyển thành đường dẫn tệp. Nếu task chỉ làm việc với file path, một Resource không có tệp vật lý tương ứng có thể không dùng được.
+Therefore, before passing a ResourceCollection to a task, confirm whether the task supports general resources or requires resources that can be converted into file paths. If a task only works with file paths, a Resource without a corresponding physical file may not be usable.
 
-## 10. Cách task tiêu thụ ResourceCollection
+## 10. How Tasks Consume ResourceCollections
 
-Các task có thể sử dụng ResourceCollection theo những cách khác nhau:
+Tasks can use ResourceCollections in different ways:
 
-- `copy` đọc tài nguyên nguồn và sao chép chúng tới đích.
-- `concat` đọc nội dung của nhiều tài nguyên và ghép chúng vào đầu ra.
-- `javac` nhận `Path` làm classpath để tìm lớp và thư viện cần thiết.
-- `pathconvert` chuyển đổi collection dạng path thành một chuỗi property, thường để hiển thị hoặc truyền cho công cụ khác.
-- Một số task xử lý archive nhận collection để thêm tài nguyên vào gói.
+- `copy` reads source resources and copies them to a destination.
+- `concat` reads the content of multiple resources and concatenates them into an output.
+- `javac` accepts a `Path` as a classpath to locate required classes and libraries.
+- `pathconvert` converts a path-like collection into a property string, often for display or passing to another tool.
+- Some archive tasks accept collections to add resources into a package.
 
-Ví dụ dùng collection cho task `concat`:
+Example of using a collection with the `concat` task:
 
 ```xml
 <concat destfile="build/all-config.txt" encoding="UTF-8">
@@ -277,9 +277,9 @@ Ví dụ dùng collection cho task `concat`:
 </concat>
 ```
 
-Task đọc các tài nguyên được chọn và ghép nội dung của chúng vào tệp đầu ra. Thứ tự tài nguyên phụ thuộc cách collection cung cấp phần tử; nếu thứ tự nội dung là yêu cầu nghiệp vụ, hãy định nghĩa nguồn theo cách có thứ tự rõ ràng thay vì dựa vào thứ tự quét thư mục không được bảo đảm.
+The task reads the selected resources and concatenates their contents into the output file. Resource order depends on how the collection supplies elements; if content order is a business requirement, define the sources in an explicitly ordered way rather than relying on unguaranteed directory scanning order.
 
-Ví dụ dùng `pathconvert` để quan sát đường dẫn từ một collection:
+Example of using `pathconvert` to inspect paths from a collection:
 
 ```xml
 <path id="runtime.path">
@@ -292,30 +292,30 @@ Ví dụ dùng `pathconvert` để quan sát đường dẫn từ một collecti
 </target>
 ```
 
-`pathconvert` phù hợp với collection có ngữ nghĩa đường dẫn. Với ResourceCollection không phải filesystem-only, cần kiểm tra xem phép chuyển đổi đường dẫn có phù hợp hay không.
+`pathconvert` is suitable for collections with path semantics. For ResourceCollections that are not filesystem-only, check whether path conversion is appropriate.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Collection không chứa tài nguyên nào | Sai thư mục gốc hoặc mẫu include/exclude không khớp | Kiểm tra `dir`, `includes`, `excludes` và vị trí tệp thực tế |
-| Task báo không hỗ trợ loại Resource | Task yêu cầu FileSet, Path hoặc file thật nhưng nhận loại Resource tổng quát khác | Đọc tài liệu task và chuyển sang kiểu collection mà task hỗ trợ |
-| `refid` không tìm thấy đối tượng | `id` chưa được khai báo, viết sai hoặc reference nằm ngoài phạm vi project | Kiểm tra tên `id`, vị trí khai báo và tên `refid` |
-| Đầu ra bị ghi đè hoặc trùng tên | Nhiều collection chứa tài nguyên có cùng đường dẫn/tên đích | Tách thư mục đích, lọc collection hoặc xác định quy tắc đặt tên rõ ràng |
-| Task cần đường dẫn nhưng Resource không có file vật lý | Collection không phải filesystem-only | Dùng task có khả năng đọc Resource qua stream hoặc chuyển nguồn sang tệp thật khi phù hợp |
-| Kết quả ghép nội dung sai thứ tự | Collection không bảo đảm thứ tự như mong đợi | Dùng danh sách có thứ tự rõ ràng hoặc cấu hình sắp xếp phù hợp |
-| Tệp trong ZIP không được tìm thấy | Sai đường dẫn archive hoặc mẫu tên entry | Kiểm tra ZIP, tên entry và cách khai báo ZipFileSet/ZipResource |
+| Collection contains no resources | Wrong root directory or include/exclude patterns do not match | Check `dir`, `includes`, `excludes`, and actual file locations |
+| Task reports unsupported Resource type | Task requires FileSet, Path, or real files but received another general Resource type | Read task documentation and switch to a collection type supported by the task |
+| `refid` cannot find the object | `id` is undeclared, misspelled, or the reference is outside the project scope | Check the `id` name, declaration location, and `refid` name |
+| Output is overwritten or has duplicate names | Multiple collections contain resources with the same destination path/name | Separate destination directories, filter collections, or define clear naming rules |
+| Task needs a path but Resource has no physical file | Collection is not filesystem-only | Use a task capable of reading Resources via streams or materialize the source to a real file when appropriate |
+| Concatenated content is in the wrong order | Collection does not guarantee the expected order | Use an explicitly ordered list or configure appropriate sorting |
+| File inside ZIP is not found | Wrong archive path or entry name pattern | Check the ZIP file, entry names, and `ZipFileSet`/`ZipResource` declaration |
 
-## 12. Checklist khi làm việc với Resource và ResourceCollection
+## 12. Checklist When Working with Resource and ResourceCollection
 
-- [ ] Đã xác định đầu vào là một Resource riêng lẻ hay một tập hợp tài nguyên.
-- [ ] Đã chọn đúng kiểu Resource cho nguồn dữ liệu, chẳng hạn file, string hoặc archive entry.
-- [ ] Đã chọn ResourceCollection phù hợp: FileSet, FileList, Path hoặc kiểu khác.
-- [ ] Mẫu include/exclude và thư mục gốc phản ánh đúng tập hợp mong muốn.
-- [ ] Task tiêu thụ hỗ trợ loại ResourceCollection đang truyền vào.
-- [ ] Đã kiểm tra collection có filesystem-only hay có tài nguyên không phải file.
-- [ ] Các collection dùng chung được khai báo và tham chiếu bằng `id`/`refid` đúng kiểu.
-- [ ] Đã xử lý khả năng trùng tên hoặc xung đột ở thư mục đích.
-- [ ] Nếu thứ tự xử lý quan trọng, đã khai báo thứ tự đầu vào một cách rõ ràng.
+- [ ] Identified whether the input is a single Resource or a collection of resources.
+- [ ] Selected the right Resource type for the data source, such as file, string, or archive entry.
+- [ ] Selected the appropriate ResourceCollection: FileSet, FileList, Path, or another type.
+- [ ] Verified include/exclude patterns and root directory reflect the intended set.
+- [ ] Confirmed the consuming task supports the ResourceCollection type being passed.
+- [ ] Checked whether the collection is filesystem-only or contains non-file resources.
+- [ ] Declared shared collections with `id` and referenced them with `refid` of the matching type.
+- [ ] Handled potential name collisions or conflicts in the destination directory.
+- [ ] Declared input ordering explicitly if processing order matters.
 
-`Resource` mô tả một nguồn dữ liệu riêng lẻ; `ResourceCollection` mô tả tập hợp những nguồn đó. Khi hiểu hai lớp khái niệm này, có thể xây dựng buildfile linh hoạt hơn: cùng một task có thể tiêu thụ nhiều loại dữ liệu, các tập hợp tệp có thể tái sử dụng, và classpath hoặc tài nguyên đóng gói được mô tả bằng những datatype phù hợp của Ant.
+`Resource` describes an individual data source; `ResourceCollection` describes a set of those sources. Understanding these two layers of concepts enables building more flexible buildfiles: the same task can consume multiple types of data, file sets can be reused, and classpaths or packaged resources are described using the appropriate Ant data types.

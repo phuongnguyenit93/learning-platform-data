@@ -1,31 +1,31 @@
-# Mô tả ranh giới, ngoại lệ kiến trúc bằng sơ đồ và bản ghi quyết định ADR
+# Documenting Boundaries and Architectural Exceptions with Diagrams and ADRs
 
-Kiến trúc phân tầng chỉ có ý nghĩa khi nhóm phát triển hiểu phần nào chịu trách nhiệm cho việc gì và những phần nào được phép phụ thuộc hoặc gọi nhau. Các quy tắc đó tạo thành **ranh giới kiến trúc**. Khi một yêu cầu đặc biệt buộc hệ thống đi khác quy tắc thông thường, nhóm cần mô tả ngoại lệ, lý do và giới hạn của nó để người đọc mã nguồn hiểu đây là quyết định có chủ đích.
+A layered architecture is meaningful only when the development team understands which part is responsible for what and which parts are permitted to depend on or call one another. Those rules form **architectural boundaries**. When a special requirement forces the system to diverge from standard rules, the team needs to document the exception, its rationale, and its limits so readers of the codebase understand it was an intentional decision.
 
-Hai công cụ hữu ích là **sơ đồ kiến trúc** và **Architecture Decision Record (ADR)**. Sơ đồ cho thấy các thành phần, quan hệ và đường đi được phép. ADR ghi lại bối cảnh, quyết định, phương án đã cân nhắc và hệ quả. Chúng bổ sung cho nhau: sơ đồ giúp nhìn cấu trúc nhanh, còn ADR giải thích tại sao cấu trúc đó được chọn và khi nào cần xem xét lại.
+Two useful tools are **architecture diagrams** and **Architecture Decision Records (ADRs)**. Diagrams show components, relationships, and permitted paths. ADRs record the context, decision, alternatives considered, and consequences. They complement each other: diagrams provide a quick structural view, while ADRs explain why that structure was chosen and when it should be revisited.
 
-## 1. Xác định ranh giới trước khi vẽ
+## 1. Defining Boundaries Before Drawing
 
-Một tầng nên có trách nhiệm đủ rõ để ta có thể trả lời ba câu hỏi:
+A layer should have clear enough responsibilities that we can answer three questions:
 
-- Tầng này sở hữu loại quyết định và dữ liệu nào?
-- Tầng này được phép gọi hoặc phụ thuộc vào những thành phần nào?
-- Tầng này phải cung cấp hợp đồng gì cho thành phần khác?
+- Which kinds of decisions and data does this layer own?
+- Which components is this layer permitted to call or depend on?
+- Which contracts must this layer provide to other components?
 
-Với ứng dụng Java/Spring có thể dùng các tầng logic sau làm điểm xuất phát:
+For a Java/Spring application, the following logical layers can serve as a starting point:
 
-| Tầng | Trách nhiệm chính | Ví dụ thành phần | Điều cần tránh |
+| Layer | Primary Responsibility | Example Components | What to Avoid |
 |---|---|---|---|
-| Presentation | Giao tiếp với người dùng hoặc client; chuyển đổi HTTP, giao diện và thông điệp | Spring MVC Controller, request/response DTO | Chứa quy tắc nghiệp vụ hoặc truy vấn SQL |
-| Application | Điều phối use case, kiểm soát luồng công việc và ranh giới giao dịch | Application service, command/query handler | Trở thành nơi chứa mọi quy tắc domain hoặc phụ thuộc trực tiếp vào chi tiết hạ tầng |
-| Domain | Mô hình hóa khái niệm, hành vi và bất biến nghiệp vụ | Entity, value object, domain service | Phụ thuộc vào HTTP, Spring Data hoặc cấu trúc bảng |
-| Infrastructure / Data access | Kết nối công nghệ bên ngoài và chuyển đổi dữ liệu | JPA/JDBC adapter, message broker adapter | Để chi tiết lưu trữ rò rỉ lên các tầng nghiệp vụ |
+| Presentation | Interact with users or clients; translate HTTP, UI, and messages | Spring MVC Controller, request/response DTOs | Containing business rules or SQL queries |
+| Application | Orchestrate use cases, control workflows, and manage transaction boundaries | Application service, command/query handler | Becoming a dumping ground for all domain rules or depending directly on infrastructure details |
+| Domain | Model business concepts, behaviors, and invariants | Entity, value object, domain service | Depending on HTTP, Spring Data, or table schemas |
+| Infrastructure / Data access | Connect external technologies and convert data | JPA/JDBC adapter, message broker adapter | Allowing storage details to leak up into business layers |
 
-Đây là một cách chia trách nhiệm phổ biến, không phải số tầng bắt buộc cho mọi hệ thống. Ứng dụng nhỏ có thể gộp một số phần khi ranh giới vẫn dễ hiểu; hệ thống lớn có thể tách thêm các module hoặc adapter. Điều quan trọng là quy tắc phụ thuộc phải phù hợp với thiết kế đã chọn và được áp dụng nhất quán.
+This is a common way to divide responsibilities, not a mandatory layer count for every system. Small applications may combine certain parts when boundaries remain easy to understand; large systems may split out additional modules or adapters. What matters is that dependency rules fit the chosen design and are applied consistently.
 
-### Luồng gọi và hướng phụ thuộc
+### Call Flow and Dependency Direction
 
-Khi chạy, một yêu cầu có thể đi từ controller đến application service, rồi tới domain và adapter dữ liệu. Tuy nhiên, hướng phụ thuộc trong mã nguồn có thể khác hướng gọi ở thời gian chạy. Ví dụ, application định nghĩa `OrderRepository` như một cổng (port); adapter JPA ở hạ tầng triển khai giao diện đó. Application chỉ biết hợp đồng, không biết `JpaRepository` hay tên bảng.
+At runtime, a request may travel from a controller to an application service, then to the domain and a data adapter. However, the dependency direction in source code can differ from the call direction at runtime. For example, application defines `OrderRepository` as a port; the JPA adapter in infrastructure implements that interface. Application knows only the contract, not `JpaRepository` or table names.
 
 ```mermaid
 flowchart TB
@@ -37,54 +37,54 @@ flowchart TB
         RP[OrderRepository port]
     end
     subgraph D[Domain]
-        O[Order và quy tắc nghiệp vụ]
+        O[Order and business rules]
     end
     subgraph I[Infrastructure / Data access]
         AD[JpaOrderRepository adapter]
         DB[(Database)]
     end
-    C -->|gọi use case| U
-    U -->|áp dụng quy tắc| O
-    U -->|dùng hợp đồng| RP
+    C -->|calls use case| U
+    U -->|applies rules| O
+    U -->|uses contract| RP
     AD -.->|implements| RP
     AD --> DB
 ```
 
-Mũi tên liền mô tả quan hệ sử dụng hoặc luồng xử lý ở mức khái quát; mũi tên nét đứt mô tả adapter triển khai port. Khi viết sơ đồ cho một dự án cụ thể, cần ghi rõ loại quan hệ đang biểu diễn. Tránh dùng một mũi tên chung chung cho cả phụ thuộc mã nguồn, lời gọi lúc chạy và luồng dữ liệu vì người đọc có thể hiểu sai.
+Solid arrows depict usage relationships or high-level processing flow; the dashed arrow depicts the adapter implementing the port. When drawing diagrams for a specific project, specify which kind of relationship is represented. Avoid using a single generic arrow for source-code dependencies, runtime calls, and data flow alike, as readers may misinterpret it.
 
-## 2. Viết quy tắc ranh giới có thể kiểm tra được
+## 2. Writing Verifiable Boundary Rules
 
-Một quy tắc như “các tầng phải tách biệt” quá mơ hồ để review. Hãy diễn đạt bằng điều kiện có thể kiểm tra, ví dụ:
+A rule such as "layers must be separated" is too vague for code review. Express rules as verifiable conditions instead, for example:
 
-1. Controller chỉ phụ thuộc vào hợp đồng application; không import repository của hạ tầng.
-2. Application được gọi domain và các port mà use case cần; không phụ thuộc vào `EntityManager`, `JdbcTemplate` hoặc HTTP request.
-3. Domain không phụ thuộc vào Spring, web framework hay thư viện lưu trữ.
-4. Infrastructure triển khai port và được phép phụ thuộc vào công nghệ ngoài như Spring Data JPA hoặc JDBC.
-5. Truy vấn đọc có thể trả projection chuyên biệt nếu đi qua hợp đồng application đã công bố và vẫn thực thi xác thực, phân quyền, quy tắc dữ liệu cần thiết.
+1. Controllers depend only on application contracts; they do not import infrastructure repositories.
+2. Application may call domain and the ports a use case needs; it does not depend on `EntityManager`, `JdbcTemplate`, or HTTP requests.
+3. Domain does not depend on Spring, web frameworks, or persistence libraries.
+4. Infrastructure implements ports and is permitted to depend on external technologies such as Spring Data JPA or JDBC.
+5. Read queries may return specialized projections if invoked through a published application contract and still enforcing authentication, authorization, and required data rules.
 
-Quy tắc cần nói rõ phạm vi: áp dụng cho toàn module hay một luồng cụ thể, áp dụng lúc biên dịch hay lúc chạy, và ai chịu trách nhiệm duy trì. Ví dụ “controller không truy cập database” có thể kiểm tra qua package dependency hoặc review import; “mọi thay đổi đơn hàng phải kiểm tra trạng thái hợp lệ” cần được bảo vệ bằng mô hình nghiệp vụ và kiểm thử.
+Rules should state their scope clearly: whether they apply to an entire module or a specific flow, at compile time or runtime, and who is responsible for maintaining them. For instance, "controllers do not access the database" can be verified via package dependencies or import reviews; "every order modification must validate state transitions" must be protected by the domain model and tests.
 
-### Phân tầng đóng và phân tầng mở
+### Closed Layering and Open Layering
 
-Trong **closed layering**, tầng chỉ được gọi tầng ngay bên dưới theo thứ tự đã định. Controller gọi application; application gọi domain hoặc port cần thiết. Chính sách này tạo luồng dễ lần theo và giới hạn việc bỏ qua trách nhiệm trung gian.
+In **closed layering**, a layer may only call the layer immediately below it in the established order. Controllers call application; application calls domain or required ports. This policy creates easily traceable flows and restricts skipping intermediate responsibilities.
 
-Trong **open layering**, một tầng có thể gọi xuyên qua tầng trung gian để sử dụng một khả năng được công bố ở tầng thấp hơn. Ví dụ, application có thể dùng một query service chuyên biệt để đọc projection thay vì dựng đầy đủ aggregate. Cách này có thể hữu ích, nhưng cần định nghĩa rõ thành phần nào được gọi xuyên tầng và vì sao. “Open” không có nghĩa mọi package đều được phép import lẫn nhau.
+In **open layering**, a layer may call past an intermediate layer to use a capability published by a lower layer. For example, application might use a specialized query service to read a projection instead of hydrating a full aggregate. This can be useful, yet it requires clearly defining which components may skip layers and why. "Open" does not mean every package can arbitrarily import every other package.
 
-Chọn closed hay open là quyết định thiết kế theo nhu cầu. Nếu nhóm không ghi rõ chính sách, mỗi lập trình viên có thể tự diễn giải khác nhau, dẫn tới một số controller truy cập repository trực tiếp, một số khác đi qua use case, còn quy tắc nghiệp vụ bị phân tán.
+Choosing closed or open is a design decision based on need. If a team fails to document its policy, individual developers may interpret it differently, leading to some controllers accessing repositories directly, others going through use cases, and business rules becoming scattered.
 
-## 3. Khi nào một ngoại lệ là hợp lý?
+## 3. When Is an Exception Justified?
 
-Ngoại lệ là một trường hợp cụ thể không tuân theo quy tắc mặc định vì có lý do kỹ thuật hoặc nghiệp vụ đáng kể. Nó cần có chủ sở hữu, phạm vi và giới hạn rõ ràng. Ngoại lệ không nên trở thành cách né tránh việc thiết kế hợp đồng.
+An exception is a specific case that departs from the default rule for a significant technical or business reason. It needs a clear owner, scope, and boundary. An exception should never become a way to dodge designing proper contracts.
 
-Giả sử ứng dụng bán hàng có màn hình báo cáo doanh thu theo tháng. Luồng ghi đơn hàng sử dụng domain model để bảo vệ các bất biến. Nhưng báo cáo cần tổng hợp hàng triệu dòng dữ liệu, chỉ lấy một số cột và nhóm theo tháng. Tải toàn bộ aggregate đơn hàng vào bộ nhớ để tính báo cáo có thể tốn tài nguyên và chậm. Nhóm có thể quyết định dùng một truy vấn SQL tối ưu trả về projection chỉ đọc.
+Suppose a retail application has a monthly revenue reporting screen. The order write flow uses the domain model to enforce invariants. Yet the report must aggregate millions of rows, selecting only a few columns and grouping by month. Loading every full order aggregate into memory to compute the report would be resource-intensive and slow. The team may decide to use an optimized SQL query returning a read-only projection.
 
-Ngoại lệ này có thể chấp nhận nếu:
+This exception is acceptable if:
 
-- Truy vấn vẫn được gọi thông qua một query use case hoặc hợp đồng do application công bố.
-- Adapter dữ liệu chịu trách nhiệm SQL và ánh xạ kết quả; controller không tự chạy truy vấn.
-- Quyền xem báo cáo, phạm vi tenant và bộ lọc dữ liệu vẫn được kiểm tra.
-- Kết quả chỉ phục vụ đọc; nó không được dùng để thay đổi trạng thái đơn hàng hoặc bỏ qua bất biến khi ghi.
-- Có kiểm thử hiệu năng và kiểm thử tính đúng của kết quả, đồng thời ghi lại giới hạn của ngoại lệ.
+- The query is still invoked through a query use case or a contract published by application.
+- The data adapter owns the SQL and result mapping; the controller does not run queries itself.
+- Report viewing permissions, tenant scope, and data filters are still enforced.
+- Results are strictly read-only; they are not used to mutate order state or bypass write invariants.
+- Performance and correctness tests are in place, and the boundaries of the exception are documented.
 
 ```mermaid
 flowchart LR
@@ -97,9 +97,9 @@ flowchart LR
     Result --> C
 ```
 
-Ở đây application vẫn sở hữu hợp đồng `MonthlyRevenueReader`; adapter triển khai hợp đồng bằng JDBC. Projection chỉ chứa các trường báo cáo cần thiết. Ngoại lệ nằm ở cách đọc dữ liệu: nó bỏ qua việc nạp đầy đủ aggregate domain cho truy vấn tổng hợp. Nó không cho phép controller gọi thẳng JDBC, cũng không thay đổi quy tắc của luồng ghi đơn hàng.
+Here, application still owns the `MonthlyRevenueReader` contract; the adapter implements the contract with JDBC. The projection holds only the fields needed by the report. The exception lies in how data is read: it bypasses loading full domain aggregates for an aggregation query. It does not permit the controller to call JDBC directly, nor does it alter the rules of the order write flow.
 
-Ví dụ hợp đồng ở phía application:
+Example contract on the application side:
 
 ```java
 public interface MonthlyRevenueReader {
@@ -113,7 +113,7 @@ public record MonthlyRevenueRow(
         long orderCount) {}
 ```
 
-Application query service kiểm tra quyền và gọi port:
+The application query service checks authorization and calls the port:
 
 ```java
 @Service
@@ -135,107 +135,107 @@ class MonthlyRevenueQueryService {
 }
 ```
 
-Đoạn mã là minh họa; cách áp dụng phân quyền có thể nằm ở Spring Security, application service hoặc cả hai. Điều cốt yếu là `tenantId` phải đến từ ngữ cảnh đã xác thực và được kiểm tra theo chính sách của hệ thống, không tin một giá trị tùy ý từ request. Adapter JDBC cần bind tham số truy vấn an toàn, lọc đúng tenant và chỉ trả dữ liệu mà người gọi được phép xem.
+This snippet is illustrative; authorization enforcement may live in Spring Security, the application service, or both. What is essential is that `tenantId` comes from the authenticated context and is verified according to system policy, never trusting an arbitrary value from the request. The JDBC adapter must bind query parameters safely, filter for the right tenant, and return only data the caller is permitted to see.
 
-Một ngoại lệ không hợp lý là thêm `JdbcTemplate` vào controller vì “viết nhanh hơn”. Cách đó trộn giao thức HTTP với truy cập dữ liệu, bỏ qua hợp đồng application và khiến quy tắc bảo mật khó kiểm soát. Nếu nhiều màn hình cần cùng một kiểu truy vấn, hãy tạo một query service hoặc module đọc có trách nhiệm rõ ràng thay vì sao chép ngoại lệ.
+An unjustified exception is adding `JdbcTemplate` into a controller because "it's faster to write." That mixes HTTP protocol handling with data access, bypasses application contracts, and makes security rules hard to control. If multiple screens need similar queries, create a query service or read module with clear responsibilities instead of duplicating exceptions.
 
-## 4. Sử dụng sơ đồ để công bố quyết định
+## 4. Using Diagrams to Communicate Decisions
 
-Sơ đồ tốt phải trả lời được câu hỏi của người đọc, không chỉ trang trí tài liệu. Tùy mục tiêu, có thể dùng:
+A good diagram should answer the reader's questions, not merely decorate documentation. Depending on the goal, you can use:
 
-| Loại sơ đồ | Dùng để trả lời | Nội dung nên thể hiện |
+| Diagram Type | Used to Answer | What It Should Show |
 |---|---|---|
-| Sơ đồ tầng / module | Hệ thống gồm những phần nào? | Tên tầng, module, trách nhiệm và ranh giới |
-| Sơ đồ phụ thuộc | Mã nguồn được phép phụ thuộc theo hướng nào? | Mũi tên dependency, port và adapter |
-| Sơ đồ luồng gọi | Một use case đi qua những thành phần nào lúc chạy? | Thứ tự gọi, dữ liệu vào/ra và điểm giao tiếp |
-| Sơ đồ ngoại lệ | Ngoại lệ khác quy tắc mặc định ở đâu? | Đường đi bình thường, đường đi ngoại lệ và phạm vi áp dụng |
+| Layer / module diagram | What parts make up the system? | Layer/module names, responsibilities, and boundaries |
+| Dependency diagram | In which directions may source code depend? | Dependency arrows, ports, and adapters |
+| Call flow diagram | Which components does a use case traverse at runtime? | Call sequence, input/output data, and integration points |
+| Exception diagram | Where does an exception diverge from default rules? | Standard path, exception path, and applicability scope |
 
-Với sơ đồ có ngoại lệ, nên vẽ cả đường đi chuẩn và đường đi ngoại lệ. Dùng nhãn như “read-only projection”, “chỉ module báo cáo” hoặc “không dùng cho lệnh ghi” để người xem nhận ra giới hạn. Đặt tên thành phần giống tên package, module hoặc interface trong mã nguồn giúp sơ đồ có thể đối chiếu khi review.
+For diagrams showing exceptions, draw both the standard path and the exception path. Use labels such as "read-only projection," "reporting module only," or "not for write commands" so viewers immediately see the limits. Naming components to match package, module, or interface names in source code makes diagrams cross-checkable during code reviews.
 
-Không nên vẽ mọi class hoặc mọi method vào sơ đồ kiến trúc cấp cao. Chi tiết quá mức làm sơ đồ nhanh lỗi thời. Chỉ đưa vào các thành phần và quan hệ cần thiết để giải thích ranh giới, rồi liên kết sơ đồ với mã nguồn hoặc tài liệu chi tiết nếu dự án có quy ước đó.
+Do not put every class or every method into high-level architecture diagrams. Excessive detail makes diagrams go stale quickly. Include only the components and relationships needed to explain boundaries, and link diagrams to source code or detailed docs if your project uses that convention.
 
-## 5. Ghi lại ngoại lệ bằng Architecture Decision Record (ADR)
+## 5. Recording Exceptions with an Architecture Decision Record (ADR)
 
-ADR là một bản ghi ngắn, có cấu trúc, mô tả một quyết định kiến trúc quan trọng. ADR giúp người đến sau hiểu bối cảnh tại thời điểm quyết định, thay vì chỉ thấy một đoạn mã có vẻ đi ngược quy tắc. Một ADR hữu ích thường có các phần:
+An ADR is a short, structured record describing an important architectural decision. ADRs help future readers understand the context at the time a decision was made, rather than seeing a piece of code that appears to break the rules. A useful ADR typically contains these sections:
 
-- **Tiêu đề và mã định danh:** tên ngắn, duy nhất trong phạm vi dự án.
-- **Trạng thái:** Proposed, Accepted, Rejected, Superseded hoặc trạng thái tương đương theo quy ước nhóm.
-- **Bối cảnh:** vấn đề, ràng buộc và bằng chứng khiến nhóm cần quyết định.
-- **Quyết định:** lựa chọn cụ thể, phạm vi và cách thực hiện.
-- **Phương án đã cân nhắc:** các lựa chọn chính cùng lý do không chọn.
-- **Hệ quả:** lợi ích, chi phí, rủi ro và trách nhiệm phát sinh.
-- **Ràng buộc / kiểm soát:** điều kiện phải giữ để ngoại lệ không lan rộng.
-- **Điều kiện xem xét lại:** số liệu hoặc thay đổi nào khiến nhóm cần đánh giá quyết định lần nữa.
+- **Title and identifier:** a short, project-unique name.
+- **Status:** `Proposed`, `Accepted`, `Rejected`, `Superseded`, or equivalent statuses per team convention.
+- **Context:** the problem, constraints, and evidence prompting the team to decide.
+- **Decision:** the concrete choice, scope, and how it is carried out.
+- **Alternatives considered:** key options along with reasons they were not chosen.
+- **Consequences:** benefits, costs, risks, and resulting responsibilities.
+- **Constraints / controls:** conditions that must hold so the exception does not spread.
+- **Revisit when:** metrics or changes that would require the team to re-evaluate the decision.
 
-### ADR mẫu: dùng projection JDBC cho báo cáo doanh thu
+### Sample ADR: Using a JDBC Projection for Revenue Reporting
 
-Ví dụ dưới đây là ADR minh họa cho tình huống báo cáo ở trên. Mã định danh và tên module chỉ nhằm minh họa cách ghi; dự án thực tế cần theo quy ước lưu ADR của chính mình.
+The example below is an illustrative ADR for the reporting scenario above. Identifiers and module names only illustrate the recording format; real projects should follow their own ADR storage conventions.
 
 ```markdown
-# ADR-007: Đọc báo cáo doanh thu bằng projection JDBC
+# ADR-007: Read revenue report using JDBC projection
 
 - Status: Accepted
 - Scope: Reporting / monthly revenue query
 
 ## Context
 
-Màn hình báo cáo doanh thu cần tổng hợp số lượng lớn đơn hàng theo tháng.
-Nạp đầy đủ Order aggregate gây thêm truy vấn, cấp phát bộ nhớ và độ trễ.
-Luồng ghi đơn hàng hiện tại vẫn cần domain model để bảo vệ bất biến.
+The revenue report screen must aggregate large volumes of orders by month.
+Loading full Order aggregates causes extra queries, memory allocation, and latency.
+The existing order write flow still needs the domain model to enforce invariants.
 
 ## Decision
 
-Tạo MonthlyRevenueQueryService trong application và
-MonthlyRevenueReader port do application sở hữu.
-Infrastructure triển khai port bằng JDBC và trả projection chỉ đọc.
-ReportController chỉ gọi query use case.
+Create MonthlyRevenueQueryService in application and a
+MonthlyRevenueReader port owned by application.
+Infrastructure implements the port with JDBC and returns a read-only projection.
+ReportController calls only the query use case.
 
 ## Alternatives considered
 
-1. Nạp mọi Order aggregate rồi tổng hợp trong Java:
-   giữ cách đọc thống nhất nhưng chi phí bộ nhớ và thời gian cao.
-2. Controller chạy SQL trực tiếp:
-   ít lớp hơn nhưng phá vỡ ranh giới presentation/application.
-3. Tạo bản sao dữ liệu báo cáo bất đồng bộ:
-   có thể mở rộng tốt hơn nhưng thêm độ trễ đồng bộ và vận hành.
+1. Load all Order aggregates and aggregate in Java:
+   keeps a unified read approach but incurs high memory and time cost.
+2. Have the controller run SQL directly:
+   fewer classes but breaks the presentation/application boundary.
+3. Build an asynchronous reporting read replica:
+   may scale better but adds synchronization latency and operational overhead.
 
 ## Consequences
 
-- Truy vấn đọc có thể tối ưu theo cơ sở dữ liệu và chỉ lấy cột cần thiết.
-- Cần duy trì projection và kiểm thử SQL khi schema thay đổi.
-- Dữ liệu báo cáo có thể phản ánh trạng thái tại thời điểm truy vấn;
-  yêu cầu nhất quán mạnh hơn cần được đánh giá riêng.
+- Read queries can be optimized for the database and fetch only needed columns.
+- The projection and SQL tests must be maintained when the schema changes.
+- Report data may reflect state at query time;
+  stronger consistency requirements must be evaluated separately.
 
 ## Constraints
 
-- Chỉ áp dụng cho truy vấn báo cáo read-only đã được phê duyệt.
-- Controller không được phụ thuộc vào JDBC hoặc repository adapter.
-- Mọi truy vấn phải giới hạn tenant và tuân theo phân quyền báo cáo.
-- Không sử dụng projection để thực hiện cập nhật đơn hàng.
-- Integration test xác nhận phép tổng hợp và tenant isolation.
+- Applies only to approved read-only reporting queries.
+- Controllers must not depend on JDBC or repository adapters.
+- Every query must restrict by tenant and follow report authorization.
+- Projections must not be used to perform order updates.
+- Integration tests verify aggregation logic and tenant isolation.
 
 ## Revisit when
 
-- Báo cáo cần dữ liệu gần thời gian thực với tải tăng đáng kể.
-- Độ trễ hoặc chi phí truy vấn vượt ngưỡng vận hành đã thống nhất.
-- Schema hoặc yêu cầu nhất quán khiến cách đọc hiện tại không còn phù hợp.
+- Reporting requires near-real-time data under significantly higher load.
+- Query latency or cost exceeds agreed operational thresholds.
+- Schema or consistency requirements make the current read approach unsuitable.
 ```
 
-ADR này ghi quyết định, không thay thế tài liệu API hay đặc tả SQL. Nếu quyết định thay đổi, tạo ADR mới tham chiếu ADR cũ và chuyển trạng thái bản ghi cũ thành `Superseded`; không âm thầm sửa lịch sử để làm như quyết định cũ chưa từng tồn tại. Với quyết định đang được đề xuất, để trạng thái `Proposed` cho tới khi người hoặc nhóm có thẩm quyền chấp thuận.
+This ADR records a decision; it does not replace API documentation or SQL specifications. If the decision changes, create a new ADR referencing the old one and change the old record's status to `Superseded`; do not quietly edit history to pretend the old decision never existed. For a decision still under discussion, keep its status as `Proposed` until approved by the appropriate person or group.
 
-## 6. Đưa ranh giới và ADR vào quy trình phát triển
+## 6. Integrating Boundaries and ADRs into the Development Workflow
 
-Để tài liệu có tác dụng, nhóm cần gắn nó với hoạt động kỹ thuật thường ngày:
+For documentation to remain useful, the team needs to tie it to day-to-day engineering work:
 
-1. **Khi tạo module hoặc use case:** xác định tầng sở hữu trách nhiệm, hợp đồng được công bố và dependency được phép.
-2. **Khi phát sinh nhu cầu đi khác quy tắc:** mô tả vấn đề, đo hoặc nêu bằng chứng, xác định phạm vi nhỏ nhất của ngoại lệ và các phương án khác.
-3. **Trước khi chấp nhận:** vẽ sơ đồ thể hiện đường đi chuẩn và ngoại lệ; viết ADR để ghi quyết định, hệ quả và biện pháp kiểm soát.
-4. **Khi triển khai:** đặt interface và adapter đúng module; thêm kiểm thử để bảo vệ quy tắc ranh giới và hành vi ngoại lệ.
-5. **Khi review hoặc thay đổi:** kiểm tra mã nguồn còn khớp sơ đồ và ADR không; cập nhật trạng thái hoặc tạo ADR thay thế khi quyết định đổi.
+1. **When creating a module or use case:** identify the layer owning responsibilities, published contracts, and permitted dependencies.
+2. **When a need arises to diverge from rules:** describe the problem, measure or gather evidence, define the smallest possible scope for the exception, and list alternatives.
+3. **Before accepting:** draw a diagram showing both standard and exception paths; write an ADR documenting the decision, consequences, and safeguards.
+4. **During implementation:** place interfaces and adapters in the right modules; add tests to protect boundary rules and exception behavior.
+5. **During review or modification:** check whether source code still aligns with diagrams and ADRs; update status or write a superseding ADR when decisions change.
 
-Có thể tự động kiểm tra một phần ranh giới bằng package-by-feature, module system hoặc công cụ phân tích dependency. Ví dụ, ArchUnit có thể kiểm tra domain không phụ thuộc package controller hay Spring Data. Những công cụ này giúp phát hiện vi phạm cấu trúc, nhưng không tự quyết định một ngoại lệ có hợp lý về nghiệp vụ hay hiệu năng; phần đó vẫn cần review và bằng chứng.
+Parts of boundaries can be checked automatically via package-by-feature organization, module systems, or dependency analysis tools. For example, ArchUnit can verify that `domain` does not depend on controller packages or Spring Data. Such tools catch structural violations, yet they cannot decide whether an exception is justified on business or performance grounds; that part still requires review and evidence.
 
-Ví dụ kiểm tra hướng phụ thuộc bằng ArchUnit:
+Example of checking dependency direction with ArchUnit:
 
 ```java
 @AnalyzeClasses(packages = "com.example.orders")
@@ -250,23 +250,23 @@ class LayerDependencyTest {
 }
 ```
 
-Tên package và cấu hình ArchUnit cần khớp với dự án. Nếu một ngoại lệ được chấp nhận, nên giới hạn nó ở package hoặc module cụ thể và có kiểm thử riêng; tránh nới lỏng quy tắc toàn cục chỉ để một trường hợp vượt qua.
+Package names and ArchUnit configuration must match the project. If an exception is approved, scope it to a specific package or module and cover it with dedicated tests; avoid relaxing global rules just to let one special case pass.
 
-## 7. Đánh giá chất lượng của một ngoại lệ
+## 7. Evaluating the Quality of an Exception
 
-Trước khi chấp nhận, hãy kiểm tra các câu hỏi sau:
+Before approving one, check the following questions:
 
-| Câu hỏi | Dấu hiệu quyết định tốt |
+| Question | Sign of a Good Decision |
 |---|---|
-| Vấn đề có thật và có bằng chứng không? | Có yêu cầu nghiệp vụ, số liệu hiệu năng, giới hạn công nghệ hoặc ràng buộc vận hành cụ thể |
-| Phạm vi ngoại lệ có nhỏ không? | Chỉ một use case, module hoặc kiểu truy vấn cần thiết |
-| Hợp đồng có còn rõ không? | Thành phần gọi qua interface hoặc API có chủ sở hữu |
-| Quy tắc bảo mật và nghiệp vụ có được giữ không? | Xác thực, phân quyền, tenant isolation và bất biến vẫn được bảo vệ |
-| Có thể kiểm thử không? | Có unit, integration hoặc architecture test phù hợp |
-| Có thể quay lại quy tắc chuẩn không? | Có điều kiện xem xét lại và phương án thay thế |
+| Is the problem real and backed by evidence? | Concrete business requirements, performance measurements, technical limits, or operational constraints exist |
+| Is the exception scope small? | Only the needed use case, module, or query type is affected |
+| Are contracts still clear? | Components call through an owned interface or API |
+| Are security and business rules preserved? | Authentication, authorization, tenant isolation, and invariants remain protected |
+| Can it be tested? | Appropriate unit, integration, or architecture tests exist |
+| Can we return to the standard rule? | Revisit conditions and alternative options are defined |
 
-Nếu một ngoại lệ được dùng lặp lại ở nhiều nơi, đó có thể là tín hiệu quy tắc phân tầng ban đầu cần điều chỉnh. Khi ấy, hãy đánh giá lại kiến trúc nền, cập nhật sơ đồ và ghi ADR mới để công bố quy tắc mới. Không nên giữ vô số ngoại lệ nhỏ mà không xem xét liệu chúng đã trở thành một mẫu thiết kế phổ biến của hệ thống.
+If an exception gets reused repeatedly across many places, that may signal the original layering rule needs adjustment. In that case, re-evaluate the underlying architecture, update diagrams, and write a new ADR announcing the updated rule. Do not accumulate countless small exceptions without examining whether they have become a prevalent system pattern.
 
-## Kết luận
+## Conclusion
 
-Ranh giới kiến trúc cần được diễn đạt thành trách nhiệm, hợp đồng và hướng phụ thuộc có thể kiểm tra. Sơ đồ làm rõ cấu trúc và đường đi; ADR ghi lại lý do, phạm vi và hệ quả của một quyết định, đặc biệt khi hệ thống cần ngoại lệ. Khi ngoại lệ được giới hạn, kiểm thử và xem xét lại theo điều kiện cụ thể, nhóm có thể đáp ứng nhu cầu thực tế mà vẫn giữ kiến trúc dễ hiểu và có khả năng thay đổi.
+Architectural boundaries should be expressed as verifiable responsibilities, contracts, and dependency directions. Diagrams clarify structure and flow; ADRs record the rationale, scope, and consequences of decisions, especially when the system requires exceptions. When exceptions are scoped, tested, and revisited under concrete conditions, teams can meet practical demands while keeping the architecture understandable and adaptable.

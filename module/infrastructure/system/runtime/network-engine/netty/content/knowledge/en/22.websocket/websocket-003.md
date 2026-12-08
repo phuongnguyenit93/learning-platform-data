@@ -1,14 +1,14 @@
-# Thay đổi Pipeline sau khi nâng cấp giao thức
+# Modifying the Pipeline After Protocol Upgrade
 
-WebSocket bắt đầu từ một yêu cầu HTTP/1.1, nhưng sau khi **Upgrade** thành công, các byte tiếp theo trên cùng kết nối TCP **không còn là thông điệp HTTP**. Chúng trở thành WebSocket frames: text, binary, continuation, ping, pong và close. Nếu pipeline Netty tiếp tục dùng decoder HTTP như trước, dữ liệu sẽ bị diễn giải sai; nếu ứng dụng xóa HTTP codec quá sớm, server lại không thể tạo phản hồi `101 Switching Protocols`. Nâng cấp giao thức vì thế không chỉ là một HTTP response mà còn là một **điểm chuyển trạng thái của ChannelPipeline**.
+WebSocket starts from an HTTP/1.1 request, but once the **Upgrade** succeeds, subsequent bytes on the same TCP connection **are no longer HTTP messages**. They become WebSocket frames: text, binary, continuation, ping, pong, and close. If the Netty pipeline continues using the HTTP decoder as before, incoming data will be misinterpreted; if the application removes the HTTP codec too early, the server cannot produce the `101 Switching Protocols` response. A protocol upgrade is therefore not merely an HTTP response—it is also a **state transition point of the `ChannelPipeline`**.
 
-Trong Netty 4.x, `WebSocketServerProtocolHandler` thường đảm nhiệm handshake HTTP/1.1 → WebSocket và phối hợp thay thế/gỡ các HTTP codec cần thiết. Mã ứng dụng cần phân biệt phần việc Netty đã quản lý với **HTTP-only handlers do chính ứng dụng thêm vào**, có thể cần loại bỏ sau handshake; đồng thời phải kích hoạt các WebSocket-specific handlers, quản lý `ByteBuf` và tránh để callback bất đồng bộ ghi nhầm lên một Channel đã đổi trạng thái.
+In Netty 4.x, `WebSocketServerProtocolHandler` typically handles the HTTP/1.1 → WebSocket handshake and coordinates replacing/removing the required HTTP codecs. Application code must distinguish what Netty already manages from **application-added HTTP-only handlers**, which may need to be removed after the handshake; at the same time, it must activate WebSocket-specific handlers, manage `ByteBuf`, and prevent asynchronous callbacks from mistakenly writing onto a Channel whose protocol state has changed.
 
-Bài thuộc chương **WebSocket** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Module hướng tới xây dựng client/server mạng bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec và TCP/UDP, đồng thời quản lý ByteBuf, reference counting, backpressure, TLS và kiểm thử EmbeddedChannel. Chủ đề trực tiếp của bài là **thay đổi Pipeline sau khi nâng cấp giao thức**, không chỉ tạo một echo server: ta sẽ tìm hiểu thứ tự đổi pipeline, các sự kiện handshake, sự khác biệt giữa HTTP object và WebSocket frame, cách thêm/gỡ handler an toàn và kiểm thử chuyển trạng thái.
+This lesson belongs to the **WebSocket** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module. The module aims to build asynchronous network clients/servers with Netty, understand EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports, while managing ByteBuf, reference counting, backpressure, TLS, and `EmbeddedChannel` testing. The direct topic of this lesson is **modifying the Pipeline after protocol upgrade**, not merely building an echo server: we will examine pipeline transition ordering, handshake events, differences between HTTP objects and WebSocket frames, how to add/remove handlers safely, and how to test state transitions.
 
-## 1. Một kết nối TCP, hai giai đoạn giao thức
+## 1. One TCP Connection, Two Protocol Phases
 
-WebSocket thông dụng qua HTTP/1.1 bắt đầu bằng một request có ý định nâng cấp, server kiểm tra yêu cầu rồi gửi `101 Switching Protocols`. Kể từ khi handshake hoàn tất, cùng socket TCP chuyển sang framing WebSocket hai chiều.
+Standard WebSocket over HTTP/1.1 begins with a request intending to upgrade; the server validates the request and sends `101 Switching Protocols`. Once the handshake completes, the same TCP socket switches to bidirectional WebSocket framing.
 
 ~~~text
 Client                                         Netty server
@@ -34,27 +34,27 @@ Client                                         Netty server
   |                                                 |
 ~~~
 
-Đây là **HTTP/1.1 Upgrade** được bài này mô tả. WebSocket qua HTTP/2 có cơ chế extended CONNECT riêng và không được triển khai bằng cách áp dụng mù quáng chuỗi `HttpServerCodec + WebSocketServerProtocolHandler` của HTTP/1.1.
+This is the **HTTP/1.1 Upgrade** described in this lesson. WebSocket over HTTP/2 has its own extended CONNECT mechanism and is not implemented by blindly applying the HTTP/1.1 `HttpServerCodec + WebSocketServerProtocolHandler` chain.
 
-### Những gì thay đổi và không thay đổi
+### What Changes and What Does Not Change
 
-| Thành phần | Trước handshake | Sau handshake |
+| Component | Before handshake | After handshake |
 |---|---|---|
-| TCP socket | Đang kết nối | **Cùng socket đó**, không tạo kết nối TCP mới |
-| `Channel` | Child `SocketChannel` của server | **Cùng Channel**, lifecycle tiếp tục |
-| `EventLoop` | Xử lý inbound/outbound HTTP | Tiếp tục xử lý WebSocket frames trên cùng EventLoop |
-| Framing inbound | HTTP request line, headers, body | WebSocket opcode, FIN, mask, payload length |
-| Dữ liệu ứng dụng | `HttpRequest`, `HttpContent`, `FullHttpRequest` | `WebSocketFrame` và các subclass |
-| Framing outbound | HTTP response encoder | WebSocket frame encoder |
-| HTTP-specific handlers | Cần cho request Upgrade | Thường không còn cần sau khi nâng cấp |
-| WS-specific handlers | Chưa có frame để xử lý | Xử lý text, binary, control frames |
-| Connection metadata | URI, headers, Origin, auth context | Session đã xác minh; không đọc lại HTTP headers ở từng frame |
+| TCP socket | Connecting | **The exact same socket**, no new TCP connection created |
+| `Channel` | Server's child `SocketChannel` | **The same Channel**, lifecycle continues |
+| `EventLoop` | Processes inbound/outbound HTTP | Continues processing WebSocket frames on the same EventLoop |
+| Inbound framing | HTTP request line, headers, body | WebSocket opcode, FIN, mask, payload length |
+| Application data | `HttpRequest`, `HttpContent`, `FullHttpRequest` | `WebSocketFrame` and its subclasses |
+| Outbound framing | HTTP response encoder | WebSocket frame encoder |
+| HTTP-specific handlers | Needed for the Upgrade request | Usually no longer needed after upgrade |
+| WS-specific handlers | Have no frames to process yet | Handle text, binary, control frames |
+| Connection metadata | URI, headers, Origin, auth context | Verified session; do not re-read HTTP headers per frame |
 
-**WebSocket upgrade không tạo một Channel mới.** Vì vậy mọi attribute, timeout, pending tasks và các handler chung vẫn liên quan tới cùng vòng đời kết nối. Nhưng ứng dụng phải biết một Channel đang ở trạng thái HTTP, đang handshake hay đã là WebSocket.
+**WebSocket upgrade does not create a new Channel.** Therefore all attributes, timeouts, pending tasks, and shared handlers remain tied to the same connection lifecycle. However, the application must know whether a Channel is currently in HTTP state, handshaking, or already WebSocket.
 
-## 2. Đọc đúng HTTP Upgrade request
+## 2. Reading the HTTP Upgrade Request Correctly
 
-Ví dụ handshake client:
+Client handshake example:
 
 ~~~http
 GET /ws HTTP/1.1
@@ -67,7 +67,7 @@ Origin: https://app.example.test
 
 ~~~
 
-Server đáp ứng nếu request hợp lệ, path được hỗ trợ và các chính sách bảo mật được đáp ứng:
+The server responds if the request is valid, the path is supported, and security policies are satisfied:
 
 ~~~http
 HTTP/1.1 101 Switching Protocols
@@ -77,51 +77,51 @@ Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
 
 ~~~
 
-`Sec-WebSocket-Accept` trong ví dụ là giá trị phản hồi chuẩn cho khóa ví dụ trên, không phải token đăng nhập. Trình duyệt tự tạo `Sec-WebSocket-Key`; server không nên nhầm handshake key với bằng chứng xác thực người dùng.
+`Sec-WebSocket-Accept` in the example is the standard response value for the example key above, not a login token. Browsers generate `Sec-WebSocket-Key` themselves; the server should not confuse a handshake key with proof of user authentication.
 
-Một số điều cần kiểm:
+Things to check:
 
-- Phương thức handshake HTTP/1.1 thường là `GET`.
-- `Upgrade: websocket` và token `Upgrade` trong header `Connection` phải hợp lệ.
-- `Sec-WebSocket-Version: 13` theo WebSocket protocol được sử dụng thông dụng.
-- `Sec-WebSocket-Key` cần được kiểm tra và dùng để tạo `Sec-WebSocket-Accept`.
-- Đường dẫn, Origin, cookie, token, quyền người dùng và subprotocol phải theo policy ứng dụng.
-- Server chỉ gửi `101` **sau khi** quyết định chấp nhận handshake.
-- Nếu không hợp lệ, trả lỗi HTTP phù hợp hoặc đóng, **không** chuyển Channel sang xử lý WebSocket frames.
+- The HTTP/1.1 handshake method is normally `GET`.
+- `Upgrade: websocket` and the `Upgrade` token in the `Connection` header must be valid.
+- `Sec-WebSocket-Version: 13` per the widely used WebSocket protocol.
+- `Sec-WebSocket-Key` must be validated and used to compute `Sec-WebSocket-Accept`.
+- Path, Origin, cookies, tokens, user permissions, and subprotocol must follow application policy.
+- The server only sends `101` **after** deciding to accept the handshake.
+- If invalid, return an appropriate HTTP error or close; **do not** switch the Channel to processing WebSocket frames.
 
-### Upgrade response phải đi qua HTTP encoder
+### The Upgrade Response Must Pass Through the HTTP Encoder
 
-Đây là lý do không được “thấy header Upgrade là xóa ngay HttpServerCodec”. HTTP `101` còn cần được encode và flush. Netty handshaker biết cách phối hợp write/flush và thay đổi codec, kể cả trường hợp byte của frame đầu tiên đến rất gần cuối request HTTP.
+This is why you must not "immediately remove `HttpServerCodec` as soon as you see the `Upgrade` header." HTTP `101` still needs to be encoded and flushed. Netty's handshaker knows how to coordinate write/flush and codec swapping, even in cases where the bytes of the first frame arrive very close to the end of the HTTP request.
 
-Nếu tự remove `HttpServerCodec`/`HttpResponseEncoder` trước khi gửi `101`, outbound response có thể không được serialize đúng. Nếu remove decoder khi chưa xử lý xong `FullHttpRequest`, các byte còn lại có thể bị mất hoặc phân loại sai.
+If you manually remove `HttpServerCodec`/`HttpResponseEncoder` before sending `101`, the outbound response may fail to serialize properly. If you remove the decoder before `FullHttpRequest` finishes processing, remaining bytes may be lost or misclassified.
 
-## 3. Pipeline trước và sau handshake
+## 3. Pipeline Before and After Handshake
 
-Trước upgrade, một server HTTP/1.1 dùng pipeline tương tự:
+Before upgrade, an HTTP/1.1 server uses a pipeline similar to:
 
 ~~~text
 Inbound TCP
     |
     v
 +---------------------------------------+
-| SslHandler (nếu wss://)                |
+| SslHandler (if wss://)                |
 +---------------------------------------+
     |
     v
 +---------------------------------------+
 | HttpServerCodec                       |
-| HTTP request decoder / response enc. |
+| HTTP request decoder / response enc.  |
 +---------------------------------------+
     |
     v
 +---------------------------------------+
 | HttpObjectAggregator                  |
-| Gom thành FullHttpRequest có giới hạn |
+| Aggregates into bounded FullHttpReq   |
 +---------------------------------------+
     |
     v
 +---------------------------------------+
-| HttpHandshakeGuard (ứng dụng)         |
+| HttpHandshakeGuard (application)      |
 | Method/path/origin/auth policy        |
 +---------------------------------------+
     |
@@ -134,18 +134,18 @@ Inbound TCP
     v
 +---------------------------------------+
 | WebSocketSessionHandler               |
-| Kích hoạt WS-specific handlers        |
+| Activates WS-specific handlers        |
 +---------------------------------------+
 ~~~
 
-Sau khi handshake thành công, Netty chuyển phần framing cần thiết sang WebSocket. Đồng thời, ứng dụng có thể gỡ handler chỉ phục vụ HTTP và thêm handler tập trung vào WebSocket frames:
+After the handshake succeeds, Netty switches the necessary framing components to WebSocket. At the same time, the application can remove HTTP-only handlers and add handlers focused on WebSocket frames:
 
 ~~~text
-Inbound TCP, SAU 101
+Inbound TCP, AFTER 101
     |
     v
 +----------------------------------+
-| SslHandler (nếu wss://)           |
+| SslHandler (if wss://)           |
 +----------------------------------+
     |
     v
@@ -157,13 +157,13 @@ Inbound TCP, SAU 101
     v
 +----------------------------------+
 | WebSocketServerProtocolHandler   |
-| Hoặc các handler nội bộ còn lại  |
+| Or remaining internal handlers   |
 +----------------------------------+
     |
     v
 +----------------------------------+
 | WebSocketFrameAggregator         |
-| Gom fragmented data message      |
+| Assembles fragmented data msg    |
 +----------------------------------+
     |
     v
@@ -172,70 +172,70 @@ Inbound TCP, SAU 101
 | Text/Binary/control + business   |
 +----------------------------------+
 
-(*) Vị trí, tên và cách replace/remove codec cụ thể
-    phụ thuộc phiên bản Netty, handler setup và handshake.
+(*) Exact positions, names, and how codecs are replaced/removed
+    depend on the Netty version, handler setup, and handshake.
 ~~~
 
-**Sơ đồ sau nâng cấp là mô hình trách nhiệm, không phải danh sách tên chính xác của mọi handler ở mọi Netty 4.x release.** Khi dùng `WebSocketServerProtocolHandler`, không nên tự giả định codec HTTP nào luôn còn hoặc luôn bị xóa rồi remove lại. Hãy dùng `pipeline.names()`/`pipeline.context(...)` để quan sát version đang chạy và để bộ handshaker của Netty xử lý codec protocol.
+**The post-upgrade diagram is a responsibility model, not an exact list of every handler name across all Netty 4.x releases.** When using `WebSocketServerProtocolHandler`, do not assume which HTTP codecs always remain or are always removed and try to remove them again. Use `pipeline.names()`/`pipeline.context(...)` to observe the running version and let Netty's handshaker manage protocol codecs.
 
-### Một handler là inbound, outbound hay cả hai?
+### Is a Handler Inbound, Outbound, or Both?
 
-- Inbound data đi từ head → tail theo thứ tự handler.
-- Outbound write đi ngược từ vị trí gọi `ctx.write(...)` về head.
-- `WebSocketFrameEncoder` phải nằm trên outbound path trước khi byte ra TCP.
-- `WebSocketFrameDecoder` phải nhận inbound bytes trước khi business handler đọc `WebSocketFrame`.
-- `SslHandler` ở phía transport để inbound decrypt trước parsing và outbound encrypt trước socket write.
-- Một custom HTTP guard có thể vô hại khi pass-through, nhưng nếu nó ép cast `FullHttpRequest` sau upgrade sẽ gây lỗi.
+- Inbound data flows head → tail in handler order.
+- Outbound writes flow backward from the caller's `ctx.write(...)` position toward head.
+- `WebSocketFrameEncoder` must sit on the outbound path before bytes go out to TCP.
+- `WebSocketFrameDecoder` must receive inbound bytes before the business handler reads `WebSocketFrame`.
+- `SslHandler` sits at the transport end so inbound decrypts before parsing and outbound encrypts before socket write.
+- A custom HTTP guard may be harmless if it passes through non-HTTP objects, but if it hard-casts to `FullHttpRequest` after upgrade it will throw errors.
 
-Không thêm `WebSocketFrameDecoder` thủ công vào pipeline đã được `WebSocketServerProtocolHandler` cấu hình, trừ khi chủ đích làm handshake ở mức thấp và biết chính xác codec hiện có. Hai WebSocket frame decoders nối tiếp nhau không tương đương “decode an toàn hai lần”.
+Do not manually add `WebSocketFrameDecoder` to a pipeline already managed by `WebSocketServerProtocolHandler`, unless you intentionally implement low-level handshaking and know the exact codecs present. Two `WebSocketFrameDecoder` instances in series do not equal "decoding twice safely."
 
-## 4. Ba cách tổ chức chuyển pipeline
+## 4. Three Ways to Organize Pipeline Switching
 
-Có ba kiểu thường gặp:
+There are three common styles:
 
-| Phương án | Ai thực hiện handshake/codec switch? | Khi phù hợp |
+| Approach | Who performs handshake/codec switch? | When appropriate |
 |---|---|---|
-| `WebSocketServerProtocolHandler` | Netty quản lý phần protocol | Khuyến nghị cho WebSocket HTTP/1.1 phổ biến |
-| `WebSocketServerHandshakerFactory` và handshaker | Ứng dụng điều phối handshaker API | Cần nhiều route/subprotocol hoặc policy tùy biến sâu |
-| Tự viết HTTP Upgrade/WS frame codec | Ứng dụng tự quản lý tất cả | Hiếm khi cần; rủi ro lỗi protocol và security cao |
+| `WebSocketServerProtocolHandler` | Netty manages the protocol part | Recommended for standard HTTP/1.1 WebSocket |
+| `WebSocketServerHandshakerFactory` and handshaker | Application orchestrates the handshaker API | Needs multiple routes/subprotocols or deep custom policy |
+| Custom HTTP Upgrade/WS frame codec | Application manages everything itself | Rarely needed; high protocol and security bug risk |
 
-**Không trộn phương án 1 và 2 trên cùng Channel** bằng cách vừa gọi `handshaker.handshake(...)` thủ công vừa để `WebSocketServerProtocolHandler` nhận cùng request. Điều đó có thể tạo hai HTTP 101 responses, double-remove codec hoặc hai bộ state mâu thuẫn.
+**Do not mix approaches 1 and 2 on the same Channel** by manually calling `handshaker.handshake(...)` while also letting `WebSocketServerProtocolHandler` receive the same request. That can emit two HTTP 101 responses, double-remove codecs, or create conflicting state.
 
-Trong bài này, ví dụ chính dùng `WebSocketServerProtocolHandler` và chỉ thay đổi **application handlers** khi handshake hoàn tất.
+In this lesson, the main example uses `WebSocketServerProtocolHandler` and only modifies **application handlers** when the handshake completes.
 
-## 5. WebSocketServerProtocolHandler làm gì?
+## 5. What Does WebSocketServerProtocolHandler Do?
 
-Netty cung cấp `io.netty.handler.codec.http.websocketx.WebSocketServerProtocolHandler` để xử lý các phần việc nền:
+Netty provides `io.netty.handler.codec.http.websocketx.WebSocketServerProtocolHandler` to handle the underlying mechanics:
 
-- Nhận HTTP handshake request ở WebSocket path được chỉ định.
-- Kiểm tra các trường protocol handshake và dùng handshaker tương ứng.
-- Ghi HTTP response nâng cấp hoặc lỗi handshake theo contract.
-- Phối hợp pipeline chuyển từ HTTP codec sang WebSocket framing.
-- Xử lý một số control frames như Close/Ping/Pong theo cấu hình.
-- Phát sự kiện thông báo handshake thành công cho downstream handlers.
+- Receives HTTP handshake requests at the specified WebSocket path.
+- Validates protocol handshake fields and uses the corresponding handshaker.
+- Writes the HTTP upgrade response or handshake error per contract.
+- Coordinates switching the pipeline from HTTP codecs to WebSocket framing.
+- Handles certain control frames such as Close/Ping/Pong depending on configuration.
+- Emits an event notifying downstream handlers of handshake completion.
 
-Ví dụ:
+Example:
 
 ~~~java
 pipeline.addLast(
         "wsProtocol",
         new WebSocketServerProtocolHandler(
                 "/ws",        // WebSocket endpoint
-                null,         // Không yêu cầu subprotocol
-                false,        // Không negotiate extensions trong demo
+                null,         // No subprotocol required
+                false,        // Do not negotiate extensions in demo
                 16 * 1024));  // max frame payload
 ~~~
 
-Các constructor/config builders thay đổi theo minor version Netty 4.x, nên cần giữ version dependency nhất quán. Trường `maxFramePayloadLength` là giới hạn **một frame**, không tự động giới hạn **toàn bộ message khi bị fragment thành nhiều frames**.
+Constructors/config builders vary across Netty 4.x minor versions, so keep your dependency version consistent. The `maxFramePayloadLength` field limits **a single frame**, and does not automatically limit **an entire message fragmented across multiple frames**.
 
-### HandshakeComplete event
+### HandshakeComplete Event
 
-Netty có thể thông báo handshake qua:
+Netty can signal handshake completion via:
 
-- `WebSocketServerProtocolHandler.HandshakeComplete`, mang thông tin request URI, request headers và selected subprotocol.
-- `WebSocketServerProtocolHandler.ServerHandshakeStateEvent.HANDSHAKE_COMPLETE` trong các API/phiên bản có hỗ trợ.
+- `WebSocketServerProtocolHandler.HandshakeComplete`, carrying request URI, request headers, and selected subprotocol.
+- `WebSocketServerProtocolHandler.ServerHandshakeStateEvent.HANDSHAKE_COMPLETE` in supporting APIs/versions.
 
-Trong handler downstream:
+In a downstream handler:
 
 ~~~java
 @Override
@@ -244,7 +244,7 @@ public void userEventTriggered(
 
     if (event instanceof
             WebSocketServerProtocolHandler.HandshakeComplete) {
-        // Handshake đã hoàn tất.
+        // Handshake has completed.
         activateWebSocketSession(ctx);
     }
 
@@ -252,23 +252,23 @@ public void userEventTriggered(
 }
 ~~~
 
-Sự kiện này **khác** inbound `channelRead(...)`: nó là user event, không phải `TextWebSocketFrame` hay `FullHttpRequest`. Handler nào không override `userEventTriggered` vẫn có thể chuyển event qua pipeline bằng cơ chế mặc định.
+This event **differs** from inbound `channelRead(...)`: it is a user event, not a `TextWebSocketFrame` or `FullHttpRequest`. Handlers that do not override `userEventTriggered` still pass the event down the pipeline by default.
 
-Vì một số cấu hình có thể phát nhiều dạng event, xử lý transition theo kiểu **idempotent**: được gọi lại không được chèn thêm aggregator lần hai hoặc giải phóng HTTP handler không còn tồn tại.
+Because some configurations may emit multiple event forms, make the transition **idempotent**: being called again must not insert a second aggregator or remove an already-removed HTTP handler.
 
-## 6. Vì sao không gỡ HTTP handler trước khi có handshake success?
+## 6. Why Not Remove HTTP Handlers Before Handshake Success?
 
-Một request có thể thất bại ở nhiều thời điểm:
+A request can fail at many points:
 
-- Sai path/method hoặc thiếu Upgrade headers.
-- `Sec-WebSocket-Version` không hỗ trợ.
-- Origin không nằm trong allowlist.
-- Authentication hoặc authorization thất bại.
-- Số session đã đạt quota.
+- Wrong path/method or missing Upgrade headers.
+- Unsupported `Sec-WebSocket-Version`.
+- Origin not in allowlist.
+- Authentication or authorization failure.
+- Session quota reached.
 - Handshake timeout.
-- Client đóng Channel trước khi HTTP 101 được flush.
+- Client closes the Channel before HTTP 101 is flushed.
 
-Nếu xóa HTTP decoder/encoder chỉ vì nhìn thấy `Upgrade` trong headers, các request này không còn đường xử lý HTTP lỗi chính xác. Nếu tự chuyển sang WebSocket app state trước khi handshake hoàn tất, ứng dụng có thể nhận frame không hợp lệ hoặc làm hỏng request còn trong HTTP aggregator.
+If you remove HTTP decoder/encoder merely upon seeing `Upgrade` in headers, these requests lose the ability to return proper HTTP error responses. If you prematurely switch to WebSocket app state before the handshake finishes, the application may receive invalid frames or corrupt a request still sitting in the HTTP aggregator.
 
 ~~~text
 HTTP request
@@ -294,27 +294,27 @@ Remove HTTP-only app handlers / add WS handlers
 ACTIVE WEBSOCKET SESSION
 ~~~
 
-**Đừng dựa vào timer “sau 100 ms” để đổi pipeline.** Nâng cấp phụ thuộc vào sự kiện handshake thật, không phải thời gian ước lượng hoặc số bytes đọc được.
+**Do not rely on a "after 100 ms" timer to switch the pipeline.** The upgrade depends on the actual handshake event, not estimated time or byte counts read.
 
-## 7. Phân biệt HTTP-only và connection-wide handlers
+## 7. Distinguishing HTTP-Only and Connection-Wide Handlers
 
-Không phải mọi handler đứng trước websocket protocol handler đều phải bị xóa.
+Not every handler standing before the WebSocket protocol handler must be removed.
 
-| Handler | Sau handshake | Ghi chú |
+| Handler | After handshake | Notes |
 |---|---|---|
-| `SslHandler` | Giữ | `wss://` dùng TLS cả trước và sau handshake |
-| Metrics/tracing connection-level | Thường giữ | Nếu xử lý được cả HTTP và WS frames |
-| Global connection quota/idle tracking | Thường giữ | Cần resource accounting xuyên suốt Channel lifecycle |
-| HTTP request authentication/Origin guard | Có thể gỡ | Chỉ nhận HTTP request; không còn HTTP message sau upgrade |
-| HTTP request body aggregator | Thường được handshaker/Netty xử lý | Không tự remove theo tên nếu Netty đã quản lý |
-| HTTP routing/REST handler | Gỡ hoặc tổ chức path riêng | Không còn HTTP REST trên upgraded socket |
-| WebSocket frame decoder/encoder | Phải hiện diện theo protocol | Thường handshaker tự cài |
-| `WebSocketFrameAggregator` | Thêm nếu muốn gom fragments | Có max message length |
-| WebSocket UTF-8 validator | Thêm/cấu hình nếu cần | Tránh text invalid UTF-8 và bypass validation |
-| WS application handler | Giữ/kích hoạt | Nhận Text/Binary/Close/Ping/Pong tùy pipeline |
-| Authenticated session context | Giữ | Chỉ lưu principal đã được verify, không lấy từ user-supplied text |
+| `SslHandler` | Keep | `wss://` uses TLS both before and after handshake |
+| Connection-level metrics/tracing | Usually keep | If capable of handling both HTTP and WS frames |
+| Global connection quota/idle tracking | Usually keep | Resource accounting is needed across the entire Channel lifecycle |
+| HTTP request authentication/Origin guard | Can remove | Only receives HTTP requests; no HTTP messages arrive after upgrade |
+| HTTP request body aggregator | Usually managed by handshaker/Netty | Do not manually remove by name if Netty already manages it |
+| HTTP routing/REST handler | Remove or isolate by path | No more HTTP REST on the upgraded socket |
+| WebSocket frame decoder/encoder | Must be present per protocol | Usually installed automatically by the handshaker |
+| `WebSocketFrameAggregator` | Add if assembling fragments | With a max message length |
+| WebSocket UTF-8 validator | Add/configure if needed | Prevents invalid UTF-8 text and validation bypass |
+| WS application handler | Keep/activate | Receives Text/Binary/Close/Ping/Pong depending on pipeline |
+| Authenticated session context | Keep | Stores only verified principal, never taken from user-supplied text |
 
-Ví dụ một handler logging HTTP request do ứng dụng tự tạo:
+Example of a custom application HTTP request logging handler:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -327,35 +327,35 @@ final class HttpOnlyObserver extends ChannelInboundHandlerAdapter {
     public void channelRead(ChannelHandlerContext ctx, Object msg) {
 
         if (msg instanceof FullHttpRequest request) {
-            // Chỉ ghi metric/path đã chuẩn hóa, không log token/cookie.
-            // Production dùng logger không chặn EventLoop.
+            // Only record normalized metrics/paths, never log tokens/cookies.
+            // Production uses a logger that does not block the EventLoop.
             String method = request.method().name();
             String uri = request.uri();
         }
 
-        // Không cast cứng Object thành HttpRequest.
-        // Forward ownership cho handler kế tiếp.
+        // Do not hard-cast Object to HttpRequest.
+        // Forward ownership to the next handler.
         ctx.fireChannelRead(msg);
     }
 }
 ~~~
 
-Handler trên pass-through cả non-HTTP messages nên không làm vỡ pipeline nếu được gỡ muộn. Nhưng giữ một HTTP-only observer mãi sau upgrade không mang lợi ích, tăng chi phí và có thể phát sinh bug khi logic được mở rộng sau này. Vì vậy ta sẽ gỡ nó khi handshake thành công.
+The handler above passes through non-HTTP messages as well, so it will not break the pipeline if removed late. However, keeping an HTTP-only observer forever after upgrade yields no benefit, adds overhead, and can introduce bugs as logic evolves later. Therefore we remove it once the handshake succeeds.
 
-## 8. Ví dụ Netty 4.x: đổi application pipeline qua handshake event
+## 8. Netty 4.x Example: Swapping the Application Pipeline via Handshake Event
 
-Thiết kế ví dụ:
+Example design:
 
-- Trước handshake: HTTP codec + aggregator + HTTP-only observer + WebSocketServerProtocolHandler + session handler.
-- Sau handshake thành công: Netty đã điều phối WebSocket protocol codec; `WebSocketSessionHandler` gỡ observer HTTP-only và thêm `WebSocketFrameAggregator` ngay trước chính nó.
-- Session handler chỉ xử lý WebSocket frames **sau** khi đã xác nhận upgraded state.
-- `ByteBuf` inbound auto-release bởi `SimpleChannelInboundHandler`.
-- Text và binary echo có kích thước giới hạn, không giữ payload vô hạn.
-- Control frames được xử lý bởi protocol handler trước hoặc tại session handler tùy cấu hình.
+- Before handshake: HTTP codec + aggregator + HTTP-only observer + `WebSocketServerProtocolHandler` + session handler.
+- After successful handshake: Netty has coordinated the WebSocket protocol codecs; `WebSocketSessionHandler` removes the HTTP-only observer and adds `WebSocketFrameAggregator` immediately before itself.
+- The session handler only processes WebSocket frames **after** confirming the upgraded state.
+- Inbound `ByteBuf` is auto-released by `SimpleChannelInboundHandler`.
+- Text and binary echo are size-bounded and do not buffer unbounded payloads.
+- Control frames are handled either by the upstream protocol handler or at the session handler depending on configuration.
 
-Ví dụ dùng Java 17 và Netty 4.x. Code tách theo class để dễ hiểu; với dự án thật phải import và quản lý các phần được phân chia theo package.
+The example uses Java 17 and Netty 4.x. Code is split into classes for clarity; in a real project, organize imports and packages appropriately.
 
-### 8.1. Session handler phát hiện chuyển trạng thái
+### 8.1. Session Handler Detecting State Transition
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -387,7 +387,7 @@ public final class WebSocketSessionHandler
         } else if (event ==
                 WebSocketServerProtocolHandler.ServerHandshakeStateEvent
                         .HANDSHAKE_COMPLETE) {
-            // Một số Netty 4.x API phát enum event.
+            // Some Netty 4.x APIs emit the enum event.
             onHandshakeComplete(ctx);
         }
 
@@ -398,10 +398,10 @@ public final class WebSocketSessionHandler
 
         if (Boolean.TRUE.equals(
                 ctx.channel().attr(UPGRADED).get())) {
-            return; // Idempotent khi nhiều event cùng nghĩa.
+            return; // Idempotent if multiple equivalent events arrive.
         }
 
-        // Callback và pipeline mutation chạy trên Channel EventLoop.
+        // Callback and pipeline mutation run on the Channel EventLoop.
         ChannelPipeline pipeline = ctx.pipeline();
 
         if (pipeline.context("httpOnly") != null) {
@@ -417,8 +417,8 @@ public final class WebSocketSessionHandler
 
         ctx.channel().attr(UPGRADED).set(Boolean.TRUE);
 
-        // Tại đây mới đánh dấu session ACTIVE và chạy WS-specific
-        // business initialization nếu authentication đã pass.
+        // Only here mark the session ACTIVE and run WS-specific
+        // business initialization if authentication passed.
     }
 
     @Override
@@ -454,8 +454,8 @@ public final class WebSocketSessionHandler
                 return;
             }
 
-            // Outbound view giữ reference riêng; inbound sẽ
-            // được SimpleChannelInboundHandler auto-release.
+            // Outbound view holds its own reference; inbound will be
+            // auto-released by SimpleChannelInboundHandler.
             ctx.writeAndFlush(new BinaryWebSocketFrame(
                     content.retainedDuplicate()))
                     .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
@@ -470,18 +470,18 @@ public final class WebSocketSessionHandler
         }
 
         if (frame instanceof PongWebSocketFrame) {
-            // Nếu protocol handler chưa consume, cập nhật heartbeat.
+            // If not consumed by protocol handler, update heartbeat.
             return;
         }
 
         if (frame instanceof CloseWebSocketFrame) {
-            // Protocol handler thường xử lý close handshake trước đây.
+            // Protocol handler usually handles close handshake earlier.
             ctx.close();
             return;
         }
 
-        // Không âm thầm chấp nhận frame bất thường.
-        // Continuation frames đã được wsAggregate xử lý.
+        // Do not silently accept unexpected frames.
+        // Continuation frames are already handled by wsAggregate.
         ctx.close();
     }
 
@@ -494,26 +494,26 @@ public final class WebSocketSessionHandler
     @Override
     public void channelInactive(ChannelHandlerContext ctx)
             throws Exception {
-        // Dọn timers, application queues, subscriptions và quota lease
-        // nếu có; không giữ session sau disconnect.
+        // Clean up timers, application queues, subscriptions, and quota leases
+        // if any; do not retain session after disconnect.
         ctx.fireChannelInactive();
     }
 
     @Override
     public void exceptionCaught(
             ChannelHandlerContext ctx, Throwable cause) {
-        // Production: phân loại lỗi, log metadata có sampling.
-        // Không log credential hoặc toàn bộ payload.
+        // Production: classify error, log sampled metadata.
+        // Do not log credentials or full payloads.
         ctx.close();
     }
 }
 ~~~
 
-Điểm chính nằm trong `onHandshakeComplete`, **không** nằm ở một lời gọi `pipeline.replace(...)` tùy ý ngay khi thấy HTTP Upgrade headers. Vì handshake do `WebSocketServerProtocolHandler` điều phối, ứng dụng chỉ gỡ `httpOnly` và thêm `wsAggregate` theo đúng thời điểm.
+The key lies in `onHandshakeComplete`, **not** in an arbitrary `pipeline.replace(...)` call made the moment HTTP Upgrade headers are seen. Because `WebSocketServerProtocolHandler` orchestrates the handshake, the application only removes `httpOnly` and inserts `wsAggregate` at the exact right moment.
 
-### Vì sao thêm aggregator bằng addBefore(ctx.name(), ...)?
+### Why Add the Aggregator with addBefore(ctx.name(), ...)?
 
-`WebSocketFrameAggregator` cần nhìn thấy fragmented data frames **trước** khi `WebSocketSessionHandler` nhận chúng. Vì handler hiện tại được gọi theo tên `ctx.name()`, dùng:
+`WebSocketFrameAggregator` must see fragmented data frames **before** `WebSocketSessionHandler` receives them. Since the current handler is named `ctx.name()`, using:
 
 ~~~java
 pipeline.addBefore(
@@ -522,7 +522,7 @@ pipeline.addBefore(
         new WebSocketFrameAggregator(64 * 1024));
 ~~~
 
-Kết quả khái niệm:
+Produces conceptually:
 
 ~~~text
 WebSocket frame decoder
@@ -534,11 +534,11 @@ WebSocketFrameAggregator
 WebSocketSessionHandler
 ~~~
 
-Nếu thêm aggregator **sau** session handler, session handler vẫn thấy `ContinuationWebSocketFrame` từng mảnh; aggregator không còn tác dụng với business logic phía trước nó.
+If you add the aggregator **after** the session handler, the session handler still sees individual `ContinuationWebSocketFrame` chunks; the aggregator does no good for business logic ahead of it.
 
-### Vì sao phải kiểm tra context trước khi remove?
+### Why Check Context Before Removing?
 
-`pipeline.remove("httpOnly")` ném exception nếu handler name không tồn tại. Một handshake event có thể được xử lý hai lần do các API event khác nhau, hoặc code thay đổi pipeline trong một nhánh khác. Mẫu:
+`pipeline.remove("httpOnly")` throws an exception if the handler name does not exist. A handshake event might be processed twice due to different event APIs, or code might modify the pipeline in another branch. The pattern:
 
 ~~~java
 if (pipeline.context("httpOnly") != null) {
@@ -546,15 +546,15 @@ if (pipeline.context("httpOnly") != null) {
 }
 ~~~
 
-giảm rủi ro remove hai lần. Tuy nhiên chỉ check-then-remove là đủ khi mọi mutation trên cùng Channel EventLoop. Nếu nhiều thread ngoài EventLoop cùng thay pipeline, ứng dụng cần quy định một chủ sở hữu mutation và schedule qua `ctx.executor().execute(...)`.
+reduces the risk of removing twice. However, check-then-remove is only sufficient when all mutations run on the same Channel EventLoop. If multiple non-EventLoop threads mutate the pipeline, the application must designate a single mutation owner and schedule via `ctx.executor().execute(...)`.
 
-### Vì sao dùng AttributeKey cho upgraded state?
+### Why Use AttributeKey for Upgraded State?
 
-`AttributeKey<Boolean>` gắn trạng thái vào `Channel`, hữu ích nếu nhiều handler cần kiểm tra session đã nâng cấp hay chưa. Nó không phải authentication state. Một kết nối `UPGRADED=true` không có nghĩa đã xác minh user.
+`AttributeKey<Boolean>` attaches state to the `Channel`, which is useful if multiple handlers need to check whether the session has upgraded. It is not authentication state. A connection with `UPGRADED=true` does not mean the user has been verified.
 
-Trong code này handler cũng không có `@Sharable`. Nếu dùng chung một instance chứa mutable session state cho nhiều Channel, dễ xảy ra race và rò dữ liệu. Tạo handler riêng cho mỗi connection hoặc chỉ share handler hoàn toàn stateless.
+In this code, the handler is also not annotated `@Sharable`. Sharing one instance with mutable session state across multiple Channels invites races and data leaks. Create a fresh handler per connection or share only completely stateless handlers.
 
-## 9. Dựng ServerBootstrap và pipeline HTTP ban đầu
+## 9. Building ServerBootstrap and the Initial HTTP Pipeline
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -592,15 +592,15 @@ public final class WebSocketUpgradeServer {
 
                             ChannelPipeline p = ch.pipeline();
 
-                            // Demo dùng ws:// trên loopback.
-                            // Với wss://, đặt SslHandler TRƯỚC codec HTTP.
+                            // Demo uses ws:// on loopback.
+                            // For wss://, place SslHandler BEFORE HTTP codec.
                             p.addLast("httpCodec", new HttpServerCodec(
                                     4096, 8192, 8192));
 
                             p.addLast("httpAggregate",
                                     new HttpObjectAggregator(8192));
 
-                            // Custom HTTP-only handler của ứng dụng:
+                            // Custom application HTTP-only handler:
                             p.addLast("httpOnly",
                                     new HttpOnlyObserver());
 
@@ -614,7 +614,7 @@ public final class WebSocketUpgradeServer {
                         }
                     })
                     .bind("127.0.0.1", 8080)
-                    .sync() // Chỉ đợi ở startup thread.
+                    .sync() // Wait only on the startup thread.
                     .channel();
 
             System.out.println("WebSocket demo: ws://127.0.0.1:8080/ws");
@@ -627,35 +627,35 @@ public final class WebSocketUpgradeServer {
 }
 ~~~
 
-Với cấu hình trên:
+With the configuration above:
 
-1. `HttpServerCodec` parse HTTP request headers và encode response.
-2. `HttpObjectAggregator` gom request GET thành `FullHttpRequest` có giới hạn.
-3. `HttpOnlyObserver` xem metadata HTTP và forward.
-4. `WebSocketServerProtocolHandler` nhận handshake request đúng path, gửi HTTP 101 và quản lý codec upgrade.
-5. `WebSocketSessionHandler` được báo handshake complete, gỡ observer và thêm aggregator trước khi nhận WebSocket business frames.
+1. `HttpServerCodec` parses HTTP request headers and encodes responses.
+2. `HttpObjectAggregator` assembles the GET request into a bounded `FullHttpRequest`.
+3. `HttpOnlyObserver` inspects HTTP metadata and forwards it.
+4. `WebSocketServerProtocolHandler` receives the handshake request matching the path, sends HTTP 101, and manages the codec upgrade.
+5. `WebSocketSessionHandler` is notified of handshake completion, removes the observer, and adds the aggregator before receiving WebSocket business frames.
 
-`HttpObjectAggregator(8192)` không thay giới hạn HTTP header size; codec có giới hạn riêng. Đây là demo chỉ dành cho loopback, không có authentication và chưa có global session quota. Không đưa thẳng cấu hình này ra Internet công khai mà không bổ sung policy bảo mật, TLS và giới hạn tài nguyên.
+`HttpObjectAggregator(8192)` does not replace the HTTP header size limit; the codec has its own limits. This is a loopback-only demo without authentication or global session quotas. Do not expose this configuration directly to the public Internet without adding security policies, TLS, and resource limits.
 
-### Kiểm tra pipeline đang chạy
+### Inspecting the Running Pipeline
 
-Để debug, có thể quan sát `pipeline.names()` trong các thời điểm:
+For debugging, you can inspect `pipeline.names()` at various stages:
 
 ~~~java
-// Chỉ in tên handler để debug trong môi trường test.
-// Production nên dùng logger có kiểm soát.
+// Print handler names only for debugging in test environments.
+// Production should use a controlled logger.
 System.out.println(ctx.pipeline().names());
 ~~~
 
-Lấy snapshot **trước handshake**, **trong HandshakeComplete** và **sau upgrade** để thấy những codec mà Netty thực sự đã thay đổi. Các tên handler được Netty tự sinh có thể khác theo version; đừng dùng số thứ tự trong `names()` làm contract ổn định cho business logic.
+Take snapshots **before handshake**, **inside HandshakeComplete**, and **after upgrade** to see which codecs Netty actually swapped. Handler names generated automatically by Netty may differ across versions; do not rely on index positions in `names()` as a stable contract for business logic.
 
-**Không suy luận rằng HttpServerCodec luôn bị gỡ toàn bộ bằng một lệnh remove duy nhất.** Tùy loại codec ban đầu và Netty version, handshaker có thể remove/replace `HttpRequestDecoder`, `HttpResponseEncoder`, `HttpServerCodec` hay các handler liên quan bằng cơ chế nội bộ. Đặt trách nhiệm tại đúng API.
+**Do not assume `HttpServerCodec` is always removed entirely via a single remove call.** Depending on the initial codec type and Netty version, the handshaker may remove/replace `HttpRequestDecoder`, `HttpResponseEncoder`, `HttpServerCodec`, or related handlers internally. Place responsibility at the right API.
 
-## 10. Thêm HTTP guard trước handshake mà không làm vỡ ownership
+## 10. Adding an HTTP Guard Before Handshake Without Breaking Ownership
 
-Một business service thường muốn xác minh `Origin`, cookie/token, authorization và quota **trước** HTTP 101. Guard chạy **trước** `WebSocketServerProtocolHandler`, do đó còn thấy `FullHttpRequest`.
+A business service usually wants to verify `Origin`, cookies/tokens, authorization, and quotas **before** HTTP 101. The guard runs **before** `WebSocketServerProtocolHandler`, so it still sees `FullHttpRequest`.
 
-Ví dụ đơn giản kiểm tra path, method và một Origin allowlist cố định. **Origin không phải authentication** và non-browser client có thể tự đặt Origin; code sau là lớp bảo vệ CSWSH bổ sung, không phải cơ chế xác minh user.
+The simple example checks path, method, and a fixed Origin allowlist. **Origin is not authentication** and non-browser clients can set any Origin; the code below is an additional CSWSH defense layer, not a user verification mechanism.
 
 ~~~java
 import io.netty.channel.ChannelFutureListener;
@@ -691,7 +691,7 @@ public final class HttpHandshakeGuard
         if (!expectedEndpoint
                 || !allowedOrigin.equals(origin)) {
 
-            // Request chưa được chuyển ownership cho downstream.
+            // Request ownership has not been passed downstream.
             ReferenceCountUtil.release(msg);
 
             FullHttpResponse response =
@@ -705,34 +705,34 @@ public final class HttpHandshakeGuard
             return;
         }
 
-        // Tại đây còn cần authentication/authorization thật:
+        // Real authentication/authorization is also needed here:
         // verify token/cookie session, principal, tenant,
-        // anti-CSRF/CSWSH, quota và handshake rate limit.
+        // anti-CSRF/CSWSH, quotas, and handshake rate limits.
         //
-        // Chỉ khi policy cho phép mới chuyển ownership.
+        // Only transfer ownership when policy permits.
         ctx.fireChannelRead(msg);
     }
 }
 ~~~
 
-Thay `HttpOnlyObserver` trong bootstrap bằng `HttpHandshakeGuard` nếu cần chính sách trước handshake:
+Replace `HttpOnlyObserver` in the bootstrap with `HttpHandshakeGuard` if a pre-handshake policy is needed:
 
 ~~~java
 p.addLast("httpOnly",
         new HttpHandshakeGuard("http://localhost:3000"));
 ~~~
 
-**Không dùng Origin làm user identity.** Browser tự quản lý Origin, nhưng script/custom TCP client có thể tạo header tùy ý. Với auth dựa vào cookie, cần chống Cross-Site WebSocket Hijacking (CSWSH); với bearer token, cần validate token đúng và không đưa token vào URI/log. Chính sách auth có thể cần xử lý bất đồng bộ, nhưng không block EventLoop bằng database hay HTTP client đồng bộ. Nếu auth chưa hoàn tất, đừng chuyển request cho WebSocket handshaker rồi cấp `101` trước.
+**Do not use Origin as user identity.** Browsers enforce Origin themselves, but scripts/custom TCP clients can forge any header. With cookie-based auth, protect against Cross-Site WebSocket Hijacking (CSWSH); with bearer tokens, validate tokens properly and do not put tokens in URIs/logs. Auth checks may need to run asynchronously, but never block the EventLoop with synchronous database or HTTP calls. If auth has not completed, do not forward the request to the WebSocket handshaker and issue `101` prematurely.
 
-### Khi nào cần giữ HTTP router?
+### When Must an HTTP Router Be Kept?
 
-Nếu cùng một port phục vụ cả HTTP REST và WebSocket, handler routing ở trước `WebSocketServerProtocolHandler` có thể xử lý các request HTTP không nhắm tới `/ws`. Sau khi một **Channel cụ thể** đã upgrade, chỉ gỡ HTTP-only handlers của Channel đó; các Channel khác trên cùng listener vẫn phục vụ HTTP bình thường.
+If the same port serves both HTTP REST and WebSocket, a routing handler before `WebSocketServerProtocolHandler` can handle HTTP requests not targeting `/ws`. Once a **specific Channel** has upgraded, remove HTTP-only handlers only on that Channel; other Channels on the same listener continue serving HTTP normally.
 
-Không remove handler trên **server listening Channel** để đổi tất cả client, cũng không dùng một pipeline global dùng chung cho mọi child Channel. Mỗi accepted connection có pipeline riêng.
+Do not remove handlers on the **server listening Channel** to affect all clients, and do not share a single global pipeline across child Channels. Each accepted connection has its own pipeline.
 
-## 11. Xử lý fragmentation: frame khác message
+## 11. Handling Fragmentation: Frames Differ from Messages
 
-WebSocket có thể chia **một message** thành nhiều frames:
+WebSocket can split **one message** into multiple frames:
 
 ~~~text
 Text message: "Xin chào WebSocket"
@@ -750,9 +750,9 @@ Frame #3:
   payload = " WebSocket"
 ~~~
 
-Nếu app chỉ xử lý `TextWebSocketFrame` mà không có aggregator hoặc state machine ghép continuation, nó có thể chỉ nhận một đoạn nội dung. Ngoài ra, một frame có thể chứa bytes chưa tạo thành một UTF-8 string hợp lệ nếu ký tự nhiều byte bị tách giữa fragments.
+If the app only handles `TextWebSocketFrame` without an aggregator or continuation-assembling state machine, it may receive only a partial fragment. Moreover, a single frame may contain bytes that do not form a valid UTF-8 string if a multi-byte character is split across fragments.
 
-`WebSocketFrameAggregator` có thể gộp data fragments thành một message ở phía ứng dụng:
+`WebSocketFrameAggregator` can combine data fragments into a single message on the application side:
 
 ~~~java
 pipeline.addLast(
@@ -760,27 +760,27 @@ pipeline.addLast(
         new WebSocketFrameAggregator(64 * 1024));
 ~~~
 
-Nhưng phải đặt nó **sau WebSocket frame decoder** và **trước business handler**. Ví dụ bài này thêm vào khi `HandshakeComplete` để làm rõ thời điểm ứng dụng chuyển sang mô hình frame.
+However, it must be placed **after the WebSocket frame decoder** and **before the business handler**. This lesson's example adds it on `HandshakeComplete` to highlight when the application switches to the frame model.
 
-### Max frame size khác max message size
+### Max Frame Size Differs from Max Message Size
 
-| Giới hạn | Thành phần | Ví dụ |
+| Limit | Component | Example |
 |---|---|---|
 | Max single frame payload | WebSocket frame decoder/protocol handler | 16 KiB |
-| Max aggregated fragmented message | WebSocketFrameAggregator | 64 KiB |
-| Max accepted business payload | WebSocketSessionHandler | 8 KiB |
-| Max pending outbound bytes | App quota + Channel watermarks | Theo SLA/heap budget |
-| Max active sessions | Admission/quota service | Theo tài nguyên server |
+| Max aggregated fragmented message | `WebSocketFrameAggregator` | 64 KiB |
+| Max accepted business payload | `WebSocketSessionHandler` | 8 KiB |
+| Max pending outbound bytes | App quota + Channel watermarks | Per SLA/heap budget |
+| Max active sessions | Admission/quota service | Per server resources |
 
-Chỉ đặt `maxFramePayloadLength=16*1024` không bảo vệ ứng dụng khỏi một message 100 MiB được gửi dưới dạng hàng nghìn fragment nhỏ, nếu tầng trên vẫn tích lũy mà không có giới hạn.
+Setting `maxFramePayloadLength=16*1024` alone does not protect the application from a 100 MiB message sent as thousands of small fragments if the upper layer still accumulates without a limit.
 
-### Control frames có thể xen giữa fragments
+### Control Frames Can Interleave Between Fragments
 
-Ping, Pong và Close là control frames; chúng có quy tắc FIN/payload riêng, và control frame có thể xuất hiện giữa các data fragments. Không thiết kế logic “mọi frame sau TEXT đều là CONTINUATION” bằng cách bỏ qua control frames. Dùng decoder/aggregator của Netty và không tạo codec text tùy tiện trên raw TCP bytes.
+Ping, Pong, and Close are control frames; they have their own FIN/payload rules, and control frames can appear between data fragments. Do not design logic assuming "every frame after TEXT is a CONTINUATION" by ignoring control frames. Use Netty's decoder/aggregator and do not build ad-hoc text codecs on raw TCP bytes.
 
-## 12. ByteBuf ownership khi pipeline đã chuyển sang WebSocket
+## 12. ByteBuf Ownership Once the Pipeline Switches to WebSocket
 
-Inbound `TextWebSocketFrame` và `BinaryWebSocketFrame` mang nội dung reference-counted. Nếu dùng:
+Inbound `TextWebSocketFrame` and `BinaryWebSocketFrame` carry reference-counted content. If using:
 
 ~~~java
 final class WsBusinessHandler
@@ -793,9 +793,9 @@ final class WsBusinessHandler
 }
 ~~~
 
-thì mặc định handler auto-release `WebSocketFrame` inbound sau `channelRead0()`. Điều đó ảnh hưởng cách echo hoặc chuyển payload sang worker.
+then by default the handler auto-releases the inbound `WebSocketFrame` after `channelRead0()`. That affects how you echo or offload payloads to a worker.
 
-### Echo text: tạo outbound frame mới
+### Text Echo: Create a New Outbound Frame
 
 ~~~java
 if (frame instanceof TextWebSocketFrame text) {
@@ -804,9 +804,9 @@ if (frame instanceof TextWebSocketFrame text) {
 }
 ~~~
 
-`text.text()` tạo String; outbound frame mới sở hữu buffer mới. Không retain inbound để làm gì nếu chỉ cần giá trị String. Nhưng phải giới hạn kích thước trước khi copy/format, tránh tạo chuỗi lớn vô hạn.
+`text.text()` creates a String; the new outbound frame owns a new buffer. There is no reason to retain the inbound frame if you only need the String value. However, bound the size before copying/formatting to avoid creating unboundedly large strings.
 
-### Echo binary: retainedDuplicate
+### Binary Echo: retainedDuplicate
 
 ~~~java
 if (frame instanceof BinaryWebSocketFrame binary) {
@@ -815,19 +815,19 @@ if (frame instanceof BinaryWebSocketFrame binary) {
 }
 ~~~
 
-`retainedDuplicate()` tăng tham chiếu để outbound data còn sống sau khi inbound wrapper được auto-release. Không tự `release()` outbound view ngay sau `writeAndFlush(...)`: ownership đã chuyển cho Netty.
+`retainedDuplicate()` increments the reference count so the outbound data stays alive after the inbound wrapper is auto-released. Do not manually `release()` the outbound view right after `writeAndFlush(...)`: ownership has transferred to Netty.
 
-### Chuyển BinaryWebSocketFrame sang worker
+### Passing BinaryWebSocketFrame to a Worker
 
-Không làm:
+Do not do:
 
 ~~~java
-// Sai: giữ reference tới buffer sẽ bị auto-release.
+// Wrong: holding a reference to a buffer that will be auto-released.
 ByteBuf data = binary.content();
 executor.execute(() -> process(data));
 ~~~
 
-Hãy copy DTO nhỏ hoặc retain với cleanup ở mọi nhánh:
+Instead, copy a small DTO or retain with cleanup on every path:
 
 ~~~java
 ByteBuf data = binary.content();
@@ -838,29 +838,29 @@ executor.execute(() -> {
     try {
         processCopiedBytes(copied);
     } finally {
-        // Dọn tài nguyên riêng của worker nếu có.
+        // Clean up worker-specific resources if any.
     }
 });
 ~~~
 
-Với payload lớn, copy cần bounded queue/memory quota. Nếu executor reject, không giữ retained ByteBuf hoặc byte array không giới hạn. Nếu dùng retained buffer, release trong finally của owner và phải xử lý cả exception, timeout, cancellation.
+For large payloads, copying needs bounded queues/memory quotas. If the executor rejects the task, do not retain `ByteBuf` or byte arrays without limits. If using a retained buffer, release it in the owner's `finally` block and handle exceptions, timeouts, and cancellations.
 
-## 13. Ping, Pong và Close sau handshake
+## 13. Ping, Pong, and Close After Handshake
 
-Sau khi upgrade, các WebSocket control frames có lifecycle riêng:
+After upgrade, WebSocket control frames have their own lifecycle:
 
-| Frame | Mục đích | Ghi chú |
+| Frame | Purpose | Notes |
 |---|---|---|
-| `PingWebSocketFrame` | Kiểm tra peer còn responsive | Peer thường phản hồi bằng Pong |
-| `PongWebSocketFrame` | Phản hồi Ping | Có thể được protocol handler tiêu thụ trước business handler |
-| `CloseWebSocketFrame` | Khởi tạo/đáp ứng close handshake | Không chỉ là `ctx.close()` tùy tiện |
-| `TextWebSocketFrame` | Text data | Cần UTF-8 hợp lệ, giới hạn payload/message |
-| `BinaryWebSocketFrame` | Binary data | App phải có framing/schema riêng |
-| `ContinuationWebSocketFrame` | Các đoạn tiếp của message | Ghép qua aggregator hoặc state machine |
+| `PingWebSocketFrame` | Check peer responsiveness | Peer usually replies with Pong |
+| `PongWebSocketFrame` | Ping reply | May be consumed by protocol handler before business handler |
+| `CloseWebSocketFrame` | Initiate/respond to close handshake | Not just an arbitrary `ctx.close()` |
+| `TextWebSocketFrame` | Text data | Needs valid UTF-8, payload/message limits |
+| `BinaryWebSocketFrame` | Binary data | App needs its own framing/schema |
+| `ContinuationWebSocketFrame` | Subsequent message fragments | Assembled via aggregator or state machine |
 
-`WebSocketServerProtocolHandler` thường xử lý một số control frame trước app handler. Do đó app **không nên mặc định nhận mọi Ping/Close**. Nếu tự xử lý Ping/Pong/Close, phải biết cấu hình Netty đang drop/forward frames thế nào để tránh trả Pong hai lần hoặc echo Close sai.
+`WebSocketServerProtocolHandler` usually handles certain control frames before the app handler. Thus the app **should not assume it receives every Ping/Close**. If handling Ping/Pong/Close manually, understand how Netty is configured to drop/forward frames to avoid replying Pong twice or echoing Close improperly.
 
-### Close frame và TCP close
+### Close Frame and TCP Close
 
 ~~~text
 Endpoint A                               Endpoint B
@@ -871,60 +871,60 @@ Endpoint A                               Endpoint B
     |------------ TCP close ---------------->|
 ~~~
 
-Trong ứng dụng, có thể dùng `new CloseWebSocketFrame(1000, "normal")` rồi đóng sau khi write hoàn tất, hoặc dùng protocol handler để xử lý close handshake theo cấu hình. Các status codes như 1000 (normal closure), 1008 (policy violation), 1009 (message too big) có ý nghĩa cụ thể; không gửi mã lỗi không hợp lệ hay tiết lộ thông tin xác thực trong reason.
+In the application, you can send `new CloseWebSocketFrame(1000, "normal")` and close once the write finishes, or let the protocol handler manage the close handshake per configuration. Status codes like 1000 (normal closure), 1008 (policy violation), and 1009 (message too big) have specific meanings; do not send invalid codes or leak auth details in the reason.
 
-**`ctx.close()` không tự bảo đảm một WebSocket Close frame hợp lệ đã được gửi.** Nếu đóng ngay socket vì error bảo mật hoặc I/O fatal, peer có thể thấy abnormal closure. Với shutdown bình thường nên làm close handshake có timeout và cleanup.
+**`ctx.close()` does not guarantee a valid WebSocket Close frame was sent.** When closing the socket immediately due to a security error or fatal I/O failure, the peer may see an abnormal closure. For normal shutdown, perform a close handshake with a timeout and cleanup.
 
-### Heartbeat và idle
+### Heartbeat and Idle
 
-Một WebSocket Channel có thể sống lâu. Nếu cần phát hiện peer chết, có thể dùng `IdleStateHandler` và lịch Ping/Pong trên EventLoop với timeout. Phải hủy scheduled tasks khi `channelInactive`, tránh giữ Channel/callback references sau disconnect. TCP `SO_KEEPALIVE` thường không thay thế application heartbeat với SLA tính bằng giây hoặc phút.
+A WebSocket Channel can live for a long time. To detect a dead peer, you can use `IdleStateHandler` and schedule Ping/Pong on the EventLoop with a timeout. Cancel scheduled tasks on `channelInactive` and avoid keeping Channel/callback references after disconnect. TCP `SO_KEEPALIVE` typically cannot replace an application heartbeat with SLAs in seconds or minutes.
 
-## 14. Nâng cấp không thay authentication/authorization
+## 14. Upgrade Does Not Replace Authentication/Authorization
 
-Handshake `101` chỉ chứng minh WebSocket protocol được thương lượng thành công, **không phải bằng chứng user được xác thực**.
+A `101` handshake only proves the WebSocket protocol was negotiated successfully, **not that the user is authenticated**.
 
-Các yêu cầu tối thiểu cho dịch vụ thực:
+Minimum requirements for a real service:
 
-1. HTTPS/WSS nếu dữ liệu nhạy cảm.
-2. Origin allowlist phù hợp để giảm CSWSH ở browser.
-3. Xác thực người dùng/thiết bị trước `101` hoặc theo state machine ngay sau handshake, nhưng không nhận business command trước auth.
-4. Authorization trên từng hành động/subscription chứ không chỉ lần đăng nhập.
-5. Session ID/principal lấy từ auth verifier, không từ text frame tùy ý.
-6. Giới hạn active Channel/session, message rate, bytes/in-flight và outbound queue.
-7. Giới hạn frame/message size và UTF-8 validation.
-8. Xử lý subprotocol/extensions được thương lượng, không tin client tự tuyên bố.
-9. Dọn subscription, pending writes, executor tasks và session leases khi disconnect.
-10. Rate limit handshake thất bại và handshake timeout.
+1. HTTPS/WSS when data is sensitive.
+2. Appropriate Origin allowlist to mitigate browser CSWSH.
+3. Authenticate the user/device before `101`, or via a state machine immediately after handshake—never accepting business commands prior to auth.
+4. Authorization on every action/subscription, not only at login time.
+5. Obtain session ID/principal from the auth verifier, never from arbitrary text frames.
+6. Bound active Channels/sessions, message rate, in-flight bytes, and outbound queues.
+7. Enforce frame/message size limits and UTF-8 validation.
+8. Enforce negotiated subprotocols/extensions; never trust client claims blindly.
+9. Clean up subscriptions, pending writes, executor tasks, and session leases on disconnect.
+10. Rate-limit failed handshakes and enforce handshake timeouts.
 
 ### Cross-Site WebSocket Hijacking (CSWSH)
 
-Browser có thể mở WebSocket từ origin khác và có thể gửi cookie theo chính sách trình duyệt/site. Nếu service dùng cookie authentication nhưng không xác minh Origin/CSRF policy, một trang ác ý có thể cố mở connection và gửi lệnh với quyền người dùng.
+A browser can open a WebSocket from another origin and attach cookies per browser/site policy. If the service uses cookie authentication without checking Origin/CSRF policy, a malicious page may open a connection and send commands with the user's privileges.
 
-**Kiểm tra Origin là defense-in-depth, không thay user authentication.** Non-browser clients có thể giả Origin. Nên có chính sách auth, session cookies an toàn và authorization per message.
+**Origin checking is defense-in-depth, not a replacement for user authentication.** Non-browser clients can spoof Origin. Use proper auth, secure session cookies, and per-message authorization.
 
-### Client masking và protocol validation
+### Client Masking and Protocol Validation
 
-WebSocket client → server frames theo chuẩn phải có mask; server → client frames không dùng mask. Không tắt validation/mask mismatch checks để “cho chạy” một client sai protocol trên Internet. Decoder Netty có trách nhiệm kiểm tra frame flags/opcodes/masking; app phải dùng codec được cấu hình đúng và bổ sung limits.
+Client → server WebSocket frames must be masked per standard; server → client frames are unmasked. Do not disable validation/mask mismatch checks just to "make it work" with a non-compliant client on the Internet. Netty's decoder validates frame flags/opcodes/masking; the app must use properly configured codecs and add limits.
 
-## 15. Compression và subprotocol làm pipeline phức tạp hơn
+## 15. Compression and Subprotocols Make the Pipeline More Complex
 
-### WebSocket compression
+### WebSocket Compression
 
-WebSocket có extension như `permessage-deflate`. Netty có handler hỗ trợ negotiation/compression tùy version và cấu hình, ví dụ `WebSocketServerCompressionHandler`. Nhưng không nên gắn compression bằng cách tự compress/decompress ở một handler không biết negotiated extension.
+WebSocket has extensions like `permessage-deflate`. Netty provides handlers supporting negotiation/compression depending on version and configuration, such as `WebSocketServerCompressionHandler`. Do not wire compression by manually compressing/decompressing in a handler unaware of negotiated extensions.
 
-Nếu bật compression:
+If compression is enabled:
 
-- Chỉ xử lý extension đã được handshake negotiation chấp nhận.
-- Đặt giới hạn **decompressed** message bytes, không chỉ compressed frame size.
-- Giới hạn CPU và memory, kiểm tra expansion ratio.
-- Cân nhắc context takeover và dữ liệu nhạy cảm.
-- Tránh thông báo extension mà pipeline chưa hỗ trợ.
+- Only process extensions accepted during handshake negotiation.
+- Cap **decompressed** message bytes, not just compressed frame size.
+- Bound CPU and memory, checking expansion ratios.
+- Account for context takeover and sensitive data.
+- Avoid advertising an extension the pipeline does not actually support.
 
-Compression bomb có thể làm payload nhỏ trên wire giải nén thành lượng dữ liệu rất lớn. `WebSocketFrameAggregator` giới hạn dữ liệu nó thấy, nhưng thứ tự compression/decompression handlers quyết định giới hạn đang tính trên **compressed** hay **decompressed** representation. Cần kiểm tra pipeline và test với dữ liệu nén thực.
+A compression bomb can inflate a tiny wire payload into a massive volume of data. `WebSocketFrameAggregator` bounds the data it sees, but the ordering of compression/decompression handlers determines whether the limit applies to the **compressed** or **decompressed** representation. Inspect the pipeline and test with real compressed data.
 
 ### Subprotocol
 
-`Sec-WebSocket-Protocol` cho phép client đề xuất subprotocol như `chat.v1` hoặc `json-rpc.v2`; server chọn một giá trị nó hỗ trợ. Sau handshake, ứng dụng có thể chọn **một business handler** theo subprotocol đã chọn.
+`Sec-WebSocket-Protocol` lets the client propose subprotocols like `chat.v1` or `json-rpc.v2`; the server picks one it supports. After the handshake, the application can choose **a business handler** based on the selected subprotocol.
 
 ~~~text
 Client offers:
@@ -939,11 +939,11 @@ After HandshakeComplete:
   -> do not interpret frames using chat.v1 schema.
 ~~~
 
-Dùng `WebSocketServerProtocolHandler.HandshakeComplete.selectedSubprotocol()` khi API cung cấp, không đọc lại giá trị tự khai báo từ một text frame. Không thay framing WebSocket core chỉ vì đổi subprotocol; thay đổi ở đây là business message decoder/handler.
+Use `WebSocketServerProtocolHandler.HandshakeComplete.selectedSubprotocol()` when the API provides it; do not re-read a self-declared value from a text frame. Do not change core WebSocket framing just for a subprotocol change; what changes is the business message decoder/handler.
 
-### Khi nào replace business handler?
+### When to Replace the Business Handler?
 
-Ví dụ một protocol mới muốn chuyển từ handler JSON đơn giản sang binary protocol:
+For example, a new protocol needs to switch from a simple JSON handler to a binary protocol:
 
 ~~~java
 ChannelPipeline pipeline = ctx.pipeline();
@@ -957,11 +957,11 @@ if ("binary.v2".equals(selectedSubprotocol)) {
 }
 ~~~
 
-Đây là mẫu **minh họa API mutation**, không phải ví dụ runnable độc lập: `selectedSubprotocol` và `BinaryBusinessHandler` thuộc ứng dụng. Thao tác replace phải chạy trên EventLoop, sau khi handshake quyết định subprotocol và trước khi xử lý dữ liệu theo schema mới.
+This pattern **illustrates the mutation API**, not a standalone runnable example: `selectedSubprotocol` and `BinaryBusinessHandler` belong to the application. The `replace` operation must run on the EventLoop after the handshake determines the subprotocol and before processing data under the new schema.
 
-## 16. Async task đang chạy khi pipeline đổi thì sao?
+## 16. What If an Async Task Is Running When the Pipeline Switches?
 
-Một HTTP-only handler có thể đã gửi request đến worker trước lúc một connection cố nâng cấp. Nếu worker hoàn tất **sau** handshake và cố gọi `ctx.writeAndFlush(HttpResponse)`, outbound pipeline lúc này có thể chỉ có WebSocket encoder. Kết quả có thể là encoder không nhận message type, write failure, hoặc tạo response sai protocol.
+An HTTP-only handler might have dispatched a request to a worker before a connection attempts to upgrade. If the worker completes **after** the handshake and tries calling `ctx.writeAndFlush(HttpResponse)`, the outbound pipeline may now contain only the WebSocket encoder. The result can be an unrecognized message type at the encoder, a write failure, or malformed protocol output.
 
 ~~~text
 Time T0: HTTP handler submits async work
@@ -971,17 +971,17 @@ Time T3: Old async HTTP callback completes
          -> attempts to write HttpResponse (WRONG)
 ~~~
 
-### Quy tắc xử lý
+### Handling Rules
 
-- Không chấp nhận Upgrade nếu cùng Channel còn HTTP request/response chưa giải quyết theo state machine mà bạn không thể điều phối.
-- Trước khi chuyển state, flush/complete hoặc hủy các HTTP tasks theo contract.
-- Gắn generation/state vào callbacks và kiểm tra trước khi write.
-- Chuyển kết quả về đúng EventLoop bằng `ctx.executor().execute(...)` nếu callback hoàn tất trên worker thread.
-- Không giữ `ByteBuf`/`FullHttpRequest` đã auto-release để worker dùng sau.
-- Khi Channel inactive, hủy task/timeout và giải phóng lease.
-- Nếu pipeline đã đổi, không cố “write anyway”; chỉ gửi WebSocket frame nếu contract cho phép và payload đã được chuyển đổi hợp lệ.
+- Do not accept Upgrade while the same Channel still has unresolved HTTP requests/responses under a state machine you cannot coordinate.
+- Before transitioning state, flush/complete or cancel HTTP tasks per contract.
+- Attach a generation/state tag to callbacks and check it before writing.
+- Dispatch results back to the right EventLoop via `ctx.executor().execute(...)` if callbacks complete on worker threads.
+- Do not hold auto-released `ByteBuf`/`FullHttpRequest` objects for later worker use.
+- On `channelInactive`, cancel tasks/timeouts and release leases.
+- If the pipeline has switched, do not try to "write anyway"; only send WebSocket frames if the contract allows and the payload has been validly converted.
 
-### Phân biệt protocol state và business state
+### Distinguishing Protocol State and Business State
 
 ~~~text
 Connection protocol state:
@@ -990,17 +990,17 @@ Connection protocol state:
 WebSocket app state:
   CONNECTED -> AUTHENTICATED -> SUBSCRIBED -> CLOSING
 
-Hai state machine không đồng nhất.
-HTTP 101 không có nghĩa user đã AUTHENTICATED.
+The two state machines are not identical.
+HTTP 101 does not mean the user is AUTHENTICATED.
 ~~~
 
-Với handshake tự quản lý, trạng thái `UPGRADING` cần ràng buộc với future của `101` và codec switch thành công. Với `WebSocketServerProtocolHandler`, hãy dựa vào success event, không dựa vào việc HTTP request đã được parse.
+With a manually managed handshake, tie the `UPGRADING` state to the `101` future and successful codec switch. With `WebSocketServerProtocolHandler`, rely on the success event, not on whether an HTTP request was parsed.
 
-## 17. Backpressure sau khi đổi pipeline
+## 17. Backpressure After Switching the Pipeline
 
-WebSocket là kết nối full-duplex sống dài. Một client đọc chậm có thể khiến server xếp hàng rất nhiều outbound frames. `Channel.isWritable()` và `WriteBufferWaterMark` giúp nhận biết backpressure Netty, nhưng không ngăn ứng dụng đã tạo sẵn hàng triệu `TextWebSocketFrame` trong queue riêng.
+WebSocket is a long-lived full-duplex connection. A slow-reading client can cause the server to queue vast amounts of outbound frames. `Channel.isWritable()` and `WriteBufferWaterMark` help surface Netty backpressure, yet do not prevent the application from creating millions of `TextWebSocketFrame` objects in its own queue.
 
-Một thiết kế producer tốt:
+A sound producer design:
 
 ~~~text
 Business event
@@ -1022,19 +1022,19 @@ Check Channel active && upgraded && writable
            schedule next batch
 ~~~
 
-### Tại sao cần giới hạn cả count và byte?
+### Why Limit Both Count and Bytes?
 
-1. Một queue 1.000 messages có thể chứa 1.000 payload × 1 MiB.
-2. Một queue 4 MiB có thể chứa hàng trăm nghìn messages cực nhỏ gây overhead.
-3. Có thể có cả `ByteBuf` từ Netty và application DTO/String trên heap.
-4. Fan-out tới nhiều WebSocket clients phải dùng retain/copy ownership phù hợp cho từng outbound recipient.
-5. Khi disconnect, pending queue cần được cancel/release ngay, không đợi GC hoặc TCP timeout.
+1. A 1,000-message queue could hold 1,000 payloads × 1 MiB.
+2. A 4 MiB queue could hold hundreds of thousands of tiny messages causing high overhead.
+3. Both Netty `ByteBuf`s and heap application DTOs/Strings may be present.
+4. Fan-out to many WebSocket clients must use proper retain/copy ownership per outbound recipient.
+5. On disconnect, pending queues must be cancelled/released immediately rather than waiting for GC or TCP timeout.
 
-Không block EventLoop bằng `Thread.sleep`, JDBC, `Future.get` hoặc `CompletableFuture.join()` để chờ Channel writable. Nếu backend tạo message nhanh hơn network có thể gửi, cần throttle, batching, coalescing, drop theo policy hoặc đóng slow client.
+Do not block the EventLoop with `Thread.sleep`, JDBC, `Future.get`, or `CompletableFuture.join()` waiting for a Channel to become writable. If the backend produces messages faster than the network can send, throttle, batch, coalesce, drop per policy, or close slow clients.
 
 ### ChannelWritabilityChanged
 
-Một handler có thể nhận `channelWritabilityChanged` và gọi producer khi Channel writable trở lại:
+A handler can receive `channelWritabilityChanged` and trigger the producer when the Channel becomes writable again:
 
 ~~~java
 @Override
@@ -1042,23 +1042,23 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx)
         throws Exception {
 
     if (ctx.channel().isWritable()) {
-        // Drain một batch giới hạn từ bounded outbound queue.
-        // Không loop vô hạn hoặc block EventLoop.
+        // Drain a bounded batch from the bounded outbound queue.
+        // Do not loop infinitely or block the EventLoop.
     }
 
     ctx.fireChannelWritabilityChanged();
 }
 ~~~
 
-Đây là API event, không thay rate limiting và không bảo đảm remote đã đọc message. `writeAndFlush` thành công cũng không phải ACK nghiệp vụ.
+This is an event API; it does not replace rate limiting and does not guarantee the remote side read the message. A successful `writeAndFlush` is not a business ACK either.
 
-## 18. Kiểm thử chuyển pipeline bằng EmbeddedChannel
+## 18. Testing Pipeline Transitions with EmbeddedChannel
 
-`EmbeddedChannel` giúp kiểm tra **application pipeline mutation** mà không cần socket thật. Ta có thể mô phỏng handshake-success event, xác nhận HTTP-only handler bị gỡ, aggregator được thêm **trước** session handler, và inbound/outbound WebSocket frames được release đúng.
+`EmbeddedChannel` lets us test **application pipeline mutation** without a real socket. We can simulate the handshake-success event, verify that the HTTP-only handler is removed, confirm the aggregator is inserted **before** the session handler, and verify inbound/outbound WebSocket frames are released properly.
 
-Một test gọi `fireUserEventTriggered(...)` **không kiểm tra HTTP 101 thực sự**; nó chỉ kiểm tra hành động sau khi protocol handler đã báo success. Cần thêm test tích hợp với `HttpServerCodec`/`WebSocketServerProtocolHandler` hoặc loopback socket để kiểm tra handshake wire.
+A test calling `fireUserEventTriggered(...)` **does not test actual HTTP 101**; it only tests actions taken after the protocol handler reports success. Add integration tests with `HttpServerCodec`/`WebSocketServerProtocolHandler` or a loopback socket to test the wire handshake.
 
-### 18.1. Sau success event, HTTP-only handler biến mất
+### 18.1. After the Success Event, the HTTP-Only Handler Disappears
 
 ~~~java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -1070,7 +1070,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class WebSocketPipelineMutationTest {
 
     @Test
-    void upgradeEventGioBoHttpOnlyVaThemAggregator() {
+    void upgradeEventRemovesHttpOnlyAndAddsAggregator() {
 
         EmbeddedChannel channel = new EmbeddedChannel();
 
@@ -1103,7 +1103,7 @@ class WebSocketPipelineMutationTest {
     }
 
     @Test
-    void nhanHaiEventKhongThemHaiAggregator() {
+    void receivingTwoEventsDoesNotAddTwoAggregators() {
         EmbeddedChannel channel = new EmbeddedChannel();
         channel.pipeline().addLast(
                 "httpOnly", new HttpOnlyObserver());
@@ -1131,9 +1131,9 @@ class WebSocketPipelineMutationTest {
 }
 ~~~
 
-`EmbeddedChannel` không tự tạo `HandshakeComplete` nếu ta không lắp WebSocket protocol codec và không gửi HTTP handshake bytes. Test trên **cố ý phát sự kiện giả lập** để cô lập logic đổi application pipeline.
+`EmbeddedChannel` does not emit `HandshakeComplete` on its own if we do not install the WebSocket protocol codec and send HTTP handshake bytes. The test above **intentionally fires a simulated event** to isolate the application pipeline-switching logic.
 
-### 18.2. Sau upgrade, TextWebSocketFrame được echo
+### 18.2. After Upgrade, TextWebSocketFrame Is Echoed
 
 ~~~java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -1145,7 +1145,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class WebSocketFrameEchoTest {
 
     @Test
-    void echoTextSauKhiChuyenPipeline() {
+    void echoesTextAfterPipelineTransition() {
         EmbeddedChannel channel = new EmbeddedChannel();
         channel.pipeline().addLast(
                 "httpOnly", new HttpOnlyObserver());
@@ -1172,7 +1172,7 @@ class WebSocketFrameEchoTest {
                 response.release();
             }
 
-            // Inbound được SimpleChannelInboundHandler auto-release.
+            // Inbound is auto-released by SimpleChannelInboundHandler.
             assertEquals(0, request.refCnt());
         } finally {
             channel.finishAndReleaseAll();
@@ -1181,9 +1181,9 @@ class WebSocketFrameEchoTest {
 }
 ~~~
 
-Vì test chỉ dùng `WebSocketFrame` objects, không có socket codec thật, response outbound vẫn là `TextWebSocketFrame` thay vì bytes trên wire. Đây là kỳ vọng đúng cho **unit test handler**, không phải test handshake toàn trình.
+Because the test uses `WebSocketFrame` objects directly without a real socket codec, the outbound response remains a `TextWebSocketFrame` rather than wire bytes. That is the right expectation for a **handler unit test**, not an end-to-end handshake test.
 
-### 18.3. Fragmented frames được aggregator ghép trước business
+### 18.3. Fragmented Frames Are Combined by the Aggregator Before Business Logic
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -1198,7 +1198,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class WebSocketFragmentTest {
 
     @Test
-    void textFragmentDuocGhepThanhMotMessage() {
+    void textFragmentsAreCombinedIntoOneMessage() {
         EmbeddedChannel channel = new EmbeddedChannel();
         channel.pipeline().addLast(
                 "wsSession", new WebSocketSessionHandler());
@@ -1236,9 +1236,9 @@ class WebSocketFragmentTest {
 }
 ~~~
 
-Test này xác minh `WebSocketFrameAggregator` có mặt trước handler. Với UTF-8 split giữa fragments, cần thêm test byte sequence multi-byte và xác minh decoder/UTF-8 validator phù hợp; không giả định mọi fragment tự nó là một chuỗi Unicode hoàn chỉnh.
+This test verifies that `WebSocketFrameAggregator` is present before the handler. For UTF-8 split across fragments, add tests with multi-byte sequences and verify the appropriate decoder/UTF-8 validator; do not assume every fragment by itself is a complete Unicode string.
 
-### 18.4. Frame trước handshake phải bị từ chối
+### 18.4. Frames Before Handshake Must Be Rejected
 
 ~~~java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -1250,7 +1250,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class WebSocketStateGateTest {
 
     @Test
-    void khongXuLyFrameKhiChuaUpgrade() {
+    void doesNotProcessFramesBeforeUpgrade() {
         EmbeddedChannel channel = new EmbeddedChannel(
                 new WebSocketSessionHandler());
 
@@ -1270,13 +1270,13 @@ class WebSocketStateGateTest {
 }
 ~~~
 
-Mức test này là **defense-in-depth** trong business handler. Pipeline thực tế trước handshake vẫn xử lý raw HTTP bytes qua HTTP decoder; một client gửi WebSocket bytes khi chưa handshake sẽ bị từ chối ở codec/protocol layer, không có nghĩa business handler luôn nhận một `TextWebSocketFrame` như trong unit test.
+This level of testing is **defense-in-depth** inside the business handler. In an actual pipeline before handshake, raw HTTP bytes still go through the HTTP decoder; a client sending WebSocket bytes before handshaking is rejected at the codec/protocol layer rather than always delivering a `TextWebSocketFrame` to the business handler as in the unit test.
 
-## 19. Test handshake thật: HTTP 101 và wire frame
+## 19. Testing the Real Handshake: HTTP 101 and Wire Frames
 
-Để chứng minh việc chuyển codec thực sự hoạt động, cần integration test với `HttpServerCodec`, `HttpObjectAggregator`, `WebSocketServerProtocolHandler` và raw HTTP/1.1 handshake bytes, hoặc dùng một WebSocket client thật nối vào server loopback.
+To prove codec switching genuinely works, write an integration test with `HttpServerCodec`, `HttpObjectAggregator`, `WebSocketServerProtocolHandler`, and raw HTTP/1.1 handshake bytes, or connect a real WebSocket client to the loopback server.
 
-Một handshake request mẫu để test:
+A sample handshake request for testing:
 
 ~~~http
 GET /ws HTTP/1.1
@@ -1288,103 +1288,103 @@ Sec-WebSocket-Version: 13
 
 ~~~
 
-Với production guard Origin, test phải cung cấp Origin hợp lệ và token/cookie phù hợp. Các assertion nên bao gồm:
+With a production Origin guard, the test must provide a valid Origin and appropriate token/cookie. Assertions should include:
 
-1. Server gửi HTTP 101 với `Upgrade: websocket` và `Sec-WebSocket-Accept` chính xác.
-2. Request bị từ chối khi path/method/header/version/Origin/auth sai; không tạo WebSocket session.
-3. Sau handshake, pipeline không còn ứng dụng HTTP-only handler.
-4. WebSocket protocol decoder xử lý masked client frame hợp lệ.
-5. Server gửi unmasked WebSocket outbound frame.
-6. Fragmented text message tới business handler dưới dạng message hoàn chỉnh khi aggregator được cấu hình.
-7. Client gửi frame quá lớn → xử lý lỗi theo close policy (thường 1009).
-8. Client gửi malformed opcode/mask/control frame → protocol error/close.
-9. Frame đầu tiên đến ngay sau HTTP Upgrade request không bị mất hoặc decode nhầm.
-10. Các callback/ByteBuf được cleanup khi handshake bị hủy giữa chừng.
+1. Server sends HTTP 101 with `Upgrade: websocket` and the exact `Sec-WebSocket-Accept`.
+2. Requests are rejected when path/method/headers/version/Origin/auth are wrong; no WebSocket session is created.
+3. After handshake, the pipeline no longer has the application's HTTP-only handler.
+4. WebSocket protocol decoder handles valid masked client frames.
+5. Server sends unmasked WebSocket outbound frames.
+6. Fragmented text messages reach the business handler as complete messages when the aggregator is configured.
+7. Client sends an oversized frame → error handled per close policy (typically 1009).
+8. Client sends malformed opcode/mask/control frame → protocol error/close.
+9. The first frame arriving immediately after the HTTP Upgrade request is not lost or misdecoded.
+10. Callbacks/ByteBufs are cleaned up if the handshake is aborted midway.
 
-### Vì sao chỉ unit test event là chưa đủ?
+### Why Are Event-Only Unit Tests Not Enough?
 
-`fireUserEventTriggered(HANDSHAKE_COMPLETE)` bỏ qua bước Netty đọc HTTP request, tạo `101`, đổi codec và phát sự kiện thật. Test có thể pass dù pipeline production đặt `HttpObjectAggregator` sai thứ tự hoặc route không khớp path.
+`fireUserEventTriggered(HANDSHAKE_COMPLETE)` skips Netty reading the HTTP request, building `101`, swapping codecs, and emitting the real event. Unit tests could pass even if the production pipeline misordered `HttpObjectAggregator` or the route path did not match.
 
-Cần có **hai lớp kiểm thử**: unit test logic mutation theo user event và wire/integration test nâng cấp thật. Kết quả kỹ thuật ở hai lớp bổ sung nhau, không thể thay thế nhau.
+You need **two levels of testing**: unit tests for user-event-driven mutation logic and wire/integration tests for the real upgrade. Technical results from both layers complement each other and cannot replace one another.
 
-## 20. Những lỗi thường gặp khi thay pipeline
+## 20. Common Errors When Switching the Pipeline
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách điều tra/xử lý |
+| Symptom | Likely cause | Investigation/resolution |
 |---|---|---|
-| WebSocket client nhận 400 thay vì 101 | HTTP Upgrade headers/path không hợp lệ | Kiểm tra request/Origin/auth, HTTP pipeline |
-| 101 thành công nhưng frame đầu bị lỗi HTTP parser | HTTP decoder chưa chuyển đúng | Dùng Netty handshaker, đừng tự remove/replace quá sớm |
-| `ClassCastException: TextWebSocketFrame → FullHttpRequest` | HTTP-only handler vẫn ép cast sau upgrade | Gỡ handler sau success hoặc pass-through có type check |
-| `DecoderException: invalid WebSocket frame` | Hai decoders, masking/opcode lỗi hoặc frame limit | Inspect pipeline names và WS codec config |
-| Reply không được encode | Outbound encoder không nằm trên write path | Kiểm tra thứ tự handler, `ctx.write` vs `channel.write` |
-| Fragmented message chỉ nhận đoạn đầu | Chưa có WebSocketFrameAggregator/state machine | Thêm aggregator đúng vị trí, giới hạn size |
-| `IllegalReferenceCountException` | Frame inbound auto-release nhưng async vẫn giữ buffer | Copy/retain và release đúng owner |
-| HTTP-only handler bị remove trước 101 | HTTP response encoder mất sớm | Chuyển qua handshaker API, đợi event thành công |
-| Gỡ handler lần hai ném exception | Hai sự kiện handshake cùng được xử lý | Idempotent + context existence checks |
-| Client kết nối nhưng business chưa auth | HTTP 101 bị coi như login thành công | Tách protocol state và auth state |
-| Server heap/direct tăng với slow client | Outbound queue unbounded | Byte caps, writability, slow-client policy |
-| Ping/Pong bị lặp | Protocol handler và application cùng respond | Biết handler nào consume control frames |
-| Close frame không được gửi | Gọi `ctx.close()` trực tiếp cho mọi đường | Dùng WS close handshake khi thích hợp |
-| Pipeline biến đổi trên worker thread | Race với inbound frames/callbacks | Schedule mutation trên Channel EventLoop |
-| HTTP/2 client không upgrade được bằng cơ chế trên | HTTP/2 dùng extended CONNECT | Dùng setup WebSocket-over-H2 riêng |
-| 101 thành công nhưng subprotocol sai schema | Dùng version client yêu cầu thay vì server chọn | Dùng selected subprotocol từ handshake event |
-| Đưa WSS vào pipeline sau WS handler | TLS không bao phủ handshake/framing | SslHandler trước HTTP/WS codec |
-| Một Channel bị leak sau handshake failure | Timer/session references không cleanup | Handshake timeout, channelInactive, lease cleanup |
+| WebSocket client receives 400 instead of 101 | Invalid HTTP Upgrade headers/path | Inspect request/Origin/auth and HTTP pipeline |
+| 101 succeeds but first frame fails HTTP parser | HTTP decoder did not switch properly | Use Netty's handshaker; do not remove/replace too early |
+| `ClassCastException: TextWebSocketFrame → FullHttpRequest` | HTTP-only handler still hard-casts after upgrade | Remove handler after success or type-check before pass-through |
+| `DecoderException: invalid WebSocket frame` | Two decoders, bad masking/opcode, or frame limit | Inspect pipeline names and WS codec config |
+| Reply is not encoded | Outbound encoder is not on the write path | Check handler order, `ctx.write` vs `channel.write` |
+| Fragmented message only receives first chunk | Missing `WebSocketFrameAggregator`/state machine | Add aggregator in the right position, bound size |
+| `IllegalReferenceCountException` | Inbound frame auto-released while async code holds buffer | Copy/retain and release on the right owner |
+| HTTP-only handler removed before 101 | HTTP response encoder lost too early | Use handshaker API, wait for success event |
+| Removing handler a second time throws exception | Two handshake events processed | Idempotent transition + context existence checks |
+| Client connects but business user unauthenticated | HTTP 101 treated as successful login | Separate protocol state from auth state |
+| Server heap/direct grows with slow client | Unbounded outbound queue | Byte caps, writability, slow-client policy |
+| Duplicate Ping/Pong | Both protocol handler and application respond | Know which handler consumes control frames |
+| Close frame not sent | Calling `ctx.close()` directly on every path | Use WS close handshake when appropriate |
+| Pipeline mutated on worker thread | Race with inbound frames/callbacks | Schedule mutation on the Channel EventLoop |
+| HTTP/2 client fails upgrade via this mechanism | HTTP/2 uses extended CONNECT | Use separate WebSocket-over-H2 setup |
+| 101 succeeds but subprotocol uses wrong schema | Using client-requested version instead of server-selected | Use `selectedSubprotocol` from handshake event |
+| Putting WSS in pipeline after WS handler | TLS does not wrap handshake/framing | Place `SslHandler` before HTTP/WS codecs |
+| Channel leaks after handshake failure | Timers/session references not cleaned up | Handshake timeout, `channelInactive`, lease cleanup |
 
-## 21. Checklist khi triển khai WebSocket upgrade trong Netty
+## 21. Checklist for Implementing WebSocket Upgrade in Netty
 
-Trước khi đưa service lên production:
+Before taking the service to production:
 
-- Request handshake có được xử lý theo HTTP/1.1 Upgrade đúng protocol?
-- Pipeline ban đầu có HTTP codec và aggregator đặt đúng thứ tự?
-- `SslHandler` có ở trước HTTP codec nếu dùng WSS?
-- Có dùng `WebSocketServerProtocolHandler` hoặc handshaker API nhất quán, không duplicate?
-- Có kiểm tra method/path/Origin/auth/quota trước khi cấp HTTP 101?
-- Có biết handler nào do Netty tự replace/remove sau handshake?
-- HTTP-only application handlers có được gỡ sau **success event**?
-- Thao tác pipeline mutation có chạy trên đúng EventLoop?
-- Transition có idempotent nếu nhiều handshake event cùng nghĩa?
-- Có tách `UPGRADED` protocol state khỏi `AUTHENTICATED` business state?
-- WS business handler có nhận đúng `WebSocketFrame` subclasses?
-- Có aggregator hoặc state machine cho fragmentation?
-- Có giới hạn frame payload, aggregated message, business payload?
-- Có validate masking, opcode, UTF-8 và subprotocol?
-- Có hiểu Ping/Pong/Close frames do Netty hay app xử lý?
-- Có cơ chế close handshake/heartbeat/idle timeout?
-- Inbound `ByteBuf` có đúng ownership khi async?
-- Có bounded outbound queue và phản hồi `isWritable()`?
-- Callback từ HTTP giai đoạn cũ có được hủy/chặn khi pipeline đã đổi?
-- Có metrics cho handshake success/failure, active sessions, write queue và errors?
-- Có test EmbeddedChannel cho mutation, fragmentation và reference counting?
-- Có integration test HTTP 101 + masked client frames + WSS?
-- Có cleanup timers/subscriptions/session leases khi Channel inactive?
-- Có kế hoạch shutdown gửi close frames và drain có deadline?
+- Is the handshake request handled per HTTP/1.1 Upgrade protocol?
+- Does the initial pipeline place the HTTP codec and aggregator in the right order?
+- Is `SslHandler` placed before the HTTP codec when using WSS?
+- Are `WebSocketServerProtocolHandler` or handshaker APIs used consistently without duplication?
+- Are method/path/Origin/auth/quotas checked before issuing HTTP 101?
+- Do you know which handlers Netty replaces/removes automatically after the handshake?
+- Are HTTP-only application handlers removed after the **success event**?
+- Do pipeline mutations execute on the right EventLoop?
+- Is the transition idempotent if multiple equivalent handshake events fire?
+- Is `UPGRADED` protocol state separated from `AUTHENTICATED` business state?
+- Does the WS business handler receive the proper `WebSocketFrame` subclasses?
+- Is there an aggregator or state machine for fragmentation?
+- Are frame payload, aggregated message, and business payload limits enforced?
+- Are masking, opcodes, UTF-8, and subprotocols validated?
+- Is it clear whether Netty or the app handles Ping/Pong/Close frames?
+- Are close handshakes, heartbeats, and idle timeouts implemented?
+- Does inbound `ByteBuf` preserve proper ownership when going async?
+- Are outbound queues bounded and responsive to `isWritable()`?
+- Are callbacks from the old HTTP phase cancelled/blocked once the pipeline switches?
+- Are metrics collected for handshake success/failure, active sessions, write queues, and errors?
+- Are there `EmbeddedChannel` tests for mutation, fragmentation, and reference counting?
+- Are there integration tests for HTTP 101 + masked client frames + WSS?
+- Are timers/subscriptions/session leases cleaned up when the Channel becomes inactive?
+- Is there a shutdown plan that sends close frames and drains with a deadline?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **WebSocket upgrade có tạo một TCP connection mới không?** Không, cùng Channel/connection chuyển protocol.
-2. **HTTP response nào đánh dấu handshake chấp nhận?** `101 Switching Protocols`.
-3. **Tại sao không remove HttpServerCodec ngay khi thấy header Upgrade?** Vì HTTP 101 vẫn cần được encode/flush theo thứ tự handshake.
-4. **Netty handler nào thường quản lý handshake và codec switch?** `WebSocketServerProtocolHandler`.
-5. **Sự kiện nào dùng để kích hoạt application WebSocket state?** Handshake success event được Netty phát.
-6. **Sau upgrade nên xử lý FullHttpRequest hay TextWebSocketFrame?** WebSocket frames.
-7. **Vì sao HTTP-only handler nên bị gỡ?** Nó không còn vai trò, có thể ép cast nhầm hoặc gây chi phí.
-8. **Có nên remove cùng handler hai lần không?** Không, cần idempotent transition và kiểm tra context.
-9. **WebSocketFrameAggregator được đặt trước hay sau business handler?** Trước business handler, sau frame decoder.
-10. **Max frame payload có tự động giới hạn tổng message fragment không?** Không, cần message-level cap.
-11. **Khi dùng SimpleChannelInboundHandler<WebSocketFrame>, inbound được release không?** Có, mặc định sau callback.
-12. **Làm sao echo binary an toàn khi inbound auto-release?** Dùng retainedDuplicate hoặc copy đúng ownership.
-13. **Có thể dùng ctx.channel().remoteAddress() làm user identity không?** Không, địa chỉ peer không phải authentication.
-14. **WSS ảnh hưởng vị trí SslHandler thế nào?** TLS handler nằm trước HTTP/WS codec.
-15. **Origin header có đủ xác thực người dùng không?** Không.
-16. **HTTP 101 có nghĩa user đã AUTHENTICATED chưa?** Chưa, cần verifier/authorization riêng.
-17. **Ping/Pong/Close luôn được gửi đến business handler không?** Không, protocol handler có thể đã consume.
-18. **Một worker HTTP callback đến sau upgrade nên làm gì?** Kiểm tra state/generation và không write HttpResponse sai protocol.
-19. **Một WebSocket connection chậm đọc có thể làm server đầy outbound queue không?** Có, nếu không có bounded queue/backpressure.
-20. **Unit test giả lập handshake event có kiểm tra HTTP wire 101 thật không?** Không, cần integration test.
-21. **WebSocket qua HTTP/2 có dùng chính HTTP/1.1 Upgrade này không?** Không, có cơ chế extended CONNECT.
-22. **Tại sao pipeline mutation nên chạy trên Channel EventLoop?** Để tránh race với inbound events, encoder và lifecycle.
-23. **Khi nào được chọn business handler theo subprotocol?** Sau khi handshake hoàn tất và biết selectedSubprotocol thực.
-24. **Close TCP ngay có tương đương WebSocket close handshake không?** Không.
-25. **Gửi text sau upgrade có đi qua HTTP response encoder không?** Không; phải đi qua WebSocket frame encoder phù hợp.
+1. **Does WebSocket upgrade create a new TCP connection?** No, the same Channel/connection switches protocols.
+2. **Which HTTP response marks an accepted handshake?** `101 Switching Protocols`.
+3. **Why not remove `HttpServerCodec` as soon as the `Upgrade` header is seen?** Because HTTP 101 still needs to be encoded/flushed in handshake order.
+4. **Which Netty handler typically manages the handshake and codec switch?** `WebSocketServerProtocolHandler`.
+5. **Which event activates the application WebSocket state?** The handshake success event emitted by Netty.
+6. **After upgrade, should you handle `FullHttpRequest` or `TextWebSocketFrame`?** WebSocket frames.
+7. **Why should HTTP-only handlers be removed?** They have no further role, may perform wrong casts, or add overhead.
+8. **Should the same handler be removed twice?** No; you need idempotent transitions and context checks.
+9. **Is `WebSocketFrameAggregator` placed before or after the business handler?** Before the business handler, after the frame decoder.
+10. **Does max frame payload automatically limit the total fragmented message?** No, a message-level cap is needed.
+11. **When using `SimpleChannelInboundHandler<WebSocketFrame>`, is inbound auto-released?** Yes, by default after the callback.
+12. **How do you safely echo binary when inbound auto-releases?** Use `retainedDuplicate` or copy with clear ownership.
+13. **Can `ctx.channel().remoteAddress()` serve as user identity?** No, peer address is not authentication.
+14. **How does WSS affect `SslHandler` placement?** The TLS handler sits before HTTP/WS codecs.
+15. **Is the `Origin` header enough to authenticate a user?** No.
+16. **Does HTTP 101 mean the user is `AUTHENTICATED`?** No, a separate verifier/authorization is required.
+17. **Are Ping/Pong/Close always delivered to the business handler?** No, the protocol handler may have already consumed them.
+18. **What should an HTTP worker callback arriving after upgrade do?** Check state/generation and avoid writing an `HttpResponse` of the wrong protocol.
+19. **Can a slow-reading WebSocket connection fill the server's outbound queue?** Yes, without bounded queues/backpressure.
+20. **Does a unit test simulating the handshake event verify real HTTP wire 101?** No, an integration test is required.
+21. **Does WebSocket over HTTP/2 use this same HTTP/1.1 Upgrade?** No, it uses the extended CONNECT mechanism.
+22. **Why should pipeline mutation run on the Channel EventLoop?** To avoid races with inbound events, encoders, and lifecycle.
+23. **When should the business handler be chosen by subprotocol?** After the handshake completes and the real `selectedSubprotocol` is known.
+24. **Is closing TCP immediately equivalent to a WebSocket close handshake?** No.
+25. **Does sending text after upgrade pass through the HTTP response encoder?** No; it must pass through the appropriate WebSocket frame encoder.
 
-**Ghi nhớ:** WebSocket HTTP/1.1 là một giao thức **đổi framing trên cùng TCP Channel**. Trước `101`, pipeline cần HTTP codec và HTTP request handlers; sau handshake success, Netty handshaker chuyển phần codec sang WebSocket và ứng dụng có thể gỡ HTTP-only handlers, thêm `WebSocketFrameAggregator`/business handlers theo đúng thứ tự. **Đừng chuyển pipeline trước khi handshake thành công**, đừng double-remove codec do Netty quản lý và đừng coi `UPGRADED` là `AUTHENTICATED`. Gắn mọi mutation với EventLoop, quản lý ByteBuf ownership, kiểm soát fragmentation/backpressure và kiểm thử cả handshake wire thực lẫn user-event-driven pipeline mutation.
+**Takeaway:** HTTP/1.1 WebSocket is a protocol that **switches framing on the same TCP Channel**. Before `101`, the pipeline needs HTTP codecs and HTTP request handlers; after handshake success, Netty's handshaker switches the protocol codecs to WebSocket, and the application can remove HTTP-only handlers and add `WebSocketFrameAggregator`/business handlers in the proper order. **Do not switch the pipeline before the handshake succeeds**, do not double-remove codecs managed by Netty, and do not equate `UPGRADED` with `AUTHENTICATED`. Keep all mutations on the EventLoop, manage `ByteBuf` ownership, control fragmentation/backpressure, and test both real wire handshakes and user-event-driven pipeline mutations.

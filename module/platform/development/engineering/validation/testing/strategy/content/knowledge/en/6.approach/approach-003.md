@@ -1,345 +1,345 @@
-# Kiểm thử dựa trên rủi ro và lịch sử lỗi
+# Risk-Based Testing and Defect History
 
-Trong một sản phẩm có nhiều chức năng, tích hợp và môi trường triển khai, nhóm hiếm khi có đủ thời gian để kiểm tra mọi thứ với cùng độ sâu. Kiểm thử dựa trên rủi ro giúp nhóm phân bổ công sức vào những khu vực mà lỗi có khả năng xảy ra hoặc gây hậu quả lớn. Lịch sử lỗi bổ sung bằng chứng thực tế: nó cho biết những loại sai sót nào đã từng xuất hiện, ở đâu, trong điều kiện nào và vì sao các kiểm soát trước đó không phát hiện được.
+In a product with numerous features, integrations, and deployment environments, a team rarely has enough time to test everything with the same depth. Risk-based testing helps the team allocate effort to areas where defects are likely to occur or carry severe consequences. Defect history adds empirical evidence: it shows which types of failures have occurred, where, under what conditions, and why previous controls did not detect them.
 
-Kết hợp hai nguồn này giúp xây dựng một cách tiếp cận kiểm thử có căn cứ. Rủi ro dự báo nơi có thể xảy ra vấn đề; lịch sử lỗi cho thấy những điểm yếu đã bộc lộ trong thực tế. Nhóm dùng chúng để chọn phạm vi, thứ tự, độ sâu và loại kiểm thử, sau đó cập nhật kế hoạch khi có thay đổi hoặc bằng chứng mới.
+Combining these two sources produces a well-grounded testing approach. Risk forecasts where problems may occur; defect history reveals weaknesses already exposed in practice. The team uses them to choose scope, order, depth, and test types, then updates the plan as changes or new evidence arise.
 
-## 1. Kiểm thử dựa trên rủi ro là gì?
+## 1. What Is Risk-Based Testing?
 
-Kiểm thử dựa trên rủi ro (risk-based testing) là cách lập kế hoạch và thực hiện kiểm thử bằng cách ưu tiên theo mức độ rủi ro của sản phẩm hoặc dự án. Thay vì chia đều thời gian cho mọi chức năng, nhóm xác định những tình huống lỗi có thể ảnh hưởng đến mục tiêu nghiệp vụ và chất lượng, đánh giá mức độ quan trọng, rồi chọn hoạt động kiểm thử tương ứng.
+Risk-based testing is a way of planning and executing testing by prioritizing according to product or project risk levels. Instead of dividing time equally across all features, the team identifies failure scenarios that could affect business and quality objectives, assesses their significance, and selects testing activities accordingly.
 
-Một rủi ro thường được mô tả bằng ba phần:
+A risk is commonly described in three parts:
 
-- **Nguyên nhân hoặc điều kiện:** điều gì khiến lỗi có thể xuất hiện?
-- **Sự kiện không mong muốn:** hệ thống có thể hoạt động sai như thế nào?
-- **Hậu quả:** ai hoặc điều gì chịu ảnh hưởng nếu sự kiện xảy ra?
+- **Cause or condition:** what enables a fault to appear?
+- **Unwanted event:** how might the system misbehave?
+- **Consequence:** who or what is affected if the event occurs?
 
-Ví dụ: “Do yêu cầu thanh toán có thể được gửi lại khi mạng bị gián đoạn, một giao dịch có thể được xử lý hai lần, khiến khách hàng bị trừ tiền trùng và phát sinh công việc đối soát.” Từ mô tả này, nhóm có thể chọn kiểm thử retry, xử lý đồng thời, mã định danh idempotency, webhook trùng và đối soát.
+Example: "Because payment requests can be retried when the network drops, a transaction could be processed twice, causing the customer to be charged twice and generating reconciliation work." From this description, the team can select tests for retries, concurrency handling, idempotency keys, duplicate webhooks, and reconciliation.
 
-Kiểm thử dựa trên rủi ro không phải là một loại kiểm thử riêng. Đây là nguyên tắc định hướng việc lựa chọn và sắp xếp các loại kiểm thử như unit, component, contract, integration, end-to-end, hiệu năng, bảo mật, khả dụng và thăm dò. Nó cũng không có nghĩa là bỏ qua mọi phần được xếp hạng thấp. Những yêu cầu bắt buộc, kiểm tra nền tảng và phạm vi hồi quy tối thiểu vẫn cần được duy trì.
+Risk-based testing is not a separate test type. It is a guiding principle for selecting and ordering test types such as unit, component, contract, integration, end-to-end, performance, security, usability, and exploratory testing. It also does not mean ignoring everything ranked low. Mandatory requirements, foundational checks, and a baseline regression scope still need to be maintained.
 
-## 2. Vì sao cần kết hợp rủi ro với lịch sử lỗi?
+## 2. Why Combine Risk with Defect History?
 
-Phân tích rủi ro giúp nhìn về phía trước nhưng có thể dựa trên giả định chưa được kiểm chứng. Lịch sử lỗi giúp kiểm tra những giả định đó bằng dữ liệu thực tế. Ngược lại, chỉ dựa vào lỗi đã xảy ra có thể khiến nhóm tập trung quá nhiều vào vấn đề cũ và bỏ qua rủi ro mới do tính năng, người dùng hoặc kiến trúc thay đổi.
+Risk analysis looks forward, but may rest on unverified assumptions. Defect history tests those assumptions against real-world data. Conversely, relying solely on past defects can cause the team to focus too heavily on old problems and overlook new risks introduced by changing features, users, or architecture.
 
-Hai nguồn bổ sung cho nhau theo các cách sau:
+The two sources complement each other in the following ways:
 
-| Nguồn | Câu hỏi chính | Giá trị đối với kế hoạch kiểm thử |
+| Source | Primary Question | Value to the Test Plan |
 |---|---|---|
-| Phân tích rủi ro | Điều gì có thể sai và hậu quả sẽ ra sao? | Nhận diện rủi ro chưa từng xảy ra, ưu tiên theo tác động và khả năng |
-| Lịch sử lỗi | Điều gì đã sai, ở đâu và trong điều kiện nào? | Tìm khu vực dễ lỗi, mẫu lỗi lặp lại và khoảng trống của kiểm soát hiện tại |
-| Kết hợp cả hai | Rủi ro nào cần kiểm tra sâu hơn dựa trên cả dự báo và bằng chứng? | Phân bổ kiểm thử phù hợp với bối cảnh hiện tại, có thể giải thích và cập nhật |
+| Risk analysis | What could go wrong and what would the consequences be? | Identifies risks that have not occurred yet; prioritizes by impact and likelihood |
+| Defect history | What went wrong, where, and under what conditions? | Finds fault-prone areas, recurring failure patterns, and gaps in current controls |
+| Combining both | Which risks require deeper checking based on both forecasts and evidence? | Allocates testing to fit current context, in a way that can be explained and updated |
 
-Ví dụ, một dịch vụ mới xử lý dữ liệu khách hàng có thể chưa có lịch sử lỗi. Phân tích rủi ro vẫn chỉ ra nhu cầu kiểm thử phân quyền, cách ly dữ liệu và xóa dữ liệu. Trong khi đó, lịch sử lỗi của hệ thống cũ có thể cho thấy lỗi thường xuất hiện ở thao tác cập nhật đồng thời hoặc chuyển đổi múi giờ. Nhóm nên xem xét những bài học này khi thiết kế kiểm thử cho dịch vụ mới, đồng thời điều chỉnh cho kiến trúc và luồng dữ liệu mới.
+For example, a new service handling customer data may lack defect history. Risk analysis still highlights the need to test authorization, data isolation, and deletion. Meanwhile, the legacy system's defect history may show faults frequently occurring during concurrent updates or time zone conversions. The team should consider these lessons when designing tests for the new service while adapting to the new architecture and data flows.
 
-## 3. Xây dựng hồ sơ rủi ro để lập kế hoạch kiểm thử
+## 3. Building a Risk Profile for Test Planning
 
-Trước khi xếp thứ tự kiểm thử, nhóm cần tạo danh sách rủi ro có cấu trúc. Danh sách này có thể bắt đầu từ yêu cầu, câu chuyện người dùng, quy trình nghiệp vụ, sơ đồ kiến trúc, thay đổi kỹ thuật, phản hồi người dùng, sự cố và các giả định chưa được xác minh.
+Before ordering tests, the team needs a structured risk list. This list can start from requirements, user stories, business workflows, architecture diagrams, technical changes, user feedback, incidents, and unverified assumptions.
 
-### Mô tả rủi ro theo kịch bản
+### Describing Risks by Scenario
 
-Mô tả rủi ro cần đủ cụ thể để dẫn đến một hoặc nhiều trường hợp kiểm thử. Tránh những mục quá rộng như “rủi ro bảo mật”, “rủi ro hiệu năng” hoặc “có thể phát sinh lỗi”. Hãy mô tả điều kiện, sự kiện và hậu quả.
+Risk descriptions must be specific enough to lead to one or more test cases. Avoid overly broad items like "security risk," "performance risk," or "errors may occur." Describe the condition, event, and consequence.
 
-Ví dụ:
+Examples:
 
-| Mô tả quá chung | Mô tả có thể hành động |
+| Overly Broad Description | Actionable Description |
 |---|---|
-| Có rủi ro ở chức năng đăng nhập | Khi dịch vụ định danh chậm, người dùng gửi lại yêu cầu nhiều lần và hệ thống có thể tạo nhiều phiên đăng nhập không cần thiết |
-| Có rủi ro về dữ liệu | Khi hai nhân viên cập nhật cùng một hồ sơ, thay đổi của người lưu sau có thể ghi đè dữ liệu mới hơn mà không cảnh báo |
-| Có rủi ro về hiệu năng | Khi số yêu cầu tra cứu tăng đột biến, truy vấn báo cáo có thể chiếm kết nối cơ sở dữ liệu và làm chậm luồng tạo đơn hàng |
-| Có rủi ro tích hợp | Khi nhà cung cấp gửi webhook trễ hoặc trùng, trạng thái giao dịch nội bộ có thể khác trạng thái thanh toán thực tế |
+| Risk in login functionality | When the identity service is slow, users resubmit multiple times and the system may create unnecessary login sessions |
+| Data risk | When two staff members update the same record, the later save may overwrite newer data without warning |
+| Performance risk | When lookup requests spike, reporting queries may exhaust database connections and slow down order creation |
+| Integration risk | When a provider sends late or duplicate webhooks, internal transaction state may diverge from actual payment status |
 
-Một hồ sơ rủi ro nên ghi nhận mã, mô tả, nguồn phát hiện, thành phần hoặc quy trình bị ảnh hưởng, mục tiêu chất lượng liên quan, khả năng xảy ra, tác động, kiểm soát hiện có, người phụ trách và trạng thái xử lý. Ghi lại giả định và nguồn bằng chứng để nhóm khác có thể hiểu vì sao rủi ro được đánh giá như vậy.
+A risk record should capture an ID, description, discovery source, affected components or workflows, related quality goals, likelihood, impact, existing controls, owner, and disposition status. Record assumptions and evidence sources so other teams understand why the risk was rated that way.
 
-### Đánh giá khả năng xảy ra
+### Assessing Likelihood
 
-Khả năng xảy ra có thể được ước lượng dựa trên nhiều yếu tố:
+Likelihood can be estimated using several factors:
 
-- Độ phức tạp của logic và số lượng nhánh điều kiện.
-- Số lượng thành phần phụ thuộc, giao thức và điểm tích hợp.
-- Mức độ thay đổi gần đây hoặc tần suất thay đổi.
-- Tính mới của công nghệ, nhóm triển khai hoặc môi trường.
-- Tần suất xuất hiện lỗi tương tự trong lịch sử.
-- Mức độ dễ tái hiện các điều kiện kích hoạt lỗi.
+- Complexity of logic and number of conditional branches.
+- Number of dependent components, protocols, and integration points.
+- Extent of recent changes or change frequency.
+- Novelty of technology, implementation team, or environment.
+- Historical frequency of similar defects.
+- Ease of reproducing triggering conditions.
 
-Không nên đồng nhất “đã từng xảy ra nhiều lần” với “chắc chắn sẽ xảy ra lại”. Lịch sử chỉ là một phần bằng chứng. Một khu vực đã được tái thiết kế có thể giảm rủi ro cũ; một khu vực chưa từng lỗi có thể vẫn có rủi ro cao nếu mới mở ra đường truy cập nhạy cảm.
+Do not equate "happened many times before" with "definitely will happen again." History is only part of the evidence. A redesigned area may have reduced old risks; a previously defect-free area may still carry high risk if it newly exposes a sensitive access path.
 
-### Đánh giá tác động
+### Assessing Impact
 
-Tác động nên được xem xét theo hậu quả với người dùng và tổ chức, chẳng hạn:
+Impact should be evaluated by consequences to users and the organization, such as:
 
-- Mất hoặc lộ dữ liệu, sai lệch dữ liệu và khả năng phục hồi.
-- Gián đoạn dịch vụ, suy giảm hiệu năng hoặc không hoàn thành nghiệp vụ.
-- Sai lệch tài chính, doanh thu, tồn kho hoặc báo cáo.
-- Vi phạm quyền riêng tư, bảo mật, quy định hoặc hợp đồng.
-- Số lượng người dùng, khách hàng hoặc hệ thống phụ thuộc bị ảnh hưởng.
-- Chi phí điều tra, khắc phục, hỗ trợ và khôi phục.
+- Data loss, exposure, or corruption, and recoverability.
+- Service disruption, performance degradation, or inability to complete business tasks.
+- Financial, revenue, inventory, or reporting discrepancies.
+- Violations of privacy, security, regulations, or contracts.
+- Number of affected users, customers, or dependent systems.
+- Cost of investigation, remediation, support, and recovery.
 
-Hãy phân biệt tác động trực tiếp và tác động dây chuyền. Ví dụ, một hàng đợi xử lý bị tắc có thể ban đầu chỉ làm chậm thông báo, nhưng nếu các nghiệp vụ tiếp theo chờ thông báo đó thì cuối cùng đơn hàng có thể bị kẹt và nhân viên phải xử lý thủ công.
+Distinguish direct impact from cascading impact. For instance, a blocked processing queue might initially only delay notifications, but if downstream operations wait on those notifications, orders may eventually stall and require manual staff intervention.
 
-## 4. Xếp hạng và ưu tiên rủi ro
+## 4. Ranking and Prioritizing Risks
 
-Một mô hình đơn giản là kết hợp khả năng xảy ra với mức độ tác động:
+A simple model combines likelihood with impact:
 
 \[
 Risk\ Score = Likelihood \times Impact
 \]
 
-Nếu mỗi yếu tố được chấm theo thang 1 đến 5, điểm số giúp so sánh tương đối và hỗ trợ thảo luận. Tuy nhiên, không nên xem điểm số là xác suất chính xác hoặc kết luận tự động. Cùng một điểm tổng có thể đại diện cho những rủi ro rất khác nhau: một lỗi thường gặp nhưng ít ảnh hưởng và một lỗi hiếm nhưng gây mất dữ liệu không thể phục hồi.
+If each factor is scored on a scale of 1 to 5, scores aid relative comparison and discussion. However, do not treat scores as exact probabilities or automated conclusions. The same total score can represent vastly different risks: a frequent low-impact issue versus a rare defect causing unrecoverable data loss.
 
-Ví dụ về ma trận định tính:
+Example of a qualitative matrix:
 
-| Khả năng / Tác động | Thấp | Trung bình | Cao | Rất cao |
+| Likelihood / Impact | Low | Medium | High | Very High |
 |---|---|---|---|---|
-| Rất cao | Trung bình | Cao | Rất cao | Rất cao |
-| Cao | Trung bình | Cao | Cao | Rất cao |
-| Trung bình | Thấp | Trung bình | Cao | Cao |
-| Thấp | Thấp | Thấp | Trung bình | Cao |
+| Very High | Medium | High | Very High | Very High |
+| High | Medium | High | High | Very High |
+| Medium | Low | Medium | High | High |
+| Low | Low | Low | Medium | High |
 
-Ngưỡng và cách phân loại cần được thống nhất trong nhóm. Với những rủi ro liên quan đến an toàn, bảo mật, quyền riêng tư, tài chính hoặc nghĩa vụ pháp lý, cần xem xét hậu quả nghiêm trọng và yêu cầu bắt buộc riêng, kể cả khi điểm số thấp.
+Thresholds and classification rules must be agreed upon within the team. For risks involving safety, security, privacy, finances, or legal obligations, consider severe consequences and mandatory requirements separately, even if scores appear low.
 
-### Ưu tiên kiểm thử dựa trên nhiều yếu tố
+### Multi-Factor Test Prioritization
 
-Thứ tự kiểm thử không nhất thiết trùng hoàn toàn với thứ tự điểm rủi ro. Khi quyết định thực hiện trước, nhóm có thể xem xét thêm:
+Test execution order does not necessarily match risk-score order one-for-one. When deciding what to run first, the team can also consider:
 
-- **Mức độ cấp thiết:** lỗi có thể ảnh hưởng đến bản phát hành hoặc quyết định đang chờ hay không?
-- **Khả năng phát hiện:** kiểm thử có thể phát hiện vấn đề sớm và tạo tín hiệu rõ ràng không?
-- **Chi phí kiểm thử:** cần bao nhiêu thời gian, môi trường, dữ liệu và chuyên môn?
-- **Phụ thuộc:** kiểm thử nào cần chạy trước để kết quả của kiểm thử sau có ý nghĩa?
-- **Khả năng giảm rủi ro:** kiểm thử có thể xác nhận một kiểm soát quan trọng hoặc phát hiện một lớp lỗi có tác động lớn không?
+- **Urgency:** can the defect affect an impending release or pending decision?
+- **Detectability:** can the test uncover the issue early and produce a clear signal?
+- **Testing cost:** how much time, environment, data, and expertise are required?
+- **Dependencies:** which tests must run first for subsequent test results to be meaningful?
+- **Risk-reduction potential:** can the test validate a critical control or uncover a high-impact class of defects?
 
-Ví dụ, một kiểm thử hợp đồng có thể chạy nhanh và giúp xác nhận tương thích giữa hai dịch vụ trước khi chạy bộ E2E dài. Một kiểm thử phục hồi dữ liệu có thể tốn nhiều thời gian nhưng cần được lên lịch riêng vì hậu quả của mất dữ liệu rất lớn. Kế hoạch tốt cân bằng mức rủi ro, thời gian phản hồi và khả năng thực hiện.
+For example, a contract test can run quickly and confirm compatibility between two services before running a lengthy E2E suite. A data recovery test may take considerable time, yet needs dedicated scheduling because the consequence of data loss is huge. A sound plan balances risk severity, feedback speed, and execution feasibility.
 
-## 5. Thu thập và phân tích lịch sử lỗi
+## 5. Collecting and Analyzing Defect History
 
-Lịch sử lỗi có thể đến từ hệ thống quản lý lỗi, pull request, báo cáo sự cố, log vận hành, phản hồi khách hàng, kết quả kiểm thử và các lần rollback. Muốn dùng dữ liệu này hiệu quả, nhóm cần ghi nhận nhất quán và có đủ thông tin để liên hệ lỗi với sản phẩm, điều kiện xảy ra và hoạt động kiểm thử.
+Defect history can come from issue trackers, pull requests, incident reports, operational logs, customer feedback, test results, and rollbacks. To use this data effectively, the team must record it consistently with enough detail to connect defects to the product, occurrence conditions, and testing activities.
 
-### Thông tin nên lưu cho mỗi lỗi
+### Information to Retain for Each Defect
 
-Một bản ghi lỗi hữu ích thường có:
+A useful defect record typically includes:
 
-- Mã lỗi và mô tả hành vi sai có thể quan sát.
-- Ngày phát hiện, ngày xảy ra nếu xác định được và phiên bản liên quan.
-- Thành phần, dịch vụ, luồng nghiệp vụ và môi trường bị ảnh hưởng.
-- Mức độ nghiêm trọng và mức độ ưu tiên xử lý.
-- Điều kiện đầu vào, trạng thái dữ liệu và các bước tái hiện.
-- Nguyên nhân gốc hoặc nguyên nhân có khả năng nhất, cùng mức độ chắc chắn.
-- Cách lỗi được phát hiện: kiểm thử tự động, kiểm thử thủ công, giám sát hay phản hồi người dùng.
-- Vì sao các kiểm soát trước đó không phát hiện lỗi.
-- Cách sửa, kiểm thử hồi quy và bằng chứng xác nhận.
-- Liên kết đến sự cố, thay đổi mã nguồn hoặc quyết định liên quan.
+- Defect ID and description of observable faulty behavior.
+- Discovery date, occurrence date if known, and related version.
+- Affected component, service, business flow, and environment.
+- Severity and remediation priority.
+- Input conditions, data state, and reproduction steps.
+- Root cause or most probable cause, along with confidence level.
+- How the defect was detected: automated test, manual test, monitoring, or user feedback.
+- Why previous controls failed to catch the defect.
+- Fix details, regression tests, and verification evidence.
+- Links to related incidents, code changes, or decisions.
 
-Không phải lúc nào nguyên nhân gốc cũng được xác định ngay. Hãy phân biệt nguyên nhân đã xác nhận với giả thuyết đang điều tra, tránh biến suy đoán thành dữ liệu thống kê.
+Root cause is not always immediately clear. Distinguish confirmed root causes from hypotheses under investigation, avoiding turning speculation into statistical data.
 
-### Phân loại lỗi để tìm mẫu
+### Classifying Defects to Find Patterns
 
-Có thể phân loại theo nhiều chiều, tùy mục đích phân tích:
+Defects can be classified across multiple dimensions depending on analysis goals:
 
-| Chiều phân loại | Ví dụ |
+| Dimension | Examples |
 |---|---|
-| Thành phần | Giao diện, API, dịch vụ nghiệp vụ, cơ sở dữ liệu, hạ tầng, tích hợp |
-| Loại lỗi | Logic, dữ liệu, đồng thời, bảo mật, hiệu năng, cấu hình, tương thích |
-| Giai đoạn phát hiện | Khi lập trình, pull request, tích hợp, trước phát hành, sau phát hành |
-| Nguyên nhân | Yêu cầu thiếu, thiết kế sai, triển khai lỗi, cấu hình, dữ liệu, môi trường |
-| Cách phát hiện | Unit test, integration test, E2E, thăm dò, monitoring, người dùng báo |
-| Mức độ ảnh hưởng | Nhẹ, trung bình, nghiêm trọng, khẩn cấp theo quy ước của nhóm |
-| Khả năng tái diễn | Đã có kiểm thử hồi quy, phụ thuộc môi trường, chưa xác định |
+| Component | UI, API, business service, database, infrastructure, integration |
+| Defect type | Logic, data, concurrency, security, performance, configuration, compatibility |
+| Detection phase | During coding, pull request, integration, pre-release, post-release |
+| Root cause | Missing requirement, flawed design, implementation bug, config, data, environment |
+| Detection method | Unit test, integration test, E2E, exploratory, monitoring, user report |
+| Impact severity | Minor, moderate, major, critical per team conventions |
+| Recurrence potential | Regression test exists, environment-dependent, undetermined |
 
-Một lỗi có thể thuộc nhiều nhóm. Ví dụ, một lỗi phân quyền ở API có thể vừa là lỗi bảo mật, vừa liên quan đến dữ liệu và quy tắc nghiệp vụ. Hệ thống phân loại cần đủ đơn giản để mọi người sử dụng nhất quán; quá nhiều nhãn sẽ khiến dữ liệu khó nhập và khó phân tích.
+One defect can belong to multiple categories. For example, an API authorization bug may be a security flaw while also involving data and business rules. The taxonomy must be simple enough for everyone to use consistently; too many labels make data hard to enter and analyze.
 
-### Tìm xu hướng thay vì chỉ đếm tổng số lỗi
+### Looking for Trends Rather Than Counting Totals
 
-Số lượng lỗi đơn lẻ ít có ý nghĩa nếu không xét quy mô thay đổi, số lượng người dùng, thời gian quan sát và mức độ nghiêm trọng. Nhóm nên tìm các xu hướng như:
+Raw defect counts mean little without considering change volume, user count, observation window, and severity. The team should look for trends such as:
 
-- Thành phần nào thường phát sinh lỗi nghiêm trọng?
-- Loại lỗi nào lặp lại qua nhiều phiên bản?
-- Lỗi thường được phát hiện ở giai đoạn nào?
-- Kiểm thử nào thường phát hiện lỗi trước khi phát hành?
-- Lỗi nào chỉ xuất hiện ở một môi trường hoặc cấu hình?
-- Thời gian từ khi phát hiện đến khi khắc phục có xu hướng tăng không?
-- Có lỗi nào tái diễn sau khi đã đánh dấu khắc phục?
+- Which components frequently produce severe defects?
+- Which defect types recur across multiple versions?
+- At which phase are defects typically detected?
+- Which tests most often catch defects before release?
+- Which defects appear only in a specific environment or configuration?
+- Is time from detection to resolution trending upward?
+- Are any defects recurring after being marked resolved?
 
-Ví dụ, số lỗi ở dịch vụ thanh toán tăng sau khi thêm nhà cung cấp mới có thể cho thấy ranh giới tích hợp cần được kiểm tra sâu hơn. Nếu lỗi tập trung ở bước chuyển trạng thái khi webhook đến trễ, nhóm có thể bổ sung kiểm thử thứ tự sự kiện và xử lý đồng thời.
+For instance, rising defects in the payment service after adding a new provider may indicate that integration boundaries need deeper testing. If defects cluster around state transitions when webhooks arrive late, the team can add event-ordering and concurrency tests.
 
-## 6. Các chỉ số lịch sử lỗi hữu ích
+## 6. Useful Defect History Metrics
 
-Chỉ số nên phục vụ câu hỏi cụ thể và được diễn giải trong bối cảnh. Không nên dùng một chỉ số duy nhất để đánh giá chất lượng nhóm hoặc cá nhân.
+Metrics should serve specific questions and be interpreted in context. Never use a single metric to judge team or individual performance.
 
-| Chỉ số | Ý nghĩa | Cách sử dụng và giới hạn |
+| Metric | Meaning | Usage and Limitations |
 |---|---|---|
-| Defect density | Số lỗi so với kích thước hoặc phạm vi phần mềm | Có thể giúp so sánh xu hướng trong cùng hệ thống; cách đo kích thước và mức độ phát hiện phải nhất quán |
-| Defect leakage / escaped defects | Lỗi được phát hiện sau khi phát hành so với tổng lỗi hoặc tổng lỗi được ghi nhận | Cho thấy khoảng trống phát hiện trước phát hành; cần phân loại mức độ và tác động |
-| Defect recurrence | Lỗi cùng loại hoặc cùng nguyên nhân tái diễn | Gợi ý kiểm soát hoặc kiểm thử hồi quy chưa đủ hiệu quả |
-| Mean time to detect (MTTD) | Thời gian trung bình để phát hiện sự cố hoặc lỗi sau khi bắt đầu | Giúp đánh giá khả năng phát hiện; cần xác định mốc bắt đầu đáng tin cậy |
-| Mean time to repair/recover (MTTR) | Thời gian trung bình để sửa hoặc khôi phục | Phản ánh khả năng điều tra và phục hồi; cần định nghĩa rõ “repair” hay “recovery” |
-| Tỷ lệ lỗi được phát hiện trước phát hành | Phần lỗi được phát hiện trong các giai đoạn kiểm thử trước khi đến người dùng | Có thể theo dõi hiệu quả phát hiện, nhưng phụ thuộc chất lượng ghi nhận lỗi |
-| Tỷ lệ lỗi chập chờn trong kiểm thử | Kết quả kiểm thử không ổn định khi điều kiện không đổi | Cho biết độ tin cậy của tín hiệu kiểm thử và công sức chạy lại |
+| Defect density | Number of defects relative to software size or scope | Can help compare trends within the same system; size measurement and detection rigor must be consistent |
+| Defect leakage / escaped defects | Defects found post-release compared to total or logged defects | Shows pre-release detection gaps; must categorize by severity and impact |
+| Defect recurrence | Defects of the same type or root cause recurring | Suggests controls or regression tests are not yet effective enough |
+| Mean time to detect (MTTD) | Average time to detect an incident or defect after it begins | Helps assess detection capability; requires a reliable start timestamp |
+| Mean time to repair/recover (MTTR) | Average time to fix or restore | Reflects investigation and recovery capability; must clearly define "repair" vs. "recovery" |
+| Pre-release defect detection rate | Share of defects caught in test phases before reaching users | Tracks detection effectiveness, but depends on defect logging quality |
+| Test flakiness rate | Unstable test outcomes when conditions do not change | Indicates reliability of test signals and rerun effort |
 
-### Cẩn trọng khi diễn giải chỉ số
+### Caution When Interpreting Metrics
 
-Defect density có thể bị hiểu sai nếu nhóm A ghi nhận lỗi chi tiết hơn nhóm B hoặc một mô-đun có nhiều thay đổi hơn. Defect leakage có thể tăng khi sản phẩm được sử dụng rộng hơn, dù chất lượng mã không giảm. MTTR có thể bị kéo dài bởi thời gian chờ nhà cung cấp hoặc phê duyệt, không chỉ bởi năng lực kỹ thuật.
+Defect density can be misread if Team A logs bugs more thoroughly than Team B or one module undergoes more changes. Defect leakage can rise as product adoption widens, even if code quality has not declined. MTTR can be prolonged by waiting on external providers or approvals, not solely technical capability.
 
-Do đó, hãy xem xu hướng theo thời gian, theo thành phần và theo mức độ nghiêm trọng. Ghi rõ mẫu số, phạm vi, khoảng thời gian và cách xử lý lỗi trùng. Dùng chỉ số để tìm nơi cần điều tra, không dùng chúng để tạo áp lực khiến nhóm giảm ghi nhận lỗi hoặc hạ mức độ nghiêm trọng.
+Therefore, inspect trends over time, by component, and by severity. Document the denominator, scope, time window, and how duplicates are handled. Use metrics to find areas needing investigation, not to create pressure that discourages logging defects or downgrades severity.
 
-## 7. Chuyển lịch sử lỗi thành hoạt động kiểm thử
+## 7. Turning Defect History into Testing Activities
 
-Lịch sử lỗi chỉ có ích khi dẫn đến thay đổi trong cách kiểm thử hoặc kiểm soát. Với mỗi lỗi đáng chú ý, nhóm nên hỏi: lỗi xuất phát từ đâu, vì sao không được phát hiện sớm hơn, kiểm thử nào có thể tái hiện nó và kiểm thử đó nên chạy ở giai đoạn nào?
+Defect history is only valuable when it drives changes in testing or controls. For each notable defect, the team should ask: where did it originate, why wasn't it caught earlier, which test can reproduce it, and at what stage should that test run?
 
-### Phân tích nguyên nhân và khoảng trống phát hiện
+### Root Cause and Detection Gap Analysis
 
-Một quy trình phân tích đơn giản gồm:
+A simple analysis workflow includes:
 
-1. Tái hiện lỗi bằng dữ liệu và điều kiện gần với lúc lỗi xảy ra.
-2. Xác định nguyên nhân ở mức hành vi, thiết kế, dữ liệu, cấu hình hoặc môi trường.
-3. Xác định kiểm soát nào lẽ ra có thể ngăn chặn hoặc phát hiện lỗi.
-4. Giải thích vì sao kiểm soát đó không hoạt động hoặc chưa tồn tại.
-5. Chọn tầng kiểm thử có thể tái hiện nguyên nhân với độ tin cậy cao.
-6. Xác định kiểm thử hồi quy cần chạy khi thay đổi liên quan xuất hiện.
-7. Theo dõi lỗi có tái diễn và kiểm thử mới có tạo tín hiệu ổn định không.
+1. Reproduce the defect using data and conditions close to when it occurred.
+2. Identify the cause at the behavior, design, data, configuration, or environment level.
+3. Determine which control should have prevented or detected the fault.
+4. Explain why that control did not work or did not exist.
+5. Select a test layer capable of reliably reproducing the cause.
+6. Specify regression tests to run when related changes appear.
+7. Monitor whether the defect recurs and whether new tests provide stable signals.
 
-Không nên chỉ thêm một kiểm thử xác nhận đúng ví dụ đã xảy ra. Hãy xem xét lớp trường hợp cùng nguyên nhân. Nếu lỗi do so sánh thời gian sai ở ranh giới ngày, kiểm thử cần bao gồm trước, đúng tại và sau thời điểm biên, các múi giờ liên quan và điều kiện dữ liệu tương ứng.
+Do not merely add a test asserting the exact incident example. Examine the whole class of conditions sharing the same cause. If a bug resulted from flawed date-boundary comparison, testing should include before, exactly at, and after the boundary, relevant time zones, and corresponding data conditions.
 
-### Chọn nơi đặt kiểm thử hồi quy
+### Choosing Where to Place Regression Tests
 
-Đặt kiểm thử ở tầng thấp nhất có thể xác nhận nguyên nhân. Nếu lỗi nằm trong một hàm tính toán thuần, unit test thường cho phản hồi nhanh và định vị tốt. Nếu lỗi phụ thuộc giao tiếp giữa hai dịch vụ, contract hoặc integration test có thể phù hợp. Nếu lỗi chỉ xuất hiện qua luồng người dùng và nhiều thành phần, cần thêm kịch bản E2E có chọn lọc.
+Place tests at the lowest layer able to verify the cause. If the bug lies in a pure calculation function, a unit test usually offers fast feedback and precise localization. If it depends on communication between two services, a contract or integration test may fit. If it appears only across a user flow spanning many components, selective E2E scenarios are needed.
 
-Có thể cần kiểm thử ở nhiều tầng khi mỗi tầng bảo vệ một khía cạnh khác nhau. Ví dụ, unit test xác nhận quy tắc chuyển trạng thái; integration test xác nhận giao dịch dữ liệu; E2E xác nhận người dùng nhận đúng trạng thái sau khi thanh toán. Tránh nhân bản cùng một kiểm tra ở mọi tầng nếu không có lý do rõ ràng.
+Multi-layer testing may be needed when each layer protects a different aspect. For instance, unit tests verify state transition rules; integration tests verify data transactions; E2E confirms the user sees the right status after payment. Avoid duplicating the exact same check at every layer without a clear reason.
 
-### Quản lý lỗi tái diễn và kiểm thử chập chờn
+### Managing Recurring Defects and Flaky Tests
 
-Lỗi tái diễn có thể cho thấy bản sửa chỉ xử lý triệu chứng, kiểm thử hồi quy chưa bao phủ điều kiện kích hoạt hoặc một đường mã khác vẫn có cùng vấn đề. Cần liên kết lỗi mới với lỗi cũ, xem lại giả thuyết nguyên nhân và cập nhật kiểm thử tương ứng.
+Recurring defects can indicate that a fix treated only symptoms, regression tests do not cover the triggering conditions, or another code path shares the same issue. Link new bugs to old ones, revisit root-cause hypotheses, and update tests accordingly.
 
-Kiểm thử chập chờn (flaky test) cũng làm sai lệch dữ liệu lịch sử. Nếu nhóm ghi mọi lần thất bại như một lỗi sản phẩm, số liệu lỗi sẽ bị phóng đại; nếu tự động bỏ qua mọi thất bại sau khi chạy lại thành công, nhóm có thể che mất lỗi không ổn định. Nên ghi nhận lần chạy đầu, số lần chạy lại, điều kiện môi trường và kết quả cuối cùng để phân loại chính xác.
+Flaky tests also distort historical data. If the team logs every failure as a product defect, bug counts get inflated; if failures are automatically ignored after a passing rerun, unstable bugs may be hidden. Record the first run, rerun count, environment conditions, and final outcome to classify accurately.
 
-## 8. Lập kế hoạch kiểm thử theo mức rủi ro
+## 8. Planning Testing by Risk Level
 
-Sau khi đánh giá rủi ro và phân tích lịch sử lỗi, nhóm chuyển kết quả thành kế hoạch thực thi. Kế hoạch cần thể hiện phạm vi, mức độ ưu tiên, loại kiểm thử, thời điểm chạy, dữ liệu, môi trường và người chịu trách nhiệm.
+After assessing risks and analyzing defect history, the team translates findings into an execution plan. The plan should reflect scope, priority, test types, execution timing, data, environments, and owners.
 
-### Ma trận rủi ro và hoạt động kiểm thử
+### Risk and Testing Activity Matrix
 
-Ví dụ minh họa cho một hệ thống đặt hàng:
+Illustrative example for an ordering system:
 
-| Rủi ro | Bằng chứng lịch sử | Ưu tiên | Hoạt động kiểm thử | Thời điểm |
+| Risk | Historical Evidence | Priority | Testing Activity | Timing |
 |---|---|---|---|---|
-| Thanh toán trùng khi retry | Đã từng xảy ra timeout sau khi nhà cung cấp thu tiền | Rất cao | Unit cho idempotency; integration cho retry/webhook; E2E cho luồng thanh toán | Pull request và trước phát hành |
-| Sai tổng tiền khi áp dụng nhiều ưu đãi | Lỗi làm tròn và điều kiện giảm giá từng xuất hiện | Cao | Unit theo bảng quyết định; integration với dữ liệu đơn hàng | Mỗi thay đổi nghiệp vụ |
-| Dữ liệu khách hàng bị truy cập chéo | Có thay đổi mô hình phân quyền | Rất cao | Kiểm thử API âm tính, kiểm thử cách ly tenant, rà soát bảo mật | Mỗi thay đổi quyền và trước phát hành |
-| Trang tra cứu chậm khi tải tăng | P95 tăng ở giờ cao điểm | Cao | Kiểm thử tải, truy vấn cơ sở dữ liệu và theo dõi hiệu năng | Theo lịch và trước phát hành lớn |
-| Webhook đến trễ làm kẹt đơn | Có sự cố xử lý thông báo không đúng thứ tự | Cao | Integration cho sự kiện trễ, trùng và sai thứ tự; đối soát | Pull request liên quan và bộ hồi quy tích hợp |
-| Lỗi hiển thị ở trình duyệt ít phổ biến | Phản hồi hỗ trợ từ một nhóm thiết bị | Trung bình | Kiểm thử tương thích theo ma trận thiết bị được hỗ trợ | Trước phát hành giao diện |
+| Duplicate payment on retry | Timeout previously occurred after provider charged card | Very High | Unit for idempotency; integration for retry/webhook; E2E for payment flow | Pull request and pre-release |
+| Wrong total when stacking discounts | Rounding and discount condition bugs appeared previously | High | Unit via decision table; integration with order data | Every business-logic change |
+| Cross-tenant customer data access | Authorization model was modified | Very High | Negative API tests, tenant isolation tests, security review | Every permission change and pre-release |
+| Lookup page slow under rising load | P95 increased during peak hours | High | Load testing, database query checks, performance monitoring | Scheduled and before major releases |
+| Late webhooks stalling orders | Incident involving out-of-order message processing | High | Integration for late, duplicate, and out-of-order events; reconciliation | Related PRs and integration regression |
+| Display bugs on uncommon browsers | Support feedback from a device segment | Medium | Compatibility testing against supported device matrix | Before UI releases |
 
-Ma trận này giúp nhóm thấy vì sao một kiểm thử được ưu tiên và bằng chứng nào hỗ trợ quyết định. Mức ưu tiên cần được cập nhật khi có bản sửa kiến trúc, thay đổi nhà cung cấp hoặc dữ liệu mới.
+This matrix shows the team why a test is prioritized and what evidence supports the decision. Priorities need updating after architectural fixes, provider changes, or new data.
 
-### Phân bổ theo vòng phản hồi
+### Allocating by Feedback Loop
 
-Không phải mọi kiểm thử rủi ro cao đều chạy trong cùng một thời điểm. Một số kiểm tra có thể chạy nhanh ở mỗi pull request; một số cần môi trường chuyên biệt hoặc dữ liệu lớn và nên chạy theo lịch hay trước phát hành.
+Not all high-risk tests run at the same time. Some checks run rapidly on every pull request; others require specialized environments or large datasets and should run on schedule or before release.
 
-| Vòng kiểm thử | Nội dung thường phù hợp | Mục đích |
+| Test Loop | Typical Content | Purpose |
 |---|---|---|
-| Khi phát triển | Unit, component, kiểm tra kiểu và các trường hợp biên quan trọng | Phát hiện lỗi gần nơi thay đổi được tạo ra |
-| Pull request | Unit, contract, integration nhanh và kiểm tra bảo mật trọng yếu | Cung cấp cổng phản hồi đáng tin cậy trước khi hợp nhất |
-| Sau hợp nhất | Integration rộng, E2E cốt lõi và hồi quy các khu vực rủi ro cao | Xác nhận tương tác giữa các thành phần |
-| Theo lịch hoặc trước phát hành | Kiểm thử tải, sức chịu đựng, phục hồi, tương thích và bảo mật chuyên sâu | Kiểm chứng thuộc tính cần môi trường hoặc thời gian riêng |
-| Sau phát hành | Monitoring, synthetic test, đối soát và kiểm tra dữ liệu | Phát hiện rủi ro chỉ xuất hiện trong vận hành thực tế |
+| During development | Unit, component, type checks, and key boundary cases | Catch faults close to where changes are made |
+| Pull request | Unit, contract, fast integration, and critical security checks | Provide a reliable feedback gate before merging |
+| Post-merge | Broad integration, core E2E, and high-risk area regression | Confirm interactions across components |
+| Scheduled or pre-release | Load, endurance, recovery, compatibility, and deep security testing | Verify attributes needing dedicated environments or time |
+| Post-release | Monitoring, synthetic tests, reconciliation, and data checks | Detect risks that emerge only in live operations |
 
-Khi một lỗi nghiêm trọng được phát hiện, nhóm có thể tạm thời tăng độ sâu kiểm thử ở khu vực liên quan cho đến khi nguyên nhân được xử lý và kiểm soát được xác nhận. Khi một tính năng ít rủi ro thay đổi, nhóm có thể dùng phạm vi hồi quy phù hợp thay vì chạy toàn bộ bộ kiểm thử dài ở mọi lần thay đổi. Mọi quyết định thu hẹp phạm vi cần có căn cứ và không được bỏ qua yêu cầu bắt buộc.
+When a severe defect is discovered, the team may temporarily increase test depth in the affected area until the cause is fixed and controls are verified. When a low-risk feature changes, the team can use a targeted regression scope instead of running the entire slow suite on every change. Any scope narrowing must be justified and must not skip mandatory requirements.
 
-### Chọn dữ liệu và môi trường kiểm thử
+### Selecting Test Data and Environments
 
-Rủi ro có thể không xuất hiện nếu dữ liệu hoặc môi trường kiểm thử quá đơn giản. Hãy chuẩn bị dữ liệu đại diện cho điều kiện kích hoạt: số lượng bản ghi lớn, dữ liệu biên, trạng thái không đồng nhất, yêu cầu trùng, múi giờ khác nhau hoặc vai trò người dùng khác nhau.
+Risks may fail to surface if test data or environments are overly simplistic. Prepare data representing triggering conditions: high record volumes, boundary values, inconsistent states, duplicate requests, different time zones, or varied user roles.
 
-Môi trường cần đủ giống môi trường đích ở những khía cạnh liên quan đến rủi ro. Ví dụ, kiểm thử hiệu năng trên cơ sở dữ liệu nhỏ và không có dữ liệu cạnh tranh không thể đại diện cho giờ cao điểm. Kiểm thử tích hợp với một stub đơn giản không xác nhận được hành vi retry hoặc webhook thực tế của nhà cung cấp. Khi không thể dùng môi trường thật, hãy mô phỏng có chủ đích và ghi rõ giới hạn của bằng chứng.
+Environments must resemble target production sufficiently in risk-relevant dimensions. For instance, performance testing on a tiny database without contention cannot represent peak hours. Integration testing against a simple stub cannot confirm a provider's real retry or webhook behavior. When real environments cannot be used, simulate intentionally and document evidence limitations.
 
-## 9. Ví dụ thực hành: dùng lịch sử lỗi để điều chỉnh chiến lược kiểm thử
+## 9. Practical Example: Using Defect History to Adjust Test Strategy
 
-Giả sử trong ba phiên bản gần đây, nhóm phát hiện các lỗi sau ở hệ thống quản lý đơn hàng:
+Suppose over three recent releases, a team uncovered the following defects in an order management system:
 
-| Mã lỗi | Mô tả | Nơi phát hiện | Nguyên nhân được xác nhận |
+| Defect ID | Description | Where Detected | Confirmed Cause |
 |---|---|---|---|
-| D-101 | Đơn hàng bị tạo hai lần khi người dùng gửi lại | Sau phát hành | API không kiểm tra mã yêu cầu duy nhất |
-| D-102 | Tổng tiền sai khi giảm giá kết hợp thuế | Pull request | Thứ tự áp dụng quy tắc làm tròn không đúng |
-| D-103 | Đơn hàng không cập nhật sau thanh toán | Vận hành | Webhook đến trễ và bị xử lý sai trạng thái |
-| D-104 | Báo cáo chậm khi dữ liệu tăng | Monitoring | Truy vấn thiếu chỉ mục và cạnh tranh tài nguyên |
-| D-105 | Người dùng thấy dữ liệu của tổ chức khác | Sau phát hành | Một API thiếu điều kiện lọc theo tổ chức |
+| D-101 | Order created twice when user resubmitted | Post-release | API did not enforce unique request ID |
+| D-102 | Wrong total when combining discount and tax | Pull request | Incorrect order of applying rounding rules |
+| D-103 | Order failed to update after payment | Operations | Late webhook processed in wrong state |
+| D-104 | Reports slowed down as data grew | Monitoring | Queries lacked indexes and contended for resources |
+| D-105 | User saw another organization's data | Post-release | One API endpoint lacked organization filter |
 
-Nhóm không chỉ đếm năm lỗi mà phân tích mẫu:
+Instead of merely counting five defects, the team analyzes patterns:
 
-- D-101 và D-103 cùng liên quan đến xử lý bất đồng bộ, retry và tính nhất quán trạng thái.
-- D-102 cho thấy quy tắc tính toán có nhiều điều kiện kết hợp và cần kiểm thử bảng quyết định.
-- D-104 cho thấy hiệu năng phụ thuộc vào quy mô dữ liệu và kế hoạch truy vấn.
-- D-105 là lỗi bảo mật nghiêm trọng; cần xem xét toàn bộ các điểm truy cập dữ liệu, không chỉ API đã sửa.
+- D-101 and D-103 both involve asynchronous handling, retries, and state consistency.
+- D-102 shows calculation rules have multiple combined conditions requiring decision-table testing.
+- D-104 shows performance depends on data scale and query plans.
+- D-105 is a severe security bug; all data access points must be audited, not only the patched API.
 
-Từ đó, kế hoạch được điều chỉnh:
+Consequently, the plan is adjusted:
 
-1. Thêm unit test cho quy tắc tính tiền và các trường hợp làm tròn ở ranh giới.
-2. Thêm integration test cho webhook trễ, trùng, sai thứ tự và retry sau timeout.
-3. Bổ sung kiểm thử cách ly dữ liệu theo tổ chức cho toàn bộ API đọc và ghi dữ liệu khách hàng.
-4. Thiết lập kiểm thử tải với tập dữ liệu gần quy mô dự kiến, đồng thời theo dõi P95 và tài nguyên cơ sở dữ liệu.
-5. Thêm kịch bản E2E cốt lõi cho luồng thanh toán và trạng thái đơn hàng.
-6. Đưa các lỗi nghiêm trọng đã xảy ra vào danh mục hồi quy và liên kết chúng với các thay đổi có thể ảnh hưởng.
+1. Add unit tests for pricing rules and boundary rounding cases.
+2. Add integration tests for late, duplicate, out-of-order webhooks and post-timeout retries.
+3. Add organization-level data isolation tests across all APIs reading and writing customer data.
+4. Establish load tests with datasets close to expected scale while tracking P95 and database resources.
+5. Add core E2E scenarios for payment and order status flows.
+6. Move past severe defects into the regression catalog and link them to potentially impacting changes.
 
-Khi có phiên bản mới, nhóm theo dõi xem lỗi cùng loại có tái diễn không, kiểm thử mới có phát hiện lỗi sớm không và thời gian phản hồi có làm chậm quy trình không. Nếu dữ liệu cho thấy một nhóm kiểm thử quá chậm hoặc không ổn định, nhóm điều tra nguyên nhân và tối ưu cách thực hiện mà vẫn giữ bằng chứng cần thiết.
+On subsequent releases, the team monitors whether similar defects recur, whether new tests catch bugs early, and whether feedback times slow down workflows. If data shows a test group is too slow or unstable, the team investigates and optimizes execution while retaining necessary evidence.
 
-## 10. Cập nhật ưu tiên khi sản phẩm thay đổi
+## 10. Updating Priorities as the Product Evolves
 
-Điểm rủi ro không cố định. Một rủi ro có thể tăng khi số người dùng tăng, mở thêm API, thay đổi quy trình nghiệp vụ hoặc chuyển sang kiến trúc phân tán. Nó cũng có thể giảm khi một biện pháp kiểm soát được triển khai và xác nhận hiệu quả.
+Risk scores are not static. A risk can rise as users grow, APIs are exposed, business workflows shift, or architecture turns distributed. It can also drop once a control is implemented and proven effective.
 
-Nhóm nên rà soát danh sách rủi ro và kế hoạch kiểm thử khi:
+The team should review the risk register and test plan when:
 
-- Có tính năng mới, thay đổi yêu cầu hoặc thay đổi nhóm người dùng.
-- Có thay đổi lớn về kiến trúc, cơ sở dữ liệu, nhà cung cấp hoặc môi trường.
-- Có sự cố nghiêm trọng, lỗi lọt ra sản xuất hoặc lỗi cũ tái diễn.
-- Chỉ số vận hành hoặc xu hướng lỗi thay đổi đáng kể.
-- Một kiểm soát quan trọng được thêm, loại bỏ hoặc thay thế.
-- Phạm vi phát hành, thời gian hoặc nguồn lực thay đổi.
+- New features, requirement changes, or user-group changes occur.
+- Major changes happen in architecture, databases, providers, or environments.
+- Severe incidents, production escapes, or recurring old defects occur.
+- Operational metrics or defect trends shift substantially.
+- A key control is added, removed, or replaced.
+- Release scope, schedule, or resources change.
 
-Mỗi lần rà soát nên ghi rõ rủi ro nào tăng, giảm, mới xuất hiện hoặc không còn phù hợp; lý do và bằng chứng; kiểm thử nào cần thêm, sửa, chuyển thời điểm hoặc loại bỏ; ai chịu trách nhiệm và khi nào đánh giá lại. Điều này giúp kế hoạch phản ánh trạng thái hiện tại thay vì giữ nguyên ưu tiên từ đầu dự án.
+Each review should explicitly note which risks increased, decreased, newly emerged, or became obsolete; rationale and evidence; which tests to add, modify, reschedule, or retire; owners; and when to re-evaluate. This keeps the plan reflecting current reality rather than preserving initial project priorities.
 
-## 11. Các sai lầm cần tránh
+## 11. Mistakes to Avoid
 
-- **Chấm điểm rủi ro chỉ để hoàn thành biểu mẫu:** điểm số cần có căn cứ và phải dẫn đến quyết định kiểm thử hoặc kiểm soát cụ thể.
-- **Chỉ nhìn vào số lượng lỗi:** một lỗi bảo mật nghiêm trọng có thể quan trọng hơn nhiều lỗi giao diện nhỏ; cần xét mức độ tác động và phạm vi.
-- **Cho rằng khu vực chưa từng lỗi là an toàn:** thiếu dữ liệu lịch sử không đồng nghĩa với rủi ro thấp, đặc biệt ở tính năng mới hoặc ranh giới tin cậy mới.
-- **Chỉ kiểm thử lỗi đã từng xảy ra:** lịch sử lỗi cần bổ sung cho phân tích dự báo, không thay thế việc tìm rủi ro mới.
-- **Dùng dữ liệu lịch sử thiếu nhất quán:** nhãn, mức độ nghiêm trọng và cách ghi nhận khác nhau làm sai kết quả phân tích.
-- **Chỉ thêm kiểm thử đúng ví dụ cũ:** cần tìm lớp điều kiện và nguyên nhân chung để tránh lỗi biến thể tái diễn.
-- **Đưa mọi kiểm thử rủi ro cao vào cổng pull request:** kiểm thử tải lớn hoặc phục hồi có thể cần môi trường và thời gian riêng; hãy bố trí vòng chạy phù hợp.
-- **Bỏ qua kiểm thử vì điểm rủi ro thấp:** yêu cầu bắt buộc và các kiểm tra nền tảng vẫn cần thực hiện.
-- **Đóng rủi ro ngay khi kiểm thử xanh một lần:** cần xem xét tính ổn định, phạm vi bằng chứng và rủi ro còn lại.
-- **Dùng chỉ số để đánh giá cá nhân:** điều này có thể khiến nhóm ngại báo cáo lỗi hoặc làm sai lệch dữ liệu.
+- **Scoring risks just to fill out a form:** scores must have justification and drive concrete testing or control decisions.
+- **Looking only at defect counts:** one severe security flaw can matter far more than many minor UI bugs; consider impact and scope.
+- **Assuming previously bug-free areas are safe:** lack of historical data does not mean low risk, especially for new features or new trust boundaries.
+- **Testing only bugs that already happened:** defect history must complement forward-looking analysis, not replace finding new risks.
+- **Using inconsistent historical data:** varying labels, severities, and logging practices skew analysis results.
+- **Adding tests only for exact past examples:** target the broader condition class and shared root cause to prevent variant bugs from recurring.
+- **Putting every high-risk test in the pull request gate:** heavy load or recovery testing may need dedicated environments and timing; assign appropriate loops.
+- **Skipping tests due to low risk scores:** mandatory requirements and foundational checks still must run.
+- **Closing a risk immediately after one green test:** evaluate stability, evidence breadth, and residual risk.
+- **Using metrics to evaluate individuals:** this can make the team hesitant to report bugs or distort data.
 
-## 12. Danh sách kiểm tra khi lập kế hoạch
+## 12. Planning Checklist
 
-Trước khi chốt kế hoạch kiểm thử cho một tính năng hoặc bản phát hành, nhóm có thể rà soát:
+Before finalizing a test plan for a feature or release, the team can review:
 
-**Hồ sơ rủi ro**
+**Risk Profile**
 
-- Các kịch bản lỗi có mô tả nguyên nhân, sự kiện và hậu quả rõ ràng không?
-- Rủi ro đã được đánh giá theo khả năng, tác động và nghĩa vụ bắt buộc chưa?
-- Có ghi nguồn bằng chứng, giả định và người chịu trách nhiệm không?
-- Rủi ro còn lại sau kiểm soát đã được xem xét chưa?
+- Do failure scenarios clearly describe cause, event, and consequence?
+- Have risks been evaluated by likelihood, impact, and mandatory obligations?
+- Are evidence sources, assumptions, and owners recorded?
+- Has residual risk after controls been examined?
 
-**Lịch sử lỗi**
+**Defect History**
 
-- Các lỗi nghiêm trọng và lỗi tái diễn trong khu vực liên quan đã được xem xét chưa?
-- Có mẫu lỗi theo thành phần, loại lỗi, môi trường hoặc giai đoạn phát hiện không?
-- Các sự cố và near miss có được chuyển thành kiểm thử hồi quy hoặc biện pháp kiểm soát không?
-- Dữ liệu lỗi có đủ nhất quán để so sánh xu hướng không?
+- Have severe and recurring defects in related areas been reviewed?
+- Are there defect patterns by component, type, environment, or detection phase?
+- Have incidents and near misses been turned into regression tests or controls?
+- Is defect data consistent enough to compare trends?
 
-**Kế hoạch kiểm thử**
+**Test Plan**
 
-- Mỗi rủi ro quan trọng có hoạt động kiểm chứng và bằng chứng mong đợi không?
-- Tầng kiểm thử và thời điểm chạy có phù hợp với rủi ro và thời gian phản hồi không?
-- Dữ liệu, môi trường và phụ thuộc đã đại diện cho điều kiện kích hoạt chưa?
-- Có kiểm thử hồi quy cho nguyên nhân lỗi cũ và các biến thể quan trọng không?
-- Có người sở hữu, tiêu chí hoàn thành và cách xử lý khi kiểm thử thất bại không?
+- Does every critical risk have a verification activity and expected evidence?
+- Do test layers and execution timing match risk and feedback speed?
+- Do data, environments, and dependencies represent triggering conditions?
+- Are there regression tests for past root causes and key variants?
+- Are owners, completion criteria, and failure-handling procedures defined?
 
-**Theo dõi sau kiểm thử và phát hành**
+**Post-Test and Post-Release Monitoring**
 
-- Kết quả kiểm thử có được liên kết với rủi ro và phiên bản không?
-- Có theo dõi lỗi lọt, lỗi tái diễn và kiểm thử chập chờn không?
-- Có điều kiện kích hoạt rà soát lại khi bối cảnh hoặc bằng chứng thay đổi không?
+- Are test results linked to risks and versions?
+- Are escaped defects, recurring defects, and flaky tests tracked?
+- Are re-evaluation triggers defined when context or evidence changes?
 
-## Kết luận
+## Conclusion
 
-Kiểm thử dựa trên rủi ro giúp nhóm tập trung vào những tình huống có khả năng hoặc hậu quả đáng kể. Lịch sử lỗi làm cho quyết định đó sát với thực tế hơn bằng cách chỉ ra các mẫu sai sót, khu vực dễ lỗi và khoảng trống phát hiện. Khi hồ sơ rủi ro, dữ liệu lỗi, kế hoạch kiểm thử và bằng chứng được liên kết, nhóm có thể giải thích vì sao một kiểm thử được ưu tiên, cập nhật phạm vi khi bối cảnh thay đổi và cải thiện khả năng phát hiện lỗi qua từng phiên bản.
+Risk-based testing helps the team focus on scenarios with significant likelihood or impact. Defect history grounds those decisions in reality by revealing failure patterns, fault-prone areas, and detection gaps. When risk profiles, defect data, test plans, and evidence are linked, the team can justify why tests are prioritized, adjust scope as context evolves, and improve defect detection release after release.

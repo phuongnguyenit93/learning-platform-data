@@ -1,104 +1,104 @@
-# Tài liệu hóa phạm vi, hợp đồng và các quyết định về thứ tự trong AOP
+# Documenting Scope, Contracts, and Ordering Decisions in AOP
 
-## 1. Mục tiêu và vấn đề cần giải quyết
+## 1. Goal and problem to solve
 
-Aspect-Oriented Programming (AOP) đưa những mối quan tâm cắt ngang như xác thực, phân quyền, ghi log, đo lường, transaction, retry và audit ra khỏi thân phương thức nghiệp vụ. Một **pointcut** mô tả tập *join point* được chọn; **advice** thực hiện hành vi tại những điểm đó; cơ chế **weaving**, instrumentation hay proxy khiến lời gọi thật đi qua advice.
+Aspect-Oriented Programming (AOP) moves cross-cutting concerns such as authentication, authorization, logging, metrics, transactions, retries, and auditing out of business method bodies. A **pointcut** describes the selected set of *join points*; **advice** executes behavior at those points; **weaving**, instrumentation, or proxies route live calls through advice.
 
-Tuy nhiên, tách mã không có nghĩa tách trách nhiệm hoặc loại bỏ phụ thuộc. Một phương thức có thể trông như không liên quan đến audit, nhưng trong production lại phải có audit; một lời gọi có thể yêu cầu transaction trước khi truy cập dữ liệu; hoặc một kết quả bất đồng bộ cần giữ context tới khi hoàn tất. Nếu việc này chỉ tồn tại trong biểu thức pointcut và cấu hình thứ tự ở nơi khác, người sửa mã rất khó biết thay đổi nào làm mất hợp đồng.
+However, separating code does not separate responsibility or eliminate coupling. A method may look unrelated to auditing, yet in production must be audited; a call may require a transaction before touching data; or an async result may need context preserved until completion. If these facts exist only inside pointcut expressions and ordering config elsewhere, developers modifying code can hardly tell which changes break the contract.
 
-**Tài liệu kiến trúc AOP cần trả lời được ba câu hỏi:**
+**AOP architectural documentation must answer three questions:**
 
-1. **Phạm vi:** Những điểm thực thi nào phải, có thể hoặc tuyệt đối không được nhận advice? Đường lời gọi nào đi qua cơ chế AOP?
-2. **Hợp đồng:** Advice được quan sát hoặc thay đổi những gì? Nó có thể bỏ qua thao tác gốc, gọi lại, thay đổi exception, ngăn access, mở transaction, cấp tài nguyên hay tạo side effect không?
-3. **Thứ tự:** Khi nhiều advice cùng áp dụng, cái nào ở ngoài/trong, thứ tự vào/ra và thứ tự xử lý lỗi là gì; tại sao chọn như thế và cách xác minh ra sao?
+1. **Scope:** Which execution points must, may, or strictly must not receive advice? Which call paths pass through the AOP mechanism?
+2. **Contract:** What may advice observe or alter? Can it skip the original operation, retry, translate exceptions, deny access, open transactions, allocate resources, or create side effects?
+3. **Ordering:** When multiple advice layers apply, which are outer vs. inner, what are entry/exit and error-handling orders, why was that order chosen, and how is it verified?
 
-Bài này tập trung vào **AOP nói chung**, không ràng buộc người học vào một thư viện hoặc cơ chế gắn advice nhất định. Cú pháp biểu thức pointcut và quy tắc ưu tiên cụ thể luôn phải được tra theo engine đang sử dụng; tài liệu kiến trúc cần nêu chính xác quy tắc của engine được chọn thay vì giả định mọi engine có cùng semantics.
+This guide focuses on **general AOP** without tying learners to a single library or attachment mechanism. Exact pointcut expression syntax and precedence rules must always be checked against the engine in use; architectural docs should state the chosen engine's exact rules rather than assuming all engines share identical semantics.
 
-## 2. Từ join point tới phạm vi áp dụng thực tế
+## 2. From join points to actual application scope
 
-### 2.1 Phân biệt các tầng phạm vi
+### 2.1 Distinguish scope layers
 
-- **Join point model:** những điểm mà engine có khả năng can thiệp: method execution, method call, constructor, field access hay các loại khác tùy engine.
-- **Pointcut expression:** điều kiện khai báo chọn các join point trong mô hình đó: package, lớp, tên, chữ ký, annotation hoặc ngữ cảnh lời gọi.
-- **Weaving/wiring:** cách thực sự gắn advice. Proxy qua interface thường chỉ can thiệp lời gọi tới đối tượng proxy; bytecode weaving có thể có bề mặt khác.
-- **Runtime entrypoint:** đường mà chương trình thật gọi tới nghiệp vụ. Một phương thức xuất hiện trong danh sách match chưa có nghĩa mọi đường tới nó đều được chặn.
-- **Logical operation:** đơn vị nghiệp vụ cần chính sách, chẳng hạn `order.place` hoặc `payment.capture`. Một operation có thể đi qua nhiều method và một method có thể phục vụ nhiều operation.
+- **Join point model:** points where the engine can intervene: method execution, method call, constructor, field access, or others depending on engine.
+- **Pointcut expression:** declarative condition selecting join points within that model: package, class, name, signature, annotation, or call context.
+- **Weaving/wiring:** how advice actually attaches. Interface proxies usually intercept only calls to the proxy object; bytecode weaving can have a different surface.
+- **Runtime entrypoint:** path through which the live program calls business logic. A method appearing in a match list does not mean every path reaching it is intercepted.
+- **Logical operation:** the business unit requiring policy, such as `order.place` or `payment.capture`. One operation may span multiple methods, and one method may serve multiple operations.
 
-Đừng dùng một câu mơ hồ như “áp dụng cho toàn bộ service”. Cần xác định cụ thể tập đầu vào, các ngoại lệ, cách match và cách quan sát runtime.
+Never write a vague sentence like "applies to all services." Specify concrete inputs, exclusions, matching rules, and runtime observation.
 
-### 2.2 Ghi phạm vi bằng danh mục operation
+### 2.2 Document scope via an operation catalog
 
-Một danh mục tốt có thể biểu diễn như bảng:
+A sound catalog can be structured as a table:
 
-| Operation | Điểm vào / join point | Advice bắt buộc | Ngoại lệ / không áp dụng | Đơn vị |
+| Operation | Entry / Join Point | Mandatory Advice | Exclusions / Do Not Apply | Unit |
 | --- | --- | --- | --- | --- |
-| `order.place` | Cổng nhận lệnh đặt hàng | Authorization, transaction, audit, metrics | Không áp dụng lên helper thuần túy | Một lệnh logic |
-| `order.quote` | Cổng báo giá | Metrics, tracing | Không cần transaction ghi | Một lời gọi |
-| `payment.capture` | Lệnh thu tiền | Authorization, idempotency, audit, metrics | Không tự retry thao tác không idempotent | Một ý định thanh toán |
-| `invoice.preview` | Tạo bản xem thử | Metrics | Không ghi audit thay đổi dữ liệu | Một lần tạo preview |
+| `order.place` | Order command gateway | Authorization, transaction, audit, metrics | Do not apply to pure helpers | One logical command |
+| `order.quote` | Quote gateway | Metrics, tracing | No write transaction needed | One invocation |
+| `payment.capture` | Capture command | Authorization, idempotency, audit, metrics | Never auto-retry non-idempotent ops | One payment intent |
+| `invoice.preview` | Preview generator | Metrics | Do not emit data-mutation audits | One preview run |
 
-Đây là **ví dụ kiến trúc**. Khi dùng trong dự án, mỗi hàng còn cần ID ổn định, owner, nơi khai báo pointcut, điểm giải quyết context, mức độ quan trọng và bộ test minh chứng. Tên method có thể xuất hiện để định vị code, nhưng **không tự trở thành căn cứ cấp quyền**.
+This is an **architectural example**. In an actual project, each row also needs a stable ID, owner, where the pointcut is declared, where context is resolved, criticality level, and verification test suite. Method names may appear to locate code, yet **never become authorization grounds by themselves**.
 
-### 2.3 Ghi danh sách bao phủ và khoảng trống
+### 2.3 Document coverage lists and gaps
 
-Có thể biểu diễn:
+This can be expressed as:
 
-- `R`: tập operation/join point **bắt buộc** áp chính sách.
-- `M`: tập join point **thực sự match và được instrument**.
-- `R ∖ M`: những điểm cần chính sách nhưng bị bỏ sót (*false negative*).
-- `M ∖ R`: những điểm bị áp dụng ngoài dự kiến (*false positive*).
+- `R`: set of operations/join points **required** to receive a policy.
+- `M`: set of join points **actually matched and instrumented**.
+- `R ∖ M`: points needing policy that were missed (*false negatives*).
+- `M ∖ R`: points unexpectedly intercepted (*false positives*).
 
-Ví dụ pointcut dùng tên `save*` có thể bỏ sót `placeOrder` dù phương thức cũng ghi dữ liệu. Một pointcut dùng package có thể bắt nhầm utility thuần túy. Tài liệu cần ghi **điều kiện khớp** lẫn **danh sách kỳ vọng**, vì chỉ chép nguyên regex không nói được ý định.
+For instance, a pointcut matching `save*` can miss `placeOrder` even though it writes data. A package-based pointcut can accidentally catch pure utilities. Docs must record both **matching conditions** and **expected lists**, because copying raw regex alone fails to convey intent.
 
-Nếu engine không hỗ trợ xuất danh sách match, sử dụng integration test qua entrypoint thật với advice thử nghiệm để ghi các điểm thực thi được quan sát. Khi thay đổi pointcut, so sánh tập thực tế trước/sau.
+If the engine cannot dump matched lists, run integration tests via real entry points using test probes to record observed execution points. When changing a pointcut, diff the actual sets before and after.
 
-### 2.4 Những đường gọi cần được ghi rõ
+### 2.4 Call paths that must be documented explicitly
 
-| Đường gọi hoặc trường hợp | Rủi ro tài liệu thường bỏ sót |
+| Call Path or Case | Risk Documentation Commonly Misses |
 | --- | --- |
-| Lời gọi từ bên ngoài qua proxy | Thường là đường dễ thấy nhất, nhưng cấu hình có thể thiếu |
-| Target được gọi trực tiếp | Đi vòng proxy, advice không chạy |
-| Self-invocation (`this.method()`) | Có thể không đi qua proxy tùy engine |
-| Lớp/constructor/static/final/private method | Khả năng can thiệp phụ thuộc kỹ thuật weaving/proxy |
-| Method overload, generic bridge, annotation trên interface | Resolver có thể chọn nhầm chữ ký hoặc không thấy metadata |
-| Callback, task trên executor, consumer sự kiện | Đường vào khác với lời gọi HTTP/CLI ban đầu |
-| Method trả future/publisher | Trả handle chưa đồng nghĩa hoàn tất công việc |
-| Reflection và dynamic dispatch | Điểm chặn phụ thuộc vào đường gọi và engine thực tế |
+| External calls through proxy | Most visible path, yet wiring may be missing |
+| Direct target calls | Bypasses proxy, advice never runs |
+| Self-invocation (`this.method()`) | May skip proxy depending on engine |
+| Classes/constructors/static/final/private methods | Interceptability depends on weaving/proxy tech |
+| Overloads, generic bridges, interface annotations | Resolvers may pick wrong signature or miss metadata |
+| Callbacks, executor tasks, event consumers | Entry path differs from initial HTTP/CLI call |
+| Methods returning future/publisher | Returning handle does not mean work finished |
+| Reflection and dynamic dispatch | Interception depends on call path and real engine |
 
-Khi cần bảo vệ một tài nguyên quan trọng, tài liệu phải chỉ ra **ranh giới cưỡng chế** mà mọi đường tới tài nguyên đều bắt buộc đi qua, hoặc lớp kiểm soát bổ sung tại kho dữ liệu/resource. Không dựa vào giả định “advice áp dụng mọi nơi” khi chưa kiểm chứng.
+When protecting a critical resource, documentation must identify the **enforcement boundary** that every path to the resource must traverse, or supplemental guards at the data store/resource layer. Never rely on "advice applies everywhere" unverified.
 
-## 3. Hợp đồng của một advice gồm những gì?
+## 3. What belongs in an advice contract?
 
-Một **advice contract** là mô tả rõ quyền và nghĩa vụ của mã cắt ngang. Nên ghi:
+An **advice contract** clearly states the rights and duties of cross-cutting code. Document:
 
-- **Precondition:** điều gì phải có trước khi advice chạy: principal đã xác thực, request context, deadline, transaction state, cấu hình metric.
-- **Execution semantics:** advice có gọi thao tác gốc không, tối đa bao nhiêu lần, thời điểm nào; có được short-circuit hoặc retry không.
-- **Success semantics:** caller nhận kết quả gốc hay kết quả biến đổi? Có ghi audit/commit/cache hay không?
-- **Failure semantics:** exception gốc được giữ nguyên, chuyển đổi hay nuốt; lỗi instrumentation có được làm hỏng nghiệp vụ không?
-- **Cancellation/interruption:** khi cancel, timeout hoặc thread bị interrupt, xử lý tài nguyên và tín hiệu như thế nào.
-- **Ownership:** ai cấp và ai giải phóng lock, transaction, context scope, semaphore permit, span, buffer.
-- **Side effects:** ghi log/audit, tạo telemetry, gọi dịch vụ phụ, retry, ghi cache, phát sự kiện; có thực hiện trước hay sau commit?
-- **Invariants:** điều kiện bắt buộc giữ, ví dụ “một call được chấp nhận gây đúng một lần gọi gốc” hoặc “không side effect khi chưa được phân quyền”.
-- **Non-functional properties:** overhead, allocation, timeout, giới hạn queue và hành vi khi backend telemetry lỗi.
+- **Preconditions:** what must exist before advice runs: authenticated principal, request context, deadline, transaction state, metric config.
+- **Execution semantics:** does advice call the original operation, at most how many times, when; may it short-circuit or retry?
+- **Success semantics:** does the caller receive the original or a transformed result? Are audits/commits/caches written?
+- **Failure semantics:** is the original exception preserved, translated, or swallowed; may instrumentation errors fail the business call?
+- **Cancellation/interruption:** on cancel, timeout, or thread interrupt, how are resources and signals handled?
+- **Ownership:** who acquires and releases locks, transactions, context scopes, semaphore permits, spans, and buffers?
+- **Side effects:** writing logs/audits, emitting telemetry, calling helper services, retrying, populating caches, publishing events; do they happen before or after commit?
+- **Invariants:** mandatory guarantees, e.g., "an accepted call triggers exactly one underlying call" or "no side effects before authorization."
+- **Non-functional properties:** overhead, allocations, timeouts, queue limits, and behavior when telemetry backends fail.
 
-Không phải advice nào cũng được phép “thực thi gốc đúng một lần”. Advice caching có thể trả cache hit mà không gọi gốc; retry advice có thể cố ý gọi nhiều lần. Điều quan trọng là **ngoại lệ khỏi nguyên tắc một lần phải được ghi rõ**, kèm idempotency, số lần tối đa và tác động side effect.
+Not every advice is restricted to "execute target exactly once." Caching advice may return a cache hit without calling the target; retry advice may intentionally invoke multiple times. What matters is **documenting every exception to once-only execution**, along with idempotency, max attempts, and side-effect impact.
 
-### 3.1 Bảng hợp đồng minh họa
+### 3.1 Illustrative contract table
 
-| Aspect | Có thể chặn lời gọi? | Có thể gọi lại gốc? | Thay đổi kết quả/lỗi? | Tài nguyên và điều kiện |
+| Aspect | Can Block Call? | Can Re-Invoke Target? | Modifies Result/Error? | Resources & Conditions |
 | --- | --- | --- | --- | --- |
-| Authorization | Có, khi deny | Không | Có thể trả lỗi từ chối định nghĩa trước | Principal/action/resource/context tin cậy |
-| Metrics | Không, nếu quan sát thuần túy | Không | Không, theo chính sách cách ly telemetry | Bộ đếm/histogram, bộ đệm có giới hạn |
-| Retry | Có thể dừng sau số lần thử | Có, theo chính sách | Có thể đưa lỗi cuối khi hết lượt | Idempotency, backoff, deadline, hủy |
-| Transaction | Có thể rollback/đưa lỗi | Thường không | Theo hợp đồng transaction | Begin/commit/rollback, ownership |
-| Audit bắt buộc | Có thể fail-closed | Không tự gọi lại nghiệp vụ | Có thể từ chối nếu audit không được đảm bảo | Kho audit có độ bền được định nghĩa |
-| Tracing | Không, nếu chỉ quan sát | Không | Không, trừ chính sách đã công bố | Span/context scope, propagation |
+| Authorization | Yes, on deny | No | May return predefined denial error | Trusted principal/action/resource/context |
+| Metrics | No, if pure observer | No | No, per telemetry isolation policy | Counters/histograms, bounded buffers |
+| Retry | May stop after attempt limit | Yes, per policy | May surface final error when exhausted | Idempotency, backoff, deadline, cancellation |
+| Transaction | May roll back/raise error | Typically no | Per transaction contract | Begin/commit/rollback, ownership |
+| Mandatory audit | May fail closed | Never retries business logic | May reject if audit cannot be guaranteed | Audit store with defined durability |
+| Tracing | No, if observation-only | No | No, unless explicitly published policy | Span/context scope, propagation |
 
-Bảng không áp đặt mọi dự án phải thực hiện như vậy; nó bắt người thiết kế **quyết định tường minh**. Một aspect đo lường có thể được thiết kế fail-open, còn một policy audit có thể fail-closed. Không được lấy chính sách tiện nhất cho telemetry áp dụng ngầm cho bảo mật.
+This table does not dictate how every project must behave; it forces designers to **decide explicitly**. A metrics aspect can be designed fail-open, whereas an audit policy may be fail-closed. Never silently apply the convenience policy of telemetry to security.
 
-### 3.2 Hợp đồng lỗi và `finally`
+### 3.2 Error contracts and `finally`
 
-Một around advice đồng bộ thường đặt cleanup trong `finally`:
+Synchronous around advice typically places cleanup in `finally`:
 
 ~~~java
 long started = System.nanoTime();
@@ -110,19 +110,19 @@ try {
 }
 ~~~
 
-Đây là **pseudocode Java**, các hàm `proceedOnce` và `recordMeasurement` chỉ biểu diễn ý tưởng. Cần lưu ý `recordMeasurement` có thể ném exception và che mất kết quả/lỗi nghiệp vụ nếu không cô lập lỗi đo đạc theo hợp đồng. Tương tự, transaction advice phải phân biệt thành công và exception, xử lý rollback/commit theo semantics thật.
+This is **Java pseudocode**; `proceedOnce` and `recordMeasurement` merely illustrate the concept. Note that `recordMeasurement` can throw an exception and mask the business result/error if measurement failures are not isolated per contract. Likewise, transaction advice must distinguish normal completion from exceptions and handle rollback/commit per real semantics.
 
-Điều kiện đặc biệt như `Error` nghiêm trọng, huỷ tác vụ hoặc tiến trình bị dừng không thể được bảo đảm giải phóng tài nguyên chỉ bằng lời hứa “finally luôn chạy”. Tài liệu cần giới hạn mức bảo đảm và cơ chế khôi phục bên ngoài nếu có.
+Extreme conditions such as fatal `Error`s, task cancellation, or process termination cannot rely purely on "finally always runs" to release resources. Docs must state guarantee bounds and any external recovery mechanisms.
 
-## 4. Thứ tự advice là một phần của hành vi quan sát được
+## 4. Advice ordering is part of observable behavior
 
-Giả sử có ba decorator dạng around:
+Suppose three around-style decorators wrap an operation:
 
 ~~~text
 A(B(C(operation)))
 ~~~
 
-Khi thành công, thứ tự đi vào là:
+On success, entry/exit order is:
 
 ~~~text
 A enter
@@ -134,17 +134,17 @@ B exit
 A exit
 ~~~
 
-Đây là **thứ tự lồng nhau dạng stack**, không phải “A rồi B rồi C và kết thúc”. Với `finally`, phần thoát thường diễn ra theo chiều ngược lại. Nếu một advice ném lỗi hoặc short-circuit, những advice nằm phía trong có thể **không hề chạy**.
+This is **stack-like nested ordering**, not "A then B then C and done." With `finally`, exit generally occurs in reverse order. If any advice throws or short-circuits, inner advice layers may **never run at all**.
 
-### 4.1 Tài liệu phải dùng từ “outside/inside”
+### 4.1 Documentation must use "outside/inside" terminology
 
-Câu “authorization trước transaction” vẫn có thể bị hiểu mơ hồ nếu engine có quy tắc ưu tiên ngược với cách viết danh sách. Ghi rõ:
+Saying "authorization before transaction" remains ambiguous if an engine's precedence rules run opposite to list order. Write explicitly:
 
 ~~~text
 Outer -> inner:
   Audit -> Authorization -> Transaction -> Operation
 
-Một lần thành công:
+Success run:
   audit-start
   authorization-check
   transaction-open
@@ -152,36 +152,36 @@ Một lần thành công:
   transaction-commit
   audit-success
 
-Một lần bị deny:
+Denied run:
   audit-start
   authorization-deny
   audit-failure
-  (transaction không được mở, business không chạy)
+  (transaction not opened, business does not run)
 ~~~
 
-Thứ tự này là **ví dụ hợp đồng đã chọn**, không phải thứ tự mặc định của mọi AOP engine. Engine nào cũng cần được kiểm tra mapping cụ thể từ cấu hình order/precedence sang chuỗi ngoài→trong.
+This order is **an illustrative chosen contract**, not the default of every AOP engine. For every engine, verify exact mapping from precedence/order config to the outer-to-inner chain.
 
-### 4.2 Những thay đổi khi đổi vị trí aspect
+### 4.2 What changes when aspects swap positions
 
-**Authorization ngoài transaction:** chính sách phân quyền được kiểm tra trước khi mở transaction nghiệp vụ; từ chối quyền không mở transaction đó. Nếu policy cần đọc dữ liệu phải nhất quán với transaction, việc kiểm tra có thể cần cơ chế phối hợp khác; ghi rõ lựa chọn.
+**Authorization outside transaction:** permissions are verified before opening the business transaction; denied requests never open that transaction. If policy evaluation needs data consistent with the transaction, a separate coordination mechanism may be required; document the choice.
 
-**Transaction ngoài authorization:** kiểm tra quyền nằm trong transaction, có thể giúp đọc resource state nhất quán, nhưng một request bị deny vẫn có chi phí transaction. Nếu quyền cần được kiểm tra trước bất kỳ side effect nào, các side effect khác ở tầng transaction/begin phải được đánh giá.
+**Transaction outside authorization:** permission checks sit inside the transaction, which may help read consistent resource state, yet denied requests still incur transaction cost. If permissions must run before any side effects, evaluate side effects in transaction start/begin too.
 
-**Retry ngoài transaction:** mỗi attempt có thể mở transaction riêng. **Transaction ngoài retry:** nhiều attempt có thể nằm trong cùng một transaction tùy semantics; rollback, lock và khả năng retry của tài nguyên có thể khác. Không tự coi hai cách tương đương.
+**Retry outside transaction:** each attempt can open its own transaction. **Transaction outside retry:** multiple attempts may share one transaction depending on semantics; rollback, locking, and resource retryability differ. Never assume the two are equivalent.
 
-**Metrics ngoài retry:** thường đo latency của **logical operation**, gồm các lần thử và chờ backoff. **Metrics trong retry:** đo từng attempt. Cả hai đều có giá trị, nhưng **counter, mẫu số lỗi và tên metric** khác nhau.
+**Metrics outside retry:** typically measures **logical operation** latency, including retries and backoff waits. **Metrics inside retry:** measures individual attempts. Both are useful, yet **counters, error denominators, and metric names** differ.
 
-**Audit ngoài cache:** có thể audit cả request cache hit. **Audit trong cache:** nếu cache trả về trước khi gọi gốc, advice bên trong có thể không chạy. Nếu audit là yêu cầu bắt buộc với mọi lần đọc nhạy cảm, thứ tự đó có thể vi phạm hợp đồng.
+**Audit outside cache:** can audit cache-hit reads too. **Audit inside cache:** if cache returns before calling the target, inner advice may not run. If auditing is mandatory for every sensitive read, that order violates the contract.
 
-**Tracing ngoài async callback:** span có thể chỉ bao quanh thời gian tạo future. Muốn span end-to-end phải thiết kế closure tại completion và truyền context theo vòng đời.
+**Tracing outside async callbacks:** spans may cover only future creation. End-to-end spans require closing at completion and propagating context across the lifecycle.
 
-Bởi vậy, “thứ tự” không chỉ là số ưu tiên. Tài liệu nên có **trace thời gian, semantics trong các nhánh success/deny/failure/cancel và lý do chọn**, rồi test với chính đường thực thi đó.
+Thus "ordering" is not just a priority integer. Documentation should include **timing traces, semantics across success/deny/failure/cancel branches, and rationale**, then test that exact execution path.
 
-## 5. Ví dụ Java 17+: chứng minh thứ tự bằng composition tường minh
+## 5. Java 17+ example: proving order with explicit composition
 
-Để thấy cách **outside/inside** thay đổi hành vi, chương trình sau dùng interface và decorator thuần Java. Đây là mô hình minh họa cơ chế bao quanh tương đương với around advice; nó không phụ thuộc runtime weaving. Các hàm `audit`, `authorize` và `transaction` đại diện cho ba advice, còn `business` là hành vi gốc.
+To see how **outside/inside** alters behavior, the program below uses plain Java interfaces and decorators. It models wrapping behavior equivalent to around advice without runtime weaving. `audit`, `authorize`, and `transaction` represent three advice layers, and `business` is the core operation.
 
-**Tệp: `AspectOrderDemo.java`**
+**File: `AspectOrderDemo.java`**
 
 ~~~java
 public class AspectOrderDemo {
@@ -218,7 +218,7 @@ public class AspectOrderDemo {
 
     static Operation transaction(Operation next) {
         return id -> {
-            // Đây chỉ là dấu vết thứ tự, không phải transaction ACID.
+            // Order trace only, not a real ACID transaction.
             System.out.println("tx begin");
             try {
                 String result = next.call(id);
@@ -261,14 +261,14 @@ public class AspectOrderDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac AspectOrderDemo.java
 java AspectOrderDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 === audit outside ===
@@ -291,283 +291,283 @@ auth check
 caller=DENIED
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-- Với `audit(authorize(transaction(business)))`, audit **bao ngoài** authorization và transaction. Khi `ok-7` được phép, cả ba lớp chạy theo thứ tự vào rồi thoát ngược.
-- Với `bad-3` ở biến thể audit ngoài cùng, authorization từ chối trước khi transaction và business chạy. Audit vẫn ghi được một lần từ chối và `audit exit` luôn xuất hiện.
-- Với `authorize(audit(transaction(business)))`, authorization nằm **ngoài** audit. Khi bị deny ngay từ authorization, audit không chạy. Chỉ thay đổi thứ tự đã làm thay đổi hành vi quan sát được.
-- Code `transaction` **không mở transaction thật**, chỉ mô phỏng lifecycle để diễn giải thứ tự. Một implementation production còn phải quản lý commit/rollback/connection, transaction nesting và lỗi khi commit; không được suy ra tính nguyên tử dữ liệu từ các dòng in.
-- Kiểm tra `id.startsWith("ok-")` chỉ là **điều kiện demo**, hoàn toàn không phải chính sách bảo mật thực tế. Authorization thật phải dùng principal đã xác thực, action, resource và context tin cậy; không được suy quyền chỉ từ ID hoặc prefix do caller gửi.
+- With `audit(authorize(transaction(business)))`, audit **wraps outside** authorization and transaction. When `ok-7` is allowed, all three layers enter in order and exit in reverse order.
+- With `bad-3` under audit-outermost, authorization rejects before transaction and business run. Audit still logs the denial and `audit exit` runs.
+- With `authorize(audit(transaction(business)))`, authorization sits **outside** audit. When denied immediately by authorization, audit never executes. Changing only ordering altered observable behavior.
+- The `transaction` code **does not open a real transaction**; it merely simulates lifecycle to demonstrate ordering. Production code must manage commits/rollbacks/connections, transaction nesting, and commit errors; never infer data atomicity from printed lines.
+- Checking `id.startsWith("ok-")` is purely a **demo condition**, not a real security policy. Real authorization must rely on authenticated principals, actions, resources, and trusted context—never inferring access rights from caller-supplied IDs or prefixes.
 
-Khi dùng engine AOP thực tế, bạn không nhất thiết gọi decorator thủ công, nhưng **hợp đồng thứ tự** cần mô tả kết quả tương tự và được xác minh bằng test tích hợp qua điểm chặn thật. Nếu engine không cho phép đảm bảo thứ tự như yêu cầu, phải điều chỉnh thiết kế hoặc hợp đồng thay vì giả vờ thứ tự không quan trọng.
+With a real AOP engine, you do not necessarily wire decorators manually, yet the **ordering contract** must describe equivalent outcomes and be verified by integration tests through real interception points. If the engine cannot guarantee required ordering, revise the design or contract rather than pretending order does not matter.
 
-## 6. Mẫu tài liệu dành cho một aspect
+## 6. Documentation template for an aspect
 
-Một bản ghi gọn nhưng đủ khả năng kiểm chứng có thể dùng cấu trúc sau:
+A compact yet verifiable specification can use this structure:
 
 ~~~yaml
 aspectId: order-audit
-purpose: "Ghi nhận kết quả các lệnh thay đổi đơn hàng"
-owner: "Nhóm sở hữu kiểm soát audit"
+purpose: "Record outcomes of order-mutating commands"
+owner: "Audit Governance Team"
 criticality: required
 version: 1
 
 scope:
   operationIds: ["order.place", "order.cancel"]
-  joinPointKind: "method execution tại command boundary"
-  pointcutBinding: "annotation/manifest đã kiểm tra"
+  joinPointKind: "method execution at command boundary"
+  pointcutBinding: "verified annotation/manifest"
   exclusions: ["health probes", "pure utilities"]
   runtimeEntrypoints: ["command gateway", "job consumer"]
 
 contract:
   allowedToShortCircuit: false
   originalInvocationCount: 1
-  success: "ghi audit sau kết quả được xác nhận theo chính sách"
-  error: "ghi loại lỗi an toàn, giữ nguyên lỗi gốc"
-  cancellation: "ghi canceled theo hợp đồng vòng đời"
-  timeout: "có timeout rõ cho sink"
-  dataClassification: "không ghi token, secret hoặc payload nhạy cảm"
-  auditSinkFailure: "theo chính sách fail-closed đã được duyệt"
+  success: "write audit after confirmed outcome per policy"
+  error: "record safe error category, preserve original error"
+  cancellation: "record canceled per lifecycle contract"
+  timeout: "explicit sink timeout configured"
+  dataClassification: "never log tokens, secrets, or sensitive payloads"
+  auditSinkFailure: "per approved fail-closed policy"
 
 order:
   outside: ["authorization", "transaction"]
-  inside: ["metrics"] 
-  rationale: "ghi lại cả các kết quả bị từ chối trước thực thi"
-  verifiedSequence: "xác nhận trong integration test"
+  inside: ["metrics"]
+  rationale: "record denied calls before execution too"
+  verifiedSequence: "verified in integration tests"
 
 verification:
-  coverageTest: "đối chiếu danh mục operation với pointcut match"
+  coverageTest: "reconcile operation catalog with pointcut matches"
   orderTest: "success, deny, exception, retry, cancellation"
-  performanceTest: "overhead tại tải đỉnh"
+  performanceTest: "overhead at peak load"
 ~~~
 
-**Đây chỉ là mẫu YAML minh họa**, không phải cấu hình thực thi của một framework. Giá trị `outside/inside` cần định nghĩa một quy ước nhất quán; ví dụ này đòi hỏi nhóm kỹ thuật phải suy ra thứ tự cụ thể cùng cơ chế mapping theo engine. Nếu có nhiều lớp nằm ngoài/trong, hãy ghi **một chuỗi lồng nhau đầy đủ** và không chỉ hai danh sách rời.
+**This is merely an illustrative YAML template**, not an executable framework configuration. `outside`/`inside` values require a consistent convention; this template expects engineers to derive concrete order and engine mapping explicitly. When many layers sit outside/inside, write **one complete nested chain** rather than two disconnected lists.
 
-Một mô tả như “audit chạy sau transaction” cũng chưa đủ khi cần biết nó ghi trước commit, sau commit, sau rollback hay sau kết quả được công bố. Nếu yêu cầu lưu audit chắc chắn đi cùng thay đổi dữ liệu, phải xác định mô hình độ bền và atomicity của sink; chỉ gắn một advice ở “sau” không tự tạo bảo đảm giao dịch.
+A statement like "audit runs after transaction" is also incomplete without knowing whether it writes before commit, after commit, after rollback, or after result publication. If audit persistence must stay consistent with data mutations, specify sink durability and atomicity; placing advice "after" does not create transactional guarantees by itself.
 
-### Các trường tài liệu không thể thiếu
+### Essential documentation fields
 
-1. **Tên và trách nhiệm:** phân biệt aspect quan sát, aspect thay đổi semantics và aspect kiểm soát bắt buộc.
-2. **Owner và đường tới code/config:** biết người chịu trách nhiệm sửa pointcut và cập nhật test.
-3. **Operation contract:** chính sách tác động tới request logic, lời gọi method, attempt hay event?
-4. **Join point/kỹ thuật gắn:** method execution hay call; proxy, weaving hoặc instrumentation; giới hạn các loại method.
-5. **Điều kiện chọn:** biểu thức thực tế, annotation, manifest, danh sách exclude và đường bypass có thể xảy ra.
-6. **Hành vi qua mọi trạng thái:** success, failure, deny, timeout, retry, cache hit, cancel, async completion.
-7. **Thứ tự/tương tác:** đầy đủ outer→inner, ai nắm transaction/context, ai đếm logical operation và attempt.
-8. **Ngưỡng vận hành:** timeout, overhead, budget memory/queue, logging rate, sampling và degraded mode.
-9. **Test chứng minh:** nơi kiểm tra coverage/ordering, các lệnh chạy và kết quả kỳ vọng.
-10. **Lý do quyết định:** các phương án đã cân nhắc, rủi ro, lúc nào phải xem xét lại.
+1. **Name and responsibility:** distinguish observational, semantics-altering, and mandatory control aspects.
+2. **Owner and path to code/config:** identify who is responsible for updating pointcuts and tests.
+3. **Operation contract:** does the policy apply to logical requests, method calls, attempts, or events?
+4. **Join point/attachment mechanism:** method execution vs. call; proxy, weaving, or instrumentation; method-kind limitations.
+5. **Selection criteria:** actual expressions, annotations, manifests, exclusion lists, and possible bypass paths.
+6. **Behavior across all states:** success, failure, deny, timeout, retry, cache hit, cancel, async completion.
+7. **Ordering/interactions:** full outer-to-inner chain, who owns transactions/context, who counts logical operations vs. attempts.
+8. **Operational thresholds:** timeouts, overhead, memory/queue budgets, logging rates, sampling, and degraded modes.
+9. **Verification tests:** where coverage/ordering tests live, commands to run, and expected outcomes.
+10. **Decision rationale:** alternatives considered, risks, and triggers to revisit.
 
-## 7. ADR: ghi quyết định thứ tự bằng lý do, không chỉ cấu hình
+## 7. ADR: recording ordering decisions with rationale, not just config
 
-**Architecture Decision Record (ADR)** phù hợp để ghi các quyết định ảnh hưởng toàn codebase. Nó cần có:
+An **Architecture Decision Record (ADR)** works well for decisions affecting the whole codebase. Include:
 
-- **Bối cảnh:** hệ thống có những aspect nào, điểm nào chịu transaction, audit, retry, cache, tracing; lỗi thực tế nào cần ngăn.
-- **Yêu cầu:** không có side effect trước authorization; audit phải ghi cả deny; retry phải có giới hạn; metrics end-to-end; deadline.
-- **Các phương án:** authorization ngoài/ trong transaction, audit ngoài/trong authorization, retry ngoài/trong transaction.
-- **Quyết định cụ thể:** outer→inner và semantic trên nhánh success/error/deny/cancel.
-- **Lập luận:** vì sao thứ tự đó đúng cho mục tiêu dữ liệu/bảo mật/quan sát.
-- **Hệ quả:** chi phí, bất lợi, những trường hợp vẫn chưa được bảo vệ.
-- **Kiểm chứng:** integration test hoặc trace minh chứng, và điều kiện cần review lại.
+- **Context:** which aspects exist, what faces transactions, audits, retries, caching, tracing; what real bugs must be prevented.
+- **Requirements:** no side effects before authorization; audits must capture denials; retries bounded; metrics end-to-end; deadlines.
+- **Options:** authorization outside/inside transaction, audit outside/inside authorization, retry outside/inside transaction.
+- **Concrete decision:** outer-to-inner chain and semantics across success/error/deny/cancel branches.
+- **Rationale:** why that order satisfies data, security, and observability goals.
+- **Consequences:** costs, trade-offs, remaining unprotected cases.
+- **Verification:** integration tests or trace evidence, and review triggers.
 
-Ví dụ ADR rút gọn:
+Compact ADR example:
 
 ~~~markdown
-# ADR: Audit bao ngoài Authorization
+# ADR: Audit Wraps Outside Authorization
 
-## Trạng thái
+## Status
 Accepted
 
-## Bối cảnh
-Mọi lời gọi vào cổng đặt hàng cần ghi nhận kết quả cho phép/từ chối.
+## Context
+Every call entering the order gateway must record allow/deny outcomes.
 
-## Quyết định
-Chuỗi outer -> inner: Audit -> Authorization -> Transaction -> Business.
-Deny bởi Authorization không mở Transaction và không chạy Business.
-Audit phát một bản ghi kết quả deny với dữ liệu đã được làm sạch.
+## Decision
+Outer -> inner chain: Audit -> Authorization -> Transaction -> Business.
+Denial by Authorization does not open Transaction and does not run Business.
+Audit emits one deny record containing sanitized metadata.
 
-## Hệ quả
-Có chi phí audit cho các lời gọi bị từ chối.
-Lỗi audit sink được xử lý theo chính sách riêng đã được phê duyệt.
+## Consequences
+Denied calls incur audit cost.
+Audit sink failures follow a separately approved policy.
 
-## Kiểm chứng
-Integration test xác nhận sequence khi success, deny, business failure.
+## Verification
+Integration tests confirm sequences across success, deny, and business failure.
 ~~~
 
-Đây là **một mẫu tài liệu ADR**, không phải mô tả về một hệ thống đã triển khai. ADR phải được liên kết từ operation catalog và từ code/config pointcut để người refactor có thể truy ngược lý do.
+This is **an ADR template**, not a description of a deployed system. Link ADRs from the operation catalog and pointcut code/configs so maintainers refactoring code can trace back to the rationale.
 
-## 8. Quy tắc đặt tên metric và định nghĩa mẫu số cũng là hợp đồng
+## 8. Metric naming and denominator definitions are contracts too
 
-Khi metrics được lồng cùng retry hoặc cache, thứ tự ảnh hưởng trực tiếp số đếm:
+When metrics nest with retries or caches, order directly alters counts:
 
-- `requests_total`: đếm yêu cầu logic ở biên; một yêu cầu có thể tạo nhiều attempts.
-- `attempts_total`: đếm từng lần thử.
-- `denied_total`: đếm các lần bị từ chối trước khi nghiệp vụ chạy.
-- `operation_duration_seconds`: cần biết bao gồm queue/retry/backoff hay chỉ một attempt.
-- `transaction_duration_seconds`: chỉ thời gian transaction thực tế, không tự tương đương thời gian end-to-end.
+- `requests_total`: counts logical requests at boundary; one request may spawn multiple attempts.
+- `attempts_total`: counts each attempt.
+- `denied_total`: counts calls rejected before business logic runs.
+- `operation_duration_seconds`: clarify whether it includes queuing/retries/backoff or only a single attempt.
+- `transaction_duration_seconds`: actual transaction duration only, not synonymous with end-to-end latency.
 
-Với một request bị lỗi hai lần, rồi thành công lần ba, nếu metrics ở ngoài retry, nó có thể ghi một logical request thành công; metrics ở trong retry có thể ghi ba attempts với hai lỗi. Cả hai bộ số đều có thể đúng theo định nghĩa, nhưng không được trộn mẫu số của chúng.
+For a request that fails twice and succeeds on the third try, metrics outside retry record one successful logical request; metrics inside retry record three attempts with two errors. Both numbers can be accurate by their definitions, provided their denominators are never mixed.
 
-**Tài liệu cần định nghĩa đơn vị đo, điểm bắt đầu/kết thúc, loại lỗi, cách xử lý timeout/cancel và cách aggregating qua nhiều instance.** Không nên dùng một tên metric cũ khi thay đổi semantics của advice; cân nhắc version hoặc tên mới để dashboard và cảnh báo không im lặng đổi ý nghĩa.
+**Documentation must specify measurement units, start/end points, error categories, timeout/cancellation handling, and cross-instance aggregation.** Never reuse an old metric name when changing advice semantics; version or rename metrics so dashboards and alerts do not silently change meaning.
 
-## 9. Hợp đồng cho lời gọi bất đồng bộ và stream
+## 9. Contracts for asynchronous calls and streams
 
 ### 9.1 Future/CompletionStage
 
-Một around advice bao quanh method trả về `CompletionStage<Result>` có thể kết thúc ngay lúc method trả stage, dù I/O và kết quả thật sẽ tới sau. Cần ghi rõ:
+Around advice wrapping a method returning `CompletionStage<Result>` can finish the instant the method returns the stage, even though I/O and actual results arrive later. Document explicitly:
 
-- **Giới hạn quan sát:** đo thời gian phương thức trả stage hay thời gian stage hoàn tất?
-- **Thời điểm kết thúc:** success/exceptional completion/cancellation/timeout, có đúng một lần terminal không?
-- **Resource ownership:** transaction, semaphore permit, trace span hoặc context scope được giải phóng ở đâu?
-- **Failure mapping:** exception tại lúc tạo stage khác exceptional completion về sau.
-- **Callback affinity:** callback có thể chạy trên thread hoàn tất stage; tránh I/O chặn hoặc ném lỗi telemetry làm thay đổi kết quả.
-- **Context propagation:** `ThreadLocal` trên thread gọi không tự đi qua executor.
+- **Observation boundary:** does it measure time until stage return or until stage completion?
+- **Terminal timing:** success/exceptional completion/cancellation/timeout—guaranteed exactly one terminal emission?
+- **Resource ownership:** where are transactions, semaphore permits, trace spans, or context scopes released?
+- **Failure mapping:** throwing when creating the stage differs from exceptional completion later.
+- **Callback affinity:** callbacks may run on the thread completing the stage; avoid blocking I/O or letting telemetry errors alter results.
+- **Context propagation:** `ThreadLocal` on the caller thread does not automatically cross executors.
 
-Không thể tự động bảo đảm một transaction nằm bên ngoài lời gọi tạo future sẽ bao trùm toàn bộ việc xử lý bất đồng bộ. Nếu cần transaction cho phần xử lý thực tế, chọn boundary ở nơi thực hiện thao tác dữ liệu và xác minh bằng test.
+You cannot automatically guarantee a transaction wrapping a future-creating call covers all asynchronous work. If async data work needs transactions, place the boundary where data operations actually execute and verify via tests.
 
-### 9.2 Publisher và luồng sự kiện
+### 9.2 Publishers and event streams
 
-Một publisher có thể chưa chạy khi object được tạo, sau đó có nhiều subscription và nhiều phần tử. Tài liệu phải nói rõ **một operation** đang được tính theo lần tạo publisher, lần subscribe, từng `onNext` hay toàn vòng đời subscription.
+A publisher may not start executing when created, and later have multiple subscriptions and multiple elements. Documentation must clarify whether **one operation** counts publisher creation, each subscription, each `onNext`, or the entire subscription lifecycle.
 
-Nếu advice can thiệp vào callback, phải bảo toàn số `request(n)`, `cancel`, tín hiệu terminal và thứ tự theo hợp đồng của giao thức. Một advice logging không được tự `subscribe` để “xem dữ liệu”, thay đổi demand hoặc tạo queue vô hạn rồi làm hỏng backpressure. Đối với nguồn dài vô hạn, không thể giả định “sẽ có onComplete” để đóng mọi tài nguyên.
+If advice hooks into callbacks, it must preserve `request(n)`, `cancel`, terminal signals, and ordering per protocol contract. Logging advice must never `subscribe` on its own to "peek at data," alter demand, or introduce unbounded queues that break backpressure. For infinite streams, never assume `onComplete` will arrive to close resources.
 
-### 9.3 Cancellation và timeout
+### 9.3 Cancellation and timeouts
 
-Cần phân biệt **trạng thái đại diện** với **công việc nền thật sự đã dừng**. Ví dụ hủy một `CompletableFuture` không đảm bảo mọi I/O đã bị ngắt. Nếu một advice trả permit ngay khi future chuyển sang canceled nhưng job nền vẫn sử dụng tài nguyên, concurrency limiter có thể nhận thêm công việc quá capacity thực. Chính sách phải xác định “in-flight” theo tài nguyên thực tế và có cơ chế cleanup phù hợp.
+Distinguish **representative handle state** from **background work actually stopping**. Canceling a `CompletableFuture`, for instance, does not guarantee underlying I/O was interrupted. If advice releases a semaphore permit as soon as a future turns canceled while the background job still consumes resources, concurrency limiters can admit work beyond real capacity. Policies must define "in-flight" by actual resource usage and provide matching cleanup.
 
-## 10. Chi phí quan sát và giới hạn tài nguyên là một phần tài liệu
+## 10. Observation cost and resource limits belong in documentation
 
-Thứ tự advice cũng thay đổi chi phí và hành vi khi quá tải:
+Advice ordering also shifts overhead and behavior under overload:
 
-| Aspect / vị trí | Ảnh hưởng có thể xảy ra |
+| Aspect / Position | Potential Impact |
 | --- | --- |
-| Tracing outer | Bao cả authorization, chờ retry và transaction; span tồn tại lâu hơn |
-| Metrics inner | Ít đo overhead bên ngoài; có thể chỉ thấy attempts được phép |
-| Audit outer | Ghi cả deny/cache hit nếu cơ chế bên trong có thể short-circuit |
-| Rate limit outer | Chặn trước khi tạo tài nguyên tốn kém |
-| Rate limit inner | Một lớp outer vẫn chạy, thậm chí tạo side effect trước khi bị từ chối |
-| Retry outer | Có thể tạo nhiều lần vào các aspect bên trong |
-| Transaction outer | Giữ transaction qua retry/backoff nếu thiết kế như vậy, có thể làm tăng lock time |
+| Outer tracing | Spans authorization, retry waits, and transactions; spans stay open longer |
+| Inner metrics | Measures less outer overhead; may see only authorized attempts |
+| Outer audit | Captures denials/cache hits when inner layers short-circuit |
+| Outer rate limit | Rejects before allocating expensive resources |
+| Inner rate limit | Outer layers still run and may cause side effects before rejection |
+| Outer retry | Can re-enter inner advice layers multiple times |
+| Outer transaction | Holds transaction across retries/backoff if designed that way, increasing lock hold time |
 
-Không kết luận “outer luôn tốt hơn”: lựa chọn phải bám vào contract. Mỗi aspect có overhead; điểm cắt rộng còn có thể instrument thư viện metrics/logging và dẫn đến recursion. Tài liệu cần ghi scope exclude và cách kiểm soát cấp phát bộ nhớ, cardinality label, queue và I/O.
+Do not conclude "outer is always better": choices must follow contracts. Every aspect adds overhead; broad pointcuts can also instrument metrics/logging libraries and trigger recursion. Document exclusion scopes and controls for memory allocations, label cardinality, queues, and I/O.
 
-Đối với audit/logging không đồng bộ, định nghĩa queue capacity, timeout, retry, trường hợp collector lỗi và chính sách mất bản ghi. Nếu audit bắt buộc, một hàng đợi vô hạn không phải giải pháp bảo đảm độ bền; nó có thể dẫn tới OOM. Nếu telemetry chỉ phục vụ vận hành, có thể chấp nhận sampling hoặc bỏ log theo chính sách rõ.
+For asynchronous auditing/logging, define queue capacities, timeouts, retries, collector failure modes, and drop policies. For mandatory audits, an unbounded queue is not a durability solution—it risks OOM. For operational telemetry, sampling or dropping logs under an explicit policy can be acceptable.
 
-## 11. Bản đồ phụ thuộc và ranh giới trách nhiệm
+## 11. Dependency maps and responsibility boundaries
 
-Một module có thể không import aspect nhưng vẫn trông chờ hành vi từ aspect. Tài liệu kiến trúc nên thể hiện các quan hệ như:
+A module may never import an aspect yet still rely on its behavior. Architectural docs should visualize relationships such as:
 
 ~~~mermaid
 flowchart TD
-  A[Entrypoint / command gateway] --> B[Chuỗi advice]
+  A[Entrypoint / command gateway] --> B[Advice chain]
   B --> C[Business operation]
   C --> D[Repository / resource]
   E[Operation catalog] --> B
-  F[Policy và hợp đồng] --> B
-  G[ADR thứ tự] --> B
+  F[Policies and contracts] --> B
+  G[Ordering ADR] --> B
   H[Integration tests] --> A
   H --> B
   H --> D
 ~~~
 
-Các nhãn ở sơ đồ biểu diễn **trách nhiệm**, không áp đặt một framework cụ thể. **Operation catalog** khai báo những gì cần bảo vệ; **policy** nói hành vi mong đợi; **ADR** giải thích thứ tự; **test** chứng minh điểm chặn hiện thực đúng; **resource boundary** giữ các bất biến sống còn.
+Diagram labels represent **responsibilities**, without prescribing a specific framework. **Operation catalog** declares what needs protection; **policies** specify expected behavior; **ADR** explains ordering; **tests** prove interception implements contracts; **resource boundaries** uphold vital invariants.
 
-Phân chia owner cũng cần rõ:
+Ownership must also be clear:
 
-- Nhóm nghiệp vụ sở hữu ý nghĩa operation và thông tin tài nguyên.
-- Nhóm hạ tầng AOP sở hữu cơ chế gắn pointcut, vòng đời advice và thứ tự thực thi.
-- Nhóm bảo mật/dữ liệu sở hữu chính sách quyền, yêu cầu audit, transaction, độ nhất quán và các biên bảo vệ.
-- Nhóm vận hành sở hữu metric/SLO và ngân sách chi phí; thay đổi semantics cần được phối hợp để tránh phá dashboard.
+- Business teams own operation semantics and resource descriptors.
+- AOP platform teams own pointcut attachment mechanisms, advice lifecycles, and execution ordering.
+- Security/data teams own permission policies, audit requirements, transactions, consistency, and protective boundaries.
+- Operations teams own metrics/SLOs and cost budgets; semantic changes require coordination so dashboards do not break.
 
-Đây là cách giảm “không ai biết ai sửa pointcut” khi một thay đổi nhỏ tác động nhiều module.
+This eliminates "nobody knows who owns editing the pointcut" when a small change impacts multiple modules.
 
-## 12. Kiểm thử tài liệu bằng hành vi thực thi
+## 12. Testing documentation against runtime behavior
 
-Một tài liệu chỉ có ý nghĩa nếu các điểm quan trọng được **kiểm chứng tự động**. Cần ít nhất ba lớp:
+Documentation matters only when critical claims are **automatically verified**. At least three layers are needed:
 
-### 12.1 Kiểm tra coverage tĩnh hoặc khi khởi động
+### 12.1 Static or startup coverage checks
 
-- Liệt kê operation yêu cầu advice và tập pointcut thực tế match.
-- Phát hiện phương thức mới không được phân loại, binding thiếu, pointcut đã cũ.
-- Kiểm tra overload, annotation trên interface/implementation, bridge/default method, static/final/private nếu engine liên quan.
-- Kiểm tra exclude để ngăn chọn nhầm telemetry/runtime infrastructure.
-- Phát hiện đường bypass được biết trước và kiểm soát entrypoint.
+- Enumerate operations requiring advice alongside actually matched pointcuts.
+- Flag unclassified new methods, missing bindings, and stale pointcuts.
+- Check overloads, interface/implementation annotations, bridge/default methods, and `static`/`final`/`private` methods if relevant to the engine.
+- Verify exclusions prevent accidentally selecting telemetry/runtime infrastructure.
+- Detect known bypass paths and govern entry points.
 
-Khi một policy bắt buộc bị thiếu, CI/startup nên thất bại hoặc xử lý fail-closed theo kiến trúc, chứ không chỉ để một dòng cảnh báo khó thấy.
+When a mandatory policy is missing, CI/startup should fail or enforce fail-closed behavior per architecture rather than emitting an easily ignored warning.
 
-### 12.2 Integration test thứ tự và semantics
+### 12.2 Integration tests for ordering and semantics
 
-Test phải đi qua đường gọi như production, không chỉ gọi trực tiếp đối tượng nghiệp vụ. Dùng probe ghi sequence để so sánh với ADR:
+Tests must run through production-like call paths, not invoke business objects directly. Use probes recording sequences to compare against ADRs:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Assert |
 | --- | --- |
-| Thành công | Thứ tự enter/exit và ownership đúng |
-| Authorization deny | Không có side effect nghiệp vụ; audit có/không theo contract |
-| Exception nghiệp vụ | Rollback/translation, audit/metrics và lỗi gốc đúng |
-| Retry hai lần rồi thành công | Số transaction, số attempt, số audit và metric đúng |
-| Cache hit | Những advice cần chạy vẫn được thực thi |
-| Timeout/cancel | Tài nguyên và context được giải phóng đúng lifecycle |
-| Gọi target trực tiếp hoặc self-invocation | Phát hiện bypass, hoặc chứng minh boundary không cho phép |
-| Future hoàn tất thất bại về sau | Không ghi “success” ngay khi trả stage |
-| Concurrent calls | Không rò context, không dùng chung state sai |
-| Đổi thứ tự aspect | Test phát hiện khác biệt với sequence đã quyết định |
+| Success | Accurate enter/exit order and ownership |
+| Authorization deny | Zero business side effects; audit present/absent per contract |
+| Business exception | Accurate rollback/translation, audit/metrics, and original error |
+| Two retries then success | Accurate transaction, attempt, audit, and metric counts |
+| Cache hit | Advice layers required to run still execute |
+| Timeout/cancel | Resources and context released per lifecycle |
+| Direct target call or self-invocation | Bypass detected, or boundary proven to disallow it |
+| Future completes exceptionally later | "Success" was not recorded upon returning the stage |
+| Concurrent calls | No context leaks or corrupted shared state |
+| Reordered aspects | Tests detect divergence from decided sequence |
 
-### 12.3 Regression khi refactor
+### 12.3 Refactoring regression checks
 
-Chạy kiểm tra sau các thay đổi sau: đổi tên method, di chuyển package, thêm overload, sửa annotation, thay interface, đổi proxy wiring, chuyển sync→async hoặc thay precedence. Diff tập join point và tập operation đã instrument phải được xem như một phần review. Test bảo mật/transaction cần kiểm tra **lời gọi thực sự**, không chỉ việc matcher nhìn thấy tên trên metadata.
+Run verification after: method renames, package moves, new overloads, annotation edits, interface changes, proxy wiring changes, sync-to-async conversions, or precedence edits. Diffing join point sets and instrumented operations should be part of code review. Security/transaction tests must verify **actual calls**, not merely whether matchers spot names on metadata.
 
-Không có test đơn lẻ nào thay thế được cả ba tầng. Ví dụ unit test business có thể pass ngay cả khi audit advice không được gắn; integration test chỉ dùng case thành công có thể bỏ sót sai thứ tự xử lý deny/rollback.
+No single test replaces all three layers. Business unit tests can pass even when audit advice is unattached; happy-path integration tests can miss ordering bugs on deny/rollback paths.
 
-## 13. Quy trình duy trì tài liệu cùng mã
+## 13. Workflow for maintaining documentation alongside code
 
-Một quy trình dễ áp dụng:
+A practical workflow:
 
-1. **Khi tạo operation:** đặt ID nghiệp vụ, phân loại yêu cầu audit, quyền, transaction, retry, metrics và xác định chủ sở hữu.
-2. **Khi khai báo pointcut:** nêu rõ join point model, biểu thức/mapping, exclusions, engine và giới hạn kỹ thuật.
-3. **Khi triển khai advice:** viết hợp đồng kết quả, lỗi, side effects, số lần gọi gốc, cleanup và async semantics.
-4. **Khi kết hợp aspect:** ghi chuỗi outer→inner và sequence cho các nhánh quan trọng, kèm ADR lý do.
-5. **Khi viết test:** bao phủ operation phải match, không được match, nhánh deny/error, thứ tự và đường bypass.
-6. **Khi refactor:** cập nhật operation catalog, pointcut diff và ADR nếu thứ tự/hợp đồng thay đổi.
-7. **Khi triển khai:** đối chiếu số advice invocation, metric và dấu hiệu thiếu coverage, nhưng không dùng dashboard thay cho test.
-8. **Khi đánh giá sự cố:** truy ngược operation → pointcut → advice contract → order ADR → test và resource boundary; ghi nhận nguyên nhân và sửa cơ chế phát hiện.
+1. **When creating an operation:** assign a business ID, classify audit, permission, transaction, retry, and metric requirements, and identify its owner.
+2. **When declaring a pointcut:** state the join point model, expression/mapping, exclusions, engine, and technical limitations.
+3. **When implementing advice:** write contracts for outcomes, errors, side effects, target invocation counts, cleanup, and async semantics.
+4. **When composing aspects:** document the outer-to-inner chain and sequences for key branches, backed by an ordering ADR.
+5. **When writing tests:** cover must-match operations, must-not-match operations, deny/error branches, ordering, and bypass paths.
+6. **When refactoring:** update the operation catalog, pointcut diffs, and ADRs if order or contracts change.
+7. **When deploying:** monitor advice invocation counts, metrics, and coverage anomalies without replacing tests with dashboards.
+8. **During incident reviews:** trace operation -> pointcut -> advice contract -> ordering ADR -> tests and resource boundaries; record root causes and strengthen detection.
 
-Đối với tài liệu dài hạn, nên đặt catalog/ADR cạnh code hoặc trong kho tài liệu có version, liên kết rõ commit/build và có người review. Mọi thay đổi pointcut hoặc thứ tự cần được coi như **thay đổi hành vi runtime**, kể cả khi không sửa dòng nào trong business method.
+For long-lived documentation, keep catalogs and ADRs near code or in versioned doc repositories linked cleanly to commits/builds and reviewed in PRs. Treat every pointcut or ordering change as a **runtime behavioral change**, even when zero lines inside business methods changed.
 
-## 14. Checklist trước khi phê duyệt thay đổi AOP
+## 14. Checklist before approving AOP changes
 
-- [ ] Xác định mục tiêu nghiệp vụ và mức độ bắt buộc của mỗi aspect.
-- [ ] Danh mục operation và tập pointcut match được cập nhật, có ghi những trường hợp exclude.
-- [ ] Cơ chế proxy/weaving và đường bypass được mô tả, kiểm tra bằng đường gọi thật.
-- [ ] Hợp đồng advice ghi rõ có được short-circuit, retry, thay kết quả/lỗi hoặc sinh side effect không.
-- [ ] Cách bắt đầu/kết thúc của transaction, metric, span, audit và concurrency slot được xác định.
-- [ ] Thứ tự outer→inner và trình tự success/deny/error/cancel được viết rõ.
-- [ ] Đã phân biệt logical operation với attempt, cache hit, method invocation và subscription.
-- [ ] Có tài liệu riêng cho future/stream nếu hệ thống có ranh giới bất đồng bộ.
-- [ ] Không có quyền mặc định khi thiếu annotation/policy cho thao tác nhạy cảm.
-- [ ] Unit, integration, coverage regression và performance test phù hợp đã được chạy.
-- [ ] ADR giải thích tại sao chọn thứ tự, hậu quả và điều kiện cần xem xét lại.
-- [ ] Owner và nguồn sự thật của hợp đồng đã được xác định.
+- [ ] Business purpose and mandatory criticality of each aspect are defined.
+- [ ] Operation catalog and pointcut match sets are updated, including explicit exclusions.
+- [ ] Proxy/weaving mechanics and bypass paths are documented and tested via real call paths.
+- [ ] Advice contracts state whether short-circuiting, retries, result/error changes, or side effects are allowed.
+- [ ] Start/end boundaries for transactions, metrics, spans, audits, and concurrency slots are specified.
+- [ ] Outer-to-inner order and sequences for success/deny/error/cancel are documented clearly.
+- [ ] Logical operations are distinguished from attempts, cache hits, method invocations, and subscriptions.
+- [ ] Dedicated documentation covers futures/streams if the system has async boundaries.
+- [ ] Sensitive operations never receive default-allow when annotations/policies are missing.
+- [ ] Appropriate unit, integration, coverage-regression, and performance tests have passed.
+- [ ] ADRs explain ordering choices, consequences, and triggers to revisit.
+- [ ] Owners and sources of truth for contracts are identified.
 
-## 15. Những hiểu lầm phổ biến
+## 15. Common misconceptions
 
-**“Có pointcut là đã có tài liệu phạm vi.”** Không đủ: biểu thức khớp chỉ diễn tả điều kiện chọn, không nêu danh sách nghiệp vụ **phải được chọn** hay đường runtime có thể bỏ qua.
+**"Having a pointcut already documents scope."** Insufficient: matching expressions describe selection criteria, not the list of business operations **that must be selected** or runtime paths that can skip them.
 
-**“AOP loại bỏ coupling.”** AOP giảm các lời gọi lặp trong business code nhưng chuyển một phần phụ thuộc sang pointcut, cấu hình và semantics runtime. Coupling đó cần được thể hiện trong tài liệu và test.
+**"AOP eliminates coupling."** AOP removes repeated calls from business code yet shifts coupling onto pointcuts, configurations, and runtime semantics. That coupling must appear in documentation and tests.
 
-**“Thứ tự advice là chi tiết triển khai.”** Không đúng khi nó quyết định audit có thấy deny, transaction có bao retry, metrics đếm request hay attempt, hoặc authorization xảy ra trước side effect.
+**"Advice ordering is an implementation detail."** False when it decides whether audits see denials, transactions wrap retries, metrics count requests or attempts, or authorization runs before side effects.
 
-**“Một bảng ghi A trước B là đủ.”** Thiếu ngữ nghĩa outside/inside, exit path, exception path và cách engine ánh xạ order. Hãy ghi chuỗi lồng nhau hoàn chỉnh cùng trace kỳ vọng.
+**"A table listing A before B is enough."** Lacks outside/inside semantics, exit paths, exception paths, and how the engine maps order. Document the complete nested chain alongside expected traces.
 
-**“Around advice chỉ quan sát.”** Nó có thể short-circuit, gọi nhiều lần, thay đổi kết quả/lỗi, quản lý tài nguyên và context. Từng khả năng cần hợp đồng rõ.
+**"Around advice only observes."** It can short-circuit, invoke multiple times, alter results/errors, and manage resources and context. Each capability needs an explicit contract.
 
-**“Unit test business đã đủ kiểm tra AOP.”** Lời gọi trực tiếp vào target có thể bỏ qua advice. Cần integration test qua entrypoint thật.
+**"Business unit tests suffice to verify AOP."** Calling targets directly can bypass advice. Integration tests through real entry points are mandatory.
 
-**“Thêm annotation là chắc chắn đã áp dụng.”** Annotation có thể bị quên hoặc không được engine nhìn thấy ở vị trí định nghĩa. Cần so sánh operation bắt buộc với coverage thực tế.
+**"Adding an annotation guarantees it applies."** Annotations can be forgotten or invisible to the engine where placed. Reconcile required operations against actual coverage.
 
-**“Đã bắt được lời gọi async tức đã đo được toàn thời gian.”** Method có thể trả stage/publisher trước khi công việc hoàn tất. Cần ghi rõ điểm đo theo vòng đời.
+**"Intercepting an async call measures total duration."** Methods may return stages/publishers before work completes. Document exact lifecycle measurement points.
 
-**“Audit và metrics đều là logging, lỗi sink thì bỏ qua hết.”** Yêu cầu vận hành và yêu cầu tuân thủ có thể rất khác nhau. Tài liệu phải định nghĩa cách phản ứng với lỗi sink theo từng contract.
+**"Audit and metrics are both logging; ignore sink errors for both."** Operational telemetry and compliance requirements differ sharply. Documentation must define sink failure responses per contract.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Đối với AOP, **phạm vi – hợp đồng – thứ tự** là ba phần của cùng một quyết định kiến trúc. Phạm vi cho biết *đường thực thi nào được can thiệp*; hợp đồng cho biết *advice được phép làm gì và phải bảo toàn điều gì*; thứ tự cho biết *các hành vi tương tác như thế nào ở cả nhánh vào, nhánh ra, lỗi và hủy*. Tài liệu tốt cần có operation catalog, pointcut coverage, advice contract, chuỗi outer→inner, ADR giải thích lựa chọn, và test chứng minh trên đường gọi thật. Khi các phần này được quản lý cùng code và cấu hình, việc đổi tên, refactor, thêm aspect hoặc chuyển sang bất đồng bộ sẽ ít có nguy cơ làm thay đổi hành vi trong im lặng.
+For AOP, **scope, contracts, and ordering** are three facets of the same architectural decision. Scope states *which execution paths are intercepted*; contracts state *what advice may do and must preserve*; ordering states *how behaviors interact across entry, exit, failure, and cancellation*. Sound documentation pairs an operation catalog, pointcut coverage, advice contracts, outer-to-inner chains, ADRs explaining choices, and tests verifying real call paths. When managed alongside code and configuration, renames, refactors, new aspects, or async migrations carry far less risk of silently altering runtime behavior.

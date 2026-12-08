@@ -1,45 +1,45 @@
-# Chọn EventLoopGroup và Channel class theo cùng transport
+# Choosing EventLoopGroup and Channel Class from the Same Transport
 
-Trong chương **Transport** của mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**, cấu hình transport là một trong những quyết định đầu tiên khi viết client/server bất đồng bộ. Netty tách API xử lý mạng (`Channel`, `EventLoop`, `ChannelPipeline`, `ChannelHandler`) khỏi cách hệ điều hành thực hiện I/O. Vì vậy, cùng một pipeline giải mã TCP có thể chạy với Java NIO hoặc native transport, nhưng **`EventLoopGroup` và lớp `Channel` phải tương thích với nhau**.
+In the **Transport** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module, transport configuration is one of the first decisions when writing an asynchronous client/server. Netty decouples network-handling APIs (`Channel`, `EventLoop`, `ChannelPipeline`, `ChannelHandler`) from how the operating system performs I/O. Thus, the same TCP decoding pipeline can run on Java NIO or a native transport, but **`EventLoopGroup` and the `Channel` class must be compatible with each other**.
 
-Quy tắc thực hành cốt lõi:
+Core practical rule:
 
-> **Chọn transport trước, rồi lấy EventLoopGroup và Channel class của cùng họ transport cho từng vai trò server, client hoặc UDP.** Không ghép một `EpollEventLoopGroup` với `NioSocketChannel`, hoặc một `NioEventLoopGroup` với `KQueueServerSocketChannel`.
+> **Choose the transport first, then take EventLoopGroup and Channel classes from the same transport family for each role: server, client, or UDP.** Do not pair an `EpollEventLoopGroup` with `NioSocketChannel`, or a `NioEventLoopGroup` with `KQueueServerSocketChannel`.
 
-Bài học này tập trung vào cách ghép đúng cặp, cách ra quyết định và cách phát hiện lỗi cấu hình. Các vấn đề như framing TCP, codec, `ByteBuf`, reference counting, backpressure, TLS và `EmbeddedChannel` vẫn giữ vai trò quan trọng, bất kể transport được chọn.
+This lesson focuses on how to pair them properly, how to make decisions, and how to detect misconfigurations. Topics such as TCP framing, codecs, `ByteBuf`, reference counting, backpressure, TLS, and `EmbeddedChannel` remain crucial regardless of the chosen transport.
 
-## 1. Hiểu đúng từ “transport” trong Netty
+## 1. Understanding the Word "Transport" in Netty
 
-**Transport** ở đây là cách Netty tương tác với cơ chế I/O của Java và hệ điều hành. Ví dụ, **NIO** dựa trên Java NIO/`Selector`, còn **epoll** và **kqueue** là những native transport tích hợp với cơ chế I/O tương ứng trên các hệ điều hành được hỗ trợ.
+Here, **transport** means how Netty interacts with Java and OS I/O mechanisms. For example, **NIO** is based on Java NIO/`Selector`, while **epoll** and **kqueue** are native transports integrating with the corresponding I/O mechanisms on supported operating systems.
 
-Cần phân biệt ba trục lựa chọn:
+Distinguish three axes of choice:
 
-| Trục | Câu hỏi cần trả lời | Ví dụ |
+| Axis | Question to answer | Examples |
 | --- | --- | --- |
-| **Transport implementation** | Netty quản lý readiness/I/O thông qua cơ chế nào? | NIO, epoll, kqueue |
-| **Loại Channel/socket** | Ứng dụng sử dụng dạng giao tiếp nào? | TCP server, TCP client, UDP datagram |
-| **Giao thức ứng dụng và pipeline** | Byte được đóng khung, giải mã, bảo vệ và xử lý ra sao? | HTTP, length-prefixed TCP, line-based TCP, TLS |
+| **Transport implementation** | Through which mechanism does Netty manage readiness/I/O? | NIO, epoll, kqueue |
+| **Channel/socket type** | What kind of communication does the application use? | TCP server, TCP client, UDP datagram |
+| **Application protocol and pipeline** | How are bytes framed, decoded, secured, and processed? | HTTP, length-prefixed TCP, line-based TCP, TLS |
 
-**TCP không phải tên một EventLoopGroup.** TCP là giao thức vận chuyển dữ liệu; để dùng TCP trên Netty, ứng dụng vẫn phải chọn một implementation, chẳng hạn `NioSocketChannel` hoặc `EpollSocketChannel`.
+**TCP is not the name of an EventLoopGroup.** TCP is a data transport protocol; to use TCP in Netty, the application must still pick an implementation, such as `NioSocketChannel` or `EpollSocketChannel`.
 
-Tương tự, **UDP không mặc nhiên đồng nghĩa non-blocking**. Trong Netty, UDP được biểu diễn bằng một `DatagramChannel` phù hợp với transport đã chọn. Việc giải mã payload, kiểm tra độ dài, xác thực và trả lời datagram là logic thuộc pipeline/application.
+Similarly, **UDP does not inherently mean non-blocking**. In Netty, UDP is represented by a `DatagramChannel` matching the chosen transport. Decoding payloads, validating lengths, authenticating, and replying to datagrams belong to pipeline/application logic.
 
-## 2. Ma trận ghép EventLoopGroup với Channel class
+## 2. Pairing Matrix for EventLoopGroup and Channel Classes
 
-Các cặp phổ biến trong **Netty 4.1.x**:
+Common pairs in **Netty 4.1.x**:
 
 | Transport | EventLoopGroup | TCP server | TCP client / accepted connection | UDP |
 | --- | --- | --- | --- | --- |
 | **Java NIO** | `NioEventLoopGroup` | `NioServerSocketChannel` | `NioSocketChannel` | `NioDatagramChannel` |
 | **Linux epoll** | `EpollEventLoopGroup` | `EpollServerSocketChannel` | `EpollSocketChannel` | `EpollDatagramChannel` |
-| **kqueue** (macOS/BSD được hỗ trợ) | `KQueueEventLoopGroup` | `KQueueServerSocketChannel` | `KQueueSocketChannel` | `KQueueDatagramChannel` |
+| **kqueue** (supported macOS/BSD) | `KQueueEventLoopGroup` | `KQueueServerSocketChannel` | `KQueueSocketChannel` | `KQueueDatagramChannel` |
 
-Nhớ theo bộ ba:
+Remember them in triads:
 
 ```text
 NIO:
   NioEventLoopGroup
-    ├── NioServerSocketChannel   (lắng nghe TCP)
+    ├── NioServerSocketChannel   (TCP listener)
     ├── NioSocketChannel         (TCP client / child socket)
     └── NioDatagramChannel       (UDP)
 
@@ -56,21 +56,21 @@ kqueue:
     └── KQueueDatagramChannel
 ```
 
-Đừng ghép theo kiểu “tên gần giống nhau”. Đối với I/O, transport tương ứng yêu cầu EventLoop có khả năng đăng ký và phục vụ đúng loại Channel mà nó quản lý. Nếu ghép sai, thao tác `register()`/`bind()`/`connect()` có thể thất bại khi Netty kiểm tra sự tương thích giữa EventLoop và Channel.
+Do not pair things just because "their names look similar." For I/O, each transport requires an EventLoop capable of registering and serving the exact Channel type it manages. If mismatched, `register()`/`bind()`/`connect()` operations can fail when Netty checks compatibility between the EventLoop and Channel.
 
-### 2.1. TCP server có hai phía khác nhau
+### 2.1. A TCP server has two distinct sides
 
-Trong `ServerBootstrap`, `.channel(...)` chỉ định **Channel dùng để lắng nghe kết nối**; nó không phải Channel cho từng client đã được chấp nhận.
+In `ServerBootstrap`, `.channel(...)` specifies the **Channel used to listen for connections**; it is not the Channel for each accepted client.
 
 ```mermaid
 flowchart LR
-    B["ServerBootstrap<br/>.channel(NioServerSocketChannel.class)"] --> S["Server Channel<br/>đăng ký vào boss NioEventLoopGroup"]
+    B["ServerBootstrap<br/>.channel(NioServerSocketChannel.class)"] --> S["Server Channel<br/>registered on boss NioEventLoopGroup"]
     S -->|"accept()"| C["Accepted child Channel<br/>NioSocketChannel"]
     C --> W["worker NioEventLoopGroup"]
-    W --> P["childHandler<br/>ChannelPipeline của client"]
+    W --> P["childHandler<br/>Client's ChannelPipeline"]
 ```
 
-Ví dụ:
+Example:
 
 ```java
 ServerBootstrap bootstrap = new ServerBootstrap()
@@ -79,13 +79,13 @@ ServerBootstrap bootstrap = new ServerBootstrap()
     .childHandler(childInitializer);
 ```
 
-Khi server dùng `NioServerSocketChannel`, child Channel TCP được tạo theo cơ chế NIO của server socket, thường là `NioSocketChannel`. `childHandler` cài pipeline cho các child Channel; không dùng `.channel(NioSocketChannel.class)` để cấu hình TCP server.
+When a server uses `NioServerSocketChannel`, TCP child Channels are created via the server socket's NIO mechanism, usually `NioSocketChannel`. `childHandler` installs the pipeline for child Channels; do not pass `.channel(NioSocketChannel.class)` to configure a TCP server.
 
-**Cả boss group và worker group phải phù hợp với Channel mà mỗi group sẽ đăng ký.** Cấu hình đơn giản và rõ ràng là chọn cùng một transport cho cả hai nhóm. Boss xử lý accept; worker xử lý I/O trên các kết nối đã được chấp nhận. Hai nhóm có thể có số thread khác nhau, nhưng số thread không quyết định họ transport.
+**Both the boss group and the worker group must match the Channels each group will register.** The simplest and clearest configuration is choosing the same transport for both groups. Boss handles accept; worker handles I/O on accepted connections. The two groups can have different thread counts, but thread count does not determine the transport family.
 
-### 2.2. TCP client dùng Bootstrap
+### 2.2. TCP client uses Bootstrap
 
-Client chủ động kết nối, vì vậy dùng `Bootstrap` với một group và loại socket Channel của transport đã chọn:
+A client actively initiates connections, so it uses `Bootstrap` with one group and the socket Channel type of the chosen transport:
 
 ```java
 Bootstrap bootstrap = new Bootstrap()
@@ -94,11 +94,11 @@ Bootstrap bootstrap = new Bootstrap()
     .handler(clientInitializer);
 ```
 
-`NioSocketChannel` ở đây là Channel kết nối tới máy chủ. Một TCP client **không** dùng `NioServerSocketChannel`. Phía server và phía client có thể sử dụng **transport khác nhau trên những máy khác nhau** (ví dụ client NIO trên Windows, server epoll trên Linux): chúng vẫn nói chuyện qua TCP. Quy tắc tương thích áp dụng **giữa EventLoopGroup và Channel class trong cùng một tiến trình**, không đòi hai đầu mạng dùng cùng API Netty.
+Here, `NioSocketChannel` is the Channel connecting to the server. A TCP client **does not** use `NioServerSocketChannel`. Server and client can use **different transports on different machines** (for example, an NIO client on Windows and an epoll server on Linux): they still communicate over TCP. Compatibility rules apply **between the EventLoopGroup and Channel class within the same process**, not requiring both network endpoints to use the same Netty APIs.
 
-### 2.3. UDP dùng Bootstrap và DatagramChannel
+### 2.3. UDP uses Bootstrap and DatagramChannel
 
-UDP không cần `ServerBootstrap`/accept như TCP. Ứng dụng thường dùng `Bootstrap`, gắn một `DatagramChannel` tương ứng với group và gọi `bind(...)` để nhận datagram:
+UDP does not need `ServerBootstrap`/accept like TCP. Applications typically use `Bootstrap`, attach a `DatagramChannel` matching the group, and call `bind(...)` to receive datagrams:
 
 ```java
 Bootstrap udp = new Bootstrap()
@@ -109,26 +109,26 @@ Bootstrap udp = new Bootstrap()
 Channel channel = udp.bind("127.0.0.1", 9002).sync().channel();
 ```
 
-`channel` đại diện socket UDP. Mỗi datagram inbound có địa chỉ người gửi (`sender()`) và nội dung (`content()`); không có một child TCP Channel mới cho từng người gửi.
+`channel` represents the UDP socket. Each inbound datagram has a sender address (`sender()`) and content (`content()`); there is no new TCP child Channel per sender.
 
-## 3. Bảng chọn nhanh theo nền tảng và mục tiêu
+## 3. Quick Selection Table by Platform and Goal
 
-| Môi trường / yêu cầu | Lựa chọn khởi đầu | Điều cần kiểm tra |
+| Environment / requirement | Starting choice | What to check |
 | --- | --- | --- |
-| Học Netty, chạy đa nền tảng, ví dụ đầu tiên | **NIO** | JDK và các thành phần Netty NIO phù hợp; cấu hình Channel đúng |
-| Server Linux cần thử native transport | **epoll** | Native dependency cho đúng hệ điều hành/kiến trúc; `Epoll.isAvailable()` |
-| Server macOS hoặc hệ BSD được hỗ trợ cần native transport | **kqueue** | Native dependency đúng hệ điều hành/kiến trúc; `KQueue.isAvailable()` |
-| Chạy ứng dụng trên nhiều OS hoặc đóng gói chung | **NIO mặc định hoặc fallback khi native không khả dụng** | Không tham chiếu class native khi dependency thực sự không có |
-| Cần tính năng socket native riêng của Linux | **epoll** nếu tính năng được Netty/version hỗ trợ | Độ tương thích option, kernel, quyền hệ điều hành, native library |
-| Không cần socket thật trong unit test handler/codec | **EmbeddedChannel** | Kiểm tra pipeline/ownership; không dùng để đo transport thật |
+| Learning Netty, cross-platform execution, first example | **NIO** | Appropriate JDK and Netty NIO components; correct Channel setup |
+| Linux server needing to test native transport | **epoll** | Native dependency matching OS/architecture; `Epoll.isAvailable()` |
+| macOS or supported BSD server needing native transport | **kqueue** | Native dependency matching OS/architecture; `KQueue.isAvailable()` |
+| Running across multiple OSes or single shared package | **NIO default or fallback when native unavailable** | Do not reference native classes if dependencies are actually absent |
+| Need Linux-specific native socket features | **epoll** if feature is supported by Netty/version | Option compatibility, kernel, OS privileges, native library |
+| No real sockets needed in handler/codec unit tests | **EmbeddedChannel** | Verifies pipeline/ownership; not for measuring real transport |
 
-Native transport **không luôn nhanh hơn NIO trong mọi workload**. Lợi ích phụ thuộc OS, phiên bản Netty, số kết nối, kích thước message, kiểu ghi/đọc, TLS, handler, allocator, cấu hình và tài nguyên máy. Hãy đo throughput, tail latency, CPU, số connection, lỗi I/O và bộ nhớ trên workload thực tế.
+Native transports **are not always faster than NIO on every workload**. Gains depend on OS, Netty version, connection count, message size, read/write pattern, TLS, handlers, allocator, configuration, and machine resources. Measure throughput, tail latency, CPU, connection count, I/O errors, and memory under realistic workloads.
 
-Nếu chỉ cần xây dựng TCP echo server ban đầu, **NIO là điểm khởi đầu hợp lý** vì giảm phụ thuộc vào thư viện native và thuận tiện khi học EventLoop, Channel và pipeline.
+If you only need to build an initial TCP echo server, **NIO is a sensible starting point** because it reduces native library dependencies and makes learning EventLoop, Channel, and pipeline easier.
 
-## 4. Ví dụ đầy đủ: TCP echo server dùng NIO
+## 4. Complete Example: TCP Echo Server Using NIO
 
-Ví dụ sử dụng Netty 4.x với line framing: một dòng nhận từ client là một message; server trả lại `echo: <message>`. Phần này cố ý dùng API Netty phổ biến để dễ thay transport ở phần sau.
+The example uses Netty 4.x with line framing: one line received from the client is one message; the server replies `echo: <message>`. This section intentionally uses common Netty APIs so swapping transports later is straightforward.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -198,24 +198,24 @@ public final class NioEchoServer {
 }
 ```
 
-Nếu môi trường có `nc`, chạy:
+If `nc` is available in your environment, run:
 
 ```bash
 nc 127.0.0.1 9001
 xin chao
 ```
 
-Phản hồi từ server: `echo: xin chao`. Pipeline có `LineBasedFrameDecoder` để không nhầm một lần đọc TCP thành một message hoàn chỉnh. `StringDecoder`/`StringEncoder` biến đổi giữa byte và văn bản UTF-8. Handler nhận `String`, nên không phải tự `release()` một `ByteBuf` ở đoạn code này.
+Response from the server: `echo: xin chao`. The pipeline includes `LineBasedFrameDecoder` so a single TCP read is never mistaken for a complete message. `StringDecoder`/`StringEncoder` convert between bytes and UTF-8 text. The handler receives `String`, so it does not have to manually `release()` a `ByteBuf` in this code.
 
-Ở ví dụ, `bind(...).sync()` và `closeFuture().sync()` chỉ chạy ở **luồng `main`**; không được gọi `sync()`/`await()` để chờ tác vụ I/O trên một callback chạy trong EventLoop.
+In the example, `bind(...).sync()` and `closeFuture().sync()` run only on the **`main` thread**; you must never call `sync()`/`await()` to wait for I/O operations inside a callback running on the EventLoop.
 
-**Điểm chính về transport:** `boss` và `worker` đều là `NioEventLoopGroup`, còn server Channel là `NioServerSocketChannel`. Các handler không cần biết group là NIO, epoll hay kqueue nếu logic ứng dụng và loại thông điệp giữ nguyên.
+**Key point about transport:** `boss` and `worker` are both `NioEventLoopGroup`, and the server Channel is `NioServerSocketChannel`. Handlers do not need to know whether the group is NIO, epoll, or kqueue as long as application logic and message types stay the same.
 
-**Giới hạn ví dụ:** Mã chỉ bind loopback, phục vụ mục đích học tập; chưa triển khai TLS, quota kết nối, timeout, backpressure cho client chậm, metrics và xử lý shutdown theo tín hiệu hệ điều hành.
+**Example limitations:** The code only binds loopback for learning purposes; it does not yet implement TLS, connection quotas, timeouts, backpressure for slow clients, metrics, or OS signal shutdown handling.
 
-## 5. Đổi sang epoll hoặc kqueue ở đúng điểm cấu hình
+## 5. Switching to epoll or kqueue at the Right Configuration Point
 
-Muốn giữ pipeline echo nhưng chạy trên **Linux epoll**, thay **cả hai group và server Channel class**:
+To keep the echo pipeline but run on **Linux epoll**, change **both the groups and the server Channel class**:
 
 ```java
 import io.netty.channel.EventLoopGroup;
@@ -223,7 +223,7 @@ import io.netty.channel.epoll.Epoll;
 import io.netty.channel.epoll.EpollEventLoopGroup;
 import io.netty.channel.epoll.EpollServerSocketChannel;
 
-// Chỉ dùng đoạn này khi ứng dụng có native epoll dependency phù hợp.
+// Only use this snippet when the app has matching native epoll dependencies.
 if (!Epoll.isAvailable()) {
     throw new IllegalStateException(
         "epoll unavailable", Epoll.unavailabilityCause());
@@ -237,16 +237,16 @@ try {
         .channel(EpollServerSocketChannel.class)
         .childHandler(echoChildInitializer);
 
-    // bind, vận hành server và đóng server...
+    // bind, run server, and close server...
 } finally {
     worker.shutdownGracefully().sync();
     boss.shutdownGracefully().sync();
 }
 ```
 
-Đây là **đoạn cấu hình minh họa**, giả định `echoChildInitializer` đã được định nghĩa theo phần 4, có import `ServerBootstrap`, và phần bind/vòng đời server được điền tương ứng. Không gọi nó là ví dụ độc lập có thể chạy ngay.
+This is an **illustrative configuration snippet**, assuming `echoChildInitializer` is defined as in section 4, `ServerBootstrap` is imported, and bind/server lifecycle logic is filled in accordingly. Do not treat it as a standalone runnable example.
 
-Với **kqueue** trên macOS hoặc BSD được hỗ trợ, chọn bộ tương ứng:
+For **kqueue** on macOS or supported BSD, choose the corresponding set:
 
 ```java
 import io.netty.channel.kqueue.KQueue;
@@ -266,31 +266,31 @@ ServerBootstrap bootstrap = new ServerBootstrap()
     .channel(KQueueServerSocketChannel.class)
     .childHandler(echoChildInitializer);
 
-// Trong ứng dụng thật, bind và shutdown cả hai group ở finally.
+// In a real app, bind and shut down both groups in finally.
 ```
 
-Trong chương trình thực tế, phải quản lý `shutdownGracefully()` cho cả các group được tạo. Không lấy đoạn trên rồi dùng group NIO đã tạo ở phần trước, bởi đó là thay đổi sai họ transport.
+In a real program, you must manage `shutdownGracefully()` for all created groups. Do not copy the snippet above and reuse the NIO groups created in the previous section, as that mixes transport families.
 
-### 5.1. TCP client và UDP cũng phải đổi đồng bộ
+### 5.1. TCP client and UDP must also switch consistently
 
-| Trường hợp | NIO | epoll | kqueue |
+| Case | NIO | epoll | kqueue |
 | --- | --- | --- | --- |
 | TCP client | `NioEventLoopGroup` + `NioSocketChannel` | `EpollEventLoopGroup` + `EpollSocketChannel` | `KQueueEventLoopGroup` + `KQueueSocketChannel` |
 | TCP server | `NioEventLoopGroup` + `NioServerSocketChannel` | `EpollEventLoopGroup` + `EpollServerSocketChannel` | `KQueueEventLoopGroup` + `KQueueServerSocketChannel` |
 | UDP endpoint | `NioEventLoopGroup` + `NioDatagramChannel` | `EpollEventLoopGroup` + `EpollDatagramChannel` | `KQueueEventLoopGroup` + `KQueueDatagramChannel` |
 
-`Bootstrap.channel(...)` nhận class của loại Channel mà ứng dụng muốn khởi tạo. Khi thay transport, cần xem lại **đồng thời** nhóm EventLoop, class Channel, dependency và mọi option đặc thù native.
+`Bootstrap.channel(...)` takes the class of the Channel type the application wants to instantiate. When changing transport, review **simultaneously** the EventLoop group, Channel class, dependencies, and any native-specific options.
 
-**Không** dùng `DefaultEventExecutorGroup` hoặc `DefaultEventLoopGroup` để thay trực tiếp một `NioEventLoopGroup` cho socket NIO. Những executor/group đó có vai trò khác, như thực thi task, offload handler hoặc phục vụ loại Channel tương ứng riêng; chúng không mặc nhiên hỗ trợ đăng ký socket NIO/epoll/kqueue.
+**Do not** use `DefaultEventExecutorGroup` or `DefaultEventLoopGroup` to directly replace a `NioEventLoopGroup` for NIO sockets. Those executors/groups serve other purposes, such as executing tasks, offloading handlers, or serving specific local/embedded Channel types; they do not automatically support registering NIO/epoll/kqueue sockets.
 
-## 6. Chọn native transport an toàn và có fallback
+## 6. Choosing Native Transport Safely with Fallback
 
-Có hai vấn đề tách biệt:
+There are two separate issues:
 
-1. **Thư viện/class có mặt trong classpath hay không?** Code import `Epoll`/`KQueue` cần những module tương ứng để biên dịch và chạy.
-2. **Native transport có thực sự dùng được trên máy hiện tại hay không?** Hệ điều hành, kiến trúc CPU, native library và các điều kiện hệ thống ảnh hưởng đến `isAvailable()`.
+1. **Are the libraries/classes present on the classpath?** Code importing `Epoll`/`KQueue` needs the corresponding modules to compile and run.
+2. **Is the native transport actually usable on the current machine?** OS, CPU architecture, native libraries, and system conditions affect `isAvailable()`.
 
-Nếu dự án **có module epoll phù hợp trên classpath**, đoạn kiểm tra sau có ý nghĩa:
+If the project **has the appropriate epoll module on the classpath**, the following check is meaningful:
 
 ```java
 if (Epoll.isAvailable()) {
@@ -301,15 +301,15 @@ if (Epoll.isAvailable()) {
 }
 ```
 
-Tuy nhiên, nếu ứng dụng hoàn toàn không có class `io.netty.channel.epoll.Epoll`, một nhánh Java tham chiếu class đó vẫn có nguy cơ gặp lỗi class loading, kể cả ý định là “kiểm tra rồi fallback”. Hãy thiết kế packaging/build profiles đúng: **build chỉ dùng NIO không phụ thuộc class native**, còn build hỗ trợ native mới tham chiếu API native hoặc dùng cơ chế lựa chọn transport được cô lập.
+However, if the application completely lacks `io.netty.channel.epoll.Epoll`, a Java branch referencing that class risks class-loading errors even if the intent is "check and fall back." Design packaging/build profiles properly: **an NIO-only build does not depend on native classes**, while builds supporting native either reference native APIs or use an isolated transport selection mechanism.
 
-### 6.1. Factory giúp không ghép nhầm group và Channel class
+### 6.1. A factory helps avoid mismatching group and Channel classes
 
-Một cách giảm lỗi là đóng gói lựa chọn transport thành một cấu hình thống nhất:
+One way to reduce mistakes is to bundle transport selection into a unified configuration:
 
 ```java
-// Java 17+: mô hình minh họa cấu hình bất biến.
-// Những lớp native cần dependency tương ứng nếu được tham chiếu.
+// Java 17+: illustrative immutable configuration pattern.
+// Native classes require corresponding dependencies if referenced.
 record TcpTransport(
         String name,
         java.util.function.IntFunction<EventLoopGroup> createLoops,
@@ -323,7 +323,7 @@ TcpTransport nio = new TcpTransport(
     NioServerSocketChannel.class,
     NioSocketChannel.class);
 
-// Khi bootstrap: dùng cùng một cấu hình nio.
+// At bootstrap time: use the same nio configuration.
 EventLoopGroup boss = nio.createLoops().apply(1);
 EventLoopGroup worker = nio.createLoops().apply(2);
 ServerBootstrap bootstrap = new ServerBootstrap()
@@ -332,32 +332,32 @@ ServerBootstrap bootstrap = new ServerBootstrap()
     .childHandler(echoChildInitializer);
 ```
 
-Đây là ví dụ **tư duy cấu hình**, cần import các class Netty và định nghĩa `echoChildInitializer` như phần 4 để đưa vào chương trình đầy đủ. Khi triển khai factory hoàn chỉnh cho epoll/kqueue, nên trả các cặp tương ứng từ cùng một nhánh lựa chọn. Dùng factory giúp tránh truyền `EventLoopGroup` của một transport vào `Channel` của transport khác ở nhiều vị trí code.
+This is a **configuration-design example**; you must import the Netty classes and define `echoChildInitializer` as in section 4 to turn it into a complete program. When implementing a full factory for epoll/kqueue, return matching pairs from the same selection branch. Using a factory avoids passing one transport's `EventLoopGroup` with another transport's `Channel` across many code locations.
 
-Không nhất thiết phải dùng Java record; với Java 8/11 có thể dùng class cấu hình bình thường. Quan trọng là **không tách hai quyết định group và Channel thành những giá trị được chọn độc lập mà không kiểm tra tương thích**.
+You do not have to use a Java record; on Java 8/11 a regular configuration class works fine. What matters is **not separating the group and Channel decisions into independently chosen values without checking compatibility**.
 
-### 6.2. Một quy trình chọn có thể triển khai
+### 6.2. An implementable selection flow
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu cấu hình transport"] --> B{"Cần native feature<br/>hay đã đo thấy lợi ích native?"}
-    B -->|Không| N["Chọn NIO:<br/>NioEventLoopGroup + Nio...Channel"]
-    B -->|Có| C{"OS/native dependency phù hợp?"}
-    C -->|Không| N
-    C -->|Có| D{"Native isAvailable()?"}
-    D -->|Không| N
-    D -->|Có, Linux| E["epoll group + Epoll...Channel"]
-    D -->|Có, nền tảng kqueue| K["kqueue group + KQueue...Channel"]
-    N --> T["Khởi tạo, bind/connect và kiểm thử"]
+    A["Start transport configuration"] --> B{"Need native feature<br/>or measured native gain?"}
+    B -->|No| N["Choose NIO:<br/>NioEventLoopGroup + Nio...Channel"]
+    B -->|Yes| C{"OS/native dependencies match?"}
+    C -->|No| N
+    C -->|Yes| D{"Native isAvailable()?"}
+    D -->|No| N
+    D -->|Yes, Linux| E["epoll group + Epoll...Channel"]
+    D -->|Yes, kqueue platform| K["kqueue group + KQueue...Channel"]
+    N --> T["Initialize, bind/connect, and test"]
     E --> T
     K --> T
 ```
 
-Các bước kiểm tra cần diễn ra **trước khi bind/connect**. Sau khi đã quyết định, dùng cấu hình thống nhất cho toàn bộ lifecycle của endpoint đó. Nếu môi trường không hỗ trợ native, fallback NIO là lựa chọn thông thường; một tính năng chỉ native có thể yêu cầu **fail fast** thay vì âm thầm giảm tính năng.
+These checks should occur **before bind/connect**. Once decided, use the consistent configuration for that endpoint's entire lifecycle. If the environment does not support native, NIO fallback is the typical choice; a native-only feature may require **failing fast** instead of silently degrading functionality.
 
-## 7. Thí nghiệm UDP: chọn DatagramChannel đúng transport
+## 7. UDP Experiment: Choosing DatagramChannel for the Right Transport
 
-Ứng dụng UDP trong Netty có thể nhận `DatagramPacket` bằng `SimpleChannelInboundHandler`. Ví dụ echo UDP chạy NIO tại `127.0.0.1:9002`:
+A UDP application in Netty can receive `DatagramPacket` via `SimpleChannelInboundHandler`. Example UDP echo running NIO at `127.0.0.1:9002`:
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -382,7 +382,7 @@ public final class NioUdpEchoServer {
                     protected void channelRead0(
                             ChannelHandlerContext ctx,
                             DatagramPacket request) {
-                        // Tạo buffer độc lập trước khi inbound packet được release.
+                        // Create an independent buffer before inbound packet is released.
                         ByteBuf responseBytes = request.content().copy();
                         ctx.writeAndFlush(
                             new DatagramPacket(responseBytes,
@@ -410,26 +410,26 @@ public final class NioUdpEchoServer {
 }
 ```
 
-Điểm khác với TCP: không có `accept()` và không có child Channel cho từng người gửi. Datagrams mang địa chỉ nguồn/đích. `SimpleChannelInboundHandler<DatagramPacket>` mặc định giải phóng gói inbound sau callback; mã tạo một `copy()` độc lập cho outbound. Khi `writeAndFlush` nhận gói response thành công, ownership của message outbound chuyển cho pipeline; ứng dụng không được `release()` response buffer ngay sau lệnh ghi.
+Difference from TCP: there is no `accept()` and no child Channel per sender. Datagrams carry source/destination addresses. `SimpleChannelInboundHandler<DatagramPacket>` releases the inbound packet after the callback by default; the code makes an independent `copy()` for outbound. When `writeAndFlush` accepts the response packet, ownership of the outbound message transfers to the pipeline; the application must not `release()` the response buffer immediately after writing.
 
-Muốn chuyển sang native Linux, thay **cả** `NioEventLoopGroup` → `EpollEventLoopGroup` và `NioDatagramChannel` → `EpollDatagramChannel`. Đối với kqueue, thay bằng hai lớp thuộc họ kqueue. Đừng nhầm `DatagramPacket` trong ví dụ (một **message chứa datagram**) với `DatagramChannel` (một **đối tượng I/O đại diện socket UDP**).
+To switch to Linux native, change **both** `NioEventLoopGroup` → `EpollEventLoopGroup` and `NioDatagramChannel` → `EpollDatagramChannel`. For kqueue, replace with the two kqueue-family classes. Do not confuse `DatagramPacket` in the example (a **message holding a datagram**) with `DatagramChannel` (an **I/O object representing a UDP socket**).
 
-**Lưu ý UDP:** Có thể mất gói, lặp, sai thứ tự hoặc vượt giới hạn kích thước; ứng dụng cần xác định payload tối đa và tính tới MTU/fragmentation, rate limit, timeout và idempotency. Việc chọn transport không làm UDP tự có tính chất tin cậy như TCP.
+**UDP note:** Packets can be lost, duplicated, reordered, or exceed size limits; applications must determine max payload and account for MTU/fragmentation, rate limits, timeouts, and idempotency. Transport selection does not give UDP TCP-like reliability.
 
-## 8. Lỗi thực tế khi ghép sai transport
+## 8. Real Errors When Pairing the Wrong Transport
 
-Ví dụ dưới đây là **sai**:
+The example below is **wrong**:
 
 ```java
 EventLoopGroup group = new EpollEventLoopGroup();
 Bootstrap bootstrap = new Bootstrap()
     .group(group)
-    .channel(NioSocketChannel.class);  // Sai họ: NIO Channel + epoll group.
+    .channel(NioSocketChannel.class);  // Wrong family: NIO Channel + epoll group.
 ```
 
-Khi `connect()` cố đăng ký Channel, Netty có thể báo một lỗi tương tự `IllegalStateException: incompatible event loop type`. Hệ thống chưa tới giai đoạn định tuyến HTTP hay xử lý `channelRead()`; gốc lỗi nằm ở cấu hình I/O.
+When `connect()` attempts to register the Channel, Netty may report an error similar to `IllegalStateException: incompatible event loop type`. The system has not even reached HTTP routing or `channelRead()`; the root cause is in I/O configuration.
 
-Tương tự:
+Similarly:
 
 ```java
 ServerBootstrap wrong = new ServerBootstrap()
@@ -438,147 +438,147 @@ ServerBootstrap wrong = new ServerBootstrap()
     .childHandler(childInitializer);
 ```
 
-Đoạn này rất dễ sai: server Channel dùng NIO với boss NIO, nhưng child Channel mà NIO server chấp nhận là NIO, trong khi worker lại là epoll. Vì vậy cấu hình có thể bind thành công rồi **thất bại lúc đăng ký kết nối con**. Ở đây còn bỏ qua shutdown groups vì đoạn được đưa ra để nhận diện lỗi, **không** để sao chép chạy thực tế.
+This snippet is a subtle trap: the server Channel uses NIO with an NIO boss, so the child Channel accepted by the NIO server is NIO, while the worker is epoll. Thus, this configuration may bind successfully and then **fail when registering the first child connection**. Group shutdown is also omitted here because the snippet is shown to recognize errors, **not** to copy and run in production.
 
-Các tình huống khác:
+Other scenarios:
 
-| Triệu chứng | Điều cần kiểm tra trước | Cách sửa |
+| Symptom | What to check first | How to fix |
 | --- | --- | --- |
-| `incompatible event loop type` khi register/bind/connect | Group và Channel class có cùng họ transport không? | Dùng cặp NIO–NIO, epoll–epoll hoặc kqueue–kqueue |
-| Server bind được nhưng accepted clients lỗi | Worker group có hỗ trợ loại child Channel do server Channel tạo ra không? | Dùng worker group tương thích với child Channel |
-| `NoClassDefFoundError` cho `Epoll`/`KQueue` | Module native API có trong classpath không? | Sửa dependency/build profile hoặc dùng NIO-only |
-| Native transport không available | `isAvailable()` và `unavailabilityCause()` trả gì? | Dùng native library/classifier đúng OS/CPU hoặc fallback |
-| Native option không áp dụng được | Tùy chọn có thuộc Channel/transport đã chọn không? | Chỉ đặt option phù hợp với channel và phiên bản Netty |
-| Hiệu năng thấp dù đã chọn epoll | Handler có chặn EventLoop, buffer/timer/queue có tăng không? | Profile và đo tải trước khi điều chỉnh transport |
-| UDP server “không nhận TCP client” | Đang dùng `DatagramChannel` hay `SocketChannel`? | Chọn đúng giao thức và bootstrap |
+| `incompatible event loop type` on register/bind/connect | Are the group and Channel class from the same transport family? | Use NIO–NIO, epoll–epoll, or kqueue–kqueue |
+| Server binds but accepted clients fail | Does the worker group support the child Channel type created by the server Channel? | Use a worker group compatible with the child Channel |
+| `NoClassDefFoundError` for `Epoll`/`KQueue` | Is the native API module on the classpath? | Fix dependencies/build profile or use NIO-only |
+| Native transport unavailable | What do `isAvailable()` and `unavailabilityCause()` return? | Use native library/classifier matching OS/CPU or fall back |
+| Native option cannot be applied | Does the option belong to the selected Channel/transport? | Only set options supported by that channel and Netty version |
+| Low throughput despite choosing epoll | Is a handler blocking the EventLoop, or are buffers/timers/queues growing? | Profile and load-test before changing transport |
+| UDP server "does not accept TCP clients" | Are you using `DatagramChannel` or `SocketChannel`? | Pick the right protocol and bootstrap |
 
-**Lưu ý về lỗi:** thông báo cụ thể phụ thuộc phiên bản Netty và nơi lỗi xuất hiện. Không nên bắt đúng một chuỗi exception rồi coi đó là bằng chứng duy nhất; hãy kiểm tra kiểu EventLoop và Channel thực tế được tạo.
+**Note on errors:** exact messages depend on the Netty version and where the failure occurs. Do not match a single exception string as the sole proof; inspect the actual EventLoop and Channel types created.
 
-## 9. Vì sao đổi transport không có nghĩa đổi pipeline?
+## 9. Why Changing Transport Does Not Mean Changing the Pipeline
 
-Netty cố gắng giữ API pipeline tương đối thống nhất giữa những transport cùng loại I/O. Ví dụ, TCP echo server phần 4 có thể tái sử dụng:
+Netty strives to keep pipeline APIs largely uniform across transports of the same I/O kind. For instance, the TCP echo server from section 4 can reuse:
 
-- `LineBasedFrameDecoder` để phân ranh giới dòng trên TCP stream.
-- `StringDecoder`/`StringEncoder` để chuyển đổi dữ liệu.
-- `ChannelInboundHandler` để kiểm tra request và tạo response.
-- `SslHandler` nếu thiết lập TLS cho TCP, cùng với cấu hình TLS/khóa/chứng chỉ đúng.
-- `IdleStateHandler` để phát hiện tình huống ít hoạt động khi phù hợp.
-- Kiểm soát outbound bằng `Channel.isWritable()`, `channelWritabilityChanged()` và `WriteBufferWaterMark`.
+- `LineBasedFrameDecoder` to delimit lines on a TCP stream.
+- `StringDecoder`/`StringEncoder` to convert data.
+- `ChannelInboundHandler` to inspect requests and build responses.
+- `SslHandler` if setting up TLS over TCP, along with proper TLS/key/certificate configuration.
+- `IdleStateHandler` to detect idle conditions when appropriate.
+- Outbound control via `Channel.isWritable()`, `channelWritabilityChanged()`, and `WriteBufferWaterMark`.
 
-Những tầng này vận hành **trên** Channel được transport cung cấp. Khi đổi NIO sang epoll, pipeline vẫn xử lý thông điệp ứng dụng theo cùng quy tắc, nhưng **không bảo đảm** mọi channel option/behavior ở OS giống hệt nhau. Các tính năng như Unix domain sockets, native socket options hoặc một số cấu hình đặc thù có thể yêu cầu Channel class và option riêng.
+These layers operate **above** the Channel provided by the transport. When switching from NIO to epoll, the pipeline still processes application messages under the same rules, though **there is no guarantee** that all OS-level channel options/behaviors are identical. Features such as Unix domain sockets, native socket options, or specialized configs may require dedicated Channel classes and options.
 
-### 9.1. Đổi transport không giải quyết blocking handler
+### 9.1. Switching transport does not fix blocking handlers
 
-Một `EpollEventLoopGroup` vẫn là nhóm EventLoop phục vụ nhiều Channel; nó không biến công việc đồng bộ thành bất đồng bộ. Nếu trong `channelRead()` có `Thread.sleep()`, chờ `Future.get()`, truy cập JDBC blocking hoặc phép tính CPU quá lâu, callback vẫn có thể giữ EventLoop thread và làm chậm Channel khác.
+An `EpollEventLoopGroup` is still an EventLoop group serving many Channels; it does not turn synchronous work into asynchronous work. If `channelRead()` contains `Thread.sleep()`, waits on `Future.get()`, performs blocking JDBC calls, or runs long CPU computations, the callback can still hold the EventLoop thread and delay other Channels.
 
 ```text
 Client A ─┐
-Client B ─┼─> EventLoop ──> pipeline handler ──> xử lý I/O nhanh
+Client B ─┼─> EventLoop ──> pipeline handler ──> fast I/O processing
 Client C ─┘                      │
-                                └── blocking call lâu
+                                └── long blocking call
                                         │
-                                 EventLoop bị giữ
+                                 EventLoop is held
                                         │
-                                 B và C cũng bị trễ
+                                 B and C are delayed too
 ```
 
-Cần đưa tác vụ blocking/CPU dài sang executor nghiệp vụ có **giới hạn** hoặc dùng API non-blocking phù hợp, không thay transport rồi kỳ vọng hết nghẽn.
+Move blocking/long CPU tasks to a **bounded** business executor or use appropriate non-blocking APIs rather than changing transport and expecting bottlenecks to vanish.
 
-### 9.2. ByteBuf/reference counting không phụ thuộc họ transport
+### 9.2. ByteBuf/reference counting does not depend on transport family
 
-`ByteBuf` có thể được cấp phát ngoài heap hoặc trên heap tùy allocator/cấu hình. Những quy tắc sở hữu buffer vẫn phải tuân thủ:
+`ByteBuf` may be allocated off-heap or on-heap depending on the allocator/configuration. Buffer ownership rules must still be respected:
 
-- Tránh giữ tham chiếu `ByteBuf` inbound sau khi `SimpleChannelInboundHandler` đã tự giải phóng.
-- Nếu chuyển buffer sang tác vụ bất đồng bộ hoặc giữ sau callback, xác định rõ `retain()`, `copy()` và `release()` trên mọi đường hoàn thành/lỗi/hủy.
-- Nếu message đã được chuyển quyền sở hữu cho outbound pipeline, không giải phóng sớm.
-- Thực hiện giới hạn frame và backpressure phù hợp để tránh queue/buffer tăng vô hạn.
+- Avoid holding references to an inbound `ByteBuf` after `SimpleChannelInboundHandler` has auto-released it.
+- If passing a buffer to an async task or keeping it past the callback, explicitly handle `retain()`, `copy()`, and `release()` on every completion/error/cancellation path.
+- If message ownership has been transferred to the outbound pipeline, do not release it early.
+- Enforce appropriate frame limits and backpressure to prevent unbounded queue/buffer growth.
 
-Transport native không tự khắc phục leak hoặc double-release; ngược lại, leak trên vùng nhớ trực tiếp có thể khó phát hiện nếu chỉ quan sát heap.
+Native transports do not automatically fix leaks or double-releases; on the contrary, off-heap leaks can be harder to spot if you only monitor the Java heap.
 
-## 10. Kiểm thử quyết định transport
+## 10. Testing Transport Decisions
 
-### 10.1. Kiểm thử đúng tầng
+### 10.1. Test at the right layer
 
-**Unit test handler/codec:** Dùng `EmbeddedChannel` để đẩy inbound message, kiểm tra outbound message và giải phóng `ByteBuf` còn lại. `EmbeddedChannel` chủ yếu kiểm thử logic pipeline, **không đại diện cho việc epoll/kqueue/NIO hoạt động thật trên socket OS**.
+**Handler/codec unit tests:** Use `EmbeddedChannel` to push inbound messages, inspect outbound messages, and release remaining `ByteBuf` instances. `EmbeddedChannel` mainly tests pipeline logic; **it does not represent real epoll/kqueue/NIO behavior on OS sockets**.
 
-**Integration test transport:** Dùng `Bootstrap`/`ServerBootstrap` đúng pair, bind loopback/cổng do hệ điều hành chọn khi thích hợp, thực hiện connect/read/write, xác nhận đóng kết nối, timeout, backpressure và lifecycle. Nếu có native transport, chỉ chạy ca tương ứng khi máy thử hỗ trợ và dependency có mặt.
+**Transport integration tests:** Use `Bootstrap`/`ServerBootstrap` with the right pair, bind loopback/OS-assigned ephemeral ports where appropriate, perform connect/read/write, and verify connection close, timeouts, backpressure, and lifecycle. If native transport is used, run the corresponding cases only when the test machine supports it and the dependency is present.
 
-Ví dụ kiểm tra khởi tạo:
+Example initialization check:
 
 ```java
-// Trên một nhánh cấu hình có module epoll:
+// In a configuration branch that includes the epoll module:
 if (Epoll.isAvailable()) {
-    // Tạo EpollEventLoopGroup và Epoll...Channel,
-    // bind/connect thật rồi kiểm thử trao đổi dữ liệu.
+    // Create EpollEventLoopGroup and Epoll...Channel,
+    // actually bind/connect, and test data exchange.
 } else {
-    // Ghi rõ lý do không chạy thử native;
-    // bài test NIO riêng vẫn phải được thực hiện.
+    // Log clearly why native tests were skipped;
+    // separate NIO tests must still be executed.
     System.out.println(Epoll.unavailabilityCause());
 }
 ```
 
-Đây là mã định hướng kiểm thử; không thay một phép thử socket đầy đủ.
+This is test-orientation code; it does not replace a full socket test.
 
-### 10.2. Danh sách kiểm tra khi review cấu hình
+### 10.2. Configuration review checklist
 
-| Câu hỏi | Vì sao quan trọng? |
+| Question | Why is it important? |
 | --- | --- |
-| Group và server/client/datagram Channel có cùng họ transport? | Tránh lỗi register/bind/connect |
-| Boss và worker có đăng ký đúng loại server/child Channel? | Tránh lỗi chỉ xuất hiện khi có client đầu tiên |
-| Có kiểm tra `isAvailable()` và native dependency đúng OS/CPU? | Tránh chỉ chạy được trên máy tác giả |
-| Cần fail fast hay fallback NIO khi native không khả dụng? | Giữ hành vi triển khai có thể dự đoán |
-| Có `shutdownGracefully()` cho tất cả group đã tạo? | Tránh rò thread/tài nguyên I/O |
-| Có bảo vệ EventLoop khỏi blocking task? | Giữ độ trễ cho nhiều Channel |
-| Có kiểm soát buffer, frame, quota và timeout? | Tránh tài nguyên tăng không kiểm soát |
-| Có test thực tế trên đúng transport dự kiến triển khai? | Phát hiện khác biệt môi trường hoặc native option |
+| Do the group and server/client/datagram Channel belong to the same transport family? | Prevents register/bind/connect errors |
+| Do boss and worker register matching server/child Channel types? | Prevents errors that only surface on the first client |
+| Are `isAvailable()` and OS/CPU-matching native dependencies checked? | Prevents "works on my machine" issues |
+| Should it fail fast or fall back to NIO when native is unavailable? | Keeps deployment behavior predictable |
+| Is `shutdownGracefully()` called on all created groups? | Prevents thread/I/O resource leaks |
+| Is the EventLoop protected from blocking tasks? | Preserves latency across multiple Channels |
+| Are buffers, frames, quotas, and timeouts bounded? | Prevents uncontrolled resource growth |
+| Are there real tests on the intended deployment transport? | Catches environment or native-option differences |
 
-## 11. Bài thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Chọn cặp đúng.** Cho các cấu hình sau và chỉ ra dòng sai, lý do, cách sửa:
+**Exercise 1 — Pick the right pair.** Inspect the following configurations and identify the wrong line, why it is wrong, and how to fix it:
 
 ```java
-// A — đúng
+// A — correct
 new Bootstrap()
     .group(new NioEventLoopGroup())
     .channel(NioSocketChannel.class);
 
-// B — sai
+// B — wrong
 new Bootstrap()
     .group(new NioEventLoopGroup())
     .channel(EpollSocketChannel.class);
 
-// C — đúng trên môi trường kqueue hợp lệ
+// C — correct in a valid kqueue environment
 new Bootstrap()
     .group(new KQueueEventLoopGroup())
     .channel(KQueueDatagramChannel.class);
 ```
 
-Đây là đoạn code dùng để phân tích; chương trình thực tế vẫn phải gắn handler, kết nối/bind, và shutdown group. Với C, class kqueue cần dependency và hệ điều hành tương ứng.
+These snippets are for analysis; a real program must still attach handlers, connect/bind, and shut down the groups. For C, kqueue classes require the matching dependency and OS.
 
-**Bài 2 — Chuyển TCP server.** Lấy pipeline echo trong phần 4, chuyển nhóm EventLoop và server Channel sang epoll trên Linux có dependency phù hợp. Trước khi bind, gọi `Epoll.isAvailable()`; khi không available, giải thích nguyên nhân và chuyển về cấu hình NIO tương ứng.
+**Exercise 2 — Switch the TCP server.** Take the echo pipeline in section 4 and switch the EventLoop groups and server Channel to epoll on Linux with the right dependencies. Before binding, call `Epoll.isAvailable()`; when unavailable, explain the cause and fall back to the matching NIO configuration.
 
-**Bài 3 — TCP client.** Viết client `Bootstrap` dùng `NioSocketChannel` gửi `ping\n` tới echo server. Thử thay thành `EpollSocketChannel` nhưng giữ `NioEventLoopGroup`, ghi nhận lỗi trên môi trường có đủ native dependency, rồi sửa bằng cặp transport đồng nhất.
+**Exercise 3 — TCP client.** Write a `Bootstrap` client using `NioSocketChannel` to send `ping\n` to the echo server. Try replacing it with `EpollSocketChannel` while keeping `NioEventLoopGroup`, record the error in an environment with native dependencies present, and then fix it with a consistent transport pair.
 
-**Bài 4 — UDP.** Chạy ví dụ UDP echo, gửi nhiều datagram với payload có độ dài khác nhau. Kiểm tra mỗi phản hồi giữ nguyên nội dung. Giải thích vì sao không có `accept()` hay `childHandler`.
+**Exercise 4 — UDP.** Run the UDP echo example, sending multiple datagrams with payloads of varying lengths. Verify each reply preserves the content. Explain why there is no `accept()` or `childHandler`.
 
-**Bài 5 — Thiết kế factory.** Tạo `TransportConfig` trả về cùng lúc group factory, server/channel/datagram class theo NIO, epoll, kqueue. Nêu rõ cách giải quyết khi class native không có trong classpath và khi `isAvailable()` là false. Không dùng riêng cấu hình `eventLoopType` và `channelType` không được kiểm tra.
+**Exercise 5 — Design a factory.** Create `TransportConfig` returning together the group factory and server/client/datagram classes for NIO, epoll, and kqueue. Explain how to handle missing native classes on the classpath and `isAvailable() == false`. Do not use separate unvalidated `eventLoopType` and `channelType` settings.
 
-**Bài 6 — Đo trước khi tối ưu.** Trên cùng máy và cùng pipeline, đo NIO và native transport với workload hợp lệ: kết nối đồng thời, throughput, latency p50/p95/p99, CPU, memory và lỗi. Báo rõ phiên bản JVM/Netty, OS, kiến trúc, handler có blocking hay không; chỉ kết luận nếu dữ liệu đo hỗ trợ.
+**Exercise 6 — Measure before optimizing.** On the same machine and pipeline, measure NIO and native transport with valid workloads: concurrent connections, throughput, p50/p95/p99 latency, CPU, memory, and errors. Clearly report JVM/Netty version, OS, architecture, and whether handlers block; draw conclusions only if supported by the measured data.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Vì sao `EpollEventLoopGroup` không phải cặp mặc định của `NioSocketChannel`?
-2. `NioServerSocketChannel` và `NioSocketChannel` khác nhau ở vai trò gì?
-3. Vì sao TCP client ở Windows dùng NIO vẫn kết nối được tới TCP server Linux dùng epoll?
-4. UDP echo server phải dùng `Bootstrap` hay `ServerBootstrap`, và Channel class nào nếu transport là NIO?
-5. Nếu class epoll đã có nhưng `Epoll.isAvailable()` trả false, nên kiểm tra gì trước?
-6. Đổi từ NIO sang epoll có tự làm `Thread.sleep()` trong `channelRead()` trở nên an toàn không?
-7. Vì sao `EmbeddedChannel` không đủ để kết luận native transport hoạt động trên production OS?
-8. Ai chịu trách nhiệm giải phóng một `ByteBuf` sau khi chuyển nó vào outbound pipeline?
+1. Why is `EpollEventLoopGroup` not the right pair for `NioSocketChannel`?
+2. How do `NioServerSocketChannel` and `NioSocketChannel` differ in role?
+3. Why can a Windows TCP client using NIO still connect to a Linux TCP server using epoll?
+4. Should a UDP echo server use `Bootstrap` or `ServerBootstrap`, and which Channel class if the transport is NIO?
+5. If epoll classes are present but `Epoll.isAvailable()` returns false, what should be checked first?
+6. Does switching from NIO to epoll automatically make `Thread.sleep()` inside `channelRead()` safe?
+7. Why is `EmbeddedChannel` insufficient to conclude that a native transport works on a production OS?
+8. Who is responsible for releasing a `ByteBuf` after passing it into the outbound pipeline?
 
-**Điểm phải nhớ:** với từng endpoint TCP/UDP trong Netty, lựa chọn transport luôn bao gồm **cả lớp quản lý I/O (`EventLoopGroup`) lẫn lớp Channel tương ứng**. NIO–NIO, epoll–epoll và kqueue–kqueue là các bộ ghép chuẩn; phần xử lý giao thức nằm ở pipeline, còn việc không chặn EventLoop và quản lý `ByteBuf` đúng vẫn là trách nhiệm của ứng dụng.
+**Must-remember point:** for every TCP/UDP endpoint in Netty, transport selection always includes **both the I/O management layer (`EventLoopGroup`) and the matching Channel class**. NIO–NIO, epoll–epoll, and kqueue–kqueue are the standard pairings; protocol handling lives in the pipeline, while keeping the EventLoop unblocked and managing `ByteBuf` properly remain the application's responsibility.
 
-## Tài liệu tham khảo
+## References
 
 - [Netty 4.x — User Guide](https://netty.io/wiki/user-guide-for-4.x.html)
 - [Netty — Native transports](https://netty.io/wiki/native-transports.html)

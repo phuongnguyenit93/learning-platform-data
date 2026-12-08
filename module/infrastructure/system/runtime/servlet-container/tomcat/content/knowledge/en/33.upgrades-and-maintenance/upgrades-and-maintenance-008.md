@@ -1,89 +1,89 @@
-# Kiểm thử hồi quy bằng bản phân phối sạch
+# Regression Testing with a Clean Distribution
 
-> Khi nâng cấp Apache Tomcat, một ứng dụng khởi động thành công chưa đủ để kết luận hệ thống vẫn hoạt động đúng. Thay đổi phiên bản có thể ảnh hưởng đến connector, cách nạp lớp, Servlet API, session, JNDI, TLS, logging hoặc hành vi dừng và khởi động. Kiểm thử hồi quy bằng một bản phân phối sạch giúp phát hiện những thay đổi này trong môi trường có thể tái lập, đồng thời tách lỗi do phiên bản Tomcat mới khỏi lỗi do cấu hình cũ hoặc tệp dư thừa.
+> When upgrading Apache Tomcat, an application starting up successfully is not enough to conclude the system still works properly. Version changes can affect connectors, class loading, Servlet APIs, sessions, JNDI, TLS, logging, or stop-and-start behavior. Regression testing against a clean distribution surfaces these changes in a reproducible environment while separating bugs caused by the new Tomcat release from bugs caused by stale configs or leftover files.
 
-Sau bài học này, bạn có thể chuẩn bị một Tomcat instance độc lập từ gói phát hành mới, triển khai cùng một artifact ứng dụng, tái tạo cấu hình cần thiết, xây dựng bộ kiểm thử hồi quy và quyết định có đủ bằng chứng để tiếp tục nâng cấp hay phải dừng lại.
+After this lesson, you will be able to prepare a standalone Tomcat instance from the new release package, deploy the exact same application artifact, rebuild required configurations, construct a regression test suite, and decide whether there is enough evidence to proceed with the upgrade or stop.
 
-## 1. Bản phân phối sạch giải quyết vấn đề gì?
+## 1. What Problem Does a Clean Distribution Solve?
 
-Kiểm thử hồi quy xác nhận các chức năng đã hoạt động trước khi nâng cấp vẫn đáp ứng yêu cầu sau thay đổi. Với Tomcat, kết quả kiểm thử có thể bị sai lệch nếu môi trường thử nghiệm mang theo các tệp từ lần cài đặt trước: JAR cũ trong `lib`, cấu hình `server.xml` đã chỉnh sửa, cache JSP trong `work`, tệp tạm, ứng dụng mẫu hoặc biến môi trường được thiết lập từ lâu.
+Regression testing confirms that features working before an upgrade continue to meet requirements after the change. With Tomcat, test results can be skewed if the test environment carries over files from an earlier installation: old JARs in `lib`, edited `server.xml` configurations, JSP caches in `work`, temporary files, sample applications, or long-forgotten environment variables.
 
-Bản phân phối sạch là gói binary chính thức của phiên bản Tomcat đích được giải nén vào một thư mục mới. Các thư viện và script trong `CATALINA_HOME` giữ nguyên như gói phát hành. Instance thử nghiệm dùng một `CATALINA_BASE` riêng, có cấu hình được khởi tạo từ bản phân phối đó rồi bổ sung có kiểm soát những thiết lập mà ứng dụng thực sự cần.
+A clean distribution is the official binary package of the target Tomcat version extracted into a fresh directory. Libraries and scripts in `CATALINA_HOME` remain untouched as released. The test instance uses a separate `CATALINA_BASE` whose configuration is initialized from that distribution and then augmented in a controlled manner with only the settings the application actually needs.
 
-“Sạch” không có nghĩa là chạy ứng dụng mà không có cấu hình. Một ứng dụng production thường cần connector, chứng thư TLS, JNDI DataSource, Realm, giới hạn thread và thiết lập logging. Điều quan trọng là mỗi thiết lập được đưa vào môi trường thử nghiệm một cách có chủ đích, có thể truy vết về nguồn quản lý cấu hình. Không sao chép nguyên thư mục cài đặt cũ sang thư mục mới.
+"Clean" does not mean running the application with zero configuration. A production application typically needs connectors, TLS certificates, JNDI DataSources, Realms, thread limits, and logging settings. What matters is that every setting is introduced into the test environment deliberately and remains traceable to configuration management. Do not copy the entire old installation directory into the new directory.
 
-Quy trình nên tạo được ba trạng thái để dễ xác định nguyên nhân:
+The process should establish three distinct states for easy root-cause isolation:
 
-1. **Tomcat nguyên bản:** gói phát hành mới, cấu hình mặc định, chưa triển khai ứng dụng. Trạng thái này xác nhận package và JVM có thể chạy cùng nhau.
-2. **Tomcat có cấu hình cần thiết:** vẫn dùng binary mới, nhưng đã áp dụng các cấu hình đã được rà soát và chuyển đổi. Trạng thái này xác nhận cấu hình tương thích.
-3. **Tomcat chạy ứng dụng:** triển khai đúng artifact ứng dụng và kết nối đến các dịch vụ thử nghiệm. Trạng thái này xác nhận hành vi tích hợp của toàn hệ thống.
+1. **Stock Tomcat:** new release package, default configuration, no application deployed. This state verifies the package and JVM run together.
+2. **Configured Tomcat:** still using the new binary, now with reviewed and migrated configuration applied. This state verifies configuration compatibility.
+3. **Tomcat running the application:** deploying the target application artifact and connecting to test services. This state verifies end-to-end system integration.
 
-Nếu bước 1 thất bại, cần kiểm tra gói phát hành, JVM và môi trường chạy. Nếu bước 1 thành công nhưng bước 2 thất bại, phạm vi điều tra tập trung vào cấu hình. Nếu chỉ bước 3 thất bại, hãy kiểm tra ứng dụng, thư viện, dữ liệu và các dịch vụ bên ngoài.
+If Step 1 fails, inspect the release package, JVM, and runtime environment. If Step 1 passes but Step 2 fails, focus investigation on configuration. If only Step 3 fails, inspect the application, libraries, data, and external services.
 
-## 2. Phân biệt CATALINA_HOME và CATALINA_BASE
+## 2. Distinguishing CATALINA_HOME and CATALINA_BASE
 
-Tomcat hỗ trợ tách phần cài đặt dùng chung khỏi dữ liệu và cấu hình của từng instance. Đây là cơ sở để tạo một môi trường kiểm thử độc lập mà không phải nhân bản hoặc sửa trực tiếp bộ binary.
+Tomcat supports separating the shared installation from per-instance data and configuration. This provides the foundation for creating an isolated test environment without duplicating or directly modifying the binary distribution.
 
-| Thành phần | Vai trò trong kiểm thử |
+| Component | Role in Testing |
 |---|---|
-| `CATALINA_HOME` | Thư mục giải nén bản phân phối Tomcat đích, chứa `bin`, `lib` và các tài nguyên mặc định của bản phát hành. |
-| `CATALINA_BASE` | Thư mục riêng của instance, thường chứa `conf`, `logs`, `temp`, `webapps`, `work` và có thể có `bin` hoặc `lib` riêng khi thật sự cần. |
-| WAR của ứng dụng | Artifact được kiểm thử. Dùng cùng một file WAR khi so sánh phiên bản cũ và phiên bản mới để tránh thay đổi đồng thời cả ứng dụng lẫn container. |
-| Dịch vụ phụ thuộc | Cơ sở dữ liệu, LDAP, API, message broker hoặc hệ thống lưu trữ được cung cấp bằng môi trường kiểm thử và dữ liệu đã chuẩn bị. |
+| `CATALINA_HOME` | Directory where the target Tomcat distribution is extracted, holding `bin`, `lib`, and default release resources. |
+| `CATALINA_BASE` | Instance-specific directory, typically holding `conf`, `logs`, `temp`, `webapps`, `work`, and optionally its own `bin` or `lib` only when truly needed. |
+| Application WAR | The artifact under test. Use the exact same WAR file when comparing old and new versions to avoid changing both the application and container simultaneously. |
+| Dependent services | Databases, LDAP, APIs, message brokers, or storage systems provided via test environments and prepared test data. |
 
-Ví dụ, `CATALINA_HOME` có thể trỏ đến `/opt/apache-tomcat-new`, còn `CATALINA_BASE` trỏ đến `/srv/tomcat-regression-new`. Việc tách hai đường dẫn giúp tạo nhiều instance kiểm thử trên cùng máy, đồng thời tránh ghi log, cache hoặc file triển khai vào thư mục binary.
+For example, `CATALINA_HOME` can point to `/opt/apache-tomcat-new` while `CATALINA_BASE` points to `/srv/tomcat-regression-new`. Separating the two paths allows creating multiple test instances on the same host while avoiding writing logs, caches, or deployment files into the binary directory.
 
-Một số nguyên tắc cần giữ:
+Key rules to maintain:
 
-- Không chép `lib` cũ vào `CATALINA_HOME` mới. Nếu ứng dụng cần thư viện dùng chung, hãy xác định rõ thư viện đó thuộc `WEB-INF/lib`, `CATALINA_BASE/lib` hay một cơ chế nạp lớp khác.
-- Không chép `work` và `temp` cũ. Đây là dữ liệu có thể tái tạo; giữ lại chúng có thể che khuất lỗi biên dịch JSP hoặc lỗi cache.
-- Không chép toàn bộ `webapps` cũ. Chỉ triển khai artifact cần kiểm thử; tránh vô tình chạy ứng dụng mẫu hoặc ứng dụng quản trị không thuộc phạm vi.
-- Không đưa bí mật production vào môi trường thử nghiệm. Dùng tài khoản, mật khẩu, khóa và chứng thư dành riêng cho kiểm thử.
-- Không cho instance thử nghiệm dùng chung cổng với Tomcat đang chạy. Cần tách cổng HTTP, HTTPS, shutdown và AJP nếu AJP được bật.
+- Do not copy the old `lib` directory into the new `CATALINA_HOME`. If the application needs shared libraries, explicitly determine whether they belong in `WEB-INF/lib`, `CATALINA_BASE/lib`, or another classloading mechanism.
+- Do not copy old `work` and `temp` directories. These hold regenerable data; keeping them can mask JSP compilation or caching bugs.
+- Do not copy the entire old `webapps` directory. Deploy only the artifact under test; avoid inadvertently running sample apps or management apps outside scope.
+- Do not place production secrets in the test environment. Use dedicated test accounts, passwords, keys, and certificates.
+- Do not let the test instance share ports with a running Tomcat. Separate HTTP, HTTPS, shutdown, and AJP ports (if AJP is enabled).
 
-## 3. Chuẩn bị đầu vào và đường cơ sở
+## 3. Preparing Inputs and Baseline
 
-Trước khi cài phiên bản mới, hãy ghi lại trạng thái của phiên bản hiện tại. Nếu không có đường cơ sở, nhóm vận hành khó phân biệt một hồi quy mới với lỗi vốn đã tồn tại.
+Before installing the new version, record the current version's state. Without a baseline, operations cannot easily distinguish a new regression from a pre-existing issue.
 
-Tập hợp các thông tin sau:
+Gather the following information:
 
-- Phiên bản Tomcat hiện tại và phiên bản đích; loại gói binary được sử dụng.
-- Phiên bản và vendor của JDK, các tùy chọn JVM, giới hạn heap và thiết lập GC.
-- Artifact WAR chính xác, mã phiên bản hoặc checksum, cấu hình build và các thư viện ứng dụng.
-- Cấu hình đang được sử dụng: connector, virtual host, context, Realm, JNDI resource, access log, TLS, proxy và giới hạn tài nguyên.
-- Danh sách endpoint quan trọng, luồng nghiệp vụ chính, tài khoản kiểm thử và dữ liệu mẫu.
-- Chỉ số hiện tại: tỷ lệ lỗi, throughput, độ trễ p50/p95/p99, số thread, heap, thời gian GC, số kết nối database và mức sử dụng CPU.
-- Cách khởi động, dừng, triển khai, gỡ triển khai và khôi phục phiên bản hiện tại.
+- Current and target Tomcat versions; binary package type used.
+- JDK version and vendor, JVM options, heap limits, and GC settings.
+- Exact WAR artifact, version tag or checksum, build configuration, and application libraries.
+- Active configuration: connectors, virtual hosts, contexts, Realms, JNDI resources, access logs, TLS, proxies, and resource limits.
+- List of critical endpoints, primary business flows, test accounts, and sample data.
+- Current metrics: error rate, throughput, p50/p95/p99 latency, thread count, heap, GC duration, database connections, and CPU usage.
+- How the current version is started, stopped, deployed, undeployed, and restored.
 
-Đường cơ sở nên được đo trong điều kiện có thể so sánh: cùng artifact, cùng bộ dữ liệu, cùng loại máy hoặc giới hạn tài nguyên, cùng cấu hình dịch vụ phụ thuộc và cùng kịch bản tải. Nếu cần nâng cấp JDK cùng lúc với Tomcat, hãy tách thành các lượt kiểm thử riêng hoặc lập ma trận kết hợp rõ ràng. Thay đổi đồng thời nhiều thành phần làm việc tìm nguyên nhân khó hơn.
+Baselines should be measured under comparable conditions: same artifact, same dataset, same machine type or resource limits, same dependent service configuration, and same load profile. If you must upgrade the JDK alongside Tomcat, split them into separate test runs or build an explicit combination matrix. Changing multiple components at once makes root-cause analysis harder.
 
-### Xác minh gói phát hành
+### Verifying the Release Package
 
-Tải gói binary từ trang phát hành hoặc mirror chính thức của Apache Tomcat. Kiểm tra checksum và chữ ký số theo các tệp xác minh được công bố cùng bản phát hành. Ví dụ trên Linux, nếu nhà phát hành cung cấp tệp chữ ký OpenPGP:
+Download the binary package from an official Apache Tomcat download page or mirror. Verify checksums and digital signatures against the verification files published with the release. For example, on Linux, if the publisher provides an OpenPGP signature file:
 
 ```bash
 gpg --verify apache-tomcat-X.Y.Z.tar.gz.asc apache-tomcat-X.Y.Z.tar.gz
 ```
 
-Nếu có checksum SHA-512 tương ứng:
+If a matching SHA-512 checksum file is provided:
 
 ```bash
 sha512sum -c apache-tomcat-X.Y.Z.tar.gz.sha512
 ```
 
-Trên Windows PowerShell, có thể tính hash của file đã tải:
+On Windows PowerShell, you can compute the hash of the downloaded file:
 
 ```powershell
 Get-FileHash .\apache-tomcat-X.Y.Z.zip -Algorithm SHA512
 ```
 
-Đối chiếu giá trị với checksum được công bố cho đúng file và đúng phiên bản. Không dùng kết quả hash tự tính làm bằng chứng xác thực nếu chưa có giá trị tin cậy để so sánh. Ghi lại tên file, phiên bản, nguồn tải và kết quả xác minh để có thể lặp lại quy trình.
+Compare the value against the checksum published for that exact file and version. Do not treat a self-computed hash as authenticity proof without a trusted reference value. Record the filename, version, download source, and verification result so the process is repeatable.
 
-Kiểm tra tài liệu của đúng nhánh Tomcat đích để xác nhận phiên bản Java được hỗ trợ, thay đổi cấu hình và các mục cần chú ý trong changelog hoặc migration guide. Đặc biệt, nâng cấp qua ranh giới major version có thể thay đổi API mà ứng dụng biên dịch và sử dụng.
+Check the documentation for the exact target Tomcat branch to confirm supported Java versions, configuration changes, and notable items in the changelog or migration guide. In particular, upgrading across a major version boundary can change the APIs the application compiles against and uses.
 
-## 4. Tạo instance từ bản phân phối mới
+## 4. Creating an Instance from the New Distribution
 
-Ví dụ dưới đây dùng Linux và Bash. Thay đường dẫn, phiên bản Java và tên thư mục theo môi trường thực tế. Dùng thư mục mới cho mỗi lần thử nghiệm để kết quả không phụ thuộc vào lần chạy trước.
+The example below uses Linux and Bash. Replace paths, Java version, and directory names for your environment. Use a fresh directory for each test run so results do not depend on prior runs.
 
 ```bash
 export JAVA_HOME=/usr/lib/jvm/java-17
@@ -97,9 +97,9 @@ cp -a "$CATALINA_HOME/conf/." "$CATALINA_BASE/conf/"
 "$CATALINA_HOME/bin/catalina.sh" configtest
 ```
 
-Lệnh `cp` ở đây lấy cấu hình mặc định từ chính gói mới đã giải nén. Sau đó, nhóm vận hành áp dụng các thay đổi cần thiết vào `CATALINA_BASE/conf`; không lấy nguyên thư mục `conf` cũ thay thế cấu hình sạch. Lệnh `configtest` kiểm tra cấu hình Tomcat trước khi khởi động. Hãy đọc toàn bộ kết quả và xử lý lỗi trước khi triển khai ứng dụng.
+Here, `cp` takes default configuration directly from the newly extracted package. Afterward, the operations team applies necessary changes to `CATALINA_BASE/conf`; do not replace the clean config with the old `conf` directory verbatim. `configtest` validates Tomcat configuration prior to startup. Read all output and fix errors before deploying the application.
 
-Trên Windows PowerShell, cách làm tương đương:
+On Windows PowerShell, the equivalent steps are:
 
 ```powershell
 $env:JAVA_HOME = 'C:\Java\jdk-17'
@@ -115,94 +115,94 @@ Copy-Item (Join-Path $env:CATALINA_HOME 'conf\*') (Join-Path $env:CATALINA_BASE 
 & (Join-Path $env:CATALINA_HOME 'bin\catalina.bat') configtest
 ```
 
-Khi `CATALINA_BASE` được đặt, kiểm tra các thư mục và tệp cấu hình mà instance thực sự sử dụng. Không giả định một thay đổi trong `CATALINA_HOME/conf` sẽ tự động tác động đến instance đã có `CATALINA_BASE/conf` riêng.
+When `CATALINA_BASE` is set, verify which directories and configuration files the instance actually uses. Do not assume an edit in `CATALINA_HOME/conf` automatically affects an instance that has its own `CATALINA_BASE/conf`.
 
-### Cấu hình cổng riêng
+### Configuring Dedicated Ports
 
-Mở `server.xml` trong `CATALINA_BASE/conf` và chọn các cổng chưa được sử dụng trên máy thử nghiệm. Ví dụ, có thể dùng cổng HTTP `18080`, HTTPS `18443` và shutdown `18005`. Nếu không cần AJP, giữ connector AJP ở trạng thái tắt. Cổng shutdown chỉ nên truy cập được từ môi trường quản trị cục bộ; không mở nó ra mạng bên ngoài.
+Open `server.xml` in `CATALINA_BASE/conf` and select unused ports on the test host. For instance, use HTTP `18080`, HTTPS `18443`, and shutdown `18005`. If AJP is not needed, keep the AJP connector disabled. The shutdown port should only be reachable from the local administrative environment; do not expose it externally.
 
-Nếu Tomcat chạy sau reverse proxy, kiểm thử cả đường truy cập trực tiếp và đường qua proxy. Kiểm tra cấu hình scheme, secure flag, địa chỉ client và các header chuyển tiếp theo kiến trúc thực tế. Chỉ tin các header như `X-Forwarded-For` hoặc `X-Forwarded-Proto` từ proxy được kiểm soát; không để client tùy ý giả mạo thông tin này.
+If Tomcat runs behind a reverse proxy, test both direct access and access through the proxy. Verify scheme, `secure` flag, client address, and forwarded headers per the real architecture. Trust headers such as `X-Forwarded-For` or `X-Forwarded-Proto` only from controlled proxies; do not let arbitrary clients spoof them.
 
-## 5. Chuyển cấu hình có kiểm soát
+## 5. Migrating Configuration in a Controlled Manner
 
-Sau khi Tomcat nguyên bản khởi động được, hãy lập danh sách cấu hình cần thiết cho ứng dụng. Với mỗi mục, ghi rõ giá trị nguồn, giá trị đích, lý do thay đổi và người hoặc quy trình chịu trách nhiệm xác nhận.
+Once stock Tomcat starts cleanly, list the configuration needed by the application. For each item, document the source value, target value, reason for change, and the person or process responsible for verification.
 
-Những khu vực thường cần rà soát gồm:
+Common areas to review include:
 
-- **Connector:** cổng, protocol, timeout, giới hạn request, số thread, nén, TLS và thiết lập keep-alive.
-- **Engine, Host và Context:** tên host, context path, alias, thư mục triển khai, auto-deploy và quy tắc reload.
-- **TLS:** keystore, chuỗi chứng thư, alias, giao thức và cipher suite được phép. Kiểm tra cả thời hạn chứng thư và tên máy chủ.
-- **JNDI:** tên resource, driver JDBC, URL, pool size, kiểm tra kết nối, timeout và hành vi khi database mất kết nối.
-- **Security:** Realm, authentication, authorization, security constraint, cookie và giới hạn truy cập ứng dụng quản trị.
-- **Logging:** cấu hình `logging.properties`, access log, định dạng log, vị trí lưu, quyền ghi và chính sách luân chuyển log.
-- **JVM:** heap, GC, system property, timezone, encoding và các tùy chọn mở module nếu ứng dụng thực sự yêu cầu.
+- **Connector:** ports, protocol, timeouts, request limits, thread counts, compression, TLS, and keep-alive settings.
+- **Engine, Host, and Context:** host names, context paths, aliases, deployment directories, auto-deploy, and reload rules.
+- **TLS:** keystore, certificate chain, alias, allowed protocols, and cipher suites. Check certificate expiration and hostnames as well.
+- **JNDI:** resource names, JDBC driver, URL, pool size, connection validation, timeouts, and behavior when the database disconnects.
+- **Security:** Realms, authentication, authorization, security constraints, cookies, and management app access restrictions.
+- **Logging:** `logging.properties`, access logs, log format, storage location, write permissions, and log rotation policy.
+- **JVM:** heap, GC, system properties, timezone, encoding, and module-opening flags if truly required by the application.
 
-Ưu tiên áp dụng cấu hình từ hệ thống quản lý phiên bản hoặc template đã được review. Tránh sửa trực tiếp script khởi động của Tomcat; đặt tùy chọn JVM trong cơ chế dành riêng như `setenv.sh` hoặc `setenv.bat` thuộc instance. Chỉ thêm JAR vào `CATALINA_BASE/lib` khi đã xác định rõ phạm vi dùng chung và tác động của classloader.
+Prefer applying configuration from version control or reviewed templates. Avoid editing Tomcat startup scripts directly; place JVM options in instance-specific mechanisms like `setenv.sh` or `setenv.bat`. Add JARs to `CATALINA_BASE/lib` only after clarifying shared scope and classloader impact.
 
-Không sao chép mù quáng `server.xml`, `context.xml`, `web.xml` hoặc `logging.properties` từ phiên bản cũ. Cú pháp, mặc định và thuộc tính hỗ trợ có thể thay đổi. So sánh từng cấu hình với tài liệu của phiên bản đích, loại bỏ thuộc tính đã lỗi thời và ghi lại những giá trị cần điều chỉnh.
+Do not blindly copy `server.xml`, `context.xml`, `web.xml`, or `logging.properties` from the previous version. Syntax, defaults, and supported attributes can change. Compare each configuration against the target version's documentation, remove obsolete attributes, and record adjusted values.
 
-Sau mỗi nhóm thay đổi, chạy lại `configtest`, khởi động instance và đọc log khởi động. Một cấu hình hợp lệ về cú pháp vẫn có thể sai về ngữ nghĩa, chẳng hạn trỏ nhầm keystore, thiếu JDBC driver hoặc tham chiếu đến resource không tồn tại.
+After each batch of changes, rerun `configtest`, start the instance, and inspect startup logs. A syntactically valid configuration can still be semantically wrong, such as pointing to the wrong keystore, missing a JDBC driver, or referencing a nonexistent resource.
 
-## 6. Triển khai đúng artifact và chuẩn bị dữ liệu
+## 6. Deploying the Exact Artifact and Preparing Data
 
-Lấy cùng một WAR đã dùng để đo đường cơ sở. Xác minh checksum trước khi triển khai để chắc chắn hai lần thử nghiệm không vô tình dùng hai bản build khác nhau. Triển khai qua quy trình chuẩn của nhóm hoặc đặt WAR vào thư mục `webapps` nếu cách triển khai đó phù hợp với môi trường.
+Use the exact same WAR used when measuring the baseline. Verify its checksum before deploying to ensure two test runs do not accidentally use different builds. Deploy via the team's standard process, or place the WAR into `webapps` if that matches the environment.
 
-Không sửa nội dung WAR giữa hai lượt kiểm thử. Nếu cần thay đổi ứng dụng để tương thích với API mới, hãy tạo artifact mới, ghi nhận phiên bản mới và kiểm thử nó như một biến thay đổi riêng. Với các ứng dụng lớn, lưu cả manifest dependency và thông tin build để có thể truy lại chính xác thư viện đã đóng gói.
+Do not modify WAR contents between two comparison runs. If the application must be modified to support a new API, produce a new artifact, record the new version, and test it as a separate variable. For large applications, store both dependency manifests and build metadata to trace exact packaged libraries.
 
-Chuẩn bị dữ liệu kiểm thử có thể tái tạo:
+Prepare reproducible test data:
 
-- Dùng database riêng, schema riêng hoặc snapshot đã được làm sạch dữ liệu nhạy cảm.
-- Tạo sẵn tài khoản và quyền cần thiết cho các luồng xác thực, phân quyền và truy cập dữ liệu.
-- Dùng endpoint giả lập hoặc sandbox cho API, LDAP, broker và dịch vụ thanh toán.
-- Ghi lại trạng thái dữ liệu trước và sau mỗi kịch bản để có thể chạy lại.
-- Đảm bảo tác vụ nền, email, webhook hoặc job định kỳ không gửi dữ liệu ra hệ thống thật.
+- Use a dedicated database, dedicated schema, or a snapshot scrubbed of sensitive data.
+- Pre-create accounts and permissions required for authentication, authorization, and data access flows.
+- Use mock or sandbox endpoints for external APIs, LDAP, brokers, and payment services.
+- Record data state before and after each scenario so tests can be rerun.
+- Ensure background jobs, emails, webhooks, or scheduled tasks do not send data to live systems.
 
-Không kết nối instance thử nghiệm đến database production chỉ để “giống môi trường thật”. Kiểm thử nâng cấp cần kiểm soát được tác động và có khả năng phục hồi dữ liệu. Có thể tái tạo cấu trúc, quyền, dữ liệu mẫu và đặc tính tải của production trong sandbox.
+Do not connect a test instance to the production database just to "match the real environment." Upgrade testing requires controlled impact and data recoverability. Replicate production structure, permissions, sample data, and load characteristics inside a sandbox.
 
-## 7. Xây dựng ma trận kiểm thử hồi quy
+## 7. Building a Regression Test Matrix
 
-Ma trận cần xuất phát từ chức năng thực tế của ứng dụng và các điểm Tomcat có thể tác động. Không phải dự án nào cũng cần tất cả hạng mục; hãy đánh dấu những mục áp dụng, ghi lý do loại trừ và chỉ định bằng chứng cần lưu.
+The matrix should derive from actual application features and Tomcat integration points. Not every project needs every row; mark applicable items, document exclusions, and specify required passing evidence.
 
-| Nhóm kiểm thử | Kịch bản cần chạy | Bằng chứng đạt |
+| Test Area | Scenarios to Run | Passing Evidence |
 |---|---|---|
-| Khởi động và dừng | Khởi động từ trạng thái dừng, dừng graceful, khởi động lại sau lỗi cấu hình đã sửa | Process ổn định, cổng được mở rồi giải phóng đúng lúc, không có lỗi nghiêm trọng trong log |
-| HTTP và HTTPS | Gọi endpoint, redirect, host header, context path, TLS handshake và kiểm tra chứng thư | Status code, header, nội dung phản hồi và chuỗi chứng thư đúng kỳ vọng |
-| Triển khai WAR | Deploy, undeploy, redeploy, tải JSP lần đầu và truy cập tài nguyên tĩnh | Ứng dụng sẵn sàng, không lỗi nạp lớp, không còn tài nguyên cũ sau undeploy |
-| Servlet và filter | Filter chain, listener, async request, multipart, WebSocket nếu ứng dụng dùng | Luồng request và response giữ đúng hành vi, không có lỗi API hoặc lifecycle |
-| Session và cookie | Tạo session, gửi lại cookie, timeout, logout, invalidation và persistence nếu bật | Người dùng giữ đúng trạng thái, cookie có thuộc tính bảo mật phù hợp |
-| JNDI và database | Lookup resource, lấy và trả connection, transaction commit/rollback, database gián đoạn | Lookup thành công, pool phục hồi đúng cách, không rò rỉ connection |
-| Bảo mật | Authentication, authorization, security constraint, TLS, error page và header bảo mật | Người dùng chỉ truy cập tài nguyên được cấp quyền, dữ liệu nhạy cảm không bị lộ |
-| Logging và vận hành | Access log, application log, JMX hoặc metric, health check và log rotation | Log có đủ trường, metric có thể thu thập, cảnh báo phản ánh đúng tình trạng |
-| Hiệu năng | Tải ổn định, tải đỉnh, kiểm tra kéo dài và kịch bản đồng thời | Độ trễ, throughput, lỗi, heap, GC và thread nằm trong ngưỡng đã thống nhất |
-| Phục hồi | Database hoặc API phụ thuộc mất kết nối, restart instance, triển khai lại sau lỗi | Ứng dụng phục hồi theo thiết kế, không mất dữ liệu ngoài dự kiến |
+| Startup and shutdown | Cold start, graceful stop, restart after fixed config error | Process stable, ports open and release on time, no critical errors in logs |
+| HTTP and HTTPS | Endpoint calls, redirects, host header, context path, TLS handshake, and certificate check | Expected status codes, headers, response bodies, and certificate chain |
+| WAR deployment | Deploy, undeploy, redeploy, first-hit JSP load, and static resource access | App ready, no classloading errors, no stale resources left after undeploy |
+| Servlets and filters | Filter chain, listeners, async requests, multipart, WebSocket if used | Request/response flows preserve behavior, no API or lifecycle errors |
+| Sessions and cookies | Session creation, cookie return, timeout, logout, invalidation, and persistence if enabled | Users retain expected state, cookies carry appropriate security flags |
+| JNDI and database | Resource lookup, borrowing/returning connections, transaction commit/rollback, DB interruption | Lookup succeeds, pool recovers properly, no connection leaks |
+| Security | Authentication, authorization, security constraints, TLS, error pages, and security headers | Users access only authorized resources, sensitive data is not exposed |
+| Logging and operations | Access logs, application logs, JMX/metrics, health checks, and log rotation | Logs include expected fields, metrics are scraped, alerts reflect real state |
+| Performance | Steady load, peak load, soak test, and concurrency scenarios | Latency, throughput, errors, heap, GC, and threads stay within agreed thresholds |
+| Recovery | Dependent DB or API outage, instance restart, redeployment after failure | App recovers as designed without unexpected data loss |
 
-### Kiểm tra tương thích Servlet API và classloader
+### Checking Servlet API and Classloader Compatibility
 
-Đây là điểm cần quan tâm khi nâng cấp major version. Tomcat 10 chuyển từ namespace `javax.servlet` sang `jakarta.servlet`; ứng dụng được biên dịch cho namespace cũ không thể mặc nhiên chạy như ứng dụng Jakarta. Cần xác định ứng dụng đã được chuyển đổi, dùng công cụ chuyển đổi phù hợp hay vẫn phải chạy trên nhánh Tomcat tương thích cũ. Các thư viện filter, listener, tag library, framework và agent cũng cần tương thích.
+This is critical across major version upgrades. Tomcat 10 moves from `javax.servlet` to `jakarta.servlet`; applications compiled for the legacy namespace cannot automatically run as Jakarta applications. Determine whether the application has been migrated, uses an appropriate conversion tool, or must remain on a compatible legacy Tomcat branch. Filter, listener, tag library, framework, and agent libraries must also be compatible.
 
-Đọc log để tìm `ClassNotFoundException`, `NoClassDefFoundError`, lỗi cast giữa các class cùng tên nhưng do classloader khác nhau, hoặc lỗi khởi tạo listener. Kiểm tra cả JAR được đóng gói trong `WEB-INF/lib` và JAR đặt ở cấp instance. Hai phiên bản của cùng thư viện ở nhiều vị trí có thể tạo xung đột khó tái hiện.
+Check logs for `ClassNotFoundException`, `NoClassDefFoundError`, cast errors between identically named classes from different classloaders, or listener initialization failures. Inspect both JARs packaged in `WEB-INF/lib` and JARs placed at the instance level. Two versions of the same library in multiple locations can create hard-to-reproduce conflicts.
 
-Chạy lại các kịch bản liên quan đến annotation scanning, JSP compilation, Servlet async, multipart upload, WebSocket và các tính năng mà ứng dụng đang sử dụng. Một trang chủ trả về HTTP 200 không chứng minh các luồng này hoạt động.
+Re-run scenarios involving annotation scanning, JSP compilation, async Servlets, multipart uploads, WebSocket, and any features the application uses. A home page returning HTTP 200 does not prove these flows work.
 
-### Kiểm tra session và cookie
+### Checking Sessions and Cookies
 
-Kiểm tra vòng đời session qua nhiều request, thời gian timeout, logout, invalidation và hành vi khi restart. Nếu hệ thống dùng session persistence hoặc clustering, hãy kiểm tra riêng cấu hình và cơ chế đó. Xác minh cookie có `Secure`, `HttpOnly`, `SameSite`, path và domain theo yêu cầu ứng dụng. Nếu có reverse proxy kết thúc TLS, xác nhận Tomcat nhận biết đúng request gốc là HTTPS để không phát hành cookie thiếu thuộc tính bảo mật.
+Verify session lifecycle across multiple requests, timeout duration, logout, invalidation, and restart behavior. If the system uses session persistence or clustering, test that configuration and mechanism separately. Confirm cookies carry `Secure`, `HttpOnly`, `SameSite`, path, and domain attributes as required. When a reverse proxy terminates TLS, confirm Tomcat recognizes the original request as HTTPS so it does not emit cookies missing security flags.
 
-Không chỉ kiểm tra một người dùng trên một browser. Hãy chạy ít nhất các kịch bản đăng nhập đồng thời, session hết hạn, hai phiên đăng nhập, và truy cập sau khi instance được restart nếu ứng dụng yêu cầu duy trì session.
+Do not test with just one user in one browser. Run at least concurrent logins, session expiration, two concurrent sessions, and access after an instance restart if session durability is required.
 
-### Kiểm tra JNDI và connection pool
+### Checking JNDI and Connection Pools
 
-Xác nhận tên JNDI mà ứng dụng lookup trùng với tên resource được cấu hình. Kiểm tra driver JDBC có mặt đúng classloader, URL và credential trỏ đến sandbox, giới hạn pool phù hợp, validation query hoạt động và connection được trả về sau cả luồng thành công lẫn ngoại lệ.
+Verify the JNDI name the application looks up matches the configured resource name. Confirm the JDBC driver sits in the right classloader, URL and credentials point to the sandbox, pool limits are appropriate, validation queries work, and connections are returned on both success and exception paths.
 
-Một lỗi JNDI có thể chỉ xuất hiện khi một chức năng hiếm được gọi lần đầu. Vì vậy, cần chạy các luồng đọc, ghi, rollback và xử lý timeout. Quan sát số connection đang mượn, số connection nhàn rỗi và log của pool trong thời gian tải kéo dài.
+A JNDI bug may surface only the first time a rarely used feature is invoked. Therefore, exercise read, write, rollback, and timeout flows. Observe active connections, idle connections, and pool logs during sustained load.
 
-## 8. Chạy kiểm thử theo từng tầng
+## 8. Running Tests in Layers
 
-Chạy từ kiểm tra rẻ và dễ chẩn đoán đến kiểm tra tích hợp có nhiều biến phụ thuộc. Mỗi tầng phải có điều kiện đạt rõ ràng trước khi chuyển sang tầng tiếp theo.
+Run from cheap, easy-to-diagnose checks up to multi-dependency integration tests. Each layer must have clear pass criteria before advancing to the next.
 
-**Tầng 1 — Smoke test.** Khởi động Tomcat, kiểm tra log, gọi health endpoint và xác nhận ứng dụng được deploy. Smoke test giúp phát hiện lỗi cấu hình, cổng, classloading và kết nối cơ bản ngay sau triển khai.
+**Layer 1 — Smoke test.** Start Tomcat, inspect logs, call health endpoints, and verify application deployment. Smoke tests catch configuration, port, classloading, and basic connectivity issues immediately after deployment.
 
-Ví dụ gọi endpoint HTTPS trên máy thử nghiệm:
+Example calling an HTTPS endpoint on the test host:
 
 ```bash
 curl --fail --silent --show-error \
@@ -212,115 +212,115 @@ curl --fail --silent --show-error \
   https://localhost:18443/myapp/health
 ```
 
-Sử dụng CA thử nghiệm phù hợp để xác minh TLS. Tránh dùng `-k` như một cách làm cho kiểm thử TLS luôn thành công, vì tùy chọn đó bỏ qua xác minh chứng thư và có thể che giấu lỗi cấu hình.
+Use an appropriate test CA to verify TLS. Avoid using `-k` to force TLS checks to pass, as it skips certificate verification and can mask configuration errors.
 
-**Tầng 2 — Functional test.** Chạy các luồng nghiệp vụ quan trọng với dữ liệu đã chuẩn bị. Kiểm tra cả kết quả trả về lẫn tác động lên dữ liệu. Với endpoint tạo hoặc cập nhật dữ liệu, xác nhận số bản ghi và trạng thái sau thao tác.
+**Layer 2 — Functional tests.** Execute critical business flows with prepared data. Verify both returned responses and data side effects. For create or update endpoints, confirm record counts and state after the operation.
 
-**Tầng 3 — Integration test.** Kiểm tra kết nối database, LDAP, API, broker, file storage và reverse proxy. Thử cả trường hợp dịch vụ phụ thuộc chậm hoặc tạm thời không sẵn sàng. Xác nhận timeout và thông báo lỗi không làm request treo vô hạn.
+**Layer 3 — Integration tests.** Verify connections to databases, LDAP, APIs, brokers, file storage, and reverse proxies. Test cases where dependent services are slow or temporarily unavailable. Confirm timeouts and error handling do not hang requests indefinitely.
 
-**Tầng 4 — Security và compatibility test.** Chạy lại xác thực, phân quyền, TLS, cookie, upload file, giới hạn request và các kiểm tra bảo mật hiện có. Đối chiếu với yêu cầu của phiên bản Java và Tomcat đích.
+**Layer 4 — Security and compatibility tests.** Re-run authentication, authorization, TLS, cookie, file upload, request limit, and existing security checks. Cross-check against target Java and Tomcat requirements.
 
-**Tầng 5 — Performance và soak test.** Làm nóng ứng dụng trước khi đo, sau đó chạy tải ổn định, tải đỉnh và một lượt đủ dài để phát hiện tăng dần heap, thread hoặc connection. Dùng cùng kịch bản và cùng dữ liệu khi so sánh với đường cơ sở.
+**Layer 5 — Performance and soak tests.** Warm up the application before measuring, then run steady load, peak load, and a soak run long enough to detect gradual heap, thread, or connection growth. Use the same script and data when comparing against the baseline.
 
-**Tầng 6 — Failure và recovery test.** Mô phỏng một dịch vụ phụ thuộc bị ngắt, restart Tomcat, redeploy ứng dụng và khôi phục dịch vụ. Kiểm tra ứng dụng có phục hồi theo thiết kế hay cần thao tác vận hành bổ sung.
+**Layer 6 — Failure and recovery tests.** Simulate disconnecting a dependent service, restarting Tomcat, redeploying the application, and restoring the service. Confirm the application recovers by design or whether manual intervention is needed.
 
-Không chạy tải kiểm thử trên môi trường có thể tác động đến người dùng thật. Giới hạn tốc độ và số worker để tránh tạo tải ngoài dự kiến cho sandbox hoặc dịch vụ dùng chung.
+Do not run load tests in environments where real users could be impacted. Cap request rates and worker counts to avoid unintended strain on sandboxes or shared services.
 
-## 9. So sánh kết quả và xác định hồi quy
+## 9. Comparing Results and Identifying Regressions
 
-So sánh phiên bản hiện tại với phiên bản đích bằng cùng một bộ kiểm thử, cùng artifact và cùng điều kiện. Không chỉ so sánh trạng thái pass/fail; cần xem cả nội dung phản hồi, log và chỉ số vận hành.
+Compare the current version and target version using the same test suite, same artifact, and same conditions. Do not compare pass/fail alone; inspect response contents, logs, and operational metrics.
 
-Các chỉ số thường hữu ích:
+Useful metrics typically include:
 
-- **Tính đúng:** status code, response body, header, dữ liệu được ghi và thứ tự các sự kiện.
-- **Độ ổn định:** tỷ lệ request lỗi, số lần restart, exception, thread bị kẹt và connection bị rò rỉ.
-- **Hiệu năng:** throughput, p50/p95/p99 latency, CPU, heap, tần suất và thời gian GC.
-- **Tài nguyên:** số thread, số connection database, file descriptor, dung lượng log và dung lượng thư mục tạm.
-- **Khả năng vận hành:** thời gian khởi động, thời gian dừng graceful, khả năng thu thập metric và chất lượng log.
+- **Correctness:** status codes, response bodies, headers, persisted data, and event ordering.
+- **Stability:** error rate, restarts, exceptions, stuck threads, and leaked connections.
+- **Performance:** throughput, p50/p95/p99 latency, CPU, heap, GC frequency, and GC duration.
+- **Resources:** thread count, database connections, file descriptors, log volume, and temp directory usage.
+- **Operability:** startup duration, graceful stop time, metric collection, and log quality.
 
-Ví dụ, nếu phiên bản mới vẫn trả HTTP 200 nhưng p95 tăng gấp đôi, số thread tăng liên tục và connection pool không giảm sau khi tải kết thúc, đây là dấu hiệu cần điều tra. Ngược lại, một thay đổi nhỏ trong thời gian khởi động có thể chấp nhận được nếu nằm trong SLO đã thống nhất và không làm ảnh hưởng readiness của hệ thống.
+For instance, if the new version still returns HTTP 200 but p95 latency doubles, thread counts rise steadily, and the connection pool fails to shrink after load ends, that warrants investigation. Conversely, a slight increase in startup time may be acceptable if it remains within agreed SLOs and does not break readiness probes.
 
-Đặt ngưỡng trước khi chạy kiểm thử. Ngưỡng có thể dựa trên SLO, mức biến động cho phép hoặc tiêu chí của nhóm vận hành. Tránh chọn ngưỡng sau khi đã thấy kết quả vì điều đó dễ biến một hồi quy thành “đạt” bằng cách nới tiêu chuẩn.
+Set thresholds before running tests. Thresholds can be grounded in SLOs, acceptable variance, or operational criteria. Avoid picking thresholds after seeing results, which tempts turning a regression into a "pass" by relaxing standards.
 
-Khi một test thất bại, lưu lại:
+When a test fails, capture:
 
-1. Phiên bản Tomcat, JDK, checksum WAR và cấu hình instance.
-2. Kịch bản, dữ liệu đầu vào, thời điểm chạy và bước tái hiện ngắn nhất.
-3. Response, exception, log Catalina, application log và access log liên quan.
-4. Chỉ số tài nguyên trước, trong và sau khi lỗi xuất hiện.
-5. Kết quả khi chạy lại trên phiên bản cũ với cùng artifact và dữ liệu.
+1. Tomcat version, JDK, WAR checksum, and instance configuration.
+2. Scenario, input data, execution timestamp, and shortest reproduction steps.
+3. Response, exception, Catalina logs, application logs, and relevant access logs.
+4. Resource metrics before, during, and after the failure.
+5. Outcome when re-run on the old version with the exact same artifact and data.
 
-Nếu lỗi chỉ xuất hiện trên bản mới, tạo một thử nghiệm nhỏ để cô lập cấu hình hoặc thành phần gây lỗi. Không thay đổi nhiều tham số cùng lúc. Khi cần sửa cấu hình, ghi lại thay đổi và chạy lại toàn bộ nhóm kiểm thử bị ảnh hưởng cùng các smoke test liên quan.
+If the error occurs only on the new version, create a minimal experiment to isolate the offending setting or component. Do not change multiple parameters at once. When editing configuration, record the change and rerun the entire affected test group along with related smoke tests.
 
-## 10. Một số dấu hiệu lỗi thường gặp
+## 10. Common Failure Symptoms
 
-| Dấu hiệu | Hướng điều tra |
+| Symptom | Investigation Direction |
 |---|---|
-| `Address already in use` | Xác định process đang giữ cổng HTTP, HTTPS, shutdown hoặc AJP; kiểm tra instance khác và cấu hình cổng thử nghiệm. |
-| `ClassNotFoundException` hoặc `NoClassDefFoundError` | Kiểm tra namespace Servlet/Jakarta, dependency trong WAR, thư viện dùng chung và vị trí nạp lớp. |
-| Lỗi khởi tạo listener hoặc filter | Đọc stack trace đầy đủ, kiểm tra thứ tự khởi tạo, dependency, cấu hình context và API mà component yêu cầu. |
-| JNDI lookup thất bại | Đối chiếu tên resource, phạm vi khai báo, driver JDBC, quyền truy cập và log khi Tomcat khởi tạo resource. |
-| TLS handshake thất bại | Kiểm tra chuỗi chứng thư, hostname/SNI, truststore, protocol và cipher suite ở cả client lẫn server. |
-| HTTP 404 sau deploy | Kiểm tra context path, tên WAR, cấu hình Host/Context, quyền đọc file và log triển khai. |
-| HTTP 503 hoặc request treo | Kiểm tra readiness, thread pool, connection pool, timeout và tình trạng dịch vụ phụ thuộc. |
-| JSP lỗi sau khi nâng cấp | Xóa cache `work` của instance thử nghiệm, kiểm tra JSP compiler, JDK và lỗi biên dịch trong log. |
-| Heap hoặc số thread tăng liên tục | So sánh tải, thread dump, heap usage, GC và vòng đời tài nguyên; kiểm tra leak session, connection hoặc executor. |
+| `Address already in use` | Identify the process holding the HTTP, HTTPS, shutdown, or AJP port; check other instances and test port settings. |
+| `ClassNotFoundException` or `NoClassDefFoundError` | Check Servlet/Jakarta namespaces, WAR dependencies, shared libraries, and classloading locations. |
+| Listener or filter initialization failure | Read the full stack trace, check initialization order, dependencies, context configuration, and required APIs. |
+| JNDI lookup failure | Compare resource name, declaration scope, JDBC driver, access permissions, and Tomcat resource initialization logs. |
+| TLS handshake failure | Check certificate chain, hostname/SNI, truststore, protocols, and cipher suites on both client and server. |
+| HTTP 404 after deploy | Check context path, WAR name, Host/Context config, file read permissions, and deployment logs. |
+| HTTP 503 or hanging requests | Check readiness, thread pool, connection pool, timeouts, and dependent service health. |
+| JSP error after upgrade | Clear the test instance's `work` cache, check JSP compiler, JDK, and compilation errors in logs. |
+| Heap or thread count growing steadily | Compare load, thread dumps, heap usage, GC, and resource lifecycles; check for session, connection, or executor leaks. |
 
-Chỉ xóa `work` hoặc `temp` của instance thử nghiệm khi Tomcat đã dừng và sau khi lưu log cần thiết. Không xóa dữ liệu production để thử một giả thuyết. Nếu lỗi liên quan đến cấu hình, hãy tái hiện bằng bản cấu hình tối thiểu rồi bổ sung từng nhóm thiết lập.
+Only delete `work` or `temp` on a test instance while Tomcat is stopped and after saving needed logs. Do not delete production data to test a hypothesis. If an error involves configuration, reproduce it with a minimal configuration and add settings back group by group.
 
-## 11. Kiểm thử quy trình rollback
+## 11. Testing the Rollback Procedure
 
-Một đợt nâng cấp chỉ sẵn sàng khi nhóm vận hành biết cách quay lại phiên bản trước trong giới hạn thời gian phục hồi đã đặt ra. Hãy diễn tập rollback trong môi trường thử nghiệm, gồm cả ứng dụng và dữ liệu.
+An upgrade is ready only when operations knows how to revert to the previous version within the defined recovery time objective. Rehearse rollback in the test environment, including both application and data.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. Ghi nhận phiên bản Tomcat hiện tại, JDK, WAR, cấu hình và các biến môi trường.
-2. Tạo bản sao lưu hoặc snapshot cho dữ liệu và cấu hình cần thiết; xác nhận có thể đọc lại bản sao lưu.
-3. Dừng instance thử nghiệm theo quy trình graceful và xác nhận không còn request đang xử lý.
-4. Chuyển traffic thử nghiệm về instance phiên bản cũ hoặc khởi động lại instance cũ bằng artifact và cấu hình đã lưu.
-5. Chạy smoke test, functional test trọng yếu và kiểm tra tính toàn vẹn dữ liệu.
-6. Ghi lại thời gian phục hồi, bước thủ công, lỗi phát sinh và điều kiện khiến rollback không thể thực hiện.
+1. Record the current Tomcat version, JDK, WAR, configuration, and environment variables.
+2. Create backups or snapshots of necessary data and configuration; verify backups are readable.
+3. Stop the test instance gracefully and verify no in-flight requests remain.
+4. Route test traffic back to the old instance or restart the old instance with the saved artifact and configuration.
+5. Run smoke tests, critical functional tests, and data integrity checks.
+6. Record recovery duration, manual steps, errors encountered, and conditions under which rollback cannot be performed.
 
-Đặc biệt chú ý migration database. Khôi phục binary Tomcat không tự động đảo ngược thay đổi schema hoặc dữ liệu do ứng dụng thực hiện. Nếu bản phát hành ứng dụng có migration không tương thích ngược, kế hoạch rollback phải có phương án dữ liệu riêng và được kiểm chứng trước.
+Pay special attention to database migrations. Restoring the Tomcat binary does not automatically reverse schema or data changes made by the application. If an application release includes non-backward-compatible migrations, the rollback plan must include a separate, pre-verified data strategy.
 
-## 12. Tiêu chí kết thúc kiểm thử
+## 12. Test Exit Criteria
 
-Trước khi đề xuất triển khai phiên bản mới, tổng hợp kết quả theo một bảng quyết định. Ví dụ:
+Before recommending rollout of the new version, summarize results in a decision table. Example:
 
-| Tiêu chí | Điều kiện đạt |
+| Criterion | Passing Condition |
 |---|---|
-| Package và môi trường | Checksum/chữ ký đã xác minh; phiên bản Java nằm trong phạm vi hỗ trợ; instance sạch khởi động được |
-| Cấu hình | `configtest` thành công; các cấu hình đã chuyển đổi được review; không còn cảnh báo chưa xử lý có ảnh hưởng |
-| Chức năng | Toàn bộ test trọng yếu pass; các sai khác đã được giải thích và chấp thuận |
-| Tích hợp | JNDI, database, proxy và dịch vụ phụ thuộc hoạt động trong sandbox |
-| Bảo mật | TLS, xác thực, phân quyền, cookie và quyền truy cập đáp ứng yêu cầu |
-| Hiệu năng | Chỉ số nằm trong ngưỡng đã thống nhất; không xuất hiện xu hướng leak hoặc suy giảm kéo dài |
-| Vận hành | Logging, monitoring, startup, graceful shutdown và recovery hoạt động |
-| Rollback | Quy trình phục hồi đã được diễn tập và đáp ứng mục tiêu thời gian phục hồi |
+| Package and environment | Checksum/signature verified; Java version within supported range; clean instance starts |
+| Configuration | `configtest` passes; migrated settings reviewed; no unresolved impactful warnings |
+| Functionality | All critical tests pass; deviations are explained and approved |
+| Integration | JNDI, database, proxy, and dependent services work in sandbox |
+| Security | TLS, authentication, authorization, cookies, and access permissions meet requirements |
+| Performance | Metrics stay within agreed thresholds; no leak trends or sustained degradation |
+| Operations | Logging, monitoring, startup, graceful shutdown, and recovery work |
+| Rollback | Recovery procedure rehearsed and meets recovery time objectives |
 
-Nếu một tiêu chí trọng yếu không đạt, kết quả là **chưa sẵn sàng nâng cấp**. Nếu có test không áp dụng, ghi rõ phạm vi và lý do. Nếu có sai khác được chấp nhận, lưu người phê duyệt, ảnh hưởng và điều kiện theo dõi sau triển khai.
+If a critical criterion fails, the verdict is **not ready to upgrade**. If any test is not applicable, document the scope and rationale. For accepted deviations, record the approver, impact, and post-deployment monitoring conditions.
 
-Một báo cáo kiểm thử tốt nên đính kèm phiên bản Tomcat/JDK, checksum package và WAR, cấu hình đã áp dụng, danh sách test, kết quả pass/fail, log liên quan, biểu đồ chỉ số, lỗi đã biết và kết quả diễn tập rollback. Những dữ liệu này giúp người khác có thể tái hiện phép thử và đưa ra quyết định dựa trên bằng chứng.
+A good test report attaches Tomcat/JDK versions, package and WAR checksums, applied configuration, test list, pass/fail results, relevant logs, metric charts, known issues, and rollback rehearsal results. This lets others reproduce the test and make evidence-based decisions.
 
-## 13. Bài thực hành
+## 13. Hands-On Exercise
 
-Giả sử một ứng dụng Java đang chạy trên Tomcat hiện tại và nhóm vận hành muốn đánh giá phiên bản Tomcat mới. Hãy thực hiện bài thực hành sau trong một máy hoặc container thử nghiệm riêng:
+Suppose a Java application is running on an existing Tomcat and the operations team wants to evaluate a new Tomcat version. Perform the following exercise in an isolated test host or container:
 
-1. Ghi lại phiên bản Tomcat, JDK, checksum WAR và ba luồng nghiệp vụ quan trọng nhất của ứng dụng.
-2. Tải và xác minh gói binary của phiên bản Tomcat đích; giải nén vào một thư mục mới.
-3. Tạo `CATALINA_BASE` mới, sao chép cấu hình mặc định từ gói mới và chọn các cổng riêng.
-4. Khởi động Tomcat nguyên bản, chạy `configtest`, kiểm tra log và gọi một endpoint đơn giản.
-5. Chuyển từng cấu hình cần thiết sang instance mới; ghi lại lý do và kiểm tra lại sau mỗi nhóm thay đổi.
-6. Triển khai cùng WAR, kết nối đến database sandbox và chạy các test về đăng nhập, đọc/ghi dữ liệu, session và TLS.
-7. Chạy cùng kịch bản trên phiên bản cũ; so sánh kết quả chức năng, p95 latency, tỷ lệ lỗi, heap và số connection.
-8. Mô phỏng một lần restart và diễn tập rollback về phiên bản cũ.
-9. Viết kết luận theo từng tiêu chí: đạt, không đạt hoặc chưa kiểm tra; đính kèm bằng chứng và bước xử lý tiếp theo.
+1. Record the Tomcat version, JDK, WAR checksum, and the application's three most critical business flows.
+2. Download and verify the target Tomcat binary package; extract it into a new directory.
+3. Create a new `CATALINA_BASE`, copy default configuration from the new package, and choose dedicated ports.
+4. Start stock Tomcat, run `configtest`, inspect logs, and call a simple endpoint.
+5. Migrate required configuration items to the new instance; document reasons and re-verify after each group of changes.
+6. Deploy the same WAR, connect to a sandbox database, and run tests for login, data read/write, sessions, and TLS.
+7. Run the same scenarios on the old version; compare functional results, p95 latency, error rate, heap, and connection counts.
+8. Simulate a restart and rehearse rolling back to the old version.
+9. Write a verdict per criterion—pass, fail, or untested—attaching evidence and next steps.
 
-Khi hoàn thành, bạn cần giải thích được lỗi xuất hiện ở tầng nào: package/JVM, cấu hình Tomcat, ứng dụng hay dịch vụ phụ thuộc. Bạn cũng cần chứng minh rằng kết quả không bị ảnh hưởng bởi JAR, cấu hình hoặc cache sót lại từ lần cài đặt trước.
+Upon completion, you should be able to pinpoint which layer any failure occurred in: package/JVM, Tomcat configuration, application, or dependent services. You should also be able to prove results were not tainted by leftover JARs, configs, or caches from prior installations.
 
-## Tài liệu tham khảo
+## References
 
-- Tài liệu chính thức Apache Tomcat: https://tomcat.apache.org/
-- Configuration Reference của đúng nhánh Tomcat đang kiểm thử, đặc biệt các mục Server, Connector, Context, Realm và Valve.
-- Migration Guide và changelog của phiên bản đích để rà soát thay đổi API, thuộc tính cấu hình và hành vi mặc định.
-- Tài liệu vận hành của JDK đang sử dụng để kiểm tra tương thích JVM, GC và các tùy chọn khởi động.
+- Apache Tomcat official documentation: https://tomcat.apache.org/
+- Configuration Reference for the exact Tomcat branch under test, especially Server, Connector, Context, Realm, and Valve sections.
+- Migration Guide and changelog of the target version to review API changes, configuration attributes, and default behaviors.
+- Operational documentation of the JDK in use to verify JVM compatibility, GC, and startup flags.

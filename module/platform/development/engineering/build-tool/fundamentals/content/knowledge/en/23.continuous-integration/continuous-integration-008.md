@@ -1,43 +1,43 @@
-# Lưu báo cáo kiểm thử, log và checksum để truy vết
+# Saving Test Reports, Logs, and Checksums for Traceability
 
-Một build trong CI không chỉ tạo ra JAR, WAR hoặc container image. Nó còn tạo ra bằng chứng cho biết mã nguồn nào đã được build, những kiểm thử nào đã chạy, lỗi xuất hiện ở đâu, và artifact cuối cùng có còn nguyên vẹn sau khi được lưu trữ hoặc chuyển sang môi trường khác hay không.
+A CI build does not merely produce a JAR, WAR, or container image. It also produces evidence showing which source code was built, which tests ran, where failures occurred, and whether the final artifact remained intact after storage or transfer to another environment.
 
-Ba loại dữ liệu thường cần được lưu cùng mỗi lần build là:
+Three types of data typically need saving alongside each build:
 
-- **Báo cáo kiểm thử:** cho biết test nào được phát hiện, đã chạy, thất bại, bị bỏ qua hoặc không thực thi.
-- **Log build:** ghi lại lệnh, task, phase, thông báo, lỗi và ngữ cảnh thực thi.
-- **Checksum:** dấu vân tay mật mã của artifact hoặc gói bằng chứng, giúp phát hiện nội dung bị thay đổi trong quá trình lưu trữ và truyền tải.
+- **Test reports:** show which tests were discovered, executed, failed, skipped, or not run.
+- **Build logs:** record commands, tasks, phases, messages, errors, and execution context.
+- **Checksums:** cryptographic fingerprints of artifacts or evidence bundles, helping detect content tampering or corruption during storage and transfer.
 
-Nếu chỉ giữ artifact mà không lưu báo cáo và log, nhóm có thể biết build đã tạo ra file nào nhưng khó giải thích vì sao build thất bại hoặc chất lượng kiểm thử ra sao. Nếu chỉ lưu log mà không ghi checksum, nhóm khó xác nhận file triển khai có đúng là artifact đã được tạo và kiểm tra hay không.
+Keeping only artifacts without saving reports and logs lets the team see which files were built, yet makes it hard to explain why a build failed or assess test quality. Keeping only logs without recording checksums makes it hard to confirm whether a deployed file is the exact artifact produced and verified.
 
-Lưu trữ đúng cách giúp điều tra sự cố, so sánh các lần build, truy nguyên artifact đã phát hành, hỗ trợ audit và tái hiện lỗi. Nội dung lưu cần gắn với một định danh build duy nhất, có đường dẫn rõ ràng, thời hạn lưu phù hợp và quyền truy cập an toàn.
+Proper archival supports incident investigation, comparing builds, tracing released artifacts back to origin, audits, and reproducing failures. Stored contents should tie to a unique build identifier with clear paths, suitable retention periods, and secure access controls.
 
-## 1. Bằng chứng của một lần build gồm những gì?
+## 1. What Constitutes Evidence of a Build?
 
-Một build có thể tạo ra nhiều nhóm đầu ra:
+A build can produce several groups of outputs:
 
-| Nhóm dữ liệu | Ví dụ | Câu hỏi được trả lời |
+| Data Group | Examples | Question Answered |
 | --- | --- | --- |
-| Artifact | JAR, WAR, ZIP, container image | Đã tạo ra sản phẩm nào? |
-| Báo cáo test | JUnit XML, HTML report | Test nào đã chạy và kết quả ra sao? |
-| Log | Console output, build.log, test log | Build đã thực hiện những bước nào và lỗi ở đâu? |
-| Checksum | SHA-256 file, manifest checksum | Nội dung artifact có bị thay đổi không? |
-| Metadata build | Commit, branch, build ID, JDK, Gradle/Maven version | Artifact được tạo từ đầu vào và môi trường nào? |
-| Dependency evidence | Dependency tree, lockfile, resolved versions | Build đã sử dụng những thư viện nào? |
+| Artifact | JAR, WAR, ZIP, container image | Which product was produced? |
+| Test report | JUnit XML, HTML report | Which tests ran and what were the outcomes? |
+| Log | Console output, `build.log`, test logs | Which steps did the build perform and where did errors occur? |
+| Checksum | SHA-256 file, checksum manifest | Was the artifact content altered? |
+| Build metadata | Commit, branch, build ID, JDK, Gradle/Maven version | From which inputs and environment was the artifact built? |
+| Dependency evidence | Dependency tree, lockfile, resolved versions | Which libraries did the build use? |
 
-Không phải dự án nào cũng cần lưu mọi loại dữ liệu ở mọi lần chạy. Tuy nhiên, với CI dùng để phát hành, tối thiểu nên giữ artifact, báo cáo test, log và checksum gắn với cùng build ID.
+Not every project needs to save every type of data on every run. However, for release-capable CI, keep at minimum artifacts, test reports, logs, and checksums linked to the same build ID.
 
-### Phân biệt log, report và checksum
+### Distinguishing Logs, Reports, and Checksums
 
-- Log là bản ghi sự kiện và thông điệp trong quá trình thực thi.
-- Report là dữ liệu có cấu trúc được công cụ test tạo ra để tổng hợp test case, trạng thái và thời lượng.
-- Checksum là giá trị tính từ bytes của một file; nó không giải thích nội dung file hoặc lý do build thành công/thất bại.
+- Logs are records of events and messages emitted during execution.
+- Reports are structured data produced by test tools summarizing test cases, statuses, and durations.
+- Checksums are values computed from a file's raw bytes; they do not explain file contents or why a build succeeded or failed.
 
-Các loại dữ liệu bổ sung cho nhau. Một báo cáo XML cho biết test nào thất bại; log có thể chứa stack trace và thông tin môi trường; checksum giúp xác nhận artifact được phân tích hoặc triển khai chính là file đã được build.
+These data types complement one another. An XML report shows which test failed; logs can hold stack traces and environment details; checksums confirm the analyzed or deployed artifact is the exact file that was built.
 
-## 2. Gắn tất cả đầu ra với một build ID
+## 2. Tying All Outputs to a Single Build ID
 
-Mỗi lần chạy CI nên có một định danh duy nhất, chẳng hạn:
+Each CI run should have a unique identifier, such as:
 
     project-api/
       2026-11-13/
@@ -54,63 +54,63 @@ Mỗi lần chạy CI nên có một định danh duy nhất, chẳng hạn:
             application.jar
             SHA256SUMS
 
-Tên thư mục thực tế phụ thuộc nền tảng CI. Có thể dùng build number, pipeline ID, run ID hoặc một ID kết hợp commit và attempt.
+Actual folder names depend on the CI platform. You can use build number, pipeline ID, run ID, or a combination of commit and attempt.
 
-Không nên dùng tên chung như latest hoặc test-report.xml làm nơi lưu trữ duy nhất, vì build sau có thể ghi đè bằng chứng của build trước. Tên có build ID giúp:
+Do not use generic names like `latest` or `test-report.xml` as the sole storage location, because subsequent builds can overwrite prior build evidence. Build-ID-scoped naming helps:
 
-- Liên kết report, log và artifact với đúng lần chạy.
-- Giữ riêng kết quả của các lần retry.
-- So sánh build trên các commit khác nhau.
-- Truy tìm file được triển khai sau này.
-- Tránh nhiều job ghi đè cùng một đường dẫn.
+- Link reports, logs, and artifacts to the exact run.
+- Keep retry results separate.
+- Compare builds across different commits.
+- Trace deployed files later on.
+- Prevent multiple jobs from overwriting the same path.
 
-Nếu một pipeline có nhiều job hoặc matrix theo JDK, OS, module hay architecture, hãy thêm các thuộc tính đó vào tên hoặc metadata. Ví dụ build-1842-jdk21-linux và build-1842-jdk17-windows cần có report và log riêng.
+If a pipeline has multiple jobs or matrices by JDK, OS, module, or architecture, include those attributes in names or metadata. For example, `build-1842-jdk21-linux` and `build-1842-jdk17-windows` need separate reports and logs.
 
-## 3. Lưu báo cáo kiểm thử để biết chính xác test đã chạy
+## 3. Saving Test Reports to Know Exactly Which Tests Ran
 
-Báo cáo test giúp nhóm trả lời:
+Test reports help teams answer:
 
-- Có bao nhiêu test được phát hiện?
-- Bao nhiêu test pass, fail, error hoặc skipped?
-- Test nào thất bại và stack trace là gì?
-- Test chạy trong module hoặc suite nào?
-- Thời gian thực thi của từng test ra sao?
-- Có test nào không được chạy do filter, skip hoặc discovery sai không?
+- How many tests were discovered?
+- How many tests passed, failed, errored, or were skipped?
+- Which tests failed and what were their stack traces?
+- In which module or suite did tests run?
+- How long did each test take?
+- Were any tests omitted due to filters, skips, or broken discovery?
 
-Báo cáo có cấu trúc thường được ưu tiên vì CI có thể đọc và hiển thị kết quả tự động. JUnit XML là định dạng trao đổi phổ biến, dù nhiều framework không phải JUnit cũng có thể xuất báo cáo theo định dạng này.
+Structured reports are usually preferred because CI can parse and render results automatically. JUnit XML is a common interchange format, even though many non-JUnit frameworks can export reports in this format too.
 
-HTML report thuận tiện cho con người đọc, trong khi XML phù hợp cho CI, công cụ tổng hợp và phân tích tự động. Nên lưu cả hai khi chi phí lưu trữ cho phép.
+HTML reports are convenient for human reading, while XML suits CI, aggregators, and automated analysis. Save both when storage costs allow.
 
-## 4. Đường dẫn báo cáo Maven Surefire
+## 4. Maven Surefire Report Paths
 
-Maven Surefire chạy unit test trong phase test. Báo cáo mặc định thường được tạo tại:
+Maven Surefire runs unit tests during the `test` phase. Default reports are typically written to:
 
     target/surefire-reports/
 
-Thư mục này thường chứa:
+This directory usually contains:
 
-- Tệp XML theo lớp hoặc suite test.
-- Tệp TXT với thông tin kết quả và lỗi.
-- Các dữ liệu phụ trợ tùy phiên bản plugin và cấu hình.
+- XML files per test class or suite.
+- TXT files with result summaries and failure details.
+- Auxiliary data depending on plugin version and configuration.
 
-Ví dụ:
+Example:
 
     target/
       surefire-reports/
         TEST-com.example.OrderServiceTest.xml
         com.example.OrderServiceTest.txt
 
-Với dự án nhiều module, mỗi module thường có thư mục target riêng:
+In multi-module projects, each module typically has its own `target` directory:
 
     api/target/surefire-reports/
     service/target/surefire-reports/
     web/target/surefire-reports/
 
-Khi upload báo cáo lên CI, cần thu thập tất cả module cần thiết. Chỉ upload target/surefire-reports ở root có thể bỏ sót báo cáo nằm trong module con.
+When uploading reports in CI, collect from all required modules. Uploading only `target/surefire-reports` at the root can miss submodule reports.
 
-### Cấu hình Surefire
+### Configuring Surefire
 
-Ví dụ cấu hình plugin:
+Example plugin configuration:
 
     <build>
         <plugins>
@@ -128,75 +128,75 @@ Ví dụ cấu hình plugin:
         </plugins>
     </build>
 
-reportsDirectory chỉ định nơi plugin ghi báo cáo. trimStackTrace=false giữ stack trace đầy đủ hơn trong báo cáo, hữu ích khi điều tra lỗi. Cấu hình thực tế cần tương thích với phiên bản plugin của dự án.
+`reportsDirectory` specifies where the plugin writes reports. `trimStackTrace=false` preserves fuller stack traces in reports, which helps when investigating errors. Actual configuration must be compatible with your project's plugin version.
 
-### Lưu báo cáo khi test thất bại
+### Saving Reports When Tests Fail
 
-Surefire thường ghi báo cáo ngay cả khi test thất bại và làm Maven kết thúc với mã lỗi. Pipeline cần có bước upload báo cáo được chạy ngay cả khi bước test trả về lỗi.
+Surefire generally writes reports even when tests fail and exits Maven with an error code. The pipeline needs a report upload step that executes even when the test step returns a failure.
 
-Không nên thêm tùy chọn làm build luôn thành công chỉ để có thể upload report. Giữ nguyên exit code thất bại để CI phản ánh đúng trạng thái test; cấu hình bước lưu artifact chạy theo điều kiện always/finally của nền tảng CI.
+Do not add options forcing the build to succeed solely so reports can upload. Preserve the failure exit code so CI accurately reflects test status; configure the artifact archival step using the CI platform's `always`/`finally` condition.
 
-## 5. Đường dẫn báo cáo Maven Failsafe
+## 5. Maven Failsafe Report Paths
 
-Maven Failsafe thường chạy integration test ở các phase integration-test và verify. Báo cáo mặc định thường nằm tại:
+Maven Failsafe typically runs integration tests during the `integration-test` and `verify` phases. Default reports usually reside at:
 
     target/failsafe-reports/
 
-Ví dụ:
+Example:
 
     target/
       failsafe-reports/
         TEST-com.example.OrderApiIT.xml
         com.example.OrderApiIT.txt
 
-Không nên gộp báo cáo Surefire và Failsafe mà mất thông tin phân biệt loại test. Unit test và integration test có mục tiêu, môi trường, thời gian và cách xử lý lỗi khác nhau.
+Do not merge Surefire and Failsafe reports in a way that loses the distinction between test types. Unit tests and integration tests differ in goals, environments, durations, and failure handling.
 
-Có thể lưu riêng:
+You can store them separately:
 
     reports/unit-tests/
     reports/integration-tests/
 
-Trong multi-module build, giữ thêm tên module để không ghi đè báo cáo cùng tên.
+In multi-module builds, preserve module names to prevent overwriting identically named reports.
 
-### Chạy đến đúng phase
+### Running Up to the Right Phase
 
-Lệnh:
+The command:
 
     mvn test
 
-chạy unit test được cấu hình ở phase test, nhưng không nhất thiết chạy integration test của Failsafe.
+runs unit tests bound to the `test` phase, but does not necessarily run Failsafe integration tests.
 
-Lệnh:
+The command:
 
     mvn verify
 
-đi qua các phase integration-test và verify, do đó thường là lệnh phù hợp khi cần chạy cả integration test đã gắn vào lifecycle.
+progresses through the `integration-test` and `verify` phases, making it the appropriate command when configured integration tests must run.
 
-Nếu chỉ gọi compile hoặc package với cấu hình tùy chỉnh, cần xác nhận plugin và phase thực sự được thực thi. Báo cáo không xuất hiện có thể là do test chưa được yêu cầu chạy, không phải do upload artifact bị lỗi.
+If invoking only `compile` or `package` with custom configurations, verify that plugins and phases actually execute. Missing reports may mean tests were never requested to run, rather than an artifact upload failure.
 
-## 6. Báo cáo test trong Gradle
+## 6. Test Reports in Gradle
 
-Với Java Plugin, Gradle Test task thường tạo:
+With the Java Plugin, Gradle's `Test` task typically creates:
 
     build/reports/tests/test/
     build/test-results/test/
 
-Trong đó:
+Where:
 
-- build/reports/tests/test/index.html là báo cáo HTML mặc định thường gặp.
-- build/test-results/test/ chứa kết quả XML và dữ liệu liên quan.
+- `build/reports/tests/test/index.html` is the standard default HTML report.
+- `build/test-results/test/` contains XML results and related data.
 
-Nếu project có nhiều module:
+If the project has multiple modules:
 
     api/build/reports/tests/test/
     service/build/reports/tests/test/
     web/build/reports/tests/test/
 
-Task test có thể được cấu hình riêng cho unit, integration hoặc các suite khác, do đó tên thư mục đầu ra có thể khác. Hãy kiểm tra task path và cấu hình reports của từng suite.
+Test tasks can be configured individually for unit, integration, or other suites, so output directory names may vary. Check the task path and `reports` configuration of each suite.
 
-### Cấu hình HTML và JUnit XML
+### Configuring HTML and JUnit XML
 
-Ví dụ với Gradle Kotlin DSL:
+Example with Gradle Kotlin DSL:
 
     tasks.withType<Test>().configureEach {
         reports {
@@ -209,7 +209,7 @@ Ví dụ với Gradle Kotlin DSL:
         }
     }
 
-Với Groovy DSL:
+With Groovy DSL:
 
     tasks.withType(Test).configureEach {
         reports {
@@ -222,17 +222,17 @@ Với Groovy DSL:
         }
     }
 
-Cú pháp có thể khác theo phiên bản Gradle. Cần kiểm tra tài liệu của Gradle Wrapper đang dùng nếu API reports hoặc testLogging thay đổi.
+Exact syntax can vary across Gradle versions. Check documentation for your Gradle Wrapper version if `reports` or `testLogging` APIs change.
 
-### Nhiều Test task
+### Multiple Test Tasks
 
-Một dự án có thể có các task:
+A project might define tasks:
 
     test
     integrationTest
     functionalTest
 
-Mỗi task có thể có thư mục kết quả và báo cáo riêng. Khi upload, nên giữ đúng tên suite và module:
+Each task can have its own results and report directory. When uploading, preserve suite and module names:
 
     reports/
       app/
@@ -241,198 +241,198 @@ Mỗi task có thể có thư mục kết quả và báo cáo riêng. Khi upload
       domain/
         unit/
 
-Không nên gom mọi XML vào một thư mục phẳng nếu có thể có tên tệp trùng nhau. Giữ cấu trúc module/task giúp CI và người điều tra xác định nguồn báo cáo.
+Do not flatten all XML files into one directory if filename collisions are possible. Keeping module/task structure helps CI and investigators identify report origins.
 
-## 7. Kiểm tra số lượng test và trạng thái
+## 7. Checking Test Counts and Statuses
 
-Một báo cáo tồn tại không đồng nghĩa với test đã chạy. Có thể report được tạo với số test bằng 0, tất cả test bị skipped, hoặc báo cáo cũ còn từ lần build trước.
+The existence of a report does not guarantee tests ran. A report might be created with zero tests, all tests skipped, or stale reports leftover from an earlier build.
 
-Khi thu thập kết quả, cần lưu hoặc tổng hợp ít nhất:
+When collecting results, record or aggregate at least:
 
-- tests: tổng số test case được báo cáo.
-- failures: số assertion thất bại.
-- errors: số lỗi thực thi hoặc exception.
-- skipped: số test không thực thi.
-- thời lượng tổng và thời lượng theo test/suite nếu có.
+- `tests`: total reported test cases.
+- `failures`: failed assertions.
+- `errors`: execution errors or exceptions.
+- `skipped`: unexecuted tests.
+- Total duration and per-test/suite duration if available.
 
-Đối với JUnit XML, các số liệu này thường nằm trong thuộc tính của thẻ testsuite hoặc testsuites. CI có thể parse XML để tổng hợp kết quả, nhưng cần tránh đếm trùng nếu cùng test được xuất hiện trong nhiều báo cáo hoặc retry.
+In JUnit XML, these numbers typically sit in attributes of `<testsuite>` or `<testsuites>`. CI can parse XML to summarize results, taking care not to double-count if the same test appears across multiple reports or retries.
 
-### Test bị skip và test không được phát hiện
+### Skipped Tests vs. Undiscovered Tests
 
-Hai trường hợp này khác nhau:
+These two cases are distinct:
 
-- Test được phát hiện nhưng bị skip có thể có lý do như @Disabled, assumption hoặc điều kiện môi trường.
-- Không có test được phát hiện có thể do source directory, naming pattern, engine, filter hoặc task sai.
+- Discovered tests that were skipped may have reasons such as `@Disabled`, assumptions, or environment conditions.
+- Zero discovered tests may stem from wrong source directories, naming patterns, engines, filters, or tasks.
 
-Hãy lưu report gốc và log để phân biệt. Không chỉ ghi một con số pass/fail tổng hợp rồi bỏ các trạng thái còn lại.
+Save original reports and logs to tell them apart. Do not record solely a combined pass/fail count while discarding other states.
 
-### Báo cáo cũ
+### Stale Reports
 
-Nếu build không chạy test, thư mục report cũ có thể vẫn tồn tại. Khi upload, CI có thể vô tình lưu báo cáo từ lần chạy trước.
+If a build does not run tests, old report directories might still exist. On upload, CI might accidentally archive reports from an earlier run.
 
-Để tránh nhầm:
+To avoid confusion:
 
-- Dùng workspace sạch hoặc xóa output của đúng module trước khi chạy khi phù hợp.
-- Ghi thời điểm tạo report.
-- Gắn report với build ID và commit.
-- Không dùng lại thư mục artifact chung giữa nhiều job.
-- Kiểm tra log xác nhận task test đã chạy trong lần hiện tại.
+- Use a clean workspace or clean outputs of the targeted modules before running when appropriate.
+- Record report generation timestamps.
+- Tie reports to build ID and commit.
+- Never share a common artifact directory across multiple jobs.
+- Check logs to confirm the test task ran in the current execution.
 
-## 8. Lưu log build
+## 8. Saving Build Logs
 
-Log build là bản ghi của quá trình thực thi. Nó có thể chứa:
+Build logs record the execution flow. They can contain:
 
-- Lệnh build và task/phase được gọi.
-- Phiên bản JDK, Gradle/Maven và plugin.
-- Dependency resolution hoặc repository messages.
-- Thông báo compiler và annotation processor.
-- Kết quả test và stack trace.
-- Cảnh báo deprecation hoặc cấu hình.
-- Lỗi hệ thống, timeout, OOM hoặc network.
-- Mã thoát cuối cùng.
+- Invoked build commands and tasks/phases.
+- JDK, Gradle/Maven, and plugin versions.
+- Dependency resolution or repository messages.
+- Compiler and annotation processor diagnostics.
+- Test results and stack traces.
+- Deprecation or configuration warnings.
+- System errors, timeouts, OOMs, or network failures.
+- Final exit code.
 
-CI thường lưu console output mặc định, nhưng nên có bản log riêng trong artifact nếu log cần được giữ lâu hơn thời gian truy cập giao diện job.
+CI normally retains default console output, yet keeping a dedicated log file as an artifact helps if logs must outlive job UI retention.
 
-### Maven: log dễ đọc cho CI
+### Maven: CI-Readable Logs
 
-Ví dụ:
+Example:
 
     mvn -B -ntp clean verify
 
-- -B bật batch mode, phù hợp cho CI.
-- -ntp tắt tiến trình tải thanh tiến độ transfer, giúp log gọn hơn.
-- clean verify chạy lifecycle từ clean tới verify.
+- `-B` enables batch mode, suitable for CI.
+- `-ntp` disables download transfer progress bars, keeping logs clean.
+- `clean verify` executes lifecycle phases from `clean` through `verify`.
 
-Có thể lưu stdout/stderr ra tệp tùy shell và CI runner. Trên PowerShell:
+You can tee stdout/stderr to a file depending on shell and CI runner. On PowerShell:
 
     mvn -B -ntp clean verify *>&1 |
         Tee-Object -FilePath build.log
 
-Tee-Object vừa hiển thị log vừa ghi vào build.log. Cần kiểm tra cách pipeline PowerShell xử lý exit code để không làm mất trạng thái thất bại của Maven khi lưu log. Trong CI, nên dùng cơ chế capture log chuẩn của runner nếu nó giữ được cả stdout, stderr và exit code.
+`Tee-Object` both displays logs and writes to `build.log`. Check how the PowerShell pipeline handles exit codes so saving logs never drops Maven's failure status. In CI, prefer the runner's standard log capture mechanism if it preserves stdout, stderr, and exit codes.
 
-### Gradle: log ổn định cho CI
+### Gradle: Stable Logs for CI
 
-Ví dụ:
+Example:
 
     ./gradlew clean build --console=plain --stacktrace
 
-- --console=plain tránh giao diện console tương tác và giúp log dễ đọc/lưu trữ.
-- --stacktrace hiển thị stack trace khi có lỗi.
-- --info có thể bổ sung thông tin chẩn đoán.
-- --debug tạo log rất chi tiết và có thể chứa dữ liệu nhạy cảm hoặc URL nội bộ.
+- `--console=plain` avoids interactive console UI and keeps logs readable/archivable.
+- `--stacktrace` prints stack traces on failures.
+- `--info` adds diagnostic detail.
+- `--debug` produces verbose logs that may contain sensitive data or internal URLs.
 
-Chỉ bật debug khi cần và kiểm tra nội dung trước khi lưu vào nơi nhiều người có thể truy cập.
+Enable debug mode only when necessary and audit contents before storing where broad audiences can access them.
 
-### Không làm mất exit code khi ghi log
+### Never Lose Exit Codes When Capturing Logs
 
-Một lỗi thường gặp là dùng lệnh pipe để ghi log nhưng vô tình khiến CI chỉ nhận exit code của lệnh ghi file thay vì build tool.
+A common mistake is piping output to capture logs while inadvertently letting CI see only the exit code of the file-writing command instead of the build tool.
 
-Ví dụ trong một số shell, lệnh:
+For example, in some shells:
 
     mvn verify | tee build.log
 
-có thể khiến trạng thái pipeline không phản ánh đúng mã thoát của Maven nếu không bật pipefail hoặc xử lý riêng.
+can prevent the pipeline status from reflecting Maven's exit code unless `pipefail` is enabled or handled explicitly.
 
-Hãy dùng cơ chế capture output của CI hoặc cấu hình shell để giữ exit code của lệnh build. Việc lưu log không được biến một build thất bại thành thành công.
+Use the CI system's native output capture or configure shells to preserve the build command's exit code. Saving logs must never turn a failed build into a passing one.
 
-## 9. Mức độ chi tiết của log
+## 9. Log Verbosity Levels
 
-Không phải lúc nào cũng cần log ở mức debug.
+Debug-level logs are not always needed.
 
-| Mức log | Khi phù hợp | Lưu ý |
+| Log Level | When Appropriate | Notes |
 | --- | --- | --- |
-| Lifecycle/default | Build thông thường | Đủ cho trạng thái và lỗi phổ biến |
-| Info | Điều tra task, dependency hoặc cấu hình | Có thêm chi tiết nhưng vẫn tương đối dễ đọc |
-| Debug | Điều tra lỗi khó tái hiện | Có thể chứa đường dẫn, URL, property hoặc dữ liệu nhạy cảm |
-| Stack trace đầy đủ | Phân tích exception | Giữ cause và stack frame có ích |
+| Lifecycle/default | Normal builds | Sufficient for status and common errors |
+| Info | Investigating tasks, dependencies, or config | More detail while remaining readable |
+| Debug | Investigating hard-to-reproduce bugs | May contain paths, URLs, properties, or sensitive data |
+| Full stack trace | Analyzing exceptions | Preserves helpful causes and stack frames |
 
-Nên lưu log mặc định cho mọi build và chỉ bật mức chi tiết hơn khi điều tra hoặc trong job chẩn đoán riêng. Nếu log debug được lưu, cần kiểm soát quyền truy cập và thời gian retention.
+Save default logs for every build and raise verbosity only during investigations or in dedicated diagnostic jobs. If debug logs are archived, restrict access permissions and retention periods.
 
-Không in toàn bộ environment variables, settings.xml, credential store hoặc secret vào log. Các nền tảng CI thường hỗ trợ masking secret nhưng không thể bảo đảm che mọi cách mã hóa hoặc biến đổi dữ liệu. Build script cần tránh echo token, password, private key và URL có chứa credential.
+Never print all environment variables, `settings.xml`, credential stores, or secrets into logs. CI platforms often support secret masking yet cannot guarantee catching every encoding or transformation. Build scripts must avoid echoing tokens, passwords, private keys, and URLs containing credentials.
 
-## 10. Lưu log của test riêng với log build
+## 10. Saving Test Logs Separately from Build Logs
 
-Build log cho biết task test đã chạy và kết quả tổng thể. Test report cung cấp cấu trúc test case. Một số framework hoặc test harness còn tạo log riêng như:
+Build logs show that the test task ran and overall results. Test reports provide structured test case outcomes. Certain frameworks or test harnesses produce their own logs, such as:
 
-- Log của test JVM fork.
-- Log ứng dụng khởi động trong integration test.
-- Log container hoặc service test.
-- Log browser/driver của UI test.
-- Log server hoặc database tạm.
+- Test JVM fork logs.
+- Application startup logs during integration tests.
+- Container or test service logs.
+- UI test browser/driver logs.
+- Temporary server or database logs.
 
-Nếu các log này cần cho điều tra, hãy cấu hình chúng được ghi vào thư mục artifact có tên rõ ràng và gắn với test suite. Tránh ghi tất cả vào một file chung vì các test chạy song song có thể trộn dòng log và làm mất thứ tự sự kiện.
+If these logs are needed for investigation, configure them to write into a clearly named artifact directory tied to the test suite. Avoid writing everything into one shared file, as parallel tests can interleave lines and scramble event order.
 
-Khi test chạy song song, mỗi worker có thể cần file log riêng hoặc structured logging có thread/process ID. Ghi timestamp theo định dạng nhất quán và giữ timezone hoặc thông tin UTC trong metadata để so sánh giữa các máy.
+When tests run in parallel, each worker may need its own log file or structured logging tagged with thread/process IDs. Record timestamps in a consistent format and keep timezone or UTC details in metadata for cross-machine comparisons.
 
-## 11. Checksum là gì?
+## 11. What Is a Checksum?
 
-Checksum mật mã là giá trị được tính từ nội dung bytes của một file bằng một thuật toán hash. Với SHA-256, cùng một nội dung đầu vào sẽ tạo cùng một digest; thay đổi dù chỉ một byte sẽ tạo digest khác với xác suất va chạm cực thấp trong thực tế.
+A cryptographic checksum is a value computed from a file's byte contents using a hash algorithm. With SHA-256, identical inputs yield the same digest; changing even a single byte produces a different digest with practically negligible collision probability.
 
-Ví dụ:
+Example:
 
     SHA256(application.jar) = 8f...a2
 
-Checksum có thể dùng để:
+Checksums can be used to:
 
-- Xác nhận artifact tải về giống file đã được tạo.
-- Phát hiện file bị hỏng hoặc thay đổi khi copy.
-- So sánh artifact giữa hai môi trường.
-- Kiểm tra file được triển khai có đúng artifact đã được duyệt.
-- Tạo danh mục checksum cho nhiều artifact.
+- Verify a downloaded artifact matches the built file.
+- Detect file corruption or tampering during copying.
+- Compare artifacts across two environments.
+- Confirm deployed files match approved artifacts.
+- Build a checksum catalog for multiple artifacts.
 
-SHA-256 là lựa chọn phổ biến. Không nên dùng MD5 hoặc SHA-1 cho mục đích bảo đảm toàn vẹn chống sửa đổi có chủ đích vì các thuật toán đó không còn phù hợp cho mục tiêu này.
+SHA-256 is a common choice. Do not use MD5 or SHA-1 for integrity protection against intentional tampering, as those algorithms are no longer suitable for that purpose.
 
-### Checksum không phải chữ ký số
+### Checksums Are Not Digital Signatures
 
-Checksum chỉ cho biết nội dung có khớp với digest đã biết hay không. Nếu kẻ tấn công có thể thay cả artifact lẫn file checksum không được bảo vệ, checksum không chứng minh nguồn phát hành đáng tin cậy.
+A checksum only proves bytes match a known digest. If an attacker can swap both the artifact and an unprotected checksum file, the checksum does not prove a trusted release origin.
 
-Để xác thực nguồn phát hành, có thể cần chữ ký số, provenance/attestation được ký, hoặc lưu checksum trong một hệ thống metadata có kiểm soát truy cập và lịch sử bất biến.
+To authenticate release origin, you may need digital signatures, signed provenance/attestations, or storing checksums in an access-controlled metadata system with immutable history.
 
-## 12. Tạo checksum SHA-256 trên Linux và macOS
+## 12. Generating SHA-256 Checksums on Linux and macOS
 
-Sau khi artifact đã được tạo xong:
+After the artifact has been finalized:
 
     sha256sum application.jar
 
-Ví dụ đầu ra:
+Example output:
 
     8f2c...a2  application.jar
 
-Ghi kết quả vào file:
+Write the result to a file:
 
     sha256sum application.jar > SHA256SUMS
 
-Với nhiều artifact:
+For multiple artifacts:
 
     sha256sum artifacts/*.jar > SHA256SUMS
 
-Kiểm tra lại:
+Verify later:
 
     sha256sum -c SHA256SUMS
 
-Nếu nội dung đúng, công cụ báo OK. Nếu file bị thay đổi hoặc không tìm thấy, kiểm tra thất bại.
+If contents match, the tool reports `OK`. If the file changed or is missing, verification fails.
 
-Trên macOS, có thể dùng:
+On macOS, you can use:
 
     shasum -a 256 application.jar
     shasum -a 256 application.jar > SHA256SUMS
     shasum -a 256 -c SHA256SUMS
 
-Hãy tạo checksum sau khi mọi bước repackage, signing hoặc chỉnh sửa artifact cuối cùng đã hoàn tất. Nếu tính checksum trước khi sửa JAR hoặc trước khi đóng gói lại, digest sẽ không còn đại diện cho file cuối cùng.
+Generate checksums only after all final repackaging, signing, or artifact modifications complete. Computing checksums before modifying a JAR or repackaging makes the digest stale relative to the final file.
 
-## 13. Tạo và kiểm tra checksum trên Windows
+## 13. Generating and Verifying Checksums on Windows
 
-PowerShell có lệnh Get-FileHash:
+PowerShell provides `Get-FileHash`:
 
     Get-FileHash -Algorithm SHA256 -LiteralPath '.\artifacts\application.jar'
 
-Để ghi một manifest đơn giản:
+To write a simple manifest:
 
     $hash = Get-FileHash -Algorithm SHA256 -LiteralPath '.\artifacts\application.jar'
     "$($hash.Hash)  application.jar" |
         Set-Content -Encoding ascii '.\artifacts\SHA256SUMS'
 
-Kiểm tra lại:
+Verify later:
 
     $expected = (Get-Content -LiteralPath '.\artifacts\SHA256SUMS').Split(' ')[0]
     $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath '.\artifacts\application.jar').Hash
@@ -440,15 +440,15 @@ Kiểm tra lại:
         throw 'SHA-256 checksum mismatch'
     }
 
-Với nhiều file, nên tạo manifest có đường dẫn tương đối ổn định và xác minh từng dòng. Không dùng đường dẫn tuyệt đối của workspace trong manifest nếu artifact sẽ được tải xuống hoặc kiểm tra ở máy khác.
+For multiple files, build a manifest using stable relative paths and verify every line. Never put absolute workspace paths into manifests if artifacts will be downloaded or verified on another machine.
 
-PowerShell cũng có thể xuất object metadata thành JSON hoặc CSV nếu cần danh mục artifact, nhưng checksum cần được tính trên đúng file bytes, không phải trên tên file hoặc metadata.
+PowerShell can also export metadata objects as JSON or CSV if an artifact catalog is needed, yet checksums must always be computed over raw file bytes rather than filenames or metadata.
 
-## 14. Manifest artifact và checksum
+## 14. Artifact and Checksum Manifests
 
-Một manifest giúp người nhận biết những file nào thuộc một lần build và digest tương ứng.
+A manifest tells recipients which files belong to a build and their corresponding digests.
 
-Ví dụ:
+Example:
 
     algorithm: SHA-256
     buildId: 1842
@@ -461,80 +461,80 @@ Ví dụ:
         sizeBytes: 182044
         checksum: 6a10...9b
 
-Đây chỉ là cấu trúc minh họa; có thể dùng JSON, YAML hoặc định dạng manifest chuẩn của tổ chức. Nên ghi:
+This structure is illustrative; use JSON, YAML, or your organization's standard manifest format. Record:
 
-- Tên artifact và đường dẫn tương đối.
-- Kích thước bytes.
-- Thuật toán hash.
+- Artifact name and relative path.
+- Size in bytes.
+- Hash algorithm.
 - Digest.
-- Build ID và commit.
-- Thời điểm tạo.
-- Phiên bản JDK và build tool nếu cần.
+- Build ID and commit.
+- Creation timestamp.
+- JDK and build tool versions if needed.
 
-Không nên đưa checksum của chính manifest vào trong manifest theo cách tạo vòng lặp. Nếu cần bảo vệ manifest, hãy ký manifest hoặc lưu digest của nó trong metadata bên ngoài.
+Do not embed a manifest's own checksum inside the manifest in a self-referential loop. To protect the manifest itself, sign it or store its digest in external metadata.
 
-## 15. Khi nào cần checksum cho báo cáo và log?
+## 15. When Are Checksums Needed for Reports and Logs?
 
-Thông thường, checksum quan trọng nhất với artifact được phát hành hoặc triển khai. Tuy nhiên, gói bằng chứng CI cũng có thể được nén thành một archive:
+Normally, checksums matter most for released or deployed artifacts. However, a CI evidence bundle can also be compressed into an archive:
 
     evidence-build-1842.zip
 
-Có thể tạo checksum cho archive:
+You can generate a checksum for the archive:
 
     sha256sum evidence-build-1842.zip > evidence-build-1842.zip.sha256
 
-Điều này giúp xác nhận gói report/log tải về không bị thay đổi. Với từng report/log riêng, checksum chỉ cần thiết nếu có yêu cầu audit, lưu trữ bất biến hoặc truyền qua nhiều hệ thống.
+This confirms downloaded report/log bundles were not altered. For individual reports/logs, checksums are generally needed only for audit requirements, immutable archiving, or multi-system transfers.
 
-Nếu report và log chứa dữ liệu nhạy cảm, việc tính checksum không làm chúng an toàn hơn. Vẫn cần kiểm soát quyền truy cập, mã hóa khi lưu/truyền và retention.
+If reports and logs contain sensitive data, computing checksums does not make them more secure. Access control, encryption at rest/in transit, and retention still apply.
 
-## 16. Quy trình tạo artifact và checksum đúng thứ tự
+## 16. Generating Artifacts and Checksums in the Right Order
 
-Thứ tự thao tác quan trọng. Một pipeline có thể tổ chức:
+Operation order matters. A pipeline can be structured as:
 
-    Build và test
+    Build and test
          |
          v
-    Tạo artifact
+    Create artifact
          |
          v
     Repackage / sign / finalize
          |
          v
-    Kiểm tra artifact cuối
+    Inspect final artifact
          |
          v
-    Tính SHA-256
+    Compute SHA-256
          |
          v
-    Tạo manifest và metadata
+    Create manifest and metadata
          |
          v
-    Lưu artifact + report + log + checksum
+    Store artifact + reports + logs + checksums
          |
          v
-    Xác minh khi tải hoặc triển khai
+    Verify on download or deployment
 
-Nếu ký artifact, cần thống nhất checksum được tính cho file trước hay sau khi ký. Thông thường, checksum của file được phân phối cuối cùng nên được tính sau mọi thay đổi cuối cùng. Nếu có cả file unsigned và signed, hãy ghi riêng digest cho từng file.
+If signing artifacts, agree on whether checksums are computed before or after signing. Normally, checksums for the final distributed file should be computed after all final modifications. If both unsigned and signed files exist, record separate digests for each.
 
-Không sửa artifact sau khi checksum đã được tạo. Nếu có bước copy, nén hoặc chuyển đổi làm thay đổi bytes, cần tính checksum mới cho file đầu ra cuối cùng.
+Never modify an artifact after its checksum is created. Any copy, compression, or transformation that alters bytes requires computing a fresh checksum on the final output file.
 
-## 17. Ví dụ pipeline Maven tổng quát
+## 17. Generic Maven Pipeline Example
 
-Một pipeline Maven có thể thực hiện:
+A Maven pipeline can perform:
 
-1. Checkout đúng commit.
-2. Ghi metadata build.
-3. Chạy Maven verify và lưu console log.
-4. Thu thập Surefire/Failsafe reports ngay cả khi test thất bại.
-5. Nếu build thành công, thu thập artifact.
-6. Tính checksum cho artifact.
-7. Upload reports, logs, artifacts và checksum với build ID.
+1. Check out the exact commit.
+2. Record build metadata.
+3. Run Maven `verify` and save console logs.
+4. Collect Surefire/Failsafe reports even when tests fail.
+5. If the build succeeds, collect artifacts.
+6. Compute checksums for artifacts.
+7. Upload reports, logs, artifacts, and checksums tagged with the build ID.
 
-Lệnh build:
+Build command:
 
     mvn -B -ntp clean verify
 
-Đầu ra cần lưu:
+Outputs to store:
 
     target/surefire-reports/**
     target/failsafe-reports/**
@@ -544,9 +544,9 @@ Lệnh build:
     **/target/*.war
     build.log
 
-Trong multi-module, glob cần phù hợp với cấu trúc repository và tránh upload artifact trung gian không cần thiết. Có thể tạo thư mục evidence riêng để sao chép đúng các file cần lưu trước khi upload.
+In multi-module builds, globs must match repository structure and avoid uploading unnecessary intermediate artifacts. You can create a dedicated evidence folder to copy only the needed files before uploading.
 
-### Ví dụ PowerShell gom evidence
+### PowerShell Example for Collecting Evidence
 
     New-Item -ItemType Directory -Force -Path 'evidence\reports' | Out-Null
     New-Item -ItemType Directory -Force -Path 'evidence\artifacts' | Out-Null
@@ -555,26 +555,26 @@ Trong multi-module, glob cần phù hợp với cấu trúc repository và trán
             Copy-Item -Path $_.FullName -Destination 'evidence\reports' -Recurse -Force
         }
 
-Đoạn lệnh minh họa việc thu thập report; trong dự án thực tế cần giữ tên module để không ghi đè thư mục trùng tên. Cũng cần xử lý Failsafe report và chỉ sao chép artifact cuối được phát hành.
+This snippet illustrates collecting reports; in real projects, preserve module names to avoid overwriting identically named directories. Also handle Failsafe reports and copy only final deliverable artifacts.
 
-Nếu Maven thất bại ở test, bước upload report/log vẫn phải chạy. Artifact phát hành có thể không tồn tại hoặc không được publish; pipeline nên phân biệt rõ bằng chứng chẩn đoán với artifact đủ điều kiện phát hành.
+If Maven fails on tests, report/log upload steps must still run. Release artifacts may not exist or must not be published; the pipeline should clearly distinguish diagnostic evidence from release-eligible artifacts.
 
-## 18. Ví dụ pipeline Gradle tổng quát
+## 18. Generic Gradle Pipeline Example
 
-Lệnh:
+Command:
 
     ./gradlew clean build --console=plain --stacktrace
 
-Đầu ra thường cần lưu:
+Outputs typically needing storage:
 
     **/build/reports/tests/**
     **/build/test-results/**
     **/build/libs/*.jar
     build.log
 
-Với multi-project build, cần thu thập report từ tất cả module hoặc suite bắt buộc. Nếu một task test thất bại, Gradle thường vẫn ghi report cho những test đã thực hiện. Bước upload cần chạy ngay cả khi lệnh build trả về mã khác 0.
+In multi-project builds, collect reports from all required modules or suites. When a test task fails, Gradle still generally writes reports for executed tests. Upload steps must run even when the build command returns a non-zero exit code.
 
-### Ví dụ PowerShell thu thập report
+### PowerShell Example for Collecting Reports
 
     New-Item -ItemType Directory -Force -Path 'evidence\reports' | Out-Null
     Get-ChildItem -Path . -Directory -Recurse -Filter test-results |
@@ -583,19 +583,19 @@ Với multi-project build, cần thu thập report từ tất cả module hoặc
             Copy-Item -Path $_.FullName -Destination $destination -Recurse -Force
         }
 
-Đây là ví dụ cơ bản; nếu nhiều project có cùng tên, cần dùng đường dẫn project đầy đủ hoặc task name để tránh đè kết quả. HTML reports cũng cần được sao chép nếu muốn lưu bản dễ đọc cho người dùng.
+This is a basic example; if multiple projects share names, use full project paths or task names to prevent collisions. HTML reports should also be copied if human-readable copies are desired.
 
-## 19. Upload artifact ngay cả khi build thất bại
+## 19. Uploading Artifacts Even When Builds Fail
 
-Một lỗi CI phổ biến là bước upload chỉ chạy khi build thành công. Khi test fail, pipeline dừng trước khi lưu report và log, khiến bằng chứng quan trọng nhất bị mất.
+A common CI mistake is running uploads only when builds succeed. When tests fail, the pipeline stops before saving reports and logs, losing the most critical evidence.
 
-Nên tách:
+Separate:
 
-- Bước build/test: giữ exit code chính xác.
-- Bước thu thập và upload evidence: chạy với điều kiện luôn thực hiện sau bước build, kể cả khi build thất bại hoặc bị hủy nếu nền tảng hỗ trợ.
-- Bước publish/deploy: chỉ chạy khi các gate bắt buộc thành công.
+- Build/test step: preserves accurate exit code.
+- Evidence collection and upload step: runs unconditionally after the build step, even on failure or cancellation if supported by the platform.
+- Publish/deploy step: runs only when mandatory gates pass.
 
-### Ví dụ GitHub Actions
+### GitHub Actions Example
 
     - name: Build and test
       run: ./gradlew clean build --console=plain --stacktrace
@@ -611,11 +611,11 @@ Nên tách:
           build.log
         if-no-files-found: warn
 
-Điều kiện always() giúp bước upload chạy sau khi bước trước thất bại. Tên artifact gắn với run ID và attempt để tránh trùng giữa các lần chạy lại.
+The `always()` condition lets the upload step run after the previous step fails. Artifact names include run ID and attempt to avoid collisions across re-runs.
 
-Ví dụ chỉ minh họa cách tổ chức; cần kiểm tra glob, working directory và phiên bản action phù hợp với repository. Nếu build log chưa được ghi vào build.log, cần thêm bước capture log hoặc dùng console log của nền tảng.
+This example illustrates structure only; verify globs, working directories, and action versions against your repository. If build logs are not written to `build.log`, add a log-capture step or rely on the platform's console logs.
 
-### Ví dụ GitLab CI
+### GitLab CI Example
 
     build_and_test:
       script:
@@ -630,23 +630,23 @@ Ví dụ chỉ minh họa cách tổ chức; cần kiểm tra glob, working dire
           junit:
             - '**/build/test-results/test/*.xml'
 
-when: always giúp giữ artifact kể cả khi job thất bại. reports:junit cho phép GitLab hiển thị test report nếu XML khớp định dạng và đường dẫn. Cần điều chỉnh path theo cấu trúc module thực tế.
+`when: always` retains artifacts even when the job fails. `reports:junit` lets GitLab render test reports if XML matches format and paths. Adjust paths to match actual module layout.
 
-### Không biến upload thành cách che lỗi
+### Never Mask Errors Just to Upload
 
-Không dùng:
+Never write:
 
     ./gradlew build || true
 
-chỉ để pipeline tiếp tục upload. Cách này làm mất trạng thái thất bại của build nếu không có bước kiểm tra khác khôi phục exit code.
+just to let the pipeline keep running to the upload step. That erases the build's failed status unless another check restores the exit code.
 
-Hãy để build/test thất bại đúng cách, dùng điều kiện always cho bước lưu evidence, và giữ publish/deploy ở nhánh chỉ chạy khi build pass.
+Let build/test fail normally, use an `always` condition for evidence uploads, and keep publish/deploy in a branch that runs only when builds pass.
 
-## 20. Tách bằng chứng test khỏi artifact phát hành
+## 20. Separating Test Evidence from Release Artifacts
 
-Không phải mọi file được lưu đều được phép phát hành.
+Not every saved file is eligible for release.
 
-Ví dụ:
+Example:
 
     evidence/
       reports/
@@ -658,35 +658,35 @@ Ví dụ:
       SHA256SUMS
       provenance.json
 
-Report, log và dependency tree là bằng chứng cho quá trình build. Artifact release là sản phẩm được phân phối. Có thể lưu chung trong cùng build record nhưng nên phân biệt loại, quyền truy cập và retention.
+Reports, logs, and dependency trees are evidence of the build process. Release artifacts are distributed products. They can live in the same build record while distinguishing type, access permissions, and retention.
 
-Nếu test thất bại, report và log vẫn cần lưu để điều tra, nhưng artifact không nhất thiết đủ điều kiện publish. Pipeline cần thể hiện rõ:
+When tests fail, reports and logs still need saving for investigation, yet artifacts are not necessarily eligible for publishing. Pipelines must explicitly surface:
 
 - Build/test status.
-- Artifact generated hay không.
-- Artifact approved for release hay không.
-- Upload evidence status.
+- Whether the artifact was generated.
+- Whether the artifact is approved for release.
+- Evidence upload status.
 
-Không nên coi việc upload thành công là bằng chứng build thành công.
+Never treat successful upload as proof of a successful build.
 
-## 21. Metadata build để truy vết nguồn gốc
+## 21. Build Metadata for Origin Traceability
 
-Báo cáo và log có ích hơn khi gắn với metadata:
+Reports and logs become far more useful when linked with metadata:
 
-- Build ID, pipeline ID và attempt.
-- Repository URL hoặc tên project.
-- Commit SHA và branch/tag.
-- Thời điểm bắt đầu/kết thúc.
-- Người hoặc hệ thống kích hoạt nếu chính sách cho phép.
-- Hệ điều hành và architecture của runner.
-- Phiên bản JDK.
-- Phiên bản Gradle/Maven Wrapper.
-- Lệnh build và task/phase.
-- Profile hoặc build properties quan trọng.
-- Trạng thái test.
-- Tên artifact và checksum.
+- Build ID, pipeline ID, and attempt.
+- Repository URL or project name.
+- Commit SHA and branch/tag.
+- Start/end timestamps.
+- Triggering user or system if policy permits.
+- Runner OS and architecture.
+- JDK version.
+- Gradle/Maven Wrapper version.
+- Build command and tasks/phases.
+- Significant profiles or build properties.
+- Test status.
+- Artifact name and checksum.
 
-Ví dụ file build-info.txt:
+Example `build-info.txt`:
 
     buildId=1842
     commit=7f3c2a1
@@ -698,11 +698,11 @@ Ví dụ file build-info.txt:
     artifact=application.jar
     checksumAlgorithm=SHA-256
 
-Không ghi credential, token, private key, session cookie hoặc dữ liệu cá nhân không cần thiết vào metadata.
+Never write credentials, tokens, private keys, session cookies, or unnecessary personal data into metadata.
 
-## 22. Lưu dependency evidence
+## 22. Saving Dependency Evidence
 
-Khi điều tra lỗi sau phát hành, chỉ biết commit và JAR có thể chưa đủ. Dependency graph giúp xác định thư viện và version mà build đã dùng.
+When investigating post-release bugs, knowing only the commit and JAR may not suffice. Dependency graphs reveal the exact libraries and versions used by the build.
 
 Maven:
 
@@ -714,61 +714,61 @@ Gradle:
     ./gradlew dependencies --configuration runtimeClasspath
     ./gradlew dependencies --configuration testRuntimeClasspath
 
-Có thể lưu:
+You can store:
 
-- Dependency tree của compile/runtime/test configuration.
-- Lockfile của Gradle nếu dự án dùng dependency locking.
-- Effective POM hoặc thông tin BOM/version management của Maven.
-- Version catalog và plugin version.
+- Dependency trees for compile/runtime/test configurations.
+- Gradle lockfiles if the project uses dependency locking.
+- Maven effective POM or BOM/version management details.
+- Version catalogs and plugin versions.
 
-Các tệp này nên gắn cùng build ID và commit. Chúng giúp giải thích vì sao một máy chọn version hoặc variant cụ thể.
+Tie these files to the same build ID and commit. They explain why a machine chose a specific version or variant.
 
-Không cần upload toàn bộ dependency cache hoặc local repository cho mọi build. Chúng có thể rất lớn, chứa nhiều dữ liệu không liên quan và khó truy vết. Thường nên lưu dependency report và metadata cần thiết thay vì toàn bộ cache.
+You do not need to upload the entire dependency cache or local repository for every build. Those can be huge, contain unrelated data, and remain hard to audit. Usually it is better to save dependency reports and key metadata rather than entire caches.
 
-## 23. Bảo vệ log và report khỏi lộ bí mật
+## 23. Protecting Logs and Reports from Leaking Secrets
 
-Log và report có thể chứa:
+Logs and reports may contain:
 
-- URL repository nội bộ.
-- Đường dẫn workspace và tên máy.
-- Tên người dùng hoặc thông tin môi trường.
-- Dữ liệu request/response của integration test.
-- Token hoặc password nếu build script in nhầm.
-- Dữ liệu mẫu có thông tin cá nhân.
-- Stack trace chứa thông tin hệ thống nội bộ.
+- Internal repository URLs.
+- Workspace paths and hostnames.
+- Usernames or environment details.
+- Integration test request/response payloads.
+- Tokens or passwords accidentally printed by build scripts.
+- Sample data holding personal information.
+- Stack traces revealing internal system details.
 
-Trước khi lưu ở nơi chia sẻ rộng, cần áp dụng:
+Before storing in broadly accessible locations, apply:
 
-- Secret masking trong CI.
-- Không echo credential hoặc toàn bộ environment.
-- Không bật debug vô thời hạn.
-- Dùng dữ liệu giả hoặc đã ẩn danh cho test.
-- Hạn chế quyền đọc report/log nhạy cảm.
-- Mã hóa artifact khi lưu hoặc truyền nếu chính sách yêu cầu.
-- Đặt retention phù hợp với mức nhạy cảm.
+- Secret masking in CI.
+- No echoing credentials or entire environments.
+- No indefinite debug logging.
+- Dummy or anonymized data for tests.
+- Restricted read permissions on sensitive reports/logs.
+- Encryption at rest/in transit for artifacts if required by policy.
+- Retention matched to sensitivity.
 
-Không nên chỉnh sửa report gốc theo cách làm sai lệch bằng chứng. Nếu cần bản đã ẩn dữ liệu, hãy lưu bản redacted riêng và giữ quyền truy cập bản gốc theo chính sách bảo mật.
+Never alter original reports in ways that falsify evidence. If redacted copies are needed, save a separate redacted version and restrict access to originals per security policy.
 
-## 24. Retention và lưu trữ lâu dài
+## 24. Retention and Long-Term Archival
 
-Không phải bằng chứng nào cũng cần lưu cùng thời gian.
+Not all evidence needs identical retention durations.
 
-| Dữ liệu | Retention gợi ý theo chính sách dự án | Lý do |
+| Data | Policy-Suggested Retention | Reason |
 | --- | --- | --- |
-| Log của build thường ngày | Ngắn đến trung bình | Điều tra lỗi gần thời điểm phát sinh |
-| Test reports | Trung bình hoặc theo vòng đời release | Theo dõi xu hướng test và regression |
-| Artifact release | Theo chính sách phát hành/sản phẩm | Khả năng rollback và tái triển khai |
-| Checksum và provenance release | Dài hạn theo artifact | Truy nguyên và xác minh tính toàn vẹn |
-| Debug log chi tiết | Ngắn và có kiểm soát | Có thể chứa thông tin nhạy cảm, dung lượng lớn |
-| Báo cáo security/compliance | Theo yêu cầu tổ chức hoặc quy định | Audit và bằng chứng tuân thủ |
+| Routine build logs | Short to medium | Investigating recent failures |
+| Test reports | Medium or per release lifecycle | Tracking test trends and regressions |
+| Release artifacts | Per release/product policy | Rollback and redeployment capability |
+| Release checksums and provenance | Long-term matching artifact | Origin tracing and integrity verification |
+| Verbose debug logs | Short and access-controlled | May hold sensitive data and large volume |
+| Security/compliance reports | Per organizational or regulatory rules | Audits and compliance evidence |
 
-Các thời hạn cụ thể phải theo chính sách công ty, yêu cầu pháp lý và chi phí lưu trữ. Không nên áp dụng một thời hạn duy nhất cho tất cả loại dữ liệu.
+Exact retention spans must follow company policy, legal requirements, and storage costs. Never apply a single retention period blindly to every data category.
 
-Với release quan trọng, nên lưu artifact, checksum, metadata và bằng chứng kiểm thử trong kho có retention dài hơn build thử nghiệm. Dùng storage có versioning hoặc immutable retention nếu cần bảo vệ bằng chứng khỏi bị ghi đè/xóa.
+For critical releases, store artifacts, checksums, metadata, and test evidence in storage with longer retention than experimental builds. Use versioned or immutable-retention storage when evidence must be protected from overwrite or deletion.
 
-## 25. Tên file và cấu trúc thư mục dễ truy vết
+## 25. Traceable Filenames and Directory Structures
 
-Một cấu trúc gợi ý:
+Suggested layout:
 
     evidence/
       project-api/
@@ -790,19 +790,19 @@ Một cấu trúc gợi ý:
             SHA256SUMS
             provenance.json
 
-Tên thư mục nên có build ID hoặc pipeline attempt. Nếu cùng một job chạy trên nhiều JDK/OS, thêm matrix dimension vào đường dẫn.
+Folder names should include build ID or pipeline attempt. If the same job runs across multiple JDKs/OSes, add matrix dimensions into paths.
 
-Tránh:
+Avoid:
 
-- Ghi mọi report vào cùng một thư mục phẳng.
-- Dùng tên file cố định trên storage dùng chung.
-- Ghi đè artifact của build cũ bằng build mới.
-- Đặt report của retry lên report của lần chạy đầu.
-- Chỉ lưu link đến workspace tạm đã bị CI xóa.
+- Writing all reports into one flat directory.
+- Using static filenames in shared storage.
+- Overwriting old build artifacts with new builds.
+- Overwriting initial run reports with retry reports.
+- Saving only links to ephemeral workspaces that CI deletes.
 
-## 26. Xác minh checksum khi tải artifact
+## 26. Verifying Checksums When Downloading Artifacts
 
-Khi artifact được tải về môi trường staging hoặc production, hãy xác minh digest trước khi triển khai.
+When artifacts are downloaded into staging or production environments, verify digests before deploying.
 
 Linux:
 
@@ -820,28 +820,28 @@ Windows PowerShell:
         throw 'Artifact checksum verification failed'
     }
 
-Nếu checksum không khớp:
+If the checksum does not match:
 
-1. Dừng triển khai artifact đó.
-2. Kiểm tra file tải xuống có bị hỏng hoặc copy thiếu không.
-3. Xác nhận manifest thuộc đúng build ID và artifact path.
-4. Tải lại từ kho artifact đáng tin cậy.
-5. Kiểm tra log upload/download và quyền ghi storage.
-6. Điều tra khả năng artifact hoặc manifest bị thay đổi.
+1. Halt deployment of that artifact.
+2. Check whether the downloaded file was corrupted or truncated.
+3. Confirm the manifest belongs to the exact build ID and artifact path.
+4. Re-download from the trusted artifact store.
+5. Inspect upload/download logs and storage write permissions.
+6. Investigate potential tampering with the artifact or manifest.
 
-Không cập nhật manifest bằng digest của file không rõ nguồn chỉ để bỏ qua lỗi. Cần xác định artifact nào là bản được build và phê duyệt.
+Never update a manifest with the digest of an unverified file just to bypass errors. Confirm which artifact was actually built and approved.
 
-## 27. Checksum, chữ ký và provenance
+## 27. Checksums, Signatures, and Provenance
 
-Ba khái niệm này bổ sung cho nhau:
+These three concepts complement one another:
 
-- **Checksum:** kiểm tra bytes có khớp digest đã biết không.
-- **Digital signature:** xác thực rằng nội dung hoặc metadata được ký bởi chủ thể giữ khóa ký tương ứng.
-- **Build provenance/attestation:** mô tả artifact được tạo từ source, builder, workflow và tham số nào.
+- **Checksum:** checks whether bytes match a known digest.
+- **Digital signature:** authenticates that contents or metadata were signed by the holder of the corresponding signing key.
+- **Build provenance/attestation:** describes which source, builder, workflow, and parameters produced the artifact.
 
-Một checksum đơn lẻ không cho biết ai đã build artifact. Một chữ ký xác nhận người ký nhưng không tự mô tả đầy đủ môi trường build. Provenance giúp kết nối artifact với nguồn và quy trình.
+A standalone checksum does not reveal who built an artifact. A signature confirms the signer without fully describing the build environment. Provenance links the artifact to its origin and process.
 
-Với release quan trọng, có thể lưu:
+For critical releases, you might store:
 
     application.jar
     SHA256SUMS
@@ -849,65 +849,65 @@ Với release quan trọng, có thể lưu:
     provenance.json
     test-reports/
 
-Chữ ký cần được xác minh bằng public key hoặc hệ thống tin cậy đã được phân phối độc lập. Không lưu private signing key trong artifact hoặc log.
+Signatures must be verified against independently distributed public keys or trusted roots. Never store private signing keys in artifacts or logs.
 
-## 28. Khi build thất bại ở các giai đoạn khác nhau
+## 28. When Builds Fail at Different Stages
 
-Pipeline nên lưu bằng chứng phù hợp với giai đoạn:
+Pipelines should retain evidence tailored to the failing stage:
 
-| Giai đoạn thất bại | Bằng chứng cần giữ |
+| Failing Stage | Evidence to Retain |
 | --- | --- |
-| Dependency resolution | Build log, effective settings/POM hoặc Gradle dependency diagnostics |
+| Dependency resolution | Build log, effective settings/POM, or Gradle dependency diagnostics |
 | Compile | Compiler log, source/test compile task output, toolchain metadata |
-| Unit test | Surefire/Gradle test XML, HTML report, test worker log |
-| Integration test | Failsafe report, service/container log, test environment metadata |
-| Package | Build log, artifact nếu đã tạo, manifest/checksum nếu artifact hoàn chỉnh |
-| Upload/publish | Artifact local, checksum, upload log và remote object identifier |
-| Deploy/startup | Artifact checksum, deploy log, startup log và runtime metadata |
+| Unit test | Surefire/Gradle test XML, HTML report, test worker logs |
+| Integration test | Failsafe reports, service/container logs, test environment metadata |
+| Package | Build log, artifact if created, manifest/checksum if artifact is complete |
+| Upload/publish | Local artifact, checksum, upload log, and remote object identifier |
+| Deploy/startup | Artifact checksum, deploy log, startup log, and runtime metadata |
 
-Không phải giai đoạn nào cũng có đủ artifact cuối. Ví dụ compile thất bại thì không có JAR phát hành hợp lệ, nhưng build log và compiler diagnostics vẫn phải được lưu.
+Not every stage produces complete final artifacts. For instance, if compilation fails, no valid release JAR exists, yet build logs and compiler diagnostics must still be saved.
 
-Nếu bước checksum chưa chạy vì build thất bại trước khi package, không nên tạo một manifest giả. Metadata nên thể hiện artifact chưa được tạo hoặc checksum chưa có.
+If checksum steps did not run because the build failed before packaging, do not fabricate a fake manifest. Metadata should reflect that the artifact was not produced or checksums are absent.
 
-## 29. Xử lý retry và flaky test
+## 29. Handling Retries and Flaky Tests
 
-Một test có thể fail ở lần đầu và pass khi retry. Nếu chỉ giữ report cuối, nhóm có thể mất bằng chứng cho lần fail ban đầu.
+A test may fail on the first attempt and pass on retry. Keeping only the final report discards evidence of the initial failure.
 
-Khi có retry:
+When retrying:
 
-- Lưu kết quả lần chạy đầu.
-- Lưu kết quả retry riêng.
-- Ghi số lần thử và lý do retry.
-- Giữ test name, module và commit nhất quán.
-- Phân biệt test flaky với test đã pass ổn định.
+- Save the first run's results.
+- Save retry results separately.
+- Record attempt count and retry reason.
+- Keep test names, modules, and commits consistent.
+- Distinguish flaky tests from stably passing tests.
 
-Không ghi đè report của attempt 1 bằng attempt 2. Dùng tên như:
+Never overwrite attempt 1 reports with attempt 2. Use paths such as:
 
     reports/attempt-1/
     reports/attempt-2/
 
-Hoặc metadata tương ứng. Tổng hợp cuối có thể cho biết kết quả cuối cùng, nhưng cần giữ dữ liệu gốc để phân tích độ ổn định.
+Or corresponding metadata. Final summaries may show overall outcomes, while preserving raw data for stability analysis.
 
-## 30. Tự động kiểm tra evidence trước khi upload
+## 30. Automatically Validating Evidence Before Upload
 
-Một pipeline có thể kiểm tra:
+A pipeline can check:
 
-- Có report XML cho những suite bắt buộc không?
-- Report có số test hợp lý hay không?
-- Có test fail hoặc skipped bất thường không?
-- Build log có được tạo và không rỗng không?
-- Artifact mong đợi có tồn tại không?
-- Checksum có được tạo sau khi artifact hoàn tất không?
-- Manifest có liệt kê đúng artifact không?
-- Tất cả file evidence có thuộc cùng build ID không?
+- Are XML reports present for mandatory suites?
+- Do reports show reasonable test counts?
+- Are there unusual failures or skips?
+- Was the build log created and non-empty?
+- Does the expected artifact exist?
+- Were checksums generated after artifact finalization?
+- Does the manifest list the exact artifacts?
+- Do all evidence files belong to the same build ID?
 
-Không nên dùng một kiểm tra chung kiểu “có ít nhất một XML” cho toàn bộ dự án. Một module quan trọng có thể không chạy test trong khi module khác tạo report. Nên xác định suite/module bắt buộc và kiểm tra theo phạm vi.
+Avoid a blanket check like "at least one XML exists" for the entire project. One critical module might skip tests while another produces reports. Define mandatory suites/modules and validate within each scope.
 
-Nếu một module được phép không có test, hãy ghi rõ ngoại lệ. Điều quan trọng là không để build xanh khi test bắt buộc không chạy.
+If a module is intentionally allowed to have no tests, document the exception explicitly. What matters is preventing green builds when mandatory tests did not run.
 
-## 31. Ví dụ cấu trúc pipeline đầy đủ
+## 31. Example Complete Pipeline Structure
 
-Một quy trình tổng quát có thể được tổ chức như sau:
+A generic workflow can be structured as follows:
 
     Checkout source
          |
@@ -939,82 +939,82 @@ Một quy trình tổng quát có thể được tổ chức như sau:
          v
     Publish/deploy only if gates pass
 
-Điểm quan trọng:
+Key points:
 
-- Lưu log và test report ngay cả khi test thất bại.
-- Chỉ publish artifact khi các gate phát hành thành công.
-- Tạo checksum cho file cuối cùng sau mọi bước thay đổi.
-- Gắn mọi đầu ra với build ID, commit và attempt.
-- Giữ exit code gốc của build.
-- Upload evidence bằng bước luôn chạy sau build.
+- Save logs and test reports even when tests fail.
+- Publish artifacts only when release gates pass.
+- Compute checksums on final files after all modifying steps.
+- Tie every output to build ID, commit, and attempt.
+- Preserve the build's original exit code.
+- Upload evidence in a step that always runs after the build.
 
-## 32. Checklist cho một lần build có thể truy vết
+## 32. Checklist for a Traceable Build
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required Evidence |
 | --- | --- |
-| Build từ commit nào? | Commit SHA, branch/tag |
-| Dùng công cụ nào? | JDK, Maven/Gradle Wrapper, OS |
-| Lệnh nào được chạy? | Command/task/phase trong metadata và log |
-| Test nào đã chạy? | JUnit XML và HTML report |
-| Có test fail/skip không? | Counts và danh sách test trong report |
-| Build lỗi ở đâu? | Console/build log và stack trace |
-| Artifact nào được tạo? | Tên, kích thước, đường dẫn và build ID |
-| Artifact có nguyên vẹn không? | SHA-256 manifest và kết quả xác minh |
-| Artifact đến từ build nào? | Metadata/provenance |
-| Có thể truy cập lại bằng chứng không? | CI artifact store, retention và quyền truy cập |
-| Log có lộ bí mật không? | Kiểm soát masking, redaction và access policy |
+| Which commit built it? | Commit SHA, branch/tag |
+| Which tools were used? | JDK, Maven/Gradle Wrapper, OS |
+| Which commands ran? | Commands/tasks/phases in metadata and logs |
+| Which tests ran? | JUnit XML and HTML reports |
+| Did any tests fail/skip? | Counts and test lists in reports |
+| Where did the build fail? | Console/build logs and stack traces |
+| Which artifacts were built? | Names, sizes, paths, and build ID |
+| Is the artifact intact? | SHA-256 manifest and verification results |
+| Which build produced the artifact? | Metadata/provenance |
+| Can evidence be retrieved later? | CI artifact store, retention, and access controls |
+| Do logs leak secrets? | Masking, redaction, and access policies |
 
-## 33. Những sai lầm thường gặp
+## 33. Common Mistakes
 
-### Chỉ lưu report khi build thành công
+### Saving Reports Only When Builds Succeed
 
-Khi test fail, report là bằng chứng quan trọng nhất. Bước upload cần chạy cả khi build thất bại.
+When tests fail, reports are the single most important evidence. Upload steps must run even on build failure.
 
-### Chỉ lưu log console trên giao diện CI
+### Relying Solely on Console Logs in the CI UI
 
-Job có thể hết retention hoặc log khó tìm. Với release và sự cố quan trọng, lưu log thành artifact gắn build ID.
+Jobs can expire past retention or logs can be hard to locate. For releases and major incidents, save logs as artifacts tied to the build ID.
 
-### Chỉ upload report ở root project
+### Uploading Reports Only at the Root Project
 
-Multi-module build thường có report trong từng module. Cần thu thập đúng toàn bộ đường dẫn.
+Multi-module builds store reports inside individual modules. Collect all relevant paths properly.
 
-### Dùng report cũ
+### Reusing Stale Reports
 
-Thư mục output còn từ lần trước có thể làm CI upload sai kết quả. Dùng workspace sạch hoặc kiểm tra thời gian và build ID.
+Leftover output directories from earlier runs can cause CI to upload wrong results. Use clean workspaces or verify timestamps and build IDs.
 
-### Tính checksum trước bước repackage
+### Computing Checksums Before Repackaging
 
-Checksum sẽ không còn khớp artifact cuối. Tính sau mọi bước thay đổi nội dung.
+Checksums will no longer match the final artifact. Compute them after all content-modifying steps.
 
-### Nghĩ checksum chứng minh artifact đáng tin cậy
+### Thinking Checksums Prove Artifact Trustworthiness
 
-Checksum chỉ xác nhận bytes khớp digest. Cần bảo vệ digest hoặc dùng chữ ký/provenance để xác thực nguồn.
+Checksums only verify bytes match a digest. Protect digests or use signatures/provenance to authenticate origin.
 
-### Ghi đè bằng chứng của lần retry
+### Overwriting Retry Evidence
 
-Giữ report/log riêng cho từng attempt và tạo bản tổng hợp nếu cần.
+Keep separate reports/logs per attempt and build summaries if needed.
 
-### Làm build luôn thành công để upload report
+### Forcing Builds to Succeed to Upload Reports
 
-Không che exit code. Upload evidence phải là bước riêng chạy theo điều kiện always.
+Never mask exit codes. Evidence upload must be a separate step running under an `always` condition.
 
-### Lưu debug log mà không kiểm soát quyền
+### Saving Debug Logs Without Access Controls
 
-Debug log có thể chứa URL nội bộ, property và dữ liệu nhạy cảm. Hạn chế mức log, quyền đọc và thời hạn lưu.
+Debug logs can expose internal URLs, properties, and sensitive data. Limit verbosity, read permissions, and retention periods.
 
-## 34. Nguyên tắc thực hành
+## 34. Practical Principles
 
-- Gắn artifact, report, log, checksum và metadata với một build ID duy nhất.
-- Lưu cả JUnit XML và HTML report nếu cần máy đọc lẫn người đọc.
-- Thu thập Surefire, Failsafe và Gradle reports từ mọi module/suite liên quan.
-- Upload report và log ngay cả khi test hoặc build thất bại.
-- Giữ nguyên exit code của build để CI phản ánh đúng kết quả.
-- Ghi log dễ đọc cho CI; chỉ bật debug khi cần và bảo vệ dữ liệu nhạy cảm.
-- Tính SHA-256 sau khi artifact đã được hoàn tất, repackage hoặc ký.
-- Xác minh checksum trước khi triển khai hoặc phân phối.
-- Lưu manifest có tên, kích thước, digest, commit và build ID.
-- Giữ retry report riêng và không ghi đè bằng chứng gốc.
-- Đặt retention và quyền truy cập theo loại dữ liệu.
-- Dùng chữ ký/provenance khi cần xác thực nguồn phát hành, không chỉ kiểm tra checksum.
+- Tie artifacts, reports, logs, checksums, and metadata to a unique build ID.
+- Save both JUnit XML and HTML reports when both machine- and human-readable views are needed.
+- Collect Surefire, Failsafe, and Gradle reports from all relevant modules/suites.
+- Upload reports and logs even when tests or builds fail.
+- Preserve build exit codes so CI accurately reflects results.
+- Record CI-readable logs; enable debug only when needed and protect sensitive data.
+- Compute SHA-256 after artifacts are finalized, repackaged, or signed.
+- Verify checksums before deploying or distributing.
+- Keep manifests containing names, sizes, digests, commit, and build ID.
+- Separate retry reports and never overwrite original evidence.
+- Set retention and access permissions by data category.
+- Use signatures/provenance when authenticating release origins, not checksums alone.
 
-Lưu báo cáo kiểm thử, log và checksum giúp mỗi lần build có thể được giải thích và truy nguyên sau khi pipeline kết thúc. Report cho biết chất lượng kiểm thử, log cho biết quá trình thực thi và nguyên nhân lỗi, còn checksum giúp xác nhận artifact không bị thay đổi. Khi tất cả được gắn với cùng build ID, lưu trong kho có retention và quyền truy cập phù hợp, nhóm có thể điều tra sự cố, xác minh artifact và tái hiện quá trình phát hành đáng tin cậy hơn.
+Saving test reports, logs, and checksums keeps every build explainable and traceable long after the pipeline finishes. Reports reveal test quality, logs reveal execution steps and failure causes, and checksums verify artifacts remained unaltered. When everything links to the same build ID and resides in storage with appropriate retention and access controls, teams can investigate incidents, verify artifacts, and reproduce releases far more reliably.

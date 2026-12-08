@@ -1,121 +1,121 @@
-# Phân hoạch tập theo tổng hoặc độ chênh lệch
+# Set Partitioning by Sum or Difference
 
-## 1. Bài toán phân hoạch tập là gì?
+## 1. What Is the Set Partitioning Problem?
 
-Cho n phần tử **được phân biệt theo chỉ số** và mỗi phần tử i có giá trị nguyên không âm a[i]. Ta muốn chia các phần tử thành **hai nhóm A, B không giao nhau, hợp đúng bằng toàn bộ tập chỉ số ban đầu**: mỗi phần tử xuất hiện trong đúng một nhóm, kể cả khi giá trị của nhiều phần tử bằng nhau.
+Given n elements **distinguished by index**, where each element i has a nonnegative integer value a[i]. We want to split the elements into **two disjoint groups A and B whose union is the entire original index set**: every element appears in exactly one group, even when multiple elements share equal values.
 
-Đặt:
+Let:
 
 ~~~text
 S    = a[0] + a[1] + ... + a[n-1]
-sumA = tong gia tri cac phan tu trong nhom A
-sumB = tong gia tri cac phan tu trong nhom B
+sumA = sum of element values in group A
+sumB = sum of element values in group B
 
 sumA + sumB = S
 difference  = |sumA - sumB|
 ~~~
 
-Những dạng câu hỏi thường gặp trong **quy hoạch động tài nguyên** gồm:
+Common questions in **resource-based dynamic programming** include:
 
-1. **Chia đều (equal partition):** có thể phân thành hai nhóm có tổng bằng nhau không?
-2. **Phân hoạch tối ưu:** chia thế nào để độ chênh lệch |sumA-sumB| là nhỏ nhất?
-3. **Độ chênh lệch cho trước:** có bao nhiêu cách phân hoạch đạt độ chênh lệch chính xác D?
-4. **Khôi phục nghiệm:** cần đưa ra **các chỉ số phần tử thuộc hai nhóm**, không chỉ giá trị tối ưu.
-5. **Đếm nghiệm:** phân biệt hai nhóm có nhãn A/B với hai nhóm **không có nhãn**, hoặc đếm theo bộ chỉ số thay vì theo những tổng trùng nhau.
+1. **Equal partition:** can the elements be split into two groups of equal sum?
+2. **Minimum-difference partition:** how should we split so |sumA-sumB| is minimized?
+3. **Given difference:** how many partitions achieve an exact difference D?
+4. **Solution reconstruction:** output the **element indices belonging to each group**, not just the optimal scalar value.
+5. **Counting solutions:** distinguish **labeled** groups A/B from **unlabeled** groups, and count by index sets rather than colliding sums.
 
-Ví dụ a=[1,6,11,5], S=23:
+Example a=[1,6,11,5], S=23:
 
-- Nhóm A={11} có tổng 11, B={1,6,5} có tổng 12.
-- Độ chênh lệch = |11-12|=1, là nhỏ nhất có thể vì tổng S lẻ.
-- Cũng có thể chọn A={6,5} và B={1,11}; hai cách chọn nhóm nhẹ hơn là **hai bộ chỉ số khác nhau** nhưng cùng tổng 11.
+- Group A={11} has sum 11, B={1,6,5} has sum 12.
+- Difference = |11-12|=1, the smallest possible since total S is odd.
+- Another choice is A={6,5} and B={1,11}; these two ways of forming the lighter group are **two distinct index sets** with the same sum 11.
 
-Nếu chỉ hỏi “tập con có tổng bằng t tồn tại không?”, đó là **subset sum (tổng tập con)**. Bài toán phân hoạch có quan hệ trực tiếp với subset sum vì chọn một nhóm tự xác định nhóm còn lại bằng **phần bù**.
+Asking simply "does a subset with sum t exist?" is **subset sum**. Partitioning relates directly to subset sum because choosing one group uniquely determines the other as its **complement**.
 
-**Giới hạn của bài học:** các công thức DP theo mảng 0..S trước hết giả định mọi a[i] ≥ 0. Với phần tử âm, tổng tập con có thể âm và cần biểu diễn trạng thái khác (xem phần cuối). Trọng số/tổng cũng phải được lưu bằng kiểu số đủ rộng.
+**Lesson scope:** DP formulas indexing 0..S assume every a[i] ≥ 0. With negative elements, subset sums can be negative and require a different state representation (see the end). Weights/sums must also use a sufficiently wide numeric type.
 
-## 2. Biến đổi đại số: từ hai nhóm sang một tổng đích
+## 2. Algebraic Transformation: From Two Groups to One Target Sum
 
-Nếu nhóm A có tổng s, nhóm B là phần bù nên sumB=S-s. Do vậy:
+If group A has sum s, group B is its complement so sumB=S-s. Therefore:
 
 ~~~text
 difference = |s - (S-s)| = |S - 2s|
 ~~~
 
-Bài toán hai nhóm trở thành việc chọn **một tập con** với tổng s sao cho |S-2s| đạt yêu cầu. Đây là phép biến đổi quan trọng nhất.
+The two-group problem reduces to picking **one subset** with sum s such that |S-2s| meets the goal. This is the single most important algebraic step.
 
-### Chia đều tổng
+### Equal Partition
 
-Nếu sumA=sumB thì cả hai phải bằng S/2:
+If sumA=sumB, both must equal S/2:
 
 ~~~text
 sumA = sumB
-    <=> S la so chan va ton tai tap con co tong S/2
+    <=> S is even and there exists a subset with sum S/2
 ~~~
 
-Vì vậy:
+Therefore:
 
-- Nếu S **lẻ**, trả false ngay; không cần chạy DP.
-- Nếu S **chẵn**, dùng subset sum target=S/2 để kiểm tra tồn tại.
-- Nếu tìm được một tập con tổng S/2, phần bù tự động cũng tổng S/2.
+- If S is **odd**, return false immediately; no DP is needed.
+- If S is **even**, run subset sum with target=S/2 to check feasibility.
+- If a subset summing to S/2 exists, its complement automatically sums to S/2 as well.
 
-Ví dụ a=[1,5,11,5] có S=22. Tập con {11} có tổng 11, phần bù {1,5,5} cũng 11, nên **chia đều được**. Với [1,2,3,5], S=11 lẻ, **không thể** chia đều.
+Example: a=[1,5,11,5] has S=22. Subset {11} sums to 11, and its complement {1,5,5} also sums to 11, so it **can be partitioned equally**. With [1,2,3,5], S=11 is odd, so equal partitioning is **impossible**.
 
-**Chẵn là điều kiện cần, chưa đủ.** Dãy [2,2,2] có tổng 6 chẵn nhưng không có tập con tổng 3, nên không chia đều. Không nên thấy S chẵn rồi khẳng định luôn có lời giải.
+**Evenness is necessary, not sufficient.** Array [2,2,2] has even sum 6 yet has no subset summing to 3, so it cannot be partitioned equally. Never see an even S and assume a solution exists.
 
-### Độ chênh lệch nhỏ nhất
+### Minimum Difference
 
-Trong hai nhóm, có thể gọi nhóm nhẹ hơn là A, do đó s=sumA≤S/2. Khi ấy:
+Between the two groups, call the lighter group A, so s=sumA≤S/2. Then:
 
 ~~~text
-difference = S - 2s        (voi s <= floor(S/2))
+difference = S - 2s        (with s <= floor(S/2))
 ~~~
 
-Muốn giảm difference, ta cần tìm **tổng s lớn nhất có thể đạt** mà s≤floor(S/2). Như vậy:
+To minimize difference, we need the **largest reachable sum s** such that s≤floor(S/2). Thus:
 
-1. Đặt capacity=floor(S/2).
-2. Tìm tất cả tổng s khả thi từ 0 đến capacity.
-3. Lấy best=max{s khả thi | s≤capacity}.
-4. Đáp án minDifference=S-2×best.
+1. Set capacity=floor(S/2).
+2. Find all reachable sums s from 0 to capacity.
+3. Let best=max{reachable s | s≤capacity}.
+4. Answer minDifference=S-2×best.
 
-Với S lẻ, difference nhỏ nhất về mặt số học ít nhất bằng 1; với S chẵn, độ chênh lệch có thể bằng 0 nếu và chỉ nếu target S/2 khả thi. Tuy nhiên, ràng buộc giá trị phần tử có thể khiến đáp án lớn hơn mức sàn do tính chẵn lẻ.
+When S is odd, the smallest arithmetically possible difference is at least 1; when S is even, difference 0 is achievable if and only if target S/2 is reachable. Still, item value constraints may force the answer above the parity floor.
 
-### Độ chênh lệch chính xác D
+### Exact Difference D
 
-Nếu yêu cầu |sumA-sumB|=D với D≥0 và sumA+sumB=S, tổng nhóm nhẹ hơn là:
+If |sumA-sumB|=D is required with D≥0 and sumA+sumB=S, the lighter group's sum is:
 
 ~~~text
 smallerSum = (S-D) / 2
 largerSum  = (S+D) / 2
 ~~~
 
-Điều kiện cần:
+Necessary conditions:
 
-- 0≤D≤S (khi mọi giá trị a[i]≥0).
-- S-D là số chẵn, tức S và D có cùng tính chẵn lẻ.
-- Tồn tại tập con có tổng (S-D)/2.
+- 0≤D≤S (when all a[i]≥0).
+- S-D is even, meaning S and D have the same parity.
+- A subset with sum (S-D)/2 exists.
 
-Nếu vi phạm điều kiện đầu hoặc chẵn lẻ, số cách bằng 0. Nếu điều kiện số học đúng, ta vẫn cần DP để biết có thể tạo tổng ấy từ các phần tử cụ thể hay không.
+If the bound or parity fails, the count is 0. Even when arithmetic checks pass, DP is still needed to determine whether the specific elements can form that sum.
 
-## 3. DP kiểm tra tổng tập con: khả thi hay không?
+## 3. Subset Sum DP: Feasibility
 
-Định nghĩa:
+Define:
 
 ~~~text
-can[i][s] = true neu co the chon mot so phan tu
-            trong i phan tu dau de co tong dung bang s
+can[i][s] = true if some elements among the first i elements
+            can be chosen to sum to exact s
 ~~~
 
-Các a[i] không âm nên s chỉ cần nằm từ 0 tới target (hoặc capacity). Với target là số nguyên nhỏ vừa đủ để cấp phát, đây là bảng Boolean kích thước (n+1)×(target+1).
+Since a[i] are nonnegative, s only needs to span 0 to target (or capacity). When target is small enough to allocate, this is a boolean table of size (n+1)×(target+1).
 
-**Trường hợp cơ sở:**
+**Base cases:**
 
 ~~~text
 can[0][0] = true
 can[0][s>0] = false
-can[i][0] = true  (vi duoc phep khong lay phan tu nao)
+can[i][0] = true  (because taking zero elements is allowed)
 ~~~
 
-Đối với phần tử mới x=a[i-1], một tập con đạt tổng s hoặc **bỏ x**, hoặc **lấy x**:
+For new element x=a[i-1], a subset summing to s either **skips x** or **takes x**:
 
 ~~~text
 can[i][s] =
@@ -123,26 +123,26 @@ can[i][s] =
     OR (s>=x AND can[i-1][s-x])
 ~~~
 
-Hai nhánh đều đọc từ hàng i-1: mỗi phần tử chỉ được quyết định **một lần**, phù hợp với phân hoạch **0/1**. Không được dùng can[i][s-x] cho nhánh lấy nếu làm như vậy cho phép dùng phần tử x nhiều lần.
+Both branches read row i-1: each element is decided **once**, matching **0/1** partitioning. Never read `can[i][s-x]` in the take branch, as that would allow reusing x multiple times.
 
-Ví dụ a=[1,5,11,5], target=11:
+Example a=[1,5,11,5], target=11:
 
-- Sau 1, có các tổng 0 và 1.
-- Sau 5 thứ nhất, có 0,1,5,6.
-- Sau 11, tổng 11 xuất hiện, nên can[3][11]=true.
-- Phần tử 5 còn lại không làm mất các tổng đã đạt; can[4][11]=true và bài chia đều có đáp án true.
+- After 1: sums 0 and 1.
+- After the first 5: sums 0,1,5,6.
+- After 11: sum 11 appears, so `can[3][11]=true`.
+- The remaining 5 preserves previously reached sums; `can[4][11]=true`, so equal partition returns true.
 
-**Độ phức tạp:** O(n×target) trạng thái/cập nhật, bộ nhớ O(n×target) nếu lưu đủ bảng. Nếu chỉ cần một đáp án Boolean và không truy vết, có thể nén xuống một chiều O(target).
+**Complexity:** O(n×target) states/updates, O(n×target) memory if keeping the full table. If only a boolean answer is needed without reconstruction, it compresses to 1D in O(target) space.
 
-### Vì sao không cần xét các tổng lớn hơn S/2?
+### Why Don't We Need Sums Greater Than S/2?
 
-Trong bài phân hoạch, nếu một tập con có tổng s>S/2 thì **phần bù** có tổng S-s<S/2, và hai nhóm có cùng độ chênh lệch. Do đó để tìm độ chênh lệch nhỏ nhất chỉ cần xét một phía của tổng, tức s≤floor(S/2).
+In partitioning, if a subset has sum s>S/2, its **complement** has sum S-s<S/2, giving the same two-group difference. Thus minimizing difference only requires scanning sums on one side, s≤floor(S/2).
 
-Đối với mục tiêu **đếm phân hoạch** theo D, một tổng nhỏ hơn (S-D)/2 hoặc lớn hơn (S+D)/2 không thể cho đúng chênh lệch; chỉ cần đếm các tập con đạt tổng đích tương ứng, không cần lập bảng toàn dải nếu truy vấn đã biết D.
+When **counting partitions** with difference D, any sum below (S-D)/2 or above (S+D)/2 cannot yield difference D; we only need to count subsets reaching the corresponding target sum rather than tabulating the entire range once D is known.
 
-## 4. Nén DP 2D còn 1D và hướng vòng lặp
+## 4. Compressing 2D DP to 1D and Loop Direction
 
-Vì can[i][s] chỉ phụ thuộc can[i-1][s] và can[i-1][s-x], có thể dùng một mảng Boolean reachable[s]:
+Since `can[i][s]` depends only on `can[i-1][s]` and `can[i-1][s-x]`, we can use a single boolean array `reachable[s]`:
 
 ~~~text
 reachable[0] = true
@@ -153,81 +153,81 @@ for each x in a:
         reachable[s] = reachable[s] OR reachable[s-x]
 ~~~
 
-Vòng **s giảm dần** là phần quyết định tính đúng. Khi đang xử lý x, reachable[s-x] phải phản ánh kết quả **trước khi lấy x**, tránh dùng chính x nhiều lần trong một bước.
+The **descending s** loop is crucial for correctness. When processing x, `reachable[s-x]` must reflect results **before taking x**, preventing repeated use of x in the same pass.
 
-### Phản ví dụ nếu duyệt tăng dần
+### Counterexample When Scanning Ascending
 
-Giả sử chỉ có một phần tử x=3 và target=6. Ban đầu reachable[0]=true, các ô khác false.
+Suppose there is one element x=3 and target=6. Initially reachable[0]=true, all others false.
 
-- Duyệt **tăng** s=3: reachable[3] trở thành true nhờ reachable[0].
-- Sau đó s=6: reachable[6] lại thấy reachable[3] vừa được cập nhật bởi **chính x=3**, nên thành true.
-- Chương trình sai tuyên bố dùng một phần tử 3 để tạo tổng 6.
+- **Ascending** at s=3: `reachable[3]` becomes true from `reachable[0]`.
+- Then at s=6: `reachable[6]` reads `reachable[3]` just updated by **the same x=3**, turning true.
+- The buggy program claims a single 3 can form sum 6.
 
-Duyệt **giảm** thì khi xét s=6, reachable[3] còn false của lớp cũ; kết quả đúng là không thể tạo tổng 6.
+With **descending** scan, when visiting s=6, `reachable[3]` is still false from the previous layer; the true result is that sum 6 is unreachable.
 
-**Quy tắc ghi nhớ:** bài **0/1** dùng vòng sức chứa đi **giảm** khi cập nhật in-place; một phiên bản **unbounded** cho phép dùng phần tử nhiều lần có thể dùng chiều tăng, nhưng đó là bài toán khác.
+**Rule of thumb:** **0/1** problems scan capacity **descending** for in-place updates; an **unbounded** variant allowing reuse may scan ascending, which is a different problem.
 
-Với phần tử x=0, nhánh lấy không tạo ra tổng mới: reachable[s] OR reachable[s] vẫn là chính reachable[s]. Vì vậy các số 0 **không ảnh hưởng tính khả thi**, nhưng **có ảnh hưởng lớn đến số cách** (xem phần đếm). Nếu chỉ dùng Boolean, không cần xử lý đặc biệt ngoài việc đảm bảo vòng lặp không bị lỗi.
+For element x=0, the take branch creates no new sums: `reachable[s] OR reachable[s]` equals `reachable[s]`. Thus `0` elements **do not change feasibility**, though they **greatly affect way counts** (see counting section). In boolean DP, no special handling is needed as long as loop bounds work cleanly.
 
-### Bất biến của 1D
+### 1D Invariant
 
-Sau khi xử lý đúng i phần tử đầu tiên, reachable[s] đúng khi và chỉ khi tồn tại một tập con của các phần tử đó có tổng s. Ban đầu chỉ tổng 0 khả thi. Khi thêm x, nhánh bỏ giữ lại mọi tổng cũ; nhánh lấy tạo s từ tổng s-x cũ. Vòng giảm giữ nguyên nguồn dữ liệu logic của bước trước, nên bất biến được bảo toàn.
+After processing the first i elements, `reachable[s]` is true if and only if a subset of those elements sums to s. Initially only sum 0 is reachable. Adding x keeps old sums via skipping and produces s from old s-x via taking. Descending updates preserve prior-layer data, maintaining the invariant.
 
-Nếu chỉ hỏi **có thể chia đều không**, kiểm tra S chẵn trước, rồi chạy reachable tới target=S/2 và trả reachable[target].
+If only asking **whether equal partition is possible**, check parity of S first, run `reachable` up to target=S/2, and return `reachable[target]`.
 
-## 5. Tìm độ chênh lệch nhỏ nhất và khôi phục hai nhóm
+## 5. Finding Minimum Difference and Reconstructing Both Groups
 
-Đối với tối ưu hóa, Boolean DP cho ta biết các tổng **có thể đạt**. Sau khi tính reachable[0..floor(S/2)], duyệt s từ floor(S/2) xuống 0, tìm ô true đầu tiên. Khi đó s là tổng nhỏ nhất-chênh-lệch lớn nhất gần nửa tổng.
+For optimization, boolean DP tells us which sums are **reachable**. After computing `reachable[0..floor(S/2)]`, scan s down from floor(S/2) to 0 and take the first true entry. That s is the closest reachable sum to half the total, minimizing difference.
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [1, 6, 11, 5]
 S = 23
 capacity = floor(23/2) = 11
 
-Tong 11 dat duoc:
-    {11} hoac {6,5}
+Sum 11 is reachable:
+    {11} or {6,5}
 
 best = 11
 minimum difference = 23 - 2*11 = 1
 ~~~
 
-Để xuất **chính các phần tử đã chọn**, có thể lưu toàn bộ bảng can[i][s] rồi truy vết từ (i=n,s=best):
+To output **the exact chosen elements**, keep the full `can[i][s]` table and backtrack from (i=n, s=best):
 
-1. Nếu can[i-1][s] vẫn true, **bỏ** phần tử i-1 và về (i-1,s). Quy tắc này chọn bỏ khi nhiều cách cùng đạt s.
-2. Nếu can[i-1][s] false thì phần tử i-1 **phải được lấy** trong đường đi đã chọn. Kiểm tra x≤s và can[i-1][s-x] true, ghi chỉ số i-1, về (i-1,s-x).
-3. Lặp đến i=0. Khi đó s phải bằng 0; đảo danh sách chỉ số nếu truy vết đã ghi từ cuối về đầu.
-4. Các chỉ số không được chọn thuộc nhóm còn lại. Tính lại tổng mỗi nhóm và đối chiếu difference.
+1. If `can[i-1][s]` is still true, **skip** element i-1 and move to (i-1,s). This rule chooses skipping when multiple plans reach s.
+2. If `can[i-1][s]` is false, element i-1 **must be taken** along the chosen path. Verify x≤s and `can[i-1][s-x]` is true, record index i-1, and move to (i-1,s-x).
+3. Repeat down to i=0. At that point s must be 0; reverse the recorded list if collected back-to-front.
+4. Unselected indices belong to the other group. Recompute each group's sum and verify the difference.
 
-Với dữ liệu [1,6,11,5] và chính sách **ưu tiên bỏ phần tử chỉ số cao khi có thể**, truy vết sẽ chọn **chỉ số [2]** (giá trị 11) vào nhóm nhẹ hơn, còn **[0,1,3]** (giá trị 1,6,5) vào nhóm kia. Hai tổng là 11 và 12.
+With `[1,6,11,5]` and the tie-breaking policy **skip higher-indexed elements when possible**, traceback places **index [2]** (value 11) into the smaller group and **[0,1,3]** (values 1,6,5) into the other. Their sums are 11 and 12.
 
-**Tại sao không truy vết chỉ từ một mảng Boolean 1D cuối cùng?** Sau khi nén, ta đã mất lịch sử can[i][s] ứng với từng tập tiền tố. Một con trỏ cha không gắn với phiên bản có thể bị ghi đè bởi các lượt sau, dẫn tới dùng một phần tử nhiều lần hoặc chọn đường đi không còn khớp tổng. Muốn khôi phục, giữ bảng 2D, lưu quyết định/parent theo từng lớp, dùng checkpoint tính lại, hoặc chọn kỹ thuật khôi phục đặc thù đã được chứng minh.
+**Why can't we reconstruct directly from the final 1D boolean array?** Compression discards the `can[i][s]` history for each prefix. An unversioned parent pointer can be overwritten in later passes, leading to element reuse or an inconsistent path. To reconstruct, keep the 2D table, record per-layer decisions/parents, recompute from checkpoints, or use a specialized proven reconstruction method.
 
-Trong một số bài chỉ yêu cầu độ chênh lệch, bản 1D đủ. Khi đề yêu cầu **hai nhóm cụ thể**, nên dự tính chiến lược truy vết trước khi tối ưu bộ nhớ.
+When only the minimum difference is asked, 1D suffices. When **two concrete groups** are required, plan the reconstruction strategy before compressing memory.
 
-## 6. Đếm số phân hoạch có độ chênh lệch D
+## 6. Counting Partitions with Difference D
 
-Khi đếm, Boolean reachable chỉ cho biết **có hay không**; nó không cho biết có bao nhiêu tập con tạo được tổng t. Ta cần DP theo số cách:
+For counting, boolean `reachable` tells only **whether** a sum is reachable, not how many subsets make sum t. We need a counting DP:
 
 ~~~text
-ways[s] = so bo chi so chon tu cac phan tu da xu ly
-          sao cho tong gia tri dung bang s
+ways[s] = number of index subsets chosen from processed elements
+          whose values sum to exact s
 
 ways[0] = 1
 ways[s>0] = 0
 ~~~
 
-Khi thêm một phần tử x≥0:
+When adding an element x≥0:
 
 ~~~text
 for s from target down to x:
     ways[s] = ways[s] + ways[s-x]
 ~~~
 
-Lại phải duyệt s **giảm dần**: mỗi phần tử chỉ dùng tối đa một lần. Hai nhóm cách **bỏ x** và **lấy x** không trùng nhau vì chúng khác nhau ở việc có chứa **chỉ số của x** hay không.
+Again, scan s **descending** so each element is used at most once. The **skip x** and **take x** groups are disjoint because they differ on whether **x's index** is included.
 
-Với tổng S và chênh lệch D≥0:
+Given total S and difference D≥0:
 
 ~~~text
 if D > S or (S-D) is odd:
@@ -237,13 +237,13 @@ else:
     countSubsetWays(target)
 ~~~
 
-Nhưng còn một bước quan trọng: **hai nhóm được coi là có nhãn hay không?**
+Yet there is one crucial step left: **are the two groups labeled or unlabeled?**
 
-### Đếm phân hoạch không gắn nhãn hai nhóm
+### Counting Unlabeled Two-Group Partitions
 
-Ở cách hiểu phổ biến “chia tập thành hai nhóm” **không phân biệt tên** A/B, cặp nhóm {X,Y} bằng {Y,X}. Với D>0, một nhóm có tổng nhỏ hơn nhóm kia, nên **mỗi phân hoạch có đúng một nhóm nhẹ hơn**. Vì thế số tập con có tổng target=(S-D)/2 bằng chính số phân hoạch **không gắn nhãn** có chênh lệch D.
+In the common interpretation of "partition into two groups" **without distinguishing names** A and B, `{X,Y}` equals `{Y,X}`. When D>0, one group has strictly smaller sum than the other, so **every partition has a unique lighter group**. Hence the number of subsets with sum `target=(S-D)/2` equals the number of **unlabeled** partitions with difference D.
 
-Với D=0, mỗi tập con tổng S/2 có một tập con phần bù **cũng tổng S/2**. Nếu n>0, hai tập chỉ số ấy khác nhau và cùng biểu diễn **một phân hoạch không gắn nhãn**. Vì vậy:
+When D=0, every subset summing to S/2 has a complement **also summing to S/2**. If n>0, those two index sets are distinct yet form the **same unlabeled partition**. Therefore:
 
 ~~~text
 D > 0:
@@ -256,42 +256,42 @@ D = 0, n = 0:
     unorderedPartitions = 1
 ~~~
 
-Ở trường hợp n=0, tập rỗng có phần bù là chính nó, nên chỉ có một phân hoạch (rỗng, rỗng); **không chia đôi 1**. Số ways[S/2] là số chẵn khi n>0 và D=0, vì phép lấy phần bù ghép các tập con thành các cặp khác nhau.
+When n=0, the empty set's complement is itself, so there is only one partition (empty, empty); **do not divide 1 by 2**. `ways[S/2]` is always even when n>0 and D=0, because taking complements pairs subsets into distinct pairs.
 
-Nếu đề bài định nghĩa **nhóm A và nhóm B có nhãn** (đổi chỗ được tính là cách mới), số cách cần tính theo tiêu chí đó. Với D=0 và n>0, không chia hai; với D>0, mỗi phân hoạch không nhãn thường tương ứng **hai** cách gắn nhãn. Đừng áp dụng công thức chia đôi nếu đề hỏi các cách **gán phần tử vào nhóm A/B** có nhãn.
+If the problem defines **labeled groups A and B** (swapping A and B counts as a different way), count accordingly. For D=0 and n>0, do not divide by 2; for D>0, each unlabeled partition corresponds to **two** labeled assignments. Never divide by 2 if the problem counts ways to **assign elements into labeled groups A/B**.
 
-### Các phần tử cùng giá trị vẫn là đối tượng khác nhau
+### Equal-Value Elements Remain Distinct Objects
 
-Ví dụ a=[1,1,2,2], tổng S=6. Để có độ chênh lệch D=0, một nhóm phải có tổng 3, tức chọn **một trong hai chỉ số mang giá trị 1** và **một trong hai chỉ số mang giá trị 2**: có 2×2=4 tập con được chọn theo chỉ số.
+Example a=[1,1,2,2], total S=6. To achieve D=0, one group must sum to 3, meaning picking **one of the two indices holding 1** and **one of the two indices holding 2**: `2×2=4` index subsets.
 
-- Số tập con tổng 3 = **4**.
-- Số phân hoạch hai nhóm **không gắn nhãn** bằng 4/2=**2**.
+- Number of subsets summing to 3 = **4**.
+- Number of **unlabeled** two-group partitions = 4/2 = **2**.
 
-Với D=2, nhóm nhẹ hơn phải có tổng (6-2)/2=2. Có ba cách chọn theo chỉ số: lấy một trong hai phần tử giá trị 2 (hai cách), hoặc lấy cả hai phần tử giá trị 1 (một cách). Vậy có **3 phân hoạch không nhãn** với chênh lệch 2.
+For D=2, the lighter group must sum to (6-2)/2=2. There are three index choices: take either of the two elements with value 2 (two ways), or take both elements with value 1 (one way). Thus there are **3 unlabeled partitions** with difference 2.
 
-### Phần tử giá trị 0 và số cách
+### Zero-Valued Elements and Way Counts
 
-Khi xét một phần tử x=0, công thức là:
+When processing x=0, the update is:
 
 ~~~text
 ways[s] = ways[s] + ways[s] = 2 * ways[s]
 ~~~
 
-Điều này **không phải lỗi đếm trùng** nếu phần tử được phân biệt theo chỉ số: ta có thể cho phần tử 0 vào nhóm A hoặc nhóm B mà không đổi tổng, nhưng được một phân hoạch chỉ số khác.
+This is **not a double-counting bug** when elements are distinguished by index: placing a 0 in group A vs. group B leaves sums unchanged yet produces a different index partition.
 
-Ví dụ a=[0,0], S=0, D=0:
+Example a=[0,0], S=0, D=0:
 
-- Có 2²=4 tập con tổng 0, vì hai phần tử 0 được chọn hay bỏ độc lập.
-- Nếu hai nhóm **không gắn nhãn** và n>0, số phân hoạch là 4/2=**2**.
-- Nếu n=0 và D=0, chỉ có **1** cách, không áp dụng chia đôi.
+- There are 2²=4 subsets summing to 0, because the two 0s can be taken or skipped independently.
+- With **unlabeled** groups and n>0, the partition count is 4/2=**2**.
+- When n=0 and D=0, there is **1** way; no division by 2 applies.
 
-Đối với đề bài coi các phần tử trùng giá trị là **không phân biệt**, kết quả đếm hoàn toàn có thể khác. Phải xác định “một cách” theo **bộ chỉ số** hay theo **đa tập giá trị** trước khi dùng DP đếm.
+If a problem treats duplicate values as **indistinguishable**, counts can differ completely. Always determine whether "one way" is defined by **index set** or **value multiset** before applying counting DP.
 
-## 7. Số cách có thể rất lớn: BigInteger và modulo
+## 7. Huge Counts: BigInteger and Modulo
 
-DP Boolean chỉ lưu true/false, nhưng DP đếm có thể đạt tới 2^n cách chọn tập con. Với n phần tử 0 và target=0, số cách là 2^n. Chỉ khoảng n=63 đã có thể vượt phạm vi long có dấu (2^63 > Long.MAX_VALUE).
+Boolean DP stores only true/false, whereas counting DP can reach up to 2^n subsets. With n zeros and target=0, the count is 2^n. Around n=63 this already exceeds signed `long` (`2^63 > Long.MAX_VALUE`).
 
-Nếu bài yêu cầu **số cách chính xác**, hãy dùng BigInteger hoặc kiểu số lớn tương đương:
+If the problem requires the **exact count**, use `BigInteger` or an equivalent arbitrary-precision type:
 
 ~~~text
 ways[0] = 1
@@ -302,33 +302,33 @@ for each x:
         ways[s] = ways[s] + ways[s-x]
 ~~~
 
-Trong Java, các ô là đối tượng **BigInteger**; cần khởi tạo bằng BigInteger.ZERO, không thể mặc định tất cả ô là số 0 như mảng primitive. Công thức cộng và dịch bit cho số cách chẵn có thể dùng BigInteger.add và shiftRight(1).
+In Java, cells are **`BigInteger`** objects; initialize them to `BigInteger.ZERO`, rather than expecting primitive zero defaults. Additions and halving even counts can use `BigInteger.add` and `shiftRight(1)`.
 
-Nếu đề yêu cầu lấy modulo M>0, ta có thể cập nhật:
+If the problem specifies modulo M>0, you can update:
 
 ~~~text
 ways[s] = (ways[s] + ways[s-x]) mod M
 ~~~
 
-**Cảnh báo khi đếm phân hoạch không nhãn có D=0:** nếu chỉ giữ số cách **mod M**, không được **tùy tiện chia phần dư cho 2**. Khi M chẵn, phép chia modulo 2 có thể không có nghịch đảo; ngay cả khi M lẻ, phải dùng nghịch đảo nhân đúng chứ không dùng phép chia nguyên trên phần dư. Cách rõ nhất trong bài học này là **tính số cách chính xác bằng BigInteger, chia nguyên cho 2 rồi mới lấy mod nếu cần**. Với giới hạn lớn, có thể dùng phương pháp đếm quy ước riêng hoặc kỹ thuật modulo đã chứng minh để tránh số lớn.
+**Warning when counting unlabeled partitions with D=0:** if only keeping counts **mod M**, never **naively integer-divide the remainder by 2**. When M is even, dividing by 2 modulo M may have no modular inverse; even when M is odd, a proper modular inverse is needed rather than plain integer division on the residue. The cleanest approach in this lesson is to **compute exact counts with `BigInteger`, integer-divide by 2, and take mod afterward if needed**. For large limits, use a dedicated counting convention or proven modular technique to avoid huge integers.
 
-### Chi phí tính toán với số lớn
+### Computational Cost with Big Integers
 
-Phát biểu O(n×target) thời gian thường coi phép cộng là O(1). Với BigInteger, thời gian một phép cộng phụ thuộc số bit của hai toán hạng; bộ nhớ cũng phụ thuộc độ dài số, không chỉ số ô DP. Tuy nhiên, dùng BigInteger giúp trả đáp án **chính xác** mà không tràn âm như int hoặc long.
+Saying O(n×target) time assumes O(1) addition. With `BigInteger`, each addition costs time proportional to operand bit-length, and memory also scales with digit length rather than cell count alone. Still, `BigInteger` returns **exact** answers without negative `int`/`long` overflow.
 
-Khi bài yêu cầu chỉ tồn tại, hãy dùng boolean[] thay vì BigInteger[]: kiểu dữ liệu của trạng thái phải phù hợp với mục tiêu.
+When only feasibility is required, use `boolean[]` instead of `BigInteger[]`: state types must match the objective.
 
-## 8. Java 17 – Một chương trình đầy đủ cho ba dạng bài
+## 8. Java 17 — Complete Program for All Three Problem Types
 
-Chương trình minh họa:
+The program demonstrates:
 
-1. **canPartitionEqual:** kiểm tra chia đều với DP Boolean 1D theo sức chứa, duyệt giảm.
-2. **minimumDifferencePartition:** tìm chênh lệch tối thiểu và **truy vết hai nhóm** từ bảng 2D.
-3. **countUnorderedPartitionsByDifference:** đếm chính xác các phân hoạch **không gắn nhãn**, phân biệt từng phần tử theo chỉ số, bằng BigInteger.
+1. **canPartitionEqual:** checks equal partition using descending 1D boolean DP.
+2. **minimumDifferencePartition:** finds minimum difference and **reconstructs both groups** from a 2D table.
+3. **countUnorderedPartitionsByDifference:** computes exact **unlabeled** partition counts, distinguishing elements by index, via `BigInteger`.
 
-Để ví dụ an toàn khi chạy trên máy học tập, mã giới hạn target≤200.000 cho các mảng DP, và giới hạn tổng số ô của bảng truy vết 2D≤2.000.000. Đây là **giới hạn cấp phát của demo**, không phải giới hạn toán học của bài toán. Với đầu vào vượt ngưỡng, hàm báo lỗi thay vì cố cấp phát một mảng khổng lồ.
+To stay safe when running on learning machines, the demo bounds `target≤200,000` for DP arrays and `≤2,000,000` cells for the 2D reconstruction table. These are **demo allocation safeguards**, not mathematical limits of the problem. Inputs exceeding these thresholds fail explicitly instead of attempting massive allocations.
 
-Lưu vào tệp **PartitionBySumDemo.java**:
+Save as **PartitionBySumDemo.java**:
 
 ~~~java
 import java.math.BigInteger;
@@ -369,7 +369,7 @@ public class PartitionBySumDemo {
         return (int) target;
     }
 
-    // Chi can ket qua true/false: bo nho O(S/2).
+    // Needs only true/false: O(S/2) memory.
     static boolean canPartitionEqual(int[] a) {
         long total = validatedTotal(a);
         if ((total & 1L) != 0L) {
@@ -388,7 +388,7 @@ public class PartitionBySumDemo {
         return reachable[target];
     }
 
-    // Tra hai tap chi so va chenh lech nho nhat.
+    // Returns both index sets and the minimum difference.
     static Partition minimumDifferencePartition(int[] a) {
         long total = validatedTotal(a);
         int capacity = checkedTarget(total / 2L);
@@ -417,7 +417,7 @@ public class PartitionBySumDemo {
             best--;
         }
 
-        // Khi hoa, uu tien bo phan tu chi so cao.
+        // On ties, prefer skipping higher-indexed elements.
         List<Integer> selected = new ArrayList<>();
         int remaining = best;
 
@@ -458,7 +458,7 @@ public class PartitionBySumDemo {
                 List.copyOf(other));
     }
 
-    // Hai nhom KHONG GAN NHAN; moi phan tu phan biet bang index.
+    // Two UNLABELED groups; elements distinguished by index.
     static BigInteger countUnorderedPartitionsByDifference(
             int[] a, long difference) {
         long total = validatedTotal(a);
@@ -483,7 +483,7 @@ public class PartitionBySumDemo {
 
         BigInteger count = ways[target];
         if (difference == 0 && a.length > 0) {
-            // Hai tap con bu tru nhau la mot phan hoach khong nhan.
+            // Two complementary subsets form one unlabeled partition.
             if (count.testBit(0)) {
                 throw new IllegalStateException("odd complement count");
             }
@@ -528,14 +528,14 @@ public class PartitionBySumDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or higher**:
 
 ~~~bash
 javac PartitionBySumDemo.java
 java PartitionBySumDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 minimum difference = 1
@@ -552,213 +552,213 @@ count empty D=0 = 1
 negative rejected: all values must be nonnegative
 ~~~
 
-### Diễn giải các hàm
+### Explaining the Methods
 
-**validatedTotal** yêu cầu mảng không null, mọi giá trị nguyên không âm; dùng long để tích lũy tổng. Vì mỗi a[i] là int không âm và số phần tử của mảng Java không vượt miền chỉ số int, tổng các a[i] không vượt giới hạn long. Tuy nhiên, tổng hoàn toàn có thể vượt Integer.MAX_VALUE, nên không dùng int để cộng tổng trước khi chuyển sang long.
+**validatedTotal** requires a non-null array and nonnegative integers, accumulating the sum in `long`. Because every `a[i]` is a nonnegative `int` and Java array length fits in `int`, their sum fits in `long`. Still, the sum can easily exceed `Integer.MAX_VALUE`, so never sum in `int` before converting to `long`.
 
-**canPartitionEqual** kiểm tra chẵn lẻ trước, sau đó dùng boolean[] để tìm target=S/2. Hướng cập nhật giảm bảo đảm mỗi phần tử dùng tối đa một lần. Với a=[] hoặc toàn số 0, tổng bằng 0 và tập con rỗng tạo tổng 0, nên true.
+**canPartitionEqual** checks parity first, then uses `boolean[]` for `target=S/2`. Descending updates ensure each element is used at most once. For `a=[]` or all zeroes, total is 0 and the empty subset makes 0, returning true.
 
-**minimumDifferencePartition** chỉ tìm tổng đến floor(S/2), xây bảng 2D để giữ lịch sử theo từng phần tử, tìm tổng best khả thi lớn nhất, rồi truy vết từ hàng n về 0. Khi có cả nhánh lấy và bỏ, chương trình ưu tiên bỏ, nên với ví dụ [1,6,11,5] kết quả ổn định là chỉ số [2] vào nhóm nhẹ hơn. Hàm trả cả hai danh sách chỉ số và hai tổng, đủ để tự kiểm chứng.
+**minimumDifferencePartition** searches sums up to `floor(S/2)`, builds a 2D table retaining per-element history, finds the largest reachable `best`, and backtracks from row n to 0. When both take and skip work, it prefers skipping, stably placing index `[2]` into the smaller group for `[1,6,11,5]`. It returns both index lists and both sums for easy self-verification.
 
-**countUnorderedPartitionsByDifference** chuyển D thành target=(S-D)/2 nếu hợp lệ. BigInteger[] lưu số **tập con chỉ số** đạt mỗi tổng. Với D=0 và n>0, mỗi phân hoạch không nhãn có hai lựa chọn nhóm A/B bổ sung cho nhau, nên chia đúng cho 2; với a=[] giữ một phân hoạch rỗng. Không chia hai khi D>0 vì nhóm nhẹ hơn được xác định duy nhất bằng tổng.
+**countUnorderedPartitionsByDifference** converts D into `target=(S-D)/2` when valid. `BigInteger[]` stores how many **index subsets** reach each sum. For D=0 and n>0, each unlabeled partition pairs two complementary A/B choices, so it divides by 2; for `a=[]`, it keeps 1 empty partition. When D>0, it does not divide by 2 because the lighter group is uniquely determined by sum.
 
-### Độ phức tạp các phương thức
+### Method Complexity
 
-| Hàm | Thời gian DP theo số trạng thái | Bộ nhớ phụ | Đầu ra |
+| Method | DP Time (by state count) | Auxiliary Space | Output |
 | --- | --- | --- | --- |
-| canPartitionEqual | O(n×S/2) | O(S/2) ô Boolean | true/false |
-| minimumDifferencePartition | O(n×S/2) | O(n×S/2) ô Boolean + O(n) danh sách | Độ chênh lệch và hai nhóm |
-| countUnorderedPartitionsByDifference | O(n×(S-D)/2) | O((S-D)/2) ô BigInteger | Số phân hoạch không nhãn chính xác |
+| canPartitionEqual | O(n×S/2) | O(S/2) booleans | true/false |
+| minimumDifferencePartition | O(n×S/2) | O(n×S/2) booleans + O(n) lists | Difference and two groups |
+| countUnorderedPartitionsByDifference | O(n×(S-D)/2) | O((S-D)/2) `BigInteger` refs | Exact unlabeled partition count |
 
-Các biểu thức dùng target thực tế và bỏ qua chi phí BigInteger theo bit. Trong mã có giới hạn MAX_TARGET=200_000 và MAX_2D_STATES=2_000_000 để tránh cấp phát quá sức; nếu vượt, chương trình **ném IllegalArgumentException**, chứ không cố cho ra một kết quả gần đúng.
+Bounds reflect actual targets and omit bit-length costs of `BigInteger`. Code enforces `MAX_TARGET=200_000` and `MAX_2D_STATES=2_000_000` to prevent excessive allocation; exceeding them throws `IllegalArgumentException` instead of producing an approximation.
 
-Lưu ý: nếu tổng S=0 và n nhiều phần tử 0, DP đếm có target=0 nhưng số cách vẫn là 2^n; **chi phí số học BigInteger và bộ nhớ theo bit vẫn tăng**.
+Note: if S=0 with n zero elements, counting DP has target=0 yet `2^n` ways; **`BigInteger` arithmetic and bit-space still grow**.
 
-## 9. Chứng minh tính đúng: khả thi, tối ưu và đếm cách
+## 9. Proofs of Correctness: Feasibility, Optimality, and Counting
 
-### 9.1 Công thức khả thi đúng
+### 9.1 Feasibility Recurrence Is Correct
 
-Chứng minh bằng quy nạp theo số phần tử đã xử lý. Khi i=0, chỉ có tập con rỗng đạt tổng 0 nên can[0][0]=true, các tổng dương false. Giả sử mọi giá trị của hàng i-1 đúng. Một tập con của i phần tử đạt tổng s hoặc không chứa phần tử cuối, hoặc có chứa nó. Trường hợp bỏ tương đương can[i-1][s]; trường hợp lấy tương đương can[i-1][s-x] khi s≥x. Hai trường hợp bao phủ mọi tập con và không tạo trạng thái sai. Vậy công thức OR đúng.
+Proof by induction on processed element count. At i=0, only the empty subset makes sum 0, so `can[0][0]=true` and positive sums are false. Assume row i-1 is exact. Any subset of i elements summing to s either excludes the last element (`can[i-1][s]`) or includes it (`can[i-1][s-x]` with s≥x). Both cases cover all subsets and create no invalid states, proving the OR recurrence.
 
-Bản 1D duyệt s giảm, nên mọi giá trị can[s-x] đọc được vẫn thuộc lớp i-1; vì thế tương đương với cập nhật 2D và đúng cho đến hết n phần tử.
+The 1D version scans s descending, so every read `can[s-x]` still comes from layer i-1; thus it is equivalent to 2D updates through all n elements.
 
-### 9.2 Tìm best tối ưu cho độ chênh lệch
+### 9.2 Optimal `best` for Minimum Difference
 
-Với bất kỳ phân hoạch, có thể hoán đổi tên nhóm để chọn nhóm có tổng s≤S/2. Độ chênh lệch là S-2s, giảm khi s tăng. DP đã xét đầy đủ mọi tổng khả thi trong [0,floor(S/2)], nên tổng khả thi lớn nhất best cho chênh lệch nhỏ nhất. Phần bù của tập con best luôn tạo nhóm còn lại và không dùng trùng phần tử.
+In any partition, we can swap group labels so the chosen group has sum s≤S/2. Difference is S-2s, decreasing as s increases. Since DP evaluates all reachable sums in `[0,floor(S/2)]`, the maximum reachable sum `best` yields the minimum difference. The complement of the `best` subset forms the other group without reusing elements.
 
-Truy vết 2D đúng vì tại (i,s) đang khả thi, hoặc trạng thái bỏ (i-1,s) khả thi hoặc trạng thái lấy (i-1,s-x) khả thi. Chọn một nhánh đúng giữ tổng mục tiêu có thể đạt và giảm i mỗi bước, nên cuối cùng đến (0,0) và tạo bộ chỉ số hợp lệ đạt best. Độ chênh lệch của hai nhóm đúng S-2best.
+2D traceback is valid because at any reachable `(i,s)`, either skip `(i-1,s)` is reachable or take `(i-1,s-x)` is reachable. Following a reachable branch preserves target reachability and decrements i at every step, terminating at `(0,0)` with valid indices summing to `best`. The resulting difference is exactly `S-2best`.
 
-### 9.3 Đếm chính xác và phép chia đôi
+### 9.3 Exact Counting and Halving
 
-Tương tự trường hợp khả thi, mỗi tập con đạt tổng s được phân loại **rời nhau** theo việc có chứa phần tử cuối hay không; công thức cộng số cách không bỏ sót và không đếm hai lần cùng một tập chỉ số. DP đếm vì thế cho chính xác số tập con tạo target.
+Just like feasibility, every subset summing to s is partitioned **disjointly** by whether it includes the last element; summing counts neither misses nor double-counts any index subset. Counting DP therefore computes the exact number of subsets summing to `target`.
 
-Nếu D>0, ở mỗi phân hoạch không nhãn nhóm có tổng (S-D)/2 là nhóm **duy nhất nhẹ hơn**, nên số tập con target bằng số phân hoạch. Nếu D=0 và n>0, phép lấy phần bù là một phép song ánh không có điểm cố định trên các tập con chỉ số: không tập con nào bằng chính phần bù của nó khi có ít nhất một phần tử. Do đó các tập con target chia thành các **cặp bổ sung**, mỗi cặp tương ứng một phân hoạch không nhãn, và số cách phải chia 2. Trường hợp n=0 là ngoại lệ duy nhất vì tập rỗng bằng phần bù của chính nó.
+When D>0, in every unlabeled partition the group summing to `(S-D)/2` is the **unique lighter group**, so subset count equals partition count. When D=0 and n>0, taking complements is a fixed-point-free involution on index subsets: no subset equals its own complement when at least one element exists. Thus target subsets pair into **complementary pairs**, each pair giving one unlabeled partition, so the count halves. Case n=0 is the lone exception because the empty set equals its own complement.
 
-## 10. Độ phức tạp giả đa thức và chọn thuật toán
+## 10. Pseudo-Polynomial Complexity and Algorithm Selection
 
-Bài toán subset sum/partition 0/1 tổng quát không có lời giải thời gian đa thức theo **số bit đầu vào** đã biết; phiên bản quyết định PARTITION là một bài toán NP-complete **yếu** (weakly NP-complete). Nhưng khi tổng S không quá lớn, DP theo tổng chạy O(nS), thường rất hiệu quả.
+General 0/1 subset sum / partition has no known polynomial-time algorithm in **input bit-length**; the decision version PARTITION is **weakly NP-complete**. However, when total sum S is modest, sum-indexed DP runs in O(nS), which is often very effective.
 
-**Giả đa thức (pseudo-polynomial):** thời gian O(nS) được xem là đa thức theo **giá trị số S**, không nhất thiết theo độ dài bit để ghi S. Ví dụ W=10^9 chỉ cần khoảng 30 bit để lưu nhưng mảng DP cần tới một tỉ ô nếu dùng chỉ số trực tiếp. Vì vậy “DP O(nS)” không đồng nghĩa có thể giải mọi đầu vào lớn.
+**Pseudo-polynomial:** O(nS) is polynomial in the **numeric value S**, not necessarily in the bit-length encoding S. For instance, W=10^9 needs only ~30 bits to store, yet a directly indexed DP array needs one billion cells. Thus "O(nS) DP" does not mean every large-number input is solvable.
 
-Cách lựa chọn thực tế:
+Practical selection guide:
 
-| Tình huống | Phương án đáng cân nhắc | Giới hạn |
+| Scenario | Approach to Consider | Limitations |
 | --- | --- | --- |
-| n vừa, tổng S nhỏ | Boolean DP 1D | O(S) bộ nhớ, O(nS) thời gian |
-| Cần xuất hai nhóm | DP 2D hoặc parent theo lớp | O(nS) bộ nhớ có thể quá lớn |
-| Chỉ kiểm tra tổng đạt được, cần bit operations | Bitset/bit-parallel subset sum | Vẫn phụ thuộc dải tổng và số bit được lưu |
-| n nhỏ–vừa, S rất lớn | Meet-in-the-middle | Khoảng O(n×2^(n/2)) thời gian liệt kê/sắp và O(2^(n/2)) bộ nhớ tùy triển khai |
-| Giá trị lớn nhưng số tổng khả thi thực tế ít | Tập HashSet các tổng đạt được | Có thể vẫn bùng nổ số trạng thái |
-| Chỉ cần chênh lệch **gần tối ưu** | Heuristic hoặc thuật toán xấp xỉ phù hợp | Không tự khẳng định tối ưu nếu chưa chứng minh |
-| Nhiều truy vấn target trên cùng tập phần tử | Tiền xử lý các tổng khả thi một lần | Phải xử lý lại khi dữ liệu thay đổi |
+| Moderate n, small sum S | 1D boolean DP | O(S) space, O(nS) time |
+| Need both groups output | 2D DP or per-layer parents | O(nS) memory may be too large |
+| Feasibility only, bit ops desired | Bitset / bit-parallel subset sum | Still depends on sum range and stored bits |
+| Small–moderate n, huge S | Meet-in-the-middle | Roughly O(n×2^(n/2)) list/sort time and O(2^(n/2)) space |
+| Large values, few actual reachable sums | `HashSet` of reachable sums | State count can still blow up |
+| Only **near-optimal** difference needed | Suitable heuristic or approximation | Never claim optimality without proof |
+| Many target queries on same elements | Precompute reachable sums once | Must recompute if elements change |
 
-### Bitset thay cho boolean[]
+### Bitset Instead of `boolean[]`
 
-Với giá trị không âm và bitset đủ độ dài, có thể biểu diễn bit s=1 nếu tổng s khả thi. Bắt đầu bit0=1; mỗi phần tử x cập nhật:
+With nonnegative values and a sufficiently long bitset, bit s=1 indicates sum s is reachable. Start with bit 0 set; each element x updates:
 
 ~~~text
 reachableBits = reachableBits OR (reachableBits << x)
 ~~~
 
-Bên phải dùng **trạng thái cũ** của bitset (theo ngữ nghĩa một phép dịch và OR), nên một phần tử không được dùng nhiều lần. Trên phần cứng, phép toán bit theo từ máy có thể xử lý nhiều tổng trong một lượt và nhanh hơn vòng Boolean; tuy nhiên bộ nhớ vẫn tăng theo miền tổng và cần cắt/giới hạn các bit trên target nếu không cần.
+The right-hand side uses the **old state** of the bitset (semantically a shift and OR), preventing element reuse. In hardware, word-level bit operations update many sums at once and beat boolean loops; yet space still scales with sum range, and bits above target should be masked off if unneeded.
 
-Một số ngôn ngữ hoặc thư viện có thao tác bitset thuận tiện; trong Java có thể khai thác BigInteger làm tập bit hoặc tự triển khai mảng từ máy, nhưng cần chú ý shiftLeft số bit lớn sẽ cấp phát nhiều bộ nhớ. **BigInteger bitset** để biểu diễn tính khả thi khác hoàn toàn với **BigInteger số cách** trong DP đếm.
+Some languages/libraries offer convenient bitset shifts; in Java, `BigInteger` can act as a bitset or you can pack machine words manually, noting that `shiftLeft` by large offsets allocates significant memory. A **`BigInteger` bitset** for feasibility is completely different from **`BigInteger` way counts** in counting DP.
 
-### Greedy cân bằng hai nhóm có thể thất bại
+### Greedy Two-Group Balancing Can Fail
 
-Một heuristic phổ biến: sắp phần tử giảm dần rồi lần lượt đưa món tiếp theo vào nhóm đang có tổng nhỏ hơn. Nó nhanh và thường cho kết quả khá tốt, nhưng không bảo đảm tối ưu.
+A popular heuristic: sort elements descending and place each next item into whichever group currently has the smaller sum. It is fast and often decent, yet not guaranteed optimal.
 
-Với a=[8,7,6,5,4], tổng S=30:
+With a=[8,7,6,5,4], total S=30:
 
-- Đưa 8 vào nhóm A, 7 vào nhóm B.
-- Đưa 6 vào nhóm nhẹ hơn B ⇒ A=8, B=13.
-- Đưa 5 vào A ⇒ A=13, B=13.
-- Đưa 4 vào một trong hai nhóm ⇒ tổng thành 17 và 13, chênh lệch **4**.
+- Put 8 in A, 7 in B.
+- Put 6 in lighter group B ⇒ A=8, B=13.
+- Put 5 in A ⇒ A=13, B=13.
+- Put 4 in either group ⇒ sums become 17 and 13, difference **4**.
 
-Trong khi đó, phân hoạch A={8,7}, B={6,5,4} có tổng mỗi bên **15**, chênh lệch tối ưu bằng **0**. Phản ví dụ này cho thấy chọn cục bộ nhóm nhẹ hơn có thể bỏ lỡ kết quả tốt hơn của tổ hợp.
+Meanwhile, partition A={8,7}, B={6,5,4} gives **15** on both sides, optimal difference **0**. This counterexample shows that greedily picking the lighter group can miss better global combinations.
 
-## 11. Số âm, số thực và ràng buộc biến thể
+## 11. Negative Numbers, Reals, and Variant Constraints
 
-### Nếu phần tử có thể âm
+### If Elements Can Be Negative
 
-Các công thức đại số sumA+sumB=S và difference=|S-2s| **vẫn đúng** với số âm. Tuy nhiên, nhiều bước suy luận và giới hạn trạng thái phải thay đổi:
+Algebraic identities `sumA+sumB=S` and `difference=|S-2s|` **still hold** with negatives. However, many bounds and state assumptions change:
 
-- S có thể âm, nên không thể coi mọi tổng tập con nằm trong [0,S].
-- “Nhóm nhẹ hơn có tổng trong [0,S/2]” không còn đúng; nhóm nhẹ hơn có thể có tổng âm.
-- Miền tổng khả thi có thể từ **L=tổng tất cả số âm** đến **U=tổng tất cả số dương**.
-- Có thể dùng DP với **offset -L** trên dải L..U khi dải đủ nhỏ, hoặc HashSet<Long> cho tính khả thi và Map<Long,BigInteger> cho số cách nếu các tổng thưa.
-- Khi cập nhật tập tổng trong Map/Set, phải đọc từ **snapshot của lớp trước**; sửa trực tiếp rồi dùng trạng thái mới trong cùng lượt có thể tái sử dụng phần tử.
+- S can be negative, so subset sums need not lie in `[0,S]`.
+- "The lighter group has sum in `[0,S/2]`" no longer holds; the lighter group's sum can be negative.
+- Reachable sums can range from **L=sum of all negative elements** to **U=sum of all positive elements**.
+- You can use DP with **offset -L** over range L..U if small enough, or `HashSet<Long>` for feasibility and `Map<Long,BigInteger>` for counts when sums are sparse.
+- When updating Map/Set states, read from a **snapshot of the previous layer**; mutating in place and reading new states in the same pass can reuse elements.
 
-Ví dụ a=[-3,1,2], S=0 và có một nhóm {-3,1,2} tổng 0 cùng nhóm rỗng tổng 0, cũng như các phân hoạch khác tùy cách chọn. Không thể cấp phát boolean[S+1] rồi mong bao quát những tổng âm trung gian.
+Example: a=[-3,1,2], S=0 has group `{-3,1,2}` summing to 0 and empty group summing to 0, among other splits. You cannot allocate `boolean[S+1]` and expect to cover negative intermediate sums.
 
-Với số âm, công thức đếm theo D còn cho hai giá trị (S±D)/2, nhưng không được giữ điều kiện **D≤S** hoặc giới hạn target không âm như ở mô hình chuẩn. Cách đếm và xác định nhóm nhẹ hơn phải làm việc trên cả miền tổng có dấu.
+With negatives, difference D gives two target sums `(S±D)/2`, and you must drop the `D≤S` and nonnegative-target assumptions of the standard model. Counting and identifying the lighter group must operate across the full signed sum domain.
 
-### Nếu phần tử là số thực
+### If Elements Are Real Numbers
 
-Với số thực, tổng đích có thể không nguyên, nên một mảng boolean đánh chỉ số trực tiếp bằng tổng không áp dụng. Nếu các giá trị là số thập phân có hữu hạn chữ số theo một đơn vị rõ ràng, có thể **quy đổi về số nguyên** (ví dụ tiền thành đồng/xu nguyên) khi quy đổi chính xác và dải tổng phù hợp. Nếu dùng double, lỗi làm tròn có thể khiến hai tổng “bằng nhau” về toán học lại khác nhau ở biểu diễn máy.
+With real numbers, targets need not be integers, so integer-indexed boolean arrays do not apply. If values are finite-precision decimals in a clear unit, they can be **scaled to integers** (e.g., currency to cents) when scaling is exact and the sum range stays feasible. With `double`, rounding errors can make mathematically equal sums differ in machine representation.
 
-Đừng làm tròn tùy tiện rồi tuyên bố lời giải đúng tuyệt đối: việc làm tròn có thể thay đổi bài toán. Nếu yêu cầu tối ưu theo sai số cho phép, phải đặc tả ngưỡng và phương pháp xấp xỉ.
+Never round arbitrarily and claim an exact answer: rounding changes the problem. If bounded-error approximation is desired, specify the tolerance and approximation algorithm.
 
-### Nếu phải phân thành nhiều hơn hai nhóm
+### If Partitioning Into More Than Two Groups
 
-Với **k nhóm**, một tập con không còn tự xác định duy nhất k-1 nhóm còn lại. Bài toán k-partition / multiway partition có trạng thái và ràng buộc khác. Phương pháp “chọn tổng gần S/2 rồi lấy phần bù” chỉ giải trực tiếp trường hợp **hai nhóm**.
+With **k groups**, one subset no longer uniquely determines the remaining k-1 groups. Multiway / k-partition has different states and constraints. The "choose sum near S/2 and take complement" method only solves the **two-group** case directly.
 
-Tương tự, ràng buộc “mỗi nhóm phải có đúng p phần tử”, “một số cặp bắt buộc cùng nhóm”, “mỗi nhóm có giới hạn số món” cần **thêm chiều trạng thái hoặc cách giải khác**, không được xem là tự động xử lý bởi DP tổng một chiều.
+Likewise, constraints such as "each group must have p elements", "certain pairs must stay together", or "per-group item count caps" require **additional state dimensions or different algorithms**—never assume 1D sum DP handles them automatically.
 
-## 12. Những lỗi phổ biến và cách phòng tránh
+## 12. Common Bugs and How to Prevent Them
 
-| Lỗi | Hậu quả | Biện pháp |
+| Bug | Consequence | Prevention |
 | --- | --- | --- |
-| Xem S chẵn là đủ để chia đều | Trả true cho [2,2,2] dù target 3 không đạt | Luôn kiểm tra subset sum S/2 |
-| Dùng int để cộng S rất lớn | Tràn dấu, target sai | Cộng bằng long ngay từ đầu |
-| Khởi tạo can[0]=false | Không có trạng thái xuất phát | Đặt true cho tổng 0 |
-| Quên xét tập con rỗng | Trả sai khi S=0 hoặc n=0 | Cho phép chọn 0 phần tử |
-| Duyệt s tăng cho ba lô 0/1 | Dùng cùng phần tử nhiều lần | Duyệt s giảm |
-| Lấy tổng lớn nhất bất kỳ thay vì gần S/2 | Không tối thiểu chênh lệch | Tìm best≤floor(S/2) |
-| Trả S-best thay vì S-2best | Chênh lệch sai | Dùng difference=|S-2s| |
-| Truy vết từ dp 1D cuối mà không lưu lịch sử | Có thể sinh hai nhóm không hợp lệ | Dùng bảng 2D hoặc parent theo lớp |
-| Đếm giá trị trùng như một phần tử | Thiếu số cách phân biệt theo chỉ số | Định nghĩa rõ “một cách” |
-| Quên x=0 trong DP đếm | Đếm thiếu theo nhãn vị trí | x=0 làm số cách của mỗi tổng tăng đôi |
-| Chia đôi mọi số cách đếm | Sai với D>0 hoặc n=0 | Chỉ chia khi D=0,n>0 và hai nhóm không nhãn |
-| Chia 2 trên phần dư modulo tùy tiện | Sai số cách không nhãn | Chia giá trị nguyên chính xác hoặc xử lý modular đúng |
-| Dùng long cho số cách quá lớn | Overflow, có thể âm | BigInteger hoặc modulo nếu đề yêu cầu |
-| Cấp phát theo tổng S quá lớn | Hết bộ nhớ dù n nhỏ | Kiểm tra hạn mức, dùng phương án khác |
-| Giữ DP 0..S cho số âm | Bỏ sót trạng thái tổng âm | Dùng offset/Map và cập nhật theo lớp |
-| Không phân biệt hai nhóm gắn nhãn/không nhãn | Hệ số 2 sai | Quy định rõ cách đếm |
-| Lấy greedy như lời giải tối ưu | Có phản ví dụ cân bằng sai | Dùng DP/exact method khi cần chứng minh tối ưu |
+| Treating even S as sufficient for equal partition | Returns true for `[2,2,2]` even though sum 3 is unreachable | Always check subset sum S/2 |
+| Using `int` to sum large S | Signed overflow, wrong target | Sum with `long` from the start |
+| Initializing `can[0]=false` | No starting state | Set true for sum 0 |
+| Forgetting empty subset | Wrong on S=0 or n=0 | Allow picking 0 elements |
+| Scanning s ascending in 0/1 | Reuses same element multiple times | Scan s descending |
+| Picking any largest sum instead of near S/2 | Fails to minimize difference | Find `best≤floor(S/2)` |
+| Returning `S-best` instead of `S-2best` | Wrong difference | Use `difference=|S-2s|` |
+| Backtracking from final 1D DP without history | Can emit invalid groups | Use 2D table or per-layer parents |
+| Treating duplicate values as one element | Undercounts index-distinct ways | Clarify definition of "one way" |
+| Skipping `x=0` in counting DP | Undercounts positional assignments | `x=0` doubles the count at every sum |
+| Halving every counting result | Wrong for D>0 or n=0 | Halve only when D=0, n>0, unlabeled groups |
+| Naively halving modulo residues | Wrong unlabeled counts | Halve exact integer or use proper modular arithmetic |
+| Using `long` for huge way counts | Overflow, possibly negative | `BigInteger` or modulo if specified |
+| Allocating by huge total S | Out-of-memory despite small n | Check limits, choose another method |
+| Keeping `0..S` DP for negatives | Misses negative-sum states | Use offset/Map with layer-by-layer updates |
+| Confusing labeled vs. unlabeled two groups | Wrong factor of 2 | Specify counting convention explicitly |
+| Treating greedy as optimal | Fails on balancing counterexamples | Use DP/exact solver when optimality is required |
 
-**Mẹo kiểm tra nhanh:** với a=[], phân hoạch có chênh lệch tối thiểu 0; chia đều khả thi với hai nhóm rỗng; đếm phân hoạch không nhãn ở D=0 bằng 1. Với a=[0,0], các tổng vẫn đều bằng 0 nhưng số phân hoạch không nhãn theo **chỉ số** bằng 2. Nếu chương trình trả cùng số đếm 1 cho cả hai ca, có thể đã bỏ qua ý nghĩa của từng phần tử 0.
+**Quick sanity check:** for `a=[]`, min difference is 0; equal partition is true with two empty groups; unlabeled count at D=0 is 1. For `a=[0,0]`, all sums remain 0 yet the **index-based** unlabeled partition count is 2. Returning 1 for both cases suggests missing the per-element significance of `0`.
 
-## 13. Kiểm thử theo thuộc tính và bộ ca biên
+## 13. Property-Based Testing and Edge-Case Suite
 
-### Bất biến cần kiểm
+### Invariants to Verify
 
-**Khả thi/Boolean:**
+**Feasibility / Boolean:**
 
-- reachable[0] luôn true.
-- Sau i phần tử, reachable[s] chỉ true nếu thực sự có tập con của i phần tử đạt tổng s.
-- Kết quả true của equal partition chỉ có thể xảy ra khi S chẵn.
-- Tăng thêm phần tử không làm mất những tổng trước đó có thể đạt.
+- `reachable[0]` is always true.
+- After i elements, `reachable[s]` is true only if an actual subset of those i elements sums to s.
+- `canPartitionEqual` returning true can occur only when S is even.
+- Adding more elements never removes previously reachable sums.
 
-**Tối ưu và truy vết:**
+**Optimization and Reconstruction:**
 
-- Hai danh sách chỉ số không giao nhau, hợp đúng {0,...,n-1}.
-- Không có chỉ số ngoài [0,n); mỗi chỉ số xuất hiện đúng một lần.
-- smallerSum cộng từ các chỉ số nhóm nhẹ, largerSum cộng từ phần bù.
-- smallerSum+largerSum=S.
-- difference=largerSum-smallerSum=|S-2smallerSum|.
-- Không tồn tại phân hoạch khác có chênh lệch nhỏ hơn; với n nhỏ có thể đối chứng bằng brute force.
-- Truy vết phải kết thúc ở tổng 0 và i=0.
+- The two index lists are disjoint and their union equals `{0,...,n-1}`.
+- No index lies outside `[0,n)`; every index appears exactly once.
+- `smallerSum` sums the lighter group's indices; `largerSum` sums the complement.
+- `smallerSum+largerSum=S`.
+- `difference=largerSum-smallerSum=|S-2smallerSum|`.
+- No other partition has a smaller difference; for small n, verify against brute force.
+- Traceback must terminate at sum 0 and i=0.
 
-**Đếm số phân hoạch:**
+**Counting Partitions:**
 
-- Với D<0, API từ chối; với D>S hoặc S-D lẻ, kết quả 0 trong miền a[i]≥0.
-- Nếu n=0,D=0 thì kết quả 1.
-- Với D=0 và n>0, số tập con tổng S/2 luôn chẵn; số phân hoạch không nhãn bằng một nửa.
-- Với D>0, đếm tập con có tổng (S-D)/2 không cần chia đôi.
-- Với k phần tử 0, số cách tập con theo chỉ số được nhân 2^k; với D=0,n>0, số phân hoạch không nhãn tương ứng được chia 2.
-- Đáp án chính xác dùng BigInteger không âm.
+- For D<0, API rejects; for D>S or odd S-D, result is 0 when a[i]≥0.
+- If n=0, D=0, result is 1.
+- For D=0 and n>0, subset count for S/2 is always even; unlabeled partition count is half.
+- For D>0, count subsets summing to (S-D)/2 without halving.
+- With k zeroes, index-subset counts multiply by 2^k; for D=0, n>0, unlabeled partition counts also halve by 2 once after multiplying.
+- Exact answers use nonnegative `BigInteger`.
 
-### Bảng kiểm thử gợi ý
+### Suggested Test Table
 
-| Mảng a | Câu hỏi | Kỳ vọng |
+| Array a | Query | Expected |
 | --- | --- | --- |
 | [] | Equal partition | true |
-| [] | Min difference | 0, hai nhóm rỗng |
-| [] | Count D=0, không nhãn | 1 |
-| [0] | Count D=0, không nhãn | 1 |
-| [0,0] | Count D=0, không nhãn | 2 |
+| [] | Min difference | 0, two empty groups |
+| [] | Count D=0, unlabeled | 1 |
+| [0] | Count D=0, unlabeled | 1 |
+| [0,0] | Count D=0, unlabeled | 2 |
 | [1,5,11,5] | Equal partition | true |
-| [2,2,2] | Equal partition | false dù tổng chẵn |
-| [1,2,3,5] | Equal partition | false vì tổng lẻ |
-| [1,6,11,5] | Min difference | 1, có thể lấy [2] hoặc [1,3] |
-| [8,7,6,5,4] | Min difference | 0, đối chứng greedy |
-| [1,1,2,2] | Count D=0, không nhãn | 2 |
-| [1,1,2,2] | Count D=2, không nhãn | 3 |
-| [1,1,2,2] | Count D=1, không nhãn | 0 vì sai chẵn lẻ |
-| [0,0,3] | Count D=3, không nhãn | 4, mỗi số 0 chọn độc lập |
-| [-1,1] | Hàm ví dụ nhận số âm? | Từ chối theo hợp đồng |
-| Tổng rất lớn, target>200.000 | Hàm ví dụ có cấp phát DP? | Từ chối có chủ đích |
+| [2,2,2] | Equal partition | false despite even sum |
+| [1,2,3,5] | Equal partition | false since odd sum |
+| [1,6,11,5] | Min difference | 1, e.g. `[2]` or `[1,3]` |
+| [8,7,6,5,4] | Min difference | 0, greedy counterexample |
+| [1,1,2,2] | Count D=0, unlabeled | 2 |
+| [1,1,2,2] | Count D=2, unlabeled | 3 |
+| [1,1,2,2] | Count D=1, unlabeled | 0 due to parity mismatch |
+| [0,0,3] | Count D=3, unlabeled | 4, each 0 chosen independently |
+| [-1,1] | Does demo accept negatives? | Rejected per contract |
+| Huge sum, target>200,000 | Does demo allocate DP? | Rejected intentionally |
 
-### Đối chứng brute force cho n nhỏ
+### Brute-Force Reference for Small n
 
-Với n≤20, có thể duyệt tất cả 2^n bitmask. Mỗi bitmask biểu diễn nhóm A (nhóm B là phần bù). Tính s của A, chênh lệch |S-2s|, giữ giá trị nhỏ nhất để đối chứng DP tối ưu.
+For n≤20, iterate over all 2^n bitmasks. Each bitmask defines group A (with complement B). Compute A's sum s and difference `|S-2s|`, keeping the minimum to verify optimal DP.
 
-Để đếm phân hoạch **không nhãn**, khi n>0 có thể chuẩn hóa bằng quy tắc **phần tử chỉ số 0 luôn thuộc nhóm A**. Mỗi cặp tập con bù nhau sẽ có đúng một đại diện thỏa quy tắc ấy; với n=0 giữ một đại diện rỗng. Duyệt các mask đại diện, tính độ chênh lệch và đếm theo D. Cách chuẩn hóa này hoạt động cho cả D=0 và D>0, giúp có một **oracle độc lập** để kiểm tra công thức chia đôi. Nó không phải tối ưu cho n lớn vì 2^n tăng theo cấp số mũ.
+To count **unlabeled** partitions, when n>0 normalize by requiring **index 0 always belongs to group A**. Every complementary subset pair has exactly one representative obeying this rule; for n=0 keep one empty representative. Iterate over representative masks, compute differences, and tally by D. This normalization works for both D=0 and D>0, providing an **independent oracle** to verify the halving rule. It is unsuitable for large n because 2^n grows exponentially.
 
-Nếu chỉ dùng các tập con tổng target làm oracle cho D>0, chúng là nhóm **nhẹ hơn**, còn nếu D=0 thì phải tránh đếm hai lần cặp phần bù; n=0 vẫn là trường hợp riêng.
+If using subsets of sum `target` as an oracle for D>0, they always represent the **lighter** group, whereas for D=0 complementary pairs must not be double-counted; n=0 remains a special case.
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-1. Với a=[1,5,11,5], tính S, target=S/2, lập bảng can[i][s] tới s=11 và truy vết một phân hoạch có hai tổng bằng nhau. Sau đó thử a=[2,2,2] để thấy tổng chẵn chưa đủ.
-2. Với a=[1,6,11,5], liệt kê mọi tổng subset≤11 có thể đạt; chứng minh best=11 cho chênh lệch 1. Viết hai cách tạo nhóm nhẹ hơn có tổng 11 và các nhóm bù tương ứng.
-3. Cho a=[8,7,6,5,4], mô phỏng heuristic luôn đưa phần tử kế tiếp vào nhóm có tổng nhỏ hơn. So sánh độ chênh lệch greedy với nghiệm tối ưu DP.
-4. Đếm số phân hoạch không nhãn có D=0 và D=2 cho a=[1,1,2,2]. Phân biệt **chỉ số** của hai số 1 và hai số 2; giải thích vì sao chia hai chỉ khi D=0.
-5. Cho a=[0,0,3], đếm số phân hoạch không nhãn có D=3. Nếu bỏ một số 0, số cách đổi ra sao? Nếu bỏ cả hai số 0 thì sao?
-6. Viết lại minimumDifferencePartition chỉ trả chênh lệch bằng boolean[] 1D. So sánh thời gian và bộ nhớ với bản 2D cần truy vết.
-7. Viết DP đếm theo modulo M, rồi giải thích vì sao không thể lấy phần dư và chia 2 bằng phép chia nguyên khi D=0. Đề xuất cách giữ đáp án chính xác trước khi modulo hoặc một quy tắc đếm không nhãn trực tiếp.
-8. Nếu mảng có số âm, đặt L=tổng các số âm và U=tổng các số dương. Mô tả ánh xạ offset để biểu diễn tổng s∈[L,U]; xây một ví dụ chứng tỏ boolean[0..S] không đủ.
-9. Với n=40 nhưng các giá trị cực lớn, so sánh DP theo S với meet-in-the-middle. Hãy ước lượng số tập con mỗi nửa và lượng bộ nhớ cần để lưu danh sách tổng.
-10. Tạo kiểm thử brute force cho n≤16: đối chiếu min difference, equal partition, số cách cho mọi D khả thi với kết quả DP, bao gồm dãy rỗng, dãy toàn 0 và dãy nhiều phần tử trùng.
+1. For a=[1,5,11,5], compute S, target=S/2, build `can[i][s]` up to s=11, and reconstruct an equal-sum partition. Then test a=[2,2,2] to see why even sum is insufficient.
+2. For a=[1,6,11,5], list all reachable subset sums ≤11; prove best=11 gives difference 1. Show two ways to form a lighter group summing to 11 and their complements.
+3. For a=[8,7,6,5,4], simulate the heuristic that puts each next element into the lighter group. Compare the greedy difference against the DP optimum.
+4. Count unlabeled partitions with D=0 and D=2 for a=[1,1,2,2]. Distinguish the **indices** of the two 1s and two 2s; explain why you halve only when D=0.
+5. For a=[0,0,3], count unlabeled partitions with D=3. How does the count change if one 0 is removed? If both 0s are removed?
+6. Rewrite `minimumDifferencePartition` to return only the difference using 1D `boolean[]`. Compare time and memory with the 2D reconstruction version.
+7. Write a counting DP modulo M, then explain why you cannot integer-divide the residue by 2 when D=0. Propose a way to preserve exact answers before taking modulo or a direct unlabeled counting rule.
+8. When negatives are present, let L=sum of negative values and U=sum of positive values. Describe an offset mapping for sums s∈[L,U]; give an example showing `boolean[0..S]` fails.
+9. With n=40 and huge values, compare sum-indexed DP against meet-in-the-middle. Estimate subset count per half and memory needed to store the sum lists.
+10. Build a brute-force test for n≤16 checking min difference, equal partition, and counts for all feasible D against DP, including empty arrays, all-zero arrays, and duplicate values.
 
-**Ghi nhớ:** phân hoạch hai nhóm được giải bằng việc chọn một tập con có tổng s. Chia đều cần S chẵn và s=S/2 khả thi; chênh lệch nhỏ nhất cần **tổng khả thi lớn nhất không vượt S/2**; đếm chênh lệch D cần target=(S-D)/2, xác định rõ **hai nhóm có gắn nhãn không** và xử lý phần tử 0. DP 0/1 nén một chiều phải duyệt sức chứa **giảm dần**. Trước khi dùng bảng theo tổng, kiểm tra giá trị âm, sức chứa bộ nhớ, tràn số và yêu cầu truy vết.
+**Takeaways:** two-group partitioning reduces to picking one subset of sum s. Equal partition requires even S and reachable s=S/2; minimum difference needs the **largest reachable sum not exceeding S/2**; counting difference D needs `target=(S-D)/2`, clarifying **whether groups are labeled**, and handling `0` elements properly. Compressed 1D 0/1 DP must scan sums **descending**. Before allocating a sum-indexed table, check negative values, memory limits, overflow, and reconstruction needs.

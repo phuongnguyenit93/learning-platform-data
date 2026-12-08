@@ -1,182 +1,182 @@
-# Quản lý quyền pull image và kết nối registry qua mạng riêng trong Alibaba Cloud ACK
+# Managing Image Pull Permissions and Private Network Registry Connectivity in Alibaba Cloud ACK
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-**Container Service for Kubernetes (ACK)** là dịch vụ Kubernetes được quản lý của Alibaba Cloud. Trong module **CLOUD_PROVIDERS_ALIBABA**, ứng dụng có thể chạy trên các ECS worker nodes, kết nối VPC, OSS, database và các dịch vụ khác. Khi triển khai image lên ACK, ứng dụng sẽ không khởi chạy nếu node không lấy được container image từ **Alibaba Cloud Container Registry (ACR)** hoặc registry riêng.
+**Container Service for Kubernetes (ACK)** is Alibaba Cloud's managed Kubernetes service. In the **CLOUD_PROVIDERS_ALIBABA** module, applications may run on ECS worker nodes connecting to VPC, OSS, databases, and other services. When deploying images onto ACK, applications will not start if nodes cannot retrieve container images from **Alibaba Cloud Container Registry (ACR)** or a private registry.
 
-Để kéo image thành công cần đồng thời hai điều kiện:
+Pulling an image successfully requires two conditions simultaneously:
 
-1. **Authorization:** danh tính dùng để pull được registry chấp nhận và có quyền đọc repository.
-2. **Network connectivity:** node có thể phân giải DNS, thiết lập kết nối và TLS, tải manifest và layers từ endpoint registry qua đường mạng hợp lệ, ưu tiên **private network/VPC** nếu được hỗ trợ.
+1. **Authorization:** the identity used for pulling is accepted by the registry and permitted to read the repository.
+2. **Network connectivity:** the node can resolve DNS, establish connections and TLS, and download manifests and layers from the registry endpoint over a valid network path, preferring **private network/VPC** where supported.
 
-Hai điều kiện này độc lập. Có quyền RAM nhưng sai đường mạng vẫn timeout; kết nối được HTTPS tới registry mà thiếu credential có thể nhận 401/403.
+These two conditions are independent. Having RAM permissions with the wrong network path still times out; reaching HTTPS on the registry without valid credentials returns 401/403.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Mô tả đường pull image từ PodSpec qua kubelet/container runtime đến registry.
-- Phân biệt Kubernetes RBAC, ServiceAccount, imagePullSecrets, RAM/ACR roles và cơ chế credential của ACK.
-- Tạo và tham chiếu Secret loại **kubernetes.io/dockerconfigjson** đúng namespace.
-- Thiết kế private pull từ ACK ECS worker nodes tới ACR bằng endpoint/VPC connection phù hợp.
-- Kiểm thử DNS, TCP/443, TLS, repository authentication, manifest/layers và kiến trúc CPU.
-- Chẩn đoán ImagePullBackOff/ErrImagePull theo từng lớp.
-- Đề xuất phương án tách pull/push permissions, rotate token, hạn chế public egress, audit và kiểm soát chi phí.
+- Describe the image pull path from PodSpec through kubelet/container runtime to the registry.
+- Distinguish Kubernetes RBAC, ServiceAccount, imagePullSecrets, RAM/ACR roles, and ACK credential mechanisms.
+- Create and reference Secrets of type **kubernetes.io/dockerconfigjson** in the right namespace.
+- Design private pulls from ACK ECS worker nodes to ACR using appropriate endpoints/VPC connections.
+- Test DNS, TCP/443, TLS, repository authentication, manifests/layers, and CPU architectures.
+- Diagnose ImagePullBackOff/ErrImagePull layer by layer.
+- Propose separating pull/push permissions, rotating tokens, limiting public egress, auditing, and cost control.
 
-**Giới hạn:** Các edition, region, endpoint, cấu hình ACR VPC access và tính năng tích hợp ACK–ACR có thể thay đổi. Bài dùng ví dụ khái niệm và placeholder; trước khi triển khai cần tra hướng dẫn chính thức cho **đúng region, ACK cluster mode, ACR edition và instance**.
+**Limitations:** Editions, regions, endpoints, ACR VPC access settings, and ACK–ACR integration features are subject to change. This lesson uses conceptual examples and placeholders; before deploying, consult official guides for the **exact region, ACK cluster mode, ACR edition, and instance**.
 
-## 2. Đường đi của một lần image pull
+## 2. The Path of an Image Pull
 
-Kubernetes không yêu cầu container ứng dụng tự lấy image. Công việc đó thường do **kubelet** và **container runtime** trên worker node thực hiện trước khi container chạy.
+Kubernetes does not require application containers to fetch their own images. That job is performed by **kubelet** and the **container runtime** on the worker node before the container starts.
 
 ~~~mermaid
 sequenceDiagram
     participant CI as CI/CD
     participant API as Kubernetes API
     participant SCH as Scheduler
-    participant N as Kubelet tại ECS worker
+    participant N as Kubelet on ECS worker
     participant CR as Container runtime
-    participant ACR as Registry ACR
+    participant ACR as ACR Registry
 
-    CI->>API: Tạo Deployment/PodSpec chứa image reference
-    API->>SCH: Pod chờ placement
-    SCH-->>API: Gán Pod vào node
-    N->>API: Đọc PodSpec và các pull credentials phù hợp
+    CI->>API: Create Deployment/PodSpec with image reference
+    API->>SCH: Pod awaits placement
+    SCH-->>API: Bind Pod to node
+    N->>API: Read PodSpec and applicable pull credentials
     N->>CR: PullImage(image, authentication)
     CR->>ACR: DNS + TCP/TLS + Registry API
-    ACR-->>CR: Manifest và layers được cấp phép
-    CR-->>N: Image sẵn sàng
-    N->>CR: Create và start container
-    N-->>API: Cập nhật trạng thái Pod và Events
+    ACR-->>CR: Authorized manifest and layers
+    CR-->>N: Image ready
+    N->>CR: Create and start container
+    N-->>API: Update Pod status and Events
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- **Image reference** chỉ ra registry domain, namespace, repository và tag/digest.
-- **Kubelet/runtime** cần pull credential và đường mạng của node.
-- **Pod có NetworkPolicy egress thông thoáng** không bảo đảm node được quyền tải image; network pull thường là hoạt động từ host runtime, không phải Pod đã chạy.
-- **RRSA/Pod workload identity** dùng cho workload sau khi chạy không mặc nhiên cấp credential cho kubelet để pull image ban đầu.
-- Image đã nằm trong **node cache** có thể khiến Pod chạy được trong khi node mới không thể pull.
+- **Image reference** specifies registry domain, namespace, repository, and tag/digest.
+- **Kubelet/runtime** needs pull credentials and node-level network connectivity.
+- **A Pod with open egress NetworkPolicy** does not guarantee the node can download images; image pulls generally happen from the host runtime, not inside an already-running Pod.
+- **RRSA/Pod workload identity** used by a workload after startup does not automatically grant kubelet credentials for the initial image pull.
+- An image already in **node cache** can let Pods run on old nodes while new nodes fail to pull.
 
-Các biến thể ACK dùng ECI/serverless không nhất thiết có cùng cấu hình node và mạng như **ACK managed cluster với ECS node pool**. Bài thực hành ưu tiên node pool ECS; với cluster mode khác, kiểm tra cơ chế được hỗ trợ.
+ACK variants using ECI/serverless do not necessarily share the same node and network setup as **ACK managed clusters with ECS node pools**. Labs focus on ECS node pools; for other cluster modes, verify supported mechanisms.
 
-## 3. Nhận diện ACR, registry domain và image reference
+## 3. Identifying ACR, Registry Domains, and Image References
 
-**Alibaba Cloud Container Registry (ACR)** lưu trữ, quản lý và phân phối container images. ACR có các edition như **Personal Edition** và **Enterprise Edition**, với khác biệt về tài nguyên, quản lý truy cập, kết nối VPC và khả năng dịch vụ. Không tự kết luận mọi edition có cùng endpoint hoặc cùng giới hạn.
+**Alibaba Cloud Container Registry (ACR)** stores, manages, and distributes container images. ACR offers editions such as **Personal Edition** and **Enterprise Edition**, differing in resources, access management, VPC connectivity, and service capabilities. Do not assume all editions share the same endpoints or limits.
 
-Mẫu image reference:
+Image reference pattern:
 
 ~~~text
 <registry-domain>/<acr-namespace>/<repository>:<tag>
 
-Ví dụ minh họa cú pháp với placeholder:
+Syntax example with placeholders:
 registry-vpc.<region>.aliyuncs.com/shop/api:v1.4.2
 ~~~
 
-**Domain trên là placeholder, không phải tên endpoint đã được cấp.** Với một số kịch bản ACR Personal Edition, Alibaba Cloud dùng cách đặt tên có hậu tố VPC/intranet; với Enterprise Edition, domain có thể gắn riêng với instance ACR. Hãy lấy chính xác **image pull address** từ ACR Console/API và xác nhận endpoint private được hỗ trợ.
+**The domain above is a placeholder, not a provisioned endpoint.** In certain ACR Personal Edition scenarios, Alibaba Cloud uses naming with VPC/intranet suffixes; in Enterprise Edition, domains may be tied specifically to the ACR instance. Copy the exact **image pull address** from the ACR Console/API and verify supported private endpoints.
 
-| Thành phần | Ý nghĩa | Rủi ro nếu sai |
+| Component | Meaning | Risk if wrong |
 | --- | --- | --- |
-| Registry domain | Tên host được kubelet/runtime kết nối | DNS/route/TLS sai hoặc dùng endpoint public ngoài ý định |
-| ACR instance/edition | Dịch vụ sở hữu registry/repository | Khả năng VPC access/permission không khớp |
-| ACR namespace | Phạm vi nhóm repository | Nhầm với Kubernetes namespace |
-| Repository | Tên nơi lưu image | 404/manifest unknown hoặc denied |
-| Tag | Tên phiên bản có thể bị cập nhật | Rollout không đồng nhất nếu tag mutable |
-| Digest | Định danh nội dung manifest | Giúp pin bản build thực tế |
-| Manifest/platform | Danh sách layers, architecture | Image không tương thích linux/arm64/amd64 |
-| Credential | Quyền pull một tập repository | 401/403 hoặc token hết hạn |
+| Registry domain | Hostname connected to by kubelet/runtime | Wrong DNS/route/TLS or unintended public endpoint |
+| ACR instance/edition | Service owning the registry/repository | Mismatched VPC access/permission capabilities |
+| ACR namespace | Repository grouping scope | Confusing with Kubernetes namespace |
+| Repository | Name where images are stored | 404/manifest unknown or denied |
+| Tag | Version label that may be updated | Inconsistent rollout if tags are mutable |
+| Digest | Content identifier of manifest | Enables pinning exact builds |
+| Manifest/platform | Layer list, architecture | Image incompatible with linux/arm64/amd64 |
+| Credential | Permission to pull a set of repositories | 401/403 or expired token |
 
-**Kubernetes namespace** và **ACR namespace** là hai khái niệm khác nhau. Trùng tên cũng không tự cấp quyền hay chia sẻ Secret.
+**Kubernetes namespace** and **ACR namespace** are two distinct concepts. Sharing the same name does not automatically grant permissions or share Secrets.
 
-### 3.1. Registry không thuộc ACR
+### 3.1. Non-ACR Registries
 
-ACK có thể kéo image từ registry khác hoặc registry tự vận hành như Harbor nếu:
+ACK can pull images from external or self-managed registries like Harbor if:
 
-- Node có đường mạng tới registry và blob/layer endpoints.
-- Registry hỗ trợ giao thức container registry và runtime ACK dùng.
-- Có DNS và TLS certificate đáng tin cậy.
-- Có credentials và policy đúng.
-- Registry đủ năng lực phục vụ lượt pull khi node autoscale.
+- Nodes have network connectivity to the registry and blob/layer endpoints.
+- The registry supports standard container registry protocols used by ACK runtimes.
+- Valid DNS and trusted TLS certificates exist.
+- Valid credentials and policies are configured.
+- The registry handles pull concurrency during node autoscaling.
 
-Các quy tắc Kubernetes imagePullSecrets có thể áp dụng, nhưng quyền RAM/ACR và private endpoint của ACR không tự có tác dụng đối với registry ngoài Alibaba Cloud.
+Kubernetes `imagePullSecrets` rules apply, but RAM/ACR permissions and ACR private endpoints have no effect on external registries outside Alibaba Cloud.
 
-## 4. Phân biệt các lớp quyền
+## 4. Distinguishing Permission Layers
 
-| Cơ chế | Mục tiêu | Có tự động cho pull private image không? |
+| Mechanism | Purpose | Automatically allows pulling private images? |
 | --- | --- | --- |
-| Kubernetes RBAC | Ai được get/create/update Pod, Secret, ServiceAccount, Deployment | **Không** |
-| Kubernetes ServiceAccount | Danh tính workload đối với Kubernetes API; có thể liệt kê pull Secrets | **Không mặc định** |
-| imagePullSecrets | Registry credential mà kubelet sử dụng | **Có thể**, nếu đúng host và scope |
-| Alibaba Cloud RAM role/policy | Ai được thao tác các API của ACR và dịch vụ cloud | **Chỉ khi cơ chế pull sử dụng identity đó** |
-| ACR repository authorization | Principal có quyền đọc repository cụ thể hay không | **Cần thiết** cho private image |
-| ACK–ACR integration | Cơ chế tích hợp lấy credential khi pull nếu được hỗ trợ | **Có thể** giảm Secret thủ công |
-| RRSA/Pod workload identity | Quyền cloud của chương trình chạy trong Pod | **Không mặc định** cho kubelet pull |
-| VPC/SG/routes | Kết nối từ node tới endpoint registry | **Không** thay authorization |
+| Kubernetes RBAC | Who can get/create/update Pods, Secrets, ServiceAccounts, Deployments | **No** |
+| Kubernetes ServiceAccount | Workload identity for Kubernetes API; can list pull Secrets | **Not by default** |
+| imagePullSecrets | Registry credentials used by kubelet | **Yes**, if host and scope match |
+| Alibaba Cloud RAM role/policy | Who can invoke ACR and cloud service APIs | **Only when the pull mechanism uses that identity** |
+| ACR repository authorization | Whether a principal may read a specific repository | **Required** for private images |
+| ACK–ACR integration | Integrated credential retrieval on pull if supported | **Can** reduce manual Secrets |
+| RRSA/Pod workload identity | Cloud permissions for programs running inside Pods | **Not by default** for kubelet pulls |
+| VPC/SG/routes | Connectivity from nodes to registry endpoint | **Does not** replace authorization |
 
-Ví dụ ba lỗi hoàn toàn khác nhau:
+Three completely distinct errors:
 
-1. Người triển khai có quyền tạo Deployment trên Kubernetes nhưng không có pull credential: Pod báo Unauthorized.
-2. Node có credential đúng nhưng VPC connection của ACR không hoạt động: Pod báo timeout.
-3. Registry có thể truy cập và credential đúng nhưng tag không tồn tại: manifest unknown hoặc not found.
+1. Deployer can create a Kubernetes Deployment yet lacks pull credentials: Pod reports Unauthorized.
+2. Node has valid credentials yet ACR VPC connection is broken: Pod reports timeout.
+3. Registry is reachable and credentials are valid yet tag does not exist: manifest unknown or not found.
 
-**Đừng dùng tăng quyền RAM làm phương án sửa lỗi DNS. Đừng bật Internet public để sửa lỗi Secret sai.**
+**Never escalate RAM permissions to fix a DNS error. Never open public Internet access to fix a wrong Secret.**
 
-### 4.1. Pull và push phải tách quyền
+### 4.1. Pull and Push Permissions Must Be Separated
 
 ~~~text
 CI/CD builder:
-  Quyền push vào repository được phê duyệt
-  Không mặc định có quyền xóa/tạo mọi repository
+  Push permission to approved repositories only
+  Should not automatically have permission to delete/create any repository
 
 ACK worker pull identity:
-  Quyền read/pull image cần triển khai
-  Không cần push/delete image
+  Read/pull permission for images to deploy
+  Does not need push/delete image permissions
 
 Application Pod identity:
-  Quyền cần thiết để ứng dụng dùng OSS/DB/API sau khi start
-  Không nên có quyền push registry nếu không phục vụ nghiệp vụ
+  Permissions required for the app to use OSS/DB/APIs after startup
+  Should not have registry push rights unless business-required
 ~~~
 
-Nếu dùng credential có quyền quản trị trong nhiều namespaces, rò rỉ một Kubernetes Secret có thể cho phép kẻ tấn công thay image. Hãy cấp **pull-only**, giới hạn theo repository/namespace, vòng đời ngắn khi phù hợp và có quy trình revoke.
+If administrative credentials are reused across namespaces, leaking one Kubernetes Secret lets an attacker replace images. Grant **pull-only** access, scoped by repository/namespace, short-lived where possible, with a revocation procedure.
 
-## 5. Các chiến lược cấp quyền pull cho ACK
+## 5. Strategies for Granting Pull Permissions to ACK
 
-Có các phương án thông dụng:
+Common options:
 
-| Phương án | Cơ chế | Điểm mạnh | Ràng buộc |
+| Option | Mechanism | Strengths | Constraints |
 | --- | --- | --- | --- |
-| Tích hợp ACK–ACR | Credential helper hoặc cơ chế do ACK/ACR quản lý theo loại cụm/edition | Có thể giảm Secret thủ công | Phụ thuộc region, edition, cấu hình IAM và cluster mode |
-| Secret dockerconfigjson | Pod chỉ tới registry username/token | Dễ hiểu, dùng được với nhiều private registry | Rotate, scope và bảo vệ Secret |
-| ServiceAccount + imagePullSecrets | Nhiều Pod sử dụng pull credential chung trong namespace | Dễ chuẩn hóa workload | Không nên gắn credential quá rộng |
-| Node/kubelet credential provider | Runtime lấy credential qua plugin/identity tương thích | Hạn chế token tĩnh ở PodSecret | Yêu cầu tính năng ACK và quản lý node được hỗ trợ |
+| ACK–ACR integration | Credential helper or ACK/ACR-managed mechanism per cluster/edition | Reduces manual Secrets | Depends on region, edition, IAM setup, and cluster mode |
+| Secret dockerconfigjson | Pod points to registry username/token | Easy to understand, works across private registries | Rotation, scoping, and Secret protection |
+| ServiceAccount + imagePullSecrets | Multiple Pods share pull credentials in a namespace | Standardizes workloads | Avoid attaching overly broad credentials |
+| Node/kubelet credential provider | Runtime obtains credentials via compatible plugin/identity | Reduces static PodSecret tokens | Requires supported ACK features and node management |
 
-**Chọn theo khả năng thực tế**, không mặc định tích hợp tự bật chỉ vì ACK và ACR cùng Alibaba Cloud. Cần kiểm tra tài liệu chính thức về quyền pull trong ACR Personal/Enterprise, cùng/cross-account, giới hạn endpoint private và cách rotate.
+**Choose based on actual capability**, rather than assuming integration works automatically just because ACK and ACR are both Alibaba Cloud. Check official docs on pull permissions in ACR Personal/Enterprise, same/cross-account, private endpoint limits, and rotation.
 
-### 5.1. Kiểm tra tích hợp ACK–ACR trước
+### 5.1. Check ACK–ACR Integration First
 
-1. ACK cluster và node pool thuộc loại nào?
-2. ACR instance/edition có hỗ trợ tích hợp pull cho cluster đó không?
-3. Registry cùng region hay region khác?
-4. Cluster và ACR cùng account hay cross-account?
-5. Cơ chế tích hợp lấy credentials từ role/token nào?
-6. Có cần bật add-on hoặc liên kết ACR instance/VPC không?
-7. Credential refresh có tự động thực hiện không?
-8. Node mới chưa cache image có kéo được một digest mới không?
+1. What type of ACK cluster and node pool is it?
+2. Does the ACR instance/edition support pull integration for that cluster?
+3. Is the registry in the same region or another region?
+4. Are the cluster and ACR in the same account or cross-account?
+5. Which role/token does the integration fetch credentials from?
+6. Does it require enabling an add-on or binding the ACR instance/VPC?
+7. Is credential refresh automatic?
+8. Can a fresh node without cached images pull a brand-new digest?
 
-Nếu bất kỳ điều kiện nào không rõ, đừng tự giả định cơ chế cloud-native đã cấp đủ quyền. Dùng một Pod test trên node hợp lệ và tra logs/events để xác minh.
+If any condition is unclear, never assume cloud-native mechanisms already granted permissions. Verify with a test Pod on an eligible node and inspect logs/events.
 
-### 5.2. Khi nào dùng imagePullSecrets?
+### 5.2. When to Use imagePullSecrets?
 
-- Registry tự quản lý hoặc registry ngoài ACR.
-- ACK/ACR edition không hỗ trợ cơ chế tích hợp phù hợp.
-- Cần phân quyền rõ theo Kubernetes namespace.
-- Thực hành Kubernetes hoặc chuyển tiếp từ hệ thống chưa có credential helper.
+- Self-managed or non-ACR registries.
+- ACK/ACR edition lacks suitable integrated credential helper support.
+- Clear per-Kubernetes-namespace credential separation is needed.
+- Learning Kubernetes or transitioning from systems without credential helpers.
 
-Cần lưu kế hoạch rotate token và quyền **pull-only**; một Secret chứa token hết hạn sẽ gây lỗi ở lần pull sau, dù những Pod đang chạy vẫn chưa bị ảnh hưởng.
+Plan token rotation and **pull-only** scopes; a Secret holding an expired token breaks future pulls even while already-running Pods stay unaffected.
 
-## 6. Tạo Kubernetes imagePullSecret đúng namespace
+## 6. Creating a Kubernetes imagePullSecret in the Right Namespace
 
-Kubernetes sử dụng Secret kiểu **kubernetes.io/dockerconfigjson**. Payload chính là Docker registry authentication config ở key **.dockerconfigjson**.
+Kubernetes uses Secrets of type **kubernetes.io/dockerconfigjson**. The payload holds Docker registry auth config under the **.dockerconfigjson** key.
 
-Mẫu giải thích cấu trúc (đã che credential):
+Structural example (credentials redacted):
 
 ~~~json
 {
@@ -190,12 +190,12 @@ Mẫu giải thích cấu trúc (đã che credential):
 }
 ~~~
 
-Ví dụ JSON chưa chứa credential thật; phải tạo dữ liệu hợp lệ theo phương thức của registry. Với ACR, **host trong auth config cần khớp registry domain thực sự tham chiếu** trong image. Nếu một Pod trỏ private domain nhưng Secret chỉ cấp auth cho public domain khác, runtime có thể không gửi credential đúng.
+This JSON example has no real credentials; generate valid values per your registry's method. For ACR, **the host in auth config must match the actual registry domain referenced** in the image field. If a Pod references a private domain while the Secret only authorizes a different public domain, the runtime may fail to send credentials.
 
-### 6.1. Lệnh minh họa tạo Secret
+### 6.1. Illustrative Command to Create the Secret
 
 ~~~bash
-# Chỉ dùng trên sandbox với credential test, không paste token production
+# Use only on sandbox with test credentials; never paste production tokens
 kubectl create namespace ack-pull-lab
 
 kubectl -n ack-pull-lab create secret docker-registry acr-pull \
@@ -204,9 +204,9 @@ kubectl -n ack-pull-lab create secret docker-registry acr-pull \
   --docker-password="REPLACE_WITH_TEST_SECRET"
 ~~~
 
-**Cảnh báo:** Truyền password trong argument có thể lộ qua shell history, process listing, log và CI output. Đây là ví dụ **cú pháp** chứ không phải hướng dẫn xử lý secret production. Với môi trường thật, sử dụng kho bí mật, cơ chế Secret delivery đã được duyệt hoặc ACK–ACR credential integration; không commit token vào Git.
+**Warning:** passing passwords in CLI arguments can expose them via shell history, process listings, logs, and CI output. This is a **syntax example**, not a production secret-handling guide. In real environments, use a secret vault, approved Secret delivery, or ACK–ACR credential integration; never commit tokens to Git.
 
-### 6.2. Gắn Secret vào Pod
+### 6.2. Attaching the Secret to a Pod
 
 ~~~yaml
 apiVersion: v1
@@ -223,17 +223,17 @@ spec:
       imagePullPolicy: Always
 ~~~
 
-Domain, namespace, repository, tag đều là **placeholder**. Thay bằng image test đã tồn tại, đúng platform và được cấp phép. Nếu target là ACR EE, dùng chính xác private pull domain của instance đó, không dùng domain mẫu.
+Domain, namespace, repository, and tag are **placeholders**. Substitute an existing authorized test image matching the node platform. If targeting ACR EE, use the exact private pull domain of that instance, not the sample domain.
 
-### 6.3. Secret chỉ có hiệu lực trong namespace
+### 6.3. Secrets Are Scoped to One Namespace
 
-Secret acr-pull tạo trong **ack-pull-lab** không tự có cho namespace khác. Khi Pod báo **FailedToRetrieveImagePullSecret**, kiểm tra:
-- Pod thực sự nằm namespace nào?
-- Secret có cùng namespace và đúng tên không?
-- Secret type có phải dockerconfigjson không?
-- ServiceAccount/PodSpec có thực sự tham chiếu tới nó không?
+A Secret `acr-pull` created in **ack-pull-lab** is not automatically available in other namespaces. When a Pod reports **FailedToRetrieveImagePullSecret**, check:
+- Which namespace is the Pod actually in?
+- Does the Secret exist in that same namespace with the exact name?
+- Is the Secret type `dockerconfigjson`?
+- Does the ServiceAccount/PodSpec actually reference it?
 
-Các lệnh kiểm tra không cần trích xuất plaintext:
+Inspection commands without printing plaintext:
 
 ~~~bash
 kubectl -n ack-pull-lab get secret acr-pull
@@ -242,11 +242,11 @@ kubectl -n ack-pull-lab get pod pull-check
 kubectl -n ack-pull-lab describe pod pull-check
 ~~~
 
-Đừng xuất nội dung data của Secret vào ticket hoặc chat. **Base64 không phải encryption**: người có quyền đọc Secret đầy đủ có thể giải mã.
+Never paste Secret data into tickets or chat. **Base64 is not encryption**: anyone allowed to read full Secrets can decode them.
 
-## 7. ServiceAccount giúp chuẩn hóa imagePullSecrets
+## 7. ServiceAccounts Help Standardize imagePullSecrets
 
-Một ServiceAccount Kubernetes có thể khai báo imagePullSecrets để các Pod tham chiếu tới nó lấy được pull credentials phù hợp.
+A Kubernetes ServiceAccount can declare `imagePullSecrets` so Pods referencing it inherit the pull credentials.
 
 ~~~yaml
 apiVersion: v1
@@ -279,15 +279,15 @@ spec:
           imagePullPolicy: Always
 ~~~
 
-Điểm lưu ý:
+Key notes:
 
-- ServiceAccount **không lưu trực tiếp credential**; nó tham chiếu Secret trong cùng namespace.
-- Admission mechanism của Kubernetes có thể chép imagePullSecrets từ ServiceAccount vào Pod khi Pod không khai báo riêng; kiểm tra PodSpec thực tế.
-- Không cần sửa ServiceAccount **default** của toàn namespace nếu có thể dùng account chuyên dụng: tránh cấp credential cho Pod không thuộc ứng dụng.
-- Kubernetes RBAC của ServiceAccount không đồng nghĩa quyền đọc ACR.
-- RRSA giúp Pod lấy cloud credentials sau khi start ở những tình huống được hỗ trợ; không tự thay imagePullSecrets cho kubelet.
+- A ServiceAccount **does not store credentials directly**; it references a Secret in the same namespace.
+- Kubernetes admission may copy `imagePullSecrets` from the ServiceAccount into Pods that do not specify their own; inspect the resulting PodSpec.
+- Avoid editing the namespace's **default** ServiceAccount when a dedicated account works: avoid granting pull credentials to unrelated Pods.
+- Kubernetes RBAC for a ServiceAccount does not grant ACR read permissions.
+- RRSA lets Pods obtain cloud credentials after startup in supported scenarios; it does not automatically replace `imagePullSecrets` for kubelet.
 
-Lệnh xác minh:
+Verification commands:
 
 ~~~bash
 kubectl -n ack-pull-lab describe serviceaccount application-puller
@@ -297,227 +297,227 @@ POD_NAME="REPLACE_WITH_ACTUAL_POD_NAME"
 kubectl -n ack-pull-lab describe pod "$POD_NAME"
 ~~~
 
-## 8. RAM và truy cập ACR khác tài khoản
+## 8. RAM and Cross-Account ACR Access
 
-Trường hợp **ACK ở account A, ACR ở account B** có ít nhất hai bài toán:
+When **ACK is in account A and ACR is in account B**, there are at least two challenges:
 
-1. **Principal hoặc credential** của ACK có quyền read/pull repository thuộc account B theo cơ chế chia sẻ/ủy quyền hỗ trợ.
-2. **Worker node network** kết nối được endpoint registry private trong kiến trúc cross-account/cross-VPC.
+1. **Principal or credential** of ACK has read/pull rights on account B's repository via supported sharing/delegation mechanisms.
+2. **Worker node network** reaches the private registry endpoint across a cross-account/cross-VPC architecture.
 
-Các trường hợp cần kiểm tra:
+Things to verify:
 
-- Cơ chế cross-account RAM role/trust và repository access của ACR edition có hỗ trợ hay không.
-- Chính sách chỉ cho phép pull đúng namespace/repository cần thiết.
-- Credential refresh/revocation và audit ownership nằm ở tài khoản nào.
-- VPC connection của ACR instance, route/private access được cấu hình đúng.
-- Giới hạn cross-region/cross-VPC: không mặc định CEN/VPC peering làm một ACR private endpoint có thể dùng qua mọi route.
+- Whether the ACR edition supports cross-account RAM roles/trust and repository access.
+- Policies limit pulls strictly to required namespaces/repositories.
+- Which account owns credential refresh/revocation and auditing.
+- ACR instance VPC connections and private routes/access are configured properly.
+- Cross-region/cross-VPC limits: do not assume CEN/VPC peering automatically makes an ACR private endpoint usable over every route.
 
-**Có RAM quyền read registry không tự tạo route. Có VPC peering không tự trao quyền pull.** Không dùng mật khẩu quản trị account B làm Kubernetes Secret trong account A.
+**RAM registry read permissions do not create network routes. VPC peering does not grant pull permissions.** Never put account B's admin password into a Kubernetes Secret in account A.
 
-## 9. Kết nối private network tới registry
+## 9. Connecting to the Registry over a Private Network
 
-Việc một image có domain kết thúc bằng chữ VPC không đủ chứng minh mọi byte của image thực sự đi trên đường riêng. Phải kiểm tra endpoint, tên DNS, địa chỉ trả về và các luồng thực tế.
+Seeing "VPC" in an image domain does not prove every image byte travels privately. Verify endpoints, DNS names, returned IPs, and actual flows.
 
-### 9.1. Phân biệt ACR Personal và Enterprise
+### 9.1. Distinguishing ACR Personal and Enterprise
 
-- Với **ACR Personal Edition**, các region và mô hình nhất định có tên miền public và VPC/intranet; cần dùng pull address chính thức của repository.
-- Với **ACR Enterprise Edition**, có thể có **instance-specific domains** và tính năng kết nối VPC cần thiết lập rõ trong quản trị ACR.
-- Khả năng cho phép ACK truy cập private ACR từ VPC/region/account khác phụ thuộc edition, quota và điều kiện dịch vụ.
+- With **ACR Personal Edition**, certain regions and setups provide public and VPC/intranet domains; use the official pull address of the repository.
+- With **ACR Enterprise Edition**, **instance-specific domains** and VPC connection features must be explicitly configured in ACR administration.
+- Whether ACK can access private ACR from another VPC/region/account depends on edition, quotas, and service terms.
 
-**Không tự đổi public host thành private host bằng cách thay ký tự trong domain.** Chỉ dùng endpoint mà ACR Console/API xác nhận tương thích.
+**Do not convert a public host into a private host by manually editing characters in the domain string.** Use only endpoints confirmed compatible by the ACR Console/API.
 
-### 9.2. Sơ đồ kiểm soát kết nối
+### 9.2. Connection Control Diagram
 
 ~~~mermaid
 flowchart TD
-    subgraph VPC["VPC ACK trong region hợp lệ"]
+    subgraph VPC["ACK VPC in eligible region"]
       N["ECS node: kubelet/containerd"]
       D["DNS resolver"]
       S["Security Group / NACL / route"]
       N --> D
       N --> S
     end
-    S --> E["ACR private endpoint hoặc VPC connection đã cấp"]
+    S --> E["Provisioned ACR private endpoint or VPC connection"]
     E --> R["ACR private repository"]
     CI["CI/CD push identity"] --> R
 ~~~
 
-Mỗi cấu phần cần kiểm tra:
+Each component to verify:
 
-| Thành phần | Điều phải chứng minh | Triệu chứng |
+| Component | What must be proven | Symptom |
 | --- | --- | --- |
-| Node VPC/vSwitch | Worker ở đúng mạng được phép vào ACR | Không truy cập endpoint |
-| ACR VPC connection | Kết nối đã bật/được hỗ trợ cho VPC tương ứng | Timeout hoặc endpoint không có |
-| DNS resolution | Tên private trả địa chỉ đúng phạm vi | NXDOMAIN, sai IP |
-| Routing | Node có route tới endpoint | Network unreachable, timeout |
-| Security Group | Egress TCP/443 và các luồng bắt buộc được phép | Handshake timeout |
-| Network ACL | Luồng trả lời được phép đúng chiều/cổng | TCP timeout/chập chờn |
-| Proxy/firewall | Container runtime không bị ép ra đường public không mong muốn | TLS lỗi hoặc kết nối đi sai đường |
-| TLS certificate | Hostname/SNI và CA hợp lệ | x509 unknown authority |
-| Authorization | Credentials/token có quyền đọc | 401/403 |
-| Manifest/layers | Tải được cả manifest và mọi blobs | Pull dừng giữa các layers |
+| Node VPC/vSwitch | Worker sits in a network authorized for ACR | Cannot reach endpoint |
+| ACR VPC connection | Connection enabled/supported for target VPC | Timeout or missing endpoint |
+| DNS resolution | Private name returns expected IP range | NXDOMAIN, wrong IP |
+| Routing | Node has a route to the endpoint | Network unreachable, timeout |
+| Security Group | Egress TCP/443 and required flows allowed | Handshake timeout |
+| Network ACL | Return flows allowed on right direction/ports | TCP timeout/intermittent failure |
+| Proxy/firewall | Container runtime not forced out unintended public path | TLS errors or misrouted connections |
+| TLS certificate | Valid hostname/SNI and CA | x509 unknown authority |
+| Authorization | Credentials/token have read rights | 401/403 |
+| Manifest/layers | Both manifest and all blobs download | Pull stalls mid-layer |
 
-### 9.3. Node egress khác Pod egress
+### 9.3. Node Egress Differs from Pod Egress
 
-Image pull trên ECS worker node thường xuất phát từ runtime host. Điều tra trên:
-- ECS worker node Security Group.
-- Route table, NACL của vSwitch.
-- DNS resolver host và cấu hình containerd/proxy.
+Image pulls on ECS worker nodes originate from the host runtime. Investigate on:
+- ECS worker node Security Groups.
+- Route tables and vSwitch NACLs.
+- Host DNS resolver and containerd/proxy config.
 - ACR private domain/VPC access.
-- Đường tải blob/layer.
+- Blob/layer download paths.
 
-Không chỉ kiểm tra NetworkPolicy của Pod. Một Pod đã chạy gọi được registry qua curl **không chứng minh kubelet có đúng quyền**; một Pod bị ImagePullBackOff cũng không thể tự chạy lệnh mạng bên trong ứng dụng.
+Do not inspect only Pod NetworkPolicy. A running Pod reaching the registry with curl **does not prove kubelet has permissions**; and a Pod stuck in `ImagePullBackOff` cannot run network commands inside the app container anyway.
 
-### 9.4. Có cần NAT Gateway không?
+### 9.4. Is a NAT Gateway Needed?
 
-Nếu đã có private endpoint thực sự hỗ trợ **toàn bộ** quá trình pull image và node có đường private, luồng pull này có thể không cần public Internet/NAT. Nhưng node có thể còn cần NAT cho bootstrap, cập nhật hệ điều hành, dependency khác hoặc registry ngoài ACR tùy thiết kế.
+If a private endpoint supports the **entire** image pull flow and nodes have private routes, image pulling itself may not need public Internet/NAT. However, nodes may still need NAT for bootstrapping, OS updates, other dependencies, or external registries depending on design.
 
-Trước khi gỡ NAT khỏi môi trường, cần audit **mọi dependency** và kiểm thử trên node mới khi chỉ cho phép đúng đường private. Không kết luận chỉ từ việc một Pod cũ đang chạy.
+Before removing NAT from an environment, audit **all dependencies** and test on a fresh node restricted strictly to private paths. Do not conclude safety from already-running older Pods.
 
-## 10. Kiểm tra DNS, TCP/TLS, registry API và layers
+## 10. Checking DNS, TCP/TLS, Registry API, and Layers
 
 ~~~mermaid
 flowchart TD
-    A["Node cần pull image"] --> B{"Resolve registry domain được?"}
-    B -->|Không| D["Kiểm tra domain, DNS resolver, region"]
-    B -->|Có| C{"TCP/443 và TLS hợp lệ?"}
-    C -->|Không| E["SG/NACL/route, proxy, CA/SNI"]
-    C -->|Có| F{"Auth/permission hợp lệ?"}
-    F -->|Không| G["Secret, RAM/ACR quyền, token expiry"]
-    F -->|Có| H{"Manifest và blobs tải được?"}
-    H -->|Không| I["Tag/digest, platform, endpoint layers"]
-    H -->|Có| J["Image sẵn sàng, kubelet khởi chạy container"]
+    A["Node needs to pull image"] --> B{"Can resolve registry domain?"}
+    B -->|No| D["Check domain, DNS resolver, region"]
+    B -->|Yes| C{"TCP/443 and TLS valid?"}
+    C -->|No| E["SG/NACL/route, proxy, CA/SNI"]
+    C -->|Yes| F{"Auth/permissions valid?"}
+    F -->|No| G["Secret, RAM/ACR rights, token expiry"]
+    F -->|Yes| H{"Manifest and blobs downloadable?"}
+    H -->|No| I["Tag/digest, platform, layer endpoints"]
+    H -->|Yes| J["Image ready, kubelet starts container"]
 ~~~
 
-### 10.1. Một phản hồi 401 chưa chắc là lỗi mạng
+### 10.1. A 401 Response Is Not Necessarily a Network Error
 
-Registry HTTP API thường yêu cầu authentication. Gọi HTTPS tới **/v2/** mà không có credential có thể nhận **401 Unauthorized** là bình thường: DNS, TCP/TLS và dịch vụ registry đã phản hồi, nhưng request hiện chưa có token.
+Registry HTTP APIs normally require authentication. Calling HTTPS **/v2/** without credentials returning **401 Unauthorized** can be normal: DNS, TCP/TLS, and the registry service responded, simply noting the request lacks a token.
 
-Ngược lại:
-- **no such host** hoặc **NXDOMAIN**: DNS/domain sai.
-- **i/o timeout**: route, SG/NACL, proxy, endpoint hoặc vấn đề mạng.
+Conversely:
+- **no such host** or **NXDOMAIN**: wrong DNS/domain.
+- **i/o timeout**: route, SG/NACL, proxy, endpoint, or network issue.
 - **x509: certificate signed by unknown authority**: CA trust chain.
-- **certificate valid for X, not Y**: hostname/SNI không khớp.
-- **unauthorized/denied** khi runtime đã gửi credential: principal, token hoặc repo scope cần điều tra.
-- **manifest unknown**: repository/tag/digest/platform sai hoặc không tồn tại.
+- **certificate valid for X, not Y**: hostname/SNI mismatch.
+- **unauthorized/denied** when runtime sent credentials: investigate principal, token, or repo scope.
+- **manifest unknown**: wrong or missing repository/tag/digest/platform.
 
-Không tắt TLS validation hoặc thêm insecure-registry trên production chỉ để bỏ qua lỗi CA. Với registry dùng CA nội bộ, cài trusted CA theo quy trình quản trị **node/container runtime** được ACK hỗ trợ và xác minh rằng node mới nhận cùng trust store.
+Never disable TLS validation or add `insecure-registry` in production just to bypass CA errors. For registries using internal CAs, install trusted CAs via ACK-supported **node/container runtime** procedures and ensure new nodes inherit the same trust store.
 
-### 10.2. Registry API có thể redirect tới blob endpoints
+### 10.2. Registry APIs May Redirect to Blob Endpoints
 
-Tải image không chỉ là request đầu tới registry. Runtime cần manifest và nhiều layer/blob, có thể đi qua host/URL hoặc storage backend khác theo kiến trúc ACR/registry.
+Downloading an image is more than the initial registry request. The runtime fetches a manifest and multiple layers/blobs, which may hit different hosts/URLs or storage backends depending on ACR/registry architecture.
 
-Một lần HTTPS request tới domain registry thành công **chưa chứng minh có thể pull hết image**. Nếu manifest tải được nhưng một layer bị timeout, kiểm tra:
-- Host thực được redirect/đang tải blob.
-- DNS, route, TLS và network policy tới host đó.
-- Token hoặc URL ký tạm còn hợp lệ.
-- Bandwidth, packet loss và rate limit.
-- Endpoint private có hỗ trợ đường tải layers phù hợp không.
+One successful HTTPS request to the registry domain **does not prove a full image can be pulled**. If the manifest downloads yet a layer times out, check:
+- Actual target host redirected to for blob downloads.
+- DNS, routes, TLS, and network policies to that host.
+- Whether temporary signed tokens/URLs are still valid.
+- Bandwidth, packet loss, and rate limits.
+- Whether the private endpoint supports the layer download path properly.
 
-Không đoán hostname của layer service; lấy từ tài liệu của edition và log truy cập/runtime trong môi trường được phép.
+Never guess layer service hostnames; obtain them from edition documentation and runtime/access logs in authorized environments.
 
-## 11. Các chính sách image pull trong PodSpec
+## 11. Image Pull Policies in PodSpec
 
 ### 11.1. imagePullPolicy
 
-| Giá trị | Hành vi chính | Rủi ro nếu hiểu sai |
+| Value | Core behavior | Risk if misunderstood |
 | --- | --- | --- |
-| **Always** | Kubelet kiểm tra registry khi start; layers đã cache có thể được dùng lại | Không nhất thiết tải lại mọi byte |
-| **IfNotPresent** | Nếu image đã cache cục bộ có thể bỏ qua pull | Ẩn lỗi registry trên node cũ |
-| **Never** | Chỉ dùng local image, không gọi registry | Pod lỗi ngay khi node chưa có image |
+| **Always** | Kubelet checks registry at startup; cached layers may be reused | Does not necessarily re-download every byte |
+| **IfNotPresent** | Skips pull if image is cached locally | Masks registry errors on old nodes |
+| **Never** | Uses local images only, never contacts registry | Pods fail immediately on nodes lacking the image |
 
-Kubernetes có defaulting behavior theo tag và thời điểm tạo Pod; nên khai báo rõ khi muốn kiểm soát. Một Pod trên node cũ dùng IfNotPresent chạy thành công **không chứng minh node mới có quyền và đường mạng**.
+Kubernetes has defaulting behavior based on tag and Pod creation time; specify explicitly when control is desired. A Pod on an old node succeeding with `IfNotPresent` **does not prove new nodes have credentials and network reachability**.
 
-### 11.2. Pin digest thay vì tag mutable
+### 11.2. Pin Digests Instead of Mutable Tags
 
-Image có thể được tham chiếu theo tag:
+Images can be referenced by tag:
 
 ~~~text
 registry.example.internal/shop/api:v1.4.2
 ~~~
 
-hoặc digest:
+or digest:
 
 ~~~text
 registry.example.internal/shop/api@sha256:<manifest-digest>
 ~~~
 
-Pin digest giúp giảm nguy cơ tag bị sửa hoặc hai node dùng các image khác nhau dưới cùng tag. Digest trong ví dụ là placeholder; CI phải publish và ghi lại digest có thật.
+Pinning digests reduces the risk of overwritten tags or nodes running different images under the same tag. The digest above is a placeholder; CI must publish and record the real digest.
 
-### 11.3. Architecture x86 và Arm
+### 11.3. x86 and Arm Architectures
 
-ACK node pool có thể chứa các node **linux/amd64** hoặc **linux/arm64** theo khả năng ECS. Registry image phải có manifest tương thích với architecture của node, hoặc multi-platform manifest nếu cluster hỗn hợp.
+ACK node pools may run **linux/amd64** or **linux/arm64** nodes per ECS options. Registry images must have manifests matching the node architecture, or a multi-platform manifest list for mixed clusters.
 
-Lỗi **no matching manifest for linux/arm64** không phải lỗi RAM/Secret. Kiểm tra node label **kubernetes.io/arch**, CI build target và manifest list.
+A **no matching manifest for linux/arm64** error is not a RAM/Secret issue. Check node label **kubernetes.io/arch**, CI build targets, and manifest lists.
 
-### 11.4. Một image trên node cũ có thể che lỗi
+### 11.4. Cached Images on Old Nodes Can Mask Failures
 
-Khi kiểm thử chính sách pull:
-- Dùng tag/digest test mới chưa từng cache nếu khả thi.
-- Chọn node thử nghiệm hợp lệ, bảo đảm được quản trị.
-- Quan sát Events và logs lần pull thực.
-- Không ngẫu nhiên xóa image cache production để ép kiểm thử.
-- Khi scale node pool, lặp lại smoke test trên node mới.
+When testing pull policies:
+- Use a fresh uncached test tag/digest where feasible.
+- Test on an eligible, properly managed node.
+- Inspect Events and logs for the actual pull attempt.
+- Never randomly delete production image caches to force tests.
+- Repeat smoke tests on fresh nodes when scaling node pools.
 
-## 12. Bảo vệ registry Secret và kiểm soát chuỗi cung ứng
+## 12. Protecting Registry Secrets and Supply Chain Controls
 
-### 12.1. Secret base64 không phải encryption
+### 12.1. Base64 Secrets Are Not Encryption
 
-Kubernetes Secret type dockerconfigjson chứa thông tin auth dưới dạng dữ liệu mã hóa biểu diễn (base64) trong API. Người có quyền đọc Secret đầy đủ có thể giải mã credential.
+Kubernetes `dockerconfigjson` Secrets store auth credentials in base64 representation in the API. Anyone authorized to read full Secrets can decode credentials.
 
-Cần:
-- Kiểm tra cơ chế **etcd/Secret encryption at rest** mà ACK cluster hỗ trợ.
-- Giới hạn Kubernetes RBAC **get/list/watch secrets**.
-- Audit người thay đổi Secret, ServiceAccount và workload image.
-- Không lưu credential trong Git, log, ticket hoặc manifest xuất công khai.
-- Tách credential theo môi trường/namespace/repository.
-- Có quy trình revoke khẩn cấp khi token bị lộ.
+You should:
+- Verify **etcd/Secret encryption at rest** supported by your ACK cluster.
+- Restrict Kubernetes RBAC **get/list/watch secrets**.
+- Audit who modifies Secrets, ServiceAccounts, and workload images.
+- Never store credentials in Git, logs, tickets, or public manifests.
+- Separate credentials by environment/namespace/repository.
+- Maintain emergency revocation procedures if tokens leak.
 
-### 12.2. Xoay vòng pull credential
+### 12.2. Rotating Pull Credentials
 
-1. Tạo token pull-only mới ở ACR/identity provider.
-2. Phân phối an toàn vào Secret/credential integration.
-3. Thử pull image **chưa cache** trong namespace và node phù hợp.
-4. Quan sát rollout/Events ở nhiều node pool/AZ.
-5. Thu hồi token cũ sau khi xác minh.
-6. Kiểm tra các namespace còn dùng credential cũ, ghi audit và owner.
+1. Issue a new pull-only token in ACR/identity provider.
+2. Distribute securely into Secrets/credential integration.
+3. Test pulling an **uncached** image in the target namespace and node.
+4. Observe rollouts/Events across node pools/AZs.
+5. Revoke the old token after verification.
+6. Audit namespaces still referencing old credentials and record owners.
 
-Nếu dùng token ngắn hạn, cần cơ chế refresh được hỗ trợ. Một Secret chứa token đã hết hạn sẽ gây lỗi ở lượt pull kế tiếp dù container đang chạy vẫn hoạt động.
+If using short-lived tokens, ensure supported refresh mechanisms exist. A Secret containing an expired token breaks the next pull even while running containers keep working.
 
-### 12.3. Registry access không đảm bảo image an toàn
+### 12.3. Registry Access Does Not Guarantee Image Safety
 
-Ngoài authentication, cần:
-- Chỉ cho phép registry/repository nguồn đã phê duyệt qua chính sách triển khai.
-- Scan CVE, dependency, secrets và SBOM trong CI.
-- Dùng image signing và admission verification khi có công cụ tương thích.
-- Pin digest để chống thay đổi tag ngoài ý định.
-- Tách quyền CI push với node pull; bảo vệ tài khoản tạo/publish artifact.
-- Không mặc định một private image là an toàn chỉ vì không public.
+Beyond authentication:
+- Allow only approved source registries/repositories via deployment policies.
+- Scan CVEs, dependencies, secrets, and SBOMs in CI.
+- Use image signing and admission verification where compatible tools exist.
+- Pin digests to prevent unintended tag mutations.
+- Separate CI push rights from node pull rights; harden artifact publishing accounts.
+- Never assume a private image is safe just because it isn't public.
 
-## 13. Kiến trúc thực hành: ACK kéo image ACR qua đường riêng
+## 13. Practical Architecture: ACK Pulling ACR Images Privately
 
-Xét một đội phát triển có ứng dụng Java Spring Boot đóng gói container. CI/CD build image và push lên ACR; ACK node pool triển khai nhiều replica ở hai Availability Zone. Yêu cầu:
+Consider a team running containerized Java Spring Boot apps. CI/CD builds and pushes images to ACR; ACK node pools deploy multiple replicas across two Availability Zones. Requirements:
 
-- Image lưu trong một ACR private repository được phê duyệt.
-- Node chỉ được **pull**, không có quyền push/delete.
-- Đường từ node tới ACR dùng **private/VPC connectivity** khi có hỗ trợ.
-- Pod application không cần public IP để khởi chạy.
-- Image mới phải kéo thành công cả khi node pool scale-out hoặc node cũ bị thay.
-- Có thể giải thích và khắc phục lỗi ImagePullBackOff, token hết hạn và private DNS.
-- Chi phí mạng/registry và vận hành credential được kiểm soát.
+- Images live in an approved ACR private repository.
+- Nodes can only **pull**, never push/delete.
+- Node-to-ACR traffic uses **private/VPC connectivity** where supported.
+- Application Pods need no public IPs to start.
+- New images pull reliably during node pool scale-out or node replacement.
+- Team can diagnose and resolve `ImagePullBackOff`, expired tokens, and private DNS errors.
+- Network/registry costs and credential operations remain controlled.
 
-### 13.1. Sơ đồ thành phần
+### 13.1. Component Diagram
 
 ~~~mermaid
 flowchart TD
     DEV["Developer / Git repo"] --> CI["CI/CD build, test, scan"]
-    CI --> PUSH["Push identity được phân quyền"]
+    CI --> PUSH["Authorized push identity"]
     PUSH --> ACR["ACR private repository"]
-    subgraph VPC["VPC Alibaba Cloud"]
-      subgraph ACK["ACK cluster với ECS node pool"]
+    subgraph VPC["Alibaba Cloud VPC"]
+      subgraph ACK["ACK cluster with ECS node pool"]
         NODE1["Node AZ-A: kubelet + containerd"]
         NODE2["Node AZ-B: kubelet + containerd"]
-        PODS["Pods application"]
+        PODS["Application Pods"]
         NODE1 --> PODS
         NODE2 --> PODS
       end
@@ -525,121 +525,121 @@ flowchart TD
       NODE1 --> DNS
       NODE2 --> DNS
     end
-    DNS --> LINK["Private endpoint / VPC connection được hỗ trợ"]
+    DNS --> LINK["Supported private endpoint / VPC connection"]
     LINK --> ACR
-    RAM["RAM / ACR pull permissions"] -. "Cấp quyền đọc" .-> LINK
-    KS["Kubernetes imagePullSecrets hoặc integration"] -. "Credentials cho kubelet" .-> NODE1
-    KS -. "Credentials cho kubelet" .-> NODE2
+    RAM["RAM / ACR pull permissions"] -. "Grants read access" .-> LINK
+    KS["Kubernetes imagePullSecrets or integration"] -. "Credentials for kubelet" .-> NODE1
+    KS -. "Credentials for kubelet" .-> NODE2
 ~~~
 
-Sơ đồ biểu diễn **hai điều kiện cùng tồn tại**: mạng và quyền. Việc ACR và ACK cùng tài khoản không tự chứng minh đã có đường VPC phù hợp; việc một Pod được Kubernetes RBAC tạo thành công không nói gì về quyền repository.
+The diagram highlights **two coexisting requirements**: networking and permissions. Having ACR and ACK in the same account does not prove VPC connectivity exists; Kubernetes RBAC letting someone create a Pod says nothing about repository permissions.
 
-### 13.2. Ma trận quyết định về loại registry
+### 13.2. Registry Type Decision Matrix
 
-| Yêu cầu | Phương án cần kiểm tra | Rủi ro hoặc điều kiện |
+| Requirement | Option to evaluate | Risks or conditions |
 | --- | --- | --- |
-| ACR Personal, cùng region và account | Endpoint nội bộ/VPC nếu dịch vụ cung cấp | Domain và phạm vi dùng thay đổi theo region |
-| ACR Enterprise, cùng VPC | Instance VPC access/connection theo ACR EE | Phải bật và kiểm tra đúng instance/VPC |
-| ACK và ACR khác VPC | Kết nối được dịch vụ hỗ trợ, có thể liên mạng qua cơ chế hợp lệ | Không bảo đảm endpoint ACR chấp nhận mọi VPC được route tới |
-| ACK và ACR khác account | Cross-account repository authorization + network | Trust policy, quota, DNS, quyền thu hồi |
-| ACK và ACR khác region | Replication, image distribution hoặc phương án được hỗ trợ | Latency, egress và giới hạn private access |
-| Registry self-hosted trong VPC | Private DNS/TLS/SG và pull Secret tương thích | CA, reverse proxy, registry storage backend |
-| Image public từ Internet | Public endpoint hoặc cache/mirror phù hợp | NAT/egress và supply-chain risk |
+| ACR Personal, same region and account | Internal/VPC endpoint if provided by service | Domains and scope vary by region |
+| ACR Enterprise, same VPC | Instance VPC access/connection per ACR EE | Must enable and verify exact instance/VPC |
+| ACK and ACR in different VPCs | Service-supported connectivity via valid peering/links | Do not assume ACR accepts every routed VPC |
+| ACK and ACR in different accounts | Cross-account repository authorization + network | Trust policy, quotas, DNS, revocation ownership |
+| ACK and ACR in different regions | Image replication/distribution or supported method | Latency, egress, and private access limits |
+| Self-hosted registry in VPC | Private DNS/TLS/SG and compatible pull Secret | CA, reverse proxy, registry storage backend |
+| Public Internet images | Public endpoint or suitable cache/mirror | NAT/egress and supply-chain risks |
 
-**Quy tắc thực hành:** Không chọn địa chỉ private dựa vào suy đoán. Lấy endpoint từ ACR, kiểm thử thực từ ECS worker node và ghi bằng chứng vào tài liệu triển khai.
+**Practical rule:** never guess private addresses. Copy endpoints from ACR, test directly from ECS worker nodes, and record evidence in deployment docs.
 
-## 14. Thiết lập registry và pipeline phát hành image
+## 14. Setting Up the Registry and Image Release Pipeline
 
-### 14.1. Chuẩn bị repository
+### 14.1. Preparing the Repository
 
-Người quản trị ACR thực hiện theo Console/API phù hợp:
+ACR admins configure via Console/API:
 
-1. Xác định ACR instance/edition, region và repository owner.
-2. Tạo namespace/repository **private** nếu chưa tồn tại.
-3. Cấu hình quyền pull của principal dùng bởi ACK.
-4. Cấp riêng quyền push cho CI/CD identity.
-5. Tạo/kiểm tra đường private/VPC access và image pull address chính thức.
-6. Bật cơ chế audit, scan, lifecycle/retention theo chính sách.
-7. Kiểm tra quota image size/layers, tốc độ pull, storage và billing.
+1. Identify ACR instance/edition, region, and repository owner.
+2. Create **private** namespace/repository if not present.
+3. Configure pull permissions for the principal used by ACK.
+4. Separately grant push permissions to the CI/CD identity.
+5. Configure/verify private/VPC access and the official image pull address.
+6. Enable auditing, scanning, and lifecycle/retention per policy.
+7. Check image size/layer quotas, pull rates, storage, and billing.
 
-Ví dụ naming policy:
+Example naming policy:
 
 ~~~text
 Repository:        learning/api
-Tag theo release:  v1.4.2
-Source commit:     2bca... (ví dụ rút gọn)
+Release tag:       v1.4.2
+Source commit:     2bca... (abbreviated example)
 Image manifest:    sha256:<real-digest>
 Registry pull:     <private-pull-address-from-ACR>/learning/api:v1.4.2
 ~~~
 
-Tên repository và tag phải được xác nhận ở registry thật. Digest do registry trả sau build/push; không tự sinh một chuỗi SHA-256 giả rồi dùng để deploy.
+Verify repository names and tags in the real registry. Digests come from the registry after build/push; never invent fake SHA-256 strings for deployment.
 
-### 14.2. Quản lý build, push và pull riêng
+### 14.2. Managing Build, Push, and Pull Separately
 
-Một pipeline minh họa:
+Illustrative pipeline:
 
 ~~~mermaid
 flowchart LR
-    SRC["Source"] --> BUILD["Build image cho đúng CPU arch"]
+    SRC["Source"] --> BUILD["Build image for target CPU arch"]
     BUILD --> TEST["Test + scan + SBOM"]
-    TEST --> SIGN["Sign/publish metadata khi có chính sách"]
-    SIGN --> PUSH["CI push vào ACR"]
-    PUSH --> DIGEST["Ghi nhận digest"]
-    DIGEST --> DEPLOY["Update Deployment tới digest"]
-    DEPLOY --> PULL["ACK node chỉ pull"]
+    TEST --> SIGN["Sign/publish metadata per policy"]
+    SIGN --> PUSH["CI pushes to ACR"]
+    PUSH --> DIGEST["Record digest"]
+    DIGEST --> DEPLOY["Update Deployment to digest"]
+    DEPLOY --> PULL["ACK nodes pull-only"]
 ~~~
 
-CI có thể sử dụng public, private hoặc VPC endpoint theo topology và quyền của pipeline. **Không tự giả định CI và ACK bắt buộc dùng cùng hostname**, nhưng phải bảo đảm địa chỉ push và địa chỉ pull trỏ tới đúng repository/content theo cấu hình ACR hỗ trợ.
+CI may use public, private, or VPC endpoints depending on pipeline topology and rights. **Do not assume CI and ACK must use the same hostname**, yet ensure push and pull addresses point to the exact same repository/content per ACR configuration.
 
-### 14.3. Kiểm tra immutable deployment
+### 14.3. Immutable Deployment Checks
 
-Với production nhạy bảo mật:
-- Ghi digest đã phát hành.
-- Pin Deployment theo digest thay vì dùng tag latest.
-- Đảm bảo image platform tương thích node labels.
-- Thiết lập policy để chặn registry không được phê duyệt.
-- Nếu dùng image signing/admission, xác minh chữ ký trước khi Pod được đưa vào workload.
-- Có khả năng rollback về digest đã kiểm thử trước đó.
+For security-sensitive production:
+- Record published digests.
+- Pin Deployments by digest rather than `latest`.
+- Ensure image platforms match node labels.
+- Enforce policies blocking unapproved registries.
+- Verify image signatures via admission before Pods run if using signing.
+- Retain ability to roll back to previously tested digests.
 
-Khi image được thay thế tại tag mutable nhưng Pod đang chạy vẫn là digest cũ, đây là vấn đề release governance, không nhất thiết là lỗi kubelet.
+When a mutable tag is overwritten yet running Pods still execute the old digest, that is a release governance issue, not necessarily a kubelet bug.
 
-## 15. Bài thực hành A: cấu hình quyền pull cho namespace
+## 15. Lab Exercise A: Configuring Pull Permissions for a Namespace
 
-**Điều kiện:** Có ACK sandbox với ECS node pool, một registry/repository private test và quyền tạo Kubernetes resources trong namespace thực hành. Không sửa credential hoặc registry production để học.
+**Prerequisites:** ACK sandbox with ECS node pool, a private test registry/repository, and permissions to create Kubernetes resources in a practice namespace. Never alter production credentials or registries for learning.
 
-### 15.1. Lập kế hoạch quyền
+### 15.1. Permission Plan
 
-| Đối tượng | Quyền cần có | Bằng chứng |
+| Subject | Needed permissions | Evidence |
 | --- | --- | --- |
-| CI identity | Push image test | Build/push trả về digest |
-| ACK pull identity | Pull image test, không push | Pod mới chạy, token không có write |
-| DevOps operator | Tạo Deployment/Secret/SA trong namespace | kubectl apply hợp lệ |
-| Application runtime | Không cần quyền ACR | Chạy ứng dụng với RAM role riêng nếu cần |
-| Registry owner | Quản trị instance/repo | Review policy và log truy cập |
+| CI identity | Push test image | Build/push returns digest |
+| ACK pull identity | Pull test image, no push | Fresh Pod runs, token lacks write rights |
+| DevOps operator | Create Deployment/Secret/SA in namespace | Valid `kubectl apply` |
+| Application runtime | No ACR permission needed | App runs with separate RAM role if needed |
+| Registry owner | Manage instance/repo | Policy review and access logs |
 
-Nếu ACK–ACR integration tương thích và đã được cấp quyền, có thể thực hành **không cần Secret thủ công**. Khi đó tài liệu kết quả phải ghi rõ credential provider, RAM role và bằng chứng hỗ trợ. Không tạo pull token phụ chỉ để có một Secret nếu hệ thống đã có cơ chế ngắn hạn chuẩn.
+If compatible ACK–ACR integration is enabled and authorized, you can practice **without manual Secrets**. Document the credential provider, RAM role, and supporting evidence. Never create redundant pull tokens just to have a Secret if standard short-lived mechanisms exist.
 
-### 15.2. Trường hợp dùng imagePullSecret
+### 15.2. Using imagePullSecret
 
-Một phiên sandbox thông thường:
+Typical sandbox session:
 
 ~~~bash
 kubectl create namespace ack-pull-lab
 
-# Tạo Secret bằng luồng credential đã được tổ chức chấp thuận.
-# Không dùng password admin hoặc commit token vào source control.
+# Provision Secret via your organization's approved credential flow.
+# Never use admin passwords or commit tokens to source control.
 kubectl -n ack-pull-lab get secret acr-pull
 
-# Sau khi Secret được provision, áp dụng ServiceAccount/Deployment đã
-# thay mọi placeholder bằng tên image thật.
+# Once Secret is provisioned, apply ServiceAccount/Deployment after
+# replacing all placeholders with real image names.
 kubectl -n ack-pull-lab get serviceaccount
 kubectl -n ack-pull-lab get deployment
 kubectl -n ack-pull-lab get pods -o wide
 ~~~
 
-Lệnh get Secret có thể báo NotFound trước khi bạn provision. Điều này là bình thường. Không xuất giá trị dockerconfigjson vào console hoặc log để “chứng minh” credential đúng.
+`get secret` may return NotFound before provisioning; that is normal. Never dump `dockerconfigjson` values to consoles or logs to "prove" credentials work.
 
-### 15.3. Manifest Deployment đầy đủ hơn
+### 15.3. More Complete Deployment Manifest
 
 ~~~yaml
 apiVersion: apps/v1
@@ -682,129 +682,129 @@ spec:
               memory: 768Mi
 ~~~
 
-**Đây là mẫu giảng dạy.** Phải thay image bằng repository thật, xác nhận ứng dụng có endpoint readiness tương ứng và sizing CPU/RAM phù hợp. Kubernetes có thể cần thêm node selectors/affinity, securityContext và cấu hình volume/network tùy môi trường.
+**This is a teaching sample.** Substitute a real repository image, verify the app serves the readiness path, and size CPU/RAM appropriately. Production may require node selectors/affinity, securityContext, and volume/network configs.
 
-### 15.4. Quan sát kết quả pull
+### 15.4. Observing Pull Outcomes
 
 ~~~bash
 kubectl -n ack-pull-lab get pods -o wide
 kubectl -n ack-pull-lab describe deployment spring-api
 kubectl -n ack-pull-lab get events --sort-by=.metadata.creationTimestamp
 
-# Khi đã có Pod name thật
+# Once a real Pod name exists
 POD_NAME="REPLACE_WITH_ACTUAL_POD_NAME"
 kubectl -n ack-pull-lab describe pod "$POD_NAME"
 
-# Với Deployment thật, quan sát rollout
+# For real Deployments, watch rollout
 kubectl -n ack-pull-lab rollout status deployment/spring-api --timeout=180s
 ~~~
 
-**Chỉ số cần thu:** node nơi Pod được đặt, image reference, trạng thái Pending/Pulling/Pulled/Created/Started, thời gian chờ, event message, backend readiness, restart count.
+**Metrics to capture:** node where Pod was placed, image reference, Pending/Pulling/Pulled/Created/Started states, wait duration, event messages, backend readiness, restart count.
 
-Nếu Pod đã pull thành công nhưng readiness probe thất bại, đó là **lỗi ứng dụng hoặc probe**, không phải lỗi image pull. Cần phân biệt:
-- **ImagePullBackOff**: image chưa lấy được.
-- **CreateContainerConfigError**: có thể thiếu Secret/ConfigMap khác, không phải registry auth.
-- **CrashLoopBackOff**: image có thể đã tải xong nhưng container chạy lỗi.
-- **Running nhưng NotReady**: readiness app/port/dependency sai.
+If the Pod pulls cleanly yet readiness fails, that is an **application or probe error**, not an image pull error. Distinguish:
+- **ImagePullBackOff:** image could not be fetched.
+- **CreateContainerConfigError:** another Secret/ConfigMap missing, not registry auth.
+- **CrashLoopBackOff:** image likely downloaded, container failed on startup.
+- **Running but NotReady:** app readiness/port/dependency issue.
 
-### 15.5. Kiểm tra trên node chưa cache image
+### 15.5. Testing on a Node Without Cached Images
 
-Nếu có quyền sandbox:
-1. Build/push một **tag/digest test mới** để có image chưa cache.
-2. Dùng Deployment hoặc Pod test với image đó.
-3. Nếu node pool có nhiều AZ/node, kiểm tra nơi scheduling thực tế và request pull.
-4. Ghi Events chứng minh image được pull, không chỉ được dùng từ cache.
-5. Lặp lại sau khi rotate pull token hoặc thay đổi ACR VPC connection.
+In a sandbox with permissions:
+1. Build/push a **new uncached test tag/digest**.
+2. Deploy a Deployment or test Pod using it.
+3. Across multi-AZ/multi-node pools, verify actual placement and pull attempts.
+4. Capture Events proving an actual pull occurred rather than cache reuse.
+5. Repeat after rotating pull tokens or modifying ACR VPC connections.
 
-Không xóa image cache hoặc terminate node production để ép kiểm thử.
+Never wipe image caches or terminate production nodes to force tests.
 
-## 16. Bài thực hành B: xác minh private network từ worker node
+## 16. Lab Exercise B: Verifying Private Networking from a Worker Node
 
-**Điều kiện:** Người thực hành có quyền chẩn đoán trong sandbox theo quy trình vận hành. Nếu không có quyền truy cập node, cần sử dụng telemetry/diagnostic tool chính thức của ACK và hợp tác với platform team. Không tạo Pod đặc quyền chỉ để né hạn chế quản trị mà không được phê duyệt.
+**Prerequisites:** authorized diagnostic access in a sandbox per operational procedures. Without node access, use official ACK telemetry/diagnostics and partner with the platform team. Never spin up privileged Pods just to bypass governance restrictions without approval.
 
-### 16.1. Lấy thông tin cần thiết trước khi chạy lệnh
+### 16.1. Gather Required Information Before Running Commands
 
-- Worker node ID, VPC ID, vSwitch ID và region/AZ.
-- Registry instance ID, edition, private endpoint được Console cấp.
-- DNS resolver và private domain liên quan.
-- Security Group/NACL/route của node.
-- Có proxy, outbound firewall hoặc NAT nào trên worker node không?
-- Phạm vi endpoint cần truy cập để tải image layers.
+- Worker node ID, VPC ID, vSwitch ID, and region/AZ.
+- Registry instance ID, edition, and Console-provided private endpoint.
+- DNS resolver and related private domain.
+- Node Security Groups/NACLs/routes.
+- Any proxies, outbound firewalls, or NAT on worker nodes.
+- Scope of endpoints required to fetch image layers.
 
-### 16.2. Phép thử DNS/TCP/TLS chỉ đọc thông tin
+### 16.2. Read-Only DNS/TCP/TLS Tests
 
-Trên **ECS worker node sandbox** hoặc môi trường chẩn đoán có cùng đường mạng:
+On a **sandbox ECS worker node** or diagnostic environment sharing the same network path:
 
 ~~~bash
-# Thay REGISTRY_HOST bằng đúng private pull hostname ACR cung cấp
+# Replace REGISTRY_HOST with the exact private pull hostname from ACR
 REGISTRY_HOST="registry-vpc.<region>.aliyuncs.com"
 
-# Kiểm tra DNS host
+# Test host DNS
 getent hosts "$REGISTRY_HOST"
 nslookup "$REGISTRY_HOST"
 
-# Thử TCP/443 và TLS, không gửi credential
-# 401 từ /v2/ có thể là phản hồi bình thường của registry private
+# Test TCP/443 and TLS without sending credentials
+# A 401 from /v2/ can be a normal private registry response
 curl -sS --connect-timeout 5 \
   -o /dev/null -w 'HTTP %{http_code}\n' \
   "https://$REGISTRY_HOST/v2/"
 ~~~
 
-**Quan trọng:** Các lệnh trên không chứng minh quyền pull thành công. 401 có thể cho biết registry yêu cầu authentication, còn 200/3xx/4xx khác phải được đối chiếu header/API của registry. Nếu nhận timeout/x509/DNS error, sửa đúng lớp trước khi thử token.
+**Important:** these commands do not prove pull authorization works. A 401 indicates the registry demands auth, while other 200/3xx/4xx responses should be checked against registry headers/APIs. On timeout/x509/DNS errors, fix that layer before debugging tokens.
 
-Đừng bỏ certificate verification bằng cờ insecure trên production. Với chứng chỉ nội bộ, sử dụng CA trust config được container runtime/ACK hỗ trợ.
+Never bypass certificate validation with insecure flags in production. For internal certs, use ACK/runtime-supported CA trust configuration.
 
-### 16.3. Kiểm tra lớp mạng theo thứ tự
+### 16.3. Check Network Layers in Order
 
-1. **DNS:** resolve hostname đúng địa chỉ, không lẫn public và private domain.
-2. **Route:** có đường tới IP/prefix trả về, không qua đường bị cấm.
-3. **SG egress:** TCP/443 được phép tới endpoint phù hợp.
-4. **NACL/firewall:** cả request và response; NACL có thể stateless nên phải xem ephemeral return ports.
-5. **TLS:** SNI, CA, certificate chain và proxy handling.
+1. **DNS:** resolves hostname to the right address without mixing public and private domains.
+2. **Route:** valid route exists to the returned IP/prefix without traversing blocked paths.
+3. **SG egress:** TCP/443 permitted to matching endpoints.
+4. **NACL/firewall:** both request and response allowed; stateless NACLs require ephemeral return ports.
+5. **TLS:** valid SNI, CA, certificate chain, and proxy handling.
 6. **Auth:** Secret/token/RAM/ACR identity.
-7. **Manifest/layers:** full image pull thành công, không chỉ request /v2/.
-8. **App:** start và readiness sau khi image đã Pulled.
+7. **Manifest/layers:** full image pull succeeds, not just `/v2/`.
+8. **App:** starts and passes readiness after image is Pulled.
 
-Với môi trường dùng network egress proxy hoặc network security appliance, cần xác minh node/containerd thực sự sử dụng proxy config nào. Curl trên node có thể khác cấu hình của containerd; vì vậy **Pod Events và runtime logs vẫn là bằng chứng quan trọng**.
+In environments with network egress proxies or security appliances, verify which proxy config the node/containerd daemon actually uses. Interactive curl on the node may differ from containerd's environment; therefore, **Pod Events and runtime logs remain essential evidence**.
 
-### 16.4. Tình huống DNS split-horizon
+### 16.4. Split-Horizon DNS Scenarios
 
-Một domain có thể phân giải địa chỉ khác nhau theo nơi truy vấn. Nếu terminal trên laptop thấy public IP nhưng node ACK nhận private IP, điều đó không tự là lỗi; cần kiểm tra **đúng resolver từ nơi runtime pull**.
+A domain can resolve differently depending on query origin. If a laptop terminal sees a public IP while an ACK node sees a private IP, that is not automatically an error; test **from the exact resolver used by the runtime**.
 
-Ngược lại, nếu node của ACK nằm VPC đã được liên kết private registry nhưng vẫn resolve public IP, có thể dùng nhầm hostname, resolver override hoặc endpoint configuration chưa áp dụng. Không dùng tệp hosts sửa tay trên một worker node rồi coi là giải pháp bền vững: node pool mới sẽ không có thay đổi đó.
+Conversely, if an ACK node inside a VPC linked to a private registry still resolves a public IP, check for wrong hostnames, resolver overrides, or unapplied endpoint config. Never hack `/etc/hosts` manually on one worker node as a permanent fix: new nodes in the pool will lack that edit.
 
-## 17. Bài thực hành C: kiểm thử lỗi có chủ đích
+## 17. Lab Exercise C: Intentional Fault Testing
 
-**Chỉ trên namespace/registry sandbox**, không sửa ACL/SG shared production. Có thể mô phỏng lỗi quyền bằng một Secret test không hợp lệ hoặc dùng image reference không tồn tại; nếu cần test lỗi mạng, chỉ thao tác trong một VPC/node pool chuyên dụng và có rollback.
+**Strictly in sandbox namespaces/registries**—never edit shared production ACLs/SGs. Simulate permission errors using an invalid test Secret or nonexistent image reference; network fault tests must stay inside dedicated VPCs/node pools with rollback plans.
 
-| Bài thử | Cách tạo tình huống an toàn | Kỳ vọng / điều cần học |
+| Test | Safe way to induce | Expected / lesson |
 | --- | --- | --- |
-| Thiếu Secret | Pod test tham chiếu Secret không tồn tại | Event FailedToRetrieveImagePullSecret hoặc lỗi auth |
-| Credential sai | Secret dành riêng sandbox chứa giá trị test không hợp lệ | Pull unauthorized/denied |
-| Tag không tồn tại | Tham chiếu một tag giả trong repo test | Manifest unknown/not found |
-| Architecture sai | Image chỉ amd64 trên node arm64 test | No matching manifest |
-| Token hết hạn | Dùng credential test đã được thu hồi có kiểm soát | Pull mới thất bại; Pod đã chạy có thể vẫn chạy |
-| Private endpoint chưa kết nối | Mô phỏng trên VPC sandbox không được cho phép | Timeout hoặc DNS/route lỗi |
-| Trusted CA không đúng | Registry test dùng CA thiếu trong trust store | x509 unknown authority |
-| Node mới chưa cache | Dùng digest mới và node sandbox phù hợp | Bắt buộc kiểm chứng pull thật |
-| Registry unavailable | Dùng mock/test service hoặc tình huống gián đoạn mô phỏng | Kiểm tra backoff và SLO rollout |
+| Missing Secret | Test Pod references nonexistent Secret | `FailedToRetrieveImagePullSecret` event or auth failure |
+| Wrong credentials | Sandbox Secret holds invalid test values | Pull unauthorized/denied |
+| Nonexistent tag | Reference fake tag in test repo | Manifest unknown/not found |
+| Wrong architecture | amd64-only image on arm64 test node | No matching manifest |
+| Expired token | Use controlled revoked test credential | New pulls fail; running Pods stay running |
+| Disconnected private endpoint | Simulate in unauthorized sandbox VPC | Timeout or DNS/route failure |
+| Untrusted CA | Test registry uses CA missing from trust store | x509 unknown authority |
+| Uncached new node | Use new digest on eligible sandbox node | Confirms live pull execution |
+| Registry unavailable | Use mock/test service or simulated outage | Observe backoff and rollout SLO |
 
-Khi kiểm tra network failure, **không chỉnh firewall/route của cụm shared** làm ảnh hưởng workload khác. Ghi rõ trước/sau trạng thái và người phê duyệt.
+When testing network failures, **never alter shared cluster firewalls/routes** affecting other workloads. Document before/after states and approvers.
 
-### 17.1. Bảng ghi kết quả
+### 17.1. Result Recording Table
 
-| Test ID | Pod/node | Image ref | DNS/TLS | Auth | Manifest/layers | Sự kiện và kết luận |
+| Test ID | Pod/node | Image ref | DNS/TLS | Auth | Manifest/layers | Events and conclusion |
 | --- | --- | --- | --- | --- | --- | --- |
 | T1 | ... | ... | ... | ... | ... | ... |
 | T2 | ... | ... | ... | ... | ... | ... |
 | T3 | ... | ... | ... | ... | ... | ... |
 | T4 | ... | ... | ... | ... | ... | ... |
 
-Không điền giá trị giả như kết quả đo. Kết luận phải phân biệt sự kiện **Pulled** và việc container **Ready**.
+Never fabricate measurements. Conclusions must distinguish **Pulled** events from container **Ready** status.
 
-## 18. Troubleshooting ImagePullBackOff theo thông báo
+## 18. Troubleshooting ImagePullBackOff by Error Message
 
-Khi gặp **ErrImagePull** hoặc **ImagePullBackOff**, đọc Events trước:
+When hitting **ErrImagePull** or **ImagePullBackOff**, read Events first:
 
 ~~~bash
 kubectl -n ack-pull-lab get pods -o wide
@@ -815,285 +815,285 @@ kubectl -n ack-pull-lab get serviceaccount application-puller
 kubectl -n ack-pull-lab get secret acr-pull
 ~~~
 
-### 18.1. Bảng lỗi và cách khoanh vùng
+### 18.1. Error Isolation Table
 
-| Thông báo/triệu chứng | Nguyên nhân hay gặp | Bước cần thực hiện |
+| Message/symptom | Common cause | Action to take |
 | --- | --- | --- |
-| **ErrImagePull** | Lỗi tổng quát khi thử pull | Đọc dòng nguyên nhân trong Events/runtime |
-| **ImagePullBackOff** | Kubelet đã thử pull và lùi thời gian thử lại | Xem lỗi gốc trước khi backoff |
-| **FailedToRetrieveImagePullSecret** | Secret sai tên/namespace hoặc không đọc được | Kiểm tra namespace, ServiceAccount, Secret |
-| **unauthorized / 401** | Credential thiếu/sai/hết hạn | Xác minh registry host, token, pull scope |
-| **denied / 403** | Policy hoặc repo permission | Kiểm tra RAM/ACR rights và namespace |
-| **manifest unknown** | Tag/digest không tồn tại | Kiểm tra CI push và image reference |
-| **repository not found** | Sai path hoặc registry ẩn repo private | Xác minh repo và quyền cùng lúc |
-| **no matching manifest** | Image không có platform tương ứng | Xem node arch và manifest list |
-| **no such host** | DNS không phân giải endpoint | Kiểm tra host, DNS, private registry domain |
-| **i/o timeout** | Route/SG/NACL/proxy/endpoint | Test từ node, xem network policy và logs |
-| **connection refused** | Địa chỉ có thể tới nhưng cổng không phục vụ | Kiểm tra port/endpoint/proxy |
-| **x509 unknown authority** | CA trust store không phù hợp | Sửa trust config theo runtime/ACK |
-| **certificate hostname mismatch** | DNS/URL/SNI sai | Dùng đúng registry endpoint và cert |
-| **TLS handshake timeout** | Kết nối bị chậm/chặn hoặc proxy/TLS lỗi | Xem route, firewall, proxy, latency |
-| **TooManyRequests/throttling** | Vượt giới hạn registry | Backoff, cache/replication, quota |
-| **Layer download failed** | Blob endpoint, storage/network hoặc token | Đọc host đích, policy, retry |
-| **NotReady sau Pulled** | Ứng dụng/health probe bị lỗi | Không quy cho image pull |
-| **CrashLoopBackOff** | Container chạy rồi chết | Kiểm tra logs ứng dụng, cấu hình và dependency |
+| **ErrImagePull** | Generic pull failure | Read root cause line in Events/runtime |
+| **ImagePullBackOff** | Kubelet retried and backed off | Inspect the underlying error prior to backoff |
+| **FailedToRetrieveImagePullSecret** | Secret wrong name/namespace or unreadable | Check namespace, ServiceAccount, Secret |
+| **unauthorized / 401** | Missing/wrong/expired credential | Verify registry host, token, pull scope |
+| **denied / 403** | Policy or repo permission | Check RAM/ACR rights and namespace |
+| **manifest unknown** | Tag/digest does not exist | Check CI push and image reference |
+| **repository not found** | Wrong path or registry hides private repos | Verify repo path and permissions together |
+| **no matching manifest** | Image lacks matching platform | Inspect node arch and manifest list |
+| **no such host** | DNS fails to resolve endpoint | Check host, DNS, private registry domain |
+| **i/o timeout** | Route/SG/NACL/proxy/endpoint | Test from node, inspect network policies and logs |
+| **connection refused** | Host reachable but port closed | Check port/endpoint/proxy |
+| **x509 unknown authority** | Unrecognized CA in trust store | Fix trust config per runtime/ACK |
+| **certificate hostname mismatch** | Wrong DNS/URL/SNI | Use exact registry endpoint and cert |
+| **TLS handshake timeout** | Slow/blocked connection or proxy/TLS error | Check routes, firewalls, proxies, latency |
+| **TooManyRequests/throttling** | Exceeded registry rate limits | Backoff, caching/replication, quotas |
+| **Layer download failed** | Blob endpoint, storage/network, or token | Check target host, policies, retries |
+| **NotReady after Pulled** | Application/health probe failure | Do not blame image pull |
+| **CrashLoopBackOff** | Container starts then crashes | Check app logs, config, and dependencies |
 
-### 18.2. Quy trình phân loại
+### 18.2. Triage Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Pod Pending, ErrImagePull/ImagePullBackOff"] --> B["Describe Pod, đọc Events"]
-    B --> C{"Đúng image path/tag/digest và platform?"}
-    C -->|Không| D["Sửa CI publish/image reference"]
-    C -->|Có| E{"Pull Secret/provider hợp lệ?"}
-    E -->|Không| F["Secret namespace, ServiceAccount, token, ACR rights"]
-    E -->|Có| G{"Node resolve DNS và TCP/TLS được?"}
-    G -->|Không| H["VPC endpoint, DNS, route, SG/NACL, CA"]
-    G -->|Có| I{"Manifest/layers có tải hoàn chỉnh?"}
-    I -->|Không| J["Blob endpoints, token, quota, retry"]
-    I -->|Có| K["Đọc lỗi runtime / kiểm tra workload khác"]
+    A["Pod Pending, ErrImagePull/ImagePullBackOff"] --> B["Describe Pod, read Events"]
+    B --> C{"Correct image path/tag/digest and platform?"}
+    C -->|No| D["Fix CI publish/image reference"]
+    C -->|Yes| E{"Pull Secret/provider valid?"}
+    E -->|No| F["Secret namespace, ServiceAccount, token, ACR rights"]
+    E -->|Yes| G{"Node resolves DNS and passes TCP/TLS?"}
+    G -->|No| H["VPC endpoint, DNS, route, SG/NACL, CA"]
+    G -->|Yes| I{"Manifest/layers download completely?"}
+    I -->|No| J["Blob endpoints, token, quota, retries"]
+    I -->|Yes| K["Read runtime errors / check other workloads"]
 ~~~
 
-Đi từ thông báo gốc, không chỉnh nhiều biến cùng lúc. Nếu đồng thời thay IAM, DNS, Security Group và image tag, rất khó xác định nguyên nhân thật.
+Start from the root message and change one variable at a time. Simultaneously changing IAM, DNS, Security Groups, and image tags makes root cause identification very difficult.
 
-### 18.3. Pod chạy ở node A nhưng lỗi ở node B
+### 18.3. Pod Works on Node A Yet Fails on Node B
 
-Có thể do:
+Possible reasons:
 
-- Image đã được cache ở node A nhưng node B chưa có.
-- Node B thuộc vSwitch/SG/route khác.
-- Node B không có đúng runtime credential provider/trust store.
-- DNS resolver hoặc proxy config của node B khác.
-- Node B chạy architecture khác, image không có manifest phù hợp.
-- Node pool mới chưa được cấu hình ACR private access đúng cách.
+- Image was cached on node A while node B lacks it.
+- Node B belongs to a different vSwitch/SG/route.
+- Node B lacks the right runtime credential provider/trust store.
+- Node B has different DNS resolver or proxy settings.
+- Node B runs a different CPU architecture without a matching manifest.
+- A newly added node pool was not included in ACR private access settings.
 
-Kiểm tra **node-specific differences**, không kết luận registry có vấn đề toàn region chỉ từ một Pod lỗi.
+Check **node-specific differences** before concluding the entire regional registry is broken from one failing Pod.
 
-## 19. Cross-VPC, cross-region và nhiều ACR instances
+## 19. Cross-VPC, Cross-Region, and Multiple ACR Instances
 
 ### 19.1. Cross-VPC
 
-Có thể có ACK node VPC-A và ACR endpoint được mở cho VPC-B. Một route từ VPC-A sang VPC-B **không đảm bảo** ACR chấp nhận VPC-A: private endpoint có thể có phạm vi truy cập, DNS hoặc attachment rules riêng.
+ACK nodes may sit in VPC-A while the ACR endpoint is exposed in VPC-B. A route from VPC-A to VPC-B **does not guarantee** ACR accepts VPC-A: private endpoints can enforce access scopes, DNS, or attachment rules.
 
-Thiết kế:
+Design:
 
-1. Xác minh ACR edition có hỗ trợ kết nối từ VPC-A trực tiếp hay không.
-2. Nếu có, tạo kết nối/private access đúng theo tài liệu.
-3. Kiểm tra DNS trả IP phù hợp node VPC-A.
-4. Kiểm tra Security Group/NACL/route và pull bằng node chưa cache.
-5. Ghi ràng buộc về HA, quota và billing.
+1. Verify whether your ACR edition supports connecting from VPC-A directly.
+2. If supported, configure the connection/private access per documentation.
+3. Confirm DNS returns an IP reachable from VPC-A nodes.
+4. Check Security Groups/NACLs/routes and pull on an uncached node.
+5. Document HA, quota, and billing constraints.
 
-### 19.2. Cross-region
+### 19.2. Cross-Region
 
-Kéo image từ region xa có thể tăng latency và chi phí mạng, nhất là khi node pool autoscale tạo nhiều node đồng thời. Đường private/VPC endpoint có thể không hoạt động xuyên region theo cách bạn giả định.
+Pulling images from a distant region raises latency and network costs, especially during node pool autoscale bursts. Private/VPC endpoints may not operate cross-region as assumed.
 
-Các lựa chọn để đánh giá:
-- **Replication/distribution** image tới ACR ở region đích khi edition hỗ trợ.
-- Repository mirror/cache hoặc phương án phát hành artifact theo từng region.
-- CIDR/DNS/route được thiết kế theo phương thức kết nối liên vùng được Alibaba Cloud chính thức hỗ trợ.
-- Tag/digest nhất quán giữa các bản sao, có kiểm tra sau replication.
-- Chính sách residency, encryption và compliance.
+Options to evaluate:
+- **Replication/distribution** of images to an ACR in the target region when edition supports it.
+- Repository mirrors/caches or per-region artifact publishing.
+- CIDRs/DNS/routes designed with officially supported cross-region Alibaba Cloud connectivity.
+- Tag/digest consistency across replicas with post-replication checks.
+- Residency, encryption, and compliance policies.
 
-Nếu dùng replication, đừng chỉ sao chép tên tag; xác minh **digest** và image architecture của bản sao, rồi kiểm thử pull tại region nhận.
+When using replication, do not verify only tag names; verify **digests** and architectures of replicated images and test pulling in the destination region.
 
-### 19.3. Cross-account
+### 19.3. Cross-Account
 
-ACK account A và ACR account B cần một hợp đồng quản trị:
+ACK in account A and ACR in account B require a clear governance agreement:
 
-| Câu hỏi | Quyết định cần có |
+| Question | Required decision |
 | --- | --- |
-| Ai sở hữu repository? | Account/team chịu trách nhiệm scan, retention, patch |
-| Ai cấp pull permission? | ACR/RAM owner với scope nhỏ nhất |
-| Ai tạo private access? | Network/ACR owner kiểm soát VPC connection |
-| Ai rotate credential? | Platform/Security owner |
-| Ai chịu phí transfer/replication? | FinOps owner |
-| Ai xác minh sự cố image pull? | Runbook giữa cả hai teams |
-| Có rollback không? | Digest cũ còn tồn tại, credential còn hiệu lực |
+| Who owns the repository? | Account/team responsible for scanning, retention, patching |
+| Who grants pull permissions? | ACR/RAM owner with minimal scope |
+| Who sets up private access? | Network/ACR owner managing VPC connections |
+| Who rotates credentials? | Platform/Security owner |
+| Who pays transfer/replication? | FinOps owner |
+| Who investigates pull incidents? | Joint runbook across both teams |
+| How does rollback work? | Old digests retained, credentials valid |
 
-Không sử dụng một token quyền admin của account B đưa vào mọi cụm của account A.
+Never put an admin token from account B into every cluster in account A.
 
-## 20. Tối ưu hiệu năng và chi phí pull image
+## 20. Optimizing Image Pull Performance and Cost
 
-### 20.1. Những nguồn gây chậm
+### 20.1. Causes of Slow Pulls
 
-- Image nhiều GiB, nhiều layers hoặc các layer thay đổi quá thường xuyên.
-- Registry ở region xa, mạng qua Internet/NAT hoặc băng thông node thấp.
-- Nhiều node scale cùng lúc và đồng loạt pull một image.
-- Thời gian auth/TLS handshakes, DNS resolution hoặc registry request throttling.
-- Disk image cache trên node thiếu chỗ, runtime phải liên tục dọn image.
-- Runtime download layers nhanh nhưng giải nén image chậm do disk I/O/CPU.
-- Pod bị delay do readiness/application init dù image đã Pulled.
+- Multi-GiB images, many layers, or layers invalidated too frequently.
+- Registry in a distant region, traffic over Internet/NAT, or low node bandwidth.
+- Many nodes scaling concurrently and pulling the same image simultaneously.
+- Auth/TLS handshakes, DNS resolution, or registry request throttling.
+- Tight node disk cache causing frequent runtime image garbage collection.
+- Fast layer downloads followed by slow image unpacking due to disk I/O/CPU limits.
+- Pod startup delayed by app init/readiness after the image is already Pulled.
 
-### 20.2. Các chiến lược cải thiện
+### 20.2. Improvement Strategies
 
-| Cách | Lợi ích có thể đạt | Rủi ro/cân nhắc |
+| Approach | Potential benefit | Risk/trade-off |
 | --- | --- | --- |
-| Multi-stage build, giảm image size | Giảm bytes tải, scan nhanh hơn | Không loại nhầm runtime dependency |
-| Stable base layers | Cache hữu ích giữa các releases | Cần vá base image theo chu kỳ |
-| Same-region ACR/private pull | Giảm độ trễ và phụ thuộc public egress | Cần VPC connection đúng |
-| Image replication theo region | Giảm cross-region pull | Chi phí storage, đồng bộ và quyền |
-| Giới hạn rollout surge | Tránh hàng trăm pull đồng thời | Rollout có thể lâu hơn |
-| Node pool warm capacity | Image/ready nodes có thể sẵn trước peak | Tốn tiền capacity rảnh |
-| Controlled pre-pull | Tránh pull ngay lúc scale nếu được quản trị | Phải bảo vệ credentials và cache |
-| Pull credential provider | Giảm quản trị token tĩnh | Phụ thuộc hỗ trợ sản phẩm |
-| Theo dõi cache/disk pressure | Tránh garbage collection bất ngờ | Cần metrics và quota rõ |
+| Multi-stage builds, smaller images | Fewer bytes transferred, faster scans | Avoid accidentally stripping runtime dependencies |
+| Stable base layers | Effective layer caching across releases | Patch base images periodically |
+| Same-region ACR/private pulls | Lower latency and less public egress dependency | Requires proper VPC connection |
+| Regional image replication | Eliminates cross-region pulls | Storage, sync, and permission overhead |
+| Limit rollout surge | Prevents hundreds of simultaneous pulls | Rollouts take longer |
+| Node pool warm capacity | Images/ready nodes pre-warmed ahead of peaks | Pays for idle capacity |
+| Controlled pre-pull | Avoids pull spikes during scale if governed | Must secure credentials and cache |
+| Pull credential provider | Cuts static token management | Depends on product support |
+| Monitor cache/disk pressure | Prevents unexpected garbage collection | Requires clear metrics and quotas |
 
-Pre-pulling phải được thực hiện theo cơ chế được phép trong cluster; không chạy daemon có đặc quyền rộng để tự pull từ registry bất kỳ.
+Pre-pulling must use cluster-approved mechanisms; never run overly privileged daemons pulling arbitrarily from untrusted registries.
 
-### 20.3. Chi phí cần dự toán
+### 20.3. Costs to Estimate
 
-Một bài toán có các thành phần:
+Cost components include:
 
 ~~~text
-Total cost có thể gồm:
-  ACR instance/edition/storage/traffic hoặc request fee theo mô hình giá
-  + ECS node-hours để kéo, giải nén và chạy container
-  + Internet egress/NAT/cross-region transfer nếu có
-  + Image replication/cache/registry mirror nếu dùng
-  + Logs/monitoring/scan/security tools
+Total cost may include:
+  ACR instance/edition/storage/traffic or request fees per pricing model
+  + ECS node-hours spent pulling, unpacking, and running containers
+  + Internet egress/NAT/cross-region transfer if applicable
+  + Image replication/cache/registry mirrors if used
+  + Logs/monitoring/scanning/security tools
 ~~~
 
-Đơn giá phụ thuộc ACR edition/region và giá Alibaba Cloud tại thời điểm mua. **Không tuyên bố private pull luôn miễn phí** hay mọi dịch vụ pull qua VPC đều không phát sinh bất kỳ phí mạng/storage nào. Đối chiếu bảng giá thực tế và hóa đơn.
+Unit prices vary by ACR edition/region and Alibaba Cloud pricing at purchase time. **Never claim private pulls are always free** or that VPC pulls never incur any network/storage fees. Verify live price sheets and bills.
 
-### 20.4. Đo thời gian và tỉ lệ thất bại
+### 20.4. Measuring Duration and Failure Rates
 
-Đặt dashboard:
+Build dashboards tracking:
 
-- Tỷ lệ Pod ImagePullBackOff/ErrImagePull theo namespace/node pool.
-- Thời gian từ Scheduled đến Pulled/Created/Ready.
-- Thời gian kéo image p50/p95/p99 và bytes tải nếu có telemetry.
-- Registry 4xx/5xx/rate limits và các lỗi network/TLS.
-- Số node mới cùng pull trong đợt autoscale.
+- Pod `ImagePullBackOff`/`ErrImagePull` rate by namespace/node pool.
+- Time from Scheduled to Pulled/Created/Ready.
+- Image pull duration p50/p95/p99 and downloaded bytes where telemetry exists.
+- Registry 4xx/5xx/rate limits and network/TLS errors.
+- Concurrent new nodes pulling during autoscaling waves.
 - Registry credential expiry/rotation failures.
-- Node disk pressure và image garbage collection.
-- Chi phí transfer, registry storage, Internet/NAT và replication.
+- Node disk pressure and image garbage collection.
+- Transfer, registry storage, Internet/NAT, and replication costs.
 
-**Thời gian container Ready** gồm nhiều công đoạn, không đồng nhất với image pull duration. Một image tải nhanh nhưng Spring Boot khởi động 120 giây vẫn có thể làm rollout chậm.
+**Container Ready time** spans multiple phases and is not identical to image pull duration. Even a fast pull leaves slow rollouts if Spring Boot takes 120 seconds to boot.
 
-## 21. Vận hành khi node pool autoscale, upgrade hoặc thay node
+## 21. Operating Through Node Pool Autoscale, Upgrades, and Node Replacement
 
-Một kiến trúc pull image có thể thành công hôm nay và lỗi sau khi node pool thay thế vì cache hoặc config thủ công biến mất.
+An image pull setup can work today and break after node pool replacement because caches or manual node tweaks disappear.
 
-### 21.1. Những điều phải bảo đảm với node mới
+### 21.1. What Every New Node Must Have
 
-1. Node image/OS có runtime và CA trust đúng.
-2. Worker SG, vSwitch, route và DNS đúng.
-3. Credential integration hoặc Secret references vẫn còn hợp lệ.
-4. Image platform phù hợp CPU architecture.
-5. Registry/ACR private access bao gồm node pool mới.
-6. Pod được scheduling và kubelet có thể pull khi image chưa cache.
-7. Node disk có đủ dung lượng cho layers và workload.
-8. Alerts phát hiện số lượng image pull failures tăng ngay sau nâng cấp.
+1. Node OS/image with proper container runtime and CA trust.
+2. Correct worker SGs, vSwitches, routes, and DNS.
+3. Valid credential integration or Secret references.
+4. Image platforms matching CPU architecture.
+5. Registry/ACR private access covering the new node pool.
+6. Scheduled Pods and kubelet verified pulling uncached images.
+7. Adequate node disk capacity for layers and workloads.
+8. Alerts catching rising pull failures immediately after upgrades.
 
-### 21.2. Không sửa tay một node rồi coi là hoàn thành
+### 21.2. Never Manually Patch One Node and Call It Done
 
-Ví dụ cài thêm CA bằng tay trên node A có thể chữa lỗi tạm thời, nhưng node B/worker mới không có trust store đó. Cấu hình nên được quản lý bằng node image, cluster-supported runtime config, automation và runbook có kiểm thử, không dựa vào mutation thủ công không lặp lại.
+For instance, manually installing a CA on node A gives a temporary fix, yet node B/new workers lack that trust store. Manage configs via node images, cluster-supported runtime settings, automation, and tested runbooks—not unrepeatable manual host mutations.
 
-### 21.3. High availability không chỉ là replicas
+### 21.3. High Availability Is More Than Replicas
 
-Một Deployment **replicas=3** có thể đang chạy đủ ba Pod trên các node đã cache image. Nếu AZ hỏng và node mới không thể pull image, số replica mong muốn không được phục hồi.
+A Deployment with **replicas=3** may run smoothly on nodes with cached images. If an AZ fails and replacement nodes cannot pull the image, desired replica count cannot be restored.
 
-Vì vậy cần smoke test từ image chưa cache và quan sát rollout trong môi trường có thay node/scale-out. Phân phối nhiều AZ vẫn cần ACR/connectivity đủ ổn định và kiểm tra quota, DNS, registry auth ở mọi node pool liên quan.
+Run smoke tests with uncached images and observe rollouts during node replacements/scale-outs. Multi-AZ distribution still depends on resilient ACR connectivity and verified quotas, DNS, and registry auth across every participating node pool.
 
-### 21.4. Runbook khi ACR unavailable
+### 21.4. Runbook When ACR Is Unavailable
 
-- Không đổi image tags hoặc tạo rollout mới không cần thiết khi registry đang lỗi.
-- Các Pod hiện có có thể tiếp tục chạy, nhưng node mới/restart có thể cần pull.
-- Giữ digest bản đã được phê duyệt và kênh mirror/replication hợp lệ nếu có.
-- Theo dõi node replacement và autoscaling để tránh tạo hàng loạt Pod không chạy.
-- Khi dịch vụ phục hồi, kiểm tra pull trên node mới và rollout có kiểm soát.
-- Không cấp quyền public rộng chỉ vì muốn khắc phục nhanh.
+- Avoid changing image tags or triggering unnecessary rollouts while the registry is down.
+- Existing Pods can continue running, though new nodes/restarts may require pulls.
+- Retain approved release digests and valid mirrors/replicas if configured.
+- Watch node replacements and autoscaling to avoid spawning storms of unstartable Pods.
+- Once service recovers, verify pulls on fresh nodes and resume controlled rollouts.
+- Never open broad public permissions just for a quick workaround.
 
-## 22. Bài tập tình huống và đáp án định hướng
+## 22. Case Exercises and Guided Answers
 
-### 22.1. Bài A — Secret đã tạo nhưng Pod vẫn 401
+### 22.1. Case A — Secret Exists Yet Pod Still Gets 401
 
-Một Secret acr-pull trong namespace team-a chứa auth cho **registry-public.example**, trong khi Deployment tham chiếu image qua **registry-private.example**.
+An `acr-pull` Secret in namespace `team-a` holds auth for **registry-public.example**, while the Deployment references **registry-private.example**.
 
-**Gợi ý:** Xác minh registry domain thực từ PodSpec và key auths trong dockerconfigjson; dùng credential đúng endpoint theo cơ chế registry hỗ trợ. Không giả định hai hostname tự chia sẻ auth.
+**Hint:** check the exact registry domain in PodSpec and the `auths` key in `dockerconfigjson`; match credentials to the exact endpoint per registry requirements. Never assume two hostnames automatically share auth.
 
-### 22.2. Bài B — Pod cũ chạy tốt, node mới thất bại
+### 22.2. Case B — Old Pods Run Fine, New Nodes Fail
 
-Đội vận hành thay ECS node pool. Những Pod có image cached từ trước vẫn Running; những Pod mới báo ImagePullBackOff.
+Ops replaced an ECS node pool. Pods with cached images stay Running; new Pods hit `ImagePullBackOff`.
 
-**Gợi ý:** Kiểm tra cache masking, quyền/token còn hiệu lực, private endpoint/node SG/DNS/route mới, trust store và CPU architecture; thử image chưa cache trên node mới.
+**Hint:** check cache masking, valid permissions/tokens, private endpoint/new node SG/DNS/routes, trust stores, and CPU architecture; test with an uncached image on a new node.
 
-### 22.3. Bài C — Lỗi 403 sau khi mở VPC access
+### 22.3. Case C — 403 After Opening VPC Access
 
-Node có thể curl tới /v2/ và TLS hợp lệ. Nhưng pull repository private vẫn bị denied.
+Nodes can curl `/v2/` with valid TLS, yet pulling the private repository still returns denied.
 
-**Gợi ý:** Network có vẻ hoạt động ở lớp registry; xem credential, RAM/ACR repository authorization, token expiry và chính xác repo path. Mở thêm route không chữa được 403 do quyền.
+**Hint:** networking looks functional at the registry layer; check credentials, RAM/ACR repository authorization, token expiry, and exact repo path. Adding more network routes will not fix a permission-based 403.
 
-### 22.4. Bài D — CI push thành công, ACK không pull được
+### 22.4. Case D — CI Push Succeeds, ACK Cannot Pull
 
-CI dùng một ACR endpoint và đẩy image v2.1.0. ACK dùng private domain chưa được cấu hình để truy cập repository tương ứng.
+CI pushed `v2.1.0` to one ACR endpoint. ACK uses a private domain not configured to access that repository.
 
-**Gợi ý:** Xác minh endpoint pull từ Console, instance/repository, VPC connection, image reference và digest đã publish; không tự thay hostname bằng thao tác chuỗi.
+**Hint:** verify the Console pull address, instance/repository, VPC connection, image reference, and published digest; never swap hostnames via string manipulation alone.
 
-### 22.5. Bài E — Private registry trả x509 unknown authority
+### 22.5. Case E — Private Registry Returns x509 Unknown Authority
 
-Registry self-hosted được bảo vệ bằng TLS với CA nội bộ. Pod image pull lỗi x509 dù terminal trên laptop đã tin CA.
+A self-hosted registry uses TLS with an internal CA. Pod pulls fail with x509 even though a laptop terminal trusts the CA.
 
-**Gợi ý:** Trust store cần đúng trên **node/container runtime** được ACK dùng, không phải chỉ trên laptop hay container image chưa chạy. Cấu hình CA theo phương pháp node pool được hỗ trợ; không tắt kiểm tra TLS.
+**Hint:** the trust store must be configured on the ACK **nodes/container runtime**, not just laptops or unstarted container images. Configure the CA via a supported node pool method; never disable TLS checks.
 
-### 22.6. Bài F — ACK Arm64 kéo image x86
+### 22.6. Case F — ACK Arm64 Pulls an x86 Image
 
-Một node arm64 cần image chỉ có linux/amd64, registry xác thực đúng nhưng báo no matching manifest.
+An arm64 node requests a `linux/amd64`-only image; auth passes yet registry returns `no matching manifest`.
 
-**Gợi ý:** Build multi-arch image hoặc xếp workload trên node có architecture tương thích, kiểm tra manifest và label kubernetes.io/arch. Đây không phải lỗi imagePullSecret.
+**Hint:** build a multi-arch image or schedule the workload onto matching node architectures; inspect manifests and `kubernetes.io/arch` labels. This is not an `imagePullSecret` error.
 
-### 22.7. Bài G — Một người muốn sửa lỗi bằng public registry
+### 22.7. Case G — Someone Proposes Switching to a Public Registry to Fix It
 
-Node không kết nối được ACR EE qua private network. Một đề xuất là bật public access toàn registry và cấp token admin.
+Nodes fail to reach ACR EE over private networking. Someone proposes enabling public access for the whole registry and issuing an admin token.
 
-**Gợi ý:** Không chấp nhận như giải pháp mặc định. Điều tra VPC link/DNS/SG/route, chỉ cấp pull-only credential, cân nhắc kết nối được hỗ trợ và thực hiện thay đổi qua review/rollback. Public exposure làm tăng bề mặt tấn công và có thể phát sinh phí egress.
+**Hint:** reject as a default fix. Debug the VPC link/DNS/SG/routes, issue pull-only credentials, use supported connectivity, and apply changes via review/rollback. Public exposure widens attack surface and may incur egress charges.
 
-## 23. Checklist đưa ACK image pulling vào production
+## 23. Production Readiness Checklist for ACK Image Pulling
 
-- [ ] Đã xác định cluster mode, node pool, region/AZ, VPC/vSwitch.
-- [ ] Đã biết ACR edition/instance và chính xác image pull domain do ACR cấp.
-- [ ] Registry/repository private có quyền read/pull tách khỏi quyền push.
-- [ ] Đã chọn credential integration hoặc imagePullSecret phù hợp.
-- [ ] Nếu dùng Secret, đúng type dockerconfigjson, registry host và namespace.
-- [ ] Deployment/Pod dùng ServiceAccount đúng; không cấp credential mặc định quá rộng.
-- [ ] Credential được phân phối an toàn, không commit vào Git hoặc ghi vào CI logs.
-- [ ] Có cơ chế rotation/revocation và smoke test sau khi rotate.
-- [ ] Không đồng nhất RRSA/cloud app identity với kubelet pull identity.
-- [ ] ACR private/VPC access được hỗ trợ và liên kết đúng mạng.
-- [ ] Node DNS, route, SG/NACL, TCP/443 và TLS được xác minh.
-- [ ] Đường tải manifest **và blobs/layers** đều hoạt động qua kết nối mong muốn.
-- [ ] Không cần tắt TLS validation hoặc mở public bucket/registry để chạy được.
-- [ ] Image platform tương thích node architecture, image ref có tag/digest đúng.
-- [ ] Đã thử trên node mới hoặc image chưa cache, không chỉ nhìn Pod cũ Running.
-- [ ] Đã phân loại lỗi 401/403, DNS, timeout, x509, manifest unknown và no matching manifest.
-- [ ] Có quy trình phát hành image, scan, pin digest, rollback và image retention.
-- [ ] Node pool upgrade/scale-out có cách tái tạo CA/trust/credential/network setup.
-- [ ] Có metrics pull failures, time-to-ready, registry errors, token expiry và cost.
-- [ ] Đã kiểm tra chi phí registry, image storage, replication và transfer/NAT/cross-region.
-- [ ] Có owner/runbook và phương án khôi phục khi registry hoặc private endpoint gián đoạn.
+- [ ] Identified cluster mode, node pools, region/AZs, VPC/vSwitches.
+- [ ] Identified ACR edition/instance and exact ACR-provided image pull domain.
+- [ ] Private registry/repository separates read/pull permissions from push permissions.
+- [ ] Selected appropriate credential integration or `imagePullSecrets`.
+- [ ] If using Secrets, verified `dockerconfigjson` type, registry host, and namespace.
+- [ ] Deployments/Pods use specific ServiceAccounts; no overly broad default credentials.
+- [ ] Credentials distributed securely, never committed to Git or logged in CI.
+- [ ] Established rotation/revocation procedures with post-rotation smoke tests.
+- [ ] Did not conflate RRSA/cloud app identity with kubelet pull identity.
+- [ ] Verified ACR private/VPC access is supported and bound to the right network.
+- [ ] Verified node DNS, routes, SG/NACL, TCP/443, and TLS.
+- [ ] Confirmed both manifest **and blobs/layers** download over the intended path.
+- [ ] No disabled TLS validation or public bucket/registry workarounds required.
+- [ ] Image platforms match node architecture, image refs carry valid tags/digests.
+- [ ] Tested on new nodes or uncached images, not just existing Running Pods.
+- [ ] Prepared triage for 401/403, DNS, timeouts, x509, manifest unknown, and no matching manifest.
+- [ ] Established image release, scanning, digest pinning, rollback, and retention workflows.
+- [ ] Node pool upgrades/scale-outs preserve CA/trust/credential/network configurations.
+- [ ] Added metrics for pull failures, time-to-ready, registry errors, token expiry, and cost.
+- [ ] Reviewed registry, image storage, replication, and transfer/NAT/cross-region costs.
+- [ ] Assigned owners/runbooks and recovery plans for registry or private endpoint outages.
 
-## 24. Tài liệu cần xác minh khi triển khai
+## 24. Documentation to Verify During Implementation
 
-Do tính năng Alibaba Cloud thay đổi theo edition/region/cluster type, cần mở **tài liệu chính thức hiện hành** để đối chiếu thay vì sao chép một cấu hình từ môi trường khác. Các nhóm tài liệu cần tra gồm:
+Because Alibaba Cloud features vary by edition/region/cluster type, consult **current official documentation** rather than copying configs across environments. Key doc areas:
 
-1. **Alibaba Cloud ACK – Pull images from Container Registry:** các cách tích hợp ACR/ACK, pull secrets và quyền tương ứng.
-2. **Alibaba Cloud ACR – Personal Edition và Enterprise Edition:** image address, private repository permissions và giới hạn edition.
-3. **ACR Enterprise Edition – Configure VPC access:** VPC connections, private domain, zone/instance access và troubleshooting.
-4. **ACK – Network configuration, ECS node pools, Security Groups:** đường egress của kubelet/container runtime, DNS, private routes.
-5. **Alibaba Cloud RAM – Authorization and STS:** quyền read repository, roles, trust policy và vòng đời credential.
-6. **ACK – RRSA / Workload Identity:** phân biệt danh tính workload với credential ban đầu để kéo image.
-7. **Kubernetes – Pull an Image from a Private Registry:** dockerconfigjson, imagePullSecrets, PodSpec và namespace.
-8. **Kubernetes – Configure Service Accounts for Pods:** imagePullSecrets của ServiceAccount và admission behavior.
-9. **Kubernetes – Images:** imagePullPolicy, image naming, tag/digest và multi-platform.
-10. **Container runtime / TLS:** thiết lập registry CA, proxy, credential provider và logs theo runtime được ACK hỗ trợ.
-11. **ACR monitoring, network and pricing:** registry quotas, image size/layers, concurrent pulls, storage và chi phí.
+1. **Alibaba Cloud ACK – Pull images from Container Registry:** ACR/ACK integrations, pull secrets, and permissions.
+2. **Alibaba Cloud ACR – Personal Edition and Enterprise Edition:** image addresses, private repo permissions, and edition limits.
+3. **ACR Enterprise Edition – Configure VPC access:** VPC connections, private domains, zone/instance access, and troubleshooting.
+4. **ACK – Network configuration, ECS node pools, Security Groups:** kubelet/container runtime egress, DNS, private routes.
+5. **Alibaba Cloud RAM – Authorization and STS:** repository read permissions, roles, trust policies, and credential lifecycles.
+6. **ACK – RRSA / Workload Identity:** separating workload identity from initial image pull credentials.
+7. **Kubernetes – Pull an Image from a Private Registry:** `dockerconfigjson`, `imagePullSecrets`, PodSpec, and namespaces.
+8. **Kubernetes – Configure Service Accounts for Pods:** ServiceAccount `imagePullSecrets` and admission behavior.
+9. **Kubernetes – Images:** `imagePullPolicy`, image naming, tags/digests, and multi-platform.
+10. **Container runtime / TLS:** configuring registry CAs, proxies, credential providers, and runtime logs supported by ACK.
+11. **ACR monitoring, network, and pricing:** registry quotas, image size/layers, concurrent pulls, storage, and billing.
 
-Các cổng tài liệu để tra:
+Documentation portals:
 - **ACK:** https://www.alibabacloud.com/help/en/ack/
 - **ACR:** https://www.alibabacloud.com/help/en/acr/
 - **Kubernetes:** https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/
 - **Kubernetes images:** https://kubernetes.io/docs/concepts/containers/images/
 
-Tên các trang con, edition, API và giá cần kiểm tra lại tại thời điểm triển khai. Đặc biệt, mọi private registry endpoint trong các ví dụ đều là **placeholder**, không phải URL đã được xác thực ở một ACR instance cụ thể.
+Verify subpage titles, editions, APIs, and pricing at deployment time. Specifically, all private registry endpoints in examples are **placeholders**, not validated URLs for any specific ACR instance.
 
-**Kết luận:** Một Pod chỉ kéo được image private khi **kubelet/runtime có credential được registry chấp nhận** và **worker node có đường mạng hợp lệ tới registry cùng tất cả layer endpoints**. Kubernetes RBAC, RAM/ACR permissions, imagePullSecrets, ServiceAccount, DNS/VPC/SG và TLS giải quyết các lớp khác nhau; không thể thay thế lẫn nhau. Khi kết hợp pull-only credentials, endpoint riêng, image digest được kiểm soát, kiểm thử node chưa cache và quan sát lỗi rõ ràng, đội vận hành ACK có thể triển khai image ổn định, bảo mật và tiết kiệm chi phí trên Alibaba Cloud.
+**Conclusion:** A Pod pulls a private image only when **kubelet/runtime holds registry-accepted credentials** and **worker nodes have a valid network path to the registry and all layer endpoints**. Kubernetes RBAC, RAM/ACR permissions, `imagePullSecrets`, ServiceAccounts, DNS/VPC/SG, and TLS address distinct layers and cannot substitute for one another. Combining pull-only credentials, private endpoints, controlled image digests, uncached-node tests, and clear error observability enables reliable, secure, and cost-effective deployments on Alibaba Cloud ACK.

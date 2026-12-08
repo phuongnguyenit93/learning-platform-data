@@ -1,49 +1,49 @@
-# Lựa chọn bộ lập lịch cho toán tử phụ thuộc thời gian
+# Choosing a Scheduler for Time-Dependent Operators
 
-Các toán tử thời gian trong Project Reactor cần một cơ chế để lên lịch phát tín hiệu hoặc kiểm tra thời hạn. Nếu không chỉ định rõ, nhiều toán tử dùng scheduler mặc định của Reactor. Điều này tiện cho pipeline đơn giản, nhưng có thể làm ứng dụng khó kiểm soát nơi timer chạy, khó cô lập công việc blocking và khó kiểm thử thời gian một cách ổn định.
+Time-based operators in Project Reactor require a mechanism to schedule signal emissions or check deadlines. If none is specified explicitly, many operators use Reactor's default scheduler. This is convenient for simple pipelines, but it can make it hard for an application to control where timers run, isolate blocking work, and test timing deterministically.
 
-Khi lựa chọn scheduler, cần phân biệt **scheduler điều khiển đồng hồ và tác vụ hẹn giờ** với **scheduler điều khiển việc xử lý downstream**. Một nguồn `interval` có thể phát tick trên scheduler dành cho timer, sau đó `publishOn` chuyển phép tính nặng sang scheduler CPU. Chọn đúng ranh giới giúp timer không bị chặn bởi công việc dài và giúp giới hạn tài nguyên rõ ràng.
+When choosing a scheduler, distinguish between **the scheduler driving the clock and scheduled tasks** and **the scheduler executing downstream processing**. An `interval` source can emit ticks on a timer scheduler, after which `publishOn` moves heavy computation onto a CPU scheduler. Choosing the right boundary keeps timers from being blocked by long-running tasks and makes resource limits explicit.
 
-Chủ đề này thuộc chương **Thời gian** của REACTIVE_PROGRAMMING. Module học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; đồng thời thực hành Mono, Flux, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Với pipeline phụ thuộc thời gian, mục tiêu là chọn scheduler theo loại công việc, quản lý vòng đời scheduler và kiểm thử mà không phải chờ đồng hồ thực.
+This topic belongs to the **Time** chapter of `REACTIVE_PROGRAMMING`. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure, while practicing `Mono`, `Flux`, operator composition, schedulers, error handling, and pipeline testing in the Java ecosystem. For time-dependent pipelines, the goal is choosing schedulers by workload type, managing scheduler lifecycles, and testing without waiting on a real clock.
 
-## Scheduler làm gì trong một pipeline có thời gian?
+## What Does a Scheduler Do in a Time-Based Pipeline?
 
-Trong Reactor, `Scheduler` là abstraction điều phối nơi và thời điểm một tác vụ được thực thi. Các toán tử như `interval`, `delayElements`, `delaySubscription`, `timeout` và `bufferTimeout` cần lên lịch một hành động trong tương lai hoặc theo chu kỳ. Những toán tử này thường có overload nhận `Scheduler`, nhờ đó ứng dụng có thể chỉ định nơi timer được quản lý.
+In Reactor, `Scheduler` is an abstraction coordinating where and when a task executes. Operators such as `interval`, `delayElements`, `delaySubscription`, `timeout`, and `bufferTimeout` need to schedule an action in the future or periodically. These operators typically provide overloads accepting a `Scheduler`, enabling applications to specify where timers are managed.
 
-Ví dụ, `Flux.interval(Duration.ofSeconds(1))` tạo tick định kỳ. Scheduler chịu trách nhiệm lên lịch các tick; khi một tick được phát, những toán tử phía sau sẽ xử lý tín hiệu theo luồng thực thi của pipeline. Nếu xử lý downstream chậm ngay trên thread phát tick, công việc đó có thể ảnh hưởng đến nhịp phát tiếp theo hoặc làm trễ các tác vụ khác dùng cùng scheduler.
+For example, `Flux.interval(Duration.ofSeconds(1))` generates periodic ticks. The scheduler is responsible for scheduling those ticks; when a tick is emitted, subsequent operators process the signal along the pipeline's execution thread. If slow downstream processing runs directly on the tick-emitting thread, that work can affect the next emission cadence or delay other tasks sharing the same scheduler.
 
 ```text
 Timer scheduler                 Downstream scheduler
       |                                  |
-  lên lịch tick                          |
+  schedule tick                          |
       |                                  |
-      +---- onNext(0) ---> publishOn ----+---- xử lý 0
-      +---- onNext(1) ---> publishOn ----+---- xử lý 1
-      +---- onNext(2) ---> publishOn ----+---- xử lý 2
+      +---- onNext(0) ---> publishOn ----+---- process 0
+      +---- onNext(1) ---> publishOn ----+---- process 1
+      +---- onNext(2) ---> publishOn ----+---- process 2
 ```
 
-Sơ đồ thể hiện hai trách nhiệm khác nhau: scheduler của timer quyết định lúc tín hiệu thời gian được phát; `publishOn` tạo ranh giới để các bước downstream tiếp tục trên scheduler khác. Đây không phải cam kết thời gian thực chính xác. Tải CPU, độ trễ hệ điều hành và hàng đợi scheduler vẫn có thể làm tín hiệu đến muộn.
+The diagram shows two distinct responsibilities: the timer scheduler decides when time signals are emitted; `publishOn` creates a boundary so downstream steps continue on another scheduler. This is not a strict real-time guarantee. CPU load, OS scheduling latency, and scheduler queues can still delay signals.
 
-## Các scheduler thường dùng trong Reactor
+## Commonly Used Schedulers in Reactor
 
-| Scheduler | Đặc điểm | Công việc phù hợp |
+| Scheduler | Characteristics | Suitable Work |
 |---|---|---|
-| `Schedulers.parallel()` | Pool luồng có kích thước gắn với số lõi xử lý; dùng cho tác vụ CPU-bound ngắn và không blocking | Tính toán, biến đổi dữ liệu độc lập |
-| `Schedulers.single()` | Một luồng dùng chung cho các tác vụ được gửi tới scheduler đó | Công việc cần một luồng thực thi tuần tự hoặc một timer riêng đơn giản |
-| `Schedulers.boundedElastic()` | Pool có giới hạn, phù hợp cho tác vụ có thể blocking; số luồng và hàng đợi được kiểm soát | Gọi thư viện blocking, I/O cũ |
-| `Schedulers.newSingle(...)` | Tạo scheduler một luồng riêng, có vòng đời do ứng dụng quản lý | Cô lập timer hoặc công việc tuần tự cho một thành phần |
-| `Schedulers.newParallel(...)` | Tạo pool song song riêng với số worker xác định | Cô lập một nhóm tác vụ CPU-bound |
-| `Schedulers.fromExecutorService(...)` | Bọc một `ExecutorService` do ứng dụng cung cấp | Tích hợp với cơ chế quản lý thread pool sẵn có |
+| `Schedulers.parallel()` | Thread pool sized to processor cores; for short, non-blocking CPU-bound tasks | Computations, independent data transformations |
+| `Schedulers.single()` | Single shared thread for tasks submitted to that scheduler | Work needing sequential execution or a simple dedicated timer |
+| `Schedulers.boundedElastic()` | Bounded pool suited for potentially blocking tasks; thread count and queues are capped | Calling blocking libraries, legacy I/O |
+| `Schedulers.newSingle(...)` | Creates a dedicated single-thread scheduler whose lifecycle is managed by the application | Isolating a timer or sequential work for a component |
+| `Schedulers.newParallel(...)` | Creates a dedicated parallel pool with a specified worker count | Isolating a group of CPU-bound tasks |
+| `Schedulers.fromExecutorService(...)` | Wraps an application-supplied `ExecutorService` | Integrating with existing thread-pool management |
 
-Các scheduler toàn cục như `Schedulers.parallel()` và `Schedulers.boundedElastic()` được Reactor quản lý và chia sẻ trong tiến trình. Scheduler tạo bằng `newSingle`, `newParallel` hoặc `newBoundedElastic` là tài nguyên riêng mà ứng dụng cần dispose khi thành phần sở hữu dừng hoạt động.
+Global schedulers such as `Schedulers.parallel()` and `Schedulers.boundedElastic()` are managed by Reactor and shared across the process. Schedulers created via `newSingle`, `newParallel`, or `newBoundedElastic` are private resources that the application should dispose when the owning component shuts down.
 
-Không có scheduler nào là lựa chọn tốt nhất cho mọi timer. Nếu timer chỉ phát tick và downstream làm phép tính CPU, có thể dùng timer scheduler để phát và `parallel()` để xử lý. Nếu timer kích hoạt một lời gọi blocking, hãy cô lập lời gọi đó bằng `boundedElastic()` hoặc thiết kế một executor riêng có giới hạn. Tránh chạy blocking trên `parallel()` hoặc thread timer dùng chung.
+No single scheduler is best for every timer. If a timer only emits ticks and downstream runs CPU calculations, you can emit on the timer scheduler and process on `parallel()`. If a timer triggers a blocking call, isolate that call on `boundedElastic()` or design a dedicated bounded executor. Avoid running blocking code on `parallel()` or shared timer threads.
 
-## Chỉ định scheduler trực tiếp cho toán tử thời gian
+## Specifying a Scheduler Directly on Time Operators
 
-Nhiều toán tử thời gian cung cấp overload cho phép truyền scheduler. Cách này làm rõ nơi tác vụ hẹn giờ được lên lịch và giúp kiểm soát vòng đời tài nguyên.
+Many time operators provide overloads accepting a scheduler. This clarifies where scheduled tasks run and helps control resource lifecycles.
 
-### `interval`: phát tick trên scheduler đã chọn
+### `interval`: Emitting Ticks on a Chosen Scheduler
 
 ```java
 import java.time.Duration;
@@ -63,25 +63,25 @@ Disposable subscription = ticks.subscribe(
     () -> System.out.println("timer completed")
 );
 
-// Khi thành phần sở hữu dừng:
+// When the owning component stops:
 subscription.dispose();
 timerScheduler.dispose();
 ```
 
-`interval(period, scheduler)` dùng scheduler được truyền vào để lên lịch các tick. Ví dụ tạo một scheduler một luồng riêng để timer không dùng chung worker với các timer khác trong ứng dụng. Vì `take(5)` làm nguồn hoàn tất sau năm tick, subscription sẽ kết thúc; ứng dụng vẫn phải dispose scheduler riêng khi không còn dùng nó.
+`interval(period, scheduler)` uses the passed scheduler to schedule ticks. The example creates a dedicated single-thread scheduler so the timer does not share a worker with other timers in the application. Because `take(5)` completes the source after five ticks, the subscription ends; the application must still dispose the dedicated scheduler when no longer needed.
 
-Trong ứng dụng có vòng đời dài, không tạo một scheduler mới cho mỗi request hoặc mỗi subscription. Hãy tạo scheduler ở cấp thành phần, tái sử dụng trong phạm vi hợp lý và dispose khi thành phần đóng. Tạo quá nhiều pool riêng làm tăng số thread, chi phí lập lịch và độ phức tạp quản lý.
+In long-lived applications, do not create a new scheduler per request or per subscription. Create schedulers at the component level, reuse them within a sensible scope, and dispose them when the component closes. Creating too many private pools increases thread count, scheduling overhead, and management complexity.
 
-### `delayElements`: trì hoãn phát trên scheduler đã chọn
+### `delayElements`: Delaying Emissions on a Chosen Scheduler
 
 ```java
 Flux<String> delayed = Flux.just("A", "B", "C")
     .delayElements(Duration.ofMillis(250), timerScheduler);
 ```
 
-`delayElements` lên lịch việc phát từng phần tử sau khoảng trễ đã cấu hình. Scheduler được truyền vào điều khiển các tác vụ trì hoãn và phát tín hiệu của toán tử. Nếu các bước xử lý tiếp theo cần chạy trên scheduler khác, có thể thêm `publishOn` sau toán tử.
+`delayElements` schedules emitting each element after the configured delay. The passed scheduler controls the operator's delay and signal-emission tasks. If subsequent steps need to run on another scheduler, add `publishOn` after the operator.
 
-### `timeout`: kiểm tra thời hạn bằng scheduler đã chọn
+### `timeout`: Checking Deadlines Using a Chosen Scheduler
 
 ```java
 import reactor.core.publisher.Mono;
@@ -90,9 +90,9 @@ Mono<String> response = callRemoteService()
     .timeout(Duration.ofSeconds(2), timerScheduler);
 ```
 
-`timeout` dùng scheduler được chỉ định để quản lý thời hạn. Nếu nguồn không phát tín hiệu tiếp theo trong khoảng thời gian quy định, pipeline kết thúc bằng `TimeoutException` (hoặc chuyển sang Publisher dự phòng nếu dùng overload có fallback). Scheduler timer không làm cho lời gọi mạng tự trở thành non-blocking; API nguồn vẫn phải có cách thực thi phù hợp.
+`timeout` uses the specified scheduler to manage the deadline. If the source fails to emit the next signal within the configured time, the pipeline terminates with `TimeoutException` (or switches to a fallback Publisher if using a fallback overload). The timer scheduler does not turn a network call into non-blocking on its own; the source API must still execute appropriately.
 
-### `bufferTimeout`: kết hợp giới hạn số phần tử và thời gian
+### `bufferTimeout`: Combining Element Count and Time Limits
 
 ```java
 import java.util.List;
@@ -101,11 +101,11 @@ Flux<List<Event>> batches = eventSource()
     .bufferTimeout(100, Duration.ofSeconds(1), timerScheduler);
 ```
 
-`bufferTimeout` phát một batch khi đạt số phần tử tối đa hoặc khi khoảng thời gian tối đa trôi qua, tùy điều kiện nào đến trước. Scheduler được truyền vào quản lý giới hạn thời gian. Đây là lựa chọn hữu ích khi cần gom batch vừa tránh batch quá nhỏ vừa không chờ vô hạn khi lưu lượng thấp.
+`bufferTimeout` emits a batch when either the maximum element count is reached or the maximum duration elapses, whichever comes first. The passed scheduler manages the time limit. This is useful when batching to avoid both overly small batches and waiting indefinitely during low traffic.
 
-## Tách timer khỏi công việc downstream bằng `publishOn`
+## Separating Timers from Downstream Work with `publishOn`
 
-Một timer nên phát tín hiệu đúng nhịp tương đối mà ứng dụng cần; phần xử lý nặng nên được chuyển sang scheduler phù hợp. Ví dụ:
+A timer should emit signals at the relative cadence the application expects; heavy processing should be shifted onto an appropriate scheduler. Example:
 
 ```java
 import java.time.Duration;
@@ -120,41 +120,41 @@ Flux<Result> results = Flux.interval(Duration.ofMillis(500), timerScheduler)
     .map(tick -> calculateMetrics(tick));
 ```
 
-`interval` phát tick từ `timerScheduler`. `publishOn` chuyển tín hiệu downstream sang `Schedulers.parallel()`, vì vậy `calculateMetrics` được thực hiện trên scheduler CPU. Điều này ngăn phép tính giữ thread timer trong lúc chạy. Tuy nhiên, nếu phép tính kéo dài hơn chu kỳ tick, các tick có thể chờ ở ranh giới bất đồng bộ; hàng đợi và độ trễ có thể tăng. Cần đo backlog và chọn chính sách phù hợp nếu không thể xử lý kịp.
+`interval` emits ticks from `timerScheduler`. `publishOn` moves downstream signals to `Schedulers.parallel()`, so `calculateMetrics` runs on the CPU scheduler. This prevents the calculation from holding the timer thread while running. However, if the calculation takes longer than the tick period, ticks can wait at the asynchronous boundary; queues and latency can grow. Measure backlog and pick an appropriate policy if processing cannot keep up.
 
-`subscribeOn` có vai trò khác. Nó điều khiển nơi subscription tới nguồn được bắt đầu, nhưng không thay thế scheduler timer được truyền trực tiếp vào một toán tử như `interval(period, timerScheduler)`. Khi mục tiêu là chọn đồng hồ cho timer, hãy dùng overload scheduler của chính toán tử. Khi mục tiêu là chuyển xử lý downstream, dùng `publishOn` tại ranh giới cần thiết.
+`subscribeOn` has a different role. It controls where subscription to the source starts, but it does not override a timer scheduler passed directly to an operator such as `interval(period, timerScheduler)`. When the goal is choosing the clock for a timer, use the operator's scheduler overload. When the goal is shifting downstream processing, use `publishOn` at the needed boundary.
 
-| Cơ chế | Điều khiển chính | Ví dụ sử dụng |
+| Mechanism | Primary Control | Example Use |
 |---|---|---|
-| Scheduler truyền vào toán tử thời gian | Nơi timer hoặc tác vụ hẹn giờ được quản lý | `interval(period, timer)`, `delayElements(delay, timer)` |
-| `publishOn(scheduler)` | Scheduler xử lý các tín hiệu downstream kể từ vị trí toán tử | Chuyển phép tính sau tick sang `parallel()` |
-| `subscribeOn(scheduler)` | Scheduler bắt đầu quá trình subscription và thực thi nguồn theo ngữ nghĩa của nguồn | Cô lập nguồn đồng bộ hoặc blocking |
+| Scheduler passed to a time operator | Where the timer or scheduled task is managed | `interval(period, timer)`, `delayElements(delay, timer)` |
+| `publishOn(scheduler)` | Scheduler processing downstream signals from the operator onward | Moving computation after ticks to `parallel()` |
+| `subscribeOn(scheduler)` | Scheduler starting the subscription and executing the source per source semantics | Isolating synchronous or blocking sources |
 
-## Chọn scheduler theo loại công việc
+## Choosing a Scheduler by Workload Type
 
-Hãy bắt đầu bằng việc phân loại công việc được kích hoạt bởi timer:
+Start by classifying the work triggered by the timer:
 
-**Timer chỉ phát tín hiệu nhẹ.** Dùng scheduler phù hợp cho timer, có thể là scheduler mặc định hoặc một scheduler dùng chung. Giữ callback trực tiếp ngắn và không blocking.
+**Timer emits only lightweight signals.** Use an appropriate scheduler for the timer, which may be the default scheduler or a shared scheduler. Keep direct callbacks short and non-blocking.
 
-**Timer kích hoạt phép tính CPU-bound.** Phát tick trên timer scheduler rồi chuyển bước tính toán sang `Schedulers.parallel()`. Giới hạn số công việc đang chờ nếu phép tính có thể chậm hơn nhịp phát.
+**Timer triggers CPU-bound computation.** Emit ticks on the timer scheduler and shift the computation step to `Schedulers.parallel()`. Limit pending work if computations can run slower than the emission cadence.
 
-**Timer kích hoạt I/O blocking.** Chuyển phần gọi blocking sang `Schedulers.boundedElastic()` hoặc một executor giới hạn được quản lý riêng. Đặt timeout và giới hạn concurrency để tránh dồn quá nhiều tác vụ chờ.
+**Timer triggers blocking I/O.** Shift the blocking call to `Schedulers.boundedElastic()` or a privately managed bounded executor. Set timeouts and concurrency limits to avoid piling up too many waiting tasks.
 
-**Timer thuộc một thành phần có vòng đời riêng.** Cân nhắc `Schedulers.newSingle(...)` hoặc scheduler riêng tương ứng để có thể quan sát và dispose độc lập. Chỉ tạo một lần cho thành phần, không tạo lại theo từng tick.
+**Timer belongs to a component with its own lifecycle.** Consider `Schedulers.newSingle(...)` or a corresponding dedicated scheduler so it can be observed and disposed independently. Create it once per component, not on every tick.
 
-**Cần kiểm thử thời gian.** Dùng virtual time hoặc scheduler kiểm thử thay vì chờ đồng hồ thật. Khi truyền scheduler trực tiếp vào toán tử, hãy bảo đảm test kiểm soát chính scheduler đó.
+**Timing needs to be tested.** Use virtual time or a test scheduler rather than waiting on a real clock. When passing a scheduler directly to an operator, ensure tests control that exact scheduler.
 
-## Scheduler mặc định và khi nào nên ghi rõ lựa chọn
+## Default Schedulers and When to Specify Explicitly
 
-Nhiều toán tử thời gian của Reactor dùng `Schedulers.parallel()` làm scheduler mặc định. Hành vi mặc định giúp mã ngắn gọn, nhưng có thể tạo phụ thuộc ngầm vào scheduler toàn cục. Khi ứng dụng cần cô lập timer, kiểm soát thread name, kiểm thử với virtual time hoặc chia sẻ một timer theo vòng đời thành phần, hãy dùng overload nhận scheduler.
+Many Reactor time operators use `Schedulers.parallel()` as their default scheduler. Default behavior keeps code concise, though it can create an implicit dependency on a global scheduler. When an application needs to isolate timers, control thread names, test with virtual time, or tie a timer to a component lifecycle, use the overload accepting a scheduler.
 
-Không nên mặc định rằng mọi toán tử có thời gian đều dùng cùng một scheduler hoặc có cùng chữ ký overload. API thay đổi theo loại toán tử và phiên bản Reactor. Hãy kiểm tra overload của toán tử cụ thể đang dùng; nếu có thể truyền scheduler, ưu tiên truyền rõ ràng khi lựa chọn đó là một phần của thiết kế hệ thống.
+Do not assume every time operator uses the same scheduler or has identical overload signatures. APIs vary by operator type and Reactor version. Check the overloads of the specific operator in use; if a scheduler can be passed, prefer passing it explicitly when that choice is part of the system design.
 
-Việc truyền scheduler riêng cũng không tự đảm bảo timer có độ chính xác tuyệt đối. Scheduler vẫn phụ thuộc thread scheduling, tải máy và hàng đợi tác vụ. Với yêu cầu deadline nghiêm ngặt, cần thiết kế dung sai thời gian, đo độ trễ thực tế và tránh dùng scheduler reactive như một hệ thống hard real-time.
+Passing a custom scheduler also does not guarantee absolute timer precision. Schedulers still depend on thread scheduling, machine load, and task queues. For strict deadline requirements, design timing tolerances, measure actual latency, and avoid treating reactive schedulers as a hard real-time system.
 
-## Quản lý vòng đời scheduler
+## Managing Scheduler Lifecycles
 
-Scheduler tạo riêng là tài nguyên. Nếu không dispose, thread và hàng đợi có thể tồn tại lâu hơn thành phần sử dụng chúng. Nên tạo scheduler tại nơi có vòng đời rõ ràng và đóng nó cùng thành phần đó.
+A privately created scheduler is a resource. If not disposed, threads and queues may outlive the components using them. Create schedulers where there is a clear lifecycle and close them alongside that component.
 
 ```java
 import reactor.core.scheduler.Scheduler;
@@ -174,22 +174,22 @@ final class MetricsService implements AutoCloseable {
 }
 ```
 
-Ở tầng framework, có thể gắn `close()` với lifecycle hook của bean hoặc service. Subscription và scheduler là hai tài nguyên khác nhau: dispose subscription dừng việc tiêu thụ một pipeline; dispose scheduler đóng scheduler riêng và ảnh hưởng mọi tác vụ đang dùng scheduler đó. Chỉ dispose scheduler khi thành phần sở hữu chắc chắn không còn consumer khác cần nó.
+At the framework layer, `close()` can be tied to a bean or service lifecycle hook. Subscriptions and schedulers are two different resources: disposing a subscription stops consumption of one pipeline; disposing a scheduler shuts down the private scheduler and affects every task using it. Dispose a scheduler only when the owning component is certain no other consumers still need it.
 
-Không dispose scheduler toàn cục như `Schedulers.parallel()` chỉ vì một pipeline kết thúc. Các scheduler toàn cục được chia sẻ bởi nhiều pipeline; việc dispose nhầm có thể làm hỏng công việc của thành phần khác. Nếu cần reset factory toàn cục trong test hoặc môi trường đặc biệt, dùng lifecycle API được Reactor cung cấp và chỉ thực hiện tại ranh giới quản lý phù hợp.
+Do not dispose global schedulers like `Schedulers.parallel()` merely because one pipeline ended. Global schedulers are shared across multiple pipelines; accidentally disposing them can break other components' work. If resetting global factories is needed in tests or special environments, use the lifecycle API provided by Reactor and do so only at an appropriate management boundary.
 
-## Backpressure và độ trễ khi timer phát nhanh
+## Backpressure and Latency When Timers Emit Fast
 
-Timer tạo tín hiệu theo nhịp cấu hình, nhưng downstream có thể không xử lý kịp. Ví dụ, `interval` phát mỗi 100 ms trong khi xử lý một phần tử mất 500 ms. Nếu ranh giới downstream xếp hàng các tick, độ trễ của phần tử ngày càng tăng. Một scheduler khác chỉ thay đổi nơi thực thi; nó không tự giải quyết chênh lệch tốc độ.
+A timer generates signals at the configured cadence, but downstream may not keep up. For example, `interval` emits every 100 ms while processing an element takes 500 ms. If a downstream boundary queues ticks, element latency grows continuously. Switching to a different scheduler only changes where execution happens; it does not resolve a speed mismatch.
 
-Hãy quyết định ý nghĩa của tick:
+Decide what each tick means:
 
-- Nếu mỗi tick đại diện cho một lần kiểm tra độc lập và mọi lần đều quan trọng, giới hạn concurrency, đo backlog và xác định hành vi khi quá tải.
-- Nếu tick chỉ báo “đã đến lúc làm mới trạng thái”, có thể bỏ tick cũ và chỉ giữ lần gần nhất.
-- Nếu nguồn có thể được điều tiết, giảm nhịp phát hoặc chỉ yêu cầu thêm khi consumer sẵn sàng.
-- Nếu công việc có thể chạy lâu hơn chu kỳ, cân nhắc cơ chế không chồng lấn như `concatMap` hoặc một vòng lặp có lịch trình tiếp theo sau khi tác vụ trước hoàn tất.
+- If every tick represents an independent check and all of them matter, limit concurrency, measure backlog, and define overload behavior.
+- If a tick only signals "time to refresh state", older ticks can be dropped to keep only the latest one.
+- If the source can be regulated, reduce the emission cadence or request more only when the consumer is ready.
+- If work can run longer than the period, consider a non-overlapping mechanism like `concatMap` or a loop that schedules the next run after the previous task finishes.
 
-Ví dụ tránh chồng lấn tác vụ polling:
+Example avoiding overlapping polling tasks:
 
 ```java
 Flux.interval(Duration.ZERO, Duration.ofSeconds(5), timerScheduler)
@@ -197,11 +197,11 @@ Flux.interval(Duration.ZERO, Duration.ofSeconds(5), timerScheduler)
     .subscribe(this::updateSnapshot, this::reportFailure);
 ```
 
-`concatMap` chỉ đăng ký Publisher kế tiếp sau khi Publisher hiện tại hoàn tất, giúp các lần `fetchSnapshot()` không chạy chồng lấn. Nếu một lần gọi kéo dài hơn năm giây, tick tiếp theo có thể chờ được xử lý; điều này vẫn có thể tạo backlog tùy cách nguồn và toán tử điều phối. Nếu nghiệp vụ chỉ cần snapshot mới nhất, hãy cân nhắc chính sách bỏ tick cũ thay vì xếp hàng mọi lần polling.
+`concatMap` subscribes to the next Publisher only after the current Publisher completes, preventing overlapping `fetchSnapshot()` calls. If one call lasts longer than five seconds, the next tick may wait to be processed; this can still build a backlog depending on how the source and operators coordinate. If business logic only needs the newest snapshot, consider a tick-dropping policy instead of queueing every poll.
 
-## Kiểm thử toán tử thời gian bằng virtual time
+## Testing Time Operators with Virtual Time
 
-Kiểm thử dựa trên thời gian thực thường chậm và dễ dao động do tải máy. Reactor Test cung cấp `StepVerifier.withVirtualTime` để tiến đồng hồ ảo mà không phải chờ khoảng thời gian thật.
+Tests relying on real time are typically slow and flaky under machine load. Reactor Test provides `StepVerifier.withVirtualTime` to advance a virtual clock without waiting for real durations.
 
 ```java
 import java.time.Duration;
@@ -217,13 +217,13 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ```
 
-Publisher được tạo bên trong supplier truyền cho `withVirtualTime`. Điều này cho phép verifier cài virtual scheduler trước khi toán tử tạo timer. `thenAwait` tiến thời gian ảo ba giây; các tick được phát mà test không phải chờ ba giây thực.
+The Publisher is constructed inside the supplier passed to `withVirtualTime`. This allows the verifier to install the virtual scheduler before operators create timers. `thenAwait` advances virtual time by three seconds; ticks are emitted without the test waiting three real seconds.
 
-Nếu tạo Publisher trước khi gọi `withVirtualTime`, timer có thể đã giữ scheduler thực và không chịu ảnh hưởng của virtual time. Đây là nguyên nhân phổ biến khiến test vẫn phải chờ hoặc timeout dù đã dùng API virtual time.
+If the Publisher is created before calling `withVirtualTime`, the timer may have already captured a real scheduler and remain unaffected by virtual time. This is a common reason tests still wait or time out even when using the virtual-time API.
 
-### Kiểm thử khi truyền scheduler tường minh
+### Testing with an Explicitly Passed Scheduler
 
-Nếu ứng dụng inject một scheduler riêng vào toán tử, test cần inject scheduler ảo tương ứng. Có thể tạo `VirtualTimeScheduler` rồi điều khiển nó:
+If the application injects a dedicated scheduler into an operator, the test must inject a matching virtual scheduler. You can create a `VirtualTimeScheduler` and drive it:
 
 ```java
 import java.time.Duration;
@@ -244,11 +244,11 @@ StepVerifier.create(ticks)
 virtualTimer.dispose();
 ```
 
-Ở đây, test kiểm soát chính scheduler được truyền vào `interval`. Cách inject scheduler giúp mã sản xuất không phụ thuộc scheduler toàn cục và test có thể điều khiển thời gian một cách tường minh. Với pipeline phức tạp có nhiều scheduler, hãy xác định scheduler nào điều khiển timer và scheduler nào xử lý downstream; virtualize đúng scheduler cần kiểm thử.
+Here, the test controls the exact scheduler passed into `interval`. Injecting schedulers decouples production code from global schedulers and lets tests control time explicitly. For complex pipelines with multiple schedulers, identify which scheduler drives timers and which handles downstream processing; virtualize the exact scheduler being tested.
 
-## Quan sát scheduler khi chạy ứng dụng
+## Observing Schedulers at Runtime
 
-Khi điều tra timer chạy sai nhịp hoặc xử lý trên thread không mong muốn, hãy ghi tên thread tại ranh giới quan trọng:
+When investigating off-cadence timers or execution on unexpected threads, log thread names at key boundaries:
 
 ```java
 Flux.interval(Duration.ofSeconds(1), timerScheduler)
@@ -259,34 +259,34 @@ Flux.interval(Duration.ofSeconds(1), timerScheduler)
     .subscribe(this::writeResult);
 ```
 
-`logThread` có thể ghi `Thread.currentThread().getName()` cùng mã tick. Log trước và sau `publishOn` giúp xác nhận tín hiệu đã chuyển scheduler. Trong môi trường production, nên dùng metric và tracing có sampling thay vì log mọi tick nếu tần suất cao.
+`logThread` can record `Thread.currentThread().getName()` alongside the tick identifier. Logging before and after `publishOn` confirms that signals switched schedulers. In production, prefer sampled metrics and tracing rather than logging every tick at high frequency.
 
-Các chỉ số nên theo dõi gồm độ trễ từ lúc timer dự kiến phát đến lúc xử lý xong, số tác vụ đang chờ, thời gian thực thi callback, số lần timeout và tình trạng queue của executor liên quan. Nếu thread timer thường xuyên bận vì callback dài, hãy rút ngắn callback hoặc chuyển công việc sang scheduler khác.
+Metrics worth tracking include delay from expected timer emission to processing completion, pending task counts, callback execution duration, timeout counts, and queue status of relevant executors. If timer threads are frequently busy due to long callbacks, shorten callbacks or move work onto another scheduler.
 
-## Những lỗi thường gặp khi chọn scheduler
+## Common Mistakes When Choosing Schedulers
 
-**Dùng `parallel()` cho tác vụ blocking.** Blocking có thể chiếm worker CPU và làm các tác vụ khác trên pool chậm theo. Chuyển phần blocking sang `boundedElastic()` hoặc executor có giới hạn.
+**Using `parallel()` for blocking tasks.** Blocking can occupy CPU workers and slow down other tasks on the pool. Move blocking work to `boundedElastic()` or a bounded executor.
 
-**Cho rằng `subscribeOn` thay scheduler của timer.** Toán tử thời gian có thể dùng scheduler riêng của nó. Hãy truyền scheduler trực tiếp vào overload của toán tử khi cần kiểm soát timer.
+**Assuming `subscribeOn` replaces a timer's scheduler.** Time operators can use their own schedulers. Pass the scheduler directly to the operator overload when timer control is needed.
 
-**Dùng `publishOn` rồi cho rằng backlog biến mất.** `publishOn` chuyển nơi xử lý và dùng hàng đợi; nếu downstream vẫn chậm hơn upstream, phần tử có thể tiếp tục tích tụ.
+**Using `publishOn` and assuming backlog disappears.** `publishOn` shifts execution and uses a queue; if downstream remains slower than upstream, elements can still accumulate.
 
-**Tạo scheduler mới trong mỗi lần subscribe.** Việc này có thể tạo nhiều thread và khiến vòng đời khó quản lý. Tái sử dụng scheduler theo thành phần và dispose khi thành phần đóng.
+**Creating a new scheduler on every subscribe.** This can spawn many threads and make lifecycle management difficult. Reuse schedulers per component and dispose when the component closes.
 
-**Dispose scheduler dùng chung quá sớm.** Một scheduler toàn cục có thể đang phục vụ nhiều pipeline. Chỉ dispose scheduler riêng do thành phần sở hữu.
+**Disposing shared schedulers too early.** A global scheduler may be serving multiple pipelines. Dispose only private schedulers owned by the component.
 
-**Kiểm thử bằng `Thread.sleep`.** Cách này làm test chậm và không ổn định. Dùng virtual time hoặc scheduler kiểm thử để điều khiển mốc thời gian.
+**Testing with `Thread.sleep`.** This makes tests slow and flaky. Use virtual time or a test scheduler to control time points.
 
-**Giả định timer chính xác tuyệt đối.** Scheduler cung cấp cơ chế lập lịch, không phải bảo đảm hard real-time. Hãy đo độ trễ và thiết kế dung sai phù hợp.
+**Assuming timers are strictly exact.** Schedulers provide scheduling, not hard real-time guarantees. Measure latency and design appropriate tolerances.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Scheduler được truyền vào `Flux.interval(period, scheduler)` điều khiển phần nào của pipeline?
-2. Vì sao `publishOn(Schedulers.parallel())` có thể giúp timer không bị giữ bởi phép tính CPU dài?
-3. `subscribeOn` khác gì với scheduler truyền trực tiếp vào một toán tử thời gian?
-4. Khi nào nên dùng `boundedElastic()` thay cho `parallel()`?
-5. Vì sao không nên tạo `Schedulers.newSingle(...)` trong mỗi request hoặc dispose `Schedulers.parallel()` khi một pipeline kết thúc?
-6. Nếu nguồn phát tick mỗi 100 ms nhưng downstream xử lý 500 ms, điều gì có thể xảy ra với hàng đợi và độ trễ?
-7. Vì sao Publisher cần được tạo bên trong supplier của `StepVerifier.withVirtualTime`?
+1. Which part of a pipeline does the scheduler passed to `Flux.interval(period, scheduler)` control?
+2. Why can `publishOn(Schedulers.parallel())` keep a timer from being held up by long CPU calculations?
+3. How does `subscribeOn` differ from passing a scheduler directly to a time operator?
+4. When should `boundedElastic()` be used instead of `parallel()`?
+5. Why should you avoid creating `Schedulers.newSingle(...)` per request or disposing `Schedulers.parallel()` when one pipeline ends?
+6. If a source emits ticks every 100 ms while downstream takes 500 ms to process, what can happen to queues and latency?
+7. Why must the Publisher be created inside the supplier of `StepVerifier.withVirtualTime`?
 
-Khi phân biệt được scheduler của timer với scheduler xử lý downstream, bạn có thể chọn `parallel`, `boundedElastic` hoặc scheduler riêng theo loại công việc, quản lý tài nguyên đúng vòng đời và kiểm thử các toán tử thời gian bằng virtual time trong pipeline Reactor.
+By distinguishing timer schedulers from downstream-processing schedulers, you can pick `parallel`, `boundedElastic`, or dedicated schedulers by workload type, manage resources according to their lifecycles, and test time operators with virtual time in Reactor pipelines.

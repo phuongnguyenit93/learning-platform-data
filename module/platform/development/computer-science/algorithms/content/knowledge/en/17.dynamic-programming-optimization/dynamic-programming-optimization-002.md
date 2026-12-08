@@ -1,23 +1,23 @@
-# Tổng tiền tố để gom các phép chuyển theo đoạn trong quy hoạch động
+# Prefix Sums for Grouping Range Transitions in Dynamic Programming
 
-Trong nhiều bài **quy hoạch động (dynamic programming, DP)**, trạng thái hiện tại không chỉ nhận đóng góp từ một vài trạng thái trước, mà từ **mọi trạng thái trong một khoảng chỉ số liên tiếp**. Nếu cứ duyệt lại toàn bộ khoảng cho mỗi trạng thái, thuật toán dễ có độ phức tạp **O(n²)** hoặc **O(nK)**. Khi phép gộp là **cộng**, ta có thể dùng **tổng tiền tố của chính mảng DP** để lấy tổng một khoảng trong **O(1)**, qua đó giảm số phép chuyển từ hàng triệu lần lặp xuống một số hằng số mỗi trạng thái.
+In many **dynamic programming (DP)** problems, the current state does not receive contributions from just a few prior states, but from **every state in a contiguous index range**. Iterating through the entire range for each state easily yields **O(n²)** or **O(nK)** time complexity. When the combination operation is **addition**, we can use **prefix sums of the DP array itself** to fetch a range sum in **O(1)**, reducing transitions from millions of loop iterations to a constant number per state.
 
-Đây là một mẫu thuộc nhóm **tối ưu quy hoạch động**, không đơn thuần là bài học về tổng tiền tố trên mảng dữ liệu tĩnh. Các giá trị DP được **tính dần**, và tổng tiền tố cũng phải được **duy trì theo đúng thứ tự phụ thuộc**.
+This is a pattern belonging to **dynamic programming optimization**, not merely a lesson on prefix sums over a static input array. DP values are **computed incrementally**, and the prefix sums must also be **maintained in the correct dependency order**.
 
-Bài học sẽ triển khai bốn tình huống liên hệ chặt chẽ:
+This lesson develops four closely related scenarios:
 
-1. **Đếm số cách đến vị trí i bằng bước nhảy có độ dài trong [L,R]**: mỗi trạng thái nhận tổng từ một khoảng trạng thái trước.
-2. **Giới hạn nhảy phụ thuộc vị trí xuất phát**: mỗi trạng thái gửi đóng góp tới một **đoạn đích**, dùng **mảng hiệu (difference array)** như cách tối ưu đối ngẫu.
-3. **Đếm cách chọn các đồng tiền có số lượng giới hạn**: dùng **tổng cửa sổ trượt theo lớp đồng dư** để gộp nhiều chuyển.
-4. **Mở rộng**: nhiều khoảng, tổng có trọng số tuyến tính, các phép gộp khác cộng và cách chọn giữa prefix sum, sliding window, Fenwick tree.
+1. **Counting ways to reach position i with step lengths in [L,R]**: each state takes the sum from a range of previous states.
+2. **Jump limits depending on the starting position**: each state sends contributions to a **target range**, using a **difference array** as the dual optimization.
+3. **Counting ways to select coins with bounded quantities**: using a **sliding window sum per residue class** to group multiple transitions.
+4. **Extensions**: multiple intervals, linearly weighted sums, aggregation operations other than addition, and choosing among prefix sum, sliding window, and Fenwick tree.
 
-## 1. Khi nào nhìn một công thức DP và nghĩ đến tổng tiền tố?
+## 1. When to look at a DP recurrence and think of prefix sums?
 
-Xét công thức tổng quát:
+Consider the general recurrence:
 
-**dp[i] = ∑ dp[j]**, với mọi **j nằm trong đoạn [left(i), right(i)]**, trong đó các j đều **nhỏ hơn i**.
+**dp[i] = ∑ dp[j]**, for all **j in the segment [left(i), right(i)]**, where every j is **less than i**.
 
-Nếu left(i), right(i) thay đổi theo i, cách trực tiếp là:
+If left(i), right(i) vary with i, the direct approach is:
 
 ~~~text
 for i = 1 .. n:
@@ -26,69 +26,69 @@ for i = 1 .. n:
         dp[i] += dp[j]
 ~~~
 
-Khi một khoảng có O(n) phần tử, tổng cộng có thể phải cộng **O(n²)** lần.
+When an interval has O(n) elements, the total can require **O(n²)** additions.
 
-Đặc điểm giúp tối ưu:
+Characteristics that enable optimization:
 
-- Các trạng thái cần gộp có chỉ số tạo thành **một khoảng liên tiếp** hoặc **một số ít khoảng liên tiếp**.
-- Mỗi trạng thái trong khoảng đóng góp với cùng một hệ số hoặc một hệ số có thể tách được.
-- Phép gộp là cộng, nên tổng của một đoạn có thể lấy từ **hiệu hai tổng tiền tố**.
-- Trạng thái nguồn đã được tính xong trước khi trạng thái đích cần dùng nó.
+- The states to be combined have indices forming **one contiguous interval** or **a small number of contiguous intervals**.
+- Each state in the interval contributes with the same coefficient or a separable coefficient.
+- The aggregation operation is addition, so the sum of a segment can be obtained from the **difference of two prefix sums**.
+- Source states have already been computed before the target state needs them.
 
-Nếu các chỉ số hợp lệ **rải rác không tạo thành khoảng**, hoặc có điều kiện phức tạp riêng cho từng j, ta **không được** tự thay bằng tổng của toàn bộ [left,right] vì sẽ cộng cả những chuyển không hợp lệ.
+If valid indices are **scattered without forming intervals**, or have complex per-j conditions, we **must not** blindly replace them with the sum of all [left,right] because that would include invalid transitions.
 
-### Phân biệt hai loại tổng tiền tố
+### Distinguishing two kinds of prefix sums
 
-**Tổng tiền tố dữ liệu:** P[i] = tổng a[0..i) của đầu vào cố định. Đây là một cấu trúc cho truy vấn tổng dữ liệu.
+**Input prefix sums:** P[i] = sum of a[0..i) of a fixed input. This is a structure for data range-sum queries.
 
-**Tổng tiền tố DP:** P[i] = tổng dp[0..i). Các dp[i] chưa có ngay từ đầu; chúng được tính **từng bước theo thứ tự**, rồi cập nhật P. Đây là cấu trúc dùng để **tính các trạng thái DP tiếp theo nhanh hơn**.
+**DP prefix sums:** P[i] = sum of dp[0..i). The values dp[i] are not available from the start; they are computed **step-by-step in order**, then P is updated. This is a structure used to **compute subsequent DP states faster**.
 
-Ở bài này, khi viết P[i] nếu không nói khác, ta dùng **tổng tiền tố của DP**, không phải tổng tiền tố của mảng đầu vào.
+In this lesson, unless otherwise noted, P[i] denotes **DP prefix sums**, not prefix sums of the input array.
 
-## 2. Quy ước chỉ số: đoạn nửa mở để tránh lệch biên
+## 2. Indexing convention: half-open intervals to avoid off-by-one errors
 
-Giả sử mảng DP được đánh số từ **0**. Đặt:
+Suppose the DP array is **0-indexed**. Define:
 
 **P[0] = 0**,
 
-**P[t] = dp[0] + dp[1] + ... + dp[t−1]** với t ≥ 1.
+**P[t] = dp[0] + dp[1] + ... + dp[t−1]** for t ≥ 1.
 
-Nói cách khác, **P[t] = ∑_{0≤j<t} dp[j]**.
+In other words, **P[t] = ∑_{0≤j<t} dp[j]**.
 
-Với đoạn chỉ số nửa mở **[l,r)**, 0≤l≤r:
+For a half-open index interval **[l,r)** with 0≤l≤r:
 
 **sum(dp[l..r)) = P[r] − P[l]**.
 
-Nếu đề/recurrence dùng đoạn **đóng [l,r]**, thì:
+If the problem/recurrence uses a **closed interval [l,r]**, then:
 
 **sum(dp[l..r]) = P[r+1] − P[l]**.
 
-Ví dụ khi các giá trị DP đã tính là:
+For example, when the computed DP values are:
 
 ~~~text
 index i:  0  1  2  3  4
 dp[i]:    1  0  1  1  1
 P[t]:     0  1  1  2  3  4
-          0  1  2  3  4  5  <- chi so t cua P
+          0  1  2  3  4  5  <- index t of P
 ~~~
 
-Tổng dp[2]+dp[3]+dp[4] = **3**; theo công thức là **P[5]−P[2] = 4−1 = 3**.
+The sum dp[2]+dp[3]+dp[4] = **3**; by the formula it is **P[5]−P[2] = 4−1 = 3**.
 
-**P có nhiều hơn dp một ô.** Nếu dp có n+1 trạng thái từ 0 đến n, P cần ít nhất n+2 ô để chứa P[n+1].
+**P has one more slot than dp.** If dp has n+1 states from 0 to n, P needs at least n+2 slots to hold P[n+1].
 
-### Trật tự cập nhật đúng trong DP
+### Correct update order in DP
 
-Khi tính dp[i] từ các trạng thái j<i, ta đã có P[0]..P[i]. Sau khi tính xong dp[i], mới ghi:
+When computing dp[i] from states j<i, we already have P[0]..P[i]. Only after computing dp[i] do we write:
 
 **P[i+1] = P[i] + dp[i]**.
 
-Đừng cập nhật P[i+1] trước khi dp[i] được xác định. Nếu công thức cho dp[i] vô tình đọc P[i+1], có thể đang đưa **chính dp[i]** vào phép tính, tạo một phụ thuộc vòng.
+Do not update P[i+1] before dp[i] is determined. If the formula for dp[i] accidentally reads P[i+1], it may include **dp[i] itself** in the calculation, creating a circular dependency.
 
-## 3. Bài toán chính: đếm cách đi tới n bằng bước dài từ L đến R
+## 3. Main problem: counting ways to reach n using steps of length L to R
 
-Có các vị trí 0,1,...,n. Bắt đầu ở 0. Mỗi bước phải tiến về phía trước một độ dài nguyên **d∈[L,R]**, với **1≤L≤R**. Hỏi có bao nhiêu **dãy bước có thứ tự** đưa ta đến đúng vị trí n?
+There are positions 0,1,...,n. Starting at 0, each step must move forward by an integer length **d∈[L,R]**, with **1≤L≤R**. How many **ordered sequences of steps** take us to exact position n?
 
-Ví dụ với L=2, R=3 và n=8, có bốn dãy bước:
+For example, with L=2, R=3, and n=8, there are four step sequences:
 
 ~~~text
 2 + 2 + 2 + 2
@@ -97,47 +97,47 @@ Ví dụ với L=2, R=3 và n=8, có bốn dãy bước:
 3 + 3 + 2
 ~~~
 
-Thứ tự bước **có ý nghĩa**, nên 2+3+3, 3+2+3 và 3+3+2 là ba cách khác nhau.
+Step order **matters**, so 2+3+3, 3+2+3, and 3+3+2 are three different ways.
 
-### 3.1. Định nghĩa trạng thái
+### 3.1. State definition
 
-**dp[i] = số dãy bước có tổng đúng bằng i**.
+**dp[i] = number of step sequences with total sum exactly i**.
 
-Cơ sở:
+Base case:
 
-**dp[0]=1** vì có đúng **một dãy bước rỗng** đến vị trí 0.
+**dp[0]=1** because there is exactly **one empty step sequence** reaching position 0.
 
-Không được đặt dp[0]=0, bởi mọi dãy bước bắt đầu từ trạng thái này. Với i<0, coi dp[i]=0 khi viết công thức tổng quát; trong code tốt hơn là **cắt khoảng** thay vì truy cập mảng chỉ số âm.
+Do not set dp[0]=0, since every step sequence starts from this state. For i<0, treat dp[i]=0 when writing the general formula; in code it is better to **clamp the interval** rather than access negative array indices.
 
-### 3.2. Công thức chuyển trực tiếp
+### 3.2. Direct transition formula
 
-Một dãy kết thúc tại i có **bước cuối dài d**, trong đó L≤d≤R. Trước bước cuối, ta phải đứng ở **i−d**. Vì vậy:
+A sequence ending at i has a **last step of length d**, where L≤d≤R. Before the last step, we must stand at **i−d**. Therefore:
 
-**dp[i] = ∑_{d=L..R} dp[i−d]**, chỉ cộng các i−d≥0.
+**dp[i] = ∑_{d=L..R} dp[i−d]**, summing only i−d≥0.
 
-Đổi biến **j=i−d**. Khi d chạy từ L đến R, j chạy qua đoạn đóng:
+Substitute **j=i−d**. As d runs from L to R, j runs through the closed interval:
 
 **j∈[i−R, i−L]**.
 
-Sau khi chặn trong phạm vi hợp lệ:
+After clamping to the valid range:
 
 **left = max(0, i−R)**,
 
 **right = i−L**.
 
-Nếu **right<left** thì không có bước cuối hợp lệ, đặt dp[i]=0. Ngược lại:
+If **right<left**, there is no valid last step, so set dp[i]=0. Otherwise:
 
 **dp[i] = ∑_{j=left..right} dp[j]**.
 
-Đây chính là **tổng của một đoạn liên tiếp các trạng thái trước**.
+This is precisely the **sum of a contiguous segment of previous states**.
 
-### 3.3. Từ vòng lặp O(R−L+1) sang hiệu prefix O(1)
+### 3.3. From an O(R−L+1) loop to an O(1) prefix difference
 
-Từ định nghĩa P:
+From the definition of P:
 
-**dp[i] = P[right+1] − P[left]** nếu right≥left.
+**dp[i] = P[right+1] − P[left]** if right≥left.
 
-Sau khi tính xong:
+After computing:
 
 **P[i+1] = P[i] + dp[i]**.
 
@@ -160,14 +160,14 @@ for i = 1 .. n:
     P[i+1] = P[i] + dp[i]
 ~~~
 
-Vì L≥1 nên **right=i−L≤i−1**, tức **right+1≤i**. Nhờ thế, tại lúc tính dp[i], cả hai tổng tiền tố được đọc đều đã tồn tại. Đây là điểm quyết định bảo đảm thuật toán có **thứ tự phụ thuộc hợp lệ**.
+Since L≥1, **right=i−L≤i−1**, meaning **right+1≤i**. Thanks to that, when computing dp[i], both prefix sums being read already exist. This is the decisive point ensuring the algorithm has a **valid dependency order**.
 
-### 3.4. Truy vết ví dụ L=2, R=3, n=8
+### 3.4. Tracing the example L=2, R=3, n=8
 
-| i | Khoảng nguồn [left,right] | Công thức | dp[i] |
+| i | Source range [left,right] | Formula | dp[i] |
 | ---: | --- | --- | ---: |
-| 0 | Cơ sở | Dãy rỗng | 1 |
-| 1 | Rỗng | Không có bước ngắn như vậy | 0 |
+| 0 | Base | Empty sequence | 1 |
+| 1 | Empty | No step that short | 0 |
 | 2 | [0,0] | dp[0] | 1 |
 | 3 | [0,1] | dp[0]+dp[1] | 1 |
 | 4 | [1,2] | dp[1]+dp[2] | 1 |
@@ -176,99 +176,99 @@ Vì L≥1 nên **right=i−L≤i−1**, tức **right+1≤i**. Nhờ thế, tạ
 | 7 | [4,5] | dp[4]+dp[5] | 3 |
 | 8 | [5,6] | dp[5]+dp[6] | 4 |
 
-Mảng kết quả:
+Result array:
 
 ~~~text
 dp = [1, 0, 1, 1, 1, 2, 2, 3, 4]
 ~~~
 
-Tổng các trạng thái trước có thể tiếp tục được tính từ P mà không quét lại đoạn [left,right]. Kết quả dp[8]=4 khớp với bốn dãy bước đã liệt kê.
+Sums of previous states continue to be fetched from P without re-scanning [left,right]. The result dp[8]=4 matches the four listed step sequences.
 
-### 3.5. Độ phức tạp
+### 3.5. Complexity
 
-Nếu tính trực tiếp bằng vòng lặp theo d, mỗi trạng thái phải xét tối đa K=R−L+1 độ dài bước, nên tổng thời gian **O(nK)**, trường hợp K=Θ(n) là O(n²).
+If computed directly by looping over d, each state must check up to K=R−L+1 step lengths, so total time is **O(nK)**, which for K=Θ(n) is O(n²).
 
-Dùng P:
+Using P:
 
-- Mỗi trạng thái chỉ đọc **hai phần tử P**, trừ và cập nhật một ô.
-- Thời gian **O(n)**.
-- Bộ nhớ **O(n)** cho dp và P (có thể giảm nếu chỉ cần các giá trị đủ gần để cập nhật cửa sổ).
+- Each state reads only **two elements of P**, subtracts, and updates one slot.
+- Time **O(n)**.
+- Memory **O(n)** for dp and P (can be reduced if only nearby values are needed to update a window).
 
-Đây là ví dụ điển hình của tối ưu **công thức chuyển**: không thay đổi trạng thái hay đáp án mà thay thế phép cộng lặp lại bằng một tổng tiền tố.
+This is a classic example of **transition optimization**: without changing the states or the answer, repeated addition is replaced by a prefix sum.
 
-## 4. Chứng minh tính đúng của công thức và tối ưu
+## 4. Proving correctness of the recurrence and optimization
 
-Có hai lớp lập luận.
+There are two layers of reasoning.
 
-### 4.1. Chứng minh recurrence đúng
+### 4.1. Proving the recurrence is correct
 
-Mỗi dãy bước hợp lệ tới i có **một bước cuối duy nhất** độ dài d∈[L,R]. Bỏ bước cuối ấy, ta được một dãy bước tới i−d. Ngược lại, nối d vào cuối một dãy hợp lệ tới i−d tạo đúng một dãy tới i.
+Every valid step sequence to i has a **unique last step** of length d∈[L,R]. Removing that last step leaves a step sequence to i−d. Conversely, appending d to the end of a valid sequence to i−d produces a unique sequence to i.
 
-Các nhóm lời giải phân biệt theo **giá trị bước cuối** không trùng nhau và bao phủ toàn bộ lời giải tới i. Do đó:
+Groups of solutions partitioned by the **last step value** are disjoint and cover all solutions to i. Therefore:
 
-**dp[i] = tổng dp[i−d] trên mọi bước cuối hợp lệ**.
+**dp[i] = sum of dp[i−d] over all valid last steps**.
 
-Trường hợp cơ sở dp[0]=1 biểu diễn dãy rỗng. Quy nạp theo i chứng minh mọi dp[i] đúng.
+The base case dp[0]=1 represents the empty sequence. Induction on i proves every dp[i] is correct.
 
-### 4.2. Chứng minh prefix không làm đổi giá trị
+### 4.2. Proving prefix sums do not change the value
 
-Giả sử P[t] đã đúng bằng tổng dp[0..t) tại mọi t≤i. Phép đổi biến j=i−d biến đúng tập nguồn hợp lệ thành **đoạn liên tiếp [left,right]**. Vì thế:
+Suppose P[t] already equals the sum dp[0..t) for all t≤i. The substitution j=i−d maps the exact set of valid sources onto the **contiguous interval [left,right]**. Hence:
 
 **∑_{j=left..right} dp[j] = P[right+1]−P[left]**.
 
-Sau khi tính dp[i] bằng giá trị bằng nhau ấy, cập nhật P[i+1]=P[i]+dp[i] làm định nghĩa prefix đúng cho t=i+1. Quy nạp duy trì cả dp và P.
+After computing dp[i] using this equal value, updating P[i+1]=P[i]+dp[i] makes the prefix definition hold for t=i+1. Induction maintains both dp and P.
 
-**Điều kiện ẩn cần kiểm tra:** công thức chỉ đúng khi **mọi j trong [left,right] là tiền nhiệm hợp lệ có cùng hệ số 1**. Nếu còn ràng buộc “đường đi không được qua ô cấm” hoặc “không được lặp loại bước vừa chọn”, cần thể hiện ràng buộc ấy trong trạng thái/chuyển, hoặc dùng tập tiền nhiệm phù hợp. Không được cộng cả khoảng một cách vô điều kiện.
+**Hidden condition to verify:** the formula is valid only when **every j in [left,right] is a valid predecessor with the same coefficient 1**. If there is an additional constraint like "paths may not pass through forbidden cells" or "cannot repeat the step type just chosen," that constraint must be reflected in the state/transition, or an appropriate predecessor set must be used. One must not unconditionally sum the whole interval.
 
-## 5. Khoảng nguồn phụ thuộc vào đích i
+## 5. Source range depending on target i
 
-Trong bài thực tế, mỗi vị trí i có thể có một **khoảng bước cuối riêng [Lᵢ,Rᵢ]**, hoặc đề đưa trực tiếp khoảng tiền nhiệm **[aᵢ,bᵢ]**.
+In real problems, each position i may have its own **last-step range [Lᵢ,Rᵢ]**, or the problem directly gives the predecessor interval **[aᵢ,bᵢ]**.
 
-Nếu công thức vẫn là:
+If the formula is still:
 
-**dp[i] = ∑_{j=aᵢ..bᵢ} dp[j]**, với **0≤aᵢ≤bᵢ<i**,
+**dp[i] = ∑_{j=aᵢ..bᵢ} dp[j]**, with **0≤aᵢ≤bᵢ<i**,
 
-thì chỉ việc viết:
+then we simply write:
 
 **dp[i] = P[bᵢ+1]−P[aᵢ]**.
 
-Mỗi trạng thái vẫn **O(1)** sau khi biết hai biên, kể cả khi aᵢ và bᵢ thay đổi bất kỳ theo i.
+Each state remains **O(1)** once the two endpoints are known, even when aᵢ and bᵢ vary arbitrarily with i.
 
-Ví dụ cho dp[5], nếu các trạng thái hợp lệ chỉ là [1,4], ta tính **P[5]−P[1]**. Nếu với dp[6] khoảng đổi thành [0,2], ta tính **P[3]−P[0]**. Không cần sắp xếp lại các chỉ số nguồn hoặc xây một mảng prefix mới cho mỗi i.
+For example, for dp[5], if the valid states are only [1,4], we compute **P[5]−P[1]**. If for dp[6] the range changes to [0,2], we compute **P[3]−P[0]**. There is no need to reorder source indices or build a new prefix array for each i.
 
-### Nhiều khoảng nguồn
+### Multiple source intervals
 
-Nếu các tiền nhiệm hợp lệ là **hợp của hai đoạn rời nhau**:
+If valid predecessors are the **union of two disjoint intervals**:
 
-**[a,b] ∪ [c,d]**, với b<c,
+**[a,b] ∪ [c,d]**, with b<c,
 
-thì:
+then:
 
 **dp[i] = (P[b+1]−P[a]) + (P[d+1]−P[c])**.
 
-Thời gian O(số đoạn) thay vì O(tổng số phần tử trong các đoạn).
+Time is O(number of intervals) instead of O(total elements across intervals).
 
-Nếu các đoạn **chồng lấn** nhưng mỗi trạng thái nguồn chỉ được tính **một lần**, trước tiên phải **hợp nhất** hoặc điều chỉnh phần giao. Nếu không, trạng thái ở phần giao sẽ bị đếm hai lần.
+If intervals **overlap** while each source state must be counted **once**, we must first **merge** them or adjust the intersection. Otherwise, states in the intersection will be counted twice.
 
-### Ví dụ ràng buộc không liên tục
+### Example of a non-contiguous constraint
 
-Nếu chỉ được nhảy những độ dài **chẵn** trong [L,R], các tiền nhiệm tạo thành những chỉ số cách nhau 2, **không phải mọi chỉ số của một đoạn**. Tùy bài, có thể:
+If we are only allowed to jump **even** lengths in [L,R], predecessors form indices spaced by 2, **not every index of a segment**. Depending on the problem, we can:
 
-- Duy trì **prefix riêng cho từng lớp đồng dư modulo 2**.
-- Đổi biến chỉ số để các nguồn hợp lệ trở thành liên tiếp.
-- Dùng cấu trúc khác phù hợp tập chỉ số.
+- Maintain **separate prefixes for each residue class modulo 2**.
+- Re-index variables so valid sources become contiguous.
+- Use another structure suited to the index set.
 
-Cần chứng minh phép đổi nhóm bao phủ **đúng tập chuyển hợp lệ**, không thêm phần tử sai.
+One must prove that the re-grouping covers **the exact set of valid transitions**, without adding wrong elements.
 
-## 6. Modulo: phép trừ prefix phải chuẩn hóa
+## 6. Modulo: prefix subtraction must be normalized
 
-Số cách đếm có thể rất lớn. Nhiều đề yêu cầu kết quả **mod M**, với M>0. Khi ấy duy trì mọi dp[i], P[i] **mod M**:
+Counts can be very large. Many problems ask for the result **mod M**, with M>0. Then maintain all dp[i], P[i] **mod M**:
 
 **dp[i] ≡ P[right+1]−P[left] (mod M)**,
 
 **P[i+1] ≡ P[i]+dp[i] (mod M)**.
 
-Các ngôn ngữ có quy tắc phép dư khác nhau. Trong Java, biểu thức **(a−b)%M** có thể âm nếu a−b âm. Vì vậy thường dùng:
+Languages have different remainder rules. In Java, the expression **(a−b)%M** can be negative if a−b is negative. Thus one commonly uses:
 
 ~~~java
 static long normalize(long x, long mod) {
@@ -277,81 +277,81 @@ static long normalize(long x, long mod) {
 }
 ~~~
 
-Nếu **a,b đều nằm trong [0,M)**, có thể tính **(a−b+M)%M** miễn việc cộng M không tràn kiểu số. Hàm normalize trong chương trình dùng kiểu long và modulo hằng nhỏ hơn nhiều Long.MAX_VALUE.
+If **a and b are both in [0,M)**, one can compute **(a−b+M)%M** provided adding M does not overflow the numeric type. The `normalize` function in the program uses `long` and a modulus constant much smaller than `Long.MAX_VALUE`.
 
-### Giá trị modulo bằng 0 có nghĩa gì?
+### What does a modulo value of 0 mean?
 
-**ways[i] mod M = 0 không đồng nghĩa không thể đến i**. Số cách thật có thể bằng M, 2M hoặc bội số khác của M. Nếu đề còn hỏi **tồn tại hay không**, không suy ra tính tồn tại từ kết quả đếm modulo; hãy lưu **reachable[]** riêng hoặc dùng logic truy cập trạng thái không phụ thuộc vào số cách modulo.
+**ways[i] mod M = 0 does not mean i is unreachable.** The true number of ways could be M, 2M, or another multiple of M. If the problem also asks **whether a state is reachable**, do not infer reachability from the modulo count; store a separate **reachable[]** array or use state-reachability logic independent of the modulo count.
 
-### Khi nào cần BigInteger?
+### When is BigInteger needed?
 
-Nếu đề yêu cầu **đếm chính xác** và số cách quá lớn cho long, có thể dùng **BigInteger**. Công thức prefix và phép trừ vẫn hợp lệ, nhưng mỗi phép cộng/trừ BigInteger có chi phí phụ thuộc **số bit của số cách**. Vì vậy phát biểu O(n) thời gian ở trên là cận trong **mô hình phép toán số học đơn vị** hoặc khi dùng modulo với các phép tính hằng thời gian.
+If the problem requires **exact counts** and the number of ways is too large for `long`, `BigInteger` can be used. The prefix formula and subtraction remain valid, though each `BigInteger` addition/subtraction costs time depending on the **bit length of the count**. Thus the O(n) time statement above is a bound under the **unit-cost arithmetic model** or when using modulo with constant-time operations.
 
-## 7. Sliding window: cùng phép gộp, bộ nhớ có thể ít hơn
+## 7. Sliding window: same aggregation, potentially less memory
 
-Với khoảng bước cố định [L,R]:
+For a fixed step interval [L,R]:
 
-**dp[i] = dp[i−R]+...+dp[i−L]** (chỉ các chỉ số hợp lệ).
+**dp[i] = dp[i−R]+...+dp[i−L]** (valid indices only).
 
-Khi tăng i lên 1, cửa sổ nguồn cũng dịch sang phải. Nếu định nghĩa **window[i]** là tổng các trạng thái trong khoảng hợp lệ của dp[i], ta có về mặt đại số:
+When increasing i by 1, the source window also shifts right. If we define **window[i]** as the sum of states in the valid range for dp[i], algebraically we have:
 
 **window[i+1] = window[i] + dp[i+1−L] − dp[i−R]**,
 
-trong đó các chỉ số âm được xem là không đóng góp và chỉ thực hiện khi nguồn hợp lệ.
+where negative indices are treated as zero contribution and subtracted/added only when the source is valid.
 
-Cách này gọi là **tổng cửa sổ trượt**; mỗi bước chỉ thêm phần tử mới và bỏ phần tử cũ, cũng đạt **O(n)** thời gian.
+This approach is called a **sliding window sum**; each step only adds a new element and drops an old one, also achieving **O(n)** time.
 
-Nó đặc biệt hữu ích khi:
+It is especially useful when:
 
-- Cửa sổ có độ rộng K nhỏ so với n.
-- Chỉ cần giữ một vòng đệm gồm các trạng thái còn nằm trong phạm vi có thể được dùng.
-- Không cần truy vấn lại mọi prefix trong lịch sử.
+- The window width K is small compared to n.
+- We only need to keep a circular buffer of states still within usable range.
+- We do not need to re-query arbitrary historical prefixes.
 
-Tuy nhiên, nếu biên thay đổi **không đơn điệu** (ví dụ lúc hỏi [1,10], lúc hỏi [0,3]), việc “dịch cửa sổ hiện tại” không còn đơn giản. Mảng P cho phép lấy **mọi đoạn đã hoàn tất** bằng hai lần đọc, là lựa chọn dễ cài và khó sai hơn cho khoảng nguồn thay đổi.
+However, if endpoints vary **non-monotonically** (e.g., one step queries [1,10], another queries [0,3]), "shifting the current window" is no longer simple. The prefix array P lets us fetch **any completed segment** with two reads, making it easier to implement and less error-prone for varying source ranges.
 
-**Không nhầm sliding window sum với monotonic deque.** Tổng cửa sổ dùng **cộng/trừ**; nếu DP cần **min hoặc max của cửa sổ**, có thể dùng **deque đơn điệu** để hỗ trợ đưa phần tử vào và bỏ phần tử hết hạn. Prefix subtraction không tự làm được min/max.
+**Do not confuse sliding window sum with a monotonic deque.** Window sum uses **addition/subtraction**; if DP needs the **min or max of a window**, a **monotonic deque** can be used to push elements and expire old ones. Prefix subtraction cannot directly compute min/max.
 
-## 8. Dạng đối ngẫu: một nguồn gửi đóng góp tới cả đoạn đích
+## 8. Dual form: one source sends contributions to an entire target range
 
-Đến đây, mỗi đỉnh i **đi tìm tổng từ một đoạn nguồn**:
+So far, each vertex i **pulls the sum from a source range**:
 
-**dp[i] = sum(dp[j] của các j trong một đoạn trước i)**.
+**dp[i] = sum(dp[j] over j in a range before i)**.
 
-Có một dạng bài ngược lại:
+There is an inverse problem form:
 
-> Khi đã biết dp[j], ta cần **cộng dp[j] vào tất cả dp[i] với i thuộc một đoạn đích**.
+> Once dp[j] is known, we need to **add dp[j] to all dp[i] for i in a target range**.
 
-Ví dụ ở vị trí j được phép nhảy tiếp các độ dài trong **[Lⱼ,Rⱼ]**, khác nhau theo **vị trí xuất phát**. Tức dp[j] gửi một đóng góp tới mọi đích i trong:
+For example, at position j, one is allowed to jump forward by lengths in **[Lⱼ,Rⱼ]**, varying by **starting position**. That is, dp[j] sends a contribution to every target i in:
 
 **[j+Lⱼ, j+Rⱼ]**.
 
-Nếu duyệt từng i đích cho mỗi j, có thể mất O(n²) vì một nguồn phát tới nhiều đích.
+Iterating over every target i for each j can take O(n²) because one source broadcasts to many targets.
 
-### Mảng hiệu (difference array) để gom phép cộng trên đoạn
+### Difference array to group range additions
 
-Duy trì mảng **diff[]** sao cho cộng một giá trị x vào mọi đích trong đoạn **[l,r]** được biểu diễn bằng:
+Maintain a **diff[]** array so that adding a value x to every target in **[l,r]** is represented by:
 
 **diff[l] += x**,
 
 **diff[r+1] -= x**.
 
-Khi duyệt chỉ số đích từ nhỏ đến lớn, duy trì **running += diff[i]**. Khi đó running là **tổng mọi đóng góp đã được phát vào vị trí i**.
+When scanning target indices from small to large, maintain **running += diff[i]**. Then `running` is the **sum of all contributions broadcast into position i**.
 
-Đối với đường đi từ 0:
+For paths starting from 0:
 
-1. Đặt **dp[0]=1** làm cơ sở.
-2. Tại mỗi vị trí i, cộng diff[i] vào running để có tổng đóng góp tới i.
-3. Với i>0, đặt **dp[i]=running**.
-4. Nếu i<n, phát dp[i] tới đoạn đích hợp lệ **[i+Lᵢ, min(n,i+Rᵢ)]** bằng hai cập nhật diff.
-5. Không gửi đóng góp vượt n; nếu đoạn đích hoàn toàn vượt n thì bỏ qua.
+1. Set **dp[0]=1** as the base case.
+2. At each position i, add diff[i] to `running` to get total contributions reaching i.
+3. For i>0, set **dp[i]=running**.
+4. If i<n, broadcast dp[i] to the valid target range **[i+Lᵢ, min(n,i+Rᵢ)]** via two diff updates.
+5. Do not send contributions past n; if the target range lies completely beyond n, skip it.
 
-Điều kiện **Lᵢ≥1** đảm bảo mọi cập nhật đều hướng tới chỉ số **lớn hơn i**. Nhờ vậy, lúc đi đến đích i, tất cả các nguồn j<i đã có cơ hội phát đóng góp tới i.
+The condition **Lᵢ≥1** guarantees every update targets indices **strictly greater than i**. Consequently, by the time we reach target i, all sources j<i have already had a chance to broadcast their contributions to i.
 
-### Ví dụ cụ thể
+### Concrete example
 
-Cần tới vị trí 5. Mỗi vị trí xuất phát có giới hạn bước như sau:
+We want to reach position 5. Each starting position has step bounds as follows:
 
-| Vị trí j | Bước được phép | Đích có thể tới |
+| Position j | Allowed steps | Reachable targets |
 | ---: | --- | --- |
 | 0 | [1,2] | 1,2 |
 | 1 | [1,2] | 2,3 |
@@ -359,14 +359,14 @@ Cần tới vị trí 5. Mỗi vị trí xuất phát có giới hạn bước n
 | 3 | [1,2] | 4,5 |
 | 4 | [1,1] | 5 |
 
-Kết quả đếm đường đi có thứ tự:
+Ordered path counting results:
 
 ~~~text
-Vị trí:  0  1  2  3  4  5
-Số cách: 1  1  2  1  3  6
+Position: 0  1  2  3  4  5
+Ways:     1  1  2  1  3  6
 ~~~
 
-Giải thích:
+Explanation:
 
 - dp[1]=dp[0]=1.
 - dp[2]=dp[0]+dp[1]=2.
@@ -374,78 +374,78 @@ Giải thích:
 - dp[4]=dp[2]+dp[3]=2+1=3.
 - dp[5]=dp[2]+dp[3]+dp[4]=2+1+3=**6**.
 
-Trong ví dụ nhỏ ta vẫn dễ liệt kê; với n lớn, diff giúp mỗi vị trí thực hiện **hai cập nhật ranh giới**, không duyệt mọi đích.
+In the small example we can still list them easily; for large n, diff lets each position perform **two boundary updates** instead of iterating through all targets.
 
-**Phân biệt rõ:** prefix sum xử lý nhanh **truy vấn tổng một đoạn nguồn**; difference array xử lý nhanh **cộng một giá trị vào một đoạn đích** rồi khôi phục bằng tổng chạy. Hai kỹ thuật dựa trên cùng phép cộng nhưng phục vụ **hai chiều chuyển trạng thái** khác nhau.
+**Distinguish clearly:** prefix sums quickly handle **querying the sum of a source range**; a difference array quickly handles **adding a value to a target range** and recovering via a running sum. Both techniques rely on addition, but serve **two opposite transition directions**.
 
-## 9. Đếm tiền với số lượng giới hạn: gom theo lớp đồng dư
+## 9. Bounded coin counting: grouping by residue classes
 
-Một mẫu tinh tế hơn xuất hiện trong **bounded knapsack / bounded coin change**.
+A subtler pattern appears in **bounded knapsack / bounded coin change**.
 
-Có m loại đồng tiền, loại t có:
+There are m coin denominations; type t has:
 
-- Mệnh giá nguyên dương **wₜ**.
-- Giới hạn dùng tối đa **cₜ** đồng.
+- Positive integer denomination **wₜ**.
+- Maximum usage limit **cₜ** coins.
 
-Hỏi có bao nhiêu **tổ hợp không phân biệt thứ tự** tạo đúng tổng T. Các loại mệnh giá được giả sử **phân biệt**, và mỗi loại chỉ được chọn 0..cₜ đồng.
+How many **unordered combinations** make the exact total T? Denominations are assumed **distinct**, and each type can be chosen 0..cₜ times.
 
-Đặt **prev[s]** là số cách dùng các loại đã xử lý để tạo tổng s. Khi thêm loại mới mệnh giá w, giới hạn c:
+Let **prev[s]** be the number of ways using already processed types to make sum s. When adding a new coin type of denomination w and limit c:
 
 **next[s] = ∑_{k=0..c, kw≤s} prev[s−k×w]**.
 
-Cơ sở trước khi xử lý loại nào:
+Base case before processing any type:
 
-**prev[0]=1**, các s>0 bằng 0.
+**prev[0]=1**, and for s>0 it is 0.
 
-Mỗi tổ hợp sau khi thêm loại w chứa đúng k đồng loại w. Bỏ k đồng ấy tạo một tổ hợp từ các loại cũ có tổng s−kw. Các nhóm theo k rời nhau, nên công thức cộng là đúng.
+Every combination after adding type w contains an exact number k coins of type w. Removing those k coins leaves a combination of old types summing to s−kw. The groups by k are disjoint, so the sum formula is valid.
 
-### 9.1. Trực tiếp có thể tốn O(Tc) mỗi loại
+### 9.1. Direct computation can cost O(Tc) per type
 
-Nếu tính mỗi next[s] bằng cách duyệt mọi k từ 0 đến c, thời gian có thể là **O(Tc)** cho mỗi mệnh giá. Với m loại, thành **O(mTc_max)** theo cận đơn giản, dù điều kiện kw≤s có thể giảm số phép cộng thực tế.
+If we compute each next[s] by looping k from 0 to c, the time can be **O(Tc)** per denomination. With m types, this becomes **O(mTc_max)** by a simple bound, though the condition kw≤s may reduce actual additions.
 
-### 9.2. Nhóm các chỉ số theo phần dư modulo w
+### 9.2. Grouping indices by remainder modulo w
 
-Các trạng thái có thể cộng vào next[s] là:
+The states that can contribute to next[s] are:
 
 **s, s−w, s−2w, ...**.
 
-Chúng đều có cùng **s mod w**. Vì vậy với mỗi phần dư r∈[0,w−1], xét dãy:
+They all share the same **s mod w**. Therefore, for each remainder r∈[0,w−1], consider the sequence:
 
 **prev[r], prev[r+w], prev[r+2w], ...**.
 
-Gọi t là chỉ số trong dãy đồng dư. Ta có:
+Let t be the index within this residue sequence. We have:
 
-**next[r+t×w] = tổng của tối đa c+1 phần tử liên tiếp cuối cùng trong dãy prev cùng phần dư**.
+**next[r+t×w] = sum of at most the last c+1 consecutive elements in the prev sequence of the same remainder**.
 
-Đây chính là bài toán **cửa sổ trượt**.
+This is precisely a **sliding window** problem.
 
-### 9.3. Công thức cửa sổ
+### 9.3. Sliding window formula
 
-Khi duyệt các tổng s=r+t×w theo thứ tự tăng:
+When scanning sums s=r+t×w in increasing order:
 
-1. **Thêm prev[s]** vào tổng cửa sổ.
-2. Nếu có phần tử vượt khỏi cửa sổ c+1 vị trí, **trừ prev[s−(c+1)×w]**.
-3. Gán **next[s]=window**.
+1. **Add prev[s]** to the window sum.
+2. If an element falls past the window of c+1 positions, **subtract prev[s−(c+1)×w]**.
+3. Assign **next[s]=window**.
 
-Các phần dư r độc lập; mỗi tổng s thuộc **đúng một lớp đồng dư**, nên mỗi trạng thái s được xử lý đúng một lần cho mỗi loại tiền.
+Different remainders r are independent; every sum s belongs to **exactly one residue class**, so each state s is processed once per coin type.
 
-Do đó:
+Therefore:
 
-- Thời gian mỗi loại **O(T)**.
-- Tổng m loại **O(mT)** phép cộng/trừ.
-- Bộ nhớ **O(T)** để giữ prev và next.
+- Time per coin type: **O(T)**.
+- Total for m types: **O(mT)** additions/subtractions.
+- Memory: **O(T)** to store prev and next.
 
-### 9.4. Ví dụ mệnh giá và giới hạn
+### 9.4. Example of denominations and limits
 
-Các mệnh giá:
+Denominations:
 
 ~~~text
-Mệnh giá:     1  2  3
-Số đồng tối đa 2  2  1
-Tổng đích T = 5
+Denomination: 1  2  3
+Max coins:    2  2  1
+Target sum T = 5
 ~~~
 
-Có **3 tổ hợp** tạo đúng 5:
+There are **3 combinations** making exactly 5:
 
 ~~~text
 3 + 2
@@ -453,21 +453,21 @@ Có **3 tổ hợp** tạo đúng 5:
 2 + 2 + 1
 ~~~
 
-Đáp án không tính các hoán vị “2+3” và “3+2” thành hai tổ hợp khác nhau.
+The answer does not count permutations "2+3" and "3+2" as two different combinations.
 
-Nếu T=4, có ba tổ hợp khác: **2+2**, **3+1**, **2+1+1**.
+If T=4, there are three different combinations: **2+2**, **3+1**, **2+1+1**.
 
-Nếu T=0, có một tổ hợp rỗng dùng 0 đồng. Nếu loại tiền có c=0, chỉ có lựa chọn k=0 nên **next[s]=prev[s]**; công thức cửa sổ vẫn đúng khi thêm prev[s] và trừ phần tử vừa hết hạn của cùng lớp dư.
+If T=0, there is one empty combination using 0 coins. If a coin type has c=0, there is only the k=0 choice so **next[s]=prev[s]**; the window formula still works by adding prev[s] and subtracting the just-expired element of the same residue class.
 
-## 10. Java 17+: ba cách gom chuyển trạng thái trên cùng một chương trình
+## 10. Java 17+: three range-transition grouping methods in one program
 
-Chương trình sau triển khai:
+The following program implements:
 
-- **countByLastStep(n,L,R)**: nguồn là một đoạn tiền nhiệm của mỗi dp[i], dùng prefix sum.
-- **countWithVariableJumps(minStep,maxStep)**: mỗi dp[i] phát tới một đoạn đích, dùng difference array.
-- **countBoundedCoins(target,values,limits)**: chuyển bounded knapsack, dùng sliding window trên các lớp đồng dư.
+- **countByLastStep(n,L,R)**: source is a predecessor range for each dp[i], using prefix sums.
+- **countWithVariableJumps(minStep,maxStep)**: each dp[i] broadcasts to a target range, using a difference array.
+- **countBoundedCoins(target,values,limits)**: bounded knapsack transition, using sliding windows on residue classes.
 
-Các kết quả số cách được lấy **mod 1.000.000.007**, nên kiểu long an toàn cho cộng/trừ trong các phép modulo đơn lẻ. Chỉ dùng **bước nhảy/mệnh giá dương**; không có chuyển tự quay lại cùng trạng thái.
+Counts are taken **mod 1,000,000,007**, so `long` is safe for addition/subtraction in individual modulo operations. Only **positive step lengths/denominations** are used; there are no self-transitions back to the same state.
 
 ~~~java
 import java.util.Arrays;
@@ -637,14 +637,14 @@ public class PrefixGroupedTransitionsDemo {
 }
 ~~~
 
-Lưu mã nguồn với tên **PrefixGroupedTransitionsDemo.java** và chạy bằng **JDK 17 trở lên**:
+Save the source code as **PrefixGroupedTransitionsDemo.java** and run with **JDK 17 or higher**:
 
 ~~~bash
 javac PrefixGroupedTransitionsDemo.java
 java PrefixGroupedTransitionsDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 Fixed steps [2,3], target 8: [1, 0, 1, 1, 1, 2, 2, 3, 4]
@@ -657,231 +657,231 @@ Bounded coins, target 0: 1
 Bounded [2] x1, target 4: 0
 ~~~
 
-### Giải thích vì sao ba hàm không thể hoán đổi tùy ý
+### Why the three functions are not arbitrarily interchangeable
 
-**countByLastStep:** Ở mỗi vị trí i, **đích i thu từ một đoạn nguồn** [i−R,i−L]. Mảng prefix đã có kết quả của mọi j<i. Mỗi dp[i] đọc đúng hai giá trị prefix và cập nhật prefix[i+1].
+**countByLastStep:** At each position i, **target i collects from a source interval** [i−R,i−L]. The prefix array already holds results for all j<i. Each dp[i] reads two prefix values and updates prefix[i+1].
 
-**countWithVariableJumps:** Ở vị trí i, **nguồn i phát tới một đoạn đích** [i+minStep[i],i+maxStep[i]]. Không cần duyệt từng đích để cộng dp[i]; thay vào đó ghi dấu +dp[i] ở đầu đoạn và −dp[i] ngay sau cuối đoạn. Khi tới đích k, running là tổng đóng góp đã phát vào k từ mọi nguồn trước đó.
+**countWithVariableJumps:** At position i, **source i broadcasts to a target interval** [i+minStep[i],i+maxStep[i]]. Instead of looping over targets to add dp[i], we mark +dp[i] at the start of the interval and −dp[i] right after the end of the interval. When reaching target k, `running` is the sum of contributions broadcast to k from all earlier sources.
 
-**countBoundedCoins:** Một nguồn cho tổng s có thể đến từ **s−k×value** với nhiều k. Các nguồn này **không liên tiếp theo chỉ số s**, nhưng liên tiếp nếu chỉ xét một **lớp đồng dư modulo value**. Sliding window giữ tối đa limit+1 phần tử cùng lớp dư, tương ứng số lượng đồng mới k từ 0 đến limit.
+**countBoundedCoins:** A source for sum s can come from **s−k×value** for multiple k. These sources are **not contiguous in index s**, but become contiguous when considering only one **residue class modulo value**. The sliding window retains at most limit+1 elements of the same residue class, corresponding to coin counts k from 0 to limit.
 
-Cả ba đều dùng phép **cộng** để gộp chuyển, nhưng **tập chỉ số nguồn, hướng cập nhật và thứ tự duyệt** khác nhau. Đây là những yếu tố phải xác định trước khi chọn cấu trúc tối ưu.
+All three use **addition** to combine transitions, yet the **source index set, update direction, and traversal order** differ. These are the factors that must be identified before choosing an optimization structure.
 
-## 11. Chi tiết đúng/sai của Java và các trường hợp biên
+## 11. Java correctness details and edge cases
 
-### Dãy bước và tổng tiền tố
+### Step sequences and prefix sums
 
-- **target=0:** dp[0]=1 cho đúng một dãy bước rỗng.
-- **i<L:** không có bước cuối hợp lệ nên dp[i]=0.
-- **L=R:** chỉ có một độ dài bước được phép; recurrence chỉ còn tối đa một nguồn.
-- **L>R hoặc L≤0:** chương trình từ chối vì không đúng mô hình tiến lên và đoạn bước dương.
-- **R>target:** không sao; left=max(0,i−R) cắt bỏ những vị trí âm.
-- **Modulo:** prefix lưu phần dư, nên dp[i] phải được chuẩn hóa sau phép trừ.
+- **target=0:** dp[0]=1 for the single empty step sequence.
+- **i<L:** no valid last step so dp[i]=0.
+- **L=R:** only one step length allowed; the recurrence has at most one source.
+- **L>R or L≤0:** the program rejects it because it violates the forward-moving positive-step model.
+- **R>target:** harmless; left=max(0,i−R) clips away negative positions.
+- **Modulo:** prefix stores remainders, so dp[i] must be normalized after subtraction.
 
-### Nhảy theo vị trí xuất phát
+### Jumps depending on starting position
 
-- Mảng minStep/maxStep có độ dài **n**, mô tả quy tắc cho các vị trí **0..n−1**. Vị trí **n là đích**, không có quy tắc phát tiếp.
-- Nếu n=0, hai mảng rỗng tạo dp=[1]: đã đứng ở đích mà không cần bước.
-- Mọi bước phải **dương**, nên mọi chuyển đi từ chỉ số nhỏ sang chỉ số lớn; không có phụ thuộc ngược.
-- Đoạn đích bị cắt ở n; các đích lớn hơn n không ảnh hưởng đến bài hỏi đúng vị trí n.
-- Dùng kiểu **long** khi cộng i+maxStep[i] để tránh tràn int trước khi cắt n.
-- Nếu hai nguồn khác nhau cùng đến một đích, các đường đi được **cộng số cách**; không chỉ đánh dấu boolean có/không.
-- Trường hợp ways[i] modulo M bằng 0, phát đóng góp modulo 0 là đủ cho kết quả đếm modulo; nếu muốn biết đích có đạt được thật sự hay không, cần theo dõi khả thi riêng.
+- Arrays minStep/maxStep have length **n**, describing rules for positions **0..n−1**. Position **n is the target**, with no outgoing jump rule.
+- If n=0, empty arrays yield dp=[1]: already standing at the target with zero steps.
+- Every step must be **positive**, so every transition goes from smaller index to larger index; no backward dependencies.
+- Target ranges are clipped at n; targets beyond n do not affect the question of reaching exact position n.
+- Use **`long`** when computing i+maxStep[i] to avoid `int` overflow before clamping to n.
+- If multiple different sources reach the same target, paths are **summed in count**; do not merely set a boolean reachable flag.
+- When ways[i] modulo M equals 0, broadcasting a modulo-0 contribution suffices for the modulo count; to know whether the target is actually reachable, track feasibility separately.
 
 ### Bounded coin change
 
-- Mỗi loại tiền có **mệnh giá dương**, giới hạn **không âm**, và các loại phân biệt theo mệnh giá.
-- Giới hạn 0 nghĩa là loại đó không được sử dụng; công thức chỉ giữ k=0.
-- Nếu mệnh giá >T, chỉ lớp dư 0..T có thể xuất hiện; không cần cấp mảng cỡ mệnh giá.
-- Khi T=0, cách chọn rỗng được đếm là 1.
-- Hai loại cùng mệnh giá cần làm rõ bản chất: nếu là một loại tiền có tổng số lượng cho phép, có thể **gộp giới hạn** trước; nếu là các nhóm vật phân biệt, mô hình đếm theo nhóm có thể khác. Ví dụ từ điển đầu vào lặp mệnh giá không tự tạo một tổ hợp mới.
-- Nếu số cách phải tính chính xác mà không lấy modulo, đổi cấu trúc số sang BigInteger và xét lại chi phí cộng/trừ; không giữ kiểu long khi có nguy cơ tràn.
+- Each coin type has a **positive denomination**, a **nonnegative limit**, and types are distinct by denomination.
+- Limit 0 means that type cannot be used; the formula keeps only k=0.
+- If denomination >T, only residue classes 0..T can appear; no need to allocate an array of size denomination.
+- When T=0, the empty choice is counted as 1.
+- Two entries with the same denomination need clarification: if they represent one coin type with a combined allowed quantity, **merge the limits** first; if they represent distinct item groups, the counting model by group may differ. For instance, duplicate denominations in input do not automatically create a new combination.
+- If counts must be exact without modulo, switch the number type to `BigInteger` and reassess addition/subtraction costs; do not keep `long` when overflow is possible.
 
-## 12. Chứng minh tính đúng của mảng hiệu đối với phép chuyển theo đoạn
+## 12. Proving correctness of difference arrays for range transitions
 
-Đặt **dp[i]** là số đường đi từ 0 tới i. Mỗi nguồn j<i đã tính xong sẽ phát dp[j] đến mọi đích nằm trong khoảng hợp lệ của j.
+Let **dp[i]** be the number of paths from 0 to i. Each already computed source j<i broadcasts dp[j] to all targets within j's valid range.
 
-Một phép cập nhật diff[l]+=x, diff[r+1]−=x tạo ra tổng chạy:
+An update diff[l]+=x, diff[r+1]−=x yields a running sum of:
 
-- **0** trước l;
-- **x** tại mọi chỉ số từ l đến r;
-- **0** sau r.
+- **0** before l;
+- **x** at every index from l to r;
+- **0** after r.
 
-Đây là hệ quả của phép cộng tiền tố trên mảng hiệu: dấu + bắt đầu hiệu lực tại l, dấu − kết thúc hiệu lực sau r. Với nhiều đoạn phát, hiệu ứng cộng tuyến tính nên tổng chạy tại i bằng **tổng dp[j] qua mọi nguồn j<i có cạnh j→i**.
+This is a consequence of taking prefix sums over the difference array: the + takes effect starting at l, and the − ends the effect after r. With multiple broadcast intervals, effects add linearly so the running sum at i equals the **sum of dp[j] over all sources j<i having an edge j→i**.
 
-Cơ sở dp[0]=1. Do tất cả các cạnh đều đi tới chỉ số lớn hơn, khi duyệt i tăng dần, mọi nguồn j<i đã phát xong trước lúc xác định dp[i]. Bởi vậy dp[i] nhận **đúng tổng các đường đi đến i**, không thiếu, không lặp; điều này chứng minh tính đúng bằng quy nạp theo i.
+Base case dp[0]=1. Because all edges go to strictly larger indices, scanning i in increasing order ensures all sources j<i have finished broadcasting before dp[i] is determined. Hence dp[i] receives the **exact sum of paths to i**, without omission or duplication; this proves correctness by induction on i.
 
-**Vì sao không dùng diff để tự động xử lý mọi loại DP?** Diff hỗ trợ phép **cộng cùng một giá trị lên một đoạn đích**, không trực tiếp thực hiện **min của nhiều ứng viên khác nhau**, so sánh tối ưu có điều kiện, hoặc các chuyển có hệ số phụ thuộc từng đích mà chưa được phân tích. Tương tự, prefix sum không tự giải min đoạn.
+**Why not use diff to handle every DP type automatically?** Diff supports **adding the same value over a target interval**, and cannot directly perform **min over distinct candidates**, conditional optimization, or transitions whose coefficients depend on individual targets without further decomposition. Likewise, prefix sums cannot directly solve range minimums.
 
-## 13. Chứng minh cửa sổ đồng dư cho bounded knapsack
+## 13. Proving the residue-class sliding window for bounded knapsack
 
-Khi thêm loại tiền (w,c), mọi tổ hợp tạo tổng s có **một số lượng k đồng loại w xác định duy nhất**, 0≤k≤c. Sau khi bỏ k đồng loại w, phần còn lại dùng các loại đã xử lý trước đó, có tổng s−kw.
+When adding coin type (w,c), every combination summing to s has a **uniquely determined number k of coins of type w**, 0≤k≤c. Removing k coins of type w leaves a combination of previously processed types summing to s−kw.
 
-Do đó công thức:
+Thus the recurrence:
 
 **next[s] = ∑_{k=0..min(c,⌊s/w⌋)} prev[s−kw]**
 
-bao phủ đầy đủ các tổ hợp và các nhóm theo k không trùng nhau.
+covers all combinations and the groups by k are disjoint.
 
-Xét riêng phần dư r=s mod w. Viết **s=r+t×w**, thì các nguồn trong công thức có dạng:
+Consider each remainder r=s mod w separately. Writing **s=r+t×w**, the sources in the formula take the form:
 
 **r+t×w, r+(t−1)×w, ..., r+(t−c)×w**,
 
-bỏ các chỉ số âm. Chúng là **c+1 phần tử liên tiếp** trong dãy prev thuộc cùng phần dư r.
+omitting negative indices. These are **c+1 consecutive elements** in the `prev` sequence sharing remainder r.
 
-Khi t tăng lên 1:
+When t increases by 1:
 
-- Thêm phần tử mới **prev[r+t×w]**.
-- Nếu t−c−1≥0, bỏ phần tử đã quá c bước phía sau: **prev[r+(t−c−1)×w]**.
+- Add the new element **prev[r+t×w]**.
+- If t−c−1≥0, drop the element that is more than c steps behind: **prev[r+(t−c−1)×w]**.
 
-Đó chính là công thức window trong Java, vì:
+That is exactly the window formula in Java, since:
 
 **r+(t−c−1)×w = s−(c+1)×w**.
 
-Mỗi s trong 0..T thuộc đúng một lớp dư r; các vòng quét không bỏ sót hoặc ghi đè hai lần. Sau khi hoàn thành loại tiền, next trở thành previous để chuyển sang loại tiếp theo, bảo đảm **đếm tổ hợp theo từng loại**, không phân biệt thứ tự đồng tiền.
+Each s in 0..T belongs to exactly one residue class r; the scans neither miss nor overwrite any state twice. After finishing a coin type, `next` becomes `previous` for the next type, ensuring we **count combinations by coin type**, regardless of coin ordering.
 
-**Điểm cần lưu ý:** nếu viết chung trong một mảng rồi dùng ngay giá trị đang được cập nhật thay cho previous[s−kw], ta có thể **tái sử dụng cùng loại tiền vượt giới hạn** hoặc đếm sai. Mã dùng **previous và next tách biệt** cho mỗi loại.
+**Point to note:** if written in a single array where newly updated values are immediately reused instead of `previous[s−kw]`, one can **reuse the same coin type beyond its limit** or miscount. The code uses **separate `previous` and `next`** per type.
 
-## 14. Tổng tiền tố có trọng số: mở rộng khi đóng góp không đều
+## 14. Weighted prefix sums: extending when contributions are unequal
 
-Không phải lúc nào công thức cũng là tổng dp[j] với hệ số 1. Giả sử:
+Not every formula is a sum of dp[j] with coefficient 1. Suppose:
 
 **dp[i] = ∑_{j=l(i)..r(i)} (a×i + b×j) × dp[j]**,
 
-với a,b là các hằng số và các nguồn j<i.
+with constants a,b and sources j<i.
 
-Ta có thể tách thành:
+We can split it into:
 
-**dp[i] = a×i × ∑dp[j] + b × ∑j×dp[j]** trên cùng khoảng.
+**dp[i] = a×i × ∑dp[j] + b × ∑j×dp[j]** over the same interval.
 
-Duy trì **hai mảng prefix**:
+Maintain **two prefix arrays**:
 
 **P[t] = ∑_{0≤j<t} dp[j]**,
 
 **W[t] = ∑_{0≤j<t} j×dp[j]**.
 
-Khi đó:
+Then:
 
 **dp[i] = a×i×(P[r+1]−P[l]) + b×(W[r+1]−W[l])**.
 
-Mỗi trạng thái vẫn có thể được tính O(1) nếu các hệ số phù hợp phép số học dùng và các prefix đã được xây trước.
+Each state can still be computed in O(1) if the coefficients suit the arithmetic used and the prefixes are built incrementally.
 
-Sau khi tính dp[i]:
+After computing dp[i]:
 
 **P[i+1]=P[i]+dp[i]**,
 
 **W[i+1]=W[i]+i×dp[i]**.
 
-Đây là một mẫu tổng quát quan trọng: khi trọng số phụ thuộc vào j theo **một tổ hợp tuyến tính của vài hàm đơn giản**, ta có thể giữ **một prefix cho mỗi thành phần**.
+This is an important general pattern: when the weight depends on j as a **linear combination of a few simple functions**, we can maintain **one prefix per component**.
 
-Ví dụ nếu trọng số theo j là đa thức bậc hai **A+Bj+Cj²**, có thể cần prefix của **dp[j]**, **j×dp[j]** và **j²×dp[j]**, miễn việc mở rộng phù hợp giới hạn số và modulo.
+For instance, if the weight in j is a quadratic polynomial **A+Bj+Cj²**, one may need prefixes of **dp[j]**, **j×dp[j]**, and **j²×dp[j]**, provided the expansion fits numeric limits and modulo rules.
 
-**Không suy rằng mọi hàm trọng số đều tách được thành ít thành phần.** Nếu hệ số phụ thuộc tùy ý vào cả i và j, một số ít mảng prefix có thể không đủ.
+**Do not infer that every weight function splits into a few components.** If the coefficient depends arbitrarily on both i and j, a small number of prefix arrays may not suffice.
 
-## 15. Cộng không phải phép tổng hợp duy nhất của DP
+## 15. Addition is not the only DP aggregation
 
-Tối ưu chuyển theo đoạn thường dựa vào một cấu trúc đại số phù hợp với câu hỏi.
+Range transition optimization usually relies on an algebraic structure matching the query.
 
-| Công thức chuyển trên khoảng nguồn | Kỹ thuật thường phù hợp | Lưu ý |
+| Transition formula over source range | Commonly suitable technique | Notes |
 | --- | --- | --- |
-| **Tổng dp[j]** | Prefix sum | Trả bằng hiệu P[r+1]−P[l] |
-| **XOR dp[j]** | Prefix XOR | Dùng phép XOR hai prefix |
-| **Đếm số trạng thái reachable[j]** | Prefix count của boolean | Đếm số true trong đoạn |
-| **Có tồn tại j đạt được? (OR)** | Prefix count, hoặc cấu trúc hỗ trợ OR | Chỉ cần số true trong đoạn >0 |
-| **Min dp[j]** | Monotonic deque nếu cửa sổ trượt; sparse table nếu dữ liệu tĩnh | Không lấy min của hai prefix rồi trừ |
-| **Max dp[j]** | Monotonic deque, segment tree, cấu trúc phù hợp | Phụ thuộc mô hình cập nhật và truy vấn |
-| **Tổng một số lớp đồng dư** | Prefix/sliding window riêng từng phần dư | Tập nguồn không liên tiếp trong chỉ số gốc |
-| **Gộp trạng thái phức tạp có phép kết hợp** | Segment tree hoặc monoid phù hợp | Có thể không tồn tại phép nghịch đảo |
+| **Sum of dp[j]** | Prefix sum | Answered by difference P[r+1]−P[l] |
+| **XOR of dp[j]** | Prefix XOR | Uses XOR of two prefixes |
+| **Count of reachable[j] states** | Prefix count of booleans | Counts `true` entries in interval |
+| **Does any reachable j exist? (OR)** | Prefix count, or OR-supporting structure | Only checks if count of `true` in range >0 |
+| **Min dp[j]** | Monotonic deque if sliding window; sparse table if static | Cannot subtract min of two prefixes |
+| **Max dp[j]** | Monotonic deque, segment tree, suitable structure | Depends on update and query pattern |
+| **Sum over certain residue classes** | Separate prefix/sliding window per residue | Source set non-contiguous in original indexing |
+| **Complex state merge with associative op** | Segment tree or suitable monoid | Inverse may not exist |
 
-### Vì sao không dùng prefix min để tính min đoạn?
+### Why can we not use prefix min to compute range min?
 
-Giả sử biết **minimum của dp[0..r)** và minimum của dp[0..l)**. Không có phép trừ nào để loại bỏ minimum trước l và thu minimum còn lại. Ví dụ dãy [1,10,9] và [1,2,9] có cùng min các tiền tố dài 1 và dài 3, nhưng min trên đoạn [1,3) khác nhau (9 so với 2).
+Suppose we know the **minimum of dp[0..r)** and the minimum of dp[0..l)**. There is no subtraction operation to remove the minimum before l and recover the remaining minimum. For example, arrays [1,10,9] and [1,2,9] have the same minimums for prefixes of length 1 and length 3, yet their minimums on [1,3) differ (9 vs 2).
 
-**Max/min không có phép nghịch đảo kiểu phép cộng**, nên cần cấu trúc khác. Nếu khoảng nguồn [i−R,i−L] dịch đều, dùng **monotonic deque** để giữ ứng viên cực trị trên cửa sổ có thể giảm từ O(nR) xuống O(n) tương tự tinh thần sliding window, nhưng cần chứng minh quy tắc loại bỏ phần tử và xử lý chỉ số hết hạn.
+**Max/min lack an additive-style inverse**, so a different structure is required. If the source range [i−R,i−L] shifts monotonically, using a **monotonic deque** to hold extremum candidates over the window can reduce O(nR) to O(n) in the spirit of sliding windows, though one must prove element-eviction rules and handle expired indices.
 
-## 16. Prefix sum, Fenwick tree và segment tree: chọn cái nào?
+## 16. Prefix sum, Fenwick tree, and segment tree: which to choose?
 
-**Prefix sum theo DP** đặc biệt mạnh khi:
+**DP prefix sum** is especially strong when:
 
-- Các dp[i] được **chốt** một lần theo i tăng dần.
-- Mọi truy vấn dp[i] chỉ dùng các trạng thái **đã chốt j<i**.
-- Cần tổng các đoạn của các trạng thái đã chốt.
-- Không sửa lại dp[j] đã tính.
+- Values dp[i] are **finalized** once in increasing i order.
+- Every query for dp[i] only uses **finalized states j<i**.
+- We need range sums of finalized states.
+- Already computed dp[j] are never modified.
 
-Khi đó chỉ cần cập nhật P[i+1] sau mỗi trạng thái; cả xây và truy vấn có tổng **O(n)**.
+Then we only need to update P[i+1] after each state; both building and querying take **O(n)** total time.
 
-**Fenwick tree (Binary Indexed Tree)** hữu ích khi:
+**Fenwick tree (Binary Indexed Tree)** is useful when:
 
-- Cần cập nhật **một vị trí đã xử lý** nhiều lần.
-- Có truy vấn tổng tiền tố/tổng đoạn xen kẽ.
-- Không thể chỉ nối thêm giá trị mới ở cuối một prefix cố định.
+- **Already processed positions** must be updated multiple times.
+- Prefix-sum/range-sum queries are interleaved with updates.
+- New values cannot merely be appended at the end of a fixed prefix.
 
-Khi dùng Fenwick, cập nhật điểm và truy vấn prefix thường **O(log n)**. Nếu DP có phép chuyển cộng đến nhiều vị trí không theo thứ tự thuận lợi, Fenwick có thể phù hợp hơn mảng P.
+With Fenwick, point updates and prefix queries are typically **O(log n)**. If DP has additive transitions targeting positions in a less favorable order, Fenwick may fit better than array P.
 
-**Segment tree** dùng được khi cần gộp những phép **min/max/sum** hoặc một **trạng thái nhiều trường**, đồng thời có cập nhật; thời gian thường O(log n) mỗi truy vấn/cập nhật điểm.
+**Segment tree** works when combining **min/max/sum** or a **multi-field state** alongside updates; time is typically O(log n) per query/point update.
 
-**Difference array** phù hợp đặc biệt nếu các chuyển là **cộng vào một đoạn đích** và ta sẽ duyệt lần lượt các đích để tích lũy; nó có thể đưa chi phí mỗi lần phát đoạn xuống O(1), như mục 8.
+**Difference array** is especially suitable when transitions **add to a target range** and we scan targets sequentially to accumulate; it reduces each range broadcast to O(1), as in section 8.
 
-**Không chọn cấu trúc nặng hơn nếu không cần.** Nếu các trạng thái chỉ được bổ sung tuần tự và câu hỏi luôn là tổng một đoạn nguồn đã chốt, mảng P thường đơn giản và nhanh hơn Fenwick/segment tree về cả thời gian và độ khó code.
+**Do not choose a heavier structure unnecessarily.** If states are simply appended sequentially and queries are always the sum over a finalized source segment, array P is usually simpler and faster than a Fenwick or segment tree in both runtime and code complexity.
 
-## 17. Hai chiều và các mẫu chuyển theo hình chữ nhật
+## 17. Two dimensions and rectangular transition patterns
 
-Ý tưởng prefix có thể mở rộng sang DP hai chiều nếu nhiều chuyển là **tổng trên một hình chữ nhật của các trạng thái đã hoàn tất**.
+The prefix idea extends to 2D DP if many transitions are **sums over a rectangle of already completed states**.
 
-Ví dụ một trạng thái dp[i][j] cần tổng các dp[x][y] trong hình chữ nhật:
+For instance, a state dp[i][j] needs the sum of dp[x][y] in the rectangle:
 
 **x∈[r1,r2), y∈[c1,c2)**,
 
-và toàn bộ những trạng thái nguồn ấy **đã được tính trước** theo thứ tự DP được chọn.
+and all those source states **have already been computed** in the chosen DP order.
 
-Đặt tổng tiền tố hai chiều:
+Define the 2D prefix sum:
 
 **P[i+1][j+1] = dp[i][j] + P[i][j+1] + P[i+1][j] − P[i][j]**.
 
-Khi đó tổng hình chữ nhật là:
+Then the rectangle sum is:
 
 **P[r2][c2] − P[r1][c2] − P[r2][c1] + P[r1][c1]**.
 
-Nếu chỉ cần dùng kết quả modulo M, chuẩn hóa sau khi cộng/trừ.
+If results are modulo M, normalize after addition/subtraction.
 
-### Cảnh báo về phụ thuộc
+### Dependency warning
 
-Công thức hình chữ nhật O(1) **không tự bảo đảm một quy hoạch động hai chiều hợp lệ**. Nếu hình chữ nhật chứa **chính dp[i][j]** hoặc các trạng thái ở “tương lai” chưa tính, việc gộp sẽ tạo phụ thuộc vòng hoặc đọc giá trị chưa sẵn sàng.
+The O(1) rectangle formula **does not by itself guarantee a valid 2D DP**. If the rectangle includes **dp[i][j] itself** or uncomputed "future" states, aggregating creates circular dependencies or reads uninitialized values.
 
-Hãy viết **thứ tự tô-pô** của các trạng thái trước, rồi mới xây cấu trúc prefix theo đúng thứ tự ấy. Trong vài bài, cách dùng **DP cộng dồn theo hàng** hoặc mảng prefix chỉ trên những hàng đã hoàn thành dễ đúng hơn việc tạo một bảng P 2D toàn cục ngay từ đầu.
+Write out the **topological order** of states first, and build prefix structures strictly following that order. In some problems, using **row-wise cumulative DP** or prefix arrays only over completed rows is less error-prone than maintaining a global 2D P table from the start.
 
-## 18. Lỗi thường gặp khi tối ưu chuyển theo đoạn
+## 18. Common mistakes when optimizing range transitions
 
-1. **Nhầm tổng tiền tố dữ liệu với tổng tiền tố DP.** Một prefix của mảng đầu vào không tự trả tổng các cách dp[j].
-2. **Dùng sai đoạn đóng/mở.** Tổng dp[l..r] phải là P[r+1]−P[l], không phải P[r]−P[l].
-3. **Không khởi tạo dp[0]=1 cho bài đếm dãy bước.** Làm mất mọi cách xuất phát từ 0.
-4. **Quên cập nhật P[i+1] sau khi tính dp[i].** Những trạng thái sau đọc prefix thiếu dp[i].
-5. **Đọc P[i+1] để tính dp[i] khi L=0.** Tự phụ thuộc vào trạng thái đang tính; không phải DP một chiều tiến lên chuẩn.
-6. **Cho phép chỉ số nguồn âm.** Phải cắt left bằng max(0,i−R), hoặc kiểm tra từng j.
-7. **Không xử lý khoảng rỗng.** Khi right<left, tổng bằng 0, không được truy cập P[right+1] vô nghĩa.
-8. **Gộp cả đoạn khi chỉ một số chỉ số trong đoạn được phép chuyển.** Kết quả đếm thừa; phải phân hoạch nguồn đúng điều kiện.
-9. **Tính một trạng thái nhiều lần vì các khoảng chồng lấn.** Hợp các khoảng phải được xử lý theo đúng ngữ nghĩa có/không tính trùng.
-10. **Áp dụng công thức modulo rồi để kết quả âm trong Java.** Chuẩn hóa phép trừ.
-11. **Dùng kết quả đếm modulo 0 để kết luận vô nghiệm.** Số cách thật có thể khác 0.
-12. **Cộng các giá trị trước modulo bằng int khi có nguy cơ tràn.** Chọn long hoặc phép toán an toàn với giới hạn M.
-13. **Dùng prefix subtraction để lấy min/max.** Không có phép nghịch đảo như cộng.
-14. **Đảo hướng chuyển nguồn/đích.** “Đích hỏi tổng từ đoạn nguồn” khác “nguồn cộng vào đoạn đích”; một bên hợp prefix, bên kia hợp difference array.
-15. **Quên dấu trừ tại r+1 trong mảng hiệu.** Đóng góp bị kéo dài sang các đích ngoài khoảng.
-16. **Phát chuyển đến i hoặc chỉ số nhỏ hơn i.** Nếu không có cấu trúc xử lý vòng, thứ tự trái sang phải không còn hợp lệ.
-17. **Duyệt bounded knapsack như unbounded coin.** Có thể sử dụng vượt giới hạn số lượng một loại tiền.
-18. **Nhầm hai giá trị cùng mệnh giá là hai loại phân biệt.** Cần xác định có đếm theo loại/vật hay theo tổ hợp mệnh giá.
-19. **Quên phần tử s−(c+1)w hết hạn khi trượt cửa sổ.** Sẽ dùng quá c đồng.
-20. **Chỉ xử lý phần dư 0 của bounded coin.** Mọi s đều thuộc một lớp s mod w; bỏ lớp khác làm sai kết quả.
-21. **Không tách prev và next theo loại tiền.** Đọc giá trị đã cập nhật của cùng loại có thể làm trùng cách hoặc vượt giới hạn.
-22. **Tuyên bố O(n) nhưng thao tác gộp không hằng thời gian.** BigInteger, cấu trúc trạng thái lớn hoặc map phức tạp có thể tăng chi phí.
-23. **Không tính giới hạn bộ nhớ.** Prefix một chiều là O(n), prefix 2D là O(RC), còn nhiều lớp dư có thể cần cấu trúc quản lý hợp lý.
-24. **Tối ưu trước khi chứng minh recurrence.** Một thuật toán nhanh cho công thức chuyển sai vẫn trả đáp án sai.
+1. **Confusing input prefix sums with DP prefix sums.** A prefix of the input array does not give the sum of ways dp[j].
+2. **Mixing up closed/open bounds.** Sum of dp[l..r] must be P[r+1]−P[l], not P[r]−P[l].
+3. **Forgetting to initialize dp[0]=1 in step-counting problems.** Loses all ways starting from 0.
+4. **Forgetting to update P[i+1] after computing dp[i].** Subsequent states read prefixes missing dp[i].
+5. **Reading P[i+1] to compute dp[i] when L=0.** Self-dependency on the state being computed; not standard forward 1D DP.
+6. **Allowing negative source indices.** Must clamp `left` with max(0,i−R), or check each j.
+7. **Not handling empty intervals.** When right<left, the sum is 0; do not read a meaningless P[right+1].
+8. **Summing an entire interval when only some indices in the interval are valid transitions.** Overcounts; must partition sources by the true condition.
+9. **Counting a state multiple times due to overlapping intervals.** Interval unions must match duplicate/non-duplicate semantics.
+10. **Applying modulo and leaving negative results in Java.** Normalize subtraction.
+11. **Concluding unreachability from a modulo-0 count.** The true count can be nonzero.
+12. **Summing values before modulo in `int` when overflow is possible.** Use `long` or operations safe for modulus M.
+13. **Using prefix subtraction for min/max.** No inverse like addition exists.
+14. **Swapping source/target transition direction.** "Target pulls sum from source range" differs from "source adds into target range"; one suits prefixes, the other difference arrays.
+15. **Forgetting the minus sign at r+1 in a difference array.** Contributions leak to targets outside the range.
+16. **Broadcasting transitions to i or indices smaller than i.** Without cycle-handling structures, left-to-right order is invalid.
+17. **Running bounded knapsack like unbounded coin change.** Can exceed the quantity limit of a coin type.
+18. **Treating two entries with the same denomination as two distinct types.** Clarify whether counting is by item/type or by denomination combination.
+19. **Forgetting the expired element s−(c+1)w when sliding the window.** Uses more than c coins.
+20. **Processing only remainder 0 in bounded coins.** Every s belongs to a class s mod w; skipping other classes breaks the answer.
+21. **Failing to separate `prev` and `next` per coin type.** Reading updated values of the same type causes duplicate counting or limit violations.
+22. **Claiming O(n) when aggregation is not constant time.** `BigInteger`, large state structs, or complex maps can increase cost.
+23. **Ignoring memory limits.** 1D prefix is O(n), 2D prefix is O(RC), and multiple residue classes need proper memory sizing.
+24. **Optimizing before proving the recurrence.** A fast algorithm for a wrong recurrence still gives the wrong answer.
 
-## 19. Kiểm thử bằng cách đối chiếu với phép chuyển trực tiếp
+## 19. Testing by cross-checking against direct transitions
 
-Để bảo đảm tối ưu chỉ thay đổi **cách tính**, không thay đổi **kết quả**, nên giữ một phiên bản chậm nhưng rõ ràng cho các ca nhỏ.
+To ensure optimization changes only **how it computes**, not **the result**, keep a slow but clear version for small cases.
 
-### Bài bước nhảy cố định
+### Fixed-step problem
 
 ~~~text
 slow[0] = 1
@@ -892,9 +892,9 @@ for i = 1..n:
             slow[i] += slow[i-d]
 ~~~
 
-Đối chiếu **mọi slow[i]** với dp[i] tính từ prefix, không chỉ đối chiếu riêng dp[n].
+Compare **every slow[i]** against dp[i] from prefixes, not only dp[n].
 
-### Bài nguồn phát tới đoạn đích
+### Source-broadcasting-to-target-range problem
 
 ~~~text
 slow[0] = 1
@@ -904,14 +904,14 @@ for i = 0..n-1:
             slow[i+d] += slow[i]
 ~~~
 
-Vì mọi bước dương, nguồn i được xử lý trước đích, nên đây là một chuẩn tham chiếu đúng.
+Because all steps are positive, source i is processed before its targets, making this a valid reference.
 
-### Bài bounded coin
+### Bounded coin problem
 
 ~~~text
-prev[0] = 1; các prev[s>0] = 0
+prev[0] = 1; prev[s>0] = 0
 
-for mỗi loại (w,c):
+for each type (w,c):
     next[*] = 0
     for s = 0..T:
         for k = 0..c:
@@ -920,78 +920,78 @@ for mỗi loại (w,c):
     prev = next
 ~~~
 
-Phiên bản chậm có thể chạy trên T nhỏ để so với sliding-window DP. Nhớ dùng **cùng quy tắc modulo hoặc số nguyên chính xác** trong hai phiên bản so sánh.
+The slow version can run on small T to check sliding-window DP. Remember to use **the same modulo or exact-integer rule** in both compared versions.
 
-### Những ca biên cần ưu tiên
+### Priority edge cases
 
-| Trường hợp | Kết quả/điều cần kiểm tra |
+| Case | Expected outcome / check |
 | --- | --- |
-| target=0 | Một cách rỗng, dp[0]=1 |
-| L=R | Chỉ một loại bước nhảy |
-| target<L | Không đến được đích dương |
-| R rất lớn hơn target | Chặn nguồn âm và đích vượt n đúng |
-| Vị trí có minStep>khoảng còn lại | Không phát tới đích vượt n |
-| Nhiều nguồn cùng đích | Phải cộng tất cả |
-| Khoảng nguồn rỗng | dp[i]=0 |
-| Bounded loại tiền có limit=0 | Không thay đổi số cách |
-| Bounded mệnh giá >target | Không chọn loại đó |
-| Bounded target=0 | Một tổ hợp rỗng |
-| Các đường chuyển có trọng số âm/zero-step | Không tự áp dụng DP tiến lên nếu phụ thuộc không còn acyclic |
-| Modulo gây tổng bằng 0 | Không suy ra không có lời giải |
+| target=0 | One empty way, dp[0]=1 |
+| L=R | Only one step length |
+| target<L | Positive target unreachable |
+| R much larger than target | Clamp negative sources and targets beyond n properly |
+| Position with minStep > remaining distance | Broadcasts nothing beyond n |
+| Multiple sources hitting the same target | Must sum all |
+| Empty source range | dp[i]=0 |
+| Bounded coin type with limit=0 | Does not change way count |
+| Bounded denomination > target | Type cannot be picked |
+| Bounded target=0 | One empty combination |
+| Transitions with negative/zero weights | Do not blindly apply forward DP if dependencies are no longer acyclic |
+| Modulo producing sum 0 | Do not infer no solution exists |
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-check exercises
 
-**Câu 1.** Cho dp[0..4]=[1,0,1,1,1], P[0]=0. Tổng dp[2]+dp[3]+dp[4] lấy bằng hiệu prefix nào?  
-**Đáp án:** **P[5]−P[2]=4−1=3**.
+**Q1.** Given dp[0..4]=[1,0,1,1,1], P[0]=0. Which prefix difference gives dp[2]+dp[3]+dp[4]?  
+**Answer:** **P[5]−P[2]=4−1=3**.
 
-**Câu 2.** Có các bước dài 2 hoặc 3, hỏi số cách đến vị trí 8.  
-**Đáp án:** **4**: 2+2+2+2, 2+3+3, 3+2+3, 3+3+2.
+**Q2.** Steps of length 2 or 3 are allowed; how many ways to reach position 8?  
+**Answer:** **4**: 2+2+2+2, 2+3+3, 3+2+3, 3+3+2.
 
-**Câu 3.** Với bước cuối trong [L,R], khoảng chỉ số nguồn j cho dp[i] là gì?  
-**Đáp án:** **[max(0,i−R), i−L]** nếu đầu trái không vượt đầu phải; nếu không thì không có nguồn.
+**Q3.** With last step in [L,R], what is the source index range j for dp[i]?  
+**Answer:** **[max(0,i−R), i−L]** if left endpoint does not exceed right endpoint; otherwise no sources.
 
-**Câu 4.** Vì sao phải có L≥1 trong công thức DP tiến lên theo chỉ số i?  
-**Đáp án:** Để mọi nguồn j=i−d < i, tức giá trị nguồn đã được tính trước; với bước 0 có thể xuất hiện tự phụ thuộc.
+**Q4.** Why must L≥1 hold in forward index-ordered DP?  
+**Answer:** So every source j=i−d < i, meaning source values are already computed; a step of 0 can introduce self-dependency.
 
-**Câu 5.** Cho P[7]=5 và P[3]=2 theo modulo M=7. Tổng dp[3..6] modulo 7 bằng bao nhiêu?  
-**Đáp án:** **(5−2) mod 7 = 3**.
+**Q5.** Given P[7]=5 and P[3]=2 modulo M=7. What is the sum dp[3..6] modulo 7?  
+**Answer:** **(5−2) mod 7 = 3**.
 
-**Câu 6.** Nếu P[r+1]=2 và P[l]=5 theo modulo 7, tổng đoạn bằng bao nhiêu?  
-**Đáp án:** **(2−5) mod 7 = 4**, không phải −3.
+**Q6.** If P[r+1]=2 and P[l]=5 modulo 7, what is the range sum?  
+**Answer:** **(2−5) mod 7 = 4**, not −3.
 
-**Câu 7.** Khi một nguồn j có thể gửi cùng đóng góp tới các đích [l,r], cập nhật difference array thế nào?  
-**Đáp án:** **diff[l]+=dp[j]**, **diff[r+1]−=dp[j]**; trong lượt quét đích lấy tổng chạy của diff.
+**Q7.** When a source j sends the same contribution to targets [l,r], how is the difference array updated?  
+**Answer:** **diff[l]+=dp[j]**, **diff[r+1]−=dp[j]**; during the target scan, take the running sum of diff.
 
-**Câu 8.** Với biến thể nhảy theo vị trí xuất phát trong mục 8, dp[5] là bao nhiêu?  
-**Đáp án:** **6** vì dp[5]=dp[2]+dp[3]+dp[4]=2+1+3.
+**Q8.** In the start-dependent jump variant of section 8, what is dp[5]?  
+**Answer:** **6** because dp[5]=dp[2]+dp[3]+dp[4]=2+1+3.
 
-**Câu 9.** Trong bounded coin, vì sao gộp theo phần dư s mod w?  
-**Đáp án:** Các nguồn s−k×w của cùng một trạng thái đều có cùng phần dư modulo w; chúng là một cửa sổ liên tiếp khi duyệt lớp đồng dư ấy.
+**Q9.** In bounded coins, why group by remainder s mod w?  
+**Answer:** The sources s−k×w of the same state all share the same remainder modulo w; they form a contiguous window when traversing that residue class.
 
-**Câu 10.** Với đồng tiền [1,2,3], giới hạn [2,2,1], tổng 5 có bao nhiêu tổ hợp?  
-**Đáp án:** **3**: 3+2, 3+1+1, 2+2+1.
+**Q10.** With coins [1,2,3], limits [2,2,1], how many combinations make sum 5?  
+**Answer:** **3**: 3+2, 3+1+1, 2+2+1.
 
-**Câu 11.** Có thể dùng prefix min rồi lấy hiệu để tìm min trên đoạn như khi tính tổng không?  
-**Đáp án:** **Không**, vì phép min không có phép nghịch đảo loại bỏ tiền tố đã bỏ đi.
+**Q11.** Can we take prefix minimums and subtract to find a range minimum like sums?  
+**Answer:** **No**, because min has no inverse operation to undo an excluded prefix.
 
-**Câu 12.** Nếu dp[i] nhận tổng từ hai đoạn nguồn rời nhau, có phải duyệt toàn bộ các chỉ số không?  
-**Đáp án:** Không. Tính **hai hiệu prefix** rồi cộng; thời gian O(2)=O(1).
+**Q12.** If dp[i] receives sums from two disjoint source intervals, do we have to iterate over all indices?  
+**Answer:** No. Compute **two prefix differences** and add them; time O(2)=O(1).
 
-**Câu 13.** Khi một trạng thái j có đóng góp trọng số (a×i+b×j)×dp[j] vào dp[i], có thể giữ những prefix nào?  
-**Đáp án:** Prefix của **dp[j]** và prefix của **j×dp[j]**, vì trọng số có thể tách thành hai thành phần tuyến tính.
+**Q13.** When state j contributes weight (a×i+b×j)×dp[j] to dp[i], which prefixes can be maintained?  
+**Answer:** Prefix of **dp[j]** and prefix of **j×dp[j]**, since the weight splits into two linear components.
 
-**Câu 14.** Khi số cách đếm modulo M bằng 0, có thể kết luận trạng thái không đạt được không?  
-**Đáp án:** Không. Số cách thật có thể là một bội số dương của M; cần theo dõi tính tồn tại riêng nếu bài yêu cầu.
+**Q14.** When the modulo-M count is 0, can we conclude the state is unreachable?  
+**Answer:** No. The true count may be a positive multiple of M; track reachability separately if required.
 
-## 21. Ghi nhớ
+## 21. Takeaways
 
-**Tổng tiền tố để gom các phép chuyển theo đoạn** là kỹ thuật nhìn công thức DP ở cấp **tập tiền nhiệm**:
+**Prefix sums for grouping range transitions** is a technique that views a DP recurrence at the **predecessor set** level:
 
-- Nếu **dp[i] là tổng của một đoạn trạng thái trước**, duy trì **P[t]=sum(dp[0..t))** và tính **dp[i]=P[right+1]−P[left]** trong O(1).
-- Nếu **dp[i] phải cộng đến cả đoạn đích**, dùng **difference array**: thêm ở đầu đoạn, trừ ngay sau cuối đoạn, quét một lần để nhận tổng đóng góp.
-- Nếu nguồn có dạng **s,s−w,s−2w,...**, hãy **nhóm theo lớp đồng dư modulo w**; bounded knapsack có thể dùng cửa sổ trượt thay vì duyệt từng số lượng k.
-- Khi kết quả đếm lấy modulo, **chuẩn hóa phép trừ** và không đánh đồng số cách modulo 0 với trạng thái vô nghiệm.
-- **Chứng minh tập nguồn chính xác và thứ tự phụ thuộc đúng** trước khi tối ưu: không cộng nhầm chuyển bất hợp lệ, không tự phụ thuộc, không đếm trùng.
-- Tối ưu chỉ làm giảm chi phí **tính cùng một recurrence**, không được âm thầm thay đổi ý nghĩa của dp hay cách đếm lời giải.
+- If **dp[i] is the sum of a range of previous states**, maintain **P[t]=sum(dp[0..t))** and compute **dp[i]=P[right+1]−P[left]** in O(1).
+- If **dp[i] adds to a target range**, use a **difference array**: add at the range start, subtract right after the range end, and scan once to receive accumulated contributions.
+- If sources have the form **s,s−w,s−2w,...**, **group by residue class modulo w**; bounded knapsack can use a sliding window instead of looping over quantity k.
+- When counting modulo a number, **normalize subtraction** and do not equate a modulo-0 count with an impossible state.
+- **Prove the exact source set and valid dependency order** before optimizing: never include invalid transitions, self-dependencies, or double counting.
+- Optimization reduces only the cost of **computing the same recurrence**, and must never silently change the meaning of dp or how solutions are counted.
 
-Khi gặp một DP quá chậm vì **mỗi trạng thái đều phải lặp lại phép cộng trên một vùng chỉ số**, hãy thử **đổi biến để các tiền nhiệm thành một đoạn**, rồi đặt câu hỏi: “Có thể lấy toàn bộ đoạn này bằng **hai tổng tiền tố** hay không?”. Đây thường là bước biến một lời giải O(n²) thành **O(n)** một cách đơn giản và có chứng minh.
+When encountering a DP that is too slow because **each state repeats additions over an index region**, try **changing variables so predecessors form an interval**, and ask: "Can this entire segment be fetched using **two prefix sums**?" This is often the step that turns an O(n²) solution into a simple, provable **O(n)** one.

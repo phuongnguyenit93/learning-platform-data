@@ -1,40 +1,40 @@
-# Rà soát thư viện cũ và cập nhật các thành phần build có lỗ hổng trong Apache Ant
+# Auditing Outdated Libraries and Updating Vulnerable Build Components in Apache Ant
 
-Một dự án Java có thể sử dụng mã nguồn ứng dụng mới nhưng vẫn chạy quy trình build trên **Apache Ant cũ**, nạp một JAR tiện ích được sao chép từ nhiều năm trước hoặc dùng task bên thứ ba không còn được duy trì. Những thành phần này hoạt động trong lúc build, thường trên máy lập trình viên hoặc runner CI có quyền đọc mã nguồn, biến môi trường và thông tin xác thực phát hành. Vì vậy, kiểm tra lỗ hổng **chỉ ở thư viện được đóng gói vào ứng dụng** là chưa đủ để đánh giá an toàn của toàn bộ quy trình build.
+A Java project may run modern application source code yet still execute its build process on an **outdated Apache Ant**, load a utility JAR copied years ago, or rely on an unmaintained third-party task. These components run at build time, often on developer workstations or CI runners holding privileges to read source code, environment variables, and release credentials. Therefore, checking vulnerabilities **only in libraries packaged into the application** is insufficient to assess the security of the whole build process.
 
-Mục tiêu của bài học là xây dựng quy trình có thể lặp lại: **kiểm kê chính xác thành phần đang được Ant sử dụng → xác minh lỗ hổng và mức độ ảnh hưởng → cập nhật có kiểm soát → chạy lại kiểm tra → chặn phát hành nếu rủi ro chưa được xử lý theo chính sách**. Nội dung tập trung vào Ant và thư viện build; không giả định một phiên bản cụ thể nào đang có lỗ hổng tại thời điểm đọc bài.
+This lesson aims to build a repeatable workflow: **accurately inventory components used by Ant → verify vulnerabilities and impact → update in a controlled manner → re-run checks → block release if risks remain unaddressed under policy**. The content focuses on Ant and build libraries; it assumes no specific version is vulnerable at the time of reading.
 
-## 1. Vì sao thư viện build cũ là một rủi ro riêng?
+## 1. Why Are Outdated Build Libraries a Separate Risk?
 
-Thư viện runtime của ứng dụng và thư viện build có vai trò khác nhau:
+Application runtime libraries and build libraries serve different roles:
 
-- **Runtime dependency** được ứng dụng dùng khi chạy; một số được đưa vào JAR/WAR hoặc đường dẫn chạy của dịch vụ.
-- **Build dependency** được Ant hay các task mở rộng tải vào JVM để biên dịch, kiểm thử, tạo tài liệu, biến đổi tài nguyên, ký hoặc phát hành artifact.
-- **Công cụ ngoài** như trình phân tích mã, trình tạo mã hoặc công cụ đóng gói có thể được gọi bằng `<exec>`. Chúng không nhất thiết xuất hiện trong classpath Java nhưng vẫn là một phần chuỗi cung ứng build.
+- **Runtime dependencies** are used by the application when running; some are bundled into JAR/WAR archives or placed on the service's runtime path.
+- **Build dependencies** are loaded into the JVM by Ant or extension tasks to compile, test, generate documentation, transform resources, sign, or publish artifacts.
+- **External tools** such as code analyzers, code generators, or packaging tools may be invoked via `<exec>`. They do not necessarily appear on the Java classpath, yet remain part of the build supply chain.
 
-Ví dụ, `<taskdef>` nạp một JAR tiện ích để cung cấp task tùy biến. Khi Ant thực thi task đó, mã Java bên trong JAR hoạt động với quyền của tiến trình Ant. Nếu task bị thay thế, lỗi thời hoặc dùng một thư viện dễ bị khai thác, hậu quả có thể xảy ra **ngay tại thời điểm build**, trước khi artifact ứng dụng được tạo ra.
+For instance, `<taskdef>` loads a utility JAR to provide a custom task. When Ant executes that task, the Java code inside the JAR runs with the privileges of the Ant process. If the task is swapped, outdated, or relies on an exploitable library, impact can happen **right at build time**, before the application artifact is ever produced.
 
-Các rủi ro đáng quan tâm gồm: xử lý tệp không tin cậy, thư viện XML hoặc nén lỗi thời, tải mã từ nguồn không kiểm soát, công cụ có quyền truy cập secret CI, task có thể chạy lệnh hệ thống và việc sử dụng JAR không rõ nguồn gốc. Không phải mọi cảnh báo CVE đều có thể khai thác trong mỗi build; cần đánh giá **phiên bản thực dùng và bối cảnh hoạt động**, thay vì chỉ đếm số cảnh báo.
+Notable risks include: processing untrusted files, outdated XML or compression libraries, downloading code from uncontrolled sources, tools having access to CI secrets, tasks capable of running system commands, and using JARs of unknown provenance. Not every CVE alert is exploitable in every build; evaluate **the actual version in use and its operational context**, rather than merely counting alerts.
 
-## 2. Kiểm kê đúng những gì Ant thật sự nạp
+## 2. Inventorying Exactly What Ant Actually Loads
 
-Trước khi tìm bản cập nhật, phải biết thành phần nào đang được sử dụng. Cùng một repository có thể cho kết quả build khác nhau giữa máy lập trình viên và CI nếu classpath, bản Ant hay thư viện đặt trong thư mục cá nhân không giống nhau.
+Before searching for updates, you must know which components are in use. The same repository can produce different build outcomes between developer machines and CI if classpaths, Ant installations, or libraries placed in personal directories differ.
 
-| Lớp cần kiểm kê | Ví dụ vị trí hoặc cơ chế | Câu hỏi cần trả lời |
+| Layer to Inventory | Example Locations or Mechanisms | Questions to Answer |
 | --- | --- | --- |
-| Bản Apache Ant | Bản `ant` được gọi từ `PATH`, Ant do IDE hoặc CI cài đặt | Ant thực tế là phiên bản nào? Đến từ bản phân phối nào? |
-| Java chạy Ant | JDK/JRE dùng khởi động tiến trình Ant | Java phiên bản nào và do nhà cung cấp nào phát hành? |
-| JAR của Ant và task tùy chọn | Thư mục `lib` trong bản phân phối Ant | Có JAR bổ sung hoặc bản khác được chèn vào không? |
-| Thư viện Ant ở phạm vi người dùng | Thường là `${user.home}/.ant/lib` | CI và máy cá nhân có đang nạp khác nhau không? |
-| Thư viện thêm lúc khởi chạy | `ant -lib ...` | Script hoặc job CI có thêm classpath ngoài repository không? |
-| Task tùy biến của dự án | `<taskdef>`, `<typedef>`, `classpath`, `classpathref` | Task được nạp từ file JAR nào, phiên bản nào? |
-| Thư viện do Ivy hoặc công cụ khác giải quyết | `ivy.xml`, cấu hình resolver, cache và kho Maven/Ivy | Dependency trực tiếp và bắc cầu là gì? Có khóa phiên bản không? |
-| JAR được chép vào repository | `tools/`, `lib/`, `build-tools/` | Có tọa độ phát hành, checksum và nơi lấy đáng tin cậy không? |
-| Chương trình gọi bằng Ant | `<exec executable="...">` | Executable được lấy từ đâu, phiên bản nào, có nằm trên `PATH` không? |
+| Apache Ant installation | `ant` invoked from `PATH`, Ant installed by IDE or CI | Which Ant version runs in practice? Which distribution did it come from? |
+| Java running Ant | JDK/JRE used to launch the Ant process | Which Java version and which vendor release? |
+| Ant JARs and optional tasks | `lib` directory inside the Ant distribution | Were extra JARs or different versions dropped in? |
+| User-scoped Ant libraries | Typically `${user.home}/.ant/lib` | Are CI and personal machines loading different files? |
+| Libraries added at startup | `ant -lib ...` | Do scripts or CI jobs add classpath entries outside the repository? |
+| Project custom tasks | `<taskdef>`, `<typedef>`, `classpath`, `classpathref` | From which JAR file and version is the task loaded? |
+| Libraries resolved by Ivy or other tools | `ivy.xml`, resolver configs, caches, and Maven/Ivy repos | What are direct and transitive dependencies? Are versions pinned? |
+| JARs checked into the repository | `tools/`, `lib/`, `build-tools/` | Are release coordinates, checksums, and trusted sources recorded? |
+| Programs invoked by Ant | `<exec executable="...">` | Where does the executable come from, what version, and is it on `PATH`? |
 
-### 2.1. Ghi nhận môi trường Ant và Java
+### 2.1. Recording the Ant and Java Environment
 
-Trên môi trường có Ant, các lệnh sau hữu ích cho bước khám phá:
+In an environment with Ant, these commands assist discovery:
 
 ```bash
 ant -version
@@ -42,9 +42,9 @@ ant -diagnostics
 java -version
 ```
 
-`ant -version` cho biết bản Ant đang thực thi. `ant -diagnostics` thu thập thêm thông tin môi trường, thư viện và các thành phần Ant nhìn thấy; nên xem đầu ra để tìm điểm khác biệt giữa máy phát triển và CI. `java -version` cho biết Java mà lệnh `java` trên `PATH` sử dụng, **chưa chắc** là JVM đang chạy Ant nếu script khởi động chọn Java theo `JAVA_HOME` hoặc cơ chế riêng. Vì vậy, cần đối chiếu cả dữ liệu Java trong chẩn đoán Ant.
+`ant -version` reports the executing Ant version. `ant -diagnostics` gathers additional environment details, libraries, and components visible to Ant; inspect its output to spot differences between developer machines and CI. `java -version` shows the Java used by the `java` command on `PATH`, which is **not necessarily** the JVM running Ant if startup scripts pick Java via `JAVA_HOME` or a custom mechanism. Thus, cross-check Java details inside Ant diagnostics as well.
 
-Trong một `build.xml`, có thể in một số property cơ bản:
+Inside a `build.xml`, basic properties can be printed:
 
 ```xml
 <target name="show-build-environment">
@@ -56,125 +56,125 @@ Trong một `build.xml`, có thể in một số property cơ bản:
 </target>
 ```
 
-Các thông tin này giúp giải thích sự khác biệt phiên bản và vị trí nạp thư viện. Tuy nhiên, log chẩn đoán có thể chứa đường dẫn người dùng, cấu hình môi trường hoặc thông tin nhạy cảm khác; hãy kiểm soát phạm vi chia sẻ thay vì đăng công khai toàn bộ log.
+These details help explain version discrepancies and library loading locations. However, diagnostic logs can contain user paths, environment configurations, or other sensitive details; restrict sharing rather than publishing full logs publicly.
 
-### 2.2. Tìm các nơi khai báo thư viện build
+### 2.2. Locating Build Library Declarations
 
-Khi rà soát dự án, cần tìm những cấu hình như:
+When auditing a project, look for configurations such as:
 
 ```xml
-<!-- Nạp một task từ file JAR chỉ định. -->
+<!-- Load a task from a specified JAR file. -->
 <taskdef name="custom-audit"
          classname="example.build.AuditTask"
          classpath="tools/ant-libs/custom-audit.jar"/>
 
-<!-- Tạo classpath từ các thư viện task trong thư mục. -->
+<!-- Build a classpath from task libraries in a directory. -->
 <path id="custom.tasks.classpath">
     <fileset dir="tools/ant-libs" includes="*.jar"/>
 </path>
 ```
 
-`example.build.AuditTask` là tên lớp **giả định để minh họa cú pháp**, không phải một task được cài sẵn trong Ant. Khi áp dụng thực tế, phải biết chính xác JAR nào cung cấp class đó và các dependency liên quan. Với một thư mục chứa nhiều `*.jar`, cần ghi lại **danh sách tệp thực tế**, không chỉ ghi “có thư viện trong `tools/ant-libs`”.
+`example.build.AuditTask` is a **hypothetical class name illustrating syntax**, not a task built into Ant. When applying this in practice, identify the exact JAR providing that class and its related dependencies. For a directory containing multiple `*.jar` files, record the **exact list of files**, rather than merely noting “libraries exist in `tools/ant-libs`”.
 
-Ngoài `build.xml` chính, các tệp được `<import>` hoặc `<include>`, script gọi Ant, cấu hình task được IDE chèn vào và tham số `-lib` cũng có thể làm thay đổi thành phần được nạp. Cần kiểm tra cả những đường đi này, nhất là khi kết quả CI khác kết quả tại máy cá nhân.
+Beyond the main `build.xml`, files pulled in via `<import>` or `<include>`, Ant wrapper scripts, task configurations injected by IDEs, and `-lib` flags can all alter loaded components. Inspect these paths too, especially when CI differs from local runs.
 
-### 2.3. Xác định danh tính của JAR
+### 2.3. Identifying a JAR's Provenance
 
-Tên như `utility.jar` hoặc `commons.jar` thường **không đủ** để xác định sản phẩm, phiên bản và lỗ hổng. Một số JAR có metadata trong `META-INF/MANIFEST.MF` hoặc `META-INF/maven/.../pom.properties`; có thể xem danh sách nội dung bằng công cụ JDK:
+Names like `utility.jar` or `commons.jar` are usually **insufficient** to determine product, version, and vulnerabilities. Some JARs include metadata in `META-INF/MANIFEST.MF` or `META-INF/maven/.../pom.properties`; list contents using the JDK tool:
 
 ```bash
 jar tf tools/ant-libs/custom-audit.jar
 ```
 
-Không phải JAR nào cũng có metadata đầy đủ. JAR được đóng gói lại, đổi tên hoặc gộp nhiều thư viện (*shaded/fat JAR*) có thể làm mất tọa độ gốc. Khi không xác định được nguồn, cần đối chiếu checksum với bản phát hành đáng tin cậy, tài liệu đi kèm hoặc lịch sử đưa tệp vào repository. Không nên tự suy đoán phiên bản dựa vào tên lớp hay ngày sửa tệp.
+Not every JAR has complete metadata. Repackaged, renamed, or combined (*shaded/fat*) JARs can strip original coordinates. When origin cannot be identified, compare checksums against trusted releases, accompanying documentation, or repository commit history. Never guess a version from class names or file modification dates.
 
-## 3. Lập bảng tài sản để theo dõi cập nhật
+## 3. Building an Asset Table to Track Updates
 
-Một bảng kiểm kê có cấu trúc giúp người bảo trì biết cần kiểm tra và nâng cấp thành phần nào. Ví dụ **dữ liệu minh họa**, không mô tả lỗ hổng có thật:
+A structured inventory helps maintainers see which components need inspection and upgrading. **Illustrative data** below (not describing any real vulnerability):
 
-| Thành phần | Được nạp ở đâu? | Phiên bản hiện tại | Nguồn xác minh | Tình trạng rà soát |
+| Component | Where Loaded? | Current Version | Verification Source | Audit Status |
 | --- | --- | --- | --- | --- |
-| Apache Ant | Runner CI | Ghi theo `ant -version` | Bản phân phối và trang phát hành chính thức | Chưa đối chiếu cảnh báo |
-| JDK chạy Ant | `JAVA_HOME` của CI | Ghi theo log chẩn đoán | Thông tin nhà cung cấp JDK | Chưa đối chiếu bản vá |
-| Task tạo báo cáo | `tools/ant-libs/report-task.jar` | Chưa xác định | Cần tìm manifest, tọa độ và checksum | Chờ xác minh |
-| Thư viện XML của task | Đường dẫn phụ thuộc của task | Ghi theo resolver/JAR thực tế | Metadata gói và advisory | Chưa phân tích phạm vi ảnh hưởng |
-| Công cụ phân tích chất lượng | `<exec>` trong target `quality` | Ghi theo lệnh phiên bản của công cụ | Trang phát hành của công cụ | Chưa đối chiếu cảnh báo |
+| Apache Ant | CI runner | Record from `ant -version` | Official distribution and release page | Not yet cross-checked with advisories |
+| JDK running Ant | CI `JAVA_HOME` | Record from diagnostic logs | JDK vendor information | Not yet checked against patches |
+| Reporting task | `tools/ant-libs/report-task.jar` | Unidentified | Locate manifest, coordinates, and checksum | Pending verification |
+| Task's XML library | Task dependency path | Record from actual resolver/JAR | Package metadata and advisories | Impact scope not yet analyzed |
+| Quality analysis tool | `<exec>` in `quality` target | Record from tool's version command | Tool's release page | Not yet cross-checked with advisories |
 
-Với mỗi dòng, nên bổ sung chủ sở hữu, ngày kiểm tra, môi trường sử dụng, **đường dẫn hoặc tọa độ cụ thể**, checksum (khi là tệp nhị phân), advisory liên quan và hành động xử lý. Những thuộc tính này giúp phân biệt “có cảnh báo trong cơ sở dữ liệu” với “bản nhị phân đang chạy trong CI thực sự bị ảnh hưởng”.
+For each row, add owner, check date, usage environment, **exact path or coordinates**, checksum (for binaries), relevant advisories, and planned action. These fields distinguish “an alert exists in a database” from “the binary running in CI is genuinely affected.”
 
-Danh sách thư viện ứng dụng và danh sách thư viện build nên được lập **cả hai**. Một dependency có thể chỉ có trong classpath build; ngược lại, dependency runtime có thể không hề được tải vào JVM của Ant. Nếu công cụ lập SBOM hoặc quét dependency chỉ đọc `pom.xml` trong khi repository sử dụng các JAR rời cho Ant, kết quả có thể bỏ sót chúng.
+Maintain **both** the application library list and the build library list. A dependency may exist solely on the build classpath; conversely, a runtime dependency might never load into Ant's JVM. If an SBOM generator or dependency scanner reads only `pom.xml` while the repository stores loose JARs for Ant, those JARs can be missed.
 
-## 4. Đối chiếu lỗ hổng với phiên bản và ngữ cảnh thực tế
+## 4. Matching Vulnerabilities Against Actual Versions and Context
 
-Sau khi có danh tính các thành phần, tra cứu thông tin từ nguồn đáng tin cậy:
+Once component identities are known, consult trusted sources:
 
-- Thông báo bảo mật và ghi chú phát hành của **dự án thư viện hoặc nhà cung cấp**.
-- Cơ sở dữ liệu như [NVD](https://nvd.nist.gov/), [OSV](https://osv.dev/) và [GitHub Advisory Database](https://github.com/advisories).
-- Tọa độ gói, dải phiên bản bị ảnh hưởng, bản được sửa, điều kiện khai thác và biện pháp giảm thiểu trong advisory.
-- Công cụ rà quét phù hợp với nguồn dependency: chẳng hạn **OWASP Dependency-Check**, **OSV-Scanner**, hoặc công cụ kiểm tra SBOM/JAR mà tổ chức đã lựa chọn. Mỗi công cụ hỗ trợ loại đầu vào và cơ chế phát hiện khác nhau; cần xác nhận nó thực sự quét được thư viện build đang dùng.
+- Security advisories and release notes from the **library project or vendor**.
+- Databases such as [NVD](https://nvd.nist.gov/), [OSV](https://osv.dev/), and [GitHub Advisory Database](https://github.com/advisories).
+- Package coordinates, affected version ranges, fixed versions, exploitation preconditions, and mitigations in advisories.
+- Scanners suited to your dependency sources: such as **OWASP Dependency-Check**, **OSV-Scanner**, or an organization-selected SBOM/JAR scanner. Tools vary in supported inputs and detection mechanisms; verify the scanner actually covers the build libraries in use.
 
-Không kết luận chỉ từ việc thấy tên một CVE. Hãy trả lời lần lượt:
+Never draw conclusions merely from seeing a CVE identifier. Answer in order:
 
-1. **Cùng sản phẩm và đúng artifact chưa?** Tên gần giống không chứng minh cùng thư viện. Một JAR đổi tên phải được xác định từ nguồn hoặc metadata đáng tin.
-2. **Phiên bản thực tế có nằm trong dải bị ảnh hưởng không?** Đối chiếu bản đang chạy trên CI, không chỉ phiên bản ghi trong tài liệu hoặc máy phát triển.
-3. **Điều kiện khai thác có hiện diện trong build không?** Ví dụ task có xử lý XML/tệp nén không tin cậy, có tải dữ liệu mạng hay xử lý nội dung do pull request đóng góp không?
-4. **Rủi ro tác động đến đâu?** Runner có quyền truy cập secret, ký artifact, đẩy image hoặc ghi vào kho phát hành hay chỉ build trong môi trường giới hạn?
-5. **Có bản vá hay phương án thay thế được hỗ trợ không?** Ghi rõ bản dự định cập nhật và lý do lựa chọn.
+1. **Same product and exact artifact?** Similar names do not prove the same library. A renamed JAR must be confirmed via trusted source or metadata.
+2. **Is the actual version within the affected range?** Check the version running in CI, not just versions recorded in docs or developer laptops.
+3. **Are exploitation conditions present in the build?** For instance, does the task process untrusted XML/archives, download network data, or handle pull-request contributions?
+4. **How severe is the blast radius?** Does the runner access secrets, sign artifacts, push images, or write to release repositories, or does it build in a restricted environment?
+5. **Is there a supported patch or replacement?** Document the target upgrade version and rationale.
 
-Điểm CVSS/CVE giúp xếp mức ưu tiên, nhưng cần kết hợp mức độ phơi nhiễm và khả năng truy cập các đường xử lý dễ tổn thương. Một lỗi có thể không ảnh hưởng do chức năng liên quan chưa được dùng; ngược lại, một thư viện build được chạy với quyền phát hành có thể cần xử lý gấp vì hậu quả của việc bị lợi dụng lớn.
+CVSS/CVE scores help prioritize, yet must be combined with exposure and reachability of vulnerable code paths. A bug may have no impact because the affected feature is unused; conversely, a build library running with release privileges may demand urgent action due to high exploitation impact.
 
-**Tránh hai kết luận sai:** “quét sạch CVE nghĩa là build an toàn tuyệt đối” và “thư viện có CVE nghĩa là mọi cách dùng đều khai thác được”. Dữ liệu advisory và công cụ quét có thể thiếu, trễ, hoặc báo nhầm; kết quả cần được lưu kèm bằng chứng và đánh giá.
+**Avoid two false conclusions:** “zero CVEs means the build is completely secure” and “a library has a CVE so every usage is exploitable.” Advisory data and scanners can be incomplete, delayed, or produce false positives; store scan outcomes alongside evidence and analysis.
 
-## 5. Ưu tiên cập nhật theo chuỗi phụ thuộc
+## 5. Prioritizing Updates Along the Dependency Chain
 
-Các thành phần trong một quy trình Ant có thể phụ thuộc lẫn nhau. Nâng cấp mỗi JAR riêng lẻ mà không xét các ràng buộc dễ gây lỗi nạp lớp hoặc lỗi tác vụ chỉ xuất hiện trong CI.
+Components in an Ant workflow can depend on one another. Upgrading individual JARs without considering constraints easily causes classloading errors or task failures surfacing only in CI.
 
 ```mermaid
 flowchart TD
-    CI["Runner CI + JDK"] --> ANT["Bản phân phối Apache Ant"]
+    CI["CI Runner + JDK"] --> ANT["Apache Ant distribution"]
     ANT --> TASK["Taskdef / Typedef"]
-    TASK --> TRANS["Thư viện phụ thuộc của task"]
-    ANT --> EXT["Công cụ gọi qua exec"]
-    TASK --> ART["Artifact được tạo ra"]
+    TASK --> TRANS["Task dependency libraries"]
+    ANT --> EXT["Tools invoked via exec"]
+    TASK --> ART["Produced artifacts"]
     EXT --> ART
 ```
 
-Với từng nhóm, cách xử lý có thể khác nhau:
+Handling varies by group:
 
-| Nhóm | Hướng cập nhật | Cần chú ý |
+| Group | Upgrade Approach | What to Watch Out For |
 | --- | --- | --- |
-| Ant và các JAR phân phối đi kèm | Nâng bản phân phối theo bản phát hành chính thức và yêu cầu tương thích | Không tự trộn JAR của các phiên bản Ant khác nhau nếu không có hướng dẫn hỗ trợ |
-| JDK chạy Ant | Chọn bản JDK đã được bảo trì và vá lỗi, phù hợp yêu cầu build | Nâng JDK có thể thay đổi compiler, TLS, thuật toán ký hoặc khả năng tương thích task |
-| Task bên thứ ba | Nâng task và các dependency cần thiết theo tài liệu nhà cung cấp | `taskdef` có thể lỗi `ClassNotFoundException`, `NoSuchMethodError` hoặc thay đổi API |
-| Thư viện build do Ivy/resolver tải | Sửa tọa độ và phiên bản, xét dependency bắc cầu | Cần kiểm soát cache, kho tải và tính tái lập |
-| JAR rời trong repository | Thay đúng artifact, xác thực nguồn/checksum, ghi lại phiên bản | Tránh giữ cả JAR cũ và mới trong cùng classpath |
-| Công cụ ngoài từ `<exec>` | Cập nhật bản cài trong runner hoặc container build | Đường dẫn `PATH`, tham số dòng lệnh và mã thoát có thể thay đổi |
+| Ant and bundled distribution JARs | Upgrade distribution per official releases and compatibility needs | Do not mix JARs from different Ant versions without supported guidance |
+| JDK running Ant | Choose a maintained, patched JDK compatible with build requirements | Upgrading JDK can change compiler behavior, TLS, signing algorithms, or task compatibility |
+| Third-party tasks | Upgrade task and required dependencies per vendor docs | `taskdef` may hit `ClassNotFoundException`, `NoSuchMethodError`, or API changes |
+| Build libraries fetched by Ivy/resolvers | Update coordinates and versions; review transitive dependencies | Control caches, download repos, and reproducibility |
+| Loose JARs in repository | Replace exact artifact, verify source/checksum, record version | Avoid leaving both old and new JARs on the same classpath |
+| External tools from `<exec>` | Update installation on runner or build container | `PATH`, CLI flags, and exit codes may change |
 
-Không nên xóa một JAR chỉ vì thấy tên cũ mà chưa biết target nào đang dùng nó. Cũng không nên “vá” bằng cách sao chép tùy tiện một dependency mới vào `ANT_HOME/lib`: điều này có thể ảnh hưởng mọi dự án Ant chạy trên cùng máy và làm classpath khó giải thích. Ưu tiên đường nạp thư viện rõ ràng, theo phạm vi dự án, cùng quy trình phân phối có kiểm soát.
+Never delete a JAR solely because its name looks old without checking which target uses it. Nor should you “patch” by dropping a new dependency arbitrarily into `ANT_HOME/lib`: that affects every Ant project running on the machine and obscures the classpath. Prefer explicit, project-scoped library paths and controlled distribution processes.
 
-## 6. Khóa và xác thực bản nhị phân dùng cho build
+## 6. Locking and Verifying Build Binaries
 
-Một thành phần có phiên bản mới chưa chắc đã là đúng tệp. Với JAR được tải về hoặc lưu trong repository, kiểm tra **nguồn phát hành** và **tính toàn vẹn** giúp phát hiện thay đổi ngoài dự kiến.
+A component having a newer version does not guarantee it is the authentic file. For downloaded JARs or those stored in the repository, checking **release source** and **integrity** catches unexpected modifications.
 
-Ví dụ, nếu dự án lưu một thư viện build tại `tools/ant-libs/report-task.jar`, có thể dùng `SHA-256` để so sánh file thật với checksum đã được duyệt độc lập.
+For example, if the project stores a build library at `tools/ant-libs/report-task.jar`, use `SHA-256` to compare the actual file against an independently approved checksum.
 
-Trên hệ Unix có công cụ `sha256sum`:
+On Unix systems with `sha256sum`:
 
 ```bash
 sha256sum tools/ant-libs/report-task.jar
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath "tools/ant-libs/report-task.jar"
 ```
 
-Hai lệnh minh họa cách tính hash từ file local. **Checksum thu được từ chính file không tự chứng minh file an toàn**; phải đối chiếu với giá trị đáng tin cậy từ kênh công bố của nhà phát hành hoặc quy trình duyệt artifact. Khi cùng một nguồn có thể bị sửa cả JAR lẫn checksum, kiểm tra khớp hai file đó không ngăn được tấn công.
+Both commands illustrate computing a hash from a local file. **A checksum derived from the file itself does not prove the file is safe**; compare it against a trusted value from the vendor's release channel or artifact approval workflow. When the same source could be altered for both the JAR and the checksum, matching those two files does not stop an attack.
 
-### 6.1. Dùng task `<checksum>` để chặn thư viện bị thay đổi
+### 6.1. Using `<checksum>` to Block Altered Libraries
 
-Ant có task dựng sẵn `<checksum>`. Giả sử repository có:
+Ant includes the built-in `<checksum>` task. Suppose the repository has:
 
 ```text
 project/
@@ -185,14 +185,14 @@ project/
         └── report-task.jar
 ```
 
-`build-tools-checksums.properties` chứa checksum kỳ vọng đã được xác minh và phê duyệt:
+`build-tools-checksums.properties` holds the verified and approved expected checksum:
 
 ```properties
-# Thay chuỗi bên dưới bằng SHA-256 thật từ nguồn đã tin cậy.
+# Replace the string below with the real SHA-256 from a trusted source.
 report.task.sha256.expected=REPLACE_WITH_TRUSTED_SHA256
 ```
 
-Trong `build.xml`, tạo một target kiểm tra trước khi task được sử dụng:
+In `build.xml`, create a verification target before the task is used:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -227,19 +227,19 @@ Trong `build.xml`, tạo một target kiểm tra trước khi task được sử
 </project>
 ```
 
-Với placeholder `REPLACE_WITH_TRUSTED_SHA256`, target **sẽ thất bại** cho đến khi điền checksum SHA-256 hợp lệ của tệp được duyệt. Đó là hành vi mong muốn: ví dụ không đưa ra một hash giả có thể bị hiểu nhầm là đáng tin.
+With placeholder `REPLACE_WITH_TRUSTED_SHA256`, the target **will fail** until a valid SHA-256 of the approved file is filled in. That is the intended behavior: the example avoids supplying a fake hash that could be mistaken for trusted.
 
-Khi chuyển sang một task thực tế, hãy bảo đảm mọi target dùng task đó phụ thuộc vào `verify-build-tools`. Nếu định nghĩa task ở cấp `<project>` bằng `<taskdef>` trước khi kiểm tra, JAR có thể đã được Ant nạp **trước** lúc checksum được xác minh. Một cách tổ chức có chủ đích là khai báo `<taskdef>` trong target khởi tạo phụ thuộc vào target kiểm tra, sau đó cho các target sử dụng phụ thuộc vào target khởi tạo. Cơ chế này cần được thiết kế cùng classpath và vòng đời task thực tế.
+When adapting this to a real task, ensure every target using that task depends on `verify-build-tools`. If the task is defined at `<project>` level via `<taskdef>` before checks run, Ant may load the JAR **before** the checksum is verified. An intentional pattern places `<taskdef>` inside an initialization target depending on the verification target, and makes consumer targets depend on the initialization target. Design this alongside your actual classpath and task lifecycle.
 
-### 6.2. Tính tái lập và độ tin cậy của kho tải
+### 6.2. Reproducibility and Download Repository Trust
 
-Với dependency tải bằng Ivy hoặc công cụ quản lý khác, nên khai báo **phiên bản cố định** theo chính sách dự án và hạn chế bản thay đổi động khi phát hành. Cần ghi lại repository được phép truy cập, metadata phụ thuộc và cơ chế xác minh checksum/chữ ký mà công cụ và kho hỗ trợ.
+For dependencies downloaded via Ivy or another manager, declare **pinned versions** per project policy and avoid dynamic versions for releases. Record permitted repositories, dependency metadata, and checksum/signature verification mechanisms supported by the tooling and repository.
 
-Cache chỉ giúp tăng tốc; nó không phải bằng chứng rằng JAR đã được cập nhật hay là bản sạch. Sau khi thay phiên bản, hãy quan sát bản được resolver chọn và xử lý trường hợp cache còn metadata hoặc binary cũ. Một bản build chạy được trên máy cá nhân vì cache sẵn JAR chưa chắc chạy được trên runner sạch.
+Caches only speed up builds; they are not proof that a JAR was updated or is clean. After changing versions, inspect which version the resolver selects and handle stale cached metadata or binaries. A build that passes locally due to cached JARs may fail on a clean runner.
 
-## 7. Ví dụ: nạp thư viện task từ classpath có kiểm soát
+## 7. Example: Loading Task Libraries from a Controlled Classpath
 
-Để giảm việc một task vô tình dùng JAR nào đó trong thư mục người dùng hoặc bản Ant toàn cục, có thể chỉ rõ classpath nạp task:
+To reduce the chance of a task accidentally picking up a JAR from a user directory or global Ant installation, specify the task-loading classpath explicitly:
 
 ```xml
 <path id="build.task.classpath">
@@ -257,63 +257,63 @@ Cache chỉ giúp tăng tốc; nó không phải bằng chứng rằng JAR đã 
 </target>
 ```
 
-`example.build.ReportTask` và phần tử `<report-task/>` chỉ là **mẫu minh họa**; phải thay bằng tên lớp và cấu hình của thư viện thật. Đoạn này cũng giả định `verify-build-tools` đã được khai báo như mục 6 và tất cả JAR trong `tools/ant-libs` đã được kiểm kê, kiểm tra. Vì `<fileset includes="*.jar">` gom toàn bộ JAR trong thư mục, khi thêm file mới phải cập nhật hồ sơ tài sản và xác minh cả tệp đó. Với dự án nhỏ, liệt kê từng `<pathelement location="..."/>` có thể dễ kiểm soát hơn wildcard.
+`example.build.ReportTask` and `<report-task/>` are **illustrative templates**; replace them with the real library's class name and configuration. This snippet also assumes `verify-build-tools` is declared as in section 6 and every JAR in `tools/ant-libs` is inventoried and verified. Because `<fileset includes="*.jar">` pulls in all JARs in the directory, adding any new file requires updating the asset record and verifying that file too. For small projects, listing individual `<pathelement location="..."/>` entries can be easier to audit than wildcards.
 
-Không nên chỉ dựa vào `classpathref` để coi việc nạp class là cách ly hoàn toàn. Ant và JVM còn có thứ tự classloader, các task/library sẵn có và khả năng xung đột tên lớp. Khi nâng một task, hãy xác nhận runtime thực sự dùng bản muốn chọn; lỗi `NoClassDefFoundError` hoặc `NoSuchMethodError` thường gợi ý thiếu dependency, xung đột phiên bản hoặc classpath khác với dự đoán.
+Do not rely on `classpathref` alone to treat class loading as complete isolation. Ant and the JVM still involve classloader ordering, built-in tasks/libraries, and class-name collisions. When upgrading a task, verify the runtime actually uses the intended version; `NoClassDefFoundError` or `NoSuchMethodError` often signals missing dependencies, version conflicts, or an unexpected classpath.
 
-## 8. Quy trình cập nhật an toàn, từ phát hiện đến xác nhận
+## 8. Safe Update Workflow, from Detection to Confirmation
 
-Với một cảnh báo đáng chú ý, có thể xử lý theo thứ tự sau:
+For a notable alert, follow this sequence:
 
-### Bước 1: Cố định bằng chứng của bản build hiện tại
+### Step 1: Capture Evidence of the Current Build
 
-Ghi lại phiên bản Ant/JDK, danh sách JAR trong classpath, checksum, tọa độ dependency (nếu có), lệnh CI và các phiên bản đang chạy. Đặc biệt cần phân biệt môi trường phát triển, môi trường CI và các job phát hành có quyền cao hơn.
+Record Ant/JDK versions, classpath JAR list, checksums, dependency coordinates (if any), CI commands, and running versions. Distinguish development environments, CI environments, and higher-privilege release jobs.
 
-### Bước 2: Xác minh cảnh báo
+### Step 2: Verify the Alert
 
-Đối chiếu advisory theo sản phẩm, phiên bản và đường xử lý liên quan. Khi công cụ quét báo một JAR không rõ tọa độ, cần xác minh nguồn trước khi kết luận. Nếu cảnh báo là sai hoặc không áp dụng, ghi rõ **bằng chứng, người chấp thuận và thời điểm xem lại**; không chỉ bỏ hẳn cảnh báo khỏi báo cáo.
+Check advisories by product, version, and relevant code paths. When a scanner flags a JAR with unclear coordinates, verify its provenance before concluding. If an alert is a false positive or inapplicable, record **evidence, approver, and review date**; never simply strip the alert from reports.
 
-### Bước 3: Chọn hướng khắc phục
+### Step 3: Select Remediation
 
-Ưu tiên bản vá được nhà phát hành hỗ trợ và còn bảo trì. Nếu phiên bản task mới yêu cầu nâng Ant hoặc JDK, đánh giá cả chuỗi tương thích. Khi dự án đã ngừng hỗ trợ, cân nhắc thay thế task, loại bỏ chức năng không còn dùng hoặc triển khai biện pháp giảm thiểu tạm thời như hạn chế input và quyền CI.
+Prefer vendor-supported, actively maintained patches. If the new task version requires upgrading Ant or the JDK, assess compatibility across the chain. When a project is end-of-life, consider replacing the task, removing unused functionality, or applying temporary mitigations such as input restrictions and tighter CI permissions.
 
-### Bước 4: Cập nhật từng nhóm và lưu dấu vết
+### Step 4: Update in Groups and Keep an Audit Trail
 
-Thay JAR hoặc sửa phiên bản trong resolver, cập nhật checksum kỳ vọng từ nguồn đã xác minh, ghi lại lý do nâng cấp và advisory liên quan. Tránh thay cùng lúc nhiều thư viện không liên quan khiến khó xác định nguyên nhân lỗi tương thích. Không sửa trực tiếp bản cài Ant dùng chung trên runner mà không kiểm soát các dự án khác phụ thuộc vào nó.
+Replace JARs or update versions in the resolver, update expected checksums from verified sources, and log the upgrade rationale and relevant advisories. Avoid changing multiple unrelated libraries at once, which makes compatibility failures hard to diagnose. Never modify a shared Ant installation directly on a runner without considering other projects depending on it.
 
-### Bước 5: Kiểm thử trên môi trường tương đương CI
+### Step 5: Test in a CI-Equivalent Environment
 
-Chạy các target biên dịch, kiểm thử, đóng gói và những task dùng thư viện vừa nâng. Khi thay công cụ tạo báo cáo hoặc ký artifact, cần kiểm tra cả **đầu ra**: tệp có còn được tạo đúng, checksum và chữ ký có hợp lệ, các tài nguyên quan trọng có đủ không? Kết quả build thành công đơn thuần không chứng minh mọi hành vi của task vẫn đúng.
+Run compile, test, package targets, and tasks using the upgraded library. When changing reporting or artifact-signing tools, inspect **outputs** as well: are files still generated properly, are checksums and signatures valid, and are key resources intact? Build success alone does not prove all task behavior remains correct.
 
-### Bước 6: Quét lại và kiểm soát phát hành
+### Step 6: Re-Scan and Gate Releases
 
-Sau khi nâng, chạy lại công cụ quét với đầu vào đại diện **đúng bộ JAR và dependency đang sử dụng**. Lưu bản ghi rằng cảnh báo đã được xử lý hay còn ngoại lệ được chấp thuận. Cấu hình pipeline để không phát hành khi các kiểm tra bắt buộc thất bại; với cảnh báo chưa được xử lý, áp dụng ngưỡng và chính sách do tổ chức xác định.
+After upgrading, re-run scanners on inputs representing **the exact set of JARs and dependencies now in use**. Record whether alerts are resolved or covered by an approved exception. Configure pipelines not to publish when mandatory checks fail; for unresolved alerts, enforce organization-defined thresholds and policies.
 
-### Bước 7: Ghi thay đổi và sẵn sàng quay lại phiên bản trước
+### Step 7: Commit Changes and Stay Ready to Roll Back
 
-Commit các thay đổi cấu hình cùng metadata tương ứng, giữ bằng chứng đối chiếu và kế hoạch rollback. Nếu bản cập nhật gây lỗi, chỉ quay về bản trước theo quy trình rủi ro được kiểm soát; không xem việc rollback về một phiên bản có lỗ hổng đã biết là trạng thái an toàn lâu dài.
+Commit configuration changes alongside matching metadata, retaining verification evidence and a rollback plan. If an update breaks builds, roll back only under a controlled risk procedure; never treat rolling back to a known-vulnerable version as a long-term safe state.
 
-## 9. Kết hợp kiểm tra thư viện build với CI/CD
+## 9. Integrating Build Library Checks with CI/CD
 
-Một pipeline tốt không chỉ kiểm tra source code mà còn ngăn phát hành khi **chuỗi công cụ tạo artifact** không đạt điều kiện bảo mật bắt buộc.
+A solid pipeline checks not only source code, but also blocks publishing when **the toolchain creating artifacts** fails mandatory security conditions.
 
-Giả sử `build.xml` có target `verify-build-tools` ở trên và một target `verify` tổng hợp:
+Suppose `build.xml` defines `verify-build-tools` from above and an umbrella `verify` target:
 
 ```xml
 <target name="compile" depends="verify-build-tools">
-    <!-- Các tác vụ biên dịch của dự án. -->
+    <!-- Project compilation tasks. -->
 </target>
 
 <target name="test" depends="compile">
-    <!-- Test phải làm Ant thất bại nếu kiểm thử không đạt. -->
+    <!-- Tests must fail Ant if testing fails. -->
 </target>
 
 <target name="verify" depends="test"/>
 ```
 
-Các target này là **khung mô tả quan hệ phụ thuộc**, cần ghép với các tác vụ thật của dự án. Khi kiểm tra checksum thất bại, `<fail>` làm Ant báo `BUILD FAILED` và trả mã thoát khác `0` cho CI. Không dùng `failonerror="false"` hoặc bỏ qua mã lỗi của công cụ quét trừ khi có cơ chế xử lý trạng thái khác đảm bảo cổng phát hành vẫn đúng.
+These targets are a **dependency-relationship skeleton** to pair with real project tasks. When checksum verification fails, `<fail>` makes Ant report `BUILD FAILED` and return a non-`0` exit code to CI. Do not use `failonerror="false"` or ignore scanner exit codes unless another state-handling mechanism reliably enforces the release gate.
 
-Ví dụ workflow GitHub Actions tối giản:
+Minimal GitHub Actions workflow example:
 
 ```yaml
 name: Ant build-tool verification
@@ -353,77 +353,77 @@ jobs:
         run: echo "Verified job passed; configure actual release here"
 ```
 
-Ví dụ này chỉ minh họa **cổng kiểm tra và phụ thuộc job**, chưa thay thế quy trình quản lý phiên bản Ant, tạo SBOM, quét CVE hoặc phát hành thực tế. Nếu cần quét lỗ hổng, phải thêm một công cụ có cấu hình rõ **ngưỡng thất bại, đầu vào bao phủ cả thư viện build, cập nhật cơ sở dữ liệu advisory, cơ chế xử lý ngoại lệ và mã thoát khác `0` khi phát hiện vấn đề bị chặn**. Một công cụ quét chỉ in cảnh báo mà luôn trả `0` sẽ không tự tạo cổng an toàn.
+This example illustrates **verification gates and job dependencies** only; it does not replace managing Ant versions, generating SBOMs, scanning CVEs, or real publishing workflows. If vulnerability scanning is required, add a tool configured with clear **failure thresholds, inputs covering build libraries as well, advisory database updates, exception handling, and a non-`0` exit code when blocked issues appear**. A scanner that prints warnings while always returning `0` creates no security gate.
 
-Với job phát hành, cần bảo đảm artifact được tạo từ **đúng commit và đúng lần verify thành công**. Runner có thể dùng cache để tăng tốc nhưng không nên phát hành tệp còn sót từ build cũ. Nếu cần truyền artifact giữa các job, sử dụng cơ chế artifact của CI và kiểm tra nguồn gốc của tệp.
+For release jobs, ensure artifacts originate from **the exact verified commit and successful verification run**. Runners may use caches for speed, yet should never publish stale files left over from older builds. When passing artifacts between jobs, use CI artifact mechanisms and verify file provenance.
 
-## 10. Phân biệt kiểm tra tính toàn vẹn và quét lỗ hổng
+## 10. Distinguishing Integrity Verification from Vulnerability Scanning
 
-Hai phép kiểm tra bổ trợ nhau nhưng trả lời những câu hỏi khác nhau:
+Both checks complement each other, yet answer different questions:
 
-| Kiểm tra | Câu hỏi nó trả lời | Điều nó không tự chứng minh |
+| Check | Question It Answers | What It Does Not Prove Alone |
 | --- | --- | --- |
-| SHA-256 so với giá trị đã duyệt | JAR hiện tại có khớp với bản nhị phân đã duyệt không? | Bản đã duyệt không chứa lỗ hổng |
-| Chữ ký phát hành và nguồn tải đáng tin | Artifact có thể gắn với người phát hành/nguồn được xác minh không? | Mọi chức năng trong artifact đều an toàn |
-| Công cụ dò CVE/advisory | Thành phần được nhận diện có bản bị ảnh hưởng đã được công bố không? | Mọi lỗ hổng đều đã được phát hiện; mọi cảnh báo đều áp dụng |
-| Kiểm thử build và test ứng dụng | Bản cập nhật còn chạy đúng trong các trường hợp kiểm thử không? | Không tồn tại rủi ro chưa được kiểm thử |
-| Kiểm soát quyền runner CI | Hạn chế hậu quả nếu task hoặc công cụ build bị khai thác | Thành phần build đã hết lỗ hổng |
+| SHA-256 against approved value | Does the current JAR match the approved binary? | That the approved binary has no vulnerabilities |
+| Release signature and trusted download source | Can the artifact be tied to a verified publisher/source? | That all functionality inside the artifact is safe |
+| CVE/advisory scanner | Does the identified component have publicly reported affected versions? | That every flaw has been discovered or every alert applies |
+| Build and application tests | Does the update still run properly on test cases? | That no untested risks exist |
+| CI runner privilege controls | Limits blast radius if a build task or tool is exploited | That build components are free of vulnerabilities |
 
-Một pipeline có thể tải đúng checksum của một JAR cũ bị ảnh hưởng bởi advisory. Ngược lại, một bản thư viện mới không có CVE công bố nhưng đến từ nguồn không tin cậy vẫn nguy hiểm. Do đó, quy trình rà soát cần quan tâm cả **nguồn gốc, phiên bản, tính toàn vẹn và hành vi khi thực thi**.
+A pipeline can verify the exact checksum of an old JAR affected by an advisory. Conversely, a brand-new library version with no published CVEs coming from an untrusted source remains dangerous. Hence, audits must track **provenance, version, integrity, and runtime behavior**.
 
-## 11. Phương án khi chưa thể nâng cấp ngay
+## 11. Options When Immediate Upgrades Are Blocked
 
-Đôi khi một task build cũ bị khóa bởi API nội bộ hoặc bản JDK đang dùng, nên chưa thể cập nhật trong một lần thay đổi nhỏ. Nếu rủi ro chưa thể xử lý ngay, cần có kế hoạch cụ thể thay vì bỏ mặc:
+Sometimes an old build task is locked by internal APIs or the current JDK, preventing an upgrade in a small change. When a risk cannot be resolved immediately, establish a concrete plan rather than ignoring it:
 
-- **Loại bỏ chức năng không cần thiết:** nếu target cũ không còn được gọi, kiểm tra xem có thể xóa task/JAR và cấu hình tương ứng.
-- **Giảm quyền của CI:** dùng tài khoản ít quyền; không đưa secret phát hành vào job chỉ cần kiểm thử, đặc biệt với mã từ pull request chưa tin cậy.
-- **Hạn chế đầu vào và mạng:** chỉ dùng nguồn artifact đã duyệt, tránh để task dễ tổn thương xử lý dữ liệu không cần thiết hoặc truy cập ngoài phạm vi.
-- **Cách ly môi trường build:** sử dụng runner hoặc container build được quản lý, hạn chế quyền ghi và tránh chia sẻ lâu dài thông tin xác thực giữa nhiều dự án.
-- **Theo dõi ngoại lệ có thời hạn:** ghi lý do chưa nâng, điều kiện bị ảnh hưởng, chủ sở hữu, biện pháp giảm thiểu, hạn xem lại và mục tiêu thay thế.
+- **Remove unused functionality:** if an old target is no longer invoked, check whether the task/JAR and its configuration can be deleted.
+- **Reduce CI privileges:** use least-privilege accounts; keep release secrets out of test-only jobs, especially for untrusted pull requests.
+- **Restrict inputs and network:** accept only approved artifact sources, avoiding feeding unnecessary data to vulnerable tasks or letting them reach outside scope.
+- **Isolate the build environment:** use managed runners or build containers, limit write permissions, and avoid long-lived shared credentials across projects.
+- **Track time-bound exceptions:** record why upgrading is deferred, affected conditions, owner, mitigations, review deadline, and replacement target.
 
-Biện pháp giảm thiểu là phương án tạm thời, không đồng nghĩa đã vá mã dễ bị tổn thương. Việc quyết định cho phép phát hành trong thời gian ngoại lệ cần đi theo chính sách bảo mật của tổ chức và mức rủi ro đã được đánh giá.
+Mitigations are temporary measures, not patches to vulnerable code. Deciding to allow releases during an exception period must follow organizational security policy and assessed risk levels.
 
-## 12. Những lỗi thường gặp trong lần rà soát đầu tiên
+## 12. Common Mistakes During Initial Audits
 
-### Chỉ quét thư viện ứng dụng, bỏ qua thư viện Ant
+### Scanning Only Application Libraries and Ignoring Ant Libraries
 
-Một công cụ đọc metadata ứng dụng có thể không nhìn thấy JAR được thêm bằng `ant -lib`, thư mục `~/.ant/lib` hoặc `<taskdef classpath="...">`. Hãy bổ sung bước kiểm kê classpath và công cụ build, kể cả các JAR lưu thủ công ngoài hệ thống quản lý dependency.
+Tools reading application metadata may miss JARs added via `ant -lib`, `~/.ant/lib`, or `<taskdef classpath="...">`. Add an inventory step for build classpaths and tools, including JARs manually checked in outside dependency managers.
 
-### Dựa vào phiên bản được khai báo nhưng không kiểm tra runtime thực tế
+### Trusting Declared Versions Without Checking the Actual Runtime
 
-Script có thể ghi “Ant mới” nhưng runner gọi một bản cũ trên `PATH`, hoặc IDE dùng bản Ant nhúng riêng. Cần ghi kết quả `ant -version`, chẩn đoán JVM và nguồn nạp thư viện ở **đúng môi trường thực thi**.
+Scripts may state “new Ant”, yet the runner invokes an older binary on `PATH` or the IDE uses its own bundled Ant. Record `ant -version`, JVM diagnostics, and library loading sources in the **exact execution environment**.
 
-### Nâng JAR con mà không nâng task cha
+### Upgrading Child JARs Without Upgrading the Parent Task
 
-Thay một dependency có lỗ hổng mà không kiểm tra khả năng tương thích của task có thể gây `NoSuchMethodError` hoặc lỗi classloader. Nên dựa trên phiên bản tương thích được nhà phát hành task hỗ trợ, chạy test build và xác nhận output.
+Replacing a vulnerable dependency without checking task compatibility can cause `NoSuchMethodError` or classloader errors. Rely on compatible versions supported by the task publisher, run build tests, and inspect outputs.
 
-### Giữ nhiều phiên bản JAR cùng tên thư viện trong classpath
+### Keeping Multiple Versions of the Same Library JAR on the Classpath
 
-Nếu một thư mục `lib` chứa cả bản cũ và bản mới, Ant/JVM có thể nạp lớp từ bản không mong muốn. Không thể kết luận phiên bản đang dùng chỉ dựa vào việc “đã chép file mới vào”. Cần làm sạch thư viện không còn cần, xác định classpath và kiểm tra thực tế.
+If a `lib` directory contains both old and new versions, Ant/the JVM may load classes from the unintended copy. You cannot conclude which version runs merely from having “copied the new file in.” Remove obsolete libraries, pin the classpath, and verify at runtime.
 
-### Tự động chọn phiên bản `latest` không kiểm soát
+### Uncontrolled `latest` Version Selection
 
-Đổi dependency sang phiên bản động có thể khiến hai lần build cùng commit tải về các binary khác nhau. Điều này gây khó cho tái lập, phân tích lỗ hổng và rollback. Nên quản lý và duyệt bản nâng cấp một cách có chủ đích, theo khả năng khóa phiên bản của công cụ đang dùng.
+Switching dependencies to dynamic versions can cause two builds of the same commit to fetch different binaries. That harms reproducibility, vulnerability analysis, and rollbacks. Manage and approve upgrades deliberately using your tooling's version-locking capabilities.
 
-### Dùng cùng một giá trị checksum lấy từ nguồn chưa xác thực
+### Using Checksums Taken from the Same Unverified Source
 
-Nếu checksum nằm cạnh JAR trên cùng nguồn không đáng tin và không được kiểm chứng bằng kênh khác, việc khớp checksum không đủ đảm bảo tính xác thực. Cần biết **vì sao giá trị kỳ vọng đáng tin** và ai đã duyệt nó.
+If a checksum sits beside the JAR on an untrusted source without independent verification, matching checksums does not sufficiently guarantee authenticity. Know **why the expected value is trusted** and who approved it.
 
-### Chặn CI chỉ dựa vào chữ “vulnerability” trong log
+### Gating CI Only by Grepping “vulnerability” in Logs
 
-Phân tích log bằng chuỗi tìm kiếm dễ bỏ sót hoặc báo nhầm. Nên để scanner trả trạng thái máy đọc được hoặc xuất kết quả cấu trúc, áp chính sách rõ ràng và chuyển lỗi thành mã thoát khác `0` mà CI có thể dựa vào.
+Parsing logs with text searches easily misses issues or produces false positives. Have scanners return machine-readable status or structured reports, apply explicit policies, and turn violations into non-`0` exit codes CI can act on.
 
-## 13. Quy trình vận hành đề xuất cho mỗi đợt cập nhật
+## 13. Recommended Operational Workflow for Each Update Cycle
 
-Khi chuẩn bị nâng thư viện Ant cũ, nhóm có thể sử dụng trình tự ngắn gọn:
+When preparing to upgrade outdated Ant libraries, teams can follow a concise sequence:
 
-1. **Chụp trạng thái hiện tại:** Ant/JDK, taskdef/typedef, JAR/CLI, classpath và checksum trên đúng runner.
-2. **Định danh thành phần:** lấy tọa độ, phiên bản, nguồn phát hành; đánh dấu những JAR không có danh tính đầy đủ để xử lý riêng.
-3. **Đối chiếu advisory:** xác định phiên bản bị ảnh hưởng và điều kiện khai thác, ưu tiên thành phần có quyền hoặc đầu vào nhạy cảm.
-4. **Chọn bản khắc phục:** ghi phiên bản đích, yêu cầu tương thích và lý do; nếu không có bản vá thì lập kế hoạch thay thế hoặc giảm thiểu.
-5. **Thay đổi có kiểm soát:** cập nhật JAR, metadata, checksum, cấu hình CI và tài liệu kiểm kê; loại bỏ bản cũ gây xung đột.
-6. **Xác nhận lại:** chạy trên runner sạch, kiểm tra target quan trọng và artifact đầu ra, quét lại đúng bộ thư viện hiện dùng.
-7. **Chặn phát hành khi cần:** để lỗi kiểm tra truyền về mã thoát Ant/CI; chỉ duyệt ngoại lệ theo chính sách minh bạch và có thời hạn.
-8. **Theo dõi sau cập nhật:** lưu bằng chứng và rà soát định kỳ khi có bản phát hành hoặc advisory mới.
+1. **Snapshot current state:** Ant/JDK, taskdef/typedef, JARs/CLIs, classpath, and checksums on the real runner.
+2. **Identify components:** gather coordinates, versions, release sources; flag JARs lacking full identity for dedicated investigation.
+3. **Cross-check advisories:** determine affected versions and exploitation preconditions, prioritizing components with broad privileges or sensitive inputs.
+4. **Pick remediation:** record target version, compatibility requirements, and rationale; if no patch exists, plan replacement or mitigation.
+5. **Apply controlled changes:** update JARs, metadata, checksums, CI configs, and inventory docs; remove conflicting old copies.
+6. **Re-verify:** run on a clean runner, inspect critical targets and output artifacts, and re-scan the exact library set now in use.
+7. **Block releases when needed:** propagate check failures to Ant/CI exit codes; approve exceptions only under transparent, time-bound policy.
+8. **Monitor post-update:** store evidence and review periodically as new releases or advisories emerge.
 
-Rà soát thư viện build trong Apache Ant là công việc **theo dõi chuỗi công cụ tạo ra artifact**, không chỉ thay vài tệp JAR cho mới hơn. Khi biết chính xác Ant đang nạp gì, kiểm chứng được nguồn và phiên bản, cập nhật có kiểm soát và nối kết quả kiểm tra vào cổng CI/CD, nhóm có thể giảm nguy cơ một thành phần build lỗi thời làm ảnh hưởng đến tính toàn vẹn của bản phát hành.
+Auditing build libraries in Apache Ant means **tracking the entire toolchain producing artifacts**, not just swapping a few JAR files for newer ones. When you know exactly what Ant loads, verify provenance and versions, update in a controlled manner, and wire check results into CI/CD gates, teams reduce the risk that an outdated build component compromises release integrity.

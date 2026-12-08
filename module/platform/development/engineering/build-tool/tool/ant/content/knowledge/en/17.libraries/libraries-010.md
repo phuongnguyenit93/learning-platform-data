@@ -1,70 +1,70 @@
-# Cố định phiên bản và chuẩn bị thư viện cho build ngoại tuyến
+# Pinning Versions and Preparing Libraries for Offline Builds
 
-Một build Ant chỉ thật sự có thể chạy ổn định khi các thư viện mà nó cần đã được xác định rõ và có sẵn trong môi trường build. Nếu build tải dependency mới nhất từ Internet mỗi lần chạy, kết quả có thể thay đổi khi phiên bản trên máy chủ thay đổi, mạng gặp sự cố hoặc một repository không truy cập được.
+An Ant build can run reliably only when the libraries it requires are clearly defined and already available in the build environment. If a build fetches the latest dependencies from the Internet on every run, results can change whenever server versions change, networks fail, or a repository becomes unreachable.
 
-Cách tổ chức đáng tin cậy là cố định phiên bản của từng dependency, lưu danh sách thư viện cùng thông tin kiểm tra, chuẩn bị đầy đủ các tệp cần thiết trước khi ngắt mạng và cấu hình build chỉ sử dụng những thành phần đã có tại chỗ. Nhờ vậy, cùng một mã nguồn có thể được build trên máy phát triển, máy chủ CI hoặc môi trường mạng hạn chế với kết quả có thể dự đoán hơn.
+A reliable approach is to pin the version of every dependency, record the library list with verification data, prepare all required files before going offline, and configure the build to use only locally available components. That way, the same source code can be built on developer machines, CI servers, or restricted-network environments with predictable results.
 
-Trong Apache Ant, bản thân core Ant không tự động giải quyết và tải dependency ứng dụng như một dependency manager. Build file thường khai báo classpath từ các JAR đã có trên đĩa. Nếu dự án tích hợp Apache Ivy hoặc công cụ resolve khác, việc tải và lưu cache là trách nhiệm của công cụ đó. Cần thiết kế rõ bước chuẩn bị dependency và bước build ngoại tuyến.
+In Apache Ant, core Ant itself does not automatically resolve and download application dependencies like a dependency manager. Build files typically declare classpaths from JARs already on disk. If a project integrates Apache Ivy or another resolver tool, downloading and caching are handled by that tool. You must explicitly design both the dependency preparation step and the offline build step.
 
-## 1. Vì sao phải cố định phiên bản thư viện?
+## 1. Why Must Library Versions Be Pinned?
 
-Một ứng dụng Java thường phụ thuộc vào nhiều thư viện bên ngoài: logging, xử lý JSON, kết nối cơ sở dữ liệu, test framework hoặc các API chuyên biệt. Mỗi thư viện có thể có nhiều phiên bản, và các phiên bản khác nhau không nhất thiết tương thích với nhau.
+A Java application typically depends on multiple external libraries: logging, JSON processing, database connectivity, test frameworks, or specialized APIs. Each library may have many versions, and different versions are not necessarily compatible with one another.
 
-Nếu build sử dụng tên phiên bản không cố định hoặc lấy một JAR tùy ý từ thư mục, các vấn đề sau có thể xảy ra:
+If a build uses unpinned version names or grabs arbitrary JARs from a directory, the following problems can arise:
 
-- Build hôm nay thành công nhưng ngày mai thất bại vì repository đã phát hành phiên bản mới.
-- Một thư viện được cập nhật làm thay đổi API hoặc hành vi lúc chạy.
-- Hai thư viện phụ thuộc vào các phiên bản khác nhau của cùng một thư viện nền.
-- Máy phát triển có JAR mới hơn máy CI nên kết quả không giống nhau.
-- Môi trường ngoại tuyến không thể lấy dependency còn thiếu.
-- Một tệp JAR bị thay thế nhưng build không phát hiện được.
+- A build passes today and fails tomorrow because a repository published a new version.
+- An updated library changes an API or runtime behavior.
+- Two libraries depend on different versions of the same underlying library.
+- A developer's machine has a newer JAR than CI, yielding different outcomes.
+- An offline environment cannot fetch missing dependencies.
+- A JAR file is replaced without the build detecting it.
 
-Cố định phiên bản có nghĩa là ghi rõ phiên bản cụ thể mà dự án đã chọn và dùng đúng tệp tương ứng. Ví dụ:
+Pinning versions means explicitly recording the exact version chosen by the project and using the corresponding file. For example:
 
-| Không cố định | Cố định |
+| Unpinned | Pinned |
 |---|---|
-| `commons-lang3.jar` không rõ phiên bản | `commons-lang3-3.14.0.jar` |
-| `junit.jar` tùy máy | `junit-4.13.2.jar` |
-| Lấy bản mới nhất từ repository | Ghi rõ tọa độ, phiên bản và checksum đã duyệt |
-| Dùng mọi JAR trong thư mục | Khai báo rõ từng JAR cần thiết |
+| `commons-lang3.jar` of unknown version | `commons-lang3-3.14.0.jar` |
+| `junit.jar` varying by machine | `junit-4.13.2.jar` |
+| Fetching latest from repository | Recording approved coordinates, version, and checksum |
+| Including every JAR in a directory | Explicitly declaring each required JAR |
 
-Tên file có phiên bản giúp con người nhận diện dependency, nhưng tên file một mình chưa đủ để chứng minh nội dung bên trong đúng. Nên kết hợp với checksum SHA-256 và một danh sách dependency được quản lý cùng mã nguồn.
+Versioned filenames help humans identify dependencies, yet filenames alone do not prove the contents inside are valid. Combine them with SHA-256 checksums and a dependency list managed alongside source code.
 
-## 2. Xác định toàn bộ dependency của dự án
+## 2. Identifying All Project Dependencies
 
-### 2.1. Phân biệt dependency trực tiếp và dependency bắc cầu
+### 2.1. Distinguishing Direct and Transitive Dependencies
 
-Dependency trực tiếp là thư viện mà dự án chủ động sử dụng. Dependency bắc cầu là thư viện khác được một dependency trực tiếp yêu cầu.
+A direct dependency is a library the project actively uses. A transitive dependency is another library required by a direct dependency.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ứng dụng
+Application
   |
-  +-- thư viện JSON
+  +-- JSON library
   |      |
-  |      +-- thư viện annotations
+  |      +-- annotations library
   |
-  +-- thư viện logging API
+  +-- logging API library
          |
          +-- logging implementation
 ~~~
 
-Nếu chỉ sao chép thư viện JSON và logging API mà bỏ quên dependency bắc cầu, ứng dụng có thể biên dịch được nhưng lỗi khi chạy. Vì vậy, danh sách offline phải bao gồm toàn bộ thư viện cần cho từng giai đoạn, không chỉ các JAR mà mã nguồn import trực tiếp.
+If only the JSON library and logging API are copied while transitive dependencies are omitted, the application may compile yet fail at runtime. Therefore, the offline inventory must include every library required for each phase, not just the JARs imported directly in source code.
 
-Với mỗi dependency, ghi nhận:
+For each dependency, record:
 
-- Tên thư viện và phiên bản.
-- Nguồn lấy thư viện, ví dụ repository nội bộ hoặc kho artifact được phê duyệt.
-- Tệp JAR chính xác.
-- Các dependency bắc cầu cần thiết.
-- Phạm vi sử dụng: compile, runtime, test hoặc công cụ build.
-- Checksum SHA-256.
-- Điều kiện giấy phép hoặc thông tin phân phối nếu dự án yêu cầu.
+- Library name and version.
+- Download source, such as an internal repository or approved artifact store.
+- Exact JAR filename.
+- Required transitive dependencies.
+- Scope of usage: compile, runtime, test, or build tooling.
+- SHA-256 checksum.
+- License terms or distribution notices if required by the project.
 
-### 2.2. Tách dependency theo mục đích
+### 2.2. Separating Dependencies by Purpose
 
-Không nên gom mọi JAR vào một classpath duy nhất. Một cấu trúc đơn giản:
+Do not lump every JAR into a single classpath. A simple structure:
 
 ~~~text
 my-ant-project/
@@ -84,20 +84,20 @@ my-ant-project/
 └── build/
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `lib/compile`: thư viện cần để biên dịch mã nguồn.
-- `lib/runtime`: thư viện cần khi chạy ứng dụng.
-- `lib/test`: thư viện chỉ dùng để biên dịch hoặc chạy test.
-- `config/dependencies.lock.properties`: danh sách phiên bản, tên tệp và checksum được chốt.
+- `lib/compile`: libraries needed to compile source code.
+- `lib/runtime`: libraries needed when running the application.
+- `lib/test`: libraries used only to compile or run tests.
+- `config/dependencies.lock.properties`: locked list of versions, filenames, and checksums.
 
-Một thư viện có thể cần ở cả compile và runtime. Khi đó, hãy thể hiện nó trong các classpath tương ứng. Không đưa JUnit hoặc công cụ test vào artifact ứng dụng chỉ vì chúng nằm chung một thư mục lib.
+A library may be needed at both compile and runtime. When so, include it in the corresponding classpaths. Do not put JUnit or test tools into the application artifact simply because they live under a shared `lib` folder.
 
-## 3. Tạo danh sách dependency cố định
+## 3. Creating a Pinned Dependency List
 
-### 3.1. Dùng một tệp lock do dự án quản lý
+### 3.1. Using a Project-Managed Lock File
 
-Với build Ant thuần, có thể lưu tên tệp và checksum trong property file. Ví dụ `config/dependencies.lock.properties`:
+In a pure Ant build, filenames and checksums can be stored in a properties file. Example `config/dependencies.lock.properties`:
 
 ~~~properties
 commons.lang.jar=commons-lang3-3.14.0.jar
@@ -107,19 +107,19 @@ junit.jar=junit-4.13.2.jar
 junit.sha256=PASTE_APPROVED_64_HEX_SHA256_HERE
 ~~~
 
-Các giá trị SHA-256 trong ví dụ là chỗ giữ chỗ, không phải checksum thực. Trước khi dùng, hãy thay bằng digest lấy từ artifact đã được xác minh qua nguồn đáng tin cậy. Build bên dưới sẽ thất bại nếu checksum không khớp.
+The SHA-256 values in the example are placeholders, not real checksums. Before use, replace them with digests taken from artifacts verified through a trusted source. The build below will fail if checksums do not match.
 
-Tệp lock cần được review và quản lý phiên bản cùng mã nguồn. Khi nâng cấp một thư viện, hãy cập nhật phiên bản, tên tệp, checksum và dependency bắc cầu liên quan trong cùng một thay đổi. Không cập nhật riêng một JAR mà bỏ qua danh sách dependency.
+The lock file should be reviewed and version-controlled alongside source code. When upgrading a library, update the version, filename, checksum, and related transitive dependencies in the same change. Never update a JAR file alone while leaving the dependency list outdated.
 
-### 3.2. Không dùng tên file chung chung
+### 3.2. Avoiding Generic Filenames
 
-Tránh đổi tên mọi JAR thành `library.jar`, `common.jar` hoặc `latest.jar`. Tên chung làm mất dấu phiên bản và khiến việc phát hiện thư viện bị thay thế khó hơn.
+Avoid renaming JARs to `library.jar`, `common.jar`, or `latest.jar`. Generic names erase version traceability and make it harder to detect when a library is replaced.
 
-Tên tệp nên phản ánh artifact và phiên bản. Nếu nhà cung cấp phát hành một tên file không chứa phiên bản, hãy lưu metadata tương ứng trong lock file và kiểm tra checksum. Không dựa vào tên thư mục để suy đoán phiên bản.
+Filenames should reflect the artifact and version. If a vendor distributes a file without a version in its name, store the corresponding metadata in the lock file and verify its checksum. Do not rely on directory names to infer versions.
 
-### 3.3. Ghi nhận cả dependency bắc cầu
+### 3.3. Recording Transitive Dependencies Too
 
-Một lock file đầy đủ nên liệt kê mọi JAR cần thiết, kể cả dependency bắc cầu. Ví dụ:
+A complete lock file should list every required JAR, including transitive dependencies. Example:
 
 ~~~properties
 json.api.jar=json-api-2.1.0.jar
@@ -132,13 +132,13 @@ logging.api.jar=logging-api-1.0.0.jar
 logging.api.sha256=...
 ~~~
 
-Dấu `...` chỉ biểu thị phần cần điền trong tài liệu minh họa. Trong dự án thật, phải dùng digest SHA-256 đầy đủ và đã được kiểm tra. Không để giá trị thiếu trong lock file của build phát hành.
+The `...` indicates sections to fill in within illustrative documentation. In a real project, use full, verified SHA-256 digests. Do not leave missing values in lock files for release builds.
 
-Nếu dùng công cụ quản lý dependency, hãy lưu lock/descriptor tương ứng và bảo đảm tất cả dependency bắc cầu được resolve về phiên bản cụ thể. Việc chỉ cố định dependency trực tiếp nhưng để dependency bắc cầu tự chọn phiên bản có thể vẫn tạo ra kết quả khác nhau giữa các lần build.
+If using a dependency management tool, save the corresponding lock/descriptor files and ensure all transitive dependencies resolve to specific versions. Pinning only direct dependencies while letting transitive dependencies float can still produce differing results across builds.
 
-## 4. Khai báo classpath bằng tên JAR cụ thể
+## 4. Declaring Classpaths with Specific JAR Names
 
-Ant hỗ trợ data type `path` để gom các đường dẫn. Có thể nạp lock file rồi khai báo classpath rõ ràng:
+Ant supports the `path` data type to group paths. You can load the lock file and declare classpaths explicitly:
 
 ~~~xml
 <project name="offline-build" default="compile" basedir=".">
@@ -167,11 +167,11 @@ Ant hỗ trợ data type `path` để gom các đường dẫn. Có thể nạp 
 </project>
 ~~~
 
-Build file tham chiếu tên JAR đã chốt trong lock file. Nếu nâng phiên bản, chỉ cần cập nhật lock file sau khi dependency mới được duyệt và chuẩn bị trong thư mục lib.
+The build file references JAR names pinned in the lock file. When upgrading a version, simply update the lock file once the new dependency is approved and staged in the `lib` directory.
 
-Đối với classpath quan trọng, nên khai báo từng JAR bằng `pathelement` thay vì lấy mọi tệp khớp `*.jar`. Wildcard có thể vô tình đưa JAR cũ, JAR trùng hoặc JAR không thuộc dependency đã duyệt vào classpath. Thứ tự classpath cũng có thể ảnh hưởng đến lớp nào được nạp khi nhiều JAR chứa cùng một class.
+For critical classpaths, declare each JAR using `pathelement` rather than matching everything with `*.jar`. Wildcards can inadvertently pull stale JARs, duplicate JARs, or unapproved JARs onto the classpath. Classpath ordering can also affect which class gets loaded when multiple JARs contain the same class.
 
-Ví dụ path tách riêng compile và test:
+Example paths separating compile and test:
 
 ~~~xml
 <path id="application.compile.classpath">
@@ -184,13 +184,13 @@ Ví dụ path tách riêng compile và test:
 </path>
 ~~~
 
-Cấu hình trên chỉ minh họa cách chia classpath. Hãy thay danh sách JAR bằng đúng dependency mà dự án sử dụng.
+This configuration merely illustrates how to split classpaths. Replace the JAR list with the exact dependencies used by your project.
 
-## 5. Kiểm tra thư viện tồn tại trước khi build
+## 5. Checking Library Existence Before Building
 
-Một build ngoại tuyến cần phát hiện dependency thiếu ngay từ đầu, thay vì chờ compiler báo lỗi package hoặc class không tồn tại.
+An offline build should detect missing dependencies immediately at the start, rather than waiting for the compiler to report missing packages or classes.
 
-Task `available` có thể kiểm tra tệp đã có trên đĩa:
+The `available` task can check that a file exists on disk:
 
 ~~~xml
 <target name="verify-library-files">
@@ -203,7 +203,7 @@ Task `available` có thể kiểm tra tệp đã có trên đĩa:
 </target>
 ~~~
 
-Sau đó, target compile có thể phụ thuộc vào bước kiểm tra:
+Then the compile target can depend on the check step:
 
 ~~~xml
 <target name="compile" depends="verify-library-files">
@@ -216,41 +216,41 @@ Sau đó, target compile có thể phụ thuộc vào bước kiểm tra:
 </target>
 ~~~
 
-Cách này tạo lỗi rõ ràng khi thiếu JAR. Với nhiều dependency, hãy kiểm tra từng tệp hoặc gom các kiểm tra thành một target có thông báo riêng cho từng thư viện.
+This produces a clear error when a JAR is missing. With many dependencies, check each file or group checks into a dedicated verification target reporting specific messages per library.
 
-## 6. Kiểm tra tính toàn vẹn bằng SHA-256
+## 6. Verifying Integrity with SHA-256
 
-### 6.1. Vì sao cần checksum?
+### 6.1. Why Checksums Are Needed
 
-Checksum là dấu vân tay được tính từ nội dung tệp. Nếu một JAR bị thay thế, tải thiếu hoặc hỏng trong quá trình sao chép, checksum thường sẽ khác với giá trị đã ghi nhận.
+A checksum is a fingerprint computed from a file's contents. If a JAR is replaced, partially downloaded, or corrupted during copying, its checksum will normally differ from the recorded value.
 
-SHA-256 phù hợp để kiểm tra tính toàn vẹn của artifact. Nó không chứng minh nhà phát hành là ai nếu digest lấy từ cùng một nguồn không đáng tin cậy. Hãy lấy artifact và checksum từ nguồn được phê duyệt, kiểm tra chữ ký hoặc metadata xác thực của nhà cung cấp nếu có, rồi ghi lại digest đã duyệt trong lock file.
+SHA-256 is well suited for checking artifact integrity. It does not prove who published an artifact if the digest came from the same untrusted source. Obtain artifacts and checksums from approved sources, verify vendor signatures or authenticated metadata where available, and record approved digests in the lock file.
 
-### 6.2. Tính checksum bằng công cụ hệ điều hành
+### 6.2. Computing Checksums Using OS Tools
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-FileHash .\lib\compile\commons-lang3-3.14.0.jar -Algorithm SHA256
 ~~~
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 sha256sum lib/compile/commons-lang3-3.14.0.jar
 ~~~
 
-Trên macOS:
+On macOS:
 
 ~~~bash
 shasum -a 256 lib/compile/commons-lang3-3.14.0.jar
 ~~~
 
-Kết quả là một chuỗi hex 64 ký tự cho SHA-256. Hãy lưu giá trị đã xác minh vào lock file và review thay đổi cùng với việc nâng cấp thư viện.
+The output is a 64-character hex string for SHA-256. Save the verified value in the lock file and review changes alongside library upgrades.
 
-### 6.3. Kiểm tra checksum ngay trong Ant
+### 6.3. Checking Checksums Directly in Ant
 
-Ant có task `checksum` để tính digest của tệp. Ví dụ:
+Ant provides the `checksum` task to compute a file's digest. Example:
 
 ~~~xml
 <target name="verify-commons-lang">
@@ -275,38 +275,38 @@ Ant có task `checksum` để tính digest của tệp. Ví dụ:
 </target>
 ~~~
 
-Trong ví dụ, `commons.lang.sha256` lấy từ lock file và `commons.lang.actual.sha256` được Ant tính từ JAR hiện có. Nếu hai giá trị không khớp, build dừng.
+In this example, `commons.lang.sha256` comes from the lock file and `commons.lang.actual.sha256` is computed by Ant from the JAR on disk. If the two values do not match, the build stops.
 
-Đặt bước checksum trước compile, test và package. Khi có nhiều JAR, lặp lại kiểm tra cho từng artifact hoặc tạo các target kiểm tra riêng để thông báo lỗi xác định được tệp nào sai.
+Place checksum verification before compile, test, and package. When there are multiple JARs, repeat checks for each artifact or create dedicated verification targets so error messages pinpoint which file failed.
 
-### 6.4. Không tự động chấp nhận checksum mới
+### 6.4. Never Auto-Accept New Checksums
 
-Khi checksum sai, không nên tự động tính digest mới rồi ghi đè lock file để build tiếp tục. Điều đó có thể hợp thức hóa một JAR bị thay thế ngoài ý muốn.
+When a checksum mismatches, do not automatically recompute the new digest and overwrite the lock file to let the build proceed. Doing so could legitimize an unintended binary replacement.
 
-Quy trình nâng cấp đúng là:
+The proper upgrade workflow is:
 
-1. Xác định phiên bản dependency cần thay đổi.
-2. Lấy artifact từ nguồn được phê duyệt.
-3. Xác minh nguồn và checksum.
-4. Cập nhật tên file, version, digest và dependency liên quan.
-5. Review thay đổi lock file.
-6. Chạy build trong môi trường ngoại tuyến để xác nhận bundle đầy đủ.
+1. Identify the dependency version to change.
+2. Obtain the artifact from an approved source.
+3. Verify provenance and checksum.
+4. Update the filename, version, digest, and related dependencies.
+5. Review the lock file changes.
+6. Run the build in an offline environment to verify the bundle is complete.
 
-## 7. Chuẩn bị thư viện cho môi trường ngoại tuyến
+## 7. Preparing Libraries for Offline Environments
 
-### 7.1. Tạo dependency bundle đầy đủ
+### 7.1. Building a Complete Dependency Bundle
 
-Trước khi đưa build vào môi trường không có Internet, chuẩn bị một bundle gồm:
+Before moving a build into an environment without Internet access, prepare a bundle containing:
 
-- Tất cả JAR compile.
-- Tất cả JAR runtime.
-- Tất cả JAR test nếu cần chạy test ngoại tuyến.
-- Dependency bắc cầu của từng nhóm.
-- Thư viện custom Ant task hoặc compiler adapter nếu build cần.
-- Lock file chứa version, tên artifact và checksum.
-- Tài liệu nguồn gốc và giấy phép của các thư viện theo quy định dự án.
+- All compile JARs.
+- All runtime JARs.
+- All test JARs if tests must run offline.
+- Transitive dependencies for every group.
+- Custom Ant task libraries or compiler adapters if required by the build.
+- Lock file containing versions, artifact names, and checksums.
+- Provenance and license documentation per project policy.
 
-Ví dụ bundle:
+Bundle example:
 
 ~~~text
 offline-build-bundle/
@@ -325,54 +325,54 @@ offline-build-bundle/
 └── README-offline.md
 ~~~
 
-Tên và phiên bản trong ví dụ chỉ minh họa cách bố trí. Bundle thực tế phải chứa đúng artifact và phiên bản của dự án.
+Names and versions in the example illustrate layout only. Real bundles must contain the exact artifacts and versions used by your project.
 
-### 7.2. Lấy dependency từ nguồn được kiểm soát
+### 7.2. Sourcing Dependencies from Controlled Locations
 
-Có thể chuẩn bị thư viện theo một trong các cách:
+Libraries can be prepared using one of these approaches:
 
-- Lưu các JAR đã duyệt trong repository dự án nếu chính sách repository cho phép.
-- Tải từ artifact repository nội bộ trước khi chuyển bundle vào môi trường ngoại tuyến.
-- Tạo gói dependency riêng có version và checksum, sau đó lưu trong kho artifact nội bộ.
-- Dùng cache của dependency resolver nếu đã xác nhận cache chứa đầy đủ mọi artifact cần thiết.
+- Store approved JARs in the project repository if repository policy permits.
+- Download from an internal artifact repository before transferring the bundle to an offline environment.
+- Create a versioned, checksummed dependency package and store it in an internal artifact repository.
+- Use a dependency resolver's cache after verifying that the cache contains all required artifacts.
 
-Không nên sao chép thư mục lib từ một máy phát triển không rõ lịch sử. Máy đó có thể chứa JAR thử nghiệm, bản snapshot hoặc dependency cũ mà build file không khai báo.
+Do not copy a `lib` directory from a developer machine with unknown history. That machine may hold experimental JARs, snapshots, or old dependencies not declared by the build file.
 
-### 7.3. Phân biệt thư viện ứng dụng và thư viện của Ant
+### 7.3. Distinguishing Application Libraries from Ant Libraries
 
-Ant runtime có thể cần thư viện để nạp custom task hoặc task mở rộng. Các thư viện đó không nhất thiết là dependency của ứng dụng.
+The Ant runtime itself may require libraries to load custom tasks or extensions. Those libraries are not necessarily application dependencies.
 
-Ví dụ, `-lib` thêm JAR hoặc thư mục vào classpath của Ant:
+For example, `-lib` adds a JAR or directory to Ant's classpath:
 
 ~~~text
 ant -lib ant-tools/custom-ant-task.jar offline-build
 ~~~
 
-Tùy chọn `-lib` giúp Ant nạp task hoặc thành phần mở rộng. Nó không tự động thêm JAR vào classpath của ứng dụng khi chạy và không thay thế phần tử `<classpath>` của task javac hoặc java.
+The `-lib` option lets Ant load tasks or extensions. It does not automatically add the JAR to the application's runtime classpath and does not replace `<classpath>` elements inside `javac` or `java` tasks.
 
-Khi chuẩn bị offline bundle, hãy phân loại riêng:
+When assembling an offline bundle, categorize separately:
 
-- Ant distribution và custom task libraries.
+- Ant distribution and custom task libraries.
 - JDK/compiler.
 - Application compile/runtime libraries.
-- Test framework và test libraries.
-- Công cụ hệ điều hành mà script build gọi.
+- Test framework and test libraries.
+- OS tools invoked by build scripts.
 
-Nếu thiếu custom task JAR, Ant có thể không đọc được build file ngay cả khi toàn bộ thư viện ứng dụng đã có.
+If a custom task JAR is missing, Ant may fail to parse the build file even if all application libraries are present.
 
-## 8. Cố định cả Ant, JDK và công cụ build
+## 8. Pinning Ant, JDK, and Build Tools as Well
 
-Thư viện ứng dụng không phải yếu tố duy nhất ảnh hưởng tới kết quả. Cần xác định phiên bản của:
+Application libraries are not the only factor affecting build outcomes. Identify the versions of:
 
 - Apache Ant.
-- JDK chạy Ant.
-- JDK compiler nếu task javac fork sang executable riêng.
-- Compiler adapter hoặc custom Ant task.
-- Test runner.
-- Công cụ native được gọi từ `<exec>`, script hoặc task khác.
-- Hệ điều hành hoặc image/container của runner nếu yêu cầu tái lập nghiêm ngặt.
+- The JDK running Ant.
+- The JDK compiler if `javac` forks to a separate executable.
+- Compiler adapters or custom Ant tasks.
+- Test runners.
+- Native tools invoked via `<exec>`, scripts, or other tasks.
+- Operating system or runner image/container if strict reproducibility is required.
 
-Ghi nhận phiên bản bằng các lệnh:
+Record versions using:
 
 ~~~text
 ant -version
@@ -381,32 +381,32 @@ javac -version
 ant -diagnostics
 ~~~
 
-Nếu `fork="true"` và task javac có thuộc tính `executable`, hãy kiểm tra trực tiếp executable compiler được chỉ định. Nếu dùng compiler in-process, JDK khởi chạy Ant quyết định compiler được nạp.
+If `fork="true"` and `javac` specifies an `executable` attribute, verify the specified compiler executable directly. When using an in-process compiler, the JDK launching Ant determines which compiler is loaded.
 
-Plain Ant không cung cấp một lệnh chung để tự tải mọi dependency và không có một tùy chọn `-offline` toàn cục đảm bảo mọi task không truy cập mạng. Build ngoại tuyến cần được thiết kế để các target không gọi bước tải từ xa. Nếu dự án dùng Ivy hoặc resolver khác, hãy cấu hình riêng chế độ offline/cache của công cụ đó và xác nhận mọi dependency đã có tại chỗ.
+Plain Ant does not provide a universal command to download all dependencies, nor a global `-offline` flag guaranteeing no task accesses the network. Offline builds must be designed so targets do not invoke remote download steps. If the project uses Ivy or another resolver, configure that tool's own offline/cache mode and confirm all dependencies are present locally.
 
-## 9. Không tải dependency trong target build ngoại tuyến
+## 9. Avoiding Dependency Downloads in Offline Build Targets
 
-Một build file có thể vô tình truy cập mạng qua các task hoặc script như:
+A build file can accidentally access the network through tasks or scripts such as:
 
-- Task tải tệp từ URL.
-- Script shell hoặc PowerShell gọi curl, wget hoặc API.
-- Dependency resolver được cấu hình để resolve từ remote repository.
-- Task custom tự tải dữ liệu hoặc plugin.
-- Bước build gọi dịch vụ bên ngoài để lấy schema, code generator hoặc metadata.
+- Tasks downloading files from URLs.
+- Shell or PowerShell scripts calling curl, wget, or APIs.
+- Dependency resolvers configured to resolve against remote repositories.
+- Custom tasks fetching remote data or plugins.
+- Build steps calling external services for schemas, code generators, or metadata.
 
-Trong chế độ ngoại tuyến, những bước này phải được bỏ khỏi luồng build hoặc thay bằng artifact đã chuẩn bị trước. Không nên để target compile tự tải JAR khi thiếu vì như vậy build không còn thực sự ngoại tuyến.
+In offline mode, remove these steps from the build flow or replace them with pre-prepared artifacts. Never let a compile target automatically download a missing JAR, as the build is then no longer truly offline.
 
-Có thể tách rõ target chuẩn bị dependency và target build:
+You can clearly separate dependency preparation targets from build targets:
 
 ~~~xml
 <target name="prepare-dependencies">
-    <!-- Chỉ chạy ở môi trường có quyền truy cập artifact repository. -->
-    <!-- Tải/copy dependency đã được phê duyệt vào thư mục lib. -->
+    <!-- Run only in environments with artifact repository access. -->
+    <!-- Download/copy approved dependencies into lib directory. -->
 </target>
 
 <target name="verify-offline-dependencies">
-    <!-- Chỉ kiểm tra file và checksum đã có tại chỗ. -->
+    <!-- Only check local files and checksums already present on disk. -->
 </target>
 
 <target name="offline-build" depends="verify-offline-dependencies">
@@ -416,25 +416,25 @@ Có thể tách rõ target chuẩn bị dependency và target build:
 </target>
 ~~~
 
-Các comment trên biểu thị vị trí của bước chuẩn bị, không phải task tải thực thi. Target offline-build chỉ nên kiểm tra và sử dụng file đã có. Nếu dùng `antcall`, cần bảo đảm các target được gọi không âm thầm kích hoạt bước tải dependency.
+The comments above indicate where preparation belongs, not live download tasks. The `offline-build` target should only verify and consume local files. When using `antcall`, ensure called targets do not silently trigger dependency download steps.
 
-Một cách tổ chức khác là dùng một build file riêng cho chuẩn bị dependency và build file chính cho compile/test/package. Dù chọn cách nào, cần giữ ranh giới rõ ràng để người vận hành biết bước nào cần mạng.
+Another organization uses a separate build file for preparing dependencies and a main build file for compile/test/package. Either way, maintain a clear boundary so operators know which steps require network access.
 
-## 10. Kiểm tra offline bằng môi trường sạch
+## 10. Testing Offline Builds in a Clean Environment
 
-Một build chạy được trên máy đã sử dụng lâu ngày chưa chứng minh dependency bundle đầy đủ. Máy có thể đang dùng JAR trong thư mục cache cá nhân, Ant lib, IDE hoặc một repository cục bộ không được đóng gói.
+A build succeeding on a long-lived workstation does not prove the dependency bundle is complete. That machine might be picking up JARs from a personal cache, Ant lib, an IDE, or an unpackaged local repository.
 
-Quy trình xác nhận nên thực hiện trên workspace sạch:
+Validation should be performed in a clean workspace:
 
-1. Tạo workspace mới từ mã nguồn và bundle dependency đã phát hành.
-2. Cài đúng phiên bản Ant và JDK đã quy định.
-3. Không dùng cache cá nhân hoặc thư mục lib ngoài bundle.
-4. Ngắt mạng hoặc chạy trong môi trường không có route tới repository bên ngoài.
-5. Chạy target verify dependency và kiểm tra checksum.
-6. Chạy compile, test và package.
-7. Lưu log, phiên bản công cụ và kết quả build cùng artifact.
+1. Create a fresh workspace from source code and the released dependency bundle.
+2. Install the exact specified Ant and JDK versions.
+3. Do not use personal caches or lib directories outside the bundle.
+4. Disconnect the network or run in an environment with no route to external repositories.
+5. Run the dependency verification target and verify checksums.
+6. Run compile, test, and package.
+7. Archive logs, tool versions, and build outputs alongside artifacts.
 
-Ví dụ:
+Example:
 
 ~~~text
 ant -version
@@ -444,102 +444,102 @@ ant verify-offline-dependencies
 ant clean offline-build
 ~~~
 
-Tên target trong ví dụ cần được định nghĩa trong build file của dự án. Nếu target clean xóa output, hãy bảo đảm nó chỉ xóa thư mục build do dự án quản lý, không xóa bundle dependency.
+Target names in the example must be defined in your project's build file. If the `clean` target deletes outputs, make sure it deletes only project-managed build directories and never deletes the dependency bundle.
 
-Không nên chỉ tắt mạng sau khi build đã chạy thành công một lần trên cùng workspace. Cache hoặc output cũ có thể che giấu dependency bị thiếu. Workspace sạch giúp xác nhận build thực sự chỉ dùng các đầu vào đã đóng gói.
+Do not simply disable the network after a build has already succeeded once in the same workspace. Caches or prior outputs can mask missing dependencies. A clean workspace confirms the build truly relies only on packaged inputs.
 
-## 11. Quản lý cập nhật phiên bản
+## 11. Managing Version Updates
 
-Cố định dependency không có nghĩa là không bao giờ nâng cấp. Nó có nghĩa mọi thay đổi phiên bản phải được chủ động thực hiện và có thể truy vết.
+Pinning dependencies does not mean never upgrading. It means every version change is intentional and traceable.
 
-Khi nâng một thư viện:
+When upgrading a library:
 
-1. Xem release notes và yêu cầu Java tối thiểu của phiên bản mới.
-2. Kiểm tra tương thích với các dependency liên quan.
-3. Lấy đúng artifact từ nguồn được duyệt.
-4. Kiểm tra checksum hoặc chữ ký.
-5. Cập nhật lock file và thư mục bundle.
-6. Chạy test, kiểm tra runtime và build offline.
-7. Ghi lại lý do nâng cấp và phiên bản cũ/mới trong commit hoặc tài liệu thay đổi.
+1. Review release notes and minimum Java requirements for the new version.
+2. Check compatibility with related dependencies.
+3. Fetch the exact artifact from an approved source.
+4. Verify checksum or signature.
+5. Update the lock file and bundle directories.
+6. Run tests, verify runtime behavior, and test offline builds.
+7. Record the upgrade rationale and old/new versions in the commit or changelog.
 
-Không dùng tên động như `latest`, `RELEASE` hoặc snapshot không được khóa cho một build cần tái lập. Nếu buộc phải dùng snapshot trong quá trình phát triển, hãy tách khỏi cấu hình phát hành và không coi snapshot là dependency cố định.
+Avoid dynamic names like `latest`, `RELEASE`, or unlocked snapshots for builds requiring reproducibility. If snapshots must be used during development, keep them separate from release configurations and never treat snapshots as pinned dependencies.
 
-### 11.1. Tránh xung đột phiên bản
+### 11.1. Avoiding Version Conflicts
 
-Hai thư viện có thể phụ thuộc vào hai phiên bản khác nhau của cùng một artifact. Nếu cả hai JAR được đưa vào classpath, thứ tự nạp có thể làm một phiên bản che khuất phiên bản còn lại.
+Two libraries may depend on two different versions of the same artifact. If both JARs end up on the classpath, loading order can cause one version to shadow the other.
 
-Không nên giải quyết xung đột bằng cách đặt tất cả JAR vào một thư mục rồi dùng `*.jar`. Hãy xác định dependency graph, chọn phiên bản tương thích, loại bỏ bản trùng và khai báo classpath có chủ đích.
+Do not resolve conflicts by dumping all JARs into one folder and using `*.jar`. Determine the dependency graph, pick a compatible version, remove duplicates, and declare classpaths intentionally.
 
-### 11.2. Lưu lịch sử thay đổi
+### 11.2. Keeping a Change History
 
-Có thể lưu một bảng trong tài liệu dependency:
+You can maintain a table in dependency documentation:
 
-| Artifact | Phiên bản cũ | Phiên bản mới | Lý do |
+| Artifact | Old Version | New Version | Reason |
 |---|---|---|---|
-| commons-lang3 | 3.13.0 | 3.14.0 | Bản sửa lỗi đã được kiểm tra |
-| junit | 4.13.1 | 4.13.2 | Cập nhật bản vá |
-| logging implementation | 1.0.0 | 1.1.0 | Thay đổi theo yêu cầu ứng dụng |
+| commons-lang3 | 3.13.0 | 3.14.0 | Verified bug-fix release |
+| junit | 4.13.1 | 4.13.2 | Patch update |
+| logging implementation | 1.0.0 | 1.1.0 | Updated per application requirements |
 
-Các giá trị trong bảng chỉ minh họa. Hãy ghi đúng lịch sử thật của dự án và liên kết thay đổi với commit hoặc bản phát hành tương ứng.
+Values in the table are illustrative. Record your project's actual history and link changes to the corresponding commit or release.
 
-## 12. Các lỗi thường gặp
+## 12. Common Issues
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Build ngoại tuyến báo thiếu class hoặc package | Thiếu JAR trực tiếp hoặc dependency bắc cầu | Bổ sung dependency vào bundle và lock file |
-| Build chỉ thành công trên máy phát triển | Máy có cache hoặc JAR ngoài bundle | Thử trên workspace sạch và loại bỏ classpath ngoài dự án |
-| Checksum không khớp | JAR bị thay thế, tải hỏng hoặc lock file chưa cập nhật | Xác minh nguồn artifact; chỉ cập nhật digest sau khi duyệt |
-| Chạy được nhưng lỗi NoClassDefFoundError | Runtime dependency chưa được đóng gói hoặc classpath chạy thiếu JAR | Kiểm tra application runtime classpath và bundle phát hành |
-| Ant không nhận custom task | Thiếu JAR trong Ant runtime classpath | Chuẩn bị custom task library và cấu hình `-lib` hoặc taskdef |
-| Phiên bản thư viện trên CI khác local | Dùng wildcard, tên file chung hoặc cấu hình dependency khác nhau | Dùng tên artifact cụ thể và lock file thống nhất |
-| Lỗi trùng class hoặc hành vi không ổn định | Nhiều phiên bản cùng có mặt trên classpath | Loại bản trùng, chọn một phiên bản và khai báo thứ tự rõ |
-| Build vẫn truy cập Internet | Một target, script hoặc resolver còn resolve từ xa | Tách bước tải khỏi offline build và kiểm tra khi mạng bị ngắt |
-| Test không chạy ngoại tuyến | Chưa chuẩn bị JUnit hoặc dependency của test runner | Bổ sung toàn bộ test dependency và Ant task tương ứng |
-| Build dùng compiler khác phiên bản dự kiến | JAVA_HOME, PATH hoặc executable fork không thống nhất | Ghi rõ JDK và kiểm tra compiler thực tế |
-| Bundle thiếu metadata giấy phép | Chỉ sao chép JAR mà không lưu thông tin phân phối | Bổ sung license, notice và nguồn artifact theo chính sách dự án |
+| Offline build reports missing class or package | Missing direct JAR or transitive dependency | Add the dependency to the bundle and lock file |
+| Build works only on developer machine | Machine has cached or external JARs outside the bundle | Test in a clean workspace and remove external classpaths |
+| Checksum mismatch | JAR was replaced, download corrupted, or lock file not updated | Verify artifact provenance; update digest only after approval |
+| Runs yet throws NoClassDefFoundError | Runtime dependency unpackaged or missing from runtime classpath | Check application runtime classpath and release bundle |
+| Ant does not recognize custom task | JAR missing from Ant runtime classpath | Supply custom task library and configure `-lib` or taskdef |
+| Library version on CI differs from local | Using wildcards, generic filenames, or differing dependency configs | Use explicit artifact names and a unified lock file |
+| Duplicate class errors or unstable behavior | Multiple versions present on the classpath | Remove duplicates, pick one version, and declare explicit order |
+| Build still accesses the Internet | A target, script, or resolver still resolves remotely | Separate download steps from offline build and test disconnected |
+| Tests do not run offline | JUnit or test runner dependencies unprepared | Add all test dependencies and corresponding Ant tasks |
+| Build uses unexpected compiler version | Inconsistent JAVA_HOME, PATH, or forked executable | Specify JDK explicitly and check actual compiler |
+| Bundle lacks license metadata | JARs copied without saving distribution info | Add licenses, notices, and artifact provenance per project policy |
 
-## 13. Quy trình mẫu cho một dự án Ant ngoại tuyến
+## 13. Sample Workflow for an Offline Ant Project
 
-Một quy trình thực tế có thể chia thành hai giai đoạn.
+A practical workflow can be split into two phases.
 
-**Giai đoạn chuẩn bị có mạng:**
+**Online preparation phase:**
 
-1. Xác định dependency trực tiếp và bắc cầu.
-2. Chọn phiên bản tương thích và ghi vào lock file.
-3. Lấy JAR từ repository được phê duyệt.
-4. Kiểm tra checksum/chữ ký và lưu metadata.
-5. Đặt JAR vào thư mục compile/runtime/test tương ứng.
-6. Đóng gói bundle cùng phiên bản Ant, JDK hoặc hướng dẫn cài toolchain cần thiết.
+1. Identify direct and transitive dependencies.
+2. Select compatible versions and record them in the lock file.
+3. Fetch JARs from approved repositories.
+4. Verify checksums/signatures and record metadata.
+5. Place JARs into the appropriate compile/runtime/test directories.
+6. Package the bundle along with Ant/JDK versions or required toolchain installation instructions.
 
-**Giai đoạn build không có mạng:**
+**Offline build phase:**
 
-1. Lấy mã nguồn và dependency bundle đã chuẩn bị.
-2. Cài đúng Ant và JDK.
-3. Kiểm tra mọi JAR tồn tại và checksum khớp.
-4. Chạy compile, test và package mà không resolve từ xa.
-5. Lưu log và artifact để truy vết.
+1. Obtain source code and the prepared dependency bundle.
+2. Install the exact Ant and JDK versions.
+3. Verify every JAR exists and checksums match.
+4. Run compile, test, and package without remote resolution.
+5. Store logs and artifacts for traceability.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-Môi trường có mạng
+Online environment
     |
-    +-- Chọn phiên bản dependency
+    +-- Select dependency versions
     |
-    +-- Lấy artifact từ nguồn được duyệt
+    +-- Fetch artifacts from approved source
     |
-    +-- Kiểm tra checksum / chữ ký
+    +-- Verify checksums / signatures
     |
-    +-- Tạo lock file và dependency bundle
+    +-- Produce lock file and dependency bundle
               |
               v
-       Môi trường ngoại tuyến
+       Offline environment
               |
-              +-- Lấy mã nguồn + bundle
+              +-- Obtain source code + bundle
               |
-              +-- Kiểm tra Ant/JDK
+              +-- Verify Ant/JDK
               |
-              +-- Verify file và checksum
+              +-- Verify files and checksums
               |
               +-- Compile
               |
@@ -548,21 +548,20 @@ Môi trường có mạng
               +-- Package
 ~~~
 
-Cách chia này giúp việc cập nhật dependency diễn ra ở một bước có kiểm soát. Build ngoại tuyến chỉ sử dụng các artifact đã được chuẩn bị và xác minh.
+This separation ensures dependency updates occur in a controlled step. Offline builds consume only pre-prepared and verified artifacts.
 
-## 14. Nguyên tắc duy trì
+## 14. Maintenance Principles
 
-- Cố định phiên bản cụ thể cho mọi thư viện trực tiếp và bắc cầu.
-- Lưu tên artifact, nguồn, phạm vi sử dụng và checksum trong lock file.
-- Phân biệt compile, runtime, test và Ant task libraries.
-- Khai báo classpath bằng tên JAR cụ thể, tránh wildcard không kiểm soát.
-- Xác minh SHA-256 trước khi compile hoặc package.
-- Không tự động chấp nhận checksum mới khi phát hiện mismatch.
-- Chuẩn bị JDK, Ant, custom task và công cụ native cần thiết ngoài các JAR ứng dụng.
-- Tách bước tải dependency khỏi target build ngoại tuyến.
-- Không giả định Ant core có một tùy chọn offline toàn cục hoặc tự quản lý dependency.
-- Kiểm tra trên workspace sạch khi mạng bị ngắt.
-- Review mọi nâng cấp dependency cùng lock file và metadata giấy phép.
+- Pin specific versions for all direct and transitive libraries.
+- Store artifact names, provenance, scope, and checksums in a lock file.
+- Separate compile, runtime, test, and Ant task libraries.
+- Declare classpaths with explicit JAR names, avoiding uncontrolled wildcards.
+- Verify SHA-256 before compiling or packaging.
+- Never auto-accept new checksums when a mismatch is detected.
+- Prepare JDK, Ant, custom tasks, and required native tools in addition to application JARs.
+- Separate dependency download steps from offline build targets.
+- Do not assume core Ant has a global offline flag or automatic dependency management.
+- Test in a clean workspace with networking disconnected.
+- Review every dependency upgrade alongside its lock file and license metadata.
 
-Một build Ant ngoại tuyến đáng tin cậy cần có đủ đầu vào, biết chính xác phiên bản đang dùng và xác nhận được nội dung artifact trước khi thực thi. Khi dependency được khóa, lưu trữ và kiểm tra rõ ràng, build sẽ ít phụ thuộc vào mạng, cache cá nhân và trạng thái repository bên ngoài.
-
+A reliable offline Ant build requires complete inputs, exact knowledge of versions in use, and content verification before execution. When dependencies are locked, stored, and verified clearly, builds depend far less on network access, personal caches, and external repository state.

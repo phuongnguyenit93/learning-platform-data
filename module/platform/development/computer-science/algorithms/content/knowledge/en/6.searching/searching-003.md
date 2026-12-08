@@ -1,155 +1,155 @@
-# Tìm kiếm nhị phân với bất biến khoảng
+# Binary Search with Interval Invariants
 
-Tìm kiếm nhị phân (binary search) là cách liên tục thu hẹp miền ứng viên nhờ **thứ tự đã biết**. Khi dữ liệu được sắp xếp, một phép so sánh tại vị trí giữa có thể loại bỏ nguyên một nửa miền cần xét. Tuy nhiên, phần khó không phải cú pháp vòng lặp mà là chứng minh **mỗi lần loại bỏ đều an toàn**: đáp án cần tìm vẫn được giữ trong khoảng còn lại.
+Binary search is a technique for repeatedly narrowing a candidate range using **known ordering**. When data is sorted, a single comparison at the middle position can eliminate an entire half of the range under consideration. However, the hard part is not the loop syntax, but proving that **every elimination is safe**: the desired answer remains inside the surviving interval.
 
-Bài này dùng một mô hình khoảng nhất quán là **nửa mở [lo, hi)**: bao gồm vị trí lo nhưng không bao gồm hi. Ta xây dựng bất biến rõ ràng, lần theo từng vòng lặp, chứng minh đúng và dừng, xử lý mảng rỗng, phần tử trùng và trường hợp không tìm thấy, rồi hiện thực bằng Java 17+.
+This lesson uses a consistent interval model, the **half-open [lo, hi)**: inclusive of lo and exclusive of hi. We build a clear invariant, trace each loop iteration, prove correctness and termination, handle empty arrays, duplicates, and missing elements, and implement everything in Java 17+.
 
-## 1. Điều kiện để dùng tìm kiếm nhị phân
+## 1. Conditions for using binary search
 
-Giả sử có mảng số nguyên a dài n, được sắp xếp **không giảm**: a[0] ≤ a[1] ≤ ... ≤ a[n−1]. Dữ liệu có thể có giá trị bằng nhau. Ví dụ:
+Suppose we have an integer array a of length n, sorted in **nondecreasing** order: a[0] ≤ a[1] ≤ ... ≤ a[n−1]. Equal values are allowed. For example:
 
 ~~~text
-Chỉ số:  0  1  2  3  4  5
-Giá trị: 1  2  2  2  5  9
+Index:  0  1  2  3  4  5
+Value:  1  2  2  2  5  9
 ~~~
 
-Ta muốn tìm target = 2. Mọi giá trị nhỏ hơn 2 nằm trước các giá trị bằng hoặc lớn hơn 2. Vì vậy có thể bỏ nguyên một đoạn dựa trên so sánh với giá trị ở giữa.
+We want to search for target = 2. Every value smaller than 2 precedes values equal to or greater than 2. Hence an entire segment can be discarded based on a comparison with the middle value.
 
-**Tiền điều kiện bắt buộc:** mảng đã được sắp xếp không giảm theo đúng phép so sánh được dùng. Các phương thức Java trong bài kiểm tra đầu vào khác null, nhưng **không quét lại để xác minh thứ tự**. Nếu phải kiểm tra thứ tự mỗi lần bằng một lượt quét O(n), toàn bộ lời gọi sẽ không còn thời gian O(log n). Khi mảng chưa sắp xếp, kết quả tìm nhị phân không được bảo đảm; hãy sắp xếp trước nếu hợp đồng ứng dụng cho phép thay đổi thứ tự, hoặc sử dụng phương pháp tìm khác.
+**Mandatory precondition:** the array is sorted nondecreasingly under the exact comparison used. The Java methods in this lesson check for non-null input, but **do not rescan to verify sortedness**. Checking order every time with an O(n) scan would prevent the call from remaining O(log n). When the array is unsorted, binary search results are not guaranteed; sort first if the application contract permits changing order, or use another search method.
 
-Mỗi biến thể tìm kiếm nhị phân phải trả lời chính xác câu hỏi của nó: tìm **một** vị trí có giá trị target, tìm **vị trí đầu tiên**, tìm **vị trí chèn**, hay đếm số lần xuất hiện? Việc xác định đầu ra trước khi viết điều kiện so sánh là yếu tố quyết định.
+Each binary search variant must answer its exact question: find **one** position with value target, find the **first position**, find the **insertion position**, or count occurrences? Defining the output before writing comparison conditions is decisive.
 
-## 2. Tìm cận dưới: dạng tổng quát nhất khi có phần tử trùng
+## 2. Finding lower bound: the most general form with duplicates
 
-Định nghĩa **lowerBound(a, target)** là vị trí nhỏ nhất i trong phạm vi **0 đến n** sao cho:
+Define **lowerBound(a, target)** as the smallest index i in the range **0 to n** such that:
 
-- Nếu i < n thì a[i] ≥ target.
-- Mọi chỉ số j < i đều thỏa a[j] < target.
-- Nếu mọi phần tử đều nhỏ hơn target thì trả về n, nghĩa là vị trí chèn ở cuối.
+- If i < n then a[i] ≥ target.
+- Every index j < i satisfies a[j] < target.
+- If all elements are smaller than target, return n, meaning the insertion position at the end.
 
-Không cần có phần tử nào bằng target. Ví dụ với [1, 2, 2, 2, 5, 9]:
+There does not need to be any element equal to target. For example, with [1, 2, 2, 2, 5, 9]:
 
-| target | lowerBound | Ý nghĩa |
+| target | lowerBound | Meaning |
 | ---: | ---: | --- |
-| 0 | 0 | Chèn trước 1 |
-| 2 | 1 | Giá trị đầu tiên không nhỏ hơn 2 |
-| 3 | 4 | Chèn trước 5, dù 3 không có trong mảng |
-| 9 | 5 | Giá trị 9 ở chỉ số 5 |
-| 10 | 6 | Chèn cuối mảng |
+| 0 | 0 | Insert before 1 |
+| 2 | 1 | First value not less than 2 |
+| 3 | 4 | Insert before 5, even though 3 is absent |
+| 9 | 5 | Value 9 at index 5 |
+| 10 | 6 | Insert at the end of the array |
 
-Nếu mảng rỗng, n = 0 và lowerBound luôn trả về 0. Giá trị trả về là **vị trí biên** trong [0, n], không phải lúc nào cũng là chỉ số có thể truy cập trực tiếp: chỉ số n là ngoài mảng.
+If the array is empty, n = 0 and `lowerBound` always returns 0. The return value is a **boundary position** in [0, n], not always a directly accessible index: index n is out of bounds.
 
-## 3. Bất biến khoảng nửa mở [lo, hi)
+## 3. Half-open interval invariant [lo, hi)
 
-Đây là trung tâm của thuật toán. Khởi tạo **lo = 0**, **hi = n**, nghĩa là khoảng chưa phân loại là [lo, hi).
+This is the core of the algorithm. Initialize **lo = 0**, **hi = n**, meaning the unclassified interval is [lo, hi).
 
-Ở **đầu mỗi vòng lặp**, ta duy trì đồng thời ba điều kiện:
+At the **start of every iteration**, we simultaneously maintain three conditions:
 
 1. **0 ≤ lo ≤ hi ≤ n**.
-2. Mọi vị trí i < lo đã biết có **a[i] < target**.
-3. Mọi vị trí i ≥ hi đã biết có **a[i] ≥ target**.
+2. Every index i < lo is already known to have **a[i] < target**.
+3. Every index i ≥ hi is already known to have **a[i] ≥ target**.
 
-Như vậy đáp án lowerBound luôn nằm trong đoạn biên **[lo, hi]**; chỉ các phần tử trong [lo, hi) còn chưa được phân loại. Khi khoảng chưa phân loại rỗng, **lo = hi** và chính biên đó là đáp án.
+Thus the `lowerBound` answer always lies in the boundary segment **[lo, hi]**; only elements in [lo, hi) remain unclassified. When the unclassified interval becomes empty, **lo = hi**, and that boundary itself is the answer.
 
-Trạng thái khởi tạo đúng vì:
+The initial state is valid because:
 
-- Không có vị trí nào trước lo = 0.
-- Không có vị trí nào từ hi = n tới n−1.
-- Mọi phần tử của mảng ban đầu nằm trong [0, n).
+- There are no indices before lo = 0.
+- There are no indices from hi = n to n−1.
+- All elements of the initial array lie in [0, n).
 
-Mọi khẳng định về phần đã loại bỏ đều đúng một cách hiển nhiên tại thời điểm đầu, kể cả với mảng rỗng.
+All claims about discarded portions hold vacuously at the start, even for an empty array.
 
-## 4. Cách cập nhật hai biên
+## 4. How to update the two boundaries
 
-Trong khi **lo < hi**, chọn:
+While **lo < hi**, choose:
 
 ~~~text
 mid = lo + (hi - lo) / 2
 ~~~
 
-Ở đây phép chia số nguyên làm tròn xuống. Bởi lo < hi, ta có **lo ≤ mid < hi**; vì thế truy cập a[mid] an toàn.
+Here integer division truncates downward. Since lo < hi, we have **lo ≤ mid < hi**; therefore accessing a[mid] is safe.
 
-Nếu **a[mid] < target**, nhờ tính sắp xếp, mọi phần tử từ lo đến mid đều nhỏ hơn target. Không phần tử nào trong đoạn đó có thể là vị trí lowerBound. Vì vậy:
+If **a[mid] < target**, by sortedness all elements from lo through mid are smaller than target. None of them can be the `lowerBound` position. Thus:
 
 ~~~text
 lo = mid + 1
 ~~~
 
-Nếu **a[mid] ≥ target**, toàn bộ các phần tử từ mid về phía phải đều không nhỏ hơn target. Vị trí biên có thể là mid hoặc nằm bên trái mid. Vì vậy:
+If **a[mid] ≥ target**, all elements from mid rightward are at least target. The boundary position could be mid or to the left of mid. Thus:
 
 ~~~text
 hi = mid
 ~~~
 
-**Vì sao không dùng hi = mid - 1?** Trong cách viết nửa mở này, mid vẫn có thể chính là đáp án cận dưới; loại nó sẽ làm sai khi target xuất hiện lần đầu tại mid. Việc dùng hi = mid đi kèm vòng lặp **while (lo < hi)**, nên không bị lặp vô hạn: mid luôn nhỏ hơn hi trong vòng lặp, do đó độ rộng hi−lo giảm.
+**Why not use hi = mid - 1?** In this half-open formulation, mid itself can still be the lower-bound answer; excluding it would fail when target first appears at mid. Using hi = mid pairs with the loop **`while (lo < hi)`**, so it cannot loop forever: mid is always strictly less than hi inside the loop, so the width hi−lo decreases.
 
-**Vì sao viết mid = lo + (hi−lo)/2?** Cách tính trực tiếp (lo+hi)/2 có thể gây tràn số nguyên ở một số ngôn ngữ hoặc với hai biên lớn. Dạng hiệu số an toàn với biên chỉ số không âm của mảng Java.
+**Why write mid = lo + (hi−lo)/2?** Directly computing (lo+hi)/2 can cause integer overflow in some languages or with large bounds. The difference form is safe for nonnegative array index bounds in Java.
 
-## 5. Lần theo dữ liệu cụ thể và giữ bất biến
+## 5. Tracing concrete data and preserving the invariant
 
-Với a = [1, 2, 2, 2, 5, 9], target = 2:
+With a = [1, 2, 2, 2, 5, 9], target = 2:
 
-| Lần | lo trước | hi trước | mid | a[mid] | Quyết định |
+| Step | lo before | hi before | mid | a[mid] | Decision |
 | --- | ---: | ---: | ---: | ---: | --- |
-| 1 | 0 | 6 | 3 | 2 | a[3] ≥ 2 nên hi = 3 |
-| 2 | 0 | 3 | 1 | 2 | a[1] ≥ 2 nên hi = 1 |
-| 3 | 0 | 1 | 0 | 1 | a[0] < 2 nên lo = 1 |
-| Kết thúc | 1 | 1 | — | — | lowerBound = 1 |
+| 1 | 0 | 6 | 3 | 2 | a[3] ≥ 2 so hi = 3 |
+| 2 | 0 | 3 | 1 | 2 | a[1] ≥ 2 so hi = 1 |
+| 3 | 0 | 1 | 0 | 1 | a[0] < 2 so lo = 1 |
+| End | 1 | 1 | — | — | lowerBound = 1 |
 
-Nếu chỉ tìm *một* phần tử bằng 2 rồi dừng ngay ở mid = 3, kết quả 3 là một vị trí hợp lệ nhưng **không phải lần xuất hiện đầu tiên**. Thuật toán cận dưới tiếp tục thu hẹp về bên trái để bảo đảm kết quả là 1.
+If we only sought *an* element equal to 2 and stopped immediately at mid = 3, the result 3 is a valid index but **not the first occurrence**. The lower bound algorithm keeps narrowing leftward to guarantee the result 1.
 
-Với target = 3, các bước là:
+With target = 3, the steps are:
 
 ~~~text
 [lo, hi) = [0, 6), mid = 3, a[3] = 2 < 3  -> lo = 4
 [lo, hi) = [4, 6), mid = 5, a[5] = 9 >= 3 -> hi = 5
 [lo, hi) = [4, 5), mid = 4, a[4] = 5 >= 3 -> hi = 4
-Dừng tại lo = hi = 4: vị trí chèn 3, không có số 3 trong mảng.
+Stops at lo = hi = 4: insertion position for 3; 3 is not in the array.
 ~~~
 
-Điểm quan trọng là bất biến phân định điều ta **đã chứng minh về phần bị loại**, không chỉ ghi lại hai con số lo và hi.
+The key is that the invariant specifies what we **have proven about the discarded portions**, rather than just tracking two numbers lo and hi.
 
-## 6. Chứng minh tính đúng đắn và tính dừng
+## 6. Proving correctness and termination
 
-**Khởi tạo:** các điều kiện ở mục 3 đúng với [lo, hi) = [0, n).
+**Initialization:** the conditions in Section 3 hold for [lo, hi) = [0, n).
 
-**Duy trì:** giả sử các điều kiện đúng ở đầu một vòng lặp.
+**Maintenance:** assume the conditions hold at the start of an iteration.
 
-- Nếu a[mid] < target, do mảng không giảm, mọi phần tử có chỉ số ≤ mid đều < target. Gán lo = mid + 1 làm rộng đoạn đã xác nhận nhỏ hơn target, không phá điều kiện của phần bên phải.
-- Nếu a[mid] ≥ target, do mảng không giảm, mọi phần tử có chỉ số ≥ mid đều ≥ target. Gán hi = mid làm rộng đoạn đã xác nhận không nhỏ hơn target, không phá điều kiện của phần bên trái.
+- If a[mid] < target, since the array is nondecreasing, every index ≤ mid has value < target. Assigning lo = mid + 1 expands the segment confirmed less than target without violating the condition on the right part.
+- If a[mid] ≥ target, since the array is nondecreasing, every index ≥ mid has value ≥ target. Assigning hi = mid expands the segment confirmed not less than target without violating the condition on the left part.
 
-Trong cả hai trường hợp, thứ tự **0 ≤ lo ≤ hi ≤ n** vẫn đúng. Do đó bất biến được bảo toàn.
+In both cases, **0 ≤ lo ≤ hi ≤ n** still holds. Hence the invariant is preserved.
 
-**Tính dừng:** độ rộng **hi − lo** là số nguyên không âm. Mỗi vòng đều giảm nghiêm ngặt độ rộng vì hoặc lo tăng đến ít nhất mid + 1, hoặc hi giảm xuống mid < hi cũ. Không thể giảm mãi một số nguyên không âm, nên vòng lặp kết thúc.
+**Termination:** the width **hi − lo** is a nonnegative integer. Each iteration strictly decreases the width because either lo increases to at least mid + 1, or hi decreases to mid < old hi. A nonnegative integer cannot decrease forever, so the loop terminates.
 
-**Tại thời điểm kết thúc**, lo = hi. Mọi chỉ số nhỏ hơn lo đều có giá trị < target; mọi chỉ số từ lo đến hết đều có giá trị ≥ target. Vì vậy lo là vị trí nhỏ nhất thỏa điều kiện cận dưới, hoặc n nếu không có phần tử thỏa.
+**At termination**, lo = hi. Every index smaller than lo has value < target; every index from lo onward has value ≥ target. Therefore lo is the smallest index satisfying the lower-bound condition, or n if no element satisfies it.
 
-Lập luận này không phụ thuộc vào target có xuất hiện hay không, số phần tử trùng hay độ dài của mảng. Đó là lý do mô hình bất biến có sức mạnh hơn việc thử một vài ví dụ.
+This argument does not depend on whether target is present, how many duplicates exist, or the array length. That is why the invariant model is stronger than testing a few examples.
 
-## 7. Tìm cận trên và lần xuất hiện đầu tiên
+## 7. Upper bound and first occurrence
 
-**upperBound(a, target)** là vị trí nhỏ nhất i trong [0, n] sao cho a[i] **> target**; nếu không có phần tử lớn hơn thì trả về n.
+**upperBound(a, target)** is the smallest position i in [0, n] such that a[i] **> target**; if no element is greater, it returns n.
 
-Bất biến của upperBound tương tự, nhưng ranh giới đổi từ **< / ≥** sang **≤ / >**:
+The invariant for `upperBound` is analogous, changing the boundary from **< / ≥** to **≤ / >**:
 
-- Mọi i < lo đều có a[i] ≤ target.
-- Mọi i ≥ hi đều có a[i] > target.
-- Khoảng [lo, hi) chưa được phân loại.
+- Every i < lo has a[i] ≤ target.
+- Every i ≥ hi has a[i] > target.
+- The interval [lo, hi) is unclassified.
 
-Khi **a[mid] ≤ target** thì gán **lo = mid + 1**; ngược lại gán **hi = mid**. Trên a = [1, 2, 2, 2, 5, 9] và target = 2:
+When **a[mid] ≤ target**, assign **lo = mid + 1**; otherwise assign **hi = mid**. On a = [1, 2, 2, 2, 5, 9] and target = 2:
 
-- lowerBound = 1 (đầu dải bằng 2).
-- upperBound = 4 (vị trí ngay sau dải bằng 2).
-- Số phần tử bằng 2 là **upperBound − lowerBound = 3**.
-- Khoảng các vị trí có giá trị đúng bằng 2 là **[1, 4)**.
+- lowerBound = 1 (start of the run of 2s).
+- upperBound = 4 (position right after the run of 2s).
+- Number of elements equal to 2 is **upperBound − lowerBound = 3**.
+- The range of indices with value equal to 2 is **[1, 4)**.
 
-Muốn tìm **chỉ số xuất hiện đầu tiên của target**, hãy tính i = lowerBound(a, target), sau đó kiểm tra **i < n và a[i] == target**. Nếu đúng, trả về i; nếu không, trả về −1. Không được truy cập a[i] trước khi kiểm tra i < n, vì i có thể bằng n.
+To find the **first occurrence index of target**, compute i = lowerBound(a, target), then check **i < n and a[i] == target**. If true, return i; otherwise return −1. Never access a[i] before checking i < n, because i can equal n.
 
-Nếu muốn **chỉ số xuất hiện cuối cùng**, khi upperBound > lowerBound thì nó bằng upperBound − 1; nếu không có phần tử nào bằng target thì trả về −1. Cách định nghĩa cận dưới và cận trên cũng hỗ trợ đếm, tìm vị trí chèn, và truy vấn khoảng trong dữ liệu đã sắp xếp.
+If you want the **last occurrence index**, when upperBound > lowerBound it equals upperBound − 1; if no element equals target, return −1. Defining lower and upper bounds also supports counting, finding insertion positions, and range queries on sorted data.
 
-## 8. Chương trình Java 17+ có thể chạy độc lập
+## 8. Standalone runnable Java 17+ program
 
-Lưu nguyên mã dưới đây vào tệp **BinarySearchIntervals.java**. Đầu vào của các hàm phải là mảng int không giảm; chúng ném IllegalArgumentException khi mảng null. Chương trình không sửa mảng do người gọi cung cấp. Hàm **verifySmallArrays** sinh mảng từ bộ giá trị {-1, 0, 1}, sắp xếp từng mảng rồi đối chiếu kết quả nhị phân với cách duyệt tuyến tính; đây là kiểm thử phụ trợ, không nằm trong độ phức tạp của riêng các hàm tìm kiếm.
+Save the code below verbatim into **`BinarySearchIntervals.java`**. The methods require a nondecreasing `int` array; they throw `IllegalArgumentException` when the array is null. The program does not mutate the caller's array. The **`verifySmallArrays`** helper generates arrays over `{-1, 0, 1}`, sorts each, and cross-checks binary search results against linear scanning; this is auxiliary testing, not part of the search functions' own complexity.
 
 ~~~java
 import java.util.Arrays;
@@ -278,14 +278,14 @@ public final class BinarySearchIntervals {
 }
 ~~~
 
-Lệnh biên dịch và chạy tại thư mục chứa tệp:
+Compile and run commands in the folder containing the file:
 
 ~~~bash
 javac BinarySearchIntervals.java
 java BinarySearchIntervals
 ~~~
 
-Kết quả chuẩn:
+Exact output:
 
 ~~~text
 lowerBound(2) = 1
@@ -301,68 +301,68 @@ firstIndex(MAX) = 1
 Verified 1820 cases: PASS
 ~~~
 
-Bộ tự kiểm tra sinh tất cả **1 + 3 + 9 + 27 + 81 + 243 = 364** cách chọn dãy độ dài 0 đến 5 từ ba giá trị, rồi sắp xếp từng dãy và thử 5 target từ −2 đến 2. Tổng cộng có **364 × 5 = 1.820** lượt đối chiếu. Có thể có những dãy sắp xếp trùng nhau do nhiều hoán vị ban đầu, nhưng điều đó không làm sai số lượt kiểm tra. Phép so sánh độc lập được thực hiện bằng cách duyệt tuyến tính, có thể phát hiện cả lỗi cận dưới, cận trên, kết quả −1 và số lần xuất hiện.
+The self-test generates all **1 + 3 + 9 + 27 + 81 + 243 = 364** sequences of length 0 to 5 over the three values, sorts each sequence, and tests 5 targets from −2 to 2. In total there are **364 × 5 = 1,820** checks. Sorted arrays may repeat across different initial permutations, which does not invalidate the check count. The independent reference check uses linear scanning, catching errors in lower bound, upper bound, `-1` returns, and occurrence counts.
 
-## 9. Các trường hợp biên quan trọng
+## 9. Important boundary cases
 
-| Tình huống | Dữ liệu | Kết quả cần có | Lỗi có thể phát hiện |
+| Case | Data | Expected result | Bug it can catch |
 | --- | --- | --- | --- |
-| Mảng rỗng | [], target = 2 | lowerBound = 0; firstIndex = −1 | Đọc a[0] hoặc xử lý vòng lặp sai |
-| Mảng một phần tử, có target | [5], target = 5 | lowerBound = 0; upperBound = 1 | Sai biên khi chỉ có một ứng viên |
-| Mảng một phần tử, thiếu target | [5], target = 4 | lowerBound = 0; firstIndex = −1 | Nhầm vị trí chèn là vị trí tìm thấy |
-| Toàn phần tử trùng | [2, 2, 2], target = 2 | lowerBound = 0; upperBound = 3 | Dừng ở phần tử bằng bất kỳ |
-| Target nhỏ nhất | [1, 2, 5], target = 0 | lowerBound = 0 | Thiếu biên đầu |
-| Target lớn hơn tất cả | [1, 2, 5], target = 6 | lowerBound = 3 | Truy cập a[n] |
-| Target nằm giữa hai giá trị | [1, 2, 5], target = 3 | lowerBound = 2; firstIndex = −1 | Không phân biệt tồn tại và vị trí chèn |
-| Có số âm | [−5, −2, 0, 4], target = −2 | firstIndex = 1 | Giả định giá trị phải dương |
-| Sát biên int | [MIN_VALUE, MAX_VALUE], target = MAX_VALUE | firstIndex = 1 | Tính mid hoặc so sánh sai |
-| Mảng không sắp xếp | [5, 1, 3] | Ngoài tiền điều kiện | Không thể dùng kết quả để kết luận đúng/sai thuật toán |
-| Mảng null | null | IllegalArgumentException | Thiếu hợp đồng đầu vào |
+| Empty array | [], target = 2 | lowerBound = 0; firstIndex = −1 | Reading a[0] or wrong loop handling |
+| Single element, match | [5], target = 5 | lowerBound = 0; upperBound = 1 | Boundary bug with single candidate |
+| Single element, miss | [5], target = 4 | lowerBound = 0; firstIndex = −1 | Confusing insertion point with found index |
+| All duplicates | [2, 2, 2], target = 2 | lowerBound = 0; upperBound = 3 | Stopping at an arbitrary matching element |
+| Target smallest | [1, 2, 5], target = 0 | lowerBound = 0 | Missing start boundary |
+| Target larger than all | [1, 2, 5], target = 6 | lowerBound = 3 | Accessing a[n] |
+| Target between two values | [1, 2, 5], target = 3 | lowerBound = 2; firstIndex = −1 | Failing to distinguish existence from insertion point |
+| Negative numbers | [−5, −2, 0, 4], target = −2 | firstIndex = 1 | Assuming values must be positive |
+| At int extremes | [MIN_VALUE, MAX_VALUE], target = MAX_VALUE | firstIndex = 1 | Wrong mid calculation or comparison |
+| Unsorted array | [5, 1, 3] | Outside precondition | Cannot use result to judge algorithm correctness |
+| Null array | null | IllegalArgumentException | Missing input contract |
 
-Đừng chỉ kiểm tra trường hợp có target. Nhánh trả về n và trường hợp mảng rỗng thường là nguồn lỗi vượt chỉ số. Với các giá trị đặc biệt, có thể dùng Integer.MIN_VALUE và Integer.MAX_VALUE trong Java để kiểm tra cách tính mid và so sánh.
+Do not test only cases where target is present. The branch returning n and the empty array case are frequent sources of out-of-bounds bugs. For extreme values, use `Integer.MIN_VALUE` and `Integer.MAX_VALUE` in Java to test midpoint computation and comparison.
 
-## 10. Phân biệt hai quy ước khoảng để tránh lỗi
+## 10. Distinguishing the two interval conventions to avoid bugs
 
-Một cách viết khác dùng khoảng **đóng [lo, hi]** và khởi tạo lo = 0, hi = n − 1. Với bài tìm **một** giá trị, vòng lặp thường là **while (lo <= hi)**, rồi khi a[mid] lớn hơn target gán hi = mid − 1. Quy ước này có thể đúng, nhưng bất biến và giá trị trả về phải được thiết kế riêng.
+Another style uses a **closed interval [lo, hi]** initialized with lo = 0, hi = n − 1. For finding **one** matching value, the loop is typically **`while (lo <= hi)`**, and when a[mid] is greater than target, we set hi = mid − 1. This convention can be correct, but its invariant and return value must be designed specifically for it.
 
-Bảng đối chiếu:
+Comparison table:
 
-| Yếu tố | Nửa mở [lo, hi) của bài | Đóng [lo, hi] trong tìm kiếm vị trí bất kỳ |
+| Aspect | Half-open [lo, hi) of this lesson | Closed [lo, hi] for arbitrary position search |
 | --- | --- | --- |
-| Khởi tạo | lo = 0, hi = n | lo = 0, hi = n − 1 |
-| Khi tiếp tục | lo < hi | lo <= hi |
-| Nhánh loại nửa trái | lo = mid + 1 | lo = mid + 1 |
-| Nhánh loại nửa phải | hi = mid | hi = mid − 1 |
-| Điều kiện dừng | lo = hi | lo > hi |
-| Đầu ra điển hình | Vị trí biên chèn/cận dưới | Một chỉ số có giá trị bằng target hoặc −1 |
+| Initialization | lo = 0, hi = n | lo = 0, hi = n − 1 |
+| Continuation | lo < hi | lo <= hi |
+| Discard left half | lo = mid + 1 | lo = mid + 1 |
+| Discard right half | hi = mid | hi = mid − 1 |
+| Stopping state | lo = hi | lo > hi |
+| Typical output | Boundary/insertion position or lower bound | An index with value equal to target, or −1 |
 
-**Không trộn các dòng trong bảng**. Ví dụ thay hi = mid bằng hi = mid − 1 nhưng vẫn áp dụng lập luận cận dưới sẽ loại mất mid, dù mid có thể là đáp án. Ngược lại, trong khoảng đóng mà cập nhật hi = mid và dùng vòng lặp lo <= hi, trạng thái lo = hi = mid có thể lặp mãi.
+**Do not mix rows in the table.** For instance, replacing hi = mid with hi = mid − 1 while keeping the lower-bound reasoning can discard mid even when mid is the answer. Conversely, in a closed interval where you update hi = mid and loop while lo <= hi, the state lo = hi = mid can loop forever.
 
-Dù lựa chọn quy ước nào, hãy viết bất biến và xác định nghĩa của từng biên trước khi chuyển giả mã sang chương trình.
+Whichever convention you choose, write down the invariant and define the meaning of each boundary before translating pseudocode into code.
 
-## 11. Độ phức tạp và điều kiện để có O(log n)
+## 11. Complexity and conditions for achieving O(log n)
 
-Mỗi vòng lặp chỉ làm vài thao tác chỉ số và một phép so sánh với a[mid], đồng thời giảm kích thước miền chưa phân loại xuống khoảng một nửa. Vì vậy:
+Each loop iteration performs only a few index operations and one comparison against a[mid], while shrinking the unclassified range by roughly half. Therefore:
 
-- **Thời gian:** O(log(n + 1)) cho mọi n ≥ 0, thường viết là **O(log n)** khi n ≥ 1.
-- **Bộ nhớ phụ:** O(1), vì mã tìm kiếm lặp chỉ lưu vài biến số nguyên.
-- **lowerBound, upperBound, firstIndex và count:** mỗi phương thức dùng nhiều nhất một số hằng định các lần tìm nhị phân, nên đều thuộc O(log(n + 1)).
+- **Time:** O(log(n + 1)) for all n ≥ 0, commonly written as **O(log n)** when n ≥ 1.
+- **Auxiliary space:** O(1), since iterative search stores only a few integer variables.
+- **lowerBound, upperBound, firstIndex, and count:** each method performs at most a constant number of binary searches, so all are in O(log(n + 1)).
 
-Chi phí sẽ khác nếu phải **sắp xếp dữ liệu trước**: sắp xếp bằng một thuật toán O(n log n) rồi chỉ tìm một lần thường không có lợi so với quét tuyến tính O(n). Tìm nhị phân phát huy hiệu quả khi dữ liệu **đã có thứ tự** hoặc cần nhiều truy vấn trên cùng một bộ dữ liệu có thứ tự. Với danh sách liên kết không hỗ trợ truy cập theo chỉ số O(1), thao tác lấy phần tử giữa có thể tốn thêm thời gian; lập luận O(log n) ở đây giả định mảng truy cập ngẫu nhiên O(1).
+The cost changes if the data must be **sorted beforehand**: sorting with an O(n log n) algorithm and then searching once is usually worse than a linear scan O(n). Binary search shines when data is **already ordered** or when many queries are run on the same ordered dataset. For linked lists that lack O(1) indexed access, fetching the middle element can take extra time; the O(log n) argument here assumes an array with O(1) random access.
 
-**Tìm nhị phân trên đáp án (binary search on answer):** ý tưởng thu hẹp khoảng còn mở rộng sang các bài toán khác khi có một điều kiện **đơn điệu** theo ứng viên. Ví dụ, một mốc tài nguyên đủ lớn thì các mốc lớn hơn cũng đủ; khi có phép kiểm tra khả thi, ta có thể tìm mốc nhỏ nhất thỏa điều kiện. Lúc đó phải xác định lại bất biến và chi phí của hàm kiểm tra; không nhất thiết so sánh trực tiếp a[mid] như ví dụ mảng.
+**Binary search on answer:** the idea of narrowing an interval also extends to other problems when there is a **monotonic** condition on candidates. For example, if a resource budget is large enough then larger budgets are also enough; given a feasibility check, we can find the smallest budget satisfying the condition. In that case, you must redefine the invariant and the cost of the check function; you do not necessarily compare array element a[mid] directly as in the array examples.
 
-## 12. Quy trình tự kiểm tra khi tự viết tìm nhị phân
+## 12. Self-check workflow when writing binary search
 
-1. **Chốt đầu ra:** cần một vị trí bằng target, vị trí đầu tiên, cận trên hay vị trí chèn?
-2. **Nêu tiền điều kiện:** dữ liệu có được sắp xếp theo đúng thứ tự so sánh không; có phần tử trùng không?
-3. **Chọn một quy ước khoảng:** [lo, hi) hoặc [lo, hi]; ghi rõ đầu nào được bao gồm.
-4. **Viết bất biến ở đầu vòng lặp:** các phần tử bên trái/bên phải đã có thuộc tính gì?
-5. **Chứng minh từng nhánh loại bỏ:** từ tính đơn điệu, vì sao không thể có đáp án trong phần bị bỏ?
-6. **Chứng minh giảm khoảng:** vòng lặp có thể rơi vào trạng thái lo = mid mà không thu hẹp nữa không?
-7. **Chốt trạng thái khi dừng:** lo/hi đại diện cho chỉ số tìm được hay biên chèn? Có cần kiểm tra tồn tại?
-8. **Kiểm thử tự động:** rỗng, một phần tử, trùng, không tìm thấy, đầu/cuối, biên int; đối chiếu với quét tuyến tính trên nhiều mảng nhỏ đã sắp xếp.
+1. **Lock down output:** do you need any position equal to target, the first position, upper bound, or insertion point?
+2. **State preconditions:** is the data sorted under the right comparison order; are duplicates allowed?
+3. **Pick an interval convention:** [lo, hi) or [lo, hi]; note clearly which endpoints are included.
+4. **Write the loop-start invariant:** what properties hold for elements to the left and right?
+5. **Prove each elimination branch:** from monotonicity, why can no answer lie in the discarded part?
+6. **Prove interval shrinkage:** can the loop hit a state like lo = mid without shrinking further?
+7. **Specify termination state:** does lo/hi represent the found index or insertion boundary? Does existence need verification?
+8. **Automated testing:** empty, single element, duplicates, missing, start/end, int extremes; cross-check against linear scan on many small sorted arrays.
 
-**Bài tập:** hãy cài đặt hàm lastIndex dựa trên upperBound và lowerBound, trả về −1 nếu target không tồn tại. Sau đó viết kiểm thử với [2, 2, 2], [1, 3, 5], mảng rỗng và một phần tử. Hãy giải thích bằng bất biến vì sao chỉ số upperBound − 1 phải được kiểm tra để tránh trả một vị trí không hợp lệ khi target không có trong mảng.
+**Exercise:** implement `lastIndex` using `upperBound` and `lowerBound`, returning −1 if target does not exist. Then write tests with [2, 2, 2], [1, 3, 5], an empty array, and a single element. Explain via the invariant why the index `upperBound − 1` must be checked to avoid returning an invalid position when target is absent from the array.
 
-Điểm mấu chốt của tìm kiếm nhị phân là **bất biến khoảng giải thích được mọi quyết định loại bỏ**. Khi bất biến được phát biểu chính xác, các phép cập nhật biên, xử lý phần tử trùng và điều kiện dừng đều trở thành hệ quả logic có thể chứng minh, thay vì những công thức phải học thuộc.
+The crux of binary search is **an interval invariant that explains every elimination decision**. Once the invariant is stated accurately, boundary updates, duplicate handling, and termination conditions all become provable logical consequences rather than formulas to memorize.

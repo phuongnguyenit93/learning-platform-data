@@ -1,33 +1,33 @@
-# Mức cô lập và các bất thường khi giao dịch chạy đồng thời
+# Isolation Levels and Anomalies Under Concurrent Transactions
 
-Một cơ sở dữ liệu thường phục vụ nhiều người dùng và nhiều tiến trình cùng lúc. Hai giao dịch có thể đọc cùng một hàng, cập nhật các hàng liên quan hoặc kiểm tra cùng một điều kiện nghiệp vụ. Nếu hệ quản trị không điều phối đúng, một giao dịch có thể nhìn thấy dữ liệu chưa hoàn tất, ghi đè thay đổi của giao dịch khác hoặc tạo ra trạng thái vi phạm quy tắc nghiệp vụ.
+A database typically serves many users and processes at the same time. Two transactions may read the same row, update related rows, or evaluate the same business condition. Without proper DBMS coordination, a transaction might observe incomplete data, overwrite another transaction's changes, or produce a state that violates business rules.
 
-**Mức cô lập (isolation level)** xác định một giao dịch có thể quan sát những thay đổi đồng thời nào và hệ quản trị phải ngăn chặn những bất thường nào. Các mức phổ biến gồm Read Uncommitted, Read Committed, Repeatable Read và Serializable. Bên cạnh ba hiện tượng cổ điển dirty read, non-repeatable read và phantom read, hệ thống còn có thể gặp lost update, read skew và write skew.
+The **isolation level** defines which concurrent changes a transaction may observe and which anomalies the DBMS must prevent. Common levels include Read Uncommitted, Read Committed, Repeatable Read, and Serializable. Alongside the three classic phenomena—dirty read, non-repeatable read, and phantom read—systems can also encounter lost updates, read skew, and write skew.
 
-Bài này thuộc chương **Hệ quản trị dữ liệu** trong lộ trình nền tảng hệ thống máy tính. Người học sẽ đọc lịch xen kẽ của các giao dịch, nhận diện các bất thường, phân biệt khóa với MVCC, hiểu phạm vi bảo đảm của từng isolation level và lựa chọn cách bảo vệ invariant bằng transaction, khóa, constraint hoặc kiểm soát phiên bản.
+This lesson belongs to the **Data Management** chapter in the computer science system foundations track. You will read interleaved transaction schedules, identify anomalies, distinguish locks from MVCC, understand the guarantee scope of each isolation level, and choose ways to protect invariants using transactions, locks, constraints, or version checks.
 
-## 1. Vì sao cần cô lập giao dịch?
+## 1. Why is transaction isolation needed?
 
-Một transaction gom nhiều thao tác dữ liệu thành một đơn vị logic. Ví dụ chuyển 100.000 đồng từ tài khoản A sang B gồm hai thao tác:
+A transaction groups multiple data operations into one logical unit. For example, transferring 100,000 VND from account A to B involves two operations:
 
-1. Trừ 100.000 đồng khỏi A.
-2. Cộng 100.000 đồng vào B.
+1. Deduct 100,000 VND from A.
+2. Add 100,000 VND to B.
 
-Nếu chỉ một thao tác thành công, tổng số tiền có thể sai. Transaction giúp hai thay đổi cùng commit hoặc cùng rollback. Nhưng khi nhiều transaction chạy đồng thời, hệ quản trị còn phải kiểm soát cách chúng đọc và ghi dữ liệu của nhau.
+If only one operation succeeds, the total balance becomes wrong. Transactions ensure both changes commit or roll back together. However, when multiple transactions run concurrently, the DBMS must also control how they read and write each other's data.
 
 ~~~mermaid
 flowchart LR
-    T1["Transaction A: trừ tiền"] --> DB["Database"]
-    T2["Transaction B: đọc số dư"] --> DB
-    T3["Transaction C: cộng tiền"] --> DB
-    DB --> RESULT["Trạng thái quan sát được"]
+    T1["Transaction A: debit funds"] --> DB["Database"]
+    T2["Transaction B: read balance"] --> DB
+    T3["Transaction C: credit funds"] --> DB
+    DB --> RESULT["Observable state"]
 ~~~
 
-Nếu hệ thống chỉ thực thi từng transaction nối tiếp, kết quả dễ suy luận nhưng khả năng sử dụng tài nguyên thấp. Cơ chế concurrency control cho phép các thao tác chồng lấp trong khi vẫn bảo vệ những quy tắc nhất quán mà isolation level yêu cầu.
+If the system ran transactions strictly sequentially, outcomes would be easy to reason about, but resource utilization would be poor. Concurrency control allows operations to overlap while protecting the consistency rules required by the isolation level.
 
-## 2. Transaction, commit và lịch thực thi
+## 2. Transactions, commits, and execution schedules
 
-Một transaction có thể gồm nhiều câu lệnh SQL. Ví dụ:
+A transaction may contain multiple SQL statements. For example:
 
 ~~~sql
 BEGIN;
@@ -43,26 +43,26 @@ WHERE account_id = 'B';
 COMMIT;
 ~~~
 
-COMMIT làm cho thay đổi của transaction trở thành thay đổi đã xác nhận theo cơ chế của hệ quản trị. ROLLBACK hủy các thay đổi chưa commit của transaction.
+`COMMIT` makes a transaction's changes confirmed according to the DBMS mechanism. `ROLLBACK` discards the transaction's uncommitted changes.
 
-Khi nhiều transaction cùng chạy, các thao tác tạo thành một **lịch thực thi (schedule)**. Một lịch có thể xen kẽ:
+When multiple transactions run concurrently, their operations form an **execution schedule**. A schedule can interleave:
 
 ~~~text
 T1: READ(A) -------- WRITE(A) -------- COMMIT
 T2:       READ(A) -------- WRITE(B) -------- COMMIT
 ~~~
 
-Không phải mọi cách xen kẽ đều an toàn. Hệ quản trị cần quyết định transaction nào được đọc phiên bản nào, thao tác nào phải chờ, hoặc transaction nào phải bị hủy để bảo đảm mức cô lập.
+Not every interleaving is safe. The DBMS must decide which version each transaction reads, which operations must wait, or which transactions must be aborted to uphold the isolation level.
 
-## 3. Ba hiện tượng cổ điển
+## 3. The three classic phenomena
 
-SQL mô tả các mức cô lập qua một số hiện tượng mà giao dịch có thể gặp. Ba hiện tượng thường được học đầu tiên là dirty read, non-repeatable read và phantom read.
+SQL describes isolation levels through phenomena a transaction may encounter. The three phenomena typically learned first are dirty reads, non-repeatable reads, and phantom reads.
 
-### Dirty read — đọc dữ liệu chưa commit
+### Dirty read — reading uncommitted data
 
-Dirty read xảy ra khi transaction đọc một thay đổi của transaction khác trước khi thay đổi đó được commit.
+A dirty read occurs when a transaction reads a change made by another transaction before that change is committed.
 
-Ví dụ số dư ban đầu của A là 500:
+Example where A's initial balance is 500:
 
 ~~~text
 T1: BEGIN
@@ -72,28 +72,28 @@ T2: BEGIN
 T2: SELECT balance FROM accounts WHERE id = 'A'  -> 0
 
 T1: ROLLBACK
-T2: tiếp tục tính toán dựa trên số dư 0
+T2: continues computing based on balance 0
 ~~~
 
-T2 đã đọc giá trị 0, nhưng T1 rollback nên giá trị đó chưa từng trở thành dữ liệu đã commit. T2 có thể đưa ra quyết định dựa trên một thay đổi bị hủy.
+T2 read the value 0, yet T1 rolled back so that value never became committed data. T2 may make decisions based on an aborted change.
 
 ~~~mermaid
 sequenceDiagram
     participant T1 as Transaction 1
     participant DB as Database
     participant T2 as Transaction 2
-    T1->>DB: UPDATE A = 0 (chưa commit)
+    T1->>DB: UPDATE A = 0 (uncommitted)
     T2->>DB: SELECT A
     DB-->>T2: 0 (dirty value)
     T1->>DB: ROLLBACK
-    Note over T2: Đã đọc dữ liệu bị hủy
+    Note over T2: Read discarded data
 ~~~
 
-Read Uncommitted có thể cho phép dirty read theo định nghĩa chuẩn. Nhiều hệ quản trị thực tế không triển khai dirty read ngay cả khi client chọn mức này; ví dụ PostgreSQL coi Read Uncommitted như Read Committed.
+Read Uncommitted may permit dirty reads under the standard definition. Many real-world DBMSs do not actually expose dirty reads even when a client picks this level; for example, PostgreSQL treats Read Uncommitted as Read Committed.
 
-### Non-repeatable read — đọc lại cùng hàng nhưng thấy giá trị khác
+### Non-repeatable read — re-reading the same row yields a different value
 
-Non-repeatable read xảy ra khi một transaction đọc cùng một hàng hai lần nhưng giữa hai lần đọc, transaction khác cập nhật và commit hàng đó.
+A non-repeatable read occurs when a transaction reads the same row twice and between the two reads another transaction updates and commits that row.
 
 ~~~text
 T1: BEGIN
@@ -107,7 +107,7 @@ T1: SELECT status FROM orders WHERE id = 42  -> 'PAID'
 T1: COMMIT
 ~~~
 
-T1 không nhận được cùng một giá trị ở hai lần đọc. Nếu T1 tính toán dựa trên trạng thái PENDING ở lần đầu và PAID ở lần sau, logic có thể khó dự đoán.
+T1 does not receive the same value across the two reads. If T1 computes logic assuming `PENDING` on the first read and `PAID` on the second, behavior can become unpredictable.
 
 ~~~mermaid
 sequenceDiagram
@@ -118,15 +118,15 @@ sequenceDiagram
     DB-->>T1: PENDING
     T2->>DB: UPDATE order 42 = PAID
     T2->>DB: COMMIT
-    T1->>DB: SELECT order 42 lần nữa
+    T1->>DB: SELECT order 42 again
     DB-->>T1: PAID
 ~~~
 
-Read Committed thường ngăn dirty read nhưng cho phép non-repeatable read: mỗi câu SELECT có thể nhìn thấy snapshot mới hơn khi transaction khác commit.
+Read Committed typically prevents dirty reads while permitting non-repeatable reads: each `SELECT` statement can observe a newer snapshot as other transactions commit.
 
-### Phantom read — tập hàng thỏa điều kiện thay đổi
+### Phantom read — the set of rows matching a predicate changes
 
-Phantom read xảy ra khi transaction chạy lại một truy vấn theo điều kiện và nhận được một tập hàng khác vì transaction khác đã chèn, xóa hoặc sửa hàng làm thay đổi việc thỏa điều kiện.
+A phantom read occurs when a transaction re-runs a predicate query and gets a different set of rows because another transaction inserted, deleted, or modified rows in a way that changed predicate membership.
 
 ~~~text
 T1: BEGIN
@@ -140,23 +140,23 @@ T1: SELECT COUNT(*) FROM tickets WHERE status = 'OPEN'  -> 6
 T1: COMMIT
 ~~~
 
-Ở đây, hàng mới có id 99 là một “phantom” đối với điều kiện status = 'OPEN'. Phantom không chỉ là hàng được chèn; một hàng cũ được cập nhật để bắt đầu hoặc ngừng thỏa điều kiện cũng có thể làm tập kết quả thay đổi.
+Here, the newly inserted row with id 99 is a "phantom" for the condition `status = 'OPEN'`. A phantom is not solely a newly inserted row; an existing row updated to start or stop matching the predicate can also change the result set.
 
 ~~~mermaid
 flowchart TD
-    Q1["T1 truy vấn status = OPEN"] --> FIVE["Tập kết quả: 5 hàng"]
-    T2["T2 thêm một hàng OPEN và commit"] --> DB["Database"]
-    DB --> Q2["T1 chạy lại cùng điều kiện"]
-    Q2 --> SIX["Tập kết quả: 6 hàng"]
+    Q1["T1 queries status = OPEN"] --> FIVE["Result set: 5 rows"]
+    T2["T2 inserts an OPEN row and commits"] --> DB["Database"]
+    DB --> Q2["T1 re-runs same predicate"]
+    Q2 --> SIX["Result set: 6 rows"]
 ~~~
 
-Phantom read nói về thay đổi của **tập hàng thỏa predicate**, khác với non-repeatable read vốn tập trung vào cùng một hàng đã đọc trước đó.
+Phantom reads concern changes to the **set of rows matching a predicate**, unlike non-repeatable reads which focus on the same previously read row.
 
-## 4. Lost update — cập nhật của một transaction bị ghi đè
+## 4. Lost update — one transaction's update is overwritten
 
-Lost update xảy ra khi hai transaction cùng đọc một giá trị cũ, tính toán riêng rồi ghi lại kết quả; một lần ghi có thể ghi đè kết quả của lần kia.
+A lost update occurs when two transactions read an old value, compute independently, and write results back; one write can overwrite the other's result.
 
-Giả sử số lượng tồn kho ban đầu là 10. Hai giao dịch cùng muốn trừ một sản phẩm:
+Suppose initial inventory is 10. Two transactions both want to deduct one unit:
 
 ~~~text
 T1: SELECT quantity -> 10
@@ -167,9 +167,9 @@ T2: UPDATE inventory SET quantity = 9
 T2: COMMIT
 ~~~
 
-Kết quả cuối là 9, trong khi hai đơn hàng đã lấy một sản phẩm thì kết quả mong đợi là 8. Cập nhật của T2 đã ghi lại giá trị dựa trên bản đọc cũ và làm mất hiệu ứng của T1.
+The final value is 9, whereas two orders each took one unit so the expected result is 8. T2's update wrote a value computed from a stale read and lost T1's effect.
 
-Một cách tránh lỗi này là dùng phép cập nhật nguyên tử trong database:
+One way to avoid this bug is an atomic update inside the database:
 
 ~~~sql
 UPDATE inventory
@@ -178,9 +178,9 @@ WHERE product_id = 7
   AND quantity > 0;
 ~~~
 
-Database điều phối cập nhật trên cùng hàng. Ứng dụng phải kiểm tra số hàng bị ảnh hưởng: nếu bằng 0, sản phẩm có thể không tồn tại hoặc không còn đủ hàng. Cách này tránh mẫu đọc rồi ghi lại một giá trị tuyệt đối đã cũ.
+The database coordinates updates on the same row. The application must inspect the affected row count: if 0, the product may not exist or stock is insufficient. This avoids the pattern of reading and writing back a stale absolute value.
 
-Một lựa chọn khác là optimistic concurrency control với cột version:
+Another option is optimistic concurrency control with a `version` column:
 
 ~~~sql
 UPDATE inventory
@@ -190,232 +190,232 @@ WHERE product_id = 7
   AND version = 12;
 ~~~
 
-Nếu không hàng nào được cập nhật, version đã thay đổi; ứng dụng đọc lại và quyết định thử lại hoặc báo xung đột. Mức cô lập và cách DB xử lý concurrent update vẫn cần được hiểu theo hệ quản trị cụ thể.
+If zero rows are updated, `version` has changed; the application re-reads and decides whether to retry or report a conflict. The isolation level and how the DB handles concurrent updates still depend on the specific DBMS.
 
-## 5. Read skew — đọc một trạng thái không nhất quán
+## 5. Read skew — reading an inconsistent state
 
-Read skew xảy ra khi một transaction đọc các dữ liệu có liên quan ở những thời điểm khác nhau và kết hợp chúng thành một trạng thái chưa từng tồn tại cùng lúc.
+Read skew occurs when a transaction reads related data at different times and combines them into a state that never existed simultaneously.
 
-Ví dụ hai tài khoản A và B có tổng 1.000. T1 chuyển 100 từ A sang B:
+For example, accounts A and B total 1,000. T1 transfers 100 from A to B:
 
 ~~~text
-Ban đầu: A = 500, B = 500
+Initially: A = 500, B = 500
 
-T2: đọc A -> 500
-T1: trừ A 100, cộng B 100, COMMIT
-T2: đọc B -> 600
+T2: reads A -> 500
+T1: debits A 100, credits B 100, COMMIT
+T2: reads B -> 600
 
-T2 tính tổng = 500 + 600 = 1100
+T2 computes total = 500 + 600 = 1100
 ~~~
 
-T2 đã đọc A trước khi chuyển tiền và B sau khi chuyển tiền. Tổng 1.100 không phải trạng thái nhất quán của hai tài khoản trong một snapshot duy nhất.
+T2 read A before the transfer and B after the transfer. The sum 1,100 is not a consistent state of the two accounts in any single snapshot.
 
-Read skew có thể xuất hiện ở Read Committed vì mỗi câu lệnh có thể quan sát một snapshot khác. Snapshot nhất quán cho toàn transaction giúp tránh dạng bất nhất này đối với các lần đọc trong cùng snapshot.
+Read skew can appear under Read Committed because each statement may observe a different snapshot. A consistent transaction-wide snapshot avoids this inconsistency for reads within the same snapshot.
 
-## 6. Write skew — hai transaction cùng giữ invariant cũ rồi cập nhật các hàng khác nhau
+## 6. Write skew — two transactions preserve an old invariant and update different rows
 
-Write skew là bất thường tinh vi thường gặp dưới **snapshot isolation**. Hai transaction đọc cùng một snapshot, cùng kết luận một invariant vẫn được giữ, rồi ghi vào các hàng khác nhau. Vì chúng không ghi đè cùng một hàng, xung đột ghi trực tiếp có thể không xảy ra; nhưng kết quả kết hợp lại vi phạm invariant.
+Write skew is a subtle anomaly common under **snapshot isolation**. Two transactions read the same snapshot, both conclude an invariant still holds, and then write to different rows. Because they do not overwrite the same row, a direct write-write conflict may not occur; yet the combined result violates the invariant.
 
-Ví dụ một nhóm có hai bác sĩ trực. Quy tắc nghiệp vụ là luôn phải có ít nhất một bác sĩ đang trực. Bảng on_call ban đầu:
+Example: a group has two on-call doctors. The business rule requires at least one doctor always on call. Initial `on_call` table:
 
 | doctor_id | on_call |
 |---|---|
 | A | true |
 | B | true |
 
-Hai transaction đồng thời:
+Two concurrent transactions:
 
 ~~~text
-T1: đọc số bác sĩ trực -> 2
-T2: đọc số bác sĩ trực -> 2
+T1: reads count of on-call doctors -> 2
+T2: reads count of on-call doctors -> 2
 
-T1: đặt bác sĩ A on_call = false
-T2: đặt bác sĩ B on_call = false
+T1: sets doctor A on_call = false
+T2: sets doctor B on_call = false
 
 T1: COMMIT
 T2: COMMIT
 ~~~
 
-Mỗi transaction đều thấy người còn lại vẫn trực nên cho rằng có thể tự tắt ca. Nhưng cả hai cùng commit sẽ khiến không còn ai trực.
+Each transaction sees the other doctor still on call and concludes it can take itself off call. Yet committing both leaves nobody on call.
 
 ~~~mermaid
 sequenceDiagram
     participant T1 as Transaction 1
     participant DB as Database
     participant T2 as Transaction 2
-    T1->>DB: Đọc A=true, B=true
-    T2->>DB: Đọc A=true, B=true
+    T1->>DB: Read A=true, B=true
+    T2->>DB: Read A=true, B=true
     T1->>DB: UPDATE A=false
     T2->>DB: UPDATE B=false
     T1->>DB: COMMIT
     T2->>DB: COMMIT
-    Note over DB: A=false và B=false — invariant bị vi phạm
+    Note over DB: A=false and B=false — invariant violated
 ~~~
 
-Snapshot isolation giúp các lần đọc trong mỗi transaction nhất quán, nhưng không tự bảo đảm mọi lịch tương đương một thứ tự tuần tự. Write skew là lý do không nên coi Repeatable Read hoặc snapshot isolation ở mọi hệ quản trị là tương đương Serializable.
+Snapshot isolation keeps reads within each transaction consistent, but does not guarantee every schedule is equivalent to a serial order. Write skew is why Repeatable Read or snapshot isolation in every DBMS should not be treated as equivalent to Serializable.
 
-Có thể ngăn write skew bằng Serializable, khóa một hàng đại diện cho invariant, dùng constraint phù hợp hoặc thiết kế lại dữ liệu để các transaction tranh chấp trên cùng một tài nguyên khóa.
+Write skew can be prevented using Serializable, locking a guard row representing the invariant, using suitable constraints, or redesigning data so conflicting transactions contend on the same locked resource.
 
 ## 7. Serialization anomaly
 
-Một lịch thực thi là **serializable** nếu kết quả của nó tương đương với một lịch trong đó các transaction chạy lần lượt theo một thứ tự nào đó, dù thao tác thực tế có thể xen kẽ.
+An execution schedule is **serializable** if its result is equivalent to a schedule in which the transactions executed one after another in some order, even though physical operations interleaved.
 
-Serialization anomaly là kết quả của lịch đồng thời không tương đương với bất kỳ thứ tự chạy tuần tự hợp lệ nào. Write skew là một ví dụ. Lost update và một số read/write anomaly khác cũng có thể tạo kết quả không thể giải thích bằng thứ tự tuần tự, tùy lịch và mức cô lập.
+A serialization anomaly is the outcome of a concurrent schedule that is not equivalent to any valid serial execution order. Write skew is one example. Lost updates and certain other read/write anomalies can also produce outcomes unexplainable by any serial order, depending on the schedule and isolation level.
 
-Serializable là mức cô lập mạnh nhất trong các mức SQL tiêu chuẩn. Hệ quản trị có thể đạt nó bằng khóa, phát hiện xung đột hoặc kết hợp các kỹ thuật. Một transaction có thể bị từ chối/rollback khi hệ quản trị phát hiện nguy cơ không thể tuần tự hóa; ứng dụng cần có chính sách retry toàn transaction.
+Serializable is the strongest standard SQL isolation level. A DBMS can achieve it via locking, conflict detection, or combined techniques. A transaction may be rejected/rolled back when the DBMS detects a non-serializable risk; applications need a retry policy for the whole transaction.
 
-## 8. Bảng so sánh các mức cô lập SQL
+## 8. SQL isolation level comparison table
 
-SQL định nghĩa bốn mức cô lập phổ biến thông qua các hiện tượng đọc. Bảng sau mô tả khả năng được phép theo định nghĩa chuẩn:
+SQL defines four standard isolation levels via read phenomena. The table below summarizes what is permitted under the standard definition:
 
 | Isolation level | Dirty read | Non-repeatable read | Phantom read |
 |---|---|---|---|
-| Read Uncommitted | Có thể | Có thể | Có thể |
-| Read Committed | Không | Có thể | Có thể |
-| Repeatable Read | Không | Không | Có thể theo định nghĩa chuẩn |
-| Serializable | Không | Không | Không |
+| Read Uncommitted | Possible | Possible | Possible |
+| Read Committed | No | Possible | Possible |
+| Repeatable Read | No | No | Possible per standard definition |
+| Serializable | No | No | No |
 
-Ba hiện tượng cổ điển không mô tả hết mọi bất thường của giao dịch. Ví dụ write skew và một số serialization anomaly không được diễn tả đầy đủ chỉ bằng bảng này. Vì vậy, cần xem tài liệu của hệ quản trị và hiểu cơ chế thực thi thực tế.
+The three classic phenomena do not capture every transaction anomaly. For instance, write skew and several serialization anomalies are not fully expressed by this table alone. Always check your DBMS documentation and understand the actual execution mechanism.
 
 ~~~mermaid
 flowchart TD
     RU["Read Uncommitted"] --> RC["Read Committed"]
     RC --> RR["Repeatable Read"]
     RR --> SER["Serializable"]
-    RU -.-> P1["Có thể dirty / non-repeatable / phantom"]
-    RC -.-> P2["Ngăn dirty read"]
-    RR -.-> P3["Ngăn dirty và non-repeatable theo chuẩn"]
-    SER -.-> P4["Kết quả tương đương lịch tuần tự"]
+    RU -.-> P1["Allows dirty / non-repeatable / phantom"]
+    RC -.-> P2["Prevents dirty reads"]
+    RR -.-> P3["Prevents dirty & non-repeatable per standard"]
+    SER -.-> P4["Outcome equivalent to serial schedule"]
 ~~~
 
-Mức cô lập cao hơn thường hạn chế nhiều lịch thực thi hơn, nhưng không có nghĩa mọi hệ quản trị phải dùng cùng thuật toán hoặc có cùng hiệu năng.
+Higher isolation levels generally forbid more execution schedules, though that does not imply every DBMS uses the same algorithm or has identical performance.
 
 ## 9. Read Uncommitted
 
-Read Uncommitted là mức cô lập thấp nhất trong bốn mức SQL. Theo định nghĩa, transaction có thể đọc thay đổi chưa commit của transaction khác.
+Read Uncommitted is the lowest of the four SQL isolation levels. By definition, a transaction can read uncommitted changes made by another transaction.
 
-Ưu điểm tiềm năng:
+Potential advantages:
 
-- Có thể giảm một số chờ khóa đọc trong hệ thống dùng locking.
-- Có thể phù hợp với một số truy vấn ước lượng chấp nhận dữ liệu chưa ổn định.
+- Can reduce some read-lock waiting in locking-based systems.
+- May fit certain approximate queries tolerant of unstable data.
 
-Rủi ro:
+Risks:
 
-- Dirty read.
-- Non-repeatable read.
-- Phantom read.
-- Kết quả có thể dựa trên dữ liệu sau đó bị rollback.
+- Dirty reads.
+- Non-repeatable reads.
+- Phantom reads.
+- Results can rely on data later rolled back.
 
-Trong nhiều hệ quản trị MVCC, Read Uncommitted được ánh xạ sang Read Committed vì engine không cung cấp dirty read. Không nên suy ra tên mức cô lập luôn có nghĩa hành vi giống nhau ở mọi DBMS.
+In many MVCC DBMSs, Read Uncommitted is mapped to Read Committed because the engine does not expose dirty reads. Do not assume an isolation level name always behaves identically across all DBMSs.
 
 ## 10. Read Committed
 
-Read Committed bảo đảm một câu lệnh chỉ đọc dữ liệu đã commit tại thời điểm snapshot hoặc thời điểm đọc theo cơ chế của hệ quản trị. Nó ngăn dirty read.
+Read Committed guarantees that a statement only reads data committed as of the snapshot or read point defined by the DBMS mechanism. It prevents dirty reads.
 
-Tuy nhiên, nếu một transaction chạy nhiều câu SELECT, mỗi câu có thể nhìn thấy các commit mới hơn. Vì vậy:
+However, if a transaction runs multiple `SELECT` statements, each statement can observe newer commits. Thus:
 
-- Cùng một hàng có thể thay đổi giữa hai lần đọc.
-- Một truy vấn theo predicate có thể trả về tập hàng khác ở lần chạy sau.
-- Các lần đọc khác nhau có thể kết hợp thành read skew.
+- The same row may change between two reads.
+- A predicate query may return a different set of rows on a subsequent run.
+- Different reads can combine into read skew.
 
-Read Committed thường là mức mặc định ở nhiều hệ quản trị quan hệ. Nó cân bằng giữa tính nhất quán cho từng câu lệnh và khả năng xử lý đồng thời, nhưng không bảo vệ mọi invariant nhiều câu lệnh.
+Read Committed is often the default in many relational DBMSs. It balances per-statement consistency with concurrency, though it does not protect all multi-statement invariants.
 
-## 11. Repeatable Read và snapshot isolation
+## 11. Repeatable Read and snapshot isolation
 
-Repeatable Read ngăn một số thay đổi làm cho transaction đọc lại cùng hàng nhưng nhận giá trị khác theo định nghĩa SQL. Nhiều hệ quản trị triển khai mức này bằng snapshot isolation hoặc cơ chế gần tương đương.
+Repeatable Read aims to prevent changes that cause a transaction re-reading the same row to see a different value under SQL definitions. Many DBMSs implement this level using snapshot isolation or a close equivalent.
 
-Với snapshot isolation, transaction thường đọc một snapshot nhất quán được xác định ở đầu transaction hoặc tại thời điểm phù hợp theo DBMS. Điều này giúp tránh dirty read, non-repeatable read và nhiều trường hợp read skew.
+With snapshot isolation, a transaction usually reads a consistent snapshot fixed at transaction start or an appropriate point per the DBMS. This avoids dirty reads, non-repeatable reads, and many cases of read skew.
 
-Nhưng snapshot isolation không tự ngăn write skew. Hai transaction có thể cùng đọc snapshot cũ, rồi cập nhật các hàng khác nhau mà không xung đột trực tiếp. Nếu invariant phụ thuộc nhiều hàng, cần khóa hoặc Serializable.
+Yet snapshot isolation does not automatically prevent write skew. Two transactions can read the old snapshot and update different rows without direct write conflicts. If an invariant spans multiple rows, locking or Serializable is needed.
 
-Tên Repeatable Read trong SQL chuẩn và hành vi Repeatable Read của một DBMS cụ thể không phải lúc nào cũng trùng khít. Ví dụ PostgreSQL ngăn phantom read ở Repeatable Read theo cơ chế snapshot, nhưng vẫn có thể có serialization anomaly như write skew. MySQL InnoDB có cách phối hợp consistent read, locking read và next-key lock riêng. Luôn kiểm tra tài liệu DBMS đang dùng.
+The standard SQL name Repeatable Read and a specific DBMS's Repeatable Read behavior do not always match identically. For instance, PostgreSQL prevents phantom reads at Repeatable Read via snapshots, yet serialization anomalies like write skew remain possible. MySQL InnoDB has its own combination of consistent reads, locking reads, and next-key locks. Always verify the documentation for your DBMS.
 
 ## 12. Serializable
 
-Serializable yêu cầu kết quả các transaction đồng thời tương đương với một lịch chạy tuần tự. Nó bảo vệ các invariant phức tạp hơn, kể cả một số trường hợp write skew mà snapshot isolation không ngăn.
+Serializable requires concurrent transaction results to match some serial execution schedule. It protects more complex invariants, including cases of write skew that snapshot isolation permits.
 
-Có hai hướng triển khai thường gặp:
+Two common implementation approaches:
 
-- **Lock-based serializability:** giữ khóa đọc/ghi theo quy tắc, thường dùng strict two-phase locking để ngăn xung đột tạo lịch không tuần tự hóa.
-- **Optimistic/conflict-detection serializability:** cho phép đọc/ghi chồng lấp, theo dõi phụ thuộc và phát hiện khi các transaction có thể tạo chu trình xung đột; hủy một transaction để bảo vệ tính tuần tự hóa.
+- **Lock-based serializability:** holds read/write locks by rule, typically strict two-phase locking, to prevent conflicting non-serializable schedules.
+- **Optimistic/conflict-detection serializability:** allows reads/writes to overlap, tracks dependencies, and detects when transactions could form a conflict cycle; aborts one transaction to preserve serializability.
 
-PostgreSQL dùng Serializable Snapshot Isolation (SSI) để theo dõi một số phụ thuộc đọc/ghi và có thể hủy transaction với lỗi serialization. Đây là ví dụ về Serializable không nhất thiết khóa mọi lần đọc theo cách truyền thống.
+PostgreSQL uses Serializable Snapshot Isolation (SSI) to track certain read/write dependencies and may abort a transaction with a serialization error. This is an example of Serializable without necessarily locking every read in the traditional manner.
 
-Ứng dụng dùng Serializable phải sẵn sàng retry transaction bị abort do serialization failure. Retry phải chạy lại toàn bộ logic transaction từ đầu, với đầu vào và idempotency phù hợp.
+Applications using Serializable must be ready to retry transactions aborted by serialization failures. Retries must re-run the entire transaction logic from the start, with appropriate inputs and idempotency.
 
-## 13. Khóa đọc và khóa ghi
+## 13. Read locks and write locks
 
-Một cách điều phối concurrency là dùng lock:
+One way to coordinate concurrency is via locks:
 
-- **Shared/read lock:** nhiều transaction có thể cùng giữ khóa đọc nếu không có khóa ghi xung đột.
-- **Exclusive/write lock:** thường ngăn transaction khác đọc/ghi theo kiểu khóa xung đột, tùy hệ quản trị và loại lock.
+- **Shared/read lock:** multiple transactions may hold read locks simultaneously if no conflicting write lock exists.
+- **Exclusive/write lock:** typically blocks other transactions from conflicting reads/writes, depending on the DBMS and lock mode.
 
-Khóa giúp ngăn các thao tác xung đột xảy ra đồng thời. Ví dụ một transaction giữ khóa ghi trên hàng tài khoản, transaction khác muốn cập nhật cùng hàng phải chờ hoặc bị xử lý theo timeout/deadlock policy.
+Locks prevent conflicting operations from occurring concurrently. For example, if one transaction holds a write lock on an account row, another transaction trying to update that same row must wait or handle timeout/deadlock policies.
 
-Khóa có phạm vi khác nhau:
+Locks have different scopes:
 
-- Row-level lock: khóa một hoặc một số hàng.
-- Table-level lock: khóa ở cấp bảng.
-- Predicate/range lock: bảo vệ một điều kiện hoặc khoảng khóa, có thể ngăn phantom trong các engine dùng cơ chế phù hợp.
+- Row-level lock: locks one or more rows.
+- Table-level lock: locks at the table level.
+- Predicate/range lock: protects a query condition or key range, preventing phantoms in supporting engines.
 
-Không phải mọi câu SELECT đều khóa hàng. Nhiều DBMS cho phép đọc thông thường mà không chặn writer nhờ MVCC. Câu lệnh như SELECT ... FOR UPDATE yêu cầu khóa hàng để bảo vệ thao tác đọc-sửa-ghi.
+Not every `SELECT` locks rows. Many DBMSs allow normal reads without blocking writers via MVCC. A statement like `SELECT ... FOR UPDATE` requests row locks to protect a read-modify-write sequence.
 
-## 14. Two-phase locking và deadlock
+## 14. Two-phase locking and deadlocks
 
-Trong **two-phase locking (2PL)**, transaction có một pha mở rộng để lấy khóa và một pha thu hẹp để giải phóng khóa; sau khi bắt đầu nhả khóa, nó không lấy thêm khóa mới theo mô hình 2PL cổ điển. Strict 2PL giữ các khóa độc quyền (ghi) tới commit/rollback; biến thể rigorous 2PL giữ cả khóa đọc lẫn khóa ghi tới cuối transaction. Các quy tắc này giúp tránh một số lịch đọc/ghi không an toàn và hỗ trợ phục hồi.
+In **two-phase locking (2PL)**, a transaction has a growing phase to acquire locks and a shrinking phase to release them; once it begins releasing locks, it acquires no new locks in classical 2PL. Strict 2PL holds exclusive (write) locks until commit/rollback; the rigorous 2PL variant holds both read and write locks until transaction end. These rules prevent unsafe read/write schedules and support recovery.
 
-Khóa có thể gây deadlock. Ví dụ:
+Locks can cause deadlocks. For example:
 
 ~~~mermaid
 flowchart TD
-    T1["T1 giữ khóa hàng A"] --> WAITB["T1 chờ khóa hàng B"]
-    T2["T2 giữ khóa hàng B"] --> WAITA["T2 chờ khóa hàng A"]
-    WAITB --> DEAD["Chu trình chờ: deadlock"]
+    T1["T1 holds lock on row A"] --> WAITB["T1 waits for lock on row B"]
+    T2["T2 holds lock on row B"] --> WAITA["T2 waits for lock on row A"]
+    WAITB --> DEAD["Wait cycle: deadlock"]
     WAITA --> DEAD
-    DEAD --> ABORT["DB phát hiện và hủy một transaction"]
+    DEAD --> ABORT["DB detects and aborts one transaction"]
 ~~~
 
-Để giảm deadlock:
+To reduce deadlocks:
 
-- Truy cập nhiều hàng theo cùng một thứ tự ở mọi transaction.
-- Giữ transaction ngắn, không chờ người dùng hoặc gọi mạng khi đang giữ khóa.
-- Chỉ khóa phạm vi cần thiết.
-- Xử lý lỗi deadlock bằng retry toàn transaction khi phù hợp.
+- Access multiple rows in the same consistent order across all transactions.
+- Keep transactions short, without waiting for users or network calls while holding locks.
+- Lock only the required scope.
+- Handle deadlock errors by retrying the full transaction when appropriate.
 
-Deadlock khác với lock wait đơn thuần. Lock wait có thể kết thúc khi transaction đang giữ khóa commit; deadlock là chu trình chờ mà không transaction nào trong chu trình tự tiến lên được.
+A deadlock differs from a simple lock wait. A lock wait resolves once the lock-holding transaction commits; a deadlock is a wait cycle in which no transaction in the cycle can advance on its own.
 
 ## 15. MVCC — Multi-Version Concurrency Control
 
-**MVCC** cho phép database giữ nhiều phiên bản của một hàng. Reader có thể đọc phiên bản phù hợp với snapshot của mình trong khi writer tạo phiên bản mới. Nhờ đó, đọc và ghi có thể ít chặn nhau hơn so với mô hình chỉ dùng khóa đọc/ghi truyền thống.
+**MVCC** lets a database retain multiple versions of a row. Readers can read the version matching their snapshot while writers create new versions. As a result, reads and writes block each other far less than in purely traditional read/write locking models.
 
 ~~~mermaid
 flowchart TD
-    ROW["Một hàng logic: account A"]
+    ROW["One logical row: account A"]
     ROW --> V1["Version 1: balance=500"]
     ROW --> V2["Version 2: balance=400"]
-    T1["Transaction đọc snapshot cũ"] --> V1
-    T2["Transaction sau commit"] --> V2
+    T1["Transaction reading old snapshot"] --> V1
+    T2["Transaction after commit"] --> V2
 ~~~
 
-Phiên bản cũ chỉ được thu hồi khi không còn snapshot hoặc transaction nào cần nhìn thấy nó và hệ quản trị xác định có thể dọn dẹp. Trong PostgreSQL, VACUUM giúp thu hồi tuple version không còn cần thiết; các hệ quản trị khác có cơ chế garbage collection/version cleanup riêng.
+Old versions are reclaimed only when no active snapshot or transaction needs to see them and the DBMS determines cleanup is safe. In PostgreSQL, `VACUUM` reclaims unneeded tuple versions; other DBMSs have their own garbage collection/version cleanup mechanisms.
 
-MVCC không đồng nghĩa không có lock. Writer vẫn có thể khóa hàng để cập nhật; DDL, constraint, khóa tường minh và một số truy vấn có thể chờ nhau. MVCC chủ yếu thay đổi cách đọc phiên bản và phối hợp reader/writer.
+MVCC does not mean zero locks. Writers can still lock rows on update; DDL, constraints, explicit locks, and some queries may still wait on one another. MVCC primarily changes how versions are read and how readers and writers coordinate.
 
-## 16. MVCC và locking: so sánh
+## 16. MVCC vs. locking: comparison
 
-| Tiêu chí | Lock-based | MVCC |
+| Criterion | Lock-based | MVCC |
 |---|---|---|
-| Đọc khi có writer | Có thể phải chờ khóa tùy loại lock | Có thể đọc phiên bản phù hợp với snapshot |
-| Ghi cùng một hàng | Các writer xung đột thường phải tuần tự hóa | Vẫn cần xử lý xung đột ghi; một writer có thể chờ hoặc bị abort |
-| Bộ nhớ/lưu trữ | Theo dõi lock và trạng thái chờ | Giữ nhiều phiên bản và cần dọn phiên bản cũ |
-| Bất thường cần quan tâm | Deadlock, lock contention | Snapshot anomaly, write skew, version bloat |
-| Cách đạt Serializable | Khóa và kiểm soát xung đột | Có thể dùng conflict detection như SSI |
+| Reading while writer active | May wait on locks depending on lock mode | Can read version matching snapshot |
+| Writing the same row | Conflicting writers must generally serialize | Write conflicts still handled; a writer may wait or abort |
+| Memory/storage | Track locks and wait states | Store multiple versions and clean up old versions |
+| Key anomalies/issues | Deadlocks, lock contention | Snapshot anomalies, write skew, version bloat |
+| Achieving Serializable | Locks and conflict control | Can use conflict detection such as SSI |
 
-Nhiều hệ quản trị kết hợp cả hai: MVCC cho consistent read, lock cho update và thao tác cần bảo vệ độc quyền.
+Many DBMSs combine both: MVCC for consistent reads, locks for updates and operations requiring exclusive protection.
 
-## 17. Khóa tường minh: SELECT FOR UPDATE
+## 17. Explicit locking: SELECT FOR UPDATE
 
-Khi một transaction cần đọc một hàng rồi cập nhật dựa trên giá trị hiện tại, nó có thể khóa hàng trước khi quyết định:
+When a transaction needs to read a row and then update it based on the current value, it can lock the row before deciding:
 
 ~~~sql
 BEGIN;
@@ -433,13 +433,13 @@ WHERE product_id = 7
 COMMIT;
 ~~~
 
-SELECT ... FOR UPDATE yêu cầu khóa hàng được chọn theo ngữ nghĩa của DBMS. Transaction khác muốn cập nhật hoặc khóa xung đột trên cùng hàng có thể phải chờ. Ứng dụng vẫn cần kiểm tra số hàng bị cập nhật và xử lý trường hợp không đủ hàng.
+`SELECT ... FOR UPDATE` requests locks on selected rows per DBMS semantics. Another transaction attempting to update or take a conflicting lock on the same row must wait. The application still must check the updated row count and handle out-of-stock cases.
 
-Khóa hàng không tự bảo vệ một predicate rộng nếu các hàng mới có thể được chèn để thỏa điều kiện. Với invariant kiểu “tổng số bác sĩ trực phải ít nhất một”, khóa một hàng đại diện hoặc dùng Serializable có thể phù hợp hơn.
+Row locks do not automatically protect a broad predicate if new rows can be inserted to match the condition. For invariants like "at least one doctor on call," locking a guard row or using Serializable may be more suitable.
 
-## 18. Optimistic concurrency control với version
+## 18. Optimistic concurrency control with versions
 
-Một mẫu khác là thêm cột version hoặc updated_at. Ứng dụng đọc giá trị cùng version, rồi cập nhật có điều kiện:
+Another pattern adds a `version` or `updated_at` column. The application reads the value along with its version, then updates conditionally:
 
 ~~~sql
 UPDATE documents
@@ -449,26 +449,26 @@ WHERE document_id = 10
   AND version = 4;
 ~~~
 
-Nếu một transaction khác đã cập nhật version lên 5, câu UPDATE trên không khớp hàng nào. Ứng dụng biết dữ liệu đã thay đổi và có thể:
+If another transaction already updated `version` to 5, the `UPDATE` matches zero rows. The application knows the data changed and can:
 
-- Đọc lại rồi hợp nhất thay đổi.
-- Yêu cầu người dùng giải quyết xung đột.
-- Thử lại nếu thao tác có thể tính toán lại an toàn.
-- Trả lỗi conflict cho client.
+- Re-read and merge changes.
+- Ask the user to resolve the conflict.
+- Retry if the operation can be safely recomputed.
+- Return a conflict error to the client.
 
-Optimistic concurrency phù hợp khi xung đột hiếm và transaction ngắn. Nó không thay thế constraint hoặc bảo vệ invariant nhiều hàng; phải chọn version scope đúng với dữ liệu cần nhất quán.
+Optimistic concurrency suits workloads where conflicts are rare and transactions are short. It does not replace constraints or protect multi-row invariants; the version scope must match the data needing consistency.
 
-## 19. Constraint bảo vệ invariant
+## 19. Constraints protect invariants
 
-Một số quy tắc nên được thực thi ngay trong database:
+Some rules should be enforced directly in the database:
 
-- PRIMARY KEY ngăn khóa chính trùng.
-- UNIQUE ngăn giá trị hoặc tổ hợp giá trị trùng.
-- FOREIGN KEY bảo đảm tham chiếu hợp lệ.
-- CHECK bảo đảm điều kiện trên một hàng.
-- NOT NULL ngăn giá trị thiếu.
+- `PRIMARY KEY` prevents duplicate primary keys.
+- `UNIQUE` prevents duplicate values or value combinations.
+- `FOREIGN KEY` enforces valid references.
+- `CHECK` enforces per-row conditions.
+- `NOT NULL` prevents missing values.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE inventory (
@@ -477,29 +477,29 @@ CREATE TABLE inventory (
 );
 ~~~
 
-Constraint giúp bảo vệ dữ liệu ngay cả khi nhiều client cùng ghi. Tuy nhiên, CHECK thông thường chỉ kiểm tra hàng đang được ghi; nó không tự biểu diễn mọi invariant tổng hợp qua nhiều hàng. Ví dụ “ít nhất một bác sĩ đang trực” cần thiết kế khác như bảng trạng thái được khóa, trigger phù hợp với isolation, hoặc Serializable.
+Constraints protect data even when multiple clients write concurrently. However, a standard `CHECK` only validates the row being written; it cannot directly express aggregate invariants spanning multiple rows. For example, "at least one doctor on call" requires a different design such as a locked status row, isolation-aware triggers, or Serializable.
 
-Không nên chỉ kiểm tra invariant trong ứng dụng bằng SELECT rồi UPDATE riêng rẽ nếu các transaction khác có thể thay đổi dữ liệu giữa hai thao tác.
+Do not enforce invariants solely in application code via separate `SELECT` then `UPDATE` calls if other transactions can modify data between the two operations.
 
-## 20. Chọn isolation level theo yêu cầu
+## 20. Choosing an isolation level by requirement
 
-Không có mức cô lập tốt nhất cho mọi truy vấn. Cần xét hậu quả nếu dữ liệu thay đổi giữa các lần đọc, mức độ xung đột, latency và khả năng retry.
+There is no single best isolation level for every query. Consider the consequences of data changing between reads, contention levels, latency, and retry capability.
 
-| Nhu cầu | Cách tiếp cận thường cân nhắc |
+| Requirement | Approach to consider |
 |---|---|
-| Báo cáo ước lượng, chấp nhận dữ liệu thay đổi giữa các câu lệnh | Read Committed có thể đủ |
-| Đọc nhất quán trong một transaction | Repeatable Read/snapshot, tùy DBMS |
-| Cập nhật một hàng theo giá trị hiện tại | Atomic UPDATE hoặc SELECT FOR UPDATE |
-| Phòng lost update trên một bản ghi | Atomic update hoặc optimistic version |
-| Bảo vệ invariant nhiều hàng, write skew | Serializable hoặc khóa tài nguyên đại diện |
-| Tạo dữ liệu không trùng | UNIQUE constraint và xử lý conflict |
-| Đọc nhiều bảng như một snapshot | Snapshot/Repeatable Read hoặc Serializable theo yêu cầu |
+| Approximate reports tolerating changes between statements | Read Committed may suffice |
+| Consistent reads within one transaction | Repeatable Read/snapshot, depending on DBMS |
+| Updating one row based on current value | Atomic `UPDATE` or `SELECT FOR UPDATE` |
+| Preventing lost updates on a single record | Atomic update or optimistic version check |
+| Protecting multi-row invariants, write skew | Serializable or locking a guard resource |
+| Creating unique data without duplicates | `UNIQUE` constraint plus conflict handling |
+| Reading multiple tables as one snapshot | Snapshot/Repeatable Read or Serializable as required |
 
-Hãy chọn mức thấp nhất vẫn bảo vệ đúng invariant, nhưng đừng hạ isolation chỉ để tránh lỗi retry mà không hiểu hậu quả. Một transaction Serializable bị abort và retry có kiểm soát thường an toàn hơn một transaction chạy nhanh nhưng ghi dữ liệu sai.
+Choose the lowest level that still reliably protects your invariants, but do not lower isolation merely to avoid retry errors without understanding the consequences. A Serializable transaction that aborts and retries safely is far better than a fast transaction that writes corrupt data.
 
-## 21. Retry khi gặp serialization failure hoặc deadlock
+## 21. Retrying on serialization failures or deadlocks
 
-Ở mức Serializable, DBMS có thể hủy một transaction để ngăn serialization anomaly. Deadlock cũng có thể khiến một transaction bị chọn làm nạn nhân. Đây thường là lỗi có thể thử lại, nhưng ứng dụng phải retry **toàn bộ transaction**, không chỉ câu lệnh cuối.
+At Serializable, the DBMS may abort a transaction to prevent serialization anomalies. Deadlocks can also cause a transaction to be chosen as victim. These are generally retryable errors, but the application must retry the **entire transaction**, not just the last statement.
 
 Pseudocode:
 
@@ -523,11 +523,11 @@ for attempt in 1..MAX_RETRIES:
 return retry_exhausted
 ~~~
 
-Không retry mù quáng mọi lỗi. Vi phạm constraint có thể là lỗi nghiệp vụ; lỗi quyền truy cập hoặc dữ liệu không hợp lệ thường không tự biến mất. Nếu transaction gọi API ngoài hoặc gửi email trước khi commit, retry có thể lặp side effect; cần idempotency key hoặc transactional outbox.
+Do not blindly retry every error. Constraint violations may be business errors; permission errors or invalid input usually will not resolve on retry. If a transaction calls external APIs or sends emails before committing, retrying may duplicate side effects; use idempotency keys or a transactional outbox.
 
-## 22. Thực hành: quan sát Read Committed và Repeatable Read
+## 22. Practice: observing Read Committed and Repeatable Read
 
-Bài lab dùng PostgreSQL làm ví dụ cú pháp. Cần hai terminal hoặc hai cửa sổ psql kết nối cùng một database. Tạo bảng thử nghiệm một lần:
+This lab uses PostgreSQL syntax as an example. Open two terminals or `psql` sessions connected to the same database. Create the test table once:
 
 ~~~sql
 DROP TABLE IF EXISTS isolation_demo;
@@ -540,16 +540,16 @@ CREATE TABLE isolation_demo (
 INSERT INTO isolation_demo(id, value) VALUES (1, 10);
 ~~~
 
-### Thử non-repeatable read ở Read Committed
+### Testing non-repeatable reads under Read Committed
 
-Trong Session A:
+In Session A:
 
 ~~~sql
 BEGIN ISOLATION LEVEL READ COMMITTED;
 SELECT value FROM isolation_demo WHERE id = 1;
 ~~~
 
-Kết quả là 10. Trong khi Session A vẫn mở transaction, chạy Session B:
+The result is `10`. While Session A's transaction remains open, run Session B:
 
 ~~~sql
 BEGIN;
@@ -557,18 +557,18 @@ UPDATE isolation_demo SET value = 20 WHERE id = 1;
 COMMIT;
 ~~~
 
-Quay lại Session A:
+Back in Session A:
 
 ~~~sql
 SELECT value FROM isolation_demo WHERE id = 1;
 COMMIT;
 ~~~
 
-Trong PostgreSQL Read Committed, câu SELECT thứ hai có thể thấy 20 vì mỗi câu lệnh nhận snapshot mới. Đây là non-repeatable read.
+In PostgreSQL Read Committed, the second `SELECT` can see `20` because each statement receives a fresh snapshot. This is a non-repeatable read.
 
-### Thử snapshot nhất quán ở Repeatable Read
+### Testing consistent snapshots under Repeatable Read
 
-Đặt lại dữ liệu:
+Reset the data:
 
 ~~~sql
 UPDATE isolation_demo SET value = 10 WHERE id = 1;
@@ -588,18 +588,18 @@ UPDATE isolation_demo SET value = 30 WHERE id = 1;
 COMMIT;
 ~~~
 
-Session A đọc lại:
+Session A reads again:
 
 ~~~sql
 SELECT value FROM isolation_demo WHERE id = 1;
 COMMIT;
 ~~~
 
-Trong PostgreSQL, Session A tiếp tục thấy snapshot value là 10. Kết quả cụ thể của Repeatable Read và các thao tác ghi xung đột phụ thuộc DBMS; không dùng kết quả PostgreSQL để suy ra hành vi của mọi hệ quản trị.
+In PostgreSQL, Session A continues seeing the snapshot value `10`. Exact Repeatable Read behavior and conflicting write outcomes depend on the DBMS; do not generalize PostgreSQL results to every DBMS.
 
-## 23. Thực hành: tái hiện write skew
+## 23. Practice: reproducing write skew
 
-Tạo bảng bác sĩ:
+Create the doctors table:
 
 ~~~sql
 DROP TABLE IF EXISTS doctors_on_call;
@@ -614,7 +614,7 @@ INSERT INTO doctors_on_call VALUES
     ('B', TRUE);
 ~~~
 
-Trong PostgreSQL, mở hai session và bắt đầu cùng mức Repeatable Read:
+In PostgreSQL, open two sessions and start both at Repeatable Read:
 
 Session A:
 
@@ -627,7 +627,7 @@ WHERE doctor_id = 'A'
   AND (SELECT COUNT(*) FROM doctors_on_call WHERE on_call) > 1;
 ~~~
 
-Session B, trước khi Session A commit:
+Session B, before Session A commits:
 
 ~~~sql
 BEGIN ISOLATION LEVEL REPEATABLE READ;
@@ -638,21 +638,21 @@ WHERE doctor_id = 'B'
   AND (SELECT COUNT(*) FROM doctors_on_call WHERE on_call) > 1;
 ~~~
 
-Sau đó commit cả hai session:
+Then commit both sessions:
 
 ~~~sql
 COMMIT;
 ~~~
 
-Vì hai transaction cập nhật hai hàng khác nhau, PostgreSQL Repeatable Read có thể cho cả hai commit; kết quả là không còn bác sĩ nào trực. Đây là write skew dưới snapshot isolation.
+Because the two transactions update different rows, PostgreSQL Repeatable Read allows both to commit; the result is zero doctors on call. This is write skew under snapshot isolation.
 
-Khôi phục dữ liệu rồi thử Serializable:
+Restore data and try Serializable:
 
 ~~~sql
 UPDATE doctors_on_call SET on_call = TRUE;
 ~~~
 
-Lặp lại lịch trên với SERIALIZABLE.
+Repeat the schedule with `SERIALIZABLE`.
 
 Session A:
 
@@ -665,7 +665,7 @@ WHERE doctor_id = 'A'
   AND (SELECT COUNT(*) FROM doctors_on_call WHERE on_call) > 1;
 ~~~
 
-Session B, trước khi Session A commit:
+Session B, before Session A commits:
 
 ~~~sql
 BEGIN ISOLATION LEVEL SERIALIZABLE;
@@ -676,43 +676,43 @@ WHERE doctor_id = 'B'
   AND (SELECT COUNT(*) FROM doctors_on_call WHERE on_call) > 1;
 ~~~
 
-Commit hai session. PostgreSQL SSI có thể cho một transaction commit và hủy transaction còn lại với serialization failure để tránh trạng thái cả hai bác sĩ đều nghỉ trực. Transaction bị hủy phải được rollback và chạy lại từ đầu; khi đọc snapshot mới, nó sẽ thấy chỉ còn một bác sĩ trực, điều kiện COUNT(*) > 1 không còn đúng và UPDATE không thay đổi hàng nào. Ứng dụng cần kiểm tra số hàng bị cập nhật để biết invariant đã ngăn thao tác. Không giả định transaction A hay B luôn là bên bị hủy.
+Commit both sessions. PostgreSQL SSI lets one transaction commit and aborts the other with a serialization failure to prevent both doctors from going off call. The aborted transaction must roll back and retry from the beginning; on reading the new snapshot, it sees only one doctor on call, `COUNT(*) > 1` no longer holds, and the `UPDATE` modifies zero rows. The application must check the updated row count to recognize the invariant prevented the change. Do not assume Transaction A or B is always the one aborted.
 
-## 24. Checklist phân tích một transaction đồng thời
+## 24. Checklist for analyzing concurrent transactions
 
-Khi điều tra lỗi dữ liệu, hãy trả lời:
+When investigating a data bug, answer:
 
-1. Ranh giới transaction bắt đầu và kết thúc ở đâu?
-2. Isolation level thực tế là gì? Có bị session hoặc driver ghi đè không?
-3. Các transaction có đọc cùng một hàng, cùng một predicate hay nhiều hàng liên quan?
-4. Có thao tác read-modify-write dựa trên giá trị cũ không?
-5. Có invariant tổng hợp qua nhiều hàng không?
-6. DBMS dùng locking, MVCC hay kết hợp?
-7. Có SELECT FOR UPDATE, range lock hoặc constraint nào bảo vệ invariant?
-8. Có deadlock, serialization failure, lock timeout hoặc retry không?
-9. Retry có lặp side effect ngoài database không?
-10. Metric và log có transaction ID, query timing và error code để dựng lại lịch không?
+1. Where do transaction boundaries begin and end?
+2. What is the actual isolation level? Is it overridden by the session or driver?
+3. Do the transactions read the same row, the same predicate, or multiple related rows?
+4. Is there a read-modify-write based on a stale value?
+5. Is there an aggregate invariant spanning multiple rows?
+6. Does the DBMS use locking, MVCC, or a combination?
+7. Are `SELECT FOR UPDATE`, range locks, or constraints protecting the invariant?
+8. Are there deadlocks, serialization failures, lock timeouts, or retries?
+9. Do retries duplicate side effects outside the database?
+10. Do metrics and logs include transaction IDs, query timings, and error codes to reconstruct schedules?
 
-Khi lỗi chỉ xuất hiện dưới tải cao, hãy thu thập lịch thao tác và trạng thái commit thay vì chỉ xem giá trị cuối cùng. Hai transaction có thể tạo cùng một kết quả cuối trong một lần chạy nhưng lịch khác lại bộc lộ bất thường.
+When bugs only appear under high load, collect operation schedules and commit statuses rather than looking only at final values. Two transactions can yield the same final result in one run while a different schedule exposes an anomaly.
 
-## 25. Những nhầm lẫn thường gặp
+## 25. Common misconceptions
 
-1. **Cho rằng transaction tự động cô lập hoàn toàn:** transaction bảo đảm ACID trong phạm vi DBMS, nhưng isolation level xác định các lịch đồng thời được phép.
-2. **Cho rằng Read Committed giữ cùng một snapshot cho cả transaction:** nhiều DBMS lấy snapshot theo từng câu lệnh ở mức này.
-3. **Đồng nhất Repeatable Read với Serializable:** snapshot isolation có thể vẫn cho write skew.
-4. **Cho rằng phantom chỉ là một hàng mới:** bất kỳ thay đổi nào làm tập kết quả của predicate thay đổi đều có thể tạo phantom.
-5. **Cho rằng lost update được mô tả đầy đủ bởi ba hiện tượng ANSI:** lost update là bất thường riêng cần phân tích theo lịch và cách DBMS xử lý ghi.
-6. **Cho rằng MVCC không dùng lock:** MVCC vẫn phối hợp với khóa và cơ chế phát hiện xung đột.
-7. **Cho rằng SELECT thông thường luôn khóa hàng:** nhiều hệ quản trị cho phép consistent read mà không chặn writer.
-8. **Cho rằng Serializable không bao giờ abort:** DBMS có thể hủy transaction để giữ tính tuần tự hóa.
-9. **Cho rằng retry một câu UPDATE là đủ:** khi transaction bị abort, cần chạy lại toàn bộ logic với snapshot mới.
-10. **Cho rằng constraint đơn hàng bảo vệ invariant nhiều hàng:** CHECK thông thường không tự bảo vệ điều kiện tổng hợp trên nhiều hàng.
-11. **Cho rằng ACK/commit ở tầng ứng dụng thay thế transaction:** cần xác định ranh giới commit của database và side effect bên ngoài.
+1. **Assuming transactions are automatically fully isolated:** transactions guarantee ACID within DBMS limits, but the isolation level defines which concurrent schedules are permitted.
+2. **Assuming Read Committed keeps one snapshot for the entire transaction:** many DBMSs take a new snapshot per statement at this level.
+3. **Equating Repeatable Read with Serializable:** snapshot isolation can still allow write skew.
+4. **Assuming a phantom is only a newly inserted row:** any change altering the result set of a predicate can create a phantom.
+5. **Assuming lost updates are fully described by the three ANSI phenomena:** lost update is a distinct anomaly requiring schedule analysis and checking how the DBMS handles writes.
+6. **Assuming MVCC uses no locks:** MVCC still works alongside locks and conflict-detection mechanisms.
+7. **Assuming regular SELECT always locks rows:** many DBMSs allow consistent reads without blocking writers.
+8. **Assuming Serializable never aborts:** the DBMS can abort transactions to preserve serializability.
+9. **Assuming retrying one UPDATE statement is enough:** when a transaction is aborted, you must rerun the entire logic on a new snapshot.
+10. **Assuming single-row constraints protect multi-row invariants:** standard `CHECK` constraints do not enforce aggregate conditions across multiple rows.
+11. **Assuming application-layer ACK/commit replaces database transactions:** you must clarify DB commit boundaries and external side effects.
 
-## 26. Ghi nhớ
+## 26. Key takeaways
 
-Isolation level quy định các transaction đồng thời có thể quan sát thay đổi của nhau như thế nào. Dirty read là đọc dữ liệu chưa commit; non-repeatable read là đọc lại cùng hàng nhưng thấy giá trị khác; phantom read là tập hàng thỏa predicate thay đổi. Lost update làm mất một lần cập nhật; read skew kết hợp dữ liệu từ các snapshot khác nhau; write skew có thể vi phạm invariant khi các transaction cùng đọc snapshot rồi ghi vào các hàng khác nhau.
+Isolation levels dictate how concurrent transactions can observe each other's changes. A dirty read observes uncommitted data; a non-repeatable read sees a row change upon re-reading; a phantom read sees a predicate's matching row set change. Lost updates discard one transaction's write; read skew combines values from different snapshots; write skew can violate invariants when transactions read the same snapshot and write to different rows.
 
-Read Uncommitted, Read Committed, Repeatable Read và Serializable có mức bảo vệ tăng dần theo định nghĩa SQL, nhưng hành vi thực tế phụ thuộc DBMS. Locking điều phối truy cập bằng khóa; MVCC cho phép đọc phiên bản phù hợp với snapshot; nhiều hệ quản trị kết hợp hai kỹ thuật. Atomic UPDATE, SELECT FOR UPDATE, version column, UNIQUE/CHECK constraint và Serializable là các công cụ khác nhau để bảo vệ dữ liệu.
+Read Uncommitted, Read Committed, Repeatable Read, and Serializable provide increasing protection under SQL definitions, though actual behavior depends on the DBMS. Locking coordinates access with locks; MVCC lets readers see snapshot-appropriate versions; many DBMSs combine both techniques. Atomic `UPDATE`, `SELECT FOR UPDATE`, version columns, `UNIQUE`/`CHECK` constraints, and Serializable are distinct tools for protecting data.
 
-**Hãy bắt đầu từ invariant nghiệp vụ và lịch giao dịch có thể xảy ra, sau đó chọn isolation level cùng cơ chế khóa hoặc constraint phù hợp.** Khi DBMS trả serialization failure hoặc deadlock, retry toàn bộ transaction có kiểm soát và bảo đảm side effect bên ngoài là idempotent.
+**Start from business invariants and plausible concurrent schedules, then select the isolation level along with appropriate locking or constraint mechanisms.** When the DBMS returns a serialization failure or deadlock, retry the entire transaction safely and ensure external side effects are idempotent.

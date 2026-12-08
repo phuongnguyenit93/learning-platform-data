@@ -1,666 +1,666 @@
-# Increment và cam kết Definition of Done
+# Increment and the Definition of Done Commitment
 
-## 1. “Đã xong” phải có nghĩa là sản phẩm thực sự dùng được
+## 1. "Done" Must Mean the Product Is Genuinely Usable
 
-Trong một nhóm phát triển phần mềm, câu “tính năng đã hoàn thành” có thể mang nhiều ý nghĩa:
+In a software development team, the phrase "the feature is finished" can carry many different meanings:
 
-- Lập trình viên đã viết mã và đẩy lên nhánh làm việc.
-- Pull request đã được duyệt và hợp nhất.
-- Một số kiểm thử tự động đã chạy thành công.
-- Người kiểm thử đã xác minh luồng chính, nhưng vẫn còn lỗi nghiêm trọng.
-- Chức năng đã tích hợp, đáp ứng tiêu chuẩn chất lượng và có thể sử dụng.
-- Chức năng đã phát hành cho người dùng thật và có dữ liệu phản hồi.
+- The developer wrote the code and pushed it to a working branch.
+- The pull request was reviewed and merged.
+- Some automated tests passed.
+- A tester verified the main flow, though serious bugs remain.
+- The feature is integrated, meets quality standards, and is usable.
+- The feature is released to real users and feedback data exists.
 
-Những trạng thái này **không tương đương**. Nếu mỗi người dùng một định nghĩa khác nhau, nhóm có thể báo cáo “đã xong tám story” trong khi chưa có phần sản phẩm nào đủ an toàn và ổn định để sử dụng.
+These states are **not equivalent**. If each person uses a different definition, a team can report "eight stories finished" while no part of the product is safe and stable enough to use.
 
-**Scrum** giải quyết vấn đề minh bạch đó bằng hai khái niệm liên kết:
+**Scrum** solves that transparency problem with two linked concepts:
 
-1. **Increment** là một bước tiến cụ thể của sản phẩm hướng tới **Product Goal**. Mỗi Increment được bổ sung vào các Increment trước đó, được xác minh đầy đủ cùng những phần đã có và phải **dùng được**.
-2. **Definition of Done (DoD)** là mô tả chính thức về trạng thái của Increment khi nó đạt những **tiêu chuẩn chất lượng bắt buộc đối với sản phẩm**. DoD là **commitment (cam kết)** gắn với artifact Increment.
+1. An **Increment** is a concrete stepping stone toward the **Product Goal**. Each Increment is additive to all prior Increments, thoroughly verified to work together, and must be **usable**.
+2. The **Definition of Done (DoD)** is a formal description of the state of the Increment when it meets the **quality measures required for the product**. The DoD is the **commitment** attached to the Increment artifact.
 
-Ví dụ, một nhóm phát triển ứng dụng đặt lịch khám hoàn thành màn hình chọn giờ. Nếu nút “Đặt lịch” chỉ hiển thị thông báo thành công mà hệ thống chưa ghi nhận lịch hợp lệ, giao diện có thể chạy được trong buổi demo nhưng **chưa tạo được Increment đặt lịch dùng được**. Nếu thông tin lịch đã được lưu chính xác, quyền truy cập được bảo vệ, không tạo lịch trùng và các kiểm tra thiết yếu hoàn tất, nhóm mới có cơ sở xem phần chức năng đó đạt chất lượng theo DoD đã thống nhất.
+For example, a team developing a medical appointment booking app finishes the time-slot selection screen. If the "Book" button only displays a success message without saving a valid booking in the system, the UI might run in a demo yet **fail to create a usable booking Increment**. Only when booking details are stored accurately, access permissions are protected, duplicate bookings are prevented, and essential checks pass does the team have grounds to consider that capability Done under the agreed DoD.
 
-Đây là nội dung nền tảng của chương **Tạo tác Scrum** thuộc module **AGILE_DEVELOPMENT**: tạo giá trị theo từng phần nhỏ, nhận phản hồi sớm và cải tiến liên tục. User story và Product Backlog giúp diễn đạt việc cần làm; Scrum cung cấp nhịp kiểm tra–thích ứng; thực hành Kanban và XP có thể hỗ trợ dòng công việc và chất lượng. Tuy nhiên, **không có Increment dùng được thì một Sprint chỉ có thể kết thúc bằng nhiều hoạt động đã thực hiện, chứ chưa chắc có giá trị sản phẩm mới**.
+This is a foundational topic in the **Scrum Artifacts** chapter of the **AGILE_DEVELOPMENT** module: creating value in small parts, getting early feedback, and improving continuously. User stories and the Product Backlog help express what needs doing; Scrum provides the inspect-and-adapt rhythm; Kanban and XP practices can support workflow and quality. However, **without a usable Increment, a Sprint may end with many completed activities without necessarily creating new product value**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích Increment và DoD đúng mối quan hệ artifact–commitment trong Scrum.
-- Phân biệt **task hoàn thành**, **Product Backlog Item đạt Done**, **Increment**, **phát hành** và **outcome**.
-- Xây dựng, áp dụng và cải tiến DoD phù hợp với chất lượng sản phẩm và tiêu chuẩn tổ chức.
-- Phân biệt DoD với tiêu chí chấp nhận, Definition of Ready, kiểm thử người dùng và điều kiện triển khai.
-- Xử lý các trường hợp nhiều Increment trong một Sprint, hạng mục chưa đạt DoD, phụ thuộc bên ngoài và nhiều Scrum Team cùng làm một sản phẩm.
-- Lựa chọn kiểm tra, tự động hóa và chỉ số để tăng khả năng bàn giao an toàn, không làm sai lệch trạng thái công việc.
+- Explain the Increment and DoD accurately within Scrum's artifact–commitment relationship.
+- Distinguish **completed tasks**, **Product Backlog Items reaching Done**, **Increments**, **releases**, and **outcomes**.
+- Establish, apply, and improve a DoD suited to product quality and organizational standards.
+- Distinguish the DoD from acceptance criteria, Definition of Ready, user acceptance testing, and release conditions.
+- Handle cases involving multiple Increments in one Sprint, items not meeting the DoD, external dependencies, and multiple Scrum Teams working on one product.
+- Select checks, automation, and metrics that increase safe delivery capability without distorting work status.
 
-## 2. Increment là gì trong Scrum?
+## 2. What Is an Increment in Scrum?
 
-Theo **Scrum Guide 2020**, Increment là một **bước tiến cụ thể hướng tới Product Goal**. Mỗi Increment:
+According to the **2020 Scrum Guide**, an Increment is a **concrete stepping stone toward the Product Goal**. Each Increment:
 
-1. **Bổ sung** vào các Increment trước.
-2. Được **xác minh đầy đủ** để các phần hoạt động cùng nhau.
-3. Phải **dùng được (usable)** nhằm mang lại giá trị.
+1. Is **additive** to all prior Increments.
+2. Is **thoroughly verified**, ensuring all Increments work together.
+3. Must be **usable** in order to provide value.
 
-Scrum Team chịu trách nhiệm tạo ra **một Increment có giá trị, hữu ích trong mỗi Sprint**. Có thể tạo **nhiều Increment trong cùng một Sprint**; giá trị có thể được giao cho stakeholder trước khi Sprint kết thúc.
+The Scrum Team is accountable for creating **a valuable, useful Increment every Sprint**. **Multiple Increments may be created within a Sprint**; value can be delivered to stakeholders before the Sprint ends.
 
-### 2.1. Increment không phải một tập hợp tính năng chưa tích hợp
+### 2.1. An Increment Is Not a Collection of Unintegrated Features
 
-Giả sử ứng dụng đặt lịch khám đã có các khả năng xem chuyên khoa và xem thông tin bác sĩ. Trong Sprint mới, nhóm bổ sung khả năng xem khung giờ còn trống. Để trở thành một Increment, phần mới phải vận hành nhất quán với phần trước:
+Suppose the appointment booking app already supports viewing specialties and doctor profiles. In a new Sprint, the team adds viewing available time slots. To become an Increment, the new part must work consistently with prior parts:
 
-- Chọn đúng chuyên khoa và bác sĩ dẫn tới khung giờ phù hợp.
-- Dữ liệu hiển thị không làm lộ thông tin không được phép.
-- Phản hồi lỗi có thể hiểu được khi dịch vụ lịch tạm thời không sẵn sàng.
-- Các luồng hiện có không bị phá vỡ do thay đổi ở API hoặc dữ liệu.
-- Các tiêu chuẩn chất lượng trong DoD đã được đáp ứng.
+- Selecting a specialty and doctor leads to the matching time slots.
+- Displayed data does not expose unauthorized information.
+- Error messages are understandable when the scheduling service is temporarily unavailable.
+- Existing flows are not broken by API or data changes.
+- Quality standards in the DoD are satisfied.
 
-Nếu mỗi phần chỉ chạy riêng trong môi trường của từng lập trình viên, chúng chưa tạo được một bước tiến **tích hợp và dùng được**.
+If each piece only runs in isolation on individual developers' machines, they have not yet formed an **integrated, usable** step forward.
 
-### 2.2. Increment phải bổ sung vào sản phẩm đang tồn tại
+### 2.2. An Increment Must Add to the Existing Product
 
-“Bổ sung” không nhất thiết chỉ có nghĩa thêm một màn hình hoặc API. Increment có thể:
+"Additive" does not necessarily mean adding a new screen or API. An Increment can:
 
-- Mở rộng một khả năng đang có.
-- Giảm thời gian chờ hoặc lỗi trong một hành trình quan trọng.
-- Sửa hành vi sai để sản phẩm đáng tin hơn.
-- Cải thiện khả năng tiếp cận hoặc an toàn trong phạm vi có thể sử dụng.
+- Extend an existing capability.
+- Reduce wait time or failures in a critical user journey.
+- Fix incorrect behavior to make the product more reliable.
+- Improve accessibility or security within usable scope.
 
-Giá trị có thể trực tiếp đối với người dùng hoặc gián tiếp thông qua việc giữ sản phẩm an toàn và dễ thay đổi. Tuy nhiên, **một task riêng lẻ như tạo nhánh mã, viết tài liệu thử hoặc thiết lập một phần cấu hình chưa đủ để tự động gọi là Increment**. Cần nhìn vào kết quả đã được tích hợp và đủ khả năng sử dụng.
+Value can be direct for users or indirect by keeping the product safe and changeable. However, **an isolated task such as creating a code branch, writing draft docs, or configuring part of a setting is not automatically an Increment**. Look at the integrated, usable outcome.
 
-### 2.3. Một Increment không nhất thiết phải được phát hành công khai ngay
+### 2.3. An Increment Does Not Have to Be Publicly Released Immediately
 
-**Usable** và **released** là hai thuộc tính khác nhau:
+**Usable** and **released** are distinct properties:
 
-- **Dùng được:** chức năng hoặc cải tiến đã ở trạng thái đáp ứng chất lượng theo DoD và có thể được sử dụng trong phạm vi phù hợp.
-- **Đã phát hành:** sản phẩm hoặc phần thay đổi đã được cung cấp cho đối tượng nhận theo chiến lược phát hành.
+- **Usable:** the feature or improvement is in a state meeting DoD quality standards and can be used within appropriate scope.
+- **Released:** the product or change has been made available to target recipients under a release strategy.
 
-Một Increment có thể đã Done và dùng được nhưng chưa được phát hành rộng vì lịch kinh doanh, yêu cầu triển khai hoặc cách mở dần tính năng. Ngược lại, **mã được đưa lên production không tự chứng minh rằng nó đã đáp ứng DoD**.
+An Increment can be Done and usable yet not broadly released due to business timing, deployment needs, or gradual rollout plans. Conversely, **deploying code to production does not itself prove it meets the DoD**.
 
-Ví dụ, nhóm có thể phát hành tính năng chọn giờ cho một nhóm phòng khám thí điểm trước khi mở cho toàn bộ cơ sở. Việc mở giới hạn cần dựa trên kiểm soát rủi ro phù hợp; không thể lấy chữ “pilot” làm lý do bỏ qua các kiểm soát bắt buộc.
+For example, the team may release time-slot selection to a pilot group of clinics before opening it to all facilities. Limited rollout still requires appropriate risk controls; "pilot" cannot be used as an excuse to skip mandatory controls.
 
-### 2.4. Increment, story, task và release khác nhau
+### 2.4. Increment, Story, Task, and Release Differ
 
-| Khái niệm | Bản chất | Ví dụ đặt lịch khám |
+| Concept | Nature | Appointment Booking Example |
 |---|---|---|
-| **Task** | Hoạt động cụ thể hỗ trợ thực hiện công việc. | Viết API đọc giờ trống. |
-| **Product Backlog Item (PBI)** | Một hạng mục công việc cần thiết để cải thiện sản phẩm. | “Người bệnh xem được khung giờ còn trống”. |
-| **PBI đạt Done** | Hạng mục đáp ứng Definition of Done áp dụng. | Luồng xem giờ trống được tích hợp, xác minh, đáp ứng chất lượng. |
-| **Increment** | Bước tiến tích hợp, dùng được, cộng vào sản phẩm hiện có. | Sản phẩm có thêm khả năng xem giờ trống hoạt động với chức năng trước đó. |
-| **Release** | Hành động đưa một hoặc nhiều Increment đến đối tượng nhận. | Mở luồng xem giờ trống cho phòng khám A. |
-| **Outcome** | Sự thay đổi hành vi hoặc kết quả tạo giá trị. | Người bệnh chọn giờ thuận tiện hơn và ít gọi tổng đài hơn. |
+| **Task** | Concrete activity supporting work execution. | Write API to read open slots. |
+| **Product Backlog Item (PBI)** | A work item needed to improve the product. | "Patients can view available appointment slots." |
+| **Done PBI** | Item satisfying the applicable Definition of Done. | Open-slot flow is integrated, verified, and meets quality standards. |
+| **Increment** | Integrated, usable step forward added to the existing product. | Product gains open-slot viewing working alongside prior capabilities. |
+| **Release** | Act of delivering one or more Increments to recipients. | Enable open-slot viewing for Clinic A. |
+| **Outcome** | Change in behavior or results creating value. | Patients choose convenient times easily and make fewer call-center inquiries. |
 
-Một PBI có thể được tạo ra bằng nhiều task; nhiều PBI Done có thể cùng đóng góp vào một Increment hoặc nhiều Increment. Scrum không yêu cầu một PBI luôn tương ứng chính xác một Increment, và không đòi mỗi Increment phải là một release riêng.
+One PBI may require multiple tasks; multiple Done PBIs can contribute to one Increment or several Increments. Scrum does not require a strict 1:1 mapping between a PBI and an Increment, nor does every Increment have to be a separate release.
 
-## 3. Definition of Done là cam kết của Increment
+## 3. Definition of Done Is the Commitment of the Increment
 
-Trong Scrum, ba artifact gắn với ba commitment:
+In Scrum, three artifacts pair with three commitments:
 
-| Artifact | Commitment | Câu hỏi trọng tâm |
+| Artifact | Commitment | Central Question |
 |---|---|---|
-| **Product Backlog** | **Product Goal** | Chúng ta đang hướng tới giá trị dài hạn nào? |
-| **Sprint Backlog** | **Sprint Goal** | Sprint hiện tại cần đạt kết quả quan trọng nào? |
-| **Increment** | **Definition of Done** | Khi nào phần sản phẩm thực sự đạt tiêu chuẩn chất lượng để được coi là hoàn thành? |
+| **Product Backlog** | **Product Goal** | What long-term value are we working toward? |
+| **Sprint Backlog** | **Sprint Goal** | What key outcome should the current Sprint achieve? |
+| **Increment** | **Definition of Done** | When does a piece of the product genuinely meet quality standards to be considered complete? |
 
-**DoD không phải một bản kế hoạch riêng hoặc một lời hứa hoàn thành đúng ngày.** Nó là tiêu chuẩn minh bạch để biết trạng thái chất lượng của Increment. Không đạt DoD thì một PBI không được coi là đã hoàn thành theo Scrum, dù đã tốn nhiều công sức.
+**The DoD is not a separate schedule or a promise to finish on a specific date.** It is a transparent standard showing the quality state of an Increment. Without meeting the DoD, a PBI is not considered complete in Scrum, regardless of effort spent.
 
-### 3.1. Định nghĩa chính xác
+### 3.1. Exact Definition
 
-DoD là **mô tả chính thức về trạng thái của Increment khi nó đáp ứng những thước đo chất lượng cần thiết cho sản phẩm**.
+The DoD is a **formal description of the state of the Increment when it meets the quality measures required for the product**.
 
-Cụm “cho sản phẩm” rất quan trọng: DoD cần phù hợp với đặc điểm và rủi ro của sản phẩm. Một hệ thống đặt lịch liên quan dữ liệu cá nhân có yêu cầu khác với một trang giới thiệu nội bộ không lưu dữ liệu nhạy cảm. Tuy nhiên, nhóm không được tự ý bỏ tiêu chuẩn bảo mật hoặc quy định bắt buộc chỉ để làm DoD dễ đạt.
+The phrase "for the product" matters greatly: the DoD must fit the product's characteristics and risks. A booking system handling personal data has different needs than an internal brochure page storing no sensitive data. Still, a team must not unilaterally drop security standards or mandatory rules just to make the DoD easier to hit.
 
-Khi một Product Backlog Item **đáp ứng DoD**, một Increment được sinh ra theo nghĩa Scrum. Những gì chưa đáp ứng DoD là **công việc chưa Done**, không phải một Increment hoàn thành nhưng “còn vài việc nhỏ”.
+The moment a Product Backlog Item **meets the DoD**, an Increment is born in the Scrum sense. Whatever does not meet the DoD is **undone work**, not a completed Increment with "just a few minor tasks left."
 
-### 3.2. Vì sao gọi là “commitment”?
+### 3.2. Why Is It Called a "Commitment"?
 
-Commitment của artifact giúp tăng **minh bạch và tập trung**:
+Artifact commitments increase **transparency and focus**:
 
-- Product Goal giúp tập trung vào hướng sản phẩm.
-- Sprint Goal giúp Developers điều chỉnh việc làm để đạt mục tiêu Sprint.
-- DoD giúp mọi người hiểu thống nhất **mức chất lượng cần có của phần sản phẩm được tuyên bố hoàn thành**.
+- The Product Goal provides focus on product direction.
+- The Sprint Goal helps Developers adapt work to achieve the Sprint objective.
+- The DoD ensures everyone shares the same understanding of **the quality level required for work declared complete**.
 
-Nếu DoD chỉ là khẩu hiệu nhưng bị bỏ qua khi thời hạn đến gần, minh bạch về Increment mất đi. Bản báo cáo “Done” có thể khiến Product Owner và stakeholder hiểu sai khả năng sử dụng và rủi ro.
+If the DoD is merely a slogan ignored as deadlines approach, Increment transparency collapses. A "Done" report can mislead the Product Owner and stakeholders about usability and risk.
 
-### 3.3. Tiêu chuẩn cấp tổ chức và DoD của Scrum Team
+### 3.3. Organizational Standards and the Scrum Team's DoD
 
-Scrum Guide đặt ra nguyên tắc:
+The Scrum Guide sets clear rules:
 
-- Nếu DoD là một phần của **tiêu chuẩn tổ chức**, mọi Scrum Team phải tuân theo tiêu chuẩn đó **như mức tối thiểu**.
-- Nếu chưa có tiêu chuẩn cấp tổ chức, **Scrum Team** phải tạo một DoD phù hợp với sản phẩm.
-- Nếu **nhiều Scrum Team cùng làm một sản phẩm**, họ phải **cùng xác định và tuân theo một DoD chung**.
+- If the DoD for an Increment is part of the **standards of the organization**, all Scrum Teams must follow it **as a minimum**.
+- If it is not an organizational standard, the **Scrum Team** must create a DoD appropriate for the product.
+- If there are **multiple Scrum Teams working together on a product**, they must **mutually define and comply with the same DoD**.
 
-Một nhóm có thể áp dụng tiêu chuẩn cao hơn mức tối thiểu của tổ chức khi phù hợp, nhưng không được xem tiêu chuẩn bắt buộc như lựa chọn tự do.
+A team may apply stricter standards than the organizational minimum when appropriate, but may not treat mandatory standards as optional.
 
-**Ví dụ:** tổ chức yêu cầu không đưa thông tin nhạy cảm vào log và mọi thay đổi phải qua rà soát quyền truy cập. Scrum Team có thể bổ sung kiểm thử đồng bộ lịch, kiểm tra kịch bản đặt trùng hoặc giám sát trạng thái đặt lịch. Các yêu cầu bổ sung làm rõ chất lượng của **sản phẩm cụ thể**.
+**Example:** the organization requires no sensitive information in logs and requires access-control review for all changes. The Scrum Team can add schedule-synchronization tests, double-booking checks, or booking-status monitoring. Additional checks clarify quality for that **specific product**.
 
-## 4. DoD khác tiêu chí chấp nhận, DoR và điều kiện phát hành
+## 4. DoD Differs from Acceptance Criteria, DoR, and Release Conditions
 
-Nhầm lẫn giữa các loại tiêu chí là nguyên nhân phổ biến khiến việc báo “Done” thiếu nhất quán.
+Confusing these criteria types is a common cause of inconsistent "Done" reporting.
 
-| Loại | Phạm vi chính | Ví dụ | Vai trò trong Scrum |
+| Type | Primary Scope | Example | Role in Scrum |
 |---|---|---|---|
-| **Definition of Done** | Tiêu chuẩn chất lượng chung của Increment. | Tích hợp thành công; kiểm thử cần thiết đạt; quyền truy cập và rủi ro dữ liệu được kiểm tra. | Commitment chính thức của Increment. |
-| **Acceptance criteria** | Hành vi cụ thể của một PBI/story. | Không thể đặt hai lịch hợp lệ trùng cùng một slot. | Làm rõ điều kiện đáp ứng yêu cầu; không phải artifact/commitment riêng của Scrum. |
-| **Definition of Ready (DoR)** | Tiêu chí hỗ trợ xem một hạng mục đã đủ rõ để bắt đầu chưa. | Đã xác định mục tiêu, ví dụ chính, phụ thuộc cần thiết. | Thực hành tùy chọn; không được Scrum bắt buộc. |
-| **Release criteria** | Điều kiện quyết định việc đưa phần mềm tới một đối tượng vào thời điểm cụ thể. | Đã có kế hoạch mở tính năng theo cơ sở, truyền thông vận hành và giám sát mở rộng. | Thuộc quản trị phát hành; khác với DoD. |
-| **User Acceptance Testing (UAT)** | Hoạt động xác nhận với người dùng/nghiệp vụ trong bối cảnh phù hợp. | Nhân viên tiếp nhận thử quy trình xác nhận lịch. | Có thể cung cấp bằng chứng cho tiêu chí/DoD tùy bối cảnh; không thay thế mọi kiểm soát chất lượng. |
+| **Definition of Done** | Overall quality standard of the Increment. | Integrated successfully; required tests pass; access permissions and data risks verified. | Formal commitment of the Increment. |
+| **Acceptance criteria** | Specific behavior of a single PBI/story. | Cannot book two valid appointments for the exact same slot. | Clarifies conditions satisfying the requirement; not a separate Scrum artifact/commitment. |
+| **Definition of Ready (DoR)** | Criteria checking whether an item is clear enough to start. | Goal, key examples, and needed dependencies identified. | Optional practice; not mandated by Scrum. |
+| **Release criteria** | Conditions deciding whether to expose software to an audience at a given time. | Facility rollout plan, operational comms, and expanded monitoring ready. | Part of release governance; distinct from DoD. |
+| **User Acceptance Testing (UAT)** | Validation activity with users/business in an appropriate context. | Reception staff trial the booking confirmation flow. | May provide evidence for criteria/DoD depending on context; does not replace all quality controls. |
 
-### 4.1. DoD là mẫu số chung; acceptance criteria là điểm riêng của câu chuyện
+### 4.1. DoD Is the Common Denominator; Acceptance Criteria Are Specific to the Story
 
-Ví dụ story:
+Example story:
 
-> Với vai trò là người bệnh, tôi muốn xem các giờ khám còn trống để chọn lịch phù hợp mà không phải gọi tổng đài.
+> As a patient, I want to view available appointment hours so that I can pick a suitable time without calling the helpline.
 
-**Tiêu chí chấp nhận** có thể gồm:
+**Acceptance criteria** might include:
 
-1. Chỉ hiển thị khung giờ đặt được theo chuyên khoa và bác sĩ đã chọn.
-2. Khi không còn giờ, giao diện nêu rõ và không cho xác nhận một giờ không hợp lệ.
-3. Khi dữ liệu lịch không tải được, giao diện hiển thị lỗi phù hợp, không tạo trạng thái giả.
+1. Show only bookable slots matching the selected specialty and doctor.
+2. When no slots remain, the UI states this clearly and prevents confirming an invalid slot.
+3. When schedule data fails to load, the UI shows an appropriate error without fabricating availability.
 
-**DoD chung** còn có thể yêu cầu tích hợp với phiên bản sản phẩm hiện tại, kiểm thử hồi quy liên quan, kiểm soát quyền truy cập, rà soát an toàn dữ liệu, khả năng quan sát khi lỗi xảy ra và các quy trình phát hành thiết yếu. Dù ba tiêu chí chấp nhận trên đã qua, hạng mục vẫn chưa Done nếu còn thiếu yêu cầu DoD bắt buộc.
+The **shared DoD** might additionally require integration with the current product version, relevant regression tests, access-control checks, data-safety review, error observability, and essential release procedures. Even if all three acceptance criteria pass, the item is not Done if mandatory DoD requirements remain unmet.
 
-### 4.2. DoR không phải hàng rào bắt buộc của Scrum
+### 4.2. DoR Is Not a Mandatory Scrum Gate
 
-DoR có thể giúp nhóm giảm việc bắt đầu một hạng mục quá mơ hồ. Tuy nhiên, nếu DoR trở thành cổng phê duyệt quá cứng, mọi công việc khám phá đều bị chặn vì chưa thể biết toàn bộ câu trả lời.
+A DoR can help a team avoid starting overly vague items. However, if the DoR becomes a rigid approval gate, exploratory work gets blocked because full answers cannot yet be known.
 
-Một spike kỹ thuật có thể được thực hiện **để tìm câu trả lời chưa có**. Điều cần rõ trước khi bắt đầu loại việc này là câu hỏi cần học, phạm vi, giới hạn đầu tư và đầu ra mong đợi, không phải mọi chi tiết giải pháp.
+A technical spike may be carried out **to find answers that do not yet exist**. What needs clarity before starting such work is the question to learn, scope, investment limit, and expected output—not every solution detail.
 
-### 4.3. Release criteria không được dùng để “hạ” DoD
+### 4.3. Release Criteria Must Not Be Used to "Lower" the DoD
 
-DoD xác nhận phần sản phẩm đạt tiêu chuẩn chất lượng cần thiết; release criteria quyết định **có nên mở phần đó cho ai và khi nào**. Khi sản phẩm có nghĩa vụ pháp lý hoặc yêu cầu an toàn, những kiểm soát đó cần được xử lý phù hợp ngay trong tiêu chuẩn chất lượng, không được trì hoãn một lỗi nghiêm trọng rồi gọi là “bổ sung sau release”.
+The DoD confirms the product meets required quality standards; release criteria decide **who should receive it and when**. When a product carries legal obligations or safety requirements, those controls belong inside quality standards rather than deferring a critical bug to be "added after release."
 
-Ngược lại, một hoạt động truyền thông ra mắt toàn quốc có thể nằm trong kế hoạch release dù Increment đã đạt DoD và sẵn sàng thử trong phạm vi được phép.
+Conversely, a nationwide launch marketing campaign can sit in release planning even after the Increment already meets the DoD and is ready for permitted trial use.
 
-## 5. Những khía cạnh chất lượng nên cân nhắc khi xây DoD
+## 5. Quality Dimensions to Consider When Crafting a DoD
 
-DoD không có một checklist chung phù hợp với mọi sản phẩm. Nhóm cần xét rủi ro, kiến trúc, yêu cầu khách hàng, tiêu chuẩn tổ chức và năng lực vận hành để xác định tiêu chuẩn **có thể kiểm chứng**.
+There is no single DoD checklist suitable for every product. Teams must evaluate risks, architecture, customer needs, organizational standards, and operational capabilities to define **verifiable** standards.
 
-| Khía cạnh | Câu hỏi cần trả lời | Bằng chứng/tiêu chí minh họa |
+| Dimension | Question to Answer | Illustrative Evidence / Criteria |
 |---|---|---|
-| **Chức năng và nghiệp vụ** | Hành vi mong đợi có đúng với quy tắc đã thống nhất? | Ví dụ cốt lõi và trường hợp biên được xác minh; kết quả đáp ứng tiêu chí chấp nhận. |
-| **Tích hợp** | Phần mới có hoạt động cùng các Increment trước? | Kiểm thử tích hợp/hợp đồng ở phạm vi phù hợp, không phá luồng cũ. |
-| **Kiểm thử hồi quy** | Thay đổi có làm hỏng hành vi hiện có? | Bộ kiểm thử phù hợp đạt; lỗi chặn sử dụng được xử lý. |
-| **Bảo mật và quyền riêng tư** | Dữ liệu và thao tác có được bảo vệ đúng không? | Kiểm tra phân quyền, không lộ thông tin nhạy cảm, tuân tiêu chuẩn áp dụng. |
-| **Tính toàn vẹn dữ liệu** | Có thể xuất hiện trạng thái sai khi xử lý lặp hay đồng thời? | Đặt lịch trùng bị ngăn theo quy tắc; kết quả ghi nhận nhất quán. |
-| **Khả năng tiếp cận** | Người dùng có nhu cầu hỗ trợ có thực hiện được tác vụ? | Kiểm tra yêu cầu tiếp cận phù hợp với sản phẩm và đối tượng sử dụng. |
-| **Hiệu năng và độ tin cậy** | Phản hồi và khả năng hoạt động có phù hợp tải dự kiến? | Kiểm tra ngưỡng chất lượng được xác định có cơ sở trong môi trường đại diện. |
-| **Khả năng quan sát** | Có phát hiện và chẩn đoán lỗi quan trọng? | Log/metric phù hợp, cảnh báo hoặc dấu vết cần thiết đã được kiểm tra. |
-| **Khả năng vận hành** | Có thể triển khai, cấu hình, hỗ trợ hoặc khôi phục an toàn? | Quy trình triển khai/khôi phục phù hợp được chuẩn bị và kiểm tra. |
-| **Khả năng bảo trì** | Mã có thể được thay đổi an toàn ở các Sprint sau? | Tích hợp vào nhánh chung, rà soát mã và kiểm tra cần thiết theo chính sách. |
-| **Tài liệu thiết yếu** | Có thông tin cần thiết cho người dùng, hỗ trợ hoặc vận hành? | Hướng dẫn hoặc ghi chú thay đổi bắt buộc được cập nhật tại nơi sử dụng. |
+| **Functionality and business logic** | Does expected behavior match agreed rules? | Core examples and edge cases verified; results meet acceptance criteria. |
+| **Integration** | Does the new part work with prior Increments? | Integration/contract tests at appropriate scope pass without breaking old flows. |
+| **Regression testing** | Did changes break existing behavior? | Appropriate test suite passes; usage-blocking defects resolved. |
+| **Security and privacy** | Are data and actions properly protected? | Authorization checks pass, no sensitive data exposed, applicable standards met. |
+| **Data integrity** | Can invalid states arise under retries or concurrency? | Duplicate bookings prevented per rules; recorded outcomes consistent. |
+| **Accessibility** | Can users with assistive needs complete tasks? | Accessibility checks suited to the product and target audience pass. |
+| **Performance and reliability** | Do responsiveness and behavior fit expected load? | Quality thresholds established on sound grounds verified in representative environment. |
+| **Observability** | Can critical failures be detected and diagnosed? | Appropriate logs/metrics, alerts, or required traces verified. |
+| **Operability** | Can it be deployed, configured, supported, or recovered safely? | Suitable deployment/rollback procedures prepared and checked. |
+| **Maintainability** | Can code be changed safely in later Sprints? | Integrated to shared branch, code review and required policy checks completed. |
+| **Essential documentation** | Is required info ready for users, support, or operations? | Mandatory guides or release notes updated where consumed. |
 
-Không nên biến mọi dòng trong bảng thành yêu cầu cùng độ nặng cho mọi câu chuyện. Ví dụ, một thay đổi văn bản giao diện có thể không cần chạy lại một bài kiểm thử tải quy mô lớn nếu có cơ sở đánh giá rủi ro. Nhưng yêu cầu kiểm soát quyền truy cập áp dụng bắt buộc vẫn phải được đáp ứng, dù hạng mục trông nhỏ.
+Do not make every row in this table equally heavy for every story. For example, a UI text change might not require rerunning a large-scale load test if risk analysis justifies it. Yet mandatory access-control checks must still be satisfied, even when a change looks small.
 
-**DoD phải đủ rõ để kiểm tra và đủ phù hợp để sử dụng liên tục.** “Mã tốt”, “trải nghiệm đẹp” hoặc “chạy không lỗi” đều quá mơ hồ nếu không có bằng chứng hoặc giới hạn rõ ràng.
+**The DoD must be clear enough to verify and practical enough for continuous use.** "Good code," "nice UX," or "runs without errors" are all too vague without concrete evidence or clear bounds.
 
-### 5.1. Phân biệt tiêu chuẩn với công cụ
+### 5.1. Separating Standards from Tools
 
-“Chạy kiểm thử bằng công cụ X” là mô tả quy trình/công cụ; “các trường hợp hồi quy bắt buộc đạt” gần với tiêu chuẩn chất lượng hơn. Công cụ có thể thay đổi, trong khi yêu cầu về kết quả nên tiếp tục có hiệu lực.
+"Run tests with tool X" describes a process/tool; "mandatory regression cases pass" is closer to a quality standard. Tools can change, while outcome requirements should remain in force.
 
-Nhóm vẫn có thể đưa một công cụ, cấu hình hoặc bước kiểm tra bắt buộc vào cách thể hiện DoD khi tổ chức yêu cầu. Điều quan trọng là biết **bằng chứng nào xác nhận chất lượng**, không chỉ tích đủ ô trong một biểu mẫu.
+A team can still reference a mandatory tool, configuration, or step in its DoD if the organization requires it. What matters is knowing **what evidence confirms quality**, rather than just ticking boxes on a form.
 
-### 5.2. Ví dụ DoD có cấu trúc
+### 5.2. Structured DoD Example
 
-Ví dụ tham khảo cho một sản phẩm web có dữ liệu cá nhân:
+Reference example for a web product handling personal data:
 
 ~~~text
-DEFINITION OF DONE - ví dụ, cần điều chỉnh theo sản phẩm
+DEFINITION OF DONE - example, adapt to your product
 
-Khi tuyên bố một Product Backlog Item đã Done:
-  [ ] Hành vi cần thiết và tiêu chí chấp nhận liên quan đã được xác minh.
-  [ ] Mã, cấu hình và thay đổi dữ liệu đã tích hợp với sản phẩm hiện có.
-  [ ] Kiểm tra tự động và thủ công thiết yếu theo mức rủi ro đã đạt.
-  [ ] Không có lỗi chưa xử lý làm vi phạm tiêu chuẩn chất lượng bắt buộc.
-  [ ] Các kiểm soát phân quyền, dữ liệu cá nhân và bảo mật áp dụng đã đạt.
-  [ ] Thay đổi không phá vỡ những luồng sử dụng hiện có trong phạm vi kiểm tra.
-  [ ] Cách triển khai, khôi phục và quan sát cần thiết đã sẵn sàng.
-  [ ] Hướng dẫn người dùng/vận hành bắt buộc đã được cập nhật.
-  [ ] Increment tích hợp và có thể dùng được theo mục đích đã xác định.
+When declaring a Product Backlog Item Done:
+  [ ] Required behavior and relevant acceptance criteria have been verified.
+  [ ] Code, configuration, and data changes are integrated with the existing product.
+  [ ] Essential automated and manual checks proportional to risk have passed.
+  [ ] No unresolved defects violate mandatory quality standards.
+  [ ] Applicable authorization, personal data, and security controls passed.
+  [ ] Changes do not break existing user flows within test scope.
+  [ ] Required deployment, recovery, and observability mechanisms are ready.
+  [ ] Mandatory user/operational guidance has been updated.
+  [ ] Increment is integrated and usable for its defined purpose.
 
-Nếu thiếu một điều kiện áp dụng:
-  - Không đánh dấu PBI là Done.
-  - Minh bạch việc còn thiếu, tác động và phương án xử lý.
-  - Điều chỉnh công việc hoặc phạm vi theo đúng accountability.
+If an applicable condition is missing:
+  - Do not mark the PBI as Done.
+  - Make what is missing, its impact, and the handling plan transparent.
+  - Adjust work or scope according to proper accountability.
 ~~~
 
-Checklist trên là **định dạng thể hiện**, không phải phép thay thế cho việc kiểm tra thật. Các mục cần có cách hiểu chung, ví dụ cụ thể và bằng chứng phù hợp.
+This checklist is a **presentation format**, not a substitute for real verification. Items require shared understanding, concrete examples, and suitable evidence.
 
-## 6. Từ Product Backlog Item đến Increment: luồng kiểm chứng
+## 6. From Product Backlog Item to Increment: The Verification Flow
 
-Một hạng mục trong Product Backlog chưa tự trở thành Increment vì đã được đưa vào Sprint. Cả nhóm cần làm rõ nhu cầu, triển khai và xác minh để chuyển từ một **ý định** thành một **phần sản phẩm dùng được**.
+An item in the Product Backlog does not become an Increment merely by entering a Sprint. The team must clarify needs, implement, and verify to turn an **intent** into a **usable piece of product**.
 
 ~~~mermaid
 flowchart TD
-    A["Product Goal và Product Backlog"] --> B["Làm rõ PBI, ví dụ, tiêu chí chấp nhận"]
-    B --> C["Developers phối hợp thiết kế, xây dựng, kiểm thử"]
-    C --> D["Tích hợp với các Increment trước"]
-    D --> E{"Đáp ứng Definition of Done?"}
-    E -->|"Chưa"| F["Minh bạch phần còn thiếu, xử lý và kiểm tra lại"]
+    A["Product Goal and Product Backlog"] --> B["Clarify PBI, examples, acceptance criteria"]
+    B --> C["Developers collaborate to design, build, test"]
+    C --> D["Integrate with prior Increments"]
+    D --> E{"Meets Definition of Done?"}
+    E -->|"Not yet"| F["Make gaps transparent, resolve, and re-verify"]
     F --> C
-    E -->|"Đạt"| G["PBI Done; hình thành Increment dùng được"]
-    G --> H["Có thể bàn giao khi phù hợp"]
-    G --> I["Kiểm tra phản hồi và cập nhật Product Backlog"]
+    E -->|"Yes"| G["PBI Done; usable Increment formed"]
+    G --> H["May be delivered when appropriate"]
+    G --> I["Inspect feedback and update Product Backlog"]
     H --> I
 ~~~
 
-Sơ đồ là cách nhìn thực hành, không phải quy trình tuần tự cứng. Nghiệp vụ, phát triển và kiểm thử có thể trao đổi, tích hợp và kiểm tra nhiều lần trong lúc tạo ra phần việc. **Kiểm tra sớm làm giảm chi phí của việc phát hiện sai ở cuối Sprint**.
+This diagram is a practical lens, not a rigid sequential pipeline. Business, development, and testing can converse, integrate, and verify multiple times while building the work. **Early verification lowers the cost of discovering errors at the end of the Sprint.**
 
-### 6.1. Ai chịu trách nhiệm?
+### 6.1. Who Is Accountable?
 
-| Accountability | Vai trò trong việc tạo Increment và tuân thủ DoD |
+| Accountability | Role in Creating the Increment and Upholding DoD |
 |---|---|
-| **Developers** | Tạo các khía cạnh của Increment dùng được trong mỗi Sprint; tuân thủ DoD; phối hợp để tích hợp và kiểm tra; thích ứng kế hoạch hướng tới Sprint Goal. |
-| **Product Owner** | Tối đa hóa giá trị sản phẩm; quản lý hiệu quả Product Backlog và làm rõ giá trị, thứ tự ưu tiên, phạm vi; hợp tác khi xuất hiện rủi ro hoặc thông tin mới. |
-| **Scrum Master** | Chịu trách nhiệm về hiệu quả Scrum Team và thiết lập Scrum; giúp nhóm và tổ chức hiểu tầm quan trọng của DoD, minh bạch và kiểm tra–thích ứng. |
-| **Scrum Team nói chung** | Cùng chịu trách nhiệm tạo Increment có giá trị và hữu ích trong mỗi Sprint, không đẩy kết quả qua ranh giới phòng ban. |
+| **Developers** | Create any aspect of a usable Increment each Sprint; instill quality by adhering to the DoD; collaborate to integrate and verify; adapt the plan toward the Sprint Goal. |
+| **Product Owner** | Maximize product value; manage the Product Backlog effectively and clarify value, order, and scope; collaborate when risks or new information arise. |
+| **Scrum Master** | Accountable for Scrum Team effectiveness and establishing Scrum; help team and organization understand the importance of DoD, transparency, and inspect-and-adapt. |
+| **Scrum Team as a whole** | Jointly accountable for creating a valuable, useful Increment every Sprint without tossing results over departmental walls. |
 
-Scrum không chỉ định một “người kiểm thử” riêng là người duy nhất bảo đảm chất lượng, cũng không biến Product Owner thành người phải tự chạy mọi bài kiểm tra. Các năng lực QA, UX, bảo mật và vận hành có thể nằm trong Developers theo nghĩa rộng hoặc phối hợp với chuyên gia bên ngoài khi cần.
+Scrum does not designate a separate "tester" as the sole guardian of quality, nor does it force the Product Owner to run all tests personally. QA, UX, security, and operations skills can reside within Developers broadly or collaborate with external specialists when needed.
 
-### 6.2. Điều gì xảy ra khi PBI chưa đạt DoD?
+### 6.2. What Happens When a PBI Does Not Meet the DoD?
 
-Theo Scrum Guide, một Product Backlog Item **không đạt DoD** thì **không được phát hành hoặc trình bày như một phần hoàn thành tại Sprint Review**; thay vào đó nó **quay lại Product Backlog để xem xét trong tương lai**.
+According to the Scrum Guide, if a Product Backlog Item **does not meet the DoD**, it **cannot be released or even presented at the Sprint Review** as completed work; instead, it **returns to the Product Backlog for future consideration**.
 
-Điều này khác với việc cấm team thảo luận về trở ngại. Scrum Team vẫn có thể minh bạch lý do một hạng mục chưa Done, tác động tới mục tiêu và những lựa chọn tiếp theo. Nhưng không được dùng một bản demo đang lỗi để khẳng định đó là Increment hoàn thành.
+This is not a ban on discussing impediments. The Scrum Team can still transparently explain why an item is not Done, its impact on the goal, and next options. What is prohibited is using a buggy demo to claim a completed Increment.
 
-**Ví dụ:** luồng đặt lịch đã cho chọn giờ nhưng còn tạo lịch trùng trong trường hợp hai người đặt đồng thời. Nếu DoD yêu cầu ngăn lỗi này, PBI chưa Done. Team cần báo tình trạng thật, sửa và kiểm tra lại hoặc đưa việc chưa hoàn thành về Product Backlog; không nên gắn nhãn “Done, còn một bug nhỏ” khi lỗi làm sai nghiệp vụ.
+**Example:** the booking flow lets users pick slots yet still creates duplicate bookings when two people book simultaneously. If the DoD requires preventing that bug, the PBI is not Done. The team must report the true state, fix and retest, or return unfinished work to the Product Backlog—never label it "Done, one minor bug left" when the defect breaks core business behavior.
 
-### 6.3. Không tùy tiện hạ DoD vào cuối Sprint
+### 6.3. Do Not Arbitrarily Lower the DoD at Sprint End
 
-Khi phát hiện khó khăn, nhóm có thể thương lượng **phạm vi** công việc với Product Owner để bảo vệ Sprint Goal, nhưng **chất lượng theo DoD không được giảm**.
+When difficulties emerge, the team can negotiate **scope** with the Product Owner to protect the Sprint Goal, but **quality per the DoD must not decrease**.
 
-Ví dụ, nhóm có thể quyết định trước mắt chỉ hỗ trợ đặt lịch tại một cơ sở thay vì năm cơ sở, miễn phần đặt lịch cho cơ sở đó hoàn chỉnh và đạt tiêu chuẩn chất lượng. Không nên bỏ kiểm tra phân quyền hoặc xử lý cạnh tranh vì “chỉ mở một cơ sở”.
+For instance, the team may decide for now to support booking at one clinic rather than five clinics, provided booking for that clinic is complete and meets quality standards. They must not skip authorization or concurrency checks "because we only opened one clinic."
 
-## 7. Có thể tạo nhiều Increment trong một Sprint
+## 7. Multiple Increments Can Be Created in One Sprint
 
-Một ngộ nhận phổ biến là Sprint kéo dài hai tuần thì chỉ đến ngày cuối mới có Increment. Thực tế, Scrum cho phép **nhiều Increment trong một Sprint**, và phần giá trị có thể được bàn giao trước Sprint Review.
+A common misconception is that a two-week Sprint only produces an Increment on the final day. In reality, Scrum allows **multiple Increments within a Sprint**, and valuable parts can be delivered before Sprint Review.
 
-Giả sử Sprint có mục tiêu cải thiện khả năng xem và đặt lịch:
+Suppose a Sprint aims to improve viewing and booking appointments:
 
-| Thời điểm minh họa | Kết quả tích hợp | Tình trạng |
+| Illustrative Timing | Integrated Result | Status |
 |---|---|---|
-| Đầu Sprint | Luồng xem giờ trống đáp ứng DoD. | Increment A có thể dùng, có thể lấy phản hồi sớm. |
-| Giữa Sprint | Luồng chọn giờ và xác nhận đặt lịch đã tích hợp, đạt DoD. | Increment B bổ sung A, có thể bàn giao khi phù hợp. |
-| Cuối Sprint | Tính năng đổi lịch chưa vượt qua kiểm tra trạng thái đồng thời. | Chưa Done, không được xem là Increment C hoàn thành. |
+| Early Sprint | Viewing available slots meets the DoD. | Increment A is usable and can gather early feedback. |
+| Mid-Sprint | Selecting a slot and confirming booking is integrated and meets the DoD. | Increment B adds to A and can be delivered when appropriate. |
+| End of Sprint | Rescheduling feature has not passed concurrency checks. | Not Done; cannot be counted as completed Increment C. |
 
-Ví dụ chỉ minh họa logic; ngày đạt Done phụ thuộc năng lực, tích hợp và rủi ro thực tế. **Các Increment cần vận hành cùng nhau**, không phải mỗi Increment có một nhánh riêng chưa hợp nhất.
+The timing only illustrates logic; real Done dates depend on capacity, integration, and actual risks. **Increments must work together**, rather than sitting as separate unmerged branches.
 
-### 7.1. Sprint Review không phải cổng phát hành
+### 7.1. Sprint Review Is Not a Release Gate
 
-Sprint Review giúp Scrum Team và các bên liên quan **kiểm tra kết quả Sprint và thích ứng Product Backlog**. Nó không phải nghi thức phê duyệt bắt buộc trước mỗi lần release.
+The Sprint Review helps the Scrum Team and stakeholders **inspect Sprint outcomes and adapt the Product Backlog**. It is not a mandatory sign-off ceremony before every release.
 
-Nếu Increment A đạt DoD và việc phát hành phù hợp với chiến lược, nhóm có thể phát hành A trước khi Sprint kết thúc. Tại Sprint Review, nhóm có thể đưa dữ liệu sử dụng và phản hồi thực vào thảo luận về hướng tiếp theo.
+If Increment A meets the DoD and releasing aligns with strategy, the team can release A before the Sprint ends. At the Sprint Review, the team can bring real usage data and feedback into discussions about next steps.
 
-### 7.2. Phát hành liên tục đòi hỏi chất lượng liên tục
+### 7.2. Continuous Delivery Requires Continuous Quality
 
-Khi hệ thống thường xuyên tích hợp và triển khai, DoD càng cần được **kiểm chứng trong luồng làm việc**, không chờ một tuần “harden” ở cuối. Kiểm thử tự động, quan sát hệ thống và quy trình triển khai an toàn có thể giúp giảm thời gian từ mã đã viết đến Increment usable.
+When a system integrates and deploys frequently, the DoD must be **verified inside the workflow**, rather than waiting for a "hardening" week at the end. Automated testing, system observability, and safe deployment pipelines can shorten the time from written code to a usable Increment.
 
-Scrum không bắt buộc một công cụ CI/CD hoặc phương pháp kiểm thử duy nhất; team lựa chọn kỹ thuật phù hợp. Kỹ thuật làm việc từ **XP** như tích hợp liên tục, kiểm thử tự động, refactoring, lập trình cặp có thể hỗ trợ rõ rệt.
+Scrum does not mandate a single CI/CD tool or testing methodology; the team selects appropriate techniques. **XP** practices such as continuous integration, automated testing, refactoring, and pair programming can significantly support this.
 
-## 8. Phân biệt “tích hợp”, “kiểm tra” và “được người dùng chấp nhận”
+## 8. Distinguishing "Integrated," "Tested," and "Accepted by Users"
 
-Một số nhóm dùng nhãn “đã QA pass” như thể đó là điều kiện duy nhất. Chất lượng thực tế cần có nhiều dạng bằng chứng:
+Some teams treat a "QA passed" label as if it were the only condition. Real quality requires multiple forms of evidence:
 
-- **Kiểm tra hành vi:** đáp ứng quy tắc và trường hợp biên đã thống nhất?
-- **Kiểm tra tích hợp:** phần mới có hoạt động cùng phần cũ, với dịch vụ liên quan?
-- **Kiểm tra chất lượng:** dữ liệu, bảo mật, khả năng truy cập, lỗi, hiệu năng trong phạm vi áp dụng?
-- **Khả năng triển khai/vận hành:** có thể bật và hỗ trợ tính năng phù hợp không?
-- **Phản hồi của người dùng:** họ có hiểu và đạt mục tiêu thực tế không?
+- **Behavioral checks:** does it satisfy agreed rules and edge cases?
+- **Integration checks:** does the new part work with existing parts and related services?
+- **Quality checks:** data, security, accessibility, defects, and performance within applicable scope?
+- **Deployability/operability:** can the feature be enabled and supported appropriately?
+- **User feedback:** do users understand and achieve their actual goal?
 
-DoD tập trung vào **trạng thái chất lượng của Increment**. Phản hồi người dùng giúp nhóm biết liệu **giá trị kỳ vọng** đã được tạo ra hay cần điều chỉnh. Một Increment đạt DoD vẫn có thể không đem lại outcome mong muốn; khi đó Product Backlog cần được thích ứng, không phải sửa ngược định nghĩa “Done” chỉ để khớp kết quả kinh doanh.
+The DoD focuses on the **quality state of the Increment**. User feedback tells the team whether **expected value** was created or needs adjustment. An Increment meeting the DoD can still fail to deliver the desired outcome; in that case the Product Backlog must adapt, rather than retroactively rewriting "Done" to match business metrics.
 
-### 8.1. Bằng chứng thực và bằng chứng mô phỏng
+### 8.1. Real Evidence vs. Simulated Evidence
 
-Một API mock giúp nhóm phát triển và kiểm tra luồng giao diện trước khi bên ngoài cung cấp dịch vụ thật. Nhưng **mock trả về đúng theo kịch bản của chính nhóm không chứng minh tích hợp với dịch vụ thật đã đạt chất lượng**.
+A mock API lets the team build and test UI flows before an external party supplies the real service. Yet **a mock returning the team's own scripted responses does not prove real service integration meets quality standards**.
 
-Nếu DoD yêu cầu kiểm tra hợp đồng và tích hợp với hệ thống thực hoặc một môi trường được chấp nhận, nhóm cần hoàn thành đúng yêu cầu đó. Có thể chia lại hạng mục để giao một khả năng hữu ích độc lập, nhưng không thể tự ý tuyên bố phụ thuộc đã biến mất.
+If the DoD requires contract and integration verification against the real system or an approved environment, the team must fulfill that requirement. They can re-slice items to deliver an independent useful capability, but cannot pretend the dependency disappeared.
 
-### 8.2. Lựa chọn kiểm thử theo rủi ro
+### 8.2. Risk-Based Test Selection
 
-Không phải mọi hạng mục cần chạy bộ kiểm thử tải quy mô lớn hoặc toàn bộ kịch bản thủ công của sản phẩm. Nhóm nên xác định các **kiểm soát bắt buộc** và chọn kiểm tra tương xứng với tác động thay đổi, đồng thời duy trì mức chất lượng chung.
+Not every item needs a full-scale load test or the product's entire manual test suite. The team should define **mandatory controls** and choose checks proportional to change impact while maintaining overall quality.
 
-Đặc biệt, những luồng liên quan tiền, hồ sơ sức khỏe, quyền truy cập, dữ liệu cá nhân hoặc trạng thái không thể đảo ngược cần sự cẩn trọng cao hơn. **“Nhỏ” về số dòng mã không đồng nghĩa “nhỏ” về rủi ro**.
+In particular, flows involving money, health records, access control, personal data, or irreversible state changes require higher rigor. **"Small" in lines of code does not mean "small" in risk.**
 
-## 9. Case study: từ màn hình đặt lịch đến Increment dùng được
+## 9. Case Study: From Booking Screen to Usable Increment
 
-**Tình huống sau hoàn toàn giả định**, nhằm minh họa cách áp dụng Increment và DoD; không phải đặc tả nghiệp vụ thực tế cho một cơ sở y tế.
+**The following scenario is purely hypothetical**, illustrating how Increment and DoD apply; it is not an actual healthcare specification.
 
-### 9.1. Product Goal và Sprint Goal
+### 9.1. Product Goal and Sprint Goal
 
 Product Goal:
 
-> Giúp người bệnh tìm và đặt được lịch khám phù hợp mà không phải liên hệ tổng đài cho các thao tác thông thường.
+> Enable patients to find and book suitable appointments without contacting the call center for routine actions.
 
 Sprint Goal:
 
-> Người bệnh có thể xem khung giờ còn trống và xác nhận một lịch hẹn hợp lệ cho một nhóm dịch vụ được hỗ trợ.
+> Patients can view available time slots and confirm a valid appointment for a supported group of services.
 
-Team lựa chọn hai PBI chính:
+The team selects two main PBIs:
 
-**PBI A — Xem giờ trống**
+**PBI A — View available slots**
 
-> Là người bệnh đang chọn lịch khám, tôi muốn xem các khung giờ còn đặt được để chọn buổi khám phù hợp.
+> As a patient choosing an appointment, I want to view bookable time slots so that I can select a suitable session.
 
-**PBI B — Xác nhận lịch**
+**PBI B — Confirm appointment**
 
-> Là người bệnh đã chọn một khung giờ, tôi muốn xác nhận lịch hẹn để biết buổi khám đã được đặt thành công.
+> As a patient who selected a time slot, I want to confirm the booking so that I know my session is scheduled.
 
-Nếu PBI A thực sự hữu ích và đáp ứng DoD, nó có thể tạo một Increment riêng để người dùng tra cứu. PBI B cần bổ sung khả năng đặt lịch và xử lý tính nhất quán để tạo Increment tiếp theo.
+If PBI A is genuinely useful and meets the DoD, it can form an Increment on its own for users to browse. PBI B must add booking capability and consistency handling to form the next Increment.
 
-### 9.2. Acceptance criteria cho PBI B
+### 9.2. Acceptance Criteria for PBI B
 
-Ví dụ các tiêu chí chấp nhận:
+Example acceptance criteria:
 
-1. Người bệnh chỉ có thể đặt những giờ còn hợp lệ tại thời điểm hệ thống xử lý yêu cầu.
-2. Nếu hai yêu cầu cạnh tranh cùng giờ, hệ thống không xác nhận hai lịch trùng trái quy tắc.
-3. Sau khi đặt thành công, người bệnh nhận đúng ngày, giờ, địa điểm và mã lịch.
-4. Khi hệ thống không thể ghi nhận lịch, không phát thông báo thành công sai.
-5. Người không có quyền không thể xem hoặc sửa lịch của tài khoản khác.
+1. Patients can only book slots still valid at the moment the system processes the request.
+2. If two requests compete for the same slot, the system does not confirm two invalid duplicate bookings.
+3. After successful booking, the patient receives accurate date, time, location, and booking code.
+4. When the system fails to record the booking, no false success message is shown.
+5. Unauthorized users cannot view or modify another account's bookings.
 
-Các tiêu chí này mô tả hành vi của một story, còn DoD có phạm vi **chất lượng của Increment**.
+These criteria describe a story's behavior, whereas the DoD governs **Increment quality**.
 
-### 9.3. Minh họa bằng Given–When–Then
+### 9.3. Illustrating with Given–When–Then
 
 ~~~gherkin
-Feature: Xác nhận lịch khám
+Feature: Confirm medical appointment
 
-  Scenario: Đặt thành công một khung giờ còn trống
-    Given người bệnh có quyền sử dụng dịch vụ đặt lịch
-    And khung giờ 09:00 của bác sĩ A đang còn nhận đặt
-    When người bệnh xác nhận chọn khung giờ đó
-    Then hệ thống ghi nhận đúng một lịch hẹn hợp lệ
-    And người bệnh nhận được mã lịch, ngày, giờ và địa điểm chính xác
+  Scenario: Successfully book an available slot
+    Given the patient has permission to use the booking service
+    And Dr. A's 09:00 slot is still open for booking
+    When the patient confirms selecting that slot
+    Then the system records exactly one valid appointment
+    And the patient receives the accurate booking code, date, time, and location
 
-  Scenario: Hai yêu cầu cạnh tranh cùng một khung giờ
-    Given một khung giờ chỉ còn một chỗ đặt hợp lệ
-    When hai yêu cầu đặt lịch được gửi gần đồng thời
-    Then hệ thống chỉ xác nhận số lịch không vượt quá chỗ còn lại
-    And yêu cầu không thành công nhận thông báo và lựa chọn khác phù hợp
+  Scenario: Two requests compete for the same slot
+    Given a slot has only one valid booking capacity left
+    When two booking requests are submitted nearly simultaneously
+    Then the system confirms no more bookings than remaining capacity
+    And the unsuccessful request receives an appropriate message and alternatives
 
-  Scenario: Lưu lịch thất bại
-    Given hệ thống chưa ghi nhận được lịch một cách đáng tin cậy
-    When người bệnh thực hiện yêu cầu xác nhận
-    Then giao diện không thông báo rằng lịch đã được đặt thành công
-    And người bệnh nhận hướng dẫn tiếp tục phù hợp
+  Scenario: Saving booking fails
+    Given the system has not reliably recorded the booking
+    When the patient submits confirmation
+    Then the UI does not state that the booking succeeded
+    And the patient receives appropriate guidance on how to proceed
 ~~~
 
-Given–When–Then giúp ba góc nhìn nghiệp vụ, phát triển và kiểm thử trao đổi ví dụ cụ thể; không bắt buộc dùng một framework tự động hóa duy nhất.
+Given–When–Then helps business, development, and testing perspectives discuss concrete examples; it does not require a single automation framework.
 
-### 9.4. Kiểm tra theo DoD
+### 9.4. Checking Against the DoD
 
-| Hoạt động/điều kiện | Bằng chứng giả định | Đánh giá theo DoD |
+| Activity / Condition | Hypothetical Evidence | DoD Assessment |
 |---|---|---|
-| Luồng hiển thị và lưu lịch | Đã tích hợp với trạng thái thực và qua ví dụ thông thường. | Đạt phần yêu cầu chức năng. |
-| Kiểm tra đồng thời | Hai yêu cầu có thể tạo hai lịch trùng. | **Chưa đạt** nếu DoD/ràng buộc nghiệp vụ yêu cầu bảo toàn số chỗ. |
-| Kiểm tra phân quyền | Đã thử truy cập lịch không thuộc tài khoản và bị từ chối. | Đạt phần kiểm soát đã xác định. |
-| Kiểm thử hồi quy liên quan | Bộ kiểm thử cốt lõi đạt, không phá việc tra cứu trước đó. | Đạt phần kiểm tra hồi quy. |
-| Xử lý lỗi và ghi nhận sự kiện | Chưa xác định có thông báo sai khi lưu thất bại không. | **Chưa có bằng chứng đạt**. |
-| Hướng dẫn vận hành cần thiết | Đã cập nhật cơ chế kiểm tra lịch và phát hiện lỗi. | Đạt nếu đáp ứng tiêu chuẩn tổ chức và team. |
+| Display and save booking flow | Integrated with real state and passes normal examples. | Satisfies functional requirements. |
+| Concurrency check | Two requests can create two duplicate bookings. | **Not met** if DoD/business constraint requires preserving slot capacity. |
+| Authorization check | Tested accessing another account's booking and was rejected. | Satisfies defined control. |
+| Relevant regression tests | Core test suite passes, does not break prior lookup. | Satisfies regression check. |
+| Error handling and event logging | Unclear whether false success appears on save failure. | **Lacks passing evidence.** |
+| Required operational guidance | Updated booking verification and error detection procedures. | Met if aligned with organizational and team standards. |
 
-Kết luận: PBI B **chưa Done**. Việc có một số ô đã đạt không bù trừ cho điều kiện bắt buộc còn thiếu. Team cần sửa lỗi cạnh tranh, xác minh hành vi khi lưu thất bại, rồi kiểm tra lại.
+Conclusion: PBI B is **not Done**. Having several passing boxes does not offset missing mandatory conditions. The team must fix the concurrency bug, verify save-failure behavior, and retest.
 
-### 9.5. Điều chỉnh phạm vi mà không hạ tiêu chuẩn
+### 9.5. Adjusting Scope Without Lowering Standards
 
-Giả sử thời gian Sprint còn ít, nhóm có các lựa chọn:
+Suppose little time remains in the Sprint; the team has options:
 
-- Tập trung hoàn thiện cơ chế tránh đặt trùng và đường đi thất bại để PBI B có cơ hội đạt DoD.
-- Thương lượng với Product Owner giảm phạm vi nhóm dịch vụ hoặc phương thức đặt lịch, miễn phần còn lại tạo giá trị thực và đáp ứng chất lượng.
-- Nếu không thể hoàn tất, phản ánh đúng PBI B chưa Done, đưa về Product Backlog để cân nhắc tiếp.
+- Focus on completing duplicate prevention and failure paths so PBI B has a chance to meet the DoD.
+- Negotiate with the Product Owner to narrow the service group or booking method, provided the remaining part delivers real value and meets quality.
+- If unable to finish, accurately report PBI B as not Done and return it to the Product Backlog for reconsideration.
 
-**Lựa chọn không phù hợp** là đánh dấu PBI B Done vì đã có màn hình demo và hứa “sửa lỗi đặt trùng sau khi release”. Đó là hạ chất lượng, làm sai bản chất Increment.
+An **unacceptable option** is marking PBI B Done because a demo screen exists while promising to "fix duplicate bookings after release." That lowers quality and distorts what an Increment means.
 
-### 9.6. Kết quả sau khi đạt DoD
+### 9.6. Results After Meeting the DoD
 
-Khi luồng đặt lịch đã được xác minh và tích hợp đúng, Team có thể cung cấp Increment cho phạm vi thí điểm được phép. Sau đó có thể theo dõi:
+Once the booking flow is verified and properly integrated, the team can supply the Increment to an authorized pilot scope. Afterward they can observe:
 
-- Tỷ lệ người bệnh hoàn tất đặt lịch hợp lệ.
-- Thời gian đặt lịch và số lần phải thử lại.
-- Số cuộc gọi hỏi giờ trống hoặc yêu cầu trợ giúp.
-- Tỷ lệ lỗi đặt trùng, đặt sai giờ, lỗi quyền truy cập và sự cố vận hành.
+- Rate of patients completing valid bookings.
+- Booking duration and retry counts.
+- Call-center volume asking about open slots or assistance.
+- Rates of duplicate bookings, wrong slots, access-control errors, and operational incidents.
 
-Các chỉ số outcome **không tự động quyết định DoD**, nhưng giúp Product Owner và Scrum Team đánh giá việc đã chọn đúng vấn đề/giải pháp chưa. Một Increment kỹ thuật đạt chất lượng vẫn có thể cần thay đổi để tạo thêm giá trị cho người dùng.
+Outcome metrics **do not automatically determine the DoD**, yet they help the Product Owner and Scrum Team evaluate whether they solved the right problem with the right solution. A technically quality Increment may still require changes to create greater user value.
 
-## 10. Thiết lập DoD theo từng bước
+## 10. Establishing a DoD Step by Step
 
-Nhóm có thể dùng phương pháp sau để xây DoD có thể áp dụng, thay vì chép nguyên một checklist chung từ dự án khác.
+Teams can use the following method to build an actionable DoD rather than copying a generic checklist from another project.
 
-### Bước 1 — Xác định tiêu chuẩn tổ chức phải tuân thủ
+### Step 1 — Identify Mandatory Organizational Standards
 
-Tập hợp các tiêu chuẩn bắt buộc về bảo mật, dữ liệu, kiểm thử, thay đổi hệ thống, tuân thủ và vận hành. Nếu tổ chức đã có DoD tối thiểu, team không được xây một DoD lỏng hơn để né tiêu chuẩn đó.
+Gather required standards for security, data, testing, system changes, compliance, and operations. If the organization already has a minimum DoD, the team cannot craft a looser DoD to bypass it.
 
-### Bước 2 — Xác định sản phẩm và rủi ro đặc thù
+### Step 2 — Identify Product Traits and Specific Risks
 
-Hỏi sản phẩm lưu những dữ liệu gì, ai sử dụng, thao tác nào không thể đảo ngược, hệ thống tích hợp nào quan trọng và lỗi có thể gây hậu quả gì. Với đặt lịch khám, tính toàn vẹn trạng thái lịch, quyền riêng tư và khả năng phát hiện lỗi có thể là mối quan tâm cốt lõi.
+Ask what data the product stores, who uses it, which operations are irreversible, which integrated systems are critical, and what damage failures could cause. For medical booking, schedule state integrity, privacy, and error detectability are likely core concerns.
 
-### Bước 3 — Diễn đạt tiêu chuẩn bằng điều kiện kiểm chứng
+### Step 3 — Express Standards as Verifiable Conditions
 
-Tránh câu mơ hồ như “mọi kiểm thử đã tốt” nếu không biết thử cái gì và mức nào. Có thể làm rõ bộ kiểm thử bắt buộc, mức rủi ro, yêu cầu xác minh lỗi, tích hợp và bằng chứng chấp nhận được.
+Avoid vague lines like "all tests are good" if no one knows what to test or how deeply. Clarify mandatory test suites, risk levels, defect verification requirements, integration, and acceptable evidence.
 
-### Bước 4 — Thống nhất cách bảo đảm chất lượng trong luồng làm việc
+### Step 4 — Agree on How Quality Fits Into the Workflow
 
-Developers xác định cách đáp ứng DoD từ đầu, như kiểm thử tự động, tích hợp thường xuyên, rà soát thay đổi, kiểm tra quyền và chuẩn bị môi trường. Không chờ đến cuối Sprint mới phát hiện DoD yêu cầu một bước kiểm tra mất nhiều ngày.
+Developers decide how to meet the DoD from the start, such as automated tests, frequent integration, change reviews, permission checks, and environment readiness. Do not wait until Sprint end to discover the DoD requires a check taking several days.
 
-### Bước 5 — Minh bạch tình trạng và bằng chứng
+### Step 5 — Make Status and Evidence Transparent
 
-Mọi người cần phân biệt **đã làm**, **đang kiểm chứng**, **đã đạt DoD** và **chưa đạt DoD**. Công cụ bảng việc, pipeline và báo cáo kết quả hỗ trợ minh bạch nhưng không thay cho việc đánh giá.
+Everyone needs to distinguish **worked on**, **verifying**, **meets DoD**, and **does not meet DoD**. Work boards, pipelines, and test reports aid transparency but do not replace judgment.
 
-### Bước 6 — Xem lại DoD khi học được điều mới
+### Step 6 — Revisit the DoD When Learning New Things
 
-Qua Sprint Retrospective hoặc khi xuất hiện rủi ro mới, team có thể cải thiện DoD để tăng chất lượng phù hợp. Việc thay đổi tiêu chuẩn phải được trao đổi rõ và tuân thủ tiêu chuẩn tối thiểu của tổ chức, không sửa âm thầm để biến công việc đang lỗi thành Done.
+Through Sprint Retrospectives or when new risks appear, the team can improve the DoD to raise appropriate quality. Changing standards must be discussed clearly and respect organizational minimums, never silently tweaked to turn broken work into Done.
 
-### 10.1. Một DoD ngắn nhưng dùng được tốt hơn một bảng dài hình thức
+### 10.1. A Short, Usable DoD Beats a Long Ceremonial Checklist
 
-Một checklist có 70 mục mà không ai hiểu hoặc có thể kiểm chứng có thể làm giảm minh bạch. Ngược lại, một DoD quá ngắn như “code merged và QA ok” có thể bỏ qua các điều kiện quan trọng.
+A 70-item checklist that nobody understands or can verify reduces transparency. Conversely, a DoD as brief as "code merged and QA ok" can omit critical conditions.
 
-Cần cân bằng độ rõ, rủi ro và khả năng áp dụng. **Mục tiêu là bảo đảm trạng thái thật của Increment**, không đạt một số lượng checkbox nào đó.
+Balance clarity, risk, and practicality. **The goal is ensuring the true state of the Increment**, not hitting a certain number of checkboxes.
 
-## 11. Một sản phẩm có nhiều Scrum Team: cần DoD chung
+## 11. Multiple Scrum Teams on One Product: Need a Shared DoD
 
-Khi nhiều Scrum Team cùng làm **một sản phẩm**, họ phải cùng xác định và tuân thủ **một DoD chung**. Nếu mỗi đội dùng một tiêu chuẩn “Done” không tương thích, tích hợp toàn sản phẩm sẽ trở thành giai đoạn chờ đợi và làm lại ở cuối.
+When multiple Scrum Teams work on **one product**, they must mutually define and comply with **one shared DoD**. If each team uses incompatible definitions of "Done," whole-product integration turns into a waiting and rework phase at the end.
 
-Ví dụ ba đội cùng phát triển ứng dụng đặt lịch:
+Example of three teams building the booking app:
 
-| Đội | Phạm vi công việc | Rủi ro nếu “Done” khác nhau |
+| Team | Work Scope | Risk If "Done" Differs |
 |---|---|---|
-| Đội giao diện | Luồng chọn dịch vụ, bác sĩ và giờ khám. | Giao diện báo thành công khi backend chưa ghi nhận. |
-| Đội lịch hẹn | Quản lý trạng thái lịch và đồng bộ. | Không kiểm tra hai yêu cầu cạnh tranh hoặc tích hợp API cũ. |
-| Đội thông báo | Email/SMS xác nhận và nhắc lịch. | Gửi thông báo trước khi giao dịch đã xác nhận đáng tin cậy. |
+| UI Team | Flow for choosing service, doctor, and hours. | UI reports success before backend persists. |
+| Scheduling Team | Manages schedule state and synchronization. | Fails to test concurrent requests or legacy API integration. |
+| Notifications Team | Confirmation and reminder emails/SMS. | Sends notifications before transaction is reliably confirmed. |
 
-Nếu một đội chỉ cần code review để Done, đội khác đòi kiểm thử tích hợp còn đội thứ ba không có kiểm tra trạng thái, sản phẩm có thể trông “xanh” ở ba bảng khác nhau nhưng **không có một Increment dùng được chung**.
+If one team only requires code review for Done, another requires integration tests, and the third lacks state checks, the product can look "green" across three separate boards yet **lack a single usable Increment**.
 
-### 11.1. Các bước phối hợp
+### 11.1. Coordination Steps
 
-1. **Thống nhất DoD chung** có yêu cầu về tích hợp, chất lượng và trách nhiệm phát hiện lỗi xuyên đội.
-2. **Làm rõ hợp đồng API và quy tắc trạng thái** cùng các nhóm tiêu thụ/cung cấp.
-3. **Tích hợp thường xuyên** để các thay đổi không tạo ra một lô xung đột lớn.
-4. **Kiểm tra luồng người dùng từ đầu đến cuối** ở những điểm có rủi ro đáng kể.
-5. **Minh bạch PBI chưa đáp ứng DoD**, không chuyển lỗi tích hợp sang một đội “kiểm tra cuối” để giữ số liệu Done.
-6. **Dùng phản hồi về Increment chung** để điều chỉnh backlog và phương thức phối hợp.
+1. **Agree on a shared DoD** covering integration, quality, and cross-team defect-detection responsibilities.
+2. **Clarify API contracts and state rules** with consumer/provider teams.
+3. **Integrate frequently** so changes do not pile up into a giant batch of conflicts.
+4. **Verify end-to-end user flows** at points carrying significant risk.
+5. **Keep PBIs failing the DoD transparent**, without pushing integration bugs to a late "final QA team" to preserve Done metrics.
+6. **Use feedback on the shared Increment** to adapt the backlog and coordination practices.
 
-Nhiều đội có thể có kỹ thuật, công cụ hoặc checklist riêng bổ sung cho công việc chuyên môn, nhưng không được làm suy yếu **một chuẩn Done chung cho sản phẩm**.
+Multiple teams can keep specialized techniques, tools, or extra checklists for their domain, as long as they do not weaken **one shared Done standard for the product**.
 
-### 11.2. Tích hợp muộn không phải “Increment ở Sprint cuối”
+### 11.2. Late Integration Is Not a "Final-Sprint Increment"
 
-Nếu mỗi Sprint chỉ tạo một số component chưa hoạt động cùng nhau, rồi dành một Sprint cuối cho tích hợp toàn hệ thống, nhóm đang làm yếu đi nhịp nhận phản hồi sớm. Cần ưu tiên những lát giá trị xuyên qua các thành phần để tạo **Increment tích hợp và kiểm chứng được** mỗi Sprint.
+If every Sprint only builds components that do not yet work together, followed by a final Sprint for whole-system integration, the team weakens early feedback loops. Prioritize vertical value slices across components to build an **integrated, verifiable Increment** every Sprint.
 
-Không phải mọi phụ thuộc đều dễ xóa; khi cần, nhóm có thể chuẩn bị contract tests, môi trường tích hợp và làm rõ dữ liệu sớm. Nhưng **bằng chứng từ mock hoặc kiểm thử từng thành phần không thay thế kiểm chứng của Increment tổng thể** khi tính năng cần tích hợp thật.
+Not every dependency is easy to erase; when needed, teams can prepare contract tests, integration environments, and clarify data early. Still, **evidence from mocks or isolated component tests does not replace verification of the overall Increment** when real integration is required.
 
-## 12. DoD và phát hành có kiểm soát: feature flag, CI/CD và thử nghiệm
+## 12. DoD and Controlled Release: Feature Flags, CI/CD, and Experimentation
 
-Thực tế phát triển phần mềm thường dùng các kỹ thuật giúp tích hợp và phát hành an toàn:
+Software practice commonly uses techniques enabling safe integration and release:
 
-- **Continuous Integration (CI):** hợp nhất thay đổi thường xuyên, chạy kiểm tra phù hợp và phát hiện sai lệch sớm.
-- **Continuous Delivery/Deployment:** chuẩn bị hoặc tự động hóa quá trình đưa phần mềm tới môi trường sử dụng, theo khả năng và rủi ro.
-- **Feature flag:** bật/tắt một khả năng cho đối tượng phù hợp mà không cần phụ thuộc tuyệt đối vào thời điểm hợp nhất mã.
-- **Contract testing:** kiểm tra kỳ vọng giao tiếp giữa các hệ thống.
-- **Automated regression testing:** phát hiện sớm hành vi cũ bị phá.
-- **Monitoring/observability:** quan sát lỗi và hành vi quan trọng sau khi sử dụng.
+- **Continuous Integration (CI):** merge changes frequently, run suitable checks, and catch deviations early.
+- **Continuous Delivery/Deployment:** prepare or automate moving software to target environments according to capability and risk.
+- **Feature flags:** toggle a capability on or off for target audiences without coupling strictly to code merge timing.
+- **Contract testing:** verify communication expectations between systems.
+- **Automated regression testing:** catch broken legacy behavior early.
+- **Monitoring/observability:** observe critical errors and behavior after rollout.
 
-Đây là **các thực hành hỗ trợ** chứ không phải yêu cầu bắt buộc có tên trong Scrum Guide. Một nhóm có thể sử dụng kỹ thuật XP, công cụ DevOps hoặc quản lý luồng kiểu Kanban để giúp mỗi Increment đạt DoD thường xuyên hơn.
+These are **supporting practices**, not mandatory names in the Scrum Guide. A team may use XP techniques, DevOps tooling, or Kanban flow management to help Increments meet the DoD more consistently.
 
-### 12.1. Feature flag không biến mã chưa dùng được thành Increment
+### 12.1. Feature Flags Do Not Turn Unusable Code Into an Increment
 
-Nếu mã nằm sau một flag luôn tắt, chưa được tích hợp/kiểm chứng như một khả năng có thể dùng, nhóm không nên tự động gọi đó là Increment hoàn thành chỉ vì pipeline xanh.
+If code sits behind an always-off flag and is not integrated or verified as a usable capability, the team must not automatically call it a completed Increment merely because the pipeline is green.
 
-Nếu khả năng đó đã hoàn chỉnh, tích hợp, đáp ứng DoD, có thể bật an toàn trong phạm vi đã xác định và thực sự dùng được khi cần, flag có thể hỗ trợ **tách thời điểm triển khai khỏi thời điểm mở rộng phát hành**. Điều quan trọng là đánh giá **trạng thái thực** chứ không chỉ trạng thái của công tắc.
+If the capability is complete, integrated, meets the DoD, can be safely turned on within defined scope, and is genuinely usable when needed, a flag can help **decouple deployment timing from wider release timing**. What matters is assessing the **real state**, not just the toggle state.
 
-Feature flag cũng tạo thêm trường hợp kiểm thử và công việc dọn dẹp khi hết cần thiết. Không nên kéo dài vô hạn những flag cũ làm hệ thống khó hiểu và khó bảo trì.
+Feature flags also introduce extra test combinations and cleanup work once obsolete. Do not leave old flags indefinitely, making the system hard to understand and maintain.
 
-### 12.2. Tự động hóa không phải bằng chứng duy nhất
+### 12.2. Automation Is Not the Only Evidence
 
-Pipeline xanh là tín hiệu hữu ích, nhưng nếu nó thiếu kiểm tra quyền, luồng lỗi hoặc dữ liệu không nhất quán, nó chưa đủ để bảo đảm DoD. Ngược lại, kiểm thử thủ công phù hợp có thể cần thiết cho tính khả dụng hoặc những hành vi hiếm khó tự động hóa.
+A green pipeline is a useful signal, yet if it lacks permission checks, error paths, or data inconsistency tests, it cannot guarantee the DoD. Conversely, thoughtful manual testing may be necessary for usability or rare behaviors hard to automate.
 
-Nhóm nên xác định **điều phải chứng minh** trước khi chọn công cụ chứng minh.
+Teams should define **what must be proven** before choosing how to prove it.
 
-## 13. Đo lường mức độ sẵn sàng của Increment
+## 13. Measuring Increment Readiness
 
-Chỉ số không thay thế DoD, nhưng giúp Scrum Team nhận biết chất lượng và nút thắt trong quá trình tạo Increment.
+Metrics do not replace the DoD, yet they help the Scrum Team spot quality trends and bottlenecks in creating Increments.
 
-| Nhóm tín hiệu | Ví dụ | Câu hỏi giúp trả lời |
+| Signal Group | Examples | Question It Helps Answer |
 |---|---|---|
-| **Hoàn thành thực chất** | Số PBI đạt DoD; số Increment usable được tạo ra. | Có bước tiến sản phẩm thực hay chỉ có nhiều task đóng? |
-| **Chất lượng** | Lỗi hồi quy, lỗi sau phát hành, kiểm tra bảo mật, sự cố dữ liệu. | Phần mềm có duy trì tiêu chuẩn chất lượng không? |
-| **Dòng công việc** | WIP, cycle time, work item age, throughput. | Công việc có bị mở quá nhiều hoặc chờ kiểm tra quá lâu? |
-| **Thời gian kiểm chứng** | Thời gian chờ môi trường, phản hồi CI, kiểm thử tích hợp. | Điều gì đang làm chậm việc chuyển từ mã sang Increment usable? |
-| **Kết quả sản phẩm** | Tỷ lệ hoàn tất tác vụ, giảm hỗ trợ thủ công, phản hồi người dùng. | Increment đạt DoD có đang giúp đạt Product Goal không? |
-| **Khả năng duy trì** | Chi phí làm lại, thời gian xử lý lỗi, thời gian phục hồi sự cố. | Chất lượng hiện tại có giúp các Sprint sau thích ứng không? |
+| **Substantive completion** | Count of PBIs meeting DoD; count of usable Increments created. | Is there real product progress or just many closed tasks? |
+| **Quality** | Regression bugs, post-release defects, security checks, data incidents. | Is the software maintaining quality standards? |
+| **Workflow** | WIP, cycle time, work item age, throughput. | Is too much work open at once or waiting too long for verification? |
+| **Verification time** | Environment wait time, CI feedback, integration testing. | What slows moving from code to a usable Increment? |
+| **Product outcomes** | Task completion rate, fewer manual support requests, user feedback. | Do Increments meeting DoD help achieve the Product Goal? |
+| **Maintainability** | Rework cost, bug-fix time, incident recovery time. | Does current quality enable future Sprints to adapt? |
 
-### 13.1. Ví dụ số liệu và cách diễn giải
+### 13.1. Metric Example and Interpretation
 
-Giả sử một Scrum Team theo dõi ba Sprint minh họa:
+Suppose a Scrum Team tracks three illustrative Sprints:
 
-| Chỉ số giả định | Sprint 1 | Sprint 2 | Sprint 3 |
+| Hypothetical Metric | Sprint 1 | Sprint 2 | Sprint 3 |
 |---|---:|---:|---:|
-| PBI được chọn | 9 | 10 | 10 |
-| PBI đạt DoD | 5 | 6 | 8 |
-| PBI gần cuối Sprint mới bắt đầu kiểm thử | 5 | 4 | 2 |
-| Lỗi tích hợp quan trọng phát hiện muộn | 4 | 3 | 1 |
+| PBIs selected | 9 | 10 | 10 |
+| PBIs meeting DoD | 5 | 6 | 8 |
+| PBIs starting testing near Sprint end | 5 | 4 | 2 |
+| Major integration bugs found late | 4 | 3 | 1 |
 
-Số liệu giả định gợi ý việc kiểm tra sớm hơn có thể giúp tăng khả năng hoàn thành thực chất. Tuy nhiên, **không thể kết luận quan hệ nhân quả** chỉ từ ba dòng dữ liệu: kích thước PBI, độ khó, thay đổi nhân sự và phạm vi kiểm tra có thể khác nhau.
+These hypothetical numbers suggest earlier verification may help improve substantive completion. However, **causality cannot be concluded** from three rows alone: PBI sizes, difficulty, staffing changes, and test scope may have differed.
 
-Nhóm nên chọn một thay đổi thực hành cụ thể, chẳng hạn tích hợp API sớm hơn hoặc giới hạn WIP, rồi quan sát kết quả qua nhiều chu kỳ.
+The team should choose one concrete practice change—such as integrating APIs earlier or limiting WIP—and observe results across several cycles.
 
-### 13.2. Đừng đo thành công bằng cách hạ DoD
+### 13.2. Do Not Measure Success by Lowering the DoD
 
-Nếu hạng mục được đánh dấu Done nhiều hơn chỉ vì bỏ yêu cầu kiểm thử, chất lượng hoặc bảo mật, số liệu throughput có thể tăng nhưng giá trị bền vững giảm. Đây là ví dụ điển hình của việc **tối ưu chỉ số thay vì tối ưu sản phẩm**.
+If more items get marked Done simply by dropping tests, quality checks, or security reviews, throughput numbers may rise while sustainable value drops. That is a textbook example of **optimizing metrics instead of optimizing the product**.
 
-Scrum không bắt buộc dùng story point hay velocity. Velocity nếu được dùng chỉ có thể hỗ trợ dự báo trong bối cảnh riêng và **không phải thước đo chất lượng Increment hoặc giá trị người dùng**.
+Scrum does not require story points or velocity. If used, velocity only supports forecasting in a specific context and **is not a measure of Increment quality or user value**.
 
-## 14. Những tình huống khó thường gặp
+## 14. Common Difficult Scenarios
 
-### Tình huống A — Đã xong code, chưa có môi trường tích hợp
+### Scenario A — Code Done, No Integration Environment Yet
 
-**Vấn đề:** Hệ thống đối tác chưa cấp sandbox, nhưng phần ứng dụng đã viết xong dựa trên mock.
+**Problem:** Partner system has not provided a sandbox, yet app code was written using mocks.
 
-**Cách xử lý:** Minh bạch rằng tích hợp thật chưa được xác minh. Nếu DoD yêu cầu tích hợp với dịch vụ thực, hạng mục chưa Done. Team có thể chuẩn bị contract tests, môi trường thử, hoặc chia lại phạm vi thành một khả năng độc lập có thể sử dụng và đạt DoD. Không tuyên bố toàn bộ tính năng tích hợp đã hoàn thành chỉ dựa trên mock.
+**Handling:** Make transparent that real integration is unverified. If the DoD requires integration with the real service, the item is not Done. The team can prepare contract tests, test environments, or re-slice scope into an independent usable capability meeting the DoD. Do not claim the entire integrated feature is complete based solely on mocks.
 
-### Tình huống B — Còn lỗi “nhỏ” nhưng ảnh hưởng dữ liệu
+### Scenario B — "Minor" Bug Affecting Data Integrity
 
-**Vấn đề:** Đôi khi yêu cầu đặt lịch lặp tạo hai bản ghi. Tỷ lệ xuất hiện thấp nhưng tác động nghiệp vụ lớn.
+**Problem:** Occasionally, duplicate booking requests create two records. Occurrence is rare, yet business impact is high.
 
-**Cách xử lý:** Xem mức độ rủi ro và các tiêu chuẩn bắt buộc. Nếu lỗi vi phạm DoD, PBI không Done. Không dùng tần suất nhỏ làm lý do bỏ qua nguy cơ nghiêm trọng.
+**Handling:** Evaluate risk and mandatory standards. If the defect violates the DoD, the PBI is not Done. Do not use low frequency as an excuse to ignore serious danger.
 
-### Tình huống C — Product Owner muốn release trước vì hạn kinh doanh
+### Scenario C — Product Owner Wants an Early Release for a Business Deadline
 
-**Vấn đề:** Sự kiện ra mắt đã công bố, Increment chưa đạt DoD.
+**Problem:** Launch event is announced, and the Increment has not met the DoD.
 
-**Cách xử lý:** Developers và Product Owner trao đổi lựa chọn giảm phạm vi, dùng phần đã Done và đủ an toàn, hoặc đổi kế hoạch phát hành. Scrum Master hỗ trợ minh bạch và phối hợp. Không hạ DoD chỉ để báo đúng hạn. Nếu có nghĩa vụ ngoài Scrum, giải quyết theo thẩm quyền và chính sách áp dụng, không che giấu rủi ro.
+**Handling:** Developers and the Product Owner discuss options to narrow scope, use parts that are already Done and safe, or adjust the release plan. The Scrum Master supports transparency and collaboration. Never lower the DoD just to report on-time delivery. If obligations exist outside Scrum, handle them under proper authority and policy without hiding risks.
 
-### Tình huống D — Story đạt tiêu chí chấp nhận nhưng chưa đạt DoD
+### Scenario D — Story Passes Acceptance Criteria Yet Misses DoD
 
-**Vấn đề:** Người bệnh xem giờ trống đúng, nhưng chưa có kiểm tra phân quyền bắt buộc.
+**Problem:** Patients see open hours accurately, yet mandatory authorization checks are missing.
 
-**Cách xử lý:** Story chưa Done. Nêu rõ thiếu điều kiện nào, ai cần phối hợp, kiểm chứng ra sao. Tiêu chí chấp nhận riêng không thay thế DoD chung.
+**Handling:** Story is not Done. State clearly which conditions are missing, who needs to coordinate, and how to verify. Story-specific acceptance criteria do not replace the shared DoD.
 
-### Tình huống E — Chức năng đạt DoD nhưng ít người dùng
+### Scenario E — Feature Meets DoD Yet Few Users Adopt It
 
-**Vấn đề:** Increment đặt lịch qua ứng dụng chạy đúng và ổn định, nhưng người bệnh vẫn gọi tổng đài.
+**Problem:** In-app booking works accurately and stably, yet patients still phone the call center.
 
-**Cách xử lý:** Không phải vì outcome chưa tăng mà tự động kết luận Increment không Done. Team cần kiểm tra khả dụng, nhận thức của người dùng, kênh truyền thông và giả thuyết giá trị; Product Owner điều chỉnh Product Backlog theo bằng chứng.
+**Handling:** Do not automatically declare the Increment not Done because outcomes have not risen yet. Investigate usability, user awareness, communication channels, and value hypotheses; the Product Owner adapts the Product Backlog based on evidence.
 
-### Tình huống F — Hai Scrum Team có hai chuẩn Done
+### Scenario F — Two Scrum Teams Have Two Definitions of Done
 
-**Vấn đề:** Đội backend cho rằng API Done khi unit test đạt; đội frontend chỉ xem Done khi luồng người dùng chạy tích hợp.
+**Problem:** Backend team considers APIs Done when unit tests pass; frontend team considers Done only when integrated user flows run.
 
-**Cách xử lý:** Với một sản phẩm chung, các Scrum Team phải cùng xác định và tuân theo một DoD chung. Những kiểm tra kỹ thuật chuyên biệt có thể bổ sung nhưng không được mâu thuẫn với tiêu chuẩn chất lượng chung của Increment.
+**Handling:** For a shared product, Scrum Teams must mutually define and comply with one shared DoD. Specialized technical checks can supplement it, yet must not contradict the shared quality standard of the Increment.
 
-### Tình huống G — Increment đã Done nhưng chưa được phát hành
+### Scenario G — Increment Is Done Yet Not Released
 
-**Vấn đề:** Luồng đặt lịch đạt DoD nhưng chỉ được mở trong đợt thí điểm sau hai tuần.
+**Problem:** Booking flow meets the DoD yet will only open in a pilot two weeks later.
 
-**Cách xử lý:** Phân biệt **trạng thái Increment** với **quyết định phát hành**. Nếu Increment thực sự usable, tích hợp và đạt DoD, việc chưa mở rộng cho mọi người không tự động biến nó thành chưa Done. Điều kiện phát hành và theo dõi rủi ro vẫn phải được thực hiện.
+**Handling:** Separate **Increment state** from **release decision**. If the Increment is genuinely usable, integrated, and meets the DoD, not opening it to everyone immediately does not make it undone. Release conditions and risk monitoring must still be executed.
 
-## 15. Những phản mẫu cần tránh
+## 15. Anti-Patterns to Avoid
 
-| Phản mẫu | Vì sao có hại? | Thực hành thay thế |
+| Anti-Pattern | Why Is It Harmful? | Alternative Practice |
 |---|---|---|
-| “Done là developer đã merge code.” | Không bảo đảm hành vi, tích hợp hoặc chất lượng. | Dựa trên DoD của Increment và bằng chứng xác minh. |
-| “QA sẽ kiểm tra hết vào Sprint sau.” | Đẩy việc kiểm chứng ra khỏi Increment hiện tại. | Tích hợp và kiểm tra ngay trong quá trình tạo Increment. |
-| “Còn bug nghiêm trọng nhưng cứ đóng story.” | Trạng thái Done trở nên sai lệch. | Ghi chưa Done, ưu tiên xử lý theo rủi ro và DoD. |
-| “Mọi chuyện phải chờ Sprint Review mới release.” | Phản hồi đến muộn, nhầm Review với phê duyệt. | Bàn giao Increment đủ điều kiện khi phù hợp, vẫn dùng Review để inspect/adapt. |
-| “DoD là checklist cố định cho mọi sản phẩm.” | Có thể thiếu kiểm soát quan trọng hoặc áp dụng máy móc. | Dựa trên sản phẩm, rủi ro và tiêu chuẩn tổ chức. |
-| “DoD có thể thay đổi lúc nào cũng được để dễ Done.” | Phá vỡ cam kết chất lượng và minh bạch. | Cải tiến tiêu chuẩn có chủ đích, không hạ tùy tiện. |
-| “Acceptance criteria đạt nên chắc chắn Done.” | Bỏ qua tiêu chuẩn chất lượng chung. | Cần cả tiêu chí riêng và DoD áp dụng. |
-| “Mock pass tức là tích hợp thật đã Done.” | Kỳ vọng giả tạo về dịch vụ hoặc dữ liệu. | Kiểm tra hợp đồng/tích hợp thật theo mức yêu cầu. |
-| “Một Increment là một tính năng hoàn chỉnh cỡ lớn.” | Làm chậm phản hồi và dồn rủi ro. | Tạo các bước tiến nhỏ, tích hợp và usable. |
-| “Mỗi team có DoD riêng dù cùng làm một sản phẩm.” | Không có chuẩn chất lượng chung cho Increment. | Cùng xác định và tuân theo một DoD. |
-| “Mọi PBI phải là user story.” | Ép việc sửa lỗi, bảo mật hoặc nghiên cứu vào mẫu giả. | Dùng định dạng phù hợp, vẫn liên kết mục tiêu sản phẩm. |
-| “Số story Done là giá trị tạo ra.” | Lẫn output với outcome và chất lượng. | Kết hợp Increment usable, phản hồi, outcome và guardrail. |
-| “DoD là trách nhiệm riêng của tester hoặc Scrum Master.” | Nhóm đổ trách nhiệm chất lượng cho một người. | Developers tuân thủ DoD; Scrum Team cùng chịu trách nhiệm Increment giá trị. |
+| "Done means a developer merged code." | Does not ensure behavior, integration, or quality. | Base on the Increment's DoD and verification evidence. |
+| "QA will test everything next Sprint." | Pushes verification outside the current Increment. | Integrate and verify continuously while building the Increment. |
+| "Severe bug exists, but close the story anyway." | Done status becomes misleading. | Mark not Done; prioritize fixing per risk and DoD. |
+| "Everything must wait for Sprint Review to release." | Feedback arrives late; confuses Review with approval. | Deliver eligible Increments when appropriate; still use Review to inspect/adapt. |
+| "DoD is a fixed checklist for every product." | May omit critical controls or apply mechanically. | Tailor to product, risks, and organizational standards. |
+| "DoD can be tweaked anytime to make Done easier." | Breaks quality commitments and transparency. | Improve standards deliberately; never lower them arbitrarily. |
+| "Acceptance criteria passed, so surely it's Done." | Ignores shared quality standards. | Satisfy both specific criteria and the applicable DoD. |
+| "Mock passes means real integration is Done." | Creates false confidence about services or data. | Verify real contracts/integration as required. |
+| "One Increment equals one massive complete feature." | Slows feedback and concentrates risk. | Build small, integrated, usable stepping stones. |
+| "Each team keeps its own DoD on the same product." | No shared quality bar for the Increment. | Mutually define and comply with one DoD. |
+| "Every PBI must be a user story." | Forces bugs, security, or research into awkward templates. | Use suitable formats while keeping ties to product goals. |
+| "Count of Done stories equals delivered value." | Confuses output with outcome and quality. | Combine usable Increments, feedback, outcomes, and guardrails. |
+| "DoD is solely the tester's or Scrum Master's job." | Team offloads quality responsibility onto one role. | Developers adhere to DoD; Scrum Team shares accountability for a valuable Increment. |
 
-## 16. Bài thực hành: xác định Increment và DoD cho một Sprint
+## 16. Practice Exercise: Identifying Increment and DoD for a Sprint
 
-Một nhóm đang phát triển dịch vụ đặt lịch cho lớp học trực tuyến. Mục tiêu Sprint: **“Học viên có thể đăng ký một buổi học còn chỗ và nhận xác nhận hợp lệ.”**
+A team is building a booking service for online classes. Sprint Goal: **"Learners can enroll in an available session and receive a valid confirmation."**
 
-Các hạng mục được đề xuất:
+Proposed items:
 
-| Mã | Hạng mục | Tình trạng hiện tại giả định |
+| Code | Item | Hypothetical Current State |
 |---|---|---|
-| A | Hiển thị danh sách buổi còn chỗ. | Đã tích hợp, kiểm tra quyền và lỗi tải dữ liệu; đạt DoD. |
-| B | Đăng ký chỗ cho một buổi. | Luồng thường chạy được nhưng khi hai học viên chọn cùng chỗ, số đăng ký vượt sức chứa. |
-| C | Gửi email xác nhận. | Email thử nghiệm gửi được; chưa kiểm tra tình huống yêu cầu đăng ký thất bại. |
-| D | Cải thiện truy vấn danh sách buổi học. | Đã đo và tối ưu, kiểm thử hồi quy và tích hợp đạt các chuẩn áp dụng. |
+| A | Display list of sessions with open seats. | Integrated, permissions and data-load errors verified; meets DoD. |
+| B | Book a seat in a session. | Normal path works, yet when two learners choose the same seat, enrollments exceed capacity. |
+| C | Send confirmation email. | Test email sends; failure case when booking fails has not been tested. |
+| D | Optimize session list query. | Measured and tuned; regression and integration tests meet applicable standards. |
 
-**Bài tập 1:** Hạng mục nào có thể được xem là Done? Vì sao?
+**Exercise 1:** Which items can be considered Done? Why?
 
-**Hướng phân tích:** A và D có thể đã Done nếu thực sự đáp ứng toàn bộ DoD áp dụng, chứ không chỉ các thông tin ngắn trong bảng. B chưa Done do vi phạm quy tắc sức chứa. C chưa thể được coi Done nếu còn có thể gửi xác nhận khi đăng ký thất bại và điều đó vi phạm hành vi hoặc tiêu chuẩn chất lượng.
+**Analysis guide:** A and D may be Done if they genuinely meet the entire applicable DoD, not just the brief table notes. B is not Done because it violates capacity rules. C cannot be considered Done if it could still send confirmations when booking fails and that violates behavior or quality standards.
 
-**Bài tập 2:** Có thể tạo Increment nào trước khi B đạt Done?
+**Exercise 2:** Which Increments can be formed before B reaches Done?
 
-**Hướng phân tích:** A có thể tạo bước tiến dùng được cho việc tra cứu buổi còn chỗ. D cũng có thể góp phần vào Increment tăng độ tin cậy/hiệu năng của khả năng đã có nếu kiểm chứng phù hợp. Tuy nhiên, team **không được tuyên bố mục tiêu “đăng ký thành công” đã đạt** khi phần đăng ký thực còn lỗi nghiêm trọng.
+**Analysis guide:** A can form a usable stepping stone for browsing available sessions. D can also contribute to an Increment improving reliability/performance of an existing capability if properly verified. However, the team **must not declare the goal "successful enrollment" achieved** while real enrollment still has a severe defect.
 
-**Bài tập 3:** Đến cuối Sprint B vẫn chưa Done, nên làm gì?
+**Exercise 3:** If B is still not Done by the end of the Sprint, what should happen?
 
-**Hướng phân tích:** Minh bạch kết quả, không trình bày B như Increment hoàn thành; đưa B trở lại Product Backlog để xem xét tiếp, đồng thời xem vì sao kiểm tra đồng thời được phát hiện muộn. Sprint Review vẫn có thể trao đổi về Increment thực và thông tin mới; Retrospective có thể thử cải tiến cách kiểm tra rủi ro từ sớm.
+**Analysis guide:** Make the result transparent, do not present B as a completed Increment; return B to the Product Backlog for reconsideration, and examine why concurrency checks were found late. Sprint Review can still discuss real Increments and new insights; Retrospective can trial improvements for checking risks earlier.
 
-**Bài tập 4:** Cần thay đổi DoD không?
+**Exercise 4:** Does the DoD need changing?
 
-**Hướng phân tích:** Nếu lỗi vượt sức chứa vốn đã vi phạm tiêu chí và chất lượng bắt buộc, cần **thực hiện DoD hiện có**, không hạ chuẩn. Nếu lần này cho thấy DoD chưa đủ rõ về tính nhất quán dữ liệu, team có thể chủ động làm rõ hoặc nâng tiêu chuẩn cho các Sprint sau, tuân thủ yêu cầu tổ chức.
+**Analysis guide:** If over-capacity already violated mandatory criteria and quality, **enforce the existing DoD** rather than lowering the bar. If this revealed the DoD lacked clarity on data consistency, the team can proactively clarify or strengthen standards for future Sprints, aligned with organizational rules.
 
-## 17. Checklist cho Scrum Team
+## 17. Checklist for the Scrum Team
 
-Trước khi tuyên bố một hạng mục Done, nhóm có thể tự hỏi:
+Before declaring an item Done, the team can ask:
 
-- [ ] Hạng mục có đóng góp vào Product Goal hoặc một nhu cầu cải thiện sản phẩm đã được ưu tiên không?
-- [ ] Các tiêu chí chấp nhận và quy tắc nghiệp vụ liên quan đã được xác minh chưa?
-- [ ] Phần mới đã **tích hợp** và chạy cùng những Increment trước chưa?
-- [ ] Những yêu cầu **DoD chung** đang áp dụng cho sản phẩm đã được đáp ứng đầy đủ chưa?
-- [ ] Các tiêu chuẩn tối thiểu của tổ chức, bảo mật và tuân thủ đã được giữ nguyên chưa?
-- [ ] Kiểm thử, đánh giá rủi ro và bằng chứng chất lượng cần thiết đã sẵn sàng chưa?
-- [ ] Các trường hợp lỗi, dữ liệu thiếu, yêu cầu đồng thời hoặc quyền truy cập quan trọng đã được xử lý phù hợp chưa?
-- [ ] Increment có thực sự **usable** trong phạm vi dự kiến hay chỉ chạy trên một bản demo giả lập?
-- [ ] Nếu có nhiều Scrum Team, mọi đội có cùng hiểu và tuân theo **một DoD chung** không?
-- [ ] Có điều kiện phát hành riêng nào cần quản lý mà không làm sai trạng thái Done không?
-- [ ] Hạng mục chưa đạt DoD có được ghi đúng trạng thái và đưa về Product Backlog để xem xét không?
-- [ ] Team có khả năng lấy phản hồi về giá trị sản phẩm sau khi có Increment không?
-- [ ] Thời gian chờ tích hợp, kiểm thử và số việc dở dang có được theo dõi để cải tiến không?
+- [ ] Does the item contribute to the Product Goal or a prioritized product improvement need?
+- [ ] Have relevant acceptance criteria and business rules been verified?
+- [ ] Is the new part **integrated** and working alongside prior Increments?
+- [ ] Have applicable **shared DoD** requirements for the product been fully satisfied?
+- [ ] Have organizational minimum, security, and compliance standards been preserved?
+- [ ] Are required tests, risk assessments, and quality evidence ready?
+- [ ] Have critical error cases, missing data, concurrent requests, or access permissions been handled appropriately?
+- [ ] Is the Increment genuinely **usable** within intended scope rather than only running in a mocked demo?
+- [ ] If multiple Scrum Teams exist, do all teams share understanding and comply with **one shared DoD**?
+- [ ] Are separate release conditions managed without distorting Done status?
+- [ ] Are items failing the DoD marked accurately and returned to the Product Backlog for reconsideration?
+- [ ] Can the team gather feedback on product value once the Increment exists?
+- [ ] Are integration wait times, test delays, and WIP tracked for improvement?
 
-Checklist này là **công cụ hỗ trợ minh bạch**, không phải thủ tục phê duyệt bắt buộc của Scrum. Cách sử dụng cụ thể có thể khác nhau, nhưng trạng thái Done phải phản ánh **đúng chất lượng thực của Increment**.
+This checklist is a **transparency aid**, not a mandatory Scrum approval procedure. Concrete usage can vary, yet Done status must reflect the **true quality of the Increment**.
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Increment** là bước tiến cụ thể của sản phẩm hướng tới Product Goal, **cộng thêm vào những Increment trước, được xác minh để hoạt động cùng nhau và phải dùng được**. **Definition of Done** là commitment của Increment, mô tả trạng thái chất lượng cần đạt trước khi một Product Backlog Item được coi là hoàn thành.
+An **Increment** is a concrete stepping stone of the product toward the Product Goal, **additive to prior Increments, verified to work together, and usable**. The **Definition of Done** is the commitment of the Increment, describing the quality state required before a Product Backlog Item is considered complete.
 
-Nhờ DoD, các thành viên Scrum Team và stakeholder có một ngôn ngữ chung về chữ **“Done”**. Developers phải tuân thủ tiêu chuẩn này khi tạo Increment; Scrum Team cùng chịu trách nhiệm tạo giá trị mỗi Sprint. Tiêu chí chấp nhận, các công cụ kiểm thử, điều kiện phát hành và outcome người dùng đóng vai trò quan trọng nhưng **không thay thế nhau**.
+Through the DoD, Scrum Team members and stakeholders share one language around **"Done."** Developers must adhere to this standard when creating Increments; the Scrum Team shares accountability for creating value each Sprint. Acceptance criteria, testing tools, release conditions, and user outcomes all play vital roles, yet **do not replace one another**.
 
-Một Sprint có thể tạo nhiều Increment, có thể bàn giao trước Sprint Review, và cũng có thể kết thúc với một số PBI chưa Done. Sự minh bạch về phần hoàn thành lẫn phần còn thiếu giúp nhóm kiểm tra, thích ứng và cải tiến thay vì đánh đổi chất lượng để báo cáo tiến độ đẹp.
+A Sprint can create multiple Increments, can deliver before Sprint Review, and can also end with some PBIs undone. Transparency around both finished parts and gaps enables teams to inspect, adapt, and improve instead of trading away quality for pretty progress reports.
 
-Trong Agile Development, điều quan trọng không phải **bao nhiêu tác vụ đã được đóng**, mà là **mỗi Increment có thể được sử dụng với mức chất lượng đáng tin cậy và góp phần tạo giá trị thực qua phản hồi liên tục**.
+In Agile Development, what matters is not **how many tasks were closed**, but that **every Increment can be used with reliable quality and contributes real value through continuous feedback**.

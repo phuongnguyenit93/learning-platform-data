@@ -1,14 +1,14 @@
-# Ant: target và tổ chức quy trình build tường minh
+# Ant: Targets and Explicit Build Process Organization
 
-Apache Ant là công cụ build dựa trên XML. Người phát triển mô tả công việc bằng các **task** và tổ chức chúng thành các **target**. Mỗi target đại diện cho một bước hoặc một mục tiêu của quy trình, chẳng hạn tạo thư mục, biên dịch Java, chạy kiểm thử, đóng gói JAR hoặc tạo distribution. Các target có thể khai báo quan hệ phụ thuộc bằng thuộc tính **depends**, nhờ đó Ant biết target nào cần chạy trước target nào.
+Apache Ant is an XML-based build tool. Developers describe work using **tasks** and organize them into **targets**. Each target represents a step or goal in the workflow, such as creating directories, compiling Java, running tests, packaging a JAR, or building a distribution. Targets can declare dependency relationships using the **depends** attribute, letting Ant know which targets must run before others.
 
-Ant có cách tổ chức tường minh và mang tính thủ tục: người viết build file chỉ rõ những thao tác cần thực hiện và quan hệ thứ tự giữa chúng. Cách này phù hợp khi nhóm cần kiểm soát chi tiết quy trình build, tích hợp với hệ thống cũ hoặc duy trì một build script XML ổn định.
+Ant uses an explicit, procedural style: the build file author specifies the exact operations to execute and their ordering relationships. This approach suits teams that need fine-grained control over the build workflow, integration with legacy systems, or maintenance of stable XML build scripts.
 
-Để tổ chức build tốt, cần hiểu cấu trúc **build.xml**, project, property, task, target, target dependency graph, classpath và các cơ chế tái sử dụng cấu hình. Một build file rõ ràng giúp người đọc xác định lệnh nào chạy bước nào, vì sao target được thực thi và cách mở rộng quy trình mà không tạo ra chuỗi phụ thuộc khó theo dõi.
+To organize builds well, you need to understand the structure of **build.xml**, projects, properties, tasks, targets, the target dependency graph, classpaths, and configuration reuse mechanisms. A clear build file lets readers tell which command runs which steps, why targets execute, and how to extend the workflow without creating hard-to-trace dependency chains.
 
-## 1. Ant tổ chức build bằng project, target và task
+## 1. Ant organizes builds with project, target, and task
 
-Một build file Ant thường có cấu trúc:
+An Ant build file typically follows this structure:
 
 ~~~xml
 <project name="sample-app" default="build" basedir=".">
@@ -25,15 +25,15 @@ Một build file Ant thường có cấu trúc:
 </project>
 ~~~
 
-Ba khái niệm chính:
+Three primary concepts:
 
-- **Project** là phần tử gốc của build file. Nó đặt tên, thư mục gốc và target mặc định.
-- **Target** là một mục tiêu có tên, có thể chứa task và khai báo phụ thuộc vào target khác.
-- **Task** là một thao tác cụ thể, ví dụ mkdir, javac, copy, delete, jar hoặc junit.
+- **Project** is the root element of the build file. It specifies the name, base directory, and default target.
+- **Target** is a named goal that can contain tasks and declare dependencies on other targets.
+- **Task** is a concrete operation, such as `mkdir`, `javac`, `copy`, `delete`, `jar`, or `junit`.
 
-Khi chạy target build, Ant thực hiện target compile trước vì build khai báo depends="compile". Sau đó Ant thực hiện các task trong target build theo thứ tự được viết trong XML.
+When running target `build`, Ant executes target `compile` first because `build` declares `depends="compile"`. Afterward, Ant executes the tasks inside target `build` in the order written in the XML.
 
-Có thể hình dung:
+This can be visualized as:
 
 ~~~text
 build
@@ -49,13 +49,13 @@ compile
 jar
 ~~~
 
-Sơ đồ trên chỉ minh họa quan hệ của ví dụ. Thực tế, target build phụ thuộc compile và chứa task jar; các task trong target được thực hiện tuần tự theo thứ tự khai báo.
+The diagram illustrates the relationships in the example. In practice, target `build` depends on `compile` and contains the `jar` task; tasks within a target execute sequentially in declaration order.
 
-## 2. Build file build.xml
+## 2. The build.xml build file
 
-Tên mặc định thường dùng là **build.xml**. Khi chạy Ant từ thư mục có file này, Ant sẽ tìm và sử dụng nó.
+The standard default filename is **build.xml**. When running Ant from a directory containing this file, Ant locates and uses it automatically.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 sample-app/
@@ -72,17 +72,17 @@ sample-app/
 └── build/
 ~~~
 
-Có thể chỉ định build file khác bằng tùy chọn -f:
+Another build file can be specified using the `-f` option:
 
 ~~~bash
 ant -f build-ci.xml build
 ~~~
 
-Một build file có thể chứa nhiều target, nhưng nên chia target theo mục tiêu rõ ràng. Không nên đặt toàn bộ quy trình trong một target lớn vì khó chạy riêng từng bước, khó xác định nguyên nhân lỗi và khó tái sử dụng.
+A build file can contain many targets, but targets should be split along clear responsibilities. Avoid putting the entire workflow inside one massive target because it becomes hard to run individual steps, diagnose errors, and reuse logic.
 
-### Project name, basedir và default
+### Project name, basedir, and default
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project
@@ -93,23 +93,23 @@ Ví dụ:
 </project>
 ~~~
 
-- name là tên project Ant, có thể dùng trong log và biểu thức property.
-- default là target được chạy khi người dùng gọi ant mà không chỉ rõ target.
-- basedir là thư mục gốc để phân giải các đường dẫn tương đối trong build file.
+- `name` is the Ant project name, usable in logs and property expressions.
+- `default` is the target executed when the user invokes `ant` without specifying a target.
+- `basedir` is the root directory for resolving relative paths in the build file.
 
-Nếu default="build", lệnh:
+If `default="build"`, running:
 
 ~~~bash
 ant
 ~~~
 
-sẽ chạy target build trong build file mặc định.
+runs the `build` target in the default build file.
 
-Nếu target mặc định không tồn tại hoặc build file sai cú pháp, Ant báo lỗi trước khi thực hiện các bước build.
+If the default target does not exist or the build file has syntax errors, Ant reports an error before executing build steps.
 
-## 3. Target là đơn vị tổ chức quy trình
+## 3. Target as the unit of workflow organization
 
-Một target có tên và thường đại diện cho một bước có ý nghĩa trong build:
+A target has a name and usually represents a meaningful step in the build:
 
 ~~~xml
 <target name="clean">
@@ -126,19 +126,19 @@ Một target có tên và thường đại diện cho một bước có ý nghĩ
 </target>
 ~~~
 
-Target có thể:
+A target can:
 
-- Chứa một hoặc nhiều task.
-- Phụ thuộc vào target khác qua depends.
-- Có điều kiện chạy qua if hoặc unless.
-- Có description để hiển thị trong phần trợ giúp.
-- Được gọi trực tiếp từ command line hoặc bởi target khác.
+- Contain one or more tasks.
+- Depend on other targets via `depends`.
+- Execute conditionally via `if` or `unless`.
+- Have a `description` shown in project help.
+- Be invoked directly from the command line or by another target.
 
-Target không nhất thiết tương ứng với một file hoặc một class. Nó biểu diễn một mục tiêu logic như clean, compile, test, package hoặc deploy.
+A target does not necessarily correspond to a single file or class. It represents a logical goal such as `clean`, `compile`, `test`, `package`, or `deploy`.
 
-### Task chạy theo thứ tự khai báo
+### Tasks run in declaration order
 
-Trong một target, Ant chạy task theo thứ tự từ trên xuống:
+Inside a target, Ant executes tasks from top to bottom:
 
 ~~~xml
 <target name="prepare">
@@ -150,15 +150,15 @@ Trong một target, Ant chạy task theo thứ tự từ trên xuống:
 </target>
 ~~~
 
-Ở đây, Ant xóa thư mục tạm, tạo lại thư mục rồi sao chép cấu hình. Nếu đảo thứ tự, thao tác delete có thể xóa file vừa được copy.
+Here, Ant deletes the temporary directory, recreates it, and then copies the configuration files. Reversing the order would cause `delete` to wipe out the files just copied.
 
-Vì vậy, thứ tự task trong một target là một phần của logic build và cần được viết có chủ đích.
+Therefore, task ordering within a target is part of the build logic and must be written deliberately.
 
-## 4. depends và thứ tự giữa các target
+## 4. depends and ordering between targets
 
-Thuộc tính depends khai báo những target phải được thực hiện trước target hiện tại.
+The `depends` attribute declares which targets must execute before the current target.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="init">
@@ -179,25 +179,25 @@ Ví dụ:
 </target>
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 ant package
 ~~~
 
-Ant thực hiện init, sau đó compile, cuối cùng package.
+Ant executes `init`, then `compile`, and finally `package`.
 
-Có thể khai báo nhiều dependency:
+Multiple dependencies can be declared:
 
 ~~~xml
 <target name="verify" depends="compile,compile-tests,test"/>
 ~~~
 
-Danh sách depends được phân tách bằng dấu phẩy. Ant xử lý các dependency trước target hiện tại; thứ tự khai báo trong danh sách được tôn trọng khi sắp xếp các prerequisite.
+The `depends` list is comma-separated. Ant resolves dependencies before the current target; the declaration order in the list is respected when ordering prerequisites.
 
-### Target dùng chung chỉ chạy một lần trong một invocation
+### Shared targets run only once per invocation
 
-Giả sử:
+Suppose:
 
 ~~~xml
 <target name="init">
@@ -217,21 +217,21 @@ Giả sử:
 </target>
 ~~~
 
-Khi chạy build, target init là dependency của cả compile và test nhưng chỉ được thực hiện một lần trong cùng invocation của Ant.
+When running `build`, target `init` is a dependency of both `compile` and `test` but executes only once within the same Ant invocation.
 
-Điều này giúp target dependency graph tránh thực thi lặp lại một target dùng chung.
+This prevents the target dependency graph from repeatedly executing shared setup targets.
 
-### depends không phải lệnh gọi hàm
+### depends is not a function call
 
-depends mô tả quan hệ trong đồ thị target. Nó không truyền tham số riêng cho target và không tạo một project context mới.
+`depends` describes relationships in the target graph. It does not pass per-call arguments to a target and does not create a new project context.
 
-Nếu một target cần nhiều biến thể cấu hình, nên dùng property, target có điều kiện hoặc tách build file theo trách nhiệm. Không nên tạo chuỗi antcall lồng nhau chỉ để thay đổi vài giá trị.
+If a target needs multiple configuration variants, use properties, conditional targets, or split build files by responsibility. Avoid nested `antcall` chains just to change a few values.
 
-## 5. Target graph và cách Ant thực hiện build
+## 5. Target graph and how Ant executes builds
 
-Các target tạo thành một đồ thị có hướng. Target được yêu cầu là điểm bắt đầu; Ant lần theo các quan hệ depends để tìm những target cần thực hiện.
+Targets form a directed graph. The requested target is the entry point; Ant traverses `depends` relationships to find the targets to run.
 
-Ví dụ:
+Example:
 
 ~~~text
                  build
@@ -246,94 +246,94 @@ Ví dụ:
                       compile
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- build cần compile và test.
-- compile cần init.
-- test cần compile-tests.
-- compile-tests cần compile.
-- init là target dùng chung và chỉ chạy một lần.
+- `build` requires `compile` and `test`.
+- `compile` requires `init`.
+- `test` requires `compile-tests`.
+- `compile-tests` requires `compile`.
+- `init` is a shared target and runs only once.
 
-Ant phải thực hiện target phụ thuộc trước target yêu cầu. Một target không được gọi trực tiếp và cũng không phải dependency của target khác sẽ không tự chạy.
+Ant must execute prerequisite targets before the target that requires them. A target neither invoked directly nor depended upon by another target will not run automatically.
 
-### Dependency cycle
+### Dependency cycles
 
-Target dependency phải tạo thành đồ thị có thể sắp xếp thứ tự. Nếu A phụ thuộc B và B phụ thuộc A, Ant không thể xác định thứ tự hợp lệ.
+Target dependencies must form a graph that can be topologically ordered. If A depends on B and B depends on A, Ant cannot determine a valid order.
 
-Ví dụ sai:
+Invalid example:
 
 ~~~xml
 <target name="compile" depends="package"/>
 <target name="package" depends="compile"/>
 ~~~
 
-Khi có chu trình, Ant báo lỗi circular dependency hoặc thông báo tương đương. Cần tách bước chuẩn bị, biên dịch và đóng gói theo hướng một chiều.
+When a cycle exists, Ant reports a circular dependency error or equivalent message. Separate preparation, compilation, and packaging into a one-way flow.
 
-Một cấu trúc thường gặp:
+A common structure:
 
 ~~~text
 init -> compile -> test -> package -> dist
 ~~~
 
-Mũi tên biểu thị prerequisite được thực hiện trước target cần nó.
+Arrows indicate prerequisites executed before the target that requires them.
 
-## 6. Target mặc định và gọi target từ command line
+## 6. Default target and invoking targets from the command line
 
-Nếu build file khai báo:
+If a build file declares:
 
 ~~~xml
 <project name="sample-app" default="build">
 ~~~
 
-thì:
+then:
 
 ~~~bash
 ant
 ~~~
 
-sẽ chạy target build.
+runs target `build`.
 
-Có thể chỉ định một target:
+You can specify one target:
 
 ~~~bash
 ant compile
 ~~~
 
-Hoặc nhiều target:
+Or multiple targets:
 
 ~~~bash
 ant clean build
 ~~~
 
-Khi chỉ định nhiều target trên command line, Ant thực hiện chúng theo thứ tự yêu cầu. Trong ví dụ clean build, clean được chạy trước, sau đó build và các dependency của build.
+When multiple targets are specified on the command line, Ant executes them in the requested order. In the `clean build` example, `clean` runs first, followed by `build` and its dependencies.
 
-Có thể gọi nhiều target cùng lúc:
+Multiple targets can be invoked together:
 
 ~~~bash
 ant clean test package
 ~~~
 
-Cần hiểu rằng mỗi target được yêu cầu vẫn có dependency riêng. Target đã được thực hiện trong cùng invocation sẽ không bị thực hiện lại chỉ vì xuất hiện thêm trong danh sách yêu cầu.
+Keep in mind that each requested target still has its own dependencies. A target already executed in the same invocation will not re-execute merely because it appears again via another requested target.
 
-### Xem target có sẵn
+### Viewing available targets
 
 ~~~bash
 ant -p
 ~~~
 
-hoặc:
+or:
 
 ~~~bash
 ant -projecthelp
 ~~~
 
-Các target có description phù hợp sẽ được hiển thị trong phần trợ giúp. Vì vậy, nên thêm description cho các target công khai như clean, compile, test, package, dist và deploy.
+Targets with appropriate `description` attributes are displayed in project help. Therefore, add descriptions to public targets such as `clean`, `compile`, `test`, `package`, `dist`, and `deploy`.
 
-## 7. Property: cấu hình build bằng giá trị có tên
+## 7. Properties: configuring builds with named values
 
-Property cho phép đặt giá trị có tên và sử dụng lại trong build file.
+Properties let you define named values and reuse them across the build file.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <property name="src.dir" location="src/main/java"/>
@@ -342,7 +342,7 @@ Ví dụ:
 <property name="jar.name" value="sample-app.jar"/>
 ~~~
 
-Dùng property:
+Using properties:
 
 ~~~xml
 <target name="compile">
@@ -354,30 +354,30 @@ Dùng property:
 </target>
 ~~~
 
-Property giúp tránh lặp lại đường dẫn và cho phép thay đổi cấu hình ở một nơi.
+Properties prevent duplicated paths and allow changing settings in one place.
 
-### Property thường là immutable
+### Properties are generally immutable
 
-Trong Ant, property thông thường được đặt một lần. Nếu một property đã có giá trị, lệnh property tiếp theo không ghi đè nó.
+In Ant, ordinary properties are set once. Once a property has a value, subsequent `<property>` tasks do not overwrite it.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <property name="build.mode" value="development"/>
 <property name="build.mode" value="production"/>
 ~~~
 
-Giá trị cuối cùng vẫn là development vì property đã được đặt trước.
+The final value remains `development` because the property was already set first.
 
-Đây là đặc điểm quan trọng khi kết hợp command-line property, property file và build script.
+This is an important characteristic when combining command-line properties, property files, and build scripts.
 
-### Truyền property từ command line
+### Passing properties from the command line
 
 ~~~bash
 ant -Dbuild.version=2.3.0 package
 ~~~
 
-Trong build file:
+In the build file:
 
 ~~~xml
 <property name="build.version" value="1.0.0"/>
@@ -388,15 +388,15 @@ Trong build file:
 </target>
 ~~~
 
-Property truyền bằng -D là user property và được giữ ưu tiên so với property thông thường trong build file. Do đó, người chạy build có thể chọn version mà không cần sửa XML.
+Properties passed with `-D` are user properties and take precedence over ordinary properties in the build file. Thus, someone running the build can choose a version without editing the XML.
 
-### Nạp property file
+### Loading property files
 
 ~~~xml
 <property file="build.properties"/>
 ~~~
 
-Ví dụ build.properties:
+Example `build.properties`:
 
 ~~~properties
 java.release=17
@@ -404,18 +404,18 @@ build.version=1.2.0
 app.main.class=com.example.app.Main
 ~~~
 
-Có thể kết hợp:
+Combining them:
 
 ~~~xml
 <property file="build.properties"/>
 <property name="build.dir" location="build"/>
 ~~~
 
-Nên tách cấu hình môi trường khỏi logic target nếu nhiều môi trường cần các giá trị khác nhau.
+Separate environment configuration from target logic if multiple environments require different values.
 
-## 8. Property file và cấu hình theo môi trường
+## 8. Property files and environment-specific configuration
 
-Một build có thể có nhiều file cấu hình:
+A build can have multiple configuration files:
 
 ~~~text
 build.properties
@@ -425,13 +425,13 @@ config/
 └── production.properties
 ~~~
 
-Có thể chọn file qua command line:
+You can select a file via the command line:
 
 ~~~bash
 ant -Denv=test -Dconfig.file=config/test.properties build
 ~~~
 
-Trong build file:
+In the build file:
 
 ~~~xml
 <property file="build.properties"/>
@@ -439,15 +439,15 @@ Trong build file:
 <property file="${config.file}"/>
 ~~~
 
-Do property trong Ant thường không thể ghi đè sau khi đã được đặt, cần chú ý thứ tự nạp file và property từ command line. Property -D có thể cung cấp giá trị trước khi build file được xử lý.
+Because properties in Ant generally cannot be overwritten once set, pay close attention to file load order and command-line properties. `-D` properties supply values before the build file is processed.
 
-Ví dụ trên chỉ là cách tổ chức đơn giản. Với cấu hình có secret, không nên commit password hoặc token vào properties file. Hãy lấy thông tin nhạy cảm từ secret store hoặc môi trường CI và tránh in chúng ra log.
+The example above is a simple organizational pattern. For configurations containing secrets, never commit passwords or tokens into properties files. Retrieve sensitive values from a secret store or CI environment and avoid printing them to logs.
 
-## 9. Target có điều kiện: if và unless
+## 9. Conditional targets: if and unless
 
-Target có thể chạy có điều kiện dựa trên sự tồn tại của property.
+Targets can run conditionally based on whether a property exists.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="publish" depends="package" if="release.enabled">
@@ -455,9 +455,9 @@ Ví dụ:
 </target>
 ~~~
 
-Target publish chỉ thực hiện các task bên trong khi property release.enabled đã được đặt.
+The `publish` target executes its tasks only when the `release.enabled` property has been set.
 
-Có thể dùng unless để chạy khi property chưa được đặt:
+You can use `unless` to run when a property is not set:
 
 ~~~xml
 <target name="test" depends="compile-tests" unless="skip.tests">
@@ -466,33 +466,33 @@ Có thể dùng unless để chạy khi property chưa được đặt:
 </target>
 ~~~
 
-Chạy với:
+Running with:
 
 ~~~bash
 ant -Dskip.tests=true build
 ~~~
 
-thì các task bên trong target test bị bỏ qua.
+skips the tasks inside the `test` target.
 
-### if/unless cơ bản kiểm tra sự tồn tại của property
+### Basic if/unless checks property existence
 
-Với cú pháp thuộc tính if và unless cơ bản, Ant kiểm tra property đã được đặt hay chưa, không đánh giá chuỗi "true" hoặc "false" như một biểu thức boolean.
+With basic `if` and `unless` attribute syntax, Ant checks whether the property is set—it does not evaluate strings `"true"` or `"false"` as boolean expressions.
 
-Ví dụ:
+Example:
 
 ~~~bash
 ant -Dskip.tests=false build
 ~~~
 
-Property skip.tests vẫn được đặt, vì vậy target có unless="skip.tests" vẫn bị bỏ qua.
+The `skip.tests` property is still set, so a target with `unless="skip.tests"` is still skipped.
 
-Nếu muốn biểu diễn điều kiện phức tạp, có thể dùng task condition để tạo property theo điều kiện hoặc các cú pháp condition hiện đại của Ant. Cần phân biệt rõ giá trị property với trạng thái property đã tồn tại.
+To express complex conditions, use the `<condition>` task to set properties conditionally or use Ant's modern condition syntaxes. Clearly distinguish a property's value from whether the property is set.
 
-### Dependency vẫn chạy trước khi điều kiện target được xét
+### Dependencies still run before the target condition is evaluated
 
-Nếu target có depends, các target dependency được thực hiện trước khi Ant kiểm tra điều kiện if/unless của target hiện tại.
+If a target has `depends`, dependency targets run before Ant evaluates the `if`/`unless` condition of the current target.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="test" depends="compile-tests" unless="skip.tests">
@@ -500,15 +500,15 @@ Ví dụ:
 </target>
 ~~~
 
-Khi skip.tests được đặt, target compile-tests vẫn có thể chạy vì nó là dependency của test; chỉ các task trong target test bị bỏ qua.
+When `skip.tests` is set, `compile-tests` can still run because it is a dependency of `test`; only the tasks inside `test` are skipped.
 
-Nếu muốn bỏ qua cả việc biên dịch test, cần thiết kế dependency graph và điều kiện ở các target phù hợp, không chỉ đặt unless ở target test.
+If you want to skip test compilation as well, design the dependency graph and conditions on the appropriate targets rather than putting `unless` only on `test`.
 
-## 10. Property và condition
+## 10. Properties and conditions
 
-Task condition có thể đặt property khi một điều kiện được thỏa mãn.
+The `<condition>` task can set a property when a condition is satisfied.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <condition property="is.windows">
@@ -516,7 +516,7 @@ Ví dụ:
 </condition>
 ~~~
 
-Sau đó:
+Then:
 
 ~~~xml
 <target name="windows-setup" if="is.windows">
@@ -524,7 +524,7 @@ Sau đó:
 </target>
 ~~~
 
-Có thể dùng điều kiện kiểm tra file:
+Conditions can also check for files:
 
 ~~~xml
 <condition property="config.exists">
@@ -532,15 +532,15 @@ Có thể dùng điều kiện kiểm tra file:
 </condition>
 ~~~
 
-Các điều kiện thường dùng gồm OS family, file hoặc resource có tồn tại, property có giá trị phù hợp và một số điều kiện logic như and, or, not.
+Common conditions include OS family, file or resource availability, matching property values, and logical combinators like `and`, `or`, and `not`.
 
-Property chỉ được đặt nếu điều kiện thỏa mãn. Vì property thông thường không thể ghi đè, hãy thiết kế tên property riêng cho từng điều kiện và tránh dùng lại một property với nhiều ý nghĩa.
+The property is set only if the condition holds. Because ordinary properties cannot be overwritten, choose distinct property names for each condition and avoid reusing one property with multiple meanings.
 
-## 11. Path và classpath
+## 11. Path and classpath
 
-Java build thường cần classpath cho compiler, test runner và chương trình thực thi. Ant cung cấp phần tử path để tập hợp các vị trí class hoặc JAR.
+Java builds typically need classpaths for the compiler, test runner, and executable program. Ant provides the `path` element to group class or JAR locations.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <path id="compile.classpath">
@@ -550,7 +550,7 @@ Ví dụ:
 </path>
 ~~~
 
-Dùng path trong javac:
+Using a path in `javac`:
 
 ~~~xml
 <javac
@@ -561,7 +561,7 @@ Dùng path trong javac:
 </javac>
 ~~~
 
-Có thể kết hợp nhiều thành phần:
+Multiple components can be combined:
 
 ~~~xml
 <path id="runtime.classpath">
@@ -572,7 +572,7 @@ Có thể kết hợp nhiều thành phần:
 </path>
 ~~~
 
-Dùng path cho task java:
+Using a path for the `java` task:
 
 ~~~xml
 <java classname="com.example.app.Main" fork="true" failonerror="true">
@@ -580,32 +580,32 @@ Dùng path cho task java:
 </java>
 ~~~
 
-### path khác fileset
+### path vs. fileset
 
-- **path** mô tả một tập hợp vị trí dùng làm classpath hoặc đường dẫn.
-- **fileset** chọn tập hợp file theo thư mục và pattern.
-- **pathelement** thêm một file hoặc thư mục vào path.
-- **fileset** có thể được nhúng vào path để chọn các JAR theo pattern.
+- **`path`** describes an ordered collection of locations used as a classpath or path.
+- **`fileset`** selects a set of files by directory and patterns.
+- **`pathelement`** adds a single file or directory to a path.
+- **`fileset`** can be nested inside a `path` to select JARs by pattern.
 
-Dùng path id giúp khai báo classpath một lần và tham chiếu từ nhiều target. Điều này giảm lặp lại và giúp dependency rõ ràng hơn.
+Using `path id` lets you declare a classpath once and reference it from multiple targets. This reduces duplication and makes dependencies clearer.
 
-## 12. Tổ chức target cho một Java build
+## 12. Organizing targets for a Java build
 
-Một quy trình Java thường có các target:
+A Java workflow typically includes these targets:
 
-| Target | Mục đích |
+| Target | Purpose |
 |---|---|
-| **init** | Tạo thư mục và chuẩn bị cấu hình |
-| **clean** | Xóa output sinh ra |
-| **compile** | Biên dịch source chính |
-| **compile-tests** | Biên dịch source test |
-| **test** | Chạy test |
-| **jar** | Tạo JAR |
-| **dist** | Tạo distribution |
-| **run** | Chạy ứng dụng |
-| **build** | Gom các bước cần thiết để tạo sản phẩm |
+| **init** | Create directories and prepare configuration |
+| **clean** | Remove generated outputs |
+| **compile** | Compile main sources |
+| **compile-tests** | Compile test sources |
+| **test** | Run tests |
+| **jar** | Create JAR |
+| **dist** | Create distribution |
+| **run** | Run the application |
+| **build** | Combine required steps to produce the deliverable |
 
-Một dependency chain phổ biến:
+A common dependency chain:
 
 ~~~text
 init
@@ -626,11 +626,11 @@ jar
 dist
 ~~~
 
-Không phải mọi project đều phải dùng chính xác chuỗi này. Ví dụ, target jar có thể không cần phụ thuộc test trong lúc phát triển nhanh; nhưng target build phát hành thường nên bao gồm kiểm thử bắt buộc.
+Not every project must use this exact chain. For example, `jar` might not need to depend on `test` during fast local iteration; however, a release `build` target should usually include mandatory testing.
 
-## 13. Ví dụ build.xml cho Java application
+## 13. Example build.xml for a Java application
 
-Ví dụ dưới đây minh họa một build có các target init, clean, compile, compile-tests, test, jar, dist, run và build. Dự án giả định có JUnit 4 trong thư mục lib/test và các dependency runtime trong lib/runtime.
+The example below illustrates a build with `init`, `clean`, `compile`, `compile-tests`, `test`, `jar`, `dist`, `run`, and `build` targets. The project assumes JUnit 4 is in `lib/test` and runtime dependencies are in `lib/runtime`.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -765,28 +765,28 @@ Ví dụ dưới đây minh họa một build có các target init, clean, compi
 </project>
 ~~~
 
-### Lưu ý về ví dụ
+### Notes on the example
 
-- Thuộc tính release của javac yêu cầu phiên bản Ant và JDK có hỗ trợ phù hợp; ví dụ giả định môi trường hiện đại có JDK 17.
-- Task junit là task tùy chọn của Ant và cần JUnit cùng phần hỗ trợ Ant JUnit tương ứng có trong môi trường Ant.
-- JUnit 4 được giả định trong ví dụ. Nếu dùng JUnit 5, cần cấu hình launcher/platform hoặc một test runner tương thích khác.
-- Các thư mục lib/runtime và lib/test phải tồn tại nếu build được cấu hình để đọc chúng; có thể bổ sung điều kiện hoặc tạo thư mục phù hợp với repository.
-- Target dist tạo JAR và sao chép runtime library; ví dụ chưa tạo script khởi chạy.
-- Artifact được đặt trong build/dist. Target clean xóa toàn bộ thư mục build.
+- The `release` attribute on `javac` requires an Ant and JDK version that support it; the example assumes a modern environment with JDK 17.
+- The `junit` task is an optional Ant task and requires JUnit along with the corresponding Ant JUnit support in the Ant installation.
+- JUnit 4 is assumed in the example. If using JUnit 5, configure the platform launcher or another compatible test runner.
+- The `lib/runtime` and `lib/test` directories must exist if the build is configured to read them; conditions can be added or directories created according to repository layout.
+- The `dist` target builds the JAR and copies runtime libraries; the example does not yet generate a launch script.
+- Artifacts are placed in `build/dist`. The `clean` target removes the entire `build` directory.
 
-Ví dụ này cho thấy cách tổ chức các bước theo target và dependency. Trong dự án thực tế, cần điều chỉnh dependency, test framework, Java version và cấu trúc distribution theo ứng dụng.
+This example shows how steps are organized via targets and dependencies. In real projects, adjust dependencies, test framework, Java version, and distribution layout to match the application.
 
-## 14. Target test và tích hợp JUnit
+## 14. The test target and JUnit integration
 
-Ant có task junit để chạy test dựa trên JUnit. Task này thường cần:
+Ant has the `junit` task for running JUnit-based tests. This task typically needs:
 
-- JUnit library.
-- Phần tích hợp Ant JUnit có trong cài đặt Ant.
-- Classpath chứa production classes, test classes và dependency test.
-- Quy tắc tìm test class.
-- Formatter và nơi lưu report.
+- The JUnit library.
+- Ant JUnit integration in the Ant installation.
+- A classpath containing production classes, test classes, and test dependencies.
+- Rules for discovering test classes.
+- Formatters and report output locations.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="test" depends="compile-tests">
@@ -809,13 +809,13 @@ Ví dụ:
 </target>
 ~~~
 
-Thuộc tính haltonfailure="yes" khiến task báo lỗi nếu test thất bại. fork="true" chạy test trong JVM con, giúp tách một số trạng thái JVM khỏi tiến trình Ant.
+`haltonfailure="yes"` makes the task fail the build if any test fails. `fork="true"` runs tests in a child JVM, isolating JVM state from the Ant process.
 
-Với JUnit 5, cần chọn cách chạy phù hợp như JUnit Platform Console Launcher hoặc một integration phù hợp. Không nên giả định task junit cổ điển tự động hỗ trợ mọi tính năng của JUnit 5.
+For JUnit 5, choose an appropriate execution method such as the JUnit Platform Console Launcher or a compatible integration. Do not assume the classic `junit` task automatically supports all JUnit 5 features.
 
-## 15. Target clean và clean build
+## 15. The clean target and clean builds
 
-Target clean thường xóa output được tạo trong quá trình build:
+The `clean` target typically removes outputs generated during the build:
 
 ~~~xml
 <target name="clean" description="Removes build output">
@@ -823,25 +823,25 @@ Target clean thường xóa output được tạo trong quá trình build:
 </target>
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ant clean
 ~~~
 
-Build từ đầu:
+Build from scratch:
 
 ~~~bash
 ant clean build
 ~~~
 
-Nếu target build phụ thuộc test và dist, Ant thực hiện clean trước, sau đó build theo graph.
+If `build` depends on `test` and `dist`, Ant runs `clean` first and then builds according to the graph.
 
-Không nên đặt source hoặc file cấu hình quan trọng trong thư mục build nếu clean sẽ xóa chúng. Thư mục build nên chỉ chứa output có thể tạo lại.
+Do not store sources or important configuration files inside the `build` directory if `clean` will delete them. The `build` directory should contain only regenerable outputs.
 
-### Clean riêng từng loại output
+### Cleaning specific output types
 
-Với build lớn, có thể tạo các target clean riêng:
+For large builds, separate clean targets can be created:
 
 ~~~xml
 <target name="clean-classes">
@@ -857,13 +857,13 @@ Với build lớn, có thể tạo các target clean riêng:
 </target>
 ~~~
 
-Tuy nhiên, nếu clean là thao tác tổng thể, thường đơn giản hơn khi xóa toàn bộ build directory. Chỉ chia nhỏ khi quy trình có nhu cầu rõ ràng, ví dụ giữ report để điều tra.
+However, when `clean` is a full reset operation, deleting the entire `build` directory is usually simpler. Only split it when the workflow clearly needs to, such as keeping reports for investigation.
 
-## 16. Macrodef: tái sử dụng chuỗi task
+## 16. Macrodef: reusing task sequences
 
-Nếu nhiều target cần lặp lại cùng một nhóm thao tác, Ant hỗ trợ macrodef để định nghĩa một macro task.
+When multiple targets repeat the same sequence of operations, Ant supports `macrodef` to define a macro task.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <macrodef name="ensure-directory">
@@ -874,7 +874,7 @@ Ví dụ:
 </macrodef>
 ~~~
 
-Dùng macro:
+Using the macro:
 
 ~~~xml
 <target name="init">
@@ -883,17 +883,17 @@ Dùng macro:
 </target>
 ~~~
 
-Macro giúp tái sử dụng một chuỗi task mà không cần copy/paste. Attribute của macro dùng cú pháp @{name}, khác với property expansion syntax trong build file.
+Macros reuse a sequence of tasks without copy/pasting. Macro attributes use `@{name}` syntax, distinct from property expansion syntax in the build file.
 
-Có thể dùng macro cho các thao tác lặp lại như tạo thư mục chuẩn, copy resource theo quy tắc chung, tạo archive với cấu trúc giống nhau hoặc chạy một nhóm bước kiểm tra.
+Macros can be used for repetitive operations like creating standard directories, copying resources under common rules, building archives with uniform structure, or running a group of check steps.
 
-Không nên tạo macro quá tổng quát khiến người đọc phải theo dõi nhiều tầng tham số mới hiểu được hành vi.
+Avoid overly generic macros that force readers to trace through multiple layers of parameters just to understand behavior.
 
-## 17. Import và include build file
+## 17. Importing and including build files
 
-Khi build file lớn, có thể tách target dùng chung sang file khác.
+When a build file grows large, shared targets can be split into separate files.
 
-Ví dụ:
+Example:
 
 ~~~text
 build.xml
@@ -904,7 +904,7 @@ ant/
 └── package.xml
 ~~~
 
-Trong build.xml:
+In `build.xml`:
 
 ~~~xml
 <project name="sample-app" default="build" basedir=".">
@@ -914,15 +914,15 @@ Trong build.xml:
 </project>
 ~~~
 
-Các file được import có thể cung cấp target, property và macro dùng trong build chính. Điều này giúp chia cấu hình theo trách nhiệm.
+Imported files can supply targets, properties, and macros used in the main build. This separates configuration by responsibility.
 
-Ant cũng có phần tử include để đưa build file khác vào. Import và include có quy tắc đặt tên/override target khác nhau; khi dùng, nên xem tài liệu Ant tương ứng và đặt tên target có namespace rõ để tránh xung đột.
+Ant also provides `include` to pull in other build files. `import` and `include` have different rules for target naming and overriding; consult Ant's documentation when using them and namespace target names clearly to avoid collisions.
 
-Không nên tách file quá nhỏ nếu điều đó làm người đọc phải mở nhiều nơi để hiểu một target đơn giản. Mục tiêu là giảm độ phức tạp, không chỉ tăng số lượng file.
+Do not split files too granularly if it forces readers to open many files just to understand a simple target. The goal is reducing complexity, not just increasing file count.
 
-## 18. antcall và ant task: gọi target hoặc build khác
+## 18. antcall and ant tasks: calling other targets or builds
 
-Ant có task antcall để gọi một target trong cùng build file:
+Ant provides the `antcall` task to invoke a target within the same build file:
 
 ~~~xml
 <target name="build-release">
@@ -932,9 +932,9 @@ Ant có task antcall để gọi một target trong cùng build file:
 </target>
 ~~~
 
-antcall tạo một lần thực thi target với project context mới dựa trên build hiện tại. Nó có thể làm target và dependency được đánh giá lại trong lần gọi đó.
+`antcall` executes the target in a new project context derived from the current build. It can cause targets and their dependencies to be re-evaluated for that invocation.
 
-Vì vậy, không nên dùng antcall thay cho depends trong các quan hệ phụ thuộc thông thường. Nếu build-release chỉ cần package chạy trước, hãy dùng:
+Therefore, do not use `antcall` instead of `depends` for normal dependency relationships. If `build-release` simply needs `package` to run first, use:
 
 ~~~xml
 <target name="build-release" depends="package">
@@ -942,7 +942,7 @@ Vì vậy, không nên dùng antcall thay cho depends trong các quan hệ phụ
 </target>
 ~~~
 
-Task ant có thể gọi một build file khác:
+The `ant` task can invoke another build file:
 
 ~~~xml
 <target name="build-docs">
@@ -950,13 +950,13 @@ Task ant có thể gọi một build file khác:
 </target>
 ~~~
 
-Cách này hữu ích khi dự án có sub-build độc lập. Tuy nhiên, cần truyền property và thư mục làm việc có chủ đích để tránh phụ thuộc ngầm vào trạng thái của build cha.
+This is useful when a project has independent sub-builds. However, pass properties and working directories intentionally to avoid implicit reliance on the parent build's state.
 
-## 19. Fileset, pattern và resource
+## 19. Filesets, patterns, and resources
 
-Fileset cho phép chọn file theo thư mục và pattern.
+`fileset` selects files by directory and patterns.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <fileset dir="src/main/resources">
@@ -965,14 +965,14 @@ Ví dụ:
 </fileset>
 ~~~
 
-Các pattern thường gặp:
+Common patterns:
 
-- **\*.java**: file Java ở thư mục được xét.
-- **\*\*/\*.java**: file Java ở mọi thư mục con.
-- **\*\*/\*.properties**: mọi file properties trong cây thư mục.
-- **\*\*/\*Test.class**: các class test có hậu tố Test.
+- **`*.java`**: Java files in the root directory being examined.
+- **`**/*.java`**: Java files in all subdirectories.
+- **`**/*.properties`**: all properties files in the directory tree.
+- **`**/*Test.class`**: test classes ending with `Test`.
 
-Dùng fileset trong copy:
+Using `fileset` in `copy`:
 
 ~~~xml
 <copy todir="build/classes">
@@ -982,7 +982,7 @@ Dùng fileset trong copy:
 </copy>
 ~~~
 
-Dùng fileset trong jar:
+Using `fileset` in `jar`:
 
 ~~~xml
 <jar destfile="build/app.jar">
@@ -990,11 +990,11 @@ Dùng fileset trong jar:
 </jar>
 ~~~
 
-Fileset giúp build file mô tả rõ file nào được đưa vào output. Khi đóng gói, hãy kiểm tra include/exclude để tránh đưa file local, secret hoặc dữ liệu không cần thiết vào artifact.
+Filesets make it explicit in the build file which files enter the output. When packaging, verify includes/excludes to prevent local files, secrets, or unnecessary data from entering the artifact.
 
-## 20. Tổ chức build theo môi trường và biến thể
+## 20. Organizing builds by environment and variant
 
-Ant có thể dùng property để chọn chế độ build:
+Ant can use properties or targets to choose build modes:
 
 ~~~xml
 <target name="build-dev" depends="compile">
@@ -1006,14 +1006,14 @@ Ant có thể dùng property để chọn chế độ build:
 </target>
 ~~~
 
-Có thể gọi trực tiếp:
+Invoking directly:
 
 ~~~bash
 ant build-dev
 ant build-release
 ~~~
 
-Một cách khác là dùng property và điều kiện target:
+Another approach uses properties and conditional targets:
 
 ~~~xml
 <target name="package" depends="compile" if="release.enabled">
@@ -1021,21 +1021,21 @@ Một cách khác là dùng property và điều kiện target:
 </target>
 ~~~
 
-Chạy:
+Running:
 
 ~~~bash
 ant -Drelease.enabled=true package
 ~~~
 
-Ant không có profile tích hợp giống Maven theo cùng mô hình. Có thể mô phỏng các biến thể bằng property, target có điều kiện, property file hoặc build file riêng.
+Ant does not have built-in profiles in the same model as Maven. Variants can be modeled using properties, conditional targets, property files, or separate build files.
 
-Hãy giữ tên target thể hiện mục tiêu. Ví dụ build-dev và build-release dễ hiểu hơn một target package có nhiều nhánh điều kiện lồng nhau.
+Keep target names expressive of their goal. For instance, `build-dev` and `build-release` are easier to understand than a single `package` target with nested conditional branches.
 
-## 21. Kiểm soát lỗi và mã thoát
+## 21. Error handling and exit codes
 
-Task có thể báo lỗi khi thao tác thất bại. Ant thường dừng build khi task thất bại, trừ khi cấu hình task hoặc target cho phép tiếp tục.
+Tasks can fail when operations fail. Ant typically halts the build on task failure unless configured to continue.
 
-Ví dụ task java:
+Example `java` task:
 
 ~~~xml
 <java classname="com.example.app.Main"
@@ -1045,66 +1045,66 @@ Ví dụ task java:
 </java>
 ~~~
 
-failonerror="true" khiến Ant đánh dấu lỗi nếu chương trình Java trả mã khác 0.
+`failonerror="true"` makes Ant mark a failure if the Java program returns a non-zero exit code.
 
-Khi Ant build thất bại, tiến trình Ant trả mã thoát khác 0 cho shell hoặc CI. Vì vậy, CI có thể dùng mã thoát để quyết định bước tiếp theo.
+When an Ant build fails, the Ant process returns a non-zero exit code to the shell or CI. CI can therefore rely on the exit code to decide next steps.
 
-Không nên cấu hình bỏ qua lỗi hoặc failonerror sai mục đích để che lỗi. Nếu một bước là bắt buộc cho release, build phải thất bại khi bước đó không hoàn thành.
+Do not configure error suppression or misuse `failonerror` to mask failures. If a step is mandatory for a release, the build must fail when that step does not succeed.
 
-## 22. Logging và chẩn đoán build Ant
+## 22. Logging and diagnosing Ant builds
 
-Ant cung cấp các mức log và tùy chọn chẩn đoán.
+Ant provides log levels and diagnostic options.
 
-Chạy với mức verbose:
+Run with verbose logging:
 
 ~~~bash
 ant -verbose build
 ~~~
 
-Chạy debug:
+Run with debug logging:
 
 ~~~bash
 ant -debug build
 ~~~
 
-Xem thông tin chẩn đoán môi trường Ant:
+Print Ant environment diagnostics:
 
 ~~~bash
 ant -diagnostics
 ~~~
 
-Một số tùy chọn thường dùng:
+Common options:
 
-| Tùy chọn | Mục đích |
+| Option | Purpose |
 |---|---|
-| **-quiet** | Giảm output |
-| **-verbose** | Hiển thị nhiều thông tin thực thi |
-| **-debug** | Log rất chi tiết |
-| **-projecthelp** hoặc **-p** | Liệt kê target có mô tả |
-| **-diagnostics** | In thông tin môi trường và cấu hình Ant |
-| **-f file** | Dùng build file được chỉ định |
-| **-Dname=value** | Đặt property từ command line |
-| **-keep-going** | Tiếp tục các target độc lập khi có lỗi, trong giới hạn dependency |
+| **`-quiet`** | Reduce output |
+| **`-verbose`** | Display more execution details |
+| **`-debug`** | Very detailed logging |
+| **`-projecthelp`** or **`-p`** | List targets with descriptions |
+| **`-diagnostics`** | Print Ant environment and configuration information |
+| **`-f file`** | Use the specified build file |
+| **`-Dname=value`** | Set a property from the command line |
+| **`-keep-going`** | Continue independent targets on failure, within dependency limits |
 
-Khi điều tra lỗi, bắt đầu bằng -verbose nếu log thường không đủ. Dùng -debug khi cần xem sâu hơn, vì output có thể rất lớn.
+When investigating errors, start with `-verbose` if standard logs are insufficient. Use `-debug` when deeper inspection is needed, as its output can be very large.
 
-### Tìm lỗi theo thứ tự
+### Ordered troubleshooting steps
 
-1. Xác định target và task cuối cùng được thực hiện.
-2. Đọc thông báo lỗi cụ thể từ task.
-3. Kiểm tra property, đường dẫn và classpath được truyền vào.
-4. Kiểm tra dependency target có chạy trước không.
-5. Kiểm tra phiên bản JDK, Ant và task library.
-6. Tái hiện target nhỏ nhất thay vì chạy toàn bộ build.
-7. Chạy lại với verbose hoặc debug khi cần.
+1. Identify the last target and task executed.
+2. Read the specific error message from that task.
+3. Check properties, paths, and classpaths passed in.
+4. Check whether prerequisite targets ran beforehand.
+5. Verify JDK, Ant, and task library versions.
+6. Reproduce with the smallest failing target instead of running the whole build.
+7. Rerun with `-verbose` or `-debug` when necessary.
 
-## 23. Tính incremental của task Ant
+## 23. Incremental behavior of Ant tasks
 
-Ant có thể tránh một số công việc lặp lại tùy task và cách khai báo input/output. Ví dụ javac thường chỉ biên dịch source cần cập nhật dựa trên timestamp của source và class tương ứng.
+Ant can skip certain repeated work depending on the task and declared inputs/outputs. For instance, `javac` usually compiles only sources needing updates based on source and corresponding class timestamps.
 
-Tuy nhiên, Ant không có task graph và input snapshot/cache model tổng quát giống Gradle. Người viết build file cần hiểu hành vi incremental của từng task và tránh giả định mọi task đều tự phát hiện mọi loại thay đổi.
+However, Ant does not have a generalized task graph with input snapshotting and caching like Gradle. Build file authors must understand each task's incremental behavior and avoid assuming every task detects all kinds of changes automatically.
 
-Ví dụ javac:
+`javac` example:
 
 ~~~xml
 <javac
@@ -1114,57 +1114,57 @@ Ví dụ javac:
     debug="true"/>
 ~~~
 
-Task javac có thể bỏ qua class không cần biên dịch lại theo kiểm tra source/class. Nhưng nếu một dependency JAR thay đổi mà task không nhận diện đúng ảnh hưởng hoặc output cũ còn tồn tại, cần kiểm tra classpath, timestamp và cách task được cấu hình.
+The `javac` task can skip classes that do not need recompilation based on source/class checks. But if a dependency JAR changes and the task does not detect the impact, or stale outputs remain, check classpaths, timestamps, and task configuration.
 
-Một số cách giúp build dễ tái lập:
+Practices that help reproducibility:
 
-- Khai báo rõ source directory và destination.
-- Dùng clean khi cần tạo output từ trạng thái sạch.
-- Đảm bảo task copy/delete xử lý đúng file bị xóa.
-- Không để nhiều target ghi vào cùng output directory theo các quy tắc mâu thuẫn.
-- Tách generated source và source gốc.
-- Kiểm tra artifact sau khi package.
+- Explicitly declare source and destination directories.
+- Run `clean` when outputs must be built from a clean state.
+- Ensure copy/delete tasks handle deleted files properly.
+- Do not let multiple targets write to the same output directory under conflicting rules.
+- Separate generated sources from hand-written sources.
+- Inspect artifacts after packaging.
 
-## 24. Ant và lựa chọn công cụ build
+## 24. Ant and build tool selection
 
-Ant phù hợp với một số tình huống:
+Ant fits certain scenarios:
 
-- Dự án Java cũ đã có build.xml ổn định.
-- Nhóm cần điều khiển trực tiếp thứ tự task.
-- Quy trình build có nhiều thao tác file hoặc công cụ ngoài.
-- Hệ thống build được tùy biến mạnh theo quy trình riêng.
-- Cần tích hợp với script và tool hiện có.
+- Legacy Java projects with stable `build.xml` files.
+- Teams needing direct control over task order.
+- Build workflows involving extensive file operations or external tools.
+- Heavily customized build systems tailored to proprietary workflows.
+- Integration with existing scripts and tools.
 
-Một số khác biệt tổng quát:
+High-level differences:
 
-| Tiêu chí | Ant | Maven | Gradle |
+| Criterion | Ant | Maven | Gradle |
 |---|---|---|---|
-| Cấu hình chính | XML build file | XML POM | Groovy/Kotlin DSL |
-| Cách tổ chức | Target và task tường minh | Lifecycle và plugin conventions | Task graph và plugin model |
-| Dependency management | Có thể cấu hình qua path/task; thường cần tổ chức thêm | Tích hợp dependency model | Tích hợp dependency configurations/variants |
-| Quy trình | Người viết mô tả target và thứ tự | Theo lifecycle chuẩn và plugin | Task graph linh hoạt, có thể cấu hình |
-| Reuse | Macro, import, taskdef | Plugin và parent POM | Plugin, convention plugin, build logic |
-| Trường hợp thường gặp | Legacy hoặc workflow tùy chỉnh | Dự án theo convention Maven | Build hiện đại cần tùy biến và tối ưu |
+| Primary config | XML build file | XML POM | Groovy/Kotlin DSL |
+| Organization | Explicit targets and tasks | Lifecycle and plugin conventions | Task graph and plugin model |
+| Dependency management | Configurable via paths/tasks; often needs extra setup | Integrated dependency model | Integrated dependency configurations/variants |
+| Workflow | Author describes targets and ordering | Standard lifecycle and plugins | Flexible, configurable task graph |
+| Reuse | Macros, imports, `taskdef` | Plugins and parent POMs | Plugins, convention plugins, build logic |
+| Common fit | Legacy or custom workflows | Convention-driven Maven projects | Modern builds needing customization and optimization |
 
-Ant không phải lựa chọn lỗi thời trong mọi trường hợp. Nếu một hệ thống đã có build file rõ ràng, ổn định và đáp ứng nhu cầu, tiếp tục dùng Ant có thể hợp lý. Nếu dự án cần dependency management, multi-module conventions và incremental/cache capabilities phong phú, cần cân nhắc Maven hoặc Gradle theo yêu cầu.
+Ant is not obsolete in every situation. If a system already has a clear, stable build file that meets its needs, continuing with Ant can be sensible. If the project requires rich dependency management, multi-module conventions, and incremental/cache capabilities, evaluate Maven or Gradle based on requirements.
 
-## 25. Best practices khi tổ chức Ant build
+## 25. Best practices for organizing Ant builds
 
-### Đặt tên target theo hành động và mục tiêu
+### Name targets by action and goal
 
-Tên như init, clean, compile, test, jar, dist dễ hiểu và có tính quy ước. Tránh tên chung như step1 hoặc taskA.
+Names such as `init`, `clean`, `compile`, `test`, `jar`, and `dist` are clear and conventional. Avoid generic names like `step1` or `taskA`.
 
-### Mỗi target nên có trách nhiệm rõ
+### Give each target a clear responsibility
 
-Target compile chỉ nên tập trung biên dịch. Target test tập trung chạy kiểm thử. Target dist tạo cấu trúc phân phối. Target build kết hợp các bước cần thiết.
+The `compile` target should focus on compilation. `test` focuses on running tests. `dist` assembles the distribution structure. `build` combines the required steps.
 
-### Khai báo dependency tường minh
+### Declare dependencies explicitly
 
-Dùng depends để thể hiện quan hệ bắt buộc. Không dựa vào việc người dùng tình cờ gọi target theo một thứ tự đúng.
+Use `depends` to express required relationships. Do not rely on users happening to invoke targets in the right sequence.
 
-### Đặt description cho target công khai
+### Add descriptions to public targets
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="test"
@@ -1174,109 +1174,109 @@ Ví dụ:
 </target>
 ~~~
 
-Điều này giúp ant -p hiển thị hướng dẫn hữu ích.
+This makes `ant -p` display helpful guidance.
 
-### Tách property khỏi logic
+### Separate properties from logic
 
-Đưa thư mục, version và cấu hình môi trường thành property. Dùng property file cho cấu hình không nhạy cảm và command line cho giá trị cần thay đổi theo lần chạy.
+Extract directories, versions, and environment settings into properties. Use property files for non-sensitive settings and command-line flags for values that vary per run.
 
-### Dùng path id cho classpath dùng chung
+### Use path IDs for shared classpaths
 
-Không lặp lại cùng một danh sách JAR ở nhiều target. Đặt path id rõ như compile.classpath, test.classpath và runtime.classpath.
+Do not repeat the same JAR lists across targets. Define clear path IDs such as `compile.classpath`, `test.classpath`, and `runtime.classpath`.
 
-### Tránh antcall nếu depends đủ dùng
+### Avoid antcall when depends suffices
 
-depends thể hiện dependency trực tiếp và dễ đọc hơn. antcall phù hợp với một số trường hợp gọi lại target có tham số, nhưng có thể làm build khó theo dõi vì tạo project context mới.
+`depends` expresses direct dependencies and is easier to read. `antcall` fits certain cases of re-invoking a target with parameters, but it can make builds hard to follow because it creates a new project context.
 
-### Giữ output trong build directory
+### Keep outputs inside the build directory
 
-Clean có thể xóa build directory mà không ảnh hưởng source hoặc cấu hình. Không lưu dữ liệu quan trọng trong đó.
+`clean` should be able to wipe the build directory without affecting sources or configuration. Never store important source data there.
 
-### Kiểm tra release artifact
+### Verify release artifacts
 
-Chạy test, kiểm tra manifest, classpath, resource và cấu trúc distribution trước khi phát hành.
+Run tests and inspect manifests, classpaths, resources, and distribution layouts before releasing.
 
-## 26. Những lỗi thường gặp
+## 26. Common errors
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Target không chạy khi gọi ant | Target không phải default, không được gọi trực tiếp hoặc không thuộc dependency graph | Kiểm tra default và depends |
-| Target chạy trước bước chuẩn bị | Thiếu depends hoặc thứ tự task trong target sai | Khai báo prerequisite rõ ràng |
-| Circular dependency | Các target phụ thuộc vòng | Thiết kế lại đồ thị theo hướng một chiều |
-| Property không nhận giá trị mới | Property đã được đặt trước và không ghi đè | Kiểm tra thứ tự nạp file và dùng -D nếu cần override |
-| Target if/unless chạy khác mong đợi | Thuộc tính điều kiện kiểm tra sự tồn tại, không kiểm tra chuỗi true/false | Chỉ đặt property khi điều kiện thực sự đúng |
-| Dependency vẫn chạy dù target bị skip | Target dependency được thực hiện trước khi xét if/unless | Đặt điều kiện ở target prerequisite phù hợp |
-| javac không tìm thấy class | Compile classpath thiếu JAR hoặc thư mục output | Kiểm tra path và refid |
-| JAR thiếu resource | Fileset include sai hoặc resource chưa được copy | Kiểm tra pattern và target chuẩn bị resource |
-| Test task không tìm thấy test | JUnit library, Ant JUnit integration hoặc pattern class sai | Kiểm tra classpath và test report |
-| Clean xóa nhầm dữ liệu | Source hoặc file quan trọng nằm trong build directory | Chỉ đặt generated output trong thư mục build |
-| antcall chạy lặp target | antcall tạo project context mới và gọi lại target | Dùng depends cho dependency thông thường |
-| CI báo thành công dù ứng dụng thất bại | Task java không bật failonerror hoặc script nuốt exit code | Bật failonerror và giữ mã thoát chính xác |
+| Target does not run when calling `ant` | Target is not `default`, not invoked directly, and not in the dependency graph | Check `default` and `depends` |
+| Target runs before setup step | Missing `depends` or wrong task ordering inside target | Declare prerequisites explicitly |
+| Circular dependency | Targets depend on each other in a cycle | Redesign the graph as a one-way flow |
+| Property does not take new value | Property was already set and is immutable | Check file load order and use `-D` to override |
+| Conditional `if`/`unless` runs unexpectedly | Attributes check property existence, not `"true"`/`"false"` strings | Set the property only when the condition is actually true |
+| Dependency still runs even though target is skipped | Prerequisite targets run before `if`/`unless` is checked | Put conditions on the appropriate prerequisite targets |
+| `javac` cannot find classes | Compile classpath missing JARs or output directory | Check `path` and `refid` |
+| JAR missing resources | Wrong `fileset` include pattern or resources not copied | Check patterns and resource-preparation target |
+| Test task finds no tests | JUnit library, Ant JUnit integration, or class pattern is wrong | Check classpath and test reports |
+| `clean` deletes wrong files | Sources or important files placed inside the build directory | Keep only generated outputs in the build directory |
+| `antcall` runs targets repeatedly | `antcall` creates a new project context and re-invokes targets | Use `depends` for standard dependencies |
+| CI reports success despite app failure | `java` task missing `failonerror` or wrapper script swallows exit code | Enable `failonerror` and preserve exit codes |
 
-## 27. Quy trình thiết kế build Ant từ đầu
+## 27. Step-by-step process to design an Ant build from scratch
 
-Có thể xây dựng build file theo trình tự:
+A build file can be constructed in sequence:
 
-1. Xác định source, resource, test, dependency và output directory.
-2. Đặt project name, basedir và default target.
-3. Khai báo property cho đường dẫn, version và Java release.
-4. Khai báo path cho compile, test và runtime classpath.
-5. Tạo target init để chuẩn bị thư mục.
-6. Tạo target clean để xóa output có thể tái tạo.
-7. Tạo target compile phụ thuộc init.
-8. Tạo target compile-tests phụ thuộc compile.
-9. Tạo target test phụ thuộc compile-tests.
-10. Tạo target jar phụ thuộc compile và đóng gói manifest/resource.
-11. Tạo target dist để gom JAR và runtime dependency.
-12. Tạo target build tổng hợp các bước bắt buộc.
-13. Thêm description cho các target người dùng gọi trực tiếp.
-14. Chạy từng target riêng để kiểm tra phạm vi.
-15. Chạy clean build để xác minh toàn bộ chuỗi.
-16. Chạy trên CI và giữ mã thoát của Ant để pipeline phản ánh đúng kết quả.
+1. Identify source, resource, test, dependency, and output directories.
+2. Set project `name`, `basedir`, and `default` target.
+3. Declare properties for paths, versions, and Java release.
+4. Declare `path` definitions for compile, test, and runtime classpaths.
+5. Create `init` to prepare directories.
+6. Create `clean` to remove regenerable outputs.
+7. Create `compile` depending on `init`.
+8. Create `compile-tests` depending on `compile`.
+9. Create `test` depending on `compile-tests`.
+10. Create `jar` depending on `compile` and packaging manifest/resources.
+11. Create `dist` to collect the JAR and runtime dependencies.
+12. Create `build` aggregating all mandatory steps.
+13. Add `description` attributes to targets invoked directly by users.
+14. Run each target individually to verify scope.
+15. Run a clean build to verify the entire chain.
+16. Run on CI and preserve Ant's exit code so the pipeline reflects outcomes accurately.
 
-Ví dụ lệnh:
+Example commands:
 
 ~~~bash
-# Xem các target công khai
+# List public targets
 ant -p
 
-# Chạy riêng biên dịch
+# Run compilation only
 ant compile
 
-# Chạy kiểm thử
+# Run tests
 ant test
 
-# Tạo distribution
+# Create distribution
 ant dist
 
-# Xóa output và build lại
+# Clean outputs and rebuild
 ant clean build
 
-# Chạy build với version cụ thể
+# Run build with specific version
 ant -Dbuild.version=2.0.0 clean build
 
-# Chẩn đoán chi tiết
+# Detailed diagnostics
 ant -verbose build
 ~~~
 
-## 28. Những nguyên tắc cần nhớ
+## 28. Principles to remember
 
-- Ant dùng XML để mô tả **project**, **target** và **task**.
-- Project là phần tử gốc; target đại diện cho mục tiêu; task thực hiện thao tác cụ thể.
-- Task trong một target chạy theo thứ tự khai báo.
-- depends tạo quan hệ prerequisite giữa target; target dependency dùng chung chỉ chạy một lần trong cùng invocation.
-- Target không thuộc graph sẽ không tự chạy.
-- Target dependency phải tránh chu trình để Ant xác định được thứ tự.
-- default xác định target chạy khi gọi ant mà không nêu tên target.
-- Property giúp cấu hình đường dẫn và version; property thông thường được đặt một lần.
-- -Dname=value truyền property từ command line và có ưu tiên đối với property trong build file.
-- if/unless cơ bản kiểm tra property đã được đặt hay chưa; dependency vẫn chạy trước khi điều kiện của target được xét.
-- path và fileset giúp tổ chức classpath, resource và tập hợp file.
-- Macrodef và import giúp tái sử dụng build logic.
-- depends phù hợp hơn antcall cho quan hệ phụ thuộc thông thường.
-- clean nên chỉ xóa generated output.
-- Task chạy chương trình con cần failonerror phù hợp để lỗi truyền về build và CI.
-- Ant hỗ trợ một số incremental behavior ở từng task, nhưng không có mô hình task cache tổng quát như Gradle.
-- Build file tốt có target rõ trách nhiệm, dependency tường minh, property tập trung và output dễ tái tạo.
+- Ant uses XML to describe **projects**, **targets**, and **tasks**.
+- `project` is the root element; `target` represents a goal; `task` performs a specific operation.
+- Tasks inside a target execute in declaration order.
+- `depends` creates prerequisite relationships between targets; shared dependency targets run once per invocation.
+- Targets outside the graph do not run automatically.
+- Target dependencies must avoid cycles so Ant can determine a valid order.
+- `default` specifies which target runs when `ant` is invoked without a target name.
+- Properties configure paths and versions; ordinary properties are set once.
+- `-Dname=value` passes properties from the command line and takes precedence over properties in the build file.
+- Basic `if`/`unless` checks whether a property is set; dependencies run before the target's condition is evaluated.
+- `path` and `fileset` organize classpaths, resources, and file collections.
+- `macrodef` and `import` help reuse build logic.
+- `depends` is preferable to `antcall` for normal dependency relationships.
+- `clean` should delete only generated outputs.
+- Tasks running external programs need `failonerror` configured appropriately so errors propagate to the build and CI.
+- Ant supports some task-level incremental behavior, but lacks Gradle's general task cache model.
+- A good build file has clearly scoped targets, explicit dependencies, centralized properties, and easily reproducible outputs.
 
-Ant tổ chức quy trình build bằng các target có tên và quan hệ phụ thuộc được khai báo trực tiếp. Khi mỗi target thực hiện một trách nhiệm nhỏ, depends thể hiện thứ tự prerequisite và property/path quản lý cấu hình, build file trở thành bản mô tả rõ ràng về cách dự án được chuẩn bị, biên dịch, kiểm thử và đóng gói. Cấu trúc tường minh này giúp duy trì các quy trình build tùy chỉnh, đặc biệt trong dự án Java hiện hữu cần tích hợp nhiều công cụ và thao tác riêng.
+Ant organizes build workflows using named targets and explicitly declared dependency relationships. When each target performs a small, focused responsibility, `depends` expresses prerequisite ordering, and properties/paths manage configuration, the build file becomes a clear specification of how the project is prepared, compiled, tested, and packaged. This explicit structure helps maintain custom build workflows, especially in existing Java projects that integrate specialized tools and operations.

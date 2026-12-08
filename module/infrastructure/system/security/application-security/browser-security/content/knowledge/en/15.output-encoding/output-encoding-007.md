@@ -1,169 +1,169 @@
-# Encoding không thay thế validation
+# Encoding does not replace validation
 
-## 1. Hai cơ chế giải quyết hai câu hỏi khác nhau
+## 1. Two mechanisms answer two different questions
 
-Trong ứng dụng web, dữ liệu từ người dùng có thể đi qua form, URL, API, database hoặc hệ thống bên ngoài trước khi được hiển thị trong browser. Một lỗi phổ biến là nghĩ rằng chỉ cần **validate đầu vào** hoặc chỉ cần **encode đầu ra** là đủ an toàn. Thực tế, hai cơ chế này bảo vệ những ranh giới khác nhau.
+In web applications, user data can pass through forms, URLs, APIs, databases, or external systems before being displayed in the browser. A common mistake is thinking that either **input validation** alone or **output encoding** alone is enough for security. In reality, these two mechanisms protect different boundaries.
 
-**Validation (kiểm tra hợp lệ)** trả lời: *Giá trị này có đúng kiểu, đúng định dạng và phù hợp quy tắc nghiệp vụ mà ứng dụng chấp nhận không?*
+**Validation** answers: *Does this value have the right type, format, and compliance with business rules accepted by the application?*
 
-**Output encoding (mã hóa đầu ra)** trả lời: *Khi đưa giá trị vào một ngữ cảnh cụ thể, cần biểu diễn các ký tự như thế nào để parser của ngữ cảnh đó không hiểu dữ liệu là cấu trúc hoặc mã ngoài ý muốn?*
+**Output encoding** answers: *When placing a value into a specific context, how must characters be represented so that the context's parser does not interpret data as unintended structure or code?*
 
-Ví dụ người dùng nhập tên hiển thị. Chuỗi `<img src=x>` có thể không phải tên hợp lệ theo quy tắc sản phẩm. Validation có thể từ chối nó vì chứa markup không được phép. Nhưng ngay cả tên hợp lệ như `An & Bình` vẫn phải được output encoding đúng khi render trong HTML. Ngược lại, HTML encoding có thể làm chuỗi markup hiển thị như text, nhưng nó không chứng minh dữ liệu hợp lệ theo nghiệp vụ.
+For example, a user enters a display name. The string `<img src=x>` may not be a valid name under product rules. Validation can reject it for containing disallowed markup. Yet even a valid name like `An & Bình` must still be properly output-encoded when rendered in HTML. Conversely, HTML encoding can render a markup string as text, but it does not prove the data is valid under business rules.
 
-| Cơ chế | Mục tiêu | Ví dụ |
+| Mechanism | Goal | Example |
 | --- | --- | --- |
-| Validation | Chấp nhận hoặc từ chối giá trị theo quy tắc dữ liệu/nghiệp vụ | Tuổi phải là số nguyên trong khoảng cho phép |
-| Output encoding | Bảo vệ parser ở nơi dữ liệu được đưa ra | Ký tự `<` trong HTML text được biểu diễn như dữ liệu |
-| Sanitization | Giữ lại một tập nội dung có cấu trúc được cho phép, loại bỏ phần nguy hiểm | Cho phép rich text với một allowlist HTML |
+| Validation | Accept or reject values based on data/business rules | Age must be an integer within an allowed range |
+| Output encoding | Protect the parser where data is output | The `<` character in HTML text is represented as data |
+| Sanitization | Retain an allowed subset of structured content and remove dangerous parts | Allow rich text against an HTML allowlist |
 
-Trong module `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`, sự phân biệt này đặc biệt quan trọng với XSS, DOM, URL, cookie, CORS và các ranh giới trình duyệt. Output encoding là một lớp phòng vệ XSS cốt lõi, còn validation kiểm soát chất lượng và ý nghĩa dữ liệu trước khi ứng dụng sử dụng nó.
+In the `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` module, this distinction is especially important for XSS, DOM, URLs, cookies, CORS, and browser boundaries. Output encoding is a core XSS defense layer, whereas validation controls data quality and semantics before the application uses it.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, the learner will be able to:
 
-1. Giải thích vì sao validation không thay thế output encoding và ngược lại.
-2. Chọn cách encode theo HTML text, HTML attribute, URL, JavaScript, CSS và JSON context.
-3. Phân biệt encoding, escaping, validation, normalization và sanitization.
-4. Thiết kế pipeline xử lý dữ liệu từ request đến database và browser.
-5. Tránh double encoding, decode lặp và kiểm tra chuỗi bằng blacklist.
-6. Kiểm chứng bằng test case rằng dữ liệu hợp lệ vẫn dùng được và dữ liệu không tin cậy không trở thành mã thực thi.
+1. Explain why validation does not replace output encoding and vice versa.
+2. Choose encodings for HTML text, HTML attribute, URL, JavaScript, CSS, and JSON contexts.
+3. Distinguish encoding, escaping, validation, normalization, and sanitization.
+4. Design a data-processing pipeline from request to database and browser.
+5. Avoid double encoding, repeated decoding, and blacklist-based string checks.
+6. Verify with test cases that valid data remains usable and untrusted data does not become executable code.
 
-## 2. Một giá trị có thể hợp lệ nhưng vẫn cần encode
+## 2. A value can be valid and still need encoding
 
-Giả sử ứng dụng nhận tên hiển thị `An & Bình`. Giá trị này có thể hợp lệ theo quy tắc sản phẩm, nhưng cần biểu diễn khác nhau ở từng nơi:
+Suppose an application receives the display name `An & Bình`. This value may be valid under product rules, yet it requires different representations in different places:
 
-| Dữ liệu | HTML text | URL query value | JSON string |
+| Data | HTML text | URL query value | JSON string |
 | --- | --- | --- | --- |
-| `An & Bình` | `An &amp; Bình` | `An+%26+B%C3%ACnh` trong form-urlencoded | `"An & Bình"` |
+| `An & Bình` | `An &amp; Bình` | `An+%26+B%C3%ACnh` in form-urlencoded | `"An & Bình"` |
 | `a=b&c` | `a=b&amp;c` | `a%3Db%26c` | `"a=b&c"` |
 | `<admin>` | `&lt;admin&gt;` | `%3Cadmin%3E` | `"<admin>"` |
 
-Các biểu diễn trên thuộc những quy tắc khác nhau. HTML entity không phải percent-encoding; percent-encoding không phải JSON serialization; JSON serialization không tự động làm một chuỗi an toàn khi chèn vào HTML script.
+These representations follow different rules. HTML entities are not percent-encoding; percent-encoding is not JSON serialization; JSON serialization does not automatically make a string safe when inserted into an HTML script.
 
-Không có một chuỗi encoded duy nhất dùng an toàn ở mọi nơi. Cùng một dữ liệu có thể cần các biểu diễn khác nhau tùy parser tiêu thụ nó.
+There is no single encoded string safe everywhere. The same data may need different representations depending on which parser consumes it.
 
-## 3. Validation: kiểm tra ý nghĩa và quy tắc nghiệp vụ
+## 3. Validation: checking semantics and business rules
 
-Validation nên được thực hiện tại ranh giới tiếp nhận dữ liệu và lặp lại ở server trước khi thực hiện hành động nhạy cảm. Client-side validation hữu ích cho trải nghiệm người dùng, nhưng có thể bị bỏ qua hoặc sửa đổi; server mới là nơi quyết định cuối cùng.
+Validation should be performed at the data ingestion boundary and repeated on the server before executing sensitive actions. Client-side validation helps user experience, but it can be bypassed or modified; the server is the final authority.
 
-### 3.1. Các loại validation phổ biến
+### 3.1. Common types of validation
 
-| Loại | Câu hỏi | Ví dụ |
+| Type | Question | Example |
 | --- | --- | --- |
-| Kiểu dữ liệu | Giá trị có đúng kiểu không? | ID phải là số nguyên, không nhận object thay cho string |
-| Định dạng | Giá trị có đúng cấu trúc không? | Email, mã bưu chính, ngày theo định dạng được hỗ trợ |
-| Miền giá trị | Giá trị có nằm trong tập cho phép không? | Trạng thái chỉ là `draft`, `published`, `archived` |
-| Giới hạn | Độ dài, kích thước hoặc số lượng có hợp lý không? | Tên tối đa 80 ký tự, trang từ 1 đến 1000 |
-| Quy tắc nghiệp vụ | Giá trị có hợp lệ trong ngữ cảnh tài khoản/tài nguyên không? | Người dùng chỉ sửa hồ sơ của chính mình |
-| Quan hệ dữ liệu | Các trường có nhất quán với nhau không? | Ngày kết thúc không trước ngày bắt đầu |
-| Phân quyền | Chủ thể có quyền thực hiện hành động không? | User không thể tự gửi `role=admin` để nâng quyền |
+| Data type | Is the value the right type? | ID must be an integer, do not accept an object instead of a string |
+| Format | Does the value have the right structure? | Email, postal code, date in a supported format |
+| Value domain | Is the value within an allowed set? | Status can only be `draft`, `published`, `archived` |
+| Limits | Are length, size, or quantity reasonable? | Name max 80 characters, page from 1 to 1000 |
+| Business rules | Is the value valid in the account/resource context? | Users can only edit their own profile |
+| Data relationships | Are fields consistent with one another? | End date cannot precede start date |
+| Authorization | Does the subject have permission to perform the action? | User cannot submit `role=admin` to escalate privileges |
 
-Validation không chỉ là kiểm tra chuỗi có ký tự đặc biệt hay không. Một tên người có thể hợp lệ khi chứa dấu tiếng Việt, dấu nháy hoặc dấu gạch nối; một bình luận có thể hợp lệ khi chứa dấu `<` như văn bản. Hãy xác định quy tắc theo nghiệp vụ thay vì cấm ký tự theo cảm tính.
+Validation is not merely checking whether a string contains special characters. A person's name can validly contain Vietnamese diacritics, apostrophes, or hyphens; a comment can validly contain `<` as text. Define rules according to business requirements rather than banning characters arbitrarily.
 
-### 3.2. Ưu tiên allowlist và kiểu dữ liệu rõ ràng
+### 3.2. Prefer allowlists and explicit data types
 
-Với trường có miền giá trị nhỏ, dùng allowlist:
+For fields with small value domains, use an allowlist:
 
 ```js
 const allowedStatuses = new Set(["draft", "published", "archived"]);
 
 function validateStatus(value) {
   if (typeof value !== "string") {
-    throw new TypeError("status phải là chuỗi");
+    throw new TypeError("status must be a string");
   }
   if (!allowedStatuses.has(value)) {
-    throw new Error("status không hợp lệ");
+    throw new Error("invalid status");
   }
   return value;
 }
 ```
 
-Với số, parse và kiểm tra miền giá trị:
+For numbers, parse and check the valid range:
 
 ```js
 function validatePage(value) {
   const page = Number(value);
   if (!Number.isInteger(page) || page < 1 || page > 1000) {
-    throw new Error("page phải là số nguyên từ 1 đến 1000");
+    throw new Error("page must be an integer from 1 to 1000");
   }
   return page;
 }
 ```
 
-Với dữ liệu text, xác định giới hạn độ dài, kiểu Unicode và quy tắc nội dung mà sản phẩm thật sự cần:
+For text data, specify length limits, Unicode form, and content rules actually required by the product:
 
 ```js
 function validateDisplayName(value) {
   if (typeof value !== "string") {
-    throw new TypeError("Tên hiển thị phải là chuỗi");
+    throw new TypeError("Display name must be a string");
   }
 
   const normalized = value.normalize("NFC").trim();
   const length = [...normalized].length;
 
   if (length < 1 || length > 80) {
-    throw new Error("Tên hiển thị phải dài từ 1 đến 80 ký tự");
+    throw new Error("Display name must be between 1 and 80 characters");
   }
 
   return normalized;
 }
 ```
 
-Ví dụ trên minh họa chuẩn hóa Unicode NFC và giới hạn số code point. Một sản phẩm cần tính grapheme cluster (ký tự người dùng nhìn thấy) có thể cần thư viện xử lý Unicode phù hợp hơn. Không áp dụng một giới hạn độ dài chung cho mọi loại dữ liệu.
+The example above illustrates Unicode NFC normalization and code point count limits. A product that needs to count grapheme clusters (user-perceived characters) may require a more suitable Unicode library. Do not apply a single universal length limit to every data type.
 
-### 3.3. Validation không phải authorization
+### 3.3. Validation is not authorization
 
-Giá trị có định dạng hợp lệ vẫn có thể yêu cầu quyền mà người gửi không có:
+A syntactically valid value can still request a privilege the sender does not hold:
 
 ```js
-// Không được tin role do client gửi.
+// Do not trust role sent by the client.
 const requestedRole = req.body.role;
 ```
 
-Việc `role` là một chuỗi hợp lệ không chứng minh người dùng có quyền cấp vai trò đó. Server phải lấy quyền từ danh tính/session đã xác thực và kiểm tra authorization theo tài nguyên, hành động. Validation và authorization là hai bước riêng.
+The fact that `role` is a valid string does not prove the user has permission to grant that role. The server must derive permissions from the authenticated identity/session and check authorization per resource and action. Validation and authorization are two separate steps.
 
-### 3.4. Tránh blacklist và regex thay thế chuỗi
+### 3.4. Avoid blacklists and string-replacement regexes
 
-Một blacklist như “xóa `<script>`”, “chặn từ `javascript`” hoặc “loại bỏ dấu nháy” không thể bao quát các parser context và cách biểu diễn khác nhau. Nó cũng có thể làm hỏng dữ liệu hợp lệ. Hãy:
+A blacklist such as "strip `<script>`", "block the word `javascript`", or "remove quotes" cannot cover all parser contexts and alternative representations. It can also corrupt valid data. Instead:
 
-- Dùng allowlist khi tập giá trị có thể xác định rõ.
-- Validate kiểu, giới hạn và quy tắc nghiệp vụ.
-- Với HTML rich text, dùng sanitizer hiểu HTML thay vì regex.
-- Với URL, parse bằng URL parser rồi kiểm tra protocol/host.
-- Với đầu ra, encode theo context dù dữ liệu đã qua validation.
+- Use an allowlist when the set of valid values can be clearly defined.
+- Validate types, limits, and business rules.
+- For HTML rich text, use an HTML-aware sanitizer instead of regexes.
+- For URLs, parse with a URL parser and then validate protocol/host.
+- For output, encode per context even when data has already passed validation.
 
-## 4. Output encoding: bảo vệ parser ở đích sử dụng
+## 4. Output encoding: protecting the parser at the point of use
 
-Output encoding chuyển ký tự dữ liệu thành biểu diễn an toàn cho một context cụ thể. Nó không thay đổi ý nghĩa nghiệp vụ của dữ liệu; nó ngăn parser hiểu dữ liệu như cấu trúc hoặc cú pháp ngoài ý muốn.
+Output encoding converts data characters into safe representations for a specific context. It does not change the business meaning of the data; it prevents the parser from treating data as unintended structure or syntax.
 
 ### 4.1. HTML text context
 
-Khi đưa text vào giữa các thẻ HTML, các ký tự có ý nghĩa cấu trúc cần được encode theo HTML text context:
+When placing text between HTML tags, characters with structural meaning must be encoded for the HTML text context:
 
 ```html
 <p>An &amp; Bình</p>
 <p>&lt;admin&gt;</p>
 ```
 
-Trong JavaScript, ưu tiên DOM API:
+In JavaScript, prefer DOM APIs:
 
 ```js
 const message = "An & Bình";
 document.querySelector("#message").textContent = message;
 ```
 
-`textContent` tạo text node, không parse chuỗi thành HTML. Nếu dùng template engine, kiểm tra auto-escaping đang bật và biến được render bằng cú pháp escaped. Không dùng cú pháp raw HTML cho dữ liệu không tin cậy.
+`textContent` creates a text node without parsing the string as HTML. When using a template engine, verify auto-escaping is enabled and variables are rendered with escaped syntax. Never use raw HTML syntax for untrusted data.
 
 ### 4.2. HTML attribute context
 
-Khi render giá trị vào thuộc tính HTML, cần dùng thuộc tính có dấu nháy và cơ chế attribute encoding phù hợp:
+When rendering values into HTML attributes, use quoted attributes and an appropriate attribute encoding mechanism:
 
 ```html
 <input value="An &amp; Bình">
 ```
 
-Ưu tiên đặt DOM property:
+Prefer setting DOM properties:
 
 ```js
 const input = document.createElement("input");
@@ -171,18 +171,18 @@ input.value = userDisplayName;
 container.replaceChildren(input);
 ```
 
-Không nối chuỗi để tạo attribute:
+Do not concatenate strings to build attributes:
 
 ```js
-// Không an toàn: dữ liệu có thể phá cấu trúc thuộc tính.
+// Unsafe: data can break attribute structure.
 container.innerHTML = '<input value="' + userDisplayName + '">';
 ```
 
-HTML attribute context vẫn có khác biệt theo loại thuộc tính. `title` và `value` là các thuộc tính dữ liệu thông thường; `href`, `src`, `action`, `style` và `onerror` có ngữ nghĩa đặc biệt. HTML attribute encoding không xác thực URL scheme và không biến event-handler attribute thành an toàn.
+HTML attribute contexts still vary by attribute type. `title` and `value` are ordinary data attributes; `href`, `src`, `action`, `style`, and `onerror` have special semantics. HTML attribute encoding does not validate URL schemes and does not make event-handler attributes safe.
 
 ### 4.3. URL context
 
-URL có nhiều thành phần. Nếu dữ liệu đi vào một query parameter hoặc path segment, encode đúng thành phần đó bằng API URL:
+URLs have multiple components. If data enters a query parameter or path segment, encode that specific component using URL APIs:
 
 ```js
 const url = new URL("https://search.example.com/");
@@ -190,12 +190,12 @@ url.searchParams.set("q", userQuery);
 url.searchParams.set("page", "1");
 ```
 
-Nếu dữ liệu được đưa vào `href`, cần hai bước:
+If data is placed into `href`, two steps are required:
 
-1. Parse/validate URL theo yêu cầu tính năng: protocol, hostname, port và có thể cả origin.
-2. Đặt URL đã kiểm tra vào thuộc tính DOM hoặc dùng template auto-escaping đúng HTML attribute context.
+1. Parse/validate the URL per feature requirements: protocol, hostname, port, and potentially origin.
+2. Place the validated URL into a DOM property or use template auto-escaping for the HTML attribute context.
 
-Ví dụ:
+Example:
 
 ```js
 function parseSafeLink(raw) {
@@ -215,18 +215,18 @@ const safeUrl = parseSafeLink(userProvidedUrl);
 if (safeUrl) {
   const link = document.createElement("a");
   link.href = safeUrl.href;
-  link.textContent = "Mở tài liệu";
+  link.textContent = "Open documentation";
   link.rel = "noopener noreferrer";
   link.target = "_blank";
   container.append(link);
 }
 ```
 
-Percent-encoding không thay thế URL validation. Chuỗi `%6aavascript%3a...` có thể được decode ở một lớp khác; do đó hãy parse theo đúng URL parser và kiểm tra scheme sau parse. Không dùng `encodeURIComponent()` trên toàn bộ URL; hàm này dành cho một component, không phải toàn URL.
+Percent-encoding does not replace URL validation. A string like `%6aavascript%3a...` may be decoded at another layer; therefore, parse using a proper URL parser and check the scheme after parsing. Do not call `encodeURIComponent()` on an entire URL; that function is meant for one component, not a full URL.
 
 ### 4.4. JavaScript context
 
-Tránh nhúng dữ liệu không tin cậy vào script inline:
+Avoid embedding untrusted data into inline scripts:
 
 ```html
 <script>
@@ -234,35 +234,35 @@ Tránh nhúng dữ liệu không tin cậy vào script inline:
 </script>
 ```
 
-Một chuỗi đã được JSON serialize vẫn có thể cần xử lý đặc biệt khi đặt trong HTML `<script>`, vì HTML parser có thể nhận diện thẻ đóng script trước khi JavaScript parser diễn giải chuỗi. Các ký tự như `<`, `>`, `&`, U+2028 và U+2029 cũng cần được xử lý theo serializer và môi trường sử dụng.
+Even a JSON-serialized string can still require special handling when placed inside HTML `<script>`, because the HTML parser can recognize a script closing tag before the JavaScript parser interprets the string. Characters such as `<`, `>`, `&`, U+2028, and U+2029 must also be handled according to the serializer and runtime environment.
 
-Ưu tiên:
+Prefer:
 
-- Tải dữ liệu qua endpoint JSON với `Content-Type: application/json`.
-- Đọc response bằng `response.json()` rồi render bằng DOM API an toàn.
-- Dùng framework/template serializer được thiết kế cho context đó nếu bắt buộc phải bootstrap dữ liệu.
-- Tránh `eval`, `Function` và `setTimeout`/`setInterval` nhận chuỗi.
+- Loading data through a JSON endpoint with `Content-Type: application/json`.
+- Reading the response via `response.json()` and rendering with safe DOM APIs.
+- Using a framework/template serializer designed for that context if bootstrapping data is unavoidable.
+- Avoiding `eval`, `Function`, and string-accepting `setTimeout`/`setInterval`.
 
 ### 4.5. CSS context
 
-Không ghép dữ liệu không tin cậy thành CSS tùy ý:
+Do not concatenate untrusted data into arbitrary CSS:
 
 ```js
-// Tránh: đưa chuỗi người dùng vào CSS.
+// Avoid: placing user strings into CSS.
 element.setAttribute("style", userStyle);
 
-// Tốt hơn: validate một giá trị theo allowlist.
+// Better: validate a value against an allowlist.
 const allowedColors = new Set(["red", "blue", "green"]);
 if (allowedColors.has(userColor)) {
   element.style.color = userColor;
 }
 ```
 
-Nếu sản phẩm cho phép tùy chỉnh style, xác định danh sách property và kiểu giá trị được phép; validate từng property. Không cho phép người dùng gửi một đoạn CSS tự do nếu không có threat model và cơ chế cách ly phù hợp.
+If a product allows style customization, define the list of permitted properties and value types; validate each property individually. Do not allow users to submit free-form CSS without an appropriate threat model and isolation mechanism.
 
 ### 4.6. JSON response context
 
-Khi API trả JSON, dùng serializer JSON của framework và khai báo content type đúng:
+When an API returns JSON, use the framework's JSON serializer and declare the proper content type:
 
 ```js
 res.status(200).json({
@@ -270,7 +270,7 @@ res.status(200).json({
 });
 ```
 
-Client đọc JSON như dữ liệu:
+The client reads JSON as data:
 
 ```js
 const response = await fetch("/api/profile");
@@ -278,196 +278,196 @@ const profile = await response.json();
 document.querySelector("#name").textContent = profile.displayName;
 ```
 
-Không chuyển JSON response thành HTML bằng `innerHTML`. JSON là định dạng dữ liệu; nếu đưa một trường JSON vào HTML, URL hoặc script context, vẫn phải áp dụng quy tắc của context đích.
+Do not turn a JSON response into HTML using `innerHTML`. JSON is a data format; if a JSON field is inserted into HTML, URL, or script contexts, the rules of the target context still apply.
 
-## 5. Bảng chọn cơ chế theo context
+## 5. Context-based mechanism selection table
 
-| Context đích | Ví dụ | Validation cần xem xét | Cách encode/đưa dữ liệu an toàn |
+| Target context | Example | Validation to consider | Safe encoding/data-handling approach |
 | --- | --- | --- | --- |
-| HTML text | Nội dung đoạn văn | Kiểu string, độ dài, quy tắc nghiệp vụ | Template auto-escape hoặc `textContent` |
-| HTML attribute thường | `title`, `value` | Kiểu và độ dài | Attribute encoding; DOM property |
-| URL query value | `?q=...` | Giới hạn query, kiểu tham số | `URLSearchParams` |
-| URL path segment | `/users/{id}` | Định dạng ID, quyền truy cập | Encode từng segment; router phải xử lý nhất quán |
-| URL navigation | `href`, `location` | Scheme, host, port, origin | Parse URL + allowlist + đặt vào sink an toàn |
-| JavaScript | Dữ liệu bootstrap | Schema và kiểu dữ liệu | Tránh inline script; dùng JSON endpoint/serializer context-aware |
-| CSS | Giá trị style | Property và value allowlist | DOM style property với giá trị đã validate |
-| JSON response | API payload | Schema, quyền xem dữ liệu | JSON serializer + content type; client render bằng safe sink |
-| HTML rich text | Nội dung cần cho phép một tập markup | Chính sách markup sản phẩm | HTML sanitizer chuyên dụng; không chỉ encode hoặc validate chuỗi |
+| HTML text | Paragraph content | String type, length, business rules | Template auto-escape or `textContent` |
+| Regular HTML attribute | `title`, `value` | Type and length | Attribute encoding; DOM property |
+| URL query value | `?q=...` | Query limits, parameter type | `URLSearchParams` |
+| URL path segment | `/users/{id}` | ID format, access rights | Encode each segment; router must handle consistently |
+| URL navigation | `href`, `location` | Scheme, host, port, origin | Parse URL + allowlist + pass to safe sink |
+| JavaScript | Bootstrap data | Schema and data types | Avoid inline scripts; use JSON endpoint/context-aware serializer |
+| CSS | Style values | Property and value allowlists | DOM style property with validated value |
+| JSON response | API payload | Schema, view permissions | JSON serializer + content type; client renders via safe sink |
+| HTML rich text | Content needing a subset of markup | Product markup policy | Dedicated HTML sanitizer; not just string encoding or validation |
 
-## 6. Encoding không thay thế validation
+## 6. Encoding does not replace validation
 
-### 6.1. Encode không kiểm tra quy tắc nghiệp vụ
+### 6.1. Encoding does not check business rules
 
-Giả sử endpoint nhận số lượng sản phẩm:
+Suppose an endpoint receives a product quantity:
 
 ```js
 const quantity = req.body.quantity;
 ```
 
-Nếu output encoder chuyển chuỗi thành HTML-safe, giá trị `-1000000` vẫn có thể là một số được encode hợp lệ nhưng không hợp lệ theo nghiệp vụ. Server cần kiểm tra số nguyên, miền giá trị và tồn kho trước khi cập nhật đơn hàng.
+If an output encoder makes a string HTML-safe, the value `-1000000` can still be a validly encoded number while being invalid under business rules. The server must validate integer type, value range, and inventory before updating the order.
 
-Tương tự, encode một URL không chứng minh URL thuộc host được phép; encode một email không chứng minh email có định dạng hoặc thuộc tài khoản cần cập nhật; encode một `role` không cấp quyền cho người gửi.
+Similarly, encoding a URL does not prove the URL belongs to an allowed host; encoding an email does not prove the email is well-formed or belongs to the account being updated; encoding a `role` does not grant permission to the sender.
 
-### 6.2. Validation không thay thế encoding
+### 6.2. Validation does not replace encoding
 
-Giả sử ứng dụng chỉ chấp nhận tên có chữ, dấu cách và dấu gạch nối. Một giá trị hợp lệ vẫn có thể chứa ký tự `&` hoặc dấu nháy nếu quy tắc sản phẩm cho phép. Khi render vào HTML, ký tự đó vẫn phải được encode đúng context.
+Suppose an application only accepts names containing letters, spaces, and hyphens. A valid value might still contain `&` or quotes if product rules allow them. When rendered in HTML, those characters must still be encoded for the exact context.
 
-Không thể dựa vào validation để đoán rằng mọi ký tự đặc biệt đã bị loại bỏ. Hơn nữa, cùng một giá trị có thể đi tới nhiều nơi:
+You cannot rely on validation to assume all special characters were stripped. Moreover, the same value may travel to multiple places:
 
-- HTML text trong trang hồ sơ.
-- HTML attribute trong biểu mẫu chỉnh sửa.
-- URL query trong liên kết chia sẻ.
-- JSON response cho mobile client.
-- Email HTML.
+- HTML text on a profile page.
+- An HTML attribute in an edit form.
+- A URL query in a share link.
+- A JSON response for a mobile client.
+- An HTML email.
 
-Mỗi nơi có parser và yêu cầu encoding riêng.
+Each place has its own parser and encoding requirements.
 
-### 6.3. Sanitization cũng không thay thế validation
+### 6.3. Sanitization also does not replace validation
 
-Sanitizer HTML có thể loại bỏ markup hoặc attribute không được phép, nhưng nó không xác minh:
+An HTML sanitizer can strip disallowed markup or attributes, but it does not verify:
 
-- Người dùng có quyền đăng bài hay không.
-- Nội dung có vượt giới hạn dung lượng không.
-- Liên kết có trỏ tới tài nguyên được phép không.
-- Trường dữ liệu có đúng loại và đúng quan hệ nghiệp vụ không.
+- Whether the user has permission to publish the post.
+- Whether the content exceeds size limits.
+- Whether links point to permitted resources.
+- Whether fields have the right types and business relationships.
 
-Nếu sản phẩm cho phép rich text, cần cả validation schema và sanitizer phù hợp. Nếu sản phẩm chỉ cần text, không cần chuyển input thành HTML; hãy giữ dữ liệu là text và render bằng `textContent`.
+If the product allows rich text, both schema validation and an appropriate sanitizer are needed. If the product only needs plain text, do not turn input into HTML; keep the data as text and render it via `textContent`.
 
-## 7. Thứ tự xử lý: parse, normalize, validate, store và encode
+## 7. Order of processing: parse, normalize, validate, store, and encode
 
-Một pipeline tham khảo:
+A reference pipeline:
 
 ```mermaid
 flowchart TD
-    A["Request / dữ liệu bên ngoài"] --> B["Parse theo giao thức"]
-    B --> C["Normalize theo quy tắc đã chọn"]
-    C --> D["Validate kiểu, định dạng, miền và nghiệp vụ"]
-    D --> E{"Hợp lệ?"}
-    E -->|Không| F["Từ chối / trả lỗi"]
-    E -->|Có| G["Lưu dữ liệu có cấu trúc"]
-    G --> H["Đọc cho mục đích sử dụng"]
-    H --> I["Chọn output context"]
-    I --> J["Encode hoặc sanitize đúng context"]
-    J --> K["Browser / parser đích"]
+    A["Request / external data"] --> B["Parse per protocol"]
+    B --> C["Normalize per chosen rules"]
+    C --> D["Validate type, format, range, and business rules"]
+    D --> E{"Valid?"}
+    E -->|No| F["Reject / return error"]
+    E -->|Yes| G["Store structured data"]
+    G --> H["Read for intended use"]
+    H --> I["Select output context"]
+    I --> J["Encode or sanitize for exact context"]
+    J --> K["Target browser / parser"]
 ```
 
-Các bước này cần được điều chỉnh theo giao thức và kiến trúc:
+These steps should be adapted to the protocol and architecture:
 
-1. **Parse:** hiểu cấu trúc đầu vào bằng parser phù hợp, ví dụ JSON parser hoặc URL parser.
-2. **Normalize:** áp dụng chuẩn hóa cần thiết trước khi so sánh/validate, chẳng hạn Unicode normalization hoặc URL canonicalization. Không decode tùy tiện và không decode lặp.
-3. **Validate:** kiểm tra kiểu, miền giá trị, schema, giới hạn và quy tắc nghiệp vụ trên giá trị đã được diễn giải theo quy tắc thống nhất.
-4. **Authorize:** kiểm tra chủ thể có quyền thực hiện hành động trên tài nguyên.
-5. **Store:** lưu dữ liệu theo ý nghĩa nghiệp vụ, không lưu một bản HTML-escaped chỉ để phục vụ một màn hình.
-6. **Encode at output:** khi render, chọn encoder theo đúng context cuối cùng. Cùng một dữ liệu có thể cần encode khác nhau ở từng nơi.
+1. **Parse:** interpret input structure using an appropriate parser, such as a JSON parser or URL parser.
+2. **Normalize:** apply necessary normalization before comparison/validation, such as Unicode normalization or URL canonicalization. Do not decode arbitrarily and do not decode repeatedly.
+3. **Validate:** verify type, domain, schema, bounds, and business rules on the value interpreted under consistent rules.
+4. **Authorize:** verify the subject has permission to perform the action on the resource.
+5. **Store:** persist data according to its business meaning, not an HTML-escaped copy meant for a single screen.
+6. **Encode at output:** at render time, choose the encoder matching the exact final context. The same data may need different encodings in different places.
 
-Không phải ứng dụng nào cũng cần một bước normalize riêng. Chỉ chuẩn hóa khi có quy tắc xác định và các lớp liên quan dùng cùng cách hiểu. Với URL/path, cần thống nhất parser và số lần decode giữa proxy, server và router; với Unicode, chọn dạng chuẩn theo yêu cầu tìm kiếm/định danh của sản phẩm.
+Not every application needs a separate normalization step. Normalize only when there is an explicit rule and all relevant layers share the same interpretation. For URLs/paths, align parser behavior and decode counts across proxy, server, and router; for Unicode, pick a standard form matching the product's search/identifier needs.
 
-**Encode càng gần sink càng tốt.** Nếu encode trước khi lưu, dữ liệu có thể bị double encode khi hiển thị ở context khác hoặc gây khó khăn khi dùng lại qua API. Lưu dữ liệu chuẩn hóa theo mô hình nghiệp vụ, rồi encode cho từng output.
+**Encode as close to the sink as possible.** If you encode before storing, data can become double-encoded when rendered in another context or become awkward to reuse across APIs. Store normalized data per the business model, then encode for each output.
 
-## 8. Double encoding và decode không nhất quán
+## 8. Double encoding and inconsistent decoding
 
-### 8.1. Double encoding làm hỏng hiển thị
+### 8.1. Double encoding breaks display
 
-Ví dụ dữ liệu ban đầu:
+Example original data:
 
 ```text
 An & Bình
 ```
 
-Sau HTML encoding:
+After HTML encoding:
 
 ```text
 An &amp; Bình
 ```
 
-Nếu encode thêm lần nữa:
+If encoded once more:
 
 ```text
 An &amp;amp; Bình
 ```
 
-Browser có thể hiển thị nguyên văn `&amp;` thay vì dấu `&` mong muốn. Đây là lỗi double encoding. Nó thường xuất hiện khi một lớp encode trước khi lưu, một lớp khác encode lại khi render.
+The browser displays the literal `&amp;` instead of the intended `&`. This is a double encoding bug. It typically happens when one layer encodes before storing and another encodes again at render time.
 
-### 8.2. Decode lặp có thể tạo ra cấu trúc mới
+### 8.2. Repeated decoding can create new structures
 
-Giả sử đầu vào:
+Suppose the input is:
 
 ```text
 %252e%252e%252fadmin
 ```
 
-Decode một lần có thể thành:
+Decoding once yields:
 
 ```text
 %2e%2e%2fadmin
 ```
 
-Decode lần thứ hai có thể thành:
+Decoding a second time yields:
 
 ```text
 ../admin
 ```
 
-Nếu proxy validate trước khi decode nhưng ứng dụng decode thêm lần nữa, các lớp có thể hiểu đường dẫn khác nhau. Đây là nguồn của parser differential và path traversal.
+If a proxy validates before decoding while the application decodes another time, the layers can interpret the path differently. This is a source of parser differentials and path traversal.
 
-Nguyên tắc:
+Principles:
 
-- Parse theo đúng giao thức ở ranh giới tiếp nhận.
-- Decode đúng số lần được giao thức quy định.
-- Không gọi `decodeURIComponent()` lặp cho tới khi chuỗi “trông bình thường”.
-- Validate giá trị sau khi đã được diễn giải theo cùng quy tắc với lớp sử dụng nó.
-- Kiểm thử end-to-end qua CDN, reverse proxy, web server và application router.
+- Parse strictly per protocol at the ingestion boundary.
+- Decode the exact number of times specified by the protocol.
+- Never call `decodeURIComponent()` in a loop until a string "looks normal."
+- Validate values after they have been interpreted under the same rules as the consuming layer.
+- Test end-to-end across CDN, reverse proxy, web server, and application router.
 
-## 9. Template engine và framework
+## 9. Template engines and frameworks
 
-Framework thường có cơ chế auto-escaping, nhưng lập trình viên có thể vô tình tắt nó hoặc gọi API chèn HTML thô.
+Frameworks typically provide auto-escaping mechanisms, but developers can inadvertently disable them or invoke APIs that insert raw HTML.
 
-| Công nghệ | Cơ chế mặc định thường gặp | Điểm cần rà soát |
+| Technology | Common default mechanism | Areas to audit |
 | --- | --- | --- |
-| React JSX | Text interpolation được escape | `dangerouslySetInnerHTML`, URL attributes và thư viện render HTML |
-| Angular | Binding có sanitizer theo context | `bypassSecurityTrust...`, DOM API trực tiếp |
-| Vue | `{{ value }}` hiển thị text đã escape | `v-html`, directive tự tạo và URL sink |
-| Handlebars | `{{value}}` escape HTML; `{{{value}}}` raw | Triple braces và helper trả HTML an toàn |
-| Jinja | Autoescape phụ thuộc cấu hình/environment | `safe`, `Markup`, template có autoescape tắt |
-| Template server-side khác | Tùy engine và cấu hình | Kiểm tra cơ chế escape theo từng context, không chỉ theo tên framework |
+| React JSX | Text interpolation is escaped | `dangerouslySetInnerHTML`, URL attributes, and HTML rendering libraries |
+| Angular | Bindings have context-aware sanitization | `bypassSecurityTrust...`, direct DOM APIs |
+| Vue | `{{ value }}` displays escaped text | `v-html`, custom directives, and URL sinks |
+| Handlebars | `{{value}}` escapes HTML; `{{{value}}}` is raw | Triple braces and helpers returning raw HTML |
+| Jinja | Autoescape depends on config/environment | `safe`, `Markup`, templates with autoescape disabled |
+| Other server-side templates | Depends on engine and config | Verify escaping per context, not just by framework name |
 
-### 9.1. Ví dụ template
+### 9.1. Template example
 
-Với engine hỗ trợ auto-escaping HTML:
+With an engine supporting HTML auto-escaping:
 
 ```html
 <p>{{ displayName }}</p>
 ```
 
-Không dùng cú pháp raw cho dữ liệu người dùng:
+Do not use raw syntax for user data:
 
 ```html
 <p>{{{ displayName }}}</p>
 ```
 
-Cú pháp cụ thể tùy template engine. Hãy đọc tài liệu của engine đang dùng và kiểm tra output thực tế. Auto-escaping cho HTML text không tự xác thực URL scheme, không sanitize rich HTML và không đảm bảo dữ liệu an toàn khi nhúng vào JavaScript hoặc CSS.
+Exact syntax depends on the template engine. Read your engine's documentation and inspect the actual output. Auto-escaping for HTML text does not validate URL schemes, does not sanitize rich HTML, and does not guarantee data safety when embedded in JavaScript or CSS.
 
-### 9.2. API bypass là ranh giới cần kiểm soát
+### 9.2. Bypass APIs are boundaries requiring control
 
-Những API như `dangerouslySetInnerHTML`, `v-html`, `bypassSecurityTrustHtml` hoặc helper `safe` thường báo hiệu rằng ứng dụng đang bỏ qua cơ chế escape mặc định. Không phải lúc nào cũng sai khi dùng chúng, nhưng cần:
+APIs such as `dangerouslySetInnerHTML`, `v-html`, `bypassSecurityTrustHtml`, or `safe` helpers signal that the application is bypassing default escaping. Using them is not always wrong, but requires:
 
-- Xác định dữ liệu đến từ đâu.
-- Gọi sanitizer đã được kiểm thử nếu phải render HTML không tin cậy.
-- Hạn chế số nơi được phép tạo HTML thô.
-- Review policy và test regression khi sanitizer được cập nhật.
+- Identifying where the data comes from.
+- Invoking a tested sanitizer when rendering untrusted HTML is necessary.
+- Minimizing the number of places allowed to produce raw HTML.
+- Reviewing policy and running regression tests whenever the sanitizer is updated.
 
-## 10. HTML rich text: encoding hay sanitization?
+## 10. HTML rich text: encoding or sanitization?
 
-Hai yêu cầu sản phẩm cần cách xử lý khác nhau:
+Two product requirements call for different handling:
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable approach |
 | --- | --- |
-| Hiển thị văn bản thuần, kể cả khi người dùng gõ dấu `<` | `textContent` hoặc HTML text encoding |
-| Hiển thị HTML do ứng dụng tự tạo từ dữ liệu có cấu trúc | Tạo DOM bằng API an toàn hoặc template auto-escape |
-| Hiển thị rich text do người dùng tạo | Sanitizer HTML chuyên dụng với allowlist |
-| Chấp nhận một URL ngoài | URL parser + protocol/host allowlist, rồi đặt vào URL sink an toàn |
+| Display plain text, even when users type `<` | `textContent` or HTML text encoding |
+| Display application-generated HTML from structured data | Build DOM via safe APIs or auto-escaping templates |
+| Display user-generated rich text | Dedicated HTML sanitizer with an allowlist |
+| Accept an external URL | URL parser + protocol/host allowlist, then place in a safe URL sink |
 
-Nếu dùng sanitizer như DOMPurify, cấu hình phải theo đúng tính năng:
+If using a sanitizer such as DOMPurify, configuration must match the feature:
 
 ```js
 const cleanHtml = DOMPurify.sanitize(untrustedHtml, {
@@ -476,57 +476,57 @@ const cleanHtml = DOMPurify.sanitize(untrustedHtml, {
 container.innerHTML = cleanHtml;
 ```
 
-Đây là ví dụ cho HTML profile cơ bản. Nếu sản phẩm cần link, hình ảnh hoặc thuộc tính bổ sung, cần đánh giá allowlist URL và attribute riêng. Không bật toàn bộ SVG, MathML, style hoặc custom element chỉ để giữ định dạng mà chưa phân tích nguy cơ.
+This is an example for a basic HTML profile. If the product needs links, images, or extra attributes, evaluate the URL and attribute allowlists separately. Do not enable all of SVG, MathML, `style`, or custom elements merely to keep formatting without analyzing the risks.
 
-Sanitizer không thay thế validation schema, giới hạn kích thước hoặc authorization. Nó cũng cần được cập nhật và kiểm thử khi có thay đổi phiên bản.
+A sanitizer does not replace schema validation, size limits, or authorization. It also needs to be updated and tested across version changes.
 
-## 11. Những context lồng nhau cần chú ý
+## 11. Nested contexts requiring attention
 
-Một số vị trí chứa nhiều lớp parser. Ví dụ:
+Some positions involve multiple parser layers. Example:
 
 ```html
-<a href="/search?q=VALUE">Tìm kiếm</a>
+<a href="/search?q=VALUE">Search</a>
 ```
 
-Giá trị `VALUE` nằm trong **URL query component**, đồng thời toàn bộ URL nằm trong **HTML attribute**. Cần encode query value trước bằng URL API, rồi đưa URL hoàn chỉnh vào DOM property hoặc template HTML attribute auto-escaping. Chỉ HTML-escape giá trị không bảo đảm query có cấu trúc đúng; chỉ percent-encode giá trị cũng không bảo vệ nếu toàn URL được nối vào HTML thô.
+`VALUE` sits inside a **URL query component**, while the entire URL sits inside an **HTML attribute**. Encode the query value first using URL APIs, then pass the complete URL into a DOM property or template HTML attribute auto-escaping. HTML-escaping the value alone does not ensure the query is structurally valid; percent-encoding the value alone also does not protect if the full URL is concatenated into raw HTML.
 
-Tương tự, JSON đặt trong HTML `<script>` có cả JSON/JavaScript parsing và HTML script-element parsing. Hãy tránh lồng context nếu có thể; dùng JSON endpoint riêng thường dễ kiểm soát hơn.
+Similarly, JSON placed inside HTML `<script>` undergoes both JSON/JavaScript parsing and HTML script-element parsing. Avoid nesting contexts whenever possible; using a separate JSON endpoint is usually easier to control.
 
-Quy tắc thực hành:
+Practical rules:
 
-1. Xác định **parser cuối cùng** sẽ đọc giá trị.
-2. Nếu có context lồng nhau, xử lý từng lớp theo thứ tự từ dữ liệu bên trong ra context ngoài.
-3. Ưu tiên API cấu trúc để browser tạo DOM/URL thay vì nối chuỗi.
-4. Không dùng một encoder chung cho mọi context.
+1. Identify the **final parser** that will read the value.
+2. If contexts are nested, handle each layer in order from the inner data outward to the outer context.
+3. Prefer structured APIs that let the browser construct DOM/URLs instead of string concatenation.
+4. Never use a single generic encoder for every context.
 
-## 12. CSP và Trusted Types là lớp bổ sung
+## 12. CSP and Trusted Types are complementary layers
 
-Output encoding và validation là lớp nền tảng. Có thể tăng cường bằng:
+Output encoding and validation are the foundational layers. They can be reinforced with:
 
-- **Content Security Policy (CSP):** giới hạn script/resource được phép tải hoặc thực thi. Ưu tiên nonce/hash và tránh `'unsafe-inline'` nếu có thể.
-- **Trusted Types:** trên browser hỗ trợ, buộc các DOM sink nhạy cảm nhận kiểu dữ liệu tin cậy được tạo qua policy. Policy cần sanitize thật sự; Trusted Types không tự làm sạch chuỗi.
-- **Cookie flags:** `HttpOnly`, `Secure`, `SameSite` giúp giảm một số tác động khi XSS xảy ra, nhưng không làm script cùng origin mất quyền gọi API.
+- **Content Security Policy (CSP):** restricts which scripts/resources are allowed to load or execute. Prefer nonces/hashes and avoid `'unsafe-inline'` whenever possible.
+- **Trusted Types:** in supporting browsers, forces sensitive DOM sinks to accept trusted types created via policies. Policies must actually sanitize; Trusted Types do not clean strings automatically.
+- **Cookie flags:** `HttpOnly`, `Secure`, and `SameSite` help mitigate certain impacts if XSS occurs, though they do not stop same-origin scripts from calling APIs.
 
-Không dùng CSP để thay output encoding. CSP có thể bị cấu hình quá rộng, còn browser có thể không hỗ trợ đầy đủ một số cơ chế. Hãy coi đây là defense in depth.
+Do not use CSP to replace output encoding. CSP can be configured too broadly, and browsers may not support every mechanism uniformly. Treat it as defense in depth.
 
-## 13. Thực hành: cùng một input, nhiều context
+## 13. Hands-on: one input, multiple contexts
 
-Tạo một trang lab cục bộ để so sánh cách browser xử lý dữ liệu:
+Create a local lab page to compare how the browser handles data:
 
 ```html
 <!doctype html>
 <meta charset="utf-8">
-<title>Validation và output encoding</title>
+<title>Validation and output encoding</title>
 <h1>Output context lab</h1>
 <label>
-  Nội dung:
+  Content:
   <input id="value" value="An & Bình">
 </label>
 <button id="render">Render</button>
 <section>
   <h2>Text sink</h2>
   <p id="text"></p>
-  <h2>HTML sink trong lab</h2>
+  <h2>HTML sink in lab</h2>
   <div id="html"></div>
 </section>
 <script>
@@ -534,25 +534,25 @@ Tạo một trang lab cục bộ để so sánh cách browser xử lý dữ li�
   document.querySelector("#render").addEventListener("click", () => {
     const value = input.value;
     document.querySelector("#text").textContent = value;
-    // Chỉ dùng để quan sát parser trong lab; không dùng với dữ liệu thật.
+    // Used only to observe the parser in the lab; never use with real data.
     document.querySelector("#html").innerHTML = value;
   });
 </script>
 ```
 
-Thử các giá trị:
+Test the following values:
 
-| Input | Kết quả ở `textContent` | Kết quả ở `innerHTML` |
+| Input | Result in `textContent` | Result in `innerHTML` |
 | --- | --- | --- |
-| `An & Bình` | Hiển thị nguyên văn | Parser diễn giải ký tự theo HTML |
-| `<strong>Xin chào</strong>` | Hiển thị cả dấu ngoặc nhọn như text | Tạo phần tử `strong` |
-| `<em>Browser</em>` | Hiển thị như text | Tạo phần tử `em` |
+| `An & Bình` | Displayed literally | Parser interprets characters as HTML |
+| `<strong>Hello</strong>` | Angle brackets displayed as text | Creates a `strong` element |
+| `<em>Browser</em>` | Displayed as text | Creates an `em` element |
 
-Đây là lab để quan sát khác biệt giữa text sink và HTML parser. Không đưa payload thực thi vào website thật. Sau khi quan sát, thay `innerHTML` bằng `textContent` và xác nhận cả hai vùng đều hiển thị dữ liệu như text.
+This lab observes the difference between a text sink and the HTML parser. Do not submit executable payloads to live websites. After observing, replace `innerHTML` with `textContent` and confirm both areas display data as text.
 
-### 13.1. Thực hành validation riêng biệt
+### 13.1. Practicing separate validation
 
-Thêm hàm kiểm tra tên hiển thị:
+Add a display name validation function:
 
 ```js
 function validateName(value) {
@@ -564,89 +564,89 @@ function validateName(value) {
 }
 ```
 
-Thử giá trị rỗng, quá dài, số, object và một tên hợp lệ có dấu tiếng Việt. Sau validation, vẫn render bằng `textContent`. Thử một chuỗi có ký tự markup: kết quả validation phụ thuộc quy tắc sản phẩm, nhưng nếu được chấp nhận như text thì nó vẫn phải được render bằng text sink.
+Test empty values, overly long strings, numbers, objects, and a valid name with Vietnamese diacritics. After validation, still render using `textContent`. Test a string with markup characters: validation outcome depends on product rules, but if accepted as text it must still be rendered through a text sink.
 
-### 13.2. Ma trận kiểm thử
+### 13.2. Test matrix
 
-| Mã | Kiểm thử | Điều cần chứng minh |
+| ID | Test | What to prove |
 | --- | --- | --- |
-| OUT-01 | Tên hợp lệ có dấu tiếng Việt | Validation chấp nhận; output hiển thị đúng |
-| OUT-02 | Chuỗi chứa `&`, `<`, `>` được phép như text | Output không bị parse thành markup |
-| OUT-03 | Tên vượt giới hạn | Validation từ chối trước khi lưu |
-| OUT-04 | Query value chứa `&` hoặc `=` | `URLSearchParams` giữ nguyên một giá trị |
-| OUT-05 | URL dùng protocol không được phép | URL validation từ chối dù có thể encode được |
-| OUT-06 | Rich text chứa phần tử ngoài allowlist | Sanitizer loại bỏ phần tử/attribute không được phép |
-| OUT-07 | Cùng dữ liệu render vào HTML và JSON | Mỗi output dùng serializer/context phù hợp |
-| OUT-08 | Encode hai lần | Test phát hiện hiển thị `&amp;` ngoài ý muốn |
-| OUT-09 | Decode nhiều lần | Các lớp không diễn giải URL/path khác nhau |
-| OUT-10 | Gửi request bỏ qua client validation | Server vẫn từ chối dữ liệu không hợp lệ |
+| OUT-01 | Valid name with Vietnamese diacritics | Validation accepts; output displays accurately |
+| OUT-02 | String containing `&`, `<`, `>` allowed as text | Output is not parsed as markup |
+| OUT-03 | Name exceeding limit | Validation rejects before storing |
+| OUT-04 | Query value containing `&` or `=` | `URLSearchParams` preserves a single value |
+| OUT-05 | URL using disallowed protocol | URL validation rejects even though it can be encoded |
+| OUT-06 | Rich text containing non-allowlisted elements | Sanitizer strips disallowed elements/attributes |
+| OUT-07 | Same data rendered in HTML and JSON | Each output uses the appropriate serializer/context |
+| OUT-08 | Double encoding | Test catches unintended `&amp;` display |
+| OUT-09 | Repeated decoding | Layers do not interpret URL/path differently |
+| OUT-10 | Request bypassing client validation | Server still rejects invalid data |
 
-## 14. Tình huống tổng hợp: bình luận và liên kết chia sẻ
+## 14. Capstone scenario: comments and share links
 
-**Bối cảnh:** ứng dụng cho phép người dùng đăng bình luận và thêm liên kết tham khảo. Bình luận được lưu trong database, hiển thị trên trang bài viết, trang quản trị và API JSON. Liên kết được render thành thẻ `<a>`.
+**Context:** an application lets users post comments and attach reference links. Comments are stored in the database and displayed on article pages, admin pages, and JSON APIs. Links are rendered as `<a>` tags.
 
-Thiết kế pipeline:
+Pipeline design:
 
-1. Parse request và kiểm tra schema: `comment` là string, giới hạn độ dài và dung lượng.
-2. Validate quy tắc nghiệp vụ: người dùng được phép bình luận, bài viết tồn tại và trạng thái cho phép nhận bình luận.
-3. Lưu nội dung text theo dạng dữ liệu gốc đã chuẩn hóa; không lưu HTML-escaped cho một màn hình cụ thể.
-4. Khi hiển thị bình luận, dùng `textContent` hoặc template HTML auto-escape.
-5. Parse liên kết bằng `new URL()`, chỉ cho phép protocol phù hợp (ví dụ HTTPS), kiểm tra host nếu sản phẩm cần allowlist.
-6. Đưa URL đã kiểm tra vào `link.href` bằng DOM API; nhãn liên kết dùng `textContent`.
-7. API JSON dùng serializer và content type JSON; client không chèn JSON vào `innerHTML`.
-8. Trang quản trị và email HTML áp dụng output handling riêng theo context của chúng.
+1. Parse the request and validate schema: `comment` is a string with length and payload size limits.
+2. Validate business rules: user is authorized to comment, the article exists, and its status permits comments.
+3. Store text content in its normalized original data form; do not store HTML-escaped text for one specific screen.
+4. When displaying comments, use `textContent` or HTML template auto-escaping.
+5. Parse links using `new URL()`, allow only appropriate protocols (e.g., HTTPS), and validate hosts if the product requires an allowlist.
+6. Pass the validated URL into `link.href` via a DOM API; set the link label using `textContent`.
+7. JSON APIs use a JSON serializer and JSON content type; the client never inserts JSON into `innerHTML`.
+8. Admin pages and HTML emails apply separate output handling for their respective contexts.
 
-### Mẫu báo cáo
+### Report template
 
-| Luồng | Validation | Output handling | Bằng chứng |
+| Flow | Validation | Output handling | Evidence |
 | --- | --- | --- | --- |
-| Form → database | Kiểu, độ dài, quyền đăng bài | Chưa encode theo HTML | Request và bản ghi |
-| Database → bài viết | Dữ liệu đã có schema | `textContent`/auto-escape | DOM hiển thị text |
-| URL → liên kết | Protocol, host, credentials | URL parser + DOM property | Link đích sau parse |
-| Database → API | Schema và authorization | JSON serializer | Response JSON |
-| Database → email HTML | Quy tắc dữ liệu | HTML context encoding riêng | Email preview |
+| Form → database | Type, length, posting permission | Not HTML-encoded | Request and stored record |
+| Database → article | Data matches schema | `textContent`/auto-escape | DOM displaying text |
+| URL → link | Protocol, host, credentials | URL parser + DOM property | Target link after parsing |
+| Database → API | Schema and authorization | JSON serializer | JSON response |
+| Database → HTML email | Data rules | Dedicated HTML context encoding | Email preview |
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-Thiết kế đạt khi:
+The design meets requirements when:
 
-- Server từ chối dữ liệu sai schema, sai miền hoặc không được phép theo nghiệp vụ.
-- Dữ liệu hợp lệ vẫn được giữ nguyên ý nghĩa.
-- Mỗi sink dùng đúng encoder hoặc API cấu trúc.
-- URL được kiểm tra ngữ nghĩa trước khi đưa vào navigation sink.
-- Rich text, nếu có, được sanitizer theo allowlist.
-- Không encode sớm vào database và không decode lặp ở các lớp sau.
-- Test chứng minh client-side validation có thể bị bỏ qua nhưng server vẫn kiểm tra.
+- Server rejects data violating schema, domain, or business rules.
+- Valid data preserves its exact meaning.
+- Every sink uses the proper encoder or structured API.
+- URLs undergo semantic validation before entering navigation sinks.
+- Rich text, if supported, is sanitized against an allowlist.
+- Data is never pre-encoded into the database or repeatedly decoded in later layers.
+- Tests prove client-side validation can be bypassed while the server still enforces checks.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-- Validation rồi thì không cần encode: sai, dữ liệu hợp lệ vẫn có thể chứa ký tự đặc biệt trong context đích.
-- Encode rồi thì không cần validation: sai, encoding không kiểm tra kiểu, miền giá trị, quyền hay logic nghiệp vụ.
-- HTML escape dùng được cho URL, JavaScript và CSS: sai, mỗi parser context cần cách xử lý riêng.
-- Percent-encoding làm URL đáng tin: sai, vẫn cần parse và allowlist protocol/host.
-- JSON serialization làm dữ liệu an toàn ở mọi nơi: sai, JSON không tự bảo vệ khi nhúng vào HTML script.
-- Sanitizer thay validation: sai, sanitizer xử lý markup; validation kiểm tra schema và nghiệp vụ.
-- Chỉ encode khi nhận dữ liệu: sai, encode tại output theo context cuối cùng.
-- Có thể decode lặp cho tới khi chuỗi dễ đọc: sai, decode lặp có thể làm lộ cấu trúc mới.
-- Client validation đủ để bảo vệ server: sai, server phải tự validate và authorize.
-- CSP thay thế mọi lớp: sai, CSP là defense in depth.
+- Once validated, encoding is unnecessary: false, valid data can still contain characters special in the target context.
+- Once encoded, validation is unnecessary: false, encoding does not check types, domains, permissions, or business logic.
+- HTML escaping works for URLs, JavaScript, and CSS: false, each parser context needs dedicated handling.
+- Percent-encoding makes a URL trustworthy: false, parsing and protocol/host allowlisting are still required.
+- JSON serialization makes data safe everywhere: false, JSON does not protect itself when embedded into HTML scripts.
+- A sanitizer replaces validation: false, sanitizers handle markup; validation enforces schema and business rules.
+- Encode only upon receiving data: false, encode at output for the final context.
+- Decode in a loop until the string looks readable: false, repeated decoding can expose new syntactic structures.
+- Client validation is enough to protect the server: false, the server must validate and authorize independently.
+- CSP replaces all other layers: false, CSP is defense in depth.
 
-## 16. Checklist triển khai
+## 16. Implementation checklist
 
-- [ ] Xác định source, nơi lưu và mọi sink của dữ liệu.
-- [ ] Validate kiểu, schema, giới hạn và quy tắc nghiệp vụ ở server.
-- [ ] Kiểm tra authorization riêng; không tin role hoặc user ID do client gửi.
-- [ ] Chuẩn hóa theo quy tắc xác định trước khi so sánh/validate.
-- [ ] Không dùng blacklist ký tự để thay thế validation hoặc encoding.
-- [ ] Lưu dữ liệu theo ý nghĩa nghiệp vụ, không encode sẵn cho một context.
-- [ ] Encode theo HTML text, attribute, URL, JavaScript, CSS hoặc JSON context phù hợp.
-- [ ] Dùng DOM API như `textContent`, `.value`, `createElement` khi có thể.
-- [ ] Parse và validate URL trước khi đặt vào `href`, `src` hoặc điều hướng.
-- [ ] Dùng sanitizer chuyên dụng cho rich HTML; không dùng regex.
-- [ ] Tránh double encoding và decode lặp.
-- [ ] Kiểm thử qua toàn bộ đường đi browser, proxy, server và router.
-- [ ] Bổ sung CSP/Trusted Types như các lớp giảm thiểu.
+- [ ] Identify sources, storage, and every sink for the data.
+- [ ] Validate types, schemas, bounds, and business rules on the server.
+- [ ] Check authorization separately; do not trust client-sent roles or user IDs.
+- [ ] Normalize according to explicit rules before comparison/validation.
+- [ ] Do not use character blacklists in place of validation or encoding.
+- [ ] Store data by its business meaning, not pre-encoded for one context.
+- [ ] Encode appropriately for HTML text, attribute, URL, JavaScript, CSS, or JSON contexts.
+- [ ] Use DOM APIs like `textContent`, `.value`, and `createElement` whenever possible.
+- [ ] Parse and validate URLs before placing them in `href`, `src`, or navigation calls.
+- [ ] Use a dedicated sanitizer for rich HTML; do not use regexes.
+- [ ] Avoid double encoding and repeated decoding.
+- [ ] Test across the full path: browser, proxy, server, and router.
+- [ ] Add CSP/Trusted Types as mitigation layers.
 
-### Ghi nhớ
+### Takeaway
 
-**Validation quyết định dữ liệu có được phép đi vào nghiệp vụ; output encoding quyết định dữ liệu được biểu diễn an toàn trong parser context cuối cùng.** Một giá trị có thể hợp lệ nhưng vẫn cần encode; một chuỗi đã encode vẫn có thể sai nghiệp vụ hoặc trỏ tới URL không được phép. Hãy parse và chuẩn hóa nhất quán, validate ở server, kiểm tra authorization riêng, lưu dữ liệu theo ý nghĩa gốc và encode gần sink theo đúng context. Với rich HTML, dùng sanitizer chuyên dụng. CSP và Trusted Types tăng cường bảo vệ nhưng không thay các bước nền tảng này.
+**Validation decides whether data is permitted to enter business logic; output encoding decides how data is safely represented in the final parser context.** A value can be valid yet still need encoding; an encoded string can still violate business rules or point to a disallowed URL. Parse and normalize consistently, validate on the server, check authorization separately, store data with its original meaning, and encode close to the sink for the exact context. For rich HTML, use a dedicated sanitizer. CSP and Trusted Types strengthen protection but do not replace these foundational steps.

@@ -1,1313 +1,1313 @@
-# Phân vùng mạng và cách hiểu đúng đánh đổi CAP ở mức nhập môn
+# Network Partitions and Understanding the CAP Trade-off Correctly at an Introductory Level
 
-Một nền tảng học trực tuyến đặt dịch vụ tại hai trung tâm dữ liệu để người học vẫn truy cập được khi một nơi xảy ra sự cố. Bình thường, dữ liệu được sao chép giữa hai nơi nên ứng dụng trả kết quả nhanh và thuận tiện. Nhưng một ngày, đường kết nối giữa hai trung tâm dữ liệu bị đứt: mỗi bên vẫn phục vụ được một số học viên, song không còn trao đổi thông tin đáng tin cậy với bên kia.
+An online learning platform deploys its services across two data centers so learners can still access the platform when one location experiences an outage. Normally, data is replicated between the two locations so the application returns results quickly and conveniently. But one day, the connection between the two data centers breaks: each side can still serve some learners, yet can no longer reliably exchange information with the other side.
 
-Giả sử học viên hoàn thành bài L10 ở trung tâm A, còn giảng viên cập nhật quyền xem L10 ở trung tâm B. Nếu cả hai trung tâm đều trả lời thành công ngay khi không liên lạc được nhau, ứng dụng có thể **không còn bảo đảm mọi thao tác được quan sát như một bản dữ liệu chung duy nhất**. Nếu hệ thống muốn giữ một quy tắc đọc–ghi mạnh cho dữ liệu ấy, có thể cần **từ chối hoặc trì hoãn một số thao tác** cho tới khi có đủ thông tin phối hợp.
+Suppose a learner completes lesson L10 in data center A, while an instructor updates the viewing permissions for L10 in data center B. If both data centers respond with success immediately while unable to contact each other, the application may **no longer guarantee that all operations are observed as a single shared copy of data**. If the system wants to uphold a strong read–write rule for that data, it may need to **reject or delay certain operations** until sufficient coordination information is available.
 
-Đó là tình huống mà **định lý CAP** giúp giải thích. Nhưng CAP thường bị diễn đạt sai thành “một cơ sở dữ liệu phải chọn đúng hai trong ba: Consistency, Availability, Partition tolerance”. Câu này dễ làm người mới nghĩ rằng có thể tùy ý bỏ khả năng chịu phân vùng mạng, hoặc rằng hệ nhất quán luôn chậm, hệ sẵn sàng luôn sai dữ liệu. Thực tế tinh tế hơn nhiều.
+That is the situation the **CAP theorem** helps explain. Yet CAP is often misstated as "a database must pick any two of three: Consistency, Availability, Partition tolerance." That phrasing easily leads beginners to think they can arbitrarily opt out of network partition tolerance, or that a consistent system is always slow while an available system always returns wrong data. Reality is far more subtle.
 
-Bài **“Phân vùng mạng và cách hiểu đúng đánh đổi CAP ở mức nhập môn”**, thuộc chương **Hệ thống phân tán** trong mô-đun **COMPUTER_SCIENCE_FUNDAMENTALS**, giải thích ba thuộc tính theo ngữ cảnh kỹ thuật, phân tích những kịch bản lịch sử thao tác, quorum, leader và replica, rồi liên hệ với tiến độ học, cấp chứng chỉ, phân quyền, API, mạng, hệ điều hành và dữ liệu bền vững. Mục tiêu là **biết đặt câu hỏi đúng khi một mạng phân tán bị chia cắt**, không dùng CAP như một nhãn quảng cáo sản phẩm.
+This lesson, **"Network Partitions and Understanding the CAP Trade-off Correctly at an Introductory Level,"** part of the **Distributed Systems** chapter in the **COMPUTER_SCIENCE_FUNDAMENTALS** module, explains the three properties in their technical context, analyzes operation-history scenarios, quorums, leaders, and replicas, and connects them to learning progress, certificate issuance, authorization, APIs, networking, operating systems, and durable data. The goal is **to know how to ask the right questions when a distributed network splits**, rather than using CAP as a product marketing label.
 
-## 1. Hệ thống phân tán bắt đầu từ nhiều máy và thông điệp
+## 1. Distributed systems start with multiple machines and messages
 
-### 1.1. Một máy tính khác nhiều máy tính
+### 1.1. One machine vs. multiple machines
 
-Trên một máy, các thread có thể dùng chung RAM và primitive đồng bộ như mutex để bảo vệ biến. Trong hệ phân tán, những tiến trình ở các máy khác nhau thường liên lạc bằng **thông điệp qua mạng**, mỗi máy có:
-- Bộ nhớ và tiến trình riêng.
-- Đồng hồ, hệ điều hành và scheduler riêng.
-- Khả năng bị crash/restart riêng.
-- Hàng đợi mạng, kết nối và timeout riêng.
-- Một phần dữ liệu hoặc bản sao dữ liệu.
+On a single machine, threads can share RAM and use synchronization primitives such as a mutex to protect a variable. In a distributed system, processes on different machines typically communicate by sending **messages over a network**, and each machine has:
+- Its own memory and processes.
+- Its own clock, operating system, and scheduler.
+- Its own independent ability to crash or restart.
+- Its own network queues, connections, and timeouts.
+- A portion of the data or a replica of the data.
 
-Không thể giả định các máy cùng đọc một biến RAM tức thời hay dùng một mutex cục bộ là đủ để phối hợp mọi cập nhật.
+You cannot assume that separate machines instantaneously read the same RAM variable or that a local mutex is enough to coordinate all updates.
 
-### 1.2. Vì sao cần sao chép dữ liệu?
+### 1.2. Why replicate data?
 
-Một dịch vụ có thể triển khai dữ liệu lên nhiều replica vì:
-- Muốn giảm thời gian đáp ứng cho người dùng ở nhiều vùng địa lý.
-- Muốn hệ còn hoạt động khi một máy hỏng.
-- Muốn phân tải đọc.
-- Muốn bảo vệ trước một số sự cố phần cứng.
-- Muốn bảo trì mà ít gián đoạn.
+A service may deploy data across multiple replicas because:
+- It wants to reduce response time for users across multiple geographic regions.
+- It wants the system to keep operating when one machine fails.
+- It wants to distribute read load.
+- It wants protection against certain hardware failures.
+- It wants to perform maintenance with minimal disruption.
 
-Tuy nhiên, mỗi replica mới tạo thêm câu hỏi: **khi một replica nhận bản ghi mới, replica khác biết lúc nào và theo thứ tự nào?** Đây là vấn đề giao tiếp, nhất quán và phục hồi, không chỉ là sao chép byte.
+However, each new replica raises another question: **when one replica receives a new record, when do other replicas learn about it, and in what order?** This is a problem of communication, consistency, and recovery, not merely copying bytes.
 
-### 1.3. Một kiến trúc đơn giản
+### 1.3. A simple architecture
 
 ~~~text
-              Người dùng
-                /  \
-               /    \
-              v      v
-         Trung tâm A  Trung tâm B
-          Replica A    Replica B
-               \        /
-                \      /
-             Đồng bộ trạng thái
+                Users
+                /   \
+               /     \
+              v       v
+        Data Center A  Data Center B
+          Replica A      Replica B
+               \          /
+                \        /
+            State synchronization
 ~~~
 
-Bình thường, A và B có thể gửi thông điệp và thống nhất trạng thái theo một giao thức. Khi kết nối giữa A và B ngắt, cả hai bên có thể vẫn nhận request của người dùng, nhưng không thể lập tức biết bên kia đang làm gì.
+Normally, A and B can send messages and agree on state according to a protocol. When the link between A and B breaks, both sides may still receive user requests, yet cannot immediately know what the other side is doing.
 
-**Một máy còn chạy và một dịch vụ còn phục vụ được request không đồng nghĩa toàn hệ có thể đáp ứng mọi bảo đảm dữ liệu.**
+**The fact that a machine is still running and a service can still serve requests does not mean the overall system can satisfy every data guarantee.**
 
-### 1.4. Những kiểu lỗi quan trọng
+### 1.4. Important failure types
 
-- **Crash failure:** Máy hoặc process ngừng hoạt động.
-- **Message loss:** Thông điệp bị mất.
-- **Message delay:** Thông điệp đến chậm hơn dự kiến.
-- **Network partition:** Hai nhóm node không thể trao đổi thông điệp đáng tin cậy trong một khoảng thời gian.
-- **Clock skew:** Đồng hồ của các máy không hoàn toàn trùng nhau.
-- **Byzantine behavior:** Một tác nhân có thể gửi thông tin sai hoặc hành xử tùy ý, cần mô hình chịu lỗi khác.
+- **Crash failure:** A machine or process stops operating.
+- **Message loss:** A message is dropped.
+- **Message delay:** A message arrives later than expected.
+- **Network partition:** Two groups of nodes cannot reliably exchange messages for a period of time.
+- **Clock skew:** Clocks on different machines are not completely synchronized.
+- **Byzantine behavior:** An actor may send false information or behave arbitrarily, requiring a different fault model.
 
-CAP tập trung vào khả năng giao tiếp bị phân vùng trong mô hình phân tán, **không phải** một định lý xử lý mọi dạng tấn công hoặc mọi vấn đề hiệu năng.
+CAP focuses on communication being partitioned in a distributed model, **not** a theorem for handling every kind of attack or every performance problem.
 
-## 2. Phân vùng mạng (network partition) thực sự là gì?
+## 2. What is a network partition really?
 
-### 2.1. Định nghĩa bằng khả năng giao tiếp
+### 2.1. Defined by communication ability
 
-Một **network partition** xảy ra khi tập node trong hệ thống không thể trao đổi thông điệp với những node thuộc nhóm khác theo giả định cần thiết của hệ, trong khi một số node vẫn còn hoạt động và nhận request.
+A **network partition** occurs when a subset of nodes in the system cannot exchange messages with nodes in another group under the system's required assumptions, while some nodes remain active and continue receiving requests.
 
 ~~~text
-Trước phân vùng:
+Before partition:
 
      Node A <-----------> Node B
         \                   /
          \                 /
           +---- Node C ----+
 
-Trong phân vùng:
+During partition:
 
-    Nhóm 1                 Nhóm 2
-   Node A <---> Node C      Node B
-          X X X X X X X X
-       Không trao đổi được
+     Group 1                Group 2
+    Node A <---> Node C      Node B
+           X X X X X X X X
+        Unable to communicate
 ~~~
 
-Đường bị đứt có thể ở giữa data center, zone, cụm mạng, hoặc do firewall, routing, congestion hay cơ chế điều khiển khiến thông điệp không tới. Không nhất thiết tất cả node đều ngừng chạy.
+The broken path can occur between data centers, availability zones, or network clusters, or due to firewalls, routing, congestion, or control-plane mechanisms preventing messages from arriving. Not all nodes necessarily stop running.
 
-### 2.2. Phân vùng mạng khác crash
+### 2.2. A network partition is different from a crash
 
-Nếu Node B ngừng hoạt động hoàn toàn, nó không thể phản hồi request. Nếu B vẫn hoạt động nhưng bị cô lập khỏi A và C, B **có thể** nhận request từ client nằm cùng phía và cố xử lý.
+If Node B stops operating completely, it cannot respond to requests. If B is still running but isolated from A and C, B **can** receive requests from clients on its own side and attempt to process them.
 
-Đối với Node A, khi không nhận được phản hồi từ B, A có thể khó phân biệt:
-- B đã crash.
-- Mạng mất gói.
-- B rất chậm.
-- Thông điệp đang bị trì hoãn.
-- B bị cô lập chỉ theo một hướng.
+From Node A's perspective, when no response arrives from B, A may find it hard to distinguish whether:
+- B has crashed.
+- The network is dropping packets.
+- B is very slow.
+- Messages are being delayed.
+- B is isolated in only one direction.
 
-Đây là lý do **timeout là dấu hiệu nghi ngờ**, không phải bằng chứng chắc chắn node kia đã chết.
+This is why **a timeout is a signal of suspicion**, not definitive proof that the other node is dead.
 
-### 2.3. Partition có thể bất đối xứng
+### 2.3. Partitions can be asymmetric
 
-Đường A→B có thể hoạt động nhưng B→A bị lỗi, hoặc một loại lưu lượng được cho qua còn loại khác bị chặn. Trong đời thực, topology có thể phức tạp hơn “cắt đôi bằng một đường kẻ”.
+The path A→B may work while B→A fails, or one type of traffic may pass through while another is blocked. In reality, topologies can be more complex than "sliced in two by a straight line."
 
-Vì vậy các giao thức phải xét **khả năng trao đổi thông điệp thành công theo quy tắc của chúng**, chứ không chỉ một phép ping thành công ở một chiều.
+Therefore, protocols must consider **the ability to exchange messages successfully according to their rules**, not merely a one-way successful ping.
 
-### 2.4. Mạng chậm có thể giống mạng bị chia cắt
+### 2.4. A slow network can look like a split network
 
-Giả sử server A đặt timeout 500 ms. Một thông điệp từ B mất 2 giây mới tới. A có thể kết luận B không phản hồi trong thời hạn của nó. Nhưng B không nhất thiết đã crash hoặc mất kết nối vĩnh viễn.
+Suppose server A sets a 500 ms timeout. A message from B takes 2 seconds to arrive. A may conclude that B did not respond within its deadline. Yet B has not necessarily crashed or lost connectivity permanently.
 
-Trong hệ phân tán, **không thể suy ra “đã mất vĩnh viễn” chỉ từ việc chưa nhận phản hồi ở thời điểm hiện tại** nếu không có giả định giới hạn độ trễ hoặc cơ chế lỗi mạnh hơn.
+In a distributed system, **you cannot deduce "permanently lost" solely from not having received a response yet** without bounded-delay assumptions or stronger failure mechanisms.
 
-### 2.5. Vì sao không thể đơn giản “tránh P”?
+### 2.5. Why can't you simply "avoid P"?
 
-Một ứng dụng chạy trên nhiều máy nối mạng luôn có khả năng đường giao tiếp gặp lỗi. Nhà thiết kế có thể:
-- Tăng số đường kết nối.
-- Bố trí máy trong cùng zone.
-- Dùng nhiều provider.
-- Chọn topology tốt hơn.
-- Giám sát và phục hồi nhanh.
+An application running across multiple networked machines always faces the possibility that a communication path fails. Designers can:
+- Add redundant network links.
+- Place machines within the same zone.
+- Use multiple providers.
+- Choose a better topology.
+- Monitor and recover quickly.
 
-Những giải pháp ấy **giảm xác suất/thời gian xảy ra phân vùng**, nhưng không biến mạng thành phương tiện không bao giờ mất thông điệp. Khi thật sự xảy ra phân vùng, hệ vẫn phải quyết định **phục vụ thao tác nào với bảo đảm gì**.
+Those measures **reduce the probability or duration of partitions**, but they do not turn the network into a medium that never loses messages. When a partition truly occurs, the system still must decide **which operations to serve and with what guarantees**.
 
-## 3. CAP là gì, và định lý thực sự nói về điều gì?
+## 3. What is CAP, and what does the theorem actually say?
 
-### 3.1. Ba chữ cái trong CAP
+### 3.1. The three letters in CAP
 
-- **C — Consistency:** Trong ngữ cảnh định lý CAP thường nói đến tính nhất quán mạnh kiểu **linearizability** của một đối tượng phân tán, có thể hình dung như một bản ghi duy nhất với thứ tự thao tác phù hợp thời gian thực.
-- **A — Availability:** Theo định nghĩa lý thuyết, **mỗi request được gửi tới một node không lỗi phải cuối cùng nhận được response**, ngay cả khi có phân vùng, không chỉ “API online 99,9%” như cách dùng availability trong vận hành.
-- **P — Partition tolerance:** Hệ tiếp tục hoạt động trong mô hình mà **thông điệp giữa một số nhóm node có thể bị mất hoặc trì hoãn vô hạn**, và phải xét hành vi dưới tình huống đó.
+- **C — Consistency:** In the context of the CAP theorem, this typically refers to strong consistency like **linearizability** for a distributed object, which can be pictured as a single copy with an operation order respecting real time.
+- **A — Availability:** By the theoretical definition, **every request sent to a non-failing node must eventually receive a response**, even during a partition—not merely "99.9% API uptime" as availability is used in operations.
+- **P — Partition tolerance:** The system continues operating under a model in which **messages between some groups of nodes may be lost or arbitrarily delayed**, and its behavior must be analyzed under that condition.
 
-Cần đọc cả định nghĩa và giả định của mô hình. Đặc biệt, **CAP-C không phải chữ C trong ACID**; chúng có liên hệ khi thiết kế DB nhưng không phải cùng một định nghĩa.
+You must read both the definitions and the assumptions of the model. In particular, **CAP-C is not the C in ACID**; they relate when designing databases, but they are not the same definition.
 
-### 3.2. Câu phát biểu đúng ở mức nhập môn
+### 3.2. A correct introductory statement
 
-Một cách phát biểu hữu ích:
+A useful statement is:
 
-> Khi mạng bị phân vùng, một hệ có bản sao dữ liệu ở nhiều phía không thể đồng thời luôn trả lời thành công mọi yêu cầu trên các node vẫn hoạt động và duy trì một lịch sử đọc–ghi linearizable cho cùng đối tượng nếu những thao tác ấy cần sự phối hợp không thể thực hiện qua đường bị đứt.
+> When the network is partitioned, a system with data replicated across sides cannot simultaneously always return a successful response to every request on non-failing nodes and maintain a linearizable read–write history for the same object if those operations require coordination that cannot occur across the broken link.
 
-Phát biểu cần được hiểu theo **mô hình và thao tác đang xét**, không phải một lời cấm tất cả server được phép phản hồi bất cứ gì.
+This statement must be understood in terms of **the model and operations under consideration**, not as a ban forbidding all servers from responding with anything at all.
 
-### 3.3. “Chọn hai trong ba” vì sao dễ gây hiểu lầm?
+### 3.3. Why "pick two of three" is misleading
 
-Cách nói phổ biến:
+The popular phrasing:
 
 ~~~text
-Chọn C + A, hoặc C + P, hoặc A + P
+Pick C + A, or C + P, or A + P
 ~~~
 
-dễ gây ba nhầm lẫn:
+causes three common misunderstandings:
 
-1. **P không phải một tiện ích tùy chọn** đối với hệ phân tán thực tế: partition có thể xảy ra dù không muốn.
-2. **Đánh đổi cốt lõi xuất hiện trong lúc partition** đối với những thao tác cần liên lạc qua ranh giới bị đứt. Khi mạng bình thường, nhiều hệ có thể cho cả đọc/ghi nhất quán mạnh và phản hồi thành công với điều kiện tải/lỗi phù hợp.
-3. **C và A không phải nút bật/tắt tuyệt đối** của sản phẩm: những API, key, kiểu thao tác, mức nhất quán và vị trí client khác nhau có thể có hành vi khác nhau.
+1. **P is not an optional feature** for real distributed systems: partitions can happen whether you want them or not.
+2. **The core trade-off appears during a partition** for operations that require communication across the broken boundary. When the network is healthy, many systems can provide both strongly consistent reads/writes and successful responses under normal load and failure conditions.
+3. **C and A are not absolute on/off switches** for a product: different APIs, keys, operation types, consistency levels, and client locations can exhibit different behavior.
 
-Cách đặt câu hỏi hiệu quả hơn:
+A more effective question to ask is:
 
-**“Khi các replica không thể trao đổi thông điệp, thao tác nào cần giữ một thứ tự dữ liệu toàn cục, và thao tác nào được phép trả kết quả từ trạng thái cục bộ?”**
+**"When replicas cannot exchange messages, which operations must preserve a single global data order, and which operations are allowed to return results from local state?"**
 
-### 3.4. CAP không nói rằng mạng nhanh hay chậm
+### 3.4. CAP does not say whether the network is fast or slow
 
-CAP là một kết quả về **khả năng bảo đảm tính chất dưới lỗi giao tiếp**, không phải công thức ước lượng:
-- Mbps băng thông.
+CAP is a result about **which properties can be guaranteed under communication failures**, not an estimation formula for:
+- Bandwidth in Mbps.
 - P95 API latency.
-- Throughput database.
-- Chi phí cloud.
-- Số replica tối ưu.
+- Database throughput.
+- Cloud cost.
+- Optimal replica count.
 
-Các đặc tính hiệu năng có thể chịu ảnh hưởng bởi cơ chế nhất quán, nhưng muốn biết tốc độ cần đo và phân tích thêm **quorum, round-trip, disk I/O, serialization, index và workload**.
+Performance characteristics can be affected by consistency mechanisms, but to know actual speed you must measure and analyze **quorums, round-trips, disk I/O, serialization, indexes, and workload**.
 
-### 3.5. CAP không phải toàn bộ lý thuyết hệ phân tán
+### 3.5. CAP is not the entirety of distributed systems theory
 
-Hệ thực tế còn phải xét:
-- Durability và backup.
-- Consistency level cụ thể hơn linearizability/eventual.
-- Atomic transaction nhiều đối tượng.
+Real systems must also account for:
+- Durability and backups.
+- Consistency levels more specific than linearizability/eventual.
+- Multi-object atomic transactions.
 - Isolation.
 - Failure recovery.
-- Network latency ngoài trường hợp partition.
-- Security và authorization.
-- Chi phí vận hành và khả năng mở rộng.
-- Các mục tiêu SLO theo request.
+- Network latency outside partition scenarios.
+- Security and authorization.
+- Operational cost and scalability.
+- Per-request SLO targets.
 
-CAP là **một công cụ lập luận tập trung**, không phải bảng chọn database hoàn chỉnh.
+CAP is **a focused reasoning tool**, not a complete database selection checklist.
 
-## 4. Consistency trong CAP: đọc–ghi như một bản sao duy nhất
+## 4. Consistency in CAP: reading and writing as if there were one copy
 
-### 4.1. Đối tượng chia sẻ và lịch sử thao tác
+### 4.1. Shared objects and operation histories
 
-Ta bắt đầu bằng một key đơn giản:
+Let us start with a simple key:
 
 ~~~text
 Key: lesson:L10:visibility
-Value ban đầu: public
+Initial value: public
 ~~~
 
-Hai replica A và B cùng giữ bản sao logic của key này. Ứng dụng có các thao tác:
+Two replicas A and B both hold a logical copy of this key. The application has these operations:
 - WRITE(key, newValue).
-- READ(key) trả về value đã ghi theo hợp đồng.
+- READ(key), returning a written value according to the contract.
 
-Để phân tích consistency, ta xét **thời điểm request bắt đầu, lúc trả response, giá trị nhận được và sự chồng lấn giữa các thao tác**. Không thể chỉ nhìn trạng thái ở cuối ngày.
+To analyze consistency, we examine **when each request starts, when it returns a response, the value observed, and overlaps between operations**. You cannot just look at the state at the end of the day.
 
-### 4.2. Linearizability: tính nguyên tử theo thứ tự thời gian thực
+### 4.2. Linearizability: atomicity in real-time order
 
-Một lịch sử thao tác được gọi là **linearizable** nếu có thể tưởng tượng mỗi thao tác đã hoàn thành xảy ra tức thời tại **một điểm nào đó giữa lúc gọi và lúc trả kết quả**, sao cho:
+An operation history is called **linearizable** if every completed operation can be imagined as taking effect instantaneously at **some single point between its invocation and its response**, such that:
 
-1. Các thao tác tuân thủ **đặc tả tuần tự** của đối tượng.
-2. Nếu thao tác X **hoàn thành trước khi** thao tác Y **bắt đầu**, X phải đứng trước Y trong thứ tự logic.
-3. Những thao tác chồng lấn có thể được sắp thứ tự phù hợp với kết quả và đặc tả.
+1. The operations obey the **sequential specification** of the object.
+2. If operation X **completes before** operation Y **begins**, X must precede Y in the logical order.
+3. Overlapping operations may be ordered in any way consistent with the results and specification.
 
-Đây là **một tính chất của lịch sử quan sát được**, không nhất thiết có một bản sao vật lý duy nhất hay mọi node ghi vào RAM cùng thời điểm.
+This is **a property of the observed history**, not a requirement that there literally be one physical copy or that every node writes to RAM at the same instant.
 
-### 4.3. Ví dụ một lịch sử linearizable
+### 4.3. Example of a linearizable history
 
 ~~~text
-Thời gian ------------------------------------------>
+Time ------------------------------------------------>
 
 Client A: WRITE(x = 7) ------- OK
 Client B:                          READ(x) ---> 7
 ~~~
 
-WRITE đã trả OK **trước** khi READ bắt đầu; nếu READ trên cùng đối tượng trả 7 và không có ghi khác, lịch sử phù hợp linearizability.
+WRITE returned OK **before** READ started; if READ on the same object returns 7 and there are no other writes, the history is consistent with linearizability.
 
-Ví dụ tiếp theo cũng có thể hợp lệ:
+The next example can also be valid:
 
 ~~~text
 Client A: WRITE(x = 7) ----------- OK
 Client B:           READ(x) ------------> 0
 ~~~
 
-Vì READ bắt đầu khi WRITE vẫn đang diễn ra, hai thao tác **chồng lấn**; READ trả giá trị cũ có thể phù hợp với một thứ tự tuần tự đặt READ trước điểm linearization của WRITE. Không thể kết luận sai chỉ vì nhìn timestamp bắt đầu mà không xét khoảng thực thi.
+Because READ starts while WRITE is still in progress, the two operations **overlap**; READ returning the old value can fit a sequential order that places READ before the linearization point of WRITE. You cannot conclude a violation merely by looking at start timestamps without considering execution intervals.
 
-### 4.4. Ví dụ vi phạm sau một WRITE đã hoàn tất
+### 4.4. Example of a violation after a completed WRITE
 
 ~~~text
-Ban đầu x=0
+Initially x=0
 
 Client A -> Replica A: WRITE(x=7) ---> OK
 
-                       Một khoảng sau
+                       Some time later
 
 Client B -> Replica B: READ(x)  -----> 0
 ~~~
 
-Nếu không có ghi khác, WRITE thành công đã hoàn tất trước khi READ bắt đầu, nhưng READ thấy 0. Với mô hình một key register và giao diện đã cam kết linearizability, lịch sử này **không hợp lệ**.
+If there were no other writes, a successful WRITE completed before READ started, yet READ observed 0. Under a single-key register model with an interface promising linearizability, this history is **invalid**.
 
-Một hệ eventual consistency có thể vẫn coi READ 0 là **đúng theo hợp đồng yếu hơn**. Vấn đề nằm ở **bảo đảm đã công bố**, không phải cứ đọc cũ thì có bug trong mọi hệ.
+An eventual consistency system might still treat READ 0 as **valid under its weaker contract**. The issue lies in the **promised guarantee**, not that reading stale data is a bug in every system.
 
-### 4.5. Linearizability không có nghĩa mọi đọc luôn thấy “đúng giờ nhất”
+### 4.5. Linearizability does not mean every read sees the "exact wall-clock latest"
 
-Hai client không có đồng hồ tuyệt đối đồng bộ. Định nghĩa dựa vào thứ tự thực tế của **sự kiện gọi và trả kết quả** (real-time precedence), không yêu cầu mọi timestamp trên server trùng nhau.
+Two clients do not share perfectly synchronized clocks. The definition relies on the actual ordering of **invocation and response events** (real-time precedence), not requiring server timestamps to match.
 
-Một read chồng lấn với write có thể thấy cũ hoặc mới tùy thứ tự hợp lệ. Không nên đồng nhất linearizability với “mọi replica cập nhật bytes tại cùng thời điểm vật lý”.
+A read overlapping a write may observe either the old or the new value depending on a valid ordering. You should not equate linearizability with "all replicas update bytes at the same physical instant."
 
-### 4.6. Đọc trên một object khác giao dịch nhiều object
+### 4.6. Single-object reads differ from multi-object transactions
 
-CAP thường được giới thiệu với một **read/write register** có bản sao. Một database có thể cung cấp linearizable operation cho một key nhưng **không tự suy ra transaction nguyên tử xuyên nhiều key**.
+CAP is typically introduced using a replicated **read/write register**. A database may provide linearizable operations for a single key without **automatically implying atomic transactions across multiple keys**.
 
-Ví dụ:
-- key A là số suất còn lại.
-- key B là enrollment của học viên.
+For example:
+- Key A is remaining seats.
+- Key B is a learner's enrollment.
 
-Muốn cập nhật cả hai như một transaction cần thêm phạm vi atomicity/isolation phù hợp. **Consistency mạnh của từng key không tự tạo giao dịch nhiều key nguyên tử**.
+Updating both as a transaction requires appropriate atomicity/isolation scope. **Strong consistency per key does not automatically create atomic multi-key transactions.**
 
-### 4.7. Linearizability khác serializability
+### 4.7. Linearizability differs from serializability
 
-- **Serializability**: Các transaction cho kết quả tương đương một thứ tự tuần tự hợp lệ, nhưng định nghĩa cơ bản không bắt buộc tôn trọng thứ tự thời gian thực của mọi transaction không chồng lấn.
-- **Strict serializability**: Kết hợp serializability với thứ tự thời gian thực; mạnh hơn serializability cơ bản.
+- **Serializability:** Transactions produce results equivalent to some valid sequential order, though the basic definition does not require respecting real-time order between non-overlapping transactions.
+- **Strict serializability:** Combines serializability with real-time ordering; stronger than basic serializability.
 
-Hai tính chất này thuộc phân tích transaction. **Linearizability** thường diễn đạt cho thao tác trên object; khi bàn tới transaction phải xác định lịch sử và abstraction được áp dụng.
+These two properties belong to transaction analysis. **Linearizability** is usually stated for operations on objects; when discussing transactions, one must specify the history and abstraction being applied.
 
-Không đánh đồng **CAP-C** với toàn bộ chữ **Consistency của ACID**, vốn liên quan các bất biến hợp lệ khi transaction biến đổi trạng thái.
+Do not equate **CAP-C** with the entire **Consistency letter in ACID**, which concerns preserving defined validity invariants across state-transforming transactions.
 
-## 5. Availability trong CAP: không chỉ là uptime
+## 5. Availability in CAP: not just uptime
 
-### 5.1. Định nghĩa trong mô hình lý thuyết
+### 5.1. Definition in the theoretical model
 
-Trong phát biểu CAP, availability thường được hiểu là:
+In the CAP formulation, availability is typically understood as:
 
-> Mỗi request được gửi tới một node **không bị lỗi** cuối cùng phải nhận được một response hợp lệ theo thao tác, kể cả trong điều kiện partition của mô hình.
+> Every request sent to a **non-failing** node must eventually receive a valid response for the operation, even under the partition conditions of the model.
 
-Nếu một replica vẫn sống và nhận request nhưng mãi không trả lời vì phải chờ replica bị cô lập, nó **không đáp ứng** thuộc tính availability này. Việc trả lỗi “không phục vụ” cho mọi request không nên được coi là vừa đạt availability của thao tác vừa giữ consistency một cách miễn phí: cần phân biệt response bình thường với refusal/unavailable.
+If a replica is alive and receives a request, yet waits forever because it must hear from an isolated replica, it **does not satisfy** this availability property. Returning an "unavailable" error to every request should not be treated as achieving both operation availability and consistency for free: one must distinguish normal operation responses from refusals/unavailable errors.
 
-### 5.2. Availability trong vận hành là khái niệm khác
+### 5.2. Operational availability is a different concept
 
-Một SLO có thể nói “99,95% request trong tháng trả HTTP 2xx hoặc 3xx trong 300 ms”. Đây là **operational availability**, có thời hạn, phạm vi và phương pháp đo.
+An SLO might state "99.95% of requests in a month return HTTP 2xx or 3xx within 300 ms." This is **operational availability**, which has a time window, scope, and measurement method.
 
-CAP-A không tự quy định:
-- 99,95% uptime.
-- P99 dưới 300 ms.
-- Error budget theo tháng.
-- Không có request nào timeout trong vận hành.
+CAP-A does not by itself specify:
+- 99.95% uptime.
+- P99 under 300 ms.
+- Monthly error budgets.
+- Zero request timeouts in production.
 
-Không được thay hai khái niệm bằng nhau khi thảo luận kiến trúc.
+Do not swap the two concepts interchangeably in architectural discussions.
 
-### 5.3. Một câu trả lời lỗi có được tính không?
+### 5.3. Does an error response count?
 
-Trong hệ thực tế, trả HTTP 503 hoặc lỗi “không có quorum” có thể là cách **giữ dữ liệu an toàn**, thừa nhận request không thể được phục vụ theo hợp đồng mạnh tại thời điểm ấy. Đó **không phải** cùng kết quả với việc thao tác ghi thành công.
+In real systems, returning HTTP 503 or a "no quorum" error can be a way to **keep data safe**, acknowledging that the request cannot be served under the strong contract at that moment. That is **not** the same outcome as completing a write successfully.
 
-Nếu người dùng hỏi “có đọc được bài học không?”, server trả “tạm thời không thể xác minh quyền” là một response HTTP hợp lệ ở tầng giao thức nhưng **không phải hoàn thành thành công yêu cầu đọc bài**. Cần nêu rõ availability metric đang đếm loại kết quả nào.
+If a user asks "can I read this lesson?", a server replying "temporarily unable to verify permissions" is a valid HTTP response at the protocol layer, yet **not a successful completion of the lesson-read request**. You must specify which kinds of outcomes an availability metric counts.
 
-### 5.4. Từ chối ghi nhưng vẫn phục vụ đọc có thể là chính sách hợp lý
+### 5.4. Rejecting writes while still serving reads can be a sound policy
 
-Một hệ có thể cho phép:
-- Đọc metadata public từ bản sao cache.
-- Không cho cập nhật quyền truy cập khi mất quorum.
-- Đọc trạng thái thanh toán từ leader có quorum.
-- Ghi telemetry vào buffer tạm nếu chính sách cho phép.
-- Từ chối cấp chứng chỉ cho tới khi kiểm tra được uniqueness.
+A system can allow:
+- Reading public metadata from cached replicas.
+- Disallowing access-permission updates when quorum is lost.
+- Reading payment state from a leader with quorum.
+- Buffering telemetry writes temporarily if policy allows.
+- Refusing certificate issuance until uniqueness can be verified.
 
-Vì vậy không nhất thiết phải chọn “toàn database tắt” hoặc “toàn database trả stale data”. **Đánh đổi có thể diễn ra theo endpoint, loại dữ liệu và thao tác**.
+Therefore, you do not have to choose between "shut down the entire database" and "let the entire database return stale data." **The trade-off can be made per endpoint, data type, and operation.**
 
-### 5.5. Những giả định cần nói rõ
+### 5.5. Assumptions that must be stated explicitly
 
-Nếu không có node nào reachable từ client, service không thể trả response dù replication hoàn hảo. Availability trong CAP là tính chất đặt trong **mô hình node đang hoạt động và request tới được node đó**.
+If no node is reachable from the client, the service cannot return a response regardless of how good replication is. Availability in CAP is defined within **a model where nodes are active and requests reach those nodes**.
 
-Trong vận hành, lỗi DNS, load balancer, client offline, firewall, credentials, CPU exhaustion và vô số nguyên nhân khác cũng làm ứng dụng không truy cập được. CAP **không bao phủ mọi kiểu mất khả dụng**.
+In operations, DNS failures, load balancers, offline clients, firewalls, credentials, CPU exhaustion, and countless other causes also make an application unreachable. CAP **does not cover every form of unavailability**.
 
-## 6. Chứng minh trực giác của đánh đổi CAP bằng hai replica
+## 6. Intuitive proof of the CAP trade-off using two replicas
 
-### 6.1. Bối cảnh
+### 6.1. Setup
 
-Giả sử hai replica A và B đều phục vụ cùng một key x:
+Suppose two replicas A and B both serve the same key x:
 
 ~~~text
-Ban đầu:
+Initially:
     A.x = 0
     B.x = 0
 
-Đường A <----X----> B bị ngắt.
+Link A <----X----> B is broken.
 ~~~
 
-Ở thời điểm này, một client vẫn kết nối tới A, client khác vẫn kết nối tới B. Các replica không thể gửi thông điệp qua chỗ đứt để biết tình trạng của nhau.
+At this moment, one client can still connect to A, and another client can still connect to B. The replicas cannot send messages across the break to learn each other's state.
 
-### 6.2. Client ghi ở A
+### 6.2. A client writes at A
 
 ~~~text
 Client 1 --> A: WRITE(x=1)
 
-A chọn trả OK trước khi có xác nhận từ B
-=> A.x có thể là 1
-=> B.x vẫn là 0 trong thời gian không liên lạc
+A chooses to return OK before receiving confirmation from B
+=> A.x can be 1
+=> B.x remains 0 while communication is down
 ~~~
 
-Nếu hệ yêu cầu **write thành công ở cả hai phía**, A không thể biết B đã thấy giá trị 1 khi liên kết đang đứt. A có thể chờ hoặc từ chối, tức đánh đổi availability đối với WRITE tại A.
+If the system requires **the write to succeed on both sides**, A cannot know whether B has seen the value 1 while the link is broken. A can wait or reject, thereby trading off availability for WRITE at A.
 
-### 6.3. Client đọc tại B
+### 6.3. A client reads at B
 
 ~~~text
-Sau khi A đã trả WRITE OK
+After A has returned WRITE OK
 
 Client 2 --> B: READ(x)
 
-B chỉ biết trạng thái cục bộ x=0
+B knows only its local state x=0
 ~~~
 
-B có hai hướng thiết kế:
+B has two design choices:
 
-- **Trả x=0 ngay:** Đọc thành công với dữ liệu cục bộ, nhưng vi phạm linearizability nếu READ bắt đầu sau WRITE(x=1) đã hoàn tất.
-- **Chờ phối hợp hoặc từ chối đọc:** Giữ khả năng không trả sai theo hợp đồng mạnh, nhưng request đọc tại B không có kết quả thành công sẵn có trong thời gian partition.
+- **Return x=0 immediately:** The read succeeds using local data, yet violates linearizability if READ started after WRITE(x=1) already completed.
+- **Wait for coordination or reject the read:** Preserves the guarantee of not returning stale data under the strong contract, yet the read request at B has no available successful result during the partition.
 
-B không thể phân biệt hai thế giới chỉ từ trạng thái local:
-1. A chưa hề nhận WRITE.
-2. A đã nhận và xác nhận WRITE(x=1) nhưng thông điệp không tới B.
+B cannot distinguish two worlds from its local state alone:
+1. A never received a WRITE.
+2. A received and acknowledged WRITE(x=1), but the message could not reach B.
 
-Đây là **lập luận indistinguishability**: nếu hai lịch sử khác nhau trông giống hệt nhau đối với B, B không thể trả lời cùng một giá trị mà đồng thời đáp ứng cả yêu cầu cũ/mới trong mọi lịch sử.
+This is the **indistinguishability argument**: if two different histories look identical to B, B cannot return the same value and simultaneously satisfy both old and new requirements in every history.
 
-### 6.4. Điều gì nếu A không trả WRITE OK?
+### 6.4. What if A does not return WRITE OK?
 
-Nếu A chọn chờ B xác nhận rồi mới báo thành công, hệ có thể **giữ tính nhất quán mạnh**, nhưng client ở A sẽ bị trì hoãn hoặc nhận lỗi khi mạng chưa phục hồi. Đây là hành vi **ưu tiên C trong lúc P xảy ra**, chấp nhận giảm availability của thao tác.
+If A chooses to wait for B's confirmation before reporting success, the system can **preserve strong consistency**, yet the client at A will be delayed or receive an error while the network remains unrecovered. This is **prioritizing C while P occurs**, accepting reduced operation availability.
 
-### 6.5. Vì sao không thể đợi “chỉ một chút là biết”?
+### 6.5. Why can't you wait "just a little bit to find out"?
 
-Không có cơ sở chắc chắn khi nào mạng phục hồi trong mô hình partition không giới hạn. Chờ 1 giây, 10 giây hoặc 1 giờ không biến một thông điệp không thể gửi thành đã được xác nhận.
+There is no guarantee of when the network will recover under an unbounded partition model. Waiting 1 second, 10 seconds, or 1 hour does not turn an undeliverable message into a confirmed one.
 
-Timeout chỉ quy định **ngừng đợi sau bao lâu**, không chứng minh bên kia không có ghi mới. Nếu bỏ qua xác nhận và báo OK, ta đã chọn một hợp đồng nhất quán khác.
+A timeout only defines **how long to wait before giving up**, not proof that the other side had no new writes. If you skip confirmation and report OK, you have chosen a different consistency contract.
 
-### 6.6. Một sơ đồ quyết định
+### 6.6. A decision diagram
 
 ~~~text
-                 Có partition
-                      |
-                      v
-            Request cần trạng thái
-              nhất quán toàn cục?
-                 /           \
-               Có             Không/được phép stale
-                |                   |
-                v                   v
-      Có quorum/đủ phối hợp?  Có thể phục vụ local
-          /        \          theo hợp đồng yếu hơn
-        Có          Không
-        |             |
-        v             v
-     Xử lý và     Chờ/từ chối
-     trả OK        một số thao tác
+                    Partition occurs
+                           |
+                           v
+               Does the request require
+               globally consistent state?
+                  /               \
+                Yes                No / stale allowed
+                 |                       |
+                 v                       v
+      Quorum / enough coordination?   Can serve locally
+          /              \            under weaker contract
+        Yes               No
+         |                 |
+         v                 v
+    Process and       Wait / reject
+     return OK       some operations
 ~~~
 
-Sơ đồ là **cách suy nghĩ**, không phải thuật toán triển khai được cho mọi hệ. Những thao tác chỉ đọc dữ liệu bất biến hay chỉ xử lý thông tin cục bộ có thể có bảo đảm khác, và quorum cũng không tự biến mọi thiết kế thành linearizable.
+This diagram is **a way of thinking**, not an algorithm ready to implement for every system. Operations that only read immutable data or only touch local information can have different guarantees, and a quorum alone does not automatically make every design linearizable.
 
-### 6.7. Không nên chỉ nhìn giá trị cuối cùng
+### 6.7. Do not look only at the final value
 
-Sau khi mạng nối lại, hai replica có thể hội tụ về x=1. Nhưng nếu trong thời gian partition B đã trả x=0 sau khi A báo WRITE OK, **lịch sử từng vi phạm linearizability** rồi. Hội tụ cuối cùng không làm thay đổi lịch sử quan sát trong quá khứ.
+After the network reconnects, both replicas may converge to x=1. Yet if during the partition B returned x=0 after A reported WRITE OK, **the history already violated linearizability**. Eventual convergence does not erase past observed histories.
 
-Ngược lại, một hệ có thể từ chối ghi lúc partition rồi thành công sau phục hồi; việc gián đoạn không chứng minh dữ liệu đã bị mất hoặc sai.
+Conversely, a system may reject writes during a partition and succeed after recovery; temporary interruption does not prove that data was lost or corrupted.
 
-## 7. CP: ưu tiên tính nhất quán mạnh khi phân vùng xảy ra
+## 7. CP: prioritizing strong consistency when a partition happens
 
-### 7.1. CP là cách gọi tắt, không phải nhãn tuyệt đối
+### 7.1. CP is shorthand, not an absolute label
 
-Trong phân loại thông dụng, **CP** nói về một hệ cố giữ consistency mạnh trong tình huống partition, chấp nhận rằng **một số request không thể được phục vụ thành công** khi các node không phối hợp đủ.
+In common classification, **CP** refers to a system that strives to preserve strong consistency during a partition, accepting that **some requests cannot be served successfully** when nodes cannot coordinate sufficiently.
 
-Ví dụ:
-- Không cho ghi mới vào bản sao cô lập khi thiếu quorum.
-- Chặn hoặc từ chối một số thao tác đọc cần trạng thái mới nhất.
-- Chỉ cho bên có leader/quorum hợp lệ tiếp tục xử lý.
-- Sau khi liên lạc phục hồi, đồng bộ node bị tụt lại trước khi phục vụ những thao tác đòi consistency mạnh.
+Examples:
+- Disallowing new writes on an isolated replica without quorum.
+- Blocking or rejecting certain reads that require the latest state.
+- Allowing only the side with a valid leader/quorum to continue processing.
+- After connectivity recovers, syncing lagging nodes before serving operations that demand strong consistency.
 
-Điều đó không có nghĩa mọi request từ mọi node đều luôn bị từ chối. **Phía có quorum có thể tiếp tục phục vụ**, còn phía cô lập không đủ điều kiện phải chờ hoặc trả lỗi.
+This does not mean every request on every node is always rejected. **The side with quorum may continue serving**, while the isolated side lacking the required conditions must wait or return errors.
 
-### 7.2. Ví dụ cụm ba replica
+### 7.2. Three-replica cluster example
 
 ~~~text
-Ban đầu:
+Initially:
     A <----> B <----> C
-    A, B, C có cùng log/state cam kết.
+    A, B, C share the same committed log/state.
 
-Phân vùng:
+Partition:
     [ A <----> B ]   X   [ C ]
 
-Nhóm A-B: 2 trong 3 node
-Node C:   1 trong 3 node
+Group A-B: 2 of 3 nodes
+Node C:    1 of 3 nodes
 ~~~
 
-Với một giao thức yêu cầu majority quorum **2 trong 3** để cam kết ghi, nhóm A-B có thể có đủ node để tiến triển. Node C không thể tự cam kết những ghi đòi majority.
+Under a protocol requiring a majority quorum of **2 out of 3** to commit writes, group A-B can have enough nodes to make progress. Node C cannot commit writes that require a majority on its own.
 
-Nếu client chỉ có thể kết nối tới C, một WRITE cần linearizability có thể phải trả “không có quorum/temporarily unavailable”. Đó là **đánh đổi availability trên phía thiểu số**, không phải tất cả dữ liệu biến mất.
+If a client can only reach C, a WRITE requiring linearizability may have to return "no quorum/temporarily unavailable." That is **trading off availability on the minority side**, not losing all data.
 
-### 7.3. Tại sao chỉ một leader chưa đủ?
+### 7.3. Why a single leader alone is not enough
 
-Một hệ có thể chỉ định A là leader, nhưng khi partition A bị cô lập, những node còn lại cần quyết định **liệu có được bầu leader mới** và lúc nào leader cũ mất quyền cam kết.
+A system may designate A as leader, yet when A is isolated by a partition, the remaining nodes must decide **whether they may elect a new leader** and when the old leader loses authority to commit.
 
-Nếu không có nhiệm kỳ, quorum hoặc cơ chế phân định quyền ghi, có thể xảy ra **split brain**: hai node cùng nghĩ mình là leader và cùng xác nhận những ghi không thể sắp thứ tự nhất quán.
+Without terms, quorums, or a mechanism partitioning write authority, **split brain** can occur: two nodes both believe they are leader and both confirm writes that cannot be consistently ordered.
 
-Một leader an toàn cần **giao thức bầu chọn, thứ tự log, cam kết và phục hồi** phù hợp, không chỉ một biến boolean isLeader trong RAM.
+A safe leader requires proper **election, log ordering, commit, and recovery protocols**, not merely an `isLeader` boolean variable in RAM.
 
-### 7.4. Đọc ở phía có quorum cũng phải đúng giao thức
+### 7.4. Reads on the quorum side must also follow protocol
 
-Một hệ consensus có majority không tự có nghĩa bất kỳ follower trong đa số luôn được phép trả GET local như một linearizable read. Follower có thể tụt lại hoặc chưa áp dụng log tương ứng.
+A consensus system having a majority does not automatically mean any follower in the majority may serve a local GET as a linearizable read. A follower may lag behind or not yet have applied the corresponding log entry.
 
-Một **linearizable read path** có thể cần:
-- Đọc qua leader đã xác minh quyền lãnh đạo.
-- Một bước xác nhận quorum/read index phù hợp.
-- Leader lease dưới giả định thời gian nghiêm ngặt và hợp đồng được chứng minh.
-- Chờ state machine áp dụng log đã cam kết.
+A **linearizable read path** may require:
+- Reading through a leader whose leadership has been verified.
+- An appropriate quorum/read-index verification step.
+- A leader lease under strict timing assumptions and a proven contract.
+- Waiting for the state machine to apply committed log entries.
 
-Cách thực hiện khác nhau giữa hệ thống. **Quorum cho ghi không tự làm mọi local read nhất quán mạnh**.
+Implementations vary across systems. **A write quorum does not automatically make every local read strongly consistent.**
 
-### 7.5. Khi nào ưu tiên CP?
+### 7.5. When to prioritize CP
 
-Các thao tác có thể cần bảo đảm mạnh:
-- Không cấp vượt số lượng chỗ học còn lại.
-- Không phát hành hai chứng chỉ cùng định danh khi domain cấm.
-- Không cho tài khoản đã bị thu hồi quyền tiếp tục truy cập dữ liệu nhạy cảm chỉ vì bản sao cũ.
-- Cập nhật trạng thái giao dịch tài chính.
-- Đổi chủ sở hữu một resource độc quyền.
+Operations that may need strong guarantees:
+- Not enrolling beyond remaining seat capacity.
+- Not issuing two certificates with the same identifier when forbidden by the domain.
+- Not allowing an account whose permissions were revoked to keep accessing sensitive data due to a stale replica.
+- Updating financial transaction state.
+- Transferring ownership of an exclusive resource.
 
-Dù vậy, “CP” không tự đảm bảo các bất biến này: còn cần **transaction, ràng buộc duy nhất và authorization** theo đúng phạm vi.
+Even so, "CP" does not automatically guarantee these invariants: you also need **transactions, uniqueness constraints, and authorization** at the proper scope.
 
-### 7.6. CP không giải quyết mọi vấn đề
+### 7.6. CP does not solve every problem
 
-Một hệ giữ linearizability cho key x vẫn có thể:
-- Mất dữ liệu do không có backup hoặc cấu hình durability yếu.
-- Trả HTTP lỗi do quá tải dù mạng không partition.
-- Có giao dịch nhiều key sai.
-- Lộ dữ liệu qua API phân quyền sai.
-- Có P99 latency rất cao.
-- Gặp deadlock ở tầng ứng dụng.
+A system maintaining linearizability for key x can still:
+- Lose data due to missing backups or weak durability settings.
+- Return HTTP errors from overload even without a network partition.
+- Have broken multi-key transactions.
+- Leak data through an API with faulty authorization.
+- Suffer very high P99 latency.
+- Encounter application-level deadlocks.
 
-CAP-C là một tính chất quan trọng, **không là bảo chứng tổng quát cho mọi khía cạnh an toàn**.
+CAP-C is an important property, **not a blanket guarantee for all aspects of safety**.
 
-## 8. AP: ưu tiên tiếp tục phục vụ dưới phân vùng
+## 8. AP: prioritizing continued service under partitions
 
-### 8.1. AP thường mang nghĩa chấp nhận consistency yếu hơn
+### 8.1. AP usually means accepting weaker consistency
 
-Trong phân loại phổ biến, **AP** nói đến việc các node còn hoạt động vẫn phục vụ request trong lúc không thể phối hợp qua partition, đổi lại không luôn cung cấp lịch sử đọc–ghi linearizable cho dữ liệu có bản sao.
+In common classification, **AP** refers to active nodes continuing to serve requests while unable to coordinate across a partition, in exchange for not always providing a linearizable read–write history for replicated data.
 
 ~~~text
-A và B bị phân vùng:
+A and B are partitioned:
 
-A nhận WRITE(status="done") -> OK tại A
-B nhận READ(status)         -> có thể thấy "pending"
+A receives WRITE(status="done") -> OK at A
+B receives READ(status)         -> may observe "pending"
 
-Sau khi mạng phục hồi:
-A và B trao đổi thay đổi, hòa giải hoặc hội tụ
+After network recovery:
+A and B exchange changes, reconcile, or converge
 ~~~
 
-Nếu ứng dụng đã công bố eventual consistency, B thấy pending một thời gian **có thể là hành vi được phép**. Nhưng phải định nghĩa cách hội tụ, xử lý ghi xung đột và thời hạn/điều kiện đồng bộ; AP không có nghĩa “kết quả nào cũng được”.
+If the application specifies eventual consistency, B observing "pending" for a time **can be allowed behavior**. However, you must define how convergence works, how conflicting writes are handled, and the sync conditions or deadlines; AP does not mean "any result is fine."
 
-### 8.2. Availability phụ thuộc loại thao tác
+### 8.2. Availability depends on the operation type
 
-Nếu một API chỉ cần đọc một bản sao cục bộ, nó có thể tiếp tục trả dữ liệu ngay. Nhưng nếu một API yêu cầu **chỉ cấp chứng chỉ khi mọi điều kiện toàn cục cùng đúng**, việc trả thành công không kiểm tra điều kiện có thể làm sai nghiệp vụ.
+If an API only needs to read a local replica, it can keep returning data right away. But if an API requires **issuing a certificate only when all global conditions hold simultaneously**, returning success without checking those conditions can violate business rules.
 
-Một hệ có thể **cung cấp local-write API** với bảo đảm yếu cho ghi nhật ký, nhưng tắt API bảo đảm strong uniqueness. Không cần buộc toàn ứng dụng cùng một chiến lược.
+A system can **offer a local-write API** with weak guarantees for logging, while disabling an API requiring strong uniqueness. You do not have to force the whole application into a single strategy.
 
-### 8.3. Ví dụ phù hợp với dữ liệu có thể chậm đồng bộ
+### 8.3. Examples suited to delayed synchronization
 
-Một số workload cho phép kết quả cũ trong giới hạn:
-- Số lượt xem gần đúng.
-- Danh sách bài học được đề xuất.
-- Thống kê tương tác không phải căn cứ cấp quyền.
-- Trạng thái online/presence hiển thị cho người khác.
-- Telemetry có thể đẩy lên khi mạng trở lại.
+Some workloads tolerate bounded staleness:
+- Approximate view counts.
+- Recommended lesson lists.
+- Interaction statistics not used to grant permissions.
+- Online/presence status displayed to other users.
+- Telemetry that can be uploaded when connectivity returns.
 
-Những lựa chọn này phải nói rõ **mức chậm cho phép** và trường hợp dữ liệu cục bộ chưa cập nhật. Nếu giao diện báo “đã ghi bền và toàn cục” dù mới nhận vào RAM local, đó là lỗi hợp đồng, không phải lựa chọn AP có kỷ luật.
+These choices must explicitly state the **acceptable staleness** and what happens when local data is not yet updated. If an interface reports "durably and globally saved" when it only accepted data into local RAM, that is a contract violation, not a disciplined AP choice.
 
-### 8.4. Hai phía cùng ghi: phải xử lý xung đột
+### 8.4. Both sides writing: conflicts must be handled
 
-Giả sử hai replica cùng nhận update trên profile:
+Suppose two replicas concurrently receive profile updates:
 
 ~~~text
 A: displayName = "An"
 B: displayName = "Anh"
 
-Mạng phục hồi -> Hai giá trị khác nhau
+Network recovers -> Two different values
 ~~~
 
-Có nhiều chính sách:
-- Chọn một phiên bản theo một thứ tự xác định.
-- Giữ cả hai phiên bản, yêu cầu người dùng chọn.
-- Merge những thay đổi trên các field không xung đột.
-- Sử dụng CRDT cho một kiểu dữ liệu phù hợp.
-- Gửi những xung đột nghiệp vụ về một nguồn có thẩm quyền.
+Several policies exist:
+- Choose one version according to a deterministic order.
+- Keep both versions and ask the user to choose.
+- Merge changes on non-conflicting fields.
+- Use CRDTs for suitable data types.
+- Route business conflicts to an authoritative source.
 
-**Không có thuật toán merge tổng quát luôn giữ đúng mọi quy tắc nghiệp vụ.** Một phép merge cho tên hiển thị không thể tự dùng lại cho số dư tài khoản.
+**There is no universal merge algorithm that preserves every business rule.** A merge rule for a display name cannot simply be reused for an account balance.
 
-### 8.5. Eventual consistency không tự tương đương “mọi ghi đều thành công”
+### 8.5. Eventual consistency does not automatically mean "every write succeeds"
 
-Nếu client ghi vào replica local, node có thể hết đĩa, crash hoặc không có quyền. AP không biến storage thành vô hạn hay tự loại bỏ lỗi ứng dụng. Availability CAP đặt giả định về node không lỗi và response, **không hứa mọi hoạt động đều thành công khi phần cứng hoặc đầu vào bất hợp lệ**.
+If a client writes to a local replica, that node may run out of disk space, crash, or reject unauthorized access. AP does not make storage infinite or eliminate application errors. CAP availability assumes non-failing nodes and valid responses, **not guaranteeing that every operation succeeds regardless of hardware failures or invalid inputs**.
 
-Nếu cần bảo đảm bền vững qua mất một node, một local write được ACK ở một bản sao duy nhất có thể chưa đủ. Cần tách **acceptance, replication, acknowledgment và durability**.
+If durability across single-node loss is required, a local write ACKed by a single replica may not suffice. You must separate **acceptance, replication, acknowledgment, and durability**.
 
-### 8.6. Khi nào ưu tiên AP?
+### 8.6. When to prioritize AP
 
-Có thể hợp lý nếu:
-- Mục tiêu quan trọng nhất là tiếp tục nhận hoạt động cục bộ dưới mạng lỗi.
-- Ứng dụng có thể giải thích và xử lý conflict.
-- Thao tác có tính giao hoán/đơn điệu hoặc có mô hình merge rõ.
-- Dữ liệu cũ không gây rò quyền, chi tiền, cấp tài nguyên vượt giới hạn.
-- Sau lỗi có cơ chế đồng bộ, kiểm tra và sửa bất đồng.
+It may make sense if:
+- The highest priority is continuing to accept local activity under faulty networks.
+- The application can explain and handle conflicts.
+- Operations are commutative/monotonic or have a clear merge model.
+- Stale data does not leak permissions, spend money, or oversell limited resources.
+- Mechanisms exist after failure to sync, audit, and repair discrepancies.
 
-Nếu không có cách hòa giải dữ liệu, “chọn AP” có thể chỉ **đẩy khó khăn sang giai đoạn phục hồi**.
+If there is no way to reconcile data, "choosing AP" may simply **push the difficulty onto the recovery phase**.
 
-## 9. “CA” có nghĩa gì trong tranh luận CAP?
+## 9. What does "CA" mean in CAP debates?
 
-### 9.1. Tại sao danh sách CA/CP/AP không phải menu tùy ý?
+### 9.1. Why CA/CP/AP is not an arbitrary menu
 
-Nếu hệ có **một bản sao duy nhất**, không có partition giữa nhiều replica của cùng đối tượng, có thể cung cấp một số bảo đảm nhất quán mạnh và phục vụ request trong điều kiện node vẫn sống. Nhưng khi node duy nhất lỗi, availability giảm, và hệ chưa giải quyết bài toán bản sao khi mất mạng.
+If a system has **a single copy**, there is no partition between multiple replicas of the same object, so it can offer certain strong consistency guarantees and serve requests while that node is alive. Yet when that single node fails, availability drops, and the system has not solved multi-replica behavior under network loss.
 
-Nếu hệ nhiều node nhưng giả định **kết nối luôn hoạt động**, cũng có thể thiết kế để đạt consistency và availability dưới các điều kiện nhất định. Khi giả định không còn đúng, hệ cần **định nghĩa hành vi dưới partition**.
+If a multi-node system assumes **connectivity never fails**, it can also be designed for consistency and availability under specific conditions. Once that assumption no longer holds, the system must **define behavior under partitions**.
 
-Do đó từ “CA” trong bảng phân loại thường mang ý nghĩa **không xem partition là tình huống phải chịu được**, không phải một kiểu DB có phép màu tránh mạng bị đứt.
+Thus "CA" in classification tables usually means **not treating partitions as a scenario to tolerate**, not a magical database type immune to broken links.
 
-### 9.2. “Không cần chịu partition” có phải lựa chọn được không?
+### 9.2. Is "no need to tolerate partitions" a valid choice?
 
-Có thể chọn triển khai đơn node để giảm rủi ro bất đồng replica. Nhưng không thể dùng quyết định đó để khẳng định một dịch vụ nhiều vùng địa lý **không bao giờ bị chia cắt**. Khi có kết nối mạng và nhiều tiến trình phối hợp, partition vẫn là rủi ro.
+You can choose a single-node deployment to avoid replica divergence risks. But you cannot use that decision to claim a multi-region service **will never be partitioned**. Whenever a network connects coordinating processes, partitions remain a risk.
 
-Một architecture có thể **fail stop** khi phát hiện mất liên lạc, thay vì cố hoạt động trong mọi tình huống. Đó là một **chính sách phản ứng với lỗi**, không phải sự phủ nhận hiện tượng vật lý.
+An architecture may **fail stop** when detecting lost communication instead of trying to operate in every situation. That is a **failure-response policy**, not a denial of physical reality.
 
-### 9.3. Không gọi một sản phẩm là CA chỉ vì test không gặp partition
+### 9.3. Do not call a product CA just because tests saw no partitions
 
-Một test với 100% gói đến đúng hạn không quan sát được trade-off CAP. Để biết behavior dưới partition, cần kiểm thử:
-- Node không nhận thông điệp.
-- Node tách thành các nhóm.
-- Ghi/đọc tới từng phía.
-- Network hồi phục với các bản ghi xung đột.
-- Các request đang chờ ở giữa quá trình chuyển trạng thái.
+A test with 100% of packets arriving on time does not observe the CAP trade-off. To understand behavior under partitions, you must test:
+- Nodes not receiving messages.
+- Nodes split into separate groups.
+- Reads and writes directed to each side.
+- Network recovery with conflicting writes.
+- In-flight requests during state transitions.
 
-**Không có bằng chứng từ đường thành công rằng hệ sẽ giữ cả C và A khi phân vùng.**
+**Success on the happy path provides no evidence that a system preserves both C and A during a partition.**
 
-## 10. Bảng so sánh cách ứng xử với partition
+## 10. Comparison table of partition behaviors
 
-| Tình huống | Ưu tiên C theo mô hình CP | Ưu tiên A theo mô hình AP |
+| Scenario | Prioritizing C (CP model) | Prioritizing A (AP model) |
 | --- | --- | --- |
-| Bên thiểu số không liên lạc được đa số | Có thể từ chối/chờ ghi cần quorum | Có thể nhận ghi local theo hợp đồng yếu |
-| Đọc dữ liệu đã cập nhật ở phía khác | Có thể chờ/từ chối nếu không xác minh được độ mới | Có thể trả phiên bản cũ |
-| Hai phía cùng chỉnh một key | Cố tránh hai ghi độc lập cùng được cam kết mạnh | Cần chính sách conflict/merge sau đó |
-| Khi mạng phục hồi | Đồng bộ node tụt lại với log/state đã cam kết | Trao đổi thay đổi và hòa giải |
-| Dữ liệu cực nhạy với stale read | Phù hợp hơn nếu kiểm soát đúng đường đọc/quyền | Có rủi ro nếu dùng local stale data thiếu kiểm soát |
-| Telemetry/gợi ý gần đúng | Có thể không cần bảo đảm mạnh | Có thể phù hợp nếu có chấp nhận chậm |
-| Lỗi vận hành khác như disk full | Vẫn có thể lỗi | Vẫn có thể lỗi |
-| Tự động giải quyết business invariant | Không | Không |
-| Đảm bảo backup/restore | Không từ nhãn CP | Không từ nhãn AP |
+| Minority side cannot reach majority | May reject or wait on writes needing quorum | May accept local writes under a weak contract |
+| Reading data updated on the other side | May wait or reject if freshness cannot be verified | May return an older version |
+| Both sides modify the same key | Tries to prevent two independent writes from both strongly committing | Requires a conflict/merge policy afterward |
+| When network recovers | Syncs lagging nodes to committed log/state | Exchanges updates and reconciles |
+| Data highly sensitive to stale reads | Better suited if read and permission paths are properly controlled | Risky if uncontrolled local stale data is used |
+| Telemetry / approximate recommendations | May not need strong guarantees | Can fit well if staleness is acceptable |
+| Other operational faults like disk full | Can still fail | Can still fail |
+| Automatically enforces business invariants | No | No |
+| Guarantees backup/restore | Not from the CP label | Not from the AP label |
 
-Bảng là **mô hình quyết định**, không phải bảng xếp hạng sản phẩm. Một database có thể hỗ trợ nhiều mức consistency theo cấu hình hoặc theo từng thao tác. Trong một service, các dữ liệu khác nhau có thể cần những chính sách khác nhau.
+This table is a **decision model**, not a product ranking. A single database may support multiple consistency levels by configuration or per operation. Within one service, different kinds of data may require different policies.
 
-### 10.1. Câu hỏi thay cho “nên chọn CP hay AP?”
+### 10.1. Better questions than "should we choose CP or AP?"
 
-Hãy viết:
-- “Trong lúc hai vùng không liên lạc, có cho phép học viên **ghi ghi chú cá nhân** vào local replica không?”
-- “Trong lúc mất quorum, có cho phép **cấp chứng chỉ mới** không?”
-- “Nếu profile A và B cùng được sửa, phần mềm có thể **merge** hay cần người quyết định?”
-- “Một request **đọc quyền truy cập** có được phép nhận bản sao cũ không?”
-- “Một ACK ghi có nghĩa đã ở **RAM, disk, quorum hay nguồn bền**?”
+Write down:
+- "While two regions cannot communicate, may learners **save personal notes** to a local replica?"
+- "While quorum is lost, may the system **issue new certificates**?"
+- "If profile copies A and B are both edited, can the software **merge** them or must a user decide?"
+- "May a **read-permissions** request receive a stale replica?"
+- "Does a write ACK mean data is in **RAM, disk, a quorum, or an authoritative durable store**?"
 
-Trả lời các câu này giúp thiết kế cụ thể hơn nhiều so với chọn một nhãn hai chữ.
+Answering these questions yields a far more concrete design than picking a two-letter label.
 
-## 11. Quorum: vì sao nhiều replica không nhất thiết tăng số phía được ghi?
+## 11. Quorums: why more replicas do not always mean more writable sides
 
-### 11.1. Quorum là số lượng xác nhận cần thiết
+### 11.1. A quorum is the required number of acknowledgments
 
-Một **quorum** là một tập đủ số thành viên để một thao tác được phép đi tiếp theo giao thức. Ví dụ cụm có N=5 replica, một giao thức majority quorum yêu cầu:
+A **quorum** is a sufficient set of members for an operation to proceed under a protocol. For example, in a cluster of N=5 replicas, a majority quorum protocol requires:
 
 \[
 Q=\left\lfloor\frac{N}{2}\right\rfloor+1
 =\left\lfloor\frac{5}{2}\right\rfloor+1=3.
 \]
 
-Một phía chỉ có hai node sẽ **không đủ majority**. Một phía có ba node có thể tiến triển nếu các điều kiện còn lại của giao thức được đáp ứng.
+A side with only two nodes will **lack a majority**. A side with three nodes can make progress if the protocol's remaining conditions are satisfied.
 
-### 11.2. Tính chất giao nhau
+### 11.2. The intersection property
 
-Với N=5, bất kỳ hai tập có **ít nhất ba thành viên** trong cùng một tập năm node phải có ít nhất một thành viên chung.
+With N=5, any two subsets of **at least three members** drawn from the same set of five nodes must share at least one common member.
 
-Lý do: nếu hai tập ba node không giao nhau, tổng cộng sẽ cần sáu node khác nhau, mâu thuẫn với N=5.
+Reason: if two three-node sets were disjoint, six distinct nodes would be required in total, contradicting N=5.
 
-Tổng quát, với hai tập R và W được chọn trong cùng N replica:
+In general, for two subsets R and W chosen from the same N replicas:
 
 \[
 R+W>N
 \]
 
-là một điều kiện **đủ về giao nhau của hai tập** nếu các tập thực sự được chọn trong cùng N thành viên, theo mô hình đơn giản.
+is a **sufficient condition for the two sets to overlap** if the sets are indeed drawn from the same N members under the simple model.
 
-Tính chất giao nhau là một **thành phần rất quan trọng** khi thiết kế quorum, nhưng **không tự bảo đảm linearizability**.
+The intersection property is a **crucial building block** when designing quorums, yet **does not by itself guarantee linearizability**.
 
-### 11.3. Ví dụ nhóm 3–2
+### 11.3. The 3–2 split example
 
 ~~~text
 N=5:
   A, B, C, D, E
 
 Partition:
-  Nhóm 1: [A, B, C]  = 3
-  Nhóm 2: [D, E]     = 2
+  Group 1: [A, B, C]  = 3
+  Group 2: [D, E]     = 2
 
 Majority quorum = 3
 ~~~
 
-Nếu giao thức cần majority để cam kết:
-- Nhóm ABC có đủ số node về mặt hình thức.
-- Nhóm DE không thể tự cam kết một ghi đòi majority.
+If the protocol requires a majority to commit:
+- Group ABC has enough nodes numerically.
+- Group DE cannot commit a majority-required write on its own.
 
-Nhưng nếu ABC không có leader hợp lệ, các node chưa bầu được leader hoặc storage chậm, nó vẫn có thể không xử lý thành công ngay. **Có đủ số node không đồng nghĩa bảo đảm luôn tiến triển tức thì**.
+However, if ABC lacks a valid leader, nodes have not elected a leader yet, or storage is slow, it still may not succeed immediately. **Having enough nodes does not guarantee instant progress.**
 
-### 11.4. Ví dụ nhóm 2–2
+### 11.4. The 2–2 split example
 
-Với N=4 và quorum majority Q=3:
+With N=4 and majority quorum Q=3:
 
 ~~~text
 Partition:
-  Nhóm 1: [A, B]
-  Nhóm 2: [C, D]
+  Group 1: [A, B]
+  Group 2: [C, D]
 
-Mỗi nhóm có 2 < 3.
+Each group has 2 < 3.
 ~~~
 
-Không nhóm nào có đa số, nên một giao thức phải có majority sẽ không cam kết các ghi mới chỉ dựa trên những nhóm ấy. Đây là lý do số node lẻ thường được dùng cho cụm consensus: với cùng một mức chịu lỗi node, số voter chẵn có thể không tăng khả năng tiếp tục ghi như người mới kỳ vọng.
+Neither group has a majority, so a protocol requiring a majority will not commit new writes using only those groups. This is why odd node counts are commonly used for consensus clusters: for the same node-failure tolerance, an even number of voters may not increase write availability as beginners expect.
 
-Tuy nhiên lựa chọn 3 hay 5 voters còn phụ thuộc quorum latency, failure domains và chi phí; không phải **cứ nhiều node hơn là hệ luôn sẵn sàng hơn**.
+Still, choosing 3 versus 5 voters depends on quorum latency, failure domains, and cost; **more nodes do not automatically make a system more available**.
 
-### 11.5. R, W và N trong cơ chế đọc–ghi quorum
+### 11.5. R, W, and N in quorum read–write mechanisms
 
-Một họ thiết kế replica có thể dùng:
-- N: số bản sao mong muốn.
-- W: số replica cần xác nhận ghi.
-- R: số replica cần tham gia đọc.
+One family of replica designs uses:
+- N: desired number of replicas.
+- W: replicas required to acknowledge a write.
+- R: replicas required to participate in a read.
 
-Có một quy tắc trực giác:
+There is an intuitive rule:
 
 \[
 R+W>N.
 \]
 
-Nó giúp đảm bảo read quorum và write quorum giao nhau trong mô hình **quorum cố định trên cùng tập replica**. Với N=3, R=2, W=2, một lượt đọc hai replica và một lượt ghi được xác nhận bởi hai replica sẽ có ít nhất một replica chung.
+It ensures that read quorums and write quorums overlap in a model with **fixed quorums over the same set of replicas**. With N=3, R=2, W=2, a read across two replicas and a write acknowledged by two replicas will share at least one replica.
 
-Nhưng **không được kết luận từ phép cộng này rằng mọi hệ dùng R=2, W=2 đều linearizable**. Phải xét:
-- Thứ tự các ghi đồng thời.
-- Khi nào write được coi committed.
-- Read có thực hiện reconciliation/read repair không.
-- Replica có thể trả version chưa cam kết hay không.
-- Quorum có thật sự là trên cùng tập node hay có sloppy quorum.
-- Membership change, failure, hinted handoff.
-- Có leader/consensus hoặc read protocol đủ mạnh không.
+Yet **you must not conclude from this inequality alone that every system using R=2, W=2 is linearizable**. You must examine:
+- Ordering of concurrent writes.
+- When a write is considered committed.
+- Whether reads perform reconciliation/read repair.
+- Whether replicas can return uncommitted versions.
+- Whether quorums are truly over the same node set or use sloppy quorums.
+- Membership changes, failures, and hinted handoff.
+- Whether there is a sufficiently strong leader/consensus or read protocol.
 
-### 11.6. Quorum không phải “lấy ý kiến đa số về giá trị”
+### 11.6. A quorum is not "voting on the most common value"
 
-Nếu hai replica có value x=10 và replica thứ ba có x=8, một read quorum không có nghĩa cứ “hai phiếu 10 thắng” là luôn đúng. Một replica có thể giữ giá trị mới nhất nhưng chưa được nhân rộng, hoặc các phiên bản có quan hệ nhân quả khác nhau.
+If two replicas hold x=10 and a third holds x=8, a read quorum does not mean "two votes for 10 win" is always right. One replica might hold the newest value not yet propagated, or versions might have different causal histories.
 
-Quorum là **một phần giao thức**, không phải bộ đếm phiếu giản đơn trên giá trị trả về.
+A quorum is **part of a protocol**, not a naive majority poll over returned values.
 
-### 11.7. Quorum và latency
+### 11.7. Quorums and latency
 
-Nếu cần ba xác nhận trên năm node, thời gian response có thể phụ thuộc **thành viên xác nhận chậm thứ ba** trong nhóm được chờ, cùng network RTT, disk durability và scheduling. Nếu một replica rất chậm, giao thức có thể dùng các node khác để đạt quorum, tùy cấu trúc.
+If three acknowledgments out of five nodes are required, response time can depend on the **third-fastest acknowledging member** in the group being awaited, along with network RTT, disk durability, and scheduling. If one replica is very slow, the protocol may use other nodes to form the quorum, depending on architecture.
 
-Tăng W có thể tăng phạm vi xác nhận nhưng ảnh hưởng latency hoặc khả năng phục vụ dưới lỗi. Đây là đánh đổi vận hành cần đo, **không là công thức CAP cho throughput**.
+Increasing W can broaden acknowledgment coverage, yet impacts latency or availability under faults. That is an operational trade-off to measure, **not a CAP formula for throughput**.
 
-### 11.8. Quorum membership phải có quy tắc
+### 11.8. Quorum membership must follow rules
 
-Khi thêm hoặc xóa replica, hai phía có thể có **nhận thức khác nhau về danh sách thành viên**. Nếu mỗi phía tự tính majority trên một tập cũ/mới không phối hợp, tính chất giao nhau có thể bị phá.
+When adding or removing replicas, two sides may have **different views of the member list**. If each side computes a majority over an uncoordinated old or new set, the intersection property can break.
 
-Các giao thức consensus xử lý reconfiguration bằng những quy tắc membership đặc biệt, chẳng hạn **joint consensus** trong một số thiết kế. Không tự thay N từ 3 thành 5 ở từng node độc lập rồi coi quorum vẫn đúng.
+Consensus protocols handle reconfiguration with special membership rules, such as **joint consensus** in some designs. Do not independently change N from 3 to 5 on individual nodes and assume quorums stay valid.
 
-## 12. Leader, Raft và replicated state machine ở mức nhập môn
+## 12. Leaders, Raft, and replicated state machines at an introductory level
 
-### 12.1. Ý tưởng của log được sao chép
+### 12.1. The idea of a replicated log
 
-Một cách xây dựng dịch vụ có consistency mạnh là cho các node thống nhất **thứ tự các lệnh** trong một log rồi áp dụng vào cùng một state machine xác định.
+One way to build a strongly consistent service is to have nodes agree on **the order of commands** in a log and apply them to the same deterministic state machine.
 
 ~~~text
-Command log đã cam kết:
+Committed command log:
   1. CreateLesson(L10)
   2. SetVisibility(L10, private)
   3. RecordCompletion(U42, L10)
 
-Replica A áp dụng 1 -> 2 -> 3
-Replica B áp dụng 1 -> 2 -> 3
-Replica C áp dụng 1 -> 2 -> 3
+Replica A applies 1 -> 2 -> 3
+Replica B applies 1 -> 2 -> 3
+Replica C applies 1 -> 2 -> 3
 ~~~
 
-Nếu lệnh cùng một thứ tự và logic cập nhật đủ xác định, các replica có thể tạo cùng trạng thái logic theo mô hình.
+If commands share the same order and update logic is sufficiently deterministic, replicas can produce the same logical state under the model.
 
-### 12.2. Raft giải quyết vấn đề nào?
+### 12.2. What problem does Raft solve?
 
-**Raft** là một thuật toán consensus có leader để các replica đạt thỏa thuận về một log trong những giả định nhất định của hệ lỗi crash/network.
+**Raft** is a leader-based consensus algorithm enabling replicas to agree on a log under specific assumptions about crash and network faults.
 
-Các ý tưởng quan trọng:
-- **Leader election** qua nhiệm kỳ (term).
-- **Log replication** từ leader sang follower.
-- **Commit** các entry theo điều kiện quorum/an toàn của giao thức.
-- **Safety** của log đã cam kết qua thay đổi leader.
-- **Recovery** khi node quay trở lại và nhận log thiếu.
+Key ideas:
+- **Leader election** via terms.
+- **Log replication** from leader to followers.
+- **Committing** entries under the protocol's quorum and safety conditions.
+- **Safety** of committed log entries across leader changes.
+- **Recovery** when a node returns and receives missing log entries.
 
-Raft không là cơ chế tự động làm mọi business API đúng; ứng dụng còn phải **xây state machine và đường đọc/ghi** dựa trên log đúng cách.
+Raft is not a mechanism that automatically makes every business API correct; the application still must **build its state machine and read/write paths** properly on top of the log.
 
-### 12.3. Một ghi được xử lý ra sao?
+### 12.3. How is a write processed?
 
 ~~~text
-Client gửi WRITE(x=7)
+Client sends WRITE(x=7)
           |
           v
         Leader
           |
-          | đề xuất log entry
+          | proposes log entry
           v
-  Followers nhận entry
+ Followers receive entry
           |
-          | đủ acknowledgments theo quy tắc commit
+          | enough acknowledgments per commit rules
           v
-    Entry được commit
-          |
-          v
-  State machine áp dụng thay đổi
+    Entry is committed
           |
           v
-   Client nhận success
+State machine applies change
+          |
+          v
+   Client receives success
 ~~~
 
-Sơ đồ khái niệm, không thể dùng làm bản cài đặt chính xác của Raft. Điều kiện commit của Raft liên quan term và log matching, không chỉ đếm bất kỳ ba ACK rời rạc. Một leader cũng phải theo dõi trạng thái áp dụng trước khi trả kết quả nếu response phụ thuộc hiệu ứng của lệnh.
+This is a conceptual diagram and cannot serve as an exact Raft implementation. Raft's commit conditions involve terms and log matching, not merely counting any three isolated ACKs. A leader must also track application status before replying if the response depends on the command's effect.
 
-### 12.4. Safety và liveness của consensus
+### 12.4. Safety and liveness of consensus
 
-**Safety:** Hai leader hợp lệ không được tạo những quyết định cam kết mâu thuẫn trong lịch sử cho cùng vị trí log theo giao thức.
+**Safety:** Two valid leaders must never produce conflicting committed decisions in the history for the same log position under the protocol.
 
-**Liveness:** Hệ cuối cùng tiến triển nếu đủ node còn hoạt động, thông điệp được chuyển trong những điều kiện thời gian phù hợp và scheduler cho phép.
+**Liveness:** The system eventually makes progress if enough nodes remain operational and messages are delivered under suitable timing conditions and scheduler behavior.
 
-Trong một mạng **asynchronous không có giới hạn trễ**, không thể mặc nhiên bảo đảm thời điểm leader election/commit hoàn tất. Trong thực tế, Raft dùng timeout ngẫu nhiên và dựa vào những giai đoạn mạng đủ ổn định để tiến triển.
+In a purely **asynchronous network with no delay bounds**, you cannot unconditionally guarantee when leader election or commit completes. In practice, Raft uses randomized timeouts and relies on periods of sufficient network stability to make progress.
 
-### 12.5. Mất leader có thể gây khoảng trống phục vụ
+### 12.5. Losing a leader can create a service gap
 
-Khi leader crash hoặc bị cách ly:
-1. Follower phát hiện không thấy heartbeat trong khoảng timeout.
-2. Một candidate bắt đầu election.
-3. Nếu có majority và điều kiện log đáp ứng, có thể bầu leader.
-4. Client chuyển tới leader mới hoặc retry theo cơ chế tương ứng.
+When a leader crashes or becomes isolated:
+1. Followers detect missing heartbeats past a timeout.
+2. A candidate starts an election.
+3. If a majority and log conditions are met, a leader can be elected.
+4. Clients switch to the new leader or retry via the appropriate mechanism.
 
-Quá trình này tạo **một khoảng giảm availability/latency**, dù cụm cuối cùng tiếp tục được. CAP không nói hệ chuyển leader trong bao nhiêu mili-giây; đó là mục tiêu thiết kế và đo đạc.
+This process creates **a period of reduced availability or increased latency**, even though the cluster eventually continues. CAP does not say how many milliseconds a leader transition takes; that is a design and measurement target.
 
-### 12.6. Leader cũ vẫn có thể còn sống
+### 12.6. An old leader may still be alive
 
-Một leader cũ nằm ở phía thiểu số có thể vẫn:
-- Chạy process.
-- Nhận request từ client cục bộ.
-- Chưa biết rằng phía đa số đã bầu leader mới.
+An old leader on the minority side may still:
+- Have its process running.
+- Receive requests from local clients.
+- Not yet know that the majority side elected a new leader.
 
-Một giao thức an toàn không cho leader cũ **cam kết những ghi mâu thuẫn không cần majority**. Nhưng nếu nó đã nhận request rồi timeout, client cần hiểu **trạng thái ghi có thể chưa chắc chắn**, không tự retry một thao tác có tác dụng phụ mà không có idempotency.
+A safe protocol prevents the old leader from **committing conflicting writes without a majority**. Yet if it received a request and then timed out, the client must treat **the write status as uncertain**, rather than blindly retrying an operation with side effects without idempotency.
 
-### 12.7. Consensus không đồng nghĩa mọi DB phải dùng Raft
+### 12.7. Consensus does not mean every DB must use Raft
 
-Có nhiều giao thức và mô hình:
-- Paxos/Multi-Paxos và những biến thể consensus khác.
+There are many protocols and models:
+- Paxos/Multi-Paxos and other consensus variants.
 - Raft.
-- Primary–backup với những giới hạn/failure model riêng.
-- Replication bất đồng bộ.
+- Primary–backup with its own failure model and limitations.
+- Asynchronous replication.
 - Leaderless quorum replication.
-- CRDT/gossip.
-- Log replication theo thiết kế DB cụ thể.
+- CRDTs/gossip.
+- Log replication tailored to specific database designs.
 
-Chọn dựa trên mức consistency/durability, latency, partition behavior và yêu cầu vận hành. **Không nhất thiết triển khai consensus cho mọi cache hoặc counter gần đúng**.
+Choose based on consistency/durability levels, latency, partition behavior, and operational requirements. **You do not necessarily need consensus for every cache or approximate counter.**
 
-## 13. Split brain và fencing: hai phía tưởng mình có quyền
+## 13. Split brain and fencing: two sides believing they hold authority
 
-### 13.1. Split brain là gì?
+### 13.1. What is split brain?
 
-**Split brain** xảy ra khi nhiều phần hệ thống tin rằng mình cùng có quyền điều khiển hoặc ghi một tài nguyên mà lẽ ra phải được quản lý độc quyền, dẫn tới những quyết định cạnh tranh.
+**Split brain** occurs when multiple parts of a system believe they simultaneously hold control or write authority over a resource that ought to be managed exclusively, leading to competing decisions.
 
-Ví dụ:
+For example:
 ~~~text
-A tưởng mình là primary
-B cũng tưởng mình là primary
+A thinks it is primary
+B also thinks it is primary
 
-A xác nhận update x=1
-B xác nhận update x=2
+A confirms update x=1
+B confirms update x=2
 ~~~
 
-Nếu không có thứ tự cam kết thống nhất hoặc giao thức hòa giải phù hợp, lịch sử có thể vi phạm những bất biến.
+Without a unified commit order or suitable reconciliation protocol, the history can violate invariants.
 
-### 13.2. Vì sao heartbeat timeout chưa đủ?
+### 13.2. Why heartbeat timeouts are not enough
 
-Node A không nhận heartbeat của B trong 5 giây. A **không có bằng chứng** B đã dừng hoàn toàn; có thể chỉ mạng A↔B bị chia cắt. Nếu A tự cấp quyền primary và B vẫn giữ quyền cũ, hệ có thể tồn tại hai primary.
+Node A receives no heartbeat from B for 5 seconds. A **has no proof** that B has completely stopped; the A↔B network link may simply be cut. If A grants itself primary authority while B retains its old authority, two primaries may coexist.
 
-Giải pháp không chỉ là đặt heartbeat timeout dài hơn. Timeout dài hơn giảm một số false suspicion nhưng làm failover chậm hơn; vấn đề nền tảng là **điều phối quyền điều khiển**.
+The fix is not merely increasing the heartbeat timeout. Longer timeouts reduce some false suspicions yet slow down failover; the fundamental issue is **coordinating authority**.
 
-### 13.3. Lease và giới hạn của thời gian
+### 13.3. Leases and time limits
 
-Một **lease** cho quyền dùng resource trong một khoảng thời gian theo giao thức. Hệ có thể dùng lease để tránh phải hỏi coordinator trước mỗi thao tác, nhưng điều này đòi giả định về:
-- Đồng hồ/độ lệch thời gian.
-- Gia hạn lease.
-- Thời gian xử lý.
-- Khoảng chậm mạng.
-- Hành vi client sau khi lease hết hạn.
+A **lease** grants permission to use a resource for a time interval under a protocol. A system may use leases to avoid consulting a coordinator before every operation, but this requires assumptions about:
+- Clocks and clock skew.
+- Lease renewal.
+- Processing time.
+- Network delay bounds.
+- Client behavior after lease expiration.
 
-Nếu một process bị dừng bởi GC pause hoặc OS scheduling lâu, lease có thể hết hạn rồi được cấp cho node khác trong khi process cũ **chưa biết**. Khi process cũ chạy tiếp, nó có thể vẫn cố ghi vào tài nguyên.
+If a process stalls due to a long GC pause or OS scheduling delay, its lease may expire and be granted to another node while the old process **does not yet know**. When the old process resumes, it may still attempt to write to the resource.
 
-### 13.4. Fencing token
+### 13.4. Fencing tokens
 
-Một giải pháp quan trọng là **fencing token**: mỗi lần cấp quyền đi kèm token tăng theo một thứ tự có thẩm quyền; hệ thống đích từ chối thao tác có token thấp hơn token đã được chấp nhận.
+An important solution is a **fencing token**: each grant of authority includes a token that increases according to an authoritative order; the target system rejects any operation carrying a token lower than a token already accepted.
 
 ~~~text
-A nhận lease token 41
-A bị tạm dừng lâu
+A receives lease token 41
+A stalls for a long pause
 
-Lease A hết hạn
-B nhận lease token 42
-B gửi ghi với token 42 -> thành công
+A's lease expires
+B receives lease token 42
+B sends write with token 42 -> succeeds
 
-A chạy lại
-A gửi ghi với token 41
-Storage kiểm tra: 41 < 42 -> từ chối
+A wakes up
+A sends write with token 41
+Storage checks: 41 < 42 -> rejected
 ~~~
 
-Điều kiện: **storage/đích phải thực hiện kiểm tra token một cách an toàn**. Chỉ phát token mà tài nguyên không kiểm tra thì không giúp chống thao tác stale.
+Requirement: **the storage or target resource must enforce token checking safely**. Issuing tokens that the resource does not verify will not prevent stale operations.
 
-### 13.5. Fencing khác distributed mutex
+### 13.5. Fencing differs from a distributed mutex
 
-Một lock phân tán có thể thông báo “A hiện giữ lock”. Nhưng nếu A không thể bị cưỡng bức ngừng thao tác sau khi lock hết hạn, lock đó **chưa ngăn được stale actor tác động lên tài nguyên ngoài**.
+A distributed lock can announce "A currently holds the lock." Yet if A cannot be forcefully stopped from acting after the lock expires, that lock **does not prevent a stale actor from mutating external resources**.
 
-Fencing giúp tài nguyên đích phát hiện writer cũ. Vẫn cần transaction/quy tắc idempotency và xử lý trạng thái quyền theo domain.
+Fencing lets the target resource detect stale writers. You still need transactions/idempotency rules and domain-level authorization state handling.
 
-### 13.6. Ví dụ trong nền tảng học tập
+### 13.6. Example in a learning platform
 
-Một worker được cấp quyền chạy job chấm bài J7. Worker A tạm ngừng lâu, job lease hết hạn; Worker B nhận J7 và ghi kết quả mới. A tỉnh dậy và muốn ghi kết quả cũ.
+A worker is granted authority to run grading job J7. Worker A stalls for a long pause, the job lease expires, and Worker B receives J7 and writes the new grade. A wakes up and attempts to write the old result.
 
-Nếu DB ghi kết quả theo **job version/generation** và từ chối generation cũ, A không ghi đè B. Nếu cả A và B chỉ UPDATE submission SET grade=... không có điều kiện, kết quả cũ có thể thắng.
+If the database writes results conditioned on **job version/generation** and rejects stale generations, A cannot overwrite B. If both A and B blindly execute `UPDATE submission SET grade=...` without conditions, the stale result can win.
 
-**CAP không tự giải quyết duplicate worker sau failover.** Cần **fencing/versioned writes** và chính sách kết quả chấm bài.
+**CAP does not automatically solve duplicate workers after failover.** You need **fencing/versioned writes** and a grading-result policy.
 
-### 13.7. Khi nào phải nghĩ đến split brain?
+### 13.7. When should you think about split brain?
 
 - Active/passive database failover.
-- Leader election và đổi primary.
-- Distributed locks cho thao tác độc quyền.
-- Storage mount có thể được ghi từ hai máy.
-- Scheduler/worker pool có lease.
-- Giao dịch yêu cầu duy nhất một người thực hiện.
+- Leader election and primary handoff.
+- Distributed locks for exclusive operations.
+- Shared storage mounts writable from two machines.
+- Lease-based schedulers/worker pools.
+- Transactions requiring a single exclusive executor.
 
-Một dịch vụ chỉ phát telemetry gần đúng có thể chịu duplicate tốt hơn, nhưng một dịch vụ cập nhật tiền, quyền hoặc chứng chỉ không thể bỏ qua vấn đề này.
+A service emitting approximate telemetry may tolerate duplicates better, whereas a service updating money, permissions, or certificates cannot ignore this issue.
 
-## 14. Các mức nhất quán: giữa linearizability và eventual consistency
+## 14. Consistency levels: between linearizability and eventual consistency
 
-### 14.1. Không chỉ có hai lựa chọn
+### 14.1. There are more than two choices
 
-Trong thực tế, hệ dữ liệu có nhiều hợp đồng khác nhau. Một số thuật ngữ quan trọng:
+In practice, data systems offer multiple contracts. Important terms include:
 
-| Mức/hợp đồng | Trực giác | Điều không được suy ra |
+| Level / contract | Intuition | What must not be assumed |
 | --- | --- | --- |
-| Linearizability | Thao tác trên object như xảy ra nguyên tử theo thứ tự thời gian thực | Tự động có transaction nhiều object |
-| Sequential consistency | Các thao tác có thể sắp vào một thứ tự chung giữ thứ tự chương trình từng client | Không bắt buộc giữ real-time order giữa client |
-| Causal consistency | Những thao tác có quan hệ nhân quả phải được thấy theo thứ tự phù hợp | Những thao tác đồng thời hoàn toàn được thấy cùng một thứ tự |
-| Read-your-writes | Session đọc lại thấy những ghi của chính nó theo hợp đồng | Mọi client khác cũng thấy ngay |
-| Monotonic reads | Một session không quay lui về phiên bản cũ hơn đã thấy | Mọi ghi mới nhất đều được nhìn thấy |
-| Eventual consistency | Khi ngừng ghi và đủ điều kiện đồng bộ, các bản sao cuối cùng hội tụ | Có thời hạn hội tụ mặc định |
-| Bounded staleness | Độ cũ được giới hạn theo quy định cụ thể | Luôn linearizable |
+| Linearizability | Operations on an object appear atomic in real-time order | Automatic multi-object transactions |
+| Sequential consistency | Operations fit a single global order preserving each client's program order | Preserving real-time order across clients |
+| Causal consistency | Causally related operations are observed in matching order | Concurrent operations appear in the same order everywhere |
+| Read-your-writes | A session's reads reflect its own writes under the contract | All other clients see them immediately |
+| Monotonic reads | A session never moves backward to an older version than already seen | Every latest write is visible |
+| Eventual consistency | Once writes stop and sync conditions hold, replicas eventually converge | A built-in convergence deadline |
+| Bounded staleness | Staleness is bounded by a specific rule | Always linearizable |
 
-Các mức này không phải một chuỗi một chiều hoàn hảo trong mọi mô hình; định nghĩa chính xác phụ thuộc **loại thao tác, đối tượng, session và điều kiện hệ**.
+These levels do not form a single strict linear chain across all models; exact definitions depend on **operation types, objects, sessions, and system conditions**.
 
 ### 14.2. Read-your-writes
 
-Học viên U42 hoàn thành bài L10 ở replica A. Ngay sau đó, chính U42 mở trang tiến độ qua replica B.
+Learner U42 completes lesson L10 on replica A. Immediately afterward, U42 opens the progress page via replica B.
 
-Nếu B chưa nhận cập nhật, trang có thể hiển thị L10 chưa hoàn thành. Đây là trải nghiệm khó hiểu dù eventual consistency vẫn có thể cho phép.
+If B has not yet received the update, the page may show L10 as incomplete. That is a confusing user experience even though eventual consistency allows it.
 
-Một hợp đồng **read-your-writes** có thể đạt bằng:
-- Đọc từ leader/nguồn vừa ghi theo giao thức.
-- Session stickiness trong giới hạn khả thi.
-- Gắn version/watermark vào response, chỉ đọc replica đã bắt kịp.
-- Trả ngay trạng thái sau ghi và đối soát nguồn.
+A **read-your-writes** contract can be achieved by:
+- Reading from the leader or source just written according to protocol.
+- Session stickiness within feasible limits.
+- Attaching a version/watermark to responses and only reading replicas that have caught up.
+- Returning the post-write state immediately and reconciling with the source.
 
-Nếu chọn chờ version trên B, B không reachable với phía mới nhất có thể làm request đọc **bị trì hoãn**; bảo đảm session cũng có giá của nó dưới partition.
+If you choose to wait for the version on B, and B cannot reach the newest side, read requests may **be delayed**; session guarantees also carry costs under partitions.
 
 ### 14.3. Monotonic reads
 
-Giả sử client đã nhìn thấy progress version 12 rồi request tiếp theo được route tới replica chỉ có version 10.
+Suppose a client observed progress version 12, and the next request is routed to a replica holding only version 10.
 
-Nếu hiển thị version 10, người học có cảm giác **tiến độ bị lùi**. Monotonic reads yêu cầu không trả phiên bản cũ hơn theo quan hệ version hợp lệ đã thấy trong cùng session, trừ khi hợp đồng cho phép reset/rollback có chủ ý.
+If version 10 is shown, the learner feels **progress went backward**. Monotonic reads require not returning an older version relative to the valid version relationship already seen in the same session, unless the contract permits intentional resets/rollbacks.
 
-Một giải pháp là dùng version token, route tới replica đủ mới hoặc báo tạm thời chưa thể phục vụ. Cần phân biệt version tăng đơn điệu với timestamp wall clock: **timestamp không phải lúc nào phản ánh chính xác thứ tự nhân quả**.
+One approach uses version tokens, routing to sufficiently up-to-date replicas, or reporting temporary unavailability. Distinguish monotonically increasing versions from wall-clock timestamps: **timestamps do not always accurately reflect causal order**.
 
 ### 14.4. Causal consistency
 
-Giả sử giảng viên:
-1. Tạo bài học L10.
-2. Sau khi thao tác tạo thành công, tạo thông báo “bài L10 đã có”.
+Suppose an instructor:
+1. Creates lesson L10.
+2. After creation succeeds, posts an announcement "lesson L10 is live."
 
-Thông báo **phụ thuộc nhân quả** vào việc bài tồn tại. Một replica chỉ thấy thông báo nhưng chưa thấy bài có thể tạo trải nghiệm không hợp lý.
+The announcement **causally depends** on the lesson existing. A replica that sees the announcement before seeing the lesson creates a nonsensical experience.
 
-Causal consistency nhằm duy trì thứ tự những sự kiện có quan hệ **happens-before**. Những ghi đồng thời ở các nhánh khác nhau có thể không có thứ tự nhân quả và cần xử lý riêng.
+Causal consistency aims to preserve the order of events linked by **happens-before**. Concurrent writes on separate branches may lack causal order and require separate handling.
 
-### 14.5. Thứ tự chương trình khác thứ tự thời gian giữa khách hàng
+### 14.5. Program order differs from real-time order across clients
 
-Nếu một client làm WRITE x=1 rồi WRITE x=2, sequential consistency cần một thứ tự tổng thể giữ thứ tự của client đó. Nhưng nó không nhất thiết yêu cầu ghi của client A đã hoàn thành trước request của client B phải xuất hiện trước theo real time như linearizability.
+If a single client issues WRITE x=1 and then WRITE x=2, sequential consistency requires a global order respecting that client's sequence. Yet it does not necessarily require a write from client A that finished before client B's request to appear earlier in real time as linearizability does.
 
-**Điểm khác nằm ở thứ tự thời gian giữa các client**, không chỉ ở việc một client thấy thao tác của chính mình.
+**The difference lies in real-time ordering across clients**, not merely a single client seeing its own operations.
 
 ### 14.6. Bounded staleness
 
-Một API có thể cam kết:
-- Bản sao đọc không chậm quá X version hoặc Y giây theo mô hình phù hợp.
-- Khi không thể thỏa giới hạn, request sẽ chờ hoặc lỗi.
+An API might promise:
+- Read replicas lag by at most X versions or Y seconds under a suitable model.
+- When the bound cannot be satisfied, requests wait or fail.
 
-Trong partition kéo dài không giới hạn, **không thể hứa vừa phục vụ mọi request trên mọi node vừa giữ một giới hạn độ cũ hữu hạn cho dữ liệu liên tục thay đổi ở phía khác**. Nếu không thể đồng bộ, hệ phải hy sinh độ mới hoặc availability đối với request đó.
+During an unbounded partition, **you cannot promise both to serve every request on every node and to maintain a finite staleness bound for data continually changing on the other side**. If synchronization fails, the system must sacrifice freshness or availability for those requests.
 
-### 14.7. Consistency cần được nêu ở mức thao tác
+### 14.7. Consistency must be specified at the operation level
 
-Một bảng thiết kế có thể ghi:
+A design specification might state:
 
 ~~~text
 GET public course catalog:
-    Có thể chậm cập nhật tối đa theo SLO công bố.
+    May lag updates up to the published SLO.
 
 GET my progress immediately after PUT:
-    Yêu cầu read-your-writes trong session.
+    Requires read-your-writes within the session.
 
 POST issue certificate:
-    Cần kiểm tra duy nhất và transaction nguồn.
+    Requires uniqueness check and authoritative transaction.
 
 GET current access permissions:
-    Không chấp nhận đọc quyền đã bị thu hồi từ replica quá cũ.
+    Must not read revoked permissions from an overly stale replica.
 
 POST telemetry:
-    Chấp nhận eventual ingestion và dedup về sau.
+    Accepts eventual ingestion and later deduplication.
 ~~~
 
-Cách nói này hữu ích hơn “database của chúng ta là CP” vì thể hiện **điều kiện nghiệp vụ cụ thể**.
+This phrasing is far more useful than "our database is CP" because it captures **concrete business requirements**.
 
-## 15. Ghi đồng thời và xung đột ở mô hình ưu tiên phục vụ
+## 15. Concurrent writes and conflicts in availability-first models
 
-### 15.1. Concurrent writes không phải hai ghi nối tiếp bình thường
+### 15.1. Concurrent writes are not two ordinary sequential writes
 
-Giả sử A và B bị phân vùng, cùng sửa một field:
+Suppose A and B are partitioned and both edit a field:
 
 ~~~text
-State ban đầu:
+Initial state:
   title = "Graph"
 
-Ở A:
-  title = "Đồ thị cơ bản"
+At A:
+  title = "Basic Graphs"
 
-Ở B:
-  title = "Lý thuyết đồ thị"
+At B:
+  title = "Graph Theory"
 ~~~
 
-Khi mạng trở lại, không có một thứ tự được xác nhận chung giữa hai thao tác nếu thiết kế cho cả hai cùng ghi local. Không thể chỉ “lấy bản cuối” nếu không có một **định nghĩa về cuối** và chấp nhận rủi ro mất cập nhật.
+When the network returns, there is no shared confirmed order between the two operations if the design allowed both to write locally. You cannot simply "keep the last one" without a **definition of last** and accepting the risk of lost updates.
 
 ### 15.2. Last-write-wins (LWW)
 
-Một chính sách hòa giải thường gặp là chọn giá trị có timestamp lớn hơn hoặc token thứ tự xác định.
+A common reconciliation policy picks the value with the higher timestamp or deterministic ordering token.
 
-Ví dụ:
+For example:
 ~~~text
-A: "Đồ thị cơ bản", timestamp 10:00:01
-B: "Lý thuyết đồ thị", timestamp 10:00:03
-=> Chọn B theo timestamp.
+A: "Basic Graphs", timestamp 10:00:01
+B: "Graph Theory", timestamp 10:00:03
+=> Pick B by timestamp.
 ~~~
 
-Vấn đề:
-- Đồng hồ hai máy có thể lệch.
-- Một update chứa dữ liệu hữu ích có thể bị mất.
-- Ghi lại muộn hơn không nhất thiết có quyền ghi đè.
-- Phép chọn timestamp phải có tie-breaker và xử lý version phù hợp.
+Problems:
+- Clocks on two machines can drift.
+- An update carrying valuable edits can be silently lost.
+- Writing slightly later does not necessarily confer overwrite authority.
+- Timestamp comparison needs proper tie-breakers and version handling.
 
-LWW có thể là **chính sách được chấp nhận cho dữ liệu có thể ghi đè**, không phải một thuật toán merge luôn đúng cho tiền, quyền hay số lượng.
+LWW can be an **acceptable policy for overwritable data**, not a universally correct merge algorithm for money, permissions, or inventory counts.
 
-### 15.3. Cập nhật trên field độc lập
+### 15.3. Updates on independent fields
 
-Nếu A sửa displayName còn B sửa avatarUrl, ứng dụng có thể merge theo field nếu mô hình hỗ trợ:
+If A updates `displayName` while B updates `avatarUrl`, the application can merge field by field if the model supports it:
 
 ~~~text
-State ban đầu:
+Initial state:
   name = "An"
   avatar = "old.png"
 
 A: name = "Anh"
 B: avatar = "new.png"
 
-Merge hợp lệ theo hợp đồng:
+Valid merge under contract:
   name = "Anh"
   avatar = "new.png"
 ~~~
 
-Nhưng nếu A/B cùng sửa **một field**, hoặc hai field có invariant phụ thuộc lẫn nhau, merge từng field có thể không đủ.
+However, if A and B modify **the same field**, or two fields share a coupled invariant, field-level merging may not suffice.
 
-### 15.4. Detect conflict không đồng nghĩa giải conflict
+### 15.4. Detecting conflicts is not the same as resolving conflicts
 
-Một cơ chế version vector hoặc metadata nhân quả có thể giúp phân biệt:
-- Version V2 là hậu duệ của V1.
-- V3 và V4 là những phiên bản **đồng thời** không có quan hệ nhân quả xác định.
+A version vector or causal metadata mechanism can help distinguish:
+- Version V2 descends from V1.
+- V3 and V4 are **concurrent** versions with no determined causal order.
 
-Phát hiện concurrent version giúp tránh ghi đè âm thầm, nhưng **không tự biết nên chọn tên bài nào**. Có thể phải giữ siblings, yêu cầu người biên tập quyết định hoặc áp dụng quy tắc business.
+Detecting concurrent versions avoids silent overwrites, yet **does not automatically know which lesson title to keep**. You may have to keep siblings, ask an editor to decide, or apply a business rule.
 
-### 15.5. Vector clocks ở mức giới thiệu
+### 15.5. Vector clocks at an introductory level
 
-Với hai replica A, B, metadata có thể mô hình hóa là cặp số:
+With two replicas A and B, metadata can be modeled as a pair of counters:
 
 ~~~text
-Ban đầu: [0,0]
+Initially: [0,0]
 
-A ghi độc lập:
+A writes independently:
   VA=[1,0]
 
-B ghi độc lập:
+B writes independently:
   VB=[0,1]
 ~~~
 
-Hai vector không cái nào lớn hơn cái kia theo thứ tự thành phần, nên chúng biểu thị **những cập nhật đồng thời** trong mô hình này.
+Neither vector is component-wise greater than the other, so they represent **concurrent updates** in this model.
 
-Nếu A sau đó biết update của B và ghi tiếp, vector có thể phản ánh:
+If A later learns of B's update and writes again, the vector can reflect:
 ~~~text
 VA_new=[2,1]
 ~~~
-và so sánh với [0,1] sẽ thể hiện A_new có thứ tự nhân quả sau B trong mô hình.
+and comparing against [0,1] shows `A_new` comes causally after B in the model.
 
-Vector clocks chỉ mô tả một lớp cơ chế tracking nhân quả; triển khai thực có chi phí metadata, thay đổi membership và các biến thể khác. Không nên tự triển khai một phiên bản bằng cách ghép hai số mà không xử lý retry/identity/membership.
+Vector clocks describe one class of causal tracking mechanisms; real implementations incur metadata overhead, membership changes, and variant complexities. Do not roll your own by concatenating two numbers without handling retries, identities, and membership.
 
-### 15.6. Những phép cập nhật có thể giao hoán
+### 15.6. Commutative updates
 
-Nếu hai phía độc lập thêm **hai sự kiện có ID khác nhau** vào một tập append-only, ta có thể hợp nhất bằng phép hợp tập:
+If two sides independently add **two events with distinct IDs** to an append-only set, they can be merged via set union:
 
 \[
 S_{\text{merged}}=S_A\cup S_B.
 \]
 
-Phép hợp tập có tính giao hoán:
+Set union is commutative:
 
 \[
 A\cup B=B\cup A,
 \]
 
-kết hợp:
+associative:
 
 \[
 (A\cup B)\cup C=A\cup(B\cup C),
 \]
 
-và lũy đẳng:
+and idempotent:
 
 \[
 A\cup A=A.
 \]
 
-Những tính chất này hỗ trợ hội tụ khi nhận lại message, đổi thứ tự hoặc lặp. Nhưng một “bài hoàn thành” phải có **ID duy nhất** nếu muốn tránh đếm trùng khi retry.
+These properties help convergence under message redelivery, reordering, or duplication. Yet a "lesson completion" must carry a **unique ID** if you want to avoid double counting on retries.
 
-### 15.7. Hợp nhất không bảo đảm mọi invariant
+### 15.7. Merging does not guarantee every invariant
 
-Giả sử số suất lớp còn 1. A và B bị phân vùng, cả hai cùng xem còn một suất và đều ghi nhận một enrollment mới.
+Suppose a class has 1 seat remaining. A and B are partitioned; both see one seat left and record a new enrollment.
 
-Sau merge, có **hai enrollment** cho một suất. Tập event có thể được hợp nhất không mất event, nhưng **bất biến không vượt capacity** đã bị vi phạm.
+After merging, there are **two enrollments** for one seat. The event set may merge cleanly without losing events, yet **the no-overselling capacity invariant** was violated.
 
-Do đó một thao tác có thể merge tốt về mặt dữ liệu nhưng **không phù hợp với ràng buộc toàn cục**. Nếu muốn nhận ghi mọi phía, cần thiết kế quyền cấp suất phân tán rõ, ví dụ escrow theo phần quota đã được phân bổ trước, hoặc chấp nhận xử lý bồi hoàn.
+Hence an operation can merge cleanly at the data-structure level while still **violating a global constraint**. If you want writes accepted on both sides, you need explicit distributed allocation—such as pre-allocated quota escrow—or accept compensating actions.
 
-## 16. CRDT: phối hợp kết quả mà không cần thứ tự ghi chung
+## 16. CRDTs: coordinating results without a shared write order
 
-### 16.1. CRDT giải quyết lớp vấn đề nào?
+### 16.1. What class of problems do CRDTs solve?
 
-**Conflict-free Replicated Data Types (CRDTs)** là các cấu trúc dữ liệu được thiết kế để replica có thể cập nhật độc lập và sau đó hội tụ theo các giả định truyền/merge nhất định, với các tính chất toán học giúp xử lý message đến trễ, đảo thứ tự hoặc lặp.
+**Conflict-free Replicated Data Types (CRDTs)** are data structures designed so replicas can update independently and later converge under specific transmission/merge assumptions, using mathematical properties to handle delayed, reordered, or duplicate messages.
 
-CRDT không biến mọi transaction thành local operation an toàn và không loại bỏ nhu cầu **kiểm soát quyền, durability hoặc business invariants**.
+CRDTs do not turn every transaction into a safe local operation, nor do they eliminate the need for **authorization, durability, or business invariants**.
 
-### 16.2. G-Counter: bộ đếm chỉ tăng
+### 16.2. G-Counter: grow-only counter
 
-Một **grow-only counter** có thể giữ một vector, mỗi replica chỉ tăng thành phần của chính mình:
+A **grow-only counter** maintains a vector where each replica increments only its own slot:
 
 ~~~text
 Replica A: [3,0]
 Replica B: [0,2]
 
-Merge theo max từng thành phần:
+Merge by component-wise max:
   [max(3,0), max(0,2)] = [3,2]
 
-Value tổng: 3+2=5
+Total value: 3+2=5
 ~~~
 
-Nếu A nhận lại cùng thông điệp nhiều lần, phép max không làm tổng tăng trùng. Một cấu trúc như vậy có:
-- Cập nhật local.
-- Hợp nhất theo max.
-- Hội tụ nếu thông tin được chuyển và mọi replica cuối cùng tiếp nhận.
+If A receives the same message repeatedly, `max` prevents the total from inflating due to duplicates. Such a structure supports:
+- Local updates.
+- Merging via `max`.
+- Convergence if updates are propagated and eventually received by all replicas.
 
-Nhưng không thể giảm bộ đếm G-Counter theo nghĩa thông thường, và số thành phần/identity cần được quản lý đúng.
+However, a G-Counter cannot be decremented in the ordinary sense, and replica slots/identities must be managed properly.
 
-### 16.3. PN-Counter: tăng và giảm
+### 16.3. PN-Counter: increment and decrement
 
-Một cách mở rộng là dùng hai G-Counter:
-- P đếm số lần tăng.
-- N đếm số lần giảm.
+One extension uses two G-Counters:
+- P counts increments.
+- N counts decrements.
 
-Giá trị:
+Value:
 
 \[
 value=\sum_i P_i-\sum_i N_i.
 \]
 
-Có thể merge mỗi vector bằng max theo thành phần. Nhưng nếu domain yêu cầu **value không âm ở mọi thời điểm** và hai phía đều được giảm, PN-Counter đơn giản có thể vi phạm invariant đó sau merge. Cần thiết kế quota/escrow hoặc phối hợp mạnh hơn.
+Each vector can be merged via component-wise `max`. Yet if the domain requires **non-negative values at all times** and both sides decrement, a naive PN-Counter can violate that invariant after merging. You need quota/escrow designs or stronger coordination.
 
-### 16.4. Set CRDT và thêm/xóa đồng thời
+### 16.4. Set CRDTs and concurrent add/remove
 
-Một grow-only set có thể merge bằng phép hợp. Với tập có cả add/remove, phải định nghĩa rõ:
-- Add-wins hoặc remove-wins khi hai thao tác đồng thời.
-- Cách định danh event/add tag.
-- Tombstone/garbage collection.
-- Điều kiện replica đã nhìn thấy các update để xóa metadata an toàn.
+A grow-only set can merge via union. For sets supporting both add and remove, you must define clearly:
+- Add-wins or remove-wins when add and remove are concurrent.
+- Event/add-tag identifiers.
+- Tombstones and garbage collection.
+- Conditions ensuring replicas have observed updates before safely pruning metadata.
 
-Không thể chỉ lưu một set thông thường tại từng replica và luôn union nếu domain có yêu cầu **xóa**; một phần tử đã xóa có thể được hồi sinh bởi bản sao cũ.
+You cannot simply store an ordinary set on each replica and always take unions if the domain requires **deletions**; a deleted element could be resurrected by an older replica.
 
-### 16.5. CRDT phù hợp với những bài toán nào?
+### 16.5. Which problems suit CRDTs?
 
-Có thể hữu ích cho:
-- Một số loại bộ đếm sự kiện phân tán.
-- Danh sách đánh dấu thêm nhiều nơi khi có quy tắc merge.
-- Chỉnh sửa cộng tác dựa trên cấu trúc chuyên dụng.
-- Dữ liệu presence hoặc trạng thái đồng bộ offline theo hợp đồng.
-- Một số metadata chỉ tăng, hoặc operation có tính giao hoán.
+They can be useful for:
+- Certain kinds of distributed event counters.
+- Multi-device bookmark or tag lists with explicit merge rules.
+- Collaborative editing backed by specialized structures.
+- Presence data or offline sync state under clear contracts.
+- Append-only metadata or commutative operations.
 
-Không mặc nhiên phù hợp cho:
-- “Chỉ một người nhận suất cuối cùng.”
-- “Tổng debit không vượt balance.”
-- “Chỉ một certificate có ID duy nhất được cấp.”
-- “Không cho phép truy cập private sau khi bị thu hồi.”
-- “Mọi thao tác cần cùng thứ tự thời gian thực.”
+They are not automatically suitable for:
+- "Only one person gets the last seat."
+- "Total debits must not exceed balance."
+- "Only one certificate with a unique ID is issued."
+- "Disallow private access immediately after revocation."
+- "All operations need a single real-time order."
 
-Đây là khác biệt giữa **hội tụ trạng thái** và **giữ invariant toàn cục ngay trong lúc partition**.
+This is the difference between **state convergence** and **enforcing global invariants during a partition**.
 
-### 16.6. Không phải mọi phép cộng là an toàn dưới retry
+### 16.6. Not every addition is safe under retries
 
-Nếu client gửi “tăng 1” hai lần vì timeout, một counter thông thường có thể tăng hai lần. CRDT chỉ giúp tránh nhân đôi **cùng một cập nhật đã được định danh ở giao thức replica**, không tự suy được hai request có cùng ý định nghiệp vụ hay không.
+If a client sends "increment by 1" twice due to a timeout, an ordinary counter can increment twice. CRDTs only prevent duplicating **the same identified replica-level update**, not inferring whether two requests share the same business intent.
 
-Nếu yêu cầu “mỗi lesson hoàn thành được tính đúng một lần”, nên lưu một **event ID hoặc khóa duy nhất theo (studentId, lessonId)** rồi tính tổng các event hợp lệ. Cần ngăn duplicate nghiệp vụ, không chỉ merge giá trị counter.
+If the requirement is "each completed lesson is counted once," store a **unique event ID or unique key on `(studentId, lessonId)`** and sum valid events. You must prevent business-level duplicates, not merely merge counter values.
 
-### 16.7. Hội tụ là một quá trình vận hành
+### 16.7. Convergence is an operational process
 
-Ngay cả với CRDT:
-- Replica có thể offline lâu.
-- Message có thể bị drop.
-- Thiết bị có thể mất local state.
-- Cần cơ chế anti-entropy/gossip/retry.
-- Cần retention và compaction.
-- Cần phân quyền và kiểm tra integrity update.
+Even with CRDTs:
+- Replicas can stay offline for long periods.
+- Messages can be dropped.
+- Devices can lose local state.
+- You need anti-entropy, gossip, or retry mechanisms.
+- You need retention and compaction.
+- You need authorization and update-integrity checks.
 
-**Thiết kế merge được không đồng nghĩa tất cả bản sao sẽ tự đồng bộ khi mạng chưa hoạt động trở lại.**
+**Being mergeable by design does not mean replicas sync themselves while the network remains down.**
 
-## 17. CAP khác ACID, isolation, durability và transaction
+## 17. CAP differs from ACID, isolation, durability, and transactions
 
-### 17.1. Chữ C của CAP không phải chữ C của ACID
+### 17.1. The C in CAP is not the C in ACID
 
-**ACID** thường được diễn giải là:
-- **Atomicity:** Một transaction thay đổi dữ liệu như một đơn vị toàn vẹn.
-- **Consistency:** Transaction đưa DB từ trạng thái hợp lệ sang trạng thái hợp lệ theo ràng buộc được định nghĩa.
-- **Isolation:** Các transaction đồng thời tương tác theo một mức cô lập đã chọn.
-- **Durability:** Kết quả đã commit được giữ theo failure model/hợp đồng bền vững.
+**ACID** is commonly described as:
+- **Atomicity:** A transaction modifies data as an indivisible unit.
+- **Consistency:** A transaction moves the DB from one valid state to another under defined constraints.
+- **Isolation:** Concurrent transactions interact according to a chosen isolation level.
+- **Durability:** Committed results persist under the stated failure model/durability contract.
 
-**CAP-C** được giới thiệu ở đây là **linearizability** cho thao tác của một đối tượng phân tán. Các chữ giống nhau nhưng **mô hình và câu hỏi khác nhau**.
+**CAP-C**, as introduced here, is **linearizability** for operations on a distributed object. The letters match, yet **the models and questions differ**.
 
-### 17.2. Ví dụ ACID-consistent nhưng không linearizable ở mọi replica
+### 17.2. ACID-consistent yet not linearizable across all replicas
 
-Giả sử một DB có transaction giữ invariant completedCount >= 0. Sau khi commit, một replica đọc vẫn chậm vài giây.
+Suppose a database uses transactions preserving `completedCount >= 0`. After commit, a read replica lags by several seconds.
 
-Các bản ghi ở cả hai replica có thể đều **hợp lệ theo ràng buộc**, nhưng một client đọc bản sao cũ sau write đã hoàn tất có thể **không đạt linearizability**. Không được nói “DB bảo đảm ACID nên mọi read từ mọi replica phải mới nhất”.
+Records on both replicas may all be **valid under constraints**, yet a client reading a stale replica after a completed write **fails linearizability**. Do not claim "the DB guarantees ACID so every read from every replica must be the newest."
 
-### 17.3. Linearizable key không thay thế transaction hai key
+### 17.3. Linearizable keys do not replace two-key transactions
 
-Một hệ cung cấp linearizable GET/PUT riêng cho:
-- seatsRemaining:C7
-- enrollment:U42:C7
+A system provides separate linearizable GET/PUT for:
+- `seatsRemaining:C7`
+- `enrollment:U42:C7`
 
-Nhưng hai thao tác liên tiếp:
+Yet two consecutive operations:
 ~~~text
 PUT seatsRemaining = 0
 PUT enrollment:U42:C7 = enrolled
 ~~~
-có thể bị crash giữa chừng. Từng PUT có thể linearizable nhưng **giao dịch toàn bộ** chưa nguyên tử.
+can crash halfway through. Each individual PUT may be linearizable, yet **the overall transaction** is not atomic.
 
-Cần transaction, conditional mutation hoặc mô hình trạng thái/bồi hoàn phù hợp. CAP **không xác nhận tính nguyên tử nhiều đối tượng**.
+You need transactions, conditional mutations, or suitable state-machine/compensation models. CAP **does not certify multi-object atomicity**.
 
-### 17.4. Serializability và write skew
+### 17.4. Serializability and write skew
 
-Một hệ có thể cho phép hai transaction cùng đọc trạng thái rồi ghi vào **hai đối tượng khác nhau**, tạo write skew ở một mức isolation không ngăn được hiện tượng đó.
+A system may allow two transactions to read shared state and write to **two different objects**, causing write skew under an isolation level that does not prevent it.
 
-Ví dụ phải luôn có ít nhất một giảng viên đang trực:
-- T1 thấy B còn trực, đặt A off.
-- T2 thấy A còn trực, đặt B off.
-- Cả hai commit, không còn ai trực.
+For example, at least one instructor must always stay on duty:
+- T1 sees B on duty and sets A off.
+- T2 sees A on duty and sets B off.
+- Both commit, leaving no one on duty.
 
-Nếu yêu cầu invariant này, cần cách thực thi transaction/constraint phù hợp, có thể là **serializable isolation** hoặc dữ liệu điều phối chung. Đừng chỉ chọn một DB “CP” rồi bỏ qua transaction isolation.
+If this invariant is required, you need appropriate transaction/constraint enforcement, such as **serializable isolation** or shared coordinating state. Do not pick a "CP" database and ignore transaction isolation.
 
-### 17.5. Durability khác việc replica nhìn thấy dữ liệu
+### 17.5. Durability differs from replica visibility
 
-Một write có thể đã được ghi bền vào đĩa của leader nhưng follower chưa áp dụng. Ngược lại hệ có thể trả value mới từ cache RAM nhưng chưa flush theo chính sách durability.
+A write may be durably written to the leader's disk before followers apply it. Conversely, a system might return a new value from RAM cache before flushing under its durability policy.
 
-Cần biết:
-- Write ACK có nghĩa đã được commit theo giao thức?
-- Bao nhiêu bản sao đã nhận?
-- Có fsync/WAL không?
-- Một data center mất điện có mất dữ liệu không?
-- Read từ replica nào và mức consistency nào?
-- Sau failover, kết quả đã xác nhận có thể bị mất theo hợp đồng không?
+You need to know:
+- Does a write ACK mean committed under the protocol?
+- How many replicas received it?
+- Is fsync/WAL used?
+- Does a single data center power loss lose data?
+- Which replica does a read hit and under what consistency level?
+- After failover, can acknowledged results be lost under the contract?
 
-**Cần đọc durability contract và consistency contract riêng**, không suy từ chữ CP/AP.
+**Read the durability contract and consistency contract separately** rather than inferring them from CP/AP labels.
 
-### 17.6. Backup vẫn bắt buộc
+### 17.6. Backups remain mandatory
 
-Một cụm majority-consensus không tự bảo vệ khỏi thao tác xóa nhầm có quyền: lệnh DELETE có thể được đồng thuận và replicate đến toàn bộ node. Cần:
-- Backup độc lập.
-- Retention và point-in-time recovery nếu cần.
-- Thử restore định kỳ.
-- Giới hạn quyền xóa.
-- Quy trình phục hồi và kiểm tra dữ liệu.
+A majority-consensus cluster does not protect against an authorized accidental deletion: a `DELETE` command can achieve consensus and replicate to every node. You need:
+- Independent backups.
+- Retention and point-in-time recovery where needed.
+- Regular restore drills.
+- Restricted delete permissions.
+- Recovery and data verification procedures.
 
-Replication giảm một số lỗi node, **không thay thế backup**.
+Replication mitigates certain node failures; **it does not replace backups**.
 
-### 17.7. Giao dịch qua nhiều service còn khó hơn
+### 17.7. Multi-service workflows are even harder
 
-Một yêu cầu “học viên đăng ký khóa” có thể gồm:
-1. Giữ một suất trong database.
-2. Xác nhận thanh toán qua hệ ngoài.
-3. Tạo enrollment.
-4. Gửi email.
+A "learner enrolls in a course" request may involve:
+1. Reserving a seat in the database.
+2. Confirming payment through an external provider.
+3. Creating the enrollment.
+4. Sending an email.
 
-Không thể giả định một transaction DB bao phủ toàn bộ payment provider và email. Có thể cần **saga, outbox, idempotency và trạng thái trung gian** để đảm bảo business workflow.
+You cannot assume one database transaction spans both the payment provider and email delivery. You may need **sagas, outbox patterns, idempotency, and intermediate states** to uphold the business workflow.
 
-CAP giúp hỏi hệ phản ứng khi không liên lạc được; nó **không tự cung cấp distributed transaction protocol**.
+CAP helps ask how a system reacts when unreachable; it **does not itself provide a distributed transaction protocol**.
 
-## 18. Timeout, retry và trạng thái thao tác chưa chắc chắn
+## 18. Timeouts, retries, and uncertain operation outcomes
 
-### 18.1. Timeout không chứng minh server chưa ghi
+### 18.1. A timeout does not prove the server did not write
 
-Client gửi request:
+A client sends a request:
 
 ~~~text
 Client ------ WRITE -----> Server
-        (server commit thành công)
+        (server commits successfully)
 
 Client <--- RESPONSE ----- Server
-       X response bị mất
+       X response lost
 
-Client hết timeout
+Client times out
 ~~~
 
-Từ góc nhìn client, không biết:
-- Request chưa tới server.
-- Request tới nhưng chưa được xử lý.
-- Request đã commit, response bị mất.
-- Request đã commit nhưng server crash trước response.
-- Request đang xử lý và có thể commit sau timeout.
+From the client's perspective, it does not know whether:
+- The request never reached the server.
+- The request arrived but was not processed.
+- The request committed and the response was lost.
+- The request committed and the server crashed before responding.
+- The request is still executing and may commit after the timeout.
 
-Đây là **ambiguous outcome**. Timeout là quan sát về việc **chưa nhận response đúng hạn**, không phải kết luận nghiệp vụ thất bại.
+This is an **ambiguous outcome**. A timeout is an observation about **not receiving a response on time**, not a business conclusion of failure.
 
-### 18.2. Retry mù quáng có thể nhân đôi tác dụng phụ
+### 18.2. Blind retries can duplicate side effects
 
-Nếu API tạo chứng chỉ nhận request lần đầu, commit xong nhưng response mất, client retry có thể tạo chứng chỉ thứ hai nếu hệ không có cơ chế chống trùng.
+If a certificate-issuance API receives a request, commits, and loses the response, a client retry can issue a second certificate unless deduplication prevents it.
 
-Một nguyên tắc:
-- GET thuần không có tác dụng phụ thường dễ retry hơn, nhưng vẫn phải xét permission/cache/side effects ngoài ý muốn.
-- PUT gán trạng thái theo key có thể được thiết kế idempotent.
-- POST tạo resource hoặc thanh toán thường cần **idempotency key**.
-- Một số thao tác chỉ có thể retry khi biết chắc điều kiện an toàn của giao thức.
+A practical rule:
+- Pure GETs without side effects are usually safer to retry, though permissions, caching, and unintended side effects still matter.
+- Key-based state-setting PUTs can often be designed to be idempotent.
+- POSTs creating resources or charging payments typically need an **idempotency key**.
+- Some operations may only be retried when protocol safety conditions are known.
 
-Không thể dựa hoàn toàn vào tên phương thức HTTP để khẳng định thao tác thật sự không tạo tác dụng phụ.
+You cannot rely solely on the HTTP method name to guarantee an operation has no side effects.
 
-### 18.3. Idempotency key
+### 18.3. Idempotency keys
 
-Giả sử người học nộp bài với request ID R123:
+Suppose a learner submits work with request ID R123:
 
 ~~~text
 POST /submissions
@@ -1319,74 +1319,74 @@ Body:
   contentDigest = ...
 ~~~
 
-Server có thể:
-1. Ghi nhận R123 theo một cơ chế duy nhất ở nguồn sự thật.
-2. Ràng buộc R123 với hash/tham số request.
-3. Thực hiện một lần chuyển trạng thái nghiệp vụ có kiểm soát.
-4. Lưu response/result có thể truy vấn lại.
-5. Nếu R123 được retry, trả kết quả trước đó hoặc trạng thái phù hợp.
+The server can:
+1. Record R123 under a unique constraint at the source of truth.
+2. Bind R123 to the request parameters/hash.
+3. Execute the controlled business state transition once.
+4. Store the queryable response/result.
+5. If R123 is retried, return the prior result or current status.
 
-**Không đủ** chỉ kiểm tra key rồi mới ghi nếu hai request đồng thời có thể cùng vượt qua kiểm tra. Cần atomic insert/unique constraint/transaction hoặc cơ chế điều phối tương đương.
+**Checking for the key before writing is not enough** if two concurrent requests can pass the check simultaneously. You need atomic inserts, unique constraints, transactions, or equivalent coordination.
 
-### 18.4. “Exactly once” cần định nghĩa phạm vi
+### 18.4. "Exactly once" requires defining scope
 
-Một message broker có thể nói hỗ trợ exactly-once processing trong một phạm vi nhất định. Điều này không tự có nghĩa:
-- Email không bao giờ gửi lặp.
-- Payment provider không bao giờ bị gọi hai lần.
-- Hai DB độc lập cùng commit đúng một lần.
-- Consumer bên ngoài không bao giờ thấy duplicate.
+A message broker may claim exactly-once processing within a bounded scope. That does not automatically guarantee:
+- Emails are never sent twice.
+- Payment providers are never called twice.
+- Two independent DBs both commit exactly once.
+- External consumers never observe duplicates.
 
-Muốn “mỗi học viên được cấp chứng chỉ tối đa một lần”, cần **bất biến tại nguồn dữ liệu có thẩm quyền** như unique (studentId, courseId, certificateType) và idempotent workflow. Không chỉ gắn nhãn exactly-once cho queue.
+To enforce "each learner receives at most one certificate," you need **an invariant at the authoritative data source** such as unique `(studentId, courseId, certificateType)` and an idempotent workflow—not just an "exactly-once" queue label.
 
-### 18.5. Retry có thể tạo thác tải
+### 18.5. Retries can create retry storms
 
-Khi partition hoặc backend chậm, nhiều client timeout rồi retry ngay có thể tăng số request và làm hệ phục hồi chậm hơn.
+During a partition or slow backend, many clients timing out and retrying immediately can amplify load and delay recovery.
 
-Các cơ chế cần cân nhắc:
+Consider:
 - **Exponential backoff**.
-- Randomized **retry jitter** để tránh cùng đánh thức.
-- Tổng số lần retry và retry budget.
-- Deadline toàn bộ.
-- Circuit breaker và giới hạn in-flight.
-- Idempotency và monitoring.
-- Phân biệt lỗi tạm thời với lỗi quyền/validation không nên retry.
+- Randomized **retry jitter** to avoid synchronized waves.
+- Retry caps and retry budgets.
+- Overall request deadlines.
+- Circuit breakers and in-flight limits.
+- Idempotency and monitoring.
+- Distinguishing transient faults from permission or validation errors that should not be retried.
 
-**Retry jitter** là ngẫu nhiên hóa khoảng chờ retry; khác **network jitter** là biến thiên độ trễ của gói tin.
+**Retry jitter** randomizes retry wait intervals; it differs from **network jitter**, which is variation in packet delay.
 
-### 18.6. Deadline và lựa chọn consistency
+### 18.6. Deadlines and consistency choices
 
-Một ứng dụng có thể yêu cầu “đọc trạng thái chính xác trong tối đa 500 ms”. Nếu replica không thể xác minh trạng thái mới trong 500 ms, những lựa chọn an toàn:
-- Trả lỗi tạm thời, hướng dẫn thử lại.
-- Dùng một nguồn authoritative reachable theo giao thức.
-- Chỉ phục vụ một giá trị cũ nếu **hợp đồng endpoint cho phép** và người dùng biết.
+An application may require "reading accurate state within at most 500 ms." If a replica cannot verify fresh state within 500 ms, safe options include:
+- Returning a temporary error with retry guidance.
+- Consulting a reachable authoritative source per protocol.
+- Serving a stale value only if **the endpoint contract allows it** and the caller knows.
 
-Không được lén đổi từ strong consistency sang stale read cho một endpoint quyền truy cập chỉ vì gần hết timeout mà không xét hậu quả bảo mật.
+Never silently downgrade from strong consistency to stale reads on an authorization endpoint just because a deadline is near without assessing security consequences.
 
-### 18.7. Thời điểm phục hồi cũng có thể khó
+### 18.7. Recovery periods can also be turbulent
 
-Khi link nối lại, các replica có thể:
-- Chuyển leader.
-- Đồng bộ log thiếu.
-- Hòa giải version.
-- Dọn phiên quá hạn.
-- Replay event bị giữ.
-- Áp dụng retry backlog.
+When links reconnect, replicas may:
+- Change leaders.
+- Catch up missing logs.
+- Reconcile versions.
+- Clean up expired sessions.
+- Replay held events.
+- Work through retry backlogs.
 
-Client có thể gặp **một khoảng tăng latency/tỷ lệ lỗi** sau khi mạng phục hồi dù liên kết đã hoạt động. Cần metrics cho catch-up và điều phối retry, không chỉ ping giữa các máy.
+Clients can experience **a spike in latency or error rates** after network recovery even though links are up again. You need metrics for catch-up and retry pacing, not just pings between machines.
 
-## 19. PACELC: nghĩ cả lúc không có partition
+## 19. PACELC: thinking even when there is no partition
 
-### 19.1. Giới hạn của câu hỏi CAP
+### 19.1. Limits of the CAP question
 
-CAP giúp phân tích trường hợp **P: network partition**. Nhưng mạng bình thường hầu hết thời gian, hệ vẫn có thể phải chọn:
-- Chờ đủ replica xác nhận rồi mới trả WRITE.
-- Hay trả sớm từ một replica và đồng bộ các replica khác sau?
+CAP helps analyze **P: network partitions**. Yet the network operates normally most of the time, and the system still must decide:
+- Wait for enough replicas to confirm before returning WRITE.
+- Or return early from one replica and sync other replicas later?
 
-Lựa chọn này ảnh hưởng **latency** và consistency ngay cả khi không xảy ra partition rõ rệt.
+This choice affects **latency** and consistency even when no visible partition is occurring.
 
-### 19.2. Trực giác PACELC
+### 19.2. PACELC intuition
 
-**PACELC** là một khung phân tích thường diễn đạt:
+**PACELC** is an analytical framework commonly expressed as:
 
 ~~~text
 If Partition:
@@ -1395,217 +1395,217 @@ Else:
     trade-off Latency vs Consistency.
 ~~~
 
-Viết gọn:
-- **P → A/C** trong tình huống phân vùng.
-- **Else → L/C** khi không bị phân vùng.
+In shorthand:
+- **P → A/C** during a partition.
+- **Else → L/C** when not partitioned.
 
-PACELC là một **khung suy nghĩ bổ sung**, không phải phép tính có thể định danh mọi sản phẩm bằng đúng hai nhãn mà không cần xét cấu hình và workload.
+PACELC is a **complementary thinking framework**, not a calculus that reduces every product to two letters without examining configuration and workload.
 
-### 19.3. Ví dụ ghi xuyên hai vùng
+### 19.3. Cross-region write example
 
-Giả sử người dùng ở Việt Nam gửi bài vào vùng A, trong khi vùng B nằm rất xa. Nếu API chỉ ACK sau khi B đã xác nhận đồng bộ, thời gian hoàn tất có thể chịu thêm round-trip liên vùng.
+Suppose a user in Vietnam submits work to region A, while region B is far away. If the API ACKs only after B confirms synchronously, completion time may incur an inter-region round-trip.
 
-Nếu ACK ngay khi A ghi local rồi nhân bản sang B bất đồng bộ, response có thể nhanh hơn, nhưng:
-- B có thể đọc bản cũ.
-- Nếu A lỗi trước khi dữ liệu lan tới B, chính sách failover/durability có thể cho kết quả khác.
-- Cần cách phục hồi và xác định ACK contract.
+If A ACKs immediately after writing locally and replicates asynchronously to B, responses can be faster, yet:
+- B may read stale data.
+- If A fails before data reaches B, failover/durability policies may produce different outcomes.
+- Recovery logic and explicit ACK contracts are needed.
 
-**Kể cả khi không có partition**, đường ghi cũng có đánh đổi latency–consistency/durability theo giao thức cụ thể.
+**Even without a partition**, the write path faces a latency–consistency/durability trade-off under the specific protocol.
 
-### 19.4. RTT vật lý và kiến trúc
+### 19.4. Physical RTT and architecture
 
-Dữ liệu từ TP.HCM tới một vùng rất xa phải chịu **propagation delay** và các hop trên mạng. Tăng CPU không xóa thời gian lan truyền tín hiệu. Khi yêu cầu quorum ở nhiều vùng địa lý, latency có thể bị giới hạn bởi đường đi mạng.
+Data traveling from Ho Chi Minh City to a distant region incurs **propagation delay** and network hops. Adding CPU cannot erase signal propagation time. Requiring quorums across distant geographic regions can cause latency to be bounded by the network path.
 
-Nhưng một write cần đồng thuận mạnh không nhất thiết phải chờ **mọi replica ở tất cả vùng**; thiết kế quorum, placement và leadership ảnh hưởng rất lớn. Cần xem topology cụ thể thay vì nói “strong consistency luôn chậm”.
+However, a strongly consistent write does not necessarily have to wait for **every replica in all regions**; quorum design, placement, and leadership matter greatly. Examine the concrete topology instead of claiming "strong consistency is always slow."
 
-### 19.5. Đọc từ replica gần người dùng
+### 19.5. Reading from a replica near the user
 
-Một replica gần có thể làm GET nhanh, nhưng nếu nó chậm dữ liệu thì endpoint cần read-your-writes hoặc linearizable read có thể phải:
-- Chuyển tiếp về leader.
-- Chờ replica bắt kịp.
-- Kiểm tra version.
-- Từ chối nếu không đáp ứng deadline.
+A nearby replica can make GET fast, yet if it lags behind, an endpoint needing read-your-writes or linearizable reads may have to:
+- Forward to the leader.
+- Wait for the replica to catch up.
+- Verify versions.
+- Reject if it cannot meet the deadline.
 
-Một CDN cache cho bài học public có thể được phép stale vài phút; một GET quyền riêng tư hiện tại thường không thể dùng cùng chính sách. **Chọn mô hình theo loại dữ liệu**.
+A CDN cache for public lessons may be allowed to be minutes stale; a GET for current private permissions usually cannot share that policy. **Choose the model per data type.**
 
-### 19.6. P99 quan trọng hơn mean trong nhiều thao tác
+### 19.6. P99 matters more than the mean for many operations
 
-Một hệ có trung bình 20 ms nhưng P99 2 giây có thể làm giao diện “thỉnh thoảng đứng”. Quorum chờ replica chậm, đổi leader và retry có thể ảnh hưởng phân phối latency.
+A system averaging 20 ms with a 2-second P99 can make the UI feel like it "randomly freezes." Quorums waiting on slow replicas, leader changes, and retries all shape the latency distribution.
 
-Khi thiết kế SLO, nên đo:
-- P50/P95/P99 theo endpoint.
-- Availability/error rate theo vùng.
+When designing SLOs, measure:
+- P50/P95/P99 per endpoint.
+- Availability/error rate per region.
 - Replica lag.
 - Quorum wait time.
 - Election/failover duration.
-- Timeout và retry rate.
-- Stale read rate nếu có phép đo.
-- Số thao tác bị từ chối trong partition.
+- Timeout and retry rates.
+- Stale read rate where measurable.
+- Operations rejected during partitions.
 
-CAP không cho trực tiếp các số này; cần **telemetry vận hành**.
+CAP does not give you these numbers directly; you need **operational telemetry**.
 
-### 19.7. Không xếp hạng các sản phẩm chỉ bằng PACELC
+### 19.7. Do not rank products using PACELC alone
 
-Một DB có chế độ đọc eventual, chế độ đọc quorum và chế độ đọc leader. Nó có thể có nhiều điểm trên mặt phẳng latency/consistency tùy thao tác.
+One database may support eventual reads, quorum reads, and leader reads—occupying multiple points on the latency/consistency plane depending on the operation.
 
-Một dịch vụ khác dùng cache và nguồn mạnh: cùng GET có thể trả nhanh/stale ở trang catalog, nhưng bắt buộc đọc mạnh cho quyền. Vì vậy **kiến trúc ứng dụng là tập quyết định theo endpoint**, không chỉ một loại DB.
+Another service combines caching with an authoritative store: GET can be fast/stale on a catalog page while enforcing strong reads for permissions. Thus **application architecture is a set of per-endpoint decisions**, not a single database category.
 
-## 20. Tình huống xuyên suốt: nền tảng học tập có hai vùng dữ liệu
+## 20. Running scenario: a two-region learning platform
 
-### 20.1. Mô hình hệ thống
+### 20.1. System model
 
-Giả sử một nền tảng học tập có người dùng ở hai vùng. Dịch vụ bài học và tiến độ được triển khai trên các replica, ngoài ra có một hệ lưu trữ bền vững cho enrollment và chứng chỉ.
+Suppose a learning platform serves users in two regions. Lesson and progress services run across replicas, backed by durable storage for enrollments and certificates.
 
 ~~~text
-           Học viên miền 1              Học viên miền 2
-                 |                             |
-                 v                             v
-           Gateway A                      Gateway B
-                 |                             |
-                 v                             v
-           Service A                      Service B
-                 |                             |
-                 v                             v
-           Replica A  <---- Network ----> Replica B
-                 \                             /
-                  \          quorum            /
-                   +-- Coordination group ----+
+           Region 1 Learners             Region 2 Learners
+                  |                             |
+                  v                             v
+             Gateway A                      Gateway B
+                  |                             |
+                  v                             v
+             Service A                      Service B
+                  |                             |
+                  v                             v
+             Replica A  <---- Network ----> Replica B
+                  \                             /
+                   \          quorum           /
+                    +-- Coordination group ----+
 ~~~
 
-Sơ đồ chỉ là khái niệm; việc có hai gateway không có nghĩa database chỉ được có hai voting replica. Có thể bố trí thêm một node độc lập/đa số để giữ quorum theo failure domains, nhưng phải xét latency và độ tin cậy thực.
+This diagram is conceptual; having two gateways does not mean the database may have only two voting replicas. You can place an additional independent/majority node to preserve quorum across failure domains, while accounting for real latency and reliability.
 
-### 20.2. Phân loại dữ liệu theo hậu quả stale/loss
+### 20.2. Classifying data by consequences of staleness or loss
 
-| Loại dữ liệu | Nếu đọc cũ có nguy hiểm? | Nếu ghi trùng có nguy hiểm? | Gợi ý chính sách |
+| Data type | Is stale read dangerous? | Is duplicate write dangerous? | Suggested policy |
 | --- | --- | --- | --- |
-| Tiêu đề bài public | Thường là trải nghiệm, có thể chấp nhận chậm | Thường có cách merge/ghi lại | Cache/replica có freshness SLO |
-| Số lượt xem | Có thể chỉ cần gần đúng | Có thể sai số thống kê | Event IDs, aggregate/hội tụ |
-| Ghi chú cá nhân offline | Có thể cần bảo tồn nhiều phiên bản | Có thể có conflict | Local-first + merge rõ |
-| Tiến độ hoàn thành | UI cần thấy mình vừa ghi | Không được đếm trùng một lesson | Idempotent completion + read-your-writes |
-| Quyền bài private | Có thể rò dữ liệu nếu cũ | Có thể cấp quyền sai | Authoritative permission check |
-| Suất đăng ký còn lại | Có thể oversell nếu cũ | Có thể vượt số chỗ | Transaction/atomic constraint |
-| Chứng chỉ duy nhất | Trạng thái sai gây tranh chấp | Không cho phát hành trùng | Unique constraint + workflow |
-| Nhật ký tương tác | Có thể đọc sau | Duplicate có thể xử lý | Event ID, delayed ingestion |
+| Public lesson title | Usually UX only, lag may be acceptable | Usually mergeable or overwritable | Cache/replica with freshness SLO |
+| View count | Approximate values may suffice | Minor statistical skew | Event IDs, aggregation/convergence |
+| Personal offline notes | May need to preserve multiple versions | Conflicts possible | Local-first + clear merge |
+| Lesson completion progress | UI should reflect recent user writes | Must not double-count a lesson | Idempotent completion + read-your-writes |
+| Private lesson permissions | Stale data may leak private content | Can grant wrong access | Authoritative permission check |
+| Remaining enrollment seats | Stale reads risk overselling | Can exceed seat capacity | Transaction / atomic constraint |
+| Unique certificate | Wrong state causes disputes | Must not issue duplicates | Unique constraint + workflow |
+| Interaction logs | Delayed reads acceptable | Duplicates handleable | Event ID, delayed ingestion |
 
-**Không chọn một mode toàn hệ** chỉ vì database hỗ trợ; xác định dựa trên tác dụng của việc trả dữ liệu cũ hoặc ACK ghi local.
+**Do not choose one cluster-wide mode** simply because the database offers it; decide based on the impact of returning stale data or ACKing local writes.
 
-### 20.3. Đọc bài public khi mất kết nối giữa hai vùng
+### 20.3. Reading public lessons when regions disconnect
 
-Nếu bài L10 đã xuất bản và nội dung không thay đổi trong thời gian sự cố, Gateway B có thể phục vụ một bản cache còn hợp lệ theo **hợp đồng freshness**.
+If lesson L10 is published and unchanged during the outage, Gateway B can serve a valid cached copy under its **freshness contract**.
 
-Nhưng phải hỏi:
-- Bài có bị đổi thành private ở A không?
-- Có thông tin cá nhân trong body không?
-- Cache có hiệu lực bao lâu?
-- B được phép biết bản quyền mới nhất bằng cách nào?
+Yet you must ask:
+- Could L10 have been switched to private in A?
+- Does the body contain personal data?
+- How long is the cache valid?
+- How does B learn about the latest permission changes?
 
-Một bản cache public thiếu cơ chế invalidation cho thay đổi quyền có thể thành **lỗ hổng bảo mật**, dù hoạt động rất nhanh trong partition.
+A public cache lacking permission-change invalidation can become a **security vulnerability**, even if it responds very fast during a partition.
 
-### 20.4. Quyền riêng tư khi partition
+### 20.4. Privacy under partitions
 
-Giả sử bài L10 được chuyển private ở A và A báo cập nhật thành công. B chưa biết vì đường A↔B bị chia cắt.
+Suppose lesson L10 is changed to private in A and A confirms the update. B does not know because the A↔B link is split.
 
-Nếu B tiếp tục phục vụ bài dựa trên cache public cũ, hệ có thể tiết lộ nội dung sau khi quyền đã bị thu hồi. Với một yêu cầu **thu hồi quyền có hiệu lực ngay**, B phải có cơ chế xác minh trạng thái đủ mới hoặc **tạm từ chối** thay vì tùy tiện trả stale.
+If B keeps serving the lesson from its stale public cache, the system may expose content after access was revoked. For a requirement of **immediate revocation effect**, B must verify sufficiently fresh state or **temporarily deny** rather than arbitrarily returning stale data.
 
-Hành vi “deny until verified” có thể giảm availability của một số request nhưng bảo vệ dữ liệu. Quyết định bảo mật này **không chỉ là bài toán database consistency**, mà còn liên quan authorization, cache/CDN invalidation và lifecycle.
+"Deny until verified" behavior can reduce availability for some requests while protecting data. This security decision **is not merely a database consistency problem**; it also involves authorization, cache/CDN invalidation, and lifecycle management.
 
-### 20.5. Tiến độ học: chọn bảo đảm vừa đủ
+### 20.5. Learning progress: choosing just-enough guarantees
 
-Học viên U42 nhấn “Hoàn thành L10” khi kết nối tới vùng A. Có các mục tiêu:
-1. Không mất sự kiện đã được báo hoàn tất theo durable contract.
-2. Không đếm L10 hai lần nếu client retry.
-3. Chính U42 mở trang tiến độ sau đó nên thấy L10 đã hoàn thành.
-4. Báo cáo toàn trường có thể chậm cập nhật theo SLO nếu được chấp nhận.
+Learner U42 clicks "Complete L10" while connected to region A. Goals include:
+1. Never lose an event reported as completed under the durable contract.
+2. Never count L10 twice if the client retries.
+3. U42 opening the progress page afterward should see L10 completed.
+4. School-wide reports may lag within an acceptable SLO.
 
-Một thiết kế có thể:
-- Ghi record duy nhất theo (studentId, lessonId).
-- ACK sau mức durable/commit phù hợp.
-- Trả version của tiến độ.
-- GET trong session dùng read-your-writes/version.
-- Dashboard aggregate được cập nhật bất đồng bộ có idempotency.
+A design might:
+- Write a unique record per `(studentId, lessonId)`.
+- ACK only after the appropriate durability/commit level.
+- Return the progress version.
+- Have session GETs use read-your-writes/version checks.
+- Update aggregate dashboards asynchronously with idempotency.
 
-**Không cần linearizable read trên mọi bảng thống kê** nếu chỉ số đó được phép trễ; nhưng phải giữ tính đúng của sự kiện hoàn thành ở nguồn.
+**You do not need linearizable reads on every analytics table** if lag is permitted; yet you must keep completion events accurate at the source.
 
-### 20.6. Offline-first và phân biệt local acceptance với global commit
+### 20.6. Offline-first and separating local acceptance from global commit
 
-Một ứng dụng học trên điện thoại có thể cho phép ghi chú khi offline:
+A mobile learning app may allow taking notes while offline:
 
 ~~~text
-Thiết bị offline:
+Device offline:
   Add note N1
-  Local database lưu tạm
-  UI báo "Đã lưu trên thiết bị, chưa đồng bộ"
+  Local database stores temporarily
+  UI shows "Saved on device, not yet synced"
 
-Khi kết nối trở lại:
-  Gửi N1 có unique operation ID
-  Server kiểm tra quyền/schema
-  Đồng bộ hoặc hòa giải nếu conflict
-  UI báo "Đã đồng bộ"
+When connectivity returns:
+  Send N1 with unique operation ID
+  Server checks permissions/schema
+  Sync or reconcile if conflicted
+  UI shows "Synced"
 ~~~
 
-Cần phân biệt:
-- **Accepted locally:** Thiết bị nhận thao tác trong local storage.
-- **Committed centrally:** Server authoritative đã xác nhận theo hợp đồng.
-- **Replicated:** Các bản sao đã nhận theo cấp độ cụ thể.
-- **Visible elsewhere:** Một thiết bị khác đã có thể đọc được thay đổi.
+Distinguish:
+- **Accepted locally:** Device saved the operation in local storage.
+- **Committed centrally:** Authoritative server confirmed under the contract.
+- **Replicated:** Replicas received it at a specified level.
+- **Visible elsewhere:** Another device can now read the change.
 
-Nếu UI chỉ hiển thị “Đã lưu” mà người dùng hiểu là cloud commit, có thể gây hiểu lầm và mất dữ liệu khi thiết bị hỏng trước khi sync.
+If the UI merely says "Saved" and the user interprets that as a cloud commit, misunderstandings and data loss occur if the device breaks before syncing.
 
-### 20.7. Cấp chứng chỉ
+### 20.7. Issuing certificates
 
-Giả sử một học viên đủ điều kiện cấp chứng chỉ C7 và hai vùng cùng nhận request. Nếu mỗi vùng đều tạo certificate ID khác nhau rồi ACK, sau merge có thể tồn tại hai chứng chỉ dù nghiệp vụ chỉ cho một.
+Suppose a learner qualifies for certificate C7 and both regions receive requests. If each region generates a different certificate ID and ACKs, after merging two certificates may exist even though the business allows only one.
 
-Đối với invariant “tối đa một chứng chỉ theo (student, course, version)”, cần một điểm kiểm soát **duy nhất/transaction** theo giao thức nguồn. Khi không thể xác nhận toàn cục, có thể:
-- Ghi nhận yêu cầu “pending” cục bộ nhưng **không báo đã cấp thành công**.
-- Đợi hệ nguồn đạt đủ quorum.
-- Trả lỗi tạm thời và retry với idempotency key.
-- Cấp sau khi coordinator phục hồi.
+For the invariant "at most one certificate per `(student, course, version)`," you need a **uniqueness/transactional control point** under the authoritative protocol. When global confirmation is impossible, you can:
+- Record a local "pending" request while **not reporting successful issuance**.
+- Wait until the authoritative system regains quorum.
+- Return a temporary error and retry with an idempotency key.
+- Issue after the coordinator recovers.
 
-Một phản hồi pending không phải một chứng chỉ đã được cấp. Phải nói rõ trạng thái với client.
+A pending response is not an issued certificate. State the status clearly to the client.
 
-### 20.8. Số chỗ học và kỹ thuật escrow
+### 20.8. Seat capacity and escrow techniques
 
-Một lớp chỉ còn 10 chỗ, nhưng muốn hai vùng tiếp tục ghi danh khi partition. Một cách thiết kế có thể **phân bổ trước quota**:
-- Vùng A sở hữu quyền cấp tối đa 6 suất.
-- Vùng B sở hữu quyền cấp tối đa 4 suất.
-- Mỗi vùng chỉ cấp trong quota local đã được ủy quyền.
+A class has 10 seats left, yet both regions want to keep enrolling during a partition. One design **pre-allocates quotas**:
+- Region A holds authority to grant up to 6 seats.
+- Region B holds authority to grant up to 4 seats.
+- Each region only grants within its authorized local quota.
 
-Nếu giao thức phân chia và chuyển quyền an toàn, tổng cấp không vượt 10 mà mỗi vùng vẫn có thể xử lý một số request khi cô lập. Nhưng nếu A hết sáu suất trong khi B còn bốn, A không thể tự lấy quyền từ B khi không liên lạc được.
+If quota splitting and transfer are safe, total enrollments never exceed 10 while each region can still process some requests while isolated. Yet if A exhausts its 6 seats while B still has 4, A cannot unilaterally take quota from B while disconnected.
 
-Đây là minh họa rằng **một số invariant có thể được giữ mà vẫn có tiến triển cục bộ nếu thiết kế quyền tài nguyên trước**, chứ không phải phủ nhận CAP. Ta đã giới hạn những thao tác có thể thành công ở mỗi phía.
+This illustrates that **certain invariants can be preserved while maintaining local progress if resource authority is pre-partitioned**—not by refuting CAP. We restricted in advance which operations can succeed on each side.
 
-### 20.9. Bảng quyết định cho bốn API
+### 20.9. Decision table for four APIs
 
-| API | Khi bình thường | Khi mất liên lạc vùng | Phản hồi rõ ràng |
+| API | Normal operation | Cross-region link lost | Clear response |
 | --- | --- | --- | --- |
-| GET bài public đã cache theo version hợp lệ | Phục vụ gần người dùng | Có thể phục vụ theo freshness/permission policy | Có thể hiển thị trạng thái cache |
-| POST ghi chú offline | Commit vào nguồn khi online | Ghi cục bộ nếu ứng dụng hỗ trợ | “Chưa đồng bộ” |
-| POST cấp chứng chỉ | Kiểm tra unique, commit | Chờ/từ chối nếu không đủ phối hợp | “Pending” hoặc “Tạm thời không thể cấp” |
-| GET quyền bài private | Authoritative/versioned check | Không phục vụ stale nếu gây lộ | “Không thể xác minh quyền” |
+| GET public lesson cached under valid version | Serve near user | Can serve under freshness/permission policy | May show cache status |
+| POST offline notes | Commit to source when online | Write locally if app supports it | "Not yet synced" |
+| POST issue certificate | Check uniqueness, commit | Wait/reject if coordination insufficient | "Pending" or "Temporarily unable to issue" |
+| GET private lesson permissions | Authoritative/versioned check | Do not serve stale if it risks leaks | "Unable to verify permissions" |
 
-**Chính sách phải do nghiệp vụ xác định, sau đó mới chọn DB và primitive.**
+**Business policy must come first; only then choose databases and primitives.**
 
-## 21. Quan sát và kiểm thử lỗi phân vùng
+## 21. Observing and testing partition faults
 
-### 21.1. Không thể kiểm thử CAP chỉ với một lần tải trang thành công
+### 21.1. You cannot test CAP with one successful page load
 
-Một bài test khi A và B kết nối tốt không thể chứng minh hệ ứng xử đúng khi partition. Cần cố tình tạo các tình huống lỗi trong **môi trường được phép**, với dữ liệu thử và kế hoạch rollback.
+A test where A and B communicate cleanly cannot prove the system behaves properly during a partition. You must intentionally inject faults in an **authorized environment**, using test data and rollback plans.
 
-Các phép thử có thể gồm:
-- Chặn đường A↔B.
-- Chặn một chiều.
-- Tăng delay hoặc packet loss.
-- Restart leader.
-- Giảm khả năng đọc/ghi disk.
-- Tạo request song song trên hai phía.
-- Phục hồi kết nối khi vẫn còn request in flight.
-- Gửi duplicate hoặc out-of-order event.
+Tests can include:
+- Blocking the A↔B link.
+- Blocking one direction only.
+- Increasing delay or packet loss.
+- Restarting the leader.
+- Throttling disk read/write.
+- Sending concurrent requests on both sides.
+- Restoring connectivity while requests are still in flight.
+- Sending duplicate or out-of-order events.
 
-Không gây fault injection trên production nếu chưa có **ủy quyền, phạm vi và kế hoạch an toàn**.
+Do not run fault injection in production without **authorization, scope, and a safety plan**.
 
-### 21.2. Lịch sử thao tác có định danh
+### 21.2. Identified operation histories
 
-Một cách kiểm thử consistency là ghi lịch sử:
+One way to test consistency is recording a history:
 
 ~~~text
 operationId
@@ -1618,665 +1618,664 @@ inputValue
 outputValue
 errorOrTimeout
 region
-replicaId (nếu phù hợp)
+replicaId (if applicable)
 ~~~
 
-Dữ liệu này giúp dựng lại **thứ tự thực tế** của các thao tác và kiểm tra xem có thể giải thích bằng một thứ tự linearizable không.
+This data helps reconstruct the **real-time order** of operations and check whether they can be explained by a linearizable ordering.
 
-Nếu timestamp từ nhiều máy không đồng bộ, cần phương pháp ghi lịch sử/thời gian có xử lý sai số; không tự sắp mọi sự kiện bằng wall-clock timestamp thô rồi coi là chứng minh.
+If timestamps come from unsynchronized machines, use a history/timing methodology that accounts for clock uncertainty; do not naively sort all events by raw wall-clock timestamps and treat that as proof.
 
-### 21.3. Một test nhỏ cho lỗi đọc cũ
+### 21.3. A small test for stale-read bugs
 
 ~~~text
-Ban đầu x=0
+Initially x=0
 
-1. Client A WRITE x=7 ở phía 1, nhận OK.
-2. Ghi nhận rằng WRITE đã hoàn tất.
-3. Client B bắt đầu READ x ở phía 2.
-4. Trong lúc partition, quan sát response.
+1. Client A WRITE x=7 on side 1, receives OK.
+2. Record that WRITE has completed.
+3. Client B starts READ x on side 2.
+4. During the partition, observe the response.
 
-Kết quả:
-  READ trả 0 -> vi phạm linearizability của register nếu WRITE đã thật sự commit.
-  READ chờ/lỗi -> có thể phù hợp cách giữ consistency nhưng giảm phục vụ.
-  READ trả 7 -> không vi phạm lịch sử này; cần test thêm trường hợp khác.
+Results:
+  READ returns 0 -> violates register linearizability if WRITE truly committed.
+  READ waits/errors -> may match a consistency-preserving design reducing service.
+  READ returns 7 -> does not violate this history; test additional cases.
 ~~~
 
-Một test lịch sử duy nhất **không chứng minh hệ luôn linearizable**. Cần nhiều lịch xen kẽ, concurrent writes, failover, retries và phân tích toàn bộ hoạt động.
+A single history test **does not prove a system is always linearizable**. You need many interleavings, concurrent writes, failovers, retries, and full history analysis.
 
-### 21.4. Đo availability bằng định nghĩa rõ
+### 21.4. Measuring availability with explicit definitions
 
-Một báo cáo cần nói:
-- Request nào được xét.
-- Node nào được xem là non-failing.
-- Client có kết nối tới node đó không.
-- Success response gồm các trạng thái nào.
-- Có timeout ứng dụng hay không.
-- Trong bao lâu mạng bị partition.
-- Endpoint nào cần strong consistency.
+A report should state:
+- Which requests are considered.
+- Which nodes are treated as non-failing.
+- Whether clients have connectivity to those nodes.
+- Which statuses count as success responses.
+- Whether application timeouts exist.
+- How long the network is partitioned.
+- Which endpoints require strong consistency.
 
-Ví dụ:
+For example:
 ~~~text
 PUT certificate:
-  120 requests tới nhóm minority
-  0 thành công
-  120 báo temporarily unavailable trong deadline
+  120 requests to minority group
+  0 succeeded
+  120 reported temporarily unavailable within deadline
 
 GET public catalog:
-  120 requests tới cùng nhóm
-  118 thành công từ cache đã được phép
-  2 lỗi do cache miss không có nguồn xác minh
+  120 requests to the same group
+  118 succeeded from permitted cache
+  2 failed due to cache miss without an authoritative source
 ~~~
 
-Hai endpoint có availability khác nhau **trong cùng một partition**. Tổng hợp thành “DB 50% available” mà không có định nghĩa có thể làm mất ý nghĩa.
+Two endpoints have different availability **during the same partition**. Aggregating them into "DB 50% available" without definitions can render the metric meaningless.
 
-### 21.5. Metrics nên theo dõi
+### 21.5. Metrics to monitor
 
-| Metric | Giúp trả lời |
+| Metric | Helps answer |
 | --- | --- |
-| quorum_size / healthy_voters | Còn đủ thành viên để cam kết không? |
-| leader_changes | Có bầu leader liên tục không? |
-| election_duration | Failover mất bao lâu? |
-| write_commit_latency | Chờ ghi xác nhận lâu không? |
-| read_consistency_mode | Read được phục vụ theo hợp đồng nào? |
-| replica_apply_lag | Replica chậm bao nhiêu version/seconds? |
-| replication_queue_depth | Backlog đồng bộ còn bao nhiêu? |
-| stale_read_observations | Có thấy phiên bản cũ trái hợp đồng không? |
-| conflicting_versions | Có bao nhiêu ghi cần hòa giải? |
-| reconciliation_errors | Có lỗi merge/projection không? |
-| timeout/retry_rate | Client có đang tạo thác retry không? |
-| business_invariant_violations | Có trùng chứng chỉ, vượt suất, sai quyền không? |
-| RPO/RTO exercises | Phục hồi và dữ liệu có đúng mục tiêu không? |
+| `quorum_size` / `healthy_voters` | Are enough members healthy to commit? |
+| `leader_changes` | Is leadership flapping continuously? |
+| `election_duration` | How long does failover take? |
+| `write_commit_latency` | How long do writes wait for confirmation? |
+| `read_consistency_mode` | Under which contract are reads served? |
+| `replica_apply_lag` | How many versions/seconds behind are replicas? |
+| `replication_queue_depth` | How large is the sync backlog? |
+| `stale_read_observations` | Are stale reads violating contracts observed? |
+| `conflicting_versions` | How many writes require reconciliation? |
+| `reconciliation_errors` | Are merge/projection errors occurring? |
+| `timeout`/`retry_rate` | Are clients creating retry storms? |
+| `business_invariant_violations` | Are there duplicate certificates, oversold seats, or wrong permissions? |
+| `RPO`/`RTO` exercises | Do recovery and data meet targets? |
 
-Không phải sản phẩm nào cũng xuất mọi metric y hệt; cần map theo giao thức và thành phần hệ thật.
+Not every product exports identical metrics; map them to your actual protocol and system components.
 
-### 21.6. Kiểm tra sau khi partition kết thúc
+### 21.6. Checks after a partition ends
 
-Khi mạng nối lại:
-1. Replica nào được quyền phục vụ strong reads/writes?
-2. Những log entries đã commit có bị mất không?
-3. Replica thiểu số có bắt kịp không?
-4. Có concurrent versions cần merge không?
-5. Có event duplicate/out-of-order không?
-6. Cache và search projection đã bắt kịp phiên bản mới chưa?
-7. Có ghi nào được client ACK nhưng không tồn tại theo hợp đồng không?
-8. Quyền private có bị phục vụ stale trong khoảng lỗi không?
+When the network reconnects:
+1. Which replicas are allowed to serve strong reads/writes?
+2. Were any committed log entries lost?
+3. Do minority replicas catch up?
+4. Are there concurrent versions needing merge?
+5. Are there duplicate or out-of-order events?
+6. Have caches and search projections caught up to the latest versions?
+7. Were any writes ACKed to clients yet missing under the contract?
+8. Were private permissions served stale during the outage window?
 
-**Hết partition không đồng nghĩa mọi trạng thái phụ đã hội tụ và an toàn ngay lập tức.**
+**The end of a partition does not mean all derived state is immediately converged and safe.**
 
-### 21.7. Không chỉ kiểm tra safety
+### 21.7. Do not check only safety
 
-Một hệ CP có thể **không trả giá trị sai** nhưng chờ vô hạn vì không phát hiện leader hoặc lock bị giữ mãi. Một hệ AP có thể **luôn trả response** nhưng conflict kéo dài và không hội tụ.
+A CP system can **never return wrong values** yet hang forever because no leader is elected or locks stay held indefinitely. An AP system can **always return responses** yet accumulate unresolved conflicts and fail to converge.
 
-Test nên xem:
-- **Safety:** Không có điều cấm xảy ra.
-- **Liveness:** Với những điều kiện phục hồi, thao tác cuối cùng có thể tiến triển.
-- **Durability:** Ghi đã xác nhận sống sót qua failure model.
-- **Operability:** Có phát hiện, cảnh báo và sửa được tình huống.
+Tests should inspect:
+- **Safety:** Nothing forbidden happens.
+- **Liveness:** Under recovery conditions, operations eventually make progress.
+- **Durability:** Confirmed writes survive the failure model.
+- **Operability:** Conditions can be detected, alerted on, and repaired.
 
-Một chỉ số requests/s lớn không chứng minh cả bốn.
+A high requests/s number does not prove all four.
 
-## 22. Bảo mật, giới hạn quyền và lỗi khi dữ liệu cũ
+## 22. Security, authorization limits, and bugs under stale data
 
-### 22.1. Một stale read có thể chỉ gây khó chịu hoặc thành sự cố bảo mật
+### 22.1. A stale read may be a mild annoyance or a security incident
 
-Trang gợi ý khóa học chưa phản ánh tiêu đề mới có thể là lỗi trải nghiệm nhẹ. Nhưng một replica chưa thấy thao tác **thu hồi quyền xem tài liệu cá nhân** có thể trả nội dung không được phép.
+A course recommendation page missing a new title may be a minor UX issue. Yet a replica that has not seen a **revocation of access to private materials** may return unauthorized content.
 
-Vì vậy consistency policy phải phụ thuộc **sensitivity và hậu quả của stale data**, không chỉ latency mong muốn.
+Hence consistency policies must depend on **sensitivity and the consequences of stale data**, not merely desired latency.
 
-### 22.2. Fail open và fail closed
+### 22.2. Fail open and fail closed
 
-Khi không thể xác minh một điều kiện bảo mật:
-- **Fail closed:** Từ chối thao tác nhạy cảm cho tới khi kiểm tra được.
-- **Fail open:** Cho phép tiếp tục theo trạng thái hiện có.
+When a security condition cannot be verified:
+- **Fail closed:** Deny sensitive operations until verification succeeds.
+- **Fail open:** Allow continuation based on current state.
 
-Fail open có thể nâng availability nhưng tăng rủi ro lộ dữ liệu hoặc truy cập trái phép. Fail closed có thể gây gián đoạn. Cần phân biệt đường đăng nhập, đọc nội dung public, đọc dữ liệu nhạy cảm và các nhiệm vụ khẩn cấp theo chính sách tổ chức.
+Fail open can raise availability yet increases data-leak or unauthorized-access risk. Fail closed can cause disruption. Distinguish login paths, public content reads, sensitive data reads, and emergency tasks according to organizational policy.
 
-Không có quy tắc “mọi lỗi phải fail closed” cho tất cả endpoint, nhưng **không được âm thầm dùng stale permission nếu có thể gây mất an toàn**.
+There is no rule that "every failure must fail closed" for all endpoints, yet **never silently use stale permissions when doing so compromises safety**.
 
-### 22.3. Quorum không thay thế xác thực
+### 22.3. Quorums do not replace authentication and authorization
 
-Một write được đa số replica xác nhận vẫn có thể là write **không được phép** nếu API thiếu authorization. Consensus chỉ giúp thống nhất thứ tự quyết định, không tự quyết định quyết định có hợp pháp theo quyền user hay không.
+A write confirmed by a majority of replicas can still be an **unauthorized** write if the API lacks authorization. Consensus only agrees on decision order; it does not decide whether a decision is lawful under user permissions.
 
-Cần:
-- Xác thực caller.
-- Kiểm tra quyền với dữ liệu đủ mới.
-- Validation input và kiểm soát tenant.
-- Audit cho thao tác nhạy cảm.
-- Giới hạn và bảo vệ secrets.
-- Cơ chế thu hồi quyền có ngữ nghĩa rõ.
+You need:
+- Caller authentication.
+- Permission checks against sufficiently fresh data.
+- Input validation and tenant isolation.
+- Auditing for sensitive operations.
+- Secret scoping and protection.
+- Permission-revocation mechanisms with clear semantics.
 
-### 22.4. Cache/CDN là các bản sao dữ liệu theo nghĩa vận hành
+### 22.4. Caches and CDNs are data replicas operationally
 
-Một hệ có database strong consistency nhưng phục vụ response qua cache lâu không invalidation vẫn có thể trả stale cho người dùng. **End-to-end consistency của API** phụ thuộc cả:
-- Database read.
-- Application in-memory cache.
-- CDN.
-- Browser cache.
-- Search index/read model.
-- Queue đồng bộ.
+A system with a strongly consistent database that serves responses through an un-invalidated long-lived cache can still return stale data to users. **End-to-end API consistency** depends on all of:
+- Database reads.
+- Application in-memory caches.
+- CDNs.
+- Browser caches.
+- Search indexes/read models.
+- Synchronization queues.
 
-Không được chỉ kiểm chứng database rồi nói **toàn request path** đã linearizable.
+You must not test only the database and declare **the entire request path** linearizable.
 
-### 22.5. Đồng bộ quyền khi offline
+### 22.5. Synchronizing permissions while offline
 
-Một ứng dụng offline có thể lưu ghi chú nháp cục bộ, nhưng không được tự cấp quyền đọc tài liệu đã được gỡ bỏ trên server nếu hợp đồng bắt buộc thu hồi ngay.
+An offline app may store draft notes locally, yet must not grant access to documents removed on the server if the contract mandates immediate revocation.
 
-Trong mô hình offline cần xác định:
-- Dữ liệu nào được giữ cache tại thiết bị.
-- Cơ chế mã hóa/đăng xuất/xóa local.
-- Khi nào cần revalidate access.
-- Nếu offline kéo dài, nội dung cũ có được hiển thị không.
-- Khi reconnect, xử lý các thao tác bị từ chối quyền thế nào.
+In an offline model, specify:
+- Which data may be cached on the device.
+- Encryption, logout, and local wipe mechanisms.
+- When access revalidation is required.
+- Whether old content remains viewable during prolonged offline periods.
+- Upon reconnection, how permission-rejected operations are handled.
 
-Đây là **quyết định sản phẩm và bảo mật** kết hợp với lựa chọn consistency.
+These are **product and security decisions** intertwined with consistency choices.
 
-### 22.6. Tránh tiết lộ thông tin trong log phân vùng
+### 22.6. Avoid leaking sensitive data in partition logs
 
-Log lịch sử thao tác rất có ích để kiểm tra linearizability, nhưng có thể chứa:
-- Token xác thực.
-- Tên học viên.
-- Nội dung bài nộp.
-- Giá trị nhạy cảm trước/sau update.
-- Địa chỉ mạng nội bộ.
+Operation history logs are valuable for checking linearizability, yet may contain:
+- Authentication tokens.
+- Learner names.
+- Submission contents.
+- Sensitive before/after update values.
+- Internal network addresses.
 
-Nên dùng request ID, hash hoặc metadata cần thiết; phân quyền truy cập log và đặt retention phù hợp. **Khả năng quan sát không phải giấy phép thu thập dữ liệu cá nhân vô giới hạn**.
+Use request IDs, hashes, or necessary metadata; restrict log access and set proper retention. **Observability is not a license for unbounded personal data collection.**
 
-## 23. Những ranh giới lý thuyết cần hiểu đúng
+## 23. Theoretical boundaries worth understanding accurately
 
-### 23.1. Safety và liveness trong hệ phân tán
+### 23.1. Safety and liveness in distributed systems
 
-Trong nghiên cứu hệ phân tán thường phân biệt:
+Distributed systems research typically distinguishes:
 
-- **Safety:** “Không có điều xấu xảy ra”. Ví dụ hai write đã commit không phá thứ tự log, không cấp hai chứng chỉ cùng khóa khi domain cấm.
-- **Liveness:** “Điều tốt cuối cùng xảy ra” dưới những giả định cụ thể. Ví dụ nếu mạng ổn định đủ lâu và có quorum, một request cuối cùng được commit.
+- **Safety:** "Nothing bad happens." For example, two committed writes never break log order, or two certificates with the same key are never issued when the domain forbids it.
+- **Liveness:** "Something good eventually happens" under specific assumptions. For example, if the network stays stable long enough and a quorum exists, a request eventually commits.
 
-Một giao thức có thể duy trì safety khi mạng mất liên lạc bằng cách **không tiến hành những thao tác thiếu thông tin**. Như vậy liveness/availability của những thao tác ấy bị ảnh hưởng. Đây là trực giác sát với đánh đổi CAP.
+A protocol can preserve safety when the network disconnects by **halting operations that lack sufficient information**. Consequently, liveness/availability of those operations is affected. This intuition closely mirrors the CAP trade-off.
 
-### 23.2. Trạng thái chưa biết khác trạng thái sai
+### 23.2. Unknown state differs from failed state
 
-Một hệ có thể **chưa biết** lệnh gửi sang một node khác đã commit chưa. Đó là thông tin thiếu do mạng.
+A system may **not yet know** whether a command sent to another node committed. That is missing information caused by the network.
 
-Cần phân biệt:
-- **Không có kết quả:** Timeout/unknown.
-- **Thao tác bị từ chối:** Invalid input, thiếu quyền hoặc không đủ quorum theo hợp đồng.
-- **Thao tác được xác nhận:** Commit thành công theo cấp durability/consistency đã định.
-- **Đọc giá trị cũ:** Có response thành công nhưng không mới, có thể được phép hoặc là vi phạm.
+Distinguish:
+- **No outcome:** Timeout/unknown.
+- **Operation rejected:** Invalid input, insufficient permissions, or lacking quorum per contract.
+- **Operation confirmed:** Committed successfully under the defined durability/consistency level.
+- **Stale value read:** A valid response that is not the latest, which may be permitted or a violation.
 
-Nếu API luôn chuyển mọi timeout thành “operation failed and had no effect”, client có thể retry sai.
+If an API turns every timeout into "operation failed and had no effect," clients may retry unsafely.
 
-### 23.3. CAP và FLP khác nhau
+### 23.3. CAP and FLP are different
 
-**FLP impossibility** là một kết quả cổ điển về giới hạn của deterministic consensus trong mô hình hoàn toàn bất đồng bộ khi có khả năng một tiến trình crash, theo những giả định cụ thể. Nó cho thấy không thể bảo đảm **consensus termination trong mọi lịch hợp lệ** của mô hình ấy.
+**FLP impossibility** is a classic result on the limits of deterministic consensus in a fully asynchronous model when one process may crash, under specific assumptions. It shows you cannot guarantee **consensus termination in every valid execution** of that model.
 
-CAP nói tới **bất khả thi đồng thời giữ linearizable consistency và availability của các thao tác trong tình huống network partition** theo mô hình CAP. Hai kết quả liên quan qua giới hạn thông tin/giao tiếp, nhưng **không phải một định lý và không nói cùng một điều**.
+CAP concerns the **impossibility of simultaneously preserving linearizable consistency and operation availability during a network partition** under the CAP model. Both results relate through information and communication limits, yet **are not the same theorem and do not state the same thing**.
 
-### 23.4. Consensus thực tế vẫn hoạt động
+### 23.4. Practical consensus still works
 
-Không nên hiểu FLP thành “Raft/Paxos không thể hoạt động”. Các giao thức thực tế thường:
-- Bảo vệ safety trong các điều kiện rộng.
-- Đạt tiến triển khi mạng đủ ổn định theo những giả định thời gian thích hợp.
-- Dùng timeout, randomized election hoặc failure detector.
-- Chấp nhận có khoảng tạm ngừng phục vụ trong sự cố.
+Do not misinterpret FLP as "Raft/Paxos cannot work." Practical protocols typically:
+- Protect safety under broad conditions.
+- Make progress when the network is stable enough under suitable timing assumptions.
+- Use randomized timeouts, randomized elections, or failure detectors.
+- Accept temporary pauses in service during incidents.
 
-Định lý về **không thể bảo đảm termination dưới mọi lịch bất đồng bộ** không phủ định việc hệ chạy rất tốt trong môi trường thường ngày.
+A theorem about **not guaranteeing termination under every adversarial asynchronous schedule** does not refute systems running very well in everyday environments.
 
-### 23.5. Không giả định phát hiện lỗi hoàn hảo
+### 23.5. Do not assume perfect failure detection
 
-Một failure detector dựa trên timeout có thể **nghi nhầm** node chậm là crash. Nếu yêu cầu tránh split brain, giao thức phải xử lý tình huống nghi nhầm mà vẫn giữ safety.
+A timeout-based failure detector can **falsely suspect** a slow node of having crashed. To avoid split brain, protocols must tolerate false suspicions while maintaining safety.
 
-Chỉ tăng thời gian timeout có thể giảm số lần nghi nhầm nhưng làm failover chậm. Cần trade-off theo workload và lỗi mạng thực, không chỉ chọn một số giây rồi coi là đã giải quyết mọi partition.
+Simply increasing timeouts reduces false suspicions yet slows failover. You must tune the trade-off to actual workloads and network faults, rather than picking a number of seconds and assuming all partitions are solved.
 
-### 23.6. Replica consistency và end-to-end correctness
+### 23.6. Replica consistency vs. end-to-end correctness
 
-Giả sử DB bảo đảm linearizable update cho progressCount, nhưng hai API worker cùng phát một request hoàn thành bài L10 với hai event ID khác nhau do retry.
+Suppose the DB guarantees linearizable updates for `progressCount`, yet two API workers emit completion requests for lesson L10 with two different event IDs due to a retry.
 
-DB có thể ghi nhận hai lần increment theo đúng thứ tự và vẫn **linearizable**. Nhưng nếu nghiệp vụ yêu cầu “mỗi lesson chỉ được tính một lần”, kết quả là **sai nghiệp vụ**.
+The DB may record two increments in valid order and remain **linearizable**. Yet if business rules say "each lesson counts once," the result is **business-incorrect**.
 
-Cần unique completion ID/constraint và idempotency. **Tính nhất quán ở tầng lưu trữ không tự đảm bảo semantic correctness của ứng dụng.**
+You need unique completion IDs/constraints and idempotency. **Storage-layer consistency does not automatically guarantee application-level semantic correctness.**
 
-### 23.7. Hệ bất đồng bộ không có thời hạn chờ mặc định
+### 23.7. Asynchronous models have no built-in latency deadline
 
-Một định nghĩa lý thuyết chỉ yêu cầu request **cuối cùng hoàn thành** không đồng nghĩa P99 dưới 200 ms. Một response sau một giờ vẫn là một response cuối cùng ở một số mô hình liveness, nhưng vận hành ứng dụng không chấp nhận.
+A theoretical definition requiring only that a request **eventually completes** does not imply P99 under 200 ms. A response after one hour still counts as "eventually" in some liveness models, yet is unacceptable in application operations.
 
-Vì vậy luôn kết hợp:
-- **Mô hình safety/consistency**.
-- **Giới hạn thời gian phục vụ**.
-- **Chính sách retry/cancel**.
-- **Mục tiêu SLO và tính đúng nghiệp vụ**.
+Therefore always combine:
+- **Safety/consistency models**.
+- **Service time bounds**.
+- **Retry/cancellation policies**.
+- **SLO targets and business correctness**.
 
-### 23.8. CAP không nói về xác suất xảy ra phân vùng
+### 23.8. CAP says nothing about partition probability
 
-Nếu một nhà cung cấp nói xác suất mất link giữa hai vùng cực nhỏ, điều đó **không phủ nhận CAP**. Định lý trả lời câu hỏi hành vi **khi partition thực sự xảy ra** theo mô hình; số lần xảy ra trong một năm là vấn đề reliability engineering riêng.
+If a provider says the probability of losing a cross-region link is tiny, that **does not refute CAP**. The theorem answers how the system behaves **when a partition actually happens** in the model; how often it happens per year is a separate reliability engineering question.
 
-Một hệ có thể chấp nhận xác suất rất nhỏ của lỗi tạm thời, nhưng không được đồng nhất “hiếm gặp” với “không thể xảy ra”.
+A system may accept a tiny probability of transient disruption, yet must not equate "rare" with "impossible."
 
-### 23.9. Dữ liệu bất biến có thể tránh một số xung đột
+### 23.9. Immutable data can avoid certain conflicts
 
-Nếu một object đã được tạo một lần, không bao giờ sửa/xóa và các replica đều có bản trước khi mạng chia cắt, local read trên mỗi replica có thể an toàn và nhanh theo hợp đồng.
+If an object is created once, never edited or deleted, and replicas already hold a copy before the network splits, local reads on each replica can be safe and fast under the contract.
 
-Nhưng nếu object chưa được replicate trước partition, hoặc trạng thái quyền truy cập vẫn thay đổi, không thể suy từ “nội dung immutable” rằng **toàn hệ không còn vấn đề consistency**. Phải chỉ rõ tập thao tác hợp lệ và dữ liệu đang có ở từng phía.
+Yet if the object was not replicated before the partition, or access permissions still change, you cannot conclude from "immutable content" that **the entire system has no consistency concerns**. You must specify valid operations and what data exists on each side.
 
-### 23.10. Phân tách nhóm thao tác là một kỹ thuật thiết kế
+### 23.10. Separating operation classes is a design technique
 
-Một hệ có thể:
-- Ghi chép local vào một hàng đợi tạm với status pending.
-- Đọc public content từ cache có TTL.
-- Từ chối phát chứng chỉ khi không đạt quorum.
-- Giới hạn số suất cục bộ qua quota đã phân bổ.
-- Trả progress theo read-your-writes.
+One system may:
+- Write notes locally into a temporary queue with status `pending`.
+- Read public content from a TTL cache.
+- Reject certificate issuance when quorum is missing.
+- Bound local seats via pre-allocated quotas.
+- Return progress with read-your-writes.
 
-Vì các thao tác **có hợp đồng khác nhau**, không có mâu thuẫn khi hành vi chúng khác nhau trong cùng partition. **Cần tài liệu hóa hợp đồng cho từng thao tác**, thay vì tranh cãi nhãn CP/AP của toàn bộ sản phẩm.
+Because operations **have different contracts**, there is no contradiction when they behave differently during the same partition. **Document contracts per operation** rather than debating CP/AP labels for an entire product.
 
-## 24. Checklist thiết kế khi có thể bị phân vùng
+## 24. Design checklist when partitions are possible
 
-**Bước 1 — Xác định dữ liệu và nguồn sự thật.** Khóa/record nào được sao chép? Có một authoritative source không? Những bản cache/search/read model có được phép cũ không?
+**Step 1 — Identify data and sources of truth.** Which keys/records are replicated? Is there an authoritative source? May caches, search indexes, and read models be stale?
 
-**Bước 2 — Liệt kê thao tác.** GET theo ID, cập nhật field, increment, enrollment, cấp chứng chỉ, xóa quyền, phát event, xử lý job.
+**Step 2 — List operations.** GET by ID, field updates, increments, enrollments, certificate issuance, permission revocation, event emission, job processing.
 
-**Bước 3 — Viết invariant.** Chẳng hạn tối đa một chứng chỉ cho một học viên/khóa/phiên bản; không vượt số suất; không phục vụ dữ liệu private sau khi thu hồi quyền theo hợp đồng.
+**Step 3 — Write down invariants.** For example, at most one certificate per learner/course/version; never exceed seat capacity; never serve private data after permission revocation per contract.
 
-**Bước 4 — Ghi consistency requirement.** Tuyến nào cần linearizability/transaction; tuyến nào chấp nhận eventual, causal hoặc read-your-writes.
+**Step 4 — Specify consistency requirements.** Which paths need linearizability/transactions; which accept eventual, causal, or read-your-writes.
 
-**Bước 5 — Nêu failure model.** Có thể crash bao nhiêu node? Partition một chiều? Có node ở nhiều zone? Có thể mất cả vùng hay chỉ link giữa vùng?
+**Step 5 — State the failure model.** How many nodes can crash? Asymmetric partitions? Multi-zone nodes? Can an entire region fail or only inter-region links?
 
-**Bước 6 — Vẽ partition topology.** Với 3, 5 hoặc 7 voters, những nhóm nào còn majority? Client còn kết nối tới phía nào?
+**Step 6 — Map partition topologies.** With 3, 5, or 7 voters, which groups retain a majority? Which side can clients still reach?
 
-**Bước 7 — Xác định quy tắc commit.** Ghi được ACK sau RAM, WAL, disk, quorum hay khi nghiệp vụ external hoàn tất? Có thể mất write đã ACK khi failover không?
+**Step 7 — Define commit rules.** Are writes ACKed after RAM, WAL, disk, quorum, or external workflow completion? Can an ACKed write be lost on failover?
 
-**Bước 8 — Xác định đường đọc.** Local replica read có chấp nhận cũ không? Có cần leader/read index? Có kiểm tra version/watermark không?
+**Step 8 — Define read paths.** Do local replica reads tolerate staleness? Is a leader or read index needed? Are versions/watermarks checked?
 
-**Bước 9 — Giữ safety khi chuyển leader.** Election, term, log, membership và fencing phải ngăn writer cũ cam kết mâu thuẫn.
+**Step 9 — Preserve safety during leader transitions.** Elections, terms, logs, membership, and fencing must stop old writers from committing conflicting updates.
 
-**Bước 10 — Thiết kế timeout và retry.** Client timeout phải có trạng thái unknown; retry có idempotency, backoff, jitter và deadline.
+**Step 10 — Design timeouts and retries.** Client timeouts must map to an unknown state; retries need idempotency, backoff, jitter, and deadlines.
 
-**Bước 11 — Xử lý conflict.** Nếu cho phép ghi hai phía, dữ liệu được merge bằng gì? LWW, siblings, event IDs, CRDT hay giải quyết thủ công?
+**Step 11 — Handle conflicts.** If writes are allowed on both sides, how is data merged? LWW, siblings, event IDs, CRDTs, or manual resolution?
 
-**Bước 12 — Bảo vệ quyền.** Không dùng cache đã cũ cho thao tác nhạy cảm nếu nó có thể cho truy cập bị thu hồi; xác định chính sách fail closed/open theo endpoint.
+**Step 12 — Protect authorization.** Never rely on stale caches for sensitive actions if that could allow revoked access; define fail-closed/fail-open policies per endpoint.
 
-**Bước 13 — Đặt mục tiêu liveness/SLO.** Trong điều kiện nào có thể commit? Dưới partition, API nào lỗi? Khi mạng ổn định lại, bao lâu phục hồi?
+**Step 13 — Set liveness/SLO targets.** Under what conditions can commits proceed? Which APIs fail during a partition? Once the network stabilizes, how quickly must recovery finish?
 
-**Bước 14 — Thiết kế recovery.** Đồng bộ log, reconcile versions, event replay, cache invalidation, checkpoint và repair read model.
+**Step 14 — Design recovery.** Log sync, version reconciliation, event replay, cache invalidation, checkpoints, and read-model repair.
 
-**Bước 15 — Test failure.** Chặn link, trì hoãn gói, khởi động lại leader, tạo concurrent writes, phục hồi kết nối, đo lịch sử và invariant.
+**Step 15 — Test failures.** Block links, delay packets, restart leaders, generate concurrent writes, restore connectivity, and verify histories and invariants.
 
-**Bước 16 — Giám sát.** Quorum, leader changes, replica lag, retries, uncommitted writes, conflict count, stale reads, failover duration và lỗi nghiệp vụ.
+**Step 16 — Monitor.** Quorums, leader changes, replica lag, retries, uncommitted writes, conflict counts, stale reads, failover duration, and business errors.
 
-**Bước 17 — Phân biệt bền vững với bản sao.** Backup độc lập, RPO/RTO, restore rehearsal và cleanup dữ liệu nhạy cảm phải được thiết kế riêng.
+**Step 17 — Separate durability from replication.** Independent backups, RPO/RTO, restore rehearsals, and sensitive-data cleanup must be designed separately.
 
-**Bước 18 — Công bố hợp đồng với client.** Những trạng thái “accepted locally”, “pending”, “committed”, “replicated” phải có nghĩa cụ thể; không trả success mơ hồ khi chưa xác nhận.
+**Step 18 — Publish client contracts.** Statuses such as "accepted locally," "pending," "committed," and "replicated" must have concrete meanings; never return vague success when unconfirmed.
 
-### 24.1. Một mẫu hợp đồng endpoint
+### 24.1. Sample endpoint contract
 
 ~~~text
 API: POST /students/U42/completions/L10
 
 Business invariant:
-  Một completion duy nhất theo (studentId, lessonId).
+  A single unique completion per (studentId, lessonId).
 
 Write semantics:
-  Request có operationId/idempotency key.
-  Unique constraint ở source of truth.
-  Chỉ báo completed sau commit theo mức durability chọn.
+  Request carries operationId/idempotency key.
+  Unique constraint enforced at source of truth.
+  Report completed only after commit under chosen durability level.
 
 Consistency:
-  GET trạng thái trong session phải thỏa read-your-writes.
-  Dashboard aggregate có thể chậm tối đa theo chính sách.
+  Session status GET must satisfy read-your-writes.
+  Aggregate dashboards may lag up to policy limits.
 
 During partition:
-  Nếu thiếu quyền commit -> trả pending hoặc unavailable,
-  không tự tạo completion thứ hai trong replica cô lập.
+  If lacking commit authority -> return pending or unavailable;
+  never create a second completion on an isolated replica.
 
 On retry:
-  Trùng operationId -> trả trạng thái/kết quả đã lưu.
-  Nếu kết quả chưa rõ -> query status theo operationId.
+  Duplicate operationId -> return stored status/result.
+  If outcome unknown -> query status by operationId.
 
 Recovery:
-  Reconcile event projection/version, kiểm tra duplicate.
+  Reconcile event projections/versions; check for duplicates.
 
 Security:
-  Xác minh người gọi có quyền ghi completion cho U42.
+  Verify caller is authorized to record completion for U42.
 ~~~
 
-Đây là **mẫu mô tả**, không phải một REST API cụ thể đã triển khai.
+This is a **descriptive template**, not a concrete implemented REST API.
 
-### 24.2. Một mô hình quyết định cho thao tác
+### 24.2. An operation decision flow
 
 ~~~text
-Có thao tác mới
-       |
-       v
-Thao tác có thể ảnh hưởng invariant toàn cục?
-       | 
-    Có|                      Không
-       v                        |
-Có thể chia trước quyền/quota?   v
-   /         \              Có thể lưu local
- Có           Không         và merge an toàn?
- |              |              /       \
- v              v            Có         Không
-Dùng quota     Cần phối hợp    |           |
-an toàn        mạnh khi ghi    v           v
- |              |           Local write  Xác định
- v              v           + merge      conflict
-Test quota     Thiếu quorum    + status    policy
-transfer       -> từ chối       rõ ràng
-               /pending
+New operation arrives
+        |
+        v
+Can the operation affect a global invariant?
+        |
+     Yes|                        No
+        v                         |
+Can authority/quota be pre-split? v
+    /         \              Can it be stored locally
+  Yes          No            and merged safely?
+  |             |                /       \
+  v             v              Yes        No
+Use safe     Need strong        |          |
+quotas       write coordination v          v
+  |             |           Local write  Define
+  v             v           + merge      conflict
+Test quota   No quorum      + clear      policy
+transfer     -> reject/       status
+                pending
 ~~~
 
-Sơ đồ nhấn mạnh **quy tắc dữ liệu** trước lựa chọn hạ tầng. Một quota có thể chia trước chỉ khi phép phân bổ và chuyển quyền được thực thi an toàn theo mô hình lỗi, không chỉ do một biến cấu hình ghi trên hai server.
+This diagram emphasizes **data rules** before infrastructure choices. Pre-splitting quotas works only when allocation and transfer are enforced safely under the failure model, not merely by configuring a variable on two servers.
 
-## 25. Những ngộ nhận cần tránh
+## 25. Misconceptions to avoid
 
-| Ngộ nhận | Vì sao không đúng | Cách hiểu nên dùng |
+| Misconception | Why it is wrong | Correct understanding |
 | --- | --- | --- |
-| “CAP bảo phải chọn bất kỳ hai trong ba” | P không thể biến khỏi mạng bằng lựa chọn công nghệ | Khi có partition, xét C–A theo thao tác |
-| “P nghĩa hệ luôn có mạng hoạt động” | P là chịu được tình huống truyền thông bị chia cắt | Mô hình hóa lỗi liên lạc |
-| “CP nghĩa toàn cluster ngừng” | Nhóm có quorum có thể vẫn chạy | Xem phía đa số/thiểu số |
-| “AP nghĩa mọi dữ liệu đều sai” | Có thể local read đúng hoặc dữ liệu không đổi | Xem consistency contract |
-| “CA là database không thể bị partition” | Đó là giả định thiếu lỗi phân vùng hoặc đơn node | Không phủ nhận sự cố mạng |
-| “CAP-C là ACID Consistency” | Khác phạm vi/định nghĩa | CAP-C thường là linearizability |
-| “Linearizability đồng nghĩa transaction nhiều key” | Có thể chỉ bảo đảm một object | Xem atomicity/isolation riêng |
-| “Linearizable nghĩa mọi replica luôn cùng RAM” | Là thuộc tính lịch sử thao tác | Đọc/ghi phải theo giao thức đủ mạnh |
-| “WRITE đang chạy thì READ phải thấy giá trị mới” | Thao tác chồng lấn có thể hợp lệ với old value | Xét real-time completion |
-| “Eventual nghĩa dữ liệu chắc chắn mới trong 1 giây” | Không có deadline mặc định | Đặt freshness SLO riêng |
-| “Replicas hội tụ thì lịch sử quá khứ đã linearizable” | Vi phạm trong partition không bị xóa | Kiểm tra cả lịch sử |
-| “R+W>N tự bảo đảm linearizable” | Cần giao thức đọc/ghi, phiên bản, quorum thật | Xem commit/read protocol |
-| “Majority là chọn giá trị xuất hiện nhiều nhất” | Quorum về thành viên và lịch sử, không là poll dữ liệu | Dùng log/version/consensus đúng |
-| “Bốn node chịu partition 2–2 tốt hơn ba node” | Majority 3/4 không bên nào có | Xem quorum topology |
-| “Leader cũ đã chết vì không trả heartbeat” | Có thể mạng bị chia hoặc pause | Term/quorum/fencing |
-| “Chỉ cần một flag isLeader=true” | Hai phía có thể cùng tin là leader | Election và commit protocol |
-| “Node có majority thì mọi local read là linearizable” | Follower có thể lag; leader cũng cần read path an toàn | Read index/leader verification |
-| “Timeout chứng minh write không commit” | Response có thể mất sau commit | Unknown outcome + idempotency |
-| “Retry POST luôn an toàn” | Có thể nhân đôi tác dụng phụ | Unique key và workflow |
-| “Đã dùng queue exactly-once thì email không gửi lặp” | Bảo đảm có phạm vi | Business dedup |
-| “LWW luôn chọn bản đúng nhất” | Clock skew và semantic conflict | Chọn theo domain |
-| “Vector clock tự merge nội dung” | Chỉ giúp phân biệt nhân quả | Có conflict policy |
-| “CRDT giữ được mọi invariant” | Hội tụ không đồng nghĩa không vượt quota | Xét invariant toàn cục |
-| “Replica ghi local nghĩa ghi bền toàn cụm” | ACK/durability phụ thuộc số bản và disk | Công bố write concern |
-| “Đã replicate là có backup” | Xóa nhầm có thể propagate | Backup/PITR riêng |
-| “Quorum cần chờ mọi replica” | Quorum thường là một tập đủ thành viên | Xem N và điều kiện cam kết |
-| “Strong consistency luôn chậm vô hạn” | Bình thường có thể nhanh, tùy topology | Đo latency thực |
-| “AP luôn nhanh hơn CP cho mọi request” | Merge, retry, conflict cũng có chi phí | Benchmark theo workload |
-| “CAP đo được throughput” | Là giới hạn bảo đảm dưới lỗi | Dùng load tests/metrics |
-| “PACELC là định lý thay thế CAP” | Là khung phân tích bổ sung | P:A/C, Else:L/C |
-| “Network partition và node crash giống nhau hoàn toàn” | Node cô lập vẫn nhận request | Xét topology và client |
-| “Ping thất bại nghĩa node chết” | Có thể ICMP bị lọc/chậm, route lỗi | Kiểm tra theo giao thức phù hợp |
-| “Một cache public mãi mãi vẫn an toàn” | Quyền có thể bị thu hồi | Invalidation/permission check |
-| “Quorum tự kiểm tra quyền người dùng” | Consensus không biết domain permission | Authorization riêng |
-| “Chọn AP là chấp nhận tất cả ghi xung đột” | Cần chính sách merge và giới hạn invariant | Công bố nghiệp vụ |
-| “Thêm replica luôn tăng availability” | Majority, topology và failure domains quyết định | Mô phỏng partition |
-| “Mạng hồi phục là dữ liệu đã hội tụ” | Log/merge/cache có thể còn backlog | Theo dõi lag và reconciliation |
-| “Test bình thường chứng minh chịu partition” | Không kiểm tra lịch bị chia cắt | Fault injection được phép |
-| “Một lần test đúng chứng minh linearizability toàn hệ” | Chỉ quan sát một lịch nhỏ | Kiểm tra nhiều lịch và mô hình |
-| “SLO 99,9% giống CAP-A” | Khác định nghĩa thời gian và request | Tách availability vận hành và lý thuyết |
-| “CAP chọn thay cho thiết kế sản phẩm” | Không quyết định quyền, UX, RPO/RTO | Lập hợp đồng theo endpoint |
+| "CAP says pick any two of three" | P cannot be removed from networks by technology choice | During a partition, analyze C vs. A per operation |
+| "P means the network always works" | P means tolerating partitioned communication | Model communication failures |
+| "CP means the whole cluster stops" | The group with quorum can keep running | Distinguish majority and minority sides |
+| "AP means all data is wrong" | Local reads can be accurate or data immutable | Check the consistency contract |
+| "CA is a database immune to partitions" | That assumes no partition faults or a single node | Do not deny network failures |
+| "CAP-C is ACID Consistency" | Different scope and definitions | CAP-C is typically linearizability |
+| "Linearizability implies multi-key transactions" | It may apply only to single objects | Inspect atomicity and isolation separately |
+| "Linearizable means all replicas always have identical RAM" | It is a property of operation histories | Reads/writes must use strong protocols |
+| "While WRITE runs, READ must see the new value" | Overlapping operations may validly see old values | Consider real-time completion |
+| "Eventual means data is fresh within 1 second" | No default deadline exists | Set a separate freshness SLO |
+| "If replicas converge, past history was linearizable" | Violations during partitions are not erased | Check the entire history |
+| "R+W>N automatically guarantees linearizability" | Depends on read/write protocols, versions, true quorums | Inspect commit and read protocols |
+| "Majority means picking the most frequent value" | Quorums govern membership and history, not value polls | Use proper logs, versions, and consensus |
+| "Four nodes tolerate 2–2 splits better than three" | Neither side reaches majority 3/4 | Check quorum topology |
+| "Old leader is dead because heartbeats stopped" | Network may be split or process paused | Use terms, quorums, and fencing |
+| "A single isLeader=true flag is enough" | Both sides may believe they are leader | Use election and commit protocols |
+| "With majority, every local read is linearizable" | Followers can lag; even leaders need safe read paths | Use read index / leader verification |
+| "Timeout proves the write did not commit" | Response may be lost after commit | Treat as unknown outcome + idempotency |
+| "Retrying POST is always safe" | Can duplicate side effects | Use unique keys and idempotent workflows |
+| "Using an exactly-once queue stops duplicate emails" | Guarantees are scope-bounded | Enforce business deduplication |
+| "LWW always picks the most accurate version" | Clock skew and semantic conflicts | Choose policy per domain |
+| "Vector clocks merge content automatically" | They only track causality | Define conflict policies |
+| "CRDTs preserve every invariant" | Convergence does not prevent overselling quotas | Analyze global invariants |
+| "Local replica write means cluster-wide durability" | ACK/durability depends on replica count and disk | Publish write concern |
+| "Replication equals backup" | Accidental deletes propagate | Maintain separate backups/PITR |
+| "Quorums wait for all replicas" | A quorum is a sufficient subset | Check N and commit conditions |
+| "Strong consistency is always infinitely slow" | Can be fast normally, depending on topology | Measure actual latency |
+| "AP is always faster than CP for every request" | Merges, retries, and conflicts have costs too | Benchmark by workload |
+| "CAP measures throughput" | It bounds guarantees under faults | Use load tests and metrics |
+| "PACELC replaces CAP" | It is a complementary framework | P:A/C, Else:L/C |
+| "Network partition and node crash are identical" | Isolated nodes still receive requests | Analyze topology and clients |
+| "Failed ping means dead node" | ICMP may be filtered, delayed, or misrouted | Probe with protocol-appropriate checks |
+| "Public caches are always safe forever" | Permissions may be revoked | Enforce invalidation / permission checks |
+| "Quorums enforce user authorization" | Consensus knows nothing of domain permissions | Implement separate authorization |
+| "Choosing AP accepts all conflicting writes" | Needs merge policies and invariant boundaries | Document business rules |
+| "More replicas always increase availability" | Majority rules, topology, and failure domains matter | Simulate partitions |
+| "Network recovery means data has converged" | Logs, merges, and caches may have backlogs | Monitor lag and reconciliation |
+| "Normal tests prove partition tolerance" | Unpartitioned tests never exercise split histories | Run authorized fault injection |
+| "One passing test proves global linearizability" | Only observes one small history | Test many histories and models |
+| "A 99.9% SLO equals CAP-A" | Different time windows and request definitions | Separate operational from theoretical availability |
+| "CAP replaces product design" | It does not choose permissions, UX, or RPO/RTO | Define contracts per endpoint |
 
-### 25.1. Một nguyên tắc để tránh các câu khẩu hiệu
+### 25.1. A rule to avoid empty slogans
 
-Khi nghe câu “database này là AP” hoặc “hệ này bảo đảm CP”, hãy hỏi:
+Whenever you hear "this database is AP" or "this system guarantees CP," ask:
 
-**“Phiên bản nào, cấu hình nào, thao tác nào, read/write concern nào, failure model nào, những replica nào, client đang ở đâu và khi lỗi thì API trả điều gì?”**
+**"Which version, which configuration, which operation, which read/write concern, which failure model, which replicas, where are the clients, and what does the API return on failure?"**
 
-Nếu không trả lời được, nhãn đó **chưa đủ để chọn kiến trúc hay cam kết với người dùng**.
+If those cannot be answered, the label is **insufficient for choosing an architecture or making user guarantees**.
 
-## 26. Bài tập tự luyện và hướng giải
+## 26. Practice exercises and guided solutions
 
-### Bài tập 1 — Định nghĩa partition
+### Exercise 1 — Defining a partition
 
-Có ba server A, B và C. A/B/C đều đang chạy. A có thể liên lạc B nhưng không liên lạc C; B cũng không thể gửi thông điệp tới C. Một số client vẫn truy cập được C. Đây có phải network partition không?
+Three servers A, B, and C are all running. A can communicate with B but not with C; B also cannot send messages to C. Some clients can still reach C. Is this a network partition?
 
-**Đáp án:** Có theo mô hình giao tiếp giữa các nhóm. Nhóm {A,B} không trao đổi được với nhóm {C} trong khoảng quan sát, dù C không crash và vẫn trả lời một số client. Đây là khác biệt quan trọng giữa **phân vùng mạng** và **sự cố tắt máy hoàn toàn**.
+**Answer:** Yes, under the inter-group communication model. Group {A,B} cannot exchange messages with group {C} during the observation window, even though C has not crashed and still responds to some clients. This is the key distinction between a **network partition** and a **total machine shutdown**.
 
-### Bài tập 2 — Timeout có chứng minh crash không?
+### Exercise 2 — Does a timeout prove a crash?
 
-A gửi heartbeat tới B nhưng sau hai giây không thấy phản hồi. A kết luận B đã chết và cho phép hai nhóm tự ghi độc lập. Lập luận có an toàn không?
+A sends heartbeats to B, gets no reply for two seconds, concludes B is dead, and lets both groups write independently. Is this reasoning safe?
 
-**Đáp án:** Không. B có thể đang chậm, bị pause, mất thông điệp hoặc bị chia cắt khỏi A nhưng vẫn chạy. Timeout là **nghi ngờ**, không chứng minh crash. Để giữ thứ tự ghi mạnh, cần giao thức **leader/quorum/term hoặc cơ chế phân định quyền** phù hợp.
+**Answer:** No. B may be slow, paused, losing messages, or disconnected from A while still running. A timeout is **suspicion**, not proof of a crash. Preserving strong write ordering requires proper **leader/quorum/term protocols or authority arbitration**.
 
-### Bài tập 3 — “Chọn hai trong ba”
+### Exercise 3 — "Pick two of three"
 
-Một kỹ sư nói: “Chúng ta sẽ chọn Consistency và Availability, bỏ Partition tolerance, như vậy liên kết giữa hai data center sẽ không bao giờ đứt”. Sai ở đâu?
+An engineer says: "We will choose Consistency and Availability and drop Partition tolerance so the link between our two data centers never breaks." What is wrong?
 
-**Đáp án:** Quyết định công nghệ không làm mất khả năng xảy ra phân vùng vật lý. Có thể đầu tư để giảm xác suất và thời gian lỗi, nhưng khi link thực sự bị chia cắt vẫn phải định nghĩa **phục vụ hay từ chối thao tác nào**. “CA” trong bảng phổ biến thường là mô hình **không xét partition**, không phải phép ngăn partition.
+**Answer:** Technology choices do not eliminate physical partitions. You can invest to reduce fault probability and duration, yet when a link actually splits you still must define **which operations to serve or reject**. "CA" in popular diagrams usually denotes a model that **does not consider partitions**, not magic that prevents them.
 
-### Bài tập 4 — CAP-C là gì?
+### Exercise 4 — What is CAP-C?
 
-Trong CAP, “C” có đồng nghĩa với việc mỗi record luôn thỏa check constraint của database hay mọi transaction có ACID không?
+In CAP, does "C" mean every record always satisfies database CHECK constraints or every transaction is ACID?
 
-**Đáp án:** Không. CAP-C trong mô hình nhập môn của bài nói về **linearizability** của thao tác trên đối tượng phân tán: kết quả có thể được diễn giải như một thứ tự tuần tự giữ real-time precedence. ACID Consistency và transaction isolation là các khái niệm **khác phạm vi**.
+**Answer:** No. CAP-C in this introductory model refers to **linearizability** of operations on distributed objects: outcomes can be explained as a sequential order respecting real-time precedence. ACID Consistency and transaction isolation are concepts with **different scopes**.
 
-### Bài tập 5 — Ghi xong mới đọc
+### Exercise 5 — Read after completed write
 
-Ban đầu x=0. Client A gọi WRITE(x=7) tại replica A và nhận OK. Sau khi response đó hoàn tất, client B mới gọi READ(x) tại replica B và nhận 0. Không có ghi nào khác. Lịch sử có linearizable không?
+Initially x=0. Client A calls WRITE(x=7) on replica A and receives OK. After that response completes, client B calls READ(x) on replica B and receives 0. No other writes occurred. Is this history linearizable?
 
-**Đáp án:** Không, nếu WRITE đã được xác nhận theo một **giao diện register linearizable**. READ bắt đầu sau WRITE hoàn tất nên phải quan sát 7 trong mô hình này. Nếu hợp đồng chỉ eventual consistency, READ 0 có thể được cho phép; phải xem **cam kết API**, không gán nhãn lỗi cho mọi mô hình.
+**Answer:** No, if WRITE was acknowledged under a **linearizable register interface**. Because READ started after WRITE finished, it must observe 7 in this model. Under an eventual consistency contract, READ 0 may be allowed; check the **API promise** rather than labeling every model buggy.
 
-### Bài tập 6 — Hai thao tác chồng lấn
+### Exercise 6 — Two overlapping operations
 
-A bắt đầu WRITE(x=7), rồi trước khi nó hoàn thành B bắt đầu READ(x) và nhận 0. Sau đó A nhận OK. Có nhất thiết vi phạm linearizability không?
+A starts WRITE(x=7); before it finishes, B starts READ(x) and receives 0. Afterward A receives OK. Does this necessarily violate linearizability?
 
-**Đáp án:** Không nhất thiết. READ và WRITE **chồng lấn**, nên một thứ tự hợp lệ có thể đặt READ trước điểm linearization của WRITE. Cần xem cả những thao tác khác và kết quả theo lịch sử đầy đủ.
+**Answer:** Not necessarily. READ and WRITE **overlap**, so a valid sequential order can place READ before the linearization point of WRITE. You must inspect all other operations and results across the full history.
 
-### Bài tập 7 — Availability khác HTTP response
+### Exercise 7 — Availability vs. HTTP responses
 
-Trong partition, một replica vẫn sống và nhận 100 request WRITE nhưng luôn trả 503 “không có quorum”. Có nên nói nó hoàn thành thành công 100 request WRITE và giữ CAP availability chỉ vì đã trả HTTP response?
+During a partition, a live replica receives 100 WRITE requests and responds 503 "no quorum" to all of them. Should we claim it completed 100 WRITEs successfully and achieved CAP availability simply because it returned HTTP responses?
 
-**Đáp án:** Không. Trả 503 có thể là lựa chọn **an toàn và minh bạch** khi không đủ quorum, nhưng không phải WRITE thành công theo hợp đồng ứng dụng. Phải phân biệt **API phản hồi ở tầng HTTP** với **availability của thao tác được yêu cầu** trong mô hình CAP.
+**Answer:** No. Returning 503 can be a **safe and transparent choice** when lacking quorum, yet it is not a successful WRITE under the application contract. Distinguish **HTTP-layer responsiveness** from **availability of the requested operation** in the CAP model.
 
-### Bài tập 8 — Majority quorum 3 node
+### Exercise 8 — 3-node majority quorum
 
-Một cụm 3 voters {A,B,C} bị chia thành {A,B} và {C}. Majority quorum là bao nhiêu? Phía nào có đủ số thành viên để có thể commit theo một giao thức yêu cầu majority?
+A 3-voter cluster {A,B,C} splits into {A,B} and {C}. What is the majority quorum? Which side has enough members to possibly commit under a majority protocol?
 
-**Đáp án:**
+**Answer:**
 
 \[
 Q=\lfloor3/2\rfloor+1=2.
 \]
 
-Nhóm {A,B} có **2** nên có thể đủ số; {C} chỉ có 1 nên không đủ. Nhưng nhóm {A,B} còn cần leader hợp lệ, log và điều kiện commit của **giao thức cụ thể**, không thể chỉ đếm node rồi bảo đảm mọi request thành công.
+Group {A,B} has **2**, so it can meet the count; {C} has only 1 and cannot. Still, {A,B} needs a valid leader, log state, and the **specific protocol's commit conditions**—counting nodes alone does not guarantee every request succeeds.
 
-### Bài tập 9 — Majority quorum 5 node
+### Exercise 9 — 5-node majority quorum
 
-N=5, mạng chia thành nhóm ba và nhóm hai. Có bao nhiêu node tối thiểu để tạo majority? Nhóm nào có khả năng xử lý ghi cần majority?
+N=5, and the network splits into groups of three and two. What is the minimum number of nodes for a majority? Which group can potentially process majority writes?
 
-**Đáp án:**
+**Answer:**
 
 \[
 Q=\lfloor5/2\rfloor+1=3.
 \]
 
-Nhóm **3 node** có thể đạt majority; nhóm 2 node không thể tự đạt. Đây là lý do trong phân vùng, một phía có thể tiếp tục phục vụ còn phía kia từ chối các write cần phối hợp.
+The **3-node** group can achieve a majority; the 2-node group cannot on its own. That is why during a partition, one side can continue serving while the other rejects coordinated writes.
 
-### Bài tập 10 — Cụm 4 node tách 2–2
+### Exercise 10 — 4-node cluster split 2–2
 
-Một cụm N=4 có quorum majority Q=3, bị tách 2–2. Có phía nào có thể tự commit ghi cần 3 xác nhận không?
+An N=4 cluster with majority quorum Q=3 splits 2–2. Can either side independently commit writes needing 3 confirmations?
 
-**Đáp án:** Không. Mỗi phía chỉ có 2 node, **nhỏ hơn 3**. Thêm node thứ tư không làm partition 2–2 có thể tiến triển cho majority writes. Cần xem topology/voting configuration và failure domains, không chỉ tổng số máy.
+**Answer:** No. Each side has 2 nodes, **fewer than 3**. Adding a fourth node does not let a 2–2 split make progress on majority writes. Analyze topology, voting configurations, and failure domains, not just total machine count.
 
-### Bài tập 11 — R + W > N
+### Exercise 11 — R + W > N
 
-Một replicated store có N=3, R=2, W=2. Vì \(R+W=4>3\), hãy nói rõ điều kiện nào được đảm bảo về mặt tập hợp và điều gì chưa được chứng minh.
+A replicated store has N=3, R=2, W=2. Given \(R+W=4>3\), state clearly which set property is guaranteed and what is not yet proven.
 
-**Đáp án:** Trong mô hình cố định trên cùng tập N=3 node, mọi read quorum kích thước 2 và write quorum kích thước 2 **phải giao ít nhất một node**. Nhưng điều đó **chưa chứng minh linearizability**, vì còn xử lý version, concurrent writes, log commit, sloppy quorums, membership và read-repair/đường đọc.
+**Answer:** In a fixed model over the same set of N=3 nodes, any read quorum of size 2 and write quorum of size 2 **must intersect in at least one node**. Yet that **does not prove linearizability**, because versions, concurrent writes, log commits, sloppy quorums, membership changes, and read-repair/read paths also matter.
 
-### Bài tập 12 — Read local từ follower
+### Exercise 12 — Local read from a follower
 
-Một ghi đã commit ở leader theo majority. Follower C chưa apply entry ấy. Client READ trực tiếp state local ở C và nhận phiên bản cũ. Việc leader có quorum có khiến READ ấy tự linearizable không?
+A write commits on the leader with a majority. Follower C has not yet applied that entry. A client reads C's local state directly and receives the old version. Does the leader having a quorum make that READ automatically linearizable?
 
-**Đáp án:** Không. Follower vẫn có thể lag. Để cung cấp **linearizable read**, hệ cần đường đọc an toàn như leader/read-index/quorum verification và bảo đảm state đã áp dụng tương ứng theo giao thức. Không đồng nhất **quorum write** với **mọi follower read**.
+**Answer:** No. Followers can still lag. To provide **linearizable reads**, a system needs a safe read path—such as leader routing, read-index, or quorum verification—and guarantees that state has been applied per protocol. Never equate **quorum writes** with **all follower reads**.
 
-### Bài tập 13 — Split brain
+### Exercise 13 — Split brain
 
-A được coi là leader, nhưng mất kết nối. B và C bầu leader mới. A vẫn chạy và tự nhận WRITE mà không hỏi majority. Hậu quả là gì?
+A was leader, then lost connectivity. B and C elect a new leader. A keeps running and accepts WRITEs locally without consulting a majority. What is the consequence?
 
-**Đáp án:** Có nguy cơ **split brain**, tức hai phía xác nhận những cập nhật cạnh tranh mà không có một thứ tự cam kết chung. Giao thức an toàn phải giới hạn quyền commit của A khi thiếu quorum và dùng term/election/log phù hợp. Chỉ đổi isLeader tại B/C không bảo vệ nếu A tiếp tục ghi tự do.
+**Answer:** There is a risk of **split brain**, where two sides confirm competing updates without a shared commit order. Safe protocols prevent A from committing without a majority using terms, elections, and log rules. Simply flipping `isLeader` on B/C does not protect you if A keeps writing freely.
 
-### Bài tập 14 — Fencing token
+### Exercise 14 — Fencing tokens
 
-A từng giữ lease token 41, sau đó mất quyền. B nhận token 42 và ghi vào storage. Khi A tỉnh lại, A gửi WRITE với token 41. Storage nên làm gì trong một thiết kế fencing đúng?
+A held lease token 41, then lost authority. B receives token 42 and writes to storage. When A wakes up, A sends a WRITE with token 41. What should storage do in a proper fencing design?
 
-**Đáp án:** Storage **từ chối token 41** nếu đã biết/ghi nhận token 42 mới hơn theo quy tắc token được cấp an toàn. Điều kiện là **đích thật sự kiểm tra token** và không cho stale writer ghi vượt qua. Một lease hết hạn không tự dừng mã cũ đang chạy.
+**Answer:** Storage **rejects token 41** once it knows/records the newer token 42 under safely issued token rules. The requirement is that **the target genuinely validates tokens** and blocks stale writers. An expired lease alone does not halt old running code.
 
-### Bài tập 15 — Eventual consistency
+### Exercise 15 — Eventual consistency
 
-Một client cập nhật title ở A và nhận OK theo hợp đồng local-write eventual. B vẫn đọc title cũ trong khi link đứt. Có được phép không? Khi nào phải có cơ chế bổ sung?
+A client updates a title at A and receives OK under a local-write eventual contract. B continues reading the old title while the link is broken. Is this allowed? When are extra mechanisms needed?
 
-**Đáp án:** Có thể được phép theo hợp đồng eventual/availability-first, nếu client hiểu ACK chỉ nói trạng thái nào đã nhận và hệ có chính sách hội tụ. Nếu cần **read-your-writes, quyền riêng tư hoặc giá trị mới nhất trước khi trả API**, phải thêm cơ chế đọc mạnh, version hoặc tạm từ chối.
+**Answer:** It can be allowed under an eventual/availability-first contract, provided clients understand what the ACK guarantees and the system has a convergence policy. If **read-your-writes, privacy enforcement, or latest-value guarantees before API return** are required, add stronger reads, versions, or temporary rejections.
 
+### Exercise 16 — LWW and clock skew
 
-### Bài tập 16 — LWW và clock skew
+During a partition, A writes `title="Alpha"` at clock 10:00:05; B writes `title="Beta"` at clock 10:00:07. Clocks can drift by several seconds. Is picking Beta by LWW timestamp guaranteed to be the best business outcome?
 
-Trong partition, A ghi title="Alpha" tại đồng hồ 10:00:05; B ghi title="Beta" tại đồng hồ 10:00:07. Hai đồng hồ có thể lệch vài giây. Chọn Beta theo LWW timestamp có chắc là kết quả nghiệp vụ đúng nhất không?
+**Answer:** No. Wall-clock timestamps can reverse real order, and even when ordered chronologically, a later write is not guaranteed to deserve precedence. LWW is **a conflict-resolution policy** that can lose an update. For editorial content, you may need versions/siblings or user choice.
 
-**Đáp án:** Không. Timestamp đồng hồ có thể sai thứ tự thực và ngay cả khi đúng thứ tự thời gian, việc ghi sau cũng không bảo đảm được ưu tiên nghiệp vụ. LWW là **một chính sách giải quyết xung đột** có khả năng mất một update. Với nội dung biên tập, có thể cần version/siblings hoặc người dùng chọn.
+### Exercise 17 — Two concurrent version vectors
 
-### Bài tập 17 — Hai version vector đồng thời
+A key has version vector `[3,0]` at A and `[0,2]` at B. Under component-wise ordering, can you say A definitely knew B's update or B definitely knew A's update?
 
-Một key có version vector tại A là [3,0], tại B là [0,2]. Theo thứ tự thành phần, có thể nói A chắc chắn đã biết update của B hoặc B chắc chắn đã biết update của A không?
+**Answer:** No. The two vectors are **incomparable component-wise**: `[3,0]` is larger in A's slot and smaller in B's slot. In the two-replica model, they represent two **causally concurrent** update branches. Metadata helps detect the conflict, not choose which content is right.
 
-**Đáp án:** Không. Hai vector **không so sánh được theo thứ tự thành phần**: [3,0] lớn hơn ở thành phần A, nhỏ hơn ở thành phần B. Trong mô hình hai replica, chúng đại diện cho hai nhánh cập nhật **đồng thời về quan hệ nhân quả**. Metadata giúp phát hiện conflict chứ chưa chọn được nội dung đúng.
+### Exercise 18 — G-Counter
 
-### Bài tập 18 — G-Counter
+A has G-Counter `[4,0]`, B has `[0,3]`. Merge using component-wise max. What are the resulting vector and total value? What if the same message from B arrives again?
 
-A có G-Counter [4,0], B có [0,3]. Merge theo max từng thành phần. Vector cuối và giá trị tổng là gì? Nếu cùng message của B tới lại lần nữa thì sao?
-
-**Đáp án:**
+**Answer:**
 
 \[
 merge([4,0],[0,3])=[4,3].
 \]
 
-Giá trị tổng là \(4+3=7\). Merge lần nữa vẫn [4,3] vì **max lũy đẳng**, nên không nhân đôi cùng một trạng thái replica. Nhưng nếu client gửi **hai thao tác nghiệp vụ tăng khác nhau do retry**, bộ đếm không tự biết chúng thực chất cùng một ý định.
+The total value is \(4+3=7\). Merging again still yields `[4,3]` because **max is idempotent**, avoiding double-counting the same replica state. Yet if a client submits **two separate business increment requests due to a retry**, the counter cannot tell they shared one intent.
 
-### Bài tập 19 — PN-Counter và số chỗ còn lại
+### Exercise 19 — PN-Counter and remaining seats
 
-Một lớp có một suất cuối. A và B bị phân vùng, mỗi bên đều giảm PN-Counter một đơn vị để đăng ký một học viên. Sau khi merge, giá trị có thể thành âm. PN-Counter đơn giản có giữ invariant không âm không?
+A class has one last seat. A and B are partitioned, and each decrements a PN-Counter by one to enroll a student. After merging, the value becomes negative. Does a plain PN-Counter preserve the non-negative invariant?
 
-**Đáp án:** Không. PN-Counter hỗ trợ **hội tụ các phép tăng/giảm**, nhưng không tự giữ số dư không âm khi hai phía cùng giảm. Cần quyền tiêu dùng suất được phân bổ trước, transaction/coordinator hoặc chính sách từ chối/bồi hoàn phù hợp.
+**Answer:** No. A PN-Counter provides **convergence of increments and decrements**, not non-negative balance enforcement when both sides decrement concurrently. You need pre-allocated seat quotas, transactions/coordination, or rejection/compensation policies.
 
-### Bài tập 20 — Hòa giải add-only events
+### Exercise 20 — Reconciling add-only events
 
-A tạo event Complete(U42,L10,id=E1), B tạo event Complete(U42,L11,id=E2). Khi merge tập event bằng union, tập cuối là gì? Nếu E1 được gửi lại có bị nhân đôi không?
+A creates event `Complete(U42,L10,id=E1)` and B creates `Complete(U42,L11,id=E2)`. Merging event sets via union, what is the final set? If E1 is resent, is it duplicated?
 
-**Đáp án:** Tập cuối gồm **{E1,E2}**. Union theo event ID giúp một event E1 lặp không được thêm lần thứ hai. Nhưng nếu client tạo **hai ID khác nhau cho cùng completion U42:L10**, cần thêm quy tắc business uniqueness trên (studentId, lessonId).
+**Answer:** The final set is **{E1,E2}**. Union by event ID ensures a repeated E1 is not added a second time. However, if a client creates **two different IDs for the same completion `U42:L10`**, you also need a business uniqueness rule on `(studentId, lessonId)`.
 
-### Bài tập 21 — Read-your-writes
+### Exercise 21 — Read-your-writes
 
-U42 ghi progress version 12 ở A. Request tiếp theo tới B đang có version 10. Nếu API cam kết read-your-writes, B nên làm gì?
+U42 writes progress version 12 at A. The next request hits B, which only has version 10. If the API promises read-your-writes, what should B do?
 
-**Hướng giải:** B không nên trả version 10 như một kết quả đọc hoàn tất theo cam kết đó. Nó có thể **chờ bắt kịp, chuyển request tới nguồn đủ mới, dùng session token/version** hoặc trả tạm thời unavailable nếu không phục vụ đúng deadline. Nếu chỉ cần eventual, có thể cho stale nhưng phải công bố khác.
+**Suggested solution:** B should not return version 10 as a completed read under that promise. It can **wait to catch up, route to a sufficiently fresh source, use session tokens/versions**, or return temporarily unavailable if it cannot meet the deadline. If eventual consistency suffices, stale reads may be allowed if documented differently.
 
-### Bài tập 22 — Monotonic reads
+### Exercise 22 — Monotonic reads
 
-Trong cùng phiên, client đã đọc version 12; request sau lại thấy version 10. Đó là vi phạm gì? Có nhất thiết mọi client khác cũng phải đọc version 12 không?
+Within the same session, a client read version 12; the next request sees version 10. What violation is this? Must every other client also immediately see version 12?
 
-**Đáp án:** Đây là vi phạm **monotonic reads** cho phiên đó theo định nghĩa đã cam kết. Không nhất thiết các client khác cũng ngay lập tức thấy 12 nếu hệ chỉ cung cấp session consistency. Phải phân biệt bảo đảm **theo phiên** với linearizability toàn cục.
+**Answer:** This violates **monotonic reads** for that session under its promised definition. Other clients do not necessarily have to see 12 immediately if the system only provides session consistency. Distinguish **per-session guarantees** from global linearizability.
 
-### Bài tập 23 — CAP và ACID
+### Exercise 23 — CAP and ACID
 
-Một database có transaction giữ tất cả row thỏa CHECK balance >= 0, nhưng read replica ở vùng xa có thể chậm 2 giây. Có thể nói database hoàn toàn linearizable ở mọi read path chỉ vì có ACID không?
+A database uses transactions keeping all rows satisfying `CHECK balance >= 0`, yet a remote read replica can lag by 2 seconds. Can we claim the database is completely linearizable on every read path merely because it has ACID?
 
-**Đáp án:** Không. ACID consistency về invariant và transaction isolation/durability theo hợp đồng không tự làm read trên replica xa luôn nhìn thấy write mới. Cần xác định **consistency level của read path**, giao thức replication và thời điểm write được xác nhận.
+**Answer:** No. ACID consistency of invariants and transaction isolation/durability contracts do not make remote replica reads automatically observe new writes. Check **read-path consistency levels**, replication protocols, and write acknowledgment points.
 
-### Bài tập 24 — Timeout sau commit
+### Exercise 24 — Timeout after commit
 
-Client gửi POST cấp chứng chỉ, server commit thành công nhưng response bị mất. Client timeout và lập tức POST lại với ID khác. Rủi ro gì và nên sửa thế nào?
+A client sends a POST to issue a certificate; the server commits successfully, yet the response is lost. The client times out and immediately sends a new POST with a different ID. What is the risk and how should it be fixed?
 
-**Đáp án:** Có thể tạo hai chứng chỉ hoặc hai hiệu ứng bên ngoài. Cần **idempotency key ổn định theo ý định nghiệp vụ**, unique constraint ở nguồn có thẩm quyền, trạng thái request có thể truy vấn và retry có giới hạn. Timeout phải được coi là **kết quả chưa rõ**, không tự khẳng định server chưa xử lý.
+**Answer:** Two certificates or duplicate external effects may be created. You need a **stable idempotency key per business intent**, a uniqueness constraint at the authoritative source, queryable request status, and bounded retries. Timeouts must be treated as **unknown outcomes**, never assuming the server did nothing.
 
-### Bài tập 25 — PACELC
+### Exercise 25 — PACELC
 
-Hai vùng có mạng hoạt động bình thường. Ghi chỉ ACK sau khi bản sao ở vùng xa xác nhận nên response chậm hơn. Trường hợp này có cần partition để xuất hiện đánh đổi latency–consistency không?
+Two regions have healthy networking. Writes ACK only after the remote-region replica confirms, making responses slower. Does this scenario require a partition for a latency–consistency trade-off to appear?
 
-**Đáp án:** Không. Ngay **khi không có partition**, chọn đồng bộ/ACK nhiều bản sao so với ghi local/replicate async đã có đánh đổi latency, consistency và durability theo giao thức. PACELC nhắc ta xem cả **P → A/C** và **Else → L/C**.
+**Answer:** No. Even **without a partition**, choosing synchronous multi-replica confirmation over local write plus async replication creates a trade-off among latency, consistency, and durability under the protocol. PACELC reminds us to consider both **P → A/C** and **Else → L/C**.
 
-### Bài tập 26 — Dữ liệu private
+### Exercise 26 — Private data
 
-Bản sao B đang giữ bản public của bài L10. A đã commit chuyển L10 thành private nhưng bị partition khỏi B. Nếu yêu cầu thu hồi quyền có hiệu lực ngay, B có thể tiếp tục phát nội dung dựa vào cache cũ không?
+Replica B holds a public cached copy of lesson L10. A commits changing L10 to private, then gets partitioned from B. If permission revocation must take effect immediately, may B keep serving content from its stale cache?
 
-**Đáp án:** Không nếu điều đó vi phạm chính sách quyền. B cần đường **xác minh quyền đủ mới** hoặc từ chối phục vụ khi không thể xác minh. Việc giữ availability của cache không được ưu tiên hơn bảo vệ dữ liệu nhạy cảm khi hợp đồng yêu cầu.
+**Answer:** No, if doing so violates authorization policy. B needs a **sufficiently fresh permission verification path** or must refuse service when unable to verify. Cache availability must not override sensitive data protection when required by contract.
 
-### Bài tập 27 — Chỉ số vận hành
+### Exercise 27 — Operational metrics
 
-SLO API đạt 99,9% request thành công tháng này. Có thể từ đó kết luận API bảo đảm CAP-A dưới bất kỳ network partition nào không?
+An API SLO achieved 99.9% successful requests this month. Can we conclude from this that the API guarantees CAP-A under any network partition?
 
-**Đáp án:** Không. 99,9% là **operational availability** theo cửa sổ và tiêu chí đếm cụ thể, trong khi CAP-A là tính chất lý thuyết đối với request tới node không lỗi trong mô hình partition. Một hệ có thể rất đáng tin trong vận hành thường ngày nhưng từ chối ghi khi mất quorum.
+**Answer:** No. 99.9% is **operational availability** over a specific window and counting rule, whereas CAP-A is a theoretical property for requests to non-failing nodes in the partition model. A system may be highly reliable day-to-day yet reject writes when quorum is lost.
 
-### Bài tập 28 — Kiểm thử partition
+### Exercise 28 — Testing partitions
 
-Một team chỉ chạy load test khi mạng bình thường và thấy 100.000 GET/s, rồi tuyên bố database chịu mọi partition mà không đọc cũ. Thiếu những bằng chứng gì?
+A team runs load tests only under healthy networking, observes 100,000 GET/s, and claims the database survives all partitions without stale reads. What evidence is missing?
 
-**Hướng giải:** Cần fault injection trong môi trường được phép:
-- Chia replica thành các nhóm và thử đọc/ghi trên từng phía.
-- Quan sát lịch sử thao tác với thời gian gọi/trả.
-- Kiểm tra các ghi đã ACK, failed/unknown outcomes.
-- Kiểm tra quorum, leader election và follower lag.
-- Phục hồi link, xem log convergence và conflicts.
-- Xác minh invariant và quyền truy cập không bị vi phạm.
+**Suggested solution:** Authorized fault injection is needed:
+- Split replicas into groups and test reads/writes on each side.
+- Record operation histories with invocation and response times.
+- Check ACKed writes, failed outcomes, and unknown outcomes.
+- Inspect quorums, leader elections, and follower lag.
+- Reconnect links and verify log convergence and conflicts.
+- Verify business invariants and access controls were not violated.
 
-Throughput khi bình thường **không đo CAP behavior**.
+Healthy-network throughput **does not measure CAP behavior**.
 
-### Bài tập 29 — Một hệ vừa phục vụ local vừa giữ invariant
+### Exercise 29 — Serving locally while preserving an invariant
 
-Một lớp có 10 suất và hai vùng. Để tiếp tục đăng ký khi mất liên lạc mà không vượt 10 suất, team muốn phân trước A=6, B=4. Thiết kế này có trái CAP không?
+A class has 10 seats across two regions. To continue enrolling during disconnects without exceeding 10 seats, the team pre-allocates A=6 and B=4. Does this design violate CAP?
 
-**Đáp án:** Không. Hệ đã **chia trước quyền sử dụng tài nguyên**. Mỗi vùng chỉ được cấp số suất thuộc quota local, nên không cần phối hợp cho những quyền đã có. Khi A hết quota, nó không thể tự lấy quota B qua partition. **Tập thao tác được phục vụ bị giới hạn trước**; thiết kế không đảm bảo mọi request đều thành công ở mọi phía.
+**Answer:** No. The system **pre-partitioned resource authority**. Each region can issue only seats within its local quota, so no cross-link coordination is needed for already-held quotas. Once A exhausts its quota, it cannot take B's quota across the partition. **The set of servable operations was restricted beforehand**; the design does not guarantee every request succeeds on every side.
 
-### Bài tập 30 — Thiết kế tổng hợp cho nền tảng học tập
+### Exercise 30 — End-to-end design for a learning platform
 
-Một nền tảng hoạt động ở hai vùng với dữ liệu:
-- Bài học public và private.
-- Ghi chú có thể làm offline.
-- Tiến độ học phải không đếm trùng.
-- Một lớp chỉ có 100 suất.
-- Chứng chỉ phải duy nhất.
-- Dashboard thống kê cho phép chậm một phút.
+A platform operates in two regions with these data types:
+- Public and private lessons.
+- Notes editable offline.
+- Lesson progress that must not double-count.
+- A class capped at 100 seats.
+- Unique certificates.
+- Statistics dashboards allowed to lag by one minute.
 
-Khi hai vùng tách mạng, hãy đề xuất **trạng thái API, consistency requirement, cơ chế chống trùng và đường phục hồi**. Không cần chọn một sản phẩm thương mại cụ thể.
+When the two regions split, propose **API statuses, consistency requirements, deduplication mechanisms, and recovery paths**. Do not name a specific commercial product.
 
-**Hướng giải tham khảo:**
+**Reference solution:**
 
-**1. Bài public:** Có thể phục vụ cache khi đã xác định nội dung/phiên bản và chính sách quyền cho phép stale. Nhưng nếu có thể đổi private trong lúc lỗi và yêu cầu thu hồi ngay, đọc quyền phải dùng nguồn đủ mới hoặc fail closed.
+**1. Public lessons:** May serve from cache once content/version and permission policies allow staleness. Yet if lessons can become private during outages and immediate revocation is required, permission checks must use a sufficiently fresh source or fail closed.
 
-**2. Ghi chú offline:** Cho ghi cục bộ với **operation ID** và thông báo trạng thái “chưa đồng bộ”. Khi mạng trở lại, đồng bộ và merge theo quy tắc đã công bố; có thể cần giải quyết conflict ở cùng đoạn văn.
+**2. Offline notes:** Allow local writes with an **operation ID** and display a "not yet synced" status. When connectivity returns, sync and merge under published rules; same-paragraph conflicts may require resolution.
 
-**3. Tiến độ:** Ghi record completion duy nhất theo (studentId, lessonId) hoặc event ID có business dedup. Khi không đủ cơ chế commit thì trả pending/unavailable, không báo “đã đồng bộ toàn cục”. Nếu đã commit, GET theo phiên cần read-your-writes/version phù hợp.
+**3. Progress:** Write a unique completion record per `(studentId, lessonId)` or event ID with business deduplication. Without sufficient commit authority, return `pending`/unavailable—never "globally synced." Once committed, session GETs need read-your-writes/version checks.
 
-**4. Suất lớp:** Nếu bảo đảm không vượt 100 suất, dùng transaction/counter authoritative hoặc **escrow quota** phân trước nếu cần local enrollment trong partition. Hết quota ở một phía thì từ chối hoặc đợi.
+**4. Class seats:** To enforce the 100-seat cap, use authoritative transactions/counters or pre-split **escrow quotas** if local enrollment during partitions is required. Reject or queue once a side exhausts its quota.
 
-**5. Chứng chỉ:** Unique constraint theo (student, course, certificate version), workflow idempotent. Nếu thiếu quorum để cấp hợp lệ, trả trạng thái chưa hoàn tất thay vì tự tạo certificate ở cả hai phía.
+**5. Certificates:** Enforce a uniqueness constraint on `(student, course, certificate version)` with an idempotent workflow. Without quorum for valid issuance, return an incomplete/pending status instead of issuing certificates independently on both sides.
 
-**6. Dashboard:** Có thể dùng read model eventual chậm trong giới hạn đã công bố; theo dõi replica lag, event dedup và độ mới.
+**6. Dashboards:** Use an eventual read model lagging within published bounds; monitor replica lag, event deduplication, and freshness.
 
-**7. Phục hồi:** Đồng bộ log/version, reconcile local writes và event projections, xử lý duplicate/out-of-order, audit những thao tác chưa rõ trạng thái, kiểm tra không vượt suất và không có chứng chỉ trùng. Chỉ mở lại strong endpoint sau khi đạt điều kiện phục vụ an toàn.
+**7. Recovery:** Sync logs/versions, reconcile local writes and event projections, handle duplicate/out-of-order events, audit unknown-outcome operations, and verify no oversold seats or duplicate certificates. Reopen strong endpoints only after safe serving conditions hold.
 
-**8. Kiểm thử:** Chạy concurrent requests ở cả hai phía khi partition, đo lịch sử read/write, timeout, leader failover, replica catch-up, bảo mật stale data và các bất biến. Tách kết quả safety, availability và user experience.
+**8. Testing:** Run concurrent requests on both sides during partitions; measure read/write histories, timeouts, leader failovers, replica catch-up, stale-data security, and invariants. Report safety, availability, and UX separately.
 
-**Kết luận:** Một kiến trúc tốt không nói “tất cả CP” hoặc “tất cả AP”, mà đặt **hợp đồng rõ cho từng endpoint** và chỉ báo thành công khi điều kiện cần đã được đáp ứng.
+**Conclusion:** A sound architecture does not say "all CP" or "all AP"; it defines **clear contracts per endpoint** and reports success only when required conditions have been satisfied.
 
-## 27. Tổng kết
+## 27. Summary
 
-**CAP không phải “muốn thì chọn hai trong ba chữ C, A, P”.** Đối với hệ có bản sao phân tán và một đường mạng có thể bị chia cắt, câu hỏi cốt lõi là: **nếu các phía không thể trao đổi thông điệp, ta có tiếp tục phục vụ mọi thao tác hay giữ một lịch sử nhất quán mạnh?**
+**CAP is not "pick any two of C, A, P as you please."** For systems with distributed replicas and networks that can split, the core question is: **if sides cannot exchange messages, do we continue serving every operation or preserve a strongly consistent history?**
 
-Ba khái niệm cần ghi nhớ:
+Three key concepts to remember:
 
-- **Partition tolerance:** Mô hình phải xét khả năng thông điệp bị mất/trì hoãn và các nhóm node không liên lạc được.
-- **CAP Consistency:** Trong mô hình phổ biến của định lý, linearizability đòi mỗi thao tác trông như xảy ra nguyên tử, tôn trọng thứ tự thời gian thực của thao tác không chồng lấn.
-- **CAP Availability:** Những request tới node không lỗi phải cuối cùng nhận response hợp lệ theo thao tác trong mô hình, chứ không chỉ một HTTP 503 trả rất nhanh hoặc SLO uptime theo tháng.
+- **Partition tolerance:** The model must account for lost or delayed messages and groups of nodes unable to communicate.
+- **CAP Consistency:** In the theorem's standard model, linearizability requires every operation to appear atomic while respecting real-time order for non-overlapping operations.
+- **CAP Availability:** Requests to non-failing nodes must eventually receive a valid operation response under the model—not merely a fast HTTP 503 or a monthly uptime SLO.
 
-Khi partition xảy ra, **ưu tiên C** có thể buộc phía thiếu quorum từ chối/chờ một số thao tác. **Ưu tiên A** có thể cho phép đọc/ghi cục bộ và chấp nhận kết quả chưa đồng bộ, nhưng phải có giao thức conflict resolution và hiểu rằng **hội tụ sau đó không xóa được những quan sát cũ**.
+When a partition occurs, **prioritizing C** may force minority sides lacking quorum to reject or wait on certain operations. **Prioritizing A** may allow local reads and writes and accept unsynchronized results, yet requires conflict-resolution protocols and the understanding that **subsequent convergence never erases past stale observations**.
 
-Quorum, leader, Raft và fencing giúp xây dựng những bảo đảm nhất định, nhưng **đếm được majority hoặc có leader chưa đủ tự chứng minh mọi read/write linearizable**. Với hệ ưu tiên phục vụ, LWW, version vectors, CRDT và event dedup giúp giải quyết một số dạng xung đột, nhưng **không tự bảo vệ invariant toàn cục** như không cấp vượt suất, không cấp trùng chứng chỉ hoặc không lộ dữ liệu đã bị thu hồi quyền.
+Quorums, leaders, Raft, and fencing help establish specific guarantees, yet **counting a majority or having a leader is not enough by itself to prove every read/write is linearizable**. In availability-first systems, LWW, version vectors, CRDTs, and event deduplication help handle certain conflicts, yet **do not automatically protect global invariants** such as preventing oversold seats, duplicate certificates, or leaks after permission revocation.
 
-Để hiểu đúng một hệ, cần phân biệt:
-1. **CAP-C** với **ACID Consistency**, và tính nhất quán theo object với transaction nhiều object.
-2. **Availability theo định lý** với uptime/SLO và thời hạn phục vụ thực tế.
-3. **Timeout** với bằng chứng thao tác chưa commit.
-4. **Replication** với durability/backup.
-5. **Hội tụ dữ liệu** với giữ đúng business invariants tại mọi thời điểm.
-6. **Local acceptance** với cloud commit, và read model với source of truth.
-7. **Không có partition** với không có đánh đổi latency–consistency; khung PACELC giúp đặt câu hỏi ở cả hai trạng thái.
+To understand any system accurately, distinguish:
+1. **CAP-C** from **ACID Consistency**, and single-object consistency from multi-object transactions.
+2. **Theoretical availability** from uptime/SLOs and practical service deadlines.
+3. **Timeouts** from proof that an operation failed to commit.
+4. **Replication** from durability and backups.
+5. **Data convergence** from enforcing business invariants at every instant.
+6. **Local acceptance** from cloud commits, and read models from sources of truth.
+7. **Absence of partitions** from absence of latency–consistency trade-offs; PACELC helps frame questions in both states.
 
-Một kỹ sư nên luôn hỏi: **“Dữ liệu nào đang được sao chép?”, “Giao thức nào xác nhận ghi?”, “Đọc từ đâu và cần mới tới mức nào?”, “Nếu mạng chia cắt thì nhóm nào có quorum?”, “Request không thể phục vụ sẽ chờ, lỗi hay pending?”, “Client retry có làm lặp hiệu ứng không?”, “Nếu ghi hai phía cùng lúc, ta merge thế nào?”, “Đâu là bất biến không được phá?”, “Khi mạng trở lại, ai sửa phần dữ liệu lệch?”**.
+An engineer should always ask: **"Which data is replicated?", "Which protocol confirms writes?", "Where do reads go and how fresh must they be?", "If the network splits, which group has quorum?", "Do unservable requests wait, fail, or go pending?", "Can client retries repeat side effects?", "If both sides write concurrently, how do we merge?", "Which invariants must never break?", "When the network returns, who repairs diverged data?"**
 
-Tư duy đó kết nối nền tảng khoa học máy tính với mạng máy tính, hệ điều hành, thuật toán đồng thuận, cơ sở dữ liệu và thiết kế dịch vụ thực tế. Thay vì gắn nhãn CP/AP cho cả sản phẩm, hãy **thiết kế tính đúng và khả năng tiến triển ở từng thao tác**, kiểm thử tình huống phân vùng và công bố rõ điều người dùng có thể tin vào khi hệ gặp sự cố.
+This mindset bridges computer science fundamentals with networking, operating systems, consensus algorithms, databases, and real-world service design. Rather than stamping CP/AP onto an entire product, **design correctness and progress per operation**, test partition scenarios, and state clearly what users can trust when things go wrong.

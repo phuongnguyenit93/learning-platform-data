@@ -1,55 +1,55 @@
-# Bloom filter và xác suất trả lời dương tính giả
+# Bloom Filters and False-Positive Probability
 
-## 1. Bài toán: “có thể thuộc tập” với bộ nhớ rất nhỏ
+## 1. Problem: "Possibly in the Set" with Tiny Memory
 
-Giả sử một hệ thống nhận hàng triệu mã khóa qua luồng dữ liệu, rồi liên tục phải trả lời: “Khóa này đã được thấy chưa?”. Lưu mọi khóa trong một HashSet có thể tốn nhiều bộ nhớ. Nếu một câu trả lời **phủ định chắc chắn** hữu ích hơn câu trả lời khẳng định chính xác, ta có thể dùng **Bloom filter** để chặn phần lớn các truy vấn không tồn tại trước khi tra cứu ở tầng lưu trữ thật.
+Suppose a system receives millions of keys over a data stream and continuously needs to answer: "Has this key been seen yet?" Storing every key in a `HashSet` can consume substantial memory. When a **guaranteed negative** answer is more useful than an exact positive answer, a **Bloom filter** can block most non-existent queries before hitting the real storage layer.
 
-**Bloom filter là cấu trúc dữ liệu xác suất để kiểm tra thành viên của tập** bằng một mảng bit và một số hàm băm. Nó hỗ trợ hai thao tác cốt lõi:
+**A Bloom filter is a probabilistic data structure for testing set membership** using a bit array and several hash functions. It supports two core operations:
 
-- `add(x)`: đánh dấu các vị trí bit do các hàm băm của x chọn.
-- `mightContain(x)`: trả **false** nếu có ít nhất một vị trí bit của x bằng 0, và trả **true** nếu tất cả vị trí ấy đều bằng 1.
+- `add(x)`: sets the bit positions selected by the hashes of x.
+- `mightContain(x)`: returns **false** if at least one of x's bit positions is 0, and returns **true** if all of those positions are 1.
 
-Ý nghĩa phản hồi không đối xứng:
+Asymmetric response semantics:
 
-- **false / definitely not present:** chắc chắn chưa được thêm, với điều kiện các giả thiết về cùng bộ lọc, cùng hàm băm, không xóa bit, không lỗi bộ nhớ và mã hóa khóa nhất quán đều giữ đúng.
-- **true / maybe present:** **có thể** đã thêm. Một khóa chưa từng thêm vẫn có thể nhận true do những khóa khác đã bật đúng các bit đó. Trường hợp này gọi là **dương tính giả** (*false positive*, FP).
+- **false / definitely not present:** guaranteed never added, provided the assumptions of the same filter, same hash functions, no cleared bits, no memory corruption, and consistent key encoding all hold.
+- **true / maybe present:** **might** have been added. A key never added can still receive true because other keys turned on those exact bits. This case is a **false positive** (FP).
 
-Bloom filter chuẩn **không lưu nguyên bản khóa**, không thể liệt kê tất cả phần tử, và không thể kết luận “chắc chắn có” chỉ từ true.
+A standard Bloom filter **does not store raw keys**, cannot list all elements, and cannot conclude "definitely present" from `true` alone.
 
-### 1.1. Vì sao phù hợp với phần “Trực tuyến và luồng”?
+### 1.1. Why Does It Fit "Online and Streaming"?
 
-Mỗi khóa được xử lý tại thời điểm nó đến; cập nhật bộ lọc chỉ cần truy cập một số vị trí bit, không phải nhìn dữ liệu tương lai. Bộ lọc có bộ nhớ được cấp phát trước, không tăng tuyến tính theo số khóa theo cách HashSet thường làm. Cấu trúc này là một **streaming summary**: nó hy sinh khả năng trả lời chính xác mọi truy vấn để đổi lấy bộ nhớ nhỏ.
+Each key is processed upon arrival; updating the filter touches only a few bit positions without needing to see future data. The filter pre-allocates its memory rather than growing linearly with key count as a typical `HashSet` does. It is a **streaming summary**: trading away exact answers on every query in exchange for small memory.
 
-Bloom filter khác các thuật toán online phân tích theo **competitive ratio** như ski rental hay cache replacement. Chất lượng ở đây được đo bằng **xác suất dương tính giả, bộ nhớ và chi phí cập nhật/truy vấn**, không phải mặc định là ALG/OPT.
+Bloom filters differ from online algorithms analyzed via **competitive ratio** such as ski rental or cache replacement. Quality here is measured by **false-positive probability, memory, and update/query cost**, not by ALG/OPT by default.
 
-## 2. Cấu tạo: m bit và k phép băm
+## 2. Structure: m Bits and k Hash Functions
 
-Một Bloom filter cơ bản gồm:
+A basic Bloom filter consists of:
 
-1. Mảng bit B có **m vị trí**, đánh số 0..m−1, ban đầu toàn bộ bằng 0.
-2. k hàm băm h₀, h₁, …, h_(k−1) chuyển cùng một khóa thành chỉ số từ 0 đến m−1.
-3. Quy tắc băm **ổn định**: add và query của cùng khóa phải cho cùng k vị trí trong toàn bộ vòng đời bộ lọc.
-4. Một chính sách dung lượng dự kiến: số khóa **phân biệt** n dự kiến thêm, mức xác suất dương tính giả mục tiêu và cách xử lý khi n vượt dự kiến.
+1. A bit array B of **m positions**, indexed 0..m−1, initially all 0.
+2. k hash functions h₀, h₁, …, h_(k−1) mapping a key to indices from 0 to m−1.
+3. A **consistent** hashing rule: `add` and `query` on the same key must yield the exact same k positions over the filter's lifetime.
+4. A planned capacity policy: expected **distinct** key count n to add, target false-positive probability, and handling when n exceeds the plan.
 
-Ví dụ với m=12 và k=3:
+Example with m=12 and k=3:
 
 ```text
-Ban đầu:    000000000000
+Initial:    000000000000
 
 add("lan"): h -> {1,4,9}
-Bit sau:    010010000100
+Bits after: 010010000100
 
 add("dao"): h -> {2,4,10}
-Bit sau:    011010000110
+Bits after: 011010000110
 
-query("lan"):  các bit 1,4,9 đều 1   => MAYBE
-query("mai"):  nếu hash chứa bit 7=0  => DEFINITELY NOT
-query("chua"): nếu hash chỉ vào 1,4,10 => MAYBE (có thể FP)
+query("lan"):  bits 1,4,9 are all 1    => MAYBE
+query("mai"):  if hash hits bit 7=0    => DEFINITELY NOT
+query("chua"): if hashes hit 1,4,10    => MAYBE (possible FP)
 ```
 
-Các vị trí trong minh họa được **giả định** để dễ hình dung, không phải giá trị băm của chương trình Java ở dưới. Nếu hai hàm băm tình cờ cùng trả một chỉ số cho một khóa, chương trình vẫn hợp lệ nhưng số phép kiểm bit độc lập hiệu dụng giảm; phân tích xác suất cần tính đến hiện tượng đó.
+Positions in the illustration are **contrived** for clarity, not actual outputs of the Java hashes below. If two hash functions happen to map a key to the same index, the program stays valid though the effective number of independent bit checks drops; probability analysis must account for that.
 
-### 2.1. Thuật toán thêm khóa
+### 2.1. Insertion Algorithm
 
 ```text
 add(key):
@@ -57,9 +57,9 @@ add(key):
         B[h_i(key)] = 1
 ```
 
-Không cần tìm trước khóa đã tồn tại. Nếu thêm lại cùng một khóa, cùng các bit được đặt thành 1 lần nữa: **idempotent** theo trạng thái mảng bit. Vì vậy 1.000 lời gọi add của cùng một khóa không có nghĩa bộ lọc đã nhận 1.000 khóa phân biệt.
+No prior membership check is needed. Adding the same key again sets the exact same bits to 1: **idempotent** on bit-array state. Hence 1,000 `add` calls on the same key do not mean the filter received 1,000 distinct keys.
 
-### 2.2. Thuật toán truy vấn
+### 2.2. Query Algorithm
 
 ```text
 mightContain(key):
@@ -69,292 +69,292 @@ mightContain(key):
     return true              // maybe present
 ```
 
-Có thể dừng ngay khi gặp bit 0 nên một truy vấn âm tính thường nhanh hơn k lần đọc bit trong điều kiện thông thường. Khi bộ lọc bão hòa, truy vấn dương tính phải xét đủ k vị trí; đồng thời giá trị của lọc có xu hướng giảm mạnh.
+It can short-circuit on the first 0 bit, so negative queries are typically faster than k bit reads under normal load. When the filter saturates, positive queries check all k positions while filtering utility drops sharply.
 
-## 3. Chứng minh không âm tính giả trong mô hình chuẩn
+## 3. Proof of No False Negatives in the Standard Model
 
-**Mệnh đề:** Nếu x đã từng được add vào một Bloom filter chỉ có thao tác **đặt bit từ 0 thành 1** và không có thao tác xóa, thì mọi truy vấn sau đó của chính x phải trả true.
+**Proposition:** If x has been added to a Bloom filter supporting only **setting bits from 0 to 1** and no deletion, every subsequent query for x must return true.
 
-**Chứng minh:** Khi add(x), với từng i từ 0 đến k−1, thuật toán thực hiện B[h_i(x)]=1. Những thao tác add sau này chỉ có thể giữ nguyên bit 1 hoặc bật thêm bit 0, không bao giờ chuyển bit 1 thành 0. Vì hàm băm và mã hóa x không đổi, khi query(x), tất cả B[h_i(x)] vẫn bằng 1. Do đó query(x)=true. □
+**Proof:** Upon `add(x)`, for each i from 0 to k−1, the algorithm sets B[h_i(x)]=1. Subsequent `add` operations can only keep 1 bits at 1 or flip 0 bits to 1, never turning a 1 bit back to 0. Because the hash functions and x's encoding stay unchanged, when calling `query(x)`, every B[h_i(x)] remains 1. Hence `query(x)=true`. □
 
-Chứng minh này **không** phụ thuộc việc các hash độc lập hay xác suất dương tính giả thấp. Ngay cả một bộ lọc băm rất tệ hoặc đã bão hòa vẫn không có false negative cho những khóa đã thêm **theo đúng các giả thiết**.
+This proof does **not** depend on hash independence or low false-positive probability. Even a poorly hashed or saturated filter still has zero false negatives for keys added **under those exact assumptions**.
 
-### 3.1. Khi nào âm tính giả xuất hiện?
+### 3.1. When Can False Negatives Occur?
 
-Âm tính giả có thể xuất hiện nếu phá một giả thiết, ví dụ:
+False negatives can appear if an assumption is broken, for example:
 
-- Tự ý xóa một bit để “xóa khóa” và vô tình xóa bit còn được dùng bởi khóa khác.
-- Dùng seed hoặc phiên bản hàm băm khác khi truy vấn so với khi thêm.
-- Chuẩn hóa chuỗi khác nhau giữa add và query (Unicode normalization, chữ hoa/thường, mã hóa, locale).
-- Mất dữ liệu bit, đọc một snapshot lỗi, hoặc lưu/khôi phục sai thông số m, k, seed.
-- Dùng biến thể cho phép quên phần tử như **stable Bloom filter** hoặc cơ chế aging, vốn cố ý đánh đổi khả năng có false negatives.
-- Xóa một thành viên không hợp lệ trong một counting Bloom filter hoặc để bộ đếm tràn/underflow.
+- Clearing a bit to "delete a key" and accidentally clearing a bit shared by another key.
+- Using a different seed or hash version on query than on insertion.
+- Inconsistent string normalization between `add` and `query` (Unicode normalization, case folding, encoding, locale).
+- Bit corruption, reading a broken snapshot, or saving/restoring wrong m, k, seed.
+- Using variants that intentionally forget items like **stable Bloom filters** or aging mechanisms, which deliberately trade off possible false negatives.
+- Deleting a non-member in a counting Bloom filter or letting counters overflow/underflow.
 
-Vì vậy câu “Bloom filter không có false negatives” phải đi kèm **bản insertion-only thông thường với hashing/bitset nhất quán**; không áp dụng vô điều kiện cho mọi biến thể hay mọi lỗi triển khai.
+Therefore "Bloom filters have no false negatives" applies strictly to the **standard insertion-only model with consistent hashing/bitsets**; do not apply it unconditionally to all variants or buggy implementations.
 
-## 4. Dương tính giả đến từ đâu?
+## 4. Where Do False Positives Come From?
 
-Một khóa chưa từng thêm có thể được băm vào những bit đã được bật bởi **các khóa khác**. Bộ lọc chỉ biết các bit, không biết bit nào do khóa nào bật. Từ một mảng bit chứa nhiều bit 1, hai tập khóa khác nhau có thể tạo **cùng một trạng thái**.
+An unadded key can hash onto bits already turned on by **other keys**. The filter knows only the bits, not which key set which bit. From a bit array with many 1s, two different key sets can produce **the exact same bit state**.
 
-Ví dụ, với m=8 và vài khóa đã thêm, nếu mọi bit đều bằng 1 thì **mọi truy vấn** đều trả true, kể cả khóa chắc chắn chưa thêm. Đây là trạng thái **bão hòa** (*saturated*), có false-positive rate 100% trên mọi tập truy vấn vắng mặt.
+For example, with m=8 and a few keys added, if all bits become 1 then **every query** returns true, even keys definitely never added. This is the **saturated** state, yielding a 100% false-positive rate on absent queries.
 
-Quan trọng: một câu trả true cho khóa đã thêm là **true positive**; không gọi đó là “dương tính giả”. Một câu trả false cho khóa chưa thêm là **true negative**; Bloom filter chỉ cần một bit 0 để xác nhận trường hợp này.
+Important: returning `true` for an added key is a **true positive**; do not call it a "false positive." Returning `false` for an unadded key is a **true negative**; a Bloom filter needs only one 0 bit to certify this case.
 
-| Trạng thái thật | Bloom trả false | Bloom trả true |
+| True status | Bloom returns false | Bloom returns true |
 |---|---|---|
-| Khóa từng thêm | **Không xảy ra** trong mô hình insertion-only chuẩn | True positive |
-| Khóa chưa thêm | True negative (chắc chắn vắng mặt) | **False positive** |
+| Previously added key | **Impossible** in standard insertion-only model | True positive |
+| Never added key | True negative (definitely absent) | **False positive** |
 
-### 4.1. Lỗi nhận thức trong ứng dụng
+### 4.1. Application Reasoning Errors
 
-Không lấy câu trả true từ Bloom filter để cấp quyền, xác nhận tài khoản tồn tại, ghi nhận giao dịch thành công, hoặc xóa một bản ghi khỏi cơ sở dữ liệu khi cần tính đúng tuyệt đối. Trong những quy trình này, **true phải dẫn tới bước xác minh chính xác** bằng HashSet/cơ sở dữ liệu/index thực tế.
+Never rely on a Bloom filter's `true` response to grant permissions, confirm an account exists, record a transaction as succeeded, or delete a database record when exactness is required. In such workflows, **`true` must lead to an exact verification step** via a `HashSet`, database, or real index.
 
-Một cách dùng an toàn:
+A safe usage pattern:
 
 ```text
 if !bloom.mightContain(key):
-    // chắc chắn không nằm trong tập đã nạp
+    // definitely not in the loaded set
     return NOT_FOUND
 
-// Maybe: có thể do FP, cần kiểm chứng chính xác.
+// Maybe: could be FP, verify accurately.
 return database.lookup(key)
 ```
 
-Mô hình này giảm số lần tra cứu tầng lưu trữ đối với những khóa chắc chắn vắng mặt. Nếu Bloom trả true sai, hệ thống chỉ phải thực hiện một tra cứu tốn kém không cần thiết; nó **không trả kết quả tồn tại sai** cho người dùng cuối.
+This pattern saves storage lookups for definitely absent keys. When Bloom wrongly returns `true`, the system merely performs one extra lookup; it **never returns a false existence result** to the end user.
 
-## 5. Công thức xác suất dương tính giả kinh điển
+## 5. Classic False-Positive Probability Formulas
 
-Đặt:
+Let:
 
-- **m**: số bit.
-- **k**: số hàm băm/vị trí ghi mỗi khóa.
-- **n**: số khóa **phân biệt** đã thêm.
-- Mô hình **lý tưởng**: mỗi lần băm cho một vị trí ngẫu nhiên đều trong m bit và các phép chọn độc lập theo mô hình phân tích.
+- **m**: number of bits.
+- **k**: number of hashes / bit positions written per key.
+- **n**: number of **distinct** keys added.
+- **Ideal** model: each hash picks a uniformly random position among m bits, independent across picks in the analytical model.
 
-Sau khi thêm n khóa, có tổng cộng k·n phép đặt bit (có thể lặp vị trí).
+After adding n keys, there are k·n bit-setting picks in total (positions may repeat).
 
-### 5.1. Xác suất một bit vẫn là 0
+### 5.1. Probability a Bit Remains 0
 
-Trong một lần băm lý tưởng, xác suất không chọn một bit cố định là 1−1/m. Sau kn lần chọn độc lập:
+In one ideal hash pick, the probability of missing a fixed bit is 1−1/m. After kn independent picks:
 
-**Pr[bit cố định = 0] = (1−1/m)^(k·n).**
+**Pr[fixed bit = 0] = (1−1/m)^(k·n).**
 
-Với m đủ lớn, dùng giới hạn (1−1/m)^m≈e^(−1):
+For sufficiently large m, using (1−1/m)^m≈e^(−1):
 
-**Pr[bit cố định = 0] ≈ e^(−kn/m).**
+**Pr[fixed bit = 0] ≈ e^(−kn/m).**
 
-Vậy xác suất một bit cố định đã bật là xấp xỉ:
+Thus the probability a fixed bit is set is approximately:
 
 **q ≈ 1−e^(−kn/m).**
 
-Đây cũng là **tỷ lệ bit 1 kỳ vọng**, không phải “xác suất khóa có trong tập”.
+This is also the **expected fraction of 1 bits**, not the "probability a key is in the set."
 
-### 5.2. Xấp xỉ false-positive rate
+### 5.2. False-Positive Rate Approximations
 
-Nếu một khóa chưa thêm có k vị trí hash độc lập đều, một cách xấp xỉ thông dụng là xem trạng thái các bit được kiểm gần độc lập. Khi ấy:
+If an absent key has k independent uniform hash positions, a standard approximation treats the probed bit states as nearly independent. Then:
 
 **p_FP ≈ (1−e^(−kn/m))^k.**
 
-Một phiên bản giữ xác suất một bit chính xác nhưng vẫn xấp xỉ tính độc lập các bit là:
+A variant keeping the single-bit probability exact while still approximating bit independence is:
 
 **p_FP ≈ [1−(1−1/m)^(kn)]^k.**
 
-Đây là hai **công thức xấp xỉ** trong phân tích Bloom filter chuẩn. Không đọc dấu ≈ như dấu bằng chính xác cho m,n,k hữu hạn, vì các trạng thái bit có tương quan (cùng số phép băm đã tạo ra các bit 1).
+These are two **approximations** in standard Bloom filter analysis. Do not read `≈` as exact equality for finite m, n, k, because bit states are correlated (the same total hash draws produced those 1 bits).
 
-### 5.3. Công thức exact dưới mô hình vị trí lý tưởng
+### 5.3. Exact Formula Under the Ideal Position Model
 
-Gọi X là **số bit 1 ngẫu nhiên** sau kn phép đặt bit độc lập trên m vị trí. Khi khóa truy vấn vắng mặt sinh k vị trí hash độc lập đều và độc lập với trạng thái đã xây, xác suất false positive **có điều kiện X** bằng (X/m)^k. Vì vậy xác suất chính xác dưới **mô hình lấy mẫu với hoàn lại** là:
+Let X be the **random count of 1 bits** after kn independent picks across m positions. When an absent query draws k uniform independent hashes independent of the built filter, the false-positive probability **conditioned on X** is (X/m)^k. Thus the exact probability under the **sampling-with-replacement model** is:
 
 **Pr(FP) = E[(X/m)^k].**
 
-Nói cách khác, có thể tính chính xác bằng phân bố số ô đã được chiếm trong bài toán ném kn quả bóng vào m hộp. Xấp xỉ p≈(E[X]/m)^k thường được sử dụng vì đơn giản, nhưng nói chung **E[Y^k] khác (E[Y])^k**.
+Equivalently, it can be computed from the occupancy distribution of throwing kn balls into m bins. The approximation `p≈(E[X]/m)^k` is widely used for simplicity, yet in general **E[Y^k] differs from (E[Y])^k**.
 
-Công thức exact trên cũng phụ thuộc vào giả thiết các vị trí truy vấn độc lập với trạng thái lọc. Một cài đặt dùng **double hashing** từ hai giá trị băm thường không tạo ra k vị trí hoàn toàn độc lập, nên công thức lý tưởng là **mô hình dự đoán**, không phải cam kết xác suất tuyệt đối cho mọi tập khóa và seed.
+This exact formula also assumes query positions are independent of filter state. An implementation using **double hashing** from two hash values generally does not produce k fully independent positions, so Section 5–6 formulas serve as **predictive models**, not absolute probability guarantees for every key set and seed.
 
-### 5.4. Ảnh hưởng của ba tham số
+### 5.4. Effects of the Three Parameters
 
-- **Tăng m khi n,k cố định:** mỗi khóa chiếm ít tỷ lệ bit hơn, p_FP thường giảm.
-- **Tăng n khi m,k cố định:** thêm nhiều bit 1, p_FP tăng, tiến gần 1 khi bão hòa.
-- **Tăng k khi m,n cố định:** ban đầu có thể giảm p_FP vì truy vấn đòi nhiều bit 1; nhưng k quá lớn làm bộ lọc bão hòa nhanh hơn, khiến p_FP lại tăng.
+- **Increasing m with fixed n, k:** each key touches a smaller fraction of bits, so p_FP generally decreases.
+- **Increasing n with fixed m, k:** more bits turn to 1, so p_FP rises toward 1 as the filter saturates.
+- **Increasing k with fixed m, n:** initially can lower p_FP since queries require more 1 bits; yet overly large k saturates the filter faster, causing p_FP to rise again.
 
-**Không kết luận “càng nhiều hàm băm càng tốt”.** Có một k tối ưu theo m/n.
+**Do not conclude "more hashes is always better."** There is an optimal k for a given m/n ratio.
 
-## 6. Chọn số bit m và số hash k theo mục tiêu
+## 6. Choosing Bits m and Hashes k from Target Error
 
-Với p≈(1−e^(−kn/m))^k, cho m,n cố định, xem k là biến liên tục và lấy cực tiểu (đạo hàm log p). Điều kiện cực tiểu đạt khi khoảng **một nửa bit được bật**, nghĩa e^(−kn/m)=1/2. Từ đó:
+From `p≈(1−e^(−kn/m))^k`, holding m, n fixed, treat k as continuous and minimize (differentiating log p). The minimum occurs when roughly **half the bits are set**, i.e., `e^(−kn/m)=1/2`. Hence:
 
 **k_opt ≈ (m/n)·ln 2.**
 
-Thay trở lại:
+Substituting back:
 
 **p_opt ≈ (1/2)^k ≈ exp[−(m/n)·(ln 2)^2].**
 
-Nếu muốn false-positive target p_target∈(0,1), số bit cần thiết theo xấp xỉ:
+For a target false-positive rate p_target∈(0,1), approximate bits needed:
 
 **m ≈ −n·ln(p_target) / (ln 2)^2**,
 
-và **k ≈ (m/n)·ln 2**.
+and **k ≈ (m/n)·ln 2**.
 
-Vì m,k phải là số nguyên, ta làm tròn rồi **tính lại p ước lượng với m,k thực tế**. Bài toán còn liên quan yêu cầu bộ nhớ, độ trễ cho mỗi hash và giới hạn PRNG.
+Because m and k must be integers, round them and **recompute estimated p using the actual m and k**. Real choices also weigh memory limits, per-hash latency, and PRNG limits.
 
-### 6.1. Số liệu tham khảo
+### 6.1. Reference Numbers
 
-| p mục tiêu | Bit/khóa gần đúng m/n | k tối ưu gần đúng |
+| Target p | Approx bits/key m/n | Approx optimal k |
 |---:|---:|---:|
-| 10% = 0,1 | 4,79 | 3,32 |
-| 1% = 0,01 | 9,59 | 6,64 |
-| 0,1% = 0,001 | 14,38 | 9,97 |
-| 0,01% = 0,0001 | 19,17 | 13,29 |
+| 10% = 0.1 | 4.79 | 3.32 |
+| 1% = 0.01 | 9.59 | 6.64 |
+| 0.1% = 0.001 | 14.38 | 9.97 |
+| 0.01% = 0.0001 | 19.17 | 13.29 |
 
-Ví dụ với **n=10.000**, mục tiêu **1%**:
+Example with **n=10,000** and **1%** target:
 
-- m_min_theory≈95.851 bit (khoảng 11,7 KiB chỉ tính mảng bit, chưa tính overhead cấu trúc).
-- k gần 6,64, thường làm tròn thành 7 nếu giữ m gần 95.851.
-- Nếu chọn m là **lũy thừa 2** để dùng phép bit-mask lấy chỉ số, có thể nâng lên m=131.072 bit (=16.384 byte, đúng 16 KiB cho nội dung bit).
-- Với m=131.072 và n=10.000, k≈9,09 ⇒ chọn **9 hash probes**.
-- Dư dung lượng do làm tròn m khiến false-positive estimate **thấp hơn mục tiêu 1%**, đổi lại dùng nhiều bit hơn.
+- `m_min_theory≈95,851` bits (about 11.7 KiB for the bit array alone, excluding object overhead).
+- k near 6.64, typically rounded to 7 if keeping m near 95,851.
+- If choosing m as a **power of 2** to use bitmasking for indexing, one can round up to m=131,072 bits (=16,384 bytes, exact 16 KiB bit payload).
+- With m=131,072 and n=10,000, k≈9.09 ⇒ pick **9 hash probes**.
+- Extra headroom from rounding m makes the estimated false-positive rate **lower than the 1% target**, trading extra bits.
 
-Mã Java phía dưới chọn m là lũy thừa của 2 và h₂ **lẻ** để các vị trí `(h₁+i·h₂) mod m` của **một khóa** không lặp trong k≤m lượt. Điều này tiện về thực thi nhưng **khác mô hình k phép băm độc lập với hoàn lại** dùng trong công thức xác suất; công thức mục 5–6 chỉ được ghi nhãn là **ước lượng lý tưởng**, còn tỷ lệ đo thực tế phụ thuộc hàm băm và phân bố truy vấn.
+The Java code below chooses m as a power of 2 and **odd** h₂ so positions `(h₁+i·h₂) mod m` for **a single key** do not repeat within k≤m probes. This is convenient in implementation, though it **differs from the k independent with-replacement hashes** assumed in the probability formulas; Section 5–6 formulas are explicitly labeled **ideal estimates**, while measured rates depend on actual hashes and query distributions.
 
-### 6.2. Tính số byte bộ nhớ
+### 6.2. Calculating Byte Memory
 
-Mảng bit m phần tử cần xấp xỉ **ceil(m/8) byte** cho payload, cộng overhead của đối tượng, mảng và metadata. 131.072 bit cần 16.384 byte payload. Một HashSet lưu 10.000 chuỗi thường phải giữ khóa, bảng bucket, object header và tham chiếu; Bloom có thể rẻ hơn đáng kể nhưng **không cung cấp danh sách khóa hay kết quả membership chính xác**.
+An m-bit array needs roughly **`ceil(m/8)` bytes** for payload, plus object, array, and metadata overhead. 131,072 bits require 16,384 payload bytes. A `HashSet` storing 10,000 strings must store the keys, bucket array, object headers, and references; a Bloom filter can be substantially cheaper yet **provides neither a key list nor exact membership**.
 
-### 6.3. Ngưỡng mục tiêu không phải bảo đảm tuyệt đối
+### 6.3. Target Rate Is Not an Absolute Guarantee
 
-Nếu bộ lọc được thiết kế cho 10.000 khóa phân biệt mà sau đó chèn 100.000 khóa phân biệt, p thực tế có thể tăng rất nhiều. Các tham số phải dựa trên **số khóa phân biệt dự kiến**, không phải số sự kiện trong stream nếu stream chứa nhiều bản sao.
+If a filter is sized for 10,000 distinct keys yet later receives 100,000 distinct keys, actual p can spike dramatically. Parameters must be sized for **expected distinct keys**, not raw stream event count if the stream contains many duplicates.
 
-## 7. Giá trị dương tính giả trong đo lường thực tế
+## 7. False Positives in Empirical Measurement
 
-Khi đã có một tập khóa đúng E dùng làm oracle, với bộ Q các truy vấn bảo đảm **không** thuộc E, tính:
+Given a ground-truth key set E as oracle and a set Q of queries guaranteed **not** in E, compute:
 
-**FPR_thực nghiệm = FP / |Q|**, trong đó FP là số truy vấn absent được Bloom trả true.
+**Empirical FPR = FP / |Q|**, where FP is the count of absent queries for which Bloom returns true.
 
-Đây là **tỷ lệ trên một mẫu truy vấn cụ thể**, không nhất thiết bằng xác suất lý tưởng. Nếu chỉ thử 100 truy vấn mà mục tiêu p≈0,001, không thấy false positive nào cũng là việc hoàn toàn bình thường.
+This is a **rate on one concrete query sample**, not guaranteed equal to the ideal probability. Testing only 100 queries when target p≈0.001 and observing zero false positives is completely normal.
 
-Không tính **TP** (khóa đã thêm được trả true) vào mẫu absent; nếu đưa TP vào mẫu này, mẫu số không còn đúng định nghĩa FPR. Không lấy câu trả true làm sự kiện chắc chắn có tồn tại.
+Do not include **TP** (added keys returning true) in the absent sample; mixing TP corrupts the FPR denominator. Never treat `true` as proof of existence.
 
-### 7.1. “False-positive probability” phụ thuộc gì?
+### 7.1. What Does "False-Positive Probability" Depend On?
 
-Nếu tất cả truy vấn absent được lấy ngẫu nhiên theo một mô hình nhất định, ta có thể nói xác suất trung bình của FP theo các lựa chọn hash/truy vấn của mô hình đó. Một tập truy vấn được thiết kế có chủ đích để va chạm có thể có FPR thực nghiệm cao hơn rất nhiều.
+If all absent queries are drawn randomly under a defined model, we can speak of average FP probability over those hash/query draws. A query set crafted deliberately to collide can exhibit a far higher empirical FPR.
 
-Không nên công bố “p=1%” như **định mức bảo mật** trước đối thủ có thể chọn khóa thích nghi và biết hash/seed. Nếu dùng bộ lọc chống đầu vào độc hại, phải có threat model và giải pháp hash/secret phù hợp; một biến thể Bloom với `java.util.Random` hoặc một seed công khai không tự tạo bảo đảm mật mã.
+Do not advertise "p=1%" as a **security guarantee** against an adversary able to pick keys adaptively knowing the hashes/seed. When using a filter against malicious inputs, adopt an appropriate threat model and keyed/secret hash design; a Bloom variant with `java.util.Random` or a public seed provides no cryptographic guarantee.
 
-### 7.2. Tỷ lệ bit đang bật (*fill ratio*)
+### 7.2. Fill Ratio
 
-Gọi x là số bit bằng 1, khi đó fill=x/m. Với mô hình hash lý tưởng:
+Let x be the count of 1 bits; then `fill=x/m`. Under the ideal hash model:
 
 **E[fill]≈1−e^(−kn/m).**
 
-Ước lượng số khóa phân biệt dựa trên fill (khi chưa bão hòa) có thể dùng:
+Estimating distinct key count from fill (before saturation) uses:
 
 **n_hat≈−(m/k)·ln(1−fill).**
 
-Đây là **ước lượng**, không phải số đếm chính xác. Khi fill=1, log(0) dẫn đến +Infinity (bộ lọc bão hòa, không thể khôi phục số khóa từ mảng bit). Khi fill gần 1, ước lượng rất nhạy với biến động nhỏ.
+This is an **estimate**, not an exact count. When `fill=1`, `log(0)` yields `+Infinity` (the filter is saturated and key count cannot be recovered from the bit array). Near `fill=1`, the estimate becomes highly sensitive to small fluctuations.
 
-## 8. Ngẫu nhiên, hash và biểu diễn khóa
+## 8. Randomness, Hashing, and Key Representation
 
-### 8.1. Hàm băm ổn định
+### 8.1. Stable Hashing
 
-Mọi add/query phải sử dụng **cùng chuẩn hóa và mã hóa khóa**. Ví dụ ký tự tiếng Việt có thể được biểu diễn bằng Unicode composed hoặc decomposed; nếu ứng dụng xem chúng là cùng khóa, hãy chuẩn hóa Unicode theo một quy tắc cụ thể **trước khi** gọi Bloom. Nếu ứng dụng phân biệt hoa/thường, đừng âm thầm lowercase; nếu ứng dụng muốn so khớp không phân biệt hoa/thường, phải dùng cùng locale/rule ở cả hai nơi.
+Every `add`/`query` must use **the same key normalization and encoding**. For example, Vietnamese characters may be represented as composed or decomposed Unicode; if the application considers them the same key, normalize Unicode via one explicit rule **before** calling Bloom. If the application is case-sensitive, do not silently lowercase; if case-insensitive, apply the same locale/rule in both places.
 
-Mã Java dùng UTF-8 cho các chuỗi nhận vào và không tự chuẩn hóa, do đó `"A"` và `"a"` là hai khóa khác nhau theo hợp đồng API.
+The Java code encodes strings as UTF-8 without normalizing, so `"A"` and `"a"` are distinct keys under the API contract.
 
-### 8.2. k hàm băm độc lập so với double hashing
+### 8.2. k Independent Hashes vs. Double Hashing
 
-Tính k hash thật sự độc lập có thể tốn nhiều chi phí. Một kỹ thuật thường gặp tạo hai giá trị h₁,h₂ rồi sinh:
+Computing k truly independent hashes can be expensive. A common technique computes two values h₁, h₂ and derives:
 
 **h_i(x) = (h₁(x) + i·h₂(x)) mod m.**
 
-Đây gọi là **double hashing**. Nó có thể cho hiệu năng tốt và gần công thức lý tưởng trong nhiều bài thực tế, nhưng những vị trí của cùng một khóa **không độc lập**: chúng là một cấp số cộng modulo m.
+This is **double hashing**. It performs well and tracks the ideal formula closely in many practical settings, though positions for the same key are **not independent**: they form an arithmetic progression modulo m.
 
-Ví dụ với m là lũy thừa 2, nếu h₂ lẻ thì gcd(h₂,m)=1 và các vị trí h₁+i·h₂ khác nhau cho 0≤i<m. Nếu m không là lũy thừa 2, chọn h₂ lẻ chưa đủ để bảo đảm gcd(h₂,m)=1. Mã Java buộc m là lũy thừa 2 và k≤m để giữ tính chất này.
+For instance, when m is a power of 2, choosing odd h₂ guarantees `gcd(h₂,m)=1` so probes `h₁+i·h₂` are distinct for `0≤i<m`. If m is not a power of 2, odd h₂ alone does not guarantee `gcd(h₂,m)=1`. The Java code enforces power-of-2 m and k≤m to preserve this property.
 
-### 8.3. Cách thực tế chọn hash
+### 8.3. Practical Guidelines for Hashing
 
-- Ưu tiên hàm băm chất lượng cao, ổn định, có phân bố tốt trên kiểu khóa thực tế; đánh giá bằng benchmark/corpus phù hợp.
-- Ghi phiên bản/hash seed cùng bộ lọc khi serialize/khôi phục.
-- Nếu dùng seed bí mật hay MAC để phòng tấn công, cần thiết kế và thư viện mật mã phù hợp; **hash minh họa FNV + avalanche trong Java không phải hash mật mã**.
-- Nếu cần đầu ra deterministic giữa các JVM, tránh dựa vào object identity hoặc thứ tự ngẫu nhiên không kiểm soát; hash byte UTF-8 với thuật toán rõ ràng.
-- Đừng đánh đồng kỹ thuật xây bitset đúng với đảm bảo độc lập thống kê của mọi phép băm.
+- Prefer high-quality, stable hash functions with good dispersion on real keys; evaluate on realistic corpora/benchmarks.
+- Persist hash version and seed alongside the filter during serialization/reloading.
+- If using a secret seed or MAC to resist attacks, use proper cryptographic libraries and designs; **the illustrative FNV + avalanche hash in Java is not cryptographic**.
+- For deterministic behavior across JVMs, avoid object identity or uncontrolled random ordering; hash UTF-8 bytes with a well-defined algorithm.
+- Never equate getting bitset indexing right with proving statistical independence of all hash probes.
 
-## 9. Xóa khóa: vì sao Bloom filter thường không hỗ trợ?
+## 9. Key Deletion: Why Do Standard Bloom Filters Omit It?
 
-Giả sử A và B cùng băm tới một bit j. Nếu xóa A bằng cách đặt B[j]=0, truy vấn B có thể nhận false dù B đã được thêm trước đó. Điều này phá bảo đảm **không false negative**.
+Suppose A and B both hash to bit j. If deleting A clears B[j]=0, querying B may return false even though B was previously added. That breaks the **no false negatives** guarantee.
 
-### 9.1. Counting Bloom filter
+### 9.1. Counting Bloom Filter
 
-Thay mỗi bit bằng bộ đếm. Khi thêm khóa, tăng các counter được hash chọn; khi xóa một **khóa đang hiện diện**, giảm những counter ấy; nếu mọi counter tương ứng >0 mới nhận có thể tồn tại.
+Replace each bit with a counter. On insertion, increment hashed counters; on deleting a **currently present key**, decrement those counters; treat a key as maybe present only if all its counters are >0.
 
-**Lưu ý quan trọng:**
+**Important caveats:**
 
-- Chỉ xóa khi biết khóa thật sự có trong tập gốc (tầng dữ liệu chính xác phải xác nhận). Nếu xóa một khóa **chưa từng được thêm** nhưng Bloom trả maybe vì FP, việc giảm counter có thể xóa đóng góp của khóa khác và tạo false negative.
-- Phải tránh tràn/underflow counter, xử lý duplicate insert/remove và đảm bảo các thao tác đồng thời đúng.
-- Counting Bloom tốn nhiều bộ nhớ hơn do mỗi vị trí cần nhiều bit đếm.
-- Với sai sót thao tác, tính chất “no false negative” không còn đúng.
+- Delete only when confirming the key truly exists in the authoritative set (backed by exact storage). Deleting a key **never added** that gave a false positive `maybe` can decrement counters belonging to other keys and create false negatives.
+- Prevent counter overflow/underflow, handle duplicate inserts/deletes, and ensure concurrent operations are safe.
+- Counting Bloom filters use significantly more memory since each slot needs multi-bit counters.
+- Operation mistakes break the "no false negatives" property.
 
-### 9.2. Stable / sliding Bloom và aging
+### 9.2. Stable / Sliding Bloom and Aging
 
-Một số biến thể hỗ trợ luồng không giới hạn bằng cách **quên dần** dấu vết cũ, giảm bão hòa hoặc duy trì cửa sổ thời gian. Khi phần tử cũ bị quên, truy vấn nó có thể trả false: đây là đánh đổi có chủ đích và phải được mô tả là **có false negative** đối với toàn lịch sử, chứ không được gán tính chất của Bloom insertion-only cho nó.
+Some variants support unbounded streams by **gradually forgetting** old entries, curbing saturation or maintaining a time window. Once old elements are forgotten, querying them may return false: this is an intentional trade-off and must be described as **having false negatives** over full history, never claiming standard insertion-only Bloom guarantees for it.
 
-### 9.3. Reset toàn bộ khác xóa từng khóa
+### 9.3. Resetting All vs. Deleting One Key
 
-`clear()` đặt **mọi bit** thành 0, tạo bộ lọc rỗng mới. Nó không phải phép xóa riêng một khóa, và mọi khóa đã thêm trước reset sẽ không còn được bảo đảm trả true. Mã Java có thao tác reset để kiểm thử, nhưng không cung cấp `remove(key)`.
+`clear()` resets **every bit** to 0, producing a fresh empty filter. It is not single-key deletion, and keys added before reset are no longer guaranteed to return true. The Java code provides reset for testing, without providing `remove(key)`.
 
-## 10. Hợp nhất Bloom filter và bài toán phân tán
+## 10. Merging Bloom Filters and Distributed Processing
 
-Hai Bloom filter chỉ có thể hợp nhất trực tiếp bằng phép OR mảng bit nếu chúng sử dụng **cùng kích thước m, cùng số hash k, cùng hàm/hash seed và cách biểu diễn khóa**. Khi đó:
+Two Bloom filters can be merged directly via bitwise OR only if they share **the same bit size m, same hash count k, same hash functions/seed, and same key representation**. Then:
 
 **B_union = B₁ OR B₂.**
 
-Mọi khóa đã thêm ở một trong hai phía vẫn có đủ bit 1 nên **không xuất hiện false negative** vì phép OR, nhưng các bit 1 tăng và xác suất FP của bộ lọc hợp có thể tăng. Không lấy n₁+n₂ làm chính xác số khóa phân biệt khi hai tập có giao nhau.
+Every key added on either side retains all its 1 bits, so **no false negatives are introduced** by OR, yet 1-bit density increases and the merged filter's FP rate can rise. Do not take `n₁+n₂` as the exact distinct key count if the two sets overlap.
 
-Với bộ lọc khác seed hoặc m,k khác, OR thẳng không có ý nghĩa vì cùng khóa ánh xạ tới các vị trí khác nhau. Cần khởi tạo lại từ tập khóa gốc nếu muốn thay thông số; thông thường Bloom filter **không lưu khóa** để tự rehash.
+With mismatched seeds or differing m, k, direct OR is meaningless because the same key maps to different bit positions. You must rebuild from raw keys to change parameters; standard Bloom filters **do not store keys** to rehash themselves.
 
-### 10.1. Giao hai bộ lọc bằng AND có đúng không?
+### 10.1. Is Intersecting Two Filters via AND Valid?
 
-Nếu hai bộ lọc cùng cấu hình, phép **AND bitset** vẫn giữ đủ bit của mọi khóa thật sự thuộc **giao của hai tập khóa**, vì khóa ấy được chèn ở cả hai bên. Tuy nhiên AND bitset không tạo ra trạng thái tương đương với một Bloom filter xây từ giao khóa: các bit có thể còn bằng 1 do các khóa khác nhau tạo ra ở hai phía, khiến vẫn có FP. Không dùng AND bitset để liệt kê giao hoặc suy ra số khóa giao chính xác.
+If two filters share the same configuration, bitwise **AND** retains all bits of every key truly in the **intersection of the two key sets**, because such keys were inserted on both sides. However, bitwise AND does not equal a Bloom filter built solely from the intersection: bits can stay 1 due to differing keys colliding on both sides, still causing FPs. Never use bitwise AND to enumerate intersections or infer exact intersection counts.
 
-Với hai bộ lọc không tương thích seed/hashes, phép AND thậm chí có thể phá tính không FN cho khóa chung. Tương tự, một mảng bit 0/1 không hỗ trợ phép trừ chính xác hai tập.
+For filters with incompatible seeds/hashes, AND can even break no-FN for shared keys. Likewise, a 0/1 bit array cannot support exact set difference.
 
-## 11. Dữ liệu luồng vượt dung lượng thiết kế
+## 11. Stream Data Exceeding Planned Capacity
 
-Vì số bit cố định, bộ lọc insertion-only chịu rủi ro **bão hòa** khi số khóa phân biệt tăng mãi. Một số hướng xử lý:
+Because bit count is fixed, insertion-only filters risk **saturation** if distinct keys grow indefinitely. Common approaches:
 
-1. **Phân hoạch thời gian:** tạo Bloom riêng theo ngày/tuần hoặc cửa sổ dữ liệu; truy vấn có thể phải kiểm nhiều bộ lọc (FPR tổng có thể tăng).
-2. **Scalable Bloom filter:** khi một tầng gần đầy, tạo tầng mới cho phần tử tiếp theo và kiểm qua tất cả tầng. Cần phân bổ ngân sách p theo các tầng để khống chế FPR toàn hệ.
-3. **Counting/stable Bloom:** dùng khi có nhu cầu xóa/quên, nhưng phải chấp nhận chi phí bộ nhớ hoặc false negatives cho dữ liệu lịch sử.
-4. **Cuckoo filter hoặc biến thể tương đương:** có thể hỗ trợ xóa trong những điều kiện cụ thể; không thay được mọi thuộc tính của Bloom bằng một phép đổi tên.
-5. **Ước lượng fill và theo dõi FPR thực nghiệm:** thiết lập cảnh báo khi tải vượt thiết kế rồi xây lại hoặc mở rộng qua dữ liệu nguồn chính xác.
+1. **Time partitioning:** maintain separate Bloom filters per day/week or data window; queries may need to check multiple filters (overall FPR can grow).
+2. **Scalable Bloom filter:** when one slice nears capacity, allocate a new slice for subsequent items and query across all slices. Allocate p budgets across slices to bound total system FPR.
+3. **Counting / stable Bloom:** use when deletions/forgetting are required, accepting extra memory or historical false negatives.
+4. **Cuckoo filters or similar variants:** can support deletions under specific conditions; never swap all Bloom properties merely by renaming.
+5. **Track fill and empirical FPR:** alert when load exceeds design limits, then rebuild or expand from authoritative source data.
 
-Bloom filter không phải bộ lưu trữ bền vững duy nhất của tập: nếu đã vứt toàn bộ khóa gốc, khi cần thay m/k/seed, ta không thể tái tạo chính xác nội dung lọc cho mọi khóa từ mảng bit đơn thuần.
+A Bloom filter is not the sole durable source of truth for a set: if raw keys were discarded, changing m, k, or seed cannot accurately reconstruct the filter from the bit array alone.
 
-## 12. Tính đúng, chi phí và lựa chọn Bloom filter
+## 12. Correctness, Cost, and Choosing a Bloom Filter
 
-| Đặc tính | Bloom insertion-only | HashSet chính xác |
+| Property | Insertion-only Bloom | Exact HashSet |
 |---|---|---|
-| Truy vấn chưa thuộc tập | Có thể trả true (FP) | Trả false chính xác theo equality |
-| Truy vấn đã thêm | Luôn true khi giữ đúng giả thiết | True |
-| Liệt kê khóa | Không | Có |
-| Xóa riêng một khóa | Không an toàn trên bitset chuẩn | Có |
-| Bộ nhớ | m bit cố định, nhỏ theo thiết kế | Phụ thuộc số khóa và dữ liệu |
-| Thời gian add/query | O(|key bytes|+k), bit probes k | Trung bình phụ thuộc hash, bucket/equality |
-| Chi phí khi quá tải | FPR tăng, có thể bão hòa | Dung lượng thường tăng hoặc cần rehash |
-| Dùng trước database | Chặn truy vấn chắc chắn vắng mặt | Tầng xác minh chính xác |
+| Query absent key | May return true (FP) | Returns false accurately per equality |
+| Query added key | Always true if assumptions hold | True |
+| Enumerate keys | No | Yes |
+| Safe single-key delete | Unsafe on standard bitset | Yes |
+| Memory | Fixed m bits, compact by design | Scales with key count and payloads |
+| Add/query time | O(|key bytes|+k), k bit probes | Average depends on hash, buckets/equality |
+| Cost when overloaded | FPR climbs, can saturate | Usually resizes or rehashes |
+| Placed before database | Filters definitely absent queries | Authoritative verification layer |
 
-Các công thức k và m tối ưu dựa vào **mô hình hash lý tưởng**, trong khi một implementation thực tế cần kiểm chất lượng hash, bộ nhớ và p thực nghiệm trên phân bố khóa thật.
+Optimal k and m formulas assume an **ideal hash model**, whereas real implementations must verify hash quality, memory, and empirical p on real key distributions.
 
-**Không áp dụng Bloom filter cho những nơi một câu false positive được coi là xác nhận cuối cùng và dẫn tới thiệt hại trực tiếp.** Hãy dùng nó làm lớp **lọc trước** khi một nguồn dữ liệu chính xác tiếp nhận trách nhiệm quyết định.
+**Never deploy a Bloom filter where a false positive acts as final confirmation causing direct harm.** Use it as a **pre-filter** backed by an authoritative data source making the final decision.
 
 
 
-## 13. Java 17 hoàn chỉnh: Bloom filter, phép đo FPR và test
+## 13. Complete Java 17: Bloom Filter, FPR Measurement, and Tests
 
-Chương trình sau dùng `BitSet` để lưu m bit, khởi tạo m từ số khóa phân biệt dự kiến và target FPP, tự chọn k, hỗ trợ `add`, `mightContain`, ước lượng FPP và số khóa từ fill, reset toàn bộ và phép hợp OR **chỉ với bộ lọc tương thích**.
+The program below uses `BitSet` for m bits, sizes m from expected distinct keys and target FPP, picks k automatically, supports `add`, `mightContain`, FPP and cardinality estimation from fill, full reset, and OR union **strictly between compatible filters**.
 
-Để có bộ lọc đơn giản và test được, mã chọn m là **lũy thừa của 2** và dùng **double hashing với bước lẻ** trên hai hash 32-bit lấy từ chuỗi UTF-8. Đây là **hàm băm phi mật mã cho học thuật**; số liệu `approximateFpp` được ghi rõ là **ước lượng theo mô hình lý tưởng**, không phải định lý xác suất chính xác của phương pháp double hashing trong mã.
+For simplicity and testability, the code chooses m as a **power of 2** and uses **double hashing with an odd step** derived from two 32-bit hashes over UTF-8 strings. These are **non-cryptographic educational hashes**; `approximateFpp` is explicitly documented as an **ideal-model estimate**, not an exact probability theorem for this code's double-hashing scheme.
 
-Lưu tên file `BloomFalsePositiveDemo.java`:
+Save as `BloomFalsePositiveDemo.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -635,14 +635,14 @@ public final class BloomFalsePositiveDemo {
 }
 ```
 
-### 13.1. Biên dịch và chạy
+### 13.1. Compiling and Running
 
 ```bash
 javac -encoding UTF-8 BloomFalsePositiveDemo.java
 java BloomFalsePositiveDemo
 ```
 
-**Đầu ra xác định với thuật toán băm và seed trong chương trình:**
+**Deterministic output with the program's hash algorithm and seeds:**
 
 ```text
 Design m=131072, k=9
@@ -658,154 +658,154 @@ Clear resets entire filter: true
 Random insertion/union tests: 1000 PASS
 ```
 
-### 13.2. Đọc đúng từng dòng kết quả
+### 13.2. Reading Each Output Line Correctly
 
-- `Design m=... k=...` cho biết bitCount đã được làm tròn lên lũy thừa 2 và k được tính lại từ m/n. Đây không nhất thiết đúng số bit tối thiểu theo công thức lý thuyết chưa làm tròn.
-- `Inserted members all maybe: true` và phép kiểm nội bộ qua `HashSet` là kiểm chứng **không false negatives** trên 10.000 khóa đã thêm; Bloom không tự biết danh sách này, HashSet chỉ có mặt trong test.
-- `Duplicate add leaves bits unchanged: true` minh họa idempotence của phép đặt bit. **Số lần gọi add không đồng nghĩa số khóa phân biệt.**
-- `Ideal FPP estimate` là công thức \( (1-e^{-kn/m})^k \) cho n=10.000. `Observed FP` được đo trên đúng 20.000 chuỗi `absent-i` chắc chắn chưa thêm. Không được đồng nhất hai dòng.
-- `Estimated distinct from fill` suy từ tỷ lệ bit 1, chỉ là ước lượng. Nó không đồng nhất với con số chính xác HashSet.size() ngay cả khi bitset hoạt động đúng.
-- `Saturated unseen key is false positive: true` minh họa rõ FP: trong bộ lọc toy m=8, mọi bit đã bằng 1, nên cả `never-added` (chưa từng được thêm) cũng trả maybe.
-- `Compatible OR union: true` cho thấy OR giữ khả năng trả maybe cho các khóa hai phía; nếu đổi seed/k/m thì không được ghép trực tiếp.
-- `Clear resets entire filter: true` là reset tất cả bit; không có phương thức remove(key) vì xóa bit có thể tạo false negative cho khóa khác.
-- `Random insertion/union tests` kiểm tính nhất quán trên nhiều chuỗi thao tác, bao gồm duplicate, query sau mỗi add và hợp nhiều bộ lọc.
+- `Design m=... k=...` shows `bitCount` rounded up to a power of 2 and `k` recomputed from `m/n`. This is not necessarily the unrounded theoretical minimum bit count.
+- `Inserted members all maybe: true` and the internal `HashSet` check verify **no false negatives** across the 10,000 added keys; Bloom itself does not know this list, `HashSet` is strictly for testing.
+- `Duplicate add leaves bits unchanged: true` demonstrates idempotence of setting bits. **Number of `add` calls does not equal distinct keys.**
+- `Ideal FPP estimate` evaluates \( (1-e^{-kn/m})^k \) for n=10,000. `Observed FP` is measured across exactly 20,000 absent `absent-i` strings. Do not equate the two lines.
+- `Estimated distinct from fill` is inferred from the 1-bit ratio and is only an estimate. It does not match `HashSet.size()` exactly even when the bitset works properly.
+- `Saturated unseen key is false positive: true` clearly illustrates FP: in the toy m=8 filter, every bit became 1, so even `never-added` returns maybe.
+- `Compatible OR union: true` shows OR preserves maybe-membership for keys from both sides; if seed/k/m differ, direct merging must be disallowed.
+- `Clear resets entire filter: true` resets every bit; there is no `remove(key)` because clearing bits can create false negatives for other keys.
+- `Random insertion/union tests` verify consistency across many operation sequences, including duplicates, queries after every add, and filter unions.
 
-### 13.3. Giới hạn của kiểm thử thực nghiệm
+### 13.3. Limitations of Empirical Testing
 
-Trong chương trình, tỷ lệ FP đo được trên mẫu absent có thể **lệch** so với công thức xấp xỉ lý tưởng vì hash double có tương quan và số lượng truy vấn hữu hạn. Kiểm tra sai khác <0,005 trong demo là một **sanity check cho cấu hình/đầu vào cụ thể**, không phải lời hứa rằng mọi bộ lọc Bloom dùng code này luôn có FPR gần công thức trong mọi môi trường.
+In the program, the measured FP rate on the absent sample may **differ** from the ideal approximation formula because double hashing is correlated and the query sample is finite. Checking `<0.005` difference in the demo is a **sanity check for that concrete setup/input**, not a promise that every Bloom filter using this code always stays near the formula in all environments.
 
-Bộ test ngẫu nhiên 1.000 ca dùng seed 4922026 để tạo cấu hình và sự kiện; mỗi lần add đều đối chiếu HashSet để bắt false negative. Ngoài ra kiểm bộ lọc sau OR union. Tuy nhiên **không** suy ra một chứng minh lý thuyết xác suất từ 1.000 test.
+The 1,000 random test trials use seed 4922026 to generate configurations and events; every `add` is cross-checked against `HashSet` to catch false negatives, and OR unions are checked. Yet **do not** infer a theoretical probability proof from 1,000 tests.
 
-Chương trình giới hạn dung lượng tối đa m=2^24 bit và k≤64 theo nhu cầu trình diễn; đây **không** phải giới hạn toán học của Bloom filter. Khi n rất lớn và mục tiêu p cực nhỏ, nên dự trù dung lượng, thời gian hash và chính sách mở rộng thay vì cấp phát vô hạn hoặc âm thầm bỏ phần tử.
+The program caps capacity at m=2^24 bits and k≤64 for demonstration; that is **not** a mathematical limit of Bloom filters. When n is huge and target p is tiny, plan storage, hash time, and scaling policies rather than allocating unboundedly or silently dropping elements.
 
-## 14. Các lỗi triển khai thường gặp
+## 14. Common Implementation Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Trả “chắc chắn tồn tại” khi Bloom=true | False positive biến thành kết quả sai | Bloom=true phải xác minh tầng chính xác |
-| Cho rằng Bloom không có false positives | Hiểu sai bản chất | Phân biệt true positive và false positive |
-| Tự xóa bit khi remove(x) | Tạo false negative với khóa khác | Dùng counting Bloom có điều kiện hoặc rebuild |
-| Dùng seed khác khi query | Có thể tạo false negatives | Đồng bộ m,k,seed và phiên bản hash |
-| Chuẩn hóa Unicode không nhất quán | Khóa logic giống nhau băm khác | Cùng chuẩn hóa và UTF-8 |
-| Đếm mọi lần add là khóa phân biệt n | Ước lượng FPR sai | Ước lượng distinct hoặc dùng nguồn exact |
-| Dùng n dự kiến nhưng n thật lớn gấp 10 | Bộ lọc dễ bão hòa | Theo dõi fill và scale/rebuild |
-| Coi p≈... là dấu bằng chính xác | Bỏ qua tương quan occupancy | Ghi rõ mô hình xấp xỉ |
-| Cho k tăng vô hạn | Bit nhanh bão hòa | Chọn k≈(m/n)ln2 |
-| Lấy bitIdx bằng signed % và không xử lý âm | Chỉ số âm, lỗi truy cập | floorMod/unsigned hoặc mask khi m lũy thừa 2 |
-| Dùng h₂ chẵn với m=2^q | Có thể lặp trước m vị trí | Bước lẻ để gcd(h₂,m)=1 |
-| Đổi m nhưng giữ bitset cũ | Vị trí hash thay đổi | Rebuild bằng khóa nguồn |
-| OR hai filter khác seed/m/k | Gây sai ý nghĩa membership | Chỉ OR compatible |
-| Dùng AND bitset để “lấy danh sách giao” | Không có danh sách khóa, vẫn FP | Xác minh chính xác ở tầng nguồn |
-| Cho rằng filter đo cardinality chính xác | Chỉ có bitset, collision | Dùng estimator có sai số/nguồn exact |
-| Không xử lý fill=1 trong estimator | ln(0) gây vô cực | Báo saturation rõ |
-| Nhầm false-positive rate với tỷ lệ true trong mọi query | Trộn cả khóa tồn tại | Chỉ tính trên absent queries |
-| Dùng hash phi mật mã trước adversarial queries | Đối thủ có thể chủ động tìm va chạm | Threat model và thiết kế hash có khóa bảo mật |
-| Dùng counting Bloom xóa khóa chưa từng có | Bộ đếm giảm sai, có false negative | Xác minh membership thật trước delete |
-| Không đồng bộ thao tác bit trên nhiều luồng | Lost updates hoặc trạng thái lỗi | Thiết kế concurrency/atomicity |
-| Serialization chỉ lưu bitset | Quên hash/version/seed | Lưu toàn bộ metadata |
-| Test một trường hợp không thấy FP rồi kết luận “FP=0” | Mẫu quá nhỏ | Dùng phân tích và đo đủ mẫu |
-| Dùng Bloom như nguồn dữ liệu duy nhất | Không thể liệt kê/rebuild khóa | Giữ kho dữ liệu chính xác nếu cần |
-| Nhầm m bit với m byte | Tính bộ nhớ sai 8 lần | Payload khoảng ceil(m/8) byte |
+| Returning "definitely exists" when Bloom=true | False positives turn into wrong answers | Bloom=true must verify in authoritative layer |
+| Thinking Bloom has no false positives | Misunderstands core semantics | Distinguish true positive from false positive |
+| Clearing bits on `remove(x)` | Creates false negatives for other keys | Use counting Bloom carefully or rebuild |
+| Using a different seed on query | Can create false negatives | Keep m, k, seed, and hash version identical |
+| Inconsistent Unicode normalization | Logically identical keys hash differently | Normalize consistently and use UTF-8 |
+| Counting every `add` call as a distinct key n | Misestimates FPR | Estimate distinct count or use exact source |
+| Sizing for expected n when real n is 10x larger | Filter saturates quickly | Monitor fill and scale/rebuild |
+| Treating `p≈...` as exact equality | Ignores occupancy correlation | Label as approximate model |
+| Letting k grow unboundedly | Bitset saturates rapidly | Choose `k≈(m/n)ln2` |
+| Indexing via signed `%` without handling negatives | Negative indices, access errors | `floorMod`/unsigned or bitmask when m is power of 2 |
+| Using even `h₂` when m=2^q | Probes can cycle before m positions | Odd step ensures `gcd(h₂,m)=1` |
+| Changing m while keeping old bitset | Hash positions shift | Rebuild from source keys |
+| OR-ing two filters with different seed/m/k | Corrupts membership meaning | OR only compatible filters |
+| Using bitwise AND to "get intersection key list" | No key list, FPs remain | Verify exactly at source layer |
+| Thinking filter measures exact cardinality | Only bitsets with collisions exist | Use an estimator with error or exact source |
+| Failing to handle `fill=1` in estimator | `ln(0)` causes infinity | Report saturation explicitly |
+| Confusing false-positive rate with `true` rate across all queries | Mixes existing keys in denominator | Measure only on absent queries |
+| Using non-cryptographic hashes against adversarial queries | Adversary can craft collisions | Threat model and keyed security hashes |
+| Using counting Bloom to delete non-existent keys | Decrements wrong counters, causing false negatives | Verify true membership before delete |
+| Concurrent bit updates without synchronization | Lost updates or corrupted state | Add concurrency/atomicity controls |
+| Serializing only the bitset | Forgets hash/version/seed | Store complete metadata |
+| Testing one case, seeing zero FPs, and concluding "FP=0" | Sample too small | Use analysis and sufficient sample size |
+| Using Bloom as the sole data store | Cannot enumerate/rebuild keys | Keep authoritative data store if needed |
+| Confusing m bits with m bytes | Memory miscalculated 8x | Payload is roughly `ceil(m/8)` bytes |
 
-## 15. Bài tập có đáp án
+## 15. Exercises with Answers
 
-**Bài 1.** Bloom filter chứa gì? *Đáp án:* mảng bit và quy tắc k vị trí hash cho mỗi khóa, không chứa danh sách khóa gốc.
+**Exercise 1.** What does a Bloom filter contain? *Answer:* a bit array and rules for k hash positions per key, not the list of original keys.
 
-**Bài 2.** Khi Bloom trả false trong insertion-only chuẩn, có nghĩa gì? *Đáp án:* khóa chắc chắn chưa từng được add vào bộ lọc hiện tại theo cùng hash/seed.
+**Exercise 2.** When Bloom returns false in standard insertion-only mode, what does it mean? *Answer:* the key was definitely never added to the current filter under the same hashes/seed.
 
-**Bài 3.** Khi Bloom trả true, kết luận gì? *Đáp án:* khóa có thể đã thêm; vẫn có thể là false positive.
+**Exercise 3.** When Bloom returns true, what can be concluded? *Answer:* the key might have been added; it can still be a false positive.
 
-**Bài 4.** Vì sao không có false negatives sau add? *Đáp án:* k bit của khóa đã được đặt 1 và add khác không hạ bit về 0.
+**Exercise 4.** Why are there no false negatives after `add`? *Answer:* the key's k bits were set to 1 and subsequent `add`s never flip bits back to 0.
 
-**Bài 5.** Vì sao có false positives? *Đáp án:* những khóa khác có thể đã đặt 1 toàn bộ vị trí hash của khóa vắng mặt.
+**Exercise 5.** Why do false positives occur? *Answer:* other keys may have set all hash positions of an absent key to 1.
 
-**Bài 6.** Với bitset bão hòa, FPR trên truy vấn absent bằng bao nhiêu? *Đáp án:* 1 (100%).
+**Exercise 6.** For a saturated bitset, what is the FPR on absent queries? *Answer:* 1 (100%).
 
-**Bài 7.** Tính Pr một bit vẫn 0 sau kn phép chọn độc lập. *Đáp án:* (1−1/m)^(kn).
+**Exercise 7.** Compute Pr a bit remains 0 after kn independent picks. *Answer:* `(1−1/m)^(kn)`.
 
-**Bài 8.** Xấp xỉ xác suất một bit 1 là gì? *Đáp án:* 1−e^(−kn/m).
+**Exercise 8.** What is the approximation for the probability a bit is 1? *Answer:* `1−e^(−kn/m)`.
 
-**Bài 9.** Công thức FPR xấp xỉ thường dùng? *Đáp án:* (1−e^(−kn/m))^k.
+**Exercise 9.** What is the commonly used approximate FPR formula? *Answer:* `(1−e^(−kn/m))^k`.
 
-**Bài 10.** Vì sao công thức FPR trên không phải chính xác cho mọi m,n,k? *Đáp án:* trạng thái các bit có tương quan và hash thực tế có thể không độc lập.
+**Exercise 10.** Why is the FPR formula above not exact for finite m, n, k? *Answer:* bit states are correlated and practical hashes may not be independent.
 
-**Bài 11.** Với X là số bit 1, FPR exact trong mô hình query độc lập đều? *Đáp án:* E[(X/m)^k].
+**Exercise 11.** With X as the count of 1 bits, what is exact FPR in the uniform independent query model? *Answer:* `E[(X/m)^k]`.
 
-**Bài 12.** Với m,n cố định, k gần tối ưu bằng bao nhiêu? *Đáp án:* (m/n)ln2.
+**Exercise 12.** With fixed m, n, what is nearly optimal k? *Answer:* `(m/n)ln2`.
 
-**Bài 13.** Khi k gần tối ưu, khoảng bao nhiêu phần trăm bit bằng 1? *Đáp án:* xấp xỉ 50%.
+**Exercise 13.** At nearly optimal k, roughly what percentage of bits are 1? *Answer:* roughly 50%.
 
-**Bài 14.** Với p mục tiêu 0,01, gần bao nhiêu bit mỗi khóa? *Đáp án:* 9,59 bit/khóa.
+**Exercise 14.** For target p=0.01, roughly how many bits per key are needed? *Answer:* 9.59 bits/key.
 
-**Bài 15.** Với n=10.000 và p≈1%, m lý thuyết gần bao nhiêu? *Đáp án:* 95.851 bit.
+**Exercise 15.** With n=10,000 and p≈1%, roughly how many theoretical bits m? *Answer:* 95,851 bits.
 
-**Bài 16.** Nếu làm tròn m lên lũy thừa 2, m thành bao nhiêu? *Đáp án:* 131.072 bit.
+**Exercise 16.** Rounding m up to a power of 2 gives what m? *Answer:* 131,072 bits.
 
-**Bài 17.** Với m=131.072,n=10.000, k gần tối ưu? *Đáp án:* 9.
+**Exercise 17.** With m=131,072, n=10,000, what is nearly optimal k? *Answer:* 9.
 
-**Bài 18.** 131.072 bit payload bằng bao nhiêu byte? *Đáp án:* 16.384 byte = 16 KiB.
+**Exercise 18.** How many bytes is 131,072 bits of payload? *Answer:* 16,384 bytes = 16 KiB.
 
-**Bài 19.** Càng tăng k có luôn giảm FP không? *Đáp án:* không, k quá lớn khiến bitset bão hòa.
+**Exercise 19.** Does increasing k always lower FP? *Answer:* no, overly large k saturates the bitset.
 
-**Bài 20.** Nếu n thực tế tăng trong khi m,k cố định thì FPR thường thay đổi thế nào? *Đáp án:* tăng dần, có thể tiến gần 1.
+**Exercise 20.** If actual n grows while m, k stay fixed, how does FPR change? *Answer:* climbs steadily, potentially approaching 1.
 
-**Bài 21.** Vì sao duplicate add không làm tăng số bit 1? *Đáp án:* cùng khóa băm cùng vị trí, các bit đã được bật.
+**Exercise 21.** Why does duplicate `add` not increase the 1-bit count? *Answer:* the same key hashes to the exact same positions, whose bits are already set.
 
-**Bài 22.** Để đo FPR thực nghiệm phải dùng nhóm query nào? *Đáp án:* những khóa chắc chắn chưa thêm (absent queries).
+**Exercise 22.** Which query set must be used to measure empirical FPR? *Answer:* keys guaranteed never added (absent queries).
 
-**Bài 23.** Thao tác xóa một bit để bỏ khóa có an toàn? *Đáp án:* không, có thể xóa bit dùng chung.
+**Exercise 23.** Is clearing a bit to delete a key safe? *Answer:* no, it can clear a shared bit.
 
-**Bài 24.** Counting Bloom cần điều kiện gì trước delete? *Đáp án:* xác minh khóa hiện diện thật, kiểm counter không tràn/underflow.
+**Exercise 24.** What conditions does Counting Bloom need before deleting? *Answer:* verify true membership and guard counters against overflow/underflow.
 
-**Bài 25.** Có thể OR hai bộ lọc khác hash seed? *Đáp án:* không, vì các vị trí hash không tương thích.
+**Exercise 25.** Can two filters with different hash seeds be OR-ed? *Answer:* no, hash positions are incompatible.
 
-**Bài 26.** Hợp OR hai filter cùng cấu hình ảnh hưởng FPR thế nào? *Đáp án:* không giảm số bit 1, nên thường tăng hoặc giữ FPR.
+**Exercise 26.** How does OR-ing two same-config filters affect FPR? *Answer:* never reduces 1 bits, so it generally increases or preserves FPR.
 
-**Bài 27.** Vì sao AND bitset không cung cấp giao tập khóa chính xác? *Đáp án:* bit 1 có thể do khóa khác nhau gây ra ở mỗi bộ lọc, còn FP.
+**Exercise 27.** Why does bitwise AND not yield exact set intersection? *Answer:* 1 bits may be caused by different keys in each filter, leaving FPs.
 
-**Bài 28.** Công thức ước lượng distinct từ fill x/m? *Đáp án:* n_hat≈−(m/k)ln(1−x/m) khi chưa bão hòa.
+**Exercise 28.** What is the distinct-count estimation formula from fill x/m? *Answer:* `n_hat≈−(m/k)ln(1−x/m)` when unsaturated.
 
-**Bài 29.** Khi x=m trong estimator, giá trị ước lượng là gì? *Đáp án:* không hữu hạn (+Infinity) vì log(0).
+**Exercise 29.** When x=m in the estimator, what is the estimate? *Answer:* non-finite (+Infinity) because of `log(0)`.
 
-**Bài 30.** Làm sao tránh false positive ảnh hưởng logic nghiệp vụ? *Đáp án:* kiểm Bloom false để loại chắc chắn vắng; Bloom true phải truy vấn nguồn chính xác.
+**Exercise 30.** How do you prevent false positives from corrupting business logic? *Answer:* check Bloom `false` to reject definitely absent keys; on Bloom `true`, query the authoritative source.
 
-**Bài 31.** “Dùng Random seed” có tự chứng minh bảo mật trước đối thủ? *Đáp án:* không, cần hash mật mã/keyed design theo threat model.
+**Exercise 31.** Does "using a `Random` seed" prove security against an adversary? *Answer:* no, cryptographic/keyed hash design aligned with a threat model is required.
 
-**Bài 32.** Khi có khóa Unicode, cần đồng nhất điều gì? *Đáp án:* chuẩn hóa và mã hóa chuỗi trước hashing.
+**Exercise 32.** With Unicode keys, what must be standardized? *Answer:* string normalization and encoding prior to hashing.
 
-**Bài 33.** Double hashing tạo k vị trí độc lập hoàn toàn không? *Đáp án:* không, các vị trí có quan hệ cấp số cộng modulo m.
+**Exercise 33.** Does double hashing yield k completely independent positions? *Answer:* no, positions follow an arithmetic progression modulo m.
 
-**Bài 34.** Với m=2^q, chọn h₂ lẻ có tác dụng gì? *Đáp án:* gcd(h₂,m)=1, các probe không lặp cho k≤m.
+**Exercise 34.** With m=2^q, what does choosing odd h₂ achieve? *Answer:* `gcd(h₂,m)=1`, so probes do not repeat for k≤m.
 
-**Bài 35.** Bloom filter có thể liệt kê lại mọi khóa từng được add không? *Đáp án:* không, dữ liệu gốc không được lưu.
+**Exercise 35.** Can a Bloom filter list all keys ever added? *Answer:* no, original key data is not stored.
 
-**Bài 36.** Streaming filter cố định dùng mãi có nguy cơ gì? *Đáp án:* bão hòa và tăng dương tính giả; cần scale/rebuild/aging theo yêu cầu.
+**Exercise 36.** What risk does a fixed-size streaming filter face if used forever? *Answer:* saturation and rising false positives; scaling/rebuilding/aging is needed per requirements.
 
-## 16. Checklist triển khai đúng
+## 16. Proper Implementation Checklist
 
-1. Xác định Bloom là **bộ lọc xác suất**, không phải kho thành viên chính xác.
-2. Ghi rõ một câu false là “definitely absent”, true là “maybe present”.
-3. Chứng minh no-FN chỉ trong mô hình insertion-only và hash/mã hóa ổn định.
-4. Đặt n dự kiến theo **khóa phân biệt**, không theo số sự kiện trùng.
-5. Chọn p mục tiêu, tính m≈−n ln p/(ln2)² và k≈(m/n)ln2.
-6. Sau làm tròn m/k phải tính lại p dự kiến.
-7. Phân biệt công thức exact theo occupancy và xấp xỉ phổ biến.
-8. Giải thích false-positive probability phụ thuộc mô hình hash và phân bố query.
-9. Tính m bit thành byte khi dự trù bộ nhớ; cộng overhead thực tế.
-10. Đồng nhất UTF-8/normalization và version hash giữa add, query, reload.
-11. Khi double hashing, kiểm tính tương thích bước hash và modulo m.
-12. Không dùng hash phi mật mã làm lời hứa chống đầu vào độc hại.
-13. Không xóa bit đơn lẻ để delete khóa.
-14. Nếu dùng counting filter, xác nhận delete trên khóa hiện diện và kiểm counter.
-15. Nếu OR/AND hai filter, kiểm m,k,seed/hàm hash hoàn toàn tương thích.
-16. Theo dõi fill ratio, saturation và điều kiện scale khi n vượt dự kiến.
-17. FPR đo bằng truy vấn absent; không trộn các true positive vào mẫu số.
-18. Tách HashSet/DB chính xác làm oracle để kiểm no-FN.
-19. Dùng nhiều dữ liệu test gồm duplicate, empty, Unicode, reset, union, saturation.
-20. Khi đặt filter trước DB, Bloom=true phải kiểm nguồn chính xác.
+1. Define Bloom as a **probabilistic filter**, not an exact membership store.
+2. Document `false` as "definitely absent" and `true` as "maybe present."
+3. Prove no-FN strictly under the insertion-only model with stable hashing/encoding.
+4. Size expected n by **distinct keys**, not total events with duplicates.
+5. Pick target p, compute `m≈−n ln p/(ln2)²` and `k≈(m/n)ln2`.
+6. After rounding m/k, recompute expected p.
+7. Distinguish the exact occupancy formula from the common approximation.
+8. Explain that false-positive probability depends on the hash model and query distribution.
+9. Convert m bits to bytes when budgeting memory; add real overhead.
+10. Keep UTF-8/normalization and hash version consistent across add, query, and reload.
+11. With double hashing, verify step compatibility and modulo m.
+12. Do not use non-cryptographic hashes as protection against malicious inputs.
+13. Never clear individual bits to delete a key.
+14. If using a counting filter, verify true membership before delete and guard counters.
+15. Before OR/AND of two filters, verify m, k, seed/hashes match completely.
+16. Monitor fill ratio, saturation, and scaling triggers when n exceeds plan.
+17. Measure FPR on absent queries; never mix true positives into the denominator.
+18. Keep an exact `HashSet`/DB oracle to verify no-FN.
+19. Test duplicates, empty, Unicode, reset, union, and saturation cases.
+20. When placed before a DB, Bloom=`true` must verify against the authoritative source.
 
-## Kết luận
+## Conclusion
 
-**Bloom filter** là cấu trúc m bit và k vị trí băm, phù hợp cho luồng dữ liệu khi cần loại nhanh các khóa chắc chắn chưa có với bộ nhớ hạn chế. Bản insertion-only chuẩn có **không âm tính giả** nhờ bit chỉ chuyển 0→1, nhưng có **dương tính giả** vì nhiều khóa có thể bật cùng các bit.
+A **Bloom filter** is an m-bit, k-hash-probe structure suited for data streams when rapidly filtering out definitely absent keys under tight memory. The standard insertion-only variant guarantees **no false negatives** because bits only transition 0→1, yet has **false positives** since multiple keys can activate the same bits.
 
-Trong mô hình băm lý tưởng, xác suất dương tính giả xấp xỉ **(1−e^(−kn/m))^k**. Số hash gần tối ưu **k≈(m/n)ln2**, và bộ nhớ cần thiết để đạt mục tiêu p gần **m≈−n ln p/(ln2)²**. Đây là **công thức thiết kế xấp xỉ**, không phải cận chắc chắn trước mọi khóa/seed. Muốn dùng an toàn, hãy theo dõi tải, bảo toàn hash/metadata, tránh xóa bit riêng, và luôn xác minh ở tầng lưu trữ chính xác khi Bloom trả “maybe”.
+In the ideal hash model, false-positive probability is approximately **`(1−e^(−kn/m))^k`**. Nearly optimal hash count is **`k≈(m/n)ln2`**, and bits needed for target p are roughly **`m≈−n ln p/(ln2)²`**. These are **approximate design formulas**, not absolute guarantees for every key set and seed. To use Bloom filters safely, monitor load, preserve hash/metadata, avoid deleting single bits, and always verify against the authoritative storage layer when Bloom returns "maybe."

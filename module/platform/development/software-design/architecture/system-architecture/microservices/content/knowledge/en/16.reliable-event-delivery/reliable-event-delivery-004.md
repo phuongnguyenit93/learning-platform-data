@@ -1,10 +1,10 @@
-# Xử lý gửi trùng và duy trì thứ tự cần thiết trong truyền sự kiện tin cậy
+# Handling Duplicates and Preserving Required Ordering in Reliable Event Delivery
 
-## 1. Mở đầu: cùng một sự kiện có thể đến hai lần, còn sự kiện mới có thể đến trước sự kiện cũ
+## 1. Introduction: The Same Event Can Arrive Twice, and a Newer Event Can Arrive Before an Older One
 
-Trong kiến trúc Microservices, **Ordering Service** công bố các sự kiện về đơn hàng. **Inventory**, **Payments**, **Notifications** và **Analytics** nhận sự kiện từ một message broker như Kafka, RabbitMQ hoặc nền tảng sự kiện tương đương.
+In a Microservices architecture, **Ordering Service** publishes events about orders. **Inventory**, **Payments**, **Notifications**, and **Analytics** consume events from a message broker such as Kafka, RabbitMQ, or an equivalent event platform.
 
-Giả sử một đơn hàng ORD-1001 có quá trình:
+Suppose an order `ORD-1001` goes through:
 
 ~~~text
 10:00:00 OrderPlaced      (order version 1)
@@ -12,120 +12,120 @@ Giả sử một đơn hàng ORD-1001 có quá trình:
 10:00:10 OrderCancelled   (order version 3)
 ~~~
 
-Ở phía consumer, thực tế có thể xảy ra:
+On the consumer side, what can actually happen is:
 
 ~~~text
-10:00:01 nhận OrderPlaced v1
-10:00:06 nhận OrderConfirmed v2
-10:00:07 nhận lại OrderConfirmed v2    <-- gửi trùng
-10:00:11 nhận OrderCancelled v3
-10:00:12 nhận trễ OrderConfirmed v2    <-- sự kiện cũ đến sau
+10:00:01 received OrderPlaced v1
+10:00:06 received OrderConfirmed v2
+10:00:07 received OrderConfirmed v2 again <-- duplicate delivery
+10:00:11 received OrderCancelled v3
+10:00:12 received late OrderConfirmed v2  <-- older event arrives later
 ~~~
 
-Nếu consumer **gửi email xác nhận hai lần**, khách bị làm phiền. Nếu consumer **giảm tồn kho hai lần**, số lượng bị sai. Nếu bản chiếu đơn hàng **ghi đè CANCELLED thành CONFIRMED**, màn hình hiển thị trạng thái không đúng. Trong một workflow thanh toán, lỗi xử lý trùng hoặc sai thứ tự còn có thể tạo tác động tài chính nghiêm trọng.
+If the consumer **sends the confirmation email twice**, the customer is annoyed. If the consumer **deducts inventory twice**, stock counts become wrong. If the order projection **overwrites `CANCELLED` with `CONFIRMED`**, the screen displays an incorrect status. In a payment workflow, duplicate processing or out-of-order errors can even cause severe financial impact.
 
-Bài học này tập trung vào hai kỹ năng khác nhau nhưng thường phải kết hợp:
+This lesson focuses on two distinct skills that often must be combined:
 
-1. **Xử lý thông điệp trùng (duplicate delivery / duplicate processing):** một sự kiện hoặc một yêu cầu nghiệp vụ được giao lại nhưng không được gây tác dụng phụ thêm ngoài ý muốn.
-2. **Duy trì thứ tự cần thiết (required ordering):** những sự kiện mà nghiệp vụ yêu cầu quan hệ trước–sau phải được áp trong phạm vi và theo luật rõ ràng, bất kể broker, mạng, retry hoặc consumer song song hoạt động thế nào.
+1. **Handling duplicate messages (duplicate delivery / duplicate processing):** an event or business request is delivered again, yet must not cause unintended additional side effects.
+2. **Preserving required ordering:** events whose business semantics require a before–after relationship must be applied within a clear scope and according to explicit rules, regardless of how the broker, network, retries, or parallel consumers behave.
 
-Nguyên tắc cốt lõi là: **đừng giả định broker giao đúng một lần, đúng thứ tự toàn hệ thống; hãy xác định bảo đảm thực sự của từng tầng và bảo vệ bất biến ở consumer**.
+The core principle is: **never assume the broker delivers strictly once and globally in order across the entire system; determine each layer's real guarantees and protect invariants at the consumer**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt duplicate publish, duplicate delivery, duplicate command và duplicate business operation.
-- Giải thích at-most-once, at-least-once, exactly-once trong phạm vi cụ thể và giới hạn của các bảo đảm này.
-- Thiết kế event envelope với eventId, aggregateId, aggregateVersion, operationId và correlationId.
-- Sử dụng Transactional Outbox, consumer Inbox, unique constraint và idempotent state transitions.
-- Chọn message key/partition key để duy trì thứ tự theo aggregate hoặc entity khi cần.
-- Xử lý sự kiện trùng, cũ, đến trước, thiếu, bị retry, redelivery sau rebalance hoặc replay.
-- Hiểu điểm cần lưu ý với Kafka partition/producer/consumer và RabbitMQ queue/ack/prefetch.
-- Thiết kế ordering theo domain, không biến yêu cầu thứ tự của một Order thành total ordering đắt đỏ toàn bộ hệ thống.
-- Xử lý các tác dụng phụ không dễ hoàn tác như charge, refund, email và gọi API bên ngoài.
-- Vận hành, kiểm thử và quan sát event pipeline khi có lỗi thực tế.
+- Distinguish duplicate publish, duplicate delivery, duplicate command, and duplicate business operation.
+- Explain at-most-once, at-least-once, scoped exactly-once, and the boundaries of those guarantees.
+- Design an event envelope with `eventId`, `aggregateId`, `aggregateVersion`, `operationId`, and `correlationId`.
+- Use Transactional Outbox, consumer Inbox, unique constraints, and idempotent state transitions.
+- Choose message keys/partition keys to maintain ordering per aggregate or entity when needed.
+- Handle duplicate, stale, out-of-order, missing, retried, rebalance-redelivered, or replayed events.
+- Understand key considerations for Kafka partitions/producers/consumers and RabbitMQ queues/ACKs/prefetch.
+- Design domain-scoped ordering without turning a single Order's ordering need into expensive system-wide total ordering.
+- Handle hard-to-undo side effects such as charges, refunds, emails, and external API calls.
+- Operate, test, and observe event pipelines under realistic failures.
 
-## 2. Phân biệt bốn loại "trùng"
+## 2. Distinguishing Four Kinds of "Duplicates"
 
-Không phải mọi lần nhìn thấy hai message đều có cùng nguyên nhân.
+Not every time you see two messages do they share the same cause.
 
-### 2.1. Producer phát lại cùng một event
+### 2.1. Producer Re-emits the Same Event
 
-Ordering đã commit OrderPlaced, gửi message nhưng không nhận được xác nhận từ broker vì mất kết nối. Producer retry gửi lại cùng một event.
+Ordering committed `OrderPlaced`, sent the message, yet received no confirmation from the broker due to a dropped connection. The producer retries sending the same event.
 
 ~~~text
 Ordering -> Broker: OrderPlaced(eventId=E-1)
-Broker đã lưu E-1
-ACK bị mất
-Ordering -> Broker: OrderPlaced(eventId=E-1) lại
+Broker stored E-1
+ACK was lost
+Ordering -> Broker: OrderPlaced(eventId=E-1) again
 ~~~
 
-Tùy broker và producer configuration, log có thể chứa hơn một record đại diện cùng sự kiện logic. Kafka idempotent producer có thể giảm/loại một số duplicate do retry trong phạm vi producer session và partition theo cơ chế của Kafka, nhưng không thay thế quy tắc dedupe ở consumer cho mọi nguồn duplicate.
+Depending on broker and producer configuration, the log may contain more than one record representing the same logical event. Kafka's idempotent producer can reduce/eliminate certain retry duplicates within a producer session and partition per Kafka's mechanism, yet it does not replace consumer deduplication rules across all duplicate sources.
 
-### 2.2. Broker giao lại sau khi consumer đã xử lý
+### 2.2. Broker Redelivers After Consumer Already Processed
 
-Consumer nhận event và cập nhật database thành công, nhưng crash trước khi commit offset hoặc gửi ACK.
+The consumer receives the event and updates its database successfully, then crashes before committing its offset or sending an ACK.
 
 ~~~text
 Broker -> Consumer: E-1
 Consumer -> DB: COMMIT business effect
-Consumer crash trước ACK
-Broker -> Consumer: E-1 lần nữa
+Consumer crashes before ACK
+Broker -> Consumer: E-1 again
 ~~~
 
-Ở lần thứ hai, database đã có kết quả lần đầu. Nếu consumer không idempotent, tác dụng phụ sẽ lặp lại.
+On the second delivery, the database already reflects the first execution's result. If the consumer is not idempotent, the side effect repeats.
 
-### 2.3. Hai message khác nhau yêu cầu cùng một hành động
+### 2.3. Two Different Messages Request the Same Action
 
-Client retry POST /orders bằng key khác, tạo OrderPlaced(eventId=E-1) và OrderPlaced(eventId=E-2). Đây là **hai event khác ID** có thể cùng ám chỉ một thao tác người dùng.
+A client retries `POST /orders` with a different key, producing `OrderPlaced(eventId=E-1)` and `OrderPlaced(eventId=E-2)`. These are **two events with different IDs** that may refer to the same user action.
 
-Chỉ dedupe bằng eventId **không đủ**. Cần một **business operation ID/idempotency key** được bảo vệ ở nơi tạo đơn hoặc nơi thực hiện tác dụng phụ.
+Deduplicating by `eventId` alone **is not enough**. You need a **business operation ID/idempotency key** enforced where orders are created or side effects occur.
 
-### 2.4. Hai events tương tự nhưng đều hợp lệ
+### 2.4. Two Similar Events That Are Both Valid
 
-Khách mua cùng một SKU hai lần trong hai đơn khác nhau. Hai event có payload gần giống nhưng là hai thao tác thật. Không được loại một event chỉ vì payload giống nhau.
+A customer buys the same SKU twice in two separate orders. Both events have nearly identical payloads yet represent two real operations. Never discard an event merely because its payload looks similar.
 
-**Kết luận:** phải chọn khóa định danh theo đúng cấp:
-- eventId chống giao lại **cùng event**;
-- operationId/idempotencyKey chống thực hiện lại **cùng yêu cầu nghiệp vụ**;
-- aggregateId xác định **đối tượng nguồn**;
-- aggregateVersion hoặc sequence hỗ trợ **thứ tự thay đổi**;
-- correlationId giúp **liên kết luồng**, không tự là khóa chống trùng.
+**Conclusion:** choose identity keys at the right level:
+- `eventId` guards against redelivery of **the same event**;
+- `operationId`/`idempotencyKey` guards against re-executing **the same business request**;
+- `aggregateId` identifies **the source entity**;
+- `aggregateVersion` or sequence supports **change ordering**;
+- `correlationId` helps **link flows**, not act as a deduplication key itself.
 
-## 3. Bảo đảm giao message: at-most-once, at-least-once, exactly-once
+## 3. Message Delivery Guarantees: At-Most-Once, At-Least-Once, Exactly-Once
 
-| Thuật ngữ | Ý nghĩa khái niệm | Hậu quả cần quản lý |
+| Term | Conceptual meaning | Consequences to manage |
 | --- | --- | --- |
-| **At-most-once delivery** | Không giao lại khi không biết xử lý thành công hay chưa; có thể mất message | Phải chấp nhận mất hoặc có cơ chế khôi phục khác |
-| **At-least-once delivery** | Retry/redelivery giúp message có thể được xử lý, nhưng có thể đến nhiều lần | Consumer phải idempotent |
-| **Exactly-once processing/effect** | Một tác động nhất định được quan sát một lần trong **phạm vi guarantee được định nghĩa** | Phải kiểm tra phạm vi storage, broker, external side effects |
+| **At-most-once delivery** | Never redelivers when outcome is unknown; messages can be lost | Must tolerate loss or provide another recovery mechanism |
+| **At-least-once delivery** | Retries/redeliveries help ensure processing, yet messages can arrive multiple times | Consumer must be idempotent |
+| **Exactly-once processing/effect** | A given effect is observed once within **a defined guarantee scope** | Must inspect storage, broker, and external side-effect scopes |
 
-Cụm từ “exactly once” dễ gây hiểu lầm nếu không xác định **cái gì** exactly once:
+The phrase "exactly once" is misleading unless you specify **what** is exactly once:
 
-- Một record ghi lên một partition?
-- Một phép biến đổi topic-to-topic trong Kafka transaction?
-- Một lần cập nhật một bảng SQL?
-- Một khoản thu tiền ngoài hệ thống?
-- Một email đã được người nhận đọc?
+- A record written to a single partition?
+- A topic-to-topic transformation inside a Kafka transaction?
+- One update to a SQL table?
+- One external payment charge?
+- One email read by a recipient?
 
-Những phạm vi trên không tương đương.
+These scopes are not equivalent.
 
-### Ví dụ giới hạn của broker transaction
+### Example Limit of Broker Transactions
 
-Một stream processor có thể dùng transaction của Kafka để liên kết việc đọc offset và ghi record đầu ra vào Kafka trong phạm vi hỗ trợ của Kafka. Điều đó **không tự đưa một database PostgreSQL độc lập hoặc cổng thanh toán bên ngoài vào cùng transaction**.
+A stream processor can use Kafka transactions to tie offset reads and output topic writes within Kafka's supported scope. That **does not automatically bring an independent PostgreSQL database or external payment gateway into the same transaction**.
 
-Do đó, ngay cả khi pipeline quảng bá exactly-once, lời gọi ChargePayment vẫn cần idempotency key ở Payment Service/provider và reconciliation khi kết quả không rõ.
+Therefore, even when a pipeline advertises exactly-once, a `ChargePayment` call still needs an idempotency key at the Payment Service/provider and reconciliation when outcomes are unknown.
 
-### Tại sao at-least-once + idempotent consumer thường là điểm bắt đầu tốt?
+### Why Is At-Least-Once + Idempotent Consumer Usually a Good Starting Point?
 
-Hệ thống có thể chấp nhận broker giao lại để tránh bỏ sót dữ liệu, sau đó consumer kiểm tra một ID ổn định và cập nhật state bằng transaction/constraint bảo đảm không gây side effect trùng. Đây là thiết kế rõ ràng hơn giả định rằng hạ tầng sẽ ngăn mọi duplicate thay cho ứng dụng.
+The system can accept broker redeliveries to avoid dropping data, and then the consumer checks a stable ID and updates state using transactions/constraints that prevent duplicate side effects. This design is clearer than assuming infrastructure will prevent every duplicate on the application's behalf.
 
-## 4. Thứ tự là một quan hệ có phạm vi, không phải một con số toàn cục
+## 4. Ordering Is a Scoped Relationship, Not a Global Number
 
-Một thứ tự cần thiết thường liên quan đến **một aggregate hoặc một nhóm thực thể**.
+Required ordering usually pertains to **one aggregate or a group of entities**.
 
-Ví dụ cần đảm bảo:
+Example requirements:
 
 ~~~text
 Order ORD-1001:
@@ -138,27 +138,27 @@ Order ORD-1002:
   OrderConfirmed(v2)
 ~~~
 
-Thứ tự **trong mỗi Order** quan trọng để không đưa ORD-1001 từ CANCELLED quay lại CONFIRMED. Nhưng Order ORD-1002 không nhất thiết phải chờ ORD-1001 hoàn tất.
+Ordering **within each Order** matters so `ORD-1001` does not regress from `CANCELLED` back to `CONFIRMED`. Yet `ORD-1002` does not necessarily have to wait for `ORD-1001` to finish.
 
-Đó là **per-aggregate ordering** thay vì global total ordering.
+That is **per-aggregate ordering** rather than global total ordering.
 
-### Các phạm vi hay gặp
+### Common Scopes
 
-| Phạm vi | Ví dụ | Có thực sự cần? |
+| Scope | Example | Really needed? |
 | --- | --- | --- |
-| Một aggregate | Thay đổi trạng thái của ORD-1001 | Thường có |
-| Một customer | Cập nhật điểm thưởng theo customerId | Có thể có, tùy mô hình |
-| Một account/ledger | Giao dịch cần bảo vệ số dư | Có thể cần serialization/transaction cụ thể |
-| Một partition | Thứ tự log trong một Kafka partition | Bảo đảm của log, không tự là thứ tự xử lý thành công |
-| Một topic nhiều partition | Mọi Order trên toàn topic | Thường không cần và không được mặc định bảo đảm |
-| Nhiều topic/context | OrderPlaced trước PaymentSucceeded ở các topic khác nhau | Không có total order mặc định |
-| Toàn hệ thống | Mọi message từ mọi service theo một thứ tự | Rất đắt và thường không cần |
+| Single aggregate | State changes of `ORD-1001` | Usually yes |
+| Single customer | Reward points updates by `customerId` | Possibly, depending on model |
+| Single account/ledger | Transactions protecting balance | May need serialization/specific transactions |
+| Single partition | Log order within one Kafka partition | Log guarantee; not automatically processing completion order |
+| Multi-partition topic | Every Order across the entire topic | Rarely needed and not guaranteed by default |
+| Multiple topics/contexts | `OrderPlaced` before `PaymentSucceeded` across topics | No default total order |
+| Entire system | Every message from every service in one order | Very expensive and usually unnecessary |
 
-Hãy bắt đầu từ câu hỏi: **hai sự kiện nào nếu đảo thứ tự sẽ gây ra kết quả nghiệp vụ sai?** Sau đó xác định entity/key và cơ chế bảo vệ tương ứng.
+Start with the question: **which two events, if reordered, would cause an incorrect business outcome?** Then determine the entity/key and corresponding protection mechanism.
 
-## 5. Một envelope cho sự kiện đáng tin cậy
+## 5. An Envelope for Reliable Events
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -180,30 +180,30 @@ Ví dụ:
 }
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-- **eventId** nhận diện sự kiện logic, phải giữ ổn định nếu cùng event được publish lại.
-- **eventType** và **eventVersion** cho biết contract để consumer hiểu payload.
-- **sourceContext** nêu context sở hữu dữ liệu và quyền công bố.
-- **aggregateId** là đối tượng nguồn cần giữ ordering.
-- **aggregateVersion** tăng theo commit của aggregate nguồn, nếu hệ thống chọn mô hình này.
-- **operationId** nhận diện thao tác gây ra thay đổi, hữu ích khi client retry.
-- **correlationId** liên kết một quy trình như checkout.
-- **causationId** tham chiếu command/event đã kích hoạt sự kiện.
-- **occurredAt** là timestamp dùng audit; không tự chứng minh thứ tự toàn hệ thống.
-- **data** chứa trạng thái/thông tin nghiệp vụ được công bố theo contract.
+- **eventId** identifies the logical event and must remain stable if the same event is republished.
+- **eventType** and **eventVersion** declare the contract so consumers understand the payload.
+- **sourceContext** names the context owning the data and authorized to publish it.
+- **aggregateId** is the source entity requiring ordering.
+- **aggregateVersion** increments on source aggregate commits, if the system adopts this model.
+- **operationId** identifies the operation causing the change, helpful when clients retry.
+- **correlationId** links a workflow such as checkout.
+- **causationId** references the command/event that triggered this event.
+- **occurredAt** is an audit timestamp; it does not prove system-wide ordering by itself.
+- **data** carries the business state/information published per contract.
 
-Không có một envelope bắt buộc cho mọi dự án. Quan trọng là field semantics và tính ổn định khi retry. Một broker message có key, headers, offset riêng; chúng không mặc định thay thế eventId hoặc aggregateVersion.
+There is no mandatory envelope across all projects. What matters are field semantics and stability across retries. A broker message has its own key, headers, and offset; those do not replace `eventId` or `aggregateVersion` by default.
 
-### Phân biệt ID đặc biệt quan trọng
+### Especially Important ID Distinction
 
-Hai sự kiện khác nhau của cùng Order có chung aggregateId nhưng eventId khác nhau. Một lần gửi lại đúng cùng event phải giữ eventId. Nếu producer tạo eventId mới mỗi lần retry một outbox record, dedupe theo eventId sẽ thất bại.
+Two different events for the same Order share `aggregateId` yet have different `eventId`s. Re-sending the exact same event must preserve `eventId`. If a producer creates a new `eventId` every time it retries an outbox record, deduplication by `eventId` fails.
 
-## 6. Nguồn sự kiện và Transactional Outbox
+## 6. Event Source and Transactional Outbox
 
-Một producer thường gặp bài toán **dual write**: ghi database nghiệp vụ và gửi message qua broker.
+A producer routinely faces the **dual write** problem: writing to its business database and sending a message via the broker.
 
-### Cách không an toàn
+### Unsafe Approach
 
 ~~~text
 BEGIN
@@ -213,13 +213,13 @@ COMMIT
 publish OrderConfirmed
 ~~~
 
-Nếu service crash sau commit nhưng trước publish, các consumer không biết Order đã CONFIRMED.
+If the service crashes after commit but before publishing, consumers never learn the Order was `CONFIRMED`.
 
-Ngược lại, publish trước commit có thể làm consumer nhận OrderConfirmed rồi transaction Order rollback.
+Conversely, publishing before commit can let consumers see `OrderConfirmed` right before the Order transaction rolls back.
 
 ### Transactional Outbox
 
-Trong một local DB transaction:
+Within one local DB transaction:
 
 ~~~sql
 BEGIN;
@@ -239,28 +239,28 @@ INSERT INTO outbox_events (
 COMMIT;
 ~~~
 
-Outbox publisher hoặc một CDC connector đọc những bản ghi đã commit và đưa lên broker.
+An outbox publisher or CDC connector reads committed records and sends them to the broker.
 
-### Outbox giúp gì?
+### What Does Outbox Help With?
 
-- Gắn việc thay đổi state và lưu ý định phát event trong một transaction cục bộ.
-- Cho phép tiếp tục publish sau producer restart.
-- Có thể kiểm tra backlog và độ trễ phát event.
-- Giảm nguy cơ một thay đổi nghiệp vụ đã commit nhưng mất thông báo liên quan.
+- Ties state changes and event-emission intent together in one local transaction.
+- Allows resuming publication after producer restarts.
+- Enables inspecting backlog and event emission latency.
+- Reduces the risk of committing a business change while losing its corresponding notification.
 
-### Outbox không giúp gì tự động?
+### What Does Outbox Not Help With Automatically?
 
-- Không bảo đảm consumer chỉ thấy một lần.
-- Không tự bảo đảm thứ tự nếu nhiều publisher xử lý outbox song song không có quy tắc.
-- Không mở transaction xuyên Inventory, Payments và broker.
-- Không bảo vệ business side effect khi client gửi trùng hai command.
-- Không chứng minh tất cả consumer đã áp event.
+- Does not guarantee consumers see an event only once.
+- Does not guarantee ordering if multiple publishers process the outbox in parallel without rules.
+- Does not span transactions across Inventory, Payments, and the broker.
+- Does not protect business side effects when a client sends two duplicate commands.
+- Does not prove all consumers have applied the event.
 
-Thiết kế Outbox phải kết hợp **ID ổn định, ordering strategy, publish checkpoint và idempotent consumer**.
+Outbox design must combine **stable IDs, an ordering strategy, publish checkpoints, and idempotent consumers**.
 
-## 7. Consumer Inbox: chống giao lại cùng event
+## 7. Consumer Inbox: Guarding Against Redelivery of the Same Event
 
-Một cách thông dụng là bảng ghi sự kiện đã xử lý:
+A common approach is a table recording already-processed events:
 
 ~~~sql
 CREATE TABLE consumer_inbox (
@@ -271,45 +271,45 @@ CREATE TABLE consumer_inbox (
 );
 ~~~
 
-Mỗi logical consumer khác nhau có thể xử lý cùng một event cho mục đích khác nhau. Vì vậy key thường có **consumer identity + eventId**, không đơn thuần chỉ eventId cho toàn hệ thống.
+Different logical consumers may process the same event for different purposes. Therefore, the key usually includes **consumer identity + `eventId`**, rather than just `eventId` globally.
 
-### Quy trình transaction
+### Transaction Flow
 
 ~~~text
 receive event E-1
 BEGIN
-  INSERT (consumerName, eventId) vào inbox
-  nếu duplicate:
-      không áp lại business effect
-  nếu insert thành công:
+  INSERT (consumerName, eventId) into inbox
+  if duplicate:
+      do not re-apply business effect
+  if insert succeeded:
       validate domain state
-      cập nhật business DB / projection
-      ghi Outbox cho event mới nếu cần
+      update business DB / projection
+      write Outbox for new events if needed
 COMMIT
 ACK / commit offset
 ~~~
 
-**Inbox và tác động nghiệp vụ phải nằm trong cùng transaction cục bộ hoặc có thiết kế nguyên tử tương đương.** Nếu lưu inbox trước rồi DB update thất bại, lần redelivery sau sẽ tưởng event đã xử lý và bỏ sót kết quả.
+**The inbox and the business effect must be in the same local transaction or have an equivalent atomic design.** If you save the inbox first and the DB update fails, subsequent redeliveries will think the event was processed and skip the outcome.
 
-### Race condition khi có nhiều instance
+### Race Condition with Multiple Instances
 
 ~~~text
-Consumer A nhận E-1
-Consumer B cũng nhận E-1 do rebalance/retry
+Consumer A receives E-1
+Consumer B also receives E-1 due to rebalance/retry
 
-A: SELECT inbox không thấy E-1
-B: SELECT inbox không thấy E-1
-A: update trạng thái
-B: update trạng thái
+A: SELECT inbox does not see E-1
+B: SELECT inbox does not see E-1
+A: updates state
+B: updates state
 ~~~
 
-Chỉ dùng SELECT rồi quyết định bằng if là chưa đủ. Unique constraint/atomic INSERT trong DB giúp một bên thắng và bên kia phát hiện duplicate. Transaction isolation/lock và logic update vẫn phải phù hợp với use case.
+Simply running `SELECT` and branching with `if` is insufficient. Database unique constraints / atomic `INSERT`s let one side win and the other detect the duplicate. Transaction isolation/locking and update logic must still fit the use case.
 
-## 8. Một consumer idempotent phải xử lý cả tác động phụ
+## 8. An Idempotent Consumer Must Also Handle Side Effects
 
-Dedupe event có thể giúp ngăn cập nhật SQL lặp, nhưng còn email, RPC và lệnh gửi provider.
+Event deduplication can prevent repeated SQL updates, yet emails, RPCs, and provider calls remain.
 
-Ví dụ:
+Example:
 
 ~~~text
 on OrderConfirmed:
@@ -319,11 +319,11 @@ on OrderConfirmed:
   COMMIT
 ~~~
 
-Nếu email gửi thành công rồi transaction DB rollback, event redelivery có thể gửi email lần thứ hai. Nếu commit DB xong rồi mới email và process chết trước email, trạng thái ghi “đã xử lý” nhưng thông báo không được gửi.
+If the email sends successfully and then the DB transaction rolls back, event redelivery can send the email a second time. If DB commits first and then the process dies before sending the email, status shows "processed" yet the notification is never sent.
 
-### Tách intent ra Outbox
+### Separating Intent into an Outbox
 
-Một cách:
+One approach:
 
 ~~~text
 BEGIN
@@ -340,17 +340,17 @@ Notification worker:
   record provider response / retry
 ~~~
 
-Không phải email provider nào hỗ trợ idempotency toàn diện. Với email, mục tiêu có thể là **at-least-once delivery với dedup nội bộ**, biết rằng việc gửi trùng vẫn có nguy cơ trong khoảng mơ hồ. Với payments, cần mạnh hơn: idempotency tại Payment Service/provider và reconciliation theo reference.
+Not every email provider supports comprehensive idempotency. For email, the target may be **at-least-once delivery with internal deduplication**, recognizing that duplicate sends remain possible in ambiguous windows. For payments, stricter guarantees are needed: idempotency at Payment Service/provider and reconciliation by reference.
 
-### Phân biệt “không lặp effect” và “chỉ gửi một lần”
+### Distinguishing "No Repeated Effect" from "Sent Only Once"
 
-Hệ thống có thể publish command nhiều lần nhưng đảm bảo cùng operationId không tạo hai reservation. Đó là bảo vệ **business effect** quan trọng hơn việc cố chứng minh chỉ có một packet/message được gửi.
+A system can publish a command multiple times while ensuring the same `operationId` never creates two reservations. Protecting the **business effect** matters more than trying to prove only one network packet/message was ever sent.
 
-## 9. Idempotent state transition
+## 9. Idempotent State Transitions
 
-Một consumer không nhất thiết luôn cần một hàng inbox cho mọi event nếu phép chuyển trạng thái được thiết kế idempotent và versioned, nhưng phải chứng minh điều đó với tất cả side effects.
+A consumer does not always need an inbox row for every event if state transitions are designed to be idempotent and versioned, though this must be proven across all side effects.
 
-Ví dụ một projection lưu trạng thái cuối:
+Example projection storing latest state:
 
 ~~~sql
 UPDATE order_projection
@@ -360,26 +360,26 @@ WHERE order_id = 'ORD-1001'
   AND source_version < 3;
 ~~~
 
-Nếu event version=3 được giao lại, UPDATE sẽ không tác động thêm. Nếu version=2 đến sau, nó cũng không đưa trạng thái về CONFIRMED.
+If event `version=3` is redelivered, `UPDATE` makes no additional change. If `version=2` arrives later, it also fails to revert status back to `CONFIRMED`.
 
-Nhưng nếu handler còn gửi email hoặc giảm tồn, một phép UPDATE 0 dòng không tự bảo đảm side effect đã được xử lý đúng hoặc không lặp. Có thể cần inbox/outbox hoặc một operation ledger riêng.
+However, if the handler also sends an email or deducts inventory, a 0-row `UPDATE` does not automatically guarantee those side effects ran properly or were not duplicated. An inbox/outbox or separate operation ledger may still be required.
 
-### Với các thao tác cộng dồn
+### For Cumulative Operations
 
 ~~~text
-Không an toàn khi duplicate:
+Unsafe on duplicates:
   reward_points = reward_points + 100
   stock_reserved = stock_reserved + 2
   money_captured = money_captured + 500000
 ~~~
 
-Các phép cộng cần được bao quanh bởi business identity/unique constraint hoặc transaction ledger với ID duy nhất. Nếu event E-1 giao lại, phép cộng chỉ được thực hiện một lần cho đúng nghiệp vụ.
+Additions must be wrapped by business identity/unique constraints or a transaction ledger with unique IDs. If event `E-1` is redelivered, the addition must occur only once per business rule.
 
-## 10. Chọn message key và partition key để duy trì thứ tự
+## 10. Choosing Message Keys and Partition Keys to Preserve Order
 
-Với Kafka, record có **key**. Producer partitioner thường dùng key để xác định partition theo quy tắc được cấu hình.
+In Kafka, records carry a **key**. Producer partitioners typically use the key to determine the target partition per configured rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 topic: orders.events
@@ -392,33 +392,33 @@ key=ORD-1002  OrderPlaced(v1)
 key=ORD-1002  OrderConfirmed(v2)
 ~~~
 
-Đặt các event cùng Order vào cùng partition giúp tận dụng **thứ tự log của một partition** trong điều kiện producer, partition mapping và công bố event tuân thủ contract.
+Placing events for the same Order in the same partition leverages **single-partition log ordering**, provided the producer, partition mapping, and event emission follow contract.
 
-### Vì sao dùng orderId thay vì eventId?
+### Why Use `orderId` Instead of `eventId`?
 
-Nếu key=eventId, các event của cùng Order có key khác nhau nên có thể vào các partition khác nhau. Khi đó consumer không được giả định chúng theo thứ tự v1 → v2 → v3.
+If `key=eventId`, events of the same Order have distinct keys and can land in different partitions. Consumers then cannot assume they arrive in `v1 -> v2 -> v3` order.
 
-Nếu key=orderId, cùng entity thường được gửi tới cùng partition trong cấu hình partitioner ổn định, cho phép consumer xử lý theo thứ tự log cho entity.
+If `key=orderId`, events for the same entity normally go to the same partition under a stable partitioner configuration, allowing consumers to process them in log order for that entity.
 
-### Tại sao không dùng một partition cho toàn bộ topic?
+### Why Not Use One Partition for the Entire Topic?
 
-Một partition có thứ tự log rõ ràng, nhưng mọi record phải đi qua cùng trục xử lý theo mô hình tiêu thụ tương ứng, gây giới hạn throughput/parallelism. Nếu business chỉ cần thứ tự **trong từng Order**, việc đặt mọi Order vào một partition là yêu cầu mạnh hơn cần thiết.
+One partition gives clear log order, yet every record must pass through the same consumption bottleneck under that consumption model, capping throughput/parallelism. When business rules only require ordering **within each Order**, forcing all Orders into one partition is stricter than necessary.
 
-### Key là hợp đồng, không chỉ một tham số kỹ thuật
+### Keys Are Contracts, Not Mere Technical Parameters
 
-Đổi key từ orderId sang customerId có thể:
+Changing the key from `orderId` to `customerId` can:
 
-- đưa các sự kiện của một Order sang partition khác;
-- thay thứ tự mà consumer từng kỳ vọng;
-- ảnh hưởng cách compacted topic giữ bản ghi;
-- thay phân phối tải và tạo hot partitions;
-- thay consumer state store hoặc local cache.
+- route an Order's events to a different partition;
+- alter the order consumers previously relied upon;
+- affect how compacted topics retain records;
+- shift load distribution and create hot partitions;
+- disrupt consumer state stores or local caches.
 
-Thay partition key cần review, migration và kiểm thử như thay đổi API contract quan trọng.
+Changing a partition key requires review, migration, and testing just like changing an important API contract.
 
-## 11. Kafka bảo đảm thứ tự đến mức nào?
+## 11. How Far Does Kafka Guarantee Ordering?
 
-Trong Kafka, **mỗi partition là một log có thứ tự theo offset**:
+In Kafka, **each partition is an offset-ordered log**:
 
 ~~~text
 Partition P2:
@@ -427,29 +427,29 @@ offset 151 -> OrderConfirmed(v2, ORD-1001)
 offset 152 -> OrderCancelled(v3, ORD-1001)
 ~~~
 
-Một consumer đọc P2 theo offset sẽ thấy thứ tự log đó. Tuy nhiên có các điều kiện và giới hạn:
+A consumer reading P2 sequentially by offset observes that log order. However, there are conditions and limits:
 
-1. **Không có total order mặc định giữa nhiều partitions**.
-2. **Không có total order mặc định giữa nhiều topics**.
-3. Log order không tự là **commit order của nghiệp vụ** nếu producer phát sai trình tự.
-4. Khi consumer xử lý song song bất cẩn, **thứ tự hoàn tất DB update** có thể khác thứ tự poll.
-5. Message redelivery/replay có thể khiến consumer nhìn lại event cũ.
-6. Thay key hoặc tăng partitions có thể làm mapping key→partition khác đối với records tương lai tùy partitioner.
-7. Nhiều producer cùng ghi cho một aggregate cần cơ chế xác định thứ tự nguồn; broker chỉ sắp theo thứ tự record được append vào partition.
+1. **No default total order across multiple partitions.**
+2. **No default total order across multiple topics.**
+3. Log order does not automatically equal **business commit order** if the producer emitted events out of sequence.
+4. When a consumer processes asynchronously without care, **DB update completion order** can differ from poll order.
+5. Message redelivery/replay can cause consumers to revisit older events.
+6. Changing keys or adding partitions can change key-to-partition mapping for future records depending on the partitioner.
+7. Multiple producers writing for one aggregate need a source-ordering mechanism; the broker only orders records by the sequence appended to the partition.
 
-Vì vậy, **bảo đảm của partition là cần nhưng không đủ** cho correctness của Order state machine.
+Thus, **partition guarantees are necessary but not sufficient** for correctness of the Order state machine.
 
-### Offset không phải aggregateVersion
+### Offset Is Not `aggregateVersion`
 
-Offset 152 chỉ là vị trí trong P2; nó có thể chứa event của nhiều Orders. Offset không đồng nghĩa Order ORD-1001 đang ở version 152.
+Offset 152 is only a position inside P2; it contains events from many Orders. Offset 152 does not mean Order `ORD-1001` is at version 152.
 
-AggregateVersion=3 là con số do domain/source quy định và bảo vệ khi commit. Consumer có thể dùng nó để quyết định event cũ hay mới của một Order.
+`AggregateVersion=3` is assigned and protected by the domain/source on commit. Consumers can use it to decide whether an event is older or newer for an Order.
 
-## 12. Cẩn thận khi tăng số partitions
+## 12. Be Careful When Increasing Partition Counts
 
-Giả sử ban đầu topic có 4 partitions, key=ORD-1001 được đưa tới P1. Sau khi tăng lên 8 partitions, một số chiến lược hashing có thể ánh xạ key này sang P5 cho records mới.
+Suppose a topic starts with 4 partitions and `key=ORD-1001` maps to P1. After expanding to 8 partitions, some hashing strategies may map that key to P5 for new records.
 
-Hệ quả:
+Consequence:
 
 ~~~text
 Before:
@@ -460,121 +460,121 @@ After partition expansion:
   ORD-1001 v3 -> P5
 ~~~
 
-Nếu các partitions được tiêu thụ đồng thời, consumer có thể xử lý v3 trước v2 mặc dù producer tạo v2 trước. Không thể chỉ nói “same key means always same partition forever” mà không xem cấu hình và sự thay đổi số partitions.
+If partitions are consumed concurrently, a consumer may process v3 before v2 even though the producer emitted v2 first. You cannot simply say "same key means always same partition forever" without accounting for configuration and partition-count changes.
 
-### Các lựa chọn quản lý
+### Management Options
 
-- Giữ số partitions ổn định trong giai đoạn cần ordering chặt, tăng capacity qua chiến lược khác.
-- Dùng custom partitioning/mapping ổn định nếu có thể chứng minh và vận hành phù hợp.
-- Khi cần repartition, tạo topic mới và có quy trình chuyển dữ liệu/cutover.
-- Thiết kế consumer chống stale events bằng aggregateVersion và reconciliation.
-- Đánh giá hot keys, throughput và consumer assignment trước khi thay partition count.
+- Keep partition counts stable while strict ordering is required; scale capacity through other strategies.
+- Use custom stable partitioning/mapping if provable and operationally suitable.
+- When repartitioning is necessary, create a new topic and execute a cutover/migration process.
+- Design consumers to reject stale events via `aggregateVersion` and reconciliation.
+- Evaluate hot keys, throughput, and consumer assignment before changing partition counts.
 
-Không có biện pháp nào miễn kiểm thử. Chính sách chọn partition còn phụ thuộc client/broker, format key và cấu hình cụ thể.
+None of these options skips testing. Partition selection policies also depend on the client/broker, key format, and specific settings.
 
-## 13. Kafka producer: idempotence, retry và thứ tự
+## 13. Kafka Producer: Idempotence, Retries, and Ordering
 
-Kafka producer có cơ chế **idempotent producer** để tránh duplicate do retry của producer trong phạm vi protocol hỗ trợ. Nó sử dụng thông tin producer identity và sequence để broker nhận biết những record lặp ở partition.
+Kafka producers offer an **idempotent producer** mechanism to prevent duplicates from producer retries within protocol scope. It uses producer identity and sequence numbers so the broker recognizes retried records in a partition.
 
-Để duy trì yêu cầu ordering khi retry, cần kiểm tra:
+To preserve ordering requirements across retries, verify:
 
-- enable.idempotence và cấu hình liên quan trong phiên bản client được dùng;
-- acks phù hợp durability;
-- max.in.flight.requests.per.connection và giới hạn tương thích với idempotence;
-- retries/delivery timeout/request timeout;
-- partitioner và key selection;
-- delivery callback, error handling và behavior khi producer restart;
-- thứ tự lấy record từ outbox và số publisher đồng thời.
+- `enable.idempotence` and related settings in your client version;
+- `acks` matching durability requirements;
+- `max.in.flight.requests.per.connection` and limits compatible with idempotence;
+- `retries`, `delivery.timeout`, and `request.timeout`;
+- partitioner and key selection;
+- delivery callbacks, error handling, and producer restart behavior;
+- order in which records are read from the outbox and number of concurrent publishers.
 
-**Không khẳng định mọi cấu hình producer đều có cùng guarantee.** Các giá trị mặc định và ràng buộc phiên bản Kafka có thể thay đổi; phải xác minh theo client/broker đang chạy.
+**Do not assert that every producer configuration provides the same guarantee.** Defaults and constraints vary by Kafka version; verify against the running client/broker.
 
-### Idempotent producer không thay business dedup
+### Idempotent Producer Does Not Replace Business Deduplication
 
-Một service có thể tạo **hai eventId khác nhau** cho cùng một thao tác khi retry ở tầng application. Producer idempotence không thể biết hai event đó nên được gộp vì chúng là hai record logic khác nhau.
+A service can create **two different `eventId`s** for the same action during an application-level retry. Producer idempotence cannot know those two events should be merged because they are two distinct logical records.
 
-Nếu Ordering tạo hai OrderPlaced do client double click với hai transaction riêng, cần bảo vệ ở domain bằng idempotency key/unique constraint, không chỉ bật producer idempotence.
+If Ordering creates two `OrderPlaced` events from a double-click across two separate transactions, you must guard at the domain via idempotency keys/unique constraints rather than merely enabling producer idempotence.
 
-### Nhiều publisher đọc cùng Outbox
+### Multiple Publishers Reading the Same Outbox
 
-Nếu nhiều worker publish events của một aggregate song song, chúng có thể lấy v2 và v3 rồi gửi v3 trước v2. Broker sẽ lưu theo thứ tự nhận được, nhưng đó không còn đúng business order.
+If multiple workers publish events of one aggregate in parallel, they can pick up v2 and v3 and send v3 before v2. The broker appends them in arrival order, which is no longer true business order.
 
-Cần thiết kế:
-- outbox ordering theo aggregate/version;
-- serialization hoặc locking phù hợp khi cùng aggregate;
-- partitioning nhất quán;
-- xử lý batch/parallelism không phá sequencing;
-- consumer version guards để chống stale/out-of-order.
+Design:
+- outbox ordering by aggregate/version;
+- proper serialization or locking for the same aggregate;
+- consistent partitioning;
+- batch/parallelism handling that preserves sequencing;
+- consumer version guards against stale/out-of-order events.
 
-## 14. Kafka consumer: poll order khác processing completion order
+## 14. Kafka Consumer: Poll Order Differs from Processing Completion Order
 
-Một consumer có thể poll các records theo offset tăng dần nhưng dispatch xử lý async:
+A consumer can poll records in ascending offset order yet dispatch processing asynchronously:
 
 ~~~text
 Poll:
-  offset=151 v2 -> Worker A (DB chậm)
-  offset=152 v3 -> Worker B (DB nhanh)
+  offset=151 v2 -> Worker A (slow DB)
+  offset=152 v3 -> Worker B (fast DB)
 
 Completion:
-  Worker B commit v3 trước
-  Worker A commit v2 sau
+  Worker B commits v3 first
+  Worker A commits v2 later
 ~~~
 
-Nếu không có condition/version, kết quả cuối có thể bị ghi đè về v2. **Broker ordering không cứu được logic application xử lý đồng thời thiếu guard**.
+Without conditions/versions, the final outcome can be overwritten back to v2. **Broker ordering cannot rescue careless concurrent application logic lacking guards.**
 
-### Chiến lược xử lý
+### Processing Strategies
 
-1. Xử lý tuần tự mỗi partition hoặc mỗi aggregate khi thao tác yêu cầu tuần tự nghiêm ngặt.
-2. Cho phép song song giữa partitions/keys độc lập, không giữa các events mâu thuẫn của cùng aggregate.
-3. Dùng versioned state machine/optimistic locking để chống ghi đè cũ.
-4. Khi dùng async worker pool, partition/aggregate-aware work queues và offset acknowledgment cần tính đến record chưa xong.
-5. Theo dõi work-in-flight và rebalance để không commit offset vượt qua record chưa áp bền vững.
+1. Process sequentially per partition or per aggregate when operations require strict ordering.
+2. Allow parallelism across independent partitions/keys, never across conflicting events of the same aggregate.
+3. Use versioned state machines/optimistic locking to prevent stale overwrites.
+4. When using async worker pools, partition/aggregate-aware work queues and offset acknowledgments must track unfinished records.
+5. Track work-in-flight and rebalances so offsets never commit past records not yet durably applied.
 
-Đặc biệt, **commit offset N+1** có thể khiến records trước đó bị bỏ qua sau crash nếu application đã giao nhiều work items mà chưa đợi chúng hoàn tất. Cần thiết kế checkpoint chỉ sau những bản ghi liên tiếp đã xử lý xong theo semantics của consumer.
+In particular, **committing offset N+1** can cause earlier records to be skipped after a crash if the application handed off multiple work items without waiting for them to finish. Checkpoint only past the contiguous completed prefix according to consumer semantics.
 
-## 15. RabbitMQ: thứ tự hàng đợi và việc xử lý thực tế
+## 15. RabbitMQ: Queue Ordering and Practical Processing
 
-RabbitMQ có mô hình exchange, queue, consumer, delivery acknowledgment và prefetch. Các điều kiện về thứ tự khác Kafka vì đây không phải cùng một kiểu partitioned log.
+RabbitMQ models exchanges, queues, consumers, delivery acknowledgments, and prefetch. Its ordering conditions differ from Kafka because it is not the same type of partitioned log.
 
-Ví dụ một queue:
+Example queue:
 
 ~~~text
 Publisher -> Exchange -> Queue:
   M1, M2, M3
 ~~~
 
-Một consumer nhận tuần tự với prefetch phù hợp có thể quan sát thứ tự delivery mong đợi. Nhưng nếu có **nhiều consumers**, các message có thể được phân phối cho những process khác nhau và hoàn tất không theo thứ tự gốc. Requeue/redelivery, priorities, concurrency và các tính năng queue khác cũng ảnh hưởng thứ tự quan sát.
+One sequential consumer with suitable prefetch may observe the expected delivery order. Yet with **multiple consumers**, messages can be dispatched to different processes and finish out of original order. Requeues/redeliveries, priorities, concurrency, and other queue features also affect observed ordering.
 
-### Các điểm cần thiết kế
+### Design Considerations
 
-- Consumer count và prefetch.
-- Manual ACK sau durable update.
-- Cách xử lý NACK/requeue khi message lỗi.
-- DLQ và retry queues có làm message trở lại không đúng vị trí ban đầu?
-- Có cần một consumer hoặc partition/queue theo key để serialize không?
-- TTL, delayed retry, dead-letter và poison message behavior.
-- Thứ tự **delivery** có quan trọng hay thứ tự **business effect** mới quan trọng?
+- Consumer count and prefetch.
+- Manual ACK after durable updates.
+- Handling NACK/requeue on failed messages.
+- Do DLQs and retry queues return messages out of original order?
+- Is a single consumer or key-sharded queues needed to serialize?
+- TTL, delayed retries, dead-lettering, and poison message behavior.
+- Does **delivery** order matter, or **business effect** order?
 
-Không mặc định RabbitMQ “FIFO tuyệt đối” trong mọi cấu hình. Nếu muốn giữ thứ tự cho một nhóm đối tượng, cần chọn topology, routing key và cơ chế xử lý tương ứng hoặc dùng version guard ở consumer.
+Never assume RabbitMQ is "strictly FIFO" across all configurations. To preserve order for an entity group, design topology, routing keys, and processing accordingly, or enforce version guards at the consumer.
 
-## 16. Idempotency và ordering là hai vấn đề độc lập
+## 16. Idempotency and Ordering Are Two Independent Problems
 
-Một event trùng không nhất thiết là event cũ, và một event cũ không nhất thiết là duplicate.
+A duplicate event is not necessarily an old event, and an old event is not necessarily a duplicate.
 
-| Trường hợp | Ví dụ | Cách xử lý |
+| Case | Example | Handling |
 | --- | --- | --- |
-| Cùng eventId đến lại | E-2 v2 đến hai lần | Dedup/inbox; không lặp side effect |
-| EventId khác, cùng operationId | E-2a và E-2b do client retry | Business operation dedup/unique constraint |
-| Event v2 đến sau v3 | v3 đã áp, v2 đến trễ | Version guard; không đưa state lùi |
-| Event v3 đến trước v2 | Vượt qua một thay đổi có ý nghĩa | Buffer/reconcile hoặc apply snapshot có guard |
-| Event v5 đến nhưng thiếu v4 | Có khoảng trống sequence | Chọn strict gap check hoặc snapshot-based recovery |
-| Event cùng payload cho hai Orders | Hai người đặt cùng SKU | Xử lý cả hai vì operation/entity khác nhau |
-| Event cũ replay sau khi rebuild | Reprocess lịch sử | Chế độ rebuild và offset/ledger riêng có chủ đích |
+| Same `eventId` arrives again | E-2 v2 arrives twice | Dedupe/inbox; do not repeat side effects |
+| Different `eventId`, same `operationId` | E-2a and E-2b from client retry | Business operation dedup/unique constraint |
+| Event v2 arrives after v3 | v3 applied, v2 arrives late | Version guard; do not regress state |
+| Event v3 arrives before v2 | Skips a meaningful change | Buffer/reconcile or apply guarded snapshot |
+| Event v5 arrives, v4 missing | Sequence gap | Choose strict gap check or snapshot-based recovery |
+| Identical payload for two Orders | Two customers order same SKU | Process both since operation/entity differ |
+| Old event replayed during rebuild | Reprocessing history | Intentional separate rebuild mode and offset/ledger |
 
-Chỉ một cơ chế “seen event IDs” không đủ để giải quyết mọi tình huống.
+A single "seen event IDs" mechanism alone cannot handle all of these situations.
 
-## 17. State machine bảo vệ logic nghiệp vụ
+## 17. State Machines Protect Business Logic
 
-Một Order có chuyển trạng thái hợp lệ:
+An Order has valid state transitions:
 
 ~~~text
 PENDING -> RESERVED -> CONFIRMED -> FULFILLING -> DELIVERED
@@ -583,9 +583,9 @@ PENDING -> RESERVED -> CONFIRMED -> FULFILLING -> DELIVERED
  REJECTED   CANCELLED
 ~~~
 
-Ví dụ, nếu Order đã DELIVERED thì nhận lại OrderConfirmed không có nghĩa chuyển về CONFIRMED. State machine ở domain/read model cần biết những transitions được phép.
+For example, if an Order is already `DELIVERED`, re-receiving `OrderConfirmed` must not revert it to `CONFIRMED`. State machines in domains/read models must know permitted transitions.
 
-Một mẫu SQL cập nhật có điều kiện:
+A conditional SQL update pattern:
 
 ~~~sql
 UPDATE order_projection
@@ -596,74 +596,74 @@ WHERE order_id = 'ORD-1001'
   AND status IN ('PENDING', 'RESERVED', 'CONFIRMED');
 ~~~
 
-Điều kiện là ví dụ; business thật có thể không cho hủy từ CONFIRMED khi shipment đã bàn giao, hoặc cần trạng thái CANCEL_REQUESTED. **Version là biện pháp bảo vệ stale write, state machine là biện pháp bảo vệ semantic transition**. Hai thứ bổ trợ nhau.
+This condition is an example; real business rules may disallow cancelling from `CONFIRMED` once a shipment is handed over, or require a `CANCEL_REQUESTED` state. **Versions protect against stale writes; state machines protect semantic transitions.** The two complement each other.
 
-### Khi event cũ chứa dữ liệu bổ sung
+### When Older Events Contain Additional Data
 
-Nếu event v1 chứa customerId còn event v3 không chứa, áp v3 trước và bỏ v1 hoàn toàn có thể làm projection thiếu customerId. Cần chọn một trong những thiết kế:
+If event v1 contains `customerId` while event v3 does not, applying v3 first and discarding v1 outright can leave the projection missing `customerId`. Choose one of these designs:
 
-- event snapshot chứa đầy đủ trường cần cho projection;
-- pending events cho đến khi đủ các version;
-- nguồn dữ liệu đọc tách theo field/loại event;
-- bootstrap snapshot rồi tiếp tục incremental events;
-- reconciliation từ context có thẩm quyền.
+- snapshot events containing all fields needed for the projection;
+- pending events stored until all versions arrive;
+- splitting read data by field/event type;
+- bootstrapping a snapshot and continuing with incremental events;
+- reconciling from the authoritative context.
 
-Không được đơn giản nói “drop all smaller versions” nếu event không có snapshot semantics.
+Do not simply say "drop all smaller versions" if events lack snapshot semantics.
 
-## 18. Strict ordering hay monotonic state?
+## 18. Strict Ordering or Monotonic State?
 
-Có ít nhất hai yêu cầu khác nhau:
+There are at least two distinct requirements:
 
-**Strict in-order processing:** phải áp v1, rồi v2, rồi v3, vì mỗi delta phụ thuộc trạng thái của version trước.
+**Strict in-order processing:** must apply v1, then v2, then v3, because each delta depends on the previous version's state.
 
-**Monotonic update / latest-state wins với guard:** một snapshot trạng thái đầy đủ ở v3 có thể áp trực tiếp nếu nó chứa dữ liệu cần thiết; v2 đến sau bị bỏ.
+**Monotonic update / latest-state wins with guard:** a full state snapshot at v3 can apply directly if it carries all needed data; a late-arriving v2 is skipped.
 
-### Ví dụ delta cần strict order
+### Example Delta Requiring Strict Order
 
 ~~~json
 {"eventType":"QuantityIncreased","aggregateVersion":2,"delta":5}
 {"eventType":"QuantityDecreased","aggregateVersion":3,"delta":3}
 ~~~
 
-Nếu consumer bỏ v2 vì thấy v3 trước, tổng có thể sai. Cần giữ/đòi sequence hoặc một snapshot authoritative. Với ledger tài chính, nên có mô hình transaction ledger và invariant thích hợp chứ không tùy tiện chỉ giữ số dư “mới nhất”.
+If the consumer skips v2 because it saw v3 first, the total becomes wrong. Sequences must be enforced, or an authoritative snapshot fetched. For financial ledgers, use a proper transaction ledger model and invariants rather than arbitrarily storing only the "latest" balance.
 
-### Ví dụ snapshot có thể skip version
+### Example Snapshot Allowing Version Skipping
 
 ~~~json
 {"eventType":"OrderSnapshotUpdated","aggregateVersion":3,
  "data":{"status":"CANCELLED","totalMinor":500000,"currency":"VND"}}
 ~~~
 
-Nếu contract cam kết message là snapshot đầy đủ của những field projection cần, việc nhận v3 trước v2 có thể cho phép cập nhật theo version mà không đòi phải áp mọi delta. Nhưng cần cẩn trọng với side effects gắn vào các event giữa các version.
+If the contract guarantees the message is a complete snapshot of fields needed by the projection, receiving v3 before v2 can allow a version-guarded update without applying every delta. Still be careful with side effects attached to intermediate versions.
 
-**Lựa chọn strict ordering hay skip stale** phải theo semantics của event, không chỉ theo công nghệ broker.
+**Choosing strict ordering vs. skip-stale** must follow event semantics, not merely broker technology.
 
-## 19. Phát hiện khoảng trống sequence
+## 19. Detecting Sequence Gaps
 
-Một consumer đang ở version=5, nhận event version=7:
+A consumer is at `version=5` and receives `version=7`:
 
 ~~~text
 Expected: 6
 Received: 7
-Gap: version 6 chưa được nhìn thấy
+Gap: version 6 has not been seen yet
 ~~~
 
-Nếu event là delta và v6 quan trọng, không nên áp v7 rồi coi v6 đã được xử lý. Có thể:
+If events are deltas and v6 matters, do not apply v7 and assume v6 was handled. Options:
 
-1. Giữ event v7 trong pending store có TTL/giới hạn.
-2. Tiếp tục chờ v6 trong phạm vi thời gian hợp lý.
-3. Tra nguồn sự thật hoặc snapshot có version >=7.
-4. Dùng backfill/replay nếu log còn giữ v6.
-5. Cảnh báo/đưa vào luồng điều tra khi gap không thể khép lại.
-6. Chỉ commit checkpoint tương ứng khi những semantics cần thiết đã được bảo toàn.
+1. Hold event v7 in a pending store with TTL/limits.
+2. Wait for v6 for a reasonable duration.
+3. Query the source of truth or a snapshot with `version >= 7`.
+4. Backfill/replay if the log still retains v6.
+5. Alert/escalate for investigation if the gap cannot be closed.
+6. Only commit the corresponding checkpoint once required semantics are preserved.
 
-### Pending events không thể tăng vô hạn
+### Pending Events Cannot Grow Unbounded
 
-Một partition thiếu v6 và nhận v7…v1000 có thể làm pending store phình to. Cần giới hạn số message, thời gian chờ, quota, cơ chế recovery và cảnh báo để không gây memory exhaustion.
+A partition missing v6 while receiving v7...v1000 can bloat a pending store. Enforce message count limits, wait timeouts, quotas, recovery mechanisms, and alerts to prevent memory exhaustion.
 
-## 20. Nhiều context nguồn không có một global version
+## 20. Multiple Source Contexts Do Not Share a Global Version
 
-Ordering phát OrderConfirmed(version=5), Payments phát PaymentSucceeded(version=4), Fulfillment phát ShipmentCreated(version=2). Những con số thuộc **các aggregate độc lập**.
+Ordering emits `OrderConfirmed(version=5)`, Payments emits `PaymentSucceeded(version=4)`, Fulfillment emits `ShipmentCreated(version=2)`. Those numbers belong to **independent aggregates**.
 
 ~~~text
 Order version 5
@@ -671,9 +671,9 @@ Payment version 4
 Shipment version 2
 ~~~
 
-Không thể kết luận Order event mới hơn Payment event vì 5 > 4.
+You cannot conclude the Order event is newer than the Payment event because `5 > 4`.
 
-Read model tổng hợp nên theo dõi tiến trình riêng:
+Composite read models should track progress per source:
 
 ~~~json
 {
@@ -689,13 +689,13 @@ Read model tổng hợp nên theo dõi tiến trình riêng:
 }
 ~~~
 
-Từ đó, mỗi event cập nhật phần thuộc nguồn có thẩm quyền của mình. Một PaymentSucceeded đến trước OrderPlaced có thể được lưu trong PaymentProjection riêng hoặc pending store thay vì bị bỏ vì thiếu hàng Order.
+Each event updates only the slice belonging to its authoritative source. A `PaymentSucceeded` arriving before `OrderPlaced` can be stored in a separate `PaymentProjection` or pending store instead of being dropped because the Order row does not exist yet.
 
-**Global total order xuyên nhiều service** là một yêu cầu rất mạnh và thường không thể có một cách tự nhiên mà vẫn giữ autonomy; nếu business thật sự đòi một thứ tự chung, cần thiết kế coordinator/ledger/serialization boundary cụ thể và chấp nhận các trade-off.
+**Global total order across multiple services** is an extremely strong requirement and usually incompatible with service autonomy; if business logic truly demands one shared order, design an explicit coordinator/ledger/serialization boundary and accept its trade-offs.
 
-## 21. Consumer xử lý song song nhưng vẫn giữ ordering theo key
+## 21. Parallel Consumer Processing While Preserving Per-Key Ordering
 
-Muốn throughput cao, không nhất thiết chạy mọi event tuần tự trên một worker. Có thể serialize **theo aggregateId** trong khi xử lý nhiều aggregates đồng thời.
+For high throughput, you do not have to run every event sequentially on one worker. You can serialize **by `aggregateId`** while processing multiple aggregates concurrently.
 
 ~~~text
 Partition / Key ORD-1001 -> Worker lane A:
@@ -708,23 +708,23 @@ Partition / Key ORD-1003 -> Worker lane C:
   v1 -> v2 -> v3 -> v4
 ~~~
 
-Cần bảo đảm cùng aggregate được đưa vào cùng lane/lock logic trong thời gian xử lý và khi restart/rebalance. Với Kafka, consumer group partition assignment thường tạo một owner active cho một partition, nhưng code nội bộ vẫn có thể dispatch sang nhiều threads. Với RabbitMQ, có thể dùng sharding/routing-key queues theo chính sách.
+Ensure the same aggregate routes to the same logical lane/lock during processing and across restarts/rebalances. In Kafka, consumer group partition assignment typically gives one active owner per partition, though internal code might still dispatch across threads. In RabbitMQ, sharding/routing-key queues can be used per policy.
 
-### Vấn đề hot key
+### The Hot Key Problem
 
-Một khách có hàng triệu cập nhật cùng customerId có thể trở thành key quá nóng, giới hạn throughput của lane đó. Cần cân nhắc:
+One customer with millions of updates under `customerId` can become a hot key, bottlenecking that lane's throughput. Evaluate:
 
-- Thứ tự thực sự cần theo customerId hay theo orderId?
-- Có thể tách aggregate thành các account/shard/sub-entities độc lập không?
-- Có thể chuyển cập nhật cộng dồn sang mô hình ledger/transactional aggregation không?
-- Có được phép xử lý commutative operations song song không?
-- Có quy trình phân vùng lại và backfill an toàn không?
+- Is ordering truly needed by `customerId`, or by `orderId`?
+- Can the aggregate split into independent accounts/shards/sub-entities?
+- Can cumulative updates move to a ledger/transactional aggregation model?
+- Can commutative operations run in parallel?
+- Are safe repartitioning and backfill procedures in place?
 
-Không dùng key ngẫu nhiên để tăng throughput nếu điều đó phá yêu cầu thứ tự của cùng đối tượng.
+Do not switch to random keys for throughput if doing so violates entity ordering requirements.
 
-## 22. Xử lý retry mà không phá thứ tự nghiệp vụ
+## 22. Handling Retries Without Breaking Business Ordering
 
-Một consumer nhận v2 nhưng DB unavailable. Nếu consumer gửi v2 sang retry topic có delay, rồi tiếp tục xử lý v3 trên topic chính, v3 có thể hoàn tất trước v2.
+A consumer receives v2 when the DB is unavailable. If the consumer sends v2 to a delayed retry topic and continues processing v3 on the main topic, v3 can complete before v2.
 
 ~~~text
 Main topic:
@@ -735,27 +735,27 @@ Retry topic later:
   v2 -> arrives after v3
 ~~~
 
-Với một state projection theo snapshot, version guard có thể an toàn. Với **delta**, v3 phụ thuộc v2 nên phải xử lý gap hoặc block/resume đúng chỗ.
+With a snapshot-based state projection, a version guard keeps things safe. With **deltas**, v3 depends on v2, so gaps or blocking/resuming must be handled properly.
 
-### Những chiến lược thông dụng
+### Common Strategies
 
-**A. Retry tại chỗ với pause partition:** tạm dừng xử lý các records tiếp theo của partition khi v2 cần hoàn tất, có backoff và giới hạn. Ưu điểm giữ thứ tự, nhược điểm chặn mọi keys cùng partition.
+**A. In-place retry with partition pause:** pause processing subsequent records on that partition while v2 must complete, with backoff and limits. Pro: preserves order. Con: blocks all keys on the same partition.
 
-**B. Parking lot theo aggregate:** đưa event lỗi và các events phụ thuộc của cùng key vào pending store. Các keys khác tiếp tục xử lý; cần logic version/checkpoint phức tạp.
+**B. Per-aggregate parking lot:** move the failing event and dependent events of the same key into a pending store. Other keys continue processing; requires more complex version/checkpoint logic.
 
-**C. Retry topic có sequence guard:** cho phép retry ngoài luồng, nhưng consumer không áp v3 nếu v2 chưa hoàn tất theo yêu cầu business.
+**C. Retry topic with sequence guard:** allow out-of-band retries, yet the consumer refuses to apply v3 until v2 completes per business rules.
 
-**D. Snapshot/reconciliation:** nếu từng event là state snapshot hoặc nguồn có API lấy trạng thái mới, có thể bỏ qua stale delta sau khi đã dựng một state hợp lệ từ snapshot có version.
+**D. Snapshot/reconciliation:** if each event is a state snapshot or the source exposes a fresh state API, skip stale deltas once valid state is built from a versioned snapshot.
 
-**E. DLQ/quarantine:** áp dụng khi payload không thể xử lý; không có nghĩa được bỏ sequence gap vĩnh viễn mà không báo.
+**E. DLQ/quarantine:** used when a payload is unprocessable; does not justify ignoring a sequence gap permanently without alerting.
 
-### Tại sao DLQ có thể tạo lỗ hổng thứ tự?
+### Why Can a DLQ Create an Ordering Hole?
 
-Nếu event v2 đưa vào DLQ và consumer tiếp tục với v3, log vẫn có thứ tự, nhưng business effects có thể thiếu v2. Phải quyết định có được phép bỏ v2 và cách tái đồng bộ trước khi tiếp tục.
+If event v2 goes to the DLQ and the consumer continues with v3, the log remains ordered, yet business effects may lack v2. Decide explicitly whether skipping v2 is permissible and how to resynchronize before proceeding.
 
-## 23. ACK, offset và thời điểm ghi checkpoint
+## 23. ACK, Offsets, and Checkpoint Timing
 
-Trong at-least-once consumer:
+In an at-least-once consumer:
 
 ~~~mermaid
 sequenceDiagram
@@ -770,17 +770,17 @@ sequenceDiagram
     C->>B: ACK / commit offset
 ~~~
 
-**ACK sau COMMIT** giúp bảo đảm nếu DB commit thất bại thì broker còn khả năng giao lại. Nhưng nếu consumer crash giữa COMMIT và ACK, sự kiện sẽ đến lại: đó là lúc idempotency phát huy tác dụng.
+**ACK after COMMIT** ensures that if the DB commit fails, the broker can still redeliver. If the consumer crashes between COMMIT and ACK, the event returns: that is where idempotency applies.
 
-Nếu ACK/commit offset **trước** DB COMMIT, crash có thể làm event mất khỏi luồng xử lý bình thường. Một số framework có transaction integrations hoặc offset management khác; vẫn phải phân tích atomicity boundaries thực tế.
+If ACK/offset commit happens **before** DB COMMIT, a crash can lose the event from normal processing. Some frameworks provide transaction integrations or alternative offset management; still analyze the actual atomicity boundaries.
 
-### Offset commit trong xử lý song song
+### Offset Commits Under Parallel Processing
 
-Nếu record offset=10 đang chạy chậm nhưng offset=11 đã xong, commit offset sau 11 có thể bỏ qua 10 khi consumer restart. Cần commit theo một **contiguous processed prefix** hoặc cơ chế lưu checkpoint/recovery tương đương, không lấy “offset lớn nhất đã xong” một cách mù quáng.
+If `offset=10` is still running slowly while `offset=11` finishes, committing past `11` can skip `10` on consumer restart. Commit only along a **contiguous processed prefix** or an equivalent checkpoint/recovery mechanism rather than blindly taking the "highest finished offset."
 
-## 24. Saga: không bù nhầm khi event trùng hoặc đến muộn
+## 24. Sagas: Do Not Compensate Wrongly on Duplicate or Late Events
 
-Trong checkout Saga:
+In a checkout Saga:
 
 ~~~text
 OrderPlaced -> ReserveStock -> StockReserved
@@ -788,20 +788,20 @@ OrderPlaced -> ReserveStock -> StockReserved
             -> ConfirmOrder
 ~~~
 
-Một StockReserved đến lại không được tạo AuthorizePayment mới nếu Saga đã tiến đến bước khác. Một PaymentAuthorized đến sau khi Saga chuyển sang COMPENSATING không nên tự đưa đơn thành CONFIRMED.
+A redelivered `StockReserved` must not trigger a new `AuthorizePayment` if the Saga has already moved past that step. A `PaymentAuthorized` arriving after the Saga transitioned to `COMPENSATING` must not blindly set the order to `CONFIRMED`.
 
-Một Saga state machine cần:
+A Saga state machine needs:
 
-- sagaId và bước đang chờ;
-- expected operationId;
-- eventId đã nhận;
-- trạng thái của reservation/payment/compensation;
-- version của Saga state;
+- `sagaId` and currently awaited step;
+- expected `operationId`;
+- already-received `eventId`s;
+- statuses of reservation/payment/compensation;
+- Saga state `version`;
 - timeout/reconciliation status;
-- local transaction + outbox cho command tiếp;
-- rules khi late event đến.
+- local transaction + outbox for the next command;
+- rules for when late events arrive.
 
-Ví dụ:
+Example:
 
 ~~~text
 WAITING_FOR_PAYMENT + PaymentAuthorized(expected operationId)
@@ -812,43 +812,43 @@ WAITING_FOR_PAYMENT + PaymentRejected(expected operationId)
 
 COMPENSATING + late PaymentAuthorized
     -> RECONCILE / VOID_OR_REFUND decision
-    -> không tự CONFIRM_ORDER
+    -> do not auto-CONFIRM_ORDER
 ~~~
 
-**Không drop mọi late event vô điều kiện**, nhất là event xác nhận tiền đã thu. Nó có thể đòi bù hoặc xử lý thủ công.
+**Do not drop all late events unconditionally**, especially events confirming funds were captured. They may require compensation or manual intervention.
 
-## 25. Duplicate có thể xuất hiện sau replay hoặc rebuild
+## 25. Duplicates Can Appear After Replay or Rebuild
 
-Một consumer rebuild read model có thể đọc lại events từ đầu:
+A consumer rebuilding a read model may re-read events from the beginning:
 
 ~~~text
-Production consumer: đã xử lý E-1 ... E-500
-Rebuild consumer: đọc lại E-1 ... E-500
+Production consumer: already processed E-1 ... E-500
+Rebuild consumer: re-reads E-1 ... E-500
 ~~~
 
-Nếu rebuild chỉ cập nhật read database v2 tách biệt, đây là hành vi có chủ đích. Nhưng nếu cùng listener gửi email hoặc gọi ChargePayment, replay có thể tạo side effects không mong muốn.
+If the rebuild only updates an isolated v2 read database, this is intentional. If the same listener sends emails or calls `ChargePayment`, replay causes unwanted side effects.
 
-Cần phân biệt:
+Distinguish:
 
-- **Operational redelivery:** cùng consumer thực thi lại message do ACK/offset.
-- **Intentional replay:** chạy lại lịch sử để dựng projection hoặc tính toán lại.
-- **Business re-execution:** người dùng thực sự yêu cầu một operation mới.
+- **Operational redelivery:** the same consumer re-executes a message due to ACK/offset behavior.
+- **Intentional replay:** re-running history to build a projection or recompute.
+- **Business re-execution:** a user genuinely requests a new operation.
 
-### Rebuild an toàn
+### Safe Rebuilding
 
-1. Tách projector/read model mới khỏi các side-effect consumers.
-2. Dùng consumer group/checkpoint riêng.
-3. Giữ schema cũ, decoder và history đủ để replay.
-4. Dùng event identity/version guard phù hợp.
-5. Không lặp external calls như payment/email khi chỉ rebuild read store.
-6. Catch up event mới và kiểm tra watermark trước cutover.
-7. Đối chiếu số lượng records và business totals trước khi thay read model đang phục vụ.
+1. Isolate new projectors/read models from side-effecting consumers.
+2. Use a separate consumer group/checkpoint.
+3. Keep old schemas, decoders, and sufficient history for replay.
+4. Use appropriate event identity/version guards.
+5. Never repeat external calls like payments/emails when only rebuilding read stores.
+6. Catch up to live events and verify watermarks before cutover.
+7. Reconcile record counts and business totals before swapping live read models.
 
-Một event đã bị retention xóa có thể khiến rebuild không đủ dữ liệu; cần snapshot/backfill hoặc archive.
+Events purged by retention can leave rebuilds incomplete; snapshots/backfills or archives are needed.
 
-## 26. Cơ chế dedupe bằng database
+## 26. Database-Backed Deduplication Mechanism
 
-Một pattern đơn giản:
+A straightforward pattern:
 
 ~~~sql
 CREATE TABLE operations (
@@ -862,29 +862,29 @@ CREATE TABLE operations (
 );
 ~~~
 
-Khi command ReserveStock đến:
+When a `ReserveStock` command arrives:
 
-1. Xác định operation_scope, ví dụ tenant + commandType.
-2. Tìm/đăng ký operation_id trong transaction.
-3. Nếu đã tồn tại và payload_hash khớp, trả kết quả của **cùng operation** hoặc trạng thái đang chạy.
-4. Nếu đã tồn tại nhưng payload khác, trả conflict.
-5. Nếu mới, kiểm tra business invariants và tạo reservation.
-6. Ghi kết quả operation cùng durable state.
-7. Publish outcome bằng outbox nếu cần.
+1. Determine `operation_scope`, e.g., tenant + `commandType`.
+2. Look up/register `operation_id` inside the transaction.
+3. If it exists and `payload_hash` matches, return the outcome of **the same operation** or its in-progress status.
+4. If it exists with a different payload, return conflict.
+5. If new, check business invariants and create the reservation.
+6. Persist the operation result alongside durable state.
+7. Publish outcome via outbox if needed.
 
-### Vì sao phải có payload hash?
+### Why Keep a Payload Hash?
 
-Một client có thể vô tình dùng lại key nhưng đổi quantity từ 2 thành 3. Nếu hệ thống lặng lẽ trả kết quả của lần quantity=2, người dùng có thể hiểu sai. Contract cần quy định same key + different payload là lỗi hoặc có quy tắc business cụ thể.
+A client might accidentally reuse a key while changing quantity from 2 to 3. Silently returning the `quantity=2` outcome misleads the user. The contract should define same-key + different-payload as an error or follow explicit business rules.
 
-### Retention của dedupe ledger
+### Retention of the Deduplication Ledger
 
-Không được xóa operation_id trước khi các retry hợp lệ có thể quay lại, đặc biệt với payment provider callback trễ. Dedupe retention cần dựa vào business lifecycle, tối đa độ trễ và khả năng đối soát, không chỉ dùng TTL 10 phút cho mọi use case.
+Never delete `operation_id` before valid retries can arrive, especially for late payment provider callbacks. Deduplication retention must match business lifecycles, max delays, and reconciliation needs, rather than applying a 10-minute TTL everywhere.
 
-Đối với những tài nguyên tài chính quan trọng, unique business reference và ledger bền vững có thể cần tồn tại lâu hơn thời gian message broker retention.
+For critical financial resources, unique business references and durable ledgers may need to outlive message broker retention.
 
-## 27. Ví dụ SQL xử lý inbox và cập nhật projection trong một transaction
+## 27. SQL Example: Handling Inbox and Projection Update in One Transaction
 
-Mô hình PostgreSQL minh họa:
+Illustrative PostgreSQL model:
 
 ~~~sql
 CREATE TABLE order_status_projection (
@@ -902,7 +902,7 @@ CREATE TABLE projection_inbox (
 );
 ~~~
 
-Pseudo-flow cho một event:
+Pseudo-flow for an event:
 
 ~~~sql
 BEGIN;
@@ -911,9 +911,9 @@ INSERT INTO projection_inbox (projector_name, event_id)
 VALUES ('order-status-v1', 'evt-order-0003')
 ON CONFLICT DO NOTHING;
 
--- Ứng dụng phải biết INSERT đã tạo mới 1 dòng hay 0 dòng.
--- Nếu 0: eventId trùng, không áp business update lần hai.
--- Nếu 1: chạy update có điều kiện theo state/version.
+-- Application must check whether INSERT added 1 row or 0 rows.
+-- If 0: duplicate eventId, do not apply business update again.
+-- If 1: run conditional update per state/version.
 
 UPDATE order_status_projection
 SET status = 'CANCELLED',
@@ -925,15 +925,15 @@ WHERE order_id = 'ORD-1001'
 COMMIT;
 ~~~
 
-Đây là **minh họa khung xử lý**, không phải script thực thi tự động đầy đủ. Ứng dụng phải nối logic conditional insert với decision update trong cùng transaction. Với một event không tồn tại row, cần chiến lược tạo row hoặc pending theo semantics, không mặc định UPDATE 0 dòng là đã xử lý đầy đủ.
+This is an **illustrative processing outline**, not a self-contained runnable script. The application must wire the conditional insert result to the update decision within the same transaction. When no row exists for an event, you need a row-creation or pending strategy per semantics rather than assuming a 0-row `UPDATE` means complete processing.
 
-### Khi inbox insert thành công nhưng event không thể áp
+### When Inbox Insert Succeeds, Yet Event Cannot Be Applied
 
-Nếu handler nhận event version=7 nhưng yêu cầu version=6 mà chưa có, không nên đánh dấu “fully processed” rồi bỏ event. Có thể ghi trạng thái PENDING cùng event payload trong durable pending store; xác định rõ nghĩa của processed vs accepted vs applied và checkpoint strategy.
+If a handler receives `version=7` while requiring `version=6` which has not arrived, do not mark "fully processed" and drop the event. Store `PENDING` with the event payload in a durable pending store; clearly define processed vs. accepted vs. applied and your checkpoint strategy.
 
-## 28. Java/Spring: consumer idempotent có version guard
+## 28. Java/Spring: Idempotent Consumer with Version Guard
 
-Đoạn code minh họa cấu trúc, giả định các repository và model được ứng dụng định nghĩa:
+Illustrative structural code assuming repositories and models are defined by the application:
 
 ~~~java
 public record OrderStatusEvent(
@@ -958,8 +958,8 @@ public final class OrderStatusProjector {
 
     @Transactional
     public void apply(OrderStatusEvent event) {
-        // insertIfAbsent cần được thực thi bằng unique constraint
-        // trong cùng local transaction với projection update.
+        // insertIfAbsent must execute via unique constraint
+        // in the same local transaction as the projection update.
         boolean fresh = inbox.insertIfAbsent(
             "order-status-v1", event.eventId()
         );
@@ -967,7 +967,7 @@ public final class OrderStatusProjector {
             return;
         }
 
-        // Repository phải kiểm tra version và transition rules.
+        // Repository must check version and transition rules.
         projection.applyIfNewerAndAllowed(
             event.orderId(),
             event.aggregateVersion(),
@@ -977,7 +977,7 @@ public final class OrderStatusProjector {
 }
 ~~~
 
-Ví dụ listener Kafka:
+Example Kafka listener:
 
 ~~~java
 @Component
@@ -994,29 +994,29 @@ public class OrderEventListener {
     )
     public void onEvent(OrderStatusEvent event) {
         projector.apply(event);
-        // Offset/ACK chỉ an toàn sau khi transaction DB hoàn tất.
-        // Cần cấu hình consumer/container/error handler phù hợp.
+        // Offset/ACK is only safe after the DB transaction completes.
+        // Proper consumer/container/error-handler configuration is required.
     }
 }
 ~~~
 
-**Các interface, entity, serializer và cấu hình Spring Kafka không được trình bày đầy đủ**; đây là ví dụ ý tưởng cho sinh viên. Nếu event có semantics delta và đến thiếu version, repository phải từ chối/quarantine/đợi hoặc tái tạo, không chỉ dùng phép so sánh > rồi cho qua.
+**Interfaces, entities, serializers, and Spring Kafka settings are omitted for brevity**; this is a conceptual example for students. If events carry delta semantics and arrive missing a version, the repository must reject/quarantine/wait or reconstruct rather than simply letting `>` pass.
 
-### Kiểm thử giả lập
+### Simulated Test Cases
 
 ~~~text
-Event v1 đến: apply thành công
-Event v1 đến lại: inbox duplicate, không tác động
-Event v3 đến: nếu snapshot đủ, apply hoặc chờ v2 theo contract
-Event v2 đến sau v3: stale, không đưa trạng thái lùi
-Event v4 thuộc order khác: xử lý độc lập
-DB crash trước COMMIT: event có thể redeliver và áp lại an toàn
-DB COMMIT rồi crash trước ACK: inbox chặn side effect lặp
+Event v1 arrives: applied successfully
+Event v1 arrives again: inbox duplicate, no-op
+Event v3 arrives: if snapshot suffices, apply or wait for v2 per contract
+Event v2 arrives after v3: stale, does not regress state
+Event v4 for another order: processed independently
+DB crash before COMMIT: event can redeliver and apply safely
+DB COMMIT then crash before ACK: inbox blocks duplicate side effect
 ~~~
 
-## 29. Phân biệt trạng thái "đã nhận", "đã áp", "đã phát tiếp"
+## 29. Distinguishing "Received", "Applied", and "Forwarded" States
 
-Một pipeline có thể có nhiều mốc:
+A pipeline can have several milestones:
 
 ~~~text
 Message received
@@ -1028,48 +1028,48 @@ Message received
    -> downstream processed
 ~~~
 
-Dùng từ **processed** mà không nêu mốc có thể tạo hiểu lầm. Ví dụ listener chỉ enqueue event vào một local memory queue rồi ACK broker không chứng minh kết quả đã được lưu bền vững; crash sau ACK sẽ mất công việc.
+Using the word **processed** without naming the milestone invites confusion. For instance, a listener enqueuing an event into an in-memory queue and ACKing the broker does not prove the result was durably saved; crashing after ACK loses work.
 
-Nên ghi rõ telemetry và trạng thái:
+Record clear telemetry and states:
 
-- ACCEPTED: message đã được nhận/ghi durable inbox.
-- APPLIED: thay đổi trong read/business DB đã commit.
-- PUBLISHED: event tiếp theo đã được broker xác nhận theo policy.
-- COMPLETED: workflow nghiệp vụ đạt trạng thái cuối theo authority.
-- RECONCILING: kết quả chưa rõ, cần xác minh.
-- QUARANTINED: event không thể xử lý tự động.
+- `ACCEPTED`: message received/written to durable inbox.
+- `APPLIED`: change in read/business DB committed.
+- `PUBLISHED`: follow-up event confirmed by broker per policy.
+- `COMPLETED`: business workflow reached a terminal state per authority.
+- `RECONCILING`: outcome uncertain, verification needed.
+- `QUARANTINED`: event cannot be processed automatically.
 
-Các trạng thái trên chỉ là quy ước minh họa; mỗi hệ thống cần định nghĩa một lifecycle nhất quán.
+These names are illustrative conventions; each system should define a consistent lifecycle.
 
-## 30. Trường hợp payment: chống trùng chưa đủ nếu provider không chắc chắn
+## 30. Payment Case: Deduplication Is Not Enough If the Provider Outcome Is Uncertain
 
-Giả sử Payment Service nhận ChargePayment(operationId=charge-ORD-1001):
+Suppose Payment Service receives `ChargePayment(operationId=charge-ORD-1001)`:
 
 ~~~text
 Payment Service -> Provider: POST charge
-Provider đã charge thành công
-Response bị mất
-Payment Service timeout
-Broker giao lại ChargePayment
+Provider charged successfully
+Response lost
+Payment Service times out
+Broker redelivers ChargePayment
 ~~~
 
-Nếu Payment Service tạo provider idempotency key mới ở lần retry, có thể thu tiền hai lần.
+If Payment Service generates a new provider idempotency key on retry, it may charge twice.
 
-Thiết kế phù hợp:
+Proper design:
 
-1. Payment Service lưu payment attempt với operationId duy nhất.
-2. Provider request dùng **cùng provider idempotency reference** cho cùng attempt khi provider hỗ trợ.
-3. Sau timeout, trạng thái được giữ UNKNOWN/PENDING cho đến khi xác minh.
-4. Nếu provider hỗ trợ query by reference, tiến hành reconciliation.
-5. Duplicate command cùng operationId không tạo payment attempt mới.
-6. Event PaymentSucceeded được phát sau khi nguồn tài chính xác nhận semantics thích hợp.
-7. Refund/void là **operation mới** với ID riêng và điều kiện nghiệp vụ rõ.
+1. Payment Service stores the payment attempt with a unique `operationId`.
+2. Provider requests reuse the **same provider idempotency reference** for the same attempt where supported.
+3. After timeout, hold status as `UNKNOWN`/`PENDING` until verified.
+4. If the provider supports lookup by reference, run reconciliation.
+5. Duplicate commands with the same `operationId` never create a new payment attempt.
+6. `PaymentSucceeded` is emitted only after the financial authority confirms appropriate semantics.
+7. Refunds/voids are **new operations** with distinct IDs and explicit business conditions.
 
-EventId dedup chỉ xử lý redelivery của một event; **business operation ledger** là cơ chế chính để chống double charge.
+`eventId` deduplication only handles redelivery of a single event; the **business operation ledger** is the primary defense against double charges.
 
-## 31. Trường hợp Inventory: không oversell khi hai consumer chạy đồng thời
+## 31. Inventory Case: Avoiding Overselling with Concurrent Consumers
 
-Hai request khác nhau hợp lệ có thể cùng giữ chiếc hàng cuối cùng. Không thể chỉ dedupe event vì operationId khác nhau; cần atomic stock constraint.
+Two distinct valid requests can simultaneously try to reserve the last unit of stock. Event deduplication alone cannot stop this because `operationId`s differ; atomic stock constraints are required.
 
 ~~~sql
 UPDATE inventory_stock
@@ -1079,80 +1079,80 @@ WHERE sku = 'BOOK-01'
   AND available_qty >= 1;
 ~~~
 
-Nếu 0 dòng ảnh hưởng, không đủ hàng hoặc trạng thái đã thay đổi; domain handler trả StockRejected theo đúng lý do. Cần lưu reservation row và operation ID trong transaction phù hợp để retry cùng operation không giữ hàng thêm.
+If 0 rows are affected, stock is insufficient or state changed; the domain handler emits `StockRejected` with the proper reason. Store the reservation row and operation ID inside the appropriate transaction so retrying the same operation does not reserve additional stock.
 
-**Khóa JVM synchronized** ở một instance không bảo vệ nhiều replicas. Transaction/constraint tại source authority mới xử lý việc cạnh tranh đồng thời.
+**JVM `synchronized` locks** on a single instance do not protect multiple replicas. Transactions/constraints at the authoritative store handle concurrency.
 
-### ReleaseStock cũng phải idempotent
+### `ReleaseStock` Must Also Be Idempotent
 
-Nếu Saga bù, ReleaseStock(reservationId=RES-1, operationId=release-RES-1) có thể đến hai lần. Chỉ được tăng available_qty một lần nếu reservation thực sự chuyển RESERVED → RELEASED. Có thể dùng update có điều kiện trên reservation status rồi cập nhật tồn trong cùng transaction.
+During Saga compensation, `ReleaseStock(reservationId=RES-1, operationId=release-RES-1)` may arrive twice. `available_qty` must only increment once when the reservation actually transitions `RESERVED -> RELEASED`. Use a conditional update on reservation status and update stock in the same transaction.
 
-## 32. Trường hợp Notifications: tránh gửi email trùng
+## 32. Notifications Case: Avoiding Duplicate Emails
 
-Một email xác nhận được sinh từ OrderConfirmed. Broker có thể giao lại event, và provider email không nhất thiết hỗ trợ dedupe theo idempotency key.
+A confirmation email is triggered by `OrderConfirmed`. The broker can redeliver the event, and email providers do not necessarily deduplicate by idempotency keys.
 
-Các biện pháp:
+Measures:
 
-- Tạo notificationId ổn định theo (orderId, template, business trigger).
-- Có unique constraint cho notification intent.
-- Gửi qua outbox/worker với trạng thái SENDING/SENT/RETRY.
-- Theo dõi provider message ID nếu có.
-- Tránh enqueue hai notification intents khi cùng event redeliver.
-- Nếu kết quả gửi không rõ sau timeout, hiểu rằng có thể gửi trùng nếu provider không có API xác minh/idempotency.
-- Thiết kế template chịu được việc người nhận thấy hai thông báo hiếm hoi; không dùng email receipt làm bằng chứng một transaction tiền đã thành công.
+- Generate a stable `notificationId` from `(orderId, template, business trigger)`.
+- Enforce a unique constraint on notification intent.
+- Send via an outbox/worker with `SENDING`/`SENT`/`RETRY` states.
+- Track provider message IDs when available.
+- Avoid enqueueing two notification intents when the same event redelivers.
+- If delivery outcome is unknown after timeout, recognize duplicates can occur if the provider lacks verification/idempotency APIs.
+- Design templates gracefully in case a recipient rarely receives two notices; never treat an email receipt as proof a payment transaction succeeded.
 
-Không hứa “email đúng một lần” nếu provider và cơ chế mạng không cung cấp bảo đảm đó.
+Do not promise "exactly one email" if the provider and network cannot guarantee it.
 
-## 33. Vì sao cố gắng duy trì global order có thể làm hệ thống kém hiệu quả?
+## 33. Why Enforcing Global Ordering Degrades System Efficiency
 
-Giả sử 10.000 đơn độc lập đều phải đợi một single-thread consumer vì nhóm đặt yêu cầu “mọi OrderPlaced phải theo thứ tự tuyệt đối”. Khi consumer xử lý chậm một Order, toàn bộ tiến trình sau bị chặn.
+Suppose 10,000 independent orders all wait behind a single-threaded consumer because the team demanded "every `OrderPlaced` must be strictly globally ordered." When that consumer processes one Order slowly, everything behind it stalls.
 
-Trong phần lớn ứng dụng, business chỉ cần:
+In most applications, business rules only need:
 
-- Những thay đổi của **cùng Order** không bị áp lùi.
-- Những giao dịch trên **cùng account** tuân thủ invariant số dư.
-- Những reservations trên **cùng SKU/stock bucket** không vượt lượng tồn.
-- Những events độc lập có thể được xử lý song song.
+- Changes to the **same Order** never applied backward.
+- Transactions on the **same account** preserve balance invariants.
+- Reservations on the **same SKU/stock bucket** never exceed available stock.
+- Independent events processed in parallel.
 
-Các nhu cầu này cần cơ chế khác nhau. Không phải mọi invariant đều giải quyết bằng một Kafka partition: số dư ngân hàng có thể cần database serializable/ledger; stock cần atomic update; Order projection cần version guard; email cần stable notification identity.
+These requirements need different mechanisms. Not every invariant is solved by one Kafka partition: bank balances may need serializable DB transactions/ledgers; stock needs atomic updates; Order projections need version guards; emails need stable notification identities.
 
-**Giảm phạm vi ordering đến đúng business boundary** giúp hệ thống dễ scale, giảm hot spots và giảm nguy cơ một message lỗi chặn toàn bộ thông điệp không liên quan.
+**Narrowing ordering scope to the true business boundary** lets the system scale, reduces hotspots, and prevents one bad message from blocking unrelated traffic.
 
-## 34. Hot partitions và throughput
+## 34. Hot Partitions and Throughput
 
-Một số key tập trung quá nhiều message vào cùng partition. Ví dụ tất cả event của một tenant rất lớn dùng tenantId làm key. Nếu yêu cầu ordering thật chỉ theo orderId, dùng tenantId có thể tạo hot partition không cần thiết.
+Some keys concentrate too many messages into a single partition—for instance, using `tenantId` as the key when one giant tenant generates heavy traffic. If actual ordering is only needed per `orderId`, keying by `tenantId` creates an unnecessary hot partition.
 
-Cách xem xét:
+Factors to examine:
 
-1. Key distribution thực tế: số records/s theo key và partition.
-2. Business invariant cần nhóm theo key nào.
-3. Consumer group có bao nhiêu partitions và threads.
-4. DB side effect có điểm tranh chấp chung khác không.
-5. Có thể giảm kích thước message, batch và xử lý không đồng bộ mà vẫn giữ ordering không.
-6. Nếu cần repartition, có kế hoạch migrate/checkpoint/version guard không.
+1. Real key distribution: records/sec per key and partition.
+2. Which key the business invariant genuinely groups by.
+3. Number of partitions and threads in the consumer group.
+4. Whether DB side effects have another shared contention point.
+5. Whether message size, batching, and async processing can improve while keeping ordering.
+6. Whether a migration/checkpoint/version guard plan exists if repartitioning is needed.
 
-Đừng thay key hay tăng partitions chỉ vì throughput mà chưa xét các event đang nằm trong log và ordering assumptions của consumer cũ.
+Never change keys or add partitions purely for throughput without inspecting in-flight log events and older consumers' ordering assumptions.
 
-## 35. Quan sát: đo duplicate và out-of-order một cách có ích
+## 35. Observability: Measuring Duplicates and Out-of-Order Events Effectively
 
-Một hệ thống “không lỗi HTTP” vẫn có thể âm thầm xử lý thiếu hoặc trùng event. Cần theo dõi các chỉ số:
+A system with "zero HTTP errors" can still silently drop or duplicate events. Track these metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Duplicates detected | Số lần inbox/operation ledger phát hiện trùng |
-| Consumer lag | Message đang chờ theo partition/group |
-| Max event age | Tuổi lớn nhất của event chưa áp |
-| Out-of-order count | Event version cũ đến sau version mới hoặc gap |
-| Sequence gaps pending | Số aggregate đang chờ version bị thiếu |
-| Retry attempts | Lỗi transient và nguy cơ retry storm |
-| DLQ/quarantine count | Event không thể xử lý tự động |
-| Outbox pending age | Event commit ở source nhưng chưa publish |
-| Projection source lag | Read model chậm hơn nguồn bao lâu |
-| Business reconciliation mismatch | Kết quả tồn kho/thanh toán không khớp |
-| Consumer rebalance/crash | Thời điểm dễ xuất hiện redelivery |
-| Side-effect duplicate prevented | Thao tác trùng đã bị chặn bởi idempotency |
+| Duplicates detected | Times inbox/operation ledger caught a duplicate |
+| Consumer lag | Waiting messages per partition/group |
+| Max event age | Age of the oldest unapplied event |
+| Out-of-order count | Older event versions arriving after newer ones, or gaps |
+| Sequence gaps pending | Aggregates waiting on missing versions |
+| Retry attempts | Transient errors and retry storm risk |
+| DLQ/quarantine count | Events unable to process automatically |
+| Outbox pending age | Events committed at source yet unpublished |
+| Projection source lag | How far behind read models lag the source |
+| Business reconciliation mismatch | Inventory/payment discrepancies |
+| Consumer rebalances/crashes | Moments prone to redelivery |
+| Side-effect duplicates prevented | Duplicate operations blocked by idempotency |
 
-### Logs có cấu trúc
+### Structured Logs
 
 ~~~text
 service=order-projection consumer=order-status-v1
@@ -1168,82 +1168,82 @@ eventId=evt-order-0002 orderId=ORD-1001
 aggregateVersion=2 processing=STALE_EVENT_SKIPPED
 ~~~
 
-Giữ eventId, operationId, orderId và correlationId trong logs theo chính sách bảo vệ dữ liệu. Không ghi token, số thẻ, password, credentials hoặc payload PII không cần thiết. Tránh dùng orderId/eventId làm **metric label cardinality rất cao**; ID phù hợp hơn ở log/trace được phân quyền.
+Retain `eventId`, `operationId`, `orderId`, and `correlationId` in logs per data-protection policies. Never log tokens, card numbers, passwords, credentials, or unnecessary PII payloads. Avoid using `orderId`/`eventId` as **high-cardinality metric labels**; IDs belong in access-controlled logs/traces.
 
-### Trace không phải thứ tự nghiệp vụ
+### Traces Are Not Business Order
 
-traceId và timestamp giúp điều tra, nhưng không bảo đảm causal order xuyên nhiều message streams. Một Saga có thể có nhiều traces; correlationId và Saga ID giúp liên kết chúng.
+`traceId` and timestamps aid debugging, yet do not guarantee causal order across multiple message streams. One Saga can span many traces; `correlationId` and Saga ID tie them together.
 
-## 36. Kiểm thử dưới lỗi: cần hơn một happy path
+## 36. Testing Under Failure: More Than One Happy Path
 
-### Test A — Duplicate sau commit
+### Test A — Duplicate After Commit
 
-1. Consumer nhận E-1 và commit DB.
-2. Giả lập crash trước ACK.
-3. Broker giao E-1 lần nữa.
-4. Xác nhận domain effect chỉ áp một lần và inbox ghi nhận duplicate.
+1. Consumer receives E-1 and commits DB.
+2. Simulate crash before ACK.
+3. Broker redelivers E-1.
+4. Verify domain effect applied once and inbox recorded the duplicate.
 
-### Test B — Producer retry sau ACK mất
+### Test B — Producer Retry After Lost ACK
 
-1. Outbox publisher gửi E-1 và broker nhận.
-2. Giả lập publisher không lưu checkpoint.
-3. Publisher phát lại E-1.
-4. Kiểm tra eventId giữ nguyên và consumer không lặp side effect.
+1. Outbox publisher sends E-1 and broker persists it.
+2. Simulate publisher failing to save checkpoint.
+3. Publisher re-emits E-1.
+4. Verify `eventId` stays unchanged and consumer avoids repeating side effects.
 
-### Test C — Out-of-order
+### Test C — Out-of-Order
 
-1. Gửi OrderCancelled(v3) trước OrderConfirmed(v2).
-2. Với snapshot semantics, version guard không cho status lùi.
-3. Với delta semantics, consumer phát hiện gap và đợi/rebuild đúng.
-4. Kiểm tra log/metrics phản ánh quyết định.
+1. Send `OrderCancelled(v3)` before `OrderConfirmed(v2)`.
+2. With snapshot semantics, version guard prevents state regression.
+3. With delta semantics, consumer detects gap and waits/rebuilds properly.
+4. Verify logs/metrics reflect the decision.
 
-### Test D — Concurrent consumers
+### Test D — Concurrent Consumers
 
-1. Hai workers xử lý cùng operationId.
-2. Unique constraint/transaction chỉ cho một commit business effect.
-3. Worker còn lại trả kết quả đã tồn tại hoặc xử lý duplicate theo contract.
+1. Two workers process the same `operationId`.
+2. Unique constraint/transaction allows only one commit of the business effect.
+3. The second worker returns the existing result or handles the duplicate per contract.
 
-### Test E — Retry topic làm đảo thứ tự
+### Test E — Retry Topic Reorders Events
 
-1. Cho v2 lỗi transient và chuyển delayed retry.
-2. Cho v3 tới main consumer.
-3. Kiểm tra policy strict/pending/version guard.
-4. Không được âm thầm mất v2 nếu event v2 mang delta bắt buộc.
+1. Force v2 transient error and move to delayed retry.
+2. Deliver v3 to the main consumer.
+3. Verify strict/pending/version-guard policy.
+4. Never silently drop v2 if v2 carries a mandatory delta.
 
-### Test F — Partition count thay đổi
+### Test F — Partition Count Change
 
-1. Tạo topic thử với partition count cũ.
-2. Phát nhiều events theo key=orderId.
-3. Tăng partition count trong môi trường test.
-4. Quan sát key mapping, thứ tự và behavior của consumer.
-5. Không áp thay đổi production khi chưa có phương án chuyển đổi.
+1. Create a test topic with the old partition count.
+2. Emit events keyed by `orderId`.
+3. Increase partition count in test environment.
+4. Observe key mapping, ordering, and consumer behavior.
+5. Never deploy to production without a transition plan.
 
-### Test G — Crash và rebalance
+### Test G — Crash and Rebalance
 
-1. Consumer nhận một batch.
-2. Một record đang xử lý chậm, record sau hoàn tất.
-3. Giả lập rebalance/restart.
-4. Xác minh checkpoint không bỏ record chưa hoàn tất.
+1. Consumer receives a batch.
+2. One record processes slowly while a later record finishes.
+3. Trigger rebalance/restart.
+4. Verify checkpoint does not skip the unfinished record.
 
-### Test H — Payment timeout
+### Test H — Payment Timeout
 
-1. Provider sandbox xác nhận charge nhưng chặn response.
-2. Broker giao lại command.
-3. Payment Service dùng cùng idempotency reference/tra provider.
-4. Kiểm tra không double charge và trạng thái được đối soát.
+1. Provider sandbox confirms charge yet drops the response.
+2. Broker redelivers command.
+3. Payment Service reuses the same idempotency reference / queries provider.
+4. Verify zero double charges and reconciled state.
 
 ### Test I — Replay
 
-1. Tạo read model v2 trống.
-2. Replay lịch sử events vào projector v2.
-3. Xác minh không gửi lại email/charge.
-4. Bảo đảm v2 catch up và đối chiếu source trước cutover.
+1. Create an empty v2 read model.
+2. Replay historical events into projector v2.
+3. Verify zero emails/charges are re-sent.
+4. Ensure v2 catches up and reconciles with source before cutover.
 
-## 37. Bài thực hành Java/Spring và Kafka theo từng bước
+## 37. Step-by-Step Java/Spring and Kafka Lab Exercise
 
-Bài tập: tạo một **OrderStatusProjector** nhận events của Ordering. Một Order chỉ có bốn trạng thái PENDING, CONFIRMED, CANCELLED và DELIVERED trong bài học, cùng version tăng.
+Exercise: build an **OrderStatusProjector** consuming Ordering events. An Order has only four states in this lesson—`PENDING`, `CONFIRMED`, `CANCELLED`, and `DELIVERED`—alongside increasing versions.
 
-### Bước 1 — Định nghĩa contract
+### Step 1 — Define the Contract
 
 ~~~json
 {
@@ -1258,14 +1258,14 @@ Bài tập: tạo một **OrderStatusProjector** nhận events của Ordering. M
 }
 ~~~
 
-Viết tài liệu yêu cầu:
-- eventId ổn định khi gửi lại;
-- aggregateVersion tăng theo commit source;
-- key của Kafka là aggregateId;
-- consumer phải xử lý duplicate và stale;
-- unknown status/version phải được báo theo policy.
+Document requirements:
+- `eventId` stable across resends;
+- `aggregateVersion` increases per source commit;
+- Kafka key is `aggregateId`;
+- consumer handles duplicates and stale events;
+- unknown status/version reported per policy.
 
-### Bước 2 — Tạo bảng
+### Step 2 — Create Tables
 
 ~~~sql
 CREATE TABLE order_projection (
@@ -1281,15 +1281,15 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-### Bước 3 — Xử lý transaction
+### Step 3 — Transactional Processing
 
-Trong một transaction, insert eventId mới vào processed_events và update order_projection theo version + trạng thái. Nếu event là duplicate, không thực hiện lại tác dụng phụ. Nếu event có gap, nêu rõ lựa chọn đợi hay áp snapshot.
+In one transaction, insert new `eventId` into `processed_events` and update `order_projection` by version + status. If duplicate, skip side effects. If a gap exists, state clearly whether to wait or apply a snapshot.
 
-### Bước 4 — Cấu hình producer và consumer
+### Step 4 — Configure Producer and Consumer
 
-Chọn partition key=orderId và group ID riêng cho projector. Đặt delivery/retry/ack theo Kafka client/framework đang dùng và bảo đảm idempotence configuration tương thích. Không phụ thuộc chỉ vào thứ tự poll nếu handler tự dispatch async.
+Set partition `key=orderId` and a dedicated group ID for the projector. Configure delivery/retry/ack settings for your Kafka client/framework and ensure compatible idempotence settings. Do not rely solely on poll order if the handler dispatches asynchronously.
 
-### Bước 5 — Phát chuỗi lỗi
+### Step 5 — Emit a Fault Sequence
 
 ~~~text
 ORD-1001 v1
@@ -1300,28 +1300,28 @@ ORD-1001 v2 delayed
 ORD-1002 v1
 ~~~
 
-Kỳ vọng:
-- ORD-1001 phản ánh v3 theo state machine.
-- Duplicate v2 không tạo tác dụng phụ mới.
-- Delayed v2 không làm state quay lại.
-- ORD-1002 xử lý độc lập.
-- Metrics/logs có duplicate và stale counts.
+Expectations:
+- `ORD-1001` reflects v3 per state machine.
+- Duplicate v2 creates no new side effect.
+- Delayed v2 does not revert state.
+- `ORD-1002` processes independently.
+- Metrics/logs record duplicate and stale counts.
 
-### Bước 6 — Thử concurrency
+### Step 6 — Test Concurrency
 
-Chạy nhiều consumer instances trong cùng group và tạo nhiều keys. Đo throughput, distribution và DB contention. Thử đưa nhiều event vào cùng key để nhìn thấy giới hạn cần serialization.
+Run multiple consumer instances in the same group and emit across many keys. Measure throughput, distribution, and DB contention. Send many events for the same key to observe serialization limits.
 
-### Bước 7 — Thử phục hồi
+### Step 7 — Test Recovery
 
-Crash consumer sau DB COMMIT trước offset commit. Khi restart, event bị redelivery nhưng dữ liệu vẫn đúng. Sau đó thử crash trước DB COMMIT; event phải có cơ hội được xử lý lại.
+Crash the consumer after DB COMMIT before offset commit. On restart, the event redelivers yet data stays correct. Next, crash before DB COMMIT; the event must get another chance to process.
 
-### Bước 8 — Thử replay
+### Step 8 — Test Replay
 
-Tạo projection v2 riêng, dùng consumer group khác để replay. Không nối listener replay với Payment/email side effects. Đối chiếu kết quả v2 với v1 và nguồn có thẩm quyền.
+Create a separate v2 projection using a different consumer group to replay. Do not connect the replay listener to Payment/email side effects. Reconcile v2 against v1 and the authoritative source.
 
-## 38. Sự khác nhau giữa event stream và business transaction ledger
+## 38. Difference Between an Event Stream and a Business Transaction Ledger
 
-Đối với tiền và những phép cộng tích lũy, đôi khi cách thiết kế đúng là có **ledger** với transaction IDs và constraints, sau đó phát events từ ledger bằng outbox.
+For money and cumulative additions, the right design is sometimes a **ledger** with transaction IDs and constraints, emitting events from the ledger via an outbox.
 
 ~~~text
 Payment ledger:
@@ -1330,201 +1330,201 @@ Payment ledger:
   transaction TX-3: refund 100000
 ~~~
 
-Một read model có thể chiếu ledger thành summary. Nhưng ledger nguồn bảo vệ invariants; consumer không được tạo một giao dịch mới mỗi lần nhận replay event.
+A read model can project the ledger into a summary. The source ledger enforces invariants; consumers must never create a new transaction every time an event is replayed.
 
-Nếu yêu cầu cộng tiền từ delta events, cần giữ mỗi transaction đúng một lần, sequence/version hoặc kiểm tra sự đầy đủ của ledger. **Last-write-wins** không phải mô hình đúng cho mọi tổng tài chính.
+When summing money from delta events, ensure each transaction is counted once, enforce sequence/version, or verify ledger completeness. **Last-write-wins** is not the right model for financial totals.
 
-## 39. Dữ liệu bảo mật và quyền riêng tư trong event pipeline
+## 39. Data Security and Privacy in Event Pipelines
 
-Khi event có thể được replay hoặc gửi tới nhiều consumer, thông tin nhạy cảm có thể tồn tại lâu trong broker, DLQ và archive.
+Because events can be replayed or delivered to many consumers, sensitive data can persist long-term across brokers, DLQs, and archives.
 
-Các nguyên tắc:
-- Chỉ công bố field thực sự cần cho consumer đã được cấp quyền.
-- Bảo vệ producer/consumer identity bằng service credentials, TLS/mTLS khi phù hợp.
-- Broker ACL giới hạn topic publish/consume; registry quyền đọc schema không thay thế quyền đọc payload.
-- Không gửi payment token/password/raw card information trong event.
-- Log chỉ metadata cần thiết; tránh dump nguyên payload PII khi deserialization lỗi.
-- DLQ cũng cần retention, encryption và access policy.
-- Khi user data bị xóa/ẩn danh theo yêu cầu hợp lệ, cập nhật projections và kế hoạch replay/backup thích hợp.
-- Không cho phép một service bất kỳ tự gửi PaymentSucceeded hoặc StockReleased chỉ vì biết event schema.
-- Kiểm tra correlation/operation IDs nhưng đừng xem chúng là credential.
+Principles:
+- Publish only fields genuinely required by authorized consumers.
+- Authenticate producer/consumer identities with service credentials and TLS/mTLS where appropriate.
+- Broker ACLs restrict topic publish/consume; schema registry read access does not substitute for payload authorization.
+- Never send payment tokens/passwords/raw card details in events.
+- Log only necessary metadata; avoid dumping full PII payloads on deserialization errors.
+- DLQs also require retention, encryption, and access policies.
+- When user data is deleted/anonymized upon valid request, update projections and replay/backup plans accordingly.
+- Never allow arbitrary services to emit `PaymentSucceeded` or `StockReleased` just because they know the schema.
+- Validate correlation/operation IDs, yet never treat them as credentials.
 
-Một consumer bị compromise có thể phát lại events hoặc tạo messages giả nếu ACL/identity không kiểm soát. Dedupe và version guard hữu ích nhưng **không thay authentication và authorization của producer**.
+A compromised consumer could replay events or inject fake messages if ACLs/identities are unguarded. Deduplication and version guards are useful, yet **do not replace producer authentication and authorization**.
 
-## 40. Những anti-pattern cần tránh
+## 40. Anti-Patterns to Avoid
 
-### 1. Tin rằng mỗi message chỉ đến một lần
+### 1. Assuming Each Message Arrives Only Once
 
-Thành công trong staging không chứng minh không có redelivery khi crash, rebalance, publish timeout hoặc network partition. Thiết kế idempotent ngay từ đầu cho side effects quan trọng.
+Passing in staging does not prove redelivery will never happen on crashes, rebalances, publish timeouts, or network partitions. Design idempotently from the start for critical side effects.
 
-### 2. Tạo eventId mới mỗi lần retry Outbox
+### 2. Generating a New `eventId` on Each Outbox Retry
 
-Cùng sự kiện logic có hai IDs khác nhau khiến inbox eventId không phát hiện trùng. EventId phải được xác định và lưu cùng event intent.
+The same logical event gets two IDs, defeating `eventId` inbox deduplication. Determine and persist `eventId` alongside the event intent.
 
-### 3. Dedupe bằng payload hash cho mọi loại event
+### 3. Deduplicating by Payload Hash for All Event Types
 
-Hai đơn độc lập có payload giống nhau vẫn hợp lệ. Hash có thể dùng phát hiện xung đột cho cùng operation key, nhưng không thay business identity.
+Two independent orders with identical payloads are valid. Hashing helps detect conflicts under the same operation key, not replace business identity.
 
-### 4. Chỉ kiểm tra eventId, bỏ qua operationId
+### 4. Checking Only `eventId` and Ignoring `operationId`
 
-Hai message khác eventId có thể là cùng một command do client retry. Business operation phải có unique reference riêng.
+Two messages with different `eventId`s can stem from the same command retried by a client. Business operations need their own unique references.
 
-### 5. Dùng static Map để nhớ processed IDs
+### 5. Using a Static `Map` to Track Processed IDs
 
-Nhiều replicas không chia sẻ Map; restart làm mất. Dùng durable store hoặc constraint ở source authority.
+Multiple replicas do not share in-memory Maps; restarts wipe them. Use durable storage or constraints at the authoritative store.
 
-### 6. ACK trước transaction COMMIT
+### 6. ACKing Before Transaction COMMIT
 
-Crash làm mất message chưa có business effect. Xác định commit order đúng và cơ chế redelivery.
+A crash loses messages without applying business effects. Fix commit order and redelivery handling.
 
-### 7. Xử lý offset tuần tự nhưng update DB song song tùy tiện
+### 7. Reading Offsets Sequentially While Updating DB Arbitrarily in Parallel
 
-Bản v2 chậm có thể commit sau v3. Dùng partition/key-aware serialization hoặc version guard.
+A slow v2 can commit after v3. Use partition/key-aware serialization or version guards.
 
-### 8. Coi timestamp là total order
+### 8. Treating Timestamps as Total Order
 
-Đồng hồ nhiều service khác nhau, publish delay và network reorder làm timestamp không đủ để xác lập mọi quan hệ nhân quả.
+Clock skew across services, publish delays, and network reordering make timestamps insufficient to establish causal order.
 
-### 9. Thêm partitions mà không đánh giá key mapping
+### 9. Adding Partitions Without Evaluating Key Mapping
 
-Một key có thể được chuyển sang partition khác đối với message mới, làm đổi phạm vi ordering quan sát được.
+Future messages for a key can land in a different partition, changing observed ordering scope.
 
-### 10. Dùng retry topic rồi bỏ qua sequence gap
+### 10. Using a Retry Topic and Ignoring Sequence Gaps
 
-Event v2 lỗi được đưa delayed retry, v3 xử lý thành công. Nếu v2 là delta bắt buộc, dữ liệu bị thiếu.
+Failed v2 goes to delayed retry while v3 succeeds. If v2 is a mandatory delta, data becomes incomplete.
 
-### 11. Tưởng exactly-once của broker áp cho thanh toán bên ngoài
+### 11. Assuming Broker Exactly-Once Extends to External Payments
 
-External provider không nằm trong broker transaction. Cần payment operation ID và reconciliation.
+External providers sit outside broker transactions. Payment operation IDs and reconciliation are required.
 
-### 12. Dùng một global queue để giữ order không cần thiết
+### 12. Using One Global Queue for Unnecessary Ordering
 
-Một message poison có thể chặn mọi Order độc lập. Giữ ordering ở đúng business boundary.
+One poison message blocks all independent Orders. Scope ordering to true business boundaries.
 
-### 13. Bỏ late PaymentSucceeded vô điều kiện
+### 13. Unconditionally Dropping Late `PaymentSucceeded`
 
-Saga đã hủy nhưng tiền có thể đã thu. Late event cần reconciliation/void/refund theo authority, không chỉ bỏ vì state khác kỳ vọng.
+The Saga may have cancelled, yet funds may have been captured. Late events need reconciliation/void/refund per authority, rather than dropping because state looks unexpected.
 
-### 14. Replay làm chạy lại external side effects
+### 14. Replays Triggering External Side Effects Again
 
-Dựng lại read model không đồng nghĩa gửi lại email hoặc yêu cầu charge. Tách projector khỏi command handlers.
+Rebuilding a read model must not re-send emails or re-request charges. Separate projectors from command handlers.
 
-### 15. Bỏ qua metrics của duplicate và stale events
+### 15. Ignoring Duplicate and Stale Event Metrics
 
-HTTP API vẫn 200 nhưng side effects sai hoặc projection lùi state. Cần logs, metrics, alerts và reconciliation.
+HTTP APIs still return 200 while side effects corrupt or projections regress. Logs, metrics, alerts, and reconciliation are mandatory.
 
-## 41. Checklist thiết kế trước khi đưa vào production
+## 41. Pre-Production Design Checklist
 
-| Hạng mục | Câu hỏi cần quyết định |
+| Item | Question to decide |
 | --- | --- |
-| Business invariant | Tác động nào tuyệt đối không được lặp hoặc sai thứ tự? |
-| Event identity | eventId có giữ nguyên khi publish lại không? |
-| Operation identity | Cùng nghiệp vụ được nhận diện bằng khóa nào qua các retry? |
-| Aggregate scope | Thứ tự cần theo Order, Account, Customer hay SKU? |
-| Partition key | Key có đúng aggregate boundary và distribution không? |
-| Broker guarantee | Ordering/delivery trong phạm vi nào và phiên bản cấu hình nào? |
-| Producer | Outbox, publish retry, stable IDs, producer idempotence? |
-| Outbox ordering | Nhiều publisher có thể đảo version cùng aggregate không? |
+| Business invariant | Which effects must never repeat or apply out of order? |
+| Event identity | Does `eventId` stay identical on republish? |
+| Operation identity | Which key identifies the same business operation across retries? |
+| Aggregate scope | Is ordering needed per Order, Account, Customer, or SKU? |
+| Partition key | Does the key match aggregate boundaries and distribution? |
+| Broker guarantee | Within what scope and configuration version do ordering/delivery hold? |
+| Producer | Outbox, publish retries, stable IDs, producer idempotence? |
+| Outbox ordering | Can multiple publishers reorder versions of the same aggregate? |
 | Consumer | Inbox, unique constraints, local transactions, ACK timing? |
-| Parallelism | Trong một key có thể có worker xử lý đồng thời không? |
-| Versioning | Per-aggregateVersion, snapshot/delta semantics? |
-| Gap handling | Khi thiếu v6 mà nhận v7, đợi hay reconstruct? |
-| Dedupe retention | Key được giữ bao lâu so với retry/replay/business obligations? |
-| External side effect | Payment/email/provider có idempotency hoặc reconciliation không? |
-| Retry policy | Retry tại chỗ, delayed retry, quarantine, DLQ? |
-| Poison message | Message sai schema có chặn cả partition không? |
-| Partition changes | Thêm partition/đổi key ảnh hưởng ordering ra sao? |
-| Schema evolution | Producer và consumer cũ/mới có tương thích không? |
-| Observability | Duplicate, stale, gap, lag, retry, DLQ, business mismatch? |
-| Security | Producer identity, broker ACL, PII, logs, DLQ retention? |
-| Replay/rebuild | Có thể dựng lại mà không chạy side effects không? |
-| Recovery | Runbook xử lý missing event, timeout, out-of-order? |
-| Testing | Có crash before/after commit, rebalance và network faults không? |
+| Parallelism | Can workers run concurrently on the same key? |
+| Versioning | Per-`aggregateVersion`, snapshot/delta semantics? |
+| Gap handling | When v6 is missing and v7 arrives, wait or reconstruct? |
+| Dedupe retention | How long are keys kept vs. retry/replay/business obligations? |
+| External side effect | Do payment/email/providers have idempotency or reconciliation? |
+| Retry policy | In-place retry, delayed retry, quarantine, DLQ? |
+| Poison message | Will a malformed message block the whole partition? |
+| Partition changes | How do adding partitions or changing keys affect ordering? |
+| Schema evolution | Are old and new producers/consumers compatible? |
+| Observability | Duplicates, stale events, gaps, lag, retries, DLQ, business mismatches? |
+| Security | Producer identity, broker ACLs, PII, logs, DLQ retention? |
+| Replay/rebuild | Can read models rebuild without running side effects? |
+| Recovery | Runbooks for missing events, timeouts, out-of-order? |
+| Testing | Crash before/after commit, rebalance, and network fault tests? |
 
-## 42. Bài tập ứng dụng
+## 42. Applied Exercises
 
-### Bài 1: Chọn ID để chống trùng
+### Exercise 1: Choosing IDs to Prevent Duplicates
 
-Một khách double click “Đặt hàng”. Gateway chuyển hai requests tạo ra hai eventIds khác nhau. Dedupe eventId ở Inventory có đủ không? Hãy thiết kế operationId và unique constraint ở Ordering để chỉ một Order được tạo theo cùng idempotency key.
+A customer double-clicks "Place Order." The gateway forwards two requests producing two different `eventId`s. Is `eventId` deduplication at Inventory enough? Design `operationId` and a unique constraint at Ordering so only one Order is created for the same idempotency key.
 
-### Bài 2: Xử lý mất ACK
+### Exercise 2: Handling Lost ACK
 
-Consumer đã commit PaymentProjection nhưng crash trước ACK. Khi chạy lại, message đến lần hai. Hãy mô tả transaction inbox + projection và trạng thái nên trả sau duplicate.
+A consumer commits `PaymentProjection` and crashes before ACK. On restart, the message arrives a second time. Describe the inbox + projection transaction and what status to return on duplicates.
 
-### Bài 3: Thiết kế key cho Order lifecycle
+### Exercise 3: Designing Keys for the Order Lifecycle
 
-Một topic có nhiều Orders. Hãy chọn key để tất cả trạng thái của ORD-1001 cùng partition trong cấu hình ổn định, đồng thời cho ORD-1002 xử lý song song.
+A topic carries many Orders. Choose a key so all states of `ORD-1001` share a partition under stable configuration while `ORD-1002` processes concurrently.
 
-### Bài 4: Event v3 đến trước v2
+### Exercise 4: Event v3 Arrives Before v2
 
-Với hai contract, (A) v3 là snapshot đầy đủ, (B) v3 là delta chỉ chứa số thay đổi, hãy nêu cách xử lý khác nhau và vì sao không thể chỉ dùng sourceVersion > currentVersion cho mọi trường hợp.
+Under two contracts—(A) v3 is a full snapshot, (B) v3 is a delta containing only the change amount—explain the different handling required and why `sourceVersion > currentVersion` alone does not fit every case.
 
-### Bài 5: DLQ tạo gap
+### Exercise 5: DLQ Creates a Gap
 
-OrderConfirmed v2 bị lỗi schema và đưa DLQ; OrderCancelled v3 vẫn được xử lý. Nếu projection cần v2 để tính phí hủy, nên sửa thế nào? Nếu v3 là authoritative snapshot, có thể giải quyết khác không?
+`OrderConfirmed` v2 fails schema validation and goes to the DLQ; `OrderCancelled` v3 is still processed. If the projection needs v2 to calculate cancellation fees, how should this be fixed? If v3 is an authoritative snapshot, can it be solved differently?
 
-### Bài 6: Kafka partition expansion
+### Exercise 6: Kafka Partition Expansion
 
-Topic orders.events tăng từ 4 lên 8 partitions và key mapping có thể đổi. Hãy nêu test cần chạy trước triển khai và cơ chế tại consumer giúp chống stale state.
+Topic `orders.events` expands from 4 to 8 partitions, changing key mapping. List tests to run before deployment and consumer mechanisms to protect against stale state.
 
-### Bài 7: Hai workers cùng thao tác Inventory
+### Exercise 7: Two Workers Updating Inventory Simultaneously
 
-Hai workers nhận cùng ReserveStock(operationId=R-1) đồng thời. SELECT thấy chưa có operation ở cả hai. Thiết kế unique constraint/atomic claim để không giữ hàng hai lần.
+Two workers receive `ReserveStock(operationId=R-1)` concurrently. Both run `SELECT` and see no existing operation. Design unique constraints/atomic claims so stock is not reserved twice.
 
-### Bài 8: RabbitMQ concurrency
+### Exercise 8: RabbitMQ Concurrency
 
-Queue có M1, M2, M3; ba consumers xử lý với thời gian khác nhau. Giải thích vì sao completion order có thể khác delivery order, và cách đảm bảo thứ tự theo entity khi business cần.
+A queue holds M1, M2, M3; three consumers process them in varying durations. Explain why completion order can differ from delivery order, and how to preserve per-entity ordering when required by business rules.
 
-### Bài 9: Payment timeout
+### Exercise 9: Payment Timeout
 
-PSP đã thực hiện charge, response mất. Worker retry với id mới. Phân tích rủi ro, thiết kế provider reference ổn định và cách reconciliation.
+A PSP executes a charge yet the response is lost. A worker retries with a new ID. Analyze the risk, design a stable provider reference, and describe reconciliation.
 
-### Bài 10: Rebuild projection
+### Exercise 10: Rebuilding a Projection
 
-Một read model có lỗi và cần replay 30 ngày dữ liệu. Làm sao tránh gửi lại các email trong thời gian rebuild? Nếu broker chỉ còn 7 ngày dữ liệu thì cần nguồn nào khác?
+A read model has a bug and must replay 30 days of data. How do you avoid re-sending emails during the rebuild? If the broker only retains 7 days, what other source is needed?
 
-### Bài 11: Event từ hai context
+### Exercise 11: Events from Two Contexts
 
-Ordering version=5 và Payments version=3 cùng liên quan ORD-1001. Có thể so sánh 5>3 để bỏ PaymentSucceeded không? Thiết kế sourceVersions độc lập trong read model.
+Ordering `version=5` and Payments `version=3` both relate to `ORD-1001`. Can you compare `5 > 3` to discard `PaymentSucceeded`? Design independent `sourceVersions` in the read model.
 
-### Bài 12: Kết hợp Inbox và Outbox
+### Exercise 12: Combining Inbox and Outbox
 
-Consumer E-1 cập nhật database và tạo event E-2. Nếu service crash trước publish E-2, thiết kế transaction nào bảo đảm E-2 không mất, và vì sao E-2 vẫn có thể được phát lại?
+Consumer E-1 updates its database and produces event E-2. If the service crashes before publishing E-2, what transaction design guarantees E-2 is not lost, and why can E-2 still be emitted twice?
 
-## 43. Câu hỏi tự kiểm tra
+## 43. Self-Check Questions
 
-1. Duplicate publish khác duplicate delivery như thế nào?
-2. EventId khác operationId ở điểm nào?
-3. At-least-once cần một consumer có tính chất gì?
-4. Exactly-once ở Kafka có nghĩa toàn bộ external payment effect được thực thi đúng một lần không?
-5. Outbox giải quyết dual-write gap ở producer thế nào?
-6. Inbox và business effect nên được commit ở mối quan hệ transaction nào?
-7. Vì sao một event được ACK trước DB COMMIT có thể bị mất business effect?
-8. Một Kafka partition có bảo đảm thứ tự áp DB khi consumer dispatch async không?
-9. AggregateVersion khác broker offset như thế nào?
-10. Tại sao key=eventId thường không phù hợp để giữ thứ tự events của một Order?
-11. Việc tăng partition count có thể thay key-to-partition mapping không?
-12. Vì sao không có total order giữa events thuộc các topics khác nhau?
-13. Khi v3 đến trước v2, snapshot và delta cần cách xử lý giống nhau không?
-14. Retry topic có thể làm đảo thứ tự effect theo entity như thế nào?
-15. Khi xử lý song song, checkpoint nên theo offset lớn nhất hoàn tất hay prefix liên tục đã hoàn tất?
-16. RabbitMQ có bảo đảm completion order khi nhiều consumers xử lý cùng queue không?
-17. Vì sao một thao tác ChargePayment phải có provider idempotency reference?
-18. Có thể bỏ late PaymentAuthorized khi Saga đã COMPENSATING không?
-19. Replay read model có được phép phát lại email hoặc charge không?
-20. Khi một hot key giới hạn throughput, nên xem lại loại business invariant nào?
-21. Bảo vệ chống trùng ở business source khác gì metrics duplicate detected?
-22. Schema Registry có thay thế event identity, ordering và idempotency không?
-23. Nếu một consumer đã thấy v7 nhưng thiếu v6, có những lựa chọn recovery nào?
-24. Vì sao log timestamp không phải cơ chế duy nhất xác định business ordering?
+1. How does duplicate publish differ from duplicate delivery?
+2. How does `eventId` differ from `operationId`?
+3. What property does at-least-once require of a consumer?
+4. Does Kafka exactly-once mean external payment effects execute strictly once?
+5. How does the outbox solve the dual-write gap on the producer?
+6. What transactional relationship should inbox and business effects share?
+7. Why can ACKing an event before DB COMMIT lose business effects?
+8. Does one Kafka partition guarantee DB apply order when a consumer dispatches asynchronously?
+9. How does `aggregateVersion` differ from broker offset?
+10. Why is `key=eventId` usually unsuitable for preserving an Order's event sequence?
+11. Can increasing partition counts change key-to-partition mapping?
+12. Why is there no total order between events across different topics?
+13. When v3 arrives before v2, do snapshots and deltas require the same handling?
+14. How can a retry topic reorder effects for an entity?
+15. Under parallel processing, should checkpoints advance to the highest completed offset or the contiguous completed prefix?
+16. Does RabbitMQ guarantee completion order when multiple consumers read the same queue?
+17. Why must `ChargePayment` carry a provider idempotency reference?
+18. Can a late `PaymentAuthorized` simply be dropped when a Saga is already `COMPENSATING`?
+19. Should read-model replays be allowed to re-send emails or re-run charges?
+20. When a hot key limits throughput, which business invariants should be re-examined?
+21. How does preventing duplicates at the business source differ from `duplicate detected` metrics?
+22. Does a Schema Registry replace event identity, ordering, and idempotency?
+23. If a consumer has seen v7 while missing v6, what recovery options exist?
+24. Why is log timestamp insufficient on its own to determine business ordering?
 
-## 44. Tổng kết
+## 44. Summary
 
-Để truyền sự kiện tin cậy, hệ thống phải **chịu được duplicate** và **bảo vệ thứ tự trong đúng phạm vi cần thiết**. Đây là hai bài toán có liên quan nhưng không đồng nhất.
+For reliable event delivery, systems must **tolerate duplicates** and **protect ordering within the required scope**. These are related yet distinct problems.
 
-- **Duplicate:** dùng eventId ổn định cho redelivery, operationId cho yêu cầu nghiệp vụ, Outbox ở producer, Inbox/unique constraint/transaction ở consumer và idempotency tại external provider khi có side effect.
-- **Ordering:** chọn aggregate boundary, key/partition phù hợp; hiểu giới hạn broker log order; kết hợp aggregateVersion, state machine, gap handling và concurrency control.
-- **Recovery:** ACK sau durable update theo mô hình tiêu thụ, retry có kiểm soát, xử lý DLQ/quarantine, reconciliation khi timeout, và replay không làm lặp side effects.
-- **Observability:** đo duplicate, stale events, sequence gaps, consumer lag, outbox backlog và các sai lệch business, chứ không chỉ nhìn số message đã đọc.
+- **Duplicates:** use stable `eventId`s for redelivery, `operationId`s for business requests, Outbox on producers, Inbox/unique constraints/transactions on consumers, and provider idempotency for external side effects.
+- **Ordering:** choose suitable aggregate boundaries and keys/partitions; understand broker log order limits; combine `aggregateVersion`, state machines, gap handling, and concurrency control.
+- **Recovery:** ACK after durable updates per consumption model, bounded retries, DLQ/quarantine handling, reconciliation on timeouts, and replays that avoid repeating side effects.
+- **Observability:** measure duplicates, stale events, sequence gaps, consumer lag, outbox backlog, and business discrepancies rather than merely counting messages read.
 
-Thay vì đặt mục tiêu “không bao giờ có message trùng và mọi message trên thế giới đều đúng thứ tự”, hãy thiết kế để **dù message được giao lại, đến muộn, sai thứ tự hoặc thiếu tạm thời, mỗi bất biến nghiệp vụ quan trọng vẫn được bảo vệ và hệ thống có đường khôi phục rõ ràng**.
+Instead of aiming for "messages never duplicate and every message worldwide arrives in order," design so that **even when messages redeliver, arrive late, arrive out of order, or go temporarily missing, every critical business invariant stays protected and the system has a clear recovery path**.

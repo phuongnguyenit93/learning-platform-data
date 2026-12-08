@@ -1,183 +1,183 @@
-# Quản lý phiên bản dữ liệu cùng schema và ứng dụng
+# Versioning Data Alongside Schemas and Applications
 
-Một hệ thống có thể triển khai nhiều phiên bản ứng dụng cùng lúc trong khi schema cơ sở dữ liệu, dữ liệu đã lưu và hợp đồng trao đổi giữa các dịch vụ đang ở những phiên bản khác nhau. Điều này thường xảy ra khi triển khai cuốn chiếu, cập nhật dịch vụ độc lập, chạy tác vụ nền, di chuyển dữ liệu hoặc duy trì khả năng tương thích với ứng dụng cũ.
+A system may deploy multiple application versions simultaneously while database schemas, persisted data, and inter-service contracts are at different versions. This frequently occurs during rolling deployments, independent service updates, background job execution, data migrations, or when maintaining compatibility with legacy clients.
 
-Nếu nhóm chỉ quản lý phiên bản mã nguồn mà không quản lý phiên bản schema và dữ liệu, một bản phát hành có thể hoạt động ở môi trường kiểm thử nhưng thất bại khi triển khai. Ứng dụng mới có thể yêu cầu một cột chưa tồn tại; ứng dụng cũ có thể không hiểu giá trị enum mới; dữ liệu được tạo bởi phiên bản trước có thể thiếu trường bắt buộc; hoặc một migration có thể làm cho bản ứng dụng cũ không còn chạy được trong giai đoạn chuyển tiếp.
+If a team versions only source code without versioning schemas and data, a release may work in test environments yet fail during deployment. A new application may expect a column that does not exist yet; an old application may fail to understand a new enum value; records created by a previous version may lack required fields; or a migration may break an old application version during the transition window.
 
-Quản lý phiên bản dữ liệu cùng schema và ứng dụng giúp nhóm biết mỗi thành phần đang hiểu dữ liệu theo hợp đồng nào, những tổ hợp phiên bản nào được hỗ trợ và thứ tự thay đổi nào an toàn. Công việc này bao gồm thiết kế schema có khả năng tiến hóa, quản lý migration, tạo dữ liệu kiểm thử tương thích, xác minh ứng dụng cũ và mới cùng hoạt động, cũng như chuẩn bị phương án khôi phục khi triển khai gặp sự cố.
+Versioning data alongside schemas and applications helps teams know which contract each component uses to interpret data, which version combinations are supported, and which rollout sequence is safe. This work covers designing evolvable schemas, managing migrations, creating compatible test data, verifying coexistence of old and new applications, and preparing recovery plans when deployments encounter issues.
 
-Mục tiêu không phải buộc mọi thành phần có cùng một số phiên bản. Mục tiêu là xác định và kiểm chứng quan hệ tương thích giữa các phiên bản, để thay đổi có thể được triển khai, kiểm thử và vận hành một cách có kiểm soát.
+The goal is not to force every component onto the same version number. The goal is to define and verify compatibility relationships across versions so changes can be deployed, tested, and operated under control.
 
-## 1. Phân biệt phiên bản ứng dụng, schema và dữ liệu
+## 1. Distinguishing Application, Schema, and Data Versions
 
-Ba loại phiên bản liên quan chặt chẽ nhưng mô tả những thứ khác nhau.
+Three closely related version types describe different things.
 
-- **Phiên bản ứng dụng:** phiên bản mã thực thi, dịch vụ, worker, ứng dụng di động hoặc thành phần xử lý nghiệp vụ.
-- **Phiên bản schema:** cấu trúc và quy tắc dữ liệu mà một thành phần đọc hoặc ghi, gồm bảng, cột, kiểu dữ liệu, ràng buộc, chỉ mục, định dạng API và schema sự kiện.
-- **Phiên bản dữ liệu:** trạng thái, cấu trúc hoặc quy ước của dữ liệu đã lưu hay bộ dữ liệu kiểm thử tại một thời điểm. Nó có thể phản ánh dữ liệu được tạo bởi ứng dụng cũ, đã qua migration hoặc được chuẩn bị theo một bộ quy tắc cụ thể.
+- **Application version:** the version of executable code, services, workers, mobile apps, or business-logic components.
+- **Schema version:** the data structure and rules that a component reads or writes, including tables, columns, data types, constraints, indexes, API formats, and event schemas.
+- **Data version:** the state, structure, or conventions of stored data or a test dataset at a point in time. It may reflect data created by older applications, migrated data, or data prepared under a specific rule set.
 
-Ví dụ, ứng dụng đơn hàng phiên bản 3.4 có thể chạy trên schema cơ sở dữ liệu phiên bản 12 và đọc các bản ghi được tạo từ nhiều phiên bản ứng dụng trước đó. Bộ dữ liệu kiểm thử có thể có phiên bản riêng vì nó chứa trạng thái và cấu trúc phục vụ cho các kịch bản cụ thể.
+For example, orders application version 3.4 may run against database schema version 12 and read records created across multiple earlier application versions. A test dataset may carry its own version because it holds specific states and structures tailored to particular scenarios.
 
-Không nên suy ra phiên bản schema chỉ từ phiên bản ứng dụng. Một schema có thể được nâng cấp trước khi triển khai ứng dụng mới; nhiều phiên bản ứng dụng có thể cùng dùng một schema trong giai đoạn chuyển tiếp; và một ứng dụng có thể hỗ trợ nhiều phiên bản schema hoặc hợp đồng bên ngoài.
+Do not infer schema version solely from application version. A schema may be upgraded before deploying the new application; multiple application versions may share one schema during transitions; and one application may support multiple schema versions or external contracts.
 
-### Mô hình phiên bản cần ghi nhận
+### Version Model to Record
 
-| Thành phần | Thông tin phiên bản cần quản lý | Ví dụ |
+| Component | Version information to manage | Example |
 |---|---|---|
-| Ứng dụng | Build, release, commit hoặc image | orders-service 3.4.0 |
-| Cơ sở dữ liệu | Migration cuối cùng đã áp dụng hoặc schema revision | db revision 012 |
-| API | Phiên bản endpoint hoặc hợp đồng | Orders API v2 |
-| Sự kiện | Schema và phiên bản payload | OrderCreated v3 |
-| Bộ dữ liệu kiểm thử | Phiên bản fixture, seed hoặc snapshot | order-fixtures 5 |
-| Tác vụ chuyển đổi | Phiên bản script, quy tắc và lần chạy | customer-backfill 2 |
-| Cấu hình | Phiên bản cấu hình hoặc bộ feature flag | config revision 18 |
+| Application | Build, release, commit, or image | `orders-service 3.4.0` |
+| Database | Latest applied migration or schema revision | `db revision 012` |
+| API | Endpoint or contract version | `Orders API v2` |
+| Events | Schema and payload version | `OrderCreated v3` |
+| Test dataset | Fixture, seed, or snapshot version | `order-fixtures 5` |
+| Migration job | Script version, rules, and run ID | `customer-backfill 2` |
+| Configuration | Configuration version or feature flag set | `config revision 18` |
 
-Các mã phiên bản là ví dụ. Tổ chức có thể dùng số migration, hash, tag hoặc định danh khác. Điều quan trọng là có thể xác định chính xác thành phần, schema và dữ liệu được dùng trong một lần chạy kiểm thử hoặc một lần triển khai.
+These version identifiers are examples. Organizations may use migration numbers, hashes, tags, or other identifiers. What matters is identifying the exact component, schema, and data used in a test run or deployment.
 
-## 2. Hiểu quan hệ tương thích giữa các phiên bản
+## 2. Understanding Version Compatibility Relationships
 
-Một tổ hợp phiên bản chỉ an toàn khi các thành phần có thể trao đổi và diễn giải dữ liệu theo hợp đồng đã thống nhất.
+A version combination is safe only when components can exchange and interpret data according to an agreed contract.
 
-Có hai khái niệm thường dùng:
+Two common concepts apply:
 
-- **Tương thích ngược (backward compatibility):** phiên bản mới của thành phần hoặc schema vẫn có thể làm việc với dữ liệu hay hợp đồng được tạo bởi phiên bản cũ trong phạm vi đã xác định.
-- **Tương thích xuôi (forward compatibility):** phiên bản cũ có thể tiếp tục hoạt động khi gặp dữ liệu hoặc hợp đồng mới, trong giới hạn mà nó được thiết kế để bỏ qua hoặc xử lý.
+- **Backward compatibility:** a newer version of a component or schema can still work with data or contracts produced by an older version within a defined scope.
+- **Forward compatibility:** an older version can continue operating when encountering newer data or contracts, within the bounds it was designed to ignore or handle.
 
-Hai khái niệm này phụ thuộc vào vai trò của thành phần và hướng thay đổi. Ví dụ, thêm một trường tùy chọn vào response API thường dễ tương thích với consumer cũ nếu consumer bỏ qua trường không biết. Nhưng đổi kiểu của trường hiện có hoặc thay đổi ý nghĩa của một trạng thái có thể phá vỡ consumer.
+These concepts depend on the component's role and the direction of change. For instance, adding an optional field to an API response is typically compatible with older consumers if consumers ignore unknown fields. However, changing an existing field's type or altering the meaning of a status can break consumers.
 
-### Tương thích không chỉ là cấu trúc
+### Compatibility Is Not Just Structure
 
-Hai schema có thể có cùng tên trường nhưng khác ý nghĩa. Một trường amount trước đây biểu diễn đơn vị đồng, sau đó được đổi sang đơn vị nhỏ hơn mà không đổi tên; dữ liệu vẫn hợp lệ về cú pháp nhưng ứng dụng tính toán sai.
+Two schemas may share identical field names yet differ in meaning. An `amount` field previously representing whole currency units is later changed to minor units without renaming; data stays syntactically valid, yet the application miscalculates.
 
-Khi đánh giá tương thích, cần xem:
+When evaluating compatibility, inspect:
 
-- Tên, kiểu và định dạng trường.
-- Trường bắt buộc, tùy chọn và giá trị mặc định.
-- Ý nghĩa nghiệp vụ, đơn vị và quy tắc làm tròn.
-- Các giá trị enum hoặc trạng thái được phép.
-- Quy tắc null, giá trị thiếu và giá trị rỗng.
-- Quan hệ khóa, ràng buộc và tính duy nhất.
-- Thứ tự, thời gian và ngữ nghĩa của sự kiện.
-- Quyền truy cập và cách bảo vệ dữ liệu.
-- Khả năng đọc dữ liệu cũ sau khi chuyển đổi.
+- Field names, types, and formats.
+- Required/optional rules and default values.
+- Business meaning, units, and rounding rules.
+- Permitted enum values or statuses.
+- Null, missing-value, and empty-value rules.
+- Key relationships, constraints, and uniqueness.
+- Event ordering, timing, and semantics.
+- Access permissions and data protection.
+- Ability to read legacy data after transformation.
 
-Một thay đổi có vẻ tương thích về cấu trúc vẫn có thể phá vỡ hành vi. Vì vậy, kiểm thử cần xác minh cả cấu trúc lẫn ý nghĩa dữ liệu.
+A structurally compatible change can still break behavior. Therefore, tests must verify both data structure and data meaning.
 
-### Lập bảng tương thích
+### Building a Compatibility Matrix
 
-Có thể lập bảng cho những tổ hợp phiên bản được hỗ trợ:
+A matrix can document supported version combinations:
 
-| Ứng dụng | Schema cũ | Schema mới | Quyết định |
+| Application | Old schema | New schema | Decision |
 |---|---|---|---|
-| Ứng dụng cũ | Được hỗ trợ | Chỉ hỗ trợ nếu đã xác minh | Ghi rõ trong kế hoạch chuyển đổi |
-| Ứng dụng mới | Chỉ hỗ trợ nếu có cơ chế tương thích | Được hỗ trợ | Tổ hợp mục tiêu |
-| Worker cũ | Cần xác minh | Cần xác minh | Không giả định tương thích |
-| Worker mới | Cần xác minh | Cần xác minh | Kiểm tra riêng nếu triển khai độc lập |
+| Old application | Supported | Supported only if verified | Document explicitly in transition plan |
+| New application | Supported only if compatibility mechanisms exist | Supported | Target combination |
+| Old worker | Needs verification | Needs verification | Do not assume compatibility |
+| New worker | Needs verification | Needs verification | Test separately if deployed independently |
 
-Không cần kiểm tra mọi tổ hợp lý thuyết. Hãy xác định tổ hợp thực sự có thể tồn tại trong quá trình triển khai, rollback, tác vụ nền và vận hành. Với triển khai cuốn chiếu, ít nhất cần xem xét thời gian ứng dụng cũ và mới cùng chạy trên cùng schema.
+There is no need to test every theoretical combination. Identify combinations that can actually exist during rollout, rollback, background jobs, and operations. For rolling deployments, at minimum examine the window when old and new applications run simultaneously against the same schema.
 
-## 3. Quản lý thay đổi schema theo từng bước
+## 3. Managing Schema Changes Step by Step
 
-Thay đổi schema có thể ảnh hưởng đến nhiều phiên bản ứng dụng cùng lúc. Một quy tắc an toàn phổ biến là tách thay đổi phá vỡ tương thích thành các bước mở rộng, chuyển đổi và thu hẹp (expand–migrate–contract).
+Schema changes can affect multiple application versions at once. A common safe pattern is splitting breaking changes into **expand–migrate–contract** phases.
 
-### Giai đoạn mở rộng (expand)
+### Expand Phase
 
-Thêm cấu trúc mới theo cách không làm ứng dụng hiện tại ngừng hoạt động. Ví dụ:
+Add new structures without breaking the currently running application. Examples:
 
-- Thêm cột mới có thể null.
-- Thêm bảng mới.
-- Thêm trường tùy chọn vào payload.
-- Tạo chỉ mục theo cách phù hợp với hệ quản trị cơ sở dữ liệu.
-- Thêm khả năng đọc dữ liệu mới nhưng vẫn giữ đường đọc cũ.
+- Add a new nullable column.
+- Add a new table.
+- Add an optional field to payloads.
+- Create indexes in a database-appropriate way.
+- Add capability to read new data while preserving the old read path.
 
-Ở giai đoạn này, ứng dụng cũ cần tiếp tục hoạt động với schema đã mở rộng. Không nên xóa hoặc đổi tên cấu trúc cũ ngay.
+In this phase, the old application must continue operating with the expanded schema. Do not drop or rename old structures immediately.
 
-### Giai đoạn chuyển đổi (migrate)
+### Migrate Phase
 
-Chuyển dữ liệu và ứng dụng sang cách biểu diễn mới:
+Transition data and applications to the new representation:
 
-- Backfill dữ liệu cũ vào trường hoặc bảng mới.
-- Triển khai ứng dụng có thể đọc dữ liệu cũ và mới.
-- Bắt đầu ghi dữ liệu mới theo cấu trúc mới.
-- Kiểm tra sự nhất quán giữa biểu diễn cũ và mới trong thời gian chuyển tiếp.
-- Theo dõi số lượng bản ghi chưa được chuyển đổi và lỗi migration.
+- Backfill legacy data into the new field or table.
+- Deploy application versions capable of reading both old and new data.
+- Begin writing new data in the new structure.
+- Verify consistency between old and new representations during the transition.
+- Monitor counts of unmigrated records and migration errors.
 
-Tác vụ backfill cần có khả năng tiếp tục sau khi bị gián đoạn, tránh xử lý trùng và ghi lại số liệu đã xử lý. Với dữ liệu lớn, nên chia lô và kiểm soát tải thay vì khóa hoặc cập nhật toàn bộ bảng trong một thao tác dài.
+Backfill jobs must be resumable after interruption, avoid duplicate processing, and record processed counts. For large datasets, batch work and throttle load instead of locking or updating an entire table in one long operation.
 
-### Giai đoạn thu hẹp (contract)
+### Contract Phase
 
-Chỉ loại bỏ cấu trúc cũ sau khi xác nhận không còn ứng dụng, worker, báo cáo hoặc tiến trình nào sử dụng nó.
+Remove old structures only after confirming no application, worker, report, or process still uses them.
 
-Các bước có thể gồm:
+Steps may include:
 
-- Xác nhận mọi phiên bản đang chạy đã chuyển sang cấu trúc mới.
-- Dừng ghi vào trường cũ.
-- Theo dõi để xác nhận không còn lượt đọc.
-- Lưu bằng chứng và bản sao lưu cần thiết.
-- Xóa trường, bảng hoặc hợp đồng cũ trong một thay đổi riêng.
-- Chạy kiểm thử xác nhận ứng dụng và tác vụ nền vẫn hoạt động.
+- Confirming every running instance has switched to the new structure.
+- Stopping writes to the old field.
+- Monitoring to confirm zero reads remain.
+- Saving necessary evidence and backups.
+- Dropping old fields, tables, or contracts in a separate change.
+- Running tests confirming applications and background jobs still work.
 
-Giai đoạn contract thường là thay đổi phá vỡ tương thích. Cần được triển khai sau khi giai đoạn chuyển đổi hoàn tất và đã xác nhận không còn consumer cũ.
+The contract phase is usually a breaking change. Deploy it only after migration is complete and zero legacy consumers remain.
 
-## 4. Ví dụ: đổi cách lưu tên khách hàng
+## 4. Example: Changing How Customer Names Are Stored
 
-Giả sử schema hiện tại lưu tên khách hàng trong một trường full_name. Sản phẩm muốn tách thành given_name và family_name để hỗ trợ tìm kiếm và hiển thị linh hoạt hơn.
+Suppose the current schema stores customer names in a single `full_name` field. The product wants to split it into `given_name` and `family_name` to support more flexible search and display.
 
-Một thay đổi trực tiếp xóa full_name và thêm hai trường mới có thể khiến ứng dụng đang chạy thất bại. Thay vào đó, có thể thực hiện theo các bước:
+A direct change deleting `full_name` and adding two new fields can crash running applications. Instead, execute in steps:
 
-### Bước 1: Mở rộng schema
+### Step 1: Expand Schema
 
-Thêm given_name và family_name, ban đầu cho phép null hoặc có quy tắc mặc định phù hợp. Giữ full_name để ứng dụng cũ tiếp tục đọc và ghi.
+Add `given_name` and `family_name`, initially nullable or with suitable defaults. Keep `full_name` so old applications continue reading and writing.
 
-### Bước 2: Triển khai ứng dụng tương thích
+### Step 2: Deploy Compatible Application
 
-Triển khai phiên bản có thể đọc dữ liệu mới khi có, đồng thời có cách xử lý bản ghi cũ. Trong giai đoạn chuyển tiếp, cần quyết định cách ghi để dữ liệu cũ và mới không lệch nhau. Nếu ghi cả hai dạng, quy tắc đồng bộ phải được xác định rõ và kiểm thử.
+Deploy a version that reads the new data when present while handling legacy records. During transition, decide how writes work so old and new representations do not diverge. If dual-writing, synchronization rules must be explicitly defined and tested.
 
-### Bước 3: Chuyển dữ liệu cũ
+### Step 3: Migrate Legacy Data
 
-Backfill given_name và family_name từ full_name theo quy tắc đã thống nhất. Tên có thể có nhiều thành phần hoặc không theo quy tắc phân tách đơn giản, vì vậy cần xử lý những trường hợp không thể suy ra chắc chắn và ghi nhận dữ liệu cần rà soát.
+Backfill `given_name` and `family_name` from `full_name` per agreed rules. Names may have multiple components or defy simple split logic, so handle ambiguous cases and flag records needing review.
 
-### Bước 4: Xác minh và chuyển hoàn toàn
+### Step 4: Verify and Switch Fully
 
-So sánh số bản ghi, kiểm tra dữ liệu thiếu, lấy mẫu những trường hợp phức tạp và xác nhận ứng dụng mới chỉ còn phụ thuộc vào cách biểu diễn mới. Theo dõi log hoặc metric để phát hiện truy cập vào full_name.
+Compare record counts, inspect missing data, sample complex cases, and verify the new application depends solely on the new representation. Monitor logs or metrics to catch any reads of `full_name`.
 
-### Bước 5: Thu hẹp schema
+### Step 5: Contract Schema
 
-Sau khi xác nhận không còn ứng dụng hoặc tác vụ đọc/ghi full_name, mới xem xét bỏ trường cũ. Thao tác này cần một migration riêng và kế hoạch khôi phục phù hợp.
+Only after confirming no application or job reads/writes `full_name`, consider removing the old field. This requires a separate migration and an appropriate recovery plan.
 
-Ví dụ cho thấy migration không chỉ là câu lệnh ALTER TABLE. Nó là một quá trình phối hợp giữa schema, ứng dụng, dữ liệu, consumer và kế hoạch triển khai.
+This example shows a migration is not just an `ALTER TABLE` statement. It is a coordinated process across schemas, applications, data, consumers, and deployment plans.
 
-## 5. Quản lý migration như một phần của vòng đời ứng dụng
+## 5. Managing Migrations as Part of the Application Lifecycle
 
-Migration là thay đổi có phiên bản đối với cấu trúc hoặc dữ liệu. Mỗi migration cần được quản lý như một tạo tác phát hành, có định danh, thứ tự, nội dung, điều kiện chạy và bằng chứng đã áp dụng.
+A migration is a versioned change to structure or data. Every migration should be managed as a release artifact with an identifier, ordering, content, execution preconditions, and applied evidence.
 
-Một migration có thể:
+A migration may:
 
-- Tạo hoặc thay đổi bảng, cột, chỉ mục và ràng buộc.
-- Chuyển đổi hoặc chuẩn hóa dữ liệu.
-- Tạo dữ liệu tham chiếu cần thiết.
-- Thay đổi kiểu, đơn vị hoặc cách biểu diễn.
-- Loại bỏ cấu trúc không còn sử dụng.
+- Create or alter tables, columns, indexes, and constraints.
+- Transform or normalize data.
+- Create required reference data.
+- Change types, units, or representations.
+- Remove unused structures.
 
-### Nguyên tắc thiết kế migration
+### Migration Design Principles
 
-- Có định danh duy nhất và thứ tự rõ ràng.
-- Có thể xác định migration đã chạy hay chưa.
-- Có thể chạy lại an toàn hoặc phát hiện trạng thái đã áp dụng.
-- Tránh thao tác phá hủy dữ liệu khi chưa có kế hoạch.
-- Được kiểm tra trên dữ liệu có quy mô và hình dạng đại diện.
-- Có log, số liệu và cách phát hiện lỗi.
-- Có ước lượng thời gian và ảnh hưởng đến khóa, tải hoặc dung lượng.
-- Có kế hoạch phục hồi hoặc roll-forward.
-- Được gắn với phiên bản ứng dụng và schema tương thích.
+- Has a unique identifier and clear ordering.
+- Can determine whether the migration has already run.
+- Can be re-run safely or detect applied status.
+- Avoids destructive data operations without a plan.
+- Is tested on data of representative scale and shape.
+- Includes logging, metrics, and failure detection.
+- Has estimated duration and impact on locks, load, or storage.
+- Has a recovery or roll-forward plan.
+- Is tied to compatible application and schema versions.
 
-Không phải migration nào cũng có thể rollback bằng một migration ngược. Khi đã chuyển đổi dữ liệu mất thông tin hoặc xóa trường, việc khôi phục có thể cần bản sao lưu, nhật ký thay đổi hoặc chuyển tiếp sửa chữa. Cần xác định khả năng phục hồi trước khi chạy migration trên môi trường quan trọng.
+Not every migration can be rolled back via a reverse migration. Once lossy data transformations or field deletions occur, recovery may require backups, change logs, or forward-fixing migrations. Assess recoverability before running migrations in critical environments.
 
-### Migration có tính lặp an toàn
+### Idempotent / Safely Repeatable Migrations
 
-Một tác vụ có thể bị dừng giữa chừng. Nếu chạy lại, nó không nên làm sai dữ liệu hoặc tạo bản ghi trùng. Có thể dùng khóa định danh, điều kiện cập nhật, bảng theo dõi tiến độ hoặc checkpoint.
+A job may halt partway through. When re-run, it must not corrupt data or create duplicate records. Use unique keys, conditional updates, progress-tracking tables, or checkpoints.
 
-Ví dụ SQL minh họa:
+Illustrative SQL example:
 
 ~~~sql
 UPDATE customers
@@ -186,76 +186,76 @@ WHERE normalized_email IS NULL
   AND email IS NOT NULL;
 ~~~
 
-Điều kiện WHERE giúp các lần chạy tiếp theo chỉ xử lý bản ghi chưa được chuyển đổi. Trong hệ thống thực tế, cần xem xét cập nhật đồng thời, trigger, transaction, khóa và cách ứng dụng ghi dữ liệu trong khi backfill đang chạy.
+The `WHERE` clause ensures subsequent runs process only unconverted records. In real systems, account for concurrent updates, triggers, transactions, locks, and how applications write data while backfills run.
 
-### Migration dữ liệu lớn
+### High-Volume Data Migrations
 
-Với bảng lớn, cần cân nhắc:
+For large tables, consider:
 
-- Chia lô theo khóa hoặc phạm vi dữ liệu.
-- Giới hạn tốc độ để giảm tải hệ thống.
-- Ghi checkpoint sau mỗi lô.
-- Theo dõi số bản ghi thành công và thất bại.
-- Xử lý bản ghi lỗi riêng thay vì dừng toàn bộ nếu chính sách cho phép.
-- Kiểm tra dữ liệu mới được tạo trong lúc migration chạy.
-- Đảm bảo tác vụ có thể tiếp tục sau khi bị dừng.
+- Batching by key or data range.
+- Rate-limiting to reduce system load.
+- Recording checkpoints after each batch.
+- Tracking success and failure counts.
+- Handling failed records separately instead of halting everything if policy allows.
+- Checking newly created data written while the migration is running.
+- Ensuring the job can resume after interruption.
 
-Một migration chạy thành công về mặt kỹ thuật chưa chứng minh dữ liệu đã được chuyển đúng. Cần có kiểm tra hậu điều kiện như số lượng, tổng giá trị, quan hệ, giá trị null và các bất biến nghiệp vụ.
+A technically successful migration does not prove data was transformed accurately. Include post-condition checks such as row counts, total values, relationships, null counts, and business invariants.
 
-## 6. Quản lý phiên bản schema API và sự kiện
+## 6. Versioning API and Event Schemas
 
-Schema không chỉ tồn tại trong cơ sở dữ liệu. API, message broker, tệp trao đổi và sự kiện đều có hợp đồng dữ liệu cần được tiến hóa.
+Schemas exist outside databases too. APIs, message brokers, exchange files, and events all have data contracts that must evolve.
 
-### Thêm trường mới
+### Adding New Fields
 
-Thêm trường tùy chọn thường ít rủi ro hơn thay đổi hoặc xóa trường hiện có. Consumer cũ có thể bỏ qua trường mới nếu parser và hợp đồng cho phép. Tuy nhiên, nếu trường mới trở thành bắt buộc ngay lập tức, consumer cũ có thể không gửi nó và bị từ chối.
+Adding optional fields is usually lower risk than modifying or removing existing fields. Old consumers can ignore new fields if parsers and contracts allow it. However, if a new field becomes immediately required, old consumers may omit it and be rejected.
 
-### Thay đổi kiểu hoặc ý nghĩa trường
+### Changing Field Types or Meanings
 
-Đổi chuỗi thành số, thay đơn vị, đổi múi giờ hoặc đổi ý nghĩa trạng thái có thể phá vỡ consumer dù tên trường không đổi. Cách an toàn thường là thêm trường mới hoặc phiên bản hợp đồng mới, chuyển đổi consumer theo lộ trình rồi loại bỏ trường cũ.
+Changing strings to numbers, altering units, changing timezones, or changing status semantics can break consumers even when field names stay identical. The safe path is typically adding a new field or new contract version, migrating consumers along a roadmap, and then removing the old field.
 
-### Giá trị enum mới
+### New Enum Values
 
-Consumer có thể giả định enum chỉ chứa một tập giá trị cố định. Khi producer thêm trạng thái mới, consumer cũ có thể lỗi hoặc xử lý sai. Cần quy định cách consumer xử lý giá trị không nhận biết, ví dụ ghi nhận và đưa vào trạng thái chưa hỗ trợ thay vì làm hỏng toàn bộ luồng.
+Consumers may assume an enum contains only a fixed set of values. When a producer adds a new status, old consumers may error out or misbehave. Define how consumers handle unrecognized values—such as logging and routing to an unsupported state rather than crashing the whole flow.
 
-### Xóa hoặc đổi tên trường
+### Removing or Renaming Fields
 
-Chỉ thực hiện sau khi xác nhận mọi consumer đã chuyển đổi. Với hệ thống nhiều consumer, cần danh sách người sở hữu, phiên bản đang dùng và bằng chứng không còn truy cập trường cũ.
+Perform only after confirming all consumers have migrated. For systems with many consumers, maintain an inventory of owners, active versions, and evidence of zero access to the old field.
 
-### Quản lý schema sự kiện
+### Managing Event Schemas
 
-Với sự kiện bất đồng bộ, cần quản lý:
+For asynchronous events, manage:
 
-- Tên và phiên bản sự kiện.
-- Producer và các consumer.
-- Schema payload và ý nghĩa trường.
-- Mã định danh sự kiện và khóa tương quan.
-- Thời điểm phát, thứ tự và khả năng phát lại.
-- Quy tắc tương thích và thời gian hỗ trợ phiên bản cũ.
-- Hành vi với trường không biết hoặc giá trị enum mới.
+- Event name and version.
+- Producer and consumers.
+- Payload schema and field semantics.
+- Event ID and correlation key.
+- Emission timing, ordering, and replayability.
+- Compatibility rules and legacy-version support windows.
+- Behavior on unknown fields or new enum values.
 
-Sự kiện đã được lưu trong hàng đợi hoặc kho lịch sử có thể được phát lại sau nhiều tháng. Vì vậy, việc xóa schema cũ có thể ảnh hưởng đến consumer mới khi xử lý thông điệp lịch sử.
+Events stored in queues or historical stores may be replayed months later. Therefore, deleting old schemas can break new consumers processing historical messages.
 
-## 7. Quản lý phiên bản bộ dữ liệu kiểm thử
+## 7. Versioning Test Datasets
 
-Dữ liệu kiểm thử cũng cần được quản lý phiên bản. Một fixture có thể phụ thuộc vào schema, quy tắc nghiệp vụ và trạng thái ứng dụng tại thời điểm tạo.
+Test data also requires version control. A fixture can depend on the schema, business rules, and application state at creation time.
 
-Nếu cấu trúc dữ liệu thay đổi nhưng fixture không được cập nhật, kiểm thử có thể thất bại trước khi chạm đến hành vi cần xác minh. Ngược lại, nếu fixture tự động biến đổi mà không ghi nhận, kết quả kiểm thử có thể khó tái hiện.
+If data structures change without updating fixtures, tests can fail before reaching the behavior under verification. Conversely, if fixtures silently mutate without tracking, test results become hard to reproduce.
 
-### Thông tin nên gắn với một bộ dữ liệu
+### Information to Attach to a Dataset
 
-- Tên và định danh phiên bản.
-- Mục đích và nhóm kịch bản sử dụng.
-- Phiên bản schema tương thích.
-- Phiên bản ứng dụng hoặc hợp đồng liên quan.
-- Cách tạo hoặc seed dữ liệu.
-- Migration hoặc bước chuyển đổi cần chạy.
-- Dữ liệu đầu vào và quan hệ giữa các bản ghi.
-- Quy tắc cleanup hoặc khôi phục.
-- Nguồn gốc và giới hạn dữ liệu.
-- Chủ sở hữu và thời điểm cập nhật.
+- Name and version identifier.
+- Purpose and scenario groups using it.
+- Compatible schema version.
+- Related application or contract versions.
+- Creation or seeding method.
+- Required migrations or transformation steps.
+- Input data and inter-record relationships.
+- Cleanup or restoration rules.
+- Data origin and limitations.
+- Owner and update timestamp.
 
-Có thể lưu metadata cạnh fixture:
+Metadata can live alongside fixtures:
 
 ~~~yaml
 dataset: order-lifecycle
@@ -273,409 +273,409 @@ notes:
   - Requires the payment sandbox stub
 ~~~
 
-Đây là ví dụ định dạng minh họa. Cấu trúc thực tế cần theo quy ước của dự án. Không nên ghi bí mật, token hoặc dữ liệu cá nhân thật vào metadata hay fixture.
+This is an illustrative format example. Actual structure should follow project conventions. Never put secrets, tokens, or real personal data into metadata or fixtures.
 
-### Thay đổi fixture có kiểm soát
+### Controlled Fixture Changes
 
-Khi schema thay đổi:
+When schemas change:
 
-1. Xác định fixture nào sử dụng cấu trúc cũ.
-2. Đánh giá kịch bản nào phụ thuộc vào trường hoặc trạng thái bị thay đổi.
-3. Tạo phiên bản fixture mới hoặc migration dữ liệu có thể tái hiện.
-4. Giữ lại phiên bản cũ nếu vẫn cần kiểm tra tương thích.
-5. Chạy kiểm thử với cả dữ liệu cũ và mới trong giai đoạn chuyển tiếp.
-6. Cập nhật metadata, tài liệu và chủ sở hữu.
-7. Loại bỏ fixture cũ khi không còn kịch bản được hỗ trợ cần dùng nó.
+1. Identify which fixtures use the old structure.
+2. Assess which scenarios depend on changed fields or states.
+3. Create a new fixture version or reproducible data migration.
+4. Keep the old version if compatibility testing is still needed.
+5. Run tests with both old and new data during the transition period.
+6. Update metadata, documentation, and owners.
+7. Retire old fixtures once no supported scenario needs them.
 
-Không nên sửa fixture dùng chung mà không đánh giá ảnh hưởng đến mọi test sử dụng nó. Một thay đổi giá trị mặc định có thể làm thay đổi hàng trăm kịch bản mà không có thay đổi trong mã test.
+Do not modify shared fixtures without assessing impact on all tests using them. One default-value change can alter hundreds of scenarios without any change in test code.
 
-## 8. Kiểm tra ứng dụng cũ và mới cùng dùng một schema
+## 8. Testing Old and New Applications Sharing One Schema
 
-Trong triển khai cuốn chiếu, nhiều phiên bản ứng dụng có thể cùng chạy trong một khoảng thời gian. Schema phải hỗ trợ tất cả phiên bản đang hoạt động trong thời gian đó.
+In rolling deployments, multiple application versions run simultaneously for a period. The schema must support every active version during that window.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Ứng dụng cũ có thể đọc schema sau khi mở rộng không?
-- Ứng dụng mới có thể chạy trước hay chỉ sau migration?
-- Worker nền cũ có tiếp tục ghi dữ liệu theo định dạng cũ không?
-- Có nhiều phiên bản mobile hoặc desktop cùng kết nối không?
-- Tác vụ batch có chạy trong lúc chuyển đổi không?
-- Rollback ứng dụng có còn tương thích với schema mới không?
-- Có thể tồn tại thông điệp cũ trong hàng đợi sau khi consumer mới triển khai không?
+- Can the old application read the expanded schema?
+- Can the new application run before or only after migration?
+- Do old background workers keep writing data in the old format?
+- Are multiple mobile or desktop versions connecting simultaneously?
+- Do batch jobs run during the transition?
+- Does application rollback remain compatible with the new schema?
+- Can old messages remain in queues after new consumers deploy?
 
-### Ma trận kiểm thử phiên bản
+### Version Testing Matrix
 
-Có thể lập ma trận những tổ hợp có khả năng xuất hiện:
+Build a matrix of combinations likely to occur:
 
-| Tổ hợp | Câu hỏi cần xác minh |
+| Combination | Question to verify |
 |---|---|
-| Ứng dụng cũ + schema cũ | Hành vi hiện tại có còn đạt trước khi migration không? |
-| Ứng dụng cũ + schema mở rộng | Ứng dụng cũ có bỏ qua cấu trúc mới và tiếp tục hoạt động không? |
-| Ứng dụng mới + schema mở rộng | Ứng dụng mới có đọc/ghi đúng dữ liệu mới không? |
-| Ứng dụng mới + dữ liệu cũ | Ứng dụng mới có xử lý bản ghi chưa backfill không? |
-| Ứng dụng cũ + dữ liệu đã chuyển đổi | Ứng dụng cũ có còn đọc được trong giai đoạn chuyển tiếp không? |
-| Worker cũ + sự kiện mới | Worker có xử lý hoặc bỏ qua trường mới an toàn không? |
-| Worker mới + sự kiện lịch sử | Consumer mới có đọc được payload cũ không? |
-| Phiên bản rollback + schema hiện tại | Ứng dụng quay lui có tiếp tục hoạt động an toàn không? |
+| Old app + old schema | Does current behavior still pass before migration? |
+| Old app + expanded schema | Does the old app ignore new structures and keep working? |
+| New app + expanded schema | Does the new app read/write new data accurately? |
+| New app + old data | Does the new app handle un-backfilled records? |
+| Old app + migrated data | Can the old app still read data during transition? |
+| Old worker + new events | Does the worker handle or ignore new fields safely? |
+| New worker + historical events | Can the new consumer read old payloads? |
+| Rollback version + current schema | Can the rolled-back app continue operating safely? |
 
-Chỉ kiểm tra các tổ hợp phù hợp với chiến lược triển khai. Nếu tổ hợp nào không được hỗ trợ, phải ngăn nó xuất hiện trong vận hành hoặc ghi rõ điều kiện loại trừ.
+Test only combinations relevant to the deployment strategy. If any combination is unsupported, prevent it operationally or document the exclusion condition explicitly.
 
-## 9. Thiết kế kiểm thử migration và chuyển đổi dữ liệu
+## 9. Designing Migration and Data Transformation Tests
 
-Migration cần được kiểm tra trước khi áp dụng lên dữ liệu quan trọng. Kiểm thử nên bao gồm cả cấu trúc sau migration, dữ liệu đã chuyển đổi và khả năng ứng dụng hoạt động trong giai đoạn chuyển tiếp.
+Migrations must be tested before applying to critical data. Testing should cover post-migration structure, transformed data, and application operability during transition.
 
-### Kiểm tra trước migration
+### Pre-Migration Checks
 
-- Xác nhận schema đầu vào đúng phiên bản dự kiến.
-- Kiểm tra dữ liệu có vi phạm ràng buộc mới không.
-- Đếm bản ghi và xác định dữ liệu thiếu hoặc bất thường.
-- Kiểm tra dung lượng, thời gian và ảnh hưởng khóa.
-- Xác nhận backup hoặc phương án phục hồi.
-- Kiểm tra migration có thể chạy trong môi trường tương đương.
+- Confirm input schema matches expected version.
+- Check whether existing data violates new constraints.
+- Count records and identify missing or abnormal data.
+- Check storage capacity, execution time, and lock impact.
+- Verify backups or recovery options.
+- Confirm the migration runs cleanly in an equivalent environment.
 
-### Kiểm tra trong migration
+### In-Migration Checks
 
-- Theo dõi tiến độ và số bản ghi đã xử lý.
-- Kiểm tra hành vi khi tác vụ bị dừng.
-- Xác minh chạy lại không tạo dữ liệu trùng.
-- Kiểm tra tác động khi ứng dụng tiếp tục đọc/ghi.
-- Theo dõi lỗi, thời gian xử lý và tải hệ thống.
+- Monitor progress and processed record counts.
+- Test behavior when the job is interrupted.
+- Verify re-runs do not create duplicate data.
+- Test impact while the application continues reading/writing.
+- Monitor errors, processing time, and system load.
 
-### Kiểm tra sau migration
+### Post-Migration Checks
 
-- Schema có đúng cấu trúc và ràng buộc mong đợi không?
-- Số lượng bản ghi có hợp lý không?
-- Các quan hệ và khóa ngoại có còn hợp lệ không?
-- Giá trị được chuyển đổi có đúng quy tắc không?
-- Tổng tiền, số lượng hoặc chỉ số đối soát có thay đổi ngoài dự kiến không?
-- Ứng dụng cũ và mới có hoạt động theo ma trận tương thích không?
-- Các truy vấn quan trọng có hiệu năng chấp nhận được không?
+- Does the schema match expected structure and constraints?
+- Are record counts reasonable?
+- Are relationships and foreign keys still valid?
+- Do converted values follow rules?
+- Did total amounts, quantities, or reconciliation metrics shift unexpectedly?
+- Do old and new applications behave per the compatibility matrix?
+- Do critical queries perform acceptably?
 
-### Kiểm tra migration trên dữ liệu đại diện
+### Testing Migrations on Representative Data
 
-Dữ liệu thử nghiệm nên bao gồm:
+Test data should include:
 
-- Bản ghi bình thường.
-- Trường null hoặc thiếu.
-- Giá trị biên và giá trị lớn.
-- Dữ liệu lịch sử từ nhiều phiên bản.
-- Bản ghi trùng hoặc không nhất quán nếu hệ thống có thể chứa chúng.
-- Ký tự Unicode, định dạng ngày và múi giờ.
-- Quan hệ giữa các bảng hoặc đối tượng.
-- Bản ghi được tạo hoặc cập nhật trong lúc migration chạy.
+- Normal records.
+- Null or missing fields.
+- Boundary and large values.
+- Historical data across multiple versions.
+- Duplicate or inconsistent records if the system can contain them.
+- Unicode characters, date formats, and timezones.
+- Cross-table or cross-object relationships.
+- Records created or updated while the migration runs.
 
-Dữ liệu đại diện giúp phát hiện những giả định sai mà một bộ fixture nhỏ chỉ có dữ liệu sạch có thể bỏ qua.
+Representative data uncovers flawed assumptions that a small fixture of clean data would miss.
 
-## 10. Quản lý thứ tự triển khai ứng dụng và schema
+## 10. Managing Application and Schema Deployment Order
 
-Thứ tự triển khai là một phần của thiết kế tương thích. Một migration đúng nhưng chạy sai thời điểm vẫn có thể làm hệ thống ngừng hoạt động.
+Deployment order is part of compatibility design. A correct migration run at the wrong moment can still bring a system down.
 
-Một trình tự thường dùng cho thay đổi schema có tính mở rộng:
+A common sequence for expanding schema changes:
 
-1. Triển khai migration mở rộng, giữ cấu trúc cũ.
-2. Xác minh ứng dụng hiện tại vẫn hoạt động.
-3. Triển khai phiên bản ứng dụng có thể đọc dữ liệu cũ và mới.
-4. Chuyển đổi dữ liệu theo lô và theo dõi tiến độ.
-5. Chuyển toàn bộ ghi/đọc sang cấu trúc mới.
-6. Xác nhận không còn consumer sử dụng cấu trúc cũ.
-7. Triển khai migration contract để loại bỏ cấu trúc cũ.
-8. Chạy kiểm thử hồi quy và xác minh sau triển khai.
+1. Deploy expand migration, preserving old structures.
+2. Verify the current application still works.
+3. Deploy application version able to read both old and new data.
+4. Migrate data in batches and monitor progress.
+5. Switch all reads/writes to the new structure.
+6. Confirm zero consumers remain on the old structure.
+7. Deploy contract migration to drop old structures.
+8. Run regression tests and post-deployment verification.
 
-Không phải thay đổi nào cũng cần đủ tám bước. Với thay đổi bổ sung đơn giản, có thể ít bước hơn. Với dữ liệu lớn hoặc nhiều consumer, có thể cần nhiều giai đoạn và khoảng thời gian quan sát dài hơn.
+Not every change needs all eight steps. Simple additive changes may take fewer steps. High-volume data or many consumers may require more stages and longer observation windows.
 
-### Kiểm tra khi triển khai cuốn chiếu
+### Monitoring During Rolling Deployments
 
-Trong lúc rollout, cần theo dõi:
+During rollout, monitor:
 
-- Phiên bản ứng dụng đang chạy trên từng instance.
-- Phiên bản schema đã áp dụng.
-- Tỷ lệ request hoặc tác vụ từ mỗi phiên bản.
-- Lỗi đọc/ghi và lỗi parse dữ liệu.
-- Số bản ghi chưa chuyển đổi.
-- Consumer còn đọc trường hoặc sự kiện cũ.
-- Thông điệp đang chờ trong hàng đợi.
-- Tác vụ nền chạy theo phiên bản nào.
+- Application versions running on each instance.
+- Applied schema revision.
+- Ratio of requests or jobs per version.
+- Read/write and data parsing errors.
+- Unmigrated record counts.
+- Consumers still reading legacy fields or events.
+- Pending messages in queues.
+- Which version background jobs are running on.
 
-Nếu không có khả năng quan sát phiên bản đang hoạt động, nhóm khó biết khi nào an toàn để contract schema cũ.
+Without visibility into active versions, teams struggle to know when it is safe to contract old schemas.
 
-## 11. Lập kế hoạch rollback và roll-forward
+## 11. Planning Rollback and Roll-Forward
 
-Rollback ứng dụng không nhất thiết đồng nghĩa rollback schema. Một migration có thể không đảo ngược an toàn, đặc biệt khi dữ liệu đã bị chuyển đổi hoặc thông tin cũ đã bị xóa.
+Application rollback does not automatically mean schema rollback. A migration may not be safely reversible, especially once data has been transformed or old information deleted.
 
-Cần phân biệt:
+Distinguish:
 
-- **Rollback ứng dụng:** đưa mã thực thi về phiên bản trước.
-- **Rollback schema:** hoàn nguyên cấu trúc cơ sở dữ liệu.
-- **Khôi phục dữ liệu:** phục hồi bản ghi từ backup, log hoặc bản sao.
-- **Roll-forward:** triển khai một thay đổi mới để sửa trạng thái hiện tại mà không quay ngược toàn bộ dữ liệu.
+- **Application rollback:** reverting executable code to the previous version.
+- **Schema rollback:** reverting database structure.
+- **Data recovery:** restoring records from backups, logs, or replicas.
+- **Roll-forward:** deploying a new fix to repair current state without reverting all data.
 
-### Kiểm tra khả năng rollback
+### Checking Rollback Feasibility
 
-Trước khi phát hành, hãy xác định:
+Before releasing, determine:
 
-- Ứng dụng cũ có chạy được với schema hiện tại không?
-- Ứng dụng mới có ghi dữ liệu mà ứng dụng cũ không hiểu không?
-- Migration có thể đảo ngược mà không mất thông tin không?
-- Backup được tạo khi nào và đã kiểm tra khôi phục chưa?
-- Có thể dừng backfill và tiếp tục sau đó không?
-- Nếu schema không thể rollback, phương án roll-forward là gì?
-- Ai có quyền quyết định và thực hiện khôi phục?
+- Can the old application run against the current schema?
+- Does the new application write data that the old application cannot understand?
+- Is the migration reversible without losing information?
+- When was the backup taken and has restore been tested?
+- Can backfills be paused and resumed later?
+- If the schema cannot roll back, what is the roll-forward plan?
+- Who holds authority to decide and execute recovery?
 
-### Không mặc định migration ngược là an toàn
+### Do Not Assume Reverse Migrations Are Safe
 
-Ví dụ, khi gộp given_name và family_name thành full_name, có thể không còn cách khôi phục chính xác ranh giới ban đầu nếu quy tắc tách tên không rõ. Một migration ngược có thể tạo giá trị gần đúng nhưng làm mất thông tin.
+For example, when merging `given_name` and `family_name` into `full_name`, there may be no way to accurately restore original boundaries if name-splitting rules are ambiguous. A reverse migration may yield approximations while losing information.
 
-Với thay đổi phá hủy, nên lưu dữ liệu cũ trong giai đoạn chuyển tiếp hoặc backup đã được xác minh. Cần xác định thời hạn giữ và cách bảo vệ dữ liệu đó.
+For destructive changes, preserve old data during the transition window or take verified backups. Define retention periods and protection controls for that data.
 
-## 12. Quản lý dữ liệu tham chiếu và dữ liệu seed
+## 12. Managing Reference Data and Seed Data
 
-Dữ liệu seed thường tạo ra các giá trị cần thiết để ứng dụng hoạt động, chẳng hạn vai trò, loại trạng thái, danh mục, đơn vị tiền hoặc cấu hình mặc định.
+Seed data typically supplies values needed for the application to function, such as roles, status types, categories, currency units, or default configurations.
 
-Nếu dữ liệu seed không được quản lý phiên bản, môi trường kiểm thử và sản xuất có thể có các giá trị khác nhau. Ứng dụng mới có thể yêu cầu một mã trạng thái chưa tồn tại hoặc hiểu sai ý nghĩa của dữ liệu tham chiếu cũ.
+If seed data is unversioned, test and production environments can hold divergent values. A new application may expect a status code that does not exist yet or misinterpret old reference data.
 
-Cần:
+Ensure you:
 
-- Ghi rõ dữ liệu seed thuộc phiên bản hoặc migration nào.
-- Dùng khóa ổn định thay vì phụ thuộc tên hiển thị có thể thay đổi.
-- Tạo seed theo cách có thể chạy lại an toàn.
-- Phân biệt dữ liệu tham chiếu bắt buộc với dữ liệu mẫu.
-- Không ghi đè tùy tiện dữ liệu đã được người dùng chỉnh sửa.
-- Kiểm tra ứng dụng cũ khi có giá trị tham chiếu mới.
-- Xác minh dữ liệu seed sau migration.
+- Record which version or migration each seed belongs to.
+- Use stable keys rather than relying on mutable display names.
+- Make seeds safe to re-run (idempotent).
+- Separate mandatory reference data from sample data.
+- Never arbitrarily overwrite user-edited data.
+- Test old applications when new reference values are added.
+- Verify seed data after migrations.
 
-Ví dụ, thêm trạng thái ORDER_REVIEW có thể ảnh hưởng consumer cũ giả định chỉ có CREATED, PAID và CANCELLED. Cần kiểm tra cả nơi tạo trạng thái và tất cả nơi đọc hoặc hiển thị trạng thái đó.
+For example, adding an `ORDER_REVIEW` status can impact old consumers assuming only `CREATED`, `PAID`, and `CANCELLED` exist. Test both where statuses are created and everywhere they are read or displayed.
 
-## 13. Quản lý schema và dữ liệu trong môi trường kiểm thử
+## 13. Managing Schemas and Data in Test Environments
 
-Mỗi môi trường có thể có schema và dữ liệu ở thời điểm khác nhau. Điều này dễ xảy ra khi một nhóm chạy migration trên staging nhưng môi trường tích hợp hoặc môi trường kiểm thử khác chưa được cập nhật.
+Each environment may have schemas and data at different points in time. This easily happens when a team runs migrations on staging while integration or other test environments have not updated yet.
 
-Một môi trường kiểm thử đáng tin cậy cần biết:
+A reliable test environment must know:
 
-- Ứng dụng nào đang được triển khai.
-- Schema revision nào đã áp dụng.
-- Bộ fixture nào đang được nạp.
-- Migration seed nào đã chạy.
-- Dịch vụ nào được mock hoặc thay bằng sandbox.
-- Dữ liệu có được tạo từ đầu hay giữ lại từ lần chạy trước.
-- Cách reset và khôi phục trạng thái.
-- Người sở hữu môi trường và dữ liệu.
+- Which application version is deployed.
+- Which schema revision is applied.
+- Which fixture set is loaded.
+- Which seed migrations have run.
+- Which services are mocked or replaced by sandboxes.
+- Whether data is created fresh or retained from prior runs.
+- How to reset and restore state.
+- Who owns the environment and data.
 
-### Tạo môi trường có thể tái tạo
+### Creating Reproducible Environments
 
-Có thể dùng migration tự động, seed script có phiên bản, container hoặc môi trường tạm thời để tạo trạng thái kiểm thử. Quy trình tạo môi trường cần cho kết quả có thể dự đoán và có thể chạy lại.
+Automated migrations, versioned seed scripts, containers, or ephemeral environments can build test states. Environment provisioning must yield predictable, repeatable results.
 
-Nếu dùng snapshot, hãy ghi phiên bản schema, thời điểm tạo và những thay đổi đã áp dụng sau snapshot. Không nên dùng snapshot cũ mà không biết nó tương thích với ứng dụng hiện tại hay không.
+If using snapshots, record schema version, creation timestamp, and post-snapshot changes applied. Do not use old snapshots without knowing whether they are compatible with the current application.
 
-### Không để môi trường trôi phiên bản
+### Preventing Environment Version Drift
 
-Schema drift xảy ra khi các môi trường có cấu trúc khác nhau ngoài dự kiến. Có thể phát hiện bằng cách so sánh migration đã áp dụng, metadata schema hoặc kiểm tra cấu trúc tự động.
+Schema drift occurs when environments diverge structurally in unexpected ways. Detect drift by comparing applied migrations, schema metadata, or automated structure checks.
 
-Khi phát hiện drift, cần xác định nguồn gốc và đưa môi trường về trạng thái đã quản lý. Tránh sửa trực tiếp schema trên một môi trường mà không ghi nhận migration tương ứng.
+When drift is detected, trace its source and bring the environment back to a managed state. Avoid editing schemas directly in one environment without recording a corresponding migration.
 
-## 14. Thiết kế ma trận kiểm thử tương thích
+## 14. Designing a Compatibility Test Matrix
 
-Ma trận tương thích giúp nhóm chọn những tổ hợp phiên bản cần xác minh. Nó nên dựa trên thời điểm triển khai thực tế, không phải mọi tổ hợp có thể tưởng tượng.
+A compatibility matrix helps the team choose which version combinations to verify. It should be grounded in actual deployment timelines rather than every imaginable combination.
 
-Ví dụ:
+Example:
 
-| Ứng dụng | Schema | Dataset | Mục tiêu |
+| Application | Schema | Dataset | Objective |
 |---|---|---|---|
-| Phiên bản hiện tại | Schema hiện tại | Fixture hiện tại | Đường cơ sở trước thay đổi |
-| Phiên bản hiện tại | Schema mở rộng | Fixture hiện tại | Xác nhận ứng dụng cũ vẫn chạy |
-| Phiên bản mới | Schema mở rộng | Fixture cũ | Xác nhận đọc dữ liệu lịch sử |
-| Phiên bản mới | Schema mở rộng | Fixture mới | Xác nhận hành vi mục tiêu |
-| Phiên bản rollback | Schema sau migration | Dữ liệu sau backfill | Xác nhận khả năng quay lui ứng dụng |
-| Worker cũ | Schema sự kiện mới | Sự kiện mới | Xác nhận consumer cũ xử lý an toàn |
-| Worker mới | Schema sự kiện cũ | Sự kiện lịch sử | Xác nhận consumer mới đọc được dữ liệu cũ |
+| Current version | Current schema | Current fixture | Baseline before change |
+| Current version | Expanded schema | Current fixture | Confirm old app still runs |
+| New version | Expanded schema | Old fixture | Confirm reading historical data |
+| New version | Expanded schema | New fixture | Confirm target behavior |
+| Rollback version | Post-migration schema | Backfilled data | Confirm app rollback capability |
+| Old worker | New event schema | New event | Confirm old consumer handles safely |
+| New worker | Old event schema | Historical event | Confirm new consumer reads old data |
 
-Có thể bổ sung API, broker, phiên bản mobile, cấu hình và nhà cung cấp bên ngoài. Với số tổ hợp lớn, ưu tiên các tổ hợp tồn tại trong rollout, rollback và xử lý dữ liệu lịch sử.
+APIs, brokers, mobile versions, configurations, and external providers can be added. When combinations are numerous, prioritize those present during rollout, rollback, and historical data processing.
 
-### Các tầng kiểm thử trong ma trận
+### Test Levels in the Matrix
 
-- Kiểm thử đơn vị xác minh quy tắc chuyển đổi và xử lý dữ liệu.
-- Kiểm thử migration xác minh cấu trúc và hậu điều kiện.
-- Kiểm thử hợp đồng xác minh producer và consumer tương thích.
-- Kiểm thử tích hợp xác minh ứng dụng hoạt động với schema và dữ liệu thật.
-- Kiểm thử hệ thống xác minh hành trình xuyên nhiều phiên bản nếu rollout cho phép.
-- Kiểm thử vận hành xác minh giám sát, phục hồi và khả năng tiếp tục migration.
+- Unit tests verify conversion rules and data handling logic.
+- Migration tests verify structure and post-conditions.
+- Contract tests verify producer and consumer compatibility.
+- Integration tests verify the application works with real schemas and data.
+- System tests verify cross-version journeys if rollout permits them.
+- Operational tests verify monitoring, recovery, and migration resumability.
 
-Không cần lặp cùng một assertion ở mọi tầng. Mỗi tầng nên cung cấp loại bằng chứng phù hợp.
+Avoid repeating the exact same assertions at every level. Each level should provide the appropriate type of evidence.
 
-## 15. Ví dụ tổng hợp: đổi trường tổng tiền của đơn hàng
+## 15. Comprehensive Example: Changing the Order Total Amount Field
 
-Giả sử hệ thống hiện có trường total_amount lưu giá trị dạng số thực. Nhóm muốn chuyển sang cấu trúc gồm amount_minor (số nguyên theo đơn vị nhỏ nhất) và currency_code để tránh mơ hồ về đơn vị và tiền tệ.
+Suppose the system currently has a `total_amount` field storing floating-point values. The team wants to move to a structure with `amount_minor` (integer in minor units) and `currency_code` to eliminate unit and currency ambiguity.
 
-### Rủi ro cần xem xét
+### Risks to Consider
 
-- Ứng dụng cũ vẫn đọc total_amount.
-- Ứng dụng mới cần amount_minor và currency_code.
-- Dữ liệu lịch sử có thể đã làm tròn khác nhau.
-- Consumer API có thể hiểu amount theo đơn vị cũ.
-- Báo cáo và tác vụ đối soát có thể tiếp tục đọc trường cũ.
-- Rollback ứng dụng có thể cần total_amount được duy trì.
-- Các đơn hàng nhiều loại tiền không thể gộp tổng một cách tùy tiện.
+- Old application still reads `total_amount`.
+- New application requires `amount_minor` and `currency_code`.
+- Historical data may have been rounded differently.
+- API consumers may interpret amount in the old unit.
+- Reports and reconciliation jobs may continue reading the old field.
+- Application rollback may require `total_amount` to be maintained.
+- Multi-currency orders cannot have totals arbitrarily summed together.
 
-### Kế hoạch chuyển đổi
+### Transition Plan
 
-1. Thêm amount_minor và currency_code, giữ total_amount.
-2. Triển khai ứng dụng tương thích có thể đọc dạng mới nếu có và xử lý bản ghi cũ.
-3. Backfill dữ liệu từ total_amount theo quy tắc làm tròn và tiền tệ đã thống nhất.
-4. Đối soát số lượng, tổng giá trị và các trường hợp có sai số.
-5. Chuyển ứng dụng mới sang ghi và đọc cấu trúc mới.
-6. Theo dõi consumer, báo cáo và tác vụ còn sử dụng total_amount.
-7. Xác nhận khả năng rollback ứng dụng trong thời gian chuyển tiếp.
-8. Chỉ loại bỏ total_amount sau khi không còn consumer và đã có quyết định về dữ liệu lịch sử.
+1. Add `amount_minor` and `currency_code`, keeping `total_amount`.
+2. Deploy compatible application able to read the new form if present and handle legacy records.
+3. Backfill data from `total_amount` per agreed rounding and currency rules.
+4. Reconcile record counts, total values, and rounding discrepancies.
+5. Switch new application to write and read the new structure.
+6. Monitor consumers, reports, and jobs still using `total_amount`.
+7. Confirm application rollback feasibility during the transition window.
+8. Drop `total_amount` only after zero consumers remain and historical data decisions are settled.
 
-### Kiểm thử cần có
+### Required Tests
 
-| Kiểm thử | Bằng chứng |
+| Test | Evidence |
 |---|---|
-| Chuyển đổi số tiền thông thường | amount_minor và currency_code đúng |
-| Giá trị biên và làm tròn | Quy tắc làm tròn được áp dụng nhất quán |
-| Bản ghi thiếu currency | Có quy tắc xử lý hoặc được đưa vào danh sách điều tra |
-| Dữ liệu lịch sử | Ứng dụng mới đọc được bản ghi cũ |
-| Ứng dụng cũ trên schema mở rộng | Không lỗi khi có cột mới |
-| Ứng dụng mới trên schema mở rộng | Đọc và ghi đúng cấu trúc mới |
-| Báo cáo và đối soát | Tổng số liệu không lệch ngoài ngưỡng đã định |
-| Rollback ứng dụng | Phiên bản cũ vẫn đọc được dữ liệu trong giai đoạn hỗ trợ |
+| Normal amount conversion | `amount_minor` and `currency_code` are accurate |
+| Boundary values and rounding | Rounding rules applied consistently |
+| Records missing currency | Handled by rule or flagged for investigation |
+| Historical data | New application reads legacy records |
+| Old app on expanded schema | No errors when new columns exist |
+| New app on expanded schema | Reads and writes new structure accurately |
+| Reports and reconciliation | Totals do not drift beyond defined thresholds |
+| Application rollback | Old version still reads data during support window |
 
-Ví dụ minh họa vì sao thay đổi kiểu dữ liệu cần cả kiểm thử schema, dữ liệu, ứng dụng và consumer. Một migration thành công không đủ để xác nhận kết quả nghiệp vụ đúng.
+This example illustrates why data type changes require schema, data, application, and consumer tests. A passing migration alone does not verify correct business outcomes.
 
-## 16. Theo dõi tiến độ và bằng chứng tương thích
+## 16. Tracking Progress and Compatibility Evidence
 
-Trong quá trình chuyển đổi, nhóm cần biết phần nào đã hoàn thành và phần nào còn phụ thuộc. Có thể theo dõi bằng một bảng:
+During a transition, the team needs to know what is done and what remains dependent. Track progress with a table:
 
-| Hạng mục | Trạng thái | Bằng chứng hoặc điều kiện hoàn tất |
+| Item | Status | Evidence or completion criteria |
 |---|---|---|
-| Migration mở rộng | Hoàn tất | Schema mới được áp dụng và ứng dụng cũ vẫn chạy |
-| Ứng dụng tương thích | Hoàn tất | Kiểm thử với schema mở rộng đạt |
-| Backfill | Đang chạy | Tiến độ, lỗi và checkpoint được theo dõi |
-| Đối soát dữ liệu | Chờ xác minh | Số lượng và giá trị khớp quy tắc |
-| Consumer mới | Đang triển khai | Hợp đồng và sự kiện lịch sử được kiểm tra |
-| Loại bỏ trường cũ | Chưa bắt đầu | Chờ xác nhận không còn consumer |
-| Kế hoạch rollback | Đã thử nghiệm | Có bằng chứng phục hồi hoặc roll-forward |
+| Expand migration | Completed | New schema applied and old app still running |
+| Compatible app | Completed | Tests against expanded schema pass |
+| Backfill | In progress | Progress, errors, and checkpoints monitored |
+| Data reconciliation | Pending verification | Counts and values match rules |
+| New consumers | Deploying | Contracts and historical events tested |
+| Drop old field | Not started | Waiting for confirmation of zero consumers |
+| Rollback plan | Tested | Recovery or roll-forward evidence exists |
 
-Trạng thái cần phản ánh kết quả thực tế. Không nên đánh dấu migration hoàn tất chỉ vì tiến trình kết thúc; phải xác minh dữ liệu. Không nên đánh dấu consumer đã chuyển đổi chỉ vì mã mới được triển khai; cần xác nhận phiên bản đang hoạt động và không còn truy cập hợp đồng cũ.
+Status must reflect actual verification. Do not mark a migration done merely because the process finished; verify the data. Do not mark a consumer migrated merely because new code deployed; confirm active versions and zero access to the old contract.
 
-### Gắn bằng chứng với lần triển khai
+### Linking Evidence to Deployments
 
-Mỗi lần triển khai hoặc migration quan trọng nên ghi:
+Each significant deployment or migration should record:
 
-- Phiên bản ứng dụng.
+- Application version.
 - Schema revision.
-- Bộ dữ liệu hoặc seed version.
-- Migration đã chạy.
-- Kết quả kiểm thử tương thích.
-- Số liệu đối soát.
-- Ngoại lệ hoặc rủi ro còn lại.
-- Người phê duyệt và thời điểm.
+- Dataset or seed version.
+- Applied migrations.
+- Compatibility test results.
+- Reconciliation figures.
+- Remaining exceptions or risks.
+- Approver and timestamp.
 
-Thông tin này giúp điều tra sự cố sau phát hành và tái tạo môi trường khi cần.
+This information supports post-release incident investigation and environment reproduction when needed.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-- **Đồng nhất phiên bản ứng dụng và schema:** dẫn đến giả định sai về thời điểm và khả năng tương thích.
-- **Đổi tên hoặc xóa cột ngay:** ứng dụng cũ có thể còn đọc hoặc ghi cấu trúc cũ.
-- **Chỉ kiểm tra migration chạy thành công:** dữ liệu có thể bị chuyển sai dù câu lệnh không lỗi.
-- **Không kiểm tra dữ liệu cũ:** ứng dụng mới có thể chỉ hoạt động với dữ liệu vừa tạo.
-- **Không xét worker và tác vụ nền:** chúng có thể tiếp tục dùng schema hoặc sự kiện cũ sau khi ứng dụng web đã cập nhật.
-- **Không quản lý phiên bản fixture:** dữ liệu kiểm thử không còn tương thích nhưng không rõ nguyên nhân.
-- **Backfill không thể tiếp tục an toàn:** tác vụ bị gián đoạn có thể tạo trùng hoặc bỏ sót.
-- **Không kiểm tra rollout cuốn chiếu:** phiên bản cũ và mới có thể cùng chạy và ghi dữ liệu khác nhau.
-- **Giả định rollback ứng dụng đồng nghĩa rollback schema:** dữ liệu đã chuyển đổi có thể không thể hoàn nguyên.
-- **Xóa schema cũ quá sớm:** consumer lịch sử, báo cáo hoặc tiến trình chậm vẫn có thể phụ thuộc.
-- **Không theo dõi schema drift:** các môi trường có cấu trúc khác nhau làm kết quả kiểm thử không đáng tin cậy.
-- **Không lưu bằng chứng phiên bản:** khó tái hiện sự cố và xác định tổ hợp đã chạy.
-- **Bỏ qua ý nghĩa nghiệp vụ:** schema có thể tương thích về kiểu nhưng không tương thích về đơn vị hoặc ngữ nghĩa.
+- **Equating application version with schema version:** leads to wrong assumptions about timing and compatibility.
+- **Renaming or dropping columns immediately:** old applications may still read or write old structures.
+- **Testing only that a migration runs without error:** data may convert wrongly even if SQL succeeds.
+- **Not testing legacy data:** the new application may work only on newly created data.
+- **Ignoring workers and background jobs:** they may keep using old schemas or events after web apps update.
+- **Not versioning fixtures:** test data silently becomes incompatible without clear cause.
+- **Non-resumable backfills:** interrupted jobs can create duplicates or skip records.
+- **Not testing rolling deployments:** old and new versions may run concurrently and write different data.
+- **Assuming app rollback means schema rollback:** converted data may be irreversible.
+- **Dropping old schemas too early:** historical consumers, reports, or slow jobs may still depend on them.
+- **Not tracking schema drift:** divergent environments make test results unreliable.
+- **Not saving version evidence:** hard to reproduce incidents and identify which combination ran.
+- **Ignoring business semantics:** schemas can be type-compatible yet incompatible in units or meaning.
 
-## 18. Danh sách rà soát trước khi thay đổi schema hoặc dữ liệu
+## 18. Pre-Change Review Checklist for Schema or Data Changes
 
-Trước một thay đổi có ảnh hưởng đến schema, dữ liệu hoặc ứng dụng, có thể rà soát:
+Before a change impacting schemas, data, or applications, review:
 
-| Khía cạnh | Câu hỏi |
+| Aspect | Question |
 |---|---|
-| Phạm vi | Thành phần, ứng dụng và consumer nào sử dụng dữ liệu này? |
-| Phiên bản | Phiên bản ứng dụng, schema, API, sự kiện và fixture hiện tại là gì? |
-| Tương thích | Tổ hợp phiên bản nào cần cùng hoạt động trong rollout? |
-| Migration | Thay đổi có mở rộng trước, chuyển đổi và thu hẹp sau không? |
-| Dữ liệu cũ | Bản ghi lịch sử được đọc và chuyển đổi như thế nào? |
-| Dữ liệu mới | Ứng dụng cũ có thể gặp bản ghi mới không? |
-| Tác vụ nền | Worker, batch và consumer có dùng hợp đồng cũ không? |
-| Backfill | Có thể chia lô, tiếp tục và đối soát không? |
-| Kiểm thử | Có kiểm thử migration, hợp đồng và ứng dụng cũ/mới không? |
-| Rollback | Có thể rollback ứng dụng? Schema và dữ liệu có phục hồi được không? |
-| Quan sát | Có metric, log và số liệu để biết chuyển đổi đã hoàn tất không? |
-| Quyền sở hữu | Ai chịu trách nhiệm migration, dữ liệu, ứng dụng và quyết định contract? |
+| Scope | Which components, apps, and consumers use this data? |
+| Versions | What are current app, schema, API, event, and fixture versions? |
+| Compatibility | Which version combinations must coexist during rollout? |
+| Migration | Does the change expand first, migrate, and contract later? |
+| Legacy data | How are historical records read and converted? |
+| New data | Can the old app encounter newly written records? |
+| Background jobs | Do workers, batches, and consumers use old contracts? |
+| Backfill | Can it be batched, resumed, and reconciled? |
+| Testing | Are migrations, contracts, and old/new apps tested? |
+| Rollback | Can the app roll back? Can schemas and data recover? |
+| Observability | Do metrics, logs, and counts show when transition completes? |
+| Ownership | Who owns migrations, data, apps, and contract decisions? |
 
-Nếu câu trả lời cho một rủi ro quan trọng chưa rõ, cần làm rõ trước khi triển khai thay đổi phá vỡ tương thích.
+If the answer for a critical risk is unclear, clarify it before deploying breaking changes.
 
-## 19. Mẫu kế hoạch quản lý phiên bản
+## 19. Versioning Management Plan Template
 
-Có thể dùng mẫu sau cho một thay đổi dữ liệu:
+The following template can be used for a data change:
 
 ~~~text
-TÊN THAY ĐỔI:
-MỤC TIÊU NGHIỆP VỤ:
-PHẠM VI THÀNH PHẦN:
+CHANGE NAME:
+BUSINESS OBJECTIVE:
+COMPONENT SCOPE:
 
-PHIÊN BẢN HIỆN TẠI:
-- Ứng dụng:
+CURRENT VERSIONS:
+- Application:
 - Schema:
-- API / sự kiện:
+- API / events:
 - Dataset / seed:
-- Worker / batch:
+- Workers / batches:
 
-PHIÊN BẢN MỤC TIÊU:
-- Ứng dụng:
+TARGET VERSIONS:
+- Application:
 - Schema:
-- API / sự kiện:
+- API / events:
 - Dataset / seed:
 
-TƯƠNG THÍCH:
-- Ứng dụng cũ với schema mở rộng:
-- Ứng dụng mới với dữ liệu cũ:
-- Consumer cũ với payload mới:
-- Consumer mới với dữ liệu lịch sử:
-- Tổ hợp không hỗ trợ:
+COMPATIBILITY:
+- Old app with expanded schema:
+- New app with legacy data:
+- Old consumer with new payload:
+- New consumer with historical data:
+- Unsupported combinations:
 
-KẾ HOẠCH:
+PLAN:
 1. Expand:
-2. Deploy ứng dụng tương thích:
+2. Deploy compatible app:
 3. Backfill / migrate:
-4. Đối soát:
-5. Chuyển consumer:
+4. Reconcile:
+5. Switch consumers:
 6. Contract:
 
-KIỂM THỬ:
+TESTING:
 - Migration:
-- Dữ liệu cũ và mới:
-- Hợp đồng:
-- Rollout cuốn chiếu:
+- Old and new data:
+- Contracts:
+- Rolling rollout:
 - Rollback / roll-forward:
-- Kiểm thử sau triển khai:
+- Post-deployment verification:
 
-QUAN SÁT:
-- Số bản ghi đã chuyển:
-- Số bản ghi còn lại:
-- Lỗi đọc / ghi:
-- Consumer còn dùng cấu trúc cũ:
+OBSERVABILITY:
+- Records migrated:
+- Records remaining:
+- Read / write errors:
+- Consumers still using old structure:
 
-TRÁCH NHIỆM:
-- Chủ sở hữu schema:
-- Chủ sở hữu dữ liệu:
-- Chủ sở hữu ứng dụng:
-- Chủ sở hữu consumer:
-- Người phê duyệt:
+OWNERSHIP:
+- Schema owner:
+- Data owner:
+- Application owner:
+- Consumer owner:
+- Approver:
 
-RỦI RO CÒN LẠI:
-ĐIỀU KIỆN HOÀN TẤT:
-THỜI ĐIỂM XEM XÉT LẠI:
+REMAINING RISKS:
+COMPLETION CRITERIA:
+REVIEW DATE:
 ~~~
 
-Mẫu cần được điều chỉnh theo kiến trúc. Với thay đổi nhỏ, có thể ghi trong pull request hoặc tài liệu migration. Với thay đổi lớn, nhiều consumer hoặc dữ liệu quan trọng, nên có kế hoạch chuyển đổi riêng và bằng chứng cho từng giai đoạn.
+Adapt the template to your architecture. For small changes, document inside pull requests or migration docs. For major changes, multiple consumers, or critical data, maintain a dedicated transition plan and stage-by-stage evidence.
 
-## Kết luận
+## Conclusion
 
-Quản lý phiên bản dữ liệu cùng schema và ứng dụng là việc kiểm soát quan hệ tương thích trong suốt quá trình phát triển, triển khai và vận hành. Nhóm cần phân biệt phiên bản ứng dụng, schema, hợp đồng và bộ dữ liệu; xác định tổ hợp phiên bản được hỗ trợ; thiết kế migration theo từng bước; và kiểm tra cả dữ liệu lịch sử lẫn dữ liệu mới.
+Versioning data alongside schemas and applications is about controlling compatibility throughout development, deployment, and operations. Teams must distinguish application, schema, contract, and dataset versions; identify supported version combinations; design step-by-step migrations; and test both historical and new data.
 
-Khi fixture, seed, schema và migration đều có phiên bản cùng chủ sở hữu rõ ràng, nhóm có thể tái tạo môi trường, xác minh ứng dụng cũ và mới, phát hiện sớm lỗi chuyển đổi và đưa ra quyết định rollback hoặc roll-forward có căn cứ. Bằng chứng tương thích cần được ghi lại cùng phiên bản ứng dụng, schema và dữ liệu của mỗi lần chạy để kết quả kiểm thử có thể giải thích và tái hiện được.
+When fixtures, seeds, schemas, and migrations all have explicit versions and owners, teams can reproduce environments, verify old and new applications, catch conversion bugs early, and make well-grounded rollback or roll-forward decisions. Compatibility evidence should be recorded alongside the application, schema, and data versions of every run so test results remain explainable and reproducible.

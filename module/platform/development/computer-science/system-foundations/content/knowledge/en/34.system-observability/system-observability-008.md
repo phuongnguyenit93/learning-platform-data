@@ -1,102 +1,102 @@
-# Theo dõi lời gọi hệ thống, stack và hồ sơ lấy mẫu
+# Tracing System Calls, Call Stacks, and Sampling Profiles
 
-Khi một chương trình chạy chậm, treo hoặc tiêu thụ CPU bất thường, chỉ nhìn vào mã nguồn thường chưa đủ để xác định nguyên nhân. Chương trình có thể đang tính toán trong không gian người dùng, chờ kernel hoàn tất I/O, tranh chấp khóa giữa các luồng hoặc liên tục chuyển đổi giữa user mode và kernel mode. Theo dõi lời gọi hệ thống, thu thập stack trace và lập hồ sơ lấy mẫu cung cấp ba góc nhìn bổ sung để tìm ra đường đi thực tế của chương trình.
+When a program runs slowly, hangs, or consumes abnormal CPU, looking at source code alone is rarely enough to pinpoint the cause. The program might be computing in user space, waiting on the kernel to finish I/O, contending on locks across threads, or switching continuously between user mode and kernel mode. System call tracing, stack traces, and sampling profiles provide three complementary perspectives on the program's actual execution path.
 
-Bài này tập trung vào ba câu hỏi:
+This lesson focuses on three questions:
 
-- **Chương trình yêu cầu hệ điều hành làm gì?** Theo dõi system call cho biết lời gọi, đối số, kết quả và thời gian thực hiện.
-- **Mã nào đã dẫn chương trình đến vị trí hiện tại?** Stack trace cho biết chuỗi hàm đang hoạt động tại một thời điểm hoặc tại một sự kiện.
-- **CPU dành thời gian ở đâu?** Sampling profiler lấy mẫu định kỳ để ước lượng những hàm và nhánh gọi đang tiêu thụ CPU.
+- **What is the program asking the operating system to do?** System call tracing reveals calls, arguments, results, and durations.
+- **Which code brought the program to its current point?** Stack traces show the chain of active functions at a point in time or at an event.
+- **Where is the CPU spending its time?** Sampling profilers sample periodically to estimate which functions and call paths consume CPU.
 
-Các ví dụ lệnh sử dụng Linux và công cụ **strace**, **gdb**, **perf**. Khái niệm có thể áp dụng cho hệ điều hành và công cụ quan sát khác, dù tên lệnh và cơ chế thu thập sẽ khác nhau.
+Command examples use Linux and the tools **strace**, **gdb**, and **perf**. The concepts apply to other operating systems and observability tools, even when command names and collection mechanisms differ.
 
-## 1. Vị trí của các kỹ thuật trong hệ thống
+## 1. Where Each Technique Fits in the System
 
-Một tiến trình thông thường chạy mã ứng dụng ở **user mode**. Ở chế độ này, mã ứng dụng bị giới hạn quyền truy cập phần cứng và tài nguyên hệ thống. Khi cần mở tệp, đọc dữ liệu từ socket, tạo tiến trình, chờ sự kiện hoặc yêu cầu một dịch vụ được kernel quản lý, chương trình đi qua giao diện **system call** để chuyển quyền điều khiển sang **kernel mode**.
+A typical process runs application code in **user mode**. In this mode, application code has restricted access to hardware and system resources. When it needs to open a file, read from a socket, spawn a process, wait for events, or request a kernel-managed service, the program crosses the **system call** interface to transfer control to **kernel mode**.
 
-Một lời gọi thư viện như **fopen()** có thể thực hiện nhiều thao tác nội bộ và cuối cùng gọi một hoặc nhiều system call như **openat()**, **read()** và **close()**. Ngược lại, nhiều hàm thư viện chỉ tính toán trong user mode nên không tạo system call. Vì vậy, số lượng lời gọi hàm trong mã nguồn không đồng nghĩa với số lượng lần chuyển vào kernel.
+A library call like **fopen()** may perform internal work and ultimately invoke one or more system calls such as **openat()**, **read()**, and **close()**. Conversely, many library functions compute purely in user mode and generate no system calls. Thus, the number of function calls in source code does not equate to the number of kernel transitions.
 
-Trong quá trình thực thi, mỗi luồng có ngăn xếp lời gọi riêng. Stack lưu các khung gọi hàm (stack frame), thường chứa địa chỉ quay về, dữ liệu phục vụ lời gọi và một phần trạng thái của hàm. Khi chương trình chuyển vào kernel, kernel cũng sử dụng ngăn xếp dành cho hoạt động trong kernel. Stack trace thường trình bày các khung hàm theo thứ tự từ vị trí đang chạy ngược về các hàm đã gọi nó.
+During execution, each thread maintains its own call stack. The stack stores stack frames typically holding return addresses, call data, and local state. When execution enters the kernel, the kernel uses a dedicated kernel stack as well. A stack trace generally presents frames ordered from the currently executing location back up through its callers.
 
-Ba kỹ thuật quan sát nhìn vào các phần khác nhau:
+The three observability techniques examine different aspects:
 
-| Kỹ thuật | Dữ liệu quan sát | Câu hỏi phù hợp |
+| Technique | Observed Data | Suitable Questions |
 |---|---|---|
-| Theo dõi system call | Tên lời gọi, đối số, giá trị trả về, lỗi và thời gian | Tiến trình đang tương tác với kernel như thế nào? |
-| Stack trace | Chuỗi hàm tại một thời điểm hoặc khi có sự kiện | Đường gọi nào dẫn đến thao tác hoặc trạng thái này? |
-| Sampling profile | Các mẫu vị trí CPU và call stack theo thời gian | Hàm nào chiếm phần lớn thời gian CPU? |
+| System call tracing | Call name, arguments, return value, error, and duration | How is the process interacting with the kernel? |
+| Stack trace | Function call chain at a point in time or on an event | Which call path led to this operation or state? |
+| Sampling profile | Samples of CPU instruction pointers and call stacks over time | Which functions consume the largest share of CPU time? |
 
-Không kỹ thuật nào tự giải thích toàn bộ hệ thống. Kết hợp chúng giúp nối hành vi ở cấp kernel với đường gọi trong ứng dụng và chi phí CPU.
+No single technique explains the whole system alone. Combining them connects kernel-level behavior with application call paths and CPU cost.
 
-## 2. Theo dõi lời gọi hệ thống
+## 2. Tracing System Calls
 
-### 2.1. System call cung cấp thông tin gì?
+### 2.1. What Information Does a System Call Provide?
 
-Một system call thường có các thành phần có thể quan sát:
+An observable system call typically includes:
 
-- **Tên lời gọi:** ví dụ **openat**, **read**, **write**, **futex**, **connect**, **poll** hoặc **epoll_wait**.
-- **Đối số:** chẳng hạn đường dẫn tệp, file descriptor, địa chỉ socket, kích thước dữ liệu hoặc thời gian chờ.
-- **Kết quả:** số byte đã đọc, file descriptor mới, số sự kiện sẵn sàng hoặc giá trị trả về.
-- **Lỗi:** khi lời gọi thất bại, công cụ có thể hiển thị mã lỗi như **ENOENT**, **EACCES** hoặc **ECONNREFUSED**.
-- **Thời gian:** khoảng thời gian từ lúc vào lời gọi đến lúc lời gọi trả quyền điều khiển về user mode.
+- **Call name:** for example **openat**, **read**, **write**, **futex**, **connect**, **poll**, or **epoll_wait**.
+- **Arguments:** such as file path, file descriptor, socket address, buffer size, or timeout.
+- **Result:** bytes read, newly opened file descriptor, ready event count, or return value.
+- **Error:** when a call fails, tools can show error codes like **ENOENT**, **EACCES**, or **ECONNREFUSED**.
+- **Duration:** elapsed time from entering the call until control returns to user mode.
 
-Ví dụ, một dòng đầu ra minh họa của **strace** có thể trông như sau:
+For example, illustrative **strace** output might look like:
 
     14:22:10.123456 openat(AT_FDCWD, "/var/data.bin", O_RDONLY) = 3 <0.000091>
     14:22:10.123610 read(3, ..., 4096) = 4096 <0.000084>
     14:22:10.124001 connect(5, ..., ...) = -1 ECONNREFUSED <0.000327>
 
-Dòng đầu cho biết chương trình mở tệp và nhận file descriptor **3**. Dòng thứ hai đọc được 4096 byte. Dòng cuối cho biết kết nối thất bại với lỗi **ECONNREFUSED**. Thời gian trong dấu ngoặc nhọn là thời gian quan sát được cho lời gọi, không phải phép đo riêng phần CPU kernel đã sử dụng.
+The first line shows the program opening a file and receiving file descriptor **3**. The second reads 4096 bytes. The last shows a connection failing with **ECONNREFUSED**. The duration in angle brackets is the observed wall time of the call, not a separate measurement of kernel CPU time consumed.
 
-### 2.2. Dùng strace để quan sát một tiến trình
+### 2.2. Using `strace` to Observe a Process
 
-Có thể chạy một chương trình dưới sự theo dõi:
+You can launch a program under tracing:
 
     strace -f -ttT -yy -o trace.log ./my-app
 
-Các tùy chọn thường dùng:
+Common options:
 
-- **-f:** theo dõi cả tiến trình con được tạo ra.
-- **-tt:** in dấu thời gian với độ phân giải cao.
-- **-T:** in thời lượng của từng system call.
-- **-yy:** bổ sung thông tin diễn giải file descriptor khi có thể.
-- **-o trace.log:** ghi kết quả vào tệp.
+- **-f:** trace child processes/threads spawned by the target.
+- **-tt:** print high-resolution timestamps.
+- **-T:** print the duration of each system call.
+- **-yy:** annotate file descriptors with extra context when possible.
+- **-o trace.log:** write output to a file.
 
-Nếu chương trình đã chạy, có thể gắn vào PID của nó:
+If the program is already running, attach to its PID:
 
     strace -f -ttT -p "$PID" -e trace=read,write,openat,connect,accept4,poll,ppoll,epoll_wait,futex
 
-Tùy chọn **-e trace=...** giới hạn những system call được ghi nhận. Lọc theo nhóm lời gọi liên quan giúp log ngắn hơn và giảm chi phí quan sát. Tên lời gọi có thể khác nhau giữa các phiên bản kernel, kiến trúc và ứng dụng.
+The **-e trace=...** option restricts which system calls are recorded. Filtering to relevant calls keeps logs shorter and reduces tracing overhead. System call names vary across kernel versions, architectures, and applications.
 
-Để xem thống kê tổng hợp thay vì từng sự kiện:
+To inspect aggregated statistics instead of individual events:
 
     strace -c -f -- ./my-app
 
-Bảng tổng hợp thường có số lần gọi, số lỗi, thời gian tích lũy và thời gian trung bình. Nó giúp nhận ra lời gọi nào xuất hiện nhiều hoặc chiếm nhiều thời gian quan sát. Tuy nhiên, số lần gọi lớn chưa chắc là nguyên nhân chính: một lời gọi có thể rất nhanh, còn một lời gọi hiếm có thể chờ lâu.
+The summary table typically reports call counts, errors, cumulative time, and average time. It highlights frequent calls or those accounting for high observed wall time. However, a high call count is not automatically the primary bottleneck: a call may be very fast, whereas an infrequent call might block for a long time.
 
-### 2.3. Đọc dấu hiệu trong kết quả
+### 2.3. Interpreting Patterns in Output
 
-Một số mẫu thường gặp:
+Common patterns:
 
-- Nhiều **openat()** hoặc **stat()** có thể cho thấy chương trình liên tục tra cứu tệp hoặc metadata. Cần kiểm tra đường đi dữ liệu và khả năng tái sử dụng kết quả.
-- Nhiều **read()** và **write()** nhỏ có thể gợi ý kích thước I/O chưa phù hợp hoặc cách gom dữ liệu chưa hiệu quả. Nhưng số lần gọi tự nó chưa chứng minh I/O vật lý đang xảy ra; dữ liệu đọc có thể đã nằm trong page cache.
-- **futex()** thường xuất hiện khi runtime hoặc thư viện đồng bộ hóa luồng. Nó có thể phản ánh chờ khóa, đánh thức luồng hoặc hoạt động đồng bộ bình thường. Cần xem thời lượng, tần suất và stack gọi trước khi kết luận có tranh chấp khóa.
-- **poll()**, **ppoll()** và **epoll_wait()** thường cho thấy chương trình đang chờ sự kiện I/O. Thời gian chờ dài có thể là hành vi mong đợi của một máy chủ nhàn rỗi.
-- **connect()** thất bại với **ECONNREFUSED** cho biết kết nối bị từ chối tại đích hoặc trên đường đi. Cần kết hợp với cấu hình mạng và trạng thái dịch vụ đích để tìm nguyên nhân.
+- Frequent **openat()** or **stat()** calls can indicate the program repeatedly looks up files or metadata. Check data paths and opportunities to reuse results.
+- Many small **read()** and **write()** calls may point to suboptimal I/O sizes or inefficient buffering. However, call counts alone do not prove physical disk I/O is occurring; reads may be served from the page cache.
+- **futex()** commonly appears in runtimes or thread synchronization libraries. It can reflect lock waiting, thread wakeups, or normal synchronization. Check duration, frequency, and call stacks before concluding lock contention.
+- **poll()**, **ppoll()**, and **epoll_wait()** typically indicate a program waiting on I/O events. Long waits can be completely expected behavior for an idle server.
+- **connect()** failing with **ECONNREFUSED** indicates the connection was refused at the target or along the path. Combine with network configuration and target service status to find the cause.
 
-Thời lượng system call là thời gian trôi qua trong lúc lời gọi chưa trả về. Khoảng thời gian này có thể bao gồm xử lý trong kernel, chờ thiết bị hoặc mạng, chờ một luồng khác và thời gian bị scheduler tạm dừng. Vì vậy, thời gian tích lũy trong **strace** không đồng nghĩa với lượng CPU mà tiến trình đã tiêu thụ.
+System call duration is elapsed time while the call has not yet returned. That interval can include kernel work, device or network wait, waiting on another thread, and time preempted by the scheduler. Therefore, cumulative time in **strace** does not equal CPU time consumed by the process.
 
-### 2.4. Giới hạn của system call tracing
+### 2.4. Limitations of System Call Tracing
 
-**strace** thường dựa vào cơ chế **ptrace** để quan sát tiến trình. Việc dừng và tiếp tục tiến trình tại các điểm vào/ra system call có thể làm thay đổi thời gian chạy, đặc biệt với ứng dụng có tần suất system call cao. Đây là **observer effect**: công cụ quan sát có thể tác động đến đối tượng đang đo.
+**strace** commonly relies on the **ptrace** mechanism to observe a process. Stopping and resuming a process on system call entry and exit can significantly alter execution timing, especially in syscall-heavy applications. This is the **observer effect**: the measurement tool perturbs the system being measured.
 
-Ngoài ra, system call trace có thể chứa đường dẫn tệp, địa chỉ mạng, nội dung bộ đệm hoặc dữ liệu nhạy cảm trong đối số. Khi thu thập trên hệ thống thật, hãy giới hạn lời gọi, PID và thời gian theo dõi; bảo vệ tệp log như dữ liệu vận hành có kiểm soát truy cập.
+Additionally, system call traces can expose file paths, network addresses, buffer contents, or sensitive arguments. When collecting in production, narrow the calls, PIDs, and duration; protect trace files as access-controlled operational data.
 
-## 3. Stack trace và cách đọc đường gọi
+## 3. Stack Traces and Reading Call Paths
 
-### 3.1. Stack trace biểu diễn điều gì?
+### 3.1. What Does a Stack Trace Represent?
 
-Stack trace là ảnh chụp chuỗi khung gọi hàm của một luồng tại một thời điểm. Một stack trace minh họa có thể có dạng:
+A stack trace is a snapshot of a thread's function call chain at a moment in time. An illustrative stack trace might look like:
 
     #0  wait_for_event()
     #1  event_loop()
@@ -104,199 +104,198 @@ Stack trace là ảnh chụp chuỗi khung gọi hàm của một luồng tại 
     #3  worker_thread()
     #4  start_thread()
 
-Đọc từ trên xuống dưới, luồng đang ở **wait_for_event()**, được gọi bởi **event_loop()**, rồi **serve_connection()** và các hàm khởi tạo luồng. Stack trace cho biết đường gọi đã dẫn đến vị trí hiện tại. Nó không cho biết toàn bộ lịch sử trước đó, cũng không tự chứng minh hàm phía trên là nguyên nhân gốc.
+Reading top to bottom, the thread is currently inside **wait_for_event()**, called by **event_loop()**, which was called by **serve_connection()**, down to thread startup. A stack trace shows the call path that led to the current point. It does not reveal full prior execution history, nor does it prove the topmost function is the root cause.
 
-Stack trace hữu ích khi:
+Stack traces are useful when:
 
-- Một tiến trình bị treo hoặc một luồng chờ quá lâu.
-- Ứng dụng gặp lỗi và cần biết chuỗi hàm dẫn đến vị trí lỗi.
-- Cần xác định system call nào được gọi từ đường mã nào.
-- Cần xem các luồng đang chạy hoặc chờ ở những điểm nào.
-- Cần giải thích vì sao một hàm xuất hiện trong hồ sơ lấy mẫu.
+- A process hangs or a thread stalls for too long.
+- An application fails and you need the call chain leading to the error site.
+- You need to see which code path invoked a specific system call.
+- You want to inspect where various threads are running or waiting.
+- You need to explain why a function appears in a sampling profile.
 
-### 3.2. Thu thập stack của các luồng
+### 3.2. Collecting Thread Stacks
 
-Với ứng dụng native có symbol phù hợp, **gdb** có thể lấy backtrace của từng luồng:
+For native applications with suitable symbols, **gdb** can capture backtraces for every thread:
 
     gdb -q -batch -ex "thread apply all bt" -p "$PID"
 
-Lệnh yêu cầu debugger gắn vào tiến trình và in backtrace của mọi luồng. Việc attach có thể tạm dừng tiến trình trong lúc thu thập, vì vậy cần cân nhắc tác động lên dịch vụ có yêu cầu độ trễ nghiêm ngặt.
+This attaches the debugger to the process and prints backtraces across all threads. Attaching can pause the process briefly while collecting stacks, so weigh the impact on latency-sensitive services.
 
-Để diễn giải stack tốt hơn, cần có symbol và thông tin gỡ lỗi phù hợp. Nếu binary đã bị loại bỏ symbol, stack có thể chỉ hiện địa chỉ hoặc tên thư viện mà thiếu tên hàm và số dòng. Bản build có debug information thường giúp ánh xạ địa chỉ về hàm và mã nguồn chính xác hơn.
+For clearer interpretation, symbols and debug info are needed. If a binary is stripped, stacks may show only raw addresses or library names without function names or line numbers. Builds with debug information map addresses accurately to functions and source lines.
 
-### 3.3. Vì sao stack trace có thể thiếu hoặc sai lệch?
+### 3.3. Why Stack Traces Can Be Incomplete or Skewed
 
-Việc dựng lại stack (stack unwinding) cần thông tin về cách khôi phục khung gọi. Một số yếu tố làm kết quả không đầy đủ:
+Reconstructing a call stack (stack unwinding) requires knowing how to recover caller frames. Several factors can make output incomplete:
 
-- **Compiler optimization:** hàm có thể được inline, tail-call hoặc tái sắp xếp; khung hàm trong mã nguồn không nhất thiết xuất hiện thành một frame riêng.
-- **Frame pointer:** một số bản build tối ưu hóa hoặc loại bỏ frame pointer. Công cụ cần thông tin unwind khác, chẳng hạn DWARF, để dựng stack.
-- **Thiếu symbol:** địa chỉ máy vẫn có thể thu thập được nhưng khó quy về tên hàm.
-- **JIT và runtime:** mã được biên dịch khi chạy cần cơ chế cung cấp symbol và ánh xạ địa chỉ riêng.
-- **Stack của luồng khác:** mỗi luồng có call stack riêng. Một stack trace chỉ đại diện cho luồng hoặc mẫu đã được thu thập.
-- **Lập trình bất đồng bộ:** callback, coroutine hoặc task có thể tiếp tục trên luồng khác. Stack vật lý tại một thời điểm có thể không thể hiện đầy đủ chuỗi quan hệ logic của task.
+- **Compiler optimization:** functions may be inlined, tail-call optimized, or reordered; source-level functions do not always appear as distinct frames.
+- **Frame pointers:** optimized builds sometimes omit frame pointers. Tools then need alternative unwind metadata, such as DWARF, to reconstruct stacks.
+- **Missing symbols:** raw machine addresses can be captured yet remain hard to map to function names.
+- **JIT and runtimes:** dynamically compiled code requires dedicated mechanisms to publish symbol tables and address mappings.
+- **Other threads' stacks:** each thread has its own stack. A stack trace reflects only the sampled or inspected thread.
+- **Asynchronous programming:** callbacks, coroutines, or tasks can resume on different threads. A physical call stack at one instant may not display the full logical chain of a task.
 
-Cần phân biệt stack trace với nội dung thô của vùng nhớ stack. Stack trace là cách công cụ diễn giải các frame gọi hàm; nó không phải bản sao đầy đủ của mọi byte trong vùng nhớ stack.
+Distinguish a stack trace from raw stack memory contents. A stack trace is the tool's interpretation of call frames, not a raw dump of every byte on the stack.
 
-## 4. Hồ sơ lấy mẫu (sampling profile)
+## 4. Sampling Profiles
 
-### 4.1. Cơ chế lấy mẫu
+### 4.1. Sampling Mechanism
 
-Sampling profiler ghi nhận trạng thái chương trình theo những khoảng thời gian định kỳ hoặc tại các sự kiện đã chọn. Với CPU sampling, công cụ lấy mẫu bộ đếm lệnh (program counter) và thường cố gắng thu thập call stack tại thời điểm lấy mẫu. Sau nhiều mẫu, công cụ tổng hợp số mẫu gắn với từng hàm hoặc nhánh gọi.
+A sampling profiler records program state at periodic intervals or selected events. With CPU sampling, the tool samples the program counter (instruction pointer) and usually attempts to capture the call stack at each sample. Across many samples, the tool aggregates counts associated with each function or call branch.
 
-Giả sử profiler lấy 99 mẫu mỗi giây trong 30 giây, tổng cộng có khoảng 2970 mẫu. Nếu một hàm xuất hiện trong 900 mẫu, tỷ lệ mẫu gắn với hàm đó xấp xỉ 30%. Đây là ước lượng thống kê về phần thời gian CPU được lấy mẫu ở đường thực thi đó, không phải số lần hàm được gọi.
+Suppose a profiler takes 99 samples per second for 30 seconds, totaling roughly 2,970 samples. If a function appears in 900 samples, roughly 30% of samples hit that execution path. This is a statistical estimate of CPU time spent along that path, not an exact count of how many times the function was called.
 
-Lấy mẫu thường ít xâm lấn hơn việc ghi mọi lời gọi hàm hoặc mọi system call, nhưng vẫn có chi phí. Tần suất lấy mẫu cao hơn tạo nhiều dữ liệu và có thể tăng overhead. Mẫu ít thì kết quả nhiễu hơn, đặc biệt với các hàm chạy rất ngắn hoặc workload biến động mạnh.
+Sampling is usually far less invasive than tracing every function call or system call, though it still carries overhead. Higher sampling rates produce more data and higher overhead. Too few samples yield noisy estimates, especially for short-lived functions or spiky workloads.
 
-### 4.2. Tạo CPU profile bằng perf
+### 4.2. Collecting a CPU Profile with `perf`
 
-Có thể thu thập profile khi khởi chạy chương trình:
+You can profile a program from launch:
 
     perf record -F 99 -g -- ./my-app
     perf report
 
-Hoặc thu thập một tiến trình đang chạy trong khoảng 30 giây:
+Or attach to a running process for 30 seconds:
 
     perf record -F 99 -g -p "$PID" -- sleep 30
     perf report
 
-Trong đó:
+Where:
 
-- **record** thu thập các mẫu và lưu vào tệp dữ liệu perf.
-- **-F 99** yêu cầu tần suất lấy mẫu khoảng 99 Hz.
-- **-g** yêu cầu thu thập call graph để xem các frame gọi hàm.
-- **-p "$PID"** giới hạn việc thu thập vào tiến trình có PID tương ứng.
-- **sleep 30** xác định khoảng thời gian thu thập trong ví dụ attach tiến trình.
+- **record** captures samples and writes them to a perf data file.
+- **-F 99** sets sampling frequency around 99 Hz.
+- **-g** records call graphs so caller frames can be inspected.
+- **-p "$PID"** restricts collection to the specified PID.
+- **sleep 30** defines the capture window in the attach example.
 
-Nếu môi trường thiếu frame pointer hoặc cần phương pháp unwind khác, có thể thử DWARF:
+If the binary lacks frame pointers or needs an alternative unwinding strategy, try DWARF:
 
     perf record -F 99 --call-graph dwarf -p "$PID" -- sleep 30
 
-Phương pháp phù hợp phụ thuộc cách binary được biên dịch, kiến trúc, phiên bản kernel và cấu hình **perf**. Việc đọc symbol cũng phụ thuộc quyền truy cập và gói debug information đã cài đặt.
+The right method depends on how the binary was compiled, architecture, kernel version, and **perf** setup. Symbol resolution also depends on permissions and installed debug info packages.
 
-### 4.3. Đọc profile và flame graph
+### 4.3. Reading Profiles and Flame Graphs
 
-Trong **perf report**, có thể sắp xếp các hàm theo tỷ lệ mẫu để tìm điểm nóng. Hai khái niệm cần phân biệt:
+In **perf report**, functions can be sorted by sample share to locate hot spots. Distinguish two metrics:
 
-- **Self time:** mẫu được quy trực tiếp cho hàm đang xét, không tính các hàm con.
-- **Inclusive time:** tổng mẫu trong hàm và toàn bộ nhánh hàm con của nó.
+- **Self time:** samples attributed directly to the function itself, excluding callees.
+- **Inclusive time:** total samples inside the function plus all of its descendant callees.
 
-Một hàm có inclusive time cao có thể chỉ là hàm điều phối gọi đến một hàm con đắt đỏ. Khi tìm nơi cần tối ưu, hãy xem cả self time và các nhánh con.
+A function with high inclusive time may merely be a coordinator calling an expensive helper. When looking for optimization targets, inspect both self time and child branches.
 
-Flame graph biểu diễn call stack bằng các khung xếp chồng. Chiều cao thể hiện độ sâu của chuỗi gọi; chiều rộng của một khung thể hiện tỷ lệ mẫu thuộc nhánh đó. Trục ngang thường dùng để sắp xếp các stack, **không phải trục thời gian**. Một khung rộng cho thấy nhánh đó chiếm nhiều mẫu hơn trong khoảng thu thập.
+Flame graphs visualize call stacks as stacked bars. Vertical height represents call stack depth; frame width represents the proportion of samples in that branch. The horizontal axis is typically sorted alphabetically or by stack grouping—**it is not a time axis**. A wide frame simply means that path accounted for more samples during the collection window.
 
-Khi đọc flame graph:
+When reading a flame graph:
 
-1. Tìm các khung rộng ở phía trên hoặc trong nhánh đang quan tâm.
-2. Mở rộng xuống các hàm con để phân biệt hàm điều phối với điểm nóng thực sự.
-3. So sánh self time và inclusive time.
-4. Đối chiếu với workload và thời điểm thu thập để tránh tối ưu một đường chạy không đại diện.
+1. Look for wide plateaus near the top or inside branches of interest.
+2. Follow frames downward to separate coordinator wrappers from actual hot spots.
+3. Compare self time and inclusive time.
+4. Cross-check against workload and capture timing so you do not optimize an unrepresentative path.
 
-### 4.4. CPU sampling không đo mọi loại độ trễ
+### 4.4. CPU Sampling Does Not Measure Every Type of Latency
 
-CPU sampling chủ yếu cho biết tiến trình đang chạy trên CPU ở đâu khi mẫu được lấy. Nếu luồng đang ngủ chờ mạng, chờ ổ đĩa hoặc chờ khóa, nó có thể không xuất hiện trong CPU profile trong phần lớn thời gian chờ.
+CPU sampling primarily shows where the process is executing on CPU when samples fire. If a thread is sleeping waiting for network, disk, or locks, it will not show up in an on-CPU profile for most of that wait.
 
-Do đó:
+Therefore:
 
-- CPU profile tập trung ở một hàm tính toán có thể chỉ ra CPU-bound workload.
-- CPU profile không có điểm nóng rõ ràng trong khi độ trễ cao có thể gợi ý chương trình đang chờ I/O, khóa hoặc tài nguyên khác.
-- Muốn biết luồng đã chờ ở đâu, có thể cần system call tracing, scheduler tracing hoặc off-CPU profiling.
-- Muốn đo độ trễ end-to-end, cần thêm timestamp hoặc tracing ở ranh giới request và các thành phần phụ thuộc.
+- A CPU profile concentrated in a compute function suggests a CPU-bound workload.
+- A CPU profile with no clear hot spot despite high latency suggests the program may be waiting on I/O, locks, or external resources.
+- To see where threads waited, you may need system call tracing, scheduler tracing, or off-CPU profiling.
+- To measure end-to-end latency, add timestamps or distributed tracing across request boundaries and dependencies.
 
-Không nên kết luận rằng ứng dụng không có vấn đề chỉ vì CPU profile không có hàm nào chiếm tỷ lệ lớn. Công cụ có thể đang trả lời một câu hỏi khác với câu hỏi về độ trễ.
+Never conclude an application has no issues simply because no function dominates the CPU profile. The tool may be answering a different question than why latency is high.
 
-## 5. Kết hợp system call, stack và sampling profile
+## 5. Combining System Calls, Stacks, and Sampling Profiles
 
-Ba loại dữ liệu trở nên hữu ích nhất khi được thu thập có mục đích và đối chiếu với nhau.
+These three data sources are strongest when gathered purposefully and correlated.
 
-| Dấu hiệu | Góc nhìn cần kiểm tra | Hướng điều tra |
+| Signal | Perspective to Check | Investigation Direction |
 |---|---|---|
-| CPU cao, một nhánh chiếm nhiều mẫu | CPU profile và stack | Xác định hàm tính toán hoặc vòng lặp nóng |
-| Độ trễ cao, CPU thấp | System call và trạng thái luồng | Tìm I/O, chờ sự kiện, khóa hoặc phụ thuộc bên ngoài |
-| Nhiều **futex()** kéo dài | System call và stack của các luồng | Kiểm tra khóa, thứ tự đồng bộ và điểm tranh chấp |
-| Nhiều **read()**/**write()** nhỏ | System call và profile | Xem cách gom dữ liệu, bộ đệm và chi phí xử lý |
-| Nhiều lần mở cùng đường dẫn | System call và stack | Tìm nơi lặp lại thao tác tra cứu hoặc mở tệp |
-| Một system call chậm | Thời lượng syscall và stack người gọi | Xác định luồng gọi, đối số và tài nguyên đang chờ |
+| High CPU, one branch dominates samples | CPU profile and stacks | Identify compute-heavy function or hot loop |
+| High latency, low CPU | System calls and thread states | Look for I/O, event waits, locks, or external dependencies |
+| Frequent long **futex()** calls | System calls and thread stacks | Inspect locks, synchronization order, and contention points |
+| Many small **read()**/**write()** calls | System calls and profile | Review batching, buffering, and processing overhead |
+| Repeated opens on the same path | System calls and stacks | Find repeated lookups or uncached file opens |
+| One slow system call | Syscall duration and caller stack | Identify calling thread, arguments, and waited resource |
 
-Một quy trình điều tra thực tế có thể tiến hành như sau:
+A practical investigation flow:
 
-1. **Xác định triệu chứng và phạm vi.** Ghi lại PID, loại workload, khoảng thời gian, mức CPU, độ trễ và tỷ lệ lỗi. Chọn một khoảng thu thập đại diện.
-2. **Đặt giả thuyết.** Ví dụ: ứng dụng chờ I/O, tranh chấp khóa hoặc tiêu thụ CPU trong bước giải mã dữ liệu.
-3. **Quan sát system call có chọn lọc.** Dùng **strace** trên một tiến trình hoặc một nhóm system call phù hợp. Tìm lời gọi có tần suất hoặc thời lượng đáng chú ý.
-4. **Lấy stack tại vị trí cần giải thích.** Nếu một system call hoặc trạng thái chờ đáng chú ý, tìm stack của luồng liên quan để xác định đường gọi trong ứng dụng.
-5. **Thu thập CPU profile.** Dùng **perf** trong khoảng thời gian tương ứng để tìm nhánh thực thi chiếm CPU.
-6. **Đối chiếu theo thời gian và luồng.** Kiểm tra PID/TID, timestamp, container và workload. Không ghép hai kết quả khác thời điểm như thể chúng mô tả cùng một sự kiện.
-7. **Kiểm chứng giả thuyết.** Thay đổi một yếu tố có kiểm soát, chạy lại workload tương đương và so sánh độ trễ, CPU cùng các dấu hiệu quan sát.
+1. **Define symptoms and scope.** Record PID, workload type, time window, CPU level, latency, and error rate. Pick a representative capture window.
+2. **Form hypotheses.** For example: waiting on I/O, lock contention, or spending CPU decoding payloads.
+3. **Trace system calls selectively.** Run **strace** on one process or a targeted set of system calls. Spot calls with notable frequency or duration.
+4. **Capture stacks where explanation is needed.** When a syscall or wait stands out, inspect thread stacks to locate the application call path.
+5. **Collect a CPU profile.** Run **perf** during a matching window to find CPU-consuming paths.
+6. **Correlate by time and thread.** Match PID/TID, timestamps, container context, and workload. Do not combine captures from different times as if they describe the same event.
+7. **Verify hypotheses.** Change one factor under control, replay an equivalent workload, and compare latency, CPU, and observed signals.
 
-### 5.1. Ví dụ: độ trễ cao nhưng CPU thấp
+### 5.1. Example: High Latency with Low CPU
 
-Giả sử một dịch vụ có độ trễ phản hồi tăng, trong khi CPU vẫn thấp. CPU profile không cho thấy một hàm tính toán nào chiếm ưu thế. Khi theo dõi system call, thấy các luồng thường xuyên chờ trong **epoll_wait()** hoặc **poll()**.
+Suppose a service shows rising response latency while CPU stays low. CPU profiling shows no dominant computation function. Tracing system calls reveals threads spending significant time in **epoll_wait()** or **poll()**.
 
-Dấu hiệu này cho biết các luồng dành thời gian chờ sự kiện. Nó chưa xác định sự kiện nào bị chậm. Bước tiếp theo là xem stack của các luồng, kiểm tra thời gian chờ, số kết nối đang hoạt động và trạng thái dịch vụ phụ thuộc. Nếu ứng dụng chờ phản hồi từ dịch vụ khác, cần tiếp tục đo ở ranh giới request và kết nối mạng.
+This indicates threads are spending time waiting for events, though not yet which event is slow. Next, inspect thread stacks, wait timeouts, active connection counts, and downstream service health. If the application awaits replies from another service, measure across request boundaries and network connections.
 
-Kết luận hợp lý ở giai đoạn này là ứng dụng đang dành nhiều thời gian chờ. Chưa đủ bằng chứng để quy trách nhiệm cho CPU, ổ đĩa hoặc mạng nếu chưa đo các thành phần đó.
+A valid intermediate conclusion is that the application is spending time waiting. There is not yet sufficient evidence to blame CPU, disk, or network before measuring those components.
 
-### 5.2. Ví dụ: CPU cao trong một nhánh gọi
+### 5.2. Example: High CPU in a Call Branch
 
-Một chương trình xử lý tệp có CPU tăng mạnh. **perf report** cho thấy nhiều mẫu nằm trong **parse_record()** và các hàm con của nó. Flame graph cũng có một nhánh rộng bắt nguồn từ hàm phân tích dữ liệu.
+A file-processing program exhibits surging CPU. **perf report** shows many samples inside **parse_record()** and its callees. A flame graph likewise shows a wide branch rooted at the parsing function.
 
-Stack cho biết đường gọi từ vòng xử lý tệp đến **parse_record()**. Nếu system call trace cho thấy số lần **read()** không tăng tương ứng, khả năng đáng kiểm tra là chi phí phân tích sau khi dữ liệu đã được đọc vào bộ nhớ. Có thể đo riêng bước parse, kiểm tra thuật toán, cấp phát bộ nhớ và xử lý chuỗi.
+Stacks reveal the path from the file loop into **parse_record()**. If system call tracing shows **read()** counts did not rise proportionally, a hypothesis worth testing is parsing overhead after data is already in memory. Benchmark parsing separately and inspect algorithms, memory allocations, and string handling.
 
-Profile giúp ưu tiên vùng mã có chi phí CPU cao. Sau khi tối ưu, cần chạy lại cùng loại dữ liệu và so sánh profile mới để xác nhận thay đổi đã giảm chi phí thực tế.
+Profiles help prioritize high-CPU code paths. After optimizing, replay the same input data and compare the new profile to confirm actual cost dropped.
 
-## 6. Các yếu tố môi trường ảnh hưởng đến kết quả
+## 6. Environmental Factors Affecting Results
 
-### 6.1. Tiến trình, luồng và container
+### 6.1. Processes, Threads, and Containers
 
-PID trong container có thể khác PID nhìn từ host do PID namespace. Một công cụ chạy trên host và một công cụ chạy trong container có thể hiển thị các định danh khác nhau cho cùng tiến trình. Khi ghép dữ liệu, cần xác định đúng host PID, container PID và TID.
+A PID inside a container can differ from the PID seen from the host due to PID namespaces. Tools run on the host and inside the container can report different identifiers for the same process. When correlating data, verify host PID, container PID, and TID.
 
-Giới hạn CPU, memory và I/O trong cgroup cũng ảnh hưởng đến hành vi. Một tiến trình có thể chờ vì bị giới hạn tài nguyên hoặc vì các tiến trình khác cùng chia sẻ tài nguyên. Profile chỉ nhìn vào một PID có thể bỏ qua nguyên nhân nằm ở môi trường chạy.
+Cgroup CPU, memory, and I/O limits also shape behavior. A process may stall due to resource throttling or noisy neighbors sharing resources. Profiling only one PID can miss constraints imposed by the runtime environment.
 
-### 6.2. Quyền và cấu hình kernel
+### 6.2. Permissions and Kernel Settings
 
-Các công cụ quan sát có thể bị giới hạn bởi quyền người dùng, cấu hình bảo mật, **perf_event_paranoid**, chính sách container hoặc khả năng hỗ trợ của kernel. Nếu công cụ không thu thập được kernel stack hay symbol, cần kiểm tra cấu hình và quyền trước khi diễn giải dữ liệu thiếu.
+Observability tools can be restricted by user privileges, security policies, **perf_event_paranoid**, container capabilities, or kernel support. If a tool fails to capture kernel stacks or resolve symbols, check configuration and permissions before interpreting missing data.
 
-Việc cần quyền cao không có nghĩa là nên chạy mọi công cụ với quyền cao trên hệ thống sản xuất. Hãy dùng quyền tối thiểu đủ cho câu hỏi đang điều tra và tuân thủ chính sách vận hành.
+Needing elevated privileges does not justify running everything as unrestricted root in production. Use least privilege sufficient for the question and adhere to operational policies.
 
-### 6.3. Chi phí và quyền riêng tư
+### 6.3. Overhead and Privacy
 
-Ghi mọi system call có thể tạo log rất lớn và làm thay đổi timing. Sampling profile tạo ít sự kiện hơn nhưng vẫn tiêu tốn CPU và bộ nhớ. Stack và symbol cũng có thể để lộ tên hàm, cấu trúc nội bộ và thông tin triển khai.
+Recording every system call generates huge logs and perturbs timing. Sampling profiles produce fewer events yet still consume CPU and memory. Stacks and symbols can also expose function names, internal structures, and implementation details.
 
-Khi thu thập trên môi trường thật:
+When collecting in live environments:
 
-- Giới hạn tiến trình, system call, tần suất và thời lượng.
-- Ưu tiên lấy mẫu hoặc lọc sự kiện trước khi tăng mức chi tiết.
-- Tránh ghi nội dung bộ đệm hoặc đối số có thể chứa thông tin bí mật.
-- Giới hạn quyền đọc và thời gian lưu log/profile.
-- So sánh với số liệu trước khi bật công cụ để nhận biết observer effect.
+- Scope targets by process, syscall filter, sampling rate, and duration.
+- Prefer sampling or targeted event filters before turning up verbosity.
+- Avoid recording buffers or arguments containing secrets.
+- Restrict read access and retention for logs and profiles.
+- Compare baseline metrics before enabling tools to spot observer effects.
 
-## 7. Chọn kỹ thuật theo câu hỏi
+## 7. Choosing a Technique by Question
 
-Có thể dùng các câu hỏi sau để chọn công cụ:
+Use these questions to pick the right tool:
 
-- Cần biết tiến trình mở tệp, kết nối mạng hay chờ khóa? Bắt đầu bằng system call tracing.
-- Cần biết hàm nào đã gọi một system call hoặc luồng đang dừng ở đâu? Thu thập stack trace.
-- Cần tìm nhánh tiêu thụ CPU trong một workload? Dùng sampling profiler.
-- Cần tìm nguyên nhân độ trễ khi CPU thấp? Kết hợp system call, stack, scheduler hoặc off-CPU tracing và tracing ở cấp request.
-- Cần quan sát có chọn lọc trên hệ thống tải cao? Có thể xem xét các công cụ dựa trên eBPF hoặc tracepoint, sau khi đánh giá hỗ trợ kernel, quyền và overhead.
+- Need to know which files, network connections, or locks a process touches? Start with system call tracing.
+- Need to know which function invoked a syscall or where threads are stalled? Collect stack traces.
+- Need to find CPU-consuming paths in a workload? Use a sampling profiler.
+- Need to diagnose high latency when CPU is low? Combine syscalls, stacks, scheduler or off-CPU tracing, and request-level tracing.
+- Need selective, low-overhead tracing on high-load systems? Consider eBPF- or tracepoint-based tools after assessing kernel support, permissions, and overhead.
 
-Không nên chọn công cụ chỉ vì nó tạo ra nhiều dữ liệu. Hãy bắt đầu từ câu hỏi, chọn tín hiệu có thể trả lời câu hỏi đó, rồi tăng độ chi tiết khi bằng chứng cho thấy cần thiết.
+Do not pick a tool just because it produces lots of output. Start from the question, select the signal that answers it, and increase detail only when evidence calls for it.
 
-## 8. Kiểm tra mức độ hiểu
+## 8. Checking Understanding
 
-Một kỹ sư quan sát một tiến trình và thấy **strace** ghi nhận một số lần **futex()** có thời lượng dài. CPU profile lại không cho thấy một hàm tính toán nào chiếm nhiều mẫu.
+An engineer observes a process and sees **strace** recording several long **futex()** calls. Meanwhile, the CPU profile shows no compute function taking many samples.
 
-Cách diễn giải phù hợp là tiến trình có thể đang dành thời gian chờ đồng bộ hoặc một luồng khác. Cần kiểm tra stack của các luồng, tần suất và ngữ cảnh **futex()** để tìm đường gọi và loại chờ. Chỉ riêng tên system call chưa chứng minh có deadlock; một lần chờ khóa ngắn hoặc chờ điều kiện có thể là hoạt động bình thường.
+The appropriate interpretation is that the process may be spending time waiting on synchronization or another thread. Inspect thread stacks, frequency, and context of the **futex()** calls to find the call path and wait reason. The system call name alone does not prove deadlock; brief lock waits or condition waits can be normal behavior.
 
-Một trường hợp khác: CPU profile cho thấy **compress_block()** chiếm tỷ lệ mẫu lớn, trong khi system call trace chỉ có ít thao tác I/O. Khi đó, cần ưu tiên xem thuật toán nén, kích thước khối và cách cấp phát bộ nhớ. Việc tăng số lần đọc tệp sẽ không giải quyết điểm nóng đã được profile chỉ ra.
+In another case, a CPU profile shows **compress_block()** dominating samples, while system call tracing shows few I/O operations. Prioritize investigating the compression algorithm, block size, and memory allocations. Increasing file read concurrency will not fix the hot spot revealed by the CPU profile.
 
-Có thể tự kiểm tra bằng cách trả lời:
+Test your understanding by answering:
 
-1. Vì sao một lời gọi thư viện không nhất thiết tạo system call?
-2. Thời lượng của system call khác CPU time như thế nào?
-3. Stack trace cho biết thông tin gì và không cho biết thông tin gì?
-4. Vì sao sampling profile là ước lượng thống kê thay vì bộ đếm chính xác số lần gọi hàm?
-5. Vì sao CPU profile có thể không chỉ ra nguyên nhân của một độ trễ cao?
-6. Khi nào cần kết hợp system call tracing với stack trace và sampling profile?
+1. Why does a library function call not necessarily trigger a system call?
+2. How does system call duration differ from CPU time?
+3. What information does a stack trace provide, and what does it omit?
+4. Why is a sampling profile a statistical estimate rather than an exact call counter?
+5. Why can a CPU profile fail to reveal the cause of high latency?
+6. When should you combine system call tracing with stack traces and sampling profiles?
 
-Khi trả lời được các câu hỏi này, người học có thể chọn đúng loại bằng chứng để phân biệt chi phí tính toán, chi phí tương tác với kernel và thời gian chờ trong một hệ thống đang chạy.
-
+Answering these questions equips you to choose the right evidence to separate compute cost, kernel interaction cost, and waiting time in a running system.

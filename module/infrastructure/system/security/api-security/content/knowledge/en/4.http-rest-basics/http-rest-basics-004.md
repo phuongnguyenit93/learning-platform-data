@@ -1,55 +1,55 @@
-# Status code nhất quán với kết quả bảo mật
+# Consistent Status Codes Aligned with Security Outcomes
 
-HTTP status code là một phần của hợp đồng API. Nó cho client biết request đã thành công, cần xác thực, bị từ chối, không hợp lệ, xung đột với trạng thái hiện tại hay tạm thời không thể xử lý. Trong thiết kế `SECURITY_API_SECURITY`, status code còn ảnh hưởng trực tiếp đến cách client retry, cách hệ thống ghi nhận sự cố và lượng thông tin mà API tiết lộ về tài nguyên.
+HTTP status codes are part of the API contract. They tell the client whether a request succeeded, requires authentication, was denied, is invalid, conflicts with current state, or is temporarily unable to be processed. In `SECURITY_API_SECURITY` design, status codes also directly affect how clients retry, how systems log incidents, and how much information an API reveals about resources.
 
-Một API được bảo vệ tốt cần thiết kế bảo mật theo từng endpoint, đối tượng dữ liệu và luồng nghiệp vụ. Vì vậy, kết quả HTTP phải phản ánh đúng quyết định xác thực, phân quyền, validation và kiểm soát lạm dụng tài nguyên. Trả `200 OK` cho một thao tác bị từ chối, dùng lẫn lộn `401` với `403`, hoặc tiết lộ tài nguyên qua thông báo `404` không nhất quán đều làm suy yếu hợp đồng và có thể tạo thêm rủi ro.
+A well-protected API requires security designed per endpoint, data object, and business flow. Consequently, HTTP outcomes must accurately reflect authentication, authorization, validation, and resource-abuse controls. Returning `200 OK` for a denied action, mixing up `401` and `403`, or leaking resource existence through inconsistent `404` responses weakens the contract and can introduce additional risk.
 
-## 1. Status code là một phần của ranh giới bảo mật
+## 1. Status Codes Are Part of the Security Boundary
 
-Client thường dựa vào status code để quyết định bước tiếp theo:
+Clients typically rely on status codes to decide what to do next:
 
-- Gặp `401`, client có thể yêu cầu người dùng đăng nhập hoặc làm mới thông tin xác thực.
-- Gặp `403`, client hiểu rằng danh tính hiện tại không được phép thực hiện hành động.
-- Gặp `404`, client có thể dừng truy cập tài nguyên hoặc hiển thị trạng thái không tìm thấy.
-- Gặp `409`, client có thể tải lại trạng thái mới và yêu cầu người dùng giải quyết xung đột.
-- Gặp `429` hoặc `503`, client có thể chờ trước khi thử lại.
-- Gặp `5xx`, hệ thống vận hành cần điều tra lỗi phía server hoặc dịch vụ phụ thuộc.
+- Upon receiving `401`, the client may prompt the user to log in or refresh credentials.
+- Upon receiving `403`, the client understands the current identity is not allowed to perform the action.
+- Upon receiving `404`, the client may stop accessing the resource or display a not-found state.
+- Upon receiving `409`, the client may reload the latest state and ask the user to resolve the conflict.
+- Upon receiving `429` or `503`, the client may wait before retrying.
+- Upon receiving `5xx`, operations teams need to investigate server-side or dependency errors.
 
-Nếu API trả sai mã, client có thể retry một thao tác không được phép, bỏ qua lỗi xác thực, hiển thị dữ liệu không chính xác hoặc tạo ra nhiều side effect. Status code không thay thế authorization, validation hay rate limit; nó phải là kết quả trung thực của các kiểm soát đó.
+If an API returns the wrong code, clients may retry unauthorized operations, skip authentication handling, display inaccurate data, or trigger unintended side effects. Status codes do not replace authorization, validation, or rate limiting; they must faithfully reflect the decisions of those controls.
 
-Một quyết định cho request nên đi theo thứ tự có chủ đích:
+Request evaluation should follow a deliberate order:
 
-1. Xác định route và method có tồn tại, được hỗ trợ không.
-2. Xác thực danh tính và kiểm tra tính hợp lệ của credential.
-3. Xác định phạm vi tenant, actor và tài nguyên được tham chiếu.
-4. Kiểm tra quyền trên object, action và field.
-5. Kiểm tra cấu trúc, dữ liệu đầu vào và điều kiện workflow.
-6. Thực hiện thao tác, rồi trả status code phù hợp với kết quả thực tế.
+1. Determine whether the route and method exist and are supported.
+2. Authenticate identity and verify credential validity.
+3. Determine tenant scope, actor, and referenced resources.
+4. Check object-, action-, and field-level permissions.
+5. Validate structure, input data, and workflow preconditions.
+6. Execute the operation and return a status code matching the actual outcome.
 
-Thứ tự thực thi cụ thể có thể khác tùy framework và chính sách che giấu thông tin. Ví dụ, API có thể chủ động trả `404` cho tài nguyên ngoài phạm vi để không tiết lộ tài nguyên tồn tại. Điều quan trọng là các endpoint cùng loại phải áp dụng một quy ước nhất quán.
+The exact execution order may vary depending on framework and information-hiding policy. For example, an API may intentionally return `404` for out-of-scope resources to avoid disclosing their existence. What matters is that endpoints of the same type apply a consistent convention.
 
-## 2. Phân biệt 401, 403 và 404
+## 2. Distinguishing 401, 403, and 404
 
-Ba mã này thường bị nhầm lẫn nhất trong API có xác thực và phân quyền.
+These three codes are the most frequently confused in authenticated and authorized APIs.
 
-| Status | Ý nghĩa | Tình huống thường gặp |
+| Status | Meaning | Common Scenarios |
 |---|---|---|
-| `401 Unauthorized` | Request thiếu credential hợp lệ hoặc credential không được chấp nhận | Không gửi token, token hết hạn, chữ ký token sai |
-| `403 Forbidden` | Server hiểu danh tính request nhưng từ chối hành động theo chính sách | User đã đăng nhập nhưng không có quyền duyệt hóa đơn |
-| `404 Not Found` | Không tìm thấy tài nguyên hoặc chủ động che giấu tài nguyên ngoài phạm vi | ID không tồn tại hoặc object không được phép biết đến |
+| `401 Unauthorized` | Request lacks valid credentials or credentials are not accepted | No token sent, expired token, invalid token signature |
+| `403 Forbidden` | Server understands the request identity but denies the action per policy | Logged-in user lacks permission to approve invoices |
+| `404 Not Found` | Resource not found or out-of-scope resource intentionally concealed | Non-existent ID or object caller is not allowed to know about |
 
-Tên `Unauthorized` của `401` dễ gây hiểu nhầm. Trong ngữ nghĩa HTTP, đây là phản hồi liên quan đến việc xác thực: client cần cung cấp thông tin xác thực hợp lệ. `403 Forbidden` thường phù hợp khi server đã nhận diện được actor nhưng actor không được phép thực hiện hành động.
+The name `Unauthorized` for `401` can be misleading. In HTTP semantics, it is an authentication-related response: the client needs to supply valid authentication credentials. `403 Forbidden` is appropriate when the server has identified the actor, but the actor is not permitted to perform the action.
 
-### 2.1. Khi nào trả 401
+### 2.1. When to Return 401
 
-Dùng `401` khi request không có credential cần thiết hoặc credential không hợp lệ, chẳng hạn:
+Use `401` when a request lacks required credentials or supplies invalid credentials, such as:
 
-- Không có access token trong endpoint yêu cầu đăng nhập.
-- Token hết hạn, sai chữ ký, sai issuer/audience hoặc bị thu hồi.
-- API key không hợp lệ hoặc thông tin xác thực không được chấp nhận.
-- Credential không đáp ứng cơ chế xác thực mà endpoint yêu cầu.
+- No access token on an endpoint requiring login.
+- Expired token, invalid signature, wrong issuer/audience, or revoked token.
+- Invalid API key or unacceptable authentication credentials.
+- Credentials that do not satisfy the authentication scheme required by the endpoint.
 
-Với HTTP authentication, phản hồi `401` cần có header `WWW-Authenticate` chỉ ra cơ chế xác thực phù hợp. Ví dụ API dùng Bearer token có thể trả:
+With HTTP authentication, a `401` response should include a `WWW-Authenticate` header indicating the appropriate authentication scheme. For example, an API using Bearer tokens might return:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -58,19 +58,19 @@ Content-Type: application/problem+json
 Cache-Control: no-store
 ```
 
-Không đưa token nhận được, khóa bí mật, chi tiết chữ ký hoặc nguyên nhân nội bộ nhạy cảm vào response. Một thông báo như `Authentication required` hoặc `The access token is invalid or expired` thường đủ cho client. Nếu API dùng OAuth 2.0 Bearer Token, cần tuân theo quy ước lỗi của giao thức; ví dụ token không hợp lệ thường dẫn đến `401`, còn token hợp lệ nhưng thiếu scope có thể dẫn đến `403` kèm thông tin challenge phù hợp.
+Do not include the received token, secret keys, signature verification details, or sensitive internal causes in the response. A message such as `Authentication required` or `The access token is invalid or expired` is usually sufficient for clients. If the API uses OAuth 2.0 Bearer Tokens, follow the protocol's error conventions; for example, an invalid token typically results in `401`, while a valid token lacking required scopes may result in `403` with an appropriate challenge.
 
-### 2.2. Khi nào trả 403
+### 2.2. When to Return 403
 
-Dùng `403` khi danh tính đã được xác thực nhưng chính sách không cho phép hành động. Ví dụ:
+Use `403` when the identity is authenticated, but policy forbids the action. Examples:
 
-- Người dùng thường gọi endpoint quản trị.
-- Nhân viên có quyền đọc hóa đơn nhưng không có quyền hoàn tiền.
-- Actor không được sửa field `role`, `balance` hoặc `verifiedAt`.
-- Người phê duyệt không được duyệt giao dịch do chính mình tạo, theo nguyên tắc tách nhiệm vụ.
-- Service identity hợp lệ nhưng không có quyền gọi chức năng của service đích.
+- A standard user calling an administrative endpoint.
+- A support agent who can read invoices attempting to issue a refund.
+- An actor attempting to modify `role`, `balance`, or `verifiedAt` fields.
+- An approver attempting to approve a transaction they created themselves, violating separation of duties.
+- A valid service identity lacking permission to call a target service function.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -78,20 +78,20 @@ Content-Type: application/problem+json
 Cache-Control: no-store
 ```
 
-Response có thể nói `You are not allowed to perform this action`. Không nên trả tên role nội bộ, policy expression, danh sách quyền của người khác hoặc chi tiết cấu hình IAM nếu client không cần biết.
+The response can state `You are not allowed to perform this action`. Do not expose internal role names, policy expressions, other users' permission lists, or IAM configuration details that the client does not need to know.
 
-Không trả `401` chỉ vì actor thiếu quyền. Nếu client hiểu `401` là cần đăng nhập lại, nó có thể lặp lại quy trình đăng nhập dù credential hoàn toàn hợp lệ. Điều này gây trải nghiệm sai và tạo tải không cần thiết cho hệ thống xác thực.
+Do not return `401` simply because an actor lacks permissions. If a client interprets `401` as a prompt to re-authenticate, it may repeat login flows even though its credentials are completely valid. This creates a poor user experience and unnecessary load on the authentication system.
 
-### 2.3. Khi nào dùng 404 để che giấu object
+### 2.3. When to Use 404 to Conceal Objects
 
-Trong lỗi Broken Object Level Authorization (BOLA), client có thể thay ID để dò tài nguyên của người khác. Nếu API trả `403` cho ID tồn tại nhưng trả `404` cho ID không tồn tại, kẻ tấn công có thể phân biệt hai trường hợp và thu thập thông tin về dữ liệu trong hệ thống.
+In Broken Object Level Authorization (BOLA) flaws, a client can swap IDs to enumerate other users' resources. If an API returns `403` for existing IDs and `404` for non-existent IDs, an attacker can distinguish the two cases and gather intelligence about system data.
 
-Một chính sách thường dùng là trả cùng `404 Not Found` cho cả hai trường hợp:
+A common policy is to return the same `404 Not Found` for both cases:
 
-- Object không tồn tại.
-- Object tồn tại nhưng actor không được phép biết hoặc truy cập object đó.
+- The object does not exist.
+- The object exists, but the actor is not permitted to know about or access it.
 
-Ví dụ:
+Example:
 
 ```http
 GET /api/invoices/8b1f...
@@ -100,31 +100,31 @@ HTTP/1.1 404 Not Found
 Content-Type: application/problem+json
 ```
 
-Chính sách che giấu này phù hợp với tài nguyên riêng tư như hóa đơn, hồ sơ cá nhân, đơn hàng hoặc tệp nội bộ. Tuy nhiên, không phải endpoint nào cũng cần che giấu. Với chức năng quản trị hoặc tài nguyên mà sự tồn tại vốn được công khai, `403` có thể rõ ràng và phù hợp hơn.
+This concealment policy suits private resources such as invoices, personal profiles, orders, or internal files. However, not every endpoint needs concealment. For administrative functions or resources whose existence is already public, `403` may be clearer and more appropriate.
 
-Khi chọn `404` để che giấu, cần nhất quán giữa object không tồn tại và object ngoài phạm vi ở các khía cạnh:
+When choosing `404` for concealment, maintain consistency between non-existent and out-of-scope objects across:
 
-- Status code và cấu trúc response.
-- Thông báo lỗi và các header có thể tiết lộ thông tin.
-- Luồng xử lý, truy vấn và các side effect.
-- Thời gian phản hồi ở mức hợp lý, tránh khác biệt lớn dễ bị dùng làm tín hiệu dò tìm.
+- Status code and response structure.
+- Error messages and headers that might leak information.
+- Processing flows, queries, and side effects.
+- Reasonable response timings, avoiding large discrepancies that could serve as an enumeration oracle.
 
-Không thể bảo đảm thời gian của hai nhánh hoàn toàn giống nhau trong mọi hệ thống. Hãy tránh các khác biệt rõ rệt, không thực hiện truy vấn hoặc thao tác phụ không cần thiết, và kiểm thử khả năng dò tìm trên endpoint có dữ liệu nhạy cảm.
+It is not possible to guarantee identical timing across both branches in every system. Avoid glaring differences, skip unnecessary queries or secondary operations, and test endpoints holding sensitive data for enumeration signals.
 
-## 3. Status code cho validation và định dạng request
+## 3. Status Codes for Request Validation and Formatting
 
-Lỗi đầu vào cần được phân loại để client biết nên sửa nội dung request hay thay đổi cách gửi.
+Input errors should be categorized so clients know whether to fix the request content or change how it is transmitted.
 
-| Status | Khi nào dùng | Ví dụ |
+| Status | When to Use | Example |
 |---|---|---|
-| `400 Bad Request` | Request sai cú pháp hoặc không thể phân tích | JSON hỏng, query parameter sai định dạng |
-| `413 Content Too Large` | Body vượt giới hạn cho phép | Upload request quá lớn |
-| `415 Unsupported Media Type` | Content-Type không được endpoint hỗ trợ | Gửi XML đến endpoint chỉ nhận JSON |
-| `422 Unprocessable Content` | Cú pháp hợp lệ nhưng dữ liệu không đáp ứng quy tắc xử lý | Email sai định dạng, ngày kết thúc trước ngày bắt đầu |
+| `400 Bad Request` | Malformed syntax or unparseable request | Corrupted JSON, malformed query parameter |
+| `413 Content Too Large` | Body exceeds allowed size limit | Oversized upload request |
+| `415 Unsupported Media Type` | Content-Type not supported by the endpoint | Sending XML to a JSON-only endpoint |
+| `422 Unprocessable Content` | Valid syntax, but data violates processing rules | Invalid email format, end date before start date |
 
-Một API có thể chọn `400` cho nhiều loại validation error theo hợp đồng đã công bố. Nếu tách `400` cho lỗi cú pháp và `422` cho lỗi ngữ nghĩa, cần áp dụng quy ước đó nhất quán trên toàn API. Không nên để cùng một lỗi lúc trả `400`, lúc trả `422` chỉ vì đi qua controller khác nhau.
+An API may choose `400` for many validation errors according to its published contract. If separating `400` for syntax errors and `422` for semantic errors, apply that convention uniformly across the entire API. Do not let the same error return `400` in one place and `422` in another just because requests pass through different controllers.
 
-Ví dụ request có JSON hợp lệ nhưng giá trị không thỏa quy tắc:
+Example of a syntactically valid JSON request whose values violate rules:
 
 ```http
 POST /api/reservations
@@ -136,36 +136,36 @@ Content-Type: application/json
 }
 ```
 
-Response có thể là `422 Unprocessable Content` với thông tin field `endDate` cần điều chỉnh. Không phản hồi lại toàn bộ payload nếu payload có thông tin cá nhân, token, ghi chú riêng tư hoặc dữ liệu nhạy cảm.
+The response can be `422 Unprocessable Content` indicating that the `endDate` field needs adjustment. Do not echo back the entire payload if it contains personal information, tokens, private notes, or sensitive data.
 
-### 3.1. Validation không được thay thế phân quyền
+### 3.1. Validation Must Not Replace Authorization
 
-Một request có cấu trúc hợp lệ vẫn có thể không được phép. Ví dụ `tenantId` là UUID hợp lệ nhưng actor không được chọn tenant đó; `ownerId` tồn tại nhưng không thuộc phạm vi người gọi; `role` có giá trị hợp lệ trong enum nhưng user không được thay đổi role.
+A structurally valid request can still be unauthorized. For example, `tenantId` may be a valid UUID that the actor is not allowed to select; `ownerId` may exist outside the caller's scope; `role` may be a valid enum value that the user is not allowed to change.
 
-Phân biệt:
+Distinguish clearly:
 
-- Dữ liệu sai định dạng hoặc sai quy tắc chung: thường là `400` hoặc `422` theo hợp đồng.
-- Dữ liệu tham chiếu đến object ngoài phạm vi: áp dụng chính sách `403` hoặc `404` để bảo vệ object.
-- Field hợp lệ về kiểu nhưng actor không có quyền ghi: `403`, hoặc từ chối toàn bộ request theo chính sách field-level.
-- Trạng thái hiện tại không cho phép thao tác: thường là `409`.
+- Malformed data or general rule violations: typically `400` or `422` per contract.
+- Data referencing an out-of-scope object: apply `403` or `404` policy to protect the object.
+- Field is type-valid but actor lacks write permission: `403`, or reject the whole request per field-level policy.
+- Current state prohibits the operation: typically `409`.
 
-Đừng dùng `422` để che mọi lỗi bảo mật. Nếu actor gửi `role: ADMIN` và hệ thống trả lỗi validation `role is not editable`, response có thể vô tình tiết lộ field đặc quyền hoặc cho phép dò schema. Cần định nghĩa rõ API có bỏ qua field không được phép, từ chối toàn bộ request hay trả lỗi quyền; lựa chọn đó phải nhất quán và không làm lộ thông tin nội bộ.
+Do not use `422` to mask every security error. If an actor submits `role: ADMIN` and the system returns a validation error `role is not editable`, the response might inadvertently reveal privileged fields or allow schema probing. Explicitly define whether the API ignores disallowed fields, rejects the entire request, or returns a permission error; that choice must be consistent and must not leak internal information.
 
-## 4. Status code cho xung đột trạng thái và điều kiện cập nhật
+## 4. Status Codes for State Conflicts and Update Preconditions
 
 ### 4.1. 409 Conflict
 
-`409 Conflict` phù hợp khi request hợp lệ nhưng không thể hoàn tất vì xung đột với trạng thái hiện tại của tài nguyên hoặc quy tắc nghiệp vụ.
+`409 Conflict` is appropriate when a request is valid but cannot be completed because it conflicts with the resource's current state or business rules.
 
-Ví dụ:
+Examples:
 
-- Duyệt hóa đơn đã bị hủy.
-- Thanh toán đơn hàng đã thanh toán.
-- Tạo username hoặc mã nghiệp vụ đang được sử dụng, nếu hợp đồng biểu diễn đây là xung đột tài nguyên.
-- Dùng cùng idempotency key nhưng gửi payload khác với request ban đầu.
-- Hai thao tác đồng thời cùng cố chuyển một tài nguyên sang trạng thái không tương thích.
+- Approving an already cancelled invoice.
+- Paying for an already paid order.
+- Creating a username or business code already in use, if the contract models this as a resource conflict.
+- Reusing the same idempotency key with a payload different from the original request.
+- Two concurrent operations attempting to transition a resource into incompatible states.
 
-Ví dụ response:
+Example response:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -179,11 +179,11 @@ Content-Type: application/problem+json
 }
 ```
 
-Chỉ cung cấp trạng thái hiện tại nếu actor được phép biết thông tin đó. Nếu tài nguyên đang bị che giấu theo chính sách BOLA, không dùng `409` để tiết lộ rằng object tồn tại.
+Only disclose the current state if the actor is permitted to know that information. If a resource is concealed under a BOLA policy, do not use `409` in a way that reveals the object exists.
 
-### 4.2. 412 Precondition Failed và 428 Precondition Required
+### 4.2. 412 Precondition Failed and 428 Precondition Required
 
-Khi API hỗ trợ cập nhật có điều kiện, `ETag` và `If-Match` giúp tránh ghi đè thay đổi mới hơn:
+When an API supports conditional updates, `ETag` and `If-Match` help prevent overwriting newer changes:
 
 ```http
 GET /api/invoices/4812
@@ -194,7 +194,7 @@ HTTP/1.1 200 OK
 ETag: "invoice-v7"
 ```
 
-Client gửi version đã đọc khi cập nhật:
+The client sends the version it read when updating:
 
 ```http
 PATCH /api/invoices/4812
@@ -206,37 +206,37 @@ Content-Type: application/json
 }
 ```
 
-Nếu tài nguyên đã thay đổi thành version khác, server trả `412 Precondition Failed`. Nếu API yêu cầu client gửi điều kiện nhưng client không gửi, có thể trả `428 Precondition Required`. Hai mã này giúp client phân biệt xung đột dữ liệu với request thiếu điều kiện cập nhật.
+If the resource has already changed to another version, the server returns `412 Precondition Failed`. If the API requires clients to supply a precondition and the client omits it, it can return `428 Precondition Required`. These two codes help clients distinguish data version conflicts from requests missing update preconditions.
 
-ETag không thay thế authorization. Server vẫn phải kiểm tra actor có quyền trên object và field trước khi ghi. Với tài nguyên nhạy cảm, cần bảo đảm ETag không trở thành kênh tiết lộ thông tin hoặc cho phép cache không phù hợp.
+ETags do not replace authorization. The server must still verify the actor has permission on the object and field before writing. For sensitive resources, ensure ETags do not become an information disclosure channel or enable improper caching.
 
-## 5. Status code cho method, nội dung và tài nguyên
+## 5. Status Codes for Methods, Content, and Resources
 
-Một số mã giúp client nhận biết cách gọi API không phù hợp:
+Several codes help clients recognize improper API usage:
 
-- `404 Not Found`: route hoặc tài nguyên không được tìm thấy, hoặc object được che giấu theo chính sách.
-- `405 Method Not Allowed`: route tồn tại nhưng không hỗ trợ HTTP method được gửi. Response nên có header `Allow` liệt kê method được hỗ trợ.
-- `406 Not Acceptable`: server không thể tạo representation phù hợp với các định dạng trong `Accept`, nếu API có thương lượng nội dung.
-- `415 Unsupported Media Type`: định dạng body không được hỗ trợ.
-- `413 Content Too Large`: kích thước request vượt giới hạn.
+- `404 Not Found`: route or resource not found, or object concealed per policy.
+- `405 Method Not Allowed`: route exists, but does not support the submitted HTTP method. The response should include an `Allow` header listing supported methods.
+- `406 Not Acceptable`: the server cannot produce a representation matching the media types in `Accept`, if the API performs content negotiation.
+- `415 Unsupported Media Type`: submitted body format is not supported.
+- `413 Content Too Large`: request size exceeds limits.
 
-Các giới hạn kích thước là một phần của bảo vệ tài nguyên. Ví dụ, API upload nên giới hạn kích thước file, tổng kích thước request, số phần tử trong batch và độ sâu JSON. Trả `413` cho request vượt giới hạn giúp client nhận biết cần giảm kích thước. Đừng đọc toàn bộ body vào bộ nhớ rồi mới kiểm tra giới hạn; giới hạn cần được áp dụng sớm ở gateway, web server và tầng ứng dụng phù hợp.
+Size limits are part of resource protection. For instance, an upload API should limit file size, total request size, batch item count, and JSON nesting depth. Returning `413` for oversized requests signals clients to reduce payload size. Do not buffer the entire body into memory before checking limits; enforce limits early at the gateway, web server, and appropriate application layers.
 
-Không trả `405` chỉ vì actor thiếu quyền. Method được hỗ trợ nhưng actor không được thực hiện hành động thường là `403` hoặc `404` theo chính sách che giấu. `405` mô tả khả năng của endpoint, không mô tả quyền của người gọi.
+Do not return `405` simply because an actor lacks permission. A supported method that the actor is not permitted to invoke is usually `403` or `404` per concealment policy. `405` describes endpoint capabilities, not caller permissions.
 
-## 6. Status code cho rate limit và sự cố dịch vụ
+## 6. Status Codes for Rate Limits and Service Disruptions
 
 ### 6.1. 429 Too Many Requests
 
-Dùng `429` khi client hoặc actor vượt giới hạn tần suất/số lượng được áp dụng. Ví dụ:
+Use `429` when a client or actor exceeds applied rate or quantity limits. Examples:
 
-- Gửi quá nhiều lần thử đăng nhập hoặc OTP.
-- Gọi API tìm kiếm quá nhanh.
-- Tạo quá nhiều tài nguyên trong một khoảng thời gian.
-- Vượt quota export hoặc upload.
-- Thực hiện quá nhiều lần thử một thao tác nhạy cảm.
+- Too many login or OTP verification attempts.
+- Calling a search API too rapidly.
+- Creating too many resources within a time window.
+- Exceeding export or upload quotas.
+- Attempting a sensitive operation too many times.
 
-Response có thể cung cấp `Retry-After` để chỉ thời điểm hoặc khoảng thời gian client nên chờ trước khi gửi lại:
+The response can include `Retry-After` to indicate when or how long the client should wait before resending:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -245,45 +245,45 @@ Content-Type: application/problem+json
 Cache-Control: no-store
 ```
 
-Không tiết lộ ngưỡng chống lạm dụng chi tiết nếu thông tin đó giúp kẻ tấn công tối ưu hành vi né tránh. Client hợp lệ chỉ cần biết request bị giới hạn và khi nào có thể thử lại. Với login hoặc OTP, tránh response khác nhau tiết lộ tài khoản có tồn tại hay không.
+Do not disclose detailed anti-abuse thresholds if that information helps attackers tune evasion behavior. Legitimate clients only need to know the request was rate-limited and when they can try again. For login or OTP flows, avoid differing responses that reveal whether an account exists.
 
-Rate limit có thể được áp dụng theo IP, API key, user, tenant, route hoặc loại hành động. Không dựa duy nhất vào IP vì nhiều người dùng hợp lệ có thể chia sẻ NAT, còn kẻ tấn công có thể phân tán nguồn gửi. Với hành động nhạy cảm, kết hợp quota, giới hạn đồng thời, cooldown và kiểm soát nghiệp vụ.
+Rate limits can be applied per IP, API key, user, tenant, route, or action type. Do not rely solely on IP, as many legitimate users may share NAT while attackers can distribute traffic across sources. For sensitive actions, combine quotas, concurrency limits, cooldowns, and business controls.
 
-### 6.2. Phân biệt 429 và 503
+### 6.2. Distinguishing 429 and 503
 
-`429` nói rằng request bị giới hạn theo chính sách của client/actor hoặc quota. `503 Service Unavailable` nói rằng dịch vụ tạm thời không thể xử lý request do quá tải, bảo trì hoặc phụ thuộc không sẵn sàng.
+`429` indicates the request was throttled by client/actor policy or quota. `503 Service Unavailable` indicates the service is temporarily unable to handle requests due to overload, maintenance, or an unavailable dependency.
 
-| Tình huống | Status phù hợp |
+| Scenario | Appropriate Status |
 |---|---|
-| Một user vượt giới hạn gọi API | `429` |
-| Tenant hết quota theo hợp đồng | `429` hoặc lỗi nghiệp vụ được quy định rõ; cần một quy ước thống nhất |
-| API đang bảo trì hoặc quá tải toàn hệ thống | `503` |
-| Dịch vụ phụ thuộc không phản hồi và API không thể hoàn tất | Thường là `503`, tùy vai trò của dependency |
-| Gateway nhận phản hồi không hợp lệ từ upstream | `502 Bad Gateway` |
-| Gateway chờ upstream quá thời hạn | `504 Gateway Timeout` |
+| A user exceeds their API rate limit | `429` |
+| A tenant exhausts its contractual quota | `429` or a clearly specified business error; keep one uniform convention |
+| The API is under maintenance or experiencing system-wide overload | `503` |
+| A dependency is unresponsive and the API cannot complete the request | Typically `503`, depending on the dependency's role |
+| Gateway receives an invalid response from upstream | `502 Bad Gateway` |
+| Gateway times out waiting for upstream | `504 Gateway Timeout` |
 
-Có thể gửi `Retry-After` với `503` nếu server biết khi nào nên thử lại. Client không nên retry vô hạn hoặc đồng loạt ngay lập tức; cần exponential backoff, jitter và giới hạn số lần thử. Với thao tác có side effect, chỉ retry khi có idempotency hoặc cơ chế bảo đảm không tạo tác động lặp.
+`Retry-After` may be sent with `503` if the server knows when clients should try again. Clients must not retry infinitely or immediately in lockstep; use exponential backoff, jitter, and attempt caps. For operations with side effects, only retry when idempotency or duplicate-prevention controls are in place.
 
-## 7. Dùng 2xx đúng với kết quả thực tế
+## 7. Using 2xx Faithfully to Match Actual Outcomes
 
-Nhóm `2xx` biểu thị request đã được xử lý thành công theo ngữ nghĩa của method:
+The `2xx` class indicates the request was processed successfully according to the method's semantics:
 
-| Status | Ý nghĩa thường dùng | Ví dụ |
+| Status | Common Meaning | Example |
 |---|---|---|
-| `200 OK` | Request thành công và có representation hoặc kết quả | Đọc tài nguyên, cập nhật có trả body |
-| `201 Created` | Đã tạo tài nguyên | Tạo hóa đơn mới; thường kèm `Location` |
-| `202 Accepted` | Đã nhận request để xử lý, nhưng công việc chưa hoàn tất | Bắt đầu export bất đồng bộ |
-| `204 No Content` | Thành công nhưng không có response body | Xóa thành công hoặc cập nhật không trả dữ liệu |
+| `200 OK` | Request succeeded with a representation or result | Reading a resource, updating with a returned body |
+| `201 Created` | Resource created | Creating a new invoice; typically includes `Location` |
+| `202 Accepted` | Request accepted for processing, work not yet complete | Starting an asynchronous export |
+| `204 No Content` | Succeeded with no response body | Successful deletion or update returning no data |
 
-Không trả `200 OK` với body kiểu `{ "success": false }` cho lỗi xác thực, phân quyền hoặc validation. Cách làm này phá vỡ hợp đồng HTTP, khiến client và monitoring hiểu nhầm request thành công. Hãy dùng status code đúng và một schema lỗi ổn định.
+Do not return `200 OK` with a body like `{ "success": false }` for authentication, authorization, or validation failures. Doing so breaks the HTTP contract and misleads clients and monitoring into thinking the request succeeded. Use the proper status code and a stable error schema.
 
-Với `202 Accepted`, cần nói rõ đây là chấp nhận xử lý chứ chưa phải hoàn tất. Có thể trả URL của operation resource trong `Location` hoặc body. Khi client truy vấn operation resource, endpoint đó vẫn phải kiểm tra quyền trên job, dữ liệu đầu ra và tenant tương ứng. Không để ID job trở thành bearer secret thay thế authorization.
+With `202 Accepted`, make clear that acceptance for processing does not mean completion. You can return the operation resource URL in `Location` or the body. When a client polls that operation resource, the polling endpoint must still enforce authorization on the job, output data, and corresponding tenant. Never allow a job ID to act as a bearer secret replacing authorization.
 
-`204 No Content` không được có response body. Nếu thao tác bị từ chối hoặc chưa thực hiện do trạng thái không hợp lệ, không trả `204` chỉ để tránh giải thích lỗi.
+`204 No Content` must not include a response body. If an operation was denied or skipped due to invalid state, do not return `204` simply to avoid explaining the error.
 
-## 8. Chuẩn hóa cấu trúc lỗi
+## 8. Standardizing Error Structures
 
-Các endpoint nên dùng một định dạng lỗi nhất quán để client xử lý mà không phải phân tích nhiều schema khác nhau. Một lựa chọn phổ biến là Problem Details for HTTP APIs (`application/problem+json`). Ví dụ:
+Endpoints should use a consistent error format so clients can handle errors without parsing multiple schemas. A common choice is Problem Details for HTTP APIs (`application/problem+json`). Example:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -310,51 +310,51 @@ Cache-Control: no-store
 }
 ```
 
-Các thuộc tính chuẩn thường gồm `type`, `title`, `status`, `detail` và `instance`. API có thể bổ sung `code`, `errors` hoặc `traceId` để client và đội vận hành xử lý thuận tiện. Các extension phải có ý nghĩa ổn định và được tài liệu hóa.
+Standard properties typically include `type`, `title`, `status`, `detail`, and `instance`. An API may add extensions such as `code`, `errors`, or `traceId` for client and operational convenience. Extensions must have stable, documented meanings.
 
-### 8.1. Nguyên tắc an toàn cho error body
+### 8.1. Safety Rules for Error Bodies
 
-- `status` trong body phải khớp với HTTP status trên response.
-- `title` và `code` nên ổn định để client có thể xử lý bằng mã, không phụ thuộc câu chữ.
-- `detail` chỉ cung cấp thông tin mà người gọi được phép biết.
-- Validation error chỉ nêu field và quy tắc cần sửa; không echo dữ liệu bí mật mà client gửi lên.
-- Không trả stack trace, SQL, tên bảng/cột nội bộ, đường dẫn filesystem, secret, token hoặc nội dung exception nguyên bản.
-- `instance` không nên chứa query string hoặc dữ liệu nhạy cảm được client truyền vào.
-- `traceId` là mã tra cứu log, không phải credential và không được dùng để cấp quyền.
-- Response lỗi có chứa thông tin cá nhân hoặc dữ liệu riêng tư nên có chính sách cache phù hợp, thường là `Cache-Control: no-store`.
+- `status` in the body must match the HTTP status on the response.
+- `title` and `code` should be stable so clients can handle errors programmatically rather than matching prose text.
+- `detail` must only disclose information the caller is permitted to know.
+- Validation errors should only identify the field and rule to fix; never echo secrets submitted by the client.
+- Never return stack traces, SQL queries, internal table/column names, filesystem paths, secrets, tokens, or raw exception messages.
+- `instance` should not include query strings or sensitive client-supplied data.
+- `traceId` is a log lookup identifier, not a credential, and must never grant access.
+- Error responses containing personal or private data should carry appropriate cache headers, usually `Cache-Control: no-store`.
 
-Không nên để framework hoặc reverse proxy trả HTML error page trong khi API còn lại trả JSON. Các lỗi phát sinh trước khi request vào application, như body quá lớn hoặc route không tồn tại, cũng cần được cấu hình để có format và header phù hợp với hợp đồng API.
+Do not let frameworks or reverse proxies return HTML error pages while the rest of the API returns JSON. Errors triggered before the request reaches the application—such as oversized bodies or nonexistent routes—must also be configured to return formats and headers conforming to the API contract.
 
-## 9. Thiết kế một bảng ánh xạ lỗi thống nhất
+## 9. Designing a Unified Error Mapping Table
 
-Trước khi triển khai, hãy thống nhất một bảng ánh xạ giữa loại kết quả nội bộ và HTTP status. Ví dụ:
+Before implementation, agree on a mapping table between internal outcomes and HTTP status codes. Example:
 
-| Kết quả trong hệ thống | HTTP status gợi ý | Ghi chú bảo mật |
+| System Outcome | Suggested HTTP Status | Security Notes |
 |---|---|---|
-| Thiếu hoặc credential không hợp lệ | `401` | Có `WWW-Authenticate` phù hợp; không tiết lộ chi tiết token |
-| Actor đã xác thực nhưng thiếu quyền action/field | `403` | Chỉ dùng khi việc tiết lộ object là chấp nhận được |
-| Object không tồn tại hoặc cần che giấu | `404` | Không phân biệt object vắng mặt và object ngoài phạm vi |
-| Request sai cú pháp | `400` | Không echo payload nhạy cảm |
-| Dữ liệu hợp lệ về cú pháp nhưng sai quy tắc | `422` | Field-level message an toàn |
-| Workflow hoặc tài nguyên xung đột trạng thái | `409` | Chỉ tiết lộ trạng thái nếu actor được phép biết |
-| Điều kiện `If-Match` không còn đúng | `412` | Hỗ trợ xử lý cập nhật đồng thời |
-| Thiếu precondition bắt buộc | `428` | Nêu điều kiện client cần gửi |
-| Method không được hỗ trợ | `405` | Có `Allow` |
-| Content-Type không hỗ trợ | `415` | Không phân tích body theo định dạng khác |
-| Body quá lớn | `413` | Giới hạn sớm để bảo vệ tài nguyên |
-| Vượt rate limit/quota | `429` | Có thể kèm `Retry-After` |
-| Dịch vụ tạm thời không khả dụng | `503` | Có thể kèm `Retry-After`; tránh retry storm |
-| Lỗi không dự kiến trong server | `500` | Thông báo chung, chi tiết chỉ ở log nội bộ |
+| Missing or invalid credentials | `401` | Include appropriate `WWW-Authenticate`; do not reveal token details |
+| Authenticated actor lacks action/field permission | `403` | Only use when disclosing object existence is acceptable |
+| Object not found or needs concealment | `404` | Do not distinguish absent objects from out-of-scope objects |
+| Malformed request syntax | `400` | Do not echo sensitive payloads |
+| Syntactically valid data violating rules | `422` | Safe field-level messages |
+| Workflow or resource state conflict | `409` | Only reveal state if the actor is permitted to know it |
+| `If-Match` condition no longer holds | `412` | Supports concurrent update handling |
+| Required precondition missing | `428` | State the condition the client needs to send |
+| Unsupported method | `405` | Include `Allow` |
+| Unsupported Content-Type | `415` | Do not parse the body using a fallback format |
+| Body too large | `413` | Enforce early to protect resources |
+| Rate limit/quota exceeded | `429` | May include `Retry-After` |
+| Service temporarily unavailable | `503` | May include `Retry-After`; avoid retry storms |
+| Unexpected server error | `500` | Generic message; keep details in internal logs only |
 
-Bảng trên là quy ước khởi đầu, không phải phép ánh xạ máy móc cho mọi sản phẩm. Chủ sở hữu API cần quyết định rõ cách xử lý lỗi đặc thù, sau đó áp dụng đồng nhất trong controller, service, gateway và tài liệu API.
+This table is a starting convention, not a rigid mechanical mapping for every product. API owners must explicitly decide how specialized errors are handled and enforce them uniformly across controllers, services, gateways, and API documentation.
 
-## 10. Triển khai trong ứng dụng API
+## 10. Implementation in an API Application
 
-### 10.1. Tách lỗi nghiệp vụ khỏi HTTP response
+### 10.1. Decoupling Business Errors from HTTP Responses
 
-Service nên biểu diễn kết quả hoặc lỗi theo ngữ nghĩa nghiệp vụ. Tầng HTTP chịu trách nhiệm ánh xạ sang status code và schema response. Cách này tránh việc mỗi service tự trả mã khác nhau cho cùng một lỗi.
+Services should express outcomes or errors in business terms. The HTTP layer is responsible for mapping them to status codes and response schemas. This prevents individual services from returning inconsistent codes for the same error.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 public class InvoiceService {
@@ -369,9 +369,9 @@ public class InvoiceService {
 }
 ```
 
-Nếu chính sách yêu cầu che giấu object ngoài phạm vi, `InvoiceNotFoundException` có thể được dùng cho cả object không tồn tại và object không được actor phép biết đến. Nếu sản phẩm chọn `403`, service/policy cần phát sinh lỗi quyền riêng. Không nên để controller tự kiểm tra ID theo cách khác với service.
+If policy requires concealing out-of-scope objects, `InvoiceNotFoundException` can be used for both non-existent objects and objects the actor is not permitted to see. If the product chooses `403`, the service/policy should raise a distinct authorization exception. Do not let controllers perform ID checks differently from the service layer.
 
-Ở tầng HTTP, exception handler tập trung có thể ánh xạ lỗi:
+At the HTTP layer, a centralized exception handler can map errors:
 
 ```java
 @RestControllerAdvice
@@ -397,82 +397,82 @@ class ApiExceptionHandler {
 }
 ```
 
-Đây là ví dụ rút gọn. Lỗi xác thực thường được xử lý ở security filter chain bằng `AuthenticationEntryPoint`; lỗi phân quyền có thể đi qua `AccessDeniedHandler`. Cần cấu hình các thành phần này cùng schema Problem Details, để request bị chặn trước controller vẫn có response nhất quán. `@RestControllerAdvice` đơn lẻ không xử lý được mọi lỗi phát sinh ở filter, gateway hoặc web server.
+This is a condensed example. Authentication errors are typically handled in the security filter chain via `AuthenticationEntryPoint`, and authorization errors via `AccessDeniedHandler`. Configure these components with the same Problem Details schema so requests blocked before reaching controllers still produce consistent responses. `@RestControllerAdvice` alone does not handle errors arising in filters, gateways, or web servers.
 
-### 10.2. Không dùng status code để thay thế audit log
+### 10.2. Never Use Status Codes to Replace Audit Logs
 
-Status code cho client biết kết quả ở mức giao thức. Log bảo mật cần giữ thêm ngữ cảnh để điều tra:
+Status codes tell the client the protocol-level outcome. Security logs need to retain additional context for investigation:
 
-- Actor hoặc service identity và tenant đã xác định.
-- Route, method, action và loại tài nguyên.
-- Kết quả policy: allow, deny hoặc không đủ dữ liệu để quyết định.
-- Mã lỗi nội bộ, correlation ID/trace ID và thời điểm.
-- Nguồn giới hạn bị vượt, nếu có, ở mức không làm lộ cấu hình chống lạm dụng.
+- Resolved actor or service identity and tenant.
+- Route, method, action, and resource type.
+- Policy decision: allow, deny, or insufficient data to decide.
+- Internal error code, correlation ID/trace ID, and timestamp.
+- Rate limit bucket exceeded, if applicable, without exposing anti-abuse thresholds.
 
-Không ghi access token, mật khẩu, API key, dữ liệu thanh toán hoặc toàn bộ request body nhạy cảm. Log cũng cần được kiểm soát quyền đọc, thời hạn lưu và khả năng chống sửa đổi. `404` hoặc `403` trên response không cho biết đầy đủ lý do nội bộ; log mới là nơi lưu chi tiết phục vụ vận hành.
+Never log access tokens, passwords, API keys, payment data, or full sensitive request bodies. Logs must also have read access controls, retention limits, and tamper protections. A `404` or `403` in a response does not explain the full internal reason; logs are where operational investigation details live.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Cách làm sai | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Trả `200` cho mọi response và đặt `success=false` trong body | Client, proxy và monitoring hiểu sai kết quả | Dùng status code HTTP đúng |
-| Dùng `401` cho cả lỗi thiếu quyền | Client yêu cầu đăng nhập lại dù token hợp lệ | Phân biệt `401` và `403` |
-| Trả `403` cho mọi object ID không truy cập được | Có thể tiết lộ object tồn tại | Áp dụng chính sách `404` che giấu khi phù hợp |
-| Trả `404` cho cả route sai và method sai | Client khó phân biệt endpoint không tồn tại với method không hỗ trợ | Dùng `405` cho route tồn tại nhưng method không hợp lệ |
-| Trả `500` cho validation error | Che mất lỗi hợp đồng, gây cảnh báo vận hành giả | Dùng `400`/`422` phù hợp |
-| Trả `400` cho lỗi nghiệp vụ trạng thái | Client không biết cần xử lý xung đột | Dùng `409` khi phù hợp |
-| Dùng `429` cho lỗi hệ thống quá tải | Client có thể xử lý retry sai chính sách | Phân biệt giới hạn client với sự cố dịch vụ `503` |
-| Trả stack trace hoặc exception message | Rò rỉ cấu trúc và thông tin nội bộ | Response an toàn, chi tiết ở log được bảo vệ |
-| Mỗi controller tự định nghĩa error schema | Client phải xử lý nhiều biến thể | Chuẩn hóa handler và contract |
+| Returning `200` for every response with `success=false` in the body | Clients, proxies, and monitoring misinterpret failures as successes | Use proper HTTP status codes |
+| Using `401` for permission-denied errors | Clients prompt users to log in again despite valid tokens | Distinguish `401` and `403` |
+| Returning `403` for any inaccessible object ID | Can leak that the object exists | Apply `404` concealment policy when appropriate |
+| Returning `404` for both wrong routes and wrong methods | Clients cannot tell missing endpoints apart from unsupported methods | Use `405` when the route exists but the method is unsupported |
+| Returning `500` for validation errors | Masks contract errors and triggers false operational alerts | Use `400`/`422` appropriately |
+| Returning `400` for business state errors | Clients do not know a state conflict occurred | Use `409` when appropriate |
+| Using `429` for system overload errors | Clients may apply the wrong retry policy | Distinguish client throttling from `503` service outages |
+| Returning stack traces or exception messages | Leaks internal structure and details | Return safe responses; keep details in protected logs |
+| Letting each controller define its own error schema | Clients must handle inconsistent variants | Standardize handlers and contracts |
 
-Một lỗi khác là kiểm tra quyền sau khi đã tạo side effect. Ví dụ server ghi thay đổi vào database, gửi email hoặc gọi cổng thanh toán rồi mới phát hiện actor không có quyền. Khi đó response `403` không thể hoàn tác tác động đã xảy ra. Authorization phải được kiểm tra trước hành động nhạy cảm và trong transaction hoặc workflow bảo đảm tính nhất quán phù hợp.
+Another common mistake is checking permissions after already triggering side effects—for example, writing to the database, sending an email, or calling a payment gateway before discovering the actor lacks authorization. At that point, returning `403` cannot undo the impact. Authorization must be evaluated before sensitive actions and within transactions or workflows that guarantee proper consistency.
 
-## 12. Kiểm thử tính nhất quán và rò rỉ thông tin
+## 12. Testing Consistency and Information Leakage
 
-Kiểm thử status code cần bao gồm cả kết quả hợp lệ, từ chối quyền và các điều kiện lỗi. Với mỗi endpoint, tạo ma trận theo actor, object, action, field và trạng thái.
+Status code testing must cover valid outcomes, permission denials, and error conditions. For each endpoint, build a test matrix across actors, objects, actions, fields, and states.
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test Scenario | Expected Outcome |
 |---|---|
-| Không gửi token đến endpoint cần xác thực | `401` và challenge phù hợp |
-| Token hết hạn hoặc sai chữ ký | `401`; không tiết lộ chi tiết xác minh token |
-| User đã đăng nhập gọi chức năng ngoài quyền | `403` hoặc `404` theo chính sách object |
-| ID không tồn tại và ID thuộc user khác | Response không phân biệt được nếu endpoint dùng chính sách che giấu |
-| JSON sai cú pháp | `400` |
-| JSON hợp lệ nhưng vi phạm quy tắc field | `422` hoặc quy ước validation đã công bố |
-| Cập nhật trạng thái không hợp lệ | `409` |
-| ETag cũ trong `If-Match` | `412` |
-| Gửi method không được hỗ trợ | `405` kèm `Allow` |
-| Gửi Content-Type không được hỗ trợ | `415` |
-| Body vượt giới hạn | `413` |
-| Vượt giới hạn request | `429`, có hướng dẫn retry phù hợp |
-| Dịch vụ tạm thời không khả dụng | `503`, không lộ thông tin dependency nhạy cảm |
-| Lỗi ngoài dự kiến | `500` với thông báo chung và trace ID |
+| Missing token on an authenticated endpoint | `401` with an appropriate challenge |
+| Expired or invalid-signature token | `401`; no token verification internals exposed |
+| Authenticated user calling an unauthorized function | `403` or `404` per object policy |
+| Non-existent ID vs. another user's ID | Indistinguishable responses if the endpoint uses concealment policy |
+| Malformed JSON syntax | `400` |
+| Valid JSON violating field rules | `422` or published validation convention |
+| Invalid state transition | `409` |
+| Stale ETag in `If-Match` | `412` |
+| Unsupported HTTP method | `405` with `Allow` |
+| Unsupported Content-Type | `415` |
+| Oversized request body | `413` |
+| Rate limit exceeded | `429` with appropriate retry guidance |
+| Service temporarily unavailable | `503`, no sensitive dependency details leaked |
+| Unexpected error | `500` with a generic message and trace ID |
 
-Ngoài mã trạng thái, hãy xác minh:
+Beyond status codes, verify that:
 
-- Body có schema thống nhất và `status` khớp với HTTP status.
-- Header `WWW-Authenticate`, `Allow`, `Retry-After`, `Content-Type` và cache control xuất hiện đúng trường hợp.
-- Response không chứa stack trace, token, SQL, dữ liệu field bị cấm hoặc tên tài nguyên ngoài phạm vi.
-- Nhánh bị từ chối không tạo database write, gửi message, gửi email hoặc gọi dịch vụ thanh toán.
-- Client không thể dùng khác biệt lớn về body, header hoặc thời gian để dò object nhạy cảm.
-- Retry sau `429`, `503` hoặc timeout không tạo side effect lặp; thao tác nhạy cảm có idempotency phù hợp.
-- Các endpoint cùng loại và các phiên bản API áp dụng cùng quy ước.
+- Bodies share a uniform schema and `status` matches the HTTP status.
+- `WWW-Authenticate`, `Allow`, `Retry-After`, `Content-Type`, and cache-control headers appear in the right cases.
+- Responses contain no stack traces, tokens, SQL, restricted field data, or out-of-scope resource names.
+- Denied branches perform no database writes, message publications, emails, or payment calls.
+- Clients cannot exploit major body, header, or timing differences to enumerate sensitive objects.
+- Retries after `429`, `503`, or timeouts do not cause duplicate side effects; sensitive operations enforce idempotency.
+- Endpoints of the same type and API versions follow the same conventions.
 
-Nên có contract test cho error response, integration test qua security filter và controller, cùng kiểm thử end-to-end ở gateway. Unit test cho mapper không đủ để chứng minh request bị chặn ở tầng xác thực hoặc reverse proxy cũng có response đúng.
+Maintain contract tests for error responses, integration tests through security filters and controllers, and end-to-end tests at the gateway. Mapper unit tests alone are not enough to prove requests blocked at the authentication layer or reverse proxy return proper responses.
 
-## 13. Checklist review status code cho API
+## 13. API Status Code Review Checklist
 
-- [ ] `401` chỉ dùng cho lỗi xác thực/credential; có challenge phù hợp.
-- [ ] `403` biểu thị actor đã được xác thực nhưng không có quyền thực hiện hành động.
-- [ ] Chính sách `404` che giấu object được áp dụng nhất quán và không làm lộ tài nguyên qua body/header/thời gian rõ rệt.
-- [ ] Lỗi cú pháp và validation được phân biệt theo một quy ước `400`/`422` thống nhất.
-- [ ] Xung đột workflow và cập nhật đồng thời dùng `409`/`412` phù hợp.
-- [ ] `405`, `413`, `415` phản ánh đúng method, kích thước và media type.
-- [ ] `429` dành cho giới hạn client/quota; `503` dành cho dịch vụ tạm thời không khả dụng.
-- [ ] `200`, `201`, `202` và `204` phản ánh đúng mức độ hoàn tất của thao tác.
-- [ ] Error body có schema ổn định, không lộ stack trace, secret hoặc dữ liệu ngoài quyền.
-- [ ] Header xác thực, retry, method và cache được thiết lập phù hợp.
-- [ ] Lỗi bảo mật được log đủ để điều tra mà không ghi dữ liệu nhạy cảm.
-- [ ] Test chứng minh từ chối quyền không tạo side effect và các endpoint cùng loại trả kết quả nhất quán.
+- [ ] `401` is used only for authentication/credential errors and includes an appropriate challenge.
+- [ ] `403` indicates the actor is authenticated but lacks permission to perform the action.
+- [ ] `404` object concealment policy is applied consistently without leaking resource existence via body, headers, or obvious timing differences.
+- [ ] Syntax and validation errors are distinguished under a uniform `400`/`422` convention.
+- [ ] Workflow conflicts and concurrent updates use `409`/`412` appropriately.
+- [ ] `405`, `413`, and `415` accurately reflect method, size, and media type issues.
+- [ ] `429` is used for client/quota limits; `503` is used for temporary service unavailability.
+- [ ] `200`, `201`, `202`, and `204` accurately reflect operation completion status.
+- [ ] Error bodies follow a stable schema without leaking stack traces, secrets, or unauthorized data.
+- [ ] Authentication, retry, method, and cache headers are set appropriately.
+- [ ] Security errors are logged sufficiently for investigation without recording sensitive data.
+- [ ] Tests prove denied requests trigger no side effects and similar endpoints behave consistently.
 
-Status code tốt giúp client và hệ thống vận hành hiểu chính xác điều gì đã xảy ra. Khi `401`, `403`, `404`, `409`, `422`, `429` và các mã khác được dùng đúng ngữ nghĩa, có chính sách che giấu thông tin rõ ràng và được kiểm thử trên mọi tầng xử lý, API vừa dễ tích hợp hơn vừa giảm nguy cơ rò rỉ dữ liệu, retry sai và xử lý nghiệp vụ trái phép.
+Good status codes help clients and operations teams understand exactly what happened. When `401`, `403`, `404`, `409`, `422`, `429`, and other codes are used with proper semantics, backed by an explicit information-hiding policy and tested across all processing layers, the API becomes both easier to integrate and less prone to data leaks, improper retries, and unauthorized business processing.

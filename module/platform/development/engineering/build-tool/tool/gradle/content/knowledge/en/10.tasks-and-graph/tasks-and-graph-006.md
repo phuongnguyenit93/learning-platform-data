@@ -1,30 +1,30 @@
-# Dependency ngầm qua đầu vào, đầu ra và Provider của task trong Gradle
+# Implicit Dependencies Through Task Inputs, Outputs, and Providers in Gradle
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objectives
 
-Trong Gradle, một task có thể **tạo file**, còn task khác **đọc file vừa được tạo**. Ví dụ: `generateGreeting` ghi `build/generated/greeting.txt`, sau đó `consumeGreeting` đọc nội dung. Đây là quan hệ dữ liệu *producer → consumer*. Nếu chạy consumer trước khi producer tạo file, build có thể lỗi; nếu chỉ vô tình chạy đúng thứ tự ở máy phát triển, CI hoặc chế độ parallel có thể bộc lộ lỗi.
+In Gradle, one task can **create a file** while another task **reads the newly created file**. For example: `generateGreeting` writes `build/generated/greeting.txt`, then `consumeGreeting` reads its content. This is a *producer -> consumer* data relationship. If the consumer runs before the producer creates the file, the build can fail; if it only happens to run in the right order on a developer machine, CI or parallel mode may expose the bug.
 
-Gradle hỗ trợ **task dependency ngầm (implicit/inferred task dependency)**: khi thuộc tính đầu vào của consumer được nối trực tiếp đến **thuộc tính đầu ra của producer còn giữ thông tin về task nguồn**, Gradle tự thêm cạnh vào đồ thị task. Bạn không phải gõ `dependsOn` bằng tay cho quan hệ dữ liệu này.
+Gradle supports **implicit/inferred task dependencies**: when the consumer's input property is wired directly to the **producer's output property that still carries source-task metadata**, Gradle automatically adds an edge to the task graph. You do not have to type `dependsOn` manually for this data relationship.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt **dependency giữa các task** với dependency thư viện và với việc chỉ sắp xếp thứ tự.
-2. Khai báo `@Input`, `@InputFile`, `@OutputFile` và dùng `RegularFileProperty` để mô hình hóa dữ liệu.
-3. Nối `TaskProvider` của producer với input của consumer bằng `flatMap` mà không gọi `get()` sớm.
-4. Dùng `map` để biến đổi đầu ra thành dữ liệu đầu vào khác trong khi giữ nguồn gốc task.
-5. Giải thích vì sao một path trùng tên file output, một `File` thô hay `providers.provider { ... }` không tự tạo dependency.
-6. Quan sát đồ thị bằng `--dry-run`, kiểm tra chạy thực tế và phân biệt `UP-TO-DATE` với việc task không thuộc đồ thị.
+1. Distinguish **inter-task dependencies** from library dependencies and from pure ordering constraints.
+2. Declare `@Input`, `@InputFile`, and `@OutputFile`, and use `RegularFileProperty` to model data.
+3. Wire a producer's `TaskProvider` to a consumer's input with `flatMap` without calling `get()` early.
+4. Use `map` to transform an output into another input value while preserving task provenance.
+5. Explain why a matching output file path, a raw `File`, or `providers.provider { ... }` does not create a dependency automatically.
+6. Inspect the graph with `--dry-run`, verify real runs, and distinguish `UP-TO-DATE` from a task not being in the graph.
 
-**Phạm vi:** ví dụ chính dùng **Gradle Groovy DSL** trong `build.gradle`, task API hiện đại và Gradle Wrapper. Cú pháp `build.gradle.kts` (Kotlin DSL) khác. Bài không nói về khai báo thư viện trong `dependencies { implementation '...' }`: đó là một loại quan hệ khác.
+**Scope:** main examples use **Gradle Groovy DSL** in `build.gradle`, modern task APIs, and the Gradle Wrapper. `build.gradle.kts` (Kotlin DSL) syntax differs. This lesson does not cover library declarations in `dependencies { implementation '...' }`: that is a different kind of relationship.
 
-## 2. Task dependency ngầm là gì?
+## 2. What Is an Implicit Task Dependency?
 
-Giả sử có hai task:
+Suppose there are two tasks:
 
-- **Producer:** `generateGreeting` ghi một file có thể thay đổi theo cấu hình.
-- **Consumer:** `consumeGreeting` đọc file đó và in nội dung.
+- **Producer:** `generateGreeting` writes a file that can vary by configuration.
+- **Consumer:** `consumeGreeting` reads that file and prints its content.
 
-Quan hệ mong muốn:
+Desired relationship:
 
 ```text
 generateGreeting (@OutputFile)
@@ -38,36 +38,36 @@ producer.flatMap { it.outputFile }: Provider<RegularFile>
 consumeGreeting (@InputFile)
 ```
 
-Khi yêu cầu chạy `consumeGreeting`, Gradle có đủ thông tin để lập đồ thị:
+When `consumeGreeting` is requested, Gradle has enough information to construct the graph:
 
 ```text
-:generateGreeting  ──dữ liệu đầu ra──>  :consumeGreeting
-       chạy trước                       chạy sau
+:generateGreeting  ──output data──>  :consumeGreeting
+     runs before                         runs after
 ```
 
-Task dependency **không đồng nghĩa “task producer sẽ chạy action mỗi lần”**. Nó có nghĩa producer thuộc đồ thị và Gradle đảm bảo tác vụ phụ thuộc được xử lý theo thứ tự phù hợp. Nếu đầu vào/đầu ra không đổi và producer được xác nhận `UP-TO-DATE` (hoặc kết quả lấy từ cache khi đủ điều kiện), action của producer có thể được bỏ qua trong lần build đó. Consumer vẫn có dữ liệu đầu vào để dùng.
+A task dependency **does not mean "the producer task will run its action every time"**. It means the producer belongs to the graph and Gradle ensures dependencies are processed in proper order. If inputs/outputs have not changed and the producer is confirmed `UP-TO-DATE` (or restored from cache when eligible), the producer's action can be skipped in that build. The consumer still has the input data to use.
 
-Đây là một phần trong mô hình dữ liệu của Gradle: input/output annotations giúp **kiểm tra thay đổi** (*up-to-date checking*), còn thông tin task nguồn đi theo Provider giúp **xác lập quan hệ producer–consumer**. Cần cả hai mặt; chỉ ghi cùng đường dẫn file không đảm bảo Gradle biết file đó do task nào tạo.
+This is part of Gradle's data model: input/output annotations enable **up-to-date checking**, while task provenance carried by the `Provider` establishes the **producer-consumer relationship**. Both sides are needed; merely writing the same file path does not ensure Gradle knows which task creates that file.
 
-## 3. Phân biệt các quan hệ trong đồ thị task
+## 3. Distinguishing Relationships in the Task Graph
 
-| Cơ chế | Gradle làm gì? | Có tự đưa task khác vào đồ thị? | Khi nên dùng |
+| Mechanism | What Does Gradle Do? | Automatically Adds Other Task to Graph? | When to Use |
 | --- | --- | --- | --- |
-| **Implicit dependency qua Provider output → input** | Suy ra task nguồn cần hoàn tất trước khi consumer đọc kết quả. | **Có**, dựa trên nguồn gốc của Provider/file collection. | Một task thật sự tiêu thụ output của task khác. |
-| `dependsOn(taskProvider)` | Khai báo dependency task bằng tên/đối tượng. | **Có**. | Điều phối khi cần thực hiện task tiên quyết mà không có liên kết dữ liệu rõ ràng; thường dùng cho lifecycle/aggregate task. |
-| `mustRunAfter(taskProvider)` | Bắt buộc thứ tự **nếu cả hai** đã thuộc đồ thị. | **Không**. | Hai task phải tránh chạy sai thứ tự nhưng task sau không nhất thiết cần task trước. |
-| `shouldRunAfter(taskProvider)` | Gợi ý thứ tự mềm; Gradle có thể bỏ qua nếu cần. | **Không**. | Thứ tự ưu tiên, không phải ràng buộc dữ liệu. |
-| `finalizedBy(taskProvider)` | Sắp xếp một finalizer chạy sau task được finalize trong những điều kiện Gradle quy định. | Được dùng cho cleanup/finalization. | Không thay thế quan hệ file input/output. |
+| **Implicit dependency via output `Provider` -> input** | Infers the source task must complete before the consumer reads the result. | **Yes**, based on the provenance of the `Provider`/file collection. | A task genuinely consumes another task's output. |
+| `dependsOn(taskProvider)` | Declares a task dependency by name/object. | **Yes**. | Orchestrating when a prerequisite task must run without explicit data wiring; common for lifecycle/aggregate tasks. |
+| `mustRunAfter(taskProvider)` | Enforces order **if both** are already in the graph. | **No**. | Two tasks must avoid running out of order, yet the latter does not necessarily require the former. |
+| `shouldRunAfter(taskProvider)` | Soft ordering hint; Gradle can ignore it if needed. | **No**. | Preferred ordering, not a data constraint. |
+| `finalizedBy(taskProvider)` | Schedules a finalizer to run after the finalized task under Gradle's rules. | Used for cleanup/finalization. | Does not replace file input/output relationships. |
 
-Ví dụ nếu `verifyAll` là task tổng hợp chỉ gom các bước, `dependsOn('test', 'check')` có thể hợp lý. Nếu `consumer` **đọc outputFile** của `producer`, ưu tiên nối chính output đó vào input. Việc chỉ `dependsOn(producer)` đảm bảo thứ tự nhưng không nói cho Gradle consumer thực sự cần **file nào**.
+For example, if `verifyAll` is an aggregate task merely grouping steps, `dependsOn('test', 'check')` can make sense. If `consumer` **reads `producer`'s `outputFile`**, prefer wiring that output directly into the input. Merely calling `dependsOn(producer)` enforces order without telling Gradle **which file** the consumer actually needs.
 
-**Không nhầm “dependency ngầm” với thứ tự task hiển thị ngẫu nhiên trong log.** Đồ thị phải được khai báo/suy ra từ dữ liệu, không được dựa vào thứ tự đăng ký task hoặc thứ tự viết code trong `build.gradle`.
+**Do not confuse an "implicit dependency" with an accidental task order in logs.** The graph must be declared or inferred from data, never based on task registration order or code order in `build.gradle`.
 
-## 4. Ba thành phần cốt lõi: output, Provider, input
+## 4. Three Core Components: Output, `Provider`, Input
 
-### 4.1. Producer công bố output bằng annotation và property đúng kiểu
+### 4.1. Producer Publishes Output with Annotations and Properly Typed Properties
 
-Task tự tạo file nên khai báo thuộc tính đầu ra trực tiếp:
+A task that creates a file should declare its output property directly:
 
 ```groovy
 abstract class GenerateGreeting extends DefaultTask {
@@ -86,16 +86,16 @@ abstract class GenerateGreeting extends DefaultTask {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `@Input` trên `Property<String>` cho Gradle biết text là dữ liệu đầu vào của task.
-- `@OutputFile` trên **abstract getter** `RegularFileProperty` mô tả file được tạo ra, cho Gradle nhận diện output thuộc về producer.
-- `@TaskAction` là thân công việc thực thi; `outputFile.get()` và `messageText.get()` được gọi **trong task action**, không lấy giá trị quá sớm khi cấu hình.
-- Đặt file bên dưới `layout.buildDirectory` để vị trí output thuộc thư mục build do Gradle quản lý. Việc tạo thư mục cha bằng `mkdirs()` có chủ đích và được thực hiện lúc action chạy.
+- `@Input` on `Property<String>` tells Gradle the text is an input of the task.
+- `@OutputFile` on the **abstract getter** `RegularFileProperty` describes the generated file so Gradle recognizes the output belongs to the producer.
+- `@TaskAction` is the execution body; `outputFile.get()` and `messageText.get()` are called **inside the task action**, not resolved too early during configuration.
+- Placing the file under `layout.buildDirectory` keeps outputs inside the Gradle-managed build directory. Creating parent directories with `mkdirs()` is intentional and executes when the action runs.
 
-**Chú ý:** `@OutputFile` phải đặt trên getter property Gradle có thể theo dõi. Một getter chỉ tự trả về `Provider<RegularFile>` được tạo từ `map` mà không có output property trực tiếp có thể làm mất dependency metadata trong một số trường hợp; cách đơn giản và đáng tin là **abstract `RegularFileProperty` được annotate trực tiếp**.
+**Note:** `@OutputFile` must be placed on a property getter that Gradle can track. A getter merely returning a `Provider<RegularFile>` derived via `map` without a direct output property may lose dependency metadata in some cases; the simple and reliable pattern is an **explicitly annotated abstract `RegularFileProperty`**.
 
-### 4.2. Consumer công bố input bằng annotation và property đúng kiểu
+### 4.2. Consumer Declares Input with Annotations and Properly Typed Properties
 
 ```groovy
 abstract class ConsumeGreeting extends DefaultTask {
@@ -111,18 +111,18 @@ abstract class ConsumeGreeting extends DefaultTask {
 }
 ```
 
-- `@InputFile` nói rằng task cần một **file tồn tại** khi chạy, Gradle có thể theo dõi nội dung file để đánh giá input thay đổi.
-- `@PathSensitive(PathSensitivity.NONE)` cho phép coi trọng nội dung hơn đường dẫn tuyệt đối trong quyết định up-to-date; thích hợp khi tên/vị trí file không làm thay đổi ý nghĩa của đầu vào. Nếu tên/đường dẫn tương đối có ý nghĩa, chọn mức `RELATIVE` hoặc chính sách phù hợp.
-- `inputFile.get()` được gọi trong `@TaskAction` sau khi Gradle đã xử lý các dependency trong đồ thị; đây là thời điểm phù hợp để đọc file.
-- Chỉ có annotation `@InputFile` **chưa đủ** để suy ra producer. Consumer phải nhận một giá trị còn giữ nguồn gốc của producer.
+- `@InputFile` states the task requires an **existing file** when it runs, allowing Gradle to track file contents for input change detection.
+- `@PathSensitive(PathSensitivity.NONE)` instructs Gradle to care about file content rather than absolute path in up-to-date decisions; suitable when file name/location does not alter input meaning. If relative names/paths matter, pick `RELATIVE` or another appropriate sensitivity.
+- `inputFile.get()` is called inside `@TaskAction` after Gradle has processed graph dependencies; this is the right moment to read the file.
+- The `@InputFile` annotation alone is **not enough** to infer the producer. The consumer must receive a value that retains producer provenance.
 
-Với nhiều file có thể sử dụng `@InputFiles`/`ConfigurableFileCollection`, với thư mục dùng `@InputDirectory`/`DirectoryProperty`. Đối với Java classpath, các annotation `@Classpath`, `@CompileClasspath` thể hiện thêm ngữ nghĩa về nội dung classpath.
+For multiple files, use `@InputFiles`/`ConfigurableFileCollection`; for directories, use `@InputDirectory`/`DirectoryProperty`. For Java classpaths, annotations like `@Classpath` and `@CompileClasspath` express additional classpath semantics.
 
-### 4.3. TaskProvider và flatMap giữ quan hệ nguồn gốc
+### 4.3. `TaskProvider` and `flatMap` Preserve Provenance
 
-`tasks.register('generateGreeting', GenerateGreeting)` trả về `TaskProvider<GenerateGreeting>`, một tham chiếu để cấu hình/lấy task một cách lazy. Không cần gọi `producer.get()` để lấy instance task khi nối dữ liệu.
+`tasks.register('generateGreeting', GenerateGreeting)` returns `TaskProvider<GenerateGreeting>`, a lazy handle for configuring/referencing the task. You do not need to call `producer.get()` to fetch the task instance when wiring data.
 
-Cú pháp đúng:
+Proper syntax:
 
 ```groovy
 def producer = tasks.register('generateGreeting', GenerateGreeting) {
@@ -135,18 +135,18 @@ tasks.register('consumeGreeting', ConsumeGreeting) {
 }
 ```
 
-Cách đọc dòng quan trọng nhất:
+How to read the key line:
 
-1. `producer` là `TaskProvider` của task tạo file.
-2. `producer.flatMap { it.outputFile }` lấy **Provider của output** từ task mà vẫn giữ được provenance (*thông tin file do task nào tạo*).
-3. `inputFile.set(...)` nối `Provider<RegularFile>` đó với input của consumer.
-4. Gradle tự suy ra cạnh `generateGreeting → consumeGreeting`; không cần thêm `dependsOn` cho quan hệ dữ liệu này.
+1. `producer` is the `TaskProvider` of the file-generating task.
+2. `producer.flatMap { it.outputFile }` extracts the **output `Provider`** from the task while preserving provenance (*which task produces the file*).
+3. `inputFile.set(...)` wires that `Provider<RegularFile>` to the consumer's input.
+4. Gradle automatically infers the edge `generateGreeting -> consumeGreeting`; no `dependsOn` is needed for this data relationship.
 
-**Phân biệt `map` và `flatMap`:** khi callback trả về một **Provider**, dùng `flatMap` để tránh tạo Provider lồng nhau. Nếu callback trả về một **giá trị thường** (ví dụ `String`, `File` từ một output getter cũ), dùng `map`. Khi nối output kiểu `RegularFileProperty` của Gradle, `flatMap { it.outputFile }` là lựa chọn đúng.
+**Distinguishing `map` and `flatMap`:** when the callback returns a **`Provider`**, use `flatMap` to avoid nested providers. When the callback returns a **plain value** (e.g., `String`, or `File` from a legacy output getter), use `map`. When wiring Gradle's `RegularFileProperty` output, `flatMap { it.outputFile }` is the right choice.
 
-## 5. Ví dụ thực hành hoàn chỉnh: chạy consumer, Gradle tự chạy producer
+## 5. Complete Practical Example: Run Consumer, Gradle Runs Producer Automatically
 
-Tạo một dự án Gradle thực hành riêng có `gradlew`, `gradlew.bat` và file `settings.gradle`. Thay nội dung **`build.gradle`** bằng mã dưới đây. Đây là **một file Groovy DSL độc lập**, không cần thư viện bên thứ ba:
+Create a separate practice Gradle project with `gradlew`, `gradlew.bat`, and `settings.gradle`. Replace **`build.gradle`** with the code below. This is a **standalone Groovy DSL file** requiring no third-party libraries:
 
 ```groovy
 import org.gradle.api.DefaultTask
@@ -197,9 +197,9 @@ tasks.register('consumeGreeting', ConsumeGreeting) {
 }
 ```
 
-**Không có `dependsOn` trong ví dụ.** Đồ thị được suy ra từ output `@OutputFile` của producer được nối vào input `@InputFile` của consumer.
+**There is no `dependsOn` in the example.** The graph is inferred from the producer's `@OutputFile` wired into the consumer's `@InputFile`.
 
-### 5.1. Xem đồ thị trước khi chạy bằng --dry-run
+### 5.1. Previewing the Graph Before Running with `--dry-run`
 
 Linux/macOS:
 
@@ -213,16 +213,16 @@ Windows PowerShell:
 .\gradlew.bat consumeGreeting --dry-run --console=plain
 ```
 
-Trong kết quả `--dry-run`, bạn sẽ thấy hai task theo đúng thứ tự, thường tương tự:
+In the `--dry-run` output, you will see both tasks in the right order, typically similar to:
 
 ```text
 :generateGreeting SKIPPED
 :consumeGreeting SKIPPED
 ```
 
-**`SKIPPED` ở đây là do chế độ dry-run**, không có file được tạo hoặc đọc. Những dòng thông tin khác (daemon, task summary...) phụ thuộc bản Gradle; hai dòng trên chỉ minh họa phần liên quan đến đồ thị. `--dry-run` giúp xác nhận task nào sẽ được đưa vào graph; không chứng minh action đã chạy.
+**`SKIPPED` here is due to dry-run mode**; no files are created or read. Other informational lines (daemon, task summary...) depend on the Gradle version; the two lines above illustrate only the graph-related portion. `--dry-run` helps confirm which tasks are included in the graph; it does not prove actions executed.
 
-### 5.2. Chạy thật trên thư mục build sạch
+### 5.2. Running for Real on a Clean Build Directory
 
 Linux/macOS:
 
@@ -236,44 +236,44 @@ Windows PowerShell:
 .\gradlew.bat -q consumeGreeting --console=plain
 ```
 
-Với project thực hành mới chưa có output và cấu hình đúng, **các dòng do task tự in** sẽ là:
+With a fresh practice project that has no outputs yet and proper configuration, **the lines printed by the tasks themselves** will be:
 
 ```text
 producer: wrote greeting.txt
 consumer: Hello from Gradle
 ```
 
-Task tạo file chạy trước, consumer đọc file sau. Nội dung file `build/generated/greeting.txt` là `Hello from Gradle` kèm xuống dòng. Khi chạy lại cùng cấu hình, `generateGreeting` có thể được đánh dấu `UP-TO-DATE` và **không in dòng producer**; `consumeGreeting` vẫn thực thi vì nó không khai báo output. Do đó **không dùng số dòng logger để suy đoán producer có trong đồ thị hay không**.
+The file-creating task runs first, and the consumer reads the file afterward. The content of `build/generated/greeting.txt` is `Hello from Gradle` followed by a newline. On a second run with the same configuration, `generateGreeting` can be marked `UP-TO-DATE` and **not print the producer line**; `consumeGreeting` still executes because it declares no outputs. Therefore **do not use logger line counts to guess whether the producer is in the graph**.
 
-Để quan sát trạng thái task ở lần chạy thứ hai, bỏ `-q`:
+To observe task statuses on the second run, omit `-q`:
 
 ```bash
 ./gradlew consumeGreeting --console=plain
 ```
 
-Gradle có thể cho thấy `:generateGreeting UP-TO-DATE`, còn consumer chạy và in thông điệp. Đây là up-to-date checking, không có nghĩa Gradle đã bỏ quan hệ dependency.
+Gradle can show `:generateGreeting UP-TO-DATE`, while the consumer runs and prints its message. That is up-to-date checking, not Gradle dropping the dependency relationship.
 
-### 5.3. Thay đổi giá trị đầu vào của producer
+### 5.3. Changing the Producer's Input Value
 
-Trong block `generateGreeting`, đổi:
+In the `generateGreeting` block, change:
 
 ```groovy
 messageText.set('Hello from Gradle')
 ```
 
-thành:
+to:
 
 ```groovy
 messageText.set('Hello again')
 ```
 
-Sau đó chạy lại `./gradlew -q consumeGreeting --console=plain`. Dự kiến producer phải tạo lại file và consumer in `consumer: Hello again`. Nhờ `@Input` và `@OutputFile`, Gradle nhận biết sự thay đổi ảnh hưởng đến output; nhờ Provider nối với input, consumer nhận đúng file sau khi nó được tạo.
+Then run `./gradlew -q consumeGreeting --console=plain` again. Expect the producer to regenerate the file and the consumer to print `consumer: Hello again`. Thanks to `@Input` and `@OutputFile`, Gradle detects that the change affects the output; thanks to the `Provider` wired to the input, the consumer receives the updated file after it is generated.
 
-## 6. map, flatMap và Provider: giữ lazy wiring
+## 6. `map`, `flatMap`, and `Provider`: Keeping Wiring Lazy
 
-### 6.1. flatMap cho output property thuộc task
+### 6.1. `flatMap` for a Task's Output Property
 
-Đây là pattern thường được khuyến nghị:
+This is the commonly recommended pattern:
 
 ```groovy
 def generated = tasks.named('generateGreeting', GenerateGreeting)
@@ -285,11 +285,11 @@ tasks.named('consumeGreeting', ConsumeGreeting) {
 }
 ```
 
-Đoạn này là **minh họa thay thế phần wiring trong ví dụ chính**; không dán thêm một block cùng tên nếu đang dùng nguyên file mục 5. Nó giữ kết nối task nguồn mà không lấy file ra sớm.
+This snippet **illustrates replacing the wiring portion of the main example**; do not paste another block with the same task names if using section 5's file verbatim. It keeps the source-task connection without extracting the file early.
 
-### 6.2. map cho phép chuyển output thành giá trị khác
+### 6.2. `map` Allows Transforming an Output into Another Value
 
-Không phải consumer nào cũng cần kiểu `RegularFileProperty`. Một task có thể cần nội dung text làm `@Input Property<String>`:
+Not every consumer wants a `RegularFileProperty`. A task might need the text content as an `@Input Property<String>`:
 
 ```groovy
 abstract class PrintGreetingText extends DefaultTask {
@@ -310,16 +310,16 @@ tasks.register('printGreetingText', PrintGreetingText) {
 }
 ```
 
-Đoạn này có thể **thêm vào cuối** file ví dụ mục 5. Khi chạy `printGreetingText`, Gradle cũng biết phải xử lý `generateGreeting` trước. Kết quả task tự in lần đầu là `text: Hello from Gradle`. Cách này có hai bước:
+This snippet can be **appended to the end** of section 5's example file. When running `printGreetingText`, Gradle also knows to process `generateGreeting` first. The first-run task output is `text: Hello from Gradle`. This approach has two steps:
 
-- `flatMap` lấy output file Provider **có nguồn gốc producer**.
-- `map` chuyển `RegularFile` thành `String` bằng việc đọc file **khi giá trị được yêu cầu**, bảo toàn đường nối Provider.
+- `flatMap` fetches the output file `Provider` **carrying producer provenance**.
+- `map` converts `RegularFile` into `String` by reading the file **when the value is requested**, preserving the `Provider` chain.
 
-Khi làm việc với output file, chỉ dùng `map { it.asFile.text }` **sau** output-provider chain, không gọi `producer.get().outputFile.get()` rồi đọc file ở pha cấu hình. Nếu các value phụ thuộc vào file do task tạo, việc đọc trước khi producer chạy sẽ sai thời điểm.
+When working with output files, only use `map { it.asFile.text }` **after** the output-provider chain; never call `producer.get().outputFile.get()` and read the file during configuration. If values depend on a task-generated file, reading before the producer runs happens at the wrong time.
 
-### 6.3. Provider tự tạo không tương đương task output Provider
+### 6.3. A Custom-Created `Provider` Is Not Equivalent to a Task Output `Provider`
 
-Ví dụ sau **không** cung cấp thông tin nguồn gốc task:
+The following example **does not** carry task provenance information:
 
 ```groovy
 def rawFileProvider = providers.provider {
@@ -327,47 +327,47 @@ def rawFileProvider = providers.provider {
 }
 ```
 
-`providers.provider { ... }` là nguồn giá trị tự tạo; bản thân nó không mang quan hệ `generateGreeting`, dù đường dẫn bên trong có tình cờ chỉ đúng file đó. Tương tự, `layout.buildDirectory.file('generated/greeting.txt')` là Provider của **vị trí file**, nhưng không tự nói rằng output thuộc task nào. Chỉ nối đường dẫn mà không gắn output task sẽ mất liên kết quan trọng.
+`providers.provider { ... }` is a self-constructed value source; by itself it carries no relationship to `generateGreeting`, even if the path inside happens to point to that same file. Likewise, `layout.buildDirectory.file('generated/greeting.txt')` is a `Provider` of a **file location**, yet does not automatically state which task produces it. Wiring only a path without attaching the task's output loses the critical link.
 
-## 7. Vì sao chỉ dùng raw File hoặc trùng đường dẫn không đủ?
+## 7. Why Using a Raw `File` or Matching Paths Is Not Enough
 
-### 7.1. Ví dụ sai: input trỏ thẳng vào đường dẫn output
+### 7.1. Wrong Example: Pointing Input Directly at the Output Path
 
-Giả sử cùng một file ví dụ ở mục 5, bạn thay wiring bằng:
+Suppose in section 5's example file you replace the wiring with:
 
 ```groovy
-// PHẢN VÍ DỤ - không chạy như một thiết kế hợp lệ:
+// ANTI-PATTERN - do not run as a valid design:
 tasks.register('brokenConsumer', ConsumeGreeting) {
     inputFile.set(layout.buildDirectory.file('generated/greeting.txt'))
 }
 ```
 
-`brokenConsumer` có `@InputFile` và chỉ vào cùng file output của `generateGreeting`. Nhưng Provider này do **layout** tạo, không được lấy từ `@OutputFile` của producer. Gradle **không tự suy ra cạnh task chỉ bằng việc so trùng path**. Nếu file chưa có, có thể lỗi input không tồn tại; nếu file có sẵn, consumer có thể đọc dữ liệu cũ; Gradle cũng có thể phát hiện và báo vấn đề **implicit dependency** khi thấy file thuộc output của task khác nhưng không có dependency thực sự.
+`brokenConsumer` has `@InputFile` and points to the same path as `generateGreeting`'s output. However, this `Provider` was created by **layout**, not obtained from the producer's `@OutputFile`. Gradle **does not automatically infer a task edge merely from matching paths**. If the file does not exist yet, it may fail with a missing input; if a stale file is on disk, the consumer may read old data; Gradle may also detect and report **implicit dependency** validation problems when it sees a file belonging to another task's output with no actual dependency.
 
-**Đừng “sửa” bằng cách tạo file tay cho đủ tồn tại.** Sửa đúng là:
+**Do not "fix" this by creating the file manually so it exists.** The proper fix is:
 
 ```groovy
 inputFile.set(producer.flatMap { it.outputFile })
 ```
 
-Lúc này đường dẫn và nguồn gốc producer cùng được giữ lại.
+Now both the path and producer provenance are preserved.
 
-### 7.2. Ví dụ sai: lấy File quá sớm
+### 7.2. Wrong Example: Fetching the `File` Too Early
 
 ```groovy
-// PHẢN VÍ DỤ - mất lazy wiring và có thể đọc trước khi file tồn tại:
+// ANTI-PATTERN - breaks lazy wiring and may read before the file exists:
 def path = producer.get().outputFile.get().asFile
 tasks.register('brokenConsumer', ConsumeGreeting) {
     inputFile.set(path)
 }
 ```
 
-`producer.get()` buộc hiện thực hóa task; `outputFile.get()` lấy giá trị; `asFile` là File thô, **không mang thông tin task sinh ra file**. Ngay cả khi gọi thành công, việc nối File đã tách khỏi Provider nguồn không bảo đảm task dependency. Nếu dùng `path.text` ở đây, có thể đọc trước khi file tồn tại. Nên nối lazily như mục 4/5.
+`producer.get()` forces task realization; `outputFile.get()` resolves the value; `asFile` is a raw `File`, **carrying no information about which task creates it**. Even when the call succeeds, wiring a `File` detached from its source `Provider` does not guarantee a task dependency. Reading `path.text` here could execute before the file exists. Wire lazily as in sections 4/5 instead.
 
-### 7.3. Ví dụ sai: bọc lại file bằng provider không liên quan
+### 7.3. Wrong Example: Wrapping the File in an Unrelated Provider
 
 ```groovy
-// PHẢN VÍ DỤ - provider mới không gắn với producer:
+// ANTI-PATTERN - new provider is not linked to producer:
 def disconnected = providers.provider {
     new File(layout.buildDirectory.get().asFile, 'generated/greeting.txt')
 }
@@ -376,15 +376,15 @@ tasks.register('brokenConsumer', ConsumeGreeting) {
 }
 ```
 
-Provider tự tạo không mặc nhiên giữ dependency của task khác. Trong môi trường sử dụng configuration cache, việc capture `TaskProvider`, `Project` hoặc task khác bên trong `doLast` cũng có thể vi phạm quy tắc serialization và khiến build không tương thích configuration cache.
+A custom-created provider does not automatically retain another task's dependency. In environments using the configuration cache, capturing `TaskProvider`, `Project`, or another task inside `doLast` can also violate serialization rules and make the build incompatible with the configuration cache.
 
-**Trường hợp ngoại lệ có chủ đích:** một số API file collection của Gradle như `files(task)` hoặc `Copy.from(task)` có thể hiểu **các output được khai báo của task** và mang theo dependency. Đó là cơ chế đặc biệt được API hỗ trợ, không có nghĩa mọi `File` hoặc path trùng tên đều mang task dependency. Khi dùng `Copy` và chỉ cần một file, vẫn nên tham chiếu trực tiếp output Provider đó.
+**Intentional exception:** certain Gradle file collection APIs such as `files(task)` or `Copy.from(task)` can understand **a task's declared outputs** and carry the dependency. That is a special mechanism supported by those APIs, not proof that every `File` or matching path carries a task dependency. When using `Copy` and needing only one file, referencing that output `Provider` directly is still preferable.
 
-## 8. Task có sẵn: nối output vào Copy/Sync và Archive
+## 8. Built-in Tasks: Wiring Outputs into `Copy`/`Sync` and Archive Tasks
 
-Đối với task Gradle có sẵn, không cần viết task class mới nếu API đã hỗ trợ Provider file notation.
+For built-in Gradle tasks, you do not need to write a new task class if the API already supports `Provider` file notation.
 
-**Ví dụ mở rộng** sau có thể thêm vào cuối `build.gradle` mục 5:
+The following **extension example** can be appended to the end of section 5's `build.gradle`:
 
 ```groovy
 tasks.register('copyGreeting', Copy) {
@@ -393,15 +393,15 @@ tasks.register('copyGreeting', Copy) {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew copyGreeting --console=plain
 ```
 
-Gradle sẽ xử lý `generateGreeting` trước `copyGreeting` vì source của `Copy` là Provider lấy từ output của producer. File kết quả là `build/copied/greeting.txt`.
+Gradle processes `generateGreeting` before `copyGreeting` because `Copy`'s source is the `Provider` obtained from the producer's output. The resulting file is `build/copied/greeting.txt`.
 
-Ví dụ với plugin Java đã tạo task `jar` (đoạn riêng, cần `plugins { id 'java' }`):
+Example with the Java plugin's `jar` task (separate snippet, requires `plugins { id 'java' }`):
 
 ```groovy
 tasks.register('copyJar', Copy) {
@@ -410,91 +410,91 @@ tasks.register('copyJar', Copy) {
 }
 ```
 
-`jar.archiveFile` là Provider output archive của task Jar. Không nên thay bằng một đường dẫn đoán sẵn như `file('build/libs/app.jar')`, vì tên JAR có thể thay theo version, classifier và cấu hình plugin, đồng thời đường dẫn đoán không liên kết tới task tạo JAR.
+`jar.archiveFile` is the archive output `Provider` of the `Jar` task. Do not replace it with a guessed path like `file('build/libs/app.jar')`, because the JAR name can vary by version, classifier, and plugin configuration, and a guessed path does not link to the JAR-producing task.
 
-Các configuration chứa artifacts từ project dependency cũng có thể mang build dependencies qua `FileCollection` khi truyền cho task/file APIs đúng cách; nếu ép configuration thành danh sách raw files quá sớm bằng `resolve()` thì có thể mất quan hệ task nguồn. Đây là lý do Gradle khuyến nghị truyền file collection/Provider trực tiếp vào task input.
+Configurations holding artifacts from project dependencies can also carry build dependencies through `FileCollection` when passed to task/file APIs properly; forcing a configuration into a list of raw files too early via `resolve()` can strip source-task relationships. This is why Gradle recommends passing file collections/`Provider`s directly into task inputs.
 
-## 9. Input/output, đồ thị task, up-to-date và build cache
+## 9. Inputs/Outputs, Task Graph, Up-to-Date, and Build Cache
 
-Ba khái niệm hỗ trợ nhau nhưng **không đồng nhất**:
+Three concepts complement each other yet **are not identical**:
 
-1. **Task graph:** Gradle xác định các task cần thực hiện trước và sau nhau. Provider output → input có thể thêm cạnh ngầm.
-2. **Up-to-date checking:** Gradle so sánh input/output và lịch sử thực thi để quyết định action của task cần chạy lại không. `@Input`, `@InputFile`, `@OutputFile` cung cấp metadata cho việc này.
-3. **Build cache:** chỉ lưu/tái sử dụng output của task khi tác vụ đủ điều kiện cache và có cấu hình thích hợp; **không phải cứ có `@OutputFile` là task tự động được remote/build cache phục vụ**.
+1. **Task graph:** Gradle determines which tasks must execute before and after one another. Output -> input `Provider` wiring can add implicit edges.
+2. **Up-to-date checking:** Gradle compares inputs/outputs and execution history to decide whether a task's action must run again. `@Input`, `@InputFile`, and `@OutputFile` supply metadata for this.
+3. **Build cache:** stores/reuses task outputs only when the task is eligible for caching and appropriately configured; **having `@OutputFile` alone does not automatically make a task served from local/remote build cache**.
 
-Ví dụ:
+Example:
 
-- **Lần đầu:** `generateGreeting` tạo file, sau đó `consumeGreeting` đọc.
-- **Lần hai, input không đổi:** producer vẫn là dependency nhưng có thể `UP-TO-DATE`; consumer trong ví dụ không có output nên vẫn chạy.
-- **Đổi `messageText`:** producer cần cập nhật output; consumer phải đọc file mới.
-- **Xóa file output rồi chạy consumer:** producer được yêu cầu tạo lại output.
-- **Chạy `--dry-run`:** task action không chạy nên không thể dùng trạng thái đó làm bằng chứng file có nội dung mới.
+- **First run:** `generateGreeting` creates the file, then `consumeGreeting` reads it.
+- **Second run, inputs unchanged:** the producer remains a dependency yet can be `UP-TO-DATE`; the consumer in the example has no outputs so it still runs.
+- **Change `messageText`:** the producer must update its output; the consumer must read the new file.
+- **Delete the output file and run the consumer:** the producer is required to recreate the output.
+- **Run `--dry-run`:** task actions do not execute, so that state cannot be used as proof the file has updated contents.
 
-**Không tự đặt hai task ghi cùng output path.** Đầu ra của các task nên độc lập, rõ owner. Output chồng lấn làm up-to-date, cache và implicit dependency trở nên khó tin cậy; Gradle có thể báo validation problems hoặc vô hiệu hóa một số tối ưu.
+**Do not intentionally have two tasks write to the same output path.** Task outputs should be independent with a single clear owner. Overlapping outputs make up-to-date checks, caching, and implicit dependencies unreliable; Gradle can report validation problems or disable certain optimizations.
 
-### 9.1. Đồ thị hợp lệ chưa chắc output hợp lệ
+### 9.1. A Valid Graph Does Not Guarantee Valid Output
 
-Một producer có thể chạy đúng thứ tự nhưng không ghi file đúng nơi đã khai báo. Khi đó consumer `@InputFile` có thể báo không tồn tại; việc gắn `dependsOn` không chữa được lỗi khai báo output sai. Đảm bảo `@TaskAction` ghi đúng file được `outputFile.get().asFile` trả về và cập nhật mỗi khi đầu vào ảnh hưởng đến nội dung thay đổi.
+A producer can run in the right order yet fail to write the file to the declared location. In that case, the `@InputFile` consumer can report a missing file; adding `dependsOn` will not fix a misdeclared output. Make sure `@TaskAction` writes to the exact file returned by `outputFile.get().asFile` and updates it whenever inputs affecting the content change.
 
-`@InputFile` mặc định đòi file tồn tại. Nếu file thực sự optional, phải thiết kế kiểu và cách skip/empty cho phù hợp, không im lặng bỏ qua exception để build có vẻ thành công.
+`@InputFile` requires the file to exist by default. If a file is genuinely optional, design the property type and skip/empty handling appropriately rather than silently swallowing exceptions to make the build look successful.
 
-## 10. Lỗi phổ biến và cách khắc phục
+## 10. Common Errors and Fixes
 
-| Hiện tượng | Nguyên nhân cốt lõi | Sửa đúng |
+| Symptom | Root Cause | Proper Fix |
 | --- | --- | --- |
-| Consumer báo file đầu vào không tồn tại | Chỉ khai báo path; producer chưa nằm trong task graph. | Nối input từ `producer.flatMap { it.outputFile }`. |
-| Build chỉ thành công khi gọi `generateGreeting consumeGreeting` theo thứ tự thủ công | Consumer không có dependency metadata. | Dùng output Provider, chỉ gọi `consumeGreeting` cũng phải chạy đúng. |
-| Gradle báo “implicit dependencies between tasks” | Một task tiêu thụ output của task khác không có dependency được khai báo/suy ra. | Dùng annotated task output + Provider; có thể bổ sung task dependency tường minh khi API legacy không hỗ trợ wiring. |
-| `@InputFile` đã thêm nhưng Gradle vẫn không tự chạy producer | Annotation nói rằng input là file, chưa cho biết *ai* tạo file. | Đổi từ raw File/path sang Provider output có nguồn gốc task. |
-| Gọi `producer.get()` rồi lấy `File` ngay ở configuration | Realize task/resolve giá trị sớm, mất lazy và có thể mất nguồn gốc. | Nối trực tiếp `TaskProvider.flatMap`. |
-| Dùng `providers.provider { file(...) }` và nghĩ có task dependency | Provider mới độc lập không biết producer. | Lấy từ property `@OutputFile` thực sự. |
-| Dùng `flatMap` với getter trả `File` | Callback `flatMap` phải trả Provider. | Với getter trả plain File, dùng `TaskProvider.map { it.file }` hoặc hiện đại hoá output thành RegularFileProperty. |
-| Producer chỉ có getter `Provider<RegularFile>` tính toán qua `map` | Gradle có thể không gắn origin task với output derived. | Ưu tiên direct annotated abstract `RegularFileProperty`. |
-| Bật `mustRunAfter` mà producer không chạy | Ordering rule không thêm task vào đồ thị. | Cần task dependency thực hoặc wiring output → input. |
-| Thêm `dependsOn` nhưng consumer vẫn đọc file cũ | Không gắn input vào đúng property/file output, hoặc producer ghi file khác. | Kiểm tra path và typed property của cả hai task. |
-| Cả hai task chạy nhưng output sai trong chế độ parallel | Cạnh phụ thuộc bị thiếu hoặc hai task ghi chồng output. | Chỉ rõ mỗi output owner, nối Provider gốc. |
-| Viết logic đọc task khác trong `doLast` bị lỗi configuration cache | Task action capture task/project khác và không có input typed. | Đưa dữ liệu vào `@InputFile`/`Property`, nối lazily ở configuration. |
+| Consumer reports input file does not exist | Only a path was declared; producer is not in the task graph. | Wire input from `producer.flatMap { it.outputFile }`. |
+| Build succeeds only when invoking `generateGreeting consumeGreeting` manually in order | Consumer lacks dependency metadata. | Use output `Provider`; invoking `consumeGreeting` alone must work properly. |
+| Gradle reports "implicit dependencies between tasks" | A task consumes another task's output without a declared/inferred dependency. | Use annotated task output + `Provider`; add an explicit task dependency if legacy APIs do not support wiring. |
+| `@InputFile` added yet Gradle still does not run producer automatically | The annotation says the input is a file, not *who* creates it. | Switch from raw `File`/path to an output `Provider` with task provenance. |
+| Calling `producer.get()` and extracting `File` at configuration | Realizes task / resolves value early, losing laziness and possibly provenance. | Wire `TaskProvider.flatMap` directly. |
+| Using `providers.provider { file(...) }` expecting a task dependency | Independent new provider does not know the producer. | Obtain from the actual `@OutputFile` property. |
+| Using `flatMap` with a getter returning `File` | `flatMap` callback must return a `Provider`. | For getters returning plain `File`, use `TaskProvider.map { it.file }` or modernize the output to `RegularFileProperty`. |
+| Producer only has a `Provider<RegularFile>` getter computed via `map` | Gradle may not attach task origin to a derived output. | Prefer a directly annotated abstract `RegularFileProperty`. |
+| Adding `mustRunAfter` yet producer does not run | Ordering rule does not add tasks to the graph. | Need an actual task dependency or output -> input wiring. |
+| Added `dependsOn` yet consumer still reads stale file | Input not wired to the exact output property/file, or producer writes elsewhere. | Check paths and typed properties of both tasks. |
+| Both tasks run yet output is wrong in parallel mode | Missing dependency edge or two tasks writing overlapping outputs. | Assign a single owner per output and wire the origin `Provider`. |
+| Reading another task inside `doLast` fails configuration cache | Task action captures another task/project and lacks typed inputs. | Move data into `@InputFile`/`Property`, wired lazily during configuration. |
 
-## 11. Cách kiểm tra và debug mối quan hệ dependency ngầm
+## 11. How to Inspect and Debug Implicit Dependencies
 
-### 11.1. Xem task graph
+### 11.1. Inspecting the Task Graph
 
 ```bash
 ./gradlew consumeGreeting --dry-run --console=plain
 ```
 
-Kiểm tra có `generateGreeting` đứng trước `consumeGreeting`. Nếu không có producer, xem lại cách nối `inputFile` và output property, không chỉ nhìn đường dẫn file. `--dry-run` không xác minh output vì các action bị bỏ qua.
+Verify `generateGreeting` precedes `consumeGreeting`. If the producer is missing, inspect how `inputFile` and the output property are wired—do not just look at the file path. `--dry-run` does not verify outputs because actions are skipped.
 
-### 11.2. Chạy lần đầu và lặp lại
+### 11.2. First Run and Repeated Runs
 
 ```bash
 ./gradlew consumeGreeting --console=plain
 ./gradlew consumeGreeting --console=plain
 ```
 
-Lần đầu task producer cần tạo file. Lần thứ hai producer có thể up-to-date. Nếu thấy `generateGreeting UP-TO-DATE`, đó vẫn là một node trong graph. Dùng `--info` khi cần lý do up-to-date hoặc task execution chi tiết hơn:
+On the first run, the producer must create the file. On the second run, the producer can be `UP-TO-DATE`. Seeing `generateGreeting UP-TO-DATE` means it is still a node in the graph. Use `--info` when you need up-to-date reasons or more detailed task execution diagnostics:
 
 ```bash
 ./gradlew consumeGreeting --info --console=plain
 ```
 
-### 11.3. Thay input và theo dõi
+### 11.3. Changing Inputs and Observing
 
-Đổi `messageText` của producer; chạy consumer lại. File phải được tạo lại và consumer đọc nội dung mới. Nếu không đổi, kiểm tra rằng mọi dữ liệu ảnh hưởng đến output đều được đánh dấu `@Input` hoặc loại input thích hợp và action ghi đúng `@OutputFile`.
+Change the producer's `messageText`; run the consumer again. The file must be regenerated and the consumer must read the new content. If it does not update, verify that every datum affecting the output is annotated with `@Input` or an appropriate input type and that the action writes to the exact `@OutputFile`.
 
-### 11.4. Khi graph có vòng lặp
+### 11.4. When the Graph Has a Cycle
 
-Nếu `A` lấy output của `B`, đồng thời `B` lấy output của `A`, Gradle sẽ nhận một **circular task dependency**. Không thể chữa bằng `mustRunAfter` hoặc đổi thứ tự đăng ký task. Cần thiết kế lại dữ liệu: tách output độc lập, phân giai đoạn hoặc bỏ quan hệ vòng tròn không cần thiết.
+If `A` consumes `B`'s output while `B` also consumes `A`'s output, Gradle detects a **circular task dependency**. It cannot be fixed with `mustRunAfter` or by reordering task registrations. Redesign the data flow: separate independent outputs, split into stages, or remove unnecessary circular relationships.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1 — Dự đoán graph:** Trong mục 5, chỉ gọi `./gradlew consumeGreeting --dry-run`. Có cần gõ `generateGreeting` vào command line không? Vì sao?
+**Exercise 1 — Predicting the Graph:** In section 5, run only `./gradlew consumeGreeting --dry-run`. Do you need to type `generateGreeting` on the command line? Why or why not?
 
-**Bài 2 — Anti-pattern:** Thay `inputFile.set(producer.flatMap { it.outputFile })` bằng `inputFile.set(layout.buildDirectory.file('generated/greeting.txt'))`. Dự đoán điều gì có thể xảy ra trên máy mới chưa có file và vì sao path giống nhau không đủ.
+**Exercise 2 — Anti-pattern:** Replace `inputFile.set(producer.flatMap { it.outputFile })` with `inputFile.set(layout.buildDirectory.file('generated/greeting.txt'))`. Predict what can happen on a fresh machine without the file yet and why matching paths are not enough.
 
-**Bài 3 — Rebuild:** Lần đầu chạy consumer, lần hai chạy lại không sửa code, lần ba đổi `messageText`. Dự đoán khi nào producer cần chạy action và khi nào có thể `UP-TO-DATE`. Phân biệt action bị skip với node không có trong graph.
+**Exercise 3 — Rebuild:** Run the consumer once, run it a second time with no code edits, then a third time after changing `messageText`. Predict when the producer must execute its action and when it can be `UP-TO-DATE`. Distinguish a skipped action from a node absent from the graph.
 
-**Bài 4 — map/flatMap:** Điền vào chỗ trống để nối đúng output property:
+**Exercise 4 — `map`/`flatMap`:** Fill in the blank to wire the output property properly:
 
 ```groovy
 def producer = tasks.named('generateGreeting', GenerateGreeting)
@@ -504,30 +504,30 @@ tasks.named('consumeGreeting', ConsumeGreeting) {
 }
 ```
 
-Đáp án: `flatMap`, vì `outputFile` là một `RegularFileProperty` (Provider).
+Answer: `flatMap`, because `outputFile` is a `RegularFileProperty` (a `Provider`).
 
-**Bài 5 — Mở rộng:** Thêm `copyGreeting` ở mục 8 rồi chỉ chạy task copy. Xác nhận Gradle tự đưa `generateGreeting` vào graph và tạo file trong `build/copied`.
+**Exercise 5 — Extension:** Add `copyGreeting` from section 8 and run only the copy task. Confirm Gradle automatically includes `generateGreeting` in the graph and creates the file in `build/copied`.
 
-**Bài 6 — Thiết kế:** Một task sinh JSON và một task upload JSON. Hãy định nghĩa `@OutputFile RegularFileProperty` ở producer, `@InputFile RegularFileProperty` ở consumer và nối bằng Provider. Nếu upload cần secret, yêu cầu secret tại task upload mà không làm task chỉ sinh JSON thất bại khi secret chưa có.
+**Exercise 6 — Design:** One task generates JSON and another uploads JSON. Define `@OutputFile RegularFileProperty` on the producer, `@InputFile RegularFileProperty` on the consumer, and wire them via `Provider`. If the upload needs a secret, require the secret on the upload task without causing the JSON-generation task alone to fail when the secret is absent.
 
-### Câu hỏi nhanh
+### Quick Questions
 
-1. **`@InputFile` có tự suy ra task tạo ra file từ tên path?** Không; cần thông tin origin từ output Provider/file collection hoặc khai báo dependency khác phù hợp.
-2. **`mustRunAfter` có tự thêm producer vào graph?** Không.
-3. **`dependsOn` có thay metadata của input/output không?** Không; nó chủ yếu xác lập một quan hệ task.
-4. **Khi output property là `RegularFileProperty`, nên dùng `map` hay `flatMap` từ TaskProvider?** Thường `flatMap`; `map` để biến đổi giá trị thông thường ở bước sau.
-5. **Tại sao không gọi `get()` trên Provider lúc cấu hình?** Có thể đọc quá sớm, realize task và làm mất tính lazy/nguồn gốc task.
-6. **Producer `UP-TO-DATE` có nghĩa consumer không phụ thuộc vào producer?** Không; producer vẫn có thể thuộc graph nhưng action được bỏ qua.
-7. **Một task có output có tự trở thành build-cacheable không?** Không nhất thiết; cần đủ điều kiện và khai báo/chính sách cache phù hợp.
+1. **Does `@InputFile` automatically infer the task that created the file from its path name?** No; origin metadata from an output `Provider`/file collection or another appropriate dependency declaration is required.
+2. **Does `mustRunAfter` automatically add the producer to the graph?** No.
+3. **Does `dependsOn` replace input/output metadata?** No; it primarily establishes a task relationship.
+4. **When an output property is `RegularFileProperty`, should you use `map` or `flatMap` from `TaskProvider`?** Usually `flatMap`; `map` is for transforming plain values in a subsequent step.
+5. **Why avoid calling `get()` on a `Provider` during configuration?** It can read values too early, realize tasks, and lose laziness/task provenance.
+6. **Does a producer being `UP-TO-DATE` mean the consumer does not depend on the producer?** No; the producer can still be in the graph while its action is skipped.
+7. **Does a task with an output automatically become build-cacheable?** Not necessarily; appropriate eligibility, annotations, and caching configuration/policy are required.
 
-## 13. Tài liệu chính thức
+## 13. Official Documentation
 
-- **Gradle — Configuring Tasks Lazily**, phần *Working with task inputs and outputs*, implicit dependencies, `TaskProvider`/`flatMap`: https://docs.gradle.org/current/userguide/lazy_configuration.html
-- **Gradle — Best Practices for Tasks**, đặc biệt *Avoid DependsOn*, *Wire lazy task outputs using map and flatMap*: https://docs.gradle.org/current/userguide/best_practices_tasks.html
+- **Gradle — Configuring Tasks Lazily**, section *Working with task inputs and outputs*, implicit dependencies, `TaskProvider`/`flatMap`: https://docs.gradle.org/current/userguide/lazy_configuration.html
+- **Gradle — Best Practices for Tasks**, especially *Avoid DependsOn*, *Wire lazy task outputs using map and flatMap*: https://docs.gradle.org/current/userguide/best_practices_tasks.html
 - **Gradle — Implementing Custom Tasks**, annotated inputs/outputs, up-to-date checking: https://docs.gradle.org/current/userguide/implementing_custom_tasks.html
-- **Gradle — Configuration Cache Requirements**, nối task input/output thay vì đọc task khác trong action: https://docs.gradle.org/current/userguide/configuration_cache_requirements.html
-- **Gradle — Incremental Build**, validation và up-to-date checking: https://docs.gradle.org/current/userguide/incremental_build.html
+- **Gradle — Configuration Cache Requirements**, wiring task inputs/outputs instead of reading another task in actions: https://docs.gradle.org/current/userguide/configuration_cache_requirements.html
+- **Gradle — Incremental Build**, validation and up-to-date checking: https://docs.gradle.org/current/userguide/incremental_build.html
 - **Gradle — Task Validation Problems**, *Implicit dependencies between tasks*: https://docs.gradle.org/current/userguide/validation_problems.html
-- **Gradle — Controlling Task Execution**, phân biệt dependency và ordering: https://docs.gradle.org/current/userguide/controlling_task_execution.html
+- **Gradle — Controlling Task Execution**, distinguishing dependencies and ordering: https://docs.gradle.org/current/userguide/controlling_task_execution.html
 
-**Kết luận kiến thức:** Dependency ngầm xuất hiện khi Gradle **biết output đến từ task nào** và consumer **nhận đúng Provider/file collection còn giữ quan hệ đó**. Khai báo output/input bằng các typed property, nối `TaskProvider.flatMap` và để Gradle xây task graph; đừng dựa vào một đường dẫn `File` trùng nhau hoặc thứ tự viết script.
+**Key takeaway:** Implicit dependencies appear when Gradle **knows which task an output comes from** and the consumer **receives the `Provider`/file collection that retains that relationship**. Declare outputs/inputs using typed properties, wire `TaskProvider.flatMap`, and let Gradle build the task graph; do not rely on matching `File` paths or script declaration order.

@@ -1,78 +1,78 @@
-# Theo dõi người dùng hoạt động bằng Bitmap và HyperLogLog
+# Tracking Active Users with Bitmaps and HyperLogLog
 
-Bài thực hành ghi nhận người dùng hoạt động theo ngày bằng hai cấu trúc Redis: Bitmap để đếm chính xác khi có ánh xạ ID phù hợp, và HyperLogLog để ước lượng số phần tử khác nhau với bộ nhớ nhỏ. Bạn sẽ dùng cùng một tập sự kiện để so kết quả, kiểm tra trùng lặp, hợp nhiều ngày và đo dung lượng thật.
+This hands-on exercise records daily active users using two Redis structures: Bitmap for exact counting when a suitable ID mapping exists, and HyperLogLog for estimating distinct element counts with small memory. You will use the same event set to compare results, test duplicates, union multiple days, and measure actual memory usage.
 
-Điểm cần làm rõ là mỗi cấu trúc trả lời được câu hỏi nào. Bitmap có thể kiểm tra một người dùng đã hoạt động hay chưa nếu biết offset của họ. HyperLogLog chỉ phục vụ ước lượng cardinality; nó không có API liệt kê hoặc kiểm tra membership của từng người dùng.
+The point to clarify is which questions each structure can answer. A Bitmap can check whether a user was active if their offset is known. HyperLogLog serves only cardinality estimation; it has no API to list or check membership of individual users.
 
-Các lệnh lấy Redis 7.2 làm mốc, mã Java minh họa dùng Jedis 5.1. Chỉ thao tác trên Redis thực hành hoặc các key fixture được cấp riêng cho lượt thử.
+Commands target Redis 7.2 as the baseline, and illustrative Java code uses Jedis 5.1. Operate only on a practice Redis instance or fixture keys dedicated to your test run.
 
-## 1. Định nghĩa chỉ số trước khi ghi dữ liệu
+## 1. Define the Metric Before Writing Data
 
-Hợp đồng của bài:
+Exercise contract:
 
-| Thuộc tính | Quy ước |
+| Attribute | Convention |
 |---|---|
-| Phạm vi | Một tenant trong một ngày nghiệp vụ |
-| Ngày nghiệp vụ | Theo Asia/Ho_Chi_Minh |
-| Người dùng | Một ID ổn định, chuẩn hóa theo hợp đồng |
-| Hoạt động | Có ít nhất một sự kiện hợp lệ trong ngày |
-| Nhiều sự kiện cùng người/ngày | Chỉ tính là một người dùng hoạt động |
-| Tổng hợp nhiều ngày | Đếm tập hợp người khác nhau, không cộng số ngày một cách máy móc |
+| Scope | One tenant within one business day |
+| Business day | In Asia/Ho_Chi_Minh |
+| User | One stable ID, normalized per contract |
+| Activity | At least one valid event on that day |
+| Multiple events same user/day | Counted as only one active user |
+| Multi-day aggregation | Count the set of distinct users, do not mechanically sum daily counts |
 
-Số người hoạt động hằng ngày, thường gọi là DAU, khác số request hoặc số sự kiện. Một người gửi 100 request vẫn chỉ góp một phần tử vào tập người hoạt động của ngày đó.
+Daily active users, often called DAU, differs from request count or event count. One user sending 100 requests still contributes only one element to that day's active-user set.
 
-Bài dùng ngày lịch. Hợp bảy bucket ngày không tự là một cửa sổ chính xác “168 giờ tính từ thời điểm hiện tại”. Nếu cần cửa sổ trượt, phải chọn cách chia thời gian và tổng hợp khác phù hợp.
+The exercise uses calendar days. Unioning seven daily buckets does not automatically yield an exact "168 hours from the current instant" window. If a sliding window is needed, another time-bucketing and aggregation approach must be chosen accordingly.
 
-## 2. Chọn cấu trúc theo câu hỏi
+## 2. Choose the Structure by the Question
 
-| Khả năng | Bitmap | HyperLogLog |
+| Capability | Bitmap | HyperLogLog |
 |---|---|---|
-| Đếm distinct | Chính xác nếu ánh xạ ID đúng và dữ liệu đủ | Ước lượng |
-| Kiểm tra một user có hoạt động không | GETBIT với offset tương ứng | Không hỗ trợ membership |
-| Hợp nhiều ngày | BITOP OR rồi BITCOUNT | PFCOUNT nhiều key hoặc PFMERGE |
-| Giao các tập ngày | Có thể dùng BITOP AND | Không có phép giao chính xác tương đương |
-| Xóa một user khỏi tập | Có thể xóa bit nếu đúng ngữ nghĩa | Không có lệnh xóa một phần tử riêng |
-| Bộ nhớ | Phụ thuộc offset lớn nhất, không chỉ số bit 1 | Cấu trúc HLL có kích thước bị chặn theo representation |
-| Điều kiện ID | Cần offset số nguyên ổn định, không va chạm | Có thể dùng ID dạng chuỗi ổn định |
+| Distinct count | Exact if ID mapping is correct and data is complete | Estimated |
+| Check if a user was active | GETBIT with corresponding offset | Membership not supported |
+| Union multiple days | BITOP OR then BITCOUNT | Multi-key PFCOUNT or PFMERGE |
+| Intersect daily sets | Can use BITOP AND | No equivalent exact intersection |
+| Remove a user from set | Can clear bit if semantically valid | No command to remove an individual element |
+| Memory | Depends on largest offset, not just number of 1 bits | HLL structure has bounded size per representation |
+| ID requirement | Needs stable integer offset, collision-free | Can use stable string IDs directly |
 
-Bitmap không phải một kiểu dữ liệu Redis độc lập ở tầng TYPE; nó dùng String và các lệnh bit. HyperLogLog cũng được giữ trong String theo định dạng riêng. TYPE trả String không chứng minh hai loại key có cùng hợp đồng byte.
+Bitmap is not an independent Redis data type at the TYPE level; it uses String and bit commands. HyperLogLog is also stored inside String with its own format. TYPE returning String does not prove two keys share the same byte contract.
 
-## 3. Ánh xạ user ID sang offset là một phần tính đúng
+## 3. Mapping User ID to Offset Is Part of Correctness
 
-Tập fixture nhỏ:
+Small fixture set:
 
-| User ID | Offset Bitmap |
+| User ID | Bitmap Offset |
 |---|---:|
 | u-alice | 0 |
 | u-binh | 1 |
 | u-chi | 2 |
 | u-dung | 3 |
 
-Một offset phải thuộc đúng một danh tính trong phạm vi mapping và được giữ ổn định qua các ngày cần tổng hợp. Nếu ngày thứ nhất offset 1 là u-binh nhưng ngày thứ hai là u-dung, phép OR không còn đếm đúng người khác nhau.
+An offset must belong to exactly one identity within the mapping scope and remain stable across the days being aggregated. If on day one offset 1 is u-binh but on day two it is u-dung, the OR operation no longer counts distinct people accurately.
 
-Không dùng một hàm băm tùy tiện để biến user ID thành bit rồi vẫn gọi kết quả là chính xác. Hai user va chạm sẽ cùng bật một bit và gây đếm thiếu.
+Do not use an arbitrary hash function to turn user IDs into bits and still call the result exact. Two colliding users will set the same bit and cause undercounting.
 
-Trong hệ thống thật, có thể cần một nguồn cấp ID số liên tiếp hoặc bảng ánh xạ hai chiều được quản lý. Chi phí lưu mapping, đồng thời cấp ID và khôi phục mapping cũng phải được tính; nó không miễn phí chỉ vì Bitmap nhỏ.
+In a real system, a sequential numeric ID allocator or a managed bidirectional mapping table may be required. The cost of storing the mapping, allocating IDs concurrently, and recovering the mapping must also be accounted for; it is not free just because the Bitmap itself is small.
 
-## 4. Tránh offset thưa và quá lớn
+## 4. Avoid Sparse and Excessively Large Offsets
 
-Độ dài nội dung Bitmap gần đúng:
+Approximate Bitmap content length:
 
 ```text
-số byte cần có = floor(offset_lớn_nhất / 8) + 1
+required bytes = floor(largest_offset / 8) + 1
 ```
 
-Đặt một bit ở vị trí rất xa có thể làm Redis cấp phát một String chứa nhiều byte 0 ở giữa. Bitmap không tự là một cấu trúc sparse theo danh sách ID được bật.
+Setting a bit at a very distant position can cause Redis to allocate a String containing many zero bytes in between. Bitmap is not automatically a sparse structure keyed by a list of set IDs.
 
-Ở mốc Redis của bài, offset SETBIT nằm trong miền giới hạn của String bitmap tương ứng, với mức tối đa rất lớn so với nhiều bài thực hành. Nhưng giới hạn máy chủ không phải ngân sách phù hợp cho ứng dụng.
+At the exercise's Redis baseline, SETBIT offsets fall within the corresponding String bitmap limit, which has a very large maximum compared to many lab exercises. However, the server limit is not an appropriate application budget.
 
-Ví dụ ID ngoài nghiệp vụ tới cỡ một tỷ có thể kéo theo khoảng 125 triệu byte nội dung chỉ để đặt một bit. Không thử cấp phát như vậy trên Redis dùng chung. Đặt giới hạn offset nhỏ, có chủ đích trong fixture.
+For example, a non-business ID around one billion can drag along about 125 million bytes of content just to set one bit. Do not test such allocations on a shared Redis instance. Set a small, intentional offset limit in fixtures.
 
-Một vũ trụ mười triệu offset cần khoảng 1,25 triệu byte nội dung mỗi Bitmap dù chỉ một phần user hoạt động ở cuối miền. HLL có thể phù hợp hơn nếu chỉ cần số lượng gần đúng và không cần membership.
+A universe of ten million offsets needs about 1.25 million bytes of content per Bitmap even if only a fraction of users near the end of the range are active. HLL may fit better if only an approximate count is needed and membership is not required.
 
-## 5. Thiết kế key để hợp nhiều ngày
+## 5. Designing Keys to Union Multiple Days
 
-Quy ước fixture:
+Fixture convention:
 
 ```text
 activity:{exercise-001}:bitmap:2026-11-29
@@ -81,37 +81,37 @@ activity:{exercise-001}:hll:2026-11-29
 activity:{exercise-001}:hll:2026-11-30
 ```
 
-Thay `exercise-001` bằng mã lượt thực hành riêng nếu nhiều người dùng chung Redis. Các ngày cố định ở đây là dữ liệu fixture, không tự được hiểu là ngày hiện tại.
+Replace `exercise-001` with your own run code if multiple people share Redis. The fixed dates here are fixture data and should not automatically be interpreted as the current date.
 
-Cùng hash tag giúp các key tham gia lệnh nhiều khóa ở cùng slot khi chạy Cluster. Đổi lại, dữ liệu của tag đó tập trung vào một slot; không dùng tag cố định cho toàn bộ tenant của một hệ thống lớn nếu mục tiêu là phân tán.
+Sharing a hash tag keeps keys participating in multi-key commands in the same slot when running Cluster. In return, that tag's data concentrates into a single slot; do not use one fixed tag for every tenant of a large system if distribution is the goal.
 
-Trong dịch vụ thật, tag có thể dựa trên tenant/phạm vi tổng hợp, ngày nằm ở phần ngoài. Nếu phân tán mỗi ngày sang slot khác nhau, phải xem lại cách thực hiện phép hợp nhiều ngày; một lệnh BITOP hoặc PFCOUNT nhiều key không tùy ý vượt các slot.
+In a real service, the tag can be based on tenant/aggregation scope, with the date outside. If each day is distributed across different slots, you must revisit how multi-day unions are performed; a multi-key BITOP or PFCOUNT cannot arbitrarily cross slots.
 
-## 6. Chuẩn bị tập sự kiện có trùng lặp
+## 6. Preparing an Event Set with Duplicates
 
 Fixture:
 
 ```text
-Ngày 1: u-alice, u-binh, u-binh, u-chi
-Ngày 2: u-binh, u-dung
+Day 1: u-alice, u-binh, u-binh, u-chi
+Day 2: u-binh, u-dung
 ```
 
-Nguồn sự thật chính xác:
+Exact ground truth:
 
 ```text
-Ngày 1: {u-alice, u-binh, u-chi} -> 3
-Ngày 2: {u-binh, u-dung}         -> 2
-Hợp:    {u-alice, u-binh, u-chi, u-dung} -> 4
-Giao:   {u-binh} -> 1
+Day 1: {u-alice, u-binh, u-chi} -> 3
+Day 2: {u-binh, u-dung}         -> 2
+Union: {u-alice, u-binh, u-chi, u-dung} -> 4
+Intersection: {u-binh} -> 1
 ```
 
-Tổng DAU hai ngày bằng 5, còn unique trong hai ngày bằng 4. Sự khác biệt là một trong những kết quả cần chứng minh.
+The sum of two daily DAUs is 5, while unique users across the two days is 4. That difference is one of the results to demonstrate.
 
-Với fixture đã tồn tại từ lần chạy trước, dọn đúng các key của lượt thử hoặc dùng tag mới. Không dùng FLUSHALL/FLUSHDB trên một Redis chia sẻ.
+If fixtures already exist from a previous run, clean up only the keys of that test run or use a new tag. Do not use FLUSHALL/FLUSHDB on a shared Redis.
 
-## 7. Bước A: ghi và đọc Bitmap
+## 7. Step A: Writing and Reading Bitmap
 
-Ngày thứ nhất:
+Day one:
 
 ```redis
 SETBIT activity:{exercise-001}:bitmap:2026-11-29 0 1
@@ -121,9 +121,9 @@ SETBIT activity:{exercise-001}:bitmap:2026-11-29 2 1
 BITCOUNT activity:{exercise-001}:bitmap:2026-11-29
 ```
 
-BITCOUNT phải bằng 3 nếu fixture mới và không có writer khác. SETBIT trả bit cũ tại offset, không trả tổng số user. Lần bật lại offset 1 không làm count tăng.
+BITCOUNT must equal 3 if the fixture is fresh and there are no other writers. SETBIT returns the old bit at the offset, not the total user count. Setting offset 1 again does not increase the count.
 
-Ngày thứ hai:
+Day two:
 
 ```redis
 SETBIT activity:{exercise-001}:bitmap:2026-11-30 1 1
@@ -131,18 +131,18 @@ SETBIT activity:{exercise-001}:bitmap:2026-11-30 3 1
 BITCOUNT activity:{exercise-001}:bitmap:2026-11-30
 ```
 
-Kỳ vọng count 2.
+Expected count 2.
 
-Kiểm tra membership:
+Check membership:
 
 ```redis
 GETBIT activity:{exercise-001}:bitmap:2026-11-29 1
 GETBIT activity:{exercise-001}:bitmap:2026-11-29 3
 ```
 
-Kết quả lần lượt là 1 và 0 theo mapping đã chọn. GETBIT trả 0 trên một offset chưa bật không tự cho biết user chưa từng được cấp mapping; việc hiểu danh tính vẫn thuộc hợp đồng ứng dụng.
+Results are 1 and 0 respectively according to the chosen mapping. GETBIT returning 0 on an unset offset does not by itself tell you whether the user was never assigned a mapping; interpreting identity remains part of the application contract.
 
-## 8. Bước B: ghi HyperLogLog trên cùng tập ID
+## 8. Step B: Writing HyperLogLog on the Same ID Set
 
 ```redis
 PFADD activity:{exercise-001}:hll:2026-11-29 u-alice u-binh u-binh u-chi
@@ -151,83 +151,83 @@ PFCOUNT activity:{exercise-001}:hll:2026-11-29
 PFCOUNT activity:{exercise-001}:hll:2026-11-30
 ```
 
-Các ước lượng cần được so với cardinality thật 3 và 2. Với tập nhỏ có thể quan sát đúng các con số đó, nhưng không biến một fixture nhỏ thành lời hứa HLL luôn chính xác.
+Estimates should be compared against the true cardinalities 3 and 2. On small sets you may observe those exact numbers, but do not turn a small fixture into a promise that HLL is always exact.
 
-PFADD trả thông tin representation có thay đổi theo kết quả lệnh, không trả DAU và cũng không phải một API membership chính xác cho từng user.
+PFADD returns whether the internal representation changed as a result of the command, not DAU and not an exact per-user membership API.
 
-Thêm lại cùng ID:
+Add the same ID again:
 
 ```redis
 PFADD activity:{exercise-001}:hll:2026-11-29 u-binh
 PFCOUNT activity:{exercise-001}:hll:2026-11-29
 ```
 
-Thêm lại cùng phần tử không tạo một phần tử distinct mới. Tuy nhiên, không dùng giá trị PFADD trả về để kết luận rằng một ID chắc chắn đã/ chưa thuộc tập người dùng như kiểm tra một Set chính xác.
+Adding the same element again does not create a new distinct element. However, do not use PFADD's return value to conclude whether an ID was definitely in or out of the user set like checking an exact Set.
 
-## 9. Hiểu sai số HLL đúng cách
+## 9. Understanding HLL Error Properly
 
-Redis HyperLogLog có sai số chuẩn khoảng 0,81% theo thiết kế ước lượng của nó. Đây không phải một biên cứng rằng mọi lần chạy đều nằm trong cộng/trừ 0,81%.
+Redis HyperLogLog has a standard error of about 0.81% by its estimator design. This is not a hard bound guaranteeing every run falls within plus/minus 0.81%.
 
-Khi đánh giá:
+When evaluating:
 
 ```text
 relativeError = abs(estimated - exact) / exact
 ```
 
-Với exact bằng 0, xử lý riêng thay vì chia cho 0.
+When exact is 0, handle it separately instead of dividing by 0.
 
-Không viết một test cho mọi tập dữ liệu đều bắt buộc relativeError không quá 0,0081 rồi coi mọi trường hợp ngoài đó là bug Redis. Một tiêu chí sản phẩm phải dựa trên mức sai số chấp nhận, nhiều tập dữ liệu đại diện và mô hình xác suất phù hợp.
+Do not write a test requiring every dataset to have relativeError at most 0.0081 and treat anything outside that as a Redis bug. A product criterion must be based on acceptable error tolerances, multiple representative datasets, and an appropriate probability model.
 
-Nếu yêu cầu là hạn mức cứng, tính tiền hoặc danh sách chính xác của từng user, HLL có thể không đáp ứng vai trò đó chỉ bằng cách chọn một ngưỡng sai số trong test.
+If the requirement is hard limits, billing, or an exact list of individual users, HLL may not fulfill that role merely by picking an error threshold in a test.
 
-## 10. Bước C: hợp nhiều ngày bằng Bitmap
+## 10. Step C: Unioning Multiple Days with Bitmap
 
-Tạo key tổng hợp riêng của lượt thử:
+Create a dedicated aggregation key for the test run:
 
 ```redis
 BITOP OR activity:{exercise-001}:query:union-days activity:{exercise-001}:bitmap:2026-11-29 activity:{exercise-001}:bitmap:2026-11-30
 BITCOUNT activity:{exercise-001}:query:union-days
 ```
 
-BITCOUNT kết quả phải bằng 4. BITOP trả độ dài String đích theo byte, không trả số user trong hợp.
+Resulting BITCOUNT must equal 4. BITOP returns the byte length of the destination String, not the number of users in the union.
 
-Thử giao:
+Try intersection:
 
 ```redis
 BITOP AND activity:{exercise-001}:query:intersection-days activity:{exercise-001}:bitmap:2026-11-29 activity:{exercise-001}:bitmap:2026-11-30
 BITCOUNT activity:{exercise-001}:query:intersection-days
 ```
 
-Kỳ vọng 1. Điều này dựa trên cùng một mapping offset ở hai ngày.
+Expect 1. This relies on having the same offset mapping across both days.
 
-Key tổng hợp có vòng đời riêng. BITOP ghi đích và không tự sao chép TTL từ các nguồn; khi ghi lại đích, cần kiểm tra và gắn lại thời hạn theo hợp đồng, không giả định TTL cũ được giữ.
+The aggregated key has its own lifecycle. BITOP writes the destination and does not automatically copy TTLs from the sources; when rewriting the destination, check and attach expiration according to the contract instead of assuming the old TTL is preserved.
 
-## 11. Bước D: hợp nhiều ngày bằng HLL
+## 11. Step D: Unioning Multiple Days with HLL
 
-Có thể ước lượng hợp trực tiếp:
+You can estimate the union directly:
 
 ```redis
 PFCOUNT activity:{exercise-001}:hll:2026-11-29 activity:{exercise-001}:hll:2026-11-30
 ```
 
-Nó ước lượng tập hợp distinct, không cộng hai PFCOUNT độc lập.
+It estimates the distinct set rather than adding two independent PFCOUNTs.
 
-Hoặc tạo HLL tổng hợp với key đích mới:
+Or create an aggregated HLL at a new destination key:
 
 ```redis
 PFMERGE activity:{exercise-001}:query:hll-union-run1 activity:{exercise-001}:hll:2026-11-29 activity:{exercise-001}:hll:2026-11-30
 PFCOUNT activity:{exercise-001}:query:hll-union-run1
 ```
 
-Đích mới giúp tránh nhiễm dữ liệu từ một lần tổng hợp trước. Với PFMERGE, một HLL đã có ở đích có thể tham gia vào tập merge theo ngữ nghĩa lệnh; không tái sử dụng tùy tiện cùng đích cho các cửa sổ khác nhau rồi mong nó chỉ còn đúng các nguồn vừa liệt kê.
+A new destination avoids contamination from an earlier aggregation. With PFMERGE, an existing HLL at the destination can participate in the merge set per command semantics; do not arbitrarily reuse the same destination for different windows and expect it to retain only the newly listed sources.
 
-Nếu không cần lưu kết quả, PFCOUNT nhiều key có thể tránh việc quản lý một key scratch. Vẫn cần giới hạn số nguồn và chi phí hợp theo nhu cầu.
+If storing the result is unnecessary, multi-key PFCOUNT avoids managing a scratch key. You still must limit source count and merge cost as needed.
 
-Không lấy hai cardinality HLL cộng/trừ nhau để tuyên bố giao chính xác. Sai số và thông tin đã mất trong representation làm bài toán khác với BITOP AND trên mapping chính xác.
+Do not add/subtract two HLL cardinalities and claim an exact intersection. Approximation error and information lost in the representation make that problem different from BITOP AND on an exact mapping.
 
-## 12. Bước E: gắn TTL và kiểm tra nguồn/đích
+## 12. Step E: Setting TTL and Checking Sources/Destinations
 
-Fixture có thể dùng TTL ngắn như 900 giây cho các key được tạo:
+Fixtures can use a short TTL such as 900 seconds for created keys:
 
 ```redis
 EXPIRE activity:{exercise-001}:bitmap:2026-11-29 900
@@ -239,15 +239,15 @@ EXPIRE activity:{exercise-001}:query:intersection-days 900
 EXPIRE activity:{exercise-001}:query:hll-union-run1 900
 ```
 
-Đọc PTTL từng nhóm để xác minh. Đây là TTL fixture để cleanup; dịch vụ thật nên tính thời hạn giữ theo ngày nghiệp vụ và cửa sổ query cần phục vụ, chẳng hạn giữ đủ các ngày cho báo cáo bảy ngày.
+Read PTTL for each group to verify. This is a fixture TTL for cleanup; a real service should compute retention based on business dates and query windows that need to be served, such as keeping enough days for a seven-day report.
 
-Không mặc định cập nhật mỗi lần hoạt động sẽ đặt lại một TTL trượt ngoài ý định. Có thể dùng mốc tuyệt đối được tính một lần cho bucket ngày.
+Do not assume every activity update should reset an unintended sliding TTL. An absolute timestamp computed once per daily bucket can be used instead.
 
-Nếu một ngày nguồn đã hết hạn hoặc bị mất, phép hợp có thể xem nguồn vắng như tập rỗng theo lệnh. Kết quả số không tự phân biệt “không có ai hoạt động” với “dữ liệu ngày đó không còn”. Báo cáo cần biết độ đầy đủ của dữ liệu theo hợp đồng vận hành.
+If a source day has expired or been lost, the union operation may treat the missing source as an empty set per command behavior. The numeric result does not distinguish "nobody was active" from "that day's data is gone". Reports need to know data completeness per the operational contract.
 
-## 13. Ghi từ Java với các lệnh idempotent theo cùng sự kiện
+## 13. Writing from Java with Idempotent Commands per Event
 
-Giả sử tầng trước đã xác thực tenant, ánh xạ user sang offset, xác định ngày và tính expiresAt. Mẫu adapter có thể dùng pipeline để giảm lượt chờ mạng:
+Assume the upstream layer has authenticated the tenant, mapped the user to an offset, determined the date, and computed expiresAt. A sample adapter can use a pipeline to reduce network round trips:
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -297,34 +297,34 @@ public final class ActivityWriter {
 }
 ```
 
-Đây là mẫu ghép lệnh, không phải một transaction nguyên tử. Có thể có một phần thành công hoặc kết quả chưa rõ khi lỗi. Mã sản phẩm cần kiểm tra key, mapping, mốc hạn, reply và chính sách lỗi đầy đủ hơn.
+This is a batched command pattern, not an atomic transaction. Partial success or indeterminate outcomes can happen on failure. Production code needs more thorough validation of keys, mappings, expiration timestamps, replies, and error policies.
 
-SETBIT lên 1 ở cùng offset và PFADD cùng ID có tính lặp lại phù hợp cho thao tác ghi nhận distinct. Retry có thể giúp hoàn tất một chuyển giao chưa đủ, nhưng phải giữ nguyên ngày, ID, mapping và mốc hết hạn. Không tính lại ngày hiện tại khi retry một hoạt động của ngày trước nếu hợp đồng đã chốt bucket từ lần nhận đầu.
+SETBIT to 1 at the same offset and PFADD with the same ID have repeatability suitable for recording distinct activity. Retries can help complete an incomplete delivery, but must preserve the exact date, ID, mapping, and expiration timestamp. Do not recompute today's date when retrying a previous day's activity if the contract locked the bucket on first receipt.
 
-Nếu cần hai cấu trúc luôn thay đổi cùng một phạm vi không bị client khác xen vào, có thể thiết kế Lua trên các key cùng slot. Vẫn phải kiểm tra đầu vào, lỗi từng lệnh và giới hạn không có rollback tổng quát; không chỉ đổi pipeline thành script rồi bỏ phần phục hồi.
+If both structures must always change in the same scope without interleaving from other clients, you can design Lua over keys in the same slot. Input checks, per-command errors, and the lack of general rollback still apply; do not merely convert a pipeline into a script and omit recovery handling.
 
-## 14. Kiểm tra lỗi dữ liệu và namespace
+## 14. Testing Data Errors and Namespaces
 
-Những ca cần thử trên key fixture riêng:
+Cases to test on dedicated fixture keys:
 
-| Ca | Điều cần quan sát |
+| Case | What to Observe |
 |---|---|
-| Cùng user, cùng ngày, nhiều lần | Bitmap distinct không tăng thêm; HLL không tạo phần tử distinct mới |
-| Hai user cùng offset do mapping lỗi | Bitmap đếm thiếu, phát hiện lỗi hợp đồng ID |
-| Cùng user bị đổi offset giữa các ngày | Hợp Bitmap có thể đếm sai |
-| Cùng user có hai cách viết ID | HLL có thể coi là hai phần tử nếu byte khác nhau |
-| Key HLL bị ghi thành văn bản thường | Lệnh HLL báo lỗi dữ liệu/representation phù hợp |
-| Key Bitmap bị service khác ghi đè | Bit có thể mất hoặc mang nội dung không đúng ý nghĩa |
-| TTL nguồn thiếu | Dữ liệu tăng lâu hơn retention dự kiến |
-| Hai nguồn khác slot trên Cluster | Lệnh nhiều khóa không được giả định tự chạy xuyên slot |
+| Same user, same day, multiple times | Distinct Bitmap count does not increase; HLL creates no new distinct element |
+| Two users sharing an offset due to mapping bug | Bitmap undercounts, revealing ID contract failure |
+| Same user assigned different offsets across days | Bitmap union can miscount |
+| Same user with two ID spellings | HLL may count them as two elements if bytes differ |
+| HLL key overwritten with plain text | HLL command reports appropriate data/representation error |
+| Bitmap key overwritten by another service | Bits can be lost or carry unintended meaning |
+| Missing source TTL | Data persists longer than intended retention |
+| Two sources in different slots on Cluster | Multi-key commands cannot be assumed to run cross-slot automatically |
 
-Không GET binary rồi chuyển tùy tiện sang String UTF-8 và SET lại như một cách sao chép Bitmap hoặc HLL. Việc giải mã/encode lại có thể làm đổi byte. Dùng API hoặc cơ chế sao chép phù hợp nếu thật sự cần giữ representation.
+Do not GET binary data and arbitrarily decode it to a UTF-8 String and SET it back as a way to copy a Bitmap or HLL. Decoding/re-encoding can alter bytes. Use an appropriate API or copy mechanism if representation must truly be preserved.
 
-Namespace giúp tránh trộn một JSON String với String chứa Bitmap/HLL. TYPE chỉ là bước kiểm tra cấu trúc Redis, chưa đủ xác nhận đúng định dạng semantic.
+Namespaces help prevent mixing a JSON String with a String holding a Bitmap/HLL. TYPE only checks Redis structure and is not enough to confirm semantic format.
 
-## 15. Đo bộ nhớ bằng dữ liệu có kiểm soát
+## 15. Measuring Memory with Controlled Data
 
-Đo từng key:
+Measure per key:
 
 ```redis
 STRLEN activity:{exercise-001}:bitmap:2026-11-29
@@ -333,63 +333,63 @@ STRLEN activity:{exercise-001}:hll:2026-11-29
 MEMORY USAGE activity:{exercise-001}:hll:2026-11-29 SAMPLES 5
 ```
 
-Một Bitmap chỉ cần một byte nội dung cho fixture offset 0 tới 3, nhưng MEMORY USAGE còn có overhead của object/key/allocator. Không mong kết quả tổng đúng bằng một byte.
+A Bitmap only needs one byte of content for the offset 0-to-3 fixture, yet MEMORY USAGE also includes object/key/allocator overhead. Do not expect the total to equal exactly one byte.
 
-Redis HLL ở dạng dense dùng khoảng 12 KiB cho cấu trúc chính; dạng sparse của tập nhỏ có thể dùng ít hơn. Tổng MEMORY USAGE còn có overhead, nên không coi “12 KiB” là kích thước tổng chính xác của mọi key HLL.
+Redis HLL in dense representation uses around 12 KiB for the main structure; sparse representation for small sets can use less. Total MEMORY USAGE also includes overhead, so do not treat "12 KiB" as the exact total size of every HLL key.
 
-Thử các tập có số lượng và khoảng offset khác nhau trong ngân sách nhỏ đã định. Ghi nhận:
+Test sets with varying counts and offset ranges within the small defined budget. Record:
 
-- Số user thật.
-- Offset lớn nhất.
-- Byte nội dung và MEMORY USAGE của Bitmap.
-- MEMORY USAGE và ước lượng HLL.
-- Chi phí của mapping nếu bài mở rộng có bảng mapping riêng.
+- Actual user count.
+- Largest offset.
+- Content bytes and MEMORY USAGE of the Bitmap.
+- HLL MEMORY USAGE and estimate.
+- Cost of the mapping if the extension includes a separate mapping table.
 
-Bộ nhớ phải được so theo cùng câu hỏi nghiệp vụ. Bitmap còn phục vụ membership và giao tập, HLL chủ yếu giữ cardinality gần đúng; chúng không cung cấp cùng lượng thông tin.
+Memory must be compared for the same business question. Bitmap also supports membership and intersection, whereas HLL mainly keeps approximate cardinality; they do not provide the same amount of information.
 
-## 16. So HLL với nguồn sự thật lớn hơn
+## 16. Comparing HLL Against a Larger Ground Truth
 
-Tạo một tập hữu hạn, ví dụ các ID chuẩn hóa từ u-0 tới u-99999, rồi thêm sự kiện trùng có kiểm soát. Dùng HashSet Java hoặc nguồn exact tương ứng làm baseline trong bài thử.
+Generate a finite set, for example normalized IDs from u-0 to u-99999, then add controlled duplicate events. Use a Java HashSet or corresponding exact source as the baseline in the test.
 
-Các bước:
+Steps:
 
-1. Xác định exact distinct trước khi gửi.
-2. Ghi cùng ID vào HLL; có thể chia batch hữu hạn.
-3. Đọc PFCOUNT sau khi mọi thao tác đã có kết quả rõ ràng.
-4. Tính relativeError.
-5. Lặp với những tập phân bố/ID khác để quan sát, không chỉ dùng một tập duy nhất.
+1. Determine exact distinct count before sending.
+2. Write the same IDs into HLL; bounded batches may be used.
+3. Read PFCOUNT after all operations have clear outcomes.
+4. Compute relativeError.
+5. Repeat with other distributions/ID sets to observe behavior, not just a single set.
 
-Nếu tạo Bitmap cho cùng tập, dùng một mapping injective đã biết. Đừng băm các ID xuống một miền nhỏ rồi dùng Bitmap đếm va chạm làm “ground truth”.
+If creating a Bitmap for the same set, use a known injective mapping. Do not hash IDs into a small range and use a colliding Bitmap count as "ground truth".
 
-Giữ giới hạn số lệnh đang bay. Một bài đo cấu trúc dữ liệu không cần tạo hàng đợi future vô hạn hoặc làm đầy Redis dùng chung.
+Bound the number of in-flight commands. A data-structure measurement exercise does not need to create an unbounded future queue or fill a shared Redis instance.
 
-## 17. Những điều không suy ra từ kết quả
+## 17. Things You Cannot Infer from the Results
 
-- Bitmap count đúng không chứng minh mapping vẫn đúng sau một lần cấp lại ID.
-- HLL gần exact trên một tập không chứng minh mọi tập luôn trong cùng biên sai số.
-- Hợp nhiều ngày không tự sửa ngày nguồn đã hết hạn hoặc bị mất.
-- PFADD thành công không chứng minh một người cụ thể có thể được tra lại bằng HLL.
-- Xóa một user ở Bitmap không tự xóa đóng góp của họ trong HLL đã ghi.
-- Retry idempotent ở từng cấu trúc không tự tạo nguyên tử cho cả pipeline.
-- Có replication không tự chứng minh mọi ghi hoạt động sống sót qua failover theo mọi cấu hình.
+- A matching Bitmap count does not prove the mapping remained valid after an ID reallocation.
+- HLL being close to exact on one set does not prove every set stays within the same error margin.
+- Unioning multiple days does not automatically repair a source day that expired or was lost.
+- A successful PFADD does not prove a specific user can be looked up in HLL.
+- Clearing a user in a Bitmap does not automatically remove their contribution from a previously written HLL.
+- Idempotent retries on individual structures do not automatically make the entire pipeline atomic.
+- Having replication does not prove every active write survives failover under all configurations.
 
-Nếu cần xóa/điều chỉnh một phần tử khỏi một HLL đã tổng hợp, thường phải dựng lại từ nguồn đủ thông tin hoặc đổi thiết kế. HLL không giữ danh sách user để gọi một phép remove chính xác.
+If you need to remove or adjust an element from an already-aggregated HLL, you usually must rebuild from an authoritative source or change the design. HLL does not keep the list of users to support an exact remove operation.
 
-## 18. Bảng nghiệm thu
+## 18. Acceptance Checklist
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 |---|---|
-| Mapping đúng | Một user một offset ổn định, có test va chạm/đổi mapping |
-| Distinct theo ngày | Fixture Bitmap có count 3 và 2 |
-| Không cộng DAU nhầm | Union Bitmap bằng 4, giao bằng 1 |
-| HLL đúng vai trò | PFCOUNT được so với exact, không dùng làm membership |
-| Merge có phạm vi | Key scratch mới hoặc được quản lý để không giữ nguồn ngoài cửa sổ |
-| TTL đầy đủ | Nguồn và đích có hạn đúng; key mất không bị coi là ngày hoàn chỉnh |
-| Bộ nhớ có số đo | So byte/overhead cùng offset và cardinality đã ghi |
-| Java đúng tài nguyên | Pool dùng chung, lease ngắn, đọc lỗi từng lệnh |
-| Retry có hợp đồng | Giữ ngày, ID, mapping và expiresAt qua attempt |
-| Cluster có mô hình key | Các lệnh nhiều khóa thỏa điều kiện slot cần thiết |
+| Correct mapping | One user per stable offset, with collision/remapping tests |
+| Daily distinct | Bitmap fixtures have counts 3 and 2 |
+| No mis-summing DAU | Bitmap union equals 4, intersection equals 1 |
+| HLL in proper role | PFCOUNT compared against exact, not used for membership |
+| Scoped merge | New or managed scratch keys so sources outside window are not retained |
+| Complete TTLs | Sources and destinations have proper expiration; missing keys are not treated as complete days |
+| Measured memory | Bytes/overhead compared alongside recorded offsets and cardinality |
+| Proper Java resources | Shared pool, short leases, per-command error checking |
+| Contracted retries | Preserves date, ID, mapping, and expiresAt across attempts |
+| Cluster key model | Multi-key commands satisfy required slot constraints |
 
-Phần giải thích cuối bài cần trả lời: khi nào bạn chọn Bitmap, khi nào chọn HLL và thông tin nào phải giữ ở nguồn khác để có thể dựng lại báo cáo.
+The final explanation must answer: when do you choose Bitmap, when do you choose HLL, and what information must be kept in another source so reports can be rebuilt.
 
-Bitmap phù hợp khi cần tính chính xác và có miền offset quản lý được; HyperLogLog phù hợp khi chỉ cần ước lượng distinct với bộ nhớ nhỏ. Khi cùng đo một tập sự kiện, kiểm chứng cả phép hợp, TTL và mapping, bạn sẽ thấy rõ sự đánh đổi giữa độ chính xác, thông tin lưu giữ và chi phí vận hành.
+Bitmap fits when exactness is required and the offset domain is manageable; HyperLogLog fits when only distinct estimation with small memory is needed. When measuring the same event set together and verifying unions, TTLs, and mappings, you will see clearly the trade-offs among accuracy, retained information, and operational cost.

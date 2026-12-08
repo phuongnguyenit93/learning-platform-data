@@ -1,88 +1,88 @@
-# Khả năng điều khiển đầu vào và quan sát kết quả
+# Controllability of Inputs and Observability of Results
 
-Trong chương **Khả năng kiểm thử** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu hai điều kiện nền tảng để một đoạn mã dễ được kiểm tra: **có thể chủ động tạo ra tình huống cần kiểm thử** và **có thể biết điều gì thực sự đã xảy ra sau khi chạy**.
+In the **Testability** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we explore two foundational conditions that make a piece of code easy to verify: **being able to proactively create the scenario to test** and **being able to tell what actually happened after execution**.
 
-Mục tiêu của module là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Khi người phát triển kiểm soát được đầu vào và quan sát được kết quả, họ có thể tái hiện lỗi, thử trường hợp biên, xác nhận quy tắc nghiệp vụ và tự tin hơn khi sửa mã. Nếu phải chờ đến đúng ngày, gọi một dịch vụ thật đang hoạt động, nhìn log bằng mắt hoặc đoán trạng thái bên trong, ngay cả một quy tắc đơn giản cũng trở nên tốn công kiểm thử.
+The goal of the module is to understand the properties that determine whether source code is **reliable, understandable, and easy to change**. When developers can control inputs and observe results, they can reproduce bugs, exercise edge cases, confirm business rules, and feel more confident when modifying code. If you have to wait for a specific date, call a live external service, inspect logs visually, or guess internal state, even a simple rule becomes costly to test.
 
-> **Một thiết kế dễ kiểm thử cho phép ta chủ động đặt hệ thống vào trạng thái cần xét, thực hiện hành động và đối chiếu được hành vi quan sát với một kỳ vọng rõ ràng.**
+> **A testable design allows us to proactively place the system into the state under consideration, perform an action, and compare the observed behavior against a clear expectation.**
 
-Tính điều khiển được (*controllability*) và tính quan sát được (*observability*) là những **thuộc tính của thiết kế**. Chúng giúp hoạt động kiểm thử (*testing*) hiệu quả hơn, nhưng không tự bảo đảm phần mềm đúng trong mọi tình huống.
+*Controllability* and *observability* are **design properties**. They make *testing* more effective, though they do not by themselves guarantee that software is correct in every situation.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt khả năng **điều khiển đầu vào/điều kiện** với khả năng **quan sát kết quả/tác dụng phụ**.
-2. Nhận ra những phụ thuộc làm kiểm thử khó kiểm soát: đồng hồ hệ thống, dữ liệu ngẫu nhiên, database, API bên ngoài, trạng thái dùng chung và tác vụ bất đồng bộ.
-3. Thiết kế phương thức có hợp đồng đầu vào–đầu ra rõ ràng, đưa các phụ thuộc có thể thay đổi vào ranh giới phù hợp.
-4. Sử dụng `Clock`, tham số, interface và bản triển khai giả lập trong Java để tạo bài kiểm thử lặp lại được.
-5. Kiểm tra giá trị trả về, ngoại lệ, biến đổi trạng thái và sự kiện phát ra mà không phụ thuộc vào chi tiết cài đặt riêng tư.
-6. Phân biệt phạm vi bảo đảm của unit test với integration test và kiểm thử đầu cuối.
-7. Đánh giá các đánh đổi như mock quá nhiều, mở API chỉ vì test, ghi log quá mức và thiết kế quá nhiều lớp trừu tượng.
+1. Distinguish **controllability of inputs/conditions** from **observability of results/side effects**.
+2. Recognize dependencies that make testing hard to control: system clock, random data, databases, external APIs, shared state, and asynchronous tasks.
+3. Design methods with clear input–output contracts, placing variable dependencies at appropriate boundaries.
+4. Use `Clock`, parameters, interfaces, and simulated implementations in Java to create repeatable tests.
+5. Verify return values, exceptions, state mutations, and emitted events without depending on private implementation details.
+6. Distinguish the scope of guarantees provided by unit tests versus integration tests and end-to-end tests.
+7. Evaluate trade-offs such as over-mocking, exposing APIs just for tests, excessive logging, and over-engineering layers of abstraction.
 
-## 2. Hai câu hỏi quyết định khả năng kiểm thử
+## 2. Two Questions That Determine Testability
 
-Mọi bài kiểm thử đều cần ít nhất ba phần:
+Every test needs at least three parts:
 
 ~~~text
-Điều kiện ban đầu + hành động
+Initial conditions + action
                 |
                 v
-       Hành vi thực tế
+        Actual behavior
                 |
                 v
-        Kết quả quan sát
+       Observed outcome
                 |
                 v
-       So với kỳ vọng
+     Compare to expectation
                 |
                 v
          PASS / FAIL
 ~~~
 
-Nếu không chủ động tạo được điều kiện ban đầu, ta khó bảo đảm bài test đang kiểm tra đúng tình huống. Nếu không quan sát được điều gì đã xảy ra, bài test không có đủ dữ liệu để kết luận hành vi đúng hay sai.
+If we cannot proactively set up the initial conditions, it is hard to ensure the test is checking the right scenario. If we cannot observe what happened, the test lacks sufficient data to conclude whether the behavior is right or wrong.
 
-### 2.1. Khả năng điều khiển (*controllability*)
+### 2.1. Controllability
 
-**Khả năng điều khiển** là mức độ bài kiểm thử có thể thiết lập những yếu tố tác động đến hành vi của thành phần đang kiểm tra, ví dụ:
+**Controllability** is the degree to which a test can set up the factors affecting the behavior of the component under test, for example:
 
-- Giá trị đầu vào, dữ liệu không hợp lệ, các giá trị ở ranh giới.
-- Thời gian và múi giờ hệ thống dùng để quyết định hết hạn.
-- Kết quả từ API, repository, hệ thống gửi thông báo.
-- Chuỗi số ngẫu nhiên hoặc mã định danh được sinh.
-- Trạng thái trước một thao tác và sự kiện thay đổi trạng thái.
-- Tình huống timeout, lỗi kết nối hoặc phản hồi không mong muốn.
+- Input values, invalid data, and boundary values.
+- System time and time zone used to determine expiration.
+- Responses from APIs, repositories, or notification systems.
+- Generated random number sequences or identifiers.
+- State prior to an operation and events that trigger state transitions.
+- Timeouts, connection failures, or unexpected responses.
 
-Không phải lúc nào cũng cần kiểm soát **toàn bộ hệ thống thực tế**. Với một unit test, thường chỉ cần kiểm soát những phụ thuộc tác động đến quy tắc đang xét. Với integration test, ta cần giữ một số thành phần thật và tổ chức dữ liệu/môi trường để thiết lập được tình huống mong muốn.
+It is not always necessary to control **the entire real system**. For a unit test, you usually only need to control the dependencies that affect the rule under consideration. For an integration test, you keep some real components and organize data/environments to establish the desired scenario.
 
-### 2.2. Khả năng quan sát (*observability*)
+### 2.2. Observability
 
-**Khả năng quan sát** là mức độ kết quả hoặc tác động của một thao tác có thể được kiểm tra bằng những dấu hiệu có ý nghĩa:
+**Observability** is the degree to which the result or impact of an operation can be verified through meaningful signals:
 
-- Giá trị trả về và loại kết quả thành công/thất bại.
-- Ngoại lệ được ném ra theo hợp đồng.
-- Trạng thái đã lưu hoặc trạng thái của đối tượng sau thao tác.
-- Sự kiện hoặc lệnh gửi đến một cổng giao tiếp bên ngoài.
-- Phản hồi HTTP, dữ liệu được ghi, kết quả của một tác vụ hoàn thành.
-- Những dấu vết cần thiết để tái hiện và chẩn đoán khi có lỗi.
+- Return values and success/failure result types.
+- Exceptions thrown according to contract.
+- Persisted state or object state after the operation.
+- Events or commands sent to an external communication port.
+- HTTP responses, written data, or the outcome of a completed task.
+- Traces needed to reproduce and diagnose failures.
 
-Không nên đồng nhất khả năng quan sát trong kiểm thử với việc **ghi thật nhiều log**. Log và metrics có giá trị trong vận hành, nhưng một bài unit test kiểm tra được giá trị trả về và sự kiện ở ranh giới nghiệp vụ thường rõ ràng, nhanh và ít phụ thuộc vào định dạng log hơn.
+Testing observability should not be equated with **writing huge amounts of logs**. Logs and metrics are valuable in operations, but a unit test that checks return values and events at a business boundary is usually clearer, faster, and less coupled to log formatting.
 
-### 2.3. Phân biệt bằng ví dụ
+### 2.3. Distinguishing with an Example
 
-Giả sử yêu cầu là “mã giảm giá còn hiệu lực trong đúng ngày hết hạn”.
+Suppose the requirement is "a coupon remains valid on its exact expiration date."
 
-| Khía cạnh | Thiết kế khó kiểm thử | Thiết kế dễ kiểm thử |
+| Aspect | Hard-to-Test Design | Testable Design |
 | --- | --- | --- |
-| Điều khiển thời gian | Hàm gọi trực tiếp `LocalDate.now()`, phải chờ ngày thật hoặc đổi đồng hồ máy. | Hàm nhận ngày cần xét hoặc phụ thuộc vào `Clock` được truyền vào. |
-| Điều khiển mã giảm giá | Luôn truy vấn database thật với dữ liệu khó tạo. | Quy tắc nhận đối tượng mã; riêng lớp tích hợp mới truy vấn database. |
-| Quan sát quyết định | Hàm chỉ ghi log “đã xử lý”. | Trả về quyết định được định nghĩa rõ. |
-| Quan sát tác dụng phụ | Gửi email/API thật, khó xác nhận và có thể gây tác động không mong muốn. | Tác dụng phụ đi qua một cổng có thể ghi nhận trong test. |
-| Tái lập | Kết quả thay đổi theo ngày, mạng hoặc dữ liệu còn sót. | Cùng đầu vào và phụ thuộc đã kiểm soát sẽ cho kết quả kỳ vọng ổn định. |
+| Controlling time | Function calls `LocalDate.now()` directly; must wait for the real date or change the machine clock. | Function accepts the target date or depends on an injected `Clock`. |
+| Controlling the coupon | Always queries a real database with hard-to-create data. | Rule takes a coupon object; a separate integration layer queries the database. |
+| Observing the decision | Function only logs "processed". | Returns a well-defined decision. |
+| Observing side effects | Sends real emails/API calls, hard to verify and may cause unwanted effects. | Side effects go through a port that can be recorded in tests. |
+| Reproducibility | Results vary with date, network, or leftover data. | Same inputs and controlled dependencies yield stable expected outcomes. |
 
-## 3. Những yếu tố phải điều khiển thường nằm ngoài tham số
+## 3. Factors to Control Often Lie Outside Parameters
 
-Một phương thức nhận hai tham số có thể trông đơn giản nhưng vẫn có nhiều **đầu vào ẩn**:
+A method taking two parameters may look simple yet still contain several **hidden inputs**:
 
 ~~~java
 boolean isCouponValid(Coupon coupon, long subtotalCents) {
@@ -92,38 +92,38 @@ boolean isCouponValid(Coupon coupon, long subtotalCents) {
 }
 ~~~
 
-Bên cạnh `coupon` và `subtotalCents`, kết quả còn phụ thuộc vào thời gian hiện tại và múi giờ mặc định của hệ thống. Những phụ thuộc không xuất hiện trong chữ ký hoặc hợp đồng rất dễ bị bỏ qua.
+Besides `coupon` and `subtotalCents`, the result also depends on the current time and the system's default time zone. Dependencies that do not appear in the signature or contract are very easy to overlook.
 
-### 3.1. Bảng các nguồn biến động
+### 3.1. Table of Sources of Variability
 
-| Nguồn phụ thuộc | Vấn đề thường gặp | Điểm điều khiển có thể thiết kế |
+| Source of Dependency | Common Problem | Controllable Design Point |
 | --- | --- | --- |
-| Đồng hồ và múi giờ | Test hôm nay đỗ, ngày khác trượt. | Truyền `LocalDate` hoặc `Clock`; nêu múi giờ nghiệp vụ. |
-| Ngẫu nhiên | Không tái lập được trường hợp lỗi. | Truyền bộ sinh có seed cố định hoặc nguồn cung cấp giá trị phù hợp. |
-| Database | Test cần bản ghi tồn tại từ trước; test này ảnh hưởng test khác. | Khởi tạo dữ liệu riêng, giao dịch test, repository fake hoặc database test độc lập. |
-| HTTP/API bên ngoài | Timeout, hạn mức gọi, phản hồi thay đổi hoặc cần credential. | Cổng giao tiếp rõ, stub phản hồi, test tích hợp riêng với dịch vụ thật. |
-| File, cấu hình, biến môi trường | Kết quả khác giữa laptop và CI. | Truyền cấu hình/đường dẫn và tạo dữ liệu test tạm theo vòng đời. |
-| Trạng thái dùng chung | Thứ tự chạy test quyết định kết quả. | Cô lập đối tượng, reset fixture, hạn chế field `static` mutable. |
-| Bất đồng bộ | Test phụ thuộc vào `sleep` và lịch chạy thread. | Quan sát trạng thái hoàn tất, inject executor khi phù hợp, dùng cơ chế đồng bộ có điều kiện. |
-| Hệ thống sự kiện | Không biết một thông điệp đã phát hay chưa. | Cổng xuất sự kiện có thể ghi lại; kiểm thử tích hợp xác minh broker thật. |
+| Clock and time zone | Test passes today, fails another day. | Pass `LocalDate` or `Clock`; state the business time zone. |
+| Randomness | Cannot reproduce a failure case. | Pass a fixed-seed generator or an appropriate value provider. |
+| Database | Tests require pre-existing records; one test affects another. | Dedicated data setup, test transactions, fake repositories, or isolated test databases. |
+| External HTTP/API | Timeouts, rate limits, changing responses, or required credentials. | Clear communication port, stubbed responses, separate integration tests against the real service. |
+| Files, config, env vars | Results differ between laptop and CI. | Pass config/paths and create temporary test data scoped to lifecycle. |
+| Shared state | Test execution order determines results. | Isolate objects, reset fixtures, limit mutable `static` fields. |
+| Asynchrony | Tests rely on `sleep` and thread scheduling. | Observe completion state, inject executor where appropriate, use conditional synchronization. |
+| Event systems | Cannot tell whether a message was published. | Recordable event-publishing port; integration tests verify the real broker. |
 
-Mục tiêu không phải thay mọi thư viện thành interface. Một phương thức chỉ cần một ngày để so sánh có thể nhận thẳng `LocalDate`, đơn giản hơn việc tạo một hệ thống quản lý đồng hồ tùy biến.
+The goal is not to turn every library into an interface. A method that only needs a date for comparison can simply take `LocalDate`, which is simpler than building a custom clock management system.
 
-## 4. Ví dụ Java: đánh giá mã giảm giá theo ngày và ghi nhận quyết định
+## 4. Java Example: Evaluating a Coupon by Date and Recording the Decision
 
-Giả sử yêu cầu nghiệp vụ của cửa hàng:
+Suppose the store's business requirements are:
 
-- Mã giảm giá được chấp nhận khi **tồn tại**, **đang bật**, **giá trị đơn đạt mức tối thiểu** và **ngày hiện tại không sau ngày hết hạn**.
-- Mã vẫn hợp lệ đến hết **ngày hết hạn theo múi giờ nghiệp vụ**.
-- Mỗi lần đánh giá **một mã với số tiền đầu vào hợp lệ** phải trả về một kết quả và gửi **một bản ghi đánh giá** đến cổng audit.
-- Tổng tiền âm là dữ liệu sai và bị từ chối bằng ngoại lệ **trước khi phát bản ghi đánh giá**.
+- A coupon is accepted when it **exists**, **is enabled**, **the order subtotal meets the minimum**, and **the current date is not after the expiration date**.
+- The coupon remains valid through the end of **its expiration date in the business time zone**.
+- Each evaluation of **a coupon with a valid input subtotal** must return a result and send **one evaluation record** to the audit port.
+- A negative subtotal is invalid input and is rejected with an exception **before emitting an audit record**.
 
-Ta dùng Java 17+ với `record`, `LocalDate` và `Clock` để minh họa.
+We use Java 17+ with `record`, `LocalDate`, and `Clock` for illustration.
 
-### 4.1. Cách viết khó điều khiển và khó quan sát
+### 4.1. A Hard-to-Control and Hard-to-Observe Implementation
 
 ~~~java
-// Mã minh họa ý tưởng: repository và auditClient là phụ thuộc bên ngoài.
+// Illustrative code: repository and auditClient are external dependencies.
 boolean apply(String couponCode, long subtotalCents) {
     Coupon coupon = repository.find(couponCode);
     boolean accepted = coupon != null
@@ -131,22 +131,22 @@ boolean apply(String couponCode, long subtotalCents) {
             && subtotalCents >= coupon.minimumCents()
             && !LocalDate.now().isAfter(coupon.expiresOn());
 
-    auditClient.send("evaluated");  // Không thể thấy nội dung quyết định
+    auditClient.send("evaluated");  // Cannot see the decision content
     return accepted;
 }
 ~~~
 
-Có nhiều vấn đề đối với việc kiểm thử:
+There are several problems for testing:
 
-1. Ngày được đọc từ đồng hồ và múi giờ mặc định của máy.
-2. Repository ngoài cần dữ liệu phù hợp, khiến test quy tắc phụ thuộc database.
-3. Cổng audit thật gây tác dụng phụ trong quá trình thử.
-4. Bản ghi `"evaluated"` thiếu kết quả cụ thể để xác minh quyết định.
-5. Một ngoại lệ từ repository hoặc audit có thể làm người viết test khó phân biệt lỗi nghiệp vụ với lỗi hạ tầng.
+1. The date is read from the machine's default clock and time zone.
+2. The external repository requires matching data, coupling rule tests to the database.
+3. The real audit port causes side effects during testing.
+4. The `"evaluated"` record lacks the specific outcome needed to verify the decision.
+5. An exception from the repository or audit service can make it hard for test authors to distinguish business errors from infrastructure errors.
 
-Đây không phải lý do bỏ kiểm thử tích hợp. Vấn đề là **quy tắc nghiệp vụ đang bị trộn với các nguồn biến động và tác dụng phụ**, khiến ngay cả bài kiểm tra logic nhỏ cũng cần môi trường phức tạp.
+This is not a reason to skip integration testing. The issue is that **business rules are mixed with sources of variability and side effects**, making even a small logic check require a complex environment.
 
-### 4.2. Định nghĩa hợp đồng đầu vào, kết quả và cổng quan sát
+### 4.2. Defining Input, Result, and Observation Port Contracts
 
 ~~~java
 import java.time.Clock;
@@ -208,19 +208,19 @@ final class CouponEvaluator {
 }
 ~~~
 
-Trong phiên bản này:
+In this version:
 
-- `Coupon` và `subtotalCents` là đầu vào trực tiếp.
-- `Clock` là phụ thuộc có thể điều khiển; `LocalDate.now(clock)` xét ngày theo múi giờ mà clock mang theo.
-- `AuditSink` là **ranh giới tác dụng phụ**, có thể thay bằng nơi ghi nhận dữ liệu trong bộ nhớ ở unit test.
-- `Evaluation` cho người gọi biết **kết quả nào** xảy ra và kết quả được đánh giá theo ngày nào.
-- Trường hợp số tiền âm có một **hợp đồng ngoại lệ** rõ và chưa gửi bản ghi audit.
+- `Coupon` and `subtotalCents` are direct inputs.
+- `Clock` is a controllable dependency; `LocalDate.now(clock)` evaluates the date in the time zone carried by the clock.
+- `AuditSink` is a **side-effect boundary**, which can be replaced by an in-memory recorder in unit tests.
+- `Evaluation` tells the caller **which outcome** occurred and on which date it was evaluated.
+- A negative amount has a clear **exception contract** and does not send an audit record.
 
-**Điều kiện nghiệp vụ cần xác nhận:** thứ tự ưu tiên giữa `DISABLED`, `BELOW_MINIMUM` và `EXPIRED`. Ở ví dụ này, ta chọn thứ tự được nêu trong mã; hệ thống thật phải thống nhất với yêu cầu sản phẩm. Nếu nghiệp vụ muốn báo hết hạn trước khi báo số tiền thiếu, cần thay cả hợp đồng và test, không chỉ đổi vị trí các nhánh để mã trông ngắn hơn.
+**Business condition to confirm:** the precedence order among `DISABLED`, `BELOW_MINIMUM`, and `EXPIRED`. In this example, we choose the order shown in the code; a real system must align with product requirements. If the business wants to report expiration before insufficient subtotal, both the contract and tests must change—do not merely reorder branches to make code look shorter.
 
-### 4.3. Lập môi trường giả lập để quan sát tác dụng phụ
+### 4.3. Creating a Simulated Environment to Observe Side Effects
 
-Thay vì gửi audit ra dịch vụ thật, unit test dùng một triển khai ghi lại các sự kiện:
+Instead of sending audits to a real service, unit tests use an implementation that records events:
 
 ~~~java
 import java.util.ArrayList;
@@ -236,15 +236,15 @@ final class InMemoryAuditSink implements AuditSink {
 }
 ~~~
 
-`InMemoryAuditSink` là một **fake** rất nhỏ: nó thực hiện hợp đồng `AuditSink` đủ để test kiểm tra sự kiện đã được ghi lại. Nó không mở kết nối mạng hoặc database, nên bài test có thể tự chạy và quan sát.
+`InMemoryAuditSink` is a tiny **fake**: it fulfills the `AuditSink` contract just enough for tests to verify recorded events. It opens no network or database connections, so tests can run and observe outcomes on their own.
 
-Ở phạm vi ví dụ, mỗi test tạo một instance mới. `ArrayList` không được bảo vệ cho cập nhật đồng thời; fake này chỉ dùng trong các unit test tuần tự minh họa. Muốn kiểm tra luồng đồng thời hoặc một hệ thống audit thực, cần một thiết kế và mức kiểm thử phù hợp.
+Within the scope of this example, each test creates a new instance. `ArrayList` is not protected against concurrent updates; this fake is only for illustrative sequential unit tests. To test concurrent threads or a real audit system, an appropriate design and test level are required.
 
-### 4.4. Tạo thời điểm cố định và kiểm tra ranh giới ngày
+### 4.4. Fixing Points in Time and Testing Date Boundaries
 
-Giả sử ngày hết hạn là **31/12/2026** theo múi giờ **Asia/Ho_Chi_Minh (UTC+07:00)**. Ở thời điểm UTC `2026-12-31T16:59:59Z`, địa phương vẫn là 23:59:59 ngày 31/12; một giây sau, địa phương đã sang 00:00:00 ngày 01/01/2027.
+Suppose the expiration date is **31/12/2026** in the **Asia/Ho_Chi_Minh (UTC+07:00)** time zone. At UTC instant `2026-12-31T16:59:59Z`, local time is still 23:59:59 on 31/12; one second later, local time has crossed into 00:00:00 on 01/01/2027.
 
-Unit test JUnit 5:
+JUnit 5 unit test:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -318,31 +318,31 @@ class CouponEvaluatorTest {
 }
 ~~~
 
-Các test đã thể hiện cả **hai vế của khả năng kiểm thử**:
+These tests demonstrate both **sides of testability**:
 
-- **Điều khiển:** tạo thời điểm trước và sau đúng ranh giới ngày, cung cấp mã giảm giá và số tiền theo ý muốn.
-- **Quan sát:** kiểm tra `Evaluation`, ngày đánh giá, số lượng/nội dung sự kiện, cũng như tình huống ngoại lệ không được gửi sự kiện.
+- **Control:** creating instants right before and right after the date boundary, supplying desired coupons and subtotals.
+- **Observation:** checking `Evaluation`, the evaluation date, event count/content, and that exception cases emit no events.
 
-Đoạn mã ví dụ sử dụng API JUnit Jupiter của JUnit 5; khi đưa vào dự án thật, cần đặt các loại dữ liệu và lớp test trong file/package hợp lệ, cấu hình JUnit trong công cụ build.
+The example snippet uses JUnit 5's JUnit Jupiter API; in a real project, place types and test classes in valid files/packages and configure JUnit in the build tool.
 
-### 4.5. Phạm vi của ví dụ
+### 4.5. Scope of the Example
 
-Ví dụ mới kiểm tra **quy tắc và bản ghi gửi tới cổng audit**. Nó chưa chứng minh:
+This example only checks **the rule and the record sent to the audit port**. It does not yet prove:
 
-- Repository có lấy đúng mã từ database không.
-- Audit service thật có nhận và lưu bản ghi không.
-- Giao dịch có bảo đảm kết quả và audit nhất quán nếu audit thất bại không.
-- Hệ thống chạy nhiều instance có cập nhật một lượt sử dụng mã chính xác không.
+- Whether the repository fetches the right coupon from the database.
+- Whether the real audit service receives and persists the record.
+- Whether a transaction keeps the outcome and audit consistent if auditing fails.
+- Whether a multi-instance system updates a coupon usage count accurately.
 
-Đặc biệt, ở mã hiện tại, nếu `audit.record(result)` ném ngoại lệ thì `evaluate` cũng ném ngoại lệ và không trả `Evaluation`. Đây là **hành vi có ý nghĩa của hợp đồng**, cần được quyết định theo yêu cầu thực tế. Nếu audit không được phép làm thất bại quyết định nghiệp vụ, cần cơ chế xử lý lỗi hoặc ghi sự kiện bền khác với phiên bản minh họa.
+In particular, in the current code, if `audit.record(result)` throws an exception, `evaluate` also throws and does not return an `Evaluation`. This is a **meaningful contract behavior** that must be decided based on real requirements. If auditing must not fail a business decision, a different error-handling or durable event-recording mechanism is needed than in the illustrative version.
 
-## 5. Điều khiển thời gian mà không can thiệp đồng hồ máy
+## 5. Controlling Time Without Interfering with the Machine Clock
 
-Thời gian là phụ thuộc rất thường gặp trong quy tắc hết hạn token, giảm giá, đặt vé, lịch hẹn và giới hạn sử dụng.
+Time is a very common dependency in rules for token expiration, discounts, ticket booking, appointments, and usage limits.
 
-### 5.1. Truyền giá trị ngày khi chỉ cần một phép so sánh
+### 5.1. Passing a Date Value When Only a Comparison Is Needed
 
-Nếu chức năng chỉ tính toán theo ngày đã biết, cách đơn giản nhất có thể là:
+If a function only computes against a known date, the simplest approach may be:
 
 ~~~java
 import java.time.LocalDate;
@@ -352,11 +352,11 @@ static boolean isValidOn(LocalDate today, LocalDate expiresOn) {
 }
 ~~~
 
-Bài test truyền thẳng `today = expiresOn` hoặc ngày hôm sau. Không cần interface hay dependency injection framework.
+The test directly passes `today = expiresOn` or the next day. No interface or dependency injection framework is needed.
 
-### 5.2. Truyền Clock khi thành phần chịu trách nhiệm lấy ngày hiện tại
+### 5.2. Passing Clock When the Component Is Responsible for Obtaining Current Date
 
-Khi service cần tự xác định “bây giờ”, `Clock` là một phụ thuộc phù hợp:
+When a service needs to determine "now" itself, `Clock` is a suitable dependency:
 
 ~~~java
 Clock productionClock = Clock.system(ZoneId.of("Asia/Ho_Chi_Minh"));
@@ -365,19 +365,19 @@ Clock testClock = Clock.fixed(
         ZoneId.of("Asia/Ho_Chi_Minh"));
 ~~~
 
-`Clock` giữ cả nguồn thời điểm và múi giờ. Test có thể đặt chính xác mốc thời gian mà không cần chờ, đổi ngày máy hoặc dùng `Thread.sleep`. Với các quy tắc theo ngày, việc sử dụng múi giờ nào vẫn phải xuất phát từ đặc tả nghiệp vụ.
+`Clock` holds both the instant source and the time zone. Tests can set an exact point in time without waiting, changing the machine date, or using `Thread.sleep`. For date-based rules, which time zone to use must still come from the business specification.
 
-### 5.3. Không nên đọc thời gian nhiều lần trong cùng một quyết định
+### 5.3. Avoid Reading Time Multiple Times Within a Single Decision
 
-Nếu một phương thức gọi `LocalDate.now(clock)` ở ba nhánh khác nhau và chạy đúng thời điểm qua ngày mới, các nhánh có thể dùng hai ngày khác nhau. Khi muốn toàn bộ quyết định nhất quán tại một thời điểm, **lấy mốc thời gian một lần rồi truyền giá trị đó cho những bước cần dùng**.
+If a method calls `LocalDate.now(clock)` in three different branches and runs right across midnight, the branches may use two different dates. When you want the entire decision to be consistent at one point in time, **read the timestamp once and pass that value to the steps that need it**.
 
-Tuy vậy, với thao tác dài thực sự cần biết thời gian ở nhiều giai đoạn, việc cố định một mốc duy nhất có thể không đúng. Cần xác định “thời điểm quyết định” theo nghiệp vụ thay vì áp dụng mẹo chung cho mọi chức năng.
+However, for long-running operations that genuinely need the time across multiple stages, fixing a single timestamp may not be right. You must define the "decision timestamp" according to business semantics rather than applying a blanket trick to every feature.
 
-## 6. Điều khiển phản hồi của phụ thuộc và lỗi hạ tầng
+## 6. Controlling Dependency Responses and Infrastructure Failures
 
-Một dịch vụ thanh toán hay vận chuyển có thể trả thành công, từ chối, timeout hoặc dữ liệu không hợp lệ. Không thể chờ hệ thống thật tình cờ phát sinh đủ mọi lỗi để viết unit test ổn định.
+A payment or shipping service may return success, decline, timeout, or invalid data. You cannot wait for a real system to accidentally produce every error in order to write stable unit tests.
 
-Một ranh giới phụ thuộc rõ có thể có dạng:
+A clear dependency boundary may look like:
 
 ~~~java
 interface PaymentGateway {
@@ -385,43 +385,43 @@ interface PaymentGateway {
 }
 ~~~
 
-Với unit test, ta cung cấp một bản triển khai mô phỏng `PaymentGateway` trả kết quả hoặc ném ngoại lệ theo tình huống đã chọn. Điều này giúp kiểm tra logic xử lý **thanh toán bị từ chối**, **lỗi tạm thời** và **quyết định retry** mà không tạo giao dịch thật.
+In unit tests, we provide a simulated `PaymentGateway` implementation that returns a result or throws an exception for the chosen scenario. This lets us verify logic handling **declined payments**, **transient errors**, and **retry decisions** without making real transactions.
 
-### 6.1. Phân biệt các loại bản thay thế thường gặp
+### 6.1. Distinguishing Common Types of Replacements
 
-| Loại | Vai trò trong kiểm thử | Ví dụ |
+| Type | Role in Testing | Example |
 | --- | --- | --- |
-| **Stub** | Trả giá trị đã định để tạo tình huống. | API trả “hết hàng”. |
-| **Fake** | Triển khai đơn giản nhưng có hành vi đủ dùng. | Repository dùng `Map` trong bộ nhớ. |
-| **Spy** | Ghi lại tương tác để kiểm tra về sau. | Ghi các sự kiện gửi tới `AuditSink`. |
-| **Mock** | Tạo kỳ vọng về lời gọi và tham số, thường nhờ framework. | Xác nhận cổng thanh toán được gọi một lần. |
+| **Stub** | Returns predefined values to set up a scenario. | API returns "out of stock". |
+| **Fake** | Simplified implementation with working behavior. | Repository using an in-memory `Map`. |
+| **Spy** | Records interactions for later inspection. | Records events sent to `AuditSink`. |
+| **Mock** | Sets expectations on calls and arguments, often via a framework. | Verifies the payment gateway was called once. |
 
-Trong thực hành, ranh giới giữa tên gọi các loại test double có thể khác nhau theo đội nhóm và framework. Điều quan trọng là **bản thay thế phải phản ánh phần hợp đồng mà bài test cần**, không chỉ làm test chạy xanh.
+In practice, the naming boundaries between test double types can vary across teams and frameworks. What matters is that **the replacement reflects the part of the contract the test needs**, not merely making the test pass.
 
-### 6.2. Đừng giả lập mất phần hành vi quan trọng
+### 6.2. Do Not Simulate Away Important Behavior
 
-Một fake repository có thể lưu dữ liệu trong bộ nhớ, nhưng không tự mô phỏng:
+A fake repository can store data in memory, but it does not automatically simulate:
 
-- Constraint và isolation của database thật.
-- Transaction, rollback hoặc deadlock.
-- Serialize/deserialize và mapping kiểu dữ liệu.
-- Timeout, retry hoặc phân quyền của hệ thống ngoài.
+- Constraints and isolation levels of a real database.
+- Transactions, rollbacks, or deadlocks.
+- Serialization/deserialization and data-type mapping.
+- Timeouts, retries, or permissions of an external system.
 
-Do đó, test với fake có thể xác minh logic sử dụng repository; **integration test** vẫn cần thiết để xác minh thực tế kết nối và những bảo đảm mà database chịu trách nhiệm.
+Therefore, tests with fakes can verify logic that uses a repository; **integration tests** are still needed to verify real connectivity and guarantees owned by the database.
 
-### 6.3. Không tạo interface cho mọi phép toán
+### 6.3. Do Not Create Interfaces for Every Operation
 
-Truyền `Math.max` qua interface chỉ để mock là dư thừa. Đối với logic thuần túy, dùng giá trị thật thường đơn giản hơn. Interface/cổng là hợp lý khi có **ranh giới bên ngoài, tính không xác định, chi phí lớn hoặc thay đổi độc lập**.
+Passing `Math.max` through an interface just to mock it is redundant. For pure logic, using real values is usually simpler. An interface/port makes sense when there is **an external boundary, non-determinism, high cost, or independent change**.
 
-Nguyên tắc là đặt **điểm điều khiển ở nơi có biến động cần kiểm thử**, không thêm tầng trừu tượng đồng loạt.
+The principle is to place **control points where variability needs to be tested**, not to add abstraction layers everywhere.
 
-## 7. Quan sát kết quả: không chỉ kiểm tra giá trị trả về
+## 7. Observing Results: Beyond Checking Return Values
 
-Một phương thức có thể gây tác dụng phụ dù trả về `void`, hoặc có kết quả chính là thay đổi dữ liệu bên ngoài. Cần chọn điểm quan sát tương ứng với hợp đồng.
+A method can cause side effects even if it returns `void`, or its primary outcome may be mutating external data. Observation points must match the contract.
 
-### 7.1. Quan sát giá trị trả về
+### 7.1. Observing Return Values
 
-Với hàm tính tiền:
+For a fee-calculation function:
 
 ~~~java
 long shippingFee(long subtotalCents) {
@@ -429,267 +429,266 @@ long shippingFee(long subtotalCents) {
 }
 ~~~
 
-Test có thể khẳng định:
+A test can assert:
 
 ~~~java
 assertEquals(0, shippingFee(500_000));
 assertEquals(30_000, shippingFee(499_999));
 ~~~
 
-Giá trị đầu vào có thể kiểm soát và đầu ra được trả trực tiếp, vì vậy không cần log hoặc mock. Ví dụ giả định đầu vào không âm và chính sách đã nêu là đúng.
+Inputs are controllable and outputs are returned directly, so no logs or mocks are needed. The example assumes non-negative inputs and that the stated policy is valid.
 
-### 7.2. Quan sát ngoại lệ và kết quả thất bại
+### 7.2. Observing Exceptions and Failure Outcomes
 
-Nếu đặc tả yêu cầu số tiền âm bị từ chối, kiểm tra loại ngoại lệ là một phần hợp đồng:
+If the specification requires negative amounts to be rejected, checking the exception type is part of the contract:
 
 ~~~java
 assertThrows(IllegalArgumentException.class,
         () -> evaluator.evaluate(activeCoupon(), -1));
 ~~~
 
-Không nên bắt mọi ngoại lệ rồi trả một giá trị mặc định nếu điều đó khiến bên gọi không biết thao tác đã thất bại. Ngược lại, không phải mọi tình huống nghiệp vụ “không hợp lệ” đều cần ngoại lệ; một giá trị kết quả có lý do từ chối có thể rõ hơn. Lựa chọn phải dựa trên hợp đồng.
+Do not catch every exception and return a default value if doing so hides from callers that the operation failed. Conversely, not every "invalid" business situation requires an exception; a result value carrying a rejection reason can be clearer. The choice must be based on the contract.
 
-### 7.3. Quan sát trạng thái sau thao tác
+### 7.3. Observing Post-Operation State
 
-Với `OrderRepository`, việc lưu đơn hàng cần được xác minh bằng cách đọc lại dữ liệu qua giao diện công khai hoặc truy vấn kho dữ liệu của môi trường test. Đừng chỉ khẳng định “phương thức `save` đã được gọi” rồi kết luận dữ liệu đã được lưu bền: một lời gọi không bảo đảm commit thành công.
+With `OrderRepository`, saving an order should be verified by reading the data back through a public interface or querying the test environment's data store. Do not merely assert that "`save` was called" and conclude that the data was durably persisted: a method call does not guarantee a successful commit.
 
-Nếu thao tác cần giữ bất biến “đơn đã thanh toán không thể hủy”, test nên kiểm tra trạng thái cuối và đường đi thất bại phù hợp.
+If an operation must preserve the invariant "a paid order cannot be canceled," the test should verify both the final state and the appropriate failure path.
 
-### 7.4. Quan sát sự kiện và tác dụng phụ qua cổng rõ ràng
+### 7.4. Observing Events and Side Effects Through Clear Ports
 
-Khi yêu cầu là “sau khi chấp nhận mã, phát một sự kiện đánh giá”, việc ghi lại dữ liệu gửi qua `AuditSink` cho phép test kiểm tra **nội dung, số lượng và thời điểm tương đối**.
+When the requirement is "after accepting a coupon, emit an evaluation event," recording the data sent through `AuditSink` lets tests check **content, count, and relative timing**.
 
-Nếu chỉ có yêu cầu “trả kết quả đúng”, việc ép test xác minh một chuỗi chính xác các lời gọi private helper sẽ khiến test phụ thuộc vào cấu trúc nội bộ. Một lần đổi cách tổ chức mã có thể làm test trượt dù hành vi người dùng không đổi.
+If the requirement is simply "return the right result," forcing tests to verify an exact sequence of private helper calls couples tests to internal structure. A single code reorganization can break tests even though user-facing behavior has not changed.
 
-**Hãy quan sát điều mà hợp đồng cam kết.** Các chi tiết cài đặt chỉ nên được kiểm tra khi chính chúng là yêu cầu quan trọng, chẳng hạn “không gửi lệnh thanh toán hai lần”.
+**Observe what the contract promises.** Implementation details should only be checked when they themselves are critical requirements, such as "do not send a payment command twice."
 
-### 7.5. Quan sát bất đồng bộ
+### 7.5. Observing Asynchrony
 
-Một phương thức `CompletableFuture<Result>` nên cho bài test quan sát được **sự hoàn tất hoặc thất bại** qua future, callback hay sự kiện có hợp đồng rõ. Việc test gọi `Thread.sleep(1000)` rồi hy vọng công việc đã xong là tín hiệu không ổn định: máy CI chậm hơn hoặc scheduler khác có thể làm test trượt ngẫu nhiên.
+A `CompletableFuture<Result>` method should allow tests to observe **completion or failure** via a future, callback, or event with a clear contract. Having a test call `Thread.sleep(1000)` and hope the work is done is a signal of instability: slower CI machines or different thread scheduling can cause random test failures.
 
-Có thể dùng `future.get(timeout, unit)` để giới hạn thời gian chờ và phân biệt timeout với kết quả nghiệp vụ, hoặc đồng bộ theo điều kiện/sự kiện phù hợp. **Timeout dùng để tránh chờ vô hạn**, không thay thế cơ chế xác nhận công việc hoàn tất đúng.
+You can use `future.get(timeout, unit)` to bound wait time and distinguish timeouts from business outcomes, or synchronize on appropriate conditions/events. **Timeouts prevent infinite waiting**; they do not replace a mechanism for confirming the work completed properly.
 
-## 8. Mức quan sát vừa đủ để tìm nguyên nhân sai lệch
+## 8. Just Enough Observability to Diagnose Discrepancies
 
-Một test báo `expected: ACCEPTED, actual: EXPIRED` hữu ích hơn thông báo chung “test failed”. Nhưng nếu chỉ kiểm tra kết quả cuối, đôi khi vẫn khó biết tại sao hệ thống quyết định như vậy.
+A test reporting `expected: ACCEPTED, actual: EXPIRED` is more helpful than a generic "test failed" message. Yet checking only the final outcome can still make it hard to tell why the system decided as it did.
 
-Có thể bổ sung dấu hiệu chẩn đoán như:
+You can add diagnostic signals such as:
 
-- Mã lý do từ chối có nghĩa nghiệp vụ.
-- Mốc thời gian và múi giờ được dùng khi đánh giá.
-- Mã định danh tương quan giữa request và sự kiện.
-- Thông tin về nguồn dữ liệu/phiên bản chính sách trong phạm vi phù hợp.
-- Ngoại lệ giữ được nguyên nhân gốc khi xử lý lỗi.
+- Business-meaningful rejection reason codes.
+- Timestamp and time zone used during evaluation.
+- Correlation ID linking the request and the event.
+- Data source or policy version information where appropriate.
+- Exceptions that preserve the root cause during error handling.
 
-### 8.1. Phân biệt quan sát cho kiểm thử và cho vận hành
+### 8.1. Distinguishing Observability for Testing vs. Operations
 
-Trong **unit test**, giá trị trả về và fake cho cổng giao tiếp thường là điểm quan sát trực tiếp. Trong **production**, logging, tracing và metrics giúp vận hành nhận biết lỗi xảy ra ở đâu, với tần suất nào, nhưng chúng không thay thế assertion xác minh quy tắc.
+In **unit tests**, return values and fakes at communication ports are usually direct observation points. In **production**, logging, tracing, and metrics help operations identify where errors occur and how often, but they do not replace assertions verifying rules.
 
-Dữ liệu chẩn đoán cần tuân thủ yêu cầu bảo mật. Không nên ghi mật khẩu, token truy cập, thông tin thanh toán nhạy cảm hoặc toàn bộ dữ liệu khách hàng chỉ để test dễ quan sát hơn.
+Diagnostic data must obey security requirements. Do not log passwords, access tokens, sensitive payment details, or full customer data just to make tests easier to observe.
 
-### 8.2. Đừng mở quyền sửa trạng thái private chỉ vì test
+### 8.2. Do Not Expose Private State Mutation Just for Tests
 
-Ví dụ, thêm `public void setInternalCounter(...)` vào một service để test cưỡng ép trạng thái có thể phá ranh giới bất biến. Cách tốt hơn là:
+For example, adding `public void setInternalCounter(...)` to a service so tests can force state can break invariant boundaries. Better alternatives are:
 
-- Tạo trạng thái qua hành vi công khai đã được phép.
-- Đưa dữ liệu đầu vào hoặc phụ thuộc vào constructor.
-- Tách một quy tắc thuần túy có giao diện rõ.
-- Dùng test fixture hoặc seed data tại ranh giới lưu trữ phù hợp.
+- Establish state through permitted public behavior.
+- Pass input data or dependencies via the constructor.
+- Extract a pure rule with a clear interface.
+- Use test fixtures or seed data at the appropriate persistence boundary.
 
-Mục tiêu là **mở các điểm kiểm soát có ý nghĩa trong thiết kế**, không phải biến toàn bộ nội tạng của object thành API công khai.
+The goal is to **expose meaningful control points in the design**, not to turn an object's entire internals into public API.
 
-## 9. Test oracle: quan sát được chưa có nghĩa biết kết quả đúng
+## 9. Test Oracles: Observability Does Not Mean Knowing the Right Result
 
-*Test oracle* là cách bài test xác định **kết quả nào phải xảy ra**. Một hệ thống có thể quan sát rất rõ nhưng test vẫn sai nếu kỳ vọng không đúng đặc tả.
+A *test oracle* is how a test determines **which result must occur**. A system can be highly observable yet tests can still be wrong if expectations do not match the specification.
 
-Ví dụ, với yêu cầu “mã còn giá trị trong ngày hết hạn”, assertion:
+For instance, given the requirement "a coupon is valid on its expiration date," the assertion:
 
 ~~~java
 assertEquals(Outcome.EXPIRED,
         evaluator.evaluate(coupon, amount).outcome());
 ~~~
 
-sẽ là **oracle sai** nếu `coupon.expiresOn()` bằng ngày hiện tại và các điều kiện khác đều hợp lệ. Test vẫn có thể chạy ổn định; nó chỉ đang bảo vệ hành vi sai.
+would be a **wrong oracle** if `coupon.expiresOn()` equals the current date and all other conditions are met. The test may still run reliably; it is simply protecting buggy behavior.
 
-Để oracle đáng tin hơn:
+To make oracles more trustworthy:
 
-1. Chuyển yêu cầu thành tiêu chí chấp nhận cụ thể.
-2. Xác nhận quy tắc ở ranh giới và trường hợp bất thường.
-3. Phân biệt lỗi đầu vào với kết quả nghiệp vụ bị từ chối.
-4. Dùng các bảng quyết định hoặc ví dụ đầu vào–đầu ra được người có trách nhiệm xác nhận.
-5. Khi bug xảy ra, giữ một test hồi quy phản ánh **kết quả cần có**, không sao chép kết quả của phiên bản lỗi.
+1. Translate requirements into concrete acceptance criteria.
+2. Confirm rules at boundaries and abnormal cases.
+3. Distinguish input errors from business rejections.
+4. Use decision tables or input–output examples confirmed by stakeholders.
+5. When a bug occurs, keep a regression test reflecting the **desired outcome**, rather than copying the buggy version's output.
 
-Kiểm thử chỉ cung cấp bằng chứng từ những trường hợp đã chạy. **Điều khiển đầu vào tốt** giúp chọn được ca cần thiết; **quan sát tốt** giúp đọc được kết quả; **oracle đúng** mới giúp kết luận ca đó đạt hay không.
+Testing only provides evidence from the cases actually run. **Good input controllability** helps select necessary cases; **good observability** helps read outcomes; a **correct oracle** is what lets you conclude whether a case passed or failed.
 
-## 10. Một ma trận kiểm thử theo điều kiện và kết quả
+## 10. A Test Matrix by Condition and Outcome
 
-Với quy tắc `CouponEvaluator`, có thể lập bảng trước khi viết test:
+For the `CouponEvaluator` rule, we can draw up a table before writing tests:
 
-| Ca | Trạng thái mã | Số tiền | Ngày đánh giá | Kết quả kỳ vọng | Quan sát thêm |
+| Case | Coupon State | Amount | Evaluation Date | Expected Outcome | Additional Observation |
 | --- | --- | ---: | --- | --- | --- |
-| 1 | Bật, tồn tại | Đúng mức tối thiểu | Trước hạn | `ACCEPTED` | Một audit với ngày đã chọn. |
-| 2 | Bật, tồn tại | Đúng mức tối thiểu | Đúng ngày hết hạn | `ACCEPTED` | Một audit. |
-| 3 | Bật, tồn tại | Đúng mức tối thiểu | Sau hạn một ngày | `EXPIRED` | Một audit. |
-| 4 | Bật, tồn tại | Thấp hơn ngưỡng một đơn vị | Trước hạn | `BELOW_MINIMUM` | Một audit. |
-| 5 | Tắt, tồn tại | Đủ ngưỡng | Trước hạn | `DISABLED` | Một audit. |
-| 6 | Không tồn tại (`null`) | Đủ ngưỡng | Trước hạn | `MISSING` | Một audit. |
-| 7 | Bật, tồn tại | Âm | Trước hạn | `IllegalArgumentException` | Không có audit. |
+| 1 | Enabled, exists | Exactly minimum | Before expiry | `ACCEPTED` | One audit with chosen date. |
+| 2 | Enabled, exists | Exactly minimum | Exact expiry date | `ACCEPTED` | One audit. |
+| 3 | Enabled, exists | Exactly minimum | One day after expiry | `EXPIRED` | One audit. |
+| 4 | Enabled, exists | One unit below threshold | Before expiry | `BELOW_MINIMUM` | One audit. |
+| 5 | Disabled, exists | Meets threshold | Before expiry | `DISABLED` | One audit. |
+| 6 | Missing (`null`) | Meets threshold | Before expiry | `MISSING` | One audit. |
+| 7 | Enabled, exists | Negative | Before expiry | `IllegalArgumentException` | No audit. |
 
-Bảng này giúp người viết test tách rõ **điều có thể chủ động thiết lập** khỏi **điều phải quan sát**. Khi yêu cầu thay đổi, ta cũng biết những ca nào cần xem lại.
+This table helps test authors separate **what can be proactively set up** from **what must be observed**. When requirements change, we also know which cases need review.
 
-Tất cả tình huống trên chỉ phản ánh chính sách đã giả định. Nếu tổ chức không muốn ghi audit cho mã không tồn tại, đó là một thay đổi hợp đồng cần xác nhận chứ không phải lỗi của cơ chế kiểm thử.
+All scenarios above reflect only the assumed policy. If the organization does not want to record an audit for missing coupons, that is a contract change to confirm rather than a flaw in the testing mechanism.
 
-## 11. Những rủi ro khi khả năng điều khiển và quan sát kém
+## 11. Risks When Controllability and Observability Are Poor
 
-### 11.1. Flaky test do thời gian và môi trường
+### 11.1. Flaky Tests Caused by Time and Environment
 
-Một bài test chạy đúng vào thời điểm đổi ngày có thể trả kết quả khác nhau. API thật có thể đôi khi timeout; dữ liệu chung có thể thay đổi do bài test khác.
+A test running right around midnight can return different results. A real API may occasionally time out; shared data may be modified by another test.
 
-**Cải thiện:** dùng clock cố định, dữ liệu độc lập, phụ thuộc được thiết lập tường minh, tránh sleep tùy ý và kiểm soát vòng đời tài nguyên.
+**Improvement:** use a fixed clock, isolated data, explicit dependency setup, avoid arbitrary sleeps, and control resource lifecycles.
 
-### 11.2. Kết quả bị che giấu bởi log hoặc trạng thái ngầm
+### 11.2. Outcomes Hidden Behind Logs or Implicit State
 
-Một hàm chỉ ghi “đã xong” có thể không cho biết thao tác thành công hay thất bại. Một field mutable dùng chung chứa trạng thái của request trước có thể khiến kết quả phụ thuộc lịch chạy.
+A function that only logs "done" may not reveal whether the operation succeeded or failed. A shared mutable field holding the previous request's state can make outcomes depend on execution scheduling.
 
-**Cải thiện:** trả về kết quả hoặc lỗi có ý nghĩa, truyền dữ liệu theo từng request, có cổng ghi nhận các tác dụng phụ quan trọng.
+**Improvement:** return meaningful results or errors, pass data per request, and provide ports to record important side effects.
 
-### 11.3. Test phụ thuộc thứ tự chạy
+### 11.3. Order-Dependent Tests
 
-Nếu test A tạo bản ghi để test B sử dụng, test B chạy riêng có thể trượt. Nếu service dùng `static` mutable, test này có thể để lại trạng thái cho test khác.
+If test A creates a record for test B to use, running test B alone can fail. If a service uses mutable `static` state, one test can leak state into another.
 
-**Cải thiện:** setup/teardown rõ ràng, fixture độc lập, dữ liệu riêng cho từng ca, dọn tài nguyên ở đúng vòng đời và tránh phụ thuộc vào trạng thái còn sót.
+**Improvement:** explicit setup/teardown, independent fixtures, per-case data, lifecycle-scoped resource cleanup, and avoiding reliance on leftover state.
 
-### 11.4. Mock quá chặt làm test dễ vỡ
+### 11.4. Overly Tight Mocks Making Tests Brittle
 
-Một unit test xác nhận chính xác mọi lời gọi nội bộ có thể thất bại khi refactor chia/tách helper dù kết quả không đổi. Test như vậy tạo gánh nặng bảo trì và khiến nhóm ngại cải thiện cấu trúc.
+A unit test asserting exact internal calls can fail during refactoring that splits or extracts helpers even when outcomes are unchanged. Such tests create maintenance overhead and discourage teams from improving code structure.
 
-**Cải thiện:** ưu tiên assertion về kết quả, trạng thái, sự kiện và tương tác thật sự nằm trong hợp đồng. Không đo chất lượng test chỉ bằng số lượng mock hoặc câu `verify`.
+**Improvement:** prefer assertions on outcomes, state, events, and interactions that genuinely belong to the contract. Do not measure test quality solely by the number of mocks or `verify` calls.
 
-### 11.5. Không nhìn thấy lỗi cập nhật đồng thời
+### 11.5. Missing Concurrent Update Bugs
 
-Hai request có thể cùng được chấp nhận khi cả hai đọc tồn kho trước lúc ghi. Unit test cho hàm kiểm tra điều kiện có thể đỗ hoàn toàn, nhưng invariant của database vẫn bị phá.
+Two requests can both be accepted when both read inventory before either writes. Unit tests for the eligibility-check function can pass completely while the database invariant is still broken.
 
-**Cải thiện:** kiểm thử tính nguyên tử tại lớp dữ liệu và kết hợp suy luận về đồng thời. Fake in-memory không chứng minh isolation của database thật.
+**Improvement:** test atomicity at the data layer and combine with reasoning about concurrency. An in-memory fake does not prove real database isolation.
 
-## 12. Khi kiểm thử nhiều tầng, hãy kiểm soát và quan sát đúng ranh giới
+## 12. Across Multiple Test Layers, Control and Observe at the Right Boundaries
 
-| Tầng kiểm thử | Điều khiển thường dùng | Điều có thể quan sát | Giới hạn cần nhớ |
+| Test Layer | Typical Controls | What Can Be Observed | Limits to Remember |
 | --- | --- | --- | --- |
-| **Unit test** | Giá trị đầu vào, `Clock`, stub/fake, dữ liệu tại chỗ. | Giá trị trả về, ngoại lệ, sự kiện qua cổng, trạng thái đối tượng. | Không tự xác minh tích hợp với hệ thống thật. |
-| **Integration test** | Database test, dịch vụ mô phỏng, transaction/fixture rõ. | Dữ liệu lưu, hợp đồng API, rollback, thông điệp tại ranh giới. | Thường chậm hơn và bị ảnh hưởng bởi môi trường. |
-| **Contract test** | Phản hồi hoặc yêu cầu theo schema/hợp đồng. | Khả năng hai bên tương tác đúng giao diện thỏa thuận. | Không bảo đảm mọi luồng người dùng. |
-| **End-to-end test** | Dữ liệu và môi trường gần vận hành thực. | Phản hồi qua ứng dụng hoàn chỉnh và kết quả nghiệp vụ. | Ít kiểm soát hơn, khó xác định nguyên nhân nếu lỗi. |
-| **Kiểm thử vận hành/khả năng chịu lỗi** | Tải, độ trễ, lỗi mạng hoặc lỗi thành phần được tạo theo kịch bản. | Metrics, log, trace, thời gian phục hồi, trạng thái dữ liệu. | Kết luận phụ thuộc điều kiện thử nghiệm và rủi ro được mô phỏng. |
+| **Unit test** | Input values, `Clock`, stub/fake, local data. | Return values, exceptions, port events, object state. | Does not verify integration with real systems. |
+| **Integration test** | Test database, simulated service, explicit transactions/fixtures. | Persisted data, API contracts, rollbacks, boundary messages. | Typically slower and affected by environment. |
+| **Contract test** | Schema/contract-compliant responses or requests. | Whether both sides interact per agreed interface. | Does not guarantee all user flows. |
+| **End-to-end test** | Production-like data and environment. | Responses across the full application and business outcomes. | Less control, harder to isolate root causes on failure. |
+| **Operational / resilience test** | Scripted load, latency, network faults, or component failures. | Metrics, logs, traces, recovery time, data state. | Conclusions depend on test conditions and simulated risks. |
 
-Không phải tầng càng cao thì mọi thứ đều “đúng hơn”. Tầng cao cung cấp bằng chứng về khả năng các phần kết nối thật làm việc với nhau; tầng thấp giúp kiểm tra nhiều trường hợp nghiệp vụ nhanh và chính xác hơn.
+Higher layers do not automatically make everything "more correct." Higher layers provide evidence that real connected parts work together; lower layers verify many business cases faster and more accurately.
 
-Một chiến lược tốt đặt **nhiều ca logic nhỏ, ổn định ở tầng unit**, kết hợp **những ca tích hợp quan trọng tại ranh giới** và **một số luồng đầu cuối có giá trị nghiệp vụ**. Tỷ lệ cụ thể phải theo mức độ rủi ro và chi phí của hệ thống.
+A good strategy places **many small, stable logic cases at the unit level**, combined with **key integration cases at boundaries** and **selected end-to-end flows with high business value**. Exact proportions must follow the system's risk and cost profile.
 
-## 13. Kiểm thử lỗi và trường hợp khó tái hiện
+## 13. Testing Failures and Hard-to-Reproduce Cases
 
-Đặc điểm của một hệ thống dễ kiểm thử không chỉ là chạy tốt với đầu vào đúng, mà còn có thể **chủ động tạo ra tình huống bất thường** và nhìn thấy cách hệ thống phản ứng.
+A hallmark of a testable system is not just running well on valid inputs, but being able to **proactively create abnormal situations** and observe how the system reacts.
 
-Một danh sách tình huống đáng cân nhắc:
+A checklist of scenarios worth considering:
 
-- API từ chối hoặc trả `5xx`.
-- Yêu cầu vượt thời gian chờ.
-- Repository ném ngoại lệ khi lưu.
-- Sự kiện bị gửi trùng hoặc gửi muộn.
-- Dữ liệu chứa `null`, vượt phạm vi số hoặc có mã không tồn tại.
-- Hai thao tác cạnh tranh cập nhật cùng tài nguyên.
-- Clock đi qua ranh giới ngày, tháng, năm hoặc múi giờ.
-- Cấu hình chính sách được thay giữa hai lần đọc.
+- API rejects requests or returns `5xx`.
+- Request exceeds timeout.
+- Repository throws an exception while saving.
+- Events are delivered twice or arrive late.
+- Data contains `null`, numeric overflow, or non-existent codes.
+- Two operations race to update the same resource.
+- Clock crosses a day, month, year, or time-zone boundary.
+- Policy configuration changes between two reads.
 
-Ví dụ, nếu hệ thống có retry khi gọi API, test cần kiểm soát chuỗi phản hồi “thất bại tạm thời → thành công”, đồng thời quan sát **số lần gọi** và **kết quả cuối**. Tuy nhiên, phải tránh kiểm thử retry bằng chờ thời gian thực khi có thể thay thế scheduler/backoff theo giao diện rõ ràng.
+For example, if the system retries an API call, tests need to control the response sequence "transient failure → success" while observing **call count** and **final outcome**. However, avoid testing retries by waiting in real time when scheduler/backoff can be substituted via a clear interface.
 
-Với hệ thống phân tán, đôi khi không thể kiểm soát mọi thứ trong một unit test. Ta dùng thêm kiểm thử tích hợp và kỹ thuật tạo lỗi có kiểm soát, đồng thời chỉ đưa ra kết luận trong phạm vi đã kiểm tra.
+For distributed systems, it is sometimes impossible to control everything in a single unit test. Combine integration testing and controlled fault-injection techniques, and state conclusions strictly within the scope actually tested.
 
-## 14. Đánh đổi khi tăng khả năng kiểm thử
+## 14. Trade-Offs When Increasing Testability
 
-Thiết kế để kiểm thử tốt cũng có chi phí.
+Designing for good testability also carries costs.
 
-### 14.1. Truyền phụ thuộc làm hợp đồng rõ nhưng tăng số đối tượng
+### 14.1. Passing Dependencies Clarifies Contracts but Increases Object Wiring
 
-`Clock` và `AuditSink` bổ sung tham số constructor. Lợi ích là nguồn thời gian và tác dụng phụ được nhìn thấy; chi phí là nơi khởi tạo phải cung cấp các phụ thuộc ấy.
+`Clock` and `AuditSink` add constructor parameters. The benefit is that time source and side effects become visible; the cost is that initialization sites must supply those dependencies.
 
-Không nên vì muốn giảm số tham số mà chuyển chúng vào singleton toàn cục khó kiểm soát. Mặt khác, cũng không cần tạo 20 interface cho 20 phép toán thuần túy.
+Do not move them into hard-to-control global singletons just to reduce parameter counts. On the other hand, do not create 20 interfaces for 20 pure calculations either.
 
-### 14.2. Kết quả giàu thông tin giúp debug nhưng phải ổn định
+### 14.2. Rich Results Aid Debugging but Must Stay Stable
 
-`Evaluation` mang `Outcome` và ngày đánh giá giúp test và bên gọi hiểu lý do. Nếu kết quả công khai chứa nhiều chi tiết triển khai tạm thời, mỗi refactor có thể thành thay đổi API. Hãy đưa ra **thông tin có ý nghĩa và ổn định theo hợp đồng**, không trả mọi biến cục bộ.
+`Evaluation` carrying `Outcome` and the evaluation date helps tests and callers understand why. If a public result exposes lots of temporary implementation details, every refactor can become an API change. Expose **meaningful, contract-stable information**, not every local variable.
 
-### 14.3. Tạo bản giả có thể che khác biệt với hệ thống thật
+### 14.3. Creating Doubles Can Mask Differences from Real Systems
 
-Fake giúp test nhanh, nhưng không thể tự mô phỏng hành vi giao dịch, timeout, serialization hoặc phân quyền của môi trường thật. Chi phí của fake còn gồm việc cập nhật theo hợp đồng.
+Fakes make tests fast, yet cannot automatically emulate real-environment transactions, timeouts, serialization, or authorization. Fakes also carry the maintenance cost of keeping them aligned with the contract.
 
-Một số thành phần có thể phù hợp hơn với kiểm thử tích hợp trên dependency thật trong môi trường cô lập; cần cân đối tốc độ, độ tin cậy và mức độ đại diện.
+Some components may be better suited to integration tests against real dependencies in an isolated environment; balance speed, reliability, and representativeness.
 
-### 14.4. Quan sát nhiều không đồng nghĩa lộ thông tin riêng tư
+### 14.4. High Observability Must Not Leak Private Data
 
-Trace, log và sự kiện debug có thể làm tăng chi phí lưu trữ và phát tán thông tin nhạy cảm. Chỉ ghi dữ liệu cần thiết, dùng định danh tương quan thích hợp và tuân thủ hợp đồng bảo mật. Không mở trạng thái nội bộ tùy tiện để chiều theo một cách kiểm thử ngắn hạn.
+Traces, logs, and debug events can increase storage costs and expose sensitive information. Only record necessary data, use suitable correlation identifiers, and obey security contracts. Do not arbitrarily expose internal state just to accommodate a short-term testing shortcut.
 
-## 15. Tình huống thực tế: lỗi thông báo giao hàng lúc nửa đêm
+## 15. Practical Scenario: Midnight Delivery Notification Bug
 
-Giả sử nhóm có tính năng gửi thông báo “đơn đã trễ hẹn” nếu thời gian hiện tại vượt mốc giao dự kiến. Một số khách hàng báo rằng thông báo bị gửi sớm vào ngày đổi múi giờ. Test trên máy lập trình viên vẫn đỗ.
+Suppose a team has a feature sending an "order overdue" notification if the current time exceeds the estimated delivery deadline. Some customers report notifications arriving early on a time-zone change day. Tests on developers' machines still pass.
 
-**Dấu hiệu điều khiển kém:** mã đọc thời gian hệ thống mặc định; test không thể chọn chính xác thời điểm ngay trước và ngay sau ranh giới ngày.
+**Signs of poor controllability:** code reads the default system time; tests cannot choose exact timestamps immediately before and after the date boundary.
 
-**Dấu hiệu quan sát kém:** phương thức gửi email rồi trả `void`; test chỉ tìm dòng log “sent” mà không xác nhận đúng khách hàng, đúng đơn và đúng mốc thời gian.
+**Signs of poor observability:** the email-sending method returns `void`; tests only look for a `"sent"` log line without confirming the right customer, right order, and right timestamp.
 
-Một hướng sửa có căn cứ là:
+A well-grounded fix is:
 
-1. Xác định theo yêu cầu nghiệp vụ thời điểm “trễ” được so sánh bằng `Instant` hay ngày địa phương, và múi giờ nào áp dụng.
-2. Đưa nguồn thời gian vào `Clock` hoặc truyền thời điểm cần xét tới phần quyết định.
-3. Trả về một quyết định có lý do, đồng thời tách cổng gửi thông báo để ghi nhận sự kiện trong unit test.
-4. Tạo test ở **một giây trước** và **đúng mốc trễ**; kiểm tra người nhận, đơn hàng, lý do và không gửi trùng khi nghiệp vụ yêu cầu.
-5. Thêm kiểm thử tích hợp ở ranh giới queue/email nếu cần bảo đảm việc phát thông báo thật và cơ chế retry.
+1. Determine from business requirements whether "overdue" is compared by `Instant` or local date, and which time zone applies.
+2. Put the time source into `Clock` or pass the target timestamp to the decision logic.
+3. Return a decision with a reason, and separate the notification port so events can be recorded in unit tests.
+4. Write tests **one second before** and **at the exact overdue boundary**; verify recipient, order, reason, and no duplicate sends when required by business rules.
+5. Add integration tests at the queue/email boundary if needed to verify real delivery and retry mechanisms.
 
-Bằng cách đó, nhóm không phải đợi lỗi xảy ra lại trong production mới có thể tái hiện. Test logic trở nên ổn định; test tích hợp được dùng để xác minh phần phụ thuộc bên ngoài theo phạm vi riêng.
+That way, the team does not have to wait for the bug to recur in production to reproduce it. Logic tests become stable; integration tests verify external dependencies within their own scope.
 
-## 16. Bài tập tự đánh giá
+## 16. Self-Assessment Exercises
 
-### Tình huống A: hàm tính lãi
+### Scenario A: Interest Calculation Function
 
-Hàm `calculateInterest` nhận số dư nhưng tự gọi hệ thống cấu hình để lấy lãi suất hiện hành. Test muốn kiểm tra chính xác số tiền khi lãi suất thay đổi.
+An `calculateInterest` function accepts a balance but calls the configuration system itself to fetch the current interest rate. Tests want to check exact amounts when the rate changes.
 
-**Câu hỏi:** đầu vào ẩn nào cần điều khiển, cách tổ chức nào đơn giản nhất và kết quả nên quan sát ra sao?
+**Question:** What hidden input needs control, what is the simplest organization, and how should results be observed?
 
-**Gợi ý:** lãi suất là đầu vào ảnh hưởng trực tiếp tới phép tính. Có thể đưa lãi suất vào tham số của hàm thuần túy, còn việc đọc cấu hình nằm tại tầng gọi. Test kiểm tra số tiền và quy tắc làm tròn với các giá trị biên. Không cần mock hệ thống cấu hình trong mọi unit test của hàm tính.
+**Hint:** The interest rate is an input directly affecting the calculation. You can pass the rate as a parameter to a pure function, keeping configuration reading at the caller layer. Tests check the resulting amount and rounding rules on boundary values. There is no need to mock the configuration system in every unit test of the calculation function.
 
-### Tình huống B: lệnh lưu đơn hàng
+### Scenario B: Order Save Command
 
-Service gọi `repository.save(order)` và trả `void`. Test dùng mock để xác nhận `save` được gọi, nhưng ở môi trường thật transaction bị rollback.
+A service calls `repository.save(order)` and returns `void`. A test uses a mock to assert `save` was called, yet in the real environment the transaction rolls back.
 
-**Câu hỏi:** bài test hiện chứng minh được gì? Cần thêm điểm quan sát ở đâu?
+**Question:** What does the current test actually prove? Where should additional observation points be placed?
 
-**Gợi ý:** test xác nhận service đã yêu cầu repository lưu. Nó chưa chứng minh commit thành công. Cần integration test với database phù hợp, kiểm tra dữ liệu đã lưu và xử lý lỗi transaction; kết quả service nên phản ánh hợp đồng thành công/thất bại nếu người gọi cần biết.
+**Hint:** The test confirms the service asked the repository to save. It does not prove the commit succeeded. You need an integration test with an appropriate database, verifying persisted data and transaction error handling; the service's return value should reflect the success/failure contract if callers need to know.
 
-### Tình huống C: tác vụ nền gửi hai email
+### Scenario C: Background Task Sending Two Emails
 
-Bài test gọi xử lý bất đồng bộ, sau đó `Thread.sleep(1000)` và kiểm tra rằng có hai dòng log chứa chữ “sent”.
+A test invokes async processing, then calls `Thread.sleep(1000)` and checks for two log lines containing `"sent"`.
 
-**Câu hỏi:** vì sao test vẫn dễ sai và cách làm nào quan sát chính xác hơn?
+**Question:** Why is the test still error-prone, and how can it observe more accurately?
 
-**Gợi ý:** thời gian hoàn tất không chắc định; log không bảo đảm đúng người nhận hoặc tránh gửi trùng. Nên chờ tín hiệu hoàn tất có thời hạn, dùng fake ghi nhận nội dung/correlation ID của lệnh gửi, và kiểm tra chính xác các sự kiện cần có. Tích hợp với email provider thật là trách nhiệm của mức test khác.
+**Hint:** Completion time is non-deterministic; logs do not guarantee the right recipient or prevent duplicate sends. Wait on a bounded completion signal, use a fake recording the content/correlation ID of send commands, and verify the exact expected events. Integration with the real email provider is the responsibility of another test level.
 
-## 17. Checklist khi thiết kế hoặc review mã có thể kiểm thử
+## 17. Checklist When Designing or Reviewing Testable Code
 
-- [ ] Tôi có thể thiết lập các đầu vào thường gặp, trường hợp biên và dữ liệu không hợp lệ.
-- [ ] Những nguồn biến động như thời gian, ngẫu nhiên, cấu hình hoặc API bên ngoài được kiểm soát ở ranh giới thích hợp.
-- [ ] Mỗi ca test có dữ liệu và trạng thái độc lập hoặc cơ chế dọn sạch rõ ràng.
-- [ ] Kết quả có thể kiểm tra qua giá trị trả về, ngoại lệ, trạng thái sau thao tác hoặc sự kiện có hợp đồng.
-- [ ] Test không chỉ khẳng định một phương thức đã được gọi nếu yêu cầu thực tế là dữ liệu phải được lưu hoặc thao tác phải hoàn tất.
-- [ ] Fake/stub/mock phản ánh đủ phần hợp đồng cần thử và có kiểm thử tích hợp cho những khác biệt quan trọng.
-- [ ] Test có oracle dựa trên yêu cầu, đặc biệt ở ngưỡng, ngày hết hạn và thứ tự xử lý lỗi.
-- [ ] Tôi tránh phụ thuộc vào `Thread.sleep` hoặc thời gian thật khi có thể quan sát hoàn tất theo cơ chế rõ ràng.
-- [ ] Một lần refactor chi tiết nội bộ không làm hỏng hàng loạt test nếu hành vi công khai không đổi.
-- [ ] Phụ thuộc được đưa vào vì có biến động hoặc ranh giới thật, không phải chỉ để tăng số lượng interface.
-- [ ] Hệ thống có đủ thông tin chẩn đoán nhưng không phơi bày dữ liệu nhạy cảm không cần thiết.
-- [ ] Tôi có thể nói rõ điều đã được kiểm tra ở tầng unit, điều cần kiểm tra ở tầng tích hợp và những rủi ro còn lại.
+- [ ] I can set up typical inputs, boundary cases, and invalid data.
+- [ ] Sources of variability such as time, randomness, configuration, or external APIs are controlled at appropriate boundaries.
+- [ ] Each test case has isolated data and state or a clear cleanup mechanism.
+- [ ] Outcomes can be checked via return values, exceptions, post-operation state, or contracted events.
+- [ ] Tests do not merely assert that a method was called if the real requirement is that data must be persisted or an operation completed.
+- [ ] Fakes/stubs/mocks reflect enough of the contract under test, with integration tests covering important differences.
+- [ ] Tests have requirement-based oracles, especially at thresholds, expiration dates, and error-handling precedence.
+- [ ] I avoid relying on `Thread.sleep` or real time when completion can be observed via clear mechanisms.
+- [ ] Refactoring internal details does not break scores of tests when public behavior is unchanged.
+- [ ] Dependencies are injected because of real variability or boundaries, not merely to increase interface counts.
+- [ ] The system provides sufficient diagnostic information without exposing unnecessary sensitive data.
+- [ ] I can clearly state what has been verified at the unit level, what needs verification at the integration level, and what risks remain.
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Khả năng điều khiển đầu vào** cho phép tạo chủ động và tái lập các điều kiện cần kiểm tra. **Khả năng quan sát kết quả** cho phép nhìn thấy hành vi cần xác minh qua hợp đồng rõ ràng, thay vì đoán từ chi tiết nội bộ hoặc log chung chung. Hai thuộc tính kết hợp với **test oracle đúng** tạo nền tảng cho các bài kiểm thử có ý nghĩa.
+**Input controllability** enables proactively creating and reproducing the conditions to test. **Output observability** makes it possible to inspect the behavior being verified through clear contracts, rather than guessing from internal details or generic logs. Together with a **correct test oracle**, these two properties form the foundation for meaningful tests.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, thiết kế mã nguồn có điểm điều khiển và quan sát phù hợp góp phần làm mã **đáng tin cậy, dễ hiểu và dễ thay đổi**. Hãy bắt đầu từ đầu vào và kết quả có ý nghĩa nghiệp vụ, tách những phụ thuộc biến động ở ranh giới cần thiết, dùng test tự động để bảo vệ các hành vi quan trọng và tiếp tục xác minh tích hợp ở nơi có phụ thuộc thật. Mục tiêu không phải làm mọi chi tiết có thể bị mock, mà là **khi một yêu cầu thay đổi hoặc một lỗi xuất hiện, ta có thể tạo lại tình huống và biết chính xác hành vi nào cần được sửa**.
-
+In **CODE_QUALITY_FUNDAMENTALS**, designing source code with appropriate control and observation points helps make code **reliable, understandable, and easy to change**. Start from business-meaningful inputs and outcomes, separate variable dependencies at necessary boundaries, use automated tests to protect critical behaviors, and continue verifying integration where real dependencies live. The goal is not to make every detail mockable, but so that **when a requirement changes or a bug appears, we can recreate the situation and know exactly which behavior needs fixing**.

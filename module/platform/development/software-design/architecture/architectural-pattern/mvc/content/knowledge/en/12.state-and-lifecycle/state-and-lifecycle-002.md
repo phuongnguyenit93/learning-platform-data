@@ -1,64 +1,64 @@
-# Phạm vi tồn tại của Model, View và Controller
+# Scope and Lifetime of Model, View, and Controller
 
-Trong MVC, Model, View và Controller có những trách nhiệm khác nhau, vì vậy dữ liệu và đối tượng thuộc mỗi phần cũng có phạm vi tồn tại khác nhau. Hiểu đúng vòng đời giúp tránh giữ nhầm trạng thái giữa các request, rò rỉ dữ liệu giữa người dùng, dùng đối tượng ORM sau khi phiên làm việc đã kết thúc hoặc tạo ra giao diện không còn đồng bộ với dữ liệu.
+In MVC, Model, View, and Controller have different responsibilities, so the data and objects belonging to each part also have different lifetimes. Understanding lifecycles properly helps avoid accidentally retaining state across requests, leaking data between users, using ORM objects after a session has ended, or creating a UI that is out of sync with the data.
 
-Trong ứng dụng web, một request thường được xử lý trong thời gian ngắn: trình duyệt gửi request, Controller điều phối nghiệp vụ, View tạo response rồi request kết thúc. Tuy nhiên, không phải mọi thứ tham gia luồng đó đều có cùng tuổi thọ. Controller do framework quản lý có thể tồn tại suốt vòng đời ứng dụng; dữ liệu truyền cho một lần render thường chỉ tồn tại trong request; đối tượng miền có thể được tải và thay đổi trong một transaction; dữ liệu đã lưu trong cơ sở dữ liệu có thể tồn tại lâu hơn tiến trình ứng dụng; DOM trong trình duyệt tồn tại cho đến khi trang bị thay thế hoặc cập nhật.
+In a web application, a request is usually processed over a short period: the browser sends a request, the Controller coordinates business logic, the View produces a response, and then the request ends. However, not everything participating in that flow has the same lifespan. A Controller managed by the framework may exist for the entire lifetime of the application; data passed for a single render usually exists only for that request; a domain object may be loaded and modified within a transaction; data saved in a database may outlive the application process; and the DOM in the browser exists until the page is replaced or updated.
 
-Vì thế, cần phân biệt **vai trò kiến trúc**, **vòng đời của object trong bộ nhớ**, **phạm vi dữ liệu theo request/session/application** và **vòng đời lưu trữ của dữ liệu**. Các khái niệm này liên quan nhưng không đồng nhất.
+Therefore, it is necessary to distinguish between **architectural role**, **in-memory object lifetime**, **request/session/application data scope**, and **data persistence lifecycle**. These concepts are related, not identical.
 
-## Vòng đời trong MVC có nghĩa là gì?
+## What Does Lifecycle Mean in MVC?
 
-Vòng đời (lifecycle) mô tả một thành phần hoặc dữ liệu được tạo ra khi nào, được sử dụng trong khoảng thời gian nào, được chia sẻ với ai và kết thúc bằng cách nào. Phạm vi tồn tại (lifetime/scope) cho biết một đối tượng có thể được truy cập trong bao lâu và trong phạm vi nào.
+A lifecycle describes when a component or piece of data is created, over what period it is used, with whom it is shared, and how it ends. Lifetime/scope indicates how long and within what boundary an object can be accessed.
 
-Ví dụ trong ứng dụng quản lý công việc:
+For example, in a task management application:
 
-- Một request `GET /tasks/42` tạo ra ngữ cảnh xử lý riêng cho lần truy cập đó.
-- `TaskController` có thể là một bean singleton được tạo một lần khi ứng dụng khởi động và phục vụ nhiều request.
-- Đối tượng `Task` có thể được tải từ cơ sở dữ liệu trong quá trình xử lý request và được quản lý trong persistence context của transaction.
-- `org.springframework.ui.Model` nhận dữ liệu chỉ nhằm render trang hiện tại.
-- Template tạo HTML trong quá trình xử lý response; DOM tương ứng được trình duyệt giữ sau khi nhận HTML.
-- Bản ghi công việc trong cơ sở dữ liệu vẫn tồn tại sau khi request, Controller hoặc tiến trình ứng dụng kết thúc.
+- A `GET /tasks/42` request creates a processing context specific to that visit.
+- `TaskController` may be a singleton bean created once at application startup and serving many requests.
+- A `Task` object may be loaded from the database during request processing and managed inside the transaction's persistence context.
+- `org.springframework.ui.Model` receives data solely to render the current page.
+- A template generates HTML while building the response; the corresponding DOM is kept by the browser after receiving the HTML.
+- The task record in the database continues to exist after the request, Controller, or application process terminates.
 
-Không thể kết luận vòng đời chỉ từ tên lớp. Một class tên `TaskModel` có thể là đối tượng miền được tạo theo request, còn một class tên `TaskController` có thể là singleton. Hãy xem nơi tạo đối tượng, cơ chế quản lý scope và nơi lưu trạng thái.
+You cannot infer lifecycle from a class name alone. A class named `TaskModel` might be a domain object created per request, while a class named `TaskController` might be a singleton. Look at where the object is instantiated, how its scope is managed, and where state is stored.
 
-## Luồng request và những vòng đời cùng tham gia
+## Request Flow and Participating Lifecycles
 
-Trong web MVC phía máy chủ, mỗi request thường tạo một chuỗi xử lý mới. Router/Dispatcher chuyển request đến Controller; Controller gọi dịch vụ và Model; sau đó dữ liệu trình bày được chuyển đến View để tạo response.
+In server-side web MVC, each request typically creates a new processing chain. A Router/Dispatcher routes the request to a Controller; the Controller invokes services and the Model; then presentation data is handed to the View to produce the response.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Dispatcher as Dispatcher
     participant Controller
     participant Service as Application Service
     participant Model as Model / Repository
     participant View as View Renderer
 
-    User->>Browser: Mở trang công việc
+    User->>Browser: Open task page
     Browser->>Dispatcher: GET /tasks/42
-    Dispatcher->>Controller: Chuyển request đến handler
-    Controller->>Service: Yêu cầu dữ liệu chi tiết
-    Service->>Model: Tải và kiểm tra dữ liệu
-    Model-->>Service: Kết quả nghiệp vụ
-    Service-->>Controller: Dữ liệu trình bày
-    Controller->>View: View name + dữ liệu của request
+    Dispatcher->>Controller: Route request to handler
+    Controller->>Service: Request detail data
+    Service->>Model: Load and validate data
+    Model-->>Service: Business result
+    Service-->>Controller: Presentation data
+    Controller->>View: View name + request data
     View-->>Dispatcher: HTML response
     Dispatcher-->>Browser: HTTP response
-    Browser-->>User: Hiển thị trang
+    Browser-->>User: Display page
 ```
 
-Khi response được gửi xong, request scope kết thúc. Dữ liệu tạm của request không tự động tồn tại cho request tiếp theo. Request kế tiếp thường phải tải lại trạng thái cần thiết từ nguồn lưu trữ hoặc nhận dữ liệu qua một cơ chế được thiết kế rõ như session, cookie hay token.
+Once the response has been sent, the request scope ends. Temporary request data does not automatically survive into the next request. Subsequent requests generally have to reload required state from storage or receive data through an explicitly designed mechanism such as a session, cookie, or token.
 
-## Vòng đời của Controller
+## Controller Lifecycle
 
-Controller là điểm tiếp nhận và điều phối request. Vòng đời object Controller do framework hoặc cơ chế khởi tạo ứng dụng quyết định; nó không nhất thiết trùng với vòng đời của request.
+The Controller is the entry point that receives and coordinates requests. The Controller object's lifecycle is determined by the framework or application initialization mechanism; it does not necessarily match the request lifecycle.
 
-### Controller singleton trong Spring MVC
+### Singleton Controllers in Spring MVC
 
-Trong Spring, bean mặc định có scope `singleton`: container tạo một instance cho mỗi bean definition trong ApplicationContext và tái sử dụng instance đó. Các lớp `@Controller` và `@RestController` thường là singleton nếu không khai báo scope khác. Vì vậy, cùng một instance Controller có thể xử lý nhiều request, kể cả đồng thời trên nhiều thread.
+In Spring, beans default to `singleton` scope: the container creates one instance per bean definition in the `ApplicationContext` and reuses that instance. `@Controller` and `@RestController` classes are typically singletons unless another scope is declared. Consequently, the same Controller instance can handle many requests, including concurrently across multiple threads.
 
-Controller singleton nên giữ các dependency dùng chung ở field `final`, được inject qua constructor. Dữ liệu riêng của request phải nằm trong tham số phương thức, biến cục bộ hoặc đối tượng có scope phù hợp. Không lưu tên người dùng, ID tài nguyên, form hiện tại hay kết quả truy vấn của một request vào field có thể bị request khác ghi đè.
+A singleton Controller should keep shared dependencies in `final` fields injected via constructor. Request-specific data must live in method parameters, local variables, or properly scoped objects. Never store the current user's name, resource ID, current form, or query result of one request in a field that another request could overwrite.
 
 ```java
 @Controller
@@ -79,11 +79,11 @@ public class TaskController {
 }
 ```
 
-`taskQueryService` là dependency được chia sẻ theo vòng đời bean của nó; `id`, `details` và `model` là dữ liệu của lần gọi handler. `Model` trong chữ ký này là vùng chứa dữ liệu cho View của request, không phải domain Model dùng để biểu diễn toàn bộ nghiệp vụ.
+`taskQueryService` is a dependency shared according to its bean lifecycle; `id`, `details`, and `model` belong to that handler invocation. `Model` in this signature is a container of data for the request's View, not the domain Model representing the entire business domain.
 
-### Vì sao không lưu trạng thái request trong field?
+### Why Not Store Request State in Fields?
 
-Ví dụ sau không an toàn:
+The following example is unsafe:
 
 ```java
 @Controller
@@ -93,196 +93,196 @@ public class UnsafeTaskController {
     @GetMapping("/tasks/{id}")
     public String details(@PathVariable long id, Model model) {
         currentTaskId = id;
-        // Các bước xử lý tiếp theo có thể bị request khác ghi đè currentTaskId.
+        // Subsequent steps may have currentTaskId overwritten by another request.
         return "tasks/details";
     }
 }
 ```
 
-Hai request đồng thời có thể ghi đè `currentTaskId`, khiến dữ liệu hoặc quyết định của request này bị trộn với request kia. Hãy dùng biến cục bộ hoặc truyền ID trực tiếp qua lời gọi dịch vụ. Nếu cần trạng thái giữa nhiều request, chọn session hoặc kho lưu trữ phù hợp và xác định rõ quyền truy cập, thời hạn và đồng bộ.
+Two concurrent requests can overwrite `currentTaskId`, causing data or decisions from one request to mix with another. Use local variables or pass the ID directly through service calls. If state is needed across multiple requests, choose a session or appropriate store and clearly define access control, expiration, and synchronization.
 
-### Khi nào dùng request scope hoặc session scope?
+### When to Use Request Scope or Session Scope?
 
-Spring hỗ trợ nhiều bean scope. Một số scope thường gặp:
+Spring supports several bean scopes. Common scopes include:
 
-| Scope | Vòng đời khái quát | Ví dụ sử dụng |
+| Scope | Overview Lifecycle | Usage Examples |
 |---|---|---|
-| `singleton` | Một instance trong ApplicationContext | Controller stateless, service dùng chung, repository |
-| `prototype` | Container tạo instance mới mỗi lần yêu cầu bean | Đối tượng có vòng đời ngắn cần được tạo riêng; cần hiểu cách quản lý hủy bean |
-| `request` | Một instance trong phạm vi một HTTP request | Ngữ cảnh xử lý chỉ dùng trong một request |
-| `session` | Gắn với một HTTP session của người dùng | Trạng thái wizard nhiều bước hoặc tùy chọn phiên |
-| `application` | Một instance trong ServletContext của web application | Dữ liệu dùng chung ở phạm vi ứng dụng, nếu cần và được đồng bộ |
+| `singleton` | One instance per `ApplicationContext` | Stateless controllers, shared services, repositories |
+| `prototype` | Container creates a new instance on each bean request | Short-lived objects needing separate instances; must understand destruction handling |
+| `request` | One instance within the scope of a single HTTP request | Processing context used only within one request |
+| `session` | Bound to a user's HTTP session | Multi-step wizard state or session preferences |
+| `application` | One instance within the web application's `ServletContext` | Application-wide shared data, if needed and synchronized |
 
-Không nên đổi Controller sang request scope chỉ để giữ một vài biến request. Tham số handler và biến cục bộ thường đơn giản hơn. Nếu singleton bean cần sử dụng một bean request-scoped, Spring có thể dùng scoped proxy hoặc cơ chế provider để lấy đúng instance theo request hiện tại.
+Do not switch a Controller to request scope just to hold a few request variables. Handler parameters and local variables are usually simpler. If a singleton bean needs to use a request-scoped bean, Spring can use a scoped proxy or a provider mechanism to obtain the instance for the current request.
 
-Session scope chỉ nên dùng cho trạng thái thực sự cần đi qua nhiều request của cùng một phiên. Không lưu dữ liệu nhạy cảm hoặc bản sao trạng thái nghiệp vụ dài hạn vào session mà không có chính sách hết hạn, kiểm soát quyền và xử lý thay đổi đồng thời. Nhiều tab trình duyệt có thể dùng chung session và cập nhật cùng dữ liệu.
+Session scope should only be used for state that genuinely needs to span multiple requests within the same session. Do not store sensitive data or copies of long-lived business state in the session without expiration policies, access control, and concurrent modification handling. Multiple browser tabs can share a session and update the same data.
 
-## Vòng đời của Model
+## Model Lifecycle
 
-Từ “Model” có thể chỉ nhiều loại đối tượng. Cần xác định đang nói đến domain model, đối tượng dữ liệu cho View hay trạng thái đã lưu.
+The term "Model" can refer to several types of objects. You must clarify whether you mean the domain model, the data object for the View, or persisted state.
 
-### Domain Model và entity trong bộ nhớ
+### Domain Model and In-Memory Entities
 
-Domain Model biểu diễn khái niệm, trạng thái và hành vi nghiệp vụ. Class như `Task`, `Project` hoặc `User` được định nghĩa trong mã nguồn và tồn tại trong suốt thời gian class được nạp, nhưng từng instance thường được tạo khi cần, tải từ repository hoặc dựng từ command.
+The Domain Model represents business concepts, state, and behavior. Classes like `Task`, `Project`, or `User` are defined in source code and exist as long as the class is loaded, but individual instances are typically created as needed, loaded from a repository, or built from commands.
 
-Trong ứng dụng web stateless, instance domain thường được tải trong một use case hoặc transaction, được kiểm tra và thay đổi, sau đó được lưu. Sau khi request kết thúc, ứng dụng không nhất thiết giữ nguyên instance đó trong bộ nhớ. Request tiếp theo có thể tải một instance mới đại diện cho cùng bản ghi đã lưu.
+In a stateless web application, a domain instance is usually loaded within a use case or transaction, validated and mutated, and then saved. After the request completes, the application does not necessarily keep that same instance in memory. The next request can load a new instance representing the same persisted record.
 
-Điều này không có nghĩa dữ liệu nghiệp vụ mất đi. Cần phân biệt:
+This does not mean business data is lost. Distinguish between:
 
-- **Instance trong bộ nhớ:** một đối tượng Java cụ thể, có thể trở nên không còn được tham chiếu sau khi use case kết thúc.
-- **Trạng thái đã lưu:** dữ liệu được ghi trong cơ sở dữ liệu hoặc kho lưu trữ và có thể được tải lại sau này.
-- **Định nghĩa kiểu:** class hoặc record mô tả cấu trúc và hành vi, tồn tại theo vòng đời class loader.
+- **In-memory instance:** a specific Java object, which may become unreferenced after the use case finishes.
+- **Persisted state:** data written in a database or store that can be reloaded later.
+- **Type definition:** a class or record describing structure and behavior, existing for the class loader's lifecycle.
 
-Model có thể tồn tại lâu hơn một request nếu ứng dụng chủ động giữ nó trong session, cache hoặc một tiến trình chạy lâu. Tuy nhiên, giữ entity sống lâu làm tăng nguy cơ dữ liệu cũ, đồng bộ khó khăn và rò rỉ tài nguyên. Hãy chọn vòng đời theo nhu cầu, không mặc định rằng mọi Model phải sống suốt session.
+A Model can outlive a single request if the application intentionally holds it in a session, cache, or long-running process. However, keeping entities alive for long periods increases the risk of stale data, synchronization difficulties, and resource leaks. Choose the lifecycle based on need rather than assuming every Model must live for the entire session.
 
-### Phân biệt domain Model với `org.springframework.ui.Model`
+### Distinguishing Domain Model from `org.springframework.ui.Model`
 
-Trong Spring MVC, tham số `Model` của handler là một abstraction để thêm thuộc tính mà View sẽ sử dụng khi render. Ví dụ:
+In Spring MVC, the handler's `Model` parameter is an abstraction for adding attributes that the View will use when rendering. For example:
 
 ```java
 @GetMapping("/tasks")
 public String list(Model model) {
     model.addAttribute("tasks", taskQueryService.findTasks());
-    model.addAttribute("pageTitle", "Danh sách công việc");
+    model.addAttribute("pageTitle", "Task List");
     return "tasks/list";
 }
 ```
 
-Đối tượng `Model` này thuộc ngữ cảnh xử lý MVC của request. Nó không phải nơi lưu trạng thái nghiệp vụ lâu dài và không thay thế entity, repository hay application service. Khi response được render xong, dữ liệu trong vùng chứa này không tự động trở thành trạng thái của request tiếp theo.
+This `Model` object belongs to the request's MVC processing context. It is not a place to store long-term business state and does not replace entities, repositories, or application services. Once the response has been rendered, the data in this container does not automatically become state for the next request.
 
-### Vòng đời entity trong JPA
+### Entity Lifecycle in JPA
 
-Nếu dùng JPA, một entity còn có vòng đời persistence riêng. Vòng đời này không đồng nghĩa với vòng đời MVC:
+If using JPA, an entity also has its own persistence lifecycle. This lifecycle is not synonymous with the MVC lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> New: new entity
-    New --> Managed: persist hoặc được quản lý trong context
-    Managed --> Detached: persistence context đóng / clear / detach
+    New --> Managed: persist or managed in context
+    Managed --> Detached: persistence context closed / clear / detach
     Managed --> Removed: remove
-    Removed --> Detached: commit, bản ghi được xóa
-    Detached --> Managed: merge (trả về managed instance)
-    Managed --> Managed: thay đổi và dirty checking
+    Removed --> Detached: commit, record deleted
+    Detached --> Managed: merge (returns managed instance)
+    Managed --> Managed: changes and dirty checking
 ```
 
-- **New/Transient:** đối tượng mới được tạo, chưa được persistence context quản lý.
-- **Managed/Persistent:** entity đang được một persistence context quản lý; thay đổi có thể được ghi nhận qua dirty checking.
-- **Detached:** entity từng được quản lý nhưng hiện không còn gắn với persistence context đó.
-- **Removed:** entity được đánh dấu xóa trong persistence context; thao tác xóa được đồng bộ khi flush/commit theo transaction.
+- **New/Transient:** a newly created object not yet managed by a persistence context.
+- **Managed/Persistent:** an entity currently managed by a persistence context; changes can be tracked via dirty checking.
+- **Detached:** an entity that was once managed but is no longer attached to that persistence context.
+- **Removed:** an entity marked for deletion in the persistence context; the deletion is synchronized on flush/commit within the transaction.
 
-Trong Spring, persistence context thường gắn với transaction hoặc được quản lý theo cấu hình Open EntityManager in View. Không nên dựa vào việc entity còn managed sau khi service trả về. Nếu View truy cập quan hệ lazy khi persistence context đã đóng, có thể gặp `LazyInitializationException`. Cách tổ chức an toàn thường là tải đủ dữ liệu cần thiết trong use case rồi ánh xạ thành DTO/View Model trước khi render.
+In Spring, the persistence context is typically bound to a transaction or managed via Open EntityManager in View configuration. Do not rely on an entity remaining managed after a service returns. If the View accesses lazy relationships after the persistence context has closed, a `LazyInitializationException` can occur. A safe approach is usually to load all required data in the use case and map it to a DTO/View Model before rendering.
 
-`merge()` không đơn giản biến chính instance detached thành managed; JPA trả về một instance managed chứa trạng thái được hợp nhất. Vì vậy, hãy dùng đối tượng trả về từ `merge()` nếu cần tiếp tục thao tác với instance managed.
+`merge()` does not simply turn the detached instance itself into a managed one; JPA returns a managed instance containing the merged state. Therefore, use the object returned from `merge()` if you need to continue working with the managed instance.
 
-## Vòng đời của View
+## View Lifecycle
 
-View cũng có nhiều nghĩa tùy môi trường chạy.
+View also has multiple meanings depending on the execution environment.
 
-### View render phía máy chủ
+### Server-Rendered Views
 
-Với server-side MVC, View thường là template hoặc thành phần renderer. Nó được dùng trong quá trình tạo response: nhận dữ liệu, định dạng và sinh HTML. Sau khi response được tạo, việc render kết thúc; template không tiếp tục sống như một đối tượng giao diện đang lắng nghe request mới.
+In server-side MVC, the View is typically a template or renderer component. It is used while building the response: receiving data, formatting it, and generating HTML. Once the response is generated, rendering finishes; the template does not stay alive as a UI object listening for new requests.
 
-Mỗi request render trang thường tạo một response mới. Dữ liệu dành cho View nên được truyền rõ ràng qua model attribute hoặc View Model, không lưu vào field dùng chung của template engine.
+Each page-rendering request typically produces a new response. Data intended for the View should be passed explicitly via model attributes or a View Model, not stored in shared fields of the template engine.
 
-### View trong trình duyệt
+### View in the Browser
 
-HTML được trình duyệt nhận và phân tích thành DOM. DOM cùng các đối tượng JavaScript liên quan tồn tại trong trang cho đến khi bị thay thế, điều hướng, reload hoặc được cập nhật. Tuổi thọ này có thể dài hơn request đã tạo ra HTML.
+HTML is received by the browser and parsed into the DOM. The DOM along with associated JavaScript objects live in the page until replaced, navigated away from, reloaded, or updated. This lifespan can be longer than the request that generated the HTML.
 
-Ví dụ, người dùng có thể mở trang danh sách trong vài phút và thực hiện nhiều request bất đồng bộ để lọc hoặc cập nhật dữ liệu. View trong trình duyệt tiếp tục tồn tại, trong khi mỗi request gửi lên máy chủ có vòng đời riêng. Trạng thái giao diện như tab đang chọn hoặc nội dung ô tìm kiếm có thể nằm ở client; trạng thái nghiệp vụ có thẩm quyền vẫn nằm ở phía máy chủ hoặc kho lưu trữ.
+For example, a user may keep a list page open for several minutes and make multiple asynchronous requests to filter or update data. The View in the browser continues to exist, while each request sent to the server has its own lifecycle. UI state such as the active tab or search box content can live on the client; authoritative business state still resides on the server or in storage.
 
-### View trong ứng dụng SPA
+### View in Single Page Applications (SPAs)
 
-Trong ứng dụng Single Page Application, một component giao diện có thể được mount khi route được mở, cập nhật nhiều lần khi state thay đổi và unmount khi người dùng rời màn hình. Vòng đời component do framework phía client quản lý. Nó khác với vòng đời Controller hoặc Model phía máy chủ.
+In a Single Page Application, a UI component can be mounted when a route opens, updated many times as state changes, and unmounted when the user leaves the screen. The component lifecycle is managed by the client-side framework. It differs from the server-side Controller or Model lifecycle.
 
-Một trang SPA có thể tồn tại qua nhiều request API. Không nên giả định dữ liệu hiển thị luôn mới: cần quy định khi nào tải lại, cập nhật lạc quan, xử lý response đến muộn và giải quyết xung đột khi nhiều tab cùng thay đổi dữ liệu.
+An SPA page can live across multiple API requests. Do not assume displayed data is always fresh: you must define when to refetch, handle optimistic updates, handle out-of-order late responses, and resolve conflicts when multiple tabs modify data concurrently.
 
-## So sánh vòng đời thường gặp
+## Comparing Common Lifecycles
 
-| Thành phần/đối tượng | Phạm vi thường gặp trong web MVC | Có thể sống lâu hơn request không? | Nơi giữ trạng thái phù hợp |
+| Component / Object | Typical Scope in Web MVC | Can It Outlive a Request? | Appropriate Place to Hold State |
 |---|---|---|---|
-| Controller Spring | Singleton theo ApplicationContext | Có, thường là toàn bộ vòng đời ứng dụng | Chỉ dependency an toàn khi chia sẻ; dữ liệu request ở biến cục bộ |
-| Request context | Một HTTP request | Không | Request attributes hoặc tham số handler |
-| Spring `Model` | Một lần xử lý/render View | Thường không | Dữ liệu chỉ dành cho response hiện tại |
-| Domain entity instance | Một use case/transaction là lựa chọn phổ biến | Có thể, nhưng cần chủ đích | Database là nguồn trạng thái bền vững; cache/session chỉ khi có chính sách |
-| JPA managed entity | Persistence context | Có thể qua nhiều thao tác trong cùng context | Persistence context và transaction |
-| Server-side View/template | Một lần render | Template có thể được cache, nhưng dữ liệu render thuộc request | View Model/request model |
-| DOM/component phía client | Một trang hoặc vòng đời route/component | Có, qua nhiều request API | Client state; không thay thế trạng thái có thẩm quyền của server |
-| Session data | Nhiều request của cùng phiên | Có, đến khi hết hạn hoặc bị hủy | Session store, có timeout và kiểm soát truy cập |
-| Bản ghi cơ sở dữ liệu | Theo chính sách lưu trữ | Có, qua nhiều request và lần khởi động | Database hoặc kho lưu trữ bền vững |
+| Spring Controller | Singleton per `ApplicationContext` | Yes, usually the entire application lifecycle | Only thread-safe shared dependencies; request data in local variables |
+| Request context | One HTTP request | No | Request attributes or handler parameters |
+| Spring `Model` | One View processing/rendering pass | Usually no | Data intended only for the current response |
+| Domain entity instance | One use case/transaction is the common choice | Possible, but must be intentional | Database as durable state source; cache/session only with explicit policy |
+| JPA managed entity | Persistence context | Can span multiple operations within the same context | Persistence context and transaction |
+| Server-side View/template | One render pass | Templates may be cached, but render data belongs to the request | View Model/request model |
+| Client-side DOM/component | One page or route/component lifecycle | Yes, across multiple API requests | Client state; does not replace authoritative server state |
+| Session data | Multiple requests of the same session | Yes, until expiration or invalidation | Session store, with timeout and access control |
+| Database record | Per retention policy | Yes, across multiple requests and restarts | Database or persistent store |
 
-Bảng trên mô tả cách tổ chức phổ biến, không phải quy tắc bắt buộc của mọi framework. Framework có thể hỗ trợ scope khác hoặc cách quản lý persistence khác; cần kiểm tra cấu hình thực tế.
+The table above describes common organization patterns, not mandatory rules for every framework. A framework may support different scopes or persistence management; check the actual configuration.
 
-## Chia sẻ trạng thái giữa các request
+## Sharing State Across Requests
 
-HTTP thường được thiết kế theo mô hình stateless: mỗi request cần mang đủ thông tin để server xử lý hoặc tham chiếu đến trạng thái được lưu ở nơi khác. Nếu một quy trình cần nhớ dữ liệu qua nhiều bước, phải chọn cơ chế lưu trạng thái phù hợp.
+HTTP is generally designed around a stateless model: each request needs to carry enough information for the server to process it or reference state stored elsewhere. If a workflow needs to remember data across multiple steps, an appropriate state storage mechanism must be chosen.
 
-### Request scope
+### Request Scope
 
-Dùng cho dữ liệu chỉ cần trong một lần xử lý, chẳng hạn correlation ID, thông tin đã được xác minh hoặc dữ liệu tạm phục vụ render. Request scope không phù hợp để lưu thông tin cần có ở request tiếp theo.
+Used for data needed only within a single processing pass, such as a correlation ID, authenticated information, or temporary data for rendering. Request scope is not suitable for storing information needed in the next request.
 
-### Session scope
+### Session Scope
 
-Session có thể dùng cho wizard nhiều bước, giỏ hàng chưa đăng nhập hoặc tùy chọn giao diện theo phiên. Cần đặt thời hạn, giới hạn kích thước, bảo vệ cookie/session ID và cân nhắc nhiều tab hoặc nhiều thiết bị. Với hệ thống chạy nhiều instance, session cần được chia sẻ hoặc định tuyến phù hợp nếu không dùng session affinity.
+Sessions can be used for multi-step wizards, unauthenticated shopping carts, or session-based UI preferences. You must set expiration times, limit size, protect cookies/session IDs, and account for multiple tabs or multiple devices. In a multi-instance system, sessions must be shared or appropriately routed if session affinity is not used.
 
-Không nên lưu toàn bộ entity graph hoặc đối tượng ORM managed vào session. Dữ liệu có thể cũ, không serializable hoặc gắn với persistence context đã đóng. Thường nên lưu định danh và dữ liệu tối thiểu, rồi tải trạng thái mới từ repository khi xử lý request tiếp theo.
+Do not store entire entity graphs or ORM-managed objects in the session. Data can become stale, non-serializable, or tied to a closed persistence context. Usually it is better to store an identifier and minimal data, then reload fresh state from the repository when processing the next request.
 
-### Database và cache
+### Database and Cache
 
-Database thường là nguồn trạng thái bền vững. Cache có thể giảm chi phí đọc nhưng cần chính sách hết hạn và vô hiệu hóa khi dữ liệu thay đổi. Không nên xem cache hoặc field singleton là nguồn sự thật nếu ứng dụng cần tính nhất quán của nghiệp vụ.
+A database is typically the source of durable state. Caches can reduce read costs, but require expiration and invalidation policies when data changes. Do not treat a cache or a singleton field as the source of truth if the application requires business consistency.
 
-### Cookie và token
+### Cookies and Tokens
 
-Cookie hoặc token có thể mang định danh phiên hay một số claim đã ký. Không nên đưa dữ liệu nhạy cảm hoặc trạng thái nghiệp vụ có thể thay đổi vào client mà không có cơ chế bảo vệ, hết hạn và kiểm tra phù hợp. Dữ liệu client gửi lại luôn cần được xác minh theo hợp đồng và quyền phía máy chủ.
+Cookies or tokens can carry a session identifier or signed claims. Do not put sensitive data or mutable business state on the client without proper protection, expiration, and validation mechanisms. Data sent back by the client always needs to be verified against the contract and server-side permissions.
 
-## An toàn khi có nhiều request đồng thời
+## Safety with Concurrent Requests
 
-Vòng đời dài không tự động làm đối tượng an toàn khi chia sẻ. Một Controller singleton có thể nhận nhiều request đồng thời; session của một người dùng có thể được nhiều tab cập nhật cùng lúc; cùng một bản ghi Model có thể được hai transaction sửa song song.
+A long lifecycle does not automatically make an object safe to share. A singleton Controller can receive many concurrent requests; a user's session can be updated by multiple tabs simultaneously; the same Model record can be modified by two parallel transactions.
 
-Một số nguyên tắc:
+Some principles:
 
-- Giữ Controller stateless; không dùng field mutable để lưu dữ liệu riêng của request.
-- Dependency singleton cần an toàn khi chia sẻ, hoặc tự quản lý đồng bộ nếu có trạng thái mutable thực sự cần thiết.
-- Không giả định session chỉ có một request hoạt động tại một thời điểm.
-- Dùng optimistic locking, version hoặc cơ chế cập nhật nguyên tử khi nhiều request có thể sửa cùng một entity.
-- Không giữ entity managed lâu hơn persistence context chỉ để truyền sang View hoặc request sau.
-- Với thao tác có tác động bên ngoài, xác định rõ idempotency, retry và xử lý sự kiện đến muộn.
+- Keep Controllers stateless; do not use mutable fields to store request-specific data.
+- Singleton dependencies must be thread-safe when shared, or manage synchronization themselves if mutable state is genuinely required.
+- Do not assume a session has only one active request at a time.
+- Use optimistic locking, versioning, or atomic update mechanisms when multiple requests can modify the same entity.
+- Do not keep entities managed beyond the persistence context just to pass them to the View or a subsequent request.
+- For operations with external side effects, clearly define idempotency, retries, and handling of late events.
 
-Ví dụ, nếu hai request cùng đọc một `Task` ở version 3 rồi cùng sửa, optimistic locking có thể cho phép một transaction commit và từ chối transaction còn lại vì version đã thay đổi. Ứng dụng cần chuyển xung đột đó thành phản hồi có ý nghĩa, chẳng hạn yêu cầu người dùng tải lại dữ liệu.
+For example, if two requests read a `Task` at version 3 and both modify it, optimistic locking allows one transaction to commit and rejects the other because the version has changed. The application must translate that conflict into a meaningful response, such as prompting the user to reload the data.
 
-## Các lỗi thường gặp khi quản lý vòng đời
+## Common Mistakes in Lifecycle Management
 
-- **Controller giữ dữ liệu request trong field:** request đồng thời có thể ghi đè nhau và gây rò rỉ dữ liệu giữa người dùng. Dùng tham số hoặc biến cục bộ.
-- **Nhầm `org.springframework.ui.Model` với domain Model:** dữ liệu render bị xem như trạng thái nghiệp vụ. Tách DTO/View Model khỏi entity và repository.
-- **Giữ entity ORM trong session:** entity có thể cũ hoặc detached, quan hệ lazy có thể không truy cập được. Lưu ID/dữ liệu tối thiểu và tải lại khi cần.
-- **Để View tự tải dữ liệu từ repository:** View phụ thuộc persistence và có thể truy vấn ngoài dự kiến. Chuẩn bị dữ liệu ở tầng ứng dụng.
-- **Dùng singleton cho đối tượng có trạng thái riêng từng người dùng:** dữ liệu có thể bị chia sẻ sai phạm vi. Chọn scope hoặc cấu trúc dữ liệu phù hợp.
-- **Dùng session làm kho lưu trữ chính:** trạng thái có thể mất khi hết hạn, khó đồng bộ giữa instance và khó kiểm soát cập nhật đồng thời. Lưu nghiệp vụ quan trọng ở database.
-- **Không xử lý dữ liệu cũ trong trình duyệt:** View có thể hiển thị trạng thái đã thay đổi ở request khác. Dùng version, tải lại hoặc cơ chế cập nhật phù hợp.
-- **Giả định request kết thúc đồng nghĩa dữ liệu đã lưu:** transaction có thể rollback hoặc commit thất bại. Chỉ phản hồi thành công sau khi use case hoàn tất theo hợp đồng.
+- **Controller holding request data in fields:** concurrent requests can overwrite one another and cause data leaks between users. Use parameters or local variables.
+- **Confusing `org.springframework.ui.Model` with the domain Model:** render data gets treated as business state. Separate DTOs/View Models from entities and repositories.
+- **Keeping ORM entities in the session:** entities can become stale or detached, and lazy relationships may become inaccessible. Store IDs/minimal data and reload when needed.
+- **Letting the View load data directly from a repository:** the View depends on persistence and may trigger unexpected queries. Prepare data in the application layer.
+- **Using singletons for objects with per-user state:** data can be shared across the wrong scope. Choose an appropriate scope or data structure.
+- **Using the session as the primary store:** state can be lost on expiration, is hard to synchronize across instances, and is difficult to control under concurrent updates. Store important business data in a database.
+- **Not handling stale data in the browser:** the View may display state that has already changed in another request. Use versioning, reloading, or an appropriate update mechanism.
+- **Assuming the end of a request means data was saved:** a transaction may roll back or fail to commit. Only report success after the use case completes according to contract.
 
-## Kiểm thử vòng đời và phạm vi tồn tại
+## Testing Lifecycle and Scope
 
-Có thể kiểm tra vòng đời ở nhiều mức:
+Lifecycles can be tested at multiple levels:
 
-- **Controller:** gửi nhiều request liên tiếp hoặc đồng thời với ID/người dùng khác nhau và xác minh dữ liệu không bị trộn.
-- **Request scope:** xác minh dữ liệu tạm của request này không xuất hiện trong request khác.
-- **Session:** xác minh dữ liệu cần giữ qua nhiều request tồn tại đúng phạm vi, hết hạn đúng chính sách và không rò rỉ giữa session.
-- **Persistence:** kiểm tra entity được lưu, tải lại, detach và cập nhật theo transaction như mong đợi.
-- **View:** xác minh template nhận đúng dữ liệu của request hiện tại; với SPA, kiểm tra component được mount/unmount và response đến muộn không ghi đè state mới.
-- **Đồng thời:** gửi các cập nhật cạnh tranh và xác minh optimistic locking, constraint hoặc cơ chế đồng bộ bảo vệ trạng thái.
+- **Controller:** send sequential or concurrent requests with different IDs/users and verify that data is not mixed up.
+- **Request scope:** verify that temporary data from one request does not appear in another request.
+- **Session:** verify that data meant to span requests persists within the proper scope, expires per policy, and does not leak between sessions.
+- **Persistence:** test that entities are saved, reloaded, detached, and updated within transactions as expected.
+- **View:** verify that templates receive the right data for the current request; for SPAs, verify component mount/unmount and that late responses do not overwrite newer state.
+- **Concurrency:** send competing updates and verify that optimistic locking, constraints, or synchronization mechanisms protect the state.
 
-Một kiểm thử quan trọng cho Controller singleton là gửi hai request song song với hai ID khác nhau, rồi xác minh mỗi response chứa đúng dữ liệu tương ứng. Kiểm thử này có thể phát hiện việc vô tình lưu ID hoặc kết quả truy vấn vào field mutable của Controller.
+An important test for a singleton Controller is to send two parallel requests with two different IDs, then verify that each response contains the corresponding data. This test can catch accidentally storing an ID or query result in a mutable Controller field.
 
-## Cách lựa chọn phạm vi tồn tại
+## How to Choose a Scope and Lifetime
 
-Khi tạo một đối tượng hoặc quyết định nơi lưu trạng thái, hãy tự hỏi:
+When creating an object or deciding where to store state, ask yourself:
 
-1. Dữ liệu chỉ cần trong một lần xử lý hay phải tồn tại qua nhiều request?
-2. Có cần chia sẻ dữ liệu giữa người dùng, giữa tab hoặc giữa nhiều instance ứng dụng không?
-3. Dữ liệu có phải trạng thái nghiệp vụ có thẩm quyền cần được lưu bền vững không?
-4. Đối tượng có mutable không và có thể được nhiều thread/request truy cập đồng thời không?
-5. Nếu giữ đối tượng lâu, dữ liệu có thể cũ, chiếm tài nguyên hoặc phụ thuộc persistence context không?
-6. Framework đang quản lý bean hoặc entity theo scope nào trong cấu hình thực tế?
-7. Có thể chỉ lưu ID hoặc DTO nhỏ rồi tải lại trạng thái khi cần không?
+1. Is the data needed only for a single processing pass, or must it persist across multiple requests?
+2. Does the data need to be shared across users, across tabs, or across multiple application instances?
+3. Is the data authoritative business state that must be persisted durably?
+4. Is the object mutable and could it be accessed concurrently by multiple threads/requests?
+5. If kept alive for a long time, could the data go stale, consume resources, or depend on a persistence context?
+6. Under which scope is the framework managing the bean or entity in the actual configuration?
+7. Can we store only an ID or a small DTO and reload state when needed?
 
-Trong web MVC, Controller thường sống lâu hơn request, dữ liệu dành cho View thường sống trong một lần render, còn Model nghiệp vụ có thể được tải và lưu qua nhiều request nhưng không nhất thiết giữ cùng một instance trong bộ nhớ. Khi xác định đúng scope cho từng loại dữ liệu, ứng dụng tránh được trạng thái dùng chung ngoài ý muốn, giảm lỗi đồng thời và giữ rõ ranh giới giữa giao diện, điều phối và nghiệp vụ.
+In web MVC, Controllers typically outlive requests, data for the View typically lives for a single render, and business Models can be loaded and persisted across multiple requests without necessarily keeping the same object instance in memory. When the right scope is chosen for each kind of data, the application avoids unintended shared state, reduces concurrency bugs, and maintains clear boundaries between UI, coordination, and business logic.

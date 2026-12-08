@@ -1,16 +1,16 @@
-# Tránh nhầm thuộc tính Spring Boot với thuộc tính Connector gốc
+# Avoiding Confusion Between Spring Boot Properties and Native Connector Attributes
 
-Một dự án Spring Boot có thể chạy bằng `java -jar app.jar` với **Tomcat nhúng (embedded Tomcat)**, hoặc được đóng gói thành `.war` rồi triển khai lên **Tomcat độc lập**. Hai kiểu chạy này đều có Servlet, Connector và HTTP requests, nhưng **ai tạo Connector và đọc cấu hình của nó hoàn toàn khác nhau**. Đây là nguyên nhân của lỗi vận hành rất phổ biến: kỹ sư đặt `server.tomcat.threads.max=300` trong `application.yml`, redeploy WAR lên Tomcat độc lập rồi ngạc nhiên vì số request-processing threads vẫn theo `server.xml`.
+A Spring Boot project can run via `java -jar app.jar` with **embedded Tomcat**, or be packaged as a `.war` and deployed onto **standalone Tomcat**. Both run modes involve Servlets, Connectors, and HTTP requests, yet **who creates the Connector and reads its configuration differs completely**. This explains a very common operational mistake: an engineer sets `server.tomcat.threads.max=300` in `application.yml`, redeploys the WAR to standalone Tomcat, and wonders why request-processing threads remain governed by `server.xml`.
 
-Bài học thuộc chương **Spring Boot** của module kiến trúc và vận hành Apache Tomcat. Mục tiêu là phân biệt **thuộc tính Spring Boot** (được Spring Environment bind và auto-configuration chuyển thành cấu hình runtime) với **thuộc tính gốc của Tomcat Connector** (được Tomcat cấu hình qua `server.xml`, Java API hoặc JMX tùy thuộc thuộc tính). Bài cung cấp bảng ánh xạ, các ví dụ embedded/external WAR, các cạm bẫy về timeout/đơn vị/queue, cách customizer hoạt động, xác minh giá trị hiệu lực và bài lab so sánh hai mô hình.
+This lesson belongs to the **Spring Boot** chapter of the Apache Tomcat architecture and operations module. Its goal is distinguishing **Spring Boot properties** (bound by Spring `Environment` and translated into runtime config by auto-configuration) from **native Tomcat Connector attributes** (configured via `server.xml`, Java APIs, or JMX depending on the attribute). The lesson provides a mapping table, embedded/external WAR examples, pitfalls around timeouts/units/queues, how customizers work, effective-value verification, and hands-on labs comparing both models.
 
-**Phạm vi phiên bản:** Ví dụ cấu hình và Java API chính của bài dùng **Spring Boot 3.5** kết hợp **Tomcat 10.1**. Spring Boot 4.x dùng baseline Servlet/Jakarta EE mới và thường đi với **Tomcat 11**; tên property/API/default có thể thay đổi. Mọi cấu hình quan trọng cần đối chiếu với *Common Application Properties*, Javadoc và Tomcat Configuration Reference của phiên bản **đúng đang triển khai**.
+**Version scope:** primary configuration examples and Java APIs use **Spring Boot 3.5** paired with **Tomcat 10.1**. Spring Boot 4.x advances the Servlet/Jakarta EE baseline and typically pairs with **Tomcat 11**; property names, APIs, and defaults can change. Verify all critical settings against *Common Application Properties*, Javadoc, and the Tomcat Configuration Reference for **the exact version being deployed**.
 
-> **Nguyên tắc:** Đừng hỏi “thuộc tính này có trong file cấu hình không?” trước khi xác định “**tiến trình nào tạo Connector và ai sở hữu nó?**”. Boot property không phải một alias XML tự động áp dụng được trong mọi mô hình triển khai.
+> **Rule of thumb:** never ask "is this property in the config file?" before answering "**which process creates the Connector and who owns it?**". A Boot property is not an automatic XML alias valid across every deployment model.
 
-## 1. Hai cơ chế cấu hình khác nhau
+## 1. Two Distinct Configuration Mechanisms
 
-Trong ứng dụng embedded, Spring Boot tạo `TomcatServletWebServerFactory`, rồi factory cấu hình Tomcat và Connector từ các thuộc tính đã được bind trong `Environment`.
+In an embedded application, Spring Boot constructs `TomcatServletWebServerFactory`, which then configures Tomcat and its Connector from properties bound in `Environment`.
 
 ~~~mermaid
 flowchart TD
@@ -22,7 +22,7 @@ flowchart TD
     N --> R["HTTP requests"]
 ~~~
 
-Với Tomcat độc lập, container thường được khởi động từ `$CATALINA_BASE/conf/server.xml`. WAR chỉ được nạp như một ứng dụng trong Context đã có.
+With standalone Tomcat, the container normally boots from `$CATALINA_BASE/conf/server.xml`. A WAR loads only as an application inside an existing Context.
 
 ~~~mermaid
 flowchart TD
@@ -32,36 +32,36 @@ flowchart TD
     S --> A
     N --> A
     Y["application.yml in WAR"] --> A
-    Y -. "Không tự thay đổi Connector gốc" .-> N
+    Y -. "Does not automatically alter native Connector" .-> N
 ~~~
 
-Hai mũi tên cấu hình này là **khác chủ sở hữu**. Mặc dù WAR vẫn tải được `application.yml` để cấu hình beans, database, logging hoặc nghiệp vụ, nó không tự tạo lại HTTP Connector do container bên ngoài quản lý.
+These two configuration paths have **different owners**. Even though the WAR still reads `application.yml` to configure beans, databases, logging, or business logic, it does not recreate the HTTP Connector owned by the external container.
 
-## 2. Ma trận quyền sở hữu: ai quyết định thuộc tính?
+## 2. Ownership Matrix: Who Decides Each Property?
 
-| Hình thức chạy | Ai tạo HTTP Connector? | Nơi cấu hình chính | `server.tomcat.*` có tác động lên Connector? |
+| Execution Mode | Who Creates the HTTP Connector? | Primary Configuration Location | Does `server.tomcat.*` Affect the Connector? |
 |---|---|---|---|
-| Boot executable JAR, embedded Tomcat | Spring Boot/Tomcat factory | `application.yml`, Boot customizers | **Có**, với property được hỗ trợ |
-| Boot executable WAR chạy bằng `java -jar` | Embedded runtime do Boot khởi tạo | Boot properties/customizers | **Có** khi đang chạy ở embedded mode |
-| WAR deploy vào Tomcat độc lập | Tomcat container | `$CATALINA_BASE/conf/server.xml`, container setup | **Không trực tiếp** thay Connector của container |
-| Nhiều WAR trong cùng Tomcat độc lập | Tomcat container | Một hoặc nhiều Connectors do admin quản lý | Mỗi WAR không được tự thay chung Connector |
-| Boot WebFlux với Reactor Netty | Netty, không phải Tomcat Servlet | `server.netty.*` và Netty customizers | Không áp dụng Tomcat properties |
+| Boot executable JAR, embedded Tomcat | Spring Boot/Tomcat factory | `application.yml`, Boot customizers | **Yes**, for supported properties |
+| Boot executable WAR run via `java -jar` | Embedded runtime started by Boot | Boot properties/customizers | **Yes**, when running in embedded mode |
+| WAR deployed to standalone Tomcat | Tomcat container | `$CATALINA_BASE/conf/server.xml`, container setup | **Not directly** for the container's Connector |
+| Multiple WARs in one standalone Tomcat | Tomcat container | One or more admin-managed Connectors | Individual WARs cannot alter the shared Connector |
+| Boot WebFlux with Reactor Netty | Netty, not Tomcat Servlet | `server.netty.*` and Netty customizers | Tomcat properties do not apply |
 
-**Không quyết định theo phần mở rộng file đơn thuần.** Một WAR có thể vừa hỗ trợ executable mode vừa deploy vào external container; phải biết **cách process đang được khởi chạy**.
+**Never decide from the file extension alone.** One WAR can support both executable execution and external container deployment; check **how the process is actually launched**.
 
-### 2.1. Tình huống thực tế
+### 2.1. Real-World Scenario
 
-Một hệ thống có:
+A system runs:
 
-- `orders.jar` trong container OCI chạy bằng `java -jar`: Boot tạo embedded Connector.
-- `billing.war` trong `/opt/tomcat/webapps`: external Tomcat tạo Connector.
-- Reverse proxy ở ngoài cùng terminate TLS và chuyển HTTP tới các ứng dụng.
+- `orders.jar` in an OCI container started via `java -jar`: Boot creates the embedded Connector.
+- `billing.war` inside `/opt/tomcat/webapps`: external Tomcat creates the Connector.
+- An outer reverse proxy terminates TLS and forwards HTTP to both apps.
 
-Nếu cả hai đội thêm `server.port=9090` trong file của ứng dụng, `orders.jar` có thể đổi cổng embedded, còn `billing.war` không tự làm external Tomcat đổi cổng. Với `billing.war`, admin phải chỉnh Connector/container binding hoặc route LB theo đúng kiến trúc.
+If both teams add `server.port=9090` in their app config files, `orders.jar` changes its embedded port, whereas `billing.war` does not change external Tomcat's port. For `billing.war`, admins must adjust the container Connector/binding or route the LB per architecture.
 
-## 3. Spring Boot property là gì?
+## 3. What Is a Spring Boot Property?
 
-Spring Boot dùng `Environment`, `ConfigurationProperties` và auto-configuration để bind giá trị có cấu trúc, ví dụ:
+Spring Boot uses `Environment`, `ConfigurationProperties`, and auto-configuration to bind structured settings, for example:
 
 ~~~yaml
 server:
@@ -74,11 +74,11 @@ server:
     accept-count: 120
 ~~~
 
-Các key như `server.tomcat.threads.max` là **API cấu hình của Spring Boot**, không phải tên field được Tomcat XML parser tự hiểu.
+Keys like `server.tomcat.threads.max` are **Spring Boot's configuration API**, not field names natively parsed by Tomcat's XML parser.
 
-### 3.1. Tomcat Connector attribute là gì?
+### 3.1. What Is a Tomcat Connector Attribute?
 
-Trong external `server.xml`, một Connector có thể viết:
+In an external `server.xml`, a Connector might read:
 
 ~~~xml
 <Connector port="8080"
@@ -89,78 +89,78 @@ Trong external `server.xml`, một Connector có thể viết:
            acceptCount="120" />
 ~~~
 
-Các attribute như `maxThreads` hoặc `acceptCount` thuộc **Tomcat Connector/ProtocolHandler API**; không có namespace `server.tomcat.` trong XML.
+Attributes like `maxThreads` or `acceptCount` belong to the **Tomcat Connector/`ProtocolHandler` API**; there is no `server.tomcat.` namespace in XML.
 
-### 3.2. Vì sao tên không giống hoàn toàn?
+### 3.2. Why Don't Names Match Identically?
 
-Spring Boot tổ chức cấu hình theo những nhóm có ý nghĩa về mặt ứng dụng: `server.tomcat.threads.max`, `server.tomcat.accesslog.enabled`, `server.servlet.session.*`. Tomcat tổ chức theo các components `Connector`, `Host`, `Context`, `Valve`, `Engine` và `Executor`.
+Spring Boot organizes settings into application-oriented groups: `server.tomcat.threads.max`, `server.tomcat.accesslog.enabled`, `server.servlet.session.*`. Tomcat organizes by `Connector`, `Host`, `Context`, `Valve`, `Engine`, and `Executor` components.
 
-Một Boot property có thể:
+A Boot property may:
 
-1. Được ánh xạ gần trực tiếp tới một Connector attribute.
-2. Được bind vào một Java object/component khác, không phải Connector.
-3. Trừu tượng hóa nhiều thao tác cấu hình.
-4. Không có thuộc tính Connector 1–1.
-5. Chỉ được áp dụng khi một embedded server factory thực sự được khởi tạo.
+1. Map nearly directly to one Connector attribute.
+2. Bind into a different Java object/component rather than the Connector.
+3. Abstract multiple configuration steps.
+4. Lack a 1-to-1 Connector attribute.
+5. Apply only when an embedded server factory is actually constructed.
 
-Vì thế không thể tự tạo property tùy ý theo quy tắc “đổi camelCase thành kebab-case rồi thêm `server.tomcat`”.
+Therefore you cannot invent arbitrary keys by converting "camelCase to kebab-case and prepending `server.tomcat`."
 
-## 4. Bảng đối chiếu thuộc tính phổ biến
+## 4. Common Property Mapping Table
 
-Các mục sau dựa trên **Spring Boot 3.5 và Tomcat 10.1**; kiểm tra version cụ thể trước khi sử dụng.
+Entries below follow **Spring Boot 3.5 and Tomcat 10.1**; verify against your exact version before applying.
 
-| Spring Boot (embedded) | Tomcat Connector/Component | Ý nghĩa | Bẫy thường gặp |
+| Spring Boot (Embedded) | Tomcat Connector / Component | Meaning | Common Pitfall |
 |---|---|---|---|
-| `server.port` | `Connector port` | Cổng server HTTP mặc định | WAR external không đổi cổng host |
-| `server.tomcat.threads.max` | `maxThreads` | Trần worker threads của Connector nội bộ | Shared Executor/virtual threads có thể làm giới hạn này không hiệu lực |
-| `server.tomcat.threads.min-spare` | `minSpareThreads` | Số worker idle tối thiểu | Không phải “min concurrent requests” |
-| `server.tomcat.max-connections` | `maxConnections` | Trần connections xử lý | Không phải số requests/giây |
-| `server.tomcat.accept-count` | `acceptCount` | Backlog connection do OS quản lý | OS có thể thay đổi cách áp dụng |
-| `server.tomcat.connection-timeout` | `connectionTimeout` | Chờ initial request line sau accept | Không phải thời hạn xử lý business request |
-| `server.tomcat.keep-alive-timeout` | `keepAliveTimeout` | Chờ request tiếp theo trên keep-alive | Khác timeout JDBC và proxy |
-| `server.tomcat.max-keep-alive-requests` | `maxKeepAliveRequests` | Giới hạn số request trên connection | Không phải throughput cap |
-| `server.tomcat.max-http-form-post-size` | `maxPostSize` và form parsing semantics | Giới hạn dữ liệu form body được Tomcat parse | Không thay `spring.servlet.multipart.max-file-size` |
-| `server.tomcat.max-swallow-size` | `maxSwallowSize` | Dữ liệu Tomcat nuốt bỏ khi upload bị hủy | Không phải max upload size |
-| `server.tomcat.accesslog.enabled` | `AccessLogValve` được tạo/bật | HTTP request access log | Không phải `logging.level.*` |
-| `server.tomcat.accesslog.pattern` | `AccessLogValve.pattern` | Định dạng access log | Không nên log secrets, query có PII |
-| `server.servlet.context-path` | Context path | Đường dẫn Context của embedded app | External WAR path theo deploy/context config |
-| `server.forward-headers-strategy` | ForwardedHeaderFilter/RemoteIpValve theo strategy | Đọc forwarded headers từ proxy | Không tin header client ngoài trust boundary |
+| `server.port` | `Connector port` | Default HTTP server port | External WAR does not change host port |
+| `server.tomcat.threads.max` | `maxThreads` | Internal Connector worker thread cap | Shared Executor/virtual threads can make this ineffective |
+| `server.tomcat.threads.min-spare` | `minSpareThreads` | Minimum idle workers | Not "min concurrent requests" |
+| `server.tomcat.max-connections` | `maxConnections` | Processed connection ceiling | Not requests per second |
+| `server.tomcat.accept-count` | `acceptCount` | OS-managed connection backlog | OS may alter how it is applied |
+| `server.tomcat.connection-timeout` | `connectionTimeout` | Wait for initial request line after accept | Not a business request execution deadline |
+| `server.tomcat.keep-alive-timeout` | `keepAliveTimeout` | Wait for next request on keep-alive | Differs from JDBC and proxy timeouts |
+| `server.tomcat.max-keep-alive-requests` | `maxKeepAliveRequests` | Max requests reused per connection | Not a throughput cap |
+| `server.tomcat.max-http-form-post-size` | `maxPostSize` and form parsing semantics | Limit on form body parsed by Tomcat | Does not replace `spring.servlet.multipart.max-file-size` |
+| `server.tomcat.max-swallow-size` | `maxSwallowSize` | Bytes Tomcat drains when rejecting/aborting upload | Not max upload size |
+| `server.tomcat.accesslog.enabled` | Creates/enables `AccessLogValve` | HTTP request access log | Not `logging.level.*` |
+| `server.tomcat.accesslog.pattern` | `AccessLogValve.pattern` | Access log format | Avoid logging secrets or PII queries |
+| `server.servlet.context-path` | Context path | Embedded app Context path | External WAR path follows deploy/context config |
+| `server.forward-headers-strategy` | `ForwardedHeaderFilter`/`RemoteIpValve` per strategy | Interprets proxy forwarded headers | Never trust client headers outside trust boundary |
 
-**Lưu ý:** Bảng thể hiện mục tiêu cấu hình tương ứng, không hứa Boot gọi một setter cố định cho mọi version/protocol. Kiểm tra **runtime effective state** thay vì chỉ so tên.
+**Note:** the table shows configuration intent, not a promise that Boot calls a single fixed setter across all versions/protocols. Verify **runtime effective state** rather than matching names on paper.
 
-## 5. Bốn cấp cấu hình không được trộn lẫn
+## 5. Four Configuration Layers That Must Not Be Mixed
 
-Cùng một hệ thống có thể cần cấu hình ở nhiều lớp:
+A single system often needs configuration at multiple layers:
 
-| Lớp | Ví dụ | Owner |
+| Layer | Examples | Owner |
 |---|---|---|
-| Ứng dụng Spring | `spring.datasource.hikari.maximum-pool-size`, `spring.mvc.*` | Spring Boot và thư viện |
-| Embedded web server | `server.tomcat.threads.max`, `server.port` | Spring Boot khi tạo Tomcat |
+| Spring application | `spring.datasource.hikari.maximum-pool-size`, `spring.mvc.*` | Spring Boot and libraries |
+| Embedded web server | `server.tomcat.threads.max`, `server.port` | Spring Boot when building Tomcat |
 | Standalone Tomcat | `server.xml` `Connector maxThreads`, `Engine`, `Host` | Container administrator |
 | Infrastructure | LB idle timeout, Kubernetes Service port, ingress body size | Platform/network team |
 
-Một thay đổi ở lớp này không nhất thiết làm lớp kia đổi:
+Changing one layer does not automatically change another:
 
-- Tăng Tomcat `maxThreads` không mở rộng Hikari connection pool.
-- Tăng Hikari pool không tăng Connector accept backlog.
-- Tăng `server.tomcat.max-http-form-post-size` không làm ingress nhận file lớn hơn.
-- Đổi `server.port` không sửa Kubernetes Service targetPort khi platform cấu hình sai.
-- Đổi reverse proxy timeout không sửa Servlet xử lý business code lâu hơn.
+- Raising Tomcat `maxThreads` does not enlarge the Hikari connection pool.
+- Enlarging the Hikari pool does not expand the Connector accept backlog.
+- Raising `server.tomcat.max-http-form-post-size` does not let ingress accept larger uploads.
+- Changing `server.port` does not fix a misconfigured Kubernetes Service `targetPort`.
+- Extending reverse proxy timeouts does not speed up slow business code inside Servlets.
 
-### 5.1. Ví dụ bộ ba timeout
+### 5.1. Example Timeout Stack
 
 ~~~text
-Client timeout:         3s
-Reverse proxy timeout:  5s
+Client timeout:           3s
+Reverse proxy timeout:    5s
 Tomcat connectionTimeout: 20s
-DB query timeout:       30s
+DB query timeout:         30s
 ~~~
 
-Các số này áp dụng cho **những sự kiện khác nhau**. `connectionTimeout=20s` ở Tomcat không có nghĩa client sẽ chờ tối đa 20 giây cho một SQL query; client có thể ngắt sau 3 giây và application vẫn tiếp tục xử lý nếu không có cancellation/deadline phù hợp.
+These timers guard **different events**. `connectionTimeout=20s` in Tomcat does not mean clients wait up to 20 seconds for an SQL query; the client may hang up at 3 seconds while the app keeps processing unless explicit cancellation/deadlines exist.
 
-## 6. Một mẫu application.yml cho embedded Tomcat
+## 6. Sample `application.yml` for Embedded Tomcat
 
-Ví dụ dành riêng cho **Spring Boot 3.5 + embedded Tomcat 10.1** trong lab:
+Example specifically for **Spring Boot 3.5 + embedded Tomcat 10.1** in a lab:
 
 ~~~yaml
 server:
@@ -188,20 +188,20 @@ spring:
     name: orders-api
 ~~~
 
-**Đây là giá trị minh họa**, không phải khuyến nghị tối ưu cho production. Chỉ đo đạc và chấp nhận cấu hình khi hiểu load profile, CPU, database pool, GC và resource limits.
+**These are illustrative values**, not production recommendations. Measure and approve configurations only after understanding load profiles, CPU, database pools, GC, and resource limits.
 
-### 6.1. Điều kiện để mẫu có hiệu lực
+### 6.1. Conditions for This Sample to Take Effect
 
-- Ứng dụng chạy ở **Servlet web application** chứ không phải reactive Netty hoặc non-web mode.
-- Embedded Tomcat là server được chọn bởi dependencies/auto-configuration.
-- Version Boot hỗ trợ các keys này.
-- Không có property source hoặc Java customizer ghi đè chúng.
-- Không dùng virtual threads/shared Executor khiến thread setting bị bỏ qua.
-- Đang kiểm tra **Connector thật** phục vụ traffic, không phải một port management khác.
+- The app runs as a **Servlet web application**, not reactive Netty or non-web mode.
+- Embedded Tomcat is selected by dependencies/auto-configuration.
+- The Boot version supports these exact keys.
+- No higher-precedence property source or Java customizer overrides them.
+- Virtual threads or shared Executors do not render thread limits inapplicable.
+- You are checking the **real traffic-serving Connector**, not a separate management port.
 
-### 6.2. Đơn vị Duration
+### 6.2. `Duration` Units
 
-Boot 3.5 chấp nhận `Duration` kiểu `20s`, `500ms`, `1m` cho các property được khai báo kiểu Duration. Tomcat XML tương ứng `connectionTimeout="20000"` dùng **milliseconds**.
+Boot 3.5 accepts `Duration` values like `20s`, `500ms`, `1m` for properties typed as `Duration`. Equivalent Tomcat XML attributes like `connectionTimeout="20000"` use **milliseconds**.
 
 ~~~text
 Boot:   server.tomcat.connection-timeout=20s
@@ -211,14 +211,14 @@ Boot:   server.tomcat.keep-alive-timeout=10s
 Tomcat: keepAliveTimeout="10000"
 ~~~
 
-Không chuyển thẳng chuỗi `20s` vào XML nếu Tomcat attribute mong đợi integer milliseconds, cũng không viết `20000` trong Boot rồi mặc nhiên cho rằng đơn vị là giây. Tra docs/default unit của từng property.
+Never drop `"20s"` directly into XML where Tomcat expects integer milliseconds, and never write `20000` in Boot assuming the default unit is seconds. Check docs and default units for each property.
 
-## 7. Mẫu cấu hình external Tomcat (WAR deployment)
+## 7. Sample External Tomcat Configuration (WAR Deployment)
 
-Nếu cùng Spring Boot application được đóng gói WAR rồi đặt vào một Tomcat độc lập, cấu hình Connector nằm ở **Tomcat host**:
+When the same Spring Boot application is packaged as a WAR and placed inside standalone Tomcat, Connector config lives on the **Tomcat host**:
 
 ~~~xml
-<!-- Fragment trong $CATALINA_BASE/conf/server.xml -->
+<!-- Fragment inside $CATALINA_BASE/conf/server.xml -->
 <Service name="Catalina">
     <Connector port="8080"
                protocol="HTTP/1.1"
@@ -230,51 +230,51 @@ Nếu cùng Spring Boot application được đóng gói WAR rồi đặt vào m
                keepAliveTimeout="10000"
                maxKeepAliveRequests="100" />
 
-    <!-- Engine/Host/Realm cấu hình đầy đủ theo server.xml hiện có -->
+    <!-- Full Engine/Host/Realm configured per existing server.xml -->
 </Service>
 ~~~
 
-Đây chỉ là fragment minh họa; không thay nguyên `server.xml` thật bằng một đoạn thiếu Engine/Host.
+This is an illustrative fragment only; never replace a real `server.xml` with a snippet missing `Engine`/`Host`.
 
-Trong WAR, `application.yml` vẫn có thể dùng cho database, beans, logging, feature flags, application auth và nhiều thuộc tính Servlet-side khác; nhưng **không thể từ WAR sửa an toàn Connector đang dùng chung với những ứng dụng khác**.
+Inside a WAR, `application.yml` still governs databases, beans, logging, feature flags, application auth, and Servlet-side properties; yet **a WAR cannot safely alter a shared Connector serving sibling apps**.
 
-### 7.1. Trách nhiệm của hai nhóm
+### 7.1. Responsibilities of Both Teams
 
-- **Application team:** phát hành WAR tương thích container, cấu hình beans/Servlet/security, giới hạn tài nguyên theo request.
-- **Platform/container team:** quản lý Tomcat version, JVM, Service/Connector/Executor, TLS, AccessLogValve, JNDI, lifecycle và reverse proxy.
+- **Application team:** ship container-compatible WARs, configure beans/Servlets/security, bound per-request resources.
+- **Platform/container team:** manage Tomcat versions, JVM, Service/Connector/Executors, TLS, `AccessLogValve`, JNDI, lifecycle, and reverse proxies.
 
-Sửa XML Connector trên external Tomcat ảnh hưởng **mọi webapp dùng chung Connector**. Cần đánh giá tác động, maintenance window và rollback.
+Editing Connector XML on external Tomcat impacts **every webapp sharing that Connector**. Evaluate blast radius, maintenance windows, and rollbacks.
 
-## 8. WAR chạy bằng java -jar và WAR deploy external khác nhau
+## 8. WAR Run via `java -jar` Differs from External WAR Deploy
 
-Một ứng dụng Spring Boot có thể đóng gói executable WAR:
+A Spring Boot application can build an executable WAR:
 
 ~~~bash
-# Dùng embedded server nếu WAR được xây hỗ trợ executable mode:
+# Uses embedded server if the WAR was built with executable support:
 java -jar orders.war
 ~~~
 
-Và cũng có thể triển khai:
+Or deploy externally:
 
 ~~~text
 $CATALINA_BASE/webapps/orders.war
 ~~~
 
-Cùng artifact nhưng **cơ chế khởi động khác**. Khi chạy `java -jar`, Spring Boot bootstraps embedded server; khi triển khai lên external Tomcat, container đã có server và gọi ứng dụng theo Servlet initialization contract.
+Same artifact, yet **different startup mechanics**. `java -jar` has Spring Boot bootstrap the embedded server; deploying onto external Tomcat uses the pre-existing server calling the app via the Servlet initialization contract.
 
-Dấu hiệu cần kiểm tra:
+Signals to inspect:
 
-- Process command line có `org.apache.catalina.startup.Bootstrap` hay `java -jar`?
-- Tomcat `server.xml` có Connector mà các ứng dụng cùng dùng?
-- Spring Boot application có tạo `ServletWebServerApplicationContext` embedded hay chỉ khởi tạo trong external ServletContext?
-- Cổng HTTP đang listen thuộc process nào?
-- Có nhiều WAR cùng server không?
+- Does the process command line show `org.apache.catalina.startup.Bootstrap` or `java -jar`?
+- Does Tomcat's `server.xml` define a Connector shared across apps?
+- Does Spring Boot instantiate an embedded `ServletWebServerApplicationContext` or attach to an external `ServletContext`?
+- Which process owns the listening HTTP port?
+- Do multiple WARs share the server?
 
-**Không dùng tên file hoặc Maven packaging làm bằng chứng duy nhất** để chọn chỗ chỉnh `maxThreads`.
+**Never use filename or Maven packaging alone** to decide where to tune `maxThreads`.
 
-## 9. Không thể “dịch tự do” mọi Connector attribute sang Spring Boot
+## 9. You Cannot "Freely Translate" Every Connector Attribute into Spring Boot
 
-Cấu hình sai về đường dẫn property (không chỉ là khác kiểu chữ):
+Misconfigured property paths (not merely casing differences):
 
 ~~~yaml
 server:
@@ -286,22 +286,22 @@ server:
       so-timeout: 5000
 ~~~
 
-Đừng tự đoán rằng `Connector.fooBar` sẽ trở thành `server.tomcat.foo-bar` hoặc `server.tomcat.socket.foo-bar`. Boot chỉ bind các property mà phiên bản đó hỗ trợ, và nhiều thuộc tính Connector không có ánh xạ 1–1. **Relaxed binding** có hỗ trợ camelCase/kebab-case/underscore cho cùng một property *đã tồn tại* (ví dụ `connectionTimeout` và `connection-timeout` ở cùng cấp), nhưng không sửa được **nhầm cấu trúc namespace** như `connection.timeout` thay cho `connection-timeout`.
+Never guess that `Connector.fooBar` becomes `server.tomcat.foo-bar` or `server.tomcat.socket.foo-bar`. Boot binds only properties defined by that release, and many Connector attributes have no 1-to-1 property mapping. **Relaxed binding** converts camelCase/kebab-case/underscores for an *already existing* property (e.g., `connectionTimeout` vs. `connection-timeout` at the same level), yet cannot repair a **wrong namespace hierarchy** like `connection.timeout` instead of `connection-timeout`.
 
-### 9.1. Hai tài liệu cần đối chiếu
+### 9.1. Two References to Cross-Check
 
-1. **Spring Boot Common Application Properties**: key được công bố, type, default và lưu ý.
-2. **Tomcat Configuration Reference**: Connector/ProtocolHandler hỗ trợ attribute nào, protocol nào và đơn vị gì.
+1. **Spring Boot Common Application Properties:** published keys, types, defaults, and notes.
+2. **Tomcat Configuration Reference:** which attributes, protocols, and units each Connector/`ProtocolHandler` accepts.
 
-Nếu thiếu key Boot, embedded mode có thể dùng customizer theo API chính thức; external Tomcat phải cấu hình tại container. Trước khi viết code, cần xác nhận thuộc tính thuộc Connector, Context, Host, Engine hay Valve.
+If Boot lacks a property, embedded mode can use an official API customizer; external Tomcat must be configured at the container. Before coding, confirm whether the attribute belongs to Connector, Context, Host, Engine, or Valve.
 
-### 9.2. Key legacy sau upgrade
+### 9.2. Legacy Keys After Upgrades
 
-Tên `server.tomcat.max-threads` có trong một số ví dụ Spring Boot cũ; với Boot 3.5, tên được tài liệu hóa là **`server.tomcat.threads.max`**. Không mặc định Boot 3/4 vẫn hỗ trợ mọi alias cũ.
+`server.tomcat.max-threads` appeared in older Spring Boot examples; in Boot 3.5, the documented key is **`server.tomcat.threads.max`**. Never assume Boot 3/4 honors all legacy aliases indefinitely.
 
-## 10. Thứ tự ưu tiên property: application.yml chưa chắc thắng
+## 10. Property Precedence: `application.yml` May Not Win
 
-Spring Boot có nhiều property sources như file config, profile-specific config, environment variables, system properties và command-line arguments.
+Spring Boot merges many property sources: config files, profile-specific configs, environment variables, system properties, and command-line arguments.
 
 ~~~yaml
 # application.yml
@@ -311,56 +311,56 @@ server:
       max: 180
 ~~~
 
-Nhưng lệnh chạy:
+Yet launching with:
 
 ~~~bash
 java -jar orders.jar --server.tomcat.threads.max=240
 ~~~
 
-có thể làm Boot bind giá trị **240**, không phải 180, vì command-line property có ưu tiên cao hơn file cấu hình.
+causes Boot to bind **240** instead of 180, because command-line options outrank config files.
 
-Trong môi trường container, một env var dạng:
+In container environments, an env var such as:
 
 ~~~text
 SERVER_TOMCAT_THREADS_MAX=240
 ~~~
 
-cũng có thể được relaxed binding thành property tương ứng. Nên xác minh name mapping và source thực tế, không suy từ một dòng YAML.
+also binds via relaxed binding to the matching property. Verify name mappings and actual sources rather than trusting one line of YAML.
 
-### 10.1. Cách tìm override
+### 10.1. How to Hunt Down Overrides
 
-- Có `application-prod.yml` hoặc profile nào active?
-- Có `spring.config.import`, config tree, system property hoặc command line?
-- Có `SPRING_APPLICATION_JSON` hoặc secrets injected?
-- YAML indentation đúng namespace chưa?
-- Boot version có hỗ trợ key này không?
-- App là embedded hay external WAR?
-- Customizer/third-party library có đổi Connector?
-- Runtime thực sự dùng Connector/port nào?
+- Is `application-prod.yml` or another profile active?
+- Are `spring.config.import`, config trees, system properties, or CLI args present?
+- Is `SPRING_APPLICATION_JSON` or injected secrets overriding values?
+- Is YAML indentation aligned under the right namespace?
+- Does this Boot version support the key?
+- Is the app embedded or an external WAR?
+- Did a customizer/third-party library mutate the Connector?
+- Which actual Connector/port serves runtime traffic?
 
-**Tìm chủ sở hữu cuối cùng của giá trị**, không chỉ tìm chỗ người lập trình đã gõ.
+**Find the final owner of the value**, not just where a developer typed a key.
 
-## 11. Environment có giá trị không chứng minh Connector đã đổi
+## 11. `Environment` Having a Value Does Not Prove the Connector Changed
 
-Đoạn code:
+Code such as:
 
 ~~~java
 String configured = environment.getProperty(
     "server.tomcat.threads.max");
 ~~~
 
-có thể trả `"240"`. Điều đó chỉ chứng minh Spring Environment chứa cấu hình, **không chứng minh runtime Connector đang dùng 240 threads**.
+may return `"240"`. That proves only that Spring `Environment` holds the property—**not that the runtime Connector uses 240 threads**.
 
-Các lý do:
+Reasons:
 
-- Chạy WAR trong external Tomcat, Connector không do Boot tạo.
-- Bật virtual threads hoặc shared Executor.
-- Customizer ghi đè sau khi bind.
-- Có thêm Connector khác/management port riêng.
-- Server thực tế là Netty/Jetty.
-- Property không được auto-configuration áp dụng vì điều kiện không thỏa.
+- Running as a WAR in external Tomcat, where Boot does not create the Connector.
+- Virtual threads or a shared Executor is enabled.
+- A customizer overwrote the setting after binding.
+- Another Connector or separate management port exists.
+- The actual server is Netty/Jetty.
+- Auto-configuration skipped applying the property because conditions failed.
 
-Cần đo cả:
+Verify the full chain:
 
 ~~~text
 Effective Spring Environment
@@ -372,11 +372,11 @@ Boot embedded factory / configuration path
 Actual Tomcat Connector / ProtocolHandler / Executor
 ~~~
 
-## 12. Embedded Tomcat: dùng customizer khi không có Boot property
+## 12. Embedded Tomcat: Use Customizers When No Boot Property Exists
 
-Với **Spring Boot 3.5**, `TomcatServletWebServerFactory` hỗ trợ `addConnectorCustomizers` để tùy chỉnh một Connector thuộc embedded server.
+In **Spring Boot 3.5**, `TomcatServletWebServerFactory` supports `addConnectorCustomizers` to customize an embedded server's Connector.
 
-Ví dụ thay giới hạn số HTTP headers (đúng attribute của Tomcat version phải được xác minh):
+Example changing the HTTP header count limit (verify exact attribute for your Tomcat version):
 
 ~~~java
 package com.example.orders.config;
@@ -395,7 +395,7 @@ public class EmbeddedTomcatConfig {
 
         return factory -> factory.addConnectorCustomizers(
             connector -> {
-                // Attribute gốc của Tomcat, không phải key của Boot.
+                // Native Tomcat attribute, not a Boot key.
                 connector.setProperty("maxHeaderCount", "100");
             }
         );
@@ -403,43 +403,43 @@ public class EmbeddedTomcatConfig {
 }
 ~~~
 
-Đây là ví dụ về **API customizer**, không phải giá trị chuẩn cần đặt cho mọi hệ thống.
+This illustrates the **customizer API**, not a standard threshold for every system.
 
-### 12.1. Điều kiện hiệu lực
+### 12.1. Conditions for Effectiveness
 
-- Customizer chạy khi Boot tạo **embedded Tomcat**.
-- Không sửa HTTP Connector của external Tomcat đang host WAR.
-- Với nhiều Connectors, không giả định default customizer ảnh hưởng mọi Connector.
-- Với Boot 4, packages/API có thể khác; đọc Javadoc đúng release.
+- Customizer runs only when Boot creates **embedded Tomcat**.
+- Does not alter the HTTP Connector of external Tomcat hosting a WAR.
+- With multiple Connectors, do not assume the default customizer hits every Connector.
+- In Boot 4, packages/APIs may differ; read Javadoc for the exact release.
 
-### 12.2. Đừng đặt một giới hạn ở hai nơi
+### 12.2. Do Not Set One Limit in Two Places
 
-Nếu đã có `server.tomcat.threads.max` thì không nên thêm Java customizer set `maxThreads` chỉ để đạt cùng mục tiêu mà không có lý do; việc này gây khó kiểm chứng precedence. Khi bắt buộc, ghi rõ thứ tự cấu hình và đọc runtime state để xác minh.
+If `server.tomcat.threads.max` is already set, avoid adding a Java customizer setting `maxThreads` for the same purpose without justification; doing so obscures precedence. When unavoidable, document precedence explicitly and inspect runtime state to verify.
 
-## 13. Nhiều Connector không dùng chung mọi setting
+## 13. Multiple Connectors Do Not Share Every Setting
 
-Một embedded Tomcat có thể có default Connector và Connector thứ hai:
+An embedded Tomcat can have a default Connector and a second Connector:
 
 ~~~java
 Connector extra = new Connector(
     "org.apache.coyote.http11.Http11NioProtocol");
 extra.setPort(9080);
 
-// Cần cấu hình rõ constraints và TLS/proxy policy riêng.
-// addAdditionalTomcatConnectors(...) được gọi qua factory.
+// Must explicitly configure constraints and TLS/proxy policies separately.
+// addAdditionalTomcatConnectors(...) is called on the factory.
 ~~~
 
-Một Connector mới không nhất thiết tự nhận toàn bộ `server.tomcat.*` từ default Connector. Luôn kiểm tra:
+A newly added Connector does not necessarily inherit all `server.tomcat.*` values from the default Connector. Always verify:
 
-- Cổng nào nhận production traffic?
-- Port 8080/9080 có các timeouts, maxConnections, backlog nào?
-- Có shared Executor không?
-- Có vô tình mở HTTP plaintext ra public không?
-- JMX metrics được xem thuộc đúng Connector không?
+- Which port receives production traffic?
+- What timeouts, `maxConnections`, and backlog apply on 8080 vs. 9080?
+- Is a shared Executor used?
+- Was plaintext HTTP accidentally exposed publicly?
+- Are JMX metrics inspected on the exact target Connector?
 
-## 14. Shared Executor: maxThreads của Connector có thể bị bỏ qua
+## 14. Shared Executor: Connector `maxThreads` May Be Ignored
 
-Tomcat có thể dùng `<Executor>` chung cho nhiều Connectors.
+Tomcat can share one `<Executor>` across multiple Connectors.
 
 ~~~xml
 <Service name="Catalina">
@@ -455,13 +455,13 @@ Tomcat có thể dùng `<Executor>` chung cho nhiều Connectors.
 </Service>
 ~~~
 
-Khi Connector được gắn một Executor, Tomcat docs cho biết giới hạn threads ở Connector **không được dùng**; phải quan sát Executor. Giá trị `maxThreads=-1` trong JMX của Connector có thể biểu thị Executor quản lý worker thay vì thiếu cấu hình.
+When a Connector references an `Executor`, Tomcat docs state that thread limits on the Connector itself **are ignored**; inspect the `Executor` instead. Seeing `maxThreads=-1` on the Connector in JMX can indicate an `Executor` manages workers rather than a missing setting.
 
-### 14.1. Embedded cũng có thể chịu tác động
+### 14.1. Embedded Mode Can Also Be Affected
 
-Dù `server.tomcat.threads.max=180` đã được bind, customizer hoặc cấu hình đặc biệt có thể tạo shared Executor. Không chỉ đọc Boot Environment; phải xác minh worker pool thực tế.
+Even when `server.tomcat.threads.max=180` is bound, a customizer or special configuration can attach a shared Executor. Never check only Boot `Environment`; inspect the actual worker pool.
 
-### 14.2. Không nhầm ba thread pools
+### 14.2. Do Not Confuse Three Separate Thread Pools
 
 ~~~text
 server.tomcat.threads.max
@@ -469,11 +469,11 @@ spring.task.execution.pool.max-size
 spring.task.scheduling.pool.size
 ~~~
 
-Hai nhóm `spring.task.*` dùng cho async tasks/schedulers trong ứng dụng Spring, không phải cùng một request worker pool của Tomcat.
+The two `spring.task.*` groups govern Spring's async task and scheduler pools, not Tomcat's request worker pool.
 
-## 15. Virtual threads: một nguyên nhân khác làm giới hạn threads không còn tác dụng
+## 15. Virtual Threads: Another Reason Thread Limits Stop Applying
 
-Với Java 21+ và Spring Boot hỗ trợ:
+With Java 21+ and supportive Spring Boot releases:
 
 ~~~yaml
 spring:
@@ -482,50 +482,50 @@ spring:
       enabled: true
 ~~~
 
-Spring Boot 3.5 docs nói rõ `server.tomcat.threads.max` và `server.tomcat.threads.min-spare` **không còn tác động như thread-pool limits thông thường khi virtual threads được bật**.
+Spring Boot 3.5 docs state clearly that `server.tomcat.threads.max` and `server.tomcat.threads.min-spare` **no longer act as normal thread-pool limits when virtual threads are enabled**.
 
-Điều đó không có nghĩa:
+That does not mean:
 
-- CPU tự tăng khả năng xử lý.
-- JDBC pool có thêm Connection.
-- Downstream HTTP service có thêm capacity.
-- Mọi request đều có thể chạy vô hạn.
-- Không cần timeout, cancellation hoặc bulkhead.
+- CPU compute capacity magically multiplies.
+- The JDBC pool gains extra Connections.
+- Downstream HTTP services gain capacity.
+- Requests can run unboundedly.
+- Timeouts, cancellation, or bulkheads are no longer needed.
 
-### 15.1. Vì sao thread model quan trọng?
+### 15.1. Why Does the Thread Model Matter?
 
-Virtual threads có thể giảm chi phí của nhiều blocking tasks so với platform threads trong một số workload. Nhưng JDK version, code pinning, CPU, GC và dependency waits quyết định hiệu quả thật. Nếu 1.000 request virtual threads đều mượn từ một JDBC pool chỉ có 24 Connections, bottleneck vẫn là database.
+Virtual threads reduce the cost of many concurrent blocking tasks compared to platform threads in suitable workloads. Still, JDK version, pinning, CPU, GC, and dependency waits govern real throughput. If 1,000 virtual-thread requests contend for a 24-connection JDBC pool, the database remains the bottleneck.
 
-### 15.2. Đừng dùng mỗi “busy thread count” để nghiệm thu
+### 15.2. Never Judge Capacity Solely by "Busy Thread Count"
 
-Khi dùng virtual threads, metric số platform threads không còn phản ánh trực tiếp requests in flight. Hãy đo p95/p99, throughput, active requests, DB pool waiters, CPU/GC và tình trạng virtual-thread pinning bằng JFR/tool phù hợp.
+Under virtual threads, platform thread counts no longer mirror in-flight requests directly. Measure p95/p99, throughput, active requests, DB pool waiters, CPU/GC, and virtual-thread pinning using JFR/appropriate tools.
 
-## 16. Timeout: cùng chữ “timeout” nhưng khác đồng hồ
+## 16. Timeouts: Same Word, Different Clocks
 
-| Property/attribute | Đang đợi điều gì? |
+| Property / Attribute | What Is It Waiting For? |
 |---|---|
-| Boot `server.tomcat.connection-timeout` | Connector đợi initial HTTP request line sau accept |
-| Tomcat `connectionTimeout` | Tương ứng ở XML, đơn vị milliseconds |
-| Boot `server.tomcat.keep-alive-timeout` | Đợi request tiếp theo trên keep-alive connection |
-| Tomcat `keepAliveTimeout` | Tương ứng ở XML, đơn vị milliseconds |
-| Servlet async timeout | Hạn cho Servlet async request |
-| DB query/socket timeout | Hạn trong JDBC/network client |
-| Reverse proxy read/idle timeout | Hạn ở phía proxy/upstream |
-| Client timeout | Hạn chờ tại client |
+| Boot `server.tomcat.connection-timeout` | Connector waiting for initial HTTP request line after accept |
+| Tomcat `connectionTimeout` | XML equivalent, in milliseconds |
+| Boot `server.tomcat.keep-alive-timeout` | Waiting for the next request on a keep-alive connection |
+| Tomcat `keepAliveTimeout` | XML equivalent, in milliseconds |
+| Servlet async timeout | Deadline for a Servlet async request |
+| DB query/socket timeout | Deadline inside JDBC/network client |
+| Reverse proxy read/idle timeout | Deadline at the proxy/upstream |
+| Client timeout | Wait limit on the client |
 
-### 16.1. Hiểu sai dễ gặp
+### 16.1. Common Misconception
 
-> Đặt `server.tomcat.connection-timeout=5s` để hủy mọi request mất hơn năm giây.
+> Set `server.tomcat.connection-timeout=5s` to cancel any request taking longer than five seconds.
 
-Sai: `connectionTimeout` của Tomcat không phải **business request execution deadline**. Một request đã bắt đầu chạy code có thể mất 30 giây trong SQL dù connectionTimeout chỉ năm giây, tùy deadline ở client, proxy, app, DB và async API.
+False: Tomcat's `connectionTimeout` is not a **business request execution deadline**. A request already executing controller code can spend 30 seconds in SQL despite a 5-second `connectionTimeout`, governed instead by client, proxy, app, DB, and async deadlines.
 
-### 16.2. Keep-alive không phải max request duration
+### 16.2. Keep-Alive Is Not Max Request Duration
 
-`keepAliveTimeout` liên quan thời gian idle giữa hai HTTP requests trên cùng connection. Nếu reverse proxy cố tái sử dụng upstream connection lâu hơn Tomcat cho phép, có thể phát sinh connection resets; cần phối hợp timeout/retry policy theo topology.
+`keepAliveTimeout` governs idle time between two HTTP requests on the same connection. If a reverse proxy reuses upstream connections longer than Tomcat permits, connection resets can occur; align timeout/retry policies across the topology.
 
-## 17. TLS: Boot server.ssl.* không tự cấu hình external Connector
+## 17. TLS: Boot `server.ssl.*` Does Not Configure External Connectors
 
-Với embedded Tomcat, Spring Boot có các property `server.ssl.*`, ví dụ dùng keystore trong lab:
+On embedded Tomcat, Spring Boot provides `server.ssl.*`, e.g., using a lab keystore:
 
 ~~~yaml
 server:
@@ -537,13 +537,13 @@ server:
     key-store-password: REPLACE_USING_SECRET_SOURCE
 ~~~
 
-Trong embedded mode, Boot cấu hình web server/Tomcat TLS components tương ứng.
+In embedded mode, Boot configures the web server/Tomcat TLS components.
 
-Với **external Tomcat**, TLS Connector nằm trong `server.xml` và `SSLHostConfig`/certificate setup của container, hoặc được terminate tại ingress/LB. `server.ssl.enabled=true` trong WAR không tự tạo Connector HTTPS ở host.
+With **external Tomcat**, TLS Connectors live in `server.xml` and the container's `SSLHostConfig`/certificate setup, or TLS terminates at ingress/LB. `server.ssl.enabled=true` inside a WAR will not open an HTTPS Connector on the host.
 
-**Không lưu password thật trong `application.yml` hoặc đoạn code được commit**. Chọn secret management theo platform policy.
+**Never store real passwords in `application.yml` or committed code.** Use secret management per platform policy.
 
-### 17.1. TLS termination ở reverse proxy
+### 17.1. TLS Termination at the Reverse Proxy
 
 ~~~text
 Browser --- HTTPS ---> Load balancer
@@ -551,39 +551,39 @@ Browser --- HTTPS ---> Load balancer
                          +--- HTTP over private network ---> Tomcat
 ~~~
 
-Public origin có thể là HTTPS dù Tomcat chỉ phục vụ HTTP nội bộ. Khi đó không nên bật thêm TLS tùy tiện trong embedded Boot chỉ để “đúng public URL”; cần thống nhất forwarded headers/trust boundary.
+Public origins can serve HTTPS while Tomcat serves internal HTTP. Do not needlessly enable TLS inside embedded Boot just to "match the public URL"; align forwarded headers and trust boundaries instead.
 
-Nếu yêu cầu end-to-end encryption, cấu hình TLS riêng cho hop LB → Tomcat.
+Where end-to-end encryption is required, configure dedicated TLS on the LB → Tomcat hop.
 
-## 18. Forwarded headers: property Boot và trust của Tomcat/proxy
+## 18. Forwarded Headers: Boot Property vs. Tomcat/Proxy Trust
 
-Spring Boot có `server.forward-headers-strategy`. Với embedded Tomcat, mode `native` có thể dùng cơ chế container như `RemoteIpValve`; mode `framework` dùng cơ chế của Spring Framework theo điều kiện hỗ trợ.
+Spring Boot provides `server.forward-headers-strategy`. With embedded Tomcat, `native` mode uses container support such as `RemoteIpValve`, whereas `framework` mode uses Spring Framework handling where supported.
 
-Ví dụ embedded sau reverse proxy tin cậy:
+Example embedded behind a trusted reverse proxy:
 
 ~~~yaml
 server:
   forward-headers-strategy: native
 ~~~
 
-Nhưng **không được tin mọi `X-Forwarded-For` hay `X-Forwarded-Proto` do client Internet gửi**.
+Still, **never trust arbitrary `X-Forwarded-For` or `X-Forwarded-Proto` sent by Internet clients**.
 
 Checklist:
 
-- Có một trust boundary rõ giữa Internet và proxy tin cậy.
-- Proxy normalize/overwrite forwarded headers.
-- Cấu hình trusted/internal proxies đúng.
-- Kiểm tra `request.getScheme()`, `isSecure()`, redirect URLs, cookie `Secure`.
-- Với external WAR, container `RemoteIpValve`/Connector thuộc quyền quản trị host.
-- Một lỗi ở proxy có thể tạo redirect loop dù `server.tomcat.*` không có vấn đề.
+- Clear trust boundary between Internet and trusted proxies.
+- Proxy strips/overwrites incoming forwarded headers.
+- Trusted/internal proxies configured accurately.
+- Verify `request.getScheme()`, `isSecure()`, redirect URLs, and `Secure` cookies.
+- In external WARs, container `RemoteIpValve`/Connectors belong to host administration.
+- A proxy bug can cause redirect loops even when `server.tomcat.*` looks clean.
 
-### 18.1. Context path cũng phụ thuộc deployment
+### 18.1. Context Path Also Depends on Deployment
 
-`server.servlet.context-path=/orders` có ý nghĩa rõ trong embedded Servlet Boot app. Với external WAR, Context path do Tomcat deployment naming/Context descriptor quyết định; proxy rewrite public path có thể yêu cầu cấu hình khác. Không sửa `server.port` hoặc `context-path` trong WAR rồi kỳ vọng Container path tự đổi.
+`server.servlet.context-path=/orders` has clear semantics in an embedded Servlet Boot app. In an external WAR, Tomcat deployment naming/Context descriptors decide the Context path, while proxy public path rewrites may add another layer. Do not edit `server.port` or `context-path` inside a WAR expecting the external container path to shift automatically.
 
-## 19. Access logs không phải JULI và không phải logging.level
+## 19. Access Logs Are Neither JULI Nor `logging.level`
 
-Trong embedded Boot:
+In embedded Boot:
 
 ~~~yaml
 server:
@@ -594,7 +594,7 @@ server:
       pattern: '%h %l %u %t "%r" %s %b %D'
 ~~~
 
-Boot có thể tạo `AccessLogValve` phục vụ access logs. **Đây không phải mức logging của ứng dụng**. Những cấu hình sau là tầng khác:
+Boot creates an `AccessLogValve` for access logging. **This is not an application logging level.** The following configures a completely different layer:
 
 ~~~yaml
 logging:
@@ -603,47 +603,47 @@ logging:
     org.springframework.web: DEBUG
 ~~~
 
-| Loại log | Thông tin | Được cấu hình ở đâu? |
+| Log Type | Content | Where Configured? |
 |---|---|---|
-| HTTP access log | Method, path, status, duration, bytes | Boot `server.tomcat.accesslog.*` embedded hoặc Tomcat `AccessLogValve` |
-| Application log | Exception, business events, trace IDs | Spring `logging.*`, framework/backend |
-| Tomcat internal JULI log | Container lifecycle, connector/protocol errors | Container `logging.properties`/JULI hoặc integration |
+| HTTP access log | Method, path, status, duration, bytes | Boot `server.tomcat.accesslog.*` embedded or Tomcat `AccessLogValve` |
+| Application log | Exceptions, business events, trace IDs | Spring `logging.*`, framework/backend |
+| Tomcat internal JULI log | Container lifecycle, connector/protocol errors | Container `logging.properties`/JULI or integration |
 | Reverse proxy access log | Client-facing request/response timing | Nginx/Apache/LB config |
 
-### 19.1. Với external Tomcat
+### 19.1. On External Tomcat
 
-Muốn bật access log cho host/Context, dùng `AccessLogValve` trong cấu hình container. Một WAR có `server.tomcat.accesslog.enabled=true` không mặc nhiên gắn Valve vào Tomcat độc lập.
+To enable access logs for a Host/Context, configure `AccessLogValve` in the container. Having `server.tomcat.accesslog.enabled=true` inside a WAR does not attach a Valve to standalone Tomcat.
 
-### 19.2. Không lộ thông tin nhạy cảm
+### 19.2. Never Leak Sensitive Information
 
-Đừng ghi raw Authorization, Cookie, session IDs, query string chứa token hoặc request body vào access log vì mục tiêu latency. Log/metric phải có retention, redaction và quyền truy cập theo policy.
+Never log raw `Authorization`, `Cookie`, session IDs, token-bearing query strings, or request bodies in access logs just to grab latency. Enforce retention, redaction, and access policies across logs and metrics.
 
-## 20. Form POST, multipart, swallow size và request headers
+## 20. Form POST, Multipart, Swallow Size, and Request Headers
 
-Tên “max-http-post-size” dễ khiến người vận hành hiểu sai vì có nhiều giới hạn ở các tầng khác nhau:
+The phrase "max-http-post-size" misleads operators because multiple limits live at different layers:
 
-| Property | Vai trò |
+| Property | Role |
 |---|---|
-| `server.tomcat.max-http-form-post-size` | Giới hạn dữ liệu form HTTP mà Tomcat tự parse |
-| `server.tomcat.max-swallow-size` | Giới hạn bytes Tomcat nuốt bỏ cho upload/request đã hủy |
-| `spring.servlet.multipart.max-file-size` | Giới hạn kích thước **mỗi file** của multipart theo Spring |
-| `spring.servlet.multipart.max-request-size` | Giới hạn tổng multipart request theo Spring |
-| `server.max-http-request-header-size` | Giới hạn kích thước request headers theo Boot/container hỗ trợ |
-| Proxy `client_max_body_size`/tương đương | Giới hạn ở ingress, có thể chặn trước Tomcat |
+| `server.tomcat.max-http-form-post-size` | Limit on HTTP form data Tomcat parses itself |
+| `server.tomcat.max-swallow-size` | Limit on bytes Tomcat swallows for aborted/rejected uploads |
+| `spring.servlet.multipart.max-file-size` | Spring limit per **individual multipart file** |
+| `spring.servlet.multipart.max-request-size` | Spring limit on **total multipart request** |
+| `server.max-http-request-header-size` | Request header size limit per Boot/container support |
+| Proxy `client_max_body_size`/equivalent | Ingress limit that can reject before Tomcat sees the request |
 
-Với Tomcat 10.1, `maxPostSize` không phải giới hạn chung cho **mọi** body của HTTP request; nó liên quan request body được Container xử lý để parse form parameters. Muốn giới hạn JSON body ở ứng dụng cần request limits, controller validation/proxy policy hoặc cách làm thích hợp khác.
+In Tomcat 10.1, `maxPostSize` does not cap **every** HTTP request body universally; it governs request bodies parsed by the Container for form parameters. To bound JSON bodies in the app, enforce request limits, controller validation/proxy policies, or streaming byte caps.
 
-### 20.1. Phân biệt lỗi theo tầng
+### 20.1. Separating Errors by Layer
 
-Nếu upload lớn trả HTTP 413 tại reverse proxy, thay `server.tomcat.max-swallow-size` có thể không sửa được vì request **chưa tới Tomcat**. Nếu multipart limit của Spring thấp hơn Tomcat, lỗi có thể xuất hiện ở MultipartResolver. Cần log response owner, status và request/ingress metrics để tìm đúng tầng.
+If large uploads get HTTP 413 from the reverse proxy, bumping `server.tomcat.max-swallow-size` fixes nothing because the request **never reached Tomcat**. If Spring's multipart cap is tighter than Tomcat's, `MultipartResolver` throws the error. Log response owner, status, and request/ingress metrics to locate the exact layer.
 
-### 20.2. Đừng chỉ tăng giới hạn
+### 20.2. Do Not Just Raise Caps
 
-Tăng upload/header size có thể gây heap/direct buffer pressure, slow-client DoS hoặc tốn disk. Luôn có upper bound, timeout, streaming và thử nghiệm backpressure.
+Raising upload/header caps increases heap/direct-buffer pressure, slow-client DoS exposure, and disk usage. Always pair limits with upper bounds, timeouts, streaming, and backpressure testing.
 
-## 21. Phân biệt JVM tuning với Tomcat property
+## 21. Distinguishing JVM Tuning from Tomcat Properties
 
-Cấu hình JVM như:
+Options such as:
 
 ~~~text
 -Xms512m
@@ -652,88 +652,88 @@ Cấu hình JVM như:
 -XX:+HeapDumpOnOutOfMemoryError
 ~~~
 
-là **JVM options**, không phải `server.tomcat.*`.
+are **JVM options**, not `server.tomcat.*`.
 
-Với embedded JAR, JVM options áp dụng cho process chạy `java -jar`. Với external Tomcat, chúng áp dụng cho process container Tomcat (`setenv.sh`, systemd, container JVM arguments...). Một WAR không tự tăng `-Xmx` bằng `application.yml`.
+For embedded JARs, JVM flags go to the `java -jar` process. For external Tomcat, they go to the Tomcat container process (`setenv.sh`, systemd, container JVM args...). A WAR cannot raise `-Xmx` from `application.yml`.
 
-Tương tự, `spring.datasource.hikari.maximum-pool-size` là cấu hình **database connection pool**, không phải `Connector.maxConnections`. Hai giới hạn phải được thiết kế cùng workload và DB capacity.
+Similarly, `spring.datasource.hikari.maximum-pool-size` configures the **database connection pool**, not `Connector.maxConnections`. Size both alongside workload and database capacity.
 
-## 22. Cơ chế kiểm chứng đúng: Environment → Factory → Runtime
+## 22. Proper Verification Chain: Environment → Factory → Runtime
 
-Có ba bằng chứng cần thu thập theo thứ tự:
+Collect three pieces of evidence in order:
 
-1. **Nguồn cấu hình hiệu lực**: profile, command line, env, config files đã thực sự được nạp.
-2. **Server ownership**: embedded Boot factory hay external Tomcat startup?
-3. **Runtime value**: Connector/ProtocolHandler/Executor nào đang phục vụ port thật và các giới hạn của nó?
+1. **Effective config source:** profiles, CLI, env, and config files actually loaded.
+2. **Server ownership:** embedded Boot factory or external Tomcat startup?
+3. **Runtime values:** which Connector/`ProtocolHandler`/Executor actually serves the real port and with what limits?
 
-Ví dụ trong lab, trước tiên kiểm tra property hiệu lực bằng `Environment` hoặc Spring Boot Actuator endpoints được bảo mật. Sau đó kiểm tra runtime qua JMX hoặc instrumentation của container.
+In a lab, check effective properties via `Environment` or secured Spring Boot Actuator endpoints first, then inspect live runtime via JMX or container instrumentation.
 
-### 22.1. Spring Actuator env/configprops không phải chứng cứ cuối
+### 22.1. Spring Actuator `env`/`configprops` Is Not Final Proof
 
-Các endpoint như `/actuator/env` và `/actuator/configprops` có thể hỗ trợ tìm property sources/bound values, nhưng chúng **không khẳng định external Connector đã được chỉnh**.
+Endpoints like `/actuator/env` and `/actuator/configprops` reveal property sources and bound values, yet they **never confirm an external Connector was modified**.
 
-**Không expose Actuator env/configprops ra public Internet.** Các endpoint có thể làm lộ cấu hình và metadata nhạy cảm; yêu cầu authentication, authorization, filtering/redaction và audit.
+**Never expose Actuator `env`/`configprops` to the public Internet.** Those endpoints can expose sensitive configs and metadata; enforce authentication, authorization, filtering/redaction, and auditing.
 
-### 22.2. Kiểm tra Tomcat JMX
+### 22.2. Inspecting Tomcat JMX
 
-Các dạng ObjectName thường gặp:
+Common `ObjectName` patterns:
 
 ~~~text
 Catalina:type=ThreadPool,name="http-nio-8080"
 Catalina:type=GlobalRequestProcessor,name="http-nio-8080"
 ~~~
 
-Tên cụ thể phụ thuộc Tomcat domain, port, protocol, Executor và JMX setup. Cần browse MBeans thật; đừng hardcode một tên và coi “không tìm thấy MBean” là không có Connector.
+Exact names depend on Tomcat domain, port, protocol, Executor, and JMX setup. Browse live MBeans rather than hardcoding one name and concluding "no Connector exists" if absent.
 
-Các thông số nên so:
+Values to compare:
 
-- Connector port, protocol handler và local listen address.
-- `maxThreads` và/hoặc shared Executor max threads.
-- `maxConnections`, connections currently open.
-- Busy/current thread counts, nếu thread model hỗ trợ.
+- Connector port, protocol handler, and local listen address.
+- `maxThreads` and/or shared Executor max threads.
+- `maxConnections`, currently open connections.
+- Busy/current thread counts, if supported by the thread model.
 - Request count/error count/processing time.
-- AccessLogValve có được gắn không?
-- Configured vs effective timeout values (theo JMX/API nếu được expose).
+- Whether `AccessLogValve` is attached.
+- Configured vs. effective timeout values (via JMX/API where exposed).
 
-Cần so trên **đúng process/node đang nhận traffic**, nhất là khi đang có nhiều replicas và rolling deployments.
+Check on **the exact process/node serving traffic**, especially across multiple replicas and rolling deployments.
 
-## 23. Công cụ read-only để kiểm tra trong lab
+## 23. Read-Only Tools to Verify in the Lab
 
-Trước tiên xác minh **process và port**. Ví dụ trên Linux lab:
+Confirm **process and port** first. Example on a Linux lab:
 
 ~~~bash
-# Liệt kê JVM trong namespace hiện tại.
+# List JVMs in the current namespace.
 jcmd -l
 
-# TCP listeners và PID nếu có quyền.
+# TCP listeners and PIDs if permitted.
 ss -lntp
 
-# Gọi endpoint đã được phép trên staging.
+# Call an authorized staging endpoint.
 curl --silent --show-error --include \
   http://127.0.0.1:8080/actuator/health
 ~~~
 
-`ss` cho thấy cổng, không chứng minh `maxThreads=180` hoặc timeout đã áp dụng. Dùng JMX/runtime API để quan sát Connector/ProtocolHandler/Executor thật.
+`ss` proves the port is open, not that `maxThreads=180` or timeouts took effect. Use JMX/runtime APIs to observe the real Connector/`ProtocolHandler`/Executor.
 
-### 23.1. Kết hợp evidence
+### 23.1. Combining Evidence
 
-- Boot startup log có thể hiển thị embedded port, không hiển thị mọi attribute.
-- External Tomcat logs cho thấy process, Service, Connector và WAR deployments.
-- JMX cho thấy thread pool, requests/connections và shared Executor.
-- Load test staging giúp quan sát hành vi khi chạm giới hạn nhưng còn phải đo CPU, DB, proxy.
-- Chỉ log giá trị cấu hình **không nhạy cảm**; không log keystore password, auth headers hoặc secrets.
+- Boot startup logs show embedded ports, not every attribute.
+- External Tomcat logs show process, Service, Connector, and WAR deploys.
+- JMX shows thread pools, requests/connections, and shared Executors.
+- Staging load tests reveal limit behavior alongside CPU, DB, and proxy telemetry.
+- Log only **non-sensitive** config values; never log keystore passwords, auth headers, or secrets.
 
-### 23.2. Đúng node đang phục vụ
+### 23.2. Match the Exact Serving Node
 
-Nếu có nhiều replicas, đừng so property Environment của pod A với JMX Connector của pod B. Thu instance ID, release và routing tương ứng.
+Across multiple replicas, never compare `Environment` from pod A against JMX Connector state from pod B. Record instance ID, release, and routing together.
 
-## 24. acceptCount không phải hàng đợi business request vô hạn
+## 24. `acceptCount` Is Not an Unbounded Business Request Queue
 
-Ba khái niệm Tomcat thường bị gộp:
+Three Tomcat concepts frequently conflated:
 
-1. `maxThreads`: số worker request processing của pool nội bộ khi được dùng.
-2. `maxConnections`: connections đang được Connector quản lý.
-3. `acceptCount`: backlog connection của OS khi đạt các ngưỡng; **không phải** hàng đợi Java task vô hạn.
+1. `maxThreads`: request-processing workers in the internal pool when used.
+2. `maxConnections`: connections actively managed by the Connector.
+3. `acceptCount`: OS connection backlog when limits fill; **not** an unbounded Java task queue.
 
 ~~~mermaid
 flowchart LR
@@ -743,9 +743,9 @@ flowchart LR
     T --> D["Database / downstream"]
 ~~~
 
-Đây là sơ đồ khái niệm; chi tiết socket handling tùy Tomcat protocol handler và OS.
+Conceptual diagram; exact socket handling depends on Tomcat protocol handler and OS.
 
-### 24.1. Cấu hình dễ gây hiểu sai
+### 24.1. Misleading Configuration
 
 ~~~yaml
 server:
@@ -755,61 +755,61 @@ server:
     accept-count: 5000
 ~~~
 
-Không thể suy “hệ thống chịu 5.500 requests đồng thời” từ tổng hai số. Số sockets, idle keep-alive, requests in flight, worker threads, CPU, JDBC connections và OS backlog là những tài nguyên khác nhau.
+Never add those two numbers together claiming "the system handles 5,500 concurrent requests." Sockets, idle keep-alives, in-flight requests, worker threads, CPU, JDBC connections, and OS backlog are distinct resources.
 
-Nếu DB pool chỉ 20 connections, tăng threads/backlog có thể làm latency p99 và timeout tăng mà goodput không đổi.
+If the DB pool holds only 20 connections, inflating threads/backlog only pushes up p99 latency and timeouts with zero extra goodput.
 
-## 25. Các tầng có thể cắt request ở những thời điểm khác nhau
+## 25. Different Layers Can Sever Requests at Different Times
 
-Ví dụ:
+Example:
 
 ~~~text
-Client timeout:                  5s
-Reverse proxy upstream timeout: 10s
-Tomcat connectionTimeout:       20s
-Database query timeout:         30s
+Client timeout:                   5s
+Reverse proxy upstream timeout:  10s
+Tomcat connectionTimeout:        20s
+Database query timeout:          30s
 ~~~
 
-Nếu SQL chạy 15 giây, client có thể timeout sau năm giây; proxy đóng upstream sau 10 giây; JVM vẫn có thể tiếp tục xử lý đến khi query hoàn tất tùy cancellation policy. Không sửa tình huống này bằng việc tăng `server.tomcat.connection-timeout`.
+If SQL runs for 15 seconds, the client may time out at 5 seconds; the proxy closes upstream at 10 seconds; the JVM may keep running until the query finishes depending on cancellation policies. Never try fixing this by raising `server.tomcat.connection-timeout`.
 
-### 25.1. Trình tự tìm đúng timeout
+### 25.1. Steps to Locate the Right Timeout
 
-1. Xác định phase: accept, request-line parsing, body reading, keep-alive idle, app execution, JDBC, proxy, client.
-2. Thu timestamps client/LB/Tomcat access log/tracing.
-3. Xác định HTTP status và timeout do thành phần nào tạo.
-4. Nếu request chưa vào Servlet, xem Connector, proxy, header/body limits.
-5. Nếu đã vào controller, xem query/remote calls/executor/deadline.
-6. Điều chỉnh đúng tầng, không đặt mọi timeout thành một con số.
+1. Identify the phase: accept, request-line parsing, body reading, keep-alive idle, app execution, JDBC, proxy, client.
+2. Align timestamps across client, LB, Tomcat access log, and tracing.
+3. Determine which component generated the HTTP status and timeout.
+4. If the request never entered the Servlet, inspect Connector, proxy, and header/body limits.
+5. If it entered the controller, inspect queries, remote calls, executors, and deadlines.
+6. Tune the exact layer rather than setting every timeout to one number.
 
-## 26. Ma trận chẩn đoán “đặt property mà không có tác dụng”
+## 26. Diagnostic Matrix for "Set Property Yet Had No Effect"
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm chứng |
+| Symptom | Possible Causes | Verification |
 |---|---|---|
-| `server.port=9000` nhưng WAR ở 8080 | External Tomcat quyết định port | Process startup và `server.xml` |
-| `server.tomcat.threads.max=300` nhưng JMX 200 | External WAR, override, customizer | Ownership + Env + JMX |
-| JMX Connector `maxThreads=-1` | Shared Executor | Xem Executor MBean |
-| Bật virtual threads, threads.max không cap workload | Virtual thread model | JVM/JFR, runtime state |
-| connection-timeout=5s nhưng controller chạy 30s | Sai loại timeout | Trace phase request |
-| keepalive chỉnh mà proxy vẫn reset | LB idle timeout khác | Cả hai phía kết nối |
-| accesslog.enabled=true nhưng không có log | External WAR, path, permissions | Valve và file placement |
-| Form limit tăng nhưng upload vẫn 413 | Proxy/multipart limit | Xác định bên trả 413 |
-| server.ssl.enabled trong WAR không có HTTPS | External Connector do host quản lý | Tomcat/LB TLS |
-| Redirect HTTP sau LB HTTPS | Forwarded headers/trust sai | Proxy + RemoteIpValve |
-| server.tomcat.* không tác dụng WebFlux | Reactor Netty không dùng Tomcat | Web server runtime |
-| Customizer bean không chạy | External WAR/bean không tạo | Bootstrap model |
-| Port 8080 đổi nhưng 9080 không đổi | Multiple connectors | Inventory/JMX |
-| application.yml đã sửa nhưng runtime giá trị cũ | Profile/env/CLI precedence | Effective property sources |
-| Sau upgrade values/default đổi | Boot/Tomcat version khác | Release notes/docs |
+| `server.port=9000` yet WAR runs on 8080 | External Tomcat governs the port | Process startup and `server.xml` |
+| `server.tomcat.threads.max=300` yet JMX shows 200 | External WAR, override, customizer | Ownership + Env + JMX |
+| JMX Connector shows `maxThreads=-1` | Shared Executor | Inspect Executor MBean |
+| Virtual threads on; `threads.max` fails to cap load | Virtual thread model | JVM/JFR, runtime state |
+| `connection-timeout=5s` yet controller runs 30s | Wrong timeout category | Trace request phase |
+| Keep-alive tuned yet proxy still resets | LB idle timeout differs | Both ends of connection |
+| `accesslog.enabled=true` yet no logs appear | External WAR, path, permissions | Valves and file placement |
+| Form limit raised yet uploads still 413 | Proxy/multipart limit | Identify layer returning 413 |
+| `server.ssl.enabled` inside WAR serves no HTTPS | External Connector host-managed | Tomcat/LB TLS |
+| HTTP redirect behind HTTPS LB | Broken forwarded headers/trust | Proxy + `RemoteIpValve` |
+| `server.tomcat.*` ignored in WebFlux | Reactor Netty does not use Tomcat | Web server runtime |
+| Customizer bean never executes | External WAR/bean skipped | Bootstrap model |
+| Port 8080 changed yet 9080 stayed fixed | Multiple connectors | Inventory/JMX |
+| `application.yml` edited yet runtime keeps old value | Profile/env/CLI precedence | Effective property sources |
+| Values/defaults shifted after upgrade | Different Boot/Tomcat version | Release notes/docs |
 
-**Khi thiếu hiệu lực, dừng thêm key tùy đoán.** Truy từ property source tới runtime owner rồi mới thay đổi.
+**When a setting has no effect, stop guessing keys.** Trace from property source to runtime owner before making further changes.
 
-## 27. Bài lab 1: thay đổi Connector của embedded Tomcat
+## 27. Lab 1: Modifying the Embedded Tomcat Connector
 
-**Mục tiêu:** chứng minh Boot `application.yml` có thể cấu hình Connector do embedded server tạo.
+**Goal:** prove Boot `application.yml` configures the Connector created by the embedded server.
 
-Chuẩn bị Spring Boot **3.5** servlet application sử dụng embedded Tomcat, chỉ trên máy lab/staging.
+Prepare a Spring Boot **3.5** servlet app using embedded Tomcat on an isolated lab/staging host.
 
-### Bước 1 — Cấu hình
+### Step 1 — Configure
 
 ~~~yaml
 server:
@@ -824,15 +824,15 @@ server:
     keep-alive-timeout: 8s
 ~~~
 
-Các giới hạn này chỉ minh họa để dễ quan sát, không phải production recommendation.
+These limits are small purely for observation, not production recommendations.
 
-### Bước 2 — Khởi động và đo
+### Step 2 — Start and Measure
 
 ~~~bash
 java -jar orders-lab.jar
 ~~~
 
-Ghi lại:
+Record:
 
 ~~~text
 Process command line:
@@ -848,31 +848,31 @@ Connector acceptCount:
 Connector timeouts:
 ~~~
 
-Xác minh port 9080 bằng startup log và socket listener; xác minh worker limits bằng JMX/runtime instrumentation của process đúng.
+Verify port 9080 via startup logs and socket listeners; verify worker limits via JMX/runtime instrumentation on the exact process.
 
-### Bước 3 — Property precedence
+### Step 3 — Property Precedence
 
-Khởi động lại với:
+Restart with:
 
 ~~~bash
 java -jar orders-lab.jar --server.tomcat.threads.max=64
 ~~~
 
-Nếu không có customizer override, giá trị runtime của default embedded Connector phải phản ánh 64 thay vì 48. Ghi screenshot/metrics đã redact và config version để tái lập.
+With no customizer overriding it, the default embedded Connector runtime value should reflect 64 instead of 48. Archive redacted screenshots/metrics and config versions for reproducibility.
 
-### Bước 4 — Dọn lab
+### Step 4 — Clean Up Lab
 
-Dừng app, đóng cổng debug/JMX chỉ dành cho lab, xóa config secrets tạm và lưu kết quả dưới dạng không nhạy cảm.
+Stop the app, close lab-only debug/JMX ports, remove temporary secret configs, and retain non-sensitive results.
 
-## 28. Bài lab 2: WAR trên Tomcat độc lập
+## 28. Lab 2: WAR on Standalone Tomcat
 
-**Mục tiêu:** chứng minh giá trị Boot Environment có thể xuất hiện nhưng **không tự sửa external Connector**.
+**Goal:** prove Boot `Environment` can hold values that **never modify the external Connector**.
 
-### Bước 1 — Chuẩn bị
+### Step 1 — Prepare
 
-- Tomcat 10.1 độc lập với HTTP Connector port 8080 và `maxThreads=80` được đặt trong lab `server.xml`.
-- Một Spring Boot 3.5 WAR tương thích, triển khai theo quy trình Servlet của external container.
-- Trong `application.yml` của WAR:
+- Standalone Tomcat 10.1 with HTTP Connector port 8080 and `maxThreads=80` in lab `server.xml`.
+- A compatible Spring Boot 3.5 WAR deployed via the external container's Servlet workflow.
+- Inside the WAR's `application.yml`:
 
 ~~~yaml
 server:
@@ -882,43 +882,43 @@ server:
       max: 999
 ~~~
 
-### Bước 2 — Deploy và quan sát
+### Step 2 — Deploy and Observe
 
-Khởi động external Tomcat, triển khai WAR. Dự kiến:
+Start external Tomcat and deploy the WAR. Expected:
 
 ~~~text
-External Tomcat vẫn lắng nghe: 8080
+External Tomcat still listens on: 8080
 External Connector maxThreads: 80
 
-WAR Spring Environment có thể chứa:
+WAR Spring Environment may contain:
   server.port = 9999
   server.tomcat.threads.max = 999
 
-Nhưng hai giá trị không đổi port hoặc pool của
-Connector bên ngoài đang do Tomcat quản lý.
+Yet neither value changes the port or pool of the
+external Tomcat-managed Connector.
 ~~~
 
-Nếu kết quả khác, kiểm tra có thực sự chạy `java -jar` hay có custom container hooks không; không suy ownership chỉ từ extension WAR.
+If results differ, check whether `java -jar` actually ran or custom container hooks exist; never infer ownership from the `.war` extension alone.
 
-### Bước 3 — Thay đúng owner
+### Step 3 — Change the True Owner
 
-Trong lab có quyền, sửa `maxThreads` ở external `server.xml`, thực hiện restart/change process thích hợp, xem JMX thực tế. Việc này ảnh hưởng các WAR khác dùng cùng Connector; không làm tùy tiện trên production.
+In an authorized lab, edit `maxThreads` in external `server.xml`, restart cleanly per change process, and inspect JMX. Remember this changes every WAR sharing that Connector; never do this ad-hoc in production.
 
-## 29. Bài lab 3: shared Executor và virtual threads
+## 29. Lab 3: Shared Executor and Virtual Threads
 
-Hai kịch bản **độc lập**:
+Two **independent** scenarios:
 
-### 29.1. External Tomcat shared Executor
+### 29.1. External Tomcat Shared Executor
 
-- Cấu hình `Executor maxThreads=96`.
-- Connector sử dụng `executor` đó và khai báo `maxThreads=40`.
-- Quan sát Executor MBean, Connector MBean và actual busy workers.
+- Configure `Executor maxThreads=96`.
+- Point the Connector to that `executor` while setting `maxThreads=40` on the Connector.
+- Inspect the Executor MBean, Connector MBean, and actual busy workers.
 
-Kỳ vọng `maxThreads` của Connector không còn là limit áp dụng cho shared pool. Đây không phải bug Spring Boot.
+Expect Connector `maxThreads` no longer caps the shared pool. This is normal Tomcat behavior, not a Spring Boot bug.
 
-### 29.2. Embedded Boot virtual threads
+### 29.2. Embedded Boot Virtual Threads
 
-Với Java 21+ và Boot 3.5, bật:
+With Java 21+ and Boot 3.5, enable:
 
 ~~~yaml
 spring:
@@ -931,220 +931,219 @@ server:
       max: 32
 ~~~
 
-Trong lab cô lập, so sánh actual thread model, p95/p99, request in flight và saturation khi chạy workload blocking giả có giới hạn. Không kết luận tối đa 32 requests đồng thời chỉ vì property ghi 32.
+In an isolated lab, compare actual thread models, p95/p99, in-flight requests, and saturation under a bounded simulated blocking load. Never assume concurrency is capped at 32 solely because `threads.max` says 32.
 
-Kiểm tra thời gian xử lý, JDBC pool/remote dependency và vấn đề pinning nếu cần. Dừng test ở ngưỡng an toàn, không gây tải lên dịch vụ không được phép.
+Inspect processing times, JDBC pool/remote dependencies, and pinning if needed. Cap load safely and never load-test unauthorized services.
 
-## 30. Bài lab 4: phân biệt các timeout và giới hạn upload
+## 30. Lab 4: Separating Timeouts and Upload Limits
 
-Các thí nghiệm trên lab:
+Lab experiments:
 
-| Test | Thay đổi | Điều phải quan sát |
+| Test | Adjustment | What to Observe |
 |---|---|---|
-| Client gửi request line chậm | `connection-timeout` | Giai đoạn đợi request line, không phải controller |
-| Idle keep-alive | `keep-alive-timeout` | Khi nào connection nhàn rỗi đóng |
-| Controller xử lý chậm | Deadline/DB/client timeout | Không tự bị hủy bởi `connection-timeout` |
-| Form-urlencoded body lớn | `max-http-form-post-size` | Tomcat form parsing limit |
-| Multipart upload quá lớn | `spring.servlet.multipart.max-file-size` | Multipart limit của app |
-| Proxy max body nhỏ | Ingress body limit | Có thể bị chặn trước khi vào Tomcat |
+| Client sends slow request line | `connection-timeout` | Request-line wait stage, not controller |
+| Idle keep-alive | `keep-alive-timeout` | When idle connections close |
+| Slow controller work | Deadlines/DB/client timeouts | Not cancelled by `connection-timeout` |
+| Large form-urlencoded body | `max-http-form-post-size` | Tomcat form parsing limit |
+| Oversized multipart upload | `spring.servlet.multipart.max-file-size` | App multipart limit |
+| Tight proxy max body | Ingress body limit | Rejected before reaching Tomcat |
 
-Ghi response status, server source, logs, thời gian và metric. Không phát malformed traffic vào production hoặc một dịch vụ bên thứ ba.
+Record response status, server source, logs, timings, and metrics. Never send malformed traffic at production or third-party services.
 
-## 31. Bài lab 5: kiểm tra forward headers và HTTPS ở proxy
+## 31. Lab 5: Verifying Forwarded Headers and Proxy HTTPS
 
-Topology lab:
+Lab topology:
 
 ~~~text
-Browser -- HTTPS --> Proxy -- HTTP private --> Tomcat
+Browser -- HTTPS --> Proxy -- Private HTTP --> Tomcat
 ~~~
 
-Kiểm tra:
+Verify:
 
-1. `server.forward-headers-strategy` trên embedded Boot; với external WAR kiểm tra Valve/config của Tomcat.
-2. Browser nhận redirect `https://...` đúng, không bị vòng lặp HTTP ↔ HTTPS.
-3. `request.getScheme()` và `isSecure()` có semantics đúng theo trust policy.
-4. Cookie session có `Secure`, `HttpOnly` và `SameSite` phù hợp.
-5. Gửi spoofed `X-Forwarded-Proto` trực tiếp từ một nguồn không tin cậy trong lab; bảo đảm nó không được app tin theo cách vượt trust boundary.
-6. Kiểm tra Host headers/forwarded prefix không gây open redirect hoặc sai Context path.
+1. `server.forward-headers-strategy` on embedded Boot; on external WAR check Tomcat Valves/config.
+2. Browser receives proper `https://...` redirects with no HTTP ↔ HTTPS loop.
+3. `request.getScheme()` and `isSecure()` follow trust policy semantics.
+4. Session cookies carry `Secure`, `HttpOnly`, and `SameSite` appropriately.
+5. Send spoofed `X-Forwarded-Proto` directly from an untrusted source in the lab; confirm the app does not trust it across the trust boundary.
+6. Confirm `Host` headers/forwarded prefixes do not allow open redirects or break Context paths.
 
-Không mở external Connector ra Internet chỉ để thử forwarded headers; dùng lab proxy được cô lập và quyền kiểm thử rõ.
+Never expose an external Connector to the Internet just to test forwarded headers; use an isolated lab proxy with explicit authorization.
 
-## 32. Mẫu báo cáo so sánh trước/sau
+## 32. Before/After Comparison Report Template
 
-| Hạng mục | Embedded JAR | External WAR | Evidence |
+| Item | Embedded JAR | External WAR | Evidence |
 |---|---|---|---|
 | Process command line | `java -jar` | Tomcat `Bootstrap` | PID/command |
 | Connector owner | Boot factory | Tomcat container | Runtime inspection |
-| `server.port` effect | Có khi supported | Không quyết định cổng external | Listener/JMX |
-| `server.tomcat.threads.max` effect | Có nếu thread model phù hợp | Không cấu hình Connector external | JMX/Executor |
-| `server.tomcat.connection-timeout` | Boot chuyển sang embedded Connector | Config ngoài qua `connectionTimeout` | Runtime/timeout lab |
-| `server.tomcat.accesslog.enabled` | Boot tạo config access log | Host/Context Valve quyết định | Runtime Valve/files |
-| TLS ownership | `server.ssl.*` hoặc proxy | `SSLHostConfig` hoặc proxy | Effective listener |
+| `server.port` effect | Effective where supported | Does not set external port | Listeners/JMX |
+| `server.tomcat.threads.max` effect | Effective with compatible thread model | Does not configure external Connector | JMX/Executor |
+| `server.tomcat.connection-timeout` | Boot passes to embedded Connector | Configured externally via `connectionTimeout` | Runtime/timeout lab |
+| `server.tomcat.accesslog.enabled` | Boot configures access log | Governed by Host/Context Valve | Runtime Valve/files |
+| TLS ownership | `server.ssl.*` or proxy | `SSLHostConfig` or proxy | Effective listener |
 | Context path | Boot Servlet property | Tomcat deployment/Context | HTTP routes |
-| DB pool | Spring/JNDI theo app | Spring/JNDI theo app | Datasource metrics |
+| DB pool | Spring/JNDI per app | Spring/JNDI per app | Datasource metrics |
 
-Báo cáo phải ghi **version**, **profile**, **deployment mode**, **node/port**, **giá trị cấu hình**, **giá trị runtime**, **kết quả HTTP test** và nhận định “đúng owner hay chưa”. Không ghi số đo giả vào kết quả production.
+Reports must record **version**, **profile**, **deployment mode**, **node/port**, **configured value**, **runtime value**, **HTTP test outcome**, and an assessment of whether the right owner was modified. Never fabricate numbers in production reports.
 
-## 33. Runbook khi cấu hình Spring Boot “không hiệu lực”
+## 33. Runbook When Spring Boot Config "Has No Effect"
 
-### Bước A — Xác nhận sự cố
+### Step A — Confirm the Symptom
 
-- Thu tên property, giá trị mong muốn, behavior thực tế, thời điểm và release.
-- Xác định đang đo gì: socket listener, request workers, latency, access logs, redirects, TLS hay upload limit.
-- Tách sự cố cấu hình khỏi performance bottleneck của JDBC, CPU, GC hoặc proxy.
-- Đảm bảo test dùng đúng node/port/context.
+- Capture property name, expected value, actual behavior, timestamp, and release.
+- Clarify what is measured: socket listener, request workers, latency, access logs, redirects, TLS, or upload limits.
+- Separate configuration issues from JDBC, CPU, GC, or proxy performance bottlenecks.
+- Confirm tests target the exact node, port, and context.
 
-### Bước B — Xác định ai tạo Connector
+### Step B — Identify Who Created the Connector
 
-1. Xem process command line: `java -jar` hay Tomcat `Bootstrap`?
-2. Xác định servlet embedded hay external WAR; không dựa chỉ vào packaging.
-3. Kiểm tra Tomcat version, Spring Boot version và các dependency server.
-4. Nếu WebFlux Netty, bỏ giả thuyết Tomcat Connector property.
-5. Nếu external Tomcat, xác định admin/`CATALINA_BASE/conf/server.xml` và những WAR cùng dùng Connector.
+1. Inspect process command line: `java -jar` or Tomcat `Bootstrap`?
+2. Confirm embedded servlet vs. external WAR; never guess from packaging alone.
+3. Record Tomcat version, Spring Boot version, and server dependencies.
+4. If WebFlux Netty, drop Tomcat Connector property hypotheses.
+5. If external Tomcat, locate admin/`CATALINA_BASE/conf/server.xml` and all WARs sharing that Connector.
 
-### Bước C — Kiểm tra config source
+### Step C — Inspect Config Sources
 
-1. Key có xuất hiện trong Common Application Properties phiên bản đó?
-2. YAML indentation và Duration/size unit đúng chưa?
-3. Profile nào active?
-4. Có environment, CLI, system properties hoặc config import override?
-5. Có embedded factory/customizer can thiệp không?
-6. Có shared Executor/virtual threads hoặc Connector khác không?
+1. Does the key exist in Common Application Properties for that version?
+2. Are YAML indentation and `Duration`/size units valid?
+3. Which profile is active?
+4. Do environment, CLI, system properties, or config imports override it?
+5. Does an embedded factory/customizer intervene?
+6. Is a shared Executor, virtual threads, or another Connector involved?
 
-### Bước D — Kiểm tra hiệu lực
+### Step D — Verify Effective State
 
-1. Xem effective property trong Spring Environment (nếu cần, dùng Actuator đã bảo vệ).
-2. Xem runtime Connector/ProtocolHandler/Executor bằng JMX/API.
-3. Nếu cần, so sánh behavior ở lab cùng workload.
-4. Đối chiếu network/proxy và JVM/container limits.
-5. Ghi nguyên nhân là **wrong property**, **wrong owner**, **override**, **wrong thread model**, **multiple connectors** hay **wrong timeout layer**.
+1. Check effective properties in Spring `Environment` (via secured Actuator if needed).
+2. Check runtime Connector/`ProtocolHandler`/Executor via JMX/APIs.
+3. Reproduce in an isolated lab under matching workload if needed.
+4. Check network/proxy and JVM/container limits.
+5. Classify root cause as **wrong property**, **wrong owner**, **override**, **wrong thread model**, **multiple connectors**, or **wrong timeout layer**.
 
-### Bước E — Sửa và nghiệm thu
+### Step E — Fix and Verify
 
-- Chỉnh **một tầng sở hữu đúng** và dùng đúng property/attribute.
-- Test staging, canary và rollback theo policy.
-- Ghi runtime value trước/sau, latency/errors/throughput và side effects.
-- Nếu sửa shared external Tomcat, đánh giá mọi WAR bị ảnh hưởng.
-- Thêm automated regression check hoặc dashboard cho tình huống đã gặp.
-- Không kết luận hoàn thành chỉ khi YAML “trông đúng”.
+- Edit **the single right owning layer** using the exact property/attribute.
+- Test in staging, canary, and keep rollback ready per policy.
+- Record before/after runtime values, latency/errors/throughput, and side effects.
+- If modifying shared external Tomcat, evaluate all affected WARs.
+- Add automated regression checks or dashboards for the issue.
+- Never sign off solely because YAML "looks right."
 
-## 34. Đổi phiên bản Spring Boot/Tomcat có thể làm thay đổi tên và semantics
+## 34. Changing Spring Boot/Tomcat Versions Can Change Names and Semantics
 
-### 34.1. Spring Boot 3.5 và Tomcat 10.1
+### 34.1. Spring Boot 3.5 and Tomcat 10.1
 
-Đây là cặp phiên bản dùng làm cơ sở ví dụ trong bài. Spring Boot 3.5 công bố `server.tomcat.threads.max`, `server.tomcat.accept-count`, `server.tomcat.connection-timeout`, `server.tomcat.keep-alive-timeout`, các property access log và nhiều key khác.
+This pair anchors the examples in this lesson. Spring Boot 3.5 publishes `server.tomcat.threads.max`, `server.tomcat.accept-count`, `server.tomcat.connection-timeout`, `server.tomcat.keep-alive-timeout`, access log keys, and more.
 
-Tomcat 10.1 có các Connector/ProtocolHandler attribute `maxThreads`, `acceptCount`, `connectionTimeout`, `keepAliveTimeout`, v.v. Java API customizer ví dụ ở mục 12 được viết theo package Boot 3.5.
+Tomcat 10.1 uses Connector/`ProtocolHandler` attributes `maxThreads`, `acceptCount`, `connectionTimeout`, `keepAliveTimeout`, etc. The Java customizer example in section 12 follows Boot 3.5 packages.
 
-### 34.2. Spring Boot 4.x và Tomcat 11
+### 34.2. Spring Boot 4.x and Tomcat 11
 
-Spring Boot 4 nâng baseline Jakarta Servlet lên **Servlet 6.1** và mặc định dùng dòng **Tomcat 11** cho embedded Servlet container. Nhiều property tên quen thuộc vẫn tồn tại nhưng default, packages, deprecated settings, Servlet requirements và cấu trúc extension API cần kiểm tra lại.
+Spring Boot 4 bumps the Jakarta Servlet baseline to **Servlet 6.1** and defaults to the **Tomcat 11** line for embedded Servlet containers. Many familiar property names persist, yet defaults, packages, deprecated keys, Servlet requirements, and extension APIs must be re-verified.
 
-**Không dùng Tomcat 10.1 standalone để deploy Spring Boot 4 WAR** chỉ vì cả hai đều thuộc Jakarta namespace; trước hết phải đáp ứng yêu cầu Servlet baseline của Boot release.
+**Never deploy a Spring Boot 4 WAR onto standalone Tomcat 10.1** merely because both share the Jakarta namespace; verify the Boot release's Servlet baseline first.
 
-### 34.3. Một quy trình nâng cấp an toàn
+### 34.3. Safe Upgrade Procedure
 
-1. Chốt version tuple: Java, Spring Boot, Tomcat embedded/external, Servlet API.
-2. So sánh Common Application Properties của hai phiên bản.
-3. Kiểm tra deprecations, renamed properties và Java imports.
-4. Kiểm tra Reactor Netty/Jetty nếu server type thay đổi.
-5. So sánh runtime default Connector settings, không đoán từ config cũ.
-6. Chạy lab embedded và external WAR nếu hệ thống hỗ trợ cả hai.
-7. Test HTTP keepalive, timeouts, header/form limits, access logs, TLS/forwarded headers.
-8. Đánh giá performance và security regression.
-9. Có rollback và release-specific runbook.
+1. Lock the version tuple: Java, Spring Boot, embedded/external Tomcat, Servlet API.
+2. Diff Common Application Properties across both versions.
+3. Check deprecations, renamed properties, and Java imports.
+4. Verify Reactor Netty/Jetty if server implementations change.
+5. Compare runtime default Connector settings rather than assuming from old config.
+6. Run both embedded and external WAR labs if both modes are supported.
+7. Test HTTP keep-alive, timeouts, header/form limits, access logs, and TLS/forwarded headers.
+8. Evaluate performance and security regressions.
+9. Prepare rollback and release-specific runbooks.
 
-## 35. Các anti-pattern cần tránh
+## 35. Anti-Patterns to Avoid
 
-| Anti-pattern | Vì sao sai | Thay bằng |
+| Anti-Pattern | Why It Is Wrong | Replace With |
 |---|---|---|
-| Thêm `server.tomcat.*` vào WAR rồi kỳ vọng đổi shared Tomcat | WAR không sở hữu Connector ngoài | Sửa external container theo change process |
-| Tự bịa key từ XML camelCase | Boot không bind mọi Tomcat attribute | Tra property metadata/docs hoặc customizer |
-| Dùng key Spring Boot 2 cũ không kiểm chứng | Rename/deprecation có thể thay đổi | Tra đúng release |
-| Đọc Environment rồi nói runtime đã đổi | Value có thể không được áp dụng | JMX/Connector/Executor evidence |
-| Tăng `maxThreads` để chữa DB pool exhaustion | Chuyển backlog sang JDBC | Đo DB waits/queries, set concurrency limits |
-| Dùng `connectionTimeout` như deadline controller | Sai giai đoạn request | Business/DB/client/proxy timeout riêng |
-| Bật virtual threads nhưng vẫn tin `threads.max` cap | Thread model đã đổi | Runtime metrics và backpressure |
-| Không kiểm tra shared Executor | Connector attribute có thể bị ignored | Tune/observe Executor |
-| Bật Boot access log trên external WAR | Valve ở container có owner khác | Host/Context AccessLogValve |
-| Đặt keystore password thật trong YAML | Rò secrets qua repo/log | Secret manager/property source bảo mật |
-| Tin mọi forwarded header từ Internet | Host/scheme spoofing | Trust proxy boundaries |
-| Chỉ tăng upload limit ở Tomcat | Proxy/Spring multipart vẫn có trần | Kiểm tra toàn chuỗi |
-| Xem PID/port của node khác | Sai evidence, false diagnosis | Correlate đúng node/release |
-| Không có test sau upgrade | Default/API/property semantics có thể đổi | Regression tests và JMX validation |
+| Adding `server.tomcat.*` to a WAR expecting shared Tomcat to change | WAR does not own external Connectors | Edit external container via change process |
+| Inventing keys from XML camelCase | Boot does not bind every Tomcat attribute | Check property metadata/docs or customizers |
+| Using unverified old Spring Boot 2 keys | Renames/deprecations may have changed them | Look up exact release docs |
+| Reading `Environment` and declaring runtime changed | Values may never reach the Connector | JMX/Connector/Executor evidence |
+| Raising `maxThreads` to fix DB pool exhaustion | Moves backlog onto JDBC | Measure DB waits/queries; set concurrency bounds |
+| Treating `connectionTimeout` as a controller deadline | Guards a different request phase | Separate business/DB/client/proxy timeouts |
+| Enabling virtual threads while trusting `threads.max` cap | Thread model changed | Runtime metrics and backpressure |
+| Ignoring shared Executors | Connector attributes can be ignored | Tune/observe the Executor |
+| Enabling Boot access logs in an external WAR | Container-level Valves have another owner | Host/Context `AccessLogValve` |
+| Putting real keystore passwords in YAML | Leaks secrets in repos/logs | Secret manager/secure property source |
+| Trusting all forwarded headers from the Internet | Host/scheme spoofing | Trusted proxy boundaries |
+| Raising upload caps in Tomcat alone | Proxy/Spring multipart still enforce caps | Inspect the entire chain |
+| Reading PID/port from a different node | Wrong evidence, misdiagnosis | Correlate exact node/release |
+| Skipping tests after upgrades | Defaults/API/property semantics shift | Regression tests and JMX verification |
 
-## 36. Checklist trước khi áp dụng production
+## 36. Pre-Production Checklist
 
-### Xác định owner
+### Identify Ownership
 
-- [ ] Đã xác định embedded JAR, executable WAR hay WAR trong external Tomcat.
-- [ ] Đã xác định Servlet Tomcat hay reactive Netty/Jetty.
-- [ ] Boot version, Tomcat version và Servlet baseline phù hợp.
-- [ ] Biết process, cổng, Context và Connector phục vụ traffic thật.
-- [ ] Nếu external, đã xác định `CATALINA_BASE`, `server.xml` và các WAR dùng chung Connector.
+- [ ] Confirmed embedded JAR, executable WAR, or WAR in external Tomcat.
+- [ ] Confirmed Servlet Tomcat vs. reactive Netty/Jetty.
+- [ ] Boot version, Tomcat version, and Servlet baseline align.
+- [ ] Identified exact process, port, Context, and Connector serving real traffic.
+- [ ] If external, identified `CATALINA_BASE`, `server.xml`, and sibling WARs sharing the Connector.
 
-### Property và units
+### Properties and Units
 
-- [ ] Key tồn tại trong Common Application Properties của Boot version đang dùng.
-- [ ] Không tự đổi XML camelCase thành Boot kebab-case nếu chưa tra docs.
-- [ ] Đã kiểm tra profile/config import/env/CLI override.
-- [ ] Đơn vị `Duration` của Boot khác integer milliseconds ở Tomcat XML được hiểu đúng.
-- [ ] Không nhầm `server.tomcat.threads.max` với `spring.task.execution.*`.
-- [ ] Không nhầm `maxConnections`, `acceptCount` và `maxThreads`.
-- [ ] Đã kiểm tra multiple Connectors, shared Executor, virtual threads.
-- [ ] Không nhầm form POST, multipart, maxSwallowSize và proxy body limit.
-- [ ] Đã phân biệt connectionTimeout, keepAliveTimeout, business/DB/proxy timeout.
+- [ ] Every key exists in Common Application Properties for the running Boot version.
+- [ ] Not converting XML camelCase to Boot kebab-case blindly without checking docs.
+- [ ] Audited profile/config import/env/CLI overrides.
+- [ ] Properly distinguished Boot `Duration` units vs. Tomcat XML integer milliseconds.
+- [ ] Not confusing `server.tomcat.threads.max` with `spring.task.execution.*`.
+- [ ] Not confusing `maxConnections`, `acceptCount`, and `maxThreads`.
+- [ ] Checked for multiple Connectors, shared Executors, and virtual threads.
+- [ ] Not confusing form POST, multipart, `maxSwallowSize`, and proxy body limits.
+- [ ] Distinguished `connectionTimeout`, `keepAliveTimeout`, and business/DB/proxy timeouts.
 
-### Security và vận hành
+### Security and Operations
 
-- [ ] TLS được cấu hình ở embedded Connector, external Tomcat hoặc proxy theo architecture thật.
-- [ ] Forwarded headers chỉ được tin từ proxy được phép.
-- [ ] Cookie path/secure/redirect không lỗi sau TLS termination.
-- [ ] Không để credential/keystore password trong repo, startup log hoặc Actuator public.
-- [ ] AccessLogValve/logging config thuộc đúng container và không ghi PII/token.
-- [ ] JVM memory/GC options và JDBC pool được quản lý ở tầng riêng.
+- [ ] TLS configured on embedded Connector, external Tomcat, or proxy per real architecture.
+- [ ] Forwarded headers trusted solely from authorized proxies.
+- [ ] Cookie path/secure/redirects verified behind TLS termination.
+- [ ] Zero credentials/keystore passwords in repos, startup logs, or public Actuator.
+- [ ] `AccessLogValve`/logging belongs to the right container and logs no PII/tokens.
+- [ ] JVM memory/GC flags and JDBC pools managed at their own layers.
 
-### Kiểm chứng
+### Verification
 
-- [ ] Đã xác minh effective Spring property source.
-- [ ] Đã xác minh **runtime** Connector/ProtocolHandler/Executor bằng JMX/API.
-- [ ] Có test cho port, timeouts, header/body limits, access logs và health.
-- [ ] Kiểm thử staging trên đúng version và workload.
-- [ ] Có canary/rollback; thay đổi external Connector đã đánh giá tác động tất cả WAR.
-- [ ] Monitoring p95/p99, errors, CPU/GC, busy threads và JDBC waits sau thay đổi.
-- [ ] Có evidence trước/sau và người chịu trách nhiệm duyệt cấu hình.
+- [ ] Verified effective Spring property sources.
+- [ ] Verified **runtime** Connector/`ProtocolHandler`/Executor via JMX/APIs.
+- [ ] Tested ports, timeouts, header/body limits, access logs, and health.
+- [ ] Tested staging on exact versions and realistic workload.
+- [ ] Canary/rollback ready; external Connector edits assessed across all sibling WARs.
+- [ ] Monitoring p95/p99, errors, CPU/GC, busy threads, and JDBC waits post-change.
+- [ ] Recorded before/after evidence and configuration approver.
 
-## 37. Kết quả cần đạt sau bài học
+## 37. Learning Outcomes
 
-Sau khi hoàn thành, người học có thể:
+Upon completion, learners can:
 
-1. Giải thích Spring Boot property binding khác Tomcat Connector XML attributes thế nào.
-2. Chỉ ra owner của Connector trong embedded JAR, executable WAR và external WAR.
-3. Đọc bản đồ ánh xạ từ `server.tomcat.threads.max` sang `maxThreads` và các key tương tự.
-4. Phân biệt `maxThreads`, `maxConnections`, `acceptCount`, keepalive và initial request timeout.
-5. Hiểu rằng tên property không nhất thiết là camelCase → kebab-case.
-6. Dùng `application.yml` đúng nơi và biết property source có thể override.
-7. Tạo `TomcatServletWebServerFactory` customizer trong embedded Boot 3.5 khi thực sự cần.
-8. Giải thích vì sao shared Executor/virtual threads làm thread-pool property không còn là giới hạn mong đợi.
-9. Phân biệt cấu hình TLS, forwarded headers, AccessLogValve và upload limits ở các tầng khác nhau.
-10. Kiểm tra Spring Environment **và** runtime JMX để có bằng chứng property hiệu lực.
-11. Tự làm lab so sánh embedded Tomcat với WAR trong external container.
-12. Thiết kế regression test và runbook khi nâng cấp Boot/Tomcat.
+1. Explain how Spring Boot property binding differs from Tomcat Connector XML attributes.
+2. Identify Connector ownership in embedded JAR, executable WAR, and external WAR modes.
+3. Read the mapping from `server.tomcat.threads.max` to `maxThreads` and sibling keys.
+4. Distinguish `maxThreads`, `maxConnections`, `acceptCount`, keep-alive, and initial request timeouts.
+5. Explain why property names are not mechanically camelCase → kebab-case.
+6. Place `application.yml` in the right scope and account for property source precedence.
+7. Write a `TomcatServletWebServerFactory` customizer in embedded Boot 3.5 when genuinely needed.
+8. Explain why shared Executors/virtual threads render Connector thread-pool properties ineffective caps.
+9. Separate TLS, forwarded headers, `AccessLogValve`, and upload limits across architectural layers.
+10. Inspect both Spring `Environment` **and** runtime JMX as proof a property took effect.
+11. Run hands-on labs comparing embedded Tomcat against WARs in external containers.
+12. Design regression tests and runbooks for Boot/Tomcat upgrades.
 
-**Kết luận:** Cấu hình đúng không chỉ là viết đúng key. Bạn phải biết **ai sở hữu thành phần**, **property thuộc lớp nào**, **đơn vị/semantics của nó** và **giá trị thực tế đã được runtime áp dụng hay chưa**. Phân biệt rạch ròi Spring Boot properties với Tomcat Connector attributes giúp tránh tuning vô hiệu, giảm sự cố trong môi trường nhiều WAR và cải thiện khả năng vận hành production.
+**Conclusion:** Proper configuration is more than typing the right key. You must know **who owns the component**, **which layer the property belongs to**, **its units and semantics**, and **whether runtime actually applied it**. Clearly separating Spring Boot properties from Tomcat Connector attributes avoids ineffective tuning, prevents multi-WAR surprises, and improves production reliability.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/): `server.tomcat.*`, `server.ssl.*`, `server.forward-headers-strategy` và defaults.
-- [Spring Boot 3.5 — Embedded Web Servers](https://docs.spring.io/spring-boot/3.5/how-to/webserver.html): cấu hình embedded server, thêm Connectors và customizers.
-- [Spring Boot 3.5 API — TomcatServletWebServerFactory](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/web/embedded/tomcat/TomcatServletWebServerFactory.html): `addConnectorCustomizers` và extension points.
-- [Spring Boot 3.5 — Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html): Environment, profile, property precedence và relaxed binding.
-- [Spring Boot 3.5 — SpringApplication / Virtual Threads](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html): `spring.threads.virtual.enabled` và hiệu lực thread-pool settings.
-- [Spring Boot 4.0 — Common Application Properties](https://docs.spring.io/spring-boot/4.0/appendix/application-properties/): đối chiếu tên/default khi nâng cấp.
-- [Spring Boot 4 — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html): Servlet baseline và embedded Tomcat 11.
-- [Apache Tomcat 10.1 — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): `maxThreads`, `maxConnections`, `acceptCount`, `connectionTimeout`, `keepAliveTimeout` và form limits.
-- [Apache Tomcat 10.1 — Executor](https://tomcat.apache.org/tomcat-10.1-doc/config/executor.html): shared Executor và thread limits.
+- [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/): `server.tomcat.*`, `server.ssl.*`, `server.forward-headers-strategy`, and defaults.
+- [Spring Boot 3.5 — Embedded Web Servers](https://docs.spring.io/spring-boot/3.5/how-to/webserver.html): embedded server configuration, adding Connectors, and customizers.
+- [Spring Boot 3.5 API — TomcatServletWebServerFactory](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/web/embedded/tomcat/TomcatServletWebServerFactory.html): `addConnectorCustomizers` and extension points.
+- [Spring Boot 3.5 — Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html): `Environment`, profiles, property precedence, and relaxed binding.
+- [Spring Boot 3.5 — SpringApplication / Virtual Threads](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html): `spring.threads.virtual.enabled` and thread-pool setting behavior.
+- [Spring Boot 4.0 — Common Application Properties](https://docs.spring.io/spring-boot/4.0/appendix/application-properties/): cross-checking names/defaults when upgrading.
+- [Spring Boot 4 — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html): Servlet baseline and embedded Tomcat 11.
+- [Apache Tomcat 10.1 — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): `maxThreads`, `maxConnections`, `acceptCount`, `connectionTimeout`, `keepAliveTimeout`, and form limits.
+- [Apache Tomcat 10.1 — Executor](https://tomcat.apache.org/tomcat-10.1-doc/config/executor.html): shared Executor and thread limits.
 - [Apache Tomcat 10.1 — SSL/TLS Configuration](https://tomcat.apache.org/tomcat-10.1-doc/ssl-howto.html): TLS Connector/`SSLHostConfig`.
-- [Apache Tomcat 10.1 — AccessLogValve](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): access log và container Valves.
-- [Apache Tomcat 10.1 — Monitoring and Management](https://tomcat.apache.org/tomcat-10.1-doc/monitoring.html): JMX và runtime verification.
-
+- [Apache Tomcat 10.1 — AccessLogValve](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): access logs and container Valves.
+- [Apache Tomcat 10.1 — Monitoring and Management](https://tomcat.apache.org/tomcat-10.1-doc/monitoring.html): JMX and runtime verification.

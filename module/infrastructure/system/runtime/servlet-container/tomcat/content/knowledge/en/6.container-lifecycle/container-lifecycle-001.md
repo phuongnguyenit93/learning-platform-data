@@ -1,46 +1,46 @@
-# Khởi tạo, start, stop và destroy của thành phần Tomcat
+# Initialization, Start, Stop, and Destroy of Tomcat Components
 
-Apache Tomcat quản lý vòng đời của nhiều thành phần từ cấp server đến từng ứng dụng web. Các thao tác **init**, **start**, **stop** và **destroy** đưa thành phần qua những trạng thái xác định: khởi tạo tài nguyên, bắt đầu phục vụ, ngừng phục vụ và giải phóng tài nguyên. Tomcat phối hợp vòng đời của Server, Service, Engine, Host, Context, Wrapper, Connector và các thành phần liên quan để một request chỉ được nhận khi hạ tầng cần thiết đã sẵn sàng.
+Apache Tomcat manages the lifecycle of many components from the server level down to individual web applications. The **init**, **start**, **stop**, and **destroy** operations transition a component through defined states: initializing resources, starting service, stopping service, and releasing resources. Tomcat coordinates the lifecycles of Server, Service, Engine, Host, Context, Wrapper, Connector, and related components so that a request is only accepted once the required infrastructure is ready.
 
-Vòng đời nội bộ của container có liên quan tới vòng đời Servlet nhưng hai khái niệm không đồng nhất. Tomcat khởi động Connector và container; khi một web application được khởi động, container mới khởi tạo listener, filter và servlet của ứng dụng theo quy tắc tương ứng. Hiểu ranh giới này giúp bạn phân tích lỗi startup, deploy, reload và shutdown mà không nhầm lẫn log của server với callback của ứng dụng.
+The container's internal lifecycle is related to the Servlet lifecycle, but the two concepts are not identical. Tomcat starts the Connector and container; when a web application is started, the container then initializes the application's listeners, filters, and servlets according to their respective rules. Understanding this boundary helps you analyze startup, deployment, reload, and shutdown errors without confusing server logs with application callbacks.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích ý nghĩa của init, start, stop và destroy trong Tomcat.
-- Đọc các trạng thái chính của `Lifecycle` và nhận biết trạng thái `FAILED`.
-- Mô tả cách vòng đời được phối hợp từ Server/Service xuống Engine/Host/Context/Wrapper và Connector.
-- Phân biệt vòng đời container với vòng đời Servlet, Filter và ServletContext listener.
-- Hiểu vai trò của `LifecycleListener`, sự kiện lifecycle và background processing.
-- Phân tích log startup/shutdown, xử lý lỗi khởi tạo và thiết kế shutdown có trật tự.
+- Explain the meaning of init, start, stop, and destroy in Tomcat.
+- Read the main states of `Lifecycle` and recognize the `FAILED` state.
+- Describe how the lifecycle is coordinated from Server/Service down to Engine/Host/Context/Wrapper and Connector.
+- Distinguish the container lifecycle from the Servlet, Filter, and ServletContext listener lifecycles.
+- Understand the role of `LifecycleListener`, lifecycle events, and background processing.
+- Analyze startup/shutdown logs, handle initialization errors, and design an orderly shutdown.
 
-## 1. Lifecycle là gì?
+## 1. What Is Lifecycle?
 
-Trong Tomcat, nhiều thành phần nội bộ triển khai interface `org.apache.catalina.Lifecycle`. Interface này cung cấp các thao tác và trạng thái vòng đời chung, cho phép thành phần cha điều khiển thành phần con theo một quy trình nhất quán.
+In Tomcat, many internal components implement the `org.apache.catalina.Lifecycle` interface. This interface provides common lifecycle operations and states, allowing a parent component to control child components through a consistent process.
 
-Các thao tác thường gặp:
+Common operations:
 
-| Thao tác | Ý nghĩa | Kết quả mong đợi |
+| Operation | Meaning | Expected Result |
 |---|---|---|
-| `init()` | Khởi tạo tài nguyên và cấu trúc nội bộ cần thiết | Thành phần sẵn sàng để start, nhưng chưa nhất thiết nhận request |
-| `start()` | Kích hoạt thành phần và các hoạt động runtime | Thành phần chuyển sang trạng thái phục vụ hoặc sẵn sàng thực hiện nhiệm vụ |
-| `stop()` | Ngừng hoạt động runtime theo quy trình | Thành phần không tiếp tục nhận công việc mới và giải phóng tài nguyên hoạt động |
-| `destroy()` | Giải phóng tài nguyên còn lại và kết thúc vòng đời đối tượng | Thành phần được loại khỏi vòng đời; không dùng lại như một instance đang hoạt động |
+| `init()` | Initialize required resources and internal structures | The component is ready to start, though not necessarily accepting requests yet |
+| `start()` | Activate the component and runtime operations | The component transitions to a serving state or becomes ready to perform its tasks |
+| `stop()` | Stop runtime operations in an orderly manner | The component stops accepting new work and releases active resources |
+| `destroy()` | Release remaining resources and end the object lifecycle | The component is removed from the lifecycle; not reused as an active instance |
 
-Một thành phần có thể giữ lại cấu trúc sau `stop()` để được `start()` lại, tùy loại thành phần và trạng thái. `destroy()` là bước kết thúc vòng đời đối tượng; muốn tạo lại sau destroy, container phải tạo instance mới.
+A component may retain its structure after `stop()` so that it can be `start()`ed again, depending on the component type and state. `destroy()` is the step that ends the object's lifecycle; to recreate it after destroy, the container must create a new instance.
 
-### 1.1. Bốn thao tác không có cùng mục đích
+### 1.1. The Four Operations Do Not Share the Same Purpose
 
-Ví dụ, một Connector có thể được `init()` để tạo và cấu hình ProtocolHandler/Endpoint, sau đó `start()` để mở cổng và bắt đầu nhận kết nối. Khi stop, Connector dừng tiếp nhận kết nối và giải phóng các tài nguyên hoạt động. Khi destroy, nó hoàn tất việc giải phóng những tài nguyên gắn với đối tượng Connector.
+For example, a Connector can be `init()`ed to create and configure the ProtocolHandler/Endpoint, then `start()`ed to open the port and begin accepting connections. On stop, the Connector stops accepting connections and releases active resources. On destroy, it finishes releasing resources tied to the Connector object.
 
-Tương tự, Context có thể được khởi tạo và start để triển khai ứng dụng; stop để ứng dụng ngừng phục vụ và giải phóng tài nguyên runtime; destroy khi Context bị loại bỏ hoàn toàn. Không nên xem `init()` là đồng nghĩa với `start()`, hoặc xem `stop()` là xóa toàn bộ cấu hình của ứng dụng.
+Similarly, a Context can be initialized and started to deploy an application; stopped to make the application stop serving and release runtime resources; destroyed when the Context is completely removed. You should not treat `init()` as synonymous with `start()`, or treat `stop()` as deleting all configuration of the application.
 
-Ở nhiều implementation dựa trên `LifecycleBase`, nếu gọi `start()` khi đối tượng còn ở trạng thái `NEW`, lớp cơ sở sẽ thực hiện `init()` trước rồi mới start. Điều này giúp caller không phải luôn gọi hai phương thức riêng, nhưng hai giai đoạn vẫn có ý nghĩa khác nhau và có thể phát ra các lifecycle event riêng.
+In many implementations based on `LifecycleBase`, if `start()` is called while the object is still in the `NEW` state, the base class executes `init()` first before starting. This saves callers from always having to invoke both methods separately, though the two phases still carry distinct meanings and can emit separate lifecycle events.
 
-## 2. Các trạng thái Lifecycle
+## 2. Lifecycle States
 
-Tomcat biểu diễn tiến trình vòng đời bằng `org.apache.catalina.LifecycleState`. Các trạng thái thường gặp trong một chu trình thành công:
+Tomcat represents lifecycle progression using `org.apache.catalina.LifecycleState`. Common states in a successful cycle:
 
 ```text
 NEW
@@ -73,172 +73,172 @@ INITIALIZING -> INITIALIZED
                 DESTROYED
 ```
 
-Nếu một thao tác lifecycle gặp lỗi nghiêm trọng, thành phần có thể chuyển sang `FAILED`. Việc xử lý tiếp theo phụ thuộc trạng thái hiện tại và implementation; log phải được xem để biết thành phần nào lỗi và bước cleanup nào đã chạy.
+If a lifecycle operation encounters a critical error, the component can transition to `FAILED`. Subsequent handling depends on the current state and implementation; logs must be checked to see which component failed and which cleanup steps ran.
 
-| Trạng thái | Diễn giải |
+| State | Interpretation |
 |---|---|
-| `NEW` | Đối tượng vừa được tạo, chưa init |
-| `INITIALIZING` | Đang chạy logic khởi tạo |
-| `INITIALIZED` | Đã init thành công |
-| `STARTING_PREP` | Đang chuẩn bị start và phát sự kiện trước start |
-| `STARTING` | Đang thực hiện logic start |
-| `STARTED` | Đã start thành công |
-| `STOPPING_PREP` | Đang chuẩn bị stop |
-| `STOPPING` | Đang thực hiện logic stop |
-| `STOPPED` | Đã stop; một số thành phần có thể được start lại |
-| `DESTROYING` | Đang giải phóng tài nguyên cuối cùng |
-| `DESTROYED` | Đã destroy |
-| `FAILED` | Một thao tác lifecycle thất bại; cần xem log và trạng thái thành phần |
+| `NEW` | Object was just created, not yet initialized |
+| `INITIALIZING` | Running initialization logic |
+| `INITIALIZED` | Initialized successfully |
+| `STARTING_PREP` | Preparing to start and firing pre-start events |
+| `STARTING` | Executing start logic |
+| `STARTED` | Started successfully |
+| `STOPPING_PREP` | Preparing to stop |
+| `STOPPING` | Executing stop logic |
+| `STOPPED` | Stopped; some components can be started again |
+| `DESTROYING` | Releasing final resources |
+| `DESTROYED` | Destroyed |
+| `FAILED` | A lifecycle operation failed; check logs and component state |
 
-Các trạng thái trung gian như `STARTING_PREP` và `STOPPING_PREP` giúp listener quan sát được thời điểm trước khi logic chính chạy. Một số thành phần có thể bỏ qua hoặc không hiển thị mọi trạng thái trung gian trong log thông thường.
+Intermediate states such as `STARTING_PREP` and `STOPPING_PREP` help listeners observe the moment right before main logic runs. Some components may skip or not display every intermediate state in normal logs.
 
-### 2.1. LifecycleBase và các phương thức nội bộ
+### 2.1. LifecycleBase and Internal Methods
 
-Nhiều implementation Tomcat kế thừa `LifecycleBase`. Lớp cơ sở này cung cấp phần điều phối trạng thái, kiểm soát lời gọi lifecycle hợp lệ và phát sự kiện. Thành phần con thường triển khai các hook như:
+Many Tomcat implementations inherit from `LifecycleBase`. This base class provides state coordination, validation of valid lifecycle calls, and event emission. Child components typically implement hooks such as:
 
-- `initInternal()` để khởi tạo tài nguyên.
-- `startInternal()` để bắt đầu hoạt động.
-- `stopInternal()` để ngừng hoạt động.
-- `destroyInternal()` để giải phóng tài nguyên.
+- `initInternal()` to initialize resources.
+- `startInternal()` to begin operation.
+- `stopInternal()` to cease operation.
+- `destroyInternal()` to release resources.
 
-Các phương thức hook này là chi tiết triển khai nội bộ; ứng dụng web thông thường không nên gọi trực tiếp. Người vận hành tương tác qua cấu hình Tomcat, lệnh quản trị, JMX hoặc service manager. Khi viết thành phần mở rộng Tomcat, cần tuân thủ hợp đồng Lifecycle và tài liệu của phiên bản đang dùng.
+These hook methods are internal implementation details; ordinary web applications should not call them directly. Operators interact through Tomcat configuration, administrative commands, JMX, or a service manager. When writing Tomcat extension components, adhere to the Lifecycle contract and documentation for the version in use.
 
-## 3. Vòng đời ở cấp Server và Service
+## 3. Lifecycle at the Server and Service Levels
 
-Tomcat tổ chức các thành phần chính theo cây:
+Tomcat organizes its core components as a tree:
 
 ```text
 Server
 └── Service
-    ├── Executor (nếu cấu hình)
-    ├── Connector (một hoặc nhiều)
+    ├── Executor (if configured)
+    ├── Connector (one or more)
     └── Engine
         └── Host
             └── Context (web application)
                 └── Wrapper (Servlet)
 ```
 
-Server là đối tượng gốc của một tiến trình Tomcat. Server chứa một hoặc nhiều Service. Service kết hợp một Engine với các Connector để kết nối tầng giao thức với container. Engine quản lý định tuyến tới Host; Host quản lý các Context; Context đại diện cho một web application; Wrapper đại diện cho một servlet trong ứng dụng.
+Server is the root object of a Tomcat process. Server contains one or more Services. A Service combines one Engine with Connectors to connect the protocol layer with the container. Engine manages routing to Hosts; Host manages Contexts; Context represents a web application; Wrapper represents a servlet within the application.
 
-### 3.1. Khởi tạo và start Server
+### 3.1. Initializing and Starting Server
 
-Khi Tomcat khởi động qua bootstrap script hoặc service manager, cấu hình được đọc và đối tượng Server cùng các thành phần con được tạo. Quá trình init chuẩn bị tài nguyên và cấu trúc nội bộ. Quá trình start kích hoạt các thành phần cần thiết để server phục vụ.
+When Tomcat starts via a bootstrap script or service manager, configuration is read and the Server object along with its child components are created. The init process prepares resources and internal structures. The start process activates the components needed for the server to serve traffic.
 
-Ở mức khái niệm, quá trình này gồm:
+Conceptually, this process consists of:
 
-1. Bootstrap tạo và cấu hình Server từ cấu hình hiệu lực.
-2. Server khởi tạo các Service và các thành phần thuộc Service.
-3. Service chuẩn bị Engine, Connector, Executor và các thành phần liên quan.
-4. Engine/Host/Context khởi động container và các ứng dụng được triển khai.
-5. Connector bắt đầu nhận kết nối khi các thành phần cần thiết đã sẵn sàng theo trình tự của implementation.
-6. Server đi vào trạng thái hoạt động và cơ chế await chờ tín hiệu shutdown.
+1. Bootstrap creates and configures Server from the effective configuration.
+2. Server initializes Services and components belonging to each Service.
+3. Service prepares Engine, Connector, Executor, and related components.
+4. Engine/Host/Context start the container and deployed applications.
+5. Connector begins accepting connections when required components are ready according to the implementation's sequence.
+6. Server enters the active state and the await mechanism waits for a shutdown signal.
 
-Đây là mô hình logic để hiểu quan hệ phụ thuộc. Thứ tự chi tiết giữa Executor, MapperListener, container, Connector và các listener có thể khác theo phiên bản Tomcat và cấu hình. Khi cần điều tra một bước cụ thể, hãy đối chiếu log startup và tài liệu đúng phiên bản.
+This is a logical model for understanding dependency relationships. The exact order among Executor, MapperListener, container, Connector, and listeners can vary by Tomcat version and configuration. When investigating a specific step, cross-check startup logs and documentation for the exact version.
 
-### 3.2. Service phối hợp Connector và Engine
+### 3.2. Service Coordinates Connector and Engine
 
-Service gắn Connector với Engine. Connector tiếp nhận giao thức từ client; Engine định tuyến request tới Host/Context tương ứng. Một Service có thể có nhiều Connector, ví dụ HTTP và HTTPS, cùng phục vụ một Engine.
+Service binds Connectors to an Engine. Connectors accept protocols from clients; Engine routes requests to the corresponding Host/Context. A Service can have multiple Connectors, such as HTTP and HTTPS, serving the same Engine.
 
-Khi Service stop, Tomcat cần phối hợp việc dừng Connector và container. Mục tiêu vận hành là ngăn request mới đi vào trong khi các thành phần đang xử lý được dừng theo cơ chế của container. Connector có thể được pause trước khi dừng để hạn chế tiếp nhận request mới. Cách drain request đang chạy và timeout chờ phụ thuộc connector, phiên bản, cấu hình và cách triển khai shutdown.
+When Service stops, Tomcat must coordinate stopping Connectors and the container. The operational goal is to prevent new requests from entering while in-flight components are stopped according to the container's mechanism. Connectors may be paused before stopping to limit acceptance of new requests. How in-flight requests are drained and wait timeouts behave depends on the connector, version, configuration, and shutdown implementation.
 
-## 4. Vòng đời của Engine, Host, Context và Wrapper
+## 4. Lifecycle of Engine, Host, Context, and Wrapper
 
-Các đối tượng container của Catalina cũng có vòng đời riêng. Thành phần cha quản lý các thành phần con và điều phối việc start/stop để cấu trúc định tuyến luôn nhất quán.
+Catalina container objects also have their own lifecycles. Parent components manage child components and coordinate start/stop so the routing structure remains consistent.
 
-### 4.1. Engine và Host
+### 4.1. Engine and Host
 
-Engine là container cấp cao xử lý request sau Connector/Adapter. Engine chọn Host dựa trên thông tin máy chủ của request và cấu hình virtual host. Host quản lý các ứng dụng web (Context) thuộc máy chủ ảo đó.
+Engine is the top-level container processing requests after the Connector/Adapter. Engine selects a Host based on the request's host information and virtual host configuration. Host manages the web applications (Contexts) belonging to that virtual host.
 
-Khi Engine hoặc Host start, các thành phần con được khởi động theo cấu trúc container. Khi stop, chúng điều phối việc dừng các Context và tài nguyên liên quan. Một lỗi ở Host có thể ảnh hưởng nhiều ứng dụng trong Host đó; lỗi ở một Context thường giới hạn trong ứng dụng tương ứng, dù vẫn có thể ảnh hưởng tài nguyên chung của instance.
+When Engine or Host starts, child components are started according to the container structure. When stopping, they coordinate stopping Contexts and related resources. An error at the Host level can affect multiple applications within that Host; an error in a single Context is usually isolated to that application, though it can still affect shared instance resources.
 
-### 4.2. Context đại diện cho web application
+### 4.2. Context Represents a Web Application
 
-Context quản lý một ứng dụng web, bao gồm class loader của ứng dụng, tài nguyên, session manager, pipeline, listener, filter và Wrapper. Khi Context start, Tomcat triển khai ứng dụng và chuẩn bị các thành phần cần thiết để nhận request.
+Context manages a web application, including its application class loader, resources, session manager, pipeline, listeners, filters, and Wrappers. When Context starts, Tomcat deploys the application and prepares the components needed to receive requests.
 
-Khi Context stop hoặc reload, ứng dụng ngừng nhận request mới theo cơ chế container; các thành phần ứng dụng được thông báo và giải phóng. Class loader của ứng dụng được dừng/loại bỏ để cho phép giải phóng lớp và tài nguyên thuộc ứng dụng. Nếu ứng dụng giữ thread, ThreadLocal, JDBC driver đăng ký toàn cục hoặc tài nguyên static mà không giải phóng, việc reload nhiều lần có thể gây rò rỉ bộ nhớ hoặc giữ tham chiếu tới class loader cũ.
+When Context stops or reloads, the application stops accepting new requests according to container mechanisms; application components are notified and released. The application's class loader is stopped/discarded to allow classes and resources belonging to the application to be freed. If the application holds onto threads, ThreadLocals, globally registered JDBC drivers, or static resources without releasing them, repeated reloads can cause memory leaks or retain references to the old class loader.
 
-### 4.3. Wrapper đại diện cho Servlet
+### 4.3. Wrapper Represents a Servlet
 
-Wrapper quản lý một servlet cụ thể trong Context. Wrapper điều phối việc tạo instance servlet, gọi `init()`, đưa request vào `service()` và gọi `destroy()` khi servlet bị dỡ bỏ theo vòng đời ứng dụng.
+Wrapper manages a specific servlet inside a Context. Wrapper coordinates instantiating the servlet, calling `init()`, dispatching requests to `service()`, and calling `destroy()` when the servlet is unloaded during the application lifecycle.
 
-Không phải servlet nào cũng được tạo ngay khi Context start. Servlet có `load-on-startup` có thể được khởi tạo khi ứng dụng khởi động; servlet lazy-load có thể chỉ được tạo khi request đầu tiên tới mapping tương ứng. Vì vậy, một ứng dụng có thể deploy thành công nhưng lỗi khởi tạo servlet chỉ xuất hiện ở request đầu tiên.
+Not every servlet is created immediately when Context starts. Servlets with `load-on-startup` can be initialized when the application starts; lazy-load servlets may only be created when the first request arrives for their mapping. Therefore, an application can deploy successfully while a servlet initialization error only surfaces on the first request.
 
-## 5. Vòng đời Servlet khác vòng đời container
+## 5. Servlet Lifecycle Differs from Container Lifecycle
 
-Servlet API định nghĩa vòng đời của một servlet instance. Một servlet thường được tạo một instance cho mapping/cấu hình tương ứng trong ứng dụng, sau đó xử lý nhiều request; nó không được tạo mới cho mỗi request.
+The Servlet API defines the lifecycle of a servlet instance. A servlet is typically instantiated once per corresponding mapping/configuration in the application, then handles many requests; it is not created anew for each request.
 
 ```text
-Context khởi động
+Context starts
       |
       v
-Wrapper chuẩn bị Servlet
+Wrapper prepares Servlet
       |
       v
-Tạo instance Servlet
+Create Servlet instance
       |
       v
-init(ServletConfig)       gọi một lần cho instance
+init(ServletConfig)       called once per instance
       |
       v
-service(request,response) gọi cho từng request
+service(request,response) called per request
       |
       v
-destroy()                 gọi trước khi instance bị loại bỏ
+destroy()                 called before instance is discarded
       |
       v
-Instance Servlet kết thúc
+Servlet instance ends
 ```
 
 ### 5.1. `init()`
 
-Container tạo servlet instance rồi gọi `init(ServletConfig)`. Đây là nơi servlet đọc cấu hình khởi tạo và chuẩn bị tài nguyên cần thiết. Nếu init thất bại, ví dụ ném `ServletException` hoặc báo `UnavailableException`, servlet có thể không sẵn sàng phục vụ request. Lỗi thường xuất hiện trong log Context/Wrapper hoặc log ứng dụng.
+The container creates the servlet instance and then calls `init(ServletConfig)`. This is where the servlet reads initialization parameters and prepares necessary resources. If init fails—for example, by throwing `ServletException` or reporting `UnavailableException`—the servlet may not be ready to serve requests. Errors typically appear in Context/Wrapper logs or application logs.
 
 ### 5.2. `service()`
 
-Container gọi `service()` cho mỗi request. Với `HttpServlet`, phương thức này phân phối tới `doGet`, `doPost`, `doPut`, `doDelete` và các phương thức HTTP tương ứng. Nhiều request có thể được xử lý đồng thời trên cùng servlet instance bởi nhiều worker thread.
+The container calls `service()` for each request. For `HttpServlet`, this method dispatches to `doGet`, `doPost`, `doPut`, `doDelete`, and corresponding HTTP methods. Multiple requests can be processed concurrently on the same servlet instance by multiple worker threads.
 
-Vì vậy, servlet phải được thiết kế an toàn khi truy cập đồng thời. Không lưu dữ liệu riêng của một request trong field mutable dùng chung nếu không có đồng bộ phù hợp. Dữ liệu request nên nằm trong biến cục bộ hoặc đối tượng request-scoped; các tài nguyên chia sẻ cần cơ chế đồng bộ hoặc pool thích hợp.
+Therefore, servlets must be designed to be thread-safe under concurrent access. Do not store request-specific data in shared mutable fields without proper synchronization. Request data should reside in local variables or request-scoped objects; shared resources require appropriate synchronization or pooling.
 
 ### 5.3. `destroy()`
 
-Khi servlet được dỡ bỏ do Context stop, reload hoặc shutdown, container gọi `destroy()` để servlet giải phóng tài nguyên do nó sở hữu. Ví dụ, servlet có thể đóng executor do chính nó tạo, dừng scheduler, đóng file handle hoặc giải phóng client kết nối ngoài.
+When a servlet is unloaded due to Context stop, reload, or shutdown, the container calls `destroy()` so the servlet can release resources it owns. For example, a servlet may shut down an executor it created, stop a scheduler, close file handles, or release external client connections.
 
-`destroy()` không nên chờ vô hạn. Một ứng dụng cần có timeout cho tác vụ nền và cơ chế dừng hợp tác. Container không thể bảo đảm giải phóng mọi tài nguyên do ứng dụng tạo nếu ứng dụng không quản lý vòng đời của chúng.
+`destroy()` should not wait indefinitely. An application needs timeouts for background tasks and a cooperative shutdown mechanism. The container cannot guarantee releasing every resource created by the application if the application does not manage their lifecycles.
 
-### 5.4. Filter và ServletContext listener
+### 5.4. Filters and ServletContext Listeners
 
-Filter cũng có vòng đời khởi tạo, xử lý và hủy: `init(FilterConfig)`, `doFilter()` và `destroy()`. Listener của ứng dụng nhận callback theo các sự kiện Servlet, ví dụ:
+Filters also have an initialization, processing, and destruction lifecycle: `init(FilterConfig)`, `doFilter()`, and `destroy()`. Application listeners receive callbacks for Servlet events, for example:
 
-- `ServletContextListener.contextInitialized()` khi web application được khởi tạo.
-- `ServletContextListener.contextDestroyed()` khi web application sắp kết thúc.
-- `ServletRequestListener` nhận sự kiện bắt đầu/kết thúc request nếu được đăng ký.
-- `HttpSessionListener` nhận sự kiện tạo/hủy session.
+- `ServletContextListener.contextInitialized()` when the web application is initialized.
+- `ServletContextListener.contextDestroyed()` when the web application is about to shut down.
+- `ServletRequestListener` receives request start/end events if registered.
+- `HttpSessionListener` receives session creation/destruction events.
 
-Các callback này thuộc Servlet API và vòng đời ứng dụng. Chúng không phải `LifecycleListener` của Tomcat.
+These callbacks belong to the Servlet API and application lifecycle. They are not Tomcat's `LifecycleListener`.
 
-## 6. LifecycleListener và Lifecycle event
+## 6. LifecycleListener and Lifecycle Events
 
-Tomcat cung cấp `LifecycleListener` để thành phần mở rộng hoặc listener cấu hình nhận thông báo khi một đối tượng Lifecycle thay đổi trạng thái. Listener nhận một `LifecycleEvent`, trong đó có đối tượng nguồn và loại sự kiện.
+Tomcat provides `LifecycleListener` so extensions or configured listeners receive notifications when a Lifecycle object changes state. The listener receives a `LifecycleEvent` containing the source object and event type.
 
-Một số loại sự kiện thường gặp:
+Some common event types:
 
-| Event | Thời điểm |
+| Event | Timing |
 |---|---|
-| `before_init` | Trước khi thành phần init |
-| `after_init` | Sau khi init hoàn tất |
-| `before_start` | Trước logic start |
-| `start` | Trong quá trình start, khi thành phần phát sự kiện start |
-| `after_start` | Sau khi start hoàn tất |
-| `before_stop` | Trước logic stop |
-| `stop` | Trong quá trình stop |
-| `after_stop` | Sau khi stop hoàn tất |
-| `before_destroy` | Trước khi destroy |
-| `after_destroy` | Sau khi destroy hoàn tất |
-| `periodic` | Sự kiện định kỳ từ thành phần có hỗ trợ |
+| `before_init` | Before the component initializes |
+| `after_init` | After initialization completes |
+| `before_start` | Before start logic |
+| `start` | During start, when the component fires the start event |
+| `after_start` | After start completes |
+| `before_stop` | Before stop logic |
+| `stop` | During stop |
+| `after_stop` | After stop completes |
+| `before_destroy` | Before destroy |
+| `after_destroy` | After destroy completes |
+| `periodic` | Periodic event from a component that supports it |
 
-Tên event được thể hiện bằng các hằng số trong `Lifecycle`; khi viết listener nên dùng hằng số tương ứng thay vì tự gõ chuỗi để tránh sai chính tả. Không phải mọi loại thành phần đều phát mọi event trong mọi phiên bản.
+Event names are represented by constants in `Lifecycle`; when writing listeners, use the corresponding constants instead of typing raw strings to avoid typos. Not every component type emits every event in every version.
 
-Ví dụ listener Java ở mức minh họa:
+Illustrative Java listener example:
 
 ```java
 import org.apache.catalina.Lifecycle;
@@ -253,167 +253,167 @@ public final class AuditLifecycleListener implements LifecycleListener {
         String state = source.getStateName();
         String eventType = event.getType();
 
-        // Ghi metadata vòng đời; tránh ghi secret hoặc dữ liệu nhạy cảm.
+        // Log lifecycle metadata; avoid logging secrets or sensitive data.
         System.out.printf("component=%s event=%s state=%s%n",
                 component, eventType, state);
     }
 }
 ```
 
-Listener cấu hình ở cấp Server có thể được khai báo trong `server.xml`:
+A listener configured at the Server level can be declared in `server.xml`:
 
 ```xml
 <Server port="8005" shutdown="SHUTDOWN">
     <Listener className="org.apache.catalina.startup.VersionLoggerListener" />
-    <!-- Các Service và thành phần khác -->
+    <!-- Other Services and components -->
 </Server>
 ```
 
-`VersionLoggerListener` là listener có sẵn dùng để ghi thông tin phiên bản/runtime khi khởi động. Nếu tự viết listener, lớp phải nằm trong phạm vi class loader có thể được Tomcat dùng để nạp listener; cách đóng gói phụ thuộc phạm vi cấu hình. Listener nên chạy nhanh, không block startup/shutdown và không ném lỗi không được xử lý trong callback.
+`VersionLoggerListener` is a built-in listener used to log version/runtime information at startup. If you write a custom listener, the class must reside in a class loader scope that Tomcat can use to load listeners; packaging depends on configuration scope. Listeners should execute quickly, not block startup/shutdown, and not throw unhandled exceptions in callbacks.
 
-### 6.1. Phân biệt hai loại listener
+### 6.1. Distinguishing the Two Types of Listeners
 
-| Loại listener | API | Phạm vi |
+| Listener Type | API | Scope |
 |---|---|---|
-| Lifecycle listener | `org.apache.catalina.LifecycleListener` | Thành phần nội bộ Tomcat như Server, Connector hoặc container |
-| Servlet context listener | `jakarta.servlet.ServletContextListener` (hoặc `javax.servlet` ở các phiên bản cũ) | Một web application |
-| Servlet request listener | `jakarta.servlet.ServletRequestListener` | Vòng đời request trong web application |
-| Session listener | `jakarta.servlet.http.HttpSessionListener` | Tạo/hủy session trong web application |
+| Lifecycle listener | `org.apache.catalina.LifecycleListener` | Tomcat internal components such as Server, Connector, or containers |
+| Servlet context listener | `jakarta.servlet.ServletContextListener` (or `javax.servlet` in older versions) | A single web application |
+| Servlet request listener | `jakarta.servlet.ServletRequestListener` | Request lifecycle within a web application |
+| Session listener | `jakarta.servlet.http.HttpSessionListener` | Session creation/destruction within a web application |
 
-Một `LifecycleListener` có thể quan sát việc Context start/stop, còn `ServletContextListener` chạy theo vòng đời ứng dụng web. Chọn đúng API theo mục tiêu: theo dõi container hay khởi tạo tài nguyên của ứng dụng.
+A `LifecycleListener` can observe Context start/stop, whereas `ServletContextListener` runs along the web application lifecycle. Choose the right API for your goal: observing the container or initializing application resources.
 
-### 6.2. Background processing và sự kiện định kỳ
+### 6.2. Background Processing and Periodic Events
 
-Một số container có cơ chế chạy công việc nền định kỳ thông qua `backgroundProcess()`. Cơ chế này được dùng cho những tác vụ bảo trì không cần thực hiện trên từng request, chẳng hạn kiểm tra trạng thái hoặc xử lý công việc định kỳ của thành phần quản lý tài nguyên. Với các container hỗ trợ, `backgroundProcessorDelay` điều khiển khoảng thời gian giữa các lần chạy background processor; giá trị và phạm vi kế thừa cần được kiểm tra theo loại container và phiên bản Tomcat.
+Some containers have a mechanism to run periodic background work via `backgroundProcess()`. This mechanism is used for maintenance tasks that do not need to run on every request, such as health checks or periodic tasks of resource management components. On supporting containers, `backgroundProcessorDelay` controls the interval between background processor runs; exact values and inheritance scopes should be verified for the container type and Tomcat version.
 
-Trong quá trình background processing, thành phần có thể phát `PERIODIC_EVENT` để LifecycleListener quan sát. Không nên dùng callback định kỳ cho tác vụ nặng hoặc blocking vì nó có thể ảnh hưởng tới hoạt động bảo trì của container. Tác vụ nghiệp vụ dài hạn nên được quản lý bởi scheduler riêng của ứng dụng, có cơ chế dừng rõ ràng trong vòng đời Context.
+During background processing, the component may emit `PERIODIC_EVENT` for LifecycleListeners to observe. Periodic callbacks should not be used for heavy or blocking tasks because they can impact container maintenance operations. Long-running business tasks should be managed by an application-owned scheduler with a clear shutdown mechanism tied to the Context lifecycle.
 
-## 7. Start, stop và reload một ứng dụng
+## 7. Starting, Stopping, and Reloading an Application
 
-Một Context có thể được start khi Tomcat khởi động, khi auto deployment phát hiện ứng dụng mới, hoặc khi ứng dụng được triển khai qua công cụ quản trị. Context cũng có thể được stop/reload độc lập mà không cần dừng toàn bộ Server, tùy cách quản trị và cấu hình.
+A Context can be started when Tomcat starts, when auto-deployment detects a new application, or when an application is deployed via administrative tools. A Context can also be stopped/reloaded independently without stopping the entire Server, depending on administration methods and configuration.
 
-Reload thường có nghĩa là dừng Context hiện tại và tạo lại hoặc khởi động lại ứng dụng theo cấu hình/artifact đang có. Điều này có thể tạo class loader mới. Reload hữu ích khi thay đổi ứng dụng trong môi trường phù hợp, nhưng không thay thế quy trình release có kiểm soát cho production; reload có thể làm mất session trong bộ nhớ, ngắt request và tạo khoảng thời gian ứng dụng không sẵn sàng.
+Reloading usually means stopping the current Context and recreating or restarting the application from the existing configuration/artifact. This can create a new class loader. Reloading is useful when changing an application in suitable environments, but it does not replace a controlled release process for production; reloading can lose in-memory sessions, interrupt requests, and create downtime while the application is unavailable.
 
-Trước khi reload, cần cân nhắc:
+Before reloading, consider:
 
-- Có request dài hoặc tác vụ nền đang chạy không?
-- Session được lưu trong bộ nhớ, persistent manager hay hệ thống bên ngoài?
-- Ứng dụng đã đóng pool, scheduler, thread và tài nguyên trong callback hủy chưa?
-- Artifact mới đã được kiểm thử và có bản rollback chưa?
-- Health check và load balancer có loại instance khỏi traffic trong thời gian reload không?
+- Are there long-running requests or background tasks executing?
+- Are sessions stored in memory, a persistent manager, or an external system?
+- Does the application close pools, schedulers, threads, and resources in destruction callbacks?
+- Has the new artifact been tested and is a rollback artifact available?
+- Do health checks and the load balancer remove the instance from traffic during reload?
 
-## 8. Shutdown Tomcat có trật tự
+## 8. Orderly Tomcat Shutdown
 
-Shutdown đúng cách giúp hạn chế request bị cắt giữa chừng, giảm lỗi ghi dữ liệu và cho phép ứng dụng giải phóng tài nguyên. Tomcat có thể được dừng bằng script, service manager hoặc cơ chế quản trị tương ứng.
+Shutting down properly helps prevent requests from being cut off mid-flight, reduces data write errors, and allows applications to release resources. Tomcat can be stopped via scripts, a service manager, or an appropriate management mechanism.
 
-Với bản cài đặt tiêu chuẩn, `shutdown.sh`/`shutdown.bat` gửi lệnh tới shutdown port được cấu hình trong phần tử `Server`. Cơ chế này khác với cổng HTTP/HTTPS của Connector. Nếu shutdown port bị tắt hoặc không thể truy cập, lệnh shutdown script có thể không hoạt động; khi đó hãy dùng service manager hoặc quy trình quản lý tiến trình phù hợp. Không gửi chuỗi shutdown tùy tiện tới cổng đang mở trên mạng không tin cậy.
+In a standard installation, `shutdown.sh`/`shutdown.bat` sends a command to the shutdown port configured in the `Server` element. This mechanism is separate from the Connector's HTTP/HTTPS ports. If the shutdown port is disabled or unreachable, the shutdown script may not work; in that case, use the service manager or appropriate process management procedure. Do not send arbitrary shutdown strings to open ports on untrusted networks.
 
-Một quy trình shutdown logic thường gồm:
+A logical shutdown procedure typically consists of:
 
-1. Nhận lệnh dừng từ quản trị viên hoặc service manager.
-2. Ngừng nhận request mới hoặc pause Connector theo cơ chế phù hợp.
-3. Cho request đang xử lý hoàn tất trong giới hạn thời gian được cấu hình ở proxy/container/orchestrator.
-4. Dừng Connector và các thành phần runtime theo lifecycle của Service/Server.
-5. Dừng Context, gọi callback hủy của ứng dụng, đóng tài nguyên và dừng các thành phần con.
-6. Giải phóng tài nguyên cuối cùng và kết thúc tiến trình JVM.
+1. Receiving the stop command from an administrator or service manager.
+2. Stopping acceptance of new requests or pausing Connectors via the appropriate mechanism.
+3. Allowing in-flight requests to complete within the timeout configured at the proxy/container/orchestrator.
+4. Stopping Connectors and runtime components according to the Service/Server lifecycle.
+5. Stopping Contexts, invoking application destruction callbacks, closing resources, and stopping child components.
+6. Releasing final resources and terminating the JVM process.
 
-Trình tự nội bộ chính xác có thể khác theo phiên bản và cách dừng. Đặc biệt, một tín hiệu hệ điều hành buộc tiến trình kết thúc (ví dụ kill cưỡng bức) không tương đương với `stop()`/`destroy()` có trật tự. Khi triển khai production, cần đặt timeout shutdown phù hợp và chỉ cưỡng bức kết thúc sau khi đã đánh giá ảnh hưởng.
+The exact internal sequence can differ by version and shutdown method. In particular, an OS signal that forces process termination (e.g., forceful kill) is not equivalent to an orderly `stop()`/`destroy()`. In production deployments, configure appropriate shutdown timeouts and only force-terminate after evaluating the impact.
 
-### 8.1. Graceful shutdown và request đang chạy
+### 8.1. Graceful Shutdown and In-Flight Requests
 
-Graceful shutdown thường là phối hợp giữa load balancer/orchestrator và Tomcat: trước hết loại instance khỏi danh sách nhận traffic mới; sau đó yêu cầu Tomcat dừng; chờ request đang chạy hoàn tất trong một khoảng thời gian; cuối cùng mới kết thúc JVM. Tomcat không thể tự bảo đảm drain mọi request vô hạn, đặc biệt khi client giữ kết nối lâu, WebSocket mở lâu hoặc ứng dụng chạy tác vụ không có timeout.
+Graceful shutdown is usually a coordination between the load balancer/orchestrator and Tomcat: first remove the instance from receiving new traffic; then instruct Tomcat to stop; wait for in-flight requests to finish within a time window; finally terminate the JVM. Tomcat cannot guarantee draining every request indefinitely on its own, especially when clients hold long connections, WebSockets remain open, or the application runs tasks without timeouts.
 
-Với WebSocket, SSE, streaming response hoặc request dài, cần có chính sách riêng: thông báo cho client, giới hạn thời gian drain, chuyển kết nối hoặc cho phép client reconnect. `stop()` không thay thế giao thức ứng dụng để bàn giao các phiên đang hoạt động.
+For WebSockets, SSE, streaming responses, or long requests, a dedicated policy is needed: notify clients, bound drain time, migrate connections, or allow clients to reconnect. `stop()` does not replace an application protocol for handing off active sessions.
 
-## 9. Lỗi lifecycle và cách chẩn đoán
+## 9. Lifecycle Errors and Diagnosis
 
-### 9.1. Connector không start
+### 9.1. Connector Fails to Start
 
-Triệu chứng: Tomcat khởi động nhưng cổng mong muốn không lắng nghe, hoặc startup báo lỗi ProtocolHandler.
+Symptoms: Tomcat starts but the expected port is not listening, or startup reports a ProtocolHandler error.
 
-Kiểm tra:
+Checks:
 
-- Log startup để tìm lỗi bind cổng, địa chỉ bind hoặc cổng bị chiếm.
-- Cấu hình `server.xml`, TLS keystore, chứng thư và thuộc tính Connector.
-- Java runtime, thư viện native và khả năng tương thích của ProtocolHandler.
-- Trạng thái Connector/ProtocolHandler qua log hoặc JMX nếu được bật.
+- Startup logs for port bind errors, bind addresses, or ports already in use.
+- `server.xml` configuration, TLS keystore, certificates, and Connector attributes.
+- Java runtime, native libraries, and ProtocolHandler compatibility.
+- Connector/ProtocolHandler state via logs or JMX if enabled.
 
-### 9.2. Context hoặc ứng dụng không start
+### 9.2. Context or Application Fails to Start
 
-Triệu chứng: Tomcat process hoạt động và Connector nhận kết nối, nhưng một ứng dụng trả 404/503 hoặc không xuất hiện trong danh sách ứng dụng.
+Symptoms: Tomcat process is running and Connector accepts connections, yet an application returns 404/503 or does not appear in the application list.
 
-Kiểm tra:
+Checks:
 
-- Log deploy của Host/Context và stack trace của ứng dụng.
-- WAR có đúng cấu trúc, phiên bản Servlet/Jakarta tương thích và dependency đầy đủ không.
-- `web.xml`, Context descriptor, listener, filter, servlet init và JNDI Resource.
-- Quyền đọc artifact, ghi `work`/`temp` và kết nối tới database/dịch vụ phụ thuộc.
+- Host/Context deployment logs and application stack traces.
+- Whether the WAR has a valid structure, compatible Servlet/Jakarta version, and complete dependencies.
+- `web.xml`, Context descriptor, listeners, filters, servlet init, and JNDI Resources.
+- Permissions to read the artifact, write to `work`/`temp`, and connect to databases/dependent services.
 
-### 9.3. Stop bị treo hoặc JVM không thoát
+### 9.3. Stop Hangs or JVM Does Not Exit
 
-Triệu chứng: script stop đã gửi yêu cầu nhưng tiến trình vẫn tồn tại.
+Symptoms: The stop script sent the request, but the process still exists.
 
-Kiểm tra:
+Checks:
 
-- Log cuối cùng cho biết thành phần nào đang dừng.
-- Thread dump để tìm thread ứng dụng, scheduler, executor hoặc thư viện bên thứ ba còn sống.
-- Callback `contextDestroyed()`, `destroy()` và listener có block vô hạn không.
-- Tác vụ nền có cơ chế cancel, interrupt và timeout không.
-- JDBC driver, logging appender, HTTP client và resource pool có được đóng không.
+- The last log entries indicating which component is stopping.
+- Thread dumps to find live application threads, schedulers, executors, or third-party library threads.
+- Whether `contextDestroyed()`, `destroy()`, and listener callbacks block indefinitely.
+- Whether background tasks have cancellation, interrupt handling, and timeouts.
+- Whether JDBC drivers, logging appenders, HTTP clients, and resource pools are closed.
 
-Không xóa PID file hoặc kill tiến trình chỉ để làm mất dấu hiệu. Trước tiên xác định JVM còn chạy và tài nguyên nào giữ nó sống; nếu buộc phải kết thúc cưỡng bức, ghi nhận nguyên nhân và kiểm tra tính toàn vẹn dữ liệu sau đó.
+Do not delete PID files or kill the process just to hide symptoms. First determine why the JVM is still running and which resources keep it alive; if forced termination is unavoidable, record the cause and verify data integrity afterward.
 
-### 9.4. Reload nhiều lần gây rò rỉ bộ nhớ
+### 9.4. Repeated Reloads Cause Memory Leaks
 
-Triệu chứng: mỗi lần reload, heap hoặc số class loader tăng, xuất hiện cảnh báo memory leak.
+Symptoms: With each reload, heap usage or class loader count grows, and memory leak warnings appear.
 
-Kiểm tra:
+Checks:
 
-- Thread do ứng dụng tự tạo có được dừng không.
-- ThreadLocal có được remove không.
-- JDBC driver đăng ký toàn cục có được deregister khi ứng dụng stop không.
-- Logging framework, timer, cache và thư viện native có giữ tham chiếu tới class loader cũ không.
-- Listener và callback destroy có thực sự giải phóng resource không.
+- Whether application-created threads are stopped.
+- Whether ThreadLocals are removed.
+- Whether globally registered JDBC drivers are deregistered when the application stops.
+- Whether logging frameworks, timers, caches, and native libraries hold references to the old class loader.
+- Whether listeners and destroy callbacks actually release resources.
 
-Tomcat có thể phát hiện và cảnh báo một số tình huống rò rỉ phổ biến, nhưng không thể sửa mọi lỗi giữ tham chiếu do ứng dụng hoặc thư viện gây ra.
+Tomcat can detect and warn about some common leak scenarios, but it cannot fix every reference leak caused by an application or library.
 
-## 10. Theo dõi lifecycle trong vận hành
+## 10. Monitoring Lifecycle in Operations
 
-Một số nguồn thông tin giúp quan sát vòng đời:
+Several sources of information help observe lifecycle state:
 
-| Nguồn | Dùng để xác minh |
+| Source | Used to Verify |
 |---|---|
-| Log Catalina | Thời điểm Server/Service/Connector start/stop, lỗi khởi tạo và lỗi deploy |
-| Log Host/Context | Ứng dụng nào start/stop/reload và lý do thất bại |
-| JMX | Trạng thái và thuộc tính của MBean khi Tomcat bật JMX; phạm vi phụ thuộc MBean và phiên bản |
-| Service manager | Tiến trình có chạy, dừng, restart hoặc timeout khi shutdown không |
-| Health check/load balancer | Instance có nhận traffic và ứng dụng có thực sự sẵn sàng không |
-| Thread dump/JVM metrics | Thread nào giữ JVM sống, deadlock, pool bị cạn hoặc tác vụ nền chưa dừng |
+| Catalina logs | Timestamps of Server/Service/Connector start/stop, initialization errors, and deploy errors |
+| Host/Context logs | Which applications started/stopped/reloaded and failure reasons |
+| JMX | MBean state and attributes when Tomcat has JMX enabled; scope depends on MBeans and version |
+| Service manager | Whether the process is running, stopped, restarted, or timed out on shutdown |
+| Health check/load balancer | Whether the instance receives traffic and the application is actually ready |
+| Thread dump/JVM metrics | Which threads keep the JVM alive, deadlocks, exhausted pools, or unstopped background tasks |
 
-Đừng chỉ dựa vào việc process Java còn tồn tại để kết luận ứng dụng đã sẵn sàng. Server có thể chạy nhưng một Context đang failed; ngược lại, một ứng dụng có thể hoạt động trong khi một thành phần phụ trợ chưa được dùng. Health check nên kiểm tra endpoint có ý nghĩa nghiệp vụ và các phụ thuộc quan trọng ở mức phù hợp.
+Do not rely solely on the Java process still existing to conclude an application is ready. Server may be running while a Context is failed; conversely, an application may appear active while an auxiliary component has not yet been exercised. Health checks should verify meaningful business endpoints and critical dependencies at an appropriate level.
 
-## 11. Ví dụ quy trình triển khai và dừng an toàn
+## 11. Example Safe Deployment and Stop Procedure
 
-Giả sử một ứng dụng `catalog` đang chạy sau load balancer và cần thay phiên bản WAR:
+Suppose a `catalog` application is running behind a load balancer and needs a new WAR version deployed:
 
-1. Build và kiểm thử WAR mới; lưu artifact hiện tại để rollback.
-2. Đưa instance vào trạng thái không nhận traffic mới tại load balancer.
-3. Chờ request ngắn hoàn tất; áp dụng giới hạn drain cho request dài và kết nối streaming.
-4. Thực hiện deploy/reload theo cơ chế đã chọn, hoặc stop instance theo quy trình release.
-5. Theo dõi log Context: class loader, listener, filter và servlet phải khởi tạo thành công.
-6. Kiểm tra health endpoint, kết nối database, session và một luồng nghiệp vụ quan trọng.
-7. Chỉ đưa instance trở lại load balancer sau khi ứng dụng sẵn sàng.
-8. Nếu start thất bại, giữ instance ngoài traffic, thu thập log và rollback artifact/cấu hình theo kế hoạch.
+1. Build and test the new WAR; retain the current artifact for rollback.
+2. Put the instance into a state that receives no new traffic at the load balancer.
+3. Wait for short requests to finish; apply drain limits for long requests and streaming connections.
+4. Perform the deploy/reload using the chosen mechanism, or stop the instance per the release procedure.
+5. Monitor Context logs: class loader, listeners, filters, and servlets must initialize successfully.
+6. Verify the health endpoint, database connectivity, sessions, and a critical business flow.
+7. Only bring the instance back into the load balancer after the application is ready.
+8. If startup fails, keep the instance out of traffic, collect logs, and roll back the artifact/configuration as planned.
 
-Quy trình này cho thấy lifecycle là một phần của vận hành release. Start thành công ở cấp Server chưa đủ; cần xác minh Context và chức năng ứng dụng. Stop thành công ở cấp JVM cũng cần được kiểm tra cùng dữ liệu và kết nối ngoài mà ứng dụng sử dụng.
+This workflow shows that lifecycle is part of release operations. Successful start at the Server level is not enough; Context and application functionality must be verified. Successful stop at the JVM level also needs to be checked alongside the data and external connections the application uses.
 
-## 12. Những điểm cần nhớ
+## 12. Key Takeaways
 
-- `init()` chuẩn bị tài nguyên; `start()` kích hoạt hoạt động; `stop()` ngừng hoạt động theo trật tự; `destroy()` giải phóng vòng đời đối tượng.
-- `LifecycleState` giúp nhận biết thành phần đang ở giai đoạn nào; `FAILED` cần được điều tra qua log và trạng thái cụ thể.
-- Server/Service/Engine/Host/Context/Wrapper và Connector có vòng đời phối hợp theo quan hệ sở hữu/phụ thuộc.
-- Vòng đời Servlet (`init`, `service`, `destroy`) và callback ServletContext là vòng đời ứng dụng, khác với Lifecycle nội bộ của Tomcat.
-- Graceful shutdown cần phối hợp ngừng traffic mới, drain request, dừng ứng dụng và giải phóng tài nguyên; kill cưỡng bức không thay thế shutdown có trật tự.
-- Ứng dụng phải tự quản lý thread, timer, pool và tài nguyên mà nó tạo để stop/reload không làm rò rỉ bộ nhớ hoặc giữ JVM sống.
+- `init()` prepares resources; `start()` activates operations; `stop()` halts operations in an orderly way; `destroy()` ends the object lifecycle.
+- `LifecycleState` helps identify which stage a component is in; `FAILED` requires investigation via logs and specific component state.
+- Server/Service/Engine/Host/Context/Wrapper and Connector have coordinated lifecycles based on ownership/dependency relationships.
+- Servlet lifecycle (`init`, `service`, `destroy`) and ServletContext callbacks belong to the application lifecycle, distinct from Tomcat's internal Lifecycle.
+- Graceful shutdown requires coordinating stopping new traffic, draining requests, stopping applications, and releasing resources; forceful kill does not replace an orderly shutdown.
+- Applications must manage the threads, timers, pools, and resources they create so that stop/reload does not leak memory or keep the JVM alive.
 
-Khi nắm được vòng đời ở cả cấp container và cấp ứng dụng, bạn có thể đọc log đúng thời điểm, xác định thành phần gây lỗi startup/shutdown và thiết kế triển khai Tomcat an toàn hơn trong production.
+By understanding lifecycles at both the container level and the application level, you can read logs at the right point in time, pinpoint components causing startup/shutdown failures, and design safer Tomcat deployments in production.

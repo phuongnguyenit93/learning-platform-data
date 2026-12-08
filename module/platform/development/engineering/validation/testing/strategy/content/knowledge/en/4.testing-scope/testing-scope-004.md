@@ -1,326 +1,325 @@
-# Xác định phiên bản, nền tảng, trình duyệt và cấu hình cần hỗ trợ
+# Defining Supported Versions, Platforms, Browsers, and Configurations
 
-Một sản phẩm có thể chạy tốt trên máy của nhóm phát triển nhưng gặp lỗi khi người dùng mở bằng trình duyệt cũ, thiết bị có bộ nhớ thấp, hệ điều hành chưa được cập nhật hoặc cấu hình mạng khác biệt. Vì vậy, phạm vi kiểm thử cần xác định rõ những môi trường nào sản phẩm cam kết hỗ trợ và những tổ hợp nào phải được kiểm chứng trước khi phát hành.
+A product may run fine on the development team's machines yet fail when users open it in an older browser, on a low-memory device, on an unpatched operating system, or under a different network configuration. Therefore, the testing scope must clearly define which environments the product commits to supporting and which combinations must be verified before release.
 
-Danh sách môi trường hỗ trợ là một quyết định sản phẩm và vận hành. Nó ảnh hưởng đến người dùng có thể tiếp tục sử dụng sản phẩm sau khi thiết bị được cập nhật hay không, nhóm phải duy trì bao nhiêu môi trường kiểm thử, cách xử lý lỗi tương thích và thời điểm ngừng hỗ trợ một phiên bản. Quyết định này cần dựa trên khách hàng mục tiêu, dữ liệu sử dụng, rủi ro, vòng đời của nền tảng và năng lực duy trì.
+The list of supported environments is both a product and an operational decision. It determines whether users can keep using the product after their devices update, how many test environments the team must maintain, how compatibility bugs are handled, and when support for a version ends. This decision should be based on target customers, usage data, risk, platform lifecycles, and maintenance capacity.
 
-## 1. Phân biệt môi trường được hỗ trợ và môi trường được kiểm thử
+## 1. Distinguishing Supported Environments from Tested Environments
 
-Hai khái niệm này có liên quan nhưng phục vụ mục đích khác nhau:
+These concepts are related but serve different purposes:
 
-- **Môi trường được hỗ trợ:** môi trường mà sản phẩm cam kết hoạt động theo mức chất lượng đã công bố hoặc thỏa thuận.
-- **Môi trường được kiểm thử:** môi trường đã được chọn để chạy các hoạt động xác minh, có thể bao gồm toàn bộ hoặc một tập đại diện của môi trường hỗ trợ.
-- **Môi trường tương thích có điều kiện:** môi trường có thể sử dụng nhưng có giới hạn đã công bố, chẳng hạn một số tính năng không khả dụng.
-- **Môi trường không còn hỗ trợ:** môi trường nằm ngoài chính sách hiện hành; nhóm không cam kết sửa lỗi riêng cho môi trường đó.
+- **Supported environment:** an environment in which the product commits to operating according to published or agreed quality standards.
+- **Tested environment:** an environment chosen to execute verification activities, which may cover all or a representative subset of supported environments.
+- **Conditionally compatible environment:** an environment that can be used with published limitations, such as certain features being unavailable.
+- **Unsupported environment:** an environment outside current policy; the team does not commit to fixing defects specific to that environment.
 
-Không nên suy ra rằng một môi trường được hỗ trợ chỉ vì sản phẩm tình cờ chạy được trên đó. Cũng không thể tuyên bố đã hỗ trợ mọi môi trường chỉ vì một vài tổ hợp đã vượt qua kiểm thử.
+Do not infer that an environment is supported just because the product happens to run on it. Nor can you claim every environment is supported simply because a few combinations passed testing.
 
-Ví dụ, một ứng dụng web có thể công bố hỗ trợ các phiên bản trình duyệt ổn định còn được nhà cung cấp duy trì, nhưng chỉ chạy bộ kiểm thử hồi quy đầy đủ trên một số phiên bản đại diện. Chính sách phải nói rõ tiêu chí phiên bản được hỗ trợ, các phiên bản thực sự được kiểm thử, cách xử lý lỗi trên phiên bản chưa có trong ma trận và giới hạn đã biết.
+For example, a web application may publish support for stable browser versions still maintained by their vendors, while running full regression suites only on a few representative versions. The policy must state the criteria for supported versions, the versions actually tested, how defects on unmatrixed versions are handled, and known limitations.
 
-Khi xây dựng phạm vi, hãy tách ba quyết định:
+When building scope, separate three decisions:
 
-1. Người dùng được phép sử dụng sản phẩm trên những môi trường nào?
-2. Nhóm cần kiểm thử đầy đủ, kiểm thử khói hoặc kiểm tra tương thích trên môi trường nào?
-3. Môi trường nào sẽ bị loại khỏi hỗ trợ, và người dùng được thông báo hoặc chuyển đổi ra sao?
+1. On which environments are users permitted to use the product?
+2. On which environments does the team need to run full testing, smoke testing, or compatibility checks?
+3. Which environments will be dropped from support, and how are users notified or transitioned?
 
-## 2. Thu thập bằng chứng để chọn môi trường mục tiêu
+## 2. Gathering Evidence to Select Target Environments
 
-Đừng chọn nền tảng chỉ vì nhóm đang có sẵn thiết bị hoặc công cụ kiểm thử. Trước tiên, hãy hiểu người dùng thực sự sử dụng sản phẩm trong điều kiện nào.
+Do not choose platforms simply because the team happens to have certain devices or testing tools on hand. First, understand the conditions under which users actually use the product.
 
-Các nguồn thông tin hữu ích gồm:
+Useful information sources include:
 
-- **Phân khúc khách hàng:** doanh nghiệp hay cá nhân, quy mô tổ chức, ngành nghề, khu vực và các yêu cầu mua sắm.
-- **Dữ liệu sử dụng:** phiên bản hệ điều hành, trình duyệt, loại thiết bị, kích thước màn hình, ngôn ngữ và tỷ lệ người dùng theo môi trường.
-- **Yêu cầu khách hàng và hợp đồng:** danh sách nền tảng được phê duyệt, thiết bị do tổ chức quản lý, thời hạn hỗ trợ và yêu cầu tích hợp.
-- **Vòng đời nhà cung cấp:** ngày phát hành, thời gian hỗ trợ, bản cập nhật bảo mật và lịch ngừng hỗ trợ của hệ điều hành, trình duyệt hoặc runtime.
-- **Kiến trúc sản phẩm:** công nghệ giao diện, thư viện, API, trình điều khiển, phần cứng hoặc dịch vụ phụ thuộc.
-- **Lịch sử lỗi:** sự cố theo trình duyệt, phiên bản, thiết bị, độ phân giải, cấu hình hoặc khu vực.
-- **Kế hoạch sản phẩm:** tính năng sắp ra mắt, thay đổi giao diện, nâng cấp framework và yêu cầu tích hợp mới.
+- **Customer segments:** enterprise or consumer, organization size, industry, region, and procurement requirements.
+- **Usage data:** OS versions, browsers, device types, screen sizes, languages, and user shares per environment.
+- **Customer and contract requirements:** approved platform lists, organization-managed devices, support durations, and integration requirements.
+- **Vendor lifecycles:** release dates, support windows, security updates, and end-of-support schedules for OSes, browsers, or runtimes.
+- **Product architecture:** UI technologies, libraries, APIs, drivers, hardware, or dependent services.
+- **Defect history:** incidents by browser, version, device, resolution, configuration, or region.
+- **Product roadmap:** upcoming features, UI changes, framework upgrades, and new integration requirements.
 
-Nếu dùng dữ liệu telemetry, hãy kiểm tra dữ liệu có đại diện cho khách hàng mục tiêu không. Người dùng ít hoạt động, khách hàng mới hoặc môi trường chỉ xuất hiện trong quy trình nghiệp vụ quan trọng có thể bị đánh giá thấp trong thống kê. Dữ liệu quan sát cũng cần tuân theo mục đích thu thập, quyền riêng tư và chính sách lưu giữ.
+If using telemetry data, check whether the data represents target customers. Infrequent users, new customers, or environments appearing only in critical business workflows may be underrepresented in aggregate statistics. Observational data must also comply with collection purpose, privacy, and retention policies.
 
-Ghi rõ thời điểm trích xuất dữ liệu và khoảng thời gian quan sát. Thống kê sáu tháng trước có thể không còn phản ánh môi trường người dùng sau một đợt nâng cấp trình duyệt hoặc triển khai thiết bị doanh nghiệp mới.
+Record when the data was extracted and the observation period. Six-month-old statistics may no longer reflect user environments after a browser upgrade wave or a new enterprise device rollout.
 
-## 3. Liệt kê các chiều môi trường cần xem xét
+## 3. Listing Environment Dimensions to Consider
 
-Một môi trường không chỉ là tên hệ điều hành hoặc trình duyệt. Nó là tổ hợp nhiều yếu tố có thể tương tác với nhau.
+An environment is not just an OS or browser name. It is a combination of interacting factors.
 
-| Chiều môi trường | Ví dụ giá trị | Lý do cần xem xét |
+| Environment dimension | Example values | Why consider it |
 |---|---|---|
-| Hệ điều hành và phiên bản | Windows, macOS, Linux, Android, iOS và các phiên bản cụ thể | API hệ thống, quyền, font, thông báo, lưu trữ và chính sách bảo mật có thể khác nhau |
-| Nền tảng và kiểu ứng dụng | Web, web di động, ứng dụng native, desktop, thiết bị nhúng | Cách cài đặt, cập nhật, vòng đời và khả năng tích hợp khác nhau |
-| Trình duyệt và engine | Chrome, Edge, Firefox, Safari; Chromium, Gecko, WebKit | Cách diễn giải chuẩn web, API, cookie, media và rendering có thể khác |
-| Phiên bản runtime hoặc framework | Java, .NET, Node.js, JVM, runtime di động, framework giao diện | Khác biệt API, hành vi thư viện và hỗ trợ bảo mật |
-| Thiết bị và phần cứng | Điện thoại, máy tính bảng, laptop, máy quét, máy in, GPU | Tài nguyên, cảm biến, trình điều khiển và đặc điểm hiển thị khác nhau |
-| Màn hình và phương thức nhập | Độ phân giải, mật độ điểm ảnh, cảm ứng, chuột, bàn phím | Bố cục, thao tác, cuộn và khả năng tiếp cận có thể thay đổi |
-| Mạng và kết nối | Băng thông thấp, độ trễ cao, mất kết nối, proxy, VPN | Ảnh hưởng tải trang, timeout, đồng bộ và phục hồi |
-| Ngôn ngữ và định dạng vùng | Ngôn ngữ giao diện, múi giờ, lịch, định dạng số và tiền tệ | Có thể làm thay đổi nội dung, sắp xếp, ngày giờ và quy tắc nhập liệu |
-| Cấu hình bảo mật | Cookie, quyền camera, chứng chỉ, chính sách CSP, SSO, proxy | Có thể ngăn đăng nhập, tích hợp hoặc tải tài nguyên |
-| Cấu hình sản phẩm | Feature flag, gói dịch vụ, tenant, module bật/tắt | Cùng phiên bản ứng dụng có thể có hành vi khác nhau |
+| OS and version | Windows, macOS, Linux, Android, iOS, and specific versions | System APIs, permissions, fonts, notifications, storage, and security policies can differ |
+| Platform and app type | Web, mobile web, native app, desktop, embedded device | Installation, updates, lifecycles, and integration capabilities differ |
+| Browser and engine | Chrome, Edge, Firefox, Safari; Chromium, Gecko, WebKit | Web standards interpretation, APIs, cookies, media, and rendering can differ |
+| Runtime or framework version | Java, .NET, Node.js, JVM, mobile runtime, UI framework | Differences in APIs, library behavior, and security support |
+| Device and hardware | Phones, tablets, laptops, scanners, printers, GPUs | Resources, sensors, drivers, and display characteristics vary |
+| Display and input methods | Resolution, pixel density, touch, mouse, keyboard | Layout, interactions, scrolling, and accessibility can change |
+| Network and connectivity | Low bandwidth, high latency, disconnections, proxies, VPNs | Affects page load, timeouts, sync, and recovery |
+| Locale and regional formats | UI language, time zone, calendar, number and currency formats | Can alter content, sorting, dates/times, and input validation rules |
+| Security configuration | Cookies, camera permissions, certificates, CSP policies, SSO, proxies | Can block login, integrations, or resource loading |
+| Product configuration | Feature flags, service tiers, tenants, enabled/disabled modules | The same app version can exhibit different behavior |
 
-Không phải dự án nào cũng cần đưa mọi chiều vào ma trận. Hãy chọn chiều có ảnh hưởng đến yêu cầu, kiến trúc hoặc rủi ro của sản phẩm. Nếu ứng dụng không sử dụng camera, việc lập ma trận mọi phiên bản quyền camera có thể không tạo thêm giá trị. Ngược lại, nếu camera là chức năng chính, quyền truy cập, trình duyệt, thiết bị và API media phải nằm trong phạm vi.
+Not every project needs every dimension in its matrix. Choose dimensions that impact the product's requirements, architecture, or risks. If the application does not use a camera, building a matrix of all camera permission versions may add no value. Conversely, if the camera is a core feature, access permissions, browsers, devices, and media APIs must be in scope.
 
-## 4. Xây dựng chính sách phiên bản được hỗ trợ
+## 4. Building a Supported Version Policy
 
-Chính sách phiên bản xác định phiên bản tối thiểu, tối đa hoặc nhóm phiên bản được hỗ trợ, cách cập nhật danh sách và thời điểm kết thúc hỗ trợ.
+A version policy defines the minimum, maximum, or set of supported versions, how the list is updated, and when support ends.
 
-### 4.1. Chọn mô hình theo vòng đời nền tảng
+### 4.1. Choosing a Model Based on Platform Lifecycle
 
-Một số mô hình thường gặp:
+Common models include:
 
-| Mô hình | Cách áp dụng | Phù hợp khi |
+| Model | How it applies | Best suited when |
 |---|---|---|
-| Phiên bản tối thiểu | Công bố phiên bản thấp nhất đáp ứng yêu cầu; phiên bản mới hơn được hỗ trợ theo điều kiện | Ứng dụng native hoặc sản phẩm phụ thuộc API hệ điều hành |
-| Nhánh hỗ trợ dài hạn (LTS) | Hỗ trợ một số nhánh LTS đã chọn trong thời gian xác định | Runtime, nền tảng doanh nghiệp hoặc hệ thống cần chu kỳ nâng cấp ổn định |
-| Bản ổn định hiện hành | Hỗ trợ bản stable hiện hành và chuyển tiếp theo chu kỳ phát hành | Trình duyệt tự cập nhật hoặc dịch vụ có thể theo kịp chu kỳ ngắn |
-| Tập phiên bản được phê duyệt | Liệt kê chính xác phiên bản hoặc cấu hình đã được khách hàng chấp thuận | Môi trường doanh nghiệp bị khóa phiên bản hoặc hệ thống chuyên dụng |
-| Chính sách theo thiết bị hoặc nhà cung cấp | Hỗ trợ các mẫu thiết bị, firmware hoặc driver nằm trong danh sách | Phần mềm phụ thuộc phần cứng, máy quét, máy POS hoặc thiết bị công nghiệp |
+| Minimum version | Publish the lowest version meeting requirements; newer versions supported conditionally | Native apps or products dependent on OS APIs |
+| Long-term support (LTS) branches | Support selected LTS branches for a defined period | Runtimes, enterprise platforms, or systems needing stable upgrade cycles |
+| Current stable release | Support the current stable release and roll forward with release cycles | Auto-updating browsers or services able to keep up with short cycles |
+| Approved version set | List exact versions or configurations approved by customers | Version-locked enterprise environments or specialized systems |
+| Device or vendor policy | Support specific device models, firmware, or drivers on a list | Hardware-dependent software, scanners, POS terminals, or industrial equipment |
 
-Không có mô hình chung phù hợp cho mọi sản phẩm. Chọn mô hình dựa trên quyền kiểm soát cập nhật, vòng đời của nhà cung cấp, khả năng tương thích ngược và mức độ quan trọng của khách hàng đang sử dụng nền tảng đó.
+There is no one-size-fits-all model for every product. Choose a model based on update control, vendor lifecycle, backward compatibility, and the criticality of customers running that platform.
 
-### 4.2. Xác định phiên bản tối thiểu
+### 4.2. Defining the Minimum Version
 
-Phiên bản tối thiểu cần đủ mới để cung cấp API, giao thức, cơ chế bảo mật và hiệu năng cần thiết. Tuy nhiên, nâng mức tối thiểu có thể loại bỏ người dùng vẫn đang sử dụng thiết bị cũ.
+The minimum version must be recent enough to provide needed APIs, protocols, security mechanisms, and performance. However, raising the minimum version can exclude users still running older devices.
 
-Trước khi nâng phiên bản tối thiểu, hãy:
+Before raising the minimum version:
 
-1. Xác định tính năng hoặc yêu cầu kỹ thuật buộc phải nâng cấp.
-2. Kiểm tra tỷ lệ và nhóm khách hàng bị ảnh hưởng bằng dữ liệu hiện có.
-3. Đánh giá hợp đồng, cam kết hỗ trợ và khả năng nâng cấp của khách hàng.
-4. Ước lượng thời gian chuyển đổi và phương án thay thế.
-5. Xác định ngày công bố, ngày bắt đầu cảnh báo và ngày ngừng hỗ trợ.
-6. Cập nhật ma trận kiểm thử, tài liệu hỗ trợ và thông báo sản phẩm.
+1. Identify the feature or technical requirement forcing the upgrade.
+2. Check the affected customer share and segments using current data.
+3. Evaluate contracts, support commitments, and customers' ability to upgrade.
+4. Estimate transition time and alternative options.
+5. Set announcement dates, warning start dates, and end-of-support dates.
+6. Update the test matrix, support documentation, and product notices.
 
-Nếu có thể, duy trì một giai đoạn chuyển tiếp trong đó người dùng nhận được cảnh báo rõ ràng và hướng dẫn nâng cấp trước khi tính năng bị giới hạn.
+If possible, maintain a transition period during which users receive clear warnings and upgrade instructions before features are restricted.
 
-### 4.3. Quản lý phiên bản mới và phiên bản hết hỗ trợ
+### 4.3. Managing New Versions and End-of-Support Versions
 
-Phiên bản mới có thể được nhà cung cấp phát hành thường xuyên. Nhóm cần quy định khi nào phiên bản mới được đưa vào phạm vi, ai đánh giá, kiểm tra nào phải chạy và cách xử lý khi có lỗi tương thích.
+Vendors can release new versions frequently. The team needs rules for when new versions enter scope, who evaluates them, which checks must run, and how compatibility defects are handled.
 
-Với phiên bản sắp hết hỗ trợ, đánh giá rủi ro bảo mật, số người dùng còn lại, yêu cầu hợp đồng và chi phí duy trì. Ngày kết thúc hỗ trợ phải được truyền đạt trước, có người phê duyệt và có kế hoạch chuyển đổi. Không nên âm thầm loại một môi trường khỏi ma trận vì điều đó làm mất khả năng giải thích cam kết với khách hàng.
+For versions nearing end-of-support, assess security risks, remaining user count, contract obligations, and maintenance costs. End-of-support dates must be communicated in advance, approved, and backed by a transition plan. Do not silently drop an environment from the matrix, as doing so undermines accountability to customer commitments.
 
-## 5. Chọn hệ điều hành, nền tảng và thiết bị
+## 5. Selecting Operating Systems, Platforms, and Devices
 
-Với ứng dụng web, hệ điều hành có thể ảnh hưởng đến font, bộ gõ, quyền hệ thống, thông báo, quản lý cửa sổ, thiết bị ngoại vi và cách trình duyệt tích hợp với hệ thống. Với ứng dụng native, khác biệt API, quyền riêng tư, chính sách nền và vòng đời tiến trình có thể ảnh hưởng trực tiếp đến chức năng.
+For web applications, the OS can affect fonts, input methods (IMEs), system permissions, notifications, window management, peripherals, and browser integration with the system. For native applications, differences in APIs, privacy, background policies, and process lifecycles can directly affect functionality.
 
-Hãy phân nhóm thiết bị theo đặc điểm có ý nghĩa:
+Group devices by meaningful characteristics:
 
-- Nhóm thiết bị phổ biến trong khách hàng mục tiêu.
-- Thiết bị có cấu hình thấp hoặc giới hạn tài nguyên.
-- Thiết bị có kích thước màn hình hoặc tỷ lệ hiển thị đặc biệt.
-- Thiết bị có phần cứng hoặc phụ kiện bắt buộc.
-- Thiết bị do doanh nghiệp quản lý với chính sách cấu hình riêng.
-- Thiết bị đã cũ nhưng vẫn nằm trong cam kết hỗ trợ.
+- Devices common among target customers.
+- Low-spec or resource-constrained devices.
+- Devices with special screen sizes or aspect ratios.
+- Devices with mandatory hardware or accessories.
+- Enterprise-managed devices with custom configuration policies.
+- Older devices still within support commitments.
 
-Đối với phần cứng, ghi rõ model hoặc dòng thiết bị, phiên bản firmware, driver, giao diện kết nối và cấu hình phụ thuộc. Chỉ ghi “hỗ trợ máy quét” là chưa đủ nếu các model có hành vi, giao thức hoặc trình điều khiển khác nhau.
+For hardware, specify device models or families, firmware versions, drivers, connection interfaces, and dependent configurations. Simply writing "supports scanners" is insufficient if models differ in behavior, protocols, or drivers.
 
-Khi không thể kiểm thử mọi model, hãy chọn thiết bị đại diện dựa trên chipset, kích thước, phiên bản hệ điều hành, mức tài nguyên và lịch sử lỗi. Giữ lại ít nhất một số thiết bị thật cho chức năng phụ thuộc phần cứng hoặc cảm biến; trình giả lập không luôn tái tạo chính xác hành vi vật lý.
+When testing every model is impossible, select representative devices based on chipset, screen size, OS version, resource level, and defect history. Keep at least some real devices for hardware- or sensor-dependent features; emulators do not always accurately reproduce physical behavior.
 
-## 6. Chọn trình duyệt, engine và chế độ sử dụng
+## 6. Selecting Browsers, Engines, and Usage Modes
 
-Với ứng dụng web, danh sách trình duyệt hỗ trợ cần dựa trên người dùng, yêu cầu khách hàng và khác biệt kỹ thuật. Hai trình duyệt có giao diện gần giống nhau vẫn có thể khác về engine, cookie, sandbox, quyền, codec, font hoặc chính sách bảo mật.
+For web applications, the supported browser list should be based on users, customer requirements, and technical differences. Two browsers with similar interfaces can still differ in engines, cookies, sandboxing, permissions, codecs, fonts, or security policies.
 
-Cần làm rõ:
+Clarify:
 
-- Trình duyệt và nhánh phát hành nào được hỗ trợ.
-- Phiên bản stable, ESR hoặc kênh quản trị doanh nghiệp nào nằm trong phạm vi.
-- Trình duyệt chạy trên hệ điều hành nào.
-- Ứng dụng có hỗ trợ chế độ riêng tư, chặn cookie bên thứ ba hoặc chính sách hạn chế tracking hay không.
-- Các tính năng cần API đặc thù như camera, microphone, thông báo, tải tệp hoặc clipboard có điều kiện gì.
-- Có hỗ trợ trình duyệt nhúng trong ứng dụng khác (webview) hay không.
-- Những tiện ích mở rộng, proxy hoặc chính sách doanh nghiệp nào nằm ngoài phạm vi.
+- Which browsers and release channels are supported.
+- Which stable, ESR, or enterprise-managed channels are in scope.
+- On which operating systems the browsers run.
+- Whether the app supports private browsing mode, third-party cookie blocking, or tracking prevention policies.
+- What conditions apply to features requiring specialized APIs like camera, microphone, notifications, file downloads, or clipboard.
+- Whether embedded browsers inside other apps (webviews) are supported.
+- Which extensions, proxies, or enterprise policies are out of scope.
 
-Đối với ứng dụng web di động, không nên mặc định rằng cùng một trình duyệt có hành vi giống hệt giữa desktop và mobile. Thanh địa chỉ, bàn phím ảo, vùng an toàn màn hình, chuyển ứng dụng, quyền cảm biến và bộ nhớ có thể tạo ra các tình huống riêng.
+For mobile web apps, do not assume the same browser behaves identically between desktop and mobile. Address bars, virtual keyboards, screen safe areas, app switching, sensor permissions, and memory limits can create unique scenarios.
 
-Hãy phân biệt lỗi do ứng dụng với lỗi do tiện ích mở rộng hoặc chính sách bên ngoài. Tuy nhiên, nếu khách hàng doanh nghiệp sử dụng một chính sách quản lý trình duyệt cụ thể, chính sách đó có thể trở thành một cấu hình hỗ trợ cần kiểm chứng.
+Distinguish application defects from defects caused by extensions or external policies. However, if enterprise customers enforce a specific managed browser policy, that policy may become a supported configuration requiring verification.
 
-## 7. Chọn cấu hình và tổ hợp cần kiểm thử
+## 7. Selecting Configurations and Combinations to Test
 
-Số tổ hợp tăng nhanh khi kết hợp hệ điều hành, phiên bản, trình duyệt, thiết bị, độ phân giải, ngôn ngữ, mạng và feature flag. Kiểm thử toàn bộ tích Descartes thường không khả thi.
+The number of combinations grows rapidly when combining OSes, versions, browsers, devices, resolutions, languages, networks, and feature flags. Testing the full Cartesian product is usually infeasible.
 
-Ví dụ, nếu có 4 hệ điều hành, 3 trình duyệt, 3 phiên bản trình duyệt, 4 nhóm thiết bị và 3 cấu hình mạng, số tổ hợp lý thuyết là:
+For example, with 4 operating systems, 3 browsers, 3 browser versions, 4 device groups, and 3 network configurations, the theoretical number of combinations is:
 
 \[
 4 \times 3 \times 3 \times 4 \times 3 = 432
 \]
 
-Con số này còn chưa tính ngôn ngữ, quyền, cấu hình tenant hoặc phiên bản backend. Vì vậy, cần chọn tổ hợp theo rủi ro và mức độ tương tác giữa các chiều.
+This count does not even include locales, permissions, tenant configurations, or backend versions. Therefore, combinations must be selected based on risk and cross-dimensional interaction.
 
-### 7.1. Phân tầng mức độ kiểm thử
+### 7.1. Tiering Verification Depth
 
-Có thể chia môi trường thành các mức:
+Environments can be divided into tiers:
 
-| Mức | Cách kiểm thử | Mục đích |
+| Tier | Testing approach | Purpose |
 |---|---|---|
-| Mức 1 – trọng yếu | Bộ hồi quy đầy đủ, luồng nghiệp vụ quan trọng, bảo mật và kiểm thử phi chức năng liên quan | Bảo đảm môi trường có mức sử dụng hoặc rủi ro cao |
-| Mức 2 – đại diện | Kiểm thử khói, chức năng chính, giao diện và tích hợp quan trọng | Xác nhận tương thích trên các nhóm môi trường đại diện |
-| Mức 3 – bổ sung | Kiểm tra khởi động, đăng nhập, hiển thị và một số luồng cơ bản | Phát hiện lỗi tương thích phổ biến với chi phí thấp |
-| Ngoài ma trận hỗ trợ | Kiểm tra có mục tiêu khi cần điều tra hoặc đánh giá chuyển đổi | Thu thập thông tin, không tự động tạo cam kết hỗ trợ |
+| Tier 1 – critical | Full regression suite, key business flows, security, and relevant non-functional tests | Protect high-usage or high-risk environments |
+| Tier 2 – representative | Smoke testing, core features, UI, and key integrations | Validate compatibility across representative environment groups |
+| Tier 3 – supplementary | Startup, login, rendering, and a few basic flows | Catch common compatibility bugs at low cost |
+| Outside support matrix | Targeted checks when investigating or evaluating transitions | Gather information without automatically creating support commitments |
 
-Tên mức và nội dung cần được điều chỉnh theo dự án. Mỗi môi trường phải có lý do được xếp mức và bộ kiểm tra tương ứng.
+Tier names and contents should be tailored to the project. Each environment must have a rationale for its tier placement and corresponding test suite.
 
-### 7.2. Chọn tổ hợp đại diện
+### 7.2. Choosing Representative Combinations
 
-Một cách thực tế là kết hợp nhiều phương pháp:
+A practical approach combines several methods:
 
-- **Bao phủ đầy đủ các môi trường trọng yếu:** các tổ hợp gắn với giao dịch quan trọng, khách hàng lớn hoặc nghĩa vụ hợp đồng.
-- **Bao phủ từng chiều:** bảo đảm mỗi hệ điều hành, trình duyệt, thiết bị hoặc cấu hình quan trọng đều xuất hiện ít nhất trong một phép kiểm tra.
-- **Pairwise hoặc kiểm thử tổ hợp:** chọn các tổ hợp sao cho mỗi cặp giá trị quan trọng xuất hiện ít nhất một lần, khi rủi ro tương tác chủ yếu nằm ở các cặp.
-- **Kiểm thử theo rủi ro:** bổ sung các tổ hợp có lịch sử lỗi, thay đổi mới hoặc hậu quả cao.
-- **Kiểm thử thăm dò:** dùng thiết bị thực để tìm vấn đề khó dự đoán từ ma trận lý thuyết.
+- **Full coverage of critical environments:** combinations tied to key transactions, major customers, or contractual obligations.
+- **Per-dimension coverage:** ensure each key OS, browser, device, or configuration appears in at least one check.
+- **Pairwise or combinatorial testing:** select combinations so every pair of key values appears at least once when interaction risk primarily involves pairs.
+- **Risk-based testing:** add combinations with defect history, recent changes, or high consequences.
+- **Exploratory testing:** use real devices to uncover issues hard to predict from a theoretical matrix.
 
-Pairwise không bảo đảm phát hiện mọi lỗi tương tác ba chiều trở lên. Nếu lỗi phụ thuộc đồng thời vào hệ điều hành, trình duyệt và chính sách cookie, cần thêm tổ hợp có chủ đích để kiểm tra đúng tình huống đó.
+Pairwise testing does not guarantee catching three-way or higher interaction bugs. If a bug depends simultaneously on OS, browser, and cookie policy, add targeted combinations to test that exact scenario.
 
-### 7.3. Ví dụ ma trận môi trường
+### 7.3. Example Environment Matrix
 
-Bảng dưới đây là ví dụ giả định về một cổng quản trị web. Các tên môi trường chỉ minh họa cách tổ chức; không phải danh sách hỗ trợ mặc định cho sản phẩm thực tế.
+The table below is a hypothetical example of a web admin portal. Environment names illustrate organization only; they are not a default support list for a real product.
 
-| Môi trường | Mức kiểm thử | Phạm vi chính | Lý do |
+| Environment | Test tier | Primary scope | Rationale |
 |---|---|---|---|
-| Windows + trình duyệt Chromium stable hiện hành | Mức 1 | Hồi quy đầy đủ, SSO, xuất dữ liệu và luồng quản trị | Môi trường phổ biến trong nhóm khách hàng doanh nghiệp giả định |
-| macOS + Safari stable hiện hành | Mức 1 | Hồi quy chính, cookie, tải tệp và hiển thị | Engine và chính sách trình duyệt có khác biệt đáng kể |
-| Windows + Firefox stable hiện hành | Mức 2 | Kiểm thử khói, bảng dữ liệu và biểu mẫu | Bảo đảm tương thích với engine khác |
-| Android + Chrome stable hiện hành | Mức 2 | Đăng nhập, thao tác cảm ứng và luồng xem hồ sơ | Nhóm người dùng truy cập từ thiết bị di động |
-| iOS + Safari stable hiện hành | Mức 2 | Đăng nhập, bàn phím ảo, vùng an toàn và tải tệp | Hành vi trình duyệt di động có đặc thù |
-| Thiết bị màn hình nhỏ, mạng chậm | Mức 3 hoặc kiểm thử bổ sung | Tải trang, phục hồi mạng và thao tác chính | Kiểm tra giới hạn tài nguyên và kết nối |
+| Windows + current stable Chromium browser | Tier 1 | Full regression, SSO, data export, and admin flows | Common environment in the hypothetical enterprise customer base |
+| macOS + current stable Safari | Tier 1 | Core regression, cookies, file uploads/downloads, and rendering | Engine and browser policies differ significantly |
+| Windows + current stable Firefox | Tier 2 | Smoke tests, data tables, and forms | Ensure compatibility with a different engine |
+| Android + current stable Chrome | Tier 2 | Login, touch interactions, and profile viewing flows | User segment accessing from mobile devices |
+| iOS + current stable Safari | Tier 2 | Login, virtual keyboard, safe areas, and file transfers | Mobile browser behavior has specific quirks |
+| Small-screen device, slow network | Tier 3 or supplementary | Page load, network recovery, and core actions | Test resource and connectivity limits |
 
-Ma trận nên có thêm các trường như phiên bản chính xác, hệ điều hành, thiết bị, cấu hình, kết quả gần nhất, người sở hữu và ngày rà soát. Khi phiên bản stable thay đổi, tên “stable hiện hành” phải được ánh xạ thành phiên bản thực tế tại thời điểm chạy để kết quả có thể tái lập.
+The matrix should include additional fields such as exact versions, OS, device, configuration, latest result, owner, and review date. When the stable version changes, "current stable" must be mapped to the actual version at execution time so results remain reproducible.
 
-## 8. Thiết kế kiểm thử cho tương thích và cấu hình
+## 8. Designing Tests for Compatibility and Configuration
 
-Kiểm thử tương thích không chỉ xác nhận trang có mở được. Hãy chọn các luồng thể hiện rủi ro chính của sản phẩm và kiểm tra hành vi trên môi trường đã chọn.
+Compatibility testing is more than confirming a page opens. Select flows that represent the product's primary risks and verify behavior in the chosen environments.
 
-Các kỹ thuật hữu ích gồm:
+Useful techniques include:
 
-- **Kiểm thử chức năng theo luồng:** đăng nhập, tạo hoặc cập nhật dữ liệu, tìm kiếm, xuất tệp, thanh toán hoặc quy trình cốt lõi.
-- **Kiểm thử giao diện đáp ứng:** kích thước màn hình, hướng hiển thị, zoom, font, cuộn, bàn phím ảo và thao tác cảm ứng.
-- **Kiểm thử API và tính năng nền tảng:** cookie, storage, camera, clipboard, thông báo, tải tệp, WebSocket hoặc service worker khi sản phẩm sử dụng.
-- **Kiểm thử cấu hình bảo mật:** CSP, CORS, chứng chỉ, SSO, chính sách cookie, quyền và proxy.
-- **Kiểm thử mạng:** độ trễ, băng thông thấp, mất kết nối, khôi phục, retry và timeout.
-- **Kiểm thử vùng và ngôn ngữ:** ngày giờ, múi giờ, dấu phân cách, định dạng tiền tệ, bộ gõ và nội dung dài.
-- **Kiểm thử tài nguyên:** CPU, bộ nhớ, pin và dung lượng lưu trữ trên thiết bị có giới hạn.
-- **Kiểm thử nâng cấp:** cập nhật ứng dụng, trình duyệt hoặc hệ điều hành khi có dữ liệu và cấu hình lưu từ phiên bản trước.
+- **Flow-based functional testing:** login, creating or updating data, search, file export, payment, or core workflows.
+- **Responsive UI testing:** screen sizes, orientation, zoom, fonts, scrolling, virtual keyboards, and touch actions.
+- **Platform API and feature testing:** cookies, storage, camera, clipboard, notifications, file transfers, WebSockets, or service workers when used by the product.
+- **Security configuration testing:** CSP, CORS, certificates, SSO, cookie policies, permissions, and proxies.
+- **Network testing:** latency, low bandwidth, disconnections, recovery, retries, and timeouts.
+- **Locale and language testing:** dates/times, time zones, separators, currency formatting, IMEs, and long text.
+- **Resource testing:** CPU, memory, battery, and storage on constrained devices.
+- **Upgrade testing:** updating the app, browser, or OS when data and settings from a previous version exist.
 
-Với mỗi phép thử, ghi rõ môi trường, phiên bản, cấu hình, dữ liệu, bước thực hiện và kết quả mong đợi. Nếu chỉ ghi “pass trên Safari”, kết quả sẽ khó tái hiện khi Safari hoặc hệ điều hành được cập nhật.
+For each test, record the environment, version, configuration, data, execution steps, and expected result. Recording only "passed on Safari" makes results hard to reproduce once Safari or the OS updates.
 
-Khi một lỗi chỉ xuất hiện trên một tổ hợp, hãy giữ lại thông tin đủ để tái hiện: user agent hoặc thông tin phiên bản phù hợp, kích thước viewport, thiết lập quyền, trạng thái cookie, ngôn ngữ, mã build, feature flag và log liên quan. Không thu thập dữ liệu nhận dạng cá nhân hoặc bí mật không cần thiết trong báo cáo lỗi.
+When a bug occurs on only one combination, retain enough detail to reproduce it: user agent or appropriate version info, viewport size, permission settings, cookie state, locale, build ID, feature flags, and relevant logs. Do not collect unnecessary personally identifiable information or secrets in bug reports.
 
-## 9. Tổ chức môi trường và công cụ kiểm thử
+## 9. Organizing Environments and Testing Tools
 
-Nhóm có thể dùng nhiều cách để tiếp cận các môi trường:
+Teams can access environments in several ways:
 
-- **Thiết bị thật:** cần thiết cho cảm biến, hiệu năng thực tế, bàn phím, trình điều khiển, camera và hành vi hệ điều hành.
-- **Máy ảo:** hữu ích để kiểm tra phiên bản hệ điều hành, cấu hình mạng, trình duyệt và khả năng tái tạo môi trường.
-- **Trình giả lập:** hỗ trợ kiểm tra nhiều kích thước và phiên bản thiết bị, nhưng có giới hạn khi mô phỏng phần cứng hoặc hiệu năng.
-- **Dịch vụ thiết bị trên đám mây:** mở rộng khả năng truy cập thiết bị và trình duyệt mà nhóm không cần sở hữu tất cả phần cứng.
-- **Container:** phù hợp với runtime, dịch vụ phụ trợ và cấu hình backend có thể đóng gói; container không thay thế hoàn toàn kiểm thử hệ điều hành hoặc trình duyệt thật.
+- **Real devices:** necessary for sensors, real performance, keyboards, drivers, cameras, and OS behaviors.
+- **Virtual machines:** useful for testing OS versions, network configurations, browsers, and environment reproducibility.
+- **Emulators / Simulators:** helpful for checking multiple sizes and device versions, though limited when simulating hardware or performance.
+- **Cloud device farms:** expand access to devices and browsers without the team owning all hardware.
+- **Containers:** suitable for runtimes, auxiliary services, and packageable backend configurations; containers do not fully replace testing real OSes or browsers.
 
-Trong CI, có thể chia pipeline thành nhiều tầng. Mỗi thay đổi chạy nhanh trên môi trường trọng yếu; các ma trận rộng hơn chạy theo lịch, trước phát hành hoặc khi thay đổi có ảnh hưởng đến tương thích.
+In CI, pipelines can be tiered. Every change runs fast checks on critical environments; broader matrices run on schedules, before releases, or when changes affect compatibility.
 
-Ví dụ cấu trúc pipeline:
+Example pipeline structure:
 
 ~~~mermaid
 flowchart TD
-    A["Thay đổi mã nguồn hoặc cấu hình"] --> B["Kiểm tra nhanh trên môi trường chuẩn"]
-    B --> C["Kiểm thử khói trên ma trận trọng yếu"]
-    C --> D["Kiểm thử tương thích trên môi trường đại diện"]
-    D --> E["Kiểm thử mở rộng theo lịch hoặc trước phát hành"]
-    E --> F["Tổng hợp lỗi theo môi trường và phiên bản"]
-    F --> G{"Có lỗi chặn phát hành?"}
-    G -->|Có| H["Điều tra, sửa lỗi hoặc đánh giá ngoại lệ"]
+    A["Source code or configuration change"] --> B["Fast checks on standard environment"]
+    B --> C["Smoke tests on critical matrix"]
+    C --> D["Compatibility tests on representative environments"]
+    D --> E["Extended tests on schedule or pre-release"]
+    E --> F["Aggregate failures by environment and version"]
+    F --> G{"Release-blocking failures?"}
+    G -->|Yes| H["Investigate, fix, or evaluate exception"]
     H --> B
-    G -->|Không| I["Lưu bằng chứng và đánh giá phạm vi hỗ trợ"]
+    G -->|No| I["Store evidence and review support scope"]
 ~~~
 
-Hãy giữ cấu hình môi trường có thể tái tạo: phiên bản trình duyệt, image máy ảo, cấu hình proxy, locale, dữ liệu và feature flag cần được ghi nhận. Tránh để máy kiểm thử tự cập nhật giữa một lượt chạy mà không lưu lại phiên bản thực tế.
+Keep environment configurations reproducible: browser versions, VM images, proxy configurations, locales, data, and feature flags must be recorded. Avoid letting test machines auto-update mid-run without capturing the actual version.
 
-## 10. Quản lý thay đổi và lỗi tương thích
+## 10. Managing Changes and Compatibility Defects
 
-Môi trường thay đổi liên tục. Nhà cung cấp có thể phát hành phiên bản mới, ngừng hỗ trợ bản cũ, thay đổi chính sách cookie hoặc sửa hành vi bảo mật. Sản phẩm cũng có thể nâng cấp framework, thư viện hoặc API nền tảng.
+Environments change continuously. Vendors may release new versions, drop support for older ones, change cookie policies, or alter security behaviors. The product may also upgrade frameworks, libraries, or platform APIs.
 
-Mỗi thay đổi đáng kể cần được đánh giá theo các câu hỏi:
+Each significant change should be evaluated with these questions:
 
-1. Chiều môi trường nào bị ảnh hưởng?
-2. Có phiên bản hoặc cấu hình mới nào cần đưa vào ma trận?
-3. Có môi trường cũ nào cần loại bỏ hoặc chuyển sang trạng thái có điều kiện?
-4. Luồng nghiệp vụ, bảo mật hoặc dữ liệu nào có nguy cơ bị ảnh hưởng?
-5. Cần chạy bộ kiểm thử nào và ai xác nhận kết quả?
-6. Có cần cập nhật tài liệu hỗ trợ, hợp đồng hoặc thông báo khách hàng không?
+1. Which environment dimensions are affected?
+2. Are there new versions or configurations to add to the matrix?
+3. Are there old environments to remove or move to conditional support?
+4. Which business flows, security controls, or data are at risk of being affected?
+5. Which test suites must run and who validates the results?
+6. Do support docs, contracts, or customer notices need updating?
 
-Khi phát hiện lỗi tương thích, phân loại mức độ ảnh hưởng:
+When compatibility bugs are found, classify their impact:
 
-- Lỗi chặn người dùng hoàn thành công việc quan trọng.
-- Lỗi làm sai dữ liệu, quyền truy cập hoặc giao dịch.
-- Lỗi ảnh hưởng một tính năng có phương án thay thế.
-- Lỗi hiển thị hoặc trải nghiệm với tác động hạn chế.
-- Vấn đề chỉ xuất hiện ở môi trường ngoài chính sách hỗ trợ.
+- Bugs blocking users from completing critical tasks.
+- Bugs corrupting data, access permissions, or transactions.
+- Bugs affecting a feature that has a workaround.
+- Visual or experience bugs with limited impact.
+- Issues appearing only on environments outside the support policy.
 
-Mức độ nghiêm trọng không chỉ dựa vào số lượng người dùng. Một lỗi chỉ xảy ra trên thiết bị chuyên dụng nhưng thiết bị đó phục vụ quy trình an toàn hoặc giao dịch trọng yếu vẫn có thể cần ưu tiên cao.
+Severity does not depend solely on user count. A bug occurring only on a specialized device can still warrant high priority if that device serves a safety-critical workflow or key transaction.
 
-Nếu sản phẩm không thể hỗ trợ một môi trường, hãy cung cấp hành vi có thể dự đoán: thông báo rõ yêu cầu phiên bản, hướng dẫn nâng cấp hoặc giải thích tính năng bị giới hạn. Không nên để người dùng tiếp tục một giao dịch có thể tạo dữ liệu sai chỉ vì giao diện vẫn tải được.
+If the product cannot support an environment, provide predictable behavior: clearly display version requirements, upgrade instructions, or explanations of restricted features. Do not let users proceed with a transaction that could corrupt data simply because the UI still loads.
 
-## 11. Công bố và duy trì chính sách hỗ trợ
+## 11. Publishing and Maintaining the Support Policy
 
-Chính sách hỗ trợ cần được công bố ở nơi khách hàng có thể tìm thấy và cần thống nhất với hợp đồng, tài liệu phát hành, hướng dẫn cài đặt và bộ phận hỗ trợ.
+The support policy must be published where customers can find it and align with contracts, release notes, installation guides, and support teams.
 
-Một chính sách rõ ràng nên nêu:
+A clear policy should state:
 
-- Các nền tảng, hệ điều hành, trình duyệt và phiên bản được hỗ trợ.
-- Phiên bản tối thiểu và cách hiểu “phiên bản hiện hành”.
-- Những cấu hình hoặc tính năng có điều kiện.
-- Các môi trường không được hỗ trợ.
-- Cách xử lý khi nhà cung cấp ngừng hỗ trợ phiên bản.
-- Chu kỳ rà soát và nơi công bố thay đổi.
-- Thời gian báo trước và ngày kết thúc hỗ trợ.
-- Kênh tiếp nhận lỗi tương thích và thông tin cần cung cấp khi báo lỗi.
+- Supported platforms, operating systems, browsers, and versions.
+- Minimum versions and how "current version" is defined.
+- Conditional configurations or features.
+- Unsupported environments.
+- How vendor end-of-support for a version is handled.
+- Review cadence and where changes are announced.
+- Advance notice periods and end-of-support dates.
+- Channels for reporting compatibility issues and information needed when filing bugs.
 
-Hãy quy định một quy trình chuyển trạng thái cho môi trường:
+Establish a state transition process for environments:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| Status | Meaning | Action |
 |---|---|---|
-| Đang đánh giá | Môi trường mới hoặc thay đổi lớn chưa được xác nhận | Thu thập thông tin và chạy kiểm thử có mục tiêu |
-| Được hỗ trợ | Đã được phê duyệt theo chính sách | Đưa vào ma trận kiểm thử theo mức đã định |
-| Hỗ trợ có điều kiện | Có giới hạn hoặc tính năng không khả dụng đã công bố | Theo dõi giới hạn và xác minh hành vi thay thế |
-| Sắp ngừng hỗ trợ | Đã có quyết định và ngày kết thúc | Thông báo, hướng dẫn chuyển đổi và theo dõi người dùng còn lại |
-| Hết hỗ trợ | Nằm ngoài chính sách hiện hành | Không cam kết sửa lỗi riêng; hướng người dùng đến môi trường được hỗ trợ |
+| Under evaluation | New environment or major change not yet validated | Gather information and run targeted tests |
+| Supported | Approved under policy | Include in the test matrix at the assigned tier |
+| Conditionally supported | Has published limitations or unavailable features | Monitor limits and verify fallback behavior |
+| Deprecating / End-of-support planned | Decision and end date established | Notify, provide migration guidance, and monitor remaining users |
+| Unsupported | Outside current policy | No commitment to specific fixes; direct users to supported environments |
 
-Mỗi thay đổi cần có người phê duyệt và lịch sử phiên bản chính sách. Nếu khách hàng có cam kết riêng, phải đánh dấu rõ ngoại lệ theo khách hàng thay vì làm mờ chính sách chung.
+Every change requires an approver and policy version history. If a customer has a custom commitment, clearly flag the customer-specific exception rather than blurring the general policy.
 
-## 12. Checklist xác định phạm vi môi trường hỗ trợ
+## 12. Support Environment Scoping Checklist
 
-Trước khi chốt ma trận, hãy kiểm tra:
+Before finalizing the matrix, verify:
 
-- Đã xác định người dùng mục tiêu, khách hàng và các quy trình quan trọng chưa?
-- Dữ liệu sử dụng thực tế có thời điểm, nguồn và giới hạn đại diện rõ ràng chưa?
-- Các chiều môi trường liên quan đã được liệt kê, gồm phiên bản, thiết bị, trình duyệt, engine, cấu hình và mạng chưa?
-- Đã phân biệt môi trường được hỗ trợ, được kiểm thử và tương thích có điều kiện chưa?
-- Chính sách phiên bản tối thiểu, cập nhật và kết thúc hỗ trợ đã rõ chưa?
-- Có thiết bị thật cho các chức năng phụ thuộc phần cứng hoặc cảm biến chưa?
-- Ma trận có bao phủ đầy đủ các môi trường trọng yếu và các chiều quan trọng không?
-- Các tổ hợp còn lại được chọn bằng rủi ro hoặc kỹ thuật kiểm thử tổ hợp có giải thích không?
-- Kết quả kiểm thử có lưu phiên bản và cấu hình thực tế để tái lập không?
-- CI có tầng kiểm tra nhanh và kiểm tra mở rộng phù hợp không?
-- Có quy trình xử lý phiên bản mới, lỗi tương thích và nền tảng hết hỗ trợ không?
-- Chính sách công bố, thông báo và ngoại lệ theo khách hàng có chủ sở hữu không?
+- Have target users, customers, and critical workflows been identified?
+- Does real usage data have clear timestamps, sources, and representativeness limits?
+- Have relevant environment dimensions been listed, including versions, devices, browsers, engines, configurations, and networks?
+- Have supported, tested, and conditionally compatible environments been distinguished?
+- Are policies for minimum versions, updates, and end-of-support clear?
+- Are real devices available for hardware- or sensor-dependent features?
+- Does the matrix fully cover critical environments and key dimensions?
+- Are remaining combinations chosen via risk or combinatorial testing with rationale?
+- Do test results store actual versions and configurations for reproducibility?
+- Does CI have appropriate fast and extended testing tiers?
+- Are there processes for handling new versions, compatibility defects, and end-of-support platforms?
+- Do policy publication, notifications, and customer-specific exceptions have clear owners?
 
-Sơ đồ quyết định dưới đây tóm tắt cách đưa một môi trường vào hoặc ra khỏi phạm vi hỗ trợ:
+The decision flowchart below summarizes how an environment enters or leaves support scope:
 
 ~~~mermaid
 flowchart TD
-    A["Thu thập dữ liệu người dùng và nghĩa vụ"] --> B["Liệt kê chiều môi trường"]
-    B --> C["Đánh giá mức sử dụng, rủi ro và vòng đời"]
-    C --> D{"Có thuộc phạm vi hỗ trợ?"}
-    D -->|Có| E["Chọn mức kiểm thử và tổ hợp đại diện"]
-    E --> F["Chạy kiểm thử và lưu bằng chứng"]
-    F --> G{"Đạt tiêu chí?"}
-    G -->|Có| H["Phê duyệt và công bố hỗ trợ"]
-    G -->|Chưa| I["Sửa lỗi, giới hạn có điều kiện hoặc hoãn hỗ trợ"]
+    A["Collect user data and obligations"] --> B["List environment dimensions"]
+    B --> C["Evaluate usage, risk, and lifecycle"]
+    C --> D{"Within support scope?"}
+    D -->|Yes| E["Select test tier and representative combinations"]
+    E --> F["Run tests and store evidence"]
+    F --> G{"Meets criteria?"}
+    G -->|Yes| H["Approve and publish support"]
+    G -->|Not yet| I["Fix bugs, apply conditional limits, or defer support"]
     I --> E
-    D -->|Chưa| J["Ghi lý do và phương án thay thế"]
-    H --> K["Theo dõi phiên bản và rà soát định kỳ"]
+    D -->|No| J["Document rationale and alternatives"]
+    H --> K["Track versions and review periodically"]
     J --> K
     K --> A
 ~~~
 
-Xác định đúng môi trường hỗ trợ giúp nhóm tập trung kiểm thử vào những tổ hợp có ý nghĩa, công bố cam kết rõ ràng và chủ động quản lý thay đổi nền tảng. Ma trận tốt không chỉ liệt kê tên thiết bị hay trình duyệt; nó giải thích vì sao môi trường nằm trong phạm vi, mức độ bằng chứng cần có, ai chịu trách nhiệm và cách chính sách sẽ thay đổi theo thời gian.
-
+Properly defining supported environments helps the team focus testing on meaningful combinations, publish clear commitments, and proactively manage platform changes. A good matrix does more than list device or browser names; it explains why an environment is in scope, what level of evidence is required, who is accountable, and how the policy evolves over time.

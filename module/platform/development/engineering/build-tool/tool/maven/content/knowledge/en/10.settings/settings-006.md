@@ -1,20 +1,20 @@
-# Maven Settings: proxies, nonProxyHosts và truy cập mạng doanh nghiệp
+# Maven Settings: proxies, nonProxyHosts, and Corporate Network Access
 
-## 1. Bối cảnh: Maven không tải được dependency sau khi vào mạng công ty
+## 1. Context: Maven Fails to Download Dependencies After Joining the Corporate Network
 
-Một dự án Maven có thể biên dịch bình thường ở nhà nhưng không chạy được tại văn phòng hoặc trong CI của doanh nghiệp. Terminal báo lỗi như `Could not transfer artifact`, `407 Proxy Authentication Required`, `Connection timed out` hoặc `PKIX path building failed`; trong khi trình duyệt vẫn mở được website.
+A Maven project may compile normally at home yet fail in the office or corporate CI. The terminal reports errors such as `Could not transfer artifact`, `407 Proxy Authentication Required`, `Connection timed out`, or `PKIX path building failed`, even while a web browser can still open websites.
 
-Nguyên nhân không nhất thiết nằm trong `pom.xml`. Maven phải tải **POM, dependency, plugin và metadata** từ các repository, còn mạng công ty có thể yêu cầu đi qua HTTP proxy, DNS/VPN nội bộ, repository manager hoặc chuỗi chứng chỉ TLS do tổ chức quản lý.
+The cause does not necessarily lie in `pom.xml`. Maven must download **POMs, dependencies, plugins, and metadata** from repositories, while a corporate network may require traversing an HTTP proxy, internal DNS/VPN, a repository manager, or an organization-managed TLS certificate chain.
 
-Bài này tập trung vào ba kỹ năng:
+This lesson focuses on three skills:
 
-1. Cấu hình `<proxies>` và `<nonProxyHosts>` đúng vị trí trong Maven `settings.xml`, hiểu từng trường và đích nào đi qua proxy.
-2. Phân biệt **proxy mạng** với **mirror/repository manager** và thông tin xác thực của chúng; cấu hình an toàn trong môi trường doanh nghiệp.
-3. Kiểm chứng một build Java 17/JUnit 5 qua Maven, chẩn đoán lỗi mạng có hệ thống mà không vô hiệu hóa TLS, không để lộ mật khẩu và không tự ý bỏ qua quy định bảo mật.
+1. Configuring `<proxies>` and `<nonProxyHosts>` in the right location in Maven `settings.xml`, understanding each field and which targets go through the proxy.
+2. Distinguishing a **network proxy** from a **mirror/repository manager** and their respective credentials; configuring securely in enterprise environments.
+3. Verifying a Java 17/JUnit 5 build with Maven and systematically diagnosing network failures without disabling TLS, leaking passwords, or bypassing security controls.
 
-Ví dụ hướng đến **Maven 3.9.x**, **JDK 17+**. Các tên máy `proxy.corp.example` và `packages.corp.example` dùng miền ví dụ, **không phải máy chủ thật**; khi thực hành cần lấy hostname, port, quyền và URL thật từ bộ phận IT hoặc tài liệu hạ tầng được phép sử dụng. Không suy đoán hay tự quét địa chỉ nội bộ.
+Examples target **Maven 3.9.x** and **JDK 17+**. Hostnames `proxy.corp.example` and `packages.corp.example` use example domains and are **not real servers**; when practicing, obtain real hostnames, ports, permissions, and URLs from IT or authorized infrastructure documentation. Do not guess or scan internal addresses.
 
-## 2. Bản đồ đường đi của một lần tải artifact
+## 2. Path Map of an Artifact Download
 
 ~~~text
                        mvn clean verify
@@ -22,75 +22,75 @@ Ví dụ hướng đến **Maven 3.9.x**, **JDK 17+**. Các tên máy `proxy.cor
                               v
                     Maven / Maven Resolver
                               |
-              chọn repository theo POM/settings
+            select repository per POM/settings
                               |
-                       có mirror?
+                        is there a mirror?
                       /          \
-                    không          có
+                    no            yes
                     |             |
                     v             v
-             repository gốc   repository manager
+          original repository   repository manager
                     |             |
                     +------+------+  
                            |
-                    xét hostname đích
+                  inspect target hostname
                            |
-             nonProxyHosts có khớp?
+             does nonProxyHosts match?
                       /          \
-                    có            không
+                   yes            no
                     |               |
-                 kết nối trực tiếp   |
+               direct connection    |
                                    v
-                             proxy được bật
+                             enabled proxy
                                    |
-                          repository đích
+                           target repository
                                    |
-                      tải dependency/plugin/POM
+                    download dependency/plugin/POM
 ~~~
 
-**Không nhầm hai tầng:**
+**Do not confuse the two layers:**
 
-- **Repository/Mirror** quyết định Maven **đến host nào để lấy artifact**. Ví dụ mọi repository bên ngoài được ánh xạ về `https://packages.corp.example/repository/maven-public/`.
-- **Proxy** quyết định kết nối đến **host đích đã chọn** đi trực tiếp hay qua một máy trung gian, ví dụ `proxy.corp.example:8080`.
-- **`nonProxyHosts`** là danh sách các hostname **không đi qua proxy**. Nó không chọn repository, không cài chứng chỉ và không tự cho phép truy cập một hostname vốn bị firewall chặn.
-- **VPN/DNS/firewall/TLS** vẫn là các điều kiện độc lập. Có `settings.xml` đúng mà chưa kết nối VPN cần thiết thì repository nội bộ vẫn có thể không truy cập được.
+- **Repository/Mirror** determines **which host Maven contacts to fetch artifacts**. For example, all external repositories map to `https://packages.corp.example/repository/maven-public/`.
+- **Proxy** determines whether the connection to that **chosen target host** goes directly or through an intermediary server, such as `proxy.corp.example:8080`.
+- **`nonProxyHosts`** is the list of hostnames that **bypass the proxy**. It does not choose repositories, install certificates, or grant access to a hostname blocked by a firewall.
+- **VPN/DNS/firewall/TLS** remain independent prerequisites. Even with a correct `settings.xml`, without the required VPN connection an internal repository can remain unreachable.
 
-Trong nhiều công ty, cách được IT khuyến nghị là Maven dùng **repository manager nội bộ** (Nexus, Artifactory hoặc hệ thống tương đương), còn chính server quản lý repository mới kết nối ra Internet theo chính sách hạ tầng. Máy lập trình viên khi đó có thể **không cần proxy Internet trực tiếp** để tải Maven dependencies, miễn kết nối được repository nội bộ.
+In many companies, IT's recommended approach is for Maven to use an **internal repository manager** (Nexus, Artifactory, or equivalent), while the repository server itself connects out to the Internet per infrastructure policy. Developer machines may then **need no direct Internet proxy** to download Maven dependencies, provided they can reach the internal repository.
 
-## 3. Maven đọc settings.xml ở đâu?
+## 3. Where Does Maven Read settings.xml?
 
-Maven 3 có hai vị trí settings thường gặp:
+Maven 3 has two common settings locations:
 
-| Vị trí | Phạm vi | Có nên commit vào Git dự án? |
+| Location | Scope | Commit to project Git? |
 | --- | --- | --- |
-| `<MAVEN_HOME>/conf/settings.xml` | Global settings của bản Maven đã cài | Không; do máy/CI và quản trị hệ thống |
-| `<USER_HOME>/.m2/settings.xml` | User settings của người chạy Maven | **Không**; có thể chứa proxy, mirror, thông tin xác thực |
-| `pom.xml` của dự án | Mô hình build, dependency, plugin, repository dự án | Có, nhưng **không đặt thông tin đăng nhập vào đây** |
-| `.mvn/maven.config` | Tùy chọn Maven CLI gắn với dự án | Có thể commit các tùy chọn an toàn, nhưng không đặt secrets |
+| `<MAVEN_HOME>/conf/settings.xml` | Global settings for the installed Maven distribution | No; managed by machine/CI and system admins |
+| `<USER_HOME>/.m2/settings.xml` | User settings for the user running Maven | **No**; may contain proxies, mirrors, and credentials |
+| Project `pom.xml` | Build model, dependencies, plugins, project repositories | Yes, but **never place login credentials here** |
+| `.mvn/maven.config` | Project-attached Maven CLI options | Safe options may be committed, never secrets |
 
-Khi tồn tại cả global và user settings, Maven hợp nhất chúng; thông thường thiết lập người dùng có ưu tiên tại phần cấu hình cùng loại. Mặc định, user settings nằm ở `~/.m2/settings.xml` trên Linux/macOS hoặc tương ứng thư mục home của người dùng Windows.
+When both global and user settings exist, Maven merges them; user settings generally takes precedence for configuration items of the same type. By default, user settings lives at `~/.m2/settings.xml` on Linux/macOS or the corresponding Windows user home directory.
 
-Dùng `-s` để chỉ rõ một user settings file khác mà không sửa POM:
+Use `-s` to specify a different user settings file without modifying the POM:
 
 ~~~bash
 mvn -s /path/to/corporate-settings.xml clean verify
 ~~~
 
-Trên Windows PowerShell, chẳng hạn:
+On Windows PowerShell, for example:
 
 ~~~powershell
 mvn -s "$HOME\.m2\settings.xml" clean verify
 ~~~
 
-`-s` chọn user settings thay thế cho lần chạy đó; nó **không tự tắt global settings**. Nếu phải chỉ rõ global settings có thể dùng `-gs`, nhưng không tự ghi đè cấu hình do IT quản lý.
+`-s` selects an alternative user settings file for that run; it **does not automatically disable global settings**. If you must specify global settings as well, `-gs` is available, though do not override IT-managed configurations improperly.
 
-**Khác biệt phiên bản:** Maven 4 còn hỗ trợ một số project settings tại `.mvn/settings.xml` với giới hạn riêng; đừng lấy quy tắc Maven 4 rồi giả định Maven 3.9 tự đọc user proxy từ đường dẫn này.
+**Version difference:** Maven 4 also supports certain project settings at `.mvn/settings.xml` with specific restrictions; do not take Maven 4 rules and assume Maven 3.9 automatically reads user proxies from that path.
 
-## 4. Cú pháp proxies chuẩn trong settings.xml
+## 4. Standard proxies Syntax in settings.xml
 
-### 4.1. Một settings.xml có thể đọc và chỉnh sửa
+### 4.1. A Readable, Editable settings.xml
 
-Giả sử doanh nghiệp cho phép outbound qua HTTP proxy `proxy.corp.example` cổng `8080`, không cần xác thực cho máy đã được cấp quyền. Một file **đầy đủ về cú pháp** tại `~/.m2/settings.xml` có thể là:
+Suppose the enterprise permits outbound traffic through HTTP proxy `proxy.corp.example` on port `8080`, without requiring proxy credentials for authorized machines. A **syntactically complete** file at `~/.m2/settings.xml` could be:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -111,107 +111,107 @@ Giả sử doanh nghiệp cho phép outbound qua HTTP proxy `proxy.corp.example`
 </settings>
 ~~~
 
-Đây là **mẫu cấu hình**, không có tác dụng kết nối đến hostname ví dụ. Bạn phải thay bằng thông số hợp lệ do IT cung cấp trước khi thử trên môi trường thật. Nếu doanh nghiệp không yêu cầu proxy, **không tự thêm `<proxies>` chỉ vì thấy trong bài học**.
+This is a **configuration template** and cannot connect to the example hostname. Replace it with valid parameters provided by IT before testing in a real environment. If your company does not require a proxy, **do not add `<proxies>` merely because it appears in the lesson**.
 
-Maven đọc các thuộc tính trong `<proxies><proxy>`:
+Maven reads these properties inside `<proxies><proxy>`:
 
-| Trường | Ý nghĩa | Điểm cần nhớ |
+| Field | Meaning | Key point |
 | --- | --- | --- |
-| `id` | Định danh riêng của mục proxy | Giúp phân biệt nhiều mục proxy |
-| `active` | Chọn có sử dụng cấu hình proxy này không | `true` để bật, `false` để tắt; Maven dùng proxy hoạt động phù hợp protocol |
-| `protocol` | Giao thức của proxy, ví dụ `http` | **Không đồng nghĩa** repository URL phải dùng HTTP |
-| `host` | Tên DNS hoặc IP của **proxy** | Chỉ hostname, không thêm `https://` hoặc `:8080` vào đây |
-| `port` | Cổng của **proxy** | Là số nguyên, ở ví dụ là `8080` |
-| `username` / `password` | Xác thực proxy, nếu proxy yêu cầu | Khác tài khoản Maven repository; xem mục bảo mật |
-| `nonProxyHosts` | Danh sách hostname kết nối trực tiếp, không dùng proxy | Dùng dấu `|` và wildcard như `*.corp.example` |
+| `id` | Unique identifier for the proxy entry | Distinguishes multiple proxy entries |
+| `active` | Whether to use this proxy configuration | `true` to enable, `false` to disable; Maven uses an active proxy matching the protocol |
+| `protocol` | Proxy protocol, e.g., `http` | **Does not mean** the repository URL must use HTTP |
+| `host` | DNS name or IP of the **proxy** | Hostname only; do not include `https://` or `:8080` here |
+| `port` | Port of the **proxy** | Integer, `8080` in this example |
+| `username` / `password` | Proxy authentication, if required by proxy | Distinct from Maven repository accounts; see security section |
+| `nonProxyHosts` | List of hostnames connected to directly without proxy | Uses `|` delimiter and wildcards like `*.corp.example` |
 
-Với doanh nghiệp cần HTTPS qua một HTTP proxy, nhiều transport có thể dùng **HTTP CONNECT** để tạo đường hầm TLS đến repository HTTPS. Không đổi repository URL từ HTTPS sang HTTP để “hợp” với `<protocol>http</protocol>`; khả năng hỗ trợ và yêu cầu xác thực phụ thuộc proxy và transport của Maven đang sử dụng. Hãy dùng cấu hình proxy do IT phát hành.
+When an enterprise requires HTTPS through an HTTP proxy, many transports can use **HTTP CONNECT** to establish a TLS tunnel to the HTTPS repository. Do not downgrade repository URLs from HTTPS to HTTP to "match" `<protocol>http</protocol>`; support and authentication behavior depend on your proxy and Maven transport. Use the proxy configuration published by IT.
 
-### 4.2. Nhiều proxy và cờ active
+### 4.2. Multiple Proxies and the active Flag
 
-Một `settings.xml` có thể chứa nhiều mục `<proxy>`, nhưng điều đó **không có nghĩa Maven thử toàn bộ proxy lần lượt khi một proxy hỏng**. Theo settings model, khi có nhiều mục hoạt động, Maven xét proxy phù hợp giao thức và có thể chọn mục đầu tiên phù hợp. Không nên bật nhiều proxy cạnh tranh cho cùng protocol rồi chờ cơ chế fallback.
+A `settings.xml` file can contain multiple `<proxy>` entries, but that **does not mean Maven tries every proxy sequentially if one fails**. Per the settings model, when multiple entries are active, Maven evaluates proxies matching the protocol and may pick the first match. Do not enable competing proxies for the same protocol expecting automatic failover.
 
-Nếu di chuyển giữa mạng văn phòng và mạng cá nhân:
+When moving between office and personal networks:
 
-- Tại văn phòng, dùng settings có proxy doanh nghiệp theo tài liệu IT.
-- Ngoài văn phòng, dùng settings không có proxy hoặc đặt `<active>false</active>` cho proxy không còn được truy cập.
-- Có thể dùng hai file settings riêng và chọn bằng `-s`, thay vì commit file cấu hình mạng cá nhân vào repository.
+- At the office, use settings with the corporate proxy per IT docs.
+- Outside the office, use settings without the proxy or set `<active>false</active>` for the unreachable proxy.
+- You can maintain two separate settings files and switch via `-s`, rather than committing personal network configs into a repository.
 
-Một proxy inactive không đóng vai trò “cấu hình dự phòng tự động” cho proxy active.
+An inactive proxy does not act as an "automatic backup configuration" for an active proxy.
 
-## 5. nonProxyHosts: tránh đẩy địa chỉ nội bộ qua proxy ngoài
+## 5. nonProxyHosts: Avoiding Routing Internal Addresses Through an External Proxy
 
-### 5.1. Danh sách ngăn proxy áp dụng theo hostname đích
+### 5.1. Hostname-Based Proxy Bypass List
 
-Ví dụ:
+Example:
 
 ~~~xml
 <nonProxyHosts>localhost|127.0.0.1|corp.example|*.corp.example</nonProxyHosts>
 ~~~
 
-Đọc như sau:
+Read this as:
 
-- `localhost`: kết nối đến hostname này không dùng proxy.
-- `127.0.0.1`: kết nối đến IP loopback này không dùng proxy.
-- `corp.example`: khớp chính tên miền gốc đó.
-- `*.corp.example`: mẫu wildcard cho các hostname con như `packages.corp.example` hoặc `git.corp.example`.
+- `localhost`: connections to this hostname bypass the proxy.
+- `127.0.0.1`: connections to this loopback IP bypass the proxy.
+- `corp.example`: matches that exact apex domain.
+- `*.corp.example`: wildcard pattern matching subdomains like `packages.corp.example` or `git.corp.example`.
 
-Đây là **chuỗi chứa các hostname/pattern**, không phải danh sách URL. Không ghi:
-
-~~~text
-https://packages.corp.example/repository/maven-public/
-~~~
-
-vào `nonProxyHosts` rồi mong Maven phân tích scheme/đường dẫn. Thay vào đó, dùng tên host `packages.corp.example` hoặc một wildcard được phê duyệt. Cũng không dùng dấu phẩy như separator mặc định nếu muốn cấu hình tương thích với hướng dẫn Maven/JDK: **dấu phân tách chuẩn ở đây là `|`**.
-
-Dấu `*` ở `*.corp.example` là wildcard hostname, không phải cú pháp subnet CIDR. Viết `10.0.0.0/8` trong `nonProxyHosts` không tạo một quy tắc định tuyến IP/subnet tương đương firewall/VPN. Với IP nội bộ cụ thể, kiểm tra hành vi của transport và liệt kê host/IP cần thiết theo hướng dẫn vận hành.
-
-### 5.2. Đừng nhầm host bị loại proxy với host proxy
-
-Mục `<host>proxy.corp.example</host>` là **máy trung gian**. Mục `<nonProxyHosts>packages.corp.example</nonProxyHosts>` là **máy đích** mà Maven muốn tới trực tiếp.
-
-Nếu mirror đang trỏ đến:
+This is a **string of hostnames/patterns**, not a list of URLs. Do not put:
 
 ~~~text
 https://packages.corp.example/repository/maven-public/
 ~~~
 
-và `*.corp.example` nằm trong `nonProxyHosts`, kết nối từ Maven đến **packages.corp.example** được kỳ vọng không qua proxy (nếu transport áp dụng rule). Máy phải có DNS/VPN/route và quyền truy cập trực tiếp đến host đó. Nếu IT yêu cầu đi qua proxy để vào repository nội bộ, **không đưa hostname đó vào nonProxyHosts**; chính sách mạng thật quyết định.
+into `nonProxyHosts` expecting Maven to parse the scheme and path. Instead, use hostname `packages.corp.example` or an approved wildcard. Also do not use commas as the default separator if you want compatibility with Maven/JDK conventions: **the standard separator here is `|`**.
 
-### 5.3. Các sai lầm khiến rule không có tác dụng
+The `*` in `*.corp.example` is a hostname wildcard, not CIDR subnet syntax. Writing `10.0.0.0/8` in `nonProxyHosts` does not create an IP/subnet routing rule equivalent to a firewall or VPN. For specific internal IPs, check your transport behavior and list required hosts/IPs per operational guidance.
 
-| Sai lầm | Kết quả có thể gặp | Cách sửa |
+### 5.2. Do Not Confuse Excluded Hosts with the Proxy Host
+
+`<host>proxy.corp.example</host>` is the **intermediary host**. `<nonProxyHosts>packages.corp.example</nonProxyHosts>` is the **destination host** Maven wants to reach directly.
+
+If a mirror points to:
+
+~~~text
+https://packages.corp.example/repository/maven-public/
+~~~
+
+and `*.corp.example` is in `nonProxyHosts`, connections from Maven to **packages.corp.example** are expected to bypass the proxy (when the transport honors the rule). The machine must have DNS/VPN/routing and direct reachability to that host. If IT requires routing through the proxy to reach the internal repository, **do not put that hostname in `nonProxyHosts`**; real network policy dictates this.
+
+### 5.3. Mistakes That Break the Rule
+
+| Mistake | Possible outcome | Fix |
 | --- | --- | --- |
-| Ghi URL đầy đủ thay hostname | Pattern không khớp hostname đích | Chỉ ghi host/pattern |
-| Dùng dấu phẩy thay `|` | Pattern có thể không được tách đúng theo transport/JDK | Dùng `|` |
-| Chỉ ghi `*.corp.example` khi cần khớp cả `corp.example` | Domain gốc có thể không khớp wildcard cho subdomain | Ghi thêm `corp.example` |
-| Loại mọi hostname khỏi proxy | Maven không đến được repository Internet khi mạng chặn outbound | Chỉ loại hostname được phép truy cập trực tiếp |
-| Đặt `nonProxyHosts` thành subnet CIDR | Không phải cấu hình subnet firewall | Dùng hostname rule phù hợp hoặc cấu hình mạng do IT quản lý |
-| Host đích đã bị mirror đổi sang một domain khác | Rule cho repository cũ không còn phù hợp | Xem host **sau khi** mirror được chọn |
-| Repository nội bộ thực tế phải qua proxy | Bypass proxy khiến timeout/connection refused | Theo sơ đồ mạng và hướng dẫn IT |
+| Putting a full URL instead of hostname | Pattern fails to match target hostname | Enter only host/pattern |
+| Using commas instead of `|` | Pattern may not be split properly by transport/JDK | Use `|` |
+| Writing only `*.corp.example` when `corp.example` must match too | Root domain may not match subdomain wildcard | Add `corp.example` as well |
+| Excluding every hostname from proxy | Maven cannot reach Internet repositories when outbound is blocked | Exclude only hosts reachable directly |
+| Setting `nonProxyHosts` to a CIDR subnet | Not a firewall subnet config | Use valid hostname rules or IT-managed network config |
+| Target host was changed by a mirror to another domain | Rules for the old repository no longer apply | Check the host **after** mirror selection |
+| Internal repository actually requires the proxy | Bypassing proxy causes timeout/connection refused | Follow network diagram and IT guidance |
 
-**Quy tắc học tập:** vẽ đường đi đến **host cuối cùng Maven thực sự gọi** rồi mới quyết định có thuộc `nonProxyHosts` hay không.
+**Study rule:** trace the path to the **final host Maven actually calls** before deciding whether it belongs in `nonProxyHosts`.
 
-## 6. Phân biệt proxy và mirror/repository manager doanh nghiệp
+## 6. Distinguishing a Proxy from a Corporate Mirror/Repository Manager
 
-Nhiều công ty không cho máy người dùng tải trực tiếp từ Maven Central; thay vào đó, họ dùng một repository manager nội bộ để cache artifact, kiểm soát policy, cấp quyền và thống nhất nguồn.
+Many companies forbid user machines from downloading directly from Maven Central; instead, they run an internal repository manager to cache artifacts, enforce policies, manage permissions, and unify sources.
 
-**Proxy mạng** và **repository mirror** là hai cấu hình khác nhau:
+A **network proxy** and a **repository mirror** are two distinct configurations:
 
-- Proxy có `host` + `port`; trung chuyển kết nối mạng.
-- Mirror có `id` + `url` + `mirrorOf`; thay thế **địa chỉ repository Maven** mà Maven sẽ sử dụng.
-- Repository manager có thể proxy các repository upstream ở phía **server** nhưng cơ chế đó không đồng nghĩa Maven client phải khai `<proxies>` để đi ra Internet.
-- Một mirror duy nhất có thể đại diện nhiều repository thông qua repository manager, nhưng mirror không tự “gộp” nhiều backend; repository manager mới thực hiện việc đó.
+- A proxy has `host` + `port`; it relays network connections.
+- A mirror has `id` + `url` + `mirrorOf`; it replaces the **Maven repository address** Maven targets.
+- A repository manager may proxy upstream repositories on the **server side**, which does not imply the Maven client needs `<proxies>` to reach the Internet.
+- A single mirror can represent multiple repositories via a repository manager, yet the mirror does not "merge" backends itself; the repository manager performs that work.
 
-### 6.1. Ví dụ settings.xml với proxy và mirror
+### 6.1. Example settings.xml with Both Proxy and Mirror
 
-Giả sử IT cung cấp:
+Suppose IT provides:
 
-- HTTP proxy: `proxy.corp.example:8080` để ra ngoài.
-- Maven repository manager: `https://packages.corp.example/repository/maven-public/`, có thể kết nối trực tiếp qua VPN/LAN.
-- Policy: mọi remote repository được Maven yêu cầu sẽ dùng mirror nội bộ.
+- HTTP proxy: `proxy.corp.example:8080` for external access.
+- Maven repository manager: `https://packages.corp.example/repository/maven-public/`, reachable directly over VPN/LAN.
+- Policy: all remote repositories requested by Maven must use the internal mirror.
 
-Một file settings **đầy đủ về cấu trúc**:
+A **structurally complete** settings file:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -241,17 +241,17 @@ Một file settings **đầy đủ về cấu trúc**:
 </settings>
 ~~~
 
-Ở đây, `<mirrorOf>external:*</mirrorOf>` chọn các repository **ngoại vi**, loại trừ kiểu localhost và file repository; `<mirrorOf>*</mirrorOf>` còn rộng hơn, phù hợp khi hạ tầng yêu cầu tất cả repository qua một repository manager. `<mirrorOf>central</mirrorOf>` chỉ thay `central`. **Chọn theo policy IT**, không tự đổi `mirrorOf` để tìm đường vòng khi repository nội bộ từ chối.
+Here, `<mirrorOf>external:*</mirrorOf>` matches **external** repositories, excluding localhost and file repositories; `<mirrorOf>*</mirrorOf>` is broader, fitting when infrastructure mandates all repositories go through one repository manager. `<mirrorOf>central</mirrorOf>` replaces only `central`. **Choose per IT policy**, rather than changing `mirrorOf` to work around an internal repository rejection.
 
-Vì mirror ví dụ có hostname `packages.corp.example` và `*.corp.example` nằm trong `nonProxyHosts`, Maven kết nối **trực tiếp** đến repository manager (giả sử DNS/VPN cho phép), mặc dù proxy Internet vẫn được khai báo. Nếu không có mirror và Maven đến một repository ngoài, hostname đó thường không khớp `nonProxyHosts` và có thể dùng proxy.
+Because the example mirror has hostname `packages.corp.example` and `*.corp.example` is in `nonProxyHosts`, Maven connects **directly** to the repository manager (assuming DNS/VPN allows), even while the Internet proxy remains declared. Without the mirror, when Maven reaches an external repository, that hostname normally will not match `nonProxyHosts` and may traverse the proxy.
 
-**Lưu ý:** thay một repository URL bằng mirror không bảo đảm artifact đã có ở đó; repository manager phải cho phép hoặc có khả năng lấy đúng dependency/plugin cần thiết. Nếu mirror chặn một dependency theo policy, đó là quyết định quản trị, không phải lỗi cần né tránh bằng URL ngẫu nhiên.
+**Note:** replacing a repository URL with a mirror does not guarantee the artifact exists there; the repository manager must allow or be able to fetch the needed dependency/plugin. If the mirror blocks a dependency by policy, that is an administrative decision, not a bug to bypass with random URLs.
 
-### 6.2. Chứng thực repository nằm ở servers, không phải proxy
+### 6.2. Repository Authentication Lives in servers, Not proxy
 
-Nếu `https://packages.corp.example/...` yêu cầu tài khoản, Maven tra `<servers>` theo **server id khớp với id repository/mirror được sử dụng**.
+If `https://packages.corp.example/...` requires an account, Maven looks up `<servers>` by **server id matching the active repository/mirror id**.
 
-Ví dụ, **chỉ là đoạn XML thêm bên trong phần tử `<settings>` ở trên**, khi hệ thống CI đã cấp các biến môi trường tương ứng:
+Example—**only an XML fragment added inside the `<settings>` element above**, when CI provides the corresponding environment variables:
 
 ~~~xml
 <servers>
@@ -263,81 +263,81 @@ Ví dụ, **chỉ là đoạn XML thêm bên trong phần tử `<settings>` ở 
 </servers>
 ~~~
 
-`corp-maven` ở `<server><id>` phải khớp `<mirror><id>corp-maven</id>` trong mẫu này. Nếu một mirror có id khác, Maven không nhất thiết gắn credential vào đúng server. `<servers>` xác thực **repository manager**, không xác thực máy `proxy.corp.example`.
+`corp-maven` in `<server><id>` must match `<mirror><id>corp-maven</id>` in this template. If a mirror has a different id, Maven will not attach credentials to the right server. `<servers>` authenticates against the **repository manager**, not against `proxy.corp.example`.
 
-Maven hỗ trợ interpolation `${env.NAME}` trong `settings.xml`; các biến môi trường **phải được cung cấp thực sự** cho tiến trình Maven, thường qua secret store của CI hoặc cơ chế đăng nhập được quản trị. Không để tệp với biến chưa được định nghĩa rồi kết luận username/password đã đúng.
+Maven supports `${env.NAME}` interpolation in `settings.xml`; environment variables **must actually be provided** to the Maven process, typically via a CI secret store or managed login mechanism. Never leave undefined variables in a file and assume username/password are valid.
 
-## 7. Proxy có xác thực: username/password và bảo vệ bí mật
+## 7. Authenticated Proxies: username/password and Secret Protection
 
-Nếu proxy đòi xác thực, hai trường liên quan nằm **bên trong chính phần tử `<proxy>`**:
+If the proxy requires authentication, the two relevant fields sit **inside the `<proxy>` element itself**:
 
 ~~~xml
 <username>${env.CORP_PROXY_USER}</username>
 <password>${env.CORP_PROXY_PASSWORD}</password>
 ~~~
 
-Đoạn trên cần được đặt vào `<proxy>` tương ứng; nó **không phải settings.xml độc lập**. Các tên biến chỉ minh họa cách truyền thông tin, không có username/password thật được đưa vào bài.
+This fragment belongs inside the corresponding `<proxy>`; it is **not a standalone `settings.xml`**. Variable names only illustrate how values are passed, with no real username/password included in the lesson.
 
-Phân biệt hai nhóm thông tin:
+Distinguish the two credential groups:
 
-| Nhóm | Cấu hình | Thường dùng cho |
+| Group | Configuration | Typically used for |
 | --- | --- | --- |
-| Proxy authentication | `proxies/proxy/username` và `password` | Trả lời yêu cầu proxy, ví dụ HTTP `407` |
-| Repository authentication | `servers/server` với `id` khớp repository/mirror | Trả lời yêu cầu repository manager, ví dụ `401` |
-| VPN/SSO/network access | Client VPN, danh tính thiết bị, chính sách doanh nghiệp | Quyết định có DNS/route/quyền truy cập vào hạ tầng nội bộ |
-| TLS trust | Truststore/JDK hoặc cơ chế CA được IT cấp | Kiểm tra chuỗi chứng chỉ server/proxy TLS |
+| Proxy authentication | `proxies/proxy/username` and `password` | Answering proxy challenges, e.g., HTTP `407` |
+| Repository authentication | `servers/server` with `id` matching repository/mirror | Answering repository manager challenges, e.g., `401` |
+| VPN/SSO/network access | VPN client, device identity, corporate policy | Determining DNS/routing/reachability to internal infrastructure |
+| TLS trust | Truststore/JDK or IT-issued CA mechanism | Validating server/proxy TLS certificate chains |
 
-**Không đặt mật khẩu vào `pom.xml`, file Git, `.mvn/maven.config`, URL chứa user:password hoặc log debug.** `settings.xml` là tệp riêng của người dùng/máy CI; giới hạn quyền đọc file và cấp thông tin từ secret store khi được phép.
+**Never put passwords in `pom.xml`, Git files, `.mvn/maven.config`, URLs containing `user:password`, or debug logs.** `settings.xml` is specific to a user or CI machine; restrict file read permissions and supply credentials from a secret store where allowed.
 
-Maven 3 có cơ chế mã hóa mật khẩu bằng `settings-security.xml` và các lệnh mã hóa, nhưng **đây không thay thế hoàn toàn hệ thống quản lý secrets**; tài liệu Maven 3 nhấn mạnh mức bảo vệ không đủ để chống lại người có quyền đọc các thành phần liên quan. Không tự tạo các khóa giả để làm ví dụ, không in mật khẩu lên command line. Với hệ thống mới, dùng cơ chế secrets chính thức của công ty.
+Maven 3 has a password encryption mechanism via `settings-security.xml` and encryption commands, yet **this does not fully replace a secrets management system**; Maven 3 docs emphasize that protection is insufficient against someone with read access to the relevant components. Do not invent dummy keys as examples, and never print passwords on the command line. For modern systems, use your organization's official secrets mechanism.
 
-**Lưu ý môi trường:** biến môi trường cũng là dữ liệu nhạy cảm; trên máy/CI có quyền truy cập không phù hợp, chúng có thể lộ qua log, dump hoặc tiến trình. Hạn chế log và không chia sẻ output chứa credential.
+**Environment note:** environment variables are also sensitive data; on machines/CI with improper permissions, they can leak via logs, dumps, or process listings. Limit logging and never share output containing credentials.
 
-## 8. Kiểm chứng settings đang có hiệu lực: không đoán từ tên file
+## 8. Verifying Effective Settings: Do Not Guess from Filenames
 
-### 8.1. Xem Maven/JDK đang được gọi
+### 8.1. Inspect Which Maven/JDK Is Invoked
 
 ~~~bash
 mvn -version
 ~~~
 
-Lệnh này cho biết Maven, Java và đường dẫn runtime. Nhưng nó **không chứng minh Maven đã truy cập một repository qua proxy** vì chỉ xem phiên bản thường không cần tải artifact.
+This command shows Maven, Java, and runtime paths. However, it **does not prove Maven accessed a repository through the proxy**, because checking the version normally requires no artifact downloads.
 
-### 8.2. Xem effective settings
+### 8.2. Inspect Effective Settings
 
-Từ một dự án Maven hợp lệ:
+From a valid Maven project:
 
 ~~~bash
 mvn -s /path/to/corporate-settings.xml help:effective-settings
 ~~~
 
-Help Plugin có goal `effective-settings` để hiển thị settings sau khi hợp nhất global và user settings. Hãy kiểm tra `proxies`, `mirrors`, `servers/id` và `active` có khớp ý định không. Theo mặc định, goal này **ẩn password**; **không bật `showPasswords=true`** và không dán toàn bộ output lên diễn đàn công khai.
+Help Plugin has goal `effective-settings` to display settings after merging global and user settings. Check whether `proxies`, `mirrors`, `servers/id`, and `active` match expectations. By default, this goal **masks passwords**; **never enable `showPasswords=true`** and never paste full output onto public forums.
 
-Lưu ý: lần đầu gọi `help:effective-settings` có thể cũng phải **tải Maven Help Plugin từ repository**. Nếu mạng đang hỏng, nó có thể thất bại trước khi in được effective settings. Khi đó hãy kiểm tra tệp XML, DNS/VPN và cấu hình proxy trước; đừng coi việc goal không chạy là bằng chứng `settings.xml` không được đọc.
+Note: the first invocation of `help:effective-settings` may also need to **download Maven Help Plugin from a repository**. If networking is broken, it can fail before printing effective settings. In that case check XML syntax, DNS/VPN, and proxy configuration first; do not treat the goal failing to run as proof `settings.xml` was ignored.
 
-### 8.3. Thử tải artifact thật, thay vì chỉ chạy validate
+### 8.3. Try Downloading a Real Artifact Instead of Only Running validate
 
-Lệnh `mvn validate` đôi khi có thể thành công mà **chưa cần mạng** nếu không có goal cần tải. Để thử kết nối repository với dependency có thật, một cách thông dụng là:
+`mvn validate` can sometimes succeed **without network access** if no goal triggers downloads. To test repository connectivity with a real dependency, a common approach is:
 
 ~~~bash
 mvn -B -ntp -U dependency:get -Dartifact=org.apache.commons:commons-lang3:3.14.0
 ~~~
 
-Goal `dependency:get` có thể cần tải chính Maven Dependency Plugin và artifact được yêu cầu, nên nó là kiểm tra gần nhu cầu thật hơn `mvn -version`. **Nhưng nếu mọi thứ đã có trong cache cục bộ, BUILD SUCCESS không chứng minh vừa kết nối được mạng.** Hãy xem log tải artifact nếu cần xác minh network thực sự.
+`dependency:get` may need to download Maven Dependency Plugin itself plus the requested artifact, making it a closer test than `mvn -version`. **Yet if everything is already in the local cache, `BUILD SUCCESS` does not prove a fresh network call occurred.** Inspect artifact download logs when verifying actual network connectivity.
 
-Nếu dùng file settings riêng:
+If using a custom settings file:
 
 ~~~bash
 mvn -B -ntp -s /path/to/corporate-settings.xml -U dependency:get -Dartifact=org.apache.commons:commons-lang3:3.14.0
 ~~~
 
-`-U` yêu cầu cập nhật theo chính sách Maven (đặc biệt với SNAPSHOT) nhưng không buộc tải lại mọi release đã cache; không xóa toàn bộ `~/.m2/repository` để “kiểm tra proxy”, vì làm mất cache chung và có thể ảnh hưởng công việc khác.
+`-U` forces update checks per Maven policy (especially for SNAPSHOTs) without forcing re-downloads of every cached release; do not wipe all of `~/.m2/repository` to "test the proxy," as that destroys shared cache and can disrupt other work.
 
-## 9. Ví dụ Java 17 + Maven có thể chạy để kiểm thử đường tải plugin/dependency
+## 9. Runnable Java 17 + Maven Example to Test Plugin/Dependency Download Paths
 
-Phần mạng và `settings.xml` là nội dung chính của bài. Ví dụ này chỉ cung cấp **một dự án Maven nhỏ, chạy được** để bạn phân biệt “Maven kết nối tới repository khi build” với “chương trình Java chạy sau build”.
+Networking and `settings.xml` are the core focus of this lesson. This example provides **a small, runnable Maven project** so you can distinguish "Maven connecting to repositories at build time" from "the Java program running post-build."
 
-Tạo cấu trúc:
+Create the structure:
 
 ~~~text
 network-demo/
@@ -347,7 +347,7 @@ network-demo/
     └── test/java/vn/example/network/NetworkBuildTest.java
 ~~~
 
-### 9.1. POM hoàn chỉnh
+### 9.1. Complete POM
 
 File `network-demo/pom.xml`:
 
@@ -398,9 +398,9 @@ File `network-demo/pom.xml`:
 </project>
 ~~~
 
-Ví dụ chọn JUnit chỉ cho test. Ứng dụng khi chạy **không gọi HTTP**; network được Maven dùng để tải dependency/plugin trong giai đoạn build nếu cache chưa có. Một build pass chứng minh môi trường đã giải quyết được artifact theo cấu hình hiện tại, không phải mọi host Internet đều truy cập được.
+The example selects JUnit for testing only. At runtime, the application **makes no HTTP calls**; networking is used by Maven to fetch dependencies/plugins during the build if not yet cached. A passing build proves the environment resolved artifacts under its current config, not that every host on the Internet is reachable.
 
-### 9.2. Java source
+### 9.2. Java Source
 
 File `network-demo/src/main/java/vn/example/network/NetworkBuild.java`:
 
@@ -437,11 +437,11 @@ class NetworkBuildTest {
 }
 ~~~
 
-Hai file khớp package `vn.example.network` và biên dịch được với JDK 17. JUnit Jupiter 5 chạy qua Surefire Plugin.
+Both files match package `vn.example.network` and compile under JDK 17. JUnit Jupiter 5 runs via Surefire Plugin.
 
-### 9.3. Chạy Maven bằng settings phù hợp
+### 9.3. Running Maven with Appropriate Settings
 
-Từ thư mục `network-demo`, **Linux/macOS**:
+From the `network-demo` directory, **Linux/macOS**:
 
 ~~~bash
 mvn -B -ntp -s "$HOME/.m2/settings.xml" clean verify
@@ -455,208 +455,208 @@ mvn -B -ntp -s "$HOME\.m2\settings.xml" clean verify
 java -cp target\network-demo-1.0.0.jar vn.example.network.NetworkBuild
 ~~~
 
-Nếu settings, JDK, repository và dependency đều hợp lệ, Maven kết thúc với `BUILD SUCCESS`, báo **1 test**, không fail. Lệnh chạy Java phía sau in **chính xác**:
+If settings, JDK, repositories, and dependencies are valid, Maven finishes with `BUILD SUCCESS`, reporting **1 test** and 0 failures. The subsequent Java command prints **exactly**:
 
 ~~~text
 Maven network build OK
 ~~~
 
-Nếu mạng công ty hiện không cho phép URL ví dụ `*.corp.example`, trước tiên phải thay `settings.xml` bằng địa chỉ thực tế được cấp. **Không yêu cầu chương trình Java truy cập một dịch vụ nội bộ** để làm bài; chỉ build Maven để kiểm tra đường tải artifacts.
+If your corporate network blocks the example `*.corp.example` URLs, first replace `settings.xml` with real addresses issued to you. **The Java program does not need to call an internal service** to complete the exercise; simply build with Maven to verify artifact download routing.
 
-### 9.4. Đọc log để xác định Maven đã dùng endpoint nào
+### 9.4. Reading Logs to Identify Which Endpoint Maven Used
 
-Một lần build đầu có thể cho thấy Maven tải plugin và JUnit theo cấu hình. Khi dùng mirror, log Maven hoặc debug thường cho biết repository đã được thay bằng mirror có id như `corp-maven`. Thông báo tải artifact có thể khác tùy phiên bản transport, loại plugin và chính sách log.
+An initial build may show Maven downloading plugins and JUnit per configuration. When a mirror is active, Maven or debug logs typically indicate the repository was replaced by the mirror ID such as `corp-maven`. Download log formatting can vary by transport version, plugin type, and log policy.
 
-Nếu build thất bại, hãy tách ba tình huống:
+If the build fails, separate three cases:
 
-- Không giải quyết được **plugin** (Compiler, Surefire, Dependency Plugin) trước khi chạy mã: chưa có nghĩa Java sai; kiểm tra repository/mirror/proxy.
-- Tải được plugin nhưng **dependency** không tìm thấy: kiểm tra tọa độ artifact, phiên bản, quyền mirror và cache nội bộ.
-- Tải được dependency và biên dịch/test thất bại: có thể là lỗi mã Java/JUnit/POM, không phải đường truyền.
+- Cannot resolve **plugins** (Compiler, Surefire, Dependency Plugin) before running code: does not imply Java code is wrong; inspect repository/mirror/proxy.
+- Plugins download, but **dependencies** are not found: check artifact coordinates, versions, mirror permissions, and internal cache.
+- Dependencies download, and compilation/tests fail: likely a Java/JUnit/POM issue, not network transport.
 
-Cơ chế `settings.xml` dùng cho Maven để tải artifacts không tự truyền HTTP proxy cho **ứng dụng Java bạn vừa chạy**. Một chương trình Java tự gọi HTTP sẽ cần cấu hình client/JVM network riêng theo thư viện sử dụng.
+`settings.xml` used by Maven to download artifacts does not automatically pass an HTTP proxy to **the Java application you just built**. A Java program making its own HTTP calls needs its own client/JVM networking settings per the library used.
 
-## 10. Phân tích lỗi doanh nghiệp theo tầng nguyên nhân
+## 10. Analyzing Corporate Failures by Root-Cause Layer
 
-| Triệu chứng trong Maven/terminal | Tầng cần kiểm tra | Hướng xử lý an toàn |
+| Symptom in Maven/terminal | Layer to check | Safe resolution |
 | --- | --- | --- |
-| `407 Proxy Authentication Required` | **Proxy** từ chối xác thực | Kiểm tra host/port/protocol, tài khoản proxy được IT cấp, tình trạng SSO/proxy |
-| `401 Unauthorized` khi gọi repository nội bộ | **Repository manager** yêu cầu đăng nhập | Kiểm tra `<servers><server><id>` có khớp mirror/repository id, quyền truy cập tài khoản |
-| `403 Forbidden` từ repository nội bộ | Quyền hoặc policy trên repository | Xác nhận tài khoản có quyền artifact, kiểm tra policy/quarantine với admin |
-| `UnknownHostException: proxy.corp.example` | DNS của proxy, VPN hoặc hostname sai | Kiểm tra DNS/VPN và hostname được cấp |
-| `UnknownHostException: packages.corp.example` | DNS của repository đích | Kiểm tra mirror URL, VPN, DNS nội bộ |
-| `Connection timed out` | Route/firewall, proxy bypass không hợp lệ hoặc mạng đứt | Vẽ đường đi thật, xác nhận host thuộc `nonProxyHosts` hay phải qua proxy |
-| `Connection refused` | Dịch vụ không nghe cổng, proxy/host sai, policy | Xác nhận port và trạng thái endpoint qua IT |
-| `PKIX path building failed` | Chuỗi chứng chỉ TLS/JDK truststore | Kiểm tra CA doanh nghiệp, chứng chỉ máy chủ và JDK được dùng; không bỏ xác minh TLS |
-| `SSLHandshakeException` | TLS protocol, certificate hoặc interception | So sánh truststore/JDK và yêu cầu proxy TLS với quản trị viên |
-| `Could not transfer artifact` | Thông báo tổng quát của Resolver | Đọc **nguyên nhân lồng bên trong**: 401, 407, DNS, timeout, TLS hay 404 |
-| `404 Not Found` | Artifact/version không có ở repository hiện chọn | Kiểm tra groupId/artifactId/version, mirror và quy tắc repository manager |
-| `429 Too Many Requests` | Rate limit repository/proxy | Kiểm tra giới hạn/caching với IT, tránh lặp truy vấn dồn dập |
-| `502/503/504` từ proxy/repo manager | Gateway hoặc dịch vụ upstream lỗi | Kiểm tra trạng thái dịch vụ, liên hệ quản trị, không sửa POM ngẫu nhiên |
-| Maven chạy offline rồi báo artifact unavailable | `-o` hoặc `<offline>true</offline>` | Bỏ offline nếu chính sách cho phép, dùng repository hợp lệ |
-| Browser truy cập được nhưng Maven không | Browser dùng PAC/SSO/truststore khác Maven | Kiểm tra proxy Maven và JDK, đừng suy luận cấu hình browser tự áp dụng |
-| `mvn -version` hoạt động nhưng `mvn test` lỗi mạng | Xem phiên bản không tải artifact | Thử goal thực sự giải quyết dependency/plugin |
+| `407 Proxy Authentication Required` | **Proxy** rejected authentication | Check host/port/protocol, IT-issued proxy account, SSO/proxy status |
+| `401 Unauthorized` calling internal repository | **Repository manager** requires login | Check `<servers><server><id>` matches mirror/repository id, and account permissions |
+| `403 Forbidden` from internal repository | Repository permissions or policy | Confirm account artifact permissions, check policy/quarantine with admins |
+| `UnknownHostException: proxy.corp.example` | Proxy DNS, VPN, or wrong hostname | Check DNS/VPN and assigned hostname |
+| `UnknownHostException: packages.corp.example` | Target repository DNS | Check mirror URL, VPN, internal DNS |
+| `Connection timed out` | Routing/firewall, bad proxy bypass, or network drop | Trace actual path; confirm whether host belongs in `nonProxyHosts` or needs proxy |
+| `Connection refused` | Service not listening on port, wrong proxy/host, policy | Verify port and endpoint status with IT |
+| `PKIX path building failed` | TLS certificate chain/JDK truststore | Check corporate CA, server cert, and active JDK; never skip TLS verification |
+| `SSLHandshakeException` | TLS protocol, certificate, or interception | Verify truststore/JDK and TLS proxy requirements with admins |
+| `Could not transfer artifact` | Generic Resolver wrapper message | Read the **nested root cause**: 401, 407, DNS, timeout, TLS, or 404 |
+| `404 Not Found` | Artifact/version absent from selected repository | Check groupId/artifactId/version, mirror, and repository manager rules |
+| `429 Too Many Requests` | Repository/proxy rate limiting | Check limits/caching with IT; avoid rapid repeated queries |
+| `502/503/504` from proxy/repo manager | Gateway or upstream service error | Check service status, contact admins, do not edit POM randomly |
+| Maven runs offline and reports artifact unavailable | `-o` or `<offline>true</offline>` | Disable offline if policy permits; use a valid repository |
+| Browser works but Maven fails | Browser uses PAC/SSO/truststore differing from Maven | Check Maven proxy and JDK; do not assume browser settings carry over |
+| `mvn -version` works but `mvn test` hits network error | Version check downloads no artifacts | Test with a goal that actually resolves dependencies/plugins |
 
-**Mã phản hồi 401/403 và 407 là tín hiệu hữu ích:** 407 thường đến từ **proxy**, còn 401/403 khi gọi repository manager phản ánh xác thực/quyền của **repository**. Tuy nhiên vẫn cần xem log để biết hostname nào thực sự trả mã; một hệ thống gateway doanh nghiệp có thể trả lỗi theo cách khác.
+**HTTP codes 401/403 and 407 are helpful signals:** 407 usually comes from a **proxy**, whereas 401/403 from a repository manager reflects **repository** auth/permissions. Still inspect logs to confirm which hostname actually returned the code; an enterprise gateway can return status codes differently.
 
-### 10.1. Debug có kiểm soát
+### 10.1. Controlled Debugging
 
-Khi log thường chưa đủ, có thể dùng `-e` (stack trace) hoặc `-X` (debug) khi được phép:
+When standard logs are insufficient, you can use `-e` (stack trace) or `-X` (debug) when permitted:
 
 ~~~bash
 mvn -B -ntp -e clean verify
 mvn -B -ntp -X dependency:tree
 ~~~
 
-Không chạy hai lệnh chỉ để tạo thật nhiều log; chọn lệnh đang thất bại và đọc **nguyên nhân đầu tiên có nghĩa**. Log debug có thể lộ host nội bộ, đường dẫn cục bộ, property hoặc metadata nhạy cảm. **Không** gửi nguyên log hoặc effective settings chứa thông tin hạ tầng lên công khai. Không bật `-DshowPasswords=true` trong Help Plugin.
+Do not run both just to generate huge logs; run the failing command and read the **first meaningful root cause**. Debug logs can expose internal hosts, local paths, properties, or sensitive metadata. **Never** post raw logs or effective settings containing infrastructure details publicly. Never pass `-DshowPasswords=true` to Help Plugin.
 
-### 10.2. Tìm hiểu proxy theo kiểm thử đơn giản
+### 10.2. Simple Methodical Proxy Diagnosis
 
-Câu hỏi đầu tiên khi xử lý lỗi là: “Maven đang gọi **host nào** và theo route nào?”
+The first question when troubleshooting is: "Which **host** is Maven calling, and via which route?"
 
-1. Xác nhận `mvn -version`, tên dự án và `settings.xml` đang được chọn.
-2. Kiểm tra `<mirror>`: host repository cuối cùng là Maven Central hay repository manager nội bộ?
-3. Kiểm tra host đó có khớp `nonProxyHosts` không. Nếu có, Maven dự kiến đi trực tiếp; nếu không, xem proxy active/phù hợp.
-4. Kiểm tra VPN, DNS và mạng được cấp quyền; trình duyệt dùng PAC có thể khác Maven.
-5. Phân biệt lỗi HTTP auth, TLS, DNS, timeout hay 404 qua phần nguyên nhân của log.
-6. Thay đổi **một cấu hình một lần**, chạy lại lệnh nhỏ nhất đã lỗi và đối chiếu.
-7. Nếu doanh nghiệp quản lý proxy/CA/repository manager tập trung, mở yêu cầu hỗ trợ cho đội IT với thông tin **đã loại bỏ secrets**.
+1. Confirm `mvn -version`, project name, and active `settings.xml`.
+2. Check `<mirror>`: is the final repository host Maven Central or an internal repository manager?
+3. Check whether that host matches `nonProxyHosts`. If yes, Maven expects a direct connection; if no, inspect the active/matching proxy.
+4. Check VPN, DNS, and authorized network access; a browser using PAC may differ from Maven.
+5. Classify HTTP auth, TLS, DNS, timeout, or 404 errors via the root cause in logs.
+6. Change **one configuration item at a time**, re-run the smallest failing command, and compare.
+7. If the enterprise manages proxies/CAs/repository managers centrally, file a support ticket with IT using **secret-redacted** details.
 
-Không dùng việc tạm bỏ proxy hoặc chuyển repository sang URL không được phê duyệt làm một “cách chữa” lâu dài.
+Never treat temporarily bypassing the proxy or switching repositories to unapproved URLs as a permanent "fix."
 
-## 11. SSL/TLS và chứng chỉ nội bộ: đừng tắt bảo mật để build
+## 11. SSL/TLS and Internal Certificates: Do Not Disable Security to Build
 
-Một tình huống phổ biến là Maven kết nối được hostname nhưng báo:
+A common situation is Maven connecting to the hostname yet reporting:
 
 ~~~text
 PKIX path building failed: unable to find valid certification path to requested target
 ~~~
 
-Điều này thường cho thấy JVM chạy Maven chưa tin cậy chuỗi chứng chỉ của repository hoặc TLS interception proxy doanh nghiệp. **Không phải dấu hiệu cần đổi tất cả URL từ HTTPS sang HTTP.**
+This usually indicates the JVM running Maven does not yet trust the certificate chain of the repository or corporate TLS interception proxy. **It is not a sign to switch all URLs from HTTPS to HTTP.**
 
-Cách xử lý có trách nhiệm:
+Responsible remediation:
 
-- Xác định Maven đang chạy bằng **JDK nào** qua `mvn -version`; IDE và terminal có thể dùng JDK/truststore khác nhau.
-- Kiểm tra endpoint HTTPS và chuỗi chứng chỉ được tổ chức cấp; nếu có CA nội bộ, lấy chứng chỉ/truststore từ **nguồn chính thức**.
-- Yêu cầu IT cung cấp cách cấu hình truststore cho JDK/Maven hoặc image CI tương ứng. Với một số cấu hình JVM, có thể truyền các system properties `javax.net.ssl.trustStore` và `javax.net.ssl.trustStorePassword`, nhưng vị trí và cách quản lý chúng phải theo chính sách bảo mật của tổ chức.
-- Sau khi cập nhật truststore đúng cách, chạy lại lệnh có tải artifact và kiểm tra lỗi gốc đã biến mất.
+- Identify **which JDK** runs Maven via `mvn -version`; IDEs and terminals may use different JDKs/truststores.
+- Inspect the HTTPS endpoint and organization-issued certificate chain; if an internal CA is used, obtain certificates/truststores from **official sources**.
+- Ask IT how to configure the truststore for your JDK/Maven or CI image. For some JVM setups, system properties `javax.net.ssl.trustStore` and `javax.net.ssl.trustStorePassword` may be passed, though their location and handling must comply with organizational security policy.
+- After properly updating the truststore, re-run an artifact-downloading command and verify the original error is gone.
 
-**Tránh** thêm các cờ vô hiệu hóa kiểm tra chứng chỉ (ví dụ các cấu hình “insecure/allowall” của transport), cài CA từ nguồn không xác minh hoặc gửi truststore password qua mã nguồn/terminal history. Những biện pháp ấy có thể che lỗi MITM và vi phạm yêu cầu bảo mật của doanh nghiệp.
+**Avoid** adding flags that disable certificate validation (such as "insecure/allowall" transport flags), installing CAs from unverified sources, or passing truststore passwords in source code or terminal history. Such practices can mask MITM attacks and violate enterprise security policies.
 
-## 12. Browser proxy, HTTP_PROXY, MAVEN_OPTS và Maven settings: không giống nhau
+## 12. Browser Proxy, HTTP_PROXY, MAVEN_OPTS, and Maven Settings Are Not the Same
 
-Có bốn nơi thường gây nhầm:
+Four places frequently cause confusion:
 
-1. **Trình duyệt hoặc proxy PAC do hệ điều hành phát hành:** có thể tự chọn proxy theo URL. Maven chạy trong JVM và transport của nó **không nhất thiết tự dùng cùng cấu hình browser/PAC**.
-2. **Biến môi trường như `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`:** một số CLI đọc trực tiếp, nhưng đừng giả định mọi Maven transport/JDK luôn diễn giải chúng giống `curl` hay `git`.
-3. **`MAVEN_OPTS` hoặc `.mvn/jvm.config`:** chứa các **tham số JVM chạy Maven**, chẳng hạn heap hoặc system properties Java. Một số Java networking clients có thể đọc `http.proxyHost`/`https.proxyHost`, nhưng khả năng và mức ưu tiên với Maven Resolver phụ thuộc transport; đây **không phải phương án mặc định thay cho `settings.xml`**.
-4. **`settings.xml`:** cơ chế Maven được tài liệu chính thức hướng dẫn để chọn proxy/mirror và credentials liên quan đến kho artifact. Đây là điểm xuất phát phù hợp khi khắc phục lỗi tải plugin/dependency.
+1. **Browser or OS-issued PAC proxy:** can dynamically pick a proxy per URL. Maven runs inside a JVM, and its transport **does not automatically inherit the same browser/PAC setup**.
+2. **Environment variables like `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`:** some CLIs read them directly, yet do not assume every Maven transport/JDK interprets them like `curl` or `git`.
+3. **`MAVEN_OPTS` or `.mvn/jvm.config`:** holds **JVM flags for running Maven**, such as heap size or Java system properties. Some Java networking clients read `http.proxyHost`/`https.proxyHost`, but support and precedence with Maven Resolver depend on the transport; this is **not the default replacement for `settings.xml`**.
+4. **`settings.xml`:** the officially documented Maven mechanism for selecting proxies/mirrors and repository credentials. This is the right starting point when troubleshooting plugin/dependency downloads.
 
-Nếu công ty cấp một PAC URL hoặc script proxy dùng cho browser, **không copy URL PAC vào `<proxy><host>`**. Maven cần hostname và port của proxy thực hoặc cơ chế tích hợp do tổ chức hỗ trợ. Nếu proxy dùng cơ chế NTLM/SSO phức tạp, tài liệu Maven lưu ý hỗ trợ NTLM **không được bảo đảm như con đường chuẩn**; hãy yêu cầu IT hướng dẫn một kết nối/transport được hỗ trợ thay vì đoán phương án vượt qua xác thực.
+If your company supplies a PAC URL or browser proxy script, **do not paste the PAC URL into `<proxy><host>`**. Maven needs the hostname and port of an actual proxy or an organization-supported integration mechanism. If a proxy uses complex NTLM/SSO schemes, Maven docs note NTLM support **is not guaranteed as a standard path**; ask IT for a supported connection/transport rather than guessing auth workarounds.
 
-Đồng thời, cấu hình proxy trong Maven để tải dependency **không có nghĩa** một ứng dụng Java chạy bằng `java -jar` hay một JVM do test plugin fork tự động kế thừa toàn bộ cấu hình HTTP của Maven. Mỗi tiến trình/thư viện mạng có thể cần cấu hình riêng.
+Likewise, configuring a proxy in Maven to download dependencies **does not mean** a Java app launched via `java -jar` or a forked test JVM automatically inherits all Maven HTTP proxy settings. Each process or HTTP client library may require separate configuration.
 
-## 13. CI, Docker và quy trình nhóm an toàn
+## 13. CI, Docker, and Safe Team Workflows
 
-Trong một nhóm phát triển, thường nên chuẩn hóa **cách cung cấp settings** thay vì commit một bản settings chứa thông tin mạng và bí mật.
+Across an engineering team, standardize **how settings are provisioned** rather than committing a settings file containing network info and secrets.
 
-### 13.1. Trên máy lập trình viên
+### 13.1. On Developer Machines
 
-- Dùng user settings tại `~/.m2/settings.xml` theo hướng dẫn được cấp.
-- Dùng mirror/repository manager nội bộ nếu công ty yêu cầu.
-- Dùng VPN/DNS/certificate đúng quy trình, bảo vệ quyền đọc settings.
-- Không commit `.m2`, mật khẩu hoặc bản export log có thông tin nội bộ vào Git.
+- Use user settings at `~/.m2/settings.xml` following provided guidance.
+- Use the internal mirror/repository manager when required by company policy.
+- Use VPN/DNS/certificates properly and protect settings file read permissions.
+- Never commit `.m2`, passwords, or exported logs containing internal info to Git.
 
-### 13.2. Trên CI runner
+### 13.2. On CI Runners
 
-CI nên cấp JDK, Maven/Maven Wrapper và **settings hợp lệ riêng cho runner**, với credential từ secret store. Ví dụ lệnh build trên runner Unix sau khi hạ tầng đã tạo file settings ở đường dẫn nội bộ:
+CI should provision JDK, Maven/Maven Wrapper, and **runner-specific valid settings**, with credentials from a secret store. Example build command on a Unix runner after infrastructure creates the settings file at an internal path:
 
 ~~~bash
 ./mvnw -B -ntp -s "$HOME/.m2/settings.xml" clean verify
 ~~~
 
-Lệnh trên **không tự tạo settings**; nó chỉ tham chiếu file đã tồn tại. Một container có HOME, DNS, proxy network và truststore khác máy developer; nếu copy POM vào container nhưng không cấp settings/JDK/network phù hợp, việc build thất bại là điều có thể dự đoán.
+The command above **does not create settings itself**; it only references an existing file. A container has a different `HOME`, DNS, network proxy, and truststore than a developer's laptop; copying a POM into a container without supplying appropriate settings/JDK/network causes predictable failures.
 
-Ở CI, hãy xác nhận:
+In CI, verify:
 
-- Repository URL và `mirrorOf` phù hợp chính sách, không truy vấn thẳng Maven Central khi bắt buộc qua repository manager.
-- Host repository nội bộ thuộc `nonProxyHosts` **chỉ khi runner được phép kết nối trực tiếp**; không suy ra từ cấu hình laptop.
-- Proxy credentials, repository credentials và cert/truststore được cấp qua kênh bí mật; giới hạn quyền truy cập.
-- File settings không bị đưa vào Docker image phát hành, artifact hay build log.
-- Log kết thúc `BUILD SUCCESS` và các test thật sự chạy, thay vì bỏ qua test để che lỗi mạng.
+- Repository URLs and `mirrorOf` match policy, never hitting Maven Central directly when an internal repository manager is mandated.
+- Internal repository hosts belong in `nonProxyHosts` **only when the runner is permitted direct access**; never assume from a laptop config.
+- Proxy credentials, repository credentials, and certs/truststores come from secure secret channels with restricted access.
+- Settings files are never baked into released Docker images, artifacts, or build logs.
+- Logs end with `BUILD SUCCESS` and tests actually execute, rather than skipping tests to mask network failures.
 
-### 13.3. Thử nghiệm theo từng môi trường
+### 13.3. Testing Per Environment
 
-| Môi trường | Kiểu kết nối thường gặp | Vấn đề cần phân biệt |
+| Environment | Common connection type | Distinction to verify |
 | --- | --- | --- |
-| Laptop ở nhà | Internet trực tiếp hoặc VPN | Proxy công ty đang active gây timeout khi chưa vào VPN |
-| Laptop trong LAN công ty | Proxy hoặc repository manager nội bộ | Host nào được bypass qua `nonProxyHosts` |
-| CI trong mạng nội bộ | Repository manager/CA nội bộ | Settings và truststore được gắn vào runner đúng chưa |
-| CI trên cloud | Proxy egress, tunnel hoặc repository gateway được duyệt | Firewall, DNS, CA và chính sách truy cập khác máy nội bộ |
-| Container build | Network namespace/Home/JDK riêng | `~/.m2/settings.xml` của host không tự có trong container |
+| Laptop at home | Direct Internet or VPN | Active corporate proxy causing timeouts when off VPN |
+| Laptop on corporate LAN | Proxy or internal repository manager | Which hosts are bypassed via `nonProxyHosts` |
+| CI on internal network | Internal repository manager/CA | Whether settings and truststore are mounted/attached to the runner properly |
+| Cloud CI | Egress proxy, tunnel, or approved repository gateway | Firewall, DNS, CA, and access policies differ from internal machines |
+| Container build | Isolated network namespace/Home/JDK | Host `~/.m2/settings.xml` does not automatically exist inside the container |
 
-Không nên sao chép nguyên một cấu hình mạng từ laptop sang mọi runner. Mỗi môi trường phải tuân thủ chính sách proxy/repository/credential tương ứng.
+Never blindly copy one laptop network configuration to every runner. Each environment must conform to its corresponding proxy/repository/credential policy.
 
-## 14. Bài tập thực hành có thể tự kiểm tra
+## 14. Self-Check Practice Exercises
 
-### Bài tập A — Đọc cấu hình proxy
+### Exercise A — Reading a Proxy Configuration
 
-Từ XML mục 4, hãy trả lời: hostname proxy là gì? Port bao nhiêu? Host `packages.corp.example` có được đặt ngoài proxy theo `nonProxyHosts` không? Host `repo.maven.apache.org` có khớp pattern ấy không? Giải thích bằng hostname, không chỉ nói “nội bộ” hoặc “bên ngoài”.
+From the XML in Section 4, answer: what is the proxy hostname? What port? Is host `packages.corp.example` excluded from the proxy by `nonProxyHosts`? Does `repo.maven.apache.org` match that pattern? Explain using hostnames rather than just saying "internal" or "external."
 
-**Đáp án hướng dẫn:** proxy `proxy.corp.example:8080`; `packages.corp.example` khớp `*.corp.example`; `repo.maven.apache.org` không khớp pattern đó. Đường đi cuối cùng còn phụ thuộc mirror và khả năng proxy/transport thực tế.
+**Guidance answer:** proxy `proxy.corp.example:8080`; `packages.corp.example` matches `*.corp.example`; `repo.maven.apache.org` does not match that pattern. The final route still depends on mirrors and real proxy/transport capabilities.
 
-### Bài tập B — Kết hợp mirror và proxy
+### Exercise B — Combining Mirror and Proxy
 
-Đọc settings mục 6 rồi vẽ đường đi khi Maven tìm JUnit từ Maven Central. Vì `mirrorOf=external:*`, repository yêu cầu được chuyển đến `packages.corp.example` trong mô hình này; nếu host đó nằm trong `nonProxyHosts` thì Maven kết nối trực tiếp, **không cần proxy Internet** cho kết nối đó (theo giả định hạ tầng của bài).
+Read the settings in Section 6 and trace the path when Maven searches for JUnit from Maven Central. Because `mirrorOf=external:*`, the repository request redirects to `packages.corp.example` in this model; if that host is in `nonProxyHosts`, Maven connects directly, **without needing the Internet proxy** for that connection (under the lesson's infrastructure assumption).
 
-Nếu IT nói repository nội bộ **phải** đi qua proxy, bạn sẽ sửa gì? Cần điều chỉnh rule bypass cho host nội bộ theo chỉ dẫn IT; **không** đổi `mirrorOf` hoặc giảm TLS tùy ý.
+If IT says the internal repository **must** go through the proxy, what would you change? Adjust the bypass rule for the internal host per IT instructions; **do not** alter `mirrorOf` or weaken TLS arbitrarily.
 
-### Bài tập C — Hai loại tài khoản
+### Exercise C — Two Types of Accounts
 
-Trong một tình huống có proxy yêu cầu đăng nhập và mirror cũng yêu cầu đăng nhập, chỉ ra hai nơi giữ credentials tương ứng. Giải thích vì sao `<server><id>corp-maven</id>` khớp id mirror nhưng không thay username/password của proxy.
+In a scenario where both the proxy and mirror require login, identify the two places holding the corresponding credentials. Explain why `<server><id>corp-maven</id>` matches the mirror ID but does not replace the proxy's username/password.
 
-### Bài tập D — Build Maven có dependency
+### Exercise D — Maven Build with Dependencies
 
-Dựng `network-demo` và chạy `mvn clean verify` với settings phù hợp mạng của bạn. Kiểm tra file `target/network-demo-1.0.0.jar`, report test và stdout của ứng dụng. Sau đó mô tả: bước nào có thể cần Internet/repository? Bước chạy `java -cp` có cần proxy không trong ví dụ này?
+Set up `network-demo` and run `mvn clean verify` using settings appropriate for your network. Inspect `target/network-demo-1.0.0.jar`, test reports, and application stdout. Then describe: which step may need Internet/repository access? Does running `java -cp` need a proxy in this example?
 
-### Bài tập E — Phân biệt lỗi
+### Exercise E — Distinguishing Errors
 
-Cho bốn lỗi `407`, `401`, `UnknownHostException` và `PKIX path building failed`, nối mỗi lỗi với tầng thường gặp: proxy auth, repository auth, DNS/VPN và TLS trust. Nêu đúng một thay đổi/kiểm tra có cơ sở cho mỗi trường hợp, tránh “thử tắt SSL” hay “xóa toàn bộ cache”.
+Given four errors—`407`, `401`, `UnknownHostException`, and `PKIX path building failed`—map each to its typical layer: proxy auth, repository auth, DNS/VPN, and TLS trust. State one grounded check or change for each case, avoiding "try disabling SSL" or "wipe the entire cache."
 
-### Bài tập F — Hiểu giá trị của nonProxyHosts
+### Exercise F — Understanding nonProxyHosts Values
 
-Thử hai tình huống mô phỏng trên giấy (không yêu cầu thay mạng doanh nghiệp thật):
+Try two paper scenarios (no changes to real corporate networks required):
 
-1. Mirror host nội bộ có thể truy cập trực tiếp. Cấu hình `nonProxyHosts` nên khớp hostname đó.
-2. Mirror host nội bộ bắt buộc qua proxy theo IT. Cấu hình `nonProxyHosts` **không** nên khớp hostname đó.
+1. An internal mirror host is directly reachable. `nonProxyHosts` should match that hostname.
+2. An internal mirror host must go through the proxy per IT. `nonProxyHosts` **should not** match that hostname.
 
-Giải thích vì sao cấu hình đúng ở mạng A có thể sai ở mạng B.
+Explain why a configuration that works on network A can fail on network B.
 
-### Bài tập G — Phân tích tính xác thực của một lần build
+### Exercise G — Analyzing Validity of a Build Test
 
-Lệnh `mvn validate` trả `BUILD SUCCESS` trong một dự án đã có cache. Có thể kết luận proxy hoạt động không? **Không.** Hãy mô tả một phép thử cần Maven giải quyết artifact/plugin và nêu giới hạn: nếu artifact đã cache, thành công chưa chứng minh vừa truy cập mạng.
+`mvn validate` returns `BUILD SUCCESS` in a project with a populated cache. Can you conclude the proxy works? **No.** Describe a test requiring Maven to resolve an artifact/plugin and explain its limitation: if artifacts are already cached, success still does not prove a fresh network request occurred.
 
-## 15. Checklist hoàn thành và cách ghi nhớ
+## 15. Completion Checklist and Takeaways
 
-Bạn đã nắm vững chủ đề khi có thể giải thích không nhìn tài liệu:
+You have mastered this topic when you can explain without looking at notes:
 
-- `settings.xml` của Maven 3.9 đặt tại user home hoặc Maven installation và vì sao không commit credential vào POM.
-- `proxies/proxy` có `id`, `active`, `protocol`, `host`, `port` và tùy chọn xác thực.
-- `nonProxyHosts` dùng **host/pattern**, phân tách bằng `|`, hỗ trợ wildcard hostname; không phải URL list, firewall rule hay subnet CIDR.
-- Mirror chọn **repository đích**; proxy định tuyến **kết nối** đến đích đó; `nonProxyHosts` có thể khiến host đã mirror được kết nối trực tiếp.
-- `<servers>` dùng credentials repository theo id, khác với credentials của proxy.
-- Browser/PAC, `HTTP_PROXY`, Maven settings, JVM networking và VPN không tự động là một cấu hình duy nhất.
-- 407, 401/403, DNS timeout và PKIX thường thuộc những tầng lỗi khác nhau và cần kiểm tra khác nhau.
-- Có thể dùng `help:effective-settings`, log build có kiểm soát và một goal tải dependency thực sự để kiểm chứng; cache làm giới hạn tính kết luận của một lần build.
-- Giữ HTTPS và xác minh CA đúng chính sách doanh nghiệp; không tắt TLS, không công khai secrets/log nội bộ.
-- Chạy được dự án `network-demo` và phân biệt việc Maven tải dependency trong build với việc ứng dụng Java chạy sau build.
+- Where Maven 3.9's `settings.xml` lives (user home or Maven installation) and why credentials must not be committed to POMs.
+- `proxies/proxy` contains `id`, `active`, `protocol`, `host`, `port`, and optional authentication.
+- `nonProxyHosts` uses **hosts/patterns**, separated by `|`, supporting hostname wildcards; it is not a URL list, firewall rule, or CIDR subnet.
+- Mirrors choose the **target repository**; proxies route the **connection** to that target; `nonProxyHosts` can allow mirrored hosts to connect directly.
+- `<servers>` stores repository credentials by ID, distinct from proxy credentials.
+- Browser/PAC, `HTTP_PROXY`, Maven settings, JVM networking, and VPN are not automatically a single unified configuration.
+- `407`, `401/403`, DNS timeouts, and PKIX errors belong to different layers and require different checks.
+- How to use `help:effective-settings`, controlled build logs, and an actual dependency-downloading goal for verification; caching limits what a single build proves.
+- Keeping HTTPS and CA validation compliant with corporate policy; never disabling TLS or leaking secrets/internal logs.
+- Running `network-demo` and separating Maven downloading build dependencies from the compiled Java app running afterward.
 
-Mục tiêu thực tế không phải “làm Maven vượt qua mạng doanh nghiệp bằng mọi giá”, mà là **đi đúng tuyến repository/proxy được cấp quyền, bảo toàn bảo mật và biết dùng bằng chứng để xác định đúng tầng lỗi**.
+The real goal is not "forcing Maven past the corporate network at all costs," but **following the authorized repository/proxy route, preserving security, and using evidence to isolate the right failure layer**.
 
-## 16. Tài liệu Maven chính thức
+## 16. Official Maven Documentation
 
-- [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): cấu trúc settings, `proxies`, `servers`, `mirrors`, đường dẫn settings và interpolation từ environment variables.
-- [Apache Maven — Configuring a Proxy](https://maven.apache.org/guides/mini/guide-proxies.html): `active`, `protocol`, xác thực proxy, `nonProxyHosts` và lưu ý NTLM.
-- [Apache Maven — Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings.html): `mirrorOf`, `*`, `external:*` và repository manager nội bộ.
-- [Apache Maven — Configuring Maven](https://maven.apache.org/configure): phân biệt `settings.xml`, `MAVEN_OPTS`, `.mvn/jvm.config` và các phương thức cấu hình.
-- [Apache Maven Help Plugin — effective-settings](https://maven.apache.org/plugins/maven-help-plugin/effective-settings-mojo.html): hiển thị settings đang có hiệu lực và mặc định ẩn password.
-- [Apache Maven 3 — Password Encryption](https://maven.apache.org/guides/mini/guide-encryption.html): cơ chế mã hóa mật khẩu Maven 3 và các giới hạn bảo mật.
+- [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): settings structure, `proxies`, `servers`, `mirrors`, settings paths, and environment variable interpolation.
+- [Apache Maven — Configuring a Proxy](https://maven.apache.org/guides/mini/guide-proxies.html): `active`, `protocol`, proxy authentication, `nonProxyHosts`, and NTLM notes.
+- [Apache Maven — Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings.html): `mirrorOf`, `*`, `external:*`, and internal repository managers.
+- [Apache Maven — Configuring Maven](https://maven.apache.org/configure): distinguishing `settings.xml`, `MAVEN_OPTS`, `.mvn/jvm.config`, and configuration methods.
+- [Apache Maven Help Plugin — effective-settings](https://maven.apache.org/plugins/maven-help-plugin/effective-settings-mojo.html): displaying effective settings with password masking enabled by default.
+- [Apache Maven 3 — Password Encryption](https://maven.apache.org/guides/mini/guide-encryption.html): Maven 3 password encryption mechanism and security limitations.

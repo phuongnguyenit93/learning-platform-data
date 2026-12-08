@@ -1,586 +1,586 @@
-# Ước lượng và dự báo: Phân biệt vận tốc nhóm với năng suất và giá trị tạo ra
+# Estimation and Forecasting: Distinguishing Team Velocity from Productivity and Value Created
 
-Một nhóm Scrum vừa hoàn thành 30 story points trong Sprint, cao hơn 20 points ở Sprint trước. Người quản lý vui mừng kết luận: “Năng suất tăng 50%, sản phẩm chắc chắn tạo ra nhiều giá trị hơn”. Kết luận ấy nghe hợp lý nhưng **chưa có đủ bằng chứng**. Điểm ước lượng có thể thay đổi theo cách chia story, những chức năng hoàn tất có thể chưa được khách hàng sử dụng, hoặc Sprint trước đã dành nhiều thời gian xử lý sự cố. Trong Agile, cần phân biệt **vận tốc hoàn tất công việc đã ước lượng**, **khả năng làm việc hiệu quả** và **kết quả có ích mà người dùng nhận được**.
+A Scrum team just completed 30 story points in a Sprint, up from 20 points the Sprint before. A manager happily concludes: "Productivity jumped 50%, so the product is surely delivering much more value." That conclusion sounds plausible yet **lacks sufficient evidence**. Estimate points may have shifted due to story-splitting habits, completed features might not be used by customers yet, or the previous Sprint spent heavy time handling incidents. In Agile, we must distinguish **completion velocity of estimated work**, **effective working capability**, and **useful outcomes received by users**.
 
-Trong mô-đun **AGILE_DEVELOPMENT**, nhóm học cách phản hồi sớm, giao phần mềm tăng dần và cải tiến liên tục bằng user story, Product Backlog, Scrum, Kanban, XP và các chỉ số dòng công việc. **Velocity (vận tốc nhóm)** có thể giúp một nhóm dùng story points dự báo ngắn hạn, nhưng nó không phải thước đo trực tiếp cho năng suất con người, chất lượng hay giá trị sản phẩm. Muốn đưa ra quyết định đúng, nhóm phải kết hợp dữ liệu hoàn tất công việc với phản hồi người dùng, chất lượng và bối cảnh thực hiện.
+In the **AGILE_DEVELOPMENT** module, teams learn to gather early feedback, deliver software incrementally, and improve continuously using user stories, the Product Backlog, Scrum, Kanban, XP, and workflow metrics. **Velocity** can help a team using story points forecast in the short term, yet it is not a direct measure of human productivity, quality, or product value. To make sound decisions, teams must combine work-completion data with user feedback, quality signals, and delivery context.
 
-Bài học này tập trung vào cách **định nghĩa, đọc, sử dụng và không lạm dụng velocity**; đồng thời đưa ra cách so sánh với throughput, cycle time, outcome và những cách dự báo có nêu rõ bất định.
+This lesson focuses on how to **define, read, use, and avoid abusing velocity**; it also compares velocity against throughput, cycle time, outcomes, and forecasting approaches that explicitly surface uncertainty.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích velocity là gì, cách tính trong một nhóm dùng story points, khi nào số liệu có ý nghĩa.
-2. Phân biệt **velocity**, **throughput**, **năng suất/hiệu quả**, **đầu ra**, **kết quả người dùng** và **giá trị kinh doanh**.
-3. Tính velocity từ dữ liệu Sprint và nhận ra vì sao story chưa đạt Definition of Done không được tính là phần hoàn tất.
-4. Giải thích tại sao không nên dùng story points hoặc velocity để so sánh cá nhân, nhóm hay đặt thưởng phạt.
-5. Xây dựng dự báo dựa trên dữ liệu lịch sử, phạm vi công việc và thay đổi năng lực; diễn đạt thành **khoảng hoặc kịch bản** thay vì hứa một ngày chắc chắn.
-6. Chọn tín hiệu về giá trị và chất lượng để kiểm tra liệu việc hoàn thành nhiều công việc hơn có thực sự đem lại lợi ích.
-7. Ứng dụng tư duy thực nghiệm vào kế hoạch Scrum, luồng Kanban và các thực hành XP để cải thiện khả năng giao sản phẩm bền vững.
+1. Explain what velocity is, how it is calculated on a team using story points, and when the metric is meaningful.
+2. Distinguish **velocity**, **throughput**, **productivity/effectiveness**, **output**, **user outcome**, and **business value**.
+3. Calculate velocity from Sprint data and recognize why stories not meeting the Definition of Done are not counted as completed.
+4. Explain why story points or velocity must not be used to compare individuals, compare teams, or tie to rewards and penalties.
+5. Build forecasts from historical data, work scope, and capacity shifts; express them as **ranges or scenarios** instead of promising a certain date.
+6. Select value and quality signals to test whether completing more work actually delivers real benefit.
+7. Apply empirical thinking to Scrum planning, Kanban flow, and XP practices to improve sustainable delivery capability.
 
-## 2. Định nghĩa velocity đúng phạm vi
+## 2. Defining Velocity Properly
 
-### 2.1. Velocity đo điều gì?
+### 2.1. What Does Velocity Measure?
 
-Trong một nhóm **ước lượng Product Backlog items bằng story points**, velocity của một Sprint thường được tính là:
+On a team that **estimates Product Backlog Items in story points**, a Sprint's velocity is typically calculated as:
 
-> **Velocity Sprint = tổng story points của các hạng mục được hoàn tất theo Definition of Done trong Sprint đó.**
+> **Sprint Velocity = total story points of items completed to the Definition of Done within that Sprint.**
 
-Nếu nhóm hoàn tất ba story lần lượt được ước lượng **3**, **5** và **8** points, velocity của Sprint là:
+If a team completes three stories estimated at **3**, **5**, and **8** points respectively, Sprint velocity is:
 
 ~~~text
 Velocity = 3 + 5 + 8 = 16 story points
 ~~~
 
-Điểm số được dùng như **đơn vị tương đối do nhóm thống nhất**, không phải số giờ lao động. Nhóm có thể cân nhắc mức phức tạp, lượng công việc và bất định khi ước lượng; cách cân nhắc cụ thể cần thống nhất trong nhóm. Velocity cho biết **bao nhiêu điểm của công việc đã đạt chuẩn hoàn tất trong một Sprint**, chứ không cho biết người dùng đã hài lòng hay chưa.
+Points serve as a **team-agreed relative unit**, not labor hours. Teams may weigh complexity, volume of work, and uncertainty when estimating; the exact considerations should be aligned within the team. Velocity shows **how many points of work met completion standards in a Sprint**, not whether users are satisfied.
 
-**Lưu ý về Scrum:** Scrum Guide không bắt buộc sử dụng story points, velocity hoặc một kỹ thuật ước lượng cụ thể. Velocity là công cụ tùy chọn thường thấy ở các nhóm Scrum, không phải một trong các trách nhiệm hay hiện vật bắt buộc của Scrum.
+**Note on Scrum:** The Scrum Guide does not require story points, velocity, or any specific estimation technique. Velocity is an optional tool commonly used by Scrum teams, not one of Scrum's mandatory accountabilities or artifacts.
 
-### 2.2. Các điều kiện để số velocity có thể đọc được
+### 2.2. Conditions for Velocity Numbers to Be Readable
 
-- **Cùng một nhóm và cách ước lượng tương đối ổn định:** khi thay đổi thang điểm hoặc quy ước, không thể so sánh máy móc với giai đoạn trước.
-- **Cùng độ dài Sprint hoặc được diễn giải theo độ dài:** Sprint một tuần không nên đặt cạnh Sprint ba tuần như thể cơ hội hoàn tất bằng nhau.
-- **Cùng tiêu chuẩn hoàn tất:** hạng mục chỉ được tính khi đáp ứng Definition of Done (DoD), không phải chỉ khi lập trình xong.
-- **Phạm vi điểm được nhất quán:** không tùy tiện cộng điểm của task kỹ thuật chưa hoàn tất hoặc các mục phát sinh được gán điểm hồi tố chỉ để tăng velocity.
-- **Đã biết năng lực thực tế của giai đoạn:** nghỉ phép, hỗ trợ vận hành, gián đoạn hoặc thay đổi thành viên có thể làm số điểm hoàn tất dao động.
-- **Dữ liệu được dùng để học và dự báo:** không biến nó thành chỉ tiêu thưởng phạt, nếu không hành vi ước lượng có thể bị bóp méo.
+- **Same team and relatively stable estimation conventions:** when scales or conventions change, mechanical comparison with earlier periods breaks down.
+- **Same Sprint length or interpreted per length:** a one-week Sprint cannot sit next to a three-week Sprint as if completion opportunity were identical.
+- **Same completion standard:** items count only when meeting the Definition of Done (DoD), not merely when coding finishes.
+- **Consistent point scope:** do not arbitrarily add points for unfinished technical tasks or retroactively assign points to emergent work just to boost velocity.
+- **Known actual capacity for the period:** leave, operations support, interruptions, or membership shifts cause completed points to fluctuate.
+- **Data used for learning and forecasting:** never turn it into a reward/punishment quota, or estimation behavior will distort.
 
-Khi các điều kiện thay đổi, velocity vẫn là một **dấu vết lịch sử**, nhưng khả năng dự báo của nó có thể giảm. Không nên sửa lại điểm đã hoàn tất chỉ để biểu đồ có xu hướng tăng.
+When conditions shift, velocity remains a **historical record**, yet its forecasting power drops. Never rewrite completed points merely to make a chart trend upward.
 
-### 2.3. Story chưa xong được xử lý ra sao?
+### 2.3. How Are Unfinished Stories Handled?
 
-Giả sử Sprint có các story:
+Suppose a Sprint has these stories:
 
-| Hạng mục | Điểm ước lượng | Trạng thái cuối Sprint | Điểm đưa vào velocity |
+| Item | Estimated points | End-of-Sprint status | Points counted in velocity |
 | --- | ---: | --- | ---: |
-| Đăng ký workshop và nhận kết quả | 5 | Đạt DoD | 5 |
-| Xem trạng thái đăng ký | 3 | Đạt DoD | 3 |
-| Hủy đăng ký đúng chính sách | 8 | Đang kiểm thử, chưa đạt DoD | 0 |
-| Sửa lỗi hiển thị ngày | 2 | Đạt DoD | 2 |
-| Báo cáo thống kê | 5 | Mới viết mã, chưa tích hợp | 0 |
-| **Tổng** | **23** | | **10** |
+| Register for workshop and receive confirmation | 5 | Meets DoD | 5 |
+| View registration status | 3 | Meets DoD | 3 |
+| Cancel registration per policy | 8 | In testing, does not meet DoD | 0 |
+| Fix date display bug | 2 | Meets DoD | 2 |
+| Statistics report | 5 | Coded only, not integrated | 0 |
+| **Total** | **23** | | **10** |
 
-**Velocity = 5 + 3 + 2 = 10 points**, không phải 23. Hạng mục 8 points chưa hoàn tất không nên được ghi “hoàn thành 70%” rồi cộng 5,6 points vào velocity. Nếu nhóm chia nó thành các lát cắt độc lập, mỗi lát cắt phải có giá trị và DoD rõ ràng; không chia giả tạo chỉ để lấy điểm.
+**Velocity = 5 + 3 + 2 = 10 points**, not 23. An unfinished 8-point item should not be logged as "70% complete" to add 5.6 points to velocity. If the team splits it into independent slices, each slice must have clear value and DoD; never split artificially just to harvest points.
 
-Khi hạng mục hoàn thành ở Sprint sau, chỉ tính theo quy ước nhất quán của nhóm tại lúc đạt DoD; không cộng lại điểm đã được tính. Nếu cần ước lượng lại phần còn lại để lập kế hoạch, hãy ghi rõ sự thay đổi quy ước để không hiểu nhầm chuỗi số liệu.
+When the remaining item finishes in the following Sprint, count it strictly under the team's consistent convention at the moment it meets DoD; never double-count points already claimed. If re-estimating remaining work for planning, note the convention shift clearly so time-series data is not misread.
 
-## 3. Velocity, throughput, năng suất và giá trị: bốn khái niệm khác nhau
+## 3. Velocity, Throughput, Productivity, and Value: Four Distinct Concepts
 
-| Khái niệm | Đo hoặc mô tả điều gì? | Câu hỏi phù hợp | Không tự chứng minh điều gì? |
+| Concept | What does it measure or describe? | Appropriate question | What does it not prove on its own? |
 | --- | --- | --- | --- |
-| **Velocity** | Tổng điểm tương đối của công việc đạt DoD trong một Sprint | “Theo cách ước lượng của chính nhóm này, lịch sử hoàn tất ra sao?” | Năng suất từng người, so sánh nhóm, giá trị khách hàng |
-| **Throughput** | Số hạng mục hoàn tất trong một đơn vị thời gian, với định nghĩa loại hạng mục rõ | “Trong một tuần, nhóm thường hoàn tất bao nhiêu mục?” | Mức độ khó, giá trị mỗi mục, chất lượng |
-| **Cycle time** | Thời gian từ lúc bắt đầu xử lý đến lúc hoàn tất theo mốc đã thống nhất | “Một yêu cầu đang mất bao lâu để đi qua dòng việc?” | Hạng mục có tạo giá trị thật không |
-| **Lead time** | Thời gian từ một mốc nhận yêu cầu đến lúc được đáp ứng theo quy ước | “Người yêu cầu chờ bao lâu?” | Nguyên nhân chờ nếu chỉ nhìn một con số |
-| **Năng suất/hiệu quả làm việc** | Khái niệm đa chiều về khả năng tạo kết quả hữu ích trong tương quan với nguồn lực và ràng buộc | “Nhóm tạo ra kết quả tốt, bền vững và ít lãng phí đến đâu?” | Không thể thay bằng một số story points |
-| **Output (đầu ra)** | Phần mềm, chức năng hoặc tài liệu đã tạo ra | “Nhóm đã bàn giao khả năng gì?” | Người dùng có dùng và nhận lợi ích không |
-| **Outcome (kết quả)** | Thay đổi ở hành vi, khả năng hoặc trải nghiệm của người dùng | “Người dùng hoàn thành tác vụ tốt hơn không?” | Tác động kinh doanh lâu dài trong mọi trường hợp |
-| **Impact/value (tác động/giá trị)** | Lợi ích có ý nghĩa đối với người dùng, tổ chức và những bên chịu ảnh hưởng | “Sản phẩm có giải quyết mục tiêu quan trọng không?” | Không phải lúc nào cũng đo được ngay hoặc quy về một con số |
+| **Velocity** | Total relative points of work meeting DoD in a Sprint | "Under this team's own estimation convention, what is completion history?" | Individual productivity, cross-team comparison, customer value |
+| **Throughput** | Number of items completed per unit of time, with clear item-type definitions | "In one week, how many items does the team typically finish?" | Difficulty, value per item, quality |
+| **Cycle time** | Time from starting work to completion per agreed milestones | "How long is a request taking to move through the workflow?" | Whether the item creates real value |
+| **Lead time** | Time from a request-intake milestone until fulfilled per convention | "How long do requesters wait?" | Causes of delay when looking at one number alone |
+| **Productivity / effectiveness** | Multidimensional capability to create useful results relative to resources and constraints | "How well, sustainably, and cleanly does the team generate useful outcomes?" | Cannot be replaced by a story-point total |
+| **Output** | Software, features, or documentation produced | "What capabilities did the team ship?" | Whether users actually adopt and benefit from them |
+| **Outcome** | Change in user behavior, capability, or experience | "Do users complete their task better?" | Long-term business impact in every case |
+| **Impact / value** | Meaningful benefit to users, organization, and affected stakeholders | "Is the product advancing key goals?" | Not always measurable immediately or reducible to one number |
 
-Các khái niệm liên quan nhưng **không có dấu bằng** giữa chúng. Ví dụ, nhóm hoàn tất 12 thẻ nhỏ trong một tuần (throughput 12) chưa chắc tạo nhiều giá trị hơn khi hoàn thành hai thay đổi quan trọng giúp tránh mất dữ liệu.
+These concepts relate to one another, yet **carry no equals sign** between them. Completing 12 tiny cards in a week (throughput 12) does not necessarily create more value than finishing two critical changes that prevent data loss.
 
-### 3.1. Vận tốc không phải tốc độ gõ mã
+### 3.1. Velocity Is Not Typing Speed
 
-Một nhóm xử lý story gồm phát triển, kiểm thử, review, tích hợp và đáp ứng DoD. Story points không phải “giờ lập trình” và không thể cộng dồn như số dòng code. Người dành thời gian tìm lỗi nghiêm trọng hoặc hỗ trợ đồng nghiệp có thể khiến số điểm cá nhân hoàn tất ít hơn nhưng giúp cả nhóm giao sản phẩm an toàn hơn.
+Handling a story involves development, testing, review, integration, and meeting DoD. Story points are not "coding hours" and cannot be summed like lines of code. Someone spending time finding critical bugs or helping teammates may finish fewer individual points while enabling the whole team to ship more safely.
 
-### 3.2. Năng suất không chỉ là “làm nhiều hơn”
+### 3.2. Productivity Is Not Simply "Doing More"
 
-“Năng suất” đôi khi được định nghĩa bằng **đầu ra trên một đơn vị nguồn lực**, nhưng trong phát triển phần mềm, đầu ra rất khác nhau về giá trị, rủi ro và độ khó. Nếu nhóm tăng số story nhưng lỗi sau phát hành tăng mạnh, chi phí sửa chữa và tổn hại niềm tin có thể vượt lợi ích.
+"Productivity" is sometimes defined as **output per unit of resource**, yet in software development outputs vary wildly in value, risk, and difficulty. If a team boosts story count while post-release defects spike, rework costs and eroded trust can outweigh any gain.
 
-Để đánh giá cải tiến năng suất một cách có trách nhiệm, cần nhìn **giá trị và chất lượng của kết quả**, chi phí duy trì, sự ổn định, khả năng thích ứng và sức khỏe làm việc. Những điều này khó gộp thành một điểm số duy nhất.
+Evaluating productivity improvements responsibly requires looking at **value and quality of results**, maintenance cost, stability, adaptability, and sustainable team health—things hard to compress into one single score.
 
-### 3.3. Giá trị không nằm sẵn trong story points
+### 3.3. Value Is Not Built Into Story Points
 
-Một story 13 points có thể tạo chức năng ít ai dùng; một story 2 points sửa câu thông báo dễ gây hiểu nhầm có thể giảm đáng kể cuộc gọi hỗ trợ. Story points giúp ước lượng công việc **để lên kế hoạch**, không phải “điểm giá trị” mà khách hàng nhận được.
+A 13-point story may build a feature few people use; a 2-point story fixing a confusing error message may drastically cut support calls. Story points estimate work **for planning purposes**, not "value points" received by customers.
 
-## 4. Ví dụ số học: velocity khác nhau không đồng nghĩa giá trị tương ứng
+## 4. Numerical Example: Different Velocity Does Not Mean Proportional Value
 
-Sản phẩm giả định là ứng dụng đăng ký workshop. Hai Sprint liên tiếp của **cùng một nhóm** có dữ liệu sau:
+Consider a hypothetical workshop-registration app. Two consecutive Sprints by **the same team** produce this data:
 
-| Tiêu chí | Sprint A | Sprint B |
+| Criterion | Sprint A | Sprint B |
 | --- | ---: | ---: |
 | Velocity | 24 points | 16 points |
-| Chức năng chính hoàn tất | Nhiều thành phần giao diện và báo cáo nội bộ | Sửa trạng thái đăng ký và kiểm soát xác nhận trùng |
-| Tỷ lệ học viên thử hoàn tất đăng ký | 60% | 80% |
-| Sự cố đăng ký được ghi nhận trong phạm vi thử | 5 | 1 |
-| Phản hồi định tính | Nhiều người hỏi mình đã được xác nhận chưa | Phần lớn người thử hiểu trạng thái hơn |
+| Main completed work | Multiple UI components and internal reports | Fixed registration statuses and prevented duplicate confirmations |
+| Share of test learners completing registration | 60% | 80% |
+| Registration incidents logged during trial | 5 | 1 |
+| Qualitative feedback | Many asked if their registration was confirmed | Most testers understood statuses clearly |
 
-**Dữ liệu hoàn toàn giả định** để minh họa việc đọc chỉ số, không phải kết quả nghiên cứu về một sản phẩm thật.
+**All data is purely hypothetical** to illustrate metric interpretation, not empirical research from a real product.
 
-Sprint B có velocity **thấp hơn 8 points** nhưng kết quả quan sát về hoàn tất và lỗi có vẻ tốt hơn. Không thể từ bảng này khẳng định Sprint B đã tạo ra chính xác bao nhiêu tiền hoặc chứng minh thay đổi Sprint B là nguyên nhân duy nhất: nhóm người dùng thử, lượng yêu cầu và cách đo có thể khác. Tuy nhiên, bảng **đủ để bác bỏ suy luận đơn giản** “24 points luôn có giá trị hơn 16 points”.
+Sprint B had **8 fewer velocity points**, yet observed completion and defect results look better. From this table alone, you cannot claim Sprint B earned a specific dollar amount or prove Sprint B's changes were the sole cause: test cohorts, request volume, and measurement setups might differ. Still, the table **is enough to refute the simplistic inference** that "24 points is always more valuable than 16 points."
 
-Điều nhóm nên hỏi tiếp:
+Questions the team should ask next:
 
-1. Người dùng thử ở hai Sprint có cùng phân khúc và tình huống không?
-2. Tỷ lệ hoàn tất được đo theo cùng cách, mẫu số đủ rõ chưa?
-3. Các lỗi giảm có liên quan trực tiếp đến thay đổi đã giao không?
-4. Sprint A có làm công việc nền tảng mà Sprint B sử dụng không?
-5. Người dùng có tiếp tục sử dụng và đánh giá giải pháp hữu ích sau vài tuần không?
+1. Did test users in both Sprints represent the same segment and scenario?
+2. Was completion rate measured identically with clear denominators?
+3. Did reduced bugs relate directly to the delivered changes?
+4. Did Sprint A build foundational work that Sprint B leveraged?
+5. Do users continue using and finding the solution helpful weeks later?
 
-Một đánh giá tốt kết hợp **velocity để hiểu khả năng hoàn tất**, **chất lượng để bảo vệ độ tin cậy**, và **outcome để hiểu lợi ích**.
+A sound evaluation combines **velocity to understand completion capacity**, **quality to protect reliability**, and **outcomes to verify benefit**.
 
-## 5. Vì sao không được dùng velocity để xếp hạng nhóm hoặc cá nhân?
+## 5. Why Velocity Must Never Rank Teams or Individuals
 
-### 5.1. Story points là thang tương đối của từng nhóm
+### 5.1. Story Points Are Each Team's Relative Scale
 
-Nhóm X có thể gọi một story là **3 points**; nhóm Y gọi story có phạm vi gần giống là **8 points** vì họ có nền tảng, rủi ro và cách ước lượng khác nhau. Không có thước đo chuẩn chung bảo đảm một point của nhóm X bằng một point của nhóm Y.
+Team X may call a story **3 points**; Team Y calls a nearly identical scope **8 points** because their codebases, risks, and estimation habits differ. No universal standard guarantees one point on Team X equals one point on Team Y.
 
-Do vậy:
+Therefore:
 
 ~~~text
-Nhóm X: 40 points/Sprint
-Nhóm Y: 20 points/Sprint
+Team X: 40 points/Sprint
+Team Y: 20 points/Sprint
 ~~~
 
-**Không thể kết luận** X năng suất gấp đôi Y. X và Y có thể dùng thang khác nhau, phân loại công việc khác nhau, độ dài Sprint khác nhau hoặc có lượng hỗ trợ vận hành không giống nhau. Ngay cả khi dùng cùng thang Fibonacci, cách gán điểm vẫn phụ thuộc vào hiểu biết và bối cảnh của từng nhóm.
+You **cannot conclude** X is twice as productive as Y. X and Y may use different scales, classify work differently, run different Sprint lengths, or carry different operational support loads. Even using the Fibonacci sequence, scoring still depends on each team's knowledge and context.
 
-### 5.2. Velocity không phải điểm KPI cá nhân
+### 5.2. Velocity Is Not an Individual KPI
 
-Nếu manager yêu cầu “mỗi developer phải có 15 points/Sprint”, nhóm dễ gặp:
+If a manager demands "each developer must hit 15 points/Sprint," the team quickly encounters:
 
-- Người thực hiện chọn các story đã được ước lượng cao, tránh việc khó nhưng ít điểm.
-- Phần việc hỗ trợ, review, đào tạo và điều tra sự cố bị xem là không tạo thành tích.
-- Ước lượng bị thổi phồng để đạt chỉ tiêu.
-- Mọi người ưu tiên đóng thẻ thay vì cùng hoàn thành mục tiêu sản phẩm.
-- Test, refactoring hoặc vấn đề chất lượng bị trì hoãn để làm biểu đồ đẹp.
+- Individuals cherry-picking high-point stories and avoiding tough yet low-point work.
+- Support, reviews, mentoring, and incident investigation treated as "non-productive."
+- Estimates inflated to hit quotas.
+- People optimizing for closing personal tickets rather than achieving product goals together.
+- Testing, refactoring, or quality issues deferred to keep charts looking good.
 
-Trong Scrum, **Developers cùng chịu trách nhiệm tạo Increment đáp ứng DoD**. Velocity là dữ liệu của luồng công việc nhóm theo quy ước, không phải thước đo đóng góp của từng thành viên.
+In Scrum, **Developers share accountability for creating an Increment meeting DoD**. Velocity reflects team workflow data under local conventions, not individual member contributions.
 
-### 5.3. Khi biểu đồ tăng nhưng thực lực không tăng
+### 5.3. When Charts Rise Without Real Capability Gains
 
-Giả sử nhóm đổi cách ước lượng, mọi story trước đây là 3 points nay được gán 5 points mà độ khó và phương pháp thực hiện không đổi. Velocity có thể tăng khoảng **67%** chỉ vì đổi thang số, không phải nhờ giao nhiều giá trị hơn.
+Suppose a team shifts conventions so every story previously called 3 points is now called 5 points, with unchanged difficulty and execution. Velocity rises roughly **67%** purely from rescaling—not from delivering more value.
 
-Đây là lý do nhóm không nên dùng velocity như mục tiêu phải tăng qua mỗi Sprint. Công dụng phù hợp của nó là **tham khảo lịch sử hoàn tất để dự báo trong chính bối cảnh đã tạo ra dữ liệu**.
+This is why teams should never treat velocity as a target that must climb every Sprint. Its proper use is **referencing historical completion to forecast within the exact context that produced the data**.
 
-### 5.4. Khi nào velocity giảm không phải tin xấu?
+### 5.4. When Is Lower Velocity Not Bad News?
 
-- Nhóm dành thời gian sửa lỗi nghiêm trọng để phục hồi độ tin cậy.
-- Có nghỉ phép, onboarding hoặc thay đổi cấu trúc nhóm.
-- Một phụ thuộc bên ngoài chặn story.
-- Nhóm đang đầu tư nâng chất lượng CI, kiểm thử hoặc giảm nợ kỹ thuật.
-- Các story ước lượng ban đầu thiếu hiểu biết nên chưa đạt DoD.
-- Nhóm thay đổi cách chia story hoặc tiêu chuẩn kiểm tra.
+- The team spent time fixing critical bugs to restore reliability.
+- Leave, onboarding, or team structure changes occurred.
+- An external dependency blocked stories.
+- The team invested in CI quality, automated testing, or paying down technical debt.
+- Initially under-understood stories missed DoD.
+- The team changed story-splitting habits or verification standards.
 
-Không phải mọi trường hợp trên đều “ổn”: có trường hợp phản ánh điểm nghẽn cần sửa. Quan trọng là **điều tra nguyên nhân**, thay vì mặc định giảm điểm nghĩa là nhân viên làm kém.
+Not every case above is "fine": some point to real bottlenecks needing attention. What matters is **investigating root causes**, rather than assuming fewer points mean people worked poorly.
 
-## 6. Dùng velocity để dự báo: có ích nhưng có điều kiện
+## 6. Using Velocity to Forecast: Useful Yet Conditional
 
-### 6.1. Đầu vào cần có
+### 6.1. Required Inputs
 
-Một dự báo dựa trên velocity cần:
+A velocity-based forecast needs:
 
-1. **Danh sách hạng mục gần cần giao**, được làm rõ đủ để ước lượng theo cùng quy ước.
-2. **Tổng story points của phạm vi đang xét**, không ngầm coi các yêu cầu chưa được khám phá đã được tính hết.
-3. **Velocity lịch sử của chính nhóm** trong những Sprint có điều kiện gần tương đồng.
-4. **Sức chứa và thay đổi đã biết**: nghỉ phép, nhân sự, phụ thuộc, hỗ trợ vận hành, độ dài Sprint.
-5. **Bất định** về giải pháp, phạm vi và chất lượng dữ liệu.
-6. **Quy tắc cập nhật dự báo** mỗi khi nhóm học điều mới hoặc Product Backlog đổi thứ tự.
+1. **A near-term item list**, clarified enough to estimate under the same convention.
+2. **Total story points of the scope under review**, without silently pretending undiscovered requirements are already included.
+3. **The team's own historical velocity** from Sprints under reasonably comparable conditions.
+4. **Known capacity and shifts:** leave, staffing, dependencies, operations support, Sprint length.
+5. **Uncertainty** in solution, scope, and data quality.
+6. **Rules for updating forecasts** whenever the team learns something new or the Product Backlog reorders.
 
-Cần phân biệt **ước lượng (estimation)**: dự kiến quy mô/độ khó tương đối của hạng mục; và **dự báo (forecasting)**: dự kiến điều có thể hoàn tất vào khi nào hoặc với xác suất ra sao dựa trên khả năng giao thực tế.
+Distinguish **estimation** (projecting relative size/difficulty of items) from **forecasting** (projecting what can complete when or with what likelihood based on actual delivery capability).
 
-### 6.2. Ví dụ sáu Sprint lịch sử
+### 6.2. Six-Sprint Historical Example
 
-Giả sử nhóm có Sprint dài hai tuần và các hạng mục hoàn tất được ước lượng nhất quán:
+Suppose a team runs two-week Sprints and completed items are estimated consistently:
 
-| Sprint | Velocity (points) | Ghi chú bối cảnh |
+| Sprint | Velocity (points) | Context notes |
 | --- | ---: | --- |
-| 1 | 18 | Bình thường |
-| 2 | 20 | Bình thường |
-| 3 | 16 | Có một phụ thuộc mất thời gian xử lý |
-| 4 | 22 | Nhóm hoàn tất nhiều lát cắt nhỏ |
-| 5 | 19 | Bình thường |
-| 6 | 11 | Sự cố vận hành và nghỉ phép |
-| **Tổng** | **106** | |
+| 1 | 18 | Normal |
+| 2 | 20 | Normal |
+| 3 | 16 | Handled a time-consuming dependency |
+| 4 | 22 | Completed many small slices |
+| 5 | 19 | Normal |
+| 6 | 11 | Operational incident and leave |
+| **Total** | **106** | |
 
-**Trung bình sáu Sprint:** (18 + 20 + 16 + 22 + 19 + 11) / 6 = **106/6 ≈ 17,7 points/Sprint**.
+**Six-Sprint average:** (18 + 20 + 16 + 22 + 19 + 11) / 6 = **106/6 ≈ 17.7 points/Sprint**.
 
-**Trung vị:** sắp xếp 11, 16, 18, 19, 20, 22; trung vị là (18 + 19) / 2 = **18,5 points/Sprint**.
+**Median:** sorted 11, 16, 18, 19, 20, 22; median is (18 + 19) / 2 = **18.5 points/Sprint**.
 
-**Khoảng đã quan sát:** **11–22 points/Sprint**, trong đó 11 gắn với điều kiện vận hành bất thường. Không thể xóa Sprint 6 chỉ vì nó khiến trung bình thấp hơn; nếu sự cố lặp lại thường xuyên, đó là thực tế cần đưa vào dự báo.
+**Observed range:** **11–22 points/Sprint**, where 11 coincided with unusual operational conditions. You cannot delete Sprint 6 just because it lowers the average; if incidents recur regularly, that reality belongs in the forecast.
 
-Giả sử backlog đã được làm rõ còn **54 points** theo cách ước lượng nhất quán. Một phép tính tham khảo:
+Suppose the refined backlog has **54 points** left under consistent estimation. A reference calculation:
 
 ~~~text
-54 / 17,7 ≈ 3,05 Sprint
+54 / 17.7 ≈ 3.05 Sprints
 ~~~
 
-Không được đọc kết quả này thành cam kết “chắc chắn xong sau 3,05 Sprint”. Công việc chỉ hoàn tất theo từng hạng mục, velocity có biến động, phạm vi có thể thay đổi và một vài story chưa được khám phá rủi ro.
+Never read this result as a promise to "finish in exactly 3.05 Sprints." Work finishes item by item, velocity fluctuates, scope can shift, and some stories still carry unexamined risks.
 
-Nếu dùng hai kịch bản **16–22 points/Sprint** từ những Sprint có điều kiện gần bình thường:
+Using the two bounds **16–22 points/Sprint** from mostly normal Sprints:
 
-- Với 22 points/Sprint: ceil(54/22) = **3 Sprint**.
-- Với 16 points/Sprint: ceil(54/16) = **4 Sprint**.
-- Nếu điều kiện thấp như Sprint 6 lặp lại, với 11 points/Sprint: ceil(54/11) = **5 Sprint**.
+- At 22 points/Sprint: ceil(54/22) = **3 Sprints**.
+- At 16 points/Sprint: ceil(54/16) = **4 Sprints**.
+- If low-capacity conditions like Sprint 6 recur, at 11 points/Sprint: ceil(54/11) = **5 Sprints**.
 
-**Cách truyền đạt có trách nhiệm:** “Với phạm vi 54 points hiện nay, trong điều kiện gần các Sprint thường thấy, nhóm dự kiến khoảng 3–4 Sprint; có kịch bản kéo dài đến khoảng 5 Sprint nếu gián đoạn tương tự Sprint 6 lặp lại. Chúng ta sẽ cập nhật sau mỗi Sprint khi phạm vi và khả năng giao thực tế rõ hơn.”
+**Responsible communication:** "For the current 54-point scope, under conditions close to typical Sprints, the team projects roughly 3–4 Sprints, with a scenario stretching to around 5 Sprints if disruptions like Sprint 6 repeat. We will update after each Sprint as scope and actual delivery clarify."
 
-Đây là **kịch bản minh họa**, không phải khoảng tin cậy thống kê được suy ra từ sáu điểm dữ liệu. Nếu muốn tuyên bố xác suất hoàn tất trước một ngày, cần phương pháp và dữ liệu đủ đáng tin để hỗ trợ xác suất đó.
+These are **illustrative scenarios**, not statistical confidence intervals derived from six data points. Claiming completion probabilities before a date requires methods and data reliable enough to support that probability.
 
-### 6.3. Những giả định cần công khai
+### 6.3. Assumptions to Make Explicit
 
-Một dự báo nêu 3–4 Sprint chỉ có nghĩa khi:
+A 3–4 Sprint forecast holds only while:
 
-- Không có story mới lớn được thêm mà không tính vào phạm vi.
-- Chất lượng, Definition of Done và cách ước lượng không bị đổi để chạy theo điểm.
-- Năng lực đội gần tương đồng với những Sprint được dùng làm tham chiếu.
-- Các phụ thuộc bên ngoài được làm rõ, không có vấn đề nghiêm trọng chưa tính.
-- Phạm vi 54 points đã đủ rõ, không phải một phần nhỏ của toàn bộ yêu cầu còn ẩn.
+- No major new stories are added without adjusting scope.
+- Quality, Definition of Done, and estimation rules are not altered to chase points.
+- Team capacity matches the reference Sprints closely.
+- External dependencies are clarified without unaccounted severe blockers.
+- The 54-point scope is clear enough, not merely the tip of hidden requirements.
 
-Nếu một giả định thay đổi, **đổi dự báo** là hành vi minh bạch, không phải thất bại. Một dự báo tốt có mốc xem lại thay vì hứa cứng rồi cố che dữ liệu mới.
+If an assumption shifts, **updating the forecast** is transparent behavior, not failure. Good forecasts include review checkpoints rather than rigid promises that hide new facts.
 
-### 6.4. Không lấy trung bình làm lời hứa
+### 6.4. Do Not Turn an Average into a Promise
 
-Một số nhóm dùng trung bình ba Sprint gần nhất, số khác xem phân bố nhiều Sprint. Không có “ba Sprint” hay “sáu Sprint” là chuẩn bắt buộc. Cửa sổ quá ngắn có thể bị nhiễu bởi sự cố, cửa sổ quá dài có thể không phản ánh cách làm mới.
+Some teams average the last three Sprints; others examine distributions across many Sprints. Neither "three Sprints" nor "six Sprints" is a mandatory standard. Too short a window overreacts to one incident; too long a window reflects outdated practices.
 
-Cần xem biến động, độ dài Sprint, điểm bất thường và thay đổi đội hình. Những lần dự báo trước sai lệch ra sao cũng là bằng chứng để cải thiện cách dự báo tiếp theo.
+Inspect variance, Sprint length, outliers, and roster changes. How past forecasts differed from actuals is also evidence for improving future forecasts.
 
-## 7. Dự báo theo throughput và dòng công việc khi story points không phù hợp
+## 7. Forecasting by Throughput and Workflow When Story Points Do Not Fit
 
-Không phải nhóm nào cũng dùng story points. Một nhóm Kanban có thể theo dõi **hạng mục hoàn tất theo tuần**, **cycle time**, **work item age** và **WIP** để dự báo dựa trên dòng công việc.
+Not every team uses story points. A Kanban team can track **weekly completed items**, **cycle time**, **work item age**, and **WIP** to forecast from workflow.
 
-### 7.1. Ví dụ throughput
+### 7.1. Throughput Example
 
-Giả sử số hạng mục hoàn tất của một nhóm trong sáu tuần là **3, 5, 4, 4, 2, 6**.
+Suppose a team's weekly completed items over six weeks are **3, 5, 4, 4, 2, 6**.
 
-- Tổng: **24 hạng mục trong 6 tuần**.
-- Trung bình: **4 hạng mục/tuần**.
-- Trung vị: **4 hạng mục/tuần**.
-- Khoảng quan sát: **2–6 hạng mục/tuần**.
+- Total: **24 items in 6 weeks**.
+- Average: **4 items/week**.
+- Median: **4 items/week**.
+- Observed range: **2–6 items/week**.
 
-Nếu còn **20 hạng mục gần tương tự**, cách chia thô là 20/4 = **5 tuần**. Tuy nhiên, nếu tuần yếu tương tự tuần có throughput 2 lặp lại, có thể cần đến **10 tuần**; nếu liên tục hoàn tất 6 việc/tuần, có thể cần khoảng **4 tuần**. Những kịch bản chỉ giúp thấy mức biến động, không chứng minh khoảng phân bố tương lai.
+If **20 roughly similar items** remain, raw division gives 20/4 = **5 weeks**. Yet if weak weeks like the 2-item week repeat, it could take **10 weeks**; at a steady 6 items/week, roughly **4 weeks**. Scenarios reveal variability without proving future distribution boundaries.
 
-Cách dự báo theo số hạng mục có ích khi chúng được chia **khá nhất quán**, dữ liệu lịch sử đủ nhiều và luồng công việc tương tự. Nếu một tuần toàn việc nhỏ, tuần khác có hạng mục tích hợp lớn, throughput thô có thể gây hiểu nhầm.
+Counting items works well when items are split **fairly consistently**, sufficient historical data exists, and workflow types match. If one week holds tiny fixes and the next holds a massive integration, raw throughput misleads.
 
-### 7.2. Cycle time và work item age
+### 7.2. Cycle Time and Work Item Age
 
-- **Cycle time:** từ lúc bắt đầu làm đến khi hoàn tất theo mốc nhóm thống nhất.
-- **Work item age:** khoảng thời gian một việc đang làm dở đã trải qua từ mốc bắt đầu.
-- **WIP:** số việc đã bắt đầu nhưng chưa hoàn tất.
-- **Throughput:** số việc hoàn tất trong khoảng thời gian.
+- **Cycle time:** from start of work to completion per team-agreed milestones.
+- **Work item age:** elapsed time an in-progress item has spent since starting.
+- **WIP:** number of items started but not completed.
+- **Throughput:** number of items completed within a period.
 
-Một việc đang có tuổi lớn so với những việc cùng loại trước đây là dấu hiệu cần **kiểm tra điểm nghẽn**. Giảm WIP có thể giúp nhóm tập trung hoàn tất hạng mục thay vì liên tục bắt đầu việc mới. Khi dự báo, cần nhìn phân bố thời gian, các ngoại lệ và những loại việc khác nhau; không chỉ lấy số trung bình.
+An active item aging well past comparable past items signals a need to **inspect bottlenecks**. Lowering WIP helps teams finish open items instead of constantly starting new ones. When forecasting, inspect time distributions, outliers, and distinct work types—not just averages.
 
-### 7.3. Monte Carlo là lựa chọn nâng cao, không phải câu trả lời thần kỳ
+### 7.3. Monte Carlo Is an Advanced Option, Not Magic
 
-Nếu có đủ dữ liệu lịch sử phù hợp, nhóm có thể mô phỏng nhiều kịch bản bằng cách **lấy mẫu các throughput quan sát được** để xem phân bố số hạng mục có khả năng hoàn tất trước các mốc. Kết quả có thể diễn đạt bằng mức xác suất được mô hình ước tính, ví dụ “với giả định tương tự dữ liệu lịch sử, mô phỏng cho thấy ...”.
+With sufficient suitable history, teams can simulate many scenarios by **sampling observed throughput** to see the distribution of items likely to finish before target milestones. Results can be expressed as model-estimated probabilities, e.g., "assuming conditions match history, simulation indicates..."
 
-Nhưng mô hình sẽ sai lệch nếu backlog đổi kích thước, loại công việc thay đổi, dữ liệu bị thiếu hoặc sự cố tương lai khác đáng kể quá khứ. **Xác suất từ mô phỏng luôn có điều kiện**; không nên diễn giải thành bảo đảm giao hàng.
+However, models skew badly if backlog size changes, work types shift, data is missing, or future incidents differ sharply from the past. **Simulated probabilities are always conditional**; never treat them as delivery guarantees.
 
-## 8. Ước lượng không thay thế việc chia nhỏ và kiểm chứng
+## 8. Estimation Does Not Replace Splitting and Verification
 
-Velocity biến động lớn đôi khi không đến từ người làm chậm mà từ **story quá lớn hoặc chưa rõ**. Một hạng mục 13 points gần xong nhưng chưa đạt DoD có thể khiến số điểm Sprint thấp, rồi sang Sprint sau velocity tăng mạnh khi hạng mục hoàn tất. Đó là biến động của cách đóng gói công việc.
+Sharp velocity swings often stem not from slow developers, but from **oversized or unclear stories**. A 13-point item nearly finished yet missing DoD drags one Sprint's points down, then spikes next Sprint when completed. That is batching variance.
 
-Một cách cải thiện:
+Ways to improve:
 
-1. Làm rõ nhu cầu bằng **user story** và tiêu chí chấp nhận.
-2. Chọn một **lát cắt dọc có ích** cho người dùng, đi qua những lớp kỹ thuật cần thiết.
-3. Xác định Definition of Done và các quy tắc chất lượng không được bỏ qua.
-4. Đưa lát cắt vào dòng công việc, giới hạn WIP và kiểm tra chỗ bị chặn.
-5. Bàn giao an toàn và hỏi người dùng có giải quyết được vấn đề hay không.
-6. Dùng lịch sử mới để cập nhật dự báo thay vì sửa điểm ước lượng vì áp lực.
+1. Clarify needs using **user stories** and acceptance criteria.
+2. Pick a **useful vertical slice** for users traversing needed technical layers.
+3. Define Definition of Done and non-negotiable quality rules.
+4. Pull the slice through workflow, limit WIP, and watch blockers.
+5. Deliver safely and check with users whether it solved the problem.
+6. Use fresh history to update forecasts instead of altering estimates under pressure.
 
-Ví dụ chủ đề lớn “quản lý toàn bộ workshop” có thể được chia thành những khả năng **xem buổi còn chỗ**, **gửi đăng ký và nhận kết quả**, **xem trạng thái của mình**, **hủy đúng chính sách**. Một Sprint giao được một luồng hữu ích sẽ đem lại bằng chứng tốt hơn nhiều màn hình chưa tích hợp.
+For example, the broad topic "full workshop management" can split into **viewing available sessions**, **submitting registration and seeing results**, **checking one's own status**, and **canceling under policy**. Delivering one working end-to-end flow in a Sprint provides better evidence than half-built unintegrated screens.
 
-Không chia story bằng cách tạo các thẻ “database”, “API”, “frontend” riêng nếu việc đó khiến toàn bộ giá trị chỉ xuất hiện ở cuối. Những task kỹ thuật vẫn cần thiết, nhưng có thể là các bước thực hiện của một lát cắt người dùng.
+Do not split stories into separate "database," "API," and "frontend" cards if value appears only at the very end. Technical tasks remain necessary, yet can serve as execution steps inside a single user-facing slice.
 
-## 9. Đo giá trị: điều gì thay đổi với người dùng sau khi giao?
+## 9. Measuring Value: What Changes for Users After Delivery?
 
-### 9.1. Kết nối story với giả thuyết kết quả
+### 9.1. Connecting Stories to Outcome Hypotheses
 
-Ví dụ:
+Example:
 
-> Là học viên đăng ký workshop, tôi muốn biết yêu cầu đã được ghi nhận hay đã xác nhận chỗ, để không cần nhắn hỏi ban tổ chức sau khi gửi.
+> As a learner registering for a workshop, I want to know whether my request is received or seat-confirmed so I do not need to message organizers after submitting.
 
-Story được hoàn thành về mặt kỹ thuật khi phần mềm đáp ứng acceptance criteria và DoD. Nhưng **lợi ích trong Why** còn cần kiểm tra:
+A story finishes technically when software meets acceptance criteria and DoD. Yet the **benefit in "Why"** still needs verification:
 
-- Người dùng có hiểu “đã tiếp nhận” khác “đã xác nhận” không?
-- Tỷ lệ người hoàn tất đăng ký có tăng không?
-- Số lượt hỏi lại tình trạng yêu cầu có giảm không?
-- Có phát sinh lỗi xác nhận trùng, tiết lộ dữ liệu hay ngừng hoạt động không?
+- Do users understand "received" vs. "confirmed"?
+- Did registration completion rate improve?
+- Did status-inquiry messages drop?
+- Did duplicate confirmations, data leaks, or downtime occur?
 
-Các tín hiệu có thể dùng:
+Signals to inspect:
 
-| Loại | Chỉ số hoặc quan sát | Câu hỏi |
+| Type | Metric or observation | Question |
 | --- | --- | --- |
-| **Output** | Increment đã phát hành, story đạt DoD | Khả năng mới nào thực sự sẵn sàng sử dụng? |
-| **Outcome** | Tỷ lệ hoàn tất, số người hiểu trạng thái, lượt hỏi lại | Hành vi và trải nghiệm người dùng thay đổi thế nào? |
-| **Quality guardrail** | Lỗi dữ liệu, sự cố, truy cập sai quyền, tỷ lệ phải quay lại thao tác | Giá trị có bị đánh đổi bằng lỗi hoặc rủi ro không? |
-| **Flow** | Cycle time, WIP, throughput, thời gian từ phản hồi đến kiểm chứng | Nhóm có học và giao giá trị nhanh, ổn định hơn không? |
-| **Impact** | Công điều phối giảm, nhiều học viên tham dự phù hợp hơn | Mục tiêu tổ chức có được cải thiện bền vững không? |
+| **Output** | Released Increment, stories meeting DoD | What new capability is genuinely usable? |
+| **Outcome** | Completion rate, users understanding status, inquiry volume | How did user behavior and experience change? |
+| **Quality guardrail** | Data bugs, incidents, unauthorized access, rework/retry rates | Was value traded away for defects or risk? |
+| **Flow** | Cycle time, WIP, throughput, feedback-to-validation time | Is the team learning and delivering value faster and more steadily? |
+| **Impact** | Reduced coordination overhead, better-matched learner attendance | Are organizational goals improving sustainably? |
 
-Không thể chỉ lấy số lần nhấn nút “Đăng ký” làm bằng chứng người dùng đã có chỗ. Nhóm cần xác định chính xác **tử số, mẫu số, khoảng thời gian, nguồn dữ liệu và đối tượng** trước khi so sánh.
+You cannot use clicks on "Register" alone as proof learners secured seats. Define exact **numerators, denominators, time windows, data sources, and cohorts** before comparing.
 
-### 9.2. Phản hồi định tính giải thích điều các con số chưa nói
+### 9.2. Qualitative Feedback Explains What Numbers Leave Unsaid
 
-Giả sử tỷ lệ hoàn tất tăng nhưng số lần người dùng gọi để hỏi vẫn cao. Bảng số liệu chưa chỉ ra nguyên nhân. Có thể thông báo trạng thái chưa rõ, người dùng không tin kết quả hoặc quy trình ban tổ chức cần thêm bước duyệt.
+Suppose completion rate rises yet support calls remain high. Numbers alone do not show why. Status wording may be unclear, users may distrust the screen, or organizer workflows may require extra manual approval.
 
-Nên quan sát người dùng thực hiện và hỏi trung lập: “Bạn hiểu trạng thái này thế nào?”, “Bạn sẽ làm gì tiếp theo?”, “Lần gần nhất bạn phải liên hệ ban tổ chức vì điều gì?”. Cần tránh câu dẫn dắt “Màn hình này dễ hiểu hơn đúng không?”.
+Observe real user execution and ask neutrally: "How do you interpret this status?", "What would you do next?", "When did you last contact organizers and why?" Avoid leading questions like "This screen is clearer now, right?"
 
-### 9.3. Không quy toàn bộ outcome cho một Sprint khi thiếu bằng chứng
+### 9.3. Do Not Credit One Sprint for All Outcomes Without Evidence
 
-Một kết quả có thể chịu tác động từ nhiều thay đổi và yếu tố bên ngoài: quảng bá, mùa workshop, loại người tham gia, lỗi vận hành hoặc điều chỉnh quy trình. Nói “tỷ lệ hoàn tất tăng trong giai đoạn quan sát” thường có căn cứ hơn “Sprint 5 làm tăng năng suất/giá trị đúng 30%” khi chưa có thiết kế kiểm chứng nhân quả.
+An outcome can reflect multiple changes and external factors: promotions, workshop seasonality, participant mix, operational glitches, or process tweaks. Saying "completion rate rose during the observation window" is better grounded than "Sprint 5 boosted productivity/value by exactly 30%" without causal study design.
 
-## 10. Ví dụ tổng hợp: nhóm giao ít điểm hơn nhưng học nhanh hơn
+## 10. Synthesis Example: Delivering Fewer Points Yet Learning Faster
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-Nhóm phát triển nền tảng đặt lịch tư vấn trực tuyến. Ban đầu backlog ưu tiên trang quản trị và hệ thống báo cáo. Sau một buổi dùng thử, nhóm phát hiện người dùng không phân biệt được **lịch đã gửi yêu cầu** với **lịch được xác nhận**.
+A team builds an online consultation booking platform. Initially, the backlog prioritized admin dashboards and reporting systems. After one usability trial, the team discovered users could not tell **requested slots** apart from **confirmed bookings**.
 
-Nhóm phải chọn:
+The team must choose:
 
-- **Phương án A:** tiếp tục kế hoạch các hạng mục nhiều points để giữ velocity dự kiến.
-- **Phương án B:** ưu tiên lát cắt nhỏ sửa thông báo trạng thái, thêm kiểm thử và cho người dùng dùng thử trước khi mở rộng.
+- **Option A:** keep building planned high-point items to protect projected velocity.
+- **Option B:** prioritize a small slice fixing status messages, add tests, and retest with users before expanding.
 
-Nếu mục tiêu là giảm số người phải gọi hỏi lại, phương án B có thể tạo cơ hội học có giá trị hơn. Nhưng không được kết luận chỉ từ cảm giác; nhóm cần xác định cách kiểm chứng.
+If the goal is cutting support inquiry calls, Option B creates a higher-value learning opportunity. Yet do not rely on gut feel alone; define how to verify it.
 
-### 10.2. Kế hoạch phản hồi dựa trên bằng chứng
+### 10.2. Evidence-Based Feedback Plan
 
-1. **Giả thuyết:** thông báo rõ “chờ xác nhận”, thời điểm phản hồi dự kiến và hành động tiếp theo sẽ giúp người dùng hiểu tình trạng lịch.
-2. **Bản bàn giao:** một lát cắt hoạt động từ việc gửi yêu cầu đến thông báo kết quả, đáp ứng quyền riêng tư và kiểm thử.
-3. **Đối tượng:** nhóm dùng thử nhỏ đại diện các cách sử dụng quan trọng.
-4. **Chỉ số chính:** tỷ lệ người dùng hiểu đúng trạng thái mà không cần giải thích.
-5. **Chỉ số bảo vệ:** lỗi xác nhận sai, dữ liệu bị lộ, người dùng bỏ dở luồng.
-6. **Tín hiệu bổ sung:** số lần gọi hỏi lại và nội dung câu hỏi thực tế.
-7. **Quyết định tiếp:** nếu phần lớn hiểu đúng trong phạm vi thử và không có lỗi nghiêm trọng, cân nhắc mở rộng thử; nếu chưa, điều chỉnh lời thông báo/quy trình trước khi thêm báo cáo.
+1. **Hypothesis:** clear "pending confirmation" messaging, expected response time, and next actions will help users understand booking status.
+2. **Deliverable:** an end-to-end working slice from request submission to status notification, meeting privacy and testing standards.
+3. **Audience:** small trial cohort representing key usage patterns.
+4. **Primary metric:** share of users accurately interpreting status without explanation.
+5. **Guardrail metrics:** false confirmations, exposed data, user flow drop-offs.
+6. **Additional signal:** volume of inquiry calls and actual questions asked.
+7. **Next decision:** if most understand cleanly in trial with zero severe defects, consider widening rollout; otherwise refine wording/flow before building extra reports.
 
-Điều bài học muốn nhấn mạnh: **đạt 8 points và kiểm chứng được một giả thuyết cốt lõi** có thể có ích hơn **đạt 25 points nhưng không ai sử dụng**, tùy ngữ cảnh. Việc đánh giá cần dựa trên giá trị, chất lượng và độ tin cậy của bằng chứng, không dựa vào số điểm tự thân.
+Key takeaway: **delivering 8 points that validate a core hypothesis** can matter far more than **delivering 25 points nobody uses**, depending on context. Evaluation should rest on value, quality, and evidence reliability—not points by themselves.
 
-## 11. Scrum, Kanban và XP hỗ trợ đo lường và dự báo ra sao?
+## 11. How Scrum, Kanban, and XP Support Measurement and Forecasting
 
-### 11.1. Scrum: dự báo phục vụ Sprint Goal, không làm chủ mục tiêu
+### 11.1. Scrum: Forecasts Serve the Sprint Goal, Not Vice Versa
 
-Trong Scrum, Developers chọn công việc và lập kế hoạch hướng tới **Sprint Goal** dựa trên sự hiểu biết, năng lực và dữ liệu có ích. Các thành viên có thể tham khảo velocity trước đây, nhưng **Scrum không bắt buộc velocity** và không yêu cầu mỗi Sprint phải hoàn tất số điểm tăng dần.
+In Scrum, Developers select work and plan toward the **Sprint Goal** using their understanding, capacity, and helpful data. They may reference past velocity, yet **Scrum does not require velocity** or demand rising point totals every Sprint.
 
-- **Sprint Planning:** xem mục tiêu, backlog đã làm rõ, khả năng thực tế; velocity chỉ là một tín hiệu.
-- **Daily Scrum:** kiểm tra tiến độ đạt Sprint Goal, điều chỉnh kế hoạch, gỡ cản trở thay vì “đếm điểm còn thiếu”.
-- **Sprint Review:** kiểm tra Increment, phản hồi người dùng và điều chỉnh Product Backlog.
-- **Sprint Retrospective:** nhìn cách phối hợp, chất lượng, dữ liệu dòng việc và thử cải tiến một điểm nghẽn.
+- **Sprint Planning:** review goal, refined backlog, real capacity; velocity is just one signal.
+- **Daily Scrum:** inspect progress toward the Sprint Goal, adapt the plan, remove impediments rather than "counting missing points."
+- **Sprint Review:** inspect the Increment, gather user feedback, adapt the Product Backlog.
+- **Sprint Retrospective:** review collaboration, quality, flow data, and test fixing one bottleneck.
 
-Không nên chọn các story chỉ vì cộng đủ điểm theo kỳ vọng nếu chúng **không cùng đóng góp vào Sprint Goal**. Sprint Review cũng không nên trở thành buổi chứng minh “velocity đẹp” thay vì thảo luận sản phẩm chạy được.
+Never select unrelated stories merely to hit a point target if they **do not contribute to the Sprint Goal**. Nor should Sprint Review become a show proving "pretty velocity" instead of inspecting working software.
 
-### 11.2. Kanban: tập trung dòng công việc và khả năng dự báo
+### 11.2. Kanban: Focusing on Workflow and Predictability
 
-Kanban thường nhấn mạnh **visualization, explicit policies, WIP, flow metrics** và cải tiến dựa trên dữ liệu. Một nhóm có thể dự báo theo throughput, cycle time và phân bố lịch sử thay vì story points.
+Kanban stresses **visualization, explicit policies, WIP, flow metrics**, and data-driven improvement. Teams can forecast via throughput, cycle time, and historical distributions instead of story points.
 
-Hãy tưởng tượng bảng:
+Picture a board:
 
 ~~~text
-Sẵn sàng → Đang làm (WIP 3) → Review (WIP 2) → Kiểm thử → Hoàn tất
-                                      ↑
-                              Hạng mục chờ lâu
+Ready → Doing (WIP 3) → Review (WIP 2) → Testing → Done
+                               ↑
+                        Aging items waiting
 ~~~
 
-Nếu nhiều hạng mục bị chặn ở review, việc bắt đầu thêm không giúp chúng hoàn tất nhanh. Nhóm có thể thử ưu tiên hỗ trợ review và giới hạn WIP, rồi quan sát **cycle time, throughput, lỗi và khả năng bàn giao giá trị** trong những tuần sau.
+If items pile up waiting in review, starting more work will not finish them faster. The team can prioritize unblocking reviews and tightening WIP, then observe **cycle time, throughput, defects, and value delivery** over subsequent weeks.
 
-### 11.3. XP: phản hồi kỹ thuật nhanh và chất lượng bền vững
+### 11.3. XP: Fast Technical Feedback and Sustainable Quality
 
-**Test-driven development (TDD)**, **pair programming**, **continuous integration** và **refactoring** giúp giảm rủi ro thay đổi và phát hiện lỗi sớm. Những thực hành này có thể giúp nhóm giao Increment nhỏ, thường xuyên và đáng tin hơn, nhưng không nên được đánh giá chỉ bằng mức tăng points.
+**Test-driven development (TDD)**, **pair programming**, **continuous integration**, and **refactoring** cut change risk and catch bugs early. These practices help teams ship smaller, steadier, more trustworthy Increments—though they should not be judged solely by rising point counts.
 
-Một Sprint dành thời gian bổ sung kiểm thử cho quy tắc chống đăng ký trùng có thể có velocity thấp hơn. Nếu sau đó số sự cố và thời gian khôi phục giảm, khả năng giao giá trị dài hạn có thể tốt hơn. Cần theo dõi và kiểm chứng trước khi kết luận.
+A Sprint spent adding automated tests for duplicate-registration prevention may show lower velocity. If incidents and recovery time subsequently drop, long-term value delivery improves. Track and verify before concluding.
 
-## 12. Cách trình bày dự báo cho Product Owner và bên liên quan
+## 12. Presenting Forecasts to the Product Owner and Stakeholders
 
-Một dự báo có ích phải giúp người ra quyết định **hiểu lựa chọn, giả định và rủi ro**, không chỉ nhận một ngày hẹn cứng.
+A useful forecast helps decision-makers **understand options, assumptions, and risks**, not merely receive a rigid date.
 
-### 12.1. Nội dung tối thiểu của một bản dự báo
+### 12.1. Minimum Contents of a Forecast
 
-| Nội dung | Ví dụ cách trình bày |
+| Element | Example presentation |
 | --- | --- |
-| **Phạm vi** | 54 points đã được làm rõ cho nhóm và quy ước hiện tại |
-| **Nguồn dữ liệu** | Sáu Sprint gần nhất của chính nhóm, velocity 11–22 points |
-| **Mốc thường thấy** | Trung bình khoảng 17,7; trung vị 18,5 points/Sprint |
-| **Kịch bản** | Khoảng 3–4 Sprint trong điều kiện gần thông thường, có thể 5 nếu gián đoạn lặp lại |
-| **Giả định** | Không thêm nhiều hạng mục, giữ DoD và đội hình tương tự |
-| **Rủi ro nổi bật** | Phụ thuộc tích hợp thanh toán chưa kiểm chứng |
-| **Điều có thể điều chỉnh** | Chia phạm vi ưu tiên, giảm tính năng chưa quan trọng, làm rõ rủi ro trước |
-| **Mốc cập nhật** | Sau mỗi Sprint và khi phạm vi/nguồn lực thay đổi đáng kể |
+| **Scope** | 54 refined points under current team and conventions |
+| **Data source** | Last six Sprints of this team, velocity 11–22 points |
+| **Central marks** | Average ~17.7; median 18.5 points/Sprint |
+| **Scenarios** | Roughly 3–4 Sprints under normal conditions, up to 5 if disruptions repeat |
+| **Assumptions** | No major scope additions, stable DoD and team composition |
+| **Key risks** | Unverified payment-integration dependency |
+| **Adjustable levers** | Prioritize core slices, trim low-priority features, de-risk unknowns first |
+| **Update checkpoint** | After each Sprint and whenever scope/capacity shifts significantly |
 
-Tránh đưa ra phần trăm “độ tin cậy 90%” nếu không có phương pháp xác định phù hợp. Khi các mốc ngày thật được yêu cầu, cần tính lịch nghỉ, sự kiện phụ thuộc, thời gian chấp nhận hoặc phát hành riêng; không đơn giản nhân số Sprint rồi coi đó là ngày chắc chắn cho khách hàng.
+Avoid claiming "90% confidence" without a valid calculation method. When calendar dates are requested, account separately for holidays, dependent events, acceptance windows, and release procedures; never simply multiply Sprint count and treat it as a guaranteed customer date.
 
-### 12.2. Mẫu trao đổi khi bị yêu cầu “tăng velocity 30%”
+### 12.2. Response Template When Asked to "Increase Velocity by 30%"
 
-Một cách trả lời hợp tác:
+A collaborative response:
 
-> “Velocity đo số điểm các story đạt Definition of Done theo quy ước của nhóm, không phản ánh trực tiếp năng suất hoặc giá trị. Nếu mục tiêu là giao tính năng quan trọng sớm hơn, chúng ta có thể xem hạng mục đang chờ ở đâu, giảm WIP, chia story rõ hơn và cải thiện kiểm thử. Tôi sẽ theo dõi thời gian giao, chất lượng và kết quả người dùng cùng velocity để đánh giá cải tiến. Chúng ta không nên tăng điểm ước lượng chỉ để đạt con số.”
+> "Velocity measures story points meeting our Definition of Done under team conventions—not directly productivity or user value. If the goal is shipping critical features sooner, we can inspect where items wait, cut WIP, split stories more cleanly, and improve testing. Let's track delivery lead time, quality, and user outcomes alongside velocity to evaluate improvements. We should not inflate estimate points just to hit a number."
 
-Nếu mục tiêu là thời hạn giao một chức năng quan trọng, nhóm có thể so sánh **phạm vi tối thiểu tạo giá trị**, các phụ thuộc và kịch bản năng lực thay vì cam kết “thêm người là points lập tức tăng”.
+When targeting a key release window, compare **minimum valuable scope**, dependencies, and capacity scenarios rather than promising "add people and points rise immediately."
 
-### 12.3. Burn-up và thay đổi phạm vi
+### 12.3. Burn-Up Charts and Scope Changes
 
-Khi phạm vi thay đổi, nên thể hiện rõ **khối lượng đã hoàn tất** và **tổng phạm vi hiện tại** (chẳng hạn biểu đồ burn-up) thay vì chỉ nói “nhóm chậm”. Việc tăng phạm vi có thể khiến mốc hoàn thành lùi dù velocity ổn định. Cũng cần ghi nhận điểm không còn so sánh được nếu cách ước lượng thay đổi.
+When scope shifts, show both **completed work** and **current total scope** (e.g., via a burn-up chart) instead of just saying "the team is slow." Scope growth pushes completion out even when velocity stays steady. Also note when points become non-comparable due to changed estimation conventions.
 
-Một biểu đồ chỉ là phương tiện hỗ trợ thảo luận; nó không thay thế kiểm tra chất lượng Increment và kết quả sử dụng.
+Charts merely support conversation; they never replace inspecting Increment quality and usage outcomes.
 
-## 13. Sai lầm phổ biến và cách sửa
+## 13. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| So sánh velocity giữa hai nhóm | Thang điểm, loại việc và bối cảnh khác nhau | So sánh kết quả với mục tiêu của từng nhóm; không dùng points liên nhóm như chuẩn chung |
-| Xem velocity là KPI cá nhân | Khuyến khích tranh điểm, giảm hợp tác | Theo dõi khả năng hoàn tất của nhóm, hành vi cộng tác và kết quả sản phẩm |
-| Cộng điểm story chưa đạt DoD | Báo cáo sai trạng thái Increment | Chỉ tính điểm hạng mục thực sự hoàn tất theo DoD |
-| Đổi điểm ước lượng để đạt target | Biểu đồ tăng giả, dự báo mất căn cứ | Giữ quy ước nhất quán, ghi rõ khi thay đổi cách ước lượng |
-| Dùng velocity làm giá trị kinh doanh | Hoàn tất nhiều nhưng có thể sai nhu cầu | Kết hợp outcome, phản hồi người dùng và chất lượng |
-| Lấy trung bình một vài Sprint làm ngày giao chắc chắn | Bỏ qua biến động và yêu cầu mới | Trình bày phạm vi, kịch bản, giả định và ngày xem lại |
-| Loại bỏ Sprint bất thường không có lý do | Che rủi ro vốn có trong vận hành | Phân tích điều kiện đặc biệt, giữ kịch bản bất lợi |
-| Đếm số task nhỏ để tự chứng minh năng suất | Throughput tăng do thay cách chia, không do lợi ích | Giữ quy tắc loại hạng mục nhất quán và đo kết quả |
-| Chỉ tăng tốc lập trình, bỏ qua review/test | Lỗi tăng, thời gian sửa lại dài | Bảo vệ DoD, tự động hóa kiểm tra và cải thiện dòng việc |
-| Không tính công việc ngoài luồng | Dự báo năng lực lạc quan, người thực hiện chịu áp lực vô lý | Hiển thị hỗ trợ, sự cố và tác động lên kế hoạch |
-| Dùng phương pháp thống kê phức tạp với dữ liệu kém | Tạo cảm giác chính xác giả | Cải thiện nguồn dữ liệu, phân loại công việc và giải thích giới hạn |
-| Không cập nhật dự báo khi backlog đổi | Gây kỳ vọng sai và đánh mất niềm tin | Xem lại sau mỗi vòng học, báo minh bạch thay đổi |
+| Comparing velocity across two teams | Scales, work types, and contexts differ | Compare outcomes against each team's goals; never use points as a cross-team standard |
+| Treating velocity as an individual KPI | Incentivizes point hoarding, hurts teamwork | Track team completion capability, collaborative behaviors, and product outcomes |
+| Counting points for stories missing DoD | Misstates true Increment status | Count only items genuinely meeting DoD |
+| Rescaling estimates to hit targets | Charts inflate artificially; forecasts lose grounding | Keep conventions stable; flag explicitly when conventions shift |
+| Treating velocity as business value | High completion may miss real user needs | Combine outcomes, user feedback, and quality |
+| Using a few-Sprint average as a guaranteed date | Ignores variance and emergent scope | Share scope, scenarios, assumptions, and review dates |
+| Dropping outlier Sprints without cause | Hides genuine operational risk | Analyze special conditions; keep unfavorable scenarios visible |
+| Counting tiny tasks to prove productivity | Throughput rises from splitting style, not user benefit | Keep item-type rules consistent and measure outcomes |
+| Speeding up coding while skipping review/testing | Defects climb, rework lengthens cycle times | Protect DoD, automate checks, improve workflow |
+| Ignoring unscheduled/support work | Capacity forecasts turn overly optimistic; team burns out | Make support, incidents, and plan impact visible |
+| Running complex statistics on poor data | Creates an illusion of precision | Fix data quality, classify work, explain limitations |
+| Failing to update forecasts when backlog shifts | Breeds false expectations and erodes trust | Revisit each learning cycle; communicate shifts transparently |
 
-## 14. Bài thực hành: dự báo và đánh giá giá trị có trách nhiệm
+## 14. Practice Exercise: Responsible Forecasting and Value Assessment
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Nhóm phát triển ứng dụng đặt lịch có Sprint dài hai tuần. Nhóm dùng story points và đã làm việc với cùng quy ước ước lượng trong sáu Sprint.
+A booking app team runs two-week Sprints, using story points under stable conventions for six Sprints.
 
-Dữ liệu lịch sử **giả định**:
+**Hypothetical** historical data:
 
-| Sprint | Points đã đạt DoD | Points còn dang dở cuối Sprint | Ghi chú |
+| Sprint | Points meeting DoD | Incomplete points at Sprint end | Notes |
 | --- | ---: | ---: | --- |
-| S1 | 14 | 5 | Bình thường |
-| S2 | 18 | 8 | Bình thường |
-| S3 | 12 | 13 | Nhiều chờ review |
-| S4 | 20 | 5 | Hoàn tất các hạng mục nhỏ |
-| S5 | 16 | 8 | Bình thường |
-| S6 | 8 | 13 | Xử lý một sự cố lớn |
+| S1 | 14 | 5 | Normal |
+| S2 | 18 | 8 | Normal |
+| S3 | 12 | 13 | Heavy review waiting |
+| S4 | 20 | 5 | Finished small items |
+| S5 | 16 | 8 | Normal |
+| S6 | 8 | 13 | Handled a major incident |
 
-Nhóm đang xem xét phạm vi đã làm rõ **48 points**. Product Owner muốn biết khi nào có thể bàn giao một phiên bản dùng thử, đồng thời một người quản lý yêu cầu **“đặt chỉ tiêu Sprint tới 25 points”**.
+The team is reviewing **48 points** of refined scope. The Product Owner asks when a trial version can ship, while a manager demands **"set next Sprint's target to 25 points."**
 
-### 14.2. Nhiệm vụ A – Tính số liệu đúng (10 phút)
+### 14.2. Task A – Compute Metrics Properly (10 minutes)
 
-1. Tính velocity từng Sprint và **trung bình** sáu Sprint.
-2. Tính **trung vị** của sáu quan sát.
-3. Giải thích vì sao không cộng points còn dang dở vào số hoàn tất.
-4. Nêu hai thay đổi có thể làm dữ liệu lịch sử kém phù hợp cho Sprint tới.
+1. Calculate each Sprint's velocity and the six-Sprint **average**.
+2. Calculate the **median** of the six observations.
+3. Explain why incomplete points are excluded from completion totals.
+4. Name two changes that would make past data less suitable for next Sprint.
 
-**Gợi ý kiểm tra:** tổng points đạt DoD là 14 + 18 + 12 + 20 + 16 + 8 = **88 points**, trung bình **88/6 ≈ 14,7 points/Sprint**. Sắp xếp 8, 12, 14, 16, 18, 20, trung vị **(14 + 16)/2 = 15 points/Sprint**. Các điểm dang dở chưa đạt DoD không phải Increment hoàn tất.
+**Check hints:** total DoD points = 14 + 18 + 12 + 20 + 16 + 8 = **88 points**, average **88/6 ≈ 14.7 points/Sprint**. Sorted: 8, 12, 14, 16, 18, 20; median **(14 + 16)/2 = 15 points/Sprint**. Unfinished points missing DoD are not complete Increments.
 
-### 14.3. Nhiệm vụ B – Lập dự báo có kịch bản (15 phút)
+### 14.3. Task B – Scenario-Based Forecasting (15 minutes)
 
-Giả sử phạm vi còn lại là **48 points**, cùng thang ước lượng và không có yêu cầu lớn phát sinh:
+Assuming **48 points** remain under the same scale with no major emergent scope:
 
-1. Dùng hai mức velocity thường thấy **12–20** để tính số Sprint cần thiết.
-2. Thêm một kịch bản bất lợi nếu năng lực giống Sprint S6 tái diễn.
-3. Diễn đạt dự báo thành câu nói cho Product Owner với phạm vi, giả định, rủi ro và mốc cập nhật.
-4. Giải thích vì sao không nên cam kết “48/14,7 = đúng 3,27 Sprint”.
-5. Đề xuất cách chia tính năng để giao một **lát cắt có giá trị** sớm hơn dự báo hoàn tất toàn bộ 48 points.
+1. Use the typical **12–20** velocity range to compute Sprints needed.
+2. Add an unfavorable scenario if S6-like disruptions recur.
+3. Phrase the forecast to the Product Owner including scope, assumptions, risks, and update timing.
+4. Explain why promising "48/14.7 = exactly 3.27 Sprints" is wrong.
+5. Propose splitting features to deliver a **valuable slice** earlier than finishing all 48 points.
 
-**Gợi ý tính:** theo mức **20 points**, ceil(48/20) = **3 Sprint**; theo **12 points**, ceil(48/12) = **4 Sprint**; với mức **8 points**, ceil(48/8) = **6 Sprint**. Đây là những kịch bản đơn giản, không phải xác suất đã được kiểm chứng.
+**Calculation hints:** at **20 points**, ceil(48/20) = **3 Sprints**; at **12 points**, ceil(48/12) = **4 Sprints**; at **8 points**, ceil(48/8) = **6 Sprints**. These are simple scenarios, not verified probabilities.
 
-### 14.4. Nhiệm vụ C – Phân biệt hiệu suất và giá trị (15 phút)
+### 14.4. Task C – Distinguish Performance and Value (15 minutes)
 
-Trong hai giai đoạn thử nghiệm giả định của sản phẩm:
+Across two hypothetical trial phases of the product:
 
-| Tín hiệu | Giai đoạn A | Giai đoạn B |
+| Signal | Phase A | Phase B |
 | --- | ---: | ---: |
 | Velocity | 20 points | 12 points |
-| Người dùng thử hoàn tất đặt lịch | 12/20 | 17/20 |
-| Người dùng phải liên hệ hỗ trợ sau đặt lịch | 8/20 | 3/20 |
-| Lỗi nghiêm trọng được ghi nhận trong đợt thử | 2 | 0 |
+| Trial users completing booking | 12/20 | 17/20 |
+| Users needing support contact after booking | 8/20 | 3/20 |
+| Critical defects logged in trial | 2 | 0 |
 
-Trả lời:
+Answer:
 
-- Nhóm có “kém năng suất hơn” ở B chỉ vì velocity thấp hơn không?
-- Tính tỷ lệ hoàn tất và tỷ lệ liên hệ hỗ trợ ở mỗi giai đoạn.
-- Chỉ số nào đang cho tín hiệu **outcome**, chỉ số nào cho **chất lượng**, chỉ số nào đo công việc đã hoàn tất?
-- Có đủ bằng chứng quy toàn bộ cải thiện cho một tính năng mới không? Vì sao?
-- Cần hỏi người dùng và thu thập dữ liệu nào để xác nhận giả thuyết giá trị?
+- Was the team "less productive" in Phase B merely because velocity was lower?
+- Compute completion rate and support-contact rate in each phase.
+- Which metrics signal **outcome**, which signal **quality**, and which measure completed work?
+- Is there enough evidence to credit one new feature for the entire gain? Why or why not?
+- What user questions and data are needed to validate the value hypothesis?
 
-**Gợi ý tính:** tỷ lệ hoàn tất A = **60%**, B = **85%**; tỷ lệ liên hệ hỗ trợ A = **40%**, B = **15%**. Chênh lệch có vẻ tích cực nhưng cần xem mẫu, cách chọn người thử, rủi ro và thay đổi ngoài phần mềm trước khi khẳng định nhân quả.
+**Calculation hints:** completion rate A = **60%**, B = **85%**; support-contact rate A = **40%**, B = **15%**. The gap looks positive yet needs sample checks, cohort selection, risk review, and non-software changes checked before claiming causality.
 
-### 14.5. Nhiệm vụ D – Trả lời stakeholder (10 phút)
+### 14.5. Task D – Responding to Stakeholders (10 minutes)
 
-Viết thông điệp ngắn giải thích vì sao không nên đặt KPI “mọi Sprint phải đạt 25 points”, đồng thời đề xuất:
-- Mục tiêu người dùng nên ưu tiên.
-- Việc có thể làm để nâng khả năng giao hàng bền vững.
-- Hai chỉ số dòng việc và một chỉ số bảo vệ chất lượng.
-- Khi nào sẽ kiểm tra lại tác động của cải tiến.
+Write a brief message explaining why setting a KPI of "25 points every Sprint" is counterproductive, and propose:
+- User goals to prioritize.
+- Actions to boost sustainable delivery capability.
+- Two workflow metrics and one quality guardrail metric.
+- When improvement impact will be re-evaluated.
 
-Một câu trả lời tốt **không phủ nhận việc đo lường**; nó chuyển cuộc trao đổi từ việc tối ưu điểm sang khả năng hoàn tất công việc hữu ích, giữ chất lượng và nhận phản hồi sớm.
+A strong reply **does not reject measurement**; it shifts the conversation from optimizing points to completing useful work, protecting quality, and getting early feedback.
 
-### 14.6. Thang tự đánh giá
+### 14.6. Self-Assessment Rubric
 
-| Tiêu chí | Chưa đạt | Đạt | Vững |
+| Criterion | Needs work | Proficient | Strong |
 | --- | --- | --- | --- |
-| **Định nghĩa velocity** | Cộng mọi điểm đã nhận hoặc điểm dang dở | Chỉ tính points đạt DoD | Giải thích được điều kiện nhất quán và thay đổi quy ước |
-| **Phân biệt khái niệm** | Đồng nhất điểm, năng suất và giá trị | Phân biệt velocity, throughput, outcome | Biết đánh giá cả chất lượng, năng lực, tác động và giới hạn |
-| **Dự báo** | Hứa một con số chắc chắn | Có kịch bản, phạm vi và giả định | Nêu được biến động, điểm ngoại lệ và cách cập nhật |
-| **Ra quyết định** | Chỉ cố tăng điểm | Chọn việc theo giá trị và rủi ro | Có phép thử người dùng và dữ liệu để đổi ưu tiên |
-| **Cộng tác** | So sánh điểm cá nhân/nhóm | Dùng số liệu để thảo luận cải tiến nhóm | Tránh tối ưu chỉ số hình thức và giữ minh bạch với stakeholder |
+| **Velocity definition** | Sums all committed or unfinished points | Counts only DoD points | Explains consistency rules and convention changes |
+| **Concept distinction** | Equates points, productivity, and value | Separates velocity, throughput, outcome | Evaluates quality, capacity, impact, and limits together |
+| **Forecasting** | Promises one certain number | Uses scenarios, scope, and assumptions | Explains variance, outliers, and update triggers |
+| **Decision-making** | Chases higher point counts | Picks work by value and risk | Uses user tests and data to reorder priorities |
+| **Collaboration** | Compares individual/team points | Uses metrics for team improvement | Avoids vanity optimization and stays transparent with stakeholders |
 
-## 15. Biểu mẫu áp dụng trong nhóm
+## 15. Practical Team Templates
 
-### 15.1. Phiếu đọc dữ liệu Sprint
-
-~~~text
-Độ dài Sprint:
-Định nghĩa và quy ước points:
-Definition of Done được áp dụng:
-Story đạt DoD và điểm tương ứng:
-Story chưa đạt DoD (không tính points):
-Velocity Sprint:
-Công việc phát sinh / sự cố / nghỉ phép:
-Điểm nghẽn có bằng chứng:
-Kết quả người dùng nhận được:
-Vấn đề chất lượng:
-Điều nhóm cần học hoặc điều chỉnh:
-~~~
-
-### 15.2. Phiếu dự báo theo kịch bản
+### 15.1. Sprint Data Review Sheet
 
 ~~~text
-Mục tiêu bàn giao:
-Nhóm người dùng và lợi ích cần đạt:
-Phạm vi hạng mục đã làm rõ:
-Đơn vị dự báo: story points / số hạng mục / loại khác
-Dữ liệu lịch sử và khoảng thời gian:
-Cách tính và giả định:
-Kịch bản thuận lợi:
-Kịch bản thường thấy:
-Kịch bản bất lợi:
-Phụ thuộc và bất định lớn:
-Giới hạn của dữ liệu:
-Lát cắt giá trị có thể giao sớm:
-Người chịu trách nhiệm trao đổi ưu tiên:
-Khi nào cập nhật dự báo:
+Sprint length:
+Point definition and conventions:
+Applied Definition of Done:
+Stories meeting DoD and their points:
+Stories missing DoD (points excluded):
+Sprint velocity:
+Emergent work / incidents / leave:
+Evidenced bottlenecks:
+Outcomes users received:
+Quality issues:
+What the team needs to learn or adjust:
 ~~~
 
-### 15.3. Phiếu kiểm chứng giá trị sau bàn giao
+### 15.2. Scenario-Based Forecast Sheet
 
 ~~~text
-User story / giả thuyết giá trị:
-Ai sử dụng:
-Khả năng phần mềm đã giao (output):
-Kết quả mong muốn (outcome):
-Chỉ số chính, mẫu số và kỳ quan sát:
-Chỉ số chất lượng bảo vệ:
-Phản hồi định tính:
-Điều quan sát được:
-Điều chưa thể kết luận:
-Quyết định: giữ / mở rộng / sửa / thử tiếp / dừng
-Backlog cần điều chỉnh:
-Người phụ trách và mốc xem lại:
+Delivery goal:
+Target user group and desired benefit:
+Refined item scope:
+Forecast unit: story points / item count / other
+Historical data and time window:
+Calculation method and assumptions:
+Favorable scenario:
+Typical scenario:
+Unfavorable scenario:
+Major dependencies and uncertainties:
+Data limitations:
+Early deliverable value slice:
+Owner communicating priorities:
+Forecast update trigger:
 ~~~
 
-Biểu mẫu chỉ có ích khi phục vụ **một quyết định thật**. Không nên biến việc ghi chép thành công việc làm chậm giao sản phẩm hoặc yêu cầu mọi nhóm phải dùng cùng một thang điểm.
+### 15.3. Post-Delivery Value Validation Sheet
 
-## 16. Checklist trước khi dùng velocity và đưa ra dự báo
+~~~text
+User story / value hypothesis:
+Who uses it:
+Delivered software capability (output):
+Desired result (outcome):
+Primary metric, denominator, and observation window:
+Quality guardrail metrics:
+Qualitative feedback:
+What was observed:
+What remains inconclusive:
+Decision: keep / expand / revise / test further / stop
+Needed backlog adjustments:
+Owner and review checkpoint:
+~~~
 
-- [ ] Đã phân biệt **vận tốc hoàn tất** với **năng suất**, **đầu ra** và **giá trị**.
-- [ ] Velocity chỉ cộng điểm của các hạng mục thực sự đạt Definition of Done.
-- [ ] Cách ước lượng và độ dài Sprint đủ nhất quán để so sánh trong chính nhóm.
-- [ ] Không dùng story points để xếp hạng cá nhân hoặc so sánh trực tiếp giữa các nhóm.
-- [ ] Đã xem thay đổi năng lực, nghỉ phép, hỗ trợ và sự cố của các kỳ lịch sử.
-- [ ] Đã kiểm tra công việc lớn, điểm nghẽn, WIP và tỷ lệ hạng mục dang dở.
-- [ ] Dự báo có phạm vi rõ, dùng dữ liệu lịch sử thích hợp và nêu các giả định.
-- [ ] Có ít nhất một kịch bản bất lợi; không nói thời điểm chắc chắn từ một trung bình đơn lẻ.
-- [ ] Kế hoạch xem lại dự báo được thống nhất khi backlog hoặc tình hình thay đổi.
-- [ ] Có thể bàn giao một lát cắt giá trị trước khi hoàn thành toàn bộ phạm vi lớn.
-- [ ] Chỉ số sản phẩm gắn với giả thuyết lợi ích của user story.
-- [ ] Có theo dõi chất lượng để tránh đánh đổi lòng tin lấy số điểm.
-- [ ] Nhóm kết hợp phản hồi định tính, dữ liệu sử dụng và dòng công việc.
-- [ ] Khi chỉ số tăng hoặc giảm bất thường, nhóm đặt câu hỏi về nguyên nhân trước khi đánh giá con người.
-- [ ] Product Owner và các bên liên quan hiểu dự báo là công cụ quyết định thích ứng, không phải bảo đảm tuyệt đối.
+Templates help only when serving **a real decision**. Never turn documentation into overhead that slows delivery or forces every team onto one identical point scale.
 
-**Thông điệp cốt lõi:** *Velocity giúp một nhóm hiểu nhịp hoàn tất công việc đã ước lượng, không đo trực tiếp mức độ giỏi của con người hay giá trị khách hàng nhận được.* Dự báo Agile hữu ích khi có dữ liệu phù hợp, thừa nhận bất định và được cập nhật theo thực tế. Thành công bền vững đến từ việc **giao phần mềm hữu ích, đo kết quả người dùng, bảo vệ chất lượng và liên tục cải thiện khả năng giao hàng**, chứ không phải làm cho biểu đồ points tăng bằng mọi giá.
+## 16. Pre-Forecast Velocity Checklist
+
+- [ ] Distinguished **completion velocity** from **productivity**, **output**, and **value**.
+- [ ] Velocity counts points only for items genuinely meeting the Definition of Done.
+- [ ] Estimation style and Sprint length are consistent enough for same-team comparison.
+- [ ] Story points are never used for individual ranking or direct cross-team comparison.
+- [ ] Inspected capacity shifts, leave, support, and incidents in historical cycles.
+- [ ] Checked oversized items, bottlenecks, WIP, and carryover rate.
+- [ ] Forecast states clear scope, uses appropriate history, and lists assumptions.
+- [ ] Includes at least one unfavorable scenario; no guaranteed date from a single average.
+- [ ] Agreed forecast review plan when backlog or reality shifts.
+- [ ] Can ship a valuable slice before completing the entire large scope.
+- [ ] Product metrics connect back to user story benefit hypotheses.
+- [ ] Quality is tracked to avoid trading trust for point counts.
+- [ ] Team combines qualitative feedback, usage data, and workflow metrics.
+- [ ] When metrics jump or drop unexpectedly, the team asks about causes before judging people.
+- [ ] Product Owner and stakeholders understand forecasts are adaptive decision tools, not absolute guarantees.
+
+**Core message:** *Velocity helps a team understand its completion pace for estimated work; it does not directly measure human skill or customer value received.* Agile forecasting works when backed by fitting data, honest uncertainty, and real-world updates. Sustainable success comes from **shipping useful software, measuring user outcomes, protecting quality, and continually improving delivery capability**—not forcing point charts upward at all costs.

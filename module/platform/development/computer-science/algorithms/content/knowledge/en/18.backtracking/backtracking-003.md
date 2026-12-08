@@ -1,36 +1,36 @@
-# Liệt kê tập con, tổ hợp và hoán vị
+# Enumerating Subsets, Combinations, and Permutations
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**Quay lui (backtracking)** là cách khám phá có hệ thống một không gian lựa chọn: ta **chọn một phương án**, đi sâu vào trạng thái mới, rồi **hoàn tác lựa chọn** để thử phương án tiếp theo. Ba bài toán kinh điển dùng cùng khuôn mẫu này là **liệt kê tập con**, **liệt kê tổ hợp chập k** và **liệt kê hoán vị**. Chúng khác nhau ở việc **có giữ thứ tự hay không**, **có bắt buộc chọn đúng k phần tử không**, **có được chọn lại vị trí không**, và **cách hiểu phần tử trùng**.
+**Backtracking** is a systematic way to explore a choice space: we **choose an option**, recurse into the new state, and then **undo the choice** to try the next option. Three classic problems using this same pattern are **subset enumeration**, **k-combination enumeration**, and **permutation enumeration**. They differ in whether **order matters**, whether **exactly k elements must be chosen**, whether **a position may be reused**, and **how duplicate elements are interpreted**.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt chính xác **subset**, **combination**, **permutation** và **subsequence**.
-2. Phát biểu cấu trúc cây tìm kiếm, trạng thái đang xây và bước **choose → explore → undo**.
-3. Cài đặt ba thuật toán trên bằng **Java 17+**, vừa liệt kê theo vị trí vừa **khử trùng theo giá trị**.
-4. Chứng minh không thiếu, không lặp (theo hợp đồng được chọn) và mọi kết quả đều hợp lệ.
-5. Giải thích tại sao số kết quả là `2^n`, `\binom{n}{k}` và `n!`; phân tích thời gian **theo kích thước đầu ra**, không chỉ số lần gọi đệ quy.
-6. Sử dụng **pruning** hợp lệ cho bài tổ hợp, dừng sớm khi chỉ cần một vài nghiệm, và tránh giữ mọi kết quả trong RAM.
-7. Xử lý `n=0`, `k=0`, `k=n`, `k>n`, dữ liệu trùng, input không sắp, và giới hạn stack/bộ nhớ.
-8. Nhận diện khi nào dùng quay lui, bitmask, thuật toán sinh kế tiếp hoặc công thức đếm mà **không cần liệt kê**.
+1. Accurately distinguish **subset**, **combination**, **permutation**, and **subsequence**.
+2. State the search tree structure, partial state, and **choose → explore → undo** steps.
+3. Implement all three algorithms in **Java 17+**, both position-based and **value-deduplicated**.
+4. Prove completeness and no duplicates (under the chosen contract) and that every output is valid.
+5. Explain why result counts are `2^n`, `\binom{n}{k}`, and `n!`; analyze time **by output size**, not just recursive call counts.
+6. Apply sound **pruning** for combinations, stop early when only a few solutions are needed, and avoid holding all results in RAM.
+7. Handle `n=0`, `k=0`, `k=n`, `k>n`, duplicate data, unsorted input, and stack/memory limits.
+8. Recognize when to use backtracking, bitmasks, next-generation algorithms, or counting formulas **without enumerating**.
 
 ---
 
-## 1. Ba khái niệm khác nhau ở đâu?
+## 1. Where Do the Three Concepts Differ?
 
-Giả sử có ba phần tử **phân biệt**:
+Suppose we have three **distinct** elements:
 
 ```text
 a = [1, 2, 3]
 n = 3
 ```
 
-### 1.1. Tập con (subset)
+### 1.1. Subset
 
-Một tập con chọn **bất kỳ số phần tử nào từ 0 đến n**. Mỗi vị trí đầu vào được chọn hoặc không được chọn; **thứ tự chọn không có ý nghĩa**.
+A subset selects **any number of elements from 0 to n**. Each input position is either chosen or not chosen; **selection order has no meaning**.
 
-Tám tập con của `{1,2,3}`:
+The eight subsets of `{1,2,3}`:
 
 ```text
 []
@@ -43,13 +43,13 @@ Tám tập con của `{1,2,3}`:
 [3]
 ```
 
-Danh sách trên viết một tập con bằng các giá trị theo thứ tự tăng cho dễ đọc. Các tập `{1,2}` và `{2,1}` là **cùng một tập con**, không phải hai kết quả.
+The list above writes a subset with values in increasing order for readability. Sets `{1,2}` and `{2,1}` are **the same subset**, not two results.
 
-Có `2^n` tập con vì mỗi trong n phần tử có hai lựa chọn độc lập: chọn hoặc không chọn.
+There are `2^n` subsets because each of the n elements has two independent choices: chosen or not chosen.
 
-### 1.2. Tổ hợp chập k (k-combination)
+### 1.2. k-Combination
 
-Tổ hợp chọn **đúng k phần tử**, không phân biệt thứ tự. Với `n=3` và `k=2`:
+A combination selects **exactly k elements**, disregarding order. With `n=3` and `k=2`:
 
 ```text
 [1,2]
@@ -57,18 +57,18 @@ Tổ hợp chọn **đúng k phần tử**, không phân biệt thứ tự. Vớ
 [2,3]
 ```
 
-Số tổ hợp:
+Number of combinations:
 
 \[
 \binom nk=\frac{n!}{k!(n-k)!}
-\quad\text{khi }0\le k\le n.
+\quad\text{for }0\le k\le n.
 \]
 
-Mỗi tổ hợp là một tập con có đúng k phần tử. Nói cách khác, liệt kê tổ hợp chập k là liệt kê **một lớp kích thước cố định** trong toàn bộ tập con.
+Every combination is a subset of size exactly k. In other words, enumerating k-combinations means enumerating **one fixed-size layer** out of all subsets.
 
-### 1.3. Hoán vị (permutation)
+### 1.3. Permutation
 
-Hoán vị dùng **tất cả n phần tử**, nhưng **thứ tự có ý nghĩa**. Với `[1,2,3]`:
+A permutation uses **all n elements**, and **order matters**. For `[1,2,3]`:
 
 ```text
 [1,2,3]
@@ -79,128 +79,128 @@ Hoán vị dùng **tất cả n phần tử**, nhưng **thứ tự có ý nghĩa
 [3,2,1]
 ```
 
-Có `n!` hoán vị nếu n **vị trí/phần tử là phân biệt**.
+There are `n!` permutations when the n **positions/elements are distinct**.
 
-### 1.4. Bảng nhận diện nhanh
+### 1.4. Quick Identification Table
 
-| Đặc điểm | Tập con | Tổ hợp chập k | Hoán vị đầy đủ |
+| Characteristic | Subset | k-Combination | Full Permutation |
 | --- | --- | --- | --- |
-| Số phần tử được chọn | `0..n` | **Đúng k** | **Đúng n** |
-| Thứ tự có làm khác kết quả? | Không | Không | **Có** |
-| Có được dùng một vị trí nhiều lần? | Không | Không | Không |
-| Số kết quả khi n phần tử phân biệt | `2^n` | `\binom nk` | `n!` |
-| Trạng thái thường dùng | Vị trí bắt đầu + đường chọn | Vị trí bắt đầu + số phần tử đã chọn | Mảng đánh dấu `used[]` hoặc đổi chỗ |
-| Khi ghi kết quả | Mọi nút hợp lệ, hoặc lá cây quyết định | Khi đường chọn dài k | Khi đường chọn dài n |
+| Number of elements chosen | `0..n` | **Exactly k** | **Exactly n** |
+| Does order change the result? | No | No | **Yes** |
+| Can a position be reused? | No | No | No |
+| Number of results for n distinct elements | `2^n` | `\binom nk` | `n!` |
+| Typical state used | Start position + chosen path | Start position + chosen count | `used[]` marker array or swaps |
+| When result is recorded | Every valid node, or decision-tree leaves | When chosen path has length k | When chosen path has length n |
 
-**Không được tự động đồng nhất** hoán vị với tổ hợp. Ví dụ `[1,2]` và `[2,1]` là **một tổ hợp chập 2** nhưng **hai hoán vị** của hai phần tử.
+**Do not automatically equate** permutations with combinations. For example, `[1,2]` and `[2,1]` are **one 2-combination** yet **two permutations** of two elements.
 
 ---
 
-## 2. Subsequence và tập con: gần nhưng không hoàn toàn giống
+## 2. Subsequence vs. Subset: Close, Yet Not Identical
 
-Nếu đầu vào là **mảng có thứ tự**, một *subsequence* là dãy nhận được bằng cách chọn các **chỉ số tăng dần**:
+If the input is an **ordered array**, a *subsequence* is a sequence obtained by choosing **increasing indices**:
 
 \[
 0\le i_1<i_2<\cdots<i_t<n.
 \]
 
-Ví dụ với `[3,1,2]`, các dãy con theo chỉ số gồm `[]`, `[3]`, `[1]`, `[2]`, `[3,1]`, `[3,2]`, `[1,2]`, `[3,1,2]`.
+For example, with `[3,1,2]`, the index-based subsequences are `[]`, `[3]`, `[1]`, `[2]`, `[3,1]`, `[3,2]`, `[1,2]`, `[3,1,2]`.
 
-Về số lựa chọn chỉ số, vẫn có `2^n` kết quả. Tuy nhiên:
+In terms of index selections, there are still `2^n` results. However:
 
-- **Tập con** trong nghĩa toán học **không có thứ tự**.
-- **Subsequence** giữ **thứ tự tương đối của những phần tử được chọn**.
-- Với dữ liệu có **phần tử trùng**, nhiều lựa chọn chỉ số khác nhau có thể cho **cùng dãy giá trị**.
+- **Subset** in the mathematical sense is **unordered**.
+- **Subsequence** preserves the **relative order of the chosen elements**.
+- With data containing **duplicate elements**, multiple different index selections can yield the **same value sequence**.
 
-Ví dụ:
+Example:
 
 ```text
 a = [1, 1, 2]
-Chọn chỉ số [0] -> [1]
-Chọn chỉ số [1] -> [1]
+Choose index [0] -> [1]
+Choose index [1] -> [1]
 ```
 
-Đây là **hai cách chọn vị trí khác nhau**, nhưng có **cùng kết quả giá trị** `[1]`.
+These are **two different position selections**, yet they yield the **same value result** `[1]`.
 
-Điều đó tạo ra **hai hợp đồng đầu ra** cần phân biệt:
+This creates **two output contracts** that must be distinguished:
 
-1. **Liệt kê theo chỉ số/phần tử gắn danh tính:** mỗi vị trí là riêng biệt, dù giá trị trùng. Có đúng `2^n` tập con vị trí.
-2. **Liệt kê các tập con giá trị khác nhau:** mỗi đa tập giá trị chỉ xuất hiện một lần. Phải khử trùng đúng cách.
+1. **Enumerate by index/labeled element:** every position is distinct even if values match. There are exactly `2^n` positional subsets.
+2. **Enumerate distinct value subsets:** each value multiset appears once. Proper deduplication is required.
 
-Trong bài này, các hàm không có chữ `Unique` mặc định **phân biệt vị trí**; các hàm có chữ `Unique` chỉ xuất ra **danh sách giá trị khác nhau**.
+In this lesson, functions without `Unique` default to **distinguishing positions**; functions with `Unique` output only **distinct value lists**.
 
 ---
 
-## 3. Khung tư duy chung của quay lui
+## 3. General Backtracking Mental Framework
 
-Hình dung ta xây một lời giải từng bước. Mỗi nút của cây tìm kiếm là một **trạng thái**; mỗi cạnh là một **quyết định**; lá (hoặc một số nút bên trong) có thể là kết quả cần xuất.
+Imagine building a solution step by step. Each node of the search tree is a **state**; each edge is a **decision**; leaves (or certain internal nodes) can be results to emit.
 
-Khuôn mẫu:
+Template:
 
 ```text
 BACKTRACK(state):
-    if state đã thỏa điều kiện xuất kết quả:
+    if state satisfies output condition:
         emit(copy(state.path))
-        if không cần mở rộng nữa:
+        if no further expansion needed:
             return
 
-    for choice trong các lựa chọn hợp lệ:
+    for choice in valid choices:
         APPLY(choice)          // choose
         BACKTRACK(newState)    // explore
         UNDO(choice)           // undo
 ```
 
-Ba bước cốt lõi:
+Three core steps:
 
-- **Choose:** thêm một phần tử vào đường chọn, hoặc đánh dấu một vị trí là đã dùng.
-- **Explore:** gọi đệ quy để tiếp tục xây kết quả dài hơn.
-- **Undo:** hoàn tác mọi thay đổi đã thực hiện trong bước choose.
+- **Choose:** add an element to the chosen path, or mark a position as used.
+- **Explore:** recurse to continue building a longer result.
+- **Undo:** reverse every modification made during the choose step.
 
-Nếu quên hoàn tác, khi quay về từ một nhánh, các nhánh kế tiếp **kế thừa sai trạng thái**.
+If forgetting to undo, when returning from one branch, subsequent branches **inherit corrupted state**.
 
-### 3.1. Ví dụ về bất biến đường chọn
+### 3.1. Example of the Path Invariant
 
-Giả sử `path` là danh sách các phần tử đã chọn.
+Suppose `path` is the list of chosen elements.
 
-Trước lời gọi đệ quy, `path` phản ánh các quyết định từ gốc đến nút hiện tại. Sau `path.add(x)`, nó phản ánh quyết định thêm x. Sau khi lời gọi đệ quy xong, `path.remove(path.size()-1)` đưa `path` về **đúng trạng thái trước khi chọn x**.
+Before the recursive call, `path` reflects decisions from the root to the current node. After `path.add(x)`, it reflects the decision to add x. After the recursive call completes, `path.remove(path.size()-1)` restores `path` to **the exact state before choosing x**.
 
-Đây là **bất biến hoàn tác**. Nó giúp dùng **một danh sách đang thay đổi** thay vì tạo bản sao trên mỗi cạnh của cây tìm kiếm.
+This is the **undo invariant**. It allows reusing **a single mutable list** rather than creating a copy on every edge of the search tree.
 
-### 3.2. Khi nào phải sao chép?
+### 3.2. When Must We Copy?
 
-Nếu muốn lưu lại một lời giải:
+If wanting to save a solution:
 
 ```java
 result.add(new ArrayList<>(path));
 ```
 
-Không nên viết:
+Do not write:
 
 ```java
-result.add(path); // Sai nếu path còn bị sửa sau đó.
+result.add(path); // Wrong if path continues to be modified afterward.
 ```
 
-Bởi vì khi đó nhiều phần tử của `result` có thể cùng **trỏ tới một đối tượng List**. Sau các lần `remove` và `add`, những “kết quả đã lưu” sẽ đổi theo.
+Because then multiple entries in `result` would **point to the same List object**. After `remove` and `add` calls, the "already saved results" would change too.
 
-**Quy tắc:** sao chép `path` **khi ghi kết quả**, không nhất thiết sao chép ở mọi lời gọi đệ quy. Nếu chỉ phát kết quả qua callback, cũng cần tạo snapshot hoặc quy định rõ rằng callback chỉ được xem tức thời và không giữ tham chiếu tới đường chọn đang thay đổi.
+**Rule:** copy `path` **when recording a result**, not necessarily at every recursive call. If emitting results via a callback, also take a snapshot or explicitly specify that the callback may only inspect immediately and must not retain a reference to the mutating path.
 
-### 3.3. Chọn trạng thái tối thiểu đủ
+### 3.3. Choosing Minimal Sufficient State
 
-Đừng mang toàn bộ thông tin của lịch sử vào trạng thái nếu các bước tiếp theo chỉ cần:
+Do not carry full historical information in state if subsequent steps only need:
 
-- `start`: chỉ số nhỏ nhất được phép chọn tiếp — thường dùng cho **tập con/tổ hợp**.
-- `path`: lời giải đang hình thành.
-- `used[]`: các vị trí đã được sử dụng — thường dùng cho **hoán vị**.
-- `remaining` hoặc `k-path.size()`: số phần tử còn cần chọn.
-- Một giá trị tích lũy, nếu đề có ràng buộc tổng/chi phí.
+- `start`: smallest index permitted to choose next — typically used for **subsets/combinations**.
+- `path`: solution currently being formed.
+- `used[]`: positions already used — typically used for **permutations**.
+- `remaining` or `k-path.size()`: number of elements still needed.
+- An accumulated value, if the problem has a sum/cost constraint.
 
-Trạng thái ngắn giúp giảm lỗi và làm việc chứng minh bất biến rõ ràng hơn.
+Compact state reduces bugs and makes proving invariants clearer.
 
 ---
 
-## 4. Liệt kê tập con bằng DFS với chỉ số bắt đầu
+## 4. Enumerating Subsets with DFS and a Start Index
 
-Một cách rất tiện là **xuất path ở mỗi nút** rồi thử thêm từng phần tử ở các chỉ số lớn hơn chỉ số cuối đã chọn.
+A very convenient approach is to **emit path at every node** and then try adding each element at indices greater than the last chosen index.
 
 ```text
 SUBSETS(a):
@@ -210,54 +210,54 @@ SUBSETS(a):
 DFS(start):
     output(copy(path))
 
-    for i từ start đến n-1:
+    for i from start to n-1:
         path.add(a[i])
         DFS(i+1)
         path.removeLast()
 ```
 
-Bất biến:
+Invariants:
 
-- Các **chỉ số đã chọn trong path tăng nghiêm ngặt**.
-- Nếu lời gọi hiện tại có tham số start, mọi phần tử có thể chọn tiếp có chỉ số `>=start`.
-- Mỗi vị trí input chỉ được chọn tối đa một lần.
+- The **chosen indices in path are strictly increasing**.
+- If the current call has parameter start, every element available to choose next has index `>=start`.
+- Each input position is chosen at most once.
 
-Vì chỉ số chọn sau luôn lớn hơn chỉ số chọn trước, ta **không tạo cả `[1,2]` và `[2,1]`** như hai tập con khi input `[1,2,3]`. Mỗi tập con vị trí có **duy nhất một biểu diễn bằng dãy chỉ số tăng dần**.
+Because any later chosen index is strictly larger than the earlier chosen index, we **do not generate both `[1,2]` and `[2,1]`** as two subsets for input `[1,2,3]`. Every positional subset has a **unique representation as an increasing sequence of indices**.
 
-### 4.1. Vết DFS trên [1,2,3]
+### 4.1. DFS Trace on [1,2,3]
 
-Các lần xuất kết quả theo thứ tự duyệt `for` tăng:
+Emissions in increasing `for`-loop traversal order:
 
 ```text
-[]                 // nút gốc
-[1]                // chọn i=0
-[1,2]              // tiếp tục chọn i=1
-[1,2,3]            // tiếp tục chọn i=2
-[1,3]              // hoàn tác 2, chọn 3
-[2]                // hoàn tác về gốc, chọn 2
-[2,3]              // nối thêm 3
-[3]                // về gốc, chọn 3
+[]                 // root node
+[1]                // choose i=0
+[1,2]              // continue choosing i=1
+[1,2,3]            // continue choosing i=2
+[1,3]              // undo 2, choose 3
+[2]                // undo to root, choose 2
+[2,3]              // append 3
+[3]                // back to root, choose 3
 ```
 
-Đây là **thứ tự DFS theo chỉ số input**, không nhất thiết là **thứ tự theo độ dài**, và cũng không phải quy tắc chuẩn duy nhất để in tất cả tập con.
+This is **DFS order by input index**, not necessarily **length order**, nor is it the only canonical order to print all subsets.
 
-### 4.2. Chứng minh không thiếu/không thừa
+### 4.2. Proof of Completeness and No Duplicates
 
-Lấy một tập con chỉ số bất kỳ:
+Take any index subset:
 
 \[
 S=\{i_1<i_2<\cdots<i_t\}.
 \]
 
-Thuật toán có đúng một đường đi chọn lần lượt `i_1,i_2,\ldots,i_t`, vì sau khi chọn `i_j`, lời gọi mới bắt đầu ở `i_j+1`. Khi đến nút ấy, thuật toán xuất `path`, nên **không thiếu** tập con nào.
+The algorithm has exactly one path choosing `i_1,i_2,\ldots,i_t` in sequence, because after choosing `i_j`, the new call starts at `i_j+1`. Upon reaching that node, the algorithm outputs `path`, so **no subset is missed**.
 
-Hai đường đi khác nhau phải khác ít nhất một chỉ số được chọn; vì dãy chỉ số ở mỗi đường đều tăng nghiêm ngặt, chúng biểu diễn hai tập con vị trí khác nhau. Vì vậy **không in trùng** theo chỉ số.
+Two different paths must differ in at least one chosen index; because the index sequence along every path is strictly increasing, they represent two different positional subsets. Therefore **no duplicates are printed** by index.
 
-Với dữ liệu có các **giá trị bằng nhau**, hai tập con vị trí vẫn có thể in ra **cùng dãy giá trị**. Đó không phải lỗi nếu hợp đồng là phân biệt vị trí; muốn đầu ra duy nhất theo giá trị cần xử lý ở mục 8.
+For inputs with **equal values**, two positional subsets can still print the **same value sequence**. That is not a bug when the contract distinguishes positions; for unique value output see Section 8.
 
-### 4.3. Một cách khác: chọn/không chọn từng vị trí
+### 4.3. Another Way: Include/Exclude Each Position
 
-Có thể dùng cây nhị phân:
+A binary tree can be used:
 
 ```text
 DFS(i):
@@ -265,36 +265,36 @@ DFS(i):
         output(copy(path))
         return
 
-    // Nhánh không chọn a[i]
+    // Exclude a[i] branch
     DFS(i+1)
 
-    // Nhánh chọn a[i]
+    // Include a[i] branch
     path.add(a[i])
     DFS(i+1)
     path.removeLast()
 ```
 
-Cách này tạo đúng `2^n` **lá**. Nó phù hợp với các bài mà mỗi vị trí là một quyết định nhị phân hoặc cần xử lý ràng buộc riêng.
+This approach creates exactly `2^n` **leaves**. It suits problems where each position is a binary decision or needs custom constraint handling.
 
-**Khác biệt:** cách `for/start` xuất ở **mọi nút**, còn cây chọn/không chọn xuất ở **độ sâu n**. Hai cách liệt kê cùng các tập con vị trí, nhưng thứ tự và cấu trúc cây khác nhau.
+**Difference:** the `for/start` approach emits at **every node**, whereas the include/exclude tree emits at **depth n**. Both enumerate the same positional subsets, though traversal order and tree structure differ.
 
 ---
 
-## 5. Liệt kê tổ hợp chập k
+## 5. Enumerating k-Combinations
 
-Bài toán: chọn **đúng k chỉ số tăng dần** từ n vị trí.
+Problem: choose **exactly k increasing indices** from n positions.
 
-Giữ trạng thái tương tự tập con nhưng chỉ ghi kết quả khi:
+Keep state similar to subsets, but record results only when:
 
 \[
 path.size()=k.
 \]
 
-### 5.1. Giả mã cơ bản
+### 5.1. Basic Pseudocode
 
 ```text
 COMBINATIONS(a, k):
-    yêu cầu: 0 <= k <= n
+    require: 0 <= k <= n
     path = []
     DFS(start=0)
 
@@ -303,13 +303,13 @@ DFS(start):
         output(copy(path))
         return
 
-    for i từ start đến n-1:
+    for i from start to n-1:
         path.add(a[i])
         DFS(i+1)
         path.removeLast()
 ```
 
-Với `[1,2,3]`, `k=2`:
+With `[1,2,3]`, `k=2`:
 
 ```text
 [1,2]
@@ -317,77 +317,77 @@ Với `[1,2,3]`, `k=2`:
 [2,3]
 ```
 
-Đường chọn chỉ có `k` phần tử và các chỉ số tăng nghiêm ngặt, nên mỗi tổ hợp vị trí xuất đúng một lần.
+Chosen paths have only `k` elements and strictly increasing indices, so each positional combination is emitted exactly once.
 
-### 5.2. Cắt nhánh bằng số vị trí còn lại
+### 5.2. Pruning by Remaining Positions
 
-Cách cơ bản vẫn có thể đi vào một nhánh mà **không còn đủ phần tử để chọn tới k**.
+The basic approach can still enter a branch where **not enough elements remain to reach k**.
 
-Giả sử:
+Suppose:
 
-- `n` là số phần tử.
+- `n` is the number of elements.
 - `path.size()=p`.
-- Cần thêm `need=k-p` phần tử.
-- Đang thử chọn chỉ số `i`.
+- We still need `need=k-p` elements.
+- We are trying to pick index `i`.
 
-Sau khi chọn `i`, còn `n-i-1` vị trí ở sau nó. Để hoàn tất tổ hợp, cần:
+After choosing `i`, `n-i-1` positions remain after it. To complete the combination, we need:
 
 \[
 n-i\ge need.
 \]
 
-Suy ra:
+Hence:
 
 \[
 \boxed{i\le n-need}.
 \]
 
-Vòng lặp có thể rút gọn thành:
+The loop can be tightened to:
 
 ```text
 need = k - path.size()
-for i từ start đến n-need:
+for i from start to n-need:
     choose a[i]
     DFS(i+1)
     undo
 ```
 
-Đây là **pruning an toàn**, vì mọi i lớn hơn `n-need` chắc chắn không còn đủ vị trí để tạo một tổ hợp dài k. Ta chỉ bỏ nhánh **không thể đạt mục tiêu**, không bỏ nghiệm hợp lệ.
+This is **safe pruning**, because any i greater than `n-need` definitely lacks enough remaining positions to form a length-k combination. We only skip branches **incapable of reaching the goal**, never dropping valid solutions.
 
-### 5.3. Ví dụ pruning
+### 5.3. Pruning Example
 
-Với `n=5`, `k=3`, ban đầu `need=3`, nên chỉ cần thử chỉ số đầu tiên:
+With `n=5`, `k=3`, initially `need=3`, so the first index only needs to be tried up to:
 
 ```text
 i <= 5-3 = 2
 ```
 
-Tức chỉ thử i=0,1,2. Nếu bắt đầu bằng i=3 hoặc i=4, phía sau không đủ thêm hai phần tử để có tổ hợp 3 phần tử, nên không cần gọi DFS.
+That is, only try i=0,1,2. If starting with i=3 or i=4, there are not two more elements behind it to form a 3-element combination, so no DFS call is needed.
 
-Sau khi chọn i=1, `path.size()=1`, `need=2` và `start=2`. Khi ấy chỉ thử `i≤5-2=3`. Các nhánh tiếp theo tiếp tục được cắt theo số chỗ còn lại.
+After choosing i=1, `path.size()=1`, `need=2`, and `start=2`. Then only `i≤5-2=3` is tried. Subsequent branches continue being pruned by remaining slots.
 
-### 5.4. Các giá trị k đặc biệt
+### 5.4. Special Values of k
 
-- `k=0`: có **một** tổ hợp rỗng `[]`.
-- `k=n`: có đúng **một** tổ hợp gồm toàn bộ n vị trí.
-- `k>n`: không tồn tại tổ hợp; API có thể trả kết quả rỗng hoặc từ chối input. Chương trình Java của bài **ném ngoại lệ** khi k không trong `[0,n]` để chỉ rõ hợp đồng.
-- `k<0`: không hợp lệ.
-- `n=0,k=0`: có đúng một kết quả rỗng.
+- `k=0`: there is **one** empty combination `[]`.
+- `k=n`: there is exactly **one** combination containing all n positions.
+- `k>n`: no combination exists; an API may return empty results or reject the input. This lesson's Java program **throws an exception** when k is not in `[0,n]` to make the contract explicit.
+- `k<0`: invalid.
+- `n=0,k=0`: there is exactly one empty result.
 
-Không được gộp hai trường hợp “**không có kết quả**” và “**có một kết quả rỗng**” thành cùng một giá trị. `[]` (danh sách kết quả rỗng) và `[[]]` (danh sách chứa một kết quả rỗng) là **hai cấu trúc khác nhau**.
+Do not conflate "**no results**" and "**one empty result**" into the same value. `[]` (empty list of results) and `[[]]` (list containing one empty result) are **two distinct structures**.
 
 ---
 
-## 6. Liệt kê hoán vị bằng mảng used[]
+## 6. Enumerating Permutations Using `used[]`
 
-Hoán vị yêu cầu **chọn đủ n vị trí** và mỗi vị trí chỉ dùng một lần. Nhưng **không buộc chỉ số tăng dần**: bất kỳ vị trí chưa dùng nào cũng có thể được chọn tiếp.
+Permutations require **choosing all n positions**, each position used once. However, **indices are not constrained to increase**: any unused position may be chosen next.
 
-Trạng thái:
+State:
 
-- `path`: thứ tự các giá trị đã chọn.
-- `used[i]`: đã chọn vị trí i hay chưa.
+- `path`: sequence of chosen values.
+- `used[i]`: whether position i has been chosen.
 
-Giả mã:
+Pseudocode:
 
 ```text
 PERMUTATIONS(a):
@@ -400,7 +400,7 @@ DFS():
         output(copy(path))
         return
 
-    for i từ 0 đến n-1:
+    for i from 0 to n-1:
         if used[i]:
             continue
 
@@ -413,22 +413,22 @@ DFS():
         used[i] = false
 ```
 
-### 6.1. Bất biến
+### 6.1. Invariant
 
-Trong mỗi lời gọi `DFS`:
+In every `DFS` call:
 
-1. `used[i]==true` **khi và chỉ khi** vị trí i đã có trong đường chọn.
-2. Mỗi vị trí xuất hiện **tối đa một lần** trong path.
-3. `path.size()` đúng bằng số vị trí được đánh dấu `true`.
-4. Sau khi hoàn tác nhánh i, cả `path` và `used[i]` trở lại trạng thái trước khi chọn.
+1. `used[i]==true` **if and only if** position i is already in the chosen path.
+2. Each position appears **at most once** in path.
+3. `path.size()` equals the number of positions marked `true`.
+4. After undoing branch i, both `path` and `used[i]` return to their state before selection.
 
-Khi `path.size()==n`, đường chọn dùng **đủ n vị trí, mỗi vị trí đúng một lần**, nên đó là một hoán vị hợp lệ.
+When `path.size()==n`, the chosen path uses **all n positions, each exactly once**, so it is a valid permutation.
 
-Mọi hoán vị vị trí `(i_1,i_2,\ldots,i_n)` tương ứng với duy nhất một đường đi của DFS lựa chọn các i theo đúng thứ tự đó. Vì vậy không thiếu và không trùng **hoán vị vị trí**.
+Every positional permutation `(i_1,i_2,\ldots,i_n)` corresponds to a unique DFS path choosing those i's in that exact order. Thus there are no missing and no duplicate **positional permutations**.
 
-### 6.2. Vết [1,2,3]
+### 6.2. Trace of [1,2,3]
 
-Nếu vòng `i` đi từ 0 đến n−1:
+If loop `i` goes from 0 to n−1:
 
 ```text
 [1,2,3]
@@ -439,11 +439,11 @@ Nếu vòng `i` đi từ 0 đến n−1:
 [3,2,1]
 ```
 
-**Khác với tập con/tổ hợp:** tại mọi độ sâu ta thử **tất cả vị trí chưa dùng**, không chỉ các vị trí sau `start`. Nếu dùng `start=i+1` trong hoán vị, ta sẽ không tạo được các thứ tự như `[3,1,2]`.
+**Difference from subsets/combinations:** at every depth we try **all unused positions**, not just positions after `start`. Using `start=i+1` in permutations would fail to produce reversed orders like `[3,1,2]`.
 
-### 6.3. Hoán vị bằng swap tại chỗ
+### 6.3. In-Place Swap Permutations
 
-Một biến thể khác là hoán đổi phần tử:
+Another variant swaps elements:
 
 ```text
 PERMUTE_SWAP(a, depth):
@@ -451,85 +451,85 @@ PERMUTE_SWAP(a, depth):
         output(copy(a))
         return
 
-    for i từ depth đến n-1:
+    for i from depth to n-1:
         swap(a[depth], a[i])
         PERMUTE_SWAP(a, depth+1)
-        swap(a[depth], a[i])   // hoàn tác
+        swap(a[depth], a[i])   // undo
 ```
 
-Cách swap không cần `used[]` riêng và dùng bộ nhớ stack `O(n)`, nhưng **thay đổi mảng input trong khi chạy**, nên phải hoàn tác đúng và lưu snapshot khi xuất kết quả. Với phần tử trùng, swap đơn giản cũng sinh nhiều dãy giá trị trùng.
+The swap approach needs no separate `used[]` and uses `O(n)` stack memory, but **mutates the input array during execution**, requiring accurate undo and snapshots on emission. With duplicate elements, simple swapping also produces duplicate value sequences.
 
-Nếu cần **giữ nguyên input trong mọi thời điểm** (không chỉ khôi phục sau hàm), dùng `used[]` với `path` hoặc sao chép trước khi dùng swap.
+If the **input must remain untouched at all times** (not merely restored after the function), use `used[]` with `path` or copy before swapping.
 
 ---
 
-## 7. Tại sao quay lui là bài toán sinh kết quả, không chỉ tìm kiếm?
+## 7. Why Backtracking Here Is a Generation Problem, Not Just Search
 
-Một số bài quay lui như Sudoku, N-Queens hoặc tìm một đường đi có thể **dừng ngay khi gặp một nghiệm**. Nhưng khi người dùng yêu cầu **liệt kê tất cả**, ta không thể dừng khi gặp nghiệm đầu tiên.
+Some backtracking problems like Sudoku, N-Queens, or finding one path can **stop immediately upon finding one solution**. However, when the user asks to **enumerate all**, we cannot stop at the first solution.
 
-Số kết quả có thể rất lớn:
+The number of results can be huge:
 
-| n | `2^n` tập con | `n!` hoán vị |
+| n | `2^n` subsets | `n!` permutations |
 | ---: | ---: | ---: |
 | 5 | 32 | 120 |
-| 10 | 1.024 | 3.628.800 |
-| 15 | 32.768 | 1.307.674.368.000 |
-| 20 | 1.048.576 | 2.432.902.008.176.640.000 |
-| 25 | 33.554.432 | Lớn hơn `10^{25}` |
+| 10 | 1,024 | 3,628,800 |
+| 15 | 32,768 | 1,307,674,368,000 |
+| 20 | 1,048,576 | 2,432,902,008,176,640,000 |
+| 25 | 33,554,432 | Greater than `10^{25}` |
 
-**Đây là giới hạn kích thước đầu ra**, không chỉ do thuật toán cài đặt chưa tối ưu. Nếu bài yêu cầu in mọi hoán vị của 20 phần tử phân biệt, bản thân lượng đầu ra đã quá lớn cho nhiều ứng dụng.
+**This is an output-size limit**, not merely an unoptimized implementation. If a problem asks to print every permutation of 20 distinct elements, the output volume itself is already too large for most applications.
 
-### 7.1. Đếm kết quả không cần liệt kê
+### 7.1. Counting Without Enumerating
 
-Nếu chỉ hỏi:
+If only asked:
 
-- Có bao nhiêu tập con? → `2^n`.
-- Có bao nhiêu tổ hợp chập k? → `\binom nk`.
-- Có bao nhiêu hoán vị n phần tử phân biệt? → `n!`.
+- How many subsets? → `2^n`.
+- How many k-combinations? → `\binom nk`.
+- How many permutations of n distinct elements? → `n!`.
 
-Thường nên dùng **công thức đếm**, không chạy DFS để đếm từng kết quả. Với n lớn, giá trị vượt `int` hoặc `long`, nên cân nhắc `BigInteger` trong Java.
+One should typically use **counting formulas**, not run DFS to count one by one. For large n, values overflow `int` or `long`, so consider `BigInteger` in Java.
 
-Đừng gọi một thuật toán liệt kê `n!` hoán vị rồi chỉ trả `size()` nếu yêu cầu duy nhất là **số lượng**.
+Do not call an algorithm that enumerates `n!` permutations and only return `size()` when the sole requirement is the **count**.
 
-### 7.2. Phân tích theo số phần tử thực sự xuất
+### 7.2. Analyzing by Actually Emitted Elements
 
-Khi sinh một lời giải dài k và muốn **in hoặc sao chép toàn bộ k giá trị**, riêng thao tác xuất đã tốn ít nhất `\Omega(k)` thời gian cho nghiệm ấy.
+When generating a length-k solution and needing to **print or copy all k values**, the output operation itself takes at least `\Omega(k)` time for that solution.
 
-Vì vậy phân tích độ phức tạp phải xét **số kết quả và chiều dài kết quả**, không chỉ chi phí một nút DFS.
+Hence complexity analysis must account for **number of results and result length**, not just the cost of a single DFS node.
 
 ---
 
-## 8. Dữ liệu có phần tử trùng: phân biệt vị trí và giá trị
+## 8. Duplicate Elements: Distinguishing Position vs. Value
 
-Xét:
+Consider:
 
 ```text
 a = [1, 1, 2]
 ```
 
-Ba vị trí input vẫn phân biệt:
+The three input positions are still distinct:
 
 ```text
-chỉ số: 0  1  2
-giá trị: 1  1  2
+index: 0  1  2
+value: 1  1  2
 ```
 
-Nếu liệt kê **tập con vị trí** thì có `2³=8` kết quả. Nhưng chỉ có **6 tập con giá trị khác nhau**, vì hai vị trí mang giá trị 1 có thể tạo cùng dãy kết quả.
+Enumerating **positional subsets** gives `2³=8` results. Yet there are only **6 distinct value subsets**, because two positions holding 1 can produce the same result sequence.
 
-Tương tự:
+Similarly:
 
-- Tổ hợp **hai vị trí** có `\binom32=3` lựa chọn vị trí, nhưng chỉ có **2 tổ hợp giá trị khác nhau**: `[1,1]` và `[1,2]`.
-- Hoán vị **ba vị trí** có `3!=6` thứ tự vị trí, nhưng chỉ có **3 dãy giá trị khác nhau**: `[1,1,2]`, `[1,2,1]`, `[2,1,1]`.
+- Choosing **two positions** gives `\binom32=3` positional choices, yet only **2 distinct value combinations**: `[1,1]` and `[1,2]`.
+- Permuting **three positions** gives `3!=6` positional orders, yet only **3 distinct value sequences**: `[1,1,2]`, `[1,2,1]`, `[2,1,1]`.
 
-**Đầu vào có giá trị trùng chưa đủ để tự quyết định khử trùng.** Nếu các phần tử là nhân viên khác id nhưng cùng điểm, có thể cần giữ từng id; nếu là dãy giá trị và yêu cầu mỗi kết quả giá trị xuất một lần, mới dùng cơ chế khử trùng.
+**Duplicate values in the input are not enough by themselves to decide deduplication.** If elements represent employees with distinct IDs who happen to share a score, keeping each ID may be required; if it is a value sequence requiring each value outcome once, then deduplication is used.
 
-### 8.1. Khử trùng tập con bằng cách sort và skip cùng độ sâu
+### 8.1. Deduplicating Subsets by Sorting and Skipping at the Same Depth
 
-Để chỉ xuất các tập con giá trị phân biệt:
+To emit only distinct value subsets:
 
-1. **Sao chép input** nếu không được thay đổi dữ liệu nguồn.
-2. Sắp xếp bản sao tăng dần.
-3. Trong vòng lặp ở một lời gọi `DFS(start)`, bỏ phần tử thứ i nếu:
+1. **Copy the input** if mutating the caller's data is disallowed.
+2. Sort the copy in ascending order.
+3. In the loop of a `DFS(start)` call, skip element i if:
 
 ```java
 if (i > start && a[i] == a[i - 1]) {
@@ -537,11 +537,11 @@ if (i > start && a[i] == a[i - 1]) {
 }
 ```
 
-**Ý nghĩa điều kiện `i>start`:** tại **cùng một độ sâu/lời gọi**, nếu hai giá trị cạnh nhau bằng nhau, chỉ thử người đại diện đầu tiên. Nhưng khi đã chọn một số 1 và đệ quy sang `start=i+1`, ta vẫn **được phép chọn số 1 tiếp theo** để sinh `[1,1]`.
+**Meaning of `i>start`:** at the **same depth/call**, if two adjacent values are equal, try only the first representative. However, once one `1` has been chosen and we recurse to `start=i+1`, we are still **allowed to choose the next `1`** to generate `[1,1]`.
 
-Nếu chỉ kiểm tra `i>0 && a[i]==a[i-1]` **không xét start**, ta sẽ loại luôn cách chọn hai số 1, làm **thiếu** tập con `[1,1]`.
+Checking `i>0 && a[i]==a[i-1]` **without checking start** would also discard selecting two `1`s, **missing** the subset `[1,1]`.
 
-Kết quả unique subsets theo thứ tự DFS của bản sort `[1,1,2]`:
+Unique subsets in DFS order of the sorted `[1,1,2]`:
 
 ```text
 []
@@ -552,9 +552,9 @@ Kết quả unique subsets theo thứ tự DFS của bản sort `[1,1,2]`:
 [2]
 ```
 
-### 8.2. Khử trùng tổ hợp chập k
+### 8.2. Deduplicating k-Combinations
 
-Dùng **cùng điều kiện skip ở một lời gọi DFS**:
+Use the **same skip condition within a DFS call**:
 
 ```java
 if (i > start && a[i] == a[i - 1]) {
@@ -562,18 +562,18 @@ if (i > start && a[i] == a[i - 1]) {
 }
 ```
 
-Nhưng chỉ xuất khi `path.size()==k`. Với `[1,1,2]`, `k=2`:
+Only emit when `path.size()==k`. With `[1,1,2]`, `k=2`:
 
 ```text
 [1,1]
 [1,2]
 ```
 
-Điều kiện này không loại `[1,1]`, vì hai số 1 được chọn ở **hai độ sâu khác nhau**. Nó chỉ ngăn chọn “số 1 thứ hai” làm nhánh bắt đầu thay cho “số 1 thứ nhất” tại cùng độ sâu, khi cả hai sẽ tạo cùng một tổ hợp giá trị.
+This condition does not eliminate `[1,1]`, because the two `1`s are chosen at **two different depths**. It only prevents choosing "the second 1" as a starting branch in place of "the first 1" at the same depth, when both would produce the same value combination.
 
-### 8.3. Khử trùng hoán vị: khác với tập con/tổ hợp
+### 8.3. Deduplicating Permutations: Different from Subsets/Combinations
 
-Trong hoán vị, mỗi vị trí có thể được chọn ở bất kỳ độ sâu nào **miễn chưa dùng**. Quy tắc skip khác:
+In permutations, every position can be chosen at any depth **as long as it is unused**. The skip rule is different:
 
 ```java
 if (i > 0 && a[i] == a[i - 1] && !used[i - 1]) {
@@ -581,17 +581,17 @@ if (i > 0 && a[i] == a[i - 1] && !used[i - 1]) {
 }
 ```
 
-Sau khi **sắp input**, quy tắc này có ý nghĩa:
+After **sorting the input**, this rule means:
 
-> Nếu đang định chọn một phần tử có giá trị bằng phần tử ngay trước nó trong bản sắp, hãy buộc **bản sao đứng trước phải được chọn trước**, trước khi cho phép chọn bản sao hiện tại.
+> If about to choose an element equal in value to its immediate predecessor in the sorted array, require that **the preceding copy was already chosen first** before permitting the current copy.
 
-Với `a=[1,1,2]`:
+With `a=[1,1,2]`:
 
-- Ở gốc, chưa dùng vị trí 0 nên không được mở đầu bằng **vị trí 1** cũng mang giá trị 1: nhánh này sẽ trùng với nhánh mở đầu bằng vị trí 0.
-- Sau khi đã dùng vị trí 0 ở một độ sâu trước, vị trí 1 được dùng ở độ sâu tiếp theo, nên `[1,1,2]` **vẫn hợp lệ**.
-- Chọn `2` trước cũng hợp lệ; khi tới các số 1, quy tắc ưu tiên bản sao đứng trước vẫn loại các hoán vị giá trị trùng.
+- At the root, position 0 is unused, so we cannot start with **position 1** which also holds 1: that branch would duplicate the branch starting with position 0.
+- Once position 0 has been used at an earlier depth, position 1 is allowed at a subsequent depth, so `[1,1,2]` **remains valid**.
+- Choosing `2` first is also valid; when reaching the `1`s, the rule preferring the earlier copy still eliminates duplicate value permutations.
 
-Ba hoán vị giá trị duy nhất:
+Three unique value permutations:
 
 ```text
 [1,1,2]
@@ -599,33 +599,33 @@ Ba hoán vị giá trị duy nhất:
 [2,1,1]
 ```
 
-**Vì sao không dùng `i>start` ở đây?** Hoán vị không có tham số `start` theo nghĩa chỉ được chọn các chỉ số tăng, vì cách đó sẽ làm mất mọi thứ tự đảo. Thay vào đó, `used[]` giúp xác định phần tử nào đã nằm trong tiền tố của hoán vị.
+**Why not use `i>start` here?** Permutations have no `start` parameter restricting choices to increasing indices, as that would lose all reversed orderings. Instead, `used[]` tracks which elements are already in the permutation prefix.
 
-### 8.4. Mô hình toán học của phần tử trùng
+### 8.4. Mathematical Model for Duplicate Elements
 
-Giả sử có r giá trị phân biệt, mỗi giá trị có số lần xuất hiện `f_1,\ldots,f_r`, tổng `n=\sum f_i`.
+Suppose there are r distinct values, each appearing `f_1,\ldots,f_r` times, totaling `n=\sum f_i`.
 
-- Số **tập con giá trị khác nhau**:
+- Number of **distinct value subsets**:
 
 \[
 \prod_{j=1}^r(f_j+1).
 \]
 
-Với mỗi giá trị j, chọn 0 tới `f_j` lần xuất hiện của giá trị ấy.
+For each value j, choose 0 to `f_j` occurrences of that value.
 
-- Số **hoán vị giá trị khác nhau**:
+- Number of **distinct value permutations**:
 
 \[
 \frac{n!}{\prod_{j=1}^r f_j!}.
 \]
 
-- Số **tổ hợp giá trị khác nhau có đúng k phần tử** là hệ số của `x^k` trong:
+- Number of **distinct k-element value combinations** is the coefficient of `x^k` in:
 
 \[
 \prod_{j=1}^r(1+x+x^2+\cdots+x^{f_j}).
 \]
 
-Ví dụ `[1,1,2]` có `f_1=2,f_2=1`:
+For example `[1,1,2]` has `f_1=2,f_2=1`:
 
 \[
 \text{Unique subsets}=(2+1)(1+1)=6,
@@ -635,47 +635,47 @@ Ví dụ `[1,1,2]` có `f_1=2,f_2=1`:
 \text{Unique permutations}=\frac{3!}{2!1!}=3.
 \]
 
-Hệ số `x^2` trong `(1+x+x²)(1+x)` bằng 2, khớp hai tổ hợp giá trị `[1,1]` và `[1,2]`.
+The coefficient of `x^2` in `(1+x+x²)(1+x)` equals 2, matching the two value combinations `[1,1]` and `[1,2]`.
 
-**Nhớ:** các công thức này đếm kết quả **phân biệt theo giá trị**, khác công thức theo **chỉ số** `2^n`, `\binom nk` và `n!`.
+**Remember:** these formulas count **value-distinct** results, unlike the **index-based** formulas `2^n`, `\binom nk`, and `n!`.
 
 ---
 
-## 9. Một ví dụ cây tìm kiếm và quá trình hoàn tác
+## 9. Search Tree Example and the Undo Process
 
-Xét tổ hợp `k=2` của `[1,2,3]`.
+Consider combinations `k=2` of `[1,2,3]`.
 
 ```text
                          []
                  /        |         \
-             chọn 1     chọn 2     chọn 3
+             choose 1  choose 2   choose 3
                [1]       [2]        [3]
               /   \        \
            [1,2] [1,3]   [2,3]
-            xuất   xuất    xuất
+            emit  emit    emit
 ```
 
-Ở nhánh `[1]`:
+In branch `[1]`:
 
-1. Chọn `2` → `path=[1,2]`.
-2. Path đủ k=2 → **sao chép** và xuất `[1,2]`.
-3. Quay lại → **bỏ phần tử 2**, còn `path=[1]`.
-4. Chọn `3` → `path=[1,3]` → xuất.
-5. Quay lại → bỏ 3, còn `[1]`.
-6. Về gốc → bỏ 1, `path=[]`.
-7. Chọn `2` → tiếp tục các nhánh xuất `[2,3]`.
+1. Choose `2` → `path=[1,2]`.
+2. Path has length k=2 → **copy** and emit `[1,2]`.
+3. Return → **remove element 2**, leaving `path=[1]`.
+4. Choose `3` → `path=[1,3]` → emit.
+5. Return → remove 3, leaving `[1]`.
+6. Return to root → remove 1, `path=[]`.
+7. Choose `2` → continue branches emitting `[2,3]`.
 
-Nếu bước 3 quên bỏ 2, trước khi chọn 3 đường chọn sẽ thành `[1,2,3]` và chương trình sẽ sai. Nếu quên hoàn tác khi về gốc, các nhánh sau có thể chứa phần tử thuộc nhánh trước.
+If step 3 forgot to remove 2, before choosing 3 the path would become `[1,2,3]` and the program would be wrong. If forgetting to undo upon returning to the root, subsequent branches would contain elements from previous branches.
 
-### 9.1. Bất biến chung
+### 9.1. General Invariant
 
-Sau mỗi lần lời gọi DFS con trả về, **trạng thái của lời gọi cha phải giống hệt trước lúc thêm quyết định tạo nhánh ấy**.
+After every child DFS call returns, **the caller's state must be identical to before adding the decision that spawned that branch**.
 
-Với subset và combination, chỉ cần bỏ phần tử vừa `add`. Với permutation, phải vừa bỏ phần tử khỏi `path`, vừa đặt `used[i]=false`. Với swap-based permutation, phải swap ngược hai vị trí ban đầu.
+For subsets and combinations, simply remove the element just `add`ed. For permutations, both remove the element from `path` and set `used[i]=false`. For swap-based permutations, swap back the original two positions.
 
-### 9.2. Tại sao không thể hoàn tác tùy ý?
+### 9.2. Why Undo Cannot Be Arbitrary
 
-Giả sử chọn phần tử i làm tăng một biến `sum`:
+Suppose choosing element i increments a `sum` variable:
 
 ```text
 sum += a[i]
@@ -685,22 +685,22 @@ path.removeLast()
 sum -= a[i]
 ```
 
-Nếu chỉ bỏ path mà không khôi phục sum, những nhánh sau sẽ bị tính sai tổng. **Mọi thay đổi của trạng thái phải được hoàn tác**, không chỉ thay đổi danh sách các phần tử được chọn.
+If popping path without restoring sum, later branches will compute wrong sums. **Every state mutation must be undone**, not just changes to the list of chosen elements.
 
 ---
 
-## 10. Java 17+ — Sáu hàm liệt kê chạy độc lập
+## 10. Java 17+ — Six Standalone Enumeration Functions
 
-Chương trình đầy đủ **`EnumerateBacktrackingDemo.java`** dưới đây có sáu API:
+The complete program **`EnumerateBacktrackingDemo.java`** below provides six APIs:
 
-1. `subsets` — tất cả tập con **theo chỉ số**, không khử kết quả giá trị trùng.
-2. `combinations` — tổ hợp **k chỉ số**, giữ thứ tự input trong mỗi kết quả.
-3. `permutations` — hoán vị **theo vị trí**, mỗi vị trí dùng đúng một lần.
-4. `uniqueSubsets` — các tập con **không trùng theo giá trị**.
-5. `uniqueCombinations` — các tổ hợp chập k **không trùng theo giá trị**.
-6. `uniquePermutations` — các hoán vị **không trùng theo giá trị**.
+1. `subsets` — all **index** subsets, without deduplicating equal-value results.
+2. `combinations` — combinations of **k indices**, preserving input order within each result.
+3. `permutations` — **positional** permutations, each position used once.
+4. `uniqueSubsets` — **value-unique** subsets.
+5. `uniqueCombinations` — **value-unique** k-combinations.
+6. `uniquePermutations` — **value-unique** permutations.
 
-Các hàm unique sắp **bản sao input**, không sửa mảng gốc. Các API liệt kê lưu tất cả nghiệm trong RAM, phù hợp **ví dụ nhỏ**; với n lớn, cần thiết kế cơ chế xuất trực tuyến ở mục 13.
+The unique functions sort a **copy of the input**, leaving the original array untouched. The enumeration APIs store all solutions in RAM, suitable for **small examples**; for large n, design the streaming approach in Section 13.
 
 ```java
 import java.util.ArrayList;
@@ -914,14 +914,14 @@ public class EnumerateBacktrackingDemo {
 }
 ```
 
-Chạy bằng **JDK 17 trở lên**:
+Run with **JDK 17 or later**:
 
 ```bash
 javac EnumerateBacktrackingDemo.java
 java EnumerateBacktrackingDemo
 ```
 
-**Đầu ra chuẩn**, theo đúng thứ tự duyệt DFS và `List.toString()` của Java:
+**Exact output**, following DFS traversal order and Java's `List.toString()`:
 
 ```text
 Subsets: [[], [1], [1, 2], [1, 2, 3], [1, 3], [2], [2, 3], [3]]
@@ -936,56 +936,56 @@ Combinations k=0: [[]]
 Input unchanged: [1, 1, 2]
 ```
 
-### 10.1. Tại sao từng hàm đúng?
+### 10.1. Why Each Function Is Correct
 
-**`subsets`:** trạng thái `start` giữ chỉ số tối thiểu được phép chọn tiếp. Kết quả được ghi tại mọi nút. Mỗi dãy chỉ số tăng dần tương ứng với một và chỉ một đường DFS.
+**`subsets`:** state `start` holds the minimum index allowed next. Results are recorded at every node. Every strictly increasing index sequence corresponds to one and only one DFS path.
 
-**`combinations`:** cùng cách giữ chỉ số tăng, nhưng chỉ ghi khi đủ k. Vòng `i<=n-need` loại các nhánh không đủ phần tử còn lại, nên không mất tổ hợp hoàn chỉnh nào.
+**`combinations`:** same increasing-index mechanism, but records only at length k. The loop `i<=n-need` prunes branches with insufficient remaining elements, losing no complete combinations.
 
-**`permutations`:** `used[]` đánh dấu các vị trí đã chọn. Mỗi lá dùng đủ n vị trí đúng một lần; mỗi thứ tự vị trí dẫn đến một đường DFS duy nhất.
+**`permutations`:** `used[]` marks chosen positions. Every leaf uses all n positions exactly once; each positional ordering leads to a unique DFS path.
 
-**`uniqueSubsets` và `uniqueCombinations`:** input được sort để các giá trị bằng nhau đứng cạnh nhau. Điều kiện `i>start && a[i]==a[i-1]` chỉ cắt các nhánh trùng ở **cùng một độ sâu**, vẫn cho phép chọn nhiều lần giá trị ấy từ các **vị trí khác nhau** ở các độ sâu kế tiếp.
+**`uniqueSubsets` and `uniqueCombinations`:** input is sorted so equal values sit adjacent. The condition `i>start && a[i]==a[i-1]` prunes only duplicate branches at the **same depth**, still allowing multiple occurrences of that value from **different positions** at deeper depths.
 
-**`uniquePermutations`:** input được sort; nếu có hai bản sao bằng nhau, quy tắc `!used[i-1]` không cho phép bản sao phía sau xuất hiện trước bản sao phía trước trong quá trình chọn. Nhờ chọn một đại diện chuẩn của mỗi hoán vị giá trị, ta không xuất trùng.
+**`uniquePermutations`:** input is sorted; if two equal copies exist, the rule `!used[i-1]` disallows a later copy from appearing before an earlier copy during selection. Choosing one canonical representative per value permutation prevents duplicate output.
 
-### 10.2. Tại sao dùng bản sao input?
+### 10.2. Why Copy the Input?
 
-Các hàm không unique có thể duyệt trực tiếp input mà không thay nó. Các hàm unique cần `Arrays.sort(sorted)` để đưa các giá trị bằng nhau về sát nhau, nên dùng:
+Non-unique functions can traverse the input directly without modifying it. Unique functions need `Arrays.sort(sorted)` to bring equal values together, so they use:
 
 ```java
 int[] sorted = input.clone();
 Arrays.sort(sorted);
 ```
 
-Như vậy mảng gốc không đổi. Nếu hợp đồng cho phép sửa input thì có thể sort trực tiếp để tiết kiệm bản sao, nhưng phải nói rõ hành vi đó cho người gọi.
+This keeps the original array unchanged. If the contract permits mutating the input, sorting in place saves a copy, though callers must be informed of that behavior.
 
-### 10.3. API trả về List, không trả về Set
+### 10.3. API Returns List, Not Set
 
-Ở `unique...`, “không trùng” được bảo đảm **bằng cấu trúc thuật toán**, không bằng cách đẩy mọi kết quả vào `HashSet` rồi xóa trùng. Cách làm này:
+In `unique...`, "no duplicates" is guaranteed **by algorithm structure**, not by pushing all results into a `HashSet` and removing duplicates. This approach:
 
-- Tránh sinh hàng loạt nghiệm trùng ngay từ đầu.
-- Giữ được thứ tự xuất xác định theo DFS trên bản đã sort.
-- Không cần lưu hai cấu trúc `Set` và `List` để lọc lại toàn bộ kết quả.
+- Avoids generating masses of duplicate solutions in the first place.
+- Preserves deterministic output order matching DFS on the sorted copy.
+- Avoids storing both `Set` and `List` structures just to post-filter all results.
 
-Đối với các bài có ràng buộc phức tạp, việc khử trùng bằng canonical-state hoặc memoization có thể hợp lý, nhưng không nên coi dùng `Set` để xóa trùng **sau khi sinh tất cả** là luôn đủ hiệu quả.
+For problems with complex constraints, deduplicating via canonical states or memoization can make sense, but one should not assume using a `Set` to deduplicate **after generating everything** is always sufficiently efficient.
 
 ---
 
-## 11. Phân tích độ phức tạp đúng theo kích thước đầu ra
+## 11. Output-Sensitive Complexity Analysis
 
-Gọi `n` là số vị trí đầu vào, `k` là số phần tử phải chọn cho tổ hợp.
+Let `n` be the number of input positions, and `k` be the number of elements to pick for a combination.
 
-### 11.1. Tập con
+### 11.1. Subsets
 
-Có đúng:
+There are exactly:
 
 \[
 2^n
 \]
 
-tập con vị trí.
+positional subsets.
 
-Nếu chỉ duyệt cây, số nút là `\Theta(2^n)`. Nhưng trong chương trình, mỗi nút **sao chép path**. Tổng số giá trị được đưa vào các bản sao là:
+Merely traversing the tree visits `\Theta(2^n)` nodes. However, in the program, each node **copies path**. The total number of values placed into copies is:
 
 \[
 \sum_{S\subseteq\{0,\ldots,n-1\}}|S|
@@ -993,96 +993,96 @@ Nếu chỉ duyệt cây, số nút là `\Theta(2^n)`. Nhưng trong chương tr�
 \quad(n\ge1).
 \]
 
-Vì mỗi vị trí thuộc đúng một nửa số tập con, ta có chặn:
+Because every position belongs to exactly half of all subsets, we get the bounds:
 
-- **Thời gian sinh và lưu mọi tập con:** `\Theta(n2^n)` với `n≥1` trong mô hình thao tác cơ bản theo phần tử.
-- **Bộ nhớ nếu lưu tất cả:** `\Theta(n2^n)` cho các phần tử đầu ra (chưa tính overhead của `ArrayList`).
-- **Bộ nhớ làm việc khi phát từng tập con:** `O(n)` cho path và stack đệ quy, không tính bộ nhớ output/callback.
+- **Time to generate and store all subsets:** `\Theta(n2^n)` for `n≥1` under element-level basic operations.
+- **Memory if storing all:** `\Theta(n2^n)` for output elements (excluding `ArrayList` overhead).
+- **Working memory when streaming one subset at a time:** `O(n)` for path and recursion stack, excluding output/callback memory.
 
-Với `n=0`, chỉ có **một tập con rỗng**, chi phí hằng số.
+For `n=0`, there is only **one empty subset**, constant cost.
 
-### 11.2. Tổ hợp chập k
+### 11.2. k-Combinations
 
-Số kết quả:
+Number of results:
 
 \[
 \binom nk.
 \]
 
-Mỗi kết quả dài k, nên việc **sao chép toàn bộ kết quả** cần ít nhất:
+Each result has length k, so **copying all results** requires at least:
 
 \[
 \Omega\left(k\binom nk\right)
 \]
 
-thao tác ghi phần tử khi `k>0`.
+element write operations when `k>0`.
 
-Với thuật toán DFS đã pruning để chỉ đi vào tiền tố còn có thể hoàn tất đủ k phần tử, số nút và chi phí duyệt được chặn cùng bậc theo **chiều sâu tối đa k** và số tổ hợp. Một cách diễn đạt hữu dụng:
+With the DFS algorithm pruned to enter only prefixes that can still complete k elements, the number of nodes and traversal cost are bounded on the same order by **maximum depth k** and the combination count. A useful phrasing:
 
-- **Thời gian:** `O((k+1)\binom nk)` cho `0≤k≤n`, bỏ qua chi phí xuất định dạng và giả sử các thao tác List cơ bản hằng số khấu hao.
-- **Bộ nhớ làm việc:** `O(k)` cho đường chọn và stack DFS, không tính input.
-- **Nếu lưu tất cả:** thêm `O((k+1)\binom nk)` ô/tham chiếu kết quả (bao gồm danh sách/metadata); riêng phần tử giá trị là `\Theta(k\binom nk)`.
+- **Time:** `O((k+1)\binom nk)` for `0≤k≤n`, ignoring formatting output cost and assuming amortized constant `List` operations.
+- **Working memory:** `O(k)` for chosen path and DFS stack, excluding input.
+- **If storing all:** an additional `O((k+1)\binom nk)` result slots/references (including lists/metadata); element values alone take `\Theta(k\binom nk)`.
 
-Với `k=0` chỉ có một nghiệm rỗng, mất `O(1)`. Nếu `k=n`, chỉ có một tổ hợp, việc sao chép cần `\Theta(n)` thời gian và không gian kết quả.
+For `k=0` there is only one empty solution, taking `O(1)`. If `k=n`, there is only one combination, copying takes `\Theta(n)` time and output space.
 
-**Cẩn trọng:** công thức `\binom nk` có thể rất lớn ngay khi n vừa phải và k gần n/2. Ví dụ `\binom{30}{15}` đã vượt 155 triệu; không phải cứ `n=30` là có thể lưu mọi tổ hợp.
+**Caution:** `\binom nk` can grow massive even for moderate n when k is near n/2. For example, `\binom{30}{15}` already exceeds 155 million; `n=30` does not mean all combinations can fit in memory.
 
-### 11.3. Hoán vị
+### 11.3. Permutations
 
-Có `n!` hoán vị vị trí. Mỗi nghiệm dài n, nên riêng phần xuất:
+There are `n!` positional permutations. Each solution has length n, so output alone requires:
 
 \[
 \Omega(n\cdot n!).
 \]
 
-Với code dùng `used[]`, có tối đa n lần kiểm tra ứng viên ở mỗi nút DFS; tổng số nút là:
+With code using `used[]`, there are up to n candidate checks at each DFS node; total nodes are:
 
 \[
 \sum_{j=0}^{n}\frac{n!}{(n-j)!}=O(n!),
 \]
 
-và số lần quét ứng viên trên tất cả nút tạo chặn `O(n\cdot n!)`. Tổng:
+and candidate scans across all nodes give an `O(n\cdot n!)` bound. Overall:
 
-- **Thời gian sinh và sao chép:** `\Theta(n\cdot n!)` với n dương.
-- **Bộ nhớ làm việc:** `O(n)` cho `used[]`, path và stack.
-- **Nếu lưu tất cả kết quả:** `\Theta(n\cdot n!)` phần tử kết quả, chưa kể metadata đối tượng.
+- **Time to generate and copy:** `\Theta(n\cdot n!)` for positive n.
+- **Working memory:** `O(n)` for `used[]`, path, and stack.
+- **If storing all results:** `\Theta(n\cdot n!)` output elements, excluding object metadata.
 
-### 11.4. Các hàm unique
+### 11.4. Unique Functions
 
-Khi dữ liệu có trùng:
+When data has duplicates:
 
-- Unique subsets có `\prod_j(f_j+1)` kết quả.
-- Unique permutations có `n!/\prod_j f_j!` kết quả.
-- Unique combinations dài k có số kết quả bằng hệ số `x^k` của `\prod_j(1+x+\cdots+x^{f_j})`.
+- Unique subsets have `\prod_j(f_j+1)` results.
+- Unique permutations have `n!/\prod_j f_j!` results.
+- Unique combinations of length k have result count equal to the `x^k` coefficient of `\prod_j(1+x+\cdots+x^{f_j})`.
 
-Tuy nhiên, vì mỗi mức DFS còn có thể phải **quét các vị trí để kiểm tra skip**, **không được tự lấy số kết quả unique nhân độ dài rồi tuyên bố đó là cận thời gian chặt** cho mọi cách cài. Chặn đơn giản từ thuật toán theo vị trí vẫn áp dụng làm giới hạn trên, cộng thời gian sắp `O(n log(n+1))`; mức tiết kiệm thực tế phụ thuộc số giá trị trùng và cấu trúc vòng lặp.
+However, because each DFS level may still **scan positions to check skip rules**, **one must not multiply the unique result count by result length and claim it as a tight time bound** for every implementation. The simple bound from the positional algorithm still applies as an upper bound, plus sorting time `O(n log(n+1))`; actual savings depend on the duplicate counts and loop structure.
 
-Với rất nhiều giá trị trùng, biểu diễn theo **tần suất mỗi giá trị** và lựa chọn số bản sao của từng loại có thể giảm chi phí kiểm tra hơn cách duyệt từng vị trí. Đó là tối ưu nâng cao hữu ích khi n lớn nhưng số loại giá trị phân biệt r nhỏ.
+With heavy duplication, representing by **value frequency** and choosing copy counts per value can reduce check overhead compared to scanning individual positions. That is a helpful advanced optimization when n is large yet the number of distinct value types r is small.
 
 ---
 
-## 12. Backtracking với tần suất: một lựa chọn khác khi trùng nhiều
+## 12. Backtracking with Frequencies: Another Option for Heavy Duplicates
 
-Nếu dữ liệu có nhiều phần tử trùng, có thể dùng mảng:
+If data has many duplicate elements, we can use arrays:
 
 ```text
-values = [giá trị phân biệt đã sắp]
-count  = [số lần xuất hiện của từng giá trị]
+values = [sorted distinct values]
+count  = [occurrence count of each value]
 ```
 
-Ví dụ `[1,1,1,2,2]`:
+Example `[1,1,1,2,2]`:
 
 ```text
 values = [1,2]
 count  = [3,2]
 ```
 
-Đối với **hoán vị unique**, tại mỗi độ sâu:
+For **unique permutations**, at each depth:
 
-1. Chọn một giá trị `values[j]` còn `count[j]>0`.
-2. Giảm `count[j]` đi 1.
-3. Thêm giá trị ấy vào path rồi đệ quy.
-4. Hoàn tác: bỏ giá trị khỏi path và tăng `count[j]` lại 1.
+1. Choose a value `values[j]` with `count[j]>0`.
+2. Decrement `count[j]` by 1.
+3. Append that value to path and recurse.
+4. Undo: remove value from path and increment `count[j]` by 1.
 
 ```text
 UNIQUE_PERM_WITH_COUNTS(values, count, path):
@@ -1090,7 +1090,7 @@ UNIQUE_PERM_WITH_COUNTS(values, count, path):
         emit(copy(path))
         return
 
-    for j từ 0 đến r-1:
+    for j from 0 to r-1:
         if count[j] == 0:
             continue
 
@@ -1101,21 +1101,21 @@ UNIQUE_PERM_WITH_COUNTS(values, count, path):
         count[j]++
 ```
 
-Vì mỗi giá trị phân biệt chỉ có **một nhánh tương ứng** tại một trạng thái, thuật toán tránh tạo các nhánh chỉ khác nhau bởi danh tính các bản sao bằng nhau.
+Because each distinct value has only **one corresponding branch** in a state, the algorithm avoids spawning branches differing only in identities of equal copies.
 
-Đối với **tập con unique**, có thể chọn số lần xuất hiện `t_j` của mỗi giá trị j, từ `0` đến `f_j`, rồi đệ quy sang giá trị tiếp theo. Mọi bộ số lượng `(t_1,\ldots,t_r)` tạo đúng một đa tập giá trị.
+For **unique subsets**, one can choose the occurrence count `t_j` for each value j, from `0` to `f_j`, then recurse to the next value. Every count tuple `(t_1,\ldots,t_r)` creates exactly one value multiset.
 
-**Chú ý:** chọn số lượng cho mỗi giá trị là cách sinh các **đa tập giá trị**, không phải liệt kê từng tập con vị trí. Nếu bài cần danh tính từng phần tử, không được nén mất thông tin vị trí.
+**Note:** choosing counts per value generates **value multisets**, not enumerating individual positional subsets. If the problem needs individual element identities, positional information must not be compressed away.
 
 ---
 
-## 13. Liệt kê trực tuyến và giới hạn tài nguyên
+## 13. Streaming Enumeration and Resource Limits
 
-Các ví dụ `List<List<Integer>>` rất tiện để học, nhưng có thể tiêu thụ rất nhiều RAM. Khi chỉ cần in từng kết quả, ghi vào tệp hoặc đẩy qua một pipeline, nên **phát từng nghiệm khi tới trạng thái hoàn chỉnh**, thay vì lưu mọi nghiệm.
+`List<List<Integer>>` examples are convenient for learning, yet can consume huge RAM. When only needing to print each result, write to a file, or push into a pipeline, **emit each solution upon reaching a complete state**, rather than storing all solutions.
 
-### 13.1. Dùng Consumer trong Java
+### 13.1. Using Consumer in Java
 
-Phần dưới là **mẫu minh họa** có thể ghép vào class Java đã có; nó không tự là chương trình độc lập:
+Below is an **illustrative snippet** to embed into an existing Java class; it is not a standalone program by itself:
 
 ```java
 static void emitSubsets(
@@ -1145,46 +1145,46 @@ private static void emitDfs(
 }
 ```
 
-Nếu consumer chỉ in và không giữ kết quả, bộ nhớ cho path và stack vẫn khoảng `O(n)`, không tính bộ đệm của hệ thống xuất. Nhưng **thời gian và kích thước luồng xuất vẫn là cấp số mũ**: không thể tạo `2^n` bản ghi trong thời gian đa thức theo n.
+If the consumer only prints without retaining results, memory for path and stack stays around `O(n)`, excluding output-system buffers. However, **time and output stream size remain exponential**: `2^n` records cannot be produced in polynomial time in n.
 
-### 13.2. Dừng sớm khi không cần tất cả
+### 13.2. Stopping Early When Not All Solutions Are Needed
 
-Đôi khi đề yêu cầu:
+Sometimes a problem asks to:
 
-- Chỉ tìm **một** kết quả thỏa ràng buộc.
-- In tối đa `limit` kết quả.
-- Tìm kết quả đầu tiên theo một thứ tự ưu tiên.
-- Kiểm tra **có tồn tại** nghiệm hay không.
+- Find only **one** result satisfying constraints.
+- Print at most `limit` results.
+- Find the first result under a priority order.
+- Check whether a solution **exists**.
 
-Khi đó có thể chuyển DFS thành hàm trả `boolean` để báo tìm thấy/dừng, hoặc dùng một biến đếm kết quả đã phát. Phải bảo đảm việc dừng sớm vẫn **hoàn tác trạng thái** trên mọi nhánh đang hoạt động, nhất là khi dùng mảng `used[]` hoặc swap.
+Then DFS can be converted to return `boolean` to signal found/stop, or use a counter of emitted results. Ensure early stopping still **undoes state** across all active branches, especially when using `used[]` or swaps.
 
-Nếu API hứa liệt kê **tất cả**, tự áp đặt limit mà không thông báo sẽ tạo một danh sách **thiếu nghiệm**. Hãy tách rõ chế độ “tất cả”, “tối đa L nghiệm” và “một nghiệm”.
+If an API promises to enumerate **all**, silently imposing a limit without notice produces an **incomplete** list. Clearly separate "all", "at most L solutions", and "one solution" modes.
 
-### 13.3. Bộ nhớ và stack
+### 13.3. Memory and Stack
 
-- Độ sâu đệ quy tối đa bằng **n** cho tập con/hoán vị; bằng k cho tổ hợp.
-- Java có giới hạn stack cho mỗi thread. Với n rất lớn, ngay cả khi số kết quả bị giới hạn, việc đệ quy sâu có thể gây `StackOverflowError`.
-- Cách liệt kê lặp bằng bitmask, chỉ số tổ hợp hoặc thuật toán sinh hoán vị kế tiếp có thể tránh một phần giới hạn stack, nhưng không làm giảm **số kết quả phải xuất**.
-- Nên ước lượng **số kết quả** trước khi lưu; nếu số lượng khổng lồ, cần điều chỉnh yêu cầu bài toán hoặc chỉ tính số lượng.
+- Maximum recursion depth is **n** for subsets/permutations; k for combinations.
+- Java has a per-thread stack limit. With very large n, even when output count is capped, deep recursion can trigger `StackOverflowError`.
+- Iterative enumeration via bitmasks, increasing combination indices, or next-permutation can partly avoid stack limits, though it does not reduce the **number of solutions to output**.
+- Estimate **result count** before storing; if enormous, adjust requirements or compute only the count.
 
 ---
 
-## 14. Các cách liệt kê khác ngoài DFS
+## 14. Other Enumeration Methods Beyond DFS
 
-### 14.1. Tập con bằng bitmask
+### 14.1. Subsets via Bitmask
 
-Nếu n đủ nhỏ và một kiểu số nguyên biểu diễn được các bit, có thể duyệt:
+If n is small enough and an integer type can represent the bits, iterate:
 
 ```text
-for mask từ 0 đến (1<<n)-1:
+for mask from 0 to (1<<n)-1:
     subset = []
-    for i từ 0 đến n-1:
-        if bit i của mask bật:
+    for i from 0 to n-1:
+        if bit i of mask is set:
             subset.add(a[i])
     emit(subset)
 ```
 
-Ví dụ n=3:
+Example n=3:
 
 ```text
 mask 000 -> []
@@ -1197,36 +1197,36 @@ mask 110 -> [2,3]
 mask 111 -> [1,2,3]
 ```
 
-Đây là **thứ tự mask tăng dần**, khác thứ tự DFS ở mục 4.
+This is **increasing mask order**, different from the DFS order in Section 4.
 
-Trong Java, phải kiểm tra giới hạn:
+In Java, bounds must be checked:
 
-- Với `int`, `1<<n` có vấn đề khi n quá lớn; `1<<32` không tạo `2^{32}` vì số bit shift bị giới hạn.
-- Với `long`, có thể biểu diễn nhiều bit hơn nhưng vẫn không thể duyệt `2^n` kết quả khi n lớn.
-- **Bitmask không tự khử trùng theo giá trị**; nó chỉ phân biệt vị trí.
+- With `int`, `1<<n` has issues for large n; `1<<32` does not produce `2^{32}` because shift counts are masked.
+- With `long`, more bits fit, yet iterating `2^n` results for large n remains infeasible.
+- **Bitmasks do not automatically deduplicate by value**; they distinguish positions only.
 
-### 14.2. Tổ hợp bằng chỉ số tăng
+### 14.2. Combinations via Increasing Indices
 
-Một tổ hợp chập k có thể biểu diễn bằng dãy chỉ số:
+A k-combination can be represented by an index sequence:
 
 \[
 0\le c_0<c_1<\cdots<c_{k-1}<n.
 \]
 
-Bắt đầu từ:
+Start from:
 
 ```text
 c = [0,1,...,k-1]
 ```
 
-Để sinh tổ hợp kế tiếp theo thứ tự từ điển của chỉ số:
+To generate the next combination in lexicographical index order:
 
-1. Tìm vị trí p lớn nhất sao cho `c_p<n-k+p`.
-2. Tăng `c_p` thêm 1.
-3. Với mọi `j>p`, đặt `c_j=c_{j-1}+1`.
-4. Nếu không có vị trí p, đã ở tổ hợp cuối.
+1. Find the largest position p such that `c_p<n-k+p`.
+2. Increment `c_p` by 1.
+3. For all `j>p`, set `c_j=c_{j-1}+1`.
+4. If no such p exists, we are at the last combination.
 
-Ví dụ n=5,k=3:
+Example n=5,k=3:
 
 ```text
 [0,1,2] -> [0,1,3] -> [0,1,4]
@@ -1235,288 +1235,288 @@ Ví dụ n=5,k=3:
         -> [2,3,4]
 ```
 
-Đây là cách liệt kê **lặp**, không cần DFS. Nó vẫn sinh đúng `\binom nk` kết quả và cần `O(k)` bộ nhớ cho dãy chỉ số đang dùng.
+This is an **iterative** enumeration, needing no DFS. It still generates exactly `\binom nk` results and needs `O(k)` memory for the active index array.
 
-### 14.3. Hoán vị kế tiếp theo thứ tự từ điển
+### 14.3. Next Lexicographical Permutation
 
-Nếu muốn các **hoán vị giá trị phân biệt** theo thứ tự từ điển, có thể bắt đầu bằng bản sao **đã sắp tăng** rồi lặp `nextPermutation`:
+If wanting **distinct value permutations** in lexicographical order, start from a **sorted ascending** copy and repeat `nextPermutation`:
 
-1. Tìm vị trí i lớn nhất sao cho `a[i]<a[i+1]`.
-2. Nếu không có, đang ở hoán vị cuối.
-3. Tìm j lớn nhất ở bên phải với `a[j]>a[i]`.
-4. Đổi `a[i]` và `a[j]`.
-5. Đảo ngược đoạn đuôi sau i.
+1. Find the largest index i such that `a[i]<a[i+1]`.
+2. If none exists, we are at the last permutation.
+3. Find the largest j to the right with `a[j]>a[i]`.
+4. Swap `a[i]` and `a[j]`.
+5. Reverse the suffix after i.
 
-Mỗi bước xử lý `O(n)` vị trí trong bản đơn giản. Bắt đầu từ dãy đã sắp, phương pháp này sinh mỗi **hoán vị giá trị khác nhau** đúng một lần ngay cả khi input có giá trị trùng, vì dãy không giảm ban đầu và quy tắc “kế tiếp lớn hơn” không lặp lại một cách biểu diễn giá trị.
+Each step processes `O(n)` positions in the basic version. Starting from a non-decreasing sequence, this method generates each **distinct value permutation** once even when input has duplicate values, because the initial non-decreasing sequence and "next greater" rule never repeat a value representation.
 
-**Khác biệt với `used[]`:** `nextPermutation` sinh hoán vị của **dãy giá trị được sắp**, còn `used[]` có thể sinh hoán vị **theo vị trí** cho dù các giá trị trùng nhau. Chọn cách nào phải dựa trên hợp đồng của đề.
+**Difference from `used[]`:** `nextPermutation` generates permutations of the **sorted value sequence**, whereas `used[]` can generate **positional** permutations even when values repeat. Choose based on the problem contract.
 
-### 14.4. Khi nào dùng phương pháp nào?
+### 14.4. When to Use Which Approach?
 
-| Yêu cầu | Cách thường phù hợp |
+| Requirement | Typically suitable approach |
 | --- | --- |
-| Mọi tập con vị trí, muốn DFS và dễ thêm ràng buộc | `start + path` |
-| Mọi tập con vị trí, n nhỏ, muốn duyệt lặp | Bitmask |
-| Tổ hợp đúng k, có thể cắt nhánh | DFS với `start` và `need` |
-| Tổ hợp đúng k, chỉ muốn sinh tuần tự theo chỉ số | Thuật toán tổ hợp kế tiếp |
-| Hoán vị theo vị trí | `used[]` hoặc swap |
-| Hoán vị giá trị duy nhất | Sort + `used[]` + skip, hoặc `nextPermutation` |
-| Nhiều giá trị trùng | Mảng tần suất theo giá trị |
-| Chỉ cần số lượng | Công thức tổ hợp/hoán vị hoặc DP đếm |
-| Chỉ cần một nghiệm thỏa ràng buộc | Backtracking có điều kiện dừng sớm |
+| All positional subsets, want DFS and easy constraints | `start + path` |
+| All positional subsets, small n, want iterative loop | Bitmask |
+| Exact k combinations, with pruning | DFS with `start` and `need` |
+| Exact k combinations, just sequential index generation | Next-combination algorithm |
+| Positional permutations | `used[]` or swap |
+| Unique value permutations | Sort + `used[]` + skip, or `nextPermutation` |
+| Heavy duplicate values | Value frequency table |
+| Need count only | Combinatorial formula or counting DP |
+| Need one valid solution | Backtracking with early stop |
 
 ---
 
-## 15. Thêm ràng buộc và pruning cho bài quay lui
+## 15. Adding Constraints and Pruning to Backtracking Problems
 
-Ba bài toán sinh thuần túy là nền tảng của nhiều bài tìm kiếm có ràng buộc:
+The three pure generation problems are the foundation for many constrained search problems:
 
-- Chọn một tập con có tổng bằng S.
-- Chọn đúng k phần tử với tổng không vượt B.
-- Sinh hoán vị thỏa điều kiện kề nhau.
-- Sinh lịch sắp xếp công việc với ràng buộc thứ tự.
-- Bài xếp quân hậu, ghép cặp, chọn đường đi.
+- Choosing a subset with sum equal to S.
+- Choosing exactly k elements with sum at most B.
+- Generating permutations satisfying adjacency conditions.
+- Scheduling jobs with ordering constraints.
+- Placing queens, matching pairs, selecting paths.
 
-Khi thêm ràng buộc, có thể loại nhánh sớm nếu **chứng minh nhánh ấy không thể dẫn tới nghiệm hợp lệ hoặc tốt hơn**.
+When adding constraints, branches can be pruned early if **proven unable to lead to a valid or better solution**.
 
-### 15.1. Một ví dụ pruning an toàn
+### 15.1. A Safe Pruning Example
 
-Giả sử các số trong input đều **không âm**, ta cần tìm một tập con có tổng **đúng S**, và tại một trạng thái tổng đã chọn là `current`.
+Suppose all input numbers are **non-negative**, we need a subset summing to **exact S**, and at a state the chosen sum is `current`.
 
-Nếu:
+If:
 
 \[
 current>S,
 \]
 
-thì việc chọn thêm các số không âm **không làm tổng giảm**, nên có thể cắt nhánh ngay.
+then choosing additional non-negative numbers **cannot decrease the sum**, so the branch can be pruned immediately.
 
-**Nhưng nếu input có số âm**, điều kiện trên không còn đúng: một số âm được chọn sau có thể đưa tổng từ lớn hơn S về đúng S. Vì thế pruning chỉ đúng khi **giả thiết số không âm được đảm bảo**.
+**However, if the input has negative numbers**, that condition no longer holds: a negative number chosen later could bring a sum above S back down to exact S. Thus pruning is sound only when the **non-negativity assumption is guaranteed**.
 
-### 15.2. Cận trên/cận dưới khi chọn đúng k
+### 15.2. Upper/Lower Bounds When Choosing Exactly k
 
-Nếu chọn đúng k phần tử và còn thiếu `need`, việc chỉ còn ít hơn `need` vị trí là một **cận cấu trúc** không phụ thuộc giá trị phần tử. Đây là lý do `i<=n-need` luôn an toàn cho tổ hợp chọn vị trí tăng.
+When choosing exactly k elements and still needing `need`, having fewer than `need` positions remaining is a **structural bound** independent of element values. This is why `i<=n-need` is always safe for combinations choosing increasing indices.
 
-Nếu muốn cắt thêm bằng tổng tối thiểu/tối đa có thể đạt, phải chứng minh cận dựa trên giá trị đã sắp hoặc dữ liệu còn lại. Không thể giả định một cận từ số lượng phần tử mà bỏ qua các giá trị âm hoặc các ràng buộc phụ.
+To prune further using minimum/maximum achievable sums, bounds must be proven from sorted values or remaining data. One cannot assume a bound from element count while ignoring negative values or extra constraints.
 
-### 15.3. Backtracking không phải dynamic programming
+### 15.3. Backtracking Is Not Dynamic Programming
 
-Backtracking **duyệt các nhánh lựa chọn** và dùng hoàn tác; DP thường **gộp các trạng thái tương đương** để tránh tính lại. Khi yêu cầu **liệt kê tất cả lời giải**, không thể chỉ lưu một số trạng thái tối ưu rồi bỏ các nhánh khác nếu những nhánh ấy tạo những kết quả khác nhau cần in.
+Backtracking **traverses decision branches** with undo; DP typically **merges equivalent states** to avoid recomputation. When required to **enumerate all solutions**, one cannot merely keep an optimal state value and drop other branches if those branches produce distinct results that must be printed.
 
-Có thể kết hợp memoization/pruning với backtracking để kiểm tra tính khả thi hoặc giảm lặp, nhưng phải đảm bảo không loại nhầm những nghiệm khác nhau mà người dùng yêu cầu liệt kê.
-
----
-
-## 16. Chứng minh ba thuật toán bằng bất biến
-
-### 16.1. Tập con
-
-**Bất biến:** path chứa các vị trí tăng nghiêm ngặt đã chọn trước start. Mọi phần tử có thể thêm tiếp có chỉ số ≥start.
-
-- **Hợp lệ:** mỗi vị trí được chọn nhiều nhất một lần, và danh sách kết quả là tập con vị trí.
-- **Đầy đủ:** mọi tập con có duy nhất danh sách chỉ số tăng dần, nên có một đường chọn tương ứng.
-- **Không lặp theo vị trí:** đường chỉ số tăng dần của một tập con là duy nhất.
-- **Dừng:** mỗi lời gọi con tăng start và số phần tử input hữu hạn.
-
-### 16.2. Tổ hợp
-
-**Bất biến:** path có các chỉ số tăng, độ dài không vượt k.
-
-- **Hợp lệ:** chỉ xuất khi path dài chính xác k.
-- **Đầy đủ:** với một tổ hợp vị trí có thứ tự chỉ số tăng, ở mỗi độ sâu luôn còn đủ vị trí để hoàn tất. Vì thế điều kiện pruning `i<=n-need` không loại đường đi của nó.
-- **Không lặp theo vị trí:** mỗi bộ chỉ số tăng xác định một nhánh duy nhất.
-- **Dừng:** số phần tử được chọn tăng ở mỗi lần đệ quy, không vượt k.
-
-### 16.3. Hoán vị
-
-**Bất biến:** `used[i]` đúng khi vị trí i nằm trong path, mỗi vị trí xuất tối đa một lần.
-
-- **Hợp lệ:** khi path dài n, nó là một thứ tự của toàn bộ n vị trí.
-- **Đầy đủ:** mọi thứ tự vị trí có thể được chọn lần lượt vì tại bước của nó, vị trí tương ứng chưa dùng.
-- **Không lặp theo vị trí:** hai thứ tự vị trí khác nhau phải rẽ sang hai nhánh khác nhau.
-- **Dừng:** số vị trí đánh dấu tăng mỗi bước, tối đa n.
-
-### 16.4. Chứng minh khử trùng với dữ liệu đã sort
-
-**Unique subset/combination:** các vị trí bằng nhau xuất hiện liên tiếp. Tại cùng lời gọi, thử bản sao sau của một giá trị chưa được chọn trước trong path sẽ tạo các kết quả giá trị có thể tạo từ bản sao đầu. Giữ **nhánh đại diện đầu tiên** của mỗi giá trị tại một độ sâu là đủ; các bản sao còn lại vẫn có thể được chọn ở độ sâu sau.
-
-**Unique permutation:** khi các bản sao bằng nhau đứng cạnh nhau, buộc thứ tự sử dụng các bản sao ấy là **từ chỉ số nhỏ tới lớn**. Mọi hoán vị giá trị đều có một cách gán chỉ số thỏa quy tắc chuẩn này, trong khi các cách gán chỉ số chỉ khác thứ tự những bản sao bằng nhau bị cắt. Do đó mỗi hoán vị giá trị xuất đúng một lần.
-
-**Cảnh báo về nghĩa "unique":** nếu kết quả phải giữ danh tính hoặc id gắn với từng phần tử, phép khử theo giá trị có thể **làm mất nghiệm được xem là khác nhau trong đề**.
+Memoization/pruning can be combined with backtracking to check feasibility or reduce duplicate work, provided it does not drop distinct solutions the user asked to enumerate.
 
 ---
 
-## 17. Kiểm thử các trường hợp biên
+## 16. Proving the Three Algorithms via Invariants
 
-| Input / yêu cầu | Kết quả đúng |
+### 16.1. Subsets
+
+**Invariant:** path holds strictly increasing chosen positions before start. All elements eligible to be added next have index ≥start.
+
+- **Soundness:** each position is chosen at most once, and the resulting list is a positional subset.
+- **Completeness:** every subset has a unique increasing index list, so it has a corresponding selection path.
+- **No positional duplicates:** the increasing index path of any subset is unique.
+- **Termination:** each child call increases start and the input size is finite.
+
+### 16.2. Combinations
+
+**Invariant:** path has increasing indices, length not exceeding k.
+
+- **Soundness:** emitted only when path has length exact k.
+- **Completeness:** for any positional combination in increasing index order, at every depth enough positions remain to finish. Thus the pruning `i<=n-need` never discards its path.
+- **No positional duplicates:** each increasing index tuple determines a unique branch.
+- **Termination:** chosen element count increases at each recursion, capped at k.
+
+### 16.3. Permutations
+
+**Invariant:** `used[i]` is true iff position i is in path, each position appearing at most once.
+
+- **Soundness:** when path has length n, it is an ordering of all n positions.
+- **Completeness:** any positional ordering can be chosen step by step because at its step, the corresponding position is unused.
+- **No positional duplicates:** two different positional orderings must diverge onto different branches.
+- **Termination:** number of marked positions increases each step, up to n.
+
+### 16.4. Proving Deduplication on Sorted Data
+
+**Unique subset/combination:** equal-value positions appear consecutively. Within the same call, trying a later copy of a value not yet chosen in path produces value results already reachable from the first copy. Keeping the **first representative branch** for each value at a given depth suffices; remaining copies can still be chosen at subsequent depths.
+
+**Unique permutation:** when equal copies sit adjacent, enforcing the order of using those copies **from smaller to larger index** ensures every value permutation has one index assignment matching this canonical rule, while index assignments differing only in the order of equal copies are pruned. Hence each value permutation is emitted once.
+
+**Warning on the meaning of "unique":** if results must preserve element identities or IDs, value-based deduplication can **lose solutions regarded as distinct by the specification**.
+
+---
+
+## 17. Testing Edge Cases
+
+| Input / requirement | Expected result |
 | --- | --- |
-| `a=[]`, liệt kê tập con | `[[]]` |
-| `a=[]`, tổ hợp k=0 | `[[]]` |
-| `a=[]`, liệt kê hoán vị | `[[]]` |
-| `a=[5]`, tập con | `[[],[5]]` |
-| `a=[5]`, tổ hợp k=1 | `[[5]]` |
-| `a=[5]`, hoán vị | `[[5]]` |
-| `a=[1,2,3]`, tổ hợp k=2 | `[[1,2],[1,3],[2,3]]` |
-| `a=[1,2,3]`, tổ hợp k=0 | `[[]]` |
-| `a=[1,2,3]`, tổ hợp k=3 | `[[1,2,3]]` |
-| `a=[1,2,3]`, tổ hợp k=4 | Code mẫu báo ngoại lệ vì k>n |
-| `a=[1,1,2]`, unique subsets | 6 kết quả khác nhau theo giá trị |
+| `a=[]`, enumerate subsets | `[[]]` |
+| `a=[]`, combination k=0 | `[[]]` |
+| `a=[]`, enumerate permutations | `[[]]` |
+| `a=[5]`, subsets | `[[],[5]]` |
+| `a=[5]`, combination k=1 | `[[5]]` |
+| `a=[5]`, permutations | `[[5]]` |
+| `a=[1,2,3]`, combination k=2 | `[[1,2],[1,3],[2,3]]` |
+| `a=[1,2,3]`, combination k=0 | `[[]]` |
+| `a=[1,2,3]`, combination k=3 | `[[1,2,3]]` |
+| `a=[1,2,3]`, combination k=4 | Sample code throws exception since k>n |
+| `a=[1,1,2]`, unique subsets | 6 value-distinct results |
 | `a=[1,1,2]`, unique combinations k=2 | `[[1,1],[1,2]]` |
-| `a=[1,1,2]`, unique permutations | 3 kết quả |
-| `a=[2,2,2]`, unique subsets | `[],[2],[2,2],[2,2,2]` — 4 kết quả |
-| `a=[2,2,2]`, unique permutations | `[[2,2,2]]` — 1 kết quả |
-| `a=[-1,0,1]`, hoán vị | 6 kết quả vị trí, dấu âm không ảnh hưởng |
-| Input là mảng null | Code mẫu báo `NullPointerException` có thông báo tham số |
+| `a=[1,1,2]`, unique permutations | 3 results |
+| `a=[2,2,2]`, unique subsets | `[],[2],[2,2],[2,2,2]` — 4 results |
+| `a=[2,2,2]`, unique permutations | `[[2,2,2]]` — 1 result |
+| `a=[-1,0,1]`, permutations | 6 positional results, negative signs have no adverse effect |
+| Null array input | Sample code throws `NullPointerException` with parameter message |
 
-### 17.1. Kiểm thử thuộc tính thay vì chỉ so văn bản
+### 17.1. Property-Based Testing Instead of Text Comparison Only
 
-Nếu input gồm n phần tử **phân biệt**:
+If the input has n **distinct** elements:
 
-- `subsets(a).size()==2^n`, trong phạm vi mà số kết quả có thể tạo.
+- `subsets(a).size()==2^n`, within sizes where results can be materialized.
 - `combinations(a,k).size()==\binom nk`.
 - `permutations(a).size()==n!`.
 
-Với **mỗi tập con/tổ hợp**:
+For **each subset/combination**:
 
-- Các chỉ số gốc phải tăng nếu bạn lưu kèm chỉ số.
-- Không vị trí nào dùng quá một lần.
-- Với tổ hợp, số phần tử phải đúng k.
+- Original indices must be increasing if stored alongside.
+- No position used more than once.
+- For combinations, element count must be exactly k.
 
-Với **mỗi hoán vị**:
+For **each permutation**:
 
-- Độ dài đúng n.
-- Mỗi vị trí input được dùng đúng một lần.
-- Nếu có giá trị trùng và chỉ lưu giá trị, kiểm tra **đa tập tần suất** của kết quả bằng đa tập input thay vì so set các giá trị.
+- Length exactly n.
+- Every input position used exactly once.
+- If duplicate values exist and only values are stored, verify the **frequency multiset** of the output matches the input multiset rather than checking a set of values.
 
-Với hàm `unique...`:
+For `unique...` functions:
 
-- Không có hai danh sách kết quả bằng nhau theo giá trị và thứ tự đã chuẩn hóa.
-- Tổng số kết quả khớp công thức theo tần suất hoặc đối chiếu với thuật toán đơn giản dùng Set trên input nhỏ.
-- Input ban đầu không thay đổi nếu đó là hợp đồng.
+- No two result lists are equal by value and canonical order.
+- Total count matches the frequency formula or cross-checks against a simple Set-based algorithm on small inputs.
+- Original input remains unchanged if specified by contract.
 
-### 17.2. Kiểm thử ngẫu nhiên bằng oracle
+### 17.2. Randomized Oracle Testing
 
-Trên n nhỏ (ví dụ 0 tới 8), sinh ngẫu nhiên các mảng có giá trị trong khoảng hẹp `[-2,2]` để có nhiều trùng:
+On small n (e.g., 0 to 8), generate random arrays with values in a narrow range `[-2,2]` to induce many duplicates:
 
-1. Liệt kê tất cả **chỉ số** tập con bằng bitmask.
-2. Từ các tập con có đúng k phần tử, tạo oracle tổ hợp.
-3. Liệt kê hoán vị vị trí bằng một thuật toán độc lập như swap.
-4. Chuẩn hóa thứ tự giá trị khi cần rồi dùng Set cho **oracle unique**.
-5. So tập kết quả của code đang kiểm thử với oracle; không cần đòi thứ tự in phải giống nếu đề không quy định.
-6. Với mỗi input, kiểm tra các hàm unique thực sự không thay đổi input.
+1. Enumerate all **index** subsets via bitmask.
+2. Filter subsets of size k to form the combination oracle.
+3. Enumerate positional permutations via an independent algorithm such as swap.
+4. Canonicalize value order when needed and use a Set for the **unique oracle**.
+5. Compare the result set of the code under test against the oracle; do not require identical print order unless specified.
+6. For every input, verify that unique functions truly leave the input unmodified.
 
-Đây là kiểm thử **chéo thuật toán**: oracle trên n nhỏ có thể chậm nhưng dễ kiểm tra. Với n lớn, dùng các thuộc tính, không thử xuất toàn bộ hoán vị làm kiểm thử thường xuyên.
-
----
-
-## 18. Những lỗi thường gặp
-
-1. **Nhầm subset và permutation:** in `[1,2]` và `[2,1]` như hai tập con khác nhau.
-2. **Nhầm tổ hợp k với tập con tự do:** xuất các đường chọn có độ dài nhỏ hơn k.
-3. **Quên undo:** `path` hoặc `used[]` từ một nhánh rò rỉ sang nhánh tiếp theo.
-4. **Lưu tham chiếu path thay vì bản sao:** mọi kết quả cùng trỏ tới một danh sách đang thay đổi.
-5. **Dùng start tăng cho permutation:** ngăn các vị trí được chọn theo thứ tự đảo.
-6. **Không tăng start cho subset/combination:** có thể lặp lại một vị trí hoặc xuất trùng cách chọn.
-7. **Dùng `i>0 && a[i]==a[i-1]` để skip subset:** cắt luôn `[1,1]` khi input có hai số 1.
-8. **Dùng `i>start` cho permutation:** không biểu diễn được quy tắc khử trùng đúng vì hoán vị dùng `used[]` chứ không có thứ tự chỉ số tăng.
-9. **Dùng điều kiện skip trùng trên mảng chưa sắp:** các giá trị bằng nhau không nhất thiết đứng kề nhau.
-10. **Xóa trùng bằng Set sau khi sinh `n!` bản ghi:** có thể đã tốn phần lớn thời gian và RAM trước khi lọc.
-11. **Không phân biệt giá trị trùng với phần tử có id khác:** khử theo giá trị có thể làm thiếu các kết quả gắn danh tính.
-12. **Không xử lý k=0:** bỏ lỡ nghiệm rỗng.
-13. **Không xử lý input rỗng:** kết luận sai rằng tập rỗng không có tập con hoặc không có hoán vị.
-14. **Báo `[]` thay cho `[[]]`:** làm mất một nghiệm rỗng duy nhất.
-15. **Đếm số lượng bằng `int` mà không xét tràn:** `n!` và `2^n` tăng rất nhanh.
-16. **Trộn lẫn độ phức tạp tìm kiếm và chi phí in:** liệt kê n! hoán vị dài n cần ít nhất `\Omega(n n!)` thao tác đầu ra.
-17. **Pruning không có chứng minh:** cắt khi tổng vượt mục tiêu dù dữ liệu có số âm.
-18. **Sửa input bằng sort mà không thông báo:** phá hợp đồng giữ nguyên mảng nguồn.
-19. **Dùng danh sách kết quả trong RAM cho n quá lớn:** `OutOfMemoryError` hoặc thời gian cực dài.
-20. **Tưởng DFS luôn cho thứ tự từ điển của giá trị:** nếu input chưa sort, thứ tự DFS theo chỉ số không nhất thiết theo giá trị.
-21. **Không phân biệt liệt kê hết với tìm một nghiệm:** dừng sau nghiệm đầu khi đề yêu cầu tất cả.
-22. **Hoán vị swap nhưng quên đổi lại hai phần tử:** các nhánh sau bị thay đổi thứ tự input và sinh sai.
+This is **cross-algorithm testing**: an oracle on small n may be slow yet easy to verify. For large n, use properties rather than attempting to materialize all permutations in routine tests.
 
 ---
 
-## 19. Quy trình áp dụng cho bài thực tế
+## 18. Common Pitfalls
 
-Khi gặp đề “liệt kê các cách chọn/sắp xếp”, hãy dùng checklist:
-
-1. **Đếm bao nhiêu phần tử phải chọn?** Bất kỳ, đúng k hay tất cả?
-2. **Thứ tự có ý nghĩa không?** Nếu có, nghĩ tới permutation; nếu không, subset/combination.
-3. **Phân biệt theo chỉ số hay theo giá trị?** Các giá trị trùng nhưng id khác có được xem là nghiệm khác không?
-4. **Có thể tái sử dụng một phần tử không?** Ba bài chuẩn ở đây **không** chọn lại cùng vị trí; nếu cho phép lặp, thuật toán khác.
-5. **Nên dùng trạng thái gì?** `start` cho chỉ số tăng, `used[]` hoặc swap cho mọi thứ tự.
-6. **Khi nào xuất kết quả?** Mọi nút cho subsets, độ dài k cho combinations, độ dài n cho permutations.
-7. **Các bước undo là gì?** Liệt kê toàn bộ biến bị sửa rồi khôi phục đúng.
-8. **Có phần tử trùng không?** Sort bản sao và áp dụng điều kiện skip phù hợp, hoặc dùng bảng tần suất.
-9. **Có pruning nào được chứng minh an toàn không?** Ví dụ còn không đủ vị trí cho tổ hợp.
-10. **Số nghiệm ước tính bao nhiêu?** Nếu quá lớn, chỉ tính số lượng, phát trực tuyến, dừng sớm theo hợp đồng hoặc đổi yêu cầu.
-11. **Kiểm thử thế nào?** Input rỗng, k=0, phần tử trùng, âm, n nhỏ đối chiếu bitmask/swap.
-12. **Thứ tự xuất có bắt buộc không?** Nếu có, đảm bảo thứ tự duyệt/sort phản ánh đúng quy tắc yêu cầu.
-
----
-
-## 20. Bài tập tự kiểm tra
-
-**Bài 1 — Định nghĩa.** Với `[1,2,3]`, hãy liệt kê mọi tập con vị trí, tổ hợp k=2 và hoán vị đầy đủ. Mỗi nhóm có bao nhiêu kết quả?
-
-**Bài 2 — Cây nhị phân.** Viết giả mã sinh tập con theo hai lựa chọn “không chọn/chọn”. Vì sao có `2^n` lá? Khi nào xuất kết quả để không bị trùng?
-
-**Bài 3 — Pruning tổ hợp.** Với n=7,k=3, tại gốc có thể thử chỉ số đầu tiên i tới tối đa bao nhiêu? Nếu path đã dài 2 và start=5, có thể thử những i nào để chọn đủ k=3?
-
-**Bài 4 — Phần tử trùng.** Với `[1,1,2]`, liệt kê các tập con giá trị khác nhau, tổ hợp giá trị k=2 và hoán vị giá trị khác nhau. Tính số lượng bằng công thức tần suất.
-
-**Bài 5 — Sai lầm về skip.** Vì sao điều kiện `if (i>0 && a[i]==a[i-1]) continue` sẽ làm mất `[1,1]` khi liệt kê tập con unique? Điều kiện đúng là gì?
-
-**Bài 6 — Hoán vị unique.** Giải thích ý nghĩa của `!used[i-1]` trong điều kiện skip hoán vị với input đã sắp. Điều gì xảy ra nếu bỏ điều kiện mà giữ mỗi `used[i]`?
-
-**Bài 7 — Kết quả rỗng.** Với n=0, tập con có bao nhiêu kết quả? Hoán vị rỗng có bao nhiêu? Tổ hợp k=0 có bao nhiêu? Vì sao `[[]]` khác `[]`?
-
-**Bài 8 — Độ phức tạp.** Vì sao một thuật toán sinh 2^n tập con **và sao chép từng path** tốn `\Theta(n2^n)` chứ không thể chỉ nói `O(2^n)` cho toàn bộ công việc xuất? Tương tự cho n! hoán vị dài n.
-
-**Bài 9 — Kiểm thử trạng thái.** Với hàm hoán vị dùng `used[]`, hãy viết ba bất biến cần kiểm tra khi bước vào DFS và sau khi quay lui.
-
-**Bài 10 — Sinh thay vì lưu.** Có cần lưu mọi hoán vị trong `List<List<Integer>>` nếu nhiệm vụ chỉ là in lần lượt ra file? Có thể dùng cấu trúc nào để phát từng nghiệm và bộ nhớ phụ là bao nhiêu?
-
-**Bài 11 — Đếm không liệt kê.** Tính số tổ hợp chọn 3 phần tử từ 8 vị trí, số tập con của 8 vị trí và số hoán vị của 8 vị trí. Khi n rất lớn nên dùng kiểu số nào trong Java để tính số đếm chính xác?
-
-**Bài 12 — Pruning có điều kiện.** Một bài cần tìm tập con có tổng S. Nếu mọi số không âm, khi tổng hiện tại > S có được cắt nhánh không? Nếu có số âm thì sao?
-
-**Bài 13 — Sinh tổ hợp kế tiếp.** Với n=5,k=3 và chỉ số `[0,2,4]`, tổ hợp kế tiếp theo thứ tự từ điển là gì? Tại sao phải đặt lại các chỉ số phía sau một vị trí vừa tăng?
-
-**Bài 14 — Dữ liệu trùng nhiều.** Với `[2,2,2,5,5]`, có bao nhiêu tập con giá trị khác nhau và bao nhiêu hoán vị giá trị khác nhau? Có lợi gì khi biểu diễn input thành `values=[2,5], count=[3,2]`?
-
-**Bài 15 — Xác định hợp đồng.** Một dữ liệu có hai nhân viên khác id nhưng cùng điểm 10. Nếu đề yêu cầu liệt kê “mọi tổ hợp nhân viên”, có được loại trùng hai kết quả chỉ vì danh sách điểm giống nhau không?
-
-**Bài 16 — Chọn phương pháp.** Nếu đề yêu cầu chọn đúng 4 phần tử không xét thứ tự và kèm ràng buộc tổng, bạn chọn bitmask, DFS `start` hay permutation? Giải thích dựa trên số lựa chọn và pruning.
-
-### Đáp án gợi ý
-
-1. Có `2³=8` tập con, `\binom32=3` tổ hợp k=2 và `3!=6` hoán vị. Danh sách đầy đủ ở các mục 1 và 10.
-2. Với mỗi i có hai nhánh độc lập (chọn hoặc không), tạo `2^n` lá. Chỉ xuất khi `i==n` để mỗi quyết định đầy đủ xuất một lần.
-3. Ở gốc `need=3`, chỉ thử `i≤7-3=4`. Khi path dài 2, `need=1`, `start=5`, thử i=5 và i=6.
-4. Tập con unique: `[],[1],[1,1],[1,1,2],[1,2],[2]`; tổ hợp k=2: `[1,1],[1,2]`; hoán vị: `[1,1,2],[1,2,1],[2,1,1]`. Số lượng lần lượt 6, 2, 3.
-5. Điều kiện ấy loại mọi bản sao giá trị 1 ở vị trí sau, kể cả khi phải chọn hai bản sao ở hai độ sâu. Dùng `i>start && a[i]==a[i-1]` trong bản đã sort.
-6. Chỉ cho phép chọn bản sao giá trị trùng **sau** khi bản sao đứng trước đã dùng, tức cố định cách gán id của các bản sao bằng nhau. Nếu bỏ, sẽ sinh nhiều hoán vị vị trí khác nhau nhưng dãy giá trị trùng.
-7. Mỗi trường hợp có **một** nghiệm rỗng, nên danh sách kết quả là `[[]]`. `[]` là không có nghiệm nào.
-8. Có n2^{n-1} vị trí giá trị được ghi khi sao chép mọi tập con; với n! hoán vị dài n là n·n! giá trị cần xuất. Không thể bỏ chi phí đầu ra.
-9. Số bit true của used bằng path.size; không vị trí nào được chọn hai lần; sau hoàn tác path và used quay về trạng thái trước nhánh.
-10. Không cần. Dùng callback/Consumer, iterator hoặc ghi từng bản sao ra bộ xuất; stack và path cần khoảng `O(n)` bộ nhớ phụ, chưa tính bộ đệm output.
-11. `\binom83=56`, `2^8=256`, `8!=40320`. Với số đếm lớn, dùng `BigInteger` thay vì `int`/`long` khi không được phép tràn.
-12. Với mọi số không âm, tổng chỉ có thể giữ nguyên hoặc tăng, nên current>S là nhánh không đạt. Có số âm, kết luận này không còn an toàn.
-13. `[0,3,4]`. Tìm vị trí có thể tăng từ phải sang trái rồi đặt phần đuôi thành dãy chỉ số liên tiếp nhỏ nhất lớn hơn giá trị trước nó để bảo toàn thứ tự tăng và không bỏ tổ hợp.
-14. Unique subsets `(3+1)(2+1)=12`; unique permutations `5!/(3!2!)=10`. Biểu diễn bằng tần suất giảm việc thử các bản sao cùng giá trị như những nhánh tương đương.
-15. **Không.** Hai nhân viên khác id là hai đối tượng phân biệt; trùng điểm không làm các tổ hợp nhân viên trở thành cùng một kết quả nếu hợp đồng phân biệt danh tính.
-16. Chọn DFS với `start` và `path` độ dài k=4 để không sinh hoán vị trùng thứ tự, có thể cắt nhánh khi không đủ vị trí và áp dụng cận tổng nếu chứng minh an toàn. Bitmask cũng đúng nhưng có thể xét nhiều tập con không đủ 4 phần tử; permutation tạo thừa các thứ tự.
+1. **Confusing subset and permutation:** printing `[1,2]` and `[2,1]` as two distinct subsets.
+2. **Confusing k-combination with unrestricted subset:** emitting paths shorter than k.
+3. **Forgetting undo:** `path` or `used[]` from one branch leaks into the next.
+4. **Storing path reference instead of a copy:** all results point to the same mutating list.
+5. **Using increasing start for permutations:** prevents positions from being selected in reverse orders.
+6. **Not advancing start for subset/combination:** allows reusing a position or emitting duplicate selections.
+7. **Using `i>0 && a[i]==a[i-1]` to skip in subsets:** drops `[1,1]` when input has two `1`s.
+8. **Using `i>start` for permutations:** fails to express the right deduplication rule since permutations use `used[]` rather than increasing index order.
+9. **Applying duplicate-skip on an unsorted array:** equal values are not necessarily adjacent.
+10. **Deduplicating with a Set after generating `n!` records:** already spent most of the time and RAM before filtering.
+11. **Confusing duplicate values with distinct-ID elements:** value deduplication drops identity-distinct solutions.
+12. **Not handling k=0:** missing the empty solution.
+13. **Not handling empty input:** wrongly concluding the empty set has no subsets or no permutations.
+14. **Returning `[]` instead of `[[]]`:** losing the single empty solution.
+15. **Counting with `int` without checking overflow:** `n!` and `2^n` grow rapidly.
+16. **Mixing search complexity and output cost:** listing n! permutations of length n takes at least `\Omega(n n!)` output operations.
+17. **Unproven pruning:** pruning when sum exceeds target even when data has negative numbers.
+18. **Mutating input by sorting without notice:** violates the contract to preserve the source array.
+19. **Holding result lists in RAM for overly large n:** `OutOfMemoryError` or extreme runtime.
+20. **Assuming DFS always gives lexicographical value order:** if input is unsorted, DFS order by index is not necessarily sorted by value.
+21. **Not distinguishing enumerate-all from find-one:** stopping after the first solution when all are required.
+22. **Swap permutations forgetting to swap back:** subsequent branches see a corrupted input order and emit wrong results.
 
 ---
 
-## Ghi nhớ
+## 19. Practical Problem-Solving Checklist
 
-**Liệt kê tập con, tổ hợp và hoán vị** dùng chung tư duy **choose → explore → undo**, nhưng khác trạng thái và điều kiện xuất:
+When encountering a "list ways to choose/arrange" problem, walk through this checklist:
 
-- **Tập con:** mỗi vị trí chọn hoặc không, số kết quả `2^n`; DFS với `start` xuất ở **mọi nút**.
-- **Tổ hợp chập k:** chọn đúng k vị trí theo **thứ tự chỉ số tăng**, số kết quả `\binom nk`; chỉ xuất ở độ sâu k, có thể prune khi không đủ vị trí còn lại.
-- **Hoán vị:** chọn đủ n vị trí theo **mọi thứ tự**, số kết quả `n!`; dùng `used[]` hoặc swap, chỉ xuất ở độ sâu n.
-- **Dữ liệu trùng:** phải phân biệt **vị trí/id** và **giá trị**; với đầu ra unique, subset/combination dùng `i>start && a[i]==a[i-1]` trên bản sort, còn permutation dùng `used[]` kết hợp `i>0 && a[i]==a[i-1] && !used[i-1]`.
-- **Đúng đắn:** giữ bất biến, hoàn tác mọi thay đổi, sao chép path khi xuất; chứng minh đầy đủ và không trùng theo hợp đồng.
-- **Giới hạn:** số kết quả tăng theo hàm mũ/giai thừa; phải tính cả **chi phí xuất** và chọn phát từng nghiệm hoặc tính số lượng nếu không cần lưu tất cả.
+1. **How many elements must be chosen?** Any number, exactly k, or all?
+2. **Does order matter?** If yes, think permutation; if no, subset/combination.
+3. **Distinguish by index or by value?** Do identical values with different IDs count as distinct solutions?
+4. **Can an element be reused?** The three standard problems here **never** reselect the same position; if repetition is allowed, use a different algorithm.
+5. **What state should be used?** `start` for increasing indices, `used[]` or swap for all orderings.
+6. **When to emit results?** Every node for subsets, length k for combinations, length n for permutations.
+7. **What are the undo steps?** List every mutated variable and restore all properly.
+8. **Are there duplicate elements?** Sort a copy and apply the appropriate skip condition, or use a frequency table.
+9. **Is any pruning proven safe?** E.g., insufficient remaining positions for combinations.
+10. **What is the estimated solution count?** If huge, only count, stream, stop early per contract, or revisit requirements.
+11. **How to test?** Empty input, k=0, duplicates, negatives, small n cross-checked against bitmask/swap.
+12. **Is output order mandatory?** If so, ensure traversal/sorting order reflects the required rule.
+
+---
+
+## 20. Self-Check Exercises
+
+**Exercise 1 — Definitions.** For `[1,2,3]`, list all positional subsets, 2-combinations, and full permutations. How many results in each group?
+
+**Exercise 2 — Binary Tree.** Write pseudocode to generate subsets using "exclude/include" choices. Why are there `2^n` leaves? When should results be emitted to avoid duplicates?
+
+**Exercise 3 — Combination Pruning.** With n=7,k=3, at the root what is the maximum first index i to try? If path already has length 2 and start=5, which i values can be tried to reach k=3?
+
+**Exercise 4 — Duplicate Elements.** For `[1,1,2]`, list distinct value subsets, 2-combinations by value, and distinct value permutations. Compute counts using the frequency formulas.
+
+**Exercise 5 — Skip Mistake.** Why does `if (i>0 && a[i]==a[i-1]) continue` lose `[1,1]` when enumerating unique subsets? What is the right condition?
+
+**Exercise 6 — Unique Permutations.** Explain the meaning of `!used[i-1]` in the permutation skip condition with sorted input. What happens if dropping it while keeping only `used[i]`?
+
+**Exercise 7 — Empty Results.** With n=0, how many subset results are there? Empty permutations? Combinations with k=0? Why does `[[]]` differ from `[]`?
+
+**Exercise 8 — Complexity.** Why does an algorithm generating 2^n subsets **and copying each path** cost `\Theta(n2^n)` rather than merely `O(2^n)` for total output work? Similarly for n! permutations of length n.
+
+**Exercise 9 — State Testing.** For a permutation function using `used[]`, write three invariants to check upon entering DFS and after backtracking.
+
+**Exercise 10 — Stream vs. Store.** Is it necessary to store all permutations in `List<List<Integer>>` if the task is merely to print them sequentially to a file? What construct can emit each solution, and what is the auxiliary memory?
+
+**Exercise 11 — Counting Without Enumerating.** Compute the number of 3-element combinations from 8 positions, subsets of 8 positions, and permutations of 8 positions. For very large n, which Java numeric type should be used for exact counts?
+
+**Exercise 12 — Conditional Pruning.** A problem asks for a subset with sum S. If all numbers are non-negative, can we prune when current sum > S? What if negative numbers exist?
+
+**Exercise 13 — Next Combination.** With n=5,k=3 and indices `[0,2,4]`, what is the next combination in lexicographical order? Why must indices after the incremented position be reset?
+
+**Exercise 14 — Heavy Duplicates.** For `[2,2,2,5,5]`, how many distinct value subsets and distinct value permutations exist? What is the benefit of representing input as `values=[2,5], count=[3,2]`?
+
+**Exercise 15 — Determining the Contract.** Data has two employees with different IDs who both scored 10. If the problem asks to list "all combinations of employees", may two results be deduplicated solely because their score lists match?
+
+**Exercise 16 — Choosing a Method.** If a problem asks to choose exactly 4 elements regardless of order with a sum constraint, would you pick bitmask, `start` DFS, or permutation? Explain based on branch count and pruning.
+
+### Suggested Answers
+
+1. There are `2³=8` subsets, `\binom32=3` combinations for k=2, and `3!=6` permutations. Full lists are in Sections 1 and 10.
+2. Each i has two independent branches (include or exclude), producing `2^n` leaves. Emit only at `i==n` so each complete decision emits once.
+3. At root `need=3`, try only `i≤7-3=4`. When path length is 2, `need=1`, `start=5`, try i=5 and i=6.
+4. Unique subsets: `[],[1],[1,1],[1,1,2],[1,2],[2]`; k=2 combinations: `[1,1],[1,2]`; permutations: `[1,1,2],[1,2,1],[2,1,1]`. Counts are 6, 2, 3 respectively.
+5. That condition drops every subsequent copy of value 1, even when two copies must be chosen across two depths. Use `i>start && a[i]==a[i-1]` on the sorted array.
+6. It allows choosing a duplicate value copy **only after** the preceding copy is already used, fixing the ID assignment of equal copies. Dropping it generates multiple distinct positional permutations with duplicate value sequences.
+7. Each case has **one** empty solution, so the result list is `[[]]`. `[]` means zero solutions.
+8. There are n2^{n-1} value entries written when copying all subsets; for n! permutations of length n, there are n·n! values to emit. Output cost cannot be ignored.
+9. Count of true entries in used equals path.size; no position is chosen twice; after undo, path and used match their pre-branch state.
+10. Not needed. Use a callback/Consumer, iterator, or write each copy directly to output; stack and path take about `O(n)` auxiliary memory excluding output buffers.
+11. `\binom83=56`, `2^8=256`, `8!=40320`. For large counts, use `BigInteger` instead of `int`/`long` when overflow is unacceptable.
+12. With all non-negative numbers, sum can only stay the same or increase, so current>S cannot reach S. With negatives, that conclusion is unsafe.
+13. `[0,3,4]`. Find the rightmost incrementable position and reset the tail to the smallest consecutive indices greater than the incremented value to preserve increasing order without skipping combinations.
+14. Unique subsets `(3+1)(2+1)=12`; unique permutations `5!/(3!2!)=10`. Frequency representation avoids trying equal-value copies as separate equivalent branches.
+15. **No.** Two employees with different IDs are distinct entities; matching scores do not make employee combinations the same result when the contract distinguishes identity.
+16. Choose DFS with `start` and `path` of length k=4 so no duplicate-order permutations are generated, branches with insufficient positions can be pruned, and proven sum bounds can apply. Bitmask is valid but checks many subsets not of size 4; permutation creates redundant orderings.
+
+---
+
+## Key Takeaways
+
+**Enumerating subsets, combinations, and permutations** shares the **choose → explore → undo** pattern, differing in state and emission conditions:
+
+- **Subsets:** each position is included or excluded, `2^n` results; `start` DFS emits at **every node**.
+- **k-Combinations:** choose exactly k positions in **increasing index order**, `\binom nk` results; emit only at depth k, pruning when remaining positions are insufficient.
+- **Permutations:** choose all n positions in **all orders**, `n!` results; use `used[]` or swap, emitting only at depth n.
+- **Duplicate data:** distinguish **position/ID** from **value**; for unique output, subsets/combinations use `i>start && a[i]==a[i-1]` on sorted data, while permutations use `used[]` combined with `i>0 && a[i]==a[i-1] && !used[i-1]`.
+- **Correctness:** maintain invariants, undo all changes, copy path on emission; prove completeness and uniqueness per contract.
+- **Limits:** result counts grow exponentially/factorially; account for **output cost** and choose streaming or counting when storing all is unnecessary.

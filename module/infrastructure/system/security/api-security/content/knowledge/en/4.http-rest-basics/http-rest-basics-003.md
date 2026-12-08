@@ -1,49 +1,49 @@
-# Idempotency và tác động khi retry
+# Idempotency and the Impact of Retries
 
-## 1. Vì sao retry có thể tạo ra lỗi nghiệp vụ?
+## 1. Why Can Retries Cause Business Logic Bugs?
 
-Trong hệ thống phân tán, client không phải lúc nào cũng biết server đã xử lý request hay chưa. Client gửi yêu cầu tạo thanh toán, server đã ghi nhận và gửi lệnh sang cổng thanh toán, nhưng kết nối bị ngắt trước khi response quay về. Từ phía client, request chỉ có vẻ như bị timeout. Nếu client gửi lại một request mới mà server xử lý lần nữa, khách hàng có thể bị trừ tiền hai lần.
+In distributed systems, a client does not always know whether the server has already processed a request. A client sends a payment creation request, the server records it and forwards the charge to the payment gateway, and the connection drops before the response returns. From the client's perspective, the request simply timed out. If the client sends a new request and the server processes it again, the customer may be charged twice.
 
-Đây là vấn đề về **idempotency** (tính lũy đẳng) và **retry** (gửi lại request). Hai khái niệm cần được thiết kế cùng nhau:
+This is the problem of **idempotency** and **retries**. The two concepts must be designed together:
 
-- Idempotency xác định việc thực hiện lặp lại cùng một thao tác có tạo thêm tác động nghiệp vụ hay không.
-- Retry là cách client hoặc hệ thống trung gian thử lại khi chưa nhận được kết quả hoặc gặp lỗi có thể tạm thời.
+- Idempotency determines whether repeating the same operation produces additional business effects.
+- Retries are how a client or intermediary tries again when no result has been received or a potentially transient error occurs.
 
-Một API bảo mật tốt cần bảo đảm retry không làm nhân đôi giao dịch, không vượt hạn mức, không lặp tác dụng phụ và không mở ra cơ hội phát lại request để lạm dụng nghiệp vụ. Điều này đặc biệt quan trọng với thanh toán, đặt hàng, hoàn tiền, cấp quyền, gửi thông báo và các thao tác thay đổi trạng thái.
+A well-secured API must ensure that retries do not duplicate transactions, bypass limits, repeat side effects, or create opportunities for request replay abuse. This is especially critical for payments, ordering, refunds, permission grants, notifications, and other state-changing operations.
 
-## 2. Idempotency trong HTTP nghĩa là gì?
+## 2. What Does Idempotency Mean in HTTP?
 
-Theo ngữ nghĩa HTTP, một phương thức là idempotent nếu hiệu ứng dự kiến trên server của nhiều request giống hệt nhau giống với hiệu ứng của một request. Nói cách khác, sau request đầu tiên, gửi lại request đó không làm trạng thái nghiệp vụ thay đổi thêm lần nữa.
+Under HTTP semantics, a method is idempotent if the intended effect on the server of multiple identical requests is the same as the effect of a single request. In other words, after the first request, resending that request does not mutate business state again.
 
-Idempotency nói về **hiệu ứng dự kiến trên server**, không yêu cầu mọi lần gọi phải trả về cùng status code, response body, thời gian xử lý hay log. Ví dụ, lần `DELETE` đầu tiên có thể trả `204 No Content`, lần sau có thể trả `404 Not Found` vì tài nguyên đã bị xóa; trạng thái cuối cùng vẫn là tài nguyên không còn tồn tại.
+Idempotency refers to the **intended effect on the server**—it does not require every call to return the exact same status code, response body, processing time, or log entry. For example, the first `DELETE` may return `204 No Content`, while a subsequent one may return `404 Not Found` because the resource has already been deleted; the final state is still that the resource no longer exists.
 
-### Ngữ nghĩa thường gặp của các HTTP method
+### Common Semantics of HTTP Methods
 
-| Method | Safe? | Idempotent? | Lưu ý khi thiết kế |
+| Method | Safe? | Idempotent? | Design Notes |
 |---|---|---|---|
-| `GET` | Có | Có | Chỉ đọc dữ liệu; không dùng GET để tạo đơn, trừ tiền hoặc thay đổi trạng thái. |
-| `HEAD` | Có | Có | Có ngữ nghĩa đọc như GET nhưng không trả response body. |
-| `OPTIONS` | Có | Có | Trả thông tin về khả năng giao tiếp của tài nguyên. |
-| `TRACE` | Có | Có | Phương thức kiểm tra vòng lặp request; thường bị tắt nếu không cần thiết. |
-| `PUT` | Không | Có | Đặt trạng thái tài nguyên theo nội dung được gửi; lặp lại cùng nội dung không nên tạo thêm tác dụng phụ. |
-| `DELETE` | Không | Có | Mục tiêu là làm tài nguyên không còn tồn tại; response các lần gọi có thể khác nhau. |
-| `POST` | Không | Không mặc định | Thường tạo tài nguyên hoặc kích hoạt hành động; cần thiết kế thêm nếu muốn retry an toàn. |
-| `PATCH` | Không | Không mặc định | Phụ thuộc phép cập nhật; gán một giá trị cố định có thể lũy đẳng, tăng số dư thì không. |
+| `GET` | Yes | Yes | Read data only; never use GET to create orders, deduct funds, or modify state. |
+| `HEAD` | Yes | Yes | Same read semantics as GET, but returns no response body. |
+| `OPTIONS` | Yes | Yes | Returns communication capabilities of the resource. |
+| `TRACE` | Yes | Yes | Loopback diagnostic method; typically disabled when not needed. |
+| `PUT` | No | Yes | Sets resource state to the submitted content; repeating the same content should not create extra side effects. |
+| `DELETE` | No | Yes | Aims to make the resource no longer exist; responses across calls may differ. |
+| `POST` | No | Not by default | Typically creates a resource or triggers an action; requires extra design for safe retries. |
+| `PATCH` | No | Not by default | Depends on the update operation; setting a fixed value can be idempotent, incrementing a balance is not. |
 
-“Safe” nghĩa là phương thức được định nghĩa để đọc, không yêu cầu thay đổi trạng thái nghiệp vụ. Safe methods cũng là idempotent. Các method được định nghĩa là idempotent vẫn có thể tạo log, metric hoặc lịch sử truy cập cho từng request; những ghi nhận vận hành này không làm thay đổi hiệu ứng nghiệp vụ chính.
+"Safe" means the method is defined for reading and requests no business state changes. Safe methods are also idempotent. Methods defined as idempotent may still generate logs, metrics, or access history for each request; these operational records do not alter the primary business effect.
 
-Không nên chỉ nhìn tên HTTP method để kết luận implementation đã lũy đẳng. Ví dụ:
+Do not rely solely on the HTTP method name to conclude an implementation is idempotent. For example:
 
-- `PUT /users/42` đặt `displayName` thành `An` có thể lũy đẳng nếu gửi lại vẫn giữ nguyên giá trị đó.
-- Nếu mỗi lần PUT lại tăng `version`, gửi email hoặc cộng điểm thưởng, implementation đã tạo thêm tác dụng phụ.
-- `PATCH /carts/42` với thao tác “đặt số lượng thành 3” có thể lũy đẳng.
-- `PATCH /accounts/42` với thao tác “tăng số dư thêm 100” không lũy đẳng; gửi lại sẽ tăng thêm lần nữa.
+- `PUT /users/42` setting `displayName` to `An` can be idempotent if resending it preserves that same value.
+- If every PUT also increments `version`, sends an email, or awards loyalty points, the implementation introduces additional side effects.
+- `PATCH /carts/42` with the operation "set quantity to 3" can be idempotent.
+- `PATCH /accounts/42` with the operation "increase balance by 100" is not idempotent; resending it will add the amount again.
 
-Hãy thiết kế theo ý nghĩa của thao tác và trạng thái dữ liệu, không dựa vào việc client hứa chỉ gửi một lần.
+Design around the semantics of the operation and data state rather than relying on the client promising to send a request only once.
 
-## 3. Vì sao client không biết chắc request đã thành công?
+## 3. Why Clients Cannot Be Sure a Request Succeeded
 
-Một request đi qua client, mạng, proxy/gateway, API server, cơ sở dữ liệu và có thể thêm nhiều dịch vụ bên ngoài. Lỗi có thể xảy ra ở bất kỳ đoạn nào. Đặc biệt, timeout chỉ cho biết client không nhận được kết quả đúng hạn; nó không chứng minh server chưa thực hiện thao tác.
+A request traverses the client, network, proxies/gateways, API server, database, and potentially multiple external services. Failures can occur at any hop. In particular, a timeout only tells the client it did not receive a response in time; it does not prove the server did not execute the operation.
 
 ```mermaid
 sequenceDiagram
@@ -52,58 +52,58 @@ sequenceDiagram
     participant D as Database
     participant P as Payment Provider
     C->>A: POST /payments
-    A->>D: Lưu yêu cầu thanh toán
-    D-->>A: Commit thành công
+    A->>D: Save payment request
+    D-->>A: Commit succeeded
     A->>P: Capture payment
-    P-->>A: Đã trừ tiền
-    Note over A,C: Kết nối bị ngắt trước khi response về client
+    P-->>A: Funds charged
+    Note over A,C: Connection drops before response reaches client
     C--xA: Timeout
-    Note over C: Client không biết giao dịch đã hoàn tất hay chưa
+    Note over C: Client does not know if transaction completed
     C->>A: Retry request
-    A-->>C: Trả lại kết quả của thao tác cũ
+    A-->>C: Return result of previous operation
 ```
 
-Nếu client tạo một thao tác mới cho lần retry, server có thể tạo hai khoản thanh toán. Nếu client gửi lại cùng một định danh thao tác và server nhận ra đó là lần lặp, server có thể trả lại kết quả đã lưu mà không thực hiện thanh toán lần nữa.
+If the client initiates a brand-new operation for the retry, the server could create two payments. If the client resends the same operation identifier and the server recognizes it as a repeat, the server can return the stored result without charging again.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish between:
 
-- **Request attempt:** một lần gửi qua mạng. Mỗi lần thử có thể có request ID riêng để truy vết.
-- **Logical operation:** một ý định nghiệp vụ duy nhất, ví dụ “thanh toán đơn hàng ORD-100”. Mọi lần retry của ý định đó phải dùng chung idempotency key.
+- **Request attempt:** a single transmission over the network. Each attempt may have its own request ID for tracing.
+- **Logical operation:** a single business intent, such as "pay for order ORD-100". Every retry of that intent must share the same idempotency key.
 
-Request ID giúp tìm log của từng lần gọi. Idempotency key giúp nhận diện các lần gọi thuộc cùng một thao tác nghiệp vụ. Hai giá trị này không thay thế cho nhau.
+The request ID helps locate logs for each individual call. The idempotency key helps identify calls belonging to the same business operation. These two values are not interchangeable.
 
-## 4. Khi nào nên retry?
+## 4. When Should You Retry?
 
-Retry chỉ phù hợp khi lỗi có khả năng tạm thời và thao tác có thể được gửi lại an toàn. Retry vô điều kiện có thể nhân đôi tác dụng phụ, làm tăng tải đúng lúc hệ thống đang quá tải hoặc tạo ra một vòng lặp lỗi giữa các dịch vụ.
+Retries are only appropriate when the error is likely transient and the operation can be safely resent. Unconditional retries can duplicate side effects, increase load precisely when the system is already overloaded, or trigger a failure loop across services.
 
-| Tình huống | Cách xử lý thường dùng | Lý do |
+| Scenario | Common Handling | Rationale |
 |---|---|---|
-| Lỗi kết nối trước khi nhận được response | Có thể retry có giới hạn | Kết quả có thể chưa rõ; vẫn cần idempotency nếu request có thể đã tới server. |
-| Timeout khi chờ response | Retry cùng idempotency key nếu API hỗ trợ | Server có thể đã hoàn thành thao tác. |
-| `408 Request Timeout` | Có thể retry có giới hạn | Request có thể chưa được xử lý đầy đủ; cần xét ngữ cảnh gateway và API. |
-| `429 Too Many Requests` | Tôn trọng `Retry-After`, giảm tốc độ | Server đang áp dụng hạn mức. |
-| `502`, `503`, `504` | Có thể retry có giới hạn nếu thao tác an toàn | Thường là lỗi gateway, dịch vụ tạm thời không sẵn sàng hoặc timeout upstream. |
-| `400`, `401`, `403`, `404`, `422` | Thông thường không retry tự động | Request sai, chưa xác thực, không có quyền, không tìm thấy tài nguyên hoặc dữ liệu không hợp lệ cần được xử lý trước. |
-| `409 Conflict` | Không retry mù quáng | Trạng thái nghiệp vụ hoặc key có thể đang xung đột; cần đọc chi tiết lỗi và trạng thái tài nguyên. |
+| Connection error before receiving a response | May retry with limits | Outcome may be unknown; still requires idempotency if the request may have reached the server. |
+| Timeout while waiting for a response | Retry with the same idempotency key if the API supports it | The server may have already completed the operation. |
+| `408 Request Timeout` | May retry with limits | Request may not have been fully processed; consider gateway and API context. |
+| `429 Too Many Requests` | Respect `Retry-After`, back off | The server is enforcing rate limits. |
+| `502`, `503`, `504` | May retry with limits if the operation is safe | Typically gateway errors, temporary service unavailability, or upstream timeouts. |
+| `400`, `401`, `403`, `404`, `422` | Usually do not retry automatically | Malformed request, unauthenticated, unauthorized, resource not found, or invalid data must be addressed first. |
+| `409 Conflict` | Do not retry blindly | Business state or key may be in conflict; inspect error details and resource state. |
 
-Đây là hướng dẫn phổ biến, không phải quy tắc tuyệt đối cho mọi API. Client cần hiểu hợp đồng lỗi của endpoint. Một số hệ thống có thể định nghĩa riêng trường hợp retry được; response `500` cũng không tự chứng minh thao tác chưa tạo tác dụng phụ.
+These are general guidelines, not absolute rules for every API. Clients must understand the endpoint's error contract. Some systems may define specific retryable cases; a `500` response also does not prove the operation produced no side effects.
 
-### Chính sách retry có giới hạn
+### Bounded Retry Policies
 
-- Chỉ retry lỗi được xác định là tạm thời.
-- Đặt giới hạn số lần thử và tổng thời gian chờ theo deadline của thao tác.
-- Dùng exponential backoff: khoảng chờ tăng dần theo số lần thử; thêm jitter ngẫu nhiên để các client không đồng loạt retry cùng thời điểm.
-- Tôn trọng `Retry-After` nếu server trả về và giá trị phù hợp với deadline của client.
-- Không retry liên tục ở nhiều tầng cùng lúc. Nếu client, gateway và service đều tự retry, số request thực tế có thể nhân lên nhanh chóng.
-- Dừng retry khi thao tác đã có kết quả cuối cùng, khi dữ liệu đầu vào cần sửa hoặc khi người dùng phải quyết định bước tiếp theo.
+- Only retry errors known to be transient.
+- Cap the maximum number of attempts and total wait time according to the operation deadline.
+- Use exponential backoff: increase wait intervals with each attempt, and add random jitter so clients do not retry simultaneously in lockstep.
+- Respect `Retry-After` if returned by the server and compatible with the client's deadline.
+- Avoid cascading retries across multiple layers simultaneously. If the client, gateway, and service all retry independently, actual request volume can multiply rapidly.
+- Stop retrying once the operation reaches a final outcome, when input data needs correction, or when user intervention is required.
 
-Ví dụ, một client có thể chờ khoảng 200 ms, 400 ms, 800 ms rồi tăng dần đến một mức trần, cộng jitter và dừng sau một số lần thử. Các con số phải được chọn theo latency, deadline và khả năng chịu tải thực tế của dịch vụ.
+For example, a client might wait roughly 200 ms, 400 ms, 800 ms up to a cap, adding jitter and stopping after a fixed number of attempts. Numbers must be chosen based on actual service latency, deadlines, and load capacity.
 
-## 5. Idempotency key cho thao tác tạo hoặc thực hiện hành động
+## 5. Idempotency Keys for Create or Action Operations
 
-Với `POST` hoặc một `PATCH` không lũy đẳng tự nhiên, API có thể hỗ trợ một key do client tạo cho mỗi ý định nghiệp vụ. Một quy ước phổ biến là truyền header `Idempotency-Key`:
+For `POST` or a `PATCH` that is not naturally idempotent, the API can support a client-generated key per business intent. A common convention is the `Idempotency-Key` header:
 
-Client nên tạo key duy nhất, khó trùng cho mỗi logical operation (ví dụ UUID ngẫu nhiên), tránh nhúng thông tin cá nhân vào key. Key có thể được ghi log ở dạng đã che hoặc fingerprint để đối chiếu, nhưng không được dùng thay token xác thực.
+The client should generate a unique, collision-resistant key for each logical operation (such as a random UUID), avoiding embedding personal data in the key. Keys may be logged in masked or fingerprinted form for correlation, but must never be used in place of an authentication token.
 
 ```http
 POST /api/payments HTTP/1.1
@@ -118,19 +118,19 @@ Content-Type: application/json
 }
 ```
 
-Nếu client timeout và muốn thử lại cùng thao tác, client gửi lại cùng key và cùng dữ liệu nghiệp vụ. Khi người dùng chủ động tạo một khoản thanh toán mới, đó là một logical operation khác và phải có key mới.
+If the client times out and wants to retry the same operation, it resends the same key and the same business payload. When the user intentionally initiates a new payment, that is a separate logical operation and must use a new key.
 
-### Quy trình xử lý ở server
+### Server Processing Workflow
 
-1. Xác thực request và kiểm tra quyền của principal trên chức năng, đối tượng và tenant liên quan.
-2. Kiểm tra định dạng, độ dài và phạm vi của idempotency key. Key phải được ràng buộc với principal/tenant và loại thao tác; không dùng key như thông tin xác thực.
-3. Chuẩn hóa dữ liệu nghiệp vụ và tạo request fingerprint (ví dụ hash của method, endpoint, principal/tenant và payload đã chuẩn hóa).
-4. Thử tạo bản ghi idempotency với ràng buộc duy nhất cho phạm vi key.
-5. Nếu key mới, ghi nhận thao tác và xử lý nghiệp vụ theo cơ chế nguyên tử phù hợp.
-6. Nếu key đã tồn tại và fingerprint giống nhau, không chạy lại tác dụng phụ; trả kết quả đã lưu hoặc thông tin thao tác đang xử lý.
-7. Nếu key đã tồn tại nhưng fingerprint khác nhau, từ chối request, thường bằng `409 Conflict`, vì một key không được đại diện cho hai ý định khác nhau.
+1. Authenticate the request and verify the principal's permissions on the relevant function, object, and tenant.
+2. Validate the format, length, and scope of the idempotency key. The key must be bound to the principal/tenant and operation type; never use the key as an authentication credential.
+3. Canonicalize the business payload and compute a request fingerprint (e.g., a hash of method, endpoint, principal/tenant, and canonicalized payload).
+4. Attempt to create an idempotency record with a uniqueness constraint for the key scope.
+5. If the key is new, record the operation and execute the business logic using an appropriate atomic mechanism.
+6. If the key already exists and the fingerprint matches, do not re-execute side effects; return the saved result or report that the operation is still in progress.
+7. If the key already exists but the fingerprint differs, reject the request—typically with `409 Conflict`—because one key must not represent two different intents.
 
-Một bảng lưu trạng thái có thể có cấu trúc như sau (ví dụ PostgreSQL):
+A state storage table might have the following structure (PostgreSQL example):
 
 ```sql
 CREATE TABLE idempotency_record (
@@ -149,23 +149,23 @@ CREATE TABLE idempotency_record (
 );
 ```
 
-`operation` cần phân biệt các thao tác có ý nghĩa khác nhau, chẳng hạn `payment.create` và `refund.create`. `request_hash` giúp phát hiện việc dùng lại key với payload khác. `state` có thể là `IN_PROGRESS`, `COMPLETED` hoặc một trạng thái lỗi đã được định nghĩa rõ. Không lưu dữ liệu nhạy cảm trong response nếu không cần; nếu phải lưu, cần kiểm soát quyền truy cập, thời hạn lưu và mã hóa phù hợp.
+`operation` should distinguish operations with different semantics, such as `payment.create` and `refund.create`. `request_hash` detects key reuse with a different payload. `state` can be `IN_PROGRESS`, `COMPLETED`, or a clearly defined error state. Do not store sensitive data in saved responses unless necessary; if required, enforce access controls, retention limits, and appropriate encryption.
 
-### Xử lý request lặp và request đồng thời
+### Handling Repeated and Concurrent Requests
 
-Hai request cùng key có thể đến gần như đồng thời. Kiểm tra “đã tồn tại chưa?” rồi mới insert mà không có ràng buộc duy nhất sẽ tạo race condition: cả hai request đều thấy chưa có bản ghi và cùng thực hiện nghiệp vụ.
+Two requests with the same key can arrive nearly simultaneously. Checking "does it exist yet?" before inserting without a uniqueness constraint creates a race condition: both requests observe no record and both execute the business action.
 
-Hãy dùng unique constraint hoặc cơ chế khóa nguyên tử ở nơi lưu idempotency record. Chỉ một request được quyền tạo và sở hữu thao tác mới. Request còn lại phải đọc trạng thái đã được tạo:
+Use a unique constraint or atomic locking mechanism in the idempotency store. Only one request wins the right to create and own the new operation. The remaining request must read the created state:
 
-- `COMPLETED`: xác minh quyền đọc kết quả rồi trả lại kết quả đã lưu.
-- `IN_PROGRESS`: chờ trong giới hạn hợp lý, hoặc trả response cho biết thao tác đang xử lý (ví dụ `202 Accepted` hay `409 Conflict` theo hợp đồng API) kèm hướng dẫn tra cứu/retry.
-- Cùng key nhưng khác fingerprint: trả lỗi xung đột và không thực hiện tác dụng phụ.
+- `COMPLETED`: verify permission to read the result, then return the stored result.
+- `IN_PROGRESS`: wait within a reasonable bound, or return a response indicating the operation is in progress (e.g., `202 Accepted` or `409 Conflict` per the API contract) with instructions for polling/retrying.
+- Same key but different fingerprint: return a conflict error and perform no side effects.
 
-Phần ghi nhận key và thay đổi dữ liệu nghiệp vụ nên nằm trong cùng transaction cơ sở dữ liệu khi chúng thuộc cùng một database. Nếu ghi key thành công nhưng nghiệp vụ thất bại, hoặc nghiệp vụ thành công nhưng key chưa được đánh dấu hoàn tất, trạng thái có thể bị kẹt hoặc bị chạy lặp. Cần định nghĩa rõ cách phục hồi cho từng trạng thái và bảo đảm chuyển trạng thái nguyên tử ở mức có thể.
+Recording the key and mutating business data should occur within the same database transaction when both live in the same database. If recording the key succeeds while business logic fails, or business logic succeeds before the key is marked complete, state can get stuck or execute twice. Clearly define recovery rules for every state and ensure atomic state transitions wherever possible.
 
-### Ví dụ điều phối ở tầng service
+### Service-Layer Orchestration Example
 
-Đoạn mã dưới đây minh họa hợp đồng của service; chi tiết transaction, unique constraint và xử lý cạnh tranh phải được hiện thực trong repository/database:
+The code snippet below illustrates the service contract; transaction boundaries, unique constraints, and concurrency handling must be implemented in the repository/database:
 
 ```java
 public PaymentResult createPayment(
@@ -199,70 +199,70 @@ public PaymentResult createPayment(
 }
 ```
 
-`reserve` không thể chỉ là một lần SELECT rồi INSERT thông thường; nó phải bảo đảm chỉ một request thắng quyền tạo key. `startOnce` cần ghi trạng thái nghiệp vụ và kết quả theo transaction/state machine. Ví dụ này cũng kiểm tra quyền trước khi trả kết quả cũ để tránh người đã mất quyền vẫn đọc được dữ liệu chỉ vì biết key.
+`reserve` cannot simply be a plain SELECT followed by an INSERT; it must guarantee that only one request wins creation of the key. `startOnce` must persist business state and results using transactions or a state machine. This example also checks authorization before returning a saved result so that a caller whose permissions were revoked cannot read data merely by knowing the key.
 
-## 6. Giao dịch nhiều dịch vụ và tác dụng phụ bên ngoài
+## 6. Multi-Service Transactions and External Side Effects
 
-Một database transaction không thể tự bảo đảm một thao tác ở cổng thanh toán, dịch vụ email hoặc hệ thống kho chỉ chạy một lần. Giả sử API gọi nhà cung cấp thanh toán, nhà cung cấp đã capture tiền nhưng kết nối bị timeout. API không biết chắc kết quả và nếu gửi một lệnh capture mới, khách hàng có thể bị trừ tiền lần nữa.
+A single database transaction cannot by itself guarantee that an operation at a payment gateway, email service, or inventory system runs only once. Suppose the API calls a payment provider, the provider captures the funds, and the connection times out. The API cannot be sure of the result, and if it sends a new capture command, the customer could be charged again.
 
-Các biện pháp thường dùng:
+Common countermeasures:
 
-- **Lan truyền idempotency key:** nếu nhà cung cấp hỗ trợ, gửi cùng key cho mọi lần retry của cùng một logical operation.
-- **Transactional outbox:** trong một transaction, lưu thay đổi nghiệp vụ và một outbox event. Worker gửi event sau commit; event có ID ổn định để downstream deduplicate.
-- **Idempotent consumer:** consumer lưu event ID hoặc business operation ID đã xử lý với unique constraint; nhận lại cùng event thì không áp dụng tác dụng phụ lần nữa.
-- **Đối soát trạng thái:** khi kết quả bên ngoài không rõ, tra cứu giao dịch theo mã tham chiếu trước khi quyết định gửi lại.
-- **State machine:** mô hình hóa `PENDING`, `PROCESSING`, `SUCCEEDED`, `FAILED` hoặc trạng thái phù hợp; quy định chuyển trạng thái và cách phục hồi khi worker dừng giữa chừng.
+- **Propagate idempotency keys:** if the provider supports them, send the same key on every retry of the same logical operation.
+- **Transactional outbox:** in one transaction, save the business change and an outbox event. A worker sends the event after commit; the event carries a stable ID so downstream consumers can deduplicate.
+- **Idempotent consumer:** consumers store processed event IDs or business operation IDs with a unique constraint; receiving the same event again does not reapply side effects.
+- **State reconciliation:** when an external outcome is uncertain, query the transaction by reference ID before deciding to resend.
+- **State machine:** model `PENDING`, `PROCESSING`, `SUCCEEDED`, `FAILED`, or appropriate states; define valid transitions and recovery logic if a worker crashes mid-flight.
 
-Nếu dịch vụ ngoài không hỗ trợ idempotency và cũng không có API tra cứu kết quả đáng tin cậy, hệ thống không thể tự khẳng định retry là an toàn sau một timeout không rõ kết quả. Khi đó cần thiết kế mã tham chiếu duy nhất, quy trình đối soát hoặc xử lý thủ công/compensation theo nghiệp vụ.
+If an external service neither supports idempotency nor provides a reliable status lookup API, the system cannot automatically guarantee that retrying after an ambiguous timeout is safe. In that case, design unique business reference IDs, reconciliation workflows, or manual review/business compensation processes.
 
-Không nên tuyên bố hệ thống có “exactly once” chỉ vì đã thêm idempotency key. Trong thực tế, message hoặc request có thể được giao nhiều lần; hệ thống tạo hiệu ứng gần như một lần bằng cách deduplicate và lưu trạng thái bền vững trong một phạm vi, thời hạn và hợp đồng xác định.
+Do not claim a system has "exactly once" semantics merely because you added an idempotency key. In practice, messages or requests can still be delivered multiple times; the system achieves an effectively-once outcome through deduplication and durable state within a defined scope, retention window, and contract.
 
-## 7. Các rủi ro bảo mật và toàn vẹn dữ liệu
+## 7. Security and Data Integrity Risks
 
-Idempotency key là dữ liệu đầu vào do client cung cấp. Thiết kế sai có thể tạo thêm lỗ hổng:
+An idempotency key is client-supplied input. Flawed designs can introduce vulnerabilities:
 
-- **Replay giữa người dùng hoặc tenant:** nếu key chỉ được tìm theo chuỗi key toàn cục, user khác có thể đoán hoặc lấy key rồi đọc response của thao tác trước. Hãy scope key theo tenant, principal và operation; kiểm tra quyền trên tài nguyên trước khi trả kết quả đã lưu.
-- **Dùng lại key với payload khác:** nếu không so sánh fingerprint, client hoặc attacker có thể vô tình/ cố ý biến key cũ thành một lệnh khác. Từ chối trường hợp này.
-- **Key bị coi như bí mật:** key không thay thế access token, chữ ký hay authorization. Ai có key cũng không mặc nhiên có quyền xem kết quả.
-- **Tấn công làm đầy kho key:** attacker tạo vô số key khác nhau để tăng dung lượng lưu trữ. Giới hạn kích thước key, số thao tác, tốc độ tạo record và thời gian lưu; áp dụng quota theo principal/tenant.
-- **Rò rỉ dữ liệu trong response đã lưu:** response có thể chứa dữ liệu cá nhân hoặc thông tin thanh toán. Chỉ lưu trường cần thiết, bảo vệ dữ liệu và kiểm tra lại quyền khi replay.
-- **Xóa record quá sớm:** nếu TTL ngắn hơn cửa sổ retry thực tế, một request đến muộn có thể bị coi là thao tác mới. Thời hạn phải phù hợp với nghiệp vụ; giao dịch giá trị cao nên có unique business reference hoặc ràng buộc lâu dài.
-- **Lỗi trạng thái treo:** worker hoặc server chết khi record đang `IN_PROGRESS`. Cần lease/timeout, cơ chế phục hồi và đối soát; không xóa record một cách tùy tiện rồi chạy lại tác dụng phụ.
-- **Retry storm:** nhiều client retry đồng thời có thể làm hệ thống quá tải. Dùng backoff, jitter, rate limit, concurrency limit và circuit breaker phù hợp.
+- **Cross-user or cross-tenant replay:** if keys are looked up globally by key string alone, another user could guess or obtain a key and read the response of an earlier operation. Scope keys by tenant, principal, and operation; check resource permissions before returning saved results.
+- **Reusing a key with a different payload:** without comparing fingerprints, a client or attacker could accidentally or intentionally turn an old key into a different command. Reject such requests.
+- **Treating keys as secrets:** keys do not replace access tokens, signatures, or authorization. Possessing a key never implies permission to view the result.
+- **Key-store exhaustion attacks:** an attacker sends countless distinct keys to bloat storage. Restrict key size, operation count, record creation rate, and retention TTL; apply per-principal/tenant quotas.
+- **Data leakage in stored responses:** responses may contain personal or payment data. Store only necessary fields, protect stored data, and re-verify permissions on replay.
+- **Expiring records too early:** if the TTL is shorter than the real retry window, a delayed request may be treated as a new operation. Retention must match business requirements; high-value transactions should use unique business references or long-lived constraints.
+- **Stuck in-progress states:** a worker or server crashes while a record is `IN_PROGRESS`. Use leases/timeouts, recovery mechanisms, and reconciliation; never arbitrarily delete records and rerun side effects.
+- **Retry storms:** many clients retrying simultaneously can overwhelm the system. Use backoff, jitter, rate limits, concurrency limits, and circuit breakers appropriately.
 
-Không dùng một key duy nhất cho mọi thao tác của user. Mỗi logical operation cần key riêng; cùng key chỉ được dùng lại cho các lần thử của chính thao tác đó. Cũng không nhận một key do client cung cấp mà không giới hạn độ dài và định dạng.
+Never reuse a single key across all operations for a user. Each logical operation needs its own key; the same key may only be reused across retry attempts of that exact operation. Also never accept client-supplied keys without length and format validation.
 
-## 8. Kiểm thử idempotency và retry
+## 8. Testing Idempotency and Retries
 
-Kiểm thử cần xác nhận trạng thái và tác dụng phụ, không chỉ kiểm tra response code. Với một endpoint tạo thanh toán, có thể xây dựng các ca sau:
+Testing must verify resulting state and side effects, not just response codes. For a payment creation endpoint, you can build the following test cases:
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi |
+| Test Case | Action | Expected Result |
 |---|---|---|
-| Retry tuần tự | Gửi hai request cùng key và cùng payload. | Chỉ một payment/business operation được tạo; lần sau nhận kết quả cũ hoặc trạng thái đã xử lý. |
-| Retry đồng thời | Gửi nhiều request cùng key gần như cùng lúc. | Unique constraint/lock chỉ cho một request khởi tạo tác dụng phụ. |
-| Khác payload | Dùng lại key nhưng đổi amount hoặc order ID. | Bị từ chối, không tạo thao tác thứ hai. |
-| Khác principal | User B dùng key của User A. | Không đọc được kết quả của A và không ảnh hưởng thao tác của A. |
-| Khác tenant | Tenant B dùng cùng chuỗi key với tenant A. | Hai phạm vi được cách ly theo chính sách; không rò dữ liệu chéo tenant. |
-| Timeout sau commit | Server hoàn tất nghiệp vụ nhưng response bị làm mất. | Retry cùng key không lặp tác dụng phụ. |
-| Server dừng giữa chừng | Dừng worker ở các điểm trước/sau khi gọi dịch vụ ngoài. | Khôi phục theo state machine, đối soát và cơ chế deduplicate. |
-| Hết hạn key | Gửi lại sau khi record hết TTL. | Hành vi phù hợp hợp đồng lưu giữ; giao dịch quan trọng vẫn được bảo vệ bởi business reference nếu cần. |
-| Quá tải | Nhiều client retry khi server trả `429` hoặc `503`. | Client tôn trọng backoff/Retry-After; server không bị khuếch đại tải vô hạn. |
+| Sequential retry | Send two requests with the same key and same payload. | Only one payment/business operation is created; the second returns the stored result or processed state. |
+| Concurrent retry | Send multiple requests with the same key nearly simultaneously. | Unique constraint/lock allows only one request to initiate side effects. |
+| Different payload | Reuse the key while changing amount or order ID. | Rejected; no second operation created. |
+| Different principal | User B uses User A's key. | Cannot read A's result and cannot affect A's operation. |
+| Different tenant | Tenant B uses the same key string as Tenant A. | Both scopes are isolated per policy; no cross-tenant data leakage. |
+| Timeout after commit | Server completes business logic but response is lost. | Retrying with the same key does not repeat side effects. |
+| Mid-execution server crash | Kill worker before/after calling an external service. | Recovers via state machine, reconciliation, and deduplication. |
+| Expired key | Resend after record TTL expires. | Behavior matches retention contract; critical transactions remain protected by business references if needed. |
+| Overload | Multiple clients retry when server returns `429` or `503`. | Clients respect backoff/Retry-After; server load is not amplified unboundedly. |
 
-Nên kiểm tra thêm số lần gọi nhà cung cấp bên ngoài, số bản ghi được tạo, số lần trừ tiền, số email phát đi và số lần chuyển trạng thái. Những số liệu này chứng minh tác dụng phụ có thực sự chỉ xảy ra một lần trong phạm vi thiết kế hay không.
+Also verify metrics such as external provider call counts, database records created, number of charges, emails dispatched, and state transitions. These metrics prove whether side effects truly happened only once within the design scope.
 
-## 9. Checklist thiết kế endpoint có retry
+## 9. Checklist for Designing Retryable Endpoints
 
-- [ ] Đã xác định method và hiệu ứng nghiệp vụ; endpoint có lũy đẳng tự nhiên hay cần idempotency key?
-- [ ] Client có phân biệt request attempt với logical operation và dùng lại cùng key khi retry?
-- [ ] API có xác thực, phân quyền chức năng, đối tượng, thuộc tính và tenant trước khi xử lý hoặc trả kết quả cũ?
-- [ ] Key được scope theo principal/tenant/operation và có giới hạn định dạng, kích thước, tốc độ tạo?
-- [ ] Payload được chuẩn hóa và fingerprint; cùng key với payload khác bị từ chối?
-- [ ] Việc tạo key và thay đổi dữ liệu được bảo vệ trước race condition bằng transaction, unique constraint hoặc khóa phù hợp?
-- [ ] Request đồng thời và trạng thái `IN_PROGRESS` có hợp đồng phản hồi, timeout và phục hồi rõ ràng?
-- [ ] Tác dụng phụ ngoài được deduplicate, truyền key, ghi outbox hoặc đối soát trạng thái?
-- [ ] TTL đủ dài so với cửa sổ retry và yêu cầu nghiệp vụ; dữ liệu lưu trữ được bảo vệ?
-- [ ] Client retry có giới hạn, backoff, jitter, deadline và tôn trọng `Retry-After`?
-- [ ] Có kiểm thử timeout sau commit, retry đồng thời, payload khác, principal khác và lỗi giữa chừng?
-- [ ] Log/metric có thể truy vết từng request attempt và logical operation mà không làm lộ token hoặc dữ liệu nhạy cảm?
+- [ ] Methods and business effects are defined; clarified whether the endpoint is naturally idempotent or requires an idempotency key.
+- [ ] Clients distinguish request attempts from logical operations and reuse the same key on retries.
+- [ ] The API authenticates and authorizes at the functional, object, property, and tenant levels before processing or returning stored results.
+- [ ] Keys are scoped by principal/tenant/operation with format, size, and creation-rate limits.
+- [ ] Payloads are canonicalized and fingerprinted; reusing a key with a different payload is rejected.
+- [ ] Key creation and data mutations are protected against race conditions via transactions, unique constraints, or appropriate locks.
+- [ ] Concurrent requests and `IN_PROGRESS` states have explicit response contracts, timeouts, and recovery logic.
+- [ ] External side effects are deduplicated, key-propagated, recorded via outbox, or reconciled.
+- [ ] TTL is long enough for the retry window and business requirements; stored data is protected.
+- [ ] Client retries enforce limits, backoff, jitter, deadlines, and respect `Retry-After`.
+- [ ] Tests cover timeouts after commit, concurrent retries, altered payloads, different principals, and mid-flight failures.
+- [ ] Logs and metrics trace individual request attempts and logical operations without leaking tokens or sensitive data.
 
-Idempotency giúp một thao tác nghiệp vụ giữ được cùng hiệu ứng khi request bị gửi lại. Retry giúp hệ thống phục hồi trước lỗi tạm thời. Chỉ khi hai cơ chế được thiết kế cùng với xác thực, phân quyền, transaction, kiểm soát tài nguyên và giám sát, API mới có thể xử lý lỗi mạng mà không biến một lần timeout thành nhiều lần trừ tiền, tạo đơn hoặc thực hiện tác dụng phụ.
+Idempotency ensures a business operation preserves the same effect when a request is resent. Retries help systems recover from transient errors. Only when both mechanisms are designed alongside authentication, authorization, transactions, resource controls, and monitoring can an API handle network failures without turning a single timeout into multiple charges, duplicate orders, or repeated side effects.

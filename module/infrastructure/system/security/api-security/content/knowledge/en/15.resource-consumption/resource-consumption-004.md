@@ -1,234 +1,234 @@
-# Giới hạn CPU, memory, connection và queue
+# Limiting CPU, Memory, Connections, and Queues
 
-## 1. Vì sao API phải giới hạn tài nguyên?
+## 1. Why must APIs limit resources?
 
-Một API có thể xác thực và phân quyền đúng nhưng vẫn bị khai thác để làm cạn năng lực hệ thống. Người gọi không cần gửi dữ liệu độc hại hoặc vượt qua validation; chỉ cần gửi nhiều request hợp lệ, request có kích thước lớn, truy vấn phức tạp hoặc thao tác khiến server gọi nhiều dịch vụ phía sau.
+An API can authenticate and authorize requests properly yet still be exploited to exhaust system capacity. Callers do not need to send malicious payloads or bypass validation; simply sending many legitimate requests, large requests, complex queries, or operations that trigger many backend calls is enough.
 
-Mỗi request tiêu thụ một phần tài nguyên: CPU để parse, tính toán và mã hóa; memory để giữ body, object graph và response; connection để truy cập database hoặc dependency; thread/worker để thực thi; queue slot để chờ xử lý; bandwidth và storage để truyền hoặc giữ dữ liệu. Nếu không có giới hạn, một client hoặc tenant có thể chiếm hết năng lực dùng chung và làm các request bình thường bị chậm hoặc thất bại.
+Every request consumes a slice of resources: CPU to parse, compute, and encrypt; memory to hold bodies, object graphs, and responses; connections to reach databases or dependencies; threads/workers to execute; queue slots to wait for processing; and bandwidth and storage to transfer or retain data. Without limits, one client or tenant can monopolize shared capacity and cause normal requests to slow down or fail.
 
-Rủi ro không chỉ là denial of service. Hệ thống quá tải còn có thể:
+The risk is not limited to denial of service. An overloaded system can also:
 
-- Làm timeout dây chuyền, khiến client và các service retry đồng loạt.
-- Giữ connection database quá lâu, khiến pool cạn và các luồng nghiệp vụ khác không thể truy cập dữ liệu.
-- Tạo hàng đợi lớn, giữ payload nhạy cảm lâu hơn và làm tăng thời gian hoàn thành công việc.
-- Gây OOM kill, restart liên tục hoặc mất tác vụ chưa được lưu bền vững.
-- Làm tăng chi phí cloud, database, API nhà cung cấp và lưu trữ.
-- Khiến một tenant gây ảnh hưởng đến độ sẵn sàng của các tenant khác.
+- Cause cascading timeouts, prompting clients and services to retry simultaneously.
+- Hold database connections too long, exhausting pools and blocking other business flows from accessing data.
+- Build large queues, retaining sensitive payloads longer and increasing task completion times.
+- Trigger OOM kills, continuous restarts, or loss of unpersisted tasks.
+- Inflate cloud, database, vendor API, and storage bills.
+- Cause one tenant to degrade availability for other tenants.
 
-Giới hạn tài nguyên là một phần của threat model API. Mỗi endpoint cần có ngân sách thực thi phù hợp với nghiệp vụ, đầu vào và dependency mà nó kích hoạt. Một con số request/giây chung không đủ để bảo vệ mọi tài nguyên.
+Resource limits are part of the API threat model. Each endpoint needs an execution budget tailored to its business logic, inputs, and triggered dependencies. A single global requests-per-second figure is not enough to protect all resources.
 
-## 2. Phân biệt các loại giới hạn
+## 2. Distinguishing types of limits
 
-Các cơ chế dưới đây bổ sung cho nhau:
+The mechanisms below complement one another:
 
-| Cơ chế | Giới hạn điều gì? | Ví dụ |
+| Mechanism | What does it limit? | Example |
 |---|---|---|
-| Request size limit | Dung lượng đầu vào | Body tối đa 1 MB |
-| Work/complexity limit | Công việc mà một request được phép yêu cầu | Tối đa 100 dòng, 5 bộ lọc, độ sâu truy vấn 4 |
-| Rate limit | Tốc độ request trong một khoảng thời gian | Tối đa 20 request/giây |
-| Quota | Tổng lượng sử dụng trong một chu kỳ | Tối đa 10.000 lượt export/tháng |
-| Concurrency limit | Số công việc đang chạy đồng thời | Tối đa 4 báo cáo đang xử lý cho một tenant |
-| Connection limit | Số kết nối tới tài nguyên | Giới hạn connection pool tới database |
-| Queue capacity | Số công việc được phép chờ | Hàng đợi tối đa 500 tác vụ |
-| Timeout/deadline | Thời gian tối đa để hoàn tất một bước hoặc toàn request | Truy vấn database tối đa 2 giây |
-| CPU/memory limit | Tài nguyên tính toán của process/container | CPU quota và memory limit theo workload |
-| Egress/bandwidth limit | Lưu lượng ra ngoài | Giới hạn tải xuống hoặc gọi dependency |
+| Request size limit | Input volume | Maximum 1 MB body |
+| Work/complexity limit | Work a single request may ask for | Maximum 100 rows, 5 filters, query depth 4 |
+| Rate limit | Request rate within a time window | Maximum 20 requests/second |
+| Quota | Total usage over a cycle | Maximum 10,000 exports/month |
+| Concurrency limit | Tasks running simultaneously | Maximum 4 active reports per tenant |
+| Connection limit | Connections to a resource | Database connection pool cap |
+| Queue capacity | Tasks allowed to wait | Maximum queue of 500 tasks |
+| Timeout/deadline | Maximum time to finish a step or full request | Maximum 2 seconds for a database query |
+| CPU/memory limit | Process/container compute resources | CPU quota and memory limit per workload |
+| Egress/bandwidth limit | Outbound traffic | Download or dependency call caps |
 
-Rate limit trả lời “được gửi nhanh đến mức nào”; concurrency limit trả lời “được chạy bao nhiêu việc cùng lúc”; queue capacity trả lời “được giữ bao nhiêu việc đang chờ”; timeout trả lời “được giữ tài nguyên trong bao lâu”. Không cơ chế nào thay thế các cơ chế còn lại.
+Rate limits answer "how fast can requests arrive"; concurrency limits answer "how many tasks can run at once"; queue capacity answers "how many tasks can wait"; timeouts answer "how long can resources be held." No single mechanism replaces the others.
 
-Ví dụ, giới hạn 10 request/giây vẫn có thể gây quá tải nếu mỗi request giữ một database connection trong 30 giây. Ngược lại, chỉ giới hạn 10 connection cũng chưa đủ nếu mỗi request tạo hàng nghìn truy vấn tuần tự hoặc chiếm CPU trong thời gian dài.
+For example, a limit of 10 requests/second can still cause overload if each request holds a database connection for 30 seconds. Conversely, limiting to 10 connections is still insufficient if each request issues thousands of sequential queries or hogs CPU for a long time.
 
-## 3. Lập ngân sách tài nguyên theo endpoint
+## 3. Setting a resource budget per endpoint
 
-Trước khi chọn ngưỡng, hãy mô tả đường đi thực tế của request. Một request có thể đi qua gateway, application service, database, cache, message broker, object storage và API bên ngoài. Từng bước có mức tiêu thụ và giới hạn riêng.
+Before picking thresholds, trace the actual path of a request. A request may traverse a gateway, application service, database, cache, message broker, object storage, and external APIs. Each step has its own consumption profile and limits.
 
-Với mỗi endpoint, ghi nhận:
+For each endpoint, document:
 
-1. Kích thước tối đa của header, body, file và số phần tử trong collection.
-2. Số truy vấn database, loại truy vấn, số row có thể đọc/ghi và thời gian giữ connection.
-3. CPU time, memory peak và kích thước object graph/response.
-4. Số lần gọi dependency, timeout, retry và chi phí phát sinh.
-5. Số thread/worker và thời gian xử lý đồng thời.
-6. Queue slot, thời gian chờ và thời gian lưu tác vụ.
-7. Số byte tải lên/tải xuống và dung lượng file tạm.
-8. Tác động nếu client ngắt kết nối hoặc request hết deadline.
+1. Maximum size of headers, body, files, and collection element counts.
+2. Number of database queries, query types, rows read/written, and connection hold times.
+3. CPU time, peak memory, and object graph/response size.
+4. Number of dependency calls, timeouts, retries, and incurred costs.
+5. Number of threads/workers and concurrent execution time.
+6. Queue slots, wait times, and task retention duration.
+7. Upload/download bytes and temporary file sizes.
+8. Impact if the client disconnects or the request deadline expires.
 
-Phân loại endpoint theo mức tiêu thụ:
+Classify endpoints by consumption profile:
 
-| Nhóm endpoint | Tài nguyên thường chi phối | Giới hạn nên cân nhắc |
+| Endpoint group | Usually dominant resources | Limits to consider |
 |---|---|---|
-| Đọc một object | Database connection, latency | Timeout, query scope, response size |
-| Tìm kiếm/danh sách | CPU, DB I/O, memory | Page size, filter complexity, query timeout |
-| Export/báo cáo | CPU, memory, storage, worker | Async queue, row limit, concurrency, file TTL |
-| Upload/giải nén | Bandwidth, memory, disk, CPU | Body size, decompressed size, entry count, scan timeout |
-| Gửi email/SMS | Dependency quota, chi phí | Recipient count, rate, tenant quota, retry budget |
-| AI/ảnh/video | CPU/GPU, memory, token, chi phí | Input/output size, concurrency, budget, deadline |
+| Read single object | Database connections, latency | Timeouts, query scope, response size |
+| Search/list | CPU, DB I/O, memory | Page size, filter complexity, query timeout |
+| Export/report | CPU, memory, storage, workers | Async queue, row limits, concurrency, file TTL |
+| Upload/decompress | Bandwidth, memory, disk, CPU | Body size, decompressed size, entry count, scan timeout |
+| Email/SMS sending | Dependency quotas, cost | Recipient count, rate, tenant quota, retry budget |
+| AI/image/video | CPU/GPU, memory, tokens, cost | Input/output size, concurrency, budget, deadline |
 | Bulk update | DB locks, transaction time, CPU | Batch size, chunking, transaction timeout |
-| Webhook/callback | Outbound connection, retry, queue | Egress policy, concurrency, retry schedule |
+| Webhook/callback | Outbound connections, retries, queues | Egress policy, concurrency, retry schedule |
 
-Không suy ra chi phí chỉ từ số byte request. Một truy vấn nhỏ có thể quét hàng triệu row; một URL ngắn có thể khiến server tải file lớn; một request có thể fan-out thành nhiều lời gọi dịch vụ.
+Never infer cost solely from request byte count. A tiny query can scan millions of rows; a short URL can make the server download a massive file; a single request can fan out into dozens of service calls.
 
-## 4. Đặt giới hạn đầu vào và độ phức tạp
+## 4. Setting input and complexity limits
 
-Giới hạn tài nguyên nên bắt đầu từ biên request. Từ chối sớm đầu vào vượt ngưỡng giúp tránh parse hoặc cấp phát bộ nhớ không cần thiết.
+Resource limits should begin at the request boundary. Rejecting oversized inputs early avoids unnecessary parsing or memory allocation.
 
-### 4.1 Giới hạn kích thước
+### 4.1 Size limits
 
-- Giới hạn tổng request body và kích thước từng field.
-- Giới hạn số phần tử trong array, số file, số trang và số người nhận.
-- Giới hạn độ dài chuỗi, tên file, header và query parameter.
-- Giới hạn số multipart part và tổng dung lượng file sau khi nhận.
-- Đặt giới hạn kích thước response, số row và số byte tải xuống.
-- Với nội dung nén, giới hạn cả kích thước nén và kích thước sau giải nén.
+- Cap total request body and individual field sizes.
+- Cap array element counts, file counts, page counts, and recipient counts.
+- Cap string lengths, filenames, headers, and query parameters.
+- Cap multipart part counts and total received file size.
+- Cap response sizes, row counts, and download bytes.
+- For compressed content, cap both compressed and post-decompression sizes.
 
-Đặt giới hạn tại reverse proxy/gateway để từ chối sớm, đồng thời kiểm tra ở application vì request có thể đi qua đường nội bộ hoặc gateway khác. Đừng chỉ tin Content-Length; với streaming/chunked request, cần đếm byte thực tế khi đọc.
+Enforce limits at the reverse proxy/gateway for early rejection, and also check inside the application because requests may arrive via internal paths or alternate gateways. Never trust `Content-Length` alone; for streaming/chunked requests, count actual bytes while reading.
 
-### 4.2 Giới hạn độ phức tạp truy vấn
+### 4.2 Query complexity limits
 
-Với API tìm kiếm và truy vấn:
+For search and query APIs:
 
-- Bắt buộc pagination và page size tối đa.
-- Giới hạn số filter, sort field, group-by, include/expand và relation depth.
-- Dùng cursor pagination cho tập dữ liệu lớn hoặc thay đổi liên tục.
-- Giới hạn số row scan hoặc đặt query timeout phù hợp.
-- Tránh cho client gửi SQL, biểu thức hoặc regular expression tùy ý.
-- Với GraphQL, giới hạn depth, complexity, alias, batch size và số node.
-- Với JSON:API hoặc API có field selection, giới hạn số field và relation được yêu cầu.
+- Require pagination and enforce a maximum page size.
+- Cap the number of filters, sort fields, group-bys, includes/expands, and relation depths.
+- Use cursor pagination for large or rapidly changing datasets.
+- Limit scanned rows or set appropriate query timeouts.
+- Prevent clients from submitting arbitrary SQL, expressions, or regular expressions.
+- For GraphQL, cap depth, complexity, aliases, batch size, and node counts.
+- For JSON:API or field-selection APIs, cap requested fields and relations.
 
-Page size 100 không có nghĩa request luôn rẻ: một page có thể join nhiều bảng hoặc gọi resolver cho từng row. Hãy đo số truy vấn và độ phức tạp thực tế.
+A page size of 100 does not guarantee a cheap request: one page might join many tables or invoke resolvers per row. Measure actual query counts and complexity.
 
-### 4.3 Giới hạn upload và giải nén
+### 4.3 Upload and decompression limits
 
-File nén nhỏ có thể giải nén thành dữ liệu rất lớn. Cần giới hạn:
+Small compressed files can decompress into huge datasets. Cap:
 
-- Byte truyền vào và byte sau giải nén.
-- Số entry trong archive, độ sâu thư mục và kích thước từng entry.
-- Kích thước ảnh theo pixel, số frame, thời lượng video và độ dài audio.
-- Thời gian giải mã, quét malware và chuyển đổi định dạng.
-- Số file đang được xử lý đồng thời và dung lượng vùng lưu tạm.
+- Incoming bytes and post-decompression bytes.
+- Entry counts in archives, directory depth, and per-entry sizes.
+- Image pixel dimensions, frame counts, video duration, and audio length.
+- Decoding, malware scanning, and format conversion durations.
+- Concurrent files being processed and temporary storage capacity.
 
-Xử lý file theo luồng khi có thể, tránh đọc toàn bộ nội dung vào heap. Đặt file tạm trong vùng riêng, có quota và quy trình xóa khi tác vụ hoàn tất hoặc thất bại.
+Process files via streaming whenever possible to avoid loading entire contents into heap. Store temporary files in an isolated area with quotas and cleanup on task completion or failure.
 
-## 5. Bảo vệ CPU
+## 5. Protecting CPU
 
-CPU bị tiêu thụ bởi parse/serialize, mã hóa, nén, regex, tính toán, xử lý ảnh, truy vấn và logic nghiệp vụ. Một request có thể chiếm CPU lâu dù body rất nhỏ.
+CPU is consumed by parsing/serialization, encryption, compression, regexes, computation, image processing, queries, and business logic. A request can tie up CPU for a long time even with a tiny body.
 
-### 5.1 Tránh công việc không giới hạn
+### 5.1 Avoiding unbounded work
 
-- Giới hạn độ dài input cho regex và dùng engine an toàn để tránh catastrophic backtracking.
-- Tránh thuật toán có độ phức tạp tăng nhanh theo kích thước đầu vào nếu client kiểm soát kích thước đó.
-- Đặt giới hạn cho số vòng lặp, số bước workflow và số phần tử cần xử lý.
-- Giới hạn số lần parse/serialize hoặc chuyển đổi định dạng trên một request.
-- Dùng thư viện có timeout hoặc khả năng hủy cho tác vụ tính toán dài.
-- Không chạy tác vụ CPU-bound trên thread xử lý request nếu thời gian thực thi có thể kéo dài.
+- Cap input length for regexes and use safe engines to prevent catastrophic backtracking.
+- Avoid algorithms whose complexity grows rapidly with client-controlled input sizes.
+- Set bounds on loop iterations, workflow steps, and processed elements.
+- Limit the number of parse/serialize or format conversion passes per request.
+- Use libraries supporting timeouts or cancellation for long computations.
+- Do not run long-running CPU-bound tasks on request-handling threads.
 
-### 5.2 CPU limit trong container
+### 5.2 CPU limits in containers
 
-Trong môi trường container, CPU request/reservation và CPU limit có ý nghĩa khác nhau tùy nền tảng. Reservation giúp scheduler phân bổ năng lực; limit có thể giới hạn thời gian CPU mà container được sử dụng trong một chu kỳ, dẫn tới throttling khi vượt ngưỡng. CPU limit quá thấp có thể làm latency tăng và timeout, ngay cả khi ứng dụng không có lỗi logic.
+In container environments, CPU requests/reservations and CPU limits mean different things depending on the platform. Reservations guide scheduler capacity allocation; limits restrict CPU time a container can use per period, causing throttling when exceeded. Setting CPU limits too low can increase latency and cause timeouts even without application bugs.
 
-Không đặt CPU limit chỉ dựa trên mức sử dụng trung bình. Đo peak, burst, số replica, số worker và thời gian throttling. Theo dõi CPU usage, throttled time/periods, run queue và latency p95/p99.
+Do not set CPU limits based purely on average utilization. Measure peaks, bursts, replica counts, worker counts, and throttling duration. Monitor CPU usage, throttled time/periods, run queues, and p95/p99 latency.
 
-### 5.3 Phân biệt CPU-bound và I/O-bound
+### 5.3 Separating CPU-bound and I/O-bound work
 
-Tác vụ CPU-bound thường cần giới hạn số worker gần với năng lực CPU thực tế. Tác vụ I/O-bound có thể dùng nhiều worker hơn vì phần lớn thời gian chờ network/database, nhưng vẫn cần giới hạn connection và memory. Dùng một thread pool chung cho mọi loại công việc dễ khiến tác vụ chậm ở một dependency chiếm hết worker của các luồng khác.
+CPU-bound tasks typically need worker counts aligned closely with actual CPU capacity. I/O-bound tasks can use more workers because most time is spent waiting on network/database calls, yet still require connection and memory caps. Sharing one thread pool across all work types lets a slow dependency starve threads needed by other flows.
 
-Tách executor hoặc bulkhead theo loại công việc: xử lý request, export, ảnh, gọi dependency và tác vụ nền. Mỗi pool cần queue hữu hạn, concurrency hữu hạn và chính sách từ chối rõ ràng.
+Isolate executors or bulkheads by work type: request handling, exports, image processing, dependency calls, and background tasks. Each pool needs a bounded queue, bounded concurrency, and an explicit rejection policy.
 
-## 6. Bảo vệ memory
+## 6. Protecting memory
 
-Memory có thể tăng theo số request đồng thời, kích thước body, số object được tải, buffer, response, cache và queue. Một request lớn đơn lẻ có thể gây OOM; nhiều request vừa phải chạy đồng thời cũng có thể vượt giới hạn.
+Memory can grow with concurrent requests, body sizes, loaded objects, buffers, responses, caches, and queues. A single large request can trigger an OOM; many moderate concurrent requests can also breach limits.
 
-### 6.1 Kiểm soát allocation
+### 6.1 Controlling allocation
 
-- Dùng streaming cho file và response lớn.
-- Tránh đọc toàn bộ bảng hoặc file vào collection trong heap.
-- Giới hạn page size, batch size và số object lồng nhau.
-- Không giữ request/response body trong log hoặc trace.
-- Đặt giới hạn cache size và TTL; tránh cache không giới hạn.
-- Giới hạn số tác vụ đồng thời có memory footprint lớn.
-- Dọn buffer, temporary file và object tham chiếu sau khi hoàn tất.
+- Use streaming for large files and responses.
+- Avoid loading entire tables or files into heap collections.
+- Cap page sizes, batch sizes, and nested object counts.
+- Do not retain request/response bodies in logs or traces.
+- Set cache size limits and TTLs; avoid unbounded caches.
+- Limit concurrent tasks with large memory footprints.
+- Clean up buffers, temporary files, and object references upon completion.
 
-### 6.2 Buffer và queue cũng tiêu thụ memory
+### 6.2 Buffers and queues also consume memory
 
-Một queue in-memory chứa 10.000 tác vụ, mỗi tác vụ giữ payload 1 MB, có thể chiếm hàng GB trước khi tính overhead của object và runtime. Vì vậy, giới hạn queue theo số lượng đơn thuần có thể không đủ; cân nhắc giới hạn cả tổng byte và kích thước từng message.
+An in-memory queue holding 10,000 tasks with 1 MB payloads each can consume gigabytes before accounting for object and runtime overhead. Therefore, bounding queues solely by item count may be insufficient; consider capping both total bytes and per-message size.
 
-Không đưa payload file lớn vào queue. Thay bằng object reference có ACL, tenant context, checksum và TTL; worker tải nội dung từ storage sau khi xác minh quyền.
+Do not push large file payloads into queues. Instead, pass object references with ACLs, tenant context, checksums, and TTLs; workers fetch content from storage after verifying permissions.
 
-### 6.3 Memory limit và OOM
+### 6.3 Memory limits and OOM
 
-Memory limit của container có thể khiến process bị OOM kill khi vượt ngưỡng. JVM heap không phải toàn bộ memory của container: còn có metaspace, thread stack, direct buffer, native library, TLS buffer và memory của agent. Đặt heap max thấp hơn container limit với headroom phù hợp và đo trên tải thật.
+Container memory limits can trigger OOM kills when exceeded. The JVM heap is not a container's entire memory footprint: there are also metaspace, thread stacks, direct buffers, native libraries, TLS buffers, and agent memory. Set max heap below the container limit with adequate headroom and measure under realistic load.
 
-Theo dõi heap, non-heap, direct memory, GC pause, allocation rate, RSS/container working set và OOM events. Heap còn trống không bảo đảm container còn đủ memory.
+Monitor heap, non-heap, direct memory, GC pauses, allocation rates, RSS/container working set, and OOM events. Free heap space does not guarantee the container has enough memory left.
 
-### 6.4 Giới hạn payload trước khi deserialize
+### 6.4 Limiting payloads before deserialization
 
-Nếu framework deserialize JSON thành object graph trước khi kiểm tra số phần tử hoặc độ sâu, memory đã bị tiêu thụ. Giới hạn body ở gateway/server connector, cấu hình parser depth/string/number limits và dùng streaming parser cho dữ liệu lớn. Validation nghiệp vụ sau deserialize vẫn cần thiết nhưng không thay thế giới hạn ở parser.
+If the framework deserializes JSON into an object graph before checking element counts or depth, memory is already spent. Enforce body limits at the gateway/server connector, configure parser depth/string/number limits, and use streaming parsers for large inputs. Business validation after deserialization remains essential but does not replace parser-level limits.
 
-## 7. Giới hạn connection
+## 7. Limiting connections
 
-Connection là tài nguyên hữu hạn ở database, HTTP client, cache, message broker, file descriptor và socket. Mỗi request có thể giữ nhiều connection hoặc giữ một connection trong thời gian dài.
+Connections are finite resources across databases, HTTP clients, caches, message brokers, file descriptors, and sockets. Each request can hold multiple connections or hold one connection for a long time.
 
-### 7.1 Database connection pool
+### 7.1 Database connection pools
 
-Connection pool tái sử dụng kết nối để tránh chi phí tạo connection liên tục. Pool phải có:
+Connection pools reuse connections to avoid repeated setup overhead. Pools must define:
 
-- Maximum pool size phù hợp với giới hạn connection của database và tổng số replica.
-- Connection acquisition timeout để request không chờ vô hạn.
-- Idle timeout, max lifetime và keepalive theo cấu hình database/network.
-- Query/transaction timeout để không giữ connection quá lâu.
-- Leak detection hoặc metric về connection đang active, idle và pending.
+- Maximum pool size aligned with database connection limits and total replica count.
+- Connection acquisition timeout so requests do not wait indefinitely.
+- Idle timeout, max lifetime, and keepalive matching database/network settings.
+- Query/transaction timeout to avoid holding connections too long.
+- Leak detection or metrics for active, idle, and pending connections.
 
-Tổng connection tiềm năng phải tính trên tất cả replica và worker:
+Potential total connections must be calculated across all replicas and workers:
 
 \[
-\text{Tổng connection tối đa}
-= \text{số replica} \times \text{pool size mỗi replica}
-+ \text{connection của job/worker}
+\text{Total max connections}
+= \text{replicas} \times \text{pool size per replica}
++ \text{job/worker connections}
 \]
 
-Ví dụ, 8 replica với pool tối đa 15 connection có thể tạo 120 connection, chưa tính migration, monitoring, admin và worker. Pool size lớn hơn không tự làm hệ thống nhanh hơn; nó có thể khiến database quá tải và tăng contention.
+For example, 8 replicas with a max pool of 15 connections can open 120 connections, excluding migrations, monitoring, admin tools, and background workers. Larger pool sizes do not automatically make systems faster; they can overload the database and increase contention.
 
-Không giữ connection trong lúc chờ gọi API bên ngoài, gửi email hoặc xử lý file. Hoàn tất truy vấn/transaction rồi mới thực hiện I/O chậm nếu nghiệp vụ cho phép.
+Never hold a database connection while waiting on external APIs, sending emails, or processing files. Finish queries/transactions before performing slow I/O whenever business logic allows.
 
-### 7.2 HTTP client connection pool
+### 7.2 HTTP client connection pools
 
-Khi gọi dependency, giới hạn:
+When calling dependencies, limit:
 
-- Tổng connection và connection mỗi host.
-- Số request đang chạy đồng thời.
-- Thời gian chờ lấy connection từ pool.
-- Connect timeout, TLS handshake timeout và response timeout.
-- Số connection idle và thời gian giữ keep-alive.
+- Total connections and connections per host.
+- Concurrent in-flight requests.
+- Connection pool acquisition wait time.
+- Connect timeout, TLS handshake timeout, and response timeout.
+- Idle connections and keep-alive duration.
 
-Không tạo HTTP client mới cho từng request nếu thư viện yêu cầu tái sử dụng pool. Ngược lại, một pool dùng chung không giới hạn có thể cho một dependency chiếm hết connection. Tách pool theo dependency hoặc nhóm nghiệp vụ có thể tạo bulkhead.
+Do not instantiate a new HTTP client per request when libraries require pool reuse. Conversely, an unbounded shared pool lets one dependency exhaust all connections. Isolating pools by dependency or business group provides bulkheading.
 
-### 7.3 File descriptor và socket
+### 7.3 File descriptors and sockets
 
-Mỗi socket, file và một số tài nguyên hệ điều hành sử dụng file descriptor. Kết nối rò rỉ, response body không được đóng hoặc file tạm không được giải phóng có thể làm cạn giới hạn process. Dùng try-with-resources hoặc cơ chế close tương đương; kiểm tra mọi nhánh lỗi và cancellation.
+Every socket, file, and certain OS resources consume file descriptors. Leaked connections, unclosed response bodies, or unreleased temporary files can exhaust process limits. Use try-with-resources or equivalent close constructs; verify all error and cancellation paths.
 
-Theo dõi số descriptor, socket trạng thái CLOSE_WAIT/TIME_WAIT, connection reset và lỗi “too many open files”. Không tăng giới hạn hệ điều hành để che một connection leak.
+Monitor descriptor counts, sockets in `CLOSE_WAIT`/`TIME_WAIT` states, connection resets, and "too many open files" errors. Never raise OS limits simply to mask a connection leak.
 
-## 8. Concurrency và bulkhead
+## 8. Concurrency and bulkheads
 
-Concurrency limit bảo đảm số công việc đang thực thi không vượt năng lực hệ thống hoặc dependency. Có thể áp dụng theo:
+Concurrency limits ensure active work does not exceed system or dependency capacity. They can be applied at:
 
-- Toàn hệ thống: bảo vệ tổng CPU, memory và database.
-- Dependency: bảo vệ từng database/API bên ngoài.
-- Tenant: bảo đảm công bằng và giới hạn ảnh hưởng giữa khách hàng.
-- User/API key: ngăn một principal chiếm toàn bộ tài nguyên tenant.
-- Endpoint/job type: tách tác vụ nặng khỏi request nhẹ.
+- System-wide level: Protects overall CPU, memory, and database.
+- Dependency level: Protects each database or external API.
+- Tenant level: Ensures fairness and limits cross-customer blast radius.
+- User/API key level: Stops one principal from monopolizing tenant resources.
+- Endpoint/job type level: Isolates heavy tasks from lightweight requests.
 
-Ví dụ, hệ thống có thể cho mỗi tenant tối đa 3 báo cáo đang chạy, toàn hệ thống tối đa 40 báo cáo, trong khi API đọc hồ sơ vẫn dùng pool riêng. Các con số thực tế phải dựa trên benchmark, không lấy ví dụ làm mặc định.
+For example, a system might allow up to 3 running reports per tenant and 40 reports system-wide, while profile-read APIs use a separate pool. Actual numbers must come from benchmarks, not defaults taken from examples.
 
-### 8.1 Semaphore và admission control
+### 8.1 Semaphores and admission control
 
-Semaphore giới hạn số tác vụ đồng thời. Trước khi bắt đầu công việc, hệ thống thử lấy permit; nếu không có permit trong thời gian cho phép, từ chối hoặc xếp hàng có giới hạn. Permit phải được giải phóng trong mọi trường hợp, kể cả exception, timeout và cancellation.
+Semaphores cap concurrent tasks. Before starting work, the system tries to acquire a permit; if none is available within the wait budget, it rejects or queues within bounds. Permits must be released under all outcomes, including exceptions, timeouts, and cancellations.
 
-Admission control quyết định có nhận thêm công việc hay không dựa trên năng lực hiện tại. Nó có thể xét queue depth, active worker, database pool pending, CPU throttling và trạng thái dependency. Từ chối sớm giúp giữ hệ thống hoạt động ổn định hơn việc nhận tất cả rồi để chúng timeout.
+Admission control decides whether to accept incoming work based on current capacity. It can inspect queue depth, active workers, pending DB pool requests, CPU throttling, and dependency health. Rejecting early keeps the system healthier than accepting everything and letting requests time out.
 
-### 8.2 Bulkhead
+### 8.2 Bulkheads
 
-Bulkhead tách tài nguyên thành các pool độc lập để lỗi hoặc tải cao ở một luồng không lan sang luồng khác. Ví dụ:
+Bulkheads partition resources into independent pools so failures or high load in one flow do not cascade into others. Example:
 
 ~~~text
 API requests
@@ -239,134 +239,134 @@ API requests
   |-- external API ---> per-provider connection pool
 ~~~
 
-Tách pool cần dựa trên tài nguyên thật. Nếu tất cả pool vẫn dùng cùng database và tổng connection vượt khả năng DB, bulkhead ở application chưa giải quyết được nút thắt. Đặt budget tổng và theo dõi từng pool cùng nhau.
+Pool separation must reflect actual underlying resources. If all pools share the same database and combined connections exceed DB capacity, application-level bulkheads alone will not solve the bottleneck. Set an aggregate budget and monitor all pools together.
 
-## 9. Queue hữu hạn và backpressure
+## 9. Bounded queues and backpressure
 
-Queue giúp tách tốc độ nhận request khỏi tốc độ xử lý, nhưng queue không tạo thêm năng lực xử lý. Nếu producer gửi nhanh hơn consumer trong thời gian dài, queue sẽ tăng cho đến khi đầy hoặc chiếm hết storage/memory.
+Queues decouple request arrival rate from processing rate, but queues do not create processing capacity. If producers outpace consumers over a sustained period, queues grow until full or until storage/memory is exhausted.
 
-### 9.1 Luôn đặt queue capacity
+### 9.1 Always bound queue capacity
 
-Giới hạn nên xét:
+Limits to consider:
 
-- Số message tối đa.
-- Tổng dung lượng byte và kích thước từng message.
-- Thời gian message được phép nằm chờ.
-- Số message đang được worker xử lý.
-- Số lần retry và thời gian lưu dead-letter.
-- Giới hạn theo tenant, loại công việc và toàn hệ thống.
+- Maximum message count.
+- Total byte volume and per-message size.
+- Maximum time a message may wait.
+- Number of messages actively being processed by workers.
+- Retry counts and dead-letter retention duration.
+- Limits per tenant, job type, and system-wide.
 
-Queue in-memory cần giới hạn chặt vì payload tiêu thụ heap. Queue bền vững ngoài process vẫn cần quota storage, retention, partition và kiểm soát số consumer.
+In-memory queues require tight bounds because payloads consume heap. Persistent out-of-process queues still require storage quotas, retention policies, partitioning, and consumer scaling controls.
 
 ### 9.2 Backpressure
 
-Backpressure truyền tín hiệu ngược khi consumer không theo kịp producer. Tùy kiến trúc, có thể:
+Backpressure signals upstream when consumers cannot keep up with producers. Depending on architecture, you can:
 
-- Tạm ngừng nhận message hoặc giảm prefetch.
-- Giảm tốc độ producer.
-- Từ chối request mới với mã phù hợp.
-- Trả 202 chỉ sau khi tác vụ đã được ghi bền vững vào queue.
-- Xếp hàng theo tenant và áp dụng quota/fairness.
-- Giảm mức ưu tiên hoặc tắt tác vụ không thiết yếu.
+- Pause message consumption or reduce prefetch.
+- Throttle producers.
+- Reject new requests with an appropriate status code.
+- Return 202 only after the task is durably persisted to the queue.
+- Queue per tenant and apply quotas/fairness.
+- Lower priority or disable non-essential tasks.
 
-Không trả 202 Accepted khi chỉ mới giữ task trong bộ nhớ dễ mất. API cần xác định thời điểm “đã chấp nhận”: message đã được broker xác nhận lưu bền vững hoặc job record đã commit.
+Never return 202 Accepted when holding a task only in volatile memory. APIs must define "accepted" clearly: the message is durably acknowledged by the broker or the job record is committed.
 
-### 9.3 Ước lượng queue bằng Little’s Law
+### 9.3 Estimating queue depth with Little's Law
 
-Trong hệ thống ổn định, định luật Little mô tả:
+In a steady-state system, Little's Law states:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó L là số công việc trung bình trong hệ thống, λ là tốc độ đến trung bình và W là thời gian trung bình một công việc ở trong hệ thống. Nếu có 20 job/giây và thời gian từ lúc vào đến lúc hoàn tất là 5 giây, số job trung bình trong hệ thống khoảng 100.
+Where `L` is the average number of items in the system, `λ` is the average arrival rate, and `W` is the average time an item spends in the system. With 20 jobs/second and an end-to-end duration of 5 seconds, the average number of in-flight jobs is roughly 100.
 
-Đây là quan hệ trung bình trong điều kiện ổn định, không phải công thức đặt capacity tối đa hoặc dự đoán spike. Khi tốc độ đến vượt tốc độ xử lý, hệ thống không ổn định và queue tiếp tục tăng. Cần benchmark burst, thời gian xử lý p95/p99 và khả năng phục hồi sau spike.
+This is a steady-state average relationship, not a formula for setting peak capacity or predicting spikes. When arrival rate exceeds processing rate, the system becomes unstable and queues grow continuously. Benchmark bursts, p95/p99 processing times, and post-spike recovery.
 
-### 9.4 Công bằng giữa tenant
+### 9.4 Fairness across tenants
 
-Một queue chung có thể bị một tenant chiếm hết slot. Cân nhắc:
+A shared queue can have all slots monopolized by a single tenant. Consider:
 
-- Queue hoặc partition theo tenant khi số lượng tenant và hạ tầng cho phép.
-- Per-tenant concurrency và quota.
-- Weighted fair scheduling hoặc round-robin giữa tenant.
-- Giới hạn số job chờ và đang chạy của một tenant.
-- Ưu tiên tác vụ theo SLA, nhưng tránh starvation cho nhóm ưu tiên thấp.
+- Per-tenant queues or partitions when tenant count and infrastructure permit.
+- Per-tenant concurrency limits and quotas.
+- Weighted fair scheduling or round-robin across tenants.
+- Caps on queued and running jobs per tenant.
+- SLA-based task prioritization while preventing starvation of lower-priority tiers.
 
-Không cho client tự đặt priority hoặc routing key tùy ý. Server phải xác định priority từ plan/quyền nghiệp vụ đã xác thực.
+Never let clients set arbitrary priorities or routing keys. The server must derive priority from verified plans/permissions.
 
-## 10. Timeout, deadline và cancellation
+## 10. Timeouts, deadlines, and cancellation
 
-Timeout giới hạn thời gian một thao tác giữ tài nguyên. Cần phân biệt:
+Timeouts cap how long an operation can hold resources. Distinguish:
 
-- Connection timeout: thời gian thiết lập kết nối.
-- Pool acquisition timeout: thời gian chờ lấy connection.
-- Read/response timeout: thời gian chờ dữ liệu từ dependency.
-- Query timeout: thời gian database thực thi truy vấn.
-- Request deadline: tổng thời gian cho phép xử lý request.
-- Job deadline: thời gian tối đa một tác vụ nền được chạy.
+- Connection timeout: Time to establish a connection.
+- Pool acquisition timeout: Time spent waiting for a pooled connection.
+- Read/response timeout: Time spent waiting for data from a dependency.
+- Query timeout: Database query execution duration.
+- Request deadline: Total allowed time to process a request.
+- Job deadline: Maximum runtime for a background task.
 
-Deadline nên được truyền xuyên các service để bước phía sau biết còn bao nhiêu thời gian. Timeout của dependency phải nhỏ hơn phần deadline còn lại, có chừa thời gian xử lý lỗi và phản hồi. Không đặt mọi timeout bằng nhau vì request có thể hết hạn trước khi tầng sâu hơn dừng công việc.
+Deadlines should propagate across services so downstream steps know how much time remains. Dependency timeouts must be shorter than the remaining deadline, leaving headroom for error handling and response writing. Avoid setting all timeouts equal, as the request may expire before deeper layers stop working.
 
-Khi client ngắt kết nối hoặc deadline hết, hủy các tác vụ không còn cần thiết nếu thư viện hỗ trợ. Đảm bảo cancellation giải phóng connection, semaphore permit, buffer và file tạm. Client timeout không tự động có nghĩa server hoặc dependency đã dừng xử lý.
+When a client disconnects or the deadline expires, cancel unneeded work if libraries support it. Ensure cancellation releases connections, semaphore permits, buffers, and temporary files. Client timeouts do not automatically mean the server or dependency has stopped executing.
 
-Với thao tác có side effect, timeout tạo kết quả không rõ. Dùng idempotency key hoặc operation ID để client truy vấn trạng thái thay vì gửi lại thao tác và tạo giao dịch trùng.
+For operations with side effects, timeouts leave outcomes uncertain. Use idempotency keys or operation IDs so clients can query status rather than resubmitting and creating duplicate transactions.
 
-## 11. Retry budget và bảo vệ dependency
+## 11. Retry budgets and dependency protection
 
-Retry có thể phục hồi lỗi tạm thời nhưng cũng nhân tải khi hệ thống đang quá tải. Nếu client, gateway, application và SDK đều retry 3 lần, một request ban đầu có thể tạo nhiều lần thử ở mỗi tầng.
+Retries can recover from transient errors, yet also multiply load during overload. If the client, gateway, application, and SDK each retry 3 times, a single initial request can produce many attempts per layer.
 
-Quy tắc:
+Rules:
 
-- Chỉ retry lỗi có khả năng phục hồi; không retry validation, authorization hoặc quota exceeded.
-- Giới hạn tổng số lần retry và tổng thời gian retry cho một request/job.
-- Dùng exponential backoff và jitter.
-- Tôn trọng Retry-After khi phù hợp nhưng không vượt deadline.
-- Đặt circuit breaker để ngừng gọi dependency đang lỗi liên tục.
-- Dùng bulkhead để một dependency không chiếm hết worker/connection.
-- Dùng idempotency key cho thao tác có side effect.
-- Không retry khi không biết thao tác trước đã hoàn thành hay chưa nếu không có cơ chế đối soát.
+- Retry only recoverable errors; never retry validation, authorization, or quota-exceeded errors.
+- Cap total retry attempts and total retry duration per request/job.
+- Use exponential backoff and jitter.
+- Respect Retry-After when appropriate without exceeding the deadline.
+- Use circuit breakers to stop calling persistently failing dependencies.
+- Use bulkheads so one dependency cannot exhaust all workers/connections.
+- Use idempotency keys for operations with side effects.
+- Never retry when it is unknown whether a prior attempt completed without a reconciliation mechanism.
 
-Retry budget nên được tính theo operation hoặc dependency, không chỉ theo từng lần gọi thư viện. Giám sát số lần gọi dependency trên mỗi request nghiệp vụ để phát hiện fan-out hoặc retry amplification.
+Retry budgets should be tracked per business operation or dependency, not merely per library call. Monitor dependency calls per business request to catch fan-out or retry amplification.
 
-## 12. Giới hạn theo tenant và chống noisy neighbor
+## 12. Tenant limits and noisy-neighbor prevention
 
-Trong multi-tenant API, một tenant có thể dùng nhiều user, API key và IP. Giới hạn theo IP hoặc user riêng lẻ không bảo đảm tenant không vượt quá phần tài nguyên được phân bổ.
+In multi-tenant APIs, one tenant can use many users, API keys, and IPs. Per-IP or per-user limits alone do not guarantee a tenant stays within its allocated share of resources.
 
-Nên kết hợp:
+Combine scopes:
 
-| Phạm vi | Mục tiêu |
+| Scope | Goal |
 |---|---|
-| Global | Bảo vệ tổng năng lực service và dependency |
-| Tenant | Ngăn một khách hàng chiếm tài nguyên dùng chung |
-| User/client | Kiểm soát ứng dụng hoặc người dùng gây tải bất thường |
-| Endpoint/job type | Phản ánh chi phí khác nhau giữa các chức năng |
-| Dependency | Không vượt connection/quota của nhà cung cấp |
+| Global | Protect total service and dependency capacity |
+| Tenant | Prevent one customer from monopolizing shared resources |
+| User/client | Control specific applications or users causing abnormal load |
+| Endpoint/job type | Reflect cost differences across features |
+| Dependency | Stay within provider connection/quota limits |
 
-Quota tenant phải lấy từ tenant context đã xác minh. Không cho client gửi plan, tier hoặc quota limit của chính họ. Khi tenant vượt giới hạn, từ chối hoặc trì hoãn trong phạm vi tenant đó; không làm giảm năng lực của tenant khác.
+Tenant quotas must come from verified tenant context. Never let clients submit their own plan, tier, or quota limits. When a tenant exceeds limits, reject or delay within that tenant's scope; do not degrade capacity for other tenants.
 
-Cần phân biệt quota hợp đồng với giới hạn an toàn toàn hệ thống. Tenant trả phí cao hơn có thể được cấp throughput hoặc concurrency lớn hơn nhưng vẫn không được vượt capacity bảo vệ database, broker và dependency. Có thể dùng weighted allocation nhưng phải có global ceiling.
+Distinguish contractual quotas from system-wide safety limits. Higher-paying tenants may receive higher throughput or concurrency, yet must never breach safety ceilings protecting databases, brokers, and dependencies. Weighted allocation can be used alongside a global ceiling.
 
-## 13. Xử lý quá tải và graceful degradation
+## 13. Handling overload and graceful degradation
 
-Khi hệ thống gần quá tải, cần có chiến lược giảm tải có chủ đích:
+When approaching overload, apply deliberate load-reduction strategies:
 
-- Từ chối sớm request mới thay vì giữ connection rồi timeout hàng loạt.
-- Tắt hoặc trì hoãn tính năng không thiết yếu như báo cáo phụ, preview hoặc analytics.
-- Trả dữ liệu cache nếu phù hợp và không vi phạm freshness/quyền.
-- Giảm kích thước batch hoặc số kết quả.
-- Hạ concurrency tới dependency đang quá tải.
-- Dừng retry và mở circuit breaker.
-- Giữ capacity cho health check, logout, thu hồi token và luồng nghiệp vụ quan trọng.
-- Dùng load shedding theo tenant/endpoint/priority.
+- Reject new requests early instead of holding connections and timing out en masse.
+- Disable or defer non-essential features like secondary reports, previews, or analytics.
+- Serve cached data where appropriate without violating freshness or authorization.
+- Reduce batch sizes or result counts.
+- Lower concurrency toward overloaded dependencies.
+- Halt retries and trip circuit breakers.
+- Reserve capacity for health checks, logout, token revocation, and critical business flows.
+- Apply load shedding by tenant/endpoint/priority.
 
-Không graceful-degrade bằng cách bỏ qua authorization, validation hoặc kiểm tra tenant. Khi thiếu năng lực, từ chối an toàn tốt hơn xử lý thiếu kiểm soát.
+Never gracefully degrade by skipping authorization, validation, or tenant checks. Under capacity strain, safe rejection is better than unchecked processing.
 
-Health endpoint cần phản ánh khả năng phục vụ theo định nghĩa rõ. Readiness có thể đánh dấu instance không nhận traffic khi không đủ năng lực; liveness không nên thất bại chỉ vì một dependency tạm thời chậm nếu điều đó tạo restart storm. Phân biệt tình trạng process sống, instance sẵn sàng và dependency khỏe.
+Health endpoints must reflect serviceability with clear semantics. Readiness probes can mark an instance unable to receive traffic when capacity is exhausted; liveness probes should not fail solely because a dependency is briefly slow if that triggers restart storms. Distinguish process liveness, instance readiness, and dependency health.
 
-## 14. Ví dụ cấu hình giới hạn ở application
+## 14. Application-layer limit configuration examples
 
-Ví dụ minh họa một executor hữu hạn trong Java:
+Illustrative bounded executor in Java:
 
 ~~~java
 ThreadPoolExecutor exportExecutor = new ThreadPoolExecutor(
@@ -379,11 +379,11 @@ ThreadPoolExecutor exportExecutor = new ThreadPoolExecutor(
 );
 ~~~
 
-Pool trên có 4 worker và queue tối đa 100 tác vụ. Khi worker bận và queue đầy, submission bị từ chối. Application cần bắt rejection để trả lỗi hoặc thông báo task capacity exhausted; không dùng CallerRunsPolicy một cách tùy tiện trên request thread vì có thể khiến request nhẹ bị kéo vào chạy export nặng.
+This pool has 4 workers and a queue of up to 100 tasks. When workers are busy and the queue is full, submissions are rejected. The application must catch rejections to return an error or report exhausted capacity; avoid blindly using `CallerRunsPolicy` on request threads, as it can drag lightweight requests into executing heavy exports.
 
-Ví dụ cấu hình giới hạn request trong Spring Boot cần được áp dụng ở server connector, gateway hoặc filter phù hợp với stack đang dùng. Tên property phụ thuộc server và phiên bản; không sao chép một key cấu hình mà chưa kiểm tra tài liệu runtime. Dù cấu hình ở edge, application vẫn cần giới hạn số item, page size, parser depth và công việc thực tế.
+Request limit configurations in Spring Boot must be applied at the server connector, gateway, or filter appropriate to your stack. Property names depend on server and version; never copy configuration keys without checking runtime documentation. Even with edge configuration, the application still needs limits on item counts, page sizes, parser depth, and actual work performed.
 
-Ví dụ một request service dùng deadline và timeout:
+Example of a request service applying deadlines and timeouts:
 
 ~~~java
 public Report createReport(
@@ -400,44 +400,44 @@ public Report createReport(
 }
 ~~~
 
-Đây là pseudo-code để minh họa cách truyền deadline; API thực tế của transaction và repository phụ thuộc framework. Cần bảo đảm query timeout được áp dụng thật và transaction không giữ connection trong lúc gọi dịch vụ ngoài.
+This pseudocode illustrates deadline propagation; actual transaction and repository APIs depend on the framework. Ensure query timeouts are genuinely enforced and transactions do not hold connections while calling external services.
 
-## 15. Ví dụ thiết kế endpoint export bất đồng bộ
+## 15. Example asynchronous export endpoint design
 
-Giả sử POST /reports/exports tạo báo cáo có thể quét nhiều bảng và sinh file CSV. Endpoint này không nên giữ request thread và database connection trong suốt thời gian tạo file.
+Suppose `POST /reports/exports` generates a report that scans multiple tables and builds a CSV file. This endpoint should not hold a request thread and database connection for the entire file generation duration.
 
-Luồng an toàn:
+Safe flow:
 
-1. Xác thực principal và xác minh quyền trên báo cáo/dataset trong tenant.
-2. Validate khoảng thời gian, filter, cột được export và số row tối đa.
-3. Ước lượng công việc và kiểm tra quota, budget, per-tenant concurrency.
-4. Admission control kiểm tra global worker/queue capacity.
-5. Ghi job record và enqueue message bền vững trong cùng quy trình có thể phục hồi.
-6. Chỉ trả 202 sau khi job đã được chấp nhận bền vững, kèm operation ID.
-7. Worker dựng tenant context mới, tải dữ liệu theo tenant scope và xử lý theo batch.
-8. Mỗi batch có query timeout, giới hạn row và deadline.
-9. Ghi file vào object storage theo tenant namespace, gắn ACL và TTL.
-10. Cập nhật trạng thái job, giải phóng concurrency/quota reservation và gửi thông báo qua pool riêng.
-11. Khi quá hạn, hủy job, dọn file tạm và giải phóng tài nguyên.
+1. Authenticate principal and verify permissions on the report/dataset within the tenant.
+2. Validate date ranges, filters, exported columns, and maximum row count.
+3. Estimate work and check quota, budget, and per-tenant concurrency.
+4. Admission control checks global worker/queue capacity.
+5. Persist the job record and durably enqueue the message within a recoverable workflow.
+6. Return 202 only after the job is durably accepted, along with an operation ID.
+7. Worker reconstructs tenant context, fetches tenant-scoped data, and processes in batches.
+8. Each batch enforces query timeout, row limits, and deadlines.
+9. Write output to object storage under the tenant namespace with ACLs and TTL.
+10. Update job status, release concurrency/quota reservations, and send notifications on a separate pool.
+11. On timeout, cancel the job, clean up temporary files, and release resources.
 
-Nếu queue đầy, trả lỗi có thể retry sau hoặc hướng dẫn người dùng thử lại; không giữ task trong memory vô hạn. Nếu client gửi cùng idempotency key, trả lại operation ID hiện có thay vì tạo nhiều báo cáo.
+If the queue is full, return a retryable error or instruct the user to try again later; never retain tasks in unbounded memory. If the client sends the same idempotency key, return the existing operation ID instead of creating duplicate reports.
 
-## 16. Phản hồi API khi vượt giới hạn
+## 16. API responses when limits are exceeded
 
-Chọn status code theo nguyên nhân:
+Choose status codes by root cause:
 
-| Tình huống | Phản hồi thường phù hợp |
+| Situation | Typically appropriate response |
 |---|---|
-| Vượt rate limit hoặc quota sử dụng | 429 Too Many Requests |
-| Request body vượt giới hạn | 413 Content Too Large |
-| Nội dung không hợp lệ hoặc vượt giới hạn schema | 400 Bad Request hoặc 422 theo contract |
-| Queue/global capacity tạm thời hết | 503 Service Unavailable |
-| Dependency timeout | 504 Gateway Timeout ở gateway hoặc lỗi tương ứng theo API contract |
-| Request deadline của client/server hết | 408 hoặc lỗi timeout theo ngữ cảnh; không dùng tùy tiện |
+| Rate limit or usage quota exceeded | 429 Too Many Requests |
+| Request body exceeds limit | 413 Content Too Large |
+| Invalid content or schema limits exceeded | 400 Bad Request or 422 per contract |
+| Queue/global capacity temporarily exhausted | 503 Service Unavailable |
+| Dependency timeout | 504 Gateway Timeout at gateway or matching error per API contract |
+| Client/server request deadline expired | 408 or contextual timeout error; do not use arbitrarily |
 
-Với 429 hoặc 503, có thể gửi Retry-After nếu biết thời điểm hợp lý. Không cung cấp chi tiết cấu hình nội bộ, số connection đang dùng hoặc ngưỡng chống lạm dụng cho người gọi không có quyền.
+For 429 or 503, include `Retry-After` if a reasonable retry window is known. Do not expose internal configuration details, active connection counts, or anti-abuse thresholds to unauthorized callers.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -448,121 +448,121 @@ Content-Type: application/json
 ~~~json
 {
   "code": "CAPACITY_EXCEEDED",
-  "message": "Hệ thống đang bận. Vui lòng thử lại sau.",
+  "message": "System is busy. Please try again later.",
   "retryAfterSeconds": 15
 }
 ~~~
 
-Client nên backoff có jitter, tôn trọng Retry-After và không retry liên tục. API cần phân biệt request bị từ chối trước khi nhận tác vụ với tác vụ đã được chấp nhận và đang xử lý.
+Clients should back off with jitter, honor `Retry-After`, and avoid rapid retries. APIs must distinguish requests rejected prior to acceptance from tasks already accepted and processing.
 
-## 17. Giám sát tài nguyên và phát hiện lạm dụng
+## 17. Monitoring resources and detecting abuse
 
-Đo theo service, instance, endpoint, tenant, dependency và job type:
+Measure by service, instance, endpoint, tenant, dependency, and job type:
 
 **CPU**
 
-- CPU usage, throttling, run queue và thời gian xử lý CPU-bound.
-- Latency p50/p95/p99 theo endpoint.
-- Tỷ lệ request bị từ chối do admission control.
+- CPU usage, throttling, run queue, and CPU-bound processing duration.
+- p50/p95/p99 latency by endpoint.
+- Percentage of requests rejected by admission control.
 
 **Memory**
 
-- Heap, non-heap, direct memory, RSS và container working set.
-- Allocation rate, GC pause, số lần full GC và OOM kill.
-- Kích thước request/response và queue payload bytes.
+- Heap, non-heap, direct memory, RSS, and container working set.
+- Allocation rate, GC pauses, full GC counts, and OOM kills.
+- Request/response sizes and queue payload bytes.
 
-**Connection**
+**Connections**
 
-- Active/idle/pending connection trong từng pool.
-- Thời gian chờ lấy connection, connection timeout và leak.
-- DB query duration, transaction duration, lock wait và socket/file descriptor.
+- Active/idle/pending connections in every pool.
+- Connection acquisition wait times, connection timeouts, and leaks.
+- DB query duration, transaction duration, lock waits, and sockets/file descriptors.
 
-**Queue và worker**
+**Queues and workers**
 
-- Queue depth, queue bytes, tuổi message lâu nhất và enqueue/dequeue rate.
-- Active worker, worker utilization, task duration và rejection count.
-- Retry, dead-letter, cancellation và job timeout.
+- Queue depth, oldest message age, and enqueue/dequeue rates.
+- Active workers, worker utilization, task duration, and rejection counts.
+- Retries, dead-letters, cancellations, and job timeouts.
 
-**Dependency**
+**Dependencies**
 
-- Request rate, concurrency, latency, error rate và retry amplification.
-- Circuit breaker state, connection pool pending và quota nhà cung cấp.
+- Request rate, concurrency, latency, error rate, and retry amplification.
+- Circuit breaker state, pending connection pool counts, and provider quotas.
 
-Đặt cảnh báo theo xu hướng và ngưỡng có ý nghĩa. Ví dụ queue tăng liên tục dù worker đã bận tối đa, DB pool pending tăng, CPU throttling trùng với p99 tăng hoặc một tenant chiếm phần lớn worker. Không chỉ cảnh báo khi CPU đạt 100%; nhiều sự cố bắt đầu từ connection wait hoặc queue age.
+Alert on meaningful trends and thresholds—for example, continuously growing queues while workers are saturated, rising DB pool pending counts, CPU throttling coinciding with p99 spikes, or one tenant occupying most workers. Do not alert only when CPU hits 100%; many incidents start with connection waits or queue age.
 
-Log cần correlation ID, tenant ID nội bộ, endpoint, operation ID, resource budget và quyết định admission. Không log token, body nhạy cảm hoặc toàn bộ payload queue. Với metric, tránh dùng user ID/object ID không giới hạn làm label vì cardinality cao có thể làm hệ thống giám sát quá tải.
+Logs need correlation ID, internal tenant ID, endpoint, operation ID, resource budget, and admission decision. Never log tokens, sensitive bodies, or full queue payloads. In metrics, avoid unbounded user IDs or object IDs as labels, since high cardinality can overload the monitoring system.
 
-## 18. Kiểm thử giới hạn và tình huống quá tải
+## 18. Testing limits and overload scenarios
 
-Kiểm thử phải xác nhận hệ thống từ chối đúng lúc, giải phóng tài nguyên và phục hồi sau spike.
+Tests must confirm the system rejects promptly, releases resources, and recovers after spikes.
 
-| Loại test | Kịch bản | Điều cần xác minh |
+| Test type | Scenario | What to verify |
 |---|---|---|
-| Request boundary | Body ngay dưới, bằng và vượt giới hạn | Từ chối trước khi cấp phát lớn |
-| Complexity | Page size, filter, depth và batch vượt ngưỡng | Không tạo truy vấn hoặc object graph quá lớn |
-| CPU saturation | Nhiều tác vụ tính toán đồng thời | Admission control và pool riêng hoạt động |
-| Memory pressure | Upload lớn, response lớn, nhiều request song song | Không OOM; buffer/queue bị giới hạn |
-| DB pool exhaustion | Giữ connection chậm hoặc tạo nhiều query | Acquisition timeout và pending limit có hiệu lực |
-| HTTP pool exhaustion | Dependency chậm hoặc ngắt kết nối | Pool không tăng vô hạn; circuit breaker hoạt động |
-| Queue full | Producer nhanh hơn consumer | Queue không vượt capacity; producer nhận backpressure |
-| Tenant fairness | Tenant A gửi nhiều job hơn B | B vẫn có phần năng lực theo policy |
-| Retry storm | Dependency trả 5xx/timeout | Retry budget, backoff và jitter giới hạn khuếch đại |
-| Cancellation | Client ngắt hoặc deadline hết | Connection, permit, buffer và file tạm được giải phóng |
-| Recovery | Dừng spike rồi theo dõi hệ thống | Queue drain, pool phục hồi và không còn task mồ côi |
-| Replica scaling | Tăng số instance | Tổng connection/worker vẫn nằm trong budget toàn hệ thống |
+| Request boundary | Bodies just below, at, and above limit | Rejected before large allocations |
+| Complexity | Page size, filters, depth, and batch above threshold | No oversized queries or object graphs created |
+| CPU saturation | Multiple concurrent compute-heavy tasks | Admission control and dedicated pools work |
+| Memory pressure | Large uploads, large responses, many parallel requests | No OOM; buffers/queues stay bounded |
+| DB pool exhaustion | Slow held connections or heavy query bursts | Acquisition timeout and pending limits take effect |
+| HTTP pool exhaustion | Slow or disconnecting dependencies | Pools do not grow unbounded; circuit breakers trip |
+| Queue full | Producers faster than consumers | Queue stays within capacity; producers receive backpressure |
+| Tenant fairness | Tenant A submits far more jobs than B | B retains its policy share of capacity |
+| Retry storm | Dependency returns 5xx/timeouts | Retry budget, backoff, and jitter curb amplification |
+| Cancellation | Client disconnects or deadline expires | Connections, permits, buffers, and temp files are released |
+| Recovery | Stop spike and observe system | Queues drain, pools recover, and no orphan tasks remain |
+| Replica scaling | Increase instance count | Total connections/workers stay within system-wide budget |
 
-Load test cần chạy qua gateway và các dependency thật hoặc mô phỏng có hành vi tương đương. Chỉ benchmark method trong process không chứng minh được giới hạn connection, queue và database hoạt động đúng.
+Load tests must run through the gateway and realistic dependencies or faithful mocks. In-process method benchmarks alone cannot prove connection, queue, and database limits behave properly.
 
-## 19. Các lỗi thiết kế thường gặp
+## 19. Common design mistakes
 
-1. **Chỉ có rate limit:** request ít nhưng mỗi request tiêu thụ tài nguyên rất lớn.
-2. **Queue không giới hạn:** chuyển quá tải sang memory hoặc storage.
-3. **Pool connection quá lớn:** nhiều replica cộng lại vượt khả năng database.
-4. **Giữ DB connection khi gọi dependency:** connection bị chiếm trong lúc chờ network.
-5. **Không có timeout:** request và worker giữ tài nguyên vô thời hạn.
-6. **Retry ở nhiều tầng:** số lần gọi thực tế tăng theo cấp số nhân.
-7. **Dùng chung một executor:** export nặng chiếm worker của request nhẹ.
-8. **Chỉ đặt container memory limit:** không kiểm soát body, queue và allocation bên trong ứng dụng.
-9. **Chỉ kiểm tra kích thước sau deserialize:** memory đã bị cấp phát trước khi từ chối.
-10. **Không tính tổng replica:** mỗi instance có vẻ an toàn nhưng tổng pool vượt giới hạn.
-11. **Không giới hạn theo tenant:** một khách hàng gây noisy neighbor.
-12. **Trả 202 trước khi enqueue bền vững:** job có thể mất sau khi API báo đã nhận.
-13. **Không xử lý cancellation:** client đã bỏ request nhưng server vẫn tiếp tục tiêu thụ tài nguyên.
-14. **Chỉ theo dõi CPU:** bỏ sót pool pending, queue age, memory pressure và dependency latency.
+1. **Rate limits only:** Low request counts can still consume massive resources per request.
+2. **Unbounded queues:** Shifts overload into memory or storage exhaustion.
+3. **Oversized connection pools:** Multiple replicas combined exceed database capacity.
+4. **Holding DB connections during dependency calls:** Ties up connections while waiting on the network.
+5. **Missing timeouts:** Requests and workers hold resources indefinitely.
+6. **Multi-layer retries:** Actual call attempts grow exponentially.
+7. **Single shared executor:** Heavy exports starve workers needed by lightweight requests.
+8. **Container memory limits only:** Leaves bodies, queues, and allocations unchecked inside the app.
+9. **Validating size only after deserialization:** Memory is already allocated before rejection.
+10. **Ignoring total replica count:** Each instance looks safe individually, but aggregate pools overflow.
+11. **No per-tenant limits:** One customer causes noisy-neighbor degradation.
+12. **Returning 202 before durable enqueue:** Jobs can be lost after the API acknowledges acceptance.
+13. **Ignoring cancellation:** Clients abandon requests while servers keep consuming resources.
+14. **Monitoring CPU only:** Misses pool pending counts, queue age, memory pressure, and dependency latency.
 
-## 20. Quy trình thiết kế resource limit cho endpoint
+## 20. Process for designing endpoint resource limits
 
-Với mỗi endpoint hoặc job:
+For each endpoint or job:
 
-1. Vẽ đường đi request và liệt kê CPU, memory, DB connection, HTTP connection, queue, storage và dependency.
-2. Đặt giới hạn request size, số item và độ phức tạp trước khi xử lý nặng.
-3. Ước lượng chi phí bình thường và cực đại cho một request/job.
-4. Chọn rate limit, quota, concurrency, queue capacity và timeout phù hợp.
-5. Tính tổng connection/worker trên tất cả replica và workload nền.
-6. Tách pool/bulkhead theo dependency hoặc loại công việc có đặc tính khác nhau.
-7. Thiết kế admission control, backpressure và hành vi khi queue/pool đầy.
-8. Đặt retry budget, circuit breaker, cancellation và idempotency.
-9. Áp dụng quota theo tenant và global ceiling để chống noisy neighbor.
-10. Xác định graceful degradation và status code/Retry-After.
-11. Viết load/chaos test cho saturation, pool exhaustion, queue full và recovery.
-12. Thiết lập metric, alert, audit và review ngưỡng theo tải thực tế.
+1. Map the request path and list CPU, memory, DB connections, HTTP connections, queues, storage, and dependencies.
+2. Set request size, item count, and complexity limits before heavy processing.
+3. Estimate typical and worst-case cost for a single request/job.
+4. Select appropriate rate limits, quotas, concurrency, queue capacity, and timeouts.
+5. Sum total connections/workers across all replicas and background workloads.
+6. Isolate pools/bulkheads by dependency or work type with distinct characteristics.
+7. Design admission control, backpressure, and queue/pool-full behaviors.
+8. Set retry budgets, circuit breakers, cancellation, and idempotency.
+9. Apply per-tenant quotas and global ceilings against noisy neighbors.
+10. Define graceful degradation and status codes/`Retry-After`.
+11. Write load/chaos tests for saturation, pool exhaustion, queue full, and recovery.
+12. Set up metrics, alerts, audits, and tune thresholds from real traffic.
 
-## 21. Checklist rà soát
+## 21. Review checklist
 
-- [ ] Mỗi endpoint có giới hạn kích thước và độ phức tạp đầu vào.
-- [ ] Có giới hạn page size, batch, query depth, row count và response size.
-- [ ] CPU-bound và I/O-bound workload được phân loại và giới hạn phù hợp.
-- [ ] Memory, heap, direct buffer, cache, queue payload và file tạm có budget.
-- [ ] DB/HTTP connection pool có max size, acquisition timeout và metric.
-- [ ] Tổng connection được tính trên mọi replica, worker và tác vụ vận hành.
-- [ ] Có concurrency limit toàn hệ thống, theo dependency và theo tenant.
-- [ ] Queue hữu hạn theo count/bytes; có backpressure và dead-letter policy.
-- [ ] Timeout/deadline được truyền xuyên service; cancellation giải phóng tài nguyên.
-- [ ] Retry budget, exponential backoff, jitter, circuit breaker và idempotency được áp dụng.
-- [ ] Admission control và graceful degradation không bỏ qua authorization/validation.
-- [ ] Tenant quota và global capacity ceiling ngăn noisy neighbor.
-- [ ] 429/413/503/504 và Retry-After phản ánh đúng trạng thái.
-- [ ] Có load test cho CPU, memory, connection, queue, tenant fairness và recovery.
-- [ ] Metric/alert theo dõi pool pending, queue age, OOM, throttling và dependency amplification.
+- [ ] Every endpoint enforces input size and complexity limits.
+- [ ] Page size, batch size, query depth, row count, and response size are capped.
+- [ ] CPU-bound and I/O-bound workloads are classified and bounded appropriately.
+- [ ] Memory, heap, direct buffers, caches, queue payloads, and temporary files have budgets.
+- [ ] DB/HTTP connection pools define max size, acquisition timeouts, and metrics.
+- [ ] Total connections are accounted for across all replicas, workers, and operational tasks.
+- [ ] Concurrency limits exist system-wide, per dependency, and per tenant.
+- [ ] Queues are bounded by count/bytes with backpressure and dead-letter policies.
+- [ ] Timeouts/deadlines propagate across services; cancellation releases resources.
+- [ ] Retry budgets, exponential backoff, jitter, circuit breakers, and idempotency are enforced.
+- [ ] Admission control and graceful degradation never skip authorization/validation.
+- [ ] Tenant quotas and global capacity ceilings prevent noisy neighbors.
+- [ ] 429/413/503/504 and Retry-After accurately reflect system state.
+- [ ] Load tests cover CPU, memory, connections, queues, tenant fairness, and recovery.
+- [ ] Metrics/alerts track pending pools, queue age, OOMs, throttling, and dependency amplification.
 
-Giới hạn CPU, memory, connection và queue cần được thiết kế như một ngân sách xuyên suốt request, service, dependency và worker. Request size limit ngăn đầu vào quá lớn; timeout giới hạn thời gian giữ tài nguyên; pool và concurrency limit kiểm soát số việc đang chạy; queue hữu hạn cùng backpressure điều tiết tốc độ; tenant quota giữ công bằng; metric và load test xác nhận các giới hạn thực sự hoạt động. Khi các lớp này phối hợp, API có thể từ chối tải vượt năng lực một cách có kiểm soát và giữ dịch vụ ổn định cho các tenant khác.
+CPU, memory, connection, and queue limits must be designed as an end-to-end budget across requests, services, dependencies, and workers. Request size limits stop oversized inputs; timeouts cap resource hold times; pools and concurrency limits regulate active work; bounded queues with backpressure pace ingestion; tenant quotas preserve fairness; metrics and load tests verify limits work in practice. When these layers work together, an API can shed excess load safely and keep service stable for other tenants.

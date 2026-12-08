@@ -1,70 +1,70 @@
-# Phân biệt tính sẵn sàng cao với khả năng khôi phục thảm họa trong microservices
+# Distinguishing High Availability from Disaster Recovery in Microservices
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Goals
 
-Một hệ thống microservices có thể chạy 30 replica trên nhiều máy chủ, tự restart khi một pod lỗi, nhưng vẫn ngừng hoạt động hoàn toàn nếu vùng triển khai bị mất, database bị xóa hoặc một tài khoản quản trị bị xâm nhập. Ngược lại, hệ thống có backup ở vùng khác có thể khôi phục được sau một ngày nhưng không đáp ứng yêu cầu phục vụ liên tục của người dùng.
+A microservices system can run 30 replicas across multiple servers and automatically restart when a pod fails, yet still stop operating completely if the deployment region is lost, the database is deleted, or an administrator account is compromised. Conversely, a system with backups in another region might be recoverable after a day, but fail to meet users' requirements for continuous service.
 
-Hai mục tiêu thường bị nhầm lẫn:
+Two goals are often confused:
 
-- **High Availability (HA, tính sẵn sàng cao):** giảm gián đoạn trong các sự cố dự kiến, thường bằng dự phòng, phát hiện lỗi và chuyển tải hoặc tự động phục hồi trong ranh giới thiết kế.
-- **Disaster Recovery (DR, khôi phục thảm họa):** chuẩn bị phương án khôi phục dịch vụ, dữ liệu và khả năng vận hành khi một sự cố lớn làm vô hiệu hoặc không còn đáng tin cậy những thành phần, vùng hoặc hệ thống vốn dùng để duy trì dịch vụ.
+- **High Availability (HA):** minimizing disruption during expected failures, typically through redundancy, failure detection, and load shifting or automatic recovery within design boundaries.
+- **Disaster Recovery (DR):** preparing a plan to restore services, data, and operational capability when a major incident disables or renders untrustworthy the components, regions, or systems normally used to sustain the service.
 
-HA tập trung **tiếp tục phục vụ khi thành phần hỏng**. DR tập trung **khôi phục năng lực phục vụ sau sự kiện vượt qua phạm vi chịu lỗi thông thường**, đồng thời đáp ứng giới hạn thời gian gián đoạn và mất dữ liệu được chấp nhận.
+HA focuses on **continuing to serve when components fail**. DR focuses on **restoring serving capacity after an event that exceeds normal fault-tolerance scope**, while meeting acceptable limits on downtime and data loss.
 
-Hai chiến lược liên quan nhưng không thay thế nhau. Nhiều replica bảo vệ ứng dụng trước một số lỗi node, nhưng không bảo vệ dữ liệu trước xóa nhầm được replication sang mọi bản sao. Backup được kiểm chứng cho phép phục hồi dữ liệu bị xóa, nhưng nếu phục hồi mất sáu giờ thì chưa đáp ứng các hệ thống cần failover trong vài phút.
+The two strategies are related, not interchangeable. Multiple replicas protect an application against some node failures, but do not protect data against accidental deletion replicated to every copy. Verified backups allow deleted data to be restored, but if recovery takes six hours, that does not meet the needs of systems requiring failover within minutes.
 
-Bài học hướng tới khả năng:
-1. Giải thích chính xác HA, DR, fault tolerance, resilience, backup và business continuity.
-2. Phân biệt availability SLO, RTO, RPO và phạm vi lỗi (failure domain).
-3. Nhận diện sự cố mà HA xử lý được và sự cố buộc kích hoạt DR.
-4. Thiết kế hạ tầng, dữ liệu và quy trình failover/failback cho microservices.
-5. Phân tích trade-off giữa active-active, active-passive, warm standby, pilot light và backup/restore.
-6. Thiết lập runbook, kiểm thử khôi phục và bằng chứng đạt mục tiêu vận hành.
+This lesson aims to build the ability to:
+1. Accurately explain HA, DR, fault tolerance, resilience, backup, and business continuity.
+2. Distinguish availability SLO, RTO, RPO, and failure domain.
+3. Identify incidents that HA can handle and incidents that require triggering DR.
+4. Design infrastructure, data, and failover/failback processes for microservices.
+5. Analyze trade-offs among active-active, active-passive, warm standby, pilot light, and backup/restore.
+6. Establish runbooks, recovery testing, and evidence of meeting operational objectives.
 
-## 2. HA và DR khác nhau ở điểm nào?
+## 2. How Do HA and DR Differ?
 
-| Góc nhìn | High Availability | Disaster Recovery |
+| Perspective | High Availability | Disaster Recovery |
 | --- | --- | --- |
-| Mục đích | Giảm tần suất/thời gian gián đoạn của dịch vụ đang vận hành | Khôi phục sau sự kiện nghiêm trọng hoặc mất miền vận hành |
-| Loại lỗi điển hình | Process/pod chết, node hỏng, một instance DB mất, một AZ lỗi nếu có thiết kế | Region không khả dụng, mất dữ liệu diện rộng, mã độc phá hủy, cấu hình toàn vùng bị hỏng |
-| Biện pháp chủ yếu | Health check, load balancing, replication, quorum, failover, redundancy | Backup/restore, sao chép ngoài vùng, môi trường dự phòng, quy trình tuyên bố thảm họa và chuyển vùng |
-| Thời gian phản ứng | Thường tự động, tính bằng giây hoặc phút tùy thiết kế | Từ phút đến nhiều giờ/ngày theo chiến lược và RTO |
-| Trọng tâm dữ liệu | Khả năng đọc/ghi tiếp tục với tính nhất quán phù hợp | Khả năng có dữ liệu đúng, an toàn và phục hồi được tới mốc chấp nhận |
-| Quy trình | Tự phục hồi thường nhật, giám sát và on-call | Kế hoạch/điều phối khủng hoảng, quyết định kích hoạt, khôi phục và failback |
-| Bằng chứng | SLI/SLO availability, failover duration, lỗi khi thành phần bị loại | RTO/RPO thực đo, tính toàn vẹn backup, drill kết thúc thành công |
-| Giới hạn | Không đủ trước mất toàn bộ miền hoặc lỗi logic lan truyền | Không tự duy trì dịch vụ liên tục trước mọi lỗi nhỏ |
+| Purpose | Reduce frequency/duration of disruption to an operating service | Recover after a severe event or loss of an operational domain |
+| Typical failure types | Process/pod crash, node failure, loss of a DB instance, loss of an AZ if designed for | Region unavailable, widespread data loss, destructive malware, region-wide corrupted configuration |
+| Primary measures | Health checks, load balancing, replication, quorum, failover, redundancy | Backup/restore, off-region replication, standby environments, disaster declaration and region-switch procedures |
+| Response time | Usually automatic, measured in seconds or minutes depending on design | From minutes to hours/days depending on strategy and RTO |
+| Data focus | Ability to continue reading/writing with appropriate consistency | Availability of correct, safe data recoverable to an acceptable point |
+| Process | Routine self-healing, monitoring, and on-call | Crisis planning/coordination, activation decision, recovery, and failback |
+| Evidence | Availability SLI/SLO, failover duration, errors when components are removed | Measured RTO/RPO, backup integrity, successfully completed drills |
+| Limitations | Insufficient against loss of an entire domain or propagating logic errors | Does not by itself maintain continuous service across every minor failure |
 
-**Ví dụ 1 — HA:** pod `catalog-service` bị OOMKilled; Kubernetes tạo pod khác, service mesh/load balancer bỏ endpoint unhealthy và các replica khác xử lý traffic. Nếu người dùng gần như không gián đoạn, đó là hiệu quả của HA.
+**Example 1 — HA:** a `catalog-service` pod is OOMKilled; Kubernetes creates another pod, the service mesh/load balancer drops the unhealthy endpoint, and other replicas handle traffic. If users experience virtually no disruption, that is HA working effectively.
 
-**Ví dụ 2 — HA có điều kiện:** database primary hỏng; hệ thống bầu replica mới. Có thể có vài giây lỗi ghi và nguy cơ mất một số giao dịch chưa sao chép, tùy cơ chế commit và replication. HA không đồng nghĩa RPO bằng 0.
+**Example 2 — Conditional HA:** the primary database fails; the system elects a new replica. There may be a few seconds of write errors and risk of losing some unreplicated transactions, depending on commit and replication mechanisms. HA does not automatically mean RPO equals 0.
 
-**Ví dụ 3 — DR:** cả region chứa database và cluster không thể truy cập. Nhóm kích hoạt môi trường ở region dự phòng, quyết định vị trí dữ liệu phục hồi và chuyển DNS/traffic. Đây là khôi phục thảm họa, dù kỹ thuật cũng có thể sử dụng load balancer và replication.
+**Example 3 — DR:** the entire region hosting the database and cluster becomes unreachable. The team activates the environment in the standby region, decides the data recovery point, and switches DNS/traffic. This is disaster recovery, even though technically it may also use load balancers and replication.
 
-**Ví dụ 4 — DR về mặt logic:** một migration hoặc tài khoản bị chiếm đã xóa dữ liệu và lệnh xóa lan tới các replica. Tất cả node vẫn còn sống, dashboard CPU bình thường, nhưng dữ liệu không thể tin cậy. HA không giải quyết vấn đề này; cần phục hồi từ bản sao không bị ảnh hưởng và xác minh dữ liệu.
+**Example 4 — Logical DR:** a migration or compromised account deletes data, and the delete propagates to replicas. All nodes are still alive and CPU dashboards look normal, yet the data cannot be trusted. HA does not solve this problem; recovery from an unaffected copy and data verification are required.
 
-## 3. Các khái niệm liên quan
+## 3. Related Concepts
 
-**Availability:** tỷ lệ thời gian hoặc tỷ lệ request đáp ứng điều kiện thành công theo định nghĩa dịch vụ. Availability cần nhìn từ người dùng và luồng nghiệp vụ, không chỉ trạng thái process.
+**Availability:** the proportion of time or proportion of requests meeting success conditions as defined by the service. Availability must be viewed from the user and business-flow perspective, not just process status.
 
-**Reliability:** khả năng thực hiện chức năng đúng trong một khoảng thời gian và điều kiện; một HTTP 200 trả kết quả nghiệp vụ sai không thể được xem là thành công chỉ vì server còn hoạt động.
+**Reliability:** the ability to perform functions correctly over a period of time and under specified conditions; an HTTP 200 returning an incorrect business result cannot be considered successful just because the server is still running.
 
-**Fault tolerance:** khả năng hệ thống tiếp tục vận hành khi một số thành phần lỗi, với mức suy giảm được định nghĩa.
+**Fault tolerance:** the ability of a system to continue operating when some components fail, with a defined level of degradation.
 
-**Resilience:** khả năng chịu đựng, thích ứng, phục hồi và cải thiện sau lỗi; bao gồm phòng ngừa, phát hiện, cô lập, phục hồi và học hỏi.
+**Resilience:** the ability to withstand, adapt, recover, and improve after failures; encompassing prevention, detection, isolation, recovery, and learning.
 
-**Business continuity:** bảo đảm hoạt động kinh doanh quan trọng tiếp tục trong khủng hoảng, có thể bao gồm quy trình thủ công, con người, hỗ trợ khách hàng, pháp lý và đối tác ngoài kỹ thuật. DR là một phần của bức tranh này.
+**Business continuity:** ensuring critical business operations continue during a crisis, which may involve manual procedures, people, customer support, legal, and non-technical partners. DR is one part of this picture.
 
-**Backup:** bản sao dữ liệu/metadata để phục hồi; có thể là snapshot, logical dump, archive hoặc continuous backup kèm log giao dịch. Replication không phải backup nếu cùng lan truyền thao tác xóa hoặc corruption.
+**Backup:** a copy of data/metadata for recovery; it can be a snapshot, logical dump, archive, or continuous backup with transaction logs. Replication is not backup if it also propagates deletes or corruption.
 
-**Failover:** chuyển xử lý sang thành phần, instance hoặc môi trường dự phòng khi thành phần chính không đáp ứng.
+**Failover:** shifting processing to a standby component, instance, or environment when the primary component fails to respond.
 
-**Failback:** chuyển hệ thống trở lại môi trường chính hoặc trạng thái mục tiêu mới sau khi đã khôi phục và xác nhận. Failback thường phức tạp hơn suy nghĩ ban đầu vì dữ liệu có thể tiếp tục thay đổi tại môi trường dự phòng.
+**Failback:** transitioning the system back to the primary environment or a new target state after recovery and verification. Failback is often more complex than initially thought because data may continue changing in the standby environment.
 
-**Failure domain:** tập thành phần có thể cùng bị ảnh hưởng bởi một sự cố như một process, host, rack, availability zone, region, cloud provider, hệ thống IAM hoặc đội vận hành.
+**Failure domain:** a set of components that can be affected together by a single incident, such as a process, host, rack, availability zone, region, cloud provider, IAM system, or operations team.
 
-Điểm mấu chốt là đo độ bền của hệ thống **so với những failure domain đã chọn**, không tuyên bố “đã có HA” một cách tuyệt đối.
+The key point is to measure system durability **against the chosen failure domains**, rather than claiming "we have HA" in absolute terms.
 
-## 4. Từ pod đến region: những lớp lỗi khác nhau
+## 4. From Pod to Region: Different Failure Layers
 
 ~~~text
 Service request
@@ -75,449 +75,449 @@ Service request
   ├── Region / data center
   ├── Identity / DNS / cloud control plane
   ├── Data integrity / encryption keys
-  └── Tác động rộng: sai cấu hình, xâm nhập, vận hành, nhà cung cấp
+  └── Broad impact: misconfiguration, intrusion, operations, provider
 ~~~
 
-Thiết kế nhiều replica trong cùng node bảo vệ rất ít. Đặt replica trên nhiều node trong cùng AZ giúp giảm lỗi node, nhưng chưa đảm bảo chịu lỗi AZ. Dùng nhiều AZ vẫn không đủ chống mất cả region, lỗi IAM chung hoặc thay đổi cấu hình phá hủy được áp dụng toàn hệ thống.
+Designing multiple replicas on the same node provides very little protection. Placing replicas across multiple nodes in the same AZ mitigates node failure, but does not guarantee AZ fault tolerance. Using multiple AZs is still insufficient against losing an entire region, shared IAM failure, or destructive configuration changes applied system-wide.
 
-Khi xác định chiến lược, lập **bản đồ phụ thuộc**:
-- API gateway, DNS, certificate, WAF, CDN.
-- Service discovery, cluster control plane và worker nodes.
-- Datastore chính, read replicas, cache, search index, broker.
+When defining a strategy, build a **dependency map**:
+- API gateway, DNS, certificates, WAF, CDN.
+- Service discovery, cluster control plane, and worker nodes.
+- Primary datastore, read replicas, cache, search index, broker.
 - Secret manager, IAM, key management, container registry.
-- External payment, email, nhà cung cấp nhận diện, logistics.
+- External payment, email, identity providers, logistics.
 - Observability, CI/CD, artifact store, source repository.
-- Nhà vận hành, network để truy cập, tài liệu runbook.
+- Operators, network access paths, runbook documentation.
 
-Một standby region có cluster sẵn nhưng không thể lấy certificate hoặc container image có thể vẫn không phục vụ được. Mục tiêu DR chỉ đáng tin khi **đường thực thi end-to-end** được kiểm chứng.
+A standby region with a ready cluster that cannot pull certificates or container images may still fail to serve. DR targets are only trustworthy when the **end-to-end execution path** is verified.
 
-## 5. Availability SLO khác RTO và RPO
+## 5. Availability SLO Differs from RTO and RPO
 
 ### 5.1. Availability SLO
 
-SLO availability nói về mức độ dịch vụ đáp ứng người dùng trong một khoảng thời gian.
+An availability SLO describes how well the service meets user expectations over a time window.
 
-Ví dụ: mục tiêu availability 99,9% trong 30 ngày. Nếu giả định một tháng 30 ngày liên tục, ngân sách thời gian không khả dụng lý thuyết xấp xỉ:
+For example: an availability target of 99.9% over 30 days. Assuming 30 continuous days in a month, the theoretical unavailability budget is approximately:
 
-`30 ngày × 24 giờ × 60 phút × (1 − 0,999) = 43,2 phút`.
+`30 days × 24 hours × 60 minutes × (1 − 0.999) = 43.2 minutes`.
 
-Phép tính này chỉ minh họa **time-based availability**. Nếu SLI của tổ chức tính theo tỷ lệ request thành công, ngân sách được tính theo request chứ không thể đồng nhất hoàn toàn với số phút downtime.
+This calculation only illustrates **time-based availability**. If an organization's SLI is measured by successful request ratio, the budget is calculated in requests and cannot be equated completely to minutes of downtime.
 
-Một service đạt SLO tháng không có nghĩa mọi sự cố có thể được giải quyết trong 43,2 phút: thời điểm sự cố, error budget đã tiêu dùng và phân phối request còn quan trọng.
+A service meeting its monthly SLO does not mean every incident can be resolved within 43.2 minutes: incident timing, consumed error budget, and request distribution also matter.
 
 ### 5.2. RTO — Recovery Time Objective
 
-**RTO** là mục tiêu thời gian tối đa để khôi phục chức năng hoặc quy trình sau mốc sự cố/kích hoạt được tổ chức định nghĩa. RTO thường bao gồm phát hiện, tuyên bố thảm họa, quyết định failover, khởi tạo, phục hồi, chuyển traffic và kiểm chứng nghiệp vụ.
+**RTO** is the maximum target time to restore a function or process after an organization-defined incident/activation point. RTO typically includes detection, disaster declaration, failover decision, provisioning, restoration, traffic cutover, and business verification.
 
-Ví dụ: checkout RTO 30 phút nghĩa là cần phương án và diễn tập chứng minh checkout có thể được khôi phục theo định nghĩa service đạt yêu cầu trong 30 phút từ mốc bắt đầu tính RTO đã chốt. Không nên coi chỉ “pod đã Running” là hoàn tất RTO nếu luồng đặt hàng vẫn lỗi.
+For example: a checkout RTO of 30 minutes means having a plan and drills proving checkout can be restored to the agreed service definition within 30 minutes from the agreed RTO start point. Simply "pod is Running" should not be considered RTO completion if the order placement flow still fails.
 
 ### 5.3. RPO — Recovery Point Objective
 
-**RPO** là giới hạn lượng dữ liệu có thể mất, thường biểu diễn bằng khoảng thời gian tính từ trạng thái khôi phục đến mốc sự cố. RPO 5 phút cho biết thiết kế cho phép mất các cập nhật được commit trong khoảng tối đa 5 phút trước thảm họa theo cách đo và phạm vi đã định.
+**RPO** is the limit on acceptable data loss, typically expressed as the time interval from the recovered state back to the incident point. An RPO of 5 minutes indicates the design permits losing committed updates within at most 5 minutes before the disaster, according to the defined measurement method and scope.
 
-RPO không khẳng định “backup được tạo đúng mỗi 5 phút”. Nếu backup 5 phút/lần nhưng truyền, kiểm chứng, giải mã hoặc cataloging chậm, bản phục hồi thực tế có thể cũ hơn mục tiêu. RPO cũng không tự chứng minh dữ liệu giao dịch giữa nhiều database nhất quán.
+RPO does not assert that "a backup is taken every 5 minutes". If backups run every 5 minutes but transfer, verification, decryption, or cataloging is slow, the actual recoverable point may be older than the target. Nor does RPO by itself prove transaction data across multiple databases is consistent.
 
-### 5.4. RTO và RPO là hai trục độc lập
+### 5.4. RTO and RPO Are Two Independent Axes
 
-| Kịch bản | RTO | RPO | Ý nghĩa |
+| Scenario | RTO | RPO | Meaning |
 | --- | --- | --- | --- |
-| Cluster phụ lỗi, tự chuyển sang node khác | Vài giây/phút | Có thể bằng 0 hoặc khác 0 | Phụ thuộc replication và commit semantics |
-| Restore snapshot hôm qua | Có thể nhiều giờ | Có thể gần 24 giờ | Phục hồi được nhưng mất nhiều dữ liệu |
-| Warm standby đa vùng | Phút đến giờ | Theo replication lag/cách phục hồi | Cần duy trì sẵn hạ tầng và dữ liệu |
-| Active-active đa vùng | Có thể ngắn | Không tự động bằng 0 | Cần giải quyết consistency và conflict |
-| Backup immutable/cách ly để chống xóa độc hại | Phụ thuộc phục hồi | Theo điểm khôi phục sạch cuối cùng | Quan trọng khi bản replica đã bị nhiễm lỗi |
+| Secondary cluster fails, automatic switch to another node | Seconds/minutes | May be 0 or non-zero | Depends on replication and commit semantics |
+| Restore yesterday's snapshot | Potentially many hours | Potentially nearly 24 hours | Recoverable, but loses substantial data |
+| Multi-region warm standby | Minutes to hours | Depends on replication lag/recovery method | Requires maintaining standby infrastructure and data |
+| Multi-region active-active | Can be short | Not automatically 0 | Must solve consistency and conflicts |
+| Immutable/isolated backup to counter malicious deletion | Depends on restoration | Based on last clean recovery point | Crucial when replicas have been infected/corrupted |
 
-Các con số trong bảng chỉ là xu hướng; RTO/RPO phải được định nghĩa và chứng minh bằng thực nghiệm, theo từng nghiệp vụ.
+The figures in the table are directional trends only; RTO/RPO must be defined and empirically proven per business capability.
 
-## 6. Phân tầng quan trọng của dịch vụ
+## 6. Service Criticality Tiering
 
-Không nên yêu cầu mọi microservice có cùng RTO/RPO. Ví dụ hệ thống bán hàng:
+Not all microservices should require the same RTO/RPO. For example, in a retail system:
 
-| Năng lực | Tác động khi gián đoạn | RTO minh họa | RPO minh họa |
+| Capability | Disruption impact | Illustrative RTO | Illustrative RPO |
 | --- | --- | --- | --- |
-| Checkout và thanh toán | Không chốt đơn hoặc có rủi ro giao dịch | 15 phút | Gần 0, tùy cam kết và thiết kế |
-| Quản lý đơn hàng | Khách không xem/đổi trạng thái | 30 phút | 1 phút |
-| Catalog hiển thị | Người dùng khó xem sản phẩm | 60 phút | 15 phút nếu có thể tái tạo |
-| Recommendation | Trải nghiệm gợi ý suy giảm | 4 giờ | 1 giờ hoặc tái tạo |
-| Batch analytics | Báo cáo chậm cập nhật | 24 giờ | Theo batch lịch sử và SLA |
-| Notification | Chậm email/SMS | 2 giờ | Phụ thuộc khả năng replay event |
+| Checkout and payment | Cannot finalize orders or transaction risk | 15 minutes | Near 0, depending on commitments and design |
+| Order management | Customers cannot view/update status | 30 minutes | 1 minute |
+| Catalog display | Users struggle to browse products | 60 minutes | 15 minutes if rebuildable |
+| Recommendation | Degraded recommendation experience | 4 hours | 1 hour or rebuild |
+| Batch analytics | Delayed report updates | 24 hours | Per historical batch and SLA |
+| Notification | Delayed email/SMS | 2 hours | Depends on event replay capability |
 
-Đây là **mục tiêu giả định cho bài học**, không phải tiêu chuẩn bắt buộc. Người phụ trách nghiệp vụ phải xác nhận tác động tài chính, an toàn, danh tiếng, pháp lý và phụ thuộc lẫn nhau.
+These are **hypothetical targets for this lesson**, not mandatory standards. Business owners must confirm financial, safety, reputational, legal, and interdependency impacts.
 
-Cần đánh giá **quy trình nghiệp vụ** thay vì chỉ từng service. Checkout có RTO 15 phút nhưng phụ thuộc identity-service có RTO 4 giờ thì mục tiêu checkout khó đạt. Tương tự, hệ thống có thể mở lại gateway nhưng chưa thể tạo đơn nếu inventory database chưa phục hồi.
+Evaluate **business processes** rather than individual services alone. If checkout has a 15-minute RTO but depends on `identity-service` with a 4-hour RTO, checkout's target is unlikely to be met. Similarly, the gateway may reopen, yet orders still cannot be created if the inventory database has not recovered.
 
-## 7. HA trong thực tế: các cơ chế chủ đạo
+## 7. HA in Practice: Core Mechanisms
 
-### 7.1. Dự phòng instance và phân tán lỗi
+### 7.1. Instance Redundancy and Fault Distribution
 
-Với stateless API, thường chạy nhiều replica trên nhiều node/AZ, load balancer chỉ gửi traffic tới instance đủ điều kiện, và scheduler tái tạo instance hỏng.
+For stateless APIs, multiple replicas are typically run across multiple nodes/AZs, load balancers send traffic only to eligible instances, and the scheduler recreates failed instances.
 
-Cần:
-- Readiness probe đo khả năng nhận traffic, không chỉ process tồn tại.
-- Liveness probe đủ thận trọng, tránh tự restart service khi dependency đang tạm chậm.
-- Pod anti-affinity/topology spread hoặc placement policy phù hợp failure domain.
-- Đủ headroom để các instance còn lại chịu tải khi một phần bị mất.
-- Graceful shutdown, connection draining và retry/budget hợp lý.
-- Autoscaling để theo kịp nhu cầu, nhưng không xem autoscaler là thay thế cho capacity dự phòng ngay thời điểm failover.
+Requirements:
+- Readiness probes measuring ability to serve traffic, not merely process existence.
+- Conservative liveness probes, avoiding restarting services when a dependency is temporarily slow.
+- Pod anti-affinity/topology spread or placement policies matching failure domains.
+- Sufficient headroom for remaining instances to absorb load during partial loss.
+- Graceful shutdown, connection draining, and sensible retries/budgets.
+- Autoscaling to track demand, without treating the autoscaler as a substitute for standby capacity at the moment of failover.
 
 ### 7.2. Dependency HA
 
-Ứng dụng khỏe chưa đủ nếu mọi replica cùng gọi một database primary đơn lẻ, một broker đơn lẻ hoặc một DNS không đáng tin.
+A healthy application is insufficient if all replicas call a single primary database, a single broker, or an unreliable DNS.
 
-Database HA có thể có primary/standby và failover; cache cluster có replication và sharding; broker có quorum/replica. Cần hiểu **quorum, consistency, replication lag, failover policy và client reconnect** của từng công nghệ.
+Database HA may have primary/standby and failover; cache clusters have replication and sharding; brokers have quorum/replicas. You need to understand the **quorum, consistency, replication lag, failover policy, and client reconnect** behavior of each technology.
 
-Các thuật ngữ “managed database”, “cluster” hoặc “multi-node” không đảm bảo mọi dạng lỗi được xử lý. Ví dụ ba replica database dùng cùng volume vật lý hoặc cùng khóa mã hóa có điểm chung dễ hỏng.
+Terms like "managed database", "cluster", or "multi-node" do not guarantee all failure modes are handled. For example, three database replicas sharing the same physical volume or the same encryption key have a common point of failure.
 
-### 7.3. Graceful degradation
+### 7.3. Graceful Degradation
 
-Khi recommendation-service lỗi, checkout có thể vẫn phục vụ bằng cách ẩn phần gợi ý. Khi notification-service tạm dừng, event có thể được queue rồi xử lý lại. Đây là HA ở góc nhìn **khả năng nghiệp vụ**, vì hệ thống tiếp tục đáp ứng luồng cốt lõi dù chức năng phụ suy giảm.
+When `recommendation-service` fails, checkout can keep serving by hiding recommendations. When `notification-service` is paused, events can be queued and processed later. This is HA from a **business capability** perspective, as the system continues serving core flows while secondary features degrade.
 
-Cần phân loại dependency bắt buộc và không bắt buộc, đồng thời định nghĩa rõ hành vi dự phòng. Không nên “degrade” bằng cách bỏ xác thực thanh toán hoặc dùng dữ liệu quyền truy cập cũ thiếu kiểm chứng.
+Classify mandatory versus optional dependencies and clearly define fallback behavior. Do not "degrade" by skipping payment verification or using stale, unverified access-control data.
 
-### 7.4. Backpressure, timeout và bulkhead
+### 7.4. Backpressure, Timeouts, and Bulkheads
 
-Trong sự cố, retry thiếu kiểm soát có thể khuếch đại tải lên dependency đang yếu. Dùng:
-- Timeout và deadline xuyên suốt call chain.
-- Retry có backoff và jitter cho operation có thể retry an toàn.
-- Circuit breaker hạn chế gọi dependency đang lỗi.
-- Bulkhead/queue limit cách ly luồng nghiệp vụ.
-- Rate limit/admission control khi capacity còn lại không đủ.
+During an incident, uncontrolled retries can amplify load on an already weakened dependency. Use:
+- Timeouts and deadlines across the call chain.
+- Retries with backoff and jitter for operations safe to retry.
+- Circuit breakers to limit calls to failing dependencies.
+- Bulkheads/queue limits to isolate business flows.
+- Rate limiting/admission control when remaining capacity is insufficient.
 
-Các cơ chế này tăng khả năng chịu lỗi nhưng không thay thế phương án phục hồi dữ liệu hoặc vùng triển khai.
+These mechanisms improve fault tolerance but do not replace a data or deployment-region recovery plan.
 
-## 8. Khi nào HA không đủ?
+## 8. When Is HA Insufficient?
 
-Một số tình huống vượt qua thiết kế HA thông thường:
+Several scenarios exceed ordinary HA designs:
 
-1. **Mất cả region:** mọi node trong vùng không thể truy cập, multi-AZ cùng region không cứu được.
-2. **Dữ liệu bị xóa/corrupt và replication lan lỗi:** tất cả bản sao hoạt động nhưng đều có dữ liệu sai.
-3. **Credential hoặc khóa mã hóa bị mất/thu hồi:** replica và backup có thể không đọc được dữ liệu.
-4. **Cấu hình hoặc migration phá hủy triển khai đồng loạt:** deployment tự động đẩy cùng lỗi tới mọi AZ.
-5. **Xâm nhập/ransomware:** attacker xóa snapshot, khóa hệ thống hoặc đầu độc artifact.
-6. **Provider/control plane outage:** service vẫn chạy nhưng không thể scale, rotate secret hoặc sửa định tuyến.
-7. **Lỗi logic ở cấp nghiệp vụ:** hệ thống xử lý nhanh nhưng giao dịch bị nhân đôi hoặc không thể đối soát.
-8. **Phụ thuộc quan trọng ngoài vùng:** region dự phòng vẫn phụ thuộc một API/identity/DNS bị lỗi diện rộng.
+1. **Entire region outage:** all nodes in the region are unreachable; multi-AZ within the same region cannot help.
+2. **Deleted/corrupted data with replicated propagation:** all replicas are healthy, yet all contain bad data.
+3. **Lost/revoked credentials or encryption keys:** replicas and backups may be unreadable.
+4. **Destructive configuration or migration deployed fleet-wide:** automated deployment pushes the same defect to every AZ.
+5. **Intrusion/ransomware:** attackers delete snapshots, lock systems, or poison artifacts.
+6. **Provider/control plane outage:** services still run, but cannot scale, rotate secrets, or update routing.
+7. **Business-level logic bugs:** the system processes fast, yet transactions are duplicated or cannot be reconciled.
+8. **Critical out-of-region dependency:** the standby region still depends on an API/identity/DNS experiencing a broad outage.
 
-Có thể ứng phó một số tình huống trên bằng HA thiết kế rất rộng, ví dụ active-active multi-region. Điểm phân biệt không phải cứ “mất vùng” là DR hay “mất node” là HA tuyệt đối: **HA là cơ chế phục vụ liên tục, DR là năng lực và quy trình phục hồi từ tình huống nghiêm trọng với mục tiêu RTO/RPO rõ ràng**. Một kiến trúc đa vùng có thể đồng thời hỗ trợ cả hai.
+Some of these can be addressed with very broad HA designs, such as active-active multi-region. The distinction is not rigidly "region loss is DR" and "node loss is HA": **HA is the mechanism for continuous serving, while DR is the capability and process to recover from severe situations with explicit RTO/RPO targets**. A multi-region architecture can support both simultaneously.
 
-## 9. Các chiến lược DR điển hình
+## 9. Typical DR Strategies
 
-### 9.1. Backup and restore
+### 9.1. Backup and Restore
 
-Giữ backup và cấu hình hạ tầng để dựng lại môi trường khi cần. Phù hợp dịch vụ không yêu cầu khôi phục tức thời và ngân sách hạn chế.
+Retain backups and infrastructure definitions to rebuild the environment when needed. Suitable for services not requiring immediate recovery and with constrained budgets.
 
-Ưu điểm: ít chi phí compute standby. Nhược điểm: RTO thường dài; việc phục hồi phụ thuộc băng thông, kích thước dữ liệu, key, image, automation và chất lượng runbook.
+Pros: low standby compute cost. Cons: RTO is typically long; recovery depends on bandwidth, data size, keys, images, automation, and runbook quality.
 
-### 9.2. Pilot light
+### 9.2. Pilot Light
 
-Giữ các thành phần tối thiểu luôn sẵn ở nơi dự phòng, thường là dữ liệu hoặc một lõi hạ tầng, còn phần ứng dụng sẽ scale/dựng lên khi kích hoạt.
+Keep minimal components always ready in the standby location, typically data or a core infrastructure slice, while the application tier is scaled/spun up upon activation.
 
-Ưu điểm: RTO tốt hơn dựng từ số 0 nếu những thành phần chậm nhất đã chuẩn bị. Nhược điểm: phụ thuộc khả năng mở rộng nhanh và việc dữ liệu còn usable.
+Pros: better RTO than building from scratch if the slowest components are already prepared. Cons: depends on rapid scaling capability and data still being usable.
 
-### 9.3. Warm standby
+### 9.3. Warm Standby
 
-Chạy một môi trường dự phòng đã có phần lớn thành phần cốt lõi nhưng công suất thấp hơn production. Khi sự cố, mở rộng capacity rồi chuyển traffic.
+Run a standby environment that already includes most core components at lower capacity than production. During an incident, scale capacity up and shift traffic.
 
-Ưu điểm: giảm thời gian khởi động. Nhược điểm: tốn chi phí duy trì và phải kiểm thử capacity thực sự khi failover.
+Pros: reduces startup time. Cons: ongoing maintenance cost and requires testing real capacity during failover.
 
-### 9.4. Active-passive với standby gần đầy đủ
+### 9.4. Active-Passive with Near-Full Standby
 
-Vùng chính xử lý hầu hết traffic; vùng dự phòng luôn sẵn và có dữ liệu đồng bộ theo thiết kế. Failover có thể tự động hoặc được phê duyệt.
+The primary region handles most traffic; the standby region is always ready with data synchronized as designed. Failover can be automatic or approval-gated.
 
-Ưu điểm: luồng ghi chủ đạo rõ ràng, vận hành đơn giản hơn active-active nhiều writer. Nhược điểm: vẫn có cutover downtime, replication lag và bài toán tránh hai vùng cùng nhận write.
+Pros: clear primary write path, simpler operations than multi-writer active-active. Cons: still incurs cutover downtime, replication lag, and the challenge of preventing both regions from accepting writes.
 
-### 9.5. Active-active đa vùng
+### 9.5. Multi-Region Active-Active
 
-Nhiều vùng đồng thời phục vụ traffic; có thể có phân vùng dữ liệu theo vùng, single-writer toàn cục hoặc multi-writer với conflict resolution. Chiến lược phức tạp nhất ở consistency, routing, rate limit, session, idempotency và observability.
+Multiple regions serve traffic concurrently; there may be regional data partitioning, a global single-writer, or multi-writer with conflict resolution. Most complex in consistency, routing, rate limiting, sessions, idempotency, and observability.
 
-Ưu điểm: có thể giảm gián đoạn khi một vùng mất nếu thiết kế và capacity đủ. Nhược điểm: chi phí và độ phức tạp lớn, dễ gặp split-brain hoặc xung đột ghi.
+Pros: can minimize disruption when one region is lost if design and capacity suffice. Cons: high cost and complexity, prone to split-brain or write conflicts.
 
-### 9.6. Bảng đánh đổi
+### 9.6. Trade-off Comparison Table
 
-| Chiến lược | Hạ tầng thường trực dự phòng | RTO tiềm năng | RPO tiềm năng | Độ phức tạp |
+| Strategy | Standing standby infrastructure | Potential RTO | Potential RPO | Complexity |
 | --- | --- | --- | --- | --- |
-| Backup/restore | Thấp | Dài | Theo backup/log | Trung bình, đòi hỏi diễn tập restore |
-| Pilot light | Thấp–vừa | Trung bình | Theo đồng bộ dữ liệu | Trung bình |
-| Warm standby | Vừa | Ngắn hơn | Theo replication lag | Trung bình–cao |
-| Active-passive gần đầy đủ | Cao | Ngắn | Theo replication/commit | Cao |
-| Active-active | Cao | Có thể rất ngắn | Phụ thuộc mô hình ghi | Rất cao |
+| Backup/restore | Low | Long | Depends on backup/logs | Moderate, requires restore drills |
+| Pilot light | Low–moderate | Moderate | Depends on data sync | Moderate |
+| Warm standby | Moderate | Shorter | Depends on replication lag | Moderate–high |
+| Near-full active-passive | High | Short | Depends on replication/commit | High |
+| Active-active | High | Can be very short | Depends on write model | Very high |
 
-Không suy luận RTO/RPO số phút cụ thể chỉ từ tên chiến lược. Nhiều hệ thống “active-active” vẫn có RTO lớn vì traffic routing hoặc dữ liệu không thể failover tự động. Ngược lại, backup/restore được tự động hóa và kiểm chứng có thể đáp ứng tốt mục tiêu của một dịch vụ ít quan trọng.
+Do not infer exact minute figures for RTO/RPO from strategy names alone. Many "active-active" systems still suffer long RTO because traffic routing or data cannot fail over automatically. Conversely, automated and verified backup/restore can comfortably meet targets for a lower-criticality service.
 
-## 10. Sơ đồ hai cấp: HA trong vùng, DR giữa vùng
+## 10. Two-Tier Diagram: Intra-Region HA, Cross-Region DR
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng] --> G[Global routing / DNS]
-    G --> A[Region A - chính]
+    U[Users] --> G[Global routing / DNS]
+    G --> A[Region A - primary]
     A --> A1[AZ 1: API replicas]
     A --> A2[AZ 2: API replicas]
     A1 --> DA[Primary data tier]
     A2 --> DA
     DA --> R[Replication / backups / recovery log]
-    R --> DB[Region B: dữ liệu dự phòng]
-    G -. Cutover khi thảm họa .-> B[Region B - standby]
-    B --> B1[API replicas dự phòng]
+    R --> DB[Region B: standby data]
+    G -. Disaster cutover .-> B[Region B - standby]
+    B --> B1[Standby API replicas]
     B1 --> DB
 ~~~
 
-Trong Region A, HA giải quyết lỗi một pod, node, AZ hoặc database instance trong phạm vi kiến trúc. Khi Region A không thể sử dụng hoặc không còn tin cậy, kế hoạch DR dùng tài nguyên và dữ liệu Region B.
+Within Region A, HA resolves failures of a pod, node, AZ, or database instance within architectural bounds. When Region A becomes unusable or untrustworthy, the DR plan uses Region B's resources and data.
 
-Sơ đồ lược bỏ nhiều yếu tố: secret manager, IAM, container registry, chứng chỉ, message broker, outbound provider và observability. Đối với hệ thống thật, tất cả phải nằm trong bản đồ recovery dependency để không rơi vào tình huống ứng dụng khởi động nhưng không xử lý được nghiệp vụ.
+The diagram omits many elements: secret manager, IAM, container registry, certificates, message broker, outbound providers, and observability. In a real system, all of these must appear in the recovery dependency map so the application does not start up unable to process business workflows.
 
-## 11. RPO phụ thuộc tính đúng đắn của dữ liệu, không chỉ tốc độ sao chép
+## 11. RPO Depends on Data Correctness, Not Just Replication Speed
 
-### 11.1. Synchronous và asynchronous replication
+### 11.1. Synchronous and Asynchronous Replication
 
-**Synchronous replication:** một số thiết kế chỉ xác nhận commit khi đã đạt điều kiện ghi tới replica/quorum, giảm nguy cơ mất dữ liệu đã xác nhận; đổi lại latency write và availability có thể chịu tác động khi đường mạng hoặc quorum không đáp ứng.
+**Synchronous replication:** some designs confirm a commit only after meeting write conditions to a replica/quorum, reducing the risk of losing acknowledged data; in exchange, write latency and availability may suffer when network links or quorum fail to respond.
 
-**Asynchronous replication:** primary xác nhận commit trước rồi đẩy thay đổi tới secondary. Khi primary mất, những commit chưa tới standby có thể bị mất. RPO thực tế phụ thuộc replication lag và thời điểm lỗi.
+**Asynchronous replication:** the primary confirms the commit first and pushes changes to secondaries afterward. When the primary is lost, commits that have not reached the standby can be lost. Actual RPO depends on replication lag and failure timing.
 
-Từ “synchronous” không tự chứng minh toàn hệ thống có RPO 0. Cần đọc đúng **write acknowledgment semantics**, thành phần nào nằm trong quorum, mức durability và khả năng phân vùng mạng.
+The word "synchronous" does not by itself prove the whole system has RPO 0. You must read the exact **write acknowledgment semantics**, which components belong to the quorum, durability levels, and network partition behavior.
 
-### 11.2. Replication không phải backup
+### 11.2. Replication Is Not Backup
 
-Nếu một lệnh sai xóa bảng sản phẩm và replica đồng bộ ngay lập tức, cả hai bên đều có trạng thái đã xóa. Một database cluster vẫn HA nhưng không còn dữ liệu cần thiết.
+If an erroneous command deletes the products table and the replica syncs immediately, both sides end up in the deleted state. A database cluster remains HA, yet no longer holds the needed data.
 
-Backup tốt cho DR thường cần:
-- Bản sao có lịch sử theo thời điểm hoặc point-in-time recovery.
-- Kho lưu ở miền lỗi khác; quyền truy cập và khóa mã hóa có kế hoạch khôi phục.
-- Bảo vệ khỏi xóa/sửa trái phép, chẳng hạn immutable retention hoặc tài khoản độc lập khi phù hợp.
-- Xác minh checksum, tính toàn vẹn và khả năng phục hồi thực tế.
-- Chính sách retention, kích thước, chi phí và nhu cầu phục hồi từ điểm sạch trước corruption.
+Good backups for DR typically require:
+- Historical point-in-time copies or point-in-time recovery.
+- Storage in a separate failure domain; access permissions and encryption keys with recovery plans.
+- Protection against unauthorized deletion/modification, such as immutable retention or an independent account where appropriate.
+- Checksum verification, integrity checks, and actual restoration capability.
+- Policies covering retention, size, cost, and ability to restore from a clean point prior to corruption.
 
-Một backup “successful” trên dashboard không chứng minh restoration thành công. Cần thử khôi phục và kiểm tra dữ liệu nghiệp vụ.
+A "successful" backup on a dashboard does not prove restoration succeeds. You must test restoring and verify business data.
 
-### 11.3. Consistency giữa nhiều service
+### 11.3. Cross-Service Consistency
 
-Trong microservices, mỗi service thường sở hữu dữ liệu riêng. Khi phục hồi order-service tại 10:00 nhưng payment-service tại 10:03, hệ thống có thể có payment đã thu mà order chưa được ghi. Một RPO từng database thấp vẫn không đảm bảo **business consistency**.
+In microservices, each service typically owns its own data. Restoring `order-service` to 10:00 while `payment-service` is at 10:03 can leave the system with a captured payment whose order is not recorded. A low per-database RPO still does not guarantee **business consistency**.
 
-Cần xác định:
-- Aggregate nghiệp vụ cần được đối soát.
-- Transaction ID và idempotency key.
-- Outbox/event log và khả năng replay theo mốc.
-- Quan hệ saga và các bước compensation.
-- Phương án reconcile với hệ thống ngoài, đặc biệt payment.
-- Thứ tự phục hồi giữa các datastore, queue và consumer.
+You must define:
+- Business aggregates requiring reconciliation.
+- Transaction IDs and idempotency keys.
+- Outbox/event logs and point-based replay capability.
+- Saga relationships and compensation steps.
+- Reconciliation procedures with external systems, especially payment.
+- Restoration order across datastores, queues, and consumers.
 
-Không tùy tiện restore tất cả database về các snapshot khác thời điểm rồi mở traffic ngay. Phải có **consistency check và reconciliation** phù hợp.
+Do not arbitrarily restore all databases to snapshots from different timestamps and immediately open traffic. Appropriate **consistency checks and reconciliation** are mandatory.
 
-## 12. HA cho dữ liệu không đồng nghĩa failover ghi an toàn
+## 12. Data HA Does Not Mean Safe Write Failover
 
-Cơ chế tự bầu primary có nguy cơ **split-brain**: hai node hoặc vùng cùng tin rằng mình được phép ghi. Nếu giao thông mạng bị chia cắt và mỗi phía vẫn nhận write, khi kết nối trở lại có thể phát sinh xung đột khó giải quyết.
+Automatic primary election carries the risk of **split-brain**: two nodes or regions both believe they are allowed to write. If network traffic is partitioned and each side continues accepting writes, reconnecting can create hard-to-resolve conflicts.
 
-Biện pháp:
-- Quorum và lease/fencing để chỉ một writer hợp lệ trong mô hình single-writer.
-- Epoch/term/token tăng khi primary thay đổi, từ chối writer cũ.
-- Chính sách routing client tới writer đang được chấp thuận.
-- Hiểu hành vi khi quorum mất: có thể phải từ chối write để giữ safety.
-- Kiểm tra cả database, cache, broker và các external side effects.
+Measures:
+- Quorum and leases/fencing so only one valid writer exists in a single-writer model.
+- Increasing epoch/term/token on primary changes, rejecting old writers.
+- Client routing policies targeting the currently authorized writer.
+- Understanding behavior upon quorum loss: writes may have to be rejected to preserve safety.
+- Checking databases, caches, brokers, and external side effects alike.
 
-Khi kích hoạt DR, không chỉ thay DNS rồi cho standby ghi nếu primary vẫn có thể ghi được trong một phần mạng. Quy trình failover cần **fence môi trường cũ** hoặc chứng minh nó không thể tiếp tục phát hành write theo những đường còn tồn tại.
+When activating DR, do not simply change DNS and let the standby write if the primary could still accept writes across part of the network. Failover procedures must **fence the old environment** or prove it cannot continue issuing writes along remaining paths.
 
-Trong active-active multi-writer, cần mô hình giải quyết xung đột cụ thể (partitioning, CRDT, application-level merge, optimistic concurrency hoặc một authority cho từng aggregate). Không dùng last-write-wins theo timestamp một cách mặc định cho tiền hoặc tồn kho.
+In multi-writer active-active, a concrete conflict-resolution model is required (partitioning, CRDTs, application-level merge, optimistic concurrency, or a single authority per aggregate). Do not default to timestamp-based last-write-wins for money or inventory.
 
-## 13. Dịch vụ stateless và stateful trong chiến lược recovery
+## 13. Stateless and Stateful Services in Recovery Strategy
 
-### 13.1. Stateless API
+### 13.1. Stateless APIs
 
-Với service không giữ trạng thái nghiệp vụ bền vững trong bộ nhớ:
-- Image/artifact cần tồn tại ở registry có thể truy cập từ vùng dự phòng.
-- Manifest, config, policy và secret references phải version hóa và có thể áp dụng.
-- Load balancer, DNS, certificates và service discovery cần sẵn sàng.
-- Warm-up cache và connection pools cần tính vào thời gian recovery.
-- Phiên làm việc nếu lưu ở local memory có thể mất; cần chính sách re-login hoặc session store đáng tin.
+For services holding no durable business state in memory:
+- Images/artifacts must exist in a registry accessible from the standby region.
+- Manifests, configs, policies, and secret references must be versioned and applicable.
+- Load balancers, DNS, certificates, and service discovery must be ready.
+- Cache warm-up and connection pools must be factored into recovery time.
+- Sessions stored in local memory may be lost; a re-login policy or reliable session store is needed.
 
-Stateless giúp HA và DR dễ hơn nhưng **không làm mất phụ thuộc vào dữ liệu, IAM và network**.
+Stateless design simplifies HA and DR, but **does not eliminate dependencies on data, IAM, and networking**.
 
-### 13.2. Stateful services
+### 13.2. Stateful Services
 
-Database, broker, object store và search index có cơ chế sao chép/khôi phục khác nhau. Ví dụ:
-- **Database:** snapshot, WAL/transaction log, replication, point-in-time restore.
+Databases, brokers, object stores, and search indexes have distinct replication/recovery mechanisms. For example:
+- **Database:** snapshots, WAL/transaction logs, replication, point-in-time restore.
 - **Kafka/broker:** topic replication, offsets, producer idempotency, replay, ordering, retention.
-- **Object storage:** versioning, replication, backup, lifecycle, quyền xóa và encryption keys.
-- **Search index:** có thể tái dựng từ source hoặc phải giữ snapshot nếu rebuild quá lâu.
-- **Cache:** có thể coi là disposable nếu không chứa state duy nhất; cần ước tính tải cold-start sau failover.
-- **Session:** xác định điều gì được khôi phục, điều gì buộc người dùng đăng nhập lại.
+- **Object storage:** versioning, replication, backups, lifecycle, delete permissions, and encryption keys.
+- **Search index:** can be rebuilt from source or must retain snapshots if rebuilding takes too long.
+- **Cache:** can be treated as disposable if it holds no unique state; estimate cold-start load after failover.
+- **Session:** specify what is restored and what forces users to re-authenticate.
 
-Nếu cache được khởi tạo lại và hàng triệu request đồng thời miss database ngay sau DR, hệ thống có thể không đạt RTO dù tất cả service đều đã Running. Cần capacity cho warm-up, throttling và khởi động tăng dần.
+If the cache is reinitialized and millions of requests simultaneously miss and hit the database right after DR, the system may miss RTO even though every service is Running. Capacity for warm-up, throttling, and gradual ramp-up is needed.
 
-## 14. Phụ thuộc ẩn có thể phá hủy mục tiêu DR
+## 14. Hidden Dependencies Can Defeat DR Objectives
 
-Một site dự phòng hoạt động trên sơ đồ chưa chắc hoạt động khi xảy ra sự cố. Những điểm thiếu thường gặp:
-- Registry chứa container image chỉ có tại region chính.
-- Certificate/key được lưu trong key management service không còn truy cập được.
-- Secret manager hoặc IAM role không được thiết lập cho region dự phòng.
-- DNS phụ thuộc provider bị lỗi; TTL không đồng nghĩa client đổi endpoint tức thì.
-- CDN/WAF rules hoặc gateway config chưa được đồng bộ.
-- Database restore cần version engine/plugin không có tại vùng dự phòng.
-- Job scheduler đang chạy ở hai nơi và tạo thanh toán trùng.
-- External payment callback chỉ trỏ về region cũ.
-- Nhóm SRE không có quyền break-glass hoặc phương tiện truy cập khi provider IAM lỗi.
-- Dashboard và log chỉ tồn tại tại hạ tầng bị mất, làm DR khó quan sát.
-- Broker topic và consumer offsets không thể chuyển đúng.
-- Data residency/compliance không cho phép đưa dữ liệu sang region mới.
+A standby site that works on paper may not work during an incident. Common gaps:
+- Container image registry exists only in the primary region.
+- Certificates/keys stored in a key management service become unreachable.
+- Secret manager or IAM roles are not provisioned for the standby region.
+- DNS relies on a failing provider; TTL does not mean clients switch endpoints immediately.
+- CDN/WAF rules or gateway configs are out of sync.
+- Database restore requires an engine/plugin version missing in the standby region.
+- Job schedulers run in two places and trigger duplicate payments.
+- External payment callbacks point only to the old region.
+- SRE teams lack break-glass permissions or access paths when provider IAM fails.
+- Dashboards and logs exist only in the lost infrastructure, making DR hard to observe.
+- Broker topics and consumer offsets cannot be migrated cleanly.
+- Data residency/compliance prohibits moving data into the new region.
 
-Mỗi phụ thuộc phải có một trong ba phương án: **phục hồi**, **thay thế**, hoặc **tạm loại bỏ bằng degraded mode có chấp nhận nghiệp vụ**. Không yêu cầu một service phụ chưa khôi phục làm blocker cho mọi nghiệp vụ nếu thiết kế có thể cô lập.
+Every dependency must have one of three plans: **recover**, **replace**, or **temporarily drop via business-approved degraded mode**. Do not let an unrecovered secondary service block all business flows if the design can isolate it.
 
-## 15. Luồng xử lý sự cố: HA trước, DR khi vượt ngưỡng
+## 15. Incident Handling Flow: HA First, DR When Thresholds Are Exceeded
 
-Một quyết định kích hoạt DR cần căn cứ vào severity, failure domain, dự báo thời gian khôi phục và hậu quả dữ liệu. Không phải mọi lỗi 500 đều cần failover region; failover nóng vội có thể gây mất dữ liệu hoặc tạo split-brain.
+A decision to activate DR must be grounded in severity, failure domain, projected recovery time, and data impact. Not every 500 error warrants regional failover; hasty failover can cause data loss or split-brain.
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện gián đoạn] --> B{Lỗi nằm trong phạm vi HA?}
-    B -- Có --> C[Thử self-healing/failover thông thường]
-    C --> D{Đã phục hồi service SLO?}
-    D -- Có --> E[Theo dõi, ghi incident, khắc phục nguyên nhân]
-    D -- Không --> F[Đánh giá severity, RTO, RPO, tính toàn vẹn]
-    B -- Không --> F
-    F --> G{DR được kích hoạt?}
-    G -- Chưa --> H[Giảm tải/degrade, khắc phục có thời hạn]
+    A[Detect disruption] --> B{Fault within HA scope?}
+    B -- Yes --> C[Attempt normal self-healing/failover]
+    C --> D{Service SLO restored?}
+    D -- Yes --> E[Monitor, log incident, remediate root cause]
+    D -- No --> F[Assess severity, RTO, RPO, integrity]
+    B -- No --> F
+    F --> G{DR triggered?}
+    G -- Not yet --> H[Shed load/degrade, time-boxed remediation]
     H --> F
-    G -- Có --> I[Fence nguồn ghi cũ, chọn recovery point]
-    I --> J[Khôi phục dữ liệu và dependencies]
-    J --> K[Chuyển traffic, smoke test, đối soát]
-    K --> L{Nghiệp vụ đạt tiêu chí?}
-    L -- Không --> M[Xử lý/điều chỉnh trong incident]
+    G -- Yes --> I[Fence old write source, select recovery point]
+    I --> J[Restore data and dependencies]
+    J --> K[Switch traffic, smoke test, reconcile]
+    K --> L{Business criteria met?}
+    L -- No --> M[Remediate/adjust within incident]
     M --> K
-    L -- Có --> N[Thông báo khôi phục, giám sát, lên kế hoạch failback]
+    L -- Yes --> N[Announce recovery, monitor, plan failback]
 ~~~
 
-Sơ đồ là luồng quyết định khái niệm. Tổ chức phải có tiêu chí kích hoạt và người có thẩm quyền. Với tình huống data corruption hoặc tấn công, cần giữ bằng chứng, cô lập tác nhân và chọn bản khôi phục sạch, thay vì chỉ chuyển traffic sang replica đang chứa cùng dữ liệu lỗi.
+This diagram is a conceptual decision flow. The organization must define activation criteria and authorized decision-makers. In data-corruption or attack scenarios, preserve evidence, isolate the actor, and choose a clean recovery point rather than merely shifting traffic to a replica holding the same corrupted data.
 
-## 16. Thiết kế một runbook DR có thể thực thi
+## 16. Designing an Executable DR Runbook
 
-Một runbook không nên chỉ ghi “chuyển sang region B”. Cần thông tin để người không trực tiếp xây hệ thống vẫn có thể thực hiện các bước được cấp quyền.
+A runbook should not merely say "switch to region B". It needs enough detail so someone who did not build the system can execute authorized steps.
 
-**Mẫu runbook:**
+**Runbook template:**
 
-| Phần | Nội dung cần chuẩn bị |
+| Section | Content to prepare |
 | --- | --- |
-| Phạm vi | Quy trình nghiệp vụ và service cần phục hồi; điều kiện loại trừ |
-| Mục tiêu | RTO, RPO, acceptable degraded mode |
-| Kích hoạt | Định nghĩa sự cố; người ra quyết định; đường escalation |
-| Liên hệ | Incident commander, service owners, security, DBA, đối tác |
-| Kiểm soát ghi | Fencing/quy trình ngắt writer cũ, chống split-brain |
-| Recovery point | Backup/replica đã được chọn, timestamp/version và bằng chứng tính toàn vẹn |
-| Phụ thuộc | Thứ tự phục hồi IAM, network, key, data, broker, API |
-| Thao tác | Lệnh/sơ đồ automation, preconditions, nơi lấy artifact/config |
-| Validation | Smoke test, reconciliation, business probes, dashboard |
-| Rollback quyết định | Khi nào dừng cutover, khi nào quay lại, rủi ro dữ liệu |
-| Truyền thông | Cập nhật nội bộ/khách hàng, thời gian và trạng thái |
-| Evidence | Mốc thời gian, quyết định, dữ liệu mất thực tế, thay đổi |
-| Failback | Đồng bộ ngược, kiểm tra dữ liệu, cutover về vị trí mong muốn |
+| Scope | Business processes and services to recover; exclusion criteria |
+| Objectives | RTO, RPO, acceptable degraded mode |
+| Activation | Incident definition; decision-maker; escalation path |
+| Contacts | Incident commander, service owners, security, DBA, partners |
+| Write control | Fencing/procedure to halt old writers, preventing split-brain |
+| Recovery point | Selected backup/replica, timestamp/version, and integrity evidence |
+| Dependencies | Recovery order for IAM, network, keys, data, broker, API |
+| Operations | Automation commands/diagrams, preconditions, where to fetch artifacts/configs |
+| Validation | Smoke tests, reconciliation, business probes, dashboards |
+| Rollback decision | When to halt cutover, when to revert, data risks |
+| Communications | Internal/customer updates, cadence, and status |
+| Evidence | Timestamps, decisions, actual data loss, changes |
+| Failback | Reverse synchronization, data checks, cutover to desired location |
 
-Tài liệu phải giữ ở nơi truy cập được **khi region hoặc SSO chính bị lỗi**. Đường break-glass, contact tree và quyền thực thi cần được kiểm tra định kỳ, đồng thời lưu an toàn để không lộ credential.
+Documentation must be stored somewhere accessible **when the primary region or primary SSO is down**. Break-glass paths, contact trees, and execution permissions must be tested periodically while stored securely so credentials are not exposed.
 
-### 16.1. Mốc thời gian cần ghi
+### 16.1. Timestamps to Record
 
-`T_detect`: phát hiện bất thường.
+`T_detect`: anomaly detected.
 
-`T_declare`: quyết định kích hoạt DR.
+`T_declare`: decision made to activate DR.
 
-`T_fence`: nguồn ghi cũ được vô hiệu theo policy.
+`T_fence`: old write source disabled per policy.
 
-`T_restore_start`: bắt đầu khôi phục.
+`T_restore_start`: restoration begins.
 
-`T_traffic`: chuyển traffic vào môi trường dự phòng.
+`T_traffic`: traffic shifted to standby environment.
 
-`T_business_ok`: quy trình nghiệp vụ chính đã hoạt động đủ tiêu chí.
+`T_business_ok`: core business processes operating within criteria.
 
-`T_last_durable`: điểm dữ liệu cuối có thể chứng minh bền vững/nhất quán.
+`T_last_durable`: last data point provably durable/consistent.
 
-Để tính RTO thực tế, phải thống nhất mốc bắt đầu (thường từ thời điểm gián đoạn ảnh hưởng nghiệp vụ hoặc sự kiện theo BIA) và mốc kết thúc `T_business_ok`, không chỉ đo thời gian một script restore chạy. RPO thực tế dựa trên chênh lệch giữa mốc sự cố và `T_last_durable` có thể dùng, có điều chỉnh theo trường hợp restore logic/corruption.
+To compute actual RTO, agree on the start milestone (usually when business-impacting disruption starts or the BIA event occurs) and the end milestone `T_business_ok`, rather than timing only a restore script. Actual RPO is based on the gap between the incident time and the usable `T_last_durable`, adjusted for logic/corruption restore cases.
 
-## 17. Failover và failback không đối xứng
+## 17. Failover and Failback Are Asymmetric
 
-**Failover** thường được tối ưu theo tốc độ: cô lập primary, chọn replica/backup hợp lệ, mở service dự phòng, điều hướng traffic.
+**Failover** is usually optimized for speed: isolate the primary, select a valid replica/backup, bring up standby services, and route traffic.
 
-**Failback** có thể kéo dài hơn vì trong thời gian standby phục vụ, dữ liệu mới đã được ghi ở đó. Không thể chỉ “bật lại primary” nếu trạng thái cũ kém mới hơn.
+**Failback** can take longer because while the standby was serving, new data was written there. You cannot simply "turn the primary back on" if its state is stale.
 
-Một quy trình failback an toàn:
-1. Xác nhận môi trường chính ổn định và nguyên nhân thảm họa đã được khắc phục.
-2. Đánh giá nơi đang là authority cho dữ liệu và writer.
-3. Đồng bộ dữ liệu theo hướng đúng, kiểm tra conflict và consistency.
-4. Khôi phục replication/backup/monitoring ở trạng thái mong muốn.
-5. Thử nghiệm read-only hoặc traffic nhỏ có kiểm soát.
-6. Thực hiện fencing/cutover để không tạo hai writer đồng thời.
-7. Chạy smoke test, business reconciliation và theo dõi sau chuyển.
-8. Cập nhật tài liệu, chủ sở hữu và trạng thái on-call.
+A safe failback procedure:
+1. Confirm the primary environment is stable and the disaster root cause has been remediated.
+2. Assess where the authority for data and writes currently resides.
+3. Synchronize data in the right direction, checking conflicts and consistency.
+4. Restore replication/backups/monitoring in the desired state.
+5. Test read-only or controlled small traffic.
+6. Perform fencing/cutover so two writers do not exist simultaneously.
+7. Run smoke tests, business reconciliation, and post-cutover monitoring.
+8. Update documentation, ownership, and on-call status.
 
-Có những trường hợp không cần failback về vùng cũ ngay: vùng dự phòng trở thành primary mới. Quyết định dựa trên rủi ro, chi phí, data location và vận hành dài hạn, không phải thói quen kỹ thuật.
+In some cases, failing back immediately to the old region is unnecessary: the standby region becomes the new primary. Decisions should be driven by risk, cost, data location, and long-term operations, not technical habit.
 
-## 18. DR cho event-driven microservices
+## 18. DR for Event-Driven Microservices
 
-Event-driven architecture có thể hỗ trợ phục hồi qua event log, nhưng chỉ khi có retention, durability, offset và idempotency phù hợp.
+Event-driven architectures can support recovery via event logs, but only with appropriate retention, durability, offsets, and idempotency.
 
-Những câu hỏi cốt lõi:
-- Broker có sao chép sang miền độc lập không; những message nào có thể mất theo RPO?
-- Consumer offsets được restore ra sao; liệu event được xử lý trùng sau failover?
-- Event ordering được bảo đảm trong phạm vi partition/key nào?
-- Hệ thống đối tác đã nhận side effect gì trước thảm họa?
-- Outbox còn đồng bộ với database đã restore không?
-- DLQ có chứa message cần xử lý lại không?
-- Có cơ chế kiểm tra schema/version khi consumer mới khởi động?
+Core questions:
+- Does the broker replicate to an independent domain; which messages can be lost within RPO?
+- How are consumer offsets restored; will events be processed twice after failover?
+- Within what partition/key scope is event ordering guaranteed?
+- What side effects did external partner systems already receive before the disaster?
+- Is the outbox still consistent with the restored database?
+- Does the DLQ hold messages needing reprocessing?
+- Are schema/version checks in place when new consumers start?
 
-Ví dụ một event `OrderPaid` đã gửi email nhưng database order khôi phục về mốc trước event. Replay event nếu không có idempotency có thể gửi email hai lần hoặc tạo nghiệp vụ lặp. Dùng business ID, deduplication store, idempotency key và reconciliation với nguồn thanh toán; không dựa vào giả định “exactly once” trên toàn bộ ranh giới dịch vụ.
+For example, an `OrderPaid` event already sent an email, yet the order database is restored to a point prior to the event. Replaying events without idempotency can send duplicate emails or duplicate business actions. Use business IDs, deduplication stores, idempotency keys, and reconciliation with payment sources; do not rely on an "exactly once" assumption across service boundaries.
 
-Khi phục hồi broker, cần xác định liệu consumer nên replay từ snapshot offset hay từ một timestamp, và hậu quả khi event tồn tại nhưng state database chưa đồng nhất. Runbook phải chỉ ra cách chuyển sang trạng thái phục vụ an toàn trước khi mở traffic và xử lý backlog.
+When recovering the broker, determine whether consumers should replay from a snapshot offset or from a timestamp, and the consequences when an event exists while database state is inconsistent. Runbooks must specify how to enter a safe serving state before opening traffic and draining backlogs.
 
-## 19. DR cho cơ sở dữ liệu: restore không chỉ là khởi động lại
+## 19. DR for Databases: Restore Is Not Just a Restart
 
-Ví dụ hệ thống lưu đơn hàng trong PostgreSQL:
-- Có snapshot định kỳ và WAL archiving để hỗ trợ point-in-time recovery (PITR).
-- Bản sao dữ liệu và WAL ở vùng dự phòng phù hợp yêu cầu bảo vệ.
-- Khóa giải mã và quyền restore được kiểm soát.
-- Script phục hồi tạo database ở trạng thái cô lập, không cho app ghi trước khi xác minh.
-- DBA/application owner chọn recovery target trước hoặc sau thao tác lỗi tùy mục đích.
-- Service kiểm tra schema, extension, migrations, dữ liệu và khả năng kết nối.
-- Sau xác nhận, gateway mới mở traffic.
+Example of a system storing orders in PostgreSQL:
+- Periodic snapshots and WAL archiving supporting point-in-time recovery (PITR).
+- Data copies and WAL in a standby region meeting protection requirements.
+- Decryption keys and restore permissions under control.
+- Restore script creates the database in an isolated state, blocking application writes prior to verification.
+- DBA/application owner selects a recovery target before or after the erroneous operation depending on intent.
+- Services verify schemas, extensions, migrations, data, and connectivity.
+- Only after confirmation does the gateway open traffic.
 
-PITR không tự đảm bảo business consistency giữa các database riêng. Ví dụ payment record ở service A và order state ở service B có thể khác thời điểm. Cần reconciliation theo transaction IDs, event sequence và audit log.
+PITR does not automatically guarantee business consistency across separate databases. For instance, a payment record in service A and order state in service B may reflect different timestamps. Reconciliation by transaction IDs, event sequences, and audit logs is required.
 
-**Không thử restore production backup trực tiếp vào môi trường mà người dùng thật đang ghi**, trừ khi đó là quy trình phục hồi đã được kiểm soát và được ủy quyền. Bài diễn tập nên dùng môi trường cô lập và dữ liệu được bảo vệ.
+**Never test restoring a production backup directly into an environment where real users are writing**, unless it is a controlled, authorized recovery procedure. Drills should use isolated environments and protected data.
 
-## 20. Backup bảo vệ khỏi mã độc và lỗi vận hành
+## 20. Backups Protect Against Malware and Operational Mistakes
 
-DR không chỉ đối phó thiên tai hoặc cloud outage. Nhiều thảm họa đến từ xóa nhầm, deployment sai và tấn công có chủ đích.
+DR is not only for natural disasters or cloud outages. Many disasters stem from accidental deletion, bad deployments, and targeted attacks.
 
-Một backup strategy đáng tin nên có:
-1. **Đa bản sao và đa miền lỗi:** tránh tất cả backup cùng account/region/quyền xóa.
-2. **Tính bất biến hoặc bảo vệ xóa:** chính sách retention phù hợp và quyền ghi/xóa tách biệt.
-3. **Versioning/PITR:** nhiều mốc khôi phục để tránh bản sao chỉ chứa trạng thái đã hỏng.
-4. **Mã hóa và khóa khôi phục:** lưu key theo quy trình an toàn, kiểm tra có thể giải mã sau sự cố.
-5. **Cô lập mạng và IAM:** hạn chế đường để tài khoản production bị chiếm xóa cả backup.
-6. **Kiểm tra tính toàn vẹn:** checksum/restore verification, business data checks.
-7. **Diễn tập restore định kỳ:** tính thời gian thực và ghi evidence.
-8. **Chính sách retention/khôi phục theo pháp lý:** không sao chép dữ liệu tùy tiện sang nơi không được phép.
+A reliable backup strategy should include:
+1. **Multiple copies across multiple failure domains:** avoid placing all backups under the same account/region/delete permissions.
+2. **Immutability or delete protection:** appropriate retention policies and separated write/delete permissions.
+3. **Versioning/PITR:** multiple recovery points to avoid copies holding only corrupted state.
+4. **Encryption and recovery keys:** store keys securely and verify decryption after an incident.
+5. **Network and IAM isolation:** restrict paths so a compromised production account cannot also delete backups.
+6. **Integrity verification:** checksum/restore verification and business data checks.
+7. **Periodic restore drills:** measure real durations and record evidence.
+8. **Compliant retention/recovery policies:** do not arbitrarily copy data to unauthorized locations.
 
-Nếu attacker có quyền sửa hoặc xóa cả backup, “có backup” chưa phải phương án phục hồi. Bản sao chống sửa, tài khoản độc lập và quy trình thử phục hồi giúp giảm rủi ro nhưng cần thiết kế cho cả khóa mã hóa và quyền truy cập.
+If an attacker can modify or delete backups as well, "having backups" is not a recovery plan. Tamper-resistant copies, independent accounts, and restore testing reduce risk, but must cover both encryption keys and access permissions.
 
-## 21. Kubernetes: HA và DR ở những mức khác nhau
+## 21. Kubernetes: HA and DR at Different Levels
 
-Kubernetes hỗ trợ self-healing cho workload và một số cơ chế phân tán, nhưng không mặc định cung cấp DR hoàn chỉnh cho mọi tài nguyên.
+Kubernetes provides workload self-healing and some distribution mechanisms, but does not by default provide complete DR for all resources.
 
-**HA tại cluster:**
-- Deployment có nhiều replica.
-- Readiness/liveness/startup probes phù hợp.
-- Topology spread qua node/AZ.
-- PodDisruptionBudget cho maintenance tự nguyện, không phải bảo đảm chống mọi sự cố.
-- Autoscaling và resource headroom.
-- HA control plane và storage controller phù hợp nền tảng.
-- Database/broker stateful có cơ chế HA riêng.
+**Cluster-level HA:**
+- Deployments with multiple replicas.
+- Appropriate readiness/liveness/startup probes.
+- Topology spread across nodes/AZs.
+- PodDisruptionBudget for voluntary maintenance, not a guarantee against all failures.
+- Autoscaling and resource headroom.
+- HA control plane and storage controller suited to the platform.
+- Stateful databases/brokers have their own HA mechanisms.
 
 **DR:**
-- Hạ tầng cluster tại vùng dự phòng bằng IaC.
-- Artifact image, Helm charts/manifests, policy, CRDs và cấu hình được lưu ở nguồn truy cập được.
-- Backup/restore của persistent data và Kubernetes resources cần thiết.
-- IAM, secret và encryption key có phương án recovery.
-- Ingress/DNS/traffic cutover và monitoring xuyên vùng.
-- Quy trình data consistency, tránh double-writer và test runbook.
+- Cluster infrastructure in the standby region via IaC.
+- Container images, Helm charts/manifests, policies, CRDs, and configs stored in accessible sources.
+- Backup/restore of persistent data and necessary Kubernetes resources.
+- IAM, secrets, and encryption keys with recovery plans.
+- Ingress/DNS/traffic cutover and cross-region monitoring.
+- Data consistency procedures, preventing double-writers, and tested runbooks.
 
-Kubernetes Deployment có replica=3 không bảo đảm 3 replica nằm ở ba AZ. StatefulSet có nhiều pod không tự bảo đảm dữ liệu nhất quán hay restore point. PersistentVolume replication cũng có thể lan truyền xóa nhầm.
+A Kubernetes Deployment with `replicas: 3` does not guarantee the 3 replicas sit in three AZs. A StatefulSet with multiple pods does not by itself guarantee consistent data or a restore point. PersistentVolume replication can also propagate accidental deletions.
 
-### 21.1. Manifest HA minh họa
+### 21.1. Illustrative HA Manifest
 
 ~~~yaml
 apiVersion: apps/v1
@@ -553,13 +553,13 @@ spec:
             periodSeconds: 5
 ~~~
 
-Đoạn YAML là ví dụ ý tưởng, không phải cấu hình production hoàn chỉnh. Digest là placeholder cần thay bằng giá trị thật; còn thiếu requests/limits, security policy, termination handling, service account, deployment strategy và nhiều kiểm soát khác. Nếu cluster không có đủ AZ/node tương ứng, `DoNotSchedule` có thể làm pod Pending. Cần cân nhắc trade-off giữa topology spread và khả năng schedule.
+This YAML snippet is a conceptual example, not a complete production configuration. The digest is a placeholder to replace with a real value; requests/limits, security policies, termination handling, service account, deployment strategy, and many other controls are omitted. If the cluster lacks sufficient matching AZs/nodes, `DoNotSchedule` can leave pods Pending. Consider the trade-off between topology spread and schedulability.
 
-## 22. Java/Spring Boot: readiness, state và shutdown
+## 22. Java/Spring Boot: Readiness, State, and Shutdown
 
-Với dịch vụ Java, liveness không nên gắn chặt vào dependency dùng chung đến mức khi database chậm, toàn bộ pod cùng restart gây retry storm. Readiness nên phản ánh khả năng nhận traffic an toàn theo hợp đồng service. Một service đọc catalog từ cache có thể vẫn ready khi recommendation-service lỗi, nhưng checkout có thể không ready nếu payment authorization không hoạt động và không có degraded mode hợp lệ.
+For Java services, liveness should not be coupled so tightly to shared dependencies that when the database slows down, all pods restart simultaneously and trigger a retry storm. Readiness should reflect the ability to safely accept traffic per the service contract. A service reading catalog data from cache can remain ready when `recommendation-service` fails, whereas checkout may become unready if payment authorization is down and no valid degraded mode exists.
 
-Ví dụ cấu hình khái niệm trong Spring Boot:
+Conceptual Spring Boot configuration example:
 
 ~~~yaml
 management:
@@ -578,358 +578,358 @@ spring:
     timeout-per-shutdown-phase: 30s
 ~~~
 
-Tên property và hành vi cần phù hợp phiên bản framework. Cấu hình shutdown không thay thế cho grace period, connection draining và xử lý request dài trong Kubernetes. Không expose chi tiết health nhạy cảm ra internet.
+Property names and behavior must match the framework version. Shutdown configuration does not replace grace periods, connection draining, and long-running request handling in Kubernetes. Do not expose sensitive health details to the internet.
 
-Khi failover, Java runtime có thể mất thời gian JIT warm-up, tạo connection pool và tải cache. Các bước này cần tính vào RTO và readiness, đặc biệt với warm standby có ít tài nguyên. Nếu ứng dụng giữ session hoặc state nghiệp vụ trong process memory, khôi phục pod không đồng nghĩa khôi phục phiên/giao dịch.
+During failover, the Java runtime may spend time on JIT warm-up, building connection pools, and loading caches. These steps must be accounted for in RTO and readiness, especially with low-resource warm standbys. If the application keeps sessions or business state in process memory, pod recovery does not recover those sessions/transactions.
 
-## 23. DNS, traffic routing và giới hạn failover tự động
+## 23. DNS, Traffic Routing, and Limits of Automatic Failover
 
-Thay bản ghi DNS là một phần của cutover nhưng không bảo đảm mọi client chuyển ngay vì:
-- Resolver có cache và thực tế thời gian sống có thể không đúng lý tưởng.
-- Kết nối keep-alive và connection pool giữ endpoint cũ.
-- Mobile/desktop client có retry/backoff riêng.
-- CDN, edge routing, session pinning và proxy có chính sách riêng.
-- Định tuyến toàn cầu có thể không nhận biết data consistency.
+Updating DNS records is part of cutover, but does not guarantee every client switches immediately because:
+- Resolvers cache records, and actual lifetimes may not match ideal expectations.
+- Keep-alive connections and connection pools retain old endpoints.
+- Mobile/desktop clients have their own retry/backoff behavior.
+- CDNs, edge routing, session pinning, and proxies follow their own policies.
+- Global routing may be unaware of data consistency.
 
-Một global load balancer hoặc traffic manager có thể kiểm tra health vùng và chuyển traffic nhanh hơn theo thiết kế, nhưng phải kết nối với **điều kiện dữ liệu đã sẵn sàng và quyền ghi an toàn**. Nếu tự chuyển traffic sang standby trong khi database replica chưa đủ mới hoặc writer cũ chưa được fence, có thể vi phạm RPO hoặc gây split-brain.
+A global load balancer or traffic manager can check regional health and shift traffic faster by design, but must be tied to **data readiness and safe write authority**. Automatically shifting traffic to a standby before the database replica is fresh enough or the old writer is fenced can violate RPO or cause split-brain.
 
-Nên đo **thời gian hội tụ traffic** và thực hiện synthetic requests từ nhiều vị trí, thay vì chỉ xác nhận một bản ghi DNS đã được sửa.
+Measure **traffic convergence time** and execute synthetic requests from multiple locations rather than only confirming a DNS record was updated.
 
-## 24. Kinh nghiệm phân biệt qua bốn kịch bản
+## 24. Experience Distinguishing Through Four Scenarios
 
-### Kịch bản A: Một pod hỏng
+### Scenario A: One Pod Fails
 
-- **Hiện tượng:** một replica order-service ngừng trả response, các replica khác còn hoạt động.
-- **Phương án:** readiness loại endpoint; Deployment tạo pod mới.
-- **Phân loại:** HA.
-- **Phép đo:** error rate, p95 latency, recovery time, capacity còn lại.
-- **DR:** không nên kích hoạt nếu HA đang đáp ứng SLO.
+- **Symptom:** one `order-service` replica stops responding; other replicas remain healthy.
+- **Response:** readiness drops the endpoint; Deployment creates a new pod.
+- **Classification:** HA.
+- **Metrics:** error rate, p95 latency, recovery time, remaining capacity.
+- **DR:** should not be triggered if HA is meeting the SLO.
 
-### Kịch bản B: Mất một AZ
+### Scenario B: One AZ Is Lost
 
-- **Hiện tượng:** node và volume thuộc một AZ không sẵn sàng.
-- **Phương án:** replica trải nhiều AZ, storage/database HA, load balancer bỏ AZ lỗi.
-- **Phân loại:** HA nếu kiến trúc được thiết kế chịu lỗi AZ; có thể cần recovery escalation nếu dữ liệu phụ thuộc AZ đó.
-- **Phép đo:** tỉ lệ request lỗi trong failover, khả năng chịu traffic của AZ còn lại, quorum status.
+- **Symptom:** nodes and volumes in one AZ become unavailable.
+- **Response:** replicas spread across multiple AZs, storage/database HA, load balancer drops the failed AZ.
+- **Classification:** HA if the architecture is designed for AZ fault tolerance; may require recovery escalation if data depended on that AZ.
+- **Metrics:** failed request rate during failover, remaining AZs' ability to carry traffic, quorum status.
 
-### Kịch bản C: Mất cả region
+### Scenario C: Entire Region Is Lost
 
-- **Hiện tượng:** gateway và database cùng region không truy cập được.
-- **Phương án:** kích hoạt runbook DR, xác nhận state và data point của region B, fence writer cũ, chuyển traffic, đối soát.
-- **Phân loại:** DR; kiến trúc multi-region có thể giảm cutover downtime bằng cơ chế HA xuyên vùng.
-- **Phép đo:** RTO/RPO thực tế, business success, data consistency, time-to-traffic.
+- **Symptom:** gateway and database in the same region are unreachable.
+- **Response:** activate DR runbook, confirm region B state and data point, fence old writer, shift traffic, reconcile.
+- **Classification:** DR; multi-region architecture can reduce cutover downtime using cross-region HA mechanisms.
+- **Metrics:** actual RTO/RPO, business success, data consistency, time-to-traffic.
 
-### Kịch bản D: Xóa nhầm dữ liệu và lan qua replica
+### Scenario D: Accidental Data Deletion Propagated to Replicas
 
-- **Hiện tượng:** tất cả replica khỏe nhưng bảng order bị xóa.
-- **Phương án:** cô lập write, xác định điểm sạch, PITR/restore, kiểm tra event/outbox và đối soát nghiệp vụ.
-- **Phân loại:** DR dữ liệu.
-- **Phép đo:** recovery point usable, đơn hàng cần xử lý bù, data loss thực tế, thời gian trở lại phục vụ.
-- **HA:** replication không thể tự cứu nếu chính thao tác xóa cũng được replicate.
+- **Symptom:** all replicas are healthy, yet the `orders` table is deleted.
+- **Response:** isolate writes, identify a clean point, PITR/restore, check events/outbox, and run business reconciliation.
+- **Classification:** Data DR.
+- **Metrics:** usable recovery point, orders requiring compensation, actual data loss, time to restore service.
+- **HA:** replication cannot save you if the delete itself was replicated.
 
-## 25. Ma trận quyết định theo mục tiêu và failure domain
+## 25. Decision Matrix by Target and Failure Domain
 
-| Sự cố cần chịu | Tổ hợp giải pháp | Câu hỏi xác minh |
+| Incident to withstand | Solution combination | Verification question |
 | --- | --- | --- |
-| Process crash | Nhiều replica + probes | Tỷ lệ lỗi khi kill một pod là bao nhiêu? |
-| Node outage | Replica trên nhiều node + capacity dự phòng | Mất node có kéo dài queue hoặc timeout? |
-| AZ outage | Multi-AZ compute, DB và network | Mất AZ vẫn đảm bảo quorum và lưu lượng? |
-| Region outage | Cross-region standby/multi-region + cutover | Có đạt RTO/RPO khi vùng chính không truy cập? |
-| Corrupt data | Point-in-time backup, immutable recovery points | Có xác định và phục hồi bản sạch không? |
-| Ransomware/compromise | Backup cách ly, least privilege, forensic | Tài khoản bị chiếm có thể xóa cả backup/key? |
-| Sai deployment diện rộng | Canary/rollback + isolated copies/config | Rollback code có đủ nếu schema bị xóa? |
-| External dependency outage | Bulkhead, graceful degradation, fallback | Luồng nào vẫn phục vụ đúng nghiệp vụ? |
-| Data center/region failback | Reverse replication, fencing, reconciliation | Không tạo hai writer và không mất update mới? |
-
-Ma trận không có nghĩa chỉ cần chọn một ô là hệ thống “đã sẵn sàng”. Cần đo end-to-end và xem failure domain của những thành phần chung như IAM, DNS và management plane.
-
-## 26. Kiểm chứng HA bằng fault injection có kiểm soát
-
-Đo HA không chỉ bằng việc nhìn pod replica count. Một chương trình thử nghiệm có thể:
-1. Đặt baseline thông lượng, p95/p99, error rate, capacity còn lại.
-2. Xóa một pod, dừng một node test hoặc mô phỏng network latency có kiểm soát.
-3. Quan sát load balancer, readiness, retries, circuit breaker và sự chuyển tải.
-4. Kiểm tra request đang xử lý có thất bại hoặc bị thực hiện hai lần không.
-5. Ghi thời gian từ lỗi tới khi SLI trở lại bình thường.
-6. Đánh giá tài nguyên còn lại dưới giờ cao điểm giả lập.
-7. Đảm bảo hệ thống tự trở về trạng thái vận hành cân bằng.
+| Process crash | Multiple replicas + probes | What is the error rate when killing one pod? |
+| Node outage | Replicas across multiple nodes + spare capacity | Does losing a node extend queues or timeouts? |
+| AZ outage | Multi-AZ compute, DB, and networking | Does losing an AZ preserve quorum and throughput? |
+| Region outage | Cross-region standby/multi-region + cutover | Are RTO/RPO met when the primary region is unreachable? |
+| Corrupt data | Point-in-time backups, immutable recovery points | Can a clean copy be identified and restored? |
+| Ransomware/compromise | Isolated backups, least privilege, forensics | Could a compromised account delete backups/keys too? |
+| Widespread bad deployment | Canary/rollback + isolated copies/configs | Is code rollback enough if schema was dropped? |
+| External dependency outage | Bulkhead, graceful degradation, fallback | Which flows still serve business-correctly? |
+| Data center/region failback | Reverse replication, fencing, reconciliation | Are dual writers avoided and new updates preserved? |
+
+The matrix does not mean picking a single cell makes the system "ready". You must measure end-to-end and inspect failure domains of shared components such as IAM, DNS, and the management plane.
+
+## 26. Verifying HA via Controlled Fault Injection
+
+Measuring HA is not just checking pod replica counts. A test program can:
+1. Establish baselines for throughput, p95/p99, error rate, and remaining capacity.
+2. Delete a pod, stop a test node, or inject controlled network latency.
+3. Observe load balancers, readiness, retries, circuit breakers, and load shifting.
+4. Check whether in-flight requests fail or execute twice.
+5. Record time from fault to SLI returning to normal.
+6. Evaluate remaining resources under simulated peak hours.
+7. Ensure the system automatically returns to a balanced operating state.
 
-Với database failover, đo không chỉ thời điểm election kết thúc mà còn **thời điểm ứng dụng kết nối lại và ghi nghiệp vụ thành công**. Một client có DNS/connection pool cũ có thể tiếp tục lỗi dù database primary mới đã lên.
+For database failover, measure not only when election finishes, but also **when the application reconnects and successfully writes business transactions**. A client holding stale DNS/connection pools can keep failing even after a new primary database is up.
 
-Test fault injection nên diễn ra ở môi trường phù hợp, có quyền và biện pháp giới hạn tác động; tránh phá production nếu không có kế hoạch được phê duyệt.
-
-## 27. Kiểm chứng DR bằng game day và recovery drill
-
-Khác với test HA, diễn tập DR phải xác nhận rằng **quy trình điều phối và con người** thực hiện được phương án khi điều kiện bình thường không còn.
-
-Một drill đầy đủ:
-1. Chọn kịch bản (mất region, corrupt database, mất backup key, mất broker...).
-2. Chốt RTO/RPO, điều kiện thành công, người quyết định và giới hạn test.
-3. Dựng tình huống trong môi trường an toàn hoặc vùng phục hồi cô lập.
-4. Bắt đầu đồng hồ theo mốc đã thống nhất.
-5. Đánh giá và tuyên bố DR; thực hiện fencing nếu có writer.
-6. Khôi phục IAM/key, network, database, broker và application theo dependency order.
-7. Chuyển traffic tổng hợp/test traffic, chạy smoke và business reconciliation.
-8. Ghi `T_business_ok`, điểm dữ liệu cuối phục hồi và mọi sai lệch.
-9. Thử failback hoặc giữ trạng thái dự phòng như primary tùy phạm vi drill.
-10. Retrospective và cập nhật runbook, automation, owner, danh sách phụ thuộc.
+Fault injection tests should run in appropriate environments with authorization and blast-radius limits; avoid breaking production without an approved plan.
+
+## 27. Verifying DR via Game Days and Recovery Drills
+
+Unlike HA tests, DR drills must confirm that **coordination processes and people** can execute the plan when normal conditions no longer hold.
+
+A complete drill:
+1. Select a scenario (region loss, database corruption, lost backup key, lost broker...).
+2. Lock in RTO/RPO, success criteria, decision-makers, and test boundaries.
+3. Set up the situation in a safe environment or isolated recovery region.
+4. Start the clock at the agreed milestone.
+5. Assess and declare DR; perform fencing if writers exist.
+6. Restore IAM/keys, networking, databases, brokers, and applications in dependency order.
+7. Route synthetic/test traffic, run smoke tests, and run business reconciliation.
+8. Record `T_business_ok`, last recovered data point, and any discrepancies.
+9. Test failback or keep the standby as primary depending on drill scope.
+10. Hold a retrospective and update runbooks, automation, owners, and dependency lists.
 
-**Không đánh dấu hoàn tất chỉ vì script restore thoát code 0.** Cần thực hiện được giao dịch nghiệp vụ mẫu, đọc/ghi dữ liệu đúng, xác minh event, secret, auth và hệ thống quan sát.
+**Do not mark complete just because the restore script exited with code 0.** Sample business transactions must succeed, data reads/writes must be accurate, and events, secrets, auth, and observability must be verified.
 
-### 27.1. Những biến số drill nên thay đổi theo kỳ
+### 27.1. Drill Variables to Rotate Periodically
 
-- Người vận hành khác nhau chạy runbook; không chỉ tác giả script.
-- Không có quyền truy cập máy chủ chính hoặc SSO chính.
-- Backup gần nhất bị hỏng; phải chọn recovery point trước.
-- Replication lag cao hơn thông thường.
-- Standby thiếu capacity, phải scale.
-- Một dependency ngoài vùng không khả dụng.
-- Event replay tạo duplicate; phải xử lý idempotency.
-- DNS chuyển chậm và client còn kết nối cũ.
-- Đã failover, sau đó cần failback với dữ liệu mới.
+- Different operators running the runbook; not just the script author.
+- No access to primary servers or primary SSO.
+- Most recent backup is corrupted; an earlier recovery point must be chosen.
+- Replication lag higher than usual.
+- Standby lacks capacity and must scale.
+- An out-of-region dependency is unavailable.
+- Event replay produces duplicates; idempotency must handle them.
+- Slow DNS cutover with clients holding old connections.
+- Already failed over, then needing failback with new data.
 
-Một DR plan chưa từng diễn tập là giả định kiến trúc, không phải năng lực đã chứng minh.
+An unrehearsed DR plan is an architectural assumption, not a proven capability.
 
-## 28. Đo lường và theo dõi HA/DR
+## 28. Measuring and Monitoring HA/DR
 
-### 28.1. HA metrics
+### 28.1. HA Metrics
 
-- Successful request ratio, error rate, latency p95/p99.
-- Số replica ready/desired, số node available, số AZ đang phục vụ.
-- Thời gian failover của database, số lần primary switch, replication lag.
-- Queue depth/consumer lag sau một failover.
-- Requests retry, timeout, circuit breaker events.
-- Capacity headroom và saturation sau khi mất một phần hạ tầng.
-- Tỷ lệ giao dịch nghiệp vụ hoàn tất, không chỉ HTTP status.
+- Successful request ratio, error rate, p95/p99 latency.
+- Ready/desired replica counts, available nodes, serving AZ count.
+- Database failover duration, primary switch count, replication lag.
+- Queue depth/consumer lag after a failover.
+- Request retries, timeouts, circuit breaker events.
+- Capacity headroom and saturation after losing part of infrastructure.
+- Business transaction completion rate, not just HTTP status.
 
-### 28.2. DR metrics
+### 28.2. DR Metrics
 
-- Thời gian detect, declare, restore, traffic cutover và business recovery.
-- RTO thực đo theo quy trình nghiệp vụ.
-- RPO thực đo theo recovery point usable và tính nhất quán dữ liệu.
-- Tuổi của backup gần nhất, backup success và restore test success.
-- Replication lag theo vùng và tình trạng snapshot/WAL.
-- Số service/dependency đã recovery so với danh sách bắt buộc.
-- Dữ liệu/công việc phải replay, reconcile hoặc xử lý thủ công.
-- Thời gian failback và sự cố phát sinh trong failback.
-- Tuổi runbook, thời điểm drill cuối và các blocker chưa giải quyết.
+- Detection, declaration, restore, traffic cutover, and business recovery times.
+- Measured RTO per business process.
+- Measured RPO per usable recovery point and data consistency.
+- Age of latest backup, backup success, and restore test success.
+- Regional replication lag and snapshot/WAL status.
+- Number of recovered services/dependencies against the mandatory list.
+- Data/work requiring replay, reconciliation, or manual handling.
+- Failback duration and incidents occurring during failback.
+- Runbook age, last drill date, and unresolved blockers.
 
-**Đo availability liên tục không thay cho DR drill.** Một hệ thống không có downtime sáu tháng có thể vẫn thiếu khả năng restore khi bị xóa dữ liệu. Ngược lại, một restore test thành công không chứng minh khả năng chịu lỗi thường nhật dưới tải cao.
+**Continuous availability tracking does not replace DR drills.** A system with zero downtime for six months may still lack restore capability if data is deleted. Conversely, a successful restore test does not prove everyday fault tolerance under high load.
 
-## 29. Quan hệ giữa HA, DR và chi phí
+## 29. Relationship Between HA, DR, and Cost
 
-Thiết kế tốt là lựa chọn **mức bảo vệ theo mức độ quan trọng của nghiệp vụ**:
+Good design selects **protection levels matching business criticality**:
 
-- Tăng replica từ 1 lên 3 giúp giảm nhiều lỗi đơn lẻ, nhưng làm tăng chi phí compute và chưa khắc phục lỗi dữ liệu chung.
-- Multi-AZ tăng độ bền trước mất AZ, có thể tăng phí mạng/storage và yêu cầu quorum.
-- Cross-region replication thêm chi phí truyền dữ liệu, storage và operational complexity.
-- Warm standby giữ capacity sẵn, đổi lại chi phí duy trì hàng ngày.
-- Active-active có thể giảm gián đoạn nhưng làm khó consistency, data locality và conflict resolution.
-- Backup sâu và immutable tăng storage cost, nhưng là lớp thiết yếu để phục hồi khỏi corruption/tấn công.
+- Increasing replicas from 1 to 3 mitigates many single-point failures, but raises compute cost and does not fix shared data errors.
+- Multi-AZ improves durability against AZ loss, potentially increasing network/storage costs and requiring quorum.
+- Cross-region replication adds data transfer, storage, and operational complexity costs.
+- Warm standby keeps capacity ready, trading off daily maintenance expense.
+- Active-active can reduce disruption, but complicates consistency, data locality, and conflict resolution.
+- Deep and immutable backups increase storage costs, yet are essential for recovering from corruption/attacks.
 
-Mục tiêu không phải “luôn chọn chiến lược đắt nhất”. Có thể service notification chỉ cần queue bền và replay trong vài giờ, còn payment cần kiểm soát dữ liệu nghiêm ngặt với RPO thấp và reconciliation tốt. Đầu tư nên dựa trên Business Impact Analysis (BIA), rủi ro và evidence từ drill.
+The goal is not "always pick the most expensive strategy". A notification service may only need a durable queue and replay over a few hours, whereas payment needs strict data controls with low RPO and solid reconciliation. Investment should be driven by Business Impact Analysis (BIA), risk, and evidence from drills.
 
-## 30. Case study: hệ thống đặt hàng đa dịch vụ
+## 30. Case Study: Multi-Service Ordering System
 
-Giả sử một hệ thống có:
-- `catalog-service`: thông tin sản phẩm, cache được.
-- `inventory-service`: reserve tồn kho, dữ liệu giao dịch.
-- `order-service`: tạo, cập nhật đơn hàng.
-- `payment-service`: gọi đối tác thanh toán.
-- `notification-service`: gửi email/SMS qua event.
-- PostgreSQL từng service, Kafka cho event, Redis làm cache.
+Suppose a system has:
+- `catalog-service`: product information, cacheable.
+- `inventory-service`: inventory reservation, transactional data.
+- `order-service`: creates and updates orders.
+- `payment-service`: calls external payment partner.
+- `notification-service`: sends email/SMS via events.
+- Per-service PostgreSQL, Kafka for events, Redis for caching.
 
-### 30.1. HA khi một pod order-service lỗi
+### 30.1. HA When an `order-service` Pod Fails
 
-Các replica order-service còn lại tiếp tục nhận request. Readiness và load balancer loại instance hỏng, HPA/scheduler khôi phục capacity. Các request đang dang dở phải dùng idempotency key ở create-order để retry không tạo đơn trùng.
+Remaining `order-service` replicas keep serving requests. Readiness and the load balancer drop the failed instance, while HPA/scheduler restores capacity. In-flight requests must use an idempotency key on create-order so retries do not create duplicate orders.
 
-Những câu hỏi đo: bao nhiêu request bị lỗi? Thời gian trở lại p95 bình thường? Database pool có bị bão hòa do retry không? Notification có bị lặp?
+Questions to measure: how many requests failed? Time to return to normal p95? Did the database pool saturate from retries? Were notifications duplicated?
 
-### 30.2. HA khi primary database lỗi
+### 30.2. HA When the Primary Database Fails
 
-Database tự failover sang standby theo chính sách. Order-service reconnect và xử lý retry idempotent. Nhóm kiểm tra acknowledged writes có bị mất không và transaction có còn nhất quán sau bầu primary. Nếu RPO thực tế của database không đáp ứng cam kết, phải điều chỉnh replication/commit semantics chứ không chỉ tăng replica ứng dụng.
+The database automatically fails over to standby per policy. `order-service` reconnects and handles idempotent retries. The team checks whether acknowledged writes were lost and whether transactions remain consistent after primary election. If the database's actual RPO fails commitments, adjust replication/commit semantics rather than merely adding application replicas.
 
-### 30.3. DR khi cả region chính mất
+### 30.3. DR When the Entire Primary Region Is Lost
 
-Region dự phòng có compute, network, IAM, image, secret, database recovery và Kafka strategy. Incident commander kích hoạt runbook:
-1. Cô lập writer cũ hoặc xác nhận điều kiện fencing.
-2. Chọn recovery point dùng được cho các database.
-3. Phục hồi order/inventory/payment cùng metadata cần thiết.
-4. Kiểm tra outbox/Kafka offset, event trùng và giao dịch với đối tác.
-5. Khởi động các service theo phụ thuộc.
-6. Kiểm tra đặt hàng/đặt chỗ/thanh toán qua synthetic scenario và đối soát.
-7. Chuyển traffic thật theo policy, theo dõi SLI.
-8. Ghi RTO, RPO và các giao dịch phải bù hoặc xử lý thủ công.
+The standby region has compute, networking, IAM, images, secrets, database recovery, and a Kafka strategy. The incident commander activates the runbook:
+1. Isolate the old writer or confirm fencing conditions.
+2. Select usable recovery points for the databases.
+3. Restore order/inventory/payment along with required metadata.
+4. Check outbox/Kafka offsets, duplicate events, and partner transactions.
+5. Start services in dependency order.
+6. Verify ordering/reservation/payment via synthetic scenarios and reconciliation.
+7. Shift real traffic per policy and monitor SLIs.
+8. Record RTO, RPO, and transactions requiring compensation or manual handling.
 
-Catalog có thể mở lại từ bản cache/read model tương đối cũ với giới hạn rõ, nhưng checkout không được chấp nhận thanh toán chỉ dựa trên dữ liệu giá hoặc tồn kho đã quá hạn.
+Catalog can reopen from a somewhat stale cache/read model within clear limits, but checkout must not accept payments based solely on expired price or inventory data.
 
-### 30.4. DR khi dữ liệu bị xóa sai
+### 30.4. DR When Data Is Accidentally Deleted
 
-Một migration xóa nhầm bảng `orders`, sau đó replica cũng nhận lệnh. Nhóm cô lập ghi, xác định mốc trước migration, dùng PITR để phục hồi order DB vào môi trường an toàn, rồi reconciliation với payment/inventory và event logs. Có thể phải xử lý các giao dịch xuất hiện sau mốc phục hồi.
+A migration accidentally drops the `orders` table, and replicas receive the command too. The team isolates writes, identifies a pre-migration point, uses PITR to restore the order DB in a safe environment, and reconciles with payment/inventory and event logs. Transactions occurring after the recovery point may need handling.
 
-Không giải quyết bằng cách chỉ “chuyển sang replica”, vì replica có thể chứa cùng trạng thái đã xóa. Đây là ví dụ rõ về **replication giúp HA nhưng không thay thế backup/DR**.
+This cannot be solved by merely "switching to a replica", because the replica may hold the same deleted state. This is a clear example of **replication helping HA without replacing backup/DR**.
 
-## 31. Những ngộ nhận phổ biến
+## 31. Common Misconceptions
 
-### “Có ba replica nên không cần DR”
+### "We have three replicas so we don't need DR"
 
-Ba replica trong một cluster có thể cùng mất vì region outage, sai cấu hình, credential bị thu hồi hoặc DB corruption. Cần nhìn failure domain và dữ liệu.
+Three replicas in one cluster can all be lost together due to a region outage, misconfiguration, revoked credentials, or DB corruption. Look at failure domains and data.
 
-### “Có backup nên hệ thống HA”
+### "We have backups so the system is HA"
 
-Backup cho khả năng phục hồi ở tương lai, không tự chuyển traffic khi pod/node lỗi. Thời gian restore có thể vượt availability SLO.
+Backups enable future recovery; they do not automatically shift traffic when a pod/node fails. Restore times can exceed the availability SLO.
 
-### “Multi-AZ nghĩa là multi-region”
+### "Multi-AZ means multi-region"
 
-AZ và region là các miền lỗi khác nhau. Multi-AZ giảm một lớp rủi ro nhưng không tự chống mất region.
+AZs and regions are different failure domains. Multi-AZ reduces one layer of risk, but does not by itself protect against region loss.
 
-### “Sao chép đồng bộ thì luôn RPO = 0”
+### "Synchronous replication always guarantees RPO = 0"
 
-Phải hiểu chính xác nơi commit được xác nhận, durability và quorum. Backup/restore của nhiều database và tác động ngoài vẫn có thể mất consistency.
+You must understand exactly where commits are acknowledged, durability, and quorum. Multi-database backup/restore and external side effects can still lose consistency.
 
-### “Có replication nên không cần backup”
+### "We have replication so we don't need backups"
 
-Thao tác xóa, corruption hoặc encryption độc hại có thể được replicate. Cần bản khôi phục tại thời điểm sạch với quyền/retention an toàn.
+Deletes, corruption, or malicious encryption can be replicated. You need a recovery copy at a clean point in time with secure permissions/retention.
 
-### “Active-active tự động có cả HA và DR hoàn chỉnh”
+### "Active-active automatically provides complete HA and DR"
 
-Active-active cần conflict resolution, định tuyến, capacity, consistency, bảo mật và recovery khỏi logic corruption. Nếu cả hai vùng dùng chung hạ tầng kiểm soát hoặc cùng lỗi code, cả hai vẫn có thể mất.
+Active-active requires conflict resolution, routing, capacity, consistency, security, and recovery from logic corruption. If both regions share control infrastructure or the same code defect, both can still go down.
 
-### “RTO là thời gian pod khởi động”
+### "RTO is pod startup time"
 
-RTO phải được đo tới lúc quy trình nghiệp vụ đáp ứng tiêu chí đã định, gồm dữ liệu, mạng, identity, routing, warm-up và kiểm chứng.
+RTO must be measured until the business process meets defined criteria, including data, networking, identity, routing, warm-up, and verification.
 
-### “Restore backup thành công nghĩa là dữ liệu đúng”
+### "Successful backup restore means the data is right"
 
-Cần business validation, referential consistency, reconcile event/payment và kiểm tra recovery point.
+Business validation, referential consistency, event/payment reconciliation, and recovery-point verification are required.
 
-### “Chuyển DNS một lần là xong”
+### "Switching DNS once finishes the job"
 
-Client caches, connection pools, replication và writer fencing có thể kéo dài hoặc làm sai cutover.
+Client caches, connection pools, replication, and writer fencing can prolong or break cutover.
 
-### “Khi chính quay lại chỉ cần chuyển traffic về”
+### "When primary comes back, just switch traffic back"
 
-Failback cần đồng bộ trạng thái mới, tránh hai writer và kiểm tra nghiệp vụ. Có thể phức tạp hơn failover.
+Failback requires syncing new state, preventing two writers, and verifying business flows. It can be harder than failover.
 
-## 32. Checklist thiết kế cho một microservice
+## 32. Design Checklist for a Microservice
 
-Trước khi tuyên bố service đủ HA hoặc DR, nhóm nên trả lời:
+Before declaring a service sufficiently HA or DR-ready, the team should answer:
 
-1. Service xử lý nghiệp vụ nào, owner là ai và người dùng bị ảnh hưởng thế nào?
-2. Availability SLO/SLI được định nghĩa và đo từ đâu?
-3. RTO/RPO của quy trình nghiệp vụ là bao nhiêu; ai phê duyệt?
-4. Những failure domain nào được HA bảo vệ: process, node, AZ, database instance?
-5. Replica có thực sự nằm ở các failure domain khác nhau không?
-6. Tài nguyên còn lại có capacity chịu tải khi một AZ hoặc instance biến mất?
-7. Data tier có quorum, failover và cơ chế fencing đúng không?
-8. Backup có được lưu cách ly, bảo vệ xóa và thử restore định kỳ?
-9. RPO thực tế có được đo từ recovery point usable thay vì chỉ lịch backup?
-10. DR region có registry, IAM, secret, key, DNS và network đầy đủ?
-11. Phụ thuộc bên thứ ba có kế hoạch khi không sẵn sàng?
-12. Có bản đồ thứ tự khôi phục giữa database, broker, services và gateway?
-13. Event replay có idempotency và khả năng reconciliation?
-14. Ai kích hoạt DR, ai dừng writer cũ, ai phê duyệt mở traffic?
-15. Có bản runbook dùng được khi SSO hoặc vùng chính hỏng?
-16. DR drill gần nhất có đạt RTO/RPO và business smoke test?
-17. Có phương án failback an toàn, tránh split-brain và mất dữ liệu mới?
-18. Những phát hiện sau drill được theo dõi đến khi khắc phục chưa?
+1. Which business processes does the service handle, who owns it, and how are users affected?
+2. How and where are availability SLOs/SLIs defined and measured?
+3. What are the business process's RTO/RPO, and who approved them?
+4. Which failure domains does HA cover: process, node, AZ, database instance?
+5. Are replicas genuinely placed across distinct failure domains?
+6. Do remaining resources have capacity to carry load if an AZ or instance disappears?
+7. Does the data tier have proper quorum, failover, and fencing mechanisms?
+8. Are backups stored isolated, delete-protected, and regularly restore-tested?
+9. Is actual RPO measured from a usable recovery point rather than just the backup schedule?
+10. Does the DR region have complete registry, IAM, secrets, keys, DNS, and networking?
+11. Is there a plan when third-party dependencies are unavailable?
+12. Is there a recovery order map across databases, brokers, services, and gateways?
+13. Does event replay have idempotency and reconciliation capability?
+14. Who triggers DR, who stops old writers, and who approves opening traffic?
+15. Is there a runbook usable when primary SSO or the primary region is down?
+16. Did the latest DR drill meet RTO/RPO and pass business smoke tests?
+17. Is there a safe failback plan preventing split-brain and loss of new data?
+18. Are post-drill findings tracked through to remediation?
 
-Checklist là điểm khởi đầu cho trao đổi giữa service team, platform, SRE, DBA, security và nghiệp vụ, không phải sự chứng nhận đạt tiêu chuẩn.
+This checklist is a starting point for alignment across service teams, platform, SRE, DBA, security, and business stakeholders—not a compliance certification.
 
-## 33. Bài tập thực hành
+## 33. Practice Exercises
 
-### Bài 1 — Phân loại sự cố
+### Exercise 1 — Incident Classification
 
-Với từng tình huống, hãy chọn HA, DR hoặc phối hợp cả hai, giải thích phạm vi lỗi và phép đo cần quan sát:
+For each situation, choose HA, DR, or a combination of both, and explain the failure domain and metrics to observe:
 
-1. Một pod Java hết memory và tự restart.
-2. Mất một AZ nhưng cluster và database trải trên ba AZ.
-3. Primary database hỏng, standby có lag vài giây.
-4. Region chính mất kết nối toàn bộ.
-5. Admin chạy script xóa dữ liệu và lệnh được replicate.
-6. Ứng dụng deploy bug xuống cả hai vùng active-active.
-7. Nhà cung cấp thanh toán không nhận request trong hai giờ.
-8. Khóa giải mã dữ liệu production và backup không truy cập được.
+1. A Java pod runs out of memory and automatically restarts.
+2. One AZ is lost, while the cluster and database span three AZs.
+3. Primary database fails; standby has a few seconds of lag.
+4. Primary region loses all connectivity.
+5. An admin runs a script deleting data, and the command replicates.
+6. The application deploys a bug to both active-active regions.
+7. The payment provider stops accepting requests for two hours.
+8. Decryption keys for production data and backups become inaccessible.
 
-Không chỉ viết nhãn; phải chỉ ra **khi nào cơ chế HA thất bại**, **tài nguyên nào cần phục hồi** và **hậu quả dữ liệu**.
+Do not just write a label; specify **when HA mechanisms fail**, **which resources need recovery**, and **data consequences**.
 
-### Bài 2 — Thiết kế RTO/RPO
+### Exercise 2 — RTO/RPO Design
 
-Một hệ thống checkout có SLO availability 99,95% theo request trong 30 ngày. Nghiệp vụ yêu cầu có thể mở lại nhận đơn trong 30 phút sau mất region, và mất tối đa 60 giây dữ liệu đã xác nhận.
+A checkout system has a request-based availability SLO of 99.95% over 30 days. The business requires reopening order intake within 30 minutes after losing a region, and losing at most 60 seconds of acknowledged data.
 
-Hãy:
-1. Xác định availability SLO, RTO và RPO là những đại lượng khác nhau.
-2. Thiết kế region dự phòng theo ít nhất hai chiến lược và nêu trade-off.
-3. Giải thích có thể đáp ứng RPO 60 giây thế nào bằng replication/backup và cách kiểm chứng.
-4. Định nghĩa điều kiện `business_ok` để kết thúc đồng hồ RTO.
-5. Chọn phương án bảo vệ acknowledged payment khỏi nhân đôi hoặc mất đối soát.
-6. Mô tả thứ tự phục hồi IAM, database, broker, services, gateway.
-7. Xác định điều kiện fencing cần thiết trước khi writer standby hoạt động.
+Tasks:
+1. Distinguish availability SLO, RTO, and RPO as separate quantities.
+2. Design the standby region under at least two strategies and state trade-offs.
+3. Explain how a 60-second RPO can be met with replication/backups and how to verify it.
+4. Define the `business_ok` condition to stop the RTO clock.
+5. Choose how to protect acknowledged payments against duplication or lost reconciliation.
+6. Describe the recovery order for IAM, database, broker, services, and gateway.
+7. Identify fencing conditions required before the standby writer activates.
 
-### Bài 3 — Phân tích số liệu drill
+### Exercise 3 — Analyzing Drill Metrics
 
-Một diễn tập giả định có timeline:
-- 09:00: traffic sản xuất bắt đầu lỗi do vùng chính không khả dụng.
-- 09:04: hệ thống phát hiện đủ bằng chứng.
-- 09:10: incident commander kích hoạt DR.
-- 09:14: nguồn ghi cũ được fence theo cơ chế đã xác nhận.
-- 09:18: bắt đầu restore.
-- 09:34: database, broker và service đã khởi động.
-- 09:40: chuyển traffic vào vùng dự phòng.
-- 09:46: giao dịch nghiệp vụ mẫu và SLI quan trọng đạt tiêu chí.
-- Dữ liệu cuối cùng có thể phục hồi nhất quán là 08:58:45.
+A hypothetical drill has this timeline:
+- 09:00: production traffic starts failing because the primary region is unavailable.
+- 09:04: the system detects sufficient evidence.
+- 09:10: the incident commander activates DR.
+- 09:14: the old write source is fenced via a verified mechanism.
+- 09:18: restoration starts.
+- 09:34: database, broker, and services are up.
+- 09:40: traffic shifts to the standby region.
+- 09:46: sample business transactions and key SLIs meet criteria.
+- The last consistently recoverable data point is 08:58:45.
 
-Theo mốc sự cố 09:00, **thời gian từ gián đoạn đến `business_ok` là 46 phút**. Điểm khôi phục lùi **75 giây** so với 09:00. Nếu RTO mục tiêu 30 phút và RPO mục tiêu 60 giây thì drill này chưa đạt cả hai mục tiêu. Nên phân tích từng giai đoạn và nguyên nhân chậm, không che phần thời gian detect/declare bằng việc chỉ báo “restore mất 16 phút”.
+From the 09:00 incident timestamp, **elapsed time from disruption to `business_ok` is 46 minutes**. The recovery point lags **75 seconds** behind 09:00. With a 30-minute RTO target and a 60-second RPO target, this drill missed both targets. Analyze each phase and root causes of delay, rather than masking detect/declare time by reporting only "restore took 16 minutes".
 
-Các số liệu là giả định phục vụ bài tập; trong hệ thống thực, cần xác định thời điểm data loss cuối từ log/transaction thực và kiểm tra dữ liệu được phục hồi chính xác.
+These numbers are hypothetical for the exercise; in a real system, determine the last data-loss point from actual logs/transactions and verify restored data accurately.
 
-### Bài 4 — Khác biệt giữa HA và DR cho PostgreSQL
+### Exercise 4 — Difference Between HA and DR for PostgreSQL
 
-Giả sử primary ở AZ A, standby ở AZ B, snapshot sao lưu hàng ngày trên cùng tài khoản cloud, không có region dự phòng.
+Suppose the primary is in AZ A, standby in AZ B, with daily backup snapshots in the same cloud account and no standby region.
 
-Hãy:
-- Liệt kê lỗi được bảo vệ và lỗi chưa được bảo vệ.
-- Đề xuất thay đổi backup nhằm giảm rủi ro xóa/corruption lan rộng.
-- Ước lượng những yếu tố quyết định RTO khi phục hồi sang region mới.
-- Giải thích trường hợp replication lag làm RPO khác 0.
-- Đề xuất cách đo data consistency sau restore.
-- Thiết kế một drill không ảnh hưởng dữ liệu thật.
+Tasks:
+- List protected failures and unprotected failures.
+- Propose backup changes to reduce the risk of propagating deletion/corruption.
+- Estimate factors governing RTO when recovering to a new region.
+- Explain situations where replication lag makes RPO non-zero.
+- Propose ways to measure data consistency after restore.
+- Design a drill that does not affect real data.
 
-### Bài 5 — Phương án multi-region cho order-service
+### Exercise 5 — Multi-Region Plan for `order-service`
 
-Thiết kế sơ đồ order-service kết hợp inventory, payment và message broker:
-- HA trên mỗi region/cluster.
-- Vùng chính/vùng dự phòng hoặc active-active có mô hình writer rõ.
-- Backup immutable tách khỏi replication.
-- Event outbox và idempotency.
-- Định tuyến failover, cách fence, kiểm chứng business.
-- Quy trình failback và reconciliation.
-- Dashboard HA và kết quả DR drill.
+Design a diagram for `order-service` combined with inventory, payment, and a message broker:
+- HA within each region/cluster.
+- Primary/standby regions or active-active with an explicit writer model.
+- Immutable backups separated from replication.
+- Event outbox and idempotency.
+- Failover routing, fencing method, business verification.
+- Failback and reconciliation procedures.
+- HA dashboard and DR drill results.
 
-Kết quả phải mô tả được trường hợp **mất vùng**, **xóa dữ liệu**, và **khôi phục khi có giao dịch dang dở**, không chỉ vẽ số lượng replica.
+The deliverable must describe **region outage**, **data deletion**, and **recovery with in-flight transactions**, rather than merely drawing replica counts.
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-1. Vì sao một hệ thống HA tốt vẫn cần kế hoạch DR?
-2. Backup phục vụ mục tiêu nào khác replication?
-3. RTO đo đến lúc nào: process chạy, API 200 hay nghiệp vụ thực sự dùng được?
-4. RPO 5 phút có đồng nghĩa đặt cron backup 5 phút/lần không?
-5. Một môi trường active-active có thể mất dữ liệu hoặc gây double-writer trong điều kiện nào?
-6. AZ, region, IAM và data integrity là những failure domain khác nhau ra sao?
-7. Vì sao graceful degradation có thể tăng availability nhưng không giải quyết DR?
-8. Sự khác biệt giữa failover và failback quan trọng nhất ở đâu?
-9. Trong microservices, database restore độc lập có thể gây bất nhất business như thế nào?
-10. Event replay sau disaster có nguy cơ nhân đôi side effects ra sao?
-11. Khi nào nên ưu tiên warm standby thay vì active-active?
-12. Tại sao phải kiểm tra artifact registry, KMS và DNS trong DR drill?
-13. Nếu khách hàng thấy lỗi nhưng pod Ready, availability SLI nên đo ra sao?
-14. Tại sao không nên kích hoạt DR ngay cho mọi lỗi 500?
-15. Bằng chứng nào chứng minh một runbook thực sự đạt RTO/RPO?
+1. Why does a well-architected HA system still need a DR plan?
+2. What purpose does backup serve differently from replication?
+3. Up to what point is RTO measured: process up, API 200, or business actually usable?
+4. Does a 5-minute RPO mean scheduling a cron backup every 5 minutes?
+5. Under what conditions can an active-active environment lose data or create double-writers?
+6. How do AZ, region, IAM, and data integrity differ as failure domains?
+7. Why can graceful degradation improve availability without solving DR?
+8. Where lies the most important difference between failover and failback?
+9. In microservices, how can restoring databases independently cause business inconsistency?
+10. How can event replay after a disaster risk duplicating side effects?
+11. When should warm standby be preferred over active-active?
+12. Why must artifact registry, KMS, and DNS be tested during a DR drill?
+13. If customers see errors while pods are Ready, how should the availability SLI be measured?
+14. Why should DR not be triggered immediately for every 500 error?
+15. What evidence proves a runbook actually meets RTO/RPO?
 
-## 35. Tổng kết
+## 35. Summary
 
-**HA và DR phục vụ hai lớp mục tiêu khác nhau.** HA giúp duy trì hoạt động khi những thành phần được dự phòng hỏng và giảm tác động của sự cố thường ngày. DR chuẩn bị cho tình huống một phần lớn hệ thống hoặc dữ liệu không còn khả dụng/đáng tin, và tập trung khôi phục **đúng chức năng, đúng dữ liệu, đúng thời hạn**.
+**HA and DR serve two distinct layers of objectives.** HA helps maintain operations when redundant components fail and reduces the impact of everyday incidents. DR prepares for situations where a large part of the system or data becomes unavailable or untrustworthy, focusing on restoring **the right functionality, right data, within the required deadline**.
 
-Trong microservices, HA bắt đầu từ phân tán replica, health check, capacity headroom, database quorum và thiết kế giảm phụ thuộc dây chuyền. DR cần phân tích ảnh hưởng nghiệp vụ, RTO/RPO, backup có thể restore, miền lỗi độc lập, data consistency, kế hoạch chuyển vùng, kiểm soát writer, event replay, runbook và diễn tập.
+In microservices, HA begins with replica distribution, health checks, capacity headroom, database quorum, and designs that reduce cascading dependencies. DR requires business impact analysis, RTO/RPO, restorable backups, independent failure domains, data consistency, region-switch planning, writer control, event replay, runbooks, and drills.
 
-Không thể thay RTO/RPO bằng con số uptime và cũng không thể thay HA bằng backup. Kiến trúc đáng tin cậy kết hợp cả hai, xác định rõ lỗi nào được chịu đựng tự động, lỗi nào cần phối hợp khôi phục và cách **kiểm chứng end-to-end bằng giao dịch nghiệp vụ thật trong môi trường diễn tập an toàn**.
+Uptime numbers cannot replace RTO/RPO, and backups cannot replace HA. A reliable architecture combines both, clearly defining which faults are tolerated automatically, which require coordinated recovery, and how to **verify end-to-end with real business transactions in a safe drill environment**.

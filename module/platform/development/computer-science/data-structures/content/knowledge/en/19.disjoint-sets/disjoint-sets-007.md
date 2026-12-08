@@ -1,69 +1,69 @@
-# Chi phí khấu hao với hàm nghịch đảo Ackermann
+# Amortized Cost with the Inverse Ackermann Function
 
-**Disjoint Set Union (DSU)**, còn gọi là *Union-Find*, quản lý các phần tử được chia thành những tập hợp rời nhau. Hai thao tác cốt lõi là tìm đại diện của một tập (find) và hợp nhất hai tập (union). Khi kết hợp **union by rank** (hoặc union by size) với **path compression**, một chuỗi thao tác có chi phí khấu hao gần như hằng số: O(α(n)) mỗi thao tác, trong đó α là hàm nghịch đảo Ackermann.
+**Disjoint Set Union (DSU)**, also known as *Union-Find*, manages elements partitioned into non-overlapping sets. The two core operations are finding the representative of a set (find) and merging two sets (union). When combining **union by rank** (or union by size) with **path compression**, a sequence of operations has nearly constant amortized cost: O(α(n)) per operation, where α is the inverse Ackermann function.
 
-Kết quả này đặc biệt đáng chú ý vì hàm Ackermann tăng nhanh đến mức hàm nghịch đảo của nó tăng cực kỳ chậm. Với mọi kích thước dữ liệu có thể gặp trong thực tế, α(n) chỉ là một số nguyên nhỏ. Tuy nhiên, O(α(n)) là một bảo đảm **khấu hao trên cả chuỗi thao tác**, không có nghĩa mỗi lần find luôn tốn O(1) trong trường hợp xấu.
+This result is particularly notable because the Ackermann function grows so rapidly that its inverse grows extraordinarily slowly. For all data sizes encountered in practice, α(n) is just a small integer. However, O(α(n)) is an **amortized guarantee over the entire sequence of operations**, which does not mean every single find takes O(1) in the worst case.
 
-Bài học giải thích vì sao hai tối ưu của DSU phối hợp hiệu quả, cách định nghĩa α(n), ý nghĩa của phân tích khấu hao, và cách cài đặt iterative path compression cùng union by rank.
+This lesson explains why DSU's two optimizations work well together, how α(n) is defined, what amortized analysis means, and how to implement iterative path compression with union by rank.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả cấu trúc rừng cây mà DSU dùng để biểu diễn các tập hợp.
-2. Giải thích union by rank và path compression duy trì các bất biến nào.
-3. Phân biệt chiều cao cây O(log n) với chi phí khấu hao O(α(n)).
-4. Hiểu hàm Ackermann tăng nhanh và α(n) là hàm nghịch đảo tăng rất chậm.
-5. Phát biểu cận tổng O((n+q) α(n)) cho n phần tử và q thao tác find/union.
-6. Phân biệt amortized bound với worst-case của một thao tác riêng lẻ.
-7. Cài đặt DSU và áp dụng nó cho bài toán thành phần liên thông hoặc Kruskal.
+1. Describe the forest of trees that DSU uses to represent sets.
+2. Explain which invariants union by rank and path compression preserve.
+3. Distinguish O(log n) tree height from O(α(n)) amortized cost.
+4. Understand the fast-growing Ackermann function and α(n) as its very slowly growing inverse.
+5. State the total bound O((n+q) α(n)) for n elements and q find/union operations.
+6. Distinguish an amortized bound from the worst-case cost of an individual operation.
+7. Implement DSU and apply it to connected components or Kruskal's algorithm.
 
-## 1. DSU quản lý các tập hợp rời nhau
+## 1. DSU Manages Disjoint Sets
 
-Giả sử có n phần tử. Ban đầu, mỗi phần tử nằm trong một tập riêng:
+Suppose there are n elements. Initially, each element lies in its own set:
 
 \[
 \{0\},\{1\},\ldots,\{n-1\}.
 \]
 
-DSU hỗ trợ hai thao tác:
+DSU supports two operations:
 
-- **Find(x):** trả về đại diện (representative) của tập chứa x.
-- **Union(x, y):** hợp nhất hai tập chứa x và y; nếu chúng đã cùng tập thì không cần thay đổi.
+- **Find(x):** returns the representative of the set containing x.
+- **Union(x, y):** merges the two sets containing x and y; if they are already in the same set, no change is needed.
 
-Trong cài đặt dạng rừng cây, mỗi tập là một cây có gốc. Mỗi nút lưu con trỏ parent; gốc tự trỏ tới chính nó. Đại diện của tập chính là gốc.
+In a forest-of-trees implementation, each set is a rooted tree. Every node stores a parent pointer; a root points to itself. The representative of a set is its root.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ban đầu:
+Initially:
 
 0    1    2    3    4
 
-Sau union(0, 1), union(2, 3):
+After union(0, 1), union(2, 3):
 
   0       2       4
   |       |
   1       3
 
-Các tập: {0, 1}, {2, 3}, {4}
+Sets: {0, 1}, {2, 3}, {4}
 ~~~
 
-Nếu gọi find(1), ta đi theo parent từ 1 lên 0 và nhận đại diện 0. Nếu gọi union(1, 3), ta tìm hai gốc rồi nối một gốc vào gốc còn lại.
+If we call find(1), we follow parent from 1 to 0 and get representative 0. If we call union(1, 3), we find both roots and attach one root to the other.
 
-### Các bất biến cơ bản
+### Basic Invariants
 
-1. Parent pointer tạo thành một **rừng cây có gốc**, không có chu trình.
-2. Mỗi gốc tự trỏ tới chính nó: parent[root] == root.
-3. Mỗi phần tử thuộc đúng một cây, tương ứng một tập hợp.
-4. Hai phần tử cùng tập khi và chỉ khi find(x) == find(y).
-5. Union chỉ nối hai gốc khác nhau; nó không nối tùy tiện hai nút bất kỳ.
+1. Parent pointers form a **forest of rooted trees**, with no cycles.
+2. Every root points to itself: parent[root] == root.
+3. Every element belongs to exactly one tree, corresponding to one set.
+4. Two elements are in the same set if and only if find(x) == find(y).
+5. Union only links two distinct roots; it never links two arbitrary nodes.
 
-Các bất biến này là nền tảng để phân tích chiều cao và chi phí của find.
+These invariants form the foundation for analyzing tree height and the cost of find.
 
-## 2. Cách hoạt động của find và union cơ bản
+## 2. How Basic find and union Work
 
-### Find không nén đường đi
+### Find Without Path Compression
 
-Phiên bản cơ bản đi từ x qua các parent cho đến khi gặp gốc:
+The basic version walks from x through parent pointers until reaching a root:
 
 ~~~text
 find(x):
@@ -72,9 +72,9 @@ find(x):
     return x
 ~~~
 
-Nếu đường từ x tới gốc có k cạnh, thao tác cần O(k) thời gian. Với cây cao h, find tốn O(h).
+If the path from x to the root has k edges, the operation takes O(k) time. On a tree of height h, find takes O(h).
 
-### Union không có chiến lược chọn gốc
+### Union Without a Root-Selection Strategy
 
 ~~~text
 union(x, y):
@@ -84,7 +84,7 @@ union(x, y):
         parent[rx] = ry
 ~~~
 
-Nếu luôn nối gốc thứ nhất vào gốc thứ hai mà không xét kích thước hoặc rank, các phép union có thể tạo thành một đường dài:
+If we always attach the first root to the second without considering size or rank, unions can form a long path:
 
 ~~~text
 0
@@ -98,102 +98,102 @@ Nếu luôn nối gốc thứ nhất vào gốc thứ hai mà không xét kích 
 4
 ~~~
 
-Khi đó, find(0) phải đi qua nhiều parent pointer và có thể tốn O(n). DSU cần hai kỹ thuật phối hợp để tránh tình trạng này:
+Then find(0) must traverse many parent pointers and can take O(n). DSU needs two cooperating techniques to avoid this situation:
 
-- **Union by rank/size** hạn chế chiều cao khi nối hai cây.
-- **Path compression** rút ngắn các đường đi khi tìm đại diện.
+- **Union by rank/size** restricts height when attaching two trees.
+- **Path compression** shortens paths when finding representatives.
 
-## 3. Union by rank
+## 3. Union by Rank
 
-Mỗi gốc có một giá trị rank, ban đầu bằng 0. Rank là một đại lượng dùng để quyết định cây nào nên làm con của cây nào. Nó **không nhất thiết là chiều cao thực tế** sau khi đã nén đường đi.
+Each root has a rank value, initially 0. Rank is a quantity used to decide which tree should become a child of the other. It is **not necessarily the actual height** after path compression has occurred.
 
-Khi hợp nhất hai gốc:
+When merging two roots:
 
-- Nếu rank của gốc A nhỏ hơn rank của B, nối A vào B.
-- Nếu rank của gốc B nhỏ hơn rank của A, nối B vào A.
-- Nếu hai rank bằng nhau, chọn một gốc làm cha, gốc kia làm con và tăng rank của gốc cha lên 1.
+- If root A's rank is less than B's rank, attach A to B.
+- If root B's rank is less than A's rank, attach B to A.
+- If both ranks are equal, choose one root as parent, make the other a child, and increment the parent root's rank by 1.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 union(x, y):
     rx = find(x)
     ry = find(y)
 
-    nếu rx == ry:
+    if rx == ry:
         return false
 
-    nếu rank[rx] < rank[ry]:
+    if rank[rx] < rank[ry]:
         parent[rx] = ry
-    ngược lại nếu rank[rx] > rank[ry]:
+    else if rank[rx] > rank[ry]:
         parent[ry] = rx
-    ngược lại:
+    else:
         parent[ry] = rx
         rank[rx] = rank[rx] + 1
 
     return true
 ~~~
 
-### Vì sao rank giới hạn chiều cao?
+### Why Does Rank Bound Tree Height?
 
-Ta chứng minh một gốc có rank r đại diện cho ít nhất 2^r phần tử:
+We prove that a root of rank r represents at least 2^r elements:
 
-- Ban đầu mỗi cây có một phần tử, rank 0; 1=2^0.
-- Rank của gốc chỉ tăng khi hợp nhất hai cây có cùng rank r.
-- Mỗi cây như vậy có ít nhất 2^r phần tử. Khi nối chúng, cây mới có ít nhất 2^(r+1) phần tử và rank mới là r+1.
+- Initially each tree has one element, rank 0; 1=2^0.
+- A root's rank increases only when merging two trees of the same rank r.
+- Each such tree has at least 2^r elements. When joined, the new tree has at least 2^(r+1) elements and new rank r+1.
 
-Do đó:
+Therefore:
 
 \[
 2^{rank(root)}\le size(root)\le n.
 \]
 
-Suy ra:
+Which implies:
 
 \[
 rank(root)\le \lfloor\log_2 n\rfloor.
 \]
 
-Với union by rank, chiều cao cây không vượt quá O(log n) ngay cả khi chưa dùng path compression. Vì vậy một lần find riêng lẻ có worst-case O(log n) dưới chiến lược union by rank.
+With union by rank, tree height does not exceed O(log n) even without path compression. Hence a single find call has O(log n) worst-case under the union by rank strategy.
 
-### Rank không phải chiều cao chính xác
+### Rank Is Not Exact Height
 
-Path compression có thể kéo nhiều nút lên gần gốc mà không giảm rank. Vì vậy, rank là **cận trên mang tính cấu trúc** được duy trì qua union, không phải phép đo chiều cao hiện tại. Khi một nút trở thành con, rank của cha luôn lớn hơn rank của nó; path compression chỉ đổi parent sang một tổ tiên có rank cao hơn, nên quan hệ này vẫn đúng.
+Path compression can pull many nodes closer to the root without reducing rank. Thus, rank is a **structural upper bound** maintained across unions, not a measurement of current height. When a node becomes a child, its parent's rank is always greater than its own rank; path compression only changes parent to an ancestor of even higher rank, so this relationship stays true.
 
-## 4. Union by size là một lựa chọn khác
+## 4. Union by Size Is an Alternative
 
-Thay vì lưu rank, ta có thể lưu kích thước cây tại gốc:
+Instead of storing rank, we can store tree size at the root:
 
-- Nối cây nhỏ hơn vào cây lớn hơn.
-- Cập nhật kích thước gốc nhận thêm phần tử.
-- Kích thước tại các nút không phải gốc có thể cũ; chỉ đọc size ở gốc.
+- Attach the smaller tree to the larger tree.
+- Update the size of the root receiving more elements.
+- Sizes at non-root nodes may be stale; only read size at roots.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 union(x, y):
     rx = find(x)
     ry = find(y)
-    nếu rx == ry:
+    if rx == ry:
         return false
 
-    nếu size[rx] < size[ry]:
-        đổi rx và ry
+    if size[rx] < size[ry]:
+        swap rx and ry
 
     parent[ry] = rx
     size[rx] = size[rx] + size[ry]
     return true
 ~~~
 
-Lập luận chiều cao tương tự: mỗi lần một nút bị đẩy xuống thêm một mức, cây chứa nó phải được nối vào cây có kích thước ít nhất bằng nó. Kích thước tập chứa nút đó vì vậy ít nhất tăng gấp đôi. Một nút không thể tăng độ sâu quá floor(log₂ n) lần.
+The height argument is similar: every time a node is pushed down one level, the tree containing it must have been attached to a tree of at least equal size. The size of the set containing that node therefore at least doubles. A node cannot increase depth more than floor(log₂ n) times.
 
-Union by rank và union by size là **hai chính sách thay thế nhau** để chọn gốc. Cả hai đều kết hợp tốt với path compression và cho cận khấu hao nghịch đảo Ackermann. Không cần đồng thời dùng rank và size để đạt bảo đảm chuẩn.
+Union by rank and union by size are **two interchangeable policies** for choosing roots. Both combine well with path compression and yield the inverse Ackermann amortized bound. There is no need to use both rank and size simultaneously for the standard guarantee.
 
-## 5. Path compression
+## 5. Path Compression
 
-Path compression (nén đường đi) được thực hiện trong find. Sau khi tìm thấy gốc, ta đổi parent của các nút trên đường đi để chúng trỏ thẳng tới gốc.
+Path compression is performed inside find. Once the root is found, we change the parent of nodes along the path so they point straight to the root.
 
-Trước khi gọi find(4):
+Before calling find(4):
 
 ~~~text
     0  (root)
@@ -207,7 +207,7 @@ Trước khi gọi find(4):
     4
 ~~~
 
-Sau find(4) với full path compression:
+After find(4) with full path compression:
 
 ~~~text
        0  (root)
@@ -215,9 +215,9 @@ Sau find(4) với full path compression:
    1   2  3   4
 ~~~
 
-Lần find tiếp theo trên 1, 2, 3 hoặc 4 chỉ cần một bước tới gốc.
+The next find on 1, 2, 3, or 4 takes only one step to reach the root.
 
-### Cài đặt đệ quy
+### Recursive Implementation
 
 ~~~python
 def find(x):
@@ -226,9 +226,9 @@ def find(x):
     return parent[x]
 ~~~
 
-Khi lời gọi đệ quy quay lui, mỗi nút trên đường đi được cập nhật để trỏ trực tiếp tới gốc.
+As recursion unwinds, each node along the path is updated to point directly to the root.
 
-### Cài đặt lặp hai lượt
+### Two-Pass Iterative Implementation
 
 ~~~text
 find(x):
@@ -244,23 +244,23 @@ find(x):
     return root
 ~~~
 
-Lượt đầu tìm gốc. Lượt hai nén toàn bộ đường đi. Cách lặp tránh dùng stack đệ quy và thường thuận tiện trong môi trường giới hạn call stack.
+The first pass finds the root. The second pass compresses the entire path. The iterative approach avoids a recursion stack and is often convenient in environments with limited call stack depth.
 
-### Nén đường đi có làm thay đổi tập hợp không?
+### Does Path Compression Change Sets?
 
-Không. Path compression chỉ thay đổi cách các nút trỏ tới gốc; nó không nối hai cây khác nhau và không tách phần tử khỏi tập. Đại diện của mọi nút trên đường đi vẫn là cùng một gốc trước và sau find.
+No. Path compression only changes how nodes point toward the root; it never links two distinct trees and never detaches an element from a set. The representative of every node along the path remains the exact same root before and after find.
 
-## 6. Kết hợp hai tối ưu
+## 6. Combining the Two Optimizations
 
-Union by rank giữ cây không quá cao khi hợp nhất; path compression làm những đường đi đã dùng trở nên ngắn hơn. Hai kỹ thuật giải quyết hai vấn đề khác nhau:
+Union by rank keeps trees from getting too tall during merges; path compression makes previously traversed paths shorter. The two techniques solve two different problems:
 
-| Kỹ thuật | Thời điểm hoạt động | Tác dụng chính |
+| Technique | When it runs | Main effect |
 | --- | --- | --- |
-| Union by rank | Khi union nối hai gốc | Tránh tạo cây cao không cần thiết |
-| Union by size | Khi union nối hai gốc | Đưa cây nhỏ vào cây lớn |
-| Path compression | Khi find đi qua parent pointer | Làm phẳng đường đi vừa truy cập |
+| Union by rank | When union links two roots | Avoids creating unnecessarily tall trees |
+| Union by size | When union links two roots | Puts smaller tree under larger tree |
+| Path compression | When find traverses parent pointers | Flattens the recently accessed path |
 
-Ví dụ một chuỗi thao tác:
+Example of a sequence of operations:
 
 ~~~text
 1. union(0, 1)
@@ -272,21 +272,21 @@ Ví dụ một chuỗi thao tác:
 7. find(5)
 ~~~
 
-Các phép union chọn gốc dựa trên rank. Khi find(3) hoặc find(5) đi qua các nút trung gian, path compression rút ngắn các liên kết. Những truy vấn sau trong cùng tập có thể đi qua ít nút hơn.
+The unions select roots based on rank. When find(3) or find(5) traverses intermediate nodes, path compression shortens the links. Subsequent queries in the same set can traverse fewer nodes.
 
-### Bất biến rank tăng dọc parent pointer
+### Invariant of Increasing Rank Along Parent Pointers
 
-Với union by rank:
+With union by rank:
 
-- Nếu x không phải gốc, rank[x] < rank[parent[x]].
-- Khi nén đường đi, parent mới của x là một tổ tiên có rank lớn hơn rank[x].
-- Rank của một nút không giảm và chỉ tăng ở gốc khi hợp nhất hai cây có cùng rank.
+- If x is not a root, rank[x] < rank[parent[x]].
+- During path compression, x's new parent is an ancestor with rank greater than rank[x].
+- A node's rank never decreases and only increases at a root when merging two trees of equal rank.
 
-Bất biến này là một phần quan trọng trong chứng minh khấu hao. Các parent pointer đi qua những mức rank tăng dần; path compression khiến một nút khó bị đi qua nhiều lần ở cùng một mức.
+This invariant is an important piece of the amortized proof. Parent pointers walk through strictly increasing rank levels; path compression makes it hard for a node to be traversed repeatedly within the same level.
 
-## 7. Hàm Ackermann tăng nhanh
+## 7. The Fast-Growing Ackermann Function
 
-Để phát biểu cận chặt cho chuỗi thao tác DSU với cả union by rank và path compression, phân tích lý thuyết dùng **hàm Ackermann**. Có nhiều cách định nghĩa hàm Ackermann hai tham số; ta dùng một biến thể đệ quy sau:
+To state a tight bound for a sequence of DSU operations with both union by rank and path compression, theoretical analysis uses the **Ackermann function**. There are multiple ways to define the two-parameter Ackermann function; we use the following recursive variant:
 
 \[
 A(0,j)=j+1
@@ -300,158 +300,158 @@ A(i,0)=A(i-1,1),\quad i\ge1
 A(i,j)=A(i-1,A(i,j-1)),\quad i,j\ge1.
 \]
 
-Các mức i cao hơn lặp lại phép tăng trưởng của mức thấp hơn. Chỉ cần tăng i một chút, giá trị A có thể tăng cực nhanh.
+Higher levels i iterate the growth of lower levels. Increasing i even slightly causes A to grow extraordinarily fast.
 
-Một vài giá trị đầu:
+A few initial values:
 
 | i | A(i, i) |
 | ---: | ---: |
 | 1 | 3 |
 | 2 | 7 |
 | 3 | 61 |
-| 4 | Một số cực lớn |
+| 4 | An astronomically large number |
 
-Các giá trị sau vượt xa những con số thường gặp trong tính toán. Đây là lý do hàm nghịch đảo của Ackermann tăng rất chậm.
+Subsequent values far exceed numbers normally encountered in computing. This is why the inverse of the Ackermann function grows so slowly.
 
-## 8. Hàm nghịch đảo Ackermann α(n)
+## 8. The Inverse Ackermann Function α(n)
 
-Với biến thể A đã định nghĩa ở phần trước, ta định nghĩa:
+With the variant A defined in the previous section, we define:
 
 \[
 \alpha(n)=\min\{i\ge1\mid A(i,i)\ge n\}.
 \]
 
-Nói cách khác, α(n) là chỉ số nhỏ nhất trên đường chéo của bảng Ackermann mà giá trị đạt ít nhất n. Vì A tăng cực nhanh theo i, chỉ cần i nhỏ để A(i,i) đạt tới những n rất lớn.
+In other words, α(n) is the smallest index along the diagonal of the Ackermann table whose value reaches at least n. Because A grows extraordinarily quickly with i, only a small i is needed for A(i,i) to exceed huge n.
 
-Theo quy ước này:
+Under this convention:
 
-- Nếu n≤3, α(n)=1.
-- Nếu 3<n≤7, α(n)=2.
-- Nếu 7<n≤61, α(n)=3.
-- Khi n lớn hơn 61, α tăng tiếp rất chậm.
+- If n≤3, α(n)=1.
+- If 3<n≤7, α(n)=2.
+- If 7<n≤61, α(n)=3.
+- For n larger than 61, α continues growing very slowly.
 
-Ví dụ, theo đúng quy ước này, α(1.000)=4: A(3,3)=61 chưa đủ, còn A(4,4) đã lớn hơn 1.000 rất nhiều.
+For example, under this exact convention, α(1,000)=4: A(3,3)=61 is not enough, while A(4,4) is already far larger than 1,000.
 
-### Vì sao sách có thể cho định nghĩa α khác?
+### Why Might Textbooks Give a Different Definition of α?
 
-Trong tài liệu thuật toán, có nhiều biến thể Ackermann và nhiều quy ước inverse Ackermann, chẳng hạn dùng một hàng/cột thay vì đường chéo, hoặc dịch chỉ số một vài mức. Các định nghĩa đó có thể cho giá trị khác nhau ở n nhỏ, nhưng đều biểu diễn cùng một tốc độ tăng cực chậm và dẫn tới cận DSU O(α(n)) theo nghĩa tiệm cận.
+In the algorithms literature, there are multiple Ackermann variants and multiple inverse Ackermann conventions—such as using a row/column instead of the diagonal, or shifting indices by a few steps. Those definitions can yield different values for small n, yet all express the same ultra-slow growth rate and lead to the O(α(n)) DSU bound asymptotically.
 
-Khi làm bài tập hoặc đọc chứng minh, hãy kiểm tra định nghĩa α mà tài liệu đang dùng trước khi so sánh giá trị cụ thể. Kết quả quan trọng của DSU không phụ thuộc vào lựa chọn dịch chỉ số này.
+When working on exercises or reading proofs, check which definition of α the source uses before comparing concrete values. The core result for DSU does not depend on this index-shift choice.
 
-### α(n) nhỏ đến mức nào?
+### How Small Is α(n)?
 
-Với mọi kích thước dữ liệu có ý nghĩa thực tế, α(n) vẫn là một số nguyên rất nhỏ. Theo các quy ước phổ biến, người ta thường nói α(n) không vượt quá 4 hoặc 5 trong mọi ứng dụng có thể triển khai. Con số chính xác phụ thuộc định nghĩa; điều quan trọng là α(n) tăng chậm hơn rất nhiều so với logarit.
+For all meaningful practical data sizes, α(n) remains a very small integer. Under common conventions, it is often said that α(n) does not exceed 4 or 5 in any deployable application. The exact number depends on the definition; what matters is that α(n) grows vastly slower than a logarithm.
 
-Không nên diễn giải O(α(n)) là “bằng 1 chính xác” hoặc bỏ qua hoàn toàn chi phí. Đây là một cận tiệm cận giúp so sánh thuật toán; chi phí bộ nhớ, cache, nhánh điều kiện và cách biểu diễn vẫn có thể ảnh hưởng hiệu năng thực tế.
+Do not interpret O(α(n)) as "literally equal to 1" or ignore cost completely. It is an asymptotic bound for comparing algorithms; memory cost, cache behavior, branches, and representation choices can still affect real-world performance.
 
-## 9. Cận khấu hao O(α(n))
+## 9. The Amortized Bound O(α(n))
 
-Kết quả chuẩn của Tarjan cho cấu trúc DSU dùng union by rank (hoặc size) cùng path compression cho biết: với n phần tử và q thao tác find/union, tổng thời gian của chuỗi thao tác bị chặn bởi:
+Tarjan's classic result for DSU using union by rank (or size) with path compression states: with n elements and q find/union operations, the total time of the operation sequence is bounded by:
 
 \[
 O((n+q)\alpha(n)).
 \]
 
-Vì mỗi thao tác make-set tốn O(1), một số tài liệu gộp cả n lần khởi tạo vào số thao tác m và viết gọn O(m α(n)). Cách viết O((n+q) α(n)) làm rõ n lần tạo tập ban đầu và q thao tác tiếp theo.
+Because each make-set takes O(1), some sources fold the n initializations into the operation count m and write O(m α(n)). Writing O((n+q) α(n)) makes explicit the n initial set creations and the q subsequent operations.
 
-Do đó, chi phí **khấu hao** trung bình trên mỗi thao tác sau khởi tạo là O(α(n)). Đây là một bảo đảm cho tổng chi phí của chuỗi thao tác, không phải kỳ vọng trên dữ liệu ngẫu nhiên.
+Hence, the average **amortized** cost per post-initialization operation is O(α(n)). This is a guarantee on total cost over the sequence of operations, not an expectation over random inputs.
 
-### Bảng độ phức tạp
+### Complexity Table
 
-| Thao tác/cấu hình | Bảo đảm |
+| Operation/configuration | Guarantee |
 | --- | --- |
 | make-set(x) | O(1) |
-| find(x) với union by rank, chưa nén đường đi | O(log n) worst-case |
-| find(x) với union by rank + path compression | O(α(n)) amortized |
-| union(x, y) với hai tối ưu | O(α(n)) amortized (gồm hai lần find) |
-| n make-set và q find/union | O((n+q) α(n)) tổng thời gian |
-| Bộ nhớ | O(n) |
+| find(x) with union by rank, without path compression | O(log n) worst-case |
+| find(x) with union by rank + path compression | O(α(n)) amortized |
+| union(x, y) with both optimizations | O(α(n)) amortized (includes two finds) |
+| n make-sets and q find/unions | O((n+q) α(n)) total time |
+| Space | O(n) |
 
-### Amortized không phải average-case
+### Amortized Is Not Average-Case
 
-- **Worst-case:** chi phí lớn nhất của một thao tác riêng lẻ trong trạng thái được xét.
-- **Average-case:** kỳ vọng theo một phân phối đầu vào/ngẫu nhiên được chỉ định.
-- **Amortized:** giới hạn tổng chi phí trên mọi chuỗi thao tác hợp lệ; không cần giả định dữ liệu ngẫu nhiên.
+- **Worst-case:** the maximum cost of an individual operation in the considered state.
+- **Average-case:** the expected cost under a specified input/random distribution.
+- **Amortized:** a bound on total cost over any valid sequence of operations; requires no random-input assumptions.
 
-Một lần find có thể đi qua O(log n) parent pointer nếu cây hiện tại cao. Sau đó path compression làm đường đi ngắn hơn, nên các lần gọi tiếp theo được hưởng lợi. Phân tích khấu hao tính cả chi phí cao ban đầu và lợi ích của những lần nén đường đi.
+A single find may traverse O(log n) parent pointers if the current tree is tall. Afterward, path compression shortens paths so subsequent calls benefit. Amortized analysis accounts for both the initially higher cost and the payoff from path compressions.
 
-## 10. Trực giác chứng minh cận nghịch đảo Ackermann
+## 10. Intuition Behind the Inverse Ackermann Bound Proof
 
-Chứng minh đầy đủ của Tarjan dùng phân tích nhiều tầng và các hàm tăng nhanh kiểu Ackermann. Ta có thể hiểu trực giác mà không phải triển khai toàn bộ bất đẳng thức.
+Tarjan's full proof uses multi-level accounting and fast-growing Ackermann-style functions. We can understand the intuition without working through every inequality.
 
-### Bước 1: Rank bị chặn bởi log n
+### Step 1: Rank Is Bounded by log n
 
-Union by rank bảo đảm rank lớn nhất không vượt log₂ n. Đồng thời, rank của parent luôn lớn hơn rank của nút con.
+Union by rank ensures the maximum rank does not exceed log₂ n. Meanwhile, a parent's rank is always strictly greater than its child's rank.
 
-### Bước 2: Path compression chỉ trỏ lên rank cao hơn
+### Step 2: Path Compression Always Points to Higher Rank
 
-Khi find nén đường đi, một nút được nối trực tiếp tới gốc của đường đi. Gốc là tổ tiên nên có rank lớn hơn. Một nút vì vậy chuyển tới một parent ở mức rank cao hơn.
+When find compresses a path, a node is linked directly to the path's root. Since the root is an ancestor, it has a larger rank. Thus a node moves to a parent at a higher rank level.
 
-### Bước 3: Chia rank thành các nhóm tăng trưởng
+### Step 3: Grouping Ranks into Growth Buckets
 
-Thay vì đếm từng rank riêng lẻ, chứng minh gom các rank thành các nhóm. Ranh giới nhóm được xây bằng những giá trị Ackermann. Khi một parent pointer đi qua các nhóm, path compression làm nó nhảy lên một nhóm cao hơn.
+Instead of counting individual ranks, the proof groups ranks into buckets. Bucket boundaries are constructed using Ackermann values. When a parent pointer crosses buckets, path compression makes it jump into a higher bucket.
 
-### Bước 4: Một nút không thể bị tính phí nhiều lần trong cùng nhóm
+### Step 4: A Node Cannot Be Charged Many Times in the Same Bucket
 
-Một lần find có thể đi qua nhiều nút, nhưng khi nén, các nút đó được nối lên trên. Trong cùng một nhóm rank, một nút chỉ có thể bị tính phí một số lần giới hạn trước khi parent của nó chuyển sang nhóm cao hơn. Số nhóm cần xét là α(n).
+One find may visit many nodes, but upon compression, those nodes are moved upward. Within the same rank bucket, a node can only be charged a limited number of times before its parent moves into a higher bucket. The number of buckets to consider is α(n).
 
-Kết quả là tổng số lần đi qua parent pointer trong cả chuỗi bị chặn bởi một lượng tỷ lệ với số thao tác nhân α(n), cộng phần khởi tạo:
+As a result, the total number of parent-pointer traversals across the entire sequence is bounded by a quantity proportional to the number of operations times α(n), plus initialization:
 
 \[
 O((n+q)\alpha(n)).
 \]
 
-Đây là **trực giác của chứng minh**, không thay thế chứng minh đầy đủ. Điểm mấu chốt là path compression làm giảm độ dài các đường đi, còn union by rank cung cấp thứ tự rank đơn điệu để phân tích số lần một nút còn có thể bị đi qua.
+This is the **intuition of the proof**, not a replacement for the full proof. The key takeaway is that path compression reduces path lengths, while union by rank provides a monotonic rank ordering to bound how often a node can still be traversed.
 
-## 11. Ví dụ DSU trong bài toán thành phần liên thông
+## 11. DSU Example in Connected Components
 
-Cho đồ thị vô hướng có các đỉnh 0 đến 5 và các cạnh:
+Given an undirected graph with vertices 0 to 5 and edges:
 
 \[
 (0,1), (1,2), (3,4).
 \]
 
-Ban đầu mỗi đỉnh là một tập. Với mỗi cạnh (u,v), gọi union(u,v):
+Initially each vertex is a set. For each edge (u,v), call union(u,v):
 
 ~~~text
-Sau union(0, 1):
+After union(0, 1):
 {0,1}  {2}  {3}  {4}  {5}
 
-Sau union(1, 2):
+After union(1, 2):
 {0,1,2}  {3}  {4}  {5}
 
-Sau union(3, 4):
+After union(3, 4):
 {0,1,2}  {3,4}  {5}
 ~~~
 
-Kết quả:
+Result:
 
-- find(0) == find(2) là true.
-- find(0) == find(4) là false.
-- Có 3 thành phần liên thông.
+- find(0) == find(2) is true.
+- find(0) == find(4) is false.
+- There are 3 connected components.
 
-Nếu tiếp tục xử lý cạnh (2,3), hai thành phần {0,1,2} và {3,4} được hợp nhất.
+If edge (2,3) is processed next, components {0,1,2} and {3,4} are merged.
 
-### Ứng dụng Kruskal
+### Kruskal's Algorithm Application
 
-Thuật toán Kruskal sắp xếp cạnh theo trọng số tăng dần. Với mỗi cạnh (u,v):
+Kruskal's algorithm sorts edges by increasing weight. For each edge (u,v):
 
-1. Nếu find(u) != find(v), cạnh này nối hai thành phần khác nhau; chọn cạnh và gọi union.
-2. Nếu hai đại diện giống nhau, thêm cạnh sẽ tạo chu trình; bỏ qua cạnh.
+1. If find(u) != find(v), this edge connects two different components; select the edge and call union.
+2. If both representatives match, adding the edge forms a cycle; skip the edge.
 
-DSU giúp kiểm tra hai đỉnh đã thuộc cùng thành phần hay chưa với chi phí khấu hao O(α(n)). Tổng thời gian Kruskal thường bị chi phối bởi bước sắp xếp cạnh O(m log m), còn các thao tác DSU gần tuyến tính theo số đỉnh/cạnh.
+DSU checks whether two vertices belong to the same component in O(α(n)) amortized cost. Total Kruskal time is typically dominated by the O(m log m) edge-sorting step, while DSU operations are nearly linear in the number of vertices/edges.
 
-DSU cổ điển hỗ trợ hợp nhất tập và truy vấn liên thông khi **chỉ có thêm cạnh**. Nó không trực tiếp hỗ trợ xóa một cạnh tùy ý khỏi đồ thị; dynamic connectivity có xóa cạnh cần cấu trúc và thuật toán khác.
+Classical DSU supports set merging and connectivity queries when **edges are only added**. It does not directly support deleting an arbitrary edge from the graph; dynamic connectivity with edge deletion requires different structures and algorithms.
 
-## 12. Cài đặt Python: union by rank và path compression
+## 12. Python Implementation: Union by Rank and Path Compression
 
-Đoạn mã sau dùng path compression lặp hai lượt và union by rank. Nó cũng theo dõi kích thước thành phần tại gốc để minh họa truy vấn component_size.
+The code below uses two-pass iterative path compression and union by rank. It also tracks component size at the root to illustrate the component_size query.
 
 ~~~python
 class DisjointSet:
     def __init__(self, n):
         if n < 0:
-            raise ValueError("n không được âm")
+            raise ValueError("n must be non-negative")
 
         self.parent = list(range(n))
         self.rank = [0] * n
@@ -460,14 +460,14 @@ class DisjointSet:
 
     def find(self, x):
         if not 0 <= x < len(self.parent):
-            raise IndexError("phần tử nằm ngoài DSU")
+            raise IndexError("element outside DSU")
 
-        # Lượt 1: tìm gốc.
+        # Pass 1: find the root.
         root = x
         while self.parent[root] != root:
             root = self.parent[root]
 
-        # Lượt 2: nén mọi nút trên đường đi về gốc.
+        # Pass 2: compress all nodes on the path to the root.
         while self.parent[x] != x:
             next_node = self.parent[x]
             self.parent[x] = root
@@ -482,7 +482,7 @@ class DisjointSet:
         if root_a == root_b:
             return False
 
-        # Nối cây rank thấp vào cây rank cao.
+        # Attach lower-rank tree to higher-rank tree.
         if self.rank[root_a] < self.rank[root_b]:
             root_a, root_b = root_b, root_a
 
@@ -522,31 +522,31 @@ print(dsu.components)
 # 2
 ~~~
 
-### Đọc các mảng trạng thái
+### Reading the State Arrays
 
-- parent[x]: parent pointer của x; gốc tự trỏ tới chính nó.
-- rank[root]: rank dùng để chọn gốc khi union; rank của nút không phải gốc không còn dùng để quyết định hợp nhất.
-- size[root]: số phần tử của thành phần tại gốc; chỉ đọc sau find.
-- components: số tập hợp hiện tại; giảm một khi union thật sự nối hai gốc khác nhau.
+- parent[x]: parent pointer of x; roots point to themselves.
+- rank[root]: rank used to choose the root during union; rank of non-root nodes is no longer used for merge decisions.
+- size[root]: number of elements in the component at the root; read only after find.
+- components: current number of sets; decremented by one when union actually joins two different roots.
 
-size được duy trì song song để trả lời truy vấn kích thước; nó không thay thế vai trò của rank trong quyết định gốc của đoạn mã này.
+`size` is maintained alongside to answer size queries; it does not replace `rank` in root-selection decisions in this snippet.
 
-## 13. Các biến thể nén đường đi
+## 13. Path Compression Variants
 
-Full path compression là kỹ thuật thường được trình bày đầu tiên, nhưng không phải biến thể duy nhất:
+Full path compression is the technique usually presented first, but it is not the only variant:
 
-| Kỹ thuật | Cách cập nhật | Đặc điểm |
+| Technique | Update behavior | Characteristics |
 | --- | --- | --- |
-| Full path compression | Sau khi tìm gốc, mọi nút trên đường trỏ thẳng tới gốc | Làm phẳng toàn bộ đường vừa đi |
-| Path splitting | Mỗi bước đặt parent của nút hiện tại thành grandparent rồi tiếp tục | Nén dần ngay trong lúc đi lên |
-| Path halving | Mỗi bước bỏ qua một mức, đặt parent hiện tại thành grandparent | Thường giảm độ dài đường đi khoảng một nửa |
+| Full path compression | After finding root, every node on the path points straight to root | Flattens the entire traversed path |
+| Path splitting | Each step sets current node's parent to grandparent and continues | Compresses progressively while climbing |
+| Path halving | Each step skips a level, setting current parent to grandparent | Roughly halves path length |
 
-Các biến thể này, khi kết hợp với union by rank/size theo cách chuẩn, cũng đạt cận khấu hao nghịch đảo Ackermann. Chi tiết triển khai và chứng minh có thể khác nhau; không nên trộn các vòng lặp của chúng nếu chưa xác định rõ bất biến cập nhật.
+These variants, when combined with union by rank/size in the standard way, also achieve the inverse Ackermann amortized bound. Implementation and proof details may differ; do not mix their loops without carefully checking the update invariants.
 
-### Path halving minh họa
+### Path Halving Illustration
 
 ~~~text
-Trước:
+Before:
 
 0
 |
@@ -558,112 +558,112 @@ Trước:
 |
 4
 
-Sau khi find(4) thực hiện path halving:
-4 trỏ lên 2, 2 trỏ lên 0
+After find(4) performs path halving:
+4 points up to 2, 2 points up to 0
 ~~~
 
-Một số parent pointer được rút ngắn ngay trong lúc tìm gốc, dù không nhất thiết tất cả nút đều trỏ thẳng tới root trong cùng một lần gọi.
+Some parent pointers are shortened right while finding the root, even though not all nodes necessarily point straight to the root in a single call.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Nối hai nút bất kỳ thay vì hai gốc | Có thể làm hỏng rừng cây hoặc mất cấu trúc tập | Luôn gọi find trước union |
-| Bỏ qua trường hợp hai gốc giống nhau | Tăng rank/giảm components sai | Nếu hai root bằng nhau, union trả false |
-| Luôn nối A vào B | Có thể tạo cây cao O(n) | Dùng union by rank hoặc size |
-| Coi rank là chiều cao hiện tại | Cập nhật rank sai sau path compression | Rank là cận cấu trúc, không phải height chính xác |
-| Tăng rank khi mọi union | Rank vượt quy tắc và phân tích sai | Chỉ tăng khi hai gốc có rank bằng nhau |
-| Path compression nhưng không tìm gốc trước | Nút có thể trỏ sai đại diện | Tìm root rồi mới nén, hoặc dùng biến thể splitting/halving đúng chuẩn |
-| Cập nhật size ở nút con sau union | Kích thước thành phần sai | Chỉ cộng size vào gốc nhận |
-| Quên cập nhật components | Số thành phần không khớp | Giảm đúng một khi union nối hai root khác nhau |
-| Cho rằng mọi find đều O(1) worst-case | Phát biểu sai cận | Nêu rõ O(α(n)) là amortized |
-| Dùng DSU để xóa cạnh tùy ý | Không thể tách một tập đã hợp nhất bằng thao tác union-find cơ bản | Dùng thuật toán dynamic connectivity phù hợp |
+| Linking two arbitrary nodes instead of two roots | Can corrupt the forest or break set structure | Always call find before union |
+| Skipping the equal-root check | Wrongly increments rank/decrements components | If both roots are equal, union returns false |
+| Always attaching A to B | Can create O(n)-tall trees | Use union by rank or size |
+| Treating rank as current height | Wrongly updates rank after path compression | Rank is a structural bound, not exact height |
+| Incrementing rank on every union | Rank violates rule and breaks analysis | Only increment when two roots have equal rank |
+| Path compressing without finding root first | Nodes may point to wrong representative | Find root first then compress, or use standard splitting/halving |
+| Updating size on the child node after union | Component size is wrong | Add size only to the receiving root |
+| Forgetting to update components | Component count is out of sync | Decrement by exactly one when union links two different roots |
+| Claiming every find is O(1) worst-case | States the wrong bound | Clearly state O(α(n)) is amortized |
+| Using DSU to delete arbitrary edges | Cannot split a merged set with basic union-find | Use an appropriate dynamic connectivity algorithm |
 
-### Checklist bất biến
+### Invariant Checklist
 
-1. Mỗi gốc tự trỏ tới chính nó.
-2. Parent pointer không tạo chu trình.
-3. Với union by rank, rank tăng nghiêm ngặt dọc mỗi cạnh parent.
-4. find(x) luôn trả về một gốc.
-5. union chỉ giảm số components khi hai gốc khác nhau.
-6. Tổng size của các gốc bằng n.
-7. connected(a,b) tương đương với hai phần tử có cùng gốc.
-8. Path compression không đổi thành phần mà mỗi phần tử thuộc về.
+1. Every root points to itself.
+2. Parent pointers form no cycles.
+3. With union by rank, rank increases strictly along every parent edge.
+4. find(x) always returns a root.
+5. union decrements components only when the two roots differ.
+6. Total size across roots equals n.
+7. connected(a,b) is equivalent to the two elements sharing the same root.
+8. Path compression does not change which component any element belongs to.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1 — Trạng thái ban đầu
+### Exercise 1 — Initial State
 
-DSU có 5 phần tử và chưa gọi union. Có bao nhiêu thành phần? parent có dạng gì?
+A DSU has 5 elements and no unions have been called. How many components are there? What does parent look like?
 
-**Đáp án:** Có 5 thành phần. Với đánh số 0..4, parent = [0, 1, 2, 3, 4].
+**Answer:** 5 components. With 0..4 numbering, parent = [0, 1, 2, 3, 4].
 
-### Bài 2 — Union by rank
+### Exercise 2 — Union by Rank
 
-Hai gốc A và B đều có rank 2. Sau khi union và chọn A làm gốc nhận, rank của A là bao nhiêu?
+Two roots A and B both have rank 2. After union choosing A as the receiving root, what is A's rank?
 
-**Đáp án:** Rank A tăng lên 3; B trở thành con của A.
+**Answer:** A's rank increases to 3; B becomes a child of A.
 
-### Bài 3 — Rank khác nhau
+### Exercise 3 — Different Ranks
 
-Gốc A có rank 1, gốc B có rank 3. Union phải nối cây nào vào cây nào? Rank có đổi không?
+Root A has rank 1, root B has rank 3. Which tree must union attach to which? Does rank change?
 
-**Đáp án:** Nối A vào B. Rank B giữ nguyên 3 vì hai rank không bằng nhau.
+**Answer:** Attach A to B. B's rank stays 3 because the two ranks differ.
 
-### Bài 4 — Cận rank
+### Exercise 4 — Rank Bound
 
-Một cây gốc có rank 4. Nó phải đại diện cho ít nhất bao nhiêu phần tử?
+A root has rank 4. At least how many elements must it represent?
 
-**Đáp án:** Ít nhất 2^4=16 phần tử.
+**Answer:** At least 2^4=16 elements.
 
-### Bài 5 — Cận chiều cao
+### Exercise 5 — Height Bound
 
-DSU có n=64 phần tử và dùng union by rank, chưa path compression. Chiều cao tối đa bị chặn bởi bao nhiêu cạnh?
+A DSU has n=64 elements and uses union by rank without path compression. What is the maximum height bounded by in edges?
 
-**Đáp án:** floor(log₂ 64)=6 cạnh.
+**Answer:** floor(log₂ 64)=6 edges.
 
-### Bài 6 — Path compression
+### Exercise 6 — Path Compression
 
-Đường đi từ 7 tới root là 7 → 5 → 2 → 0. Sau full path compression, parent của các nút nào trên đường đi được cập nhật?
+The path from 7 to the root is 7 → 5 → 2 → 0. After full path compression, which nodes on the path have their parents updated?
 
-**Đáp án:** Các nút 7, 5 và 2 đều trỏ trực tiếp tới 0. Gốc 0 vẫn tự trỏ tới chính nó.
+**Answer:** Nodes 7, 5, and 2 all point directly to 0. Root 0 still points to itself.
 
-### Bài 7 — Union hai phần tử cùng tập
+### Exercise 7 — Unioning Elements in the Same Set
 
-Nếu find(a) == find(b), union(a,b) nên trả về gì và components thay đổi thế nào?
+If find(a) == find(b), what should union(a,b) return and how does components change?
 
-**Đáp án:** Trả về false (không có hợp nhất mới); số components không đổi.
+**Answer:** Returns false (no new merge); components stays unchanged.
 
-### Bài 8 — Tính α theo định nghĩa bài
+### Exercise 8 — Computing α Under the Lesson's Definition
 
-Theo quy ước A(1,1)=3, A(2,2)=7, A(3,3)=61, giá trị α(20) là bao nhiêu?
+Under the convention A(1,1)=3, A(2,2)=7, A(3,3)=61, what is α(20)?
 
-**Đáp án:** α(20)=3 vì A(2,2)=7 chưa đạt 20, còn A(3,3)=61 đã đạt.
+**Answer:** α(20)=3 because A(2,2)=7 has not reached 20, whereas A(3,3)=61 has.
 
-### Bài 9 — Amortized và worst-case
+### Exercise 9 — Amortized and Worst-Case
 
-Một lần find có thể tốn O(log n) nhưng DSU vẫn có chi phí khấu hao O(α(n)) mỗi thao tác không?
+Can a single find take O(log n) while DSU still has O(α(n)) amortized cost per operation?
 
-**Đáp án:** Có. O(log n) mô tả cận worst-case của một lần riêng lẻ dưới union by rank; O(α(n)) là cận khấu hao trên chuỗi thao tác nhờ path compression.
+**Answer:** Yes. O(log n) describes the worst-case bound of an individual call under union by rank; O(α(n)) is the amortized bound over a sequence of operations thanks to path compression.
 
-### Bài 10 — Cận tổng
+### Exercise 10 — Total Bound
 
-Có n phần tử và q thao tác find/union. Cận tổng chuẩn được trình bày trong bài là gì?
+There are n elements and q find/union operations. What is the standard total bound presented in this lesson?
 
-**Đáp án:** O((n+q)α(n)), gồm n lần make-set và q thao tác find/union.
+**Answer:** O((n+q)α(n)), comprising n make-set calls and q find/union operations.
 
-### Bài 11 — Ứng dụng Kruskal
+### Exercise 11 — Kruskal's Algorithm Application
 
-Trong Kruskal, nếu hai đầu mút của một cạnh có cùng đại diện DSU, có nên thêm cạnh đó vào cây khung đang xây không?
+In Kruskal's algorithm, if both endpoints of an edge have the same DSU representative, should that edge be added to the spanning tree being built?
 
-**Đáp án:** Không. Hai đỉnh đã cùng thành phần; thêm cạnh sẽ tạo chu trình.
+**Answer:** No. Both vertices are already in the same component; adding the edge would create a cycle.
 
-### Bài 12 — Giới hạn DSU cơ bản
+### Exercise 12 — Basic DSU Limitation
 
-DSU chuẩn có thể hỗ trợ xóa một cạnh tùy ý và tách một thành phần thành hai thành phần bằng một lần gọi find/union không?
+Can standard DSU support deleting an arbitrary edge and splitting a component into two components with a single find/union call?
 
-**Đáp án:** Không. DSU hỗ trợ hợp nhất và truy vấn đại diện; xóa cạnh tùy ý cần cấu trúc dynamic connectivity khác.
+**Answer:** No. DSU supports merging and representative queries; deleting arbitrary edges requires another dynamic connectivity structure.
 
 ---
 
-**Ghi nhớ:** Union by rank/size giữ chiều cao cây ở mức O(log n); path compression làm ngắn các đường đi mỗi khi tìm đại diện. Kết hợp hai kỹ thuật, chuỗi n lần khởi tạo và q thao tác find/union có tổng chi phí **O((n+q)α(n))**. α(n) là hàm nghịch đảo Ackermann, tăng cực chậm; đây là cận **khấu hao**, không phải worst-case O(1) cho từng thao tác. Luôn nối gốc với gốc, chỉ tăng rank khi hai rank bằng nhau, và bảo đảm path compression không thay đổi thành phần mà phần tử thuộc về.
+**Key Takeaways:** Union by rank/size keeps tree height at O(log n); path compression shortens paths whenever finding representatives. Combining both techniques, a sequence of n initializations and q find/union operations takes total cost **O((n+q)α(n))**. α(n) is the inverse Ackermann function, growing extraordinarily slowly; this is an **amortized** bound, not O(1) worst-case per individual operation. Always link root to root, increment rank only when two ranks are equal, and ensure path compression does not alter which component an element belongs to.

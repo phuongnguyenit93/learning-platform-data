@@ -1,143 +1,143 @@
-# Nguồn ngẫu nhiên và vai trò trong thiết kế thuật toán
+# Sources of Randomness and Their Role in Algorithm Design
 
-**Ngẫu nhiên hóa (randomization)** là cách cho phép một thuật toán sử dụng các lựa chọn không cố định — ví dụ chọn pivot, xáo trộn đầu vào, chọn mẫu từ dòng dữ liệu, chọn điểm kiểm tra một đẳng thức hoặc chọn hàm băm. Nếu được thiết kế đúng, những lựa chọn này có thể cải thiện **hiệu năng kỳ vọng**, giảm phụ thuộc vào thứ tự đầu vào, xử lý dữ liệu chưa biết trước, hoặc đổi một phần tính chắc chắn lấy một **giới hạn xác suất lỗi đã phân tích**.
+**Randomization** is the practice of allowing an algorithm to make non-fixed choices — for example, choosing a pivot, shuffling input, sampling from a data stream, choosing a point to check an identity, or choosing a hash function. When designed properly, these choices can improve **expected performance**, reduce dependence on input order, handle unknown-size data, or trade part of certainty for an **analyzed error probability bound**.
 
-Nhưng thuật toán chỉ đáng tin khi phân biệt được: **nguồn ngẫu nhiên** đến từ đâu, **phân phối mẫu** có đúng không, **seed** ảnh hưởng thế nào tới khả năng lặp lại, sự khác biệt giữa **độ khó dự đoán và chất lượng thống kê**, và **kết quả sai có được phép xảy ra hay không**. Không có quy tắc “thêm vài lệnh `random` thì thuật toán sẽ nhanh/đúng/an toàn hơn” cho mọi trường hợp.
+However, an algorithm is only trustworthy when you can distinguish: where the **source of randomness** comes from, whether the **sampling distribution** is correct, how the **seed** affects reproducibility, the difference between **unpredictability and statistical quality**, and whether **incorrect results are permitted or not**. There is no universal rule that “adding a few `random` calls makes an algorithm faster/more correct/safer” in every case.
 
-Bài thuộc nhóm **Ngẫu nhiên hóa** của Computer Science Algorithms. Nội dung đi từ nền tảng xác suất, entropy và trình sinh số giả ngẫu nhiên tới **Fisher–Yates shuffle**, **reservoir sampling**, **Quicksort chọn pivot ngẫu nhiên**, **kiểm tra đồng nhất đa thức xác suất (PIT)**, phân biệt **Las Vegas/Monte Carlo**, kiểm thử và tái lập thực nghiệm, và lựa chọn API ngẫu nhiên trong **Java 17**. Chương trình chạy độc lập, có kết quả mẫu xác định với `Random(2026L)` và đối chiếu bằng các phép vét cạn.
+This lesson belongs to the **Randomization** group of Computer Science Algorithms. The content progresses from probability foundations, entropy, and pseudorandom number generators to **Fisher–Yates shuffle**, **reservoir sampling**, **randomized pivot Quicksort**, **probabilistic polynomial identity testing (PIT)**, distinguishing **Las Vegas/Monte Carlo**, testing and experimental reproducibility, and choosing randomness APIs in **Java 17**. The program runs standalone, has deterministic sample outputs with `Random(2026L)`, and cross-checks using exhaustive enumeration.
 
-**Phạm vi:** Đây là bài học về vai trò của randomness trong **thiết kế thuật toán**, không phải hướng dẫn tự viết bộ sinh số mật mã, không bảo đảm `java.util.Random` chống được đối thủ, và không coi vài lần chạy “trông ngẫu nhiên” là chứng minh phân phối.
+**Scope:** This is a lesson on the role of randomness in **algorithm design**, not a guide to writing your own cryptographic generator, does not guarantee `java.util.Random` resists an adversary, and does not treat a few “random-looking” runs as a proof of distribution.
 
-## 1. Ngẫu nhiên thực sự, giả ngẫu nhiên và entropy
+## 1. True randomness, pseudorandomness, and entropy
 
-Một **nguồn ngẫu nhiên vật lý** (*physical/true random source*, TRNG) lấy nhiễu từ hiện tượng không hoàn toàn xác định khi quan sát: nhiệt, nhiễu điện tử, bộ tạo số phần cứng hoặc nguồn entropy của hệ điều hành. Dữ liệu thô vẫn có thể **lệch phân phối**, phụ thuộc theo thời gian hoặc có lỗi thiết bị; “từ phần cứng” không tự chứng nhận dãy bit đồng đều và an toàn.
+A **physical random source** (*physical/true random source*, TRNG) harvests noise from phenomena that are not fully deterministic upon observation: thermal noise, electronic noise, hardware number generators, or the operating system’s entropy source. Raw data can still be **biased in distribution**, time-dependent, or subject to hardware faults; “from hardware” does not automatically certify a uniform and secure bit sequence.
 
-Một **bộ sinh số giả ngẫu nhiên** (*pseudorandom number generator*, PRNG) bắt đầu từ một **trạng thái/seed** và dùng quy tắc xác định để sinh dãy số:
+A **pseudorandom number generator** (PRNG) starts from a **state/seed** and uses a deterministic rule to generate a sequence of numbers:
 
 \[
 S_{t+1}=F(S_t),\qquad R_t=G(S_t).
 \]
 
-Với **cùng thuật toán, seed và trình tự gọi**, một PRNG xác định thường tạo **cùng một dãy**. Điều này rất hữu ích khi debug, benchmark và tái lập lỗi. Nhưng dãy có vẻ hỗn loạn **không đồng nghĩa** không thể dự đoán.
+With the **same algorithm, seed, and call sequence**, a deterministic PRNG typically produces the **same sequence**. This is very useful for debugging, benchmarking, and reproducing bugs. However, a chaotic-looking sequence is **not synonymous** with unpredictable.
 
-Một **CSPRNG** (*cryptographically secure PRNG*) được thiết kế để đầu ra **khó dự đoán về mặt tính toán** nếu được khởi tạo/duy trì đúng với entropy phù hợp. CSPRNG có thể mở rộng một lượng entropy hữu hạn thành nhiều byte giả ngẫu nhiên; nó không cần đưa ra “số ngẫu nhiên vật lý mới” cho mọi byte.
+A **CSPRNG** (*cryptographically secure PRNG*) is designed so that its output is **computationally hard to predict** when properly initialized/maintained with appropriate entropy. A CSPRNG can expand a finite amount of entropy into many pseudorandom bytes; it does not need to emit “new physical random numbers” for every byte.
 
-**Entropy** là lượng bất định về một biến/ngồn theo một mô hình xác suất. Nếu một bit luôn bằng 0, không có entropy dù dài hàng triệu bit. Nếu một biến chọn đều trong M khả năng thì entropy Shannon là `log₂ M` bit; trong an ninh có thể cần xét thêm **min-entropy** để đánh giá khả năng đoán giá trị phổ biến nhất.
+**Entropy** is the amount of uncertainty about a variable/source under a probability model. If a bit is always 0, it has zero entropy even across millions of bits. If a variable is chosen uniformly among M possibilities, its Shannon entropy is `log₂ M` bits; in security, one may also need to consider **min-entropy** to evaluate the chance of guessing the most likely value.
 
-Ví dụ: chọn một ngày trong 365 ngày bằng đồng hồ hệ thống **không tự cung cấp 128 bit bí mật** chỉ vì lưu seed vào một biến kiểu `long` có 64 bit. Số bit lưu trữ seed, entropy thật và độ khó đoán là **ba khái niệm khác nhau**.
+For example: choosing one day out of 365 using the system clock **does not automatically provide 128 bits of secrecy** just because you store the seed in a 64-bit `long` variable. The number of seed storage bits, true entropy, and unpredictability are **three different concepts**.
 
-### Ba tiêu chí thường bị đánh đồng
+### Three criteria often conflated
 
-| Thuộc tính | Câu hỏi đúng | Ví dụ |
+| Property | Right question | Example |
 | --- | --- | --- |
-| Phân phối | Các lựa chọn có đúng xác suất yêu cầu? | Mỗi chỉ số pivot được chọn với xác suất 1/n |
-| Độc lập theo mô hình | Kết quả vòng sau có tiếp tục tuân giả thiết cần cho chứng minh? | k cơ sở Miller–Rabin mới thay vì lặp cùng một cơ sở |
-| Khó dự đoán | Kẻ quan sát đầu ra có đoán được kết quả kế tiếp hoặc seed không? | Token xác thực cần CSPRNG, không dùng Random với seed đoán được |
+| Distribution | Do choices have the exact required probabilities? | Each pivot index is chosen with probability 1/n |
+| Independence under the model | Do subsequent rounds continue to satisfy the assumptions needed for the proof? | k fresh Miller–Rabin bases rather than repeating the same base |
+| Unpredictability | Can an observer of the output predict the next outcome or the seed? | Authentication tokens need a CSPRNG, not Random with a guessable seed |
 
-Một PRNG có thể có **phân phối thống kê hữu ích** cho mô phỏng/quicksort nhưng **không an toàn mật mã**. Ngược lại, một nguồn byte được sinh bằng CSPRNG vẫn cần **lấy mẫu theo khoảng đúng cách** nếu muốn chọn đều số nguyên 0..n−1.
+A PRNG may have a **useful statistical distribution** for simulation/quicksort yet **not be cryptographically secure**. Conversely, a byte stream produced by a CSPRNG still requires **proper range sampling** if you want to choose an integer uniformly in 0..n−1.
 
-## 2. Mô hình một thuật toán ngẫu nhiên
+## 2. Model of a randomized algorithm
 
-Thuật toán ngẫu nhiên có thể được xem là:
+A randomized algorithm can be viewed as:
 
 \[
 A(x;R),
 \]
 
-trong đó `x` là đầu vào và `R` là chuỗi lựa chọn ngẫu nhiên. Với cùng `x` và `R`, quá trình thực thi vẫn xác định.
+where `x` is the input and `R` is the sequence of random choices. For the same `x` and `R`, execution remains deterministic.
 
-Khi phân tích, cần phân biệt:
+When analyzing, one must distinguish:
 
-1. **Đầu vào cố định, các bit R ngẫu nhiên:** thời gian chạy/kết quả là biến ngẫu nhiên. Đây là mô hình phổ biến khi nói expected time của randomized Quicksort.
-2. **Đầu vào cũng được lấy từ một phân phối:** average-case theo phân phối đầu vào. Điều này **khác** expected time do thuật toán chủ động random.
-3. **Đối thủ chọn đầu vào** trước hoặc trong lúc quan sát lựa chọn: yêu cầu bảo đảm có thể thay đổi; nguồn dễ dự đoán có thể bị lợi dụng.
+1. **Fixed input, random bits R:** running time/output is a random variable. This is the common model when talking about the expected time of randomized Quicksort.
+2. **Input also drawn from a distribution:** average-case over the input distribution. This is **different** from expected time due to the algorithm actively randomizing.
+3. **Adversary chooses the input** before or while observing choices: guarantees can change; a predictable source can be exploited.
 
-Ví dụ, quicksort **chọn pivot cố định** có thể rơi vào trường hợp xấu với đầu vào đã sắp xếp. Quicksort **chọn pivot đều trong đoạn đang xét** thường có `O(n\log n)` thời gian **kỳ vọng theo lựa chọn nội tại**, cho **một đầu vào cố định**. Nhưng vẫn tồn tại các chuỗi pivot bất lợi cho `O(n^2)`.
+For example, quicksort **with a fixed pivot choice** can hit the worst case on already-sorted input. Quicksort **choosing a pivot uniformly in the current subarray** typically has `O(n\log n)` **expected time over internal choices**, for **a fixed input**. Yet adversarial pivot sequences causing `O(n^2)` still exist.
 
-**Không hứa “ngẫu nhiên thì luôn nhanh”:** ngẫu nhiên hóa thay đổi **phân phối các đường chạy**, chứ không xóa bỏ mọi trường hợp chậm.
+**No promise that “random means always fast”:** randomization changes the **distribution of execution paths**, rather than eliminating all slow cases.
 
-## 3. Lấy mẫu đều và lỗi modulo bias
+## 3. Uniform sampling and the modulo bias bug
 
-Giả sử cần chọn đều một số nguyên `j\in\{0,1,\ldots,b-1\}`. Một lỗi phổ biến:
+Suppose you need to choose an integer `j\in\{0,1,\ldots,b-1\}` uniformly. A common mistake:
 
 ~~~text
 j = random.nextInt() % b
 ~~~
 
-Trong Java, `nextInt()` có thể âm và phần dư `%` có thể âm. Ngay cả khi sửa dấu bằng `Math.abs`, vẫn có thể gặp `Integer.MIN_VALUE` và **lệch xác suất** nếu kích thước miền đầu vào không chia hết cho b.
+In Java, `nextInt()` can be negative and the remainder `%` can be negative. Even if you fix the sign with `Math.abs`, you can still hit `Integer.MIN_VALUE` and **skew probabilities** if the input domain size is not divisible by b.
 
-### Ví dụ nhỏ, nhìn thấy thiên lệch
+### Small example showing the bias
 
-Giả sử x được chọn **đều** trong `\{0,1,2,3,4,5,6,7\}` rồi lấy `x%6`:
+Suppose x is chosen **uniformly** in `\{0,1,2,3,4,5,6,7\}` and then you take `x%6`:
 
 ~~~text
 x:     0 1 2 3 4 5 6 7
 x%6:   0 1 2 3 4 5 0 1
 ~~~
 
-Các kết quả 0 và 1 xuất hiện **2/8** mỗi giá trị; 2,3,4,5 xuất hiện **1/8** mỗi giá trị. Vậy `%6` **không tạo phân phối đều trên 6 số** từ một miền đều gồm 8 phần tử.
+Outcomes 0 and 1 appear **2/8** each; 2,3,4,5 appear **1/8** each. Thus `%6` **does not produce a uniform distribution on 6 numbers** from a uniform 8-element domain.
 
-### Cách đúng: bounded generation có loại bỏ
+### The right way: bounded generation with rejection
 
-Trong Java 17, để chọn đều chỉ số:
+In Java 17, to choose an index uniformly:
 
 ~~~text
 rng.nextInt(bound)      // 0 <= j < bound, bound > 0
 ~~~
 
-`Random.nextInt(int bound)` dùng cơ chế phù hợp để tránh modulo bias (bao gồm rejection khi cần) theo đặc tả của nguồn pseudorandom. `SecureRandom` có API bounded tương ứng. Với miền lớn hơn hoặc đối tượng BigInteger, có thể rút một giá trị trong miền lũy thừa hai rồi **từ chối** nếu nằm ngoài khoảng đích (*rejection sampling*).
+`Random.nextInt(int bound)` uses an appropriate mechanism to avoid modulo bias (including rejection when needed) according to the pseudorandom source specification. `SecureRandom` has a corresponding bounded API. For larger ranges or BigInteger objects, one can draw a value in a power-of-two range and **reject** if it falls outside the target interval (*rejection sampling*).
 
-**Điều kiện:** các chứng minh “mỗi nhánh có xác suất bằng nhau” giả định nguồn các lựa chọn được lấy **đều và theo mô hình độc lập thích hợp**. Một PRNG seeded thực tế là xác định và có chu kỳ; mục đích của nó là mô phỏng hiệu quả các lựa chọn ấy, không phải tạo một nguồn entropy toán học vô hạn.
+**Condition:** proofs that “each branch has equal probability” assume the source of choices is drawn **uniformly and under the appropriate independence model**. A practical seeded PRNG is deterministic and periodic; its purpose is to efficiently simulate those choices, not to create an infinite mathematical entropy source.
 
-## 4. Seed và khả năng tái lập
+## 4. Seeds and reproducibility
 
-**Seed** là giá trị khởi tạo trạng thái của PRNG. Trong Java:
+A **seed** is the initial state value of a PRNG. In Java:
 
 ~~~text
 new Random(2026L)
 ~~~
 
-Tạo một dãy lặp lại được theo quy tắc `java.util.Random` khi cùng seed và thứ tự gọi. Dùng cùng seed có lợi cho:
-- Lặp lại một ca lỗi quicksort hoặc lấy mẫu.
-- So sánh hai phiên bản thuật toán với cùng bộ lựa chọn.
-- Làm ví dụ có đầu ra dự kiến ổn định trong tài liệu học.
-- Kiểm thử hồi quy.
+Produces a repeatable sequence according to the `java.util.Random` specification given the same seed and call order. Using the same seed is beneficial for:
+- Reproducing a quicksort or sampling bug.
+- Comparing two versions of an algorithm with the same sequence of choices.
+- Creating examples with stable expected output in learning materials.
+- Regression testing.
 
-Tuy nhiên, **thứ tự gọi** là một phần của kết quả: nếu một phiên bản gọi `nextInt` thêm một lần, tất cả lựa chọn về sau có thể thay đổi. Dùng **một đối tượng Random chung qua nhiều luồng** cũng làm lịch gọi khó tái lập do interleaving. Với mô phỏng song song, nên định nghĩa rõ cách phân chia stream và lưu cấu hình seed/algorithm/partition của từng worker.
+However, **call order** is part of the outcome: if one version makes one extra `nextInt` call, all subsequent choices can change. Sharing **one Random object across multiple threads** also makes the call schedule non-reproducible due to interleaving. For parallel simulations, you should clearly define how streams are partitioned and record the seed/algorithm/partition configuration of each worker.
 
-Một bản ghi thực nghiệm tốt có:
-- **Seed** và thuật toán PRNG cụ thể;
-- Phiên bản JDK/thư viện, dữ liệu đầu vào;
-- Số vòng, kích thước mẫu, ràng buộc;
-- Cách chia stream khi chạy song song;
-- Tiêu chí thành công, metric, môi trường máy và các giá trị ngoại lai.
+A good experimental record includes:
+- Specific **seed** and PRNG algorithm;
+- JDK/library version and input data;
+- Number of rounds, sample sizes, constraints;
+- How streams are split when running in parallel;
+- Success criteria, metrics, machine environment, and outliers.
 
-**Không dùng seed cố định để bảo vệ bí mật.** Nếu seed hoặc quy tắc PRNG bị đoán, kẻ tấn công có thể dự đoán các giá trị sắp sinh; `java.util.Random` không phù hợp cho token đăng nhập, mật khẩu tạm thời, nonce mật mã có yêu cầu riêng, khóa hay salt trong hệ thống cần an ninh thực sự.
+**Do not use a fixed seed to protect secrets.** If the seed or PRNG rule is guessed, an attacker can predict upcoming values; `java.util.Random` is unsuitable for login tokens, temporary passwords, cryptographic nonces with specific requirements, keys, or salts in systems needing real security.
 
-## 5. API nguồn ngẫu nhiên trong Java 17
+## 5. Randomness APIs in Java 17
 
-| API / nguồn | Vai trò thường gặp | Khả năng lặp lại | Dùng cho bảo mật? |
+| API / source | Common role | Reproducibility | Use for security? |
 | --- | --- | --- | --- |
-| `java.util.Random` | Bài học, test, mô phỏng nhỏ, chọn pivot | Cùng seed và trình tự gọi thường tái lập chính xác | **Không** |
-| `java.util.SplittableRandom` | Phân stream trong mô phỏng/tính toán song song, thuật toán không cần crypto | Có thể tạo bằng seed; cần quản lý cách split | **Không** |
-| `java.util.concurrent.ThreadLocalRandom` | Ngẫu nhiên tiện lợi theo luồng, giảm tranh chấp | Không thiết kế để người dùng đặt seed tùy ý | **Không** |
-| `java.util.random.RandomGenerator` và `RandomGeneratorFactory` | Giao diện/bộ chọn thuật toán PRNG trong JDK 17 | Phụ thuộc thuật toán cụ thể, seed và thứ tự gọi | Không mặc nhiên |
-| `java.security.SecureRandom` | Sinh byte khó dự đoán cho token/secret khi dùng đúng | Không giả định seed cố định sẽ tái lập trên các provider | **Có, phù hợp hơn** |
-| Nguồn entropy hệ điều hành/phần cứng | Đầu vào entropy cho hệ thống RNG | Không thiết kế để replay | Tùy chất lượng/kiến trúc và xử lý |
+| `java.util.Random` | Lessons, tests, small simulations, pivot selection | Same seed and call sequence typically reproduce identically | **No** |
+| `java.util.SplittableRandom` | Splitting streams in parallel simulations/computation, non-crypto algorithms | Can be seeded; splitting scheme must be managed | **No** |
+| `java.util.concurrent.ThreadLocalRandom` | Convenient per-thread randomness, reduces contention | Not designed for user-specified arbitrary seeds | **No** |
+| `java.util.random.RandomGenerator` and `RandomGeneratorFactory` | Interface/factory for PRNG algorithms in JDK 17 | Depends on specific algorithm, seed, and call order | Not by default |
+| `java.security.SecureRandom` | Generating unpredictable bytes for tokens/secrets when used properly | Do not assume a fixed seed reproduces across providers | **Yes, more appropriate** |
+| OS/hardware entropy source | Entropy input for RNG systems | Not designed for replay | Depends on quality/architecture and conditioning |
 
-**Chọn API theo mục tiêu.** Với ví dụ học thuật và output cần lặp lại, `Random(seed)` đủ tiện lợi. Với thử nghiệm song song, `SplittableRandom` hay các `RandomGenerator` có cách tách stream có thể tốt hơn việc chia sẻ một RNG có trạng thái. Với dữ liệu **bí mật**, `SecureRandom` thích hợp hơn; không tự triển khai CSPRNG chỉ bằng một vài phép XOR và bit shift.
+**Choose the API by goal.** For educational examples and repeatable output, `Random(seed)` is convenient enough. For parallel experiments, `SplittableRandom` or `RandomGenerator` instances with stream splitting can be better than sharing one stateful RNG. For **secret** data, `SecureRandom` is more appropriate; do not roll your own CSPRNG with just a few XORs and bit shifts.
 
-`SecureRandom` là bộ sinh mã hóa dựa trên cơ chế/provider của môi trường; không nên khẳng định mọi lời gọi lấy bit “ngẫu nhiên vật lý” trực tiếp. Không giả định `setSeed` bảo đảm tái lập giống `Random(seed)` hoặc kết quả luôn giống nhau giữa JDK/provider. `SecureRandom.getInstanceStrong()` còn có thể khác nhau theo nền tảng; lựa chọn mặc định `new SecureRandom()` thường đủ cho ví dụ sinh token ngẫu nhiên, nhưng trong môi trường thực tế vẫn cần chính sách quản lý secret.
+`SecureRandom` is a cryptographic generator backed by the environment’s mechanism/provider; one should not claim every call directly reads “physical random” bits. Do not assume `setSeed` guarantees reproducibility like `Random(seed)` or identical output across JDKs/providers. `SecureRandom.getInstanceStrong()` can also vary by platform; the default `new SecureRandom()` is usually sufficient for random token generation examples, though production environments still need secret management policies.
 
-### Lưu ý về token
+### Note on tokens
 
-Dùng `SecureRandom.nextBytes(byte[])` cho một bộ byte được sinh an toàn hơn PRNG dự đoán được. Không in token bí mật thật ra console/log chỉ để debug. Ví dụ chạy ở cuối tạo **16 byte**, nhưng chỉ in **độ dài mảng**, để stdout tái lập mà không lộ giá trị.
+Use `SecureRandom.nextBytes(byte[])` for a byte array generated more securely than a predictable PRNG. Never print real secret tokens to the console/logs just for debugging. The demo at the end generates **16 bytes**, but only prints the **array length**, keeping stdout reproducible without leaking values.
 
-Token 16 byte chứa **128 bit vị trí lưu**, không tự là bằng chứng mọi hệ thống triển khai đều có đúng 128 bit entropy min-entropy. Chất lượng nguồn và bối cảnh bảo mật vẫn cần được đánh giá.
+A 16-byte token holds **128 storage bits**, which does not by itself prove every deployed system has exactly 128 bits of min-entropy. Source quality and security context still need evaluation.
 
-## 6. Fisher–Yates: xáo trộn đồng đều
+## 6. Fisher–Yates: uniform shuffling
 
-**Fisher–Yates shuffle** xáo trộn n phần tử trong **O(n)**, dùng O(1) bộ nhớ phụ nếu xáo trộn tại chỗ:
+**Fisher–Yates shuffle** shuffles n elements in **O(n)** time, using O(1) auxiliary memory if done in-place:
 
 ~~~text
 for i = n-1 downto 1:
@@ -145,84 +145,84 @@ for i = n-1 downto 1:
     swap(a[i], a[j])
 ~~~
 
-### Tại sao là phép xáo trộn đúng?
+### Why is this the right shuffle?
 
-Ở bước i, thuật toán chọn đều một trong i+1 vị trí chưa “chốt” để đưa vào a[i]. Sau khi chốt a[i], thuật toán không đụng vị trí đó nữa.
+At step i, the algorithm uniformly selects one of the i+1 “unfixed” positions to place into a[i]. After locking a[i], the algorithm never touches that position again.
 
-Với **n phần tử phân biệt** và lựa chọn đều/độc lập theo mô hình, bất kỳ một hoán vị cụ thể nào có xác suất:
+With **n distinct elements** and uniform/independent choices under the model, any specific permutation has probability:
 
 \[
 \frac1n\cdot\frac1{n-1}\cdots\frac11=\boxed{\frac1{n!}}.
 \]
 
-Mỗi chuỗi lựa chọn `j_{n-1},\ldots,j_1` tạo một hoán vị; ngược lại, mọi hoán vị xác định duy nhất chuỗi lựa chọn tương ứng.
+Each choice sequence `j_{n-1},\ldots,j_1` produces one permutation; conversely, every permutation uniquely determines the corresponding choice sequence.
 
-**Phản ví dụ thường gặp:** chọn ngẫu nhiên j trong `[0,n-1]` cho mọi i rồi swap, không phải Fisher–Yates chuẩn; cách này không tạo mọi hoán vị với xác suất bằng nhau nói chung. Hoặc dùng `Math.random()*n` rồi làm tròn về số nguyên gần nhất; biên và xác suất không đồng đều.
+**Common counterexample:** picking j randomly in `[0,n-1]` for every i and swapping is not standard Fisher–Yates; this approach does not produce all permutations with equal probability in general. Or using `Math.random()*n` and rounding to the nearest integer; boundaries and probabilities are uneven.
 
-### Nếu có phần tử bằng nhau?
+### What if there are equal elements?
 
-Định lý `1/n!` áp dụng cho **các vị trí/phần tử được gắn nhãn phân biệt**. Khi mảng có giá trị trùng, nhiều hoán vị gắn nhãn cùng cho **một dãy giá trị hiển thị**. Đây không phải lỗi shuffle; không được đếm số hoán vị giá trị bằng số hoán vị của các nhãn rồi kết luận thiên lệch.
+The `1/n!` theorem applies to **distinctly labeled positions/elements**. When an array has duplicate values, multiple labeled permutations yield **the same displayed value sequence**. This is not a shuffle bug; you must not count value permutations as label permutations and conclude bias.
 
-### Kiểm thử vét cạn n=4
+### Exhaustive test for n=4
 
-Với bốn phần tử 0,1,2,3, có `4×3×2×1=24` chuỗi lựa chọn hợp lệ. Mô phỏng **toàn bộ lựa chọn** (không dựa vào PRNG) cho ra **24 hoán vị phân biệt**, mỗi hoán vị xuất hiện đúng một lần. Đây là kiểm tra cấu trúc của thuật toán Fisher–Yates, không phải bài test thống kê của bộ sinh `Random`.
+With four elements 0,1,2,3, there are `4×3×2×1=24` valid choice sequences. Simulating **all choices** (without relying on a PRNG) yields **24 distinct permutations**, each appearing exactly once. This is a structural check of the Fisher–Yates algorithm, not a statistical test of `Random`.
 
-## 7. Reservoir sampling: chọn k phần tử từ luồng chưa biết n
+## 7. Reservoir sampling: choosing k elements from a stream of unknown n
 
-Với một dòng dữ liệu chỉ duyệt **một lượt**, độ dài n có thể chưa biết trước, **reservoir sampling** giữ đúng k phần tử mẫu mà chỉ cần **O(k)** bộ nhớ:
+For a data stream traversed in **a single pass**, whose length n may be unknown in advance, **reservoir sampling** maintains exactly k sampled elements using only **O(k)** memory:
 
 ~~~text
-reservoir = k phan tu dau
-for i = k .. n-1:           // i la chi so 0-based
+reservoir = first k elements
+for i = k .. n-1:           // i is 0-based index
     j = uniformInt(0..i)
     if j < k:
         reservoir[j] = item[i]
 ~~~
 
-Điều kiện phải xác định: `0≤k≤n` nếu dòng đã kết thúc. Nếu n<k, không thể trả k phần tử khác nhau; API có thể trả ít hơn k hoặc **ném lỗi**. Code bài này chọn **ném lỗi nếu k>n** để hợp đồng rõ ràng.
+Condition to specify: `0≤k≤n` once the stream ends. If n<k, k distinct elements cannot be returned; an API may return fewer than k or **throw an error**. The code in this lesson chooses to **throw an error if k>n** for a clear contract.
 
-**Nếu k=0**, kết quả là mảng rỗng; không cần rút số ngẫu nhiên.
+**If k=0**, the result is an empty array; no random draws are needed.
 
-### Vì sao mỗi phần tử có xác suất k/n?
+### Why does each element have probability k/n?
 
-- Sau khi nhận k phần tử, mỗi phần tử đầu đang trong reservoir với xác suất 1.
-- Khi phần tử thứ `i+1` (0-based index i≥k) xuất hiện, ta chọn j đều trong [0,i]. Nó được đưa vào reservoir khi j<k, xác suất `k/(i+1)`.
-- Một phần tử cũ đang được giữ chỉ bị thay thế khi vị trí j của nó được chọn: xác suất sống sót qua vòng này `1−1/(i+1)=i/(i+1)`.
-- Một phần tử đã vào reservoir ở thời điểm t có xác suất còn lại cuối cùng bằng tích xác suất sống sót, dẫn tới `k/n`.
-- Thực ra, thuật toán còn tạo **một tập con k phần tử đồng đều trong tất cả \(\binom nk\) tập con**, dưới mô hình lựa chọn đều độc lập.
+- After receiving the first k elements, each initial element is in the reservoir with probability 1.
+- When the `(i+1)`-th element (0-based index i≥k) arrives, we pick j uniformly in [0,i]. It enters the reservoir when j<k, probability `k/(i+1)`.
+- An existing element currently held is replaced only if its exact slot j is picked: survival probability through this round is `1−1/(i+1)=i/(i+1)`.
+- An element that entered at time t has final survival probability equal to the product of survival probabilities, yielding `k/n`.
+- In fact, the algorithm even produces **a uniform k-element subset among all \(\binom nk\) subsets**, under the model of uniform independent choices.
 
-### Kiểm chứng bằng vét cạn n=5, k=2
+### Exhaustive verification for n=5, k=2
 
-Khởi tạo reservoir là [0,1]. Xét toàn bộ lựa chọn khi đọc ba phần tử có index 2,3,4:
-- vòng i=2 có 3 lựa chọn;
-- i=3 có 4 lựa chọn;
-- i=4 có 5 lựa chọn.
+Initialize reservoir as [0,1]. Consider all choices when reading the three elements at indices 2,3,4:
+- round i=2 has 3 choices;
+- i=3 has 4 choices;
+- i=4 has 5 choices.
 
-Có tổng `3×4×5=60` đường chọn. Khi sắp xếp hai index trong mỗi reservoir để đại diện tập con không thứ tự, xuất hiện đúng \(\binom52=10\) tập con, mỗi tập **6 đường**, nghĩa là xác suất `6/60=1/10`. Đó là một kiểm thử đúng phân phối ở trường hợp nhỏ, không thay thế chứng minh quy nạp cho n,k tùy ý.
+There are `3×4×5=60` total choice paths. When sorting the two indices in each reservoir to represent an unordered subset, exactly \(\binom52=10\) subsets appear, each with **6 paths**, meaning probability `6/60=1/10`. This is a distribution correctness test on a small case, not a substitute for an inductive proof for arbitrary n,k.
 
-**Không nhầm với “chọn k lần một số trong [0,n)”**: cách đó có thể lấy trùng, và nếu loại trùng bằng retry sẽ cần thêm phân tích về chi phí/sự công bằng.
+**Do not confuse with “pick a number in [0,n) k times”**: that approach can pick duplicates, and deduplicating via retries requires additional analysis of cost/fairness.
 
-## 8. Randomized Quicksort: ngẫu nhiên hóa thời gian, không ngẫu nhiên hóa kết quả
+## 8. Randomized Quicksort: randomizing time, not correctness
 
-Quicksort phân đoạn quanh pivot rồi đệ quy trên các đoạn con. Nếu pivot luôn chọn phần tử đầu/cuối, một số cấu trúc đầu vào có thể cho phân hoạch `0` và `n−1` lặp lại, gây `O(n^2)`.
+Quicksort partitions around a pivot and recurses on the subarrays. If the pivot is always chosen as the first/last element, certain input structures can repeatedly cause `0` and `n−1` partitions, leading to `O(n^2)`.
 
-**Randomized Quicksort** rút pivot **đều** từ các vị trí trong đoạn hiện tại. Với đầu vào cố định, kỳ vọng số so sánh trên mô hình pivot ngẫu nhiên là **O(n log n)**; trường hợp xấu `O(n²)` vẫn có thể xảy ra nhưng có xác suất nhỏ cho nhiều cấu hình đầu vào.
+**Randomized Quicksort** draws the pivot **uniformly** from positions in the current subarray. For a fixed input, the expected number of comparisons under the random-pivot model is **O(n log n)**; the `O(n²)` worst case can still occur, though with small probability for many input configurations.
 
-Bài dùng **3-way partition (Dutch national flag)** để xử lý trùng khóa:
+This lesson uses **3-way partition (Dutch national flag)** to handle duplicate keys:
 - `a[lo..lt−1]<pivot`;
 - `a[lt..i−1]=pivot`;
-- `a[i..gt]` chưa xử lý;
+- `a[i..gt]` unprocessed;
 - `a[gt+1..hi]>pivot`.
 
-Mỗi bước đưa một phần tử vào vùng thích hợp. Khi hết vòng, **vùng =pivot không cần đệ quy**, giảm bất lợi khi có nhiều phần tử bằng nhau.
+Each step places an element into the appropriate region. When the loop ends, **the =pivot region does not need recursion**, reducing the penalty when many elements are equal.
 
-### Las Vegas ở đây nghĩa là gì?
+### What does Las Vegas mean here?
 
-Khi code partition/sort đúng, **bất kể pivot được rút ra là gì, kết quả luôn là mảng đã sắp xếp**. Ngẫu nhiên chỉ thay đổi **thời gian/đường phân hoạch**. Đây là tinh thần thuật toán **Las Vegas**: tính đúng không phụ thuộc may rủi, nhưng runtime có thể biến động.
+When the partition/sort code is correct, **regardless of which pivot is drawn, the result is always the sorted array**. Randomness only changes the **time/partitioning path**. This is the essence of a **Las Vegas** algorithm: correctness does not depend on luck, while runtime can vary.
 
-Nếu seed bị đối thủ đoán, họ có thể chọn/thiết kế đầu vào thích hợp để gây các đường pivot tệ hơn trong một hệ thống thực; `java.util.Random` không bảo vệ được lịch pivot trước kẻ tấn công. Nếu an ninh hoặc độ ổn định trên đầu vào đối kháng là vấn đề chính, cân nhắc thuật toán có worst-case được kiểm soát như introsort hoặc chiến lược deterministic phù hợp, thay vì chỉ kỳ vọng PRNG dễ đoán.
+If the seed is guessed by an adversary, they can craft/choose inputs to trigger worse pivot paths in a real system; `java.util.Random` does not protect the pivot schedule against an attacker. If security or stability on adversarial inputs is a primary concern, consider algorithms with controlled worst-case behavior such as introsort or an appropriate deterministic strategy, rather than relying solely on a predictable PRNG.
 
-### Kết quả mẫu
+### Sample output
 
 Input:
 
@@ -230,128 +230,128 @@ Input:
 [9,1,4,1,5,9,2,6,5,3,5]
 ~~~
 
-Sau randomized 3-way Quicksort, với mọi chuỗi pivot **hợp lệ**:
+After randomized 3-way Quicksort, for any **valid** pivot sequence:
 
 ~~~text
 [1,1,2,3,4,5,5,5,6,9,9]
 ~~~
 
-Vì kết quả sort là **xác định**, không cần biết seed để xác định stdout. Seed chỉ giúp lặp lại đường chạy cho debug.
+Because the sort result is **deterministic**, you do not need to know the seed to determine stdout. The seed only helps replay the execution path for debugging.
 
-## 9. Monte Carlo và Las Vegas: khác nhau về bảo đảm
+## 9. Monte Carlo and Las Vegas: difference in guarantees
 
-Thuật toán ngẫu nhiên thường chia theo tính chất:
+Randomized algorithms are commonly categorized by their guarantees:
 
-| Kiểu | Kết quả có thể sai? | Thời gian có ngẫu nhiên? | Ví dụ |
+| Type | Can result be wrong? | Is runtime random? | Example |
 | --- | --- | --- | --- |
-| **Las Vegas** | **Không** (nếu cài đúng và hoàn thành) | Có thể | Randomized Quicksort |
-| **Monte Carlo** | **Có**, nhưng giới hạn xác suất lỗi | Thường có cận số vòng / runtime | Kiểm tra đồng nhất đa thức bằng đánh giá ngẫu nhiên |
-| Deterministic | Không dùng lựa chọn random nội tại | Không theo RNG | Sort được chọn cố định |
+| **Las Vegas** | **No** (if implemented correctly and terminates) | Possibly | Randomized Quicksort |
+| **Monte Carlo** | **Yes**, but with bounded error probability | Usually has bounded rounds / runtime | Polynomial identity testing via random evaluation |
+| Deterministic | Uses no internal random choices | Independent of RNG | Fixed-choice sort |
 
-Không phải thuật toán dùng ngẫu nhiên nào cũng có “tỉ lệ đúng 99%”: phải biết **loại lỗi, phân phối lấy mẫu và giới hạn toán học**.
+Not every randomized algorithm has a “99% accuracy rate”: you must know the **error type, sampling distribution, and mathematical bound**.
 
-Ví dụ đối với một thuật toán Monte Carlo **một phía**:
-- Nếu phát hiện chứng cứ sai, kết luận **chắc chắn**;
-- Nếu chưa thấy chứng cứ, chỉ nói **probably**;
-- Chọn nhiều thử nghiệm độc lập có thể làm xác suất bỏ sót giảm.
+For example, for a **one-sided** Monte Carlo algorithm:
+- If counter-evidence is found, conclude **with certainty**;
+- If no counter-evidence is seen yet, only say **probably**;
+- Running multiple independent trials can reduce the miss probability.
 
-Đối với Las Vegas, việc rút thêm nhiều mẫu không nhằm sửa kết quả sai (vì kết quả luôn đúng), mà nhằm ảnh hưởng **chi phí thực thi**, tránh một phân hoạch tệ hoặc cải thiện kỳ vọng.
+For Las Vegas, drawing more samples is not meant to fix wrong results (since the result is always right), but rather to affect **execution cost**, avoid bad partitions, or improve expectation.
 
-## 10. Ví dụ Monte Carlo: kiểm tra đồng nhất đa thức (PIT)
+## 10. Monte Carlo example: Polynomial Identity Testing (PIT)
 
-Xét hai đa thức `A(x)`, `B(x)` với hệ số trên **trường hữu hạn** \(\mathbb F_{101}\) (tính modulo số nguyên tố 101). Muốn biết chúng có bằng nhau **như đa thức trên trường** hay không.
+Consider two polynomials `A(x)`, `B(x)` with coefficients over the **finite field** \(\mathbb F_{101}\) (arithmetic modulo prime 101). We want to know whether they are equal **as polynomials over the field**.
 
-Một phép thử ngẫu nhiên:
-1. Chọn `x` **đều** từ các phần tử `0,1,\ldots,100`.
-2. Tính A(x) và B(x) modulo 101 bằng **Horner**.
-3. Nếu `A(x)\ne B(x)`, hai đa thức **chắc chắn khác nhau**.
-4. Nếu chúng bằng nhau ở x, có thể chúng là **cùng đa thức** hoặc là **hai đa thức khác nhau cùng nhận giá trị tại x**.
+A random test:
+1. Choose `x` **uniformly** from elements `0,1,\ldots,100`.
+2. Evaluate A(x) and B(x) modulo 101 using **Horner’s method**.
+3. If `A(x)\ne B(x)`, the two polynomials are **definitely different**.
+4. If they are equal at x, they may be **the same polynomial** or **two different polynomials taking the same value at x**.
 
-Nếu `D(x)=A(x)-B(x)` là một **đa thức khác 0** có bậc d trên trường, D có **không quá d nghiệm**. Vì vậy:
+If `D(x)=A(x)-B(x)` is a **nonzero polynomial** of degree d over the field, D has **at most d roots**. Therefore:
 
 \[
 \Pr[A(x)=B(x)\mid A\ne B]\le \min(1,d/101).
 \]
 
-Với k điểm x chọn độc lập và đều có hoàn lại:
+With k points x chosen independently and uniformly with replacement:
 
 \[
-\Pr[\text{nhầm không phát hiện khác biệt qua k vòng}]
+\Pr[\text{falsely miss difference over k rounds}]
 \le \left(\min(1,d/101)\right)^k.
 \]
 
-**Đây là cận theo randomness của thuật toán cho một cặp đa thức cố định**, không phải một xác suất hậu nghiệm rằng “hai đa thức có 99,9% khả năng bằng nhau” khi chúng vượt qua phép thử.
+**This is a bound over the algorithm’s randomness for a fixed pair of polynomials**, not a posterior probability that “two polynomials are 99.9% likely to be equal” once they pass the test.
 
-### Ví dụ cụ thể có xác suất lỗi biết chính xác
+### Concrete example with exact known error probability
 
-Chọn:
+Choose:
 
 \[
 A(x)=x^2-x=x(x-1),\qquad B(x)=0
-\quad\text{trong }\mathbb F_{101}.
+\quad\text{in }\mathbb F_{101}.
 \]
 
-Hai đa thức **khác nhau**, nhưng `A(x)=B(x)` tại chính xác **hai** điểm `x=0` và `x=1`. Một lần chọn đều:
-- Xác suất **báo nhầm “có vẻ bằng”**: `2/101`.
-- Xác suất **phát hiện khác biệt**: `99/101`.
+The two polynomials are **different**, yet `A(x)=B(x)` at exactly **two** points `x=0` and `x=1`. In one uniform draw:
+- Probability of **falsely reporting “probably equal”**: `2/101`.
+- Probability of **detecting the difference**: `99/101`.
 
-Năm vòng độc lập cho xác suất bỏ sót **chính xác trong ví dụ này**:
+Five independent rounds give the **exact miss probability in this example**:
 
 \[
 (2/101)^5\approx 3.04\times10^{-9}.
 \]
 
-Nếu lặp lại **cùng một x** năm lần, không được nhân xác suất `(2/101)^5`; việc kiểm tra đó chỉ thu được **một điểm thông tin**.
+If you repeat the **same x** five times, you cannot multiply the probability to `(2/101)^5`; checking it only yields **one point of information**.
 
-### Cẩn thận với miền trường
+### Watch out for the field domain
 
-PIT này xác minh **đẳng thức modulo 101**, không trực tiếp chứng minh hai đa thức có hệ số nguyên bằng nhau trên `\mathbb Z`.
+This PIT verifies **equality modulo 101**, and does not directly prove two integer-coefficient polynomials are equal over `\mathbb Z`.
 
-Ví dụ `A(x)=101`, `B(x)=0` là hai đa thức **khác nhau trên số nguyên**, nhưng **cùng là đa thức 0** trên `\mathbb F_{101}`. Muốn xác minh đa thức nguyên chính xác phải dùng bound hệ số, nhiều mô-đun hoặc chứng minh thích hợp.
+For example, `A(x)=101`, `B(x)=0` are two **different polynomials over the integers**, yet **both are the zero polynomial** over `\mathbb F_{101}`. To verify integer polynomials exactly, you must use coefficient bounds, multiple moduli, or an appropriate proof.
 
-Nếu d≥101, cận `d/101` có thể ≥1 và không còn hữu ích. Ví dụ đa thức không zero `x^{101}-x` trên `\mathbb F_{101}` nhận giá trị 0 tại **mọi điểm x trong trường**. Chọn trường đủ lớn so với bậc hoặc thêm cơ chế kiểm chứng khác nếu cần xác suất lỗi nhỏ.
+If d≥101, the bound `d/101` can be ≥1 and becomes useless. For example, the nonzero polynomial `x^{101}-x` over `\mathbb F_{101}` evaluates to 0 at **every point x in the field**. Choose a field sufficiently large relative to the degree or add another verification mechanism if a small error probability is required.
 
-### Monte Carlo một phía
+### One-sided Monte Carlo
 
-Trong PIT:
-- Nếu tìm được x với `A(x)≠B(x)` → **khác nhau chắc chắn**.
-- Nếu mọi x đã thử cho bằng → chỉ **probably equal**.
-- Nếu A và B thực sự là cùng đa thức trên trường → **không báo nhầm khác nhau**.
+In PIT:
+- If an x with `A(x)≠B(x)` is found → **definitely different**.
+- If all tested x give equality → only **probably equal**.
+- If A and B are truly the same polynomial over the field → **never falsely reports different**.
 
-Đây là **one-sided error**. Mức lỗi nằm ở nhánh “báo có vẻ bằng mặc dù khác”, không phải cả hai chiều.
+This is **one-sided error**. The error lies solely in the branch “reporting probably equal despite being different”, not in both directions.
 
-## 11. Ngẫu nhiên trong những cấu trúc và thuật toán khác
+## 11. Randomness in other data structures and algorithms
 
-Ngoài các ví dụ được cài đầy đủ, randomness có vai trò ở:
+Beyond the fully implemented examples, randomness plays a role in:
 
-**Randomized hashing:** lựa chọn một thành phần hàm băm ngẫu nhiên để giảm phụ thuộc vào cấu trúc khóa. Tính chất **universal hashing** thường bảo đảm cận xác suất va chạm cho mỗi cặp khóa dưới phân phối chọn hàm phù hợp; không có nghĩa mọi hàm băm dùng seed đều chống được đối thủ hoặc là hash mật mã.
+**Randomized hashing:** selecting a random hash function parameter to reduce dependence on key structure. The **universal hashing** property typically guarantees a collision probability bound per pair of keys under an appropriate function-selection distribution; it does not mean every seeded hash function resists an adversary or is a cryptographic hash.
 
-**Treap:** mỗi node có key theo thứ tự BST và priority được lấy ngẫu nhiên; các priority độc lập, phân phối thích hợp giúp chiều cao **kỳ vọng** O(log n), nhưng tồn tại tình huống xấu. Cần chính sách xử lý priority trùng, nguồn và seed.
+**Treap:** each node has a key in BST order and a randomly drawn priority; independent, suitably distributed priorities yield **expected** O(log n) height, though bad cases exist. Requires policies for duplicate priorities, source, and seed.
 
-**Randomized selection / Quickselect:** chọn pivot ngẫu nhiên giúp tìm phần tử thứ k với thời gian kỳ vọng tuyến tính trong các mô hình chuẩn; worst-case vẫn có thể là `O(n²)`. Nếu cần bảo đảm worst-case O(n) theo lý thuyết, có thể dùng median-of-medians thay vì chỉ dựa randomness.
+**Randomized selection / Quickselect:** choosing a random pivot finds the k-th element in linear expected time under standard models; worst-case can still be `O(n²)`. If a theoretical worst-case O(n) guarantee is needed, median-of-medians can be used instead of relying solely on randomness.
 
-**Miller–Rabin:** mỗi cơ sở là một phép thử có thể chứng minh hợp số; một hợp số có thể vượt qua một số cơ sở. Với mô hình cơ sở ngẫu nhiên **đều, độc lập và thích hợp**, xác suất hợp số vượt qua k vòng có cận giảm theo k. Một **bộ cơ sở cố định được chứng nhận cho miền** (như 64-bit) có thể cho kết luận tất định trong miền đó; đây là lý do khác với cận xác suất.
+**Miller–Rabin:** each base is a test that can prove compositeness; a composite number can pass some bases. Under a model of **uniform, independent, and appropriate** random bases, the probability a composite passes k rounds decreases with k. A **fixed set of bases certified for a domain** (such as 64-bit) can give a deterministic verdict within that domain; that is a different justification from the probabilistic bound.
 
-**Mô phỏng Monte Carlo:** lấy mẫu nhiều kịch bản của một quá trình rồi ước lượng kỳ vọng/xác suất. Độ chính xác thường liên quan tới phương sai, số mẫu và sự độc lập, không chỉ seed. Dữ liệu có tương quan khiến công thức sai số chuẩn iid không còn áp dụng nguyên xi.
+**Monte Carlo simulation:** sampling many scenarios of a process to estimate an expectation/probability. Accuracy usually relates to variance, sample count, and independence, not just the seed. Correlated data invalidates standard i.i.d. error formulas.
 
-**Thuật toán streaming:** reservoir sampling hữu ích khi không biết n trước và chỉ có O(k) bộ nhớ; lấy mẫu có trọng số, sliding window hay stream vô hạn cần biến thể/phân tích khác.
+**Streaming algorithms:** reservoir sampling is useful when n is unknown beforehand and only O(k) memory is available; weighted sampling, sliding windows, or infinite streams require different variants/analysis.
 
-### Ranh giới quan trọng
+### Important boundaries
 
-“Randomized” là **kỹ thuật thiết kế thuật toán**; “cryptographically secure” là **mức bảo vệ trước dự đoán/tấn công**; “statistically uniform” là một **tính chất phân phối**. Ba tiêu chí liên quan nhưng không tương đương.
+“Randomized” is an **algorithm design technique**; “cryptographically secure” is a **level of protection against prediction/attack**; “statistically uniform” is a **distributional property**. The three criteria are related but not equivalent.
 
-## 12. Chương trình Java 17 chạy độc lập
+## 12. Standalone Java 17 program
 
-File **RandomnessInAlgorithmsDemo.java** trình diễn:
-1. Fisher–Yates với `Random(2026L)`.
-2. Reservoir sampling k=3 của 8 số bằng một lần duyệt.
-3. Randomized 3-way Quicksort, kết quả đúng bất kể pivot.
-4. PIT trên trường `\mathbb F_{101}`, ví dụ `x²−x` so với 0.
-5. Tần suất 10.000 lần chọn `nextInt(4)` như **thống kê chẩn đoán**, không dùng làm bằng chứng bảo mật hay kiểm định tính độc lập.
-6. Sinh 16 byte token bằng `SecureRandom` và **chỉ in độ dài**, không xuất nội dung bí mật.
-7. Vét cạn 24 đường shuffle, 60 đường reservoir, 364 mảng quicksort, 624 đa thức nonzero với hệ số thuộc −2..2 trên F101 để đối chiếu tính chất “đa thức khác zero bậc d có tối đa d nghiệm”.
+The file **RandomnessInAlgorithmsDemo.java** demonstrates:
+1. Fisher–Yates with `Random(2026L)`.
+2. Reservoir sampling k=3 out of 8 numbers in a single pass.
+3. Randomized 3-way Quicksort, always right regardless of pivot.
+4. PIT over the field `\mathbb F_{101}`, example `x²−x` against 0.
+5. Frequencies of 10,000 draws of `nextInt(4)` as **diagnostic statistics**, not as proof of security or independence testing.
+6. Generating a 16-byte token with `SecureRandom` and **printing only the length**, without outputting secret content.
+7. Exhaustively enumerating 24 shuffle paths, 60 reservoir paths, 364 quicksort arrays, and 624 nonzero polynomials with coefficients in −2..2 over F101 to cross-check the property “a nonzero polynomial of degree d has at most d roots”.
 
-**Cách tổ chức seed:** mỗi ví dụ deterministic tạo một đối tượng `Random(2026L)` mới để việc một phần code thêm lời gọi RNG **không ảnh hưởng** đầu ra của phần khác. Đây là cách giảm coupling giữa các demo, không phải khuyến cáo đặt cùng seed cho tất cả stream trong một mô phỏng thống kê yêu cầu độc lập.
+**How seeds are organized:** each deterministic example creates a fresh `Random(2026L)` instance so that adding an RNG call in one section of code **does not affect** the output of another section. This reduces coupling between demos, and is not a recommendation to set the same seed for all streams in a statistical simulation requiring independence.
 
 ~~~java
 import java.security.SecureRandom;
@@ -367,7 +367,7 @@ public class RandomnessInAlgorithmsDemo {
     static final long SEED = 2026L;
     static final int FIELD = 101;
 
-    // Fisher-Yates: moi buoc j deu trong [0, i].
+    // Fisher-Yates: each step j uniform in [0, i].
     static void shuffle(int[] a, Random rng) {
         Objects.requireNonNull(a, "a");
         Objects.requireNonNull(rng, "rng");
@@ -383,8 +383,8 @@ public class RandomnessInAlgorithmsDemo {
         a[j] = temp;
     }
 
-    // Doc mot lan; chi luu k phan tu.
-    // Neu k > so phan tu input thi tu choi.
+    // Single pass; store only k elements.
+    // Reject if k > number of input elements.
     static int[] reservoir(int[] stream, int k, Random rng) {
         Objects.requireNonNull(stream, "stream");
         Objects.requireNonNull(rng, "rng");
@@ -431,8 +431,8 @@ public class RandomnessInAlgorithmsDemo {
         quickSort3(a, gt + 1, high, rng);
     }
 
-    // Horner: gia tri da thuc modulo FIELD.
-    // He so luu theo bac tang: coeff[0] la hang so.
+    // Horner: polynomial evaluation modulo FIELD.
+    // Coefficients stored in ascending degree: coeff[0] is the constant term.
     static int evaluate(int[] coeff, int x) {
         long value = 0L;
         for (int i = coeff.length - 1; i >= 0; i--) {
@@ -442,9 +442,9 @@ public class RandomnessInAlgorithmsDemo {
         return (int) value;
     }
 
-    // PIT Monte Carlo tren truong F_101.
-    // true = probably equal; false = CHAC CHAN KHAC
-    // nhu da thuc modulo 101.
+    // Monte Carlo PIT over F_101.
+    // true = probably equal; false = DEFINITELY DIFFERENT
+    // as polynomials modulo 101.
     static boolean probablyEqual(
             int[] a, int[] b, int rounds, Random rng) {
         Objects.requireNonNull(a, "a");
@@ -462,7 +462,7 @@ public class RandomnessInAlgorithmsDemo {
         return true;
     }
 
-    // Dem cac diem root: CHI dung lam oracle nho.
+    // Count root points: ONLY for use as a small oracle.
     static int countRoots(int[] coeff) {
         int count = 0;
         for (int x = 0; x < FIELD; x++)
@@ -470,7 +470,7 @@ public class RandomnessInAlgorithmsDemo {
         return count;
     }
 
-    // Bac da thuc tren F_101, -1 neu polynomial zero.
+    // Polynomial degree over F_101, -1 if zero polynomial.
     static int degreeModField(int[] coeff) {
         for (int i = coeff.length - 1; i >= 0; i--)
             if (Math.floorMod(coeff[i], FIELD) != 0)
@@ -488,7 +488,7 @@ public class RandomnessInAlgorithmsDemo {
         return freq;
     }
 
-    // ----- VET CAN MOI NHANH CHON FISHER-YATES N=4 -----
+    // ----- EXHAUSTIVE ENUMERATION OF FISHER-YATES CHOICES N=4 -----
     static void enumerateShuffle(
             int i, int[] current, Map<String,Integer> seen) {
         if (i == 0) {
@@ -503,8 +503,8 @@ public class RandomnessInAlgorithmsDemo {
         }
     }
 
-    // ----- VET CAN RESERVOIR N=5,K=2 -----
-    // Ban dau current={0,1}; index bat dau tu 2.
+    // ----- EXHAUSTIVE RESERVOIR N=5,K=2 -----
+    // Initially current={0,1}; index starts from 2.
     static void enumerateReservoir(
             int index, int[] current,
             Map<String,Integer> subsets) {
@@ -522,7 +522,7 @@ public class RandomnessInAlgorithmsDemo {
         }
     }
 
-    // Test moi mang dai n tren {-1,0,1} va so voi Arrays.sort.
+    // Test every array of length n over {-1,0,1} and compare with Arrays.sort.
     static int enumerateQuickSort(int[] current, int at) {
         if (at == current.length) {
             int[] actual = current.clone();
@@ -542,8 +542,8 @@ public class RandomnessInAlgorithmsDemo {
         return checked;
     }
 
-    // Test root bound cua moi polynomial degree <= 3
-    // voi he so trong {-2,-1,0,1,2}.
+    // Test root bound of every polynomial of degree <= 3
+    // with coefficients in {-2,-1,0,1,2}.
     static int verifyPolynomials() {
         int count = 0;
         for (int a0 = -2; a0 <= 2; a0++)
@@ -636,7 +636,7 @@ public class RandomnessInAlgorithmsDemo {
         System.out.println("histogram4="
                 + Arrays.toString(freq));
 
-        // Khong in gia tri token ra console/log.
+        // Do not print token value to console/log.
         byte[] token = new byte[16];
         new SecureRandom().nextBytes(token);
         System.out.println("secureTokenBytes=" + token.length);
@@ -661,14 +661,14 @@ public class RandomnessInAlgorithmsDemo {
 }
 ~~~
 
-Lưu file là **RandomnessInAlgorithmsDemo.java**, chạy với **JDK 17 trở lên**:
+Save the file as **RandomnessInAlgorithmsDemo.java**, and run with **JDK 17 or later**:
 
 ~~~bash
 javac RandomnessInAlgorithmsDemo.java
 java RandomnessInAlgorithmsDemo
 ~~~
 
-**Đầu ra dự kiến:**
+**Expected output:**
 
 ~~~text
 seed=2026
@@ -689,269 +689,269 @@ verified.polynomials=624
 verification=PASS
 ~~~
 
-**Tại sao stdout có thể tái lập?** Mỗi phần in giá trị xác định dùng một `Random(SEED)` độc lập và lịch gọi cố định. `Random(2026L)` cho kết quả chọn chỉ số xác định theo quy tắc Java. Hàm `SecureRandom` tạo **giá trị khác nhau theo lần chạy**, nhưng chỉ in `token.length=16`, nên stdout không chứa dữ liệu bí mật/ngẫu nhiên không dự đoán được.
+**Why is stdout reproducible?** Each deterministic output section uses an independent `Random(SEED)` and a fixed call schedule. `Random(2026L)` produces deterministic index choices per Java’s specification. `SecureRandom` generates **different values across runs**, but only `token.length=16` is printed, so stdout contains no secret or unpredictable data.
 
-### Giải thích các dòng mẫu
+### Explaining the sample lines
 
-- `shuffle` có 10 phần tử ban đầu, giữ nguyên đa tập giá trị nhưng thay thứ tự theo Fisher–Yates. **Một hoán vị cụ thể không chứng minh tính công bằng**; phần vét cạn n=4 mới xác nhận cấu trúc lựa chọn đồng đều.
-- `reservoir=[50,60,40]` là ba giá trị từ tám phần tử đầu vào; thứ tự trong reservoir phản ánh **vị trí chứa mẫu**, không nhất thiết giữ thứ tự xuất hiện của dòng.
-- `quicksort` được sắp đúng kể cả khi có các giá trị trùng 1,5,9. Seed ảnh hưởng **đường phân hoạch**, không được ảnh hưởng tính đúng của kết quả cuối.
-- `polynomial.rootCount=2` xác nhận x²−x có đúng hai nghiệm trên F101 là 0 và 1.
-- `polynomial.probablyEqual5=false` nghĩa là tìm được ít nhất một x với kết quả khác nhau, nên hai đa thức **chắc chắn khác trên F101**. Không được dịch `false` thành “có thể khác”.
-- `histogram4` là số lần thấy từng giá trị 0..3 từ 10.000 lần rút. Những số đếm không bằng nhau tuyệt đối là **bình thường**; kỳ vọng mỗi nhóm là 2.500, không đòi chính xác 2.500. Một mẫu đếm gần nhau không đủ chứng minh PRNG an toàn mật mã.
-- `verified.*` là **số trường hợp kiểm thử**, không phải số vòng chạy trong thuật toán sản xuất, cũng không phải chứng minh độc lập hoàn toàn về chất lượng của nguồn RNG.
-- `verification=PASS` chỉ xuất hiện nếu mọi assert của bộ vét cạn vượt qua.
+- `shuffle` starts with 10 elements, preserving the value multiset while changing order via Fisher–Yates. **A single concrete permutation does not prove fairness**; the exhaustive n=4 enumeration is what confirms the uniform choice structure.
+- `reservoir=[50,60,40]` is three values from the eight input elements; the order in the reservoir reflects **sample slot positions**, not necessarily the stream’s arrival order.
+- `quicksort` sorts properly even with duplicate values 1,5,9. The seed affects the **partitioning path**, and must not affect the correctness of the final output.
+- `polynomial.rootCount=2` confirms x²−x has exactly two roots over F101: 0 and 1.
+- `polynomial.probablyEqual5=false` means at least one x gave different results, so the two polynomials are **definitely different over F101**. Do not translate `false` as “possibly different”.
+- `histogram4` is the number of times each value 0..3 was observed out of 10,000 draws. Counts not being strictly equal is **normal**; the expectation for each bucket is 2,500, not a requirement of exactly 2,500. Close counts in a sample are not sufficient to prove a PRNG is cryptographically secure.
+- `verified.*` are **test case counts**, not production algorithm round counts, nor a proof of full independence of the RNG source.
+- `verification=PASS` only appears if all assertions in the exhaustive verification suite pass.
 
-## 13. Kiểm thử: đừng nhầm RNG với logic thuật toán
+## 13. Testing: do not confuse the RNG with algorithm logic
 
-### A. Fisher–Yates vét cạn không dùng Random
+### A. Exhaustive Fisher–Yates without using Random
 
-Hàm `enumerateShuffle` đi qua tất cả những lựa chọn j hợp lệ, không gọi PRNG. Với n=4:
-- Số đường chọn: 24.
-- Số hoán vị cuối khác nhau: 24.
-- Số đường đi tới mỗi hoán vị: 1.
+`enumerateShuffle` walks through all valid choices of j without calling a PRNG. For n=4:
+- Number of choice paths: 24.
+- Number of distinct final permutations: 24.
+- Number of paths reaching each permutation: 1.
 
-Nếu code swap sai hoặc chọn j sai miền, thuộc tính này dễ bị phá. Nhưng ngay cả khi thuộc tính đạt, để một lần chạy Fisher–Yates có phân phối đều ngoài thực tế vẫn cần nguồn các lựa chọn phù hợp.
+If the swap code is wrong or j is chosen from the wrong range, this property easily breaks. Yet even when this property holds, a real Fisher–Yates run still needs an appropriate source of choices to achieve a uniform distribution in practice.
 
-### B. Reservoir vét cạn các đường chọn
+### B. Exhaustive reservoir choice paths
 
-Với n=5,k=2, hàm `enumerateReservoir` có 60 đường chọn. Chuyển hai chỉ số cuối sang tập con không thứ tự, có 10 tập con, mỗi tập được tạo bởi đúng 6 đường. Kết quả:
+For n=5,k=2, `enumerateReservoir` has 60 choice paths. Converting the two final indices to an unordered subset gives 10 subsets, each produced by exactly 6 paths. Result:
 
 \[
-P(\text{mot tap con 2 phan tu cu the})=6/60=1/10.
+P(\text{a specific 2-element subset})=6/60=1/10.
 \]
 
-Đây là kiểm thử chính xác cho n=5,k=2, bao gồm cả trường hợp mẫu có giữ phần tử đầu hoặc bị thay liên tiếp.
+This is an exact test for n=5,k=2, including cases where the sample retains early elements or gets replaced consecutively.
 
-### C. Quicksort đối chiếu Arrays.sort
+### C. Quicksort compared against Arrays.sort
 
-Tạo mọi mảng độ dài 0..5 có giá trị từ `{-1,0,1}`. Số mảng:
+Generate all arrays of length 0..5 with values from `{-1,0,1}`. Number of arrays:
 
 \[
 1+3+9+27+81+243=\boxed{364}.
 \]
 
-Chạy randomized 3-way quicksort với seed cố định cho từng mảng và so với `Arrays.sort`. Nhóm này bao phủ mảng rỗng, một phần tử, tất cả giá trị bằng nhau, mảng đã có thứ tự, đảo thứ tự và nhiều phần tử trùng.
+Run randomized 3-way quicksort with a fixed seed on each array and compare with `Arrays.sort`. This suite covers empty arrays, single-element arrays, all-equal values, already-sorted arrays, reversed arrays, and many duplicates.
 
-Điều đó kiểm tra **tính đúng của kết quả sort trên mẫu nhỏ**, không chứng minh thời gian kỳ vọng O(n log n). Kỳ vọng thời gian dựa trên phân tích xác suất của pivot.
+This checks **correctness of sort outputs on small samples**, not the O(n log n) expected running time. Expected running time relies on probabilistic pivot analysis.
 
-### D. Cận số nghiệm đa thức trên F101
+### D. Polynomial root bound over F101
 
-Xét mọi vector bốn hệ số `[a₀,a₁,a₂,a₃]` với mỗi hệ số từ `{-2,-1,0,1,2}`: có `5^4=625` vector. Loại vector [0,0,0,0] (đa thức zero), còn **624 đa thức khác zero** bậc ≤3.
+Consider every four-coefficient vector `[a₀,a₁,a₂,a₃]` with each coefficient in `{-2,-1,0,1,2}`: there are `5^4=625` vectors. Excluding [0,0,0,0] (the zero polynomial) leaves **624 nonzero polynomials** of degree ≤3.
 
-Đối với từng đa thức:
-- Tính bậc lớn nhất có hệ số khác 0 modulo 101.
-- Đếm chính xác bao nhiêu giá trị x trong `0..100` làm đa thức bằng 0.
-- Xác minh **số nghiệm không vượt bậc**.
+For each polynomial:
+- Compute the highest degree with a nonzero coefficient modulo 101.
+- Count exactly how many values x in `0..100` make the polynomial 0.
+- Verify **the root count does not exceed the degree**.
 
-Tất cả 624 đa thức trong nhóm thử tuân thủ cận. Đây là kiểm thử minh họa cho định lý trường hữu hạn, không phải chứng minh định lý chỉ bằng 624 ví dụ.
+All 624 polynomials in the test set obey the bound. This is an illustrative check of the finite-field theorem, not a proof of the theorem via just 624 examples.
 
-### E. Dùng thống kê đúng mục tiêu
+### E. Using statistics for the right purpose
 
-Một bảng tần suất 10.000 lần rút không đủ để chứng minh tính độc lập, min-entropy hoặc khả năng chống dự đoán. Bài kiểm thử **thuật toán** bằng vét cạn các nhánh và oracle, thay vì coi “trông đều” là đủ.
+A frequency table of 10,000 draws is not enough to prove independence, min-entropy, or unpredictability. This lesson tests the **algorithm** via exhaustive branch enumeration and an oracle, rather than treating “looks uniform” as sufficient.
 
-Nếu đánh giá chất lượng RNG để dùng trong mô phỏng khoa học, cần các bộ kiểm định phù hợp, nhiều seed độc lập, hiểu hiện tượng cần mô phỏng và kiểm tra tương quan; với bảo mật phải dùng đánh giá mật mã chuyên biệt và nguồn entropy đáng tin. Không có một kiểm định thống kê ngắn nào chứng nhận “truly random” hay “không thể dự đoán”.
+If evaluating RNG quality for scientific simulations, one needs proper test suites, multiple independent seeds, an understanding of the simulated phenomenon, and correlation checks; for security, specialized cryptographic evaluation and trusted entropy sources are required. No short statistical test certifies “truly random” or “unpredictable”.
 
-## 14. Chứng minh và phân tích xác suất
+## 14. Proofs and probability analysis
 
-### Fisher–Yates: 1/n! cho mọi hoán vị
+### Fisher–Yates: 1/n! for every permutation
 
-Giả thiết mỗi j trong `0..i` được chọn đều và các bước có phân phối độc lập thích hợp. Để có một hoán vị đích cụ thể, thuật toán phải chọn một vị trí xác định ở mỗi bước. Xác suất là tích `1/n·1/(n−1)·...·1/2=1/n!`. Bất biến: mỗi vị trí từ i+1 tới n−1 đã có giá trị cuối đúng và sẽ không bị đụng lại.
+Assume each j in `0..i` is chosen uniformly and steps have the appropriate independent distribution. To obtain a specific target permutation, the algorithm must choose a specific position at each step. The probability is the product `1/n·1/(n−1)·...·1/2=1/n!`. Invariant: every position from i+1 to n−1 holds its final correct value and will not be touched again.
 
-### Reservoir sampling: xác suất k/n
+### Reservoir sampling: probability k/n
 
-Với phần tử thứ t (đánh số từ 1) nếu t≤k, nó bắt đầu có xác suất ở trong reservoir là 1; qua các vòng sau sống sót với xác suất `(t/(t+1))·...·((n−1)/n)=t/n` khi t=k, và với phần tử xuất hiện muộn hơn k thì xác suất được nhận lúc xuất hiện là `k/t` rồi sống sót tiếp `t/n`, được `k/n`. Lập luận thống nhất bằng quy nạp trên số phần tử đã thấy: sau i phần tử, mỗi tập con k phần tử có xác suất `1/\binom ik`.
+For the t-th element (1-indexed), if t≤k, it starts in the reservoir with probability 1; over subsequent rounds it survives with probability `(t/(t+1))·...·((n−1)/n)=t/n` when t=k, and for an element arriving later than k, its acceptance probability upon arrival is `k/t` followed by survival `t/n`, yielding `k/n`. A unified inductive argument on the number of elements seen: after i elements, each k-element subset has probability `1/\binom ik`.
 
-### Quicksort: tính đúng không cần xác suất
+### Quicksort: correctness without probability
 
-Bất biến phân hoạch 3 chiều đảm bảo sau vòng lặp: trái <pivot, giữa =pivot, phải >pivot. Đệ quy sort hai đoạn nhỏ hơn (có thể rỗng) cho mảng cuối có thứ tự. Lựa chọn pivot nào cũng giữ các bất biến này; vì vậy khi kết thúc, kết quả **chính xác**. Xác suất chỉ cần để phân tích số so sánh/độ sâu đệ quy.
+The 3-way partition invariant guarantees after the loop: left <pivot, middle =pivot, right >pivot. Recursively sorting the two smaller segments (possibly empty) yields a sorted final array. Any pivot choice preserves these invariants; hence upon termination, the result is **correct**. Probability is needed only to analyze comparison count/recursion depth.
 
-### PIT: cận xác suất lỗi
+### PIT: error probability bound
 
-Đa thức D=A−B khác 0, bậc d, trên trường có q phần tử thì có tối đa d nghiệm. Một x chọn đều cho xác suất “miss” tối đa d/q (với d<q). Nếu các vòng chọn x độc lập, xác suất miss toàn bộ không quá `(d/q)^k`. Trường hợp x²−x modulo 101 có **đúng hai nghiệm**, nên xác suất một vòng **chính xác** 2/101; năm vòng độc lập có xác suất bỏ sót chính xác `(2/101)^5`.
+A nonzero polynomial D=A−B of degree d over a field of q elements has at most d roots. One uniformly chosen x gives a “miss” probability of at most d/q (for d<q). If rounds choose x independently, the probability of missing across all rounds is at most `(d/q)^k`. For x²−x modulo 101 there are **exactly two roots**, so the single-round probability is **exact** at 2/101; five independent rounds have an exact miss probability of `(2/101)^5`.
 
-**Lỗi thường gặp:** dùng `k` điểm lựa chọn **cố định và công khai** mà vẫn viện dẫn cận theo ngẫu nhiên độc lập, hoặc coi việc đánh giá bằng nhau tại k điểm là chứng minh đẳng thức mọi hệ số trên trường.
+**Common error:** using `k` **fixed and public** evaluation points while still citing the bound for independent randomness, or treating equal evaluations at k points as a proof of equality for all coefficients over the field.
 
-## 15. Hiệu năng và bộ nhớ
+## 15. Performance and memory
 
-| Thuật toán | Thời gian | Bộ nhớ phụ | Chất lượng kết quả |
+| Algorithm | Time | Auxiliary memory | Result quality |
 | --- | --- | --- | --- |
-| `Random.nextInt(bound)` | Thường hằng số kỳ vọng trên PRNG, có cơ chế bounded | O(1) | Đều theo hợp đồng API trên mô hình PRNG |
-| Fisher–Yates n phần tử | O(n) | O(1) nếu tại chỗ | Hoán vị đều nếu các j đều/độc lập |
-| Reservoir k của n phần tử | O(n) | O(k) | Mẫu con k đồng đều theo giả thiết |
-| Randomized 3-way Quicksort | O(n log n) **kỳ vọng**, O(n²) worst-case | Ngăn xếp O(log n) kỳ vọng, O(n) worst-case | Sort đúng nếu cài đúng |
-| PIT bậc ≤d, k vòng | O(kd) phép toán trường qua Horner | O(1) ngoài coefficients | Một phía, miss ≤(d/q)^k nếu d<q |
-| Sinh L byte token | O(L) công việc sinh/ghi byte theo triển khai | O(L) mảng output | Cần CSPRNG, không dùng PRNG học thuật |
+| `Random.nextInt(bound)` | Typically expected constant time on a PRNG, with bounded mechanism | O(1) | Uniform per API contract under PRNG model |
+| Fisher–Yates n elements | O(n) | O(1) if in-place | Uniform permutation if j are uniform/independent |
+| Reservoir k of n elements | O(n) | O(k) | Uniform k-subset sample under assumptions |
+| Randomized 3-way Quicksort | O(n log n) **expected**, O(n²) worst-case | Stack O(log n) expected, O(n) worst-case | Sorts correctly if implemented properly |
+| PIT degree ≤d, k rounds | O(kd) field operations via Horner | O(1) beyond coefficients | One-sided, miss ≤(d/q)^k if d<q |
+| Generating L-byte token | O(L) generation/write work depending on implementation | O(L) output array | Requires CSPRNG, not educational PRNG |
 
-Với thuật toán số lớn, một phép toán trường hoặc BigInteger không nhất thiết O(1) theo **bit complexity**. Cận trên ở bảng hiểu theo số phép xử lý phần tử/hệ số với trường nhỏ 101.
+For big-integer algorithms, a field or BigInteger operation is not necessarily O(1) in **bit complexity**. The bounds in the table are in terms of element/coefficient operations with the small field 101.
 
-**Ngẫu nhiên hóa không tự làm thuật toán có thời gian ít hơn trong mọi input.** Reservoir tối ưu cho **mô hình streaming/bộ nhớ**, không phải nhanh hơn đọc toàn bộ dữ liệu nếu vốn đã có mảng n. Quicksort ngẫu nhiên cải thiện bảo đảm kỳ vọng, không xóa trường hợp xấu. PIT giảm một câu hỏi đẳng thức về vài phép đánh giá, đổi lại một xác suất bỏ sót có cận.
+**Randomization does not automatically make an algorithm faster on all inputs.** Reservoir sampling optimizes for the **streaming/memory model**, not to be faster than reading all data when an array of size n is already in memory. Randomized Quicksort improves the expected guarantee, without eliminating the worst case. PIT reduces an equality question to a few evaluations, trading off for a bounded miss probability.
 
-## 16. An toàn trong môi trường có đối thủ
+## 16. Safety in adversarial environments
 
-Nếu người khác có thể **chọn input để làm thuật toán chậm**, **đoán seed** hoặc **dự đoán token**, cần phân biệt ba tình huống:
+If someone can **choose inputs to slow down the algorithm**, **guess the seed**, or **predict tokens**, distinguish three situations:
 
-- **Hiệu năng thuật toán:** một seed Random công khai có thể tạo đường pivot dự đoán được. Tính kỳ vọng toán học áp dụng khi phân phối pivot đúng và không bị đối thủ điều chỉnh thích nghi sau khi biết lịch chọn. Dùng cơ chế có worst-case giới hạn khi cần.
-- **Thuật toán Monte Carlo trước đối thủ:** nếu lịch điểm đánh giá PIT công khai/cố định và đối thủ biết trước, họ có thể cố chọn đa thức làm khớp ở các điểm đó. Cận `(d/q)^k` áp dụng cho đa thức cố định độc lập với các mẫu được chọn; phải xác định mô hình đối kháng.
-- **Bí mật/khóa/token:** dùng `SecureRandom` và API mật mã chuẩn; không dùng `Random`, seed thời gian hay một công thức hash tự chế để tạo dữ liệu dự đoán khó. Không log giá trị bí mật; đặt yêu cầu về vòng đời token, bảo vệ seed và kho lưu secret.
+- **Algorithm performance:** a public Random seed can produce predictable pivot paths. Mathematical expectation applies when the pivot distribution is valid and not adaptively manipulated after learning the choice schedule. Use worst-case bounded mechanisms when needed.
+- **Monte Carlo algorithm against an adversary:** if the PIT evaluation point schedule is public/fixed and known to an adversary beforehand, they can deliberately pick a polynomial that matches at those points. The `(d/q)^k` bound applies to a fixed polynomial independent of the chosen samples; the adversarial model must be specified.
+- **Secrets/keys/tokens:** use `SecureRandom` and standard cryptographic APIs; do not use `Random`, time seeds, or a homemade hash formula to generate hard-to-predict data. Do not log secret values; enforce token lifecycle, seed protection, and secret storage requirements.
 
-Đừng coi **bảo mật mật mã** là hệ quả của một p-value kiểm định thống kê. Dãy có vẻ phân phối đều vẫn có thể **hoàn toàn dự đoán được** nếu thuật toán sinh/seed đã lộ.
+Do not treat **cryptographic security** as a consequence of a statistical test p-value. A sequence that appears uniformly distributed can still be **completely predictable** if the generator algorithm/seed is exposed.
 
-## 17. Lỗi thường gặp và cách sửa
+## 17. Common mistakes and fixes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `nextInt()%bound` | Có thể âm và bị modulo bias | `nextInt(bound)` |
-| `Math.abs(nextInt())%bound` | `Integer.MIN_VALUE` vẫn âm, còn bias | Bounded API / rejection |
-| Mỗi vòng shuffle chọn j từ [0,n) | Không phải Fisher–Yates đồng đều | j chọn từ [0,i] |
-| Seed khác nhau trong mỗi vòng | Khó tái lập; seed có thể trùng/ít entropy | Một RNG với seed có chủ đích cho thực nghiệm |
-| Chia sẻ một RNG qua nhiều luồng và đòi stdout y hệt | Lịch gọi khác nhau | Quản lý streams/partition và lịch song song |
-| Dùng `Random(2026)` cho token | Đoán được nếu lộ seed | `SecureRandom` |
-| Nghĩ `SecureRandom` là mỗi byte vật lý độc lập | Nhầm CSPRNG với TRNG | Hiểu entropy, provider, trạng thái |
-| Lặp lại cùng điểm PIT k lần | Không giảm miss theo công thức `(d/q)^k` | Chọn mẫu mới độc lập |
-| Gọi PIT bằng một prime nhỏ là kiểm tra đẳng thức nguyên | Hai đa thức khác nhau có thể trùng modulo p | Nêu miền Fp hoặc dùng nhiều prime/bound |
-| Chọn d≥q rồi vẫn đòi d/q nhỏ | Cận lỗi vô ích | Trường lớn hơn bậc |
-| Xem Monte Carlo là luôn sai đôi chiều | Có thuật toán **one-sided** | Phân tích nhánh lỗi cụ thể |
-| Xem Las Vegas là luôn chạy nhanh | Worst-case vẫn có thể lớn | Phân biệt correctness với runtime |
-| Quicksort hai chiều trên nhiều khóa trùng | Có thể phân hoạch kém | 3-way partition |
-| Reservoir lấy mẫu lại từ đầu sau mỗi item | Không còn O(k) bộ nhớ/one pass | Reservoir cập nhật tại chỗ |
-| k>n nhưng vẫn trả mảng toàn 0 | Mẫu không đủ k phần tử | Hợp đồng lỗi rõ ràng |
-| Thống kê vài nghìn mẫu rồi tuyên bố RNG an toàn | Không chứng minh unpredictability | Phân tích nguồn/kiểm định thích hợp |
-| So hai thuật toán nhưng seed/lịch gọi khác | Kết quả benchmark nhiễu, khó debug | Ghi seed, thuật toán, dữ liệu, thử nhiều seed |
-| Lấy kết quả trùng 1 seed làm bằng chứng tính đúng | Có thể bỏ sót ca khác | Oracle, kiểm thử vét cạn, chứng minh bất biến |
+| `nextInt()%bound` | Can be negative and suffers modulo bias | `nextInt(bound)` |
+| `Math.abs(nextInt())%bound` | `Integer.MIN_VALUE` remains negative, bias remains | Bounded API / rejection |
+| Each shuffle round picks j from [0,n) | Not uniform Fisher–Yates | Pick j from [0,i] |
+| Different seed in every loop iteration | Hard to reproduce; seeds may collide/lack entropy | One intentionally seeded RNG for experiments |
+| Sharing one RNG across threads and expecting identical stdout | Different call schedules | Manage streams/partitions and parallel scheduling |
+| Using `Random(2026)` for tokens | Predictable if seed is leaked | `SecureRandom` |
+| Thinking `SecureRandom` gets independent physical bits per byte | Confuses CSPRNG with TRNG | Understand entropy, providers, state |
+| Repeating the same PIT point k times | Does not reduce miss by `(d/q)^k` | Pick fresh independent samples |
+| Calling PIT with a small prime an integer identity check | Two distinct polynomials can match modulo p | State field Fp or use multiple primes/bounds |
+| Choosing d≥q and still claiming d/q is small | Useless error bound | Field larger than degree |
+| Treating Monte Carlo as always two-sided error | **One-sided** algorithms exist | Analyze specific error branch |
+| Treating Las Vegas as always fast | Worst-case can still be large | Distinguish correctness from runtime |
+| Two-way Quicksort on many duplicate keys | Can partition poorly | 3-way partition |
+| Reservoir re-samples from scratch after each item | Loses O(k) memory/one-pass | Update reservoir in-place |
+| k>n yet still returning an array of zeros | Sample lacks k elements | Clear error contract |
+| Checking stats on a few thousand samples and claiming RNG is secure | Does not prove unpredictability | Proper source analysis/evaluation |
+| Comparing two algorithms with different seeds/call schedules | Noisy benchmarks, hard to debug | Log seed, algorithm, data, test multiple seeds |
+| Treating matching results on 1 seed as proof of correctness | Can miss other cases | Oracles, exhaustive tests, invariant proofs |
 
-## 18. Bài tập có đáp án
+## 18. Exercises with answers
 
-**Bài 1.** PRNG với cùng seed và cùng trình tự gọi có đặc điểm gì?
+**Exercise 1.** What property does a PRNG have with the same seed and call sequence?
 
-*Đáp án:* Dãy phát sinh được tái lập theo thuật toán PRNG; đó không phải bằng chứng dãy khó dự đoán.
+*Answer:* The generated sequence is reproducible according to the PRNG algorithm; that is not proof that the sequence is unpredictable.
 
-**Bài 2.** Vì sao seed 64 bit không tự có 64 bit entropy?
+**Exercise 2.** Why does a 64-bit seed not automatically have 64 bits of entropy?
 
-*Đáp án:* Entropy phụ thuộc vào phân phối và độ bất định thật. Seed có thể chỉ lấy từ vài giá trị đoán được dù được lưu trong long.
+*Answer:* Entropy depends on the distribution and true uncertainty. A seed might be drawn from only a few guessable values even though it is stored in a long.
 
-**Bài 3.** Lấy x đều trong 0..7, dùng x%6. Kết quả nào bị chọn nhiều gấp đôi?
+**Exercise 3.** Draw x uniformly in 0..7, use x%6. Which outcomes are chosen twice as often?
 
-*Đáp án:* 0 và 1, mỗi giá trị xuất hiện hai lần; các giá trị 2..5 xuất hiện một lần.
+*Answer:* 0 and 1, each appearing twice; values 2..5 appear once.
 
-**Bài 4.** Trong Java muốn lấy đều số 0..i, nên dùng gì?
+**Exercise 4.** In Java, to draw a number 0..i uniformly, what should you use?
 
-*Đáp án:* `rng.nextInt(i+1)` với i≥0 và i+1 vừa int.
+*Answer:* `rng.nextInt(i+1)` with i≥0 and i+1 fitting in int.
 
-**Bài 5.** Fisher–Yates với n=4 có bao nhiêu hoán vị vị trí?
+**Exercise 5.** How many positional permutations does Fisher–Yates have for n=4?
 
-*Đáp án:* `4!=24`. Với lựa chọn đều/độc lập, mỗi hoán vị có xác suất 1/24.
+*Answer:* `4!=24`. With uniform/independent choices, each permutation has probability 1/24.
 
-**Bài 6.** Có nên chọn j từ 0..n−1 cho mọi bước Fisher–Yates?
+**Exercise 6.** Should you choose j from 0..n−1 at every step of Fisher–Yates?
 
-*Đáp án:* Không. Ở bước i phải chọn j từ 0..i để mỗi vị trí chưa chốt được chọn phù hợp.
+*Answer:* No. At step i, j must be chosen from 0..i so that each unfixed position is selected appropriately.
 
-**Bài 7.** Reservoir sampling cần bao nhiêu bộ nhớ cho mẫu k?
+**Exercise 7.** How much memory does reservoir sampling need for a sample of size k?
 
-*Đáp án:* O(k), không cần lưu toàn bộ n phần tử.
+*Answer:* O(k), without storing all n elements.
 
-**Bài 8.** Một phần tử cố định có xác suất được giữ sau reservoir k của n là bao nhiêu?
+**Exercise 8.** What is the probability a fixed element is retained after reservoir sampling k of n?
 
-*Đáp án:* k/n khi k≤n và lựa chọn đều theo mô hình thuật toán.
+*Answer:* k/n when k≤n and choices are uniform under the algorithm’s model.
 
-**Bài 9.** Với n=5,k=2 có bao nhiêu mẫu con không thứ tự?
+**Exercise 9.** For n=5,k=2, how many unordered subsets are there?
 
-*Đáp án:* \(\binom52=10\). Trong phép vét cạn 60 đường của bài, mỗi tập con xuất hiện 6 đường.
+*Answer:* \(\binom52=10\). In the exhaustive 60-path check in this lesson, each subset appears on 6 paths.
 
-**Bài 10.** Reservoir k=0 trả gì?
+**Exercise 10.** What does reservoir k=0 return?
 
-*Đáp án:* Mẫu rỗng, không cần rút số ngẫu nhiên.
+*Answer:* An empty sample, without drawing any random numbers.
 
-**Bài 11.** Vì sao randomized Quicksort là ví dụ Las Vegas?
+**Exercise 11.** Why is randomized Quicksort an example of Las Vegas?
 
-*Đáp án:* Với partition/sort đúng, kết quả luôn sắp xếp chính xác; lựa chọn pivot chỉ ảnh hưởng thời gian.
+*Answer:* With correct partition/sort logic, the result is always accurately sorted; pivot choice only affects runtime.
 
-**Bài 12.** Độ phức tạp expected và worst-case của randomized Quicksort?
+**Exercise 12.** Expected and worst-case complexity of randomized Quicksort?
 
-*Đáp án:* O(n log n) kỳ vọng trong mô hình chuẩn, O(n²) trường hợp xấu.
+*Answer:* O(n log n) expected in the standard model, O(n²) worst-case.
 
-**Bài 13.** 3-way partition giúp gì?
+**Exercise 13.** What does 3-way partition help with?
 
-*Đáp án:* Gom các phần tử bằng pivot vào một vùng không cần đệ quy, hiệu quả hơn khi nhiều khóa trùng.
+*Answer:* Groups elements equal to the pivot into a region requiring no recursion, which is more efficient when there are many duplicate keys.
 
-**Bài 14.** PIT trên F101 cho A=x²−x, B=0. Hai đa thức khác nhau ở đâu?
+**Exercise 14.** PIT over F101 for A=x²−x, B=0. Where do the two polynomials differ?
 
-*Đáp án:* Khác trên trường; chỉ bằng nhau tại x=0 và x=1. Một điểm đều có xác suất bỏ sót 2/101.
+*Answer:* They differ over the field; they only match at x=0 and x=1. A single uniform point has miss probability 2/101.
 
-**Bài 15.** Năm điểm PIT chọn độc lập đều cho xác suất bỏ sót ở ví dụ trên?
+**Exercise 15.** Five uniformly and independently chosen PIT points give what miss probability in the above example?
 
-*Đáp án:* `(2/101)^5`, xấp xỉ 3.04×10^−9.
+*Answer:* `(2/101)^5`, approximately 3.04×10^−9.
 
-**Bài 16.** Nếu dùng **cùng x** năm lần trong PIT, có dùng cận `(2/101)^5` không?
+**Exercise 16.** If the **same x** is used five times in PIT, can you use the `(2/101)^5` bound?
 
-*Đáp án:* Không. Chỉ có một điểm thông tin, không có năm lựa chọn độc lập.
+*Answer:* No. There is only one point of information, not five independent choices.
 
-**Bài 17.** PIT trả false ngay khi có một điểm x với A(x)≠B(x). Đây là kết luận gì?
+**Exercise 17.** PIT returns false immediately when a point x with A(x)≠B(x) is found. What is this conclusion?
 
-*Đáp án:* Khác nhau **chắc chắn trên trường F101**.
+*Answer:* **Definitely different over the field F101**.
 
-**Bài 18.** Đa thức nguyên A=101 và B=0 có khác nhau không, và modulo101 thì sao?
+**Exercise 18.** Are integer polynomials A=101 and B=0 different, and what about modulo 101?
 
-*Đáp án:* Khác nhau trên `\mathbb Z`; lại bằng nhau như đa thức trên `\mathbb F_{101}`. Không được lẫn miền.
+*Answer:* Different over `\mathbb Z`; yet equal as polynomials over `\mathbb F_{101}`. Do not confuse domains.
 
-**Bài 19.** Vì sao kiểm tra bằng cách rút ngẫu nhiên x từ F101 không hữu ích cho mọi đa thức bậc ≥101?
+**Exercise 19.** Why is testing by picking random x from F101 not useful for all polynomials of degree ≥101?
 
-*Đáp án:* Cận d/101≥1 có thể vô ích; đa thức như `x^{101}-x` không zero nhưng bằng 0 ở mọi phần tử F101.
+*Answer:* The bound d/101≥1 can be useless; a polynomial like `x^{101}-x` is nonzero yet equals 0 at every element of F101.
 
-**Bài 20.** Một histogram gần đều có chứng minh RNG là CSPRNG không?
+**Exercise 20.** Does a nearly uniform histogram prove an RNG is a CSPRNG?
 
-*Đáp án:* Không. Tính khó dự đoán là thuộc tính mật mã, không suy ra từ tần suất gần đều.
+*Answer:* No. Unpredictability is a cryptographic property and does not follow from nearly uniform frequencies.
 
-**Bài 21.** Có cần thay `Random(seed)` bằng `SecureRandom` trong mọi bài Quicksort không?
+**Exercise 21.** Should `Random(seed)` be replaced with `SecureRandom` in every Quicksort task?
 
-*Đáp án:* Không mặc nhiên. Với bài học/debug, seeded PRNG phù hợp; với input đối kháng hoặc yêu cầu khó dự đoán phải đánh giá threat model và chiến lược thuật toán.
+*Answer:* Not by default. For study/debugging, a seeded PRNG is appropriate; for adversarial inputs or unpredictability requirements, evaluate the threat model and algorithm strategy.
 
-**Bài 22.** Khi muốn sinh token đăng nhập 16 byte, dùng nguồn nào?
+**Exercise 22.** When generating a 16-byte login token, which source should you use?
 
-*Đáp án:* `SecureRandom.nextBytes` và không log token; hệ thống an ninh còn cần quản lý token/lưu trữ/vòng đời đúng.
+*Answer:* `SecureRandom.nextBytes` without logging the token; a secure system also requires proper token management/storage/lifecycle.
 
-**Bài 23.** Vì sao cùng seed không đủ để tái lập một mô phỏng nhiều luồng?
+**Exercise 23.** Why is the same seed not enough to reproduce a multi-threaded simulation?
 
-*Đáp án:* Thứ tự gọi, cách phân stream, lịch chạy và phiên bản PRNG cũng quan trọng. Cùng seed nhưng interleaving khác có thể cho kết quả khác.
+*Answer:* Call order, stream partitioning, execution scheduling, and PRNG version also matter. The same seed with different interleaving can produce different results.
 
-**Bài 24.** Thuật toán random chọn pivot luôn đúng nhưng đôi lúc rất chậm thuộc loại nào?
+**Exercise 24.** What type is an algorithm that picks pivots randomly, is always right, yet is occasionally very slow?
 
-*Đáp án:* Las Vegas, vì random ảnh hưởng runtime chứ không tạo nhánh kết quả sai.
+*Answer:* Las Vegas, because randomness affects runtime rather than creating an incorrect output branch.
 
-**Bài 25.** Thuật toán có thời gian cố định, xác suất kết luận sai tối đa ε là kiểu nào?
+**Exercise 25.** What type is an algorithm with fixed runtime and wrong conclusion probability at most ε?
 
-*Đáp án:* Monte Carlo (cần nêu loại lỗi và giả thiết phân phối).
+*Answer:* Monte Carlo (error type and distribution assumptions must be stated).
 
-**Bài 26.** Có 625 vector hệ số trong {-2,-1,0,1,2}^4. Bỏ đa thức zero còn bao nhiêu?
+**Exercise 26.** There are 625 coefficient vectors in {-2,-1,0,1,2}^4. Excluding the zero polynomial, how many remain?
 
-*Đáp án:* 624 đa thức khác 0, mỗi đa thức bậc≤3 trên F101 và có nhiều nhất bậc của nó nghiệm.
+*Answer:* 624 nonzero polynomials, each of degree ≤3 over F101 and having at most its degree in roots.
 
-**Bài 27.** Tại sao dùng RNG “có vẻ ngẫu nhiên” không thay thế được chứng minh đúng của thuật toán?
+**Exercise 27.** Why does using a “random-looking” RNG not replace a correctness proof of the algorithm?
 
-*Đáp án:* RNG chỉ quyết định các lựa chọn; tính đúng đến từ bất biến, phân phối cần thiết và chứng minh giới hạn lỗi. Kết quả vài lần chạy không chứng minh mọi trường hợp.
+*Answer:* The RNG only supplies choices; correctness comes from invariants, required distributions, and error-bound proofs. A few runs do not prove all cases.
 
-## 19. Checklist thiết kế thuật toán ngẫu nhiên
+## 19. Randomized algorithm design checklist
 
-1. Ghi rõ **mục tiêu của random**: cải thiện thời gian kỳ vọng, lấy mẫu, tránh thứ tự đối kháng hay chấp nhận sai số xác suất.
-2. Phân biệt **nguồn entropy, PRNG, CSPRNG, TRNG**; không dùng một API cho mọi mục đích.
-3. Mô tả **miền chọn** và phân phối cần thiết: đều, có hoàn lại hay không, độc lập hay không.
-4. Tránh `%bound` trực tiếp; dùng bounded API/rejection sampling.
-5. Chốt **seed, thuật toán RNG và trình tự gọi** để tái lập debug/benchmark.
-6. Với shuffle, đảm bảo j∈[0,i], không quên rằng các phần tử trùng có thể cho cùng dãy giá trị.
-7. Với reservoir, đảm bảo one pass, O(k) memory và n≥k hoặc hợp đồng báo lỗi rõ ràng.
-8. Với Quicksort, chứng minh partition đúng bất kể pivot; tách expected runtime khỏi worst-case.
-9. Với Monte Carlo, xác định **nhánh nào có thể sai**, độ lớn xác suất và cách giảm lỗi qua các lựa chọn độc lập.
-10. Với PIT, xác nhận đa thức **khác zero trên đúng trường**, kiểm tra bậc d và số phần tử q.
-11. Với dữ liệu đối kháng, xem xét tính dự đoán được của seed/PRNG và khả năng đối thủ thích nghi sau khi biết randomness.
-12. Với token/secret, dùng **SecureRandom/crypto API chuẩn**, bảo vệ giá trị bí mật và không log.
-13. Dùng oracle, kiểm thử vét cạn nhánh và edge cases; **histogram không phải chứng minh an toàn**.
-14. Đo hiệu năng và sai số qua nhiều seed/dữ liệu, không báo một run duy nhất như trung bình kỳ vọng.
-15. Công bố điều kiện áp dụng: độ dài n, kích thước k, rounds, modulo và kiểu lỗi.
+1. State the **purpose of randomness**: improve expected time, sample, avoid adversarial orderings, or accept probabilistic error.
+2. Distinguish **entropy sources, PRNG, CSPRNG, TRNG**; do not use one API for every purpose.
+3. Describe the **choice domain** and required distribution: uniform, with or without replacement, independent or not.
+4. Avoid direct `%bound`; use bounded APIs/rejection sampling.
+5. Fix **seed, RNG algorithm, and call sequence** for reproducible debugging/benchmarking.
+6. For shuffle, ensure j∈[0,i], keeping in mind duplicate elements can yield the same value sequence.
+7. For reservoir, ensure one pass, O(k) memory, and n≥k or a clear error contract.
+8. For Quicksort, prove partition correctness regardless of pivot; separate expected runtime from worst-case.
+9. For Monte Carlo, identify **which branch can err**, the error magnitude, and how to reduce error via independent choices.
+10. For PIT, verify the polynomial is **nonzero over the right field**, and check degree d and field size q.
+11. For adversarial data, examine predictability of seed/PRNG and whether an adversary can adapt after learning randomness.
+12. For tokens/secrets, use **SecureRandom/standard crypto APIs**, protect secret values, and do not log them.
+13. Use oracles, exhaustive branch tests, and edge cases; **a histogram is not a security proof**.
+14. Measure performance and error across multiple seeds/datasets; do not report a single run as expected average.
+15. Document applicability conditions: length n, size k, rounds, modulus, and error type.
 
-## Tổng kết
+## Summary
 
-Nguồn ngẫu nhiên trong thiết kế thuật toán không chỉ nhằm tạo sự bất ngờ. Nó có thể tạo **phân phối hoán vị đồng đều** trong Fisher–Yates, **mẫu k phần tử đồng đều** trong reservoir sampling, **thời gian kỳ vọng tốt** cho randomized Quicksort, hay **giới hạn xác suất bỏ sót** trong kiểm tra đồng nhất đa thức Monte Carlo. Mỗi lợi ích đòi giả thiết đúng về **phân phối và sự độc lập của các lựa chọn**.
+Randomness sources in algorithm design are not merely for creating surprise. They can produce a **uniform permutation distribution** in Fisher–Yates, a **uniform k-element sample** in reservoir sampling, **good expected time** for randomized Quicksort, or a **bounded miss probability** in Monte Carlo polynomial identity testing. Every benefit relies on proper assumptions about the **distribution and independence of choices**.
 
-`java.util.Random(seed)` hữu ích khi học, debug và tái lập; `SplittableRandom` và các RandomGenerator có vai trò trong việc quản lý stream hiệu quả; **SecureRandom** thích hợp cho dữ liệu cần khó dự đoán. Tính đều, tính tái lập và tính an toàn mật mã **không đồng nghĩa** với nhau. Dùng `nextInt(bound)` thay vì chia dư tùy tiện; đừng dùng EPS thống kê hay vài lần chạy để chứng nhận tính đúng/độc lập.
+`java.util.Random(seed)` is useful for learning, debugging, and reproducibility; `SplittableRandom` and `RandomGenerator` play a role in managing streams efficiently; **SecureRandom** is appropriate for data requiring unpredictability. Uniformity, reproducibility, and cryptographic security are **not synonymous**. Use `nextInt(bound)` instead of arbitrary modulo division; do not use statistical EPS or a few runs to certify correctness/independence.
 
-Chương trình Java 17 dùng seed cố định cho các demo dễ kiểm tra, còn token SecureRandom được giữ kín. Bộ kiểm thử **24 đường Fisher–Yates**, **60 đường reservoir**, **364 đầu vào Quicksort**, **624 đa thức không zero** xác nhận các bất biến trên những phạm vi đã xét; cận xác suất tổng quát vẫn dựa trên **chứng minh toán học**, không chỉ số lần test.
+The Java 17 program uses a fixed seed for easy-to-check demos, while the SecureRandom token is kept private. The test suite of **24 Fisher–Yates paths**, **60 reservoir paths**, **364 Quicksort inputs**, and **624 nonzero polynomials** confirms invariants on the tested scopes; general probabilistic bounds still rest on **mathematical proofs**, not solely on test counts.

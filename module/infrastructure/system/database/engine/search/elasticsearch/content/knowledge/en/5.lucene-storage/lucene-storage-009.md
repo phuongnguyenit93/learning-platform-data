@@ -1,94 +1,94 @@
-# Quan sát ảnh hưởng của refresh và merge bằng thí nghiệm
+# Observing the Impact of Refresh and Merge Through Experiments
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-**Elasticsearch** sử dụng **Apache Lucene** để lưu cấu trúc tìm kiếm trong từng shard. Khi một document được ghi, nó không nhất thiết xuất hiện ngay trong kết quả `_search`; sau một lần **refresh**, các thay đổi mới trở nên có thể tìm kiếm. Theo thời gian, quá trình ghi và refresh tạo ra nhiều **Lucene segment**; Lucene thực hiện **segment merge** để hợp nhất các segment, cải thiện cấu trúc tìm kiếm và thu hồi dung lượng của document đã bị xóa hoặc thay thế.
+**Elasticsearch** uses **Apache Lucene** to store search structures inside each shard. When a document is written, it does not necessarily appear immediately in `_search` results; after a **refresh**, new changes become searchable. Over time, writes and refreshes produce many **Lucene segments**; Lucene runs **segment merges** to consolidate segments, improve search structures, and reclaim space from deleted or superseded documents.
 
-Bài thực hành thuộc chương **Lucene và lưu trữ** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Việc trực tiếp quan sát refresh và merge giúp hiểu nền tảng của indexing, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search và tối ưu truy vấn. Nó cũng giúp tránh chọn sai `refresh_interval`, ép refresh trong từng request hoặc chạy force merge tùy tiện khi vận hành shard. Các lệnh REST API có thể được gọi trực tiếp bằng `curl` hoặc từ Java/Spring Data Elasticsearch.
+This hands-on lab belongs to the **Lucene and Storage** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. Directly observing refresh and merge builds foundational intuition for indexing, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, and query optimization. It also helps prevent choosing poor `refresh_interval` values, forcing refreshes per request, or running force merges indiscriminately during shard operations. These REST API commands can be invoked directly via `curl` or from Java/Spring Data Elasticsearch.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Tách bạch **ghi thành công**, **GET theo ID**, **document tìm thấy trong search**, **Lucene commit** và **durability**.
-2. Quan sát được độ trễ hiển thị document trước/sau `_refresh` bằng thao tác có thể lặp lại.
-3. Quan sát sự thay đổi của `segments.count`, `refresh.total`, `merges.total`, dung lượng segment và số document đã xóa.
-4. Tự so sánh **refresh thường xuyên** với **ghi thành lô rồi refresh**, chỉ ra tác động lên tốc độ ghi, số segment và chi phí merge.
-5. Thử `_forcemerge` có kiểm soát để phân biệt **merge tự động** với **force merge thủ công**.
-6. Đề xuất cấu hình refresh phù hợp với yêu cầu về indexing throughput và khả năng tìm thấy document của một ứng dụng thực tế.
+1. Separate **write acknowledgment**, **GET by ID**, **search visibility**, **Lucene commit**, and **durability**.
+2. Observe document visibility latency before/after `_refresh` through repeatable steps.
+3. Observe changes in `segments.count`, `refresh.total`, `merges.total`, segment size, and deleted document counts.
+4. Contrast **frequent refreshes** against **batched writes followed by refresh**, identifying effects on write speed, segment count, and merge cost.
+5. Try `_forcemerge` under controlled conditions to distinguish **automatic merging** from **manual force merging**.
+6. Propose a refresh configuration suited to a real-world application's indexing throughput and visibility latency requirements.
 
-> **Điều kiện thí nghiệm:** Chạy trên Elasticsearch tự quản lý hoặc Elastic Cloud Hosted, trên một index lab riêng mà bạn được phép tạo/xóa và có quyền giám sát. Không chạy `_forcemerge` trên index production còn ghi dữ liệu. Elastic Cloud Serverless hỗ trợ khái niệm refresh nhưng có giới hạn setting/API khác nhau và **không cung cấp Force Merge API**.
+> **Experiment Prerequisites:** Run on a self-managed Elasticsearch or Elastic Cloud Hosted cluster, using a dedicated lab index where you have permission to create/delete and monitor. Never run `_forcemerge` on production indices still receiving writes. Elastic Cloud Serverless supports the refresh concept with different setting/API limits and **does not provide the Force Merge API**.
 
-## 2. Bản chất của refresh, flush và merge
+## 2. The Nature of Refresh, Flush, and Merge
 
-### 2.1. Một vòng đời ghi đơn giản
+### 2.1. A Simplified Write Lifecycle
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng gửi Index / Bulk API"] --> B["Shard tiếp nhận thao tác ghi"]
+    A["App sends Index / Bulk API"] --> B["Shard accepts write operation"]
     B --> C["Indexing buffer + translog"]
-    C --> D["Refresh mở searcher trên dữ liệu mới"]
-    D --> E["Các segment mới có thể được tìm kiếm"]
-    E --> F["Nhiều segment nhỏ tích lũy theo thời gian"]
+    C --> D["Refresh opens searcher on new data"]
+    D --> E["New segments become searchable"]
+    E --> F["Many small segments accumulate over time"]
     F --> G["Lucene background merge"]
-    G --> H["Ít segment lớn hơn, thu hồi một phần tombstone/deletes"]
-    C -. "Flush / Lucene commit" .-> I["Điểm commit, translog có thể được dọn phù hợp"]
+    G --> H["Fewer larger segments, partial tombstone/deletes reclaimed"]
+    C -. "Flush / Lucene commit" .-> I["Commit point, translog can be cleaned up as appropriate"]
 ~~~
 
-Sơ đồ trên chỉ thể hiện luồng khái niệm; việc ghi, refresh, flush và merge được Elasticsearch/Lucene thực hiện với nhiều cơ chế đồng thời và chi tiết phụ thuộc phiên bản. Điều quan trọng là **mỗi khâu giải quyết một bài toán khác nhau**.
+The diagram shows only the conceptual flow; writing, refreshing, flushing, and merging are executed by Elasticsearch/Lucene with substantial concurrency and version-dependent details. What matters is that **each stage solves a different problem**.
 
-| Cơ chế | Mục tiêu chính | Ảnh hưởng quan sát được | Không nên hiểu là |
+| Mechanism | Primary Goal | Observable Impact | Should Not Be Confused With |
 |---|---|---|---|
-| **Index request thành công** | Chấp nhận xử lý thao tác ghi với các cơ chế xác nhận/durability đang cấu hình | Có response `201` hoặc `200`; GET theo ID thường có thể thấy bản mới | Mọi search đã nhìn thấy dữ liệu |
-| **Refresh** | Làm những thay đổi gần đây có thể được tìm bằng search | Search/`_count` thấy document mới; `refresh.total` tăng; segment có thể xuất hiện | Một lệnh flush/commit bảo đảm durability |
-| **Flush** | Tạo Lucene commit và quản lý vòng đời translog | Chỉ số `flush`, `translog`, trạng thái committed segment thay đổi | Điều kiện bắt buộc để document search được |
-| **Merge** | Hợp nhất segment, loại bỏ phần dữ liệu không còn sống khi thích hợp | Segment count có thể giảm; `merges.total` tăng; `docs.deleted` có thể giảm | Cần gọi thủ công sau mỗi lần ghi |
-| **Force merge** | Yêu cầu hợp nhất chủ động trên shard | Giảm mạnh số segment, có thể phát sinh nhiều I/O và không gian tạm | Công cụ tăng tốc tùy tiện cho index đang ghi |
+| **Successful index request** | Accept and process the write per configured ack/durability rules | Returns `201` or `200`; GET by ID can usually see the new version | All searches already seeing the data |
+| **Refresh** | Make recent changes searchable | Search/`_count` sees new documents; `refresh.total` increments; segments may appear | A flush/commit guaranteeing durability |
+| **Flush** | Create a Lucene commit and manage translog lifecycle | `flush`, `translog`, and committed segment status change | A prerequisite for documents to be searchable |
+| **Merge** | Combine segments and drop non-live data when eligible | Segment count can drop; `merges.total` increments; `docs.deleted` can drop | Something to call manually after every write |
+| **Force merge** | Request active consolidation on a shard | Sharply reduces segment count; can trigger heavy I/O and temp disk usage | An arbitrary speedup tool for actively written indices |
 
-**Refresh là sự kiện mở khả năng tìm kiếm (search visibility).** **Flush** liên quan tới commit/translog. **Merge** thay đổi cấu trúc segment. Ba khái niệm có thể diễn ra gần nhau nhưng không đồng nghĩa.
+**Refresh is the search-visibility event.** **Flush** relates to commits/translog. **Merge** reshapes segment structure. The three can happen close together without being synonymous.
 
-### 2.2. GET theo ID và Search nhìn dữ liệu qua hai cơ chế khác nhau
+### 2.2. GET by ID and Search View Data Through Different Mechanisms
 
-Giả sử vừa ghi `PUT /orders/_doc/42`:
+Suppose we just wrote `PUT /orders/_doc/42`:
 
-- `GET /orders/_doc/42` mặc định là **realtime GET**: có thể đọc bản mới trước refresh.
-- `POST /orders/_search` và `GET /orders/_count` hoạt động trên trạng thái index đã có thể tìm kiếm, nên có thể chưa thấy bản mới nếu chưa refresh.
-- `GET /orders/_doc/42?realtime=false` dùng cơ chế đọc không realtime; với trạng thái chưa refresh, có thể phản ánh snapshot tìm kiếm cũ.
+- `GET /orders/_doc/42` defaults to **real-time GET**: it can read the new version before a refresh.
+- `POST /orders/_search` and `GET /orders/_count` run against the searchable index state, so they may not see the new version before a refresh.
+- `GET /orders/_doc/42?realtime=false` uses a non-real-time read; before a refresh, it can reflect the older searchable snapshot.
 
-Đó là lý do một ứng dụng có thể báo “ghi thành công, GET thấy document, nhưng truy vấn `match` vẫn chưa trả kết quả”. Hiện tượng này là hành vi **near real-time** bình thường, không nhất thiết do shard lỗi, replication chậm hay Query DSL viết sai.
+This is why an application may report “write succeeded, GET sees the document, yet a `match` query still returns nothing”. That behavior is normal **near real-time** behavior—not necessarily a broken shard, slow replication, or a buggy Query DSL query.
 
-### 2.3. Segment không phải shard
+### 2.3. A Segment Is Not a Shard
 
-Một **primary shard** là một Lucene index logic và có thể chứa **nhiều segment**. Replica shard giữ dữ liệu sao chép tương ứng. Một segment chứa các cấu trúc phục vụ tìm kiếm, ví dụ inverted index, doc values hoặc dữ liệu phục vụ lưu/khôi phục document; chi tiết phụ thuộc mapping và tính năng Lucene.
+A **primary shard** is a logical Lucene index and can hold **multiple segments**. Replica shards store corresponding replicated data. A segment contains search structures such as the inverted index, doc values, or document storage/recovery data; details depend on mapping and Lucene features.
 
 ~~~text
 Index: lab_refresh_merge_009
 └── Shard 0 (primary)
-    ├── Segment _0  (các document cũ)
-    ├── Segment _1  (đợt ghi và refresh tiếp theo)
-    ├── Segment _2  (đợt ghi và refresh tiếp theo)
-    └── ... background merge có thể hợp nhất một số segment
+    ├── Segment _0  (older documents)
+    ├── Segment _1  (subsequent write and refresh batch)
+    ├── Segment _2  (subsequent write and refresh batch)
+    └── ... background merge may combine some segments
 ~~~
 
-Một lần refresh **có thể** tạo hoặc làm lộ diện segment mới, nhưng không có quan hệ một-một bắt buộc giữa **số lần refresh** và **số segment**. Lucene còn tự hợp nhất segment ở nền. Vì vậy cần đọc số đo thực tế thay vì đoán từ số lệnh đã gửi.
+A refresh **can** create or expose new segments, yet there is no strict one-to-one mapping between **number of refreshes** and **number of segments**. Lucene also merges segments in the background. Therefore, read actual metrics instead of guessing from the number of commands sent.
 
-## 3. Công cụ quan sát và cách đọc metrics
+## 3. Observation Tools and How to Read Metrics
 
-Dùng các endpoint sau trong bài lab:
+Use the following endpoints during the lab:
 
-| API | Dữ liệu cần xem | Mục đích |
+| API | Data to Inspect | Purpose |
 |---|---|---|
-| `GET /{index}/_count` | `count` | Thấy bao nhiêu document có thể tìm kiếm |
-| `GET /{index}/_doc/{id}` | `found`, `_source` | So sánh GET realtime với search |
-| `POST /{index}/_refresh` | HTTP status, `_shards` | Chủ động làm dữ liệu mới có thể tìm kiếm |
-| `GET /{index}/_stats/refresh,merge,segments,docs` | `refresh.total`, `merges.total`, `segments.count`, `docs.count`, `docs.deleted` | Theo dõi thay đổi qua từng pha |
-| `GET /{index}/_segments` | Tên segment, `num_docs`, `deleted_docs`, `size_in_bytes`, `committed`, `search` | Xem chi tiết Lucene segment |
-| `GET /_cat/segments/{index}` | `segment`, `docs.count`, `docs.deleted`, `size`, `searchable` | Quan sát nhanh trong terminal |
-| `POST /{index}/_forcemerge` | Hoàn thành/lỗi của yêu cầu | Kiểm chứng merge thủ công trên index đã dừng ghi |
+| `GET /{index}/_count` | `count` | See how many documents are searchable |
+| `GET /{index}/_doc/{id}` | `found`, `_source` | Contrast real-time GET against search |
+| `POST /{index}/_refresh` | HTTP status, `_shards` | Explicitly make new data searchable |
+| `GET /{index}/_stats/refresh,merge,segments,docs` | `refresh.total`, `merges.total`, `segments.count`, `docs.count`, `docs.deleted` | Track changes across each phase |
+| `GET /{index}/_segments` | Segment name, `num_docs`, `deleted_docs`, `size_in_bytes`, `committed`, `search` | Inspect Lucene segment details |
+| `GET /_cat/segments/{index}` | `segment`, `docs.count`, `docs.deleted`, `size`, `searchable` | Quick terminal inspection |
+| `POST /{index}/_forcemerge` | Completion/error of request | Verify manual merging on a write-stopped index |
 
-**Lưu ý quyền:** các API giám sát, đặc biệt `_segments` và `_cat/segments`, cần quyền `monitor` hoặc quyền tương đương; CAT segments có thể cần quyền giám sát cluster. CAT API phục vụ con người khi thao tác terminal; trong chương trình thu thập metrics tự động, ưu tiên JSON API.
+**Permission note:** monitoring APIs, especially `_segments` and `_cat/segments`, require `monitor` or equivalent privileges; CAT segments may require cluster-monitoring privileges. CAT APIs are designed for human terminal reading; for automated metric collection, prefer JSON APIs.
 
-### 3.1. Những trường statistics dễ đọc sai
+### 3.1. Statistics Fields Commonly Misread
 
-Trong `_stats`, thường thấy:
+In `_stats`, you typically see:
 
 ~~~json
 {
@@ -105,36 +105,36 @@ Trong `_stats`, thường thấy:
 }
 ~~~
 
-**Toàn bộ con số chỉ là ví dụ giả định**, không phải output cam kết của lab.
+**All numbers are purely illustrative**, not guaranteed lab outputs.
 
-- `primaries` là thống kê **chỉ primary shard**; `total` thường cộng cả primary và replica. Nếu có replica, đừng so sánh nhầm hai phạm vi.
-- `docs.count` là số document Lucene không bị xóa trong các segment, không phải luôn đúng với số document nghiệp vụ khi mapping có `nested` hoặc cấu trúc đặc biệt.
-- `docs.deleted` là số Lucene document đã đánh dấu xóa nhưng chưa được thu hồi trên những segment được thống kê. Số này **có thể khác** số lệnh DELETE do update, soft deletes, merge và triển khai nội bộ.
-- `refresh.total`, `merges.total` là các **counter**; cần lấy chênh lệch giữa hai mốc trên cùng một phạm vi đo. Counter có thể reset khi shard chuyển node hoặc dịch vụ khởi động lại.
-- `segments.count` là **ảnh chụp trạng thái**, không phải counter. Có thể tăng rồi giảm khi background merge chạy; không nhất thiết tăng đúng một đơn vị sau từng refresh.
-- `merges.current` (nếu có) là số merge đang chạy; `merges.total` phản ánh số thao tác merge đã hoàn tất theo thống kê hiện hành.
+- `primaries` covers **primary shards only**; `total` usually sums primaries and replicas. If replicas exist, do not mix the two scopes.
+- `docs.count` is the count of non-deleted Lucene documents across segments, which need not match business document counts when mappings use `nested` or special structures.
+- `docs.deleted` is the count of Lucene documents marked deleted and not yet reclaimed across the measured segments. This figure **can differ** from DELETE call counts due to updates, soft deletes, merges, and internal mechanics.
+- `refresh.total` and `merges.total` are **counters**; compute deltas between two checkpoints over the same measurement scope. Counters can reset if a shard relocates or the service restarts.
+- `segments.count` is a **point-in-time gauge**, not a counter. It can rise and fall when background merges run; it need not increment by exactly one after each refresh.
+- `merges.current` (when present) shows active merges; `merges.total` reflects completed merge operations under current stats.
 
-### 3.2. Các câu hỏi đo lường
+### 3.2. Measurement Checklist
 
-Tại mỗi mốc, lưu:
+At each milestone, record:
 
-| Mốc | `_count` | `refresh.total` | `segments.count` | `merges.total` | `docs.deleted` | Ghi chú |
+| Milestone | `_count` | `refresh.total` | `segments.count` | `merges.total` | `docs.deleted` | Notes |
 |---|---:|---:|---:|---:|---:|---|
-| T0: index vừa tạo | | | | | | Baseline |
-| T1: ghi xong, chưa refresh | | | | | | GET so với search |
-| T2: gọi `_refresh` | | | | | | Document mới search được |
-| T3: ghi 8 đợt, refresh sau mỗi đợt | | | | | | Quan sát segment |
-| T4: xóa một phần document | | | | | | Tombstone/deletes |
-| T5: force merge khi dừng ghi | | | | | | Giảm segment/deleted |
-| T6: dọn index | | | | | | Không tính vào so sánh |
+| T0: index just created | | | | | | Baseline |
+| T1: write finished, before refresh | | | | | | GET vs. search |
+| T2: `_refresh` called | | | | | | New doc searchable |
+| T3: 8 batches written, refresh after each | | | | | | Observe segments |
+| T4: partial document delete | | | | | | Tombstones/deletes |
+| T5: force merge after stopping writes | | | | | | Segment/deleted reduction |
+| T6: index cleanup | | | | | | Excluded from comparison |
 
-Khi số liệu khác mong đợi, hãy ghi nhận nguyên nhân có thể: background merge, refresh tự phát, giới hạn API, quãng thời gian đo, trạng thái shard và phiên bản. Không “sửa” số liệu để khớp bảng minh họa.
+When numbers differ from expectations, record plausible causes: background merges, spontaneous refreshes, API limits, measurement timing, shard state, and version. Never “fudge” measurements to match illustrative tables.
 
-## 4. Chuẩn bị môi trường lab
+## 4. Preparing the Lab Environment
 
-Bài lab dùng **Bash + curl**. Với Windows PowerShell, cần điều chỉnh cú pháp biến môi trường và vòng lặp hoặc chạy từ Git Bash/WSL. Các lệnh giả định `curl` hỗ trợ `--fail-with-body`.
+This lab uses **Bash + curl**. For Windows PowerShell, adapt environment variable and loop syntax or run inside Git Bash/WSL. Commands assume `curl` supports `--fail-with-body`.
 
-Các ví dụ chỉ dùng **index lab được tạo riêng**. Không cần tắt bảo mật Elasticsearch, không thay settings toàn cluster và không cần dừng node.
+All examples use a **dedicated lab index**. You do not need to disable Elasticsearch security, alter cluster-wide settings, or stop nodes.
 
 ~~~bash
 export ES_URL="https://your-elasticsearch-endpoint"
@@ -142,9 +142,9 @@ export ES_API_KEY="your-api-key"
 export INDEX="lab_refresh_merge_009"
 ~~~
 
-Dùng API key có **quyền tối thiểu phù hợp** cho tạo index, ghi/đọc, quản lý setting, đọc statistics và force merge trong môi trường lab. Không đưa key thật vào mã nguồn, Git, hình chụp, log chia sẻ hay bài nộp.
+Use an API key with **least-privilege permissions** for creating indices, writing/reading, updating index settings, reading stats, and force merging within the lab environment. Never commit real keys into source code, Git, screenshots, shared logs, or submissions.
 
-### 4.1. Tạo một primary shard và tắt refresh định kỳ
+### 4.1. Create One Primary Shard and Disable Periodic Refresh
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -167,18 +167,18 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-**Vì sao cấu hình như vậy?**
+**Why this configuration?**
 
-- **Một primary shard**: tránh biến động do phân phối nhiều shard và dễ theo dõi `primaries`.
-- **Không có replica**: không nhân đôi số segment ở các bản sao và tránh nhiễu. Đây chỉ là cấu hình thử nghiệm; không phù hợp production cần chịu lỗi.
-- **`refresh_interval: "-1"`**: vô hiệu hóa **refresh định kỳ** để dễ phân biệt trước/sau lệnh `_refresh`. Nó không cấm mọi cơ chế refresh khác; vì thế kết quả trước refresh có thể khác nếu có tác nhân khác trong cluster.
-- **Mapping cố định**: tránh dynamic mapping làm thay đổi cấu trúc dữ liệu trong lúc đo.
+- **One primary shard**: avoids variance from multi-shard distribution and simplifies tracking `primaries`.
+- **Zero replicas**: avoids duplicating segments across copies and eliminates noise. This is strictly a test setup, unsuitable for production requiring fault tolerance.
+- **`refresh_interval: "-1"`**: disables **periodic refresh** to make before/after `_refresh` comparisons clear. It does not forbid every other refresh trigger, so pre-refresh results can still differ if another cluster trigger fires.
+- **Explicit mapping**: prevents dynamic mapping from altering data structures mid-experiment.
 
-**Cẩn thận với `refresh=wait_for`:** khi `refresh_interval=-1`, một request có `refresh=wait_for` có thể chờ vô thời hạn nếu không có thao tác nào khác kích hoạt refresh. Trong lab này, dùng `refresh=false` khi ghi và gọi `_refresh` chủ động ở thời điểm đo.
+**Caution with `refresh=wait_for`:** when `refresh_interval=-1`, a request with `refresh=wait_for` can wait indefinitely if nothing else triggers a refresh. In this lab, use `refresh=false` on writes and call `_refresh` explicitly at measurement points.
 
-Không xóa một index cùng tên đã tồn tại chỉ để chạy lab lại. Nếu index đã tồn tại, hãy dừng và kiểm tra hoặc chọn một tên lab khác đã được kiểm soát.
+Do not delete an already-existing index of the same name just to rerun the lab. If the index exists, pause and check or choose another controlled lab name.
 
-### 4.2. Đo baseline T0
+### 4.2. Measure Baseline T0
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -194,11 +194,11 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Ghi lại baseline **T0**. Vừa tạo index, số segment có thể bằng 0, và counter có thể đã có giá trị ban đầu do tác vụ hệ thống; việc đếm **delta** so với T0 hữu ích hơn kỳ vọng tất cả số liệu đều bằng 0.
+Record baseline **T0**. Right after index creation, segment count may be 0, while counters might already hold non-zero initial values from system tasks; measuring **deltas** relative to T0 is more reliable than assuming all metrics start at 0.
 
-## 5. Thí nghiệm A — ghi thành công nhưng chưa tìm thấy trên search
+## 5. Experiment A — Write Succeeds Yet Search Does Not See It Yet
 
-### Bước A1. Ghi một document mà không ép refresh
+### Step A1. Write a Document Without Forcing Refresh
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -212,39 +212,39 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kết quả dự kiến có `result: "created"` và xác nhận thành công. Tuy nhiên tại thời điểm nhận response, search **chưa bắt buộc** nhìn thấy document.
+Expected output includes `result: "created"` confirming success. Yet at the moment the response arrives, search is **not required** to see the document.
 
-### Bước A2. So sánh GET theo ID và `_count`
+### Step A2. Compare GET by ID and `_count`
 
 ~~~bash
-# Realtime GET: có khả năng thấy document ngay
+# Real-time GET: likely sees the document immediately
 curl --fail-with-body --silent --show-error \
   "$ES_URL/$INDEX/_doc/seed-1?pretty=true" \
   -H "Authorization: ApiKey $ES_API_KEY"
 
-# Search visibility: chưa chắc đã thấy khi chưa refresh
+# Search visibility: may not see it yet before refresh
 curl --fail-with-body --silent --show-error \
   "$ES_URL/$INDEX/_count?pretty=true" \
   -H "Authorization: ApiKey $ES_API_KEY"
 
-# Đọc không realtime để đối chiếu với GET mặc định
+# Non-real-time read to contrast with default GET
 curl -i --silent --show-error \
   "$ES_URL/$INDEX/_doc/seed-1?realtime=false" \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-**Kỳ vọng điển hình khi chưa xảy ra refresh nào khác:**
+**Typical expectations when no other refresh has occurred:**
 
-| Phép thử | Kết quả |
+| Test | Result |
 |---|---|
-| PUT document | Thành công |
-| Realtime GET `/_doc/seed-1` | `found: true` |
+| PUT document | Succeeded |
+| Real-time GET `/_doc/seed-1` | `found: true` |
 | `_count` | `count: 0` |
-| Non-realtime GET `realtime=false` | Có thể trả `found: false` |
+| Non-real-time GET `realtime=false` | May return `found: false` |
 
-Elasticsearch có các cơ chế refresh khác ngoài lịch định kỳ; vì vậy nếu `_count` đã bằng 1, kiểm tra xem có request nào dùng `refresh=true`, `_refresh`, hoặc hoạt động nền đã tạo refresh hay không. Đừng khẳng định `refresh_interval=-1` bảo đảm search không bao giờ thấy dữ liệu.
+Elasticsearch has other refresh mechanisms besides periodic scheduling; therefore, if `_count` already shows 1, check whether a request used `refresh=true`, `_refresh`, or background activity triggered a refresh. Never claim `refresh_interval=-1` guarantees search will never see data.
 
-### Bước A3. Gọi Refresh API
+### Step A3. Call the Refresh API
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -260,19 +260,19 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Kỳ vọng sau một refresh thành công: `_count` bằng **1** (nếu không có thao tác nào khác), và `refresh.total` tăng so với T0. `segments.count` thường có thêm segment chứa document; tuy nhiên không được coi đó là quy luật chính xác một lần refresh bằng một segment.
+Expected after a successful refresh: `_count` equals **1** (assuming no other operations), and `refresh.total` increases relative to T0. `segments.count` usually gains a segment containing the document; however, do not treat one-refresh-equals-one-segment as an exact rule.
 
-### Kết luận nhỏ từ thí nghiệm A
+### Mini-Conclusion from Experiment A
 
-**Visibility khác durability.** Refresh làm dữ liệu mới có thể tìm kiếm; durability phụ thuộc cơ chế ghi nhận, translog, replication và cấu hình hệ thống. Không dùng `_refresh` để thay thế backup, flush hoặc cơ chế bảo vệ dữ liệu. Việc GET thấy bản mới trước refresh không chứng minh rằng mọi loại truy vấn đều sẽ thấy bản mới.
+**Visibility is not durability.** Refresh makes new data searchable; durability depends on write acknowledgment, translog, replication, and system configuration. Do not use `_refresh` in place of backups, flush, or data protection mechanisms. Seeing the new version via GET before refresh does not prove every query type will see it.
 
-## 6. Thí nghiệm B — nhiều lần refresh và số lượng segment
+## 6. Experiment B — Multiple Refreshes and Segment Count
 
-Mục tiêu là tạo **8 đợt ghi**, mỗi đợt 25 document, và gọi refresh sau mỗi đợt. Nếu các đợt nhỏ liên tục được refresh, Lucene có thể tạo ra nhiều segment nhỏ. Background merge có thể chạy đồng thời và làm số segment giảm.
+The goal is to run **8 write batches**, 25 documents each, calling refresh after every batch. If small batches are continually refreshed, Lucene can produce many small segments. Background merges may run concurrently and reduce the segment count.
 
-### Bước B1. Ghi 200 document bằng Bulk API
+### Step B1. Ingest 200 Documents via the Bulk API
 
-Ví dụ Bash sau tạo NDJSON trên **standard input**, không cần ghi file phụ. `--data-binary @-` giữ nguyên xuống dòng, bao gồm newline cuối bắt buộc của Bulk API.
+The Bash example below generates NDJSON on **standard input**, avoiding temporary files. `--data-binary @-` preserves newlines, including the trailing newline required by the Bulk API.
 
 ~~~bash
 for batch in $(seq 1 8); do
@@ -305,11 +305,11 @@ for batch in $(seq 1 8); do
 done
 ~~~
 
-**Cần kiểm tra output của từng Bulk request**: nếu `errors=true`, phải điều tra từng item thất bại trước khi coi dữ liệu đã ghi đủ. URL dùng `filter_path` để response ngắn hơn, nhưng nếu cần chẩn đoán, hãy chạy lại trên dữ liệu lab với full response. Không tự động chạy tiếp bài phân tích khi một Bulk batch có lỗi.
+**Check the output of every Bulk request**: if `errors=true`, investigate every failed item before assuming all data was written. The URL uses `filter_path` to shorten responses, but for diagnosis, rerun on lab data with the full response. Do not blindly proceed with analysis when a Bulk batch reports errors.
 
-Kết quả kỳ vọng nếu toàn bộ thành công: sau 8 đợt và 1 document seed, `_count` khoảng **201**. Vì lab không dùng nested document và không có thao tác khác, con số chuẩn tại thời điểm đó là 201.
+Expected outcome if all succeed: after 8 batches plus 1 seed document, `_count` is **201**. Since the lab has no nested documents and no other writes, 201 is the exact count at that point.
 
-### Bước B2. Quan sát chi tiết segment
+### Step B2. Inspect Segment Details
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -321,35 +321,35 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Trên `_cat/segments`, quan sát các tên như `_0`, `_1`, `_a` (thay đổi theo phiên bản và quá trình ghi); mỗi tên đại diện cho một segment. Trên `_segments`, xem:
+In `_cat/segments`, observe names like `_0`, `_1`, `_a` (varying by version and write activity); each name represents one segment. In `_segments`, inspect:
 
-- `num_docs`: số Lucene document sống trong segment.
-- `deleted_docs`: số document được đánh dấu xóa trong segment.
-- `size_in_bytes`: dung lượng của segment.
-- `committed`: segment có nằm trong Lucene commit đã được đồng bộ hay không.
-- `search`: segment có thể được sử dụng cho tìm kiếm hay chưa.
+- `num_docs`: number of live Lucene documents in the segment.
+- `deleted_docs`: number of documents marked deleted in the segment.
+- `size_in_bytes`: byte size of the segment.
+- `committed`: whether the segment belongs to a synced Lucene commit.
+- `search`: whether the segment is ready to serve search queries.
 
-**`committed` và `search` là hai thuộc tính khác nhau.** Một segment có thể dùng để tìm kiếm trước khi được commit theo cơ chế của Lucene/Elasticsearch. Đây là minh họa rõ ràng cho việc **refresh ≠ flush**.
+**`committed` and `search` are two distinct attributes.** A segment can be searchable before it is committed under Lucene/Elasticsearch mechanics. This clearly illustrates **refresh ≠ flush**.
 
-### Bước B3. Cách giải thích chỉ số
+### Step B3. How to Interpret the Metrics
 
-Sau mỗi batch:
+After each batch:
 
-1. `refresh.total` thường tăng do bạn đã yêu cầu refresh.
-2. `segments.count` có thể tăng nếu xuất hiện segment mới.
-3. `merges.total` có thể tăng bất kỳ lúc nào nếu merge nền được kích hoạt.
-4. Nếu `segments.count` không tăng liên tục hoặc giảm ở một vòng, đó có thể là kết quả **background merge**; không phải bằng chứng refresh không hoạt động.
-5. Nếu `_count` đã đạt 201 nhưng số segment chỉ 2–3, không có mâu thuẫn: **một segment chứa nhiều document**.
+1. `refresh.total` usually increases because you called refresh.
+2. `segments.count` may rise if new segments are created.
+3. `merges.total` can increase at any time if background merging triggers.
+4. If `segments.count` stops growing monotonically or drops on an iteration, that can reflect **background merging**—not evidence that refresh stopped working.
+5. If `_count` hits 201 while segment count is only 2–3, there is no contradiction: **one segment holds many documents**.
 
-Với dữ liệu nhỏ chỉ 200 document, Lucene có thể không cần nhiều merge; `merges.total` có thể vẫn bằng 0. Đừng tăng dữ liệu vô giới hạn để “ép” kết quả. Quan sát `_segments` và phần force merge tiếp theo vẫn đủ để kiểm chứng các khái niệm.
+With a small 200-document dataset, Lucene may not need much merging; `merges.total` may remain 0. Do not inflate data unboundedly just to “force” a merge. Inspecting `_segments` and the upcoming force-merge step is sufficient to verify the concepts.
 
-## 7. Thí nghiệm C — xóa document và quan sát dữ liệu chưa được thu hồi
+## 7. Experiment C — Deleting Documents and Observing Unreclaimed Data
 
-Lucene thường không chỉnh sửa nội dung của một segment đã ghi theo kiểu in-place. Khi một document bị xóa hoặc được thay thế, phiên bản cũ được đánh dấu không còn sống theo cơ chế tương ứng; dữ liệu vật lý có thể chỉ được thu hồi khi segment được merge.
+Lucene normally does not mutate an already-written segment in place. When a document is deleted or superseded, the old version is marked non-live via the engine's mechanisms; physical disk space may only be reclaimed when segments merge.
 
-### Bước C1. Xóa nhóm `kind=obsolete`
+### Step C1. Delete the `kind=obsolete` Group
 
-Trong thí nghiệm B, batch 6–8 gắn `kind=obsolete`: tổng cộng **75 document**. Dùng Delete By Query API với filter chính xác:
+In Experiment B, batches 6–8 tagged `kind=obsolete`: **75 documents** in total. Use the Delete By Query API with an exact filter:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -365,9 +365,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Đọc các trường `deleted`, `failures`, `version_conflicts` và thông tin shard/response. Nếu có lỗi hoặc xung đột, phân tích trước khi tiếp tục; không mặc định xóa đủ chỉ dựa trên HTTP 200.
+Inspect `deleted`, `failures`, `version_conflicts`, and shard/response details. If errors or conflicts appear, investigate before proceeding; do not assume complete deletion from HTTP 200 alone.
 
-### Bước C2. Đo trước/sau
+### Step C2. Measure Before/After
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -383,15 +383,15 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Nếu 201 document đã ghi và xóa đúng 75 document, `_count` còn **126**. Cột `docs.deleted` có thể tăng vì Lucene giữ dấu xóa cho tới lúc merge phù hợp; nhưng nó **không nhất thiết đúng 75** và thậm chí có thể bằng 0 nếu merge nền đã kịp thu hồi. Một số phiên bản dùng soft deletes và metadata nội bộ khiến số liệu không tương đương số document nghiệp vụ.
+If 201 documents were written and 75 were deleted, `_count` drops to **126**. The `docs.deleted` column can rise because Lucene keeps deletion markers until an eligible merge; however, it **does not have to equal 75** and may even be 0 if background merging already reclaimed them. Some versions use soft deletes and internal metadata, making counts differ from business document counts.
 
-**Điểm cần thấy:** sự giảm của số document **có thể tìm kiếm** có thể xảy ra **trước khi** dung lượng lưu trữ trên disk được thu hồi. Đừng lấy kích thước folder/index tức thời để kết luận việc xóa đã hoặc chưa thành công.
+**Key takeaway:** the drop in **searchable** document count can happen **before** disk space is reclaimed. Never use instantaneous directory/index size to conclude whether deletions succeeded or failed.
 
-## 8. Thí nghiệm D — force merge khi index đã dừng ghi
+## 8. Experiment D — Force Merge Once Writes Stop
 
-Elasticsearch tự động merge segment theo chính sách của Lucene; bình thường ứng dụng **không phải** gọi Force Merge API. Để minh họa sự thay đổi segment rõ hơn, ta chủ động force merge **duy nhất trên index lab đã dừng ghi**.
+Elasticsearch merges segments automatically per Lucene's policy; normally applications **do not** call the Force Merge API. To illustrate segment changes clearly, we trigger a force merge **strictly on the write-stopped lab index**.
 
-### Bước D1. Chặn thao tác ghi mới
+### Step D1. Block New Writes
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -405,9 +405,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Thiết lập write block chỉ áp dụng cho **index lab**. Xác nhận không có pipeline hay người dùng khác đang ghi vào index. Đặt write block giúp tránh vô ý ghi trong khi minh họa force merge; nó không có nghĩa toàn cluster bị khóa.
+The write block applies only to the **lab index**. Verify no other pipeline or user is writing to the index. Setting a write block prevents accidental writes while demonstrating force merge; it does not lock the entire cluster.
 
-### Bước D2. Yêu cầu merge về tối đa một segment trên mỗi shard
+### Step D2. Merge Down to at Most One Segment per Shard
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -415,11 +415,11 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Với index lab chỉ có một primary shard và không có replica, mục tiêu là hợp nhất các segment của shard đó về **tối đa một segment** khi hoàn tất. `wait_for_completion=true` để trả kết quả sau khi công việc đã kết thúc; yêu cầu có thể tốn I/O và thời gian trên index lớn.
+With a single primary shard and zero replicas, the target is consolidating that shard's segments into **at most one segment** upon completion. `wait_for_completion=true` returns once the job finishes; on large indices, this can consume heavy I/O and time.
 
-**Cảnh báo vận hành thực tế:** chỉ nên force merge index đã dừng ghi; trên index lớn, thao tác có thể đòi hỏi **dung lượng disk tạm rất lớn** (trong trường hợp force merge về 1 segment có thể tới khoảng ba lần dung lượng shard), tạo segment rất lớn và ảnh hưởng việc merge tiếp theo. Không chạy một lệnh force merge trên wildcard toàn cluster để “dọn dẹp” định kỳ. Nếu dịch vụ không hỗ trợ API này, **bỏ qua bước D** và dùng số liệu background merge tự động.
+**Operational warning:** force merge only indices that have stopped receiving writes; on large indices, the operation can require **very large temporary disk space** (for force merging down to 1 segment, up to roughly three times the shard size), create huge segments, and hinder subsequent merging. Never run a cluster-wide wildcard force merge as routine “cleanup”. If your service does not support this API, **skip step D** and rely on automatic background merge metrics.
 
-### Bước D3. Đo lại
+### Step D3. Re-measure
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -435,72 +435,72 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Kỳ vọng **định tính**:
+**Qualitative** expectations:
 
-- `segments.count` giảm nếu trước đó có nhiều segment; sau force merge có thể còn 1.
-- `merges.total` tăng **nếu thực sự xảy ra merge**; nếu index đã có một segment sạch, không nhất thiết xuất hiện thao tác merge mới.
-- `docs.deleted` thường giảm khi merge thu hồi dữ liệu đánh dấu xóa.
-- `_count` vẫn là **126** nếu không có lỗi hoặc dữ liệu mới. Merge không “khôi phục” hay “xóa thêm” document nghiệp vụ.
-- Kích thước index có thể thay đổi không đơn điệu trong và ngay sau merge do file cũ và mới cùng tồn tại trong một khoảng thời gian.
+- `segments.count` decreases if there were multiple segments beforehand; after force merge it may be 1.
+- `merges.total` increases **if a merge actually occurred**; if the index already had one clean segment, no new merge operation is guaranteed.
+- `docs.deleted` usually drops as merging reclaims data marked deleted.
+- `_count` remains **126** assuming no errors or new writes. Merging neither “recovers” nor “deletes” business documents.
+- Index size can vary non-monotonically during and right after merging while old and new files coexist briefly.
 
-**Không dùng kết quả force merge làm đại diện cho tốc độ background merge trong production.** Lệnh thủ công thay đổi điều kiện vận hành, có thể tạo rất ít segment trong khi production cần duy trì quá trình ghi liên tục.
+**Do not treat force-merge results as representative of background merge speed in production.** Manual force merge changes operating conditions and can leave very few segments, whereas production must sustain continuous writes.
 
-## 9. Thí nghiệm E — so sánh chính sách refresh
+## 9. Experiment E — Comparing Refresh Policies
 
-Thí nghiệm A–D đã thể hiện sự thay đổi của visibility và segment. Để đánh giá **ảnh hưởng hiệu năng**, cần so sánh các workload giống nhau theo hai chế độ. Không nên đo chỉ một request rồi suy ra throughput thực tế.
+Experiments A–D demonstrated visibility and segment changes. To evaluate **performance impact**, compare identical workloads under two modes. Never measure just one request and extrapolate real throughput.
 
-### 9.1. Hai kịch bản cần so sánh
+### 9.1. Scenarios to Compare
 
-| Kịch bản | Cách chạy | Tác động dự kiến |
+| Scenario | Execution | Expected Impact |
 |---|---|---|
-| A: Refresh liên tục | Nhiều batch nhỏ; mỗi batch gọi `_refresh` hoặc request có `refresh=true` | Document search được sớm hơn nhưng tạo nhiều công việc refresh/segment nhỏ |
-| B: Refresh theo đợt | Ghi cùng tổng số document bằng Bulk API với `refresh=false` và `refresh_interval=-1`; chỉ refresh sau khi xong toàn bộ | Thường tối ưu ingest hơn, ít refresh hơn; document chưa search được cho đến refresh |
-| C: Refresh định kỳ thực tế | `refresh_interval` phù hợp (ví dụ `1s` trong Stack hoặc `5s` ở Serverless); Bulk mặc định không ép refresh | Cân bằng độ mới và chi phí tài nguyên tùy tần suất ghi/tìm kiếm |
+| A: Continuous refresh | Many small batches; call `_refresh` or `refresh=true` per batch | Documents become searchable sooner, but creates heavy refresh work and small segments |
+| B: Batched refresh | Ingest same total documents via Bulk API with `refresh=false` and `refresh_interval=-1`; refresh only after finishing all batches | Usually better ingest performance, fewer refreshes; documents remain unsearchable until refresh |
+| C: Realistic periodic refresh | Suitable `refresh_interval` (e.g., `1s` in Stack or `5s` in Serverless); default Bulk without forcing refresh | Balances freshness and resource cost for write/search rates |
 
-**Thiết kế đo công bằng:** tạo hai index lab mới có mapping và số shard giống nhau; nạp cùng một bộ document với số batch, kích thước document, mức song song và máy client giống nhau. Một index chạy A, index còn lại chạy B. Chạy thử đủ lần và hoán đổi thứ tự, bởi cache/JIT/background work có thể làm lần đầu chậm hơn.
+**Fair benchmark design:** create two fresh lab indices with identical mappings and shard counts; ingest the exact same dataset with matching batch count, document size, concurrency, and client host. Run A on one index and B on the other. Repeat enough times and swap order, since caches, JIT, and background work can make the first run slower.
 
-### 9.2. Thu thập những số liệu nào?
+### 9.2. Which Metrics Should You Collect?
 
-| Metrics | Đơn vị | Ý nghĩa |
+| Metric | Unit | Meaning |
 |---|---|---|
-| Indexing throughput | documents/giây | Ghi được bao nhiêu document trong một giây |
-| Write latency | p50, p95, p99 ms | Độ trễ ở phía ứng dụng, gồm chờ refresh nếu có |
-| Visibility latency | ms từ ghi đến lúc document xuất hiện trong search | Đo mức độ “mới” của dữ liệu nhìn qua Query DSL |
-| `refresh.total` delta | lần | Cường độ refresh |
-| `segments.count` | segment tại mốc | Độ phân mảnh Lucene tại thời điểm đo |
-| `merges.total` delta | lần | Công việc merge đã hoàn thành |
-| `merges.total_time_in_millis` delta | ms | Thời gian tích lũy dành cho merge trong phạm vi đo |
-| CPU/I/O/disk | %, bytes/giây, bytes | Chi phí tài nguyên thực tế |
-| Search p95/p99 | ms | Ảnh hưởng của số segment và tranh chấp tài nguyên tới truy vấn |
+| Indexing throughput | documents/sec | How many documents are written per second |
+| Write latency | p50, p95, p99 ms | Application-side latency, including refresh wait if enabled |
+| Visibility latency | ms from write until document appears in search | Measures data freshness via Query DSL |
+| `refresh.total` delta | count | Refresh intensity |
+| `segments.count` | segments at checkpoint | Lucene fragmentation at measurement time |
+| `merges.total` delta | count | Completed merge operations |
+| `merges.total_time_in_millis` delta | ms | Cumulative time spent merging during measurement window |
+| CPU/I/O/disk | %, bytes/sec, bytes | Actual resource cost |
+| Search p95/p99 | ms | Effect of segment count and resource contention on queries |
 
-Ví dụ bảng kết quả để **điền sau khi chạy**, không phải số đo sẵn:
+Template results table to **fill in after running**, not pre-populated measurements:
 
-| Kịch bản | Docs/giây | Visibility p95 | `Δrefresh.total` | Segments cuối | `Δmerges.total` | Search p95 |
+| Scenario | Docs/sec | Visibility p95 | `Δrefresh.total` | Final Segments | `Δmerges.total` | Search p95 |
 |---|---:|---:|---:|---:|---:|---:|
-| A: refresh sau mỗi batch | … | … | … | … | … | … |
-| B: refresh một lần sau toàn bộ batch | … | … | … | … | … | … |
-| C: refresh định kỳ | … | … | … | … | … | … |
+| A: refresh after each batch | … | … | … | … | … | … |
+| B: single refresh after all batches | … | … | … | … | … | … |
+| C: periodic refresh | … | … | … | … | … | … |
 
-**Nhận định cần kiểm chứng:** refresh quá thường xuyên có thể làm tăng số segment nhỏ, chi phí tìm kiếm và công việc merge. Nhưng kết quả còn phụ thuộc kích thước batch, lượng dữ liệu, analyzer, mapping, JVM/heap, storage, tải song song, cache và chính sách merge. Không có một mức `refresh_interval` tối ưu cho mọi workload.
+**Claim to verify:** overly frequent refreshes can increase small-segment counts, search costs, and merge work. Still, results also depend on batch size, data volume, analyzers, mappings, JVM/heap, storage, concurrent load, caching, and merge policy. No single `refresh_interval` is optimal for every workload.
 
-### 9.3. Những bẫy của `refresh=wait_for`
+### 9.3. Pitfalls of `refresh=wait_for`
 
-Index/Update/Delete/Bulk hỗ trợ tham số refresh:
+Index/Update/Delete/Bulk APIs support the `refresh` parameter:
 
-- **`refresh=false`**: mặc định; không yêu cầu hành động refresh riêng vì request.
-- **`refresh=true`**: yêu cầu refresh ngay các shard liên quan sau thao tác; thường tiêu tốn tài nguyên nếu dùng trên mỗi document.
-- **`refresh=wait_for`**: đợi có refresh làm thay đổi nhìn thấy được; thường **không tự ép refresh tức thì**, nên có thể tăng latency nhưng tiết kiệm công việc so với `true` khi đang có lịch refresh.
+- **`refresh=false`**: default; requests no dedicated refresh action for the call.
+- **`refresh=true`**: requests an immediate refresh of affected shards after the operation; typically resource-intensive if used per document.
+- **`refresh=wait_for`**: waits until a refresh makes the changes visible; normally **does not force an immediate refresh**, so it may raise latency while saving work compared to `true` when periodic refresh is active.
 
-Nếu `index.refresh_interval=-1` mà không có yêu cầu khác kích hoạt refresh, **`refresh=wait_for` có thể chờ rất lâu hoặc vô thời hạn**. Đây là lỗi cấu hình thí nghiệm thường gặp. Khi cần tối ưu ghi nhiều document, hãy dùng Bulk và chọn một chiến lược refresh có chủ đích.
+If `index.refresh_interval=-1` and no other requests trigger refreshes, **`refresh=wait_for` can wait a very long time or indefinitely**. This is a common lab configuration mistake. When optimizing bulk writes, use Bulk and pick an intentional refresh strategy.
 
-## 10. Vì sao flush và translog không phải điều kiện để search thấy dữ liệu?
+## 10. Why Are Flush and Translog Not Prerequisites for Search Visibility?
 
-Lucene/Elasticsearch có hai khái niệm dễ bị đánh đồng:
+Lucene/Elasticsearch distinguish two concepts that are easily conflated:
 
-1. **Refresh** mở lại searcher để thay đổi có thể tìm kiếm theo cơ chế gần thời gian thực.
-2. **Flush** liên quan tới Lucene commit và quản lý translog; dữ liệu của những segment chưa commit có thể được bảo vệ bởi translog theo cơ chế durability tương ứng.
+1. **Refresh** reopens searchers so changes become searchable in near real-time.
+2. **Flush** relates to Lucene commits and translog management; data in uncommitted segments can still be protected by the translog according to the configured durability mode.
 
-Nhìn vào `_segments`:
+Inspecting `_segments`:
 
 ~~~json
 {
@@ -523,26 +523,26 @@ Nhìn vào `_segments`:
 }
 ~~~
 
-JSON trên **minh họa cấu trúc**, không phải bản sao output đầy đủ. Nó cho thấy có thể có segment **searchable** dù **chưa committed**. Từ đó:
+The JSON above **illustrates structure**, not a full verbatim output copy. It shows that a segment can be **searchable** while **not yet committed**. Hence:
 
-- Không ép **flush** sau mọi thao tác ghi để “thấy dữ liệu trong search”.
-- Không suy ra dữ liệu “không bền vững” chỉ từ cờ `committed=false`; còn có cơ chế translog/durability.
-- Không suy ra có bao nhiêu translog operation dựa trên `segments.count`.
-- Muốn đánh giá khả năng mất dữ liệu, phải xem cấu hình durability/replica, hạ tầng, cách ghi nhận response và chiến lược backup, chứ không chỉ từ một lần refresh.
+- Do not force **flush** after every write to “make data appear in search”.
+- Do not infer data is “not durable” solely from `committed=false`; translog/durability mechanisms exist.
+- Do not infer how many translog operations exist from `segments.count`.
+- To evaluate data-loss risk, examine durability/replica settings, infrastructure, response handling, and backup strategy—not a single refresh.
 
-Trong môi trường production, phục hồi shard, snapshot và replication là chủ đề vận hành riêng; một lệnh `_refresh`, `_flush` hoặc `_forcemerge` **không thay thế snapshot/backup**.
+In production environments, shard recovery, snapshots, and replication are distinct operational topics; running `_refresh`, `_flush`, or `_forcemerge` **does not replace snapshots/backups**.
 
-## 11. Liên hệ với mapping, Query DSL, aggregation và vector search
+## 11. Connections to Mappings, Query DSL, Aggregations, and Vector Search
 
-### 11.1. Mapping và analyzer ảnh hưởng chi phí refresh/merge
+### 11.1. Mappings and Analyzers Affect Refresh/Merge Costs
 
-Khi document có các trường `text`, Lucene lưu term, posting list và những cấu trúc liên quan để truy vấn full-text. Mapping còn có thể tạo doc values, stored fields hoặc cấu trúc phục vụ các loại index/vector. Vì vậy chi phí ghi, kích thước segment và merge phụ thuộc **schema thực tế**, không chỉ số document.
+When documents contain `text` fields, Lucene stores terms, posting lists, and related structures for full-text queries. Mappings can also create doc values, stored fields, or structures for specialized indices/vectors. Consequently, write cost, segment size, and merge time depend on the **actual schema**, not just document count.
 
-Ví dụ hai index cùng 100.000 document có thể có kích thước và merge time rất khác nếu một index chỉ chứa `keyword` và số nguyên, còn index kia có text dài, nested object, nhiều analyzer hoặc vector.
+For example, two indices with 100,000 documents each can have vastly different sizes and merge times if one holds only `keyword` and integers while the other holds long text, nested objects, multiple analyzers, or vectors.
 
-### 11.2. Query DSL và aggregation nhìn thấy snapshot sau refresh
+### 11.2. Query DSL and Aggregations See the Post-Refresh Snapshot
 
-Sau khi PUT một document có `message="bluetooth headphones"`, truy vấn:
+After PUTting a document with `message="bluetooth headphones"`, the query:
 
 ~~~http
 POST /lab_refresh_merge_009/_search
@@ -557,26 +557,26 @@ Content-Type: application/json
 }
 ~~~
 
-sẽ cần document đã trở thành **searchable**. Tương tự, một **terms aggregation** hoặc `_count` không nhất thiết phản ánh lần ghi mới nhất trước refresh. Đây là khía cạnh **read-after-write qua search**, không phải bằng chứng analyzer hay relevance sai.
+requires the document to have become **searchable**. Likewise, a **terms aggregation** or `_count` need not reflect the latest write before a refresh. This is an aspect of **read-after-write via search**, not evidence of a broken analyzer or relevance bug.
 
-### 11.3. Vector search cũng phụ thuộc khả năng hiển thị của Lucene
+### 11.3. Vector Search Also Depends on Lucene Visibility
 
-Với field vector, dữ liệu và cấu trúc index phục vụ kNN có những chi phí ghi/merge riêng. Không nên dùng con số segment/merge của bài lab text đơn giản để suy ra chi phí của vector index. Khi chuyển sang vector search, hãy đo lại với đúng **số chiều embedding, phương pháp index, số lượng vector, độ chọn lọc filter và query concurrency**.
+For vector fields, vector data and kNN index structures have distinct write/merge costs. Do not use segment/merge figures from a simple text lab to estimate vector index costs. When moving to vector search, re-measure with the exact **embedding dimensionality, indexing method, vector count, filter selectivity, and query concurrency**.
 
-## 12. Tối ưu vận hành: chọn refresh interval theo SLA
+## 12. Operational Tuning: Choosing Refresh Interval by SLA
 
-| Nhu cầu ứng dụng | Điểm xuất phát để đánh giá | Điều phải đo |
+| Application Need | Starting Point to Evaluate | What Must Be Measured |
 |---|---|---|
-| Search tương tác sau khi cập nhật sản phẩm | Refresh định kỳ mặc định và cân nhắc `wait_for` ở luồng thật sự cần đọc ngay | Độ trễ nhìn thấy giá/tồn kho, p95 search/index |
-| Ingest log liên tục, độ mới vài giây chấp nhận được | Refresh interval lớn hơn khi phù hợp | Throughput, p95 search, số segment, heap/I/O |
-| Nạp dữ liệu ban đầu hàng triệu document | Có thể tạm đặt `refresh_interval=-1`, Bulk theo batch rồi khôi phục setting | Tổng thời gian nạp, disk, chi phí merge, khả năng truy vấn sau nhập |
-| Analytics theo giờ/ngày | Tập trung throughput và lifecycle | Thời gian batch, tốc độ hồi phục, tài nguyên |
-| Index read-only sau rollover | Để background merge hoặc cân nhắc force merge nếu dịch vụ hỗ trợ và có lợi | Disk tạm, số segment, chi phí merge, search performance |
-| Elasticsearch Serverless | Tuân thủ refresh interval tối thiểu và API được phép | Usage/chi phí, độ mới dữ liệu, giới hạn dịch vụ |
+| Interactive search after product updates | Default periodic refresh and consider `wait_for` on flows strictly needing immediate read | Price/inventory visibility lag, search/index p95 |
+| Continuous log ingestion, a few seconds of lag acceptable | Larger refresh interval when appropriate | Throughput, search p95, segment count, heap/I/O |
+| Initial load of millions of documents | Temporarily set `refresh_interval=-1`, Bulk in batches, then restore setting | Total load time, disk, merge cost, post-load queryability |
+| Hourly/daily analytics | Focus on throughput and lifecycle | Batch duration, recovery speed, resources |
+| Read-only index after rollover | Let background merge finish or consider force merge if supported and beneficial | Temp disk, segment count, merge cost, search performance |
+| Elasticsearch Serverless | Respect minimum refresh interval and allowed APIs | Usage/cost, data freshness, service limits |
 
-Theo tài liệu Elastic, `index.refresh_interval` mặc định ở **Elastic Stack** thường là **`1s`** (có tối ưu cho search-idle shards nếu setting không được khai báo rõ), còn **Elastic Cloud Serverless** thường mặc định **`5s`**, và interval dương nhỏ hơn 5 giây không được hỗ trợ. Cả hai mô hình có thể hỗ trợ `-1` để tắt lịch refresh, nhưng vẫn có những nguồn kích hoạt refresh khác. Hãy kiểm tra chính xác phiên bản và loại deployment đang dùng.
+Per Elastic documentation, `index.refresh_interval` defaults in **Elastic Stack** typically to **`1s`** (with search-idle shard optimization when not explicitly set), whereas **Elastic Cloud Serverless** typically defaults to **`5s`** and positive intervals below 5 seconds are unsupported. Both models can support `-1` to disable scheduled refreshes, though other refresh triggers still exist. Check the exact version and deployment type you run.
 
-Nếu tạm đổi refresh interval để nạp dữ liệu, cần **khôi phục cấu hình sau khi kết thúc**. Ví dụ trên một index lab còn ghi, không có write block:
+If you temporarily change refresh interval for bulk loading, **restore the setting afterward**. For example, on a lab index still accepting writes without a write block:
 
 ~~~http
 PUT /your-index/_settings
@@ -589,62 +589,62 @@ Content-Type: application/json
 }
 ~~~
 
-Thay `"1s"` bằng giá trị phù hợp với deployment và yêu cầu kinh doanh. Với Elasticsearch Serverless, cần tôn trọng mức tối thiểu 5 giây. Đừng mặc định reset về 1 giây ở mọi môi trường.
+Replace `"1s"` with a value appropriate for your deployment and business requirements. In Elasticsearch Serverless, respect the 5-second minimum. Do not blindly reset to 1 second across every environment.
 
-## 13. Sự cố thường gặp khi chạy thí nghiệm
+## 13. Common Troubleshooting Issues During Experiments
 
-| Hiện tượng | Giải thích có thể | Cách kiểm tra/khắc phục |
+| Symptom | Possible Explanation | How to Check / Resolve |
 |---|---|---|
-| PUT thành công, GET thấy nhưng search không thấy | Chưa refresh | So sánh realtime GET, `_count`; gọi `_refresh` trên index lab |
-| `refresh_interval=-1` nhưng search vẫn thấy dữ liệu | Có tác nhân khác kích hoạt refresh | Kiểm tra refresh stats, request `refresh=true`, hoạt động hệ thống |
-| Lệnh `refresh=wait_for` không kết thúc | Không có refresh chủ động/định kỳ | Kiểm tra interval; trong lab gọi `_refresh` từ request khác |
-| Segment count không tăng sau mỗi refresh | Segment có thể không được tạo hoặc đã merge | Đọc `_segments`, `merges.total` và thời gian đo |
-| Segment count giảm khi không gọi force merge | Lucene background merge | Kiểm tra merge counters và metrics I/O |
-| `docs.deleted` không bằng số document đã xóa | Soft deletes, merge tự động, update và chỉ số Lucene nội bộ | Dùng `_count` cho số document tìm kiếm; xem `_segments` |
-| Disk không giảm ngay sau xóa | Segment cũ còn dữ liệu, merge chưa thu hồi hoặc đang ghi segment mới | Đo sau khi hệ thống ổn định; không force merge production |
-| `_forcemerge` bị từ chối | Thiếu quyền, dịch vụ không hỗ trợ hoặc index không phù hợp | Kiểm tra quyền, loại deployment và trạng thái index |
-| Bulk API trả 200 nhưng thiếu document | Có item lỗi trong Bulk response | Kiểm tra `errors`, `items[*].status/error` |
-| Chỉ số `merges.total` giảm bất ngờ | Shard đã chuyển node/reset stats hoặc đổi phạm vi đo | Kiểm tra allocation, primary/total, thời điểm và node |
-| Mỗi lần benchmark ra số khác | Cache, merge nền, disk, network, tải khác nhau | Chạy nhiều lần, giữ workload cố định, ghi percentile và môi trường |
+| PUT succeeds, GET sees doc, search misses it | Not yet refreshed | Compare real-time GET, `_count`; call `_refresh` on lab index |
+| `refresh_interval=-1` yet search still sees data | Another trigger caused a refresh | Check refresh stats, `refresh=true` requests, system activity |
+| `refresh=wait_for` hangs | No active/periodic refresh | Check interval; in lab call `_refresh` from another request |
+| Segment count does not grow after each refresh | Segment may not be created or already merged | Check `_segments`, `merges.total`, and timing |
+| Segment count drops without calling force merge | Lucene background merge | Inspect merge counters and I/O metrics |
+| `docs.deleted` does not equal deleted doc count | Soft deletes, automatic merges, updates, and internal Lucene counts | Use `_count` for searchable doc count; check `_segments` |
+| Disk does not drop immediately after delete | Old segments still hold data, merge has not reclaimed or is writing new segments | Measure after system stabilizes; never force-merge production |
+| `_forcemerge` rejected | Missing privileges, unsupported service, or unsuitable index state | Check permissions, deployment type, and index state |
+| Bulk API returns 200 yet documents are missing | Individual item errors in Bulk response | Inspect `errors` and `items[*].status/error` |
+| `merges.total` drops unexpectedly | Shard relocated/stats reset or measurement scope changed | Check allocation, primary/total scope, timing, and node |
+| Every benchmark run gives different numbers | Caches, background merges, disk, network, varying load | Repeat runs, fix workload, report percentiles and environment |
 
-## 14. Dọn lab và kiểm tra an toàn
+## 14. Lab Cleanup and Safety Check
 
-Đến đây index đang có `index.blocks.write=true` từ bước force merge. Không cần gỡ write block nếu chỉ định xóa **đúng index lab**; tuy nhiên hãy xác nhận tên index trước khi xóa.
+At this point the index still has `index.blocks.write=true` from the force-merge step. You do not need to remove the write block if deleting **only the lab index**; however, verify the index name before deleting.
 
 ~~~bash
-# Xác nhận tên index lab trước khi thực hiện thao tác xóa
+# Confirm lab index name before running delete
 printf 'Lab index: %s\n' "$INDEX"
 
-# Chỉ xóa index do bài lab này tạo và không còn cần đến
+# Only delete the index created by this lab when no longer needed
 curl --fail-with-body --silent --show-error \
   -X DELETE "$ES_URL/$INDEX" \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Lệnh `DELETE /{index}` xóa cả index và tất cả document bên trong, nên không dùng với index nghiệp vụ. Nếu chỉ muốn giữ kết quả lab để nghiên cứu thêm, bỏ qua bước dọn và ghi rõ index đang bị write-block.
+`DELETE /{index}` removes the entire index and all documents inside it, so never run it on business indices. If you want to keep lab results for further study, skip cleanup and note that the index remains write-blocked.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao GET một document theo `_id` có thể trả về bản mới trong khi `_search` chưa nhìn thấy?
-2. `refresh`, `flush` và `merge` khác nhau về mục đích và metrics quan sát ra sao?
-3. Vì sao `refresh_interval=-1` giúp thí nghiệm dễ kiểm soát hơn nhưng **không tuyệt đối bảo đảm** search không thấy dữ liệu?
-4. Khi `refresh_interval=-1`, vì sao `refresh=wait_for` có thể chờ vô thời hạn?
-5. Sau 8 batch với 8 refresh, vì sao số segment không bắt buộc bằng 8?
-6. `docs.deleted` là gì? Vì sao nó có thể khác số lượng document mà `_delete_by_query` vừa xóa?
-7. Khi đã có 126 document sống sau bước xóa, việc force merge có được phép làm thay đổi `_count` không?
-8. Vì sao không nên force merge định kỳ mọi index production đang có thao tác ghi?
-9. Chỉ ra cách đo công bằng giữa một luồng ghi có `refresh=true` và một luồng ghi Bulk có `refresh=false`.
-10. Bạn sẽ chọn chiến lược refresh thế nào cho ứng dụng thương mại điện tử cần tìm kiếm nhanh sản phẩm, nhưng ingest hàng nghìn cập nhật giá mỗi giây?
+1. Why can GET by `_id` return the newest version while `_search` does not yet see it?
+2. How do `refresh`, `flush`, and `merge` differ in purpose and observable metrics?
+3. Why does `refresh_interval=-1` make experiments easier to control yet **does not strictly guarantee** search will never see new data?
+4. When `refresh_interval=-1`, why can `refresh=wait_for` wait indefinitely?
+5. After 8 batches with 8 refreshes, why does the segment count not necessarily equal 8?
+6. What is `docs.deleted`? Why can it differ from the number of documents just deleted by `_delete_by_query`?
+7. With 126 live documents remaining after deletion, is force merge allowed to change `_count`?
+8. Why should you not routinely force merge every production index actively receiving writes?
+9. Outline a fair benchmark comparing a write stream using `refresh=true` against a Bulk stream using `refresh=false`.
+10. Which refresh strategy would you choose for an e-commerce app needing fast product search while ingesting thousands of price updates per second?
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-- [Elasticsearch — Refresh API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-refresh): chức năng, tính đồng bộ và chi phí của refresh.
-- [Elasticsearch — Refresh parameter](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/refresh-parameter): so sánh `false`, `true`, `wait_for` và tác động lên segment.
-- [Elasticsearch — General index settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules): `index.refresh_interval` và giới hạn của các loại deployment.
-- [Elasticsearch — Index statistics](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-stats): chỉ số docs, refresh, merge, segments và phạm vi primaries/total.
-- [Elasticsearch — Index segments](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-segments): xem từng Lucene segment, `committed` và `search`.
-- [Elasticsearch — CAT segments](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cat-segments): quan sát segment bằng terminal.
-- [Elasticsearch — Force merge API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-forcemerge): tác động và giới hạn khi merge index đã dừng ghi.
-- [Elasticsearch — Tune for indexing speed](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/indexing-speed): ứng dụng refresh interval và Bulk trong bài toán ingest.
+- [Elasticsearch — Refresh API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-refresh): function, synchronicity, and cost of refresh.
+- [Elasticsearch — Refresh parameter](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/refresh-parameter): comparing `false`, `true`, `wait_for`, and segment impact.
+- [Elasticsearch — General index settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules): `index.refresh_interval` and limits across deployment types.
+- [Elasticsearch — Index statistics](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-stats): docs, refresh, merge, segments metrics, and primaries/total scopes.
+- [Elasticsearch — Index segments](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-segments): inspect individual Lucene segments, `committed`, and `search`.
+- [Elasticsearch — CAT segments](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cat-segments): inspect segments in the terminal.
+- [Elasticsearch — Force merge API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-forcemerge): impact and limits when merging write-stopped indices.
+- [Elasticsearch — Tune for indexing speed](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/indexing-speed): applying refresh interval and Bulk in ingestion workloads.
 
-**Ghi nhớ:** **refresh** quyết định thời điểm thay đổi được tìm thấy qua search; **merge** hợp nhất Lucene segment và có thể thu hồi dữ liệu đã xóa; **flush** là hoạt động commit/translog khác với cả hai. Hãy xác nhận bằng `_count`, `_segments` và chênh lệch thống kê `_stats`, đồng thời đo throughput/latency trên workload đại diện trước khi điều chỉnh hệ thống thật.
+**Remember:** **refresh** determines when changes become searchable; **merge** consolidates Lucene segments and can reclaim deleted data; **flush** handles commits/translog and differs from both. Verify with `_count`, `_segments`, and `_stats` deltas, and measure throughput/latency on representative workloads before tuning production systems.

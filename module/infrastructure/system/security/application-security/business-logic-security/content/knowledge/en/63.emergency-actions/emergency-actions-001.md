@@ -1,71 +1,71 @@
-# Emergency action definition — Định nghĩa hành động khẩn cấp trong nghiệp vụ
+# Emergency action definition — Defining emergency actions in business operations
 
-## 1. Hành động khẩn cấp là gì?
+## 1. What is an emergency action?
 
-Trong chương **Emergency Actions**, một hành động khẩn cấp là một **lệnh nghiệp vụ đã được định nghĩa và cấp quyền theo chính sách riêng**, được sử dụng khi có tình huống cần can thiệp nhanh để hạn chế thiệt hại hoặc duy trì một chức năng thiết yếu. Lệnh này có thể rút ngắn hoặc thay thế một bước trong luồng thông thường, nhưng vẫn phải có chủ thể, phạm vi, điều kiện thực hiện, hiệu ứng và dấu vết rõ ràng.
+In the **Emergency Actions** chapter, an emergency action is a **business command defined and authorized under a dedicated policy**, used when rapid intervention is needed to limit damage or sustain an essential function. This command may shorten or replace a step in the normal flow, but it must still have a clear actor, scope, execution conditions, effect, and audit trail.
 
-Ví dụ, khi phát hiện hệ thống đang phát sinh lệnh xuất hàng trùng, người trực sự cố có thể được phép tạm dừng tiếp nhận lệnh xuất mới tại một kho cụ thể mà không chờ đủ hai người phê duyệt trước. Chính sách có thể chuyển bước xác nhận thứ hai sang hậu kiểm, trong khi vẫn bắt buộc xác thực người thao tác, kiểm tra đúng kho, ghi lý do và lưu hiệu ứng duy nhất.
+For example, when detecting that the system is generating duplicate fulfillment orders, the on-call operator may be permitted to pause accepting new fulfillment orders at a specific warehouse without waiting for two prior approvals. The policy can defer the second confirmation step to post-execution review, while still requiring actor authentication, verification of the exact warehouse, recording of a reason, and persistence of a single effect.
 
-Không thể định nghĩa tính khẩn cấp chỉ bằng một cờ `emergency=true`, tên vai trò `ADMIN` hoặc một ô nhập lý do. Nếu những dữ liệu đó làm vô hiệu hóa mọi kiểm tra, hệ thống đã tạo ra một đường bỏ qua logic nghiệp vụ mà người dùng có thể chủ động khai thác.
+Emergency status cannot be defined merely by a `emergency=true` flag, an `ADMIN` role name, or a reason input field. If those inputs disable all checks, the system has created a business logic bypass that users can actively exploit.
 
-Bài học tập trung vào định nghĩa có thể thực thi của hành động khẩn cấp, trong phạm vi bảo vệ business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử tấn công logic. Các chính sách và thời hạn trong ví dụ là giả định phục vụ thiết kế phần mềm.
+This lesson focuses on the executable definition of an emergency action, within the scope of protecting business invariants, state machines, object-level authorization, transactions, idempotency, and logic attack testing. The policies and time limits in the examples are hypothetical for software design purposes.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt hành động khẩn cấp với thao tác quản trị và cơ chế cấp quyền khẩn cấp.
-- Mô tả chính xác điều kiện kích hoạt, phạm vi và ngoại lệ được phép.
-- Xác định các bất biến vẫn phải giữ khi có ngoại lệ luồng duyệt.
-- Tách thời hạn quyền khẩn cấp khỏi thời gian tồn tại của hiệu ứng nghiệp vụ.
-- Thiết kế vòng đời, thực thi nguyên tử, chống trùng và hậu kiểm.
-- Xây dựng tình huống kiểm thử nhằm ngăn việc biến ngoại lệ thành quyền thường trực.
+- Distinguish emergency actions from administrative operations and emergency access grant mechanisms.
+- Accurately describe trigger conditions, scope, and permitted exceptions.
+- Identify invariants that must still hold when an approval flow exception applies.
+- Separate emergency authority duration from the lifetime of the business effect.
+- Design the lifecycle, atomic execution, deduplication, and post-execution review.
+- Construct test scenarios to prevent turning an exception into permanent privilege.
 
-## 2. Phân biệt những khái niệm dễ bị trộn lẫn
+## 2. Distinguishing easily confused concepts
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Thao tác quản trị thông thường | Thực hiện công việc theo quyền và quy trình thường lệ | Cập nhật cấu hình trong một thay đổi đã được duyệt |
-| Hành động khẩn cấp | Tạo một hiệu ứng nghiệp vụ cụ thể theo chính sách sự cố | Tạm dừng lệnh xuất mới cho kho đang bị phát sinh lệnh trùng |
-| Cấp quyền khẩn cấp, thường gọi là break-glass access | Cấp một quyền hạn chế để xử lý sự cố khi điều kiện đặc biệt thỏa mãn | Cho người trực quyền dùng lệnh tạm dừng trong một cửa sổ ngắn |
-| Công tắc vận hành | Cơ chế kỹ thuật bật hoặc tắt một hành vi | Một gate ngăn tiếp nhận lệnh xuất mới |
-| Quy trình xử lý sự cố | Điều phối phát hiện, can thiệp, phục hồi và đánh giá | Xác nhận sự cố, dừng phát sinh, xử lý lệnh trùng, mở lại có kiểm soát |
+| Normal administrative operation | Perform work under regular permissions and procedures | Update configuration within an approved change |
+| Emergency action | Create a specific business effect under an incident policy | Pause new fulfillment orders for a warehouse generating duplicate orders |
+| Emergency access grant, often called break-glass access | Grant a restricted permission to handle an incident when special conditions are met | Grant the on-call operator permission to use the pause command within a short window |
+| Operational kill switch | Technical mechanism to enable or disable a behavior | A gate that stops accepting new fulfillment orders |
+| Incident response process | Coordinate detection, intervention, recovery, and evaluation | Confirm the incident, stop generation, handle duplicate orders, reopen under control |
 
-Một hành động khẩn cấp có thể dùng quyền trực sẵn có mà không cần cấp thêm quyền break-glass. Ngược lại, được cấp quyền khẩn cấp không có nghĩa được thực hiện mọi hành động quản trị. Công tắc vận hành chỉ là một cách hiện thực hiệu ứng; nó chưa mô tả ai được bật, khi nào được bật hay khi nào được mở lại.
+An emergency action may use pre-existing on-call permissions without granting additional break-glass access. Conversely, being granted emergency access does not mean being allowed to perform all administrative actions. An operational switch is only one way to implement an effect; it does not describe who may turn it on, when it may be turned on, or when it may be reopened.
 
-Những phân biệt này giúp tránh một thiết kế quá rộng như “khi incident đang mở thì mọi kiểm tra đều được bỏ qua”. Tình trạng sự cố chỉ là một dữ kiện trong chính sách, không tự trở thành nguồn quyền vô hạn.
+These distinctions help avoid overly broad designs such as “when an incident is open, all checks are bypassed”. Incident status is only one input to the policy, and does not automatically become a source of unlimited authority.
 
-## 3. Một định nghĩa đầy đủ cần những thành phần nào?
+## 3. What components does a complete definition need?
 
-Một định nghĩa hữu ích phải đủ rõ để backend quyết định cho phép hoặc từ chối và để người kiểm tra sau này giải thích được quyết định đó.
+A useful definition must be clear enough for the backend to decide whether to allow or deny, and for a later reviewer to explain that decision.
 
-| Thành phần | Nội dung phải xác định |
+| Component | Content to specify |
 | --- | --- |
-| Định danh và phiên bản | Hành động nào, áp dụng phiên bản chính sách nào |
-| Mục đích | Thiệt hại hoặc rủi ro nào cần chặn, kết quả mong muốn là gì |
-| Điều kiện kích hoạt | Tình trạng sự cố, loại đối tượng và tín hiệu nào đủ điều kiện |
-| Chủ thể được phép | Ai có quyền kích hoạt hoặc sử dụng; có cần mức xác thực bổ sung không |
-| Phạm vi đối tượng | Tenant, kho, dự án, tài nguyên hoặc tập đối tượng cụ thể |
-| Tiền điều kiện | Trạng thái và dữ liệu nào phải còn đúng tại điểm thực thi |
-| Ngoại lệ cho phép | Chính xác kiểm tra hoặc bước nào được thay thế hay trì hoãn |
-| Bất biến được bảo vệ | Những điều kiện không được vi phạm khi tạo hiệu ứng |
-| Hiệu ứng | Thay đổi dữ liệu hoặc chuyển trạng thái cụ thể, kể cả giới hạn của nó |
-| Thời hạn quyền | Từ lúc nào đến lúc nào người được phép có thể tạo hành động mới |
-| Trùng lặp và tranh chấp | Cách xử lý retry, nhiều người cùng thao tác và các lệnh đối nghịch |
-| Audit và hậu kiểm | Bằng chứng nào phải lưu, ai đánh giá và xử lý kết quả thế nào |
-| Khôi phục | Điều kiện và thẩm quyền thực hiện hành động tiếp theo hoặc mở lại |
+| Identifier and version | Which action, and which policy version applies |
+| Purpose | Which damage or risk must be blocked, and what the desired outcome is |
+| Trigger conditions | Which incident status, object type, and signals qualify |
+| Authorized actor | Who has permission to trigger or use it; whether additional authentication assurance is required |
+| Object scope | Specific tenant, warehouse, project, resource, or object set |
+| Preconditions | Which state and data must still be valid at the execution point |
+| Permitted exception | Exactly which check or step is replaced or deferred |
+| Protected invariants | Conditions that must not be violated when creating the effect |
+| Effect | Specific data change or state transition, including its boundaries |
+| Authority lifetime | From what time to what time an authorized user may initiate new actions |
+| Duplication and contention | How to handle retries, concurrent actors, and conflicting commands |
+| Audit and post-execution review | What evidence must be stored, who evaluates it, and how findings are handled |
+| Recovery | Conditions and authority to execute follow-up actions or reopen |
 
-Không chỉ viết “có thể bỏ qua phê duyệt khi khẩn cấp”. Cần nói rõ, ví dụ: “người trực đủ điều kiện có thể tạm dừng tiếp nhận lệnh xuất mới tại một kho bị ảnh hưởng; chỉ bước phê duyệt thứ hai trước thực thi được chuyển sang hậu kiểm; không cấp quyền hủy các lệnh đã thực hiện hoặc sửa số liệu tồn kho”.
+Do not simply write “approval may be skipped in an emergency”. State it explicitly, for example: “an eligible on-call operator may pause accepting new fulfillment orders at an affected warehouse; only the second pre-execution approval step is deferred to post-execution review; no permission is granted to cancel already executed orders or modify inventory figures”.
 
-Lý do và incident ID giúp truy nguyên nhưng không tự chứng minh người gọi có quyền. Backend phải xác minh incident có tồn tại, thuộc phạm vi phù hợp, đang ở trạng thái được chính sách công nhận và có liên hệ hợp lệ với đối tượng cần can thiệp.
+The reason and incident ID aid traceability but do not by themselves prove the caller is authorized. The backend must verify that the incident exists, belongs to the appropriate scope, is in a state recognized by policy, and has a valid relationship to the target object.
 
-## 4. Ví dụ định nghĩa: tạm dừng lệnh xuất mới tại một kho
+## 4. Definition example: pausing new fulfillment orders at a warehouse
 
-### 4.1. Bối cảnh và mục tiêu
+### 4.1. Context and objective
 
-Giả sử tenant T1 có kho W1. Một sự cố I được xác nhận đang tạo lệnh xuất trùng. Mục tiêu can thiệp là **ngăn các quyết định xuất mới** cho W1 trong hệ thống điều phối, để đội xử lý có thể điều tra và ngăn thiệt hại tăng thêm.
+Suppose tenant T1 has warehouse W1. A confirmed incident I is generating duplicate fulfillment orders. The intervention objective is to **prevent new fulfillment decisions** for W1 in the orchestration system, so the response team can investigate and stop further damage.
 
-Hành động được định danh là `PAUSE_NEW_FULFILLMENT`. Nó không có nghĩa đã thu hồi các kiện hàng đang trên đường, hủy mọi lệnh cũ hoặc sửa lại số hàng đã xuất. Các kết quả đó cần hành động khác và bằng chứng tương ứng.
+The action is identified as `PAUSE_NEW_FULFILLMENT`. It does not mean recalling parcels already in transit, canceling all old orders, or adjusting shipped inventory counts. Those outcomes require separate actions and corresponding evidence.
 
-### 4.2. Hợp đồng minh họa
+### 4.2. Illustrative contract
 
 ```text
 Policy: emergency.pause-new-fulfillment
@@ -73,76 +73,75 @@ Version: 1
 Action: PAUSE_NEW_FULFILLMENT
 
 Trigger:
-  Incident được xác minh thuộc loại phát sinh lệnh xuất trùng.
-  Incident còn cho phép can thiệp và liên quan đúng kho.
+  Incident is verified as generating duplicate fulfillment orders.
+  Incident still permits intervention and relates to the exact warehouse.
 
 Actor:
-  Người trực được cấp quyền containment cho tenant và kho đó.
-  Phiên xác thực đạt mức yêu cầu của chính sách.
+  On-call operator granted containment permission for that tenant and warehouse.
+  Authentication session meets the level required by policy.
 
 Scope:
-  Một tenant và một warehouseId cụ thể.
+  One specific tenant and one specific warehouseId.
 
 Allowed exception:
-  Có thể trì hoãn phê duyệt thứ hai sang bước hậu kiểm.
+  Second approval may be deferred to the post-execution review step.
 
 Protected conditions:
-  Không bỏ xác thực, kiểm tra phạm vi, tính duy nhất hiệu ứng hoặc audit bắt buộc.
-  Không sửa tồn kho hoặc hủy bằng chứng nghiệp vụ để thực hiện lệnh dừng.
+  Do not bypass authentication, scope checks, effect uniqueness, or mandatory audit.
+  Do not alter inventory or delete business evidence to execute the pause command.
 
 Effect:
-  Đặt gate tiếp nhận quyết định xuất mới của kho sang PAUSED.
+  Set the warehouse's gate for accepting new fulfillment decisions to PAUSED.
 
 Authority lifetime:
-  Quyền can thiệp được cấp tối đa 10 phút trong ví dụ.
+  Intervention authority is granted for at most 10 minutes in this example.
 
 Effect lifetime:
-  Gate giữ trạng thái PAUSED cho đến khi một lệnh RESUME hợp lệ được thực hiện.
+  The gate remains PAUSED until a valid RESUME command is executed.
 
 Review:
-  Tạo nghĩa vụ hậu kiểm và tham chiếu hiệu ứng ngay trong lần thực thi.
+  Create a post-execution review obligation and effect reference within the same execution.
 ```
 
-Đây là đặc tả minh họa, không phải cú pháp cấu hình của một thư viện. Định nghĩa thực tế còn phải nêu cách xác minh đối tượng, trạng thái cho phép và mức xác thực cụ thể của hệ thống.
+This is an illustrative specification, not the configuration syntax of any library. A real definition must also specify how objects are verified, allowed states, and the system's concrete authentication level.
 
-### 4.3. Quyền hết hạn không đồng nghĩa tự mở lại nghiệp vụ
+### 4.3. Authority expiration does not mean automatically reopening operations
 
-Quyền 10 phút giới hạn cửa sổ tạo **hành động mới**. Khi cửa sổ đó kết thúc, người trực không thể tiếp tục dùng grant cũ để dừng thêm kho hoặc thực hiện lệnh khác.
+The 10-minute authority limits the window for creating **new actions**. Once that window ends, the on-call operator cannot continue using the old grant to pause additional warehouses or execute other commands.
 
-Hiệu ứng đã tạo có vòng đời riêng. Nếu gate tự mở lại chỉ vì grant hết hạn trong khi sự cố chưa được xử lý, hệ thống có thể tiếp tục phát sinh lệnh trùng. Vì vậy, ví dụ yêu cầu một lệnh `RESUME_NEW_FULFILLMENT` độc lập, có tiền điều kiện và quyền riêng.
+The created effect has its own lifecycle. If the gate automatically reopens solely because the grant expired while the incident has not been resolved, the system may resume generating duplicate orders. Therefore, the example requires an independent `RESUME_NEW_FULFILLMENT` command with its own preconditions and authority.
 
-Một hệ thống có thể thiết kế một biện pháp tạm thời tự hết hiệu lực nếu nghiệp vụ yêu cầu. Khi đó phải đặc tả rõ hiệu ứng tự phục hồi, điều kiện an toàn và cách xử lý khi sự cố chưa kết thúc. Không suy ra hành vi đó từ TTL của quyền.
+A system may design a temporary measure that auto-expires if business rules require it. In that case, the auto-recovery effect, safety conditions, and handling when the incident is still ongoing must be explicitly specified. Do not infer that behavior from the authority TTL.
 
-## 5. Ngoại lệ có giới hạn và các bất biến được giữ
+## 5. Bounded exceptions and preserved invariants
 
-### 5.1. Ngoại lệ phải được gọi tên
+### 5.1. Exceptions must be explicitly named
 
-Trong ví dụ, ngoại lệ là **trì hoãn phê duyệt thứ hai**. Điều này khác với các hành vi sau:
+In the example, the exception is **deferring the second approval**. This is different from the following behaviors:
 
-- Tự khai quyền người trực hoặc tenant trong body.
-- Chọn một kho không liên quan sự cố.
-- Dùng cùng quyền để đổi giá, cấp vai trò hoặc sửa tồn kho.
-- Bỏ audit, xóa lịch sử hoặc biến request trùng thành hiệu ứng mới.
-- Đổi incident hoặc phạm vi sau khi nhận phê duyệt mà không kiểm tra lại.
+- Self-declaring operator permissions or tenant in the request body.
+- Selecting a warehouse unrelated to the incident.
+- Using the same authority to change prices, assign roles, or modify inventory.
+- Skipping audit, deleting history, or turning a duplicate request into a new effect.
+- Changing the incident or scope after receiving approval without re-checking.
 
-Chính sách nên biểu diễn ngoại lệ theo tập giá trị được công bố, chẳng hạn `DEFER_SECOND_APPROVAL`. Không nhận một danh sách tự do như `skipChecks=["authorization", "audit"]` từ client.
+Policy should represent exceptions using a published set of values, such as `DEFER_SECOND_APPROVAL`. Do not accept a free-form list like `skipChecks=["authorization", "audit"]` from the client.
 
-### 5.2. Các bất biến của ví dụ
+### 5.2. Example invariants
 
 ```text
-Mỗi hành động có actor thật, incident, tenant và kho có thẩm quyền.
-Chỉ được áp dụng hành động có trong định nghĩa và phạm vi grant.
-Không tiếp nhận quyết định xuất mới sau khi gate PAUSED có hiệu lực.
-Không tạo hai hiệu ứng cùng một ý định nghiệp vụ do retry.
-Mọi thay đổi gate có thể truy về một bản ghi quyết định đã commit.
-Hết hạn hoặc thu hồi quyền không bị hiểu thành lệnh mở lại gate.
+Every action has a real actor, incident, tenant, and authorized warehouse.
+Only actions present in the definition and grant scope may be applied.
+No new fulfillment decisions are accepted once the PAUSED gate takes effect.
+Do not create two effects for the same business intent due to retries.
+Every gate change can be traced back to a committed decision record.
+Authority expiration or revocation is not interpreted as a command to reopen the gate.
 ```
 
-Những bất biến về dữ liệu miền khác cũng vẫn áp dụng khi hành động tác động đến miền đó: bảo toàn lượng, không tiêu thụ vượt phần được phép, nội dung đã duyệt khớp nội dung thực hiện và quyền theo đối tượng. Nếu một nghiệp vụ điều chỉnh cần thay đổi số liệu, phải có mô hình điều chỉnh có dấu vết; không dùng nhãn khẩn cấp để ghi tùy ý.
+Other domain data invariants also continue to apply when an action touches that domain: quantity conservation, not consuming beyond the permitted allowance, approved content matching executed content, and object-level authorization. If an adjustment operation needs to alter figures, there must be an auditable adjustment model; do not use an emergency label to write arbitrarily.
 
-### 5.3. Quyền khẩn cấp là quyền riêng, không phải hợp quyền tùy ý
+### 5.3. Emergency permission is a distinct permission, not an arbitrary union of permissions
 
-Người trực có thể không có quyền thao tác thông thường mà hành động khẩn cấp thay thế. Backend phải kiểm tra **quyền khẩn cấp được cấp rõ ràng** cho hành động đó, thay vì yêu cầu ngầm cả hai cơ chế hoặc bỏ toàn bộ kiểm tra.
+The on-call operator might not hold the normal operational permission that the emergency action replaces. The backend must check an **explicitly granted emergency permission** for that action, rather than implicitly requiring both mechanisms or skipping all checks.
 
-Ở chiều ngược lại, có vai trò quản trị rộng không tự chứng minh có quyền sử dụng ngoại lệ khẩn cấp. Một quyền dừng kho cũng không tự bao gồm quyền mở lại kho. Phạm vi, giới hạn và căn cứ của từng lệnh cần được xác định riêng.
-
+Conversely, holding a broad administrative role does not by itself prove permission to use an emergency exception. Permission to pause a warehouse also does not automatically include permission to reopen the warehouse. The scope, limits, and basis of each command must be defined separately.

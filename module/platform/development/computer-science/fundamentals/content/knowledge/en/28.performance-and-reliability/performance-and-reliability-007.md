@@ -1,77 +1,77 @@
-# Cache, tính cục bộ và bài toán vô hiệu hóa dữ liệu cũ
+# Caching, Locality, and the Stale Data Invalidation Problem
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cache hoạt động như một lớp lưu bản sao và phân biệt **cache hit**, **cache miss**, nguồn dữ liệu có thẩm quyền (*source of truth*).
-2. Liên hệ **tính cục bộ theo thời gian** và **tính cục bộ theo không gian** với bộ nhớ CPU, truy cập đĩa, cơ sở dữ liệu và ứng dụng web.
-3. Ước lượng lợi ích và chi phí của cache bằng độ trễ, tỷ lệ hit, dung lượng, tỷ lệ miss và mức tải lên hệ thống phía sau.
-4. Lựa chọn chính sách điền cache, thay thế, hết hạn và cập nhật theo nhu cầu về hiệu năng lẫn độ mới của dữ liệu.
-5. Phân tích lỗi **dữ liệu cũ (stale data)** do cập nhật, xóa, đồng thời và truyền sự kiện chậm; nêu cách giảm rủi ro và kiểm thử.
+1. Explain how a cache operates as a copy layer and distinguish **cache hit**, **cache miss**, and **source of truth**.
+2. Connect **temporal locality** and **spatial locality** to CPU memory, disk access, databases, and web applications.
+3. Estimate cache benefits and costs using latency, hit ratio, capacity, miss rate, and backend load.
+4. Select population, eviction, expiration, and update policies balancing performance with data freshness requirements.
+5. Analyze **stale data** bugs caused by updates, deletions, concurrency, and delayed event propagation; state risk mitigations and tests.
 
-Bài thuộc chương **Hiệu năng và tin cậy** của học phần **Nền tảng khoa học máy tính (COMPUTER_SCIENCE_FUNDAMENTALS)**. Các khái niệm kết nối tư duy thuật toán, cấu trúc dữ liệu, hệ điều hành, mạng và cơ sở dữ liệu với cách chương trình hoạt động trong thực tế.
+This lesson belongs to the **Performance and Reliability** chapter of **Computer Science Fundamentals (COMPUTER_SCIENCE_FUNDAMENTALS)**. The concepts link algorithmic thinking, data structures, operating systems, networking, and databases with how programs behave in production.
 
-## 1. Vì sao phải dùng cache?
+## 1. Why use a cache?
 
-Hãy xét trang thông tin một sản phẩm. Mỗi lần người dùng mở trang, máy chủ có thể cần truy vấn tên, mô tả, ảnh, giá bán và số lượng hàng còn lại. Nếu một triệu lượt xem cùng yêu cầu một thông tin ít thay đổi, việc liên tục tính toán hoặc truy vấn dữ liệu giống nhau sẽ tốn CPU, I/O, băng thông và thời gian.
+Consider a product detail page. Every time a user opens the page, the server may need to query the name, description, images, price, and remaining stock. If one million views request the same rarely changing details, repeatedly recomputing or querying identical data wastes CPU, I/O, bandwidth, and time.
 
-**Cache** lưu tạm kết quả đã có để lần truy cập tiếp theo có thể dùng lại nhanh hơn. Đây thường là **bản sao** của dữ liệu hoặc kết quả tính toán; dữ liệu gốc vẫn do một thành phần khác quản lý.
+A **cache** temporarily stores previously obtained results so subsequent accesses can reuse them faster. It is typically a **copy** of data or computation results; original authoritative data remains managed elsewhere.
 
-Ví dụ:
+Example:
 
-- **Nguồn có thẩm quyền:** bảng sản phẩm trong cơ sở dữ liệu.
-- **Cache:** bản sao thông tin sản phẩm trong RAM của dịch vụ hoặc hệ thống cache dùng chung.
-- **Cache hit:** đã có bản sao hợp lệ theo chính sách cache; trả về nhanh.
-- **Cache miss:** không có bản sao dùng được; truy cập nguồn có thẩm quyền rồi có thể lưu kết quả.
-- **Stale data:** cache trả dữ liệu đã lỗi thời so với trạng thái mới nhất của nguồn.
+- **Source of truth:** the products table in the database.
+- **Cache:** copies of product details in service RAM or a shared cache system.
+- **Cache hit:** a valid copy exists per cache policy; returned quickly.
+- **Cache miss:** no usable copy exists; fetch from the source of truth and optionally store the result.
+- **Stale data:** the cache returns outdated data relative to the latest source state.
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] --> A[Dịch vụ ứng dụng]
-    A -->|1. Tra khóa| C[(Cache)]
-    C -->|Hit: trả dữ liệu| A
-    A -->|Miss: đọc nguồn| D[(Cơ sở dữ liệu)]
-    D -->|Kết quả| A
-    A -->|Điền cache| C
+    U[User] --> A[Application service]
+    A -->|1. Lookup key| C[(Cache)]
+    C -->|Hit: return data| A
+    A -->|Miss: read source| D[(Database)]
+    D -->|Result| A
+    A -->|Populate cache| C
 ~~~
 
-Sơ đồ minh họa luồng **cache-aside**: ứng dụng tự kiểm tra cache rồi đọc cơ sở dữ liệu khi miss. Trong trường hợp hit, mũi tên đọc từ cơ sở dữ liệu không diễn ra.
+The diagram illustrates the **cache-aside** flow: the application checks the cache itself and reads the database on a miss. On a hit, the database read arrow never occurs.
 
-Cache đánh đổi **bộ nhớ và độ phức tạp đồng bộ** lấy tốc độ. Mục tiêu không phải để mọi dữ liệu luôn nằm trong cache, mà là giảm chi phí truy cập trung bình và bảo vệ thành phần đắt hơn mà vẫn đáp ứng yêu cầu về tính đúng đắn.
+Caching trades **memory and synchronization complexity** for speed. The goal is not keeping all data in cache forever, but cutting average access cost and shielding expensive components while still satisfying correctness requirements.
 
-## 2. Tính cục bộ: lý do cache thường có hiệu quả
+## 2. Locality: why caching usually works
 
-Một chương trình hiếm khi truy cập tất cả dữ liệu với xác suất như nhau. Các yêu cầu thường tập trung vào một nhóm nhỏ dữ liệu hoặc các vị trí nằm gần nhau. Đó là **tính cục bộ (locality)**.
+Programs rarely access all data with uniform probability. Requests tend to cluster around a small subset of items or nearby addresses. That property is **locality**.
 
-### 2.1. Cục bộ theo thời gian (temporal locality)
+### 2.1. Temporal locality
 
-Nếu một mục vừa được dùng, khả năng nó được dùng lại trong thời gian gần có thể cao.
+If an item was just used, the likelihood it will be used again soon can be high.
 
-Ví dụ:
+Examples:
 
-- Người dùng mở cùng trang sản phẩm nhiều lần.
-- Một vòng lặp liên tục đọc biến đếm hoặc cùng phần tử cấu hình.
-- Nhiều yêu cầu cùng hỏi tỷ giá, danh mục hàng hóa hay trang chủ.
-- Trình biên dịch hoặc cơ sở dữ liệu thực hiện lặp lại một thao tác trên cùng cấu trúc.
+- Users opening the same product page repeatedly.
+- A loop continually reading a counter or the same config entry.
+- Many requests asking for exchange rates, product catalogs, or the homepage.
+- A compiler or database repeating operations on the same structure.
 
-Một cache có giới hạn dung lượng thường ưu tiên giữ những mục được truy cập gần đây vì giả thuyết cục bộ theo thời gian, dù quy luật này không đúng với mọi tải công việc.
+Capacity-bounded caches often prioritize retaining recently accessed items based on temporal locality, though this pattern does not hold for every workload.
 
-### 2.2. Cục bộ theo không gian (spatial locality)
+### 2.2. Spatial locality
 
-Nếu chương trình vừa truy cập một địa chỉ, có khả năng nó sẽ sớm truy cập các địa chỉ gần đó.
+If a program just accessed an address, it is likely to access nearby addresses soon.
 
-Ví dụ: khi duyệt tuần tự mảng trong bộ nhớ, CPU có thể lấy cả **cache line** chứa nhiều phần tử liên tiếp. Những phần tử kế tiếp vì thế đã ở gần bộ xử lý.
+Example: when scanning a contiguous array in memory, the CPU can load an entire **cache line** holding multiple adjacent elements. Subsequent elements are therefore already close to the processor.
 
 ~~~c
-// Ví dụ mảng hai chiều kiểu C được lưu theo thứ tự hàng (row-major).
+// Example 2D C-style array stored in row-major order.
 for (int row = 0; row < ROWS; row++) {
     for (int col = 0; col < COLS; col++) {
-        total += a[row][col];  // Duyệt liên tiếp trong mỗi hàng.
+        total += a[row][col];  // Contiguous traversal within each row.
     }
 }
 
-// Đổi thứ tự hai vòng lặp có thể tạo nhiều bước nhảy trong bộ nhớ.
+// Swapping the loop order can introduce large strides across memory.
 for (int col = 0; col < COLS; col++) {
     for (int row = 0; row < ROWS; row++) {
         total += a[row][col];
@@ -79,62 +79,62 @@ for (int col = 0; col < COLS; col++) {
 }
 ~~~
 
-Với mảng lớn vượt khả năng chứa của cache, cách duyệt theo hàng thường tận dụng cục bộ không gian tốt hơn. Mức chênh lệch thực tế phụ thuộc kích thước mảng, cache line, bộ tiền nạp dữ liệu (*prefetcher*), trình biên dịch và phần cứng; cần đo thay vì khẳng định mọi lần chạy đều nhanh hơn.
+For large arrays exceeding cache capacity, row-wise traversal typically leverages spatial locality better. Actual speed differences depend on array dimensions, cache line size, hardware *prefetchers*, compiler, and CPU; measure rather than assuming every run behaves identically.
 
-### 2.3. Cục bộ xuất hiện ở nhiều tầng
+### 2.3. Locality appears across many layers
 
-| Tầng | Dữ liệu được lưu gần nơi sử dụng | Lợi ích hoặc lưu ý |
+| Layer | Data stored near point of use | Benefits or notes |
 |---|---|---|
-| CPU L1/L2/L3 | Cache line của bộ nhớ chính | Giảm thời gian chờ truy cập RAM; phần lớn do phần cứng quản lý. |
-| Hệ điều hành | Trang tệp trong page cache | Giảm lần đọc đĩa; không đồng nghĩa dữ liệu đã được ghi bền vững xuống đĩa. |
-| Cơ sở dữ liệu | Trang dữ liệu, chỉ mục trong buffer pool; đôi khi cache kết quả | Giảm I/O hoặc tính toán lặp; phụ thuộc cấu hình và kiểu truy vấn. |
-| Dịch vụ ứng dụng | Đối tượng, cấu hình, kết quả truy vấn | Tránh tính toán hoặc gọi dịch vụ phía sau; cần chính sách hết hạn. |
-| Cache phân tán | Các bản sao ở bộ nhớ của hệ thống như Redis | Chia sẻ dữ liệu giữa nhiều tiến trình; phát sinh chi phí mạng và vận hành. |
-| Trình duyệt/CDN | Tệp tĩnh, phản hồi HTTP | Giảm độ trễ tới người dùng và lưu lượng vào máy chủ gốc; có nhiều bản sao cần đồng bộ. |
+| CPU L1/L2/L3 | Cache lines of main memory | Cuts RAM wait latency; largely managed by hardware. |
+| Operating system | File pages in page cache | Reduces disk reads; does not mean data is durably flushed to disk. |
+| Database | Data/index pages in buffer pool; sometimes query caches | Cuts I/O or repeated computation; depends on config and query patterns. |
+| Application service | Objects, configs, query results | Avoids recomputation or downstream calls; requires expiration policies. |
+| Distributed cache | In-memory copies in systems like Redis | Shared across processes; adds network and operational overhead. |
+| Browser/CDN | Static files, HTTP responses | Cuts user latency and origin traffic; multiple replicas need sync. |
 
-Cần phân biệt hai nghĩa thường gặp: **cache line** của CPU phục vụ tính cục bộ ở mức địa chỉ; **cache key** của ứng dụng phục vụ việc tra cứu một mục dữ liệu logic. Cả hai đều khai thác khả năng dùng lại nhưng có cơ chế và rủi ro khác nhau.
+Distinguish two common terms: CPU **cache lines** exploit address-level locality; application **cache keys** look up logical data items. Both exploit reuse, yet carry different mechanisms and risks.
 
-## 3. Cache có thực sự làm hệ thống nhanh hơn?
+## 3. Does caching actually make a system faster?
 
-Giả sử:
+Suppose:
 
-- Xác suất hit là \(h\).
-- Một hit mất \(T_h\) mili giây.
-- Một miss, tính cả việc truy cập nguồn, mất \(T_m\) mili giây.
+- Hit probability is \(h\).
+- A hit takes \(T_h\) milliseconds.
+- A miss, including fetching from source, takes \(T_m\) milliseconds.
 
-Độ trễ trung bình xấp xỉ:
+Approximate average latency:
 
 \[
 T_{\mathrm{avg}} = hT_h + (1-h)T_m
 \]
 
-Nếu \(h=0{,}90\), \(T_h=2\) ms và \(T_m=50\) ms:
+If \(h=0.90\), \(T_h=2\) ms, and \(T_m=50\) ms:
 
 \[
-T_{\mathrm{avg}} = 0{,}9 \times 2 + 0{,}1 \times 50 = 6{,}8\ \mathrm{ms}
+T_{\mathrm{avg}} = 0.9 \times 2 + 0.1 \times 50 = 6.8\ \mathrm{ms}
 \]
 
-Đây là mô hình đơn giản, giả định đo trong cùng điều kiện và độ trễ miss đã bao gồm công việc liên quan. Trong thực tế còn có chi phí kiểm tra cache, tuần tự hóa, mạng, ghi cache và tranh chấp tài nguyên.
+This is a simplified model assuming uniform measurement conditions and that miss latency covers related work. Real systems also pay cache-check, serialization, network, cache-write, and resource-contention costs.
 
-Với **10.000 yêu cầu/giây** và tỷ lệ hit 90%, phía sau vẫn nhận khoảng **1.000 miss/giây**. Nếu cơ sở dữ liệu chỉ chịu được 500 truy vấn/giây, cache chưa đủ bảo vệ hệ thống dù độ trễ trung bình trông tốt.
+At **10,000 requests/second** and a 90% hit rate, the backend still receives roughly **1,000 misses/second**. If the database handles only 500 queries/second, the cache does not adequately protect the system even though average latency looks great.
 
-Ba hệ quả cần nhớ:
+Three takeaways to remember:
 
-1. **Hit ratio cao chưa chắc là hệ thống tốt.** Có thể phần lớn hit là các yêu cầu rẻ, còn các yêu cầu đắt vẫn miss.
-2. **Độ trễ p95/p99 có thể vẫn cao.** Nếu 10% yêu cầu miss và miss chậm, một phần đáng kể các phân vị đuôi sẽ phản ánh độ trễ miss.
-3. **Warm cache khác cold cache.** Khi khởi động lại hoặc xóa nhiều khóa, các miss đồng thời có thể tạo đột biến tải lên cơ sở dữ liệu.
+1. **High hit ratio does not guarantee a healthy system.** Hits may mostly cover cheap requests while expensive ones still miss.
+2. **p95/p99 latency can remain high.** If 10% of requests miss and misses are slow, a major portion of tail percentiles reflects miss latency.
+3. **Warm cache differs from cold cache.** On restarts or mass invalidations, simultaneous misses can spike database load.
 
-Đo hiệu quả bằng cả tỷ lệ hit, thời gian hit/miss, dung lượng cache, độ trễ từng phân vị, lưu lượng đến nguồn và tỷ lệ lỗi. Khi đánh giá một thay đổi, hãy so sánh trên tải truy cập có tính đại diện, không chỉ một lần benchmark thuận lợi.
+Measure effectiveness using hit rate, hit/miss durations, cache capacity, percentile latencies, origin traffic, and error rate. Evaluate changes on representative access distributions, not a single favorable benchmark.
 
-## 4. Ba quyết định nền tảng: khóa, chứa gì và giữ bao lâu
+## 4. Three foundational decisions: keys, eviction, and freshness
 
-### 4.1. Chọn khóa cache đúng
+### 4.1. Choosing proper cache keys
 
-**Cache key** phải phân biệt tất cả yếu tố có thể khiến kết quả khác nhau. Ví dụ, kết quả tìm sản phẩm phụ thuộc mã danh mục, bộ lọc, ngôn ngữ, trang, quyền truy cập và đôi khi phiên bản dữ liệu.
+A **cache key** must distinguish every factor that can alter the output. For example, product search results depend on category ID, filters, language, page number, access permissions, and sometimes data version.
 
-Một khóa quá thô như `search:shoes` có thể trả sai kết quả cho yêu cầu khác ngôn ngữ hoặc bộ lọc. Với nội dung cá nhân hóa, quên định danh người dùng hoặc phạm vi quyền còn có thể làm lộ dữ liệu giữa các tài khoản.
+An overly coarse key like `search:shoes` can serve wrong results for another language or filter. For personalized content, omitting user ID or permission scope can leak data across accounts.
 
-Ví dụ khóa có chủ đích:
+Intentional key examples:
 
 ~~~text
 product:42:lang=vi
@@ -142,114 +142,114 @@ search:category=shoes:sort=price_asc:page=2:lang=vi
 account:tenant_7:user_123:permissions_rev=9
 ~~~
 
-Định dạng cụ thể tùy hệ thống; quan trọng là các tham số ảnh hưởng tới dữ liệu và phạm vi truy cập đều được tính tới. Không đặt thông tin nhạy cảm như mật khẩu hay access token trực tiếp vào khóa dễ bị ghi log.
+Exact formatting depends on the system; what matters is including every parameter affecting data and access scope. Never place sensitive values like passwords or access tokens directly in keys likely to be logged.
 
-### 4.2. Chọn dung lượng và chính sách thay thế
+### 4.2. Capacity and replacement policies
 
-Cache có dung lượng hữu hạn. Khi đầy, hệ thống phải loại một số mục (*eviction*):
+Caches have finite capacity. When full, systems must drop entries (*eviction*):
 
-| Chính sách | Ý tưởng | Khi nào phù hợp / giới hạn |
+| Policy | Idea | When suitable / limitations |
 |---|---|---|
-| LRU (Least Recently Used) | Loại mục ít được truy cập gần đây nhất | Tận dụng cục bộ theo thời gian; có thể kém với quét dữ liệu một lần rất lớn. |
-| LFU (Least Frequently Used) | Ưu tiên giữ mục được truy cập nhiều | Hợp với nhóm mục phổ biến ổn định; cần cơ chế giảm ảnh hưởng của lịch sử cũ. |
-| FIFO | Loại mục vào cache sớm nhất | Dễ triển khai nhưng không xét mức độ hữu dụng hiện tại. |
-| TTL | Mục tự hết hạn sau một khoảng thời gian | Giới hạn thời gian sử dụng một mục; **TTL là chính sách hết hạn, không phải một thuật toán eviction theo độ phổ biến**. |
+| LRU (Least Recently Used) | Evicts least recently accessed entry | Exploits temporal locality; can degrade on large one-off scans. |
+| LFU (Least Frequently Used) | Prefers retaining frequently accessed entries | Fits stable hot sets; needs aging to decay stale historical counts. |
+| FIFO | Evicts oldest inserted entry | Easy to implement, ignores current usefulness. |
+| TTL | Entry expires after a fixed duration | Bounds entry lifetime; **TTL is an expiration policy, not a popularity-based eviction algorithm**. |
 
-Các hệ thống thực tế có thể kết hợp TTL và cơ chế thay thế theo dung lượng. TTL ngắn thường giảm nguy cơ dùng dữ liệu cũ nhưng tăng miss; TTL dài cải thiện khả năng hit nhưng kéo dài thời gian tồn tại của bản sao chưa cập nhật.
+Real systems often combine TTLs with capacity-based eviction. Short TTLs lower stale-data exposure but increase misses; long TTLs improve hit rates but prolong the lifetime of outdated copies.
 
-### 4.3. Chọn mức độ mới bắt buộc
+### 4.3. Required freshness
 
-Không có một TTL đúng cho mọi loại dữ liệu:
+No single TTL fits all data:
 
-- Ảnh phiên bản theo tên tệp có thể cache lâu nếu URL đổi khi nội dung đổi.
-- Bài viết hay danh mục ít thay đổi có thể chấp nhận độ trễ cập nhật vài chục giây.
-- Giá khuyến mại cần quy tắc rõ ràng về thời điểm có hiệu lực.
-- **Tồn kho, số dư, quyền truy cập, trạng thái thanh toán** có thể cần đọc hoặc xác nhận lại ở nguồn có thẩm quyền trước thao tác quyết định.
+- Content-hashed images can be cached long-term when URLs change on content updates.
+- Articles or rarely changing catalogs may tolerate tens of seconds of update lag.
+- Promotional prices need crisp rules on effective timestamps.
+- **Inventory, balances, permissions, payment status** may require reading or revalidating directly against the source of truth before critical actions.
 
-**Một cache hit chỉ cho biết mục còn hợp lệ theo *chính sách cache*. Nó không chứng minh dữ liệu giống trạng thái mới nhất của nguồn.** Đó là khác biệt giữa *freshness* và *correctness*.
+**A cache hit only proves an entry is valid under *cache policy*. It does not prove the data matches the source's latest state.** That is the difference between *freshness* and *correctness*.
 
-## 5. Cách điền và cập nhật cache
+## 5. Populating and updating caches
 
 ### 5.1. Cache-aside (lazy loading)
 
-Ứng dụng đọc cache trước. Nếu miss, đọc cơ sở dữ liệu rồi ghi kết quả vào cache.
+The application reads the cache first. On a miss, it reads the database and writes the result to the cache.
 
-- **Ưu điểm:** chỉ lưu dữ liệu được truy cập; tương đối dễ thêm vào ứng dụng sẵn có.
-- **Nhược điểm:** miss đầu tiên chậm; ứng dụng tự xử lý vô hiệu hóa, cạnh tranh ghi và lỗi cache.
-- **Cập nhật thường gặp:** ghi nguồn có thẩm quyền thành công, sau đó xóa khóa liên quan trong cache để lần đọc tiếp theo tải mới.
+- **Pros:** stores only accessed data; relatively easy to add to existing apps.
+- **Cons:** initial misses are slow; app must handle invalidation, write races, and cache outages.
+- **Common update flow:** write to the source of truth successfully, then delete related cache keys so subsequent reads reload fresh data.
 
 ### 5.2. Read-through
 
-Thành phần cache chủ động gọi bộ nạp dữ liệu khi miss; ứng dụng chỉ yêu cầu theo khóa. Điều này gom logic nạp dữ liệu vào một nơi, nhưng vẫn cần quy tắc hết hạn và đồng bộ với cập nhật ở nguồn.
+The cache component itself invokes a data loader on misses; the application requests strictly by key. This centralizes loading logic, yet still requires expiration rules and sync with source updates.
 
-### 5.3. Write-through và write-behind
+### 5.3. Write-through and write-behind
 
-| Kiểu ghi | Hành vi điển hình | Đánh đổi |
+| Write pattern | Typical behavior | Trade-offs |
 |---|---|---|
-| Write-through | Mỗi lần ghi đi qua lớp cache, lớp này cập nhật cache và nguồn theo giao thức đã thiết kế | Dễ duy trì bản sao mới hơn trong một luồng ghi thống nhất; tăng độ trễ ghi; không tự giải quyết mọi ghi ngoài luồng. |
-| Write-behind / write-back | Ghi vào lớp cache trước, đẩy xuống nguồn sau | Có thể tăng tốc ghi nhưng có nguy cơ mất dữ liệu chưa ghi bền vững, sai thứ tự hoặc khó phục hồi. |
-| Cache-aside + invalidate | Ứng dụng cập nhật nguồn, rồi xóa cache | Đơn giản cho nhiều ứng dụng đọc nhiều; tồn tại khoảng thời gian dữ liệu cũ và các race đồng thời. |
+| Write-through | Writes pass through the cache layer, updating cache and source per designed protocol | Easier to keep copies fresher along one unified write path; adds write latency; does not solve out-of-band writes. |
+| Write-behind / write-back | Writes to cache first, flushes to source later | Can speed up writes, yet risks losing unflushed data, ordering bugs, and complex recovery. |
+| Cache-aside + invalidate | App updates source, then deletes cache | Simple for read-heavy apps; leaves a window for stale data and concurrent races. |
 
-Không suy ra rằng write-through luôn bảo đảm nhất quán mạnh. Điều đó còn tùy thứ tự xác nhận, lỗi từng bước, nhiều bản sao, giao dịch và khả năng có tác nhân cập nhật trực tiếp vào cơ sở dữ liệu.
+Do not assume write-through automatically guarantees strong consistency. That depends on acknowledgment order, partial-step failures, replicas, transactions, and whether external actors write directly to the database.
 
-## 6. Vì sao vô hiệu hóa cache khó?
+## 6. Why is cache invalidation hard?
 
-**Vô hiệu hóa (invalidation)** là đánh dấu một bản sao không còn được phép dùng theo chính sách đã chọn. Khó khăn nảy sinh khi dữ liệu được cập nhật ở nhiều nơi và nhiều thao tác chồng lên nhau.
+**Invalidation** marks a cached copy as no longer usable under chosen policy. Difficulty arises when data changes in multiple places and operations overlap concurrently.
 
-### 6.1. Cập nhật và xóa dữ liệu
+### 6.1. Updates and deletions
 
-Giả sử cache đang chứa `product:42 → price=100`, sau đó cơ sở dữ liệu đổi giá thành 120. Nếu không cập nhật hoặc xóa bản sao, ứng dụng vẫn trả 100. Tình huống xóa sản phẩm cũng tương tự: cache có thể tiếp tục hiển thị sản phẩm đã bị xóa.
+Suppose the cache holds `product:42 → price=100`, then the database changes the price to 120. Without updating or deleting the copy, the app keeps returning 100. Deletions behave similarly: the cache may continue showing a deleted product.
 
-Với cập nhật nhiều bảng hoặc dữ liệu tổng hợp, một thay đổi còn có thể ảnh hưởng nhiều khóa: chi tiết sản phẩm, danh sách danh mục, kết quả tìm kiếm, thống kê. Việc xác định **những khóa bị ảnh hưởng** thường phức tạp hơn thao tác xóa khóa.
+With multi-table updates or aggregates, a single mutation can affect many keys: product details, category lists, search results, statistics. Identifying **all affected keys** is often harder than deleting a key.
 
-### 6.2. Race: dữ liệu cũ quay trở lại sau khi đã xóa cache
+### 6.2. Race condition: stale data resurrected after cache deletion
 
-Xét hai yêu cầu đồng thời; ban đầu cơ sở dữ liệu chứa giá 100:
+Consider two concurrent requests; initially the database holds price 100:
 
-| Thứ tự | Yêu cầu A: đọc | Yêu cầu B: cập nhật |
+| Step | Request A: read | Request B: update |
 |---|---|---|
-| 1 | Cache miss; bắt đầu đọc DB và lấy giá **100** | |
-| 2 | Chưa kịp điền cache | DB ghi giá **120** và commit |
-| 3 | | Xóa `product:42` khỏi cache |
-| 4 | Điền cache bằng giá **100** đã đọc trước đó | |
-| 5 | Những người đọc tiếp theo nhận **100** đến khi mục bị thay thế hoặc hết hạn | |
+| 1 | Cache miss; starts reading DB and gets price **100** | |
+| 2 | Has not written cache yet | DB writes price **120** and commits |
+| 3 | | Deletes `product:42` from cache |
+| 4 | Populates cache with price **100** read earlier | |
+| 5 | Subsequent readers receive **100** until evicted or expired | |
 
-Như vậy quy tắc “ghi DB rồi xóa cache” tuy hữu ích vẫn có cửa sổ race. Chỉ thêm TTL giới hạn tuổi của mục theo chính sách, không tạo ra bảo đảm nhất quán tức thì.
+Thus “write DB then delete cache,” though helpful, still has a race window. Adding a TTL alone bounds entry age per policy without guaranteeing immediate consistency.
 
-### 6.3. Phân tán và sự kiện đến chậm
+### 6.3. Distribution and delayed events
 
-Nếu ba máy chủ có cache RAM riêng, xóa tại máy A không tự động xóa ở B và C. Với cache phân tán, các tầng trình duyệt và CDN vẫn có thể giữ bản sao khác. Nếu truyền sự kiện qua hàng đợi, sự kiện có thể đến muộn, lặp lại hoặc sai thứ tự; mạng còn có thể phân hoạch tạm thời.
+If three servers keep separate in-RAM caches, deleting on server A does not automatically delete on B and C. Even with a distributed cache, browsers and CDNs can hold separate copies. When propagating events through queues, messages can arrive late, duplicate, or out of order; networks can also partition temporarily.
 
-Một lỗi nguy hiểm: người dùng bị thu hồi quyền nhưng một bản sao thông tin quyền cũ vẫn cho phép hành động nhạy cảm. Với các quyết định bảo mật, thiết kế phải xác định được điểm kiểm tra có thẩm quyền và quy tắc xử lý khi không thể xác nhận dữ liệu mới.
+A dangerous bug: a user's permissions are revoked, yet a stale cached copy still permits sensitive actions. For security-critical decisions, designs must establish an authoritative check point and rules when freshness cannot be verified.
 
-## 7. Các cách kiểm soát dữ liệu cũ
+## 7. Techniques for controlling stale data
 
-Không phương pháp riêng lẻ nào giải quyết mọi tình huống; cần chọn dựa trên ngưỡng chấp nhận dữ liệu cũ và mô hình lỗi.
+No single method solves every case; choose based on staleness tolerance and failure modes.
 
-| Cách làm | Cơ chế | Giới hạn chính |
+| Approach | Mechanism | Key limitations |
 |---|---|---|
-| TTL | Tự coi mục hết hạn sau thời gian định trước | Có khoảng thời gian dùng bản sao cũ; miss và tải nguồn tăng khi TTL ngắn. |
-| Invalidate khi ghi | Sau khi thay đổi nguồn thành công, xóa các khóa bị ảnh hưởng | Cần tìm đủ khóa, xử lý race và lỗi giữa commit với thao tác xóa. |
-| Cập nhật cache khi ghi | Thay nội dung cache bằng giá trị mới | Có thể bị ghi đè bởi thao tác đồng thời, cập nhật thiếu hoặc sai thứ tự. |
-| Khóa có phiên bản | Đưa số phiên bản hoặc hash nội dung vào khóa, ví dụ `product:42:v8` | Phải biết **phiên bản hiện hành** từ một cơ chế đủ tin cậy; nếu con trỏ phiên bản cũ thì vẫn có thể đọc dữ liệu cũ. |
-| Sự kiện thay đổi | Sau cập nhật, phát sự kiện để các cache liên quan xóa/làm mới | Phải xử lý mất, trễ, trùng, đảo thứ tự và phát lại sự kiện. |
-| Revalidation | Kiểm tra lại với nguồn bằng phiên bản/ETag hoặc truy vấn có điều kiện | Thêm lượt trao đổi; chất lượng phụ thuộc độ tin cậy của thông tin phiên bản. |
-| Bỏ qua cache khi quyết định quan trọng | Xác nhận dữ liệu ở nguồn giao dịch trước khi ra quyết định | Tăng độ trễ và tải nguồn nhưng giúp tránh phụ thuộc vào bản sao cũ. |
+| TTL | Automatically expires entries after preset duration | Allows a stale window; short TTLs raise misses and origin load. |
+| Invalidate on write | Delete affected keys after source update succeeds | Must find all keys, handle races and failures between commit and delete. |
+| Update cache on write | Overwrite cache entry with new value | Can be overwritten by concurrent ops, missed updates, or reordering. |
+| Versioned keys | Embed version number or content hash in key, e.g., `product:42:v8` | Must obtain the **current version** reliably; stale version pointers still serve stale data. |
+| Change events | Emit events after updates so caches delete/refresh | Must handle lost, delayed, duplicate, reordered, and replayed events. |
+| Revalidation | Re-check source via version/ETag or conditional queries | Adds round trips; reliability depends on accurate version metadata. |
+| Bypass cache for critical decisions | Verify state at transactional source before acting | Raises latency and origin load, yet avoids relying on stale copies. |
 
-Một số kỹ thuật bổ trợ:
+Supporting techniques:
 
-- **Thứ tự commit rồi invalidate:** không xóa cache *trước* khi giao dịch nguồn thành công, vì một lượt đọc xen giữa có thể tải lại giá trị cũ.
-- **Generation/version token hoặc compare-and-set:** khi bắt đầu tải, ghi nhận phiên bản; trước lúc điền cache phải kiểm tra phiên bản vẫn tương ứng. Đọc/so sánh/ghi phải có cơ chế đồng bộ thích hợp, nếu không vẫn có race.
-- **Outbox/CDC:** ghi dấu hiệu thay đổi trong cùng giao dịch với dữ liệu, rồi chuyển thành sự kiện; giảm nguy cơ commit thành công nhưng bỏ sót thông báo, tuy người tiêu thụ vẫn phải xử lý trễ và lặp.
-- **Idempotency và phiên bản tăng dần:** xử lý lại một sự kiện không gây thêm tác dụng sai; tránh để sự kiện cũ ghi đè nội dung mới.
-- **Ghi đè bằng khóa nội dung:** với tài nguyên tĩnh, URL chứa hash nội dung khiến bản mới có khóa khác, giảm nhu cầu xóa các bản cũ; vẫn cần cập nhật tham chiếu tới URL mới.
-- **Giảm tính cục bộ bị lệch:** dữ liệu “nóng” và dữ liệu bị quét một lần nên được giám sát riêng để tránh cache đầy bởi những mục ít tái sử dụng.
+- **Commit-then-invalidate order:** never delete cache *before* the source transaction commits, as an interleaved read could reload the old value.
+- **Generation/version tokens or compare-and-set:** record version at load start; verify version still matches before populating cache. Read/compare/write must be properly synchronized or races persist.
+- **Outbox/CDC:** record change markers in the same transaction as data, then emit events; cuts the risk of committing without notifying, though consumers still handle delays and duplicates.
+- **Idempotency and monotonic versions:** reprocessing an event causes no harm; prevents older events from overwriting newer state.
+- **Content-addressed keys:** for static assets, URLs carrying content hashes give new versions distinct keys, reducing deletion needs; references to the new URL must still update.
+- **Curb skewed locality:** monitor “hot” keys separately from one-off scans to avoid evicting useful items for rarely reused ones.
 
-Trường hợp yêu cầu **đọc ngay giá trị mới nhất sau ghi**, ví dụ người dùng đổi mật khẩu hay hệ thống duyệt thanh toán, cần thiết kế theo bảo đảm nhất quán của nguồn và tuyến đọc. TTL hay sự kiện bất đồng bộ chỉ đáp ứng độ mới *có giới hạn mong muốn*, không tự cung cấp tính tuyến tính (*linearizability*).
+When **read-your-own-writes immediately** is required—such as password changes or payment approvals—design around source consistency guarantees and read paths. TTLs or async events only provide *bounded* staleness, not linearizability.
 
-## 8. Ví dụ lập trình: cache-aside có TTL
+## 8. Programming example: cache-aside with TTL
 
-Đoạn mã Python sau minh họa cache trong bộ nhớ một tiến trình. Hai hàm truy cập cơ sở dữ liệu được giả định đã tồn tại và thao tác ghi phải commit trước khi trả về.
+The Python snippet below demonstrates an in-process memory cache. Database helpers are assumed to exist, and writes must commit before returning.
 
 ~~~python
 from time import monotonic
@@ -267,7 +267,7 @@ def get_product(product_id):
         if now < expires_at:
             return product                  # Cache hit
 
-    product = db_get_product(product_id)    # Cache miss; có thể trả None
+    product = db_get_product(product_id)    # Cache miss; may return None
     cache[key] = (monotonic() + TTL_SECONDS, product)
     return product
 
@@ -276,125 +276,125 @@ def change_price(product_id, new_price):
     cache.pop(f"product:{product_id}", None)
 ~~~
 
-Vì sao dùng `monotonic()`? Đồng hồ đơn điệu phù hợp để đo khoảng thời gian trong **cùng một tiến trình**: thay đổi giờ hệ thống không làm TTL bị nhảy bất thường. Không lưu thời điểm đơn điệu để so sánh giữa các máy hoặc qua lần khởi động khác.
+Why `monotonic()`? A monotonic clock reliably measures intervals within the **same process**: system wall-clock jumps will not distort TTL expiration. Do not store monotonic timestamps for comparisons across machines or restarts.
 
-Đoạn mã có các giới hạn cố ý để dễ học:
+This code has intentional simplifications for learning:
 
-1. Từ điển chưa giới hạn dung lượng; ứng dụng thật cần chính sách eviction.
-2. Không có khóa đồng bộ khi nhiều luồng đọc/ghi, không xử lý **cache stampede** và race ở mục 6.2.
-3. Cache chỉ tồn tại trong một tiến trình; tiến trình khác không nhận lệnh xóa.
-4. Kết quả `None` cũng được cache 10 giây (*negative caching*), có thể làm một sản phẩm mới tạo chưa xuất hiện ngay. Cần chọn TTL riêng nếu cache kết quả không tồn tại.
-5. Khi cache lỗi hoặc dữ liệu cần nhất quán giao dịch, ứng dụng phải có đường đọc nguồn thích hợp; riêng mã ví dụ chưa mô tả cơ chế chịu lỗi.
+1. The dictionary is unbounded; production apps need eviction limits.
+2. No synchronization locks across threads, no **cache stampede** protection, and vulnerable to the race in Section 6.2.
+3. Cache exists only within one process; peer processes do not see invalidations.
+4. `None` results are also cached for 10 seconds (*negative caching*), potentially hiding newly created products briefly. Use a separate shorter TTL if caching non-existence.
+5. When caches fail or transactional consistency is needed, apps need a safe source fallback; the snippet omits fault-tolerance handling.
 
-Trong hệ thống nhiều tiến trình, có thể dùng cache chung, thông báo vô hiệu hóa, hoặc khóa có phiên bản để giảm các bất cập. Tuy nhiên, việc dùng Redis thay cho từ điển **không tự động sửa race**: đó là vấn đề thứ tự cập nhật, phiên bản và bảo đảm nhất quán.
+Across multiple processes, shared caches, invalidation broadcasts, or versioned keys help mitigate gaps. Still, swapping a dict for Redis **does not automatically fix races**: that requires managing update ordering, versioning, and consistency guarantees.
 
-## 9. Mạng và web: cache HTTP, trình duyệt, CDN
+## 9. Networking and the web: HTTP, browser, and CDN caches
 
-Ở web, bản sao có thể nằm trong trình duyệt, proxy, CDN và máy chủ ứng dụng. Phản hồi HTTP có thể chỉ định:
+On the web, cached copies may live in browsers, proxies, CDNs, and application servers. HTTP responses can specify:
 
 ~~~http
 Cache-Control: public, max-age=60
 ETag: "product-list-v17"
 ~~~
 
-- `max-age=60` cho phép coi phản hồi còn mới theo quy tắc HTTP trong tối đa 60 giây; sau đó cache cần xác thực lại hoặc lấy mới nếu muốn dùng.
-- `ETag` là định danh phiên bản của biểu diễn tài nguyên. Với `If-None-Match`, máy chủ có thể trả **304 Not Modified** nếu phiên bản chưa đổi, giúp giảm băng thông.
-- `public` cho phép cache dùng chung lưu phản hồi khi các điều kiện khác cho phép; chỉ nên áp dụng khi nội dung phù hợp để chia sẻ.
-- Với dữ liệu cá nhân hóa cần lựa chọn `private`, `no-store` hoặc cơ chế phân vùng/phân biệt phù hợp; `Vary` cũng ảnh hưởng đến cách tạo khóa cache cho các biến thể phản hồi.
-- `stale-while-revalidate` có thể cho phép tạm phục vụ bản cũ trong lúc làm mới. Chỉ dùng khi bài toán chấp nhận được độ cũ này.
+- `max-age=60` allows treating the response as fresh under HTTP rules for up to 60 seconds; afterward, caches must revalidate or refetch before reuse.
+- `ETag` identifies a resource representation's version. With `If-None-Match`, the server can return **304 Not Modified** if unchanged, saving bandwidth.
+- `public` permits shared caches to store the response when other conditions allow; apply only to shareable content.
+- For personalized data, choose `private`, `no-store`, or proper partitioning; `Vary` also shapes how cache keys differentiate response variants.
+- `stale-while-revalidate` can allow temporarily serving a stale copy while refreshing in the background. Use only when the problem tolerates such staleness.
 
-Khi thay một tệp JavaScript/CSS dùng chung, chiến lược phổ biến là tên tệp gắn hash, ví dụ `app.3f8a.js`. Nội dung mới có URL mới nên không phụ thuộc vào việc tất cả CDN edge xóa bản cũ tức thì. Với giá, quyền hoặc kết quả giao dịch, chiến lược “chỉ đổi URL” chưa giải quyết được dữ liệu động và trạng thái quyền.
+When updating shared JavaScript/CSS assets, a common strategy is content-hashed filenames like `app.3f8a.js`. New content gets a new URL, avoiding dependence on instant edge cache purges. For prices, permissions, or transactions, “changing URLs” alone does not solve dynamic state and authorization.
 
-## 10. Cache giúp hiệu năng nhưng cũng có thể làm giảm tin cậy
+## 10. Caching boosts performance, yet can hurt reliability
 
-Một cache hữu ích phải có hành vi rõ ràng khi cache hoặc nguồn gặp sự cố:
+Useful caches require defined behavior when either the cache or source fails:
 
-**Cache stampede:** nhiều yêu cầu cùng miss một khóa nổi tiếng, chẳng hạn ngay khi TTL hết hạn, rồi cùng gọi DB. Biện pháp gồm gộp yêu cầu đang tải (*single-flight/request coalescing*), khóa ngắn hạn theo khóa, làm mới sớm, hoặc cho phép dùng bản cũ trong thời gian có giới hạn đối với dữ liệu không nhạy cảm. Khóa cần giới hạn thời gian, tránh một tác vụ chết giữ khóa vĩnh viễn.
+**Cache stampede:** many requests simultaneously miss a hot key—such as right when TTL expires—and hit the DB together. Mitigations include coalescing in-flight loads (*single-flight*), short per-key locks, early refresh, or briefly serving stale data for non-sensitive values. Locks must expire so a crashed task never holds a lock forever.
 
-**Cache avalanche:** hàng loạt khóa hết hạn cùng lúc hoặc cache mất dữ liệu do khởi động lại. Có thể phân tán TTL bằng một khoảng ngẫu nhiên nhỏ (*jitter*), nạp trước dữ liệu nóng và giới hạn tốc độ fallback xuống nguồn.
+**Cache avalanche:** huge numbers of keys expire together or the cache restarts empty. Stagger TTLs with small random jitter (*jitter*), pre-warm hot keys, and rate-limit fallback queries to the source.
 
-**Cache penetration:** yêu cầu liên tục đến các khóa không tồn tại, tất cả đều đi tới DB. Negative caching với TTL ngắn hoặc kiểm tra đầu vào có thể giảm tải; phải chú ý dữ liệu vừa được tạo không bị che bởi “không tồn tại” quá lâu.
+**Cache penetration:** repeated requests for non-existent keys all bypass cache straight to the DB. Short-TTL negative caching or input validation reduces load; ensure newly created items are not masked too long by “not found” entries.
 
-**Cache unavailable:** nếu cache chung mất kết nối, việc bỏ qua cache và dồn tất cả truy vấn tới DB có thể làm DB quá tải. Cần timeout ngắn, giới hạn số yêu cầu đồng thời, cơ chế ngắt mạch (*circuit breaker*), giới hạn tốc độ và phương án suy giảm chức năng. Với dữ liệu ảnh hưởng an toàn hoặc quyền truy cập, không được tự động coi bản cũ là đúng chỉ để giữ tốc độ.
+**Cache unavailable:** if a shared cache drops offline, bypassing it and sending 100% of queries to the DB can crush the DB. Use short timeouts, concurrency caps, *circuit breakers*, rate limits, and graceful degradation. For security or permission-critical data, never treat stale copies as authoritative solely to stay fast.
 
-**Cache không phải bản sao lưu:** dữ liệu cache có thể bị loại hoặc mất khi khởi động lại. Không lưu thông tin quan trọng mà chỉ tồn tại ở cache trừ khi hệ thống được thiết kế rõ ràng cho độ bền và cơ chế khôi phục tương ứng.
+**Caches are not backups:** cached entries can be evicted or lost on restart. Never store critical data exclusively in cache unless explicitly engineered for durability and recovery.
 
-## 11. Thiết kế cache theo yêu cầu nghiệp vụ
+## 11. Designing caches around business requirements
 
-Giả sử một cửa hàng có ba loại dữ liệu:
+Consider a store with three data categories:
 
-| Dữ liệu | Tính cục bộ / tần suất thay đổi | Cách tiếp cận tham khảo |
+| Data | Locality / mutation frequency | Reference approach |
 |---|---|---|
-| Ảnh sản phẩm gắn hash | Nhiều lượt dùng lại, nội dung bất biến theo URL | Cache dài ở trình duyệt/CDN; tạo URL mới khi đổi nội dung. |
-| Tên và mô tả sản phẩm | Đọc nhiều, sửa ít | Cache-aside, TTL theo yêu cầu, xóa/đổi phiên bản sau khi sửa; đo độ trễ truyền sự kiện. |
-| Số lượng có thể bán | Đọc nhiều nhưng thay đổi theo đơn hàng | Có thể cache để **hiển thị gần đúng**, nhưng quyết định đặt hàng phải kiểm tra và giữ hàng bằng giao dịch/điều kiện nguyên tử ở nguồn. |
+| Hash-named product images | High reuse, immutable per URL | Long browser/CDN cache; issue new URL when content changes. |
+| Product titles and descriptions | Read-heavy, rarely edited | Cache-aside, policy TTL, delete/bump version on edit; measure event lag. |
+| Sellable inventory count | Read-heavy yet mutates per order | Can cache for **approximate display**, but checkout must verify and decrement atomically via source transactions. |
 
-Ví dụ phản ví dụ: hai khách cùng nhìn thấy “còn 1 sản phẩm” từ cache. Nếu cả hai đơn đều được chấp nhận chỉ dựa trên số 1 đó, cửa hàng bán vượt tồn kho. Cách đúng là dùng thao tác có điều kiện ở nguồn (chẳng hạn cập nhật số lượng chỉ nếu còn đủ trong một giao dịch). Cache chỉ cải thiện việc **hiển thị**, không thay thế bất biến “không bán quá số lượng”.
+Counterexample: two shoppers both see “1 left in stock” from cache. If both orders succeed based purely on that cached 1, the store oversells. The proper design uses conditional atomic updates at the source (e.g., decrement stock only if sufficient inside a transaction). Caching improves **display**, never replacing the invariant “do not oversell.”
 
-Trước khi thêm cache, nên trả lời các câu hỏi:
+Before adding a cache, answer:
 
-1. **Nguồn có thẩm quyền** là đâu? Có bao nhiêu đường ghi vào nguồn?
-2. Người dùng chịu được bản sao cũ tối đa bao lâu, với từng loại dữ liệu?
-3. Khóa cache có chứa đủ tham số, phạm vi tài khoản và phiên bản quyền không?
-4. Sau khi sửa/xóa, cần xử lý những khóa và tầng cache nào?
-5. Nếu cache mất toàn bộ dữ liệu hoặc trở nên chậm, nguồn có chịu được tải miss không?
-6. Sẽ đo tỷ lệ hit, tải nguồn, độ trễ p95/p99, lỗi và **độ tuổi dữ liệu cũ** như thế nào?
+1. Where is the **source of truth**? How many write paths update it?
+2. How stale can copies be, per data type?
+3. Do cache keys capture all parameters, account scopes, and permission versions?
+4. After updates/deletes, which keys and cache layers must be handled?
+5. If the cache loses all data or slows down, can the source survive miss load?
+6. How will you measure hit rate, origin load, p95/p99 latency, errors, and **stale data age**?
 
-Các câu trả lời quyết định chiến lược. Không nên chọn TTL tùy ý chỉ vì một giá trị đã được dùng ở hệ thống khác.
+Answers dictate strategy. Never pick an arbitrary TTL simply because another system used it.
 
-## 12. Kiểm thử và quan sát
+## 12. Testing and observability
 
-Các kiểm thử có giá trị thường nhắm vào **thứ tự sự kiện**, không chỉ kiểm tra hai lần gọi hàm có trả cùng kết quả:
+Valuable tests target **event ordering**, not merely verifying two calls return identical values:
 
-- **Hit/miss/TTL:** lần đầu miss, lần kế tiếp hit, hết TTL thì đọc nguồn. Nên dùng đồng hồ giả lập để kiểm tra chính xác ranh giới hết hạn.
-- **Cập nhật và xóa:** sau commit, các khóa liên quan được vô hiệu hóa; thao tác ghi thất bại không làm cache tuyên bố dữ liệu mới đã tồn tại.
-- **Race tái điền:** cố tình dừng một reader giữa đọc DB và ghi cache, cho writer commit và xóa, sau đó thả reader; kiểm tra chính sách phiên bản có ngăn giá trị cũ quay lại không.
-- **Phân tán:** mô phỏng sự kiện tới muộn, lặp, đảo thứ tự và máy tiêu thụ khởi động lại.
-- **Tải cao/cold start:** cho nhiều yêu cầu cùng miss khóa nóng; xác nhận giới hạn số truy vấn DB đồng thời và hành vi suy giảm.
-- **Phân vùng quyền:** yêu cầu của người dùng/tenant khác nhau không trả nhầm bản sao; thay đổi quyền được áp dụng theo yêu cầu bảo mật.
+- **Hit/miss/TTL:** first call misses, next hits, expired TTL reads source. Use a mock clock to test exact expiration boundaries.
+- **Updates and deletes:** post-commit, related keys are invalidated; failed writes never trick the cache into claiming new data exists.
+- **Repopulation race:** deliberately pause a reader between DB read and cache write, let a writer commit and invalidate, then resume the reader; verify version checks block the stale value from returning.
+- **Distributed behavior:** simulate delayed, duplicate, out-of-order events, and consumer restarts.
+- **High load / cold start:** send concurrent misses for a hot key; verify DB concurrency caps and degradation behavior.
+- **Authorization isolation:** requests from distinct users/tenants never cross-contaminate copies; permission changes take effect within security rules.
 
-Khi vận hành, theo dõi ít nhất: tỷ lệ hit/miss theo nhóm khóa, latency cache và DB, kích thước bộ nhớ, số khóa bị loại/hết hạn, số lần timeout, tỷ lệ lỗi, lượng yêu cầu tải lại, độ trễ từ **DB commit đến invalidation**, độ mới đo được và p95/p99 ở người dùng. Không ghi nội dung riêng tư vào log chỉ để đo cache.
+In operations, monitor at least: hit/miss rates by key group, cache and DB latency, memory footprint, evictions/expirations, timeouts, error rate, backfill volume, **DB-commit-to-invalidation lag**, measured freshness, and user p95/p99. Never log private payloads merely to debug caching.
 
-## 13. Tự kiểm tra
+## 13. Self-check
 
-**Câu 1.** Một cache có \(h=80\%\), \(T_h=1\) ms, \(T_m=41\) ms. Độ trễ trung bình theo mô hình đơn giản là bao nhiêu?
+**Question 1.** A cache has \(h=80\%\), \(T_h=1\) ms, \(T_m=41\) ms. What is average latency in the simple model?
 
-**Đáp án:** \(0{,}8 \times 1 + 0{,}2 \times 41 = 9\) ms. Cứ 1.000 yêu cầu thì dự kiến khoảng 200 yêu cầu vẫn cần đường miss.
+**Answer:** \(0.8 \times 1 + 0.2 \times 41 = 9\) ms. Out of 1,000 requests, roughly 200 still take the miss path.
 
-**Câu 2.** Vì sao duyệt mảng theo thứ tự liên tiếp thường hiệu quả hơn nhảy ngẫu nhiên qua nhiều vị trí?
+**Question 2.** Why is sequential array traversal generally faster than jumping randomly across memory locations?
 
-**Đáp án:** Tính cục bộ theo không gian giúp các phần tử gần nhau được mang vào cùng cache line; cách duyệt tuần tự còn thường giúp bộ tiền nạp dữ liệu phát huy tác dụng.
+**Answer:** Spatial locality brings neighboring elements into the same cache line; sequential scans also help hardware prefetchers work effectively.
 
-**Câu 3.** Sau khi DB cập nhật và cache đã được xóa, liệu cache có thể chứa giá cũ trở lại không?
+**Question 3.** After the DB updates and the cache is deleted, can the cache still end up holding the old price again?
 
-**Đáp án:** Có. Một reader có thể đọc giá cũ trước commit nhưng điền cache sau khi writer xóa. Cần xem xét phối hợp bằng phiên bản, generation token, điều kiện ghi và đồng bộ, hoặc chấp nhận độ cũ trong thời gian giới hạn.
+**Answer:** Yes. A reader can read the old price before commit and populate the cache after the writer deletes it. Consider coordinating via versions, generation tokens, conditional writes and synchronization, or accepting bounded staleness.
 
-**Câu 4.** Một trang hiển thị tồn kho bằng cache 5 giây. Có thể dùng chính giá trị đó để xác nhận bán món hàng cuối cùng không?
+**Question 4.** A page displays stock using a 5-second cache. Can that cached value be used to approve selling the last item?
 
-**Đáp án:** Không nên. Cần xác nhận và cập nhật tồn kho bằng thao tác có điều kiện/giao dịch tại nguồn có thẩm quyền.
+**Answer:** It should not. Verify and update stock using conditional/transactional operations at the source of truth.
 
-**Câu 5.** Cache đạt hit ratio 99% nhưng DB liên tục quá tải. Điều gì cần kiểm tra?
+**Question 5.** A cache achieves a 99% hit ratio yet the DB is constantly overloaded. What should you inspect?
 
-**Gợi ý:** Tổng request/giây và số miss tuyệt đối, chi phí mỗi miss, các đợt miss đồng loạt, khóa nóng, phân bố tải và những truy vấn đắt đi vòng ngoài cache.
+**Hint:** Total requests/sec and absolute miss count, per-miss cost, synchronized miss waves, hot keys, traffic skew, and expensive queries bypassing the cache.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-- **Tính cục bộ** giải thích vì sao nhiều lần truy cập có thể dùng lại dữ liệu vừa dùng hoặc dữ liệu ở gần nhau.
-- **Cache** có thể giảm độ trễ và số lần truy cập nguồn nhưng thêm một hoặc nhiều bản sao cần quản lý.
-- **TTL, eviction, invalidation và consistency** là các vấn đề khác nhau: hết hạn hoặc loại một mục không chứng minh bản sao đang sử dụng là mới nhất.
-- **Bài toán khó nhất thường nằm ở thay đổi và đồng thời:** cache bị xóa chưa chắc ngăn được dữ liệu cũ quay trở lại; nhiều tầng cache càng làm việc đồng bộ phức tạp.
-- **Đúng đắn trước, tối ưu sau:** xác định dữ liệu nào được phép cũ, bảo vệ thao tác quan trọng ở nguồn có thẩm quyền, rồi đo hiệu năng và tình trạng dữ liệu cũ bằng kiểm thử thực tế.
+- **Locality** explains why accesses frequently reuse recently read or nearby data.
+- **Caching** cuts latency and source accesses, yet introduces one or more copies to manage.
+- **TTL, eviction, invalidation, and consistency** are distinct problems: expiring or evicting an entry does not prove active copies are up to date.
+- **The hardest bugs hide in mutations and concurrency:** deleting a cache entry does not always prevent stale data from returning; multi-tier caches heighten sync complexity.
+- **Correctness first, optimization second:** define what data may be stale, protect critical operations at the source of truth, and verify both performance and staleness through realistic tests.
 
-### Thuật ngữ chính
+### Key terms
 
-| Thuật ngữ | Nghĩa |
+| Term | Meaning |
 |---|---|
-| Cache hit / miss | Tìm thấy / không tìm thấy bản sao có thể dùng theo chính sách. |
-| Temporal / spatial locality | Cục bộ theo thời gian / theo không gian. |
-| TTL (Time to Live) | Thời gian hiệu lực của mục cache theo chính sách. |
-| Eviction | Loại mục để giải phóng dung lượng hoặc theo cơ chế quản lý cache. |
-| Invalidation | Làm cho bản sao không còn được dùng theo quy tắc đã đặt. |
-| Stale data | Dữ liệu trong bản sao không còn phản ánh trạng thái mới nhất của nguồn. |
-| Cache-aside | Ứng dụng tự đọc cache, tải từ nguồn khi miss và tự xử lý vô hiệu hóa. |
-| Stampede | Nhiều lượt miss đồng thời gây dồn tải về nguồn. |
-| Source of truth | Thành phần có thẩm quyền quyết định trạng thái dữ liệu đúng. |
+| Cache hit / miss | Finding / not finding a usable copy per cache policy. |
+| Temporal / spatial locality | Locality in time / locality in address space. |
+| TTL (Time to Live) | Policy-defined validity duration of a cache entry. |
+| Eviction | Dropping entries to free capacity or per cache management rules. |
+| Invalidation | Marking a copy unusable per defined rules. |
+| Stale data | Copy data no longer reflecting the source's latest state. |
+| Cache-aside | Application reads cache, loads from source on miss, and manages invalidation. |
+| Stampede | Concurrent misses piling load onto the source. |
+| Source of truth | Authoritative component determining valid data state. |

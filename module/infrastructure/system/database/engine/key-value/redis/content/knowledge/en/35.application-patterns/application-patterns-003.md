@@ -1,42 +1,42 @@
-# Giới hạn tốc độ theo cửa sổ cố định
+# Fixed-Window Rate Limiting
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-**Giới hạn tốc độ theo cửa sổ cố định** (*fixed-window rate limiting*) là một mẫu ứng dụng dùng Redis để giới hạn số yêu cầu của một đối tượng trong các khoảng thời gian xác định. Ví dụ, một API cho phép tối đa **5 yêu cầu mỗi 60 giây** trên mỗi API key; yêu cầu thứ sáu trong cùng cửa sổ nhận HTTP `429 Too Many Requests`.
+**Fixed-window rate limiting** is an application pattern using Redis to limit the number of requests from a subject within defined time intervals. For example, an API allows at most **5 requests per 60 seconds** per API key; the sixth request in the same window receives HTTP `429 Too Many Requests`.
 
-Bài nằm trong chương **Mẫu ứng dụng** của module **DATABASE_ENGINE_KEY_VALUE_REDIS**. Redis được sử dụng như hệ thống dữ liệu khóa–giá trị có String, Hash, Set, Sorted Set, Streams, TTL, lưu bền, replication và clustering; ở đây ta dùng **String chứa bộ đếm**, thao tác nguyên tử bằng Lua và **TTL** để tự dọn trạng thái. Ví dụ Java sử dụng Spring Data Redis; phần vận hành đề cập cả Redis Cluster, failover và số liệu hiệu năng.
+This lesson belongs to the **Application Patterns** chapter of the **DATABASE_ENGINE_KEY_VALUE_REDIS** module. Redis is used as a key-value data system featuring String, Hash, Set, Sorted Set, Streams, TTL, persistence, replication, and clustering; here we use a **String holding a counter**, atomic operations via Lua, and **TTL** to automatically clean up state. Java examples use Spring Data Redis; the operations section also covers Redis Cluster, failover, and performance metrics.
 
-Học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích cách chia thời gian thành bucket, tính key, đếm request và xác định thời gian mở lại quota.
-2. Nhận diện lỗi khi dùng `GET`/`INCR`/`EXPIRE` trong nhiều lệnh riêng và xây dựng thao tác **nguyên tử**.
-3. Triển khai limiter cố định bằng Lua, Redis String và Java client.
-4. Phân tích nhược điểm **boundary burst** và sự khác biệt với sliding window hoặc token bucket.
-5. Chọn identity, scope, key, TTL, chiến lược xử lý lỗi Redis, HTTP `429` và metric phù hợp.
-6. Kiểm thử cạnh tranh đồng thời, điểm chuyển cửa sổ, trôi đồng hồ và Redis failover trước khi dùng trên production.
+1. Explain how time is divided into buckets, how keys are computed, how requests are counted, and how quota reset time is determined.
+2. Identify bugs when using `GET`/`INCR`/`EXPIRE` across separate commands and build **atomic** operations.
+3. Implement a fixed-window limiter using Lua, Redis Strings, and a Java client.
+4. Analyze the **boundary burst** drawback and differences compared to sliding windows or token buckets.
+5. Choose appropriate identity, scope, keys, TTL, Redis failure-handling strategy, HTTP `429` responses, and metrics.
+6. Test concurrency, window transitions, clock drift, and Redis failover before deploying to production.
 
-## 1. Fixed window là gì?
+## 1. What Is a Fixed Window?
 
-Giả sử hệ thống có chính sách:
+Suppose the system has a policy:
 
-> Mỗi người dùng được gửi tối đa **5** yêu cầu tới endpoint gửi OTP trong **mỗi phút UTC**.
+> Each user may send at most **5** requests to the OTP-sending endpoint in **each UTC minute**.
 
-Thời gian được chia thành các cửa sổ liên tiếp, **căn theo đồng hồ chung**: 12:00:00–12:00:59.999, 12:01:00–12:01:59.999, v.v. Trong mỗi cửa sổ, ứng dụng giữ một bộ đếm độc lập cho một identity và một chính sách.
+Time is split into consecutive intervals, **aligned to a shared clock**: 12:00:00–12:00:59.999, 12:01:00–12:01:59.999, and so on. Within each window, the application maintains an independent counter for one identity and one policy.
 
 ```text
-Cửa sổ A: 12:00:00.000 → 12:00:59.999      quota = 5
-  12:00:10  request 1  → cho qua, count=1
-  12:00:20  request 2  → cho qua, count=2
-  12:00:30  request 3  → cho qua, count=3
-  12:00:40  request 4  → cho qua, count=4
-  12:00:50  request 5  → cho qua, count=5
-  12:00:55  request 6  → từ chối, HTTP 429
+Window A: 12:00:00.000 → 12:00:59.999      quota = 5
+  12:00:10  request 1  → allowed, count=1
+  12:00:20  request 2  → allowed, count=2
+  12:00:30  request 3  → allowed, count=3
+  12:00:40  request 4  → allowed, count=4
+  12:00:50  request 5  → allowed, count=5
+  12:00:55  request 6  → rejected, HTTP 429
 
-Cửa sổ B: 12:01:00.000 → 12:01:59.999      quota = 5
-  12:01:01  request 1  → cho qua, count=1
+Window B: 12:01:00.000 → 12:01:59.999      quota = 5
+  12:01:01  request 1  → allowed, count=1
 ```
 
-Với thời điểm Unix epoch ở đơn vị millisecond và độ dài cửa sổ `W` (ms):
+Given Unix epoch time in milliseconds and window length `W` (ms):
 
 \[
 \text{windowId}=\left\lfloor\frac{\text{epochMillis}}{W}\right\rfloor
@@ -47,80 +47,80 @@ Với thời điểm Unix epoch ở đơn vị millisecond và độ dài cửa 
 \text{windowEnd}=(\text{windowId}+1)\cdot W
 \]
 
-Key Redis có thể là `rl:v1:otp:actor-27:29832001`, trong đó các thành phần lần lượt là namespace, version chính sách, nhóm endpoint, mã actor ổn định và `windowId`. Mỗi cửa sổ dùng **key mới**, nên không phải đặt lại bộ đếm của cửa sổ cũ vào đúng thời điểm chuyển phút. TTL giúp tự dọn các key không còn cần thiết.
+The Redis key can be `rl:v1:otp:actor-27:29832001`, whose segments are namespace, policy version, endpoint group, stable actor ID, and `windowId`. Each window uses a **new key**, so there is no need to reset the old window's counter at the exact minute rollover. TTL automatically cleans up keys that are no longer needed.
 
-**Cẩn thận với hai thuật toán dễ lẫn:**
+**Be careful not to confuse two algorithms:**
 
-- **Fixed window căn theo epoch:** các cửa sổ 12:00:00–12:00:59.999 và 12:01:00–12:01:59.999 được xác định trước. Đây là thuật toán của bài này.
-- **Window tính từ request đầu tiên:** khi key chưa có, đặt TTL đúng 60 giây và coi khoảng 60 giây sau request đầu là một chu kỳ. Cách này cũng dùng counter + TTL nhưng **không** có ranh giới cửa sổ căn theo epoch; cần gọi tên và kiểm thử theo đúng quy tắc đã chọn.
+- **Epoch-aligned fixed window:** windows 12:00:00–12:00:59.999 and 12:01:00–12:01:59.999 are predetermined. This is the algorithm covered in this lesson.
+- **Window starting from the first request:** when the key is absent, set a 60-second TTL and treat the 60 seconds after the first request as one cycle. This also uses counter + TTL, but **does not** have epoch-aligned window boundaries; name and test according to the chosen rule.
 
-### 1.1. Quy tắc chấp nhận yêu cầu
+### 1.1. Request Acceptance Rules
 
-Cho `L` là quota tối đa. Trong một bucket có bộ đếm `c`:
+Let `L` be the maximum quota. In a bucket with counter `c`:
 
-- Nếu `c < L`: tăng bộ đếm lên `c + 1`, **cho qua** request và báo remaining bằng `L - (c + 1)`.
-- Nếu `c >= L`: **từ chối**, không tăng bộ đếm và giữ nguyên TTL.
-- Khi thời gian sang bucket mới: tính **key khác**, bắt đầu đếm từ không.
+- If `c < L`: increment counter to `c + 1`, **allow** the request, and report remaining as `L - (c + 1)`.
+- If `c >= L`: **reject**, do not increment the counter, and keep the TTL unchanged.
+- When time moves into a new bucket: compute a **different key** and start counting from zero.
 
-Chính sách từ chối nhưng vẫn tăng counter cũng tồn tại để đo số attempt; tuy nhiên nó có thể làm số quá lớn khi bị spam. Ví dụ trong bài chọn **không tăng counter cho request bị chặn** và đo số lần chặn bằng metric riêng.
+Policies that reject yet still increment the counter also exist to measure attempts; however, spam can inflate the number drastically. The examples in this lesson choose **not to increment the counter for blocked requests** and track blocks via a separate metric.
 
-### 1.2. Một giới hạn quan trọng: boundary burst
+### 1.2. An Important Limitation: Boundary Burst
 
-Fixed window không giới hạn nghiêm ngặt số request trong **mọi khoảng trượt 60 giây**. Với `L = 5`, một actor có thể gửi 5 request vào cuối cửa sổ A và 5 request vào đầu cửa sổ B:
+A fixed window does not strictly limit requests within **every rolling 60-second interval**. With `L = 5`, an actor can send 5 requests at the end of window A and 5 requests at the start of window B:
 
 ```text
-12:00:58   ● ● ● ● ●   (5 request được phép ở cửa sổ A)
-12:01:01   ● ● ● ● ●   (5 request được phép ở cửa sổ B)
+12:00:58   ● ● ● ● ●   (5 requests allowed in window A)
+12:01:01   ● ● ● ● ●   (5 requests allowed in window B)
 
-             10 request trong khoảng ~3 giây
+             10 requests within ~3 seconds
 ```
 
-Đây là *boundary burst*, một nhược điểm **đúng theo thiết kế**, không phải Redis đếm sai. Trong khoảng rất ngắn qua ranh giới, lưu lượng có thể đạt gần `2L`. Nếu nghiệp vụ cần làm mượt lưu lượng, chọn sliding window, token bucket hoặc giới hạn bổ sung ngắn hạn.
+This is a *boundary burst*, a **by-design** limitation rather than Redis miscounting. Over a brief span across the boundary, traffic can approach `2L`. If the business requires smoothing traffic, choose a sliding window, token bucket, or an additional short-term limit.
 
-## 2. Kiến trúc request và đường quyết định
+## 2. Request Architecture and Decision Path
 
 ```mermaid
 flowchart TD
     C["Client"] --> G["API Gateway / Java API"]
-    G --> ID["Xác định identity và policy"]
-    ID --> KEY["Tính windowId và Redis key"]
-    KEY --> LUA["Redis EVAL/Lua: kiểm tra + tăng bộ đếm"]
+    G --> ID["Identify actor and policy"]
+    ID --> KEY["Compute windowId and Redis key"]
+    KEY --> LUA["Redis EVAL/Lua: check + increment counter"]
     LUA --> OK{"Allowed?"}
-    OK -->|"Có"| S["Gửi request vào business handler"]
-    OK -->|"Không"| R["HTTP 429 + Retry-After"]
-    S --> RESP["HTTP response nghiệp vụ"]
+    OK -->|"Yes"| S["Forward request to business handler"]
+    OK -->|"No"| R["HTTP 429 + Retry-After"]
+    S --> RESP["Business HTTP response"]
 ```
 
-**Limiter chỉ bảo vệ đúng nhóm được định nghĩa bởi key.** Ví dụ endpoint đăng nhập nên cân nhắc nhiều scope: theo account, theo IP/thiết bị, theo tenant hoặc theo tổng số request của một route. Một kiểm tra theo user ID không thể tự ngăn một đối tượng tạo hàng ngàn user ID khác nhau để tránh quota. Mỗi scope có thể cần **một policy riêng**.
+**A limiter only protects the exact group defined by the key.** For example, a login endpoint should consider multiple scopes: per account, per IP/device, per tenant, or total requests on a route. A check keyed only by user ID cannot prevent an actor from creating thousands of different user IDs to bypass the quota. Each scope may require **a separate policy**.
 
-Chọn identity một cách có kiểm soát:
+Choose identities carefully:
 
-| Identity | Thường dùng cho | Nguy cơ nếu chọn sai |
+| Identity | Commonly Used For | Risk If Chosen Poorly |
 | --- | --- | --- |
-| User ID đã xác thực | API người dùng | Chưa áp dụng được trước đăng nhập. |
-| API key ID (mã định danh, không phải secret) | API đối tác | Đối tác tạo nhiều key để tránh quota nếu chính sách không gộp account. |
-| Tenant ID | Giới hạn tổng tải khách hàng | Một người dùng có thể làm cạn quota của tenant. |
-| IP từ reverse proxy tin cậy | Endpoint công khai/chưa đăng nhập | NAT chia sẻ IP; giả mạo `X-Forwarded-For` nếu tin header từ Internet. |
-| Cặp tenant + route | Phân bổ tài nguyên theo nghiệp vụ | Cardinality key lớn nếu route lấy từ path có ID động. |
+| Authenticated User ID | User APIs | Cannot be applied before login. |
+| API key ID (identifier, not secret) | Partner APIs | Partners create multiple keys to bypass quota if policy does not aggregate by account. |
+| Tenant ID | Limiting total customer load | One user can exhaust the entire tenant's quota. |
+| IP from trusted reverse proxy | Public/unauthenticated endpoints | Shared NAT IPs; `X-Forwarded-For` spoofing if trusting Internet headers blindly. |
+| Tenant + route pair | Business resource allocation | High key cardinality if route includes dynamic path IDs. |
 
-**Không** dùng địa chỉ IP từ header `X-Forwarded-For` không xác thực; chỉ diễn giải header này sau khi cấu hình đúng chuỗi proxy tin cậy. Không ghi API token, email hoặc dữ liệu nhạy cảm trực tiếp vào key Redis/log. Sử dụng mã actor đã chuẩn hóa hoặc định danh băm phù hợp. Route nên là **tên chính sách cố định** như `send-otp`, không phải raw path do client kiểm soát.
+**Never** use IP addresses from unverified `X-Forwarded-For` headers; only interpret this header after configuring a trusted proxy chain properly. Do not put API tokens, emails, or sensitive data directly into Redis keys/logs. Use normalized actor codes or suitably hashed identifiers. Routes should be **fixed policy names** like `send-otp`, not raw client-controlled paths.
 
-## 3. Vì sao tăng bộ đếm phải nguyên tử?
+## 3. Why Must Incrementing the Counter Be Atomic?
 
-Một giải pháp ngây thơ:
+A naive implementation:
 
 ```text
-value = GET key            # thấy 4
+value = GET key            # sees 4
 if value < 5:
-    SET key value + 1      # ghi 5
+    SET key value + 1      # writes 5
     allow()
 else:
     deny()
 ```
 
-Hai instance A và B có thể cùng đọc `4`, cùng ghi `5` và đều trả `allow`. Tổng request được phép tăng 2 dù quota chỉ còn 1.
+Two instances A and B can both read `4`, both write `5`, and both return `allow`. Allowed requests increase by 2 even though only 1 quota unit remained.
 
-Có thể thay bằng `INCR` vì **mỗi lệnh INCR riêng lẻ là nguyên tử**, nhưng làm hai lệnh riêng cũng còn khe lỗi:
+You might replace this with `INCR` because **each individual INCR command is atomic**, yet two separate commands still leave a failure gap:
 
 ```text
 count = INCR key
@@ -129,17 +129,17 @@ if count == 1:
 return count <= limit
 ```
 
-Nếu process chết sau `INCR` đầu tiên và trước `EXPIRE`, key có thể **không bao giờ tự hết hạn**. Nếu mỗi request lại `EXPIRE 60`, việc hết hạn trượt theo request cuối và không còn đúng chính sách. Hơn nữa, thời hạn `60` giây từ **request đầu tiên** không phải cửa sổ cố định căn theo phút.
+If the process crashes after the first `INCR` and before `EXPIRE`, the key may **never expire**. Calling `EXPIRE 60` on every request makes expiration slide with the last request, breaking the policy. Moreover, a `60`-second expiry from the **first request** is not a minute-aligned fixed window.
 
-`MULTI/EXEC` có thể nhóm lệnh Redis, nhưng một transaction đơn giản thiếu nhánh điều kiện theo giá trị hiện tại không dễ giải quyết cả điều kiện quota và TTL. `WATCH` + retry có thể triển khai optimistic transaction nhưng thêm round-trip và tranh chấp ở hot key. Với một key counter, **Lua** là lựa chọn gọn: đọc trạng thái, quyết định, tăng và đặt TTL trong một lần thực thi nguyên tử trên node Redis.
+`MULTI/EXEC` can group Redis commands, but a simple transaction without conditional branching on current values cannot easily handle both quota checks and TTL. `WATCH` + retries can implement optimistic transactions, but add round trips and contention on hot keys. For a single counter key, **Lua** is a clean choice: read state, decide, increment, and set TTL in one atomic execution on the Redis node.
 
-**Ranh giới nguyên tử:** Lua đảm bảo những thao tác Redis của script không bị lệnh Redis khác xen giữa trên cùng server. Nó **không** khiến HTTP request và business transaction cùng commit với Redis; nếu request được limiter cho qua nhưng service sau đó lỗi, token quota vẫn có thể đã được tính. Cần công bố rằng quota đo **attempt được chấp thuận**, không mặc nhiên là giao dịch nghiệp vụ đã thành công.
+**Atomicity boundary:** Lua guarantees the script's Redis operations are not interleaved with other Redis commands on the same server. It **does not** make the HTTP request and business transaction commit atomically with Redis; if the limiter allows a request and the downstream service later errors, the quota token may still have been consumed. Document that the quota counts **accepted attempts**, not necessarily successful business transactions.
 
-## 4. Thiết kế Redis String + Lua an toàn khi đồng thời
+## 4. Concurrency-Safe Redis String + Lua Design
 
-### 4.1. Chọn key và TTL
+### 4.1. Choosing Key and TTL
 
-Với cửa sổ `W = 60.000 ms`:
+With window `W = 60,000 ms`:
 
 ```text
 key = "rl:v1:send-otp:" + actorId + ":" + floor(epochMillis / 60000)
@@ -147,19 +147,19 @@ limit = 5
 ttlWhenCreated = 120000 ms
 ```
 
-**Vì sao TTL bằng `2 × W` thay vì `W`?** Bucket được tính theo thời điểm UTC, nên một request đầu tiên có thể đến ở giây thứ 55 của phút. Nếu TTL chỉ 1 giây hoặc 5 giây và key hết hạn **trước khi phút đó kết thúc**, bộ đếm có thể khởi tạo lại, cho phép vượt quota **trong chính cùng bucket**. Đặt TTL bằng `2W` kể từ lần tạo đầu tiên giữ key qua phần còn lại của cửa sổ ngay cả khi nó được tạo gần đầu cửa sổ, và dọn key muộn nhất khoảng một–hai cửa sổ sau.
+**Why is TTL `2 × W` instead of `W`?** Buckets are calculated from UTC time, so a first request can arrive at second 55 of the minute. If the TTL were only 1 second or 5 seconds and the key expired **before that minute ended**, the counter could reset, allowing the quota to be exceeded **within the exact same bucket**. Setting TTL to `2W` from initial creation keeps the key alive through the rest of the window even when created near the start, and cleans it up at most one to two windows later.
 
-TTL dài hơn độ dài cửa sổ **không làm tràn quota sang cửa sổ sau**, vì key đã chứa `windowId`. Số key sống đồng thời tăng lên, nên phải tính bộ nhớ. Điều kiện là các API instance có đồng hồ được đồng bộ và **không gửi request vào bucket đã quá cũ**. Nếu clock skew lớn hơn mức được dự tính, vẫn có thể vi phạm hoặc tách quota sai; phần 7 sẽ xử lý.
+A TTL longer than the window length **does not bleed quota into the next window**, because the key already includes `windowId`. More concurrent keys stay alive, so account for memory. This assumes API instances have synchronized clocks and **do not route requests into far-stale buckets**. If clock skew exceeds expectations, violations or split quotas can still occur; section 7 addresses this.
 
-Có thể thay `2W` bằng thời điểm expiry tuyệt đối `endOfWindow + safetyBuffer` nếu có cùng chuẩn đồng hồ và cách tính hết hạn đáng tin cậy. Tuy nhiên, đặt TTL tương đối `2W` đơn giản, giảm phụ thuộc vào sai lệch thời gian giữa Redis và application trong lệnh hết hạn.
+You can replace `2W` with an absolute expiry timestamp `endOfWindow + safetyBuffer` if all nodes share a clock standard and reliable expiry calculation. However, a relative `2W` TTL is simpler and reduces sensitivity to time drift between Redis and the application on expiration commands.
 
-### 4.2. Lua script
+### 4.2. Lua Script
 
-Script dưới đây là **một phép quyết định hạn mức nguyên tử**. Client tính key của bucket trước; script nhận chính xác một Redis key, quota và TTL:
+The script below is **an atomic rate-limit decision**. The client computes the bucket key first; the script takes exactly one Redis key, quota limit, and TTL:
 
 ```lua
 -- KEYS[1]: rl:v1:send-otp:<opaqueActorId>:<windowId>
--- ARGV[1]: limit (số nguyên dương)
+-- ARGV[1]: limit (positive integer)
 -- ARGV[2]: ttlMs (>= 2 * windowMs)
 local limit = tonumber(ARGV[1])
 local ttlMs = tonumber(ARGV[2])
@@ -171,7 +171,7 @@ end
 local current = tonumber(redis.call('GET', KEYS[1]) or '0')
 
 if current >= limit then
-    -- Không tăng counter và không kéo dài TTL khi đã hết quota.
+    -- Do not increment counter or extend TTL once quota is exhausted.
     return {0, 0, current}
 end
 
@@ -184,50 +184,50 @@ end
 return {1, limit - nextCount, nextCount}
 ```
 
-Giá trị trả về dạng `{allowed, remaining, count}`, trong đó `allowed = 1` nghĩa là được xử lý tiếp, `allowed = 0` nghĩa là bị chặn. Mỗi request vào Redis thực hiện script trên **đúng key của actor/policy/bucket**, bất kể gateway có bao nhiêu instance.
+The return format is `{allowed, remaining, count}`, where `allowed = 1` means proceed and `allowed = 0` means blocked. Every request hitting Redis runs the script against **the exact actor/policy/bucket key**, regardless of how many gateway instances exist.
 
-Ví dụ với `limit = 3`:
+Example with `limit = 3`:
 
-| Lần gọi trong bucket | Trước | Kết quả Lua | Counter sau | API |
+| Call in Bucket | Before | Lua Output | Counter After | API |
 | --- | ---: | --- | ---: | --- |
-| 1 | Không có key | `{1, 2, 1}` | 1 | Cho qua |
-| 2 | 1 | `{1, 1, 2}` | 2 | Cho qua |
-| 3 | 2 | `{1, 0, 3}` | 3 | Cho qua |
+| 1 | No key | `{1, 2, 1}` | 1 | Allowed |
+| 2 | 1 | `{1, 1, 2}` | 2 | Allowed |
+| 3 | 2 | `{1, 0, 3}` | 3 | Allowed |
 | 4 | 3 | `{0, 0, 3}` | 3 | HTTP 429 |
 | 5 | 3 | `{0, 0, 3}` | 3 | HTTP 429 |
-| Đầu bucket mới | Key mới | `{1, 2, 1}` | 1 | Cho qua |
+| Start of new bucket | New key | `{1, 2, 1}` | 1 | Allowed |
 
-**Lưu ý vận hành:** chỉ có **một key** trong script, nên Redis Cluster có thể định tuyến đến shard chứa key. Nếu sau này mở rộng script tới nhiều key, tất cả key phải được khai báo trong `KEYS` và cùng hash slot; đừng dựa vào việc script tự tạo key động ngoài danh sách. Tránh ép mọi identity vào cùng hash tag vì sẽ dồn traffic lên một shard.
+**Operational note:** there is only **one key** in the script, so Redis Cluster can route it to the shard holding that key. If you later expand the script to multiple keys, all keys must be declared in `KEYS` and reside in the same hash slot; do not rely on dynamically constructing keys inside the script outside that list. Avoid forcing all identities into one shared hash tag, as that will overload a single shard.
 
-Script giả định namespace không bị dùng chung với dữ liệu không phải số. Nếu một tiến trình khác tạo cùng key bằng chuỗi không phải integer, `INCR` lỗi; cần coi đó là lỗi dữ liệu/cấu hình và báo metric. Các key phải do limiter độc quyền quản lý.
+The script assumes the namespace is not shared with non-numeric data. If another process creates the same key with a non-integer string, `INCR` errors; treat that as a data/configuration error and emit a metric. Limiter keys must be exclusively managed by the limiter.
 
-### 4.3. Chạy thử với redis-cli
+### 4.3. Testing with redis-cli
 
-Lưu script trên thành `fixed-window.lua` ở môi trường thực hành, sau đó:
+Save the script above as `fixed-window.lua` in your practice environment, then run:
 
 ```bash
-# Các giá trị dưới đây chỉ là ví dụ cho một bucket cố định.
+# The values below are only examples for a fixed bucket.
 redis-cli --eval fixed-window.lua \
   rl:v1:send-otp:actor27:29832001 , 3 120000
 
-# Chạy lại nhiều lần với cùng key để nhận allow/deny.
+# Run multiple times with the same key to observe allow/deny.
 redis-cli --eval fixed-window.lua \
   rl:v1:send-otp:actor27:29832001 , 3 120000
 
-# Quan sát giá trị và TTL.
+# Inspect the value and TTL.
 redis-cli GET rl:v1:send-otp:actor27:29832001
 redis-cli PTTL rl:v1:send-otp:actor27:29832001
 ```
 
-Dấu phẩy trong cú pháp `redis-cli --eval` ngăn cách `KEYS` và `ARGV`. Chạy bằng CLI thế này giúp hiểu **cùng một bucket**; trong ứng dụng thật **không hardcode** `windowId` mà lấy từ thời gian UTC.
+The comma in `redis-cli --eval` separates `KEYS` and `ARGV`. Running via CLI like this demonstrates **the same bucket**; in a real application **do not hardcode** `windowId`, derive it from UTC time instead.
 
-Trên Redis có cấu hình TLS/ACL, thêm tùy chọn xác thực tương ứng. Không hardcode mật khẩu vào lệnh shell hoặc file ví dụ. Với Spring Data Redis, script có thể được nạp và gọi qua `RedisScript`; ứng dụng không cần gửi toàn bộ nguồn Lua thành văn bản ở mỗi request nếu driver hỗ trợ cache SHA/script.
+On Redis instances configured with TLS/ACL, add the appropriate authentication flags. Never hardcode passwords in shell commands or example files. With Spring Data Redis, the script can be loaded and invoked via `RedisScript`; the application does not need to resend the full Lua text on every request if the driver supports SHA/script caching.
 
-## 5. Triển khai Java với Spring Data Redis
+## 5. Java Implementation with Spring Data Redis
 
-Ví dụ Java 17+ và Spring Data Redis. Mọi API instance phải có cùng `limit` và `windowMs` theo policy, đồng hồ UTC được đồng bộ và cùng nguyên tắc tạo `actorId`. `actorId` trong ví dụ là **ID mờ đã được xác thực/chuẩn hóa**, không phải token bí mật hoặc email.
+Example for Java 17+ and Spring Data Redis. Every API instance must share the same `limit` and `windowMs` per policy, synchronized UTC clocks, and the same `actorId` derivation rule. `actorId` in the example is an **authenticated/normalized opaque ID**, not a secret token or email.
 
-### 5.1. Service quyết định cho qua hay từ chối
+### 5.1. Decision Service (Allow or Reject)
 
 ```java
 import java.time.Clock;
@@ -240,7 +240,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class FixedWindowRateLimiter {
-    // Cùng nội dung với script Lua ở mục 4.2.
+    // Same content as the Lua script in section 4.2.
     private static final String LUA = """
         local limit = tonumber(ARGV[1])
         local ttlMs = tonumber(ARGV[2])
@@ -276,7 +276,7 @@ public class FixedWindowRateLimiter {
 
     public RateLimitDecision checkSendOtp(String opaqueActorId) {
         Objects.requireNonNull(opaqueActorId, "opaqueActorId");
-        // Trong ứng dụng thật: actorId phải xác thực và có format/length hữu hạn.
+        // In a real application: actorId must be authenticated and bounded in format/length.
         long nowMs = clock.millis();
         long bucket = Math.floorDiv(nowMs, WINDOW_MS);
         long msUntilReset = WINDOW_MS - Math.floorMod(nowMs, WINDOW_MS);
@@ -316,15 +316,15 @@ public class FixedWindowRateLimiter {
 }
 ```
 
-Ở một Spring Controller hoặc filter, lấy identity từ authentication context rồi gọi `checkSendOtp` **trước khi thực hiện hành động gửi OTP**. Không dựa trên ID do client tùy ý tự khai báo nếu chính sách phải chống abuse. Nếu bị từ chối, trả HTTP `429` và `Retry-After`; nếu được phép, cho request đi tiếp.
+In a Spring Controller or filter, extract the identity from the authentication context and call `checkSendOtp` **before executing the OTP-sending action**. Never rely on an arbitrary ID declared by the client if the policy must prevent abuse. If rejected, return HTTP `429` and `Retry-After`; if allowed, let the request proceed.
 
-`msUntilReset` được tính theo **thời điểm bắt đầu kiểm tra**, không phải TTL của Redis key. Vì key được giữ thêm sau cửa sổ để dọn trễ, `PTTL` **không phải Retry-After**. Thời gian request có thể trôi qua vài ms khi xử lý; có thể tính lại remaining từ clock trước khi xuất response cho UX chính xác hơn.
+`msUntilReset` is calculated from **the check start time**, not the Redis key's TTL. Because the key is retained past the window for delayed cleanup, `PTTL` **is not Retry-After**. Several milliseconds may elapse while handling the request; you can recompute remaining time from the clock before emitting the response for more accurate UX.
 
-Spring Data Redis có thể gửi mã script một cách tối ưu bằng SHA khi thích hợp. Nếu Redis restart hoặc chuyển node và mất script cache, client cần tải lại; mã mẫu dùng API `RedisScript` thay vì gọi thủ công `EVALSHA` mà không có fallback.
+Spring Data Redis can send script digests efficiently via SHA when appropriate. If Redis restarts or switches nodes and loses its script cache, the client must reload it; the sample code uses the `RedisScript` API rather than calling `EVALSHA` manually without fallback.
 
-### 5.2. Xây phản hồi HTTP
+### 5.2. Building the HTTP Response
 
-Minh họa giới hạn 5/phút với request thứ sáu:
+Illustrating a 5/minute limit on the sixth request:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -335,177 +335,177 @@ Cache-Control: no-store
 {"error":"rate_limit_exceeded","message":"Too many requests"}
 ```
 
-`Retry-After` có thể là số giây phải chờ (số nguyên dương được làm tròn lên), hoặc định dạng ngày HTTP hợp lệ. Một số API còn dùng các header mô tả limit/remaining/reset theo contract đã công bố. Nên nhất quán ý nghĩa của quota, route, scope và reset; không xuất actor ID, token hay thông tin nội bộ trong header hoặc body.
+`Retry-After` can be the number of seconds to wait (a positive integer rounded up), or a valid HTTP-date format. Some APIs also include headers describing limit/remaining/reset per published contracts. Keep the semantics of quota, route, scope, and reset consistent; never leak actor IDs, tokens, or internal details in headers or bodies.
 
-**Phân biệt lỗi nghiệp vụ:** HTTP `429` có nghĩa là **đã xác định vượt quota**. Nếu Redis timeout hoặc script lỗi, chưa thể kết luận người gọi đã vượt giới hạn; chính sách sẽ quyết định xử lý lỗi hạ tầng (phần 7), thường nên có telemetry riêng hoặc HTTP `503 Service Unavailable` trong chế độ fail-closed.
+**Distinguish business rejections from errors:** HTTP `429` means **quota exhaustion has been confirmed**. If Redis times out or a script errors, you cannot conclude the caller exceeded the limit; policy determines infrastructure error handling (section 7), which should normally emit dedicated telemetry or return HTTP `503 Service Unavailable` in fail-closed mode.
 
-### 5.3. Nhiều giới hạn trên cùng request
+### 5.3. Multiple Limits on the Same Request
 
-Một endpoint nhạy cảm có thể cần các chính sách đồng thời: `5/phút theo user`, `30/phút theo IP` và `1000/phút theo tenant`. Nếu chạy ba Lua script độc lập:
+A sensitive endpoint may require simultaneous policies: `5/minute per user`, `30/minute per IP`, and `1000/minute per tenant`. Running three independent Lua scripts means:
 
-- Một policy có thể trừ quota thành công rồi policy khác từ chối.
-- Đây là thiết kế **best effort**; không hứa “không trừ quota ở các policy khác nếu request cuối cùng bị chặn”.
+- One policy can deduct quota before another policy rejects.
+- This is a **best-effort** design; do not promise "quota on other policies will not be deducted if the final request is blocked."
 
-Nếu yêu cầu **all-or-nothing**, phải thiết kế thao tác nguyên tử trên toàn bộ policy liên quan (Lua với mọi key cùng hash slot, hoặc cơ chế điều phối/thiết kế khác). Redis Cluster **không hỗ trợ giao dịch Lua nguyên tử xuyên nhiều hash slot**, nên tránh cam kết atomic đa chiều khi các key nằm trên nhiều shard. Trên thực tế nhiều gateway chấp nhận trừ quota độc lập và giải thích rõ cách tính.
+If **all-or-nothing** semantics are required, design an atomic operation across all involved policies (Lua with all keys in the same hash slot, or another coordination mechanism). Redis Cluster **does not support atomic Lua execution across multiple hash slots**, so avoid promising multi-dimensional atomicity when keys span multiple shards. In practice, many gateways accept independent quota deductions and document the counting rules clearly.
 
-## 6. So sánh với các thuật toán giới hạn tốc độ khác
+## 6. Comparison with Other Rate-Limiting Algorithms
 
-| Thuật toán | Bộ nhớ và tính toán | Ưu điểm | Giới hạn |
-| --- | --- | --- | --- |
-| **Fixed window counter** | Một key counter cho mỗi scope/bucket; O(1) mỗi request | Đơn giản, nhanh, chi phí thấp | Burst gần `2L` ở ranh giới; phụ thuộc đồng hồ/bucket |
-| Sliding window log | Lưu timestamp từng request, thường Sorted Set | Chính xác hơn theo mỗi khoảng trượt | Tốn bộ nhớ và thao tác hơn; cần trim timestamp |
-| Sliding window counter | Kết hợp số đếm cửa sổ hiện tại/trước theo trọng số | Mượt hơn fixed window, bộ nhớ nhỏ | Xấp xỉ, có sai số ở ranh giới |
-| Token bucket | Lưu số token và mốc thời gian bổ sung | Cho phép burst có kiểm soát, cấp token dần | Cần tính toán thời gian, tham số refill/capacity |
-| Leaky bucket | Mô phỏng nhịp thoát/hàng đợi | Làm đều tốc độ xử lý | Có thêm độ trễ, backlog và chính sách drop |
+| Algorithm | Memory and Computation | Pros | Limitations |
+|---|---|---|---|
+| **Fixed window counter** | One counter key per scope/bucket; O(1) per request | Simple, fast, low cost | Burst up to ~`2L` at boundaries; depends on clock/buckets |
+| Sliding window log | Stores each request's timestamp, typically Sorted Set | More accurate across every sliding interval | Higher memory and operation cost; must trim timestamps |
+| Sliding window counter | Combines current/previous window counts with weights | Smoother than fixed window, small memory | Approximate; has error near boundaries |
+| Token bucket | Stores token count and last refill timestamp | Allows controlled bursts, refills tokens gradually | Requires time math and refill/capacity tuning |
+| Leaky bucket | Models outflow pace / queue | Smooths processing rate | Adds latency, backlog, and drop policies |
 
-**Khi nào fixed window phù hợp?** Chính sách quota đơn giản như số request theo phút/giờ, burst ở biên được chấp nhận, cần ít trạng thái và dễ quan sát. Nếu mục tiêu là không vượt quá 100 request trong **bất kỳ** 60 giây nào, chọn cơ chế cửa sổ trượt hoặc thuật toán khác cung cấp bảo đảm đúng mức yêu cầu.
+**When is a fixed window suitable?** Simple quota policies like requests per minute/hour where boundary bursts are acceptable, minimal state is desired, and observability needs to be straightforward. If the goal is never exceeding 100 requests in **any** 60-second span, pick a sliding window or another algorithm delivering that guarantee.
 
-Với giới hạn nhiều khoảng, ví dụ 5 request/giây **và** 100 request/phút, phối hợp các policy giúp giảm boundary burst nhưng phải công bố chính xác thứ tự kiểm tra và khả năng trừ quota độc lập.
+With multi-interval limits, such as 5 requests/second **and** 100 requests/minute, combining policies reduces boundary bursts, but you must explicitly document check ordering and independent quota deduction behavior.
 
-## 7. Tính đúng khi nhiều instance, clock skew và Redis lỗi
+## 7. Correctness Across Multiple Instances, Clock Skew, and Redis Failures
 
-### 7.1. Phân tán ứng dụng và độ lệch đồng hồ
+### 7.1. Distributed Applications and Clock Skew
 
-Tất cả instance cùng actor + policy + `windowId` phải sử dụng **cùng key** trong Redis. Redis nguyên tử hóa script trên primary sở hữu key, nên 100 instance không tự tạo 100 bộ đếm riêng như bộ nhớ local.
+All instances sharing the same actor + policy + `windowId` must target **the same key** in Redis. Redis serializes script execution on the primary owning the key, so 100 instances do not create 100 separate local counters.
 
-Tuy nhiên, nếu app A cho rằng thời gian là **12:00:59.900** trong khi app B đã là **12:01:00.200**, hai instance đang dùng hai bucket khác nhau cho request thực tế gần như cùng lúc. Điều này có thể tạo cửa sổ cho burst vượt dự kiến. Vì vậy:
+However, if app A thinks the time is **12:00:59.900** while app B sees **12:01:00.200**, the two instances hit two different buckets for nearly simultaneous requests. That opens a window for unexpected bursts. Therefore:
 
-- Đồng bộ đồng hồ app/server bằng cơ chế thời gian chuẩn (NTP hoặc tương đương) và theo dõi lệch giờ.
-- Dùng epoch UTC và phép chia số nguyên; không dùng local timezone, chuyển giờ mùa hè hoặc định dạng thời gian không ổn định để tạo bucket.
-- Giữ cấu hình `WINDOW_MS` và policy version đồng nhất khi rollout. Thay quota/độ dài cửa sổ giữa một kỳ phải có kế hoạch migration.
-- Khi cần một nguồn thời gian tập trung, cân nhắc Redis `TIME`/một gateway clock chuẩn; nhưng tăng round-trip hoặc phải thay đổi giao thức tính key và thiết kế Redis Cluster. Không gọi nguồn thời gian ngoài rồi vẫn mặc nhiên cho rằng mọi request có thời điểm chung tuyệt đối.
+- Synchronize app/server clocks via standard time sync (NTP or equivalent) and monitor clock drift.
+- Use UTC epoch and integer division; never use local time zones, daylight saving transitions, or unstable formatting to derive buckets.
+- Keep `WINDOW_MS` and policy versions uniform across rollouts. Changing quotas or window lengths mid-period requires a migration plan.
+- When a single centralized time source is needed, consider Redis `TIME` or a canonical gateway clock; note the extra round trip or impact on key computation and Redis Cluster routing. Never call an external time source and assume every request shares an exact absolute instant.
 
-### 7.2. Failover, replication và độ bền quota
+### 7.2. Failover, Replication, and Quota Durability
 
-Redis có replication và Redis Cluster/Sentinel để tăng sẵn sàng, nhưng replication nhiều cấu hình là **bất đồng bộ**. Nếu primary đã chấp nhận một số counter update nhưng replica chưa nhận đủ trước failover, primary mới có thể thiếu một số lượt đếm, từ đó **cho qua quá quota** trong cửa sổ hiện tại.
+Redis provides replication and Redis Cluster/Sentinel for availability, but replication in many setups is **asynchronous**. If a primary accepts counter updates and fails over before replicas receive them, the new primary may lack recent increments, thereby **allowing over-quota traffic** in the current window.
 
-Một script Lua nguyên tử **không** bảo đảm counter không mất qua mọi sự cố, và TTL/RDB/AOF không đồng nghĩa số đếm được commit bền vững ngay sau mỗi response. `WAIT` trong Redis có thể hỗ trợ chờ replica xác nhận đã nhận ghi trong một số tình huống, nhưng không tự biến hệ thống thành strongly consistent hay xóa mọi trường hợp mất dữ liệu.
+An atomic Lua script **does not** guarantee counters survive all failures, and TTL/RDB/AOF do not mean counts are durably committed on every response. Redis `WAIT` can wait for replica acknowledgments in certain situations, yet it does not make the system strongly consistent or eliminate all data-loss cases.
 
-Nếu rate limit chỉ là lớp bảo vệ tải thông thường, lệch quota ngắn khi failover có thể chấp nhận. Nếu hạn mức gắn với tiền, hợp đồng hoặc bảo đảm pháp lý, **Redis fixed-window best-effort** cần được thay hoặc bổ sung bằng một cơ chế ghi bền vững và nhất quán phù hợp hơn.
+If rate limiting is a standard load-protection layer, brief quota drift during failover may be acceptable. If limits tie directly to money, contracts, or legal compliance, **best-effort Redis fixed-window limiting** must be replaced or backed by a suitably durable and consistent store.
 
-### 7.3. Mất kết nối Redis: fail-open hay fail-closed?
+### 7.3. Redis Connection Loss: Fail-Open or Fail-Closed?
 
-| Chiến lược | Hành vi | Phù hợp với |
-| --- | --- | --- |
-| **Fail-open** | Redis lỗi vẫn cho request tiếp | Endpoint thông thường, ưu tiên khả dụng; phải có giới hạn bảo vệ DB khác |
-| **Fail-closed** | Redis lỗi thì từ chối/`503` | Endpoint nhạy cảm, abuse có hậu quả cao; chấp nhận giảm khả dụng |
-| **Local fallback tạm** | Mỗi instance đếm trong bộ nhớ riêng | Duy trì giới hạn tương đối; quota không còn global khi nhiều instance |
+| Strategy | Behavior | Suitable For |
+|---|---|---|
+| **Fail-open** | Requests still pass when Redis errors | Standard endpoints prioritizing availability; must have other DB protections |
+| **Fail-closed** | Reject / return `503` when Redis errors | Sensitive endpoints with high abuse impact; accepts reduced availability |
+| **Temporary local fallback** | Each instance counts in local memory | Maintains approximate limiting; quota is no longer global across instances |
 
-Không âm thầm biến mọi lỗi Redis thành `429` vì hệ thống không chứng minh được đã hết quota. Với fail-open, phải bảo vệ backend bằng timeout, circuit breaker, concurrency cap, queue/backpressure hoặc WAF/gateway. Với fail-closed, người dùng hợp lệ có thể bị ảnh hưởng khi Redis lỗi; cần chọn theo mục tiêu sản phẩm.
+Never silently turn all Redis errors into `429`, because the system cannot prove quota was exhausted. With fail-open, protect the backend using timeouts, circuit breakers, concurrency caps, queues/backpressure, or WAF/gateway limits. With fail-closed, legitimate users can be impacted during Redis outages; choose according to product goals.
 
-### 7.4. Key cardinality và bộ nhớ
+### 7.4. Key Cardinality and Memory
 
-Mỗi actor-policy có thể tạo tối đa khoảng hai key gần nhau trong trạng thái ổn định khi TTL bằng `2W` và tần suất sử dụng thường xuyên. Số lượng key tỷ lệ với số identity/policy đang hoạt động, nên một attacker gửi identity ngẫu nhiên có thể làm đầy Redis dù mỗi key chỉ giữ một integer nhỏ.
+Each actor-policy creates at most roughly two adjacent keys in steady state when TTL is `2W` and usage is regular. Key count scales with active identities/policies, so an attacker sending random identities can fill Redis even if each key holds only a small integer.
 
-Biện pháp vận hành:
+Operational safeguards:
 
-- Chỉ tạo key cho identity đã được xác thực hoặc đã qua lớp hạn chế abuse thích hợp; chuẩn hóa giá trị key.
-- Có chính sách `maxmemory` và giám sát `used_memory`, `evicted_keys`, rejected connections; không dùng `allkeys-lru` một cách máy móc nếu mất counter gây vượt quota.
-- Cân nhắc Redis riêng cho limiter để không eviction dữ liệu session, Streams hoặc state nghiệp vụ.
-- Hạn chế chiều dài actor ID, số policy và cardinality theo route; không tạo policy mới từ URL path thô.
-- Nếu key bị eviction sớm hoặc mất TTL, limiter có thể tạo mới counter trong cùng bucket, từ đó cho thêm request; đây là sai lệch cần được báo động.
+- Only create keys for authenticated identities or after an appropriate abuse-filtering layer; normalize key values.
+- Configure `maxmemory` and monitor `used_memory`, `evicted_keys`, and rejected connections; do not blindly use `allkeys-lru` if losing counters lets traffic bypass quotas.
+- Consider a dedicated Redis instance for limiters so eviction does not affect sessions, Streams, or business state.
+- Bound actor ID length, policy count, and route cardinality; never derive new policies from raw URL paths.
+- If keys are evicted early or lose their TTL, the limiter can recreate counters in the same bucket, granting extra requests; treat this as an alert-worthy anomaly.
 
-Trong Redis Cluster, một key thuộc về một slot; việc gom các identity vào một hash tag chung có thể làm quá tải shard dù cluster còn nhiều node khác. Một actor cực nóng vẫn tập trung trên một counter key, chịu serialization của script và độ trễ node; cần stress test theo phân bố identity thực.
+In Redis Cluster, a key maps to one slot; grouping identities under a shared hash tag can overload a single shard even when the cluster has many nodes. A single ultra-hot actor still hits one counter key, experiencing script serialization and single-node latency; stress-test using realistic identity distributions.
 
-### 7.5. Timeout sau khi đã thực thi script
+### 7.5. Timeout After Script Execution
 
-Tình huống: client gửi script, Redis đã tăng counter và trả allowed, nhưng kết nối đứt trước khi client nhận response. Nếu client retry script, **cùng một HTTP request có thể bị trừ quota hai lần**. Đây không phải lỗi của `INCR`; Redis không thể biết hai lần gọi đại diện cho cùng request nghiệp vụ.
+Scenario: the client sends the script, Redis increments the counter and returns allowed, but the connection drops before the client receives the response. If the client retries the script, **the same HTTP request can consume quota twice**. This is not a bug in `INCR`; Redis cannot know two calls represent the same business request.
 
-Nếu yêu cầu mỗi request ID chỉ tốn một quota, cần thiết kế **idempotency**: lưu dấu request ID cùng thao tác check-and-increment nguyên tử (trong một slot trên Cluster) và TTL phù hợp, xem xét retry, bộ nhớ bổ sung và nguy cơ replay. Đừng mặc nhiên replay Lua khi timeout mà coi kết quả vẫn chính xác. Với limiter best-effort, có thể chấp nhận một số trường hợp tính thừa và đo metric retry.
+If each request ID must consume at most one quota unit, design **idempotency**: store the request ID marker atomically alongside the check-and-increment (in one slot on Cluster) with an appropriate TTL, accounting for retries, extra memory, and replay risk. Never blindly replay Lua on timeout and assume the outcome remains exact. For best-effort limiters, occasional double-counting may be accepted and tracked via retry metrics.
 
-## 8. Quan sát hiệu năng và tính đúng
+## 8. Observing Performance and Correctness
 
-Trước khi rollout, thiết lập dashboard và log có **policy ID, cửa sổ, kết quả allow/deny, thời gian Redis và error type**, hạn chế ghi identity nhạy cảm.
+Before rollout, set up dashboards and logs capturing **policy ID, window, allow/deny outcome, Redis duration, and error type**, while avoiding logging sensitive identities.
 
-| Metric | Điều cần theo dõi |
-| --- | --- |
-| `rate_limit_allowed_total` | Bao nhiêu yêu cầu được cho qua, theo policy/route |
-| `rate_limit_denied_total` | Tỷ lệ 429 theo policy, xu hướng abuse |
-| `rate_limit_redis_errors_total` | Timeout/script/connection error và nhánh fail-open/closed |
-| `rate_limit_check_duration_seconds` | p50/p95/p99 latency check |
-| `rate_limit_fallback_total` | Tần suất fallback local/cho qua do Redis lỗi |
-| `rate_limit_clock_skew_ms` | Độ lệch thời gian giữa các node |
-| `used_memory` / `evicted_keys` | Rủi ro key bị eviction trước khi bucket kết thúc |
-| `connected_clients` / `rejected_connections` | Sức chịu tải và kết nối Redis |
-| Redis `INFO commandstats` | Tải command/script theo loại trong phạm vi có sẵn |
-| Backend QPS / error / saturation | Limiter có giảm áp lực lên backend hay không |
+| Metric | What to Track |
+|---|---|
+| `rate_limit_allowed_total` | How many requests were allowed, by policy/route |
+| `rate_limit_denied_total` | `429` rate by policy, abuse trends |
+| `rate_limit_redis_errors_total` | Timeout/script/connection errors and fail-open/closed branches |
+| `rate_limit_check_duration_seconds` | Check latency p50/p95/p99 |
+| `rate_limit_fallback_total` | Frequency of local fallback or pass-through due to Redis errors |
+| `rate_limit_clock_skew_ms` | Clock drift between nodes |
+| `used_memory` / `evicted_keys` | Risk of keys being evicted before bucket ends |
+| `connected_clients` / `rejected_connections` | Redis connection capacity and pressure |
+| Redis `INFO commandstats` | Command/script load by type where available |
+| Backend QPS / error / saturation | Whether the limiter actually reduces downstream pressure |
 
-Phân biệt số request bị chặn **đúng chính sách** với lỗi hạ tầng. Tỷ lệ 429 tăng không nhất thiết là sự cố nếu API bị abuse; nhưng 429 tăng bất thường sau đổi config có thể là sai key hoặc đồng hồ.
+Distinguish requests blocked **by policy** from infrastructure errors. A spike in `429`s is not necessarily an outage if the API is under abuse; however, an unexpected `429` surge right after a config change may indicate broken keys or clock skew.
 
-Không dùng `KEYS *` để lấy tất cả rate-limit key trên production. Nếu cần mẫu key để điều tra, dùng `SCAN` có giới hạn và biết rằng kết quả không phải snapshot nhất quán khi key thay đổi.
+Never run `KEYS *` to list all rate-limit keys in production. If key sampling is needed for investigation, use bounded `SCAN` and keep in mind its output is not a consistent snapshot while keys change.
 
-### 8.1. Sổ tay xử lý sự cố
+### 8.1. Troubleshooting Runbook
 
-**429 liên tục dù qua phút mới:** Kiểm tra key có `windowId` mới hay không, timestamp UTC, policy version, clock skew, có phải dùng TTL trượt theo request đầu tiên thay vì epoch bucket không.
+**Persistent 429s even after entering a new minute:** Check whether keys include a fresh `windowId`, UTC timestamps, policy version, clock skew, or whether a sliding TTL from the first request was accidentally used instead of epoch buckets.
 
-**Cùng actor được cho qua nhiều hơn quota trong một bucket:** Kiểm tra mọi instance có dùng chung Redis và identity không, script có nguyên tử không, key có bị eviction/expire sớm không, có failover làm mất counter hay không, có nhiều cluster độc lập không.
+**Same actor allowed more than quota within one bucket:** Verify all instances share the same Redis and identity derivation, scripts are atomic, keys are not evicted/expired early, failovers did not drop counters, and multiple independent clusters are not in play.
 
-**Redis chậm khi traffic tăng:** Xác minh hot identity, network RTT, CPU single-thread execution trên node sở hữu key, kích thước script, key cardinality, TLS/client pool và Redis `SLOWLOG` theo runbook. Đừng sửa bằng cách bỏ nguyên tử hoặc chuyển counter sang local mà không thay đổi contract.
+**Redis slows down under rising traffic:** Check hot identities, network RTT, single-threaded CPU execution on the key's owning node, script size, key cardinality, TLS/client pool, and Redis `SLOWLOG` per the runbook. Do not "fix" it by removing atomicity or moving counters local without changing the contract.
 
-**Các request hợp lệ bị từ chối sau timeout:** Kiểm tra có retry script cùng request không; cân nhắc request idempotency hoặc giải thích quota tính theo attempt đã nhận ở Redis.
+**Legitimate requests rejected after timeouts:** Check whether scripts are retried for the same request; consider request idempotency or clarifying that quota counts attempts received by Redis.
 
-**Tăng bộ nhớ:** Đo số identity và bucket còn sống; xác nhận TTL `2W` chỉ đặt lần tạo và không được làm mới vô hạn, cân nhắc policy cardinality và mã định danh.
+**Growing memory usage:** Measure active identities and live buckets; confirm the `2W` TTL is set only on creation and not refreshed endlessly, and review policy cardinality and actor identifiers.
 
-## 9. Kiểm thử độc lập cho thuật toán
+## 9. Independent Algorithm Testing
 
-Một bộ kiểm tra nhỏ phải bao phủ cả điều kiện bình thường lẫn cạnh tranh:
+A small test suite should cover both normal and contested conditions:
 
-| Trường hợp | Cách kiểm tra | Kết quả mong đợi |
-| --- | --- | --- |
-| 1 request | Key chưa tồn tại | Allowed, counter=1, remaining=L−1, TTL được đặt |
-| Đúng hạn mức | Gọi đủ L lần cùng key | Tất cả L được allow, remaining cuối=0 |
-| Vượt hạn mức | Gọi lần L+1 | Denied, counter giữ L, TTL **không đổi** |
-| Đồng thời | 100–1000 request cùng actor/bucket từ nhiều instance | **Không quá L** được allow nếu Redis hoạt động bình thường, cùng key và không mất counter |
-| Identity khác | Hai actor khác nhau, cùng policy/bucket | Hai bộ đếm tách biệt |
-| Policy khác | Cùng actor, policy khác | Quota riêng nếu thiết kế như vậy |
-| Chuyển bucket | Giữ actor, chuyển từ cuối phút sang đầu phút kế | Request đầu bucket mới được allow |
-| Boundary burst | Gửi L lần cuối bucket A, L lần đầu B | Có thể allow gần 2L trong vài giây; tài liệu ghi rõ |
-| TTL | Tạo key ở đầu, giữa và cuối bucket | Không expire giữa bucket hợp lệ; key cũ được dọn trễ |
-| Clock skew | Cho hai instance lệch giờ qua biên | Phát hiện split-bucket; đo và sửa đồng bộ thời gian |
-| Redis mất kết nối | Ngắt Redis trong staging | Fail-open/closed theo policy đã công bố, không giả 429 |
-| Failover | Chuyển primary trong staging | Đo lỗi, trễ, mất counter và giới hạn bảo đảm |
-| Timeout/retry | Ngắt kết nối sau khi Redis áp dụng script | Nhận diện khả năng trừ quota trùng |
-| Cardinality cao | Nhiều identity mới | Đo memory, latency và cơ chế bảo vệ abuse |
+| Case | How to Test | Expected Result |
+|---|---|---|
+| 1 request | Key does not exist | Allowed, counter=1, remaining=L−1, TTL set |
+| At limit | Call exactly L times for the same key | All L allowed, final remaining=0 |
+| Over limit | Call L+1th time | Denied, counter remains L, TTL **unchanged** |
+| Concurrency | 100–1,000 requests for same actor/bucket across instances | **At most L** allowed when Redis is healthy, sharing the key without counter loss |
+| Different identities | Two different actors, same policy/bucket | Two isolated counters |
+| Different policies | Same actor, different policies | Separate quotas if designed that way |
+| Bucket rollover | Same actor, move from end of minute to start of next | First request of new bucket is allowed |
+| Boundary burst | Send L at end of bucket A, L at start of B | Up to ~2L allowed within seconds; documented clearly |
+| TTL | Create keys at start, middle, and end of bucket | Never expires mid-valid bucket; old keys cleaned up lazily |
+| Clock skew | Skew two instances across a boundary | Detect split-bucket behavior; measure and fix time sync |
+| Redis disconnect | Disconnect Redis in staging | Fail-open/closed per published policy, never fake 429 |
+| Failover | Switch primary in staging | Measure errors, latency, counter loss, and guarantee bounds |
+| Timeout/retry | Drop connection after Redis applies script | Identify double-deduction risk |
+| High cardinality | Many new identities | Measure memory, latency, and abuse protections |
 
-Lưu ý **không chạy thử tải cao trên production**. Những phép kiểm thử lỗi/failover phải thực hiện ở staging hoặc môi trường được phép với dữ liệu không nhạy cảm.
+Note: **do not run high-load tests against production**. Fault/failover tests must run in staging or authorized environments with non-sensitive data.
 
-### 9.1. Bài thực hành theo từng bước
+### 9.1. Step-by-Step Lab Exercise
 
-**Bối cảnh:** Thiết kế hạn mức `L = 10` request mỗi `W = 60` giây cho `POST /api/otp/send`. Ứng dụng có hai instance Java dùng chung Redis và một reverse proxy phía trước.
+**Context:** Design a limit of `L = 10` requests per `W = 60` seconds for `POST /api/otp/send`. The application has two Java instances sharing Redis behind a reverse proxy.
 
-1. Xác định identity đáng tin cậy (account ID đã xác thực hoặc chính sách bổ sung cho IP trước login), route policy và key namespace. Giải thích vì sao không dùng `X-Forwarded-For` không kiểm chứng.
-2. Tính `windowId` bằng Unix epoch milliseconds. Tạo script Lua ở mục 4, gọi qua `RedisScript`. Dùng `PX/PEXPIRE` theo `2W` để tự dọn bucket.
-3. Cho 10 request trong cùng bucket: ghi lại `allowed` và `remaining`. Gọi lần 11: nhận 429 và `Retry-After` đến ranh giới cửa sổ.
-4. Cho 100 request đồng thời từ hai instance tới **cùng actor và bucket**. Chứng minh số request được allow không vượt 10 trong điều kiện không có sự cố Redis.
-5. Gửi 10 request vào 2 giây cuối một phút và 10 request vào 2 giây đầu phút tiếp theo. Quan sát **boundary burst** và giải thích vì sao thuật toán vẫn đúng.
-6. Giả lập Redis timeout rồi kiểm chứng fail-open/closed đã chọn, đo tác động đến backend. Giả lập retry cùng HTTP request để thấy rủi ro trừ quota hai lần.
-7. Đo `used_memory`, `evicted_keys`, latency Redis và 429 khi có nhiều actor; ghi lại ngưỡng cảnh báo và khả năng thay thuật toán khi yêu cầu chống burst nghiêm hơn.
+1. Identify reliable identities (authenticated account ID, or a supplemental pre-login IP policy), route policy, and key namespace. Explain why unverified `X-Forwarded-For` must not be used.
+2. Compute `windowId` using Unix epoch milliseconds. Create the Lua script from section 4 and invoke it via `RedisScript`. Use `PX/PEXPIRE` with `2W` to auto-clean buckets.
+3. Send 10 requests in the same bucket: record `allowed` and `remaining`. Send the 11th request: receive 429 and `Retry-After` until the window boundary.
+4. Send 100 concurrent requests from two instances for **the same actor and bucket**. Prove allowed requests do not exceed 10 under healthy Redis conditions.
+5. Send 10 requests in the last 2 seconds of a minute and 10 requests in the first 2 seconds of the next minute. Observe the **boundary burst** and explain why the algorithm is still functioning as designed.
+6. Simulate a Redis timeout, verify your chosen fail-open/closed behavior, and measure backend impact. Simulate retrying the same HTTP request to observe double-deduction risk.
+7. Measure `used_memory`, `evicted_keys`, Redis latency, and 429s across many actors; document alert thresholds and when to switch algorithms if stricter anti-burst guarantees are required.
 
-**Tiêu chí đạt:** key phản ánh actor/policy/bucket; 10 request đầu được allow, lần 11 bị deny; kiểm thử đồng thời không vượt quota trong một bucket; TTL tồn tại và không bị kéo dài khi denied; Retry-After tính theo thời điểm reset, không dùng PTTL; biết tác động của clock skew, boundary burst, Redis failure và failover.
+**Pass criteria:** keys reflect actor/policy/bucket; first 10 requests allowed, 11th denied; concurrency test never exceeds quota within one bucket; TTL exists and is not extended on denials; `Retry-After` is computed from reset time rather than `PTTL`; understands impacts of clock skew, boundary bursts, Redis failures, and failovers.
 
-### 9.2. Câu hỏi tự kiểm tra
+### 9.2. Self-Check Questions
 
-1. Tại sao `INCR` nguyên tử vẫn chưa đủ khi `EXPIRE` ở lệnh riêng?
-2. Nếu cùng key được tạo ở giây 55 của phút, TTL 5 giây khác TTL 120 giây thế nào?
-3. Vì sao cần `windowId` trong key nếu đã có TTL?
-4. Khi trả 429, vì sao `PTTL` của key không phải thời gian đến quota mới?
-5. Hai instance cùng nhận counter=4 và quota=5; vì sao cách GET rồi SET có thể cho qua cả hai?
-6. Boundary burst có thể khiến bao nhiêu request được allow gần ranh giới hai bucket khi hạn mức là L?
-7. Điều gì thay đổi khi hai API instance lệch đồng hồ vài giây?
-8. Khi Redis failover mất một vài counter update, có thể còn cam kết quota tuyệt đối không?
-9. Phân biệt fail-open và fail-closed; endpoint nào nên cân nhắc mỗi lựa chọn?
-10. Khi gọi lại script sau timeout, tại sao một HTTP request có thể tốn hai lượt quota?
-11. Cần bổ sung gì nếu một request phải đồng thời tuân thủ quota theo user và tenant?
-12. Khi nào sliding window hoặc token bucket phù hợp hơn fixed window?
+1. Why is an atomic `INCR` still insufficient if `EXPIRE` runs as a separate command?
+2. If a key is created at second 55 of a minute, how does a 5-second TTL differ from a 120-second TTL?
+3. Why is `windowId` needed in the key if a TTL is already set?
+4. When returning 429, why is a key's `PTTL` not the time until new quota becomes available?
+5. Two instances both see counter=4 and quota=5; why can `GET` then `SET` allow both?
+6. How many requests can a boundary burst allow near the border of two buckets when the limit is L?
+7. What changes when two API instances have clocks skewed by a few seconds?
+8. When a Redis failover drops a few counter updates, can strict absolute quotas still be promised?
+9. Distinguish fail-open and fail-closed; which endpoints suit each option?
+10. When re-calling a script after a timeout, why can one HTTP request cost two quota units?
+11. What must be added if a single request must simultaneously satisfy both user and tenant quotas?
+12. When are sliding windows or token buckets more suitable than fixed windows?
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — INCR](https://redis.io/docs/latest/commands/incr/): bộ đếm nguyên tử và mẫu rate limiter, cùng các rủi ro TTL.
-- [Redis — EXPIRE](https://redis.io/docs/latest/commands/expire/) và [PEXPIRE](https://redis.io/docs/latest/commands/pexpire/): thời hạn key và đơn vị thời gian.
-- [Redis — EVAL](https://redis.io/docs/latest/commands/eval/): Lua scripting, script keys và atomic execution.
-- [Redis — Redis programmability](https://redis.io/docs/latest/develop/programmability/): Lua scripts, functions và cách thực thi.
-- [Redis — Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): hash slots, key tagging và giới hạn multi-key.
-- [Redis — Key eviction](https://redis.io/docs/latest/develop/reference/eviction/): tác động của `maxmemory`/eviction lên counter.
-- [Redis — Replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/): bản sao bất đồng bộ và những điều kiện failover.
-- [Spring Data Redis — Scripting](https://docs.spring.io/spring-data/redis/reference/redis/scripting.html): tích hợp `RedisScript`/Lua trong ứng dụng Java.
-- [MDN — 429 Too Many Requests](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429): ý nghĩa HTTP 429 và `Retry-After`.
+- [Redis — INCR](https://redis.io/docs/latest/commands/incr/): atomic counters, rate-limiter patterns, and TTL risks.
+- [Redis — EXPIRE](https://redis.io/docs/latest/commands/expire/) and [PEXPIRE](https://redis.io/docs/latest/commands/pexpire/): key expiration and time units.
+- [Redis — EVAL](https://redis.io/docs/latest/commands/eval/): Lua scripting, script keys, and atomic execution.
+- [Redis — Redis programmability](https://redis.io/docs/latest/develop/programmability/): Lua scripts, functions, and execution model.
+- [Redis — Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): hash slots, key tagging, and multi-key limits.
+- [Redis — Key eviction](https://redis.io/docs/latest/develop/reference/eviction/): impact of `maxmemory`/eviction on counters.
+- [Redis — Replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/): asynchronous replicas and failover conditions.
+- [Spring Data Redis — Scripting](https://docs.spring.io/spring-data/redis/reference/redis/scripting.html): integrating `RedisScript`/Lua in Java applications.
+- [MDN — 429 Too Many Requests](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429): semantics of HTTP 429 and `Retry-After`.

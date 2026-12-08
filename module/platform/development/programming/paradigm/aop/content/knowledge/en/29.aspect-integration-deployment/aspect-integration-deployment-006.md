@@ -1,168 +1,168 @@
-# Loại trừ mã sinh, thư viện ngoài và công cụ quan sát khi cần trong Aspect (AOP)
+# Excluding Generated Code, External Libraries, and Observability Tools When Needed in Aspects (AOP)
 
-## Mục tiêu
+## Objectives
 
-Một aspect được thiết kế để thực thi một mối quan tâm xuyên suốt chương trình, ví dụ đo thời gian, ghi nhật ký, kiểm tra điều kiện, theo dõi lỗi hoặc quản lý tài nguyên. Khi điểm cắt (**pointcut**) khớp quá rộng, advice có thể chạy trên cả mã được sinh tự động, mã thư viện bên ngoài và chính cơ chế quan sát mà advice sử dụng. Kết quả có thể là log trùng, overhead lớn, lời gọi đệ quy, deadlock, mất khả năng chẩn đoán hoặc thay đổi hành vi nghiệp vụ.
+An aspect is designed to enforce a cross-cutting concern across a program, such as timing, logging, condition checks, error tracking, or resource management. When a **pointcut** matches too broadly, advice can end up running on auto-generated code, third-party library code, and even the observability mechanisms used by the advice itself. The consequences can include duplicate logs, severe overhead, recursive calls, deadlocks, loss of diagnostic visibility, or altered business behavior.
 
-Bài này tập trung vào **cách quyết định những nơi cần loại trừ, thực hiện loại trừ ở đúng tầng và xác minh không vô tình bỏ sót chức năng quan trọng** trong lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP) nói chung. Bạn sẽ:
+This lesson focuses on **how to decide what to exclude, apply exclusions at the right layer, and verify you do not accidentally drop critical functionality** in Aspect-Oriented Programming (AOP) in general. You will:
 
-- Phân biệt **miền được áp dụng advice** với **miền được weaving/instrumentation**.
-- Nhận diện trường hợp mã sinh, thư viện ngoài hoặc logger/tracer/metric collector cần được bỏ qua.
-- Thiết kế **allowlist trước, exclusions có lý do rõ ràng sau**, xét đến class, method, annotation, classloader và loại join point.
-- Hiểu các khác biệt giữa loại trừ lúc weaving và chỉ bỏ qua xử lý trong runtime advice.
-- Kiểm thử được phạm vi, tính đúng đắn, bảo mật và hiệu năng sau khi thay đổi pointcut.
+- Distinguish the **domain where advice is applied** from the **domain where weaving/instrumentation occurs**.
+- Identify when generated code, external libraries, or loggers/tracers/metric collectors must be skipped.
+- Design an **allowlist first, followed by explicitly justified exclusions**, considering classes, methods, annotations, classloaders, and join point kinds.
+- Understand differences between weaving-time exclusions and runtime-only skipping inside advice.
+- Test scope, correctness, security, and performance after pointcut changes.
 
-Không tồn tại một cú pháp pointcut hay quy tắc loại trừ duy nhất áp dụng cho mọi công cụ AOP. Các ví dụ về biểu thức pointcut trong bài là **mã giả**; hãy chuyển chúng sang cú pháp của cơ chế đang sử dụng.
+No single pointcut syntax or exclusion rule applies universally across all AOP tools. Pointcut expression examples in this lesson are **pseudocode**; translate them into the syntax of your actual mechanism.
 
-## 1. Vì sao loại trừ là một phần của thiết kế aspect?
+## 1. Why Is Exclusion Part of Aspect Design?
 
-Các khái niệm nền:
+Foundational concepts:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| **Join point** | Vị trí mà hệ thống AOP có thể gắn hành vi, tùy khả năng công nghệ: thực thi/gọi phương thức, truy cập trường, constructor... |
-| **Pointcut** | Điều kiện chọn những join point phù hợp |
-| **Advice** | Mã được thực thi trước, sau hoặc bao quanh join point được chọn |
-| **Weaving** | Quá trình đưa hành vi aspect vào chương trình, có thể ở bước biên dịch, xử lý bytecode, tải class hoặc khi chạy |
-| **Instrumentation** | Việc bổ sung hành vi quan sát/biến đổi cho mã; không phải mọi instrumentation đều là cùng một công nghệ AOP |
-| **Exclusion** | Chính sách bỏ qua class, method, artifact, join point hoặc lần gọi theo lý do xác định |
+| **Join point** | A location where an AOP system can attach behavior, depending on tool capabilities: method execution/call, field access, constructor... |
+| **Pointcut** | A predicate selecting matching join points |
+| **Advice** | Code executed before, after, or around selected join points |
+| **Weaving** | The process of integrating aspect behavior into the program, whether at compile time, bytecode post-processing, class loading, or runtime |
+| **Instrumentation** | Adding observability/transformation behavior to code; not all instrumentation uses the same AOP technology |
+| **Exclusion** | A policy to skip a class, method, artifact, join point, or invocation for an explicit reason |
 
-Giả sử một aspect ghi thời gian đã được thiết kế cho thao tác nghiệp vụ `calculatePrice()`:
+Suppose a timing aspect is designed for the business operation `calculatePrice()`:
 
 ```text
 User request
     |
-    +--> calculatePrice()            ← cần đo
+    +--> calculatePrice()            ← should be measured
               |
-              +--> vendorMoneyLib()   ← có thể không cần đo từng hàm
+              +--> vendorMoneyLib()   ← may not need per-function timing
               |
-              +--> metricRecorder()   ← không nên tạo metric lồng vô hạn
+              +--> metricRecorder()   ← must not create infinite nested metrics
                         |
                         +--> encoder()
                         +--> queue()
                         +--> exporter()
 ```
 
-Nếu pointcut được viết theo kiểu “mọi phương thức” thì những thao tác `encoder()`, `queue()` hoặc `exporter()` có thể cũng bị chặn. Khi chính advice gọi `metricRecorder()`, nó kích hoạt lại advice, tạo một chu trình:
+If the pointcut is written as "every method," operations like `encoder()`, `queue()`, or `exporter()` can also get intercepted. When advice itself invokes `metricRecorder()`, it triggers the advice again, forming a cycle:
 
 ```text
-Advice bắt đầu
-  → ghi metric
-    → metricRecorder() khớp pointcut
-      → advice bắt đầu
-        → ghi metric
+Advice starts
+  → records metric
+    → metricRecorder() matches pointcut
+      → advice starts
+        → records metric
           → ...
 ```
 
-Kết cục có thể là `StackOverflowError`, stack tăng, CPU bão hòa hoặc số lượng event/log tăng ngoài kiểm soát. Trường hợp khác là thư viện ngoài liên tục sinh các method nhỏ, gây tăng số lần chạy advice mà không tạo giá trị quan sát tương xứng.
+The outcome can be a `StackOverflowError`, stack growth, CPU saturation, or runaway event/log volume. Another case is an external library executing tiny methods continuously, inflating advice invocations without proportional diagnostic value.
 
-**Mục tiêu loại trừ:** chỉ áp dụng advice cho những join point thực sự thuộc hợp đồng quan sát hay hành vi mà aspect chịu trách nhiệm. Loại trừ phải có nguyên nhân cụ thể, không dựa vào suy đoán rằng “mọi mã sinh” hoặc “mọi thư viện” đều không quan trọng.
+**Goal of exclusion:** apply advice only to join points that genuinely belong to the observability or behavioral contract owned by the aspect. Exclusions must have concrete reasons rather than assuming "all generated code" or "all libraries" are unimportant.
 
-## 2. Phân biệt hai tầng phạm vi: weaving và thực thi advice
+## 2. Distinguishing Two Scope Layers: Weaving vs. Advice Execution
 
-Đây là khác biệt quyết định cả hiệu năng lẫn tính đúng đắn.
+This distinction drives both performance and correctness.
 
-### 2.1. Loại trừ trước hoặc trong weaving
+### 2.1. Excluding Before or During Weaving
 
-Tùy công nghệ, có thể cấu hình để **không biến đổi** một nhóm class/module, hoặc định nghĩa pointcut sao cho không chọn join point bên trong chúng. Tác động thường là:
+Depending on the technology, you can configure it **not to transform** a group of classes/modules, or write pointcuts so join points inside them are never selected. Typical effects:
 
-- Không gắn advice vào các join point bị loại trừ.
-- Giảm số vị trí phải áp dụng hoặc lưu metadata cho advice; mức giảm startup, memory và runtime tùy cơ chế.
-- Tránh chặn những API lõi như logger/exporter trước cả khi chúng hoạt động.
+- No advice attached to excluded join points.
+- Fewer sites requiring instrumentation or advice metadata; reductions in startup, memory, and runtime cost vary by mechanism.
+- Avoids intercepting core APIs like loggers/exporters before they even operate.
 
-Với load-time weaving hoặc bytecode instrumentation, cần phân biệt **lọc class được đưa vào transformer** với **lọc join point** trên class đã được xử lý. Một class có thể chứa cả method nên áp dụng và method phải loại trừ. Chính sách loại trừ toàn class sẽ ảnh hưởng cả hai.
+With load-time weaving or bytecode instrumentation, distinguish **filtering classes passed into the transformer** from **filtering join points** within a processed class. One class can contain both methods to advise and methods to exclude. A whole-class exclusion affects both.
 
-### 2.2. Điều kiện bỏ qua trong advice
+### 2.2. Skipping via Conditions Inside Advice
 
-Nếu join point đã được weave hoặc đã đi qua proxy/interceptor, advice có thể kiểm tra điều kiện:
+If a join point is already woven or passes through a proxy/interceptor, advice can check a condition:
 
 ```java
-// Mã giả: phụ thuộc API AOP thực tế.
+// Pseudocode: depends on actual AOP API.
 if (isInternalTelemetry(joinPoint) || isExcludedInvocation(joinPoint)) {
     return proceed();
 }
 return observeAndProceed(joinPoint);
 ```
 
-Cách này có ích khi điều kiện chỉ được biết lúc chạy: loại request, mức log, cờ sampling, caller context hoặc trạng thái chống đệ quy. Nhưng lời gọi **vẫn có thể phải đi qua interception**, tạo chi phí dispatch, kiểm tra điều kiện và lấy metadata.
+This helps when conditions are known only at runtime: request type, log level, sampling flag, caller context, or recursion-guard state. However, the call **may still cross the interception layer**, incurring dispatch overhead, condition checks, and metadata capture.
 
-Không thể khẳng định guard runtime hoàn toàn thay thế được cấu hình weaving. Ngược lại, chỉ loại trừ lúc weaving cũng chưa giải quyết hết đệ quy nếu aspect gọi API quan sát có thể kích hoạt **một join point khác vẫn được bao phủ**.
+Runtime guards cannot completely replace weaving-time configuration. Conversely, weaving-time exclusions alone do not prevent recursion if an aspect calls an observability API that can trigger **another covered join point**.
 
-### 2.3. Quy tắc lựa chọn
+### 2.3. Selection Rules
 
-- **Loại trừ tĩnh ở mức class/package/module** khi vùng đó rõ ràng nằm ngoài phạm vi, nhiều lời gọi và cần tránh chi phí interception.
-- **Loại trừ ở mức method/annotation** khi chỉ một số phương thức trong class cần bỏ qua.
-- **Guard runtime** khi quyết định phụ thuộc dữ liệu của từng invocation hoặc cần lớp bảo vệ chống đệ quy.
-- **Kết hợp các mức** khi vừa cần tiết kiệm overhead, vừa có đường gọi đặc biệt dễ sinh vòng lặp.
+- **Static exclusion at class/package/module level** when an area is clearly out of scope, high-frequency, and interception overhead should be avoided.
+- **Exclusion at method/annotation level** when only specific methods inside a class should be skipped.
+- **Runtime guard** when decisions depend on per-invocation data or require a safety net against recursion.
+- **Combine layers** when you both need to save overhead and have tricky call paths prone to loops.
 
-Cú pháp, tên matcher và thời điểm tính pointcut khác nhau giữa các công cụ. Trước khi chọn cách thực hiện, hãy xác định cơ chế thực sự đang dùng: compile-time weaving, post-compile transformation, load-time weaving hay runtime interception/proxy.
+Syntax, matcher names, and pointcut evaluation timing vary across tools. Before choosing an approach, identify the mechanism actually in use: compile-time weaving, post-compile transformation, load-time weaving, or runtime interception/proxy.
 
-## 3. Các nhóm đối tượng thường cần xem xét loại trừ
+## 3. Groups Commonly Requiring Exclusion Review
 
-### 3.1. Mã được sinh tự động (generated code)
+### 3.1. Auto-Generated Code
 
-Mã sinh có thể đến từ annotation processor, compiler, công cụ tạo proxy, chuyển đổi schema, bộ mã hóa dữ liệu, RPC stub, mapper hoặc công cụ tạo binding. Mã này có thể chứa:
+Generated code can originate from annotation processors, compilers, proxy generators, schema converters, data encoders, RPC stubs, mappers, or binding generators. Such code often contains:
 
-- Method chuyển tiếp ngắn gọi rất nhiều lần.
-- Bridge/synthetic method do compiler sinh ra.
-- Các lớp proxy/adapter với tên thay đổi theo bản build hoặc lúc chạy.
-- Getter/setter, mapper hoặc serializer nội bộ làm tăng mạnh số event.
-- Code quản lý vòng đời/bất đồng bộ không phù hợp với advice vốn giả định lời gọi nghiệp vụ bình thường.
+- Short forwarding methods invoked at very high frequency.
+- Compiler-generated bridge/synthetic methods.
+- Proxy/adapter classes whose names vary across builds or at runtime.
+- Internal getters/setters, mappers, or serializers that explode event counts.
+- Lifecycle/async plumbing incompatible with advice assuming standard business calls.
 
-**Nhưng không loại trừ tất cả mã sinh theo mặc định.** Ví dụ RPC stub sinh tự động có thể là ranh giới quan trọng để đo độ trễ từ ứng dụng đến hệ thống ngoài; proxy sinh ra có thể là điểm interception duy nhất của một luồng gọi. Loại trừ sai tầng có thể xóa bỏ tín hiệu giám sát mà bạn thực sự cần.
+**Yet do not exclude all generated code by default.** For example, generated RPC stubs can be a vital boundary for measuring latency to external systems; generated proxies may be the sole interception point in a call flow. Excluding at the wrong layer can erase telemetry you actually need.
 
-Nên phân loại theo **vai trò**, không chỉ cách mã được tạo:
+Classify by **role**, not merely how the code was generated:
 
-| Nhóm mã sinh | Câu hỏi trước khi loại trừ |
+| Generated code group | Question before excluding |
 | --- | --- |
-| DTO, mapper, serialization helper | Có cần từng method nội bộ xuất hiện trong log/trace không? |
-| RPC/client stub | Có cần đo ranh giới gọi từ ứng dụng sang hệ thống khác không? |
-| Proxy/adapter động | Pointcut muốn chặn proxy, target hay cả hai? Có làm ghi đúp không? |
-| Bridge/synthetic method | Matcher có vô tình đếm cùng một thao tác hai lần không? |
-| Generated business implementation | Đây có phải logic nghiệp vụ mà aspect phải bao phủ không? |
+| DTOs, mappers, serialization helpers | Do individual internal methods need to appear in logs/traces? |
+| RPC/client stubs | Do you need to measure the outbound call boundary to another system? |
+| Dynamic proxies/adapters | Does the pointcut target the proxy, target, or both? Will it double-record? |
+| Bridge/synthetic methods | Will the matcher accidentally count the same operation twice? |
+| Generated business implementations | Is this real business logic the aspect is required to cover? |
 
-Các dấu hiệu hỗ trợ nhận diện gồm package output riêng, metadata build, annotation có retention phù hợp và các thuộc tính reflection như `Method.isSynthetic()` hay `Method.isBridge()`. Chúng không phải dấu hiệu toàn năng:
+Identification cues include separate output packages, build metadata, appropriately retained annotations, and reflection flags such as `Method.isSynthetic()` or `Method.isBridge()`. None of these are silver bullets:
 
-- Một class sinh tự động chưa chắc có annotation `@Generated` ở runtime.
-- Có annotation mang tên “Generated” nhưng retention không cho phép đọc qua reflection.
-- `isSynthetic()` hay `isBridge()` không bao quát mọi mã do generator tạo; một method sinh ra vẫn có thể bình thường theo bytecode.
-- Tên class chứa ký tự `$` không đồng nghĩa “toàn bộ class là mã sinh cần bỏ qua”; inner class do người viết cũng có ký tự này.
+- A generated class may lack a runtime `@Generated` annotation.
+- An annotation named "Generated" may have retention that prevents reflection lookup.
+- `isSynthetic()` or `isBridge()` does not cover all generator-produced code; generated methods can appear as ordinary bytecode.
+- A `$` character in a class name does not mean "every such class is disposable generated code"; hand-written inner classes also contain `$`.
 
-Để lọc tin cậy, ưu tiên thông tin đã biết từ **build artifact, source set, generator ownership hoặc classloader/module** hơn các heuristic về tên.
+For reliable filtering, prefer known **build artifacts, source sets, generator ownership, or classloaders/modules** over brittle name heuristics.
 
-### 3.2. Thư viện bên ngoài (third-party libraries)
+### 3.2. External Libraries (Third-Party Libraries)
 
-Thư viện JSON, HTTP, database driver, cryptography, logging, RPC hoặc collection có thể chạy nhiều phương thức nội bộ. Chặn mọi lời gọi nội bộ có thể gây:
+JSON, HTTP, database driver, cryptography, logging, RPC, or collection libraries execute many internal methods. Intercepting every internal call can cause:
 
-- Phình số lượng span/log/metric và làm mất tín hiệu nghiệp vụ.
-- Chi phí runtime đáng kể trên những method rất ngắn.
-- Đụng vào code có yêu cầu reentrancy, locking, classloading hoặc initialization nhạy cảm.
-- Thay đổi hành vi do advice ném ngoại lệ, trì hoãn lời gọi hoặc dùng sai contract của thư viện.
-- Ghi lại dữ liệu bí mật hoặc payload nhạy cảm mà thư viện xử lý.
+- Span/log/metric bloat that drowns out business signals.
+- Substantial runtime overhead on very short methods.
+- Interference with code sensitive to reentrancy, locking, classloading, or initialization.
+- Behavioral changes if advice throws exceptions, delays calls, or violates library contracts.
+- Logging secrets or sensitive payloads processed by the library.
 
-Thư viện thường nên được quan sát ở **ranh giới tích hợp** mà ứng dụng gọi vào, thay vì mọi implementation detail bên trong. Tuy nhiên, nếu mục tiêu là profiling, kiểm tra bảo mật hoặc quan sát latency của một API thư viện cụ thể, có thể chọn **một phần API công khai** của nó với chính sách rõ ràng.
+Libraries should typically be observed at the **integration boundary** where the application calls into them, rather than across all internal implementation details. However, if the goal is profiling, security checks, or latency tracking of a specific library API, you can select **a targeted subset of its public API** under an explicit policy.
 
-Vì một package có thể chứa mã nhiều chủ sở hữu, không nên coi “namespace giống ứng dụng” là bằng chứng tuyệt đối cho ownership. Hãy xét phối hợp classpath artifact, package, module, classloader và metadata triển khai.
+Because one package can hold code from multiple owners, never treat "shares the application namespace" as absolute proof of ownership. Evaluate classpath artifacts, packages, modules, classloaders, and deployment metadata together.
 
-### 3.3. Công cụ quan sát và chẩn đoán (observability tooling)
+### 3.3. Observability and Diagnostic Tooling
 
-Đây là nhóm đặc biệt cần chú ý vì có nguy cơ **instrumentation tự quan sát chính nó**:
+This group demands special care due to the risk of **instrumentation observing itself**:
 
-- Logger, formatter, appender, encoder và bộ đẩy log.
-- Tracer, span processor, context propagator, trace exporter.
-- Metric registry, meter/recorder, exporter và collector.
-- Profiler, agent/helper instrumentation, event dispatcher.
-- Health monitor hoặc watchdog gọi lại chính code được quan sát.
+- Loggers, formatters, appenders, encoders, and log shippers.
+- Tracers, span processors, context propagators, and trace exporters.
+- Metric registries, meters/recorders, exporters, and collectors.
+- Profilers, instrumentation agents/helpers, and event dispatchers.
+- Health monitors or watchdogs calling back into observed code.
 
-Nếu không loại trừ phù hợp, một advice ghi log có thể lại chặn logger; một advice tạo span có thể lại tạo span cho hành vi xuất span; một bộ đo timing lại đo chính thao tác ghi timing. Kết quả có thể là vòng lặp, nhân bội event hoặc nhiễu số đo.
+Without proper exclusions, a logging advice can intercept the logger; a span-creating advice can create spans for exporting spans; a timing collector can measure the timing write itself. Results include infinite loops, event amplification, or distorted measurements.
 
-Không có nghĩa là hệ thống quan sát không bao giờ được tự quan sát. Bạn vẫn có thể cần metric riêng để giám sát queue depth, export failure, dropped records hoặc thời gian flush. **Hãy dùng đường đo riêng được giới hạn và không gọi vòng vào cùng advice**, hoặc chủ động chọn ranh giới quan sát cụ thể.
+This does not mean observability can never monitor itself. You may still want dedicated metrics for queue depth, export failures, dropped records, or flush duration. **Use an isolated measurement path that does not re-enter the same advice**, or deliberately select specific observation boundaries.
 
-## 4. Thiết kế allowlist và exclusion list
+## 4. Designing Allowlists and Exclusion Lists
 
-Một chính sách dễ kiểm soát thường bắt đầu bằng **đối tượng được phép**, rồi xác định ngoại lệ. Mục tiêu là tránh một pointcut toàn cục quá rộng phải bổ sung vô số quy tắc chữa cháy.
+A controllable policy usually starts with **what is allowed**, then carves out exceptions. The goal is avoiding a global wildcard pointcut requiring endless firefighting exclusions.
 
-Mã giả:
+Pseudocode:
 
 ```text
 shouldAdvise(joinPoint):
@@ -184,81 +184,81 @@ shouldAdvise(joinPoint):
     return matchesBusinessJoinPointPolicy(joinPoint)
 ```
 
-Đây là **thứ tự quyết định đề xuất** cho một chính sách quan sát: ở mỗi bước, có thể loại trừ mà không gọi logic nghiệp vụ. Cần tính cả các quy tắc ưu tiên cao hơn nếu cơ chế AOP của bạn có nhiều aspect; không được tự động áp dụng cùng một chính sách loại trừ cho các aspect giữ vai trò bảo mật hoặc đảm bảo tính nhất quán.
+This is a **recommended decision order** for an observability policy: at each step, you can rule out join points without invoking business logic. Account for higher-precedence rules if your AOP mechanism runs multiple aspects; never blindly reuse the exact same exclusion policy for aspects enforcing security or consistency guarantees.
 
-### 4.1. Phạm vi theo package hoặc module
+### 4.1. Scoping by Package or Module
 
-Ví dụ tổ chức khái niệm:
+Conceptual organization example:
 
 ```text
-app.domain.*           ← nghiệp vụ, được xem xét chặn
-app.usecase.*          ← nghiệp vụ, được xem xét chặn
+app.domain.*           ← business logic, eligible for interception
+app.usecase.*          ← business logic, eligible for interception
 
-app.generated.mapping.* ← helper sinh tự động, loại trừ
-app.telemetry.*         ← logging/tracing/metrics, loại trừ
-vendor.internal.*       ← implementation thư viện, loại trừ
+app.generated.mapping.* ← auto-generated helpers, excluded
+app.telemetry.*         ← logging/tracing/metrics, excluded
+vendor.internal.*       ← library internals, excluded
 
-app.integration.rpc.*   ← chỉ chọn method ở ranh giới cần đo
+app.integration.rpc.*   ← select only boundary methods needing measurement
 ```
 
-Các chuỗi `app.*` hay `vendor.*` là **đường dẫn minh họa**, không phải các tên package thực tế của mọi ứng dụng. Nếu dùng glob/regex, hãy kiểm tra ý nghĩa `*`, `..`, tên class lồng và boundary của dấu chấm trong bộ matcher đang sử dụng. Một biểu thức quá rộng có thể vô tình khớp package khác có tên tương tự.
+Strings like `app.*` and `vendor.*` are **illustrative paths**, not actual package names across all applications. When using globs/regexes, check how `*`, `..`, nested class names, and dot boundaries behave in your matcher. An overly loose pattern can accidentally match another similarly named package.
 
-Không nên dựa vào quy tắc “mọi thứ không thuộc một package là thư viện ngoài”. Ứng dụng nhiều module có thể chứa code sở hữu ở nhiều namespace khác nhau.
+Never rely on "everything outside one package is an external library." Multi-module applications often own code across many namespaces.
 
-### 4.2. Loại trừ theo annotation
+### 4.2. Excluding by Annotation
 
-Một marker như `@SkipObservation` hoặc `@NoAspect` có thể là hợp đồng rõ ràng cho những vị trí không muốn quan sát. Khi dùng marker cần xác định:
+A marker such as `@SkipObservation` or `@NoAspect` can provide an explicit contract for locations to skip. When using markers, verify:
 
-- Annotation có `RUNTIME` retention không nếu matcher kiểm tra qua reflection?
-- Được áp dụng trên class, method hay cả hai?
-- Có kế thừa hoặc áp dụng cho method override/interface/bridge hay không? Điều này phụ thuộc cơ chế tìm metadata.
-- Một method mang marker tại implementation nhưng advice nhìn thấy chữ ký interface thì resolver có tìm đúng implementation không?
-- Có được phép dùng marker để bỏ qua một kiểm tra bảo mật bắt buộc không? Cần chính sách quyền hạn riêng.
+- Does the annotation have `RUNTIME` retention if checked via reflection?
+- Does it apply to classes, methods, or both?
+- Is it inherited or honored on overridden methods, interfaces, or bridge methods? This depends on your metadata resolver.
+- If a marker sits on an implementation method while advice sees an interface signature, does the resolver inspect the actual implementation?
+- Is the marker allowed to bypass mandatory security checks? Enforce separate governance for that.
 
-Không biến annotation thành nút tắt tất cả cross-cutting concerns. Có thể định nghĩa marker chuyên trách như `@SkipDiagnosticLogging` để bỏ log chi tiết, trong khi enforcement cần thiết vẫn hoạt động.
+Never turn an annotation into a kill switch for all cross-cutting concerns. Define dedicated markers like `@SkipDiagnosticLogging` to suppress verbose logs while keeping mandatory enforcement active.
 
-### 4.3. Loại trừ theo loại join point và method metadata
+### 4.3. Excluding by Join Point Kind and Method Metadata
 
-Tùy công nghệ AOP, pointcut có thể nhắm một hoặc nhiều loại join point. Có thể loại trừ constructor, accessor, static initializer hoặc bridge/synthetic method nếu chúng không thuộc mục tiêu, nhưng cần kiểm tra cơ chế có thực sự cung cấp những join point ấy không. Runtime proxy thông thường không thể coi như bytecode weaving toàn diện.
+Depending on the AOP technology, pointcuts can target one or more join point kinds. You can exclude constructors, accessors, static initializers, or bridge/synthetic methods when out of scope, provided you verify the mechanism actually exposes those join points. Standard runtime proxies cannot be treated like full bytecode weaving.
 
-Kiểm tra cả overload, override, interface default method, method ẩn/có giới hạn truy cập và lời gọi nội bộ trên cùng đối tượng. Một cơ chế proxy chỉ chặn những lời gọi đi qua proxy; một cơ chế weave bytecode có thể có phạm vi khác. Nếu bảo vệ bắt buộc không được kích hoạt ở một lời gọi, đó có thể là **coverage gap do interception mechanism**, không phải do quy tắc exclusion.
+Check overloads, overrides, interface default methods, hidden/restricted-visibility methods, and self-calls on the same instance. A proxy mechanism only intercepts calls crossing the proxy; bytecode weaving has different coverage. If mandatory enforcement misses a call, it may be a **coverage gap of the interception mechanism**, not an exclusion rule issue.
 
-## 5. Thứ tự ưu tiên của nhiều aspect và tránh advice chồng chéo
+## 5. Multi-Aspect Precedence and Avoiding Overlapping Advice
 
-Ngay cả khi mỗi pointcut được viết đúng, nhiều aspect có thể cùng khớp một join point:
+Even when each pointcut is written properly, multiple aspects can match the same join point:
 
 ```text
 Request
-  → Advice tracing
-    → Advice logging
-      → Advice timing
+  → Tracing advice
+    → Logging advice
+      → Timing advice
         → Business method
 ```
 
-Nếu logging ghi toàn bộ span, còn tracing cũng ghi span và timing tự phát metric tại cùng biên, dữ liệu có thể trùng và overhead nhân lên. Khi nhiều advice bao quanh nhau, **thứ tự bọc** quyết định cách đo duration, điều kiện nhìn thấy exception và vùng dữ liệu context có hiệu lực.
+If logging writes full spans while tracing also writes spans and timing emits its own metrics at the exact same boundary, data duplicates and overhead multiplies. When multiple advice wrap one another, **wrapping order** determines duration measurement, exception visibility, and active context scope.
 
-Để tránh chồng chéo:
+To prevent overlap:
 
-1. Gán rõ nhiệm vụ cho từng aspect: ai tạo trace span, ai ghi business event, ai chỉ đo metric tổng hợp.
-2. Chọn **một ranh giới được quan sát chuẩn** cho mỗi thao tác nếu cần sự kiện “một request”.
-3. Xác định thứ tự advice theo khả năng công nghệ đang dùng; test bằng vết thực thi.
-4. Loại trừ helper nội bộ của advice khác, nhưng không làm mất context cần truyền qua các tầng.
-5. Đặt guard cho lời gọi lồng nhau nếu một event chỉ được ghi tại tầng ngoài cùng; phải khôi phục state sau khi thoát.
+1. Assign clear responsibilities per aspect: who creates trace spans, who records business events, who emits aggregate metrics.
+2. Pick **one canonical observed boundary** per operation when wanting a "single per-request" event.
+3. Define advice ordering using your technology's capabilities; verify with execution traces.
+4. Exclude internal helpers of other advice without stripping context needed by inner layers.
+5. Guard nested calls if an event should record only at the outermost layer; always restore state on exit.
 
-Cần tránh giải pháp “tắt mọi thứ trong công cụ quan sát” mà không đánh giá nhu cầu đo lỗi exporter, queue và backpressure. Các metric này thường có thể được phát qua cơ chế không tự đi vào cùng pointcut.
+Avoid the reflex of "disable everything inside observability tools" without assessing the need to track exporter failures, queues, and backpressure. Those metrics can usually emit via a path that never matches the same pointcut.
 
-## 6. Ví dụ Java 17+: mô phỏng chính sách chỉ quan sát nghiệp vụ được chọn
+## 6. Java 17+ Example: Simulating a Selective Business-Only Observation Policy
 
-Ví dụ sau dùng **JDK dynamic proxy** để minh họa logic chọn áp dụng advice. Proxy chặn lời gọi qua interface; nó không chứng minh việc loại trừ tại compile-time/load-time weaving. Dù vậy, cách đặt hợp đồng allowlist, exclusion, method marker và đếm số lần advice chạy có thể dùng để thảo luận thiết kế phạm vi trong các hình thức AOP khác.
+This example uses a **JDK dynamic proxy** to illustrate advice selection logic. Proxies intercept interface calls; they do not demonstrate compile-time/load-time weaving exclusions. Even so, structuring allowlists, exclusions, method markers, and advice invocation counters carries directly into scope design for other AOP models.
 
-Chính sách demo:
+Demo policy:
 
-- Chỉ các class được đánh dấu là **application component** mới đủ điều kiện.
-- Component được đánh dấu **generated helper**, **external implementation** hoặc **telemetry infrastructure** bị loại khỏi logging aspect, kể cả khi nằm trong nhóm application component.
-- Một method được đánh dấu **skip observation** bị bỏ qua ngay cả khi class đủ điều kiện.
-- Phần việc thật được thực thi y nguyên dù có hoặc không chạy advice.
+- Only classes marked as **application components** are eligible.
+- Components marked **generated helper**, **external implementation**, or **telemetry infrastructure** are excluded from the logging aspect even if marked as application components.
+- A method marked **skip observation** is skipped even on an eligible class.
+- Real work executes identically with or without advice running.
 
-Tạo tệp `AspectExclusionDemo.java`:
+Create `AspectExclusionDemo.java`:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -406,14 +406,14 @@ public class AspectExclusionDemo {
 }
 ```
 
-Biên dịch/chạy với JDK 17 hoặc mới hơn:
+Compile and run on JDK 17 or newer:
 
 ```bash
 javac AspectExclusionDemo.java
 java AspectExclusionDemo
 ```
 
-Đầu ra kỳ vọng:
+Expected output:
 
 ```text
 advice:execute
@@ -425,51 +425,51 @@ result=telemetry:x
 adviceCalls=1
 ```
 
-**Giải thích:** `BusinessUseCase.execute()` đủ điều kiện nên kích hoạt advice một lần. `BusinessUseCase.health()` có marker `@SkipObservation` nên không được log. Ba component còn lại được trả về nguyên bản bởi `wrapIfSelected`, không đi qua proxy của ví dụ và không tạo advice event. Tất cả vẫn chạy logic nghiệp vụ.
+**Explanation:** `BusinessUseCase.execute()` is eligible and triggers advice once. `BusinessUseCase.health()` carries `@SkipObservation` and is not logged. The other three components are returned raw by `wrapIfSelected`, bypass the example proxy, and emit zero advice events. All of them still run their business logic.
 
-**Giới hạn cần hiểu:** Marker `@ApplicationComponent` và các marker loại trừ là metadata **giả lập ownership trong ví dụ**, không có công cụ nào tự động gán chúng cho mã sinh hoặc thư viện ngoài. Trong thực tế, không thể yêu cầu mọi thư viện phụ thuộc đều gắn annotation của ứng dụng; thông tin build/classpath hoặc rule cấu hình sẽ phù hợp hơn. Với runtime proxy, method trên interface có thể khác method triển khai; ví dụ chủ động tìm method thực bằng reflection để kiểm tra marker. Nếu method có overload/bridge, hoặc code dùng nhiều interface và inheritance phức tạp, resolver thực tế phải được kiểm tra thêm.
+**Limitations to understand:** `@ApplicationComponent` and the exclusion markers are **mock ownership metadata in this example**; no tool automatically attaches them to generated code or third-party libraries. In real systems, you cannot expect external dependencies to carry your app's annotations; build/classpath metadata or configuration rules fit better. With runtime proxies, interface methods may differ from implementation methods; the example explicitly resolves the implementation method via reflection to read markers. Where methods have overloads/bridges or complex multi-interface inheritance, real resolvers need extra verification.
 
-Hơn nữa, ví dụ chỉ dùng điều kiện để **quyết định tạo proxy**. Trong một hệ thống weaving, muốn tiết kiệm chi phí biến đổi hoặc loại trừ đúng join point, điều kiện tương tự phải được chuyển sang điểm lọc do hệ thống đó hỗ trợ. Một lời gọi nội bộ không đi qua proxy có thể không được advice dù class đủ điều kiện; đây là thuộc tính của cơ chế proxy, không phải bằng chứng của quy tắc exclusion.
+Moreover, the example uses the condition solely to **decide whether to create a proxy**. In a weaving system, to save transformation cost or exclude exact join points, equivalent conditions must live in the filters supported by that tool. Internal self-calls that bypass proxies may skip advice even on eligible classes; that is a proxy property, not proof of an exclusion rule.
 
-## 7. Exclusion tại compile-time, load-time và runtime: khác nhau ra sao?
+## 7. Compile-Time, Load-Time, and Runtime Exclusions: How They Differ
 
-| Thời điểm/cơ chế | Đơn vị lọc thường gặp | Điều cần xác minh |
+| Timing/mechanism | Typical filtering unit | What to verify |
 | --- | --- | --- |
-| Compile-time hoặc post-compile weaving | Class, member, join point theo cấu hình công nghệ | Artifact nào được weave, advice nào được áp dụng, debug symbols/metadata |
-| Load-time weaving/Java agent | Class được nạp, classloader, tên class, bytecode/join point | Transformer có bỏ qua helper/tooling/agent class và vùng JVM nhạy cảm không |
-| Runtime proxy/interceptor | Đối tượng được bao bọc, interface/method, predicate runtime | Lời gọi có đi qua proxy không; trường hợp self-invocation, overload và visibility |
-| Guard bên trong advice | Invocation, context, loại thao tác, sampling | Có còn overhead interception không, guard có an toàn trước đệ quy không |
+| Compile-time or post-compile weaving | Classes, members, join points per tool config | Which artifacts are woven, which advice apply, debug symbols/metadata |
+| Load-time weaving / Java agent | Loaded classes, classloaders, class names, bytecode/join points | Does the transformer skip helpers/tooling/agent classes and sensitive JVM internals? |
+| Runtime proxy/interceptor | Wrapped objects, interfaces/methods, runtime predicates | Do calls cross the proxy? Self-invocation, overloads, and visibility cases |
+| Guard inside advice | Invocations, contexts, operation types, sampling | Is interception overhead still incurred? Is the guard recursion-safe? |
 
-Không phải hệ thống nào cũng hỗ trợ mọi mức lọc, và “loại trừ package” không chắc loại trừ cả subpackage nếu cú pháp matcher không định nghĩa như vậy. Ngoài ra, class được tải bởi nhiều classloader có thể cùng tên nhưng là những `Class` khác nhau. Quy tắc dựa trên tên thuần có thể chưa đủ để xác định provenance hoặc identity.
+Not every tool supports every filtering granularity, and "exclude a package" does not necessarily exclude subpackages unless the matcher syntax specifies it. Furthermore, classes loaded by different classloaders can share names while remaining distinct `Class` objects. Purely name-based rules may be insufficient for provenance or identity.
 
-### 7.1. Đặc biệt với load-time instrumentation
+### 7.1. Special Considerations for Load-Time Instrumentation
 
-Một transformer chạy khi JVM định nghĩa class. Nếu nó biến đổi chính class của logger, agent helper hay bytecode library mà transformer đang sử dụng, có thể tạo vòng nạp class, tác động đến class initialization hoặc lỗi verifier. Vì thế cần **bộ lọc đủ sớm** trước khi phân tích/chỉnh sửa bytecode và bộ test khởi động với các cấu hình classloader cần hỗ trợ.
+A transformer executes while the JVM defines classes. If it transforms the logger, agent helpers, or bytecode library used by the transformer itself, it can cause class-loading loops, initialization errors, or verifier failures. Therefore, apply **early filtering** before parsing/editing bytecode, and test startup across all supported classloader layouts.
 
-Lưu ý:
+Notes:
 
-- Đánh giá những vùng JVM/module hoặc classloader không nên instrument bằng công cụ đang dùng.
-- Loại trừ các helper classes dùng để thực hiện chính transformation.
-- Kiểm tra tương thích bytecode/version, thứ tự transformer và việc nhiều công cụ instrument cùng một class.
-- Đảm bảo rule vẫn đúng khi class sinh động có tên thay đổi và khi thư viện được nâng cấp.
-- Không biến một bộ lọc dựa trên tiền tố chuỗi thiếu ranh giới thành điều kiện đánh trúng class có tên tương tự.
+- Evaluate which JVM/module areas or classloaders must not be instrumented by your tool.
+- Exclude helper classes used to perform the transformation itself.
+- Check bytecode/version compatibility, transformer ordering, and multiple tools instrumenting the same class.
+- Ensure rules stay valid when dynamically generated classes change names and when libraries upgrade.
+- Avoid turning an unanchored string-prefix filter into a condition that matches unrelated similarly named classes.
 
-Ví dụ khái niệm: nếu muốn loại bỏ đúng package `com.example.telemetry` và các lớp con của nó, parser hoặc matcher cần được kiểm tra về ranh giới tên. So khớp `startsWith("com.example.telemetry")` một cách tùy tiện còn có thể bỏ nhầm `com.example.telemetryBusiness`.
+Conceptual example: to exclude exactly `com.example.telemetry` and its subpackages, verify boundary handling in your parser or matcher. A naive `startsWith("com.example.telemetry")` check would wrongly exclude `com.example.telemetryBusiness`.
 
-### 7.2. Đặc biệt với runtime proxy
+### 7.2. Special Considerations for Runtime Proxies
 
-Proxy có thể khiến bạn quan sát **đối tượng bọc** thay vì implementation thật. Khi viết predicate, cần làm rõ muốn kiểm tra type của proxy, interface hay class đích. Nếu kiểm tra “tên proxy có chứa một hậu tố sinh tự động”, bạn có thể loại luôn lời gọi nghiệp vụ rất quan trọng. Nếu chặn cả proxy lẫn target bằng hai tầng khác nhau, một thao tác có thể tạo hai bản ghi.
+Proxies can cause you to inspect the **wrapper object** instead of the real implementation. When writing predicates, clarify whether you intend to inspect the proxy type, interface, or target class. Checking "if proxy name contains a generated suffix" can accidentally exclude critical business calls. Intercepting both proxy and target at two different layers can record every operation twice.
 
-Thứ tự lựa chọn pointcut và thứ tự wrapper phải có test bao gồm lời gọi trực tiếp, lời gọi qua interface, lời gọi từ method cùng class và lời gọi nested. Không suy luận khả năng chặn lời gọi chỉ từ việc thấy annotation tồn tại.
+Pointcut selection and wrapper ordering require tests covering direct calls, interface calls, same-class self-calls, and nested calls. Never infer interception capability solely from seeing an annotation present.
 
-## 8. Guard chống đệ quy cho chính công cụ quan sát
+## 8. Recursion Guards for Observability Tooling Itself
 
-Loại trừ tĩnh nên là phòng tuyến chính. Trong một số thiết kế, vẫn cần guard theo execution context vì có những đường gọi bất ngờ đi ngược vào advice. Một cách phổ biến là guard dùng `ThreadLocal` để đánh dấu luồng hiện tại đang thực thi phần instrumentation.
+Static exclusions should be your first line of defense. In some designs, an execution-context guard is still necessary because unexpected call paths loop back into advice. A common pattern is a `ThreadLocal` guard marking that the current thread is inside instrumentation.
 
-Mã giả:
+Pseudocode:
 
 ```java
-// Mã minh họa, không phải chương trình Java độc lập.
+// Illustrative code, not a standalone Java program.
 private static final ThreadLocal<Boolean> IN_TELEMETRY =
         ThreadLocal.withInitial(() -> false);
 
@@ -487,12 +487,12 @@ Object around() throws Throwable {
 }
 ```
 
-**Đây chỉ là bản đơn giản**, đúng cho trường hợp không có context cũ cần phục hồi. Nếu có advice lồng nhau hoặc scope trước đó có giá trị khác, cần lưu và phục hồi **giá trị trước** thay vì luôn `remove()`. Nếu dùng thread pool mà quên dọn trong `finally`, cờ có thể vô tình làm tắt quan sát ở các request sau.
+**This is a simplified version**, valid only when there is no prior context to restore. If nested advice exist or an outer scope held another value, save and restore the **previous value** instead of unconditionally calling `remove()`. Under thread pools, forgetting to clean up in `finally` can silently disable observability for subsequent requests.
 
-Một phiên bản phác thảo có lưu trạng thái cũ:
+A sketch preserving prior state:
 
 ```java
-// Mã minh họa, không phải chương trình Java độc lập.
+// Illustrative code, not a standalone Java program.
 Boolean old = REENTRY_GUARD.get();
 if (Boolean.TRUE.equals(old)) {
     return proceed();
@@ -506,128 +506,128 @@ try {
 }
 ```
 
-Điểm cần thận trọng:
+Points requiring caution:
 
-1. **Một guard bao trùm toàn bộ `proceed()`** có thể làm mất việc quan sát những thao tác nghiệp vụ lồng nhau, dù chúng là mục tiêu hợp lệ. Muốn chỉ chặn đệ quy từ logger/exporter, nên áp guard quanh chính đoạn phát telemetry hoặc dùng trạng thái/pointcut chính xác hơn.
-2. `ThreadLocal` thông thường không tự lan truyền context sang thread khác; lời gọi bất đồng bộ có thể kích hoạt lại instrumentation ở thread khác. Nếu truyền context qua task, phải thiết kế vòng đời và cleanup rõ ràng.
-3. Guard chỉ là chính sách **bỏ qua logic advice tại runtime**; nếu pointcut vẫn khớp rộng, chi phí interception vẫn có thể tồn tại.
-4. Nếu instrumentation ném ngoại lệ, cleanup phải chạy trên cả đường lỗi. Hành vi fail-open hay fail-closed của advice phụ thuộc hợp đồng, không được quyết định tùy tiện.
+1. **A guard wrapping the entire `proceed()`** can suppress observation of legitimate nested business operations. To block recursion solely from loggers/exporters, place the guard tightly around telemetry emission or use finer-grained state/pointcuts.
+2. Standard `ThreadLocal` does not propagate automatically across threads; async calls can re-trigger instrumentation on worker threads. When propagating context across tasks, design explicit lifecycles and cleanup.
+3. Guards are purely a **runtime advice-skipping policy**; if the pointcut still matches broadly, interception overhead can persist.
+4. If instrumentation throws an exception, cleanup must still run on the error path. Whether advice fails open or fails closed belongs to the contract, never ad-hoc decisions.
 
-Một hệ thống quan sát nghiêm túc thường có **đường xuất dữ liệu độc lập** không đi lại vào cùng pointcut, kết hợp exclusions cho infrastructure và guard hẹp để phòng đường gọi bất ngờ.
+Serious observability systems typically maintain an **independent emission path** that never re-enters the same pointcut, paired with infrastructure exclusions and narrow guards against surprise call paths.
 
-## 9. Không loại trừ nhầm phần bắt buộc
+## 9. Never Accidentally Exclude Mandatory Behavior
 
-Exclusion là công cụ giảm rủi ro/chi phí, nhưng cũng có thể tạo **lỗ hổng phạm vi**. Một số aspect có vai trò ảnh hưởng đến tính đúng đắn hoặc an toàn, chẳng hạn kiểm tra quyền truy cập, giới hạn tài nguyên, thực thi ràng buộc hoặc đảm bảo trạng thái nhất quán.
+Exclusions reduce risk and overhead, yet can also create **coverage gaps**. Some aspects affect correctness or security, such as access checks, resource limits, constraint enforcement, or state consistency guarantees.
 
-Giả sử hệ thống có:
+Suppose a system has:
 
 ```text
-UseCase nghiệp vụ
-  → Adapter sinh tự động
-    → API nhạy cảm
+Business UseCase
+  → Auto-generated adapter
+    → Sensitive API
 ```
 
-Nếu một kiểm tra bảo mật bắt buộc chỉ được gắn ở adapter mà lại loại trừ toàn bộ mã sinh, kiểm tra có thể bị bỏ qua. Ngược lại, nếu aspect logging tự động ghi mọi tham số tại adapter, thông tin nhạy cảm có thể bị phát tán. Hai mối quan tâm cần **chính sách riêng**, không gộp chung một biến “ignore all”.
+If a mandatory security check sits only on the adapter and you exclude all generated code, the check can be bypassed. Conversely, if a logging aspect automatically captures all arguments on the adapter, sensitive data can leak. Both concerns require **separate policies**, never one shared "ignore all" switch.
 
-Vì vậy:
+Therefore:
 
-- Định nghĩa mục tiêu của từng aspect và **đường bao phủ tối thiểu cần thiết**.
-- Chỉ cho phép exclusion đối với các hành vi tùy chọn (ví dụ debug tracing) khi đó là chính sách đã được thiết kế.
-- Với enforcement bắt buộc, xác định join point hoặc boundary tin cậy mà cơ chế interception đảm bảo đi qua.
-- Viết kiểm thử âm tính (*không nên được advice*) và dương tính (*bắt buộc phải được advice*).
-- Xem xét tác động của code generator, cấu hình build và thư viện được nâng cấp.
+- Define each aspect's goal and its **minimum required coverage**.
+- Permit exclusions only for optional behaviors (such as debug tracing) where designed by policy.
+- For mandatory enforcement, pick trusted join points or boundaries that the interception mechanism guarantees every call traverses.
+- Write negative tests (*must not be advised*) and positive tests (*must be advised*).
+- Evaluate impacts of code generators, build configurations, and upgraded libraries.
 
-Không được sử dụng một marker dễ tùy ý gắn để bỏ qua một kiểm tra bắt buộc nếu không có ràng buộc rõ ai được phép đưa marker vào mã.
+Never allow an easily added marker to bypass mandatory checks without strict controls over who may place that marker in code.
 
-## 10. Kiểm thử exclusion: chứng minh cả hai phía
+## 10. Testing Exclusions: Proving Both Sides
 
-Chỉ nhìn log giảm sau khi thêm exclude là chưa đủ: có thể bạn đã loại luôn những thao tác cần quan sát. Kế hoạch kiểm thử nên phản ánh **phạm vi nghiệp vụ có chủ đích**, có ca chồng chéo và thay đổi code sinh.
+Seeing log volume drop after adding exclusions is not enough: you might have excluded operations that needed observation. Test plans should mirror **intended business scope**, overlapping cases, and generated-code changes.
 
-| Kiểm thử | Kết quả cần xác nhận |
+| Test case | Expected confirmation |
 | --- | --- |
-| Class thuộc application allowlist, không mang marker loại trừ | Advice chạy đúng số lần mong đợi |
-| Class sinh tự động có helper nội bộ | Helper bị bỏ qua theo chính sách |
-| Generated API quan trọng vẫn cần quan sát | Boundary được chọn vẫn có advice |
-| Thư viện ngoài nhiều lời gọi nội bộ | Không phát event cho implementation detail không cần |
-| Adapter gọi API thư viện đã được chọn | Event ở ranh giới vẫn được tạo |
-| Logger/exporter được gọi từ advice | Không sinh recursion, stack/event tăng vô hạn |
-| Method-level marker trong class hợp lệ | Chỉ method đó bị loại trừ |
-| Annotation trên interface và implementation khác nhau | Quy tắc lookup thực tế khớp hợp đồng |
-| Method overloaded, overridden, bridge/synthetic | Không bỏ sót hoặc ghi trùng ngoài ý muốn |
-| Nhiều aspect trên cùng thao tác | Thứ tự và số bản ghi đúng theo thiết kế |
-| Classloader khác hoặc class tái sinh tên mới | Chính sách ownership/provenance vẫn đúng |
-| Lời gọi thành công, exception, retry, async | Không làm thay đổi kết quả, lỗi hoặc context |
-| Upgrade generator, compiler, thư viện hay runtime | Snapshot phạm vi được đối chiếu và review |
+| Class on application allowlist without exclusion markers | Advice executes exact expected number of times |
+| Auto-generated class with internal helpers | Helpers skipped per policy |
+| Critical generated API still requiring observation | Selected boundary still receives advice |
+| External library with dense internal calls | Zero events emitted for unneeded internals |
+| Adapter calling selected library API | Boundary event still emitted |
+| Logger/exporter invoked from advice | No recursion or runaway stack/event growth |
+| Method-level marker inside eligible class | Only that method is excluded |
+| Annotations differing between interface and implementation | Lookup behavior matches contract |
+| Overloaded, overridden, bridge/synthetic methods | No unintended misses or double counts |
+| Multiple aspects on one operation | Ordering and record counts match design |
+| Different classloaders or regenerated class names | Ownership/provenance policy holds |
+| Normal return, exception, retry, async calls | Results, errors, and contexts remain intact |
+| Upgrades to generators, compilers, libraries, or runtime | Scope snapshot diffed and reviewed |
 
-### 10.1. Kiểm thử trước khi cấp quyền phát telemetry thật
+### 10.1. Testing Before Enabling Real Telemetry Emission
 
-Bạn có thể dùng advice test chỉ tăng bộ đếm hoặc ghi sự kiện trong buffer hữu hạn. Đừng để chính bộ đếm/buffer là mục tiêu của pointcut đang thử. Ghi lại danh sách join point được chọn và bị loại bỏ (nếu công cụ hỗ trợ) rồi so sánh với danh sách kỳ vọng.
+You can use a test advice that only increments counters or appends events to a bounded buffer. Never let that counter/buffer itself match the pointcut under test. Record the list of selected and excluded join points (if tool-supported) and diff against expected lists.
 
-Nên giữ một số ca mẫu: method nghiệp vụ, method mã sinh, method của thư viện, method telemetry, method annotated, method bridge/synthetic. Sau đó assert cả **đúng vị trí** và **số lần** advice chạy, không chỉ “có bất kỳ log nào”.
+Keep representative fixtures: business methods, generated methods, library methods, telemetry methods, annotated methods, and bridge/synthetic methods. Then assert both **exact locations** and **invocation counts**, not merely "some log appeared."
 
-### 10.2. Kiểm tra hiệu năng
+### 10.2. Performance Checks
 
-Với cùng workload, thử các cấu hình:
+Under the same workload, compare configurations:
 
-1. Không áp aspect.
-2. Áp pointcut rộng có guard runtime.
-3. Thu hẹp pointcut/weaving theo allowlist và exclusions.
-4. Bật chính sách logging/tracing thực tế với sink/queue giống vận hành.
+1. No aspects applied.
+2. Broad pointcut with runtime guard.
+3. Narrowed pointcut/weaving via allowlist and exclusions.
+4. Realistic logging/tracing policy enabled with production-like sink/queue.
 
-Theo dõi throughput, CPU, heap allocation, GC, startup, class load/transform count, kích thước bytecode nếu phù hợp, p50/p95/p99 latency, log/span throughput và dropped events. Đặc biệt đo tại luồng nhiều lời gọi helper, vì “mỗi call chỉ tốn một chút” vẫn có thể trở thành phần lớn overhead khi advice khớp quá rộng.
+Measure throughput, CPU, heap allocations, GC, startup, class load/transform counts, bytecode size where relevant, p50/p95/p99 latency, log/span throughput, and dropped events. Focus on helper-heavy call paths, since "tiny per-call cost" still dominates overhead when pointcuts match too broadly.
 
-**Không tự giả định exclusion chắc chắn nhanh hơn**: mức chênh phụ thuộc chi phí matcher, trình biên dịch, JIT, cơ chế instrumentation, cách thiết lập sink và việc advice có thật sự chạy trước đó hay không. Đo trên môi trường và tải tương ứng.
+**Never assume an exclusion is automatically faster:** the delta depends on matcher cost, compiler, JIT, instrumentation mechanism, sink configuration, and whether advice actually executed previously. Measure under representative environments and loads.
 
-## 11. Quy trình điều tra khi exclusion hoạt động sai
+## 11. Troubleshooting Procedure When Exclusions Misbehave
 
-### Trường hợp A — Không loại trừ được mã sinh
+### Case A — Generated Code Is Not Excluded
 
-Kiểm tra tuần tự:
+Check in sequence:
 
-1. Code sinh thuộc artifact/package/classloader nào khi chạy thật?
-2. Quy tắc lọc áp ở transformer/class-level hay ở method-level?
-3. Class đã bị weave trước khi rule được áp dụng hay không?
-4. Annotation cần kiểm tra có tồn tại trong bytecode/runtime không?
-5. Method đang bị bắt là bridge/synthetic/override hoặc proxy wrapper khác so với dự kiến?
-6. Có một aspect khác vẫn chạy cùng loại join point?
+1. Which artifact/package/classloader owns the generated code at runtime?
+2. Does the filter apply at transformer/class level or method level?
+3. Was the class woven before the rule took effect?
+4. Does the checked annotation actually exist in bytecode/runtime?
+5. Is the intercepted method a bridge/synthetic/override or different proxy wrapper than expected?
+6. Is another aspect still targeting the same join point kind?
 
-Tránh vá nhanh bằng một pattern tên quá rộng vì có thể gây coverage gap.
+Avoid quick-fixing with an overly broad name pattern that introduces coverage gaps.
 
-### Trường hợp B — Có log/tracing lặp vô hạn
+### Case B — Infinite Logging/Tracing Loops
 
-Tạo biểu đồ chuỗi gọi ngắn nhất từ stack trace hoặc tracing nội bộ (nếu có). Tìm đoạn `advice → logger/tracer/metric → advice`. Sau đó xác định chính xác join point mà infrastructure dùng để quay lại advice, thu hẹp pointcut hoặc loại trừ vùng infrastructure tương ứng. Trong lúc điều tra, hạn chế debug logging dày vì có thể khuếch đại vòng lặp.
+Build the shortest call-chain diagram from stack traces or internal tracing (if available). Locate the `advice → logger/tracer/metric → advice` cycle. Identify the exact join point through which infrastructure re-enters advice, then narrow the pointcut or exclude that infrastructure area. During investigation, avoid heavy debug logging that amplifies the loop.
 
-### Trường hợp C — Mất log của nghiệp vụ
+### Case C — Missing Business Logs
 
-Kiểm tra xem có loại trừ nguyên class thay vì helper method không; proxy có phải đối tượng mang tên “generated” nhưng trỏ tới target nghiệp vụ không; metadata của annotation được đọc trên interface hay implementation; lời gọi có thật sự đi qua cơ chế interception không; điều kiện runtime có bị treo do guard/`ThreadLocal` không được dọn không.
+Check whether the whole class was excluded instead of a helper method; whether a proxy carries a "generated" name while wrapping a business target; whether annotation metadata is read from interfaces vs. implementations; whether calls actually traverse the interception mechanism; and whether a runtime guard/`ThreadLocal` got stuck due to missing cleanup.
 
-### Trường hợp D — Chỉ hỏng khi deploy, không hỏng khi test
+### Case D — Breaks Only in Deployment, Passes in Tests
 
-Khác biệt thường xuất hiện từ classloader, packaging, trình tự nạp class, runtime instrumentation agent, bước code generation hoặc cấu hình pointcut theo environment. Tái hiện bằng build artifact gần production; ghi nhận danh sách lớp đã transform và phiên bản thư viện, tránh lộ các thông tin không cần thiết.
+Differences commonly stem from classloaders, packaging, class load order, runtime instrumentation agents, code-generation steps, or per-environment pointcut configs. Reproduce with a production-like build artifact; record transformed class lists and library versions without exposing sensitive information.
 
-### Trường hợp E — Log ít hơn nhưng CPU vẫn cao
+### Case E — Fewer Logs Yet CPU Stays High
 
-Có thể runtime guard ngăn formatter nhưng việc intercept vẫn xảy ra; hoặc CPU nằm ở pointcut matcher, reflection/metadata và các advice khác. Profiling nên phân biệt thời gian chặn lời gọi, quyết định policy, thực thi advice và viết sink. Nếu phù hợp, chuyển exclusion sang tầng weaving/selection để tránh overhead trước khi advice chạy.
+A runtime guard may suppress formatting while interception still occurs; or CPU goes into pointcut matching, reflection/metadata lookups, and other advice. Profile to separate interception cost, policy evaluation, advice execution, and sink writes. Where appropriate, move exclusions to the weaving/selection layer to eliminate pre-advice overhead.
 
-## 12. Quản lý chính sách exclusion theo thời gian
+## 12. Governing Exclusion Policies Over Time
 
-Các hệ thống lớn có nhiều generator, module và integration nên xem exclusion như một phần cấu hình kiến trúc có thể kiểm tra, không phải danh sách chuỗi khó giải thích.
+Large systems with many generators, modules, and integrations should treat exclusions as inspectable architectural configuration rather than unexplained string lists.
 
-Một bản ghi chính sách hữu ích gồm:
+A useful policy record includes:
 
-| Trường | Ví dụ ý nghĩa |
+| Field | Example meaning |
 | --- | --- |
-| **Target** | Package/class/module/artifact/method hoặc nhóm join point |
-| **Aspect áp dụng** | Logging, timing, tracing, enforcement cụ thể |
-| **Decision** | Include hoặc exclude |
-| **Reason** | Tránh recursion, loại helper tần suất cao, dữ liệu nhạy cảm, v.v. |
-| **Owner** | Nhóm chịu trách nhiệm điều chỉnh |
-| **Evidence** | Benchmark, trace, lỗi đã tái hiện hoặc test coverage |
-| **Review trigger** | Nâng cấp generator, thay classloader, thêm advice mới |
+| **Target** | Package/class/module/artifact/method or join point group |
+| **Applicable aspect** | Specific logging, timing, tracing, enforcement |
+| **Decision** | Include or exclude |
+| **Reason** | Prevent recursion, skip high-frequency helpers, sensitive data, etc. |
+| **Owner** | Team responsible for maintaining the rule |
+| **Evidence** | Benchmark, trace, reproduced bug, or test coverage |
+| **Review trigger** | Generator upgrade, classloader change, new advice added |
 
-Không cần hệ thống cấu hình phức tạp nếu ứng dụng nhỏ. Nhưng dù dùng code hay cấu hình, rule nên dễ đọc, có test và có cách xem tập join point cuối cùng sau khi kết hợp include/exclude.
+Small applications do not need heavy configuration machinery. Yet whether expressed in code or config, rules should be readable, tested, and inspectable as a final resolved join point set after combining includes and excludes.
 
-Một chính sách có thể bắt đầu như sau (mã giả):
+A policy might start like this (pseudocode):
 
 ```text
 Policy: diagnostic-timing
@@ -647,26 +647,26 @@ Policy: diagnostic-timing
     - throughput and p99 comparison
 ```
 
-Đây là ví dụ thiết kế, **không phải cú pháp cấu hình cụ thể**. Khi sử dụng cần chuyển rule sang khả năng thực tế của từng công cụ AOP và bổ sung chi tiết tên lớp/phạm vi thuộc ứng dụng.
+This is a design illustration, **not concrete configuration syntax**. In practice, translate rules into your AOP tool's actual capabilities and supply application-specific class names and scopes.
 
-## 13. Checklist review trước khi triển khai
+## 13. Pre-Deployment Review Checklist
 
-- [ ] Xác định chính xác mục đích của aspect và join point cần quan sát.
-- [ ] Có allowlist rõ ràng, không mặc định chặn toàn bộ classpath.
-- [ ] Exclusion dựa trên ownership, vai trò và lý do cụ thể.
-- [ ] Mã sinh được phân biệt giữa helper nội bộ với boundary quan trọng.
-- [ ] Thư viện ngoài được quan sát ở ranh giới cần thiết, không tự động chặn mọi implementation detail.
-- [ ] Logger, tracer, metric exporter và helper instrumentation không gọi vòng lại cùng advice.
-- [ ] Đã cân nhắc exclude ở weaving/class-selection thay cho chỉ guard runtime.
-- [ ] Marker annotation có retention, phạm vi và cách kế thừa/override đúng.
-- [ ] Proxy, self-invocation, classloader và bridge/synthetic method đã được test theo cơ chế thực tế.
-- [ ] Exclusion cho logging/tracing không vô tình tắt aspect enforcement bắt buộc.
-- [ ] Có test dương tính và âm tính cho danh sách join point.
-- [ ] Benchmark đo cùng workload, gồm throughput, CPU, GC, p99 và số event/log.
-- [ ] Các rule có lý do, owner và điều kiện cần review khi thay đổi build/dependencies.
+- [ ] Exact aspect purpose and target join points are defined.
+- [ ] Clear allowlist exists instead of matching the entire classpath by default.
+- [ ] Exclusions are backed by ownership, role, and concrete justification.
+- [ ] Generated code is split between internal helpers and critical boundaries.
+- [ ] External libraries are observed at needed boundaries rather than intercepting every internal detail.
+- [ ] Loggers, tracers, metric exporters, and instrumentation helpers cannot loop back into the same advice.
+- [ ] Considered weaving/class-selection exclusions rather than relying solely on runtime guards.
+- [ ] Marker annotations have proper retention, target scope, and inheritance/override handling.
+- [ ] Proxies, self-invocation, classloaders, and bridge/synthetic methods are tested under the real mechanism.
+- [ ] Exclusions for logging/tracing cannot accidentally disable mandatory enforcement aspects.
+- [ ] Positive and negative tests cover the join point list.
+- [ ] Benchmarks measure identical workloads across throughput, CPU, GC, p99, and event/log counts.
+- [ ] Rules have justifications, owners, and review triggers for build/dependency changes.
 
-## Kết luận
+## Conclusion
 
-Trong AOP, **phạm vi áp dụng advice** quan trọng không kém logic advice. Mã sinh, thư viện ngoài và công cụ quan sát đều có thể cần loại trừ để tránh recursion, overhead và dữ liệu trùng; nhưng chính những thành phần đó đôi khi lại chứa ranh giới quan trọng cần được quan sát hoặc bảo vệ.
+In AOP, **where advice applies** matters just as much as the advice logic itself. Generated code, external libraries, and observability tooling often require exclusions to avoid recursion, overhead, and duplicate records; yet those same components sometimes contain critical boundaries needing observation or protection.
 
-Cách làm bền vững là bắt đầu từ mục tiêu của từng aspect, chọn allowlist vừa đủ, loại trừ chính xác ở tầng mà công nghệ AOP hỗ trợ và dùng guard runtime cho các điều kiện thật sự động. Sau cùng phải xác minh cả hai vế: **những join point cần advice vẫn được xử lý**, và **những vùng bị loại trừ không còn gây tác dụng phụ hoặc overhead không cần thiết**.
+A sustainable approach starts from each aspect's goal, selects a tight allowlist, applies exact exclusions at the layer supported by your AOP technology, and reserves runtime guards for genuinely dynamic conditions. Finally, verify both sides: **intended join points still execute advice**, and **excluded regions no longer cause unintended side effects or overhead**.

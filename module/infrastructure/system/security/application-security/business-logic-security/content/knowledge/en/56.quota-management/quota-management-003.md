@@ -1,46 +1,46 @@
-# Quota consumption: tiêu thụ hạn mức đúng và không bị lạm dụng
+# Quota consumption: consuming limits accurately without abuse
 
-## 1. Quota là một ngân sách nghiệp vụ
+## 1. Quota is a business budget
 
-Trong chương **Quota Management** của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**, bài học này tập trung vào cách tiêu thụ quota an toàn. Hệ thống phải giữ đúng ngân sách khi nhiều yêu cầu chạy đồng thời, khi client gửi lại sau timeout và khi công việc thực tế hoàn tất ở một thời điểm khác lúc tiếp nhận.
+In the **Quota Management** chapter of the **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY** module, this lesson focuses on safe quota consumption. The system must keep the budget accurate when multiple requests run concurrently, when clients retry after timeouts, and when work actually completes at a different time than intake.
 
-Quota giới hạn một lượng tài nguyên hoặc năng lực theo chủ thể và phạm vi cụ thể, chẳng hạn 1.000 lượt xuất báo cáo mỗi tháng, 100 GB dung lượng lưu trữ hoặc 20 tác vụ đang chạy. Đây là quy tắc nghiệp vụ cần được thực thi ở backend, không chỉ là con số hiển thị trên giao diện.
+A quota limits a resource or capacity by specific subject and scope—for example, 1,000 report exports per month, 100 GB of storage, or 20 running tasks. This is a business rule that must be enforced on the backend, not just a number displayed in the UI.
 
-Quota và rate limit có thể cùng xuất hiện nhưng không thay thế nhau. Rate limit thường điều tiết tần suất yêu cầu trong một cửa sổ thời gian; quota có thể đại diện cho ngân sách dịch vụ theo kỳ hoặc tài nguyên đang chiếm dụng. Một người gửi rất ít request vẫn có thể vượt quota nếu mỗi request tạo ra công việc lớn.
+Quotas and rate limits can coexist without replacing each other. Rate limits typically throttle request frequency over a time window; quotas can represent a periodic service budget or occupied resource capacity. Someone sending very few requests can still exceed a quota if each request triggers heavy work.
 
-Một lỗi thường gặp:
+A common bug:
 
 ```text
-Tenant còn 1 lượt xuất.
-Request A đọc remaining = 1.
-Request B đọc remaining = 1.
-Cả hai cùng tạo báo cáo rồi mới tăng bộ đếm.
-Kết quả: cung cấp 2 lượt dù chỉ còn ngân sách cho 1 lượt.
+Tenant has 1 export remaining.
+Request A reads remaining = 1.
+Request B reads remaining = 1.
+Both generate reports and only then increment the counter.
+Result: 2 exports delivered despite budget for only 1.
 ```
 
-Kiểm tra đầu vào hợp lệ và xác thực đăng nhập không chặn được lỗi này. Điều cần bảo vệ là sự gắn kết giữa **chủ thể dùng quota, lượng tiêu thụ, thao tác nghiệp vụ và cập nhật ngân sách nguyên tử**.
+Input validation and login authentication do not stop this flaw. What must be protected is the binding between **quota-consuming subject, consumption quantity, business operation, and atomic budget update**.
 
-## 2. Xác định đơn vị và invariants trước khi trừ quota
+## 2. Define units and invariants before deducting quota
 
-### 2.1. Phân biệt các loại quota
+### 2.1. Distinguishing quota types
 
-| Loại | Ví dụ | Khi nào tăng hoặc giảm? |
+| Type | Example | When does it increase or decrease? |
 | --- | --- | --- |
-| Tiêu thụ tích lũy theo kỳ | Lượt xuất báo cáo trong tháng | Tăng khi đạt điều kiện tính lượt; kỳ mới dùng bucket mới |
-| Tài nguyên đang chiếm dụng | Dung lượng file hiện còn lưu | Tăng khi cấp phát, giảm khi tài nguyên thực sự được giải phóng |
-| Đồng thời | Số job đang chạy | Giữ slot trước khi chạy, trả slot khi job kết thúc đúng quy trình |
-| Credit theo lượng xử lý | Số trang hoặc đơn vị tính toán | Giữ trước lượng được phép, chốt theo lượng thực tế hợp lệ |
+| Periodic cumulative consumption | Monthly report exports | Increases when billable criteria are met; new period uses a new bucket |
+| Occupied resource | Currently stored file size | Increases on allocation, decreases when the resource is actually freed |
+| Concurrency | Number of running jobs | Reserves a slot before running, releases slot when job ends cleanly |
+| Volume-based credit | Page count or compute units | Reserves an allowed amount upfront, settles on valid actual amount |
 
-Không thể dùng cùng một quy tắc hoàn trả cho mọi loại. Xóa một báo cáo đã tạo không nhất thiết hoàn lại lượt xuất tích lũy; xóa một file chỉ nên giảm dung lượng khi hệ thống đã đáp ứng điều kiện giải phóng theo chính sách lưu trữ.
+You cannot apply the same refund rule to every type. Deleting a generated report does not necessarily refund cumulative export count; deleting a file should reduce storage usage only after the system satisfies release conditions under storage retention policy.
 
-### 2.2. Mô hình ngân sách có giữ chỗ
+### 2.2. Budget model with reservation
 
-Với quota cứng đơn giản:
+For a simple hard quota:
 
 ```text
-L = limit: tổng hạn mức
-U = used: lượng đã chốt tiêu thụ
-R = reserved: lượng đang giữ cho các lệnh chưa chốt
+L = limit: total limit
+U = used: settled consumption amount
+R = reserved: amount held for unsettled commands
 
 available = L - U - R
 
@@ -49,42 +49,42 @@ R >= 0
 U + R <= L
 ```
 
-Các invariants quan trọng:
+Key invariants:
 
-- Chỉ chủ thể có quyền với tài nguyên và phạm vi quota mới được yêu cầu tiêu thụ.
-- Lượng tính quota phải do server xác định theo quy tắc được phép.
-- Một lệnh nghiệp vụ chỉ tạo một hiệu ứng tiêu thụ hợp lệ, kể cả khi có retry.
-- Mọi lệnh chia sẻ một ngân sách phải cạnh tranh tại cùng nguồn ngân sách có thẩm quyền.
-- Chốt, giải phóng hoặc hết hạn một reservation không được thực hiện lặp.
-- Dữ liệu nghiệp vụ, ledger quota và audit phải nhất quán theo ranh giới transaction đã chọn.
+- Only a subject authorized on the resource and quota scope may request consumption.
+- The billable quota quantity must be determined by the server under permitted rules.
+- One business command produces only one valid consumption effect, even across retries.
+- All commands sharing a budget must contend at the same authoritative budget source.
+- Settling, releasing, or expiring a reservation must never occur repeatedly.
+- Business data, quota ledger, and audit must remain consistent within the chosen transaction boundary.
 
-Nếu sản phẩm cho phép vượt tạm hoặc giảm limit xuống dưới mức đang dùng, công thức `U + R <= L` không còn đúng vô điều kiện. Cần mô hình trạng thái vượt hạn mức và quy tắc chặn cấp thêm riêng; không vừa cho phép hành vi đó vừa tuyên bố đây là invariant tuyệt đối.
+If the product allows temporary overdrafts or lowers limits below current usage, `U + R <= L` no longer holds unconditionally. An explicit over-limit state model and rules blocking new grants are needed; do not allow that behavior while claiming this is an absolute invariant.
 
-## 3. Chọn đúng chủ thể và nguồn ngân sách
+## 3. Select the right subject and budget source
 
-Một bucket quota có thể được định danh bằng:
+A quota bucket can be identified by:
 
 ```text
 (tenant_id, quota_owner_id, feature, unit, period_id)
 ```
 
-Các thành phần cụ thể tùy sản phẩm, nhưng phải thống nhất ở mọi đường tiêu thụ. Nếu quota thuộc tổ chức, mỗi người dùng không được có một bản sao ngân sách riêng chỉ vì request đến từ các user khác nhau.
+Specific components vary by product, but must stay consistent across every consumption path. If the quota belongs to an organization, individual users must not receive separate copies of the budget merely because requests arrive from different users.
 
-Server cần xác định:
+The server must determine:
 
-1. Tài nguyên yêu cầu thực sự thuộc tenant nào.
-2. Actor có được thao tác trên tài nguyên đó không.
-3. Entitlement nào cho phép dùng feature.
-4. Quota thuộc người dùng, project, tổ chức hay một pool dùng chung.
-5. Kỳ và đơn vị nào áp dụng cho lệnh.
+1. Which tenant the requested resource actually belongs to.
+2. Whether the actor is permitted to operate on that resource.
+3. Which entitlement permits using the feature.
+4. Whether the quota belongs to a user, project, organization, or shared pool.
+5. Which period and unit apply to the command.
 
-Không tin `tenantId`, `quotaOwnerId`, `bucketId` hoặc `remaining` do client gửi để xác lập quyền. Client có thể chọn một đối tượng cần thao tác, nhưng backend phải kiểm tra quan hệ sở hữu và ánh xạ ngân sách từ dữ liệu có thẩm quyền.
+Never trust `tenantId`, `quotaOwnerId`, `bucketId`, or `remaining` sent by the client to establish authorization. The client may specify a target object, but the backend must verify ownership and map the budget from authoritative data.
 
-Một reservation cũng là đối tượng cần phân quyền. Người biết ID reservation của account khác không được tự chốt, hủy hoặc giải phóng nó. Worker được phép xử lý reservation phải có danh tính dịch vụ và phạm vi tương ứng, không dựa vào một header actor tùy ý.
+A reservation is also an object requiring authorization. Someone who knows another account's reservation ID must not settle, cancel, or release it. Workers permitted to process a reservation must have a corresponding service identity and scope, rather than relying on an arbitrary actor header.
 
-## 4. Tính lượng tiêu thụ từ dữ liệu phía server
+## 4. Compute consumption from server-side data
 
-Một request như sau không phải bằng chứng về chi phí:
+A request like the following is not proof of cost:
 
 ```json
 {
@@ -95,67 +95,67 @@ Một request như sau không phải bằng chứng về chi phí:
 }
 ```
 
-Nếu mỗi lần xuất báo cáo tính một lượt, server đặt chi phí là một theo chính sách. Nếu tính theo số trang, dung lượng hoặc thời gian xử lý, cần xác định cách đo và mốc tính chi phí cụ thể.
+If each report export costs one unit, the server sets the cost to one per policy. If billed by pages, size, or processing time, define explicit measurement methods and billing points.
 
-| Trường hợp | Cách kiểm soát |
+| Case | Control |
 | --- | --- |
-| Chi phí biết trước | Tính từ dữ liệu và quy tắc có thẩm quyền, kiểm tra rồi cập nhật nguyên tử |
-| Có thể chặn trên hợp lý | Giữ trước mức tối đa, chốt phần thực dùng và giải phóng phần dư |
-| Công việc có thể tăng dần | Chia thành các bước được kiểm soát và xin thêm trước khi vượt phần đã giữ |
-| Không thể giới hạn chi phí trước khi tạo hiệu ứng | Cần đổi cách thực thi hoặc chấp nhận mô hình rủi ro được xác định rõ |
+| Known cost upfront | Compute from authoritative data and rules, check then update atomically |
+| Reasonable upper bound available | Reserve maximum upfront, settle actual usage, and release remainder |
+| Work can grow incrementally | Split into controlled steps and request additional quota before exceeding hold |
+| Cost cannot be bounded before effect | Change execution model or adopt an explicitly defined risk model |
 
-Không cho công việc chạy vô hạn rồi mới phát hiện nó đã dùng vượt quota. Với một công việc không thể dừng an toàn, mức giữ trước phải phù hợp với lượng có thể phát sinh hoặc có cơ chế giới hạn thực tế ở worker.
+Do not let work run unboundedly and only discover afterward that it exceeded quota. For tasks that cannot be safely halted mid-flight, upfront holds must match potential consumption or workers must enforce hard execution caps.
 
-Lượng quota phải dùng đơn vị rõ ràng và kiểu số chính xác. Từ chối số âm, số không nếu thao tác yêu cầu lượng dương, giá trị vượt miền và phép chuyển đổi gây tràn. Không để `reserved += -10` trở thành cách tăng khả dụng.
+Quota quantities must use clear units and exact numeric types. Reject negative numbers, zero when the operation requires a positive amount, out-of-range values, and overflowing conversions. Never let `reserved += -10` become a way to increase available quota.
 
-Khi client khai báo dung lượng file, coi đó là dữ liệu để kiểm tra ban đầu. Dịch vụ lưu trữ vẫn phải giới hạn và đo số byte thực tế theo quy trình; không chỉ tin `Content-Length` hoặc metadata mà bên gửi có thể thao túng.
+When a client declares a file size, treat it only as an initial check. The storage service must still enforce limits and measure actual bytes per workflow; never trust only `Content-Length` or sender-manipulable metadata.
 
-## 5. State machine cho reservation
+## 5. State machine for reservations
 
-Một mô hình đơn giản cho công việc bất đồng bộ:
+A simple model for asynchronous jobs:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> RESERVED: Giữ đủ ngân sách
-    RESERVED --> COMMITTED: Chốt lượng thực dùng hợp lệ
-    RESERVED --> RELEASED: Hủy và giải phóng hợp lệ
-    RESERVED --> EXPIRED: Hết hạn theo giao thức an toàn
+    [*] --> RESERVED: Sufficient budget held
+    RESERVED --> COMMITTED: Valid actual usage settled
+    RESERVED --> RELEASED: Validly cancelled and released
+    RESERVED --> EXPIRED: Expired under safe protocol
 ```
 
-`COMMITTED`, `RELEASED` và `EXPIRED` là trạng thái kết thúc của reservation trong mô hình này. Không được chuyển một reservation đã chốt sang released rồi hoàn lại ngân sách bằng đường hủy thông thường.
+`COMMITTED`, `RELEASED`, and `EXPIRED` are terminal states of the reservation in this model. Do not transition an already committed reservation to released and refund budget via normal cancellation paths.
 
-Ví dụ giữ `q` và chốt thực dùng `a`, với `0 <= a <= q`:
+Example of holding `q` and settling actual `a`, where `0 <= a <= q`:
 
 ```text
-Khi giữ:
+On reserve:
     R' = R + q
     U' = U
 
-Khi chốt:
+On commit:
     R' = R - q
     U' = U + a
-    Phần q - a trở lại khả dụng.
+    Remainder q - a returns to available.
 
-Khi giải phóng toàn bộ reservation chưa dùng:
+On full release of unused reservation:
     R' = R - q
     U' = U
 ```
 
-Nếu `a > q`, không được chốt bằng cách làm âm khả dụng. Worker phải xin bổ sung trước khi vượt mức đã giữ hoặc dừng theo hợp đồng. Cách xử lý phần công việc đã thực hiện cần được thiết kế riêng.
+If `a > q`, do not settle by driving available capacity negative. The worker must request an increment before exceeding the hold or stop per contract. How partially completed work is handled must be designed explicitly.
 
-Đối với một thao tác cục bộ, chi phí cố định và hoàn tất trong cùng transaction, có thể chốt tiêu thụ trực tiếp mà không cần trạng thái giữ chỗ dài hạn. Reservation đặc biệt hữu ích khi thời điểm cấp phép khác thời điểm hoàn tất công việc.
+For a local operation with fixed cost completing within a single transaction, consumption can be committed directly without a long-lived hold state. Reservations are especially valuable when admission time differs from completion time.
 
-### Hết hạn không chứng minh công việc đã dừng
+### Expiration does not prove work has stopped
 
-Một worker có thể bị chậm, mất kết nối hoặc tiếp tục chạy sau thời hạn giữ chỗ. Nếu tác vụ quét trả quota cho người khác trong khi worker cũ vẫn tạo hiệu ứng, hệ thống có thể cấp vượt ngân sách.
+A worker can lag, lose connectivity, or keep running past the hold deadline. If a sweeper returns quota to others while the stale worker still produces effects, the system can exceed its budget.
 
-Cần phối hợp quyền thực thi bằng lease, fencing token hoặc cơ chế tương đương được kiểm tra tại điểm tạo hiệu ứng. Worker hết quyền không được tiếp tục chốt hoặc ghi kết quả. Với dịch vụ bên ngoài không hỗ trợ cơ chế đó, không thể giả định một TTL cục bộ tự ngăn được hiệu ứng từ xa; có thể cần tra cứu, hủy có xác nhận hoặc trạng thái chờ đối soát trước khi giải phóng.
+Execution authority must be coordinated using leases, fencing tokens, or an equivalent mechanism checked at the effect point. Expired workers must not keep committing or writing results. With external services lacking such mechanisms, a local TTL cannot prevent remote effects on its own; lookups, confirmed cancellations, or a pending-reconciliation state may be needed before releasing.
 
-## 6. Giữ quota bằng thao tác nguyên tử
+## 6. Reserving quota atomically
 
-### 6.1. Tránh check-then-act không được bảo vệ
+### 6.1. Avoid unprotected check-then-act
 
-Mã giả sau có race condition:
+The following pseudocode has a race condition:
 
 ```java
 var bucket = quotaRepository.find(bucketId);
@@ -165,11 +165,11 @@ if (bucket.remaining() >= cost) {
 }
 ```
 
-Hai transaction có thể cùng đọc một số dư. Chỉ bọc các câu lệnh trong một transaction không tự giải quyết nếu mức cô lập và cơ chế cập nhật không bảo vệ invariant.
+Two transactions can read the same balance concurrently. Simply wrapping statements in a transaction does not solve this if the isolation level and update mechanism fail to protect the invariant.
 
-### 6.2. Cập nhật có điều kiện
+### 6.2. Conditional update
 
-Một lớp bảo vệ là câu SQL tương đương sau:
+One layer of defense is SQL equivalent to:
 
 ```sql
 UPDATE quota_bucket
@@ -181,13 +181,13 @@ WHERE id = :bucket_id
   AND limit_amount - used - reserved >= :quantity;
 ```
 
-Phải yêu cầu số hàng cập nhật bằng **1**. Nếu bằng 0, không tạo job được phép chạy và không tiếp tục như thể đã giữ thành công.
+Require the number of updated rows to equal **1**. If 0, do not create an admissible job and do not proceed as if the hold succeeded.
 
-ID bucket và quantity trong câu lệnh phải được backend xác định sau kiểm tra quyền. Câu SQL không thay thế kiểm tra entitlement, kỳ, trạng thái bucket hoặc tính duy nhất của lệnh. Cách xử lý khóa, mức cô lập và retry phải được xác minh theo cơ sở dữ liệu mục tiêu.
+The bucket ID and quantity in the statement must be resolved by the backend after authorization checks. The SQL does not replace checks on entitlement, period, bucket state, or command uniqueness. Locking, isolation levels, and retry handling must be verified for the target database.
 
-### 6.3. Ghi reservation và outbox cùng transaction
+### 6.3. Writing reservation and outbox in the same transaction
 
-Đoạn dưới là **mã giả Java**, mô tả hợp đồng nghiệp vụ:
+The snippet below is **Java pseudocode** describing a business contract:
 
 ```java
 ExportReceipt reserveExport(Actor actor, ExportCommand command) {
@@ -217,64 +217,64 @@ ExportReceipt reserveExport(Actor actor, ExportCommand command) {
 }
 ```
 
-Mọi ghi trong ví dụ phải dùng cùng transaction cục bộ. Nếu tạo reservation, audit hoặc outbox thất bại, cập nhật quota cũng rollback. Không đưa job lên một hàng đợi bên ngoài trước khi ngân sách đã được giữ bền vững.
+All writes in the example must share the same local transaction. If creating the reservation, audit, or outbox fails, the quota update also rolls back. Never push a job onto an external queue before the budget has been durably reserved.
 
-`lockAndResolveExportContext` cần hợp đồng cụ thể về quyền, tenant, nguồn entitlement và dữ liệu phải giữ nhất quán. Nếu thu hồi quyền hoặc đổi nguồn quota có thể cạnh tranh, các đường đó phải phối hợp bằng khóa hoặc kiểm tra phiên bản nguyên tử tương ứng.
+`lockAndResolveExportContext` needs a concrete contract ensuring permissions, tenant, entitlement source, and data remain consistent. If permission revocation or quota source changes can race, those paths must coordinate via appropriate locks or atomic version checks.
 
-## 7. Chốt tiêu thụ và giải phóng đúng một lần
+## 7. Settling consumption and releasing exactly once
 
-Chốt không chỉ là `used += actual`. Nó phải gắn với reservation đang hoạt động và đúng operation:
+Settling is not simply `used += actual`. It must bind to an active reservation and the right operation:
 
 ```text
 BEGIN
-    Xác minh danh tính và quyền của bên chốt.
-    Khóa các bucket và reservation theo thứ tự chung đã quy định.
-    Đọc lại reservation và kiểm tra đúng operation, bucket, kỳ, đơn vị.
+    Verify identity and authorization of the settler.
+    Lock buckets and reservation in the agreed global order.
+    Re-read reservation and verify matching operation, bucket, period, unit.
 
-    Nếu đã COMMITTED với cùng kết quả hợp lệ:
-        Trả biên nhận cũ, không tăng used lần nữa.
+    If already COMMITTED with the same valid outcome:
+        Return old receipt; do not increment used again.
 
-    Nếu không còn RESERVED:
-        Không chốt qua transition này.
+    If no longer RESERVED:
+        Do not settle via this transition.
 
-    Kiểm tra actual trong phạm vi được giữ và quyền thực thi còn hợp lệ.
-    Giảm reserved theo lượng đã giữ.
-    Tăng used theo actual.
-    Đổi reservation sang COMMITTED.
-    Ghi kết quả nghiệp vụ, ledger và audit tương ứng.
+    Verify actual is within reserved range and execution authority remains valid.
+    Decrease reserved by the held amount.
+    Increase used by actual.
+    Transition reservation to COMMITTED.
+    Record business result, ledger, and audit accordingly.
 COMMIT
 ```
 
-Giải phóng cũng cần kiểm tra transition `RESERVED → RELEASED` hoặc `RESERVED → EXPIRED` theo giao thức. Nếu hai tác vụ cùng giải phóng, chỉ một bên được giảm `reserved`.
+Releasing also requires checking the `RESERVED → RELEASED` or `RESERVED → EXPIRED` transition per protocol. If two tasks attempt to release simultaneously, only one may decrement `reserved`.
 
-Các đường giữ, chốt, hủy và hết hạn phải thống nhất thứ tự khóa. Nếu đường chốt khóa reservation rồi bucket, trong khi đường hủy khóa bucket rồi reservation, có thể tạo deadlock. Khi cần đọc trước để xác định các bucket, vẫn phải kiểm tra lại liên kết sau khi đã khóa.
+Reserve, settle, cancel, and expire paths must follow a consistent lock order. If settling locks reservation then bucket while cancelling locks bucket then reservation, deadlocks can occur. When pre-reading to identify buckets, still re-verify links after acquiring locks.
 
-Nếu kết quả nghiệp vụ nằm trong cùng database, nên commit kết quả và chốt quota cùng nhau khi mô hình cho phép. Nếu hiệu ứng ở hệ thống khác, cần định danh operation ổn định, xử lý trùng ở bên nhận và quy trình phục hồi cho trạng thái chưa rõ kết quả.
+If the business outcome resides in the same database, commit the outcome and quota settlement together when the model allows. If the effect happens in another system, use a stable operation ID, consumer-side deduplication, and a recovery workflow for uncertain outcomes.
 
-Không coi rollback cục bộ là bằng chứng rằng một cuộc gọi bên ngoài chưa tạo hiệu ứng. Worker chết sau khi dịch vụ từ xa hoàn tất cần tra cứu theo operation hoặc giao thức của nguồn, thay vì giải phóng quota rồi chạy lại như một công việc mới.
+Do not treat a local rollback as proof that an external call produced no effect. A worker dying after a remote service completed requires querying by operation or source protocol, rather than releasing quota and retrying as fresh work.
 
-## 8. Idempotency gắn với lệnh và hiệu ứng nghiệp vụ
+## 8. Idempotency bound to command and business effect
 
-Mất phản hồi sau commit là tình huống bình thường cần hỗ trợ:
+Losing a response after commit is a normal case that must be supported:
 
 ```text
-Lần đầu: giữ 1 lượt + tạo operation O + commit → phản hồi bị mất.
-Lần gửi lại: nhận cùng biên nhận O → không giữ thêm lượt.
+First attempt: reserve 1 unit + create operation O + commit → response lost.
+Retry: receive the same receipt O → do not reserve another unit.
 ```
 
-Khóa idempotency có thể được đặt trong phạm vi tenant, actor và loại lệnh. Fingerprint phải bao gồm các trường ảnh hưởng ý nghĩa như tài nguyên, loại xuất và tham số xử lý, được chuẩn hóa nhất quán.
+Idempotency keys can be scoped by tenant, actor, and command type. The fingerprint must include fields affecting semantics such as resource, export type, and processing parameters, canonicalized consistently.
 
-| Tình huống | Hành vi cần có |
+| Scenario | Required behavior |
 | --- | --- |
-| Cùng khóa, cùng nội dung đã commit | Sau kiểm tra quyền hiện tại, trả lại biên nhận đã lưu |
-| Cùng khóa, nội dung khác | Từ chối xung đột, không thực thi lệnh mới |
-| Hai request cùng khóa đồng thời | Một chủ sở hữu lượt thực thi; request còn lại theo cơ chế chờ hoặc phản hồi đang xử lý |
-| Worker nhận cùng operation nhiều lần | Cùng reservation và một kết quả tiêu thụ hợp lệ |
-| Hai khóa client khác nhau cho cùng hiệu ứng nghiệp vụ đã định danh | Ràng buộc operation/reservation vẫn ngăn tạo hiệu ứng trái quy tắc |
+| Same key, same committed payload | After current permission check, return saved receipt |
+| Same key, different payload | Reject as conflict; do not execute new command |
+| Two concurrent requests with same key | One owns execution; the other waits or receives in-progress response |
+| Worker receives same operation multiple times | Same reservation and one valid consumption outcome |
+| Two different client keys for the same identified business effect | Operation/reservation constraints still prevent invalid duplicate effects |
 
-Khóa phía client không thay thế định danh operation dùng xuyên suốt API, outbox và worker. Nếu worker khác retry, việc đổi actor dịch vụ không được tạo một reservation mới cho cùng operation.
+Client-side keys do not replace the operation identifier carried across the API, outbox, and worker. If another worker retries, switching service actors must not create a new reservation for the same operation.
 
-Các ràng buộc hữu ích có thể gồm:
+Useful constraints may include:
 
 ```text
 QuotaBucket:
@@ -287,163 +287,163 @@ IdempotencyRecord:
     UNIQUE(tenant_id, actor_id, operation_type, idempotency_key)
 ```
 
-Chúng giả định các ID liên quan có phạm vi rõ ràng; cần bổ sung tenant vào khóa ngoại khi ID chỉ duy nhất trong tenant. Unique constraint chưa bảo vệ lượng ngân sách, nên vẫn cần cập nhật nguyên tử.
+These assume the involved IDs have clear scopes; include tenant in foreign keys when IDs are only tenant-unique. Unique constraints alone do not protect budget quantities, so atomic updates remain necessary.
 
-Biên nhận cũ cũng cần phân quyền khi đọc lại. Một người đã rời account không được dùng khóa cũ để tải báo cáo; từ chối trả dữ liệu không cho phép hệ thống thực hiện lại hiệu ứng.
+Old receipts also require authorization when re-read. Someone who left an account must not use an old key to download a report; denying data return still prevents the system from re-executing the effect.
 
-## 9. Chọn kỳ quota và xử lý công việc qua ranh giới kỳ
+## 9. Selecting quota periods and handling cross-period jobs
 
-Kỳ phải được xác định theo chính sách phía server, chẳng hạn tháng lịch trong múi giờ đã quy định hoặc chu kỳ dịch vụ. Không cho client chọn một `periodId` cũ hoặc tương lai để lấy thêm ngân sách.
+Periods must be determined by server-side policy, such as calendar months in a defined time zone or service billing cycles. Do not let clients pick an old or future `periodId` to obtain extra budget.
 
-Nên dùng bucket riêng cho từng kỳ thay vì đặt bộ đếm của cùng một hàng về 0 trong lúc các job cũ còn đang xử lý. Bucket mới không xóa nghĩa vụ của reservation ở bucket cũ.
+Use separate buckets per period instead of resetting counters on the same row to 0 while old jobs remain in flight. A new bucket does not erase obligations of reservations in the old bucket.
 
-Ví dụ:
+Example:
 
 ```text
-23:59:58: Operation O giữ quota của kỳ M.
-00:00:05: O hoàn tất, lúc này kỳ M+1 đã bắt đầu.
+23:59:58: Operation O reserves quota from period M.
+00:00:05: O completes; period M+1 has now started.
 ```
 
-Trong một chính sách tính theo thời điểm nhận lệnh, O tiếp tục chốt vào bucket M đã ghi trên reservation. Nếu sản phẩm tính theo thời điểm hoàn tất, cần giao thức khác để giữ và chuyển nghĩa vụ an toàn; không được tự thay kỳ khi retry mà quên phần đã giữ.
+Under an intake-time accounting policy, O settles against bucket M recorded on its reservation. If the product bills at completion time, a different protocol is needed to hold and safely migrate the obligation; do not silently switch periods on retry and forget the held capacity.
 
-Kỳ mới cũng không làm cùng operation được chốt thêm một lần. Ràng buộc chống trùng của operation phải tồn tại đủ lâu và có phạm vi phù hợp qua ranh giới kỳ.
+A new period also must not allow the same operation to settle a second time. Operation deduplication constraints must persist long enough and cover an appropriate scope across period boundaries.
 
-Cần phân biệt:
+Distinguish between:
 
-- Bucket còn cho tạo reservation mới hay đã đóng nhận lệnh.
-- Reservation cũ còn được chốt theo điều kiện nào.
-- Khi nào một bucket được coi là hoàn tất đối soát và có thể lưu trữ lịch sử.
+- Whether a bucket still accepts new reservations or is closed to intake.
+- Under what conditions old reservations may still settle.
+- When a bucket is considered reconciled and ready for archival.
 
-Không dọn reservation cũ chỉ theo ngày mà không xét công việc đang dở và thời gian phục hồi được hỗ trợ.
+Do not purge old reservations solely by date without considering in-flight work and supported recovery windows.
 
-## 10. Nhiều cấp quota và nhiều dịch vụ
+## 10. Multi-level quotas and multiple services
 
-### 10.1. Một hành động có thể chịu nhiều giới hạn
+### 10.1. One action may face multiple limits
 
-Một lượt xuất có thể đồng thời chịu quota người dùng, project và tổ chức. Nếu cả ba là giới hạn bắt buộc, phải kiểm tra và giữ trên cả ba; không dùng OR khiến chỉ cần một cấp còn ngân sách là được phép.
+An export may simultaneously be subject to user, project, and organization quotas. If all three are mandatory limits, all three must be checked and reserved; never use OR logic so that remaining budget at one level permits bypassing others.
 
-Trong một database, khóa các bucket theo thứ tự cố định, kiểm tra đủ rồi cập nhật trong cùng transaction. Nếu một cấp thất bại, rollback toàn bộ lần giữ. Hai project dùng chung quota tổ chức phải gặp nhau tại cùng bucket tổ chức.
+Within one database, lock buckets in a fixed order, verify sufficiency, and update in the same transaction. If any level fails, roll back the entire reservation. Two projects sharing an organization quota must contend on the same organization bucket.
 
-### 10.2. Bộ đếm cache không tự là sổ quota có thẩm quyền
+### 10.2. Cache counters are not authoritative quota ledgers
 
-Một bộ đếm nguyên tử trong một kho dữ liệu có thể ngăn race tại kho đó. Nhưng vẫn phải xét việc ghi bền vững, khôi phục sau lỗi và liên kết với hiệu ứng nghiệp vụ ở nơi khác.
+An atomic counter in one datastore prevents races within that store. You must still account for durability, failure recovery, and linkage to business effects elsewhere.
 
-Nếu mỗi instance đọc bản sao hoặc cache rồi tự cho phép, tổng tiêu thụ có thể vượt quota dù từng instance không vượt con số mình biết. Cơ chế cuối cùng đồng bộ chỉ đủ cho mô hình cho phép sai lệch đã xác định; không tự tạo ra quota cứng toàn hệ thống.
+If every instance reads a replica or cache and grants admissions independently, total consumption can exceed quota even though no instance exceeds what it sees locally. Eventual consistency suffices only for models allowing bounded drift; it does not enforce a global hard quota.
 
-Một cách khác là phân bổ trước ngân sách độc quyền cho từng vùng hoặc worker. Tổng ngân sách đã phân bổ phải nằm trong limit, việc chuyển ngân sách phải an toàn và không được nhân đôi khi phục hồi. Đây là giao thức quản lý ngân sách, không chỉ là cache `remaining`.
+Another approach is pre-allocating exclusive budget chunks to regions or workers. Total allocated budget must stay within the limit, budget transfers must be safe, and recovery must not duplicate funds. This is a budget management protocol, not just caching `remaining`.
 
-### 10.3. Khi dịch vụ quota không phản hồi
+### 10.3. When the quota service does not respond
 
-Với quota cứng, không được mặc định cho qua chỉ vì timeout. Có thể trả đang xử lý, từ chối tạm thời hoặc tra cứu theo operation ổn định. Nếu đã cấp ngân sách cục bộ độc quyền từ trước, chỉ được dùng trong phần ngân sách đó theo giao thức.
+For hard quotas, do not fail open solely due to timeouts. Return in-progress, temporarily reject, or look up by a stable operation ID. If an exclusive local budget was pre-granted, spend only within that budget per protocol.
 
-Thông điệp có thể được giao nhiều lần. Mục tiêu là một hiệu ứng nghiệp vụ hợp lệ qua idempotency và state machine, không phải giả định mạng chỉ giao đúng một lần.
+Messages may be delivered multiple times. The goal is one valid business outcome via idempotency and state machines, not assuming the network delivers exactly once.
 
-## 11. Các cách lạm dụng logic thường gặp
+## 11. Common logic abuse patterns
 
-| Cách thử lạm dụng | Lỗi bị khai thác | Kiểm soát cần có |
+| Abuse attempt | Flaw exploited | Required control |
 | --- | --- | --- |
-| Gửi nhiều request khi chỉ còn ít quota | Check-then-act không nguyên tử | Khóa hoặc cập nhật có điều kiện trên bucket chung |
-| Gửi lượng âm, số cực lớn hoặc sai đơn vị | Tin chi phí và phép tính từ client | Tính phía server, giới hạn miền và kiểm tra đơn vị |
-| Đổi owner hoặc bucket ID | Thiếu quyền theo đối tượng | Ánh xạ tenant, owner và feature phía backend |
-| Retry sau timeout để tạo thêm job | Không gắn lệnh với reservation | Idempotency và unique theo operation |
-| Hủy cùng reservation nhiều lần | Transition không được bảo vệ | Chuyển trạng thái và giảm reserved nguyên tử |
-| Chốt sau khi reservation đã giải phóng | Worker cũ vẫn có quyền thực thi | Kiểm soát lease/fencing và trạng thái tại điểm tạo hiệu ứng |
-| Tạo nhiều project để nhân quota tổ chức | Sao chép ngân sách chung thành ngân sách riêng | Pool dùng chung và ràng buộc theo đúng phạm vi |
-| Chọn kỳ khác hoặc retry qua tháng mới | Tin period từ client, chống trùng chỉ trong kỳ | Chọn kỳ phía server, giữ operation ổn định |
-| Gọi endpoint nội bộ hoặc batch không trừ quota | Chỉ kiểm tra ở giao diện hoặc API chính | Dùng chung service nghiệp vụ tại mọi đường tạo hiệu ứng |
-| Xóa kết quả để lấy lại lượt tích lũy | Nhầm giải phóng tài nguyên với hoàn credit | Quy tắc hoàn trả riêng theo loại quota |
+| Sending concurrent requests when little quota remains | Non-atomic check-then-act | Locking or conditional update on shared bucket |
+| Sending negative, huge, or wrong-unit amounts | Trusting client-supplied cost and math | Server-side calculation, range limits, and unit checks |
+| Swapping owner or bucket ID | Missing object-level authorization | Backend mapping of tenant, owner, and feature |
+| Retrying after timeout to spawn extra jobs | Command not bound to reservation | Idempotency and uniqueness per operation |
+| Cancelling the same reservation repeatedly | Unprotected state transition | Atomic state transition and reserved decrement |
+| Settling after reservation was released | Stale worker retains execution authority | Lease/fencing and state checks at effect point |
+| Creating multiple projects to multiply org quota | Copying shared budget into private budgets | Shared pool and properly scoped constraints |
+| Picking another period or retrying across month boundary | Trusting client period, per-period deduplication | Server-selected period, stable operation ID |
+| Calling internal or batch endpoints without deducting quota | Checking only in UI or primary API | Shared business service across all effect paths |
+| Deleting results to reclaim cumulative count | Confusing resource release with credit refund | Distinct refund rules per quota type |
 
-Rate limit có thể giảm tốc độ khai thác và tiêu tốn tài nguyên, nhưng không thay thế việc giữ invariants. Một lỗi trừ âm hoặc hoàn trả hai lần có thể bị khai thác chỉ bằng vài request.
+Rate limiting can slow exploitation and resource drain, but does not replace enforcing invariants. A negative-deduction or double-refund bug can be exploited in just a few requests.
 
-## 12. Kiểm thử tiêu thụ quota bằng hiệu ứng thực tế
+## 12. Testing quota consumption via real effects
 
-### 12.1. Trường hợp biên và quyền
+### 12.1. Boundary and authorization cases
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Available vừa đủ quantity | Giữ thành công, không làm âm khả dụng |
-| Available thiếu một đơn vị | Không tạo job được phép chạy hoặc reservation hiệu lực |
-| Quantity âm, vượt miền, sai đơn vị | Không thay đổi ngân sách |
-| Actor dùng bucket của tenant khác | Không có hiệu ứng và không lộ thông tin ngoài quyền |
-| Chi phí client gửi thấp hơn chi phí server | Không dùng chi phí client để giảm lượng tính |
-| Chốt actual nhỏ hơn lượng đã giữ | Chốt đúng actual và trả phần dư một lần |
-| Chốt actual lớn hơn lượng đã giữ | Không tự vượt ngân sách; theo quy trình bổ sung hoặc từ chối |
-| Giải phóng reservation đã COMMITTED | Không hoàn quota bằng transition hủy thông thường |
-| Công việc qua ranh giới kỳ | Chốt đúng bucket theo hợp đồng đã chọn |
+| Available equals exact quantity | Reserve succeeds without driving available negative |
+| Available short by one unit | No runnable job or valid reservation created |
+| Negative, out-of-range, wrong-unit quantity | Budget unchanged |
+| Actor uses another tenant's bucket | No effect and no out-of-scope information leaked |
+| Client sends lower cost than server cost | Client cost is not used to reduce charge |
+| Settle actual less than reserved | Settles exact actual and returns remainder once |
+| Settle actual greater than reserved | Does not silently exceed budget; follows top-up or rejection workflow |
+| Release an already COMMITTED reservation | Does not refund quota via normal cancellation transition |
+| Job spanning period boundary | Settles to the right bucket per chosen contract |
 
-### 12.2. Race condition và retry
+### 12.2. Race conditions and retries
 
 ```text
 Given:
     limit = 10, used = 9, reserved = 0
-    Hai operation khác nhau đều cần 1 lượt
+    Two distinct operations each need 1 unit
 
 When:
-    Hai transaction cạnh tranh tại bước giữ quota
+    Two transactions contend at the quota reservation step
 
 Then:
-    Chỉ một reservation mới được tạo
+    Only one new reservation is created
     used + reserved = 10
-    Chỉ operation có reservation hợp lệ được cấp phép chạy
+    Only the operation with a valid reservation is permitted to run
 ```
 
-Dùng barrier hoặc điều phối transaction để hai yêu cầu thực sự cạnh tranh. Mock repository hoặc hai lời gọi tuần tự không chứng minh cơ chế khóa hoạt động. Kiểm thử với ngữ nghĩa cơ sở dữ liệu tương ứng môi trường triển khai.
+Use barriers or transaction coordination so two requests genuinely contend. Mock repositories or sequential calls do not prove locking works. Test with database semantics matching the deployment environment.
 
-Các ca bổ sung:
+Additional cases:
 
-- Hai request cùng khóa, cùng nội dung: một operation và một lần giữ.
-- Cùng khóa nhưng đổi tài nguyên hoặc tham số: xung đột, không tạo lệnh mới.
-- Mất phản hồi sau commit rồi retry: trả cùng biên nhận.
-- Hai worker chốt cùng reservation: used chỉ tăng một lần.
-- Chốt cạnh tranh với hết hạn: chỉ một kết quả hợp lệ và worker không tiếp tục hiệu ứng trái quyền.
-- Gây lỗi sau giữ quota nhưng trước outbox: rollback toàn bộ dữ liệu của lần nhận lệnh.
-- Gây lỗi giữa các cấp quota: không rò rỉ lượng giữ ở cấp đã cập nhật trước.
-- Worker cũ hoạt động sau thời hạn: điểm tạo hiệu ứng từ chối quyền thực thi cũ theo giao thức.
-- Dịch vụ từ xa đã xử lý nhưng phản hồi mất: phục hồi qua operation, không vừa hoàn quota vừa thực hiện lại hiệu ứng.
+- Two requests with same key and payload: one operation and one reservation.
+- Same key but changed resource or parameters: conflict, no new command created.
+- Lost response after commit followed by retry: returns the same receipt.
+- Two workers settle the same reservation: `used` increments only once.
+- Settle racing expiration: only one valid outcome and worker does not continue unauthorized effects.
+- Inject failure after reserving quota but before outbox: rolls back all intake data.
+- Inject failure across quota levels: does not leak holds on previously updated levels.
+- Stale worker acts past deadline: effect point rejects stale execution authority per protocol.
+- Remote service processed work but response dropped: recovers via operation rather than both refunding quota and re-running the effect.
 
-### 12.3. Kiểm thử chuỗi thao tác
+### 12.3. Action-sequence testing
 
-Có thể sinh chuỗi reserve, retry, commit, cancel, expire và chuyển kỳ rồi kiểm tra:
+Generate sequences of reserve, retry, commit, cancel, expire, and period rollover, then verify:
 
-- Không có bộ đếm âm trong mô hình đã chọn.
-- Tổng used và reserved không vượt limit của quota cứng.
-- Một reservation chỉ có một kết quả kết thúc hợp lệ.
-- Mọi job được phép chạy có căn cứ ngân sách tương ứng.
-- Cùng operation không bị tiêu thụ lần hai qua retry hoặc chuyển kỳ.
+- No negative counters in the chosen model.
+- Sum of `used` and `reserved` never exceeds hard quota limit.
+- A reservation has only one valid terminal outcome.
+- Every runnable job has corresponding budget backing.
+- The same operation is never consumed twice via retries or period transitions.
 
-Kiểm tra cả response lẫn bảng quota, reservation, operation, audit và outbox. Một response lỗi vẫn có thể đi kèm hiệu ứng đã ghi nếu ranh giới transaction sai.
+Inspect both responses and quota, reservation, operation, audit, and outbox tables. An error response can still accompany persisted effects if transaction boundaries are wrong.
 
-## 13. Audit, ledger và đối soát
+## 13. Audit, ledger, and reconciliation
 
-Một ledger quota nên liên kết operation, bucket, reservation, loại biến động, số lượng, đơn vị, kỳ, actor và lý do. Các loại biến động có thể gồm giữ chỗ, chốt, giải phóng và điều chỉnh được phê duyệt.
+A quota ledger should link operation, bucket, reservation, mutation type, quantity, unit, period, actor, and reason. Mutation types can include reserve, settle, release, and approved adjustments.
 
-Audit thay đổi thành công phải cùng commit với cập nhật liên quan trong ranh giới cục bộ. Việc xuất audit ra kho phân tích có thể qua outbox. Không sửa lịch sử để che chênh lệch; điều chỉnh mới cần tham chiếu finding và bằng chứng cũ.
+Audit records for successful changes must commit alongside related updates locally. Exporting audit data to an analytics store can use an outbox. Never edit history to hide discrepancies; new adjustments must reference findings and prior evidence.
 
-Với mô hình reservation đầy đủ, đối soát có thể kiểm tra:
+In a full reservation model, reconciliation can verify:
 
 ```text
-reserved của bucket
-    = tổng lượng giữ còn hiệu lực của các reservation thuộc bucket
+bucket's reserved
+    = sum of active held amounts across reservations belonging to the bucket
 
-used của bucket
-    = tổng lượng chốt và các điều chỉnh hợp lệ theo mô hình ledger
+bucket's used
+    = sum of settled amounts and valid adjustments per ledger model
 ```
 
-Cần đọc snapshot nhất quán hoặc chọn watermark phù hợp. So sánh dữ liệu nguồn vừa commit với một kho phân tích đang trễ có thể tạo cảnh báo giả.
+Read from a consistent snapshot or choose an appropriate watermark. Comparing newly committed source data with a lagging analytics store can trigger false alerts.
 
-Theo dõi các tín hiệu như lượng từ chối do cạn quota, xung đột idempotency, reservation treo, worker chốt sai kỳ, nhiều lần giải phóng cùng ID và độ trễ outbox. Nếu bộ đếm lệch, không tự đặt `reserved = 0` để xóa cảnh báo khi các job còn đang chạy.
+Monitor signals such as quota exhaustion rejections, idempotency conflicts, stuck reservations, workers settling into wrong periods, multiple releases for the same ID, and outbox lag. If counters drift, never set `reserved = 0` to silence alerts while jobs are still running.
 
-## 14. Tự kiểm tra thiết kế
+## 14. Design self-check
 
-1. Quota đang đo lượt tích lũy, tài nguyên đang chiếm hay số tác vụ đồng thời?
-2. Ai sở hữu ngân sách và những đường nào cùng tiêu thụ nó?
-3. Lượng tính do server xác định, có giới hạn miền và đơn vị rõ ràng không?
-4. Kiểm tra khả dụng và cập nhật có nguyên tử trên đúng nguồn dùng chung không?
-5. Reservation, job, audit và outbox có cùng commit hoặc rollback không?
-6. Retry và worker nhận trùng có giữ một hiệu ứng cho cùng operation không?
-7. Chốt, hủy và hết hạn có loại trừ nhau đúng cách không?
-8. Worker cũ có thể tạo hiệu ứng sau khi ngân sách đã được trả cho người khác không?
-9. Kỳ quota có được chọn phía server và giữ ổn định cho công việc đang dở không?
-10. Có thể đối soát ngân sách với các operation và reservation thực tế không?
+1. Is the quota measuring cumulative count, occupied resources, or concurrent tasks?
+2. Who owns the budget and which paths consume from it together?
+3. Is the billed quantity server-derived with explicit range and unit checks?
+4. Are availability check and update atomic on the right shared source?
+5. Do reservation, job, audit, and outbox commit or roll back together?
+6. Do retries and duplicate worker deliveries preserve a single effect per operation?
+7. Are settle, cancel, and expire mutually exclusive properly?
+8. Can a stale worker produce effects after budget was returned to someone else?
+9. Is the quota period server-selected and kept stable for in-flight work?
+10. Can the budget be reconciled against actual operations and reservations?
 
-Tiêu thụ quota an toàn cần một giao thức giữ ngân sách, thực hiện và chốt kết quả được xác định rõ. Khi ngân sách dùng chung được cập nhật nguyên tử và mỗi hiệu ứng gắn với operation ổn định, hệ thống có thể bảo vệ hạn mức trước yêu cầu đồng thời, retry và các thao tác cố tình sai trình tự.
+Safe quota consumption relies on an explicit protocol for holding budget, executing work, and settling outcomes. When shared budgets are updated atomically and every effect binds to a stable operation, the system protects limits against concurrent requests, retries, and intentional out-of-order calls.

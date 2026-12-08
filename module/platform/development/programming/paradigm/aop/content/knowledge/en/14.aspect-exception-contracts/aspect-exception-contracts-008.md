@@ -1,147 +1,147 @@
-# Quy định hành vi khi chức năng cắt ngang không khả dụng trong AOP
+# Defining Behavior When Cross-Cutting Functionality Is Unavailable in AOP
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), **aspect** bổ sung những chính sách cắt ngang như đo thời gian, tracing, ghi log, kiểm toán, kiểm tra quyền, giao dịch, cache hoặc retry vào các **join point** được **pointcut** lựa chọn. Những chức năng này không phải lúc nào cũng sẵn sàng: máy chủ ghi log có thể chậm, bộ thu metrics ngừng nhận dữ liệu, bộ kiểm tra quyền có thể không phản hồi, nơi lưu audit có thể đầy, hoặc một interceptor không khởi tạo được.
+In Aspect-Oriented Programming (**AOP**), an **aspect** adds cross-cutting policies such as timing, tracing, logging, auditing, authorization, transactions, caching, or retries at **join points** selected by a **pointcut**. These capabilities are not always available: a log server can slow down, a metrics collector can stop accepting data, an authorization service can stop responding, an audit store can fill up, or an interceptor can fail to initialize.
 
-Câu hỏi quan trọng không phải chỉ là “bắt ngoại lệ nào?”, mà là: **khi chức năng cắt ngang không khả dụng, nghiệp vụ có được tiếp tục không, tiếp tục trong điều kiện nào, và người gọi phải nhận kết quả gì?**
+The critical question is not merely "which exception should be caught?", but: **when cross-cutting functionality is unavailable, may the business operation proceed, under what conditions may it proceed, and what outcome must the caller receive?**
 
-Nếu cơ chế **quan sát tùy chọn** không khả dụng, có những hệ thống được thiết kế để **tiếp tục nghiệp vụ** và báo tình trạng suy giảm. Nhưng nếu một chính sách **bảo mật bắt buộc** không thể xác minh quyền, tiếp tục như người dùng đã được phép có thể tạo lỗ hổng. Nếu **ghi nhận kiểm toán bền vững** là điều kiện trước một tác dụng phụ quan trọng, việc không ghi được có thể bắt buộc **từ chối trước khi thay đổi dữ liệu**. Nếu lỗi chỉ lộ ra **sau khi nghiệp vụ đã cam kết hiệu ứng**, kết luận “không thành công, cứ retry” có thể tạo hiệu ứng trùng.
+If an **optional observability** mechanism is unavailable, some systems are designed to **continue business execution** and report a degraded status. Yet if a **mandatory security** policy cannot verify permissions, continuing as if the user were authorized can open a vulnerability. If **durable audit recording** is a prerequisite before a critical side effect, failing to record it may require **rejecting before mutating data**. If an error surfaces **only after the business operation has committed its effect**, concluding "it failed, just retry" can produce duplicate effects.
 
-Không có một câu trả lời `fail-open` hay `fail-closed` đúng cho mọi aspect. Phải định nghĩa **hợp đồng suy giảm (degradation contract)** dựa trên tính bắt buộc của chính sách, ranh giới tin cậy, khả năng xác nhận trạng thái nghiệp vụ và những đường có thể bypass.
+No single `fail-open` or `fail-closed` answer fits every aspect. A **degradation contract** must be defined based on whether the policy is mandatory, trust boundaries, the ability to confirm business state, and any paths that can bypass interception.
 
-Bài này trình bày **Aspect/AOP cơ bản và nâng cao nói chung**. Cú pháp và loại join point được một công cụ hỗ trợ có thể khác nhau; ví dụ Java 17 dùng JDK dynamic proxy để minh họa một đường triển khai và chủ động ghi rõ các giới hạn của nó.
+This lesson presents **general basic and advanced Aspect/AOP**. Syntax and supported join point kinds vary by tool; the Java 17 example uses a JDK dynamic proxy to demonstrate one implementation path and explicitly documents its limitations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **chức năng nghiệp vụ chính** với **chức năng cắt ngang**, rồi đánh giá chính sách nào chỉ hỗ trợ quan sát và chính sách nào là điều kiện an toàn bắt buộc.
-2. Mô tả những trạng thái **AVAILABLE, UNAVAILABLE, UNKNOWN, DEGRADED** và hậu quả của việc diễn giải một lỗi kết nối thành quyết định nghiệp vụ.
-3. Chọn và ghi thành hợp đồng hành vi **fail-open, fail-closed, fail-safe, fallback** và **degrade-with-signal** trong từng tình huống.
-4. Tách lỗi xảy ra **trước khi target chạy**, **trong target**, **sau khi target tạo hiệu ứng** và lỗi trong **cleanup/advice**.
-5. Xác định rõ chính sách về **kết quả trả về, ngoại lệ, retry, idempotency, audit và dữ liệu điều khiển**.
-6. Hiểu vai trò của **thứ tự aspect**, đặc biệt khi một interceptor có thể chặn không cho `proceed`.
-7. Thiết kế cơ chế dự phòng đúng phạm vi, health check, timeout, circuit breaker, backpressure và phục hồi mà không khiến hệ thống che giấu lỗi quan trọng.
-8. Đọc và chạy ví dụ Java 17 về observer có thể suy giảm, authorization bắt buộc, audit trước hiệu ứng và bảo toàn ngoại lệ.
-9. Xây dựng ma trận kiểm thử lỗi bao gồm nguồn lỗi cắt ngang, nguồn lỗi nghiệp vụ, sự không chắc chắn sau commit và đường bypass AOP.
-10. Quy định trách nhiệm xử lý thông báo, dấu vết vận hành và phục hồi theo hợp đồng.
+1. Distinguish **core business functionality** from **cross-cutting functionality**, and evaluate which policies merely aid observation vs. which are mandatory safety conditions.
+2. Describe the **AVAILABLE, UNAVAILABLE, UNKNOWN, DEGRADED** states and the consequences of interpreting a connectivity error as a business decision.
+3. Choose and document **fail-open, fail-closed, fail-safe, fallback**, and **degrade-with-signal** behavioral contracts for each scenario.
+4. Separate errors occurring **before the target runs**, **inside the target**, **after the target produces an effect**, and inside **cleanup/advice**.
+5. Clearly specify policies for **return values, exceptions, retries, idempotency, auditing, and control data**.
+6. Understand the role of **aspect ordering**, especially when an interceptor can block `proceed`.
+7. Design properly scoped fallbacks, health checks, timeouts, circuit breakers, backpressure, and recovery without hiding critical errors.
+8. Read and run a Java 17 example covering a degradable observer, mandatory authorization, pre-effect auditing, and exception preservation.
+9. Build a failure test matrix covering cross-cutting error sources, business error sources, post-commit uncertainty, and AOP bypass paths.
+10. Assign responsibility for handling notifications, operational traces, and recovery per contract.
 
-## 2. Hiểu đúng “không khả dụng”
+## 2. Understanding "Unavailable" Properly
 
-“Không khả dụng” có thể là nhiều hiện tượng khác nhau:
+"Unavailable" can take many different forms:
 
-| Hiện tượng | Ví dụ | Điều không được suy ra |
+| Phenomenon | Example | What Must Not Be Inferred |
 | --- | --- | --- |
-| **Dependency down** | Metrics sink không nhận kết nối | Không suy rằng target nghiệp vụ cũng lỗi |
-| **Timeout** | Policy service không trả trong thời hạn | Không suy rằng người dùng được phép hay bị từ chối |
-| **Initialization failure** | Aspect/interceptor không tạo được | Không suy rằng hệ thống có thể chạy bỏ qua an toàn |
-| **Configuration invalid** | Thiếu khóa cấu hình audit | Không nên im lặng tắt audit bắt buộc |
-| **Capacity exhausted** | Queue telemetry đầy, audit store hết dung lượng | Không giả định thêm retry sẽ giải quyết |
-| **Partial failure** | Tạo dữ liệu xong nhưng không ghi audit | Không suy rằng hiệu ứng nghiệp vụ chưa xảy ra |
-| **Stale state** | Cache quyền còn dữ liệu cũ | Không mặc định dữ liệu hết hạn là quyết định hiện tại |
-| **Path not intercepted** | Caller gọi target gốc ngoài proxy | Không coi đó là backend aspect bị down |
-| **Advice bug** | `NullPointerException` trong logger | Không nên tự xếp mọi lỗi code vào “dịch vụ không khả dụng” |
-| **Shutdown/reload** | Runtime đóng interceptor hoặc đổi cấu hình | Phải xác định policy đang có hiệu lực ở giai đoạn nào |
+| **Dependency down** | Metrics sink refuses connections | Do not infer the business target also failed |
+| **Timeout** | Policy service does not respond in time | Do not infer the user is allowed or denied |
+| **Initialization failure** | Aspect/interceptor fails to instantiate | Do not assume the system can safely skip it |
+| **Invalid configuration** | Missing mandatory audit config key | Do not silently disable mandatory auditing |
+| **Capacity exhausted** | Telemetry queue full, audit store out of space | Do not assume adding retries will solve it |
+| **Partial failure** | Data created yet audit failed to record | Do not infer the business effect did not happen |
+| **Stale state** | Permission cache holds expired data | Do not treat expired data as a current decision |
+| **Path not intercepted** | Caller calls raw target outside proxy | Do not treat this as the aspect backend being down |
+| **Advice bug** | `NullPointerException` inside logger | Do not classify every code bug as "service unavailable" |
+| **Shutdown/reload** | Runtime stops interceptor or reloads config | Must determine which policy is active at which phase |
 
-Một trạng thái **UNKNOWN** có thể quan trọng hơn cả “down”: ví dụ request kiểm tra quyền đã gửi nhưng phản hồi bị mất. Đó **không phải bằng chứng cho phép**. Với thao tác có tác dụng phụ, timeout sau khi đã gửi lệnh cũng **không chứng minh hiệu ứng chưa xảy ra**.
+An **UNKNOWN** state can be even more critical than "down": for example, an authorization check request was sent yet the response was lost. That is **not proof of permission**. For operations with side effects, a timeout after sending a command also **does not prove the effect did not happen**.
 
-### 2.1. Tách lỗi của advice khỏi lỗi của target
+### 2.1. Separate Advice Errors from Target Errors
 
-Tại một join point, cần hỏi:
+At a join point, ask:
 
-- Lỗi do advice/đối tác của aspect tạo ra?
-- Lỗi do chính target nghiệp vụ ném?
-- Lỗi do proxy/reflection chuyển đổi hoặc bọc?
-- Lỗi do lời gọi `proceed` bị bỏ qua, gọi hai lần, hoặc từ chối?
-- Lỗi do xử lý sau target, ví dụ ghi audit hoàn tất?
-- Lỗi do `finally` khi giải phóng tài nguyên?
+- Did the error come from the advice or an aspect dependency?
+- Was the error thrown by the business target itself?
+- Did the proxy/reflection layer convert or wrap the error?
+- Was the error caused by skipping, duplicating, or rejecting `proceed`?
+- Did the error occur in post-target handling, such as finalizing an audit log?
+- Did the error occur inside `finally` while releasing resources?
 
-Nếu một interceptor `catch (Exception)` rồi mặc định tiếp tục, nó có thể vô tình **nuốt cả lỗi nghiệp vụ**. Nếu một interceptor quanh target `catch (Throwable)` rồi trả `null`, nó còn có thể che lỗi nghiêm trọng hoặc gây lỗi khác ở phương thức trả primitive.
+If an interceptor executes `catch (Exception)` and blindly proceeds, it can accidentally **swallow business errors**. If an interceptor around the target runs `catch (Throwable)` and returns `null`, it can mask critical errors or cause another error on primitive-returning methods.
 
-**Chỉ xử lý những lỗi được hợp đồng của từng chính sách cho phép xử lý**; truyền tiếp các lỗi còn lại.
+**Handle only the errors permitted by each policy's contract**; propagate all remaining errors.
 
-## 3. Phân loại bắt buộc trước khi viết fallback
+## 3. Mandatory Classification Before Writing a Fallback
 
-Để quyết định ứng dụng có thể chạy khi aspect không khả dụng, hãy phân loại **giá trị nghiệp vụ và nghĩa vụ pháp lý/kỹ thuật** của từng chính sách.
+To decide whether the application may proceed when an aspect is unavailable, classify the **business value and legal/technical obligations** of each policy.
 
-### 3.1. Nhóm quan sát hỗ trợ
+### 3.1. Supporting Observability Group
 
-Có thể gồm một số metric, trace hoặc debug logging **không bắt buộc** để thực hiện giao dịch. Hệ thống có thể chấp nhận mất mẫu quan sát trong thời gian ngắn nếu:
+This may include certain metrics, traces, or debug logs that are **optional** for executing a transaction. The system may tolerate short-term sampling loss if:
 
-- Mất dữ liệu không vi phạm nghĩa vụ kiểm toán/bảo mật;
-- Lỗi observer không sửa input, output hoặc số lần chạy của target;
-- Tình trạng degraded được đo/hiển thị theo cách độc lập có thể kiểm chứng;
-- Có giới hạn buffer, retry và thời gian chờ;
-- Có kế hoạch phục hồi và hậu kiểm chất lượng quan sát.
+- Data loss does not violate compliance/security obligations;
+- Observer errors do not modify the target's inputs, outputs, or execution count;
+- The degraded state is measured/exposed through an independent, verifiable channel;
+- Buffers, retries, and wait times are bounded;
+- There is a recovery plan and post-incident observability verification.
 
-**Không phải mọi logging đều tùy chọn.** Nhật ký phục vụ tuân thủ, chống gian lận hoặc điều tra bắt buộc có thể thuộc nhóm khác.
+**Not all logging is optional.** Logs serving compliance, anti-fraud, or mandatory investigations may belong to a different category.
 
-### 3.2. Nhóm kiểm soát bắt buộc
+### 3.2. Mandatory Control Group
 
-Thường gồm kiểm tra quyền trước thao tác nhạy cảm, chính sách bắt buộc để chấp nhận đơn, yêu cầu kiểm toán bền vững hoặc điều kiện bảo toàn nhất quán trước commit. Nếu thiếu kết quả đáng tin, hệ thống cần **từ chối hoặc chuyển sang đường dự phòng được xác thực**.
+This typically includes authorization checks before sensitive operations, mandatory order-acceptance policies, durable audit requirements, or pre-commit consistency checks. Without a trustworthy result, the system must **reject or switch to a verified fallback path**.
 
-Một policy service down không phải lý do để diễn giải `UNKNOWN` thành `ALLOW`. Một fallback chỉ được xem là an toàn khi bản thân nó bảo đảm được **cùng bất biến**, ví dụ quyết định đã ký còn hiệu lực theo quy tắc kiểm chứng chặt, chứ không phải đơn giản trả `true`.
+A policy service being down is not a reason to interpret `UNKNOWN` as `ALLOW`. A fallback is safe only when it upholds the **same invariant**—for example, a valid signed decision verified under strict rules—rather than simply returning `true`.
 
-### 3.3. Nhóm tối ưu hóa
+### 3.3. Optimization Group
 
-Cache, batch/aggregation hoặc một số cơ chế rate-control phụ trợ có thể có fallback về đường xử lý gốc **nếu** việc bỏ qua không làm mất bất biến. Ví dụ cache đọc dữ liệu có thể rơi về nguồn chính khi cache down; còn cache đang giữ dữ liệu quyền hoặc một cơ chế chặn giới hạn bắt buộc có thể **không** được bypass.
+Caches, batching/aggregation, or auxiliary rate-limiting mechanisms may fall back to the primary execution path **if** bypassing them does not break invariants. For example, a read cache can fall back to the primary store when the cache is down; whereas a cache holding authorization data or a mandatory quota enforcer might **not** be bypassable.
 
-Chỉ gọi một tính năng là “tối ưu hóa” không đủ: phải xem nó có là **nguồn duy nhất của một kiểm soát** hay không.
+Calling a feature an "optimization" is not enough: verify whether it is the **sole enforcement point of a control**.
 
-### 3.4. Nhóm bảo toàn vòng đời
+### 3.4. Lifecycle Preservation Group
 
-Aspect mở transaction, lock, tracing scope hay tài nguyên phiên gọi có trách nhiệm giải phóng theo đúng hợp đồng. Nếu không mở được một scope bắt buộc, thường không thể chạy tiếp như scope đã mở. Nếu đã mở rồi mà cleanup lỗi, cần xử lý **lỗi gốc, tài nguyên còn tồn đọng và trạng thái không chắc chắn**, không bỏ qua bằng `catch` rộng.
+Aspects opening transactions, locks, tracing scopes, or session resources are responsible for releasing them per contract. If a mandatory scope cannot be opened, execution generally cannot continue as if the scope were open. If it was opened and cleanup fails, handle the **root error, lingering resources, and uncertain state** rather than ignoring them in a broad `catch`.
 
-## 4. Fail-open, fail-closed và fail-safe
+## 4. Fail-Open, Fail-Closed, and Fail-Safe
 
-| Chiến lược | Ý nghĩa | Tình huống phù hợp theo hợp đồng |
+| Strategy | Meaning | Contract-Appropriate Scenario |
 | --- | --- | --- |
-| **Fail-open** | Cho phép một đường nghiệp vụ tiếp tục khi policy phụ không phục vụ được | Telemetry phụ trợ không phải điều kiện an toàn |
-| **Fail-closed** | Không cho hành động bảo vệ tiếp tục nếu không xác nhận chính sách bắt buộc | Không xác minh được quyền |
-| **Degrade-with-signal** | Tiếp tục với chất lượng thấp hơn và phát tín hiệu rõ | Mất metrics sampling, không ảnh hưởng effect |
-| **Verified fallback** | Dùng đường dự phòng có cùng cam kết bắt buộc | Chính sách quyền dự phòng đủ tin cậy |
-| **Queue/defer** | Tạm nhận yêu cầu ở trạng thái chưa hoàn tất với cam kết ghi nhận phù hợp | Chỉ khi có durable acceptance hợp lệ |
-| **Read-only mode** | Chặn ghi nhưng có thể cho một số thao tác đọc an toàn | Mất khả năng xác minh yêu cầu cho thao tác ghi |
-| **Hard stop** | Không khởi động/không phục vụ nếu điều kiện bắt buộc sai | Thiếu khóa cấu hình audit bắt buộc |
+| **Fail-open** | Allow a business path to continue when an auxiliary policy cannot serve | Auxiliary telemetry that is not a safety condition |
+| **Fail-closed** | Prevent the protected action from proceeding if a mandatory policy cannot be confirmed | Unable to verify authorization |
+| **Degrade-with-signal** | Continue with reduced quality while emitting an explicit signal | Loss of metrics sampling, without affecting effects |
+| **Verified fallback** | Use a backup path carrying the same mandatory commitments | Sufficiently trustworthy backup authorization policy |
+| **Queue/defer** | Temporarily accept a request in an incomplete state with an appropriate recording commitment | Only when valid durable acceptance exists |
+| **Read-only mode** | Block writes while allowing certain safe reads | Lost ability to verify requirements for write operations |
+| **Hard stop** | Refuse to start or serve if mandatory conditions are misconfigured | Missing mandatory audit configuration key |
 
-**Fail-open không đồng nghĩa “bỏ qua mọi exception của advice”.** Nó chỉ được áp dụng cho **loại lỗi và chính sách đã phân loại là cho phép tiếp tục**. Nếu lỗi là vi phạm bất biến hoặc sai thiết kế, chuyển nó thành tín hiệu “observer tạm ngừng” sẽ làm khó chẩn đoán và có thể tạo dữ liệu sai.
+**Fail-open does not mean "ignore every exception from advice".** It applies only to **error types and policies classified as permitted to continue**. If an error is an invariant violation or design bug, relabeling it "observer temporarily paused" hinders diagnostics and can corrupt data.
 
-**Fail-closed không đồng nghĩa luôn ném một `RuntimeException` chung.** Hợp đồng API có thể trả mã lỗi xác định, trạng thái pending, một kết quả từ chối có kiểu hoặc ngoại lệ chuyên biệt. Điểm cốt lõi là **không thực hiện hành động không còn được phép bảo đảm**.
+**Fail-closed does not mean always throwing a generic `RuntimeException`.** The API contract may return a defined error code, a pending status, a typed rejection result, or a specialized exception. The core rule is **never executing an action that is no longer authorized to proceed**.
 
-### 4.1. Ma trận quyết định mẫu
+### 4.1. Sample Decision Matrix
 
-| Chức năng cắt ngang không khả dụng | Có tiếp tục target không? | Ghi chú |
+| Unavailable Cross-Cutting Capability | Continue Target? | Notes |
 | --- | --- | --- |
-| Debug trace tùy chọn | Có thể, nếu được phép mất trace | Ghi degraded signal, không chặn target |
-| Metrics collector phụ trợ | Có thể, nếu không là nghĩa vụ bắt buộc | Buffer có giới hạn hoặc drop có kiểm soát |
-| Authorization bắt buộc | Không, nếu không có đường kiểm chứng tin cậy khác | UNKNOWN ≠ ALLOW |
-| Admission audit bắt buộc trước effect | Không, nếu không có durable fallback tương đương | Chặn trước target |
-| Audit đã thất bại **sau effect** | Không thể hoàn tác giả định | Cần trạng thái in-doubt, đối soát/outbox |
-| Cache cho phép bỏ qua | Có thể gọi nguồn chính | Không bypass validation/security |
-| Rate-limit bắt buộc | Tùy chính sách, thường chặn hoặc dự phòng mạnh | Không vô hiệu quota âm thầm |
-| Transaction scope không tạo được | Thường không chạy effect cần transaction | Bảo vệ atomicity |
-| Trace span đã mở nhưng đóng lỗi | Xử lý lỗi quan sát theo hợp đồng | Không che ngoại lệ target trái quy tắc |
-| Config policy không hợp lệ ở startup | Thường fail startup | Không mặc định tắt guard |
+| Optional debug trace | Possibly, if losing traces is allowed | Emit degraded signal, do not block target |
+| Auxiliary metrics collector | Possibly, if not a mandatory obligation | Bounded buffer or controlled drop |
+| Mandatory authorization | No, unless another trusted verification path exists | `UNKNOWN != ALLOW` |
+| Mandatory pre-effect admission audit | No, unless an equivalent durable fallback exists | Block before target |
+| Audit failed **after effect** | Cannot pretend effect was undone | Needs in-doubt state, reconciliation/outbox |
+| Bypassable cache | Can call primary source | Do not bypass validation/security |
+| Mandatory rate limit | Policy-dependent, usually block or strong fallback | Do not silently disable quotas |
+| Transaction scope creation failed | Usually do not run effect needing transaction | Protect atomicity |
+| Trace span opened yet close failed | Handle observation error per contract | Do not mask target exceptions against rules |
+| Invalid policy config at startup | Usually fail startup | Do not silently disable guards |
 
-Đây là **ma trận thiết kế**, không phải luật mặc định cho mọi nghiệp vụ. Đặc biệt audit và log có thể là bắt buộc hoặc tùy chọn tùy mức rủi ro và cam kết.
+This is a **design matrix**, not a universal default law. In particular, auditing and logging may be mandatory or optional depending on risk level and commitments.
 
-## 5. Viết một hợp đồng suy giảm có thể kiểm chứng
+## 5. Writing a Verifiable Degradation Contract
 
-Một hợp đồng vận hành tốt nên ghi:
+A good operational contract should document:
 
-1. **Chính sách nào?** Tên và trách nhiệm riêng: telemetry, authorization, audit, cache, transaction...
-2. **Chức năng đó có bắt buộc cho thao tác nào?** Một request đọc và một giao dịch ghi có thể khác nhau.
-3. **Không khả dụng nghĩa gì?** Down, timeout, trả lỗi, invalid config, không xác định, overload...
-4. **Lỗi xảy ra ở mốc nào?** Trước khi target chạy, trong target, sau commit, khi cleanup hay lúc khởi tạo.
-5. **Có đường fallback hợp lệ nào không?** Tiêu chuẩn xác thực, độ tươi dữ liệu, giới hạn thời gian.
-6. **Kết quả người gọi nhận gì?** Giá trị, ngoại lệ, error code, pending/in-doubt, idempotency token.
-7. **Tác dụng phụ có thể đã xảy ra không?** Nếu có, không retry thiếu bằng chứng.
-8. **Ai có quyền retry?** Aspect, caller, orchestrator hay worker phục hồi.
-9. **Giới hạn retry là gì?** Deadline, attempts, backoff, bulkhead, circuit breaker và budget.
-10. **Tín hiệu degraded nào được tạo?** Metric nội bộ, readiness/health, alert, event vận hành.
-11. **Làm thế nào phục hồi?** Khi backend quay lại, backlog, tái đồng bộ, đối soát và reset state.
-12. **Kiểm thử thế nào?** Tất cả nhánh, bao gồm đường bypass và trường hợp chỉ một nửa thành công.
+1. **Which policy?** Name and specific responsibility: telemetry, authorization, audit, cache, transaction, etc.
+2. **For which operations is it mandatory?** A read request and a write transaction may differ.
+3. **What does unavailable mean?** Down, timeout, error response, invalid config, unknown, overloaded, etc.
+4. **At what point did the error occur?** Before target runs, inside target, post-commit, during cleanup, or at initialization.
+5. **Is there a valid fallback path?** Verification criteria, data freshness, time limits.
+6. **What does the caller receive?** Value, exception, error code, pending/in-doubt status, idempotency token.
+7. **Could side effects have happened?** If so, do not retry without proof.
+8. **Who is authorized to retry?** Aspect, caller, orchestrator, or recovery worker.
+9. **What are the retry limits?** Deadline, attempts, backoff, bulkhead, circuit breaker, and budget.
+10. **Which degraded signals are emitted?** Internal metrics, readiness/health, alerts, operational events.
+11. **How does it recover?** When the backend returns: backlog, resync, reconciliation, and state reset.
+12. **How is it tested?** All branches, including bypass paths and partial-success cases.
 
-Ví dụ bản hợp đồng ngắn:
+Short contract example:
 
 ```text
 Policy: OptionalMeasurement
@@ -159,11 +159,11 @@ Signal: policy_unavailable; no private data in event
 Recovery: health check then allow new verified decisions
 ```
 
-Đây là **mẫu mô tả hợp đồng**, không phải cú pháp cấu hình AOP chung.
+This is a **contract specification template**, not general AOP configuration syntax.
 
-## 6. Mốc lỗi tương đối với `proceed`
+## 6. Failure Points Relative to `proceed`
 
-Một chuỗi interceptor có thể hình dung:
+An interceptor chain can be pictured as:
 
 ```text
 Caller
@@ -184,11 +184,11 @@ Target (effect)
 Completion processing
 ```
 
-Điểm phân biệt quan trọng là **lỗi xảy ra trước hay sau khi lời gọi đã vượt qua ranh giới tạo hiệu ứng**.
+The crucial distinction is **whether the failure occurred before or after the call crossed the effect-producing boundary**.
 
-### 6.1. Lỗi trước khi chuyển tiếp
+### 6.1. Failure Before Forwarding
 
-Một authorization interceptor không thể xác minh quyền:
+An authorization interceptor cannot verify permissions:
 
 ```text
 before target:
@@ -196,76 +196,76 @@ before target:
     -> reject without proceed()
 ```
 
-Nếu target chưa chạy, việc chặn tương đối rõ: không có hiệu ứng của target **qua đường đang xét**. Nhưng phải đảm bảo không có đường bypass khác.
+If the target has not run, blocking is straightforward: no target effect occurred **through this path**. Still, ensure there are no bypass paths.
 
-### 6.2. Lỗi ở lời gọi target
+### 6.2. Failure in the Target Call
 
-Nếu target ném `IllegalArgumentException`, một telemetry interceptor ở ngoài **không được tự coi đây là lỗi của telemetry backend** rồi nuốt lỗi. Cần phân biệt đường throw của nghiệp vụ và lỗi khi thực hiện chính logic quan sát.
+If the target throws `IllegalArgumentException`, an outer telemetry interceptor **must not treat this as a telemetry backend failure** and swallow it. Distinguish business throw paths from errors occurring while executing the observation logic itself.
 
-Khi dùng reflection, `Method.invoke` có thể bọc lỗi do target ném trong `InvocationTargetException`. Một proxy/interceptor cần bóc đúng `getCause()` khi muốn bảo toàn loại lỗi gốc.
+When using reflection, `Method.invoke` can wrap exceptions thrown by the target in `InvocationTargetException`. A proxy/interceptor must unwrap `getCause()` properly when preserving original error types.
 
-### 6.3. Lỗi sau khi effect đã xảy ra
+### 6.3. Failure After Effects Have Occurred
 
-Một trình ghi audit hậu xử lý hoặc exporter có thể lỗi **sau khi target đã cam kết**:
+A post-processing audit writer or exporter can fail **after the target has committed**:
 
 ```text
 Target creates effect -> returns successful result
 After-advice sends audit -> network timeout
 ```
 
-Nếu after-advice ném lỗi ra client, client thấy thất bại dù effect có thể đã hoàn thành. Nếu client retry ngay mà không có cơ chế idempotency, có thể tạo **effect thứ hai**. Nếu advice nuốt lỗi để trả success nhưng audit thực sự là bắt buộc, hệ có thể **vi phạm cam kết ghi nhận**.
+If the after-advice throws to the client, the client sees a failure even though the effect may already be complete. If the client retries immediately without idempotency, it can produce a **second effect**. If the advice swallows the error and returns success when auditing is actually mandatory, the system **violates its recording commitment**.
 
-Giải pháp thường cần điều chỉnh **ranh giới commit, durable audit/outbox, giao thức xác nhận hoặc trạng thái in-doubt**, không chỉ thêm một `catch` trong after advice.
+The solution typically requires adjusting **commit boundaries, durable audit/outbox, confirmation protocols, or in-doubt states**, rather than merely adding a `catch` inside after advice.
 
-### 6.4. Lỗi trong cleanup
+### 6.4. Failure in Cleanup
 
-Nếu target đã ném lỗi gốc và `finally` của một advice lại ném lỗi khác, caller có thể chỉ thấy lỗi cleanup. Với aspect chỉ quan sát, quy tắc thường mong muốn là **bảo toàn lỗi gốc** và báo sự cố quan sát trên kênh riêng.
+If the target already threw a primary error and an advice's `finally` throws another error, the caller may see only the cleanup error. For observation-only aspects, the desired rule is usually **preserving the primary error** and reporting the observation incident on a separate channel.
 
-Với tài nguyên bắt buộc, cleanup failure có thể làm trạng thái giao dịch không chắc chắn. Không được luôn nuốt lỗi cleanup nếu điều đó che việc lock/transaction chưa được giải phóng.
+For mandatory resources, cleanup failures can leave transaction state uncertain. Do not always swallow cleanup errors if doing so hides unreleased locks or transactions.
 
-## 7. Thứ tự aspect thay đổi ý nghĩa khi một thành phần hỏng
+## 7. Aspect Ordering Changes Semantics When a Component Fails
 
-Xét:
+Consider:
 
 ```text
 Cache(Authorization(Target))
 ```
 
-Nếu Cache hit và không gọi `proceed`, Authorization bên trong không chạy. Nếu dữ liệu cần được kiểm quyền mỗi lần đọc, thứ tự này có thể cho phép đường truy cập trái hợp đồng khi cache không yêu cầu quyền.
+If `Cache` hits and skips calling `proceed`, inner `Authorization` does not run. If the data requires per-read authorization checks, this order can expose a contract-violating access path when the cache does not enforce permissions.
 
-Ngược lại:
+Conversely:
 
 ```text
 Authorization(Cache(Target))
 ```
 
-giúp bảo đảm auth check chạy trước đường cache trong mô hình chuỗi, **nhưng** còn phải bảo vệ quyền ở tất cả đường gọi khác và thiết kế cache key gắn với tenant/user đúng cách.
+helps ensure the auth check runs before the cache path in the chain model, **yet** you must still protect permissions across all other call paths and design cache keys scoped properly to tenant/user.
 
-### 7.1. Telemetry ngoài guard
+### 7.1. Telemetry Outside the Guard
 
 ```text
 Telemetry(Authorization(Target))
 ```
 
-Nếu Telemetry xử lý lỗi của **chính exporter** và tiếp tục, guard vẫn chạy. Nếu Telemetry dùng `catch (Throwable)` bao cả `proceed` và coi mọi lỗi là “exporter offline”, nó có thể nuốt luôn ngoại lệ **từ Authorization hoặc Target**. Đây là lỗi phân loại **nguồn lỗi**, không phải chính sách fail-open hợp lệ.
+If `Telemetry` handles failures of **the exporter itself** and continues, the guard still runs. If `Telemetry` puts `catch (Throwable)` around `proceed` and treats every error as "exporter offline", it can swallow exceptions **from Authorization or Target**. That is a failure to classify **error sources**, not a valid fail-open policy.
 
-### 7.2. Retry bao ngoài guard
+### 7.2. Retry Wrapping Outside the Guard
 
 ```text
 Retry(Authorization(Target))
 ```
 
-Một Retry rộng bắt mọi `RuntimeException` có thể retry ngay cả **SecurityException** hoặc lỗi input. Điều này không tạo quyền; chỉ lặp kiểm tra vô ích hoặc gây tải lớn. Thường phải phân loại lỗi có thể retry, tổng deadline và giới hạn attempts.
+A broad `Retry` catching all `RuntimeException`s might retry even **`SecurityException`** or input validation errors. That does not grant permission; it only repeats checks uselessly or amplifies load. Classify retryable errors, total deadlines, and attempt limits.
 
-### 7.3. Rate-limit, fallback và short-circuit
+### 7.3. Rate Limits, Fallbacks, and Short-Circuiting
 
-Một fallback có thể trả kết quả mà không `proceed`. Nếu một chính sách bắt buộc nằm bên trong, fallback ấy có thể bỏ qua guard. Một interceptor rate-limit nếu mất backend phải có quyết định đã được phê chuẩn: chặn, dùng quota cục bộ an toàn hoặc cho tiếp tục với rủi ro đã được chấp nhận bằng hợp đồng.
+A fallback can return a result without `proceed`. If a mandatory policy sits inside, that fallback could skip the guard. If a rate-limit interceptor loses its backend, it needs an approved policy decision: block, enforce a safe local quota, or proceed with risk explicitly accepted in the contract.
 
-Không thể định nghĩa “tạm tắt toàn bộ chain khi một interceptor lỗi” rồi coi là đáp ứng đầy đủ AOP.
+You cannot define "temporarily disable the entire chain when one interceptor fails" and consider that compliant AOP behavior.
 
-## 8. Mô hình trạng thái của dependency
+## 8. Dependency State Model
 
-Không chỉ có biến Boolean `available` trong sản xuất. Một dependency có thể trải qua:
+Production has more than a Boolean `available` flag. A dependency can transition through:
 
 ```text
 HEALTHY
@@ -284,43 +284,43 @@ RECOVERING (half-open / controlled traffic)
 HEALTHY
 ```
 
-Đây là sơ đồ minh họa; circuit breaker có nhiều biến thể và không phải thành phần bắt buộc của mọi kiến trúc AOP.
+This is an illustrative diagram; circuit breakers have many variants and are not mandatory in every AOP architecture.
 
-### 8.1. Lỗi policy không được biến thành `ALLOW` qua timeout
+### 8.1. Policy Errors Must Not Turn into `ALLOW` via Timeout
 
-Một API quyết định có thể trả `ALLOW`, `DENY` hoặc `UNKNOWN`. `UNKNOWN` thường là **không đủ bằng chứng**; nó không được chuyển thành `ALLOW` trong thao tác bắt buộc kiểm soát. Một cache có quyết định đã ký còn hiệu lực có thể là fallback được phê duyệt, nhưng cần kiểm tra expiry, revocation, scope, đối tượng, thao tác và rủi ro.
+A decision API can return `ALLOW`, `DENY`, or `UNKNOWN`. `UNKNOWN` generally means **insufficient evidence**; it must never be converted into `ALLOW` for operations requiring mandatory control. A cache holding a valid signed decision can serve as an approved fallback, provided expiry, revocation, scope, subject, operation, and risk are checked.
 
-### 8.2. Timeout phải có ngân sách
+### 8.2. Timeouts Need Budgets
 
-Nếu target xử lý tối đa 100 ms nhưng mỗi aspect có timeout 1 giây, đường gọi thực tế có thể đắt gấp nhiều lần. Nên dùng **deadline tổng** và phân chia budget cho từng dependency.
+If the target takes at most 100 ms yet each aspect has a 1-second timeout, the real call path can become many times slower. Use a **total deadline** and allocate budgets to each dependency.
 
-Timeout không chứng minh bên kia chưa thực thi một thao tác. Đặc biệt trong audit và commit, phải giữ khả năng **trạng thái chưa biết** để đối soát.
+A timeout does not prove the remote side failed to execute an operation. Especially for auditing and commits, retain the possibility of an **unknown state** for reconciliation.
 
-### 8.3. Backpressure và hàng đợi
+### 8.3. Backpressure and Queues
 
-Một observer tùy chọn có thể đẩy sự kiện vào queue bounded. Khi queue đầy, hợp đồng cần nói rõ:
+An optional observer can push events onto a bounded queue. When the queue is full, the contract must specify:
 
-- Drop event nào, có giới hạn;
-- Có block caller hay không và tối đa bao lâu;
-- Có sampling và loại sự kiện không được drop không;
-- Ai đo được số event mất;
-- Có bảo vệ dữ liệu nhạy cảm trước khi xếp hàng không.
+- Which events are dropped, with bounded limits;
+- Whether callers are blocked and for how long at most;
+- Whether sampling applies and whether any event types cannot be dropped;
+- Who measures dropped event counts;
+- Whether sensitive data is stripped before queuing.
 
-Không dùng queue vô hạn để “đảm bảo không mất log”; khi downstream hỏng lâu, queue có thể giữ request/payload trong bộ nhớ và gây lỗi hệ thống rộng hơn.
+Never use an unbounded queue to "guarantee no lost logs"; during prolonged downstream outages, the queue can retain requests/payloads in memory and trigger wider system failures.
 
-## 9. Ví dụ Java 17: ba chính sách, ba cách xử lý lỗi
+## 9. Java 17 Example: Three Policies, Three Error-Handling Strategies
 
-Chương trình sau dùng **JDK dynamic proxy** để minh họa:
+The following program uses a **JDK dynamic proxy** to illustrate:
 
-- **Observer tùy chọn**: khi sink không khả dụng, ghi `OBSERVE degraded` rồi cho phép đường gọi tiếp tục, không đổi return/throw của target.
-- **Authorization bắt buộc**: khi không xác minh được quyền, chặn **trước target**; khi bị từ chối, trả lỗi rõ.
-- **Admission audit bắt buộc trước effect**: nếu không ghi nhận được **ý định xử lý** trong mô hình, chặn **trước target**.
-- **Target**: tạo một hiệu ứng minh họa có bộ đếm; một mã không hợp lệ làm target ném lỗi trước khi tăng counter.
-- Các trạng thái dependency được thay đổi có chủ ý trong `main` để kiểm thử từng nhánh.
+- **Optional observer:** when the sink is unavailable, logs `OBSERVE degraded` and lets the call continue without altering the target's return/throw.
+- **Mandatory authorization:** when permissions cannot be verified, blocks **before the target**; when denied, returns a clear error.
+- **Mandatory pre-effect admission audit:** if **intent to process** cannot be recorded in the model, blocks **before the target**.
+- **Target:** produces an illustrative effect with a counter; an invalid code causes the target to throw before incrementing the counter.
+- Dependency states are toggled intentionally in `main` to test each branch.
 
-**Giới hạn an toàn:** `AUDIT intent` chỉ biểu diễn một sự kiện được ghi trước khi target xử lý; nó **không** tuyên bố effect đã commit. Ví dụ in ra console, không lưu audit bền vững và không có xác thực thật. Bộ kiểm tra token `"approved"` chỉ dùng trong chương trình học tập. Muốn có kiểm toán giao dịch thật phải dùng một cơ chế durable/transactional phù hợp; muốn kiểm soát quyền thật phải bảo vệ effect ở ranh giới đáng tin cậy.
+**Safety boundary:** `AUDIT intent` represents only an event recorded prior to target processing; it **does not** claim the effect committed. The example prints to the console, performs no durable audit persistence, and has no real authentication. Checking the token `"approved"` is purely for this educational program. Real transactional auditing requires a proper durable/transactional mechanism; real access control must protect effects at a trusted boundary.
 
-Lưu thành tệp `CrosscutFailureContractDemo.java`:
+Save as `CrosscutFailureContractDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -468,14 +468,14 @@ public class CrosscutFailureContractDemo {
 }
 ```
 
-Biên dịch và chạy với Java 17 trở lên:
+Compile and run with Java 17 or later:
 
 ```bash
 javac -encoding UTF-8 CrosscutFailureContractDemo.java
 java CrosscutFailureContractDemo
 ```
 
-Kết quả stdout dự kiến:
+Expected stdout output:
 
 ```text
 CASE healthy
@@ -514,44 +514,44 @@ CALL_ERROR IllegalArgumentException:invalid order
 TOTAL_EFFECTS 2
 ```
 
-### 9.1. Vì sao observer-down vẫn tạo hiệu ứng B?
+### 9.1. Why Does `observer-down` Still Produce Effect B?
 
-`OptionalObserver.emit` chỉ bắt lỗi dự kiến của **chính observer**. Khi observer down, nó in `OBSERVE degraded`, sau đó Authorization và Audit vẫn hoạt động bình thường. Target tạo hiệu ứng B và caller nhận `OK:B`.
+`OptionalObserver.emit` catches only the expected error of **the observer itself**. When the observer is down, it prints `OBSERVE degraded`, after which Authorization and Audit operate normally. The target produces effect B and the caller receives `OK:B`.
 
-Điều này thể hiện một **hợp đồng cho phép suy giảm** được thiết kế trước. Trong chương trình thật, phải có kênh giám sát suy giảm độc lập hoặc counter drop có giới hạn; in `System.out` trong ví dụ chỉ để dễ quan sát.
+This demonstrates a pre-designed **contract permitting degradation**. In real code, there must be an independent degradation monitoring channel or bounded drop counter; `System.out` in the example is solely for visibility.
 
-### 9.2. Vì sao policy-down và audit-down không có effect?
+### 9.2. Why Do `policy-down` and `audit-down` Produce No Effects?
 
-Cả hai điều kiện bắt buộc nằm **trước** `callTarget`. Khi Authorization không khả dụng, nó ném `IllegalStateException("policy unavailable")`, không gọi tiếp. Khi audit không khả dụng, quá trình kiểm quyền đã qua nhưng audit intent **chưa được chấp nhận**, nên `recordIntent` ném lỗi và target vẫn chưa chạy.
+Both mandatory checks sit **before** `callTarget`. When Authorization is unavailable, it throws `IllegalStateException("policy unavailable")` without calling further. When auditing is unavailable, authorization passed yet audit intent **was not accepted**, so `recordIntent` throws and the target still never runs.
 
-Các yêu cầu C và D không tăng bộ đếm. Lỗi cụ thể được truyền ra caller; không trả `OK` giả.
+Requests C and D do not increment the counter. Specific errors propagate to the caller; no fake `OK` is returned.
 
-### 9.3. Vì sao guest không được phép?
+### 9.3. Why Is `guest` Denied?
 
-Với principal `guest`, policy có phản hồi xác định **DENY**, khác trạng thái policy không khả dụng. Nó ném `SecurityException("denied")`; không gọi audit intent theo thứ tự đã thiết kế và không gọi target.
+For principal `guest`, the policy has a definite **DENY** decision, distinct from policy unavailability. It throws `SecurityException("denied")`; per the designed order, it neither logs admission audit intent nor invokes the target.
 
-Nếu chính sách yêu cầu ghi nhận cả những yêu cầu bị từ chối, phải có **denial audit** riêng đặt trước/ngoài guard và có hợp đồng fail-safe thích hợp. Không tráo `admission audit` với `denial audit` để suy rằng trường hợp từ chối không cần báo cáo.
+If policy requires recording rejected requests as well, a separate **denial audit** must sit before/outside the guard with an appropriate fail-safe contract. Do not conflate `admission audit` with `denial audit` to assume denials do not need reporting.
 
-### 9.4. Vì sao target-error vẫn có dòng `AUDIT intent bad`?
+### 9.4. Why Does `target-error` Still Print `AUDIT intent bad`?
 
-Audit ở ví dụ ghi **ý định được chấp nhận để thử xử lý**, không phải “giao dịch đã commit”. Sau đó target thấy ID `bad` và ném `IllegalArgumentException` trước khi tăng bộ đếm. Observer ghi nhánh `throw`; caller nhận lỗi gốc nhờ `InvocationTargetException.getCause()`.
+Audit in the example records **accepted intent to attempt processing**, not "transaction committed". The target then sees ID `bad` and throws `IllegalArgumentException` before incrementing the counter. The observer records the `throw` branch; the caller receives the original error thanks to `InvocationTargetException.getCause()`.
 
-Do đó `TOTAL_EFFECTS 2`, chỉ hai yêu cầu A và B đã thực hiện effect. Không nên dùng một sự kiện intent làm căn cứ kết luận nghiệp vụ thành công.
+Thus `TOTAL_EFFECTS 2`—only requests A and B produced effects. Never use an intent event to conclude a business operation succeeded.
 
-### 9.5. Điều gì chưa được ví dụ giải quyết?
+### 9.5. What Does the Example Leave Unaddressed?
 
-- Observer thực tế có thể lỗi vì nguyên nhân bất ngờ, và không phải mọi `IllegalStateException` nên tự được nuốt. Bản học tập dùng đúng một loại lỗi để đơn giản; sản xuất cần phân loại lỗi cụ thể từ API sink.
-- Không có timeout hoặc async; trạng thái down được đổi tuần tự giữa những lời gọi.
-- Không có durable audit transaction. In ra console không tạo nghĩa vụ lưu trữ đáng tin.
-- Không có bảo vệ ranh giới khi caller giữ đối tượng `OrderService` gốc và gọi trực tiếp; proxy có thể bị bypass.
-- Không có logic retry hoặc request idempotency; cố tình tránh tạo một ví dụ gây nhân đôi effect.
-- Không có kiểm tra overload vì interface chỉ có một phương thức `submit`.
-- Cờ trạng thái Boolean không an toàn để thay đổi concurrent ngoài hợp đồng thread-safety; chương trình chỉ dùng một thread.
-- Observer sau return trong ví dụ chỉ báo hoàn tất của phương thức đồng bộ; với `CompletableFuture`, return future không phải completion của tác vụ.
+- A real observer can fail for unexpected reasons, and not every `IllegalStateException` should automatically be swallowed. The educational demo uses a single error type for simplicity; production code must classify specific errors from the sink API.
+- There are no timeouts or async calls; down states are toggled sequentially between calls.
+- There is no durable audit transaction. Printing to the console provides no reliable persistence guarantee.
+- There is no boundary protection if callers obtain the raw `OrderService` object and invoke it directly; the proxy can be bypassed.
+- There is no retry logic or request idempotency; deliberately omitted to avoid creating an effect-duplicating example.
+- There are no overload checks because the interface has only one `submit` method.
+- The Boolean state flags are not thread-safe for concurrent mutation outside a thread-safety contract; the program is single-threaded.
+- The post-return observer in the example only signals synchronous method completion; with `CompletableFuture`, returning the future is not task completion.
 
-## 10. Không nuốt ngoại lệ của target khi xử lý lỗi telemetry
+## 10. Do Not Swallow Target Exceptions While Handling Telemetry Errors
 
-Một kiểu viết sai thường gặp:
+A common buggy pattern:
 
 ```java
 try {
@@ -562,9 +562,9 @@ try {
 }
 ```
 
-Đây là **minh họa**, với tên và biến chưa định nghĩa. `catch` bao cả `proceed`, nên nó có thể bắt lỗi của **nghiệp vụ hoặc guard bên trong**, không chỉ lỗi của `observeBefore`. Nếu tiếp tục trả fallback, hành vi bảo mật và hợp đồng ngoại lệ có thể thay đổi.
+This is **illustrative**, with undefined names and variables. The `catch` wraps `proceed` too, so it can catch **business or inner-guard errors**, not merely errors from `observeBefore`. Continuing to return `fallback` alters security behavior and exception contracts.
 
-Một cách phân tách ý tưởng tốt hơn:
+A cleaner conceptual separation:
 
 ```text
 try:
@@ -573,7 +573,7 @@ catch EXPECTED_OBSERVER_FAILURE:
     markObserverDegraded()
 
 try:
-    result = proceed()  // không nuốt lỗi target
+    result = proceed()  // do not swallow target errors
 catch targetFailure:
     try:
         emitOptionalFailure(targetFailure)
@@ -589,19 +589,19 @@ catch EXPECTED_OBSERVER_FAILURE:
 return result
 ```
 
-Đây là **giả mã mô hình điều khiển**, không phải một API AOP chuẩn. Phần quan trọng là phạm vi `catch` dành cho lỗi của observer **không ôm cả `proceed`**.
+This is **control-flow pseudocode**, not a standard AOP API. The key point is that `catch` blocks for observer errors **do not enclose `proceed`**.
 
-Với chức năng bắt buộc, không thay `markObserverDegraded()` bằng “cho qua”: phải áp đúng hợp đồng của chức năng ấy.
+For mandatory functions, do not replace `markObserverDegraded()` with "ignore and pass": enforce that function's contract properly.
 
-### 10.1. Lỗi logging có thể che lỗi nghiệp vụ
+### 10.1. Logging Errors Can Mask Business Errors
 
-Nếu một advice cố ghi log một exception và logger lại lỗi, kết quả sẽ tùy cách xử lý của advice. Với observer chỉ hỗ trợ, nên bảo toàn nguyên trạng lỗi nghiệp vụ, ghi sự cố quan sát theo đường đã định hoặc bổ sung thông tin chẩn đoán mà không che nguyên nhân gốc.
+If an advice tries to log an exception and the logger itself fails, the outcome depends on how the advice handles it. For supporting observers, preserve the business error intact, record the observation incident along the designated path, or enrich diagnostics without hiding the root cause.
 
-Với tài nguyên và giao dịch bắt buộc, có thể cần dùng **suppressed exceptions** hoặc một đối tượng kết quả mô tả hai lỗi. Không có quy tắc “luôn nuốt mọi cleanup error” chung cho mọi chính sách.
+For mandatory resources and transactions, **suppressed exceptions** or a result object describing both errors may be needed. There is no universal "always swallow every cleanup error" rule across all policies.
 
-## 11. Khi lỗi xảy ra sau commit: hợp đồng trạng thái chưa chắc chắn
+## 11. When Failure Occurs Post-Commit: Uncertain State Contracts
 
-Một bài toán khó:
+A tough problem:
 
 ```text
 1. Receive request X
@@ -611,308 +611,308 @@ Một bài toán khó:
 5. Caller retries X
 ```
 
-Nếu không có bảo vệ, bước 5 có thể tạo effect thứ hai. Đây là lỗi kiến trúc thường bị nhầm là “chức năng cắt ngang down nên retry”.
+Without protection, step 5 can produce a second effect. This is an architectural bug often mistaken for "cross-cutting feature was down, so retry".
 
-### 11.1. Ba mức kết quả cần phân biệt
+### 11.1. Three Outcome Levels to Distinguish
 
-- **REJECTED BEFORE EFFECT:** biết chắc hành động không được thực hiện qua đường đó.
-- **CONFIRMED COMMITTED:** có bằng chứng nghiệp vụ đã hoàn tất theo mức cam kết của hệ thống.
-- **IN_DOUBT:** không có đủ bằng chứng để khẳng định đã hoặc chưa tạo effect; cần đối soát.
+- **REJECTED BEFORE EFFECT:** known with certainty that the action did not run via this path.
+- **CONFIRMED COMMITTED:** evidence exists that the business operation completed at the system's commitment level.
+- **IN_DOUBT:** insufficient evidence to confirm whether the effect happened or not; reconciliation is required.
 
-Không đồng nhất `IN_DOUBT` với `REJECTED`. Cũng không trả `SUCCESS` giả chỉ để tránh người gọi retry.
+Never equate `IN_DOUBT` with `REJECTED`. Nor return a fake `SUCCESS` merely to stop callers from retrying.
 
-### 11.2. Idempotency và đối soát
+### 11.2. Idempotency and Reconciliation
 
-Với thao tác có hiệu ứng lâu dài, có thể cần:
+For operations with lasting effects, you may need:
 
-- **Idempotency key** gắn với logical request, ổn định qua các lần thử;
-- Ràng buộc key với nội dung yêu cầu phù hợp;
-- Một nơi tin cậy ghi nhận kết quả đã cam kết;
-- Khả năng trả lại kết quả cũ thay vì tạo effect mới;
-- Quy trình phát hiện và giải quyết trạng thái `IN_DOUBT`;
-- TTL/lifetime key đủ cho cửa sổ retry theo hợp đồng;
-- Phương án xử lý concurrent duplicates.
+- An **idempotency key** bound to the logical request, stable across attempts;
+- Binding the key to the request contents appropriately;
+- A reliable store recording committed outcomes;
+- Ability to return the previous result instead of creating a new effect;
+- A process to detect and resolve `IN_DOUBT` states;
+- Key TTL/lifetime covering the contracted retry window;
+- A strategy for handling concurrent duplicates.
 
-Không phải mọi thao tác đều cần tầng idempotency như nhau. Nhưng khi retry sau một lỗi transport, cần đặc biệt hỏi **side effect có thể đã xảy ra chưa?**.
+Not every operation needs the same idempotency layer. Yet whenever retrying after a transport failure, specifically ask: **could the side effect already have happened?**
 
-### 11.3. Durable outbox
+### 11.3. Durable Outbox
 
-Nếu nghiệp vụ cần **đồng thời ghi trạng thái và bảo đảm sau này có event/audit về sự kiện đó**, một phương án là ghi **outbox record trong cùng ranh giới transaction đáng tin** với cập nhật nghiệp vụ, rồi một worker phát đi sau. Như vậy “backend audit/transport down” không cần làm mất thông tin đã được chấp nhận bền vững.
+If the business operation needs **both to persist state and guarantee a later event/audit about that change**, one approach is writing an **outbox record within the same reliable transaction boundary** as the business update, and having a worker publish it later. That way, "audit/transport backend down" does not lose durably accepted information.
 
-Đây là **mẫu kiến trúc**, không phải khả năng mặc định của AOP hay bảo đảm exactly-once delivery. Consumer và phát lại thường vẫn cần idempotency.
+This is an **architectural pattern**, not a default AOP capability or an exactly-once delivery guarantee. Consumers and replays usually still require idempotency.
 
-Nếu ngay nơi lưu outbox bắt buộc cũng không ghi được, **không thể tuyên bố đã chấp nhận yêu cầu bền vững**. Cần chặn hoặc trả trạng thái đúng hợp đồng.
+If even the mandatory outbox store cannot be written, **you cannot claim the request was durably accepted**. Block or return an error state per contract.
 
-## 12. Retry chỉ cho những lỗi đủ điều kiện
+## 12. Retry Only Eligible Errors
 
-Một retry aspect phải phân biệt:
+A retry aspect must distinguish:
 
-| Loại lỗi | Có retry tự động không? | Lưu ý |
+| Error Type | Auto-Retry? | Notes |
 | --- | --- | --- |
-| Logger tùy chọn down | Thường không retry toàn nghiệp vụ | Giảm quan sát hoặc retry telemetry độc lập |
-| Kiểm tra quyền `DENY` | Không | Không biến từ chối thành tải lặp |
-| Authorization `UNKNOWN` | Có thể thử lại **quyết định kiểm tra** trong deadline, không chạy target | Không cho phép khi chưa xác minh |
-| Validation input sai | Không | Người gọi cần sửa dữ liệu |
-| Network transient trước khi gửi effect | Có thể nếu chứng minh chưa tạo effect | Hợp đồng transport quan trọng |
-| Timeout sau gửi lệnh có effect | Không retry mù | Idempotency và đối soát |
-| Audit sink đầy | Có thể backoff riêng nếu đã có durable buffer | Không queue vô hạn |
-| Transaction conflict | Có thể retry nếu toàn thao tác retry-safe | Scope transaction và side effect |
-| JVM `Error` nghiêm trọng | Không bắt rồi coi là hỏng logger | Giữ ngữ nghĩa lỗi phù hợp |
+| Optional logger down | Usually do not retry whole business operation | Degrade observation or retry telemetry independently |
+| Authorization `DENY` | No | Do not turn rejections into repeated load |
+| Authorization `UNKNOWN` | May retry **the check decision** within deadline, not the target | Do not permit when unverified |
+| Invalid input validation | No | Caller must fix data |
+| Transient network before sending effect | Possibly, if proven no effect occurred | Transport contract matters |
+| Timeout after sending effectful command | No blind retry | Idempotency and reconciliation |
+| Audit sink full | May back off separately if a durable buffer exists | No unbounded queues |
+| Transaction conflict | May retry if entire operation is retry-safe | Transaction scope and side effects |
+| Critical JVM `Error` | Never catch and treat as broken logger | Preserve proper error semantics |
 
-### 12.1. Giới hạn retry
+### 12.1. Retry Limits
 
-Một chính sách retry phải có số attempts tối đa, deadline tổng, delay/backoff hợp lý, giới hạn tải và điều kiện kết thúc. Nếu nhiều aspect lồng nhau đều retry, số lần target chạy có thể là **tích các mức retry**, lớn hơn dự kiến.
+A retry policy must have maximum attempts, an overall deadline, sensible delay/backoff, load limits, and termination conditions. If multiple nested aspects all retry, target execution count can be the **product of retry levels**, exceeding expectations.
 
-Ví dụ `RetryOuter(RetryInner(Target))` với mỗi tầng thử hai lần có thể dẫn tới **tối đa bốn target attempts** trong những đường lỗi phù hợp. Không kết luận số lần theo tên aspect mà phải kiểm tra cấu trúc `proceed` thực tế.
+For example, `RetryOuter(RetryInner(Target))` with two attempts per layer can result in **up to four target attempts** on matching failure paths. Never guess execution counts from aspect names; inspect the actual `proceed` structure.
 
-### 12.2. Circuit breaker không thay authorization
+### 12.2. Circuit Breakers Do Not Replace Authorization
 
-Circuit breaker có thể giảm tải tới một dependency đang down, nhưng nếu dependency là bộ kiểm tra quyền bắt buộc, trạng thái circuit open phải dẫn tới **từ chối hoặc fallback kiểm chứng hợp lệ**, không có đường tự động cho phép.
+A circuit breaker can shed load to a down dependency, yet if that dependency is a mandatory authorization service, an open circuit must lead to **rejection or a valid verified fallback**, never automatic permission.
 
-Một circuit breaker không tự đảm bảo chính sách bảo mật đúng. Nó quản lý **khả năng gọi dependency**, không sinh quyết định quyền đáng tin.
+A circuit breaker does not enforce security policies. It manages **dependency reachability**, not trusted authorization decisions.
 
-## 13. Startup, runtime và phục hồi
+## 13. Startup, Runtime, and Recovery
 
-Chức năng cắt ngang có thể không khả dụng ở nhiều giai đoạn:
+Cross-cutting functionality can be unavailable across multiple phases:
 
 ### 13.1. Startup
 
-Nếu hệ thống **bắt buộc** kiểm tra quyền hoặc ghi audit trước khi phục vụ, cấu hình không hợp lệ có thể là lý do **không khởi động ở chế độ sẵn sàng phục vụ**. Cơ chế readiness/health phải phản ánh điều kiện thực.
+If the system **mandates** authorization checks or auditing before serving, invalid configuration may be a reason **not to start in ready-to-serve mode**. Readiness/health checks must reflect actual readiness.
 
-Một ứng dụng vẫn có thể khởi chạy tiến trình để tiếp tục phục hồi, nhưng không nên tự công bố `READY` cho những thao tác vi phạm hợp đồng.
+An application process may still boot to recover, yet should not advertise `READY` for operations whose contracts it would violate.
 
-### 13.2. Khi đang chạy
+### 13.2. During Runtime
 
-Một optional observer down có thể làm hệ chuyển sang trạng thái `DEGRADED`; một guard bắt buộc down có thể khiến một nhóm endpoint trả unavailable hoặc chuyển read-only theo chính sách.
+An optional observer going down can transition the system to `DEGRADED`; a mandatory guard going down can make a group of endpoints return unavailable or switch to read-only per policy.
 
-**Mức độ suy giảm có thể theo thao tác**, không nhất thiết một cờ cho toàn ứng dụng. Ví dụ đọc dữ liệu công khai có thể tiếp tục trong khi thao tác chuyển tiền cần xác nhận quyền bắt buộc bị khóa.
+**Degradation granularity can be per-operation**, rather than a single global flag for the entire application. For example, public data reads may continue while money transfers requiring mandatory authorization checks are blocked.
 
-### 13.3. Khi phục hồi
+### 13.3. During Recovery
 
-Khi dependency hoạt động trở lại, cần kiểm tra:
+When a dependency recovers, check:
 
-- Kết quả health probe có đủ tin cậy chưa?
-- Có backlog event cần gửi lại không?
-- Các yêu cầu `IN_DOUBT` được đối soát thế nào?
-- Quy tắc cache quyền stale có được vô hiệu đúng chưa?
-- Có đang gây burst tải lớn vì đồng loạt retry không?
-- Những trạng thái local/context cũ có cần đóng và khởi tạo lại không?
+- Are health probe results reliable yet?
+- Is there an event backlog needing re-delivery?
+- How are `IN_DOUBT` requests reconciled?
+- Were stale permission caches properly invalidated?
+- Will simultaneous retries cause a thundering-herd burst?
+- Do stale local/context states need closing and reinitializing?
 
-Việc một socket kết nối lại không chứng minh toàn bộ dữ liệu đã nhất quán. Phục hồi cần **định nghĩa điều kiện kết thúc**, không chỉ một nút “Enable aspect”.
+A socket reconnecting does not prove all data is consistent. Recovery requires **defined exit criteria**, not just an "Enable aspect" switch.
 
-## 14. Quan sát suy giảm mà không phụ thuộc hoàn toàn vào chính tính năng hỏng
+## 14. Observing Degradation Without Depending Solely on the Broken Feature
 
-Một nghịch lý: nếu bộ thu metrics down, gửi metric “metrics down” tới đúng bộ thu ấy có thể không đến nơi. Vì vậy trạng thái degraded cần có một hoặc nhiều đường phù hợp khác:
+A paradox: if the metrics collector is down, sending a `"metrics down"` metric to that exact collector will not arrive. Therefore, degraded state needs one or more alternative channels:
 
-- Health/readiness nội bộ;
-- Counter/bounded state trong tiến trình;
-- Structured diagnostic tối thiểu tới kênh khác;
-- Alert dựa trên heartbeat/absence detection ở phía giám sát;
-- Status endpoint được kiểm soát quyền;
-- Bản ghi theo lô bền vững khi hợp đồng yêu cầu.
+- Internal health/readiness endpoints;
+- Bounded in-process counters/state;
+- Minimal structured diagnostics to a separate channel;
+- Monitoring-side alerts based on heartbeat/absence detection;
+- Access-controlled status endpoints;
+- Durable batch records when required by contract.
 
-Không nên spam stack trace ở mỗi request khi một dependency down kéo dài. Việc ghi log lỗi chính nó có thể tạo tải, rò dữ liệu và tăng retention. Dùng sampling, rate limit và mốc chuyển trạng thái nếu phù hợp.
+Do not spam full stack traces on every request during prolonged dependency outages. Logging errors itself creates load, leaks data, and increases memory retention. Use sampling, rate limiting, and state-transition markers where appropriate.
 
-### 14.1. Ghi mất dữ liệu quan sát thành số liệu đúng nghĩa
+### 14.1. Turn Observation Loss into Accurate Metrics
 
-Khi cho phép drop một event, có thể ghi số `droppedSamples` ở một counter giới hạn và xuất tổng hợp khi phục hồi. Cần phân biệt:
+When dropping events is permitted, record `droppedSamples` in a bounded counter and export totals upon recovery. Distinguish:
 
-- **Request processed:** nghiệp vụ đã đi qua đường hợp lệ;
-- **Advice attempted:** đã thử ghi telemetry;
-- **Telemetry delivered:** có xác nhận nhận dữ liệu;
-- **Telemetry dropped:** bị loại do budget hoặc lỗi;
-- **Business effect committed:** nghiệp vụ thực sự có effect.
+- **Request processed:** business logic traversed the valid path;
+- **Advice attempted:** attempted to record telemetry;
+- **Telemetry delivered:** delivery receipt confirmed;
+- **Telemetry dropped:** discarded due to budget or failure;
+- **Business effect committed:** business operation actually produced an effect.
 
-Không dùng một chỉ số làm đại diện cho tất cả. Một lần advice được gọi có thể không tạo thành một bản ghi đã nhận.
+Never let one metric represent all of them. An advice invocation count may not equal persisted records.
 
-## 15. Lỗi khi thay đổi hợp đồng ngoại lệ
+## 15. Errors When Altering the Exception Contract
 
-Một aspect quanh có thể xử lý `Throwable` và làm thay đổi:
+An around aspect can handle `Throwable` and alter:
 
-- Loại ngoại lệ;
-- Chuỗi cause;
+- Exception type;
+- Cause chain;
 - Suppressed exceptions;
-- Thời điểm caller nhìn thấy lỗi;
-- Quy tắc retry của caller;
-- Mức độ biết chắc về effect.
+- When the caller sees the error;
+- Caller retry rules;
+- Certainty regarding effects.
 
-Ví dụ nếu target ném `IllegalArgumentException` và observer down, **observer không được đổi kết quả thành `OK`** khi hợp đồng chỉ là quan sát. Nếu bắt buộc chuyển đổi ngoại lệ, hãy định nghĩa rõ kiểu kết quả và giữ nguyên thông tin cause/biên trạng thái.
+For example, if the target throws `IllegalArgumentException` while the observer is down, **the observer must not turn the outcome into `OK`** when the contract is observation-only. If exception translation is mandatory, clearly define the output type and preserve cause/state-boundary details.
 
-### 15.1. Checked exception qua JDK dynamic proxy
+### 15.1. Checked Exceptions Through JDK Dynamic Proxies
 
-JDK dynamic proxy có hợp đồng về những ngoại lệ checked được phép theo chữ ký phương thức giao diện. Một checked exception không nằm trong khai báo hợp lệ có thể bị bọc trong `UndeclaredThrowableException`. Khi dạy hoặc viết advice, không được giả định ném tùy ý mọi `Throwable` sẽ tới caller dưới cùng kiểu.
+JDK dynamic proxies enforce contracts on which checked exceptions are allowed per the interface method signature. An undeclared checked exception can be wrapped in `UndeclaredThrowableException`. When teaching or writing advice, never assume throwing an arbitrary `Throwable` reaches the caller with the same type.
 
-Ví dụ runnable ở trên dùng những ngoại lệ unchecked và bóc lỗi reflection để giữ kết quả minh bạch.
+The runnable example above uses unchecked exceptions and unwraps reflection wrappers to keep outcomes transparent.
 
-### 15.2. `void`, `null` và primitive
+### 15.2. `void`, `null`, and Primitives
 
-Một interceptor fail-open không thể mặc định trả `null` cho mọi phương thức. Nếu method trả `int`, proxy có thể cần unbox và việc trả null gây `NullPointerException`. Nếu method trả `void`, một fallback “giả thành công” có thể che thao tác không được thực hiện. Cần xem chính xác chữ ký và hợp đồng trước khi trả fallback.
+A fail-open interceptor cannot return `null` by default for every method. If the method returns `int`, the proxy will attempt unboxing and returning `null` throws `NullPointerException`. If the method returns `void`, a "fake success" fallback can hide an unexecuted operation. Inspect the exact signature and contract before returning fallbacks.
 
-## 16. Coverage: AOP không tự bảo đảm chính sách có hiệu lực ở mọi đường
+## 16. Coverage: AOP Does Not Automatically Enforce Policies on Every Path
 
-Một JDK dynamic proxy chỉ can thiệp những lời gọi đi **qua proxy và giao diện được đại diện**. Lời gọi trực tiếp target, self-invocation hay đường ở lớp không được proxy cung cấp có thể bypass advice.
+A JDK dynamic proxy intercepts only calls passing **through the proxy and its represented interfaces**. Direct target calls, self-invocations, or paths on unproxied classes can bypass advice.
 
-Một bộ weaver bytecode có phạm vi khác nhưng vẫn phải kiểm tra **mã nào được weave, loại join point nào được hỗ trợ và artifact nào đang chạy**. Không thể dựa trên việc có một aspect Authorization để tuyên bố mọi effect đã được bảo vệ.
+A bytecode weaver has a different reach, yet you must still verify **which code is woven, which join point kinds are supported, and which artifact is running**. Never claim all effects are protected merely because an Authorization aspect exists.
 
-**Với chính sách bắt buộc, hãy đặt hoặc xác minh ranh giới kiểm soát đáng tin cậy**, kiểm thử các đường bypass, và bảo đảm fallback không tạo thêm đường vào không được phép.
+**For mandatory policies, place or verify trustworthy enforcement boundaries**, test bypass paths, and ensure fallbacks do not open unauthorized entry paths.
 
-Một failure mode riêng là **lỗi khởi tạo proxy/interceptor** khiến ứng dụng âm thầm trả đối tượng gốc. Với chức năng tùy chọn, có thể có chế độ degraded hợp lệ; với guard bắt buộc, đó thường phải được coi là **không sẵn sàng phục vụ** chứ không âm thầm “gỡ aspect cho chạy”.
+A distinct failure mode is **proxy/interceptor initialization failure** causing the application to silently return the raw target object. For optional features, a valid degraded mode may exist; for mandatory guards, that should generally be treated as **unavailable to serve** rather than silently "stripping the aspect and running anyway".
 
-## 17. Ma trận kiểm thử hợp đồng khi chức năng cắt ngang hỏng
+## 17. Contract Test Matrix When Cross-Cutting Functionality Fails
 
-| Kịch bản | Kỳ vọng cần kiểm tra |
+| Scenario | Expected Verification |
 | --- | --- |
-| Observer khỏe | Event được thử/ghi, target chạy đúng một lần |
-| Observer down | Nếu optional: target vẫn chạy, return/throw giữ nguyên |
-| Logger của observer ném lỗi | Không nuốt lỗi target hoặc guard |
-| Authorization `ALLOW` | Có thể tiếp tục tới các điều kiện bắt buộc kế tiếp |
-| Authorization `DENY` | Không gọi target, không trả success giả |
-| Authorization `UNKNOWN`/timeout | Không mặc định cho phép |
-| Audit intent bắt buộc down trước target | Không tạo effect qua đường đó |
-| Audit “committed” down sau effect | Không retry mù; trạng thái/đối soát đúng |
-| Target ném validation error | Lỗi gốc được truyền, không bị coi là telemetry lỗi |
-| Cleanup của aspect lỗi | Xử lý theo policy, không vô tình che lỗi gốc |
-| Cache down | Chỉ fallback về target sau guard bắt buộc |
-| Cache hit | Guard không bị short-circuit trái hợp đồng |
-| Retry nhiều tầng | Tổng số attempts có giới hạn và quan sát được |
-| Circuit breaker open | Quyết định cho phép/không cho phép vẫn đúng |
-| Dependency phục hồi | Bỏ degraded theo điều kiện rõ, backlog hợp lệ được giải quyết |
-| Queue telemetry đầy | Không tăng bộ nhớ vô hạn |
-| Lời gọi bypass proxy | Phát hiện/loại bỏ đường không được guard |
-| Advice chưa được weave | Không tuyên bố policy bắt buộc đã áp dụng |
-| Request đồng thời | Không lẫn authorization state hoặc context |
-| Lời gọi trả future | Tách synchronous return với async completion |
-| Quy tắc idempotency | Retry không tạo effect trùng ngoài hợp đồng |
+| Healthy observer | Event attempted/recorded, target runs exactly once |
+| Observer down | If optional: target still runs, return/throw preserved |
+| Observer logger throws | Does not swallow target or guard errors |
+| Authorization `ALLOW` | Proceeds to subsequent mandatory checks |
+| Authorization `DENY` | Target not invoked, no fake success returned |
+| Authorization `UNKNOWN`/timeout | Does not allow by default |
+| Mandatory admission audit down pre-target | No effect created via this path |
+| "Committed" audit down post-effect | No blind retry; state/reconciliation right |
+| Target throws validation error | Original error propagated, not treated as telemetry error |
+| Aspect cleanup fails | Handled per policy, does not accidentally mask primary error |
+| Cache down | Falls back to target only after mandatory guards |
+| Cache hit | Guards not short-circuited against contract |
+| Multi-layer retry | Total attempts bounded and observable |
+| Circuit breaker open | Allow/deny decision remains accurate |
+| Dependency recovers | Exits degraded mode under clear conditions; valid backlog handled |
+| Telemetry queue full | Memory does not grow unbounded |
+| Proxy bypass call | Unguarded paths detected/eliminated |
+| Advice not woven | Mandatory policy not falsely claimed active |
+| Concurrent requests | Authorization state and contexts not mixed |
+| Future-returning calls | Synchronous return separated from async completion |
+| Idempotency rules | Retries do not duplicate effects against contract |
 
-### 17.1. Kiểm thử lỗi ở đúng mốc
+### 17.1. Testing Errors at the Exact Phase
 
-Không đủ để chỉ mock “dependency throws”. Cần inject lỗi:
+Mocking "dependency throws" is not enough. Inject failures:
 
-1. **Trước khi giao dịch bắt đầu**;
-2. **Trước khi target được phép chạy**;
-3. **Ngay trong target trước effect**;
-4. **Ngay sau effect nhưng trước response**;
-5. **Trong after advice**;
-6. **Trong finally/close**;
-7. **Trong consumer/background task**;
-8. **Trong quá trình khởi tạo và phục hồi**.
+1. **Before the transaction begins**;
+2. **Before the target is permitted to run**;
+3. **Inside the target before the effect**;
+4. **Right after the effect yet before the response**;
+5. **Inside after advice**;
+6. **Inside `finally`/`close`**;
+7. **Inside consumers/background tasks**;
+8. **During initialization and recovery**.
 
-Các mốc có thể cho hành vi đúng **khác nhau**, dù cùng một tên exception.
+Different phases can require **different** right behaviors even for the exact same exception class.
 
-### 17.2. Assert về tác dụng phụ
+### 17.2. Asserting on Side Effects
 
-Một test chỉ assert caller nhận `IllegalStateException` có thể đạt dù target đã tăng counter trước đó. Phải assert **effect count, dữ liệu được cam kết và số lần gọi target**, ngoài status/exception.
+A test asserting only that the caller received `IllegalStateException` can pass even if the target incremented a counter beforehand. Assert **effect counts, persisted data, and target invocation counts**, in addition to status/exceptions.
 
-Trong ví dụ Java 17, dòng `TOTAL_EFFECTS 2` là một tín hiệu hữu ích: các đường policy-down, audit-down, denied và target-error đều không tạo effect trong mô hình. Ở hệ thật, cần kiểm tra trạng thái persisted, không chỉ counter trong bộ nhớ.
+In the Java 17 example, `TOTAL_EFFECTS 2` is a useful signal: the `policy-down`, `audit-down`, `denied`, and `target-error` paths created zero effects in the model. In real systems, verify persisted state, not merely in-memory counters.
 
-## 18. Những sai lầm phổ biến
+## 18. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| “Bất kỳ advice nào down đều bỏ qua” | Bypass quyền/audit bắt buộc | Phân loại chính sách, fail closed khi cần |
-| Catch tất cả `Throwable` quanh `proceed` | Nuốt target errors và lỗi nghiêm trọng | Thu hẹp phạm vi catch cho nguồn lỗi |
-| Observer tự tạo `NullPointerException` | Lỗi phụ trợ che nghiệp vụ | Kiểm tra binding, chính sách lỗi riêng |
-| Trả `null` làm fallback chung | Sai primitive/void, giả success | Thiết kế kết quả theo chữ ký |
-| Policy timeout được hiểu là ALLOW | Vượt kiểm soát quyền | UNKNOWN khác ALLOW |
-| Audit intent nhầm với committed effect | Báo cáo sai trạng thái | Tách admitted, committed, in-doubt |
-| Retry toàn giao dịch khi after-audit fail | Dễ tạo effect trùng | Outbox/idempotency/đối soát |
-| Queue telemetry không giới hạn | Cạn heap khi downstream down | Buffer bounded/drop/backpressure |
-| Health check đơn giản coi là dữ liệu đúng | Bỏ sót trạng thái lỗi/stale | Probe và hợp đồng nhất quán |
-| Cache permission stale được dùng không kiểm soát | Quyết định quyền lỗi thời | TTL, revocation, verified fallback |
-| Log degraded bằng kênh đang hỏng | Không có tín hiệu hữu ích | Kênh giám sát độc lập |
-| Đảo Cache/Authorization | Short circuit bỏ qua guard | Precedence/coverage test |
-| Proxy down thì trả target gốc | Bypass chính sách bắt buộc | Fail startup/readiness hoặc trusted route |
-| Tự retry vô hạn | Thêm tải và giữ tài nguyên | Deadline, attempt budget, circuit breaker |
-| Dùng static `currentRequest` cho state | Lẫn dữ liệu đa luồng, giữ object | Context theo invocation/lifecycle |
-| Dùng status HTTP lỗi để suy chưa commit | Retry nhầm sau hiệu ứng | Trạng thái in-doubt và idempotency |
-| Không test startup/recovery | Cấu hình sai vẫn phục vụ | Readiness, fault injection, rollback |
+| "Skip any advice that goes down" | Bypasses mandatory permissions/audits | Classify policies, fail closed when needed |
+| Catch all `Throwable` around `proceed` | Swallows target errors and critical errors | Narrow `catch` scope to exact error source |
+| Observer hits `NullPointerException` | Auxiliary bug masks business logic | Verify bindings, separate error policy |
+| Returning `null` as generic fallback | Breaks primitives/void, fakes success | Tailor results to signatures |
+| Treating policy timeout as `ALLOW` | Bypasses access control | `UNKNOWN` is not `ALLOW` |
+| Confusing intent audit with committed effect | Misreports state | Separate admitted, committed, in-doubt |
+| Retrying whole transaction when post-audit fails | Likely creates duplicate effects | Outbox/idempotency/reconciliation |
+| Unbounded telemetry queue | Exhausts heap during downstream outage | Bounded buffer/drop/backpressure |
+| Treating simple health checks as fresh data | Misses stale/failing states | Align probes with contract |
+| Uncontrolled stale permission cache | Outdated access decisions | TTL, revocation, verified fallback |
+| Logging degraded state via broken channel | No signal delivered | Independent monitoring channel |
+| Swapping Cache/Authorization order | Short-circuit bypasses guard | Precedence and coverage tests |
+| Falling back to raw target if proxy init fails | Bypasses mandatory policy | Fail startup/readiness or trusted route |
+| Unbounded automatic retries | Amplifies load and holds resources | Deadlines, attempt budgets, circuit breakers |
+| Storing state in static `currentRequest` | Cross-thread data mixing, leaks | Per-invocation/lifecycle-scoped context |
+| Inferring uncommitted state from HTTP error status | Wrong retries after effects | In-doubt states and idempotency |
+| Skipping startup/recovery tests | Misconfigured instance still serves | Readiness, fault injection, rollback |
 
-## 19. Checklist áp dụng vào kiến trúc AOP
+## 19. Checklist for Applying to an AOP Architecture
 
-1. Liệt kê những aspect liên quan và loại join point thực sự được cơ chế hỗ trợ.
-2. Phân loại mỗi chính sách là optional, mandatory, optimization hay resource lifecycle; xem theo từng thao tác.
-3. Định nghĩa lỗi riêng của từng dependency và phân biệt **DOWN, DENY, UNKNOWN, INVALID, IN_DOUBT**.
-4. Ghi rõ có được `proceed` khi policy không khả dụng không; không để một advice tùy ý đổi quyết định.
-5. Xác định kết quả caller: success, denied, unavailable, pending hay trạng thái chưa chắc chắn.
-6. Đặt guard bắt buộc trước mọi đường effect cần kiểm soát; xác minh các đường bypass.
-7. Tách try/catch lỗi observer khỏi vùng `proceed` để không che lỗi target.
-8. Quy định thứ tự với cache, rate-limit, retry, transaction, audit và fallback.
-9. Xác định mốc commit và bảo vệ retry bằng idempotency/đối soát khi cần.
-10. Giới hạn timeout, queue, retry, trạng thái cache và tài nguyên; chuẩn bị chế độ degrade rõ.
-11. Có health/readiness, alert và số liệu dropped events độc lập với dependency đang hỏng.
-12. Kiểm thử fault injection tại trước/giữa/sau effect, cả return, throw, cleanup, startup, recovery.
-13. Kiểm chứng action và effect thực, không chỉ exception/status, bằng artifact và đường runtime thật.
-14. Viết runbook cho quá trình khôi phục, giải quyết backlog và trạng thái `IN_DOUBT`.
+1. List relevant aspects and the join point kinds actually supported by the mechanism.
+2. Classify each policy as optional, mandatory, optimization, or resource lifecycle, per operation.
+3. Define each dependency's distinct errors and separate **DOWN, DENY, UNKNOWN, INVALID, IN_DOUBT**.
+4. State explicitly whether `proceed` is permitted when a policy is unavailable; never let advice flip decisions ad-hoc.
+5. Define caller outcomes: success, denied, unavailable, pending, or indeterminate.
+6. Place mandatory guards before every effect path needing control; verify bypass paths.
+7. Separate observer `try/catch` blocks from the `proceed` block so target errors are never masked.
+8. Specify ordering relative to caches, rate limits, retries, transactions, audits, and fallbacks.
+9. Identify the commit point and protect retries with idempotency/reconciliation where needed.
+10. Bound timeouts, queues, retries, cache lifetimes, and resources; prepare explicit degraded modes.
+11. Expose health/readiness, alerts, and dropped-event metrics independent of broken dependencies.
+12. Run fault-injection tests before/during/after effects, covering return, throw, cleanup, startup, and recovery.
+13. Verify actual actions and effects—not just exceptions/statuses—against the real artifact and runtime path.
+14. Write runbooks for recovery, draining backlogs, and resolving `IN_DOUBT` states.
 
-## 20. Bài tập vận dụng có đáp án
+## 20. Applied Exercises with Answers
 
-### Bài 1 — Observer phụ trợ
+### Exercise 1 — Auxiliary Observer
 
-Một aspect ghi metrics gặp lỗi backend. Chính sách metrics được xác định là tùy chọn và yêu cầu không làm đổi kết quả nghiệp vụ. Hành vi phù hợp?
+A metrics-recording aspect encounters a backend error. The metrics policy is classified as optional and must not alter business outcomes. What is the right behavior?
 
-**Đáp án:** Bắt riêng lỗi đã được xác định của exporter, giới hạn thời gian chờ, đánh dấu degraded/drop theo ngân sách rồi tiếp tục đường nghiệp vụ. Không bao `proceed` bằng catch rộng có thể nuốt target errors.
+**Answer:** Catch only the exporter's defined errors, bound wait time, mark degraded / drop within budget, and continue the business path. Never wrap `proceed` in a broad `catch` that could swallow target errors.
 
-### Bài 2 — Kiểm tra quyền không xác định
+### Exercise 2 — Indeterminate Authorization Check
 
-Authorization trả `UNKNOWN` vì timeout. Có thể mặc định cho phép để giữ uptime không?
+Authorization returns `UNKNOWN` due to a timeout. Can we default to allow to preserve uptime?
 
-**Đáp án:** Không, nếu chính sách xác minh quyền là bắt buộc. Cần chặn hoặc dùng một fallback kiểm chứng đáng tin được quy định trước; UNKNOWN không phải ALLOW.
+**Answer:** No, if permission verification is mandatory. Block or use a pre-defined trustworthy verified fallback; `UNKNOWN` is not `ALLOW`.
 
-### Bài 3 — Audit trước effect
+### Exercise 3 — Audit Before Effect
 
-Một hợp đồng bắt buộc có admission audit thành công trước khi target chạy. Audit backend down, có thể cứ chạy target và ghi lại sau bằng memory list không giới hạn?
+A contract requires a successful admission audit before the target runs. The audit backend goes down; can we still run the target and buffer logs in an unbounded in-memory list for later?
 
-**Đáp án:** Không. Memory list không giới hạn và không bền vững không cung cấp cam kết tương đương. Phải có durable fallback theo hợp đồng hoặc từ chối trước effect.
+**Answer:** No. An unbounded, non-durable in-memory list does not provide an equivalent commitment. Either use a contract-approved durable fallback or reject before producing effects.
 
-### Bài 4 — Lỗi sau commit
+### Exercise 4 — Post-Commit Error
 
-Target đã lưu một khoản thanh toán, nhưng after-advice gửi audit bị timeout. Caller thấy lỗi. Có được retry toàn bộ thanh toán ngay không?
+The target persisted a payment, and then an after-advice sending an audit timed out. The caller sees an error. Should the entire payment be retried immediately?
 
-**Đáp án:** Không retry mù. Effect có thể đã cam kết. Cần idempotency key, ranh giới giao dịch/outbox hoặc truy vấn/đối soát trước khi quyết định thử lại.
+**Answer:** No blind retry. The effect may already have committed. Idempotency keys, transaction/outbox boundaries, or status query/reconciliation are needed before deciding to retry.
 
-### Bài 5 — Lỗi từ target bị nuốt
+### Exercise 5 — Target Error Swallowed
 
-Interceptor optional `catch(Exception)` bao cả `proceed` rồi trả `null`. Target ném `IllegalArgumentException`. Điều gì sai?
+An optional interceptor wraps `proceed` in `catch(Exception)` and returns `null`. The target throws `IllegalArgumentException`. What is wrong?
 
-**Đáp án:** Interceptor đã đổi hợp đồng lỗi nghiệp vụ. Nó chỉ nên xử lý lỗi của chính chức năng optional trong phạm vi catch hẹp, còn lỗi target phải được truyền đúng.
+**Answer:** The interceptor altered the business error contract. It should handle only errors of the optional feature itself in a narrow `catch`, while propagating target errors accurately.
 
-### Bài 6 — Cache và guard
+### Exercise 6 — Cache and Guard
 
-Cache nằm ngoài authorization, có cache hit thì không gọi tiếp. Tại sao đây có thể là lỗi?
+Cache sits outside authorization; on a cache hit it skips calling further. Why can this be a bug?
 
-**Đáp án:** Authorization bên trong có thể không được thực hiện. Nếu dữ liệu cần kiểm quyền ở mọi lần, phải đặt guard ở ranh giới phù hợp và xây cache theo scope quyền đúng.
+**Answer:** Inner authorization may never run. If data requires permission checks on every access, place the guard at the proper boundary and scope caches by authorization context.
 
-### Bài 7 — Circuit breaker
+### Exercise 7 — Circuit Breaker
 
-Một circuit breaker mở vì policy service down. Nó có quyết định người dùng được phép không?
+A circuit breaker opens because the policy service is down. Does it decide whether the user is authorized?
 
-**Đáp án:** Không. Circuit breaker chỉ quyết định có nên gọi dependency. Khi không gọi được policy bắt buộc, phải từ chối hoặc dùng fallback có cùng cam kết an toàn.
+**Answer:** No. A circuit breaker only decides whether to call a dependency. When a mandatory policy cannot be reached, reject or use a fallback with equivalent safety guarantees.
 
-### Bài 8 — Output ví dụ
+### Exercise 8 — Example Output
 
-Trong chương trình Java 17, vì sao `TOTAL_EFFECTS` bằng 2 dù có sáu lượt `attempt`?
+In the Java 17 program, why is `TOTAL_EFFECTS` equal to `2` despite six `attempt` calls?
 
-**Đáp án:** Chỉ A và B được phép qua các điều kiện bắt buộc và không lỗi ở target. C/D bị chặn vì policy/audit không khả dụng; E bị từ chối; `bad` ném lỗi trước khi tăng counter. Observer-down không ngăn B.
+**Answer:** Only A and B passed mandatory checks without target errors. C and D were blocked because policy/audit were unavailable; E was denied; `bad` threw before incrementing the counter. `observer-down` did not block B.
 
-### Bài 9 — Future
+### Exercise 9 — Future
 
-Một phương thức trả `CompletableFuture` bình thường, after-returning audit ghi “đã hoàn thành”. Tại sao có thể sai?
+A method returns a `CompletableFuture` normally, and after-returning audit logs "completed". Why can this be wrong?
 
-**Đáp án:** Return của phương thức chỉ là trả future; tác vụ có thể chưa chạy xong hoặc thất bại sau đó. Audit committed phải gắn với completion/commit thực theo hợp đồng.
+**Answer:** The method return only hands back the future; the task may still be running or fail later. Committed audits must tie to actual completion/commit per contract.
 
-### Bài 10 — Khôi phục
+### Exercise 10 — Recovery
 
-Observer phục hồi sau 30 phút. Các event đã bị drop trong lúc down có thể được tuyên bố đã gửi đầy đủ không?
+The observer recovers after 30 minutes. Can events dropped during the outage be claimed to have been delivered in full?
 
-**Đáp án:** Không. Nếu hợp đồng cho phép drop, phải ghi đúng số liệu mất mẫu và không tuyên bố dữ liệu đầy đủ. Nếu hợp đồng yêu cầu durable delivery, cần buffer bền vững và cơ chế phát lại/đối soát.
+**Answer:** No. If the contract permitted drops, report accurate loss counts and never claim completeness. If the contract required durable delivery, a durable buffer and replay/reconciliation mechanism are needed.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- **Chính sách cắt ngang nào không khả dụng phải được xử lý theo hợp đồng riêng**, không áp một catch/fallback chung cho mọi aspect.
-- **Fail-open** chỉ hợp lệ khi chính sách cho phép; **fail-closed** bảo vệ những bất biến bắt buộc khi thiếu thông tin đáng tin.
-- **Lỗi từ observer khác lỗi từ target**, và timeout/UNKNOWN khác DENY, khác trạng thái đã commit hay chưa biết.
-- Xác định **thời điểm lỗi so với effect** trước khi quyết định trả lỗi, retry hoặc báo success.
-- **Thứ tự interceptor và short-circuit** có thể khiến một chính sách bắt buộc bị bỏ qua; phải kiểm tra coverage cả đường proxy/weaving.
-- Observer tùy chọn nên hạn chế tác động lên return/exception, còn guard/audit bắt buộc phải có fallback đủ tin cậy hoặc chặn trước tác dụng phụ.
-- Lỗi **sau effect** đòi hợp đồng idempotency, outbox hoặc đối soát khi phù hợp; không retry toàn nghiệp vụ mù.
-- Độ sẵn sàng, queue/backpressure, health, phục hồi và test fault injection là một phần **hợp đồng vận hành của AOP**, không phải phần phụ của vài dòng advice.
+- **When any cross-cutting policy is unavailable, handle it per its own contract**, rather than applying a single catch/fallback across all aspects.
+- **Fail-open** is valid only when policy allows; **fail-closed** protects mandatory invariants when trustworthy information is absent.
+- **Observer errors differ from target errors**, and timeout/`UNKNOWN` differs from `DENY`, committed state, and `IN_DOUBT`.
+- Identify **when an error occurs relative to effects** before deciding to return errors, retry, or report success.
+- **Interceptor ordering and short-circuiting** can cause a mandatory policy to be skipped; verify coverage across proxies and weaving.
+- Optional observers should minimize impact on returns/exceptions, whereas mandatory guards/audits need trustworthy fallbacks or must block before side effects.
+- **Post-effect** failures demand idempotency, outboxes, or reconciliation contracts where appropriate; never blindly retry the whole business operation.
+- Availability, queues/backpressure, health, recovery, and fault-injection testing are part of **AOP's operational contract**, not afterthoughts to a few lines of advice.

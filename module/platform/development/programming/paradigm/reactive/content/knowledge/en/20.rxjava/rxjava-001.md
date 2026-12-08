@@ -1,60 +1,60 @@
-# Observable, Flowable, Single, Maybe và Completable
+# Observable, Flowable, Single, Maybe, and Completable
 
-RxJava cung cấp nhiều kiểu nguồn reactive để mô tả số lượng giá trị mà một tác vụ có thể phát. Chọn đúng kiểu giúp chữ ký API thể hiện rõ hợp đồng dữ liệu: một luồng có thể phát nhiều phần tử, một kết quả bắt buộc phải có, một kết quả có thể vắng mặt hoặc một thao tác chỉ báo hoàn tất. Việc chọn kiểu cũng ảnh hưởng đến cách ứng dụng xử lý backpressure, ghép nối tác vụ và kiểm thử.
+RxJava provides several reactive source types to describe how many values an operation can emit. Choosing the right type lets an API signature clearly express its data contract: a stream that can emit many elements, a result that must be present, a result that may be absent, or an operation that only signals completion. Type selection also affects how an application handles backpressure, composes tasks, and writes tests.
 
-Năm kiểu thường gặp là Observable, Flowable, Single, Maybe và Completable. Observable và Flowable phát từ không đến nhiều phần tử; khác biệt chính là Flowable hỗ trợ backpressure theo Reactive Streams. Single phát đúng một giá trị hoặc lỗi. Maybe phát tối đa một giá trị hoặc hoàn tất rỗng. Completable chỉ biểu diễn hoàn tất hoặc lỗi, không phát giá trị dữ liệu.
+The five common types are Observable, Flowable, Single, Maybe, and Completable. Observable and Flowable emit from zero to many elements; the main difference is that Flowable supports Reactive Streams backpressure. Single emits exactly one value or an error. Maybe emits at most one value or completes empty. Completable represents only completion or an error, emitting no data values.
 
-Bài học thuộc chương **RxJava** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; người học thực hành Mono, Flux, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử pipeline Java. Nắm được các kiểu RxJava giúp lựa chọn đúng hợp đồng khi tích hợp thư viện reactive khác trong hệ sinh thái Java.
+This lesson belongs to the **RxJava** chapter of the **REACTIVE_PROGRAMMING** module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice Mono, Flux, operator composition, schedulers, error handling, and Java pipeline testing. Understanding RxJava types helps you choose the right contract when integrating other reactive libraries in the Java ecosystem.
 
-Các ví dụ dùng API RxJava 3. Những tên như orderRepository, cache hoặc notificationService đại diện cho thành phần của ứng dụng; hãy bổ sung import và kiểu miền tương ứng khi áp dụng vào dự án.
+The examples use RxJava 3 APIs. Names such as orderRepository, cache, or notificationService represent application components; add the corresponding imports and domain types when applying them in a project.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt hợp đồng số lượng phần tử của Observable, Flowable, Single, Maybe và Completable.
-- Chọn kiểu phù hợp với nguồn dữ liệu và yêu cầu của API.
-- Giải thích vai trò của backpressure trong Flowable và giới hạn của Observable.
-- Chuyển đổi giữa các kiểu mà vẫn giữ đúng ngữ nghĩa dữ liệu.
-- Kết hợp các kiểu trong pipeline bằng flatMap, zip, andThen và các toán tử liên quan.
-- Kiểm thử giá trị, hoàn tất, lỗi và demand bằng TestObserver và TestSubscriber.
+- Distinguish the cardinality contracts of Observable, Flowable, Single, Maybe, and Completable.
+- Choose the appropriate type for a data source and API requirements.
+- Explain the role of backpressure in Flowable and the limitations of Observable.
+- Convert between types while preserving data semantics.
+- Combine types in a pipeline using flatMap, zip, andThen, and related operators.
+- Test values, completion, errors, and demand with TestObserver and TestSubscriber.
 
-## 1. Nhìn năm kiểu qua hợp đồng dữ liệu
+## 1. Viewing the Five Types Through Their Data Contracts
 
-Điểm bắt đầu khi chọn kiểu là hỏi: một subscription có thể phát bao nhiêu giá trị?
+The starting point when choosing a type is asking: how many values can a subscription emit?
 
-| Kiểu | Số giá trị thành công | Kết thúc thành công | Backpressure |
+| Type | Successful values | Successful termination | Backpressure |
 |---|---:|---|---|
-| Observable<T> | 0 đến nhiều | onComplete | Không hỗ trợ request(n) |
-| Flowable<T> | 0 đến nhiều | onComplete | Có, theo Reactive Streams |
-| Single<T> | Đúng một | onSuccess(value) | Không dùng hợp đồng demand của Flowable |
-| Maybe<T> | 0 hoặc một | onSuccess(value) hoặc onComplete rỗng | Không dùng hợp đồng demand của Flowable |
-| Completable | Không có giá trị | onComplete | Không dùng hợp đồng demand của Flowable |
+| Observable<T> | 0 to many | onComplete | Does not support request(n) |
+| Flowable<T> | 0 to many | onComplete | Yes, per Reactive Streams |
+| Single<T> | Exactly one | onSuccess(value) | Does not use Flowable's demand contract |
+| Maybe<T> | 0 or one | onSuccess(value) or empty onComplete | Does not use Flowable's demand contract |
+| Completable | No values | onComplete | Does not use Flowable's demand contract |
 
-Observable và Flowable đều phù hợp với nhiều phần tử nhưng dùng hợp đồng nguồn khác nhau. Observable triển khai ObservableSource của RxJava và phát theo tốc độ nguồn; nó không phải Reactive Streams Publisher. Flowable triển khai org.reactivestreams.Publisher, vì vậy downstream có thể yêu cầu số phần tử bằng request(n). Khi nguồn có thể phát nhanh hơn consumer, Flowable cung cấp cơ chế để xử lý chênh lệch đó.
+Observable and Flowable both fit multiple elements, but use different source contracts. Observable implements RxJava's ObservableSource and emits at the source's pace; it is not a Reactive Streams Publisher. Flowable implements org.reactivestreams.Publisher, so downstream can request a number of elements via request(n). When a source can emit faster than a consumer, Flowable provides mechanisms to handle that mismatch.
 
-Single, Maybe và Completable diễn tả cardinality cụ thể hơn. Chúng triển khai các source contract riêng của RxJava, không trực tiếp triển khai Reactive Streams Publisher như Flowable. Khi cần đưa chúng vào một API nhận Flowable hoặc Observable, có thể chuyển đổi rõ ràng.
+Single, Maybe, and Completable express more specific cardinalities. They implement RxJava's own source contracts and do not directly implement Reactive Streams Publisher like Flowable does. When you need to pass them into an API that accepts Flowable or Observable, you can convert them explicitly.
 
-Có thể hình dung:
+You can visualize this as:
 
 ~~~text
-Nguồn reactive RxJava
+RxJava reactive sources
 |
-+-- Nhiều phần tử
-|   |-- Observable: push, không có request(n)
-|   `-- Flowable: Reactive Streams, có backpressure
++-- Multiple elements
+|   |-- Observable: push, no request(n)
+|   `-- Flowable: Reactive Streams, with backpressure
 |
-`-- Tác vụ đơn
-    |-- Single: đúng một giá trị
-    |-- Maybe: không hoặc một giá trị
-    `-- Completable: không có giá trị
+`-- Single-operation tasks
+    |-- Single: exactly one value
+    |-- Maybe: zero or one value
+    `-- Completable: no value
 ~~~
 
-Sơ đồ phân loại theo số giá trị thành công. Observable và Flowable khác nhau ở backpressure; Maybe có thể hoàn tất rỗng, còn Completable luôn không phát dữ liệu.
+Classification diagram by the number of successful values. Observable and Flowable differ in backpressure; Maybe can complete empty, whereas Completable always emits no data.
 
-## 2. Observable: luồng nhiều phần tử không có backpressure
+## 2. Observable: Multi-Element Stream Without Backpressure
 
-Observable biểu diễn một nguồn có thể phát không, một hoặc nhiều phần tử, sau đó hoàn tất hoặc phát lỗi:
+Observable represents a source that can emit zero, one, or many elements, and then complete or emit an error:
 
 ~~~java
 Observable<String> names =
@@ -64,11 +64,11 @@ Observable<Integer> numbers =
     Observable.range(1, 5);
 ~~~
 
-Observable thường phù hợp với các luồng sự kiện có tốc độ được kiểm soát ở tầng ứng dụng, dữ liệu giao diện hoặc các nguồn hữu hạn nhỏ. Nó cũng hữu ích khi tích hợp API callback không cung cấp cơ chế demand.
+Observable is often suitable for event streams whose rate is controlled at the application layer, UI data, or small finite sources. It is also useful when integrating callback APIs that do not provide a demand mechanism.
 
-Subscriber của Observable không gửi request(n). Nếu nguồn phát nhanh hơn bước xử lý, Observable không tự điều tiết nguồn theo Reactive Streams. Các toán tử như buffer, sample, debounce hoặc observeOn có thể thay đổi cách xử lý và lưu dữ liệu, nhưng không biến Observable thành một nguồn có backpressure.
+An Observable subscriber does not send request(n). If the source emits faster than the processing step, Observable does not throttle the source according to Reactive Streams. Operators such as buffer, sample, debounce, or observeOn can change how data is processed and stored, but they do not turn Observable into a backpressure-enabled source.
 
-Ví dụ:
+For example:
 
 ~~~java
 Observable<UiEvent> uiEvents =
@@ -77,13 +77,13 @@ Observable<UiEvent> uiEvents =
         .map(this::toUiEvent);
 ~~~
 
-observeOn chuyển các tín hiệu phía sau nó sang scheduler khác. Nó không tự giới hạn số sự kiện mà nguồn có thể phát; nếu producer liên tục nhanh hơn consumer, hàng đợi giữa các scheduler có thể tăng.
+observeOn shifts downstream signals to another scheduler. It does not itself limit how many events the source can emit; if the producer is persistently faster than the consumer, queues between schedulers can grow.
 
-Hãy dùng Observable khi hợp đồng nguồn và tải cho phép xử lý theo kiểu push, hoặc khi chính sách bỏ/gom sự kiện đã được xác định rõ. Nếu cần phối hợp demand với nguồn theo Reactive Streams, cân nhắc Flowable.
+Use Observable when the source contract and load allow push-style processing, or when a drop/batching policy for events is clearly defined. If you need to coordinate demand with the source via Reactive Streams, consider Flowable.
 
-## 3. Flowable: luồng nhiều phần tử có backpressure
+## 3. Flowable: Multi-Element Stream With Backpressure
 
-Flowable biểu diễn một Publisher có thể phát nhiều phần tử và tuân theo cơ chế demand của Reactive Streams. Subscriber yêu cầu số phần tử mà nó sẵn sàng nhận. Nguồn chỉ được phát trong giới hạn demand đã được yêu cầu.
+Flowable represents a Publisher that can emit many elements and follows the Reactive Streams demand mechanism. The Subscriber requests the number of elements it is ready to receive. The source may only emit within the limit of the requested demand.
 
 ~~~java
 Flowable<Integer> values =
@@ -91,9 +91,9 @@ Flowable<Integer> values =
         .map(value -> value * 2);
 ~~~
 
-Flowable phù hợp với nguồn dữ liệu có thể điều tiết theo request hoặc pipeline cần kiểm soát lượng dữ liệu đang được tiêu thụ. Các nguồn như range, iterable và nhiều reactive client có thể hỗ trợ demand trực tiếp.
+Flowable fits data sources that can throttle according to requests or pipelines that need to control the amount of data being consumed. Sources such as range, iterable, and many reactive clients can support demand directly.
 
-### Quan sát demand bằng TestSubscriber
+### Observing demand with TestSubscriber
 
 ~~~java
 TestSubscriber<Integer> subscriber =
@@ -109,13 +109,13 @@ subscriber.assertValues(1, 2);
 subscriber.cancel();
 ~~~
 
-TestSubscriber bắt đầu với demand bằng không nên chưa nhận phần tử. Sau request(2), subscriber nhận đúng hai giá trị đầu. Việc hủy kết thúc nhu cầu tiêu thụ của subscription.
+TestSubscriber starts with zero demand, so it receives no elements yet. After request(2), the subscriber receives exactly the first two values. Canceling ends the subscription's consumption demand.
 
-Trong ứng dụng, demand thường được quản lý bởi các toán tử và subscriber cuối. Khi tự triển khai Subscriber, cần tuân thủ quy tắc Reactive Streams: request số dương, không phát quá demand và không phát thêm sau cancel hoặc terminal signal.
+In applications, demand is typically managed by operators and the final subscriber. When implementing a Subscriber yourself, follow the Reactive Streams rules: request positive counts, do not emit beyond demand, and do not emit further signals after cancel or a terminal signal.
 
-### Nguồn không hỗ trợ backpressure
+### Sources that do not support backpressure
 
-Một callback hoặc thiết bị có thể phát dữ liệu theo tốc độ riêng, không thể chờ request. Khi chuyển nguồn đó thành Flowable, cần chọn BackpressureStrategy:
+A callback or device may emit data at its own pace and cannot wait for requests. When converting such a source into a Flowable, you must choose a BackpressureStrategy:
 
 ~~~java
 Flowable<SensorReading> readings =
@@ -127,27 +127,27 @@ Flowable<SensorReading> readings =
     }, BackpressureStrategy.LATEST);
 ~~~
 
-Ví dụ dùng LATEST để giữ giá trị mới nhất khi downstream chưa theo kịp. Registration và API sensor là kiểu minh họa của ứng dụng; cần xử lý thêm lỗi đăng ký và việc dừng sensor theo hợp đồng SDK thực tế.
+The example uses LATEST to keep the most recent value when downstream has not caught up. Registration and the sensor API are illustrative application types; registration errors and stopping the sensor must also be handled according to the actual SDK contract.
 
-Nếu SDK có thể gọi callback từ nhiều thread đồng thời, hãy tuần tự hóa các tín hiệu trước khi phát, chẳng hạn dùng emitter đã gọi serialize(). Việc gắn setCancellable cũng rất quan trọng: khi subscriber hủy, đăng ký với sensor phải được dispose để ngừng callback và tránh giữ tài nguyên.
+If the SDK can invoke callbacks from multiple threads concurrently, serialize the signals before emitting—for example, by using an emitter on which serialize() has been called. Attaching setCancellable is also crucial: when the subscriber cancels, the sensor registration must be disposed to stop callbacks and avoid retaining resources.
 
-Các chiến lược thường dùng:
+Common strategies:
 
-| BackpressureStrategy | Hành vi | Khi phù hợp |
+| BackpressureStrategy | Behavior | When appropriate |
 |---|---|---|
-| BUFFER | Đệm phần tử chờ demand | Cần giữ dữ liệu và có giới hạn tải rõ; buffer mặc định có thể tăng lớn |
-| DROP | Bỏ phần tử đến khi không có demand | Dữ liệu dư có thể bị loại bỏ |
-| LATEST | Giữ giá trị mới nhất, thay thế giá trị chờ cũ | Chỉ cần trạng thái gần nhất |
-| ERROR | Phát lỗi khi không thể chuyển tiếp do thiếu demand | Muốn phát hiện consumer không theo kịp |
-| MISSING | Không áp dụng chính sách tại nguồn | Ứng dụng sẽ xử lý backpressure ở bước sau |
+| BUFFER | Buffers elements waiting for demand | Need to retain data and have a clear load limit; the default buffer can grow large |
+| DROP | Drops incoming elements when there is no demand | Excess data can be discarded |
+| LATEST | Keeps the latest value, replacing the older pending value | Only the most recent state is needed |
+| ERROR | Emits an error when unable to forward due to lack of demand | Want to detect a consumer falling behind |
+| MISSING | Applies no policy at the source | The application will handle backpressure at a later step |
 
-BUFFER không phải giải pháp bộ nhớ vô hạn an toàn. Nếu tốc độ đến trung bình cao hơn tốc độ xử lý trong thời gian dài, hàng đợi vẫn có thể tăng cho đến khi cạn bộ nhớ. DROP và LATEST làm mất dữ liệu theo chủ đích; chỉ dùng khi nghiệp vụ chấp nhận. ERROR biến tình trạng không theo kịp thành tín hiệu lỗi để tầng gọi quyết định tiếp theo.
+BUFFER is not a safe infinite-memory solution. If the average arrival rate exceeds the processing rate for a long time, the queue can still grow until memory is exhausted. DROP and LATEST intentionally lose data; use them only when the business domain allows it. ERROR turns falling behind into an error signal so the calling layer can decide what to do next.
 
-Flowable không tự làm một thiết bị hoặc callback bên ngoài chậm lại. Khi nguồn không hỗ trợ demand, chiến lược backpressure quyết định dữ liệu nào được giữ, bỏ hoặc chuyển thành lỗi.
+Flowable does not automatically slow down an external device or callback. When a source does not support demand, the backpressure strategy decides which data is kept, dropped, or turned into an error.
 
-## 4. Single: một giá trị bắt buộc
+## 4. Single: One Required Value
 
-Single biểu diễn một tác vụ thành công bằng đúng một giá trị hoặc kết thúc bằng lỗi. Nó không phát onComplete sau onSuccess; onSuccess chính là tín hiệu kết thúc thành công.
+Single represents an operation that succeeds with exactly one value or terminates with an error. It does not emit onComplete after onSuccess; onSuccess itself is the successful completion signal.
 
 ~~~java
 Single<Customer> customer =
@@ -156,11 +156,11 @@ Single<Customer> customer =
     );
 ~~~
 
-Single phù hợp với truy vấn bắt buộc phải có kết quả, tính toán trả về một giá trị hoặc một lời gọi dịch vụ trả về đúng một phản hồi. Nếu không tìm thấy dữ liệu, tầng repository cần biểu diễn tình huống đó thành lỗi phù hợp, hoặc API nên dùng Maybe nếu vắng mặt là kết quả bình thường.
+Single fits queries that must return a result, computations that return one value, or service calls that return a single response. If no data is found, the repository layer needs to represent that situation as an appropriate error, or the API should use Maybe if absence is a normal outcome.
 
-Single.fromCallable yêu cầu hàm trả về một giá trị khác null. Nếu hàm trả null, Single phát lỗi NullPointerException; khi null có nghĩa là “không có kết quả”, hãy dùng Maybe.fromCallable để biểu diễn nhánh rỗng.
+Single.fromCallable requires the function to return a non-null value. If the function returns null, Single emits a NullPointerException; when null means “no result”, use Maybe.fromCallable to represent the empty branch.
 
-Ví dụ kết hợp hai kết quả đơn:
+Example of combining two single results:
 
 ~~~java
 Single<CustomerView> view =
@@ -171,17 +171,17 @@ Single<CustomerView> view =
     );
 ~~~
 
-zip chờ cả hai Single phát thành công rồi kết hợp hai giá trị. Nếu một nguồn lỗi, kết quả kết hợp phát lỗi. Hàm kết hợp nên nhanh và không thực hiện I/O chặn.
+zip waits for both Singles to emit successfully and then combines the two values. If one source errors, the combined result emits an error. The combiner function should be fast and not perform blocking I/O.
 
-Một số toán tử thường gặp:
+Some common operators:
 
-- map biến đổi một giá trị thành một giá trị khác.
-- flatMap nối sang một Single khác khi bước tiếp theo cũng trả một giá trị.
-- onErrorReturn hoặc onErrorResume cung cấp giá trị thay thế hoặc nguồn thay thế khi lỗi.
-- toMaybe chuyển hợp đồng một giá trị bắt buộc thành hợp đồng có thể rỗng.
-- ignoreElement bỏ giá trị và giữ lại kết quả hoàn tất dạng Completable.
+- map transforms one value into another value.
+- flatMap chains into another Single when the next step also returns one value.
+- onErrorReturn or onErrorResume provides a fallback value or fallback source on error.
+- toMaybe converts a required-single-value contract into a nullable/empty-capable contract.
+- ignoreElement discards the value and preserves the completion result as a Completable.
 
-Nếu hàm bên trong Single.fromCallable thực hiện I/O chặn, hãy chỉ định scheduler phù hợp:
+If the function inside Single.fromCallable performs blocking I/O, specify an appropriate scheduler:
 
 ~~~java
 Single<Customer> customer =
@@ -191,11 +191,11 @@ Single<Customer> customer =
     .subscribeOn(Schedulers.io());
 ~~~
 
-subscribeOn điều phối nơi subscription và công việc nguồn bắt đầu chạy. Việc chuyển scheduler không làm một API chặn trở thành non-blocking; nó chỉ cô lập công việc chặn khỏi thread không phù hợp.
+subscribeOn schedules where the subscription and source work begin running. Switching schedulers does not make a blocking API non-blocking; it only isolates blocking work from inappropriate threads.
 
-## 5. Maybe: không hoặc một giá trị
+## 5. Maybe: Zero or One Value
 
-Maybe biểu diễn một kết quả có thể tồn tại hoặc vắng mặt. Khi có dữ liệu, nó phát onSuccess(value). Khi không có dữ liệu, nó phát onComplete mà không có onNext. Nó cũng có thể phát onError.
+Maybe represents a result that may exist or be absent. When data is present, it emits onSuccess(value). When there is no data, it emits onComplete without an onNext. It can also emit onError.
 
 ~~~java
 Maybe<Customer> cachedCustomer =
@@ -204,16 +204,16 @@ Maybe<Customer> cachedCustomer =
     );
 ~~~
 
-Trong ví dụ, nếu hàm trả về null, Maybe.fromCallable hoàn tất rỗng. Nếu có Customer, nó phát đúng một giá trị. Nếu hàm ném lỗi, Maybe phát onError.
+In the example, if the function returns null, Maybe.fromCallable completes empty. If there is a Customer, it emits exactly one value. If the function throws an error, Maybe emits onError.
 
-Maybe phù hợp với:
+Maybe is suitable for:
 
-- Tìm một bản ghi có thể không tồn tại.
-- Đọc giá trị cache có thể chưa được nạp.
-- Tìm phần tử đầu tiên trong một nguồn có thể rỗng.
-- Thao tác tùy chọn mà không cần dùng null làm tín hiệu dữ liệu.
+- Looking up a record that may not exist.
+- Reading a cache value that may not have been populated yet.
+- Finding the first element in a source that may be empty.
+- Optional operations without using null as a data signal.
 
-Ví dụ fallback khi cache không có dữ liệu:
+Example fallback when the cache has no data:
 
 ~~~java
 Maybe<Customer> customer =
@@ -223,9 +223,9 @@ Maybe<Customer> customer =
         );
 ~~~
 
-switchIfEmpty đăng ký nguồn thay thế khi Maybe hoàn tất mà không phát giá trị. Nếu nguồn đầu tiên phát Customer, nguồn thay thế không được sử dụng.
+switchIfEmpty subscribes to the fallback source when Maybe completes without emitting a value. If the first source emits a Customer, the fallback source is not used.
 
-Có thể chuyển Maybe thành Single khi cần cung cấp giá trị mặc định hoặc lỗi nếu rỗng:
+You can convert Maybe to Single when you need to supply a default value or an error if empty:
 
 ~~~java
 Single<Customer> requiredCustomer =
@@ -236,11 +236,11 @@ Single<Customer> requiredCustomer =
         .toSingle();
 ~~~
 
-Hãy phân biệt trường hợp “không tìm thấy” là bình thường hay là lỗi nghiệp vụ. Nếu API gọi cần bắt buộc có kết quả, Single hoặc lỗi cụ thể có thể diễn đạt hợp đồng rõ hơn. Nếu vắng mặt là bình thường, giữ Maybe giúp caller phải xử lý nhánh rỗng.
+Distinguish whether “not found” is normal or a business error. If the calling API strictly requires a result, Single or a specific error can express the contract more clearly. If absence is normal, keeping Maybe forces the caller to handle the empty branch.
 
-## 6. Completable: chỉ quan tâm thao tác hoàn tất
+## 6. Completable: Caring Only About Completion
 
-Completable biểu diễn một thao tác không cần trả giá trị dữ liệu. Nó kết thúc bằng onComplete hoặc onError:
+Completable represents an operation that does not need to return a data value. It terminates with onComplete or onError:
 
 ~~~java
 Completable saveOrder =
@@ -249,16 +249,16 @@ Completable saveOrder =
     );
 ~~~
 
-Ví dụ dùng fromAction để bọc một hành động đồng bộ. Nếu repository có API reactive, nên giữ nguyên Publisher của repository thay vì gọi một phương thức blocking bên trong fromAction.
+The example uses fromAction to wrap a synchronous action. If the repository has a reactive API, you should preserve the repository's Publisher instead of calling a blocking method inside fromAction.
 
-Completable thường phù hợp với:
+Completable is often suitable for:
 
-- Lưu hoặc cập nhật dữ liệu khi caller chỉ cần biết thành công hay thất bại.
-- Gửi một lệnh điều khiển không trả payload.
-- Xóa cache hoặc hủy một tài nguyên.
-- Hoàn tất một quy trình cleanup.
+- Saving or updating data when the caller only needs to know success or failure.
+- Sending a control command that returns no payload.
+- Clearing a cache or releasing a resource.
+- Completing a cleanup workflow.
 
-Có thể nối nhiều thao tác theo thứ tự:
+You can chain multiple operations in order:
 
 ~~~java
 Completable workflow =
@@ -267,9 +267,9 @@ Completable workflow =
         .andThen(auditService.record(order));
 ~~~
 
-andThen chỉ đăng ký bước tiếp theo sau khi bước trước hoàn tất thành công. Nếu bước trước phát lỗi, các bước sau không chạy và lỗi được chuyển xuống downstream.
+andThen only subscribes to the next step after the previous step completes successfully. If an earlier step emits an error, subsequent steps do not run and the error is forwarded downstream.
 
-Nếu cần lấy giá trị sau một Completable, dùng andThen với Single hoặc Maybe:
+If you need to retrieve a value after a Completable, use andThen with Single or Maybe:
 
 ~~~java
 Single<OrderReceipt> receipt =
@@ -277,41 +277,41 @@ Single<OrderReceipt> receipt =
         .andThen(receiptRepository.createFor(order));
 ~~~
 
-Completable không có onNext. Vì vậy, không nên dùng nó nếu caller cần nhận ID, trạng thái hoặc kết quả tính toán; hãy dùng Single hoặc Maybe theo cardinality của kết quả.
+Completable has no onNext. Therefore, do not use it if the caller needs an ID, status, or computed result; use Single or Maybe depending on the result's cardinality.
 
-## 7. Chọn kiểu theo yêu cầu nghiệp vụ
+## 7. Choosing a Type Based on Business Requirements
 
-| Yêu cầu | Kiểu nên cân nhắc | Lý do |
+| Requirement | Type to consider | Reason |
 |---|---|---|
-| Một luồng sự kiện push, không cần demand | Observable | API đơn giản cho nguồn không hỗ trợ backpressure |
-| Một luồng dữ liệu có thể điều tiết theo request | Flowable | Hỗ trợ Reactive Streams và backpressure |
-| Truy vấn phải trả đúng một bản ghi | Single | Hợp đồng bắt buộc một giá trị |
-| Truy vấn có thể không tìm thấy bản ghi | Maybe | Biểu diễn rõ kết quả rỗng |
-| Lệnh chỉ cần báo thành công hoặc lỗi | Completable | Không phát payload không cần thiết |
-| Nguồn nóng phát nhanh hơn consumer | Flowable với chiến lược backpressure phù hợp | Chọn cách buffer, drop, latest hoặc error |
-| Cần giữ mọi sự kiện nghiệp vụ | Flowable hoặc cơ chế lưu trữ bền vững phù hợp | Không dùng chiến lược bỏ dữ liệu |
+| A push event stream, no demand needed | Observable | Simple API for sources that do not support backpressure |
+| A data stream that can throttle by request | Flowable | Supports Reactive Streams and backpressure |
+| A query that must return exactly one record | Single | Contract mandates one value |
+| A query that may find no record | Maybe | Clearly expresses an empty result |
+| A command that only needs to report success or error | Completable | Emits no unnecessary payload |
+| A hot source emitting faster than the consumer | Flowable with an appropriate backpressure strategy | Choose how to buffer, drop, keep latest, or error |
+| Need to preserve every business event | Flowable or an appropriate durable storage mechanism | Do not use data-dropping strategies |
 
-Đừng chọn kiểu chỉ theo số phần tử hiện tại. Hãy chọn theo hợp đồng mà caller cần dựa vào. Nếu API trả Single nhưng thực tế có thể không có dữ liệu, caller sẽ phải xử lý lỗi thay cho nhánh rỗng. Nếu API trả Observable cho nguồn có thể phát rất nhanh, ứng dụng phải tự chịu trách nhiệm về tốc độ và bộ nhớ.
+Do not choose a type based solely on the current number of items. Choose based on the contract the caller needs to rely on. If an API returns Single when data might actually be absent, the caller will have to handle an error instead of an empty branch. If an API returns Observable for a source that can emit very fast, the application takes responsibility for rate and memory.
 
-## 8. Chuyển đổi giữa các kiểu
+## 8. Converting Between Types
 
-RxJava cho phép chuyển đổi kiểu để ghép các thành phần có hợp đồng khác nhau. Khi chuyển, hãy chú ý liệu thao tác có thay đổi cardinality hoặc backpressure hay không.
+RxJava allows type conversions to connect components with different contracts. When converting, pay attention to whether the operation changes cardinality or backpressure.
 
-### Liên hệ với Mono và Flux trong Reactor
+### Relation to Mono and Flux in Reactor
 
-Khi tích hợp RxJava với Project Reactor, có thể dùng bảng sau để đối chiếu hợp đồng. Đây là so sánh về cardinality và backpressure, không có nghĩa hai API có cùng mọi toán tử hoặc cùng cách phát tín hiệu:
+When integrating RxJava with Project Reactor, you can use the following table to compare contracts. This is a comparison of cardinality and backpressure, not a claim that both APIs have all the same operators or identical signal emission behavior:
 
-| RxJava | Kiểu gần tương ứng trong Reactor | Điểm cần nhớ |
+| RxJava | Closest Reactor equivalent | Points to remember |
 |---|---|---|
-| Flowable<T> | Flux<T> | Cả hai là luồng nhiều phần tử hỗ trợ Reactive Streams backpressure |
-| Observable<T> | Không có tương đương trực tiếp | Observable không truyền demand; khi chuyển sang Flux cần chọn cách xử lý nguồn push |
-| Single<T> | Mono<T> | Single bắt buộc một giá trị; Mono có thể hoàn tất rỗng |
-| Maybe<T> | Mono<T> | Cả hai biểu diễn không hoặc một giá trị |
-| Completable | Mono<Void> | Cả hai có thể chỉ biểu diễn complete/error mà không phát payload |
+| Flowable<T> | Flux<T> | Both are multi-element streams supporting Reactive Streams backpressure |
+| Observable<T> | No direct equivalent | Observable does not propagate demand; when converting to Flux you must choose how to handle the push source |
+| Single<T> | Mono<T> | Single requires one value; Mono can complete empty |
+| Maybe<T> | Mono<T> | Both represent zero or one value |
+| Completable | Mono<Void> | Both can represent only complete/error without emitting a payload |
 
-Khi chuyển giữa thư viện, hãy xác định rõ cách ánh xạ empty, error, cancellation và backpressure. Đặc biệt, không được giả định một Single có thể hoàn tất rỗng như Mono.
+When converting between libraries, clearly define how empty, error, cancellation, and backpressure map across. In particular, never assume a Single can complete empty like a Mono.
 
-### Observable và Flowable
+### Observable and Flowable
 
 ~~~java
 Observable<Event> observable =
@@ -324,9 +324,9 @@ Observable<Event> withoutDemand =
     buffered.toObservable();
 ~~~
 
-toFlowable yêu cầu chọn chiến lược backpressure vì Observable nguồn không nhận demand. Chọn BUFFER, DROP, LATEST, ERROR hoặc MISSING theo đặc tính dữ liệu. Chuyển Flowable trở lại Observable làm mất khả năng truyền demand qua giao diện Observable.
+toFlowable requires choosing a backpressure strategy because the source Observable does not receive demand. Choose BUFFER, DROP, LATEST, ERROR, or MISSING according to the data characteristics. Converting Flowable back to Observable loses the ability to propagate demand across the Observable interface.
 
-### Single và Maybe
+### Single and Maybe
 
 ~~~java
 Single<Customer> required =
@@ -336,18 +336,18 @@ Maybe<Customer> optional =
     required.toMaybe();
 ~~~
 
-toMaybe nới lỏng hợp đồng thành có thể rỗng, dù một Single thành công vốn luôn có giá trị. Chiều ngược lại cần quyết định trường hợp Maybe rỗng:
+toMaybe relaxes the contract to allow empty, even though a successful Single always has a value. The reverse direction requires deciding how to handle an empty Maybe:
 
 ~~~java
 Single<Customer> required =
     optional.toSingle(defaultCustomer);
 ~~~
 
-Có thể dùng giá trị mặc định hoặc chuyển empty thành lỗi bằng các toán tử tương ứng. Không nên tự động thay bằng null vì null không phải giá trị onNext hợp lệ trong RxJava.
+You can supply a default value or turn empty into an error with the corresponding operators. Do not automatically substitute null because null is not a valid onNext value in RxJava.
 
-### Bỏ giá trị và giữ tín hiệu hoàn tất
+### Discarding the value and keeping the completion signal
 
-Single hoặc Maybe có thể được chuyển thành Completable khi caller chỉ cần biết thao tác hoàn tất:
+Single or Maybe can be converted to Completable when the caller only needs to know that the operation completed:
 
 ~~~java
 Completable saved =
@@ -355,9 +355,9 @@ Completable saved =
         .ignoreElement();
 ~~~
 
-ignoreElement bỏ payload và giữ tín hiệu complete/error. Dùng cách này khi giá trị trả về không còn cần thiết ở bước sau.
+ignoreElement discards the payload and preserves the complete/error signal. Use this when the return value is no longer needed in later steps.
 
-### Kết hợp Completable với nguồn có giá trị
+### Combining Completable with a value-producing source
 
 ~~~java
 Single<Order> savedOrder =
@@ -367,11 +367,11 @@ Single<Order> savedOrder =
         ));
 ~~~
 
-andThen đảm bảo bước đọc chỉ chạy sau khi bước lưu hoàn tất. Nếu save lỗi, bước đọc không được đăng ký.
+andThen guarantees the read step only runs after the save step completes. If save errors, the read step is not subscribed to.
 
-## 9. Kết hợp các kiểu trong một pipeline
+## 9. Combining Types in a Single Pipeline
 
-Một ứng dụng thường có nhiều cardinality khác nhau. Ví dụ, luồng đơn hàng phát nhiều đơn; mỗi đơn cần một Single để tra cứu khách hàng; thao tác gửi thông báo trả Completable.
+An application often involves multiple cardinalities. For example, an order stream emits many orders; each order needs a Single to look up the customer; sending a notification returns a Completable.
 
 ~~~java
 Flowable<Order> orders =
@@ -391,60 +391,60 @@ Flowable<NotificationResult> notifications =
     );
 ~~~
 
-Ví dụ minh họa việc chuyển một Flowable<Order> thành Flowable<NotificationResult>. flatMapSingle kết hợp mỗi phần tử nguồn với một Single; tham số concurrency giới hạn tối đa tám tác vụ con đồng thời. Tham số thứ hai là delayErrors: false có nghĩa lỗi được chuyển xuống ngay theo chính sách toán tử thay vì đợi các nguồn con còn lại hoàn tất.
+The example illustrates transforming a Flowable<Order> into a Flowable<NotificationResult>. flatMapSingle pairs each source element with a Single; the concurrency parameter limits simultaneous inner tasks to at most eight. The second parameter is delayErrors: false means errors are forwarded immediately according to the operator's policy rather than waiting for the remaining inner sources to complete.
 
-Nếu thứ tự đầu ra phải giữ theo thứ tự đơn hàng, cân nhắc concatMapSingle. Nó xử lý từng Single con theo thứ tự nguồn, đổi lại giảm mức đồng thời.
+If output order must follow order arrival order, consider concatMapSingle. It processes each inner Single in source order, at the cost of reduced concurrency.
 
-Khi một bước chỉ cần báo hoàn tất, có thể dùng Completable trong chuỗi andThen. Khi cần giá trị, dùng Single hoặc Maybe. Hãy giữ kiểu cụ thể càng lâu càng tốt để chữ ký pipeline diễn đạt đúng điều mà từng bước bảo đảm.
+When a step only needs to signal completion, you can use Completable in an andThen chain. When a value is needed, use Single or Maybe. Keep specific types as long as possible so pipeline signatures express exactly what each step guarantees.
 
-## 10. Xử lý lỗi và tín hiệu kết thúc
+## 10. Error Handling and Terminal Signals
 
-Các kiểu RxJava đều có thể phát onError, nhưng tín hiệu thành công khác nhau:
+All RxJava types can emit onError, but their success signals differ:
 
-| Kiểu | Thành công | Lỗi |
+| Type | Success | Error |
 |---|---|---|
-| Observable | 0..N onNext rồi onComplete | onError |
-| Flowable | 0..N onNext theo demand rồi onComplete | onError |
-| Single | Một onSuccess | onError |
-| Maybe | Một onSuccess hoặc onComplete rỗng | onError |
+| Observable | 0..N onNext then onComplete | onError |
+| Flowable | 0..N onNext per demand then onComplete | onError |
+| Single | One onSuccess | onError |
+| Maybe | One onSuccess or empty onComplete | onError |
 | Completable | onComplete | onError |
 
-Một số toán tử xử lý lỗi:
+Some error-handling operators:
 
-- onErrorReturn thay lỗi bằng giá trị dự phòng, phù hợp với Observable, Flowable hoặc Single.
-- onErrorResumeNext chuyển sang nguồn thay thế khi lỗi.
-- onErrorComplete biến lỗi thành hoàn tất rỗng đối với các kiểu hỗ trợ thao tác này, thường dùng khi lỗi được chấp nhận theo chính sách.
-- retry thử đăng ký lại nguồn; cần bảo đảm tác dụng phụ có thể lặp lại an toàn hoặc có cơ chế idempotency.
+- onErrorReturn replaces an error with a fallback value, suitable for Observable, Flowable, or Single.
+- onErrorResumeNext switches to a fallback source on error.
+- onErrorComplete turns an error into empty completion for types that support this operation, typically used when the error is acceptable by policy.
+- retry re-subscribes to the source; ensure side effects are safe to repeat or have an idempotency mechanism.
 
-Ví dụ với Maybe:
+Example with Maybe:
 
 ~~~java
 Maybe<Customer> customer =
     customerCache.find(customerId)
         .onErrorResumeNext(error -> {
-            log.warn("Cache lỗi, đọc nguồn chính", error);
+            log.warn("Cache failed, reading primary source", error);
             return customerRepository.findOptional(customerId);
         });
 ~~~
 
-Ví dụ với Completable:
+Example with Completable:
 
 ~~~java
 Completable cleanup =
     resource.close()
         .onErrorComplete(error -> {
-            log.error("Không thể đóng tài nguyên", error);
+            log.error("Unable to close resource", error);
             return false;
         });
 ~~~
 
-Ở ví dụ thứ hai, predicate false giữ lỗi lại; chỉ khi predicate trả true thì lỗi mới được chuyển thành complete. Không nên nuốt mọi lỗi cleanup nếu điều đó khiến tài nguyên vẫn bị giữ mà hệ thống không có cảnh báo.
+In the second example, the predicate returning false keeps the error; only when the predicate returns true is the error converted to complete. Do not swallow all cleanup errors if doing so leaves resources held without alerting the system.
 
-Với Single, một trường hợp “không tìm thấy” không thể biểu diễn bằng complete rỗng; hãy dùng Maybe hoặc chuyển thành lỗi miền cụ thể. Với Completable, không có giá trị để mang mã kết quả; nếu caller cần chi tiết thành công, hãy trả Single hoặc một kiểu có dữ liệu.
+With Single, a “not found” case cannot be represented by empty completion; use Maybe or convert it into a specific domain error. With Completable, there is no value to carry a result code; if the caller needs success details, return Single or a data-bearing type.
 
-## 11. Kiểm thử bằng TestObserver và TestSubscriber
+## 11. Testing With TestObserver and TestSubscriber
 
-RxJava cung cấp TestObserver cho Observable, Single, Maybe và Completable; TestSubscriber dùng cho Flowable. Các công cụ này giúp xác nhận dữ liệu, terminal signal, lỗi và demand mà không cần subscribe thủ công trong hầu hết unit test.
+RxJava provides TestObserver for Observable, Single, Maybe, and Completable; TestSubscriber is used for Flowable. These tools let you assert data, terminal signals, errors, and demand without manual subscription in most unit tests.
 
 ### Observable
 
@@ -454,9 +454,9 @@ Observable.just("A", "B", "C")
     .assertResult("A", "B", "C");
 ~~~
 
-assertResult xác nhận đúng các giá trị theo thứ tự, không có lỗi và nguồn hoàn tất.
+assertResult verifies the exact values in order, no errors, and source completion.
 
-### Flowable và demand
+### Flowable and demand
 
 ~~~java
 TestSubscriber<Integer> subscriber =
@@ -472,7 +472,7 @@ subscriber.assertValues(1, 2);
 subscriber.cancel();
 ~~~
 
-Kiểm thử xác nhận nguồn tôn trọng demand ban đầu bằng không và chỉ phát hai phần tử sau request(2).
+The test verifies that the source respects zero initial demand and only emits two elements after request(2).
 
 ### Single
 
@@ -483,7 +483,7 @@ Single.just("saved")
     .assertNoErrors();
 ~~~
 
-Single phát đúng một giá trị. Có thể kiểm thử lỗi bằng assertError hoặc assertFailure tùy yêu cầu.
+Single emits exactly one value. Errors can be tested with assertError or assertFailure as required.
 
 ### Maybe
 
@@ -494,7 +494,7 @@ Maybe.<String>empty()
     .assertComplete();
 ~~~
 
-Kiểm thử xác nhận Maybe hoàn tất mà không phát giá trị. Với Maybe.just, dùng assertValue để xác nhận nhánh có dữ liệu.
+The test verifies that Maybe completes without emitting any value. For Maybe.just, use assertValue to verify the data branch.
 
 ### Completable
 
@@ -505,49 +505,49 @@ Completable.complete()
     .assertNoErrors();
 ~~~
 
-Completable không phát onNext; kiểm thử tập trung vào complete hoặc error.
+Completable emits no onNext; testing focuses on complete or error.
 
-Khi kiểm thử scheduler và timer, dùng TestScheduler hoặc các công cụ thời gian của RxJava để điều khiển thời điểm phát. Tránh Thread.sleep vì test có thể chậm và không ổn định theo tải máy. Với nguồn bất đồng bộ thật, đặt timeout cho test và dọn subscription sau khi xác nhận kết quả.
+When testing schedulers and timers, use TestScheduler or RxJava's time utilities to control emission timing. Avoid Thread.sleep because tests can become slow and flaky under machine load. For real asynchronous sources, set test timeouts and dispose subscriptions after asserting results.
 
-## 12. Những lỗi lựa chọn kiểu thường gặp
+## 12. Common Type-Selection Mistakes
 
-**Dùng Observable cho nguồn có tốc độ không kiểm soát.** Observable không có request(n). Nếu nguồn phát nhanh, queue ở các ranh giới bất đồng bộ có thể tăng. Chuyển sang Flowable khi cần backpressure hoặc chọn chính sách lấy mẫu/bỏ dữ liệu phù hợp.
+**Using Observable for a source with an uncontrolled rate.** Observable has no request(n). If the source emits fast, queues at asynchronous boundaries can grow. Switch to Flowable when backpressure is needed, or choose an appropriate sampling/dropping policy.
 
-**Dùng Flowable cho một kết quả đơn.** Nếu tác vụ chỉ trả một giá trị, Single thể hiện hợp đồng rõ hơn và giúp caller biết không có nhiều phần tử để tiêu thụ.
+**Using Flowable for a single result.** If an operation returns only one value, Single expresses the contract more clearly and tells callers there are not multiple items to consume.
 
-**Dùng Single cho dữ liệu có thể vắng mặt.** Đừng biến “không tìm thấy” thành lỗi kỹ thuật nếu đó là kết quả bình thường. Dùng Maybe hoặc một kiểu kết quả miền phù hợp.
+**Using Single for data that may be absent.** Do not turn “not found” into a technical error if it is a normal outcome. Use Maybe or an appropriate domain result type.
 
-**Dùng Completable rồi tìm cách lấy payload.** Completable chỉ biểu diễn hoàn tất hoặc lỗi. Nếu caller cần ID hoặc kết quả, trả Single<T>.
+**Using Completable and then trying to retrieve a payload.** Completable only represents completion or error. If the caller needs an ID or result, return Single<T>.
 
-**Dùng BUFFER không giới hạn cho nguồn nóng.** Buffer có thể tích lũy vô hạn khi consumer chậm lâu dài. Chọn capacity, overflow policy và metrics theo yêu cầu dữ liệu.
+**Using unbounded BUFFER for a hot source.** The buffer can accumulate indefinitely when the consumer is slow for a long time. Choose capacity, overflow policy, and metrics according to data requirements.
 
-**Chuyển Flowable thành Observable mà quên mất demand.** Khi chuyển đổi, downstream Observable không còn gửi request. Đánh giá lại tốc độ nguồn và hàng đợi phía sau.
+**Converting Flowable to Observable and forgetting about demand.** Once converted, the downstream Observable no longer sends requests. Re-evaluate the source rate and downstream queues.
 
-**Bỏ qua nhánh empty của Maybe.** Nếu caller cần một kết quả bắt buộc, phải xử lý empty bằng giá trị mặc định, fallback hoặc lỗi miền.
+**Ignoring the empty branch of Maybe.** If the caller requires a mandatory result, empty must be handled with a default value, fallback, or domain error.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercise
 
-Một dịch vụ thương mại điện tử có các API sau:
+An e-commerce service has the following APIs:
 
-- Luồng sự kiện đơn hàng mới phát liên tục.
-- Truy vấn chi tiết một khách hàng phải trả đúng một bản ghi hoặc lỗi nếu không tồn tại.
-- Truy vấn ảnh đại diện có thể không có dữ liệu.
-- Gửi email xác nhận chỉ cần biết hoàn tất hay thất bại.
-- Một SDK cũ phát callback nhanh và không hỗ trợ request(n).
+- A stream of new order events emitting continuously.
+- A customer detail query that must return exactly one record or error if it does not exist.
+- An avatar query that may have no data.
+- Sending a confirmation email that only needs to know success or failure.
+- A legacy SDK that fires callbacks rapidly and does not support request(n).
 
-Hãy chọn kiểu RxJava cho từng API và giải thích:
+Choose an RxJava type for each API and explain:
 
-1. Vì sao luồng đơn hàng nên dùng Flowable nếu downstream cần điều tiết demand?
-2. Khi nào Observable vẫn là lựa chọn chấp nhận được cho sự kiện giao diện?
-3. Vì sao Single phù hợp với truy vấn khách hàng bắt buộc?
-4. Vì sao Maybe diễn đạt tốt hơn null cho ảnh đại diện không tồn tại?
-5. Vì sao gửi email có thể trả Completable?
-6. Khi chuyển callback SDK thành Flowable, nên chọn BUFFER, DROP, LATEST hay ERROR? Nêu rõ yêu cầu nghiệp vụ quyết định lựa chọn.
-7. Nếu mỗi đơn hàng cần tra cứu khách hàng bằng Single rồi gửi email bằng Completable, hãy phác thảo pipeline dùng flatMapSingle và andThen.
-8. Viết kiểm thử cho một Flowable tôn trọng request, một Maybe empty và một Completable phát lỗi.
+1. Why should the order stream use Flowable if downstream needs to regulate demand?
+2. When is Observable still an acceptable choice for UI events?
+3. Why is Single suitable for the mandatory customer query?
+4. Why does Maybe express a missing avatar better than null?
+5. Why can sending an email return Completable?
+6. When converting the SDK callback to Flowable, should you choose BUFFER, DROP, LATEST, or ERROR? State the business requirements that determine the choice.
+7. If each order needs to look up the customer with a Single and then send an email with a Completable, sketch a pipeline using flatMapSingle and andThen.
+8. Write tests for a Flowable that respects requests, an empty Maybe, and an erroring Completable.
 
-Một thiết kế tốt phải làm rõ cardinality, chính sách backpressure, ý nghĩa của kết quả rỗng và ai chịu trách nhiệm xử lý lỗi. Không có một kiểu duy nhất phù hợp với mọi nguồn; hãy để hợp đồng dữ liệu dẫn dắt lựa chọn.
+A good design must clarify cardinality, backpressure policy, the meaning of an empty result, and who is responsible for error handling. There is no single type that fits every source; let the data contract guide the choice.
 
-## Kết luận
+## Conclusion
 
-Observable và Flowable phát không hoặc nhiều phần tử; Flowable hỗ trợ backpressure theo Reactive Streams còn Observable thì không. Single diễn đạt một giá trị bắt buộc, Maybe diễn đạt không hoặc một giá trị, và Completable chỉ báo hoàn tất hoặc lỗi. Chọn đúng kiểu giúp API thể hiện rõ cardinality, cách xử lý dữ liệu vắng mặt và khả năng điều tiết nguồn. Khi ghép các kiểu trong pipeline, hãy giữ hợp đồng cụ thể, xử lý lỗi và kiểm thử cả dữ liệu lẫn demand bằng TestObserver hoặc TestSubscriber.
+Observable and Flowable emit zero or more elements; Flowable supports Reactive Streams backpressure whereas Observable does not. Single expresses one required value, Maybe expresses zero or one value, and Completable only reports completion or error. Choosing the right type lets an API clearly express cardinality, how absent data is handled, and how the source can be throttled. When combining types in a pipeline, keep contracts specific, handle errors, and test both data and demand with TestObserver or TestSubscriber.

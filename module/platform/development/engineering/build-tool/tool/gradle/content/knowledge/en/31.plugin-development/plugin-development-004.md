@@ -1,46 +1,46 @@
-# Thiết kế extension có kiểu bằng managed properties
+# Designing Typed Extensions with Managed Properties
 
-**Chủ đề:** Build Tool Gradle  
-**Nhóm kiến thức:** Phát triển plugin
+**Topic:** Build Tool Gradle  
+**Knowledge Group:** Plugin Development
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế một **plugin extension có kiểu** để người dùng cấu hình trong Groovy DSL mà không dựa vào các map hay extra properties động.
-2. Giải thích ý nghĩa và điểm khác nhau của **Provider<T>**, **Property<T>**, **ListProperty<T>**, **SetProperty<T>**, **MapProperty<K,V>**, **RegularFileProperty**, **DirectoryProperty** và **ConfigurableFileCollection**.
-3. Khai báo **Gradle-managed type** bằng một interface hoặc abstract class có các JavaBeans getter như **Property<String> getMessage()**, để Gradle tự cung cấp implementation.
-4. Tạo extension bằng **project.getExtensions().create(...)**, đặt defaults bằng **convention(...)**, cho phép người dùng ghi đè bằng **set(...)**.
-5. Nối extension sang một custom task bằng **task.getX().set(extension.getX())**, giữ Provider lười thay vì gọi **get()** quá sớm hoặc dùng **afterEvaluate**.
-6. Mô hình hóa task inputs/outputs với **@Input**, **@InputFile**, **@InputFiles**, **@OutputFile**, **@OutputDirectory** và các annotations liên quan, tránh làm Gradle hiểu nhầm giá trị/caching.
-7. Viết được một **binary Gradle plugin bằng Java 17** và cung cấp Groovy DSL consumer có thể chạy, sinh file UTF-8 với nội dung xác định.
-8. Chạy một chương trình Java 17 nhỏ bằng **javac/java** để xác minh chính xác nội dung artifact mà plugin tạo.
-9. Kiểm tra thay đổi cấu hình qua **-P**, lựa chọn convention, set, Provider.map, finalization, xử lý optional inputs và báo lỗi rõ ràng.
-10. Viết **functional test** cho plugin bằng **Gradle TestKit + JUnit Jupiter**, kiểm tra plugin ID, typed DSL, task outcome và nội dung output.
-11. Giải thích liên hệ giữa managed properties, **UP-TO-DATE**, **FROM-CACHE** và **Configuration Cache** mà không nhầm các cơ chế này là một.
-12. Chẩn đoán các lỗi thường gặp: abstract getter không hợp lệ, missing value, kiểu file không đúng, afterEvaluate/get sớm, input không được theo dõi và Project reference trong task action.
+1. Design a **typed plugin extension** for users to configure in the Groovy DSL without relying on maps or dynamic extra properties.
+2. Explain the purpose and differences among **Provider<T>**, **Property<T>**, **ListProperty<T>**, **SetProperty<T>**, **MapProperty<K,V>**, **RegularFileProperty**, **DirectoryProperty**, and **ConfigurableFileCollection**.
+3. Declare a **Gradle-managed type** using an interface or abstract class with JavaBeans getters like **Property<String> getMessage()**, so Gradle provides the implementation automatically.
+4. Create an extension using **project.getExtensions().create(...)**, set defaults with **convention(...)**, and allow user overrides with **set(...)**.
+5. Wire an extension to a custom task with **task.getX().set(extension.getX())**, keeping Providers lazy instead of calling **get()** early or using **afterEvaluate**.
+6. Model task inputs/outputs with **@Input**, **@InputFile**, **@InputFiles**, **@OutputFile**, **@OutputDirectory**, and related annotations, avoiding misleading Gradle on values/caching.
+7. Write a **binary Gradle plugin in Java 17** and provide a runnable Groovy DSL consumer generating a UTF-8 file with deterministic content.
+8. Run a small Java 17 program with **javac/java** to verify the exact artifact content produced by the plugin.
+9. Test configuration changes via **-P**, choosing among convention, set, Provider.map, finalization, handling optional inputs, and reporting clear errors.
+10. Write a **functional test** for the plugin using **Gradle TestKit + JUnit Jupiter**, verifying the plugin ID, typed DSL, task outcome, and output content.
+11. Explain the relationship among managed properties, **UP-TO-DATE**, **FROM-CACHE**, and the **Configuration Cache** without conflating these mechanisms.
+12. Diagnose common errors: invalid abstract getters, missing values, incorrect file types, `afterEvaluate`/early `get()`, untracked inputs, and `Project` references inside task actions.
 
-**Nguyên lý cốt lõi:** Extension là **hợp đồng cấu hình**, task là **đơn vị thực thi**, còn Provider/Property là **kênh truyền dữ liệu có kiểu và lười**. Plugin nối extension properties tới task properties. Gradle nhìn thấy đúng task inputs/outputs để quyết định có phải chạy lại task không. Không dùng extension như nơi thực hiện I/O hoặc đọc Project model trong @TaskAction.
+**Core Principle:** An extension is the **configuration contract**, a task is the **execution unit**, and a Provider/Property is the **typed, lazy data channel**. The plugin wires extension properties to task properties. Gradle inspects the declared task inputs/outputs to decide whether the task must re-run. Never use an extension to perform I/O or read the Project model inside `@TaskAction`.
 
-## 1. Tại sao cần extension có kiểu?
+## 1. Why do we need typed extensions?
 
-Một Gradle plugin thường phải cho người sử dụng đặt tên, bật/tắt tính năng, truyền danh sách, file đầu ra hoặc metadata. Một thiết kế cũ có thể dựa vào extra properties:
+A Gradle plugin often needs users to specify names, toggle features, pass lists, output files, or metadata. An older design might rely on extra properties:
 
 ~~~groovy
-// Anti-pattern: cấu hình kiểu động, khó kiểm tra và không lazy.
+// Anti-pattern: dynamic configuration, hard to validate and not lazy.
 ext.greetingMessage = 'Hello'
 ext.greetingEnabled = 'false'
 ext.greetingOutput = 'build/greeting.txt'
 ~~~
 
-Những giá trị này thiếu hợp đồng kiểu rõ ràng:
-- 'false' là một **String**, không phải Boolean.
-- Path là một String, không mang Provider/Gradle layout semantics.
-- Tên property sai có thể chỉ bị phát hiện khi task chạy.
-- Giá trị mặc định, validation, tài liệu và khả năng dùng Provider đều phải tự viết.
-- Nếu plugin đọc extra property ngay trong apply(), nó có thể đọc trước khi build script cấu hình xong.
+These values lack a clear type contract:
+- `'false'` is a **String**, not a Boolean.
+- The path is a String, carrying no Provider/Gradle layout semantics.
+- A misspelled property name may only be caught when the task runs.
+- Defaults, validation, documentation, and Provider support must all be hand-rolled.
+- If the plugin reads an extra property immediately inside `apply()`, it may read it before the build script finishes configuring.
 
-Một typed extension cho phép:
+A typed extension enables:
 
 ~~~groovy
 greeting {
@@ -53,11 +53,11 @@ greeting {
 }
 ~~~
 
-Trong đó message và recipient có kiểu Property<String>, uppercase là Property<Boolean>, tags là ListProperty<String>, metadata là MapProperty<String,String>, outputFile là RegularFileProperty.
+Here `message` and `recipient` have type `Property<String>`, `uppercase` is `Property<Boolean>`, `tags` is `ListProperty<String>`, `metadata` is `MapProperty<String,String>`, and `outputFile` is `RegularFileProperty`.
 
-**Giá trị của mô hình có kiểu:** API dễ khám phá, dễ test, nhận Provider values, đưa ra default, phân biệt file với directory, và giúp Gradle biết khi nào công việc cần thực thi.
+**Value of a typed model:** The API is discoverable, testable, accepts Provider values, provides defaults, distinguishes files from directories, and tells Gradle when work must execute.
 
-### 1.1. Ba lớp trách nhiệm
+### 1.1. Three layers of responsibility
 
 ~~~text
 build.gradle (consumer)
@@ -66,41 +66,41 @@ build.gradle (consumer)
 greeting { message.set(...); outputFile.set(...) }
      |
      v
-GreetingExtension                    ← MODEL CẤU HÌNH
+GreetingExtension                    <- CONFIGURATION MODEL
      | Property<String>
      | ListProperty<String>
      | MapProperty<String,String>
      | RegularFileProperty
      |
-     | set(Provider), không gọi get quá sớm
+     | set(Provider), do not call get prematurely
      v
-GenerateGreetingTask                 ← MODEL THỰC THI
+GenerateGreetingTask                 <- EXECUTION MODEL
      | @Input, @OutputFile
      | @TaskAction
      v
-build/generated/greeting.txt         ← ARTIFACT OUTPUT
+build/generated/greeting.txt         <- OUTPUT ARTIFACT
 ~~~
 
-Plugin.apply(Project) chỉ tạo extension, đặt conventions và đăng ký task. I/O thật diễn ra trong task action ở execution phase, không phải lúc plugin được apply.
+`Plugin.apply(Project)` only creates the extension, sets conventions, and registers tasks. Real I/O happens in the task action during the execution phase, not when the plugin is applied.
 
-### 1.2. Extension không phải task
+### 1.2. An extension is not a task
 
-| Thành phần | Vai trò | Hành động nên làm |
+| Component | Role | Appropriate action |
 |---|---|---|
-| **Extension** | Hợp đồng cấu hình công khai | Expose managed getters |
-| **Plugin<Project>** | Thiết lập model và wiring | extensions.create, tasks.register |
-| **Custom task** | Thực hiện công việc | @Input/@Output, @TaskAction |
-| **Provider** | Truyền value có thể tính sau | map, flatMap, set(Provider) |
-| **Build script** | Consumer chọn cấu hình | message.set(...), outputFile.set(...) |
-| **Gradle task engine** | Quyết định task cần thực thi không | Dựa trên inputs/outputs và cache |
+| **Extension** | Public configuration contract | Expose managed getters |
+| **Plugin<Project>** | Model setup and wiring | `extensions.create`, `tasks.register` |
+| **Custom task** | Perform work | `@Input`/`@Output`, `@TaskAction` |
+| **Provider** | Pass values computable later | `map`, `flatMap`, `set(Provider)` |
+| **Build script** | Consumer selects configuration | `message.set(...)`, `outputFile.set(...)` |
+| **Gradle task engine** | Decides whether task needs execution | Based on inputs/outputs and cache |
 
-Không lấy việc một extension có kiểu làm bằng chứng task tự trở thành cacheable: **task type vẫn phải công bố đầu vào/đầu ra đúng**.
+Do not treat having a typed extension as proof that a task automatically becomes cacheable: **the task type must still declare accurate inputs and outputs**.
 
-## 2. Provider và Property khác nhau thế nào?
+## 2. How do Provider and Property differ?
 
-### 2.1. Provider<T> — giá trị chỉ đọc
+### 2.1. Provider<T> — read-only value
 
-Provider<T> đại diện một value có thể chưa được tính ngay, ví dụ Gradle project property:
+`Provider<T>` represents a value that may not be computed yet, such as a Gradle project property:
 
 ~~~groovy
 def receiverProvider = providers.gradleProperty('recipientName')
@@ -113,21 +113,21 @@ tasks.register('showReceiver') {
 }
 ~~~
 
-Nếu invocation có **-PrecipientName=Lan**, task in Lan. Nếu không có property ấy, nó in Mai.
+If the invocation passes **-PrecipientName=Lan**, the task prints `Lan`. Without that property, it prints `Mai`.
 
-**Điều cần nhớ:** Provider.get() lấy value. Trong task action khi value sẵn sàng, đó là hợp lý. Trong Plugin.apply() để lấy file do task khác chưa sinh thì thường là quá sớm.
+**Key takeaway:** `Provider.get()` retrieves the value. Inside a task action when the value is ready, that is appropriate. Inside `Plugin.apply()` to fetch a file not yet generated by another task is usually too early.
 
-### 2.2. Property<T> — vừa có thể cấu hình vừa là Provider
+### 2.2. Property<T> — both configurable and a Provider
 
-Property<T> hỗ trợ:
-- **set(value)**: đặt explicit value.
-- **set(provider)**: kết nối lazy tới nguồn khác.
+`Property<T>` supports:
+- **set(value)**: sets an explicit value.
+- **set(provider)**: lazily links to another source.
 - **convention(value/provider)**: fallback.
-- **get()**: query value khi cần.
-- **isPresent()** và **getOrElse(...)**: xử lý absence.
-- **finalizeValue()**, **finalizeValueOnRead()**, **disallowChanges()**: khóa hoặc chốt cấu hình có kiểm soát.
+- **get()**: queries the value when needed.
+- **isPresent()** and **getOrElse(...)**: handles absence.
+- **finalizeValue()**, **finalizeValueOnRead()**, **disallowChanges()**: locks or finalizes configuration in a controlled way.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 def title = objects.property(String)
@@ -135,45 +135,45 @@ title.convention('Untitled')
 title.set(providers.gradleProperty('documentTitle').orElse('Hello'))
 ~~~
 
-Nếu không có documentTitle, title là Hello vì **set(Provider)** đã đặt explicit nguồn value; convention Untitled không được dùng.
+If `documentTitle` is absent, `title` is `Hello` because **set(Provider)** set an explicit value source; the convention `Untitled` is not used.
 
-### 2.3. convention và set không giống nhau
+### 2.3. convention and set are not the same
 
-| API | Ý nghĩa | Override |
+| API | Meaning | Override |
 |---|---|---|
-| **convention('Hello')** | Default khi chưa cấu hình explicit | set(...) sẽ thắng |
-| **set('Hi')** | Giá trị tường minh | set khác có thể thay nếu chưa finalized |
-| **set(provider)** | Nguồn tính lười | Không cần lấy value ngay |
-| **finalizeValue()** | Query và khóa value ngay | Không thay được sau đó |
-| **finalizeValueOnRead()** | Query lần đầu rồi khóa | Không thay được sau lần đọc |
-| **disallowChanges()** | Ngăn thay đổi state | Không nên dùng trước khi consumer cấu hình |
+| **convention('Hello')** | Default when not explicitly configured | `set(...)` wins |
+| **set('Hi')** | Explicit value | Another `set` can replace it if not finalized |
+| **set(provider)** | Lazy computation source | No need to evaluate immediately |
+| **finalizeValue()** | Queries and locks value immediately | Cannot be changed afterward |
+| **finalizeValueOnRead()** | Queries on first read, then locks | Cannot be changed after first read |
+| **disallowChanges()** | Prevents state mutations | Should not be called before consumer configures |
 
-Plugin thường đặt **convention**; consumer build.gradle đặt **set**. Nếu plugin finalize extension ngay trong apply(), block greeting bên dưới plugins block có thể báo lỗi không cho sửa value.
+Plugins normally set **convention**; consumer `build.gradle` calls **set**. If a plugin finalizes the extension inside `apply()`, a `greeting` block below the `plugins` block may fail when trying to modify the value.
 
 ### 2.4. Collection properties
 
-| Kiểu | Nội dung | Ví dụ |
+| Type | Content | Example |
 |---|---|---|
-| Property<String> | Một chuỗi | message |
-| Property<Boolean> | True/false | uppercase |
-| Property<Integer> | Số nguyên wrapper | retryCount |
-| ListProperty<String> | Danh sách có thứ tự | tags |
-| SetProperty<String> | Tập giá trị duy nhất | modules |
-| MapProperty<String,String> | Key-value có kiểu | metadata |
-| RegularFileProperty | Một file | outputFile |
-| DirectoryProperty | Một directory | generatedDir |
-| ConfigurableFileCollection | Tập file và quan hệ producer | sourceFiles |
+| `Property<String>` | Single string | `message` |
+| `Property<Boolean>` | True/false | `uppercase` |
+| `Property<Integer>` | Wrapper integer | `retryCount` |
+| `ListProperty<String>` | Ordered list | `tags` |
+| `SetProperty<String>` | Set of unique values | `modules` |
+| `MapProperty<String,String>` | Typed key-value map | `metadata` |
+| `RegularFileProperty` | Single file | `outputFile` |
+| `DirectoryProperty` | Single directory | `generatedDir` |
+| `ConfigurableFileCollection` | Collection of files and producer relationships | `sourceFiles` |
 
-Java generics không dùng kiểu primitive: **Property<Boolean>**, không phải Property<boolean>.
+Java generics cannot use primitive types: **Property<Boolean>**, not `Property<boolean>`.
 
-Trong collection property:
-- **set(...)** đặt cả list/map mới.
-- **add/addAll** có thể thêm phần tử trong ListProperty/SetProperty.
-- **put/putAll** có thể cập nhật MapProperty.
-- **convention(...)** vẫn là default, bị explicit state override.
-- Với output bytes deterministic, đừng dựa vào iteration order không được bảo đảm của Map/Set: cần sắp xếp keys/elements theo một quy tắc ổn định.
+For collection properties:
+- **set(...)** sets an entire new list/map.
+- **add/addAll** can append elements in `ListProperty`/`SetProperty`.
+- **put/putAll** can update `MapProperty`.
+- **convention(...)** remains a default, overridden by explicit state.
+- For deterministic output bytes, do not rely on unguaranteed iteration order of `Map`/`Set`: sort keys/elements by a stable rule.
 
-### 2.5. Provider.map và flatMap
+### 2.5. Provider.map and flatMap
 
 ~~~groovy
 def name = providers.gradleProperty('recipientName')
@@ -181,7 +181,7 @@ def name = providers.gradleProperty('recipientName')
 def normalized = name.map { it.strip() }
 ~~~
 
-map tạo Provider được biến đổi **khi giá trị cần được query**. Nếu transformation trả một Provider khác, dùng flatMap thay vì Provider<Provider<T>>:
+`map` creates a Provider transformed **when the value needs to be queried**. If the transformation returns another Provider, use `flatMap` instead of `Provider<Provider<T>>`:
 
 ~~~groovy
 def mode = providers.gradleProperty('mode').orElse('dev')
@@ -190,13 +190,13 @@ def label = mode.flatMap { value ->
 }
 ~~~
 
-Hai đoạn trên là snippets minh họa, không cần chèn vào build.gradle của lab. Chúng cho thấy công thức xử lý giá trị nằm ở **Provider graph**, không nhất thiết phải tính ngay lúc plugin áp dụng.
+The two snippets above are illustrative and do not need to be pasted into the lab's `build.gradle`. They show that value transformation lives in the **Provider graph**, without having to be evaluated when the plugin is applied.
 
-## 3. Managed type và JavaBeans abstract getters
+## 3. Managed types and JavaBeans abstract getters
 
-Gradle có thể tự tạo implementation cho một interface/abstract class có các getter managed được công nhận.
+Gradle can automatically generate an implementation for an interface/abstract class containing recognized managed getters.
 
-**Mẫu đúng:**
+**Correct pattern:**
 
 ~~~java
 import org.gradle.api.provider.Property;
@@ -206,27 +206,27 @@ public abstract class GreetingExtension {
 }
 ~~~
 
-Getter tên **getMessage** theo JavaBeans convention, trả một supported managed property type, có visibility public/protected và không cần setter String riêng.
+The getter named **getMessage** follows JavaBeans convention, returns a supported managed property type, has public/protected visibility, and needs no separate String setter.
 
-**Mẫu sai:**
+**Incorrect pattern:**
 
 ~~~java
-// Không phải một JavaBeans managed getter:
+// Not a JavaBeans managed getter:
 public abstract Property<String> message();
 ~~~
 
-Với các managed property getters, Gradle dùng generated/decorated implementation và tự khởi tạo Property objects. Không tự new một abstract extension hoặc tự xây những Property getters bằng null placeholders.
+For managed property getters, Gradle uses a generated/decorated implementation and automatically initializes `Property` objects. Do not manually instantiate an abstract extension with `new` or stub `Property` getters with null placeholders.
 
-### 3.1. Extension được đăng ký thế nào?
+### 3.1. How is an extension registered?
 
-Trong Plugin<Project>.apply:
+In `Plugin<Project>.apply`:
 
 ~~~java
 GreetingExtension extension = project.getExtensions()
         .create("greeting", GreetingExtension.class);
 ~~~
 
-Sau khi plugin được áp, consumer dùng:
+After the plugin is applied, consumers use:
 
 ~~~groovy
 greeting {
@@ -234,39 +234,39 @@ greeting {
 }
 ~~~
 
-Tên **greeting** đến từ tham số đầu tiên của extensions.create. Nó cần không trùng tên extensions do các plugins khác đã đăng ký.
+The name **greeting** comes from the first parameter of `extensions.create`. It must not collide with extension names registered by other plugins.
 
-### 3.2. Không cần setter kiểu cũ
+### 3.2. No legacy-style setters needed
 
 ~~~java
-// Không tự thêm setter này vào managed type:
+// Do not add this setter manually to a managed type:
 public void setMessage(String value) {
     // ...
 }
 ~~~
 
-Consumer gọi **getMessage().set(...)** hoặc thuộc tính tương ứng trong Groovy DSL. Nếu cần giữ public API cũ, hãy có migration/deprecation plan thay vì ghép setters cũ làm Gradle không nhận dạng managed type.
+Consumers call **getMessage().set(...)** or the corresponding property in the Groovy DSL. If maintaining an old public API is necessary, establish a migration/deprecation plan instead of bolting on legacy setters that prevent Gradle from recognizing the managed type.
 
-### 3.3. Khi nào dùng ObjectFactory?
+### 3.3. When to use ObjectFactory?
 
-Với managed extension abstract getters, **extensions.create** đủ để Gradle tạo object. ObjectFactory vẫn hữu ích khi:
-- Cần tạo Property thủ công trong một class không managed.
-- Cần objects.newInstance để tạo object có constructor injection.
-- Cần domainObjectContainer cho nhiều đối tượng có tên.
-- Cần cấu hình nested object phức tạp hoặc file collection theo model riêng.
+For managed extension abstract getters, **extensions.create** suffices for Gradle to create the object. `ObjectFactory` remains useful when:
+- You need to create a `Property` manually inside a non-managed class.
+- You need `objects.newInstance` to create an object with constructor injection.
+- You need a `domainObjectContainer` for multiple named objects.
+- You need to configure complex nested objects or file collections in custom models.
 
-Ví dụ tạo property thủ công:
+Example creating a property manually:
 
 ~~~groovy
 def name = objects.property(String)
 name.convention('Gradle')
 ~~~
 
-**Đây là một lựa chọn cho build logic**, không phải lý do tự viết Property field và setters trong abstract managed extension.
+**This is an option for build logic**, not a reason to write manual `Property` fields and setters inside an abstract managed extension.
 
-## 4. Bí quyết thiết kế: nối extension với task mà không gọi get sớm
+## 4. Design secret: wiring an extension to a task without calling get early
 
-Hình dung:
+Picture this:
 
 ~~~text
 GreetingExtension.message  : Property<String>
@@ -275,28 +275,28 @@ GreetingExtension.message  : Property<String>
                 v
 GenerateGreetingTask.message: @Input Property<String>
                 |
-                | Gradle query lúc task cần value
+                | Gradle queries when task needs value
                 v
 Generated output text
 ~~~
 
-**Đúng:**
+**Right:**
 
 ~~~java
 task.getMessage().set(extension.getMessage());
 ~~~
 
-**Kém:**
+**Poor:**
 
 ~~~java
 task.getMessage().set(extension.getMessage().get());
 ~~~
 
-Phiên bản thứ hai đọc value tại thời điểm configuration; có thể đóng băng default trước khi consumer cấu hình, hoặc fail nếu Provider chưa có value. Phiên bản đầu giữ value relationship tới lúc Gradle cần.
+The second version reads the value during configuration; it can freeze the default before the consumer configures it, or fail if the Provider has no value yet. The first keeps the value relationship intact until Gradle needs it.
 
-### 4.1. Không cần afterEvaluate
+### 4.1. No need for afterEvaluate
 
-Một code smell:
+A code smell:
 
 ~~~groovy
 afterEvaluate {
@@ -305,36 +305,36 @@ afterEvaluate {
 }
 ~~~
 
-- Callback chạy muộn nhưng vẫn ở configuration phase.
-- getByName có thể eager-realize task.
-- get() lấy value sớm và khó truyền Provider.
-- Plugin phụ thuộc thứ tự áp dụng/cấu hình.
+- The callback runs late yet still in the configuration phase.
+- `getByName` can eagerly realize the task.
+- `get()` fetches the value early and breaks Provider propagation.
+- The plugin becomes dependent on application/configuration order.
 
-Dùng tasks.register và **set(Provider)** đã diễn đạt đúng quan hệ.
+Using `tasks.register` and **set(Provider)** already expresses the relationship properly.
 
-### 4.2. Extension @Input không thay task @Input
+### 4.2. Extension @Input does not replace task @Input
 
-Extension là model cấu hình. Chỉ đặt @Input trên getter của extension **không bảo đảm** Gradle track một task đang đọc extension qua Project API.
+An extension is a configuration model. Putting `@Input` solely on an extension getter **does not guarantee** Gradle tracks a task reading that extension via the Project API.
 
-Custom task phải có managed getter gắn **@Input** hoặc input annotation phù hợp. Plugin nối extension provider tới task property. Đây mới là contract mà up-to-date check và caching cần.
+The custom task must have managed getters annotated with **@Input** or the appropriate input annotation. The plugin wires the extension provider to the task property. That is the contract required by up-to-date checks and caching.
 
-## 5. Bài lab: binary plugin Java 17, consumer Groovy DSL
+## 5. Lab: Java 17 binary plugin, Groovy DSL consumer
 
-Bài lab tạo một Gradle plugin tên **com.example.typed-greeting**. Plugin expose typed extension và task generateGreeting. Task ghi file UTF-8 có 3 dòng cố định, sử dụng message, recipient, uppercase, tags, metadata và outputFile.
+The lab creates a Gradle plugin named **com.example.typed-greeting**. The plugin exposes a typed extension and a `generateGreeting` task. The task writes a UTF-8 file with 3 fixed lines using `message`, `recipient`, `uppercase`, `tags`, `metadata`, and `outputFile`.
 
-**Không cần server, secrets hay external library cho logic plugin.** Phần functional test tùy chọn dùng JUnit Jupiter.
+**No server, secrets, or external libraries are needed for the plugin logic.** Optional functional tests use JUnit Jupiter.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory structure
 
 ~~~text
 typed-extension-lab/
 ├── settings.gradle
 ├── build.gradle
-├── gradlew                       # khi đã tạo Wrapper
+├── gradlew                       # once Wrapper is generated
 ├── gradlew.bat
 ├── gradle/wrapper/...
 ├── src/main/java/demo/
-│   └── ReadGreeting.java        # kiểm tra artifact bằng javac/java
+│   └── ReadGreeting.java        # verifies artifact with javac/java
 └── build-logic/
     ├── settings.gradle
     ├── build.gradle
@@ -347,10 +347,10 @@ typed-extension-lab/
             └── GreetingPluginFunctionalTest.java
 ~~~
 
-- **build-logic** là một included build riêng chuyên biên dịch plugin.
-- **Root build.gradle** tiêu thụ plugin qua plugins DSL.
-- **ReadGreeting.java** là chương trình Java thuần, không chứa Gradle API imports.
-- Cần JDK 17 và Gradle version tương thích; dùng Wrapper đã được tạo/commit trong project hoặc chạy gradle wrapper bằng Gradle đã cài trước.
+- **build-logic** is a separate included build dedicated to compiling the plugin.
+- **Root build.gradle** consumes the plugin via the plugins DSL.
+- **ReadGreeting.java** is a pure Java program containing no Gradle API imports.
+- Requires JDK 17 and a compatible Gradle version; use a Wrapper already generated/committed in the project or run `gradle wrapper` with a pre-installed Gradle.
 
 ### 5.2. Root settings.gradle
 
@@ -362,7 +362,7 @@ pluginManagement {
 rootProject.name = 'typed-extension-lab'
 ~~~
 
-Lệnh pluginManagement.includeBuild làm plugin binary ở build-logic khả dụng cho plugins block của root. Không dùng include('build-logic') như một subproject thông thường.
+`pluginManagement.includeBuild` makes the binary plugin in `build-logic` available to the root's `plugins` block. Do not use `include('build-logic')` as a normal subproject.
 
 ### 5.3. build-logic/settings.gradle
 
@@ -400,7 +400,7 @@ gradlePlugin {
     }
 }
 
-// Phục vụ TestKit/JUnit test ở phần sau.
+// For TestKit/JUnit tests in the later section.
 dependencies {
     testImplementation platform('org.junit:junit-bom:5.10.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'
@@ -412,7 +412,7 @@ tasks.named('test') {
 }
 ~~~
 
-**java-gradle-plugin** là Gradle core plugin; nó hỗ trợ đóng gói plugin descriptors và Gradle API classpath. **implementationClass** phải khớp tên Java class. Plugin ID consumer là **com.example.typed-greeting**, không phải tên khai báo typedGreeting.
+**java-gradle-plugin** is a Gradle core plugin; it handles packaging plugin descriptors and the Gradle API classpath. **implementationClass** must match the Java class name. The consumer plugin ID is **com.example.typed-greeting**, not the declaration name `typedGreeting`.
 
 ### 5.5. GreetingExtension.java — public configuration API
 
@@ -442,9 +442,9 @@ public abstract class GreetingExtension {
 }
 ~~~
 
-Đây là **abstract Gradle-managed type**, không có fields/setters/constructor đặc biệt. Gradle tạo implementation. Không cần @Input/@OutputFile trên extension vì extension không thực thi task.
+This is an **abstract Gradle-managed type** with no special fields/setters/constructors. Gradle generates the implementation. No `@Input`/`@OutputFile` annotations are needed on the extension because the extension does not execute a task.
 
-### 5.6. GenerateGreetingTask.java — inputs/outputs có kiểu
+### 5.6. GenerateGreetingTask.java — typed inputs/outputs
 
 **build-logic/src/main/java/com/example/gradle/GenerateGreetingTask.java**
 
@@ -535,20 +535,20 @@ public abstract class GenerateGreetingTask extends DefaultTask {
 }
 ~~~
 
-**Đọc từng phần:**
-1. Các getters là managed task properties do Gradle khởi tạo.
-2. @Input trên **mọi value ảnh hưởng bytes** của output.
-3. @OutputFile trên outputFile để Gradle biết artifact được tạo ở đâu.
-4. @CacheableTask đánh dấu task type có khả năng cache khi outputs deterministic và inputs đầy đủ.
-5. @TaskAction chỉ lấy get() ở execution time.
-6. UTF-8, LF newline và Locale.ROOT giúp output ổn định.
-7. TreeMap sắp xếp metadata keys để serialization deterministic.
-8. Không gọi project.getExtensions() hay chạm Project state trong task action.
-9. Không gọi Files.writeString ở plugin.apply().
+**Reading each part:**
+1. The getters are managed task properties initialized by Gradle.
+2. `@Input` on **every value affecting the output bytes**.
+3. `@OutputFile` on `outputFile` so Gradle knows where the artifact is created.
+4. `@CacheableTask` marks the task type as cacheable when outputs are deterministic and inputs are complete.
+5. `@TaskAction` calls `get()` only at execution time.
+6. UTF-8, LF newline, and `Locale.ROOT` keep output consistent.
+7. `TreeMap` sorts metadata keys so serialization is deterministic.
+8. Does not call `project.getExtensions()` or touch `Project` state inside the task action.
+9. Does not call `Files.writeString` inside `plugin.apply()`.
 
-**Cacheability không tự bật cache:** Muốn nhận FROM-CACHE phải bật build cache và có cache entry phù hợp. UP-TO-DATE có thể hoạt động dù cache tắt.
+**Cacheability does not enable caching automatically:** Receiving `FROM-CACHE` requires the build cache to be enabled and a matching cache entry to exist. `UP-TO-DATE` can still work even when caching is disabled.
 
-### 5.7. GreetingPlugin.java — extension và task wiring
+### 5.7. GreetingPlugin.java — extension and task wiring
 
 **build-logic/src/main/java/com/example/gradle/GreetingPlugin.java**
 
@@ -613,15 +613,15 @@ public final class GreetingPlugin implements Plugin<Project> {
 }
 ~~~
 
-**Trọng tâm của bài học:**
-- extensions.create đăng ký typed extension greeting.
-- convention đặt defaults cho consumer override.
-- tasks.register đăng ký task lazy.
-- Mỗi **task.getX().set(extension.getX())** nối Provider, **không gọi extension.getX().get()**.
-- OutputFile convention dùng buildDirectory Provider, không cố định root disk path.
-- Plugin.apply không tạo file, không đợi afterEvaluate và không gọi task actions.
+**Focus of the lesson:**
+- `extensions.create` registers the typed `greeting` extension.
+- `convention` sets defaults for consumer overrides.
+- `tasks.register` registers the task lazily.
+- Every **`task.getX().set(extension.getX())`** wires the Provider, **without calling `extension.getX().get()`**.
+- `OutputFile` convention uses a `buildDirectory` Provider, not a fixed root disk path.
+- `Plugin.apply` creates no files, does not wait for `afterEvaluate`, and invokes no task actions.
 
-### 5.8. Root build.gradle — consumer Groovy DSL
+### 5.8. Root build.gradle — Groovy DSL consumer
 
 **typed-extension-lab/build.gradle**
 
@@ -633,7 +633,7 @@ plugins {
 greeting {
     message.set('Hello')
 
-    // -PrecipientName=Lan sẽ override default Mai từ Provider.
+    // -PrecipientName=Lan will override default Mai from Provider.
     recipient.set(
         providers.gradleProperty('recipientName').orElse('Mai')
     )
@@ -648,15 +648,15 @@ greeting {
 }
 ~~~
 
-**Lưu ý:**
-- Đây là Gradle **Groovy DSL** dù plugin implementation là **Java 17**.
-- Extension có tên greeting nên block phải đúng tên ấy.
-- getMessage() được Groovy DSL expose dưới short name message.
-- recipient.set(Provider) giữ lazy value từ Gradle property.
-- metadata là MapProperty<String,String>, không phải raw Map thuộc project.ext.
-- Không cần application/java plugin cho root chỉ để chạy generateGreeting.
+**Notes:**
+- This is Gradle **Groovy DSL** even though the plugin implementation is **Java 17**.
+- The extension is named `greeting`, so the block must match that name.
+- `getMessage()` is exposed by the Groovy DSL under the short name `message`.
+- `recipient.set(Provider)` preserves the lazy value from the Gradle property.
+- `metadata` is `MapProperty<String,String>`, not a raw Map on `project.ext`.
+- The root does not need the `application`/`java` plugin just to run `generateGreeting`.
 
-### 5.9. Chạy lab
+### 5.9. Running the lab
 
 Linux/macOS:
 
@@ -670,13 +670,13 @@ Windows PowerShell:
 .\gradlew.bat generateGreeting --console=plain
 ~~~
 
-Khi task thực thi, nó tạo:
+When the task executes, it produces:
 
 ~~~text
 build/generated/greeting.txt
 ~~~
 
-**Nội dung UTF-8 chính xác của file:**
+**Exact UTF-8 content of the file:**
 
 ~~~text
 Hello, Mai!
@@ -684,15 +684,15 @@ tags=gradle,java17
 metadata=kind:lesson;level:basic
 ~~~
 
-Task log của Gradle có thể chứa các dòng khác (tên task, trạng thái UP-TO-DATE, BUILD SUCCESSFUL...), vì vậy không nhầm **nội dung file** với **stdout toàn bộ Gradle invocation**.
+Gradle's task log may include other lines (task name, UP-TO-DATE status, BUILD SUCCESSFUL...), so do not confuse **file content** with **the stdout of the entire Gradle invocation**.
 
-### 5.10. Đổi value qua CLI mà không sửa plugin
+### 5.10. Changing values via CLI without modifying the plugin
 
 ~~~bash
 ./gradlew generateGreeting -PrecipientName=Lan --console=plain
 ~~~
 
-Giá trị Provider từ build.gradle bây giờ là Lan. File trở thành:
+The Provider value from `build.gradle` is now `Lan`. The file becomes:
 
 ~~~text
 Hello, Lan!
@@ -700,13 +700,13 @@ tags=gradle,java17
 metadata=kind:lesson;level:basic
 ~~~
 
-Thay input có thể khiến task thực thi hoặc phục hồi đúng cache output. Không cần sửa Java plugin code hoặc dùng afterEvaluate.
+Changing an input causes the task to execute or restore the matching cached output. There is no need to modify the Java plugin code or use `afterEvaluate`.
 
-Nếu consumer thay recipient.set(Provider) bằng recipient.set('Mai') cố định, -PrecipientName=Lan sẽ **không tự ghi đè** explicit value ấy.
+If the consumer replaces `recipient.set(Provider)` with a fixed `recipient.set('Mai')`, `-PrecipientName=Lan` will **not automatically overwrite** that explicit value.
 
-### 5.11. Thử uppercase
+### 5.11. Testing uppercase
 
-Sửa block greeting trong root build.gradle:
+Edit the `greeting` block in root `build.gradle`:
 
 ~~~groovy
 greeting {
@@ -719,7 +719,7 @@ greeting {
 }
 ~~~
 
-Sau khi chạy task để cập nhật output:
+After running the task to update the output:
 
 ~~~text
 HELLO, MAI!
@@ -727,11 +727,11 @@ tags=gradle,java17
 metadata=kind:lesson;level:basic
 ~~~
 
-Locale.ROOT giúp uppercase ổn định giữa các máy. Sau phép thử, trả uppercase.set(false) và recipient Provider nếu muốn tiếp tục baseline.
+`Locale.ROOT` keeps uppercase consistent across machines. After the experiment, restore `uppercase.set(false)` and the `recipient` Provider if you want to continue with the baseline.
 
-### 5.12. Nếu không đặt block greeting
+### 5.12. Without a greeting block
 
-Chỉ áp plugin:
+Apply only the plugin:
 
 ~~~groovy
 plugins {
@@ -739,7 +739,7 @@ plugins {
 }
 ~~~
 
-Các conventions trong plugin.apply() cho output mặc định:
+The conventions in `plugin.apply()` produce the default output:
 
 ~~~text
 Hello, Gradle!
@@ -747,11 +747,11 @@ tags=general
 metadata=module:demo
 ~~~
 
-Đây là bằng chứng convention chỉ là default, còn set của consumer có thể thay. Nếu plugin ép finalizeValue() trước khi build.gradle cấu hình, việc override sẽ lỗi — vì thế không finalize quá sớm.
+This proves `convention` is merely a default that the consumer's `set` can replace. If the plugin forces `finalizeValue()` before `build.gradle` configures it, overriding will fail—hence do not finalize prematurely.
 
-## 6. Kiểm chứng artifact bằng Java 17 thuần
+## 6. Verifying the artifact with pure Java 17
 
-Gradle plugin classes cần Gradle API để compile; không lấy GreetingPlugin.java chạy độc lập bằng javac/java thiếu Gradle API. Tuy nhiên file text mà plugin tạo có thể được kiểm chứng bằng một chương trình Java 17 nhỏ.
+Gradle plugin classes need the Gradle API to compile; you cannot run `GreetingPlugin.java` standalone with `javac`/`java` lacking the Gradle API. However, the text file generated by the plugin can be verified with a small Java 17 program.
 
 ### 6.1. src/main/java/demo/ReadGreeting.java
 
@@ -782,11 +782,11 @@ public final class ReadGreeting {
 }
 ~~~
 
-Reader không cần Gradle API và chỉ in bytes/text từ file plugin đã tạo.
+The reader requires no Gradle API and simply prints bytes/text from the file created by the plugin.
 
 ### 6.2. Linux/macOS
 
-Khôi phục cấu hình consumer như mục 5.8, rồi:
+Restore the consumer configuration as in section 5.8, then:
 
 ~~~bash
 ./gradlew generateGreeting --console=plain
@@ -797,7 +797,7 @@ java -cp build/manual-classes demo.ReadGreeting \
   build/generated/greeting.txt
 ~~~
 
-**Stdout riêng của Java ReadGreeting.main chính xác:**
+**Exact stdout of Java ReadGreeting.main:**
 
 ~~~text
 Hello, Mai!
@@ -814,19 +814,19 @@ javac -encoding UTF-8 -d build\manual-classes src\main\java\demo\ReadGreeting.ja
 java -cp build\manual-classes demo.ReadGreeting build\generated\greeting.txt
 ~~~
 
-Java reader có cùng ba dòng output. Dấu phân tách classpath không quan trọng ở đây vì -cp chỉ có một thư mục.
+The Java reader produces the same three lines of output. The classpath separator does not matter here because `-cp` has only one directory.
 
-**Không coi việc chạy Reader là một lượt TestKit plugin test:** Reader chỉ kiểm tra kết quả file, TestKit sẽ kiểm tra plugin wiring từ Gradle build tạm.
+**Do not treat running the Reader as a TestKit plugin test:** the Reader only checks the output file, whereas TestKit checks plugin wiring in a temporary Gradle build.
 
-## 7. Kiểu file trong extension: tránh dùng String path
+## 7. File types in extensions: avoid using String paths
 
-Với file input:
+For an input file:
 
 ~~~java
 public abstract RegularFileProperty getSpecFile();
 ~~~
 
-Custom task có getter:
+Custom task has getter:
 
 ~~~java
 @InputFile
@@ -834,22 +834,22 @@ Custom task có getter:
 public abstract RegularFileProperty getSpecFile();
 ~~~
 
-Đoạn này minh họa một task khác, không thuộc GenerateGreetingTask.java. Khi task đọc nội dung spec file, @InputFile giúp Gradle theo dõi **nội dung file**, thay vì chỉ lưu một String filename.
+This snippet illustrates a different task, not `GenerateGreetingTask.java`. When a task reads the contents of a spec file, `@InputFile` helps Gradle track **file contents**, rather than merely storing a String filename.
 
-Với output file:
-- Dùng **@OutputFile RegularFileProperty**.
-- Đặt default với project.layout.buildDirectory.file(...).
-- Ghi file trong @TaskAction.
-- Tránh nhiều tasks cùng sở hữu một file output.
+For output files:
+- Use **@OutputFile RegularFileProperty**.
+- Set default with `project.layout.buildDirectory.file(...)`.
+- Write the file inside `@TaskAction`.
+- Avoid multiple tasks owning the same output file.
 
-Với output directory:
+For an output directory:
 
 ~~~java
 @OutputDirectory
 public abstract DirectoryProperty getGeneratedDirectory();
 ~~~
 
-Với nhiều input files:
+For multiple input files:
 
 ~~~java
 @InputFiles
@@ -857,13 +857,13 @@ Với nhiều input files:
 public abstract ConfigurableFileCollection getSources();
 ~~~
 
-Đây là các getter của **task type**, cần import annotations và class types tương ứng trong file Java thật.
+These are getters of a **task type**, requiring imports of the corresponding annotations and class types in the real Java file.
 
-**Không thể thay tất cả bằng Property<File> hoặc ListProperty<String> paths** mà vẫn mong Gradle hiểu tự động producer dependencies, file snapshots và path normalization.
+**You cannot replace all of them with `Property<File>` or `ListProperty<String>` paths** and still expect Gradle to automatically understand producer dependencies, file snapshots, and path normalization.
 
-## 8. Optional properties và validation
+## 8. Optional properties and validation
 
-Nếu một giá trị thực sự optional:
+If a value is truly optional:
 
 ~~~java
 @Optional
@@ -871,21 +871,21 @@ Nếu một giá trị thực sự optional:
 public abstract Property<String> getDescription();
 ~~~
 
-Task có thể đọc:
+The task can read:
 
 ~~~java
 String description = getDescription().getOrElse("");
 ~~~
 
-**Không gọi get() trên Property vắng value rồi mong nó trả null.** Gradle có thể báo thiếu giá trị.
+**Do not call `get()` on a Property without a value expecting it to return null.** Gradle can throw a missing-value error.
 
-Nếu muốn required value, không đặt convention và cho Gradle/task validation báo thiếu input khi task cần dùng. Với giá trị có default hợp lý, dùng convention để đảm bảo value khả dụng.
+If you want a required value, omit `convention` and let Gradle/task validation report the missing input when the task is needed. For values with reasonable defaults, use `convention` to ensure a value is available.
 
-### 8.1. Domain validation khác type checking
+### 8.1. Domain validation vs. type checking
 
-Typed Property<Integer> chỉ đảm bảo value thuộc loại Integer, không tự đảm bảo số retries nằm trong 0..20.
+A typed `Property<Integer>` only guarantees the value is an `Integer`; it does not automatically enforce that retries are in `0..20`.
 
-Ví dụ task action:
+Example inside a task action:
 
 ~~~java
 int maxRetries = getMaxRetries().get();
@@ -896,11 +896,11 @@ if (maxRetries < 0 || maxRetries > 20) {
 }
 ~~~
 
-Đây là snippet của một task khác; bài lab chính không có maxRetries. Với Provider-based values, đặt domain validation ở điểm có thể query value hợp lệ, không gọi get() hàng loạt trong Plugin.apply() để “kiểm tra sớm” rồi phá laziness.
+This is a snippet from a different task; the main lab has no `maxRetries`. For Provider-based values, place domain validation where the value can be validly queried, rather than calling `get()` en masse inside `Plugin.apply()` to "check early" and break laziness.
 
 ### 8.2. Nested managed configuration
 
-Plugin lớn có thể có các group:
+Large plugins may have groups:
 
 ~~~text
 report {
@@ -911,17 +911,17 @@ report {
 }
 ~~~
 
-Thay raw Map<String,Object> cho group output, có thể dùng một **managed nested type** với Property<String> getFormat() và Property<Boolean> getPrettyPrint().
+Instead of a raw `Map<String,Object>` for the `output` group, you can use a **managed nested type** with `Property<String> getFormat()` and `Property<Boolean> getPrettyPrint()`.
 
-Nếu task cần track object lồng nhau, dùng **@Nested** trên task getter và đảm bảo các nested getters có input annotations phù hợp. Không cho rằng @Nested tự biến bất kỳ object/field nào thành hợp lệ để cache.
+If the task needs to track the nested object, put **@Nested** on the task getter and ensure nested getters have appropriate input annotations. Do not assume `@Nested` automatically makes any arbitrary object/field valid for caching.
 
-Với nhiều đối tượng có tên (dev/staging/prod), cân nhắc **NamedDomainObjectContainer<T>** để có identities và typed configuration actions.
+For multiple named objects (`dev`/`staging`/`prod`), consider **NamedDomainObjectContainer<T>** to get identities and typed configuration actions.
 
-## 9. Functional test cho plugin bằng Gradle TestKit
+## 9. Functional tests for plugins using Gradle TestKit
 
-Gradle TestKit kiểm tra plugin từ góc nhìn người tiêu thụ: nó tạo một Gradle build tạm, áp plugin ID, cấu hình extension, chạy task rồi so output.
+Gradle TestKit tests a plugin from the consumer's perspective: it creates a temporary Gradle build, applies the plugin ID, configures the extension, runs tasks, and compares output.
 
-build-logic/build.gradle ở mục 5.4 đã khai báo JUnit Jupiter và useJUnitPlatform. Gradle Plugin Development Plugin cung cấp TestKit plugin-under-test metadata cần cho **withPluginClasspath()** trong quá trình test.
+`build-logic/build.gradle` in section 5.4 already declared JUnit Jupiter and `useJUnitPlatform`. The Gradle Plugin Development Plugin provides the TestKit plugin-under-test metadata needed for **withPluginClasspath()** during tests.
 
 ### 9.1. GreetingPluginFunctionalTest.java
 
@@ -1006,17 +1006,17 @@ class GreetingPluginFunctionalTest {
 }
 ~~~
 
-**Đây là functional test đầy đủ cho happy path:**
-- @TempDir tạo workspace Gradle tạm.
-- Test tạo settings.gradle và build.gradle như một user.
-- GradleRunner.withPluginClasspath nạp plugin đang được test.
-- Task generateGreeting phải có và thành công.
-- Output file phải khớp chính xác expected UTF-8 string.
-- Không phụ thuộc console logs, vốn có thể khác giữa phiên bản Gradle.
+**This is a complete functional test for the happy path:**
+- `@TempDir` creates a temporary Gradle workspace.
+- The test writes `settings.gradle` and `build.gradle` like a user.
+- `GradleRunner.withPluginClasspath` loads the plugin under test.
+- The `generateGreeting` task must exist and succeed.
+- The output file must match the exact expected UTF-8 string.
+- Does not depend on console logs, which can vary across Gradle versions.
 
-### 9.2. Chạy TestKit
+### 9.2. Running TestKit
 
-Từ project root:
+From the project root:
 
 ~~~bash
 ./gradlew -p build-logic test --console=plain
@@ -1028,51 +1028,51 @@ Windows PowerShell:
 .\gradlew.bat -p build-logic test --console=plain
 ~~~
 
-Chỉ test class cụ thể:
+Run only a specific test class:
 
 ~~~bash
 ./gradlew -p build-logic test \
   --tests "com.example.gradle.GreetingPluginFunctionalTest"
 ~~~
 
-Cần JUnit dependencies đã được resolve và Gradle/JDK tương thích. Nếu TestKit build thất bại, xem stacktrace/test report thay vì xóa assertion hoặc bỏ task type annotations.
+Requires JUnit dependencies to be resolved and compatible Gradle/JDK. If the TestKit build fails, inspect the stacktrace/test report instead of deleting assertions or stripping task type annotations.
 
-### 9.3. Những trường hợp nên test thêm
+### 9.3. Additional cases worth testing
 
-1. Không có greeting block → dùng conventions.
-2. -PrecipientName đổi output khi build script dùng Provider từ property.
-3. uppercase true/false tạo hai output tương ứng.
-4. Sửa một input khiến task out-of-date khi cần.
-5. Chạy lần hai không đổi cho kết quả UP-TO-DATE khi output còn hợp lệ.
-6. Bật build cache và khôi phục output khi cache key phù hợp.
-7. --configuration-cache có thể lưu và reuse configuration.
-8. outputFile thay đổi vẫn có output hợp lệ đúng nơi.
-9. Missing required value báo lỗi rõ.
-10. Metadata map có key insertion order khác nhưng output vẫn deterministic.
-11. Task không ghi file khi chỉ yêu cầu ./gradlew help.
-12. Cấu hình kiểu sai được báo lỗi thay vì silently cast.
+1. No `greeting` block → uses conventions.
+2. `-PrecipientName` changes output when the build script uses a Provider from the property.
+3. `uppercase` true/false produce the two corresponding outputs.
+4. Changing an input makes the task out-of-date when needed.
+5. Second unchanged run yields `UP-TO-DATE` while output remains valid.
+6. Enabling build cache restores output when the cache key matches.
+7. `--configuration-cache` can store and reuse configuration.
+8. Changing `outputFile` still writes valid output at the right location.
+9. Missing required value reports a clear error.
+10. Metadata map with different key insertion order still yields deterministic output.
+11. Task writes no file when only `./gradlew help` is requested.
+12. Wrong-type configuration reports an error rather than silently casting.
 
-Đây là các **gợi ý mở rộng**, không phải mọi test đã được thực thi trong bài học này.
+These are **extension suggestions**, not tests already executed in this lesson.
 
-## 10. Managed properties, UP-TO-DATE và Configuration Cache
+## 10. Managed properties, UP-TO-DATE, and the Configuration Cache
 
-### 10.1. Khi nào Gradle bỏ qua task?
+### 10.1. When does Gradle skip a task?
 
-Task GenerateGreetingTask khai báo mọi value ảnh hưởng output bằng @Input và file bằng @OutputFile. Nếu task đã chạy thành công và inputs/outputs không đổi, task có thể:
+The `GenerateGreetingTask` declares every value affecting output with `@Input` and the file with `@OutputFile`. If the task has already run successfully and inputs/outputs are unchanged, the task can report:
 
 ~~~text
 > Task :generateGreeting UP-TO-DATE
 ~~~
 
-Nếu build cache được bật và cache entry hợp lệ:
+If the build cache is enabled and a valid cache entry exists:
 
 ~~~text
 > Task :generateGreeting FROM-CACHE
 ~~~
 
-**Hai trường hợp đều không chạy lại @TaskAction trong invocation đó.** Chúng khác với việc task executed nhưng vẫn tạo ra file có nội dung giống cũ.
+**In both cases, `@TaskAction` is not re-run in that invocation.** They differ from a task executing yet generating a file with the same content as before.
 
-### 10.2. Thử cache đúng cách
+### 10.2. Testing caching properly
 
 ~~~bash
 ./gradlew generateGreeting --console=plain
@@ -1081,29 +1081,29 @@ Nếu build cache được bật và cache entry hợp lệ:
 ./gradlew generateGreeting --rerun-tasks --no-build-cache --console=plain
 ~~~
 
-- Lượt 1 có thể execute nếu chưa có output.
-- Lượt 2 có thể UP-TO-DATE.
-- --build-cache cho phép cache lookup/store, nhưng không đảm bảo FROM-CACHE.
-- --rerun-tasks ép xử lý task graph thay vì normal up-to-date/cache shortcuts.
-- Các kết quả cụ thể còn phụ thuộc workspace và cache state.
+- Run 1 may execute if no output exists yet.
+- Run 2 may be `UP-TO-DATE`.
+- `--build-cache` enables cache lookup/store, though it does not guarantee `FROM-CACHE`.
+- `--rerun-tasks` forces task graph execution rather than normal up-to-date/cache shortcuts.
+- Exact results also depend on workspace and cache state.
 
-### 10.3. Configuration Cache khác output cache
+### 10.3. Configuration Cache differs from output cache
 
 ~~~bash
 ./gradlew generateGreeting --configuration-cache --console=plain
 ./gradlew generateGreeting --configuration-cache --console=plain
 ~~~
 
-Configuration Cache giảm công việc cấu hình/task graph ở invocation tương thích; nó **không phải** kho chứa greeting.txt. Task vẫn có outcome riêng: executed, UP-TO-DATE, FROM-CACHE hoặc khác.
+The Configuration Cache reduces configuration/task graph work on compatible invocations; it is **not** storage for `greeting.txt`. Tasks still have their own outcomes: executed, `UP-TO-DATE`, `FROM-CACHE`, or otherwise.
 
-Thiết kế task dùng managed @Input/@Output properties và không đọc Project trong task action là một bước quan trọng hướng tới tương thích Configuration Cache.
+Designing tasks with managed `@Input`/`@Output` properties and avoiding reading `Project` inside task actions is an important step toward Configuration Cache compatibility.
 
-**Không thể tuyên bố managed properties tự đảm bảo tương thích:** Các callbacks, build services, classloaders, custom plugins hoặc actions khác vẫn có thể vi phạm yêu cầu Configuration Cache.
+**Never claim managed properties alone guarantee compatibility:** Other callbacks, build services, classloaders, custom plugins, or actions can still violate Configuration Cache requirements.
 
-### 10.4. Project reference trong task action là anti-pattern
+### 10.4. Project references inside a task action are an anti-pattern
 
 ~~~java
-// Không dùng đoạn này trong GenerateGreetingTask.
+// Do not use this in GenerateGreetingTask.
 @TaskAction
 public void badAction() {
     String message = getProject()
@@ -1115,14 +1115,14 @@ public void badAction() {
 }
 ~~~
 
-Task action truy cập Project model ở execution time, không khai báo @Input Property của chính task. Thiết kế tốt hơn là plugin.apply wiring extension Provider vào task @Input property rồi task action chỉ đọc getMessage().get().
+The task action accesses the Project model at execution time without declaring the task's own `@Input` Property. A better design is wiring the extension Provider to the task's `@Input` property in `plugin.apply` and having the task action read only `getMessage().get()`.
 
-### 10.5. Không làm I/O ở Plugin.apply()
+### 10.5. Do not perform I/O inside Plugin.apply()
 
 Anti-pattern:
 
 ~~~java
-// Anti-pattern minh họa:
+// Illustrative anti-pattern:
 public void apply(Project project) {
     java.nio.file.Files.writeString(
             java.nio.file.Path.of("build/greeting.txt"),
@@ -1131,280 +1131,280 @@ public void apply(Project project) {
 }
 ~~~
 
-Ngoài vấn đề checked exception trong snippet này, bản chất còn sai: khi người dùng chạy ./gradlew help, plugin cũng thực hiện side effect. Gradle không thấy task input/output contract. **Phải đưa I/O vào @TaskAction của task có @OutputFile**.
+Beyond the checked exception issue in this snippet, it is fundamentally wrong: even when a user runs `./gradlew help`, the plugin performs a side effect. Gradle sees no task input/output contract. **I/O must live inside `@TaskAction` of a task with `@OutputFile`**.
 
-## 11. Những vấn đề thiết kế API cần cân nhắc
+## 11. API design considerations
 
-### 11.1. Không dùng String path cho mọi loại file
+### 11.1. Do not use String paths for all file types
 
-| Bài toán | Typed API phù hợp |
+| Problem | Appropriate typed API |
 |---|---|
-| Người dùng chọn một input file | RegularFileProperty |
-| Task tạo một output file | @OutputFile RegularFileProperty |
-| Task tạo một output directory | @OutputDirectory DirectoryProperty |
-| Task đọc nhiều input files | @InputFiles ConfigurableFileCollection |
-| Task nhận một chuỗi giá trị | Property<String> |
-| Task nhận danh sách có thứ tự | ListProperty<T> |
-| Task nhận cấu hình key-value | MapProperty<K,V> |
+| User selects an input file | `RegularFileProperty` |
+| Task creates an output file | `@OutputFile RegularFileProperty` |
+| Task creates an output directory | `@OutputDirectory DirectoryProperty` |
+| Task reads multiple input files | `@InputFiles ConfigurableFileCollection` |
+| Task accepts a string value | `Property<String>` |
+| Task accepts an ordered list | `ListProperty<T>` |
+| Task accepts key-value config | `MapProperty<K,V>` |
 
-Đường dẫn có thể được nối bằng project.layout.buildDirectory.file(...) hoặc dir(...). File input cần normalization khi path có ý nghĩa/không có ý nghĩa với kết quả.
+Paths can be constructed via `project.layout.buildDirectory.file(...)` or `dir(...)`. File inputs need normalization depending on whether paths matter or do not matter to the result.
 
-### 11.2. Không finalize extension quá sớm
+### 11.2. Do not finalize extensions too early
 
-Nếu trong Plugin.apply() bạn gọi extension.getMessage().finalizeValue(), consumer chưa cấu hình xong đã bị khóa. Dòng message.set('Hello') trong greeting {} có thể fail.
+If inside `Plugin.apply()` you call `extension.getMessage().finalizeValue()`, the consumer is locked out before finishing configuration. The line `message.set('Hello')` inside `greeting {}` can fail.
 
-Chỉ finalize khi có lý do cần tính bất biến và đúng lifecycle. Gradle đã có cơ chế chốt task property khi task thực thi; đừng dùng finalization để chữa sai lazy wiring.
+Finalize only when immutability is needed at the right lifecycle point. Gradle already finalizes task properties when a task executes; do not use finalization to patch broken lazy wiring.
 
-### 11.3. Validation có kiểu vẫn cần business rules
+### 11.3. Typed validation still needs business rules
 
-Property<Integer> cho retryCount không tự đảm bảo giá trị 0..10. Property<String> cho URL không tự đảm bảo URL hợp lệ. Một plugin production cần validation có thông báo rõ và thời điểm phù hợp.
+`Property<Integer>` for `retryCount` does not guarantee values `0..10`. `Property<String>` for a URL does not guarantee a valid URL. Production plugins need validation with clear messages at the appropriate time.
 
-Nếu Provider value chỉ có khi task được yêu cầu, validate ở task input/action thay vì bắt buộc get() tại configuration time.
+If a Provider value is only available when the task is requested, validate at task input/action time rather than forcing `get()` at configuration time.
 
-### 11.4. Secrets không tự an toàn chỉ vì Property<T>
+### 11.4. Secrets are not automatically safe just by using Property<T>
 
-Managed Property không mã hóa token. Tránh:
-- In secrets vào logger hoặc report.
-- Đưa secret vào cached output.
-- Dùng @CacheableTask cho task có network side effect mà không xem xét.
-- Dùng @Internal để che một value thực sự ảnh hưởng task output, dẫn đến cache không đúng.
+A managed `Property` does not encrypt tokens. Avoid:
+- Printing secrets to loggers or reports.
+- Putting secrets into cached outputs.
+- Marking tasks with network side effects as `@CacheableTask` without review.
+- Using `@Internal` to hide a value that actually affects task output, leading to incorrect caching.
 
-Với credentials, dùng APIs/secret manager đúng môi trường và chính sách cache phù hợp. Một task upload artifact lên remote thường không phải pure deterministic cacheable file-generation task.
+For credentials, use environment-appropriate APIs/secret managers and proper cache policies. A task uploading an artifact remotely is usually not a pure deterministic cacheable file-generation task.
 
-### 11.5. Multi-project và ownership
+### 11.5. Multi-project builds and ownership
 
-Mỗi project có extension và tasks riêng. Nếu app cần artifact từ core, hãy dùng project dependency/outgoing artifact variant. Không lấy project(':core').extensions hoặc project(':core').tasks làm kênh trao đổi state nội bộ. Điều này quan trọng với Isolated Projects và build logic dễ bảo trì.
+Each project has its own extensions and tasks. If `:app` needs an artifact from `:core`, use a project dependency/outgoing artifact variant. Never use `project(':core').extensions` or `project(':core').tasks` as an internal state-sharing channel. This is crucial for Isolated Projects and maintainable build logic.
 
-## 12. Troubleshooting các lỗi thực tế
+## 12. Troubleshooting real-world errors
 
-### Lỗi 1 — Unknown property greeting
+### Error 1 — Unknown property greeting
 
-**Nguyên nhân:** Plugin chưa được áp hoặc extension chưa được đăng ký.
+**Cause:** Plugin not applied or extension not registered.
 
-**Cách xử lý:** Kiểm tra main plugins block, plugin ID và project.extensions.create("greeting", GreetingExtension.class). Không thêm afterEvaluate để chờ một extension không tồn tại.
+**Fix:** Check the main `plugins` block, plugin ID, and `project.extensions.create("greeting", GreetingExtension.class)`. Do not add `afterEvaluate` to wait for a nonexistent extension.
 
-### Lỗi 2 — Plugin with ID com.example.typed-greeting not found
+### Error 2 — Plugin with ID com.example.typed-greeting not found
 
-**Nguyên nhân:** Thiếu pluginManagement.includeBuild('build-logic'), java-gradle-plugin chưa cấu hình, hoặc implementationClass/ID sai.
+**Cause:** Missing `pluginManagement.includeBuild('build-logic')`, `java-gradle-plugin` not configured, or wrong `implementationClass`/ID.
 
-**Cách xử lý:** Kiểm tra root settings.gradle, build-logic/build.gradle và GreetingPlugin.java package. Không tự thêm plugin portal để tìm plugin local chưa được build.
+**Fix:** Check root `settings.gradle`, `build-logic/build.gradle`, and `GreetingPlugin.java` package. Do not add the plugin portal expecting it to find an unbuilt local plugin.
 
-### Lỗi 3 — Could not create an instance of GreetingExtension
+### Error 3 — Could not create an instance of GreetingExtension
 
-**Nguyên nhân:** Managed getter sai JavaBeans convention, kiểu getter không được hỗ trợ hoặc abstract class có abstract method khác mà Gradle không thể implement.
+**Cause:** Managed getter violates JavaBeans convention, unsupported getter type, or abstract class has another abstract method Gradle cannot implement.
 
-**Cách xử lý:** Public abstract getX() với Property/ListProperty/MapProperty/RegularFileProperty; tránh setters và constructors không tương thích. Với constructor injection, dùng @Inject/ObjectFactory đúng API.
+**Fix:** Public abstract `getX()` returning `Property`/`ListProperty`/`MapProperty`/`RegularFileProperty`; avoid incompatible setters and constructors. For constructor injection, use `@Inject`/`ObjectFactory` per API.
 
-### Lỗi 4 — Cannot query value because it has no value available
+### Error 4 — Cannot query value because it has no value available
 
-**Nguyên nhân:** Property chưa được set và không có convention, task gọi get().
+**Cause:** Property was never set and has no convention, and the task calls `get()`.
 
-**Cách xử lý:** Đặt convention nếu có default; nếu required thì thông báo/validation rõ, không tự dùng null.
+**Fix:** Set a convention if there is a default; if required, give clear messaging/validation rather than falling back to null silently.
 
-### Lỗi 5 — Ghi trong greeting {} nhưng task vẫn dùng default
+### Error 5 — Configured in greeting {} yet task still uses default
 
-**Nguyên nhân:** Plugin đã query extension.getMessage().get() quá sớm thay vì set(Provider), hoặc finalize extension trước khi consumer set.
+**Cause:** Plugin queried `extension.getMessage().get()` early instead of `set(Provider)`, or finalized the extension before consumer `set`.
 
-**Cách xử lý:** task.getMessage().set(extension.getMessage()); không cần afterEvaluate.
+**Fix:** `task.getMessage().set(extension.getMessage());` no `afterEvaluate` needed.
 
-### Lỗi 6 — Không thể sửa property sau khi finalized
+### Error 6 — Cannot modify property after it has been finalized
 
-**Nguyên nhân:** finalizeValue/disallowChanges gọi quá sớm.
+**Cause:** `finalizeValue`/`disallowChanges` called too early.
 
-**Cách xử lý:** Để consumer cấu hình trước khi chốt, giữ lazy relationships và dùng conventions.
+**Fix:** Let the consumer configure before finalizing, keep lazy relationships, and use conventions.
 
-### Lỗi 7 — String "false" không hoạt động như Boolean false
+### Error 7 — String "false" does not behave like Boolean false
 
-**Nguyên nhân:** Dynamic map hoặc Groovy coercion bị hiểu sai.
+**Cause:** Dynamic map or misunderstood Groovy coercion.
 
-**Cách xử lý:** Property<Boolean> và uppercase.set(false) với literal Boolean.
+**Fix:** `Property<Boolean>` and `uppercase.set(false)` with a Boolean literal.
 
-### Lỗi 8 — Task báo UP-TO-DATE dù input nghiệp vụ đã đổi
+### Error 8 — Task reports UP-TO-DATE even though business input changed
 
-**Nguyên nhân:** Task không khai báo một value ảnh hưởng output dưới @Input hoặc plugin lưu stale value ở configuration time.
+**Cause:** Task failed to declare an output-affecting value with `@Input` or plugin stored a stale value at configuration time.
 
-**Cách xử lý:** Audit mọi getX() trong @TaskAction, liên kết đúng @Input và Provider wiring.
+**Fix:** Audit every `getX()` inside `@TaskAction`, ensure proper `@Input` and Provider wiring.
 
-### Lỗi 9 — Task luôn chạy lại dù dữ liệu không đổi
+### Error 9 — Task always re-runs even when data is unchanged
 
-**Nguyên nhân:** Inputs nondeterministic, output thiếu @OutputFile, file bị xóa/ghi ngoài Gradle hoặc cache không phù hợp.
+**Cause:** Nondeterministic inputs, output missing `@OutputFile`, file deleted/modified outside Gradle, or unsuitable caching.
 
-**Cách xử lý:** Xem --info logs, outputs, @Input model và các tác nhân bên ngoài; không chỉ ép UP-TO-DATE.
+**Fix:** Check `--info` logs, outputs, `@Input` model, and external factors; do not just force `UP-TO-DATE`.
 
-### Lỗi 10 — Output file ở sai thư mục
+### Error 10 — Output file in the wrong directory
 
-**Nguyên nhân:** Dùng new File("build/...") relative to process working directory hoặc hardcode path.
+**Cause:** Used `new File("build/...")` relative to process working directory or hard-coded a path.
 
-**Cách xử lý:** RegularFileProperty và project.layout.buildDirectory.file(...) để Gradle dùng project layout đúng.
+**Fix:** `RegularFileProperty` and `project.layout.buildDirectory.file(...)` so Gradle uses the proper project layout.
 
-### Lỗi 11 — Files.writeString báo NoSuchFileException
+### Error 11 — Files.writeString throws NoSuchFileException
 
-**Nguyên nhân:** Parent directory chưa tồn tại.
+**Cause:** Parent directory does not exist yet.
 
-**Cách xử lý:** Files.createDirectories(target.toPath().getParent()) trước khi ghi, như task lab.
+**Fix:** `Files.createDirectories(target.toPath().getParent())` before writing, as in the lab task.
 
-### Lỗi 12 — Thay đổi metadata khiến output có thứ tự khác nhau
+### Error 12 — Changing metadata produces different output ordering
 
-**Nguyên nhân:** Serialize Map không ổn định.
+**Cause:** Unstable Map serialization.
 
-**Cách xử lý:** Dùng TreeMap/sorted keys để có deterministic output, đặc biệt nếu @CacheableTask.
+**Fix:** Use `TreeMap`/sorted keys for deterministic output, especially with `@CacheableTask`.
 
-### Lỗi 13 — Một Gradle Property -P không đổi output
+### Error 13 — A Gradle Property -P does not change output
 
-**Nguyên nhân:** Consumer set giá trị literal thay vì Provider, hoặc sai property name.
+**Cause:** Consumer set a literal value instead of a Provider, or wrong property name.
 
-**Cách xử lý:** recipient.set(providers.gradleProperty('recipientName').orElse('Mai')) và truyền -PrecipientName=Lan.
+**Fix:** `recipient.set(providers.gradleProperty('recipientName').orElse('Mai'))` and pass `-PrecipientName=Lan`.
 
-### Lỗi 14 — ConfigCache fail khi @TaskAction đọc Project
+### Error 14 — ConfigCache fails when @TaskAction reads Project
 
-**Nguyên nhân:** Task execution đọc Project.extensions hoặc Project.version.
+**Cause:** Task execution reads `Project.extensions` or `Project.version`.
 
-**Cách xử lý:** Truyền managed inputs vào task từ plugin.apply, không giữ Project reference trong task action.
+**Fix:** Pass managed inputs into the task from `plugin.apply` and hold no `Project` reference in the task action.
 
-### Lỗi 15 — Task tạo file khi chỉ chạy ./gradlew help
+### Error 15 — Task creates file when running only ./gradlew help
 
-**Nguyên nhân:** I/O nằm ở Plugin.apply hoặc configuration closure.
+**Cause:** I/O lives in `Plugin.apply` or a configuration closure.
 
-**Cách xử lý:** Di chuyển vào @TaskAction có @OutputFile; help không nên sinh greeting artifact.
+**Fix:** Move into `@TaskAction` with `@OutputFile`; `help` should not generate the greeting artifact.
 
-### Lỗi 16 — TestKit không chạy
+### Error 16 — TestKit does not run
 
-**Nguyên nhân:** Test đặt sai source set, thiếu JUnit Jupiter runtime, Gradle TestKit plugin classpath chưa được cấu hình hoặc Java/Gradle compatibility sai.
+**Cause:** Test placed in wrong source set, missing JUnit Jupiter runtime, Gradle TestKit plugin classpath unconfigured, or Java/Gradle compatibility mismatch.
 
-**Cách xử lý:** Kiểm tra build-logic/src/test/java, junit-bom/testRuntimeOnly launcher, java-gradle-plugin và GradleRunner.withPluginClasspath.
+**Fix:** Check `build-logic/src/test/java`, `junit-bom`/`testRuntimeOnly` launcher, `java-gradle-plugin`, and `GradleRunner.withPluginClasspath`.
 
-### Lỗi 17 — File path được khai báo là @Input String nhưng file contents đổi không invalidate
+### Error 17 — File path declared as @Input String fails to invalidate when contents change
 
-**Nguyên nhân:** Gradle theo dõi String path, không biết file content là input.
+**Cause:** Gradle tracks the String path without knowing file contents are an input.
 
-**Cách xử lý:** @InputFile RegularFileProperty với path sensitivity phù hợp; project.layout/Provider wiring.
+**Fix:** `@InputFile RegularFileProperty` with suitable path sensitivity; `project.layout`/Provider wiring.
 
-### Lỗi 18 — Một task có side effect remote nhưng được đánh dấu @CacheableTask
+### Error 18 — A task with remote side effects is annotated @CacheableTask
 
-**Nguyên nhân:** Task không còn là pure artifact generation, việc bỏ qua action có thể bỏ qua upload thực tế.
+**Cause:** Task is no longer pure artifact generation; skipping the action can skip an actual upload.
 
-**Cách xử lý:** Thiết kế riêng upload task và policy cache; đừng giả định có typed properties thì remote side effects cacheable.
+**Fix:** Design a separate upload task and cache policy; never assume typed properties make remote side effects cacheable.
 
-### Lỗi 19 — ListProperty.set ghi đè các tags đang có
+### Error 19 — ListProperty.set overwrites existing tags
 
-**Nguyên nhân:** set đặt explicit collection mới, không phải append.
+**Cause:** `set` sets a new explicit collection, not an append.
 
-**Cách xử lý:** Dùng add/addAll khi muốn cộng thêm phần tử.
+**Fix:** Use `add`/`addAll` when you want to append elements.
 
-### Lỗi 20 — Plugin đã có typed extension nhưng vẫn cần afterEvaluate để lấy value
+### Error 20 — Plugin already has a typed extension yet still uses afterEvaluate to fetch values
 
-**Nguyên nhân:** Plugin đang đọc scalar value quá sớm hoặc wiring sai.
+**Cause:** Plugin reads scalar values too early or has broken wiring.
 
-**Cách xử lý:** Dùng task.getX().set(extension.getX()) và lazy task registration; callback không cần thiết.
+**Fix:** Use `task.getX().set(extension.getX())` and lazy task registration; the callback is unnecessary.
 
-## 13. Checklist thiết kế extension trước khi phát hành
+## 13. Pre-release extension design checklist
 
-1. Tên extension rõ ràng, không trùng extensions phổ biến.
-2. Public API có typed managed getters theo JavaBeans getX().
-3. Không có unsupported abstract methods/setters trong managed class.
-4. Không có hidden Project state read trong task action.
-5. Các defaults dùng convention, không chốt quá sớm.
-6. Required properties có thông báo lỗi đủ rõ.
-7. File properties dùng RegularFileProperty/DirectoryProperty thay String.
-8. Collections dùng ListProperty/MapProperty/SetProperty đúng semantics.
-9. Task registrations dùng tasks.register và TaskProvider.
-10. Extension values được wiring qua task Property.set(Provider).
-11. Mọi dữ liệu ảnh hưởng outputs có input annotation.
-12. Output file/dir có annotation và producer độc quyền phù hợp.
-13. Task deterministic nếu được @CacheableTask.
-14. Không tạo side effects trong plugin.apply.
-15. Task action không đọc Project/Settings/Gradle model.
-16. Gradle property/env Provider được sử dụng có chủ đích.
-17. Không log tokens/secrets.
-18. Có functional TestKit test và ít nhất một negative test.
-19. Đã kiểm tra UP-TO-DATE, build cache và Configuration Cache theo policy.
-20. Có hướng dẫn migration khi extension API đổi.
-21. Tài liệu Groovy/Kotlin DSL có đúng tên getter và plugin ID.
-22. Plugin được kiểm tra trên Gradle/JDK versions mà team hỗ trợ.
+1. Extension name is clear and does not collide with common extensions.
+2. Public API exposes typed managed getters following JavaBeans `getX()`.
+3. No unsupported abstract methods/setters inside the managed class.
+4. No hidden `Project` state reads inside task actions.
+5. Defaults use `convention`, not premature locking.
+6. Required properties produce clear error messages.
+7. File properties use `RegularFileProperty`/`DirectoryProperty` instead of Strings.
+8. Collections use `ListProperty`/`MapProperty`/`SetProperty` with proper semantics.
+9. Task registrations use `tasks.register` and `TaskProvider`.
+10. Extension values are wired via task `Property.set(Provider)`.
+11. All data affecting outputs has an input annotation.
+12. Output files/dirs have annotations and an exclusive producer where appropriate.
+13. Task is deterministic if marked `@CacheableTask`.
+14. No side effects inside `plugin.apply`.
+15. Task actions do not read Project/Settings/Gradle models.
+16. Gradle property/env Providers are used intentionally.
+17. No logging of tokens/secrets.
+18. Includes a functional TestKit test and at least one negative test.
+19. Tested `UP-TO-DATE`, build cache, and Configuration Cache per policy.
+20. Migration guide provided when extension API changes.
+21. Groovy/Kotlin DSL docs match actual getter names and plugin ID.
+22. Plugin verified on all Gradle/JDK versions supported by the team.
 
-## 14. Bài tập và gợi ý đáp án
+## 14. Exercises and suggested answers
 
-**Bài 1.** Extension có chức năng chính là thu cấu hình hay thực thi I/O?  
-**Đáp:** Thu cấu hình. Task action mới tạo artifact.
+**Exercise 1.** Is an extension's primary job collecting configuration or performing I/O?  
+**Answer:** Collecting configuration. The task action creates artifacts.
 
-**Bài 2.** Provider<String> và Property<String> khác nhau ở đâu?  
-**Đáp:** Provider đọc value lazy; Property còn có set/convention để cấu hình.
+**Exercise 2.** How do `Provider<String>` and `Property<String>` differ?  
+**Answer:** `Provider` reads values lazily; `Property` also has `set`/`convention` for configuration.
 
-**Bài 3.** Vì sao Property<boolean> không hợp lệ trong Java?  
-**Đáp:** Generic type argument phải là reference type; dùng Boolean.
+**Exercise 3.** Why is `Property<boolean>` invalid in Java?  
+**Answer:** Generic type arguments must be reference types; use `Boolean`.
 
-**Bài 4.** Managed getter của message nên đặt tên gì?  
-**Đáp:** getMessage() theo JavaBeans convention.
+**Exercise 4.** What should the managed getter for `message` be named?  
+**Answer:** `getMessage()` per JavaBeans convention.
 
-**Bài 5.** Vì sao không new GreetingExtension trực tiếp?  
-**Đáp:** Đó là abstract managed type; Gradle tạo implementation qua extensions.create.
+**Exercise 5.** Why not `new GreetingExtension()` directly?  
+**Answer:** It is an abstract managed type; Gradle creates the implementation via `extensions.create`.
 
-**Bài 6.** Khác nhau giữa set và convention?  
-**Đáp:** convention là fallback, set explicit value thắng convention nếu chưa finalized.
+**Exercise 6.** Difference between `set` and `convention`?  
+**Answer:** `convention` is a fallback; an explicit `set` value wins over `convention` if not finalized.
 
-**Bài 7.** Vì sao task.message.set(extension.message) tốt hơn task.message.set(extension.message.get())?  
-**Đáp:** Giữ Provider relationship và không query value quá sớm.
+**Exercise 7.** Why is `task.message.set(extension.message)` better than `task.message.set(extension.message.get())`?  
+**Answer:** Preserves the Provider relationship and avoids querying the value prematurely.
 
-**Bài 8.** Đặt @Input chỉ trên extension có đủ để Gradle cache task đúng không?  
-**Đáp:** Không. Task phải có @Input/@Output phù hợp và được wiring.
+**Exercise 8.** Is putting `@Input` only on the extension enough for Gradle to cache a task correctly?  
+**Answer:** No. The task must have proper `@Input`/`@Output` annotations and wiring.
 
-**Bài 9.** Một output file nên dùng Property<String> hay RegularFileProperty?  
-**Đáp:** RegularFileProperty với @OutputFile trên task.
+**Exercise 9.** Should an output file use `Property<String>` or `RegularFileProperty`?  
+**Answer:** `RegularFileProperty` with `@OutputFile` on the task.
 
-**Bài 10.** Nếu Property chưa có value/convention, gọi get() sẽ ra gì?  
-**Đáp:** Gradle báo thiếu value, không mặc định trả null.
+**Exercise 10.** If a Property has neither a value nor a convention, what happens when calling `get()`?  
+**Answer:** Gradle throws a missing-value error rather than returning null by default.
 
-**Bài 11.** Trong lab, -PrecipientName=Lan thay được content vì sao?  
-**Đáp:** Consumer truyền providers.gradleProperty('recipientName').orElse('Mai') tới recipient.set.
+**Exercise 11.** In the lab, why can `-PrecipientName=Lan` change the content?  
+**Answer:** The consumer passes `providers.gradleProperty('recipientName').orElse('Mai')` to `recipient.set`.
 
-**Bài 12.** Task có @CacheableTask có chắc FROM-CACHE không?  
-**Đáp:** Không. Phụ thuộc build cache bật, cache key/entry hợp lệ và outputs.
+**Exercise 12.** Does a task with `@CacheableTask` always get `FROM-CACHE`?  
+**Answer:** No. Depends on build cache being enabled, a valid cache key/entry, and missing/matching outputs.
 
-**Bài 13.** Vì sao output metadata được sắp xếp bằng TreeMap?  
-**Đáp:** Để deterministic ordering và ổn định cacheable output bytes.
+**Exercise 13.** Why is output metadata sorted with `TreeMap`?  
+**Answer:** For deterministic ordering and stable cacheable output bytes.
 
-**Bài 14.** Khi thay một file input, nên track đường dẫn String hay nội dung file?  
-**Đáp:** @InputFile + RegularFileProperty, path sensitivity phù hợp.
+**Exercise 14.** When tracking an input file, should you track the String path or file contents?  
+**Answer:** `@InputFile` + `RegularFileProperty`, with appropriate path sensitivity.
 
-**Bài 15.** Vì sao không đọc extension bằng Project.getExtensions trong @TaskAction?  
-**Đáp:** Nó tạo coupling với Project execution state, dễ vi phạm Configuration Cache và thiếu input modeling.
+**Exercise 15.** Why not read an extension via `Project.getExtensions` inside `@TaskAction`?  
+**Answer:** It couples execution to Project state, easily violates the Configuration Cache, and lacks input modeling.
 
-**Bài 16.** Khi cần nhiều environment objects có tên, dùng gì ngoài Map<String,Object>?  
-**Đáp:** NamedDomainObjectContainer của typed managed elements.
+**Exercise 16.** When needing multiple named environment objects, what should you use besides `Map<String,Object>`?  
+**Answer:** `NamedDomainObjectContainer` of typed managed elements.
 
-**Bài 17.** Vì sao không finalize extension trong Plugin.apply()?  
-**Đáp:** Consumer chưa cấu hình xong, set có thể bị từ chối.
+**Exercise 17.** Why not finalize an extension inside `Plugin.apply()`?  
+**Answer:** The consumer has not finished configuring it yet; `set` calls may be rejected.
 
-**Bài 18.** TestKit kiểm gì mà javac/java Reader không kiểm?  
-**Đáp:** Plugin application, DSL registration, task wiring/outcomes trong một Gradle build tạm.
+**Exercise 18.** What does TestKit test that `javac`/`java` Reader does not?  
+**Answer:** Plugin application, DSL registration, and task wiring/outcomes inside a temporary Gradle build.
 
-**Bài 19.** Cùng file output nhưng task báo UP-TO-DATE nghĩa là @TaskAction có chạy lại không?  
-**Đáp:** Không, task action được bỏ qua.
+**Exercise 19.** With the same output file, if the task reports `UP-TO-DATE`, does `@TaskAction` re-run?  
+**Answer:** No, the task action is skipped.
 
-**Bài 20.** Secret string nằm trong typed Property có tự được mã hóa không?  
-**Đáp:** Không. Cần chính sách credentials/logs/cache riêng.
+**Exercise 20.** Is a secret string inside a typed `Property` automatically encrypted?  
+**Answer:** No. Dedicated credentials/logging/cache policies are required.
 
-**Bài 21.** Khi ListProperty.set([...]) được gọi hai lần, có phải hai lists được nối không?  
-**Đáp:** Không. set sau thay explicit collection, muốn cộng thêm dùng add/addAll.
+**Exercise 21.** When `ListProperty.set([...])` is called twice, are the two lists concatenated?  
+**Answer:** No. The later `set` replaces the explicit collection; use `add`/`addAll` to append.
 
-**Bài 22.** Vì sao typed extension hỗ trợ migration multi-project?  
-**Đáp:** Mỗi project tự apply/configure một API rõ ràng, không cần truy cập Project.extensions ở module khác.
+**Exercise 22.** Why do typed extensions help multi-project migration?  
+**Answer:** Each project applies/configures a clean API on its own, without touching `Project.extensions` in other modules.
 
-## 15. Tài liệu chính thức
+## 15. Official documentation
 
-- [Gradle User Manual — Binary Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_binary.html): plugin/extension/task anatomy, managed getters, conventions và lazy wiring.
-- [Gradle User Manual — Gradle Plugin Development Plugin](https://docs.gradle.org/current/userguide/java_gradle_plugin.html): java-gradle-plugin, descriptors và validatePlugins.
-- [Gradle User Manual — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): Gradle-managed types, JavaBeans properties và Provider APIs.
-- [Gradle User Manual — Configuring Tasks Lazily](https://docs.gradle.org/current/userguide/lazy_configuration.html): set, convention, map, flatMap, finalization và typed file properties.
-- [Gradle User Manual — Managed Types and Properties](https://docs.gradle.org/current/userguide/custom_gradle_types.html): các kiểu Property và interface/abstract managed objects.
-- [Gradle User Manual — Developing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): DefaultTask, @TaskAction, @Input/@Output.
-- [Gradle User Manual — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): task inputs/outputs và UP-TO-DATE behavior.
-- [Gradle User Manual — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): task caching và cacheability.
-- [Gradle User Manual — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): Project references trong task actions và Gradle configuration state.
-- [Gradle User Manual — Gradle TestKit](https://docs.gradle.org/current/userguide/test_kit.html): GradleRunner và withPluginClasspath.
-- [Gradle API — Property](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/Property.html): set/convention/finalization.
-- [Gradle API — ListProperty](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/ListProperty.html): add/addAll/set.
-- [Gradle API — MapProperty](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/MapProperty.html): put/putAll/set.
+- [Gradle User Manual — Binary Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_binary.html): plugin/extension/task anatomy, managed getters, conventions, and lazy wiring.
+- [Gradle User Manual — Gradle Plugin Development Plugin](https://docs.gradle.org/current/userguide/java_gradle_plugin.html): `java-gradle-plugin`, descriptors, and `validatePlugins`.
+- [Gradle User Manual — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): Gradle-managed types, JavaBeans properties, and Provider APIs.
+- [Gradle User Manual — Configuring Tasks Lazily](https://docs.gradle.org/current/userguide/lazy_configuration.html): `set`, `convention`, `map`, `flatMap`, finalization, and typed file properties.
+- [Gradle User Manual — Managed Types and Properties](https://docs.gradle.org/current/userguide/custom_gradle_types.html): `Property` types and interface/abstract managed objects.
+- [Gradle User Manual — Developing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): `DefaultTask`, `@TaskAction`, `@Input`/`@Output`.
+- [Gradle User Manual — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): task inputs/outputs and `UP-TO-DATE` behavior.
+- [Gradle User Manual — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): task caching and cacheability.
+- [Gradle User Manual — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): `Project` references in task actions and Gradle configuration state.
+- [Gradle User Manual — Gradle TestKit](https://docs.gradle.org/current/userguide/test_kit.html): `GradleRunner` and `withPluginClasspath`.
+- [Gradle API — Property](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/Property.html): `set`/`convention`/finalization.
+- [Gradle API — ListProperty](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/ListProperty.html): `add`/`addAll`/`set`.
+- [Gradle API — MapProperty](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/MapProperty.html): `put`/`putAll`/`set`.
 - [Gradle API — RegularFileProperty](https://docs.gradle.org/current/javadoc/org/gradle/api/file/RegularFileProperty.html): typed regular file Provider.
 
-**Ghi nhớ:** Hãy khai báo extension bằng **abstract JavaBeans managed getters**, đặt defaults bằng **convention**, để consumer dùng **set**, và nối giá trị qua **task Property.set(extension Property)** thay vì đọc get() sớm. Đặt **@Input/@OutputFile** trên task, tạo output trong **@TaskAction** và dùng TestKit để kiểm chứng plugin DSL. Managed properties tăng tính rõ ràng, lazy wiring và khả năng tích hợp Gradle caching nhưng không thay việc model hóa inputs/outputs, bảo vệ secrets hay kiểm tra business correctness.
+**Remember:** Declare extensions using **abstract JavaBeans managed getters**, set defaults with **convention**, let consumers use **set**, and wire values via **task Property.set(extension Property)** instead of calling `get()` early. Place **@Input/@OutputFile** on the task, create outputs inside **@TaskAction**, and use TestKit to verify the plugin DSL. Managed properties improve clarity, lazy wiring, and integration with Gradle caching, yet do not replace proper input/output modeling, protecting secrets, or testing business correctness.

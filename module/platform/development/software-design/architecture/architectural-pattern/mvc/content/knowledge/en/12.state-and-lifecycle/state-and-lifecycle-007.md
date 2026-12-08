@@ -1,292 +1,292 @@
-# Phân biệt lưu trạng thái ở trình duyệt và ở máy chủ
+# Distinguishing Browser-Side vs. Server-Side State Storage
 
-Trong module **MODEL_VIEW_CONTROLLER**, trạng thái là thông tin giúp ứng dụng biết điều gì đang diễn ra và cần phản hồi như thế nào ở request tiếp theo. Một số trạng thái chỉ phục vụ giao diện, như tab đang mở hoặc nội dung bộ lọc chưa gửi. Một số khác có ý nghĩa nghiệp vụ, như giỏ hàng đã lưu, đơn hàng đang chờ thanh toán hoặc quyền truy cập của người dùng. Quyết định lưu trạng thái ở trình duyệt hay máy chủ ảnh hưởng đến bảo mật, tính nhất quán, khả năng mở rộng và trải nghiệm khi người dùng mở nhiều tab hoặc chuyển thiết bị.
+In the **MODEL_VIEW_CONTROLLER** module, state is the information that lets an application know what is happening and how to respond on the next request. Some state serves only the UI, such as an active tab or unsent filter text. Other state carries business meaning, such as a saved shopping cart, an order awaiting payment, or user access permissions. Deciding whether to store state in the browser or on the server affects security, consistency, scalability, and the user experience when opening multiple tabs or switching devices.
 
-Bài học thuộc chương **Trạng thái và vòng đời**. Trọng tâm là phân biệt trạng thái phía client và phía server, chọn nơi lưu theo vòng đời và mức độ tin cậy của dữ liệu, hiểu vai trò của cookie, session, local storage, database và cache, rồi tổ chức luồng MVC để đồng bộ trạng thái an toàn.
+This lesson belongs to the **State and Lifecycle** chapter. The focus is on distinguishing client-side and server-side state, choosing storage locations based on lifecycle and data trustworthiness, understanding the roles of cookies, sessions, local storage, databases, and caches, and structuring the MVC flow to synchronize state safely.
 
-## 1. Trạng thái là gì trong ứng dụng web?
+## 1. What Is State in a Web Application?
 
-HTTP về cơ bản là giao thức không lưu trạng thái giữa các request: server không tự động nhớ request trước đó chỉ vì cùng một trình duyệt gửi request tiếp theo. Để xây dựng trải nghiệm liên tục, ứng dụng phải lưu thông tin cần thiết ở một nơi và xác định cách nhận diện nó khi có request mới.
+HTTP is fundamentally stateless across requests: the server does not automatically remember a prior request just because the same browser sends the next one. To build a continuous experience, the application must store required information somewhere and determine how to identify it when a new request arrives.
 
-Ví dụ, người dùng mở trang danh sách sách, chọn bộ lọc “Lập trình”, chuyển sang trang 2 rồi mở chi tiết một cuốn sách. Ứng dụng có thể cần giữ:
+For example, a user opens a book listing page, selects the "Programming" filter, navigates to page 2, and opens a book's details. The application may need to keep:
 
-- Bộ lọc và trang hiện tại để người dùng quay lại danh sách.
-- Tab đang mở trong trang chi tiết.
-- Danh tính người dùng đã đăng nhập.
-- Giỏ hàng hoặc lựa chọn đang chờ xác nhận.
-- Trạng thái đơn hàng đã được lưu và cần hiển thị ở request tiếp theo.
+- The current filter and page so the user can return to the list.
+- The active tab on the details page.
+- The logged-in user's identity.
+- A shopping cart or selection awaiting confirmation.
+- The order status already saved and needing display on the next request.
 
-Các thông tin này có vòng đời và mức độ tin cậy khác nhau. Tab đang mở thường chỉ là trạng thái giao diện tạm thời; danh tính đăng nhập cần được bảo vệ; đơn hàng là dữ liệu nghiệp vụ phải được lưu bền vững. Không nên chọn nơi lưu chỉ vì API lưu trữ nào dễ gọi nhất.
+These pieces of information differ in lifecycle and trustworthiness. An active tab is usually only temporary UI state; login identity must be protected; an order is business data that must be persisted durably. Never pick a storage location simply because its storage API is easiest to call.
 
-### 1.1. Hai vị trí lưu chính
+### 1.1. Two Primary Storage Locations
 
-**Client-side state** là trạng thái được lưu hoặc quản lý trong môi trường trình duyệt, ví dụ biến JavaScript, state của framework giao diện, URL, cookie, sessionStorage, localStorage hoặc IndexedDB.
+**Client-side state** is state stored or managed in the browser environment, such as JavaScript variables, UI framework state, URLs, cookies, `sessionStorage`, `localStorage`, or IndexedDB.
 
-**Server-side state** là trạng thái được lưu ở phía server, ví dụ HTTP session, database, distributed cache hoặc kho lưu trữ chuyên dụng. Trình duyệt thường giữ một mã định danh hoặc gửi dữ liệu cần thiết để server tìm đúng trạng thái.
+**Server-side state** is state stored on the server side, such as an HTTP session, database, distributed cache, or dedicated store. The browser typically holds an identifier or sends required data so the server locates the right state.
 
-| Tiêu chí | Client-side state | Server-side state |
+| Criterion | Client-Side State | Server-Side State |
 |---|---|---|
-| Nơi lưu | Trình duyệt hoặc thiết bị người dùng | Server, database, cache hoặc kho dùng chung |
-| Quyền kiểm soát | Người dùng có thể xem, sửa hoặc xóa tùy cơ chế | Ứng dụng kiểm soát trực tiếp hơn |
-| Khả năng chia sẻ giữa thiết bị | Thường không tự đồng bộ | Có thể truy cập từ nhiều thiết bị sau khi xác thực |
-| Tải lên server | Có thể phải gửi lại trong request | Server đọc trạng thái từ kho lưu trữ |
-| Vòng đời | Theo component, tab, origin hoặc thiết bị | Theo session, tài khoản, bản ghi hoặc chính sách lưu trữ |
-| Rủi ro chính | XSS, giả mạo dữ liệu, lộ thông tin trên thiết bị | Truy cập trái phép, session hijacking, cấu hình lưu trữ và phân tán |
-| Phù hợp | Trạng thái trình bày, lựa chọn tạm, dữ liệu offline có kiểm soát | Trạng thái nghiệp vụ, danh tính, quyền, tiến trình và dữ liệu dùng chung |
+| Storage location | Browser or user's device | Server, database, cache, or shared store |
+| Control | Users can inspect, edit, or delete depending on mechanism | Application has more direct control |
+| Cross-device sharing | Usually does not sync automatically | Accessible from multiple devices after authentication |
+| Server upload overhead | May need to be resent in requests | Server reads state directly from storage |
+| Lifecycle | Per component, tab, origin, or device | Per session, account, record, or retention policy |
+| Primary risks | XSS, data tampering, exposure on the device | Unauthorized access, session hijacking, storage and distributed configuration |
+| Best suited for | Presentation state, temporary choices, controlled offline data | Business state, identity, permissions, workflows, shared data |
 
-Hai nhóm không loại trừ nhau. Một ứng dụng MVC thường kết hợp cả hai: trình duyệt giữ trạng thái giao diện và một mã session; server giữ danh tính, giỏ hàng hoặc dữ liệu nghiệp vụ; database lưu trạng thái bền vững.
+The two categories are not mutually exclusive. An MVC application typically combines both: the browser holds UI state and a session identifier; the server holds identity, cart, or business data; the database stores durable state.
 
-## 2. Chọn nơi lưu theo loại trạng thái
+## 2. Choosing Storage by State Type
 
-Trước khi chọn công nghệ, hãy trả lời các câu hỏi:
+Before picking a technology, answer these questions:
 
-1. Trạng thái thuộc về ai: một component, một tab, một trình duyệt, một người dùng hay một nghiệp vụ?
-2. Nó cần tồn tại bao lâu: đến khi component bị hủy, tab đóng, trình duyệt đóng, hết phiên, hay nhiều năm?
-3. Có cần chia sẻ giữa tab, thiết bị hoặc người dùng không?
-4. Người dùng có được phép sửa dữ liệu đó không?
-5. Nếu dữ liệu bị mất hoặc bị sửa, hậu quả là gì?
-6. Trạng thái có cần được khôi phục sau khi server restart hoặc người dùng đăng nhập lại không?
-7. Dữ liệu có nhạy cảm hoặc cần audit không?
+1. Who owns the state: a component, a tab, a browser, a user, or a business process?
+2. How long must it live: until component unmount, tab close, browser close, session expiration, or for years?
+3. Does it need to be shared across tabs, devices, or users?
+4. Is the user permitted to modify that data?
+5. If the data is lost or tampered with, what are the consequences?
+6. Must the state be recoverable after a server restart or when the user logs back in?
+7. Is the data sensitive or subject to auditing?
 
-Một ma trận quyết định ban đầu:
+An initial decision matrix:
 
-| Loại trạng thái | Nơi lưu thường phù hợp | Lý do |
+| Type of State | Typically Appropriate Storage | Reason |
 |---|---|---|
-| Tab đang mở, modal đang hiện | Bộ nhớ UI phía client | Tạm thời, chỉ phục vụ trình bày |
-| Bộ lọc có thể chia sẻ bằng liên kết | URL query string | Bookmark và gửi link được |
-| Bản nháp form nhỏ, không nhạy cảm | Client memory hoặc sessionStorage | Khôi phục trong một tab hoặc phiên tab |
-| Giỏ hàng đã đăng nhập | Server-side store hoặc database | Cần tồn tại qua nhiều request/thiết bị |
-| Danh tính đăng nhập | Server session hoặc token theo thiết kế bảo mật | Cần xác minh ở server |
-| Đơn hàng và thanh toán | Database | Dữ liệu nghiệp vụ bền vững và cần audit |
-| Cache kết quả truy vấn | Cache phía server hoặc client có kiểm soát | Dữ liệu dẫn xuất, có thể tái tạo |
-| Tiến độ tác vụ nền | Job store phía server | Worker và nhiều client cùng cần trạng thái chuẩn |
+| Active tab, visible modal | Client-side UI memory | Temporary, presentation-only |
+| Filter shareable via link | URL query string | Bookmarkable and link-shareable |
+| Small, non-sensitive form draft | Client memory or `sessionStorage` | Restorable within a tab or tab session |
+| Logged-in shopping cart | Server-side store or database | Must survive across requests and devices |
+| Login identity | Server session or security-designed token | Must be verified on the server |
+| Orders and payments | Database | Durable business data requiring auditability |
+| Query result cache | Server-side or controlled client cache | Derived data that can be regenerated |
+| Background job progress | Server-side job store | Workers and multiple clients need authoritative status |
 
-Không nên lưu dữ liệu nghiệp vụ có giá trị lâu dài chỉ trong localStorage. Người dùng có thể xóa dữ liệu trình duyệt, đổi thiết bị hoặc chỉnh sửa nội dung; server không thể xem đó là bản ghi có thẩm quyền.
+Never store business data of long-term value solely in `localStorage`. Users can clear browser data, switch devices, or tamper with contents; the server cannot treat it as an authoritative record.
 
-## 3. Các phạm vi và vòng đời trạng thái phía trình duyệt
+## 3. Browser-Side State Scopes and Lifecycles
 
-Trạng thái phía client có nhiều phạm vi. Chọn sai phạm vi thường gây lỗi như dữ liệu biến mất khi reload, bị chia sẻ ngoài ý muốn giữa tab hoặc còn tồn tại lâu hơn mong đợi.
+Client-side state has multiple scopes. Picking the wrong scope commonly causes bugs like data disappearing on reload, unintended sharing across tabs, or data outliving its intended lifetime.
 
-### 3.1. Bộ nhớ của ứng dụng giao diện
+### 3.1. UI Application Memory
 
-State trong component hoặc biến JavaScript tồn tại trong vòng đời của trang đang chạy. Khi component unmount hoặc trang reload, trạng thái thường mất trừ khi framework hoặc ứng dụng chủ động lưu lại.
+Component state or JavaScript variables exist for the lifetime of the running page. When a component unmounts or the page reloads, state is usually lost unless the framework or application explicitly persists it.
 
-Phù hợp với:
+Suited for:
 
-- Modal đang mở.
-- Tab đang được chọn.
-- Trạng thái loading của một nút.
-- Dữ liệu form chưa gửi trong phiên làm việc hiện tại.
-- Kết quả tạm thời vừa nhận từ API.
+- An open modal.
+- Currently selected tab.
+- A button's loading state.
+- Unsubmitted form data in the current working session.
+- Temporary results just received from an API.
 
-Ưu điểm là truy cập nhanh và không cần serialization. Hạn chế là dữ liệu không tự tồn tại qua reload, điều hướng toàn trang hoặc đóng tab.
+The advantage is fast access with no serialization required. The limitation is that data does not automatically survive reloads, full-page navigations, or closing the tab.
 
-### 3.2. URL path và query string
+### 3.2. URL Path and Query String
 
-URL có thể lưu trạng thái cần chia sẻ hoặc bookmark, chẳng hạn bộ lọc, trang hiện tại, sắp xếp và tab nội dung công khai:
+URLs can store state that needs to be shared or bookmarked, such as filters, current page, sort order, and public content tabs:
 
 ~~~text
 /books?category=programming&page=2&sort=title
 ~~~
 
-URL giúp nút Back/Forward của trình duyệt hoạt động tự nhiên và cho phép người dùng gửi liên kết cho người khác. Server cũng có thể đọc query string khi render trang hoặc xử lý API.
+URLs let browser Back/Forward buttons work naturally and allow users to send links to others. The server can also read the query string when rendering pages or handling APIs.
 
-Không đưa mật khẩu, token, thông tin cá nhân nhạy cảm hoặc dữ liệu bí mật vào URL. URL có thể xuất hiện trong lịch sử trình duyệt, log server, analytics, referrer hoặc ảnh chụp màn hình.
+Never put passwords, tokens, sensitive personal information, or secrets into URLs. URLs can appear in browser history, server logs, analytics, referrers, or screenshots.
 
-### 3.3. sessionStorage
+### 3.3. `sessionStorage`
 
-**sessionStorage** lưu dữ liệu theo origin và phạm vi tab. Dữ liệu thường tồn tại khi reload trang trong cùng tab và bị xóa khi tab hoặc cửa sổ tương ứng đóng. Một tab mới thường có sessionStorage riêng; hành vi tab được mở từ tab khác có thể khởi đầu bằng bản sao trạng thái, nhưng sau đó hai tab có vùng lưu riêng.
+**`sessionStorage`** stores data scoped by origin and tab. Data generally persists across page reloads within the same tab and is cleared when the corresponding tab or window closes. A new tab typically gets its own `sessionStorage`; tabs opened from another tab may start with a copy of state, after which the two tabs maintain separate stores.
 
-Phù hợp với:
+Suited for:
 
-- Bản nháp form tạm trong một tab.
-- Bước hiện tại của một wizard.
-- Bộ lọc chưa cần chia sẻ giữa tab.
-- Dữ liệu giao diện cần tồn tại qua reload nhưng không cần giữ lâu.
+- Temporary form drafts within one tab.
+- Current step of a wizard.
+- Filters that do not need sharing across tabs.
+- UI data needing to survive a reload without long-term retention.
 
-Không dùng sessionStorage làm nơi có thẩm quyền cho đơn hàng, quyền truy cập hoặc dữ liệu nghiệp vụ. Client có thể sửa dữ liệu và server phải xác thực lại mọi giá trị có ảnh hưởng đến nghiệp vụ.
+Never use `sessionStorage` as an authoritative source for orders, permissions, or business data. The client can modify the data, and the server must re-validate every value affecting business logic.
 
-### 3.4. localStorage
+### 3.4. `localStorage`
 
-**localStorage** lưu dữ liệu theo origin và thường tồn tại qua reload, đóng/mở trình duyệt cho đến khi bị xóa hoặc bị trình duyệt dọn theo chính sách. Các tab cùng origin có thể truy cập cùng vùng lưu; sự kiện storage có thể thông báo thay đổi giữa các tab.
+**`localStorage`** stores data scoped by origin and typically persists across reloads and browser restarts until cleared or evicted by browser policy. Tabs sharing the same origin can access the same store; the `storage` event can notify other tabs of changes.
 
-Phù hợp với:
+Suited for:
 
-- Tùy chọn giao diện như theme hoặc ngôn ngữ.
-- Một số thiết lập cá nhân không nhạy cảm.
-- Trạng thái UI có thể khôi phục khi quay lại ứng dụng.
-- Cache nhỏ có thể tái tạo và có version/schema rõ ràng.
+- UI preferences such as theme or language.
+- Non-sensitive personal settings.
+- Restorable UI state when returning to the application.
+- Small, regenerable caches with explicit versioning/schemas.
 
-Không nên lưu session ID, refresh token hoặc dữ liệu xác thực nhạy cảm trong localStorage nếu không có thiết kế bảo mật chuyên biệt. JavaScript cùng origin có thể đọc dữ liệu này; nếu xảy ra XSS, script độc hại có thể lấy cắp chúng. Không lưu dữ liệu mà người dùng không được phép tự sửa như giá, role hoặc quyền.
+Do not store session IDs, refresh tokens, or sensitive credentials in `localStorage` without dedicated security analysis and design. Any same-origin JavaScript can read this data; if XSS occurs, malicious scripts can steal it. Never store data the user is not allowed to alter themselves, such as prices, roles, or permissions.
 
 ### 3.5. IndexedDB
 
-IndexedDB là kho dữ liệu bất đồng bộ phía trình duyệt, phù hợp với lượng dữ liệu có cấu trúc lớn hơn localStorage, chẳng hạn bản ghi offline, hàng đợi thao tác chờ đồng bộ hoặc dữ liệu cache có chỉ mục.
+IndexedDB is an asynchronous browser-side store suited for larger structured datasets than `localStorage`, such as offline records, queues of operations awaiting sync, or indexed cached data.
 
-Phù hợp với ứng dụng offline-first hoặc dữ liệu cần truy vấn tại client. Tuy nhiên, dữ liệu vẫn nằm trên thiết bị người dùng: có thể bị xóa, thay đổi, không đồng bộ giữa thiết bị và cần cơ chế đồng bộ/conflict resolution. Server vẫn là nguồn có thẩm quyền cho dữ liệu nghiệp vụ cần bảo vệ.
+It suits offline-first applications or data requiring client-side querying. However, data still resides on the user's device: it can be cleared, altered, out of sync across devices, and requires sync and conflict resolution mechanisms. The server remains the authoritative source for protected business data.
 
-### 3.6. Cookie
+### 3.6. Cookies
 
-Cookie là dữ liệu nhỏ mà trình duyệt tự động gửi đến server theo domain, path, thời hạn và các thuộc tính phù hợp. Cookie thường được dùng để mang session identifier hoặc một số tùy chọn nhỏ.
+Cookies are small pieces of data that the browser automatically sends to the server according to domain, path, expiration, and applicable attributes. Cookies are commonly used to carry a session identifier or small preferences.
 
-Các thuộc tính quan trọng:
+Important attributes:
 
-- **HttpOnly:** JavaScript phía trang không đọc trực tiếp được cookie.
-- **Secure:** chỉ gửi cookie qua kết nối HTTPS.
-- **SameSite:** kiểm soát một phần việc cookie được gửi trong ngữ cảnh cross-site.
-- **Path** và **Domain:** giới hạn phạm vi gửi cookie.
-- **Max-Age** hoặc **Expires:** quy định thời hạn cookie.
+- **`HttpOnly`:** page-level JavaScript cannot directly read the cookie.
+- **`Secure`:** transmits the cookie only over HTTPS connections.
+- **`SameSite`:** partially controls cookie transmission in cross-site contexts.
+- **`Path`** and **`Domain`:** restrict where the cookie is sent.
+- **`Max-Age`** or **`Expires`:** specify cookie lifetime.
 
-Cookie không phải kho dữ liệu lớn. Giới hạn kích thước và số lượng cookie phụ thuộc trình duyệt; thông thường mỗi cookie chỉ chứa vài kilobyte. Dữ liệu cookie cũng được gửi kèm request phù hợp, làm tăng kích thước request.
+Cookies are not a large data store. Size and count limits depend on the browser; typically each cookie holds only a few kilobytes. Cookie data is also attached to matching requests, increasing request payload size.
 
-HttpOnly giúp giảm nguy cơ script đọc cookie, nhưng không ngăn XSS thực hiện hành động thay người dùng trong phiên hiện tại. SameSite hỗ trợ giảm CSRF nhưng cần được cấu hình cùng cơ chế CSRF phù hợp với ứng dụng.
+`HttpOnly` reduces the risk of scripts reading cookies, but does not stop XSS from acting on the user's behalf within the active session. `SameSite` helps mitigate CSRF, yet must be paired with CSRF protections suited to the application.
 
-## 4. Session phía server và vai trò của cookie
+## 4. Server-Side Sessions and the Role of Cookies
 
-Một mô hình phổ biến là server giữ trạng thái session, còn trình duyệt chỉ giữ một session identifier trong cookie.
+A common pattern is keeping session state on the server while the browser holds only a session identifier in a cookie.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Server as MVC Server
     participant Session as Session Store
 
-    User->>Browser: Đăng nhập
+    User->>Browser: Log in
     Browser->>Server: POST /login
-    Server->>Server: Xác thực thông tin
-    Server->>Session: Tạo session và lưu userId
+    Server->>Server: Authenticate credentials
+    Server->>Session: Create session and store userId
     Session-->>Server: sessionId
     Server-->>Browser: Set-Cookie: SESSION=sessionId
-    User->>Browser: Mở trang tiếp theo
+    User->>Browser: Open next page
     Browser->>Server: GET /account + Cookie
-    Server->>Session: Tìm sessionId
-    Session-->>Server: userId và session state
-    Server->>Server: Kiểm tra quyền và xử lý request
+    Server->>Session: Look up sessionId
+    Session-->>Server: userId and session state
+    Server->>Server: Check permissions and process request
     Server-->>Browser: HTML / JSON
 ~~~
 
-Cookie trong ví dụ chỉ mang mã định danh. Server dùng mã đó để tìm session và xác định người dùng. Nếu người dùng sửa một giá trị UI trong localStorage, điều đó không thay đổi userId có thẩm quyền trong session.
+In this example, the cookie carries only an identifier. The server uses it to look up the session and identify the user. If the user alters a UI value in `localStorage`, that does not change the authoritative `userId` in the session.
 
-### 4.1. Server-side session lưu gì?
+### 4.1. What Does a Server-Side Session Store?
 
-Session thường lưu thông tin nhỏ, gắn với phiên làm việc:
+A session typically stores small data tied to the active session:
 
-- ID người dùng đã xác thực.
-- Thời điểm đăng nhập hoặc thông tin cần cho timeout.
-- CSRF token hoặc dữ liệu bảo vệ phiên theo framework.
-- Một số lựa chọn tạm thời gắn với phiên, nếu cần.
-- Tham chiếu đến trạng thái workflow ngắn hạn.
+- Authenticated user ID.
+- Login timestamp or data needed for timeouts.
+- CSRF tokens or framework session-protection data.
+- Small temporary session-scoped preferences, if needed.
+- References to short-lived workflow state.
 
-Không nên biến session thành database thứ hai. Tránh lưu toàn bộ entity, danh sách lớn, dữ liệu báo cáo hoặc bản sao trạng thái nghiệp vụ lâu dài. Những dữ liệu đó khó đồng bộ, dễ lỗi thời và có thể làm session lớn.
+Do not turn the session into a second database. Avoid storing full entities, large lists, reporting data, or copies of long-lived business state. Such data is hard to synchronize, goes stale easily, and bloats the session.
 
-### 4.2. Session timeout và logout
+### 4.2. Session Timeout and Logout
 
-Session cần chính sách hết hạn:
+Sessions require expiration policies:
 
-- **Idle timeout:** hết hạn sau một khoảng không có hoạt động.
-- **Absolute timeout:** hết hạn sau tổng thời gian tối đa, kể cả khi vẫn có request.
-- **Logout:** hủy session phía server và xóa/expire cookie phía trình duyệt.
-- **Thu hồi quyền:** nếu tài khoản bị khóa hoặc quyền bị thu hồi, server cần phản ánh thay đổi ở request tiếp theo theo chính sách.
+- **Idle timeout:** expires after a period without valid activity.
+- **Absolute timeout:** expires after a maximum total duration, even if the user remains active.
+- **Logout:** destroys the server-side session and clears/expires the browser cookie.
+- **Permission revocation:** if an account is locked or permissions are revoked, the server must reflect the change on subsequent requests per policy.
 
-Chỉ xóa cookie ở trình duyệt mà không vô hiệu hóa session phía server có thể để session cũ còn hiệu lực nếu mã định danh bị lộ. Logout nên gọi cơ chế invalidate session ở server.
+Deleting only the browser cookie without invalidating the server-side session can leave the old session valid if the identifier was exposed. Logout should invoke the server's session invalidation mechanism.
 
-### 4.3. Session fixation và đổi session ID
+### 4.3. Session Fixation and Session ID Rotation
 
-Sau khi đăng nhập hoặc nâng quyền, nên thay session ID theo cơ chế framework để giảm nguy cơ session fixation. Nếu kẻ tấn công biết hoặc kiểm soát được session ID trước đăng nhập, việc tiếp tục dùng cùng ID có thể làm phiên mới bị chiếm dụng.
+After login or privilege escalation, rotate the session ID via the framework's mechanism to mitigate session fixation. If an attacker knows or controls a pre-login session ID, continuing to use that same ID can let the authenticated session be hijacked.
 
-Không tự tạo session ID bằng số tuần tự, timestamp hoặc giá trị đoán được. Dùng cơ chế session an toàn của framework và cấu hình cookie phù hợp.
+Never generate session IDs using sequential numbers, timestamps, or predictable values. Use the framework's secure session mechanism and configure cookies appropriately.
 
-## 5. Trạng thái phía server: session, database và cache
+## 5. Server-Side State: Sessions, Databases, and Caches
 
-Server-side state không phải một loại duy nhất. Mỗi kho có mục đích và vòng đời riêng.
+Server-side state is not a single monolithic category. Each store has its own purpose and lifecycle.
 
-| Kho lưu trữ | Vòng đời và tính chất | Dữ liệu phù hợp |
+| Store | Lifecycle and Properties | Suitable Data |
 |---|---|---|
-| HTTP session | Theo phiên đăng nhập, có timeout | userId, trạng thái phiên nhỏ |
-| Database | Bền vững, có transaction và ràng buộc | Tài khoản, đơn hàng, giỏ hàng đã lưu, nghiệp vụ |
-| Distributed cache | Nhanh, có TTL, có thể mất hoặc bị eviction | Cache truy vấn, session phân tán, dữ liệu tạm có thể tái tạo |
-| Job store | Theo vòng đời công việc, có trạng thái và tiến độ | Tác vụ nền, retry, kết quả |
-| File/object storage | Theo vòng đời tệp, thường lưu nội dung lớn | Tệp xuất, ảnh, tài liệu đính kèm |
+| HTTP session | Per login session, with timeout | `userId`, small session state |
+| Database | Durable, transactional, constrained | Accounts, orders, saved carts, business data |
+| Distributed cache | Fast, TTL-bound, evictable | Query caches, distributed sessions, regenerable temp data |
+| Job store | Per job lifecycle, tracks status and progress | Background tasks, retries, results |
+| File/object storage | Per file lifecycle, typically large payloads | Exports, images, attachments |
 
-### 5.1. Database là nguồn dữ liệu nghiệp vụ có thẩm quyền
+### 5.1. The Database Is the Authoritative Business Data Source
 
-Các thay đổi như tạo đơn hàng, thanh toán, cập nhật hồ sơ hoặc cấp quyền cần được lưu ở server và thường ở database. Database có thể áp dụng transaction, unique constraint, foreign key và cơ chế khóa để bảo vệ tính toàn vẹn.
+Changes such as creating orders, payments, profile updates, or granting permissions must be saved on the server, usually in a database. A database can enforce transactions, unique constraints, foreign keys, and locking to protect integrity.
 
-Không gửi giá trị từ browser rồi tin nó là sự thật. Ví dụ, client có thể gửi totalPrice là 1 dù tổng giá đúng là 1.000.000. Server cần tính hoặc xác minh giá dựa trên sản phẩm, chính sách và dữ liệu có thẩm quyền.
+Never accept values from the browser and trust them as truth. For example, the client might send `totalPrice` as `1` when the real total is `1,000,000`. The server must calculate or verify prices based on authoritative products, policies, and data.
 
-### 5.2. Cache không thay thế nguồn dữ liệu chuẩn
+### 5.2. Caches Do Not Replace Authoritative Sources
 
-Cache lưu bản sao hoặc kết quả dẫn xuất để tăng tốc. Cache có thể hết hạn, bị eviction hoặc không đồng bộ với database. Vì vậy, phải biết dữ liệu nào là nguồn chuẩn và chiến lược cập nhật cache là gì.
+Caches store copies or derived results for speed. Caches can expire, get evicted, or drift out of sync with the database. You must know which data is authoritative and what the cache update strategy is.
 
-Một số chiến lược:
+Common strategies:
 
-- **Cache-aside:** ứng dụng đọc cache; nếu thiếu thì đọc database rồi đưa vào cache.
-- **Write-through:** cập nhật cache đồng thời với ghi dữ liệu theo cơ chế được chọn.
-- **TTL:** dữ liệu cache hết hạn sau một khoảng thời gian.
-- **Invalidation:** xóa hoặc làm mới cache khi dữ liệu nguồn thay đổi.
+- **Cache-aside:** the application reads the cache; on a miss, reads the database and populates the cache.
+- **Write-through:** updates the cache alongside writing data according to the chosen mechanism.
+- **TTL:** cached entries expire after a set time.
+- **Invalidation:** deletes or refreshes cached entries when source data changes.
 
-Không dùng cache làm nơi duy nhất lưu dữ liệu không thể mất nếu công nghệ cache không bảo đảm độ bền tương ứng.
+Never use a cache as the sole store for data that cannot be lost unless the cache technology provides corresponding durability guarantees.
 
-### 5.3. Session phân tán khi chạy nhiều server
+### 5.3. Distributed Sessions Across Multiple Servers
 
-Nếu ứng dụng chạy nhiều instance, request tiếp theo có thể đến một server khác. Nếu session chỉ nằm trong bộ nhớ của một instance, server khác có thể không tìm thấy session.
+If the application runs multiple instances, the next request may land on a different server. If sessions live only in one instance's memory, other servers cannot find the session.
 
-Có các lựa chọn:
+Options include:
 
-- Dùng shared session store như Redis hoặc database.
-- Dùng session replication do nền tảng hỗ trợ.
-- Dùng sticky session ở load balancer trong một số hệ thống, nhưng cần hiểu giới hạn khi instance chết hoặc scale.
-- Thiết kế API stateless với token phù hợp nếu bài toán và mô hình bảo mật cho phép.
+- Using a shared session store such as Redis or a database.
+- Using platform-supported session replication.
+- Using sticky sessions at the load balancer in some systems, while understanding limits when instances fail or scale.
+- Designing stateless APIs with appropriate tokens when the problem and security model permit.
 
-Shared store thường giúp các instance nhìn thấy cùng trạng thái session. Tuy nhiên, vẫn cần timeout, serialization, bảo mật, xử lý lỗi store và kiểm soát cạnh tranh.
+A shared store lets all instances see the same session state. However, timeouts, serialization, security, store failures, and contention control are still required.
 
-## 6. Token và trạng thái đăng nhập
+## 6. Tokens and Login State
 
-Một số hệ thống dùng access token thay cho session server-side truyền thống. Với token tự chứa như JWT, server có thể xác minh chữ ký và các claim mà không cần tra session cho mọi request. Tuy nhiên, điều đó không có nghĩa ứng dụng không còn trạng thái.
+Some systems use access tokens instead of traditional server-side sessions. With self-contained tokens like JWTs, the server can verify the signature and claims without querying a session store on every request. However, that does not mean the application is completely stateless.
 
-Token có thời hạn; refresh token, thu hồi, đăng xuất, quyền thay đổi và phiên đăng nhập trên nhiều thiết bị vẫn cần chính sách quản lý. Một JWT đã phát hành có thể còn hợp lệ đến khi hết hạn nếu hệ thống không có cơ chế thu hồi hoặc kiểm tra trạng thái bổ sung.
+Tokens have expirations; refresh tokens, revocation, logout, permission changes, and multi-device login sessions still need management policies. An issued JWT can remain valid until expiration unless the system has a revocation mechanism or supplementary state check.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Authentication credential:** bằng chứng để xác thực request.
-- **Authorization data:** quyền và phạm vi được phép.
-- **UI state:** trạng thái giao diện.
-- **Business state:** trạng thái nghiệp vụ được lưu có thẩm quyền.
+- **Authentication credential:** proof authenticating the request.
+- **Authorization data:** permitted roles and scopes.
+- **UI state:** interface state.
+- **Business state:** authoritatively persisted business state.
 
-Không coi một giá trị isAdmin do client gửi là bằng chứng quyền. Với JWT, chữ ký giúp phát hiện token bị sửa nhưng payload thường không được mã hóa; không đặt bí mật vào claim. Chỉ đưa claim cần thiết, có thời hạn và audience/issuer phù hợp.
+Never treat a client-supplied `isAdmin` value as proof of permission. With JWTs, signatures detect tampering, yet payloads are typically unencrypted; never place secrets in claims. Include only necessary claims with appropriate expiration, `audience`, and `issuer`.
 
-## 7. Đồng bộ trạng thái giữa trình duyệt và máy chủ
+## 7. Synchronizing State Between Browser and Server
 
-Client và server có thể giữ những bản sao khác nhau của cùng một thông tin. Điều đó tạo ra câu hỏi: bản nào có thẩm quyền và khi nào cần đồng bộ?
+Client and server can hold different copies of the same information. That raises the question: which copy is authoritative, and when must synchronization happen?
 
-Ví dụ, người dùng mở form chỉnh sửa hồ sơ. Trình duyệt giữ bản nháp trong state của component; server giữ hồ sơ hiện tại trong database. Khi người dùng gửi form, server kiểm tra quyền và validation rồi lưu thay đổi. Nếu một thiết bị khác đã cập nhật hồ sơ, request cũ có thể ghi đè dữ liệu mới nếu không có cơ chế phát hiện xung đột.
+For example, a user opens a profile edit form. The browser keeps the draft in component state; the server keeps the current profile in the database. When the user submits the form, the server checks permissions and validation before saving changes. If another device has already updated the profile, the stale request can overwrite newer data unless conflict detection exists.
 
-### 7.1. Server là nguồn có thẩm quyền cho nghiệp vụ
+### 7.1. The Server Is Authoritative for Business Logic
 
-Các dữ liệu sau thường phải được xác minh ở server:
+The following data must typically be verified on the server:
 
-- Giá, số dư, số lượng tồn kho.
-- Quyền và vai trò.
-- Trạng thái đơn hàng, thanh toán hoặc khoản vay.
-- Chủ sở hữu của tài nguyên.
-- Điều kiện nghiệp vụ phụ thuộc database.
-- Tiến độ và kết quả của tác vụ nền.
+- Prices, balances, inventory counts.
+- Permissions and roles.
+- Order, payment, or loan statuses.
+- Resource ownership.
+- Database-dependent business preconditions.
+- Progress and outcomes of background tasks.
 
-Client có thể hiển thị bản sao để phản hồi nhanh, nhưng server quyết định thay đổi có hợp lệ và được chấp nhận hay không.
+The client may display a local copy for fast feedback, but the server decides whether changes are valid and accepted.
 
-### 7.2. Optimistic UI và rollback
+### 7.2. Optimistic UI and Rollback
 
-Optimistic UI cập nhật giao diện ngay khi người dùng thực hiện thao tác, trước khi server phản hồi. Cách này tạo cảm giác nhanh, nhưng cần giữ thông tin đủ để hoàn tác nếu server từ chối.
+Optimistic UI updates the interface immediately when the user acts, before the server responds. This feels fast, but enough information must be retained to roll back if the server rejects the action.
 
-Ví dụ, người dùng đánh dấu một sách là yêu thích. UI có thể đổi biểu tượng ngay; nếu API trả lỗi, UI khôi phục trạng thái cũ và hiển thị thông báo. Với thanh toán hoặc xóa dữ liệu quan trọng, nên thận trọng hơn vì cập nhật lạc quan có thể khiến người dùng hiểu nhầm một hành động đã thành công.
+For example, a user marks a book as a favorite. The UI can toggle the icon immediately; if the API returns an error, the UI restores the old state and shows a message. For payments or critical deletions, exercise caution because optimistic updates can mislead users into thinking an action already succeeded.
 
-### 7.3. Version và optimistic locking
+### 7.3. Versioning and Optimistic Locking
 
-Server có thể trả version hoặc ETag cho tài nguyên. Client gửi lại version khi cập nhật. Nếu tài nguyên đã thay đổi, server từ chối ghi đè và trả xung đột.
+The server can return a version or `ETag` for a resource. The client sends back the version when updating. If the resource has changed, the server rejects the overwrite and returns a conflict.
 
-Ví dụ dùng ETag:
+Example using `ETag`:
 
 ~~~http
 GET /api/books/42
@@ -303,56 +303,56 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu phiên bản hiện tại không còn là v7, server có thể trả 412 Precondition Failed. Client cần tải lại dữ liệu và cho người dùng xử lý xung đột thay vì tự động ghi đè.
+If the current version is no longer `v7`, the server can return `412 Precondition Failed`. The client must reload the data and let the user resolve the conflict instead of overwriting automatically.
 
-### 7.4. Đồng bộ nhiều tab
+### 7.4. Multi-Tab Synchronization
 
-Các tab cùng origin có thể có state giao diện khác nhau nhưng chia sẻ localStorage và cookie. Nếu một tab logout, tab khác cần phản ánh trạng thái đăng nhập đã thay đổi. Có thể dùng sự kiện storage, BroadcastChannel hoặc cơ chế cập nhật từ server để thông báo giữa các tab.
+Tabs under the same origin can have distinct UI state while sharing `localStorage` and cookies. If one tab logs out, other tabs must reflect the changed login state. You can use `storage` events, `BroadcastChannel`, or server-driven updates to notify across tabs.
 
-Không dựa hoàn toàn vào sự kiện client để bảo vệ session. Khi request đến server, server vẫn phải kiểm tra session/token hiện tại. Sự kiện giữa tab chỉ giúp giao diện cập nhật kịp thời.
+Never rely solely on client-side events to protect a session. When any request hits the server, the server must still validate the current session/token. Cross-tab events only help keep the UI updated promptly.
 
-## 8. Luồng MVC với trạng thái ở hai phía
+## 8. MVC Flow with Two-Sided State
 
-Xét form cập nhật thông tin thành viên. View giữ nội dung đang nhập ở phía client; server lưu hồ sơ có thẩm quyền.
+Consider a member profile update form. The View holds editing content on the client side; the server persists the authoritative profile.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor User as Người dùng
+    actor User as User
     participant View as Browser View
     participant C as MVC Controller
     participant App as Application Service
     participant DB as Database
 
-    User->>View: Mở trang hồ sơ
+    User->>View: Open profile page
     View->>C: GET /profile
     C->>App: getProfile(currentUser)
-    App->>DB: Đọc hồ sơ
+    App->>DB: Read profile
     DB-->>App: Profile
     App-->>C: ProfileViewModel
     C-->>View: HTML / JSON
-    User->>View: Sửa tên hiển thị
-    Note over View: Bản nháp nằm trong UI state
+    User->>View: Edit display name
+    Note over View: Draft lives in UI state
     View->>C: PUT /profile + form data + version
-    C->>C: Binding và validation
+    C->>C: Binding and validation
     C->>App: updateProfile(command, version)
-    App->>DB: Kiểm tra version và lưu
-    DB-->>App: Thành công hoặc conflict
-    App-->>C: Kết quả use case
+    App->>DB: Verify version and save
+    DB-->>App: Success or conflict
+    App-->>C: Use case result
     C-->>View: Response
-    View->>View: Cập nhật hoặc giữ bản nháp khi lỗi
+    View->>View: Update or preserve draft on error
 ~~~
 
-Luồng này có hai loại trạng thái:
+This flow involves two kinds of state:
 
-- Bản nháp form nằm ở trình duyệt và có thể mất khi tab đóng nếu không được lưu tạm.
-- Hồ sơ đã được chấp nhận nằm ở database và có thể được đọc từ nhiều thiết bị.
+- The form draft lives in the browser and may be lost on tab close unless temporarily saved.
+- The accepted profile lives in the database and can be read from multiple devices.
 
-Nếu người dùng rời trang, ứng dụng có thể hỏi có muốn bỏ bản nháp hoặc lưu nháp vào server. Hai lựa chọn có vòng đời và quyền riêng tư khác nhau.
+If the user navigates away, the application can ask whether to discard the draft or save the draft to the server. Both options carry different lifecycles and privacy implications.
 
-### 8.1. Ví dụ Controller với HttpSession
+### 8.1. Controller Example with `HttpSession`
 
-Trong Spring MVC, Controller có thể dùng HttpSession cho một số trạng thái phiên nhỏ:
+In Spring MVC, a Controller can use `HttpSession` for small session state:
 
 ~~~java
 @Controller
@@ -375,11 +375,11 @@ public class CatalogController {
 }
 ~~~
 
-Ví dụ chỉ minh họa cách đọc/ghi một lựa chọn nhỏ trong session. Trong ứng dụng thật, cần xác định có nên lưu bộ lọc trong URL thay vì session để hỗ trợ bookmark và nhiều tab độc lập. Không lưu đối tượng nghiệp vụ lớn hoặc dữ liệu nhạy cảm không cần thiết vào session.
+This example only illustrates reading/writing a small preference in the session. In a real application, evaluate whether filters belong in the URL instead of the session to support bookmarking and independent tabs. Never store large business objects or unnecessary sensitive data in the session.
 
-### 8.2. Ví dụ cookie tùy chọn giao diện
+### 8.2. UI Preference Cookie Example
 
-Một tùy chọn không nhạy cảm như theme có thể được lưu ở client hoặc cookie. Nếu server cần đọc nó để render HTML, cookie có thể là một lựa chọn:
+A non-sensitive preference like theme can be stored on the client or in a cookie. If the server needs to read it to render HTML, a cookie can be an option:
 
 ~~~java
 @GetMapping("/preferences")
@@ -393,172 +393,172 @@ public String preferences(
 }
 ~~~
 
-Giá trị cookie vẫn do client gửi và có thể bị sửa. Server cần giới hạn nó vào danh sách hợp lệ và không dùng nó làm căn cứ phân quyền hoặc quyết định nghiệp vụ.
+Cookie values are still sent by the client and can be modified. The server must constrain them to an allowlist and never use them as grounds for authorization or business decisions.
 
-## 9. Chọn giữa cookie, sessionStorage, localStorage và server session
+## 9. Choosing Between Cookie, `sessionStorage`, `localStorage`, and Server Session
 
-Các công nghệ có tên gần nhau nhưng vai trò khác nhau:
+These technologies have similar names but distinct roles:
 
-| Cơ chế | Ai đọc/ghi? | Gửi tự động trong HTTP? | Phạm vi và vòng đời | Lưu dữ liệu nhạy cảm? |
+| Mechanism | Who Reads/Writes? | Sent Automatically in HTTP? | Scope and Lifecycle | Store Sensitive Data? |
 |---|---|---|---|---|
-| Cookie | Trình duyệt; server gửi Set-Cookie | Có, theo domain/path/samesite | Theo thời hạn cookie | Chỉ khi thiết kế bảo mật phù hợp; session cookie thường HttpOnly, Secure |
-| sessionStorage | JavaScript cùng origin | Không | Theo tab/session tab | Không nên lưu credential hoặc bí mật |
-| localStorage | JavaScript cùng origin | Không | Theo origin, tồn tại đến khi xóa | Không nên lưu credential hoặc bí mật |
-| IndexedDB | JavaScript cùng origin | Không | Theo origin, lưu dữ liệu có cấu trúc | Không coi là kho an toàn trước XSS hoặc người dùng thiết bị |
-| Server HTTP session | Ứng dụng server | Không tự gửi; browser thường gửi cookie session ID | Theo timeout và chính sách server | Có thể lưu thông tin phiên tối thiểu ở server |
-| Database | Ứng dụng server | Không | Bền vững theo chính sách dữ liệu | Có thể lưu dữ liệu nghiệp vụ với kiểm soát truy cập và mã hóa phù hợp |
+| Cookie | Browser; server sends `Set-Cookie` | Yes, per domain/path/`SameSite` | Per cookie expiration | Only with proper security design; session cookies usually `HttpOnly`, `Secure` |
+| `sessionStorage` | Same-origin JavaScript | No | Per tab/tab session | Do not store credentials or secrets |
+| `localStorage` | Same-origin JavaScript | No | Per origin, persists until cleared | Do not store credentials or secrets |
+| IndexedDB | Same-origin JavaScript | No | Per origin, structured storage | Do not treat as secure against XSS or device users |
+| Server HTTP session | Server application | Not sent directly; browser usually sends session ID cookie | Per timeout and server policy | Can hold minimal session info on server |
+| Database | Server application | No | Durable per data policy | Can store business data with proper access control and encryption |
 
-Cookie và server session thường đi cùng nhau nhưng không phải một thứ. Cookie mang session ID; server session store giữ trạng thái tương ứng. localStorage và sessionStorage không tự gửi dữ liệu lên server; client phải chủ động đưa dữ liệu vào request.
+Cookies and server sessions commonly work together, yet they are not the same thing. The cookie carries the session ID; the server session store holds the corresponding state. `localStorage` and `sessionStorage` never send data automatically to the server; the client must explicitly include data in requests.
 
-## 10. Bảo mật khi lưu trạng thái
+## 10. Security When Storing State
 
-Nơi lưu trạng thái ảnh hưởng bề mặt tấn công. Cần đánh giá cả dữ liệu ở client, dữ liệu trên server và cách chúng được gửi qua mạng.
+Where state is stored shapes the attack surface. Evaluate data on the client, data on the server, and how it travels over the network.
 
-### 10.1. XSS và dữ liệu trong Web Storage
+### 10.1. XSS and Data in Web Storage
 
-JavaScript cùng origin có thể đọc localStorage, sessionStorage và IndexedDB. Nếu ứng dụng có XSS, script độc hại có thể đọc hoặc sửa dữ liệu đó. Vì vậy:
+Same-origin JavaScript can read `localStorage`, `sessionStorage`, and IndexedDB. If the application has an XSS vulnerability, malicious scripts can read or tamper with that data. Therefore:
 
-- Không lưu access token hoặc refresh token dài hạn trong Web Storage nếu không có đánh giá bảo mật và thiết kế phù hợp.
-- Escape output theo ngữ cảnh và tránh chèn HTML không tin cậy.
-- Dùng Content Security Policy phù hợp để giảm rủi ro script trái phép.
-- Không xem dữ liệu đọc từ Web Storage là đáng tin cậy.
-- Kiểm tra dữ liệu trước khi dùng để dựng giao diện hoặc gửi lệnh nghiệp vụ.
+- Do not store access tokens or long-lived refresh tokens in Web Storage without proper security review and design.
+- Contextually escape output and avoid injecting untrusted HTML.
+- Use an appropriate Content Security Policy to reduce unauthorized script risk.
+- Never treat data read from Web Storage as trusted.
+- Validate data before using it to build UI or dispatch business commands.
 
-### 10.2. CSRF và cookie
+### 10.2. CSRF and Cookies
 
-Cookie được gửi tự động trong các request phù hợp. Nếu ứng dụng dùng cookie session, một trang bên ngoài có thể cố khiến trình duyệt gửi request dưới danh nghĩa người dùng. Cần CSRF token hoặc cơ chế bảo vệ tương đương; cấu hình SameSite là một lớp hỗ trợ chứ không nên được xem là giải pháp duy nhất trong mọi kiến trúc.
+Cookies are sent automatically on matching requests. If an application uses session cookies, an external site may try to make the browser send requests on the user's behalf. A CSRF token or equivalent protection is needed; `SameSite` configuration is a supporting layer, not a complete standalone solution for every architecture.
 
-### 10.3. Session hijacking
+### 10.3. Session Hijacking
 
-Session ID là thông tin nhạy cảm. Dùng HTTPS, cookie Secure và HttpOnly, session ID khó đoán, timeout phù hợp và đổi ID sau đăng nhập/nâng quyền. Tránh ghi session ID vào log, URL hoặc analytics.
+A session ID is sensitive information. Use HTTPS, `Secure` and `HttpOnly` cookies, unpredictable session IDs, appropriate timeouts, and rotate IDs after login/privilege escalation. Avoid writing session IDs into logs, URLs, or analytics.
 
-### 10.4. Dữ liệu nhạy cảm và quyền riêng tư
+### 10.4. Sensitive Data and Privacy
 
-Không lưu thông tin cá nhân, dữ liệu tài chính hoặc bí mật trong client storage chỉ vì thuận tiện. Nếu cần lưu bản nháp ở client, cân nhắc mã hóa không giải quyết được mọi rủi ro: khóa giải mã có thể cũng nằm ở client và dữ liệu vẫn có thể bị script cùng origin đọc khi ứng dụng đang chạy.
+Do not store personal data, financial data, or secrets in client storage merely for convenience. If client-side draft storage is needed, note that encryption does not solve all risks: the decryption key may also sit on the client, and data can still be read by same-origin scripts while the app runs.
 
-Ở server, giới hạn quyền đọc theo user/tenant, áp dụng retention, mã hóa khi phù hợp và chỉ lưu dữ liệu cần thiết.
+On the server, restrict reads by user/tenant, apply retention policies, encrypt where appropriate, and store only necessary data.
 
-### 10.5. Không tin hidden field hoặc client role
+### 10.5. Never Trust Hidden Fields or Client Roles
 
-Hidden input, cookie tùy chỉnh, localStorage và dữ liệu trong URL đều có thể bị sửa. Không dùng chúng làm nguồn xác định giá, ownerId, role, số dư hoặc trạng thái được phép. Server cần lấy danh tính từ cơ chế xác thực tin cậy và kiểm tra quyền trên tài nguyên cụ thể.
+Hidden inputs, custom cookies, `localStorage`, and URL data can all be tampered with. Never use them as the source for prices, `ownerId`, roles, balances, or permitted statuses. The server must obtain identity from a trusted authentication mechanism and check permissions on the specific resource.
 
-## 11. Hiệu năng và khả năng mở rộng
+## 11. Performance and Scalability
 
-Lưu trạng thái ở client có thể giảm số lần đọc server, nhưng làm tăng kích thước dữ liệu phía trình duyệt và yêu cầu đồng bộ. Lưu ở server giúp kiểm soát và chia sẻ tốt hơn, nhưng cần hạ tầng lưu trữ và có thể tạo tải.
+Storing state on the client can reduce server reads, yet increases browser-side data size and requires synchronization. Storing on the server provides better control and sharing, yet requires storage infrastructure and can add load.
 
-Một số cân nhắc:
+Considerations:
 
-- Không gửi lại toàn bộ client state trong mọi request nếu chỉ cần một phần.
-- Cookie được gửi tự động nên giữ nhỏ.
-- Web Storage là đồng bộ đối với localStorage/sessionStorage; không dùng cho thao tác lớn gây chặn main thread.
-- IndexedDB phù hợp dữ liệu client lớn hơn nhưng API bất đồng bộ và cần quản lý schema.
-- Server session cần serialization và shared store nếu chạy nhiều instance.
-- Database cần index, transaction và chính sách retention.
-- Cache cần TTL/invalidation và xử lý cache miss.
-- Trạng thái tạm cần được dọn dẹp để tránh tích lũy vô hạn.
+- Do not resend all client state in every request if only a subset is needed.
+- Keep cookies small since they are sent automatically.
+- Web Storage (`localStorage`/`sessionStorage`) is synchronous; avoid large operations that block the main thread.
+- IndexedDB suits larger client datasets, though its API is asynchronous and needs schema management.
+- Server sessions require serialization and a shared store when running multiple instances.
+- Databases require indexing, transactions, and retention policies.
+- Caches require TTL/invalidation and cache-miss handling.
+- Temporary state must be cleaned up to prevent unbounded growth.
 
-Không tối ưu bằng cách chuyển mọi trạng thái sang client hoặc server. Hãy đo tải thực tế và chọn nơi lưu dựa trên tính chất dữ liệu.
+Do not "optimize" by shifting all state blindly to either client or server. Measure real load and choose storage based on data characteristics.
 
-## 12. Xử lý dữ liệu lỗi thời và xung đột
+## 12. Handling Stale Data and Conflicts
 
-Dữ liệu trong trình duyệt có thể cũ hơn dữ liệu server. Ví dụ, người dùng mở một form lúc 9 giờ, để đó đến 11 giờ rồi gửi; trong lúc đó người khác đã cập nhật bản ghi.
+Data in the browser can be older than data on the server. For example, a user opens a form at 9:00, leaves it open until 11:00, and submits it; meanwhile, someone else updated the record.
 
-Các cách xử lý:
+Handling strategies:
 
-- **Reload/refresh:** tải lại dữ liệu mới nhất trước khi chỉnh sửa hoặc khi phát hiện xung đột.
-- **Optimistic locking:** gửi version hoặc ETag để server phát hiện dữ liệu cũ.
-- **Field-level merge:** nếu các bên sửa các trường khác nhau, có thể hợp nhất theo chính sách.
-- **Conflict UI:** cho người dùng xem bản hiện tại và bản đang chỉnh sửa rồi quyết định.
-- **Last-write-wins:** chỉ dùng khi nghiệp vụ chấp nhận ghi đè theo thời điểm; không áp dụng mặc định cho dữ liệu quan trọng.
+- **Reload/refresh:** fetch the latest data before editing or upon detecting a conflict.
+- **Optimistic locking:** send a version or `ETag` so the server detects stale writes.
+- **Field-level merge:** if parties edit different fields, merge changes per policy.
+- **Conflict UI:** let the user compare the current server version and their edits, then decide.
+- **Last-write-wins:** use only when business rules accept timestamp-based overwrites; never apply by default to critical data.
 
-Với dữ liệu offline, cần thêm hàng đợi thao tác, idempotency key và quy tắc giải quyết xung đột khi kết nối lại. Một bản ghi lưu ở IndexedDB chưa đồng nghĩa server đã chấp nhận nó.
+For offline data, add an operation queue, idempotency keys, and conflict-resolution rules upon reconnection. A record saved in IndexedDB does not mean the server has accepted it.
 
-## 13. Xóa, hết hạn và khôi phục trạng thái
+## 13. Deletion, Expiration, and State Recovery
 
-Mỗi loại trạng thái cần chính sách kết thúc:
+Every kind of state needs a termination policy:
 
-| Trạng thái | Khi nào xóa/hết hạn? | Cách khôi phục |
+| State | When Deleted / Expired? | Recovery Method |
 |---|---|---|
-| Component state | Khi component unmount hoặc trang reload | Khởi tạo lại hoặc tải từ nguồn khác |
-| sessionStorage | Khi tab/session tab đóng hoặc bị xóa | Thường không khôi phục sau khi kết thúc tab |
-| localStorage | Khi người dùng xóa hoặc ứng dụng chủ động xóa | Có thể khôi phục từ server nếu đã đồng bộ |
-| Cookie session | Khi logout, hết hạn hoặc bị server thu hồi | Đăng nhập lại |
-| Server session | Khi timeout, logout hoặc chính sách thu hồi | Tạo session mới |
-| Database record | Theo vòng đời nghiệp vụ và retention | Quy trình restore/backup hoặc trạng thái archived |
-| Cache entry | TTL, invalidation hoặc eviction | Tái tạo từ nguồn chuẩn |
+| Component state | When component unmounts or page reloads | Reinitialize or fetch from another source |
+| `sessionStorage` | When tab/tab session closes or is cleared | Usually not restored after tab closes |
+| `localStorage` | When cleared by user or explicitly by app | Can restore from server if synced |
+| Cookie session | On logout, expiration, or server revocation | Log in again |
+| Server session | On timeout, logout, or revocation policy | Create new session |
+| Database record | Per business lifecycle and retention | Restore/backup workflow or archived status |
+| Cache entry | TTL, invalidation, or eviction | Regenerate from authoritative source |
 
-Không dùng một thời hạn duy nhất cho mọi dữ liệu. Bản nháp form, session đăng nhập và hồ sơ nghiệp vụ có yêu cầu lưu trữ khác nhau. Chính sách retention cần phù hợp với nghiệp vụ và quyền riêng tư.
+Do not use a single expiration for all data. Form drafts, login sessions, and business records have different retention needs. Retention policies must align with business and privacy requirements.
 
-## 14. Kiểm thử trạng thái ở hai phía
+## 14. Testing Two-Sided State
 
-Kiểm thử cần xác nhận trạng thái nằm đúng nơi, tồn tại đúng thời gian và không vượt ranh giới quyền.
+Testing must confirm that state lives in the right place, survives for the right duration, and respects permission boundaries.
 
-### 14.1. Kiểm thử phía trình duyệt
+### 14.1. Browser-Side Testing
 
-- Component state thay đổi đúng khi người dùng tương tác.
-- Reload trang có hoặc không khôi phục dữ liệu theo thiết kế.
-- sessionStorage được cô lập theo tab như mong đợi.
-- localStorage chia sẻ giữa tab và sự kiện cập nhật được xử lý.
-- URL giữ bộ lọc khi reload và Back/Forward.
-- Dữ liệu bị sửa trong Web Storage không thể thay đổi quyền hoặc dữ liệu nghiệp vụ.
-- Khi storage bị chặn hoặc quota đầy, giao diện có phương án dự phòng.
+- Component state updates accurately on user interaction.
+- Page reloads either preserve or discard data as designed.
+- `sessionStorage` is isolated per tab as expected.
+- `localStorage` is shared across tabs and storage update events are handled.
+- URLs preserve filters across reloads and Back/Forward navigation.
+- Tampering with data in Web Storage cannot alter permissions or business data.
+- When storage is blocked or quota is full, the UI has a fallback.
 
-### 14.2. Kiểm thử session và cookie
+### 14.2. Session and Cookie Testing
 
-- Đăng nhập tạo session mới và cookie có thuộc tính phù hợp.
-- Request tiếp theo nhận đúng session.
-- Logout vô hiệu hóa session phía server.
-- Session hết hạn được xử lý đúng.
-- Session ID được đổi sau đăng nhập hoặc nâng quyền theo cấu hình.
-- CSRF protection từ chối request thay đổi dữ liệu thiếu token khi cần.
-- Cookie không bị gửi ngoài domain/path hoặc điều kiện SameSite dự kiến.
+- Login creates a new session and cookies with appropriate attributes.
+- Subsequent requests resolve the right session.
+- Logout invalidates the server-side session.
+- Expired sessions are handled properly.
+- Session ID rotates after login or privilege escalation per configuration.
+- CSRF protection rejects state-changing requests missing tokens when required.
+- Cookies are not sent outside expected domain/path or `SameSite` conditions.
 
-### 14.3. Kiểm thử database và cache
+### 14.3. Database and Cache Testing
 
-- Dữ liệu nghiệp vụ tồn tại sau khi server restart.
-- Transaction rollback khi thao tác thất bại.
-- Cache invalidation không làm hiển thị dữ liệu cũ quá chính sách.
-- Nhiều server instance đọc được trạng thái session dùng chung.
-- Request đồng thời phát hiện version conflict.
-- Dữ liệu thuộc tenant khác không thể được đọc qua ID đoán được.
+- Business data survives a server restart.
+- Transactions roll back when operations fail.
+- Cache invalidation does not serve stale data beyond policy.
+- Multiple server instances read shared session state.
+- Concurrent requests detect version conflicts.
+- Another tenant's data cannot be read via guessable IDs.
 
-### 14.4. Kiểm thử tích hợp MVC
+### 14.4. MVC Integration Testing
 
-- Controller nhận session hiện tại và gọi đúng ca sử dụng.
-- ViewModel được dựng từ dữ liệu server có thẩm quyền.
-- Dữ liệu client gửi lên được binding và validation trước khi dùng.
-- Không bind trực tiếp role, ownerId hoặc trạng thái nội bộ từ client.
-- Reload, mở nhiều tab và đăng nhập trên thiết bị khác cho kết quả phù hợp với chính sách vòng đời.
+- Controller obtains the current session and invokes the right use case.
+- ViewModel is built from authoritative server data.
+- Client-submitted data undergoes binding and validation before use.
+- Roles, `ownerId`, or internal statuses are never bound directly from the client.
+- Reloading, opening multiple tabs, and logging in on another device behave consistently with lifecycle policies.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Dấu hiệu | Hệ quả | Cách cải thiện |
+| Symptom | Consequence | Improvement |
 |---|---|---|
-| Lưu giá hoặc role trong localStorage rồi tin giá trị đó | Client có thể sửa dữ liệu và vượt quy tắc | Server tính và xác minh từ nguồn có thẩm quyền |
-| Dùng localStorage cho trạng thái chỉ cần trong một tab | Dữ liệu rò giữa tab và còn lâu hơn cần thiết | Dùng component state hoặc sessionStorage |
-| Lưu toàn bộ entity trong HttpSession | Session lớn, lỗi thời và khó phân tán | Lưu định danh hoặc trạng thái nhỏ; đọc dữ liệu từ database |
-| Lưu session chỉ trong memory một instance | Request đến instance khác mất phiên | Shared session store hoặc thiết kế stateless phù hợp |
-| Dùng cookie để lưu dữ liệu lớn | Request phình to và vượt giới hạn trình duyệt | Chỉ lưu ID hoặc tùy chọn nhỏ |
-| Đưa token bí mật vào URL | Token có thể lộ qua history, log hoặc referrer | Dùng cơ chế credential phù hợp, không đặt bí mật trong URL |
-| Logout chỉ xóa cookie ở client | Session phía server có thể vẫn còn hiệu lực | Invalidate session ở server và expire cookie |
-| Dùng cache làm nguồn dữ liệu duy nhất | Eviction có thể làm mất trạng thái | Lưu dữ liệu cần bền vững ở database/kho phù hợp |
-| Không có version khi cập nhật từ nhiều tab | Request cũ ghi đè thay đổi mới | Optimistic locking hoặc xử lý conflict |
-| Dùng hidden field để xác định owner hoặc quyền | Client có thể sửa giá trị | Lấy danh tính từ session/token và kiểm tra server-side |
-| Không đặt retention cho session hoặc bản nháp | Dữ liệu cũ tích lũy hoặc lộ lâu hơn cần thiết | TTL, cleanup và chính sách xóa rõ ràng |
+| Storing price or role in `localStorage` and trusting it | Client can edit data and bypass rules | Server calculates and verifies from authoritative source |
+| Using `localStorage` for state needed in only one tab | Data leaks across tabs and lives too long | Use component state or `sessionStorage` |
+| Storing entire entities in `HttpSession` | Session bloats, goes stale, hard to distribute | Store identifiers or small state; read data from database |
+| Storing sessions only in one instance's memory | Requests hitting other instances lose the session | Shared session store or suitable stateless design |
+| Using cookies to store large data | Requests bloat and hit browser limits | Store only IDs or small preferences |
+| Putting secret tokens in URLs | Tokens leak via history, logs, or referrers | Use proper credential mechanisms; keep secrets out of URLs |
+| Logout only deletes client cookie | Server session may remain valid | Invalidate server session and expire cookie |
+| Using cache as the sole data source | Eviction loses state | Persist durable data in database/appropriate store |
+| Missing versioning when updating from multiple tabs | Stale requests overwrite newer changes | Optimistic locking or conflict handling |
+| Using hidden fields to determine owner or permissions | Client can alter the value | Derive identity from session/token and enforce server-side |
+| No retention policy for sessions or drafts | Stale data accumulates or lingers too long | Explicit TTL, cleanup, and deletion policies |
 
-## 16. Checklist chọn nơi lưu trạng thái
+## 16. State Storage Selection Checklist
 
-- [ ] Xác định chủ sở hữu và phạm vi của trạng thái: component, tab, browser, user hay nghiệp vụ.
-- [ ] Xác định vòng đời: tạm thời, qua reload, qua session hay bền vững.
-- [ ] Dữ liệu có thể bị người dùng sửa không và hậu quả nếu bị sửa là gì?
-- [ ] Trạng thái có cần chia sẻ giữa tab, thiết bị hoặc server instance không?
-- [ ] URL chỉ chứa thông tin không nhạy cảm và có thể chia sẻ an toàn.
-- [ ] Cookie nhỏ, có Secure/HttpOnly/SameSite và thời hạn phù hợp.
-- [ ] Web Storage không chứa credential hoặc dữ liệu có thẩm quyền.
-- [ ] Server session chỉ giữ dữ liệu phiên nhỏ, có timeout và logout/invalidation.
-- [ ] Database giữ dữ liệu nghiệp vụ cần bền vững; cache chỉ giữ dữ liệu có thể tái tạo.
-- [ ] Client state được đồng bộ với server qua hợp đồng rõ và có xử lý dữ liệu cũ.
-- [ ] Có kiểm soát XSS, CSRF, session fixation, quyền truy cập và tenant isolation.
-- [ ] Có kiểm thử reload, nhiều tab, logout, hết hạn, xung đột và server restart.
+- [ ] Identify owner and scope of the state: component, tab, browser, user, or business.
+- [ ] Identify lifecycle: ephemeral, across reload, across session, or durable.
+- [ ] Can users modify the data, and what happens if tampered with?
+- [ ] Must state be shared across tabs, devices, or server instances?
+- [ ] URLs contain only non-sensitive information safe to share.
+- [ ] Cookies are small, have `Secure`/`HttpOnly`/`SameSite`, and appropriate lifetimes.
+- [ ] Web Storage holds no credentials or authoritative data.
+- [ ] Server sessions hold only small session data, with timeouts and logout/invalidation.
+- [ ] Databases store durable business data; caches hold only regenerable data.
+- [ ] Client state syncs with the server via explicit contracts and handles stale data.
+- [ ] Controls exist for XSS, CSRF, session fixation, authorization, and tenant isolation.
+- [ ] Tests cover reloads, multiple tabs, logout, expiration, conflicts, and server restarts.
 
-Phân biệt trạng thái ở trình duyệt và ở máy chủ bắt đầu từ việc hiểu ai sở hữu dữ liệu, dữ liệu cần sống bao lâu và ai có quyền thay đổi nó. Trình duyệt phù hợp với trạng thái trình bày và lựa chọn tạm; server là nơi có thẩm quyền cho danh tính, quyền và nghiệp vụ; database giữ dữ liệu cần bền vững, còn cache hỗ trợ hiệu năng. Khi các ranh giới này rõ ràng, MVC có thể duy trì trải nghiệm liên tục mà vẫn bảo vệ được tính đúng đắn và an toàn của ứng dụng.
+Distinguishing browser-side and server-side state begins with understanding who owns the data, how long it must live, and who is allowed to change it. The browser suits presentation state and temporary selections; the server is authoritative for identity, permissions, and business logic; the database retains durable data, while caches support performance. When these boundaries are clear, MVC can sustain a seamless experience while protecting application correctness and security.

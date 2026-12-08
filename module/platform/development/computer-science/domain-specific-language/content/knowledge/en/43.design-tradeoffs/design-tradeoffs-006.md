@@ -1,89 +1,89 @@
-# Đường cong học tập trong thiết kế DSL
+# Learning Curve in DSL Design
 
-## Mục tiêu
+## Objective
 
-Đường cong học tập mô tả nỗ lực cần thiết để người dùng hiểu, áp dụng và thành thạo một ngôn ngữ chuyên biệt. Trong thiết kế DSL, đây là một trade-off giữa thời gian bắt đầu, khả năng biểu đạt, tính nhất quán, độ an toàn và chi phí bảo trì.
+The learning curve describes the effort required for users to understand, apply, and master a domain-specific language. In DSL design, it represents a trade-off among onboarding speed, expressive power, consistency, safety, and maintenance cost.
 
-Một ngôn ngữ có thể rất dễ viết ví dụ đầu tiên nhưng khó khi người dùng phải hiểu kiểu dữ liệu, thứ tự thực thi, lỗi, side effect hoặc tích hợp. Ngược lại, cú pháp ban đầu tường minh hơn có thể giảm nhầm lẫn trong các tác vụ thực tế.
+A language can make the very first example effortless to write yet become confusing when users must reason about data types, execution order, errors, side effects, or integrations. Conversely, a more explicit initial syntax can reduce misunderstandings in real-world tasks.
 
-## 1. Các giai đoạn học
+## 1. Learning Stages
 
-Người dùng thường trải qua các giai đoạn sau:
+Users typically progress through the following stages:
 
-1. Khám phá mục đích và phạm vi DSL.
-2. Cài đặt công cụ và chạy ví dụ đầu tiên.
-3. Hiểu cú pháp, kiểu dữ liệu và mô hình thực thi.
-4. Tự hoàn thành tác vụ phổ biến.
-5. Xử lý lỗi, tích hợp và tình huống phức tạp.
-6. Đọc, review và bảo trì chương trình của người khác.
+1. Discovering the DSL's purpose and scope.
+2. Installing tools and running the first example.
+3. Understanding syntax, data types, and the execution model.
+4. Completing common tasks independently.
+5. Handling errors, integrations, and complex scenarios.
+6. Reading, reviewing, and maintaining programs written by others.
 
-Cần phân biệt time-to-first-success với time-to-proficiency. Chạy được Hello World sau vài phút không có nghĩa người dùng đã biết xây workflow có retry hoặc truy vấn dữ liệu lớn.
+Distinguish time-to-first-success from time-to-proficiency. Running "Hello World" in a few minutes does not mean a user is ready to build workflows with retries or query large datasets.
 
-Learning curve cũng khác nhau theo persona. Developer quen SQL có thể học query DSL nhanh; domain expert hiểu nghiệp vụ nhưng chưa quen type system; operator hiểu cấu hình nhưng cần thêm kỹ năng debug.
+Learning curves also differ across personas. A developer familiar with SQL may pick up a query DSL quickly; a domain expert understands the business rules yet may be unfamiliar with a type system; an operator understands configuration yet needs additional debugging skills.
 
-## 2. Learning curve là một trade-off
+## 2. Learning Curve as a Trade-Off
 
-Mỗi lựa chọn thiết kế ảnh hưởng đến lượng kiến thức người dùng phải nắm.
+Every design choice shapes how much knowledge users must retain.
 
-| Lựa chọn | Lợi ích | Chi phí |
+| Choice | Benefit | Cost |
 |---|---|---|
-| Ít keyword | Dễ ghi nhớ | Có thể thiếu khả năng biểu đạt |
-| Cú pháp shorthand | Viết nhanh | Tăng quy tắc phải nhớ |
-| Type inference | Ít annotation | Kiểu khó khám phá nếu diagnostic kém |
-| Default mạnh | Dễ bắt đầu | Behavior có thể khó đoán |
-| Generic abstraction | Tái sử dụng | Tăng độ khó của type system |
-| Escape hatch | Linh hoạt | Tăng coupling và giảm kiểm soát |
-| Syntax tường minh | Dễ review | Source dài hơn |
+| Few keywords | Easy to memorize | May lack expressive power |
+| Shorthand syntax | Fast to write | Increases rules to remember |
+| Type inference | Fewer annotations | Types hard to discover if diagnostics are weak |
+| Strong defaults | Easy to get started | Behavior can be unpredictable |
+| Generic abstractions | Reusable | Increases type system difficulty |
+| Escape hatches | Flexible | Increases coupling and reduces control |
+| Explicit syntax | Easy to review | Longer source code |
 
-Thiết kế cần cân bằng người mới với người dùng nâng cao. Giảm mọi chi tiết có thể làm mất khả năng kiểm soát; phơi bày mọi chi tiết ngay từ đầu tạo cognitive overload.
+Design must balance newcomers against advanced users. Hiding every detail can strip away control; exposing every detail upfront causes cognitive overload.
 
-## 3. Cognitive load
+## 3. Cognitive Load
 
-Cognitive load là lượng thông tin người học phải xử lý cùng lúc. Có thể phân biệt:
+Cognitive load is the amount of information a learner must process simultaneously. Three components can be distinguished:
 
-- Intrinsic load: độ phức tạp vốn có của bài toán.
-- Extraneous load: độ phức tạp do notation, tài liệu hoặc tooling không tốt.
-- Germane load: nỗ lực xây dựng mô hình hiểu biết.
+- Intrinsic load: complexity inherent to the problem itself.
+- Extraneous load: complexity introduced by poor notation, documentation, or tooling.
+- Germane load: effort spent building an accurate mental model.
 
-DSL không thể loại bỏ độ phức tạp vốn có của miền, nhưng có thể giảm phần tải không cần thiết.
+A DSL cannot eliminate the intrinsic complexity of the domain, yet it can minimize extraneous load.
 
-### 3.1. Độ khó vốn có
+### 3.1. Intrinsic difficulty
 
-Một workflow thanh toán có nhiều trạng thái, timeout, retry và compensation. Những quy tắc này tồn tại trong nghiệp vụ, dù cú pháp có đơn giản đến đâu.
+A payment workflow involves multiple states, timeouts, retries, and compensation. These rules exist in the business domain regardless of how simple the syntax is.
 
-### 3.2. Độ khó do notation
+### 3.2. Notational difficulty
 
-Nếu cùng một khái niệm có nhiều cách viết hoặc block không nhất quán, người dùng phải ghi nhớ quy tắc hình thức không cần thiết.
+If the same concept has multiple ways to be written or blocks behave inconsistently, users must memorize unnecessary formal rules.
 
-### 3.3. Độ khó do semantics ẩn
+### 3.3. Difficulty from hidden semantics
 
-Default, implicit conversion, null behavior và side effect không rõ làm người dùng khó dự đoán kết quả.
+Unclear defaults, implicit conversions, null behavior, and hidden side effects make outcomes hard for users to predict.
 
-### 3.4. Giảm tải nhận thức
+### 3.4. Reducing cognitive load
 
-Dùng tên rõ ràng, cấu trúc block nhất quán, ví dụ có input/output, diagnostics cụ thể và editor completion để người dùng tập trung vào bài toán.
+Use clear names, consistent block structures, examples showing inputs/outputs, specific diagnostics, and editor completion so users can focus on the problem itself.
 
-## 4. Nhất quán và khả năng dự đoán
+## 4. Consistency and Predictability
 
-Consistency giúp người dùng áp dụng kiến thức đã học ở một nơi sang nơi khác.
+Consistency lets users transfer knowledge learned in one area to another.
 
-- Dùng cùng quy tắc đặt tên cho type, field và constant.
-- Dùng cấu trúc block tương tự cho các khai báo cùng loại.
-- Giữ error format thống nhất.
-- Giữ semantics của default nhất quán.
-- Quy định rõ evaluation order và short-circuit.
+- Apply the same naming rules across types, fields, and constants.
+- Use similar block structures for declarations of the same kind.
+- Keep diagnostic error formats uniform.
+- Keep default semantics consistent.
+- Define evaluation order and short-circuiting clearly.
 
-Nhất quán không có nghĩa mọi thứ phải giống hệt nhau. Một operation ghi dữ liệu có thể cần syntax khác operation đọc để thể hiện side effect. Sự khác biệt cần có lý do và phải dễ giải thích.
+Consistency does not mean everything must look identical. A write operation may warrant different syntax from a read operation to signal side effects. Differences must have a clear rationale and be easy to explain.
 
-## 5. Tường minh và ngắn gọn
+## 5. Explicitness vs. Conciseness
 
-Ví dụ khai báo retry chỉ bằng một con số có thể ngắn nhưng mơ hồ: con số đó là tổng số attempts hay số lần retry sau lần đầu?
+For instance, declaring a retry with a single number may be short yet ambiguous: is that number total attempts or retries after the initial attempt?
 
 ~~~text
 retry = 3
 ~~~
 
-Một dạng tường minh hơn:
+A more explicit form:
 
 ~~~text
 retry {
@@ -92,63 +92,63 @@ retry {
 }
 ~~~
 
-Cú pháp ngắn hữu ích khi ý nghĩa rõ, thao tác phổ biến và không có nhiều cách hiểu. Tường minh cần thiết khi có side effect, security implication, đơn vị đo, transaction, conversion mất thông tin hoặc default ảnh hưởng tính đúng.
+Concise syntax works well when meaning is obvious, operations are frequent, and ambiguity is absent. Explicitness is required when side effects, security implications, units of measurement, transactions, lossy conversions, or correctness-critical defaults are involved.
 
-Ít ký tự không đồng nghĩa ít kiến thức. Người dùng vẫn cần hiểu semantics của shorthand.
+Fewer characters do not mean less knowledge required. Users still have to understand the semantics behind shorthand forms.
 
-## 6. Progressive disclosure
+## 6. Progressive Disclosure
 
-Progressive disclosure trình bày tính năng theo từng lớp. Người mới học phần cần thiết trước; người dùng nâng cao có thể tìm hiểu thêm khi có nhu cầu.
+Progressive disclosure reveals features in layers. Newcomers learn essentials first; advanced users explore deeper capabilities as needed.
 
 ~~~text
-Cơ bản
-  - Literal và field
-  - Condition
-  - Operation phổ biến
+Basic
+  - Literals and fields
+  - Conditions
+  - Common operations
 
-Trung cấp
-  - Function
-  - Collection
-  - Reusable rule
+Intermediate
+  - Functions
+  - Collections
+  - Reusable rules
   - Error handling
 
-Nâng cao
-  - Generic type
-  - Extension
+Advanced
+  - Generic types
+  - Extensions
   - Concurrency
   - Optimization
-  - Runtime policy
+  - Runtime policies
 ~~~
 
-Quick start nên giới thiệu core syntax và một tác vụ nhỏ. Advanced reference vẫn phải có đường khám phá rõ. Progressive disclosure không được che giấu semantics quan trọng như side effect, permission, transaction hoặc default.
+A quick start should introduce core syntax and one small task. Advanced references must remain clearly discoverable. Progressive disclosure must never conceal critical semantics such as side effects, permissions, transactions, or defaults.
 
-## 7. Type system và học tập
+## 7. Type Systems and Learning
 
-Dynamic typing có thể giúp bắt đầu nhanh nhưng một số lỗi chỉ xuất hiện lúc chạy. Static typing phát hiện nhiều lỗi sớm hơn nhưng có thể yêu cầu người dùng hiểu type inference, generic, overload và conversion.
+Dynamic typing can speed up the start, yet certain bugs surface only at runtime. Static typing catches more errors early, yet can require users to understand type inference, generics, overloads, and conversions.
 
-Type inference giảm annotation:
+Type inference reduces annotations:
 
 ~~~text
 let total = price * quantity
 ~~~
 
-Nhưng compiler và editor cần giải thích kiểu đã suy luận. Domain type như Money, CustomerId và Duration có thể cần học thêm, song giúp ngăn nhầm lẫn giữa các giá trị cùng representation.
+However, the compiler and editor must surface inferred types clearly. Domain types such as `Money`, `CustomerId`, and `Duration` add concepts to learn, yet prevent confusion between values sharing the same primitive representation.
 
-Diagnostic tốt cần nêu expression sai, kiểu thực tế, kiểu mong đợi, nguyên nhân và cách sửa an toàn.
+Good diagnostics identify the offending expression, actual type, expected type, root cause, and a safe fix.
 
-## 8. Default và implicit behavior
+## 8. Defaults and Implicit Behavior
 
-Default tốt phù hợp phần lớn use case, an toàn, nhất quán và có thể override. Default nguy hiểm cần được thể hiện rõ. Ví dụ, tự retry thao tác thanh toán mà không có idempotency có thể tạo giao dịch trùng.
+Good defaults fit most use cases, are safe, stay consistent, and can be overridden. Dangerous defaults must be surfaced explicitly. For example, automatically retrying a payment call without idempotency can generate duplicate charges.
 
-Implicit conversion tiện nhưng có thể gây mất precision hoặc phụ thuộc locale. Implicit scope có thể khiến identifier tham chiếu đến object khác nhau tùy context. Chỉ nên dùng implicit behavior khi không gây bất ngờ.
+Implicit conversions are convenient yet can introduce precision loss or locale dependence. Implicit scoping can bind an identifier to different objects depending on context. Use implicit behavior only when it produces no surprises.
 
-## 9. Abstraction và mô hình tư duy
+## 9. Abstraction and Mental Models
 
-Abstraction quá thấp buộc người dùng viết transport, serialization, retry loop và resource management. Abstraction quá cao có thể che giấu behavior đến mức khó kiểm soát và debug.
+Too low an abstraction forces users to write transport, serialization, retry loops, and resource management. Too high an abstraction can obscure behavior to the point where control and debugging break down.
 
-Abstraction tốt có tên gần với miền, input/output rõ, failure behavior được mô tả, có thể kết hợp và không che giấu quyết định quan trọng.
+Good abstractions carry domain-aligned names, clear inputs/outputs, documented failure behavior, composability, and transparent handling of important decisions.
 
-Ví dụ:
+Example:
 
 ~~~text
 step reserveInventory {
@@ -156,17 +156,17 @@ step reserveInventory {
 }
 ~~~
 
-Người dùng tập trung vào ý nghĩa giữ hàng; runtime quản lý connection và serialization. Khi debug, trace hoặc expanded view nên cho biết các bước thực tế đã xảy ra.
+Users focus on reserving inventory while the runtime handles connections and serialization. During debugging, traces or expanded views should show the actual steps executed.
 
-## 10. Từ vựng và discoverability
+## 10. Vocabulary and Discoverability
 
-Dùng domain vocabulary quen thuộc. Danh từ như Customer, Order, Invoice biểu diễn resource; động từ như reserve, approve, refund biểu diễn operation.
+Use familiar domain vocabulary. Nouns such as `Customer`, `Order`, and `Invoice` represent resources; verbs such as `reserve`, `approve`, and `refund` represent operations.
 
-Tránh viết tắt hiếm gặp và tên quá chung. Editor completion, hover documentation, go-to-definition và suggested fix giúp người dùng khám phá cú pháp mà không cần ghi nhớ mọi chi tiết.
+Avoid obscure abbreviations and overly generic names. Editor completion, hover documentation, go-to-definition, and suggested fixes help users discover syntax without memorizing every detail.
 
-## 11. Diagnostics và error recovery
+## 11. Diagnostics and Error Recovery
 
-Một thông báo lỗi hữu ích chỉ rõ vị trí, cấu trúc mong đợi, giá trị thực tế và gợi ý sửa.
+A helpful error message clearly reports the location, expected structure, actual value, and a suggested fix.
 
 ~~~text
 Expected: Duration
@@ -175,79 +175,79 @@ Location: service.timeout
 Hint: Use an explicit unit, such as 5 seconds.
 ~~~
 
-Parser nên ưu tiên lỗi gốc và tránh tạo nhiều lỗi dây chuyền. Suggested fix có thể tự áp dụng với lỗi an toàn, nhưng thay đổi semantics cần người dùng review.
+The parser should prioritize root causes and avoid cascading secondary errors. Suggested fixes can be applied automatically for safe mechanical corrections, while semantic changes require user review.
 
-## 12. Tài liệu và ví dụ
+## 12. Documentation and Examples
 
-Cú pháp tốt vẫn khó học nếu tài liệu kém. Một bộ tài liệu nên có:
+Even good syntax is hard to learn with poor documentation. A documentation set should include:
 
-- Quick start để chạy ví dụ đầu tiên.
-- Tutorial theo một tác vụ hoàn chỉnh.
-- Concept guide giải thích mô hình tư duy.
-- Reference liệt kê syntax, type, parameter, default và error.
-- Ví dụ tối thiểu cho từng khái niệm.
-- Ví dụ thực tế cho cách kết hợp.
-- Anti-pattern và cách sửa.
-- Tài liệu riêng cho từng version.
+- A quick start to run the first example.
+- A tutorial walking through one complete task.
+- A concept guide explaining the mental model.
+- A reference listing syntax, types, parameters, defaults, and errors.
+- Minimal examples for each individual concept.
+- Realistic examples showing how concepts combine.
+- Anti-patterns and how to fix them.
+- Version-specific documentation.
 
-Ví dụ cần nêu input, output và giải thích tại sao kết quả như vậy. Chỉ đưa source mà không có expected result làm giảm khả năng tự kiểm tra.
+Examples should include inputs, outputs, and explanations of why the outcome occurs. Showing source code without expected results prevents self-verification.
 
-## 13. Tooling hỗ trợ học
+## 13. Tooling That Supports Learning
 
-Tooling có thể giảm learning curve mà không thay đổi semantics:
+Tooling can flatten the learning curve without altering semantics:
 
-- Syntax highlighting làm nổi bật cấu trúc.
-- Formatter chuẩn hóa style.
-- Linter cảnh báo pattern nguy hiểm.
-- Language server gợi ý type, field và operation.
-- Playground cho phép thử ví dụ nhỏ.
-- Debugger hỗ trợ breakpoint và inspect state.
-- Trace viewer cho thấy workflow thực thi.
-- Generated code viewer giúp người dùng nâng cao hiểu cách compiler hoạt động.
+- Syntax highlighting emphasizes structure.
+- Formatters standardize style.
+- Linters warn against risky patterns.
+- Language servers suggest types, fields, and operations.
+- Playgrounds allow testing small examples.
+- Debuggers support breakpoints and state inspection.
+- Trace viewers show workflow execution paths.
+- Generated-code viewers help advanced users see how the compiler lowers constructs.
 
-## 14. Onboarding theo persona
+## 14. Persona-Based Onboarding
 
-| Persona | Kiến thức sẵn có | Nhu cầu | Hỗ trợ |
+| Persona | Existing knowledge | Needs | Support |
 |---|---|---|---|
-| Domain expert | Nghiệp vụ sâu, code ít | Viết rule/policy | Từ vựng miền, template |
-| Developer | Biết lập trình | Tích hợp và mở rộng | Type, API reference, debugger |
-| Analyst | Dữ liệu và báo cáo | Query/aggregate | Schema discovery, preview |
-| Operator | Vận hành hệ thống | Cấu hình, xử lý lỗi | Validation, safe defaults, audit |
-| Maintainer | Hiểu runtime | Evolution và compatibility | IR, migration, profiling |
+| Domain expert | Deep business knowledge, little coding | Writing rules/policies | Domain vocabulary, templates |
+| Developer | Programming background | Integration and extension | Types, API reference, debugger |
+| Analyst | Data and reporting | Querying/aggregation | Schema discovery, previews |
+| Operator | System operations | Configuration, troubleshooting | Validation, safe defaults, audit |
+| Maintainer | Runtime internals | Evolution and compatibility | IR, migration, profiling |
 
-Có thể dùng cùng semantic core nhưng cung cấp tài liệu, editor experience và capability phù hợp vai trò. Tránh tạo nhiều dialect nếu không có lý do.
+A single semantic core can be paired with role-tailored documentation, editor experiences, and capabilities. Avoid splitting into multiple dialects without strong justification.
 
-## 15. Đo lường learning curve
+## 15. Measuring the Learning Curve
 
-Đo lường cần dựa trên tác vụ đại diện, không chỉ hỏi người dùng có thích cú pháp hay không.
+Measurement should be grounded in representative tasks rather than simply asking users whether they like the syntax.
 
-- Time-to-task: thời gian chạy ví dụ, viết rule, tạo query, sửa lỗi.
-- Error rate: số lỗi syntax, type và logic.
-- Completion rate: tỷ lệ hoàn thành không cần trợ giúp.
-- Help-seeking rate: số lần mở tài liệu hoặc hỏi chuyên gia.
-- Retention: khả năng sử dụng lại sau một thời gian ngắt quãng.
-- Transfer: khả năng áp dụng kiến thức vào use case mới.
-- Maintenance comprehension: thời gian hiểu và thay đổi source của người khác.
+- Time-to-task: time to run an example, write a rule, build a query, or fix an error.
+- Error rate: frequency of syntax, type, and logic mistakes.
+- Completion rate: percentage completed without assistance.
+- Help-seeking rate: frequency of checking docs or asking specialists.
+- Retention: ability to resume using the DSL after a break.
+- Transfer: ability to apply learned concepts to new use cases.
+- Maintenance comprehension: time needed to understand and modify someone else's source code.
 
-Không nên xem mọi lần tra cứu reference là thất bại. Điều quan trọng là người dùng có tìm được thông tin và tiếp tục công việc hay không.
+Do not treat every reference lookup as a failure. What matters is whether users find the information they need and keep making progress.
 
-## 16. Usability study
+## 16. Usability Studies
 
-Một study có thể:
-1. Chọn người tham gia đại diện cho persona.
-2. Giao tác vụ thực tế như viết rule, sửa query hoặc debug workflow.
-3. Quan sát mà không hướng dẫn quá sớm.
-4. Ghi thời gian, số lỗi, số lần chạy và lần tra cứu.
-5. Phỏng vấn về điểm gây nhầm lẫn.
-6. Phân tích lỗi lặp lại.
-7. Sửa syntax, docs hoặc tooling.
-8. Thử lại với nhóm người dùng khác.
+A study can follow these steps:
+1. Recruit participants representing target personas.
+2. Assign realistic tasks such as writing a rule, editing a query, or debugging a workflow.
+3. Observe without intervening too early.
+4. Record completion time, errors, runs, and doc lookups.
+5. Interview participants about points of confusion.
+6. Analyze recurring mistakes.
+7. Refine syntax, docs, or tooling.
+8. Retest with a fresh group of users.
 
-Nếu nhiều người hiểu cùng một cú pháp theo cùng một cách sai, có thể đó là vấn đề thiết kế chứ không chỉ là thiếu kiến thức.
+If multiple users misinterpret the same syntax in the same way, treat it as a design issue rather than a lack of user knowledge.
 
-## 17. Ví dụ: rule DSL theo từng cấp
+## 17. Example: Tiered Rule DSL
 
-Ví dụ cơ bản:
+Basic example:
 
 ~~~text
 rule "adult_customer" {
@@ -256,7 +256,7 @@ rule "adult_customer" {
 }
 ~~~
 
-Sau khi hiểu rule, người dùng học reusable predicate:
+Once users grasp rules, they learn reusable predicates:
 
 ~~~text
 predicate isAdult(customer) {
@@ -264,7 +264,7 @@ predicate isAdult(customer) {
 }
 ~~~
 
-Sau đó mới học missing value và routing:
+Only afterward do they learn missing values and routing:
 
 ~~~text
 rule "unknown_age" {
@@ -273,17 +273,17 @@ rule "unknown_age" {
 }
 ~~~
 
-Tách các ví dụ giúp người học xây dựng mô hình từng bước. Tuy nhiên, tài liệu phải giải thích rõ action routeToReview thay đổi state hoặc chuyển dữ liệu đi đâu.
+Staging examples helps learners build their mental model incrementally. Still, documentation must explain clearly how actions like `routeToReview` mutate state or route data.
 
-## 18. Ví dụ: cú pháp ngắn và tường minh
+## 18. Example: Concise vs. Explicit Syntax
 
-Dạng ngắn:
+Concise form:
 
 ~~~text
 call payment.authorize(order)
 ~~~
 
-Dạng tường minh:
+Explicit form:
 
 ~~~text
 call payment.authorize(order) {
@@ -293,111 +293,111 @@ call payment.authorize(order) {
 }
 ~~~
 
-Dạng ngắn phù hợp khi policy mặc định an toàn và đã được công bố. Dạng tường minh cần thiết với thanh toán vì timeout có thể tạo unknown outcome và idempotency ảnh hưởng tính đúng.
+The concise form works when default policies are safe and published. The explicit form is necessary for payments because timeouts produce uncertain outcomes and idempotency affects correctness.
 
-Có thể dùng policy reusable ở cấp project, nhưng IDE hoặc expanded view nên cho biết behavior thực tế của operation.
+Reusable project-level policies can reduce repetition, provided the IDE or expanded view displays the operation's actual runtime behavior.
 
-## 19. Learning curve và evolution
+## 19. Learning Curve and Evolution
 
-Mỗi feature mới làm tăng chi phí học, tài liệu, tooling và tương tác với feature cũ.
+Every new feature raises learning, documentation, tooling, and interaction costs.
 
-- Đánh giá use case thực tế trước khi thêm syntax.
-- Ưu tiên library nếu không cần grammar mới.
-- Dùng deprecation warning trước khi loại bỏ feature.
-- Cung cấp migration guide và codemod.
-- Giữ core semantics ổn định.
-- Version hóa tài liệu.
-- Đo tác động với người dùng hiện tại.
+- Validate real use cases before adding syntax.
+- Prefer library additions when new grammar is unnecessary.
+- Emit deprecation warnings before removing features.
+- Provide migration guides and codemods.
+- Keep core semantics stable.
+- Version documentation.
+- Measure impact on existing users.
 
-Một breaking change cần giải thích behavior trước/sau, không chỉ liệt kê cú pháp đã đổi.
+A breaking change must explain before/after behavior rather than merely listing changed syntax.
 
-## 20. Những lỗi thiết kế làm learning curve dốc hơn
+## 20. Design Mistakes That Steepen the Learning Curve
 
-1. Quá nhiều cách viết cho cùng một việc.
-2. Default không nhất quán giữa các context.
-3. Error message mơ hồ hoặc thiếu vị trí.
-4. Ví dụ đầu tiên chứa quá nhiều abstraction.
-5. Keyword thay đổi semantics theo context ngầm.
-6. Implicit side effect.
-7. Tài liệu chỉ mô tả syntax mà bỏ qua behavior.
-8. Thiếu editor support.
-9. Không có lộ trình từ cơ bản đến nâng cao.
-10. Breaking change không có migration support.
+1. Too many ways to write the same thing.
+2. Inconsistent defaults across contexts.
+3. Vague error messages or missing source locations.
+4. First examples packed with excessive abstraction.
+5. Keywords changing semantics based on hidden context.
+6. Implicit side effects.
+7. Documentation describing syntax while omitting runtime behavior.
+8. Missing editor support.
+9. No clear progression from basic to advanced usage.
+10. Breaking changes shipped without migration support.
 
-## 21. Quy trình thiết kế hướng tới learning curve tốt
+## 21. Design Process for a Good Learning Curve
 
-1. Xác định persona và tác vụ phổ biến.
-2. Đánh giá kiến thức sẵn có của người dùng.
-3. Xác định mô hình tư duy trung tâm.
-4. Chọn semantic core và domain vocabulary.
-5. Thiết kế grammar nhất quán.
-6. Làm rõ type, default và side effect.
-7. Tách core khỏi advanced feature.
-8. Viết quick start và ví dụ theo cấp độ.
-9. Xây diagnostics, formatter và editor completion.
-10. Thử nghiệm với người dùng đại diện.
-11. Đo time-to-task, error rate và mức tự chủ.
-12. Phân tích lỗi lặp lại để tìm vấn đề thiết kế.
-13. Cải thiện syntax, docs hoặc tooling dựa trên bằng chứng.
-14. Theo dõi tác động khi phát hành version mới.
+1. Identify target personas and common tasks.
+2. Assess users' existing background knowledge.
+3. Define the central mental model.
+4. Select the semantic core and domain vocabulary.
+5. Design a consistent grammar.
+6. Make types, defaults, and side effects explicit.
+7. Separate core features from advanced features.
+8. Write a quick start and leveled examples.
+9. Build diagnostics, a formatter, and editor completion.
+10. Test with representative users.
+11. Measure time-to-task, error rates, and autonomy.
+12. Analyze repeated errors to uncover design flaws.
+13. Improve syntax, docs, or tooling based on evidence.
+14. Monitor impact when releasing new versions.
 
-## 22. Bảng đánh giá
+## 22. Evaluation Rubric
 
-| Tiêu chí | Câu hỏi | Dấu hiệu tốt |
+| Criterion | Question | Positive indicator |
 |---|---|---|
-| First success | Người mới chạy được ví dụ trong bao lâu? | Tự làm theo quick start |
-| Concept clarity | Có giải thích được semantic core không? | Dùng đúng thuật ngữ |
-| Syntax predictability | Có đoán được cách viết tiếp không? | Ít thử sai |
-| Error recovery | Có tự sửa được không? | Diagnostic hữu ích |
-| Transfer | Có làm được use case mới không? | Không chỉ copy ví dụ |
-| Maintenance | Có hiểu source người khác không? | Xác định behavior và side effect |
-| Retention | Có dùng lại sau thời gian nghỉ không? | Ít phải học lại |
-| Advanced path | Có tìm được feature nâng cao không? | Reference và tooling rõ |
+| First success | How quickly can a newcomer run an example? | Completes quick start independently |
+| Concept clarity | Can users explain the semantic core? | Uses terminology accurately |
+| Syntax predictability | Can users predict how to write the next construct? | Minimal trial and error |
+| Error recovery | Can users fix mistakes on their own? | Actionable diagnostics |
+| Transfer | Can users handle novel use cases? | Not merely copying examples |
+| Maintenance | Can users understand others' source code? | Identifies behavior and side effects |
+| Retention | Can users return after time away? | Minimal relearning needed |
+| Advanced path | Can users locate advanced features? | Clear references and tooling |
 
-Không nên gộp tất cả thành một điểm số nếu chúng phản ánh vấn đề khác nhau. First success tốt nhưng maintenance comprehension kém có thể cho thấy DSL dễ bắt đầu nhưng khó bảo trì.
+Avoid collapsing all dimensions into a single score when they reflect distinct issues. Strong first success paired with poor maintenance comprehension indicates a DSL that is easy to start with yet hard to maintain.
 
-## 23. Bài tập tự kiểm tra
+## 23. Self-Check Exercises
 
-### Bài 1: So sánh cú pháp
+### Exercise 1: Comparing syntax
 
-So sánh khai báo retry bằng một số với block có maxAttempts và backoff. Nêu persona và use case phù hợp.
+Compare configuring retries with a single number versus a block specifying `maxAttempts` and `backoff`. Identify suitable personas and use cases.
 
-### Bài 2: Cognitive load
+### Exercise 2: Cognitive load
 
-Chọn một DSL. Xác định phần độ khó vốn có của miền và phần do notation hoặc tooling.
+Pick a DSL. Separate the complexity inherent to the domain from the complexity caused by notation or tooling.
 
-### Bài 3: Progressive disclosure
+### Exercise 3: Progressive disclosure
 
-Thiết kế ba cấp độ cho query DSL: cơ bản, trung cấp và nâng cao.
+Design three tiers for a query DSL: basic, intermediate, and advanced.
 
-### Bài 4: Default
+### Exercise 4: Defaults
 
-Chọn default timeout và retry cho integration call. Chỉ ra thông tin phải tường minh và giải thích lý do.
+Choose default timeout and retry settings for an integration call. Specify which details must be explicit and explain why.
 
-### Bài 5: Diagnostic
+### Exercise 5: Diagnostics
 
-Viết lỗi khi field cần Duration nhưng người dùng truyền Integer. Bao gồm vị trí, kiểu thực tế, kiểu mong đợi và gợi ý.
+Write an error diagnostic when a field expects `Duration` but receives `Integer`. Include location, actual type, expected type, and a hint.
 
-### Bài 6: Usability study
+### Exercise 6: Usability study
 
-Thiết kế study so sánh hai cách viết cùng một rule. Chọn participant, task, metric và cách giảm bias.
+Design a study comparing two syntaxes for writing the same rule. Specify participants, tasks, metrics, and bias controls.
 
-### Bài 7: Maintenance
+### Exercise 7: Maintenance
 
-Đưa workflow có branch, retry và side effect cho người mới. Xác định câu hỏi để đánh giá khả năng hiểu source.
+Give a workflow containing branches, retries, and side effects to a newcomer. Formulate questions to assess comprehension.
 
-### Bài 8: Feature growth
+### Exercise 8: Feature growth
 
-Đánh giá đề xuất thêm macro, generic type và arbitrary host function vào rule DSL.
+Evaluate a proposal to add macros, generic types, and arbitrary host functions to a rule DSL.
 
-### Bài 9: Version evolution
+### Exercise 9: Version evolution
 
-Một version đổi default timeout và loại bỏ keyword cũ. Thiết kế deprecation window và migration support.
+A release changes the default timeout and removes a legacy keyword. Design a deprecation window and migration support.
 
-### Bài 10: Review
+### Exercise 10: Review
 
-Quan sát người dùng hoàn thành một tác vụ DSL, ghi điểm dừng, lỗi, lần tra cứu và phản hồi.
+Observe a user completing a DSL task, recording pauses, mistakes, doc lookups, and feedback.
 
-## Kết luận
+## Conclusion
 
-Đường cong học tập là một phần của chất lượng thiết kế DSL, vì nó quyết định người dùng cần bao nhiêu thời gian để bắt đầu, làm việc độc lập và bảo trì chương trình. Một DSL dễ học không nhất thiết là DSL có ít ký tự nhất; tính nhất quán, semantics dễ dự đoán, abstraction đúng mức, diagnostics hữu ích và tài liệu theo cấp độ thường quan trọng hơn shorthand. Thiết kế cần cân bằng nhu cầu của người mới với khả năng biểu đạt và kiểm soát của người dùng nâng cao, đồng thời phân biệt độ khó vốn có của miền với độ khó do notation hoặc tooling gây ra. Progressive disclosure, default an toàn, editor support và ví dụ có giải thích giúp giảm tải nhận thức mà vẫn giữ được khả năng mở rộng. Usability study và các phép đo như time-to-task, error rate, transfer và maintenance comprehension cung cấp bằng chứng để cải thiện ngôn ngữ. Khi learning curve được xem xét trong toàn bộ vòng đời DSL, từ onboarding đến version migration, ngôn ngữ sẽ dễ tiếp cận hơn mà vẫn đủ mạnh cho công việc thực tế.
+The learning curve is an integral aspect of DSL design quality because it governs how much time users need to get started, work independently, and maintain programs. An easy-to-learn DSL is not necessarily the one with the fewest characters; consistency, predictable semantics, appropriate abstraction, actionable diagnostics, and tiered documentation usually matter far more than shorthand. Design must balance newcomers' needs with the expressive power and control demanded by advanced users, while distinguishing intrinsic domain complexity from extraneous notational or tooling friction. Progressive disclosure, safe defaults, editor support, and well-explained examples lower cognitive load without sacrificing extensibility. Usability studies alongside metrics such as time-to-task, error rate, transfer, and maintenance comprehension supply evidence to refine the language. When the learning curve is managed across the entire DSL lifecycle—from onboarding through version migration—the language remains approachable while staying capable for real-world work.

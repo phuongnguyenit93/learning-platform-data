@@ -1,34 +1,34 @@
-# `union`, `intersect` và `difference` giữa các tập tài nguyên trong Apache Ant
+# `union`, `intersect`, and `difference` Between Resource Sets in Apache Ant
 
-Apache Ant có nhiều data type biểu diễn một tập tài nguyên (ResourceCollection), chẳng hạn `fileset`, `filelist` và `path`. Khi buildfile cần kết hợp tài nguyên từ nhiều nguồn, chọn phần giao nhau hoặc loại bỏ một nhóm tài nguyên khỏi tập ban đầu, có thể dùng ba resource collection: `union`, `intersect` và `difference`.
+Apache Ant has many data types representing a set of resources (ResourceCollection), such as `fileset`, `filelist`, and `path`. When a buildfile needs to combine resources from multiple sources, select the overlapping subset, or remove a group of resources from an initial set, three resource collections can be used: `union`, `intersect`, and `difference`.
 
-Ba phép toán này giúp mô tả tập đầu vào ngay trong buildfile. Thay vì tạo nhiều target trung gian hoặc lặp lại danh sách file, ta có thể kết hợp các collection thành một collection mới rồi đưa nó vào task hỗ trợ ResourceCollection, ví dụ `copy`.
+These three operations let you describe input sets directly in the buildfile. Instead of creating multiple intermediate targets or duplicating file lists, you can combine collections into a new collection and pass it to a task that supports ResourceCollection, such as `copy`.
 
-## 1. ResourceCollection là gì?
+## 1. What Is a ResourceCollection?
 
-ResourceCollection là một tập hợp tài nguyên mà task Ant có thể duyệt qua. Mỗi phần tử là một `Resource`, có thể là file trên filesystem, một mục trong danh sách file hoặc tài nguyên được cung cấp bởi một data type khác. Một số collection thường gặp:
+A ResourceCollection is a set of resources that an Ant task can iterate over. Each element is a `Resource`, which may be a file on the filesystem, an entry in a file list, or a resource provided by another data type. Common collections include:
 
-| Data type | Vai trò |
+| Data type | Role |
 |---|---|
-| `fileset` | Chọn các file trong một thư mục theo include/exclude và selector |
-| `filelist` | Liệt kê tường minh các file cần dùng |
-| `path` | Tập hợp các phần tử đường dẫn như thư mục hoặc JAR |
-| `zipfileset` | Chọn tài nguyên bên trong một archive ZIP |
-| `union` | Kết hợp các ResourceCollection thành hợp |
-| `intersect` | Lấy tài nguyên xuất hiện trong tất cả collection đầu vào |
-| `difference` | Lấy tài nguyên của collection đầu tiên sau khi loại các tài nguyên thuộc những collection tiếp theo |
+| `fileset` | Selects files in a directory using include/exclude patterns and selectors |
+| `filelist` | Explicitly lists the files to be used |
+| `path` | A set of path elements such as directories or JARs |
+| `zipfileset` | Selects resources inside a ZIP archive |
+| `union` | Combines ResourceCollections into a union |
+| `intersect` | Selects resources appearing in all input collections |
+| `difference` | Selects resources from the first collection after removing resources present in subsequent collections |
 
-Ví dụ, một project có thể có tài nguyên được viết thủ công trong `src/main/resources`, tài nguyên được sinh ra trong `build/generated-resources`, và các file mẫu chỉ dùng trong phát triển. Những nhóm này có thể được biểu diễn thành các `fileset` riêng, sau đó kết hợp theo nhu cầu của từng task.
+For example, a project may have manually authored resources in `src/main/resources`, generated resources in `build/generated-resources`, and sample files used only during development. These groups can be represented as separate `fileset`s and then combined according to the needs of each task.
 
-## 2. Phép hợp với `union`
+## 2. Union with `union`
 
-`union` trả về tập tài nguyên thuộc ít nhất một trong các ResourceCollection con. Nếu cùng một resource xuất hiện trong nhiều collection đầu vào, `union` loại bỏ phần tử trùng theo cách so sánh/equality của Resource.
+`union` returns the set of resources belonging to at least one of its child ResourceCollections. If the same resource appears in multiple input collections, `union` removes duplicates according to Resource equality comparison.
 
-Về mặt tập hợp, nếu có hai collection A và B:
+In set terms, given two collections A and B:
 
-\[A \cup B = \{x \mid x \in A \text{ hoặc } x \in B\}\]
+\[A \cup B = \{x \mid x \in A \text{ or } x \in B\}\]
 
-Ví dụ, gom tài nguyên chính và tài nguyên đã sinh ra vào một tập để staging:
+For example, gathering main resources and generated resources into a single set for staging:
 
 ```xml
 <property name="main.resources.dir" location="src/main/resources"/>
@@ -46,11 +46,11 @@ Ví dụ, gom tài nguyên chính và tài nguyên đã sinh ra vào một tập
 </target>
 ```
 
-Task `copy` nhận một ResourceCollection được tạo từ hai `fileset`. Mọi resource thuộc một trong hai tập đều được đưa vào quá trình copy. Nếu cùng một resource được đưa vào collection nhiều lần và Ant nhận diện chúng là trùng, `union` chỉ giữ một phần tử.
+The `copy` task receives a ResourceCollection constructed from two `fileset`s. Every resource belonging to either set is included in the copy process. If the same resource is included in the collection multiple times and Ant recognizes them as duplicates, `union` retains only one element.
 
-### Đặt tên union để tái sử dụng
+### Naming a Union for Reuse
 
-Khi nhiều task cần cùng một tập tài nguyên, có thể khai báo `union` ở cấp project với `id` rồi tham chiếu bằng `refid`:
+When multiple tasks need the same set of resources, you can declare `union` at the project level with `id` and reference it with `refid`:
 
 ```xml
 <union id="application.resources">
@@ -71,15 +71,15 @@ Khi nhiều task cần cùng một tập tài nguyên, có thể khai báo `unio
 </target>
 ```
 
-`id` đặt tên cho collection dùng chung. `refid` yêu cầu task sử dụng lại collection đó ở vị trí chấp nhận ResourceCollection. Hai target có thể dùng cùng tập tài nguyên mà không phải lặp lại các khai báo `fileset`. Hãy kiểm tra task cụ thể có hỗ trợ ResourceCollection hay không trước khi lồng một collection vào task đó.
+`id` names the shared collection. `refid` tells the task to reuse that collection in a position that accepts a ResourceCollection. Two targets can use the same resource set without repeating `fileset` declarations. Verify whether a specific task supports ResourceCollection before nesting a collection inside it.
 
-## 3. Phép giao với `intersect`
+## 3. Intersection with `intersect`
 
-`intersect` chỉ giữ các resource xuất hiện trong tất cả các collection đầu vào. Với hai tập A và B:
+`intersect` retains only resources that appear in all input collections. For two sets A and B:
 
-\[A \cap B = \{x \mid x \in A \text{ và } x \in B\}\]
+\[A \cap B = \{x \mid x \in A \text{ and } x \in B\}\]
 
-Ví dụ, project có nhiều file XML nhưng chỉ muốn xử lý các XML nằm trong thư mục `schemas`. Có thể tạo hai fileset trên cùng một gốc tài nguyên: một tập chứa tất cả XML, tập còn lại chứa XML trong `schemas`.
+For example, a project has many XML files, but you only want to process the XML files located in the `schemas` directory. You can create two filesets on the same resource root: one containing all XML files, and the other containing XML files inside `schemas`.
 
 ```xml
 <target name="copy-schema-xml">
@@ -95,21 +95,21 @@ Ví dụ, project có nhiều file XML nhưng chỉ muốn xử lý các XML n�
 </target>
 ```
 
-Kết quả là các resource thuộc cả hai fileset. Trong ví dụ này, tập thứ hai là một tập con của tập thứ nhất, nên kết quả tương ứng với các file XML trong `schemas`.
+The result consists of resources belonging to both filesets. In this example, the second set is a subset of the first, so the result corresponds to the XML files in `schemas`.
 
-### Điều kiện để phép giao có ý nghĩa
+### Conditions for Meaningful Intersection
 
-`intersect` so sánh các Resource, không đơn giản so sánh tên tương đối mà con người nhìn thấy trong cây thư mục. Nếu hai fileset dùng hai thư mục gốc khác nhau, `a/config.xml` trong tập này và `b/config.xml` trong tập kia là hai file khác nhau dù phần tên tương đối giống nhau. Vì vậy, ví dụ tìm giao của các file trong cùng một cây thư mục nên dùng cùng `dir` và các điều kiện include khác nhau.
+`intersect` compares Resources, not simply the relative names visible to a human in a directory tree. If two filesets use two different root directories, `a/config.xml` in one set and `b/config.xml` in the other are two different files even though their relative names look identical. Therefore, when finding the intersection of files within the same directory tree, use the same `dir` with different include conditions.
 
-Khi kết hợp nhiều loại ResourceCollection, kết quả còn phụ thuộc cách kiểu Resource cụ thể định nghĩa equality. Nếu cần giao giữa các nguồn khác loại, hãy kiểm tra cách chúng định danh resource và xác nhận kết quả trên dữ liệu thực tế.
+When combining multiple ResourceCollection types, the result also depends on how each specific Resource type defines equality. If you need an intersection across different source types, check how they identify resources and verify the result on actual data.
 
-## 4. Phép hiệu với `difference`
+## 4. Difference with `difference`
 
-`difference` giữ các resource thuộc collection đầu tiên nhưng không xuất hiện trong các collection đứng sau. Với hai tập A và B:
+`difference` keeps resources belonging to the first collection that do not appear in the subsequent collections. For two sets A and B:
 
-\[A \setminus B = \{x \mid x \in A \text{ và } x \notin B\}\]
+\[A \setminus B = \{x \mid x \in A \text{ and } x \notin B\}\]
 
-Ví dụ, thư mục tài nguyên có file cấu hình thật và các file mẫu `.example`. Khi staging, có thể lấy toàn bộ tài nguyên rồi loại các file mẫu:
+For example, a resource directory contains real configuration files and `.example` template files. During staging, you can take all resources and exclude the template files:
 
 ```xml
 <target name="stage-production-resources">
@@ -124,11 +124,11 @@ Ví dụ, thư mục tài nguyên có file cấu hình thật và các file mẫ
 </target>
 ```
 
-Collection đầu tiên là tập tài nguyên gốc. Collection thứ hai mô tả nhóm cần loại. Kết quả chỉ gồm các resource thuộc tập gốc và không có trong tập loại trừ.
+The first collection is the base resource set. The second collection describes the group to exclude. The result contains only resources belonging to the base set and absent from the exclusion set.
 
-### Loại nhiều nhóm tài nguyên
+### Excluding Multiple Groups of Resources
 
-Khi cần loại nhiều nhóm, có thể đặt một `union` làm collection thứ hai của `difference`. Khi đó tập bị loại là hợp của tất cả các nhóm bên trong union:
+When you need to exclude multiple groups, you can place a `union` as the second collection of `difference`. The excluded set is then the union of all groups inside the union:
 
 ```xml
 <target name="stage-release-resources">
@@ -148,25 +148,25 @@ Khi cần loại nhiều nhóm, có thể đặt một `union` làm collection t
 </target>
 ```
 
-Có thể hiểu kết quả là:
+The result can be understood as:
 
 \[A \setminus (B \cup C \cup D)\]
 
-Trong ví dụ, các file `.example`, file nằm dưới thư mục `draft` và file `.local` bị loại khỏi tập tài nguyên phát hành.
+In this example, `.example` files, files under the `draft` directory, and `.local` files are excluded from the release resource set.
 
-Với ba hoặc nhiều collection con trực tiếp, `difference` vẫn lấy collection đầu tiên làm tập gốc và loại các resource có trong các collection còn lại. Để biểu đạt rõ ý định, khi cần loại nhiều nhóm phức tạp, nên gom các nhóm đó vào một `union` như ví dụ.
+With three or more direct child collections, `difference` still takes the first collection as the base set and removes resources present in the remaining collections. To express intent clearly when excluding multiple complex groups, group those groups into a `union` as shown in the example.
 
-## 5. Kết hợp các phép toán
+## 5. Combining Operations
 
-Các resource collection có thể lồng nhau. Điều này cho phép mô tả quy tắc chọn tài nguyên theo từng lớp: trước tiên hợp các nguồn, sau đó giao với tập được phép phát hành, hoặc lấy hiệu để loại tài nguyên nội bộ.
+Resource collections can be nested. This allows describing resource selection rules in layers: first uniting sources, then intersecting with an allowed release set, or taking a difference to exclude internal resources.
 
-Ví dụ, giả sử:
+For example, suppose:
 
-- `src/main/resources` chứa tài nguyên do nhóm phát triển quản lý.
-- `build/generated-resources` chứa tài nguyên được sinh tự động.
-- Chỉ các file nằm dưới `public/` trong nguồn chính được phép đưa vào ví dụ staging này.
+- `src/main/resources` contains resources managed by the development team.
+- `build/generated-resources` contains automatically generated resources.
+- Only files under `public/` in the main source are allowed in this staging example.
 
-Có thể lấy hợp của hai nguồn rồi giao với allowlist:
+You can take the union of the two sources and intersect it with an allowlist:
 
 ```xml
 <union id="all.resources">
@@ -185,32 +185,32 @@ Có thể lấy hợp của hai nguồn rồi giao với allowlist:
 </target>
 ```
 
-Trong ví dụ này, `intersect` chỉ giữ các resource thuộc cả `all.resources` và fileset `public/**/*` của nguồn chính. Vì hai collection cùng tham chiếu đến file trong `src/main/resources`, Ant có thể nhận diện các resource chung. Các resource được sinh trong `build/generated-resources` không nằm trong fileset thứ hai nên bị loại khỏi kết quả. Một danh sách tên file đặt ở thư mục khác không tự động trở thành allowlist tương đương chỉ vì tên tương đối giống nhau; `intersect` cần các Resource được định danh tương ứng.
+In this example, `intersect` keeps only resources belonging to both `all.resources` and the `public/**/*` fileset of the main source. Because both collections reference files in `src/main/resources`, Ant can recognize the common resources. Generated resources in `build/generated-resources` are not in the second fileset, so they are excluded from the result. A list of filenames placed in a different directory does not automatically become an equivalent allowlist just because the relative names match; `intersect` requires matching Resource identities.
 
-Trong thực tế, hãy ưu tiên cấu trúc đơn giản có thể giải thích được. Một biểu thức lồng quá nhiều lớp sẽ khó bảo trì nếu người đọc không thể xác định tập gốc, tập bổ sung và tập bị loại.
+In practice, prefer simple structures that are easy to explain. An expression nested too many layers deep becomes hard to maintain if readers cannot identify the base set, added set, and excluded set.
 
-## 6. So sánh nhanh ba phép toán
+## 6. Quick Comparison of the Three Operations
 
-Giả sử các tập tài nguyên:
+Suppose the resource sets are:
 
 - A = `{a.xml, b.xml, c.txt}`
 - B = `{b.xml, c.txt, d.json}`
 
-Kết quả:
+Results:
 
-| Phép toán | Kết quả | Ý nghĩa |
+| Operation | Result | Meaning |
 |---|---|---|
-| `union(A, B)` | `{a.xml, b.xml, c.txt, d.json}` | Có trong A hoặc B |
-| `intersect(A, B)` | `{b.xml, c.txt}` | Có trong cả A và B |
-| `difference(A, B)` | `{a.xml}` | Có trong A nhưng không có trong B |
+| `union(A, B)` | `{a.xml, b.xml, c.txt, d.json}` | In A or B |
+| `intersect(A, B)` | `{b.xml, c.txt}` | In both A and B |
+| `difference(A, B)` | `{a.xml}` | In A but not in B |
 
-Điểm quan trọng là `difference` có hướng: đổi thứ tự A và B sẽ cho kết quả khác. `union` và `intersect` về mặt tập hợp không phụ thuộc thứ tự các tập đầu vào, dù không nên dựa vào thứ tự duyệt để quyết định thứ tự ghi file.
+An important point is that `difference` is directional: swapping A and B yields a different result. `union` and `intersect` are set-theoretically independent of input order, though you should not rely on iteration order to determine file-writing order.
 
-## 7. Sử dụng collection với các task Ant
+## 7. Using Collections with Ant Tasks
 
-Các phép toán trên tạo ra ResourceCollection. Chúng không tự copy, xóa, validate hoặc đóng gói file. Một task tương thích mới tiêu thụ collection và thực hiện công việc.
+The operations above produce a ResourceCollection. They do not copy, delete, validate, or package files by themselves. A compatible task consumes the collection and performs the work.
 
-Ví dụ với `copy`:
+Example with `copy`:
 
 ```xml
 <copy todir="build/stage">
@@ -221,71 +221,70 @@ Ví dụ với `copy`:
 </copy>
 ```
 
-Không phải task nào cũng nhận ResourceCollection hoặc nhận mọi kiểu ResourceCollection. Hãy kiểm tra nested element mà task hỗ trợ. Việc một data type có thể tham chiếu bằng `id`/`refid` không có nghĩa task bất kỳ đều có thể tiêu thụ nó.
+Not every task accepts a ResourceCollection or accepts every type of ResourceCollection. Check the nested elements supported by the task. The fact that a data type can be referenced with `id`/`refid` does not mean any arbitrary task can consume it.
 
-## 8. Tính duy nhất, equality và va chạm đầu ra
+## 8. Uniqueness, Equality, and Output Collisions
 
-Ba phép toán làm việc với Resource, không chỉ với chuỗi tên file. Có hai vấn đề thường gây nhầm lẫn:
+These three operations work on Resources, not merely filename strings. Two issues commonly cause confusion:
 
-**Trùng resource trong collection.** `union` loại bỏ resource trùng theo equality của đối tượng Resource. Hai đường dẫn được viết khác nhau nhưng trỏ đến cùng một file có được xem là cùng resource hay không phụ thuộc cách Resource được tạo và định danh. Khi trộn nhiều loại collection, đừng suy luận equality chỉ từ tên hiển thị.
+**Duplicate resources in a collection.** `union` deduplicates resources based on Resource object equality. Whether two differently written paths pointing to the same file are considered the same resource depends on how the Resource is created and identified. When mixing multiple collection types, do not infer equality solely from display names.
 
-**Hai resource khác nhau có cùng tên tương đối.** Ví dụ `src/main/resources/config/app.xml` và `src/extra-resources/config/app.xml` là hai file nguồn khác nhau. Cả hai có thể cùng xuất hiện trong union, dù khi copy về một thư mục đích chúng cùng tạo ra đường dẫn `config/app.xml`. Union không tự giải quyết xung đột tên đích cho bạn.
+**Two distinct resources with the same relative name.** For example, `src/main/resources/config/app.xml` and `src/extra-resources/config/app.xml` are two different source files. Both can appear together in a union, even though when copied into a single destination directory they both map to `config/app.xml`. Union does not automatically resolve destination name conflicts for you.
 
-Để tránh kết quả phụ thuộc ngẫu nhiên:
+To avoid nondeterministic results:
 
-- Tránh để nhiều nguồn có cùng đường dẫn tương đối nếu chúng được copy vào chung một thư mục.
-- Nếu hai file cùng tên có ý nghĩa khác nhau, hãy đổi tên hoặc staging vào các thư mục riêng.
-- Nếu một nguồn phải ưu tiên nguồn khác, hãy thể hiện quy tắc ưu tiên bằng các collection và task rõ ràng; không dựa vào thứ tự duyệt của `union`.
-- Với `intersect` và `difference`, kiểm tra equality của resource bằng các collection có cùng kiểu định danh và cùng cách biểu diễn đường dẫn.
+- Avoid having multiple sources with the same relative path if they are copied into the same directory.
+- If two files with the same name have different meanings, rename them or stage them into separate directories.
+- If one source must take precedence over another, express the precedence rule explicitly using clear collections and tasks; do not rely on the iteration order of `union`.
+- For `intersect` and `difference`, verify resource equality by using collections with the same identity type and path representation.
 
-## 9. Lỗi thường gặp
+## 9. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `union` có nhiều file cùng tên | Chúng là hai Resource khác nhau ở hai thư mục gốc | Kiểm tra đường dẫn đầy đủ; giải quyết xung đột tên ở đích |
-| `intersect` trả về rỗng dù tên file giống nhau | Resource đến từ hai root hoặc hai kiểu nguồn khác nhau nên không bằng nhau | Dùng cùng root/định danh hoặc xác minh cách Resource so sánh equality |
-| `difference` loại sai tài nguyên | Đặt nhầm collection đầu tiên hoặc tập loại trừ không mô tả đúng resource cần bỏ | Xác định A là tập gốc; đưa các tập cần loại vào sau |
-| Task báo không hỗ trợ nested collection | Task không chấp nhận ResourceCollection hoặc kiểu resource đó | Kiểm tra tài liệu task và dùng collection/task tương thích |
-| Copy ghi đè file ngoài dự kiến | Nhiều Resource khác nhau ánh xạ đến cùng đường dẫn đích | Tách staging hoặc quy định ánh xạ/tên file rõ ràng |
-| Danh sách resource khó hiểu | Collection lồng nhau quá sâu hoặc tên nguồn không mô tả mục đích | Đặt `id` có ý nghĩa và tách collection thành các khối nhỏ |
+| `union` contains multiple files with the same name | They are two different Resources in two root directories | Check full paths; resolve name conflicts at the destination |
+| `intersect` returns empty even though filenames look identical | Resources come from two different roots or source types and are not equal | Use the same root/identity or verify how Resource equality is compared |
+| `difference` excludes the wrong resources | Wrong first collection or exclusion set does not accurately describe the resources to drop | Identify A as the base set; place sets to exclude afterward |
+| Task reports unsupported nested collection | Task does not accept ResourceCollection or that resource type | Check task documentation and use a compatible collection/task |
+| Copy overwrites files unexpectedly | Multiple distinct Resources map to the same destination path | Separate staging or define explicit path mapping/naming |
+| Resource list is hard to understand | Collections nested too deeply or source names do not describe purpose | Assign meaningful `id`s and split collections into small blocks |
 
-Khi debug, hãy bắt đầu bằng một collection nhỏ và dùng task tiêu thụ quen thuộc như `copy` vào một thư mục staging riêng. So sánh các file kết quả với tập mong muốn trước khi đưa collection vào bước đóng gói hoặc phát hành.
+When debugging, start with a small collection and use a familiar consuming task like `copy` into a separate staging directory. Compare the resulting files against the expected set before feeding the collection into packaging or release steps.
 
-## 10. Quy tắc tổ chức buildfile
+## 10. Buildfile Organization Rules
 
-- Dùng `union` khi cần gom nhiều nguồn tài nguyên thành một tập.
-- Dùng `intersect` khi cần giữ tài nguyên có mặt trong mọi tập đầu vào.
-- Dùng `difference` khi có một tập gốc và cần loại các nhóm tài nguyên khác khỏi tập đó.
-- Đặt `id` cho collection được dùng lại ở nhiều target; tên nên diễn tả mục đích như `all.resources`, `release.resources` hoặc `source.files`.
-- Giữ các phép toán đơn giản; nếu lồng nhiều lớp, giải thích rõ collection nào là nguồn, collection nào là allowlist hoặc blacklist.
-- Chú ý equality của Resource khi dùng `intersect` và `difference`, nhất là khi trộn `fileset`, `filelist`, `path` hoặc resource trong archive.
-- Kiểm tra va chạm tên đích trước khi copy hoặc đóng gói nhiều nguồn.
-- Chỉ đưa resource collection vào task có hỗ trợ nested ResourceCollection.
-- Không xem các phép toán này là target; chúng chỉ xác định tập đầu vào cho task.
+- Use `union` when you need to combine multiple resource sources into one set.
+- Use `intersect` when you need to keep resources present in every input set.
+- Use `difference` when you have a base set and need to exclude other resource groups from it.
+- Assign an `id` to collections reused across multiple targets; names should express intent, such as `all.resources`, `release.resources`, or `source.files`.
+- Keep operations simple; if nesting multiple layers, clearly document which collection is the source and which is the allowlist or denylist.
+- Pay attention to Resource equality when using `intersect` and `difference`, especially when mixing `fileset`, `filelist`, `path`, or archive resources.
+- Check for destination name collisions before copying or packaging multiple sources.
+- Only pass resource collections into tasks that support nested ResourceCollections.
+- Do not treat these operations as targets; they only define input sets for tasks.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1.** Có hai fileset A và B. Muốn lấy mọi resource thuộc A hoặc B, dùng phép toán nào?
+**Exercise 1.** You have two filesets A and B. Which operation should you use to get every resource belonging to A or B?
 
-**Đáp án:** Dùng `union`.
+**Answer:** Use `union`.
 
-**Bài 2.** Muốn chỉ giữ file xuất hiện trong cả hai collection, dùng phép toán nào?
+**Exercise 2.** Which operation should you use to keep only files that appear in both collections?
 
-**Đáp án:** Dùng `intersect`. Cần bảo đảm các Resource được so sánh theo cùng định danh; tên tương đối giống nhau chưa chắc đại diện cùng một resource.
+**Answer:** Use `intersect`. Ensure the Resources are compared under the same identity; matching relative names do not necessarily represent the same resource.
 
-**Bài 3.** Muốn lấy toàn bộ tài nguyên trong thư mục nhưng bỏ các file `.local`, collection nào nên đứng đầu trong `difference`?
+**Exercise 3.** You want all resources in a directory except `.local` files. Which collection should come first in `difference`?
 
-**Đáp án:** Fileset chứa toàn bộ tài nguyên phải đứng đầu; fileset chứa `**/*.local` đứng sau làm tập loại trừ.
+**Answer:** The fileset containing all resources must come first; the fileset containing `**/*.local` comes afterward as the exclusion set.
 
-**Bài 4.** Nếu hai fileset có file `config/app.xml` ở hai thư mục gốc khác nhau, `union` có chắc chỉ giữ một file không?
+**Exercise 4.** If two filesets contain `config/app.xml` under two different root directories, is `union` guaranteed to keep only one file?
 
-**Đáp án:** Không. Hai file vật lý khác nhau là hai resource khác nhau dù tên tương đối giống nhau. Nếu copy chung về một đích, cần xử lý va chạm tên.
+**Answer:** No. Two different physical files are two distinct resources even if their relative names are identical. If copying them into a single destination, you must handle the name collision.
 
-**Bài 5.** `difference` với ba collection A, B và C giữ những resource nào?
+**Exercise 5.** Which resources does `difference` with three collections A, B, and C keep?
 
-**Đáp án:** Giữ resource thuộc A nhưng không thuộc B hoặc C, tức A trừ hợp của B và C.
+**Answer:** It keeps resources belonging to A that do not belong to B or C, i.e., A minus the union of B and C.
 
-## Kết luận
+## Conclusion
 
-`union`, `intersect` và `difference` là các ResourceCollection dùng để kết hợp, chọn phần chung hoặc loại trừ tài nguyên trong Apache Ant. Chúng mô tả tập đầu vào cho task, còn task như `copy` mới thực hiện thao tác lên các resource đó. Khi hiểu rõ collection nào là nguồn, cách Ant xác định equality và nguy cơ trùng đường dẫn đích, buildfile có thể chọn tài nguyên linh hoạt mà vẫn dễ đọc và dự đoán được.
-
+`union`, `intersect`, and `difference` are ResourceCollections used to combine, select common elements from, or exclude resources in Apache Ant. They describe input sets for tasks, while tasks such as `copy` perform the actual operations on those resources. By understanding which collection is the base source, how Ant determines equality, and the risk of colliding destination paths, buildfiles can select resources flexibly while remaining readable and predictable.

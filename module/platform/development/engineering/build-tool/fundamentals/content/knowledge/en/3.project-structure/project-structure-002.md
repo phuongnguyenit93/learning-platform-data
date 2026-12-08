@@ -1,84 +1,84 @@
-# Phân tách mã nguồn chính, mã kiểm thử và tài nguyên
+# Separating Main Source, Test Source, and Resources
 
-Một dự án Java thường chứa nhiều loại tệp: mã nguồn tạo nên chức năng của ứng dụng, mã dùng để kiểm thử chức năng đó, cấu hình, dữ liệu mẫu và các tài nguyên cần đọc khi chương trình chạy. Nếu đặt tất cả trong cùng một thư mục, dự án sẽ nhanh chóng khó hiểu: phần nào được đóng gói để phát hành, phần nào chỉ phục vụ kiểm thử, và tệp nào cần xuất hiện trên classpath?
+A Java project typically contains multiple types of files: source code that implements the application's functionality, code used to test that functionality, configuration, sample data, and resources that need to be read at runtime. If everything is placed in the same directory, the project quickly becomes hard to understand: which parts are packaged for release, which parts serve only testing, and which files need to appear on the classpath?
 
-Cách tổ chức phổ biến là tách dự án thành ba nhóm: **mã nguồn chính (main source)**, **mã kiểm thử (test source)** và **tài nguyên (resources)**. Trong Java, quy ước này được Maven và Gradle hỗ trợ trực tiếp. Việc phân tách giúp build tool biết cần biên dịch gì, sao chép tệp nào, chạy test với classpath nào và đưa những thành phần nào vào sản phẩm cuối cùng.
+The standard way to organize a project is to separate it into three groups: **main source**, **test source**, and **resources**. In Java, this convention is supported directly by Maven and Gradle. Separating them helps the build tool know what to compile, which files to copy, which classpath to run tests with, and which components to include in the final artifact.
 
-## 1. Ba nhóm thành phần trong dự án Java
+## 1. Three Component Groups in a Java Project
 
-### 1.1. Mã nguồn chính
+### 1.1. Main Source
 
-Mã nguồn chính chứa những lớp và thành phần tạo nên chức năng mà ứng dụng hoặc thư viện cung cấp. Ví dụ:
+Main source contains the classes and components that provide the functionality of the application or library. For example:
 
-- Lớp xử lý nghiệp vụ.
-- Các lớp mô hình dữ liệu.
-- Thành phần truy cập dữ liệu.
-- API công khai của thư viện.
-- Lớp khởi động ứng dụng.
+- Business logic classes.
+- Data model classes.
+- Data access components.
+- Public API of a library.
+- Application entry point class.
 
-Những lớp này cần được biên dịch và thường được đưa vào sản phẩm phát hành như JAR hoặc WAR.
+These classes must be compiled and are typically included in the release artifact such as a JAR or WAR.
 
-Trong cấu trúc dự án Java phổ biến, mã nguồn chính nằm trong:
+In standard Java project structure, main source resides in:
 
 ```text
 src/main/java/
 ```
 
-Ví dụ, lớp `GreetingService` có package `com.example.app` được đặt tại:
+For example, a `GreetingService` class in package `com.example.app` is placed at:
 
 ```text
 src/main/java/com/example/app/GreetingService.java
 ```
 
-Đường dẫn thư mục phản ánh package của lớp. Khi biên dịch, compiler tạo tệp `GreetingService.class` trong thư mục đầu ra với cấu trúc package tương ứng.
+The directory path reflects the class's package. During compilation, the compiler generates `GreetingService.class` in the output directory with the corresponding package structure.
 
-### 1.2. Mã kiểm thử
+### 1.2. Test Source
 
-Mã kiểm thử chứa các lớp dùng để kiểm tra hành vi của mã nguồn chính. Những lớp này có thể kiểm tra:
+Test source contains classes used to verify the behavior of the main source. These classes may verify:
 
-- Một phương thức trả về kết quả mong đợi hay không.
-- Trường hợp đầu vào không hợp lệ được xử lý thế nào.
-- Một thành phần có tương tác đúng với thành phần khác không.
-- Lỗi có được phát hiện và báo cáo đúng không.
+- Whether a method returns the expected result.
+- How invalid input cases are handled.
+- Whether one component interacts properly with another.
+- Whether errors are detected and reported correctly.
 
-Mã kiểm thử thường không phải một phần của ứng dụng được phát hành. Nó được biên dịch riêng, chạy trong quá trình kiểm thử và có thể sử dụng các thư viện test như JUnit.
+Test source is generally not part of the released application. It is compiled separately, executed during testing, and may use testing libraries such as JUnit.
 
-Theo quy ước phổ biến, mã kiểm thử nằm trong:
+By common convention, test source resides in:
 
 ```text
 src/test/java/
 ```
 
-Ví dụ, lớp kiểm thử cho `GreetingService` có thể nằm tại:
+For example, the test class for `GreetingService` can be placed at:
 
 ```text
 src/test/java/com/example/app/GreetingServiceTest.java
 ```
 
-Việc đặt test trong source root riêng giúp build tool phân biệt lớp ứng dụng với lớp kiểm thử. Khi tạo JAR thông thường, các lớp trong `src/test/java` không được đưa vào JAR của mã nguồn chính.
+Placing tests in a separate source root helps the build tool distinguish application classes from test classes. When creating a standard JAR, classes in `src/test/java` are not included in the main source JAR.
 
-### 1.3. Tài nguyên
+### 1.3. Resources
 
-Tài nguyên là các tệp không phải mã nguồn Java nhưng ứng dụng hoặc bài kiểm thử cần đọc. Ví dụ:
+Resources are non-Java source files that the application or tests need to read. For example:
 
-- Tệp cấu hình `.properties`, `.json`, `.xml`.
-- Mẫu email hoặc mẫu HTML.
-- Hình ảnh, biểu tượng và tệp âm thanh.
-- Dữ liệu mẫu dùng khi kiểm thử.
-- Tệp văn bản hoặc dữ liệu nhị phân.
+- Configuration files: `.properties`, `.json`, `.xml`.
+- Email templates or HTML templates.
+- Images, icons, and audio files.
+- Sample data used during testing.
+- Text or binary data files.
 
-Tài nguyên cũng được chia thành hai nhóm theo mục đích sử dụng:
+Resources are also divided into two groups based on purpose:
 
-- **Tài nguyên chính** nằm trong `src/main/resources/`, được sao chép vào đầu ra của mã nguồn chính và thường được đóng gói cùng ứng dụng hoặc thư viện.
-- **Tài nguyên kiểm thử** nằm trong `src/test/resources/`, chỉ phục vụ quá trình kiểm thử và được đưa vào classpath khi chạy test.
+- **Main resources** reside in `src/main/resources/`, are copied to the main source output, and are typically packaged with the application or library.
+- **Test resources** reside in `src/test/resources/`, serve only the testing process, and are placed on the classpath when running tests.
 
-Ví dụ, cấu hình mặc định của ứng dụng có thể nằm tại `src/main/resources/application.properties`, còn dữ liệu mẫu dành riêng cho test nằm tại `src/test/resources/fixtures/users.json`.
+For example, the application's default configuration can live at `src/main/resources/application.properties`, while test-only sample data lives at `src/test/resources/fixtures/users.json`.
 
-Tài nguyên không được biên dịch thành `.class` như mã nguồn Java. Build tool sao chép chúng vào thư mục đầu ra và giữ cấu trúc đường dẫn tương ứng để Java có thể tìm thấy trên classpath.
+Resources are not compiled into `.class` files like Java source code. The build tool copies them into the output directory while preserving the corresponding path structure so Java can locate them on the classpath.
 
-## 2. Cấu trúc thư mục chuẩn
+## 2. Standard Directory Structure
 
-Một dự án Java đơn giản có thể được tổ chức như sau:
+A simple Java project can be organized as follows:
 
 ```text
 my-app/
@@ -103,29 +103,29 @@ my-app/
 │       └── resources/
 │           └── fixtures/
 │               └── names.txt
-├── pom.xml hoặc build.gradle
+├── pom.xml or build.gradle
 └── ...
 ```
 
-Có thể đọc cấu trúc này theo mục đích:
+This structure can be read by purpose:
 
-| Thư mục | Nội dung | Được dùng khi nào? |
+| Directory | Contents | When Is It Used? |
 |---|---|---|
-| `src/main/java` | Mã nguồn chính | Biên dịch ứng dụng hoặc thư viện |
-| `src/main/resources` | Tài nguyên chính | Đóng gói và chạy ứng dụng |
-| `src/test/java` | Mã kiểm thử | Biên dịch và chạy test |
-| `src/test/resources` | Tài nguyên kiểm thử | Chạy test |
-| `pom.xml` hoặc `build.gradle` | Cấu hình build | Khai báo dependency, plugin, task và quy tắc build |
+| `src/main/java` | Main source code | Compiling the application or library |
+| `src/main/resources` | Main resources | Packaging and running the application |
+| `src/test/java` | Test source code | Compiling and running tests |
+| `src/test/resources` | Test resources | Running tests |
+| `pom.xml` or `build.gradle` | Build configuration | Declaring dependencies, plugins, tasks, and build rules |
 
-Tên thư mục `main` và `test` là một quy ước có ý nghĩa: chúng tạo ra hai source set có mục đích và classpath khác nhau. Dự án có thể khai báo thêm source set hoặc thay đổi vị trí thư mục, nhưng nên giữ quy ước mặc định nếu không có lý do cụ thể.
+The directory names `main` and `test` are meaningful conventions: they establish two source sets with different purposes and classpaths. A project can declare additional source sets or customize directory locations, but should stick to the default convention unless there is a specific reason.
 
-## 3. Ví dụ: tổ chức một chức năng và bài kiểm thử
+## 3. Example: Organizing a Feature and Its Test
 
-Hãy tạo một dịch vụ đơn giản trả về lời chào. Mã chính đọc mẫu lời chào từ tài nguyên; bài kiểm thử kiểm tra kết quả của dịch vụ.
+Let's create a simple service that returns a greeting. The main code reads a greeting template from resources; the test verifies the service's output.
 
-### 3.1. Mã nguồn chính
+### 3.1. Main Source
 
-Tạo tệp `src/main/java/com/example/app/GreetingService.java`:
+Create `src/main/java/com/example/app/GreetingService.java`:
 
 ```java
 package com.example.app;
@@ -165,33 +165,33 @@ public class GreetingService {
 }
 ```
 
-Lớp này thuộc package `com.example.app`. Lời gọi:
+This class belongs to package `com.example.app`. The call:
 
 ```java
 GreetingService.class.getResourceAsStream("messages.properties")
 ```
 
-tìm tài nguyên tương đối với package của lớp. Vì thế, tệp tài nguyên chính phải nằm tại:
+looks up the resource relative to the class's package. Therefore, the main resource file must be located at:
 
 ```text
 src/main/resources/com/example/app/messages.properties
 ```
 
-Tạo tệp đó với nội dung:
+Create that file with the content:
 
 ```properties
 greeting=Hello, {0}!
 ```
 
-Khi build, tài nguyên sẽ được sao chép vào thư mục đầu ra theo đường dẫn:
+During the build, the resource will be copied to the output directory at the path:
 
 ```text
 com/example/app/messages.properties
 ```
 
-### 3.2. Mã kiểm thử
+### 3.2. Test Source
 
-Tạo tệp `src/test/java/com/example/app/GreetingServiceTest.java`:
+Create `src/test/java/com/example/app/GreetingServiceTest.java`:
 
 ```java
 package com.example.app;
@@ -215,19 +215,19 @@ public class GreetingServiceTest {
 }
 ```
 
-Đây là ví dụ kiểm thử tối giản chỉ dùng Java, không cần thư viện test bên ngoài. Nó tạo đối tượng của lớp chính, gọi phương thức và so sánh kết quả với giá trị mong đợi. Nếu kết quả không đúng, chương trình ném `AssertionError` và kết thúc với lỗi.
+This is a minimal test example using plain Java, without external test libraries. It instantiates the main class, calls the method, and compares the result with the expected value. If the result does not match, the program throws an `AssertionError` and exits with a failure.
 
-Trong dự án thực tế, nhóm thường dùng framework như JUnit để có cách viết test, tổ chức test case, setup/teardown và báo cáo kết quả thuận tiện hơn. Tuy nhiên, dù dùng framework nào, nguyên tắc tổ chức vẫn giống nhau: mã test nằm trong source root riêng và được chạy với mã chính trên test classpath.
+In real-world projects, teams usually use a framework such as JUnit for more convenient test authoring, test case organization, setup/teardown, and result reporting. However, regardless of the framework, the organizational principle remains the same: test code sits in a separate source root and is executed with the main code on the test classpath.
 
-### 3.3. Tài nguyên chỉ dành cho kiểm thử
+### 3.3. Test-Only Resources
 
-Giả sử test cần một danh sách tên mẫu. Ta có thể tạo:
+Suppose the test needs a sample list of names. We can create:
 
 ```text
 src/test/resources/fixtures/names.txt
 ```
 
-với nội dung:
+with the content:
 
 ```text
 Linh
@@ -235,57 +235,57 @@ Minh
 An
 ```
 
-Tệp này không phải cấu hình của ứng dụng và không cần xuất hiện trong thư viện phát hành. Nó chỉ là dữ liệu đầu vào cho test. Build tool sẽ sao chép nó vào vùng tài nguyên kiểm thử để test có thể tải bằng classpath.
+This file is not application configuration and does not need to appear in the released library. It is strictly input data for tests. The build tool will copy it into the test resources area so tests can load it from the classpath.
 
-Nếu tài nguyên được dùng cả trong ứng dụng và test, đặt nó trong `src/main/resources`. Nếu tài nguyên chỉ phục vụ test, đặt nó trong `src/test/resources`. Cách phân loại này giúp tránh đóng gói nhầm dữ liệu kiểm thử vào sản phẩm chính.
+If a resource is used by both the application and tests, place it in `src/main/resources`. If a resource is only for tests, place it in `src/test/resources`. This classification prevents accidentally packaging test data into the main product.
 
-## 4. Build tool xử lý các source root như thế nào?
+## 4. How Do Build Tools Process Source Roots?
 
-Build tool sử dụng cấu hình source set để biết những thư mục nào là mã chính, mã test và tài nguyên tương ứng. Mỗi nhóm được xử lý theo các bước riêng.
+Build tools use source set configurations to know which directories contain main code, test code, and their corresponding resources. Each group is processed in separate steps.
 
-Quy trình tổng quát:
+General workflow:
 
 ```mermaid
 flowchart TD
-    A["src/main/java"] --> B["Biên dịch mã nguồn chính"]
-    C["src/main/resources"] --> D["Sao chép tài nguyên chính"]
+    A["src/main/java"] --> B["Compile main source"]
+    C["src/main/resources"] --> D["Copy main resources"]
     B --> E["Main output / classpath"]
     D --> E
-    F["src/test/java"] --> G["Biên dịch mã kiểm thử"]
+    F["src/test/java"] --> G["Compile test source"]
     E --> G
-    H["src/test/resources"] --> I["Sao chép tài nguyên kiểm thử"]
+    H["src/test/resources"] --> I["Copy test resources"]
     G --> J["Test output / test classpath"]
     I --> J
     E --> J
-    J --> K["Chạy kiểm thử"]
-    E --> L["Đóng gói ứng dụng hoặc thư viện"]
+    J --> K["Run tests"]
+    E --> L["Package application or library"]
 ```
 
-Có thể thấy test cần sử dụng được đầu ra của mã chính, vì test thường tạo đối tượng và gọi các lớp mà nó đang kiểm tra. Do đó, test classpath thường bao gồm:
+As shown, tests need access to the main code output because tests typically instantiate and invoke the classes they are testing. Consequently, the test classpath usually includes:
 
-- Các lớp kiểm thử đã biên dịch.
-- Tài nguyên kiểm thử.
-- Các lớp và tài nguyên chính.
-- Các thư viện dành cho kiểm thử.
+- Compiled test classes.
+- Test resources.
+- Main classes and main resources.
+- Testing-specific libraries.
 
-Ngược lại, classpath biên dịch mã chính không nên phụ thuộc vào lớp test. Mã nguồn chính phải có thể biên dịch và tạo sản phẩm mà không cần các lớp chỉ tồn tại trong `src/test/java`.
+Conversely, the main compilation classpath should not depend on test classes. Main source code must be able to compile and produce an artifact without requiring classes that only exist in `src/test/java`.
 
-## 5. Thư mục đầu ra sau khi build
+## 5. Output Directories After Building
 
-Thư mục đầu ra cụ thể phụ thuộc build tool. Điều quan trọng là mã chính và mã test được lưu riêng, cũng như tài nguyên được sao chép vào đúng classpath.
+Exact output directories depend on the build tool. What matters is that main code and test code are stored separately, and resources are copied into the appropriate classpath.
 
-### 5.1. Với Maven
+### 5.1. With Maven
 
-Maven dùng các thư mục mặc định sau:
+Maven uses the following default directories:
 
-| Đầu vào | Đầu ra mặc định |
+| Input | Default Output |
 |---|---|
 | `src/main/java` | `target/classes` |
 | `src/main/resources` | `target/classes` |
 | `src/test/java` | `target/test-classes` |
 | `src/test/resources` | `target/test-classes` |
 
-Sau khi build, cấu trúc có thể tương tự:
+After building, the structure might look like:
 
 ```text
 target/
@@ -301,40 +301,40 @@ target/
 └── my-app.jar
 ```
 
-Maven xử lý mã chính và tài nguyên chính trong các phase tương ứng, sau đó xử lý mã test và tài nguyên test trước khi chạy kiểm thử. Các lệnh thường dùng:
+Maven processes main code and main resources in their respective phases, then processes test code and test resources before running tests. Common commands:
 
 ```bash
-# Biên dịch mã chính
+# Compile main source
 ./mvnw compile
 
-# Biên dịch và chạy kiểm thử
+# Compile and run tests
 ./mvnw test
 
-# Chạy các phase cần thiết và đóng gói
+# Run required phases and package
 ./mvnw package
 ```
 
-Trên Windows, Maven Wrapper thường được gọi bằng:
+On Windows, the Maven Wrapper is usually invoked with:
 
 ```powershell
 .\mvnw.cmd test
 .\mvnw.cmd package
 ```
 
-Lệnh `package` chạy các phase trước đó trong lifecycle, bao gồm các bước kiểm thử theo cấu hình mặc định. JAR chính thường được tạo từ đầu ra của mã nguồn chính trong `target/classes`; các lớp và tài nguyên test không được đưa vào JAR đó.
+The `package` command executes preceding phases in the lifecycle, including test steps under the default configuration. The main JAR is typically built from the main source output in `target/classes`; test classes and test resources are not included in that JAR.
 
-### 5.2. Với Gradle
+### 5.2. With Gradle
 
-Khi sử dụng Java Plugin của Gradle, các thư mục mặc định thường là:
+When using Gradle's Java Plugin, the default directories are typically:
 
-| Đầu vào | Đầu ra mặc định |
+| Input | Default Output |
 |---|---|
 | `src/main/java` | `build/classes/java/main` |
 | `src/main/resources` | `build/resources/main` |
 | `src/test/java` | `build/classes/java/test` |
 | `src/test/resources` | `build/resources/test` |
 
-Cấu trúc đầu ra có thể tương tự:
+The output structure might look like:
 
 ```text
 build/
@@ -353,69 +353,69 @@ build/
     └── my-app.jar
 ```
 
-Các task thông dụng:
+Common tasks:
 
 ```bash
-# Biên dịch mã chính
+# Compile main source
 ./gradlew classes
 
-# Biên dịch và chạy test
+# Compile and run tests
 ./gradlew test
 
-# Chạy build tổng thể
+# Run full build
 ./gradlew build
 ```
 
-Trên Windows, dùng Gradle Wrapper:
+On Windows, use the Gradle Wrapper:
 
 ```powershell
 .\gradlew.bat test
 .\gradlew.bat build
 ```
 
-Java Plugin tạo các source set `main` và `test` theo quy ước này. Task `test` sử dụng đầu ra của main cùng với test classes, test resources và các dependency cần thiết. Task đóng gói JAR lấy đầu ra chính; test output không tự động trở thành nội dung của JAR ứng dụng.
+The Java Plugin creates the `main` and `test` source sets according to this convention. The `test` task uses the main output along with test classes, test resources, and required dependencies. The JAR packaging task takes the main output; test output does not automatically become part of the application JAR.
 
-## 6. Tại sao phải tách mã test khỏi mã chính?
+## 6. Why Separate Test Code from Main Code?
 
-Việc tách riêng không chỉ để thư mục gọn gàng. Nó còn giúp giữ ranh giới rõ ràng trong quá trình biên dịch, chạy và phát hành.
+Separating them is not merely to keep directories tidy. It also maintains clear boundaries during compilation, execution, and release.
 
-### 6.1. Sản phẩm phát hành không chứa lớp test
+### 6.1. Release Artifacts Do Not Contain Test Classes
 
-Mã test phục vụ người phát triển và quy trình CI. Người dùng thư viện hoặc ứng dụng thường không cần các lớp này. Khi test source được tách riêng, build tool có thể tạo JAR từ main output mà không đưa test classes vào.
+Test code serves developers and CI pipelines. Users of a library or application generally do not need these classes. When test source is kept separate, the build tool can produce a JAR from the main output without including test classes.
 
-Điều này giúp sản phẩm nhỏ và rõ mục đích hơn, đồng thời tránh vô tình phát hành dữ liệu test hoặc tiện ích chỉ dành cho môi trường phát triển.
+This keeps the artifact smaller and clearer in purpose, while avoiding accidentally shipping test data or development-only utilities.
 
-### 6.2. Dependency test không làm phình dependency runtime
+### 6.2. Test Dependencies Do Not Bloat Runtime Dependencies
 
-Framework kiểm thử, thư viện tạo dữ liệu giả hoặc công cụ hỗ trợ test chỉ cần thiết khi chạy test. Chúng thường được khai báo dưới dạng dependency dành riêng cho test.
+Testing frameworks, mocking libraries, or test-helper tools are only needed when running tests. They are typically declared as test-specific dependencies.
 
-Ví dụ, Maven có scope `test`; Gradle có cấu hình `testImplementation`. Các dependency này được dùng khi biên dịch hoặc chạy test nhưng không trở thành dependency runtime thông thường của ứng dụng chỉ vì được khai báo cho test.
+For example, Maven has the `test` scope; Gradle has the `testImplementation` configuration. These dependencies are used when compiling or running tests, but do not become regular runtime dependencies of the application simply by being declared for tests.
 
-### 6.3. Tránh phụ thuộc ngược từ mã chính sang mã test
+### 6.3. Avoid Reverse Dependencies from Main Code to Test Code
 
-Mã chính có thể được test sử dụng, nhưng mã chính không nên gọi lớp nằm trong source root test. Nếu một lớp trong `src/main/java` cần lớp ở `src/test/java`, cấu trúc phụ thuộc đã bị đảo ngược: sản phẩm chính không còn độc lập với môi trường kiểm thử.
+Main code can be used by tests, but main code should not call classes located in the test source root. If a class in `src/main/java` requires a class in `src/test/java`, the dependency structure is inverted: the main product is no longer independent of the testing environment.
 
-Nếu nhiều bài test cần dùng chung helper, có thể đặt helper trong một thư viện test riêng hoặc một source set test phù hợp. Không nên đưa tiện ích test vào main chỉ để làm cho test biên dịch được.
+If multiple tests need shared helpers, place the helpers in a separate test library or an appropriate test source set. Do not put test utilities into `main` just to make tests compile.
 
-### 6.4. Tài nguyên test không bị đóng gói vào ứng dụng
+### 6.4. Test Resources Are Not Packaged into the Application
 
-Dữ liệu fixture, tệp mẫu hoặc cấu hình riêng của test thường không cần xuất hiện trong JAR phát hành. Tách `src/test/resources` giúp giữ chúng trong test classpath.
+Fixture data, sample files, or test-specific configurations generally do not belong in the release JAR. Separating `src/test/resources` keeps them on the test classpath.
 
-Điều này cũng giảm nguy cơ nhầm dữ liệu giả lập với dữ liệu cấu hình thật. Không nên lưu mật khẩu, token hoặc dữ liệu cá nhân thật trong fixture; hãy dùng giá trị mẫu an toàn và cấu hình kiểm thử riêng.
+This also reduces the risk of mistaking mock data for real configuration data. Do not store real passwords, tokens, or personal data in fixtures; use safe sample values and dedicated test configurations.
 
-### 6.5. Build và CI có thể chạy từng phần rõ ràng
+### 6.5. Builds and CI Can Run Specific Parts Clearly
 
-Khi các source root được tách biệt, nhóm có thể gọi task biên dịch mã chính, chạy test, hoặc đóng gói theo các mục tiêu rõ ràng. Hệ thống CI cũng có thể báo lỗi riêng ở bước compile hoặc test, giúp xác định vấn đề nhanh hơn.
+When source roots are separated, teams can invoke tasks to compile main code, run tests, or package artifacts as distinct goals. CI systems can also report failures separately at the compile or test step, helping pinpoint issues faster.
 
-## 7. Biên dịch và chạy thủ công để hiểu classpath
+## 7. Compiling and Running Manually to Understand the Classpath
 
-Maven và Gradle tự động xử lý source root. Tuy vậy, hiểu cách làm thủ công giúp ta thấy rõ tại sao cần tách đầu ra và classpath.
+Maven and Gradle handle source roots automatically. However, understanding how to do it manually clarifies why separate outputs and classpaths are needed.
 
-Giả sử cấu trúc dự án đúng như ví dụ ở trên. Ta dùng thư mục `out` làm nơi lưu kết quả tạm.
+Suppose the project structure matches the example above. We will use an `out` directory to store temporary results.
 
-### 7.1. Biên dịch mã chính
+### 7.1. Compile Main Source
 
-Từ thư mục gốc dự án, tạo thư mục đầu ra và biên dịch:
+From the project root directory, create the output directory and compile:
 
 ```bash
 mkdir -p out/main
@@ -424,34 +424,34 @@ javac -d out/main \
   src/main/java/com/example/app/GreetingService.java
 ```
 
-Trên Windows PowerShell, có thể chạy:
+On Windows PowerShell, you can run:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path out/main | Out-Null
 javac -d out/main src/main/java/com/example/app/GreetingService.java
 ```
 
-Sau lệnh này, lớp đã biên dịch nằm tại:
+After this command, the compiled class is at:
 
 ```text
 out/main/com/example/app/GreetingService.class
 ```
 
-### 7.2. Sao chép tài nguyên chính
+### 7.2. Copy Main Resources
 
-Sao chép nội dung của `src/main/resources` vào `out/main`:
+Copy the contents of `src/main/resources` into `out/main`:
 
 ```bash
 cp -R src/main/resources/. out/main/
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Copy-Item -Path src/main/resources/* -Destination out/main -Recurse -Force
 ```
 
-Sau đó, `out/main` chứa cả lớp và tài nguyên:
+Afterwards, `out/main` contains both classes and resources:
 
 ```text
 out/main/
@@ -460,9 +460,9 @@ out/main/
     └── messages.properties
 ```
 
-### 7.3. Biên dịch mã kiểm thử riêng
+### 7.3. Compile Test Source Separately
 
-Tạo thư mục đầu ra cho test:
+Create the output directory for tests:
 
 ```bash
 mkdir -p out/test
@@ -471,129 +471,128 @@ javac -cp out/main -d out/test \
   src/test/java/com/example/app/GreetingServiceTest.java
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path out/test | Out-Null
 javac -cp out/main -d out/test src/test/java/com/example/app/GreetingServiceTest.java
 ```
 
-Tùy chọn `-cp out/main` cho compiler biết nơi tìm các lớp chính mà test sử dụng. Tùy chọn `-d out/test` giữ lớp kiểm thử ở một thư mục riêng.
+The `-cp out/main` option tells the compiler where to find the main classes used by the tests. The `-d out/test` option keeps test classes in a separate directory.
 
-### 7.4. Sao chép tài nguyên kiểm thử
+### 7.4. Copy Test Resources
 
-Nếu có tài nguyên test, sao chép vào test output:
+If there are test resources, copy them into the test output:
 
 ```bash
 cp -R src/test/resources/. out/test/
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Copy-Item -Path src/test/resources/* -Destination out/test -Recurse -Force
 ```
 
-### 7.5. Chạy test với classpath kết hợp
+### 7.5. Run Tests with Combined Classpath
 
-Khi chạy test, Java cần tìm thấy cả test output lẫn main output. Trên macOS hoặc Linux:
+When running tests, Java needs to find both the test output and the main output. On macOS or Linux:
 
 ```bash
 java -cp "out/test:out/main" com.example.app.GreetingServiceTest
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 java -cp "out/test;out/main" com.example.app.GreetingServiceTest
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 GreetingService test passed.
 ```
 
-Ví dụ trên dùng test harness tự viết nên không cần thư viện test. Nếu dùng JUnit, classpath còn phải có JUnit và các dependency liên quan; build tool thường quản lý phần này qua cấu hình test dependency.
+The example above uses a custom test harness, so it requires no external test library. If using JUnit, the classpath must also include JUnit and its related dependencies; the build tool typically manages this via test dependency configuration.
 
-Điểm cần nhớ là `out/main` và `out/test` có vai trò khác nhau. Test cần cả hai vùng, còn ứng dụng phát hành chỉ cần main output cùng các dependency runtime thích hợp.
+The key takeaway is that `out/main` and `out/test` serve different roles. Tests need both areas, while the released application only needs the main output along with appropriate runtime dependencies.
 
-## 8. Quy tắc phụ thuộc và classpath giữa main và test
+## 8. Dependency and Classpath Rules Between Main and Test
 
-Có thể mô tả quan hệ giữa hai nhóm mã như sau:
+The relationship between the two code groups can be illustrated as follows:
 
 ```mermaid
 flowchart LR
-    A["Mã nguồn chính"] --> C["Biên dịch main"]
-    B["Mã kiểm thử"] --> D["Biên dịch test"]
+    A["Main source"] --> C["Compile main"]
+    B["Test source"] --> D["Compile test"]
     C --> D
-    C --> E["Sản phẩm phát hành"]
+    C --> E["Release artifact"]
     I["Main resource output"] --> E
-    D --> F["Chạy test"]
-    G["Tài nguyên chính"] --> I
-    H["Tài nguyên test"] --> F
+    D --> F["Run tests"]
+    G["Main resources"] --> I
+    H["Test resources"] --> F
     I --> F
     C --> F
 ```
 
-Mã kiểm thử sử dụng lớp chính nên test compile và test runtime cần main output. Nhưng main compile không cần test output. Sản phẩm phát hành được tạo từ main output, không phải từ test output.
+Test code uses main classes, so test compile and test runtime require the main output. However, main compile does not need the test output. The release artifact is built from the main output, not from the test output.
 
-Một số quy tắc thực hành:
+Some practical rules:
 
-- Đặt lớp được ứng dụng sử dụng trong `src/main/java`.
-- Đặt test case trong `src/test/java`.
-- Đặt cấu hình và dữ liệu cần khi ứng dụng chạy trong `src/main/resources`.
-- Đặt fixture và cấu hình chỉ dành cho test trong `src/test/resources`.
-- Không để mã chính phụ thuộc vào thư viện chỉ dành cho test.
-- Không dùng test resources như nguồn cấu hình cho ứng dụng phát hành.
-- Khi tải tài nguyên bằng classpath, bảo đảm đường dẫn trong output khớp với cách lớp Java tìm tệp.
+- Place classes used by the application in `src/main/java`.
+- Place test cases in `src/test/java`.
+- Place configuration and data needed at application runtime in `src/main/resources`.
+- Place fixtures and test-only configuration in `src/test/resources`.
+- Do not let main code depend on test-only libraries.
+- Do not use test resources as configuration sources for the released application.
+- When loading resources via the classpath, ensure the path in the output matches how the Java class looks up the file.
 
-## 9. Một số lỗi thường gặp
+## 9. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 |---|---|---|
-| Lớp test không tìm thấy lớp chính | Test compile thiếu main output trên classpath | Dùng cấu hình source set mặc định hoặc thêm main output vào test classpath |
-| Test chạy nhưng không tìm thấy tệp fixture | Tài nguyên test chưa được sao chép hoặc đường dẫn sai | Kiểm tra `src/test/resources` và test runtime classpath |
-| JAR phát hành chứa lớp test | Đóng gói nhầm cả thư mục output của test | Tạo artifact từ main output; kiểm tra nội dung JAR |
-| Ứng dụng không tìm thấy cấu hình khi chạy | Tài nguyên chính chưa được sao chép vào main output | Đặt tệp trong `src/main/resources` và kiểm tra output |
-| Mã chính không biên dịch nếu thiếu JUnit | Dependency test hoặc lớp test bị đặt nhầm vào main source | Chuyển test code sang `src/test/java` và khai báo framework ở test scope |
-| Test dùng nhầm cấu hình sản phẩm | Fixture hoặc tệp cấu hình có tên giống nhau trên classpath | Tách rõ main resources và test resources; kiểm tra thứ tự classpath |
-| Test chạy trên máy cá nhân nhưng lỗi trên CI | Test phụ thuộc đường dẫn tuyệt đối hoặc tệp nằm ngoài source root | Dùng classpath resource và đưa fixture vào `src/test/resources` |
+| Test class cannot find main class | Test compile classpath is missing the main output | Use the default source set configuration or add main output to the test classpath |
+| Tests run but cannot find fixture file | Test resources were not copied or path is incorrect | Check `src/test/resources` and the test runtime classpath |
+| Release JAR contains test classes | Test output directory was mistakenly packaged | Build the artifact from main output; inspect JAR contents |
+| Application cannot find configuration at runtime | Main resources were not copied to main output | Place files in `src/main/resources` and check the output |
+| Main code fails to compile without JUnit | Test dependency or test class was mistakenly placed in main source | Move test code to `src/test/java` and declare the framework in test scope |
+| Tests mistakenly use production configuration | Fixture or config file shares the same name on the classpath | Separate main resources and test resources clearly; check classpath order |
+| Tests pass locally but fail on CI | Tests depend on absolute paths or files outside the source root | Use classpath resources and place fixtures in `src/test/resources` |
 
-Khi gặp lỗi, hãy xác định trước tệp đang thuộc nhóm nào, build tool đưa nó vào output nào và chương trình đang chạy với classpath nào. Ba thông tin đó thường giúp khoanh vùng vấn đề nhanh hơn việc thay đổi ngẫu nhiên đường dẫn.
+When an error occurs, first identify which group the file belongs to, which output the build tool places it into, and which classpath the program is running with. Those three pieces of information usually narrow down the issue much faster than changing paths at random.
 
-## 10. Khi nào cần thay đổi cấu trúc mặc định?
+## 10. When Should You Change the Default Structure?
 
-Quy ước `src/main/java`, `src/main/resources`, `src/test/java` và `src/test/resources` phù hợp với phần lớn dự án Java. Một số dự án có thể cần thêm source set, chẳng hạn:
+The `src/main/java`, `src/main/resources`, `src/test/java`, and `src/test/resources` convention fits most Java projects. Some projects may need additional source sets, such as:
 
-- Mã kiểm thử tích hợp riêng với unit test.
-- Mã benchmark.
-- Mã dùng để tạo code tự động.
-- Tài nguyên cho một môi trường hoặc biến thể ứng dụng cụ thể.
+- Integration test code separated from unit tests.
+- Benchmark code.
+- Automatically generated code.
+- Resources for a specific environment or application variant.
 
-Maven cho phép cấu hình thêm source directory và resource directory thông qua plugin hoặc cấu hình dự án. Gradle cho phép khai báo source set bổ sung và điều chỉnh các source directory. Khi có thêm nhóm mã, hãy xác định rõ nhóm đó được biên dịch khi nào, phụ thuộc vào nhóm nào, chạy trên classpath nào và có được đưa vào artifact hay không.
+Maven allows configuring additional source directories and resource directories through plugins or project configuration. Gradle allows declaring additional source sets and adjusting source directories. When adding another code group, clearly define when it is compiled, what it depends on, which classpath it runs on, and whether it is included in the artifact.
 
-Không nên tạo thêm nhiều thư mục chỉ vì muốn phân loại theo tên chức năng nếu build tool chưa được cấu hình để xử lý chúng. Một thư mục có tên `integrationTest` không tự động trở thành source set được biên dịch và chạy. Nó cần được khai báo trong cấu hình tương ứng.
+Do not create extra directories just to categorize by feature name if the build tool is not configured to process them. A directory named `integrationTest` does not automatically become a compiled and executed source set. It must be declared in the corresponding configuration.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-- `src/main/java` chứa mã nguồn chính tạo nên ứng dụng hoặc thư viện.
-- `src/test/java` chứa mã kiểm thử, được biên dịch và chạy riêng.
-- `src/main/resources` chứa tài nguyên cần có khi ứng dụng chạy và thường được đóng gói cùng sản phẩm.
-- `src/test/resources` chứa fixture và tài nguyên chỉ dùng khi kiểm thử.
-- Test có thể phụ thuộc vào main output; main output không nên phụ thuộc vào test output.
-- Maven và Gradle nhận biết các thư mục này theo quy ước mặc định, tạo output và classpath riêng cho main và test.
-- Khi build thủ công, phải tự biên dịch từng nhóm, sao chép đúng tài nguyên và kết hợp classpath khi chạy test.
+- `src/main/java` contains main source code that forms the application or library.
+- `src/test/java` contains test code, compiled and run separately.
+- `src/main/resources` contains resources needed when the application runs and is typically packaged with the product.
+- `src/test/resources` contains fixtures and resources used only during testing.
+- Tests may depend on main output; main output should not depend on test output.
+- Maven and Gradle recognize these directories by default convention, producing separate outputs and classpaths for main and test.
+- When building manually, you must compile each group yourself, copy the right resources, and combine classpaths when running tests.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Vì sao mã nguồn chính và mã kiểm thử nên nằm trong hai source root khác nhau?
-2. Tài nguyên nào nên đặt trong `src/main/resources`, và tài nguyên nào nên đặt trong `src/test/resources`?
-3. Vì sao test classpath cần chứa main output?
-4. Vì sao JAR phát hành thông thường không nên chứa lớp kiểm thử?
-5. Maven lưu lớp chính và lớp test trong những thư mục đầu ra mặc định nào?
-6. Gradle Java Plugin phân biệt main resources và test resources ra sao?
-7. Nếu một lớp trong `src/main/java` cần sử dụng một lớp chỉ tồn tại trong `src/test/java`, điều đó cho thấy vấn đề gì trong cách tổ chức phụ thuộc?
+1. Why should main source code and test code reside in two different source roots?
+2. Which resources belong in `src/main/resources`, and which belong in `src/test/resources`?
+3. Why does the test classpath need to include the main output?
+4. Why should a standard release JAR not contain test classes?
+5. In which default output directories does Maven store main classes and test classes?
+6. How does Gradle's Java Plugin distinguish main resources from test resources?
+7. If a class in `src/main/java` needs to use a class that only exists in `src/test/java`, what issue does that indicate in the dependency organization?
 
-Khi có thể nhìn vào một cây thư mục và xác định tệp nào thuộc mã chính, mã test, tài nguyên chính hay tài nguyên test, bạn đã hiểu nền tảng của việc phân tách source root trong dự án Java và cách build tool sử dụng cấu trúc đó.
-
+When you can look at a directory tree and identify whether each file belongs to main code, test code, main resources, or test resources, you have understood the foundation of source root separation in Java projects and how build tools use that structure.

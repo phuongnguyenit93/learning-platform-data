@@ -1,72 +1,72 @@
-# Kiểm soát giới hạn bộ nhớ và lưu vết khi tối ưu bảng
+# Controlling Memory Limits and Tracking Choices During Table Compression
 
-**Tối ưu bộ nhớ trong quy hoạch động (dynamic programming, DP)** là việc giảm số trạng thái cần lưu đồng thời mà **không thay đổi giá trị của đáp án**. Nhưng khi bài toán còn yêu cầu **lưu vết (traceback/reconstruction)** để trả một phương án cụ thể — chẳng hạn những món được chọn trong ba lô, một dãy con chung hoặc đường đi trên lưới — việc nén bảng có thể xóa mất thông tin về các lựa chọn trước đó.
+**Memory optimization in dynamic programming (DP)** reduces how many states are stored simultaneously without **changing the optimal answer**. However, when a problem also requires **traceback/reconstruction** to output an explicit solution—such as items chosen in a knapsack, a longest common subsequence, or a grid path—compressing the table can erase the history of earlier choices.
 
-Vì thế, một thiết kế DP tốt phải giải **hai yêu cầu riêng biệt**: (1) tính đúng giá trị tối ưu trong giới hạn thời gian và RAM; (2) có đủ thông tin để khôi phục nghiệm nếu đề bài yêu cầu. Không nên mặc định rằng thuật toán giá trị dùng O(W) bộ nhớ thì thuật toán xuất toàn bộ danh sách lựa chọn cũng dùng O(W) bộ nhớ.
+Consequently, a sound DP design must address **two separate requirements**: (1) compute the optimal value accurately within time and RAM budgets; (2) retain enough information to reconstruct a solution if the problem asks for one. Never assume that because a value-only algorithm runs in O(W) space, outputting the full choice list also takes O(W) space.
 
-Bài học thuộc phần **Quy hoạch động tài nguyên**, tập trung vào cách tính ngân sách bộ nhớ, nén bảng theo phụ thuộc, lưu quyết định bằng bit, tái tính theo khối, đổi không gian lấy thời gian, và kiểm chứng việc truy vết khi nén trạng thái. Ví dụ chính là **0/1 knapsack**; các ví dụ bổ sung gồm LCS, đường đi lưới và DP theo khoảng.
+This lesson belongs to **Resource-Based Dynamic Programming**, focusing on calculating memory budgets, dependency-driven table compression, bit-packed decision storage, blockwise recomputation, space–time trade-offs, and verifying traceback under state compression. The primary example is **0/1 knapsack**; additional examples include LCS, grid paths, and interval DP.
 
-**Mục tiêu:** phân biệt “chỉ cần giá trị” với “phải xuất một nghiệm”; tính số ô và byte gần đúng trước khi cấp phát; chứng minh hướng duyệt khi nén 2D thành 1D; nhận biết sai lầm của parent pointer gắn trực tiếp lên DP bị ghi đè; cài đặt Java 17+ dùng `long[]` cho giá trị và `BitSet[]` cho quyết định; giải thích khi nào tái tính/checkpoint hoặc Hirschberg phù hợp; đưa ra bộ thử đối chiếu với lời giải vét cạn.
+**Objectives:** distinguish "value only" from "must output a solution"; estimate cells and bytes before allocating; prove scan directions when compressing 2D to 1D; recognize why naive parent pointers over overwritten DP arrays fail; implement Java 17+ using `long[]` for values and `BitSet[]` for decisions; explain when checkpoint recomputation or Hirschberg applies; provide tests cross-checked against brute force.
 
-## 1. Xác định đầu ra trước khi tối ưu bộ nhớ
+## 1. Clarify Output Requirements Before Optimizing Memory
 
-Giả sử bài toán yêu cầu chọn các món với ràng buộc tổng trọng lượng không vượt sức chứa W. Có ít nhất ba hợp đồng đầu ra khác nhau:
+Suppose a problem selects items under total weight limit W. There are at least three distinct output contracts:
 
-1. **Chỉ giá trị tốt nhất:** ví dụ kết quả `11`. Chỉ cần tính tối ưu, không phải kể ra món nào được chọn.
-2. **Giá trị và một nghiệm:** ví dụ tổng giá trị `11`, chọn những món có chỉ số `[0,2]`. Thuật toán phải giữ hoặc tái dựng lịch sử lựa chọn.
-3. **Tất cả nghiệm tối ưu / số nghiệm tối ưu:** còn nhiều thông tin hơn; một đường truy vết không thể đại diện cho mọi phương án.
+1. **Optimal value only:** e.g., result `11`. Only the optimum needs computing, with no list of chosen items.
+2. **Value plus one solution:** e.g., total value `11`, choosing item indices `[0,2]`. The algorithm must store or reconstruct choice history.
+3. **All optimal solutions / count of optimal solutions:** demands even more information; a single traceback path cannot represent all plans.
 
-Ba yêu cầu này **không tương đương về bộ nhớ**. Mã dùng một mảng `dp[c]` có thể đủ để tìm giá trị, nhưng không tự suy ra được mọi quyết định của từng món. Mặt khác, nếu đề chỉ yêu cầu giá trị, tạo ma trận quyết định có thể là sự lãng phí lớn.
+These three contracts are **not equivalent in memory**. Code using a single `dp[c]` array can find the optimal value, yet cannot infer every per-item choice on its own. Conversely, when only the value is needed, allocating a decision matrix can be a major waste.
 
-### Bảng phân loại
+### Classification Table
 
-| Yêu cầu | Dữ liệu cần bảo toàn | Kỹ thuật tham khảo |
+| Requirement | Data to Preserve | Reference Techniques |
 |---|---|---|
-| Giá trị tối ưu | Các trạng thái mà công thức chuyển còn cần | Rolling array, 1D DP |
-| Một phương án | Đường đi từ trạng thái đích về cơ sở hoặc khả năng tính lại đường ấy | Bảng parent/take, checkpoint, divide and conquer |
-| Đếm số phương án | Số cách đến mỗi trạng thái; quy tắc tránh đếm trùng | DP đếm, có thể cần modulo/BigInteger |
-| Liệt kê tất cả phương án | Thông tin phân nhánh và không gian đầu ra lớn | DAG truy vết, backtracking có kiểm soát |
+| Optimal value | States still needed by transitions | Rolling array, 1D DP |
+| One solution | Path from target back to base, or ability to recompute it | Parent/take table, checkpoints, divide and conquer |
+| Count solutions | Ways reaching each state; rules to prevent double-counting | Counting DP, possibly modulo/`BigInteger` |
+| List all solutions | Branching info and large output space | Traceback DAG, controlled backtracking |
 
-**Quan trọng:** có thể có nhiều nghiệm cùng giá trị; thuật toán phải xác định quy tắc chọn một nghiệm hoặc chấp nhận trả bất kỳ nghiệm tối ưu hợp lệ. “Trả đúng giá trị” không đủ để xác minh một danh sách món được đưa ra là đúng.
+**Important:** multiple solutions may share the same value; the algorithm must specify a tie-breaking rule or accept any valid optimal plan. "Returning the right value" is not enough to validate an emitted item list.
 
-## 2. Ước lượng RAM bằng số ô, kiểu dữ liệu và overhead
+## 2. Estimating RAM via Cells, Data Types, and Overhead
 
-Giả sử có n món và sức chứa W. Bảng DP 2D đầy đủ thường có `(n+1)(W+1)` trạng thái. Nếu dùng `long` 8 byte/giá trị, **chỉ phần tử** trong bảng chiếm xấp xỉ:
+Suppose there are n items and capacity W. A full 2D DP table typically has `(n+1)(W+1)` states. Using 8-byte `long` values, the **elements alone** occupy roughly:
 
 **`8·(n+1)·(W+1) bytes`.**
 
-Trong Java, `long[][]` là mảng của các tham chiếu tới mảng con, nên còn overhead của mảng ngoài, từng hàng, alignment và tham chiếu. Con số trên **không phải lượng heap chính xác**. Với `boolean[][]` cũng không được mặc nhiên cho rằng Java chỉ dùng một bit cho mỗi boolean.
+In Java, `long[][]` is an array of references to subarrays, adding overhead for the outer array, each row header, alignment, and references. That figure is **not exact heap usage**. Likewise, for `boolean[][]`, never assume Java stores one bit per boolean.
 
-Nếu chỉ giữ một hàng `long[W+1]`, phần tử chiếm xấp xỉ:
+Keeping only one `long[W+1]` row brings raw elements down to roughly:
 
 **`8·(W+1) bytes`**.
 
-Nếu cần lưu một quyết định có/không cho mỗi cặp (món, sức chứa), dùng cấu trúc bit nén như `BitSet[]` có thể cần khoảng:
+If storing one yes/no decision per `(item, capacity)` pair, a packed bit structure like `BitSet[]` needs roughly:
 
-**`n·(W+1)/8 bytes`** ở mức lý tưởng (làm tròn tới số từ máy và cộng overhead).
+**`n·(W+1)/8 bytes`** ideally (rounded up to machine words plus object overhead).
 
-### Ví dụ quy mô lớn
+### Large-Scale Example
 
-Với `n=4.000`, `W=100.000`:
+With `n=4,000`, `W=100,000`:
 
-- Bảng `long[][]` đầy đủ cần khoảng `8×4001×100001 ≈ 3,20 GB` **chỉ riêng phần tử**.
-- Mảng giá trị một chiều cần `8×100001 ≈ 0,80 MB`.
-- Lưu một bit quyết định cho mỗi (món,c) cần khoảng `4000×100001/8 ≈ 50,0 MB` dữ liệu bit thô, chưa gồm làm tròn, headers và các cấu trúc khác.
+- Full `long[][]` table takes roughly `8×4001×100001 ≈ 3.20 GB` **just for element payloads**.
+- 1D value array takes `8×100001 ≈ 0.80 MB`.
+- Storing one decision bit per `(item,c)` takes roughly `4000×100001/8 ≈ 50.0 MB` of raw bits, excluding rounding, headers, and auxiliary structures.
 
-Một ma trận `boolean[][]` không tương đương với ma trận bit nén: số byte mỗi ô và overhead phụ thuộc biểu diễn Java; `BitSet` là lựa chọn rõ ràng khi muốn lưu quyết định dạng bit.
+A `boolean[][]` matrix is not equivalent to a bit-packed matrix: bytes per cell and overhead depend on Java's object representation; `BitSet` is a clear choice for bit-level decisions.
 
-**Đổi đơn vị:** 1 MB thập phân = 1.000.000 byte; 1 MiB = 1.048.576 byte. Đừng nhầm hai đơn vị khi so giới hạn heap. Ngoài bảng DP, cần tính mảng đầu vào, trạng thái truy vết, đối tượng Java, bộ đệm, stack và phần heap khác mà chương trình sử dụng.
+**Unit conversions:** 1 decimal MB = 1,000,000 bytes; 1 MiB = 1,048,576 bytes. Do not mix them up when checking heap limits. Beyond DP tables, account for input arrays, reconstruction state, Java objects, buffers, stacks, and the rest of the process heap.
 
-### Kiểm tra tràn số khi tính kích thước
+### Checking Overflow When Computing Sizes
 
-Không viết:
+Never write:
 
 ~~~java
-// Có thể tràn int trước khi kiểm tra.
+// Can overflow int before checking.
 int numberOfCells = (n + 1) * (capacity + 1);
 ~~~
 
-Hãy dùng kiểu đủ rộng và kiểm tra trước khi cấp phát:
+Use a wide type and validate before allocating:
 
 ~~~java
 long valueCells = (long) capacity + 1L;
@@ -79,254 +79,254 @@ if (decisionCells > 40_000_000L) {
 }
 ~~~
 
-**Điều kiện kiểm tra chỉ mang tính minh họa:** 40 triệu bit tương đương khoảng 5 MB bit thô; mảng `BitSet[]` và các đối tượng khác dùng thêm RAM. Với hệ thống thực, ngưỡng phải dựa trên ngân sách heap, lượng bộ nhớ đã dùng, số luồng và việc dự phòng cho GC. Không hứa chắc rằng vượt qua ngưỡng sẽ không bao giờ thiếu bộ nhớ.
+**The check above is purely illustrative:** 40 million bits equals ~5 MB of raw bits; `BitSet[]` and other objects use additional RAM. In production systems, thresholds must reflect actual heap budgets, live memory, thread counts, and GC headroom. Never promise that passing a threshold guarantees no out-of-memory errors.
 
-Đặc biệt, `new long[capacity+1]` có thể tràn khi capacity là `Integer.MAX_VALUE`. Cần kiểm tra ràng buộc **trước** khi tính `capacity+1` ở kiểu int hoặc trước khi tạo mảng.
+In particular, `new long[capacity+1]` overflows when `capacity` is `Integer.MAX_VALUE`. Validate bounds **before** computing `capacity+1` in `int` or allocating arrays.
 
-## 3. Phụ thuộc nào cho phép nén bảng?
+## 3. Which Dependencies Allow Table Compression?
 
-Việc tối ưu bộ nhớ bắt đầu từ **đồ thị phụ thuộc trạng thái**:
+Memory optimization starts with the **state dependency graph**:
 
-- Nếu `dp[i]` chỉ đọc `dp[i−1]` và `dp[i−2]`, như Fibonacci, chỉ giữ hai biến.
-- Nếu `dp[r][c]` chỉ đọc hàng r−1 và vị trí c−1 của hàng hiện tại, như số đường đi lưới chỉ phải/xuống, có thể dùng một hàng và duyệt c **tăng**.
-- Nếu `dp[i][c]` của 0/1 knapsack chỉ đọc **hàng i−1**, có thể dùng một hàng nhưng phải duyệt c **giảm**.
-- Nếu `dp[i][j]` của LCS chỉ đọc hàng i−1 và ô trái cùng hàng, có thể dùng hai hàng để tính **độ dài**.
+- If `dp[i]` reads only `dp[i−1]` and `dp[i−2]`, like Fibonacci, keep just two variables.
+- If `dp[r][c]` reads only row r−1 and position c−1 of the current row, like right/down grid path counting, use one row and scan c **ascending**.
+- If 0/1 knapsack `dp[i][c]` reads only **row i−1**, use one row and scan c **descending**.
+- If LCS `dp[i][j]` reads only row i−1 and the left cell in the current row, two rows suffice for computing **length**.
 
-**Quy tắc:** xóa một lớp trạng thái chỉ khi không còn công thức nào cần đọc lớp ấy; đồng thời cần tách riêng câu hỏi “muốn giữ **giá trị** hay muốn truy vết **đường đi**?”.
+**Rule:** discard a state layer only when no transition still needs to read it; and separate the questions "keep **values**?" from "reconstruct the **path**?".
 
-### Ví dụ hướng duyệt trái ngược
+### Opposite Scan-Direction Examples
 
-Đối với đếm đường đi lưới, tại thời điểm tính `ways[c]`:
+For grid path counting when computing `ways[c]`:
 
-- `ways[c]` cũ là số cách từ **trên**.
-- `ways[c−1]` mới là số cách từ **trái** của hàng hiện tại.
+- Old `ways[c]` holds ways from **above**.
+- New `ways[c−1]` holds ways from the **left** in the current row.
 
-Vì cần cột trái **mới**, duyệt c tăng.
+Because we need the **new** left cell, scan c ascending.
 
-Với 0/1 knapsack tại món i và sức chứa c:
+For 0/1 knapsack at item i and capacity c:
 
-- `dp[c]` cũ là giá trị tối ưu **không chọn** món i.
-- `dp[c−w[i]]` cũ là giá trị trước khi xét món i, để thêm món i **chỉ một lần**.
+- Old `dp[c]` holds the optimal value **skipping** item i.
+- Old `dp[c−w[i]]` holds the value before considering item i, ensuring item i is added **at most once**.
 
-Vì cần ô chỉ số nhỏ hơn **chưa được cập nhật**, duyệt c giảm. Hai thứ tự khác nhau xuất phát từ hai định nghĩa trạng thái, không phải từ quy ước đặt tên mảng.
+Because we need the **un-updated** lower-index cell, scan c descending. Different orders arise from state definitions, not array-naming conventions.
 
-## 4. Trường hợp nghiên cứu: 0/1 knapsack
+## 4. Case Study: 0/1 Knapsack
 
-Cho n món hàng, mỗi món i có trọng lượng nguyên **dương** `w[i]` và giá trị nguyên **không âm** `v[i]`. Mỗi món chọn **tối đa một lần**. Với sức chứa W≥0, tìm giá trị lớn nhất của một tập món có tổng trọng lượng ≤W.
+Given n items, where item i has **positive** integer weight `w[i]` and **nonnegative** integer value `v[i]`. Each item can be chosen **at most once**. With capacity W≥0, find the maximum value of a subset with total weight ≤W.
 
-### Định nghĩa trạng thái 2D
+### 2D State Definition
 
-**`DP[i][c]` = tổng giá trị tối đa khi chỉ được dùng i món đầu tiên, với sức chứa không vượt c.**
+**`DP[i][c]` = maximum total value using only the first i items, with capacity at most c.**
 
-Miền `0≤i≤n`, `0≤c≤W`. Cơ sở `DP[0][c]=0` vì không có món nào để chọn.
+Domain `0≤i≤n`, `0≤c≤W`. Base case `DP[0][c]=0` since no items are available.
 
-Với món thứ i (đánh số từ 1, trọng lượng `w[i−1]`, giá trị `v[i−1]`):
+For the i-th item (1-based, weight `w[i−1]`, value `v[i−1]`):
 
-- Nếu `w[i−1]>c`: `DP[i][c]=DP[i−1][c]`.
-- Ngược lại:
+- If `w[i−1]>c`: `DP[i][c]=DP[i−1][c]`.
+- Otherwise:
 
 **`DP[i][c] = max(DP[i−1][c], DP[i−1][c−w[i−1]]+v[i−1])`.**
 
-Hai nhánh là bỏ món cuối hoặc lấy món cuối đúng một lần. Cả hai chỉ được đọc **hàng trước**, không đọc kết quả đã sử dụng cùng món.
+The two branches skip the last item or take it once. Both must read only the **previous row**, never a result that already used the same item.
 
-### Bảng ví dụ
+### Example Table
 
-Cho:
+Given:
 
 `weights=[2,3,4]`, `values=[4,5,7]`, `W=6`.
 
-| i món / c | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+| i items / c | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 0 món | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Sau món 0 (2,4) | 0 | 0 | 4 | 4 | 4 | 4 | 4 |
-| Sau món 1 (3,5) | 0 | 0 | 4 | 5 | 5 | 9 | 9 |
-| Sau món 2 (4,7) | 0 | 0 | 4 | 5 | 7 | 9 | 11 |
+| 0 items | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| After item 0 (2,4) | 0 | 0 | 4 | 4 | 4 | 4 | 4 |
+| After item 1 (3,5) | 0 | 0 | 4 | 5 | 5 | 9 | 9 |
+| After item 2 (4,7) | 0 | 0 | 4 | 5 | 7 | 9 | 11 |
 
-**Giá trị tối ưu:** `DP[3][6]=11`, đạt được khi chọn món có chỉ số **0 và 2**, tổng trọng lượng 2+4=6, tổng giá trị 4+7=11.
+**Optimal value:** `DP[3][6]=11`, achieved by picking items **0 and 2**, total weight 2+4=6, total value 4+7=11.
 
-Với W=5, đáp án là **9**, chọn món **0 và 1**. Nếu hai tập món có cùng tổng giá trị tối ưu, có thể trả một trong các tập ấy trừ khi đề yêu cầu phá hòa cụ thể.
+For W=5, the answer is **9**, picking items **0 and 1**. When two subsets tie for the optimal value, either can be returned unless a specific tie-breaker is specified.
 
-## 5. Tối ưu thành một mảng để chỉ lấy giá trị
+## 5. Compressing to One Array for Value Only
 
-Dùng `dp[c]` biểu diễn giá trị tốt nhất với sức chứa c sau khi đã xử lý số món hiện tại. Khởi tạo tất cả bằng 0. Với mỗi món i, duyệt c **giảm từ W xuống w[i]**:
+Use `dp[c]` to store the best value for capacity c after processed items. Initialize all entries to 0. For each item i, scan c **descending from W down to w[i]**:
 
 ~~~java
-// Mảnh mã trong vòng lặp các món, dùng long[] dp.
+// Snippet inside the item loop, using long[] dp.
 for (int c = capacity; c >= weight; c--) {
     dp[c] = Math.max(dp[c], dp[c - weight] + (long) value);
 }
 ~~~
 
-**Bất biến:** trước khi bắt đầu một lượt món, mọi `dp[c]` là `DP[i−1][c]`. Khi xử lý c theo thứ tự giảm, `dp[c−weight]` chưa bị thay trong lượt này vì `c−weight<c`. Như vậy phép cập nhật dùng đúng hàng trước, tạo `DP[i][c]` cho từng c. Sau lượt món, `dp` là hàng i.
+**Invariant:** before starting an item's pass, every `dp[c]` equals `DP[i−1][c]`. When processing c in descending order, `dp[c−weight]` has not been modified in this pass because `c−weight<c`. Thus updates read from the previous row, computing `DP[i][c]` for each c. After the pass, `dp` equals row i.
 
-### Phản ví dụ cho hướng duyệt sai
+### Counterexample for Wrong Scan Direction
 
-Chỉ có **một món** `(w=2,v=4)` và sức chứa W=6.
+Suppose there is **only one item** `(w=2,v=4)` and capacity W=6.
 
-- Đáp án 0/1 đúng là **4** (không thể dùng món một lần mà có giá trị 8 hay 12).
-- Duyệt c **tăng** có thể làm `dp[2]=4`, rồi đọc lại nó để cho `dp[4]=8`, rồi `dp[6]=12` trong **cùng lượt món**.
-- Đây là hành vi của bài **unbounded knapsack** (cho phép dùng lại món), không phải 0/1.
+- Correct 0/1 answer is **4** (cannot reuse the item to get 8 or 12).
+- Scanning c **ascending** sets `dp[2]=4`, then reads it to set `dp[4]=8`, then `dp[6]=12` within **the same item's pass**.
+- That is **unbounded knapsack** behavior (allowing item reuse), not 0/1.
 
-**Thời gian:** O(n(W+1)) trong trường hợp xấu; **bộ nhớ:** Θ(W+1) cho mảng giá trị. Nếu W được biểu diễn nhị phân, đây là thuật toán **giả đa thức** (*pseudo-polynomial*), không phải đa thức theo số bit mô tả W.
+**Time:** O(n(W+1)) worst case; **space:** Θ(W+1) for the value array. When W is encoded in binary, this is **pseudo-polynomial**, not polynomial in the bit-length of W.
 
-**Giới hạn:** mảng một chiều trả giá trị `dp[W]`. Nó không tự nói cho ta rằng món thứ i có được chọn ở một sức chứa c nào đó trong một bước trước hay không; bảng đã bị ghi đè qua các lượt.
+**Limitation:** the 1D array returns `dp[W]`. It cannot tell whether item i was taken at some capacity c in an earlier pass; earlier rows were overwritten.
 
-## 6. Vì sao parent pointer ngây thơ trên 1D DP có thể sai?
+## 6. Why Can Naive Parent Pointers on 1D DP Fail?
 
-Một cách dễ nghĩ nhưng nguy hiểm là đặt `parent[c]=i` mỗi khi món i cải thiện `dp[c]`, rồi lần từ c=W theo các parent pointer để thu món được chọn. Điều này **không luôn đúng** bởi một pointer có thể trỏ tới trạng thái `dp[c−w[i]]` **ở thời điểm trước**, trong khi parent của trạng thái ấy sau đó bị các món khác ghi đè.
+A tempting yet dangerous idea is setting `parent[c]=i` whenever item i improves `dp[c]`, then following parent pointers from c=W to collect chosen items. This is **not always valid** because a pointer can reference `dp[c−w[i]]` **from an earlier time**, while that predecessor's own `parent` is later overwritten by other items.
 
-Ví dụ với ba món:
+Example with three items:
 
 `weights=[2,1,1]`, `values=[3,2,2]`, `W=2`.
 
-- Sau món 0: `dp[2]=3` (chọn món 0).
-- Sau món 1: `dp[2]` vẫn 3; `dp[1]=2` (chọn món 1).
-- Sau món 2: tại c=2, `dp[2]` cải thiện thành 4 nhờ dùng món 2 cộng với `dp[1]=2` **trước lượt món 2**. Vì vậy giá trị 4 ứng với **món 1 và món 2**.
-- Nhưng đến c=1 trong cùng lượt món 2, `dp[1]=2` hòa nên không đổi theo quy tắc `candidate>dp[c]`. Trong ví dụ này pointer còn bảo toàn đúng món 1. Tuy nhiên nếu thay đổi cách phá hòa và cập nhật pointer khi bằng nhau, pointer ở c=1 có thể bị đổi thành **món 2** sau khi `dp[2]` đã sử dụng chính món 2. Truy vết `parent[2]→2` rồi `parent[1]→2` sẽ dùng món 2 **hai lần** và vi phạm 0/1.
+- After item 0: `dp[2]=3` (pick item 0).
+- After item 1: `dp[2]` stays 3; `dp[1]=2` (pick item 1).
+- After item 2: at c=2, `dp[2]` improves to 4 using item 2 plus `dp[1]=2` **from before item 2's pass**. Thus value 4 corresponds to **item 1 and item 2**.
+- Then at c=1 within item 2's pass, `dp[1]=2` ties and stays unchanged under `candidate>dp[c]`. In this example the pointer happens to preserve item 1. However, if tie-breaking changes to overwrite pointers on equality, `parent[1]` changes to **item 2** after `dp[2]` already used item 2. Following `parent[2]→2` then `parent[1]→2` uses item 2 **twice**, violating 0/1.
 
-Vấn đề gốc không chỉ là dấu `>` hay `>=`: con trỏ `parent[c]` **không có chiều thời gian i**, nên không biểu diễn chính xác quyết định tại trạng thái `DP[i][c]`. Có thể thiết kế các dạng parent bền vững hoặc chuỗi nút bất biến, nhưng cách đơn giản nhất để chứng minh đúng là lưu **quyết định theo cả (i,c)** hoặc tái tính những hàng đã mất.
+The root issue is not merely `>` vs. `>=`: `parent[c]` **lacks the time dimension i**, so it cannot accurately represent decisions at state `DP[i][c]`. Persistent pointers or immutable node chains can work, yet the simplest provably correct approaches store **decisions per `(i,c)`** or recompute lost rows.
 
-**Kết luận:** đừng cộng tác dụng “truy vết chính xác” cho một mảng chỉ vốn được chứng minh đúng về **giá trị**. Cần một bất biến riêng cho cấu trúc lưu vết.
+**Conclusion:** never tack "exact reconstruction" onto an array whose invariant was proved only for **values**. Reconstruction structures need their own invariant.
 
-## 7. Lưu quyết định bằng BitSet: giá trị 1D + truy vết đúng
+## 7. BitSet Decision Storage: 1D Values + Valid Reconstruction
 
-Để giảm bộ nhớ so với bảng `long[][]` nhưng vẫn trả được món đã chọn, lưu:
+To use less memory than `long[][]` while still returning chosen items, store:
 
-- Một mảng giá trị `long[] dp`, dài W+1.
-- Một `BitSet` cho mỗi lượt món i, gọi là `take[i]`. Bit c được bật nếu khi xử lý món i tại sức chứa c, **nhánh lấy món i cải thiện nghiêm ngặt giá trị** so với nhánh bỏ.
+- One value array `long[] dp`, length W+1.
+- One `BitSet` per item pass i, called `take[i]`. Bit c is set if when processing item i at capacity c, **taking item i strictly improved the value** over skipping it.
 
-Cụ thể, trong lượt món i (c giảm):
+Specifically, during item i's pass (descending c):
 
 `candidate = dp[c−w[i]] + v[i]`.
 
-Nếu **`candidate > dp[c]`**, đặt `dp[c]=candidate` và bật `take[i].set(c)`. Nếu bằng nhau, giữ nhánh **bỏ món i** và bit vẫn false. Đây là quy tắc phá hòa của ví dụ; nó tạo đường đi xác định nhưng **không cam kết** danh sách chỉ số nhỏ nhất theo thứ tự từ điển cho mọi đầu vào.
+If **`candidate > dp[c]`**, set `dp[c]=candidate` and `take[i].set(c)`. On ties, keep the **skip item i** branch so the bit stays false. This is the example's tie-breaking rule; it creates a deterministic path, though it **does not promise** the lexicographically smallest index list for all inputs.
 
-### Truy vết từ món cuối
+### Backtracking from the Last Item
 
-Sau khi xử lý tất cả n món, bắt đầu `c=W`. Duyệt i từ n−1 về 0:
+After processing all n items, start at `c=W`. Loop i from n−1 down to 0:
 
-- Nếu `take[i].get(c)` là true, món i nằm trong **một lời giải tối ưu đã ghi nhận** tại trạng thái (i+1,c). Thêm i vào danh sách, giảm `c -= w[i]`.
-- Nếu bit false, trạng thái (i+1,c) lấy giá trị từ hàng trước mà không chọn món i; giữ nguyên c.
-- Sau n bước, đảo ngược danh sách vì đã đi từ món cuối về đầu.
+- If `take[i].get(c)` is true, item i belongs to **a recorded optimal solution** at state `(i+1,c)`. Add i to the list and subtract `w[i]` from c.
+- If the bit is false, state `(i+1,c)` took its value from the prior row without item i; keep c unchanged.
+- After n steps, reverse the list since we walked backward.
 
-Khi chọn món i ở sức chứa c, bit được bật từ công thức đọc **hàng trước** tại c−w[i]. Sau khi giảm c và i, truy vết đúng trạng thái tiền nhiệm tương ứng. Như vậy mỗi món chỉ được xét một lần và không có lỗi dùng lại món.
+Whenever item i is taken at capacity c, the set bit came from reading the **previous row** at `c−w[i]`. Decrementing c and i lands on that exact predecessor state. Thus every item is considered once with no reuse bug.
 
-### Minh họa
+### Walkthrough
 
-Với `weights=[2,3,4]`, `values=[4,5,7]`, W=6:
+With `weights=[2,3,4]`, `values=[4,5,7]`, W=6:
 
-1. Bắt đầu sau món 2 tại c=6, `take[2].get(6)=true`: chọn món 2, giảm c=2.
-2. Sang món 1 tại c=2, trọng lượng 3 quá lớn: không chọn.
-3. Sang món 0 tại c=2, `take[0].get(2)=true`: chọn món 0, giảm c=0.
+1. Start after item 2 at c=6, `take[2].get(6)=true`: pick item 2, reduce c=2.
+2. At item 1 and c=2, weight 3 is too heavy: skip.
+3. At item 0 and c=2, `take[0].get(2)=true`: pick item 0, reduce c=0.
 
-Đảo danh sách thu **`[0,2]`**, trọng lượng 6, giá trị 11.
+Reversing yields **`[0,2]`**, weight 6, value 11.
 
-### Bộ nhớ BitSet
+### BitSet Memory
 
-`BitSet` lưu các bit trong những từ 64 bit; `BitSet[]` theo món cần khoảng `n·ceil((W+1)/64)` từ 64 bit nếu cấp phát đủ chiều, cộng overhead từng mảng và đối tượng. Tổng phần lưu giữ:
+`BitSet` packs bits into 64-bit words; `BitSet[]` per item requires roughly `n·ceil((W+1)/64)` 64-bit words if fully populated, plus per-array and object overhead. Total storage:
 
-**`O(W+1 + n·(W+1)/wordBits)`** từ máy, hoặc nói đơn giản là **O(W) giá trị long + O(nW) bit quyết định**.
+**`O(W+1 + n·(W+1)/wordBits)`** machine words, or simply **O(W) `long` values + O(nW) decision bits**.
 
-Nếu quy đổi tất cả về byte, bit nén vẫn có chi phí tăng theo nW, không phải bộ nhớ O(W) cho toàn bộ thuật toán trả nghiệm. Khi n và W cùng lớn, số bit vẫn có thể vượt ngân sách; lúc ấy cần phương án khác.
+Converting everything to bytes, bit-packed decisions still grow as nW—this is not O(W) total memory for solution reconstruction. When both n and W are huge, even bit storage can exceed budget, calling for other techniques.
 
-## 8. Phương án lưu bảng đầy đủ và trade-off
+## 8. Full-Table Storage and Trade-Offs
 
-Một cách dễ truy vết hơn là giữ `DP[i][c]` cho tất cả i,c. Sau khi điền, đi lùi:
+An easier-to-trace alternative keeps `DP[i][c]` for all i,c. After filling, backtrack:
 
-- Nếu `DP[i][c]==DP[i−1][c]` thì có một nghiệm tối ưu **bỏ món i**; theo quy tắc phá hòa bỏ món khi hòa, chọn nhánh này.
-- Ngược lại, nếu món i vừa sức, phải có `DP[i][c]==DP[i−1][c−w[i]]+v[i]`; chọn món i và giảm c.
+- If `DP[i][c]==DP[i−1][c]`, an optimal plan **skips item i**; per the skip-on-tie rule, follow that branch.
+- Otherwise, if item i fits, we must have `DP[i][c]==DP[i−1][c−w[i]]+v[i]`; pick item i and reduce c.
 
-Bảng này đơn giản để kiểm tra bằng tay và debug, nhưng phải trả chi phí **Θ(nW) ô số**, thường rất lớn.
+This table is straightforward to inspect by hand and debug, at the cost of **Θ(nW) numeric cells**, which is often huge.
 
-| Phương án | Lấy giá trị | Trả một nghiệm | Bộ nhớ chính | Thời gian điền |
+| Approach | Gets value | Returns one plan | Primary memory | Fill time |
 |---|---|---|---|---|
-| Bảng `long[n+1][W+1]` | Có | Có, truy ngược bảng | Θ(nW) số long | O(nW) |
-| Rolling `long[W+1]` | Có | Không tự có đường đi | Θ(W) số long | O(nW) |
-| Rolling + `BitSet[n]` | Có | Có, truy theo bit (i,c) | Θ(W) long + Θ(nW) bit | O(nW) |
-| Snapshot/checkpoint theo khối | Có | Có bằng tái tính | Phụ thuộc kích thước khối | O(nW) với hệ số tăng do tái tính |
+| Table `long[n+1][W+1]` | Yes | Yes, backtrack table | Θ(nW) `long`s | O(nW) |
+| Rolling `long[W+1]` | Yes | No direct path | Θ(W) `long`s | O(nW) |
+| Rolling + `BitSet[n]` | Yes | Yes, trace bits `(i,c)` | Θ(W) `long`s + Θ(nW) bits | O(nW) |
+| Blockwise snapshot/checkpoint | Yes | Yes via recomputation | Depends on block size | O(nW) with recompute factor |
 
-Bảng trên xét trường hợp W và n đủ lớn; nếu W=0 hoặc n=0, các mảng/kết quả có thể đơn giản hơn. Đồng thời, mọi phương án cần ít nhất không gian để lưu **đầu vào hoặc đầu ra** tương ứng nếu tính vào tổng bộ nhớ ứng dụng.
+The table assumes fairly large W and n; when W=0 or n=0, arrays/results are simpler. Also, every approach requires space for the **input or output** itself in overall application memory.
 
-## 9. Checkpoint và tái tính: giảm RAM bằng cách làm thêm việc
+## 9. Checkpointing and Recomputation: Trading Time for Lower RAM
 
-Nếu bảng quyết định n×W bit vẫn quá lớn, có thể không lưu mọi quyết định. Thay vào đó, chia n món thành các khối có **B món**.
+If an n×W bit table is still too large, we can avoid storing every decision. Instead, split the n items into blocks of **B items**.
 
-**Lượt tiến:**
+**Forward pass:**
 
-1. Chạy DP một chiều qua các món.
-2. Lưu **bản sao mảng dp** tại ranh giới giữa những khối, ví dụ sau 0, B, 2B, ... món.
-3. Giữ giá trị tối ưu ở cuối để làm điểm bắt đầu truy vết.
+1. Run 1D DP across the items.
+2. Save a **copy of the `dp` array** at block boundaries, e.g., after 0, B, 2B, ... items.
+3. Keep the final optimal value as the traceback starting point.
 
-**Lượt lùi (theo khối):**
+**Backward pass (block by block):**
 
-1. Chọn khối cuối cùng chưa truy vết.
-2. Từ checkpoint của **đầu khối**, tái tính DP cho tối đa B món trong khối bằng một bảng cục bộ có đủ các hàng.
-3. Truy ngược các quyết định trong khối tại sức chứa c hiện tại. Mỗi lần chọn món, giảm c; khi hết khối, chuyển về checkpoint/khối trước.
-4. Bỏ bảng cục bộ và tiếp tục khối kế tiếp.
+1. Take the last un-traced block.
+2. Starting from the checkpoint at the **beginning of the block**, recompute DP for the at most B items in that block using a local table holding all block rows.
+3. Backtrack decisions within the block at current capacity c. Subtract weights for chosen items; upon finishing the block, move to the previous checkpoint/block.
+4. Discard the local table and proceed to the previous block.
 
-Chỉ khôi phục **một khối tại một thời điểm**, nên không cần bảng 2D cho cả n món.
+Only **one block** is reconstructed at a time, avoiding a full 2D table for all n items.
 
-### Chi phí
+### Cost
 
-- Có khoảng `ceil(n/B)` checkpoint, mỗi checkpoint gồm W+1 giá trị.
-- Bảng cục bộ có tối đa `(B+1)(W+1)` giá trị.
-- Bộ nhớ bổ sung tính theo số ô số học khoảng:
+- Roughly `ceil(n/B)` checkpoints, each holding W+1 values.
+- Local table holds at most `(B+1)(W+1)` values.
+- Auxiliary numeric-cell memory is roughly:
 
 **`O((W+1)·(ceil(n/B)+B))`**,
 
-cộng đầu vào và danh sách món đã chọn.
+plus input and output lists.
 
-- Lượt tiến tính `O(n(W+1))`.
-- Mỗi khối tái tính tối đa B hàng, tổng số hàng tái tính trên tất cả khối là O(n), nên truy vết bằng tái tính vẫn dùng **O(n(W+1))** thời gian tổng thể với hệ số hằng tăng (không phải O(n²W) nếu quản lý checkpoint đúng).
+- Forward pass takes `O(n(W+1))`.
+- Each block recomputes at most B rows, so total recomputed rows across all blocks is O(n); thus traceback by recomputation still runs in **O(n(W+1))** total time with an increased constant factor (not O(n²W) when checkpoints are managed properly).
 
-Chọn B xấp xỉ `sqrt(n)` làm cho biểu thức `n/B+B` có cùng bậc O(sqrt(n)), giúp đạt khoảng **O(W sqrt(n))** ô trong mô hình trên. Đây là đánh đổi **thời gian và độ phức tạp triển khai** lấy RAM. Nếu một bảng cục bộ cũng quá lớn, có thể tiếp tục chia khối theo nhiều cấp hoặc chọn phương pháp tái dựng khác.
+Choosing B around `sqrt(n)` balances `n/B+B` at O(sqrt(n)), achieving roughly **O(W sqrt(n))** cells in this model. This trades **runtime and implementation complexity** for RAM. If a single local block table is still too big, multi-level blocking or another reconstruction method can be used.
 
-**Cảnh báo:** không chỉ lưu giá trị tối ưu cuối của mỗi khối. Để tái dựng cho **sức chứa c có thể thay đổi** trong lúc đi lùi, checkpoint phải giữ **bảng giá trị cho mọi c** cần đến. Mỗi khối được tái tính đúng từ trạng thái của toàn bộ các món **trước khối**, không được bắt đầu lại bằng tất cả số 0.
+**Warning:** do not store just one scalar optimal value per block. Because **capacity c changes** while walking backward, checkpoints must retain **the full `dp` vector across all capacities** needed. Every block must recompute from the state of all items **preceding the block**, never restarting from all zeroes.
 
-## 10. LCS và chiến lược chia để trị để lưu vết
+## 10. LCS and Divide-and-Conquer Reconstruction
 
-Với hai chuỗi dài m,n, bảng LCS thông thường có `(m+1)(n+1)` ô, công thức:
+For two strings of lengths m,n, the standard LCS table has `(m+1)(n+1)` cells:
 
-`LCS[i][j] = LCS[i−1][j−1]+1` nếu hai ký tự cuối bằng nhau, ngược lại lấy `max(LCS[i−1][j], LCS[i][j−1])`.
+`LCS[i][j] = LCS[i−1][j−1]+1` if the last characters match, else `max(LCS[i−1][j], LCS[i][j−1])`.
 
-Nếu **chỉ cần độ dài**, ta có thể lưu hai hàng O(n), hoặc O(min(m,n)) khi chọn chiều cột là chuỗi ngắn hơn. Nhưng để trả chính **chuỗi LCS**, việc bỏ những hàng cũ làm mất chỉ dẫn đi ngược.
+If **only the length** is needed, two rows of size O(n)—or O(min(m,n)) by placing the shorter string along columns—suffice. Yet discarding old rows loses traceback pointers for the **actual LCS string**.
 
-Một kỹ thuật kinh điển là **Hirschberg**:
+A classic solution is **Hirschberg's algorithm**:
 
-1. Chia một chuỗi tại vị trí giữa.
-2. Dùng hai lượt LCS chỉ lưu một hàng: tính điểm LCS cho nửa đầu với mọi tiền tố của chuỗi kia, rồi điểm cho nửa sau với mọi hậu tố của chuỗi kia (có thể tính theo chiều ngược).
-3. Chọn một vị trí tách của chuỗi kia sao cho **tổng điểm của hai nửa là lớn nhất**.
-4. Đệ quy truy vết LCS cho hai cặp nửa nhỏ, rồi ghép kết quả.
+1. Split one string at its midpoint.
+2. Run two single-row LCS passes: score the first half against all prefixes of the second string, and score the second half against all suffixes of the second string (computed in reverse).
+3. Pick a split index in the second string maximizing the **sum of the two half-scores**.
+4. Recursively reconstruct LCS for both sub-pairs and concatenate results.
 
-Với cách triển khai cẩn thận, Hirschberg tìm **một LCS** trong **O(mn)** thời gian và khoảng **O(min(m,n))** bộ nhớ làm việc cho các hàng DP (ngoài dữ liệu đầu ra và phần quản lý đệ quy). Không miễn phí: mã phức tạp hơn bảng đầy đủ và phải tính lại nhiều bảng con. Nếu buộc phải tối ưu mọi byte của stack, mảng tạm và kết quả, cần tính thêm phần phụ trợ ấy chứ không chỉ hai hàng DP.
+Carefully implemented, Hirschberg finds **an LCS** in **O(mn)** time and roughly **O(min(m,n))** working DP-row memory (beyond input/output and recursion overhead). It is not free: code is more intricate than a full table and recomputes many sub-tables. If every byte of stack, scratch arrays, and output matters, count those auxiliary costs rather than only two DP rows.
 
-**Điểm chuyển giao:** nén bảng để lấy **giá trị**, rồi dùng một kế hoạch tái tính có cấu trúc để dựng **nghiệm**. Cách này không riêng LCS; ý tưởng tương tự cũng xuất hiện trong checkpoint của 0/1 knapsack và nhiều DP theo dãy.
+**Transferable principle:** compress tables to compute **values**, then use a structured recomputation plan to build the **solution**. This applies not just to LCS, but also to checkpointed 0/1 knapsack and many sequence DPs.
 
-## 11. Bài toán đường đi lưới: số cách và một đường đi
+## 11. Grid Path Problems: Way Counts vs. One Path
 
-Với lưới chỉ cho phép đi sang phải hoặc xuống dưới:
+On a grid allowing only right or down moves:
 
-- Nếu **chỉ đếm số cách**, có thể cập nhật một mảng `ways[c]` theo hàng, dùng O(C) bộ nhớ.
-- Nếu cần **một đường đi hợp lệ** tới đích, việc chỉ lưu số cách của hàng cuối không tự bảo toàn thông tin đường đi trước đó.
-- Có thể giữ một bit hướng tiền nhiệm cho mỗi ô có thể đạt tới (ví dụ từ trái hay từ trên) và truy ngược từ đích; hoặc lưu bảng khả thi để truy vết.
-- Nếu lưới có chướng ngại, các bit/hướng phải tôn trọng tính khả thi; không được chỉ chọn “đi lên” vì nó đứng trước trong thứ tự mong muốn mà không kiểm tra ô tiền nhiệm có thể đạt tới không.
+- When **only counting paths**, update a single `ways[c]` array row-by-row in O(C) space.
+- When returning **one valid path** to the goal, keeping only the final row's way counts does not preserve earlier path choices.
+- You can store one predecessor-direction bit per reachable cell (e.g., from left vs. from above) and backtrack from the goal, or keep a reachability table to trace.
+- If the grid has obstacles, direction bits must respect reachability; never pick "go up" purely by tie-breaking preference without verifying the upper predecessor is reachable.
 
-Với một đường đi trên lưới R×C, đầu ra có thể dài tới R+C−2 bước. **Bộ nhớ đầu ra** này phải được tính riêng nếu đề yêu cầu lưu cả đường đi trong RAM. Có những thuật toán có thể xuất từng bước theo luồng, nhưng cần một chiến lược xác định bước kế tiếp hợp lệ trước khi xuất.
+On an R×C grid, the output path can have length up to R+C−2 steps. This **output memory** must be budgeted separately if stored in RAM. Streaming output step-by-step is sometimes possible, provided a deterministic valid next step is known before emitting.
 
-**Đếm nhiều đường đi** khác với **in ra tất cả đường đi**. Số đường đi có thể rất lớn; không thể tuyên bố bộ nhớ/thời gian luôn O(RC) nếu yêu cầu phải liệt kê mọi đường đi.
+**Counting many paths** differs from **printing all paths**. Path counts can grow huge; memory/time cannot remain O(RC) if every path must be enumerated.
 
-## 12. Java 17+ hoàn chỉnh: rolling DP và BitSet cho lưu vết
+## 12. Complete Java 17+: Rolling DP and BitSet Reconstruction
 
-Chương trình sau minh họa hai API riêng:
+The program below provides two separate APIs:
 
-- `bestValueOnly`: trả **giá trị tối ưu** bằng một mảng `long[]`; không lưu lịch sử.
-- `solveWithTrace`: trả giá trị, tổng trọng lượng và **danh sách chỉ số món** (0-based). Dùng cùng công thức một chiều nhưng lưu quyết định tại từng (món,c) bằng `BitSet[]`.
+- `bestValueOnly`: returns **optimal value** using one `long[]` array; retains no choice history.
+- `solveWithTrace`: returns value, total weight, and **item index list** (0-based). Uses the same 1D recurrence while saving per-`(item,c)` decisions in `BitSet[]`.
 
-Để tránh gây thiếu bộ nhớ ngoài ý muốn trong bài thực hành, mã có chính sách minh họa: `capacity≤1_000_000` và tổng số bit theo trạng thái `n·(W+1)≤40_000_000` khi lưu vết. **Đây là giới hạn của ví dụ**, không phải giới hạn toán học của DP và không thay thế cấu hình heap thực tế. Hàm giá trị không cần kiểm tra ngân sách bit truy vết vì không cấp phát BitSet[].
+To avoid accidental out-of-memory errors during practice, the code enforces demo limits: `capacity≤1_000_000` and `n·(W+1)≤40_000_000` total trace bits when reconstructing. **These are example policy limits**, not mathematical limits of DP and not substitutes for real heap sizing. `bestValueOnly` skips the trace-bit budget check because it does not allocate `BitSet[]`.
 
-**Hợp đồng:** hai mảng trọng lượng và giá trị không null, cùng độ dài; mọi trọng lượng **dương**, mọi giá trị **không âm**; capacity≥0. Mỗi món chọn tối đa một lần. Kết quả của `solveWithTrace` chọn nhánh **bỏ món khi hai nhánh có cùng giá trị**, không cam kết nghiệm nhỏ nhất theo mọi tiêu chí khác.
+**Contract:** weight and value arrays are non-null and equal-length; all weights are **positive**, all values **nonnegative**; `capacity≥0`. Each item is taken at most once. `solveWithTrace` **skips the item on equal-value ties**, without guaranteeing the smallest solution under other criteria.
 
-Lưu tệp **`DpMemoryTraceDemo.java`**:
+Save as **`DpMemoryTraceDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -356,7 +356,7 @@ public final class DpMemoryTraceDemo {
         }
     }
 
-    // Chỉ tính giá trị, không lưu được lịch sử chọn món.
+    // Computes value only; does not retain selection history.
     static long bestValueOnly(
             int[] weights, int[] values, int capacity) {
         validate(weights, values, capacity);
@@ -365,7 +365,7 @@ public final class DpMemoryTraceDemo {
         for (int i = 0; i < weights.length; i++) {
             int weight = weights[i];
             int value = values[i];
-            // 0/1: duyệt sức chứa giảm để không dùng món lặp.
+            // 0/1: scan capacity descending to prevent item reuse.
             for (int c = capacity; c >= weight; c--) {
                 long candidate = dp[c - weight] + value;
                 if (candidate > dp[c]) {
@@ -376,7 +376,7 @@ public final class DpMemoryTraceDemo {
         return dp[capacity];
     }
 
-    // Lưu một bit quyết định cho từng (món, sức chứa).
+    // Stores one decision bit per (item, capacity).
     static Solution solveWithTrace(
             int[] weights, int[] values, int capacity) {
         validate(weights, values, capacity);
@@ -396,7 +396,7 @@ public final class DpMemoryTraceDemo {
 
             for (int c = capacity; c >= weight; c--) {
                 long candidate = dp[c - weight] + value;
-                // Nếu hòa, giữ nhánh không chọn món i.
+                // On ties, keep skipping item i.
                 if (candidate > dp[c]) {
                     dp[c] = candidate;
                     take[i].set(c);
@@ -450,14 +450,14 @@ public final class DpMemoryTraceDemo {
 }
 ~~~
 
-Biên dịch và chạy trên **JDK 17 trở lên**:
+Compile and run on **JDK 17 or higher**:
 
 ~~~bash
 javac DpMemoryTraceDemo.java
 java DpMemoryTraceDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 Value only (W=6): 11
@@ -468,130 +468,130 @@ Zero capacity: value=0, weight=0, items=[]
 No items: value=0, weight=0, items=[]
 ~~~
 
-### Phân tích từng trường hợp
+### Case-by-Case Analysis
 
-**W=6:** món 0 (2,4) và món 2 (4,7) đạt trọng lượng 6 và giá trị 11. Ở bước truy vết, món 2 được chọn tại c=6, rồi món 0 tại c=2, thu chỉ số tăng dần `[0,2]`.
+**W=6:** item 0 (2,4) and item 2 (4,7) reach weight 6 and value 11. During traceback, item 2 is taken at c=6, then item 0 at c=2, yielding ascending indices `[0,2]`.
 
-**W=5:** chọn món 0 (2,4) và món 1 (3,5), tổng giá trị 9; món 2 có trọng lượng 4 và giá trị 7 thấp hơn phương án tối ưu.
+**W=5:** picks item 0 (2,4) and item 1 (3,5), total value 9; item 2 (weight 4, value 7) falls short of the optimum.
 
-**Tie:** với hai món `(w=1,v=5)`, W=1, sau món 0 có `dp[1]=5`. Khi xét món 1, candidate=5 bằng giá trị hiện tại nên **không cập nhật**; bit của món 1 tại c=1 giữ false, truy vết chọn món 0. Đây là lựa chọn hợp lệ theo quy tắc phá hòa “bỏ món mới khi hòa”.
+**Tie:** with two `(w=1,v=5)` items and W=1, after item 0 we have `dp[1]=5`. At item 1, candidate=5 equals the existing value so **no update happens**; item 1's bit at c=1 remains false, and traceback selects item 0. This follows the "skip new item on tie" policy.
 
-**Zero capacity:** mọi món đều có trọng lượng dương, nên W=0 buộc tập chọn rỗng, giá trị 0.
+**Zero capacity:** all items have positive weight, so W=0 forces the empty selection, value 0.
 
-**No items:** n=0, không có món nào để chọn. `BitSet[]` độ dài 0 và mảng dp vẫn hợp lệ; giá trị 0, danh sách rỗng.
+**No items:** n=0, no items exist to pick. Length-0 `BitSet[]` and `dp` remain valid; value 0, empty list.
 
-### Chứng minh đúng của giải pháp lưu vết
+### Proof of Correctness for the Reconstruction Solution
 
-**Giá trị:** tại lượt món i, duyệt c giảm làm `dp[c−w[i]]` mang giá trị của hàng trước, nên công thức chọn/bỏ đúng với 0/1 knapsack. Quy nạp theo số món cho thấy `dp[c]` sau lượt i bằng giá trị tối ưu của i+1 món đầu với sức chứa c.
+**Values:** during item i's pass, descending c keeps `dp[c−w[i]]` at its previous-row value, matching 0/1 knapsack's take/skip recurrence. By induction on item count, `dp[c]` after pass i equals the optimal value of the first i+1 items with capacity c.
 
-**Quyết định:** bit `take[i][c]` được bật **chỉ khi** nhánh lấy món i cải thiện nghiêm ngặt giá trị so với nhánh bỏ. Nếu bit false, nhánh bỏ đạt tối ưu (hoặc hòa). Vì vậy mỗi bit mô tả một nhánh tối ưu có thể theo được trong trạng thái tương ứng của hàng i+1.
+**Decisions:** bit `take[i][c]` is set **only when** taking item i strictly beats skipping it. If false, skipping achieves the optimum (or ties). Hence each bit identifies a valid optimal branch from the corresponding row-`(i+1)` state.
 
-**Truy vết:** từ trạng thái `(n,W)`, nếu bit i,c true, chuyển về `(i,c−w[i])` và ghi món i; nếu false, chuyển về `(i,c)`. Mỗi bước giảm số món được xét, không có món nào lặp, và các chuyển giữ nguyên tổng giá trị tối ưu khi cộng giá trị món đã chọn. Kết thúc tại hàng 0; danh sách có tổng trọng lượng không vượt W và tổng giá trị đúng bằng `dp[W]`.
+**Traceback:** from `(n,W)`, if bit `(i,c)` is true, step to `(i,c−w[i])` and record item i; if false, step to `(i,c)`. Each step decrements considered items, repeats no items, and transitions preserve optimal total value plus chosen item values. Terminating at row 0 produces a list whose total weight is at most W and total value equals `dp[W]`.
 
-**Phá hòa:** dùng so sánh nghiêm ngặt `candidate > dp[c]` để giữ nhánh bỏ khi hòa. Không suy ra đây là cách cho số món ít nhất hay danh sách từ điển nhỏ nhất trong mọi trường hợp; nếu đề có điều kiện phá hòa khác, phải mở rộng trạng thái/so sánh và lưu vết tương ứng.
+**Tie-breaking:** strict `candidate > dp[c]` skips on ties. Do not infer this produces fewest items or lexicographically smallest indices in all cases; if a different tie-breaker is needed, extend the state/comparisons and decision tracking accordingly.
 
-### Bộ nhớ và giới hạn riêng của mã
+### Code Memory and Specific Limits
 
-- `bestValueOnly`: dùng một `long[W+1]`, bộ nhớ phụ **Θ(W+1)**.
-- `solveWithTrace`: ngoài dp, có một `BitSet` cho mỗi món. Bộ nhớ khoảng O(W+1) số long cộng O(n(W+1)) bit, với overhead Java.
-- Thời gian hai hàm: **O(n(W+1))** xấu nhất; truy vết cuối thêm O(n).
-- Danh sách chỉ số kết quả có nhiều nhất n phần tử và `List.copyOf` tạo bản danh sách không thay đổi qua API.
-- Tổng trọng lượng được tính bằng `capacity−remaining`, không cần cộng lại trọng lượng từng món trong kiểu số có thể tràn. Vì remaining luôn từ 0 tới capacity, kết quả là số nguyên hợp lệ.
+- `bestValueOnly`: uses one `long[W+1]`, auxiliary space **Θ(W+1)**.
+- `solveWithTrace`: besides `dp`, allocates one `BitSet` per item. Space is roughly O(W+1) `long`s plus O(n(W+1)) bits, plus Java overhead.
+- Time for both methods: **O(n(W+1))** worst case; final traceback adds O(n).
+- The returned index list has at most n elements, wrapped as immutable via `List.copyOf`.
+- Total weight is computed as `capacity−remaining`, avoiding re-summing weights in a potentially overflowing type. Since `remaining` stays within `0..capacity`, the result is valid.
 
-Giới hạn `MAX_CAPACITY` và `MAX_TRACE_BITS` là **chính sách thực hành**; chúng không phân tích toàn bộ heap. Nếu cần xử lý W lớn hơn, hãy lập ngân sách RAM thực tế trước khi tăng ngưỡng. Không coi `OutOfMemoryError` là cách xử lý bình thường để “thử xem có vừa” vì tiến trình có thể đã chịu áp lực bộ nhớ lớn.
+`MAX_CAPACITY` and `MAX_TRACE_BITS` are **illustrative safeguards**; they do not inspect actual heap size. Before raising thresholds for larger W, budget real RAM. Never treat `OutOfMemoryError` as normal control flow to "see if it fits", because the process may already be under severe memory pressure.
 
-## 13. Kiểm thử độc lập: không chỉ kiểm tra giá trị
+## 13. Independent Testing: Check More Than Just the Value
 
-Nếu kết quả phải có **danh sách món**, nên kiểm tra **cả giá trị và tính hợp lệ** của danh sách. Một kiểm thử chỉ so `dp[W]` với đáp án chuẩn sẽ không phát hiện được đường truy vết dùng trùng món hoặc vượt sức chứa.
+When an **item list** must be returned, verify **both the value and list validity**. Tests checking only `dp[W]` against a reference will miss traceback bugs that duplicate items or exceed capacity.
 
-### Các bất biến cần xác nhận
+### Invariants to Assert
 
-Với đầu ra `Solution(bestValue,totalWeight,indices)`:
+For output `Solution(bestValue,totalWeight,indices)`:
 
-1. Mỗi chỉ số thuộc `0..n−1`.
-2. Danh sách có chỉ số tăng dần, không có món lặp.
-3. Tổng trọng lượng của các món được chọn bằng `totalWeight` và **≤W**.
-4. Tổng giá trị của các món được chọn bằng `bestValue`.
-5. `bestValue` bằng đáp án tối ưu theo một lời giải độc lập cho đầu vào nhỏ.
-6. Nếu n=0 hoặc W=0 với mọi trọng lượng dương, danh sách rỗng và giá trị 0.
-7. Khi có giá trị bằng nhau ở hai nhánh, quy tắc “bỏ món đang xét” được phản ánh trong bit quyết định.
+1. Every index lies in `0..n−1`.
+2. Indices are strictly increasing with no duplicates.
+3. Sum of chosen item weights equals `totalWeight` and is **≤W**.
+4. Sum of chosen item values equals `bestValue`.
+5. `bestValue` matches an independent solver's optimum on small inputs.
+6. When n=0 or W=0 (with positive weights), the list is empty and value is 0.
+7. When two branches tie in value, the "skip current item" tie-breaker is reflected in decision bits.
 
-### Dùng vét cạn cho đầu vào nhỏ
+### Using Brute Force for Small Inputs
 
-Với n≤20, có thể liệt kê tối đa `2^n` tập con; mỗi tập con tính tổng trọng lượng và giá trị, bỏ tập vượt W, lấy giá trị lớn nhất. Đây là **oracle** độc lập với DP: cho n nhỏ, nó giúp kiểm chứng giá trị tối ưu.
+For n≤20, enumerate up to `2^n` subsets; compute each subset's total weight and value, discard subsets exceeding W, and take the max value. This is an **oracle** independent of DP: for small n, it verifies optimal values.
 
-Ví dụ:
+Example:
 
 ~~~text
 weights = [2,3,4]
 values  = [4,5,7]
 W = 6
 
-Các tập con khả thi:
+Feasible subsets:
 [] -> 0
-[0] -> 4, trọng lượng 2
-[1] -> 5, trọng lượng 3
-[2] -> 7, trọng lượng 4
-[0,1] -> 9, trọng lượng 5
-[0,2] -> 11, trọng lượng 6
-[1,2] -> vượt W
-[0,1,2] -> vượt W
+[0] -> 4, weight 2
+[1] -> 5, weight 3
+[2] -> 7, weight 4
+[0,1] -> 9, weight 5
+[0,2] -> 11, weight 6
+[1,2] -> exceeds W
+[0,1,2] -> exceeds W
 
-Tối ưu = 11, một nghiệm là [0,2].
+Optimum = 11, one solution is [0,2].
 ~~~
 
-Với n lớn, không dùng vét cạn để chạy sản phẩm vì thời gian tăng theo số tập con; nó chỉ phù hợp để kiểm thử logic trên dữ liệu nhỏ.
+For large n, never use brute force in production because subset count grows exponentially; it is strictly for verifying logic on small inputs.
 
-### Bộ kiểm thử biên
+### Edge-Case Test Suite
 
-| Ca thử | Điều cần kỳ vọng |
+| Test Case | Expected Behavior |
 |---|---|
-| Không món nào | Giá trị 0, danh sách rỗng |
-| W=0, mọi trọng lượng dương | Giá trị 0, không chọn món |
-| Một món vừa sức | Giá trị và chỉ số món đúng |
-| Một món quá nặng | Giá trị 0, không chọn |
-| Nhiều món bằng giá trị | Tối ưu đúng, tie theo quy ước |
-| Nhiều món giá trị 0 | Không bắt buộc chọn món vô ích |
-| Món nặng hơn W | Bị bỏ qua mà không truy cập dp sai |
-| Sức chứa rất nhỏ so với trọng lượng | Không cập nhật được giá trị |
-| Mảng w/v khác độ dài hoặc null | Từ chối theo hợp đồng |
-| Trọng lượng 0, âm hoặc giá trị âm | Từ chối theo hợp đồng ví dụ |
-| W hoặc n quá lớn so với ngân sách | Kiểm tra trước khi cấp phát BitSet/tables |
-| Giá trị lớn và nhiều món | Tổng dùng long, không nhân nhầm kiểu int |
+| No items | Value 0, empty list |
+| W=0, all positive weights | Value 0, no items selected |
+| One fitting item | Correct value and item index |
+| One overweight item | Value 0, not selected |
+| Multiple equal-value items | Exact optimum, ties follow convention |
+| Multiple 0-value items | Not forced to take useless items |
+| Item heavier than W | Skipped without bad `dp` indexing |
+| Capacity much smaller than weights | Value never updates |
+| Mismatched or null w/v arrays | Rejected per contract |
+| Zero/negative weight or negative value | Rejected per example contract |
+| W or n exceeding budget | Checked before allocating `BitSet`/tables |
+| Large values and many items | Sum using `long`, avoid `int` multiplication bugs |
 
-**Kiểm thử ngẫu nhiên:** sinh các mảng có n từ 0 tới 10, trọng lượng 1..8, giá trị 0..12, sức chứa 0..20. Với từng trường hợp, đối chiếu `bestValueOnly` và `solveWithTrace` với vét cạn; kiểm tra tất cả chỉ số được chọn, tổng trọng lượng, tổng giá trị và tính không trùng. Đặc biệt sinh nhiều món có cùng trọng lượng/giá trị để thử quy tắc phá hòa.
+**Randomized testing:** generate arrays with n from 0 to 10, weights 1..8, values 0..12, capacities 0..20. For each case, check `bestValueOnly` and `solveWithTrace` against brute force; verify all chosen indices, total weight, total value, and uniqueness. Specifically generate duplicate weights/values to exercise tie-breaking.
 
-## 14. Những ngộ nhận thường gặp
+## 14. Common Misconceptions
 
-1. **“Nén bảng là vẫn truy vết được như cũ.”** Sai: các hàng cũ đã bị ghi đè; cần dữ liệu quyết định hoặc tái tính.
-2. **“Parent[c] là đủ cho 0/1 knapsack.”** Không nói chung: parent không mang chiều thời gian, có thể trỏ tới trạng thái bị ghi đè sau này.
-3. **“Chỉ cần dùng dp một chiều cho mọi bài.”** Sai: đồ thị phụ thuộc có thể cần nhiều hàng hoặc dữ liệu không nén được theo hướng ấy.
-4. **“Vòng sức chứa đi hướng nào cũng đúng.”** Với 0/1 knapsack phải giảm; với biến thể được dùng lại món, chiều tăng có thể là chủ đích.
-5. **“BitSet cho O(W) bộ nhớ cả khi lưu vết.”** Sai: n lượt món × W bit vẫn tăng theo nW.
-6. **“boolean[][] tiết kiệm một bit mỗi ô.”** Không có bảo đảm đó trong Java; dùng cấu trúc bit nén khi cần.
-7. **“Có giá trị đúng thì danh sách món chắc chắn hợp lệ.”** Sai: truy vết có thể lặp món, vượt sức chứa hoặc không đạt đúng giá trị.
-8. **“Lưu một checkpoint chỉ gồm một con số cuối.”** Không đủ để khôi phục một DP ở **mọi sức chứa** trong một khối; cần snapshot các trạng thái có thể dùng.
-9. **“Hirschberg chỉ bỏ bảng là tự có đường đi.”** Không: nó dùng các lượt DP xuôi/ngược và chọn điểm tách để tái dựng.
-10. **“O(nW) luôn chạy được vì là đa thức.”** W có thể cực lớn dù được biểu diễn bằng vài chục bit; phải xét thời gian và RAM thật.
-11. **“Cấp phát theo phép nhân int là an toàn.”** Không: `n*(W+1)` có thể tràn trước khi so ngưỡng; dùng long.
-12. **“Giới hạn byte tính từ phần tử là kích thước heap chính xác.”** Không: còn header, alignment, tham chiếu, các đối tượng và bộ nhớ khác.
-13. **“Lưu vết không tính vào đầu ra.”** Danh sách một nghiệm có thể dài Θ(n), phải tính chi phí chứa hoặc xuất nó.
-14. **“Ties không quan trọng.”** Nếu đề yêu cầu một quy tắc phá hòa, phải mã hóa nó trong chuyển trạng thái và thông tin truy vết.
-15. **“Bài đếm số cách và bài tìm một nghiệm có cùng yêu cầu.”** Bài đếm có thể cần giá trị lớn/modulo; một parent pointer không cho số cách.
+1. **"Compressing the table still lets me trace back the same way."** False: prior rows are overwritten; you need decision records or recomputation.
+2. **"`parent[c]` suffices for 0/1 knapsack."** Not in general: `parent` lacks the time dimension and can point to states overwritten later.
+3. **"Every problem only needs a 1D dp array."** False: dependency graphs may require multiple rows or fail to compress along that axis.
+4. **"Capacity loops work in either direction."** 0/1 knapsack requires descending; variants allowing reuse may intentionally scan ascending.
+5. **"`BitSet` keeps total space O(W) even with reconstruction."** False: n item passes × W bits still scales as nW.
+6. **"`boolean[][]` uses one bit per cell."** No such guarantee exists in Java; use bit-packed structures when bit density is needed.
+7. **"If the value is right, the item list must be valid."** False: traceback can duplicate items, exceed capacity, or fail to sum to the optimal value.
+8. **"Saving a checkpoint means saving just one final number."** Insufficient to restore DP across **varying capacities** inside a block; save a snapshot of needed capacity states.
+9. **"Hirschberg just drops the table and still has the path."** False: it runs forward/backward DP passes and selects split points to rebuild the path.
+10. **"O(nW) always runs fast because it looks polynomial."** W can be enormous despite taking only a few dozen bits; check real time and RAM.
+11. **"Allocating by `int` multiplication is safe."** False: `n*(W+1)` can overflow before threshold checks; use `long`.
+12. **"Byte estimates from elements equal exact heap size."** False: headers, alignment, references, objects, and other heap allocations add up.
+13. **"Reconstruction doesn't count toward space."** A solution list can have length Θ(n), whose storage/output cost must be included.
+14. **"Ties don't matter."** If a problem specifies a tie-breaker, encode it in transitions and trace records.
+15. **"Way counting and finding one solution have the same needs."** Counting may require big integers/modulo; parent pointers do not count ways.
 
-## 15. Checklist quyết định trước khi triển khai
+## 15. Pre-Implementation Decision Checklist
 
-- Đề cần **giá trị**, **một nghiệm**, **số nghiệm** hay **mọi nghiệm**?
-- Trạng thái DP được định nghĩa chính xác chưa? Hướng phụ thuộc của các ô là gì?
-- Có thể nén hai chiều xuống một chiều mà vẫn đọc đúng **phiên bản cũ/mới** của ô không?
-- Nếu cần nghiệm, ta lưu bảng đầy đủ, bit quyết định, checkpoint hay dùng chia để trị để tái tính?
-- Cách truy vết có mang đầy đủ cả **lượt thời gian i** và chỉ số tài nguyên c không?
-- Khi hòa, quy tắc chọn nhánh là gì? Cấu trúc lưu vết có giữ đúng quy tắc ấy không?
-- Tổng số ô `(n+1)(W+1)`, byte và overhead được ước lượng bằng **long** chưa?
-- Có giới hạn heap thực tế, số luồng và bộ nhớ phụ trợ để quyết định ngưỡng an toàn không?
-- Đã tính thời gian cả **lượt điền** lẫn **tái tính/truy vết** chưa?
-- Đã phân biệt O(nW) theo giá trị W với đa thức theo độ dài bit của W chưa?
-- Đã kiểm tra danh sách món thật sự khả thi, không lặp, không quá cân và đạt giá trị tối ưu chưa?
-- Với LCS/đường đi, nếu nén hàng để tính giá trị, đã có kế hoạch **dựng lại** chuỗi/đường đi chưa?
+- Does the problem ask for **value**, **one solution**, **solution count**, or **all solutions**?
+- Is the DP state defined precisely? What are the cell dependency directions?
+- Can 2D compress to 1D while still reading the right **old/new** state versions?
+- If a solution is needed, will we keep the full table, decision bits, checkpoints, or use divide-and-conquer recomputation?
+- Does the reconstruction data capture both **item layer i** and resource index c?
+- What happens on ties? Does the trace structure preserve that exact tie-breaking rule?
+- Have `(n+1)(W+1)` cell counts, bytes, and overhead been estimated using **`long`**?
+- Are real heap budgets, thread counts, and auxiliary memory considered when setting safe limits?
+- Have you budgeted time for both the **fill pass** and **recomputation/traceback**?
+- Have you distinguished O(nW) in value W from polynomial time in the bit-length of W?
+- Have you verified that the output item list is actually feasible, duplicate-free, within weight, and hits the optimal value?
+- For LCS/paths, when compressing rows for values, do you have a concrete plan to **reconstruct** the sequence/path?
 
-**Kết luận:** khi tối ưu bảng DP, phải coi **giá trị tối ưu** và **chứng cứ tạo ra giá trị đó** là hai loại dữ liệu khác nhau. Nén bảng xuống một chiều giúp giảm RAM cho phần giá trị; nếu đề yêu cầu một nghiệm, cần lưu quyết định theo trạng thái, tái tính theo checkpoint hoặc dùng chiến lược chia để trị phù hợp. Phương án đúng không chỉ đạt độ phức tạp đẹp mà còn **vừa bộ nhớ, có thể truy vết chính xác và được kiểm thử bằng một lời giải độc lập**.
+**Conclusion:** when optimizing DP tables, treat the **optimal value** and the **witness constructing that value** as two distinct kinds of data. Compressing a table to 1D lowers RAM for values; if a solution is required, store per-state decisions, recompute from checkpoints, or apply a suitable divide-and-conquer strategy. A sound solution doesn't just achieve neat big-O bounds—it **fits in memory, reconstructs accurately, and passes verification against an independent oracle**.

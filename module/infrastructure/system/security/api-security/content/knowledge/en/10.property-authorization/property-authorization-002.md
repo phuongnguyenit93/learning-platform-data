@@ -1,71 +1,71 @@
-# Allowlist field được phép đọc và ghi
+# Allowlisting Readable and Writable Fields
 
-Một endpoint có thể xác thực người dùng, kiểm tra họ được truy cập đúng đối tượng, nhưng vẫn để lộ hoặc cho sửa những thuộc tính không được phép. Ví dụ, khách hàng được xem hồ sơ của mình nhưng response trả cả `riskScore` và `internalNote`; hoặc khách hàng được cập nhật tên hiển thị nhưng request có thể thêm `role`, `tenantId` hay `emailVerified` để thay đổi dữ liệu quản trị.
+An endpoint may authenticate a user and verify that they are accessing the right object, yet still expose or allow modification of unauthorized properties. For example, a customer is permitted to view their own profile, but the response also returns `riskScore` and `internalNote`; or a customer is allowed to update their display name, but the request can include `role`, `tenantId`, or `emailVerified` to alter administrative data.
 
-Đây là vấn đề authorization ở mức thuộc tính (property-level authorization). Cần xác định rõ field nào được đọc và field nào được ghi cho từng operation, principal, resource và ngữ cảnh nghiệp vụ. Allowlist giúp biến quyết định đó thành quy tắc rõ ràng: chỉ những field được cho phép mới được đưa vào response hoặc áp dụng vào dữ liệu.
+This is a property-level authorization problem. You must explicitly define which fields are readable and which fields are writable for each operation, principal, resource, and business context. Allowlisting turns that decision into an explicit rule: only approved fields may be included in a response or applied to data.
 
-Trong module `SECURITY_API_SECURITY`, bảo mật API được thiết kế theo từng endpoint, đối tượng dữ liệu và luồng nghiệp vụ. Vì vậy, kiểm tra quyền ở mức route hoặc object chưa đủ. Mỗi API cần kiểm soát cả dữ liệu được trả ra, dữ liệu được nhận vào và các thuộc tính lồng nhau có thể thay đổi.
+In the `SECURITY_API_SECURITY` module, API security is designed per endpoint, data object, and business flow. Checking permissions only at the route or object level is therefore insufficient. Every API must control the data it returns, the data it accepts, and the nested properties that can be modified.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích vì sao quyền truy cập object không đồng nghĩa với quyền đọc hoặc sửa mọi field của object.
-- Thiết kế allowlist đọc và allowlist ghi riêng theo operation, principal và resource.
-- Phân biệt field không được phép, field không được gửi và field có giá trị `null`.
-- Xử lý an toàn mass assignment, over-posting, excessive data exposure và nested property.
-- Áp dụng allowlist cho `POST`, `PUT`, `PATCH`, JSON Patch, export và response projection.
-- Kết hợp property authorization với object authorization, tenant isolation và trạng thái nghiệp vụ.
-- Viết kiểm thử âm tính để chứng minh field nhạy cảm không bị đọc hoặc thay đổi ngoài quyền.
+- Explain why object access does not grant permission to read or modify every field on that object.
+- Design separate read allowlists and write allowlists by operation, principal, and resource.
+- Distinguish between unauthorized fields, omitted fields, and `null` values.
+- Safely handle mass assignment, over-posting, excessive data exposure, and nested properties.
+- Apply allowlists to `POST`, `PUT`, `PATCH`, JSON Patch, exports, and response projections.
+- Combine property authorization with object authorization, tenant isolation, and business state.
+- Write negative tests proving that sensitive fields cannot be read or modified outside authorized permissions.
 
-## 1. Property-level authorization là gì?
+## 1. What is property-level authorization?
 
-Property-level authorization là quyết định một principal có được đọc hoặc thay đổi một thuộc tính cụ thể của một resource hay không. Quyết định này chi tiết hơn quyền gọi endpoint và quyền truy cập object.
+Property-level authorization is the decision of whether a principal is permitted to read or modify a specific property of a resource. This decision is more granular than endpoint invocation permissions and object access permissions.
 
-Ví dụ với hồ sơ khách hàng:
+Example with a customer profile:
 
-| Field | Khách hàng | Nhân viên hỗ trợ | Nhân viên quản trị |
+| Field | Customer | Support agent | Administrator |
 |---|---|---|---|
-| `displayName` | Đọc, sửa của mình | Đọc, sửa khi được giao hỗ trợ | Đọc, sửa theo phạm vi quản trị |
-| `email` | Đọc; yêu cầu thay đổi qua luồng xác minh | Đọc một phần theo nhiệm vụ | Đọc, sửa theo quyền và audit |
-| `phoneNumber` | Đọc, yêu cầu thay đổi qua luồng xác minh | Đọc một phần | Đọc, sửa theo quyền |
-| `role` | Không đọc, không sửa | Không sửa | Chỉ role được cấp mới được thay đổi |
-| `tenantId` | Không sửa | Không sửa trực tiếp | Chỉ thao tác quản trị chuyên biệt |
-| `riskScore` | Không đọc, không sửa | Chỉ đọc nếu nhiệm vụ cho phép | Đọc theo quyền chuyên biệt |
-| `internalNote` | Không đọc, không sửa | Đọc, thêm hoặc sửa theo phạm vi ticket | Đọc, sửa theo quyền quản trị |
+| `displayName` | Read, edit own | Read, edit when assigned to support | Read, edit within admin scope |
+| `email` | Read; request change via verification flow | Partial read per assignment | Read, edit per permission and audit |
+| `phoneNumber` | Read, request change via verification flow | Partial read | Read, edit per permission |
+| `role` | No read, no edit | No edit | Only granted roles may change |
+| `tenantId` | No edit | No direct edit | Dedicated administrative operations only |
+| `riskScore` | No read, no edit | Read-only if task permits | Read per dedicated permission |
+| `internalNote` | No read, no edit | Read, add, or edit within ticket scope | Read, edit per admin permission |
 
-Bảng chỉ là ví dụ. Quyền thực tế phụ thuộc chính sách dữ liệu và nghiệp vụ của hệ thống. Điều quan trọng là quyền đọc và quyền ghi cần được định nghĩa độc lập. Một nhân viên có thể được xem `riskScore` để xử lý cảnh báo nhưng không được thay đổi điểm này. Một người dùng có thể sửa `displayName` nhưng không được sửa `emailVerified`.
+This table is only an example. Actual permissions depend on your system's data policies and business logic. Crucially, read permissions and write permissions must be defined independently. An agent may be allowed to view `riskScore` to handle an alert without being allowed to change that score. A user may edit `displayName` without being allowed to edit `emailVerified`.
 
-### 1.1. Ba lớp kiểm tra cần phối hợp
+### 1.1. Three control layers that must work together
 
-Một request thường cần ít nhất ba quyết định:
+A request typically requires at least three decisions:
 
-1. **Function authorization:** principal có được gọi hành động/endpoint này không? Ví dụ có `customer:update-profile`.
-2. **Object authorization:** principal có được thao tác trên hồ sơ khách hàng cụ thể này không? Ví dụ hồ sơ thuộc user hoặc tenant mà principal được phép truy cập.
-3. **Property authorization:** principal có được đọc hoặc ghi từng field trong operation này không? Ví dụ được sửa `displayName` nhưng không được sửa `role`.
+1. **Function authorization:** Is the principal allowed to call this action/endpoint? For example, having `customer:update-profile`.
+2. **Object authorization:** Is the principal allowed to operate on this specific customer profile? For example, the profile belongs to a user or tenant the principal can access.
+3. **Property authorization:** Is the principal allowed to read or write each field in this operation? For example, editing `displayName` is allowed, but editing `role` is not.
 
-Ngoài ra, service cần kiểm tra trạng thái và điều kiện nghiệp vụ. Dù có quyền sửa địa chỉ, người dùng có thể không được sửa sau khi đơn hàng đã bàn giao cho đơn vị vận chuyển.
+In addition, the service must check state and business preconditions. Even with permission to edit an address, a user may not be allowed to modify it after the order has been handed over to the shipping carrier.
 
 ```mermaid
 flowchart TD
-    A[Nhận request] --> B[Xác thực principal]
-    B --> C[Kiểm tra quyền chức năng]
-    C --> D[Kiểm tra quyền trên object và tenant]
-    D --> E[Kiểm tra allowlist field theo operation]
-    E --> F[Validation và điều kiện nghiệp vụ]
-    F --> G[Đọc projection hoặc áp dụng field được phép]
-    G --> H[Audit và trả kết quả]
+    A[Receive request] --> B[Authenticate principal]
+    B --> C[Check function authorization]
+    C --> D[Check object and tenant authorization]
+    D --> E[Check field allowlist for operation]
+    E --> F[Validation and business preconditions]
+    F --> G[Read projection or apply allowed fields]
+    G --> H[Audit and return result]
 ```
 
-Không dùng allowlist field để thay thế kiểm tra object. User có thể được sửa `displayName` trên hồ sơ của chính mình, nhưng không vì thế được sửa `displayName` của một user khác.
+Do not use field allowlists as a replacement for object checks. A user may be permitted to edit `displayName` on their own profile, but that does not allow them to edit `displayName` on another user's profile.
 
-## 2. Vì sao cần allowlist thay vì denylist?
+## 2. Why allowlists instead of denylists?
 
-Với denylist, ứng dụng nhận mọi field rồi cố gắng loại bỏ một số field bị cấm như `role`, `tenantId` hoặc `isAdmin`. Cách này dễ bỏ sót khi entity có thêm field mới, tên field thay đổi, nested object xuất hiện hoặc một endpoint mới dùng lại mapper cũ.
+With a denylist, the application accepts all fields and tries to strip out forbidden ones such as `role`, `tenantId`, or `isAdmin`. This approach easily misses fields when new attributes are added to an entity, field names change, nested objects appear, or a new endpoint reuses an old mapper.
 
-Với allowlist, ứng dụng chỉ chấp nhận hoặc trả ra những field đã được xác định rõ. Field mới trong entity không tự động trở thành field có thể đọc hoặc ghi qua API.
+With an allowlist, the application accepts or returns only explicitly defined fields. A new field added to an entity does not automatically become readable or writable through the API.
 
-Ví dụ entity có thể chứa:
+For example, an entity might contain:
 
 ```java
 class Customer {
@@ -81,17 +81,17 @@ class Customer {
 }
 ```
 
-Nếu controller bind toàn bộ request JSON vào entity rồi lưu, bất kỳ field nào framework có thể bind đều có nguy cơ bị thay đổi. Khi entity được mở rộng trong tương lai, endpoint có thể vô tình nhận thêm quyền ghi mà không ai chủ động thiết kế.
+If a controller binds the entire request JSON into the entity and saves it, any field the framework can bind is at risk of being modified. When the entity is expanded in the future, the endpoint can inadvertently gain write permissions that nobody intentionally designed.
 
-Allowlist làm cho quyền mới phải được xem xét rõ ràng. Khi thêm field `creditLimit`, nhà phát triển cần quyết định operation nào được phép đọc hoặc ghi field này trước khi đưa nó vào API contract.
+Allowlists force new permissions to be explicitly reviewed. When adding a `creditLimit` field, developers must decide which operations are permitted to read or write it before exposing it in the API contract.
 
-## 3. Thiết kế allowlist đọc và ghi riêng biệt
+## 3. Designing separate read and write allowlists
 
-### 3.1. Allowlist đọc (read allowlist)
+### 3.1. Read allowlist
 
-Read allowlist xác định field nào có thể xuất hiện trong response cho một principal và operation cụ thể. Không serialize trực tiếp entity hoặc trả toàn bộ database row.
+A read allowlist defines which fields may appear in the response for a specific principal and operation. Do not serialize entities directly or return entire database rows.
 
-Ví dụ response hồ sơ công khai trong tài khoản:
+Example response for a user's own account profile:
 
 ```json
 {
@@ -101,11 +101,11 @@ Ví dụ response hồ sơ công khai trong tài khoản:
 }
 ```
 
-Response có thể không chứa `tenantId`, `role`, `riskScore` hoặc `internalNote`. Nếu nhân viên hỗ trợ có quyền đọc một phần `internalNote`, đó nên là response/use case riêng với policy, audit và DTO rõ ràng.
+The response should omit `tenantId`, `role`, `riskScore`, or `internalNote`. If a support agent has permission to read part of `internalNote`, that should be a separate response/use case with a clear policy, audit trail, and DTO.
 
-### 3.2. Allowlist ghi (write allowlist)
+### 3.2. Write allowlist
 
-Write allowlist xác định field nào request được phép thay đổi trong operation hiện tại. Ví dụ endpoint đổi tên hiển thị chỉ nhận:
+A write allowlist defines which fields a request is allowed to modify in the current operation. For example, an endpoint for changing the display name accepts only:
 
 ```json
 {
@@ -113,27 +113,27 @@ Write allowlist xác định field nào request được phép thay đổi trong
 }
 ```
 
-Không nhận một `Customer` entity đầy đủ rồi cố gắng bỏ `role`, `tenantId`, `emailVerified` sau khi bind. Tạo request DTO riêng cho use case này để giới hạn ngay cấu trúc đầu vào.
+Do not accept a full `Customer` entity and try to strip `role`, `tenantId`, and `emailVerified` after binding. Create a dedicated request DTO for this use case to constrain the input structure immediately.
 
-### 3.3. Không dùng chung một allowlist cho mọi operation
+### 3.3. Do not share a single allowlist across all operations
 
-Quyền field phụ thuộc hành động:
+Field permissions depend on the action:
 
-| Operation | Allowlist ghi ví dụ | Allowlist đọc ví dụ |
+| Operation | Example write allowlist | Example read allowlist |
 |---|---|---|
-| `GET /me/profile` | Không có | `id`, `displayName`, `emailMasked`, `phoneMasked` |
+| `GET /me/profile` | None | `id`, `displayName`, `emailMasked`, `phoneMasked` |
 | `PATCH /me/profile` | `displayName` | `id`, `displayName`, `emailMasked`, `phoneMasked` |
-| `POST /me/email-change` | `newEmail` trong command riêng | Trạng thái xác minh và thông tin hướng dẫn |
-| `GET /support/customers/{id}` | Không có | Các field được phép cho ticket và vai trò hỗ trợ |
-| `PATCH /admin/customers/{id}/role` | `role` qua operation quản trị riêng | `id`, `role`, metadata audit được phép |
+| `POST /me/email-change` | `newEmail` in a separate command | Verification status and instructions |
+| `GET /support/customers/{id}` | None | Fields permitted for the ticket and support role |
+| `PATCH /admin/customers/{id}/role` | `role` via a dedicated admin operation | `id`, `role`, permitted audit metadata |
 
-Không nên tạo một endpoint `PATCH /customers/{id}` cho phép thay mọi thuộc tính rồi dựa vào role để lọc thủ công trong một đoạn code lớn. Các use case nhạy cảm nên có operation và DTO riêng để policy dễ review và kiểm thử.
+Avoid creating a single `PATCH /customers/{id}` endpoint that lets callers modify every property and relies on role checks to filter manually inside a huge block of code. Sensitive use cases should have separate operations and DTOs so policies are easy to review and test.
 
-## 4. Kiểm soát field đầu vào
+## 4. Controlling input fields
 
-### 4.1. Dùng request DTO theo use case
+### 4.1. Use per-use-case request DTOs
 
-DTO đầu vào nên chứa đúng những field mà operation cần. Ví dụ Java/Spring:
+Input DTOs should contain only the fields needed by the operation. Java/Spring example:
 
 ```java
 public record UpdateProfileRequest(
@@ -155,7 +155,7 @@ public ProfileResponse updateProfile(
 }
 ```
 
-Service lấy principal đã xác thực, tìm profile thuộc đúng user/tenant và chỉ cập nhật field được DTO cho phép:
+The service retrieves the authenticated principal, locates the profile belonging to the right user/tenant, and updates only the field permitted by the DTO:
 
 ```java
 public ProfileResponse updateDisplayName(
@@ -173,11 +173,11 @@ public ProfileResponse updateDisplayName(
 }
 ```
 
-Ví dụ rút gọn này cho thấy request không thể gán `role`, `tenantId` hoặc `emailVerified` qua DTO. Ứng dụng thực tế vẫn cần xử lý transaction, optimistic locking nếu có và policy sở hữu object phù hợp với mô hình dữ liệu.
+This simplified example shows that the request cannot set `role`, `tenantId`, or `emailVerified` through the DTO. Production applications still need transaction handling, optimistic locking where appropriate, and object ownership policies suited to the data model.
 
-### 4.2. Xử lý field lạ trong request
+### 4.2. Handling unknown fields in requests
 
-Nếu client gửi:
+If a client sends:
 
 ```json
 {
@@ -186,13 +186,13 @@ Nếu client gửi:
 }
 ```
 
-server nên có hành vi được định nghĩa rõ. Với operation nhạy cảm, thường nên từ chối request chứa field không được khai báo để phát hiện over-posting và lỗi client sớm. Một số contract có thể chọn bỏ qua field lạ để hỗ trợ forward compatibility, nhưng điều đó chỉ an toàn khi parser không bind field lạ vào entity, không làm thay đổi dữ liệu và hành vi được tài liệu hóa.
+the server should have well-defined behavior. For sensitive operations, it is usually best to reject requests containing undeclared fields to catch over-posting and client errors early. Some contracts may choose to ignore unknown fields for forward compatibility, but this is only safe when the parser does not bind unknown fields into the entity, does not mutate data, and the behavior is documented.
 
-Không để framework tự động bind các thuộc tính không biết trước vào object domain. Nếu schema dùng `additionalProperties: false`, hãy bảo đảm runtime validation thực sự thực thi quy tắc đó; khai báo OpenAPI/JSON Schema mà không validate ở server không tạo ra bảo vệ.
+Do not let the framework automatically bind unforeseen properties into domain objects. If the schema specifies `additionalProperties: false`, ensure runtime validation actually enforces that rule; declaring it in OpenAPI/JSON Schema without server-side validation provides no protection.
 
-### 4.3. Field không gửi, field null và field có giá trị
+### 4.3. Omitted fields, `null` fields, and valued fields
 
-Với PATCH, cần phân biệt ba trạng thái:
+For `PATCH`, distinguish three states:
 
 ```json
 {}
@@ -206,25 +206,25 @@ Với PATCH, cần phân biệt ba trạng thái:
 {"displayName": "Mai Nguyen"}
 ```
 
-Contract phải quy định rõ:
+The contract must clearly specify:
 
-- Field vắng mặt: giữ nguyên giá trị hiện tại.
-- Field có `null`: từ chối nếu không cho phép null, hoặc thực hiện thao tác xóa nếu use case cho phép.
-- Field có giá trị: validate rồi cập nhật nếu field nằm trong allowlist.
+- Omitted field: keep the current value.
+- Field with `null`: reject if null is not allowed, or perform a clear/delete operation if the use case allows it.
+- Field with a value: validate and update if the field is in the allowlist.
 
-Không dùng giá trị mặc định của ngôn ngữ hoặc DTO để suy ra field có được gửi hay không nếu điều đó làm mất khác biệt giữa absent và null. Với yêu cầu phức tạp, dùng command hoặc kiểu dữ liệu biểu diễn rõ trạng thái field.
+Do not rely on language or DTO default values to infer whether a field was sent if doing so blurs the difference between absent and `null`. For complex requirements, use a command or data type that explicitly represents field presence.
 
-### 4.4. Không cho client cập nhật trạng thái hệ thống qua field tổng quát
+### 4.4. Do not let clients update system state via generic fields
 
-Các field như `status`, `ownerId`, `tenantId`, `approvedAt`, `emailVerified`, `balance` hoặc `role` thường đại diện cho chuyển trạng thái nghiệp vụ hoặc quyền quản trị. Không đưa chúng vào DTO cập nhật chung chỉ vì chúng là property của entity.
+Fields such as `status`, `ownerId`, `tenantId`, `approvedAt`, `emailVerified`, `balance`, or `role` typically represent business state transitions or administrative permissions. Do not put them in generic update DTOs merely because they are properties on the entity.
 
-Tạo operation chuyên biệt như `POST /orders/{id}/cancel`, `POST /users/{id}/verify-email` hoặc `POST /admin/users/{id}/role-change`. Operation đó phải xác minh principal, object, quyền chức năng, trạng thái hiện tại và các điều kiện bổ sung. Không coi allowlist field đơn thuần là đủ cho một chuyển trạng thái có side effect.
+Create dedicated operations such as `POST /orders/{id}/cancel`, `POST /users/{id}/verify-email`, or `POST /admin/users/{id}/role-change`. That operation must verify the principal, object, function permissions, current state, and additional preconditions. Do not treat a simple field allowlist as sufficient for a state transition with side effects.
 
-## 5. Kiểm soát field đầu ra
+## 5. Controlling output fields
 
-### 5.1. Dùng response DTO hoặc projection
+### 5.1. Use response DTOs or projections
 
-Không trả entity JPA trực tiếp. Tạo response DTO thể hiện đúng các field được phép đọc:
+Do not return JPA entities directly. Create response DTOs representing the exact fields permitted to be read:
 
 ```java
 public record SelfProfileResponse(
@@ -235,7 +235,7 @@ public record SelfProfileResponse(
 ) {}
 ```
 
-Mapper chỉ lấy các field được phép:
+The mapper extracts only permitted fields:
 
 ```java
 public SelfProfileResponse toSelfProfileResponse(Customer customer) {
@@ -248,29 +248,29 @@ public SelfProfileResponse toSelfProfileResponse(Customer customer) {
 }
 ```
 
-Response DTO giúp review rõ dữ liệu được phát ra. Với danh sách lớn, có thể dùng database projection để chỉ truy vấn field cần thiết, giảm nguy cơ vô tình serialize field nhạy cảm và giảm lượng dữ liệu phải xử lý.
+Response DTOs make it easy to review what data is emitted. For large lists, use database projections to query only required columns, reducing the risk of accidentally serializing sensitive fields and reducing data processing overhead.
 
-### 5.2. Read allowlist phải áp dụng cho mọi representation
+### 5.2. Read allowlists must apply to every representation
 
-Một API có thể trả JSON đã lọc nhưng endpoint export CSV, PDF, XML, GraphQL hoặc download lại trả nhiều field hơn. Cần áp dụng cùng policy đọc cho mọi đường xuất dữ liệu, bao gồm:
+An API might return filtered JSON while its CSV, PDF, XML, GraphQL, or download endpoints return extra fields. Apply the same read policy to every data egress path, including:
 
-- Response chi tiết và response danh sách.
-- Export, report, download và file đính kèm.
-- Nested object và collection.
-- API version cũ và endpoint nội bộ.
-- Cache, search index, event và background job tạo dữ liệu cho consumer.
+- Detail responses and list responses.
+- Exports, reports, downloads, and attachments.
+- Nested objects and collections.
+- Legacy API versions and internal endpoints.
+- Caches, search indexes, events, and background jobs generating data for consumers.
 
-Nếu cho phép client chọn field bằng query như `?fields=id,displayName,email`, hãy coi đó là yêu cầu lọc response chứ không phải cấp quyền. Server phải giao tập field yêu cầu với allowlist của principal và operation; field không được phép phải bị từ chối hoặc loại bỏ theo contract nhất quán.
+If you allow clients to select fields via a query parameter like `?fields=id,displayName,email`, treat it as a response-filtering hint rather than an authorization grant. The server must intersect the requested fields with the allowlist for the principal and operation; unauthorized fields must be rejected or stripped according to a consistent contract.
 
-### 5.3. Không để metadata hoặc error response làm lộ field
+### 5.3. Do not let metadata or error responses leak fields
 
-Thông tin như `tenantId`, internal ID, moderation flag, risk score, trạng thái xác minh, lý do khóa tài khoản và ghi chú nội bộ cũng có thể nhạy cảm. Kiểm tra cả header, error body, validation message, debug endpoint và log có thể được client truy cập. Không giả định chỉ response thành công mới có nguy cơ lộ dữ liệu.
+Information such as `tenantId`, internal IDs, moderation flags, risk scores, verification status, account lock reasons, and internal notes can also be sensitive. Check headers, error bodies, validation messages, debug endpoints, and client-accessible logs. Never assume only success responses risk data exposure.
 
-## 6. Field lồng nhau, collection và patch path
+## 6. Nested fields, collections, and patch paths
 
-### 6.1. Nested object cần allowlist đệ quy
+### 6.1. Nested objects require recursive allowlists
 
-Giả sử request có cấu trúc:
+Suppose a request has the structure:
 
 ```json
 {
@@ -284,80 +284,80 @@ Giả sử request có cấu trúc:
 }
 ```
 
-Cho phép cập nhật `profile.displayName` không có nghĩa được cập nhật mọi field trong `profile.preferences`. Cần xác định allowlist cho từng cấp, validate kiểu và kiểm tra quyền trên field nhạy cảm lồng nhau. Tránh deserialize nguyên cây JSON vào entity rồi lưu toàn bộ.
+Allowing updates to `profile.displayName` does not imply allowing updates to every field in `profile.preferences`. Define allowlists at every level, validate types, and enforce permissions on nested sensitive fields. Avoid deserializing the entire JSON tree into an entity and saving everything.
 
-### 6.2. Collection và phần tử con
+### 6.2. Collections and child items
 
-Với request cập nhật danh sách địa chỉ, quyền ghi collection không tự động cấp quyền với mọi thuộc tính của từng địa chỉ. Cần xác định:
+For requests updating a list of addresses, write permission on the collection does not automatically grant permission to modify every property of every address. Determine:
 
-- Có được thêm hoặc xóa phần tử không?
-- Có được sửa phần tử hiện có hay chỉ được sửa địa chỉ mặc định?
-- Field nào được ghi trong mỗi phần tử?
-- ID phần tử có thuộc object cha và tenant hiện tại không?
-- Số phần tử tối đa, kích thước và thứ tự có bị giới hạn không?
+- Can items be added or removed?
+- Can existing items be edited, or only the default address?
+- Which fields are writable within each item?
+- Do item IDs belong to the parent object and current tenant?
+- Are maximum item counts, sizes, and ordering constrained?
 
-Khi nhận danh sách ID, phải kiểm tra từng phần tử thuộc phạm vi được phép. Không tin `customerId`, `ownerId` hoặc `tenantId` lặp lại trong từng item của payload.
+When receiving a list of IDs, verify that each item falls within the authorized scope. Never trust `customerId`, `ownerId`, or `tenantId` repeated inside individual payload items.
 
-### 6.3. JSON Patch và JSON Merge Patch
+### 6.3. JSON Patch and JSON Merge Patch
 
-JSON Patch cho phép thao tác theo path như `add`, `remove`, `replace`, `move`, `copy` và `test`. Nếu endpoint hỗ trợ JSON Patch, cần allowlist cả operation lẫn path. Ví dụ, cho phép `replace /displayName` không có nghĩa cho phép `replace /role` hoặc `move /tenantId`.
+JSON Patch allows path-based operations such as `add`, `remove`, `replace`, `move`, `copy`, and `test`. If an endpoint supports JSON Patch, allowlist both the operations and the paths. For example, allowing `replace /displayName` does not imply allowing `replace /role` or `move /tenantId`.
 
-Với mỗi patch operation:
+For each patch operation:
 
-1. Chuẩn hóa và parse path theo đúng chuẩn; từ chối path sai định dạng.
-2. Kiểm tra path nằm trong allowlist của principal và operation.
-3. Kiểm tra operation được phép trên path đó; không mặc định cho `copy`/`move` vì chúng có thể đọc hoặc ghi field khác.
-4. Kiểm tra quyền trên object và phần tử collection được tham chiếu.
-5. Áp dụng patch trên bản sao hoặc aggregate đã kiểm soát, validate kết quả cuối cùng rồi mới lưu.
+1. Normalize and parse the path strictly per the standard; reject malformed paths.
+2. Verify the path is in the allowlist for the principal and operation.
+3. Verify the operation is permitted on that path; do not enable `copy`/`move` by default because they can read or write other fields.
+4. Check permissions on the referenced object and collection element.
+5. Apply the patch to a controlled copy or aggregate, validate the final result, and only then persist.
 
-JSON Merge Patch có quy tắc riêng: field vắng mặt thường giữ nguyên, còn `null` biểu thị xóa field. Chỉ hỗ trợ nếu semantics xóa phù hợp với nghiệp vụ; allowlist phải kiểm soát cả field bị xóa. Không xử lý mọi patch format như một object update thông thường.
+JSON Merge Patch has its own rules: absent fields usually stay unchanged, while `null` signifies deleting a field. Support it only if deletion semantics fit the business logic; the allowlist must govern deleted fields as well. Do not treat every patch format as a standard object update.
 
-## 7. Mô hình policy cho allowlist
+## 7. Policy models for allowlists
 
-### 7.1. Allowlist tĩnh theo operation
+### 7.1. Static allowlists per operation
 
-Đây là lựa chọn đơn giản và dễ kiểm thử khi quyền field ít thay đổi. Mỗi endpoint có request DTO và response DTO riêng. Ví dụ `UpdateProfileRequest` chỉ có `displayName`, còn `ChangeEmailRequest` chỉ có `newEmail` và được xử lý qua bước xác minh.
+This is the simplest and most testable option when field permissions rarely change. Each endpoint has its own request DTO and response DTO. For instance, `UpdateProfileRequest` has only `displayName`, while `ChangeEmailRequest` has only `newEmail` and goes through a verification step.
 
-### 7.2. Allowlist động theo principal và resource
+### 7.2. Dynamic allowlists by principal and resource
 
-Một số hệ thống có quyền phụ thuộc vai trò, quan hệ và trạng thái. Khi đó, policy có thể tạo tập field cho phép từ principal, action, resource và context:
+Some systems have permissions that depend on roles, relationships, and state. In that case, a policy can compute the permitted field set from the principal, action, resource, and context:
 
 ```text
 readableFields = policy.readableFields(actor, "customer:read", customer)
 writableFields = policy.writableFields(actor, "customer:update", customer)
 ```
 
-Ví dụ, nhân viên hỗ trợ chỉ được đọc `internalNote` khi ticket được giao cho họ; quản lý có thể đọc thêm `riskScore`; user chỉ đọc thông tin hồ sơ đã được lọc. Policy cần trả allowlist cụ thể, mặc định là tập rỗng khi không có rule.
+For example, a support agent can only read `internalNote` when the ticket is assigned to them; a manager can additionally read `riskScore`; a user reads only filtered profile fields. The policy must return an explicit allowlist, defaulting to an empty set when no rule matches.
 
-### 7.3. Field mask không phải quyền truy cập
+### 7.3. Field masks are not access permissions
 
-Một số API cho client gửi `fields` hoặc `updateMask` để chọn thuộc tính cần đọc/ghi. Field mask có thể giảm payload và làm rõ ý định, nhưng không tự cấp quyền. Server phải kiểm tra từng path được yêu cầu với allowlist của principal và resource.
+Some APIs let clients send `fields` or `updateMask` to select properties to read or write. Field masks can reduce payload size and clarify intent, but they do not grant permissions. The server must check each requested path against the allowlist for the principal and resource.
 
-Ví dụ:
+Example:
 
 ```http
 PATCH /api/customers/cus-1001?updateMask=displayName,role
 ```
 
-Nếu user chỉ được sửa `displayName`, request này phải bị từ chối hoặc xử lý theo hợp đồng rõ ràng mà không thay đổi `role`. Không âm thầm bỏ field bị cấm nếu client có thể hiểu nhầm rằng toàn bộ cập nhật đã thành công.
+If the user is only allowed to edit `displayName`, this request must be rejected or handled per a clear contract without modifying `role`. Do not silently drop forbidden fields if the client could mistakenly believe the entire update succeeded.
 
-### 7.4. Fail closed và kiểm soát policy lỗi
+### 7.4. Fail closed and handling policy failures
 
-Nếu policy engine không sẵn sàng, principal không xác định, field path không nhận diện được hoặc allowlist chưa được cấu hình, không suy ra quyền cho phép. Với thao tác ghi, từ chối request. Với thao tác đọc, không trả field ngoài tập được phép. Ghi nhận lỗi policy ở log an toàn để vận hành có thể xử lý.
+If the policy engine is unavailable, the principal is unknown, a field path is unrecognized, or no allowlist is configured, never infer permission to proceed. For writes, reject the request. For reads, return no fields outside the permitted set. Record policy errors in secure logs so operations teams can address them.
 
-## 8. Ví dụ policy và triển khai tổng hợp
+## 8. Comprehensive policy and implementation example
 
-Giả sử một khách hàng được xem hồ sơ của mình và sửa tên hiển thị. Nhân viên hỗ trợ được đọc thêm ghi chú nội bộ khi ticket được giao. Quản trị viên có operation riêng để đổi role.
+Suppose a customer may view their own profile and edit their display name. A support agent may additionally read internal notes when a ticket is assigned to them. Administrators have a separate operation to change roles.
 
-| Principal/action | Object condition | Read allowlist | Write allowlist |
+| Principal / action | Object condition | Read allowlist | Write allowlist |
 |---|---|---|---|
-| Customer / `profile:read` | Hồ sơ thuộc user hiện tại | `id`, `displayName`, `emailMasked`, `phoneMasked` | Không có |
-| Customer / `profile:update` | Hồ sơ thuộc user hiện tại | Response self-profile | `displayName` |
-| Support / `customer:read` | Ticket được giao cho support | `id`, `displayName`, `emailMasked`, `internalNote` | Không có |
-| Support / `note:add` | Ticket được giao cho support | `id`, `internalNote` | `internalNote` qua command riêng |
-| Admin / `customer:change-role` | Có quyền quản trị phù hợp | `id`, `role` | `role` qua operation riêng |
+| Customer / `profile:read` | Profile belongs to current user | `id`, `displayName`, `emailMasked`, `phoneMasked` | None |
+| Customer / `profile:update` | Profile belongs to current user | Self-profile response | `displayName` |
+| Support / `customer:read` | Ticket assigned to support agent | `id`, `displayName`, `emailMasked`, `internalNote` | None |
+| Support / `note:add` | Ticket assigned to support agent | `id`, `internalNote` | `internalNote` via separate command |
+| Admin / `customer:change-role` | Holds appropriate admin permission | `id`, `role` | `role` via separate operation |
 
-Ví dụ pseudocode:
+Example pseudocode:
 
 ```text
 function updateCustomer(request, customerId, actor):
@@ -385,60 +385,60 @@ function updateCustomer(request, customerId, actor):
     return projectResponse(customer, readable)
 ```
 
-Pseudocode nhấn mạnh rằng field được gửi phải là tập con của allowlist. Trong triển khai thực tế, cần xử lý riêng field vắng mặt và null, nested path, collection, concurrency và audit. Không nên dùng hàm `mapOnlyAllowedFields` tự viết mà không có test cho parser và mapper.
+The pseudocode emphasizes that supplied fields must be a subset of the allowlist. In real implementations, you must separately handle absent vs. `null` fields, nested paths, collections, concurrency, and auditing. Do not use a custom `mapOnlyAllowedFields` function without thorough tests for the parser and mapper.
 
-## 9. Kiểm thử property authorization
+## 9. Testing property authorization
 
-Kiểm thử phải chứng minh cả field được phép lẫn field bị cấm. Với mỗi principal, object và operation, tạo request chứa field hợp lệ, field nhạy cảm, field lạ, nested path và giá trị null.
+Tests must prove both permitted fields and forbidden fields. For each principal, object, and operation, construct requests containing valid fields, sensitive fields, unknown fields, nested paths, and `null` values.
 
-| Nhóm kiểm thử | Tình huống | Kết quả mong đợi |
+| Test category | Scenario | Expected outcome |
 |---|---|---|
-| Read allowlist | User gọi hồ sơ có `role`, `riskScore`, `internalNote` | Response không chứa field không được phép |
-| Write allowlist | User gửi `displayName` cùng `role=ADMIN` | Từ chối toàn bộ request; `role` và `displayName` đều không thay đổi |
-| Object boundary | User có quyền sửa `displayName` nhưng gửi ID hồ sơ của user khác | Bị từ chối trước khi cập nhật |
-| Tenant boundary | Payload có `tenantId` của tenant khác | Không thay đổi tenant hoặc truy cập dữ liệu tenant khác |
-| Null semantics | PATCH gửi field absent, `null` và value | Mỗi trường hợp đúng contract; không xóa ngoài ý muốn |
-| Unknown property | Gửi field chưa có trong DTO/schema | Bị từ chối hoặc bỏ qua theo contract, không mass assign |
-| Nested object | Gửi `preferences.isStaff` hoặc `address.ownerId` | Path không được phép bị từ chối |
-| Collection | Thay ID phần tử trong danh sách sang phần tử của user khác | Không cập nhật phần tử ngoài phạm vi |
-| JSON Patch | `replace /role`, `copy /internalNote` hoặc `move /tenantId` | Operation/path không nằm trong allowlist bị từ chối |
-| Field mask | Yêu cầu `updateMask=displayName,role` | Không thể cập nhật `role` bằng quyền profile thông thường |
-| Export/download | CSV chứa field bị ẩn trong JSON | Export cũng tuân theo read allowlist |
-| Policy failure | Policy engine timeout hoặc trả kết quả không xác định | Fail closed; không trả hoặc ghi field ngoài quyền |
-| Side effect | Request bị từ chối có chứa field nhạy cảm | Database, event và downstream không thay đổi field bị cấm |
+| Read allowlist | User requests profile containing `role`, `riskScore`, `internalNote` | Response contains no unauthorized fields |
+| Write allowlist | User sends `displayName` along with `role=ADMIN` | Entire request rejected; neither `role` nor `displayName` changes |
+| Object boundary | User allowed to edit `displayName` sends another user's profile ID | Rejected before updating |
+| Tenant boundary | Payload contains `tenantId` of another tenant | Tenant does not change; no cross-tenant data access |
+| Null semantics | PATCH sends absent field, `null`, and value | Each case matches contract; no unintended deletion |
+| Unknown property | Send a field not in the DTO/schema | Rejected or ignored per contract; no mass assignment |
+| Nested object | Send `preferences.isStaff` or `address.ownerId` | Unauthorized path is rejected |
+| Collection | Change an element ID in a list to another user's element | Out-of-scope element is not updated |
+| JSON Patch | `replace /role`, `copy /internalNote`, or `move /tenantId` | Operations/paths outside allowlist are rejected |
+| Field mask | Request `updateMask=displayName,role` | Cannot update `role` using standard profile permissions |
+| Export/download | CSV contains fields hidden in JSON | Exports also enforce the read allowlist |
+| Policy failure | Policy engine times out or returns indeterminate result | Fails closed; no out-of-scope fields returned or written |
+| Side effects | Rejected request contains sensitive fields | Database, events, and downstream systems leave forbidden fields untouched |
 
-Đối với write test, không chỉ kiểm tra HTTP status. Hãy đọc lại dữ liệu sau request và kiểm tra event/audit để chắc chắn field bị cấm không thay đổi. Đối với read test, kiểm tra raw response, export và cache để phát hiện field rò rỉ ở đường khác.
+For write tests, do not check only the HTTP status. Re-read the persisted data after the request and inspect events/audits to confirm forbidden fields did not change. For read tests, inspect raw responses, exports, and caches to catch fields leaking via alternate paths.
 
-## 10. Logging, audit và vận hành
+## 10. Logging, auditing, and operations
 
-Với thao tác trên field nhạy cảm, audit nên ghi principal, tenant, resource ID, operation, tên field đã thay đổi, kết quả allow/deny và correlation ID. Chỉ ghi giá trị cũ/mới nếu chính sách dữ liệu cho phép; thường nên tránh ghi nội dung nhạy cảm nguyên văn vào log.
+For operations on sensitive fields, audit logs should record the principal, tenant, resource ID, operation, names of changed fields, allow/deny result, and correlation ID. Log old/new values only if data policy permits; generally avoid writing verbatim sensitive content into logs.
 
-Theo dõi các dấu hiệu:
+Monitor for these signals:
 
-- Request liên tục gửi field quản trị như `role`, `tenantId`, `isAdmin`, `creditLimit`.
-- Tỷ lệ từ chối property authorization tăng bất thường.
-- Một principal bắt đầu đọc hoặc ghi nhiều field hơn baseline.
-- Endpoint export hoặc API version cũ trả thêm field so với response chuẩn.
-- Policy engine lỗi hoặc endpoint không có allowlist được cấu hình.
-- Request PATCH/JSON Patch có path lạ, nested path sâu hoặc collection lớn bất thường.
+- Requests repeatedly sending administrative fields such as `role`, `tenantId`, `isAdmin`, `creditLimit`.
+- Unusual spikes in property authorization denials.
+- A principal beginning to read or write more fields than baseline.
+- Export endpoints or legacy API versions returning extra fields compared to standard responses.
+- Policy engine errors or endpoints lacking configured allowlists.
+- `PATCH`/JSON Patch requests with unusual paths, deep nesting, or abnormally large collections.
 
-Log phải được redaction, phân quyền truy cập và giới hạn thời gian lưu. Không ghi token, secret hoặc toàn bộ payload chỉ để biết field nào bị từ chối; có thể ghi tên path và mã policy an toàn.
+Logs must be redacted, access-controlled, and retention-limited. Do not log tokens, secrets, or entire payloads just to know which field was rejected; log safe path names and policy codes instead.
 
-## 11. Checklist trước khi phát hành
+## 11. Pre-release checklist
 
-- [ ] Mỗi operation có read allowlist và write allowlist riêng; không mặc định dùng toàn bộ entity.
-- [ ] Function authorization và object/tenant authorization được kiểm tra trước khi đọc hoặc ghi field.
-- [ ] Request dùng DTO/command theo use case, không bind trực tiếp entity domain.
-- [ ] Response dùng DTO/projection, không serialize entity hoặc database row tùy tiện.
-- [ ] Field nhạy cảm và field do hệ thống quản lý không xuất hiện trong allowlist ghi thông thường.
-- [ ] Quy tắc field absent, null và value được định nghĩa rõ cho PATCH.
-- [ ] Unknown field có hành vi được tài liệu hóa và không thể mass assign.
-- [ ] Nested object, collection, JSON Patch và field mask được kiểm tra theo path.
-- [ ] Export, download, cache, API version cũ và background job tuân theo cùng read policy.
-- [ ] Policy mặc định từ chối; lỗi policy không chuyển thành allow.
-- [ ] Có test cho field bị cấm và xác minh database/event không thay đổi ngoài quyền.
-- [ ] Audit ghi được field/action liên quan mà không làm lộ dữ liệu nhạy cảm.
+- [ ] Each operation has separate read and write allowlists; the full entity is never used by default.
+- [ ] Function authorization and object/tenant authorization are checked before reading or writing fields.
+- [ ] Requests use per-use-case DTOs/commands rather than binding directly to domain entities.
+- [ ] Responses use DTOs/projections rather than arbitrarily serializing entities or database rows.
+- [ ] Sensitive fields and system-managed fields never appear in standard write allowlists.
+- [ ] Rules for absent fields, `null`, and values are explicitly defined for `PATCH`.
+- [ ] Unknown fields have documented behavior and cannot trigger mass assignment.
+- [ ] Nested objects, collections, JSON Patch, and field masks are checked by path.
+- [ ] Exports, downloads, caches, legacy API versions, and background jobs enforce the same read policy.
+- [ ] Policies default to deny; policy failures never turn into allow.
+- [ ] Tests cover forbidden fields and verify the database and events do not change outside authorized scope.
+- [ ] Audits record relevant fields/actions without exposing sensitive data.
 
-## Kết luận
+## Conclusion
 
-Allowlist field biến property-level authorization thành quy tắc rõ ràng cho từng operation, principal và resource. Read allowlist giới hạn dữ liệu được trả ra; write allowlist giới hạn dữ liệu được thay đổi. Khi kết hợp DTO/command riêng, response projection, kiểm tra object/tenant, xử lý PATCH có định nghĩa và kiểm thử âm tính, hệ thống tránh được mass assignment, excessive data exposure và các đường vòng qua field lồng nhau hoặc export. Mặc định từ chối mọi field chưa được cấp quyền.
+Field allowlisting turns property-level authorization into explicit rules for each operation, principal, and resource. Read allowlists restrict returned data; write allowlists restrict modifiable data. By combining dedicated DTOs/commands, response projections, object/tenant checks, well-defined `PATCH` handling, and negative testing, systems prevent mass assignment, excessive data exposure, and bypasses through nested fields or exports. Default to denying any field that has not been explicitly authorized.

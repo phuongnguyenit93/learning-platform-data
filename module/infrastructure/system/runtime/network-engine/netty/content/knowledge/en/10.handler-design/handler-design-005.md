@@ -1,146 +1,146 @@
-# handlerAdded, handlerRemoved và vòng đời tài nguyên
+# handlerAdded, handlerRemoved, and Resource Lifecycle
 
-> **Chương:** Thiết kế Handler  
+> **Chapter:** Handler Design  
 > **Module:** RUNTIME_NETWORK_ENGINE_NETTY  
-> **Trọng tâm:** Khởi tạo, bàn giao và thu hồi tài nguyên của ChannelHandler trong Netty khi thêm/xóa handler, kết nối đóng hoặc pipeline thay đổi.
+> **Focus:** Acquiring, transferring, and releasing ChannelHandler resources in Netty when adding/removing handlers, closing connections, or modifying pipelines.
 
-Một handler của Netty không chỉ nhận **channelRead** hoặc gọi **writeAndFlush**. Nó còn được **gắn vào một vị trí trong ChannelPipeline**, có thể sở hữu bộ nhớ, timer, trạng thái phiên hoặc đăng ký với một thành phần khác; sau đó handler có thể được **gỡ khỏi pipeline** ngay cả khi Channel vẫn hoạt động. Hai callback **handlerAdded(...)** và **handlerRemoved(...)** là điểm móc vòng đời cho việc này.
+A Netty handler does not just receive **channelRead** or call **writeAndFlush**. It is also **attached to a position in a ChannelPipeline**, may own memory, timers, session state, or subscriptions to external components, and may later be **removed from the pipeline** even while the Channel remains active. The two callbacks **handlerAdded(...)** and **handlerRemoved(...)** are the lifecycle hooks for this.
 
-Sai lầm phổ biến là chỉ dọn tài nguyên trong **channelInactive(...)**, hoặc chỉ dọn trong **handlerRemoved(...)**, rồi giả định chúng luôn xuất hiện cùng lúc. Trên thực tế, một handler có thể bị thay thế khi kết nối vẫn active; một kết nối có thể inactive trước khi pipeline hoàn tất tháo gỡ; quá trình khởi tạo có thể thất bại ngay giữa **handlerAdded**. Nếu không quy định rõ quyền sở hữu tài nguyên, kết quả có thể là timer chạy sau khi handler đã bị gỡ, ByteBuf bị dùng sau release, rò rỉ bộ nhớ hoặc callback chạm vào phiên đã đóng.
+A common mistake is cleaning up resources only in **channelInactive(...)**, or only in **handlerRemoved(...)**, assuming they always occur together. In reality, a handler can be replaced while the connection stays active; a connection can become inactive before pipeline teardown finishes; initialization can fail partway through **handlerAdded**. Without clear resource ownership rules, timers may fire after handler removal, ByteBufs may be used after release, memory may leak, or callbacks may touch closed sessions.
 
-Bài này thuộc **RUNTIME_NETWORK_ENGINE_NETTY**, phục vụ việc xây dựng client/server mạng bất đồng bộ với EventLoop, Channel, pipeline handler, codec và TCP/UDP. Nguyên tắc được áp dụng trực tiếp cho quản lý **ByteBuf và reference counting**, **backpressure**, **TLS**, kiểm thử **EmbeddedChannel** và yêu cầu **không chặn EventLoop**.
+This lesson belongs to **RUNTIME_NETWORK_ENGINE_NETTY**, supporting asynchronous network client/server development with EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP. Its principles apply directly to **ByteBuf and reference counting**, **backpressure**, **TLS**, **EmbeddedChannel** testing, and the rule against **blocking the EventLoop**.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Phân biệt vòng đời **context/handler** với vòng đời **Channel và phiên TCP/UDP**.
-2. Hiểu thời điểm và tác dụng của **handlerAdded**, **handlerRemoved**, **channelActive** và **channelInactive**.
-3. Gắn từng tài nguyên với đúng chủ sở hữu và viết **cleanup idempotent**.
-4. Xử lý trường hợp thêm handler động, xóa handler trước khi Channel đóng và khởi tạo thất bại một phần.
-5. Thực hiện ví dụ Java Netty có buffer/timer được dọn đúng, và kiểm tra bằng **EmbeddedChannel**.
+1. Distinguish the **context/handler** lifecycle from the **Channel and TCP/UDP session** lifecycle.
+2. Understand the timing and purpose of **handlerAdded**, **handlerRemoved**, **channelActive**, and **channelInactive**.
+3. Bind each resource to the right owner and write **idempotent cleanup**.
+4. Handle dynamic handler additions, handler removal before Channel close, and partial initialization failures.
+5. Implement a Java Netty example whose buffers/timers are properly cleaned up, and test it with **EmbeddedChannel**.
 
-## 1. Bốn callback có tên gần nhau nhưng ý nghĩa khác nhau
+## 1. Four Similar-Sounding Callbacks with Distinct Meanings
 
-| Callback | Gắn với cái gì? | Khi thường được gọi? | Công việc phù hợp |
+| Callback | Bound to what? | When is it typically called? | Appropriate work |
 | --- | --- | --- | --- |
-| **handlerAdded(ctx)** | Handler/context | Handler được thêm vào pipeline và trở nên sẵn sàng xử lý sự kiện theo quy tắc Netty | Tạo state theo context, đăng ký tài nguyên phục vụ handler, thiết lập bookkeeping |
-| **handlerRemoved(ctx)** | Handler/context | Handler bị gỡ khỏi pipeline, kể cả do thay thế hoặc teardown | Hủy timer, gỡ listener, giải phóng tài nguyên handler còn giữ |
-| **channelActive(ctx)** | Trạng thái Channel | Channel chuyển sang active và sự kiện được phát tới inbound handler | Bắt đầu logic phiên, heartbeat/deadline, handshake ứng dụng |
-| **channelInactive(ctx)** | Trạng thái Channel | Channel chuyển sang inactive và sự kiện được phát tới inbound handler | Hủy request pending, đóng phiên, ngừng công việc phụ thuộc kết nối |
+| **handlerAdded(ctx)** | Handler/context | Handler is added to the pipeline and ready to process events per Netty rules | Create per-context state, register handler-owned resources, set up bookkeeping |
+| **handlerRemoved(ctx)** | Handler/context | Handler is removed from the pipeline, including via replacement or teardown | Cancel timers, remove listeners, release remaining handler-owned resources |
+| **channelActive(ctx)** | Channel state | Channel transitions to active and the event propagates to inbound handlers | Start session logic, heartbeats/deadlines, application handshakes |
+| **channelInactive(ctx)** | Channel state | Channel transitions to inactive and the event propagates to inbound handlers | Cancel pending requests, close session, stop connection-dependent work |
 
-**Điểm mấu chốt:** **handlerAdded không đồng nghĩa kết nối TCP đã thiết lập**, còn **handlerRemoved không đồng nghĩa kết nối đã đóng**.
+**Key takeaway:** **handlerAdded does not mean the TCP connection is established**, and **handlerRemoved does not mean the connection has closed**.
 
-Ví dụ một server dùng pipeline:
+Consider a server pipeline:
 
 ~~~text
 HEAD -> SslHandler -> FrameDecoder -> AuthHandler -> BusinessHandler -> TAIL
 ~~~
 
-Sau khi xác thực, ứng dụng có thể thực hiện:
+After authentication, the application may run:
 
 ~~~java
-// Minh họa thay đổi pipeline sau giai đoạn đăng nhập:
+// Illustrating pipeline modification after the login phase:
 ctx.pipeline().remove("auth");
 ~~~
 
-Nếu AuthHandler được remove khi Channel vẫn active, **AuthHandler.handlerRemoved(...)** là nơi phù hợp để thu hồi state và timer riêng của giai đoạn xác thực. Đừng đợi **AuthHandler.channelInactive(...)**: handler đã rời pipeline nên nó có thể không còn nhận sự kiện inactive về sau.
+If AuthHandler is removed while the Channel remains active, **AuthHandler.handlerRemoved(...)** is the proper place to reclaim auth-phase state and timers. Do not wait for **AuthHandler.channelInactive(...)**: once removed from the pipeline, the handler may no longer receive future inactive events.
 
-Ngược lại, khi Channel mất kết nối, **channelInactive** cho phép hủy công việc của phiên ngay lúc đó. Việc tháo các handler còn lại khỏi pipeline có thể diễn ra sau đó trong quá trình kết thúc vòng đời Channel. Không nên buộc logic cleanup phụ thuộc vào việc hai callback xảy ra đồng thời hoặc theo một mốc thời gian tuyệt đối trong mọi trường hợp.
+Conversely, when a Channel disconnects, **channelInactive** enables immediate cancellation of session work. Removing remaining handlers from the pipeline may happen later during Channel teardown. Cleanup logic must not rely on these two callbacks firing simultaneously or in one fixed absolute order across all scenarios.
 
-## 2. Thứ tự sự kiện trong một pipeline
+## 2. Event Ordering in a Pipeline
 
-### 2.1. Khởi tạo thông thường của server TCP
+### 2.1. Typical TCP Server Initialization
 
-Một server thường cài handler trong **ChannelInitializer.initChannel(...)** khi tạo Channel mới:
+A server normally installs handlers inside **ChannelInitializer.initChannel(...)** when a new Channel arrives:
 
 ~~~mermaid
 flowchart TD
-    A["Tạo Channel con"] --> B["ChannelInitializer lắp pipeline"]
-    B --> C["handlerAdded cho các handler"]
-    C --> D["Channel đăng ký / trở nên active"]
-    D --> E["channelActive đi qua pipeline"]
+    A["Create child Channel"] --> B["ChannelInitializer assembles pipeline"]
+    B --> C["handlerAdded for each handler"]
+    C --> D["Channel registers / becomes active"]
+    D --> E["channelActive flows through pipeline"]
     E --> F["channelRead, write, user events ..."]
-    F --> G["Kết nối trở nên inactive"]
-    G --> H["channelInactive và cleanup theo phiên"]
-    H --> I["Teardown / remove các handler còn lại"]
-    I --> J["handlerRemoved nếu được gỡ"]
+    F --> G["Connection becomes inactive"]
+    G --> H["channelInactive and per-session cleanup"]
+    H --> I["Teardown / remove remaining handlers"]
+    I --> J["handlerRemoved when removed"]
 ~~~
 
-Đây là **sơ đồ khái niệm**, không phải cam kết rằng mọi handlerAdded đều diễn ra trước mọi callback đăng ký trên mọi đường tạo Channel. Netty có thể **hoãn callback handlerAdded cho đến khi Channel được đăng ký** nếu handler được thêm khi pipeline chưa ở trạng thái registered. Hãy dựa vào ý nghĩa sự kiện, không dựa vào một thứ tự duy nhất áp dụng cho mọi transport/đường bootstrap.
+This is a **conceptual diagram**, not a guarantee that every handlerAdded fires before every registration callback on all Channel creation paths. Netty can **defer handlerAdded until the Channel is registered** if a handler is added before the pipeline reaches registered state. Rely on event semantics rather than a single rigid ordering across all transports and bootstrap paths.
 
-**Tình trạng Channel khác tình trạng handler**: handler có thể được thêm trước lúc đăng ký, khi đang active, hoặc bị thay thế giữa phiên. Các callback lifecycle được Netty điều phối theo executor liên quan; nếu thêm/xóa từ một thread ngoài, không được tự giả định callback xử lý state đã chạy ngay trong thread caller.
+**Channel status differs from handler status**: a handler can be added before registration, while already active, or replaced mid-session. Lifecycle callbacks are dispatched by Netty on the associated executor; when adding or removing from an external thread, never assume state-handling callbacks have already finished on the caller thread.
 
-### 2.2. Thêm handler vào Channel đã active
+### 2.2. Adding a Handler to an Already-Active Channel
 
 ~~~text
-Channel đã active
+Already-active Channel
     |
 pipeline.addLast("metrics", new MetricsHandler())
     |
 handlerAdded(metrics)
     |
-Các sự kiện phát sinh sau đó có thể đi qua metrics
+Subsequent events flow through metrics
     |
 pipeline.remove("metrics")
     |
-handlerRemoved(metrics), Channel vẫn active
+handlerRemoved(metrics), Channel stays active
 ~~~
 
-**Netty không tự phát lại channelActive cho một handler vừa được thêm vào Channel đã active** chỉ vì handler đó mới được cài. Nếu một handler cần bắt đầu timer ngay khi được cài vào kết nối đang chạy, nó có thể kiểm tra **ctx.channel().isActive() trong handlerAdded** và dùng một phương thức **startIfNeeded(...)** dùng chung với channelActive. Phương thức đó phải chống khởi chạy hai lần.
+**Netty does not automatically replay channelActive to a handler newly added to an active Channel** just because the handler was just installed. If a handler must start a timer immediately upon installation on an active connection, it can check **ctx.channel().isActive() inside handlerAdded** and invoke a shared **startIfNeeded(...)** method also called from channelActive. That method must guard against running twice.
 
-### 2.3. Gỡ hoặc thay thế một handler
+### 2.3. Removing or Replacing a Handler
 
-Các API thường gặp:
+Common APIs:
 
 ~~~java
 ChannelPipeline pipeline = ctx.pipeline();
 
-// Thêm handler sau một handler đã biết tên.
+// Add a handler after a named handler.
 pipeline.addAfter("frame", "trace", new TraceHandler());
 
-// Thay bằng instance mới.
+// Replace with a new instance.
 pipeline.replace("trace", "traceV2", new TraceHandler());
 
-// Gỡ một handler riêng.
+// Remove a specific handler.
 pipeline.remove("traceV2");
 ~~~
 
-**TraceHandler** là class minh họa cần được ứng dụng định nghĩa. Việc thay thế thường làm handler cũ nhận callback **handlerRemoved**, handler mới nhận **handlerAdded**, với sự điều phối của pipeline. Tài nguyên do handler cũ giữ **không tự chuyển sang handler mới**. Nếu muốn tái sử dụng state, cần quy trình bàn giao có kiểm soát, tránh release trước khi bên nhận giữ được quyền sở hữu.
+**TraceHandler** is an illustrative application-defined class. Replacement typically delivers **handlerRemoved** to the old handler and **handlerAdded** to the new handler under pipeline coordination. Resources held by the old handler **do not automatically transfer to the new handler**. To reuse state, implement a controlled handoff so the old handler never releases a resource before the new owner acquires ownership.
 
-## 3. Quyền sở hữu tài nguyên quan trọng hơn tên callback
+## 3. Resource Ownership Matters More Than Callback Names
 
-Trước khi viết một dòng cleanup, phân loại tài nguyên theo **phạm vi và chủ sở hữu**:
+Before writing a single cleanup line, classify resources by **scope and owner**:
 
-| Tài nguyên | Chủ sở hữu điển hình | Acquire khi nào? | Release khi nào? |
+| Resource | Typical owner | When acquired? | When released? |
 | --- | --- | --- | --- |
-| Bộ đệm ByteBuf chỉ dùng bởi một handler | Handler instance/context | handlerAdded hoặc khi phát sinh thông điệp | handlerRemoved, khi kết nối mất hoặc ngay khi xử lý xong, tùy thời gian sống |
-| Timer đăng ký cho handler | Handler/context | handlerAdded hoặc channelActive | handlerRemoved **và/hoặc** channelInactive; hủy idempotent |
-| Map pending request của một kết nối | Session/Channel | Khi khởi động phiên hoặc nhận request | channelInactive, timeout, close hoặc theo lifecycle manager |
-| Trạng thái xác thực trong handler | Handler phiên đăng nhập | handlerAdded/auth begin | handlerRemoved, auth success/failure hoặc session end |
-| Socket TCP/UDP / Channel | Bootstrap/session manager | bind/connect/accept | close() do thành phần quản lý Channel |
-| EventLoopGroup và executor dùng chung | Server/application lifecycle | Khi tạo server | Shutdown theo lifecycle owner, **không** tùy tiện trong handlerRemoved |
-| SslContext dùng chung | TLS manager | Startup server | Sau khi những phiên dùng nó đã ngừng, theo hợp đồng provider |
-| SslHandler dành cho một Channel | Pipeline/phiên | Cài vào pipeline | Teardown handler/Channel theo Netty và provider |
-| Listener vào service bên ngoài | Handler hoặc lifecycle manager | Khi subscribe | Unsubscribe ở đúng vòng đời, tránh callback tới state cũ |
-| ByteBuf đã chuyển cho outbound | Đường ghi/outbound sau khi bàn giao | Khi write | Theo hợp đồng outbound, không release lại từ handler gửi |
+| ByteBuf used solely by one handler | Handler instance/context | handlerAdded or when message is produced | handlerRemoved, connection loss, or immediately after processing, depending on lifetime |
+| Timer registered for a handler | Handler/context | handlerAdded or channelActive | handlerRemoved **and/or** channelInactive; idempotent cancel |
+| Pending request map for a connection | Session/Channel | On session start or request arrival | channelInactive, timeout, close, or lifecycle manager |
+| Authentication state inside handler | Login-phase handler | handlerAdded/auth begin | handlerRemoved, auth success/failure, or session end |
+| TCP/UDP socket / Channel | Bootstrap/session manager | bind/connect/accept | close() by the component owning the Channel |
+| Shared EventLoopGroup and executors | Server/application lifecycle | At server startup | Shutdown by lifecycle owner, **never** arbitrarily in handlerRemoved |
+| Shared SslContext | TLS manager | Server startup | After dependent sessions stop, per provider contract |
+| Per-Channel SslHandler | Pipeline/session | Installed in pipeline | Handler/Channel teardown per Netty and provider |
+| External service listener | Handler or lifecycle manager | When subscribing | Unsubscribe in matching lifecycle, avoiding callbacks to stale state |
+| ByteBuf handed off outbound | Outbound write path after handoff | On write | Per outbound contract; never released again by sender handler |
 
-**Owned / borrowed / shared** là ba khái niệm cần tách bạch. Handler chỉ được release tài nguyên nó **sở hữu**. Nếu dùng một executor chia sẻ cho toàn server, một handler bị remove không được **shutdown()** executor đó. Nếu nhận một ByteBuf từ upstream và chỉ chuyển tiếp bằng **ctx.fireChannelRead(msg)**, handler không được tự release chính tham chiếu vừa bàn giao.
+**Owned / borrowed / shared** are three concepts that must remain separate. A handler may release only resources it **owns**. With a server-wide shared executor, a removed handler must never **shutdown()** that executor. When receiving a `ByteBuf` from upstream and forwarding it via **ctx.fireChannelRead(msg)**, the handler must not release the exact reference it just handed off.
 
-### Ma trận theo callback
+### Callback Matrix
 
-| Hành vi | handlerAdded | channelActive | channelInactive | handlerRemoved |
+| Action | handlerAdded | channelActive | channelInactive | handlerRemoved |
 | --- | --- | --- | --- | --- |
-| Tạo state per-context cần tồn tại khi handler cài đặt | Thường phù hợp | Có thể quá muộn | Không | Không |
-| Gửi lời chào khi socket sẵn sàng | Không mặc định | Thường phù hợp | Không | Không |
-| Bắt đầu timeout tính từ khi phiên active | Không mặc định | Thường phù hợp | Không | Không |
-| Hủy timeout phiên khi kết nối đóng | Không | Không | Có | Dự phòng khi handler bị gỡ trước |
-| Release ByteBuf cache do handler giữ | Không | Không | Có thể, nếu phiên không còn dùng | Bắt buộc khi handler rời pipeline nếu vẫn giữ |
-| Shutdown EventLoopGroup chung | Không | Không | Không | Không |
+| Create per-context state needed as soon as handler is installed | Usually appropriate | May be too late | No | No |
+| Send greeting once socket is ready | Not by default | Usually appropriate | No | No |
+| Start timeout counted from session activation | Not by default | Usually appropriate | No | No |
+| Cancel session timeout when connection closes | No | No | Yes | Fallback if handler is removed earlier |
+| Release cached ByteBuf held by handler | No | No | Possible if session no longer needs it | Mandatory when handler leaves pipeline while still holding it |
+| Shutdown shared EventLoopGroup | No | No | No | No |
 
-**Không có một callback “đóng mọi thứ” phù hợp cho mọi resource.** Điều đúng là xác định sự kiện kết thúc vòng đời của **chính resource đó**, rồi đảm bảo mọi đường kết thúc có thể gọi cùng một hàm cleanup an toàn.
+**There is no single "close everything" callback that fits every resource.** The right rule is identifying the event that ends **that specific resource's** lifetime, then ensuring all termination paths can invoke the same safe cleanup routine.
 
-## 4. Cleanup idempotent và xử lý khởi tạo thất bại một phần
+## 4. Idempotent Cleanup and Partial Initialization Failures
 
-**Idempotent cleanup** nghĩa là gọi cleanup lần thứ hai không release thêm một buffer đã release, không hủy một timer không tồn tại, không báo lỗi vì trạng thái đã được xóa. Ví dụ:
+**Idempotent cleanup** means calling cleanup a second time does not double-release an already-released buffer, cancel a nonexistent timer harmfully, or fail because state was already cleared. Example:
 
 ~~~java
 private ByteBuf ownedBuffer;
@@ -154,7 +154,7 @@ private void cleanup() {
     if (ownedBuffer != null) {
         ByteBuf toRelease = ownedBuffer;
         ownedBuffer = null;
-        toRelease.release(); // Chỉ release tham chiếu handler còn sở hữu.
+        toRelease.release(); // Only releases the reference the handler still owns.
     }
 }
 
@@ -166,17 +166,17 @@ public void channelInactive(ChannelHandlerContext ctx) {
 
 @Override
 public void handlerRemoved(ChannelHandlerContext ctx) {
-    cleanup(); // Nếu đã gọi từ channelInactive thì không release lần hai.
+    cleanup(); // If already called from channelInactive, does not release twice.
 }
 ~~~
 
-Đoạn này là **một phần class handler minh họa**, với kiểu/import Netty và **java.util.concurrent.ScheduledFuture** tương ứng. Nó giả định mọi thao tác trên các field được **tuần tự hóa trên executor sở hữu handler**. Nếu các thread khác truy cập các field đó, chỉ đặt null không tự giải quyết race; cần điều phối về **ctx.executor()** hoặc đồng bộ rõ ràng.
+This snippet is **part of an illustrative handler class**, requiring the corresponding Netty types and **java.util.concurrent.ScheduledFuture** imports. It assumes all accesses to these fields are **serialized on the handler's owning executor**. If other threads access these fields, merely nulling them does not prevent races; dispatch to **ctx.executor()** or synchronize explicitly.
 
-### Lỗi ngay trong handlerAdded
+### Failures Inside handlerAdded
 
-**handlerAdded** cũng có thể thất bại khi tạo buffer, đăng ký listener hoặc đọc metadata. Không nên giả định **handlerRemoved luôn kịp thu hồi mọi thứ** nếu một thao tác đã acquire được resource rồi ném exception giữa chừng.
+**handlerAdded** can also fail while allocating buffers, registering listeners, or reading metadata. Do not assume **handlerRemoved will always run in time to clean up everything** if an operation acquires a resource and then throws midway.
 
-Mẫu acquire an toàn:
+Safe acquisition pattern:
 
 ~~~java
 @Override
@@ -184,34 +184,34 @@ public void handlerAdded(ChannelHandlerContext ctx) {
     ByteBuf candidate = ctx.alloc().buffer(32);
     try {
         candidate.writeBytes("WELCOME\n".getBytes(StandardCharsets.UTF_8));
-        ownedBuffer = candidate; // Chuyển quyền sở hữu sau khi tạo thành công.
+        ownedBuffer = candidate; // Transfer ownership only after successful setup.
     } catch (RuntimeException | Error failure) {
-        candidate.release(); // Cleanup resource vừa acquire thất bại.
+        candidate.release(); // Clean up the resource acquired before failing.
         throw failure;
     }
 }
 ~~~
 
-Nếu một handler sở hữu **nhiều tài nguyên**, phải dọn cả những tài nguyên acquire thành công trước khi bước sau thất bại. Có thể dùng try/finally, hàm cleanup theo trạng thái, hoặc một danh sách cleanup actions theo thứ tự ngược acquire. Đừng giữ trạng thái “khởi tạo nửa chừng” rồi tiếp tục phục vụ request.
+If a handler owns **multiple resources**, it must also clean up any resources already acquired before a later step failed. Use try/finally, state-driven cleanup, or a list of cleanup actions run in reverse acquisition order. Never leave a "half-initialized" state continuing to serve requests.
 
-### Tránh double release khi hai callback cùng gọi cleanup
+### Avoiding Double Release When Both Callbacks Run Cleanup
 
 ~~~text
 channelInactive --> cleanup() --> release ownedBuffer; ownedBuffer = null
          |
          v
-handlerRemoved --> cleanup() --> ownedBuffer == null --> không release lại
+handlerRemoved --> cleanup() --> ownedBuffer == null --> no second release
 ~~~
 
-Ngược lại, nếu handler bị remove **trước khi Channel inactive**, **handlerRemoved** vẫn thực hiện cleanup ngay, không cần chờ kết nối đóng.
+Conversely, if a handler is removed **before the Channel goes inactive**, **handlerRemoved** runs cleanup immediately without waiting for connection close.
 
-**Hạn chế của cleanup trong callback:** Không nên thực hiện việc chặn lâu, chẳng hạn **future.sync()**, **Thread.sleep()**, gọi DB đồng bộ hoặc chờ executor shutdown trong handlerRemoved/channelInactive. Các callback này có thể chạy trên EventLoop của Channel. Nếu cần đóng dịch vụ ngoài Netty có thời gian dài, giao cho lifecycle manager/executor khác; tài nguyên nào phải release ngay vẫn cần được xử lý có kiểm soát.
+**Constraints on callback cleanup:** Avoid long blocking operations such as **future.sync()**, **Thread.sleep()**, synchronous DB calls, or waiting for executor shutdown inside handlerRemoved/channelInactive. These callbacks often run on the Channel's EventLoop. If shutting down an external non-Netty service takes time, delegate to a separate lifecycle manager/executor while releasing owned memory promptly and cleanly.
 
-## 5. Ví dụ Java Netty: một handler sở hữu ByteBuf và deadline của phiên
+## 5. Java Netty Example: A Handler Owning a ByteBuf and Session Deadline
 
-Ví dụ dưới đây dùng **Netty 4.1.x** và TCP theo giao thức dòng UTF-8. Khi một kết nối active, **SessionLifecycleHandler** gửi lời chào **WELCOME** và đặt timer giới hạn thời gian tồn tại của phiên là 60 giây. **EchoHandler** trả lại những dòng client gửi vào.
+The example below uses **Netty 4.1.x** and TCP with a UTF-8 line protocol. When a connection becomes active, **SessionLifecycleHandler** sends a **WELCOME** greeting and sets a 60-second session lifetime deadline timer. **EchoHandler** echoes lines sent by the client.
 
-Đặc điểm quan trọng: **SessionLifecycleHandler được tạo riêng cho mỗi Channel**, sở hữu một **ByteBuf mẫu** và một **ScheduledFuture**. Cleanup được gọi từ **cả channelInactive và handlerRemoved**, có thể gọi lặp mà không release buffer hai lần. Để hỗ trợ handler có thể được thêm động vào một Channel đã active, hàm **startIfNeeded** được gọi từ cả handlerAdded và channelActive.
+Key characteristics: **SessionLifecycleHandler is instantiated per Channel**, owning one **template ByteBuf** and one **ScheduledFuture**. Cleanup is called from **both channelInactive and handlerRemoved**, safely repeatable without double-releasing the buffer. To support dynamic addition onto an already-active Channel, **startIfNeeded** is called from both handlerAdded and channelActive.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -244,9 +244,9 @@ public final class HandlerLifecycleServer {
 
         @Override
         public void handlerAdded(ChannelHandlerContext ctx) {
-            // Mỗi handler instance sở hữu một ByteBuf riêng.
-            // Nếu tạo dữ liệu hoặc bắt đầu phiên thất bại,
-            // dọn mọi tài nguyên vừa acquire ngay tại chỗ.
+            // Each handler instance owns its own ByteBuf.
+            // If building data or starting session fails,
+            // clean up every acquired resource immediately.
             ByteBuf candidate = ctx.alloc().buffer(32);
             boolean adopted = false;
             try {
@@ -255,13 +255,13 @@ public final class HandlerLifecycleServer {
                 welcomeTemplate = candidate;
                 adopted = true;
 
-                // Cho trường hợp handler được thêm vào Channel đã active.
+                // Handles adding this handler to an already-active Channel.
                 if (ctx.channel().isActive()) {
                     startIfNeeded(ctx);
                 }
             } catch (RuntimeException | Error failure) {
-                // Không phụ thuộc handlerRemoved có kịp chạy khi
-                // chính handlerAdded báo lỗi hay không.
+                // Do not rely on handlerRemoved running when
+                // handlerAdded itself throws an exception.
                 if (adopted) {
                     cleanup();
                 } else {
@@ -274,7 +274,7 @@ public final class HandlerLifecycleServer {
         private void startIfNeeded(ChannelHandlerContext ctx) {
             if (started) return;
 
-            // Đây là lifetime deadline, KHÔNG phải idle timeout.
+            // This is a lifetime deadline, NOT an idle timeout.
             lifetimeTimer = ctx.executor().schedule(
                 () -> {
                     if (ctx.channel().isActive()) {
@@ -284,13 +284,13 @@ public final class HandlerLifecycleServer {
                 60, TimeUnit.SECONDS);
             started = true;
 
-            // retainedDuplicate() giữ một reference cho outbound;
-            // template vẫn thuộc quyền sở hữu của handler.
+            // retainedDuplicate() retains a reference for outbound;
+            // the template remains owned by the handler.
             ctx.writeAndFlush(welcomeTemplate.retainedDuplicate())
                .addListener((ChannelFutureListener) future -> {
                    if (!future.isSuccess()) {
                        System.err.println(
-                           "Không gửi được lời chào: " + future.cause());
+                           "Failed to send greeting: " + future.cause());
                        future.channel().close();
                    }
                });
@@ -299,7 +299,7 @@ public final class HandlerLifecycleServer {
         @Override
         public void channelActive(ChannelHandlerContext ctx) {
             startIfNeeded(ctx);
-            ctx.fireChannelActive(); // Cho handler inbound phía sau.
+            ctx.fireChannelActive(); // For downstream inbound handlers.
         }
 
         @Override
@@ -310,7 +310,7 @@ public final class HandlerLifecycleServer {
 
         @Override
         public void handlerRemoved(ChannelHandlerContext ctx) {
-            cleanup(); // Cũng xử lý khi remove trên Channel vẫn active.
+            cleanup(); // Also handles removal on an active Channel.
         }
 
         private void cleanup() {
@@ -330,10 +330,10 @@ public final class HandlerLifecycleServer {
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable cause) {
             System.err.println("Session error: " + cause);
-            ctx.close(); // Dẫn tới cleanup ở đường đóng kết nối.
+            ctx.close(); // Triggers cleanup on the connection close path.
         }
 
-        // Chỉ để minh họa cách test lifecycle trong cùng package:
+        // Package-private accessors only to illustrate lifecycle testing:
         ByteBuf ownedTemplateForTest() {
             return welcomeTemplate;
         }
@@ -352,7 +352,7 @@ public final class HandlerLifecycleServer {
                .addListener((ChannelFutureListener) future -> {
                    if (!future.isSuccess()) {
                        System.err.println(
-                           "Không ghi được phản hồi: " + future.cause());
+                           "Failed to write reply: " + future.cause());
                        future.channel().close();
                    }
                });
@@ -390,7 +390,7 @@ public final class HandlerLifecycleServer {
                     }
                 });
 
-            // Chỉ main chờ bind/close; EventLoop không bị sync() chặn.
+            // Only main waits on bind/close; EventLoop is never blocked by sync().
             Channel listening = bootstrap.bind("127.0.0.1", 8080)
                                          .sync().channel();
             System.out.println("Listening on 127.0.0.1:8080");
@@ -403,73 +403,73 @@ public final class HandlerLifecycleServer {
 }
 ~~~
 
-Chương trình minh họa có thể dùng các module Netty tương ứng hoặc dependency **io.netty:netty-all** cùng một phiên bản được bảo trì thuộc nhánh 4.1.x. Nếu có **netcat**, sau khi chạy server, mở một terminal khác và dùng **nc 127.0.0.1 8080**. Client nhận một dòng **WELCOME**, rồi gửi **xin chao** và nhận lại **echo: xin chao**.
+This sample program can use the corresponding Netty modules or the **io.netty:netty-all** dependency from a maintained 4.1.x release. If **netcat** is available, after starting the server, open another terminal and run **nc 127.0.0.1 8080**. The client receives a **WELCOME** line, then sends **xin chao** and receives **echo: xin chao**.
 
-### Tại sao code này không bị double release?
+### Why Does This Code Avoid Double Release?
 
-**welcomeTemplate** là ByteBuf gốc do handler sở hữu. Khi gửi lời chào, mã tạo một **retainedDuplicate()**. Tại thời điểm tạo duplicate, reference count của vùng nhớ chia sẻ tăng lên. Tham chiếu outbound do đường ghi sở hữu; template gốc vẫn do handler sở hữu.
+**welcomeTemplate** is the original ByteBuf owned by the handler. When sending the greeting, the code creates a **retainedDuplicate()**. At duplicate creation time, the shared buffer's reference count increments. The outbound reference is owned by the write path; the original template stays owned by the handler.
 
 ~~~text
 handlerAdded:
-  welcomeTemplate                refCnt = 1  (sở hữu bởi handler)
+  welcomeTemplate                refCnt = 1  (owned by handler)
 
 startIfNeeded:
-  outbound = retainedDuplicate() refCnt = 2  (cùng vùng nhớ)
+  outbound = retainedDuplicate() refCnt = 2  (same backing memory)
 
-write hoàn tất:
-  outbound được transport quản lý / release theo hợp đồng
-                                 refCnt thường trở về 1
+write completes:
+  outbound is managed / released by transport per contract
+                                 refCnt typically returns to 1
 
-channelInactive hoặc handlerRemoved:
-  release welcomeTemplate         refCnt về 0 nếu không còn owner khác
+channelInactive or handlerRemoved:
+  release welcomeTemplate        refCnt drops to 0 if no other owners remain
 
-cleanup lần hai:
-  welcomeTemplate == null         không release thêm
+second cleanup call:
+  welcomeTemplate == null        no further release
 ~~~
 
-Các con số ở trên minh họa trường hợp một lượt gửi và không có owner ngoài; **thời điểm release outbound phụ thuộc transport và đường xử lý thực tế**. Không viết code dựa vào giả định write Future thành công đồng nghĩa peer đã nhận dữ liệu. Nếu handler bị remove trong khi outbound đang giữ duplicate, release tham chiếu của handler vẫn an toàn vì outbound giữ tham chiếu độc lập.
+These numbers illustrate a single send with no external owners; **actual outbound release timing depends on the transport and execution path**. Never write code assuming a successful write Future means the peer received the data. If the handler is removed while outbound still holds the duplicate, releasing the handler's reference remains safe because outbound holds an independent reference.
 
-**Vì sao không sử dụng StringEncoder cho lời chào?** Lệnh ghi lời chào xuất phát từ context của **SessionLifecycleHandler**, nằm **trước StringEncoder** trong pipeline. Outbound từ ctx đi về Head và sẽ bỏ qua encoder ở phía sau. Điều này **có chủ đích** vì lời chào đã được tạo thành **ByteBuf UTF-8**. Trong khi đó, lệnh ghi từ **EchoHandler** đi ngược về Head **qua StringEncoder**, nên EchoHandler có thể ghi String.
+**Why isn't StringEncoder used for the greeting?** The greeting write originates from **SessionLifecycleHandler**'s context, which sits **before StringEncoder** in the pipeline. Outbound from `ctx` travels toward Head and skips encoders placed downstream. This is **intentional** because the greeting is already encoded as a **UTF-8 ByteBuf**. Meanwhile, writes from **EchoHandler** travel backward toward Head **through StringEncoder**, allowing EchoHandler to write a `String`.
 
-**Đồng hồ của deadline:** Timer ở đây là giới hạn **60 giây tính từ khi bắt đầu phiên**. Nó không reset khi nhận dữ liệu; đừng nhầm với idle timeout. Nếu muốn đóng khi Channel không có hoạt động đọc/ghi trong một khoảng thời gian, nên cân nhắc **IdleStateHandler** hoặc tự reset timer có kiểm soát.
+**Deadline clock:** The timer here is a **60-second limit from session start**. It does not reset on incoming data; do not confuse it with an idle timeout. To close when a Channel has no read/write activity over an interval, consider **IdleStateHandler** or a controlled resetting timer.
 
-### Trách nhiệm cleanup vẫn áp dụng khi không có channelInactive
+### Cleanup Responsibility Still Applies Without channelInactive
 
-Nếu một thành phần khác gọi:
+If another component calls:
 
 ~~~java
 channel.pipeline().remove("session");
 ~~~
 
-trong khi TCP Channel vẫn active, **handlerRemoved** sẽ chạy và hủy timer, release template. EchoHandler còn lại vẫn có thể xử lý thông điệp vì Channel chưa đóng. Nếu sau đó Channel inactive, handler session đã bị gỡ sẽ không còn là nơi nhận callback; cleanup không bị bỏ sót do đã chạy ở handlerRemoved.
+while the TCP Channel stays active, **handlerRemoved** executes, cancels the timer, and releases the template. The remaining EchoHandler continues processing messages because the Channel is still open. If the Channel later goes inactive, the already-removed session handler will no longer receive the callback; cleanup was not missed because it already ran in handlerRemoved.
 
-Ngược lại, khi kết nối đóng, **channelInactive** thực hiện cleanup sớm. Khi pipeline tháo handler ở giai đoạn sau, **handlerRemoved** gọi cleanup lần nữa nhưng không giải phóng thêm.
+Conversely, when a connection closes, **channelInactive** performs cleanup early. When the pipeline tears down handlers afterward, **handlerRemoved** calls cleanup again without double-releasing.
 
-**Giới hạn ví dụ:** Bộ nhớ dùng cho template rất nhỏ và không có state phục hồi, timer là deadline tuyệt đối, và server chưa xử lý drain phiên đang chạy. Với nhiều kết nối, cần giới hạn số kết nối, byte buffer và các task đang chờ. Mẫu không đại diện cho tất cả tình huống lỗi JNI/TLS hoặc process bị kill (khi process chết đột ngột sẽ không có Java callback cleanup để bạn chủ động chạy).
+**Example limitations:** Template memory is tiny with no recovery state, the timer is a hard deadline, and the server does not drain active sessions on shutdown. Under high connection counts, bound total connections, buffer memory, and pending tasks. This pattern does not cover all JNI/TLS failures or hard process kills (when a process crashes abruptly, no Java cleanup callback executes).
 
-## 6. Quy tắc cleanup với buffer đang được forward hoặc consume
+## 6. Cleanup Rules for Buffers Being Forwarded or Consumed
 
-Trong Netty, các đối tượng như **ByteBuf** và một số wrapper (ví dụ **DatagramPacket**) có reference counting. Vòng đời handler và vòng đời message là **hai phạm vi khác nhau**:
+In Netty, objects like **ByteBuf** and certain wrappers (e.g., **DatagramPacket**) are reference-counted. Handler lifetime and message lifetime are **two distinct scopes**:
 
-- Buffer lưu trong field của handler và còn được handler giữ đến lúc remove → cleanup theo handler.
-- Buffer nhận từ **channelRead(...)** rồi chuyển tiếp cho downstream → downstream tiếp nhận ownership theo hợp đồng, handler không release thêm.
-- Buffer nhận và tiêu thụ trong một callback → release ngay sau khi xử lý, không đợi handlerRemoved.
-- Buffer được retain để xử lý async → nhánh async phải release khi xong, hủy hoặc lỗi; handlerRemoved cần phối hợp hủy các công việc đang giữ buffer.
-- Buffer đã bàn giao cho outbound write → không release lại từ mã phát write trừ khi một API quy định rõ caller còn giữ ownership.
+- Buffer stored in a handler field and held until removal → clean up with the handler.
+- Buffer received in **channelRead(...)** and forwarded downstream → downstream takes ownership per contract; handler does not release again.
+- Buffer received and consumed within one callback → release immediately after processing, without waiting for handlerRemoved.
+- Buffer retained for async processing → the async branch must release on completion, cancellation, or error; handlerRemoved must coordinate canceling work still holding buffers.
+- Buffer handed off to an outbound write → never release again from the sending handler unless an API explicitly states the caller keeps ownership.
 
-### Mẫu xử lý ByteBuf inbound
+### Inbound ByteBuf Handling Patterns
 
 ~~~java
-// Trường hợp 1: chỉ quan sát rồi chuyển tiếp cho handler phía sau.
+// Case 1: observe only and forward to downstream handler.
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
-    // Ghi metric nhẹ, không giữ msg sau callback.
+    // Record lightweight metric, do not keep msg past callback.
     ctx.fireChannelRead(msg);
 }
 ~~~
 
 ~~~java
-// Trường hợp 2: adapter tự tiêu thụ một ByteBuf.
+// Case 2: adapter consumes a ByteBuf itself.
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
     try {
@@ -482,25 +482,25 @@ public void channelRead(ChannelHandlerContext ctx, Object msg) {
 ~~~
 
 ~~~java
-// Trường hợp 3: SimpleChannelInboundHandler<ByteBuf> auto-release.
+// Case 3: SimpleChannelInboundHandler<ByteBuf> auto-release.
 @Override
 protected void channelRead0(
         ChannelHandlerContext ctx, ByteBuf msg) {
     byte[] copy = new byte[msg.readableBytes()];
     msg.getBytes(msg.readerIndex(), copy);
-    // Worker có thể nhận bản sao riêng, không giữ msg đã auto-release.
+    // Worker receives an independent copy, does not hold auto-released msg.
     submitBoundedWork(copy);
 }
 ~~~
 
-Các tên **consumeSynchronously** và **submitBoundedWork** ở hai đoạn ngắn là các hàm nghiệp vụ minh họa; cần triển khai chính sách từ chối tải và lỗi khi đưa vào hệ thống thật. Không thực thi **cả hai đường chuyển tiếp và release cùng một tham chiếu**.
+The names **consumeSynchronously** and **submitBoundedWork** in these short snippets represent illustrative business functions; real systems must implement overload rejection and error policies. Never execute **both forwarding and releasing on the same reference**.
 
-### Retain cho công việc bất đồng bộ
+### Retaining for Asynchronous Work
 
-Nếu nhất thiết phải đưa ByteBuf gốc sang executor khác:
+If you must pass the underlying ByteBuf to another executor:
 
 ~~~java
-// Giả định handler dùng autoRelease và có worker executor giới hạn.
+// Assumes autoRelease is enabled and workerExecutor is bounded.
 @Override
 protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
     ByteBuf retained = msg.retainedDuplicate();
@@ -513,19 +513,19 @@ protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
             }
         });
     } catch (RejectedExecutionException full) {
-        retained.release(); // Task chưa nhận ownership.
-        // Trả lỗi hoặc đóng phiên theo chính sách backpressure.
+        retained.release(); // Task never took ownership.
+        // Return error or close session per backpressure policy.
     }
 }
 ~~~
 
-Mẫu này chỉ an toàn khi **processReadOnly không đồng thời đụng vùng dữ liệu đang bị luồng khác sửa**, và worker có trách nhiệm release đúng một lần. **retainedDuplicate không tạo bản sao độc lập**; nếu cần bộ nhớ độc lập, dùng **copy()** (sau đó release bản sao theo ownership riêng). Trong handlerRemoved, không tự release những buffer đã được worker tiếp nhận trừ khi thiết kế hủy tác vụ có cơ chế xác nhận ownership rõ ràng, tránh worker release lần hai.
+This pattern is safe only when **processReadOnly never touches memory concurrently modified by another thread**, and the worker releases exactly once. **retainedDuplicate does not create independent backing memory**; if independent memory is needed, use **copy()** (and release the copy under its own ownership). Inside handlerRemoved, do not blindly release buffers already handed to workers unless your cancellation design explicitly arbitrates ownership to prevent the worker from releasing a second time.
 
-## 7. Kiểm thử vòng đời với EmbeddedChannel và JUnit 5
+## 7. Testing Lifecycle with EmbeddedChannel and JUnit 5
 
-**EmbeddedChannel** cho phép cài pipeline, nhận outbound, kích hoạt việc close hoặc remove handler và kiểm tra reference count mà không mở socket thật. Nó đặc biệt hữu ích vì các lỗi **handlerRemoved** thường chỉ lộ ra khi thay pipeline giữa chừng, trong khi một test echo bình thường có thể không chạm tới đường cleanup.
+**EmbeddedChannel** lets you assemble a pipeline, read outbound output, trigger closes or handler removals, and inspect reference counts without opening real sockets. This is especially valuable because **handlerRemoved** bugs often surface only during mid-session pipeline changes, whereas basic echo tests may never exercise that cleanup path.
 
-Test dưới đây dùng đúng **SessionLifecycleHandler** và **EchoHandler** từ ví dụ ở mục 5; đặt test cùng package với class **HandlerLifecycleServer** để truy cập các nested class và accessor minh họa.
+The test below uses **SessionLifecycleHandler** and **EchoHandler** directly from the section 5 server example; place the test in the same package as **HandlerLifecycleServer** to access the nested classes and test accessors.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -557,7 +557,7 @@ class HandlerLifecycleTest {
         );
 
         try {
-            // Khi EmbeddedChannel active, handler gửi WELCOME một lần.
+            // Once EmbeddedChannel is active, handler sends WELCOME once.
             ByteBuf template = session.ownedTemplateForTest();
             ScheduledFuture<?> timer = session.deadlineForTest();
             assertNotNull(template);
@@ -572,10 +572,10 @@ class HandlerLifecycleTest {
                 greeting.release();
             }
 
-            // Khi không còn outbound duplicate, handler giữ 1 reference.
+            // Without the outbound duplicate, the handler holds 1 reference.
             assertEquals(1, template.refCnt());
 
-            // Remove khi Channel vẫn active: handlerRemoved phải dọn tài nguyên.
+            // Remove while Channel stays active: handlerRemoved must clean up.
             channel.pipeline().remove(session);
             channel.runPendingTasks();
 
@@ -583,7 +583,7 @@ class HandlerLifecycleTest {
             assertEquals(0, template.refCnt());
             assertTrue(channel.isActive());
 
-            // Các handler còn lại vẫn xử lý request bình thường.
+            // Remaining handlers continue processing requests normally.
             assertFalse(channel.writeInbound(
                 Unpooled.copiedBuffer("xin chao\n",
                     StandardCharsets.UTF_8)));
@@ -613,7 +613,7 @@ class HandlerLifecycleTest {
             assertNotNull(template);
             assertNotNull(timer);
 
-            // Dọn outbound message do EmbeddedChannel đang giữ.
+            // Clean up outbound message held by EmbeddedChannel.
             ByteBuf greeting = channel.readOutbound();
             assertNotNull(greeting);
             greeting.release();
@@ -621,8 +621,8 @@ class HandlerLifecycleTest {
             channel.close();
             channel.runPendingTasks();
 
-            // channelInactive/teardown đều có thể gọi cleanup;
-            // kết quả vẫn là release đúng một lần.
+            // Both channelInactive and teardown may run cleanup;
+            // result is still released exactly once.
             assertTrue(timer.isCancelled());
             assertEquals(0, template.refCnt());
         } finally {
@@ -632,23 +632,23 @@ class HandlerLifecycleTest {
 }
 ~~~
 
-### Những điều test chứng minh
+### What These Tests Prove
 
-1. **handlerAdded** đã cấp phát template trước khi handler sử dụng.
-2. **channelActive** đã tạo deadline và gửi một bản **retainedDuplicate** outbound.
-3. Sau khi test release outbound message, **template gốc** vẫn có reference riêng.
-4. **pipeline.remove(session)** làm timer bị hủy và template được release dù Channel vẫn active.
-5. Handler nghiệp vụ còn lại tiếp tục hoạt động sau khi session handler bị remove.
-6. **channel.close()** cũng kích hoạt đường cleanup mà không double release.
+1. **handlerAdded** allocated the template before the handler used it.
+2. **channelActive** scheduled the deadline and sent a **retainedDuplicate** outbound.
+3. After the test released the outbound message, **the original template** still retained its own reference.
+4. **pipeline.remove(session)** canceled the timer and released the template even though the Channel stayed active.
+5. The remaining business handler continued functioning after the session handler was removed.
+6. **channel.close()** also triggered cleanup without double-releasing.
 
-**EmbeddedChannel không mô phỏng mọi đặc điểm EventLoop, native transport hay race condition của socket thật.** Nó giúp xác minh logic vòng đời và ownership; cần bổ sung integration test với TCP/UDP thật cho các tình huống kết nối đóng đột ngột, TLS handshake thất bại, nhiều thread và shutdown giữa lúc có I/O.
+**EmbeddedChannel does not simulate all EventLoop characteristics, native transports, or real-socket race conditions.** It verifies lifecycle logic and ownership; add real TCP/UDP integration tests for abrupt disconnects, TLS handshake failures, multi-threading, and mid-I/O shutdowns.
 
-### Test với việc thêm handler động
+### Testing Dynamic Handler Addition
 
-Một test khác nên làm:
+Another worthwhile test:
 
 ~~~java
-// Đoạn minh họa: channel đang active rồi mới thêm handler.
+// Illustrative snippet: Channel is already active before adding the handler.
 EmbeddedChannel channel = new EmbeddedChannel();
 try {
     HandlerLifecycleServer.SessionLifecycleHandler session =
@@ -657,7 +657,7 @@ try {
     channel.pipeline().addLast("lateSession", session);
     channel.runPendingTasks();
 
-    // Vì handlerAdded thấy Channel active, startIfNeeded chạy tại đây.
+    // Because handlerAdded sees Channel is active, startIfNeeded runs here.
     assertNotNull(session.deadlineForTest());
 
     ByteBuf greeting = channel.readOutbound();
@@ -668,64 +668,64 @@ try {
 }
 ~~~
 
-Nếu code chỉ đặt timer trong **channelActive** mà không kiểm tra **isActive()** ở **handlerAdded**, trường hợp thêm handler động này sẽ không có timer, vì Channel không tự phát lại sự kiện active cho handler mới.
+If code only sets the timer in **channelActive** without checking **isActive()** inside **handlerAdded**, this dynamic addition case will never start a timer, because the Channel does not replay the active event to newly added handlers.
 
-## 8. Vòng đời handler và pipeline thay đổi giữa lúc có dữ liệu
+## 8. Handler Lifecycle and Mid-Stream Pipeline Changes
 
-Trong môi trường thực tế, pipeline có thể thay đổi khi một giao thức nâng cấp, khi authentication hoàn tất hoặc khi cần thay decoder. Ví dụ:
+In real-world systems, a pipeline can change during protocol upgrades, authentication completion, or decoder swaps. Example:
 
 ~~~text
-Ban đầu:
+Initially:
   SslHandler -> FrameDecoder -> AuthHandler -> BusinessHandler
 
-Sau khi xác thực:
+After authentication:
   SslHandler -> FrameDecoder -> BusinessHandler
 ~~~
 
-AuthHandler bị remove trong khi business session vẫn sống. Những resource chỉ dùng cho bước xác thực như timeout đăng nhập, buffer challenge hoặc listener đăng nhập phải kết thúc tại **handlerRemoved**, không chờ Channel đóng.
+AuthHandler is removed while the business session stays alive. Resources scoped strictly to authentication—login timeouts, challenge buffers, or login listeners—must terminate in **handlerRemoved**, without waiting for Channel close.
 
-### Không phát lại sự kiện từ context đã bị gỡ
+### Do Not Re-Emit Events from a Removed Context
 
-Một lỗi tinh vi xảy ra khi handler giữ một **ChannelHandlerContext** rồi đăng ký callback ở hệ thống khác. Sau đó handler bị remove, nhưng callback đến muộn và cố gọi:
+A subtle bug arises when a handler stores a **ChannelHandlerContext** and registers a callback with an external system. Later the handler is removed, yet the late callback fires and tries to call:
 
 ~~~java
-// Minh họa hành vi cần tránh khi handler đã bị remove.
+// Illustrating behavior to avoid once the handler has been removed.
 ctx.writeAndFlush("response\n");
 ~~~
 
-Context cũ không còn là điểm neo hợp lệ mà ứng dụng nên dựa vào để định tuyến thông điệp như trước; thao tác có thể bỏ qua các handler được thay mới hoặc đi sai hợp đồng nghiệp vụ. Thay vào đó, ở **handlerRemoved** cần hủy subscription, đánh dấu session đã đóng và từ chối/hủy kết quả đến muộn. Nếu một kết quả vẫn cần gửi qua Channel sau khi đổi pipeline, **lifecycle manager** phải chọn điểm gửi còn hợp lệ, kiểm tra trạng thái kết nối và giao thức hiện tại.
+The old context is no longer a valid anchor that the application should rely on to route messages as before; writing through it may skip newly installed handlers or violate the business contract. Instead, in **handlerRemoved**, cancel subscriptions, mark the session closed, and reject/discard late results. If a result still needs to be sent over the Channel after a pipeline change, a **lifecycle manager** must pick a valid send point after verifying connection state and current protocol.
 
-### Bàn giao state khi replace
+### Handing Off State During replace
 
-Nếu cần chuyển state từ handler cũ sang handler mới:
+If state must transfer from an old handler to a new handler:
 
-1. Tạm ngừng nhận thêm công việc liên quan đến state đó.
-2. Xác định tài nguyên nào cần **copy**, tài nguyên nào có thể **chuyển quyền sở hữu**, tài nguyên nào phải giữ ở manager chung.
-3. Đảm bảo handler mới đã nhận state thành công trước khi handler cũ release nó.
-4. Cập nhật đường phát dữ liệu/pending callback sang handler mới.
-5. Remove handler cũ và cleanup **chỉ những tài nguyên nó vẫn sở hữu**.
+1. Pause accepting additional work touching that state.
+2. Determine which resources need **copying**, which can **transfer ownership**, and which belong in a shared manager.
+3. Ensure the new handler successfully acquires state before the old handler releases it.
+4. Update data-dispatch/pending-callback routing to the new handler.
+5. Remove the old handler and clean up **only resources it still owns**.
 
-Đặc biệt với ByteBuf, nếu cả handler cũ và mới cần cùng vùng nhớ trong một khoảng bàn giao, phải dùng **retain/release** theo đúng số owner; không chỉ sao chép con trỏ vào field của handler mới rồi để handler cũ release khiến bên mới đọc vùng nhớ đã chết.
+Especially with ByteBuf, if both old and new handlers need the same backing memory across a handoff window, use **retain/release** matching the owner count; never copy a raw pointer into the new handler and let the old handler release it while the new handler reads freed memory.
 
-## 9. Executor, timer và thao tác chặn trong callback vòng đời
+## 9. Executors, Timers, and Blocking Operations in Lifecycle Callbacks
 
-Trong pipeline không gắn executor riêng, **handlerAdded**, **handlerRemoved** và các callback inbound của handler được Netty điều phối theo executor gắn với context, thường là Channel EventLoop. Một EventLoop có thể phục vụ nhiều Channel; dừng luồng này để chờ database/HTTP hoặc future sẽ làm giảm tiến độ của các kết nối khác.
+In a pipeline without custom executors, **handlerAdded**, **handlerRemoved**, and inbound handler callbacks are dispatched by Netty on the context's executor, usually the Channel EventLoop. One EventLoop can serve many Channels; stalling this thread waiting on database/HTTP calls or futures slows down other connections.
 
-| Việc cần làm | Nơi thực hiện phù hợp |
+| Task to perform | Appropriate execution place |
 | --- | --- |
-| Tạo một cấu trúc nhỏ, thiết lập field của handler | handlerAdded/context executor |
-| Tạo timer nhẹ trên executor của context | ctx.executor().schedule(...) |
-| Hủy timer, release ByteBuf đang sở hữu | cleanup trong handlerRemoved/channelInactive |
-| Truy vấn DB blocking để nạp phiên | Worker executor có giới hạn; trả kết quả về đúng executor |
-| Chờ một Future trong quá trình shutdown | Lifecycle coordinator hoặc main, không nằm trong EventLoop callback |
-| Shutdown EventLoopGroup và executor chung | Server/application lifecycle manager, không phải handler đơn lẻ |
+| Allocate a small structure, initialize handler fields | handlerAdded / context executor |
+| Schedule a lightweight timer on the context's executor | ctx.executor().schedule(...) |
+| Cancel timers, release owned ByteBufs | cleanup in handlerRemoved/channelInactive |
+| Blocking DB query to load session | Bounded worker executor; return result to the right executor |
+| Wait on a Future during shutdown | Lifecycle coordinator or main, never inside an EventLoop callback |
+| Shutdown shared EventLoopGroup and executors | Server/application lifecycle manager, not an individual handler |
 
-### Dùng ctx.executor() hay channel.eventLoop()?
+### Use ctx.executor() or channel.eventLoop()?
 
-**ctx.executor()** biểu diễn executor của **context hiện tại**. Nếu handler được thêm bằng **pipeline.addLast(DefaultEventExecutorGroup, name, handler)**, nó có thể chạy trên executor riêng, không phải I/O EventLoop của Channel. Nếu resource là state riêng do handler sở hữu, nên đưa mọi thao tác cập nhật/cleanup về **cùng executor của handler**.
+**ctx.executor()** represents the executor of **the current context**. If a handler was added via **pipeline.addLast(DefaultEventExecutorGroup, name, handler)**, it may run on its dedicated executor rather than the Channel's I/O EventLoop. When resources are handler-owned private state, route all mutations and cleanup back to **that same handler executor**.
 
 ~~~java
-// Từ một callback ngoài Netty muốn yêu cầu cleanup riêng của handler:
+// From a callback outside Netty requesting handler-private cleanup:
 if (ctx.executor().inEventLoop()) {
     cleanup();
 } else {
@@ -733,94 +733,94 @@ if (ctx.executor().inEventLoop()) {
 }
 ~~~
 
-Đây là đoạn nằm trong method của handler có **cleanup()**. Khi executor đang shutdown, **execute** có thể ném **RejectedExecutionException**; cần thiết kế teardown sao cho không mất tài nguyên vì một task cleanup bị từ chối. Không dùng đoạn ngắn này để cho phép external thread gọi cleanup trực tiếp khi chưa đồng bộ trạng thái.
+This snippet sits inside a handler method that defines **cleanup()**. When the executor is shutting down, **execute** can throw **RejectedExecutionException**; design teardown so resources are not leaked if a cleanup task is rejected. Never use this snippet to let an external thread invoke cleanup directly without state synchronization.
 
-### Timer là tài nguyên, không chỉ một callback
+### A Timer Is a Resource, Not Just a Callback
 
-Khi dùng **schedule** hoặc **scheduleAtFixedRate**, nếu không giữ và hủy ScheduledFuture, task có thể:
+When using **schedule** or **scheduleAtFixedRate**, if you do not keep and cancel the ScheduledFuture, the task can:
 
-- Tiếp tục chạy sau khi handler đã bị remove.
-- Giữ tham chiếu tới ctx, handler, request hoặc ByteBuf lâu hơn dự kiến.
-- Gửi dữ liệu vào Channel đã đóng, tạo log lỗi liên tục.
-- Làm tăng số task trong executor, gây áp lực bộ nhớ và độ trễ.
+- Continue running after the handler has been removed.
+- Hold references to ctx, handler, request, or ByteBuf longer than expected.
+- Send data into a closed Channel, generating continuous error logs.
+- Increase the number of tasks in the executor, causing memory pressure and latency.
 
-Vì vậy hãy lưu reference timer trong field thuộc owner, hủy ở **cả** đường đóng phiên và đường remove. Nếu muốn *idle timeout*, dùng **IdleStateHandler** hoặc thay đổi deadline khi nhận dữ liệu theo hợp đồng cụ thể, thay vì gọi **scheduleAtFixedRate** rồi quên hủy.
+Therefore, store the timer reference in a field belonging to the owner, and cancel it on **both** the session-close path and the remove path. If you want an *idle timeout*, use **IdleStateHandler** or update the deadline when receiving data according to a specific contract, instead of calling **scheduleAtFixedRate** and forgetting to cancel it.
 
-**Lưu ý về đồng hồ:** Task hẹn giờ được EventLoop thực thi khi đến hạn và tới lượt; EventLoop bị chặn có thể làm timer chạy muộn. Không lấy việc timer chưa chạy làm bằng chứng phiên còn khỏe.
+**Note on the clock:** A scheduled task is executed by the EventLoop when due and when its turn arrives; a blocked EventLoop can cause the timer to run late. Do not treat the fact that a timer has not run yet as proof that the session is still healthy.
 
-## 10. Liên hệ với TLS, backpressure và các transport
+## 10. Relationship with TLS, Backpressure, and Transports
 
-### TLS: tách tài nguyên theo phiên và tài nguyên dùng chung
+### TLS: Separating Per-Session Resources and Shared Resources
 
-Với Netty dùng TLS:
+With Netty using TLS:
 
 ~~~text
 HEAD -> SslHandler -> FrameDecoder -> Decoder -> BusinessHandler -> TAIL
 ~~~
 
-**SslHandler** thường có state handshake theo Channel; nó không nên được dùng chung tùy ý giữa các kết nối. **SslContext** có thể dùng chung ở cấp server, tùy provider và cách xây dựng. Nếu một handler phiên bị remove hoặc handshake thất bại, cần dọn **state của phiên đó**, không tự shutdown EventLoopGroup hoặc giải phóng SslContext vẫn được các Channel khác dùng.
+**SslHandler** typically has per-Channel handshake state; it should not be shared arbitrarily across connections. **SslContext** can be shared at the server level, depending on the provider and how it is built. If a session handler is removed or the handshake fails, you must clean up **that session's state**, without shutting down the EventLoopGroup or releasing an SslContext still used by other Channels.
 
-Một số SSL provider/native context có vòng đời reference-counted; khi bạn sở hữu loại tài nguyên đó, cần giải phóng theo API của provider ở **lifecycle manager phù hợp**, sau khi các phiên sử dụng đã dừng. Không đặt một lệnh release SslContext chia sẻ vào **handlerRemoved của mỗi Channel**.
+Some SSL providers/native contexts have a reference-counted lifecycle; when you own that type of resource, you must release it via the provider's API in **the appropriate lifecycle manager**, after the sessions using it have stopped. Do not place a release call for a shared SslContext inside **every Channel's handlerRemoved**.
 
-**channelActive không chứng minh TLS handshake thành công.** Khi yêu cầu handshake trước khi phục vụ ứng dụng, quan sát **SslHandler.handshakeFuture()**, timeout và lỗi chứng chỉ. Timer/auth handler của giai đoạn handshake cần dọn khi thất bại hoặc handler bị remove.
+**channelActive does not prove the TLS handshake succeeded.** When a handshake is required before serving the application, observe **SslHandler.handshakeFuture()**, timeouts, and certificate errors. Timers/auth handlers of the handshake phase must be cleaned up on failure or when the handler is removed.
 
-### Backpressure: timer/buffer có thể phình to nếu không giới hạn
+### Backpressure: Timers/Buffers Can Grow Unboundedly If Not Capped
 
-Một handler có thể có reference counting đúng nhưng vẫn gây cạn bộ nhớ nếu mỗi request được lưu trong map pending hoặc có một timer riêng mà không giới hạn số in-flight. Theo dõi **Channel.isWritable()**, **channelWritabilityChanged** và **WriteBufferWaterMark** để giảm tốc độ phát outbound.
+A handler can have correct reference counting and still exhaust memory if each request is stored in a pending map or has its own timer without capping the number of in-flight requests. Monitor **Channel.isWritable()**, **channelWritabilityChanged**, and **WriteBufferWaterMark** to throttle outbound emission.
 
-Nếu điều chỉnh **AUTO_READ=false**, cần cơ chế bật lại hoặc gọi **read()** phù hợp. Nếu đóng Channel, cancel toàn bộ timer pending và giải phóng các buffer còn do handler sở hữu. **handlerRemoved** cũng phải xử lý trường hợp pipeline thay đổi khi request chưa kết thúc.
+If you set **AUTO_READ=false**, you need a mechanism to re-enable it or call **read()** appropriately. If closing the Channel, cancel all pending timers and release any buffers still owned by the handler. **handlerRemoved** must also handle the case where the pipeline changes while a request has not yet finished.
 
 ### TCP, UDP, epoll/kqueue
 
-Với TCP, mỗi kết nối thường là một Channel riêng và một pipeline riêng; handlerAdded/handlerRemoved vì thế dễ gắn với lifecycle của từng phiên. Với UDP, một **DatagramChannel** có thể nhận nhiều peer trên cùng một Channel. Một handler gắn với UDP Channel **không đồng nghĩa một phiên riêng của mỗi peer**: nếu cần state per-peer, hãy quản lý thêm map theo địa chỉ/ID và quy tắc timeout/dọn từng peer.
+With TCP, each connection is typically a separate Channel and a separate pipeline; handlerAdded/handlerRemoved therefore map easily to each session's lifecycle. With UDP, a single **DatagramChannel** can receive from many peers on the same Channel. A handler attached to a UDP Channel **does not mean a separate session per peer**: if per-peer state is needed, manage an additional map keyed by address/ID along with per-peer timeout/cleanup rules.
 
-Dù Channel chạy trên NIO, epoll hay kqueue, ý nghĩa **handlerAdded/handlerRemoved** và quyền sở hữu tài nguyên của ứng dụng vẫn giữ nguyên. Native transport không giải quyết lỗi double release hoặc handler blocking.
+Whether the Channel runs on NIO, epoll, or kqueue, the semantics of **handlerAdded/handlerRemoved** and application resource ownership remain the same. Native transports do not solve double release bugs or handler blocking.
 
-## 11. Ma trận kiểm thử và dấu hiệu lỗi
+## 11. Testing Matrix and Failure Symptoms
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Handler được thêm trước khi Channel active | handlerAdded tạo state; channelActive bắt đầu logic phiên một lần |
-| Handler được thêm sau khi Channel active | handlerAdded phát hiện active và startIfNeeded, không chờ active event được phát lại |
-| Gỡ handler khi Channel vẫn active | handlerRemoved dọn timer/ByteBuf; Channel vẫn xử lý được các handler khác |
-| Channel đóng bình thường | channelInactive dọn state; handlerRemoved về sau không double release |
-| Lỗi trong handlerAdded sau khi allocate | Candidate resource được release ngay trong đường exception |
-| Hủy phiên khi có task pending | Timer được cancel; worker còn giữ dữ liệu phải giải phóng đúng owner |
-| Write lời chào vẫn đang pending khi handler remove | Template gốc được release; outbound retained duplicate vẫn có reference của nó |
-| Handler có executor riêng | Các field nội bộ không bị truy cập đồng thời trái ownership |
-| Handler chia sẻ sai state giữa hai Channel | Test phát hiện lẫn dữ liệu hoặc race; sửa bằng per-Channel handler |
-| TLS handshake lỗi | Dọn resource phiên mà không phá hủy context/server được chia sẻ |
-| UDP nhận nhiều peer | Cleanup per-peer không nhầm với handlerRemoved của một UDP Channel |
-| EventLoopGroup đang shutdown | Task mới bị từ chối được xử lý; không để resource chờ cleanup mãi |
+| Handler is added before Channel is active | handlerAdded creates state; channelActive starts session logic once |
+| Handler is added after Channel is active | handlerAdded detects active and calls startIfNeeded, without waiting for the active event to fire again |
+| Handler removed while Channel is still active | handlerRemoved cleans up timers/ByteBuf; Channel can still process other handlers |
+| Channel closes normally | channelInactive cleans up state; subsequent handlerRemoved does not double release |
+| Error in handlerAdded after allocation | Candidate resources are released immediately on the exception path |
+| Session canceled while tasks are pending | Timer is canceled; workers still holding data must release according to the proper owner |
+| Greeting write still pending when handler is removed | Original template is released; outbound retained duplicate still keeps its reference |
+| Handler has a dedicated executor | Internal fields are not accessed concurrently violating ownership |
+| Handler wrongly shares state between two Channels | Test detects data mix-up or race; fixed using a per-Channel handler |
+| TLS handshake fails | Clean up session resources without destroying shared context/server |
+| UDP receives multiple peers | Per-peer cleanup is not confused with handlerRemoved of a single UDP Channel |
+| EventLoopGroup is shutting down | Rejected new tasks are handled; do not leave resources waiting for cleanup forever |
 
-### Những lỗi thường gặp
+### Common Mistakes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Timer vẫn chạy sau khi gỡ handler | Chỉ hủy ở channelInactive | Hủy trong handlerRemoved |
-| Buffer bị release hai lần | Cả channelInactive và handlerRemoved đều release không có guard | Dùng cleanup idempotent, gán null sau khi nhận quyền sở hữu release |
-| ByteBuf leak sau mỗi lần đổi handler | Không release buffer mà handler vẫn giữ | Theo dõi owner, cleanup ở handlerRemoved và lỗi khởi tạo |
-| Không thấy lời chào khi thêm handler muộn | Chỉ bắt đầu trong channelActive | Kiểm tra channel.isActive trong handlerAdded và startIfNeeded |
-| Server khác bị ngắt khi một Channel đóng | handlerRemoved shutdown group dùng chung | Chuyển shutdown lên server/application manager |
-| Cả EventLoop bị chậm khi đóng một phiên | handlerRemoved thực hiện tác vụ blocking | Offload phần chặn, giữ callback cleanup ngắn |
-| Callback cũ còn gửi dữ liệu sau replace | Không hủy subscription hoặc task ngoài | Hủy callback, quản lý generation/session token |
-| Memory tăng dù mọi ByteBuf đều release | Pending map/timer/task queue tăng không giới hạn | Giới hạn in-flight, timeout, backpressure |
-| Lỗi IllegalReferenceCountException | Handler dùng buffer sau auto-release hoặc bỏ retain khi forward | Kiểm tra ownership và reference count |
-| Một instance handler có field state được dùng trên nhiều Channel | Chia sẻ handler stateful không đúng | Tạo handler mới theo Channel hoặc thiết kế @Sharable thread-safe |
+| Timer still runs after removing handler | Only canceled in channelInactive | Cancel in handlerRemoved |
+| Buffer is released twice | Both channelInactive and handlerRemoved release without a guard | Use idempotent cleanup, assign null after taking release ownership |
+| ByteBuf leak after each handler swap | Buffer still held by handler is not released | Track owner, clean up in handlerRemoved and initialization failures |
+| No greeting seen when adding handler late | Only started in channelActive | Check channel.isActive in handlerAdded and call startIfNeeded |
+| Other servers interrupted when one Channel closes | handlerRemoved shuts down shared group | Move shutdown up to server/application manager |
+| Entire EventLoop slows down when closing one session | handlerRemoved performs blocking work | Offload blocking work, keep cleanup callback short |
+| Old callback still sends data after replace | Subscription or external task not canceled | Cancel callbacks, manage generation/session token |
+| Memory grows even though every ByteBuf is released | Pending map/timer/task queue grows unboundedly | Bound in-flight work, timeouts, backpressure |
+| IllegalReferenceCountException error | Handler uses buffer after auto-release or omits retain when forwarding | Check ownership and reference count |
+| One handler instance with state fields used on multiple Channels | Improperly sharing stateful handler | Create a new handler per Channel or design a thread-safe @Sharable |
 
-## 12. Bài tập thực hành và câu hỏi tự đánh giá
+## 12. Practice Exercises and Self-Assessment Questions
 
-1. Phân biệt ý nghĩa của **handlerAdded**, **handlerRemoved**, **channelActive**, **channelInactive** bằng một ví dụ Channel đang active nhưng AuthHandler bị remove.
-2. Vì sao **handlerAdded** không phải nơi luôn thích hợp để bắt đầu handshake hoặc gửi message ứng dụng? Có trường hợp nào handlerAdded cần kiểm tra **channel.isActive()** không?
-3. Tại sao **channelInactive** có thể không giúp dọn timer của handler đã bị remove? Hãy vẽ timeline.
-4. Một handler giữ ByteBuf trong field rồi dùng **retainedDuplicate()** để ghi outbound. Ai sở hữu tham chiếu gốc, ai sở hữu tham chiếu outbound? Khi nào mỗi bên release?
-5. Khi handlerAdded đã cấp phát buffer A nhưng bước đăng ký listener B ném exception, bạn sẽ dọn những gì và ở đâu?
-6. Trong ví dụ server mục 5, hãy đổi 60 giây thành 5 giây rồi xác minh việc Channel đóng qua timer; sau đó thêm và gỡ handler động trước khi đến hạn.
-7. Viết test EmbeddedChannel kiểm tra **handlerRemoved** gọi cleanup khi Channel vẫn active; xác minh refCnt và ScheduledFuture.isCancelled.
-8. Hãy thay handler có state per-Channel bằng một instance dùng chung hai Channel; xác định race và giải thích tại sao không nên gắn **@Sharable** một cách tùy tiện.
-9. Handler có **DefaultEventExecutorGroup** riêng: việc gọi cleanup từ thread ngoài phải về executor nào? Khi executor đã shutdown cần chiến lược gì?
-10. Nếu một handler giữ một subscription đến message bus, listener callback đến sau khi remove có thể gây lỗi gì? Hãy đề xuất cách unsubscribe và vô hiệu hóa kết quả cũ.
-11. Với server UDP xử lý nhiều địa chỉ peer trên một DatagramChannel, vì sao **handlerRemoved** không phù hợp để kết thúc từng phiên peer?
-12. Lập ma trận tài nguyên cho một Channel có **SslHandler**, FrameDecoder, AuthHandler và BusinessHandler: cái gì thuộc phiên, cái gì thuộc handler, cái gì được chia sẻ ở cấp server?
+1. Distinguish the meaning of **handlerAdded**, **handlerRemoved**, **channelActive**, and **channelInactive** using an example where a Channel stays active while AuthHandler is removed.
+2. Why is **handlerAdded** not always the right place to start a handshake or send application messages? When does **handlerAdded** need to check **channel.isActive()**?
+3. Why might **channelInactive** fail to clean up a timer belonging to a handler that was removed earlier? Draw a timeline.
+4. A handler keeps a ByteBuf in a field and uses **retainedDuplicate()** to write outbound. Who owns the original reference, and who owns the outbound reference? When does each release?
+5. When **handlerAdded** allocates buffer A and then registering listener B throws an exception, what must you clean up and where?
+6. In the section 5 server example, change 60 seconds to 5 seconds and verify Channel closure via timer; then dynamically add and remove the handler before the deadline expires.
+7. Write an EmbeddedChannel test verifying **handlerRemoved** invokes cleanup while the Channel remains active; assert refCnt and ScheduledFuture.isCancelled.
+8. Replace a per-Channel stateful handler with a single instance shared by two Channels; identify the race and explain why **@Sharable** must not be attached arbitrarily.
+9. A handler has a dedicated **DefaultEventExecutorGroup**: which executor must external threads dispatch cleanup to? What strategy is needed if that executor is already shutting down?
+10. If a handler holds a message bus subscription, what bugs can late listener callbacks cause after removal? Propose how to unsubscribe and invalidate stale results.
+11. For a UDP server handling many peer addresses on one DatagramChannel, why is **handlerRemoved** unsuitable for ending individual peer sessions?
+12. Build a resource matrix for a Channel containing **SslHandler**, FrameDecoder, AuthHandler, and BusinessHandler: what belongs to the session, what belongs to a handler, and what is shared at the server level?
 
-**Ghi nhớ:** **handlerAdded** và **handlerRemoved** mô tả vòng đời của **handler/context**, còn **channelActive** và **channelInactive** mô tả trạng thái **Channel**. Một handler có thể rời pipeline trước khi Channel đóng; một Channel có thể inactive trước khi mọi cleanup hoàn tất. Vì vậy phải gắn tài nguyên với đúng owner, giữ cleanup **idempotent**, bảo toàn ownership của ByteBuf, hủy timer/task ở mọi đường kết thúc, không chặn EventLoop và kiểm thử cả **dynamic removal** lẫn **connection close**.
+**Remember:** **handlerAdded** and **handlerRemoved** describe the lifecycle of **the handler/context**, while **channelActive** and **channelInactive** describe **the Channel's** state. A handler can leave the pipeline before the Channel closes; a Channel can become inactive before all cleanup finishes. Therefore bind every resource to its proper owner, keep cleanup **idempotent**, preserve ByteBuf ownership, cancel timers/tasks on all exit paths, never block the EventLoop, and test both **dynamic removal** and **connection close**.

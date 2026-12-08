@@ -1,630 +1,630 @@
-# TLS certificate: cách trình duyệt xác minh danh tính máy chủ
+# TLS Certificates: How Browsers Verify Server Identity
 
-## 1. TLS certificate là gì?
+## 1. What Is a TLS Certificate?
 
-Khi người dùng mở một website qua HTTPS, trình duyệt cần xác minh rằng đầu bên kia của kết nối thực sự đại diện cho hostname mà người dùng định truy cập. **TLS certificate** (chứng chỉ TLS) là một phần của cơ chế xác minh đó. Chứng chỉ X.509 thường chứa public key, danh tính máy chủ, thời hạn hiệu lực và chữ ký số của một Certificate Authority (CA).
+When a user opens a website over HTTPS, the browser needs to verify that the other end of the connection truly represents the hostname the user intended to access. A **TLS certificate** is part of that verification mechanism. An X.509 certificate typically contains a public key, server identity, validity period, and the digital signature of a Certificate Authority (CA).
 
-Ví dụ, người dùng truy cập:
+For example, a user accesses:
 
 ~~~text
 https://shop.example.test
 ~~~
 
-Máy chủ gửi chứng chỉ có Subject Alternative Name (SAN) chứa tên `shop.example.test`. Browser kiểm tra chứng chỉ, chuỗi CA và hostname trước khi chấp nhận kết nối TLS. Nếu các kiểm tra phù hợp, TLS handshake tiếp tục hoàn tất để hai bên thiết lập khóa phiên và bảo vệ dữ liệu truyền đi.
+The server sends a certificate whose Subject Alternative Name (SAN) contains `shop.example.test`. The browser verifies the certificate, CA chain, and hostname before accepting the TLS connection. If the checks pass, the TLS handshake proceeds to completion so both parties establish session keys and protect data in transit.
 
-Chứng chỉ không phải là “mã hóa HTTPS” tự thân. Nó giúp xác thực danh tính và cung cấp public key hoặc thông tin cần thiết cho quá trình bắt tay. TLS handshake sử dụng các thuật toán mật mã để thiết lập khóa phiên; dữ liệu ứng dụng sau đó được bảo vệ bằng mã hóa đối xứng và cơ chế toàn vẹn phù hợp với TLS version/cipher suite.
+A certificate is not "HTTPS encryption" itself. It helps authenticate identity and provides the public key or information needed during the handshake. The TLS handshake uses cryptographic algorithms to establish session keys; application data is then protected using symmetric encryption and integrity mechanisms appropriate for the TLS version/cipher suite.
 
-Trong browser security, TLS certificate quan trọng vì cookie, thông tin đăng nhập, session, API request và nội dung ứng dụng đều phụ thuộc vào việc kết nối HTTPS tới đúng máy chủ. HSTS có thể buộc browser chỉ dùng HTTPS, nhưng HSTS không sửa một chứng chỉ sai hoặc hết hạn. Certificate validation và TLS configuration vẫn phải chính xác.
+In browser security, TLS certificates are critical because cookies, credentials, sessions, API requests, and application content all depend on connecting via HTTPS to the right server. HSTS can force the browser to use HTTPS only, but HSTS cannot fix a wrong or expired certificate. Proper certificate validation and TLS configuration remain essential.
 
-Bài học thuộc chương **HSTS và TLS** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Module phân tích ranh giới bảo mật giữa browser, origin, cookie và ứng dụng web, bao gồm Same-Origin Policy, CORS, XSS, CSRF, clickjacking, CSP và security headers. Bài này tập trung vào PKI, X.509, certificate chain, hostname verification, vòng đời chứng chỉ và cách browser xử lý lỗi chứng chỉ.
+This lesson belongs to the **HSTS and TLS** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. The module analyzes security boundaries between the browser, origins, cookies, and web applications, including the Same-Origin Policy, CORS, XSS, CSRF, clickjacking, CSP, and security headers. This lesson focuses on PKI, X.509, certificate chains, hostname verification, certificate lifecycle, and how browsers handle certificate errors.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích chứng chỉ X.509 và vai trò của public key, danh tính, thời hạn và chữ ký CA.
-2. Mô tả PKI, trust store, root CA, intermediate CA và certificate chain.
-3. Giải thích browser xác minh hostname bằng SAN và vì sao CN không nên được dùng thay SAN.
-4. Nhận diện lỗi hostname mismatch, hết hạn, chưa có hiệu lực, chain không tin cậy và usage không phù hợp.
-5. Phân biệt server certificate với client certificate trong mutual TLS (mTLS).
-6. Hiểu TLS handshake xác minh quyền sở hữu private key và thiết lập khóa phiên.
-7. Nêu vai trò và giới hạn của OCSP, CRL, OCSP stapling và Certificate Transparency.
-8. Thiết kế quy trình cấp, triển khai, gia hạn và xoay vòng certificate/private key.
-9. Hiểu mối liên hệ giữa TLS certificate và HSTS.
-10. Điều tra lỗi chứng chỉ bằng browser DevTools và công cụ dòng lệnh.
+1. Explain X.509 certificates and the roles of the public key, identity, validity period, and CA signature.
+2. Describe PKI, trust stores, root CAs, intermediate CAs, and certificate chains.
+3. Explain how browsers verify hostnames using SAN and why CN should not be used instead of SAN.
+4. Identify hostname mismatch, expiration, not-yet-valid, untrusted chain, and improper usage errors.
+5. Distinguish server certificates from client certificates in mutual TLS (mTLS).
+6. Understand how the TLS handshake verifies private key possession and establishes session keys.
+7. State the roles and limitations of OCSP, CRL, OCSP stapling, and Certificate Transparency.
+8. Design workflows for issuing, deploying, renewing, and rotating certificates/private keys.
+9. Understand the relationship between TLS certificates and HSTS.
+10. Troubleshoot certificate errors using browser DevTools and command-line tools.
 
-## 2. Chứng chỉ X.509 chứa những gì?
+## 2. What Does an X.509 Certificate Contain?
 
-X.509 là định dạng chứng chỉ số được dùng rộng rãi trong TLS. Chứng chỉ được CA ký số để bên kiểm tra có thể xác minh rằng các trường trong chứng chỉ không bị sửa đổi và chữ ký được tạo bởi khóa của CA tương ứng.
+X.509 is the digital certificate format widely used in TLS. A certificate is digitally signed by a CA so a verifier can confirm that the certificate's fields have not been tampered with and that the signature was created by the corresponding CA key.
 
-Một chứng chỉ máy chủ thường có những thành phần quan trọng:
+A server certificate typically contains these important fields/extensions:
 
-| Trường/extension | Vai trò |
+| Field/Extension | Role |
 | --- | --- |
-| Subject | Danh tính chủ thể theo cấu trúc X.509; không nên chỉ dựa vào CN để xác minh hostname. |
-| Subject Alternative Name (SAN) | Danh sách DNS name hoặc IP address mà chứng chỉ đại diện. |
-| Subject Public Key Info | Public key và thuật toán khóa của chủ thể. |
-| Issuer | CA đã ký chứng chỉ này. |
-| Serial Number | Số định danh chứng chỉ trong phạm vi issuer. |
-| Not Before / Not After | Khoảng thời gian chứng chỉ có hiệu lực. |
-| Basic Constraints | Cho biết chứng chỉ có được phép làm CA hay không và giới hạn path length nếu có. |
-| Key Usage | Giới hạn mục đích sử dụng khóa, ví dụ digitalSignature hoặc keyCertSign. |
-| Extended Key Usage (EKU) | Mục đích sử dụng mở rộng, ví dụ TLS Web Server Authentication. |
-| Signature Algorithm | Thuật toán CA dùng để ký chứng chỉ. |
+| Subject | Subject identity in X.509 structure; should not rely solely on CN for hostname verification. |
+| Subject Alternative Name (SAN) | List of DNS names or IP addresses that the certificate represents. |
+| Subject Public Key Info | Subject's public key and key algorithm. |
+| Issuer | The CA that signed this certificate. |
+| Serial Number | Certificate identifier within the issuer's scope. |
+| Not Before / Not After | Time interval during which the certificate is valid. |
+| Basic Constraints | Indicates whether the certificate is permitted to act as a CA and any path length limit. |
+| Key Usage | Restricts key purposes, such as `digitalSignature` or `keyCertSign`. |
+| Extended Key Usage (EKU) | Extended intended usages, such as TLS Web Server Authentication. |
+| Signature Algorithm | Algorithm used by the CA to sign the certificate. |
 
-Không phải mọi chứng chỉ đều có mọi extension hoặc mọi trường đều có cùng ý nghĩa trong từng loại chứng chỉ. Browser và TLS stack kiểm tra các extension liên quan theo profile và policy của chúng.
+Not every certificate contains every extension, nor do all fields carry the same meaning across certificate types. Browsers and TLS stacks check relevant extensions according to their profiles and policies.
 
-### 2.1. Public key và private key
+### 2.1. Public Key and Private Key
 
-Cặp khóa bất đối xứng gồm:
+An asymmetric key pair consists of:
 
-- **Private key:** phải được giữ bí mật bởi chủ thể hoặc hạ tầng quản lý khóa.
-- **Public key:** được đưa vào certificate để bên khác sử dụng trong quá trình xác minh hoặc thiết lập bảo mật.
+- **Private key:** must be kept secret by the subject or key management infrastructure.
+- **Public key:** placed inside the certificate for other parties to use during verification or security establishment.
 
-CA ký chứng chỉ bằng private key của CA. Browser dùng public key tương ứng trong certificate chain để xác minh chữ ký.
+The CA signs the certificate with the CA's private key. The browser uses the corresponding public key in the certificate chain to verify the signature.
 
-Máy chủ cần chứng minh đang sở hữu private key tương ứng với public key trong certificate. Trong TLS hiện đại, thông điệp CertificateVerify chứng minh quyền sở hữu khóa theo transcript của handshake. Private key không được gửi qua mạng trong TLS handshake thông thường.
+The server must prove it possesses the private key corresponding to the public key in the certificate. In modern TLS, the `CertificateVerify` message proves key possession over the handshake transcript. The private key is never sent over the network in a standard TLS handshake.
 
-### 2.2. Chứng chỉ không chứa private key máy chủ
+### 2.2. Certificates Do Not Contain the Server's Private Key
 
-File certificate công khai thường có thể được gửi cho mọi client. Private key là tài sản nhạy cảm và phải được lưu riêng, giới hạn quyền đọc, backup và rotation phù hợp.
+The public certificate file can generally be sent to any client. The private key is a sensitive asset and must be stored separately with restricted read permissions, secure backups, and proper rotation.
 
-Nếu private key bị lộ, kẻ tấn công có thể giả mạo máy chủ trong những điều kiện liên quan đến certificate/key đó cho tới khi key/certificate bị thay thế và các cơ chế phát hiện/thu hồi có hiệu lực. Chỉ thay file certificate mà tiếp tục dùng private key đã lộ không giải quyết được vấn đề.
+If the private key is compromised, an attacker can impersonate the server under conditions tied to that certificate/key until the key/certificate is replaced and detection/revocation mechanisms take effect. Simply replacing the certificate file while continuing to use a compromised private key does not solve the problem.
 
-## 3. PKI và mô hình tin cậy CA
+## 3. PKI and the CA Trust Model
 
-**Public Key Infrastructure (PKI)** là hệ thống gồm CA, chứng chỉ, khóa, quy trình cấp/thu hồi và các chính sách xác minh. Browser không mặc định tin mọi chứng chỉ do máy chủ tự gửi. Nó cần xây dựng được một đường dẫn tin cậy từ certificate của máy chủ tới một trust anchor được tin cậy trong môi trường client.
+**Public Key Infrastructure (PKI)** is a system comprising CAs, certificates, keys, issuance/revocation processes, and verification policies. Browsers do not blindly trust any certificate sent by a server. They must construct a trust path from the server's certificate to a trust anchor trusted within the client's environment.
 
-Một chuỗi thường có:
+A chain typically consists of:
 
-1. **Leaf/server certificate:** chứng chỉ cho hostname mà người dùng truy cập.
-2. **Intermediate CA certificate:** CA trung gian ký leaf certificate.
-3. **Root CA certificate:** trust anchor được browser/OS hoặc môi trường quản lý tin cậy.
+1. **Leaf/server certificate:** the certificate for the hostname the user is visiting.
+2. **Intermediate CA certificate:** the intermediate CA that signed the leaf certificate.
+3. **Root CA certificate:** a trust anchor trusted by the browser/OS or managed environment.
 
-Sơ đồ khái quát:
+High-level diagram:
 
 ~~~mermaid
 flowchart TD
     A["Browser trust store"] --> B["Root CA"]
     B --> C["Intermediate CA"]
     C --> D["Leaf certificate: shop.example.test"]
-    D --> E["Public key của máy chủ"]
-    F["TLS handshake"] --> G["Browser xác minh chain và hostname"]
+    D --> E["Server public key"]
+    F["TLS handshake"] --> G["Browser verifies chain and hostname"]
     E --> G
 ~~~
 
-Root CA thường tự ký và được cài sẵn trong trust store; server thông thường gửi leaf certificate và các intermediate cần thiết. Server thường không cần gửi root certificate vì client đã có trust anchor hoặc tự xây dựng path phù hợp.
+A Root CA is typically self-signed and pre-installed in the trust store; the server normally sends the leaf certificate and required intermediates. Servers usually do not need to send the root certificate because the client already has the trust anchor or constructs an appropriate path.
 
-### 3.1. Root CA và trust store
+### 3.1. Root CA and Trust Store
 
-Trust store là tập trust anchor được môi trường client chấp nhận. Tùy browser, hệ điều hành và chính sách tổ chức, trust store có thể do browser quản lý riêng, dùng chung OS hoặc được bổ sung bởi enterprise policy.
+The trust store is the set of trust anchors accepted by the client environment. Depending on the browser, operating system, and organizational policy, the trust store may be managed independently by the browser, shared with the OS, or augmented by enterprise policy.
 
-Điều này giải thích vì sao cùng một server có thể được tin trên máy này nhưng không được tin trên máy khác: trust store, thời gian hệ thống, proxy TLS inspection hoặc policy nội bộ có thể khác nhau.
+This explains why the same server may be trusted on one machine and untrusted on another: trust stores, system clocks, TLS inspection proxies, or internal policies may differ.
 
-Không cài một root CA lạ chỉ để làm biến mất cảnh báo trên máy cá nhân. Cài root CA đồng nghĩa cho phép CA đó có thể ký chứng chỉ được hệ thống tin cậy trong phạm vi policy của trust store. Chỉ cài CA nội bộ theo quy trình quản trị được xác minh.
+Never install an unfamiliar root CA merely to make a warning disappear on a personal machine. Installing a root CA allows that CA to sign certificates trusted by the system within the trust store's policy scope. Only install internal CAs through a verified administrative process.
 
-### 3.2. Intermediate CA
+### 3.2. Intermediate CAs
 
-Intermediate CA giúp root key không phải trực tiếp ký mọi chứng chỉ máy chủ. Root CA ký intermediate; intermediate ký leaf certificate. Intermediate có thể bị thu hồi hoặc thay thế mà không cần thay root trust anchor.
+Intermediate CAs prevent the root key from having to directly sign every server certificate. The Root CA signs the intermediate; the intermediate signs leaf certificates. An intermediate can be revoked or replaced without changing the root trust anchor.
 
-Server cần cấu hình gửi đúng intermediate chain. Nếu thiếu intermediate, một số client có thể tự tìm được đường dẫn khác, nhưng client khác sẽ báo lỗi chain không hoàn chỉnh. Không dựa vào cache của browser để che lỗi triển khai.
+The server must be configured to send the proper intermediate chain. If an intermediate is missing, some clients may locate an alternate path automatically, while other clients will report an incomplete chain error. Never rely on browser caching to mask deployment errors.
 
-### 3.3. Path building và chain validation
+### 3.3. Path Building and Chain Validation
 
-Browser/TLS stack xây dựng một certificate path phù hợp từ leaf tới trust anchor. Quá trình này kiểm tra chữ ký, thời hạn, constraints, usage và policy liên quan. Có thể tồn tại nhiều đường dẫn hợp lệ tùy cross-signing, trust store và chứng chỉ có sẵn.
+The browser/TLS stack builds a suitable certificate path from the leaf to a trust anchor. This process verifies signatures, validity periods, constraints, usages, and relevant policies. Multiple valid paths may exist depending on cross-signing, the trust store, and available certificates.
 
-Vì vậy, chain mà server gửi và chain mà client cuối cùng xây dựng không phải lúc nào cũng giống hệt nhau. Khi debug, cần xem cả chain server gửi và kết quả validation trên client mục tiêu.
+Consequently, the chain sent by the server and the chain ultimately constructed by the client are not always identical. When debugging, inspect both the chain sent by the server and the validation result on the target client.
 
-## 4. Hostname verification và Subject Alternative Name
+## 4. Hostname Verification and Subject Alternative Name
 
-Một chứng chỉ có chain tin cậy vẫn có thể không hợp lệ cho website nếu hostname không khớp.
+A certificate with a trusted chain can still be invalid for a website if the hostname does not match.
 
-Ví dụ người dùng truy cập:
+For example, a user visits:
 
 ~~~text
 https://shop.example.test
 ~~~
 
-Leaf certificate cần chứa DNS name phù hợp trong Subject Alternative Name (SAN). Browser xác minh hostname được yêu cầu với SAN theo quy tắc hostname verification.
+The leaf certificate must contain the matching DNS name in the Subject Alternative Name (SAN). The browser verifies the requested hostname against the SAN according to hostname verification rules.
 
-### 4.1. SAN là nơi khai báo danh tính DNS/IP
+### 4.1. SAN Is Where DNS/IP Identities Are Declared
 
-SAN có thể chứa:
+SAN can contain:
 
-- DNS name như `shop.example.test`.
-- IP address nếu chứng chỉ được cấp cho truy cập bằng IP.
-- Các loại GeneralName khác cho những ứng dụng phù hợp.
+- DNS names such as `shop.example.test`.
+- IP addresses if the certificate is issued for access by IP.
+- Other `GeneralName` types for appropriate applications.
 
-Nếu truy cập bằng IP address, một SAN kiểu DNS chứa chuỗi biểu diễn IP không tương đương SAN kiểu iPAddress. Certificate cần đúng loại SAN cho cách client truy cập.
+When accessing by IP address, a DNS-type SAN containing an IP string is not equivalent to an `iPAddress`-type SAN. The certificate must have the correct SAN type for how clients connect.
 
-Các browser hiện đại yêu cầu SAN cho xác minh danh tính máy chủ; không nên dựa vào Common Name (CN) trong Subject như fallback. Khi cấp chứng chỉ mới, luôn khai báo đầy đủ DNS/IP name cần phục vụ trong SAN.
+Modern browsers require SAN for server identity verification; do not rely on the Common Name (CN) in the Subject as a fallback. When issuing new certificates, always declare all DNS/IP names to be served in the SAN.
 
-### 4.2. Wildcard certificate
+### 4.2. Wildcard Certificates
 
-Một wildcard SAN phổ biến:
+A common wildcard SAN:
 
 ~~~text
 *.example.test
 ~~~
 
-Wildcard này thường khớp một label ở vị trí trái, ví dụ:
+This wildcard typically matches a single leftmost label, for example:
 
 ~~~text
 shop.example.test
 api.example.test
 ~~~
 
-Nó không khớp:
+It does not match:
 
 ~~~text
 example.test
 deep.shop.example.test
 ~~~
 
-Nếu cần apex domain example.test và các subdomain cấp một, khai báo cả `example.test` và `*.example.test`. Không giả định wildcard bao phủ mọi cấp subdomain.
+If both the apex domain `example.test` and single-level subdomains are needed, include both `example.test` and `*.example.test`. Never assume a wildcard covers arbitrary subdomain levels.
 
-Wildcard certificate giảm số lượng chứng chỉ cần quản lý nhưng tăng phạm vi ảnh hưởng nếu private key bị lộ. Một khóa wildcard có thể ảnh hưởng nhiều hostname cùng phạm vi. Với hệ thống nhạy cảm hoặc nhiều tenant, cân nhắc chứng chỉ riêng và quản lý khóa tách biệt.
+Wildcard certificates reduce the number of certificates to manage but increase the blast radius if the private key is compromised. A wildcard key can affect many hostnames within its scope. For sensitive or multi-tenant systems, consider dedicated certificates and isolated key management.
 
-### 4.3. Hostname mismatch
+### 4.3. Hostname Mismatch
 
-Lỗi có thể xảy ra khi:
+Errors can occur when:
 
-- Chứng chỉ chỉ có www.example.test nhưng người dùng truy cập example.test.
-- CDN trả certificate của một virtual host khác.
-- Load balancer chọn sai certificate theo SNI.
-- Ứng dụng truy cập bằng IP nhưng certificate chỉ có DNS SAN.
-- Wildcard không khớp nhiều cấp subdomain.
-- Reverse proxy hoặc staging route dùng hostname khác dự kiến.
+- The certificate only lists `www.example.com` (or `www.example.test`), while the user visits the bare domain `example.test`.
+- A CDN returns the certificate of another virtual host.
+- A load balancer selects the wrong certificate based on SNI.
+- The application is accessed by IP while the certificate only has DNS SANs.
+- A wildcard does not match multi-level subdomains.
+- A reverse proxy or staging route uses a different hostname than expected.
 
-Không khắc phục hostname mismatch bằng cách tắt kiểm tra certificate ở client. Sửa certificate, DNS, SNI hoặc URL để chúng khớp.
+Never resolve hostname mismatch by disabling certificate checks on the client. Fix the certificate, DNS, SNI, or URL so they match.
 
-## 5. Thời hạn hiệu lực và thời gian hệ thống
+## 5. Validity Period and System Time
 
-Certificate có Not Before và Not After. Client kiểm tra thời gian hiện tại có nằm trong khoảng hiệu lực hay không.
+Certificates specify `Not Before` and `Not After`. The client checks whether the current time falls within the validity window.
 
-Các lỗi thường gặp:
+Common errors:
 
-- Certificate đã hết hạn.
-- Certificate chưa đến Not Before.
-- Đồng hồ máy khách sai.
-- Server triển khai nhầm certificate cũ.
-- Một node trong cụm đã gia hạn nhưng node khác vẫn phục vụ certificate cũ.
+- The certificate has expired.
+- The certificate has not yet reached `Not Before`.
+- The client machine's clock is wrong.
+- The server accidentally deployed an old certificate.
+- One node in a cluster renewed while another node still serves the old certificate.
 
-### 5.1. Gia hạn trước khi hết hạn
+### 5.1. Renew Before Expiration
 
-Không chờ tới ngày cuối cùng mới gia hạn. Quy trình tự động nên:
+Do not wait until the final day to renew. Automated workflows should:
 
-1. Theo dõi ngày hết hạn của mọi hostname và certificate.
-2. Gia hạn trước một khoảng đệm đủ để xử lý lỗi.
-3. Kiểm tra SAN, issuer, chain và thời hạn của certificate mới.
-4. Triển khai đồng bộ lên mọi edge, load balancer và origin server.
-5. Kiểm tra handshake từ bên ngoài sau deploy.
-6. Cảnh báo nếu một node còn phục vụ certificate cũ.
+1. Monitor expiration dates across all hostnames and certificates.
+2. Renew with enough buffer to handle failures.
+3. Verify the SANs, issuer, chain, and validity dates of the new certificate.
+4. Deploy consistently across all edge nodes, load balancers, and origin servers.
+5. Verify the handshake externally after deployment.
+6. Alert if any node continues serving an old certificate.
 
-Việc gia hạn thành công ở CA không đồng nghĩa certificate mới đã được cài trên toàn bộ hạ tầng.
+Successful renewal at the CA does not mean the new certificate is installed across all infrastructure.
 
-### 5.2. Đồng hồ hệ thống
+### 5.2. System Clocks
 
-Thời gian sai có thể làm certificate hợp lệ bị coi là chưa có hiệu lực hoặc đã hết hạn. Đảm bảo máy chủ, proxy và client đồng bộ thời gian bằng nguồn đáng tin cậy. Khi gặp lỗi thời hạn bất thường, kiểm tra đồng hồ và timezone trước khi kết luận CA cấp sai.
+Incorrect time can cause a valid certificate to appear not yet valid or expired. Ensure servers, proxies, and clients synchronize time using reliable sources. When encountering unexpected validity errors, check clocks and time zones before concluding the CA issued it incorrectly.
 
-## 6. Key Usage và Extended Key Usage
+## 6. Key Usage and Extended Key Usage
 
-Certificate có thể được ký đúng và hostname khớp nhưng vẫn không phù hợp mục đích sử dụng.
+A certificate can be validly signed with a matching hostname and still be unsuitable for the intended purpose.
 
 ### 6.1. Key Usage
 
-Key Usage giới hạn các phép dùng khóa. Ví dụ, certificate CA thường cần keyCertSign để ký certificate khác; certificate máy chủ TLS thường cần digitalSignature tùy thuật toán và profile.
+Key Usage restricts cryptographic operations on the key. For example, a CA certificate typically needs `keyCertSign` to sign other certificates; a TLS server certificate typically needs `digitalSignature` depending on the algorithm and profile.
 
-Không dùng certificate CA như certificate leaf cho website. Basic Constraints và Key Usage giúp browser/TLS stack phân biệt vai trò certificate trong chain.
+Do not use a CA certificate as a website leaf certificate. Basic Constraints and Key Usage help the browser/TLS stack distinguish certificate roles in the chain.
 
 ### 6.2. Extended Key Usage
 
-EKU chỉ ra mục đích mở rộng. Với server certificate, EKU thường có TLS Web Server Authentication (serverAuth). Một certificate chỉ được cấp cho client authentication hoặc một mục đích khác có thể không được chấp nhận cho website server authentication.
+EKU specifies extended purposes. For server certificates, EKU typically includes TLS Web Server Authentication (`serverAuth`). A certificate issued solely for client authentication or another purpose may be rejected for website server authentication.
 
-Khi tạo certificate nội bộ, kiểm tra template/profile cấp chứng chỉ có EKU phù hợp với TLS server. Không sao chép một profile client certificate cho endpoint HTTPS công khai.
+When creating internal certificates, verify that the issuance template/profile has the proper EKU for a TLS server. Do not reuse a client certificate profile for a public HTTPS endpoint.
 
-## 7. TLS handshake sử dụng certificate như thế nào?
+## 7. How Does the TLS Handshake Use Certificates?
 
-TLS handshake thiết lập tham số bảo mật, xác thực server và tạo khóa phiên. Chi tiết khác nhau giữa TLS 1.2 và TLS 1.3; không nên mô tả một chuỗi message duy nhất cho mọi version.
+The TLS handshake establishes security parameters, authenticates the server, and derives session keys. Details differ between TLS 1.2 and TLS 1.3; do not describe a single message sequence for all versions.
 
-Luồng khái quát của TLS 1.3:
+High-level TLS 1.3 flow:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Browser
     participant S as TLS Server
     C->>S: ClientHello (version, cipher suites, key share, SNI)
-    S->>C: ServerHello (chọn tham số, key share)
+    S->>C: ServerHello (selected parameters, key share)
     S->>C: EncryptedExtensions
     S->>C: Certificate (certificate chain)
     S->>C: CertificateVerify (proof of private key)
     S->>C: Finished
     C->>S: Finished
-    Note over C,S: Hai bên hoàn tất xác thực và dùng traffic keys
+    Note over C,S: Both parties complete authentication and use traffic keys
 ~~~
 
-Ở mức khái quát:
+At a high level:
 
-1. Client và server thương lượng phiên bản TLS, cipher suite và tham số key exchange.
-2. Server gửi certificate chain trong handshake.
-3. Client xác minh certificate chain, hostname, thời hạn, usage và các policy cần thiết.
-4. Client xác minh CertificateVerify để kiểm tra server chứng minh được quyền sở hữu private key tương ứng.
-5. Hai bên xác minh Finished và hoàn tất thiết lập khóa phiên.
-6. Dữ liệu ứng dụng được bảo vệ bằng traffic keys của phiên.
+1. Client and server negotiate the TLS version, cipher suite, and key exchange parameters.
+2. Server sends the certificate chain during the handshake.
+3. Client verifies the certificate chain, hostname, validity period, usage, and required policies.
+4. Client verifies `CertificateVerify` to confirm the server proved possession of the corresponding private key.
+5. Both sides verify `Finished` and finish establishing session keys.
+6. Application data is protected using the session's traffic keys.
 
-Trong TLS 1.3, phần lớn handshake sau ServerHello được mã hóa. TLS 1.2 có trình tự và chi tiết khác; TLS 1.2 có thể dùng các key exchange khác nhau. Certificate không tự chứa khóa phiên và private key server không được truyền cho client.
+In TLS 1.3, most of the handshake after `ServerHello` is encrypted. TLS 1.2 has a different sequence and details and can use different key exchanges. Certificates do not contain session keys, and the server's private key is never transmitted to the client.
 
-### 7.1. SNI và lựa chọn certificate
+### 7.1. SNI and Certificate Selection
 
-Server có thể phục vụ nhiều hostname trên cùng IP. Client thường gửi Server Name Indication (SNI) trong ClientHello để server chọn certificate phù hợp với hostname.
+A server can serve multiple hostnames on the same IP address. The client typically sends Server Name Indication (SNI) in `ClientHello` so the server can pick the certificate matching the hostname.
 
-Nếu cấu hình SNI hoặc virtual host sai, server có thể trả certificate của domain khác và browser báo hostname mismatch. Kiểm tra SNI khi một domain hoạt động nhưng domain khác trên cùng IP bị lỗi.
+If SNI or virtual host configuration is wrong, the server may return another domain's certificate and the browser will report a hostname mismatch. Check SNI when one domain works while another domain on the same IP fails.
 
-### 7.2. CertificateVerify khác chữ ký CA
+### 7.2. CertificateVerify Differs from the CA Signature
 
-Có hai chữ ký/kiểm tra khác nhau cần phân biệt:
+There are two distinct signatures/checks to separate:
 
-- Chữ ký CA trên certificate xác minh certificate được CA phát hành và nội dung không bị sửa.
-- CertificateVerify trong handshake chứng minh server đang nắm private key tương ứng và ràng buộc proof với handshake hiện tại.
+- The CA signature on the certificate verifies that the certificate was issued by the CA and its contents were not altered.
+- `CertificateVerify` during the handshake proves the server holds the corresponding private key and binds that proof to the current handshake.
 
-Chứng chỉ có chữ ký CA hợp lệ nhưng server không sở hữu private key tương ứng thì handshake vẫn không thể hoàn tất xác thực như mong đợi.
+If a certificate has a valid CA signature but the server does not hold the matching private key, the handshake cannot complete authentication as expected.
 
-## 8. Certificate chain trên server
+## 8. Certificate Chains on the Server
 
-Server phải gửi leaf certificate cùng các intermediate certificate cần thiết để client xây dựng chain. Thứ tự thường bắt đầu bằng leaf rồi tới intermediate gần leaf hơn, tiếp tục tới intermediate cao hơn nếu cần.
+The server must send the leaf certificate along with the intermediate certificates required for the client to build a chain. The order usually starts with the leaf, followed by the intermediate closest to the leaf, continuing to higher intermediates if needed.
 
-Một lỗi phổ biến là chỉ cài leaf certificate mà quên intermediate. Kết quả có thể khác nhau giữa client vì một số client đã cache hoặc có khả năng tải intermediate, trong khi client khác không có.
+A common mistake is installing only the leaf certificate and forgetting the intermediates. Behavior may vary across clients because some clients have cached or can fetch intermediates, while others lack them.
 
-### 8.1. Full chain
+### 8.1. Full Chain
 
-Nhiều nền tảng cung cấp file dạng `fullchain.pem` gồm leaf và intermediate certificates. Server thường cần cấu hình đúng file full chain và private key tương ứng theo hướng dẫn của TLS server/load balancer.
+Many platforms provide a file such as `fullchain.pem` containing both the leaf and intermediate certificates. Servers generally need to configure the full-chain file and matching private key according to the TLS server/load balancer documentation.
 
-Không gửi private key trong chain file hoặc vào response HTTP. Bảo vệ file key bằng permission phù hợp, secret manager hoặc hardware-backed key management nếu hệ thống yêu cầu.
+Never include the private key in the chain file or serve it in HTTP responses. Protect key files with appropriate permissions, a secret manager, or hardware-backed key management when required.
 
-### 8.2. Kiểm tra mọi edge/node
+### 8.2. Checking Every Edge/Node
 
-Trong hệ thống có CDN, reverse proxy, load balancer và nhiều origin node, certificate có thể được terminate ở nhiều lớp. Kiểm tra hostname từ góc nhìn client và xác định lớp nào thực sự kết thúc TLS.
+In architectures with CDNs, reverse proxies, load balancers, and multiple origin nodes, TLS may be terminated at multiple layers. Check the hostname from the client's perspective and identify which layer actually terminates TLS.
 
-Sau khi rotate certificate, kiểm tra nhiều điểm phân phối và nhiều vùng mạng. Một edge cũ có thể tiếp tục phục vụ certificate đã hết hạn dù origin đã được cập nhật.
+After rotating a certificate, verify across multiple points of presence and network regions. An older edge node might continue serving an expired certificate even after the origin is updated.
 
-## 9. Certificate Authority và cách cấp chứng chỉ
+## 9. Certificate Authorities and Issuance
 
-CA xác minh quyền kiểm soát tên miền hoặc danh tính theo loại certificate và chính sách cấp phát.
+CAs verify domain control or identity according to the certificate type and issuance policy.
 
-Với domain-validated certificate, CA thường xác minh quyền kiểm soát domain bằng challenge như:
+For domain-validated (DV) certificates, the CA typically verifies domain control via challenges such as:
 
-- DNS-01: tạo TXT record theo yêu cầu.
-- HTTP-01: phục vụ token tại một URL HTTP cụ thể.
-- TLS-ALPN-01: hoàn tất challenge qua TLS/ALPN trong điều kiện được hỗ trợ.
+- DNS-01: creating a required TXT record.
+- HTTP-01: serving a token at a specific HTTP URL.
+- TLS-ALPN-01: completing the challenge over TLS/ALPN where supported.
 
-Các challenge có thể được tự động hóa bằng ACME protocol. Automation giảm thao tác thủ công nhưng phải bảo vệ account key, DNS API credentials và quyền sửa challenge record.
+Challenges can be automated with the ACME protocol. Automation reduces manual effort, but account keys, DNS API credentials, and permissions to edit challenge records must be protected.
 
-### 9.1. Domain Validation không phải kiểm toán doanh nghiệp
+### 9.1. Domain Validation Is Not a Business Audit
 
-DV certificate chứng minh CA đã xác minh quyền kiểm soát domain theo challenge. Nó không có nghĩa CA đã kiểm toán bảo mật ứng dụng, xác minh nội dung website vô hại hoặc bảo đảm doanh nghiệp đáng tin về mọi mặt.
+A DV certificate proves the CA verified domain control via a challenge. It does not mean the CA audited application security, verified that website content is benign, or guaranteed the business is trustworthy in every respect.
 
-Browser trust indicator không thay đánh giá thương hiệu, quyền truy cập hoặc nội dung nghiệp vụ.
+Browser trust indicators do not replace brand verification, access controls, or business content validation.
 
-### 9.2. CAA record
+### 9.2. CAA Records
 
-DNS Certification Authority Authorization (CAA) record cho phép domain chỉ định CA nào được phép cấp certificate theo cơ chế CAA. CAA giúp giảm nguy cơ cấp nhầm từ CA không được domain cho phép, nhưng không thay kiểm soát tài khoản CA, DNS và quy trình cấp certificate.
+A DNS Certification Authority Authorization (CAA) record lets a domain specify which CAs are authorized to issue certificates under the CAA mechanism. CAA helps reduce the risk of misissuance from unauthorized CAs, though it does not replace securing CA accounts, DNS, and certificate issuance workflows.
 
-Cần cấu hình CAA phù hợp với CA và dịch vụ cấp chứng chỉ đang dùng. Kiểm tra thay đổi DNS và thời gian propagation trước khi phụ thuộc vào record mới.
+Configure CAA to match the CAs and certificate issuance services in use. Verify DNS changes and propagation times before relying on new records.
 
-## 10. Thu hồi chứng chỉ: CRL và OCSP
+## 10. Certificate Revocation: CRL and OCSP
 
-Certificate có thể cần bị thu hồi trước ngày hết hạn, ví dụ private key bị lộ, cấp sai hostname hoặc tổ chức không còn kiểm soát domain.
+A certificate may need to be revoked before its expiration date—for instance, if the private key is compromised, the wrong hostname was issued, or the organization no longer controls the domain.
 
-Hai cơ chế truyền thống:
+Two traditional mechanisms:
 
-- **CRL (Certificate Revocation List):** danh sách certificate serial number đã bị thu hồi do CA phát hành.
-- **OCSP (Online Certificate Status Protocol):** client hỏi responder trạng thái của một certificate cụ thể.
+- **CRL (Certificate Revocation List):** a list of revoked certificate serial numbers published by the CA.
+- **OCSP (Online Certificate Status Protocol):** the client queries a responder for the status of a specific certificate.
 
 ### 10.1. OCSP
 
-Client có thể truy vấn OCSP responder để hỏi certificate còn hợp lệ hay đã bị thu hồi. Cách browser thực hiện và xử lý lỗi responder khác nhau theo browser, OS, policy và thời điểm.
+Clients can query an OCSP responder to ask whether a certificate is still valid or revoked. How browsers perform this check and handle responder errors varies by browser, OS, policy, and time.
 
-Không giả định mọi browser luôn gửi OCSP request cho mọi certificate hoặc luôn hard-fail khi responder không truy cập được. Một số hệ thống dùng cơ chế cập nhật trạng thái thu hồi riêng hoặc chính sách soft-fail để tránh làm gián đoạn truy cập diện rộng.
+Do not assume every browser always sends an OCSP request for every certificate or always hard-fails when a responder is unreachable. Some systems use proprietary revocation update mechanisms or soft-fail policies to avoid widespread availability disruptions.
 
-### 10.2. OCSP stapling
+### 10.2. OCSP Stapling
 
-Với OCSP stapling, server lấy một OCSP response đã được CA/responder ký và gửi kèm trong TLS handshake khi phù hợp. Điều này giảm việc từng client phải tự truy vấn responder và có thể cải thiện privacy/latency.
+With OCSP stapling, the server fetches a signed OCSP response from the CA/responder and attaches it during the TLS handshake when appropriate. This reduces the need for individual clients to query the responder directly and can improve privacy/latency.
 
-OCSP stapling không tự bảo đảm certificate không bị thu hồi nếu response hết hạn, thiếu hoặc không hợp lệ. TLS server phải cấu hình cập nhật stapled response và client vẫn kiểm tra chữ ký/thời hạn theo policy.
+OCSP stapling does not by itself guarantee a certificate is unrevoked if the response is expired, missing, or invalid. The TLS server must be configured to refresh stapled responses, and clients still verify signatures/validity per policy.
 
-### 10.3. CRL và giới hạn revocation checking
+### 10.3. CRLs and Limitations of Revocation Checking
 
-CRL có thể lớn và cần được cập nhật/phân phối. Browser có thể sử dụng các cơ chế riêng để phân phối dữ liệu thu hồi hiệu quả hơn. Khi điều tra revocation, cần biết browser/version, trust store và policy đang sử dụng; đừng suy ra chỉ từ việc server có OCSP URL trong certificate.
+CRLs can become large and must be updated/distributed. Browsers may use proprietary mechanisms to distribute revocation data more efficiently. When investigating revocation, identify the browser/version, trust store, and policy in use; do not draw conclusions solely from an OCSP URL inside the certificate.
 
-Nếu private key bị xâm phạm, ưu tiên thu hồi certificate, cấp certificate mới với key mới, triển khai lại và điều tra phạm vi lộ khóa. Chỉ cấp lại certificate dùng cùng private key đã lộ là chưa đủ.
+If a private key is compromised, prioritize revoking the certificate, issuing a new certificate with a new key, redeploying, and investigating the scope of the compromise. Simply reissuing a certificate using the same compromised private key is insufficient.
 
 ## 11. Certificate Transparency
 
-**Certificate Transparency (CT)** là hệ thống log công khai các certificate TLS được phát hành. Log CT giúp domain owner, browser và các hệ thống giám sát phát hiện certificate được cấp mà họ không mong đợi.
+**Certificate Transparency (CT)** is a system of public logs recording issued TLS certificates. CT logs help domain owners, browsers, and monitoring systems detect unexpected certificate issuance.
 
-Một số browser yêu cầu certificate công khai đáp ứng các yêu cầu CT/SCT theo policy của browser. SCT (Signed Certificate Timestamp) là bằng chứng certificate đã được log hoặc được chấp nhận theo cơ chế CT tương ứng.
+Some browsers require public certificates to satisfy CT/SCT requirements per browser policy. An SCT (Signed Certificate Timestamp) is proof that a certificate was logged or accepted under the corresponding CT mechanism.
 
-CT giúp tăng khả năng quan sát việc cấp certificate, nhưng:
+CT improves visibility into certificate issuance, but it:
 
-- Không tự xác minh website có nội dung an toàn.
-- Không thay hostname verification hoặc chain validation.
-- Không tự thu hồi certificate đáng ngờ.
-- Không bảo vệ private key của server.
-- Không bảo đảm mọi loại certificate nội bộ đều xuất hiện trong public log.
+- Does not prove a website's content is safe.
+- Does not replace hostname verification or chain validation.
+- Does not automatically revoke suspicious certificates.
+- Does not protect the server's private key.
+- Does not guarantee every internal certificate appears in public logs.
 
-Domain owner nên giám sát log CT cho domain quan trọng, điều tra certificate lạ và phối hợp CA/hosting provider khi phát hiện cấp phát bất thường.
+Domain owners should monitor CT logs for critical domains, investigate unfamiliar certificates, and coordinate with the CA/hosting provider when anomalous issuance is detected.
 
-## 12. HSTS và TLS certificate
+## 12. HSTS and TLS Certificates
 
-HTTP Strict Transport Security (HSTS) yêu cầu browser dùng HTTPS cho domain đã được ghi nhận HSTS. Header ví dụ:
+HTTP Strict Transport Security (HSTS) instructs the browser to use HTTPS for a domain with a recorded HSTS policy. Example header:
 
 ~~~http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ~~~
 
-HSTS giúp chống downgrade và một số tình huống SSL stripping bằng cách browser tự nâng request HTTP lên HTTPS theo policy đã lưu.
+HSTS helps prevent downgrades and certain SSL stripping scenarios by having the browser automatically upgrade HTTP requests to HTTPS under its stored policy.
 
-Nhưng HSTS không làm certificate sai trở nên hợp lệ.
+However, HSTS does not make a bad certificate valid.
 
-### 12.1. HSTS và certificate error
+### 12.1. HSTS and Certificate Errors
 
-Nếu browser đã biết domain là HSTS, lỗi certificate thường không thể được người dùng bỏ qua bằng cách click tiếp tục như một trang HTTPS thông thường có cảnh báo có thể vượt qua. Điều này là có chủ đích: nếu browser buộc HTTPS, nó phải giữ xác minh danh tính TLS.
+When the browser knows a domain has an HSTS policy (either cached or on the preload list), certificate errors generally cannot be bypassed by clicking through like a typical HTTPS warning page. This is intentional: if the browser enforces HTTPS, it must uphold TLS identity verification.
 
-Nếu certificate hết hạn, sai hostname hoặc chain không tin cậy, cần sửa certificate/server chain. Không hướng dẫn người dùng bỏ qua cảnh báo để đăng nhập.
+If a certificate expires, has the wrong hostname, or has an untrusted chain, fix the certificate/server chain. Never instruct users to bypass warnings to log in.
 
-### 12.2. HSTS không được gửi qua HTTP có thể tin cậy
+### 12.2. HSTS Cannot Be Trusted Over HTTP
 
-Browser chỉ chấp nhận HSTS header qua kết nối bảo mật hợp lệ trong điều kiện chuẩn. Vì vậy, lần truy cập HTTP đầu tiên trước khi browser biết HSTS vẫn có thể có khoảng trống nếu domain chưa được preload hoặc policy chưa được lưu.
+Browsers only accept HSTS headers over a valid secure connection under standard conditions. Therefore, the first HTTP visit before the browser learns HSTS can still have a gap if the domain is not preloaded or the policy is not yet cached.
 
-Preload list có thể giảm khoảng trống first-visit nhưng có yêu cầu triển khai chặt chẽ và quy trình thêm/gỡ riêng. Không bật includeSubDomains hoặc preload khi chưa chắc mọi subdomain đều phục vụ HTTPS với certificate hợp lệ.
+The preload list can close the first-visit gap, but comes with strict deployment requirements and its own addition/removal processes. Do not enable `includeSubDomains` or `preload` until you are certain every subdomain serves HTTPS with a valid certificate.
 
-### 12.3. HSTS không thay certificate management
+### 12.3. HSTS Does Not Replace Certificate Management
 
-HSTS không:
+HSTS does not:
 
-- Cấp hoặc gia hạn certificate.
-- Sửa SAN/hostname mismatch.
-- Bổ sung intermediate bị thiếu.
-- Xác minh private key có được bảo vệ.
-- Thay OCSP/CRL/CT hoặc TLS configuration.
-- Bảo vệ HTTP endpoint của hostname chưa được browser ghi nhận HSTS.
+- Issue or renew certificates.
+- Fix SAN/hostname mismatches.
+- Supply missing intermediates.
+- Verify that private keys are protected.
+- Replace OCSP/CRL/CT or TLS configuration.
+- Protect HTTP endpoints of hostnames for which the browser has not recorded HSTS.
 
-HSTS và certificate lifecycle phải được vận hành cùng nhau.
+HSTS and certificate lifecycle management must be operated together.
 
-## 13. Mutual TLS (mTLS) khác server certificate thông thường
+## 13. How Mutual TLS (mTLS) Differs from Standard Server Certificates
 
-Trong HTTPS thông thường, server trình certificate để browser xác minh danh tính server. Client không nhất thiết phải có certificate.
+In standard HTTPS, the server presents a certificate so the browser can verify the server's identity. The client does not need a certificate.
 
-**Mutual TLS (mTLS)** yêu cầu cả hai phía xác thực bằng certificate theo cấu hình giao thức:
+**Mutual TLS (mTLS)** requires both sides to authenticate with certificates according to protocol configuration:
 
-- Server trình server certificate.
-- Client trình client certificate khi server yêu cầu.
-- Server xác minh client certificate theo trust store/policy của server.
+- The server presents its server certificate.
+- The client presents a client certificate when requested by the server.
+- The server verifies the client certificate against the server's trust store/policy.
 
-mTLS thường được dùng trong service-to-service, API nội bộ, thiết bị hoặc hệ thống doanh nghiệp. Nó không đồng nghĩa mọi người dùng browser đều phải cài client certificate.
+mTLS is commonly used in service-to-service communication, internal APIs, devices, or enterprise systems. It does not imply that all browser users must install client certificates.
 
-Client certificate cần EKU phù hợp với client authentication và được quản lý riêng. Không dùng server certificate làm client identity chỉ vì chúng cùng là X.509.
+Client certificates require an EKU suitable for client authentication and separate management. Do not use a server certificate as a client identity simply because both are X.509.
 
-## 14. Certificate pinning và vì sao cần thận trọng
+## 14. Certificate Pinning and Why Caution Is Needed
 
-Certificate/public key pinning là cách client cố định certificate hoặc public key được mong đợi thay vì chỉ dựa vào trust store công khai. Nó có thể giảm một số rủi ro CA bị xâm phạm nhưng có chi phí vận hành lớn.
+Certificate/public key pinning is a technique where a client fixes an expected certificate or public key instead of relying solely on the public trust store. It can mitigate some risks of CA compromise, at high operational cost.
 
-Nếu pin sai, rotate key không chuẩn bị trước hoặc quên backup pin, ứng dụng có thể mất khả năng kết nối tới server hợp lệ. HTTP Public Key Pinning (HPKP) cho browser đã bị loại bỏ khỏi các browser hiện đại do rủi ro lockout và vận hành.
+If the pin is wrong, keys are rotated without preparation, or backup pins are forgotten, applications can lose connectivity to valid servers. HTTP Public Key Pinning (HPKP) for browsers has been removed from modern browsers due to lockout and operational risks.
 
-Đối với website browser, ưu tiên:
+For browser-facing websites, prioritize:
 
-- TLS configuration tốt.
+- Strong TLS configuration.
 - Certificate Transparency monitoring.
-- CAA phù hợp.
+- Proper CAA configuration.
 - ACME/account security.
-- Private key protection và rotation.
-- HSTS khi đã đáp ứng điều kiện triển khai.
+- Private key protection and rotation.
+- HSTS once deployment prerequisites are met.
 
-Không tự thêm pinning vào browser app nếu không có threat model, backup pin và quy trình rotation/incident response rõ ràng.
+Do not add custom pinning to browser apps without a clear threat model, backup pins, and well-tested rotation/incident response procedures.
 
-## 15. Quản lý private key và rotation
+## 15. Private Key Management and Rotation
 
-Private key thường có rủi ro lớn hơn bản certificate công khai. Các biện pháp vận hành:
+Private keys generally carry greater risk than public certificates. Operational controls:
 
-1. Tạo key trong môi trường kiểm soát; cân nhắc HSM hoặc managed key service cho hệ thống nhạy cảm.
-2. Giới hạn quyền đọc key cho đúng service/account.
-3. Không commit private key vào Git, image container hoặc artifact công khai.
-4. Không gửi key qua chat, ticket hoặc log.
-5. Mã hóa backup và giới hạn người có quyền khôi phục.
-6. Theo dõi quyền truy cập và sự kiện export key.
-7. Có quy trình rotate key và certificate khi hết hạn hoặc nghi ngờ lộ.
-8. Sau rotation, xác minh tất cả edge/node đã dùng key/certificate mới.
+1. Generate keys in a controlled environment; consider an HSM or managed key service for sensitive systems.
+2. Restrict key read permissions to the exact service/account.
+3. Never commit private keys to Git, container images, or public artifacts.
+4. Never send keys via chat, tickets, or logs.
+5. Encrypt backups and restrict restore access.
+6. Monitor access permissions and key export events.
+7. Maintain procedures to rotate keys and certificates on expiration or suspected compromise.
+8. After rotation, verify all edges/nodes are using the new key/certificate.
 
-Nếu nghi private key bị lộ, xử lý như sự cố bảo mật: cô lập nguồn lộ, revoke certificate khi phù hợp, tạo key mới, cấp lại certificate, triển khai và điều tra log. Không chỉ đổi certificate nhưng tiếp tục dùng key cũ.
+If a private key compromise is suspected, treat it as a security incident: isolate the exposure source, revoke the certificate where appropriate, generate a new key, reissue the certificate, deploy, and investigate logs. Replacing only the certificate while keeping the old key is not enough.
 
-## 16. Cấp và gia hạn certificate bằng ACME
+## 16. Issuing and Renewing Certificates with ACME
 
-ACME tự động hóa trao đổi giữa client và CA để tạo account, yêu cầu certificate, chứng minh quyền kiểm soát domain và tải certificate được cấp.
+ACME automates interactions between a client and a CA to create an account, request certificates, prove domain control, and download issued certificates.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Client tạo hoặc sử dụng ACME account.
-2. Client gửi yêu cầu certificate cho các identifier cần thiết.
-3. CA cung cấp challenge.
-4. Client hoàn thành challenge DNS/HTTP/TLS theo loại được hỗ trợ.
-5. CA xác minh quyền kiểm soát domain.
-6. Client tạo Certificate Signing Request (CSR) chứa public key và SAN.
-7. CA cấp certificate.
-8. Client triển khai leaf và intermediate chain cùng private key tương ứng.
-9. Automation theo dõi thời hạn và gia hạn trước khi hết hạn.
+1. The client creates or uses an ACME account.
+2. The client requests a certificate for the required identifiers.
+3. The CA issues challenges.
+4. The client completes the supported DNS/HTTP/TLS challenge.
+5. The CA verifies domain control.
+6. The client creates a Certificate Signing Request (CSR) containing the public key and SANs.
+7. The CA issues the certificate.
+8. The client deploys the leaf and intermediate chain along with the corresponding private key.
+9. Automation monitors expiration and renews before expiry.
 
-Bảo vệ ACME account key và credentials của DNS provider. Với DNS-01, API token có quyền sửa DNS zone cần scope tối thiểu và được lưu trong secret manager. Với HTTP-01, đảm bảo challenge endpoint có thể truy cập đúng và không bị redirect/proxy làm sai.
+Protect the ACME account key and DNS provider credentials. For DNS-01, API tokens permitted to modify DNS zones require least-privilege scoping and storage in a secret manager. For HTTP-01, ensure the challenge endpoint is reachable and not broken by redirects or proxies.
 
-### 16.1. Gia hạn không phải chỉ là chạy lệnh
+### 16.1. Renewal Is More Than Running a Command
 
-Một pipeline tốt cần kiểm tra:
+A solid pipeline checks:
 
-- SAN có đủ hostname production không?
-- Issuer/chain có được client mục tiêu tin cậy không?
-- Certificate có thời hạn mới không?
-- Server đang phục vụ đúng certificate mới không?
-- Private key có khớp public key certificate không?
-- Mọi node/region đã được cập nhật chưa?
-- Health check HTTPS và application flow có hoạt động không?
+- Do the SANs cover all production hostnames?
+- Is the issuer/chain trusted by target clients?
+- Does the certificate have updated validity dates?
+- Is the server actually serving the new certificate?
+- Does the private key match the certificate's public key?
+- Have all nodes/regions been updated?
+- Do HTTPS health checks and application flows succeed?
 
-Tạo cảnh báo ở nhiều mốc trước hạn để có thời gian xử lý lỗi CA, DNS challenge hoặc deploy.
+Configure alerts at multiple intervals before expiration to leave time to resolve CA, DNS challenge, or deployment failures.
 
-## 17. Các lỗi certificate thường gặp trong browser
+## 17. Common Certificate Errors in Browsers
 
-| Lỗi/triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Error / Symptom | Possible Cause | Diagnostic Step |
 | --- | --- | --- |
-| Certificate expired | Not After đã qua | Kiểm tra thời gian và certificate đang phục vụ trên mọi edge. |
-| Certificate not yet valid | Not Before ở tương lai hoặc đồng hồ sai | Kiểm tra client/server time và certificate. |
-| Name mismatch | SAN không khớp hostname truy cập | Kiểm tra URL, SAN, SNI và virtual host. |
-| Unknown issuer | CA không nằm trong trust path của client | Kiểm tra issuer, intermediate, trust store và enterprise proxy. |
-| Incomplete chain | Server thiếu intermediate | Kiểm tra full chain và cấu hình TLS endpoint. |
-| Weak/unsupported algorithm | Key/signature/parameters không đạt policy browser | Cấp certificate mới với thuật toán/kích thước được hỗ trợ. |
-| Wrong EKU/Key Usage | Certificate không dành cho server authentication | Kiểm tra profile cấp phát và extensions. |
-| Revoked certificate | Certificate đã bị thu hồi | Xác minh trạng thái qua trust/revocation policy. |
-| SNI returns wrong certificate | Virtual host hoặc load balancer chọn sai cert | Gửi đúng SNI khi kiểm tra và rà soát listener mapping. |
+| Certificate expired | `Not After` has passed | Check system time and the certificate served across all edges. |
+| Certificate not yet valid | `Not Before` is in the future or clock is wrong | Check client/server time and certificate dates. |
+| Name mismatch | SAN does not match accessed hostname | Check URL, SAN, SNI, and virtual host. |
+| Unknown issuer | CA is not in client's trust path | Check issuer, intermediates, trust store, and enterprise proxy. |
+| Incomplete chain | Server omitted an intermediate | Check full chain and TLS endpoint configuration. |
+| Weak/unsupported algorithm | Key/signature/parameters fail browser policy | Issue a new certificate with supported algorithm/key size. |
+| Wrong EKU/Key Usage | Certificate is not meant for server authentication | Check issuance profile and extensions. |
+| Revoked certificate | Certificate was revoked | Verify status against trust/revocation policy. |
+| SNI returns wrong certificate | Virtual host or load balancer selected wrong cert | Pass proper SNI during testing and review listener mappings. |
 
-Một mã lỗi browser cụ thể có thể gộp nhiều nguyên nhân. Dùng certificate viewer, Security panel và TLS diagnostics để xác định trường hợp thực tế.
+A specific browser error code may group multiple causes. Use the certificate viewer, Security panel, and TLS diagnostics to pinpoint the actual case.
 
-## 18. Điều tra certificate bằng DevTools
+## 18. Investigating Certificates with DevTools
 
-Trong Chrome/Chromium browser, có thể dùng:
+In Chrome/Chromium browsers, you can:
 
-1. Mở trang HTTPS.
-2. Mở DevTools.
-3. Chọn Security panel nếu browser cung cấp.
-4. Xem connection status, certificate và thông tin origin.
-5. Mở certificate details để kiểm tra Subject, SAN, Issuer, validity và chain.
-6. Chọn Network request chính và kiểm tra protocol/remote endpoint khi cần.
-7. Mở Console để xem lỗi TLS/certificate nếu có.
+1. Open the HTTPS page.
+2. Open DevTools.
+3. Select the Security panel if provided by the browser.
+4. Inspect connection status, certificate, and origin details.
+5. Open certificate details to verify Subject, SAN, Issuer, validity, and chain.
+6. Select the main Network request and inspect protocol/remote endpoint if needed.
+7. Open Console to view TLS/certificate errors if any.
 
-Giao diện và tên tab thay đổi theo browser/version. Certificate viewer của browser hoặc hệ điều hành có thể cung cấp chi tiết chain và trust result.
+UI layout and tab names vary by browser/version. The browser's or OS's certificate viewer can provide detailed chain and trust results.
 
-Đừng chỉ kiểm tra trang chủ. Kiểm tra cả API hostname, media CDN, auth domain và subdomain được nhúng vì mỗi hostname có thể phục vụ certificate riêng.
+Do not inspect only the homepage. Also check API hostnames, media CDNs, auth domains, and embedded subdomains because each hostname may serve a separate certificate.
 
-## 19. Thực hành A — Kiểm tra certificate chain bằng OpenSSL
+## 19. Lab A — Inspecting a Certificate Chain with OpenSSL
 
-Trên môi trường test hoặc hostname bạn được phép kiểm tra:
+On a test environment or hostname you are authorized to check:
 
 ~~~bash
 openssl s_client -connect shop.example.test:443 -servername shop.example.test -verify_hostname shop.example.test -showcerts -verify_return_error
 ~~~
 
-Ý nghĩa các tham số:
+Parameter meanings:
 
-- connect chỉ định host và port TCP.
-- servername gửi SNI để server chọn certificate đúng hostname.
-- verify_hostname yêu cầu OpenSSL xác minh hostname với certificate.
-- showcerts hiển thị các certificate server gửi.
-- verify_return_error yêu cầu báo lỗi verify thay vì chỉ tiếp tục hiển thị kết quả.
+- `-connect` specifies the TCP host and port.
+- `-servername` sends SNI so the server picks the certificate for the hostname.
+- `-verify_hostname` asks OpenSSL to verify the hostname against the certificate.
+- `-showcerts` displays the certificates sent by the server.
+- `-verify_return_error` exits with an error on verification failure rather than continuing to display output.
 
-Quan sát certificate leaf, intermediate chain và kết quả verify. Lệnh có thể cần cấu hình CA file/path phù hợp với môi trường OpenSSL. Không dùng tùy chọn bỏ qua verify để kết luận endpoint an toàn.
+Observe the leaf certificate, intermediate chain, and verification outcome. The command may require configuring an appropriate CA file/path for your OpenSSL environment. Never pass flags that skip verification to conclude an endpoint is secure.
 
-## 20. Thực hành B — Kiểm tra SAN, issuer và thời hạn
+## 20. Lab B — Inspecting SAN, Issuer, and Validity Dates
 
-Lấy certificate từ server test:
+Retrieve the certificate from a test server:
 
 ~~~bash
 openssl s_client -connect shop.example.test:443 -servername shop.example.test -showcerts
 ~~~
 
-Có thể lưu leaf certificate vào file PEM trong môi trường lab rồi xem chi tiết:
+You can save the leaf certificate to a PEM file in a lab environment and inspect its details:
 
 ~~~bash
 openssl x509 -in leaf.pem -noout -subject -issuer -dates -text
 ~~~
 
-Lệnh -text hiển thị toàn bộ certificate extensions; đối chiếu:
+The `-text` option displays all certificate extensions; verify:
 
-- DNS SAN có chứa hostname cần truy cập không?
-- Issuer có dẫn tới CA được tin cậy không?
-- Not Before/Not After có phù hợp không?
-- Key Usage/EKU có phù hợp server authentication không?
+- Does the DNS SAN include the hostname to be accessed?
+- Does the Issuer lead to a trusted CA?
+- Are `Not Before` / `Not After` valid?
+- Are Key Usage / EKU appropriate for server authentication?
 
-Không đăng tải file private key. Certificate leaf là dữ liệu công khai nhưng vẫn tránh đưa URL nội bộ hoặc metadata nhạy cảm vào báo cáo công khai.
+Never upload private key files. A leaf certificate is public data, though you should still avoid including internal URLs or sensitive metadata in public reports.
 
-## 21. Thực hành C — So sánh hostname hợp lệ và không hợp lệ
+## 21. Lab C — Comparing Valid and Invalid Hostnames
 
-Trong lab do bạn quản lý, dùng hai hostname:
+In a lab you manage, use two hostnames:
 
 ~~~text
 shop.example.test
 api.example.test
 ~~~
 
-Cấu hình server chỉ có certificate SAN cho shop.example.test. Truy cập cả hai hostname và quan sát:
+Configure the server with a certificate whose SAN covers only `shop.example.test`. Access both hostnames and observe:
 
-- shop.example.test có thể xác minh hostname nếu chain và các điều kiện khác hợp lệ.
-- api.example.test sẽ gặp name mismatch nếu SAN không bao phủ hostname đó.
-- Thay URL sang đúng hostname hoặc cấp certificate có SAN phù hợp sẽ giải quyết lỗi.
+- `shop.example.test` passes hostname verification if the chain and other conditions are valid.
+- `api.example.test` encounters a name mismatch because SAN does not cover that hostname.
+- Switching to the correct URL or issuing a certificate with the appropriate SAN resolves the error.
 
-Không tắt certificate validation ở browser/client để làm bài test qua được.
+Do not disable certificate validation in the browser/client to make a test pass.
 
-## 22. Thực hành D — Quan sát HSTS khi certificate sai
+## 22. Lab D — Observing HSTS with an Invalid Certificate
 
-Trên domain lab đã cấu hình HSTS, thử các tình huống trong môi trường kiểm soát:
+On a lab domain configured with HSTS, test scenarios in a controlled environment:
 
-1. Truy cập HTTPS với certificate hợp lệ.
-2. Ghi nhận HSTS header và trạng thái browser.
-3. Thử phục vụ certificate hết hạn hoặc sai hostname trên staging riêng.
-4. Quan sát browser chặn kết nối và không cho bỏ qua cảnh báo HSTS theo cách thông thường.
-5. Khôi phục certificate hợp lệ và kiểm tra lại.
+1. Access HTTPS with a valid certificate.
+2. Record the HSTS header and browser state.
+3. Temporarily serve an expired or wrong-hostname certificate on an isolated staging host.
+4. Observe that the browser blocks the connection and does not allow bypassing the HSTS warning in the usual way.
+5. Restore the valid certificate and retest.
 
-Không thử thay certificate trên production hoặc domain đang phục vụ người dùng. Bài thực hành chỉ nhằm chứng minh HSTS buộc HTTPS và certificate validation vẫn phải thành công.
+Do not swap certificates on production or user-facing domains. This lab only demonstrates that HSTS enforces HTTPS and certificate validation must still succeed.
 
-## 23. Checklist review TLS certificate
+## 23. TLS Certificate Review Checklist
 
-- [ ] Certificate leaf chứa đầy đủ DNS/IP SAN cho hostname được phục vụ.
-- [ ] Không dựa vào Common Name thay SAN.
-- [ ] Kiểm tra wildcard chỉ khớp đúng phạm vi label dự kiến.
-- [ ] Not Before/Not After còn hiệu lực và đồng hồ hệ thống chính xác.
-- [ ] Issuer chain dẫn tới trust anchor phù hợp.
-- [ ] Server gửi đầy đủ intermediate certificates cần thiết.
-- [ ] Basic Constraints, Key Usage và EKU phù hợp vai trò.
-- [ ] TLS server chứng minh quyền sở hữu private key tương ứng.
-- [ ] Private key được bảo vệ, không commit/log/chia sẻ.
-- [ ] Certificate được triển khai đồng nhất trên CDN, proxy, load balancer và mọi node.
-- [ ] SNI/virtual host trả certificate đúng hostname.
-- [ ] Có automation gia hạn và cảnh báo trước khi hết hạn.
-- [ ] ACME/DNS API credentials được scope tối thiểu.
-- [ ] Có quy trình rotate key và xử lý khi nghi lộ key.
-- [ ] Hiểu OCSP/CRL và không giả định browser luôn hard-fail khi responder lỗi.
-- [ ] Cân nhắc OCSP stapling và kiểm tra trạng thái response.
-- [ ] Giám sát Certificate Transparency và điều tra certificate lạ.
-- [ ] CAA được cấu hình phù hợp với CA được phép cấp.
-- [ ] Không dựa vào pinning cũ hoặc HPKP cho browser.
-- [ ] Phân biệt server certificate và client certificate trong mTLS.
-- [ ] HSTS chỉ được bật khi toàn bộ hostname/subdomain trong phạm vi đều phục vụ HTTPS hợp lệ.
-- [ ] Không hướng dẫn người dùng bỏ qua certificate warning.
-- [ ] Kiểm tra cả website, API, auth, media và các hostname phụ bằng browser/công cụ TLS.
+- [ ] Leaf certificate contains full DNS/IP SANs for all served hostnames.
+- [ ] Not relying on Common Name instead of SAN.
+- [ ] Wildcards verified to match only the intended label scope.
+- [ ] `Not Before` / `Not After` are valid and system clocks are accurate.
+- [ ] Issuer chain resolves to an appropriate trust anchor.
+- [ ] Server sends all required intermediate certificates.
+- [ ] Basic Constraints, Key Usage, and EKU fit the certificate's role.
+- [ ] TLS server proves possession of the corresponding private key.
+- [ ] Private keys are protected and never committed/logged/shared.
+- [ ] Certificates are deployed consistently across CDN, proxies, load balancers, and all nodes.
+- [ ] SNI/virtual hosts return the right certificate for each hostname.
+- [ ] Automated renewal and pre-expiration alerts are configured.
+- [ ] ACME/DNS API credentials are least-privilege scoped.
+- [ ] Key rotation and suspected key-compromise response procedures exist.
+- [ ] OCSP/CRL behavior is understood without assuming browsers always hard-fail on responder errors.
+- [ ] OCSP stapling is considered and response freshness is checked.
+- [ ] Certificate Transparency is monitored and unfamiliar certificates are investigated.
+- [ ] CAA is configured appropriately for authorized CAs.
+- [ ] Not relying on legacy pinning or HPKP for browsers.
+- [ ] Server certificates and client certificates in mTLS are properly separated.
+- [ ] HSTS is enabled only when all hostnames/subdomains in scope serve valid HTTPS.
+- [ ] Users are never instructed to bypass certificate warnings.
+- [ ] Website, API, auth, media, and auxiliary hostnames are tested with browsers and TLS tools.
 
-## 24. Những ngộ nhận thường gặp
+## 24. Common Misconceptions
 
-| Nhận định | Đánh giá | Giải thích |
+| Statement | Assessment | Explanation |
 | --- | --- | --- |
-| “Có certificate là website an toàn.” | **Sai** | Certificate xác minh danh tính/kết nối theo PKI; không kiểm toán ứng dụng hay nội dung. |
-| “Certificate tự mã hóa dữ liệu HTTPS.” | **Sai** | TLS handshake dùng certificate để xác thực; traffic keys bảo vệ dữ liệu phiên. |
-| “Chỉ cần CN khớp hostname.” | **Sai** | Browser hiện đại dựa vào SAN cho hostname verification. |
-| “Wildcard *.example.test khớp cả example.test và mọi cấp subdomain.” | **Sai** | Wildcard thường chỉ khớp một label; apex cần SAN riêng. |
-| “Server phải gửi root CA.” | **Sai** | Client thường đã có trust anchor; server gửi leaf và intermediate cần thiết. |
-| “Chain đúng ở một browser thì đúng mọi browser.” | **Sai** | Trust store, path building và policy có thể khác nhau. |
-| “Certificate hết hạn có thể bỏ qua nếu HSTS bật.” | **Sai** | HSTS buộc HTTPS và certificate validation vẫn phải thành công. |
-| “OCSP luôn được mọi browser truy vấn và hard-fail.” | **Sai** | Cơ chế revocation checking phụ thuộc browser, OS và policy. |
-| “OCSP stapling thay toàn bộ certificate validation.” | **Sai** | Nó chỉ cung cấp trạng thái OCSP; chain, hostname và thời hạn vẫn phải được kiểm tra. |
-| “CT log chứng minh website không độc hại.” | **Sai** | CT tăng khả năng quan sát cấp certificate, không đánh giá nội dung website. |
-| “DV certificate chứng minh doanh nghiệp đã được kiểm toán.” | **Sai** | DV xác minh quyền kiểm soát domain theo challenge. |
-| “mTLS nghĩa là certificate server được gửi hai lần.” | **Sai** | mTLS yêu cầu client cũng xác thực bằng client certificate. |
-| “Thay certificate là đủ khi private key bị lộ.” | **Sai** | Cần tạo key mới, thu hồi certificate cũ và điều tra phạm vi lộ. |
-| “Cài một root CA lạ chỉ ảnh hưởng một website.” | **Sai** | Trust anchor có thể ảnh hưởng xác minh nhiều hostname trong phạm vi trust store. |
-| “HSTS cấp certificate hoặc sửa chain.” | **Sai** | HSTS chỉ buộc browser dùng HTTPS theo policy đã ghi nhận. |
+| “Having a certificate means the website is secure.” | **False** | Certificates authenticate identity/connections under PKI; they do not audit the application or content. |
+| “The certificate itself encrypts HTTPS data.” | **False** | The TLS handshake uses the certificate for authentication; traffic keys protect session data. |
+| “Only CN needs to match the hostname.” | **False** | Modern browsers rely on SAN for hostname verification. |
+| “Wildcard `*.example.test` matches `example.test` and all subdomain levels.” | **False** | Wildcards usually match a single label; apex domains need an explicit SAN. |
+| “The server must send the root CA.” | **False** | Clients normally already have trust anchors; servers send leaf and required intermediates. |
+| “A chain that works in one browser works in all browsers.” | **False** | Trust stores, path building, and policies can differ. |
+| “Expired certificates can be ignored if HSTS is enabled.” | **False** | HSTS forces HTTPS and certificate validation must still pass. |
+| “OCSP is always queried and hard-failed by every browser.” | **False** | Revocation checking depends on the browser, OS, and policy. |
+| “OCSP stapling replaces full certificate validation.” | **False** | It only supplies OCSP status; chain, hostname, and validity must still be checked. |
+| “CT logs prove a website is benign.” | **False** | CT improves visibility into issuance, without evaluating website content. |
+| “A DV certificate proves the business was audited.” | **False** | DV verifies domain control via challenges. |
+| “mTLS means the server certificate is sent twice.” | **False** | mTLS requires the client to authenticate with a client certificate as well. |
+| “Replacing the certificate is enough when a private key leaks.” | **False** | You must generate a new key, revoke the old certificate, and investigate exposure scope. |
+| “Installing an unknown root CA affects only one website.” | **False** | A trust anchor can affect verification for many hostnames within the trust store's scope. |
+| “HSTS issues certificates or fixes chains.” | **False** | HSTS only forces the browser to use HTTPS per stored policy. |
 
-## 25. Tổng kết
+## 25. Summary
 
-TLS certificate là bằng chứng mật mã gắn public key với danh tính máy chủ theo một chuỗi tin cậy PKI. Browser cần xác minh chain, SAN/hostname, thời hạn, constraints và mục đích sử dụng trước khi chấp nhận kết nối. TLS handshake sau đó xác minh server sở hữu private key tương ứng và thiết lập khóa phiên để bảo vệ dữ liệu.
+A TLS certificate is cryptographic evidence binding a public key to a server identity under a PKI trust chain. Browsers must verify the chain, SAN/hostname, validity period, constraints, and intended usage before accepting a connection. The TLS handshake then verifies that the server holds the matching private key and establishes session keys to protect data.
 
-Ba nguyên tắc cần nhớ:
+Three principles to remember:
 
-1. **Xác minh đúng danh tính:** SAN phải khớp hostname, chain phải tới trust anchor đáng tin, thời hạn và Key Usage/EKU phải phù hợp.
-2. **Vận hành cả vòng đời:** bảo vệ private key, triển khai full chain, theo dõi CT/revocation, tự động gia hạn và rotate key khi có sự cố.
-3. **Phối hợp TLS với browser policy:** HSTS buộc HTTPS nhưng không sửa certificate lỗi; mTLS là xác thực hai phía; COOP/CSP và các cơ chế khác bảo vệ những ranh giới riêng.
+1. **Verify identity properly:** SAN must match the hostname, the chain must lead to a trusted anchor, and validity and Key Usage/EKU must be appropriate.
+2. **Manage the entire lifecycle:** protect private keys, deploy full chains, monitor CT/revocation, automate renewal, and rotate keys during incidents.
+3. **Coordinate TLS with browser policies:** HSTS forces HTTPS but does not fix bad certificates; mTLS is two-way authentication; COOP/CSP and other mechanisms protect separate boundaries.
 
-Khi một browser báo lỗi certificate, hãy hỏi: **URL đang dùng hostname nào, SAN có khớp không, server gửi chain nào, trust anchor có được client tin không, certificate còn hiệu lực và đúng usage không, SNI chọn đúng certificate chưa, và HSTS có đang buộc browser từ chối kết nối không?** Trả lời các câu hỏi đó giúp xác định đúng nguyên nhân thay vì bỏ qua cảnh báo bảo mật.
+When a browser reports a certificate error, ask: **Which hostname is the URL using, does the SAN match, which chain did the server send, does the client trust the anchor, is the certificate valid and properly used, did SNI pick the right certificate, and is HSTS forcing the browser to refuse the connection?** Answering those questions pinpoints the root cause instead of bypassing a security warning.

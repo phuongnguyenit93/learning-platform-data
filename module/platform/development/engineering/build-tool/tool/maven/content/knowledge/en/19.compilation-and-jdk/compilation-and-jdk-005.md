@@ -1,88 +1,88 @@
-# Maven Toolchains Plugin và tệp toolchains.xml
+# Maven Toolchains Plugin and toolchains.xml
 
-Một hệ thống Java có thể phải hỗ trợ Java 17 dù máy developer hoặc CI chạy Maven bằng JDK 21. Nếu cứ thay `JAVA_HOME` cho từng dự án hoặc hardcode đường dẫn `javac` trong `pom.xml`, build dễ khác nhau giữa Windows, Linux và CI.
+A Java system may have to support Java 17 even while developer machines or CI run Maven on JDK 21. Changing `JAVA_HOME` per project or hardcoding `javac` paths inside `pom.xml` easily causes builds to diverge across Windows, Linux, and CI.
 
-**Maven Toolchains** tách **JDK chạy chính Maven** khỏi **JDK dùng bởi những plugin hiểu toolchain**, như Compiler, Surefire, Failsafe, Javadoc và một số plugin khác. Dự án yêu cầu một JDK trong POM; từng máy cung cấp vị trí JDK qua `~/.m2/toolchains.xml`, hoặc dùng cơ chế phát hiện JDK của Maven Toolchains Plugin từ phiên bản 3.2.0. Plugin lựa chọn và chia sẻ toolchain với các plugin hỗ trợ. Nó **không cài JDK mới**, **không thay JAVA_HOME của shell**, **không khởi động lại Maven trong một JVM khác** và **không bắt mọi plugin Java tự dùng JDK đã chọn**.
+**Maven Toolchains** decouples the **JDK running Maven itself** from the **JDK used by toolchain-aware plugins**, such as Compiler, Surefire, Failsafe, Javadoc, and several others. The project requests a JDK in the POM; each machine provides JDK locations via `~/.m2/toolchains.xml`, or uses the JDK discovery mechanism introduced in Maven Toolchains Plugin 3.2.0. The plugin selects and shares a toolchain with supporting plugins. It **does not install a new JDK**, **does not alter the shell's `JAVA_HOME`**, **does not restart Maven inside another JVM**, and **does not force every Java plugin to use the selected JDK**.
 
-Bài học này đi từ mô hình, file XML, POM, lệnh CLI, hai cách lựa chọn, tới ví dụ **Java 17 chạy được**, kiểm thử JDK test thực tế, CI và xử lý lỗi.
+This lesson progresses from the conceptual model, XML file, POM, CLI commands, and two selection approaches to a **runnable Java 17 example**, real test JDK verification, CI setup, and troubleshooting.
 
-## 1. Phân biệt Maven runtime JDK, toolchain JDK và Java target
+## 1. Distinguishing Maven runtime JDK, toolchain JDK, and Java target
 
-Ba khái niệm phải được kiểm tra **độc lập**:
+Three concepts must be verified **independently**:
 
-| Khái niệm | Chức năng | Cách quan sát |
+| Concept | Role | How to observe |
 | --- | --- | --- |
-| JDK chạy Maven | JVM thực thi Maven Core và mã Java của Maven plugins | `mvn --version`; `JAVA_HOME`/launcher |
-| JDK toolchain được chọn | Cung cấp `javac`, `java`, `javadoc`... cho plugin **toolchain-aware** | Log Toolchains Plugin, plugin configuration, test runtime |
-| Java target/release | Phiên bản ngôn ngữ, Java API và class-file của artifact | Compiler Plugin `release`, `javap -verbose` |
+| JDK running Maven | JVM executing Maven Core and the Java code of Maven plugins | `mvn --version`; `JAVA_HOME`/launcher |
+| Selected toolchain JDK | Provides `javac`, `java`, `javadoc`, etc. to **toolchain-aware** plugins | Toolchains Plugin logs, plugin configuration, test runtime |
+| Java target/release | Language version, Java API, and class-file level of the artifact | Compiler Plugin `release`, `javap -verbose` |
 
-Ví dụ một build:
+Example build:
 
 ```text
-Maven Core       → chạy bằng JDK 21
-Toolchains       → chọn JDK 17
-Compiler Plugin  → dùng javac JDK 17 và --release 17
-Surefire Plugin  → fork test JVM JDK 17
+Maven Core       → runs on JDK 21
+Toolchains       → selects JDK 17
+Compiler Plugin  → uses JDK 17 javac and --release 17
+Surefire Plugin  → forks a JDK 17 test JVM
 JAR output       → class-file major version 61
-Production       → chạy trên JDK 17 (hoặc bản tương thích hơn)
+Production       → runs on JDK 17 (or a compatible newer version)
 ```
 
-Vì thế **`mvn --version` hiện Java 21 không chứng minh compile cũng chạy JDK 21**. Và ngược lại, `<release>17</release>` chỉ bảo đảm mục tiêu biên dịch tương ứng Java 17 khi compiler hỗ trợ, **không bảo đảm công cụ thực thi là JDK 17**. JDK 21 vẫn có thể tạo bytecode/API Java 17 bằng `--release 17`.
+Therefore, **`mvn --version` showing Java 21 does not prove compilation also ran on JDK 21**. Conversely, `<release>17</release>` only ensures the compilation target aligns with Java 17 when supported by the compiler; it **does not guarantee the executing tool is JDK 17**. JDK 21 can still emit Java 17 bytecode/APIs via `--release 17`.
 
-### 1.1. Toolchains khác Maven Wrapper
+### 1.1. Toolchains vs. Maven Wrapper
 
-Maven Wrapper (`./mvnw`, `mvnw.cmd`) quản lý phiên bản Maven distribution. Toolchains quản lý **JDK/tool được dùng trong build**, không tải Maven distribution và không tự setup JDK. Có thể dùng cả hai: Maven Wrapper pin Maven 3.9.x, CI cung cấp JDK 21 chạy Maven, Toolchains chọn JDK 17 cho compiler/test.
+Maven Wrapper (`./mvnw`, `mvnw.cmd`) manages the Maven distribution version. Toolchains manages the **JDK/tools used during the build**; it neither downloads Maven distributions nor provisions JDKs. Both can be combined: Maven Wrapper pins Maven 3.9.x, CI provides JDK 21 to run Maven, and Toolchains selects JDK 17 for compilation and tests.
 
-### 1.2. Toolchains khác settings.xml
+### 1.2. Toolchains vs. settings.xml
 
-| File | Công dụng |
+| File | Purpose |
 | --- | --- |
-| `pom.xml` | Yêu cầu toolchain, version/plugin executions, source/target/release |
-| `toolchains.xml` | Các JDK đã có trên máy và `jdkHome` tương ứng |
-| `settings.xml` | Repositories, mirrors, proxy, credentials, local repository, profiles |
-| `maven-wrapper.properties` | Maven distribution URL/version của Wrapper |
+| `pom.xml` | Toolchain requirements, plugin versions/executions, source/target/release |
+| `toolchains.xml` | JDKs present on the machine and their corresponding `jdkHome` |
+| `settings.xml` | Repositories, mirrors, proxies, credentials, local repository, profiles |
+| `maven-wrapper.properties` | Maven distribution URL/version for the Wrapper |
 
-Không đặt `<toolchain>` vào `settings.xml`. Đường dẫn JDK cá nhân cũng không nên hardcode vào POM chung.
+Do not put `<toolchain>` inside `settings.xml`. Personal JDK paths should likewise never be hardcoded in a shared POM.
 
-## 2. Toolchains hoạt động trong lifecycle ra sao?
+## 2. How does Toolchains work in the lifecycle?
 
-Một cấu hình tiêu chuẩn có luồng:
+A standard configuration follows this flow:
 
 ```text
-POM yêu cầu JDK [17,18)
+POM requests JDK [17,18)
     |
     v
-maven-toolchains-plugin:toolchain (phase validate)
+maven-toolchains-plugin:toolchain (validate phase)
     |
     v
-Đọc user/global toolchains.xml
+Reads user/global toolchains.xml
     |
-    +-- không có JDK match --> FAIL ở validate
+    +-- no matching JDK --> FAILS in validate
     |
-    +-- có JDK match --> lưu Toolchain trong MavenSession
+    +-- matching JDK found --> stores Toolchain in MavenSession
                              |
                              +-- compiler:compile/testCompile
                              +-- surefire:test, failsafe:integration-test
                              +-- javadoc:javadoc
-                             +-- các goal hỗ trợ toolchain khác
+                             +-- other toolchain-aware goals
 ```
 
-**Maven Core tiếp tục chạy trong JVM ban đầu.** Toolchains Plugin cung cấp cho toolchain-aware plugin một đối tượng có thể truy tìm executable, chẳng hạn `jdkHome/bin/javac`. Đối với plugin **không** hỗ trợ toolchains, không có cam kết nó sẽ dùng JDK đã chọn.
+**Maven Core continues running inside its initial JVM.** Toolchains Plugin supplies toolchain-aware plugins with an object capable of resolving executables such as `jdkHome/bin/javac`. For plugins that **do not** support toolchains, there is no guarantee they will use the selected JDK.
 
-Goal `toolchains:toolchain` mặc định được gắn với phase `validate`, nhưng **cần khai báo execution hoặc gọi goal** để nó chạy. Chỉ việc đặt `~/.m2/toolchains.xml` lên máy không tự làm toàn bộ build đổi JDK.
+The `toolchains:toolchain` goal is bound by default to the `validate` phase, yet **requires an execution declaration or direct goal invocation** to run. Simply placing `~/.m2/toolchains.xml` on a machine does not automatically switch builds to another JDK.
 
-Một số plugin Apache Maven hỗ trợ JDK toolchain từ các version nhất định: Compiler, Surefire, Failsafe, Javadoc, Jarsigner và một số plugin cho Jdeps, Jlink hoặc tạo metadata JAR. Với từng goal/phần chức năng, xem tài liệu **đúng plugin version**. Chẳng hạn JAR Plugin có hỗ trợ liên quan `Build-Jdk-Spec` manifest, không phải một compiler riêng.
+Several Apache Maven plugins support JDK toolchains starting from specific versions: Compiler, Surefire, Failsafe, Javadoc, Jarsigner, and plugins for Jdeps, Jlink, or generating JAR metadata. For each goal or feature, consult the documentation for the **exact plugin version**. For instance, the JAR Plugin has support related to the `Build-Jdk-Spec` manifest attribute, rather than being a separate compiler.
 
-## 3. Cú pháp toolchains.xml và nơi lưu
+## 3. `toolchains.xml` syntax and storage locations
 
-User toolchains file thông dụng:
+Common user toolchains file paths:
 
 ```text
 Linux/macOS:  ~/.m2/toolchains.xml
 Windows:      C:\Users\<username>\.m2\toolchains.xml
 ```
 
-Tệp này mô tả **các công cụ đã cài**; không phải danh sách dependencies hay POM. Ví dụ hoàn chỉnh:
+This file describes **installed tools**; it is not a dependency list or a POM. Complete example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -99,21 +99,21 @@ Tệp này mô tả **các công cụ đã cài**; không phải danh sách depe
 </toolchains>
 ```
 
-Đường dẫn `/opt/jdks/jdk-17` **chỉ minh họa**. Phải thay bằng root JDK 17 **thật** trên máy; root đó cần chứa `bin/java` và `bin/javac`. Trên macOS, đường dẫn JDK thường kết thúc bằng `Contents/Home`; trên Windows có thể là `C:\Java\jdk-17`.
+The `/opt/jdks/jdk-17` path is **illustrative only**. Replace it with a **real** JDK 17 root on the machine; that root must contain `bin/java` and `bin/javac`. On macOS, a JDK path typically ends with `Contents/Home`; on Windows, it might be `C:\Java\jdk-17`.
 
-| Phần tử | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| `<toolchains>` | Root gồm các toolchain entries |
-| `<toolchain>` | Một toolchain có thể được chọn |
-| `<type>jdk</type>` | Loại JDK |
-| `<provides>` | Nhãn đặc tính để so khớp yêu cầu từ POM |
-| `<version>17</version>` | Nhãn version được công bố |
-| `<vendor>temurin</vendor>` | Nhãn nhà cung cấp nếu muốn giới hạn |
-| `<configuration><jdkHome>` | Thư mục gốc JDK hiện có |
+| `<toolchains>` | Root containing toolchain entries |
+| `<toolchain>` | A single selectable toolchain |
+| `<type>jdk</type>` | JDK toolchain type |
+| `<provides>` | Capability labels matched against POM requirements |
+| `<version>17</version>` | Declared version label |
+| `<vendor>temurin</vendor>` | Vendor label if restricting by vendor |
+| `<configuration><jdkHome>` | Existing JDK root directory |
 
-Một `toolchains.xml` có thể khai báo **nhiều JDK**, ví dụ 17 và 21, để nhiều project cùng dùng mà không đổi `JAVA_HOME` liên tục.
+One `toolchains.xml` can declare **multiple JDKs**, such as 17 and 21, allowing different projects to share it without constantly altering `JAVA_HOME`.
 
-### 3.1. Hai entries JDK 17 và 21
+### 3.1. Two entries: JDK 17 and 21
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -141,9 +141,9 @@ Một `toolchains.xml` có thể khai báo **nhiều JDK**, ví dụ 17 và 21, 
 </toolchains>
 ```
 
-Cả hai `jdkHome` trên chỉ là **đường dẫn ví dụ**, cần thay theo máy thật. Phần `vendor` tùy chọn: nó là nhãn để match, không phải một chữ ký đảm bảo JDK đến từ hãng đó. Nếu POM đòi `vendor=temurin` mà user toolchains chỉ khai báo `vendor=azul`, sẽ không match dù đều là Java 17.
+Both `jdkHome` values above are **example paths** and must be replaced for your real machine. The `vendor` element is optional: it is a matching label, not a signature proving the JDK originated from that vendor. If the POM requires `vendor=temurin` while user toolchains declare `vendor=azul`, no match occurs even though both are Java 17.
 
-### 3.2. Cấu hình trên Windows
+### 3.2. Windows configuration
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -160,21 +160,21 @@ Cả hai `jdkHome` trên chỉ là **đường dẫn ví dụ**, cần thay theo
 </toolchains>
 ```
 
-Dấu `\` trong XML text không được escape giống Java string. Nếu root thật có khoảng trắng như `C:\Program Files\Java\...`, có thể đặt đầy đủ đường dẫn trong `<jdkHome>`. Khi truyền file XML bằng CLI, PowerShell cần quote đường dẫn có dấu cách.
+Backslashes `\` in XML text are not escaped like Java strings. If the real root contains spaces like `C:\Program Files\Java\...`, write the full path inside `<jdkHome>`. When passing the XML file path on the CLI, PowerShell requires quoting paths with spaces.
 
-**Cảnh báo:** Với toolchains thủ công, Maven so khớp nhãn trong `<provides>`, không tự xác minh một cách sâu rằng `<version>17</version>` thật sự trùng JDK ở `jdkHome`. Người dùng vẫn phải kiểm tra:
+**Warning:** With manual toolchains, Maven matches the labels in `<provides>` without deeply verifying that `<version>17</version>` truly matches the JDK at `jdkHome`. Users must still check:
 
 ```bash
-# Linux/macOS - thay đường dẫn bằng JDK 17 thực tế
+# Linux/macOS - replace path with actual JDK 17
 /opt/jdks/jdk-17/bin/java -version
 /opt/jdks/jdk-17/bin/javac -version
 ```
 
-`java -version` và `javac -version` phải báo 17. Đừng ghi `version=17` nhưng trỏ `jdkHome` sang JDK 21 rồi nghĩ Maven sẽ đổi công cụ thành Java 17.
+Both `java -version` and `javac -version` must report 17. Do not write `version=17` while pointing `jdkHome` to JDK 21 and expect Maven to convert the tool into Java 17.
 
-## 4. So khớp version và vendor: exact khác range
+## 4. Matching version and vendor: exact vs. range
 
-Trong POM, yêu cầu JDK 17 nên dùng:
+In a POM, requesting JDK 17 should use:
 
 ```xml
 <configuration>
@@ -186,19 +186,19 @@ Trong POM, yêu cầu JDK 17 nên dùng:
 </configuration>
 ```
 
-Đây là **đoạn XML của Maven Toolchains Plugin** theo goal truyền thống.
+This is a **Maven Toolchains Plugin XML snippet** for the traditional goal.
 
-| Yêu cầu version | Ý nghĩa |
+| Version requirement | Meaning |
 | --- | --- |
-| `17` | So khớp **version nhãn** được khai báo, không tự đồng nghĩa với mọi JDK 17.x |
-| `17.0.20` | Chọn nhãn version tương ứng nếu được khai báo y hệt |
-| `[17,18)` | Mọi version thuộc nhánh Java 17, kể cả nhãn `17` hoặc `17.0.20` |
-| `[17,)` | Java 17 **hoặc mới hơn**, có thể chọn JDK 21/25... |
-| `[21,22)` | Nhánh Java 21 |
+| `17` | Matches the declared **version label**, not automatically equivalent to every JDK 17.x |
+| `17.0.20` | Matches a version label declared identically |
+| `[17,18)` | Any version in the Java 17 line, including labels `17` or `17.0.20` |
+| `[17,)` | Java 17 **or newer**, which could pick JDK 21/25... |
+| `[21,22)` | The Java 21 line |
 
-Trong `toolchains.xml` do tool discovery hoặc chương trình khác sinh, version có thể là patch version `17.0.20`, trong khi file người dùng viết tay chỉ khai `17`. **`[17,18)`** linh hoạt hơn `17` khi muốn chấp nhận mọi patch của Java 17.
+In a `toolchains.xml` generated by tool discovery or another program, `<version>` might be a patch version like `17.0.20`, while a hand-written file states `17`. **`[17,18)`** is more flexible than `17` when accepting any Java 17 patch release.
 
-Có thể yêu cầu cả vendor:
+You can also require a vendor:
 
 ```xml
 <configuration>
@@ -211,11 +211,11 @@ Có thể yêu cầu cả vendor:
 </configuration>
 ```
 
-Version và vendor **đều phải khớp**. Ngoài `version`, các token trong `<provides>` là nhãn cho việc matching, không nhất thiết mang semantics kỹ thuật nâng cao. Dùng vendor chỉ khi có policy cụ thể; với nhiều đội dùng các JDK17 distribution đã được test, giới hạn vendor tùy tiện có thể làm giảm portability.
+Both version and vendor **must match**. Aside from `version`, tokens inside `<provides>` act as matching labels rather than carrying deep technical semantics. Only restrict by vendor when mandated by policy; for teams using various tested JDK 17 distributions, arbitrary vendor constraints reduce portability.
 
-## 5. Khai báo Maven Toolchains Plugin trong POM
+## 5. Declaring Maven Toolchains Plugin in the POM
 
-Một cấu hình lựa chọn thủ công ở `<build><plugins>`:
+A manual selection configuration inside `<build><plugins>`:
 
 ```xml
 <plugin>
@@ -241,22 +241,22 @@ Một cấu hình lựa chọn thủ công ở `<build><plugins>`:
 </plugin>
 ```
 
-Các ý chính:
+Key takeaways:
 
-- `<goal>toolchain</goal>` làm plugin **thực thi**, không chỉ được khai báo.
-- `<phase>validate</phase>` chọn toolchain sớm trước compile/test.
-- `<toolchains><jdk><version>` mô tả **yêu cầu**, không chứa đường JDK thật.
-- `toolchains.xml` nằm riêng trên từng máy và cung cấp `jdkHome`.
-- Nếu không tìm được toolchain phù hợp, build **thất bại ở lựa chọn toolchain**, thay vì âm thầm biên dịch sai JDK.
+- `<goal>toolchain</goal>` causes the plugin to **execute**, rather than merely being declared.
+- `<phase>validate</phase>` selects the toolchain early before compilation or testing.
+- `<toolchains><jdk><version>` describes a **requirement**, containing no local JDK path.
+- `toolchains.xml` lives separately on each machine and supplies `jdkHome`.
+- If no matching toolchain is found, the build **fails during toolchain selection** instead of silently compiling with another JDK.
 
-**Đừng chỉ đặt đoạn trên trong `<pluginManagement>` rồi kết luận nó sẽ chạy**. `pluginManagement` quản lý version/configuration cho plugin khi được sử dụng; actual plugin declaration hoặc lifecycle binding mới làm goal thực thi.
+**Do not place the block above solely inside `<pluginManagement>` and expect it to execute.** `pluginManagement` manages plugin version and configuration when used; an actual plugin declaration or lifecycle binding is what triggers execution.
 
-### 5.1. Chọn toolchains file khác bằng -t
+### 5.1. Selecting an alternate toolchains file with -t
 
-Từ Maven 3.3.1, có thể sử dụng `-t`/`--toolchains`:
+Since Maven 3.3.1, you can pass `-t`/`--toolchains`:
 
 ```bash
-# Linux/macOS, thay bằng file thật
+# Linux/macOS, replace with an actual file
 mvn -t /path/to/toolchains.xml -B clean verify
 ```
 
@@ -265,29 +265,29 @@ mvn -t /path/to/toolchains.xml -B clean verify
 mvn.cmd -t "C:\CI\toolchains.xml" -B clean verify
 ```
 
-Theo hướng dẫn Maven, file user mặc định ở `${user.home}/.m2/toolchains.xml`. Tùy chọn `-gt`/`--global-toolchains` chỉ định global toolchains file. Với Maven 4, tên hiện đại là `-it`/`--install-toolchains` cho installation toolchains; `-gt` vẫn có thể xuất hiện nhưng được đánh dấu deprecated.
+Per Maven documentation, the default user file is `${user.home}/.m2/toolchains.xml`. The `-gt`/`--global-toolchains` option specifies the global toolchains file. In Maven 4, the modern flag is `-it`/`--install-toolchains` for installation toolchains; `-gt` may still appear but is deprecated.
 
-Phân biệt:
+Comparison:
 
-| Lệnh | Chọn file |
+| Command | Selects file |
 | --- | --- |
-| `mvn -f path/to/pom.xml` | POM/project |
+| `mvn -f path/to/pom.xml` | POM / project |
 | `mvn -s path/to/settings.xml` | Maven settings |
 | `mvn -t path/to/toolchains.xml` | Maven toolchains |
-| `mvn --version` | Chỉ in Maven runtime/JDK host |
+| `mvn --version` | Only prints Maven runtime / host JDK |
 
-Không dùng `-s` để chọn toolchains, cũng không dùng `-t` để chọn POM.
+Do not use `-s` to select toolchains, and do not use `-t` to select a POM.
 
-## 6. Ví dụ Java 17 hoàn chỉnh: build và unit test bằng JDK17 toolchain
+## 6. Complete Java 17 example: building and unit testing with a JDK 17 toolchain
 
-Bài thực hành có thể chạy trên Maven 3.9.x và JDK17+ đã cài. **Maven có thể chạy bằng JDK21**, nhưng các plugin toolchain-aware sẽ nhận **JDK17** từ `toolchains.xml`. Ta sẽ:
+This lab runs on Maven 3.9.x with JDK 17+ installed. **Maven itself may run on JDK 21**, while toolchain-aware plugins receive **JDK 17** from `toolchains.xml`. We will:
 
-1. Lựa chọn toolchain theo version range `[17,18)`.
-2. Biên dịch code bằng Compiler Plugin 3.13.0 và `release=17`.
-3. Chạy JUnit Jupiter tests với Surefire Plugin 3.5.2, xác minh JVM **thực sự dùng Java 17**.
-4. Đóng JAR và chạy Java main, kiểm tra stdout chính xác.
+1. Select a toolchain using version range `[17,18)`.
+2. Compile code with Compiler Plugin 3.13.0 and `release=17`.
+3. Run JUnit Jupiter tests with Surefire Plugin 3.5.2, verifying the JVM **actually uses Java 17**.
+4. Package the JAR and run the Java main class, checking exact stdout.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory structure
 
 ```text
 jdk-toolchain-demo/
@@ -296,13 +296,13 @@ jdk-toolchain-demo/
     ├── main/java/vn/example/toolchain/App.java
     └── test/java/vn/example/toolchain/AppTest.java
 
-# File ngoài source project:
+# File outside project sources:
 ~/.m2/toolchains.xml
 ```
 
-Dùng toolchains.xml ở mục 3, sửa `jdkHome` cho đúng root JDK 17 có thật. Trên Windows dùng user toolchains file tại `C:\Users\<username>\.m2\toolchains.xml`.
+Use `toolchains.xml` from Section 3, setting `jdkHome` to a real JDK 17 root. On Windows, place the user toolchains file at `C:\Users\<username>\.m2\toolchains.xml`.
 
-### 6.2. POM đầy đủ
+### 6.2. Complete POM
 
 File `jdk-toolchain-demo/pom.xml`:
 
@@ -388,15 +388,15 @@ File `jdk-toolchain-demo/pom.xml`:
 </project>
 ```
 
-Giải thích:
+Explanation:
 
-- Goal Toolchains Plugin được bind vào `validate`.
-- Compiler có hai ràng buộc riêng: **JDK được chọn** và **`release=17`**. Dù compiler dùng JDK17, vẫn nên pin release rõ ràng.
-- Surefire được pin version hỗ trợ JDK toolchain. Theo tài liệu Surefire, khi main toolchain đã được cấu hình, Surefire mặc định dùng nó để khởi chạy test JVM.
-- JUnit Jupiter chỉ ở `test` scope; JAR ứng dụng không cần JUnit trong runtime.
-- Các plugin versions được pin nhằm tránh thay đổi bất ngờ giữa lần build.
+- The Toolchains Plugin goal is bound to `validate`.
+- Compiler has two separate constraints: **selected JDK** and **`release=17`**. Even when compiling with JDK 17, pinning `release` explicitly remains good practice.
+- Surefire is pinned to a version supporting JDK toolchains. Per Surefire documentation, once a main toolchain is configured, Surefire uses it by default to launch the test JVM.
+- JUnit Jupiter is in `test` scope only; the application JAR does not require JUnit at runtime.
+- Plugin versions are pinned to avoid unexpected variations between builds.
 
-### 6.3. Mã Java ứng dụng
+### 6.3. Application Java code
 
 File `src/main/java/vn/example/toolchain/App.java`:
 
@@ -417,9 +417,9 @@ public final class App {
 }
 ```
 
-Dòng in ở đây là literal trong code để có output kiểm chứng ổn định. **Nó không tự phát hiện JDK runtime**; để xác nhận JDK thật sự được chọn, cần log/toolchain/test bên dưới.
+The printed string here is a literal in code for deterministic verification output. **It does not detect the runtime JDK itself**; to confirm which JDK was actually selected, inspect the logs, toolchain, and test below.
 
-### 6.4. JUnit test kiểm tra test JVM
+### 6.4. JUnit test checking the test JVM
 
 File `src/test/java/vn/example/toolchain/AppTest.java`:
 
@@ -443,13 +443,13 @@ class AppTest {
 }
 ```
 
-Test `testsRunOnSelectedJdk` được chạy trong **JVM của Surefire**, có thể khác JVM đang chạy Maven. Test này fail nếu test thực sự chạy JDK21 (và không bị sửa assertion), giúp nhận diện một build không dùng test JDK đúng quy định.
+`testsRunOnSelectedJdk` executes inside **Surefire's JVM**, which can differ from the JVM running Maven. This test fails if tests actually run on JDK 21 (without altering the assertion), helping expose builds that fail to apply the designated test JDK.
 
-Nếu project có cấu hình Surefire `<jdkToolchain>` hoặc `<jvm>` riêng, phải kiểm tra nó có ghi đè session toolchain hay không trước khi kết luận.
+If a project configures Surefire-specific `<jdkToolchain>` or `<jvm>`, verify whether that overrides the session toolchain before drawing conclusions.
 
-### 6.5. Kiểm tra cài JDK và chạy build
+### 6.5. Verify JDK installation and run the build
 
-Từ `jdk-toolchain-demo`:
+From `jdk-toolchain-demo`:
 
 ```bash
 java -version
@@ -458,68 +458,68 @@ mvn -B clean verify
 java -cp target/jdk-toolchain-demo-1.0.0.jar vn.example.toolchain.App
 ```
 
-Điều kiện là file user toolchains ở đúng chỗ, `jdkHome` trỏ tới **JDK 17 thật**, các dependencies/plugins tải được và Maven runtime dùng một JVM phù hợp plugin. Build Maven chạy qua validate, resources, compile, test, package, verify; Surefire chạy hai test rồi JAR được tạo.
+Prerequisites: user toolchains file in place, `jdkHome` pointing to an **actual JDK 17**, dependencies/plugins downloadable, and Maven runtime using a JVM compatible with the plugins. The Maven build progresses through `validate`, `resources`, `compile`, `test`, `package`, and `verify`; Surefire executes the two tests and the JAR is built.
 
-**Stdout chính xác của lệnh `java -cp` cuối cùng** trên một JVM đủ mới (Java17+):
+**Exact stdout of the final `java -cp` command** on a sufficiently new JVM (Java 17+):
 
 ```text
 Toolchains: JDK 17 build OK
 ```
 
-Đây **không phải toàn bộ log Maven**. Log Maven có thêm thông tin toolchain selection, plugin execution, test reports và repository activity.
+This is **not the full Maven log**. Maven logs also include toolchain selection, plugin execution, test reports, and repository activity.
 
-Một lưu ý quan trọng: lệnh `java -cp` **ngoài Maven** dùng lệnh `java` của shell (thường từ `PATH`). Toolchains Plugin không tự thay đổi `JAVA_HOME` của terminal sau build. Nếu shell dùng JDK11, chạy class Java17 có thể báo `UnsupportedClassVersionError`; đó không phải bằng chứng Toolchains Plugin thất bại.
+Important note: running `java -cp` **outside Maven** uses the shell's `java` binary (usually from `PATH`). Toolchains Plugin does not change the terminal's `JAVA_HOME` after the build. If the shell defaults to JDK 11, running Java 17 classes will throw `UnsupportedClassVersionError`; that does not mean Toolchains Plugin failed.
 
-### 6.6. Kiểm tra bytecode Java 17
+### 6.6. Verify Java 17 bytecode
 
-Sau khi build:
+After building:
 
 ```bash
 javap -verbose -classpath target/classes vn.example.toolchain.App
 ```
 
-Tìm dòng:
+Look for the line:
 
 ```text
 major version: 61
 ```
 
-Major version 61 tương ứng class-file Java 17. Lệnh `javap` cũng có thể chạy từ JDK21 để đọc class Java17; không dùng phiên bản của chính `javap` làm bằng chứng compiler đã dùng JDK17.
+Major version 61 corresponds to Java 17 class files. `javap` itself can be invoked from JDK 21 to inspect Java 17 classes; do not use `javap`'s own version as proof that the compiler used JDK 17.
 
-Để xác minh toàn diện, đối chiếu:
+For comprehensive verification, cross-check:
 
-- Log Maven cho biết goal `toolchains:toolchain` chọn JDK/path nào.
-- Compiler Plugin có compile theo toolchain hoặc path `javac` không.
-- Surefire test `java.specification.version` bằng 17.
-- Bytecode main class có major version 61.
-- Java runtime khi triển khai có hỗ trợ class-file Java17.
+- Maven logs showing which JDK/path `toolchains:toolchain` selected.
+- Whether Compiler Plugin compiled using the toolchain or `javac` path.
+- Surefire test checking `java.specification.version` equals `17`.
+- Main class bytecode showing major version 61.
+- Deployment Java runtime supporting Java 17 class files.
 
-## 7. Cơ chế mới từ 3.2.0: JDK discovery và select-jdk-toolchain
+## 7. Newer mechanism since 3.2.0: JDK discovery and select-jdk-toolchain
 
-Maven Toolchains Plugin **3.2.0+** có cơ chế phát hiện JDK cài đặt tự động, dựa trên những đường dẫn quen thuộc và biến môi trường. Mục đích là giảm nhu cầu viết tay `toolchains.xml` ở từng máy.
+Maven Toolchains Plugin **3.2.0+** provides automatic installed-JDK discovery using standard installation paths and environment variables. The aim is to reduce manual `toolchains.xml` authoring on each machine.
 
-Trong Plugin 3.3.0:
+In Plugin 3.3.0:
 
-| Goal | Vai trò |
+| Goal | Role |
 | --- | --- |
-| `toolchains:toolchain` | Dùng yêu cầu POM để chọn từ các toolchains đã khai báo trong `toolchains.xml` |
-| `toolchains:select-jdk-toolchain` | Chọn JDK từ **discovered JDKs và các toolchain đã đăng ký**, theo constraints |
-| `toolchains:display-discovered-jdk-toolchains` | Hiển thị danh sách JDK mà plugin phát hiện |
-| `toolchains:generate-jdk-toolchains-xml` | Sinh nội dung file XML từ danh sách phát hiện để bạn xem/copy |
+| `toolchains:toolchain` | Matches POM requirements against toolchains declared in `toolchains.xml` |
+| `toolchains:select-jdk-toolchain` | Selects a JDK from **discovered JDKs and registered toolchains** matching constraints |
+| `toolchains:display-discovered-jdk-toolchains` | Displays the list of JDKs discovered by the plugin |
+| `toolchains:generate-jdk-toolchains-xml` | Generates XML content from discovered JDKs for review/copying |
 
-Điều này không có nghĩa plugin cài JDK. Nếu không có JDK17 trên máy, **dù discovery hay file thủ công đều không biến máy thành JDK17**.
+This does not mean the plugin installs JDKs. If JDK 17 is absent from the machine, **neither discovery nor a manual file will materialize JDK 17**.
 
-### 7.1. Xem JDK nào được phát hiện
+### 7.1. Inspecting which JDKs are discovered
 
 ```bash
 mvn org.apache.maven.plugins:maven-toolchains-plugin:3.3.0:display-discovered-jdk-toolchains
 ```
 
-Thông tin thường gồm `version`, `runtime.name`/`runtime.version`, `vendor`, `current` (JDK Maven đang dùng), `lts` và `env` (những biến môi trường trỏ đến JDK). Phát hiện là **heuristic**: không bảo đảm tìm được JDK ở mọi vị trí đặc biệt; nếu thiếu, cấu hình file thủ công là lựa chọn đáng tin.
+Output typically lists `version`, `runtime.name`/`runtime.version`, `vendor`, `current` (the JDK Maven is running on), `lts`, and `env` (environment variables pointing to the JDK). Discovery is **heuristic**: it is not guaranteed to find JDKs in unusual locations; if missing, manual XML configuration remains the reliable option.
 
-### 7.2. Cấu hình goal discovery thay thế goal toolchain
+### 7.2. Configuring the discovery goal instead of the toolchain goal
 
-Để dùng discovery cho bài thực hành, **thay thế** đoạn `maven-toolchains-plugin` trong POM ở mục 6.2 bằng đoạn sau (không bind cả hai cơ chế với requirements mâu thuẫn):
+To use discovery in the lab, **replace** the `maven-toolchains-plugin` block in Section 6.2's POM with the following (do not bind both mechanisms with conflicting requirements):
 
 ```xml
 <plugin>
@@ -542,63 +542,63 @@ Thông tin thường gồm `version`, `runtime.name`/`runtime.version`, `vendor`
 </plugin>
 ```
 
-**Khác biệt cú pháp:** goal truyền thống đặt version ở `<toolchains><jdk><version>`, còn goal `select-jdk-toolchain` nhận constraint `<version>` **trực tiếp trong `<configuration>`**. Đó không phải hai thẻ có thể đổi chỗ tùy ý.
+**Syntax difference:** the traditional goal places the version inside `<toolchains><jdk><version>`, whereas `select-jdk-toolchain` takes `<version>` constraint **directly inside `<configuration>`**. The two XML shapes are not interchangeable.
 
-`<useJdk>Never</useJdk>` yêu cầu plugin thực hiện selection ngay cả khi JDK host thỏa constraints, phù hợp khi muốn thấy rõ đường toolchain được chọn. Nếu JDK17 không có trong danh sách discovered hoặc user toolchains, vẫn sẽ không có match.
+`<useJdk>Never</useJdk>` forces the plugin to perform toolchain selection even when the host JDK already satisfies the constraints, which is helpful when you want the selected toolchain path clearly logged. If JDK 17 is missing from discovered JDKs and user toolchains, no match will be found.
 
-### 7.3. Ba giá trị useJdk
+### 7.3. Three values for useJdk
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `IfMatch` (mặc định) | Nếu JDK chạy Maven đã thỏa yêu cầu, có thể **không chọn** toolchain riêng để tiết kiệm overhead |
-| `IfSame` | Tránh chọn toolchain nếu toolchain được lựa chọn chính là runtime JDK hiện tại |
-| `Never` | Luôn chọn một toolchain từ các JDK phù hợp |
+| `IfMatch` (default) | If the JDK running Maven already satisfies the requirement, may **skip selecting** a separate toolchain to save overhead |
+| `IfSame` | Skips selecting a toolchain only if the chosen toolchain is the exact same JDK as the current runtime JDK |
+| `Never` | Always selects a toolchain from matching JDKs |
 
-Nếu Maven đang chạy bằng JDK17 và request `[17,18)`, `IfMatch` có thể không tạo một selection riêng. **Không đồng nghĩa goal bị lỗi**; host JDK đã phù hợp. Nếu Maven chạy JDK21 mà request `[17,18)`, JDK21 không match, goal phải tìm JDK17 khác.
+If Maven runs on JDK 17 and requests `[17,18)`, `IfMatch` may not record a separate selection. **That does not mean the goal failed**; the host JDK already matched. If Maven runs on JDK 21 while requesting `[17,18)`, JDK 21 does not match, so the goal must locate a separate JDK 17.
 
-### 7.4. Các constraints và user properties
+### 7.4. Constraints and user properties
 
-Goal discovery cung cấp những tham số có thể cấu hình qua XML hoặc user property:
+The discovery goal provides parameters configurable via XML or user properties:
 
-- `toolchain.jdk.version`: version hoặc range, chẳng hạn `[17,18)`.
-- `toolchain.jdk.vendor`: tên vendor nhận diện khi discovery.
-- `toolchain.jdk.env`: yêu cầu tương ứng biến môi trường cụ thể như `JAVA17_HOME`.
-- `toolchain.jdk.runtime.name` và `toolchain.jdk.runtime.version`: ràng buộc thông tin runtime.
-- `toolchain.jdk.mode`: chế độ `IfMatch`, `IfSame` hoặc `Never`.
-- `toolchain.jdk.comparator`: thứ tự ưu tiên nếu nhiều JDK match.
-- `toolchain.jdk.discover`: bật/tắt phát hiện JDK.
+- `toolchain.jdk.version`: version or range, e.g., `[17,18)`.
+- `toolchain.jdk.vendor`: recognized vendor name during discovery.
+- `toolchain.jdk.env`: requires matching a specific environment variable such as `JAVA17_HOME`.
+- `toolchain.jdk.runtime.name` and `toolchain.jdk.runtime.version`: runtime metadata constraints.
+- `toolchain.jdk.mode`: `IfMatch`, `IfSame`, or `Never`.
+- `toolchain.jdk.comparator`: preference order when multiple JDKs match.
+- `toolchain.jdk.discover`: enables/disables JDK discovery.
 
-Lệnh minh họa kết hợp goal + build phase trong cùng Maven invocation:
+Example combining the goal and a build phase in one Maven invocation:
 
 ```bash
 mvn org.apache.maven.plugins:maven-toolchains-plugin:3.3.0:select-jdk-toolchain -Dtoolchain.jdk.version="[17,18)" compile
 ```
 
-Dấu quote quanh range giúp tránh shell diễn giải ký tự đặc biệt. Để chọn một JDK được tham chiếu từ biến `JAVA17_HOME`, có thể dùng `-Dtoolchain.jdk.env=JAVA17_HOME` khi biến và JDK tồn tại.
+Quoting the range prevents shells from interpreting special brackets. To pick a JDK referenced by `JAVA17_HOME`, you can pass `-Dtoolchain.jdk.env=JAVA17_HOME` when that variable and JDK exist.
 
-### 7.5. comparator và các JDK phù hợp
+### 7.5. comparator and multiple matching JDKs
 
-Khi constraint cho phép nhiều JDK như `[17,)`, goal discovery có thể chọn theo `comparator`. Giá trị mặc định là:
+When a constraint allows multiple JDKs such as `[17,)`, discovery orders candidates using `comparator`. The default is:
 
 ```text
 lts,current,env,version,vendor
 ```
 
-Các tiêu chí gồm ưu tiên bản LTS, bản đang chạy Maven, bản có environment variable, bản version cao hơn, rồi vendor để ổn định thứ tự. Vì vậy nếu **phải** chạy Java17 chính xác, đừng dùng `[17,)` rồi mong comparator luôn chọn 17; nên request `[17,18)`.
+Criteria prioritize LTS releases, the JDK currently running Maven, JDKs referenced by environment variables, higher versions, and finally vendor for deterministic ordering. Consequently, if you **must** run strictly on Java 17, do not specify `[17,)` and assume `comparator` always picks 17; request `[17,18)`.
 
-### 7.6. Sinh toolchains.xml từ JDK được phát hiện
+### 7.6. Generating toolchains.xml from discovered JDKs
 
 ```bash
 mvn org.apache.maven.plugins:maven-toolchains-plugin:3.3.0:generate-jdk-toolchains-xml
 ```
 
-Goal tạo nội dung XML theo các JDK đã phát hiện để xem/copy. **Không giả định nó tự ghi đè an toàn** `~/.m2/toolchains.xml` cũ. Kiểm tra output rồi quyết định cập nhật file. Plugin có thể cache discovery ở file riêng `~/.m2/discovered-jdk-toolchains-cache.xml` để tăng tốc; file đó **khác** user `toolchains.xml`.
+This goal emits XML content for discovered JDKs to inspect/copy. **Do not assume it safely overwrites** an existing `~/.m2/toolchains.xml`. Inspect the output before updating your file. The plugin may cache discovery results in a separate file `~/.m2/discovered-jdk-toolchains-cache.xml` for speed; that file is **distinct from** user `toolchains.xml`.
 
-Nếu muốn goal discovery **chỉ** xét toolchains do tổ chức đăng ký thay vì heuristic, có thể cấu hình `<discoverToolchains>false</discoverToolchains>` và bảo đảm file `toolchains.xml` đã có entries phù hợp.
+If you want discovery to **only** consider organization-registered toolchains instead of heuristic scanning, set `<discoverToolchains>false</discoverToolchains>` and ensure `toolchains.xml` contains the appropriate entries.
 
-## 8. jdkToolchain của Compiler Plugin: chọn theo plugin, không phải toàn session
+## 8. Compiler Plugin's `jdkToolchain`: plugin-scoped, not session-wide
 
-Ngoài global toolchain được Maven Toolchains Plugin lựa chọn, Compiler Plugin 3.6+ hỗ trợ một **`jdkToolchain` riêng**. Ví dụ trong Compiler Plugin 3.13.0:
+Alongside the global toolchain selected by Maven Toolchains Plugin, Compiler Plugin 3.6+ supports its own **`jdkToolchain`**. Example in Compiler Plugin 3.13.0:
 
 ```xml
 <plugin>
@@ -614,18 +614,18 @@ Ngoài global toolchain được Maven Toolchains Plugin lựa chọn, Compiler 
 </plugin>
 ```
 
-Điều này có thể **ghi đè global session toolchain cho việc compile**, nếu project chủ ý dùng compiler khác các plugin khác. So sánh:
+This can **override the global session toolchain for compilation**, when a project intentionally compiles with a different JDK than other plugins. Comparison:
 
-- `maven-toolchains-plugin`: thiết lập toolchain **dùng chung** cho các plugin biết dùng toolchain.
-- `maven-compiler-plugin/jdkToolchain`: chọn **riêng compiler**.
-- `maven-compiler-plugin/release`: mục tiêu API/bytecode.
-- `JAVA_HOME`: thường chọn JDK **khởi động Maven**, không phải khai báo compiler toolchain.
+- `maven-toolchains-plugin`: establishes a **shared** toolchain for toolchain-aware plugins.
+- `maven-compiler-plugin/jdkToolchain`: selects **for the compiler alone**.
+- `maven-compiler-plugin/release`: API/bytecode target level.
+- `JAVA_HOME`: typically chooses the JDK **launching Maven**, not a compiler toolchain declaration.
 
-**Chỉ đặt compiler-specific jdkToolchain không bảo đảm Surefire/Javadoc sẽ dùng cùng JDK**. Muốn kiểm thử bằng JDK17, vẫn cần session toolchain hoặc cấu hình riêng cho Surefire.
+**Setting only Compiler-specific `jdkToolchain` does not guarantee Surefire or Javadoc will use that same JDK.** To test on JDK 17, you still need a session toolchain or separate Surefire configuration.
 
-### 8.1. Tình huống compile Java17, test Java21
+### 8.1. Scenario: compile on Java 17, test on Java 21
 
-Có thể tạo class Java17 bằng Compiler Toolchain JDK17 rồi chạy tests bằng JDK21 để xác minh tương thích forward. Surefire cũng hỗ trợ `jdkToolchain` riêng, ví dụ:
+You can compile Java 17 classes with a JDK 17 Compiler Toolchain and run tests on JDK 21 to verify forward compatibility. Surefire also supports its own `jdkToolchain`, e.g.:
 
 ```xml
 <configuration>
@@ -635,35 +635,35 @@ Có thể tạo class Java17 bằng Compiler Toolchain JDK17 rồi chạy tests 
 </configuration>
 ```
 
-Đây là **đoạn Surefire configuration**, không phải một POM hoàn chỉnh. Nếu dùng Java21 chạy test, cần sửa test `assertEquals("17", ...)` ở mục 6.4 hoặc xây ma trận test riêng.
+This is a **Surefire configuration snippet**, not a full POM. If running tests on Java 21, adjust the `assertEquals("17", ...)` check in Section 6.4 or build a separate test matrix.
 
-**Điểm quan trọng:** test Java21 thành công **không chứng minh** artifact chạy Java17. Nếu production Java17, cần ít nhất một test/integration run trên Java17, không chỉ compile `--release 17`.
+**Key takeaway:** passing tests on Java 21 **does not prove** the artifact runs on Java 17. If production runs Java 17, you need at least one test/integration run on Java 17, not merely compiling with `--release 17`.
 
-## 9. Phân biệt Toolchains, --release, source/target và Enforcer
+## 9. Comparing Toolchains, --release, source/target, and Enforcer
 
-| Cơ chế | Kiểm soát | Không tự bảo đảm |
+| Mechanism | Controls | Does not guarantee by itself |
 | --- | --- | --- |
-| `<release>17</release>` | API và class-file target Java17 khi compiler hỗ trợ | Không tự chuyển compiler executable sang JDK17 |
-| `<source>17</source>` + `<target>17</target>` | Syntax/class-file version | Không hạn chế hoàn chỉnh API của JDK mới như `--release` |
-| Toolchains Plugin | JDK sẵn có được công bố cho plugin toolchain-aware | Không restart Maven JVM hoặc mọi plugin Java |
-| Compiler Plugin `jdkToolchain` | Compiler riêng dùng JDK theo yêu cầu | Không tự buộc Surefire dùng JDK đó |
-| Surefire `jdkToolchain` | Test JVM theo JDK yêu cầu | Không thay JDK chạy Maven |
-| Enforcer `requireJavaVersion` | Phiên bản JDK của JVM đang chạy Maven | Không xác minh trực tiếp toolchain-selected JDK |
-| Maven Wrapper | Maven distribution version | Không tự tải JDK17 |
-| CI setup JDK | Cài JDK thực trên runner | Không cấu hình toolchain goal nếu POM chưa có |
+| `<release>17</release>` | Java 17 APIs and class-file target when supported by compiler | Does not switch compiler executable to JDK 17 |
+| `<source>17</source>` + `<target>17</target>` | Syntax and class-file version | Does not restrict newer JDK APIs as completely as `--release` |
+| Toolchains Plugin | Advertises available JDK to toolchain-aware plugins | Does not restart Maven's JVM or affect non-aware plugins |
+| Compiler Plugin `jdkToolchain` | Dedicated compiler JDK matching requirement | Does not force Surefire to use that JDK |
+| Surefire `jdkToolchain` | Test JVM matching JDK requirement | Does not change the JDK running Maven |
+| Enforcer `requireJavaVersion` | JDK version of the JVM running Maven | Does not directly check toolchain-selected JDK |
+| Maven Wrapper | Maven distribution version | Does not download JDK 17 |
+| CI JDK setup | Installs real JDKs on the runner | Does not configure toolchain goals if missing from POM |
 
-Nếu đội muốn Maven chạy JDK21, nhưng biên dịch/test trên Java17, cần **hai kiểm soát**:
+If a team wants Maven running on JDK 21 while compiling and testing on Java 17, apply **two controls**:
 
-1. CI/launcher/Enforcer xác minh Maven runtime JDK21 nếu policy yêu cầu.
-2. Toolchains chọn JDK17, Compiler đặt `release=17`, Surefire test trên JDK17 và assert runtime.
+1. CI/launcher/Enforcer verifies Maven runtime JDK 21 if policy requires it.
+2. Toolchains selects JDK 17, Compiler sets `release=17`, and Surefire tests on JDK 17 with a runtime assertion.
 
-Đừng sử dụng Enforcer `requireJavaVersion` như một cách thay thế `toolchains.xml`; rule mặc định xem JDK chạy **Maven**, không phải JDK toolchain.
+Do not use Enforcer `requireJavaVersion` as a substitute for `toolchains.xml`; that rule primarily inspects the JDK running **Maven**, not the toolchain JDK.
 
-## 10. Parent POM, pluginManagement và reactor nhiều module
+## 10. Parent POM, pluginManagement, and multi-module reactor
 
-Đội có nhiều service có thể đặt Toolchains Plugin ở **parent POM** để các module dùng policy JDK chung. Nếu parent khai báo execution trong `<build><plugins>` và child kế thừa bình thường, goal có thể chạy trong child.
+Teams with multiple services can place Toolchains Plugin in a **parent POM** so modules share a JDK policy. If the parent declares an execution inside `<build><plugins>` and children inherit normally, the goal runs in child modules.
 
-Ví dụ parent chỉ **quản lý** Toolchains Plugin:
+Example where the parent only **manages** Toolchains Plugin:
 
 ```xml
 <build>
@@ -695,36 +695,36 @@ Ví dụ parent chỉ **quản lý** Toolchains Plugin:
 </build>
 ```
 
-**Đoạn này chỉ thuộc `pluginManagement`**, nên không tự kích hoạt Toolchains Plugin. Child phải có actual plugin declaration hoặc parent khai báo actual execution trong `<build><plugins>`.
+**This snippet belongs solely in `pluginManagement`**, so it does not activate Toolchains Plugin automatically. Children must declare the actual plugin, or the parent must declare the execution inside `<build><plugins>`.
 
-**Aggregation khác inheritance**: root có `<modules>` giúp Maven reactor build nhiều module, còn child kế thừa khi có `<parent>`. Một module không tự kế thừa Toolchains Plugin chỉ vì nó nằm trong `<modules>` của aggregator.
+**Aggregation differs from inheritance**: a root with `<modules>` makes the Maven reactor build multiple modules, whereas a child inherits via `<parent>`. A module does not inherit Toolchains Plugin merely by appearing in an aggregator's `<modules>`.
 
-Nếu có module cần JDK17 và module cần JDK21, không nên đoán session toolchain dùng cho tất cả một cách đúng đắn. Có thể:
+If one module requires JDK 17 and another requires JDK 21, do not assume a single session toolchain handles all modules cleanly. Options include:
 
-- Chạy hai invocation Maven/CI jobs riêng với constraints khác nhau.
-- Cấu hình toolchain theo module/goal được kiểm chứng.
-- Sử dụng `jdkToolchain` theo từng plugin khi cần compiler/test khác nhau.
-- Kiểm tra effective POM và MavenSession thực tế trong reactor.
+- Running two separate Maven/CI invocations with distinct constraints.
+- Configuring verified per-module/per-goal toolchains.
+- Using per-plugin `jdkToolchain` where different compiler/test JDKs are needed.
+- Inspecting effective POMs and `MavenSession` state across the reactor.
 
-**Lưu ý song song:** goal `select-jdk-toolchain` 3.3.0 theo tài liệu **không được đánh dấu thread-safe**; khi dùng `mvn -T`, phải kiểm tra tính an toàn theo phiên bản goal và dự án.
+**Parallel build note:** per documentation, `select-jdk-toolchain` 3.3.0 **is not marked thread-safe**; when using `mvn -T`, verify thread safety for the exact goal version and project.
 
-## 11. CI setup: có JDK thực và file toolchains rõ ràng
+## 11. CI setup: real JDKs and explicit toolchains file
 
-Một pipeline tốt nên:
+A sound pipeline should:
 
-1. Pin Maven version (có thể dùng Maven Wrapper).
-2. Cài JDK runtime chạy Maven và JDK toolchain yêu cầu trước khi build.
-3. Tạo `toolchains.xml` bằng đường dẫn thật của runner, hoặc dùng discovery đã kiểm soát.
-4. Chạy `mvn --version` và `<jdkHome>/bin/javac -version` trước build.
-5. Chạy `mvn -B clean verify` và kiểm tra output/test trên JDK đích.
-6. Giữ log chọn toolchain, Java/Javac version, Maven version, dependency/plugin versions để audit.
+1. Pin the Maven version (e.g., via Maven Wrapper).
+2. Install both the Maven runtime JDK and required toolchain JDKs before building.
+3. Generate `toolchains.xml` using the runner's actual paths, or use controlled discovery.
+4. Run `mvn --version` and `<jdkHome>/bin/javac -version` prior to the build.
+5. Run `mvn -B clean verify` and verify output/tests on the target JDK.
+6. Retain toolchain selection logs, Java/Javac versions, Maven version, and dependency/plugin versions for auditing.
 
-### 11.1. Ví dụ trên Linux CI
+### 11.1. Linux CI example
 
-**Đoạn shell minh họa**; runner thực tế cần cài JDK tại đường dẫn tương ứng trước:
+**Illustrative shell snippet**; the actual runner must have JDKs installed at those paths beforehand:
 
 ```bash
-# Giả sử CI đã cài JDK 21 và 17
+# Assume CI has installed JDK 21 and 17
 export JAVA_HOME=/opt/jdks/jdk-21
 export PATH="$JAVA_HOME/bin:$PATH"
 
@@ -749,11 +749,11 @@ mvn --version
 mvn -B clean verify
 ```
 
-Các path `/opt/jdks/...` **không phải tên mặc định của mọi Linux**. Hãy dùng output thực của bước setup JDK ở CI, hoặc tạo file dưới workspace rồi dùng `mvn -t ...`.
+`/opt/jdks/...` paths **are not standard defaults across all Linux distros**. Use the real output path from your CI JDK setup step, or generate the file inside the workspace and pass `mvn -t ...`.
 
 ### 11.2. Windows PowerShell CI
 
-Nếu JDK17 thật ở `C:\Java\jdk-17` và `toolchains.xml` ở user folder:
+If actual JDK 17 is at `C:\Java\jdk-17` and `toolchains.xml` is in the user folder:
 
 ```powershell
 & "C:\Java\jdk-17\bin\javac.exe" -version
@@ -761,127 +761,127 @@ mvn.cmd --version
 mvn.cmd -t "$env:USERPROFILE\.m2\toolchains.xml" -B clean verify
 ```
 
-Thay đường dẫn nếu JDK được cài trong `Program Files` hoặc thư mục do CI runner quản lý. PowerShell dùng `&` để chạy executable có đường dẫn được quote.
+Adjust the path if the JDK resides under `Program Files` or a CI-managed directory. PowerShell uses `&` to invoke a quoted executable path.
 
-### 11.3. Cân nhắc discovery trên CI
+### 11.3. Discovery considerations in CI
 
-Với plugin 3.3.0, có thể không cần tạo toolchains XML nếu discovery nhận đúng JDK. Nhưng cần constraints **chặt** như `[17,18)`, ghi lại JDK đã chọn và test runtime thật. Khi tổ chức đòi một vendor được phê duyệt, thêm vendor/env constraints và đảm bảo runner cài bản phù hợp.
+With plugin 3.3.0, you may avoid generating `toolchains.xml` if discovery locates the right JDK. Even then, use **tight** constraints like `[17,18)`, log the selected JDK, and run real runtime tests. When an organization mandates an approved vendor, add vendor/env constraints and ensure the runner installs the matching distribution.
 
-Toolchains Plugin tự tìm JDK, nhưng **không bảo đảm nguồn cung, checksum hay security patch** của JDK. Những thứ này thuộc quản trị CI image/JDK installation.
+Toolchains Plugin discovers installed JDKs, yet **does not guarantee the provenance, checksums, or security patches** of those JDKs. Those belong to CI image and JDK installation governance.
 
-## 12. Bảng chẩn đoán lỗi phổ biến
+## 12. Common error troubleshooting table
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `No toolchain matched from ... found for type jdk` | Không có entry khớp version/vendor | Kiểm tra `provides`, POM và file `-t` |
-| `Cannot find matching toolchain definitions` | File không được đọc, type sai hoặc labels không khớp | Kiểm tra path, `type=jdk`, provides |
-| `mvn --version` vẫn hiện Java21 | Maven Core dùng JDK21 như thiết kế | Kiểm tra riêng log compiler/Surefire |
-| `javac: invalid target release: 21` | Toolchain compiler JDK17 nhưng release=21 | Chọn compiler JDK21 hoặc giảm release |
-| `UnsupportedClassVersionError` khi chạy JAR | Runtime quá cũ so với class-file version | Dùng JDK17+ cho bytecode 61 |
-| Test JVM không đúng Java17 | Surefire có `jdkToolchain`/`jvm` override, session toolchain thiếu | Kiểm tra Surefire config/test report |
-| `toolchains.xml` version17 nhưng dùng javac21 | `jdkHome` sai hoặc nhãn provides giả | Đối chiếu `bin/javac -version` |
-| Discovery không tìm ra JDK17 | JDK ở vị trí ngoài heuristic hoặc chưa cài | Cấu hình environment variable hoặc XML thủ công |
-| Javadoc dùng JDK khác Compiler | Javadoc Plugin version/goal không nhận/đang override toolchain | Kiểm tra plugin cụ thể |
-| Module A đúng, B sai | Inheritance/pluginManagement/execution khác | Xem effective POM từng module |
-| Toolchains chỉ trong `pluginManagement` | Plugin goal chưa thực thi | Khai actual plugin execution |
-| Dùng `-s` tưởng chọn toolchains | `-s` dành cho Maven settings | Chọn `-t toolchains.xml` |
-| Vendor không match | Vendor trong toolchains và POM khác nhau | Đồng bộ nhãn hoặc bỏ vendor nếu không cần |
-| Toolchains Plugin không tải được | Lỗi Maven repository/mirror/credential | Sửa settings/repositories, không phải JDK path |
-| Goal mới hoạt động khác goal cũ | `select-jdk-toolchain` dùng discovery và XML structure khác | Kiểm tra goal docs theo version |
+| `No toolchain matched from ... found for type jdk` | No entry matches version/vendor | Check `provides`, POM, and `-t` file |
+| `Cannot find matching toolchain definitions` | File unreadable, wrong type, or mismatched labels | Check path, `type=jdk`, `provides` |
+| `mvn --version` still shows Java 21 | Maven Core runs on JDK 21 by design | Inspect compiler/Surefire logs separately |
+| `javac: invalid target release: 21` | Toolchain compiler is JDK 17 while `release=21` | Select a JDK 21 compiler or lower `release` |
+| `UnsupportedClassVersionError` when running JAR | Runtime is older than class-file version | Use JDK 17+ for major 61 bytecode |
+| Test JVM is not Java 17 | Surefire has `jdkToolchain`/`jvm` override, or session toolchain missing | Check Surefire config and test reports |
+| `toolchains.xml` says version 17 yet `javac 21` runs | Wrong `jdkHome` or inaccurate `provides` label | Verify `bin/javac -version` |
+| Discovery cannot find JDK 17 | JDK installed outside heuristic locations or missing | Set environment variable or write manual XML |
+| Javadoc uses a different JDK than Compiler | Javadoc Plugin version/goal ignores or overrides toolchain | Inspect that specific plugin |
+| Module A passes, B fails | Different inheritance, `pluginManagement`, or execution | Check effective POM of each module |
+| Toolchains declared only in `pluginManagement` | Plugin goal never executed | Declare an actual plugin execution |
+| Passing `-s` thinking it selects toolchains | `-s` is for Maven settings | Use `-t toolchains.xml` |
+| Vendor does not match | Vendor in toolchains and POM differ | Align labels or omit vendor if unnecessary |
+| Toolchains Plugin fails to download | Maven repository/mirror/credentials error | Fix `settings.xml`/repositories, not JDK path |
+| Newer goal behaves differently from older goal | `select-jdk-toolchain` uses discovery and a different XML structure | Check goal docs for the exact version |
 
-### 12.1. Quy trình kiểm chứng
+### 12.1. Verification procedure
 
-**Bước 1:** Xem Maven runtime:
+**Step 1:** Inspect the Maven runtime:
 
 ```bash
 mvn --version
 ```
 
-**Bước 2:** Xác minh JDK theo `jdkHome` thực tế:
+**Step 2:** Verify the actual JDK at `jdkHome`:
 
 ```bash
 /opt/jdks/jdk-17/bin/java -version
 /opt/jdks/jdk-17/bin/javac -version
 ```
 
-**Bước 3:** Xem goal Toolchains có chạy ở `validate` không:
+**Step 3:** Check whether the Toolchains goal executes in `validate`:
 
 ```bash
 mvn -B validate
 mvn help:effective-pom -Doutput=target/effective-pom.xml
 ```
 
-`help:effective-pom` sử dụng Help Plugin, có thể phải tải plugin. Effective POM cho biết cấu hình sau parent/profile/merge, nhưng không thay thế log lựa chọn JDK thật.
+`help:effective-pom` invokes the Help Plugin, which may need to download it. Effective POM shows merged configuration across parents and profiles, but does not replace actual JDK selection logs.
 
-**Bước 4:** Test trên artifact:
+**Step 4:** Verify on the artifact:
 
 ```bash
 mvn -B clean verify
 javap -verbose -classpath target/classes vn.example.toolchain.App
 ```
 
-Tìm `major version: 61`; xem Surefire result và assertion JDK17. Nếu lỗi khác, dùng debug trong môi trường có quyền:
+Look for `major version: 61`; inspect Surefire results and the JDK 17 assertion. For other errors, run debug logging in an authorized environment:
 
 ```bash
 mvn -B -X verify
 ```
 
-**Cảnh báo bảo mật:** `-X` có thể lộ URL, local paths và metadata hạ tầng. Lọc secrets/log trước khi chia sẻ.
+**Security warning:** `-X` may expose URLs, local paths, and infrastructure metadata. Redact secrets and sensitive logs before sharing.
 
-## 13. Những hiểu nhầm nên tránh
+## 13. Misconceptions to avoid
 
-| Nhận định sai | Cách hiểu đúng |
+| False claim | Accurate understanding |
 | --- | --- |
-| “Toolchains Plugin tự cài JDK 17.” | Nó chỉ **chọn JDK đã cài**, không tự install/download |
-| “Maven sẽ chạy lại bằng JDK trong toolchains.” | Maven Core tiếp tục chạy trong JVM launcher |
-| “`--release 17` có nghĩa compiler là JDK17.” | Compiler JDK21 vẫn có thể target Java17 |
-| “Có `toolchains.xml` thì mọi plugin đều dùng nó.” | Chỉ plugin toolchain-aware khi được cấu hình và goal đã chạy |
-| “`provides.version=17` tự chứng minh jdkHome là JDK17.” | Cần kiểm tra executable JDK thật |
-| “`version=17` chắc chắn match `17.0.20`.” | Dùng range `[17,18)` cho nhánh 17.x |
-| “`[17,)` luôn chọn đúng JDK17.” | JDK21+ cũng thỏa điều kiện |
-| “Goal discovery bắt buộc có toolchains.xml.” | Nó có thể dùng JDK được tự phát hiện |
-| “`toolchain` và `select-jdk-toolchain` dùng XML y hệt.” | Các goal có parameter cấu trúc khác nhau |
-| “Surefire chắc chắn dùng JDK giống Compiler override.” | Compiler-specific toolchain không tự ép Surefire |
-| “Maven Wrapper thay thế Toolchains.” | Wrapper chọn Maven, Toolchains chọn JDK/tool cho plugins |
-| “Enforcer requireJavaVersion kiểm tra toolchain JDK.” | Nó chủ yếu kiểm tra runtime JDK của Maven |
-| “`java -cp` sau build luôn dùng toolchain.” | Java ngoài Maven lấy từ shell/PATH |
-| “Build ra major 61 đủ chứng minh tests chạy Java17.” | Cần test JVM assertion/log riêng |
+| "Toolchains Plugin automatically installs JDK 17." | It only **selects an already-installed JDK**; it never installs or downloads one |
+| "Maven will restart itself using the JDK in toolchains." | Maven Core keeps running in the launcher's JVM |
+| "`--release 17` means the compiler is JDK 17." | A JDK 21 compiler can still target Java 17 |
+| "Having `toolchains.xml` makes every plugin use it." | Only toolchain-aware plugins use it when configured and executed |
+| "`provides.version=17` proves `jdkHome` is JDK 17." | Verify the actual JDK binaries |
+| "`version=17` definitely matches `17.0.20`." | Use the range `[17,18)` for the 17.x line |
+| "`[17,)` always picks JDK 17." | JDK 21+ also satisfies that range |
+| "The discovery goal requires `toolchains.xml`." | It can use automatically discovered JDKs |
+| "`toolchain` and `select-jdk-toolchain` use identical XML." | Each goal has a distinct parameter structure |
+| "Surefire definitely uses the Compiler override's JDK." | A compiler-specific toolchain does not automatically apply to Surefire |
+| "Maven Wrapper replaces Toolchains." | Wrapper chooses Maven; Toolchains chooses JDK/tools for plugins |
+| "Enforcer `requireJavaVersion` checks the toolchain JDK." | It primarily checks Maven's runtime JDK |
+| "`java -cp` after building always uses the toolchain." | Java run outside Maven comes from shell/`PATH` |
+| "Emitting major 61 proves tests ran on Java 17." | Requires a dedicated test JVM assertion or log check |
 
-## 14. Bài tập kiểm tra kiến thức và đáp án
+## 14. Knowledge check exercises and answers
 
-**Câu 1.** Maven chạy bằng JDK21, POM đặt `maven.compiler.release=17` nhưng không cấu hình Toolchains. Unit test có chắc chạy Java17 không?
+**Question 1.** Maven runs on JDK 21, the POM sets `maven.compiler.release=17`, and no Toolchains are configured. Are unit tests guaranteed to run on Java 17?
 
-**Đáp án:** Không. Release điều khiển compiler target. Không có toolchain hoặc cấu hình test JVM riêng, Surefire có thể dùng JDK runtime Maven.
+**Answer:** No. `release` governs the compiler target. Without a toolchain or separate test JVM configuration, Surefire can run on Maven's runtime JDK.
 
-**Câu 2.** `toolchains.xml` có `version=17.0.20` nhưng POM đặt `<version>17</version>`. Tại sao không match?
+**Question 2.** `toolchains.xml` declares `version=17.0.20` while the POM asks for `<version>17</version>`. Why does it fail to match?
 
-**Đáp án:** Goal truyền thống so version label theo exact match nếu không dùng range. `17` khác `17.0.20`; dùng `[17,18)`.
+**Answer:** The traditional goal performs exact matching against the version label when no range is used. `17` differs from `17.0.20`; use `[17,18)`.
 
-**Câu 3.** Trong file toolchains, version=17 nhưng jdkHome trỏ JDK21. Có được Maven tự phát hiện lỗi nội dung không?
+**Question 3.** In `toolchains.xml`, `version=17` is listed while `jdkHome` points to JDK 21. Does Maven automatically detect the content mismatch?
 
-**Đáp án:** Metadata thủ công không phải kiểm tra version thực. Cần xác minh `java/javac -version` tại root JDK và sửa file.
+**Answer:** Manual metadata is not verified against the actual binary version. Run `java`/`javac -version` at the JDK root and fix the file.
 
-**Câu 4.** Parent chỉ đặt plugin với execution trong `pluginManagement`. Child không khai báo actual plugin. Goal Toolchains có tự chạy không?
+**Question 4.** A parent only configures the plugin and execution inside `pluginManagement`. A child declares no actual plugin. Will the Toolchains goal run automatically?
 
-**Đáp án:** Không. `pluginManagement` chỉ cung cấp quản lý; muốn goal chạy cần khai actual plugin/lifecycle execution.
+**Answer:** No. `pluginManagement` only provides managed configuration; an actual plugin declaration or lifecycle execution is required to run the goal.
 
-**Câu 5.** Làm sao xem JDK nào được Toolchains Plugin 3.3.0 phát hiện khi chưa viết toolchains.xml?
+**Question 5.** How do you inspect which JDKs Toolchains Plugin 3.3.0 discovers before writing `toolchains.xml`?
 
-**Đáp án:** Chạy `toolchains:display-discovered-jdk-toolchains`, sau đó dùng `select-jdk-toolchain` với constraints thích hợp.
+**Answer:** Run `toolchains:display-discovered-jdk-toolchains`, then use `select-jdk-toolchain` with appropriate constraints.
 
-**Câu 6.** Vì sao không nên dùng `[17,)` khi test bắt buộc chạy chính xác Java17?
+**Question 6.** Why should you avoid `[17,)` when tests must run strictly on Java 17?
 
-**Đáp án:** Nó chấp nhận mọi JDK từ 17 trở lên, có thể chọn JDK21. Dùng `[17,18)` và xác minh test JVM.
+**Answer:** It accepts any JDK 17 or newer, which may pick JDK 21. Use `[17,18)` and assert the test JVM.
 
-**Câu 7.** Chạy `java -cp ...` sau khi Maven build bằng toolchain JDK17 có tự dùng JDK17 không?
+**Question 7.** Does running `java -cp ...` after building with a JDK 17 toolchain automatically use JDK 17?
 
-**Đáp án:** Không. Lệnh Java chạy từ shell/IDE phụ thuộc runtime riêng, trừ khi chỉ rõ đường dẫn executable JDK17.
+**Answer:** No. A `java` command invoked from a shell or IDE uses its own runtime unless you specify the JDK 17 executable path.
 
-**Câu 8.** Compiler Plugin đặt `jdkToolchain` Java17, còn Surefire không có cấu hình JDK. Có thể kết luận tests chạy Java17 không?
+**Question 8.** Compiler Plugin sets `jdkToolchain` to Java 17 while Surefire has no JDK configuration. Can you conclude tests run on Java 17?
 
-**Đáp án:** Không thể kết luận. Compiler-specific toolchain không tự truyền sang Surefire; cần session toolchain hoặc Surefire-specific configuration và test.
+**Answer:** No. A compiler-specific toolchain does not propagate to Surefire; use a session toolchain or Surefire-specific configuration and verify with a test.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Apache Maven — Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains)
 - [Maven Toolchains Plugin — Introduction & Goals](https://maven.apache.org/plugins/maven-toolchains-plugin/)

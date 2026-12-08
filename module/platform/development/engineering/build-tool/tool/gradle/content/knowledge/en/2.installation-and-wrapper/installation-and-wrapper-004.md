@@ -1,21 +1,21 @@
-# Gradle Wrapper: vai trò của `gradlew`, `gradlew.bat` và `gradle-wrapper`
+# Gradle Wrapper: The Roles of `gradlew`, `gradlew.bat`, and `gradle-wrapper`
 
-## 1. Gradle Wrapper giải quyết vấn đề gì?
+## 1. What Problem Does the Gradle Wrapper Solve?
 
-Khi làm việc nhóm, máy lập trình viên, máy chủ CI và môi trường triển khai có thể cài các phiên bản Gradle khác nhau. Nếu ai cũng chạy lệnh `gradle build`, chương trình sẽ dùng bản Gradle đang có trong `PATH` của từng máy; khác phiên bản có thể dẫn đến khác hành vi, lỗi plugin hoặc kết quả build không nhất quán.
+When working in a team, developer laptops, CI servers, and deployment environments may have different versions of Gradle installed. If everyone runs `gradle build`, the command uses whichever Gradle version happens to be on each machine's `PATH`; version differences can lead to differing behavior, plugin errors, or inconsistent build results.
 
-**Gradle Wrapper** là bộ tệp nhỏ được lưu cùng mã nguồn dự án. Thay vì yêu cầu mọi người cài đúng phiên bản Gradle, dự án khai báo một bản phân phối Gradle trong `gradle-wrapper.properties`; các script `gradlew` hoặc `gradlew.bat` sẽ khởi động bản đó và tự tải về nếu máy chưa có.
+The **Gradle Wrapper** is a small set of files stored alongside the project's source code. Instead of requiring everyone to install the exact Gradle version, the project declares a Gradle distribution in `gradle-wrapper.properties`; the `gradlew` or `gradlew.bat` scripts launch that version and download it automatically if the machine does not have it yet.
 
-Điểm cần phân biệt:
+Key distinctions:
 
-- **Không cần cài Gradle toàn cục** để chạy *một dự án đã có Wrapper đầy đủ*.
-- **Vẫn cần Java/JDK phù hợp** để khởi động Wrapper và chạy bản Gradle đã chọn; Java toolchain của dự án là một khái niệm liên quan nhưng khác với Java dùng để chạy chính Gradle.
-- **Lần đầu có thể cần mạng** để tải bản phân phối; những lần sau thường dùng bản được lưu trong bộ nhớ đệm.
-- Wrapper giúp thống nhất **phiên bản công cụ build**; nó không tự bảo đảm mọi dependency, môi trường, biến cấu hình hay đầu vào build đều giống nhau.
+- **No global Gradle installation is needed** to run *a project that already has a complete Wrapper*.
+- **A compatible Java/JDK is still required** to launch the Wrapper and run the chosen Gradle version; the project's Java toolchain is a related concept but distinct from the Java used to run Gradle itself.
+- **Network access may be needed on the first run** to download the distribution; subsequent runs typically reuse the cached copy.
+- The Wrapper standardizes the **build tool version**; it does not by itself guarantee that all dependencies, environments, configuration variables, or build inputs are identical.
 
-## 2. Bốn tệp cấu thành một Wrapper hoàn chỉnh
+## 2. Four Files That Make Up a Complete Wrapper
 
-Một dự án dùng Gradle Kotlin DSL có thể trông như sau (với Groovy DSL, tên tệp tương ứng là `settings.gradle` và `build.gradle`):
+A project using Gradle Kotlin DSL may look like this (with Groovy DSL, the corresponding files are `settings.gradle` and `build.gradle`):
 
 ```text
 my-project/
@@ -30,90 +30,90 @@ my-project/
 └── src/
 ```
 
-| Tệp | Chức năng chính | Khi nào được sử dụng? |
+| File | Primary function | When is it used? |
 | --- | --- | --- |
-| `gradlew` | Script shell dành cho Linux, macOS và môi trường Unix; xác định Java rồi gọi Wrapper JAR | Chạy `./gradlew ...` trong terminal Unix |
-| `gradlew.bat` | Batch script dành cho Windows, thực hiện vai trò tương tự `gradlew` | Chạy `gradlew.bat ...` hoặc `.\\gradlew.bat ...` trên Windows |
-| `gradle/wrapper/gradle-wrapper.jar` | Chứa mã Java để đọc cấu hình, tải/giải nén bản Gradle cần thiết và khởi động nó | Được cả hai script gọi thông qua JVM |
-| `gradle/wrapper/gradle-wrapper.properties` | Khai báo URL và tùy chọn tải bản phân phối Gradle | Được Wrapper JAR đọc trước khi khởi chạy Gradle |
+| `gradlew` | Shell script for Linux, macOS, and Unix environments; locates Java and invokes the Wrapper JAR | Running `./gradlew ...` in a Unix terminal |
+| `gradlew.bat` | Batch script for Windows, performing the same role as `gradlew` | Running `gradlew.bat ...` or `.\gradlew.bat ...` on Windows |
+| `gradle/wrapper/gradle-wrapper.jar` | Contains Java code to read configuration, download/extract the required Gradle distribution, and launch it | Invoked by both scripts via the JVM |
+| `gradle/wrapper/gradle-wrapper.properties` | Declares the URL and options for downloading the Gradle distribution | Read by the Wrapper JAR before launching Gradle |
 
-**`gradle-wrapper` không phải tên một lệnh riêng.** Người học thường dùng tên này để chỉ thành phần Wrapper nói chung hoặc hai tệp `gradle-wrapper.jar` và `gradle-wrapper.properties` trong thư mục `gradle/wrapper/`.
+**`gradle-wrapper` is not the name of a separate command.** Learners often use this name to refer to the Wrapper component in general or to the two files `gradle-wrapper.jar` and `gradle-wrapper.properties` inside `gradle/wrapper/`.
 
-`settings.gradle(.kts)` mô tả cấu trúc build, `build.gradle(.kts)` khai báo plugin/task/dependency. Chúng là tệp cấu hình *dự án*, không thay thế bốn tệp Wrapper.
+`settings.gradle(.kts)` describes the build structure, and `build.gradle(.kts)` declares plugins, tasks, and dependencies. They are *project* configuration files and do not replace the four Wrapper files.
 
-## 3. Luồng thực thi: ai gọi ai?
+## 3. Execution Flow: Who Calls Whom?
 
 ```text
-Người dùng chạy ./gradlew test (Linux/macOS)
-             hoặc .\gradlew.bat test (Windows)
-                         │
-                         ▼
-            gradlew / gradlew.bat
-           tìm Java và gọi JVM với
-          gradle-wrapper.jar trong classpath
-                         │
-                         ▼
-             GradleWrapperMain
-       đọc gradle-wrapper.properties
-                         │
-            ┌────────────┴────────────┐
-            │                         │
-       Đã có Gradle            Chưa có bản Gradle
-       trong cache?            tương ứng trong cache?
-            │                         │
-            │                  tải ZIP từ distributionUrl
-            │                  kiểm checksum nếu cấu hình
-            │                  giải nén vào GRADLE_USER_HOME
-            └────────────┬────────────┘
-                         ▼
-              khởi động Gradle
-          chuyển tiếp các tham số: test
-                         │
-                         ▼
-             Gradle thực thi task
+User runs ./gradlew test (Linux/macOS)
+       or .\gradlew.bat test (Windows)
+                   │
+                   ▼
+          gradlew / gradlew.bat
+         locates Java and invokes JVM
+        with gradle-wrapper.jar on classpath
+                   │
+                   ▼
+           GradleWrapperMain
+     reads gradle-wrapper.properties
+                   │
+      ┌────────────┴────────────┐
+      │                         │
+  Gradle already           Matching Gradle not
+   in cache?                  in cache yet?
+      │                         │
+      │                  downloads ZIP from distributionUrl
+      │                  verifies checksum if configured
+      │                  extracts into GRADLE_USER_HOME
+      └────────────┬────────────┘
+                   ▼
+             starts Gradle
+         forwards arguments: test
+                   │
+                   ▼
+          Gradle executes task
 ```
 
-Cụ thể, mỗi script chuyển các đối số của người dùng tới chương trình Java `org.gradle.wrapper.GradleWrapperMain` trong JAR. Chương trình này dùng `distributionUrl` để xác định bản Gradle cần chạy; nếu cần, nó tải và giải nén bản phân phối trong `GRADLE_USER_HOME/wrapper/dists` (thường nằm dưới `~/.gradle` trên Linux/macOS hoặc thư mục người dùng Windows). Sau đó Gradle thực thi task và tham số được yêu cầu.
+Specifically, each script passes the user's arguments to the Java program `org.gradle.wrapper.GradleWrapperMain` inside the JAR. This program uses `distributionUrl` to determine which Gradle version to run; if needed, it downloads and extracts the distribution under `GRADLE_USER_HOME/wrapper/dists` (typically located under `~/.gradle` on Linux/macOS or the Windows user directory). Gradle then executes the requested tasks and arguments.
 
-Ví dụ, `./gradlew test --info` không phải script shell tự chạy các bài test: script chỉ **khởi động Gradle** rồi chuyển `test --info` cho Gradle xử lý. Nếu dự án không định nghĩa task `test`, Gradle có thể báo không tìm thấy task; Wrapper vẫn có thể hoạt động bình thường.
+For example, `./gradlew test --info` is not a shell script executing tests on its own: the script simply **launches Gradle** and passes `test --info` to Gradle to handle. If the project does not define a `test` task, Gradle may report task not found, even though the Wrapper itself is working properly.
 
-Bộ nhớ đệm **bản phân phối Gradle** trong `wrapper/dists` khác với cache dependency của Gradle và khác với thư mục `.gradle/` nằm trong dự án. Không cần commit bản Gradle đã giải nén vào Git.
+The **Gradle distribution** cache in `wrapper/dists` is separate from Gradle's dependency cache and from the project-local `.gradle/` folder. Extracted Gradle distributions should not be committed to Git.
 
-## 4. Vai trò của `gradlew` trên Linux/macOS
+## 4. Role of `gradlew` on Linux/macOS
 
-`gradlew` là script shell được tạo bởi Gradle, nằm ở thư mục gốc của build. Nó thiết lập đường dẫn và môi trường cần thiết để gọi Wrapper JAR qua Java. Người dùng phải chỉ rõ đường dẫn tương đối `./` vì thư mục hiện tại thường không nằm trong `PATH`.
+`gradlew` is a shell script generated by Gradle at the build root. It sets up paths and environment needed to invoke the Wrapper JAR via Java. Users must specify the relative `./` path because the current directory is typically not in `PATH`.
 
 ```bash
-# Đứng tại thư mục gốc dự án đã có Wrapper
+# From the root directory of a project with a Wrapper
 ./gradlew --version
 ./gradlew tasks
 ./gradlew build
 
-# Chỉ dùng khi dự án có task test
+# Only when the project has a test task
 ./gradlew test
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `--version`: in thông tin phiên bản Gradle **mà Wrapper khởi động**; đây là bước kiểm tra thiết lập dễ nhất, không cần giả định dự án có task nào.
-- `tasks`: liệt kê các task được Gradle công bố cho build hiện tại.
-- `build`: gọi task `build` khi các plugin/cấu hình dự án cung cấp task đó.
-- `test`: gọi task `test` khi dự án có task tương ứng, thường gặp trong dự án Java.
+- `--version`: prints the Gradle version **launched by the Wrapper**; this is the easiest setup check and makes no assumptions about what tasks the project defines.
+- `tasks`: lists tasks exposed by Gradle for the current build.
+- `build`: invokes the `build` task when project plugins/configuration provide it.
+- `test`: invokes the `test` task when the project defines one, commonly in Java projects.
 
-Trên Linux/macOS, script thường cần quyền thực thi. Nếu nhận `Permission denied`, có thể dùng:
+On Linux/macOS, the script usually needs execute permission. If you get `Permission denied`, you can run:
 
 ```bash
 chmod +x gradlew
 ./gradlew --version
 ```
 
-Trong Git, thuộc tính executable của `gradlew` cần được lưu cùng commit, để thành viên mới và runner CI dùng được sau khi clone. Không chỉnh thủ công nội dung script đã sinh nếu không có lý do được kiểm soát; hãy tái tạo thông qua task `wrapper`.
+In Git, the executable bit of `gradlew` must be preserved in commits so new teammates and CI runners can use it right after cloning. Do not manually edit generated script contents without controlled reasons; regenerate them via the `wrapper` task.
 
-## 5. Vai trò của `gradlew.bat` trên Windows
+## 5. Role of `gradlew.bat` on Windows
 
-Windows thông thường chạy **batch script** `gradlew.bat`, cũng xác định Java và gọi cùng `gradle-wrapper.jar`. Hai script hướng tới cùng cấu hình `gradle-wrapper.properties`, nên cùng dự án sẽ chọn cùng bản phân phối Gradle.
+Windows normally runs the **batch script** `gradlew.bat`, which also locates Java and invokes the same `gradle-wrapper.jar`. Both scripts target the same `gradle-wrapper.properties` configuration, so on the same project they select the identical Gradle distribution.
 
-Trong **Command Prompt** (cmd.exe):
+In **Command Prompt** (cmd.exe):
 
 ```bat
 gradlew.bat --version
@@ -121,7 +121,7 @@ gradlew.bat tasks
 gradlew.bat build
 ```
 
-Trong **PowerShell** (tại thư mục gốc dự án):
+In **PowerShell** (at the project root directory):
 
 ```powershell
 .\gradlew.bat --version
@@ -129,22 +129,22 @@ Trong **PowerShell** (tại thư mục gốc dự án):
 .\gradlew.bat build
 ```
 
-PowerShell thường cần `.\` để chạy chương trình ở thư mục hiện tại. File `.bat` không dùng bit executable kiểu Unix, nên lệnh `chmod +x` không phải giải pháp cho lỗi chạy trên Windows. Nếu một người dùng chạy trên Linux và một người dùng chạy trên Windows, **họ chọn script khác nhau nhưng dùng cùng cấu hình phiên bản Gradle**.
+PowerShell normally requires `.\` to execute a program in the current directory. `.bat` files do not use Unix-style executable bits, so `chmod +x` is not a fix for execution errors on Windows. If one user runs on Linux and another runs on Windows, **they invoke different scripts but use the same Gradle version configuration**.
 
-## 6. `gradle-wrapper.jar`: trình khởi động thực sự
+## 6. `gradle-wrapper.jar`: The Actual Bootstrapper
 
-`gradle/wrapper/gradle-wrapper.jar` là JAR chứa chương trình Java của Wrapper, không phải toàn bộ bản phân phối Gradle và cũng không phải JAR của ứng dụng do dự án build. Trách nhiệm chính của nó là đọc tệp properties, tìm hoặc tải bản Gradle tương ứng, giải nén khi cần và bàn giao việc chạy build cho Gradle.
+`gradle/wrapper/gradle-wrapper.jar` is the JAR containing the Wrapper's Java program—it is neither the full Gradle distribution nor your project's application JAR. Its primary responsibility is to read the properties file, find or download the matching Gradle distribution, extract it when needed, and hand execution over to Gradle.
 
-Vì vậy:
+Therefore:
 
-1. Có `gradlew` nhưng thiếu `gradle-wrapper.jar` thì script không thể khởi động đúng chương trình Wrapper; lỗi thường liên quan tới `org.gradle.wrapper.GradleWrapperMain`.
-2. **Cần đưa JAR vào Git** cùng các script và properties; quy tắc bỏ qua `*.jar` quá rộng có thể làm mất tệp này khi commit.
-3. JAR là mã nhị phân sẽ được chạy, nên cần bảo đảm xuất xứ đáng tin và kiểm tra checksum Wrapper JAR khi nâng cấp hoặc tiếp nhận thay đổi từ nguồn không tin cậy.
-4. Không tự thay thế JAR bằng một tệp JAR tùy ý và không tải JAR từ nguồn lạ để “sửa nhanh” lỗi thiếu Wrapper.
+1. Having `gradlew` without `gradle-wrapper.jar` prevents the script from launching the Wrapper program properly; errors typically mention `org.gradle.wrapper.GradleWrapperMain`.
+2. **Commit the JAR to Git** along with the scripts and properties; overly broad `*.jar` ignore rules can accidentally exclude this file from commits.
+3. The JAR is executable binary code, so verify its provenance and check the Wrapper JAR checksum when upgrading or accepting changes from untrusted sources.
+4. Do not replace the JAR with an arbitrary JAR file, and never download a JAR from an unfamiliar source as a "quick fix" for a missing Wrapper.
 
-## 7. `gradle-wrapper.properties`: phiên bản và địa chỉ tải
+## 7. `gradle-wrapper.properties`: Version and Download Location
 
-Ví dụ minh họa cho bản Gradle `9.9.0` (phiên bản trong URL là **ví dụ cố định**; khi áp dụng phải chọn bản tương thích với dự án):
+Illustrative example for Gradle `9.9.0` (the version in the URL is a **fixed example**; when applying it, choose a version compatible with your project):
 
 ```properties
 # gradle/wrapper/gradle-wrapper.properties
@@ -157,49 +157,49 @@ networkTimeout=10000
 validateDistributionUrl=true
 ```
 
-Các thuộc tính chính:
+Key properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `distributionUrl` | URL bản Gradle cần tải và chạy; phiên bản nằm trong tên ZIP, ví dụ `gradle-9.9.0-bin.zip` |
-| `distributionBase`, `distributionPath` | Vị trí thư mục bản phân phối đã được cài/giải nén |
-| `zipStoreBase`, `zipStorePath` | Vị trí lưu ZIP tải về |
-| `networkTimeout` | Thời gian chờ khi tải, đơn vị mili giây |
-| `validateDistributionUrl` | Thiết lập kiểm tra URL khi cấu hình/tạo lại Wrapper |
-| `distributionSha256Sum` | Tùy chọn checksum SHA-256 **thực** của ZIP bản phân phối, dùng để kiểm tra lần tải mới |
+| `distributionUrl` | URL of the Gradle distribution to download and run; the version appears in the ZIP filename, e.g., `gradle-9.9.0-bin.zip` |
+| `distributionBase`, `distributionPath` | Location of the installed/extracted distribution directory |
+| `zipStoreBase`, `zipStorePath` | Location where downloaded ZIP files are stored |
+| `networkTimeout` | Download timeout in milliseconds |
+| `validateDistributionUrl` | Controls URL validation when configuring/regenerating the Wrapper |
+| `distributionSha256Sum` | Optional **real** SHA-256 checksum of the distribution ZIP, used to verify fresh downloads |
 
-Trong định dạng Java `.properties`, dạng `https\://` là cách biểu diễn hợp lệ của URL `https://`; dấu `\\` trước `:` là ký tự escape. Lựa chọn `-bin.zip` cung cấp runtime Gradle đủ cho phần lớn build và tải nhẹ hơn; `-all.zip` còn có mã nguồn và tài liệu Gradle, hữu ích cho vài nhu cầu IDE nhưng nặng hơn. Đây là **bản phân phối Gradle**, không phải kiểu đóng gói ứng dụng của bạn.
+In Java `.properties` format, `https\://` is a valid representation of `https://`; the `\` before `:` is an escape character. Choosing `-bin.zip` provides the Gradle runtime sufficient for most builds and downloads faster; `-all.zip` additionally includes Gradle's source code and documentation, useful for certain IDE features but heavier. This refers to the **Gradle distribution**, not your application's packaging format.
 
-Khi cần kiểm tra tính toàn vẹn của bản phân phối, lấy SHA-256 công bố cho **đúng URL/phiên bản/loại ZIP** từ nguồn Gradle chính thức rồi đặt vào `distributionSha256Sum`. Không chèn một hash giả hoặc hash của file JAR vào thuộc tính này. Việc kiểm tra checksum bản phân phối diễn ra khi Wrapper cần tải bản đó; nếu bản phân phối đã được cài trong cache, lần chạy sau có thể không tải hoặc kiểm lại ZIP.
+When verifying distribution integrity, obtain the published SHA-256 for the **exact URL/version/ZIP type** from official Gradle sources and put it in `distributionSha256Sum`. Do not insert a fake hash or the JAR file's hash into this property. Distribution checksum verification runs when the Wrapper needs to download that distribution; if the distribution is already cached, subsequent runs may not re-download or re-check the ZIP.
 
-Đừng nhầm `gradle-wrapper.properties` với `gradle.properties`: tệp thứ nhất điều khiển **việc tìm và khởi động Gradle**, còn tệp thứ hai thường chứa thuộc tính/cấu hình dành cho chính quá trình Gradle build.
+Do not confuse `gradle-wrapper.properties` with `gradle.properties`: the former controls **locating and launching Gradle**, while the latter typically holds properties and settings for the Gradle build itself.
 
-## 8. Tạo Wrapper lần đầu cho dự án
+## 8. Creating the Wrapper for a Project for the First Time
 
-Với một dự án Gradle mới hoặc dự án cũ chưa có Wrapper, có thể sử dụng Gradle đã cài trên máy **một lần** để sinh các tệp:
+For a new Gradle project or an existing project without a Wrapper, you can use a locally installed Gradle **once** to generate the files:
 
 ```bash
-# Chạy tại thư mục gốc dự án đã được khởi tạo Gradle
+# Run at the root directory of an initialized Gradle project
 gradle :wrapper --gradle-version 9.9.0 --distribution-type bin
 
-# Từ lần này, sử dụng Wrapper của dự án
+# From this point on, use the project's Wrapper
 ./gradlew --version
 ```
 
-Dấu `:` trong `:wrapper` yêu cầu task của root project. Nếu tạo dự án bằng `gradle init`, công cụ thường tự tạo các tệp Wrapper trong quá trình khởi tạo. Trên Windows, sau khi tạo Wrapper, kiểm tra bằng `.\gradlew.bat --version`.
+The `:` in `:wrapper` targets the root project's task. If you create a project via `gradle init`, the tool usually generates the Wrapper files automatically during initialization. On Windows, after generating the Wrapper, verify with `.\gradlew.bat --version`.
 
-Sau khi sinh, đưa **đủ bốn tệp** vào version control:
+After generation, add **all four files** to version control:
 
 ```bash
 git add gradlew gradlew.bat gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties
 git commit -m "Add Gradle Wrapper"
 ```
 
-Lệnh `git commit` ở đây chỉ là ví dụ thao tác của người học; không phải điều kiện để Wrapper chạy trên máy hiện tại. Kiểm tra tình trạng executable của `gradlew` trên hệ Unix trước khi commit.
+The `git commit` command here is only an example learner workflow; it is not required for the Wrapper to run on the current machine. Check the executable status of `gradlew` on Unix systems before committing.
 
-## 9. Nâng cấp phiên bản Gradle một cách kiểm soát
+## 9. Controlled Gradle Version Upgrades
 
-Khi cần đổi phiên bản, nên chạy task `:wrapper` của dự án thay vì thay tay các script/JAR. Ví dụ dưới đây chuyển sang `9.9.0` khi dự án đang dùng bản cũ và **chưa bật `distributionSha256Sum`**:
+When changing versions, run the project's `:wrapper` task instead of manually replacing scripts or the JAR. The following example upgrades to `9.9.0` when the project is on an older version and **has not yet enabled `distributionSha256Sum`**:
 
 ```bash
 ./gradlew :wrapper --gradle-version 9.9.0 --distribution-type bin
@@ -207,55 +207,55 @@ Khi cần đổi phiên bản, nên chạy task `:wrapper` của dự án thay v
 ./gradlew --version
 ```
 
-Lần chạy đầu có thể chỉ cập nhật `gradle-wrapper.properties`; lần thứ hai chạy bằng bản Gradle mới để làm mới cả Wrapper JAR và các script. Sau đó chạy các task kiểm thử thích hợp, xem thay đổi bốn tệp rồi commit chúng cùng nhau. Trên Windows dùng `.\gradlew.bat` thay cho `./gradlew`.
+The first run may only update `gradle-wrapper.properties`; the second run executes under the new Gradle version to refresh both the Wrapper JAR and the scripts. Afterward, run appropriate verification tasks, inspect changes across all four files, and commit them together. On Windows, use `.\gradlew.bat` instead of `./gradlew`.
 
-**Nếu properties đã có `distributionSha256Sum`**, khi đổi phiên bản phải cung cấp SHA-256 mới phù hợp, ví dụ qua tùy chọn `--gradle-distribution-sha256-sum` với checksum thực lấy từ trang phát hành; task có thể từ chối nâng cấp nếu checksum cũ không được cập nhật. Không giữ checksum của phiên bản cũ, không bỏ qua lỗi mismatch chỉ để build chạy được.
+**If properties already contains `distributionSha256Sum`**, changing versions requires supplying the matching new SHA-256—for example via `--gradle-distribution-sha256-sum` with the real checksum from the release page; the task may refuse to upgrade if the old checksum is not updated. Never keep an old version's checksum, and never bypass a mismatch error just to make a build pass.
 
-Trước khi nâng cấp, đọc tài liệu tương thích của bản Gradle đích (Java chạy Gradle, plugin, Android/Kotlin nếu có), chạy kiểm thử và xem ghi chú phát hành. **Pin một phiên bản cụ thể** trong dự án để CI có đầu vào ổn định; các nhãn động như `latest` phù hợp cho việc thử nghiệm có kiểm soát hơn là build muốn tái lập.
+Before upgrading, read the target Gradle version's compatibility docs (Java running Gradle, plugins, Android/Kotlin if applicable), run tests, and review release notes. **Pin a specific version** in the project so CI has stable inputs; dynamic labels like `latest` are better suited to controlled experiments than reproducible builds.
 
-## 10. Wrapper trong làm việc nhóm, IDE và CI
+## 10. The Wrapper in Team Collaboration, IDEs, and CI
 
-Cùng một kho mã nguồn, mỗi môi trường dùng lệnh phù hợp hệ điều hành:
+In the same repository, each environment uses the command matching its operating system:
 
-| Môi trường | Ví dụ lệnh | Điều kiện |
+| Environment | Example command | Requirements |
 | --- | --- | --- |
-| Máy Linux/macOS | `./gradlew build` | Có Java tương thích; script executable |
-| Windows PowerShell | `.\\gradlew.bat build` | Có Java tương thích |
-| CI runner Linux | `./gradlew --no-daemon build` | Runner cấp Java, quyền thực thi, quyền truy cập distribution/caches |
-| IDE hỗ trợ Gradle | Chọn sử dụng **Gradle Wrapper của dự án** | IDE đọc cấu hình Wrapper thay vì áp bản Gradle cài toàn cục |
+| Linux/macOS machine | `./gradlew build` | Compatible Java; executable script |
+| Windows PowerShell | `.\gradlew.bat build` | Compatible Java |
+| Linux CI runner | `./gradlew --no-daemon build` | Runner provides Java, execute permission, distribution/cache access |
+| Gradle-capable IDE | Choose **project's Gradle Wrapper** | IDE reads Wrapper config instead of forcing globally installed Gradle |
 
-Trong CI, thông lệ là checkout mã nguồn, chuẩn bị JDK phù hợp, cho phép Wrapper tải/đọc bản phân phối và chạy `./gradlew ...`. Tùy dự án, có thể cache `GRADLE_USER_HOME` để tránh tải lại; cần bảo vệ cache và khóa cache hợp lý khi đổi phiên bản. Wrapper không cấp JDK cho runner, không tự tạo task chưa tồn tại và không thay thế cấu hình proxy/chứng chỉ khi môi trường mạng yêu cầu.
+In CI, standard practice is to check out the code, set up a compatible JDK, let the Wrapper download/read the distribution, and run `./gradlew ...`. Depending on the project, `GRADLE_USER_HOME` can be cached to avoid repeated downloads; protect the cache and key it appropriately when versions change. The Wrapper does not provision a JDK for the runner, does not invent nonexistent tasks, and does not replace proxy/certificate settings required by the network environment.
 
-## 11. Các lỗi thường gặp và cách tìm nguyên nhân
+## 11. Common Errors and Root Cause Diagnosis
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `./gradlew: Permission denied` | `gradlew` chưa có quyền thực thi trên Unix | `chmod +x gradlew`, lưu executable bit trong Git |
-| `java: command not found` hoặc lỗi `JAVA_HOME` | Chưa có Java hoặc môi trường trỏ sai JDK | Cài/chọn JDK tương thích; kiểm tra `java -version` và `JAVA_HOME` |
-| `Could not find or load main class org.gradle.wrapper.GradleWrapperMain` | Thiếu/hỏng `gradle-wrapper.jar` hoặc script/classpath sai | Kiểm tra đủ bốn tệp, khôi phục JAR chính thống và xác minh tính toàn vẹn |
-| Wrapper báo không tải được ZIP, TLS, proxy, 404/403 | Sai `distributionUrl`, không có mạng, proxy/chứng chỉ hoặc quyền truy cập | Kiểm URL, kết nối và cấu hình proxy/chứng chỉ/mirror hợp lệ; không tắt kiểm tra bảo mật tùy tiện |
-| SHA-256 không khớp | ZIP bị thay đổi/hỏng hoặc hash không đúng phiên bản/loại ZIP | So URL và SHA-256 với nguồn phát hành chính thức; xử lý bản tải lỗi rồi tải lại từ nguồn tin cậy |
-| Unix báo `/bin/sh^M`, `bad interpreter` | Script bị đổi sang CRLF khi lưu/chuyển hệ điều hành | Khôi phục kết thúc dòng LF cho `gradlew` và lưu cấu hình Git thích hợp |
-| `gradle --version` khác `./gradlew --version` | Lệnh đầu dùng Gradle toàn cục, lệnh sau dùng bản của dự án | Dùng Wrapper khi build dự án; xem `distributionUrl` nếu cần xác định phiên bản |
-| Lần chạy đầu thất bại khi dùng `--offline` | Chưa có bản phân phối Gradle trong cache | Cho phép tải lần đầu hoặc cấp trước bản phân phối; `--offline` không tự tạo bản Gradle bị thiếu |
+| `./gradlew: Permission denied` | `gradlew` lacks execute permission on Unix | `chmod +x gradlew`, store executable bit in Git |
+| `java: command not found` or `JAVA_HOME` error | Java missing or environment points to wrong JDK | Install/select compatible JDK; check `java -version` and `JAVA_HOME` |
+| `Could not find or load main class org.gradle.wrapper.GradleWrapperMain` | Missing/corrupted `gradle-wrapper.jar` or broken script/classpath | Verify all four files, restore legitimate JAR, and verify integrity |
+| Wrapper fails to download ZIP, TLS, proxy, 404/403 | Invalid `distributionUrl`, offline, proxy/certificate, or access permissions | Check URL, connectivity, and valid proxy/certificate/mirror config; do not disable security checks arbitrarily |
+| SHA-256 mismatch | ZIP altered/corrupted or hash does not match version/ZIP type | Match URL and SHA-256 against official release; discard bad download and fetch from trusted source |
+| Unix reports `/bin/sh^M`, `bad interpreter` | Script converted to CRLF when saving/transferring across OSes | Restore LF line endings for `gradlew` and configure Git appropriately |
+| `gradle --version` differs from `./gradlew --version` | First uses global Gradle, second uses project version | Use the Wrapper for project builds; inspect `distributionUrl` to confirm version |
+| First run fails with `--offline` | Gradle distribution not yet in cache | Allow initial download or pre-populate distribution; `--offline` cannot synthesize missing Gradle |
 
-Nếu `./gradlew --version` đã thành công mà `./gradlew test` báo `Task 'test' not found`, hãy xem cấu hình plugin/task của dự án: đây là vấn đề task, chưa đủ cơ sở kết luận Wrapper hỏng.
+If `./gradlew --version` succeeds while `./gradlew test` reports `Task 'test' not found`, inspect the project's plugin/task configuration: this is a task issue, not evidence that the Wrapper is broken.
 
-## 12. Tự kiểm tra sau khi clone dự án
+## 12. Self-Check After Cloning a Project
 
-Từ thư mục gốc, làm tuần tự:
+From the root directory, check sequentially:
 
-1. Xác nhận có `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar` và `gradle/wrapper/gradle-wrapper.properties`.
-2. Mở properties, xem `distributionUrl` có chỉ tới phiên bản Gradle dự kiến và checksum (nếu có) tương ứng chính xác với ZIP đó không.
-3. Kiểm tra Java đang dùng bằng `java -version`; bảo đảm phiên bản Java đáp ứng yêu cầu của Gradle.
-4. Chạy `./gradlew --version` (Linux/macOS) hoặc `.\gradlew.bat --version` (Windows), đối chiếu phiên bản được in với URL.
-5. Chạy `tasks` để xem các task hiện có; sau đó chạy `build`/`test` theo thực tế cấu hình dự án.
-6. Nếu onboarding/CI gặp lỗi, phân biệt lỗi **script → JAR → tải bản phân phối → JVM/Gradle → task/dependency** để xác định đúng tầng cần sửa.
+1. Confirm `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar`, and `gradle/wrapper/gradle-wrapper.properties` are present.
+2. Open properties and verify `distributionUrl` points to the expected Gradle version and checksum (if present) matches that exact ZIP.
+3. Check the active Java with `java -version`; ensure the Java version meets Gradle's requirements.
+4. Run `./gradlew --version` (Linux/macOS) or `.\gradlew.bat --version` (Windows) and match the printed version against the URL.
+5. Run `tasks` to view available tasks; then run `build`/`test` according to the project's actual configuration.
+6. If onboarding/CI fails, isolate **script → JAR → distribution download → JVM/Gradle → task/dependency** to pinpoint the exact layer to fix.
 
-**Ghi nhớ:** `gradlew` và `gradlew.bat` là hai điểm vào theo hệ điều hành; `gradle-wrapper.jar` là mã khởi động/tải Gradle; `gradle-wrapper.properties` quy định bản Gradle và cách tải. Bốn tệp phải đi cùng nhau trong repository để mọi máy chạy đúng bản công cụ build mà dự án chọn.
+**Remember:** `gradlew` and `gradlew.bat` are the OS-specific entry points; `gradle-wrapper.jar` is the bootstrap/download code; `gradle-wrapper.properties` specifies the Gradle version and download settings. All four files must stay together in the repository so every machine runs the exact build tool version chosen by the project.
 
-## Tài liệu tham khảo
+## References
 
-- [Gradle User Manual — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): cơ chế, cách tạo, sử dụng, nâng cấp, tùy chọn URL/checksum.
-- [Gradle User Manual — Installing Gradle](https://docs.gradle.org/current/userguide/installation.html): Java cần thiết và cách bootstrap dự án.
-- [Gradle User Manual — Best Practices for Security](https://docs.gradle.org/current/userguide/best_practices_security.html): xác minh checksum bản phân phối và Wrapper JAR.
+- [Gradle User Manual — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): mechanics, creation, usage, upgrading, URL/checksum options.
+- [Gradle User Manual — Installing Gradle](https://docs.gradle.org/current/userguide/installation.html): required Java and bootstrapping projects.
+- [Gradle User Manual — Best Practices for Security](https://docs.gradle.org/current/userguide/best_practices_security.html): verifying distribution and Wrapper JAR checksums.

@@ -1,130 +1,130 @@
-# Phân biệt Domain Event với Integration Event
+# Distinguishing Domain Events From Integration Events
 
-Trong Domain-Driven Design (DDD), một sự kiện ghi nhận một điều đã xảy ra và có ý nghĩa với nghiệp vụ. Ví dụ, đơn hàng đã được xác nhận, khoản thanh toán đã được thu hoặc kiện hàng đã được giao. Tuy nhiên, không phải mọi sự kiện trong mô hình miền đều nên được gửi ra các hệ thống khác.
+In Domain-Driven Design (DDD), an event records something that has happened and carries business significance. For example, an order has been confirmed, a payment has been captured, or a shipment has been delivered. However, not every event in the domain model should be sent out to other systems.
 
-**Domain Event** mô tả một sự thật có ý nghĩa bên trong một bounded context. Nó giúp các thành phần trong cùng miền phản ứng với thay đổi mà không phải gọi trực tiếp lẫn nhau. **Integration Event** là thông điệp được công bố qua ranh giới bounded context hoặc hệ thống để consumer bên ngoài có thể tiếp nhận một sự thật đã xảy ra. Nó là hợp đồng tích hợp, cần được thiết kế ổn định và có quản lý phiên bản.
+A **Domain Event** describes a meaningful fact inside a single bounded context. It enables components within the same domain to react to changes without calling each other directly. An **Integration Event** is a message published across bounded context or system boundaries so external consumers can receive an established fact. It is an integration contract, requiring stable design and version management.
 
-Hai loại sự kiện có thể bắt nguồn từ cùng một sự thật nghiệp vụ, nhưng có mục đích, đối tượng nhận, cấu trúc và vòng đời khác nhau. Application layer thường chuyển Domain Event thành Integration Event phù hợp trước khi ghi vào outbox và gửi qua message broker. Cách làm này giữ mô hình nội bộ độc lập, đồng thời cho phép các context phối hợp bằng hợp đồng rõ ràng.
+Both types of events may originate from the same business fact, yet they differ in purpose, audience, structure, and lifecycle. The application layer typically translates a Domain Event into an appropriate Integration Event before writing it to an outbox and sending it via a message broker. This keeps the internal model independent while allowing contexts to collaborate through clear contracts.
 
-## Sau bài học này
+## After This Lesson
 
-Bạn có thể:
+You can:
 
-- Giải thích Domain Event và Integration Event theo mục đích, phạm vi và người tiêu thụ.
-- Phân biệt event với command, request và trạng thái hiện tại.
-- Xác định sự kiện nào chỉ có ý nghĩa nội bộ và sự kiện nào cần công bố.
-- Chuyển Domain Event thành Integration Event bằng mapping phù hợp với bounded context nhận.
-- Thiết kế payload, định danh, thời điểm, correlation và version của Integration Event.
-- Sử dụng Transactional Outbox để tránh mất thông điệp sau khi dữ liệu đã commit.
-- Thiết kế consumer idempotent, xử lý thứ tự, retry và lỗi schema.
-- Kiểm thử Domain Event và Integration Event ở đúng ranh giới.
+- Explain Domain Events and Integration Events in terms of purpose, scope, and consumers.
+- Distinguish events from commands, requests, and current state.
+- Determine which events have strictly internal meaning and which need to be published.
+- Translate Domain Events into Integration Events using mappings tailored to receiving bounded contexts.
+- Design payloads, identifiers, timestamps, correlation, and versions for Integration Events.
+- Use a Transactional Outbox to prevent message loss after data has committed.
+- Design idempotent consumers and handle ordering, retries, and schema errors.
+- Test Domain Events and Integration Events at their proper boundaries.
 
-## 1. Event là sự thật đã xảy ra
+## 1. Events Are Facts That Happened
 
-Event (sự kiện) mô tả một điều đã xảy ra trong miền hoặc trong một hệ thống. Tên event thường dùng thì quá khứ để nhấn mạnh rằng đó là sự thật, không phải yêu cầu đang chờ thực hiện.
+An event describes something that has happened in a domain or system. Event names usually use past tense to emphasize that they represent facts, not pending requests waiting to be executed.
 
-Ví dụ:
+Examples:
 
-- `OrderSubmitted`: yêu cầu đặt hàng đã được gửi.
-- `OrderConfirmed`: đơn hàng đã được xác nhận.
-- `PaymentCaptured`: khoản thanh toán đã được thu.
-- `StockReserved`: số lượng hàng đã được giữ.
-- `ShipmentDelivered`: kiện hàng đã được giao.
+- `OrderSubmitted`: an order placement request has been submitted.
+- `OrderConfirmed`: an order has been confirmed.
+- `PaymentCaptured`: a payment has been captured.
+- `StockReserved`: stock quantities have been reserved.
+- `ShipmentDelivered`: a shipment has been delivered.
 
-Một event nên giúp người đọc hiểu điều gì đã trở thành sự thật, đối tượng nào liên quan và thời điểm nào sự kiện xảy ra. Những tên như `OrderUpdated`, `StatusChanged` hoặc `ProcessFinished` thường quá chung nếu không có ngữ cảnh bổ sung.
+An event should help readers understand what became true, which object is involved, and when the event occurred. Names such as `OrderUpdated`, `StatusChanged`, or `ProcessFinished` are usually too generic without additional context.
 
-### Event khác command
+### Events Differ From Commands
 
-Command là yêu cầu thực hiện một hành động; event là thông báo về một sự thật đã xảy ra.
+A command is a request to perform an action; an event is a notification of a fact that has happened.
 
-| Command | Event có thể phát sinh |
+| Command | Events That May Result |
 | --- | --- |
 | `ConfirmOrder` | `OrderConfirmed` |
 | `CapturePayment` | `PaymentCaptured` |
-| `ReserveStock` | `StockReserved` hoặc `StockReservationRejected` |
-| `DeliverShipment` | `ShipmentDelivered` hoặc `DeliveryAttemptFailed` |
+| `ReserveStock` | `StockReserved` or `StockReservationRejected` |
+| `DeliverShipment` | `ShipmentDelivered` or `DeliveryAttemptFailed` |
 
-Command có thể bị từ chối vì điều kiện không thỏa mãn. Event chỉ được ghi nhận khi sự thật tương ứng đã xảy ra. Gửi `ConfirmOrder` không có nghĩa đơn đã được xác nhận; consumer chỉ nên phản ứng với `OrderConfirmed` sau khi việc xác nhận thành công.
+A command can be rejected if conditions are not met. An event is recorded only when the corresponding fact has happened. Sending `ConfirmOrder` does not mean the order is confirmed; consumers should react to `OrderConfirmed` only after confirmation succeeds.
 
-### Event khác trạng thái hiện tại
+### Events Differ From Current State
 
-Trạng thái `CONFIRMED` cho biết đơn hiện đang được xem là đã xác nhận. Event `OrderConfirmed` cho biết hành động xác nhận đã xảy ra tại một thời điểm cụ thể. Hai đơn có cùng trạng thái hiện tại nhưng có thể đã đi qua những lịch sử khác nhau.
+The `CONFIRMED` status indicates that the order is currently regarded as confirmed. The `OrderConfirmed` event indicates that the confirmation action happened at a specific point in time. Two orders with the same current status may have gone through different histories.
 
-Event thường mang thông tin về sự thay đổi và thời điểm của nó. Một trạng thái hiện tại thường là kết quả của nhiều sự kiện và quyết định trước đó.
+Events typically carry information about the change and its timing. Current state is usually the outcome of multiple prior events and decisions.
 
-## 2. Domain Event là gì?
+## 2. What Is a Domain Event?
 
-**Domain Event** là một sự thật đã xảy ra có ý nghĩa trong mô hình của một bounded context. Nó được đặt tên theo ngôn ngữ miền và thường được tạo ra khi entity hoặc aggregate hoàn thành một hành vi nghiệp vụ.
+A **Domain Event** is a fact that has occurred with meaning inside the model of a bounded context. It is named in the domain language and is usually created when an entity or aggregate completes a business behavior.
 
-Ví dụ, khi `Order.confirm()` thành công, aggregate có thể ghi nhận `OrderConfirmed`. Một thành phần khác trong cùng bounded context có thể xử lý sự kiện này để cập nhật một projection nội bộ, tạo thông báo nội bộ hoặc khởi động một bước nghiệp vụ khác.
+For example, when `Order.confirm()` succeeds, the aggregate can record `OrderConfirmed`. Another component in the same bounded context can handle this event to update an internal projection, create an internal notification, or initiate another business step.
 
-Domain Event có các đặc điểm thường gặp:
+Common characteristics of a Domain Event:
 
-- Thuộc ngôn ngữ và mô hình của bounded context phát sinh.
-- Mô tả sự thật đã xảy ra, thường dùng tên ở thì quá khứ.
-- Có thể chứa các kiểu miền như `OrderId`, `Money` hoặc `CustomerId`.
-- Không cần biết consumer cụ thể nào sẽ xử lý nó.
-- Có thể được xử lý trong bộ nhớ, trong cùng tiến trình hoặc được chuyển tiếp qua một cơ chế nội bộ.
-- Không mặc định là một hợp đồng công khai cho hệ thống bên ngoài.
+- Belongs to the language and model of the originating bounded context.
+- Describes a fact that happened, typically using a past-tense name.
+- Can contain domain types such as `OrderId`, `Money`, or `CustomerId`.
+- Does not need to know which specific consumers will process it.
+- Can be handled in memory, in-process, or forwarded via an internal mechanism.
+- Is not by default a public contract for external systems.
 
-### Domain Event giúp giảm phụ thuộc trực tiếp
+### Domain Events Reduce Direct Coupling
 
-Nếu `Order` gọi trực tiếp `NotificationService`, `LoyaltyService` và `ShippingService`, aggregate phải biết các thành phần sẽ phản ứng với việc xác nhận đơn. Khi thêm consumer mới, domain model phải thay đổi.
+If `Order` directly calls `NotificationService`, `LoyaltyService`, and `ShippingService`, the aggregate must know which components react to order confirmation. Whenever a new consumer is added, the domain model has to change.
 
-Thay vào đó, `Order` ghi nhận `OrderConfirmed`. Application layer hoặc một dispatcher nội bộ xử lý event và điều phối những hành động tiếp theo. Aggregate chỉ cần biết quy tắc xác nhận đơn của chính nó.
+Instead, `Order` records `OrderConfirmed`. The application layer or an internal dispatcher processes the event and orchestrates follow-up actions. The aggregate only needs to know its own order confirmation rules.
 
-### Domain Event không phải Event Sourcing
+### Domain Events Are Not Event Sourcing
 
-Domain Event có thể được dùng trong một ứng dụng CRUD thông thường. Việc tạo và xử lý event không bắt buộc hệ thống phải lưu toàn bộ lịch sử trạng thái như Event Sourcing.
+Domain Events can be used in a conventional CRUD application. Creating and handling events does not require the system to store full state history as in Event Sourcing.
 
-Trong Event Sourcing, event là nguồn dữ liệu có thẩm quyền để tái dựng trạng thái aggregate. Trong một ứng dụng DDD thông thường, database vẫn có thể lưu trạng thái hiện tại; Domain Event chỉ là cách biểu diễn và truyền đạt một sự thật đã xảy ra.
+In Event Sourcing, events are the authoritative data source used to reconstruct aggregate state. In a conventional DDD application, the database can still persist current state; Domain Events are simply a way to represent and communicate a fact that happened.
 
-## 3. Integration Event là gì?
+## 3. What Is an Integration Event?
 
-**Integration Event** là thông điệp được công bố để một bounded context hoặc hệ thống khác biết một sự thật đã xảy ra. Nó tạo ra hợp đồng trao đổi giữa producer và consumer.
+An **Integration Event** is a message published so another bounded context or external system learns that a fact has happened. It establishes an exchange contract between producer and consumer.
 
-Ví dụ, sau khi Bán hàng xác nhận đơn, context Bán hàng có thể công bố `OrderConfirmationPublished` hoặc `OrderConfirmedIntegrationEvent`. Context Vận chuyển tiêu thụ thông điệp để chuẩn bị giao hàng; context Chăm sóc khách hàng có thể cập nhật thông tin cho nhân viên.
+For example, after Sales confirms an order, the Sales context can publish `OrderConfirmationPublished` or `OrderConfirmedIntegrationEvent`. The Shipping context consumes the message to prepare delivery; the Customer Support context can update information for agents.
 
-Integration Event có các đặc điểm:
+Characteristics of an Integration Event:
 
-- Được thiết kế cho consumer bên ngoài bounded context phát sinh.
-- Có schema và ngữ nghĩa được công bố, không phụ thuộc cấu trúc entity nội bộ.
-- Chứa đủ dữ liệu để consumer hiểu sự kiện theo hợp đồng, hoặc định danh để consumer lấy thêm dữ liệu qua API được công bố.
-- Có định danh thông điệp, thời điểm, phiên bản và metadata cần thiết cho vận hành.
-- Có thể được gửi bất đồng bộ qua broker hoặc cơ chế tích hợp khác.
-- Cần chính sách tương thích khi producer thay đổi payload.
+- Designed for consumers outside the originating bounded context.
+- Has a published schema and semantics, independent of internal entity structure.
+- Contains sufficient data for consumers to understand the event per contract, or identifiers for consumers to fetch more data through published APIs.
+- Includes message ID, timestamp, version, and metadata needed for operations.
+- Can be sent asynchronously over a broker or another integration mechanism.
+- Requires a compatibility policy when the producer changes the payload.
 
-Integration Event là một phần của ranh giới tích hợp. Khi một consumer phụ thuộc vào payload, tên trường và ý nghĩa của nó, những yếu tố đó trở thành hợp đồng cần quản lý.
+An Integration Event is part of the integration boundary. Once a consumer depends on the payload, field names, and their meaning, those elements become a managed contract.
 
-### Integration Event không phải bản sao nguyên trạng của Domain Event
+### Integration Events Are Not Verbatim Copies of Domain Events
 
-Domain Event phản ánh mô hình nội bộ của producer. Consumer bên ngoài có ngôn ngữ và nhu cầu riêng. Nếu công bố trực tiếp class domain, producer vô tình buộc consumer phụ thuộc vào tên lớp, cấu trúc object, enum nội bộ và các thay đổi mô hình.
+Domain Events reflect the producer's internal model. External consumers have their own language and needs. Publishing domain classes directly accidentally forces consumers to depend on class names, object structures, internal enums, and model changes.
 
-Thay vào đó, producer nên chuyển đổi sang Integration Event được thiết kế cho người nhận. Có thể lược bỏ dữ liệu nội bộ, đổi tên trường, gom hoặc tách khái niệm và bổ sung metadata phù hợp.
+Instead, the producer should translate into an Integration Event designed for recipients. Internal data can be omitted, fields renamed, concepts merged or split, and appropriate metadata added.
 
-### Không phải Domain Event nào cũng cần công bố
+### Not Every Domain Event Needs to Be Published
 
-Một số Domain Event chỉ có ý nghĩa nội bộ. Ví dụ, `OrderLinePriceRecalculated` có thể giúp một handler nội bộ cập nhật tổng tiền, nhưng các context khác không cần biết chi tiết đó. Công bố mọi event sẽ tạo ra nhiều hợp đồng không cần thiết và làm tăng coupling.
+Some Domain Events have only internal meaning. For example, `OrderLinePriceRecalculated` may help an internal handler update totals, while other contexts do not need to know that detail. Publishing every event creates unnecessary contracts and increases coupling.
 
-Chỉ công bố sự thật mà context khác thực sự cần để thực hiện trách nhiệm của họ. Việc chọn event nào trở thành Integration Event là một quyết định thiết kế, không phải thao tác tự động cho mọi class event.
+Publish only facts that other contexts genuinely need to fulfill their responsibilities. Selecting which events become Integration Events is a design decision, not an automatic operation for every event class.
 
-## 4. So sánh Domain Event và Integration Event
+## 4. Comparing Domain Events and Integration Events
 
-| Tiêu chí | Domain Event | Integration Event |
+| Criterion | Domain Event | Integration Event |
 | --- | --- | --- |
-| Phạm vi | Bên trong một bounded context | Qua ranh giới bounded context hoặc hệ thống |
-| Mục đích | Diễn đạt sự thật trong mô hình miền và kích hoạt phản ứng nội bộ | Công bố sự thật để consumer bên ngoài phối hợp |
-| Người tiêu thụ | Handler hoặc thành phần nội bộ | Service, context, ứng dụng hoặc đối tác khác |
-| Ngôn ngữ | Ubiquitous Language và kiểu miền nội bộ | Ngôn ngữ trao đổi được công bố (Published Language) |
-| Cấu trúc | Có thể dùng entity ID, value object và kiểu nội bộ | Payload độc lập với entity/ORM và phù hợp hợp đồng tích hợp |
-| Thay đổi | Có thể thay đổi cùng mô hình nội bộ | Cần quản lý tương thích và version |
-| Vận chuyển | Có thể xử lý trong bộ nhớ hoặc trong tiến trình | Thường qua broker, webhook hoặc API/message contract |
-| Độ tin cậy | Phụ thuộc cơ chế dispatch nội bộ | Cần outbox, retry, deduplication và quan sát vận hành khi dùng messaging |
-| Quyền sở hữu | Context phát sinh sở hữu | Producer công bố hợp đồng; consumer sở hữu cách diễn giải trong context của mình |
+| Scope | Inside a single bounded context | Across bounded context or system boundaries |
+| Purpose | Expresses facts in the domain model and triggers internal reactions | Publishes facts so external consumers can coordinate |
+| Consumers | Internal handlers or components | Other services, contexts, applications, or partners |
+| Language | Internal Ubiquitous Language and domain types | Published exchange language (Published Language) |
+| Structure | Can use entity IDs, value objects, and internal types | Payload independent of entities/ORM and suited to integration contracts |
+| Evolution | Can evolve alongside the internal model | Requires compatibility and version management |
+| Transport | Can be handled in memory or in-process | Usually via broker, webhook, or API/message contract |
+| Reliability | Depends on internal dispatch mechanism | Requires outbox, retries, deduplication, and operational monitoring when using messaging |
+| Ownership | Owned by the originating context | Producer publishes the contract; consumers own how they interpret it in their contexts |
 
-### Ví dụ cùng một sự thật, hai cách biểu diễn
+### Example: One Fact, Two Representations
 
-Trong context Bán hàng, Domain Event có thể là:
+In the Sales context, the Domain Event might be:
 
 ```java
 public record OrderConfirmed(
@@ -135,7 +135,7 @@ public record OrderConfirmed(
 ) implements DomainEvent {}
 ```
 
-Context Vận chuyển có thể chỉ cần biết mã đơn và địa chỉ giao hàng đã được chốt. Integration Event có thể là:
+The Shipping context might only need to know the order number and finalized delivery address. The Integration Event could be:
 
 ```json
 {
@@ -148,13 +148,13 @@ Context Vận chuyển có thể chỉ cần biết mã đơn và địa chỉ g
 }
 ```
 
-Domain Event dùng `OrderId`, `CustomerId` và `Money` theo mô hình nội bộ. Integration Event chỉ công bố các tham chiếu cần thiết cho consumer. Vận chuyển có thể dùng `deliveryReference` để lấy thông tin giao hàng từ API đã công bố hoặc từ projection riêng.
+The Domain Event uses `OrderId`, `CustomerId`, and `Money` from the internal model. The Integration Event publishes only the references needed by consumers. Shipping can use `deliveryReference` to fetch delivery details from a published API or its own projection.
 
-Hai cấu trúc không cần giống nhau, dù cùng bắt nguồn từ việc đơn đã được xác nhận.
+The two structures do not have to match, even though both originate from the order being confirmed.
 
-## 5. Vị trí của event trong kiến trúc DDD
+## 5. Where Events Sit in DDD Architecture
 
-Domain Event thường được tạo trong domain model, còn Integration Event thường được tạo ở ranh giới application/integration. Infrastructure chịu trách nhiệm lưu và gửi thông điệp bằng công nghệ cụ thể.
+Domain Events are usually created in the domain model, whereas Integration Events are usually created at the application/integration boundary. Infrastructure is responsible for storing and sending messages using concrete technologies.
 
 ```mermaid
 flowchart TD
@@ -171,11 +171,11 @@ flowchart TD
     C --> D --> E --> F --> G --> H --> I
 ```
 
-Sơ đồ minh họa một luồng phổ biến. Tùy kiến trúc, Domain Event có thể được dispatch sau khi aggregate thay đổi hoặc sau khi transaction commit. Điều quan trọng là không gửi thông điệp ra bên ngoài trước khi dữ liệu nghiệp vụ tương ứng được commit thành công.
+The diagram illustrates a common flow. Depending on the architecture, Domain Events can be dispatched after the aggregate changes or after the transaction commits. What matters is never sending messages externally before the corresponding business data commits successfully.
 
-### Aggregate ghi nhận Domain Event
+### Aggregate Records Domain Events
 
-Aggregate có thể giữ các event phát sinh trong lần xử lý hiện tại để application lấy ra sau khi hành vi miền hoàn tất:
+The aggregate can hold events raised during the current execution so the application can extract them once domain behavior finishes:
 
 ```java
 public final class Order {
@@ -207,11 +207,11 @@ public final class Order {
 }
 ```
 
-Ví dụ đã lược giản constructor, `total()` và các kiểu phụ trợ. `Order` chỉ ghi nhận sự kiện sau khi các invariant xác nhận được thỏa mãn. Nó không gửi message broker, gọi HTTP hay biết consumer nào sẽ nhận sự kiện.
+The example omits constructors, `total()`, and supporting types. `Order` records the event only after confirmation invariants are satisfied. It does not send broker messages, make HTTP calls, or know which consumers will receive the event.
 
-### Application layer chuyển đổi event
+### Application Layer Translates Events
 
-Application layer có thể nhận Domain Event, chọn event nào cần công bố và chuyển thành Integration Event:
+The application layer can receive Domain Events, select which ones to publish, and translate them into Integration Events:
 
 ```java
 public record SalesOrderConfirmedV1(
@@ -240,26 +240,26 @@ public final class OrderEventTranslator {
 }
 ```
 
-Translator chỉ công bố những event được chọn. Ví dụ minh họa đã lược giản correlation metadata và xử lý lỗi mapping. Nếu consumer cần thông tin khác, hãy bổ sung theo hợp đồng đã thống nhất hoặc cung cấp API truy vấn; không gửi toàn bộ object graph của aggregate.
+The translator publishes only selected events. The illustrative example omits correlation metadata and mapping error handling. If consumers need more information, add it per an agreed contract or provide a query API; do not send the aggregate's full object graph.
 
-### Infrastructure gửi Integration Event
+### Infrastructure Sends Integration Events
 
-Infrastructure triển khai outbox và publisher. Application không cần biết đang dùng Kafka, RabbitMQ hay một dịch vụ message cloud nào. Publisher đọc các bản ghi outbox đã commit, gửi message và đánh dấu đã gửi theo cơ chế phù hợp.
+Infrastructure implements the outbox and publisher. Application does not need to know whether Kafka, RabbitMQ, or a cloud messaging service is used. The publisher reads committed outbox records, sends messages, and marks them sent using an appropriate mechanism.
 
-## 6. Vì sao cần Transactional Outbox?
+## 6. Why Is a Transactional Outbox Needed?
 
-Giả sử application thực hiện hai thao tác:
+Suppose the application performs two operations:
 
-1. Cập nhật `Order.status = CONFIRMED` và commit database.
-2. Gửi `OrderConfirmed` lên message broker.
+1. Update `Order.status = CONFIRMED` and commit to the database.
+2. Send `OrderConfirmed` to the message broker.
 
-Nếu database commit thành công nhưng broker không khả dụng, consumer không nhận được thông báo dù đơn đã xác nhận. Nếu gửi message trước rồi database rollback, consumer có thể phản ứng với một sự thật chưa bao giờ được commit.
+If the database commits successfully but the broker is unavailable, consumers miss the notification even though the order is confirmed. If the message is sent first and the database rolls back, consumers may react to a fact that was never committed.
 
-Đây là vấn đề dual write: ghi vào database và gửi message là hai thao tác trên hai hệ thống khác nhau, không tự động nguyên tử.
+This is the dual-write problem: writing to a database and sending a message are two operations across two different systems and are not automatically atomic.
 
-### Outbox giải quyết khoảng trống đó
+### Outbox Closes the Gap
 
-Transactional Outbox ghi thay đổi aggregate và bản ghi Integration Event vào cùng transaction database:
+Transactional Outbox writes the aggregate change and the Integration Event record into the same database transaction:
 
 ```mermaid
 sequenceDiagram
@@ -270,98 +270,98 @@ sequenceDiagram
     participant Consumer as Consumer
     App->>DB: Save Order = CONFIRMED
     App->>DB: Insert SalesOrderConfirmedV1
-    DB-->>App: Commit cả hai
-    Pub->>DB: Đọc outbox chưa gửi
+    DB-->>App: Commit both
+    Pub->>DB: Read unsent outbox
     Pub->>Broker: Publish message
     Broker-->>Pub: Acknowledge
-    Pub->>DB: Đánh dấu đã gửi
+    Pub->>DB: Mark as sent
     Broker->>Consumer: Deliver message
 ```
 
-Nếu transaction rollback, cả thay đổi đơn và bản ghi outbox đều không tồn tại. Nếu broker tạm thời lỗi sau commit, publisher có thể thử gửi lại từ outbox.
+If the transaction rolls back, neither the order change nor the outbox record exists. If the broker temporarily fails after commit, the publisher can retry sending from the outbox.
 
-### Outbox không tự tạo exactly-once delivery
+### Outbox Does Not Automatically Provide Exactly-Once Delivery
 
-Publisher có thể gửi message thành công nhưng bị lỗi trước khi đánh dấu outbox là đã gửi. Khi khởi động lại, nó có thể gửi lại cùng message. Vì vậy, mô hình phổ biến là at-least-once delivery: consumer có thể nhận một thông điệp nhiều lần.
+The publisher can send a message successfully and fail before marking the outbox as sent. On restart, it can resend the same message. Thus, the common model is at-least-once delivery: consumers may receive a message multiple times.
 
-Consumer cần idempotent hoặc có cơ chế deduplication. Không nên tuyên bố outbox bảo đảm message chỉ được giao đúng một lần.
+Consumers must be idempotent or have deduplication mechanisms. Never claim an outbox guarantees messages are delivered strictly once.
 
-### Outbox lưu loại dữ liệu nào?
+### What Type of Data Does the Outbox Store?
 
-Outbox thường lưu Integration Event đã được định dạng theo hợp đồng, gồm event ID, event type, version, payload, thời điểm và metadata. Có thể lưu domain event rồi chuyển đổi ở publisher trong một số kiến trúc, nhưng cách đó khiến publisher phải hiểu mô hình miền và có thể làm việc chuyển đổi thất bại sau khi transaction đã commit.
+The outbox usually stores Integration Events formatted according to the contract, including event ID, event type, version, payload, timestamp, and metadata. Some architectures store domain events and translate in the publisher, though that forces the publisher to understand the domain model and risks mapping failures after the transaction has already committed.
 
-Một lựa chọn dễ kiểm soát là chuyển Domain Event thành Integration Event trong application transaction, sau đó ghi payload Integration Event vào outbox cùng với aggregate. Việc publish sau commit chỉ còn là vận chuyển message.
+A more controllable choice is translating Domain Events to Integration Events inside the application transaction, then writing the Integration Event payload to the outbox alongside the aggregate. Post-commit publishing then becomes purely message transport.
 
-## 7. Thiết kế payload Integration Event
+## 7. Designing Integration Event Payloads
 
-Payload cần giúp consumer hiểu sự thật được công bố mà không phải phụ thuộc vào nội bộ producer.
+Payloads should help consumers understand the published fact without depending on the producer's internals.
 
-Một envelope thường có các trường:
+An envelope typically includes:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `eventId` | Định danh duy nhất của thông điệp để deduplicate và truy vết. |
-| `eventType` | Tên sự kiện theo hợp đồng đã công bố. |
-| `eventVersion` | Phiên bản schema/contract của loại sự kiện. |
-| `occurredAt` | Thời điểm sự thật nghiệp vụ xảy ra. |
-| `publishedAt` | Thời điểm producer công bố hoặc gửi message nếu cần phân biệt. |
-| `producer` | Context hoặc ứng dụng phát sự kiện. |
-| `aggregateId` hoặc reference | Định danh đối tượng liên quan theo hợp đồng được phép công bố. |
-| `correlationId` | Mã liên kết các thông điệp trong cùng một quy trình. |
-| `causationId` | Mã command/event dẫn đến thông điệp hiện tại nếu có. |
-| `payload` | Dữ liệu nghiệp vụ mà consumer cần. |
+| `eventId` | Unique message identifier for deduplication and tracing. |
+| `eventType` | Event name per the published contract. |
+| `eventVersion` | Schema/contract version for the event type. |
+| `occurredAt` | Timestamp when the business fact occurred. |
+| `publishedAt` | Timestamp when the producer published or sent the message, if distinction is needed. |
+| `producer` | Context or application emitting the event. |
+| `aggregateId` or reference | Identifier of the related object per the publishable contract. |
+| `correlationId` | Identifier linking messages within the same workflow. |
+| `causationId` | Identifier of the command/event that led to the current message, if any. |
+| `payload` | Business data needed by consumers. |
 
-Không phải event nào cũng cần tất cả metadata. Hãy chọn trường theo nhu cầu consumer, truy vết và vận hành. Tránh thêm dữ liệu chỉ vì producer đang có sẵn.
+Not every event needs every metadata field. Choose fields based on consumer, tracing, and operational requirements. Avoid adding data simply because the producer happens to have it.
 
-### Công bố sự thật, không công bố toàn bộ trạng thái
+### Publish Facts, Not Entire State
 
-Một Integration Event nên mô tả điều đã xảy ra và dữ liệu cần để consumer phản ứng. Không nên gửi toàn bộ object `Order` cùng mọi entity con, trường nội bộ và dữ liệu cá nhân chỉ vì thuận tiện serialization.
+An Integration Event should describe what happened and provide data consumers need to react. Do not send the entire `Order` object with all child entities, internal fields, and personal data merely for serialization convenience.
 
-Payload quá rộng làm consumer phụ thuộc vào nhiều chi tiết, tăng rủi ro lộ dữ liệu và khiến thay đổi producer trở nên khó khăn. Nếu consumer cần thêm thông tin, có thể thiết kế một event khác hoặc API truy vấn được công bố.
+Overly broad payloads couple consumers to too many details, increase data exposure risk, and make producer changes harder. If consumers need more information, design another event or a published query API.
 
-### Không đưa dữ liệu nhạy cảm không cần thiết
+### Do Not Include Unnecessary Sensitive Data
 
-Chỉ gửi thông tin mà consumer được phép và thực sự cần sử dụng. Không đưa số thẻ, thông tin xác thực, dữ liệu cá nhân hoặc thông tin nội bộ vào event một cách mặc định. Message broker và log có thể được lưu lâu, sao chép hoặc truy cập bởi nhiều thành phần.
+Send only information that consumers are authorized to receive and genuinely need. Do not put card numbers, authentication credentials, personal data, or internal information into events by default. Message brokers and logs may be retained long-term, replicated, or accessed by multiple components.
 
-Nếu consumer cần một thông tin nhạy cảm, hãy đánh giá quyền truy cập, mã hóa, thời hạn lưu trữ và cách truy xuất có kiểm soát. Có thể chỉ gửi một reference thay vì bản thân dữ liệu.
+If a consumer needs sensitive information, evaluate access controls, encryption, retention periods, and controlled retrieval mechanisms. You may be able to send only a reference instead of the data itself.
 
-## 8. Quản lý phiên bản và khả năng tương thích
+## 8. Version Management and Compatibility
 
-Integration Event là hợp đồng giữa các đội. Producer và consumer có thể được triển khai ở thời điểm khác nhau, vì vậy schema cần hỗ trợ tiến hóa có kiểm soát.
+Integration Events are contracts between teams. Producers and consumers may be deployed at different times, so schemas must support controlled evolution.
 
-### Thay đổi tương thích
+### Compatible Changes
 
-Một số thay đổi thường dễ tương thích hơn nếu consumer được thiết kế phù hợp:
+Certain changes are generally easier to keep compatible when consumers are designed appropriately:
 
-- Thêm trường optional mà consumer cũ có thể bỏ qua.
-- Thêm metadata không làm thay đổi ý nghĩa trường hiện có.
-- Bổ sung event type mới mà consumer không đăng ký thì không cần xử lý.
+- Adding optional fields that old consumers can ignore.
+- Adding metadata that does not alter the meaning of existing fields.
+- Introducing a new event type that unsubscribed consumers do not need to process.
 
-Những thay đổi có nguy cơ phá vỡ tương thích:
+Changes that risk breaking compatibility:
 
-- Xóa hoặc đổi tên trường đang được consumer dùng.
-- Đổi kiểu dữ liệu hoặc đơn vị đo.
-- Thay đổi ý nghĩa của một trường mà vẫn giữ tên cũ.
-- Đổi enum hoặc thêm trạng thái mà consumer cũ không xử lý được.
-- Thay đổi cardinality, chẳng hạn từ một reference thành danh sách nhiều reference.
+- Removing or renaming fields currently used by consumers.
+- Changing data types or units of measurement.
+- Changing a field's meaning while keeping the old name.
+- Changing enums or adding states that old consumers cannot handle.
+- Changing cardinality, such as from a single reference to a list of references.
 
 ### Versioning
 
-Có thể quản lý phiên bản bằng trường `eventVersion`, schema registry, tên loại event có version hoặc một chính sách version hóa đã thống nhất. Điều quan trọng là consumer biết payload đang theo hợp đồng nào.
+Versioning can be managed via an `eventVersion` field, a schema registry, versioned event type names, or an agreed versioning policy. What matters is that consumers know which contract version the payload adheres to.
 
-Không nên tăng version chỉ vì thêm một trường nội bộ không ảnh hưởng hợp đồng. Ngược lại, nếu ý nghĩa thay đổi, không nên giữ nguyên version và kỳ vọng consumer tự đoán.
+Do not bump versions solely for internal changes that do not affect the contract. Conversely, if meaning changes, do not keep the same version and expect consumers to guess.
 
-### Consumer tolerant nhưng không được đoán nghiệp vụ
+### Consumers Should Be Tolerant Without Guessing Business Rules
 
-Consumer có thể bỏ qua trường optional chưa biết hoặc lưu payload để xử lý sau. Nhưng nếu nhận một trạng thái nghiệp vụ không nhận diện, không nên tự ánh xạ nó sang trạng thái thành công hoặc thất bại mặc định. Hãy dùng trạng thái chưa xác định, cách ly message hoặc yêu cầu cập nhật hợp đồng.
+Consumers can ignore unknown optional fields or store payloads for later handling. However, when receiving an unrecognized business status, do not automatically map it to a default success or failure state. Use an unknown state, quarantine the message, or request a contract update.
 
-## 9. Idempotency, thứ tự và xử lý trùng lặp
+## 9. Idempotency, Ordering, and Duplicate Handling
 
-Message broker thường có thể giao lại message khi consumer không xác nhận đúng lúc hoặc kết nối bị gián đoạn. Consumer cần thiết kế để nhận lặp không tạo tác động nghiệp vụ lặp ngoài ý muốn.
+Message brokers often redeliver messages when consumers fail to acknowledge on time or connections drop. Consumers must be designed so duplicate deliveries do not cause unintended duplicate business effects.
 
-### Idempotency bằng event ID
+### Idempotency Using Event ID
 
-Consumer có thể lưu `eventId` đã xử lý trong Inbox/deduplication store. Trong cùng transaction, consumer kiểm tra event đã được xử lý chưa, cập nhật aggregate và ghi nhận event ID. Nếu message được giao lại, consumer bỏ qua tác động đã hoàn tất.
+Consumers can store processed `eventId` values in an Inbox/deduplication store. Within the same transaction, the consumer checks if the event has already been processed, updates the aggregate, and records the event ID. If redelivered, the consumer skips the already-completed effect.
 
 ```java
 public void handle(SalesOrderConfirmedV1 event) {
@@ -382,46 +382,46 @@ public void handle(SalesOrderConfirmedV1 event) {
 }
 ```
 
-Đây là ví dụ rút gọn. Ghi dấu Inbox và cập nhật aggregate phải được commit nguyên tử trong cùng transactional resource. Nếu đánh dấu đã xử lý trước khi cập nhật aggregate, lỗi giữa chừng có thể làm mất tác động nghiệp vụ.
+This is a simplified example. Recording in the Inbox and updating the aggregate must commit atomically within the same transactional resource. If marked processed before updating the aggregate, a mid-way failure could lose the business effect.
 
-### Thứ tự message
+### Message Ordering
 
-Hai event liên quan đến cùng một aggregate có thể đến trễ hoặc sai thứ tự nếu producer publish song song hoặc broker không bảo đảm thứ tự trong phạm vi cần thiết.
+Two events related to the same aggregate can arrive late or out of order if the producer publishes concurrently or the broker does not guarantee order within the required scope.
 
-Nếu thứ tự quan trọng, hợp đồng có thể có `aggregateVersion` hoặc `sequenceNumber`. Consumer kiểm tra version để phát hiện event cũ, thiếu hoặc đến trước event cần thiết. Timestamp đơn thuần không luôn đủ vì đồng hồ giữa các máy có thể lệch và thời điểm nhận không phải thứ tự nghiệp vụ.
+If order matters, contracts can include `aggregateVersion` or `sequenceNumber`. Consumers check versions to detect stale, missing, or out-of-sequence events. Raw timestamps alone are not always sufficient because machine clocks can drift and receipt time is not business order.
 
-### Retry và dead-letter
+### Retries and Dead-Lettering
 
-Lỗi tạm thời như database timeout có thể được retry với khoảng chờ tăng dần và giới hạn số lần. Lỗi schema hoặc dữ liệu không hợp lệ thường không biến mất khi retry liên tục; message có thể được chuyển vào dead-letter queue để điều tra và xử lý lại sau khi sửa consumer hoặc mapping.
+Transient errors like database timeouts can be retried with exponential backoff and retry caps. Schema errors or invalid data usually do not resolve on repeated retries; messages can be routed to a dead-letter queue for investigation and reprocessing after fixing the consumer or mapping.
 
-Retry phải kết hợp idempotency. Nếu consumer đã thực hiện tác động nhưng không kịp acknowledge, message sẽ được giao lại.
+Retries must be paired with idempotency. If a consumer applied the effect but failed to acknowledge in time, the message will be redelivered.
 
-## 10. Domain Event handler và Integration Event consumer
+## 10. Domain Event Handlers and Integration Event Consumers
 
-Hai loại handler cũng có ranh giới khác nhau.
+These two kinds of handlers also have different boundaries.
 
-| Thành phần | Nhận | Phạm vi | Ví dụ |
+| Component | Receives | Scope | Example |
 | --- | --- | --- | --- |
-| Domain Event handler | Domain Event | Cùng bounded context hoặc cùng ứng dụng | Khi `OrderConfirmed`, cập nhật projection nội bộ hoặc tạo tác vụ nội bộ. |
-| Integration Event consumer | Integration Event | Ranh giới tích hợp | Vận chuyển nhận `SalesOrderConfirmedV1` và chuẩn bị giao hàng. |
+| Domain Event handler | Domain Event | Same bounded context or application | On `OrderConfirmed`, update internal projection or create internal task. |
+| Integration Event consumer | Integration Event | Integration boundary | Shipping receives `SalesOrderConfirmedV1` and prepares delivery. |
 
-Domain Event handler có thể chạy trong cùng tiến trình và dùng transaction cục bộ. Nếu handler thay đổi nhiều aggregate, cần xác định rõ transaction và invariant liên quan.
+Domain Event handlers can run in-process and share local transactions. If a handler modifies multiple aggregates, clearly define the involved transactions and invariants.
 
-Integration Event consumer cần coi message là dữ liệu từ ranh giới bên ngoài: xác thực schema, kiểm tra định danh, xử lý trùng lặp và chuyển payload thành mô hình của context nhận. Consumer không nên đưa class domain của producer vào code của mình.
+Integration Event consumers must treat messages as external boundary data: validate schema, check identity, handle duplicates, and translate payloads into the receiving context's model. Consumers should not import the producer's domain classes into their own code.
 
-### Consumer sở hữu cách diễn giải trong context của nó
+### Consumers Own Interpretation Within Their Own Context
 
-Ví dụ, Vận chuyển nhận `SalesOrderConfirmedV1`. Nó có thể ánh xạ sang command nội bộ `PrepareDelivery` và mô hình `DeliveryPlan`. Nó không cần dùng class `Order` của Bán hàng hoặc sao chép toàn bộ logic xác nhận đơn.
+For example, Shipping receives `SalesOrderConfirmedV1`. It can map it to an internal `PrepareDelivery` command and `DeliveryPlan` model. It does not need Sales's `Order` class or to duplicate all order confirmation logic.
 
-Điều này giữ bounded context độc lập. Producer sở hữu ý nghĩa và schema của event đã công bố; consumer sở hữu cách chuyển sự thật đó thành hành động trong mô hình riêng.
+This keeps bounded contexts independent. The producer owns the meaning and schema of the published event; the consumer owns how that fact translates into actions within its own model.
 
-## 11. Ví dụ xuyên suốt: xác nhận đơn và chuẩn bị giao hàng
+## 11. End-to-End Example: Confirming an Order and Preparing Delivery
 
-Giả sử context Bán hàng quản lý đơn hàng. Context Vận chuyển quản lý kế hoạch giao hàng. Khi một đơn được xác nhận, Vận chuyển cần biết để chuẩn bị giao, nhưng không cần biết toàn bộ mô hình nội bộ của `Order`.
+Suppose the Sales context manages orders, and the Shipping context manages delivery plans. When an order is confirmed, Shipping needs to know so it can prepare delivery, without needing to know the entire internal `Order` model.
 
-### Bước 1: Domain Event trong Bán hàng
+### Step 1: Domain Event in Sales
 
-Aggregate `Order` xác nhận đơn sau khi kiểm tra trạng thái và dòng hàng:
+The `Order` aggregate confirms the order after checking state and lines:
 
 ```java
 public void confirm(Instant now) {
@@ -437,11 +437,11 @@ public void confirm(Instant now) {
 }
 ```
 
-`OrderConfirmed` là Domain Event của Bán hàng. Nó phản ánh sự thật nội bộ và có thể được các handler trong context sử dụng.
+`OrderConfirmed` is Sales's Domain Event. It reflects an internal fact and can be used by handlers within the context.
 
-### Bước 2: Application tạo Integration Event
+### Step 2: Application Creates an Integration Event
 
-Sau khi lấy Domain Event, application chuyển nó thành hợp đồng dành cho Vận chuyển:
+After pulling Domain Events, the application translates it into a contract for Shipping:
 
 ```java
 public record SalesOrderConfirmedV1(
@@ -453,9 +453,9 @@ public record SalesOrderConfirmedV1(
 ) {}
 ```
 
-Application không công bố `OrderConfirmed` nguyên trạng. Nó tạo `SalesOrderConfirmedV1` với các trường Vận chuyển cần và có ý nghĩa ổn định theo hợp đồng.
+The application does not publish `OrderConfirmed` verbatim. It constructs `SalesOrderConfirmedV1` containing fields Shipping needs with stable contract semantics.
 
-### Bước 3: Ghi aggregate và outbox trong cùng transaction
+### Step 3: Write Aggregate and Outbox in the Same Transaction
 
 ```java
 public void handle(ConfirmOrder command) {
@@ -474,117 +474,117 @@ public void handle(ConfirmOrder command) {
 }
 ```
 
-Ví dụ đã lược giản `eventId` generation và mapping. `outbox.append(...)` ghi bản ghi message vào cùng database transaction với việc lưu đơn. Nếu transaction rollback, cả trạng thái đơn và bản ghi outbox đều rollback.
+The example omits `eventId` generation and mapping details. `outbox.append(...)` writes the message record in the same database transaction as saving the order. If the transaction rolls back, both order state and outbox record roll back.
 
-### Bước 4: Publisher gửi message sau commit
+### Step 4: Publisher Sends the Message After Commit
 
-Outbox publisher đọc bản ghi đã commit, gửi `SalesOrderConfirmedV1` lên broker và cập nhật trạng thái gửi. Nếu gửi lỗi, nó thử lại theo chính sách. Message có thể được giao lặp nên consumer phải idempotent.
+The outbox publisher reads committed records, sends `SalesOrderConfirmedV1` to the broker, and updates delivery status. On send failure, it retries per policy. Messages may be delivered more than once, so consumers must be idempotent.
 
-### Bước 5: Vận chuyển tiêu thụ hợp đồng
+### Step 5: Shipping Consumes the Contract
 
-Consumer của Vận chuyển xác thực envelope, kiểm tra event ID, chuyển payload thành command nội bộ rồi gọi aggregate `DeliveryPlan`. Nó có thể phát Domain Event riêng như `DeliveryPreparationStarted` trong context Vận chuyển.
+Shipping's consumer validates the envelope, checks the event ID, translates the payload into an internal command, and invokes the `DeliveryPlan` aggregate. It may raise its own Domain Event such as `DeliveryPreparationStarted` within the Shipping context.
 
-Luồng này cho phép hai context phát triển mô hình riêng, nhưng vẫn phối hợp dựa trên một sự thật được công bố rõ.
+This flow allows both contexts to evolve their own models independently while coordinating around a clearly published fact.
 
-## 12. Khi nào không cần Integration Event?
+## 12. When Are Integration Events Not Needed?
 
-Không phải mọi thay đổi đều cần gửi message ra ngoài.
+Not every change needs an external message sent out.
 
-- Nếu chỉ một phương thức trong cùng aggregate cần phản ứng, gọi trực tiếp hành vi miền.
-- Nếu một thành phần trong cùng bounded context cần biết sự kiện, Domain Event nội bộ có thể đủ.
-- Nếu use case chỉ cần trả kết quả cho request hiện tại, response của application có thể phù hợp hơn event.
-- Nếu consumer cần dữ liệu ngay trong cùng transaction và cùng bounded context, một lời gọi application/domain phù hợp có thể đơn giản hơn.
-- Nếu không có consumer hoặc nhu cầu phối hợp, đừng tạo Integration Event chỉ để “event-driven” hơn.
+- If only another method on the same aggregate needs to react, call domain behavior directly.
+- If a component in the same bounded context needs to know about the event, an internal Domain Event may suffice.
+- If a use case only needs to return a result for the current request, an application response may be more suitable than an event.
+- If a consumer needs data immediately in the same transaction and same bounded context, an appropriate application/domain call may be simpler.
+- If there are no consumers or coordination needs, do not create Integration Events just to feel more "event-driven."
 
-Integration Event tạo coupling qua hợp đồng và thêm chi phí vận hành như broker, retry, versioning và eventual consistency. Chỉ dùng khi có nhu cầu giao tiếp qua ranh giới hoặc tách thời gian xử lý.
+Integration Events introduce contract coupling and operational overhead such as brokers, retries, versioning, and eventual consistency. Use them only when there is a genuine need to communicate across boundaries or decouple execution timing.
 
-## 13. Kiểm thử Domain Event và Integration Event
+## 13. Testing Domain Events and Integration Events
 
-Kiểm thử nên xác nhận ý nghĩa và hành vi ở từng ranh giới.
+Tests should verify meaning and behavior at each boundary.
 
-### Domain Event test
+### Domain Event Tests
 
-- Hành vi hợp lệ tạo đúng Domain Event.
-- Hành vi bị từ chối không tạo event thành công.
-- Event mang đúng định danh và dữ kiện cần thiết.
-- Event chỉ được ghi nhận sau khi invariant được bảo vệ.
-- Domain model không phụ thuộc broker, HTTP hoặc framework.
+- Valid behavior creates the expected Domain Event.
+- Rejected behavior does not create a success event.
+- Events carry the right identifiers and required facts.
+- Events are recorded only after invariants are protected.
+- The domain model has no dependencies on brokers, HTTP, or frameworks.
 
-### Translator/contract test
+### Translator/Contract Tests
 
-- Domain Event được ánh xạ đúng sang Integration Event.
-- Event nội bộ không được chọn sẽ không bị công bố.
-- Trường payload, enum, đơn vị và thời điểm đúng theo hợp đồng.
-- Phiên bản schema tương thích với consumer được hỗ trợ.
-- Không đưa dữ liệu nhạy cảm hoặc trường nội bộ không cần thiết.
+- Domain Events map accurately to Integration Events.
+- Unselected internal events are not published.
+- Payload fields, enums, units, and timestamps conform to the contract.
+- Schema versions remain compatible with supported consumers.
+- No sensitive data or unnecessary internal fields are included.
 
-### Outbox/publisher test
+### Outbox/Publisher Tests
 
-- Aggregate và outbox được ghi trong cùng transaction.
-- Rollback không để lại outbox message.
-- Publisher retry khi broker tạm thời không khả dụng.
-- Publisher có thể gửi lặp mà không làm mất message.
-- Message được đánh dấu đã gửi sau khi nhận xác nhận theo cơ chế đã chọn.
+- Aggregate and outbox are written in the same transaction.
+- Rollbacks leave no outbox messages.
+- The publisher retries when the broker is temporarily unavailable.
+- The publisher can resend without losing messages.
+- Messages are marked sent after receiving confirmation per the chosen mechanism.
 
-### Consumer test
+### Consumer Tests
 
-- Message hợp lệ tạo đúng hành vi miền trong context nhận.
-- Event ID trùng không tạo tác động lặp.
-- Event sai version hoặc payload lỗi được xử lý có kiểm soát.
-- Event cũ hoặc sai thứ tự không làm lùi trạng thái trái quy tắc.
-- Lỗi tạm thời được retry; lỗi không thể xử lý được chuyển sang dead-letter hoặc quy trình hỗ trợ.
+- Valid messages trigger the expected domain behavior in the receiving context.
+- Duplicate event IDs do not create duplicate effects.
+- Events with wrong versions or malformed payloads are handled cleanly.
+- Stale or out-of-order events do not regress state against rules.
+- Transient failures are retried; unprocessable failures move to dead-letter or support workflows.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Công bố trực tiếp mọi Domain Event:** làm lộ mô hình nội bộ và tạo nhiều hợp đồng không cần thiết.
-- **Dùng cùng một class cho Domain Event và Integration Event:** consumer phụ thuộc trực tiếp vào kiểu dữ liệu nội bộ của producer.
-- **Đặt tên event như command:** `ConfirmOrder` nghe như yêu cầu, không phải sự thật đã xảy ra.
-- **Gửi event trước khi transaction commit:** consumer có thể phản ứng với thay đổi bị rollback.
-- **Dual write không có outbox:** database commit nhưng message bị mất, hoặc message được gửi dù dữ liệu rollback.
-- **Cho rằng outbox bảo đảm exactly-once:** publisher vẫn có thể gửi lặp; consumer cần idempotency.
-- **Payload chứa toàn bộ aggregate:** tăng coupling, lộ dữ liệu và làm schema khó tiến hóa.
-- **Không có event ID hoặc correlation ID:** khó deduplicate, truy vết và liên kết các bước quy trình.
-- **Thay đổi ý nghĩa trường mà không version hóa:** consumer cũ có thể xử lý sai mà không báo lỗi.
-- **Bỏ qua event không nhận diện một cách im lặng:** sự thật quan trọng có thể bị mất khỏi quy trình.
-- **Dùng timestamp làm thứ tự tuyệt đối:** đồng hồ có thể lệch và event có thể đến trễ.
-- **Consumer xử lý message nhiều lần:** tạo tác động lặp như chuẩn bị giao hàng hoặc ghi nhận thanh toán hai lần.
-- **Nhầm Integration Event với Event Sourcing:** công bố event không đồng nghĩa dùng event làm nguồn dữ liệu duy nhất.
-- **Đưa dữ liệu nhạy cảm vào broker/log:** mở rộng phạm vi dữ liệu và tăng rủi ro truy cập không cần thiết.
+- **Publishing every Domain Event directly:** exposes internal models and creates unnecessary contracts.
+- **Using the same class for Domain Event and Integration Event:** couples consumers directly to producer internal data types.
+- **Naming events like commands:** `ConfirmOrder` sounds like a request, not a fact that happened.
+- **Sending events before transaction commit:** consumers may react to changes that roll back.
+- **Dual write without an outbox:** database commits while message is lost, or message is sent even though data rolls back.
+- **Assuming outbox guarantees exactly-once:** publishers can still resend; consumers need idempotency.
+- **Payloads containing the entire aggregate:** increases coupling, leaks data, and makes schemas hard to evolve.
+- **Missing event ID or correlation ID:** makes deduplication, tracing, and linking workflow steps difficult.
+- **Changing field meaning without versioning:** old consumers may misprocess silently without errors.
+- **Silently ignoring unrecognized events:** important facts may drop out of workflows.
+- **Using timestamps as absolute order:** clocks can drift and events can arrive late.
+- **Consumers processing messages multiple times:** causes duplicate effects such as preparing delivery or recording payments twice.
+- **Confusing Integration Events with Event Sourcing:** publishing events does not imply using events as the sole data source.
+- **Putting sensitive data into brokers/logs:** widens data exposure and increases unauthorized access risk.
 
-## 15. Quy trình thiết kế một Integration Event
+## 15. Process for Designing an Integration Event
 
-Khi một bounded context cần công bố sự thật cho context khác, hãy thực hiện theo các bước:
+When a bounded context needs to publish a fact to another context, follow these steps:
 
-1. **Xác định sự thật:** điều gì đã xảy ra và context nào sở hữu quyết định đó?
-2. **Xác định consumer:** ai cần biết sự thật và họ dùng nó để làm gì?
-3. **Chọn Domain Event:** aggregate hoặc domain service ghi nhận sự thật nội bộ bằng ngôn ngữ miền.
-4. **Quyết định có công bố không:** không phải Domain Event nào cũng cần trở thành Integration Event.
-5. **Thiết kế hợp đồng:** tên event, payload, định danh, thời điểm, version và metadata cần thiết.
-6. **Ánh xạ ở ranh giới:** chuyển kiểu miền sang Published Language, không lộ entity hoặc DTO nội bộ.
-7. **Ghi outbox nguyên tử:** lưu message cùng transaction với thay đổi nghiệp vụ.
-8. **Gửi sau commit:** publisher vận chuyển message và retry có giới hạn.
-9. **Thiết kế consumer:** xác thực, deduplicate, ánh xạ vào mô hình nhận và xử lý lỗi.
-10. **Quản lý tiến hóa:** kiểm thử hợp đồng, version hóa và phối hợp lịch triển khai.
-11. **Quan sát vận hành:** theo dõi backlog outbox, độ trễ, retry, dead-letter và consumer lag.
+1. **Identify the fact:** what happened, and which context owns that decision?
+2. **Identify consumers:** who needs to know the fact, and what do they use it for?
+3. **Choose the Domain Event:** the aggregate or domain service records the internal fact in domain language.
+4. **Decide whether to publish:** not every Domain Event needs to become an Integration Event.
+5. **Design the contract:** event name, payload, identifiers, timestamps, version, and required metadata.
+6. **Map at the boundary:** convert domain types into Published Language without exposing internal entities or DTOs.
+7. **Write outbox atomically:** persist the message in the same transaction as business changes.
+8. **Send after commit:** publisher delivers the message with bounded retries.
+9. **Design consumers:** validate, deduplicate, map into the receiving model, and handle errors.
+10. **Manage evolution:** run contract tests, version schemas, and coordinate deployment schedules.
+11. **Monitor operations:** track outbox backlog, latency, retries, dead-letter queues, and consumer lag.
 
-## Checklist rà soát
+## Review Checklist
 
-- [ ] Domain Event mô tả một sự thật đã xảy ra trong bounded context.
-- [ ] Command và Event có tên và ý nghĩa khác nhau.
-- [ ] Domain Event chỉ chứa dữ kiện nội bộ cần thiết.
-- [ ] Đã xác định consumer và lý do cần công bố.
-- [ ] Chỉ event thực sự cần thiết mới được chuyển thành Integration Event.
-- [ ] Integration Event có schema độc lập với entity/ORM của producer.
-- [ ] Payload không chứa dữ liệu nhạy cảm hoặc dư thừa.
-- [ ] Có event ID, event type, version và thời điểm phù hợp.
-- [ ] Correlation/causation metadata có khi quy trình cần truy vết.
-- [ ] Mapping được kiểm thử và có quy tắc cho giá trị chưa biết.
-- [ ] Thay đổi aggregate và outbox được ghi trong cùng transaction.
-- [ ] Publisher retry được và consumer idempotent.
-- [ ] Có chiến lược xử lý thứ tự, dead-letter và message lỗi.
-- [ ] Consumer chuyển event vào mô hình riêng của bounded context nhận.
-- [ ] Có contract test và quy trình version hóa.
+- [ ] Domain Events describe a fact that happened inside a bounded context.
+- [ ] Commands and Events have distinct names and meanings.
+- [ ] Domain Events contain only necessary internal facts.
+- [ ] Consumers and publishing justification are identified.
+- [ ] Only genuinely needed events are translated into Integration Events.
+- [ ] Integration Events have schemas independent of producer entities/ORM.
+- [ ] Payloads contain no sensitive or redundant data.
+- [ ] Appropriate event ID, event type, version, and timestamps are present.
+- [ ] Correlation/causation metadata exist when workflows require tracing.
+- [ ] Mappings are tested and define rules for unknown values.
+- [ ] Aggregate changes and outbox are written in the same transaction.
+- [ ] Publishers can retry and consumers are idempotent.
+- [ ] Strategies exist for ordering, dead-lettering, and malformed messages.
+- [ ] Consumers translate events into the receiving bounded context's own model.
+- [ ] Contract tests and versioning processes are in place.
 
-## Kết luận
+## Conclusion
 
-Domain Event và Integration Event cùng mô tả sự thật đã xảy ra nhưng phục vụ hai ranh giới khác nhau. Domain Event thuộc mô hình nội bộ của bounded context, giúp các thành phần phản ứng mà không phụ thuộc trực tiếp. Integration Event là hợp đồng được công bố cho consumer bên ngoài, cần payload ổn định, version và cơ chế giao nhận đáng tin cậy. Application layer chọn event cần công bố và chuyển nó sang Published Language; Transactional Outbox giữ thay đổi nghiệp vụ và thông điệp nhất quán; consumer xử lý lặp, lỗi và thứ tự một cách an toàn. Giữ rõ hai loại event giúp mô hình miền tự do tiến hóa mà vẫn duy trì tích hợp có kiểm soát.
+Domain Events and Integration Events both describe facts that have happened, yet serve two different boundaries. Domain Events belong to the internal model of a bounded context, allowing components to react without direct coupling. Integration Events are contracts published for external consumers, requiring stable payloads, versioning, and reliable delivery mechanisms. The application layer selects which events to publish and translates them into Published Language; Transactional Outbox keeps business changes and messages consistent; consumers handle duplicates, failures, and ordering safely. Keeping these two event types distinct allows the domain model to evolve freely while maintaining controlled integration.

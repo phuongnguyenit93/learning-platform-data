@@ -1,54 +1,54 @@
-# Đọc và bổ sung ngữ cảnh tại thời điểm đăng ký
+# Reading and writing context at subscription time
 
-Trong chương **Ngữ cảnh**, bài học này giải thích cách một pipeline Reactor đọc và bổ sung thông tin gắn với subscriber ngay khi subscription diễn ra. Các thông tin như mã tương quan của request, tenant hiện tại, ngôn ngữ hiển thị hoặc danh tính đã được xác thực thường cần đi qua nhiều bước xử lý mà không phải thêm chúng vào tham số của mọi hàm.
+Within the **Context** chapter, this lesson explains how a Reactor pipeline reads and adds information bound to a subscriber as soon as subscription occurs. Details such as request correlation ID, current tenant, display locale, or authenticated identity often need to pass through many processing steps without adding them to the parameters of every function.
 
-Bài học thuộc module **REACTIVE_PROGRAMMING**. Module hướng dẫn: “Học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Thực hành Mono, Flux, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.” Reactor cung cấp `Context` và `ContextView` để lưu thông tin theo subscription, cùng `contextWrite` và `deferContextual` để ghi và đọc thông tin đó.
+This lesson belongs to the **REACTIVE_PROGRAMMING** module. Module guidance: “Learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. Practice Mono, Flux, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem.” Reactor provides `Context` and `ContextView` to store per-subscription information, along with `contextWrite` and `deferContextual` to write and read that information.
 
-## 1. Vì sao cần ngữ cảnh theo subscription?
+## 1. Why is per-subscription context needed?
 
-Hãy xét một request xử lý đơn hàng. Nhiều bước trong pipeline có thể cần cùng mã tenant và mã trace:
+Consider an order-processing request. Several steps in the pipeline may need the same tenant ID and trace ID:
 
-- Bước truy vấn cần tenant để giới hạn dữ liệu.
-- Bước ghi log cần trace ID để liên kết các sự kiện.
-- Bước gọi dịch vụ khác cần thông tin định tuyến hoặc locale.
-- Bước xử lý kết quả cần giữ cùng ngữ cảnh của request ban đầu.
+- The query step needs the tenant to scope data.
+- The logging step needs the trace ID to correlate events.
+- A downstream service call needs routing or locale information.
+- The result-processing step needs to retain the original request's context.
 
-Nếu truyền từng giá trị qua mọi phương thức, chữ ký hàm có thể trở nên dài và các tham số kỹ thuật lẫn vào dữ liệu nghiệp vụ. Nếu dùng `ThreadLocal` như nơi lưu duy nhất, thông tin có thể không đi theo pipeline khi việc thực thi chuyển qua thread khác.
+Passing every value through all methods can bloat function signatures and mix technical parameters into business data. Using `ThreadLocal` as the sole storage location may prevent the information from following the pipeline when execution switches to another thread.
 
-Reactor Context giải quyết nhu cầu này bằng một vùng key-value gắn với subscriber. Thông tin được truyền theo subscription và có thể được đọc tại các điểm cần thiết trong chuỗi xử lý.
+Reactor Context solves this need with a key-value area bound to the subscriber. Information is propagated along the subscription and can be read at needed points in the processing chain.
 
 ```mermaid
 flowchart LR
     A["Subscriber<br/>traceId, tenantId"] --> B["contextWrite"]
-    B --> C["Pipeline Reactor"]
+    B --> C["Reactor Pipeline"]
     C --> D["deferContextual"]
-    D --> E["Truy vấn theo tenant"]
-    D --> F["Log theo traceId"]
+    D --> E["Query by tenant"]
+    D --> F["Log with traceId"]
 ```
 
-Context thuộc về subscription cụ thể. Hai subscriber của cùng một publisher có thể cung cấp hai Context khác nhau mà không phải thay đổi dữ liệu nguồn hoặc chia sẻ một biến toàn cục.
+Context belongs to a specific subscription. Two subscribers to the same publisher can provide two different Contexts without changing the source data or sharing a global variable.
 
-## 2. Context và ContextView
+## 2. Context and ContextView
 
-`Context` là cấu trúc key-value bất biến mà Reactor truyền cùng subscriber. `ContextView` là giao diện chỉ đọc để các toán tử truy cập những giá trị đã có.
+`Context` is an immutable key-value structure that Reactor passes along with the subscriber. `ContextView` is a read-only interface for operators to access existing values.
 
-Ví dụ, khai báo các khóa dùng chung:
+For example, declaring shared keys:
 
 ```java
 private static final String TRACE_ID = "traceId";
 private static final String TENANT_ID = "tenantId";
 ```
 
-Có thể xem Context như một tập thông tin nhỏ:
+Context can be viewed as a small collection of information:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Key | Định danh một giá trị, ví dụ `TRACE_ID` |
-| Value | Thông tin gắn với subscription, ví dụ `"trace-42"` |
-| `Context` | Cấu trúc bất biến hỗ trợ thêm, thay thế hoặc xóa giá trị |
-| `ContextView` | Góc nhìn chỉ đọc để kiểm tra và lấy giá trị |
+| Key | Identifies a value, e.g., `TRACE_ID` |
+| Value | Information bound to the subscription, e.g., `"trace-42"` |
+| `Context` | Immutable structure supporting adding, replacing, or deleting values |
+| `ContextView` | Read-only view to inspect and retrieve values |
 
-Context không phải một `Map` có thể sửa tại chỗ. Những thao tác như `put` hoặc `delete` tạo ra Context mới; chúng không sửa đối tượng Context cũ.
+Context is not a `Map` that can be mutated in place. Operations such as `put` or `delete` create a new Context; they do not modify the old Context object.
 
 ```java
 Context initial = Context.empty();
@@ -63,43 +63,43 @@ Context updated = requestContext
 Context withoutTrace = updated.delete(TRACE_ID);
 ```
 
-Sau các phép biến đổi trên, `initial` vẫn rỗng, `requestContext` vẫn chứa tenant `tenant-a`, còn `updated` chứa tenant `tenant-b`. Đây là đặc tính quan trọng giúp các subscription không vô tình ghi đè ngữ cảnh của nhau.
+After these transformations, `initial` remains empty, `requestContext` still holds tenant `tenant-a`, and `updated` holds tenant `tenant-b`. This is an important property that keeps subscriptions from accidentally overwriting each other's context.
 
-Context không chấp nhận giá trị `null`. Nếu một thông tin có thể không tồn tại, hãy bỏ key khỏi Context hoặc dùng một kiểu biểu diễn rõ ràng như `Optional`, thay vì cố lưu `null`.
+Context does not accept `null` values. If a piece of information may not exist, omit the key from Context or use an explicit representation such as `Optional`, rather than trying to store `null`.
 
-## 3. Đọc ngữ cảnh bằng deferContextual
+## 3. Reading context with deferContextual
 
-`Mono.deferContextual` tạo publisher dựa trên ContextView của subscriber tại thời điểm subscription. Hàm nhận ContextView chỉ được gọi khi publisher được subscribe, vì vậy có thể đọc dữ liệu ngữ cảnh gắn với chính subscription đó.
+`Mono.deferContextual` creates a publisher based on the subscriber's `ContextView` at subscription time. The function receiving `ContextView` is called only when the publisher is subscribed to, so it can read context data bound to that specific subscription.
 
 ```java
 Mono<String> greeting =
     Mono.deferContextual(context ->
-        Mono.just("Xin chào " + context.get("user"))
+        Mono.just("Hello " + context.get("user"))
     );
 ```
 
-Publisher trên chưa biết tên người dùng khi được lắp ráp. Tên được đọc khi subscriber đăng ký. Có thể cung cấp giá trị đó bằng `contextWrite`:
+The publisher above does not know the user's name when assembled. The name is read when a subscriber subscribes. That value can be provided using `contextWrite`:
 
 ```java
 Mono<String> greeting =
     Mono.deferContextual(context ->
-        Mono.just("Xin chào " + context.get("user"))
+        Mono.just("Hello " + context.get("user"))
     )
     .contextWrite(context -> context.put("user", "Lan"));
 
 greeting.subscribe(System.out::println);
 ```
 
-Kết quả là `Xin chào Lan`. `deferContextual` đọc ContextView của subscriber, còn `contextWrite` bổ sung key `user` cho subscription trước khi nguồn được thực thi.
+The output is `Hello Lan`. `deferContextual` reads the subscriber's `ContextView`, while `contextWrite` adds the `user` key to the subscription before the source executes.
 
-Có thể kiểm tra key trước khi đọc để xử lý trường hợp ngữ cảnh không được cung cấp:
+You can check for a key before reading to handle cases where context is not supplied:
 
 ```java
 Mono<String> currentTenant =
     Mono.deferContextual(context -> {
         if (!context.hasKey(TENANT_ID)) {
             return Mono.error(
-                new IllegalStateException("Thiếu tenantId")
+                new IllegalStateException("Missing tenantId")
             );
         }
 
@@ -108,9 +108,9 @@ Mono<String> currentTenant =
     });
 ```
 
-Nếu key không có, pipeline phát lỗi theo chính sách được chọn. Nếu key tồn tại, publisher phát giá trị tương ứng.
+If the key is absent, the pipeline emits an error according to the chosen policy. If the key exists, the publisher emits the corresponding value.
 
-Khi có giá trị mặc định hợp lệ, có thể dùng `getOrDefault`:
+When a valid default exists, `getOrDefault` can be used:
 
 ```java
 Mono<String> locale =
@@ -119,11 +119,11 @@ Mono<String> locale =
     );
 ```
 
-Cách này phù hợp với thông tin tùy chọn như locale hoặc định dạng hiển thị. Với tenant ID hoặc danh tính xác thực, thường nên yêu cầu key bắt buộc và báo lỗi nếu thiếu, thay vì âm thầm chọn một giá trị mặc định.
+This is suitable for optional information such as locale or display format. For tenant ID or authenticated identity, it is usually better to require the key and fail if missing, rather than silently picking a default value.
 
-## 4. Bổ sung ngữ cảnh bằng contextWrite
+## 4. Adding context with contextWrite
 
-`contextWrite` tạo một ranh giới cập nhật Context trong pipeline. Toán tử nhận Context hiện tại và trả về Context mới; Reactor sử dụng Context mới đó cho các toán tử upstream trong quá trình subscription.
+`contextWrite` creates a Context update boundary in the pipeline. The operator receives the current Context and returns a new Context; Reactor uses that new Context for upstream operators during subscription.
 
 ```java
 Mono<Order> order =
@@ -136,9 +136,9 @@ Mono<Order> order =
     );
 ```
 
-Ở đây, `contextWrite` thêm tenant vào Context trước khi `deferContextual` chạy. Repository đọc tenant từ Context và thực hiện truy vấn phù hợp.
+Here, `contextWrite` adds the tenant to Context before `deferContextual` runs. The repository reads the tenant from Context and executes the appropriate query.
 
-Có thể bổ sung nhiều giá trị trong một lần:
+Multiple values can be added at once:
 
 ```java
 Mono<Result> result =
@@ -150,7 +150,7 @@ Mono<Result> result =
         );
 ```
 
-Mỗi subscription có thể cung cấp Context khác nhau:
+Each subscription can supply a different Context:
 
 ```java
 Mono<String> currentTenant =
@@ -167,16 +167,16 @@ currentTenant
     .subscribe(value -> log.info("B: {}", value));
 ```
 
-Hai subscription đọc hai tenant khác nhau. Publisher `currentTenant` có thể được tái sử dụng; dữ liệu Context được cung cấp riêng cho từng subscriber.
+The two subscriptions read two different tenants. The `currentTenant` publisher can be reused; Context data is supplied separately for each subscriber.
 
-## 5. Hiểu chiều lan truyền của Context
+## 5. Understanding Context propagation direction
 
-Một điểm dễ nhầm là dữ liệu và Context đi theo hai chiều khác nhau:
+A common point of confusion is that data and Context travel in opposite directions:
 
-- Tín hiệu dữ liệu `onNext` đi từ upstream đến downstream.
-- Context được truyền từ subscriber downstream ngược về phía upstream trong quá trình subscription.
+- Data signals `onNext` travel from upstream to downstream.
+- Context is propagated from the downstream subscriber upstream during subscription.
 
-Do đó, `contextWrite` thường được đặt bên phải toán tử đọc Context để cập nhật thông tin mà toán tử bên trái có thể nhìn thấy.
+Therefore, `contextWrite` is typically placed to the right of the operator reading Context so it updates information visible to operators on the left.
 
 ```java
 Mono<String> value =
@@ -188,19 +188,19 @@ Mono<String> value =
     );
 ```
 
-Sơ đồ thứ tự:
+Order diagram:
 
 ```mermaid
 flowchart LR
-    A["deferContextual<br/>(đọc mode)"] --> B["contextWrite<br/>(ghi mode=fast)"] --> C["Subscriber"]
-    C -. "Context truyền ngược" .-> B
-    B -. "Context đã cập nhật" .-> A
-    A -->|"onNext truyền xuôi"| C
+    A["deferContextual<br/>(reads mode)"] --> B["contextWrite<br/>(writes mode=fast)"] --> C["Subscriber"]
+    C -. "Context propagates upstream" .-> B
+    B -. "Updated Context" .-> A
+    A -->|"onNext flows downstream"| C
 ```
 
-Có thể đọc biểu thức từ trái sang phải để hiểu luồng dữ liệu, nhưng khi xác định Context mà một toán tử upstream nhìn thấy, hãy nhớ Context được truyền ngược từ subscriber. Một `contextWrite` chỉ ảnh hưởng đến phần upstream của vị trí nó được đặt; nó không sửa một biến Context toàn cục cho toàn bộ các toán tử ở phía downstream.
+You can read the expression left-to-right to follow the data flow, but when determining what Context an upstream operator sees, remember that Context propagates backward from the subscriber. A `contextWrite` affects only what is upstream of its placement; it does not mutate a global Context variable for all downstream operators.
 
-Ví dụ, trong chuỗi:
+For example, in the chain:
 
 ```java
 source
@@ -208,11 +208,11 @@ source
     .map(this::toView);
 ```
 
-Context được cập nhật cho `source` ở phía upstream. Không nên giả định rằng một toán tử downstream như `map` sẽ đọc được giá trị vừa ghi bằng cách truy cập Context trực tiếp. Nếu một toán tử cần đọc Context, hãy dùng một API có khả năng truy cập Context và đặt ranh giới `contextWrite` ở vị trí phù hợp với chiều lan truyền.
+Context is updated for `source` upstream. Do not assume a downstream operator like `map` will read the just-written value by accessing Context directly. If an operator needs to read Context, use a Context-capable API and place the `contextWrite` boundary in a position matching the propagation direction.
 
-## 6. Kết hợp Context với defer và flatMap
+## 6. Combining Context with defer and flatMap
 
-`defer` trì hoãn việc tạo publisher đến lúc subscribe, nhưng không cung cấp ContextView trực tiếp cho callback. Khi cần đọc Context trong lúc tạo publisher, dùng `deferContextual`.
+`defer` postpones publisher creation until subscribe time, but does not pass `ContextView` directly to its callback. When you need to read Context while creating a publisher, use `deferContextual`.
 
 ```java
 Mono<String> fromContext =
@@ -222,7 +222,7 @@ Mono<String> fromContext =
     });
 ```
 
-Khi cần gọi một publisher khác dựa trên dữ liệu Context, có thể trả publisher đó từ callback:
+When you need to call another publisher based on Context data, you can return that publisher from the callback:
 
 ```java
 Mono<OrderView> orderView =
@@ -238,9 +238,9 @@ Mono<OrderView> orderView =
     );
 ```
 
-Context được đọc tại thời điểm đăng ký, sau đó giá trị tenant được dùng để tạo publisher truy vấn. Cách viết này hữu ích khi tham số kỹ thuật cần thiết để gọi dịch vụ được cung cấp theo subscription.
+Context is read at subscription time, and then the tenant value is used to build the query publisher. This style is useful when technical parameters needed to invoke a service are provided per subscription.
 
-Các publisher con được tạo trong pipeline Reactor thường tiếp tục nhận Context từ subscriber hiện tại. Vì vậy, một bước `flatMap` có thể tạo publisher khác mà vẫn đọc được Context của subscription:
+Inner publishers created within a Reactor pipeline generally continue receiving Context from the current subscriber. Thus, a `flatMap` step can create another publisher that still reads the subscription's Context:
 
 ```java
 Mono<String> result =
@@ -255,11 +255,11 @@ Mono<String> result =
         .contextWrite(context -> context.put(TRACE_ID, "trace-99"));
 ```
 
-Context không cần được truyền thành tham số qua từng lambda. Tuy nhiên, nếu một publisher bên trong được subscribe độc lập bằng cách tự gọi `subscribe()`, nó tạo một subscription mới và không tự động kế thừa Context của pipeline cha. Hãy trả publisher từ `flatMap` hoặc toán tử kết hợp thay vì tự subscribe bên trong callback.
+Context does not need to be passed as a parameter through every lambda. However, if an inner publisher is subscribed to independently by calling `subscribe()` manually, it creates a new subscription and does not automatically inherit the parent pipeline's Context. Return the publisher from `flatMap` or a combining operator instead of manually subscribing inside a callback.
 
-## 7. Context vẫn đi theo subscription khi đổi scheduler
+## 7. Context stays with the subscription across scheduler switches
 
-Reactor Context gắn với subscriber, không gắn trực tiếp với một thread cụ thể. Khi pipeline chuyển việc thực thi qua scheduler bằng `publishOn` hoặc `subscribeOn`, các toán tử Reactor vẫn có thể truy cập Context của subscription.
+Reactor Context is bound to the subscriber, not directly to a specific thread. When a pipeline shifts execution across schedulers using `publishOn` or `subscribeOn`, Reactor operators can still access the subscription's Context.
 
 ```java
 Mono<String> tracedResult =
@@ -275,15 +275,15 @@ Mono<String> tracedResult =
         );
 ```
 
-Dù phần xử lý sau `publishOn` có thể chạy trên thread thuộc scheduler song song, publisher con vẫn đọc được `TRACE_ID` từ Context. Việc chuyển scheduler không tự xóa Context.
+Even though processing after `publishOn` may run on a thread from the parallel scheduler, the inner publisher still reads `TRACE_ID` from Context. Switching schedulers does not automatically clear Context.
 
-Điều này khác với `ThreadLocal`. ThreadLocal lưu giá trị theo thread vật lý; khi pipeline chuyển sang thread khác, giá trị ThreadLocal không tự đi theo. Context của Reactor được truyền theo subscription và là lựa chọn phù hợp để mang metadata qua các ranh giới thực thi reactive.
+This differs from `ThreadLocal`. ThreadLocal stores values per physical thread; when a pipeline switches to another thread, ThreadLocal values do not automatically move with it. Reactor Context propagates with the subscription and is the right choice for carrying metadata across reactive execution boundaries.
 
-Nếu tích hợp thư viện cũ yêu cầu ThreadLocal, cần dùng cơ chế bridge phù hợp và cấu hình rõ ràng. Không giả định rằng mọi ThreadLocal đều tự động được đồng bộ với Reactor Context. Khi có dùng thư viện context-propagation, hãy kiểm tra cấu hình accessor và chế độ propagation của ứng dụng.
+If integrating a legacy library that requires ThreadLocal, use an appropriate bridge mechanism and explicit configuration. Do not assume all ThreadLocals are automatically synchronized with Reactor Context. When using a context-propagation library, check the application's accessor configuration and propagation mode.
 
-## 8. Cập nhật và xóa thông tin ngữ cảnh
+## 8. Updating and removing context information
 
-Vì Context bất biến, muốn thay giá trị cần trả về Context mới từ `contextWrite`:
+Because Context is immutable, changing a value requires returning a new Context from `contextWrite`:
 
 ```java
 Mono<String> operation =
@@ -295,21 +295,21 @@ Mono<String> operation =
     );
 ```
 
-Có thể xóa một key bằng `delete`:
+A key can be removed with `delete`:
 
 ```java
 .contextWrite(context -> context.delete("temporaryToken"))
 ```
 
-Việc xóa cũng chỉ tạo Context mới cho phần upstream của ranh giới đó. Nó không sửa Context của subscription khác.
+Deletion also only creates a new Context for what is upstream of that boundary. It does not alter the Context of other subscriptions.
 
-Nếu cần gộp một Context đã được chuẩn bị trước, có thể dùng các thao tác kết hợp Context phù hợp. Hãy tránh lưu trạng thái nghiệp vụ có thể thay đổi liên tục vào Context. Context phù hợp nhất cho metadata nhỏ, tương đối ổn định trong suốt một subscription, chẳng hạn trace ID, tenant ID, locale hoặc thông tin bảo mật đã được xác thực.
+If you need to merge a pre-built Context, use the appropriate Context-combining operations. Avoid storing continuously mutating business state in Context. Context is best suited for small, relatively stable metadata throughout a subscription, such as trace ID, tenant ID, locale, or authenticated security information.
 
-Không nên lưu các collection lớn, buffer hoặc đối tượng mutable dùng chung vào Context. Việc đặt một đối tượng mutable trong Context không làm đối tượng đó trở nên bất biến; các tham chiếu vẫn có thể trỏ đến cùng một đối tượng và bị thay đổi từ nhiều nơi.
+Do not store large collections, buffers, or shared mutable objects in Context. Putting a mutable object in Context does not make that object immutable; references can still point to the same object and be mutated from multiple places.
 
-## 9. Ứng dụng thực tế: trace ID và tenant ID
+## 9. Practical application: trace ID and tenant ID
 
-Một pipeline xử lý yêu cầu có thể nhận tenant và trace ID ở biên ứng dụng rồi đưa chúng vào Context. Các bước sâu hơn sử dụng chúng mà không cần thêm tham số kỹ thuật vào mọi hàm:
+A request-processing pipeline can receive tenant and trace ID at the application boundary and place them into Context. Deeper steps use them without adding technical parameters to every function:
 
 ```java
 Mono<OrderView> handleRequest(
@@ -321,7 +321,7 @@ Mono<OrderView> handleRequest(
         String currentTenant = context.get(TENANT_ID);
         String currentTrace = context.get(TRACE_ID);
 
-        log.info("Bắt đầu xử lý trace={}", currentTrace);
+        log.info("Starting processing trace={}", currentTrace);
 
         return orderRepository
             .findByTenant(currentTenant, orderId)
@@ -334,15 +334,15 @@ Mono<OrderView> handleRequest(
 }
 ```
 
-Thông tin được đưa vào Context ở ranh giới request. Phần truy vấn đọc tenant từ subscription hiện tại và log dùng trace ID để liên kết sự kiện.
+Information is added to Context at the request boundary. The query reads the tenant from the current subscription, and logging uses the trace ID to correlate events.
 
-Context không tự xác thực tenant hay cấp quyền truy cập. Giá trị tenant và danh tính phải được xác minh tại biên tin cậy trước khi đưa vào Context; repository và tầng nghiệp vụ vẫn cần áp dụng kiểm tra truy cập phù hợp. Context chỉ là phương tiện truyền thông tin trong pipeline, không phải cơ chế bảo mật độc lập.
+Context does not authenticate a tenant or grant access permissions by itself. Tenant and identity values must be verified at a trusted boundary before being placed into Context; the repository and business layer still must enforce proper access checks. Context is only a vehicle for propagating information within the pipeline, not a standalone security mechanism.
 
-Tương tự, trace ID nên được tạo hoặc lấy từ hệ thống tracing đáng tin cậy. Không dùng một giá trị từ request tùy ý làm định danh đáng tin cậy nếu hệ thống cần bảo đảm tính duy nhất hoặc chống giả mạo.
+Similarly, trace IDs should be generated or obtained from a trusted tracing system. Do not treat an arbitrary value from a request as a trusted identifier if the system needs uniqueness or anti-spoofing guarantees.
 
-## 10. Kiểm thử Context với StepVerifier
+## 10. Testing Context with StepVerifier
 
-Có thể kiểm tra việc đọc và ghi Context bằng `StepVerifier`. Dùng `expectAccessibleContext` để xác nhận subscriber nhận đúng key-value:
+Reading and writing Context can be tested using `StepVerifier`. Use `expectAccessibleContext` to verify that the subscriber receives the right key-value pairs:
 
 ```java
 Mono<String> trace =
@@ -362,7 +362,7 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Có thể kiểm tra hai subscription độc lập:
+Two independent subscriptions can be tested:
 
 ```java
 Mono<String> tenant =
@@ -387,7 +387,7 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Một test khác có thể xác nhận thiếu key được xử lý đúng:
+Another test can verify that a missing key is handled properly:
 
 ```java
 StepVerifier.create(
@@ -404,31 +404,31 @@ StepVerifier.create(
     .verify();
 ```
 
-Các test này giúp phát hiện lỗi đặt `contextWrite` sai vị trí, quên cung cấp key bắt buộc hoặc vô tình dùng chung Context giữa các subscription.
+These tests help detect misplaced `contextWrite` calls, forgotten required keys, or accidental Context sharing between subscriptions.
 
-## 11. Những lỗi thường gặp khi dùng Context
+## 11. Common mistakes when using Context
 
-- **Nhầm Context với ThreadLocal.** Context đi theo subscriber; ThreadLocal đi theo thread vật lý.
-- **Đặt contextWrite sai phía.** Context truyền từ downstream về upstream, vì vậy toán tử đọc Context thường cần nằm upstream so với nơi cập nhật.
-- **Cố sửa Context tại chỗ.** Các thao tác như `put` và `delete` trả về Context mới; phải trả kết quả đó từ hàm `contextWrite`.
-- **Đọc key không tồn tại.** `get(key)` có thể phát sinh lỗi nếu key vắng mặt; dùng `hasKey`, `getOrDefault` hoặc phát lỗi nghiệp vụ rõ ràng.
-- **Lưu giá trị null.** Context không hỗ trợ giá trị null; hãy biểu diễn sự vắng mặt bằng cách không thêm key hoặc dùng kiểu dữ liệu phù hợp.
-- **Tự subscribe trong pipeline.** Subscription mới không tự kế thừa Context của pipeline cha; hãy trả publisher từ `flatMap` hoặc toán tử kết hợp.
-- **Lưu trạng thái mutable hoặc dữ liệu lớn.** Context nên chứa metadata nhỏ, ổn định và có phạm vi theo request.
-- **Coi Context là cơ chế cấp quyền.** Context chỉ truyền dữ liệu; xác thực và phân quyền vẫn phải được thực hiện bởi tầng nghiệp vụ phù hợp.
+- **Confusing Context with ThreadLocal.** Context follows the subscriber; ThreadLocal follows the physical thread.
+- **Placing `contextWrite` on the wrong side.** Context propagates from downstream upstream, so Context-reading operators generally need to sit upstream of updates.
+- **Trying to mutate Context in place.** Operations like `put` and `delete` return a new Context; you must return that result from the `contextWrite` function.
+- **Reading a nonexistent key.** `get(key)` can raise an error if the key is absent; use `hasKey`, `getOrDefault`, or emit a clear business error.
+- **Storing null values.** Context does not support null values; represent absence by omitting the key or using an appropriate data type.
+- **Manually subscribing inside a pipeline.** A new subscription does not automatically inherit the parent pipeline's Context; return the publisher from `flatMap` or a combining operator.
+- **Storing mutable state or large data.** Context should hold small, stable, request-scoped metadata.
+- **Treating Context as an authorization mechanism.** Context only transports data; authentication and authorization must still be enforced by the appropriate business layer.
 
-## 12. Bài tập vận dụng
+## 12. Practice exercise
 
-Một API reactive xử lý yêu cầu tra cứu đơn hàng. Mỗi subscription có hai metadata bắt buộc: `tenantId` và `traceId`. Repository cần tenant ID để truy vấn, còn các bước ghi log cần trace ID.
+A reactive API processes order lookup requests. Each subscription has two required pieces of metadata: `tenantId` and `traceId`. The repository needs the tenant ID to query, and logging steps need the trace ID.
 
-Hãy xây dựng pipeline đáp ứng các yêu cầu:
+Build a pipeline satisfying these requirements:
 
-1. Khai báo key ổn định cho tenant ID và trace ID.
-2. Dùng `contextWrite` để bổ sung cả hai giá trị ở biên subscription.
-3. Dùng `deferContextual` để đọc tenant ID khi bắt đầu truy vấn.
-4. Trong một bước `flatMap`, đọc trace ID để tạo thông tin log hoặc kết quả có gắn trace.
-5. Chuyển pipeline qua `publishOn(Schedulers.parallel())` và xác nhận Context vẫn đọc được sau ranh giới scheduler.
-6. Nếu thiếu tenant ID hoặc trace ID, phát lỗi rõ ràng.
-7. Dùng `StepVerifier` kiểm tra hai subscription với hai tenant khác nhau và một trường hợp thiếu key.
+1. Declare stable keys for tenant ID and trace ID.
+2. Use `contextWrite` to add both values at the subscription boundary.
+3. Use `deferContextual` to read the tenant ID when starting the query.
+4. Inside a `flatMap` step, read the trace ID to create log information or a trace-tagged result.
+5. Switch the pipeline through `publishOn(Schedulers.parallel())` and verify Context remains readable after the scheduler boundary.
+6. If tenant ID or trace ID is missing, emit a clear error.
+7. Use `StepVerifier` to test two subscriptions with two different tenants and one missing-key case.
 
-Sau khi thực hành, hãy giải thích vì sao Context thuộc về subscriber, vì sao `contextWrite` thường được đặt sau toán tử đọc Context trong biểu thức pipeline, và tại sao Context vẫn đi theo subscription khi thread thực thi thay đổi.
+After practicing, explain why Context belongs to the subscriber, why `contextWrite` is usually placed after the Context-reading operator in a pipeline expression, and why Context still follows the subscription when the execution thread changes.

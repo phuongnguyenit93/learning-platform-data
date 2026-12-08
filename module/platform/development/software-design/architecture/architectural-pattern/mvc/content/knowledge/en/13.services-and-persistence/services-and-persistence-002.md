@@ -1,68 +1,68 @@
-# Phân biệt dịch vụ ứng dụng và dịch vụ nghiệp vụ
+# Distinguishing Application Services and Domain Services
 
-## 1. Vì sao cần phân biệt các loại dịch vụ?
+## 1. Why Distinguish Between Service Types?
 
-Trong ứng dụng MVC, Controller nhận request và điều phối tương tác, còn Model giữ trạng thái và quy tắc của miền nghiệp vụ. Khi một thao tác cần nhiều bước hoặc liên quan đến nhiều đối tượng, đặt toàn bộ xử lý trong Controller sẽ khiến Controller phình to. Tuy nhiên, chuyển tất cả code sang một lớp có tên `Service` cũng chưa chắc tạo ra ranh giới tốt.
+In an MVC application, the Controller receives requests and coordinates interaction, while the Model holds state and domain rules. When an operation requires multiple steps or involves multiple objects, putting all processing inside the Controller causes the Controller to bloat. However, moving all code into a class named `Service` does not guarantee good boundaries either.
 
-Một ứng dụng có thể cần ít nhất hai loại dịch vụ với mục đích khác nhau:
+An application may need at least two kinds of services with different purposes:
 
-- **Dịch vụ ứng dụng (Application Service):** thực hiện một use case ở cấp ứng dụng. Nó điều phối các bước, gọi repository và các thành phần nghiệp vụ, quản lý ranh giới giao dịch, rồi trả kết quả cho adapter như Controller.
-- **Dịch vụ nghiệp vụ (Domain Service):** biểu diễn một quy tắc hoặc phép tính thuộc miền nghiệp vụ nhưng không tự nhiên thuộc về một Entity hay Value Object cụ thể. Nó làm việc bằng các khái niệm của miền và bảo vệ tính nhất quán của quy tắc đó.
+- **Application Service:** executes an application-level use case. It orchestrates steps, calls repositories and business components, manages transaction boundaries, and returns results to adapters such as Controllers.
+- **Domain Service:** represents a business rule or calculation belonging to the domain that does not naturally belong to a specific Entity or Value Object. It operates using domain concepts and protects the consistency of that rule.
 
-Hai loại dịch vụ có thể cùng tham gia một request. Application Service điều phối use case; Domain Service thực hiện một phần quy tắc nghiệp vụ chuyên biệt. Phân biệt đúng giúp biết code nên nằm ở đâu, dependency nào được phép xuất hiện và kiểm thử ở mức nào.
+Both types of services can participate in a single request. The Application Service orchestrates the use case; the Domain Service executes a specialized part of business rules. Distinguishing them properly clarifies where code should live, which dependencies are allowed, and at what level to test.
 
-Trong bài này, “dịch vụ nghiệp vụ” được dùng theo nghĩa **Domain Service** trong Domain-Driven Design. Một số dự án dùng cụm *Business Service* theo nghĩa rộng hơn, thậm chí để chỉ cả Application Service. Vì vậy, khi đọc codebase, hãy xem trách nhiệm và dependency thực tế thay vì chỉ dựa vào tên gọi.
+In this lesson, "business service" is used in the sense of **Domain Service** from Domain-Driven Design. Some projects use the phrase *Business Service* more broadly, even to refer to Application Services. Therefore, when reading a codebase, look at actual responsibilities and dependencies rather than relying solely on naming.
 
-## 2. Định nghĩa và mục tiêu
+## 2. Definitions and Goals
 
-### 2.1. Dịch vụ ứng dụng (Application Service)
+### 2.1. Application Service
 
-Application Service đại diện cho một thao tác mà ứng dụng cung cấp, thường được gọi là *use case* hoặc *application operation*. Ví dụ:
+An Application Service represents an operation provided by the application, often called a *use case* or *application operation*. Examples:
 
-- Đặt hàng.
-- Hủy đơn hàng.
-- Đăng ký tài khoản.
-- Phê duyệt yêu cầu hoàn tiền.
-- Tạo báo cáo doanh thu.
+- Placing an order.
+- Cancelling an order.
+- Registering an account.
+- Approving a refund request.
+- Generating a revenue report.
 
-Một Application Service nhận dữ liệu đầu vào đã được chuyển thành kiểu phù hợp, xác định các đối tượng cần thiết, gọi nghiệp vụ, lưu thay đổi và trả kết quả. Nó tập trung vào **quy trình thực hiện use case**.
+An Application Service receives input data already converted into appropriate types, identifies the necessary objects, invokes business logic, saves changes, and returns results. It focuses on the **process of executing a use case**.
 
-Application Service thường biết đến repository, cổng tích hợp (port), Domain Model và Domain Service. Nó có thể phụ thuộc vào cơ chế transaction hoặc các abstraction ở tầng ứng dụng. Nó không nên phụ thuộc vào HTTP request, template HTML hoặc chi tiết của một framework giao diện.
+An Application Service typically knows about repositories, integration ports, the Domain Model, and Domain Services. It may depend on transaction mechanisms or application-layer abstractions. It should not depend on HTTP requests, HTML templates, or UI framework details.
 
-### 2.2. Dịch vụ nghiệp vụ (Domain Service)
+### 2.2. Domain Service
 
-Domain Service biểu diễn một hành vi nghiệp vụ thuộc miền nhưng không có một Entity hoặc Value Object đơn lẻ nào là nơi sở hữu tự nhiên của hành vi đó.
+A Domain Service represents a domain behavior where no single Entity or Value Object is the natural owner of that behavior.
 
-Ví dụ:
+Examples:
 
-- Tính giá cuối cùng dựa trên khách hàng, các dòng hàng và chương trình khuyến mại.
-- Xác định hạn mức chuyển tiền dựa trên hai tài khoản và chính sách áp dụng.
-- Tính phân bổ chi phí giữa nhiều đơn vị chịu phí.
-- Kiểm tra một quy tắc nghiệp vụ liên quan đến nhiều aggregate.
+- Calculating the final price based on customer, order lines, and promotions.
+- Determining transfer limits based on two accounts and applicable policies.
+- Allocating costs across multiple cost centers.
+- Checking a business rule that spans multiple aggregates.
 
-Domain Service nên sử dụng ngôn ngữ của miền, nhận các đối tượng hoặc giá trị miền làm đầu vào và trả về kết quả miền. Nó không nên biết HTTP, View, session, SQL, ORM hoặc cách gửi email. Nếu quy tắc có thể đặt tự nhiên trong một Entity hoặc Value Object, hãy ưu tiên đặt tại đó thay vì tạo service chỉ để gọi lại một phương thức.
+A Domain Service should use the language of the domain, accepting domain objects or values as inputs and returning domain results. It should not know about HTTP, Views, sessions, SQL, ORMs, or how to send emails. If a rule can naturally live inside an Entity or Value Object, prefer placing it there instead of creating a service just to forward a method call.
 
-Domain Service thường không giữ trạng thái theo request. Nó có thể là một đối tượng stateless và được chia sẻ an toàn giữa các lời gọi nếu không lưu dữ liệu thay đổi theo từng lần thực thi.
+A Domain Service typically holds no per-request state. It can be a stateless object safely shared across calls as long as it does not store mutable data per execution.
 
-## 3. So sánh Application Service và Domain Service
+## 3. Comparing Application Services and Domain Services
 
-| Tiêu chí | Application Service | Domain Service |
+| Criterion | Application Service | Domain Service |
 |---|---|---|
-| Câu hỏi chính | Use case này cần phối hợp những bước nào? | Quy tắc nghiệp vụ này được tính hoặc thực hiện ra sao? |
-| Mục tiêu | Điều phối luồng ứng dụng | Biểu diễn hành vi và quy tắc của miền |
-| Đầu vào | Command, ID, actor/context và dữ liệu use case | Entity, Value Object, policy hoặc dữ liệu miền |
-| Công việc thường làm | Tải đối tượng, kiểm tra quyền ở cấp use case, gọi nghiệp vụ, lưu kết quả | Tính toán, quyết định hoặc áp dụng quy tắc nghiệp vụ |
-| Repository | Có thể gọi repository qua abstraction | Thông thường không truy cập repository hoặc lưu trữ |
-| Transaction | Thường xác định ranh giới transaction của use case | Không tự quản lý transaction |
-| HTTP / View | Không phụ thuộc trực tiếp | Không phụ thuộc |
-| Ví dụ | `PlaceOrderService.placeOrder()` | `OrderPricingService.calculate()` |
-| Kiểm thử trọng tâm | Trình tự điều phối, quyền, transaction và tương tác dependency | Quy tắc miền, trường hợp biên và tính toán |
+| Core question | Which steps must this use case coordinate? | How is this business rule calculated or executed? |
+| Goal | Orchestrate application flow | Express domain behavior and rules |
+| Input | Command, IDs, actor/context, and use case data | Entities, Value Objects, policies, or domain values |
+| Typical work | Load objects, check use-case permissions, invoke business logic, save results | Calculate, decide, or apply business rules |
+| Repository | May call repositories via abstractions | Typically does not access repositories or storage |
+| Transaction | Usually defines the use case's transaction boundary | Does not manage transactions itself |
+| HTTP / View | No direct dependency | No dependency |
+| Example | `PlaceOrderService.placeOrder()` | `OrderPricingService.calculate()` |
+| Testing focus | Orchestration order, permissions, transactions, and dependency interactions | Domain rules, edge cases, and calculations |
 
-Điểm khác biệt không nằm ở hậu tố tên lớp. Một lớp tên `OrderService` có thể là Application Service hoặc Domain Service tùy vào trách nhiệm thực tế. Hãy xem nó điều phối use case hay thực hiện quy tắc miền.
+The difference does not lie in the class name suffix. A class named `OrderService` could be an Application Service or a Domain Service depending on its actual responsibilities. Check whether it orchestrates a use case or executes domain rules.
 
-## 4. Vị trí của hai dịch vụ trong MVC
+## 4. Position of the Two Services in MVC
 
-Trong một cấu trúc phân lớp thường gặp, Controller gọi Application Service. Application Service sử dụng Domain Model và có thể gọi Domain Service. Repository và adapter hạ tầng cung cấp dữ liệu hoặc tích hợp bên ngoài.
+In a common layered structure, the Controller calls the Application Service. The Application Service uses the Domain Model and may call a Domain Service. Repositories and infrastructure adapters provide data or external integrations.
 
 ```mermaid
 flowchart TD
@@ -77,65 +77,65 @@ flowchart TD
     A --> P[Infrastructure Port]
     P --> X[External Adapter]
     A --> C
-    C --> V[View hoặc HTTP Response]
+    C --> V[View or HTTP Response]
 ```
 
-Luồng điển hình:
+Typical flow:
 
-1. Controller nhận request, bind dữ liệu và kiểm tra hợp lệ ở ranh giới giao thức.
-2. Controller gọi Application Service bằng command hoặc tham số có kiểu.
-3. Application Service tải các aggregate cần thiết qua repository.
-4. Application Service gọi hành vi của Entity/Value Object và Domain Service khi use case cần.
-5. Application Service lưu thay đổi và hoàn tất transaction.
-6. Application Service trả kết quả; Controller ánh xạ kết quả sang View, redirect hoặc response JSON.
+1. The Controller receives the request, binds data, and validates at the protocol boundary.
+2. The Controller calls the Application Service with a command or typed parameters.
+3. The Application Service loads the necessary aggregates via repositories.
+4. The Application Service invokes behaviors on Entities/Value Objects and Domain Services as required by the use case.
+5. The Application Service persists changes and completes the transaction.
+6. The Application Service returns a result; the Controller maps it to a View, redirect, or JSON response.
 
-Domain Service không cần biết ai đã gọi nó. Nó có thể được dùng từ nhiều use case khác nhau miễn là các caller tuân thủ cùng hợp đồng nghiệp vụ.
+A Domain Service does not need to know who called it. It can be reused across different use cases as long as callers adhere to the same business contract.
 
-## 5. Trách nhiệm của Application Service
+## 5. Responsibilities of an Application Service
 
-Một Application Service thường thực hiện các công việc sau:
+An Application Service typically performs the following tasks:
 
-- Nhận command hoặc dữ liệu đầu vào của use case.
-- Tải aggregate hoặc dữ liệu cần thiết qua repository.
-- Xác định người dùng hiện tại và phối hợp kiểm tra quyền trên use case hoặc tài nguyên.
-- Gọi phương thức của Domain Model và Domain Service để thực hiện quy tắc.
-- Phối hợp các cổng tích hợp khi nghiệp vụ cần hệ thống bên ngoài.
-- Xác định ranh giới transaction và lưu thay đổi.
-- Phát hoặc lên lịch phát sự kiện sau khi thao tác được chấp nhận theo cơ chế nhất quán của hệ thống.
-- Trả kết quả có kiểu để Controller chuyển thành response.
+- Receive commands or use case input data.
+- Load required aggregates or data via repositories.
+- Identify the current user and coordinate permission checks on the use case or resource.
+- Invoke Domain Model and Domain Service methods to execute rules.
+- Coordinate integration ports when business logic requires external systems.
+- Define transaction boundaries and persist changes.
+- Emit or schedule events once the operation is accepted according to the system's consistency mechanism.
+- Return typed results for the Controller to convert into responses.
 
-Application Service nên giữ luồng xử lý dễ đọc. Nó có thể có điều kiện điều phối như “nếu không tìm thấy khách hàng thì dừng” hoặc “nếu use case thành công thì lưu aggregate”. Nhưng phép tính giảm giá, quy tắc chuyển trạng thái hay bất biến của đơn hàng nên nằm trong Domain Model hoặc Domain Service phù hợp.
+An Application Service should keep the execution flow easy to read. It may have orchestration conditions such as "if customer is not found, stop" or "if the use case succeeds, save the aggregate." However, discount calculations, state transition rules, or order invariants should reside in the appropriate Domain Model or Domain Service.
 
-### 5.1. Những gì không nên đặt trong Application Service
+### 5.1. What Should Not Be Placed in an Application Service
 
-- Mã HTML, tên template hoặc logic hiển thị.
-- Logic đọc `HttpServletRequest`, cookie hoặc session nếu có thể chuyển ngữ cảnh cần thiết thành tham số rõ ràng ở adapter.
-- Truy vấn SQL hoặc thao tác ORM chi tiết thay cho repository.
-- Quy tắc miền phức tạp được sao chép giữa nhiều use case.
-- Các phép tính nghiệp vụ chỉ được kiểm tra ở một Controller hoặc một đường gọi duy nhất.
+- HTML markup, template names, or display logic.
+- Logic reading `HttpServletRequest`, cookies, or sessions if the needed context can be passed as explicit parameters from the adapter.
+- SQL queries or detailed ORM operations instead of using a repository.
+- Complex domain rules duplicated across multiple use cases.
+- Business calculations enforced only in a single Controller or single call path.
 
-## 6. Khi nào cần Domain Service?
+## 6. When Is a Domain Service Needed?
 
-Không nên tạo Domain Service cho mọi hành vi. Trước hết hãy xem xét Entity, Aggregate và Value Object có thể sở hữu hành vi đó hay không.
+Do not create a Domain Service for every behavior. First consider whether an Entity, Aggregate, or Value Object can own that behavior.
 
-Domain Service phù hợp khi:
+A Domain Service is appropriate when:
 
-1. Quy tắc thuộc về miền nghiệp vụ, không phải chi tiết kỹ thuật.
-2. Quy tắc cần phối hợp nhiều đối tượng miền và không có một đối tượng nào phù hợp làm chủ sở hữu.
-3. Hành vi có tên rõ trong ngôn ngữ nghiệp vụ.
-4. Việc đặt quy tắc vào một Entity sẽ tạo phụ thuộc không tự nhiên hoặc làm Entity chịu trách nhiệm của nhiều khái niệm khác nhau.
+1. The rule belongs to the business domain, not technical details.
+2. The rule needs to coordinate multiple domain objects and none is a natural owner.
+3. The behavior has a clear name in the business language.
+4. Placing the rule inside an Entity would create unnatural dependencies or force the Entity to take responsibility for unrelated concepts.
 
-Ví dụ, `Order` nên sở hữu quy tắc “đơn đã giao không thể hủy”, vì đó là hành vi trực tiếp của đơn hàng. Nhưng cách tính giá cuối cùng có thể cần thông tin từ khách hàng, sản phẩm, các dòng hàng và chương trình khuyến mại. Một `OrderPricingService` có thể là nơi phù hợp để phối hợp các khái niệm đó.
+For example, `Order` should own the rule "a shipped order cannot be cancelled," because that is a direct behavior of an order. However, calculating the final price might require information from the customer, products, order lines, and active promotions. An `OrderPricingService` can be the right place to coordinate those concepts.
 
-Nếu một service chỉ gọi `repository.findById()` rồi trả kết quả, nó có thể chỉ là query service hoặc một lớp truy cập dữ liệu, chưa chắc là Domain Service. Nếu service chủ yếu gửi email, gọi HTTP hoặc đọc file, đó thường là infrastructure/application adapter chứ không phải Domain Service.
+If a service merely calls `repository.findById()` and returns the result, it may just be a query service or data access layer, not necessarily a Domain Service. If a service primarily sends emails, makes HTTP calls, or reads files, it is usually an infrastructure/application adapter rather than a Domain Service.
 
-## 7. Ví dụ: Application Service đặt hàng và Domain Service định giá
+## 7. Example: Order Placement Application Service and Pricing Domain Service
 
-Giả sử khách hàng đặt một đơn hàng gồm nhiều sản phẩm. Giá cuối cùng phụ thuộc vào giá từng sản phẩm, hạng khách hàng và khuyến mại đang áp dụng.
+Suppose a customer places an order containing multiple products. The final price depends on each product's price, customer tier, and applicable promotion.
 
-### 7.1. Command của use case
+### 7.1. Use Case Command
 
-Command mô tả ý định đặt hàng và dữ liệu cần thiết cho use case:
+The command describes the intent to place an order and the data needed for the use case:
 
 ```java
 public record PlaceOrderCommand(
@@ -148,9 +148,9 @@ public record OrderLineInput(UUID productId, int quantity) {
 }
 ```
 
-Command không phải Entity và cũng không phải request object bắt buộc phải dùng trực tiếp ở mọi adapter. Controller HTML hoặc REST có thể có request DTO riêng rồi ánh xạ sang `PlaceOrderCommand`.
+A command is not an Entity, nor is it a request object forced to be used directly across all adapters. HTML or REST Controllers can have their own request DTOs and map them to `PlaceOrderCommand`.
 
-### 7.2. Kết quả định giá thuộc miền nghiệp vụ
+### 7.2. Domain-Level Pricing Result
 
 ```java
 public record PriceBreakdown(
@@ -160,9 +160,9 @@ public record PriceBreakdown(
 }
 ```
 
-`Money` là Value Object biểu diễn số tiền cùng đơn vị tiền tệ. Trong ứng dụng thực tế, phép cộng/trừ tiền phải kiểm tra currency, quy tắc làm tròn và độ chính xác; không dùng `double` cho số tiền.
+`Money` is a Value Object representing an amount along with its currency. In a real application, money addition/subtraction must check currency, rounding rules, and precision; never use `double` for monetary amounts.
 
-### 7.3. Domain Service thực hiện quy tắc định giá
+### 7.3. Domain Service Executing Pricing Rules
 
 ```java
 public class OrderPricingService {
@@ -190,11 +190,11 @@ public class OrderPricingService {
 }
 ```
 
-Đây là ví dụ minh họa; các kiểu `Money`, `Customer`, `OrderLine` và `Promotion` đại diện cho các đối tượng miền. Domain Service nhận dữ liệu miền đã được chuẩn bị, áp dụng chính sách định giá và trả kết quả. Nó không truy vấn database, không đọc HTTP request và không lưu đơn hàng.
+This is an illustrative example; types `Money`, `Customer`, `OrderLine`, and `Promotion` represent domain objects. The Domain Service receives prepared domain data, applies pricing policies, and returns a result. It does not query the database, read HTTP requests, or persist orders.
 
-Nếu chính sách giảm giá chỉ phụ thuộc vào một `Customer`, có thể đặt hành vi đó trong `Customer`. Domain Service ở đây chỉ hợp lý vì tổng giá cần phối hợp nhiều dòng hàng, chính sách khách hàng và khuyến mại.
+If the discount policy depended solely on a `Customer`, that behavior could live inside `Customer`. A Domain Service makes sense here because the total price must coordinate multiple order lines, customer policies, and promotions.
 
-### 7.4. Application Service điều phối use case
+### 7.4. Application Service Orchestrating the Use Case
 
 ```java
 @Service
@@ -249,11 +249,11 @@ public class PlaceOrderService {
 }
 ```
 
-Application Service chịu trách nhiệm tải dữ liệu, kiểm tra quyền ở cấp use case, gọi Domain Service và tạo/lưu đơn. `Order` vẫn cần bảo vệ các bất biến của chính nó, ví dụ đơn phải có ít nhất một dòng hàng và tổng tiền phải nhất quán với các dòng hàng.
+The Application Service is responsible for loading data, checking use-case-level permissions, calling the Domain Service, and creating/saving the order. `Order` still needs to protect its own invariants, such as ensuring the order has at least one line and that the total matches the lines.
 
-Ví dụ đã lược giản các chi tiết như kiểm tra tồn kho, giữ hàng, xử lý giá thay đổi giữa lúc xem và đặt, idempotency và phát sự kiện. Trong hệ thống thực tế, các điều kiện đó cần được xử lý trong use case và miền phù hợp; không nên giả định việc đọc sản phẩm rồi lưu đơn tự động bảo đảm tồn kho.
+The example omits details such as inventory checks, stock reservation, handling price changes between viewing and ordering, idempotency, and event publishing. In a real system, those conditions must be handled within the use case and appropriate domain objects; one must not assume that reading products and saving an order automatically guarantees inventory availability.
 
-### 7.5. Controller chỉ chuyển request thành use case
+### 7.5. Controller Only Translates Request to Use Case
 
 ```java
 @Controller
@@ -280,45 +280,45 @@ public class OrderController {
 
         PlaceOrderCommand command = form.toCommand();
         UUID orderId = placeOrderService.placeOrder(command, currentUser.id());
-        attributes.addFlashAttribute("message", "Đơn hàng đã được tạo.");
+        attributes.addFlashAttribute("message", "Order has been created.");
         return "redirect:/orders/" + orderId;
     }
 }
 ```
 
-Controller tập trung vào HTTP binding, validation đầu vào, gọi use case và chọn redirect. Nó không tự tính giảm giá hoặc thao tác repository.
+The Controller focuses on HTTP binding, input validation, invoking the use case, and choosing the redirect. It does not calculate discounts or interact with repositories.
 
-## 8. Application Service và ranh giới transaction
+## 8. Application Services and Transaction Boundaries
 
-Application Service thường là nơi phù hợp để đặt ranh giới transaction vì nó biểu diễn một use case hoàn chỉnh. Ví dụ đặt hàng có thể cần tạo đơn và ghi các dòng hàng trong cùng một transaction cơ sở dữ liệu.
+The Application Service is usually the right place to set transaction boundaries because it represents a complete use case. For instance, placing an order may need to create the order and write its order lines in the same database transaction.
 
-Một số điểm cần lưu ý:
+Key considerations:
 
-- Transaction nên bao phủ các thay đổi dữ liệu cần tính nguyên tử trong cùng một hệ thống lưu trữ.
-- Domain Service không nên tự mở hoặc commit transaction.
-- Không giữ transaction database mở trong lúc chờ một HTTP call chậm đến hệ thống ngoài nếu có thể tránh.
-- Với thông điệp hoặc sự kiện cần phát sau commit, cân nhắc transactional outbox hoặc cơ chế after-commit phù hợp.
-- Với quy trình trải qua nhiều hệ thống, transaction cục bộ không đủ để rollback mọi tác động; có thể cần saga, compensating action hoặc trạng thái xử lý bất đồng bộ.
-- Thiết kế idempotency cho use case có thể được gửi lại, ví dụ đặt hàng hoặc tạo thanh toán.
+- A transaction should cover data modifications that require atomicity within the same storage system.
+- A Domain Service should not open or commit transactions on its own.
+- Avoid holding a database transaction open while waiting on a slow HTTP call to an external system whenever possible.
+- For messages or events that need to be emitted after commit, consider a transactional outbox or an appropriate after-commit mechanism.
+- For workflows spanning multiple systems, local transactions cannot roll back all effects; sagas, compensating actions, or asynchronous processing states may be needed.
+- Design idempotency for retryable use cases, such as placing an order or creating a payment.
 
-`@Transactional` trong ví dụ là annotation của Spring ở tầng ứng dụng. Domain Model và Domain Service không cần biết annotation đó tồn tại.
+`@Transactional` in the example is Spring's annotation at the application layer. The Domain Model and Domain Service do not need to know that annotation exists.
 
-## 9. Phân biệt Domain Service với dịch vụ hạ tầng
+## 9. Distinguishing Domain Services from Infrastructure Services
 
-Tên “service” còn được dùng cho các thành phần tích hợp kỹ thuật. Không nên nhầm chúng với Domain Service.
+The word "service" is also used for technical integration components. Do not confuse them with Domain Services.
 
-| Loại | Mục tiêu | Ví dụ | Phụ thuộc thường gặp |
+| Type | Goal | Example | Typical Dependencies |
 |---|---|---|---|
-| Application Service | Điều phối use case | `PlaceOrderService` | Repository, Domain Model, Domain Service, port |
-| Domain Service | Thực hiện quy tắc miền | `OrderPricingService` | Entity, Value Object, domain policy |
-| Infrastructure Service / Adapter | Giao tiếp với công nghệ hoặc hệ thống ngoài | `SmtpEmailSender`, `StripePaymentAdapter`, `S3FileStorage` | SDK, HTTP client, database driver, filesystem |
-| Query Service | Chuẩn bị dữ liệu đọc cho màn hình hoặc API | `OrderHistoryQueryService` | Repository, read model, query API |
+| Application Service | Orchestrate a use case | `PlaceOrderService` | Repositories, Domain Model, Domain Services, ports |
+| Domain Service | Execute domain rules | `OrderPricingService` | Entities, Value Objects, domain policies |
+| Infrastructure Service / Adapter | Communicate with external technology or systems | `SmtpEmailSender`, `StripePaymentAdapter`, `S3FileStorage` | SDKs, HTTP clients, database drivers, filesystems |
+| Query Service | Prepare read data for screens or APIs | `OrderHistoryQueryService` | Repositories, read models, query APIs |
 
-Ví dụ `PaymentGateway` có thể là port được Application Service sử dụng. Adapter triển khai port bằng HTTP client để gọi nhà cung cấp thanh toán. Adapter này không phải Domain Service vì nhiệm vụ chính là giao tiếp kỹ thuật. Quy tắc “khi nào đơn được phép thanh toán” vẫn thuộc nghiệp vụ.
+For example, `PaymentGateway` can be a port used by the Application Service. An adapter implements the port using an HTTP client to call the payment provider. This adapter is not a Domain Service because its primary task is technical communication. The rule "when an order is eligible for payment" still belongs to the domain.
 
-## 10. Dependency và tổ chức package
+## 10. Dependencies and Package Organization
 
-Một cách tổ chức theo layer có thể như sau:
+A layered package structure might look like this:
 
 ```text
 orders/
@@ -341,15 +341,15 @@ orders/
     └── PaymentGatewayAdapter.java
 ```
 
-Tên package có thể khác tùy dự án. Điều quan trọng là hướng phụ thuộc: presentation gọi application; application sử dụng domain và các port; infrastructure triển khai port. Domain không phụ thuộc ngược vào Controller, Spring MVC, JPA hoặc SDK của nhà cung cấp.
+Package names can vary by project. What matters is the dependency direction: presentation calls application; application uses domain and ports; infrastructure implements ports. The domain does not depend backwards on Controllers, Spring MVC, JPA, or vendor SDKs.
 
-Trong dự án nhỏ, không cần tạo nhiều package hoặc interface chỉ để tuân theo sơ đồ. Hãy bắt đầu từ ranh giới thực sự có ý nghĩa và tách khi có lý do về vòng đời, thay đổi hoặc kiểm thử.
+In a small project, there is no need to create many packages or interfaces just to follow a diagram. Start with boundaries that carry real meaning and split when justified by lifecycle, rate of change, or testing needs.
 
-## 11. Dependency Injection và vòng đời dịch vụ
+## 11. Dependency Injection and Service Lifecycle
 
-Trong Spring, Application Service thường được đăng ký bằng `@Service`. Domain Service có thể là lớp Java thuần và được cung cấp qua cấu hình hoặc đăng ký bean nếu cần inject.
+In Spring, Application Services are typically registered with `@Service`. Domain Services can be plain Java classes provided via configuration or registered as beans if injection is needed.
 
-Ví dụ:
+For example:
 
 ```java
 @Configuration
@@ -361,73 +361,73 @@ public class DomainServiceConfiguration {
 }
 ```
 
-Constructor injection giúp khai báo rõ dependency và làm kiểm thử dễ hơn. Tránh dùng field injection hoặc tự gọi `new` cho repository/adapter bên trong service vì nó che giấu phụ thuộc.
+Constructor injection makes dependencies explicit and simplifies testing. Avoid field injection or calling `new` on repositories/adapters directly inside a service because that hides dependencies.
 
-Các bean service trong Spring thường có scope singleton. Vì vậy, không lưu dữ liệu riêng của một request vào field có thể thay đổi trong service dùng chung. Dữ liệu theo lần thực thi phải nằm trong biến cục bộ hoặc đối tượng command/context được truyền rõ ràng. Domain Service stateless thường phù hợp với singleton.
+Spring service beans typically have singleton scope. Therefore, do not store per-request mutable state in fields of a shared service. Per-execution data must reside in local variables or explicitly passed command/context objects. Stateless Domain Services naturally fit singleton scope.
 
-## 12. Xử lý lỗi và kết quả của dịch vụ
+## 12. Error Handling and Service Results
 
-Application Service có thể trả kết quả có kiểu hoặc phát sinh exception miền/hạ tầng. Controller hoặc exception handler ánh xạ kết quả đó sang HTTP response.
+An Application Service can return typed results or throw domain/infrastructure exceptions. The Controller or exception handler maps those results into HTTP responses.
 
-Phân biệt một số nhóm:
+Distinguish between several groups:
 
-- **Lỗi đầu vào:** request thiếu trường hoặc sai định dạng; thường được xử lý ở Controller/binding layer.
-- **Từ chối nghiệp vụ:** khách hàng không đủ điều kiện đặt hàng hoặc khuyến mại không áp dụng; được biểu diễn bằng kết quả miền hoặc exception miền có kiểu.
-- **Không tìm thấy tài nguyên:** repository không tìm thấy đối tượng cần thiết; use case chuyển thành kết quả phù hợp.
-- **Lỗi hạ tầng:** database hoặc dịch vụ ngoài không sẵn sàng; cần được phân biệt với từ chối nghiệp vụ.
+- **Input errors:** request is missing fields or malformed; usually handled at the Controller/binding layer.
+- **Business rejections:** customer is ineligible to order or promotion does not apply; represented via domain results or typed domain exceptions.
+- **Resource not found:** repository cannot find the required object; the use case translates this into an appropriate outcome.
+- **Infrastructure failures:** database or external service unavailable; must be distinguished from business rejections.
 
-Domain Service không nên trả HTTP status hoặc câu thông báo đã dịch. Nó trả mã/kết quả thuộc miền. Application Service có thể đóng gói kết quả use case; Controller quyết định status code, redirect hoặc View.
+A Domain Service should not return HTTP status codes or translated message strings. It returns domain-level codes or results. The Application Service can package the use case result; the Controller decides the status code, redirect, or View.
 
-Không bắt exception chung rồi bỏ qua để trả thành công. Nếu use case thất bại, trạng thái dữ liệu và response cần phản ánh đúng kết quả.
+Do not catch generic exceptions and ignore them to return success. If a use case fails, data state and the response must accurately reflect that outcome.
 
-## 13. Kiểm thử từng loại dịch vụ
+## 13. Testing Each Service Type
 
-Tách Application Service và Domain Service giúp kiểm thử với mục tiêu rõ ràng:
+Separating Application Services and Domain Services enables targeted testing:
 
-| Thành phần | Kiểm thử tập trung vào | Cách kiểm thử thường dùng |
+| Component | Testing Focus | Typical Testing Approach |
 |---|---|---|
-| Domain Service | Quy tắc, phép tính, trường hợp biên và bất biến | Unit test thuần, không cần Spring context hoặc database |
-| Application Service | Điều phối repository, gọi Domain Service, quyền, transaction và kết quả | Unit test với dependency giả lập; integration test cho persistence/transaction |
-| Controller | Binding, validation, gọi use case và HTTP/View response | WebMvcTest hoặc MockMvc |
-| Infrastructure Adapter | Giao tiếp database, message broker hoặc dịch vụ ngoài | Integration test với test container hoặc mock server phù hợp |
+| Domain Service | Rules, calculations, edge cases, and invariants | Pure unit tests, no Spring context or database needed |
+| Application Service | Repository coordination, Domain Service calls, permissions, transactions, and results | Unit tests with test doubles; integration tests for persistence/transactions |
+| Controller | Binding, validation, use case invocation, and HTTP/View responses | `WebMvcTest` or `MockMvc` |
+| Infrastructure Adapter | Database, message broker, or external service communication | Integration tests with Testcontainers or suitable mock servers |
 
-Với `OrderPricingService`, các trường hợp kiểm thử có thể gồm:
+For `OrderPricingService`, test cases might include:
 
-- Không có khuyến mại: tổng tiền bằng tổng các dòng hàng trừ ưu đãi khách hàng hợp lệ.
-- Có khuyến mại: mức giảm được tính theo chính sách áp dụng.
-- Tổng giảm không vượt quá subtotal.
-- Khuyến mại không áp dụng cho khách hàng hoặc sản phẩm không đủ điều kiện.
-- Các khoản tiền phải cùng currency và được làm tròn theo quy tắc đã định.
+- Without promotion: total equals the sum of order lines minus valid customer loyalty discount.
+- With promotion: discount is calculated according to the applicable policy.
+- Total discount does not exceed subtotal.
+- Promotion does not apply to ineligible customers or products.
+- Monetary amounts share the same currency and are rounded according to defined rules.
 
-Với `PlaceOrderService`, kiểm thử nên xác minh khách hàng không tồn tại thì dừng, quyền đặt hàng được kiểm tra, Domain Service được gọi với dữ liệu phù hợp, đơn được lưu khi thành công và không lưu khi use case bị từ chối. Controller test chỉ cần xác minh request hợp lệ được chuyển thành command và response đúng.
+For `PlaceOrderService`, tests should verify that execution stops if the customer does not exist, order permissions are checked, the Domain Service is called with appropriate data, the order is saved on success, and not saved when the use case is rejected. Controller tests only need to verify that valid requests are converted into commands and produce the right responses.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-1. **Gọi mọi lớp là `Service` mà không có trách nhiệm rõ:** người đọc không biết lớp đó điều phối use case hay sở hữu quy tắc miền.
-2. **Đưa quy tắc nghiệp vụ vào Application Service:** nhiều use case phải sao chép cùng một điều kiện hoặc phép tính.
-3. **Đưa repository và HTTP vào Domain Service:** Domain Service bị ghép với hạ tầng, khó kiểm thử độc lập.
-4. **Tạo Domain Service cho hành vi vốn thuộc Entity:** làm hành vi bị tách khỏi dữ liệu và bất biến mà nó cần bảo vệ.
-5. **Application Service trở thành lớp khổng lồ:** một service quản lý quá nhiều use case không liên quan; nên tách theo use case hoặc nhóm hành vi có ý nghĩa.
-6. **Domain Service giữ trạng thái theo request:** bean singleton có thể gây rò rỉ dữ liệu giữa người dùng hoặc request đồng thời.
-7. **Controller tự điều phối nhiều repository:** logic use case bị gắn với HTTP và khó tái sử dụng.
-8. **Infrastructure Adapter bị xem là Domain Service:** chi tiết SDK hoặc giao thức ngoài xâm nhập vào miền nghiệp vụ.
-9. **Tạo service trung gian không có giá trị:** một lớp chỉ chuyển tiếp một lời gọi mà không tạo ranh giới, hợp đồng hoặc trách nhiệm riêng làm tăng độ phức tạp không cần thiết.
+1. **Naming every class `Service` without clear responsibilities:** readers cannot tell whether the class orchestrates a use case or owns domain rules.
+2. **Putting business rules into the Application Service:** multiple use cases end up duplicating the same conditions or calculations.
+3. **Putting repositories and HTTP into a Domain Service:** the Domain Service becomes coupled to infrastructure and hard to test in isolation.
+4. **Creating a Domain Service for behavior belonging to an Entity:** separates behavior from the data and invariants it needs to protect.
+5. **Letting an Application Service become a giant class:** one service manages too many unrelated use cases; split by use case or meaningful behavior group.
+6. **Storing per-request state in a Domain Service:** singleton beans can leak data across users or concurrent requests.
+7. **Having Controllers coordinate multiple repositories directly:** use case logic gets tied to HTTP and becomes hard to reuse.
+8. **Treating an Infrastructure Adapter as a Domain Service:** SDK details or external protocols leak into the domain.
+9. **Creating pass-through services with no value:** a class that merely forwards a single call without establishing a boundary, contract, or distinct responsibility adds unnecessary complexity.
 
-## 15. Cách quyết định đặt logic ở đâu
+## 15. How to Decide Where Logic Belongs
 
-Khi thêm một hành vi, có thể tự hỏi:
+When adding behavior, ask yourself:
 
-1. Đây là thao tác ở cấp ứng dụng cần điều phối nhiều bước? Nếu có, đặt luồng đó trong Application Service.
-2. Đây là quy tắc của một Entity hoặc Value Object? Nếu có, đặt hành vi trong chính đối tượng đó.
-3. Quy tắc thuộc miền nhưng cần phối hợp nhiều đối tượng và không có chủ sở hữu tự nhiên? Cân nhắc Domain Service.
-4. Công việc chủ yếu là gọi database, HTTP, file hoặc message broker? Đặt ở repository hoặc Infrastructure Adapter.
-5. Mục tiêu là chuẩn bị dữ liệu đọc cho View/API? Cân nhắc Query Service hoặc read model.
-6. Code có phụ thuộc HTTP, template hoặc session không? Giữ các chi tiết đó ở presentation adapter và chuyển dữ liệu cần thiết vào Application Service.
+1. Is this an application-level operation coordinating multiple steps? If yes, place that flow in an Application Service.
+2. Is this a rule of a single Entity or Value Object? If yes, place the behavior inside that object itself.
+3. Does the rule belong to the domain but coordinate multiple objects with no natural owner? Consider a Domain Service.
+4. Is the work primarily calling a database, HTTP API, filesystem, or message broker? Place it in a repository or Infrastructure Adapter.
+5. Is the goal preparing read data for a View or API? Consider a Query Service or read model.
+6. Does the code depend on HTTP, templates, or sessions? Keep those details in the presentation adapter and pass required data into the Application Service.
 
-Không cần tạo một Domain Service chỉ vì một phép tính có nhiều dòng code. Cũng không cần tạo Application Service cho mọi phương thức của Entity. Chọn nơi đặt dựa trên ý nghĩa nghiệp vụ và ranh giới thay đổi.
+Do not create a Domain Service just because a calculation spans many lines of code. Nor should you create an Application Service for every Entity method. Choose placement based on business meaning and boundaries of change.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Application Service và Domain Service phục vụ hai mục đích khác nhau trong MVC. Application Service điều phối một use case: tải dữ liệu, gọi nghiệp vụ, quản lý transaction và trả kết quả cho Controller. Domain Service biểu diễn quy tắc nghiệp vụ cần phối hợp nhiều đối tượng miền mà không thuộc tự nhiên về một Entity hoặc Value Object.
+Application Services and Domain Services serve two distinct purposes in MVC. An Application Service orchestrates a use case: loading data, invoking business logic, managing transactions, and returning results to the Controller. A Domain Service expresses domain rules that coordinate multiple domain objects without naturally belonging to any single Entity or Value Object.
 
-Giữ Controller tập trung vào HTTP, để Application Service điều phối, đặt bất biến trong Domain Model và chỉ tạo Domain Service khi có quy tắc miền thực sự cần nó. Repository và Infrastructure Adapter đảm nhiệm lưu trữ, tích hợp kỹ thuật. Khi các ranh giới này rõ ràng, nghiệp vụ có thể được tái sử dụng qua nhiều giao diện và kiểm thử mà không cần khởi chạy toàn bộ ứng dụng web.
+Keep Controllers focused on HTTP, let Application Services orchestrate, place invariants in the Domain Model, and create Domain Services only when business rules genuinely require them. Repositories and Infrastructure Adapters handle storage and technical integrations. When these boundaries are clear, business logic can be reused across multiple interfaces and tested without launching the entire web application.

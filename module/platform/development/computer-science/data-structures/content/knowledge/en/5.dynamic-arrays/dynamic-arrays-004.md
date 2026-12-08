@@ -1,91 +1,91 @@
-# Vì sao tăng dung lượng theo cấp số nhân cho chi phí khấu hao hằng số
+# Why Exponential Capacity Growth Gives Constant Amortized Cost
 
-Mảng động (*dynamic array*) cho phép thêm phần tử mà không cần biết trước số lượng phần tử tối đa. Khi hết chỗ, mảng cấp phát vùng lưu trữ lớn hơn rồi chuyển dữ liệu cũ sang. Một lần mở rộng như vậy có thể mất **O(n)** thời gian, nhưng khi sức chứa tăng theo **cấp số nhân** (ví dụ gấp đôi), ta vẫn có thể bảo đảm **O(1) thời gian khấu hao cho mỗi lần thêm ở cuối**.
+A dynamic array allows adding elements without knowing the maximum number of elements beforehand. When out of space, the array allocates a larger storage region and transfers old data into it. A single expansion like this can take **O(n)** time, yet when capacity grows **exponentially** (for instance, doubling), we can still guarantee **O(1) amortized time per append at the end**.
 
-Nghe có vẻ mâu thuẫn: nếu đôi khi một lệnh `append` phải sao chép cả mảng, tại sao lại nói chi phí hằng số? Câu trả lời nằm ở **tổng công việc trên một chuỗi thao tác**: những lần sao chép đắt tiền xảy ra ngày càng thưa khi dung lượng tăng theo hệ số lớn hơn 1.
+It may sound paradoxical: if an `append` command sometimes has to copy the entire array, why call the cost constant? The answer lies in **the total work across a sequence of operations**: expensive copies happen increasingly rarely when capacity grows by a factor greater than 1.
 
-Đây là trọng tâm chương **Mảng động** của học phần cấu trúc dữ liệu. Hiểu cơ chế mở rộng còn giúp giải thích chi phí của stack dùng mảng, hàng đợi vòng, heap và bảng băm, đồng thời đánh giá sự đánh đổi giữa **thời gian, bộ nhớ và bất biến biểu diễn**.
+This is the centerpiece of the **Dynamic Arrays** chapter in the data structures course. Understanding the expansion mechanism also explains the cost of array-backed stacks, circular queues, heaps, and hash tables, while evaluating the trade-offs among **time, memory, and representation invariants**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt số phần tử đang có (*size*) với sức chứa đã cấp phát (*capacity*).
-- Chỉ ra khi nào `append` mất O(1), khi nào có thể mất O(n) và vì sao O(1) **khấu hao** vẫn đúng.
-- Chứng minh cận trên bằng **tổng cấp số nhân**, **phương pháp kế toán** và **thế năng**.
-- So sánh cách tăng sức chứa theo cấp số nhân với tăng mỗi lần một lượng cố định.
-- Phân tích phần bộ nhớ chưa dùng, đỉnh bộ nhớ khi cấp phát lại và các giới hạn của bảo đảm khấu hao.
-- Phân biệt chi phí thêm cuối với chèn giữa, xóa đầu và các thao tác duy trì bất biến của cấu trúc khác.
+- Distinguish the number of existing elements (*size*) from allocated capacity (*capacity*).
+- Identify when `append` takes O(1), when it can take O(n), and why O(1) **amortized** still holds.
+- Prove the upper bound using **geometric series summation**, the **accounting method**, and the **potential method**.
+- Compare exponential capacity growth with growing by a fixed amount each time.
+- Analyze unused memory, peak memory during reallocation, and the limits of amortized guarantees.
+- Distinguish append cost from middle insertion, front deletion, and operations maintaining invariants of other structures.
 
-## 1. Size và capacity là hai đại lượng khác nhau
+## 1. Size and capacity are two different quantities
 
-Một mảng động có hai thông số quan trọng:
+A dynamic array has two key parameters:
 
-- **Size** \(n\): số phần tử logic hiện có.
-- **Capacity** \(c\): số ô mà vùng lưu trữ nền hiện có thể chứa trước lần mở rộng tiếp theo.
+- **Size** \(n\): number of logical elements currently present.
+- **Capacity** \(c\): number of slots the current backing storage can hold before the next expansion.
 
-Bất biến cần duy trì là \(0 \le n \le c\). Các phần tử hợp lệ chiếm các ô có chỉ số từ \(0\) đến \(n-1\). Những ô từ \(n\) đến \(c-1\) chỉ là phần **dự trữ** và không được đọc như phần tử hợp lệ.
+The invariant to maintain is \(0 \le n \le c\). Valid elements occupy slots indexed from \(0\) to \(n-1\). Slots from \(n\) to \(c-1\) are merely **reserved** and must not be read as valid elements.
 
 ```text
 size = 5, capacity = 8
 
-Chỉ số:    0    1    2    3    4    5    6    7
+Index:     0    1    2    3    4    5    6    7
            +----+----+----+----+----+----+----+----+
            | A  | B  | C  | D  | E  |    |    |    |
            +----+----+----+----+----+----+----+----+
-           <--------- 5 ô dùng --------><- 3 ô trống ->
+           <----- 5 used slots -----><- 3 free slots ->
 ```
 
-Một mảng tĩnh kích thước cố định không tự tăng `capacity`. Mảng động bổ sung logic **đổi vùng lưu trữ khi cần**. Ở các triển khai thông dụng như `std::vector` của C++ hoặc `list` của CPython, vùng chứa các phần tử hoặc tham chiếu phần tử được quản lý để hỗ trợ truy cập theo chỉ số O(1).
+A fixed-size static array does not grow `capacity` automatically. A dynamic array adds logic to **swap storage regions when needed**. In common implementations like C++ `std::vector` or CPython `list`, the region holding elements or element references is managed to support O(1) indexed access.
 
-**Bất biến về thứ tự:** Thêm cuối không làm đổi thứ tự \(n\) phần tử đã có. Sau `append(x)`, phần tử mới trở thành phần tử ở chỉ số \(n\) cũ và size tăng thành \(n+1\).
+**Ordering invariant:** Appending at the end does not alter the order of the \(n\) existing elements. After `append(x)`, the new element becomes the element at old index \(n\) and size increases to \(n+1\).
 
-### Hai trường hợp của append
+### Two cases of append
 
-Nếu **\(n < c\)**, vẫn còn ô trống:
+If **\(n < c\)**, a free slot remains:
 
-1. Ghi `x` vào ô chỉ số `n`.
-2. Tăng `n` thêm 1.
+1. Write `x` to slot index `n`.
+2. Increment `n` by 1.
 
-Chi phí thao tác là **O(1)** theo mô hình một lần ghi và cập nhật số đếm là hằng số.
+Operation cost is **O(1)** under the model where one write and counter update take constant time.
 
-Nếu **\(n = c\)**, mảng đầy:
+If **\(n = c\)**, the array is full:
 
-1. Chọn một capacity mới \(c' > c\).
-2. Cấp phát vùng chứa với \(c'\) ô.
-3. Chuyển \(n\) phần tử hoặc tham chiếu hiện có sang vùng mới.
-4. Thêm `x` ở cuối, cập nhật size và dùng vùng mới thay vùng cũ.
+1. Choose a new capacity \(c' > c\).
+2. Allocate a container with \(c'\) slots.
+3. Transfer the \(n\) existing elements or references to the new region.
+4. Append `x` at the end, update size, and use the new region instead of the old one.
 
-Vì phải đi qua \(n\) phần tử đã có, một lần `append` cần mở rộng có thể tốn **Θ(n)**. Điều này không phủ nhận O(1) khấu hao.
+Because it must visit the \(n\) existing elements, a single `append` requiring expansion can take **Θ(n)**. This does not contradict O(1) amortized.
 
 ```text
-Trước:   [A][B][C][D]                   size=4, capacity=4
+Before:  [A][B][C][D]                   size=4, capacity=4
 
-Mở rộng: [A][B][C][D][ ][ ][ ][ ]       capacity=8
+Expand:  [A][B][C][D][ ][ ][ ][ ]       capacity=8
                        ^
-             sao chép 4 phần tử cũ
+             copy 4 old elements
 
-Sau thêm E:
-          [A][B][C][D][E][ ][ ][ ]       size=5, capacity=8
+After adding E:
+         [A][B][C][D][E][ ][ ][ ]       size=5, capacity=8
 ```
 
-Ở đây “sao chép” có thể chỉ là **sao chép các tham chiếu** trong mảng chứa đối tượng, hoặc di chuyển/copy các giá trị phần tử tùy kiểu dữ liệu và ngôn ngữ. Không được tự đồng nhất việc tăng capacity với việc **deep copy** toàn bộ đồ thị đối tượng bên trong.
+Here "copying" may only mean **copying references** in an array holding objects, or moving/copying element values depending on the data type and language. Growing capacity must not be equated automatically with **deep copying** the entire internal object graph.
 
-## 2. Chiến lược tăng theo cấp số nhân
+## 2. Exponential growth strategy
 
-Một chiến lược đơn giản là:
+A simple strategy is:
 
 \[
 c'=\max(1,2c).
 \]
 
-Nghĩa là, khi đầy thì **nhân đôi sức chứa**. Từ capacity ban đầu bằng 1, các mức sức chứa lần lượt là:
+That is, when full, **double the capacity**. Starting from an initial capacity of 1, the capacity levels are:
 
 \[
 1,\ 2,\ 4,\ 8,\ 16,\ 32,\ 64,\ldots
 \]
 
-Khi capacity tăng từ \(c\) lên \(2c\), ta sao chép \(c\) phần tử hiện có. Nhưng sau đó có **khoảng \(c\) lần thêm mới** trước khi cần mở rộng tiếp. Các lần thêm mới này không phải sao chép các phần tử cũ.
+When capacity grows from \(c\) to \(2c\), we copy \(c\) existing elements. Yet afterward there are **roughly \(c\) new appends** before needing to expand again. These new appends do not have to copy old elements.
 
-| Lần mở rộng | Capacity trước | Capacity sau | Số phần tử cũ phải chép | Số lần thêm tiếp theo có thể thực hiện trước lần mở rộng kế |
+| Expansion # | Capacity before | Capacity after | Old elements to copy | Subsequent appends possible before next expansion |
 |---|---:|---:|---:|---:|
 | 1 | 1 | 2 | 1 | 1 |
 | 2 | 2 | 4 | 2 | 2 |
@@ -93,114 +93,114 @@ Khi capacity tăng từ \(c\) lên \(2c\), ta sao chép \(c\) phần tử hiện
 | 4 | 8 | 16 | 8 | 8 |
 | 5 | 16 | 32 | 16 | 16 |
 
-Ở cột cuối, đếm cả lần thêm kích hoạt mở rộng hiện tại hay không phải được nói rõ. **Sau một lần mở rộng do thêm một phần tử**, size là \(c+1\), capacity mới là \(2c\), nên còn đúng \(c-1\) ô trống và cần **\(c\) lệnh append tiếp theo** mới kích hoạt lần mở rộng kế tiếp. Số lần thêm giữa các lần mở rộng vì vậy tăng cùng bậc với capacity.
+In the last column, whether the append triggering the current expansion is counted must be stated clearly. **After an expansion triggered by adding one element**, size is \(c+1\) and new capacity is \(2c\), so exactly \(c-1\) free slots remain and **\(c\) more append commands** are needed before triggering the next expansion. The number of appends between expansions therefore grows at the same order as capacity.
 
-Cần phân biệt:
+We must distinguish:
 
-- **Chi phí một lần thêm:** lúc không đầy O(1), lúc đầy có thể Θ(n).
-- **Chi phí khấu hao của một lần thêm:** O(1) trên một chuỗi thao tác, với chính sách mở rộng theo hệ số cố định lớn hơn 1.
-- **Tổng chi phí của \(m\) lần thêm từ mảng rỗng:** Θ(m) trong mô hình một lần ghi/chuyển phần tử có chi phí hằng số.
+- **Cost of a single append:** O(1) when not full; can be Θ(n) when full.
+- **Amortized cost of an append:** O(1) over a sequence of operations, with a growth policy by a fixed factor greater than 1.
+- **Total cost of \(m\) appends from an empty array:** Θ(m) in a model where writing/moving one element has constant cost.
 
-Để chứng minh nhận định thứ ba, ta cần **đếm cả công việc của những lần mở rộng**.
+To prove the third statement, we must **count the work of all expansions**.
 
-## 3. Chứng minh bằng cách cộng cấp số nhân
+## 3. Proof by summing the geometric series
 
-Giả sử bắt đầu từ mảng rỗng có capacity 1, và thực hiện \(m \ge 1\) lần `append`. Mỗi lần thêm có một phép ghi phần tử mới. Ngoài ra, khi đầy phải sao chép tất cả phần tử cũ.
+Suppose we start from an empty array with capacity 1, and perform \(m \ge 1\) `append` calls. Each append includes one write of a new element. In addition, when full, all old elements must be copied.
 
-Đặt \(q\) là số mũ của capacity **trước lần mở rộng cuối**, nếu đã xảy ra mở rộng. Các lần mở rộng lần lượt sao chép:
+Let \(q\) be the exponent of capacity **before the last expansion**, if any expansion occurred. The expansions copy:
 
 \[
 1,\ 2,\ 4,\ \ldots,\ 2^q
 \]
 
-phần tử. Tổng số lần sao chép là
+elements respectively. The total number of copies is
 
 \[
 C(m)=1+2+4+\cdots+2^q=2^{q+1}-1.
 \]
 
-Lần mở rộng cuối từ \(2^q\) lên \(2^{q+1}\) chỉ xảy ra khi đã có \(2^q\) phần tử và đang thêm phần tử tiếp theo. Vì vậy \(m > 2^q\), suy ra
+The last expansion from \(2^q\) to \(2^{q+1}\) only occurs when \(2^q\) elements already exist and the next element is being appended. Therefore \(m > 2^q\), which implies
 
 \[
 C(m)=2^{q+1}-1 < 2m.
 \]
 
-Nếu chưa có lần mở rộng nào thì \(C(m)=0\), cũng thỏa cận trên. Số lần ghi phần tử mới là \(m\). Do đó tổng số thao tác ghi và sao chép bị chặn bởi:
+If no expansion occurred then \(C(m)=0\), which also satisfies the upper bound. The number of writes of new elements is \(m\). Hence the total number of write and copy operations is bounded by:
 
 \[
 T(m) \le m+C(m) < 3m = O(m).
 \]
 
-Mặt khác, \(m\) lần thêm bắt buộc phải xử lý ít nhất \(m\) giá trị đầu vào, nên trong mô hình này \(T(m)=\Omega(m)\). Kết hợp hai chiều:
+On the other hand, \(m\) appends must process at least \(m\) input values, so in this model \(T(m)=\Omega(m)\). Combining both directions:
 
 \[
 \boxed{T(m)=\Theta(m)}.
 \]
 
-Chia tổng cho \(m\):
+Dividing the total by \(m\):
 
 \[
-\boxed{\text{Chi phí khấu hao mỗi append} = \Theta(1).}
+\boxed{\text{Amortized cost per append} = \Theta(1).}
 \]
 
-Đó là lời giải thích toán học cho việc **một vài lần thêm rất đắt vẫn có trung bình khấu hao hằng số**. Ta không dùng giả thiết “append rơi vào lần mở rộng với xác suất thấp”; chứng minh đúng cho **mọi chuỗi gồm \(m\) thao tác append** với chiến lược nhân đôi đã mô tả.
+That is the mathematical explanation for how **a few very expensive appends still have a constant amortized average**. We do not use an assumption that "append hits an expansion with low probability"; the proof holds for **every sequence of \(m\) append operations** under the doubling strategy described.
 
-### Ví dụ cụ thể: thêm 16 phần tử
+### Concrete example: adding 16 elements
 
-Bắt đầu capacity 1, thêm lần lượt các giá trị từ 0 đến 15.
+Start with capacity 1, appending values 0 through 15 in turn.
 
-- Số phép ghi phần tử mới: **16**.
-- Các lần mở rộng sao chép lần lượt **1 + 2 + 4 + 8 = 15** phần tử.
-- Tổng chi phí theo mô hình ghi/chuyển một ô: **16 + 15 = 31**, thấp hơn \(2 \times 16\).
+- Writes of new elements: **16**.
+- Expansions copy **1 + 2 + 4 + 8 = 15** elements respectively.
+- Total cost in the single-slot write/move model: **16 + 15 = 31**, less than \(2 \times 16\).
 
-Ngay cả khi lần thêm thứ 9 phải chép 8 phần tử, phần lớn các lần còn lại không cần chép cả mảng. Nếu tiếp tục thêm nhiều phần tử hơn, tổng số bản sao vẫn bị chặn bởi một hằng số nhân với số lần thêm.
+Even though the 9th append must copy 8 elements, most remaining calls do not copy the entire array. If more elements continue to be added, total copies stay bounded by a constant times the number of appends.
 
-### Vì sao không thể cộng \(n\) cho mọi lần append?
+### Why can't we sum \(n\) for every append?
 
-Phân tích sai thường viết:
+An incorrect analysis often writes:
 
-> “Mỗi lần thêm **có thể** phải chép \(n\) phần tử, có \(n\) lần thêm, vậy tổng O(\(n^2\)).”
+> "Each append **might** have to copy \(n\) elements, and there are \(n\) appends, so the total is O(\(n^2\))."
 
-Đây vẫn là **một giới hạn trên lỏng** nếu chỉ lấy trường hợp xấu nhất của từng thao tác. Sai lầm là giả định thao tác đắt nhất có thể xảy ra **liên tục**. Với nhân đôi capacity, sau lần chép \(c\) phần tử, phải có thêm Θ(\(c\)) lần append trước lần chép lớn kế tiếp. Phân tích khấu hao tính đến ràng buộc **phụ thuộc giữa các thao tác**.
+This remains **a loose upper bound** if one only takes the worst case of each individual operation. The mistake is assuming the most expensive operation can happen **consecutively**. With capacity doubling, after copying \(c\) elements, there must be Θ(\(c\)) more appends before the next large copy. Amortized analysis accounts for **dependencies across operations**.
 
-## 4. Phương pháp kế toán: trả trước để dành cho lần mở rộng
+## 4. Accounting method: prepaying to save for expansion
 
-Ngoài cách cộng tổng, có thể hình dung mỗi lần `append` trả **3 đơn vị chi phí**:
+Aside from summing, one can picture each `append` paying **3 units of cost**:
 
-- Một đơn vị để ghi chính phần tử mới.
-- Hai đơn vị được **để dành** để chi cho các lần chuyển phần tử khi mở rộng về sau.
+- One unit to write the new element itself.
+- Two units **saved** to pay for transferring elements during future expansions.
 
-Vì tổng phí thật của \(m\) lần append nhỏ hơn \(3m\), mức phí khấu hao hằng số này đủ chi trả cho cả chuỗi. Mô hình kế toán chặt chẽ hơn cần quản lý tín dụng không âm trên các phần tử hoặc trên cấu trúc; điểm cốt lõi là **mỗi lần thêm bình thường tích lũy một ít ngân sách, còn lần mở rộng dùng khoản tích lũy ấy**.
+Because the actual total cost of \(m\) appends is less than \(3m\), this constant amortized fee suffices to pay for the entire sequence. A stricter accounting model manages non-negative credits on elements or on the structure; the core point is **each normal append accumulates a small budget, and expansions spend that accumulated reserve**.
 
-Không được hiểu đây là tiền hoặc CPU thực tế được dành sẵn. **Phí khấu hao** chỉ là kỹ thuật phân tích tổng số thao tác.
+This must not be interpreted as real money or CPU cycles actually set aside. **Amortized cost** is purely a technique for analyzing the total operation count.
 
-### Kiểm chứng bằng phương pháp thế năng
+### Verification via the potential method
 
-Ta có thể viết một chứng minh độc lập, chặt chẽ hơn. Với chiến lược nhân đôi, **chỉ xét chuỗi append**, đặt:
+We can write an independent, tighter proof. With the doubling strategy, **considering only sequences of appends**, define:
 
 \[
 \Phi(n,c)=\max(0,\,2n-c).
 \]
 
-Trong đó \(\Phi\) là **thế năng**, \(n\) là size và \(c\) là capacity hiện tại. Thế năng không âm và bằng 0 khi \(n=0,c=1\). Định nghĩa chi phí khấu hao của một thao tác là:
+Where \(\Phi\) is the **potential**, \(n\) is size, and \(c\) is current capacity. The potential is non-negative and equals 0 when \(n=0,c=1\). Define the amortized cost of an operation as:
 
 \[
-\hat{t}=t_{\text{thực}}+\Phi_{\text{sau}}-\Phi_{\text{trước}}.
+\hat{t}=t_{\text{actual}}+\Phi_{\text{after}}-\Phi_{\text{before}}.
 \]
 
-**Trường hợp còn ô trống:** chi phí thật là 1. Vì \(n\) tăng 1 còn \(c\) giữ nguyên, \(\Phi\) tăng tối đa 2. Do đó:
+**Case where free slots remain:** actual cost is 1. Since \(n\) increases by 1 while \(c\) stays unchanged, \(\Phi\) increases by at most 2. Therefore:
 
 \[
 \hat{t}\le 1+2=3.
 \]
 
-**Trường hợp mảng đầy \(n=c\ge1\):** chi phí thật bằng \(c+1\): chuyển \(c\) phần tử cũ và ghi một phần tử mới. Trước thao tác \(\Phi=c\). Sau thao tác \(n'=c+1\), \(c'=2c\), nên \(\Phi'=2\). Do đó:
+**Case where array is full \(n=c\ge1\):** actual cost equals \(c+1\): moving \(c\) old elements and writing one new element. Before the operation \(\Phi=c\). After the operation \(n'=c+1\), \(c'=2c\), so \(\Phi'=2\). Therefore:
 
 \[
 \hat{t}=(c+1)+(2-c)=3.
 \]
 
-Vậy **mọi thao tác append có chi phí khấu hao không quá 3** theo mô hình đã chọn. Khi cộng các thao tác, phần thế năng triệt tiêu theo dạng telescoping:
+Thus **every append operation has amortized cost at most 3** in the chosen model. When summing over operations, the potential terms telescope:
 
 \[
 \sum_{i=1}^{m} t_i
@@ -208,69 +208,69 @@ Vậy **mọi thao tác append có chi phí khấu hao không quá 3** theo mô 
 \le 3m,
 \]
 
-vì \(\Phi_0=0\), \(\Phi_m\ge0\). Đây cũng là cận O(\(m\)).
+since \(\Phi_0=0\) and \(\Phi_m\ge0\). This also yields an O(\(m\)) bound.
 
-**Giới hạn của chứng minh:** công thức thế năng và phép tính trên áp dụng cho chiến lược **nhân đôi và chuỗi chỉ gồm append**. Nếu bổ sung `pop`, thu hẹp capacity hoặc thao tác khác, phải kiểm tra lại thế năng và chính sách cấp phát; không thể bê nguyên chứng minh mà bỏ qua các thao tác mới.
+**Limitation of the proof:** the potential formula and calculation above apply to the **doubling strategy and append-only sequences**. If `pop`, capacity shrinking, or other operations are added, the potential function and allocation policy must be rechecked; one cannot copy the proof verbatim while ignoring new operations.
 
-## 5. Không nhất thiết phải nhân đôi: mọi hệ số cố định lớn hơn 1 đều được
+## 5. Doubling is not mandatory: any fixed factor greater than 1 works
 
-Giả sử mỗi khi đầy, capacity tăng gần theo hệ số \(r>1\), chẳng hạn:
+Suppose whenever full, capacity grows approximately by a factor \(r>1\), for instance:
 
 \[
 c'=\lceil rc\rceil
 \]
 
-với capacity tối thiểu đủ cho phần tử mới. Với \(r\) **cố định**, số lần sao chép khi mở rộng tuân theo cấp số nhân có công bội xấp xỉ \(r\):
+with minimum capacity sufficient for the new element. For a **fixed** \(r\), the copy counts on expansion follow a geometric series with ratio roughly \(r\):
 
 \[
 1+r+r^2+\cdots+r^k
 =\frac{r^{k+1}-1}{r-1}.
 \]
 
-Nếu số phần tử cuối cùng là \(m\), mức capacity lớn nhất đạt tới là O(\(m\)) khi \(r\) cố định, và tổng số ô phải sao chép là O(\(m\)). Do đó:
+If the final element count is \(m\), the largest capacity reached is O(\(m\)) when \(r\) is fixed, and the total slots copied is O(\(m\)). Therefore:
 
 \[
 T(m)=O(m),\qquad
-\text{append khấu hao}=O(1).
+\text{amortized append}=O(1).
 \]
 
-Khi tính cả việc mỗi append phải ghi phần tử mới, tổng còn có cận dưới Ω(\(m\)), tức **Θ(\(m\))**. Kết quả có thể áp dụng với hệ số khoảng 1,5; 2; 3;… miễn hệ số **lớn hơn 1 và không thay đổi theo \(m\)**. Với hệ số không nguyên, phép làm tròn chỉ ảnh hưởng hằng số hoặc vài dung lượng đầu; không làm đổi bậc tổng.
+Counting the fact that each append must also write a new element, the total also has lower bound Ω(\(m\)), i.e., **Θ(\(m\))**. The result applies to factors around 1.5, 2, 3, … as long as the factor is **greater than 1 and does not vary with \(m\)**. For non-integer factors, rounding only affects constants or the first few capacities; it does not change the overall asymptotic order.
 
-### Đánh đổi khi chọn hệ số r
+### Trade-offs when choosing factor r
 
-| Hệ số tăng trưởng | Xu hướng số lần mở rộng | Tổng lượng sao chép | Ô dự trữ sau mở rộng |
+| Growth factor | Trend in expansion count | Total copy volume | Spare slots after expansion |
 |---|---|---|---|
-| \(r\) gần 1 nhưng lớn hơn 1 | Mở rộng thường xuyên hơn | Hệ số hằng của chi phí sao chép lớn hơn | Thường ít ô trống hơn |
-| \(r=2\) | Mở rộng thưa dần theo lũy thừa 2 | O(m) | Ngay sau mở rộng có thể gần một nửa ô chưa dùng |
-| \(r\) lớn, ví dụ 3 | Mở rộng hiếm hơn | Vẫn O(m) | Có thể giữ nhiều ô trống hơn |
+| \(r\) close to 1 yet > 1 | More frequent expansions | Larger constant factor in copy cost | Usually fewer empty slots |
+| \(r=2\) | Expansions spread out by powers of 2 | O(m) | Right after expansion, nearly half the slots may be unused |
+| Large \(r\), e.g., 3 | Rarer expansions | Still O(m) | May retain more empty slots |
 
-Với sức chứa trước khi mở rộng là \(c\), sau mở rộng capacity khoảng \(rc\) còn size chỉ khoảng \(c+1\). Số ô dư có thể xấp xỉ \((r-1)c\), tức **Θ(n)** trong trường hợp xấu nhất, dù lượng bộ nhớ tổng vẫn là O(n) cho hệ số \(r\) cố định.
+With capacity before expansion equal to \(c\), after expansion capacity is around \(rc\) while size is only around \(c+1\). The number of spare slots can be roughly \((r-1)c\), i.e., **Θ(n)** in the worst case, even though total memory remains O(n) for fixed \(r\).
 
-Vì vậy, tăng theo cấp số nhân đổi lại **dung lượng dự phòng tuyến tính theo số phần tử** để bảo đảm chi phí khấu hao hằng số. Chính sách chọn \(r\) thực tế cần cân nhắc RAM, hệ số cấp phát, chi phí di chuyển dữ liệu, cache và đặc điểm bộ cấp phát.
+Thus, exponential growth trades **linear spare capacity in the element count** to guarantee constant amortized cost. Practical choice of \(r\) must consider RAM, allocation factors, data movement cost, cache, and allocator characteristics.
 
-### Chi phí bộ nhớ trong lúc cấp phát lại
+### Memory cost during reallocation
 
-Tại thời điểm mở rộng, hệ thống có thể cần giữ cả vùng cũ \(c\) ô lẫn vùng mới \(rc\) ô trong một khoảng ngắn. Đỉnh bộ nhớ cho vùng chứa có thể đạt khoảng \((1+r)c\) ô, vẫn thuộc **O(n)** nhưng lớn hơn lượng bộ nhớ khi ổn định. Có trình cấp phát mở rộng tại chỗ, có trình cấp phát phải cấp khối mới rồi chuyển dữ liệu; không nên hứa một mức bộ nhớ đỉnh cố định cho mọi runtime.
+At the moment of expansion, the system may need to hold both the old \(c\)-slot region and the new \(rc\)-slot region briefly. Peak memory for the container can reach roughly \((1+r)c\) slots, still in **O(n)** yet higher than steady-state memory. Some allocators expand in place, while others must allocate a new block and move data; one should not promise a fixed peak memory level across all runtimes.
 
-Chi phí **mỗi lần ghi hoặc chuyển một phần tử** được xem là O(1) trong phân tích này. Với phần tử rất lớn hoặc có phép copy phức tạp, phải cộng chi phí di chuyển/copy tương ứng. Ví dụ, Python list trong CPython thường chứa **tham chiếu** tới đối tượng; di chuyển tham chiếu không tự tạo deep copy đối tượng.
+The cost **per write or move of one element** is treated as O(1) in this analysis. For very large elements or complex copy operations, the corresponding move/copy cost must be added. For instance, a Python list in CPython usually holds **references** to objects; moving references does not automatically create deep copies of objects.
 
-## 6. Vì sao tăng dung lượng một lượng cố định không đủ?
+## 6. Why is growing capacity by a fixed amount not enough?
 
-Giả sử thay vì nhân đôi, mỗi lần mảng đầy ta chỉ tăng capacity thêm **\(b\) ô**, với \(b\ge1\) là một hằng số.
+Suppose instead of doubling, each time the array is full we only increase capacity by **\(b\) slots**, where \(b\ge1\) is a constant.
 
-Các mức capacity là:
+The capacity levels are:
 
 \[
 b,\ 2b,\ 3b,\ 4b,\ldots
 \]
 
-Để thêm \(m\) phần tử, sẽ có khoảng \(q=\Theta(m/b)\) lần phải mở rộng. Những lần mở rộng có thể sao chép lần lượt khoảng:
+To add \(m\) elements, there will be roughly \(q=\Theta(m/b)\) expansions. Those expansions may copy roughly:
 
 \[
-b,\ 2b,\ 3b,\ldots,\ qb.
+b,\ 2b,\ 3b,\ldots,\ qb
 \]
 
-Tổng số bản sao xấp xỉ:
+elements respectively. Total copies are approximately:
 
 \[
 b(1+2+\cdots+q)
@@ -278,11 +278,11 @@ b(1+2+\cdots+q)
 =\Theta\!\left(\frac{m^2}{b}\right).
 \]
 
-Nếu \(b\) cố định, tổng trở thành **Θ(\(m^2\))**, tức chi phí khấu hao **Θ(\(m\)) cho mỗi append**; không còn O(1).
+If \(b\) is fixed, the total becomes **Θ(\(m^2\))**, i.e., amortized cost **Θ(\(m\)) per append**; no longer O(1).
 
-Xét ví dụ tăng đúng **1 ô mỗi khi đầy**:
+Consider growing by **1 slot whenever full**:
 
-| Muốn thêm đến size | Capacity trước | Phần tử phải sao chép |
+| Appending to reach size | Capacity before | Elements to copy |
 |---|---:|---:|
 | 2 | 1 | 1 |
 | 3 | 2 | 2 |
@@ -291,26 +291,26 @@ Xét ví dụ tăng đúng **1 ô mỗi khi đầy**:
 | ... | ... | ... |
 | \(m\) | \(m-1\) | \(m-1\) |
 
-Tổng số bản sao sau \(m\) lần thêm:
+Total copies after \(m\) appends:
 
 \[
 1+2+\cdots+(m-1)=\frac{m(m-1)}2=\Theta(m^2).
 \]
 
-Trong khi đó, nhân đôi capacity có tổng số bản sao **nhỏ hơn \(2m\)**. Cả hai cách đều lưu được đúng \(m\) phần tử, nhưng chi phí mở rộng tăng tuyến tính hoặc tăng theo cấp số nhân dẫn đến hai bậc thời gian rất khác nhau.
+Meanwhile, doubling capacity has total copies **less than \(2m\)**. Both approaches store the exact same \(m\) elements, yet linear vs. exponential capacity growth leads to two very different time orders.
 
-**Điều cần nhớ:** “Tăng capacity khi đầy” chưa đủ để kết luận O(1) khấu hao. Cần biết **tốc độ tăng capacity** và chứng minh rằng các lần sao chép đắt được phân tán đủ thưa trong chuỗi thao tác.
+**Key takeaway:** "Growing capacity when full" is not enough to conclude O(1) amortized. One must know **the growth rate of capacity** and prove that expensive copies are spaced sparsely enough across the sequence of operations.
 
-## 7. Mô phỏng một mảng động bằng Python
+## 7. Simulating a dynamic array in Python
 
-Python có sẵn `list.append`, nhưng không công khai capacity dưới dạng một API ổn định cho mọi triển khai. Để quan sát rõ cơ chế nhân đôi và đếm số lần sao chép, ta tự xây một **mô hình mảng động lưu số nguyên** bằng một danh sách nền cố định kích thước logic.
+Python provides `list.append`, yet does not expose capacity as a stable API across all implementations. To clearly observe the doubling mechanism and count copies, let us build an **integer-storing dynamic array model** using a backing list of fixed logical size.
 
 ```python
 class DynamicIntArray:
     def __init__(self) -> None:
         self._size = 0
-        self._buffer: list[int | None] = [None]  # capacity ban đầu = 1
-        self.total_copied = 0                     # chỉ để đo trong ví dụ
+        self._buffer: list[int | None] = [None]  # initial capacity = 1
+        self.total_copied = 0                     # only for measuring in example
 
     def __len__(self) -> int:
         return self._size
@@ -324,7 +324,7 @@ class DynamicIntArray:
             new_capacity = self.capacity * 2
             new_buffer: list[int | None] = [None] * new_capacity
 
-            # Sao chép đúng _size ô đang có dữ liệu hợp lệ.
+            # Copy exactly _size slots containing valid data.
             for i in range(self._size):
                 new_buffer[i] = self._buffer[i]
                 self.total_copied += 1
@@ -351,19 +351,19 @@ assert a.capacity == 16
 assert a.total_copied == 15  # 1 + 2 + 4 + 8
 assert [a.get(i) for i in range(len(a))] == list(range(16))
 
-a.append(16)               # Trước đó đầy: phải nhân đôi lên 32.
+a.append(16)               # Previously full: must double to 32.
 assert len(a) == 17
 assert a.capacity == 32
-assert a.total_copied == 31  # Cộng thêm 16 ô vừa chép.
+assert a.total_copied == 31  # Plus 16 slots just copied.
 ```
 
-Đây là **mã minh họa chính sách**, không tái tạo chính xác bộ cấp phát thực tế. `[None] * new_capacity` tự tạo một danh sách nền của Python và có chi phí cấp phát/khởi tạo; ví dụ cố ý chỉ đếm những **phần tử logic cũ** được chuyển bằng vòng `for`. Cách tiếp cận này giúp kiểm tra bất biến `0 ≤ _size ≤ capacity` và tổng số lần sao chép mà không phải dựa vào kích thước nội bộ của `list` Python.
+This is **policy-demonstration code**, not a faithful reproduction of a real allocator. `[None] * new_capacity` creates a Python backing list with its own allocation/initialization cost; the example deliberately counts only old **logical elements** transferred by the `for` loop. This approach allows verifying the invariant `0 ≤ _size ≤ capacity` and total copy count without relying on internal Python `list` sizing.
 
-Nếu viết hàm chèn vào **giữa** của mô hình này, ngoài khả năng mở rộng còn phải dời `n-k` phần tử sang phải. Do đó, **O(1) khấu hao chỉ áp dụng cho thêm cuối** trong phân tích trên; nó không tự động biến `insert(0, x)` thành O(1). Tương tự, `pop(0)` của mảng cần giữ thứ tự sẽ phải dịch phần tử sang trái.
+If adding a **middle insertion** method to this model, besides potential expansion, `n-k` elements must be shifted right. Hence, **O(1) amortized applies only to appending at the end** in the analysis above; it does not automatically make `insert(0, x)` O(1). Similarly, `pop(0)` on an order-preserving array will have to shift elements left.
 
-### Quan sát tổng chi phí
+### Observing total cost
 
-| Sau tổng số lần append | Capacity cuối | Tổng số ô cũ đã sao chép | Số lần ghi phần tử mới | Tổng bước ghi/chuyển |
+| After total appends | Final capacity | Total old slots copied | New element writes | Total write/move steps |
 |---:|---:|---:|---:|---:|
 | 1 | 1 | 0 | 1 | 1 |
 | 2 | 2 | 1 | 2 | 3 |
@@ -373,123 +373,123 @@ Nếu viết hàm chèn vào **giữa** của mô hình này, ngoài khả năng
 | 17 | 32 | 31 | 17 | 48 |
 | 32 | 32 | 31 | 32 | 63 |
 
-Một lệnh riêng lẻ ở mốc `17` đắt hơn đáng kể vì phải chép 16 ô. Tuy nhiên, số lần thêm giữa các lần mở rộng tiếp tục tăng. Tỉ lệ **tổng số bước / số lần thêm** vẫn được chặn bởi một hằng số.
+A single call at mark `17` is noticeably more expensive because 16 slots must be copied. Yet the number of appends between expansions keeps growing. The ratio **total steps / number of appends** remains bounded by a constant.
 
-## 8. Các thao tác khác có còn O(1) khấu hao?
+## 8. Are other operations also O(1) amortized?
 
-**Không thể tự động suy luận như vậy.** Chi phí khấu hao phụ thuộc **thao tác**, **cách tổ chức dữ liệu** và **chính sách thay đổi capacity**.
+**One cannot infer that automatically.** Amortized cost depends on the **operation**, **data organization**, and **capacity-change policy**.
 
-| Thao tác | Độ phức tạp thời gian điển hình | Nguyên nhân |
+| Operation | Typical time complexity | Reason |
 |---|---|---|
-| `append(x)` cuối mảng động nhân đôi | **O(1) khấu hao** | Lâu lâu mới phải chuyển toàn bộ dữ liệu. |
-| Truy cập `a[i]` | **O(1)** | Tính vị trí trực tiếp từ chỉ số. |
-| `insert(k,x)` giữ thứ tự | **O(n)** trường hợp xấu nhất | Dịch các phần tử từ `k` về sau. |
-| `pop()` cuối, không thu hẹp capacity | **O(1)** | Chỉ giảm size và bỏ liên kết tới phần tử cuối. |
-| `pop(0)` giữ thứ tự | **O(n)** | Dịch gần như toàn bộ mảng sang trái. |
-| `reserve(c')` cấp phát trước, nếu có trong API | **O(n)** khi thật sự chuyển vùng lưu trữ | Chủ động trả chi phí cấp phát ngay tại lệnh reserve. |
+| `append(x)` at end of doubling dynamic array | **O(1) amortized** | Rarely needs to move all data. |
+| Access `a[i]` | **O(1)** | Computes location directly from index. |
+| `insert(k,x)` preserving order | **O(n)** worst case | Shifts elements from `k` onward. |
+| `pop()` at end, without shrinking capacity | **O(1)** | Only decrements size and clears link to last element. |
+| `pop(0)` preserving order | **O(n)** | Shifts nearly the entire array left. |
+| `reserve(c')` pre-allocating, if in API | **O(n)** when actually moving storage | Pays allocation cost eagerly at the reserve call. |
 
-### Nếu vừa thêm vừa xóa, thu nhỏ capacity thế nào?
+### When both appending and deleting, how should capacity shrink?
 
-Với một mảng động **không thu nhỏ khi pop**, việc xóa cuối thường O(1), nhưng capacity có thể giữ ở mức lớn sau khi xóa nhiều phần tử, gây lãng phí bộ nhớ.
+With a dynamic array that **does not shrink on pop**, popping at the end is usually O(1), yet capacity may stay large after many deletions, wasting memory.
 
-Nếu muốn thu nhỏ, cách ngây thơ là **giảm một nửa capacity ngay khi size giảm xuống một nửa**. Điều đó có thể gây hiện tượng **dao động**:
+If shrinking is desired, the naive approach is **halving capacity as soon as size drops to half**. That can cause **oscillation (thrashing)**:
 
-1. Capacity là 8, size là 5.
-2. Xóa một phần tử làm size còn 4; thu nhỏ capacity xuống 4, cần sao chép 4 phần tử.
-3. Thêm một phần tử nữa khi mảng đầy; mở rộng từ 4 lên 8, lại chép 4 phần tử.
-4. Lặp lại hai thao tác gần ngưỡng: mỗi lần có thể chép Θ(n) phần tử.
+1. Capacity is 8, size is 5.
+2. Deleting one element brings size to 4; shrink capacity to 4, requiring copying 4 elements.
+3. Appending one more element when array is full; expand from 4 to 8, copying 4 elements again.
+4. Repeating the two operations near the threshold: each step can copy Θ(n) elements.
 
-Một chính sách phổ biến để **tránh dao động** là nhân đôi khi đầy nhưng chỉ thu nhỏ (ví dụ chia đôi capacity) khi size giảm xuống **không quá một phần tư** capacity, kèm capacity tối thiểu. Khoảng cách giữa ngưỡng **mở rộng** và ngưỡng **thu nhỏ** tạo độ trễ an toàn (*hysteresis*), đủ nhiều thao tác rẻ giữa những lần tái cấp phát lớn. Khi đó có thể thiết lập một phân tích khấu hao riêng cho cả `append` và `pop`.
+A common policy to **avoid oscillation** is doubling when full yet only shrinking (e.g., halving capacity) when size drops to **at most one quarter** of capacity, with a minimum capacity. The gap between the **expansion** threshold and the **shrinking** threshold creates a safety lag (*hysteresis*), ensuring enough cheap operations occur between large reallocations. A separate amortized analysis can then be established for both `append` and `pop`.
 
-**Không mặc định rằng Python list hoặc mọi thư viện đều dùng đúng quy tắc một phần tư.** Hệ số tăng, điều kiện thu nhỏ và bảo đảm độ phức tạp là chi tiết cần xem theo hợp đồng của môi trường cụ thể.
+**Do not assume Python list or every library uses this exact one-quarter rule.** Growth factors, shrinking conditions, and complexity guarantees are details to check against the specific environment's contract.
 
-## 9. Liên hệ với stack, queue, heap và bảng băm
+## 9. Relation to stacks, queues, heaps, and hash tables
 
-Cơ chế tăng dung lượng theo hệ số xuất hiện trong nhiều cấu trúc dữ liệu, nhưng **không thay thế các bất biến và chi phí khác**.
+Proportional capacity growth appears in many data structures, yet **does not replace other invariants and costs**.
 
-### Stack dùng mảng động
+### Stack using a dynamic array
 
-Đặt đỉnh stack ở **cuối mảng**:
+Place the stack top at the **end of the array**:
 
-- `push` tương đương `append` → O(1) khấu hao nếu capacity tăng theo cấp số nhân.
-- `pop` ở cuối → O(1) khi không thu hẹp.
-- `peek` đọc cuối → O(1).
+- `push` corresponds to `append` → O(1) amortized if capacity grows exponentially.
+- `pop` at end → O(1) when not shrinking.
+- `peek` reading end → O(1).
 
-Bất biến **LIFO** được giữ nguyên. Nếu đặt đỉnh ở đầu mảng rồi chèn/xóa đầu, chi phí dịch chuyển có thể trở thành O(n).
+The **LIFO** invariant is preserved. If the top were placed at the front and inserted/removed there, shifting cost would become O(n).
 
-### Queue dùng mảng vòng
+### Queue using a circular array
 
-Với **circular buffer**, thay vì dịch phần tử sau mỗi lần lấy đầu, ta tăng chỉ số `front` theo modulo capacity. `enqueue` và `dequeue` khi còn chỗ đều O(1). Nếu mảng vòng đầy, có thể cấp phát một buffer lớn hơn theo cấp số nhân rồi chép các phần tử theo **thứ tự logic FIFO**. Tổng chi phí mở rộng của chuỗi `enqueue` được phân tích tương tự mảng động, song phải xét thêm chính sách dequeue/thu nhỏ nếu có.
+With a **circular buffer**, instead of shifting elements after each dequeue, we advance the `front` index modulo capacity. Both `enqueue` and `dequeue` when space remains are O(1). If the circular array fills, a larger buffer can be allocated exponentially and elements copied in **logical FIFO order**. Total expansion cost of an `enqueue` sequence is analyzed similarly to a dynamic array, though dequeue/shrink policies must also be considered if present.
 
-### Binary heap dùng mảng động
+### Binary heap using a dynamic array
 
-Heap dùng mảng để lưu cây nhị phân gần hoàn chỉnh. Tăng capacity theo cấp số nhân làm **chi phí cấp phát phụ trợ của chuỗi insert** là O(1) khấu hao mỗi lệnh. Nhưng một lệnh insert vẫn có thể cần **sàng lên** để giữ bất biến heap, mất O(log n) trong trường hợp xấu nhất. Vì vậy, chi phí chèn heap nói chung là **O(log n)**, không trở thành O(1) chỉ nhờ tối ưu cấp phát.
+A heap uses an array to store a nearly complete binary tree. Exponential capacity growth makes the **auxiliary allocation cost of an insert sequence** O(1) amortized per call. Yet an insert may still need to **sift up** to maintain the heap invariant, taking O(log n) in the worst case. Thus, overall heap insertion cost is **O(log n)**, not O(1) merely from allocation optimization.
 
-### Bảng băm
+### Hash tables
 
-Bảng băm thường cần tăng số bucket khi **hệ số tải** đạt ngưỡng; quá trình mở rộng có thể phải **phân phối lại** nhiều mục vào bảng mới. Nếu số bucket tăng theo hệ số cố định, tổng chi phí phân phối lại qua nhiều lần thêm có thể được khấu hao. Tuy nhiên, độ phức tạp thao tác thêm/tra cứu của bảng băm còn phụ thuộc chất lượng hàm băm, xử lý va chạm và cách bảo đảm hệ số tải. **O(1) kỳ vọng khi tra cứu** và **O(1) khấu hao do mở rộng** là hai nhận định khác nhau.
+A hash table usually needs to increase its bucket count when the **load factor** reaches a threshold; expansion may have to **rehash** many entries into the new table. If bucket count grows by a fixed factor, total rehashing cost across many insertions can be amortized. However, hash table insert/lookup complexity also depends on hash function quality, collision handling, and how the load factor is maintained. **Expected O(1) on lookup** and **O(1) amortized from expansion** are two different claims.
 
-Khi thiết kế API, cần nói rõ **những thao tác nào được bảo đảm khấu hao**, những thao tác nào có cận xấu nhất cao hơn và có thể gặp đột biến độ trễ.
+When designing an API, clearly state **which operations have amortized guarantees**, which have higher worst-case bounds, and where latency spikes can occur.
 
-## 10. Khi nào cần quan tâm tới độ trễ xấu nhất?
+## 10. When must we care about worst-case latency?
 
-Phân tích khấu hao là bảo đảm tổng chi phí trên chuỗi thao tác, nhưng **không cam kết từng lệnh append hoàn tất trong thời gian hằng số**. Điều này có ý nghĩa thực tế:
+Amortized analysis guarantees total cost over a sequence of operations, yet **does not promise every individual append finishes in constant time**. This has practical implications:
 
-- **Ứng dụng tương tác:** một lần tăng capacity có thể tạo ra độ trễ đáng chú ý khi mảng rất lớn.
-- **Hệ thống giới hạn RAM:** cùng lúc giữ buffer cũ và mới có thể làm thiếu bộ nhớ, dù dung lượng sau mở rộng vẫn chỉ O(n).
-- **Hệ thống thời gian thực có thời hạn nghiêm ngặt:** O(1) khấu hao có thể chưa đủ; cần xét cận xấu nhất hoặc một thiết kế phân bổ công việc tăng trưởng theo từng bước.
-- **Biết trước quy mô gần đúng:** có thể `reserve`/cấp capacity dự kiến từ đầu để giảm số lần mở rộng, đổi lại giữ ô trống sớm hơn.
+- **Interactive applications:** a single capacity growth can cause a noticeable pause when the array is very large.
+- **RAM-constrained systems:** holding both old and new buffers simultaneously can exhaust memory, even though post-expansion capacity is still O(n).
+- **Real-time systems with strict deadlines:** O(1) amortized may be insufficient; worst-case bounds or a design spreading growth work incrementally must be considered.
+- **When approximate scale is known beforehand:** one can `reserve`/allocate expected capacity upfront to reduce expansions, in exchange for holding free slots earlier.
 
-Một phương án như **mảng phân đoạn (*segmented array*)** hoặc cấu trúc có tăng trưởng từng khối có thể giảm chi phí di chuyển một buffer lớn, nhưng sẽ có đánh đổi về truy cập, metadata và tính liên tục bộ nhớ. Không có một cấu trúc tối ưu cho mọi thao tác.
+An approach such as a **segmented array** or a block-wise growing structure can reduce the cost of moving a single large buffer, at the trade-off of access overhead, metadata, and memory contiguity. No single structure is optimal for all operations.
 
-**Điều phải xem xét:** chi phí cấp phát vùng lưu trữ, kích thước đối tượng, khả năng di chuyển dữ liệu, việc mất hiệu lực con trỏ/view/iterator khi buffer đổi chỗ và bất biến của cấu trúc chứa bên trên.
+**Factors to examine:** storage allocation cost, object size, data movability, invalidation of pointers/views/iterators when the buffer relocates, and invariants of the enclosing structure.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “Append O(1) nên không bao giờ phải đi qua n phần tử.” | Một lần append đầy buffer có thể Θ(n); **khấu hao** mới là O(1). |
-| “Lấy chi phí xấu nhất O(n) rồi nhân m lần là chứng minh tổng Θ(m²).” | Đó chỉ là cận trên rất lỏng. Các lần mở rộng cách nhau ngày càng xa. |
-| “Tăng 1 ô hay nhân đôi thì hiệu năng như nhau.” | Tăng 1 ô thường cho Θ(m²) tổng sao chép; nhân đôi cho O(m). |
-| “Khấu hao là trung bình ngẫu nhiên.” | Không. Đó là phân tích **mọi chuỗi thao tác** theo mô hình đã định, không cần xác suất. |
-| “Tăng theo cấp số nhân khiến bộ nhớ phụ thêm chỉ O(1).” | Số ô dự trữ có thể Θ(n); capacity vẫn O(n) với hệ số cố định. |
-| “Hệ số tăng càng lớn luôn càng tốt.” | Ít lần cấp phát hơn nhưng có thể giữ nhiều bộ nhớ trống hơn và tăng đỉnh RAM. |
-| “Dịch mảng tức sao chép sâu đối tượng.” | Nhiều mảng lưu tham chiếu hoặc giá trị di chuyển được; cần xét kiểu phần tử. |
-| “Append O(1) khấu hao thì insert giữa cũng O(1).” | Chèn giữa giữ thứ tự vẫn có thể dịch Θ(n) phần tử. |
-| “Có thể thu nhỏ ngay khi n giảm một nửa mà không ảnh hưởng phân tích.” | Có thể gây mở rộng/thu nhỏ liên tục quanh ngưỡng; cần chính sách tránh dao động. |
-| “Tăng buffer theo cấp số nhân đủ làm heap insert O(1).” | Heap còn phải sàng để giữ thứ tự ưu tiên, thường O(log n). |
+| "Append is O(1) so it never has to touch n elements." | An append on a full buffer can be Θ(n); only **amortized** is O(1). |
+| "Taking worst-case O(n) and multiplying by m proves total Θ(m²)." | That is only a very loose upper bound. Expansions occur increasingly far apart. |
+| "Growing by 1 slot or doubling has the same performance." | Growing by 1 slot usually gives Θ(m²) total copies; doubling gives O(m). |
+| "Amortized means random average." | No. It is an analysis of **every operation sequence** under the defined model, needing no probability. |
+| "Exponential growth makes extra memory only O(1)." | Reserved slots can be Θ(n); capacity remains O(n) for a fixed factor. |
+| "A larger growth factor is always better." | Fewer allocations, yet may hold more empty memory and raise peak RAM. |
+| "Shifting an array means deep-copying objects." | Many arrays store references or movable values; consider the element type. |
+| "Append is O(1) amortized so middle insert is also O(1)." | Order-preserving middle insertion can still shift Θ(n) elements. |
+| "One can shrink immediately when n halves without affecting the analysis." | Can cause continuous expand/shrink near the threshold; an anti-oscillation policy is needed. |
+| "Exponential buffer growth suffices to make heap insert O(1)." | A heap must still sift to keep priority order, typically O(log n). |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-check exercises
 
-**Câu 1.** Mảng rỗng có capacity ban đầu bằng 1 và nhân đôi khi đầy. Khi thêm 20 phần tử, những lần mở rộng nào xảy ra? Tổng số phần tử cũ phải sao chép là bao nhiêu?
+**Question 1.** An empty array has initial capacity 1 and doubles when full. When adding 20 elements, which expansions occur? How many total old elements must be copied?
 
-**Câu 2.** Giải thích sự khác nhau giữa “chi phí xấu nhất một lần append là O(n)” và “chi phí khấu hao mỗi append là O(1)”. Hai khẳng định có mâu thuẫn không?
+**Question 2.** Explain the difference between "worst-case cost of one append is O(n)" and "amortized cost per append is O(1)". Do the two statements contradict each other?
 
-**Câu 3.** Nếu mỗi lần đầy chỉ tăng capacity thêm một ô, hãy tính tổng số lần sao chép khi thêm \(m\) phần tử từ capacity 1. Nêu chi phí khấu hao mỗi lần thêm.
+**Question 3.** If each full state only grows capacity by one slot, calculate total copy count when adding \(m\) elements starting from capacity 1. State the amortized cost per append.
 
-**Câu 4.** Với chiến lược nhân đôi, nếu capacity trước khi mở rộng là 64, sau `append` kích hoạt mở rộng thì size, capacity và số ô trống bằng bao nhiêu?
+**Question 4.** Under the doubling strategy, if capacity before expansion is 64, after an `append` triggering expansion, what are size, capacity, and free slot count?
 
-**Câu 5.** Một lập trình viên dùng mảng động để làm queue FIFO và lấy đầu bằng thao tác dịch trái toàn bộ phần tử. Việc nhân đôi capacity có giúp `dequeue` trở thành O(1) khấu hao không? Hãy đề xuất cải tiến.
+**Question 5.** A developer uses a dynamic array as a FIFO queue and pops from the front by shifting all remaining elements left. Does doubling capacity make `dequeue` O(1) amortized? Propose an improvement.
 
-**Câu 6.** Vì sao thu nhỏ ngay tại ngưỡng một nửa có thể tạo chuỗi thao tác gây chép dữ liệu tốn kém? Nêu nguyên tắc chọn ngưỡng thu nhỏ để tránh dao động.
+**Question 6.** Why can shrinking immediately at the half threshold create a sequence of operations causing costly data copying? State the principle for choosing a shrink threshold to avoid oscillation.
 
-**Câu 7.** Một heap nhị phân dùng mảng động nhân đôi capacity. Phân tích hai khoản chi phí khi thêm một giá trị: **tăng buffer** và **khôi phục bất biến heap**. Kết luận độ phức tạp chèn trong trường hợp xấu nhất.
+**Question 7.** A binary heap uses a doubling dynamic array. Analyze the two cost components when inserting a value: **growing the buffer** and **restoring the heap invariant**. Conclude the worst-case insertion complexity.
 
-**Câu 8.** Hãy dùng hàm thế năng \(\Phi(n,c)=\max(0,2n-c)\) để tính chi phí khấu hao khi mảng đang đầy với \(n=c=8\) và cần append một phần tử.
+**Question 8.** Use the potential function \(\Phi(n,c)=\max(0,2n-c)\) to compute the amortized cost when the array is full with \(n=c=8\) and one element needs to be appended.
 
-### Gợi ý đáp án
+### Suggested answers
 
-1. Các lần mở rộng xảy ra tại capacity 1→2, 2→4, 4→8, 8→16 và 16→32. Tổng số ô cũ chép là \(1+2+4+8+16=31\); sau 20 lần thêm, size = 20 và capacity = 32.
-2. Một lần đầy buffer phải chép nhiều phần tử nên có thể tốn Θ(n). Nhưng qua \(m\) lần append, tổng số lần chép nhỏ hơn \(2m\), nên tổng công việc O(m) và chi phí khấu hao O(1). Không có mâu thuẫn vì đo **hai đại lượng khác nhau**.
-3. Tổng sao chép là \(1+2+\cdots+(m-1)=m(m-1)/2=\Theta(m^2)\); thêm mới \(m\) lần vẫn Θ(m²) tổng thời gian, tương ứng Θ(m) khấu hao cho mỗi lần.
-4. Trước thao tác size = capacity = 64. Sau mở rộng và thêm phần tử: **size = 65**, **capacity = 128**, còn **63 ô trống**.
-5. Không. `dequeue` vẫn phải dịch nhiều phần tử nếu giữ thứ tự. Dùng **circular buffer** với chỉ số đầu/cuối hoặc cấu trúc hàng đợi phù hợp.
-6. Xóa một phần tử có thể kích hoạt thu nhỏ, thêm trở lại có thể kích hoạt mở rộng ngay; lặp lại gây nhiều lần chép Θ(n). Dùng hai ngưỡng cách xa nhau, chẳng hạn mở rộng khi đầy và thu nhỏ khi size ≤ một phần tư capacity.
-7. Mở rộng buffer có chi phí O(1) khấu hao mỗi insert; việc sàng lên mất O(log n) trong trường hợp xấu nhất. Tổng chi phí insert heap là O(log n) **khấu hao**, còn một insert đúng lúc mở rộng có thể tốn O(n) thời gian thực.
-8. Chi phí thật \(8+1=9\); trước thao tác \(\Phi=2(8)-8=8\); sau thao tác size = 9, capacity = 16 nên \(\Phi'=18-16=2\). Chi phí khấu hao \(9+(2-8)=3\).
+1. Expansions occur at capacities 1→2, 2→4, 4→8, 8→16, and 16→32. Total old slots copied is \(1+2+4+8+16=31\); after 20 appends, size = 20 and capacity = 32.
+2. One full buffer must copy many elements so it can take Θ(n). Yet across \(m\) appends, total copies are under \(2m\), so total work is O(m) and amortized cost is O(1). There is no contradiction because they measure **two different quantities**.
+3. Total copies are \(1+2+\cdots+(m-1)=m(m-1)/2=\Theta(m^2)\); \(m\) appends still take Θ(m²) total time, corresponding to Θ(m) amortized per call.
+4. Before the operation, size = capacity = 64. After expanding and appending: **size = 65**, **capacity = 128**, leaving **63 free slots**.
+5. No. `dequeue` must still shift many elements if preserving order. Use a **circular buffer** with head/tail indices or an appropriate queue structure.
+6. Removing one element can trigger shrinking, and adding it back can immediately trigger expansion; repeating causes many Θ(n) copies. Use two separated thresholds, such as expanding when full and shrinking when size ≤ one quarter of capacity.
+7. Buffer expansion has O(1) amortized cost per insert; sifting up takes O(log n) in the worst case. Total heap insert cost is O(log n) **amortized**, while a single insert coinciding with expansion can take O(n) actual time.
+8. Actual cost \(8+1=9\); before the operation \(\Phi=2(8)-8=8\); after the operation size = 9, capacity = 16 so \(\Phi'=18-16=2\). Amortized cost \(9+(2-8)=3\).
 
-## Ghi nhớ
+## Summary
 
-**Tăng capacity theo cấp số nhân** làm cho các lần sao chép lớn ngày càng thưa: qua \(m\) lần append, tổng số phần tử phải sao chép là **O(m)**, vì đó là tổng của một **cấp số nhân**. Cộng chi phí ghi mới cho mỗi phần tử vẫn được Θ(m), tương đương **Θ(1) khấu hao cho mỗi lần thêm cuối**.
+**Exponential capacity growth** makes large copies increasingly sparse: across \(m\) appends, the total number of elements to copy is **O(m)**, because it is the sum of a **geometric series**. Adding the cost of writing each new element still yields Θ(m), equivalent to **Θ(1) amortized per append at the end**.
 
-Bảo đảm này đi kèm **bộ nhớ dự trữ có thể Θ(n)** và **một lần thêm vẫn có thể Θ(n)**. Khi chọn mảng động để cài đặt stack, queue, heap hay bảng băm, hãy xét riêng **bất biến, thao tác chủ đạo, chính sách cấp phát và yêu cầu độ trễ/bộ nhớ**.
+This guarantee comes with **reserved memory that can be Θ(n)** and **a single append can still be Θ(n)**. When choosing a dynamic array to implement stacks, queues, heaps, or hash tables, separately examine **invariants, dominant operations, allocation policy, and latency/memory requirements**.

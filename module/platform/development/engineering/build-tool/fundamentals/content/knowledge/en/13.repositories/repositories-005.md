@@ -1,26 +1,26 @@
-﻿# Kho công cộng, kho nội bộ và máy chủ quản lý kho
+﻿# Public Repositories, Internal Repositories, and Repository Managers
 
-Một dự án Java thường không chứa toàn bộ thư viện mà ứng dụng cần. Khi build, Gradle phải tìm và tải các dependency, plugin hoặc artifact từ những nơi lưu trữ bên ngoài project. Những nơi đó được gọi là **repository** (kho lưu trữ). Repository có thể công khai trên Internet, được tổ chức vận hành riêng trong mạng nội bộ, hoặc được cung cấp thông qua một máy chủ quản lý kho để tập trung lưu trữ, proxy, kiểm soát và phân phối artifact.
+A Java project rarely contains every library the application needs. During a build, Gradle must locate and download dependencies, plugins, or artifacts from storage locations outside the project. These locations are called **repositories**. A repository can be public on the Internet, operated privately by an organization on an internal network, or served through a repository manager to centralize storage, proxying, governance, and artifact distribution.
 
-Hiểu các loại repository giúp cấu hình build đúng nơi, kiểm soát nguồn dependency, bảo vệ thông tin xác thực và làm cho build ổn định hơn. Cũng cần phân biệt repository dùng để **đọc dependency** với repository dùng để **publish artifact**: chúng có thể nằm trên cùng một máy chủ nhưng phục vụ hai luồng công việc khác nhau.
+Understanding repository types helps configure builds to point to the right places, control dependency sources, protect credentials, and make builds more reliable. It is also important to distinguish repositories used to **read dependencies** from repositories used to **publish artifacts**: they may reside on the same server yet serve two distinct workflows.
 
-## 1. Repository trong quy trình build là gì?
+## 1. What is a Repository in the Build Process?
 
-Repository là một nơi lưu artifact cùng metadata để công cụ build có thể tìm kiếm và tải chúng theo tọa độ. Với hệ sinh thái Java, định dạng phổ biến là Maven repository layout. Một artifact thường được nhận diện bằng các thành phần:
+A repository is a place storing artifacts alongside metadata so build tools can search for and download them by coordinates. In the Java ecosystem, the common format is the Maven repository layout. An artifact is typically identified by these components:
 
-- `group`: nhóm hoặc namespace của artifact.
-- `artifact`: tên module.
-- `version`: phiên bản.
-- `classifier` (nếu có): biến thể như `sources`, `javadoc` hoặc một loại artifact bổ sung.
-- `extension`: định dạng tệp như `jar`, `pom`, `module` hoặc `zip`.
+- `group`: the group or namespace of the artifact.
+- `artifact`: the module name.
+- `version`: the version.
+- `classifier` (if present): a variant such as `sources`, `javadoc`, or another supplementary artifact type.
+- `extension`: the file format such as `jar`, `pom`, `module`, or `zip`.
 
-Ví dụ tọa độ dependency:
+Example dependency coordinates:
 
 ```text
 org.apache.commons:commons-lang3:3.14.0
 ```
 
-Có thể hiểu đây là artifact `commons-lang3`, thuộc group `org.apache.commons`, phiên bản `3.14.0`. Trong Maven repository layout, đường dẫn thường được tổ chức theo group, artifact và version:
+This can be read as the artifact `commons-lang3`, belonging to group `org.apache.commons`, version `3.14.0`. In the Maven repository layout, paths are typically organized by group, artifact, and version:
 
 ```text
 org/apache/commons/commons-lang3/3.14.0/
@@ -29,15 +29,15 @@ org/apache/commons/commons-lang3/3.14.0/
 └── commons-lang3-3.14.0-sources.jar
 ```
 
-Gradle đọc metadata để biết artifact có dependency bắc cầu nào, variant nào phù hợp và tệp nào cần tải. Metadata có thể là Maven POM, Gradle Module Metadata hoặc metadata khác được repository hỗ trợ.
+Gradle reads metadata to determine which transitive dependencies an artifact has, which variant is suitable, and which files need to be downloaded. Metadata can be a Maven POM, Gradle Module Metadata, or other metadata supported by the repository.
 
-Một repository không nhất thiết là một thư mục trên máy. Nó có thể là một endpoint HTTP(S), dịch vụ cloud hoặc máy chủ nội bộ. Gradle sử dụng cấu hình repository để truy cập và phân giải dependency.
+A repository does not have to be a directory on disk. It can be an HTTP(S) endpoint, a cloud service, or an internal server. Gradle uses repository configuration to access and resolve dependencies.
 
-## 2. Kho công cộng (public repository)
+## 2. Public Repositories
 
-Kho công cộng là repository có thể truy cập rộng rãi qua Internet, thường không yêu cầu tài khoản hoặc chỉ yêu cầu tài khoản cho một số chức năng đặc biệt. Ví dụ quen thuộc là Maven Central và Gradle Plugin Portal.
+A public repository is a repository widely accessible over the Internet, usually requiring no account or only requiring an account for special operations. Familiar examples are Maven Central and the Gradle Plugin Portal.
 
-Một project Java có thể khai báo Maven Central trong `build.gradle`:
+A Java project can declare Maven Central in `build.gradle`:
 
 ```groovy
 repositories {
@@ -49,7 +49,7 @@ dependencies {
 }
 ```
 
-Hoặc dùng Kotlin DSL:
+Or using Kotlin DSL:
 
 ```kotlin
 repositories {
@@ -61,36 +61,36 @@ dependencies {
 }
 ```
 
-Gradle sẽ tìm dependency trong repository đã khai báo và tải metadata/artifact cần thiết. Kho công cộng thuận tiện vì không cần nhóm tự vận hành hạ tầng lưu trữ cho các thư viện phổ biến.
+Gradle searches for dependencies in declared repositories and downloads required metadata and artifacts. Public repositories are convenient because teams do not need to operate their own storage infrastructure for common libraries.
 
-### Ưu điểm
+### Advantages
 
-- Dễ tiếp cận và có hệ sinh thái artifact lớn.
-- Không cần tự lưu trữ mọi thư viện bên thứ ba.
-- Thường có độ sẵn sàng và mạng phân phối được đầu tư chuyên nghiệp.
-- Phù hợp cho dependency open source phổ biến.
+- Easy access and a vast artifact ecosystem.
+- No need to self-host every third-party library.
+- Generally backed by high availability and professional content delivery networks.
+- Well-suited for common open-source dependencies.
 
-### Hạn chế và điểm cần quản lý
+### Limitations and Management Considerations
 
-- Build phụ thuộc kết nối Internet và trạng thái dịch vụ bên ngoài.
-- Một số mạng doanh nghiệp chặn hoặc giới hạn truy cập trực tiếp.
-- Nhóm khó áp dụng chính sách nội bộ nếu từng project truy cập nhiều nguồn công cộng tùy ý.
-- Không nên giả định mọi artifact trên Internet đều đáng tin chỉ vì tải được từ một repository công khai.
-- Một dependency có thể biến mất, bị thay đổi metadata hoặc có vấn đề bảo mật; cần version rõ ràng và cơ chế kiểm chứng phù hợp.
+- Builds depend on Internet connectivity and external service availability.
+- Some corporate networks block or restrict direct access.
+- Teams struggle to enforce internal policies if every project accesses arbitrary public sources.
+- Never assume every artifact on the Internet is trustworthy simply because it can be downloaded from a public repository.
+- A dependency may disappear, have its metadata altered, or contain security issues; explicit versions and appropriate verification mechanisms are necessary.
 
-Kho công cộng là nguồn tốt cho dependency bên thứ ba, nhưng tổ chức có yêu cầu kiểm soát cao thường đặt một repository manager nội bộ làm điểm truy cập chung.
+Public repositories are a good source for third-party dependencies, though organizations with stricter governance requirements typically place an internal repository manager in front as a shared access point.
 
-## 3. Kho nội bộ (private/internal repository)
+## 3. Internal (Private) Repositories
 
-Kho nội bộ là repository do tổ chức hoặc nhóm dự án kiểm soát. Nó có thể chỉ truy cập được trong mạng công ty, qua VPN hoặc bằng tài khoản và token. Repository này thường lưu:
+An internal repository is a repository controlled by an organization or project team. It may be accessible only on the corporate network, over VPN, or via accounts and tokens. This repository typically stores:
 
-- Thư viện nội bộ do các team phát triển.
-- Artifact đã build và publish từ pipeline của tổ chức.
-- Bản sao cache của dependency công cộng.
-- Plugin Gradle hoặc Maven dùng riêng trong công ty.
-- Artifact thử nghiệm, snapshot hoặc bản phát hành chưa công khai.
+- Internal libraries developed by teams.
+- Artifacts built and published from organizational pipelines.
+- Cached copies of public dependencies.
+- Private Gradle or Maven plugins used internally within the company.
+- Experimental artifacts, snapshots, or unreleased builds.
 
-Ví dụ cấu hình Maven repository nội bộ trong Gradle:
+Example configuration of an internal Maven repository in Gradle:
 
 ```kotlin
 repositories {
@@ -105,38 +105,38 @@ dependencies {
 }
 ```
 
-Ở đây, dependency `com.example.platform:logging-api:2.4.0` được lấy từ kho do tổ chức quản lý nếu repository đó chứa artifact và metadata tương ứng.
+Here, the dependency `com.example.platform:logging-api:2.4.0` is fetched from the organization-managed repository if that repository holds the corresponding artifact and metadata.
 
-### Lợi ích của kho nội bộ
+### Benefits of an Internal Repository
 
-- **Chia sẻ artifact riêng:** các nhóm có thể sử dụng thư viện nội bộ qua tọa độ chuẩn.
-- **Kiểm soát nguồn:** quản trị viên quyết định nguồn nào được phép truy cập hoặc proxy.
-- **Tăng tốc:** dependency thường dùng có thể được cache gần môi trường build.
-- **Hỗ trợ mạng hạn chế:** máy build có thể truy cập repository nội bộ thay vì truy cập Internet trực tiếp.
-- **Quản lý vòng đời:** phân biệt release, snapshot, artifact thử nghiệm và chính sách lưu trữ.
-- **Kiểm soát quyền:** phân quyền đọc, publish, xóa hoặc quản trị theo nhóm.
+- **Sharing private artifacts:** teams can consume internal libraries via standard coordinates.
+- **Source governance:** administrators decide which sources are allowed to be accessed or proxied.
+- **Speed:** frequently used dependencies can be cached close to the build environment.
+- **Restricted network support:** build machines can reach the internal repository instead of connecting directly to the Internet.
+- **Lifecycle management:** separation of releases, snapshots, experimental artifacts, and retention policies.
+- **Access control:** granular read, publish, delete, or admin permissions per team.
 
-### Những việc cần lưu ý
+### Operational Considerations
 
-Kho nội bộ cần được vận hành: quản lý tài khoản, quyền truy cập, backup, dung lượng, chứng chỉ TLS, retention policy, tính sẵn sàng và giám sát. Nếu repository nội bộ ngừng hoạt động, nhiều pipeline có thể cùng thất bại.
+An internal repository requires operations: account management, permissions, backups, disk capacity, TLS certificates, retention policies, high availability, and monitoring. If the internal repository goes down, multiple pipelines may fail simultaneously.
 
-Cũng cần tránh việc mỗi team tự tạo một kho riêng không có chính sách version hoặc quyền truy cập thống nhất. Một repository nội bộ có giá trị khi tổ chức quản lý được nguồn gốc, cách publish và cách tiêu thụ artifact.
+You should also avoid letting each team spin up its own separate repository without unified versioning or access policies. An internal repository is valuable when the organization governs provenance, publishing practices, and artifact consumption.
 
-## 4. Máy chủ quản lý kho (repository manager)
+## 4. Repository Managers
 
-Máy chủ quản lý kho là một dịch vụ đứng giữa các công cụ build và các repository. Nó không chỉ lưu file mà còn cung cấp chức năng quản trị, proxy, cache, phân quyền và phân phối artifact.
+A repository manager is a service sitting between build tools and repositories. It does more than store files—it also provides governance, proxying, caching, permission control, and artifact distribution capabilities.
 
-Một số sản phẩm thường gặp trong doanh nghiệp là Sonatype Nexus Repository và JFrog Artifactory. Các nền tảng như GitHub Packages hoặc GitLab Package Registry cũng có thể cung cấp registry/package repository cho tổ chức, dù phạm vi tính năng quản trị và proxy khác nhau.
+Common enterprise products include Sonatype Nexus Repository and JFrog Artifactory. Platforms such as GitHub Packages or GitLab Package Registry can also provide package registries/repositories for organizations, though their governance and proxy feature sets differ.
 
-Repository manager thường có thể cung cấp ba loại kho chính:
+A repository manager typically provides three primary repository types:
 
-| Loại kho | Vai trò | Ví dụ sử dụng |
+| Repository Type | Role | Usage Example |
 |---|---|---|
-| Hosted/local | Lưu artifact do tổ chức publish | `com.example:inventory-api:1.5.0` |
-| Proxy/remote | Đại diện cho repository bên ngoài và cache artifact tải về | Proxy Maven Central |
-| Group/virtual | Gom nhiều repository thành một endpoint cho client | Một URL gồm kho release nội bộ và proxy public |
+| Hosted/local | Stores artifacts published by the organization | `com.example:inventory-api:1.5.0` |
+| Proxy/remote | Represents an external repository and caches downloaded artifacts | Proxying Maven Central |
+| Group/virtual | Combines multiple repositories into a single client endpoint | One URL combining internal releases and public proxies |
 
-Tên gọi cụ thể thay đổi theo sản phẩm. Nexus thường dùng khái niệm hosted, proxy và group repository; Artifactory thường dùng local, remote và virtual repository. Ý tưởng chung là phân biệt nơi lưu artifact nội bộ, nơi đại diện cho nguồn bên ngoài và endpoint tổng hợp cho client.
+Specific terminology varies by product. Nexus commonly uses hosted, proxy, and group repositories; Artifactory commonly uses local, remote, and virtual repositories. The shared idea is distinguishing where internal artifacts are stored, what represents external sources, and what provides a unified endpoint for clients.
 
 ```mermaid
 flowchart TD
@@ -150,36 +150,36 @@ flowchart TD
     E --> B
 ```
 
-Sơ đồ minh họa luồng khái niệm: client có thể dùng một endpoint nội bộ; repository manager quyết định artifact nằm ở kho hosted hay cần lấy từ proxy.
+The diagram illustrates the conceptual flow: clients can target a single internal endpoint; the repository manager decides whether an artifact resides in a hosted repository or must be fetched through a proxy.
 
-## 5. Hosted, proxy và group/virtual repository
+## 5. Hosted, Proxy, and Group/Virtual Repositories
 
-### Hosted repository
+### Hosted Repositories
 
-Hosted repository lưu artifact do tổ chức kiểm soát. Một pipeline publish thư viện nội bộ lên kho release có thể đưa artifact vào đây. Nhóm quản trị đặt quyền ai được publish và ai được tải.
+A hosted repository stores artifacts controlled by the organization. A pipeline publishing an internal library to a release repository uploads artifacts here. Administrators configure who can publish and who can download.
 
-Thông thường nên phân biệt release repository với snapshot/development repository. Release là phiên bản được xem như bất biến sau khi công bố; snapshot có thể được cập nhật trong quá trình phát triển tùy chính sách.
+Normally, release repositories should be separated from snapshot/development repositories. Releases are versions treated as immutable once published; snapshots can be updated during development depending on policy.
 
-### Proxy repository
+### Proxy Repositories
 
-Proxy repository đại diện cho một nguồn bên ngoài. Khi client yêu cầu artifact, repository manager có thể lấy từ nguồn gốc, cache metadata và file rồi phục vụ các lần yêu cầu tiếp theo từ cache.
+A proxy repository represents an external source. When a client requests an artifact, the repository manager can fetch it from the upstream source, cache metadata and files, and serve subsequent requests from cache.
 
-Ví dụ, công ty tạo proxy cho Maven Central. Gradle chỉ cần truy cập endpoint nội bộ; repository manager xử lý việc liên hệ với Maven Central khi cần.
+For example, a company creates a proxy for Maven Central. Gradle only needs to reach the internal endpoint; the repository manager handles contacting Maven Central when needed.
 
-Proxy giúp:
+Proxies help:
 
-- Giảm số lần tải lặp từ Internet.
-- Giảm phụ thuộc trực tiếp của mỗi máy build vào dịch vụ bên ngoài.
-- Áp dụng chính sách cho phép hoặc chặn nguồn/artifact.
-- Tập trung log truy cập và chẩn đoán.
+- Reduce repeated downloads from the Internet.
+- Reduce direct dependence of every build machine on external services.
+- Enforce allow or block policies on sources/artifacts.
+- Centralize access logs and diagnostics.
 
-Proxy không tự động chứng minh artifact an toàn. Tổ chức vẫn cần kiểm tra nguồn, checksum/signature khi có, chính sách quarantine và công cụ quét lỗ hổng nếu yêu cầu.
+A proxy does not automatically prove an artifact is safe. Organizations still need source verification, checksum/signature checks where available, quarantine policies, and vulnerability scanning if required.
 
-### Group hoặc virtual repository
+### Group or Virtual Repositories
 
-Group/virtual repository gom nhiều repository thành một endpoint logic. Ví dụ endpoint `maven-public` có thể bao gồm kho release nội bộ, kho snapshot nội bộ và proxy Maven Central.
+A group/virtual repository merges multiple repositories into one logical endpoint. For example, an endpoint `maven-public` might include internal releases, internal snapshots, and a Maven Central proxy.
 
-Gradle khai báo một URL duy nhất:
+Gradle declares a single URL:
 
 ```groovy
 repositories {
@@ -190,17 +190,17 @@ repositories {
 }
 ```
 
-Client không cần biết từng repository thành phần. Quản trị viên có thể thay đổi thành phần phía sau endpoint mà ít phải sửa build script của các project.
+Clients do not need to know each underlying member repository. Administrators can adjust the members behind the endpoint with minimal changes to project build scripts.
 
-Tuy nhiên, group/virtual repository cần được cấu hình cẩn thận về thứ tự tìm kiếm, quyền truy cập, chính sách snapshot/release và tránh để artifact nội bộ bị giả mạo bởi một nguồn công cộng có cùng tọa độ.
+However, group/virtual repositories must be configured carefully regarding search order, access permissions, snapshot/release policies, and preventing internal artifacts from being spoofed by a public source sharing the same coordinates.
 
-## 6. Cấu hình repository trong Gradle
+## 6. Configuring Repositories in Gradle
 
-Gradle có nhiều phạm vi cấu hình repository. Cần chọn đúng phạm vi dựa trên loại artifact cần resolve.
+Gradle has multiple repository configuration scopes. Choose the right scope based on the type of artifact to resolve.
 
-### Dependency repositories
+### Dependency Repositories
 
-Trong project build script, khối `repositories` thường khai báo nơi tìm dependency của project:
+In a project build script, the `repositories` block usually declares where to search for project dependencies:
 
 ```kotlin
 repositories {
@@ -212,7 +212,7 @@ repositories {
 }
 ```
 
-Trong multi-project build, có thể quản lý repository tập trung trong `settings.gradle.kts`:
+In multi-project builds, repositories can be centrally managed in `settings.gradle.kts`:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -227,11 +227,11 @@ dependencyResolutionManagement {
 }
 ```
 
-`RepositoriesMode.FAIL_ON_PROJECT_REPOS` yêu cầu project không tự khai báo repository riêng; nếu project cố thêm repository, Gradle báo lỗi. Cách này giúp tổ chức giữ một chính sách nguồn dependency thống nhất. Các chế độ khác như `PREFER_SETTINGS` và `PREFER_PROJECT` có hành vi ưu tiên khác nhau; cần chọn theo chính sách của build.
+`RepositoriesMode.FAIL_ON_PROJECT_REPOS` forbids projects from declaring their own repositories; if a project attempts to add a repository, Gradle throws an error. This helps organizations maintain a consistent dependency source policy. Other modes such as `PREFER_SETTINGS` and `PREFER_PROJECT` have different precedence behaviors; choose according to build policy.
 
-### Plugin repositories
+### Plugin Repositories
 
-Plugin Gradle được resolve trong phạm vi `pluginManagement` của settings, không phải chỉ từ `repositories` của project:
+Gradle plugins are resolved in the `pluginManagement` scope in settings, not just from project `repositories`:
 
 ```kotlin
 pluginManagement {
@@ -245,17 +245,17 @@ pluginManagement {
 }
 ```
 
-Nếu tổ chức mirror plugin repository qua server nội bộ, endpoint đó cần chứa hoặc proxy được plugin marker và implementation artifact mà Gradle cần. Chỉ thêm Maven Central vào dependency repositories không đảm bảo plugin DSL resolve được plugin.
+If an organization mirrors the plugin repository through an internal server, that endpoint must host or proxy both the plugin marker and implementation artifacts that Gradle requires. Simply adding Maven Central to dependency repositories does not ensure the plugin DSL can resolve plugins.
 
-### Repository dùng để publish
+### Repositories Used for Publishing
 
-Repository nhận artifact do project publish được cấu hình riêng, thường qua `publishing.repositories` của Maven Publish Plugin. Việc một URL xuất hiện trong `repositories` để đọc dependency không có nghĩa Gradle tự động publish artifact lên đó.
+The repository receiving artifacts published by a project is configured separately, typically via `publishing.repositories` of the Maven Publish Plugin. A URL appearing in `repositories` for reading dependencies does not mean Gradle will automatically publish artifacts there.
 
-## 7. Thứ tự repository và nguồn gốc artifact
+## 7. Repository Order and Artifact Provenance
 
-Khi khai báo nhiều repository, Gradle tìm metadata và artifact theo các repository đã cấu hình. Thứ tự khai báo có ý nghĩa trong quá trình tìm kiếm. Khi một module được tìm thấy và chọn từ một repository, Gradle gắn việc phân giải artifact của module đó với repository tương ứng; không nên giả định Gradle sẽ lấy POM từ kho này rồi tùy ý lấy JAR cùng tọa độ từ kho khác.
+When declaring multiple repositories, Gradle searches for metadata and artifacts across the configured repositories. Declaration order matters during search. When a module is found and selected from a repository, Gradle binds artifact resolution for that module to that repository; do not assume Gradle will take a POM from one repository and arbitrarily pull the JAR with the same coordinates from another.
 
-Ví dụ:
+Example:
 
 ```groovy
 repositories {
@@ -267,11 +267,11 @@ repositories {
 }
 ```
 
-Nếu cùng tọa độ artifact có mặt ở nhiều nguồn, thứ tự và metadata có thể ảnh hưởng nguồn được sử dụng. Với artifact nội bộ, nên tránh để một repository công cộng có thể cung cấp cùng tọa độ như artifact nội bộ. Dùng namespace/group riêng, content filters và repository manager giúp giảm nguy cơ dependency confusion.
+If the same artifact coordinates exist in multiple sources, order and metadata can influence which source is used. For internal artifacts, prevent a public repository from serving the same coordinates as an internal artifact. Using dedicated namespaces/groups, content filters, and a repository manager helps reduce dependency confusion risks.
 
-### Content filters
+### Content Filters
 
-Có thể giới hạn repository chỉ cung cấp một số group hoặc module:
+You can restrict a repository to serve only certain groups or modules:
 
 ```kotlin
 repositories {
@@ -291,9 +291,9 @@ repositories {
 }
 ```
 
-Ví dụ này dành group `com.example` cho repository nội bộ và loại group đó khỏi Maven Central. Cần bảo đảm regex khớp namespace thực tế và các repository được cấu hình nhất quán.
+This example reserves the `com.example` group for the internal repository and excludes that group from Maven Central. Ensure the regex matches actual namespaces and repositories are configured consistently.
 
-Với những trường hợp cần ràng buộc một module chỉ được resolve từ một repository cụ thể, Gradle còn hỗ trợ `exclusiveContent`:
+For cases where a module must only be resolved from a specific repository, Gradle also supports `exclusiveContent`:
 
 ```kotlin
 repositories {
@@ -313,11 +313,11 @@ repositories {
 }
 ```
 
-`exclusiveContent` diễn tả rằng nội dung được lọc chỉ được tìm trong repository được chỉ định; Gradle áp dụng tính độc quyền đó khi xét các repository trong phạm vi cấu hình. Cơ chế này hữu ích để bảo vệ namespace nội bộ khỏi việc bị resolve từ nguồn khác.
+`exclusiveContent` states that the filtered content may only be searched in the designated repository; Gradle enforces that exclusivity when evaluating repositories within that configuration scope. This mechanism helps protect internal namespaces from being resolved from other sources.
 
-## 8. Xác thực khi truy cập kho nội bộ
+## 8. Authentication When Accessing Internal Repositories
 
-Repository nội bộ thường yêu cầu xác thực. Gradle hỗ trợ cấu hình credentials cho Maven repository:
+Internal repositories often require authentication. Gradle supports configuring credentials for Maven repositories:
 
 ```kotlin
 repositories {
@@ -332,16 +332,16 @@ repositories {
 }
 ```
 
-Có thể cung cấp project properties qua `~/.gradle/gradle.properties` trên máy phát triển hoặc qua biến môi trường/secret trong CI. Ví dụ cấu hình ở máy cá nhân:
+Project properties can be supplied via `~/.gradle/gradle.properties` on developer machines or via environment variables/secrets in CI. Example personal machine configuration:
 
 ```properties
 repoUser=developer-account
 repoPassword=replace-with-a-secret
 ```
 
-Không commit file chứa password hoặc token vào repository. Tên property trong ví dụ là minh họa; tổ chức có thể dùng cách đặt tên khác.
+Do not commit files containing passwords or tokens to the repository. Property names in the example are illustrative; organizations may use different naming conventions.
 
-Có thể đọc credentials từ environment variables:
+Credentials can be read from environment variables:
 
 ```kotlin
 repositories {
@@ -356,21 +356,21 @@ repositories {
 }
 ```
 
-Trong CI, secret store của nền tảng nên cấp các biến này cho job có quyền cần thiết. Tránh in giá trị ra log, đưa chúng vào artifact hoặc dùng chung credentials có quyền publish cho mọi job chỉ cần đọc.
+In CI, the platform secret store should supply these variables only to jobs with required permissions. Avoid printing values to logs, embedding them into artifacts, or sharing credentials with publish permissions across jobs that only need read access.
 
-Một số repository hỗ trợ token, header authentication hoặc các cơ chế xác thực khác. Hãy dùng kiểu credentials tương ứng với máy chủ và tránh tự xây dựng cơ chế truyền bí mật bằng URL query string.
+Some repositories support tokens, header authentication, or other authentication schemes. Use the credentials type matching the server and avoid building custom secret-passing mechanisms via URL query strings.
 
-## 9. Đọc dependency và publish artifact là hai luồng khác nhau
+## 9. Reading Dependencies and Publishing Artifacts Are Two Different Flows
 
-Một dự án có thể vừa đọc dependency từ repository vừa publish artifact của chính nó. Hai cấu hình này có mục đích khác nhau:
+A project may both read dependencies from repositories and publish its own artifacts. These two configurations serve different purposes:
 
-| Hoạt động | Gradle configuration | Mục tiêu |
+| Activity | Gradle Configuration | Goal |
 |---|---|---|
-| Resolve dependency | `repositories {}` hoặc `dependencyResolutionManagement` | Tìm và tải artifact mà build cần dùng |
-| Resolve plugin | `pluginManagement.repositories` | Tìm Gradle plugin và plugin marker |
-| Publish artifact | `publishing.repositories` | Upload artifact do project tạo ra |
+| Resolve dependencies | `repositories {}` or `dependencyResolutionManagement` | Find and download artifacts needed by the build |
+| Resolve plugins | `pluginManagement.repositories` | Find Gradle plugins and plugin markers |
+| Publish artifacts | `publishing.repositories` | Upload artifacts produced by the project |
 
-Ví dụ publish Maven bằng Maven Publish Plugin:
+Example Maven publishing with the Maven Publish Plugin:
 
 ```kotlin
 plugins {
@@ -401,26 +401,26 @@ publishing {
 }
 ```
 
-Sau khi cấu hình, Gradle cung cấp task publish tương ứng với publication và repository, ví dụ:
+Once configured, Gradle provides publish tasks matching the publication and repository, for example:
 
 ```bash
 ./gradlew publish
 ```
 
-Tên task cụ thể phụ thuộc tên publication và repository. `publish` đưa artifact lên repository được cấu hình; nó không có nghĩa ứng dụng đã được triển khai lên máy chủ chạy production.
+Specific task names depend on the publication and repository names. `publish` uploads the artifact to the configured repository; it does not mean the application has been deployed to a production server.
 
-Trong thực tế, nhóm nên tách quyền đọc và quyền publish. Developer hoặc CI chạy test có thể chỉ cần quyền đọc. Chỉ pipeline phát hành được phê duyệt mới cần credentials có quyền ghi.
+In practice, teams should separate read and publish permissions. Developers or CI test runs may only need read permissions. Only approved release pipelines need credentials with write permissions.
 
-## 10. Release repository và snapshot repository
+## 10. Release Repositories and Snapshot Repositories
 
-Nhiều máy chủ quản lý kho tách artifact release và snapshot thành các repository riêng.
+Many repository managers separate release and snapshot artifacts into distinct repositories.
 
-- **Release repository:** lưu version phát hành như `1.0.0`, `2.3.1`. Artifact release thường được xem là bất biến sau khi publish.
-- **Snapshot repository:** lưu version phát triển như `1.1.0-SNAPSHOT`. Nội dung có thể được cập nhật theo build mới tùy quy tắc snapshot của hệ sinh thái và máy chủ.
+- **Release repository:** stores released versions such as `1.0.0`, `2.3.1`. Release artifacts are generally treated as immutable after publishing.
+- **Snapshot repository:** stores development versions such as `1.1.0-SNAPSHOT`. Contents can be updated with new builds depending on ecosystem and server snapshot rules.
 
-Không nên ghi đè một release version đã được consumer sử dụng. Nếu cần sửa artifact, hãy phát hành version mới để người dùng có thể truy vết và tái lập. Với snapshot, cần hiểu chính sách metadata và cache vì cùng tọa độ snapshot có thể trỏ tới nội dung được cập nhật.
+Do not overwrite a release version already used by consumers. If an artifact needs a fix, publish a new version so users can trace and reproduce builds. With snapshots, understand metadata and cache policies because the same snapshot coordinates can point to updated contents.
 
-Ví dụ khai báo hai repository:
+Example declaring two repositories:
 
 ```groovy
 publishing {
@@ -437,14 +437,14 @@ publishing {
 }
 ```
 
-Trong build thực tế, thường chọn repository theo version hoặc publication target, tránh publish cùng một version vào nhiều nơi không có chính sách rõ ràng.
+In real builds, repositories are usually selected based on version or publication target, avoiding publishing the same version to multiple locations without clear policy.
 
-## 11. Cache dependency của Gradle và cache của repository manager
+## 11. Gradle Dependency Cache vs. Repository Manager Cache
 
-Có hai lớp cache dễ bị nhầm:
+There are two caching layers that are easily confused:
 
-1. **Gradle dependency cache:** nằm trên máy build, lưu metadata và artifact đã resolve để các lần build sau không phải tải lại mọi thứ.
-2. **Repository manager proxy cache:** nằm trên máy chủ nội bộ, lưu bản sao artifact từ repository bên ngoài để nhiều máy build có thể dùng chung.
+1. **Gradle dependency cache:** resides on the build machine, storing resolved metadata and artifacts so subsequent builds do not re-download everything.
+2. **Repository manager proxy cache:** resides on the internal server, storing copies of artifacts from external repositories so multiple build machines can share them.
 
 ```mermaid
 flowchart LR
@@ -454,25 +454,25 @@ flowchart LR
     D --> E[Public repository]
 ```
 
-Khi dependency đã có trong Gradle cache và còn hợp lệ theo trạng thái resolution, Gradle có thể không gửi request tới repository trong lần build tiếp theo. Khi Gradle cần tải artifact, repository manager có thể trả từ proxy cache mà không cần truy cập Internet.
+When a dependency is already in the Gradle cache and valid according to resolution state, Gradle may not send a request to the repository on the next build. When Gradle needs to download an artifact, the repository manager can serve it from its proxy cache without hitting the Internet.
 
-Hai cache giải quyết các phạm vi khác nhau. Xóa Gradle cache trên một máy không xóa cache của repository manager. Ngược lại, xóa proxy cache trên máy chủ không tự động xóa artifact đã cache trên máy developer.
+These two caches address different scopes. Clearing the Gradle cache on one machine does not clear the repository manager's cache. Conversely, clearing the proxy cache on the server does not automatically delete artifacts cached on developer machines.
 
-Cache cũng có thể làm chậm việc nhận ra thay đổi ở repository, đặc biệt với metadata động hoặc snapshot. Vì vậy, cần hiểu cache policy và cách refresh dependency:
+Caching can also delay noticing changes in a repository, especially with dynamic metadata or snapshots. Therefore, understand cache policies and how to refresh dependencies:
 
 ```bash
 ./gradlew build --refresh-dependencies
 ```
 
-`--refresh-dependencies` yêu cầu Gradle kiểm tra lại trạng thái dependency thay vì chỉ dựa vào cache hiện tại. Lệnh này không có nghĩa mọi file chắc chắn được tải lại; Gradle vẫn có thể kiểm tra metadata và quyết định artifact chưa cần tải lại.
+`--refresh-dependencies` tells Gradle to recheck dependency state instead of relying solely on the current cache. This command does not guarantee every file will be re-downloaded; Gradle can still inspect metadata and determine an artifact does not need re-downloading.
 
-Không nên dùng `--refresh-dependencies` như bước mặc định cho mọi build vì nó có thể tăng thời gian và tải dữ liệu không cần thiết. Dùng khi cần điều tra cache hoặc cập nhật dependency theo chính sách của nhóm.
+Do not use `--refresh-dependencies` as a default step for every build because it increases build time and unnecessary network traffic. Use it when diagnosing cache issues or updating dependencies per team policy.
 
-## 12. Proxy mạng, mirror và chứng chỉ TLS
+## 12. Network Proxies, Mirrors, and TLS Certificates
 
-Trong mạng doanh nghiệp, máy build có thể không được truy cập Internet trực tiếp. Có thể cần HTTP proxy ở cấp Gradle/JVM hoặc dùng repository manager làm mirror.
+In corporate networks, build machines may not have direct Internet access. An HTTP proxy at the Gradle/JVM level or a repository manager acting as a mirror may be required.
 
-Ví dụ cấu hình JVM proxy trong `gradle.properties`:
+Example JVM proxy configuration in `gradle.properties`:
 
 ```properties
 systemProp.https.proxyHost=proxy.example.com
@@ -481,51 +481,51 @@ systemProp.http.proxyHost=proxy.example.com
 systemProp.http.proxyPort=8080
 ```
 
-Nếu proxy yêu cầu xác thực, credentials cần được quản lý như secret. Không commit password vào `gradle.properties` dùng chung.
+If the proxy requires authentication, credentials must be managed as secrets. Do not commit passwords to a shared `gradle.properties`.
 
-Một cách khác là cấu hình Gradle chỉ dùng endpoint nội bộ của repository manager. Máy build không cần biết URL của từng public repository; máy chủ nội bộ xử lý proxy và cache. Cách này giúp tập trung chính sách mạng và nguồn dependency.
+Another approach is configuring Gradle to use only the internal endpoint of a repository manager. Build machines do not need to know URLs of individual public repositories; the internal server handles proxying and caching. This centralizes network policy and dependency sources.
 
-Repository nội bộ nên dùng HTTPS với chứng chỉ hợp lệ. Không nên tắt kiểm tra TLS hoặc cho phép kết nối HTTP không an toàn chỉ để khắc phục lỗi chứng chỉ. Nếu tổ chức dùng CA nội bộ, cần cài đặt trust chain đúng cho JVM chạy Gradle hoặc cấu hình môi trường theo hướng dẫn của quản trị hệ thống.
+Internal repositories should use HTTPS with valid certificates. Do not disable TLS checks or allow insecure HTTP connections merely to bypass certificate errors. If an organization uses an internal CA, install the proper trust chain into the JVM running Gradle or configure the environment according to system administrator guidance.
 
-## 13. Kiểm soát nguồn và độ tin cậy của artifact
+## 13. Controlling Artifact Sources and Trustworthiness
 
-Tải được artifact không đồng nghĩa artifact đã được xác minh. Đối với build quan trọng, cần quan tâm tới:
+Downloading an artifact does not mean the artifact has been verified. For important builds, pay attention to:
 
-- **Namespace/group rõ ràng:** dành namespace nội bộ riêng như `com.example.internal`.
-- **Repository content filters:** giới hạn group/module được phép lấy từ từng nguồn.
-- **Dependency verification:** xác minh checksum hoặc chữ ký của artifact theo metadata được quản lý trong dự án.
-- **TLS và chứng chỉ:** bảo vệ đường truyền tới repository.
-- **Quyền publish hạn chế:** chỉ pipeline hoặc người được ủy quyền mới có quyền ghi.
-- **Artifact immutability:** không ghi đè release version đã phát hành.
-- **Quét bảo mật:** kiểm tra dependency và artifact theo chính sách của tổ chức.
-- **Audit log:** lưu thông tin ai đã publish hoặc tải artifact khi hệ thống hỗ trợ.
+- **Clear namespace/group:** reserve a dedicated internal namespace like `com.example.internal`.
+- **Repository content filters:** restrict which groups/modules are allowed from each source.
+- **Dependency verification:** verify artifact checksums or signatures against project-managed metadata.
+- **TLS and certificates:** protect transport to repositories.
+- **Restricted publish permissions:** only authorized pipelines or personnel have write access.
+- **Artifact immutability:** never overwrite published release versions.
+- **Security scanning:** check dependencies and artifacts per organizational policy.
+- **Audit logs:** record who published or downloaded artifacts when supported by the system.
 
-Gradle hỗ trợ dependency verification. Có thể tạo metadata verification ban đầu bằng lệnh:
+Gradle supports dependency verification. Initial verification metadata can be generated with:
 
 ```bash
 ./gradlew --write-verification-metadata sha256 help
 ```
 
-Lệnh này có thể tạo hoặc cập nhật `gradle/verification-metadata.xml` với checksum được quan sát trong quá trình resolve. Kết quả sinh ra cần được xem xét và quản lý trong version control. Không nên coi việc tự động ghi checksum lần đầu là bằng chứng rằng nguồn artifact ban đầu đã đáng tin; cần xác minh nguồn và checksum theo quy trình tin cậy của tổ chức.
+This command can create or update `gradle/verification-metadata.xml` with checksums observed during resolution. The generated output must be reviewed and managed in version control. Do not treat automatically recording checksums the first time as proof that the original artifact source was trustworthy; verify sources and checksums according to organizational trust procedures.
 
-Dependency verification giúp phát hiện artifact thay đổi ngoài dự kiến hoặc không khớp metadata đã tin cậy. Nó bổ sung cho repository access control, TLS và dependency scanning chứ không thay thế tất cả các cơ chế đó.
+Dependency verification helps detect unexpectedly altered artifacts or artifacts not matching trusted metadata. It complements repository access control, TLS, and dependency scanning rather than replacing all of them.
 
-## 14. Chẩn đoán lỗi truy cập repository
+## 14. Diagnosing Repository Access Errors
 
-Khi Gradle không tải được dependency, trước tiên hãy phân biệt lỗi mạng, xác thực, không tìm thấy artifact và lỗi metadata.
+When Gradle fails to download a dependency, first distinguish between network errors, authentication errors, missing artifacts, and metadata errors.
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| `Could not resolve` hoặc timeout | DNS, firewall, proxy, server ngừng hoạt động | Kiểm tra endpoint, kết nối và log máy chủ |
-| HTTP `401 Unauthorized` | Thiếu hoặc sai credentials | Kiểm tra secret/property được cấp cho job |
-| HTTP `403 Forbidden` | Tài khoản không có quyền đọc hoặc policy chặn | Kiểm tra quyền repository và content policy |
-| HTTP `404 Not Found` | Sai tọa độ, version, repository URL hoặc artifact chưa publish | Kiểm tra group/artifact/version và đường dẫn Maven layout |
-| Plugin không resolve được | Plugin repository thiếu plugin marker/implementation | Kiểm tra `pluginManagement.repositories` |
-| Máy local resolve được nhưng CI không được | Secret, proxy, truststore hoặc network khác nhau | So sánh môi trường và cấu hình CI mà không in secret |
-| Dependency cũ vẫn được dùng | Gradle cache hoặc proxy cache | Kiểm tra metadata, cache policy và cân nhắc `--refresh-dependencies` |
-| Checksum verification thất bại | Artifact không khớp metadata đã tin cậy | Xác minh nguồn, checksum/signature và thay đổi repository |
+| `Could not resolve` or timeout | DNS, firewall, proxy, server down | Check endpoint, connectivity, and server logs |
+| HTTP `401 Unauthorized` | Missing or wrong credentials | Check secrets/properties supplied to the job |
+| HTTP `403 Forbidden` | Account lacks read permissions or blocked by policy | Check repository permissions and content policies |
+| HTTP `404 Not Found` | Wrong coordinates, version, repository URL, or artifact unpublished | Check group/artifact/version and Maven layout path |
+| Plugin fails to resolve | Plugin repository missing plugin marker/implementation | Check `pluginManagement.repositories` |
+| Local machine resolves, CI fails | Different secrets, proxy, truststore, or network | Compare environments and CI config without printing secrets |
+| Old dependency still used | Gradle cache or proxy cache | Check metadata, cache policy, and consider `--refresh-dependencies` |
+| Checksum verification fails | Artifact does not match trusted metadata | Verify source, checksum/signature, and repository changes |
 
-Các lệnh Gradle hỗ trợ chẩn đoán:
+Helpful Gradle diagnostic commands:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -534,35 +534,35 @@ Các lệnh Gradle hỗ trợ chẩn đoán:
 ./gradlew build --refresh-dependencies --info
 ```
 
-Không gửi token, password, header xác thực hoặc URL chứa secret vào log khi thu thập thông tin chẩn đoán. Nếu cần chia sẻ log, hãy loại bỏ dữ liệu nhạy cảm trước.
+Do not include tokens, passwords, authentication headers, or URLs containing secrets in logs when collecting diagnostic info. If logs need to be shared, scrub sensitive data first.
 
-## 15. Chọn mô hình repository phù hợp
+## 15. Choosing the Right Repository Model
 
-Không phải tổ chức nào cũng cần tự vận hành một repository manager lớn. Có thể chọn theo nhu cầu:
+Not every organization needs to self-host a large repository manager. Choose based on need:
 
-| Nhu cầu | Mô hình phù hợp |
+| Need | Suitable Model |
 |---|---|
-| Dự án cá nhân dùng thư viện open source phổ biến | Repository công cộng như Maven Central |
-| Nhóm nhỏ có vài thư viện nội bộ | Hosted repository hoặc package registry được quản lý đơn giản |
-| Doanh nghiệp có nhiều dự án và cần cache public dependency | Repository manager với proxy và group/virtual repository |
-| Nhiều team publish thư viện riêng | Hosted release/snapshot repositories cùng quyền publish riêng |
-| Build chạy trong mạng kín | Repository mirror nội bộ được đồng bộ hoặc proxy theo chính sách |
-| Cần kiểm soát plugin Gradle | Plugin repository nội bộ hoặc proxy nguồn plugin phù hợp |
+| Personal project using common open-source libraries | Public repositories like Maven Central |
+| Small team with a few internal libraries | Simple hosted repository or managed package registry |
+| Enterprise with many projects needing public dependency caching | Repository manager with proxies and group/virtual repositories |
+| Multiple teams publishing private libraries | Hosted release/snapshot repositories with separate publish permissions |
+| Builds running in an air-gapped/restricted network | Internal mirror repository synced or proxied per policy |
+| Need to govern Gradle plugins | Internal plugin repository or appropriate plugin source proxy |
 
-Khi thiết kế, hãy cân nhắc số lượng project, độ ổn định mạng, yêu cầu bảo mật, dung lượng, khả năng backup, chi phí vận hành và nhu cầu audit. Một endpoint nội bộ thống nhất có thể giảm độ phức tạp ở phía client, nhưng máy chủ đó trở thành thành phần hạ tầng quan trọng cần được giám sát và dự phòng.
+When designing, consider project count, network stability, security requirements, storage capacity, backup capability, operational overhead, and audit needs. A unified internal endpoint reduces client-side complexity, while turning that server into critical infrastructure that requires monitoring and redundancy.
 
-## 16. Quy trình làm việc mẫu trong tổ chức
+## 16. Sample Organizational Workflow
 
-Một quy trình điển hình có thể diễn ra như sau:
+A typical workflow might unfold as follows:
 
-1. Developer khai báo dependency trong `build.gradle` hoặc version catalog.
-2. Gradle resolve dependency qua repository nội bộ được cấu hình tập trung.
-3. Repository manager kiểm tra quyền, áp dụng policy và lấy artifact từ hosted repository hoặc proxy cache.
-4. Gradle lưu metadata/artifact trong dependency cache cục bộ.
-5. CI chạy test và tạo artifact của project.
-6. Pipeline phát hành dùng credentials có quyền ghi để publish artifact lên hosted release repository.
-7. Các project khác khai báo tọa độ artifact nội bộ và tải đúng version đã phát hành.
-8. Quản trị viên theo dõi audit, dung lượng, retention và chính sách bảo mật.
+1. A developer declares a dependency in `build.gradle` or a version catalog.
+2. Gradle resolves the dependency via the centrally configured internal repository.
+3. The repository manager checks permissions, enforces policies, and fetches the artifact from a hosted repository or proxy cache.
+4. Gradle stores metadata/artifacts in the local dependency cache.
+5. CI runs tests and builds the project's artifact.
+6. The release pipeline uses write credentials to publish the artifact to the hosted release repository.
+7. Other projects declare the internal artifact coordinates and download the exact published version.
+8. Administrators monitor audit logs, storage, retention, and security policies.
 
 ```mermaid
 flowchart TD
@@ -579,24 +579,24 @@ flowchart TD
     J --> K[Internal release repository]
 ```
 
-Trong quy trình này, quyền đọc dependency và quyền publish được tách biệt. Artifact đã phát hành có tọa độ và version rõ ràng, giúp project tiêu thụ có thể nâng cấp có chủ đích.
+In this workflow, dependency read permissions and publish permissions are separated. Published artifacts carry clear coordinates and versions, allowing consuming projects to upgrade intentionally.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Repository chỉ là một thư mục local | Repository có thể là endpoint HTTP(S), dịch vụ cloud hoặc kho trên máy local. |
-| Maven Central và repository manager là một loại | Maven Central là public repository; repository manager là dịch vụ có thể lưu hosted artifact và proxy nguồn khác. |
-| Proxy repository sở hữu artifact gốc | Proxy đại diện cho nguồn bên ngoài và thường cache bản sao; nguồn gốc vẫn là upstream. |
-| Group/virtual repository sao chép mọi artifact vào một kho | Nó cung cấp endpoint tổng hợp logic; cách lưu và cache phụ thuộc sản phẩm. |
-| Khai báo repository để đọc là đủ để publish | Publish cần cấu hình riêng trong `publishing.repositories`. |
-| Dependency repositories cũng tự resolve Gradle plugin DSL | Plugin DSL dùng repository trong `pluginManagement`. |
-| Gradle cache và proxy cache là một | Gradle cache nằm ở client; proxy cache nằm ở repository manager. |
-| Artifact tải từ public repository mặc nhiên an toàn | Cần kiểm soát nguồn, TLS, checksum/signature và chính sách dependency. |
-| Có thể dùng chung tài khoản admin để đọc và publish | Nên phân quyền tối thiểu và tách credentials đọc/ghi. |
+| A repository is just a local folder | A repository can be an HTTP(S) endpoint, a cloud service, or a local repository. |
+| Maven Central and a repository manager are the same kind of thing | Maven Central is a public repository; a repository manager is a service that can host artifacts and proxy other sources. |
+| A proxy repository owns the original artifact | A proxy represents an external source and typically caches copies; the original source remains upstream. |
+| A group/virtual repository copies every artifact into one repository | It provides a logical aggregated endpoint; actual storage and caching depend on the product. |
+| Declaring a repository for reading is enough to publish | Publishing requires separate configuration in `publishing.repositories`. |
+| Dependency repositories also automatically resolve Gradle plugin DSL | Plugin DSL uses repositories in `pluginManagement`. |
+| Gradle cache and proxy cache are identical | Gradle cache lives on the client; proxy cache lives on the repository manager. |
+| Artifacts downloaded from public repositories are safe by default | You must govern sources, TLS, checksums/signatures, and dependency policies. |
+| One shared admin account can be used for reading and publishing | Apply least privilege and separate read/write credentials. |
 
-## 18. Nguyên tắc cần ghi nhớ
+## 18. Key Principles to Remember
 
-Kho công cộng cung cấp dependency bên thứ ba; kho nội bộ lưu artifact riêng và có thể làm điểm truy cập được kiểm soát; repository manager giúp tổ chức hosted, proxy và group/virtual repository, đồng thời quản lý quyền, cache và chính sách. Gradle cần cấu hình đúng phạm vi: `repositories` hoặc `dependencyResolutionManagement` cho dependency, `pluginManagement.repositories` cho plugin và `publishing.repositories` cho artifact được upload.
+Public repositories supply third-party dependencies; internal repositories store private artifacts and can serve as controlled access points; repository managers organize hosted, proxy, and group/virtual repositories while managing permissions, caching, and policies. Gradle requires configuring the right scopes: `repositories` or `dependencyResolutionManagement` for dependencies, `pluginManagement.repositories` for plugins, and `publishing.repositories` for uploaded artifacts.
 
-Khi thiết kế hệ thống repository, hãy đặt namespace nội bộ rõ ràng, giới hạn nguồn bằng content filters hoặc `exclusiveContent`, quản lý credentials bằng secret store, dùng HTTPS, phân biệt release với snapshot và kiểm tra dependency bằng metadata verification khi phù hợp. Gradle cache và proxy cache giúp tăng tốc nhưng không thay thế quản lý nguồn gốc và version. Một hệ thống kho được tổ chức tốt giúp build ổn định, bảo vệ artifact nội bộ và cho phép các team chia sẻ dependency có kiểm soát.
+When designing a repository system, establish a clear internal namespace, restrict sources with content filters or `exclusiveContent`, manage credentials via secret stores, use HTTPS, separate releases from snapshots, and verify dependencies with metadata verification where appropriate. Gradle caches and proxy caches improve speed, yet do not replace provenance and version management. A well-structured repository system keeps builds reliable, protects internal artifacts, and lets teams share dependencies in a controlled way.

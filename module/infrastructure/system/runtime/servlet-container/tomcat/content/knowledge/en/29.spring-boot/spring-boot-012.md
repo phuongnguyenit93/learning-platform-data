@@ -1,29 +1,29 @@
-# Quản lý phiên bản Tomcat theo cơ chế dependency management
+# Managing Tomcat Versions via Dependency Management
 
-Trong một ứng dụng **Spring Boot** chạy với **Apache Tomcat nhúng**, lập trình viên thường chỉ khai báo một starter như Spring MVC rồi chạy ứng dụng. Tomcat xuất hiện trong runtime dependency graph, mặc dù source không ghi rõ từng JAR của Tomcat. Điều này tiện lợi nhưng cũng dẫn đến những câu hỏi thực tế:
+In a **Spring Boot** application running **embedded Apache Tomcat**, developers typically declare only a starter such as Spring MVC and run the app. Tomcat appears inside the runtime dependency graph even though the source never lists individual Tomcat JARs. While convenient, this raises practical operational questions:
 
-- Phiên bản Tomcat thực sự đến từ đâu?
-- Vì sao thay một dòng version trong Maven/Gradle đôi khi **không** thay phiên bản JAR được đóng gói?
-- Làm sao cập nhật bản vá bảo mật Tomcat mà không làm lệch những module nhúng liên quan?
-- Khi nào nên nâng **Spring Boot** thay vì override riêng **Tomcat**?
-- Làm thế nào để chứng minh bản release đang chạy đúng bộ Tomcat đã được kiểm thử?
+- Where does the actual Tomcat version come from?
+- Why does changing a single version line in Maven/Gradle sometimes **fail** to change the packaged JAR version?
+- How do you apply a Tomcat security patch without skewing related embedded modules?
+- When should you upgrade **Spring Boot** rather than overriding **Tomcat** separately?
+- How can you prove a release is running the exact tested Tomcat suite?
 
-Bài học thuộc chương **Spring Boot** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, tập trung vào kiến trúc và vận hành Tomcat như servlet container cho ứng dụng Java: Connector, lifecycle Servlet, classloader, WAR, session, JNDI, TLS, logging, giám sát, hiệu năng và xử lý sự cố production. Trọng tâm duy nhất ở đây là **quản lý phiên bản Tomcat thông qua dependency management của Spring Boot** và hệ quả khi triển khai.
+This lesson belongs to the **Spring Boot** chapter of module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, focusing on the architecture and operations of Tomcat as a servlet container for Java apps: Connectors, Servlet lifecycles, classloaders, WARs, sessions, JNDI, TLS, logging, monitoring, performance, and production troubleshooting. Its sole focus here is **managing Tomcat versions through Spring Boot dependency management** and the operational consequences at deployment.
 
-> Các phiên bản được nhắc theo *nhánh sản phẩm* để giải thích cơ chế. Phiên bản patch được phép triển khai phải lấy từ release train, security advisory và dependency graph của project tại thời điểm build. Không dùng bất kỳ số version ví dụ nào làm bản vá production mặc định.
+> Versions are cited by *product branch* to explain mechanisms. Actual deployable patch versions must come from your release train, security advisories, and project dependency graph at build time. Never treat any illustrative version string as a default production patch.
 
-## 1. Tomcat xuất hiện trong ứng dụng Spring Boot như thế nào?
+## 1. How Does Tomcat Enter a Spring Boot Application?
 
-Trong kiến trúc Spring Boot với Servlet web application, một starter web có thể kéo theo embedded Tomcat starter và các module Tomcat ở runtime.
+In Spring Boot Servlet web application architecture, a web starter pulls in the embedded Tomcat starter and Tomcat runtime modules.
 
 ~~~mermaid
 flowchart TD
-    App["Ứng dụng Spring Boot"]
+    App["Spring Boot Application"]
     Starter["Spring web starter"]
     TomcatStarter["Tomcat embedded starter"]
     Core["tomcat-embed-core"]
     Websocket["tomcat-embed-websocket"]
-    Other["Những Tomcat modules khác khi cần"]
+    Other["Other Tomcat modules as needed"]
     BootBOM["Spring Boot dependency management / BOM"]
     Runtime["Executable JAR / runtime classpath"]
 
@@ -32,41 +32,41 @@ flowchart TD
     TomcatStarter --> Core
     TomcatStarter --> Websocket
     App --> Other
-    BootBOM -. "Chọn versions tương thích" .-> Core
-    BootBOM -. "Quản lý versions" .-> Websocket
+    BootBOM -. "Selects compatible versions" .-> Core
+    BootBOM -. "Manages versions" .-> Websocket
     Core --> Runtime
     Websocket --> Runtime
     Other --> Runtime
 ~~~
 
-Sơ đồ mô tả mối quan hệ điển hình, không cam kết mọi phiên bản Spring Boot có chính xác cùng tập starter/artefact. Spring Boot có thể thay đổi cấu trúc starter và dependency set giữa các nhánh lớn.
+The diagram illustrates typical relationships, not a promise that every Spring Boot version shares the exact same starter/artifact set. Spring Boot can change starter layouts and dependency sets across major branches.
 
-### 1.1. Starter, dependency và BOM có vai trò khác nhau
+### 1.1. Starters, Dependencies, and the BOM Serve Different Roles
 
-| Thành phần | Vai trò | Điều không nên nhầm |
+| Component | Role | Common Misconception to Avoid |
 |---|---|---|
-| Spring Boot starter | Gom các thư viện phục vụ tính năng | Không nhất thiết là JAR chứa mọi implementation |
-| Embedded Tomcat modules | Mã container thực chạy: Connector, Servlet, WebSocket... | Không tự giải quyết mọi version conflict |
-| Spring Boot dependency management | Chọn versions đã được Spring Boot phối hợp/kiểm thử | Không làm dependency chưa khai báo tự được thêm |
-| Spring Boot plugin | Hỗ trợ build/run/package | Không thay thế toàn bộ dependency management trong mọi setup |
-| Maven/Gradle resolver | Chọn graph cuối theo luật công cụ | Có thể bị override/constraint/plugin khác chi phối |
+| Spring Boot starter | Bundles libraries for a capability | Not necessarily a JAR holding every implementation |
+| Embedded Tomcat modules | Actual container code: Connector, Servlet, WebSocket... | Does not resolve version conflicts on its own |
+| Spring Boot dependency management | Selects versions coordinated and tested by Spring Boot | Does not add undeclared dependencies automatically |
+| Spring Boot plugin | Provides build/run/package tasks | Does not replace dependency management in all setups |
+| Maven/Gradle resolver | Computes final graph per tool rules | Can be altered by overrides, constraints, or plugins |
 
-**Starter chọn tập dependencies; dependency management chọn versions; build resolver quyết định graph cuối; packaging quyết định JAR nào thực sự được triển khai.**
+**Starters select dependencies; dependency management selects versions; the build resolver decides the final graph; packaging decides which JARs are actually deployed.**
 
-### 1.2. Vì sao ứng dụng không nên tự chọn từng Tomcat JAR ngay từ đầu?
+### 1.2. Why Should Apps Avoid Picking Individual Tomcat JARs Upfront?
 
-Tomcat embedded thường gồm nhiều modules dùng các internal APIs có version coupling. Nếu core khác version với websocket hoặc Jasper/EL modules, một số chức năng có thể khởi động nhưng lỗi muộn khi gọi endpoint JSP/WebSocket.
+Embedded Tomcat comprises multiple modules coupled via internal APIs across releases. If `core` sits on a different version from `websocket` or Jasper/EL modules, the app may start yet crash later when hitting WebSocket or JSP endpoints.
 
-Dependency management của Spring Boot giúp giữ một tổ hợp versions đã được framework định hướng sử dụng. Đây là **baseline đáng tin hơn** so với tự pin những patch version độc lập theo cảm tính.
+Spring Boot dependency management maintains a coordinated combination of versions curated by the framework. This provides a **more trustworthy baseline** than pinning isolated patch versions by hand.
 
-## 2. Bốn tầng phiên bản cần phân biệt
+## 2. Four Version Layers to Distinguish
 
-Một bản release có thể có **bốn con số version** liên quan nhưng không đồng nghĩa:
+A single release involves **four distinct version layers** that are not synonymous:
 
-1. **Spring Boot release version**: version của parent/BOM/plugin/starter tùy cấu hình.
-2. **Managed Tomcat version**: version mà Spring Boot dependency management đề xuất.
-3. **Resolved Tomcat version**: version Maven hoặc Gradle thực sự chọn khi giải quyết dependencies.
-4. **Packaged/running Tomcat version**: version những Tomcat classes và JAR đang được JVM sử dụng.
+1. **Spring Boot release version:** version of the parent/BOM/plugin/starter depending on setup.
+2. **Managed Tomcat version:** version proposed by Spring Boot dependency management.
+3. **Resolved Tomcat version:** version Maven or Gradle actually selects during resolution.
+4. **Packaged/running Tomcat version:** version of the Tomcat classes and JARs loaded by the JVM.
 
 ~~~text
 Spring Boot release
@@ -84,11 +84,11 @@ Executable archive / WAR / container image
 JVM runtime classpath / loaded Tomcat classes
 ~~~
 
-Khi báo cáo một security fix, phải xác minh ít nhất **resolved**, **packaged** và, khi phù hợp, **running** versions. Không chỉ nhìn một property trong pom.xml.
+When signing off on a security fix, verify at least **resolved**, **packaged**, and where appropriate **running** versions—never rely solely on a property line in `pom.xml`.
 
-### 2.1. Version declaration không phải bằng chứng version đang chạy
+### 2.1. A Version Declaration Is Not Proof of the Running Version
 
-Ví dụ project ghi:
+Suppose a project writes:
 
 ~~~xml
 <properties>
@@ -96,31 +96,31 @@ Ví dụ project ghi:
 </properties>
 ~~~
 
-Nhưng một profile, BOM khác, direct dependency có version riêng hoặc cache artifact có thể khiến kết quả khác kỳ vọng. Một project không dùng Spring Boot parent đúng cách cũng có thể không áp dụng property này như mong muốn.
+Yet a profile, another BOM, a direct dependency pinning a version, or a cached artifact can alter the outcome. A project not inheriting the Spring Boot parent properly may also fail to apply that property.
 
-Vì vậy cần xem effective configuration và dependency graph thay vì chỉ grep source POM.
+Inspect effective configuration and the dependency graph instead of merely grepping source POMs.
 
-### 2.2. Version của Tomcat không bằng version Servlet API
+### 2.2. Tomcat Version Does Not Equal Servlet API Version
 
-Một Spring Boot major version có thể chọn một nhánh Tomcat hỗ trợ một Servlet specification nhất định. Việc pin Tomcat khác nhánh không tự nâng Spring Framework và thư viện ứng dụng sang namespace/API mới.
+Each Spring Boot major version targets a Tomcat line implementing a specific Servlet specification. Pinning a Tomcat from another branch does not automatically upgrade Spring Framework and app libraries to newer namespaces/APIs.
 
-Ví dụ tổng quan:
+High-level overview:
 
-| Nhánh ứng dụng | Container phổ biến | Namespace Servlet |
+| Application Branch | Common Container | Servlet Namespace |
 |---|---|---|
-| Spring Boot 2.x | Tomcat 9.x trong cấu hình thông dụng | javax.servlet |
-| Spring Boot 3.x | Tomcat 10.1.x trong cấu hình thông dụng | jakarta.servlet |
-| Spring Boot 4.x | Tomcat 11.x trong cấu hình thông dụng | jakarta.servlet |
+| Spring Boot 2.x | Tomcat 9.x in common setups | `javax.servlet` |
+| Spring Boot 3.x | Tomcat 10.1.x in common setups | `jakarta.servlet` |
+| Spring Boot 4.x | Tomcat 11.x in common setups | `jakarta.servlet` |
 
-Đây là bảng **định hướng tương thích theo nhánh**, không phải BOM chính xác cho mọi bản minor/patch hoặc một lời khuyên nâng thẳng container. Phải đối chiếu support matrix và dependency graph của Spring Boot release đang dùng.
+This is a **branch-level compatibility guide**, not an exact BOM across every minor/patch release or a green light to swap containers blindly. Always consult the support matrix and dependency graph of your exact Spring Boot release.
 
-## 3. BOM là gì và giúp được gì?
+## 3. What Is a BOM and How Does It Help?
 
-**BOM** (*Bill of Materials*) trong Maven là một POM chứa **dependencyManagement**, dùng để quản lý version, scope và đôi khi exclusions của nhiều dependencies theo một tập nhất quán.
+A **BOM** (*Bill of Materials*) in Maven is a POM containing `dependencyManagement`, aligning versions, scopes, and sometimes exclusions across a cohesive dependency set.
 
-Spring Boot phát hành BOM thường được gọi là **spring-boot-dependencies**.
+Spring Boot's published BOM is typically called **`spring-boot-dependencies`**.
 
-Ví dụ mô hình:
+Conceptual model:
 
 ~~~text
 spring-boot-dependencies (version B)
@@ -128,35 +128,35 @@ spring-boot-dependencies (version B)
    |- Tomcat embedded websocket: version T
    |- Spring Framework modules: versions S
    |- Logging libraries: versions L
-   |- JSON/database/validation libraries: versions phù hợp
+   |- JSON/database/validation libraries: compatible versions
 ~~~
 
-Các version **B, T, S, L** là biến khái niệm. Điểm quan trọng: BOM định nghĩa *phối hợp*, không yêu cầu tất cả dependencies có cùng con số.
+Versions **B, T, S, L** are conceptual placeholders. Key point: a BOM defines *coordination*, not identical version numbers across unrelated libraries.
 
-### 3.1. BOM không tự kéo mọi library vào project
+### 3.1. A BOM Does Not Pull Libraries Into the Project by Itself
 
-Nếu chỉ import BOM mà không khai báo bất kỳ embedded Tomcat dependency nào, Tomcat không tự xuất hiện bởi riêng BOM.
+Importing the BOM without declaring an embedded Tomcat dependency will not add Tomcat to the project.
 
-Ngược lại, khi khai báo một dependency mà BOM quản lý, Maven/Gradle integration có thể cung cấp version từ BOM nếu không có nguồn quyết định khác có độ ưu tiên cao hơn.
+Conversely, declaring a BOM-managed dependency lets Maven/Gradle resolve its version from the BOM unless a higher-priority rule overrides it.
 
-### 3.2. Managed không đồng nghĩa locked vĩnh viễn
+### 3.2. Managed Does Not Mean Permanently Locked
 
-Dependency management tạo **mặc định có kiểm soát**, nhưng dự án vẫn có thể dùng:
+Dependency management provides **controlled defaults**, yet projects can still alter resolution via:
 
 - Direct dependency versions.
-- Explicit dependencyManagement entries.
-- Imported BOMs khác.
+- Explicit `dependencyManagement` entries.
+- Other imported BOMs.
 - Maven profiles.
-- Gradle constraints, resolutionStrategy hoặc platforms.
+- Gradle constraints, `resolutionStrategy`, or platforms.
 - Plugin/framework overrides.
 
-Do vậy khi audit bảo mật cần xem **resolved graph**, không chỉ BOM version.
+Security audits must therefore inspect the **resolved graph**, not just the BOM version.
 
-## 4. Spring Boot Maven parent
+## 4. Spring Boot Maven Parent
 
-Một cách phổ biến để nhận dependency management của Spring Boot trong Maven là kế thừa **spring-boot-starter-parent**.
+A common way to inherit Spring Boot dependency management in Maven is inheriting **`spring-boot-starter-parent`**.
 
-Ví dụ **Maven Spring Boot 3.x** với project dùng Servlet MVC:
+Illustrative **Maven Spring Boot 3.x** example for a Servlet MVC project:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -198,32 +198,32 @@ Ví dụ **Maven Spring Boot 3.x** với project dùng Servlet MVC:
 </project>
 ~~~
 
-**APPROVED_SPRING_BOOT_3_PATCH** là placeholder: thay bằng patch version cụ thể được tổ chức chấp thuận. Ví dụ cố ý không giả định một patch version là mới nhất tại ngày đọc.
+**`APPROVED_SPRING_BOOT_3_PATCH`** is a placeholder: substitute the specific patch approved by your organization. Examples intentionally avoid assuming any fixed patch is latest at reading time.
 
-### 4.1. Điều parent cung cấp
+### 4.1. What the Parent Provides
 
-Spring Boot parent thường bao gồm:
+Spring Boot's parent typically includes:
 
-- Dependency management (thông qua BOM Spring Boot).
-- Plugin management và một số cấu hình plugin hợp lý.
-- Các properties cho versions/thông số build.
-- Những quy ước build tương thích với release train.
+- Dependency management (via the Spring Boot BOM).
+- Plugin management and sensible plugin defaults.
+- Version/build configuration properties.
+- Build conventions aligned with the release train.
 
-Không nên nhầm parent với Spring Boot Maven plugin: **cả hai đều có vai trò**, nhưng plugin không thay thế chức năng Maven parent trong mọi cấu hình.
+Do not confuse the parent with the Spring Boot Maven plugin: **both play distinct roles**, and the plugin does not replace parent functionality across all setups.
 
-### 4.2. Vì sao dependency không cần version riêng?
+### 4.2. Why Dependencies Omit Explicit Versions
 
-Trong ví dụ trên, dependency spring-boot-starter-web không ghi version; Maven lấy version do parent quản lý.
+In the example above, `spring-boot-starter-web` omits a version; Maven pulls the parent-managed version.
 
-Starter có thể kéo tomcat-embed-core cùng các modules nhúng khác. Versions của chúng do dependency management điều phối trừ khi bị nguồn có ưu tiên khác ghi đè.
+The starter pulls `tomcat-embed-core` and related embedded modules, whose versions follow dependency management unless overridden by a higher-precedence source.
 
-### 4.3. Dùng parent của công ty?
+### 4.3. Using a Corporate Parent?
 
-Nhiều doanh nghiệp có parent POM riêng nên không thể kế thừa Spring Boot parent trực tiếp. Khi đó dùng **import Spring Boot BOM** vào dependencyManagement, và quản lý build plugins riêng.
+Many enterprises mandate an internal corporate parent POM, preventing direct inheritance from the Spring Boot parent. In that case, **import the Spring Boot BOM** inside `dependencyManagement` and configure build plugins explicitly.
 
-## 5. Maven import BOM khi không kế thừa Boot parent
+## 5. Importing the Maven BOM Without Inheriting the Boot Parent
 
-Một project có corporate parent có thể import spring-boot-dependencies:
+A project with a corporate parent can import `spring-boot-dependencies`:
 
 ~~~xml
 <properties>
@@ -250,25 +250,25 @@ Một project có corporate parent có thể import spring-boot-dependencies:
 </dependencies>
 ~~~
 
-Đây là fragment Maven; nếu cần executable JAR, hãy cấu hình Spring Boot Maven plugin và plugin version/goal phù hợp vì **BOM import không tự quản lý toàn bộ plugin configuration như Boot parent**.
+This is a Maven fragment; to build an executable JAR, configure the Spring Boot Maven plugin version and `repackage` goal explicitly because **BOM imports do not supply full plugin configurations like the Boot parent**.
 
-### 5.1. Cảnh báo quan trọng về property override
+### 5.1. Crucial Warning on Property Overrides
 
-Trong dự án **kế thừa spring-boot-starter-parent**, Spring Boot hỗ trợ cơ chế property override đối với nhiều managed dependency versions (ví dụ property tomcat.version theo tài liệu release tương ứng).
+In projects **inheriting `spring-boot-starter-parent`**, Spring Boot supports property overrides for many managed dependency versions (such as `tomcat.version` per release docs).
 
-Nhưng với **imported BOM** trong Maven, việc đặt property cùng tên **ở consumer POM** không nhất thiết thay đổi values đã được nội suy trong imported BOM. Đây là khác biệt rất hay gây hiểu lầm.
+With an **imported BOM** in Maven, however, defining a matching property **in the consumer POM** does not necessarily alter values already interpolated inside the imported BOM. This distinction is a very frequent source of confusion.
 
-Muốn thay Tomcat version trong dự án chỉ import BOM, cần dùng **dependencyManagement explicit** cho những Tomcat artifacts liên quan hoặc cách cấu hình override được Maven hỗ trợ và kiểm chứng bằng effective graph.
+To override Tomcat versions in a BOM-import-only project, use **explicit local `dependencyManagement` entries** for the affected Tomcat artifacts or another Maven-supported override mechanism, verified via the effective graph.
 
-### 5.2. Nhiều BOM import: hiểu thứ tự quản lý
+### 5.2. Multiple Imported BOMs: Understanding Precedence
 
-Nếu project import nhiều BOM, các quy tắc ưu tiên trong Maven dependencyManagement có thể ảnh hưởng version cuối cùng. Direct managed declaration trong project có thể có ưu tiên so với imported definitions; thứ tự BOM import cũng quan trọng khi chúng cùng quản lý một coordinate.
+If a project imports multiple BOMs, Maven's `dependencyManagement` precedence rules decide the winning version. Direct managed declarations in the project override imported entries; import order between BOMs also matters when both manage the same coordinate.
 
-Không viết hai BOM trùng nhau và đoán bản sau luôn thắng. Hãy kiểm tra **effective POM** và resolved dependency tree.
+Never stack overlapping BOMs assuming the later one always wins. Check the **effective POM** and resolved dependency tree.
 
-## 6. Vì sao không hardcode Tomcat version ở từng dependency?
+## 6. Why Never Hardcode Tomcat Versions Per Dependency?
 
-Một cấu hình có nguy cơ lệch version:
+A configuration risking version skew:
 
 ~~~xml
 <dependencies>
@@ -285,74 +285,74 @@ Một cấu hình có nguy cơ lệch version:
 </dependencies>
 ~~~
 
-Đây là ví dụ **không khuyến nghị**, không phải POM hợp lệ để build nguyên trạng vì PATCH_A/PATCH_B là placeholder.
+This is an **anti-pattern illustration**, not a buildable POM since `PATCH_A`/`PATCH_B` are placeholders.
 
-Các module Tomcat embedded thường dùng APIs nội bộ theo cùng release. Chạy các versions khác nhau có thể gây:
+Embedded Tomcat modules share internal APIs within each release. Mixing mismatched versions can cause:
 
-- NoSuchMethodError hoặc NoSuchFieldError.
-- LinkageError.
-- ClassNotFoundException.
-- Unexpected initialization failure.
-- Lỗi WebSocket/JSP chỉ xuất hiện khi sử dụng tính năng đó.
-- Hành vi khó hỗ trợ và xác minh trong incident.
+- `NoSuchMethodError` or `NoSuchFieldError`.
+- `LinkageError`.
+- `ClassNotFoundException`.
+- Unexpected initialization failures.
+- WebSocket/JSP crashes surfacing only when those endpoints are called.
+- Hard-to-support, hard-to-verify incident states.
 
-### 6.1. Những embedded modules cần lưu ý
+### 6.1. Embedded Modules to Watch
 
-Tùy ứng dụng và nhánh Spring Boot/Tomcat:
+Depending on application and Boot/Tomcat branch:
 
-| Module/artefact | Tính năng |
+| Module / Artifact | Capability |
 |---|---|
-| tomcat-embed-core | Core Servlet container, Connector, Servlet APIs theo nhánh |
-| tomcat-embed-websocket | WebSocket support |
-| tomcat-embed-jasper | JSP compilation/runtime khi dùng JSP |
-| tomcat-embed-el | Expression Language implementation, tùy dependency set |
-| Libraries khác từ Tomcat | Chỉ thêm khi tính năng hoặc packaging thật sự cần |
+| `tomcat-embed-core` | Core Servlet container, Connector, branch Servlet APIs |
+| `tomcat-embed-websocket` | WebSocket support |
+| `tomcat-embed-jasper` | JSP compilation/runtime when using JSP |
+| `tomcat-embed-el` | Expression Language implementation, depending on dependency set |
+| Other Tomcat libraries | Added only when genuinely needed by features or packaging |
 
-Không áp dụng một danh sách artifacts cứng cho mọi project. Hãy xem **resolved runtimeClasspath**; một module có thể do starter hoặc phụ thuộc tính năng kéo vào, một số module không hiện diện nếu không dùng.
+Never enforce a rigid artifact list across every project. Inspect **`resolved runtimeClasspath`**; modules may come from starters or feature dependencies, while unused ones may be absent.
 
-### 6.2. "Tất cả cùng một patch" là nguyên tắc cần kiểm chứng
+### 6.2. "All on One Patch" Must Be Verified
 
-Khi override Tomcat, giữ các module **org.apache.tomcat.embed** được sử dụng ở versions tương thích, thông thường cùng Tomcat release, trừ khi tài liệu hỗ trợ của framework/Tomcat nói khác.
+When overriding Tomcat, keep all active **`org.apache.tomcat.embed`** modules on compatible versions—normally the exact same Tomcat release unless official framework/Tomcat docs state otherwise.
 
-Không chỉ update core để scan bảo mật pass rồi để websocket/Jasper ở patch cũ mà không kiểm tra.
+Never update `core` alone to pass a security scan while leaving `websocket`/Jasper on an older patch unverified.
 
-## 7. Sự khác nhau giữa compileClasspath, runtimeClasspath và packaged artifact
+## 7. Differences Between `compileClasspath`, `runtimeClasspath`, and Packaged Artifacts
 
-Một dependency có thể có ở lúc biên dịch nhưng không nằm trong bản triển khai.
+A dependency can exist at compile time without reaching deployment.
 
-| Giai đoạn | Câu hỏi |
+| Stage | Question |
 |---|---|
-| Source/IDE | IDE chọn những library nào? |
-| Compile | javac nhìn thấy class nào và API version nào? |
-| Test | Tests có thêm dependency hoặc mock nào? |
-| Runtime | Spring Boot JVM thực có những dependencies nào? |
-| Packaging | Executable JAR/WAR chứa những JAR nào? |
-| Deployment | Container image/server đang dùng artifact nào? |
+| Source/IDE | Which libraries does the IDE resolve? |
+| Compile | Which classes and API versions does `javac` see? |
+| Test | Do tests add extra dependencies or mocks? |
+| Runtime | Which dependencies does the Spring Boot JVM actually load? |
+| Packaging | Which JARs live inside the executable JAR/WAR? |
+| Deployment | Which artifact runs in the container image/server? |
 
-Một CI unit test PASS không chứng minh bản executable WAR đang chạy bộ Tomcat tương thích, đặc biệt khi tests dùng classpath khác hoặc local IDE/run profile.
+A passing CI unit test does not prove an executable WAR runs a compatible Tomcat suite, especially when tests use a different classpath or local run profile.
 
-### 7.1. Thí dụ tình huống lệch classpath
+### 7.1. Example Classpath Skew Scenario
 
-- IDE test dùng Tomcat 10.1 ở classpath.
-- WAR được triển khai lên external Tomcat 9.
-- Ứng dụng compile với **jakarta.servlet**.
-- Runtime Tomcat 9 mong **javax.servlet**.
+- IDE tests use Tomcat 10.1 on the classpath.
+- WAR deploys to external Tomcat 9.
+- App compiled against **`jakarta.servlet`**.
+- External Tomcat 9 expects **`javax.servlet`**.
 
-Đây là **không tương thích nhánh API**, không thể sửa bằng cách cập nhật patch version ngẫu nhiên hoặc thêm bản jakarta servlet-api vào WEB-INF/lib.
+This is an **API branch incompatibility**—unfixable by bumping random patch numbers or tossing `jakarta.servlet-api` into `WEB-INF/lib`.
 
-### 7.2. Tại sao phải kiểm chứng runtime?
+### 7.2. Why Verify at Runtime?
 
-Phần mềm đóng gói trong Docker image có thể được build bằng một job khác phiên bản local, hoặc deployment sử dụng image tag không immutable.
+Docker images can be built by CI jobs differing from local machines, or deployments may reference mutable image tags.
 
-Do đó security audit cần ghi **artifact digest/checksum**, BOM resolution và kết quả runtime thay vì dựa vào cấu hình người phát triển đang mở.
+Security audits must therefore record **artifact digests/checksums**, BOM resolution, and runtime evidence rather than trusting whatever a developer sees in their IDE.
 
-## 8. Spring Boot plugin và dependency management không phải một thứ
+## 8. The Spring Boot Plugin and Dependency Management Are Not the Same Thing
 
-Trong Maven, **spring-boot-maven-plugin** thực hiện các nhiệm vụ như packaging/repackage hoặc chạy ứng dụng; Maven dependencyManagement do POM/parent/BOM quyết định.
+In Maven, **`spring-boot-maven-plugin`** handles packaging/repackaging or running the app; Maven `dependencyManagement` is governed by POM/parent/BOM.
 
-Trong Gradle, **org.springframework.boot** plugin cung cấp task/chức năng build, nhưng phiên bản dependencies được quản lý qua **Spring dependency-management plugin** hoặc **Gradle platform/BOM** theo cách dự án cấu hình.
+In Gradle, the **`org.springframework.boot`** plugin provides build tasks, whereas dependency versions are managed via the **Spring dependency-management plugin** or **Gradle `platform`/BOM** per project configuration.
 
-### 8.1. Các tổ hợp hợp lệ
+### 8.1. Valid Combinations
 
 ~~~text
 Maven:
@@ -379,19 +379,19 @@ Gradle:
         -> Gradle-native BOM version alignment
 ~~~
 
-Không dùng Spring Boot plugin version làm bằng chứng duy nhất cho version đang chạy; có thể project import BOM khác version hoặc có resolution override.
+Do not rely on the Spring Boot plugin version alone as proof of the running version; a project may import a different BOM version or apply resolution overrides.
 
-### 8.2. Thống nhất plugin, BOM và starter release train
+### 8.2. Aligning Plugin, BOM, and Starter Release Trains
 
-Nên tránh chủ động trộn Boot plugin version X, Boot BOM version Y và starter version Z khác nhánh nếu không có thiết kế/test đặc biệt.
+Avoid mixing Boot plugin version X, Boot BOM version Y, and starter version Z from different branches without explicit design and testing.
 
-Cách đơn giản nhất thường là chọn **một Spring Boot release train được hỗ trợ**, để dependency management quản lý Tomcat, và nâng cả train theo kế hoạch.
+The cleanest approach is picking **one supported Spring Boot release train**, letting dependency management manage Tomcat, and upgrading the entire train on schedule.
 
-## 9. Gradle: Spring Boot plugin và dependency-management plugin
+## 9. Gradle: Spring Boot Plugin and `dependency-management` Plugin
 
-Với Gradle, một lựa chọn phổ biến là áp dụng **Spring Boot plugin** kết hợp **io.spring.dependency-management**. Khi cả hai plugin được áp dụng theo cơ chế Spring Boot hỗ trợ, dependency management có thể tự import BOM của Spring Boot plugin version tương ứng.
+In Gradle, a common setup pairs the **Spring Boot plugin** with **`io.spring.dependency-management`**. Applied together per Boot support, dependency management automatically imports the BOM matching the Spring Boot plugin version.
 
-Ví dụ Groovy DSL cho một Servlet MVC application thuộc nhánh Boot 3.x:
+Groovy DSL illustration for a Boot 3.x Servlet MVC app:
 
 ~~~groovy
 plugins {
@@ -416,34 +416,34 @@ dependencies {
 }
 ~~~
 
-Các chuỗi **APPROVED_...** là placeholders và phải đổi thành bản được duyệt. Đừng dùng file này trực tiếp nếu team đã có convention plugins, catalogs hay nền tảng dependency khác.
+**`APPROVED_...`** strings are placeholders requiring approved real versions. Do not paste this verbatim if your team uses convention plugins, version catalogs, or corporate platforms.
 
-### 9.1. Phần nào chịu trách nhiệm quản lý version?
+### 9.1. Which Piece Manages Versions?
 
-- **org.springframework.boot**: cung cấp tasks/chức năng đặc thù Spring Boot.
-- **io.spring.dependency-management**: hỗ trợ quản lý dependency versions kiểu Maven BOM và property customization.
-- **Spring Boot BOM**: định nghĩa versions cho các dependencies được quản lý.
-- **Gradle dependency resolution**: chọn versions thực tế theo constraints, dependencies và plugins đã áp dụng.
+- **`org.springframework.boot`**: supplies Spring Boot-specific tasks/features.
+- **`io.spring.dependency-management`**: enables Maven-BOM-style dependency management and property overrides.
+- **Spring Boot BOM**: declares versions for managed dependencies.
+- **Gradle dependency resolution**: picks final versions from constraints, dependencies, and active plugins.
 
-Không cần viết explicit version cho starter-web trong ví dụ vì cơ chế management cung cấp nó.
+No explicit version is needed on `starter-web` in the example because management supplies it.
 
-### 9.2. Giả định cần xác minh
+### 9.2. Assumptions to Verify
 
-Không phải bất kỳ project có Spring Boot plugin đều tự áp dụng một phương pháp BOM duy nhất. Hãy xem build.gradle/settings.gradle cùng các convention plugins để biết team đang dùng:
+Not every project using the Spring Boot plugin applies the same BOM mechanism. Inspect `build.gradle`/`settings.gradle` and convention plugins to see whether the team uses:
 
-- io.spring.dependency-management.
-- Gradle-native platform.
-- Version catalog.
-- Một corporate platform.
-- Explicit constraints và resolution strategy.
+- `io.spring.dependency-management`.
+- Gradle-native `platform`.
+- Version catalogs.
+- A corporate platform.
+- Explicit constraints and `resolutionStrategy`.
 
-Mỗi lựa chọn có quy tắc override khác nhau.
+Each option follows different override rules.
 
-## 10. Gradle-native BOM bằng platform
+## 10. Gradle-Native BOM via `platform`
 
-Gradle có thể import một Maven BOM qua **platform** mà không cần sử dụng plugin io.spring.dependency-management.
+Gradle can import a Maven BOM via **`platform`** without using the `io.spring.dependency-management` plugin.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ~~~groovy
 plugins {
@@ -465,37 +465,37 @@ dependencies {
 }
 ~~~
 
-**Platform import** đưa dependency constraints từ BOM vào Gradle resolution. Nhưng cách xử lý version constraints, conflict resolution và BOM properties không giống hoàn toàn io.spring.dependency-management.
+**`platform` import** feeds dependency constraints from the BOM into Gradle resolution. Yet constraint semantics, conflict resolution, and BOM property overrides do not work identically to `io.spring.dependency-management`.
 
-### 10.1. Version catalog không thay thế BOM
+### 10.1. Version Catalogs Do Not Replace a BOM
 
-Version catalog (ví dụ alias do team quản lý) giúp tập trung khai báo coordinates/versions. Nó không tự đảm bảo tất cả transitive Tomcat JARs đồng bộ nếu có override và conflict.
+Version catalogs (e.g., team-managed aliases) centralize coordinate/version declarations. They do not automatically align all transitive Tomcat JARs if overrides or conflicts occur.
 
-Có thể dùng version catalog cùng platform; cần quy định **nguồn sự thật** cho Spring Boot/Tomcat versions tránh nhiều nơi cùng điều khiển.
+You can pair a version catalog with `platform`; establish a single **source of truth** for Spring Boot/Tomcat versions so two layers do not compete.
 
-### 10.2. Dependency constraints có thể tham gia cạnh tranh version
+### 10.2. Dependency Constraints Can Compete Over Versions
 
-Trong Gradle, version được chọn có thể chịu ảnh hưởng từ:
+In Gradle, selected versions can be shaped by:
 
-- Version requested ở direct dependency.
+- Direct dependency requested versions.
 - BOM/platform constraints.
 - Transitive dependency versions.
-- Strict/prefer/reject constraints.
-- ResolutionStrategy force.
+- `strictly`/`prefer`/`reject` constraints.
+- `resolutionStrategy` `force`.
 - Dependency substitutions.
 - Component metadata rules.
 
-Không cho rằng Gradle luôn lấy version mới nhất hoặc BOM luôn thắng mọi constraint. Phải chạy **dependencyInsight** trên runtimeClasspath để biết quyết định cụ thể.
+Do not assume Gradle always picks the newest version or that a BOM beats every constraint. Run **`dependencyInsight`** on `runtimeClasspath` to verify the exact selection decision.
 
-### 10.3. Cảnh báo với enforcedPlatform hoặc force
+### 10.3. Caution with `enforcedPlatform` or `force`
 
-Một **enforcedPlatform** hoặc force có thể đẩy một version tới nhiều phụ thuộc, đôi khi làm mất tính tương thích mong đợi và lan truyền strong constraints. Chỉ dùng nếu hiểu rõ tradeoff, có chủ đích và kiểm thử tất cả modules chịu ảnh hưởng.
+An **`enforcedPlatform`** or `force` pushes a version aggressively onto many dependencies, sometimes breaking intended compatibility and propagating rigid constraints. Use only when tradeoffs are understood, intentional, and tested across all impacted modules.
 
-## 11. Cơ chế override phiên bản Tomcat trong Maven parent
+## 11. Overriding Tomcat Version in the Maven Parent
 
-Khi dùng **spring-boot-starter-parent**, trong nhiều nhánh Boot, property **tomcat.version** điều khiển các Tomcat artifacts được BOM quản lý.
+When inheriting **`spring-boot-starter-parent`**, in many Boot branches the **`tomcat.version`** property governs BOM-managed Tomcat artifacts.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <properties>
@@ -504,39 +504,39 @@ Ví dụ:
 </properties>
 ~~~
 
-Dùng trong một project đã kế thừa Spring Boot parent tương ứng. Không có nghĩa bản patch bất kỳ đều được hỗ trợ: phải **giữ đúng nhánh Tomcat tương thích** với Spring Boot release và Servlet API.
+Use inside a project inheriting the matching Spring Boot parent. Not every patch is supported: stay **within the compatible Tomcat branch** for your Spring Boot release and Servlet API.
 
-### 11.1. Nguyên tắc ưu tiên
+### 11.1. Priority Order
 
-**Ưu tiên 1:** nâng Spring Boot lên bản patch được hỗ trợ có tích hợp bản Tomcat security fix mong muốn.
+**Priority 1:** upgrade Spring Boot to a supported patch release bundling the desired Tomcat security fix.
 
-**Ưu tiên 2:** chỉ khi phải xử lý khẩn cấp trước khi Spring Boot patch phù hợp được sử dụng, đánh giá property override đúng nhánh và xác minh resolved modules.
+**Priority 2:** only during an urgent window before a compatible Boot patch is usable, evaluate a same-branch property override and verify all resolved modules.
 
-**Không khuyến khích:** thay Tomcat major/minor vượt support matrix chỉ bằng một property.
+**Discouraged:** jumping Tomcat major/minor versions beyond the support matrix via a property override.
 
-### 11.2. Property đúng tên vẫn cần xác minh
+### 11.2. Even a Correctly Named Property Needs Verification
 
-Việc property **tomcat.version** tồn tại không đảm bảo:
+Having `tomcat.version` present does not guarantee:
 
-- Nó đang được inherited từ đúng parent.
-- Tất cả module dependencies vẫn nằm trong managed set.
-- Một project profile không ghi đè property.
-- Build plugin hoặc BOM khác không thay version.
-- Runtime image đúng artifact mới.
+- It inherited properly from the right parent.
+- Every module dependency remains in the managed set.
+- A project profile did not override the property.
+- Another build plugin or BOM did not alter the version.
+- The runtime image carries the updated artifact.
 
-Hãy dùng Maven effective POM và dependency tree.
+Check the Maven effective POM and dependency tree.
 
-### 11.3. Không trộn hai versions theo artifact
+### 11.3. Never Mix Two Versions Across Artifacts
 
-Nếu override property thành một patch mới nhưng project có explicit version cho tomcat-embed-websocket cũ, Maven có thể vẫn resolve lệch.
+If you override the property to a newer patch while the project pins an explicit old version on `tomcat-embed-websocket`, Maven will resolve skewed versions.
 
-Khi audit, lập bảng **mọi Tomcat artifacts**, không chỉ tomcat-embed-core.
+During audits, inventory **every Tomcat artifact**, not just `tomcat-embed-core`.
 
-## 12. Override khi Maven chỉ import Spring Boot BOM
+## 12. Overriding When Maven Only Imports the Spring Boot BOM
 
-Với project không dùng Boot parent, cách có thể kiểm soát là khai báo **explicit dependencyManagement entries** cho các Tomcat artifacts liên quan.
+For projects without the Boot parent, a controllable approach is declaring **explicit `dependencyManagement` entries** for the relevant Tomcat artifacts.
 
-Ví dụ fragment Maven (giả sử parent/BOM khác đã được thiết lập ở cấp project):
+Illustrative Maven fragment (assuming a corporate parent/BOM setup):
 
 ~~~xml
 <properties>
@@ -562,7 +562,7 @@ Ví dụ fragment Maven (giả sử parent/BOM khác đã được thiết lập
             <version>${tomcat.override.version}</version>
         </dependency>
 
-        <!-- Boot BOM import có thể được quản lý trong cùng block -->
+        <!-- Boot BOM import can be managed in the same block -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-dependencies</artifactId>
@@ -574,37 +574,37 @@ Ví dụ fragment Maven (giả sử parent/BOM khác đã được thiết lập
 </dependencyManagement>
 ~~~
 
-Đây là **minh họa**, không phải danh sách đầy đủ mọi artifact phải override cho mọi dự án. Có thể project cần thêm **tomcat-embed-el** hoặc các modules khác, và một số transitive dependencies nằm ngoài groupId này.
+This is an **illustration**, not an exhaustive list of every artifact every project must override. Projects may also use **`tomcat-embed-el`** or other modules, plus transitive dependencies outside this `groupId`.
 
-### 12.1. Vì sao không chỉ khai báo version trên core?
+### 12.1. Why Not Pin Only `core`?
 
-Nếu Spring Boot starter kéo websocket và ứng dụng dùng Jasper, cả hai có thể tiếp tục ở managed version cũ. Đồng bộ core nhưng để các modules liên quan ở patch khác có thể làm phát sinh lỗi nội bộ.
+If a Spring Boot starter pulls `websocket` and the app uses Jasper, both stay on the older managed version. Patching `core` while leaving sibling modules behind risks internal API breakages.
 
-### 12.2. Đảm bảo import BOM và local management không bị nhập nhằng
+### 12.2. Keep BOM Imports and Local Management Unambiguous
 
-Nếu corporate parent đã import BOM, cần biết nơi khai báo dependencyManagement có thể mở rộng/override và kiểm tra **effective POM**. Không nhân đôi những declarations không cần thiết nếu có cách override được platform nội bộ hỗ trợ.
+If a corporate parent already imports the BOM, understand where `dependencyManagement` overrides apply and inspect the **effective POM**. Avoid duplicating declarations unnecessarily if your internal platform supplies a clean override hook.
 
-### 12.3. Không "fix" dependency resolution bằng duplicate direct dependencies
+### 12.3. Never "Fix" Resolution with Duplicate Direct Dependencies
 
-Một giải pháp tạm như thêm một danh sách explicit Tomcat JARs vào dependencies (thay vì management) có thể thay đổi classpath, kéo thêm module không cần và làm khó upgrade.
+Workarounds like listing explicit Tomcat JARs directly inside `<dependencies>` (instead of `dependencyManagement`) alter the classpath, pull unneeded modules, and complicate upgrades.
 
-DependencyManagement nên là điểm điều khiển version; direct dependencies chỉ nên khai báo **những artifact thật sự cần**.
+`dependencyManagement` should control versions; `<dependencies>` should declare only **artifacts the project actually needs**.
 
-## 13. Override trong Gradle với io.spring.dependency-management
+## 13. Overriding in Gradle with `io.spring.dependency-management`
 
-Khi dùng plugin **io.spring.dependency-management** cùng Spring Boot dependency management, một cách điều chỉnh property của managed versions theo cơ chế plugin là dùng extra property trong Groovy DSL:
+When using **`io.spring.dependency-management`** alongside Spring Boot dependency management, one plugin-supported way to override managed version properties in Groovy DSL is via an extra property:
 
 ~~~groovy
 ext['tomcat.version'] = 'APPROVED_COMPATIBLE_TOMCAT_PATCH'
 ~~~
 
-Đặt trong project có cấu hình management phù hợp, trước khi dependency resolution xảy ra. Tên property và sự hỗ trợ phải được kiểm tra với Spring Boot BOM version đang dùng.
+Place in a properly configured project before dependency resolution executes. Verify property naming and support for your exact Spring Boot BOM version.
 
-### 13.1. Không áp dụng máy móc cho Gradle platform
+### 13.1. Do Not Apply Blindly to Gradle `platform`
 
-Cách override BOM property của Spring dependency-management plugin **không tương đương** native Gradle platform. Khi dùng native platform, việc đặt extra property có tên tomcat.version có thể không đổi managed versions.
+The Spring dependency-management plugin's BOM property override **does not apply equivalently** to Gradle-native `platform`. Under native `platform`, setting an `ext` property named `tomcat.version` may leave managed versions unchanged.
 
-Khi đó nên dùng dependency constraints/version alignment phù hợp với Gradle và xác minh qua dependencyInsight. Ví dụ khái niệm:
+Instead, use Gradle dependency constraints/version alignment and verify with `dependencyInsight`. Conceptual example:
 
 ~~~groovy
 dependencies {
@@ -619,39 +619,39 @@ dependencies {
 }
 ~~~
 
-Constraints trên là minh họa cú pháp; nếu app dùng Jasper/EL hoặc version conflict constraints khác, cần đưa chúng vào kế hoạch đồng bộ và kiểm tra resolved versions.
+These constraints illustrate syntax; if the app uses Jasper/EL or faces conflicting constraints, include them in the alignment plan and check resolved versions.
 
-### 13.2. Version constraint không phải luôn là hard pin
+### 13.2. A Version Constraint Is Not Always a Hard Pin
 
-Một constraint không có **strictly** có thể tham gia resolution nhưng một yêu cầu version mạnh khác vẫn ảnh hưởng lựa chọn cuối. Nếu project đòi "exact Tomcat patch", phải xác minh graph hoặc dùng cơ chế strict/locked phù hợp, kèm kiểm thử và chính sách upgrade.
+A constraint without **`strictly`** participates in resolution yet can still yield to stronger version requests elsewhere. If a project requires an "exact Tomcat patch," verify the resolved graph or use `strictly`/dependency locking with appropriate tests and upgrade policies.
 
-Đừng dùng force trên toàn bộ group một cách mù quáng chỉ để che một xung đột không hiểu rõ.
+Never slap group-wide `force` blindly onto dependencies just to silence an uninvestigated conflict.
 
-## 14. Lệnh Maven để xác minh phiên bản Tomcat
+## 14. Maven Commands to Verify the Tomcat Version
 
-Trên một dự án Maven hợp lệ, có thể kiểm tra dependency tree:
+On a valid Maven project, inspect the dependency tree:
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.apache.tomcat.embed
 ~~~
 
-Để đọc effective POM:
+Print the effective POM:
 
 ~~~bash
 mvn help:effective-pom -Doutput=target/effective-pom.xml
 ~~~
 
-Với project kế thừa Spring Boot parent và có property tomcat.version:
+For projects inheriting the Spring Boot parent and defining `tomcat.version`:
 
 ~~~bash
 mvn help:evaluate -Dexpression=tomcat.version -q -DforceStdout
 ~~~
 
-Các lệnh minh họa dùng Maven theo cách runtime phù hợp; syntax shell quoting có thể cần chỉnh khi tham số chứa ký tự đặc biệt. Không đưa password hoặc secret vào arguments/logs.
+Commands illustrate standard Maven usage; adjust shell quoting if arguments contain special characters. Never pass passwords or secrets on command lines or in logs.
 
-### 14.1. Đọc dependency:tree
+### 14.1. Reading `dependency:tree`
 
-Một output lý tưởng theo kiểu minh họa:
+An ideal illustrative output:
 
 ~~~text
 com.example:orders-api
@@ -661,30 +661,30 @@ com.example:orders-api
        \- org.apache.tomcat.embed:tomcat-embed-websocket:T
 ~~~
 
-T ở đây là **một version Tomcat đã được duyệt**. Tree thật có thể nhiều dependency và các starter names/edges khác nhau tùy Spring Boot release.
+Here `T` is **an approved Tomcat version**. Real trees may include many more dependencies and different starter names/edges depending on the Spring Boot release.
 
-### 14.2. Cần kiểm tra sâu hơn nếu có xung đột
+### 14.2. Dig Deeper When Conflicts Appear
 
-- Direct dependency version được khai báo ở đâu?
-- BOM/parent/profile nào cấp version?
-- Có excluded artifact cần thiết không?
-- Có transitive dependency kéo Tomcat API khác version không?
-- Có plugin tạo executable artifact và nhét JAR ở layout khác không?
-- Maven effective POM đã phản ánh profile CI được bật không?
+- Where was a direct dependency version declared?
+- Which BOM/parent/profile supplied the version?
+- Was a required artifact accidentally excluded?
+- Did a transitive dependency pull a mismatched Tomcat API version?
+- Does a packaging plugin place JARs in an unexpected layout?
+- Does the Maven effective POM reflect the active CI profile?
 
-### 14.3. Effective POM không đồng nghĩa runtime jar inventory
+### 14.3. Effective POM Does Not Equal Runtime JAR Inventory
 
-Effective POM cho biết mô hình Maven sau inheritance/interpolation; dependency:tree cho biết graph đã giải quyết. Sau đó vẫn cần kiểm tra artifact cuối để chắc chắn các modules được đóng gói đúng.
+The effective POM shows Maven's resolved model after inheritance/interpolation; `dependency:tree` shows the resolved graph. You still must inspect the final artifact to verify packaged modules.
 
-## 15. Lệnh Gradle để kiểm tra version thực sự được chọn
+## 15. Gradle Commands to Inspect the Selected Version
 
-Với Gradle, theo dõi **runtimeClasspath**:
+In Gradle, inspect **`runtimeClasspath`**:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Để xem vì sao một module cụ thể được chọn:
+To see why a specific module version won:
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -692,32 +692,32 @@ Với Gradle, theo dõi **runtimeClasspath**:
   --configuration runtimeClasspath
 ~~~
 
-Trên Windows, sử dụng Gradle wrapper phù hợp, thường là **gradlew.bat**, thay vì ./gradlew theo shell Unix.
+On Windows, use the matching Gradle wrapper—typically **`gradlew.bat`**—instead of Unix `./gradlew`.
 
-### 15.1. DependencyInsight giúp điều gì?
+### 15.1. What `dependencyInsight` Reveals
 
-Nó giúp nhìn thấy:
+It shows:
 
-- Version được requested và selected.
-- Constraint/platform nào tham gia.
-- Nguồn nâng/hạ version do conflict resolution.
-- Một số nguyên nhân dependency substitution/force.
-- Đường dẫn từ module cha tới Tomcat.
+- Requested vs. selected versions.
+- Contributing constraints/platforms.
+- Conflict resolution upgrades/downgrades.
+- Reasons behind dependency substitutions or forces.
+- Dependency paths from parent modules to Tomcat.
 
-Không kết luận "BOM không hoạt động" trước khi xem selector/constraint graph.
+Do not declare "the BOM is broken" before inspecting the selector/constraint graph.
 
-### 15.2. Quan sát các configurations cần thiết
+### 15.2. Inspect All Relevant Configurations
 
-- **compileClasspath**: mã nguồn đang compile với API nào.
-- **runtimeClasspath**: JVM ứng dụng có những libraries nào.
-- **testRuntimeClasspath**: test có khác runtime thật không.
-- **developmentOnly** hoặc các configurations khác do build tạo: không đồng nhất với production artifact.
+- **`compileClasspath`**: APIs visible during source compilation.
+- **`runtimeClasspath`**: libraries shipped to the application JVM.
+- **`testRuntimeClasspath`**: test libraries that may differ from production runtime.
+- **`developmentOnly`** or custom build configurations: do not equate with production artifacts.
 
-Nếu có code generation, annotation processors hay Gradle plugins, classpath của build tool **khác** classpath ứng dụng.
+If using code generators, annotation processors, or Gradle plugins, the build tool's classpath **differs** from the application classpath.
 
-## 16. Kiểm tra artifact cuối sau packaging
+## 16. Inspecting the Final Packaged Artifact
 
-Một Spring Boot executable JAR thông thường có thể chứa:
+A typical Spring Boot executable JAR contains:
 
 ~~~text
 orders-api.jar
@@ -730,43 +730,43 @@ orders-api.jar
   org/springframework/boot/loader/...
 ~~~
 
-Đây là layout phổ biến ở nhiều phiên bản Spring Boot, nhưng chi tiết launcher/layout có thể thay đổi. Không dùng tên file minh họa để suy artifact thật.
+This layout is common across many Spring Boot releases, though launcher/layout details can change. Never guess real artifacts from sample filenames.
 
-Kiểm tra các entries bằng JDK jar tool:
+List entries using the JDK `jar` tool:
 
 ~~~bash
 jar --list --file target/orders-api.jar
 ~~~
 
-Với Gradle, đường dẫn artifact thường ở một thư mục build outputs tùy plugin/task, cần kiểm tra file mà pipeline thực tế tạo.
+With Gradle, artifact paths vary by build output plugin/task; inspect the exact file generated by the pipeline.
 
-### 16.1. Nếu deployment là WAR
+### 16.1. If Deployment Is a WAR
 
-Một Spring Boot WAR có thể được đóng gói để chạy trong external Tomcat hoặc ở chế độ executable WAR tùy project. Đối với WAR truyền thống:
+A Spring Boot WAR may package for external Tomcat or as an executable WAR depending on project config. Traditional WAR structure:
 
 ~~~text
 orders.war
   WEB-INF/classes/
   WEB-INF/lib/
-  WEB-INF/lib-provided/    (có thể tồn tại trong executable WAR)
+  WEB-INF/lib-provided/    (may exist in an executable WAR)
 ~~~
 
-Không coi mọi JAR trong WEB-INF/lib-provided là thư viện mà **external Tomcat** sẽ nạp. Cần hiểu runtime target và cách container cung cấp dependencies.
+Do not assume JARs inside `WEB-INF/lib-provided` are loaded by **external Tomcat**. Understand the target runtime and how the container supplies dependencies.
 
-### 16.2. File JAR hiện diện nhưng chưa chắc được nạp
+### 16.2. A Present JAR Is Not Guaranteed to Be Loaded
 
-Khi có nhiều classloaders, một class có thể đến từ parent/container thay vì JAR trong artifact. Điều này quan trọng nhất khi triển khai external WAR vào một Tomcat cài đặt riêng.
+With multiple classloaders, a class may load from the parent/container rather than an artifact's JAR. This matters most when deploying an external WAR onto a standalone Tomcat install.
 
-Vì vậy, bằng chứng release nên kết hợp:
+Therefore, release evidence should combine:
 
 1. Dependency graph.
-2. Archive content.
+2. Archive contents.
 3. Runtime class origin / Tomcat server version.
-4. Artifact checksum và image digest.
+4. Artifact checksum and image digest.
 
-## 17. Kiểm tra Tomcat và Boot version khi ứng dụng chạy
+## 17. Checking Tomcat and Boot Versions at Runtime
 
-Trong runtime, có thể log một metadata tối thiểu lúc startup:
+At runtime, you can log minimal version metadata at startup:
 
 ~~~java
 package com.example.orders.diagnostics;
@@ -788,15 +788,15 @@ public final class RuntimeVersions {
 }
 ~~~
 
-Gọi từ một điểm startup thích hợp của ứng dụng; ví dụ dùng System.out cho dễ hiểu, còn production nên dùng structured logging và release metadata.
+Invoke from an appropriate startup hook; `System.out` keeps the example simple, whereas production should use structured logging and release metadata.
 
-### 17.1. ServerInfo trả lời câu gì?
+### 17.1. What Does `ServerInfo` Answer?
 
-Nó có thể cho biết nhận dạng version của Tomcat core classes đã được nạp. Nhưng **không chứng minh mọi Tomcat module cùng version**, cũng không bảo đảm deploy artifact không bị chỉnh khác.
+It identifies the version of the loaded Tomcat core classes. Yet it **does not prove all Tomcat modules share that version**, nor guarantee the deployed artifact wasn't altered elsewhere.
 
-Kiểm tra thông tin trong dependency tree/packaged archive để audit toàn bộ modules.
+Audit dependency trees and packaged archives to verify every module.
 
-### 17.2. Class origin khi nghi một JAR khác được dùng
+### 17.2. Class Origin When Suspecting Another JAR Took Precedence
 
 ~~~java
 import java.security.CodeSource;
@@ -810,75 +810,75 @@ System.out.println("CodeSource: " +
         (source == null ? "<none>" : source.getLocation()));
 ~~~
 
-Thông tin CodeSource có thể null hoặc là nested-JAR URL. Đừng ép mọi URL thành java.io.File, đặc biệt dưới Spring Boot launcher.
+`CodeSource` may be null or a nested-JAR URL. Never blindly convert every URL to `java.io.File`, especially under the Spring Boot launcher.
 
-### 17.3. Không mở version diagnostics không bảo vệ ra public
+### 17.3. Never Expose Unprotected Version Diagnostics Publicly
 
-Thông tin framework/container version có thể giúp attacker fingerprint môi trường. Dùng startup log nội bộ, release inventory hoặc endpoint quản trị có authentication/network restrictions; không nhất thiết trả exact Tomcat patch trong mọi public HTTP response.
+Framework/container version strings help attackers fingerprint targets. Keep version details in internal startup logs, release inventories, or authenticated/network-restricted admin endpoints; avoid returning exact Tomcat patches in public HTTP responses.
 
-## 18. Quy trình xử lý CVE Tomcat trong ứng dụng Spring Boot
+## 18. Handling a Tomcat CVE in a Spring Boot App
 
-Khi nhận cảnh báo bảo mật về Tomcat, không nên đổi ngẫu nhiên một version trong POM. Cần làm rõ:
+When a Tomcat security advisory drops, never bump a random version line in the POM. Clarify:
 
-1. Lỗ hổng ảnh hưởng module/tính năng nào: HTTP parsing, WebSocket, JSP, TLS, request handling...?
-2. Dải version bị ảnh hưởng và patch sửa lỗi theo advisory chính thức?
-3. Hệ thống hiện có sử dụng hoặc mở đường khai thác liên quan không?
-4. Spring Boot release mới hơn trong nhánh đang hỗ trợ đã quản lý bản Tomcat sửa lỗi chưa?
-5. Nếu chưa, có một patch **cùng nhánh Tomcat tương thích** để override tạm thời không?
-6. Resolved, packaged và running Tomcat versions có đúng sau chỉnh sửa không?
-7. Có regression tests, rollback và người chịu trách nhiệm không?
+1. Which module/feature is affected: HTTP parsing, WebSocket, JSP, TLS, request handling...?
+2. Which versions are vulnerable and which patch fixes it per official advisory?
+3. Does the system actually use or expose that attack vector?
+4. Does a newer supported Spring Boot patch on your branch already bundle the fixed Tomcat?
+5. If not, does a **compatible same-branch Tomcat patch** exist for a temporary override?
+6. Are resolved, packaged, and running Tomcat versions verified after the change?
+7. Do regression tests, rollback plans, and an owner exist?
 
-**Một scanner báo vulnerable dependency chưa tự chứng minh hệ thống có thể khai thác**, nhưng cũng không đủ lý do để bỏ qua. Cần đánh giá cả reachability, cấu hình và advisory.
+**A scanner flagging a vulnerable dependency does not prove exploitability**, nor is it an excuse to ignore the CVE. Evaluate reachability, configuration, and official advisories together.
 
-### 18.1. Thứ tự ưu tiên
+### 18.1. Priority Order
 
 ~~~mermaid
 flowchart TD
     Alert["Tomcat CVE/advisory"]
-    Impact{"Hệ thống có bị ảnh hưởng?"}
-    BootPatch{"Có Spring Boot patch hỗ trợ fix?"}
-    Upgrade["Nâng Spring Boot patch"]
-    TomcatPatch{"Có Tomcat patch tương thích?"}
-    Override["Override có kiểm soát"]
-    Mitigate["Mitigation theo advisory"]
+    Impact{"Is the system impacted?"}
+    BootPatch{"Does a supported Boot patch include the fix?"}
+    Upgrade["Upgrade Spring Boot patch"]
+    TomcatPatch{"Does a compatible Tomcat patch exist?"}
+    Override["Controlled override"]
+    Mitigate["Mitigation per advisory"]
     Validate["Dependency graph + artifact + regression"]
-    Release["Deploy và giám sát"]
+    Release["Deploy and monitor"]
 
     Alert --> Impact
-    Impact -->|"Không, có bằng chứng"| Release
-    Impact -->|"Có hoặc chưa rõ"| BootPatch
-    BootPatch -->|"Có"| Upgrade
-    BootPatch -->|"Chưa"| TomcatPatch
-    TomcatPatch -->|"Có"| Override
-    TomcatPatch -->|"Chưa"| Mitigate
+    Impact -->|"No, with evidence"| Release
+    Impact -->|"Yes or unclear"| BootPatch
+    BootPatch -->|"Yes"| Upgrade
+    BootPatch -->|"No"| TomcatPatch
+    TomcatPatch -->|"Yes"| Override
+    TomcatPatch -->|"No"| Mitigate
     Upgrade --> Validate
     Override --> Validate
     Mitigate --> Validate
     Validate --> Release
 ~~~
 
-Ưu tiên nâng **Spring Boot patch được hỗ trợ** thay vì tự thay từng Tomcat JAR, vì Spring Boot BOM thể hiện một tập library đã được ecosystem định hướng kiểm thử.
+Prefer upgrading to a **supported Spring Boot patch** over swapping individual Tomcat JARs, because the Boot BOM represents an ecosystem-tested library combination.
 
-### 18.2. Override chỉ nên có giới hạn
+### 18.2. Overrides Should Be Strictly Bounded
 
-Nếu buộc phải override, ghi:
+When an override is unavoidable, record:
 
-- Nguyên nhân, advisory và patch đích.
-- Spring Boot release hiện tại và lý do chưa nâng toàn bộ.
-- Danh sách Tomcat modules bị ảnh hưởng.
-- Ranh giới tương thích và tests đã chạy.
-- Owner, ngày rà soát lại và cách bỏ override.
-- Rollback target và điều kiện rollback.
+- Reason, advisory ID, and target patch.
+- Current Spring Boot release and why full Boot upgrade waits.
+- List of impacted Tomcat modules.
+- Compatibility boundaries and tests run.
+- Owner, review date, and plan to drop the override.
+- Rollback target and trigger conditions.
 
-Một override tạm thời không nên trở thành một version pin bị bỏ quên nhiều năm.
+A temporary override must never turn into a forgotten multi-year version pin.
 
-### 18.3. Mitigation không thay thế patch
+### 18.3. Mitigation Does Not Replace a Patch
 
-Nếu advisory cung cấp cách giảm thiểu như tắt một tính năng hoặc chặn request pattern, có thể áp dụng khẩn cấp khi phù hợp. Tuy nhiên, ghi rõ đó là mitigation và tiếp tục theo dõi việc nâng bản đã sửa, không tuyên bố binary đã được vá.
+If an advisory offers a mitigation like disabling a feature or blocking a request pattern, apply it for emergency relief where viable. Still, document it clearly as a mitigation and track the patched upgrade rather than marking the binary patched.
 
-## 19. Vì sao không chỉ nâng tomcat-embed-core?
+## 19. Why Not Bump `tomcat-embed-core` Alone?
 
-Một security scanner có thể chỉ báo module **tomcat-embed-core**, nhưng application có các module Tomcat embedded khác:
+A security scanner may report only **`tomcat-embed-core`**, yet the application carries sibling embedded Tomcat modules:
 
 ~~~text
 tomcat-embed-core       -> PATCH_FIXED
@@ -887,61 +887,61 @@ tomcat-embed-jasper     -> PATCH_OLD
 tomcat-embed-el         -> PATCH_OLD
 ~~~
 
-Các nhãn là ví dụ. Nếu nâng core mà để modules liên quan cũ, có thể phát sinh **NoSuchMethodError**, startup error, WebSocket/JSP failure hoặc xung đột internal API khi feature được sử dụng.
+Labels are illustrative. Updating `core` while leaving sibling modules behind can cause **`NoSuchMethodError`**, startup failures, WebSocket/JSP errors, or internal API clashes when those features run.
 
-### 19.1. Đồng bộ phiên bản
+### 19.1. Aligning Versions
 
-1. Liệt kê toàn bộ resolved Tomcat artifacts.
-2. Đối chiếu modules được đóng gói trong runtime archive.
-3. Xem dependency version management nguồn nào cấp version.
-4. Đưa modules cần thiết về patch tương thích theo policy.
-5. Test HTTP, WebSocket, JSP/EL nếu ứng dụng có sử dụng.
-6. Test session, TLS, JNDI, startup/shutdown, logging và monitoring.
-7. Đánh giá CVE lại trên đúng runtime artifact.
+1. List all resolved Tomcat artifacts.
+2. Cross-check modules packaged in the runtime archive.
+3. Identify which dependency management source governs each version.
+4. Move all needed modules to the compatible patch per policy.
+5. Test HTTP, WebSocket, JSP/EL if used.
+6. Test sessions, TLS, JNDI, startup/shutdown, logging, and monitoring.
+7. Re-scan the actual runtime artifact for the CVE.
 
-Khi Tomcat sử dụng thư viện nội bộ cùng release, việc lấy một patch mới cho riêng core **không tự chứng minh** cả stack tương thích.
+Because Tomcat shares internal classes across modules of a release, patching `core` alone **never proves** the stack stays compatible.
 
-### 19.2. Không kéo thêm modules không cần thiết chỉ để đồng bộ
+### 19.2. Do Not Pull Unused Modules Just to Align Versions
 
-Nếu ứng dụng không sử dụng JSP thì không cần thêm Jasper chỉ để toàn bộ danh sách có cùng version. Đồng bộ nghĩa là **các modules hiện diện và cần dùng** phải tương thích, không có nghĩa phải tải mọi artifact của Tomcat.
+If the app never uses JSP, do not add Jasper just to make every Tomcat module share a version number. Alignment means **all present and required modules** stay compatible—not installing every Tomcat artifact on Earth.
 
-## 20. Tương thích giữa Spring Boot, Tomcat và Servlet API
+## 20. Compatibility Across Spring Boot, Tomcat, and Servlet API
 
-| Tổ hợp theo nhánh thông dụng | Ranh giới cần hiểu |
+| Common Branch Combination | Boundary to Understand |
 |---|---|
-| Spring Boot 2.x + Tomcat 9.x | Servlet types dùng javax.servlet |
-| Spring Boot 3.x + Tomcat 10.1.x | Jakarta Servlet types dùng jakarta.servlet |
-| Spring Boot 4.x + Tomcat 11.x | Jakarta Servlet tiếp tục được dùng, có Servlet spec/API mới hơn |
-| Spring MVC/Security | DispatcherServlet, filters và API version phải tương thích |
-| JSP/WebSocket | Jasper, EL, WebSocket modules phải cùng release strategy |
+| Spring Boot 2.x + Tomcat 9.x | Servlet types use `javax.servlet` |
+| Spring Boot 3.x + Tomcat 10.1.x | Jakarta Servlet types use `jakarta.servlet` |
+| Spring Boot 4.x + Tomcat 11.x | Jakarta Servlet continues with newer Servlet spec/APIs |
+| Spring MVC/Security | `DispatcherServlet`, filters, and API versions must align |
+| JSP/WebSocket | Jasper, EL, and WebSocket modules must follow the same release strategy |
 
-Đây là **khái quát theo major release**, không phải support matrix chi tiết cho mọi minor. Chọn patch đích theo tài liệu của Spring Boot release hiện tại.
+This is a **major-release overview**, not a detailed minor-version support matrix. Pick target patches from your current Spring Boot release docs.
 
-### 20.1. Đổi một mình Tomcat major không migrate ứng dụng
+### 20.1. Bumping Tomcat Major Alone Does Not Migrate the App
 
-Ví dụ code Boot 2.x:
+Example Boot 2.x code:
 
 ~~~java
 import javax.servlet.http.HttpServletRequest;
 ~~~
 
-Không thể chỉ đổi Tomcat sang 10.1 rồi kỳ vọng framework, Servlet filters, web fragments và third-party libraries sẽ tự dùng jakarta.servlet.
+You cannot simply swap Tomcat to 10.1 expecting the framework, Servlet filters, web fragments, and third-party libraries to adopt `jakarta.servlet` automatically.
 
-Cần kế hoạch nâng Spring Boot/Spring Framework và migrate mã, JSP/EL, metadata và libraries liên quan.
+Plan a coordinated upgrade of Spring Boot/Spring Framework, source code, JSP/EL, metadata, and supporting libraries.
 
-### 20.2. Java SE javax không tự đổi
+### 20.2. Java SE `javax` Does Not Automatically Change
 
-javax.sql.DataSource, javax.naming.InitialContext và javax.net.ssl là Java SE APIs; không đổi thành jakarta một cách cơ học khi migrate Servlet stack.
+`javax.sql.DataSource`, `javax.naming.InitialContext`, and `javax.net.ssl` are Java SE APIs; never mechanically rename them to `jakarta` during a Servlet stack migration.
 
-## 21. Embedded JAR và external Tomcat WAR: version do ai quản lý?
+## 21. Embedded JAR vs. External Tomcat WAR: Who Manages the Version?
 
-Đây là trường hợp cần tách bạch nhất.
+This distinction demands total clarity.
 
-**Executable JAR với embedded Tomcat:** Tomcat modules nằm trong application runtime dependency graph và executable archive; Spring Boot dependency management của ứng dụng thường quyết định phiên bản.
+**Executable JAR with embedded Tomcat:** Tomcat modules sit in the application's runtime dependency graph and executable archive; the app's Spring Boot dependency management controls the version.
 
-**WAR được triển khai trên external Tomcat:** Tomcat server đã được cài ở môi trường đích. Tomcat version mà request chạy trên đó đến từ **cài đặt external Tomcat/base image**, không nhất thiết từ dependency TOMCAT_VERSION của WAR.
+**WAR deployed on external Tomcat:** the Tomcat server is pre-installed in the target environment. The Tomcat version serving requests comes from the **external Tomcat installation/base image**, not necessarily from any `TOMCAT_VERSION` dependency inside the WAR.
 
-### 21.1. Maven WAR thường đánh dấu Tomcat là provided
+### 21.1. Maven WARs Typically Mark Tomcat `provided`
 
 ~~~xml
 <packaging>war</packaging>
@@ -960,9 +960,9 @@ javax.sql.DataSource, javax.naming.InitialContext và javax.net.ssl là Java SE 
 </dependencies>
 ~~~
 
-Fragment minh họa cho một Servlet app chạy external container. Scope và starter arrangement cần điều chỉnh theo Spring Boot release và packaging thực tế.
+Illustrative fragment for a Servlet app targeting an external container. Scope and starter layout must fit your actual Spring Boot release and packaging.
 
-### 21.2. Entry point kiểu SpringBootServletInitializer
+### 21.2. `SpringBootServletInitializer` Entry Point
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -985,21 +985,21 @@ public class OrdersApplication extends SpringBootServletInitializer {
 }
 ~~~
 
-Đây là cấu trúc thông dụng để WAR bootstrap ứng dụng Spring Boot trong Servlet container tương thích. Không đảm bảo một external Tomcat bất kỳ đều chạy được WAR; **Servlet/JDK/Boot version** vẫn phải phù hợp.
+This standard pattern lets a WAR bootstrap Spring Boot inside a compatible Servlet container. It does not guarantee any arbitrary external Tomcat runs the WAR; **Servlet/JDK/Boot versions** must still match.
 
-### 21.3. Override BOM không vá external server
+### 21.3. Overriding the BOM Does Not Patch External Servers
 
-Nếu Tomcat chạy từ /opt/tomcat hoặc image Tomcat riêng, thay property tomcat.version trong pom.xml của WAR **không cài lại binary external Tomcat**.
+If Tomcat runs from `/opt/tomcat` or a standalone Tomcat image, changing `tomcat.version` in the WAR's `pom.xml` **does not reinstall the external Tomcat binary**.
 
-Muốn vá external Tomcat, phải nâng bản cài đặt/image của container ngoài và xác minh ServerInfo/runtime thật.
+To patch external Tomcat, upgrade the external container installation/image and verify live `ServerInfo`/runtime.
 
-### 21.4. Executable WAR còn có sắc thái khác
+### 21.4. Executable WARs Have Another Nuance
 
-Một Spring Boot executable WAR có thể chứa thư viện provided trong vùng đóng gói riêng, để chạy như executable khi cần. Nhưng khi deploy cùng WAR lên external Tomcat, container ngoài thường chịu trách nhiệm cung cấp Tomcat APIs.
+A Spring Boot executable WAR can store provided libraries in a separate packaged folder to self-execute when needed. Yet when deploying that WAR onto external Tomcat, the external server supplies Tomcat APIs.
 
-Vì vậy audit phải ghi **WAR được chạy theo mode nào** trước khi kết luận nguồn version.
+Audits must record **which run mode the WAR uses** before attributing version ownership.
 
-## 22. Docker image và version drift
+## 22. Docker Images and Version Drift
 
 ~~~mermaid
 flowchart LR
@@ -1013,21 +1013,21 @@ flowchart LR
     SBOM --> Evidence
 ~~~
 
-Nếu Dockerfile chạy **java -jar app.jar**, embedded Tomcat đến từ executable artifact. Base image chủ yếu cung cấp JDK/OS; không nhất thiết có external Tomcat.
+If a Dockerfile runs **`java -jar app.jar`**, embedded Tomcat comes from the executable artifact. The base image mainly supplies JDK/OS and lacks an external Tomcat.
 
-Nếu Dockerfile dùng một **Tomcat server image** rồi COPY WAR vào webapps, Tomcat version do external image cung cấp.
+If a Dockerfile starts from a **Tomcat server image** and `COPY`s a WAR into `webapps`, the Tomcat version comes from that external base image.
 
-### 22.1. Các nguồn drift
+### 22.1. Sources of Drift
 
-- CI vẫn triển khai artifact cũ sau khi source đã đổi.
-- Image tag không immutable.
-- Deploy job dùng digest trước đó.
-- Một node chưa rollout.
-- Build profile CI khác local.
-- WAR được deploy lên Tomcat server khác với environment đã test.
-- Artifact trong registry không cùng checksum với file vừa xây dựng.
+- CI deploys a stale artifact after source edits.
+- Mutable image tags.
+- Deploy job points to a prior digest.
+- One node skipped rollout.
+- CI build profile differs from local.
+- WAR deployed onto a Tomcat server differing from the tested environment.
+- Registry artifact checksum differs from the freshly built file.
 
-### 22.2. Ghi release metadata để audit
+### 22.2. Recording Release Metadata for Audits
 
 ~~~text
 service: orders
@@ -1040,131 +1040,131 @@ runtime_mode: embedded-jar | executable-war | external-tomcat-war
 deployed_at: <timestamp-with-timezone>
 ~~~
 
-Đây là mẫu inventory, không phải endpoint Spring Boot/Tomcat có sẵn. Kiểm soát quyền truy cập metadata và không công khai thông tin nhạy cảm nếu không cần.
+This is an inventory template, not a built-in Spring Boot/Tomcat endpoint. Restrict access and avoid exposing sensitive metadata unnecessarily.
 
-## 23. Reproducible builds và dependency locking
+## 23. Reproducible Builds and Dependency Locking
 
-Quản lý versions cần đạt hai mục tiêu: **đúng** dependency graph theo policy và **tái hiện được** artifact đã được kiểm thử.
+Version management has two goals: an **accurate** policy-compliant dependency graph and **reproducible** tested artifacts.
 
-### 23.1. Tránh dynamic versions không kiểm soát
+### 23.1. Avoid Uncontrolled Dynamic Versions
 
-Ví dụ kiểu selector không phù hợp với release audit nghiêm ngặt:
+Selectors unsuitable for strict release audits:
 
 ~~~text
 LATEST
 RELEASE
 10.1.+
-arbitrary version ranges không có lock/policy
+arbitrary version ranges without locks/policies
 ~~~
 
-Cùng source nhưng build ở hai thời điểm có thể resolve versions khác nhau.
+Building the exact same commit at two different times can resolve different versions.
 
-### 23.2. Các nguồn nên pin
+### 23.2. Sources to Pin
 
 - Spring Boot parent/BOM/plugin versions.
-- Tomcat override version khi có.
-- Gradle plugins/version catalog/lockfiles khi phù hợp.
+- Any Tomcat override version.
+- Gradle plugins/version catalogs/lockfiles where appropriate.
 - Maven/Gradle build tool/JDK versions.
 - Container image digests.
-- Artifact checksums và dependency inventory.
+- Artifact checksums and dependency inventories.
 
-### 23.3. SBOM và runtime verification bổ sung cho nhau
+### 23.3. SBOMs and Runtime Verification Complement Each Other
 
-SBOM giúp biết những components đã đóng gói; runtime verification giúp biết **process thật** nạp gì. Với external Tomcat, security inventory phải bao gồm container/server installation, không chỉ WAR dependencies.
+An SBOM records what was packaged; runtime verification confirms what the **live process** loads. For external Tomcat, security inventories must cover the container/server installation as well as WAR dependencies.
 
-## 24. Tính năng cần regression test sau khi đổi Tomcat patch
+## 24. Features Requiring Regression Testing After Changing a Tomcat Patch
 
-Một phiên bản Tomcat mới hơn có thể thay đổi xử lý input, default bảo mật hoặc cách tương tác với framework. Chọn tests theo tính năng ứng dụng thật dùng:
+A newer Tomcat patch can change input parsing, security defaults, or framework interactions. Pick tests matching features your app actually uses:
 
-| Thành phần | Các kiểm tra quan trọng |
+| Component | Critical Checks |
 |---|---|
 | HTTP Connector | URL/header/cookie parsing, keep-alive, timeouts |
 | HTTP/2 | TLS/ALPN, request streams, proxy interoperability |
-| TLS | Certificate chain, security configuration |
-| Servlet | Mapping, filters, async, multipart upload |
-| Spring Security | Authentication/session/cookie flow, roles |
-| HttpSession | Timeout, expiration, serialization khi cần |
-| JSP/EL | JSP compilation, taglib, expression evaluation |
-| WebSocket | Handshake, close/reconnect, idle timeout |
+| TLS | Certificate chains, security config |
+| Servlet | Mapping, filters, async, multipart uploads |
+| Spring Security | Auth/session/cookie flows, roles |
+| `HttpSession` | Timeout, expiration, serialization if needed |
+| JSP/EL | JSP compilation, taglibs, expression evaluation |
+| WebSocket | Handshake, close/reconnect, idle timeouts |
 | JNDI/JDBC | DataSource lookup, pool borrow/return, transactions |
 | Reverse proxy | Forwarded scheme/host, redirect URLs |
 | Logging/JMX | Access logs, MBeans, startup errors |
 | Lifecycle | Startup, readiness, graceful shutdown |
 
-Không cần chạy JSP tests nếu ứng dụng không sử dụng JSP, nhưng phải biết những đường nào **thật sự thuộc phạm vi**.
+Skip JSP tests if the app uses no JSP, yet clearly know which paths are **truly in scope**.
 
-### 24.1. Health UP không bảo đảm mọi chức năng tốt
+### 24.1. Health `UP` Does Not Guarantee Every Feature Works
 
-Một endpoint health có thể trả 200 khi:
+A health endpoint can return 200 even when:
 
-- WebSocket upgrade hỏng.
-- JSP taglib không được tìm thấy.
-- Spring Security Filter bị đăng ký sai.
-- Session failover lỗi khi node chết.
-- Customizer gọi internal Tomcat API không tương thích.
+- WebSocket upgrades are broken.
+- JSP taglibs fail lookup.
+- Spring Security Filters are misregistered.
+- Session failover breaks on node failure.
+- A customizer calls an incompatible internal Tomcat API.
 
-Cần smoke/integration tests theo workflow thật.
+Run smoke/integration tests across real workflows.
 
-### 24.2. Cấu hình embedded khác server.xml external
+### 24.2. Embedded Config Differs from External `server.xml`
 
-Spring Boot thường cấu hình embedded Tomcat qua properties/customizers. Copy trực tiếp server.xml của external Tomcat vào project Boot không tự làm những thiết lập đó có hiệu lực. Khi đổi version, kiểm tra các API nội bộ được customizer gọi.
+Spring Boot configures embedded Tomcat via properties/customizers. Dropping an external `server.xml` into a Boot project has no automatic effect. On version upgrades, verify any internal APIs touched by customizers.
 
-### 24.3. Đo tác động hiệu năng
+### 24.3. Measuring Performance Impact
 
-So bản mới và cũ dưới cùng workload: HTTP RPS, p95/p99, 4xx/5xx, JVM CPU/GC, Connector threads và JDBC pool metrics. Một patch sửa CVE vẫn cần chứng minh không gây regression đáng kể.
+Compare new vs. old under identical workloads: HTTP RPS, p95/p99, 4xx/5xx, JVM CPU/GC, Connector threads, and JDBC pool metrics. Even a CVE patch must prove it introduces no major performance regression.
 
-## 25. Quy trình nâng Spring Boot patch an toàn
+## 25. Safe Spring Boot Patch Upgrade Process
 
-1. Ghi Spring Boot release, Tomcat core và các modules resolved hiện tại.
-2. Đọc release notes và advisory của Boot patch đích.
-3. Xác nhận JDK/Maven/Gradle/plugin compatibility.
-4. Cập nhật parent/BOM/plugin theo project conventions.
-5. Đánh giá gỡ override Tomcat cũ nếu BOM mới đã có fix.
-6. Resolve lại graph và đối chiếu baseline.
-7. Build executable artifact/WAR bằng pipeline chuẩn.
-8. Kiểm tra Tomcat JARs trong artifact và runtime metadata.
-9. Test HTTP, authentication, session, JNDI/JDBC.
-10. Test JSP/WebSocket/TLS/HTTP2 nếu hệ thống sử dụng.
-11. Deploy staging trong topology tương đương production.
-12. So latency, error rate, resource usage và startup.
-13. Rollout từng nhóm nodes cùng health gates.
-14. Ghi image digest/sha256, version inventory và quyết định.
+1. Record current Spring Boot release, Tomcat core, and resolved modules.
+2. Read release notes and advisories for the target Boot patch.
+3. Verify JDK/Maven/Gradle/plugin compatibility.
+4. Update parent/BOM/plugin per project conventions.
+5. Evaluate removing old Tomcat overrides once the new BOM bundles the fix.
+6. Re-resolve the graph and diff against baseline.
+7. Build the executable artifact/WAR via standard pipeline.
+8. Inspect Tomcat JARs inside the artifact and runtime metadata.
+9. Test HTTP, authentication, sessions, JNDI/JDBC.
+10. Test JSP/WebSocket/TLS/HTTP2 if used.
+11. Deploy to staging matching production topology.
+12. Compare latency, error rates, resource usage, and startup.
+13. Roll out in node batches behind health gates.
+14. Record image digest/sha256, version inventory, and sign-off.
 
-### 25.1. Giảm thay đổi đồng thời
+### 25.1. Minimize Simultaneous Changes
 
-Khi chỉ muốn vá Tomcat, tránh cùng lúc thay JDK major, database schema, session store và authentication mechanism nếu không bị bắt buộc. Nếu các thay đổi phải đi chung, mở rộng regression tests và ghi rõ phạm vi.
+When patching Tomcat for security, avoid bundling JDK major bumps, database schema changes, session store swaps, or auth changes unless mandatory. If changes must ship together, widen regression testing and document scope explicitly.
 
-### 25.2. Tương thích session trong rolling deployment
+### 25.2. Session Compatibility During Rolling Deployments
 
-Hai Spring Boot releases chạy song song có thể trao đổi HttpSession nếu dùng replication/shared store. BOM chỉ quản lý library versions, **không tự đảm bảo object ứng dụng có thể deserialize giữa hai phiên bản WAR/JAR**. Cần versioned DTO, migration hoặc drain plan.
+Two concurrent Spring Boot releases may exchange `HttpSession` objects via replication/shared stores. The BOM aligns library versions, yet **cannot guarantee application objects deserialize cleanly across two WAR/JAR versions**. Use versioned DTOs, migrations, or drain plans.
 
-## 26. Override Tomcat patch khẩn cấp
+## 26. Emergency Tomcat Patch Overrides
 
-Khi team quyết định override trước khi nâng Boot:
+When a team decides to override before upgrading Boot:
 
-### 26.1. Ghi quyết định và thời hạn
+### 26.1. Record Decision and Expiry
 
 ~~~text
-Boot release hiện tại:
-Tomcat modules/versions hiện tại:
+Current Boot release:
+Current Tomcat modules/versions:
 Affected CVE/advisory:
-Fixed Tomcat version trong nhánh tương thích:
-Lý do chưa thể nâng Boot:
-Kế hoạch thử nghiệm:
-Owner và ngày rà soát override:
+Fixed Tomcat version in compatible branch:
+Reason Boot upgrade is deferred:
+Testing plan:
+Override owner and review date:
 Rollback artifact:
 ~~~
 
-### 26.2. Chọn một cơ chế đúng build tool
+### 26.2. Pick the Right Mechanism for Your Build Tool
 
-- Maven Boot parent: managed property tomcat.version khi release hỗ trợ.
-- Maven BOM import: local explicit dependencyManagement entries.
-- Gradle với dependency-management plugin: property override được hỗ trợ.
-- Gradle-native BOM: constraints/platform alignment theo Gradle.
+- Maven Boot parent: managed `tomcat.version` property where supported.
+- Maven BOM import: explicit local `dependencyManagement` entries.
+- Gradle with `dependency-management` plugin: plugin-supported property override.
+- Gradle-native BOM: Gradle `constraints`/platform alignment.
 
-Không kỳ vọng Maven-style override sẽ hoạt động với mọi Gradle platform.
+Never assume a Maven-style property override works across every Gradle platform setup.
 
-### 26.3. Các bước kiểm chứng
+### 26.3. Verification Steps
 
 ~~~text
 1. Effective POM / Gradle dependencyInsight
@@ -1172,51 +1172,51 @@ Không kỳ vọng Maven-style override sẽ hoạt động với mọi Gradle p
 3. Packaged artifact entries
 4. Running ServerInfo / class origins
 5. Servlet/auth/session functional tests
-6. JSP/WebSocket nếu sử dụng
+6. JSP/WebSocket if used
 7. Load and operational tests
-8. Security scanner xác nhận đúng artifact
+8. Security scanner confirms exact artifact
 ~~~
 
-### 26.4. Gỡ override đúng lúc
+### 26.4. Remove the Override on Time
 
-Sau khi Boot patch mới cung cấp fix tương ứng, cân nhắc quay về managed BOM defaults để giảm divergence. Không để override tạm quên trong nhiều release trains.
+Once a newer Boot patch bundles the fix, revert to BOM-managed defaults to minimize divergence. Never let temporary overrides linger across release trains forgotten.
 
-## 27. Rollback có giới hạn
+## 27. Rollbacks Have Limits
 
-Rollback một bản nâng Tomcat thường là deploy artifact/image trước đó, nhưng vẫn phải xét:
+Rolling back a Tomcat bump typically redeploys the prior artifact/image, yet still requires checking:
 
-- Database schema và data migration có tương thích ngược?
-- Session serialization giữa bản mới/cũ có tương thích?
-- LB/proxy có drain và chuyển request đúng?
-- JDK runtime có đổi cùng release không?
-- Artifact/image cũ còn được giữ immutable?
-- Readiness và nghiệp vụ có được test lại sau rollback?
+- Are database schemas and migrations backward-compatible?
+- Is session serialization compatible between newer and older builds?
+- Do LBs/proxies drain and shift traffic cleanly?
+- Did the JDK runtime change in the same release?
+- Is the old artifact/image still retained immutably?
+- Are readiness and business flows retested post-rollback?
 
-### 27.1. Điều kiện dừng rollout
+### 27.1. Rollout Stop Conditions
 
 ~~~text
 IF readiness FAIL:
     halt
 
-IF p95 / 5xx vượt quality gates được duyệt:
-    halt, investigate, rollback nếu cần
+IF p95 / 5xx exceed approved quality gates:
+    halt, investigate, rollback if needed
 
-IF session continuity hoặc critical WebSocket/JSP workflow FAIL:
-    halt dù basic health trả 200
+IF session continuity or critical WebSocket/JSP workflows FAIL:
+    halt even if basic health returns 200
 
-IF các gates PASS trong đủ thời gian quan sát:
-    tiếp tục rollout
+IF all gates PASS over sufficient observation window:
+    continue rollout
 ~~~
 
-Ngưỡng phải dựa trên SLO của sản phẩm, không có một ngưỡng chung cho mọi dịch vụ.
+Thresholds must follow product SLOs rather than a single global constant.
 
-### 27.2. Không phải state nào cũng đảo ngược được
+### 27.2. Not All State Is Reversible
 
-Một phiên bản mới có thể tạo session object hoặc ghi database records theo schema không còn được bản cũ hiểu. Quay lại binary cũ không tự phục hồi dữ liệu đó; cần migration/compatibility plan.
+A newer version may write session objects or database records under schemas unreadable by the older version. Reverting binaries does not restore incompatible data; plan migrations and compatibility windows upfront.
 
-## 28. Multi-module Maven và nơi đặt dependency management
+## 28. Multi-Module Maven and Where to Place Dependency Management
 
-Một repo có thể có:
+A repository might contain:
 
 ~~~text
 company-parent/
@@ -1229,39 +1229,39 @@ company-parent/
     pom.xml
 ~~~
 
-**Aggregator POM** liệt kê modules không nhất thiết là **parent POM** mà modules kế thừa. Property đặt tại aggregator không tự hiện trong effective model của module không có parent relationship.
+An **Aggregator POM** listing modules is not automatically the **parent POM** those modules inherit from. Properties placed in an aggregator do not appear in the effective model of modules lacking a parent relationship.
 
-### 28.1. Tập trung chính sách
+### 28.1. Centralize Policy
 
-- Một nơi khai báo Spring Boot parent/BOM version.
-- Một policy explicit về Tomcat override.
-- Hạn chế child modules tự pin embedded Tomcat khác nhau.
-- Runtime graph của module xuất executable artifact là bằng chứng chính.
+- Declare Spring Boot parent/BOM version in one place.
+- Maintain one explicit policy for Tomcat overrides.
+- Prevent child modules from independently pinning differing embedded Tomcat versions.
+- Treat the runtime graph of the module producing the executable artifact as primary proof.
 
-### 28.2. Domain module không cần mang Tomcat
+### 28.2. Domain Modules Should Not Carry Tomcat
 
-Một library thuần business như orders-domain không cần phụ thuộc tomcat-embed-core. Embedded server thường nằm trong module web/application. Điều này giảm transitive dependency conflict.
+A pure business library like `orders-domain` has no need to depend on `tomcat-embed-core`. Embedded servers belong in the web/application module, minimizing transitive conflicts.
 
-### 28.3. Corporate parent cần quản lý build plugins riêng
+### 28.3. Corporate Parents Must Manage Build Plugins Separately
 
-Import BOM không tự cấp mọi Maven plugin defaults như Boot parent. Hãy pin/plugin manage Spring Boot Maven plugin và compiler/build plugins theo convention dự án.
+Importing a BOM does not inherit Maven plugin defaults from the Boot parent. Pin and manage `spring-boot-maven-plugin` and compiler/build plugins explicitly per project conventions.
 
-## 29. Case study: scanner vẫn báo Tomcat cũ
+## 29. Case Study: Scanner Still Flags Old Tomcat
 
-Giả sử project đã khai báo property tomcat.version mong muốn nhưng scanner tiếp tục tìm thấy vulnerable Tomcat.
+Suppose a project set the desired `tomcat.version` property yet the scanner continues reporting vulnerable Tomcat.
 
-### 29.1. Nguyên nhân thường gặp
+### 29.1. Common Causes
 
-1. Maven consumer **chỉ import BOM**, property ở consumer không ghi đè imported managed version như dự đoán.
-2. Một module khai báo explicit Tomcat version.
-3. Corporate parent hoặc Gradle constraint ưu tiên khác.
-4. CI tái sử dụng artifact cũ.
-5. Image tag/digest vẫn trỏ tới release trước.
-6. WAR đang chạy trong external Tomcat chưa được vá.
-7. Scanner quét test artifacts không nằm trong deployed runtime.
-8. Một dependency JAR còn nằm ở một vị trí packaging khác.
+1. Maven consumer **only imports the BOM**, so a consumer property fails to override imported managed versions.
+2. A submodule declares an explicit Tomcat version.
+3. Corporate parent or Gradle constraints take higher precedence.
+4. CI reused a cached old artifact.
+5. Image tag/digest still points to an older release.
+6. WAR runs inside an unpatched external Tomcat.
+7. Scanner flagged test-scoped artifacts excluded from deployed runtime.
+8. Another dependency JAR sits in a secondary packaging path.
 
-### 29.2. Trình tự chẩn đoán
+### 29.2. Diagnostic Sequence
 
 ~~~text
 Source declarations
@@ -1272,59 +1272,59 @@ Source declarations
     -> Running Tomcat ServerInfo / CodeSource
 ~~~
 
-Không bỏ finding chỉ vì source POM đã đổi; cần chỉ rõ component/version mà **runtime thật** sử dụng.
+Never dismiss a finding just because a source POM changed; pinpoint the exact component/version used by **actual runtime**.
 
-### 29.3. Bằng chứng hoàn tất
+### 29.3. Completion Evidence
 
-Resolved versions, archive checksum, runtime confirmation, security scan đúng artifact và regression tests là đủ cơ sở kỹ thuật hơn một screenshot property.
+Resolved versions, archive checksum, runtime confirmation, clean scan on the exact artifact, and regression tests provide far stronger engineering proof than a screenshot of a property line.
 
-## 30. Case study: WebSocket lỗi sau khi nâng core
+## 30. Case Study: WebSocket Breaks After Upgrading Core
 
-Một app có Spring WebSocket dùng Tomcat embedded. Team nâng tomcat-embed-core tới patch mới nhưng tomcat-embed-websocket vẫn ở version cũ.
+An app uses Spring WebSocket on embedded Tomcat. The team bumped `tomcat-embed-core` to a new patch while leaving `tomcat-embed-websocket` on the old version.
 
-### 30.1. Triệu chứng
+### 30.1. Symptoms
 
-- Spring Boot start bình thường.
+- Spring Boot starts normally.
 - HTTP REST tests pass.
-- WebSocket handshake/upgrade fail hoặc lỗi khi gửi message.
-- Stack trace có method/class/linkage errors.
+- WebSocket handshake/upgrade fails or throws errors when sending messages.
+- Stack traces show method/class/linkage errors.
 
-### 30.2. Điều tra
+### 30.2. Investigation
 
-1. Kiểm tra tất cả Tomcat embedded modules trong runtimeClasspath.
-2. So core, websocket, Jasper/EL versions nếu có.
-3. Kiểm tra archive chứa JARs nào.
-4. Xem stack trace, CodeSource và Tomcat ServerInfo.
-5. Align modules theo version được hỗ trợ.
-6. Test WebSocket handshake, message, timeout, reconnect.
-7. Test HTTP auth/session và startup.
-8. Theo dõi bản Spring Boot patch mới để bỏ override.
+1. Inspect all embedded Tomcat modules on `runtimeClasspath`.
+2. Compare `core`, `websocket`, Jasper/EL versions where present.
+3. Inspect which JARs live in the archive.
+4. Inspect stack traces, `CodeSource`, and Tomcat `ServerInfo`.
+5. Align all modules to a supported compatible version.
+6. Test WebSocket handshake, messaging, timeouts, and reconnects.
+7. Test HTTP auth/session and startup.
+8. Watch for a newer Spring Boot patch so the override can be removed.
 
-### 30.3. Rút ra
+### 30.3. Takeaway
 
-Dependency management chỉ có ích khi các overrides không phá tổ hợp tương thích. Không lấy việc REST endpoint vẫn chạy làm bằng chứng mọi thư viện Tomcat đã đúng version.
+Dependency management works only when overrides preserve compatible combinations. Never treat passing REST endpoints as proof that every Tomcat library shares the right version.
 
-## 31. Thực hành A — tìm phiên bản Tomcat do Spring Boot parent quản lý
+## 31. Practice A — Finding the Tomcat Version Managed by the Spring Boot Parent
 
-**Mục tiêu:** phân biệt managed version và resolved version trong một ứng dụng Spring Boot Maven dùng Tomcat embedded.
+**Goal:** distinguish managed version from resolved version in a Maven Spring Boot app using embedded Tomcat.
 
-### 31.1. Chuẩn bị
+### 31.1. Preparation
 
-Một project Maven Spring Boot Servlet web được phép kiểm thử, dùng parent Spring Boot thuộc nhánh đang hỗ trợ, có dependency starter web và build được bằng JDK phù hợp.
+An authorized test Maven Spring Boot Servlet web project inheriting a supported Spring Boot parent with the web starter and building on a matching JDK.
 
-### 31.2. Các bước
+### 31.2. Steps
 
-1. Ghi Spring Boot parent version từ pom.xml.
-2. Xem effective POM để nhận biết dependencyManagement và properties.
-3. Dùng Maven dependency:tree để tìm mọi artifact thuộc nhóm org.apache.tomcat.embed.
-4. Ghi resolved version của core/websocket và các modules thực sự xuất hiện.
-5. Build executable artifact của ứng dụng.
-6. Dùng JDK jar tool xem Tomcat JAR entries trong archive.
-7. Chạy ứng dụng staging và đọc ServerInfo.
-8. So ba nguồn thông tin: **managed**, **resolved**, **packaged/running**.
-9. Ghi kết quả và phân tích nếu không trùng nhau.
+1. Record the Spring Boot parent version from `pom.xml`.
+2. Inspect effective POM to view `dependencyManagement` and properties.
+3. Use `mvn dependency:tree` to locate all `org.apache.tomcat.embed` artifacts.
+4. Record resolved versions of `core`/`websocket` and any present modules.
+5. Build the app's executable artifact.
+6. Use the JDK `jar` tool to inspect Tomcat JAR entries inside the archive.
+7. Start the staging app and inspect `ServerInfo`.
+8. Compare the three sources: **managed**, **resolved**, **packaged/running**.
+9. Document results and analyze any discrepancy.
 
-Các lệnh tham khảo:
+Reference commands:
 
 ~~~bash
 mvn help:effective-pom -Doutput=target/effective-pom.xml
@@ -1333,36 +1333,36 @@ mvn package
 jar --list --file target/orders-api.jar
 ~~~
 
-Tên artifact orders-api.jar là ví dụ. File thật có thể mang version/classifier hoặc được tạo theo cấu hình plugin.
+`orders-api.jar` is an example filename; real outputs may carry versions/classifiers or plugin-configured names.
 
-### 31.3. Bảng ghi kết quả
+### 31.3. Results Table
 
-| Nguồn | Version Tomcat core | WebSocket | Jasper/EL nếu có | Ghi chú |
+| Source | Tomcat Core Version | WebSocket | Jasper/EL if Present | Notes |
 |---|---|---|---|---|
-| Boot BOM/parent | Điền thực tế | Điền thực tế | Điền thực tế | Managed |
-| Maven resolved graph | Điền thực tế | Điền thực tế | Điền thực tế | Selected |
-| Executable artifact | Điền thực tế | Điền thực tế | Điền thực tế | Packaged |
-| Running JVM | Điền thực tế | Theo code origin | Theo code origin | Actual |
+| Boot BOM/parent | Fill actual | Fill actual | Fill actual | Managed |
+| Maven resolved graph | Fill actual | Fill actual | Fill actual | Selected |
+| Executable artifact | Fill actual | Fill actual | Fill actual | Packaged |
+| Running JVM | Fill actual | Via code origin | Via code origin | Actual |
 
-### 31.4. Bài tập phụ: property override
+### 31.4. Bonus Exercise: Property Override
 
-Ở staging, chọn một patch **cùng nhánh, tương thích và đã được duyệt**. Với Boot parent phù hợp, đặt managed Tomcat version property và resolve lại.
+In staging, choose an **approved, compatible, same-branch** patch. Under a matching Boot parent, set the managed Tomcat version property and re-resolve.
 
-Kiểm chứng:
+Verify:
 
-- Property có thực sự đổi effective graph?
-- Các module Tomcat cùng được đổi?
-- Archive có JAR versions mới?
-- App có khởi động và HTTP test thành công?
-- WebSocket/JSP nếu dùng có tiếp tục chạy?
+- Did the property actually alter the effective graph?
+- Did all Tomcat modules update together?
+- Does the archive contain the new JAR versions?
+- Does the app start and pass HTTP tests?
+- Do WebSocket/JSP features still run if used?
 
-**Không deploy thay đổi thử nghiệm này lên production nếu chưa qua quy trình security/support review.**
+**Never deploy this experimental override to production without going through security/support review.**
 
-## 32. Thực hành B — so Maven parent và imported BOM
+## 32. Practice B — Comparing Maven Parent and Imported BOM
 
-**Mục tiêu:** nhận ra khác biệt của việc override property trong hai cơ chế Maven.
+**Goal:** observe how property overrides behave differently across the two Maven approaches.
 
-### 32.1. Project A: kế thừa Boot parent
+### 32.1. Project A: Inheriting the Boot Parent
 
 ~~~text
 pom.xml
@@ -1371,9 +1371,9 @@ pom.xml
   optional tomcat.version override
 ~~~
 
-Thực hiện dependency:tree trước và sau thay đổi property trong project đã được xác minh hỗ trợ property override.
+Run `dependency:tree` before and after changing the property in a project verified to support property overrides.
 
-### 32.2. Project B: corporate parent + import Boot BOM
+### 32.2. Project B: Corporate Parent + Imported Boot BOM
 
 ~~~text
 pom.xml
@@ -1383,42 +1383,42 @@ pom.xml
   local property tomcat.version
 ~~~
 
-Ở project B, chỉ đặt một property trong consumer POM không nhất thiết override version được imported BOM quản lý. Kiểm tra effective POM và dependency:tree.
+In Project B, setting a property in the consumer POM does not necessarily override versions managed by the imported BOM. Inspect effective POM and `dependency:tree`.
 
-Sau đó thêm **local explicit dependencyManagement** cho Tomcat artifacts cần đồng bộ và xem graph thay đổi như thế nào.
+Then add **explicit local `dependencyManagement`** entries for the Tomcat artifacts to align and observe the graph change.
 
-### 32.3. Những câu hỏi cần giải thích
+### 32.3. Questions to Explain
 
-- Vì sao kết quả hai project có thể khác nhau dù tên property giống nhau?
-- DependencyManagement và direct dependency version cái nào có phạm vi khác nhau?
-- Khi import hai BOM, làm sao biết version thắng?
-- Có cần build plugin configuration riêng khi dùng imported BOM?
-- Khi nào nên nâng Boot thay vì override Tomcat?
+- Why can both projects behave differently despite identical property names?
+- How do `dependencyManagement` and direct dependency versions differ in scope?
+- When importing two BOMs, how do you verify which version wins?
+- Is separate build plugin configuration needed when using an imported BOM?
+- When should you upgrade Boot rather than overriding Tomcat?
 
-### 32.4. Tiêu chí PASS
+### 32.4. PASS Criteria
 
-Giải thích được **nguồn version**, chỉ ra artifact được chọn và không còn dùng một property chưa được chứng minh có hiệu lực làm bằng chứng remediation.
+Explain the **version source**, identify the selected artifacts, and stop treating an unverified property declaration as CVE remediation evidence.
 
-## 33. Thực hành C — Gradle dependencyInsight và constraints
+## 33. Practice C — Gradle `dependencyInsight` and Constraints
 
-**Mục tiêu:** kiểm tra Gradle dependency resolution trong hai kiểu dùng BOM.
+**Goal:** examine Gradle dependency resolution under both BOM approaches.
 
-### 33.1. Dự án dùng dependency-management plugin
+### 33.1. Project Using the `dependency-management` Plugin
 
-1. Ghi Boot plugin version.
-2. Xác nhận io.spring.dependency-management đang áp dụng.
-3. Ghi BOM version được import.
-4. Dùng dependencyInsight xem tomcat-embed-core.
-5. Trong staging, thử managed property override theo cơ chế plugin.
-6. Chạy lại dependencyInsight và so resolved versions.
+1. Record Boot plugin version.
+2. Confirm `io.spring.dependency-management` is applied.
+3. Record the imported BOM version.
+4. Run `dependencyInsight` for `tomcat-embed-core`.
+5. In staging, test the plugin-supported managed property override.
+6. Re-run `dependencyInsight` and compare resolved versions.
 
-### 33.2. Dự án dùng native platform
+### 33.2. Project Using Native `platform`
 
-1. Xác nhận dependencies block có platform Spring Boot BOM.
-2. Dùng dependencyInsight xem nguồn selected version.
-3. Thử một **constraint có kiểm soát** cho Tomcat patch tương thích.
-4. Xác minh nó có thắng hay bị version constraint khác ảnh hưởng.
-5. Không mặc định extra property kiểu Spring dependency-management có hiệu lực ở native platform.
+1. Confirm the `dependencies` block imports the Spring Boot BOM via `platform`.
+2. Run `dependencyInsight` to inspect the selected version's source.
+3. Test a **controlled constraint** for a compatible Tomcat patch.
+4. Confirm whether it wins or yields to another constraint.
+5. Do not assume Spring `dependency-management` extra properties work under native `platform`.
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -1428,112 +1428,112 @@ Giải thích được **nguồn version**, chỉ ra artifact được chọn v�
   --configuration runtimeClasspath
 ~~~
 
-Đây là shell Unix; trên Windows dùng Gradle wrapper batch và cú pháp tương ứng.
+Unix shell shown; on Windows use the Gradle wrapper batch script and matching syntax.
 
-### 33.3. Cần ghi trong báo cáo
+### 33.3. What to Record in Your Report
 
 - Requested version.
 - Selected version.
 - Selection reason/constraint.
-- Bản core/websocket/Jasper/EL cuối cùng.
-- Artifact contents sau build.
-- Integration tests cho chức năng container sử dụng.
+- Final core/websocket/Jasper/EL versions.
+- Post-build archive contents.
+- Integration tests covering container features in use.
 
-## 34. Thực hành D — chứng minh vá được CVE trên đúng runtime
+## 34. Practice D — Proving a CVE Patch on the Exact Runtime
 
-Bối cảnh giả định: team nhận cảnh báo một bản Tomcat embedded nằm trong Spring Boot app bị ảnh hưởng.
+Hypothetical scenario: the team receives an advisory affecting an embedded Tomcat version inside a Spring Boot app.
 
-### 34.1. Quy trình
+### 34.1. Procedure
 
-1. Xác minh advisory gốc và patch sửa lỗi.
-2. Đọc dependency graph hiện tại và xác định app dùng embedded hay external Tomcat.
-3. Kiểm tra Boot patch mới có bản Tomcat đã sửa hay không.
-4. Chọn nâng Boot hoặc override patch tương thích theo policy.
-5. Build lại và kiểm tra artifact checksum.
-6. Tạo SBOM/dependency inventory nếu pipeline hỗ trợ.
-7. Đọc ServerInfo/runtime class origin.
-8. Chạy tests: startup, HTTP, auth/session, JSP/WebSocket khi có.
-9. Đo baseline vs post-change errors, latency và tài nguyên.
-10. Deploy staging/canary, ghi bằng chứng và close ticket theo quy trình.
+1. Verify the original advisory and fixed patch.
+2. Inspect the current dependency graph and determine embedded vs. external Tomcat.
+3. Check whether a newer Boot patch includes the fixed Tomcat.
+4. Choose Boot upgrade or compatible patch override per policy.
+5. Rebuild and record the artifact checksum.
+6. Generate SBOM/dependency inventory if supported by the pipeline.
+7. Read `ServerInfo`/runtime class origin.
+8. Run tests: startup, HTTP, auth/session, JSP/WebSocket if used.
+9. Compare baseline vs. post-change errors, latency, and resources.
+10. Deploy staging/canary, archive evidence, and close the ticket per workflow.
 
-### 34.2. Tình huống đối chứng: external WAR
+### 34.2. Control Case: External WAR
 
-Nếu ứng dụng build WAR với Tomcat provided và chạy trong một external Tomcat server chưa vá, thì nâng Spring Boot BOM của WAR không thay Tomcat server binary.
+If an app builds a WAR with Tomcat `provided` and runs inside an unpatched external Tomcat server, bumping the WAR's Spring Boot BOM does not update the Tomcat server binary.
 
-**Bài thực hành chỉ đạt** khi chỉ ra đúng runtime owner và thực hiện update cho thành phần thực sự chạy.
+**The lab passes only** when the true runtime owner is identified and the component actually executing is updated.
 
-### 34.3. Không dùng mỗi scanner như oracle
+### 34.3. Do Not Treat Scanners as Infallible Oracles
 
-Một scanner có thể có false positive hoặc báo dependency không thuộc runtime path. Cũng có thể scanner không thấy Tomcat external installation vì chỉ được trỏ vào WAR.
+Scanners can produce false positives or flag dependencies absent from the runtime path. Conversely, a scanner pointed only at a WAR misses an unpatched external Tomcat installation.
 
-Kết luận phải dùng advisory + software inventory + actual runtime evidence + regression test, không chỉ trạng thái một scanner job.
+Base conclusions on advisory + software inventory + actual runtime evidence + regression tests, never a single scanner job badge alone.
 
-## 35. Bảng chẩn đoán sự cố quản lý version
+## 35. Version Management Troubleshooting Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra đầu tiên |
+| Symptom | Possible Causes | First Check |
 |---|---|---|
-| pom.xml có tomcat.version mới nhưng resolved vẫn cũ | Chỉ import BOM hoặc source management khác | Effective POM, dependency:tree |
-| Gradle extra property không đổi Tomcat | Dùng native platform thay dependency-management plugin | dependencyInsight, platform/constraints |
-| Core mới, WebSocket lỗi | Các Tomcat modules lệch version | Resolved graph, archive, stack trace |
-| JSP compile lỗi sau update | Jasper/EL/JSP version không tương thích | Runtime modules, taglib, JSP test |
-| Lỗi javax.servlet/jakarta.servlet | Mismatch Boot/Tomcat major hoặc library cũ | Servlet namespace, support matrix |
-| Scanner vẫn báo CVE | Artifact/image cũ, wrong runtime, transitive JAR | Image digest, SBOM, ServerInfo |
-| WAR deploy lên external Tomcat vẫn bị ảnh hưởng | Container ngoài chưa update | External Tomcat installation version |
-| CI và IDE chọn versions khác | Profiles/convention plugins/lockfiles | CI effective graph |
-| Health pass nhưng login fail | Session/Auth behavior regression | Cookie, filters, session metrics |
-| Chỉ production bị lỗi | JDK/OS/image/proxy/tính năng khác staging | Environment inventory |
-| NoSuchMethodError sau override | Library binary mismatch | CodeSource, all Tomcat modules |
-| Thay đổi Boot major làm app không khởi động | Java/Servlet/Jakarta migration thiếu | Boot migration guide, imports, filters |
-| Một node chạy Tomcat patch cũ | Rollout chưa hoàn tất/image pin sai | Per-node version inventory |
-| Rollback không phục hồi session | Session schema/data không tương thích | Serialization/persistence plan |
+| `pom.xml` has new `tomcat.version` yet resolved stays old | BOM import only, or another management source | Effective POM, `dependency:tree` |
+| Gradle `ext` property fails to change Tomcat | Using native `platform` instead of `dependency-management` plugin | `dependencyInsight`, `platform`/constraints |
+| Core updated, WebSocket fails | Skewed Tomcat module versions | Resolved graph, archive, stack trace |
+| JSP compilation fails after update | Incompatible Jasper/EL/JSP versions | Runtime modules, taglibs, JSP tests |
+| `javax.servlet`/`jakarta.servlet` errors | Boot/Tomcat major mismatch or legacy library | Servlet namespace, support matrix |
+| Scanner still flags CVE | Stale artifact/image, wrong runtime, transitive JAR | Image digest, SBOM, `ServerInfo` |
+| WAR on external Tomcat remains vulnerable | External container unpatched | External Tomcat installation version |
+| CI and IDE resolve different versions | Profiles/convention plugins/lockfiles | CI effective graph |
+| Health passes yet logins fail | Session/Auth behavior regression | Cookies, filters, session metrics |
+| Only production fails | JDK/OS/image/proxy/features differ from staging | Environment inventory |
+| `NoSuchMethodError` after override | Library binary mismatch | `CodeSource`, all Tomcat modules |
+| Boot major bump breaks app startup | Incomplete Java/Servlet/Jakarta migration | Boot migration guide, imports, filters |
+| One node runs an old Tomcat patch | Incomplete rollout/wrong image pin | Per-node version inventory |
+| Rollback fails to restore sessions | Incompatible session schema/data | Serialization/persistence plan |
 
-### 35.1. Quy trình điều tra ngắn
+### 35.1. Short Investigation Sequence
 
-1. Xác định lỗi thuộc **dependency resolution**, **packaging** hay **runtime compatibility**.
-2. Xác định mode embedded/external.
-3. In all Tomcat module versions và version source.
-4. So archive/image với runtime.
-5. Chạy integration test cho tính năng lỗi.
-6. Sửa tại điểm điều khiển version thích hợp.
-7. Chạy lại pipeline và ghi bằng chứng.
+1. Classify whether the fault lies in **dependency resolution**, **packaging**, or **runtime compatibility**.
+2. Confirm embedded vs. external mode.
+3. Print all Tomcat module versions and their version sources.
+4. Compare archive/image against running runtime.
+5. Run integration tests for the failing feature.
+6. Fix at the proper version-control point.
+7. Re-run the pipeline and archive evidence.
 
-Không thêm trực tiếp các Tomcat JAR vào nhiều nơi như một cách "đảm bảo luôn có" vì có thể tạo classloader conflicts.
+Never scatter Tomcat JARs directly across multiple folders "to be safe," as that creates classloader conflicts.
 
-## 36. Checklist production cho Spring Boot/Tomcat dependency management
+## 36. Production Checklist for Spring Boot/Tomcat Dependency Management
 
-- [ ] Biết rõ runtime là embedded executable JAR, executable WAR hay external Tomcat WAR.
-- [ ] Có một Spring Boot release train được hỗ trợ làm baseline.
-- [ ] Spring Boot parent/BOM/plugin versions được pin phù hợp.
-- [ ] Các embedded Tomcat modules không bị version lệch ngoài ý muốn.
-- [ ] Không pin core riêng rồi bỏ quên WebSocket/Jasper/EL đang dùng.
-- [ ] Maven parent property override và Maven imported BOM override được phân biệt.
-- [ ] Gradle dependency-management property và Gradle-native platform được phân biệt.
-- [ ] Không dùng dynamic versions không có chính sách locking.
-- [ ] Maven effective POM hoặc Gradle dependencyInsight được lưu làm bằng chứng.
-- [ ] Runtime dependency graph được kiểm tra trong CI chính thức.
-- [ ] Archive JAR/WAR chứa đúng modules và versions.
-- [ ] Runtime ServerInfo và class origin đã được xác minh nếu cần.
-- [ ] Có artifact checksum và container image digest immutable.
-- [ ] External Tomcat/base image được audit riêng nếu ứng dụng deploy WAR.
-- [ ] Security advisory được đánh giá theo component và affected version thật.
-- [ ] Ưu tiên Spring Boot patch trước khi override riêng Tomcat nếu khả thi.
-- [ ] Overrides có owner, lý do, expiry/review và kế hoạch bỏ override.
-- [ ] Support matrix Boot/Tomcat/JDK/Servlet được tôn trọng.
-- [ ] Không trộn javax.servlet và jakarta.servlet không tương thích.
-- [ ] Spring Security, JSP/EL, WebSocket, Connector được test khi sử dụng.
-- [ ] Session/JNDI/TLS/proxy/logging/monitoring được test theo impact.
-- [ ] Staging phản ánh topology/cấu hình production.
-- [ ] Có baseline p95/p99/5xx/resource trước nâng cấp.
-- [ ] Canary/rolling rollout có readiness và functional gates.
-- [ ] Có test session continuity khi mixed-version rollout.
-- [ ] Có rollback artifact/image và kế hoạch dữ liệu tương thích.
-- [ ] Không đóng security ticket chỉ vì property đã đổi.
-- [ ] Có SBOM/dependency inventory và evidence cho runtime cuối.
-- [ ] Không chạy build/QA/publish ngoài phạm vi workflow được giao.
+- [ ] Clearly identified runtime: embedded executable JAR, executable WAR, or external Tomcat WAR.
+- [ ] Standardized on a supported Spring Boot release train as baseline.
+- [ ] Spring Boot parent/BOM/plugin versions pinned cleanly.
+- [ ] Embedded Tomcat modules cannot drift across mismatched versions unintentionally.
+- [ ] Never pinning `core` alone while leaving active WebSocket/Jasper/EL behind.
+- [ ] Distinguished Maven parent property overrides vs. Maven imported BOM overrides.
+- [ ] Distinguished Gradle `dependency-management` properties vs. Gradle-native `platform`.
+- [ ] No unpinned dynamic versions without locking policies.
+- [ ] Maven effective POM or Gradle `dependencyInsight` archived as evidence.
+- [ ] Runtime dependency graph verified inside official CI builds.
+- [ ] Built JAR/WAR archive holds expected modules and versions.
+- [ ] Runtime `ServerInfo` and class origins verified where needed.
+- [ ] Artifact checksums and container image digests are immutable.
+- [ ] External Tomcat/base images audited separately for WAR deployments.
+- [ ] Security advisories evaluated against real components and affected versions.
+- [ ] Spring Boot patch upgrades preferred over manual Tomcat overrides where feasible.
+- [ ] Any overrides record owner, rationale, expiry/review date, and removal plan.
+- [ ] Boot/Tomcat/JDK/Servlet support matrix respected.
+- [ ] Never mixing incompatible `javax.servlet` and `jakarta.servlet`.
+- [ ] Spring Security, JSP/EL, WebSocket, and Connectors tested if used.
+- [ ] Sessions/JNDI/TLS/proxies/logging/monitoring tested proportional to impact.
+- [ ] Staging mirrors production topology and configuration.
+- [ ] Captured pre-upgrade baseline of p95/p99/5xx/resources.
+- [ ] Canary/rolling rollouts use readiness and functional gates.
+- [ ] Session continuity tested across mixed-version rolling windows.
+- [ ] Rollback artifacts/images and data compatibility plans exist.
+- [ ] Never closing security tickets solely on a source property edit.
+- [ ] SBOM/dependency inventory and final runtime evidence archived.
+- [ ] No out-of-scope build/QA/publish actions executed outside workflow boundaries.
 
-## 37. Tổng kết
+## 37. Summary
 
-Quản lý **phiên bản Tomcat theo cơ chế dependency management của Spring Boot** không chỉ là chọn một chuỗi số trong POM hoặc build.gradle. Cần hiểu bốn tầng liên tiếp:
+Managing **Tomcat versions via Spring Boot dependency management** goes far beyond editing a version string in a POM or `build.gradle`. You must understand four sequential layers:
 
 ~~~text
 Spring Boot release / BOM
@@ -1542,25 +1542,20 @@ Spring Boot release / BOM
 Maven/Gradle resolved dependency graph
           |
           v
-Executable JAR/WAR hoặc external Tomcat installation
+Executable JAR/WAR or external Tomcat installation
           |
           v
-JVM runtime nạp Tomcat modules thực tế
+JVM runtime loading actual Tomcat modules
 ~~~
 
-Những nguyên tắc cần nhớ:
+Key principles to remember:
 
-1. **Ưu tiên Spring Boot-managed Tomcat** vì BOM/parent chọn một tập dependencies có quan hệ tương thích; tránh tự pin core, websocket, Jasper và EL ở những patches khác nhau.
-2. **Maven parent và imported BOM không có cùng cơ chế property override.** Đặc biệt, property trong consumer POM không tự ghi đè mọi version của một BOM đã import.
-3. **Gradle dependency-management plugin và native platform có cách resolution khác nhau.** Kiểm tra runtimeClasspath/dependencyInsight thay vì đoán.
-4. **Nâng Spring Boot patch thường là đường cập nhật an toàn hơn** nếu đã có Tomcat security fix tương ứng. Override tạm cần theo đúng nhánh, kiểm thử và có thời hạn.
-5. **Embedded Tomcat và external Tomcat có runtime owner khác nhau.** Thay BOM của WAR không thể tự vá một Tomcat server ngoài.
-6. **Version source khác version đang chạy.** Phải đối chiếu effective graph, artifact contents, image digest và runtime ServerInfo.
-7. **Regression tests quyết định độ an toàn** của version change, đặc biệt với Servlet, security/session, WebSocket, JSP/EL, JNDI, TLS, logging và HTTP Connector.
+1. **Prefer Spring Boot-managed Tomcat** because the BOM/parent curates a compatible library set; avoid pinning `core`, `websocket`, Jasper, and EL on divergent patches.
+2. **Maven parent and imported BOMs handle property overrides differently.** Specifically, consumer POM properties do not automatically override imported BOM versions.
+3. **Gradle's `dependency-management` plugin and native `platform` resolve differently.** Inspect `runtimeClasspath`/`dependencyInsight` instead of guessing.
+4. **Upgrading Spring Boot patches is usually the safest update path** when the desired Tomcat security fix is included. Emergency overrides must stay within the compatible branch, be tested, and carry an expiry date.
+5. **Embedded Tomcat and external Tomcat have different runtime owners.** Changing a WAR's BOM cannot patch an external Tomcat server.
+6. **Declared source versions differ from running versions.** Cross-check effective graphs, archive contents, image digests, and runtime `ServerInfo`.
+7. **Regression tests prove upgrade safety**, especially across Servlets, security/sessions, WebSockets, JSP/EL, JNDI, TLS, logging, and HTTP Connectors.
 
-Một release Spring Boot/Tomcat chỉ nên được coi là quản lý phiên bản tốt khi đội vận hành **giải thích được nguồn Tomcat version, chứng minh đúng các module được đóng gói và chạy, và có bằng chứng kiểm thử rằng phiên bản mới vừa khắc phục rủi ro vừa duy trì chất lượng dịch vụ production**.
-
-
-
-
-
+A Spring Boot/Tomcat release has sound version management only when operations can **trace the Tomcat version source, prove which modules are packaged and loaded, and present test evidence that the new version both resolves risk and preserves production service quality**.

@@ -1,336 +1,336 @@
-# Bastionhost và kiểm soát phiên truy cập quản trị trên Alibaba Cloud
+# Bastionhost and Administrative Session Access Control on Alibaba Cloud
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vai trò của **Alibaba Cloud Bastionhost** trong bảo vệ hạ tầng và ứng dụng, phân biệt Bastionhost với máy chủ jump host tự vận hành.
-2. Thiết kế đường truy cập quản trị tới Elastic Compute Service (ECS) qua một điểm kiểm soát tập trung; kết hợp VPC, security group, tài khoản định danh và xác thực đa yếu tố.
-3. Cấu hình theo đúng trình tự: thêm tài sản và tài khoản tài sản, tạo hoặc nhập người dùng, cấp quyền trên tài sản/tài khoản, gắn chính sách kiểm soát, rồi kiểm tra phiên truy cập.
-4. Vận dụng phê duyệt truy cập, giới hạn lệnh và giao thức, giám sát phiên theo thời gian thực, ngắt phiên bất thường và truy xuất bằng chứng kiểm toán.
-5. Nhận biết giới hạn của kiểm toán phiên, các đường truy cập có thể bỏ qua Bastionhost và cách kiểm chứng hiệu lực của kiến trúc.
+1. Explain the role of **Alibaba Cloud Bastionhost** in protecting infrastructure and applications, and distinguish Bastionhost from a self-managed jump host.
+2. Design an administrative access path to Elastic Compute Service (ECS) through a centralized control point combining VPC, security groups, named identities, and multi-factor authentication.
+3. Configure in the proper sequence: add assets and asset accounts, create or import users, grant asset/account permissions, attach control policies, and test access sessions.
+4. Apply access approvals, command and protocol restrictions, real-time session monitoring, anomalous session termination, and audit evidence retrieval.
+5. Recognize the limits of session auditing, access paths that can bypass Bastionhost, and how to verify the effectiveness of the architecture.
 
-## 1. Vì sao cần Bastionhost?
+## 1. Why Is Bastionhost Needed?
 
-Trong một hệ thống Alibaba Cloud, nhóm vận hành thường phải đăng nhập vào hàng chục hoặc hàng trăm ECS để cập nhật ứng dụng, điều tra lỗi, thay đổi cấu hình và xử lý sự cố. Cách làm đơn giản ban đầu là mở SSH (thường cổng 22) hoặc RDP (thường cổng 3389) cho địa chỉ IP của từng kỹ sư. Cách này tạo ra nhiều khó khăn:
+In an Alibaba Cloud environment, operations teams often need to log into dozens or hundreds of ECS instances to update applications, troubleshoot errors, adjust configurations, and handle incidents. The simple initial approach—opening SSH (typically port 22) or RDP (typically port 3389) to individual engineers' IP addresses—creates several problems:
 
-- **Bề mặt tấn công lớn:** nhiều máy trực tiếp nhận kết nối quản trị; khi thông tin xác thực bị lộ, kẻ tấn công có thêm đường vào.
-- **Quyền khó thu hồi:** mật khẩu hoặc SSH key dùng chung có thể vẫn tồn tại sau khi nhân sự chuyển vai trò.
-- **Thiếu khả năng quy trách nhiệm:** nhật ký hệ điều hành ghi nhận tài khoản như root hoặc Administrator nhưng chưa chắc chỉ ra được kỹ sư nào thực hiện lệnh.
-- **Thiếu kiểm soát theo phiên:** khó yêu cầu phê duyệt trước khi truy cập máy production, xem lại diễn biến thao tác, hoặc ngắt ngay một phiên nguy hiểm.
-- **Kiểm toán phân tán:** log của từng máy phải thu thập, chuẩn hóa và bảo vệ riêng.
+- **Large attack surface:** many servers directly accept administrative connections; if credentials leak, attackers gain direct entry points.
+- **Hard-to-revoke access:** shared passwords or SSH keys often persist after personnel change roles.
+- **Lack of accountability:** OS logs record accounts like `root` or `Administrator`, without necessarily proving which engineer executed a command.
+- **Lack of per-session control:** hard to require approval before accessing production hosts, review session activity, or terminate a dangerous session immediately.
+- **Fragmented auditing:** logs from every host must be collected, normalized, and protected separately.
 
-**Alibaba Cloud Bastionhost** là dịch vụ quản lý vận hành và kiểm toán bảo mật dạng SaaS được mua, kích hoạt và quản trị riêng. Dịch vụ tập trung việc định danh người vận hành, phân quyền trên tài sản, thực thi chính sách thao tác và lưu dấu vết phiên. Nó không tự động thay thế security group hay các cơ chế bảo vệ ở hệ điều hành.
+**Alibaba Cloud Bastionhost** is a SaaS operations management and security auditing service purchased, activated, and managed separately. It centralizes operator identification, asset-level authorization, operation policy enforcement, and session recording. It does not automatically replace security groups or OS-level protections.
 
-Có thể hình dung ba câu hỏi mà Bastionhost giúp trả lời:
+Consider three control questions Bastionhost helps answer:
 
-| Câu hỏi kiểm soát | Cơ chế tương ứng |
+| Control Question | Corresponding Mechanism |
 | --- | --- |
-| Ai đang yêu cầu truy cập? | Người dùng Bastionhost, liên kết nguồn định danh, xác thực đa yếu tố |
-| Người đó được truy cập đâu, bằng tài khoản nào và làm gì? | Phân quyền tài sản/tài khoản, chính sách theo người dùng và tài sản, phê duyệt |
-| Người đó đã làm gì trong một phiên cụ thể? | Nhật ký truy cập, dữ liệu lệnh, ghi hình phiên theo giao thức được hỗ trợ, theo dõi thời gian thực |
+| Who is requesting access? | Bastionhost user, linked identity source, multi-factor authentication |
+| Where can they connect, with which account, and what can they do? | Asset/asset-account authorization, per-user and per-asset policies, approvals |
+| What did they do during a specific session? | Access logs, command logs, session video for supported protocols, real-time monitoring |
 
-> Bastionhost chỉ kiểm toán được hoạt động **đi qua** nó. Nếu kỹ sư vẫn kết nối SSH/RDP trực tiếp tới ECS qua đường mạng khác thì hoạt động đó nằm ngoài luồng kiểm soát của Bastionhost. Vì vậy, thiết kế mạng và quy trình truy cập là một phần không thể tách rời.
+> Bastionhost only audits activity that **passes through** it. If an engineer can still SSH/RDP directly to ECS over another network path, that activity bypasses Bastionhost controls. Therefore, network design and access workflows are inseparable.
 
-## 2. Mô hình kiến trúc và ranh giới tin cậy
+## 2. Architecture Model and Trust Boundaries
 
 ~~~mermaid
 flowchart LR
-    U["Kỹ sư vận hành<br/>hoặc nhà thầu"] --> N["Mạng nguồn được phép<br/>VPN / mạng nội bộ / IP cố định"]
-    N --> B["Alibaba Cloud Bastionhost<br/>Xác thực · Phân quyền · Chính sách<br/>Trung chuyển · Kiểm toán"]
-    I["RAM / Local / AD-LDAP / IDaaS<br/>và MFA phù hợp"] -. "Xác minh danh tính" .-> B
-    B -->|SSH / RDP / giao thức được hỗ trợ| E["ECS trong VPC<br/>Tài khoản hệ điều hành"]
-    B -->|Nếu phiên bản hỗ trợ| D["Cơ sở dữ liệu / tài sản khác"]
-    B --> A["Dữ liệu phiên và thao tác"]
-    A --> L["Simple Log Service<br/>Lưu trữ/tra cứu theo cấu hình"]
-    A --> O["OSS<br/>Xuất bản ghi phiên theo cấu hình"]
-    C["ActionTrail"] -. "Nhật ký thao tác API/console<br/>trên tài nguyên Alibaba Cloud" .-> L
+    U["Operations engineer<br/>or contractor"] --> N["Allowed source network<br/>VPN / corporate net / static IP"]
+    N --> B["Alibaba Cloud Bastionhost<br/>Auth · AuthZ · Policies<br/>Proxy · Auditing"]
+    I["RAM / Local / AD-LDAP / IDaaS<br/>and appropriate MFA"] -. "Identity verification" .-> B
+    B -->|SSH / RDP / supported protocols| E["ECS in VPC<br/>OS accounts"]
+    B -->|If supported by edition| D["Databases / other assets"]
+    B --> A["Session and operation data"]
+    A --> L["Simple Log Service<br/>Configured storage/query"]
+    A --> O["OSS<br/>Configured session recording export"]
+    C["ActionTrail"] -. "API/console audit logs<br/>on Alibaba Cloud resources" .-> L
 ~~~
 
-Các ranh giới quan trọng:
+Key boundaries:
 
-1. **Lớp mạng:** kỹ sư chỉ tới được địa chỉ vận hành Bastionhost bằng hình thức mạng đã cho phép. ECS chỉ nhận SSH/RDP từ nguồn Bastionhost được xác định trong chính sách mạng.
-2. **Lớp danh tính:** một người đăng nhập Bastionhost bằng danh tính riêng. Người đó không nhất thiết phải biết mật khẩu hệ điều hành của ECS.
-3. **Lớp cấp quyền:** Bastionhost đánh giá người dùng có quyền đối với *tài sản cụ thể* và *tài khoản truy cập cụ thể* hay không; chính sách bổ sung có thể yêu cầu phê duyệt hoặc giới hạn thao tác.
-4. **Lớp phiên và kiểm toán:** kết nối đi qua Bastionhost để tạo bằng chứng truy cập, theo dõi và phản ứng.
+1. **Network layer:** engineers reach the Bastionhost O&M portal only via permitted networks. ECS accepts SSH/RDP only from the Bastionhost source address defined in network policies.
+2. **Identity layer:** each person signs into Bastionhost with an individual identity and does not necessarily need to know the ECS OS password.
+3. **Authorization layer:** Bastionhost evaluates whether the user has permission for a *specific asset* and a *specific asset account*; additional policies may require approval or restrict actions.
+4. **Session and audit layer:** connections traverse Bastionhost to generate access evidence, live visibility, and response capability.
 
-**Không đồng nhất ba loại quyền:**
+**Do not conflate three distinct permission types:**
 
-- **RAM (Resource Access Management):** quy định ai có thể thao tác với tài nguyên và API Alibaba Cloud, gồm quyền vào console quản lý Bastionhost.
-- **Quyền vận hành trong Bastionhost:** quyết định một người được mở phiên tới ECS, database hoặc ứng dụng nào và dùng tài khoản tài sản nào.
-- **Quyền bên trong tài sản:** quyền của Linux/Windows/database sau khi kết nối; chẳng hạn sudo trên Linux hay quyền DBA. Bastionhost không biến tài khoản hệ điều hành có quyền cao thành tài khoản quyền thấp.
+- **RAM (Resource Access Management):** governs who can act on Alibaba Cloud resources and APIs, including console access to manage Bastionhost.
+- **Operational permissions inside Bastionhost:** govern which ECS instances, databases, or applications a user may open a session to, and using which asset account.
+- **Permissions inside the asset:** Linux/Windows/database privileges after connecting—such as Linux `sudo` or DBA privileges. Bastionhost does not turn a high-privilege OS account into a low-privilege account.
 
-Ví dụ, nhân viên có quyền RAM để xem thông tin Bastionhost vẫn không đương nhiên được SSH vào mọi ECS; một người được Bastionhost cấp quyền tới tài khoản linux-readonly cũng không tự nhiên có quyền sửa tệp hệ thống.
+For example, an employee with RAM permissions to view Bastionhost metadata cannot automatically SSH into every ECS; someone granted Bastionhost access to a `linux-readonly` account does not gain permission to edit system files.
 
-### Bastionhost khác jump host tự dựng như thế nào?
+### How Does Bastionhost Differ from a Self-Managed Jump Host?
 
-| Tiêu chí | Jump host trên ECS tự quản | Alibaba Cloud Bastionhost |
+| Criterion | Self-Managed Jump Host on ECS | Alibaba Cloud Bastionhost |
 | --- | --- | --- |
-| Vai trò ban đầu | Máy trung gian để SSH/RDP | Dịch vụ tập trung quản lý truy cập vận hành và kiểm toán |
-| Vận hành nền tảng | Nhóm nội bộ tự vá lỗi, sao lưu, theo dõi máy jump | Nhà cung cấp quản lý nền tảng SaaS; tổ chức vẫn quản lý cấu hình, quyền và kết nối |
-| Phân quyền theo người dùng/tài sản/tài khoản | Cần tự tích hợp IAM, SSH/PAM hoặc công cụ khác | Có mô hình quản lý người dùng, tài sản, tài khoản và chính sách |
-| Ghi hình, theo dõi, phê duyệt | Cần triển khai thêm công cụ | Tùy khả năng giao thức và phiên bản Bastionhost |
-| Rủi ro cần tự xử lý | Máy jump bị chiếm quyền, vận hành, log, sẵn sàng | Cấu hình sai quyền/chính sách/mạng, đường truy cập bỏ qua, lưu giữ audit, phụ thuộc dịch vụ |
+| Primary role | Bastion VM for SSH/RDP | Centralized O&M access management and auditing service |
+| Platform operations | Internal team patches, backs up, and monitors the jump VM | Vendor manages the SaaS platform; customer still manages config, permissions, and connectivity |
+| User/asset/account authorization | Must manually integrate IAM, SSH/PAM, or other tools | Built-in model for users, assets, asset accounts, and policies |
+| Recording, live monitoring, approvals | Requires deploying additional tooling | Built-in depending on protocol and Bastionhost edition |
+| Risks to manage | Jump host compromise, ops burden, logs, availability | Misconfigured permissions/policies/network, bypass paths, audit retention, service dependency |
 
-Chọn Bastionhost theo nhu cầu thực tế về số lượng tài sản, phiên đồng thời, giao thức, khả năng lưu trữ, yêu cầu kiểm toán và phiên bản dịch vụ. Các chức năng như kết nối web, kiểm toán database hay quản lý môi trường hybrid cloud có thể khác nhau giữa **Basic**, **Enterprise Dual-Engine** và các phiên bản khác. Đối chiếu bảng tính năng của phiên bản tại thời điểm triển khai; không suy ra rằng mọi tính năng đều có ở mọi gói.
+Choose Bastionhost based on actual asset counts, concurrent sessions, protocols, storage needs, audit requirements, and service edition. Features such as web O&M, database auditing, or hybrid-cloud management may differ across **Basic**, **Enterprise Dual-Engine**, and other editions. Check the edition feature matrix at deployment time rather than assuming every plan includes every feature.
 
-## 3. Thiết kế kiểm soát truy cập quản trị
+## 3. Designing Administrative Access Control
 
-### 3.1. Mạng: không để tồn tại đường vào vòng ngoài
+### 3.1. Network: Leave No Bypass Paths
 
-Giả sử có hai ECS trong cùng VPC:
+Suppose two ECS instances share a VPC:
 
-- **ecs-web-prod** chạy Linux, quản trị qua SSH.
-- **ecs-admin-win** chạy Windows, quản trị qua RDP.
+- **ecs-web-prod** running Linux, managed via SSH.
+- **ecs-admin-win** running Windows, managed via RDP.
 
-Nguyên tắc cấu hình mẫu:
+Sample configuration principles:
 
-| Thành phần | Kết nối được phép | Kết nối cần loại bỏ |
+| Component | Allowed Connections | Connections to Eliminate |
 | --- | --- | --- |
-| Máy của kỹ sư | Đến Bastionhost qua mạng riêng hoặc địa chỉ vận hành công khai được giới hạn IP | SSH/RDP trực tiếp đến IP công khai của ECS |
-| Bastionhost | Đến địa chỉ nội bộ và cổng dịch vụ quản trị của ECS theo quy tắc cần thiết | Đến tài sản ngoài phạm vi cấp quyền |
-| Security group của ecs-web-prod | TCP/22 từ địa chỉ nguồn Bastionhost được xác nhận | TCP/22 từ 0.0.0.0/0 hoặc toàn mạng văn phòng chỉ để tiện truy cập |
-| Security group của ecs-admin-win | TCP/3389 từ địa chỉ nguồn Bastionhost được xác nhận | TCP/3389 từ Internet |
-| Cổng truy cập Bastionhost | Chỉ các nguồn và giao thức vận hành đã được chấp thuận | Mở toàn Internet không kiểm soát |
+| Engineer workstation | To Bastionhost over private network or IP-restricted public O&M portal | Direct SSH/RDP to ECS public IPs |
+| Bastionhost | To ECS private IP and management port per required rules | To out-of-scope assets |
+| Security group of ecs-web-prod | TCP/22 from verified Bastionhost source address | TCP/22 from `0.0.0.0/0` or entire office network for convenience |
+| Security group of ecs-admin-win | TCP/3389 from verified Bastionhost source address | TCP/3389 from the Internet |
+| Bastionhost access portal | Approved O&M sources and protocols only | Unrestricted exposure to the Internet |
 
-Một số cổng **kết nối tới Bastionhost** có thể khác cổng của **dịch vụ ở ECS**. Chẳng hạn tài liệu Alibaba Cloud nêu cổng vận hành mặc định của Bastionhost cho SSH là 60022 và RDP là 63389 trong cấu hình liên quan. Không dùng các cổng này thay cho TCP/22 hay TCP/3389 khi viết quy tắc đích tới máy chủ. Hãy kiểm tra cổng hiện hành của instance, hình thức đăng nhập và IP nguồn ra (**egress IP**) thực tế trong console trước khi thay đổi security group.
+Some **Bastionhost connection ports** differ from **ECS service ports**. For example, Alibaba Cloud documentation notes default Bastionhost O&M ports of 60022 for SSH and 63389 for RDP in relevant configurations. Do not substitute those ports for TCP/22 or TCP/3389 when writing target server rules. Verify the actual instance ports, login mode, and **egress IP** in the console before altering security groups.
 
-Với hệ thống nhiều VPC, khác tài khoản hoặc có tài sản on-premises, cần kiểm tra tuyến kết nối, định tuyến, ACL, giải pháp kết nối mạng và tính năng của phiên bản đang dùng. Đặt Bastionhost ở cùng region với ECS là lựa chọn thông thường để thuận tiện truy cập nội bộ, nhưng không bảo đảm tự có kết nối tới mọi VPC/tài khoản.
+In multi-VPC, cross-account, or hybrid on-premises environments, verify connectivity paths, routing, ACLs, network links, and edition support. Placing Bastionhost in the same region as ECS is standard for private access, but does not automatically guarantee connectivity across all VPCs or accounts.
 
-**Lưu ý triển khai:** sau khi khởi tạo instance, quyền vào cổng vận hành (O&M portal) qua Internet hay mạng riêng có thể đang tắt; phải bật đường truy cập phù hợp và cấu hình danh sách IP được phép. Cho phép nguồn tại hai đầu đường kết nối: người vận hành tới Bastionhost và Bastionhost tới ECS. Chỉ khóa đường truy cập trực tiếp sau khi đã thử thành công đường Bastionhost và có phương án xử lý khẩn cấp được phê duyệt.
+**Deployment note:** right after instance creation, O&M portal access via Internet or private network may be disabled; enable the required access path and configure IP allowlists. Permit traffic at both ends: operator to Bastionhost and Bastionhost to ECS. Block direct access only after testing the Bastionhost path and establishing an approved emergency break-glass plan.
 
-### 3.2. Danh tính: mỗi người một tài khoản có thể truy vết
+### 3.2. Identity: One Traceable Account per Person
 
-Alibaba Cloud Bastionhost hỗ trợ quản lý người dùng cục bộ hoặc kết nối các nguồn định danh phù hợp như RAM, AD/LDAP hay IDaaS, tùy môi trường và phiên bản.
+Alibaba Cloud Bastionhost supports local users or connecting supported identity sources such as RAM, AD/LDAP, or IDaaS depending on environment and edition.
 
-- Tạo hoặc nhập danh tính **theo cá nhân**, tránh dùng chung tài khoản người vận hành.
-- Áp dụng **MFA/2FA**: người dùng RAM cấu hình MFA ở RAM; người dùng cục bộ và AD/LDAP dùng phương thức hai yếu tố mà Bastionhost hỗ trợ như OTP, email, tin nhắn hoặc tích hợp xác thực phù hợp.
-- Tách vai trò **quản trị cấu hình**, **người vận hành** và **kiểm toán viên**. Kiểm toán viên cần đọc bằng chứng, theo dõi và có thể ngắt phiên theo quyền được cấp, nhưng không nhất thiết được sửa toàn bộ phân quyền.
-- Thiết lập quy trình rút quyền khi đổi nhóm hoặc nghỉ việc: thu hồi quyền tại Bastionhost, vô hiệu danh tính ở nguồn và luân chuyển thông tin xác thực tài sản khi cần.
+- Create or import **individual identities**; avoid shared operator accounts.
+- Enforce **MFA/2FA**: configure MFA in RAM for RAM users; local and AD/LDAP users use Bastionhost-supported two-factor methods such as OTP, email, SMS, or integrated authentication.
+- Separate **configuration administrator**, **operator**, and **auditor** roles. Auditors need to read evidence, monitor sessions, and potentially terminate sessions per assigned permissions, without necessarily modifying all authorizations.
+- Establish offboarding procedures for role changes or departures: revoke Bastionhost permissions, disable the identity at source, and rotate asset credentials as needed.
 
-MFA bảo vệ đăng nhập vào cổng quản trị; nó không thay thế yêu cầu hạn chế tài khoản quyền cao và đường mạng trực tiếp.
+MFA protects portal login; it does not replace restricting high-privilege OS accounts or closing direct network paths.
 
-### 3.3. Tài sản và tài khoản tài sản là hai đối tượng
+### 3.3. Assets and Asset Accounts Are Two Distinct Objects
 
-**Tài sản (asset)** là host, database hoặc ứng dụng được đưa vào Bastionhost. **Tài khoản tài sản (asset account)** là thông tin dùng để đăng nhập vào tài sản ấy: tài khoản Linux, Windows hay database. Đây là hai thứ cần cấp quyền phối hợp.
+An **asset** is a host, database, or application registered in Bastionhost. An **asset account** is the credential used to sign into that asset: Linux, Windows, or database accounts. Both must be authorized together.
 
-Ví dụ:
+Example:
 
-| Tài sản | Tài khoản tài sản | Ai được sử dụng | Mục đích |
+| Asset | Asset Account | Who Can Use It | Purpose |
 | --- | --- | --- | --- |
-| ecs-web-prod | deploy | Nhóm release | Triển khai bản build có kiểm soát |
-| ecs-web-prod | ops-readonly | Nhóm trực ca | Kiểm tra log và tình trạng máy |
-| ecs-web-prod | root / tài khoản sudo đặc quyền | Nhóm quản trị cấp cao với phê duyệt | Xử lý sự cố đặc biệt |
-| ecs-admin-win | win-support | Nhóm hỗ trợ Windows | RDP xử lý vận hành |
+| ecs-web-prod | deploy | Release team | Controlled release deployment |
+| ecs-web-prod | ops-readonly | On-call team | Inspect logs and host status |
+| ecs-web-prod | root / privileged sudo account | Senior admins with approval | Exceptional incident handling |
+| ecs-admin-win | win-support | Windows support team | RDP operations |
 
-Có thể nhóm tài sản và nhóm người dùng để quản lý quy mô lớn, nhưng nguyên tắc vẫn là **quyền tối thiểu theo nhiệm vụ**. Xem xét tính năng quản lý mật khẩu/khóa và xoay vòng theo phiên bản; không mặc định rằng mọi tài khoản hoặc mọi hệ điều hành đều được xoay mật khẩu tự động.
+Asset groups and user groups simplify scale management, while preserving **least privilege per role**. Check password/key management and rotation support by edition; do not assume every account or OS supports automatic password rotation.
 
-### 3.4. Ma trận quyền và thời điểm cấp quyền
+### 3.4. Permission Matrix and Grant Timing
 
-Một ma trận quyền ban đầu:
+An initial permission matrix:
 
-| Vai trò | Tài sản | Tài khoản | Giao thức | Điều kiện |
+| Role | Asset | Asset Account | Protocol | Conditions |
 | --- | --- | --- | --- | --- |
-| On-call | ecs-web-prod | ops-readonly | SSH | MFA; truy cập nguồn đã cho phép |
-| Release engineer | ecs-web-prod | deploy | SSH/SFTP khi cần | Giới hạn thời gian triển khai và chuyển tệp |
-| Windows support | ecs-admin-win | win-support | RDP | Có quyền trên asset và account |
-| Incident commander | ecs-web-prod | tài khoản đặc quyền | SSH | Yêu cầu phê duyệt, ghi nhận lý do và phiên |
-| Auditor | Không có quyền mở phiên sửa chữa | — | — | Chỉ xem báo cáo, log, giám sát theo phân quyền |
+| On-call | ecs-web-prod | ops-readonly | SSH | MFA; approved source access |
+| Release engineer | ecs-web-prod | deploy | SSH/SFTP when needed | Restricted to release and file-transfer window |
+| Windows support | ecs-admin-win | win-support | RDP | Authorized on both asset and account |
+| Incident commander | ecs-web-prod | privileged account | SSH | Requires approval, reason, and session recording |
+| Auditor | No remediation session permissions | — | — | View reports, logs, and live monitoring per role |
 
-Ma trận là thiết kế mục tiêu; cần chuyển từng dòng thành **quyền truy cập trên asset/account** và **chính sách kiểm soát** trong console. Nếu hết ca trực hoặc hết hợp đồng, thu hồi quyền thay vì chỉ thay đổi quy trình trên giấy.
+This matrix is the target design; each row must be translated into **asset/account authorizations** and **control policies** in the console. When a shift or contract ends, revoke permissions in tooling rather than only updating paper procedures.
 
-## 4. Quy trình triển khai một Bastionhost trên Alibaba Cloud
+## 4. Deploying Bastionhost on Alibaba Cloud
 
-Quy trình dưới đây dùng ví dụ ECS Linux/Windows trong VPC. Tên nhãn điều hướng có thể thay đổi theo phiên bản giao diện.
+The workflow below uses Linux/Windows ECS instances in a VPC as an example. Navigation labels may vary across console versions.
 
-### Bước 1: Lập phạm vi và chọn cấu hình instance
+### Step 1: Scope and Select Instance Configuration
 
-Xác định region, VPC, vSwitch, số tài sản, số phiên truy cập đồng thời, loại giao thức, người vận hành và thời gian phải lưu bằng chứng. Kiểm tra bảng tính năng để chọn Basic hay phiên bản cao hơn nếu cần khả năng như database O&M hoặc web O&M. Dự trù phí instance, lưu trữ bản ghi, băng thông và các dịch vụ lưu trữ log liên quan.
+Determine region, VPC, vSwitch, asset count, concurrent sessions, protocols, operators, and evidence retention duration. Check the feature matrix to decide between Basic and higher editions if capabilities like database O&M or web O&M are needed. Budget for instance cost, recording storage, bandwidth, and related log storage services.
 
-Mua và kích hoạt Bastionhost, hoàn thành khởi tạo theo hướng dẫn. Khi được yêu cầu, cấp quyền dịch vụ cần thiết qua service-linked role theo nguyên tắc tối thiểu. Đảm bảo người quản trị có quyền phù hợp trong RAM để quản lý Bastionhost.
+Purchase and activate Bastionhost, and complete initialization per prompts. When requested, grant necessary service-linked roles following least privilege. Ensure administrators hold appropriate RAM permissions to manage Bastionhost.
 
-### Bước 2: Mở đường truy cập hợp lệ tới O&M portal
+### Step 2: Open Valid Access to the O&M Portal
 
-Trong cấu hình mạng của instance:
+In the instance's network settings:
 
-1. Chọn truy cập vận hành qua mạng riêng khi máy kỹ sư có tuyến mạng riêng phù hợp; nếu dùng Internet, giới hạn danh sách IPv4 nguồn công khai cố định.
-2. Bật phương thức truy cập O&M cần thiết và cấu hình whitelist. Xác nhận địa chỉ O&M từ giao diện **Overview/Instance Information** thay vì đoán tên miền hoặc IP.
-3. Xác định IP nguồn ra của Bastionhost tới ECS và cấu hình security group/VPC ACL liên quan để cho phép kết nối quản trị.
-4. Kiểm tra từ máy kỹ sư rằng truy cập O&M portal hoạt động, nhưng truy cập từ nguồn nằm ngoài whitelist thất bại.
+1. Prefer private-network O&M access when engineers have private connectivity; if using the Internet, restrict the allowlist to fixed public source IPv4 addresses.
+2. Enable required O&M access methods and configure allowlists. Confirm the exact O&M address from **Overview / Instance Information** instead of guessing domains or IPs.
+3. Identify Bastionhost's egress IP toward ECS and configure relevant security groups / VPC ACLs to allow management traffic.
+4. Test from an engineer's machine that O&M portal access succeeds, while access from an unlisted source fails.
 
-**Kiểm tra quan trọng:** Bastionhost có một giao diện quản lý dịch vụ và một đường truy cập vận hành tài sản. Không nhầm quyền đăng nhập Alibaba Cloud console với quyền thực hiện phiên O&M.
+**Critical check:** Bastionhost has both a service management console and an asset O&M portal. Do not confuse Alibaba Cloud console sign-in permissions with O&M session permissions.
 
-### Bước 3: Thêm tài sản và tài khoản kết nối
+### Step 3: Add Assets and Connection Accounts
 
-Trong phần quản lý tài sản:
+In asset management:
 
-1. Đồng bộ hoặc nhập ECS cần quản lý; đối với tài sản khác, dùng cơ chế nhập tương ứng được phiên bản hỗ trợ.
-2. Khai báo tài khoản dùng để SSH/RDP tới từng ECS, lựa chọn kiểu thông tin xác thực được hỗ trợ.
-3. Xác minh Bastionhost có thể kết nối tới IP riêng/cổng của ECS; nếu không, kiểm tra VPC, route, IP, security group, dịch vụ sshd/RDP và thông tin tài khoản.
-4. Đặt nhóm tài sản theo môi trường **dev / staging / prod** hoặc theo ứng dụng để dễ gán quyền và rà soát.
+1. Sync or import target ECS instances; for other asset types, use the edition-supported import method.
+2. Register the accounts used to SSH/RDP into each ECS, selecting supported credential types.
+3. Verify Bastionhost reaches each ECS private IP/port; if not, troubleshoot VPC, routes, IP, security groups, `sshd`/RDP service, and credentials.
+4. Group assets by **dev / staging / prod** or by application to streamline authorization and reviews.
 
-Không đưa thông tin xác thực thật vào ví dụ bài học, file script hoặc ticket.
+Never put real credentials into lesson examples, scripts, or tickets.
 
-### Bước 4: Nhập người dùng và cấu hình xác thực
+### Step 4: Import Users and Configure Authentication
 
-Tạo người dùng Bastionhost hoặc nhập từ RAM/nguồn danh tính được hỗ trợ. Bật MFA ở nơi phù hợp với từng loại danh tính; kiểm tra ít nhất một lần đăng nhập bằng tài khoản thử nghiệm, bao gồm trường hợp nhập sai mã hoặc thiếu yếu tố thứ hai.
+Create Bastionhost users or import from RAM / supported identity sources. Enable MFA appropriately per identity type; test login at least once with a test account, including entering an invalid code or missing the second factor.
 
-Lưu ý: tài liệu Alibaba Cloud chỉ rõ MFA của **RAM user** được cấu hình từ phía RAM, còn cấu hình xác thực hai yếu tố toàn cục trong Bastionhost áp dụng cho các nhóm người dùng khác theo cơ chế tương ứng.
+Note: Alibaba Cloud documentation specifies that **RAM user** MFA is configured on the RAM side, while global two-factor authentication settings in Bastionhost apply to other user types via their respective mechanisms.
 
-### Bước 5: Cấp quyền chính xác trên asset và account
+### Step 5: Grant Exact Asset and Account Permissions
 
-Vào khu vực phân quyền và gán người dùng/nhóm với từng tài sản cùng tài khoản tài sản được phép. Ví dụ gán on-call chỉ với tài khoản ops-readonly trên ecs-web-prod.
+Go to the authorization section and assign users/groups to specific assets and permitted asset accounts—for instance, granting on-call access only to `ops-readonly` on `ecs-web-prod`.
 
-Thử hai tình huống:
+Test two cases:
 
-- Người dùng on-call mở phiên tới tài sản/tài khoản đã được cấp quyền: kết nối thành công khi các điều kiện mạng và MFA đều thỏa.
-- Người dùng on-call cố vào tài khoản đặc quyền chưa cấp quyền: không thấy tùy chọn hoặc bị từ chối theo giao diện/luồng truy cập cụ thể.
+- On-call user opens a session to an authorized asset/account: succeeds when network and MFA requirements are met.
+- On-call user attempts to use an unauthorized privileged account: option is hidden or rejected per UI/access flow.
 
-Tránh gán quyền rộng trên toàn bộ tài sản nếu yêu cầu công việc chỉ ở một nhóm máy.
+Avoid granting permissions across all assets when duties only require a subset of servers.
 
-### Bước 6: Tạo và **gắn** chính sách kiểm soát
+### Step 6: Create and **Attach** Control Policies
 
-Vào **Control Policies**, tạo chính sách đáp ứng nhu cầu:
+Go to **Control Policies** and create policies matching requirements:
 
-- Hạn chế địa chỉ IP nguồn có thể thực hiện thao tác.
-- Giới hạn giao thức, upload/download, clipboard hoặc ánh xạ ổ đĩa tùy giao thức và khả năng của phiên bản.
-- Với Linux SSH, dùng danh sách lệnh cho phép/từ chối hoặc yêu cầu phê duyệt đối với lệnh nhạy cảm.
-- Bật phê duyệt trước khi đăng nhập (O&M approval) và yêu cầu ghi lý do nếu quy trình vận hành cần.
-- Cấu hình giới hạn thời lượng phiên/token khi phù hợp.
+- Restrict source IP addresses permitted to operate.
+- Restrict protocols, upload/download, clipboard, or drive mapping per protocol and edition capabilities.
+- For Linux SSH, configure command allowlists/denylists or require approval for sensitive commands.
+- Enable pre-login O&M approval and require justification if required by operations.
+- Configure session/token duration limits when appropriate.
 
-**Tạo chính sách chưa có nghĩa là chính sách đã hoạt động.** Cần gắn với cả đối tượng **người dùng** và **tài sản/tài khoản** trong phạm vi áp dụng. Sau khi sửa chính sách, người vận hành có thể cần đăng nhập lại phiên tới tài sản để nhận hiệu lực cập nhật. Kiểm tra thứ tự ưu tiên nếu có nhiều chính sách trùng phạm vi; không tùy tiện giả định nhiều chính sách sẽ được cộng dồn.
+**Creating a policy does not activate it.** You must attach it to both target **users** and target **assets/accounts** in scope. After updating a policy, operators may need to start a fresh session to the asset for changes to take effect. Check policy priority order when multiple policies overlap; never assume multiple policies simply stack additively.
 
-### Bước 7: Thực hiện phiên vận hành và quan sát audit
+### Step 7: Run an O&M Session and Inspect Audits
 
-Người vận hành vào O&M portal, client hoặc giao diện kết nối được phiên bản hỗ trợ, chọn asset đã được cấp quyền và mở phiên.
+The operator connects via the O&M portal, client, or edition-supported interface, selects an authorized asset, and opens a session.
 
-Quản trị viên hoặc kiểm toán viên có thể dùng khu vực **O&M Audit** để:
+Administrators or auditors can use **O&M Audit** to:
 
-- Xem phiên đã kết thúc: người dùng, tài sản, thời điểm bắt đầu/kết thúc, giao thức và bằng chứng hỗ trợ.
-- Theo dõi phiên đang diễn ra; khả năng giám sát trực tiếp và ngắt phiên thay đổi theo giao thức.
-- Xem log thao tác hoặc lệnh được thu thập, các phê duyệt và báo cáo vận hành.
-- Xuất hoặc lưu trữ bằng chứng theo chính sách giữ dữ liệu của tổ chức.
+- Review completed sessions: user, asset, start/end times, protocol, and supported evidence.
+- Monitor active sessions; live viewing and session termination capabilities vary by protocol.
+- Inspect captured operation/command logs, approvals, and operational reports.
+- Export or archive evidence according to organizational retention policies.
 
-### Bước 8: Chặn đường vòng và nghiệm thu
+### Step 8: Block Bypass Paths and Sign Off
 
-Khi đã thử thành công luồng Bastionhost, cập nhật security group để chỉ còn nguồn Bastionhost được quyền vào cổng quản trị ECS. Kiểm tra lại từ máy kỹ sư: **đi qua Bastionhost thành công; SSH/RDP trực tiếp không thành công**.
+Once the Bastionhost path is verified, update security groups so only Bastionhost sources can reach ECS management ports. Re-test from an engineer's machine: **access via Bastionhost succeeds; direct SSH/RDP fails**.
 
-Đây là tiêu chí nghiệm thu rất quan trọng. Nếu người vận hành có thể truy cập thẳng đến ECS, thiết kế chưa bảo đảm rằng toàn bộ phiên đều được audit bởi Bastionhost.
+This is a critical acceptance criterion. If operators can still connect straight to ECS, the design does not guarantee all sessions are audited by Bastionhost.
 
-## 5. Kiểm soát phiên theo thời gian thực
+## 5. Real-Time Session Control
 
-Một phiên vận hành có vòng đời cơ bản như sau:
+A typical operational session lifecycle:
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người vận hành
+    actor U as Operator
     participant B as Bastionhost
-    participant A as Cơ chế phê duyệt
-    participant E as ECS đích
-    participant L as Hệ thống audit
-    U->>B: Đăng nhập + xác thực bổ sung
-    B->>B: Kiểm tra quyền asset/account và control policy
-    alt Cần phê duyệt
-        B->>A: Gửi yêu cầu có lý do
-        A-->>B: Chấp nhận hoặc từ chối
+    participant A as Approval mechanism
+    participant E as Target ECS
+    participant L as Audit system
+    U->>B: Sign in + additional verification
+    B->>B: Check asset/account permissions and control policies
+    alt Approval required
+        B->>A: Submit request with reason
+        A-->>B: Approve or reject
     end
-    alt Được phép
-        B->>E: Thiết lập phiên quản trị qua giao thức cho phép
-        U->>B: Thao tác trong phiên
-        B->>B: Kiểm tra chính sách lệnh/kênh tương ứng
-        B->>L: Ghi dữ liệu giám sát/audit được hỗ trợ
-        opt Phát hiện hành vi nguy hiểm
-            A->>B: Yêu cầu ngắt phiên
-            B-->>E: Ngắt phiên được hỗ trợ
+    alt Permitted
+        B->>E: Establish admin session over permitted protocol
+        U->>B: Perform actions in session
+        B->>B: Enforce command/channel policies
+        B->>L: Write supported monitoring/audit data
+        opt Risky behavior detected
+            A->>B: Request session termination
+            B-->>E: Terminate supported session
         end
-        B-->>L: Hoàn thiện bản ghi khi phiên kết thúc
-    else Bị từ chối
-        B-->>U: Không cho mở phiên
+        B-->>L: Finalize record when session ends
+    else Denied
+        B-->>U: Deny session start
     end
 ~~~
 
-### 5.1. Kiểm soát trước khi kết nối
+### 5.1. Pre-Connection Controls
 
-Phê duyệt truy cập vận hành cho phép kiểm tra người yêu cầu, tài sản, lý do và tính cần thiết. Khi có tính năng tương ứng, tổ chức có thể kết hợp giới hạn thời gian hiệu lực của O&M token hoặc phiên với quy trình cấp quyền theo ca trực.
+O&M access approval validates requester, asset, reason, and necessity. Where supported, organizations can pair O&M token or session time limits with on-call shift grants.
 
-Một ticket phê duyệt hợp lý nên ghi: ai yêu cầu, tài sản nào, tài khoản gì, mục đích, khoảng thời gian dự kiến và người chịu trách nhiệm phê duyệt. Không phê duyệt theo thói quen cho mọi yêu cầu vào production.
+A sound approval ticket should record: requester, target asset, target account, purpose, expected duration, and accountable approver. Never rubber-stamp production access requests.
 
-### 5.2. Kiểm soát lệnh trong phiên SSH
+### 5.2. Command Control in SSH Sessions
 
-Các chính sách lệnh đối với host Linux có thể gồm:
+Command policies for Linux hosts can include:
 
-| Phương án | Khi sử dụng | Rủi ro cần kiểm tra |
+| Approach | When to Use | Risks to Verify |
 | --- | --- | --- |
-| Danh sách từ chối (blacklist) | Nhiều lệnh hợp lệ, cần chặn một số lệnh nguy cơ cao | Cú pháp tương đương, script hoặc kênh khác có thể cần quy tắc bổ sung |
-| Danh sách cho phép (whitelist) | Tài khoản chỉ được thực hiện nhóm tác vụ hẹp | Dễ gây gián đoạn thao tác hợp lệ nếu định nghĩa chưa đủ |
-| Phê duyệt lệnh | Các lệnh nhạy cảm cần đánh giá theo ngữ cảnh | Đòi hỏi người duyệt trực và quy trình khẩn cấp |
+| Denylist (blacklist) | Many legitimate commands; block specific high-risk commands | Equivalent syntax, scripts, or alternate channels may require extra rules |
+| Allowlist (whitelist) | Account only performs a narrow set of tasks | Can disrupt legitimate work if too restrictive |
+| Command approval | Sensitive commands needing contextual review | Requires on-call approvers and emergency procedures |
 
-Ví dụ về chính sách cho nhóm trực ca: cho phép các thao tác quan sát có kiểm soát; yêu cầu phê duyệt với lệnh khởi động lại hoặc thay đổi dịch vụ; giới hạn shell có quyền cao ở cấp hệ điều hành.
+Example policy for an on-call team: permit controlled read-only commands; require approval for service restarts or changes; restrict high-privilege shells at the OS level.
 
-**Ranh giới bảo mật:** bộ lọc lệnh không thể thay thế phân quyền Unix/Windows. Người dùng có sudo không giới hạn, chạy script, trình biên dịch hoặc kênh thực thi khác có thể tạo các đường thao tác khó biểu diễn bằng mẫu lệnh. Thiết kế phải kết hợp quyền hệ điều hành, phân tách tài khoản, chính sách phiên, giám sát và kiểm tra trong thực tế.
+**Security boundary:** command filtering cannot replace Unix/Windows permissions. Users with unrestricted `sudo`, scripts, compilers, or alternate execution channels can construct actions difficult to match with command patterns. Combine OS permissions, account separation, session policies, monitoring, and practical testing.
 
-### 5.3. Kiểm soát giao thức và chuyển tệp
+### 5.3. Protocol and File Transfer Controls
 
-Đối với SSH/SFTP/RDP, tổ chức có thể cần giới hạn việc tải lên/tải xuống, clipboard hoặc chuyển ổ đĩa. Các khả năng này phụ thuộc giao thức và edition. Không suy ra rằng chỉ bật ghi hình phiên là đã ghi lại chính xác **nội dung** mọi tệp được chuyển.
+For SSH/SFTP/RDP, organizations may restrict uploads/downloads, clipboard, or drive redirection. Support depends on protocol and edition. Do not assume enabling session video recording captures the exact **contents** of every transferred file.
 
-Riêng database O&M, cần kiểm tra phiên bản và cơ chế audit SQL được hỗ trợ. Không giả định các phiên database đều có video như SSH/RDP.
+For database O&M, check edition support and SQL auditing mechanisms. Do not assume database sessions produce video recordings like SSH/RDP.
 
-### 5.4. Ngắt phiên
+### 5.4. Terminating Sessions
 
-Khi người kiểm toán phát hiện thao tác đáng ngờ, khả năng **Real-Time Monitoring** cho phép quan sát một số phiên và chặn/ngắt phiên đối với giao thức được hỗ trợ. Tài liệu Bastionhost nêu giám sát trực tiếp SSH/RDP và chặn phiên đối với SSH/RDP/SFTP trong phạm vi chức năng tương ứng.
+When an auditor detects suspicious activity, **Real-Time Monitoring** lets them observe active sessions and block/terminate supported protocols. Bastionhost documentation states live monitoring for SSH/RDP and session blocking for SSH/RDP/SFTP within respective feature scopes.
 
-Ngắt phiên giúp phản ứng nhanh, nhưng vẫn phải xử lý sự cố sau đó: điều tra log, thu hồi quyền hoặc thông tin xác thực, rà soát thay đổi trên máy và tìm hoạt động qua đường truy cập khác.
+Terminating a session provides fast containment, but follow-up incident response is still required: investigate logs, revoke permissions or credentials, review host changes, and check for activity over alternate access paths.
 
-## 6. Kiểm toán, lưu trữ và truy vết
+## 6. Auditing, Storage, and Traceability
 
-Một thiết kế audit hiệu quả trả lời được: **ai** kết nối, **đến đâu**, **khi nào**, **qua giao thức nào**, **đã thực hiện thao tác gì** và **bằng chứng nằm ở đâu**.
+An effective audit design answers: **who** connected, **where**, **when**, **over which protocol**, **what actions were taken**, and **where the evidence is stored**.
 
-| Nguồn bằng chứng | Dùng để trả lời | Giới hạn / lưu ý |
+| Evidence Source | Answers | Limits / Notes |
 | --- | --- | --- |
-| Bastionhost session audit | Phiên vận hành trên tài sản: người, đích, thời gian, dữ liệu phiên | Chỉ phiên đi qua Bastionhost và trong phạm vi giao thức được hỗ trợ |
-| Lệnh/nhật ký vận hành Bastionhost | Những thao tác mà Bastionhost thu thập được | Phụ thuộc shell, giao thức, cấu hình và cơ chế ghi nhận |
-| Bastionhost real-time monitoring | Ai đang thao tác, có cần ngắt phiên? | Khả năng theo dõi/ngắt phụ thuộc giao thức |
-| ActionTrail | Tác động qua console/API/SDK lên tài nguyên Alibaba Cloud | Không thay thế bản ghi lệnh bên trong phiên SSH |
-| ECS/Linux/Windows log | Đăng nhập hệ điều hành, thay đổi dịch vụ, hoạt động trên host | Cần bảo vệ, đồng bộ thời gian và thu thập riêng |
-| Simple Log Service (SLS) / OSS | Tra cứu, lưu trữ hoặc xuất một số log/bản ghi theo cấu hình | Cần chính sách lưu giữ, quyền truy cập, chi phí và bảo vệ dữ liệu |
+| Bastionhost session audit | Asset O&M sessions: user, target, timestamps, session data | Covers only sessions traversing Bastionhost and supported protocols |
+| Bastionhost command/operation logs | Operations captured by Bastionhost | Depends on shell, protocol, configuration, and capture mechanism |
+| Bastionhost real-time monitoring | Who is currently active; should session be terminated? | Live viewing/blocking depends on protocol |
+| ActionTrail | Console/API/SDK actions on Alibaba Cloud resources | Does not replace command logs inside SSH sessions |
+| ECS/Linux/Windows logs | OS logins, service changes, host activity | Must be protected, time-synced, and collected separately |
+| Simple Log Service (SLS) / OSS | Querying, storing, or exporting certain logs/recordings as configured | Requires retention policies, access control, budgeting, and data protection |
 
-Theo tài liệu Alibaba Cloud cập nhật giữa năm 2026:
+Per Alibaba Cloud documentation updated mid-2026:
 
-- **Nhật ký lệnh dạng văn bản** và một số **operation logs** có thời gian lưu mặc định **180 ngày**.
-- **Video phiên SSH/RDP** phụ thuộc quy tắc lưu trữ của Bastionhost và có thể xuất sang OSS theo khả năng sản phẩm.
-- Có thể cấu hình lưu trữ một số loại audit log sang **Simple Log Service** để phục vụ truy vấn và phân tích dài hạn.
-- Session audit có phạm vi giao thức nhất định; **không mặc định có video cho mọi phiên**, nhất là truy cập database.
+- **Text command logs** and certain **operation logs** have a default retention of **180 days**.
+- **SSH/RDP session videos** depend on Bastionhost storage rules and can be exported to OSS per product capability.
+- Certain audit logs can be configured to store in **Simple Log Service** for long-term querying and analysis.
+- Session auditing has protocol limits; **video is not available by default for every session**, especially database access.
 
-Các mốc trên là thông tin về cơ chế cụ thể trong tài liệu, không phải cam kết rằng tất cả bản ghi luôn tồn tại 180 ngày. Cần kiểm tra edition, dung lượng còn lại, chính sách lưu trữ, quyền xuất và yêu cầu pháp lý nội bộ tại thời điểm triển khai.
+These figures describe documented product behavior, not a guarantee that all records persist unconditionally for 180 days. Verify edition, available storage capacity, retention settings, export permissions, and internal compliance requirements at deployment time.
 
-Để tăng giá trị bằng chứng:
+To strengthen evidence integrity:
 
-1. Đồng bộ thời gian trên máy chủ, Bastionhost và hệ thống phân tích log theo cơ chế được hỗ trợ.
-2. Giới hạn người có quyền xóa hoặc xuất audit và ghi nhận hoạt động quản trị log.
-3. Cấu hình thời gian lưu theo phân loại dữ liệu; cân nhắc SLS/OSS cùng quyền đọc, mã hóa, vòng đời và chống xóa theo yêu cầu tổ chức.
-4. Có quy trình truy vết chung giữa ID người dùng Bastionhost, ID phiên, địa chỉ tài sản, ticket thay đổi và sự kiện ActionTrail.
-5. Diễn tập truy xuất một phiên mẫu từ lúc được phê duyệt tới khi đóng phiên để bảo đảm có đủ bằng chứng.
+1. Synchronize clocks across servers, Bastionhost, and log analysis systems via supported mechanisms.
+2. Restrict who can delete or export audit logs, and log audit-administration activities.
+3. Set retention per data classification; consider SLS/OSS with read controls, encryption, lifecycle rules, and tamper protection per policy.
+4. Establish cross-referencing across Bastionhost user ID, session ID, asset address, change ticket, and ActionTrail events.
+5. Periodically drill retrieving a sample session end-to-end from approval through session close to verify evidence completeness.
 
-## 7. Bài thực hành: giới hạn SSH tới một ECS production giả lập
+## 7. Hands-On Exercise: Restricting SSH to a Simulated Production ECS
 
-**Môi trường:** một VPC lab, một ECS Linux thử nghiệm, một Bastionhost hỗ trợ SSH O&M, hai người dùng riêng biệt là **operator-lab** và **auditor-lab**. Mọi địa chỉ, tên tài khoản và IP dưới đây mang tính minh họa; thao tác ở môi trường được phép.
+**Environment:** a lab VPC, a test Linux ECS, a Bastionhost supporting SSH O&M, and two separate users: **operator-lab** and **auditor-lab**. All addresses, account names, and IPs below are illustrative; operate only in authorized environments.
 
-### Yêu cầu nghiệp vụ
+### Business Requirements
 
-- operator-lab được truy cập ECS bằng một tài khoản có quyền hạn chế.
-- operator-lab phải xác thực bằng cơ chế MFA thích hợp.
-- operator-lab không được truy cập qua SSH trực tiếp từ máy cá nhân.
-- auditor-lab xem được dữ liệu kiểm toán nhưng không có quyền SSH sửa máy.
-- Một lệnh vô hại dùng để thử chính sách từ chối phải bị chặn, và người vận hành có thể thấy kết quả.
+- `operator-lab` accesses ECS using a low-privilege account.
+- `operator-lab` authenticates with an appropriate MFA mechanism.
+- `operator-lab` cannot SSH directly from a personal workstation.
+- `auditor-lab` views audit data but cannot open SSH sessions to modify servers.
+- A harmless command used to test a deny policy must be blocked, with the operator seeing the denial.
 
-### Các bước thực hiện
+### Steps
 
-1. Kích hoạt Bastionhost trong region/VPC phù hợp với lab; xác nhận đường O&M portal và whitelist hoạt động.
-2. Thêm ECS lab vào danh sách tài sản; thêm tài khoản host có quyền tối thiểu; kiểm tra kết nối từ Bastionhost tới ECS.
-3. Tạo hai người dùng, phân vai vận hành và kiểm toán; cấu hình yếu tố xác thực thứ hai.
-4. Cấp quyền cho operator-lab tới đúng ECS và tài khoản host. Không gán quyền mở phiên tài sản cho auditor-lab.
-5. Tạo một control policy dành riêng cho lab: hạn chế IP nguồn, giới hạn giao thức SSH, đưa lệnh **uname -a** vào danh sách từ chối để kiểm chứng. Gắn chính sách cho **đúng người dùng và tài sản**.
-6. Đăng nhập bằng operator-lab, mở phiên SSH qua Bastionhost và chạy các lệnh chỉ đọc:
+1. Activate Bastionhost in the lab's region/VPC; verify the O&M portal address and IP allowlist work.
+2. Add the lab ECS to assets; register a least-privilege host account; test connectivity from Bastionhost to ECS.
+3. Create the two users, separating operator and auditor roles; configure second-factor authentication.
+4. Grant `operator-lab` permission only to the target ECS and host account. Do not grant asset session permission to `auditor-lab`.
+5. Create a lab-specific control policy: restrict source IP, limit protocol to SSH, and add `uname -a` to the denylist for verification. Attach the policy to **both the target user and asset**.
+6. Sign in as `operator-lab`, open an SSH session through Bastionhost, and run read-only commands:
 
 ~~~bash
 whoami
@@ -339,84 +339,84 @@ date -Is
 id
 ~~~
 
-7. Thử lệnh bị chặn và ghi nhận kết quả kiểm soát:
+7. Attempt the blocked command and record the control outcome:
 
 ~~~bash
 uname -a
 ~~~
 
-8. Đăng nhập bằng auditor-lab để kiểm tra log phiên và (nếu được hỗ trợ) dữ liệu lệnh. Kết thúc phiên và kiểm tra bản ghi sau khi hệ thống hoàn thiện.
-9. Cập nhật security group để loại đường SSH trực tiếp từ địa chỉ máy kiểm thử; xác nhận kết nối qua Bastionhost vẫn thành công.
-10. Gỡ chính sách thử nghiệm, người dùng và tài sản lab hoặc khôi phục cấu hình được cho phép; kiểm tra không còn quyền thử nghiệm tồn tại.
+8. Sign in as `auditor-lab` to inspect session logs and (if supported) command records. Close the session and re-check the finalized record.
+9. Update the security group to remove direct SSH from the tester's IP; verify Bastionhost access still works.
+10. Clean up the test policy, lab users, and lab assets or restore approved configuration; verify no temporary permissions remain.
 
-**Kết quả mong đợi:** operator-lab chỉ vào được ECS đã cấp quyền qua Bastionhost; các lệnh chỉ đọc chạy thành công, lệnh thử nghiệm bị từ chối, auditor-lab tra được bằng chứng phiên, và kết nối SSH trực tiếp bị security group chặn.
+**Expected results:** `operator-lab` reaches only the authorized ECS through Bastionhost; read-only commands succeed, the blocked test command is denied, `auditor-lab` retrieves session evidence, and direct SSH is blocked by the security group.
 
-**Cách chẩn đoán nếu kết quả khác dự kiến:** kiểm tra thứ tự ưu tiên chính sách, chính sách đã được gắn cho cả user và asset chưa, phiên có cần mở mới để nhận chính sách không, shell của host có tương thích audit không, sau đó kiểm tra các lớp mạng và tài khoản.
+**Troubleshooting unexpected results:** verify policy priority order, whether the policy is attached to both user and asset, whether a fresh session is needed to pick up changes, whether the host shell supports command auditing, and finally network and account layers.
 
-## 8. Mẫu tình huống vận hành thực tế
+## 8. Real-World Operational Patterns
 
-### Tình huống A: nhà thầu cần sửa một lỗi production
+### Scenario A: Contractor Needs to Fix a Production Bug
 
-Nhà thầu chỉ cần SSH tới một ECS trong hai giờ. Người quản trị tạo danh tính riêng, giới hạn IP và MFA, cấp quyền tới đúng tài sản/tài khoản, yêu cầu phê duyệt trước khi mở phiên, ghi ticket xử lý và giữ bằng chứng phiên. Khi kết thúc, thu hồi quyền, vô hiệu danh tính nếu hết hợp đồng và kiểm tra không còn SSH key hay tài khoản thay thế ngoài Bastionhost.
+A contractor needs SSH access to one ECS for two hours. Administrators provision an individual identity, restrict IP and enforce MFA, grant permission to the exact asset/account, require pre-session approval, link a ticket, and retain session evidence. Afterward, permissions are revoked, the identity is disabled if the contract ended, and checks confirm no stray SSH keys or alternate accounts exist outside Bastionhost.
 
-### Tình huống B: tài khoản có dấu hiệu thực hiện lệnh rủi ro
+### Scenario B: Account Shows Signs of Risky Commands
 
-Một operator đang thao tác trên Linux production qua Bastionhost; lệnh có thể gây gián đoạn nằm trong nhóm yêu cầu phê duyệt. Người duyệt từ chối nếu yêu cầu không gắn change ticket hợp lệ. Nếu phiên tiếp tục có dấu hiệu bất thường, kiểm toán viên kiểm tra thời gian thực và ngắt phiên bằng chức năng được hỗ trợ; sau đó lưu bằng chứng, thu hồi quyền tạm thời và điều tra trên ECS/SLS/ActionTrail.
+An operator is working on Linux production via Bastionhost; disruptive commands require approval. Approvers reject requests lacking a valid change ticket. If the session continues showing anomalous behavior, an auditor observes live via real-time monitoring and terminates the session using supported controls; then preserves evidence, temporarily revokes permissions, and investigates across ECS/SLS/ActionTrail.
 
-### Tình huống C: cần khôi phục khẩn khi Bastionhost gặp sự cố
+### Scenario C: Emergency Recovery When Bastionhost Is Unavailable
 
-Doanh nghiệp nên có quy trình **break-glass** được phê duyệt trước, nêu rõ người có thẩm quyền, thời điểm áp dụng, cơ chế mở đường truy cập khẩn có kiểm soát, log độc lập ở máy chủ/đường mạng và thời điểm đóng lại. Quy trình này phải được diễn tập. Không để một ngoại lệ mở rộng vĩnh viễn trở thành đường bỏ qua Bastionhost thường trực.
+Organizations should maintain a pre-approved **break-glass** procedure specifying authorized personnel, activation criteria, controlled emergency path opening, independent host/network logging, and closure timing. This procedure must be rehearsed. Never leave a broad emergency exception open permanently as a routine Bastionhost bypass.
 
-## 9. Sự cố thường gặp và cách xử lý
+## 9. Common Issues and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có khả năng | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Không mở được O&M portal | Chưa bật phương thức truy cập; IP ngoài whitelist; thiếu tuyến mạng | Phương thức public/private, danh sách nguồn, địa chỉ portal thực tế và đường mạng |
-| Đăng nhập Bastionhost được nhưng không thấy ECS | Chưa nhập asset hoặc thiếu quyền trên asset/account | Asset, nhóm, liên kết quyền người dùng và tài khoản tài sản |
-| Thấy ECS nhưng kết nối SSH/RDP thất bại | Security group, route, dịch vụ đích hoặc tài khoản host | Egress IP Bastionhost, cổng 22/3389 đích, VPC, sshd/RDP, thông tin xác thực |
-| Bật chính sách nhưng lệnh vẫn chạy | Chưa gắn policy đủ hai phía, ưu tiên policy, phiên cũ, cách khớp lệnh | Gắn user/asset, mức ưu tiên, đăng nhập lại, kiểm tra quy tắc thực thi |
-| Không thấy video hoặc dữ liệu lệnh như dự kiến | Giao thức/edition không hỗ trợ; retention; shell không tương thích | Loại phiên, storage rule, khả năng ghi hình SSH/RDP, shell bash/zsh/ksh/dash và dữ liệu log |
-| Không thấy hành vi SSH trực tiếp trong audit | Người dùng đi qua đường khác | Rà security group, IP công khai, VPN, NAT, đường mạng ngang, tài khoản hệ điều hành và log host |
-| Rủi ro bị khóa truy cập khi siết policy | Chặn hết kênh SSH/SFTP hoặc sửa đường mạng trước khi thử | Kiểm thử với nhóm lab, triển khai theo đợt, bảo đảm đường khôi phục được phê duyệt |
+| Cannot open O&M portal | Access method disabled; IP outside allowlist; missing route | Public/private setting, source list, actual portal address, and network path |
+| Logged into Bastionhost but ECS missing | Asset not imported or missing asset/account permissions | Assets, groups, user-to-asset/account bindings |
+| ECS visible but SSH/RDP fails | Security group, route, target service, or host credentials | Bastionhost egress IP, target ports 22/3389, VPC, `sshd`/RDP, credentials |
+| Policy enabled yet command still runs | Policy attached on only one side, policy priority, stale session, matching rule | User/asset attachment, priority, re-login, command matching syntax |
+| Expected video or command data missing | Unsupported protocol/edition; retention; incompatible shell | Session type, storage rules, SSH/RDP recording support, bash/zsh/ksh/dash shell, and log data |
+| Direct SSH activity missing from audit | User bypassed via another path | Audit security groups, public IPs, VPN, NAT, lateral paths, OS accounts, and host logs |
+| Risk of lockout while tightening policies | Blocked all SSH/SFTP channels or altered network before testing | Test in lab group, roll out in batches, ensure approved recovery path |
 
-Một hạn chế kỹ thuật cần nhớ: tài liệu Bastionhost mô tả hỗ trợ audit phiên SSH trên các shell như bash, zsh, ksh và dash; các shell khác có thể không tương thích đầy đủ. Ngoài ra, việc theo dõi lệnh không đồng nghĩa nội dung chạy trong mọi chương trình con, script hoặc kênh mã hóa đều được giải nghĩa hoàn toàn.
+One technical limitation to remember: Bastionhost documentation notes SSH session auditing support for shells such as `bash`, `zsh`, `ksh`, and `dash`; other shells may not be fully compatible. Furthermore, command monitoring does not mean actions inside every sub-program, script, or encrypted tunnel are completely decoded.
 
-## 10. Tiêu chí nghiệm thu và vận hành bền vững
+## 10. Acceptance Criteria and Sustainable Operations
 
-Đối với nhóm ECS quan trọng, có thể dùng checklist sau trong đợt rà soát định kỳ:
+For critical ECS groups, use this checklist during periodic reviews:
 
-- [ ] Có danh mục tài sản quản trị, người sở hữu, giao thức và tài khoản đích.
-- [ ] Mỗi kỹ sư/nhà thầu sử dụng danh tính riêng; MFA được cấu hình đúng theo nguồn định danh.
-- [ ] Quyền tài sản và tài khoản phù hợp vai trò, có quy trình phê duyệt và thu hồi.
-- [ ] Chính sách kiểm soát đã gắn với cả người dùng và tài sản, đã được thử bằng tình huống cho phép và từ chối.
-- [ ] Security group và mạng chặn SSH/RDP trực tiếp ngoài đường được phê duyệt.
-- [ ] Có thể tra cứu phiên, người thực hiện, tài sản, thời gian và bằng chứng tương ứng.
-- [ ] Đã thử tính năng giám sát/ngắt phiên theo giao thức đang sử dụng và xác định ai được quyền thực hiện.
-- [ ] Đã cấu hình lưu trữ, sao lưu/xuất audit phù hợp thời gian cần giữ và kiểm thử khôi phục bằng chứng.
-- [ ] Có hướng xử lý Bastionhost gián đoạn, nhưng ngoại lệ truy cập khẩn được kiểm soát, ghi log và thu hồi.
-- [ ] Định kỳ đối chiếu người dùng/tài sản/phiên với ticket, IAM/RAM và log hệ điều hành để phát hiện đường vòng.
+- [ ] Inventory exists of managed assets, owners, protocols, and target accounts.
+- [ ] Every engineer/contractor uses an individual identity; MFA is configured per identity source.
+- [ ] Asset and account permissions match roles, with approval and revocation workflows.
+- [ ] Control policies are attached to both users and assets and tested with allow and deny cases.
+- [ ] Security groups and networks block direct SSH/RDP outside approved paths.
+- [ ] Sessions, operators, assets, timestamps, and supporting evidence can be queried.
+- [ ] Live monitoring / session termination has been tested for active protocols, with clear authorization.
+- [ ] Log/video storage, backup/export meet retention requirements and have been restore-tested.
+- [ ] Bastionhost outage handling exists, with emergency exceptions controlled, logged, and revoked.
+- [ ] Periodically reconcile users/assets/sessions against tickets, IAM/RAM, and OS logs to detect bypasses.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao nhập một ECS vào Bastionhost chưa đủ để bảo đảm mọi phiên SSH của ECS đó được kiểm toán?
-2. Một kỹ sư đã đăng nhập O&M portal thành công nhưng không thấy máy production. Cần kiểm tra những lớp quyền nào?
-3. Điểm khác nhau giữa quyền RAM quản lý tài nguyên Alibaba Cloud và quyền Bastionhost mở phiên tới tài khoản Linux là gì?
-4. Vì sao không được mặc định tất cả phiên database đều có video hoặc mọi lệnh Linux đều được audit hoàn chỉnh?
-5. Nếu đã tạo control policy nhưng lệnh thử nghiệm vẫn chạy, phải kiểm tra những điều kiện nào trước khi kết luận tính năng không hoạt động?
+1. Why is importing an ECS into Bastionhost insufficient to guarantee all SSH sessions to that ECS are audited?
+2. An engineer signs into the O&M portal successfully but sees no production servers. Which permission layers must be checked?
+3. What is the difference between RAM permissions managing Alibaba Cloud resources and Bastionhost permissions opening a session to a Linux account?
+4. Why should you not assume all database sessions have video recordings or all Linux commands are completely audited?
+5. If a control policy is created yet a test command still runs, what must be checked before concluding the feature is broken?
 
-**Gợi ý trả lời:** (1) Phải buộc đường mạng đi qua Bastionhost và thu hẹp đường truy cập trực tiếp. (2) Asset đã nhập, account đã khai báo, quyền user trên asset/account, chính sách kiểm soát và mạng. (3) RAM quản lý quyền tài nguyên/API; Bastionhost cấp quyền vận hành trên tài sản/tài khoản; host còn có quyền hệ điều hành. (4) Khả năng audit phụ thuộc giao thức, edition, shell và loại dữ liệu. (5) Kiểm tra gắn policy ở cả hai phía, độ ưu tiên, quy tắc khớp và mở phiên mới.
+**Answer hints:** (1) Network traffic must be forced through Bastionhost and direct paths closed. (2) Asset imported, asset account defined, user permission on asset/account, control policies, and network. (3) RAM governs cloud resources/APIs; Bastionhost grants operational access to assets/accounts; the host also enforces OS permissions. (4) Audit capabilities depend on protocol, edition, shell, and data type. (5) Check two-sided policy attachment, priority, matching rules, and starting a new session.
 
-## Tài liệu tham khảo
+## References
 
-Các tài liệu dưới đây thuộc **Alibaba Cloud Documentation Center** và được dùng để đối chiếu hành vi sản phẩm. Giao diện, edition, tính năng và hạn mức có thể thay đổi; luôn xác nhận tài liệu áp dụng cho instance đang triển khai.
+The resources below belong to the **Alibaba Cloud Documentation Center** and are used to verify product behavior. UI, editions, features, and limits may change; always verify documentation matching your deployed instance.
 
-1. [What is Bastionhost?](https://www.alibabacloud.com/help/en/bh/bastionhost/product-overview/product-introduction) — khái niệm và mục tiêu.
-2. [Administrator Quick Start](https://www.alibabacloud.com/help/en/bh/bastionhost/getting-started/administrator-quick-start) — nhập tài sản, người dùng, phân quyền, truy cập O&M portal và audit.
-3. [O&M overview](https://www.alibabacloud.com/help/en/bh/bastionhost/user-guide/o-and-m-overview) — các phương thức truy cập và hỗ trợ giao thức.
-4. [Feature comparison by edition](https://www.alibabacloud.com/help/en/bh/bastionhost/product-overview/functions-and-features) — khác biệt tính năng giữa các phiên bản.
-5. [Bastionhost network configuration](https://www.alibabacloud.com/help/en/bh/bastionhost/user-guide/configure-a-bastion-host) — whitelist, security group, cổng, egress IP.
-6. [Enable two-factor authentication](https://www.alibabacloud.com/help/en/bh/bastionhost/user-guide/enable-two-factor-authentication) — xác thực đa yếu tố và phân biệt RAM.
-7. [Configure a control policy](https://www.alibabacloud.com/help/en/bh/bastionhost/user-guide/create-a-control-policy) — quy tắc lệnh, giao thức, nguồn truy cập và phê duyệt.
-8. [O&M auditing](https://www.alibabacloud.com/help/en/bh/bastionhost/user-guide/o-and-m-auditing/) — audit, giám sát phiên và thời gian lưu.
-9. [Limits](https://www.alibabacloud.com/help/en/bh/bastionhost/product-overview/before-you-begin) — giới hạn và cảnh báo khả năng kiểm toán.
-10. [Services that work with Bastionhost](https://www.alibabacloud.com/help/en/bh/bastionhost/product-overview/services-that-work-with-bastionhost) — kết nối SLS, ActionTrail, RAM.
+1. [What is Bastionhost?](https://www.alibabacloud.com/help/en/bh/bastionhost/product-overview/product-introduction) — concepts and purpose.
+2. [Administrator Quick Start](https://www.alibabacloud.com/help/en/bh/bastionhost/getting-started/administrator-quick-start) — importing assets, users, permissions, accessing the O&M portal, and auditing.
+3. [O&M overview](https://www.alibabacloud.com/help/en/bh/bastionhost/user-guide/o-and-m-overview) — access methods and protocol support.
+4. [Feature comparison by edition](https://www.alibabacloud.com/help/en/bh/bastionhost/product-overview/functions-and-features) — feature differences across editions.
+5. [Bastionhost network configuration](https://www.alibabacloud.com/help/en/bh/bastionhost/user-guide/configure-a-bastion-host) — allowlists, security groups, ports, egress IPs.
+6. [Enable two-factor authentication](https://www.alibabacloud.com/help/en/bh/bastionhost/user-guide/enable-two-factor-authentication) — MFA and RAM distinction.
+7. [Configure a control policy](https://www.alibabacloud.com/help/en/bh/bastionhost/user-guide/create-a-control-policy) — command rules, protocols, source access, and approvals.
+8. [O&M auditing](https://www.alibabacloud.com/help/en/bh/bastionhost/user-guide/o-and-m-auditing/) — auditing, session monitoring, and retention.
+9. [Limits](https://www.alibabacloud.com/help/en/bh/bastionhost/product-overview/before-you-begin) — limits and auditing caveats.
+10. [Services that work with Bastionhost](https://www.alibabacloud.com/help/en/bh/bastionhost/product-overview/services-that-work-with-bastionhost) — integration with SLS, ActionTrail, and RAM.

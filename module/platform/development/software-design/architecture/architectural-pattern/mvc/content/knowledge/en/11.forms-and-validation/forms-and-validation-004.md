@@ -1,28 +1,28 @@
-# Kiểm tra quy tắc nghiệp vụ trong Model hoặc dịch vụ
+# Validating Business Rules in the Model or Service
 
-Trong ứng dụng MVC, Controller tiếp nhận request và kiểm tra dữ liệu ở ranh giới web, nhưng những điều kiện quyết định một hành động có hợp lệ theo nghiệp vụ hay không cần được bảo vệ trong Model hoặc dịch vụ nghiệp vụ. Nếu chỉ đặt quy tắc trong Controller hay biểu mẫu, một API khác, tác vụ nền hoặc một luồng xử lý mới có thể vô tình bỏ qua chúng.
+In an MVC application, the Controller receives requests and validates data at the web boundary, yet conditions that determine whether an action is valid according to business rules must be protected inside the Model or business services. If rules are placed only in the Controller or form, another API, background job, or new processing flow may accidentally bypass them.
 
-Ví dụ, biểu mẫu có thể kiểm tra người dùng đã nhập tiêu đề công việc và ngày đến hạn đúng định dạng. Nhưng việc một công việc có được hoàn thành hay không phụ thuộc trạng thái hiện tại; việc một nhân viên có được giao cho dự án hay không có thể phụ thuộc năng lực, vai trò và trạng thái dự án. Những quyết định này là quy tắc nghiệp vụ. Chúng phải được thực thi tại nơi mọi kênh gọi đều đi qua.
+For example, a form can verify that the user entered a task title and a properly formatted due date. However, whether a task can be completed depends on its current status; whether an employee can be assigned to a project may depend on skills, role, and project state. These decisions are business rules. They must be enforced at a point every caller goes through.
 
-## Phân biệt kiểm tra đầu vào và kiểm tra quy tắc nghiệp vụ
+## Distinguishing Input Validation from Business Rule Checking
 
-Hai loại kiểm tra thường diễn ra gần nhau nhưng trả lời những câu hỏi khác nhau:
+These two checks often happen close together but answer different questions:
 
-| Loại kiểm tra | Câu hỏi | Ví dụ | Nơi thường phù hợp |
+| Check Type | Question | Example | Typical Appropriate Location |
 |---|---|---|---|
-| Chuyển đổi và validation đầu vào | Request có đúng định dạng và hợp đồng không? | `dueDate` parse được, tiêu đề không rỗng, số trang dương | Controller, binder, request DTO/form object |
-| Quy tắc nghiệp vụ | Hành động có hợp lệ với trạng thái và chính sách hiện tại không? | Công việc có được hoàn thành không, người dùng có đủ hạn mức không? | Entity, value object, domain service hoặc application service phối hợp |
-| Phân quyền | Chủ thể đã xác thực có được thực hiện hành động trên tài nguyên này không? | Người dùng có quyền sửa công việc của nhóm khác không? | Security layer và chính sách nghiệp vụ ở phía máy chủ |
+| Input conversion and validation | Does the request match the expected format and contract? | `dueDate` is parseable, title is non-blank, page number is positive | Controller, binder, request DTO / form object |
+| Business rules | Is the action valid given the current state and policy? | Can the task be completed? Does the user have sufficient quota? | Entity, value object, domain service, or coordinating application service |
+| Authorization | Is the authenticated principal permitted to perform this action on this resource? | Is the user allowed to edit another team's task? | Security layer and server-side business policies |
 
-Một giá trị có thể chuyển đổi thành số nguyên nhưng vẫn không hợp lệ với nghiệp vụ. Ví dụ, `quantity=0` là số hợp lệ về kiểu nhưng có thể vi phạm quy tắc số lượng phải lớn hơn 0. Tương tự, một request có đủ trường và đúng định dạng vẫn có thể bị từ chối vì công việc đã bị khóa.
+A value may convert to an integer and still be invalid for business logic. For instance, `quantity=0` is a type-valid number that may violate a rule requiring quantity above 0. Similarly, a request with all fields present and properly formatted may still be rejected because the task is locked.
 
-Không nên dùng validation phía trình duyệt làm nơi bảo vệ quy tắc. Trình duyệt chỉ hỗ trợ trải nghiệm; client có thể gửi request trực tiếp. Controller có thể kiểm tra sớm để phản hồi rõ ràng, nhưng quy tắc quan trọng phải được thực thi trong Model hoặc dịch vụ được mọi kênh sử dụng.
+Browser-side validation must never be used to protect rules. The browser only assists UX; clients can send requests directly. The Controller may check early to give clear feedback, but critical rules must be enforced in the Model or a service shared across all channels.
 
-## Đặt quy tắc ở Model khi quy tắc gắn với chính đối tượng
+## Placing Rules in the Model When They Belong to the Object Itself
 
-Model, đặc biệt là entity và value object, phù hợp để bảo vệ bất biến và hành vi thuộc về một khái niệm miền. Bất biến là điều kiện phải luôn đúng trong suốt vòng đời của đối tượng. Khi một hành động làm thay đổi trạng thái, đối tượng tự kiểm tra điều kiện trước khi cập nhật.
+The Model—especially entities and value objects—is well suited to protecting invariants and behaviors belonging to a domain concept. An invariant is a condition that must always hold true throughout the object's lifetime. When an action mutates state, the object checks conditions itself before updating.
 
-Ví dụ, một công việc có các trạng thái `OPEN`, `IN_PROGRESS`, `COMPLETED` và `CANCELLED`. Chỉ công việc đang thực hiện mới được hoàn thành; công việc đã hủy không thể được bắt đầu lại.
+For example, a task has states `OPEN`, `IN_PROGRESS`, `COMPLETED`, and `CANCELLED`. Only a task in progress can be completed; a cancelled task cannot be restarted.
 
 ```java
 public enum TaskStatus {
@@ -41,7 +41,7 @@ public final class Task {
 
     public Task(TaskId id, String title) {
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không được để trống");
+            throw new IllegalArgumentException("Title must not be blank");
         }
         this.id = id;
         this.title = title.trim();
@@ -50,7 +50,7 @@ public final class Task {
 
     public void start() {
         if (status != TaskStatus.OPEN) {
-            throw new TaskRuleViolation("Chỉ công việc đang mở mới có thể bắt đầu");
+            throw new TaskRuleViolation("Only open tasks can be started");
         }
         status = TaskStatus.IN_PROGRESS;
     }
@@ -58,24 +58,24 @@ public final class Task {
     public void complete() {
         if (status != TaskStatus.IN_PROGRESS) {
             throw new TaskRuleViolation(
-                    "Chỉ công việc đang thực hiện mới có thể hoàn thành");
+                    "Only tasks in progress can be completed");
         }
         status = TaskStatus.COMPLETED;
     }
 
     public void cancel() {
         if (status == TaskStatus.COMPLETED) {
-            throw new TaskRuleViolation("Không thể hủy công việc đã hoàn thành");
+            throw new TaskRuleViolation("Cannot cancel a completed task");
         }
         status = TaskStatus.CANCELLED;
     }
 
     public void rename(String newTitle) {
         if (status == TaskStatus.CANCELLED) {
-            throw new TaskRuleViolation("Không thể đổi tên công việc đã hủy");
+            throw new TaskRuleViolation("Cannot rename a cancelled task");
         }
         if (newTitle == null || newTitle.isBlank()) {
-            throw new TaskRuleViolation("Tiêu đề không được để trống");
+            throw new TaskRuleViolation("Title must not be blank");
         }
         title = newTitle.trim();
     }
@@ -86,41 +86,41 @@ public final class Task {
 }
 ```
 
-Các phương thức `start()`, `complete()`, `cancel()` và `rename()` mô tả hành vi theo ngôn ngữ nghiệp vụ. Mã gọi yêu cầu đối tượng thực hiện hành động thay vì tự đặt trạng thái bằng setter. Nhờ đó, quy tắc được giữ tại một nơi dù hành động đến từ web MVC, API, message consumer hay tác vụ nền.
+The methods `start()`, `complete()`, `cancel()`, and `rename()` express behavior in business language. Calling code asks the object to perform an action rather than setting state directly via setters. Thus, rules stay in one place whether the action originates from web MVC, an API, a message consumer, or a background job.
 
-### Bảo vệ bất biến trong constructor và factory
+### Protecting Invariants in Constructors and Factories
 
-Những điều kiện phải đúng ngay khi tạo đối tượng nên được kiểm tra trong constructor hoặc factory. Ví dụ, `EmailAddress` không nên tồn tại với giá trị sai định dạng; `Money` không nên chứa đơn vị tiền tệ không hợp lệ hoặc số tiền âm nếu miền không cho phép.
+Conditions that must hold as soon as an object is created should be checked in constructors or factories. For instance, `EmailAddress` should not exist with an invalid format; `Money` should not hold an invalid currency or a negative amount if the domain forbids it.
 
 ```java
 public record PositiveQuantity(int value) {
     public PositiveQuantity {
         if (value <= 0) {
-            throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+            throw new IllegalArgumentException("Quantity must be greater than 0");
         }
     }
 }
 ```
 
-Value object có thể làm cho trạng thái không hợp lệ khó biểu diễn hơn. Sau khi tạo thành công, các thành phần khác có thể dựa vào hợp đồng của kiểu đó mà không cần lặp lại kiểm tra cơ bản ở mọi nơi.
+Value objects make invalid states harder to represent. Once created, other components can rely on that type's contract without repeating basic checks everywhere.
 
-### Không biến entity thành nơi chứa mọi quy tắc
+### Do Not Turn an Entity into a Dumping Ground for All Rules
 
-Một entity nên giữ những quy tắc gắn với trạng thái và hành vi của nó. Nếu quyết định cần phối hợp nhiều đối tượng hoặc chính sách, cố nhét tất cả vào một entity sẽ khiến entity phụ thuộc quá nhiều và khó kiểm thử. Khi đó, domain service hoặc application service phù hợp hơn.
+An entity should hold rules tied to its own state and behavior. If a decision requires coordinating multiple objects or policies, cramming everything into one entity creates excessive dependencies and makes testing difficult. In such cases, a domain service or application service fits better.
 
-## Dùng Domain Service khi quy tắc liên quan nhiều đối tượng
+## Using a Domain Service When Rules Span Multiple Objects
 
-Domain service biểu diễn một quy tắc nghiệp vụ không tự nhiên thuộc về một entity hoặc value object cụ thể. Nó thường nhận các đối tượng hoặc dữ kiện miền, đánh giá chính sách và trả kết quả có ý nghĩa nghiệp vụ.
+A domain service represents a business rule that does not naturally belong to a single entity or value object. It typically accepts domain objects or facts, evaluates policy, and produces a meaningful business outcome.
 
-Ví dụ, quy tắc phân công công việc có thể phụ thuộc vào:
+For example, task assignment rules may depend on:
 
-- dự án có đang hoạt động hay không;
-- người được giao có còn là thành viên của dự án không;
-- người đó có năng lực cần thiết không;
-- số lượng công việc đang mở có vượt hạn mức không;
-- công việc có yêu cầu quyền hoặc chứng chỉ đặc biệt không.
+- whether the project is active;
+- whether the assignee is still a project member;
+- whether the person has the required skill;
+- whether the count of open tasks exceeds their limit;
+- whether the task requires special permissions or certifications.
 
-Không có một entity duy nhất sở hữu toàn bộ quyết định này. Một policy/domain service có thể diễn đạt quy tắc:
+No single entity owns this entire decision. A policy / domain service can express the rule:
 
 ```java
 public final class TaskAssignmentPolicy {
@@ -131,41 +131,41 @@ public final class TaskAssignmentPolicy {
             int currentOpenTaskCount) {
 
         if (!project.isActive()) {
-            throw new TaskRuleViolation("Không thể giao việc cho dự án đã đóng");
+            throw new TaskRuleViolation("Cannot assign tasks to a closed project");
         }
         if (!project.hasMember(assignee.id())) {
-            throw new TaskRuleViolation("Người được giao không thuộc dự án");
+            throw new TaskRuleViolation("Assignee does not belong to the project");
         }
         if (!assignee.hasSkill(task.requiredSkill())) {
-            throw new TaskRuleViolation("Người được giao chưa có kỹ năng phù hợp");
+            throw new TaskRuleViolation("Assignee lacks the required skill");
         }
         if (currentOpenTaskCount >= assignee.openTaskLimit()) {
-            throw new TaskRuleViolation("Người được giao đã đạt giới hạn công việc");
+            throw new TaskRuleViolation("Assignee has reached the task limit");
         }
     }
 }
 ```
 
-Policy trên nhận các dữ kiện đã được tải và kiểm tra. Nó không tự đọc HTTP request, truy cập session hay biết View nào đang hiển thị. Quy tắc vì thế có thể được gọi từ nhiều use case.
+This policy accepts already-loaded facts and evaluates them. It does not read HTTP requests, access sessions, or know which View is displayed. Consequently, the rule can be invoked across multiple use cases.
 
-### Domain service có nên truy cập repository?
+### Should a Domain Service Access Repositories?
 
-Một domain service nên tập trung vào quy tắc miền và thường dễ kiểm thử nhất khi nhận các dữ kiện cần thiết qua tham số. Application service có thể tải project, user, task và số lượng công việc qua repository rồi truyền chúng vào policy.
+A domain service should focus on domain rules and is usually easiest to test when it receives required facts as parameters. The application service can load the project, user, task, and task count via repositories and pass them into the policy.
 
-Một số kiến trúc cho phép domain service phụ thuộc repository hoặc domain abstraction khi đó là cách diễn đạt tự nhiên của miền. Tuy nhiên, nếu service trực tiếp phụ thuộc ORM, HTTP hoặc chi tiết hạ tầng, ranh giới nghiệp vụ sẽ khó giữ. Hãy phân biệt hợp đồng miền với implementation lưu trữ và chọn vị trí truy vấn sao cho dependency vẫn hướng về phía trong.
+Some architectures allow domain services to depend on repositories or domain abstractions when that expresses the domain naturally. However, if the service depends directly on ORM, HTTP, or infrastructure details, business boundaries become hard to preserve. Distinguish domain contracts from persistence implementations and place queries so dependencies still point inward.
 
-## Application Service phối hợp kiểm tra và thay đổi trạng thái
+## Application Service Coordinates Checks and State Changes
 
-Application service tổ chức một use case hoàn chỉnh. Nó thường thực hiện các bước:
+An application service orchestrates a complete use case. It typically executes these steps:
 
-1. nhận command có kiểu và danh tính người thực hiện;
-2. tải dữ liệu cần thiết qua repository;
-3. kiểm tra quyền hoặc chính sách phụ thuộc ngữ cảnh;
-4. gọi domain service hoặc hành vi của entity;
-5. lưu thay đổi trong transaction thích hợp;
-6. trả kết quả để Controller tạo response.
+1. Receive a typed command and the actor's identity.
+2. Load required data via repositories.
+3. Verify permissions or context-dependent policies.
+4. Invoke domain services or entity behaviors.
+5. Persist changes within an appropriate transaction.
+6. Return a result so the Controller can build a response.
 
-Ví dụ, use case giao công việc có thể phối hợp repository và policy:
+For instance, the task assignment use case can coordinate repositories and policy:
 
 ```java
 @Service
@@ -205,25 +205,25 @@ public class AssignTaskService {
 }
 ```
 
-Đoạn mã minh họa sự phân công: application service tải dữ liệu và phối hợp use case; project kiểm tra quyền quản lý; policy đánh giá điều kiện phân công; entity `Task` cập nhật người được giao; repository lưu kết quả. Trong hệ thống thực tế, cần định nghĩa rõ quy tắc nào thuộc quyền của `Project`, quy tắc nào thuộc policy và cách bảo vệ giới hạn khi có nhiều thao tác đồng thời.
+This snippet illustrates separation of responsibilities: the application service loads data and orchestrates the use case; `Project` verifies manager permission; the policy evaluates assignment conditions; the `Task` entity updates the assignee; the repository saves the result. In a real system, clearly define which rules belong to `Project` authorization, which belong to policy, and how limits are protected under concurrent operations.
 
-### Phân biệt Application Service và Domain Service
+### Distinguishing Application Service and Domain Service
 
-| Tiêu chí | Application Service | Domain Service |
+| Criterion | Application Service | Domain Service |
 |---|---|---|
-| Mục đích | Điều phối use case | Biểu diễn quy tắc nghiệp vụ |
-| Thường làm việc với | Command, repository, transaction, port | Entity, value object và dữ kiện miền |
-| Biết về HTTP/View? | Không nên | Không |
-| Ví dụ | `AssignTaskService` | `TaskAssignmentPolicy` |
-| Kiểm thử chính | Đúng thứ tự phối hợp và kết quả use case | Quy tắc quyết định đúng với dữ kiện đầu vào |
+| Purpose | Orchestrates a use case | Expresses business rules |
+| Typical collaborators | Commands, repositories, transactions, ports | Entities, value objects, and domain facts |
+| Aware of HTTP/View? | Should not be | No |
+| Example | `AssignTaskService` | `TaskAssignmentPolicy` |
+| Primary testing focus | Correct orchestration order and use case outcome | Accurate rule decisions for given input facts |
 
-Không phải mọi quy tắc cần một service riêng. Nếu hành vi thuộc rõ một entity, đặt nó trong entity. Chỉ dùng domain service khi nó làm cho quy tắc dễ hiểu hơn và không có đối tượng tự nhiên nào sở hữu hành vi đó.
+Not every rule needs a separate service. If behavior clearly belongs to an entity, keep it in the entity. Use a domain service only when it makes the rule clearer and no single object naturally owns that behavior.
 
-## Đưa kết quả nghiệp vụ về Controller và View
+## Returning Business Outcomes to Controller and View
 
-Controller không nên tự viết lại quy tắc nghiệp vụ sau khi nhận kết quả. Nó cần chuyển kết quả thành response phù hợp với giao thức web.
+The Controller should not rewrite business rules after receiving results. It needs to translate results into responses appropriate for the web protocol.
 
-Ví dụ, một Controller gọi use case hoàn thành công việc:
+For example, a Controller calling the task-completion use case:
 
 ```java
 @PostMapping("/{id}/complete")
@@ -235,7 +235,7 @@ public String complete(
         completeTaskService.complete(
                 new TaskId(id), userIdFrom(principal));
         redirectAttributes.addFlashAttribute(
-                "message", "Công việc đã được hoàn thành");
+                "message", "Task has been completed");
         return "redirect:/tasks/" + id;
     } catch (TaskRuleViolation ex) {
         redirectAttributes.addFlashAttribute("error", ex.getMessage());
@@ -244,57 +244,57 @@ public String complete(
 }
 ```
 
-Ví dụ trên minh họa ánh xạ lỗi nghiệp vụ thành thông báo. Trong ứng dụng lớn, nên tập trung ánh xạ exception bằng `@ControllerAdvice` hoặc một cơ chế kết quả thống nhất thay vì lặp `try/catch` ở mọi handler. Với API, cùng lỗi nghiệp vụ có thể được chuyển thành mã lỗi ổn định và HTTP status thích hợp, chẳng hạn 409 khi trạng thái tài nguyên xung đột với hành động.
+This example demonstrates mapping a business error to a message. In larger applications, centralize exception mapping with `@ControllerAdvice` or a unified result mechanism instead of repeating `try/catch` in every handler. For APIs, the same business error can be converted into a stable error code and appropriate HTTP status, such as `409` when resource state conflicts with the action.
 
-Thông báo cho người dùng nên giải thích điều họ có thể làm tiếp theo, nhưng không tiết lộ chi tiết nội bộ. Log phía máy chủ có thể giữ thông tin kỹ thuật cần thiết để điều tra.
+User-facing messages should explain what they can do next without exposing internal details. Server-side logs can retain the technical information needed for investigation.
 
-## Quy tắc phụ thuộc dữ liệu hiện tại và vấn đề đồng thời
+## Rules Depending on Current Data and Concurrency Issues
 
-Một số quy tắc không thể được quyết định chỉ bằng dữ liệu trong request. Ví dụ, “không được đặt hai lịch trùng nhau” cần kiểm tra các lịch đã lưu. “Người dùng không được vượt hạn mức công việc” cần đếm trạng thái hiện tại. Application service có thể tải dữ liệu và domain service đánh giá điều kiện.
+Some rules cannot be decided solely from data in the request. For example, "no overlapping bookings" requires checking saved bookings. "Users must not exceed their task quota" requires counting current state. The application service can load data and the domain service can evaluate the condition.
 
-Tuy nhiên, kiểm tra trước rồi ghi sau có thể gặp race condition. Hai request đồng thời có thể cùng đọc rằng một người còn một chỗ trống, cả hai cùng vượt qua policy rồi cùng ghi thêm công việc. Kết quả cuối cùng vi phạm hạn mức dù mỗi request đều đã kiểm tra.
+However, check-then-write can suffer from race conditions. Two concurrent requests may both read that a person has one slot remaining, both pass the policy, and both save a new task. The final state violates the quota even though each request ran the check.
 
-Với quy tắc cần bảo đảm trong môi trường đồng thời, phải bảo vệ quyết định tại thời điểm cập nhật trạng thái bằng cơ chế phù hợp:
+For rules that must hold under concurrency, protect the decision at state-update time using appropriate mechanisms:
 
-- transaction với mức cô lập phù hợp;
-- khóa lạc quan bằng version và retry khi có xung đột;
-- khóa bi quan khi cần tuần tự hóa thao tác trên tài nguyên;
-- constraint hoặc thao tác cập nhật nguyên tử ở cơ sở dữ liệu;
-- reservation/locking chuyên biệt cho tài nguyên cần giữ chỗ.
+- transactions with a suitable isolation level;
+- optimistic locking with a version column and retry on conflict;
+- pessimistic locking when operations on a resource must be serialized;
+- database constraints or atomic update statements;
+- dedicated reservation/locking for resources that must be held.
 
-Không phải mọi quy tắc đều cần khóa. Chọn cơ chế theo mức độ tranh chấp, yêu cầu nhất quán và khả năng phục hồi. Domain service có thể đánh giá chính sách, nhưng tính đúng đắn khi nhiều request cùng chạy còn cần transaction và cơ chế lưu trữ bảo vệ.
+Not every rule requires locks. Choose mechanisms based on contention levels, consistency requirements, and recoverability. A domain service can evaluate policy, but correctness across concurrent requests also relies on transactions and storage-level protection.
 
-## Đừng nhầm quy tắc nghiệp vụ với kiểm tra quyền
+## Do Not Confuse Business Rules with Authorization Checks
 
-Phân quyền và quy tắc nghiệp vụ có thể phối hợp trong một use case nhưng cần được nhận diện rõ:
+Authorization and business rules may cooperate within a use case, yet they must be clearly distinguished:
 
-- **Authentication:** xác định người gửi request là ai.
-- **Authorization:** xác định người đó có quyền truy cập endpoint hoặc tài nguyên không.
-- **Business rule:** xác định hành động có hợp lệ theo trạng thái và chính sách miền không.
+- **Authentication:** determines who sent the request.
+- **Authorization:** determines whether that principal has permission to access the endpoint or resource.
+- **Business rule:** determines whether the action is valid according to domain state and policies.
 
-Ví dụ, người dùng đã đăng nhập có thể có quyền mở trang công việc nhưng không có quyền giao việc. Một trưởng nhóm có quyền giao việc vẫn không thể giao một công việc cho thành viên không thuộc dự án. Quyền quản lý có thể được kiểm tra trong security layer hoặc policy; điều kiện thành viên dự án là quy tắc nghiệp vụ.
+For example, a logged-in user may have permission to open the tasks page without having permission to assign tasks. A team lead authorized to assign tasks still cannot assign a task to someone who is not a project member. Manager permissions may be checked in the security layer or policy; project membership is a business rule.
 
-Không tin `userId`, `role`, `isAdmin` hoặc `ownerId` do client gửi lên. Lấy danh tính từ ngữ cảnh đã xác thực, tải tài nguyên từ nguồn tin cậy và kiểm tra quyền phía máy chủ. Ẩn nút trên View chỉ là hỗ trợ trải nghiệm, không thay thế kiểm tra ở endpoint và dịch vụ.
+Do not trust `userId`, `role`, `isAdmin`, or `ownerId` sent by the client. Obtain identity from the authenticated context, load resources from trusted sources, and verify permissions server-side. Hiding buttons in the View is only a UX aid, never a substitute for endpoint and service checks.
 
-## Kiểm thử quy tắc ở đúng ranh giới
+## Testing Rules at the Right Boundary
 
-Khi quy tắc được đặt đúng chỗ, có thể kiểm thử độc lập mà không cần khởi chạy toàn bộ ứng dụng MVC.
+When rules are placed in the right layer, they can be tested independently without booting the entire MVC application.
 
-### Kiểm thử entity và value object
+### Testing Entities and Value Objects
 
-Kiểm tra bất biến và chuyển trạng thái:
+Verify invariants and state transitions:
 
-- tiêu đề rỗng bị từ chối khi tạo;
-- công việc đang thực hiện có thể hoàn thành;
-- công việc đang mở không thể hoàn thành nếu quy tắc yêu cầu phải bắt đầu trước;
-- công việc đã hủy không thể đổi tên;
-- value object từ chối giá trị nằm ngoài miền hợp lệ.
+- blank title is rejected on creation;
+- task in progress can be completed;
+- open task cannot be completed if rules require starting first;
+- cancelled task cannot be renamed;
+- value object rejects values outside its valid domain.
 
 ```java
 class TaskTest {
     @Test
     void completesTaskInProgress() {
-        Task task = new Task(new TaskId(42L), "Viết tài liệu");
+        Task task = new Task(new TaskId(42L), "Write documentation");
         task.start();
 
         task.complete();
@@ -304,57 +304,57 @@ class TaskTest {
 
     @Test
     void rejectsCompletionWhenTaskIsOpen() {
-        Task task = new Task(new TaskId(42L), "Viết tài liệu");
+        Task task = new Task(new TaskId(42L), "Write documentation");
 
         assertThrows(TaskRuleViolation.class, task::complete);
     }
 }
 ```
 
-Đoạn kiểm thử giả định `TaskRuleViolation`, `TaskId` và các import JUnit tương ứng đã được định nghĩa. Nó gọi trực tiếp Model, không cần Controller, HTTP hay database.
+This test assumes `TaskRuleViolation`, `TaskId`, and JUnit imports are defined. It calls the Model directly without needing a Controller, HTTP, or a database.
 
-### Kiểm thử domain service
+### Testing Domain Services
 
-Với policy phân công, cung cấp các đối tượng hoặc dữ kiện đại diện cho từng tình huống:
+For the assignment policy, supply objects or facts representing each scenario:
 
-| Dữ kiện | Kết quả mong đợi |
+| Facts | Expected Result |
 |---|---|
-| Dự án hoạt động, người dùng là thành viên, có kỹ năng và còn hạn mức | Cho phép phân công |
-| Dự án đã đóng | Từ chối |
-| Người được giao không thuộc dự án | Từ chối |
-| Thiếu kỹ năng bắt buộc | Từ chối |
-| Đã đạt giới hạn công việc | Từ chối |
+| Active project, user is a member, has skill, and under task limit | Allow assignment |
+| Project is closed | Reject |
+| Assignee is not a project member | Reject |
+| Missing required skill | Reject |
+| Task limit reached | Reject |
 
-Kiểm thử policy nên tập trung vào quyết định theo dữ kiện. Không cần mock HTTP request hoặc template vì chúng không liên quan đến quy tắc.
+Policy tests should focus on decisions based on facts. There is no need to mock HTTP requests or templates since they are unrelated to the rules.
 
-### Kiểm thử application service
+### Testing Application Services
 
-Kiểm tra dịch vụ tải đúng đối tượng, kiểm tra quyền, gọi policy, gọi hành vi Model và lưu khi thành công. Với trường hợp policy từ chối, xác minh repository không lưu thay đổi. Với trường hợp không tìm thấy tài nguyên, xác minh use case trả lỗi phù hợp.
+Verify that the service loads the right objects, checks permissions, calls policy, invokes Model behavior, and saves on success. When policy rejects, verify the repository does not persist changes. When a resource is missing, verify the use case returns an appropriate error.
 
-### Kiểm thử tích hợp và đồng thời
+### Integration and Concurrency Testing
 
-Một số quy tắc phụ thuộc truy vấn và transaction nên cần kiểm thử với repository/database thật hoặc môi trường thử nghiệm tương đương. Với hạn mức hoặc đặt chỗ, tạo hai request cạnh tranh và xác minh hệ thống không thể ghi cả hai khi điều đó vi phạm quy tắc. Unit test của policy không thể chứng minh cơ chế khóa hay constraint hoạt động đúng.
+Some rules depend on queries and transactions, so they require testing against a real repository/database or equivalent test environment. For quotas or bookings, issue two competing requests and verify the system cannot commit both when doing so violates the rule. Policy unit tests alone cannot prove locking or constraints work properly.
 
-## Những cách đặt quy tắc dễ gây lỗi
+## Rule-Placement Anti-Patterns
 
-- **Chỉ kiểm tra trong Controller:** endpoint khác hoặc tác vụ nền có thể bỏ qua quy tắc. Chuyển bất biến về Model hoặc dịch vụ nghiệp vụ dùng chung.
-- **Chỉ kiểm tra trong View hoặc JavaScript:** client có thể bỏ qua giao diện. Kiểm tra lại ở phía máy chủ.
-- **Đưa mọi quy tắc vào một service lớn:** service khó hiểu và khó kiểm thử. Tách hành vi thuộc entity, policy liên quan nhiều đối tượng và điều phối use case.
-- **Entity chỉ có getter/setter:** mọi nơi có thể sửa trạng thái tùy ý. Dùng phương thức hành vi có tên nghiệp vụ và hạn chế setter công khai.
-- **Domain service biết HTTP hoặc ORM:** quy tắc bị gắn với framework. Truyền kiểu miền và dữ kiện cần thiết qua hợp đồng rõ ràng.
-- **Lặp cùng quy tắc ở nhiều endpoint:** các bản sao dễ lệch nhau. Dùng Model/policy làm nguồn quyết định chung; validation ở Controller chỉ hỗ trợ phản hồi sớm.
-- **Kiểm tra trạng thái rồi ghi mà không bảo vệ đồng thời:** hai request có thể cùng vượt qua kiểm tra cũ. Dùng transaction, version hoặc constraint phù hợp.
-- **Dùng exception cho mọi lỗi đầu vào:** lỗi parse và validation thông thường nên được biểu diễn qua cơ chế binding/validation; exception nghiệp vụ nên diễn đạt việc hành động không hợp lệ theo miền.
+- **Checking only in the Controller:** other endpoints or background jobs can bypass rules. Move invariants to the Model or shared business services.
+- **Checking only in the View or JavaScript:** clients can bypass the UI. Always re-check on the server.
+- **Putting all rules in one giant service:** the service becomes hard to understand and test. Separate entity behaviors, cross-object policies, and use-case orchestration.
+- **Entities with only getters/setters:** anywhere can mutate state arbitrarily. Use domain-named behavior methods and limit public setters.
+- **Domain services knowing about HTTP or ORM:** rules become coupled to frameworks. Pass domain types and required facts through clean contracts.
+- **Duplicating the same rule across multiple endpoints:** copies easily drift out of sync. Use Model/policy as the single source of decision; Controller validation only supports early feedback.
+- **Check-then-write without concurrency protection:** two concurrent requests can both pass stale checks. Use transactions, versioning, or proper constraints.
+- **Using exceptions for all input errors:** ordinary parsing and validation errors should be represented via binding/validation mechanisms; business exceptions should express domain-invalid actions.
 
-## Cách quyết định đặt quy tắc ở đâu
+## How to Decide Where a Rule Belongs
 
-Khi gặp một điều kiện mới, hãy lần lượt tự hỏi:
+When encountering a new condition, ask in order:
 
-1. Điều kiện chỉ phụ thuộc dữ liệu của một đối tượng hay trạng thái của chính nó? Nếu có, đặt hành vi và bất biến trong entity hoặc value object.
-2. Điều kiện phối hợp nhiều khái niệm miền nhưng không thuộc tự nhiên một entity? Cân nhắc domain service hoặc policy.
-3. Điều kiện yêu cầu tải dữ liệu, phối hợp nhiều repository, quản lý transaction hoặc gọi hệ thống ngoài? Đặt trình tự use case trong application service.
-4. Điều kiện chỉ mô tả request có đúng kiểu, định dạng và giới hạn không? Đặt ở request DTO, binder hoặc validation tại ranh giới Controller.
-5. Điều kiện có phụ thuộc danh tính và quyền truy cập không? Kiểm tra ở security layer và chính sách phía máy chủ.
-6. Nhiều request đồng thời có thể làm điều kiện thay đổi giữa lúc kiểm tra và lúc ghi không? Bổ sung cơ chế bảo vệ transaction hoặc cập nhật nguyên tử.
+1. Does the condition depend only on one object's data or its own state? If yes, place behavior and invariants inside the entity or value object.
+2. Does the condition coordinate multiple domain concepts without naturally belonging to one entity? Consider a domain service or policy.
+3. Does the condition require loading data, coordinating repositories, managing transactions, or calling external systems? Place the use-case sequence in an application service.
+4. Does the condition only describe whether the request has valid types, formats, and bounds? Place it in the request DTO, binder, or validation at the Controller boundary.
+5. Does the condition depend on identity and access permissions? Check it in the security layer and server-side policies.
+6. Could concurrent requests alter the condition between check and write? Add transaction protection or atomic updates.
 
-Trong MVC, Controller nhận request và điều phối, nhưng Model hoặc dịch vụ nghiệp vụ phải là nơi bảo vệ quyết định quan trọng của miền. Entity giữ bất biến của chính nó; domain service diễn đạt chính sách liên quan nhiều đối tượng; application service tổ chức use case và transaction. Cách phân chia này giúp mọi kênh tương tác tuân theo cùng quy tắc và làm cho nghiệp vụ có thể kiểm thử độc lập với giao diện web.
+In MVC, the Controller receives requests and coordinates, while the Model or business services must protect key domain decisions. Entities guard their own invariants; domain services express policies spanning multiple objects; application services orchestrate use cases and transactions. This division ensures all interaction channels obey the same rules and keeps business logic testable independently of the web UI.

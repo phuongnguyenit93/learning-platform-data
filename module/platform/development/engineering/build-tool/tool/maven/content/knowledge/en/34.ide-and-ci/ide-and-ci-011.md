@@ -1,43 +1,43 @@
-# Kiểm chứng trên nhiều phiên bản JDK bằng cấu hình tường minh trong Maven, IDE và CI
+# Verifying Across Multiple JDK Versions Using Explicit Configuration in Maven, IDE, and CI
 
-## 1. Mục tiêu: chứng minh tương thích, không chỉ đổi nhãn “Java 17”
+## 1. Goal: Prove Compatibility, Not Just Swap a "Java 17" Label
 
-Một dự án Java có thể cần **biên dịch cho Java 17**, chạy trên **JDK 17 và JDK 21**, và được kiểm tra nhất quán trên laptop, IDE và CI. Nếu chỉ đặt một dòng `<java.version>17</java.version>` hoặc chọn “Java 17” trong giao diện IDE, chưa đủ để chứng minh điều này.
+A Java project may need to **compile for Java 17**, run on both **JDK 17 and JDK 21**, and be verified consistently across laptops, IDEs, and CI. Simply adding a `<java.version>17</java.version>` line or picking "Java 17" in an IDE dialog is not enough to prove this.
 
-Các câu hỏi phải trả lời riêng:
+Separate questions that must be answered individually:
 
-1. **JDK nào chạy chính Maven?** Xem `mvn -version`, không chỉ `java -version`.
-2. **JDK nào thực thi `javac` cho source/test?** Mặc định thường là JDK của Maven, nhưng Maven Toolchains/Compiler Plugin có thể chọn JDK khác.
-3. **Bytecode/API target nào được phép?** Dùng `maven.compiler.release`, không suy ra từ JDK đang chạy.
-4. **JVM nào thực sự chạy JUnit tests?** Surefire/Failsafe có thể fork một JVM khác hoặc dùng toolchain riêng.
-5. **JRE/JDK nào chạy artifact trong thực tế?** CI build pass trên JDK 21 không đủ chứng minh app vẫn chạy trên JDK 17.
-6. **Mỗi bản JDK có thực sự có một lượt verify độc lập?** Dùng CI matrix, log toolchain, test assertion và tình trạng job tách biệt.
+1. **Which JDK runs Maven itself?** Check `mvn -version`, not only `java -version`.
+2. **Which JDK executes `javac` for sources/tests?** Usually Maven's JDK by default, though Maven Toolchains/Compiler Plugin can select another.
+3. **Which bytecode/API target is permitted?** Set `maven.compiler.release`; never infer it from the running JDK.
+4. **Which JVM actually runs the JUnit tests?** Surefire/Failsafe may fork another JVM or use a dedicated toolchain.
+5. **Which JRE/JDK runs the artifact in practice?** A CI build passing on JDK 21 does not prove the app runs on JDK 17.
+6. **Does each JDK actually get an independent verification pass?** Use a CI matrix, toolchain logs, test assertions, and separate job statuses.
 
-Kết quả mong muốn: một **hợp đồng tương thích được viết rõ** và kiểm thử được:
+Desired outcome: an **explicitly written** and testable compatibility contract:
 
-> Mã nguồn và API Java tối thiểu là **17**. Cùng một project được build và chạy JUnit tests riêng trên **JDK 17 và JDK 21**. Đầu ra Java của ứng dụng ổn định. Nếu sai JDK trong bất kỳ matrix job nào, job phải fail thay vì được tính là đã kiểm thử phiên bản đó.
+> Minimum Java source and API baseline is **17**. The exact same project is built and runs JUnit tests separately on **JDK 17 and JDK 21**. Application stdout is stable. If the wrong JDK runs in any matrix cell, the job must fail rather than counting as tested on that version.
 
-Bài tập dùng **Maven 3.9+, Java 17+, Maven Compiler Plugin 3.15.0, Maven Surefire Plugin 3.5.2 và JUnit Jupiter 5.11.4**. Các phiên bản plugin trong demo được pin cụ thể để tránh thay đổi implicit defaults. Khi đưa vào dự án thật cần đối chiếu các phiên bản được tổ chức chấp thuận.
+This lab uses **Maven 3.9+, Java 17+, Maven Compiler Plugin 3.15.0, Maven Surefire Plugin 3.5.2, and JUnit Jupiter 5.11.4**. Plugin versions in the demo are pinned explicitly to avoid shifting implicit defaults. Before adopting in a real project, check versions approved by your organization.
 
-## 2. Năm lớp phiên bản Java thường bị trộn lẫn
+## 2. Five Java Version Layers Often Confused
 
-| Lớp | Cấu hình/quan sát | Tác động |
+| Layer | Configuration / observation | Effect |
 | --- | --- | --- |
-| Maven runtime JDK | `JAVA_HOME`, `PATH`, `mvn -version`, IDE Maven runner JRE | Java chạy chính Maven và plugins không dùng toolchain |
-| Compiler JDK | Maven Compiler Plugin, Toolchains Plugin, `javac -version` | Trình biên dịch Java thực sự được gọi |
-| Source/API/bytecode baseline | `<maven.compiler.release>17</maven.compiler.release>` | Cú pháp Java, Java SE APIs và classfile target được phép |
-| Test JVM | Surefire/Failsafe fork, `jdkToolchain`, `jvm` | JVM thực hiện unit/integration tests |
-| Production runtime | Image/container/JRE/JDK khi deploy | JVM thực tế tải classes và thực thi ứng dụng |
+| Maven runtime JDK | `JAVA_HOME`, `PATH`, `mvn -version`, IDE Maven runner JRE | Java running Maven itself and non-toolchain plugins |
+| Compiler JDK | Maven Compiler Plugin, Toolchains Plugin, `javac -version` | The Java compiler actually invoked |
+| Source/API/bytecode baseline | `<maven.compiler.release>17</maven.compiler.release>` | Permitted Java syntax, Java SE APIs, and classfile target |
+| Test JVM | Surefire/Failsafe fork, `jdkToolchain`, `jvm` | JVM executing unit/integration tests |
+| Production runtime | Deploy image/container/JRE/JDK | JVM actually loading classes and running the app |
 
-Đặt `maven.compiler.release=17` trên JDK 21 thường tạo bytecode **major version 61** phù hợp Java 17 và chặn dùng Java SE APIs xuất hiện muộn hơn Java 17. Nhưng nó **không tự chạy các tests trên JDK 17**. Nếu Surefire tests chỉ chạy trên JDK 21, lỗi chỉ xuất hiện trên JVM 17 vẫn có thể lọt qua.
+Setting `maven.compiler.release=17` on JDK 21 generates **major version 61** bytecode targeting Java 17 and blocks Java SE APIs introduced after Java 17. However, it **does not automatically run tests on JDK 17**. If Surefire only runs on JDK 21, bugs specific to JVM 17 can still slip through.
 
-Ngược lại, dùng JDK 17 để biên dịch một project có `<maven.compiler.release>21</maven.compiler.release>` **không hoạt động**: compiler JDK 17 không biết phát hành Java 21. Một compiler mới hơn có thể target một số release cũ; compiler cũ không thể target release tương lai.
+Conversely, trying to use JDK 17 to compile a project with `<maven.compiler.release>21</maven.compiler.release>` **does not work**: the JDK 17 compiler knows nothing about Java 21. A newer compiler can target older releases; an older compiler cannot target future releases.
 
-## 3. Vì sao nên dùng `--release`, không chỉ `-source` và `-target`?
+## 3. Why Use `--release` Instead of Only `-source` and `-target`?
 
-Xét một project tuyên bố tương thích Java 17 nhưng developer build bằng JDK 21.
+Consider a project claiming Java 17 compatibility while a developer builds on JDK 21.
 
-Cấu hình yếu:
+Weak configuration:
 
 ~~~xml
 <properties>
@@ -46,9 +46,9 @@ Cấu hình yếu:
 </properties>
 ~~~
 
-Cấu hình này chủ yếu đặt source syntax và classfile target. Nó **không đầy đủ như `--release`** để ràng buộc tập API của Java SE version cũ khi compiler chạy trên JDK mới hơn.
+This mainly sets source syntax and classfile target version. It is **incomplete compared to `--release`** for constraining the Java SE API surface to the older version when compiling on a newer JDK.
 
-Cấu hình khuyến nghị cho ví dụ:
+Recommended configuration for the example:
 
 ~~~xml
 <properties>
@@ -56,31 +56,31 @@ Cấu hình khuyến nghị cho ví dụ:
 </properties>
 ~~~
 
-Trên JDK 17 hoặc 21, Maven Compiler Plugin sử dụng cơ chế `javac --release 17`. Compiler kiểm đồng thời:
+On JDK 17 or 21, Maven Compiler Plugin passes `javac --release 17`. The compiler simultaneously checks:
 
-- Java language features của release 17.
-- Public Java SE APIs khả dụng trong release 17.
-- Bytecode/classfile version tương ứng release 17.
+- Java language features of release 17.
+- Public Java SE APIs available in release 17.
+- Bytecode/classfile version matching release 17.
 
-Ví dụ source sử dụng một JDK 21 API không có ở Java 17 sẽ bị compiler từ chối dù build đang chạy trên JDK 21. Đây là kiểm tra sớm cực kỳ giá trị cho thư viện phát hành tương thích ngược.
+For instance, source code calling a JDK 21 API absent in Java 17 is rejected by the compiler even when building on JDK 21. This early check is hugely valuable for backward-compatible libraries.
 
-**Giới hạn:** `--release 17` chỉ ràng buộc Java platform APIs theo hỗ trợ của `javac`; nó **không đảm bảo** toàn bộ dependencies bên ngoài tương thích Java 17, không kiểm hành vi khác nhau giữa vendors, không thử runtime code paths và không giải quyết native libraries. Vì vậy vẫn cần chạy tests thật trên JDK tối thiểu.
+**Limitation:** `--release 17` only constrains Java platform APIs supported by `javac`; it **does not guarantee** external dependencies are Java 17-compatible, does not test vendor differences, does not exercise runtime code paths, and does not cover native libraries. Real tests on the minimum JDK remain mandatory.
 
-### 3.1. Source, target và release khác version của Maven project
+### 3.1. Source, Target, and Release Differ from the Maven Project Version
 
 ~~~text
-project.version       = 1.0.0       -> phiên bản artifact
-maven.compiler.release = 17         -> Java baseline
-Maven runtime JDK      = 21         -> JVM chạy Maven
-Surefire test JVM      = 21         -> JVM chạy tests
-production JVM         = 17 hoặc 21 -> mục tiêu kiểm chứng
+project.version        = 1.0.0       -> artifact version
+maven.compiler.release = 17          -> Java baseline
+Maven runtime JDK      = 21          -> JVM running Maven
+Surefire test JVM      = 21          -> JVM running tests
+production JVM         = 17 or 21    -> verification target
 ~~~
 
-Đừng đặt `<version>17</version>` ở root project rồi coi đó là cấu hình Java target. Maven GAV version có ý nghĩa riêng.
+Never put `<version>17</version>` on the root project thinking it sets the Java target. Maven GAV version means something completely different.
 
-## 4. Kiểm tra JDK đang hoạt động trước khi sửa POM
+## 4. Checking the Active JDK Before Editing the POM
 
-Trên POSIX shell:
+On POSIX shells:
 
 ~~~bash
 java -version
@@ -89,7 +89,7 @@ mvn -version
 echo "$JAVA_HOME"
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 java -version
@@ -100,43 +100,43 @@ Get-Command java
 Get-Command javac
 ~~~
 
-**`mvn -version` đặc biệt quan trọng.** Nó báo Java version và Java home mà Maven launcher đang dùng. `java -version` chỉ cho biết executable `java` resolve được từ shell ở thời điểm đó. Hai thông tin có thể khác khi `JAVA_HOME`, `PATH`, Maven launcher hoặc IDE runner configuration không đồng bộ.
+**`mvn -version` is especially important.** It reports the Java version and Java home actually used by the Maven launcher. `java -version` only reports the `java` executable resolved by the shell right then. The two can diverge whenever `JAVA_HOME`, `PATH`, the Maven launcher, or IDE runner settings are out of sync.
 
-Phân biệt:
+Distinguish:
 
 ~~~text
-java -version          -> Java executable trên PATH
-javac -version         -> Java compiler executable trên PATH
-mvn -version           -> Java runtime dùng cho Maven process
-Surefire test log/test -> JVM thật sự chạy tests
-Toolchains log         -> JDK được Maven plugins chọn
+java -version          -> Java executable on PATH
+javac -version         -> Java compiler executable on PATH
+mvn -version           -> Java runtime used by the Maven process
+Surefire test log/test -> JVM actually executing tests
+Toolchains log         -> JDK chosen by Maven plugins
 ~~~
 
-**`java -version` không chứng minh Compiler Plugin hoặc Surefire đang dùng cùng JDK** nếu Maven Toolchains được cấu hình. Cũng không dùng `System.getProperty("java.version")` trong một app chạy bằng `exec:java` rồi coi nó luôn đại diện cho JVM của Surefire: Exec Plugin có cơ chế thực thi khác, trong khi Surefire có JVM fork riêng.
+**`java -version` does not prove the Compiler Plugin or Surefire uses the same JDK** if Maven Toolchains are configured. Nor should you inspect `System.getProperty("java.version")` inside an app launched via `exec:java` and assume it represents Surefire's JVM: Exec Plugin has a different execution model, while Surefire uses its own forked JVM.
 
-### 4.1. JDK khác JRE
+### 4.1. JDK vs. JRE
 
-Một JRE/runtime chỉ có thành phần chạy Java; để compile Java source thường cần một **JDK** với `javac` và công cụ phát triển. Trong CI matrix ta cài JDK rõ ràng, không chỉ JRE. `mvn -version` có thể hoạt động trên một runtime nhưng Maven Compiler Plugin lại không tìm được compiler nếu thiếu JDK/toolchain.
+A JRE/runtime provides only execution components; compiling Java sources normally requires a **JDK** with `javac` and development tools. In our CI matrix we explicitly install a JDK, not just a JRE. `mvn -version` may succeed on a JRE while Maven Compiler Plugin fails to find a compiler without a JDK/toolchain.
 
-## 5. Một cấu hình tường minh cần ghi ở đâu?
+## 5. Where Should Explicit Configuration Be Declared?
 
-| Nhu cầu | Nơi cấu hình | Không nên hiểu sai |
+| Need | Where to configure | Avoid misunderstanding |
 | --- | --- | --- |
-| Java baseline/API | `pom.xml`, `maven.compiler.release` | Không chọn JVM test |
-| Plugin versions | `pom.xml`, `<build><plugins>`/`pluginManagement` | Không tự cài JDK |
-| Maven runtime JDK trên CI | `actions/setup-java` hoặc CI image/environment | Không ép compiler/test dùng cùng JDK nếu toolchains override |
-| Compiler/test JDK khác Maven JVM | Toolchains Plugin và `toolchains.xml`/toolchain-aware plugins | Không phải mọi plugin đều toolchain-aware |
-| JDK của IDE | Project SDK, Maven runner JDK, test runner config | IDE editor không phải Maven CLI |
-| JDK thực tế trong test | JUnit assertion/log `Runtime.version().feature()` | `mvn -version` chỉ là một phần của bằng chứng |
-| Production JDK | Docker base image/runtime configuration | Build matrix không tự triển khai production |
+| Java baseline/API | `pom.xml`, `maven.compiler.release` | Does not choose test JVM |
+| Plugin versions | `pom.xml`, `<build><plugins>`/`pluginManagement` | Does not install JDK |
+| CI Maven runtime JDK | `actions/setup-java` or CI image/env | Does not force compiler/tests if toolchains override |
+| Compiler/test JDK distinct from Maven JVM | Toolchains Plugin and `toolchains.xml`/toolchain-aware plugins | Not all plugins are toolchain-aware |
+| IDE JDK | Project SDK, Maven runner JDK, test runner config | IDE editor is not Maven CLI |
+| Actual JDK in tests | JUnit assertion/log on `Runtime.version().feature()` | `mvn -version` is only partial evidence |
+| Production JDK | Docker base image / runtime config | Build matrix doesn't deploy production automatically |
 
-Cấu hình có thể tái hiện không phải là việc chọn một version ở **một** màn hình. Nó là chuỗi **hợp đồng POM + toolchain/environment + test evidence + CI status**.
+Reproducible configuration is not clicking a version in **one** dialog. It is the chain: **POM contract + toolchain/environment + test evidence + CI status**.
 
-## 6. Bài lab Java 17: project có thể chạy trên hai JDK
+## 6. Java 17 Lab: A Project Runnable on Two JDKs
 
-Ta xây một thư viện/ứng dụng nhỏ dùng **Java record**, được hỗ trợ từ Java 16 và nằm trong baseline Java 17. Application trả chuỗi ổn định `"Compatible: MAVEN=42"`. Test suite kiểm logic và **xác nhận JVM thực tế** qua `Runtime.version().feature()`.
+We build a small library/app using a **Java record** (available since Java 16 and part of the Java 17 baseline). The application returns the stable string `"Compatible: MAVEN=42"`. The test suite verifies logic and **checks the actual JVM** via `Runtime.version().feature()`.
 
-### 6.1. Cấu trúc project
+### 6.1. Project Structure
 
 ~~~text
 jdk-matrix-demo/
@@ -150,9 +150,9 @@ jdk-matrix-demo/
             └── CompatibilityServiceTest.java
 ~~~
 
-Không có cơ sở dữ liệu, network calls hoặc secret. Khi build, Maven có thể cần Internet hoặc internal repository mirror đã cấu hình để resolve JUnit/plugins.
+No database, network calls, or secrets. During build, Maven needs Internet access or a configured internal mirror to resolve JUnit and plugins.
 
-### 6.2. `pom.xml` hoàn chỉnh
+### 6.2. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -210,15 +210,15 @@ Không có cơ sở dữ liệu, network calls hoặc secret. Khi build, Maven c
 </project>
 ~~~
 
-**Mấu chốt:** Cùng một `pom.xml` được dùng trong cả hai jobs **Java 17 và Java 21**, với `maven.compiler.release=17` **không thay đổi** giữa các jobs. Nhờ vậy test matrix kiểm tương thích cho một baseline cố định, không tạo hai sản phẩm có target khác nhau rồi gộp kết quả.
+**Crux:** the exact same `pom.xml` runs in both **Java 17 and Java 21** jobs, with `maven.compiler.release=17` **unchanged** across jobs. That way the test matrix validates compatibility against a fixed baseline rather than building two different targets and merging the results.
 
-Surefire `forkCount=1` khởi chạy JVM riêng cho tests. Khi **không** cấu hình Maven Toolchains hoặc Surefire `jdkToolchain` riêng, JVM tests thông thường dùng Java từ môi trường Maven job đang chạy; assertion ở phần sau xác minh thực tế để tránh dựa vào giả định.
+Surefire `forkCount=1` spawns a separate JVM for tests. When **neither** Maven Toolchains nor Surefire `jdkToolchain` is configured, the test JVM typically inherits Java from the running Maven job's environment; the assertion below verifies this at runtime rather than assuming it.
 
-`junit-jupiter` có `test` scope, không đưa vào runtime dependencies của JAR ứng dụng. `maven-compiler-plugin` có version pin rõ; `maven-jar-plugin` tạo JAR thường, nhưng chưa cấu hình runnable JAR manifest.
+`junit-jupiter` is `test` scope, staying out of the application JAR's runtime dependencies. `maven-compiler-plugin` is explicitly pinned; `maven-jar-plugin` produces a plain JAR without a runnable JAR manifest configured.
 
 ### 6.3. `CompatibilityService.java`
 
-Tạo `src/main/java/com/example/jdkmatrix/CompatibilityService.java`:
+Create `src/main/java/com/example/jdkmatrix/CompatibilityService.java`:
 
 ~~~java
 package com.example.jdkmatrix;
@@ -259,25 +259,25 @@ public final class CompatibilityService {
 }
 ~~~
 
-Các API được dùng (`record`, `String.isBlank`, `String.strip`, `Locale.ROOT`) đều phù hợp Java 17. Việc không dùng `var` hay API riêng JDK 21 giúp ví dụ dễ đọc, nhưng **giới hạn thật vẫn do `--release 17` và runtime tests chứng minh**.
+All used APIs (`record`, `String.isBlank`, `String.strip`, `Locale.ROOT`) fit Java 17. Avoiding `var` or JDK 21-only APIs keeps the example clear, while the **real boundary is enforced by `--release 17` and runtime tests**.
 
-Lệnh chạy chương trình sau khi compile:
+Command to run the program after compiling:
 
 ~~~bash
 java -cp target/classes com.example.jdkmatrix.CompatibilityService
 ~~~
 
-**Stdout chính xác của application main** trên cả JDK 17 và JDK 21:
+**Exact stdout of application main** on both JDK 17 and JDK 21:
 
 ~~~text
 Compatible: MAVEN=42
 ~~~
 
-Đây là stdout của ứng dụng, không bao gồm Maven logs. Không chạy `java -jar target/jdk-matrix-demo-1.0.0.jar` và kỳ vọng chạy được, bởi POM chưa thêm `Main-Class` manifest.
+This is the application's stdout, excluding Maven logs. Do not run `java -jar target/jdk-matrix-demo-1.0.0.jar` expecting it to run, because the POM does not configure a `Main-Class` manifest.
 
 ### 6.4. `CompatibilityServiceTest.java`
 
-Tạo `src/test/java/com/example/jdkmatrix/CompatibilityServiceTest.java`:
+Create `src/test/java/com/example/jdkmatrix/CompatibilityServiceTest.java`:
 
 ~~~java
 package com.example.jdkmatrix;
@@ -332,20 +332,20 @@ class CompatibilityServiceTest {
 }
 ~~~
 
-Có **ba test methods**. Test cuối là phần đặc biệt của bài:
+There are **three test methods**. The final test is the centerpiece of this lesson:
 
-- `Runtime.version().feature()` đọc **JVM đang thực thi JUnit test**, không đọc Maven POM.
-- Khi chạy local không có `EXPECTED_JDK_FEATURE`, test vẫn đòi JVM >=17 và in giá trị thực.
-- Khi CI đặt `EXPECTED_JDK_FEATURE=17`, nếu Surefire JVM thực là 21, assertion fail.
-- Khi CI đặt `EXPECTED_JDK_FEATURE=21`, nếu Surefire JVM thực là 17, assertion fail.
-- `System.getenv` cần tên environment variable chính xác; đây không phải Maven property tự động.
-- Một `EXPECTED_JDK_FEATURE` sai định dạng (ví dụ `"21.x"`) sẽ khiến `parseInt` ném exception, đó cũng là CI config failure cần sửa thay vì silently bỏ qua.
+- `Runtime.version().feature()` reads the **JVM actually running the JUnit test**, not the Maven POM.
+- Locally without `EXPECTED_JDK_FEATURE`, the test still requires JVM >=17 and prints the actual feature version.
+- When CI sets `EXPECTED_JDK_FEATURE=17`, if Surefire actually runs on JVM 21, the assertion fails.
+- When CI sets `EXPECTED_JDK_FEATURE=21`, if Surefire actually runs on JVM 17, the assertion fails.
+- `System.getenv` requires the exact environment variable name; it is not an automatic Maven property.
+- A malformed `EXPECTED_JDK_FEATURE` (e.g., `"21.x"`) makes `parseInt` throw an exception, which is also a CI config failure to fix rather than silently ignoring.
 
-**Không viết assertion cố định `assertEquals(17, Runtime.version().feature())` cho tất cả jobs**, bởi như vậy sẽ chặn chính việc thử JDK 21. Expected value phải gắn với từng matrix cell được xác định trước.
+**Never hardcode `assertEquals(17, Runtime.version().feature())` across all jobs**, as that would break testing JDK 21. The expected value must track each specific matrix cell.
 
-### 6.5. Chạy tại local
+### 6.5. Running Locally
 
-Trong folder chứa `pom.xml`:
+In the directory containing `pom.xml`:
 
 ~~~bash
 mvn -version
@@ -355,50 +355,50 @@ mvn -B -ntp clean verify
 java -cp target/classes com.example.jdkmatrix.CompatibilityService
 ~~~
 
-Khi Maven/JDK được cấu hình đúng:
+When Maven and the JDK are configured properly:
 
-- `compile` và `testCompile` dùng Java release 17.
-- Surefire phát hiện class `CompatibilityServiceTest`.
-- Có ba JUnit 5 tests, tất cả pass.
-- Test runtime in `TEST_JDK_FEATURE=17` nếu JVM test thật là JDK 17, hoặc `TEST_JDK_FEATURE=21` nếu thật là JDK 21.
-- `target/jdk-matrix-demo-1.0.0.jar` được tạo.
-- `main` in `Compatible: MAVEN=42` như trên.
+- `compile` and `testCompile` target Java release 17.
+- Surefire discovers `CompatibilityServiceTest`.
+- All three JUnit 5 tests pass.
+- Test runtime prints `TEST_JDK_FEATURE=17` if the test JVM is JDK 17, or `TEST_JDK_FEATURE=21` if it is JDK 21.
+- `target/jdk-matrix-demo-1.0.0.jar` is produced.
+- `main` prints `Compatible: MAVEN=42` as shown.
 
-`-B` là batch mode, `-ntp` tắt progress của các lần transfer. Đây không phải cờ chọn Java version. **Lệnh Maven vẫn cần đúng `JAVA_HOME`/toolchain ở môi trường trước khi chạy**.
+`-B` is batch mode and `-ntp` suppresses transfer progress. Neither flag selects the Java version. **Maven still relies on the environment's `JAVA_HOME`/toolchain before execution.**
 
-### 6.6. Kiểm classfile target sau compile
+### 6.6. Checking the Classfile Target After Compilation
 
-JDK hỗ trợ `javap -verbose` để xem bytecode metadata:
+The JDK includes `javap -verbose` to inspect bytecode metadata:
 
 ~~~bash
 javap -verbose target/classes/com/example/jdkmatrix/CompatibilityService.class
 ~~~
 
-Trong output dài, tìm:
+In the verbose output, look for:
 
 ~~~text
 major version: 61
 ~~~
 
-**Major version 61 là Java 17 classfile**. Đây là expected result của `--release 17` cho class demo. JDK 21 tương ứng major version 65, nhưng không vì dùng JDK 21 để build mà class của project nhất thiết thành major 65.
+**Major version 61 is a Java 17 classfile.** This is the expected output of `--release 17` for the demo class. JDK 21 corresponds to major version 65, yet building on JDK 21 does not turn the project's classes into major 65.
 
-Trên POSIX, có thể lọc:
+On POSIX, filter with:
 
 ~~~bash
 javap -verbose target/classes/com/example/jdkmatrix/CompatibilityService.class | grep "major version"
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 javap -verbose target/classes/com/example/jdkmatrix/CompatibilityService.class | Select-String "major version"
 ~~~
 
-**Classfile major 61 không tự chứng minh runtime JDK 17 test pass**. Nó cho biết bytecode target; cần thực thi tests bằng JVM 17 riêng.
+**Classfile major 61 alone does not prove runtime JDK 17 tests pass.** It only verifies bytecode target; run tests on JVM 17 separately.
 
-## 7. CI matrix: hai JDK, hai lần kiểm chứng độc lập
+## 7. CI Matrix: Two JDKs, Two Independent Verifications
 
-GitHub Actions có thể tạo một job cho mỗi phiên bản JDK. Với môi trường hiện hành, `actions/setup-java@v6` hỗ trợ `distribution: temurin` và `java-version` rõ ràng. Ví dụ ở `.github/workflows/jdk-matrix.yml`:
+GitHub Actions can spawn a job per JDK version. In current environments, `actions/setup-java@v6` supports explicit `distribution: temurin` and `java-version`. Example `.github/workflows/jdk-matrix.yml`:
 
 ~~~yaml
 name: Maven JDK matrix
@@ -445,32 +445,32 @@ jobs:
         run: mvn -B -ntp clean verify
 ~~~
 
-**Đây là workflow hoàn chỉnh cho demo** trong một repo GitHub Actions thông thường, giả sử repository có POM và source ở root, runner dùng được actions versions và Maven cài sẵn, artifact repositories truy cập được.
+**This is a complete workflow for the demo** in a standard GitHub Actions repository, assuming the POM and sources are at the root, the runner supports the action versions and has Maven preinstalled, and artifact repositories are reachable.
 
-### 7.1. Tại sao cấu hình tường minh hơn một job chung?
+### 7.1. Why Is Explicit Configuration Better Than One Generic Job?
 
-- `matrix.java` có chính xác `'17'` và `'21'`.
-- `setup-java` cài/chọn đúng **Temurin JDK** trong từng job.
-- `JAVA_HOME`/`PATH` của job được thiết lập cho Maven launcher.
-- `java -version`, `javac -version`, `mvn -version` cung cấp evidence độc lập.
-- Test nhận `EXPECTED_JDK_FEATURE` theo matrix cell và assert đúng JVM thực tế.
-- Mỗi cell chạy `mvn clean verify` riêng; không tái sử dụng output `target` của cell khác.
-- `fail-fast: false` cho phép thu kết quả cả hai JDK ngay cả khi một job fail.
-- Branch protection có thể yêu cầu mọi matrix job cần thiết đều pass.
+- `matrix.java` explicitly enumerates `'17'` and `'21'`.
+- `setup-java` installs/selects the exact **Temurin JDK** per job.
+- `JAVA_HOME`/`PATH` are configured for the Maven launcher.
+- `java -version`, `javac -version`, and `mvn -version` provide independent evidence.
+- Tests receive `EXPECTED_JDK_FEATURE` for that matrix cell and assert the actual JVM.
+- Each cell runs `mvn clean verify` independently without reusing another cell's `target` outputs.
+- `fail-fast: false` collects results from both JDKs even if one fails.
+- Branch protection can require every mandatory matrix job to pass.
 
-Một matrix chỉ có job name “Java 21” mà không thiết lập Java trong job hoặc không assert JVM **không phải bằng chứng đủ mạnh**.
+A matrix job merely named "Java 21" without provisioning Java or asserting the JVM **is weak evidence**.
 
-### 7.2. Cập nhật action versions và pin SHA
+### 7.2. Action Versions and SHA Pinning
 
-`setup-java@v6` và `checkout@v7` là các major action tags dùng trong ví dụ theo tài liệu hiện hành. Tổ chức có supply-chain controls nghiêm ngặt nên **pin immutable commit SHA** của actions đã được approve và cập nhật qua automated dependency review, thay vì tin một tag động.
+`setup-java@v6` and `checkout@v7` are major tags used per current documentation. Organizations with strict supply-chain controls should **pin immutable commit SHAs** of approved actions and update them via automated dependency review rather than trusting moving tags.
 
-Self-hosted runner phải hỗ trợ Node runtime mà phiên bản action yêu cầu; `setup-java@v6` dùng runtime action mới. Nếu runner cũ không tương thích, cập nhật runner/pin strategy theo policy, **không thay bằng action cũ thiếu support một cách mù quáng**.
+Self-hosted runners must support the Node runtime required by the action version; `setup-java@v6` uses a newer action runtime. If an older runner is incompatible, upgrade the runner or adjust your pinning strategy per policy rather than **blindly downgrading to unsupported older actions**.
 
-### 7.3. Vì sao không dùng `java-version: latest`?
+### 7.3. Why Avoid `java-version: latest`?
 
-`latest` không tạo một matrix có mục tiêu kiểm chứng rõ ràng: nó thay đổi theo thời gian. Một job “latest” có thể hữu ích để **phát hiện tương thích tương lai**, nhưng không thay các jobs bắt buộc cho **minimum supported JDK 17** và JDK 21 đã công bố.
+`latest` fails to define an explicit verification target: it shifts over time. A `"latest"` job can be useful for **early future-compatibility detection**, yet it never replaces mandatory checks for **minimum supported JDK 17** and published JDK 21.
 
-Khi cần thêm JDK 25:
+When adding JDK 25:
 
 ~~~yaml
 strategy:
@@ -479,31 +479,31 @@ strategy:
     java: ['17', '21', '25']
 ~~~
 
-Đây là fragment thay cho phần `strategy` hiện tại, **không phải workflow thứ hai hoàn chỉnh**. Phải xác nhận dependencies/test tooling hỗ trợ JDK 25 và thời gian CI đủ. Có thể chạy JDK 25 ở lane advisory trước khi thành merge gate, rồi nâng policy sau khi ổn định.
+This snippet replaces the existing `strategy` block, **not the full workflow**. Confirm dependencies and test tooling support JDK 25 and CI capacity allows it. You can run JDK 25 in an advisory lane before promoting it to a required merge gate.
 
-### 7.4. Cache không phải bằng chứng đã test đủ
+### 7.4. Cache Is Not Proof of Sufficient Testing
 
-`cache: maven` làm Maven dependency cache nhanh hơn, không tự cache kết quả unit tests hay xác nhận runtime. Mỗi job vẫn phải chạy `verify`. Nếu nhìn thấy cache hit rồi skip tests, đó là vi phạm mục tiêu kiểm chứng.
+`cache: maven` speeds up Maven dependency downloads; it never caches unit test results or verifies runtime compatibility. Every job must still execute `verify`. Skipping tests simply because of a cache hit defeats verification.
 
-Nếu dùng Maven Wrapper đã commit, thay dòng:
+If using a committed Maven Wrapper, replace:
 
 ~~~yaml
 run: mvn -B -ntp clean verify
 ~~~
 
-bằng (trên Linux runner):
+with (on Linux runners):
 
 ~~~yaml
 run: ./mvnw -B -ntp clean verify
 ~~~
 
-**Chỉ dùng `./mvnw` nếu repository thật có Maven Wrapper files và quyền thực thi phù hợp.** Bài lab này không cung cấp wrapper sẵn; lệnh chạy chuẩn là `mvn`.
+**Use `./mvnw` only if the repository actually includes Maven Wrapper files with proper execute permissions.** This lab does not pre-include a wrapper, so the standard command is `mvn`.
 
-## 8. Local JDK matrix không có CI: dùng từng môi trường riêng
+## 8. Local JDK Matrix Without CI: Separate Environments
 
-Nếu cài cả JDK 17 và JDK 21 trên máy, có thể chạy lần lượt trong **hai terminal environments**. Cách đơn giản nhất là đặt `JAVA_HOME`, đặt đúng `bin` đầu `PATH`, kiểm `mvn -version`, rồi chạy `clean verify`.
+If both JDK 17 and JDK 21 are installed locally, run them sequentially in **two separate terminal environments**. Set `JAVA_HOME`, prepend its `bin` directory to `PATH`, verify `mvn -version`, and run `clean verify`.
 
-POSIX shell minh họa (đường dẫn phải thay bằng JDK cài thật):
+Illustrative POSIX shell (replace paths with your real JDK directories):
 
 ~~~bash
 export JAVA_HOME="/opt/jdks/temurin-17"
@@ -516,7 +516,7 @@ mvn -version
 mvn -B -ntp clean verify
 ~~~
 
-Để thử JDK 21, mở **terminal mới** hoặc thiết lập lại cả `JAVA_HOME` lẫn `PATH` một cách chắc chắn:
+To test JDK 21, open a **new terminal** or cleanly reset both `JAVA_HOME` and `PATH`:
 
 ~~~bash
 export JAVA_HOME="/opt/jdks/temurin-21"
@@ -529,11 +529,11 @@ mvn -version
 mvn -B -ntp clean verify
 ~~~
 
-Những đường dẫn `/opt/jdks/...` chỉ là **ví dụ**, không phải path JDK mặc định trên mọi máy. Đừng copy nguyên nếu chưa cài JDK tại đó.
+`/opt/jdks/...` paths are **examples only**, not default paths on every system. Do not copy them verbatim unless JDKs reside there.
 
-### 8.1. Trên Windows PowerShell
+### 8.1. On Windows PowerShell
 
-Với một JDK17 đã cài ở đường dẫn thực tế:
+With JDK 17 installed at an actual path:
 
 ~~~powershell
 $env:JAVA_HOME = "C:\jdks\temurin-17"
@@ -546,21 +546,21 @@ mvn -version
 mvn -B -ntp clean verify
 ~~~
 
-Để chạy JDK21, dùng **terminal mới**, thay `C:\jdks\temurin-21` và `EXPECTED_JDK_FEATURE="21"`; xác nhận `mvn -version` ngay trước build.
+To run JDK 21, open a **new terminal**, substitute `C:\jdks\temurin-21` and `EXPECTED_JDK_FEATURE="21"`, and confirm `mvn -version` right before building.
 
-Không sửa cấu hình Java hệ thống của mọi ứng dụng chỉ để thử một Maven build. Dùng terminal riêng, IDE runner configuration, CI matrix hoặc Maven Toolchains tùy nhu cầu.
+Do not alter system-wide Java settings for all applications just to test a Maven build. Use isolated terminals, IDE runner configs, a CI matrix, or Maven Toolchains as needed.
 
-### 8.2. `JAVA_HOME` và PATH có thể lệch nhau
+### 8.2. `JAVA_HOME` and `PATH` Can Disagree
 
-Nếu `JAVA_HOME` trỏ JDK17 nhưng `PATH` ưu tiên một JDK21 `java.exe`, `java -version` và Maven launcher có thể phản ánh JDK khác nhau. Trong Linux/macOS, shell có thể cache command path; trên Windows, thứ tự PATH/system launchers có thể gây bất ngờ.
+If `JAVA_HOME` points to JDK 17 while `PATH` resolves a JDK 21 `java.exe` first, `java -version` and the Maven launcher can reflect different JDKs. On Linux/macOS, shells can also cache command paths; on Windows, `PATH` ordering and system launchers can cause surprises.
 
-Bằng chứng tối thiểu là cả `java -version`, `javac -version`, `mvn -version` và output test `TEST_JDK_FEATURE=...`.
+Minimum evidence includes all four: `java -version`, `javac -version`, `mvn -version`, and test output `TEST_JDK_FEATURE=...`.
 
-## 9. Maven Toolchains: JDK dùng để compile có thể khác JDK chạy Maven
+## 9. Maven Toolchains: Compile JDK Can Differ from Maven Runtime JDK
 
-Maven Toolchains cho phép Maven chạy trên một JVM và những toolchain-aware plugins dùng **JDK được chỉ định riêng**.
+Maven Toolchains allows Maven to run on one JVM while toolchain-aware plugins use **explicitly selected JDKs**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Maven process: JDK 21
@@ -571,20 +571,20 @@ Maven process: JDK 21
   |
   +-- maven-surefire-plugin (aware): test JVM JDK 17
   |
-  +-- plugins không hỗ trợ toolchain: có thể tiếp tục trên Maven JVM 21
+  +-- non-toolchain-aware plugins: may continue running on Maven JVM 21
 ~~~
 
-Điểm quan trọng: toolchain **không đổi JVM đang chạy Maven**; nó là lựa chọn cho các tools/plugins có hỗ trợ. `mvn -version` vẫn có thể báo Java 21 dù Compiler/Surefire dùng JDK17.
+Key takeaway: a toolchain **does not change the JVM running Maven itself**; it supplies a selected JDK to supporting tools/plugins. `mvn -version` still reports Java 21 even while Compiler/Surefire use JDK 17.
 
-Maven Toolchains Plugin 3.3.0 có hai hướng:
-- `toolchains:toolchain` chọn từ `toolchains.xml` theo requirements.
-- `toolchains:select-jdk-toolchain` tự discovery JDKs theo cơ chế plugin và áp ràng buộc (có từ 3.2.0).
+Maven Toolchains Plugin 3.3.0 offers two approaches:
+- `toolchains:toolchain` selects from `toolchains.xml` matching declared requirements.
+- `toolchains:select-jdk-toolchain` auto-discovers installed JDKs and applies constraints (available since 3.2.0).
 
-Không mọi plugin đều dùng toolchain. Với plugin chạy Java trong Maven JVM hoặc fork process khác, phải kiểm tài liệu plugin đó.
+Not every plugin honors toolchains. For plugins running Java inside Maven's JVM or spawning custom processes, consult that plugin's documentation.
 
-## 10. `toolchains.xml` tường minh theo từng máy
+## 10. Machine-Explicit `toolchains.xml`
 
-Ví dụ `${user.home}/.m2/toolchains.xml` (Linux; **sửa `jdkHome` thành thư mục có thật**):
+Example `${user.home}/.m2/toolchains.xml` (Linux; **replace `jdkHome` with real paths**):
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -613,33 +613,33 @@ Ví dụ `${user.home}/.m2/toolchains.xml` (Linux; **sửa `jdkHome` thành thư
 </toolchains>
 ~~~
 
-`<provides>` là **metadata matching**, còn `<configuration><jdkHome>` là đường dẫn vật lý. Nếu `jdkHome` sai hoặc `bin/javac` không có, entry không tạo ra một JDK thật.
+`<provides>` is **matching metadata**, while `<configuration><jdkHome>` is the physical path. If `jdkHome` is wrong or `bin/javac` is missing, the entry does not create a valid JDK.
 
-**Không commit `toolchains.xml` chứa absolute paths riêng của một developer** như một file bắt buộc cho tất cả máy. Trong repository có thể ghi yêu cầu version/vendor; mỗi môi trường cung cấp path bằng settings/toolchain provisioning.
+**Never commit a `toolchains.xml` with a single developer's personal absolute paths** as a mandatory file for all machines. Repositories should declare version/vendor requirements while each environment provisions paths via local/CI toolchain setup.
 
-### 10.1. Dùng version range để không nhầm 17 với 17.0.x
+### 10.1. Use Version Ranges to Avoid Confusing `17` with `17.0.x`
 
-Trong `toolchains.xml`, metadata version có thể là `17`, `17.0.20` hoặc một dạng phiên bản đầy đủ. Khi toolchain requirement đặt một giá trị cụ thể `<version>17</version>`, matching có thể đòi **đúng chuỗi version** đã khai báo.
+In `toolchains.xml`, version metadata might say `17`, `17.0.20`, or a full version string. A requirement written as `<version>17</version>` may demand **an exact string match**.
 
-Để nhận cả Java 17.0.x, dùng range như:
+To match any Java 17.0.x release, use a range:
 
 ~~~xml
 <version>[17,18)</version>
 ~~~
 
-Đối với Java 21:
+For Java 21:
 
 ~~~xml
 <version>[21,22)</version>
 ~~~
 
-Đây là **mảnh yêu cầu selection**, không phải toàn bộ `toolchains.xml`. Theo tài liệu Maven, `actions/setup-java` có thể ghi metadata toolchain version bằng chính chuỗi input `17` hoặc `21`, còn discovery tool đôi khi dùng đầy đủ patch version. Range giúp tương thích hai kiểu khai báo này.
+These are **selection requirement snippets**, not a full `toolchains.xml`. Per Maven docs, `actions/setup-java` may write toolchain version metadata using the input string `17` or `21`, whereas discovery tools often record full patch versions. Version ranges match both conventions.
 
-**Vendor matching** là một ràng buộc khác và thường dùng exact string (không phải range); ví dụ `temurin` vs tên `java.vendor` do tool khác ghi có thể khác nhau. Nếu yêu cầu vendor mà không tìm thấy toolchain, kiểm metadata thực tế và policy trước khi nới rule.
+**Vendor matching** is another constraint and typically uses exact string matching (not ranges); e.g., `temurin` versus another tool's `java.vendor` string may not match. If a vendor constraint fails to match, inspect actual metadata and policy before relaxing the rule.
 
-## 11. Chọn JDK17 bằng Maven Toolchains Plugin 3.3.0
+## 11. Selecting JDK 17 with Maven Toolchains Plugin 3.3.0
 
-Nếu một build đang chạy Maven trên JDK21 nhưng muốn compiler và Surefire dùng JDK17, có thể thêm **fragment** sau vào `<build><plugins>` của POM:
+If Maven runs on JDK 21 yet you want the compiler and Surefire to use JDK 17, add this **fragment** under `<build><plugins>` in the POM:
 
 ~~~xml
 <plugin>
@@ -662,24 +662,24 @@ Nếu một build đang chạy Maven trên JDK21 nhưng muốn compiler và Sure
 </plugin>
 ~~~
 
-**Đây là POM fragment tùy chọn, không nằm trong POM demo phần 6.** `select-jdk-toolchain` chọn JDK đúng version constraint từ các JDK được discovery; `useJdk=Never` yêu cầu chọn toolchain thay vì chỉ dùng JVM hiện tại khi phù hợp. Nếu không phát hiện JDK17, build phải báo lỗi thay vì âm thầm chọn JDK21.
+**This is an optional POM fragment, not part of the section 6 demo POM.** `select-jdk-toolchain` picks a JDK matching the constraint from discovered JDKs; `useJdk=Never` requires selecting a toolchain rather than reusing the current Maven JVM even if it matches. If no JDK 17 is found, the build fails instead of silently running on JDK 21.
 
-Với cấu hình toolchain này, tests có thể **chạy trên JDK17 dù Maven process đang chạy trên JDK21**. Vì thế không dùng nó như giải pháp kiểm JDK21 runtime trong matrix JDK17/21 ở phần 7. Nếu muốn test JDK21 thực sự, phải bỏ/đổi toolchain hoặc cấu hình Surefire riêng.
+With this toolchain active, tests **run on JDK 17 even when Maven runs on JDK 21**. Therefore, do not leave it enabled if your matrix cell in section 7 intends to test JDK 21 runtime behavior—to test JDK 21 truly, remove/adjust the toolchain or configure Surefire specifically.
 
-### 11.1. Toolchain policy và CI matrix là hai mục tiêu khác nhau
+### 11.1. Toolchain Policy and CI Matrix Serve Different Goals
 
-- **Toolchain pin compile JDK17**: phục vụ reproducible compiler/tooling, không tự nói app chạy được trên JDK21.
-- **CI matrix test JDK17 và 21**: phục vụ compatibility, cần đảm bảo mỗi test JVM đúng matrix cell.
-- **`--release 17`**: phục vụ bytecode + Java API baseline.
+- **Toolchain pinning compile JDK 17:** ensures reproducible compiler/tooling, without proving the app runs on JDK 21.
+- **CI matrix testing JDK 17 and 21:** proves runtime compatibility, requiring each test JVM to match its matrix cell.
+- **`--release 17`:** enforces bytecode and Java API baseline.
 
-Ba cơ chế có thể dùng cùng nhau, nhưng phải xác định rõ **JDK compile và JDK tests**. Nếu vô tình “pin JDK17 cho toàn build” trong một matrix mà đặt tên JDK21, người đọc tưởng đã chạy tests trên JDK21 trong khi tất cả jobs đều thử JDK17.
+All three can work together when **compile JDK and test JDK** are explicitly accounted for. Accidentally "pinning JDK 17 for the whole build" inside a matrix job labeled JDK 21 misleads readers into thinking JDK 21 was tested when every job actually tested JDK 17.
 
-## 12. Compiler JDK17 nhưng Surefire test JVM21 trong một job
+## 12. Compile with JDK 17 While Testing with JVM 21 in One Job
 
-Một số trường hợp muốn **Maven chạy JDK21**, compiler dùng JDK17, còn tests dùng JDK21. Các plugin hỗ trợ JDK toolchains riêng:
+Sometimes you want **Maven running on JDK 21**, compiler using JDK 17, and tests running on JDK 21. Plugins support per-plugin JDK toolchains:
 
 ~~~xml
-<!-- Fragment đặt trong maven-compiler-plugin -->
+<!-- Fragment inside maven-compiler-plugin -->
 <configuration>
     <release>17</release>
     <jdkToolchain>
@@ -689,7 +689,7 @@ Một số trường hợp muốn **Maven chạy JDK21**, compiler dùng JDK17, 
 ~~~
 
 ~~~xml
-<!-- Fragment đặt trong maven-surefire-plugin -->
+<!-- Fragment inside maven-surefire-plugin -->
 <configuration>
     <forkCount>1</forkCount>
     <jdkToolchain>
@@ -698,82 +698,82 @@ Một số trường hợp muốn **Maven chạy JDK21**, compiler dùng JDK17, 
 </configuration>
 ~~~
 
-**Đây là hai fragments riêng cho hai plugins**, không phải một POM XML hoàn chỉnh. Khi dùng cần JDK17/JDK21 thực sự có trên máy và được Maven toolchains resolve. `jdkToolchain` của một plugin có thể override toolchain chung do Toolchains Plugin chọn.
+**These are two separate plugin configuration fragments**, not a full POM. Both JDK 17 and JDK 21 must exist on the machine and resolve via Maven toolchains. A plugin's `jdkToolchain` can override the shared toolchain chosen by Toolchains Plugin.
 
-Chế độ này hữu ích cho:
-- Kiểm compiler reproducibility trên JDK17.
-- Test runtime behavior trên JVM21.
-- Dự án cần chứng minh **bytecode 17 được JVM21 chạy**.
+This setup helps when:
+- Verifying compiler reproducibility on JDK 17.
+- Testing runtime behavior on JVM 21.
+- Proving **Java 17 bytecode executes properly on JVM 21**.
 
-Nhưng **vẫn phải có một job test trên JVM17** nếu Java17 là minimum supported runtime. Test chỉ trên JVM21 chưa đủ.
+Even then, **you still need a job testing on JVM 17** if Java 17 is the minimum supported runtime. Testing on JVM 21 alone is insufficient.
 
-### 12.1. Surefire `jvm` vs `jdkToolchain`
+### 12.1. Surefire `jvm` vs. `jdkToolchain`
 
-Surefire có option `jvm` để trỏ trực tiếp tới một Java executable. Cách đó dùng path máy cụ thể, khó tái hiện. `jdkToolchain` sử dụng matching metadata có thể tách khỏi absolute path, phù hợp môi trường nhiều JDK.
+Surefire's `jvm` parameter points directly to a Java executable path, which is machine-specific and hard to port. `jdkToolchain` matches metadata without hardcoding absolute paths, fitting multi-JDK environments well.
 
-Nếu cấu hình cả `jvm` và `jdkToolchain`, phải đọc precedence theo Surefire version; theo tài liệu hiện hành, `jvm` có thể thắng. Tránh cấu hình hai phương pháp tranh nhau khi không cần.
+If both `jvm` and `jdkToolchain` are configured, check precedence for your Surefire version; per current docs, `jvm` can take precedence. Avoid configuring competing mechanisms needlessly.
 
-## 13. JDK discovery và kiểm toolchains
+## 13. JDK Discovery and Inspecting Toolchains
 
-Maven Toolchains Plugin có goals:
+Maven Toolchains Plugin provides:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-toolchains-plugin:3.3.0:display-discovered-jdk-toolchains
 ~~~
 
-Lệnh giúp xem các JDK plugin phát hiện theo cơ chế discovery. Nếu JDK bạn cài không hiện ra, kiểm JDK home, OS installation path, environment và cấu hình plugin.
+This lists JDKs detected by the plugin's discovery mechanism. If an installed JDK is missing, check its JDK home, OS installation paths, environment variables, and plugin configuration.
 
-Có thể tạo gợi ý toolchains XML từ JDK discovery:
+You can also generate a starting `toolchains.xml` from discovered JDKs:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-toolchains-plugin:3.3.0:generate-jdk-toolchains-xml
 ~~~
 
-**Không tự copy output không kiểm tra** vào `~/.m2/toolchains.xml`: xem lại các JDK paths, versions và vendor tokens được phát hiện. Với CI, `actions/setup-java@v6` có thể tạo Maven toolchains entries cho JDK đã cài, nên nhiều dự án không cần viết file từ đầu bằng tay.
+**Never copy the output blindly** into `~/.m2/toolchains.xml`: review the discovered JDK paths, versions, and vendor tokens first. In CI, `actions/setup-java@v6` can automatically populate Maven toolchain entries for installed JDKs so many projects need no hand-written file.
 
-Dù plugin có cơ chế discovery, môi trường build phải **thực sự cài JDK** trước. Toolchains không tải JDK theo ý nghĩa một package manager tự động; các `javaHome`/metadata chỉ trỏ vào installed toolchains.
+Even with discovery, the build environment must **actually have the JDKs installed** beforehand. Toolchains does not download JDKs like a package manager; `javaHome`/metadata simply points to installed toolchains.
 
-## 14. IDE: cửa sổ editor xanh không chứng minh CLI/CI xanh
+## 14. IDE: A Green Editor Does Not Prove CLI/CI Are Green
 
-Một IDE có thể cùng lúc dùng:
-- JDK cho chính IDE runtime.
-- Project SDK/JRE cho code model.
-- Java language level cho editor/inspections.
-- Maven importer JDK để tải model.
-- Maven runner JDK để chạy Maven goals.
-- JUnit run configuration JDK cho các tests chạy trực tiếp từ IDE.
-- Compiler JDK/toolchain do Maven POM quy định.
+An IDE can simultaneously use different JDKs for:
+- The IDE's own runtime.
+- Project SDK/JRE for the code model.
+- Java language level for editor inspections.
+- Maven importer JDK for loading the project model.
+- Maven runner JDK for running Maven goals.
+- JUnit run configuration JDK for tests launched directly from the IDE.
+- Compiler JDK/toolchain specified by the Maven POM.
 
-Nếu editor báo Java 17 nhưng Maven runner dùng Java 21, CI vẫn có thể fail trên Java17. Nếu IDE test launcher dùng Java17 nhưng Maven Surefire được cấu hình chạy bằng toolchain21, hai lần thử không tương đương.
+If the editor displays Java 17 while the Maven runner uses Java 21, CI can still fail on Java 17. If the IDE test launcher uses Java 17 while Maven Surefire uses toolchain 21, the two test runs are not equivalent.
 
 ### 14.1. IntelliJ IDEA
 
-Trong IntelliJ:
-1. Kiểm **Project SDK** và language level.
-2. Kiểm Maven **runner JRE/JDK** và Maven import/build settings.
-3. Kiểm project đang delegate build/test cho Maven hay dùng IntelliJ compiler/test runner.
-4. Kiểm **JUnit run configuration** dùng SDK nào.
-5. Chạy Maven goals `clean verify` từ Maven tool window hoặc terminal với đúng Maven runner.
-6. So log `mvn -version` và `TEST_JDK_FEATURE` trong Surefire reports.
+In IntelliJ:
+1. Check **Project SDK** and language level.
+2. Check Maven **runner JRE/JDK** and Maven import/build settings.
+3. Check whether builds/tests are delegated to Maven or handled by IntelliJ's native compiler/test runner.
+4. Check which SDK the **JUnit run configuration** uses.
+5. Run Maven `clean verify` from the Maven tool window or terminal with the right Maven runner.
+6. Compare `mvn -version` logs and `TEST_JDK_FEATURE` in Surefire reports.
 
-Tên menu có thể thay đổi giữa các phiên bản IntelliJ; mục tiêu là đối chiếu **runtime cho từng thao tác**, không nhớ một đường dẫn menu cố định.
+Menu names vary across IntelliJ versions; focus on verifying **the runtime for each action** rather than memorizing a rigid menu path.
 
-**Không sửa `maven.compiler.release` trong POM chỉ để làm editor hết gạch đỏ** nếu JDK SDK của IDE đang chọn sai. Sửa JDK installation/configuration tại IDE/máy, giữ baseline Java17 nếu đó là contract của project.
+**Never edit `maven.compiler.release` in the POM just to clear red squiggles in the editor** when the IDE's JDK SDK is wrong. Fix the JDK installation/configuration in the IDE/machine and preserve the project's Java 17 contract.
 
 ### 14.2. Eclipse / m2e
 
-Trong Eclipse, kiểm:
-- Installed JREs/JDKs và default JRE.
-- Project Java Build Path và compiler compliance level.
+In Eclipse, check:
+- Installed JREs/JDKs and the default JRE.
+- Project Java Build Path and compiler compliance level.
 - Maven run configuration JRE.
-- m2e project configuration từ `pom.xml`.
-- JUnit launch configuration khi dùng IDE runner.
+- m2e project configuration synced from `pom.xml`.
+- JUnit launch configuration when using the IDE runner.
 
-m2e và Maven CLI có thể dùng Java environments khác. Khi kết quả khác nhau, chạy `mvn -version` trong terminal có cùng environment và đọc plugin logs để xác định JVM nào thật sự được dùng.
+m2e and the Maven CLI can run on different Java environments. When outputs diverge, run `mvn -version` in a matching terminal environment and check plugin logs to identify which JVM actually ran.
 
 ### 14.3. Visual Studio Code Java
 
-VS Code Java extension có thể cấu hình installed JDK runtimes, ví dụ fragment `settings.json`:
+The VS Code Java extension configures installed JDK runtimes, e.g., `settings.json` fragment:
 
 ~~~json
 {
@@ -791,13 +791,13 @@ VS Code Java extension có thể cấu hình installed JDK runtimes, ví dụ fr
 }
 ~~~
 
-Đây là **mảnh cấu hình editor**, các paths phải tồn tại. Nó không tự bảo đảm integrated terminal gọi Maven với cùng `JAVA_HOME`; terminal environment và Maven launcher cần được kiểm riêng. Nếu đã có Maven Toolchains/CI, giữ cấu hình POM là nguồn quy định target release, không để editor override policy.
+This is an **editor configuration fragment** whose paths must exist locally. It does not guarantee the integrated terminal launches Maven with the same `JAVA_HOME`; verify the terminal environment and Maven launcher separately. When using Maven Toolchains/CI, keep the POM as the authority on target release rather than letting editor settings override policy.
 
-## 15. Tại sao Enforcer vẫn hữu ích?
+## 15. Why Is Enforcer Still Useful?
 
-Một POM có `<maven.compiler.release>17</maven.compiler.release>` không ngăn Maven launcher chạy trên JDK rất cũ trước khi Compiler Plugin báo lỗi. Dự án có thể thêm **Maven Enforcer Plugin** để fail sớm khi Maven/JDK baseline không đạt.
+Setting `<maven.compiler.release>17</maven.compiler.release>` in the POM does not stop Maven itself from starting on a very old JDK before the Compiler Plugin fails. Projects can add **Maven Enforcer Plugin** to fail fast if the Maven/JDK baseline is unmet.
 
-Fragment đặt trong `<build><plugins>`:
+Fragment under `<build><plugins>`:
 
 ~~~xml
 <plugin>
@@ -826,43 +826,43 @@ Fragment đặt trong `<build><plugins>`:
 </plugin>
 ~~~
 
-**Đây là tùy chọn bổ sung, không nằm trong POM lab**. Rule `requireJavaVersion` ở đây kiểm **JDK của Maven process**. Nó không tự chứng minh Surefire đang dùng JDK17/21, nhất là khi toolchain chọn JVM khác. Test assertion `Runtime.version().feature()` vẫn cần cho matrix.
+**This is an optional addition, not present in the lab POM.** `requireJavaVersion` here checks the **Maven process JDK**. It does not prove Surefire uses JDK 17/21, especially if a toolchain selects another JVM. The `Runtime.version().feature()` test assertion remains necessary for the matrix.
 
-`requireMavenVersion` giúp hạn chế Maven version quá cũ. Khi dự án dùng Maven Wrapper, nên pin Maven distribution và kiểm version trên CI. Rule Enforcer làm **fail fast** nhưng không tải JDK hoặc sửa PATH hộ developer.
+`requireMavenVersion` blocks outdated Maven versions. When using the Maven Wrapper, pin the Maven distribution and verify versions in CI. Enforcer **fails fast** without downloading JDKs or fixing `PATH` for developers.
 
-## 16. Không đổi `maven.compiler.release` theo từng matrix cell nếu đang test compatibility
+## 16. Never Change `maven.compiler.release` Per Matrix Cell When Testing Compatibility
 
-Một workflow dễ gây hiểu nhầm:
+A misleading workflow:
 
 ~~~yaml
-# PHẢN VÍ DỤ cho việc kiểm tương thích cùng một artifact baseline:
+# ANTI-PATTERN when verifying compatibility of a single baseline artifact:
 matrix:
   java: ['17', '21']
 ~~~
 
-và trong mỗi job lại chạy:
+and inside each job running:
 
 ~~~bash
 mvn -Dmaven.compiler.release=$JAVA_VERSION clean verify
 ~~~
 
-Khi đó job17 tạo Java17 bytecode, job21 tạo Java21 bytecode. Bạn đã thử **hai compiler targets khác nhau**; điều này không trả lời câu hỏi “một artifact baseline Java17 có chạy trên Java21 không?” theo cách kiểm soát chặt.
+Job 17 produces Java 17 bytecode, while Job 21 produces Java 21 bytecode. You tested **two different compiler targets**—which fails to answer "does our Java 17 baseline artifact run on Java 21?" in a controlled way.
 
-Cách đúng cho demo:
+The right approach for the demo:
 
 ~~~text
 Maven POM baseline: release 17
-JDK17 job: compile release17; tests JDK17
-JDK21 job: compile release17; tests JDK21
+JDK 17 job: compile release 17; test on JDK 17
+JDK 21 job: compile release 17; test on JDK 21
 ~~~
 
-Nếu muốn kiểm compiler output giống nhau tới từng byte, cần thêm reproducible-build comparison vì JDK compiler patch/vendor khác nhau có thể làm artifact bytes khác dù classfile target giống. **Matrix verify không tự chứng minh binary reproducibility tuyệt đối**.
+To check whether compiler outputs are byte-identical, add reproducible-build comparisons, since different JDK compiler patch/vendor versions can alter artifact bytes even for the same classfile target. **Matrix verification alone does not prove byte-level reproducibility.**
 
-Nếu dự án cố ý phát hành **multi-release JAR** hoặc các artifacts riêng theo JDK, đó là thiết kế khác: phải có packaging, classifiers, test matrix và versioning rõ ràng, không chỉ override `release` tùy hứng.
+If a project intentionally publishes a **multi-release JAR** or separate per-JDK artifacts, that is a different architecture requiring explicit packaging, classifiers, test matrices, and versioning—not ad hoc `release` overrides.
 
-## 17. Tác động của dependencies: baseline Java17 chưa đủ
+## 17. Impact of Dependencies: A Java 17 Baseline Alone Is Not Enough
 
-Một POM có Java release17 vẫn có thể kéo dependency mà class files được compile cho Java21. Lỗi có thể chỉ xảy ra khi class loader tải dependency:
+A POM with Java release 17 can still pull in a dependency whose class files were compiled for Java 21. The failure may surface only when the class loader loads that dependency:
 
 ~~~text
 java.lang.UnsupportedClassVersionError:
@@ -870,52 +870,52 @@ java.lang.UnsupportedClassVersionError:
   of the Java Runtime
 ~~~
 
-Vì vậy:
-1. Kiểm `mvn dependency:tree`.
-2. Xem Java compatibility notes của các third-party dependencies.
-3. **Chạy JVM17** trong CI matrix, không chỉ compile trên JDK21 với `--release 17`.
-4. Kiểm integration paths có tải các optional/transitive classes tương ứng.
-5. Với SDK khách hàng, smoke test public APIs thật.
-6. Theo dõi vendor/OS/architecture nếu thư viện dùng native components.
+Therefore:
+1. Inspect `mvn dependency:tree`.
+2. Check Java compatibility notes of third-party dependencies.
+3. **Run JVM 17** in the CI matrix, not just JDK 21 with `--release 17`.
+4. Exercise integration paths that load optional or transitive classes.
+5. For client SDKs, smoke-test real public APIs.
+6. Monitor vendor/OS/architecture if libraries include native components.
 
-Một library chỉ được load ở production code path ít gặp có thể chưa bị unit tests chạm tới. Khi đó matrix đơn thuần vẫn thiếu coverage; bổ sung integration/smoke tests theo risk.
+A library loaded only on an uncommon production code path might not be touched by unit tests. In that case, a matrix alone lacks coverage; add integration/smoke tests based on risk.
 
-### 17.1. Test APIs cũ và mới
+### 17.1. Testing Older and Newer Behavior
 
-`--release` ngăn dùng JDK API vượt baseline, nhưng nó **không mô phỏng mọi behavior của JDK cũ**. Ví dụ TLS defaults, timezone data, locale, garbage collector behavior, security providers, module encapsulation, reflection và network stack có thể khác giữa versions. Vì vậy tests chạy trên JDK17/21 cần bao gồm các areas rủi ro, không chỉ unit test tính toán.
+`--release` prevents using newer JDK APIs beyond the baseline, yet it **does not simulate older JDK runtime behavior**. TLS defaults, timezone data, locales, garbage collectors, security providers, module encapsulation, reflection, and networking stacks vary across versions. Tests running across JDK 17/21 should exercise risk areas, not just trivial math.
 
-## 18. Plugin compatibility cũng phải được kiểm
+## 18. Plugin Compatibility Must Also Be Checked
 
-Không phải plugin Maven nào cũng hỗ trợ mọi JDK/Maven version. Ví dụ:
-- Surefire/JUnit provider phải hỗ trợ JDK và test engine tương ứng.
-- JaCoCo instrumentation cần hỗ trợ classfile version mới.
-- Compiler Plugin cần version hỗ trợ `maven.compiler.release`.
-- Bytecode enhancement/proxy/serialization libraries có thể cần nâng version.
-- Maven plugin chạy trong Maven JVM có thể yêu cầu Java tối thiểu riêng.
+Not every Maven plugin supports every JDK/Maven version:
+- Surefire/JUnit providers must support the target JDK and test engine.
+- JaCoCo bytecode instrumentation must support newer classfile versions.
+- Compiler Plugin must support `maven.compiler.release`.
+- Bytecode enhancement, proxy, and serialization libraries may need upgrades.
+- Maven plugins executing inside Maven's JVM may require a newer minimum Java version.
 
-**Nếu job JDK21 fail vì Maven Plugin quá cũ**, đó vẫn là một kết quả CI quan trọng nhưng chưa chứng minh code application không tương thích. Phân loại lỗi toolchain/plugin trước khi sửa source.
+**If the JDK 21 job fails because a Maven plugin is too old**, that is still a vital CI signal, though it does not prove application code is incompatible. Separate toolchain/plugin failures before rewriting application code.
 
-Ở chiều ngược lại, **nâng plugin để JDK21 pass có thể phá Maven/JDK17 build** nếu plugin mới có runtime requirement cao. Pin versions và chạy lại toàn matrix khi thay đổi build tooling.
+Conversely, **bumping a plugin for JDK 21 can break the Maven/JDK 17 build** if the newer plugin requires a higher runtime baseline. Pin versions and re-run the entire matrix whenever changing build tooling.
 
-## 19. `mvn test`, `mvn verify` và unit/integration tests
+## 19. `mvn test`, `mvn verify`, and Unit vs. Integration Tests
 
-Trong POM lab, Surefire chạy JUnit unit tests tại phase `test`. `mvn verify` bao gồm các phase trước đó nên có unit tests; dự án thực còn có thể cấu hình Failsafe integration tests ở `integration-test`/`verify`.
+In the lab POM, Surefire runs JUnit unit tests during `test`. `mvn verify` encompasses earlier phases so it includes unit tests; real projects may also configure Failsafe integration tests at `integration-test`/`verify`.
 
-Cần ghi rõ matrix đang kiểm gì:
+Document clearly what the matrix actually tests:
 
-| Job | Unit tests | Integration tests | Cần bổ sung |
+| Job | Unit tests | Integration tests | What to add |
 | --- | --- | --- | --- |
-| JDK17 | Có theo POM demo | Không, chưa cấu hình | API/DB/framework smoke tests |
-| JDK21 | Có theo POM demo | Không, chưa cấu hình | API/DB/framework smoke tests |
-| JDK25 (tùy chọn) | Có sau mở matrix | Không mặc định | Review tools hỗ trợ JDK25 |
+| JDK 17 | Yes, per demo POM | No, not configured | API/DB/framework smoke tests |
+| JDK 21 | Yes, per demo POM | No, not configured | API/DB/framework smoke tests |
+| JDK 25 (optional) | Yes, once matrix expanded | Not by default | Review tool support for JDK 25 |
 
-`mvn verify` **không tự tạo integration tests**. Nếu dự án cần kiểm database, HTTP server hay native lib trên nhiều JDK, phải thêm Failsafe/IT config và hạ tầng tương ứng.
+`mvn verify` **does not invent integration tests**. If a project needs to test databases, HTTP servers, or native libs across JDKs, add Failsafe/IT configuration and supporting infrastructure.
 
-Trong CI release, không dùng `-DskipTests` hoặc `-Dmaven.test.skip=true` rồi kết luận “đã kiểm trên JDK17 và 21”.
+In release CI, never pass `-DskipTests` or `-Dmaven.test.skip=true` and claim "verified on JDK 17 and 21."
 
-## 20. Matrix theo Java distribution và OS
+## 20. Matrix by Java Distribution and OS
 
-Khi thư viện hỗ trợ nhiều vendor/OS, mở rộng matrix theo risk, ví dụ:
+When a library supports multiple vendors or OSes, expand the matrix based on risk, e.g.:
 
 ~~~yaml
 strategy:
@@ -926,13 +926,13 @@ strategy:
 runs-on: ${{ matrix.os }}
 ~~~
 
-**Đây là fragment cho một GitHub Actions job**, không thể chèn rời ngoài `jobs.<job>` mà chạy. Matrix trên tạo bốn tổ hợp khi cấu hình đúng trong job: 2 OS × 2 JDKs.
+**This is a fragment inside a GitHub Actions job**, and cannot run outside `jobs.<job>`. Properly placed, this creates four combinations: 2 OSes × 2 JDKs.
 
-Bạn cũng có thể mở thêm `distribution: ['temurin','zulu']` khi có lý do; phải kiểm hỗ trợ JDK/version/architecture và giới hạn CI cost. Không bắt mọi dự án nhỏ chạy mọi JDK × OS × vendor × architecture vô hạn. Bắt đầu với minimum supported JDK và runtime mục tiêu production, rồi mở rộng theo failure modes đã biết.
+You can also add `distribution: ['temurin','zulu']` when warranted; check JDK/version/architecture availability and CI cost limits. Don't force tiny projects to run every conceivable JDK × OS × vendor × architecture combination indefinitely. Start with the minimum supported JDK and production target runtime, expanding based on known failure modes.
 
-## 21. Kiểm báo cáo JUnit theo từng matrix cell
+## 21. Inspecting JUnit Reports Per Matrix Cell
 
-Surefire sinh báo cáo ở:
+Surefire writes reports to:
 
 ~~~text
 target/surefire-reports/
@@ -940,102 +940,102 @@ target/surefire-reports/
     TEST-com.example.jdkmatrix.CompatibilityServiceTest.xml
 ~~~
 
-Với demo kỳ vọng 3 test methods. Dấu hiệu tốt:
-- Job17: `mvn -version` báo JVM17 và JUnit in `TEST_JDK_FEATURE=17`.
-- Job21: `mvn -version` báo JVM21 và JUnit in `TEST_JDK_FEATURE=21`.
-- Mỗi job trả `BUILD SUCCESS`.
-- Không có tests skipped, fails hoặc errors ngoài policy.
-- `maven.compiler.release=17` ở cả hai jobs.
+The demo expects 3 test methods. Good signs:
+- Job 17: `mvn -version` reports JVM 17 and JUnit prints `TEST_JDK_FEATURE=17`.
+- Job 21: `mvn -version` reports JVM 21 and JUnit prints `TEST_JDK_FEATURE=21`.
+- Each job finishes with `BUILD SUCCESS`.
+- Zero unauthorized skipped, failed, or errored tests.
+- `maven.compiler.release=17` in both jobs.
 
-Không lấy một file JUnit XML từ job17 rồi upload chung với job21 mà không gắn nhãn JDK. Nếu lưu CI artifacts/report, đặt tên theo matrix cell để không ghi đè hoặc gộp sai nguồn.
+Never grab a single JUnit XML from Job 17 and upload it under the same name as Job 21 without a JDK label. When archiving CI artifacts/reports, name them by matrix cell to avoid overwrites or misattribution.
 
-### 21.1. Test output trong JUnit XML
+### 21.1. Test Output Inside JUnit XML
 
-Surefire có thể thu `System.out` từ tests vào `.txt` hoặc XML reports theo cấu hình. `TEST_JDK_FEATURE` là log phụ trợ; bằng chứng mạnh nhất là **assertion** trong `testJvmMatchesDeclaredMatrixCell()` kết hợp job status và CI configuration.
+Surefire can capture `System.out` from tests into `.txt` or XML reports depending on configuration. `TEST_JDK_FEATURE` is supplementary logging; the strongest evidence is the **assertion** in `testJvmMatchesDeclaredMatrixCell()` paired with job status and CI configuration.
 
-Một job name `JDK21` không đủ nếu biến `EXPECTED_JDK_FEATURE` chưa được truyền đúng; test được thiết kế fail khi giá trị được truyền mà JVM thực khác.
+A job named `JDK21` proves nothing if `EXPECTED_JDK_FEATURE` wasn't passed properly; the test is designed to fail whenever the passed expectation disagrees with the actual JVM.
 
-## 22. Mismatch thường gặp trong IDE
+## 22. Common IDE Mismatches
 
-| Hiện tượng | Nguyên nhân có thể | Cách xác minh/sửa |
+| Symptom | Possible cause | Verification / fix |
 | --- | --- | --- |
-| IDE editor báo Java17 nhưng Maven compile báo API unavailable | `release=17`, code dùng API21 | Giữ contract hoặc nâng baseline có review |
-| IDE run pass, terminal Maven fail | IDE JDK hoặc Maven runner JDK khác terminal | `mvn -version`, run config, JAVA_HOME |
-| Maven compile pass, JUnit test JVM fail `UnsupportedClassVersionError` | Test JVM thấp hơn classfile target | Xem Surefire JVM/toolchain, javap |
-| Chọn Project SDK21 nhưng production yêu cầu17 | IDE SDK không là runtime compatibility proof | CI chạy tests JDK17 |
-| VS Code Java extension báo21, terminal báo17 | Editor runtimes khác terminal PATH | Kiểm VS Code config và shell env |
-| Eclipse compliance17 nhưng Maven plugin target21 | IDE/m2e và POM khác cấu hình | Xem effective POM và Maven goals |
-| `JAVA_HOME` đúng nhưng `java -version` sai | PATH ưu tiên JDK khác | Sửa PATH và kiểm binaries |
-| `mvn -version` báo21 nhưng Surefire test báo17 | Toolchains hoặc Surefire jdkToolchain | Xem plugin configs, test log |
-| `mvn -version` báo17 nhưng javac dùng21 | Compiler toolchain/fork config | Xem Compiler Plugin logs |
-| Chạy debug IDE pass nhưng Surefire fail | IDE JUnit runner khác Surefire provider/flags | So JUnit version, JVM args, profiles |
-| Maven toolchains không thấy JDK | Sai `jdkHome`/version metadata/vendor | Display discovered JDKs, kiểm installed paths |
-| Local pass, GitHub Actions fail | CI pin tool versions/OS khác hoặc env thiếu | Xem per-job Java/JDK/Maven logs |
+| IDE editor set to Java 17, Maven compile rejects API | `release=17`, code calls API 21 | Keep contract or bump baseline via review |
+| IDE run passes, terminal Maven fails | IDE JDK or Maven runner JDK differs from terminal | `mvn -version`, run config, `JAVA_HOME` |
+| Maven compile passes, test JVM fails `UnsupportedClassVersionError` | Test JVM older than classfile target | Check Surefire JVM/toolchain, `javap` |
+| Project SDK set to 21 while production needs 17 | IDE SDK does not prove runtime compatibility | Run CI tests on JDK 17 |
+| VS Code Java extension shows 21, terminal shows 17 | Editor runtimes differ from terminal `PATH` | Check VS Code config and shell env |
+| Eclipse compliance 17 while Maven plugin targets 21 | IDE/m2e and POM configs diverge | Inspect effective POM and Maven goals |
+| `JAVA_HOME` is right yet `java -version` is wrong | `PATH` prioritizes another JDK | Fix `PATH` and verify binaries |
+| `mvn -version` shows 21 while Surefire test shows 17 | Toolchains or Surefire `jdkToolchain` | Check plugin configs and test logs |
+| `mvn -version` shows 17 while `javac` uses 21 | Compiler toolchain/fork configuration | Check Compiler Plugin logs |
+| IDE debug passes while Surefire fails | IDE JUnit runner differs from Surefire provider/flags | Compare JUnit version, JVM args, profiles |
+| Maven toolchains cannot find JDK | Wrong `jdkHome`/version metadata/vendor | Run `display-discovered-jdk-toolchains`, check paths |
+| Passes locally, fails on GitHub Actions | CI pins different tool versions/OS or lacks env | Inspect per-job Java/JDK/Maven logs |
 
-**Không khắc phục mọi mismatch bằng cách thay `maven.compiler.release` thành 21**. Đó là thay đổi public compatibility contract; cần decision và tests riêng.
+**Do not fix every mismatch by raising `maven.compiler.release` to 21.** That alters your public compatibility contract and requires an explicit decision and separate tests.
 
-## 23. Những lỗi kỹ thuật theo phiên bản JDK
+## 23. Technical Errors by JDK Version
 
 ### 23.1. `invalid target release: 21`
 
-Nguyên nhân phổ biến: JDK đang compile là 17, nhưng POM đặt `release=21`. Giải pháp: dùng compiler JDK21 nếu project **thật sự** cần Java21, hoặc hạ target về17 nếu contract cần Java17 (đồng thời sửa code dùng API21).
+Common cause: compiling with JDK 17 while the POM sets `release=21`. Fix: use compiler JDK 21 if the project **genuinely** requires Java 21, or lower the target to 17 if the contract demands Java 17 (and remove any Java 21 API usage).
 
-Không thể buộc `javac` của JDK17 biên dịch Java21 code bằng một Maven property kỳ diệu.
+No magic Maven property can force JDK 17's `javac` to compile Java 21 bytecode.
 
 ### 23.2. `release version 17 not supported`
 
-Compiler JDK quá cũ, toolchain không đúng hoặc compiler backend không hỗ trợ release17. Kiểm `mvn -version`, toolchain log, `javac -version`, Compiler Plugin config.
+The compiler JDK is too old, the toolchain is misconfigured, or the compiler backend does not support release 17. Check `mvn -version`, toolchain logs, `javac -version`, and Compiler Plugin configuration.
 
 ### 23.3. `UnsupportedClassVersionError`
 
-Runtime JVM đang cố load bytecode có classfile version cao hơn nó hỗ trợ. Ví dụ Java17 (major61) không load được Java21 class (major65). Kiểm **class gây lỗi** có phải app code hay transitive dependency; `javap -verbose` trên class/JAR liên quan.
+The runtime JVM tried to load bytecode with a higher classfile version than it supports—for example, Java 17 (major 61) loading a Java 21 class (major 65). Identify whether the **offending class** is your own code or a transitive dependency; run `javap -verbose` on that class/JAR.
 
 ### 23.4. `No compiler is provided in this environment`
 
-Maven đang dùng JRE hoặc toolchain không có javac. Chọn JDK, thiết lập JAVA_HOME/CI image, không chỉ Java runtime.
+Maven is running on a JRE or a toolchain without `javac`. Configure a full JDK in `JAVA_HOME`/CI image rather than just a Java runtime.
 
 ### 23.5. `No toolchain matched`
 
-POM yêu cầu version/vendor không có trong installed/discovered JDKs hoặc `toolchains.xml` metadata không khớp. Kiểm range `[17,18)`, JDKHome, vendor string, quyền truy cập JDK. Không silently bỏ ràng buộc chỉ để pipeline xanh.
+The POM requests a version/vendor absent from installed/discovered JDKs, or `toolchains.xml` metadata doesn't match. Check range `[17,18)`, `jdkHome`, vendor string, and permissions. Never silently drop constraints just to turn a pipeline green.
 
-### 23.6. JDK21 job pass nhưng Java17 production fail
+### 23.6. JDK 21 Job Passes While Java 17 Production Fails
 
-Nguyên nhân có thể: tests chỉ thực thi trên21, external dependency compiled cho21, plugin packaging tạo wrong bytecode hoặc Java17-specific runtime path chưa được test. Cần job Java17 bắt buộc với integration/smoke tests trên actual artifact.
+Likely causes: tests ran only on 21, an external dependency was compiled for 21, packaging emitted wrong bytecode, or a Java 17-specific runtime path went untested. Enforce a mandatory Java 17 job with integration/smoke tests on the actual artifact.
 
-### 23.7. `JAVA_HOME` sai trên Windows
+### 23.7. Wrong `JAVA_HOME` on Windows
 
-Nếu `JAVA_HOME` có path tới `bin` thay vì JDK root, Maven launcher có thể tìm sai Java. `JAVA_HOME` phải là **thư mục gốc JDK** (nơi có `bin/java`, `bin/javac`), và PATH cần ưu tiên `JAVA_HOME\bin`.
+If `JAVA_HOME` includes `\bin` instead of the JDK root, the Maven launcher can pick the wrong Java. `JAVA_HOME` must point to the **JDK root directory** (containing `bin/java` and `bin/javac`), with `JAVA_HOME\bin` prioritized in `PATH`.
 
-### 23.8. CI reports ghi sai Java version
+### 23.8. CI Reports Record the Wrong Java Version
 
-Kiểm `setup-java` step version/distribution, PATH, Maven runner, Surefire toolchain. Không dựa vào matrix job name; dùng runtime assertion để fail tự động.
+Check the `setup-java` step version/distribution, `PATH`, Maven runner, and Surefire toolchain. Never trust a matrix job name alone; enforce a runtime assertion that fails automatically.
 
-## 24. Trường hợp chủ động nâng Java baseline từ 17 lên 21
+## 24. Deliberately Upgrading the Java Baseline from 17 to 21
 
-Đổi baseline là **quyết định sản phẩm**, không chỉ cập nhật compiler plugin.
+Changing the baseline is a **product decision**, not a minor compiler plugin tweak.
 
-Một quy trình có trách nhiệm:
+A responsible process:
 
-1. Xác định consumers/production đang ở JDK nào.
-2. Kiểm thư viện/dependencies/frameworks có chính thức hỗ trợ Java21.
-3. Thảo luận tác động SDK/public APIs và runtime requirement.
-4. Cập nhật POM `maven.compiler.release` từ17 lên21.
-5. Cập nhật toolchain/compiler JDK, IDE setup và CI image.
-6. Thay matrix mandatory: bỏ JDK17 **chỉ sau khi** minimum supported runtime được nâng chính thức.
-7. Chạy unit/integration/security/smoke tests trên21 và phiên bản mới hơn dự định hỗ trợ.
-8. Cập nhật tài liệu release, container base images, deployment charts và compatibility statements.
-9. Kiểm compiler/annotation processors/bytecode agents/Surefire/JaCoCo tương thích.
-10. Publish release có thông báo breaking compatibility rõ khi cần.
+1. Determine which JDKs consumers and production environments actually run.
+2. Verify libraries, dependencies, and frameworks officially support Java 21.
+3. Assess impacts on SDK/public APIs and runtime requirements.
+4. Update POM `maven.compiler.release` from 17 to 21.
+5. Update toolchain/compiler JDKs, IDE setups, and CI images.
+6. Update mandatory matrix checks: drop JDK 17 **only after** the minimum supported runtime is officially raised.
+7. Run unit, integration, security, and smoke tests on 21 and any newer supported versions.
+8. Update release notes, container base images, deployment charts, and compatibility statements.
+9. Verify compiler, annotation processors, bytecode agents, Surefire, and JaCoCo compatibility.
+10. Publish the release with clear breaking-compatibility notices when needed.
 
-Không hạ ngầm minimum JDK support chỉ vì developer đã chuyển IDE sang JDK21.
+Never quietly drop minimum JDK support just because developers upgraded their IDE to JDK 21.
 
-### 24.1. Nếu chỉ muốn thử JDK mới hơn
+### 24.1. If You Only Want to Test Newer JDKs
 
-Giữ `release=17`, thêm JDK21 hoặc25 vào matrix. Điều này kiểm JVM runtime compatibility mà **không** nâng Java language/API baseline của artifact. Đây thường là bước đầu an toàn.
+Keep `release=17` and add JDK 21 or 25 to the matrix. This verifies JVM runtime compatibility **without** raising the artifact's Java language/API baseline—usually the safest first step.
 
-## 25. Dự án nhiều module: matrix ở Reactor level
+## 25. Multi-Module Projects: Matrix at the Reactor Level
 
-Với multi-module project:
+For a multi-module project:
 
 ~~~text
 root/pom.xml  (packaging=pom)
@@ -1045,154 +1045,154 @@ root/pom.xml  (packaging=pom)
 └── application/
 ~~~
 
-CI matrix nên chạy **root `mvn clean verify`** để Maven Reactor build các modules đúng thứ tự và thực hiện tests trong từng module.
+The CI matrix should run **root `mvn clean verify`** so the Maven Reactor builds modules in dependency order and executes each module's tests.
 
-Cần lưu ý:
-- Parent POM có thể quản lý `maven.compiler.release` và plugin versions cho child.
-- Child override compiler release/toolchain có thể làm một module sinh bytecode cao hơn baseline.
-- Một root build thành công không đảm bảo mọi module có tests; kiểm per-module Surefire reports.
-- Reactor aggregation không đồng nghĩa tất cả modules có cùng Java runtime requirement; policy phải định nghĩa ngoại lệ.
-- Nếu Java17 là minimum supported cho toàn thư viện public, phải kiểm riêng những module được xuất bản cho clients.
-- Các plugin chỉ có execution trong `pluginManagement` không tự chạy nếu không có actual plugin/lifecycle binding tương ứng.
+Keep in mind:
+- Parent POMs can centralize `maven.compiler.release` and plugin versions for children.
+- A child overriding compiler release or toolchain can make one module emit higher-version bytecode than the baseline.
+- A passing root build does not prove every module actually had tests; inspect per-module Surefire reports.
+- Reactor aggregation does not imply all modules share the exact same Java runtime requirement; document exceptions in policy.
+- If Java 17 is the minimum supported version for all public libraries, verify each client-facing module individually.
+- Plugins configured only inside `pluginManagement` do not run unless bound via `<plugins>` or lifecycle bindings.
 
-Nếu muốn một module cần Java21 trong cùng monorepo, không ép toàn Reactor chạy một matrix chung như thể tất cả artifacts hỗ trợ17; ghi contract theo module và chọn matrix/subprojects phù hợp.
+If one module in a monorepo requires Java 21, do not force the whole Reactor through a misleading matrix claiming every artifact supports 17; document per-module contracts and target matrix/subprojects accordingly.
 
-## 26. Không nhầm runtime compatibility với reproducible bytes
+## 26. Do Not Confuse Runtime Compatibility with Reproducible Bytes
 
-Có ba yêu cầu khác nhau:
+There are three distinct properties:
 
-1. **Source portability:** code compile cho release17.
-2. **Runtime compatibility:** compiled code/dependencies chạy đúng trên JVM17/21.
-3. **Reproducible build:** cùng inputs và toolchains cho binary bytes/metadata giống nhau.
+1. **Source portability:** code compiles for release 17.
+2. **Runtime compatibility:** compiled code and dependencies run cleanly on JVM 17/21.
+3. **Reproducible builds:** identical inputs and toolchains yield identical binary bytes and metadata.
 
-CI matrix chứng minh từng job **đã được build/test theo phiên bản đã đặt**, không tự chứng minh artifact JAR byte-for-byte identical giữa JDK17 và21.
+A CI matrix proves each job **built and passed tests on its configured version**; it does not prove the JDK 17 JAR and JDK 21 JAR are byte-for-byte identical.
 
-JDK compiler, file ordering, timestamps, generated sources, annotation processors hoặc plugin versions có thể tác động bytes. Nếu tổ chức cần reproducible builds, cần pin thêm:
-- Maven/JDK vendor/patch version hoặc validated toolchain.
-- Plugin/dependency versions và repository state.
-- Archive timestamps (`project.build.outputTimestamp`) khi thích hợp.
-- Environment variables, locale, timezone.
-- Generated code/toolchain versions.
-- Checksum comparison cho cùng artifact input.
+JDK compiler internals, file ordering, timestamps, generated sources, annotation processors, and plugin versions can alter bytes. If reproducible builds are required, additionally pin:
+- Maven/JDK vendor and patch version, or a validated toolchain.
+- Plugin/dependency versions and repository state.
+- Archive timestamps (`project.build.outputTimestamp`) where applicable.
+- Environment variables, locale, and timezone.
+- Generated code and toolchain versions.
+- Checksum comparisons on identical artifact inputs.
 
-**Reproducibility và compatibility bổ trợ nhau**, không thể thay thế.
+**Reproducibility and compatibility complement each other**; neither replaces the other.
 
-## 27. Checklist kiểm chứng cho một pull request
+## 27. Verification Checklist for a Pull Request
 
-1. POM khai báo baseline Java rõ, ví dụ `<maven.compiler.release>17</maven.compiler.release>`.
-2. Compiler/Surefire/JUnit/packaging plugin versions được pin.
-3. `mvn -version` cho biết JVM Maven process.
-4. `java -version` và `javac -version` được ghi từ cùng CI job.
-5. Maven JVM và compiler JDK không bị giả định là một khi dùng Toolchains.
-6. Surefire JVM được kiểm bằng một assertion chạy trong forked test process.
-7. Job JDK17 thực sự có JDK17 và đủ test methods chạy.
-8. Job JDK21 thực sự có JDK21 và đủ test methods chạy.
-9. `EXPECTED_JDK_FEATURE` được truyền theo matrix cell, không hardcode 17 cho mọi job.
-10. CI dùng `fail-fast:false` nếu cần thấy đầy đủ kết quả cả matrix.
-11. Không thay `maven.compiler.release` giữa các jobs khi mục tiêu là compatibility một baseline.
-12. Không skip tests trong required matrix checks.
-13. Kiểm bytecode major version nếu phát hiện classfile mismatch.
-14. Kiểm `dependency:tree` và Java compatibility của external libs.
-15. IDE Project SDK, Maven runner, test runner được đối chiếu với CLI.
-16. Không commit `toolchains.xml` có absolute paths cá nhân làm quy định chung.
-17. Toolchain version range được chọn đúng metadata, ví dụ `[17,18)`.
-18. Không để plugin JDK requirement phá minimum supported build.
-19. Chạy root Reactor verify nếu project có nhiều modules.
-20. Kiểm các modules có test reports thay vì chỉ nhìn root `BUILD SUCCESS`.
-21. Có integration/smoke tests cho code paths quan trọng trên JVM tối thiểu.
-22. Pin CI actions theo chính sách supply-chain, cân nhắc immutable SHAs.
-23. Không dùng `latest` thay cho phiên bản JDK chính thức được hỗ trợ.
-24. Khi thêm JDK25, xác minh dependencies/plugins/frameworks trước khi bật required gate.
-25. Tách runtime compatibility khỏi production deployment và reproducibility claims.
-26. Lưu test reports theo từng job Java version, không ghi đè.
-27. Không sửa POM để “làm IDE xanh” nếu contract đang đúng mà IDE sai JDK.
-28. Có hướng dẫn developers chọn JAVA_HOME, PATH và Maven runner.
-29. Khi nâng minimum JDK, cập nhật API support policy và release notes.
-30. Chỉ kết luận “đã xác minh JDK17 và21” khi hai jobs đều chạy tests thật và pass.
+1. POM explicitly declares the Java baseline, e.g., `<maven.compiler.release>17</maven.compiler.release>`.
+2. Compiler/Surefire/JUnit/packaging plugin versions are pinned.
+3. `mvn -version` reports the Maven process JVM.
+4. `java -version` and `javac -version` are logged in the same CI job.
+5. Maven JVM and compiler JDK are not assumed identical when using Toolchains.
+6. Surefire's JVM is verified via an assertion running inside the forked test process.
+7. The JDK 17 job actually uses JDK 17 and runs all expected test methods.
+8. The JDK 21 job actually uses JDK 21 and runs all expected test methods.
+9. `EXPECTED_JDK_FEATURE` is passed per matrix cell, never hardcoded to 17 everywhere.
+10. CI uses `fail-fast: false` when full matrix visibility is needed.
+11. `maven.compiler.release` stays unchanged across jobs when testing single-baseline compatibility.
+12. Tests are never skipped in required matrix checks.
+13. Bytecode major version is checked when classfile mismatches occur.
+14. `dependency:tree` and external library Java compatibility are verified.
+15. IDE Project SDK, Maven runner, and test runner are cross-checked against the CLI.
+16. Never commit a `toolchains.xml` with personal absolute paths as a shared rule.
+17. Toolchain version ranges match metadata formats, e.g., `[17,18)`.
+18. Plugin JDK requirements do not break the minimum supported build.
+19. Run root Reactor `verify` for multi-module projects.
+20. Inspect per-module test reports rather than just looking at root `BUILD SUCCESS`.
+21. Include integration/smoke tests for critical code paths on the minimum JVM.
+22. Pin CI actions per supply-chain policy, preferring immutable SHAs.
+23. Never use `latest` in place of officially supported JDK versions.
+24. When adding JDK 25, verify dependencies/plugins/frameworks before making it a required gate.
+25. Keep runtime compatibility claims distinct from production deployment and reproducibility claims.
+26. Save test reports per Java-version job without overwriting.
+27. Never edit the POM to "turn the IDE green" when the contract is right and the IDE's JDK is wrong.
+28. Provide developer docs for configuring `JAVA_HOME`, `PATH`, and Maven runner.
+29. When raising the minimum JDK, update API support policies and release notes.
+30. Only declare "verified on JDK 17 and 21" when both jobs ran real tests and passed.
 
-## 28. Bài tập tự kiểm tra
+## 28. Self-Check Questions
 
-**Câu 1.** POM `maven.compiler.release=17` có chắc chắn Surefire chạy trên JDK17 không?
+**Q1.** Does `maven.compiler.release=17` in the POM guarantee Surefire runs on JDK 17?
 
-**Đáp:** Không. Nó cấu hình compiler target; Surefire JVM phụ thuộc environment/toolchain/`jdkToolchain`.
+**Answer:** No. It configures the compiler target; Surefire's JVM depends on the environment, toolchain, or `jdkToolchain`.
 
-**Câu 2.** `mvn -version` cho biết gì?
+**Q2.** What does `mvn -version` tell you?
 
-**Đáp:** Maven version và JVM hiện đang chạy Maven process. Nó không nhất thiết cho biết compiler/test JVM khi dùng toolchains.
+**Answer:** The Maven version and the JVM currently running the Maven process. It does not necessarily identify the compiler or test JVM when using toolchains.
 
-**Câu 3.** Tại sao phải có job JDK17 nếu artifact nhắm Java17?
+**Q3.** Why require a JDK 17 job if the artifact targets Java 17?
 
-**Đáp:** Để thực thi tests trên minimum supported runtime, kiểm external dependencies và runtime behavior trên JVM17 thật.
+**Answer:** To execute tests on the minimum supported runtime, catching incompatible external dependencies and real JVM 17 runtime behavior.
 
-**Câu 4.** JDK21 compile với `--release 17` tạo class major nào?
+**Q4.** Compiling on JDK 21 with `--release 17` emits which class major version?
 
-**Đáp:** Major61 cho Java17, nếu compiler/toolchain hỗ trợ cấu hình đúng.
+**Answer:** Major 61 for Java 17, assuming the compiler/toolchain is configured properly.
 
-**Câu 5.** JDK17 có compile được Java21 code bằng `--release 21` không?
+**Q5.** Can JDK 17 compile Java 21 code using `--release 21`?
 
-**Đáp:** Không. Compiler JDK17 không hỗ trợ target release21.
+**Answer:** No. The JDK 17 compiler does not support target release 21.
 
-**Câu 6.** Vì sao `--release` tốt hơn `-source`/`-target` khi build trên JDK mới cho Java cũ?
+**Q6.** Why is `--release` better than `-source`/`-target` when building on a newer JDK for an older Java baseline?
 
-**Đáp:** Nó ràng buộc cả Java SE public APIs của target release, không chỉ cú pháp/bytecode.
+**Answer:** It constrains Java SE public APIs to the target release as well, not just syntax and bytecode version.
 
-**Câu 7.** `EXPECTED_JDK_FEATURE` trong demo do Maven tự sinh không?
+**Q7.** Is `EXPECTED_JDK_FEATURE` in the demo generated automatically by Maven?
 
-**Đáp:** Không. CI hoặc developer environment cấp nó; test đọc `System.getenv`.
+**Answer:** No. CI or the developer environment provides it; the test reads `System.getenv`.
 
-**Câu 8.** Job matrix tên Java21 nhưng test log `TEST_JDK_FEATURE=17` có pass đúng không?
+**Q8.** A matrix job named Java 21 logs `TEST_JDK_FEATURE=17`—should it pass?
 
-**Đáp:** Không nếu expected env được truyền: assertion sẽ fail vì JDK test thực khác matrix cell.
+**Answer:** No, if the expected env var is passed: the assertion fails because the actual test JVM mismatches the matrix cell.
 
-**Câu 9.** `toolchains.xml` có tự cài JDK không?
+**Q9.** Does `toolchains.xml` install JDKs automatically?
 
-**Đáp:** Không. Nó mô tả installed JDKs và paths; JDK phải tồn tại.
+**Answer:** No. It maps installed JDKs and paths; the JDK must already exist.
 
-**Câu 10.** `select-jdk-toolchain` chọn JDK17 trong một job Maven JDK21 có làm job đó thành runtime test JDK21 không?
+**Q10.** Does `select-jdk-toolchain` choosing JDK 17 in a Maven-on-JDK-21 job test JDK 21 runtime behavior?
 
-**Đáp:** Không; nếu Surefire dùng toolchain chung, nó có thể chạy JVM17. Kiểm bằng test JVM assertion.
+**Answer:** No; if Surefire uses the shared toolchain, it runs on JVM 17. Verify with the test JVM assertion.
 
-**Câu 11.** Vì sao `[17,18)` thường tốt hơn yêu cầu `17` trong toolchain selection?
+**Q11.** Why is `[17,18)` usually better than `17` in toolchain selection?
 
-**Đáp:** Nó có thể match cả metadata `17` và full patch `17.0.x` thay vì đòi chuỗi bằng chính xác.
+**Answer:** It matches both `17` and full patch metadata like `17.0.x` instead of demanding an exact string match.
 
-**Câu 12.** IDE language level17 có chứng minh `mvn verify` dùng JDK17 không?
+**Q12.** Does an IDE language level of 17 prove `mvn verify` uses JDK 17?
 
-**Đáp:** Không. Maven runner và test launcher của IDE có cấu hình riêng.
+**Answer:** No. The IDE's Maven runner and test launcher have their own settings.
 
-**Câu 13.** Nếu build JDK21 và test JVM21 pass, có thể khẳng định Java17 runtime tương thích chưa?
+**Q13.** If building and testing on JDK 21 pass, can you claim Java 17 runtime compatibility?
 
-**Đáp:** Chưa. Cần run tests trên JVM17 và kiểm dependencies/runtime paths.
+**Answer:** Not yet. You must run tests on JVM 17 and verify dependencies/runtime paths.
 
-**Câu 14.** Hai jobs trả JAR khác checksum có nghĩa code không tương thích?
+**Q14.** If two jobs produce JARs with different checksums, does that mean the code is incompatible?
 
-**Đáp:** Không tự động. Binary reproducibility khác runtime behavior; cần điều tra compiler timestamps và các inputs.
+**Answer:** Not necessarily. Binary reproducibility differs from runtime compatibility; check compiler timestamps and build inputs.
 
-**Câu 15.** `mvn verify` có tự tạo integration tests không?
+**Q15.** Does `mvn verify` create integration tests automatically?
 
-**Đáp:** Không. Phải cấu hình Failsafe/IT suite nếu dự án cần.
+**Answer:** No. You must configure Failsafe and an IT suite if the project needs them.
 
-**Câu 16.** `UnsupportedClassVersionError` có thể do dependency chứ không chỉ code của mình không?
+**Q16.** Can `UnsupportedClassVersionError` come from a dependency rather than your own code?
 
-**Đáp:** Có. Phải xác định class gây lỗi và bytecode major target của nó.
+**Answer:** Yes. Identify the failing class and its bytecode major target.
 
-**Câu 17.** Khi thêm JDK25 vào matrix, có nên bỏ JDK17 vì 25 mới hơn không?
+**Q17.** When adding JDK 25 to the matrix, should you drop JDK 17 because 25 is newer?
 
-**Đáp:** Không khi Java17 vẫn là minimum supported runtime.
+**Answer:** Not while Java 17 remains the minimum supported runtime.
 
-**Câu 18.** `forkCount=1` có nghĩa hai matrix jobs cùng một JVM không?
+**Q18.** Does `forkCount=1` mean two matrix jobs share one JVM?
 
-**Đáp:** Không. Mỗi job độc lập, Surefire trong từng job dùng fork JVM được môi trường/toolchain chọn.
+**Answer:** No. Each job is independent; Surefire inside each job forks a JVM from its own environment/toolchain.
 
-**Câu 19.** Enforcer `requireJavaVersion` kiểm JVM nào?
+**Q19.** Which JVM does Enforcer `requireJavaVersion` check?
 
-**Đáp:** JVM đang chạy Maven, không thay cho kiểm Surefire JVM trong toolchains setup.
+**Answer:** The JVM running Maven—it does not substitute for verifying Surefire's JVM in a toolchains setup.
 
-**Câu 20.** Cấu hình tốt nhất để chứng minh JDK17/21 là gì?
+**Q20.** What is the best setup to prove JDK 17/21 compatibility?
 
-**Đáp:** Baseline `release=17`, matrix JDK17/21 rõ ràng, log Maven/Java/javac versions, Surefire test assertion đối chiếu expected JVM và verify thành công trong từng cell.
+**Answer:** Baseline `release=17`, explicit JDK 17/21 matrix, logged Maven/Java/`javac` versions, Surefire test assertion matching the expected JVM, and successful `verify` in every cell.
 
-## 29. Tài liệu tham khảo chính thức
+## 29. Official References
 
 - [Apache Maven — Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains.html)
 - [Apache Maven Toolchains Plugin — Introduction](https://maven.apache.org/plugins/maven-toolchains-plugin/)
@@ -1209,4 +1209,3 @@ JDK compiler, file ordering, timestamps, generated sources, annotation processor
 - [GitHub Actions — actions/checkout](https://github.com/actions/checkout)
 - [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [JUnit 5 — User Guide](https://docs.junit.org/5.11.4/user-guide/)
-

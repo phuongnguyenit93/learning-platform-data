@@ -1,8 +1,8 @@
-# Trình kiểm tra
+# Checker
 
-Trong quá trình sử dụng **Domain-Specific Language (DSL)**, người viết cần biết chương trình có hợp lệ hay không trước khi đưa nó vào compiler, runtime hoặc môi trường triển khai. Một file DSL có thể sai cú pháp, tham chiếu tới symbol không tồn tại, dùng kiểu dữ liệu không phù hợp hoặc vi phạm quy tắc của miền nghiệp vụ. **Trình kiểm tra (checker)** là công cụ nhận source hoặc artifact DSL, phân tích chúng và thông báo những vấn đề có thể phát hiện.
+When using a **Domain-Specific Language (DSL)**, authors need to know whether their program is valid before passing it to a compiler, runtime, or deployment environment. A DSL file may contain syntax errors, reference non-existent symbols, use incompatible data types, or violate business domain rules. A **checker** is a tool that accepts DSL source or artifacts, analyzes them, and reports any detectable issues.
 
-Ví dụ, một DSL mô tả cấu hình dịch vụ:
+For example, consider a DSL describing a service configuration:
 
 ~~~text
 service "orders-api" {
@@ -12,38 +12,38 @@ service "orders-api" {
 }
 ~~~
 
-Đoạn source có thể đúng cú pháp, nhưng replicas = 0 có thể vi phạm quy tắc miền nếu dịch vụ phải có ít nhất một replica. Một trình kiểm tra có thể phát hiện lỗi đó trước khi cấu hình được triển khai.
+This source may be syntactically valid, yet `replicas = 0` may violate a domain rule if services require at least one replica. A checker can catch that error before the configuration is deployed.
 
-Checker có thể chạy như lệnh dòng lệnh, chức năng trong IDE, bước trong CI pipeline, thư viện được nhúng vào ứng dụng hoặc dịch vụ kiểm tra từ xa. Dù giao diện khác nhau, mục tiêu chung là đưa ra kết luận có căn cứ về source, giải thích lỗi tại vị trí phù hợp và giúp người dùng sửa chúng.
+A checker can run as a command-line command, an IDE feature, a CI pipeline step, a library embedded in an application, or a remote verification service. Regardless of the interface, the shared goal is to produce well-founded conclusions about the source, explain errors at the right locations, and help users fix them.
 
-## 1. Trình kiểm tra là gì?
+## 1. What is a Checker?
 
-**Checker** là công cụ phân tích chương trình hoặc cấu hình DSL để xác định chúng có thỏa các quy tắc được định nghĩa hay không. Tùy phạm vi, checker có thể kiểm tra:
+A **checker** is a tool that analyzes DSL programs or configurations to determine whether they satisfy defined rules. Depending on its scope, a checker may verify:
 
-- Cấu trúc lexical và cú pháp.
-- Tên, scope, module và symbol reference.
-- Kiểu dữ liệu, chữ ký hàm và khả năng chuyển kiểu.
-- Ràng buộc giữa các thành phần.
-- Quy tắc riêng của miền nghiệp vụ.
-- Dependency graph, cấu hình và khả năng triển khai.
-- Các quy ước chất lượng như tên, cấu trúc hoặc cách dùng tính năng.
-- Một số rủi ro bảo mật và cấu hình không an toàn.
+- Lexical and syntactic structure.
+- Names, scopes, modules, and symbol references.
+- Data types, function signatures, and type conversions.
+- Constraints among components.
+- Domain-specific business rules.
+- Dependency graphs, configurations, and deployability.
+- Quality conventions such as naming, structure, or feature usage.
+- Certain security risks and unsafe configurations.
 
-Checker thường dùng lại frontend của compiler hoặc language server: lexer, parser, AST, symbol table, type checker và semantic model. Điểm khác biệt chủ yếu nằm ở cách công cụ tổ chức kết quả, cấu hình quy tắc, hiển thị diagnostics và tích hợp với quy trình phát triển.
+Checkers often reuse the frontend of a compiler or language server: lexer, parser, AST, symbol table, type checker, and semantic model. The main difference lies in how the tool organizes results, configures rules, presents diagnostics, and integrates into development workflows.
 
-### 1.1. Checker không chỉ là parser
+### 1.1. A Checker is More Than a Parser
 
-Parser xác định source có phù hợp grammar và có thể tạo AST hay không. Checker có thể dùng parser làm bước đầu, sau đó kiểm tra những vấn đề cần hiểu ngữ nghĩa hoặc toàn bộ project.
+A parser verifies whether source conforms to the grammar and can produce an AST. A checker can use the parser as an initial step, then inspect issues requiring semantic or project-wide understanding.
 
-Ví dụ:
+For example:
 
 ~~~text
 let timeout: Integer = "fast"
 ~~~
 
-Grammar có thể chấp nhận khai báo, nhưng type checker phát hiện giá trị String không tương thích với Integer.
+The grammar may accept the declaration, yet the type checker detects that a String value is incompatible with Integer.
 
-Một ví dụ khác:
+Another example:
 
 ~~~text
 service "api" {
@@ -51,31 +51,31 @@ service "api" {
 }
 ~~~
 
-Tên và kiểu của thuộc tính có thể hợp lệ, nhưng checker cần tra cứu project model để xác định network có tồn tại hay không.
+Property names and types may be valid, yet the checker must look up the project model to determine whether the network actually exists.
 
-### 1.2. Checker có thể kiểm tra tĩnh hoặc động
+### 1.2. Static and Dynamic Checkers
 
-- **Static checker:** phân tích source hoặc artifact mà không thực thi toàn bộ chương trình.
-- **Dynamic checker:** kiểm tra hành vi khi chương trình chạy hoặc khi dữ liệu thực tế xuất hiện.
-- **Hybrid checker:** kết hợp phân tích tĩnh với thông tin từ schema, registry hoặc môi trường đích.
+- **Static checker:** analyzes source or artifacts without executing the entire program.
+- **Dynamic checker:** checks behavior at runtime or when real data arrives.
+- **Hybrid checker:** combines static analysis with information from schemas, registries, or target environments.
 
-Trong DSL cấu hình và rule, phần lớn lỗi nên được phát hiện tĩnh trước khi triển khai. Một số điều kiện phụ thuộc database, quyền thực tế hoặc dữ liệu runtime chỉ có thể được xác nhận ở giai đoạn sau.
+In configuration and rule DSLs, most errors should be caught statically before deployment. Certain conditions depending on databases, live permissions, or runtime data can only be confirmed at later stages.
 
-## 2. Vì sao cần checker cho DSL?
+## 2. Why Does a DSL Need a Checker?
 
-DSL thường được sử dụng bởi người hiểu miền nghiệp vụ nhưng không nhất thiết là chuyên gia compiler. Một checker tốt giúp họ phát hiện vấn đề bằng khái niệm quen thuộc của miền thay vì buộc họ đọc lỗi nội bộ của parser hoặc runtime.
+DSLs are often used by domain experts who are not necessarily compiler specialists. A good checker helps them spot issues in familiar domain terms rather than forcing them to decipher internal parser or runtime errors.
 
-Checker đem lại các lợi ích:
+A checker delivers several benefits:
 
-- **Phản hồi sớm:** phát hiện lỗi trước khi build, deploy hoặc chạy workflow.
-- **Giải thích theo ngữ cảnh:** chỉ ra resource, rule, field hoặc dependency liên quan.
-- **Chuẩn hóa quy tắc:** áp dụng cùng chính sách trên máy cá nhân, IDE và CI.
-- **Giảm lỗi vận hành:** chặn cấu hình sai hoặc vi phạm invariant trước khi triển khai.
-- **Hỗ trợ cộng tác:** cung cấp diagnostics nhất quán trong pull request và pipeline.
-- **Tự động hóa:** kiểm tra hàng loạt file, project hoặc repository.
-- **Hỗ trợ tiến hóa DSL:** phát hiện cách dùng tính năng cũ hoặc cấu trúc sắp bị loại bỏ.
+- **Early feedback:** catches errors before building, deploying, or running workflows.
+- **Contextual explanation:** pinpoints the relevant resource, rule, field, or dependency.
+- **Standardized rules:** enforces the same policies on personal machines, IDEs, and CI.
+- **Fewer operational errors:** blocks misconfigurations or invariant violations prior to deployment.
+- **Collaboration support:** provides consistent diagnostics in pull requests and pipelines.
+- **Automation:** validates batches of files, projects, or repositories.
+- **DSL evolution support:** flags usage of legacy features or constructs slated for deprecation.
 
-Ví dụ, thay vì chỉ báo type mismatch, checker chuyên cho DSL hạ tầng có thể báo:
+For example, instead of merely reporting a type mismatch, a checker specialized for an infrastructure DSL might report:
 
 ~~~text
 services/api.dsl:4:16
@@ -83,81 +83,81 @@ error DSL204: Field 'replicas' must be at least 1.
 Current value: 0.
 ~~~
 
-Thông báo theo miền giúp người viết hiểu điều cần sửa và lý do quy tắc tồn tại.
+Domain-oriented messages help authors understand what needs fixing and why the rule exists.
 
-## 3. Phân biệt checker với các công cụ liên quan
+## 3. Distinguishing a Checker from Related Tools
 
-Các công cụ phát triển DSL có thể dùng chung parser và semantic model nhưng phục vụ mục tiêu khác nhau.
+DSL development tools can share a parser and semantic model while serving different purposes.
 
-| Công cụ | Trách nhiệm chính | Kết quả |
+| Tool | Primary Responsibility | Output |
 |---|---|---|
-| Lexer | Chuyển ký tự thành token | Token stream |
-| Parser | Kiểm tra grammar và tạo cấu trúc | AST hoặc syntax diagnostics |
-| Semantic analyzer | Resolve tên, kiểu và ngữ nghĩa | Semantic model và diagnostics |
-| Checker | Tổ chức, chạy và trình bày các quy tắc kiểm tra | Kết quả pass/fail, warnings và errors |
-| Linter | Phát hiện vấn đề về quy ước, khả năng đọc hoặc pattern đáng ngờ | Warnings, suggestions |
-| Formatter | Chuẩn hóa cách trình bày source | Source đã định dạng |
-| Compiler | Chuyển source thành artifact thực thi | Bytecode, IR hoặc executable |
-| Test runner | Chạy test và so sánh kết quả mong đợi | Test report |
+| Lexer | Converts characters into tokens | Token stream |
+| Parser | Checks grammar and builds structure | AST or syntax diagnostics |
+| Semantic analyzer | Resolves names, types, and semantics | Semantic model and diagnostics |
+| Checker | Organizes, runs, and presents checking rules | Pass/fail status, warnings, and errors |
+| Linter | Detects convention, readability, or suspicious pattern issues | Warnings, suggestions |
+| Formatter | Standardizes source presentation | Formatted source |
+| Compiler | Translates source into executable artifacts | Bytecode, IR, or executable |
+| Test runner | Executes tests and compares against expected results | Test report |
 
-Ranh giới có thể chồng lấn. Một CLI có tên dsl check có thể chạy parser, semantic analyzer, linter và domain validator. Điều quan trọng là tài liệu hóa nhóm quy tắc nào được thực hiện và kết quả nào có thể được xem là bảo đảm.
+Boundaries may overlap. A CLI named `dsl check` may invoke the parser, semantic analyzer, linter, and domain validator. What matters is documenting which rule groups execute and what guarantees the results provide.
 
-### 3.1. Checker và compiler
+### 3.1. Checker and Compiler
 
-Compiler thường phải từ chối source không thể tạo artifact hợp lệ. Checker có thể chạy trước compiler và có chế độ chỉ kiểm tra, không sinh mã.
+A compiler must reject source that cannot produce a valid artifact. A checker can run ahead of the compiler and operate in a check-only mode without emitting code.
 
-Ví dụ:
+For example:
 
 ~~~text
 dsl check project/
 dsl build project/
 ~~~
 
-Lệnh check có thể trả diagnostics mà không ghi output build. Lệnh build có thể gọi cùng frontend và dừng nếu có lỗi chặn biên dịch.
+The `check` command can emit diagnostics without writing build outputs. The `build` command can invoke the same frontend and halt if blocking compilation errors exist.
 
-### 3.2. Checker và linter
+### 3.2. Checker and Linter
 
-Một checker có thể bao gồm lint rules, nhưng hai nhóm kết quả nên được phân biệt:
+A checker may include lint rules, but the two categories of findings should remain distinct:
 
-- Lỗi ngữ nghĩa hoặc vi phạm hợp đồng làm chương trình không hợp lệ.
-- Cảnh báo chất lượng chỉ ra cấu trúc khó bảo trì hoặc có khả năng sai.
+- Semantic errors or contract violations that render the program invalid.
+- Quality warnings highlighting hard-to-maintain or potentially flawed constructs.
 
-Ví dụ, tham chiếu tới resource không tồn tại thường là error; một tên biến không theo convention có thể là warning. Nếu mọi warning đều chặn build, người dùng có thể khó phân biệt lỗi thực sự với khuyến nghị.
+For instance, referencing a non-existent resource is typically an error; a variable name violating a naming convention might be a warning. If every warning fails the build, users may struggle to separate true errors from recommendations.
 
-## 4. Các lớp kiểm tra
+## 4. Layers of Checking
 
-Một checker cho DSL có thể tổ chức quy tắc theo nhiều lớp. Không phải dự án nào cũng cần tất cả.
+A DSL checker can organize rules into multiple layers. Not every project needs all of them.
 
-### 4.1. Kiểm tra lexical
+### 4.1. Lexical Checking
 
-Phát hiện ký tự, literal hoặc token không hợp lệ:
+Detects invalid characters, literals, or tokens:
 
 ~~~text
 let name = "unfinished
 ~~~
 
-Các vấn đề thường gặp:
+Common issues:
 
-- Chuỗi chưa đóng.
-- Escape sequence không hợp lệ.
-- Ký tự không được phép.
-- Number literal sai định dạng.
-- Comment hoặc delimiter không hoàn chỉnh.
+- Unclosed strings.
+- Invalid escape sequences.
+- Disallowed characters.
+- Malformed number literals.
+- Incomplete comments or delimiters.
 
-### 4.2. Kiểm tra cú pháp
+### 4.2. Syntax Checking
 
-Phát hiện source không phù hợp grammar:
+Detects source that does not match the grammar:
 
 ~~~text
 if condition
     runTask()
 ~~~
 
-Nếu DSL yêu cầu block bằng dấu ngoặc nhọn, parser có thể báo thiếu dấu mở block.
+If the DSL requires curly braces for blocks, the parser can report a missing opening brace.
 
-### 4.3. Kiểm tra tên và phạm vi
+### 4.3. Name and Scope Checking
 
-Xác nhận tên được khai báo và có thể truy cập:
+Verifies that names are declared and accessible:
 
 ~~~text
 step deploy {
@@ -165,70 +165,70 @@ step deploy {
 }
 ~~~
 
-Nếu không có step package, checker báo undefined reference. Nó cũng có thể phát hiện tên trùng, tham chiếu mơ hồ hoặc truy cập symbol private.
+If no `package` step exists, the checker reports an undefined reference. It can also detect duplicate names, ambiguous references, or private symbol access.
 
-### 4.4. Kiểm tra kiểu
+### 4.4. Type Checking
 
-Xác nhận toán hạng, giá trị gán và lời gọi phù hợp:
+Verifies compatibility of operands, assignments, and function calls:
 
 ~~~text
 let retries: Integer = "three"
 ~~~
 
-Checker có thể báo String không thể gán vào Integer.
+The checker can report that a String cannot be assigned to an Integer.
 
-### 4.5. Kiểm tra cấu trúc và quan hệ
+### 4.5. Structure and Relationship Checking
 
-Một thành phần có thể hợp lệ riêng lẻ nhưng sai khi xét cùng thành phần khác:
+A component may be valid in isolation yet invalid when examined alongside others:
 
 ~~~text
 step A { after B }
 step B { after A }
 ~~~
 
-Nếu workflow yêu cầu dependency graph không có chu trình, checker cần xây đồ thị và phát hiện cycle.
+If a workflow requires an acyclic dependency graph, the checker must build the graph and detect cycles.
 
-### 4.6. Kiểm tra quy tắc miền
+### 4.6. Domain Rule Checking
 
-Ví dụ:
+For example:
 
-- Số lượng replica phải lớn hơn 0.
-- Ngày kết thúc phải sau ngày bắt đầu.
-- Mức giảm giá nằm trong khoảng cho phép.
-- Resource phải thuộc đúng environment.
-- Một trạng thái chỉ được chuyển sang trạng thái kế tiếp hợp lệ.
+- Replica count must be greater than 0.
+- End date must follow start date.
+- Discount rate must fall within allowed bounds.
+- Resources must belong to the appropriate environment.
+- A state may only transition to valid next states.
 
-Các quy tắc này thường không thể diễn đạt đầy đủ bằng grammar hoặc type system tổng quát.
+These rules often cannot be expressed completely via a general grammar or type system.
 
-### 4.7. Kiểm tra bảo mật và chính sách
+### 4.7. Security and Policy Checking
 
-Checker có thể phát hiện:
+A checker can detect:
 
-- Secret được ghi trực tiếp trong source.
-- Capability bị cấm.
-- Quyền truy cập rộng hơn policy.
-- Image hoặc dependency không nằm trong allowlist.
-- Đường dẫn có nguy cơ thoát khỏi workspace.
-- Cấu hình dùng thuật toán hoặc protocol không được chấp thuận.
+- Secrets hardcoded directly in source.
+- Forbidden capabilities.
+- Permissions broader than policy allows.
+- Images or dependencies outside an allowlist.
+- Paths risking traversal outside the workspace.
+- Configurations using unapproved algorithms or protocols.
 
-Static checker chỉ có thể phát hiện các pattern và metadata mà nó biết. Nó không thay thế kiểm soát quyền thực tế ở runtime.
+Static checkers can only catch patterns and metadata known to them. They do not replace actual runtime access enforcement.
 
-### 4.8. Kiểm tra style và maintainability
+### 4.8. Style and Maintainability Checking
 
-Ví dụ:
+For example:
 
-- Tên rule không theo convention.
-- Block quá dài.
-- Biến không được sử dụng.
-- Cấu hình trùng lặp.
-- Tính năng deprecated vẫn còn được dùng.
-- Điều kiện luôn đúng hoặc luôn sai.
+- Rule names not following conventions.
+- Overly long blocks.
+- Unused variables.
+- Duplicated configurations.
+- Continued use of deprecated features.
+- Conditions that are always true or always false.
 
-Các quy tắc này thường tạo warning hoặc hint, tùy chính sách dự án.
+These rules usually produce warnings or hints depending on project policy.
 
-## 5. Pipeline kiểm tra
+## 5. Checking Pipeline
 
-Checker nên tổ chức các bước theo quan hệ phụ thuộc giữa dữ liệu phân tích.
+A checker should organize steps according to dependencies among analyzed data.
 
 ~~~mermaid
 flowchart TD
@@ -245,71 +245,71 @@ flowchart TD
     K --> L[CLI / IDE / CI output]
 ~~~
 
-### 5.1. Khám phá project
+### 5.1. Project Discovery
 
-Checker xác định file cần kiểm tra, project root, manifest, module và cấu hình. Cần có quy tắc rõ về file pattern, thư mục bị loại trừ và cách xử lý file ngoài workspace.
+The checker identifies files to check, the project root, manifests, modules, and configuration. Clear rules are needed for file patterns, excluded directories, and files outside the workspace.
 
-### 5.2. Nạp schema và dependency
+### 5.2. Loading Schemas and Dependencies
 
-Một số DSL cần schema, catalog, package hoặc resource metadata để resolve tên và kiểm tra kiểu. Checker cần xác định dependency version và xử lý trường hợp thiếu hoặc không tương thích.
+Some DSLs need schemas, catalogs, packages, or resource metadata to resolve names and check types. The checker must resolve dependency versions and handle missing or incompatible dependencies.
 
-### 5.3. Phân tích source
+### 5.3. Source Analysis
 
-Lexer và parser tạo AST. Semantic analyzer bổ sung binding và type. Nếu một file có lỗi cú pháp, checker vẫn có thể tiếp tục các file độc lập và tạo diagnostics cho những phần còn phân tích được.
+The lexer and parser build the AST. The semantic analyzer adds bindings and types. If one file has syntax errors, the checker can still process independent files and produce diagnostics for analyzable sections.
 
-### 5.4. Chạy rule
+### 5.4. Running Rules
 
-Rule engine hoặc các visitor chuyên biệt duyệt AST/semantic model để kiểm tra invariant. Mỗi rule nên có ID ổn định, mô tả, severity mặc định và vị trí nguồn.
+A rule engine or specialized visitors traverse the AST/semantic model to verify invariants. Each rule should have a stable ID, description, default severity, and source location.
 
-### 5.5. Tổng hợp kết quả
+### 5.5. Aggregating Results
 
-Diagnostics từ nhiều pha được chuẩn hóa, sắp xếp và chuyển sang output format phù hợp với CLI, IDE hoặc CI.
+Diagnostics from multiple phases are normalized, sorted, and converted to an output format suited for CLI, IDE, or CI.
 
-## 6. Đầu vào của checker
+## 6. Checker Inputs
 
-Checker có thể nhận một file, danh sách file, thư mục project hoặc artifact đã build.
+A checker can accept a single file, a list of files, a project directory, or built artifacts.
 
-### 6.1. File đơn
+### 6.1. Single File
 
 ~~~text
 dsl check rules/pricing.dsl
 ~~~
 
-Phù hợp khi người dùng chỉnh sửa một file độc lập. Checker có thể cần nạp project context nếu file tham chiếu tới module khác.
+Suitable when editing an individual file. The checker may still need to load project context if the file references other modules.
 
-### 6.2. Project hoặc workspace
+### 6.2. Project or Workspace
 
 ~~~text
 dsl check .
 ~~~
 
-Checker khám phá manifest, file source, schema và dependency. Đây là chế độ phù hợp cho CI và kiểm tra toàn bộ project.
+The checker discovers manifests, source files, schemas, and dependencies. This mode fits CI and full-project verification.
 
-### 6.3. Nhiều file được chỉ định
+### 6.3. Multiple Specified Files
 
 ~~~text
 dsl check services/*.dsl schemas/*.schema
 ~~~
 
-Nếu CLI hỗ trợ glob, cần xác định quy tắc mở rộng pattern trên các hệ điều hành và cách xử lý đường dẫn có dấu cách.
+If the CLI supports globs, pattern expansion rules across operating systems and handling of paths with spaces must be defined.
 
-### 6.4. Dữ liệu qua stdin
+### 6.4. Data via stdin
 
 ~~~text
 cat rules/pricing.dsl | dsl check --stdin --language dsl
 ~~~
 
-Stdin hữu ích cho editor, script hoặc hệ thống khác tích hợp checker. Checker cần nhận được language mode hoặc project context khi không có file path.
+Stdin is useful for editors, scripts, or external integrations. The checker needs a language mode or project context when no file path is available.
 
-### 6.5. Artifact đã biên dịch
+### 6.5. Compiled Artifacts
 
-Checker có thể xác thực manifest, dependency, capability hoặc cấu trúc bytecode. Đây là loại kiểm tra khác với kiểm tra source; cần nêu rõ trong output đang kiểm tra source hay artifact.
+A checker can validate manifests, dependencies, capabilities, or bytecode structures. This differs from source checking; the output must clarify whether source or artifacts are being checked.
 
-## 7. Cấu hình checker
+## 7. Configuring the Checker
 
-Checker thường có cấu hình theo project để các thành viên dùng cùng quy tắc.
+Checkers usually have project-level configuration so team members apply the same rules.
 
-Ví dụ file cấu hình minh họa:
+Illustrative config file:
 
 ~~~yaml
 checker:
@@ -328,28 +328,28 @@ checker:
   maxDiagnostics: 500
 ~~~
 
-Schema thực tế phụ thuộc checker. Cấu hình nên có version để công cụ có thể kiểm tra tính tương thích khi format thay đổi.
+The actual schema depends on the checker. Configurations should be versioned so tools can verify compatibility when formats evolve.
 
-### 7.1. Nguồn cấu hình
+### 7.1. Configuration Sources
 
-Một checker có thể nhận cấu hình từ:
+A checker can take configuration from:
 
-- Giá trị mặc định trong công cụ.
-- File cấu hình project.
-- File cấu hình user.
-- Tham số CLI.
-- Environment variables trong môi trường CI.
-- API khi được nhúng vào ứng dụng.
+- Built-in tool defaults.
+- Project configuration files.
+- User configuration files.
+- CLI arguments.
+- Environment variables in CI environments.
+- APIs when embedded in an application.
 
-Thứ tự ưu tiên cần được tài liệu hóa. Ví dụ, CLI có thể override project config, còn project config override default.
+Precedence must be documented. For example, CLI flags may override project config, and project config overrides defaults.
 
-### 7.2. Include và exclude
+### 7.2. Include and Exclude
 
-Include xác định file cần kiểm tra; exclude bỏ qua file như generated output, cache hoặc dependency vendor. Checker cần tránh vô tình bỏ qua source quan trọng do glob quá rộng.
+Include determines which files to check; exclude skips files like generated output, caches, or vendor dependencies. The checker should avoid accidentally skipping critical sources due to overly broad globs.
 
-### 7.3. Severity override
+### 7.3. Severity Overrides
 
-Người dùng có thể đổi severity cho một số rule:
+Users can change the severity of certain rules:
 
 ~~~yaml
 rules:
@@ -358,31 +358,31 @@ rules:
   invalid-permission: error
 ~~~
 
-Không nên cho phép cấu hình làm vô hiệu hóa những kiểm tra bắt buộc về an toàn nếu hệ thống triển khai yêu cầu chúng. Có thể tách policy bắt buộc của tổ chức khỏi lint rules tùy chỉnh.
+Configuration should not allow disabling mandatory safety checks if the deployment system relies on them. Organizational mandatory policies can be separated from customizable lint rules.
 
-### 7.4. Cấu hình theo thư mục
+### 7.4. Per-Directory Configuration
 
-Với monorepo, các thư mục có thể có cấu hình riêng. Checker cần xác định file cấu hình nào áp dụng cho từng file, cách kế thừa và cách giải quyết xung đột. Cấu hình con không nên vô tình hạ thấp policy bắt buộc ở cấp project hoặc organization.
+In monorepos, subdirectories may carry their own configurations. The checker needs to determine which config applies to each file, how inheritance works, and how conflicts are resolved. Child configs should not inadvertently weaken mandatory project- or organization-level policies.
 
 ## 8. Diagnostics
 
-**Diagnostic** là bản ghi mô tả một vấn đề được checker phát hiện. Một diagnostic tốt có đủ thông tin để người dùng tìm tới source và hiểu vấn đề.
+A **diagnostic** is a record describing an issue discovered by the checker. A good diagnostic provides enough information for users to locate the source and understand the problem.
 
-Các trường thường có:
+Common fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| code | ID ổn định của rule hoặc lỗi |
-| severity | Error, Warning, Information hoặc Hint |
-| message | Mô tả vấn đề |
-| file/URI | Tài liệu chứa vấn đề |
-| range | Vị trí bắt đầu và kết thúc |
-| source | Tên checker hoặc subsystem |
-| relatedInformation | Vị trí liên quan |
-| tags | Ví dụ deprecated hoặc unnecessary |
-| data | Metadata nội bộ cho quick fix hoặc resolve |
+| code | Stable ID of the rule or error |
+| severity | Error, Warning, Information, or Hint |
+| message | Description of the issue |
+| file/URI | Document containing the issue |
+| range | Start and end position |
+| source | Name of checker or subsystem |
+| relatedInformation | Related locations |
+| tags | E.g., deprecated or unnecessary |
+| data | Internal metadata for quick fixes or resolution |
 
-Ví dụ:
+For example:
 
 ~~~text
 services/api.dsl:4:16
@@ -391,11 +391,11 @@ error DSL204: Field 'replicas' must be at least 1.
   Rule: service-replica-range
 ~~~
 
-### 8.1. Vị trí chính xác
+### 8.1. Accurate Locations
 
-Checker nên chỉ vào token hoặc biểu thức gây lỗi. Với lỗi liên quan nhiều khai báo, có thể dùng related information để chỉ vị trí declaration hoặc dependency khác.
+The checker should point to the offending token or expression. For errors involving multiple declarations, related information can point to other declarations or dependencies.
 
-Ví dụ duplicate symbol:
+Duplicate symbol example:
 
 ~~~text
 rules.dsl:20:6
@@ -406,57 +406,57 @@ rules.dsl:4:6
 First declaration is here.
 ~~~
 
-### 8.2. Mã lỗi ổn định
+### 8.2. Stable Error Codes
 
-Mã như DSL101 hoặc undefined-resource giúp:
+Codes like `DSL101` or `undefined-resource` enable:
 
-- Cấu hình severity.
-- Suppress có kiểm soát.
-- IDE liên kết tài liệu.
-- CI phân loại lỗi.
-- Test xác nhận đúng rule.
+- Severity configuration.
+- Controlled suppression.
+- IDE documentation links.
+- CI error classification.
+- Tests asserting the exact rule.
 
-Không nên dùng số dòng hoặc thứ tự chạy làm ID vì chúng thay đổi khi nội dung hoặc thứ tự phân tích thay đổi.
+Do not use line numbers or execution order as IDs because they shift when content or analysis order changes.
 
-### 8.3. Message và gợi ý sửa
+### 8.3. Messages and Fix Suggestions
 
-Thông báo nên mô tả điều kiện bị vi phạm, giá trị hiện tại nếu hữu ích và cách sửa khả thi. Gợi ý không nên khẳng định một cách sửa duy nhất nếu checker không có đủ ngữ cảnh.
+Messages should describe the violated condition, the current value when helpful, and possible fixes. Suggestions should not assert a single fix if the checker lacks sufficient context.
 
-### 8.4. Related information
+### 8.4. Related Information
 
-Một lỗi có thể phụ thuộc nhiều vị trí. Ví dụ, dependency cycle cần chỉ ra các cạnh hoặc step tạo thành chu trình. Related information giúp người dùng lần theo toàn bộ quan hệ thay vì chỉ thấy node cuối.
+An error can involve multiple locations. For example, a dependency cycle should indicate the edges or steps forming the cycle. Related information lets users trace the entire relationship rather than seeing only the final node.
 
-## 9. Severity và chính sách chặn
+## 9. Severity and Blocking Policies
 
-Checker thường phân loại kết quả theo mức độ:
+Checkers typically classify results by severity:
 
-- **Error:** vi phạm khiến source hoặc artifact không hợp lệ theo policy.
-- **Warning:** khả năng sai, rủi ro hoặc cách dùng không được khuyến khích.
-- **Information:** thông tin hữu ích nhưng không nhất thiết cần hành động.
-- **Hint:** gợi ý nhỏ hoặc cơ hội cải thiện.
+- **Error:** violation making the source or artifact invalid under policy.
+- **Warning:** potential mistake, risk, or discouraged usage.
+- **Information:** useful details not necessarily requiring action.
+- **Hint:** minor suggestions or improvement opportunities.
 
-Một CLI có thể hỗ trợ các ngưỡng:
+A CLI may support thresholds:
 
 ~~~text
 dsl check --fail-on error
 dsl check --fail-on warning
 ~~~
 
-fail-on error trả exit code thất bại nếu có error. fail-on warning cũng thất bại khi có warning. Cần xác định exit code riêng cho lỗi cấu hình checker, lỗi đọc file hoặc lỗi nội bộ để CI có thể phân biệt.
+`--fail-on error` returns a failing exit code if errors occur. `--fail-on warning` also fails when warnings appear. Distinct exit codes should be defined for checker config errors, file read errors, or internal errors so CI can tell them apart.
 
-### 9.1. Severity và confidence
+### 9.1. Severity and Confidence
 
-Severity mô tả mức độ quan trọng của vấn đề; confidence mô tả độ chắc chắn của phát hiện. Một checker có thể có warning với confidence thấp khi phát hiện pattern đáng ngờ. Không nên dùng severity để che giấu sự không chắc chắn.
+Severity describes the importance of an issue; confidence describes how certain the finding is. A checker may emit a low-confidence warning for a suspicious pattern. Severity should not be used to mask uncertainty.
 
-### 9.2. Policy bắt buộc
+### 9.2. Mandatory Policies
 
-Một số rule được tổ chức yêu cầu phải luôn bật, chẳng hạn kiểm tra secret hoặc quyền nguy hiểm. Nên phân biệt policy bắt buộc với rule style tùy chỉnh để người dùng không thể vô tình vô hiệu hóa kiểm tra quan trọng bằng config cục bộ.
+Some rules mandated by an organization must always remain active, such as checking for secrets or dangerous permissions. Mandatory policies should be separated from custom style rules so users cannot accidentally disable critical checks via local config.
 
-## 10. CLI của checker
+## 10. Checker CLI
 
-Command-line interface là cách phổ biến để chạy checker trong terminal, script và CI.
+A command-line interface is a standard way to run a checker in terminals, scripts, and CI.
 
-Một CLI có thể có:
+A CLI might look like:
 
 ~~~text
 dsl check [paths...]
@@ -470,25 +470,25 @@ dsl check [paths...]
     --verbose
 ~~~
 
-Các option là ví dụ thiết kế. CLI cần nhất quán với các lệnh build, format và test của toolchain DSL.
+These options are design examples. The CLI should align with the build, format, and test commands of the DSL toolchain.
 
-### 10.1. Exit code
+### 10.1. Exit Codes
 
-Ví dụ quy ước:
+Illustrative convention:
 
-| Exit code | Ý nghĩa |
+| Exit code | Meaning |
 |---:|---|
-| 0 | Kiểm tra hoàn tất và không có diagnostics vượt ngưỡng |
-| 1 | Có lỗi hoặc diagnostics vượt ngưỡng fail-on |
-| 2 | Cấu hình hoặc tham số CLI không hợp lệ |
-| 3 | Không thể đọc file hoặc dependency bắt buộc |
-| 4 | Lỗi nội bộ của checker |
+| 0 | Check completed with no diagnostics exceeding threshold |
+| 1 | Errors or diagnostics exceeding the fail-on threshold |
+| 2 | Invalid configuration or CLI arguments |
+| 3 | Unable to read files or required dependencies |
+| 4 | Internal checker error |
 
-Đây là quy ước minh họa. Một công cụ nên công bố exit code ổn định để script và CI không phải phân tích chuỗi message.
+This is an illustrative convention. Tools should publish stable exit codes so scripts and CI do not have to parse message strings.
 
-### 10.2. Output dễ đọc
+### 10.2. Human-Readable Output
 
-Output text phù hợp cho con người:
+Text output suited for humans:
 
 ~~~text
 Checking project: inventory
@@ -500,19 +500,19 @@ src/order.dsl:31:4  warning DSL310  deprecated field 'legacyCode'
 Check failed.
 ~~~
 
-Output nên sắp xếp ổn định theo file, dòng, cột và rule code để diff giữa các lần chạy dễ đọc.
+Output should be stably sorted by file, line, column, and rule code so diffs across runs are easy to read.
 
-### 10.3. Quiet và verbose
+### 10.3. Quiet and Verbose
 
-Quiet có thể chỉ in diagnostics và summary tối thiểu. Verbose có thể hiển thị project discovery, dependency loading và thời gian từng pha. Không nên để verbose làm lộ secret hoặc nội dung nhạy cảm.
+Quiet mode may print only diagnostics and a minimal summary. Verbose mode can show project discovery, dependency loading, and phase timings. Verbose output must not leak secrets or sensitive content.
 
-## 11. Output machine-readable
+## 11. Machine-Readable Output
 
-Checker thường cần xuất kết quả để IDE, dashboard hoặc CI đọc tự động.
+Checkers often need to emit results for IDEs, dashboards, or CI to read automatically.
 
 ### 11.1. JSON
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -536,60 +536,60 @@ Ví dụ:
 }
 ~~~
 
-Schema JSON cần có version và quy tắc encoding rõ. Khi thêm trường, nên duy trì backward compatibility nếu output được các công cụ khác tiêu thụ.
+JSON schemas need explicit versioning and encoding rules. When adding fields, maintain backward compatibility if other tools consume the output.
 
 ### 11.2. SARIF
 
-SARIF là định dạng trao đổi kết quả phân tích tĩnh, thường dùng để tích hợp findings vào nền tảng code scanning. Checker có thể ánh xạ rule ID, severity, location, related location và remediation vào SARIF.
+SARIF is an interchange format for static analysis results, commonly used to integrate findings into code scanning platforms. A checker can map rule IDs, severities, locations, related locations, and remediations into SARIF.
 
-Khi xuất SARIF, cần xác định URI base, rule metadata và cách ánh xạ severity. Không nên chỉ đổi đuôi file JSON tùy ý thành .sarif; phải tạo cấu trúc đúng schema.
+When emitting SARIF, define the base URI, rule metadata, and severity mappings. Do not merely rename a JSON file to `.sarif`; produce a schema-compliant structure.
 
-### 11.3. Không trộn log với kết quả
+### 11.3. Do Not Mix Logs with Results
 
-Nếu CI đọc JSON từ stdout, log debug xen giữa có thể làm output không parse được. Có thể quy định:
+If CI reads JSON from stdout, interleaved debug logs can render the output unparseable. You can enforce:
 
-- stdout chứa machine-readable result.
-- stderr chứa progress và log.
-- Exit code thể hiện kết quả tổng thể.
+- stdout contains machine-readable results.
+- stderr contains progress and logs.
+- Exit code indicates the overall outcome.
 
-Quy tắc này giúp tích hợp ổn định.
+This discipline ensures reliable integration.
 
-## 12. Tích hợp checker với IDE và Language Server
+## 12. Integrating the Checker with IDEs and Language Servers
 
-Checker có thể cung cấp engine dùng chung cho CLI và Language Server. IDE cần phản hồi nhanh và chỉ kiểm tra phần source liên quan tới thay đổi.
+A checker can supply a shared engine for both the CLI and the Language Server. IDEs require fast feedback and should recheck only source affected by changes.
 
-### 12.1. Diagnostics trực tiếp
+### 12.1. Live Diagnostics
 
-Khi document thay đổi, language server có thể:
+When a document changes, the language server can:
 
-1. Nhận text document notification.
-2. Cập nhật document snapshot.
-3. Parse và phân tích semantic.
-4. Chạy các rule phù hợp.
-5. Gửi diagnostics cho client.
+1. Receive the text document notification.
+2. Update the document snapshot.
+3. Parse and perform semantic analysis.
+4. Execute applicable rules.
+5. Push diagnostics to the client.
 
-### 12.2. Incremental checking
+### 12.2. Incremental Checking
 
-Thay vì chạy lại toàn bộ project sau mỗi phím gõ, checker có thể dùng dependency graph và cache:
+Instead of re-running across the entire project after every keystroke, the checker can use a dependency graph and cache:
 
-- Thay đổi literal có thể chỉ ảnh hưởng biểu thức hoặc block hiện tại.
-- Đổi tên symbol có thể ảnh hưởng mọi reference.
-- Sửa schema có thể ảnh hưởng nhiều file phụ thuộc.
-- Thay đổi project config có thể làm vô hiệu hóa nhiều kết quả đã cache.
+- Changing a literal may affect only the current expression or block.
+- Renaming a symbol may affect every reference.
+- Modifying a schema may affect multiple dependent files.
+- Changing project config may invalidate many cached results.
 
-### 12.3. Debounce và cancellation
+### 12.3. Debouncing and Cancellation
 
-IDE có thể gửi nhiều thay đổi liên tiếp. Checker nên hỗ trợ hủy công việc cũ và trì hoãn một khoảng ngắn trước khi phân tích lại. Kết quả của document version cũ không nên ghi đè diagnostics của version mới.
+IDEs may send rapid consecutive edits. The checker should support cancelling stale work and delaying briefly before reanalyzing. Results from an older document version must never overwrite diagnostics for a newer version.
 
-### 12.4. Phân biệt diagnostics từ server và CLI
+### 12.4. Separating Server and CLI Diagnostics
 
-CLI có thể kiểm tra toàn bộ repository và policy CI. Language server có thể chạy subset quy tắc nhanh cho file đang mở. Cả hai nên dùng cùng rule implementation và cấu hình cốt lõi để tránh kết quả khác nhau không giải thích được.
+The CLI may check the entire repository and CI policies. The language server may run a fast subset of rules on open files. Both should share the same core rule implementations and configuration to prevent unexplained discrepancies.
 
-## 13. Checker trong CI/CD
+## 13. Checker in CI/CD
 
-CI thường chạy checker khi có commit hoặc pull request để chặn lỗi trước khi merge hoặc deploy.
+CI typically runs the checker on commits or pull requests to block errors before merging or deploying.
 
-Ví dụ pipeline:
+Pipeline example:
 
 ~~~mermaid
 flowchart TD
@@ -602,54 +602,54 @@ flowchart TD
     G --> H[Deploy stage]
 ~~~
 
-Một lệnh:
+A sample command:
 
 ~~~text
 dsl check . --format sarif --fail-on warning
 ~~~
 
-### 13.1. Pin phiên bản checker
+### 13.1. Pin Checker Versions
 
-CI nên dùng phiên bản checker cố định hoặc version range được kiểm soát. Nếu luôn lấy phiên bản mới nhất, cùng một commit có thể cho kết quả khác nhau theo thời điểm chạy.
+CI should use a fixed checker version or controlled version range. Always pulling the latest version can cause the same commit to yield different results depending on when it runs.
 
-### 13.2. Cache dependency
+### 13.2. Cache Dependencies
 
-Checker có thể cần schema hoặc package. CI có thể cache dependency theo lockfile hoặc manifest hash. Cache cần được invalidation khi version thay đổi.
+The checker may require schemas or packages. CI can cache dependencies by lockfile or manifest hash. Caches must invalidate when versions change.
 
-### 13.3. Chặn merge theo policy
+### 13.3. Blocking Merges by Policy
 
-Policy có thể quy định không merge nếu:
+Policies may forbid merging if:
 
-- Có error.
-- Có warning thuộc nhóm security.
-- Số warning mới tăng so với baseline.
-- Có rule bắt buộc bị suppress.
+- Any error exists.
+- Security-category warnings exist.
+- New warnings increase relative to a baseline.
+- Mandatory rules are suppressed.
 
-Không nên chỉ dựa vào tổng số diagnostics nếu cần phân biệt lỗi mới với debt cũ.
+Do not rely solely on total diagnostic counts if new errors must be distinguished from legacy debt.
 
-### 13.4. Baseline
+### 13.4. Baselines
 
-Với repository có nhiều warning lịch sử, checker có thể hỗ trợ baseline để theo dõi findings đã tồn tại và chỉ chặn findings mới. Baseline nên gắn với rule ID, file và fingerprint của finding, không chỉ dòng số vì dòng có thể dịch chuyển.
+For repositories with many historical warnings, a checker can support baselines to track existing findings and block only new ones. Baselines should bind to rule IDs, files, and finding fingerprints—not just line numbers, since lines shift.
 
-Baseline không nên trở thành cách che giấu lỗi mới hoặc bỏ qua thay đổi severity. Cần có quy trình cập nhật và review baseline.
+Baselines should not become a way to hide new errors or ignore severity changes. Establish processes for updating and reviewing baselines.
 
-## 14. Rule engine và cấu trúc rule
+## 14. Rule Engine and Rule Structure
 
-Checker có thể dùng tập rule được đăng ký tĩnh hoặc một rule engine có thể mở rộng.
+A checker can use a statically registered rule set or an extensible rule engine.
 
-Một rule nên có:
+Each rule should define:
 
-- ID ổn định.
-- Tên và mô tả.
+- Stable ID.
+- Name and description.
 - Category.
-- Severity mặc định.
-- Phiên bản hoặc trạng thái deprecated.
-- Điều kiện chạy.
-- Logic phân tích.
-- Cách tạo diagnostic.
-- Quick fix nếu có thể sửa an toàn.
+- Default severity.
+- Version or deprecation status.
+- Execution conditions.
+- Analysis logic.
+- Diagnostic generation logic.
+- Quick fix if safely fixable.
 
-Ví dụ metadata:
+Example metadata:
 
 ~~~yaml
 id: service-replica-range
@@ -661,9 +661,9 @@ requires:
   - service-schema
 ~~~
 
-### 14.1. Visitor pattern
+### 14.1. Visitor Pattern
 
-Một rule có thể duyệt AST bằng visitor:
+A rule can traverse the AST using a visitor:
 
 ~~~text
 visitServiceDeclaration(node):
@@ -677,40 +677,40 @@ visitServiceDeclaration(node):
         )
 ~~~
 
-Visitor phù hợp với rule gắn vào loại node cụ thể. Những kiểm tra toàn project như dependency cycle cần xây graph hoặc project index thay vì chỉ duyệt từng node độc lập.
+Visitors fit rules tied to specific node types. Project-wide checks such as dependency cycles require building graphs or project indexes rather than visiting nodes individually.
 
-### 14.2. Rule có dependency
+### 14.2. Rules with Dependencies
 
-Một rule có thể cần AST, type information, symbol table hoặc external schema. Checker nên mô tả dependency để chỉ chạy rule khi dữ liệu cần thiết đã sẵn sàng.
+A rule may need the AST, type information, symbol table, or external schemas. The checker should declare dependencies so rules run only once required data is ready.
 
-Ví dụ:
+For example:
 
-| Rule | Dữ liệu cần |
+| Rule | Required Data |
 |---|---|
-| Missing delimiter | Token stream hoặc parser |
-| Undefined symbol | Scope và symbol table |
+| Missing delimiter | Token stream or parser |
+| Undefined symbol | Scopes and symbol table |
 | Invalid assignment | Typed AST |
 | Dependency cycle | Project dependency graph |
 | Unknown resource | Resource catalog |
 | Deprecated field | Schema/version metadata |
 
-### 14.3. Rule độc lập và rule liên file
+### 14.3. Standalone vs. Cross-File Rules
 
-Rule độc lập có thể chạy song song trên từng file. Rule liên file cần project model đầy đủ. Checker nên phân biệt hai loại để tổ chức scheduling và cache hợp lý.
+Standalone rules can run in parallel per file. Cross-file rules require the full project model. The checker should separate the two for proper scheduling and caching.
 
-## 15. Plugin và custom rules
+## 15. Plugins and Custom Rules
 
-Một số checker cho phép tổ chức hoặc người dùng bổ sung rule.
+Some checkers let organizations or users add custom rules.
 
-Custom rule có thể:
+Custom rules can:
 
-- Kiểm tra naming convention riêng.
-- Áp dụng policy kiến trúc.
-- Cấm một số capability.
-- Xác nhận metadata bắt buộc.
-- Kiểm tra quy tắc nghiệp vụ riêng của tổ chức.
+- Enforce custom naming conventions.
+- Apply architectural policies.
+- Ban specific capabilities.
+- Verify mandatory metadata.
+- Check organization-specific business rules.
 
-Một API rule có thể trông như:
+A rule API might look like:
 
 ~~~text
 registerRule({
@@ -724,68 +724,68 @@ registerRule({
 })
 ~~~
 
-Đây là API giả định. Contract thực tế cần xác định version, kiểu node, khả năng đọc project model và giới hạn quyền.
+This is an illustrative API. An actual contract must define versions, node types, project model read access, and permission boundaries.
 
-### 15.1. Trust boundary của plugin
+### 15.1. Plugin Trust Boundaries
 
-Plugin chạy trong process checker có thể truy cập tài nguyên của process đó. Không nên nạp plugin từ nguồn tùy ý mà không có trust policy. Có thể dùng:
+Plugins executing inside the checker process can access that process's resources. Do not load plugins from arbitrary sources without a trust policy. You can use:
 
-- Allowlist package.
-- Version pinning và checksum.
-- Chữ ký hoặc registry tin cậy.
-- Process isolation cho plugin không tin cậy.
-- Timeout và quota.
+- Package allowlists.
+- Version pinning and checksums.
+- Signatures or trusted registries.
+- Process isolation for untrusted plugins.
+- Timeouts and quotas.
 
-### 15.2. Tương thích plugin
+### 15.2. Plugin Compatibility
 
-Checker cần định nghĩa plugin API version. Khi thay đổi AST schema hoặc context API, có thể cần compatibility layer hoặc version mới để plugin cũ không bị lỗi âm thầm.
+The checker must define a plugin API version. When changing the AST schema or context API, a compatibility layer or version bump may be needed so older plugins do not fail silently.
 
-## 16. Quick fix và autofix
+## 16. Quick Fixes and Autofixes
 
-Một số diagnostics có thể đi kèm cách sửa tự động.
+Some diagnostics can include automated fixes.
 
-Ví dụ, checker phát hiện thuộc tính deprecated và biết tên thay thế:
+For example, the checker detects a deprecated property and knows its replacement:
 
 ~~~text
 legacyTimeout = 30
 ~~~
 
-Quick fix có thể đề xuất:
+A quick fix can suggest:
 
 ~~~text
 timeout = 30
 ~~~
 
-### 16.1. Quick fix
+### 16.1. Quick Fix
 
-Quick fix là chỉnh sửa được đề xuất cho người dùng chọn. Nó có thể áp dụng một hoặc nhiều text edit, thêm import hoặc cập nhật cấu trúc.
+A quick fix is an edit proposed for the user to choose. It can apply one or more text edits, add imports, or update structures.
 
 ### 16.2. Autofix
 
-Autofix áp dụng sửa đổi mà không cần người dùng xác nhận từng finding. Chỉ nên tự động sửa khi kết quả đủ xác định và không làm đổi semantics ngoài dự kiến.
+Autofix applies changes without per-finding user confirmation. Only auto-apply fixes when the outcome is deterministic and does not alter semantics unexpectedly.
 
-### 16.3. Safe và unsafe fix
+### 16.3. Safe and Unsafe Fixes
 
-Có thể phân loại:
+Fixes can be classified as:
 
-- **Safe fix:** thay đổi định dạng hoặc chuyển đổi tương đương đã được chứng minh.
-- **Potentially unsafe fix:** thay đổi logic, cần người dùng review.
-- **Suggestion only:** checker không đủ thông tin để tạo patch đáng tin cậy.
+- **Safe fix:** formatting change or proven equivalent transformation.
+- **Potentially unsafe fix:** logic change requiring user review.
+- **Suggestion only:** checker lacks enough context to generate a reliable patch.
 
-### 16.4. Kiểm tra sau khi sửa
+### 16.4. Post-Fix Verification
 
-Sau khi áp dụng autofix, checker nên phân tích lại phần bị ảnh hưởng để xác nhận diagnostics đã được giải quyết và không phát sinh lỗi mới. Nếu có nhiều fix chồng lấn cùng vùng source, cần quy tắc ưu tiên hoặc từ chối áp dụng tự động.
+After applying autofixes, the checker should re-analyze affected regions to verify that diagnostics were resolved and no new errors were introduced. If multiple fixes overlap in the same source range, define precedence rules or decline automatic application.
 
-## 17. Suppression và ngoại lệ có kiểm soát
+## 17. Suppression and Controlled Exceptions
 
-Đôi khi một finding là false positive hoặc một ngoại lệ đã được chấp thuận. Checker có thể cho phép suppression:
+Sometimes a finding is a false positive or an exception has been approved. The checker can allow suppression:
 
 ~~~text
 // checker:disable-next-line legacy-field
 legacyField = "compatibility-mode"
 ~~~
 
-Hoặc cấu hình theo file:
+Or file-based configuration:
 
 ~~~yaml
 ignore:
@@ -794,29 +794,29 @@ ignore:
     reason: "Temporary compatibility during migration"
 ~~~
 
-### 17.1. Yêu cầu với suppression
+### 17.1. Requirements for Suppression
 
-Suppression nên:
+Suppressions should:
 
-- Chỉ áp dụng cho rule cụ thể.
-- Có phạm vi nhỏ nhất có thể.
-- Có lý do khi policy yêu cầu.
-- Có thể được báo cáo trong output.
-- Có thể hết hạn hoặc được review định kỳ.
+- Target specific rules only.
+- Have the narrowest possible scope.
+- Include a reason when policy requires it.
+- Be reportable in output.
+- Support expiration or periodic review.
 
-### 17.2. Không suppress lỗi parser tùy tiện
+### 17.2. Do Not Arbitrarily Suppress Parser Errors
 
-Một lỗi cú pháp có thể khiến các pha sau không hiểu cấu trúc source. Việc bỏ qua diagnostic không làm source trở nên hợp lệ. Suppression chỉ thay đổi cách hiển thị hoặc chính sách đối với finding, không sửa ngữ nghĩa chương trình.
+A syntax error can prevent later phases from understanding source structure. Ignoring a diagnostic does not make the source valid. Suppression only alters reporting or policy enforcement for a finding; it does not fix program semantics.
 
-### 17.3. Suppression của policy bắt buộc
+### 17.3. Suppressing Mandatory Policies
 
-Các rule bảo mật hoặc compliance có thể không cho phép suppression ở source. Nếu có ngoại lệ, nên yêu cầu phê duyệt ở cấp policy hoặc repository thay vì comment tùy ý.
+Security or compliance rules may disallow source-level suppression. If exceptions are needed, require approval at the policy or repository level instead of arbitrary inline comments.
 
-## 18. Kiểm tra project và dependency
+## 18. Project and Dependency Checking
 
-Checker cho DSL thường cần nhìn rộng hơn một file.
+DSL checkers often need to look beyond a single file.
 
-Ví dụ:
+For example:
 
 ~~~text
 module orders {
@@ -825,32 +825,32 @@ module orders {
 }
 ~~~
 
-Checker cần:
+The checker needs to:
 
-- Resolve module path.
-- Xác nhận package tồn tại.
-- Kiểm tra version tương thích.
-- Phát hiện import cycle nếu bị cấm.
-- Xác nhận symbol được export.
-- Kiểm tra schema hoặc API dependency.
+- Resolve module paths.
+- Confirm packages exist.
+- Verify version compatibility.
+- Detect forbidden import cycles.
+- Verify symbols are exported.
+- Validate schemas or API dependencies.
 
-### 18.1. Lockfile và reproducibility
+### 18.1. Lockfiles and Reproducibility
 
-Nếu DSL dùng package hoặc schema có version, checker nên sử dụng lockfile hoặc dependency manifest đã khóa để kết quả ổn định.
+If the DSL uses versioned packages or schemas, the checker should rely on a lockfile or pinned dependency manifest for stable outcomes.
 
-### 18.2. External registry
+### 18.2. External Registries
 
-Checker có thể cần metadata từ registry. Cần cache, timeout và thông báo rõ khi registry không truy cập được. Không nên coi lỗi mạng là bằng chứng package không tồn tại.
+The checker may fetch metadata from a registry. Use caching, timeouts, and clear messages when a registry is unreachable. Do not treat network failures as proof that a package does not exist.
 
-### 18.3. Offline mode
+### 18.3. Offline Mode
 
-Offline mode sử dụng dependency cache có sẵn và không gọi mạng. Nếu thiếu metadata, checker cần báo rõ kiểm tra nào chưa thể hoàn tất thay vì trả pass toàn phần.
+Offline mode uses existing dependency caches without making network calls. If metadata is missing, the checker must clearly report which checks could not complete instead of returning a full pass.
 
-## 19. Checker và schema validation
+## 19. Checkers and Schema Validation
 
-Nhiều DSL cấu hình có schema định nghĩa các field, kiểu và constraint.
+Many configuration DSLs have schemas defining fields, types, and constraints.
 
-Ví dụ schema khái niệm:
+Conceptual schema example:
 
 ~~~yaml
 type: Service
@@ -867,31 +867,31 @@ fields:
     required: true
 ~~~
 
-Checker có thể dùng schema để xác nhận:
+A checker can use the schema to verify:
 
-- Field có tồn tại không.
-- Field bắt buộc có được khai báo không.
-- Giá trị có đúng kiểu không.
-- Giá trị có nằm trong range không.
-- Enum có chứa giá trị được chọn không.
-- Reference có trỏ tới resource hợp lệ không.
-- Hai field có ràng buộc với nhau không.
+- Whether fields exist.
+- Whether required fields are declared.
+- Whether values match expected types.
+- Whether values lie within ranges.
+- Whether enums contain chosen values.
+- Whether references point to valid resources.
+- Whether pairs of fields satisfy cross-field constraints.
 
-### 19.1. Schema validation và domain validation
+### 19.1. Schema Validation vs. Domain Validation
 
-Schema validation thường kiểm tra hình dạng và constraint của từng đối tượng. Domain validation có thể kiểm tra quan hệ phức tạp giữa nhiều đối tượng hoặc trạng thái.
+Schema validation typically checks the shape and constraints of individual objects. Domain validation can check complex relationships across multiple objects or states.
 
-Ví dụ, schema xác nhận network là string. Domain checker tiếp tục xác nhận network đó tồn tại trong environment và service có quyền sử dụng.
+For example, a schema confirms `network` is a string. A domain checker goes further to verify that the network exists in the environment and the service is permitted to use it.
 
-### 19.2. Schema version
+### 19.2. Schema Versions
 
-Checker cần biết source đang dùng schema version nào. Một field hợp lệ ở schema mới có thể không tồn tại trong schema cũ. Không nên kiểm tra source bằng schema không xác định rồi đưa ra kết luận chắc chắn.
+The checker must know which schema version the source uses. A field valid in a newer schema might not exist in an older one. Do not validate source against an unknown schema and draw definitive conclusions.
 
-## 20. Kiểm tra policy và bảo mật
+## 20. Policy and Security Checking
 
-Checker có thể tích hợp policy rules để ngăn cấu hình rủi ro trước khi triển khai.
+A checker can integrate policy rules to prevent risky configurations before deployment.
 
-Ví dụ:
+For example:
 
 ~~~text
 service "admin-api" {
@@ -900,56 +900,56 @@ service "admin-api" {
 }
 ~~~
 
-Một policy có thể yêu cầu service public phải bật authentication.
+A policy might require public services to enable authentication.
 
-Các nhóm rule thường gặp:
+Common rule categories:
 
-- Secret không được hardcode.
-- Không cho phép quyền wildcard.
-- Không dùng image không rõ nguồn.
-- Không cho phép endpoint không mã hóa.
-- Không cấp filesystem write ngoài vùng cho phép.
-- Không bật debug mode trong production.
-- Không cho phép dependency version không được duyệt.
+- No hardcoded secrets.
+- No wildcard permissions.
+- No images from unknown sources.
+- No unencrypted endpoints.
+- No filesystem writes outside allowed directories.
+- No debug mode enabled in production.
+- No unapproved dependency versions.
 
-### 20.1. Static policy và runtime enforcement
+### 20.1. Static Policy vs. Runtime Enforcement
 
-Checker phân tích source/config để dự đoán cấu hình. Runtime hoặc nền tảng triển khai vẫn cần enforce quyền thực tế. Ví dụ, checker có thể xác nhận policy khai báo không yêu cầu quyền nguy hiểm, nhưng không thể bảo đảm process không bị cấp thêm quyền từ bên ngoài.
+The checker analyzes source/config to predict configuration properties. The runtime or deployment platform must still enforce actual permissions. For instance, a checker can verify that declared policy does not request dangerous privileges, but it cannot guarantee the process will not be granted extra privileges externally.
 
-### 20.2. Secret detection
+### 20.2. Secret Detection
 
-Checker có thể phát hiện pattern giống token hoặc password. Tuy nhiên, phát hiện dựa trên pattern có false positive và false negative. Không nên in giá trị secret đầy đủ trong diagnostics hoặc log; chỉ cần chỉ vị trí và gợi ý chuyển sang secret manager.
+Checkers can detect patterns resembling tokens or passwords. However, pattern-based detection has false positives and false negatives. Never print full secret values in diagnostics or logs; simply indicate the location and suggest moving to a secret manager.
 
-## 21. Hiệu năng và incremental checking
+## 21. Performance and Incremental Checking
 
-Một checker project lớn có thể xử lý hàng nghìn file. Thiết kế cần cân bằng độ đầy đủ với thời gian phản hồi.
+A large project checker may process thousands of files. Designs must balance completeness with response time.
 
-### 21.1. Cache theo dependency
+### 21.1. Dependency-Based Caching
 
-Có thể cache:
+You can cache:
 
-- Token/AST theo file content hash.
-- Semantic model theo AST và dependency version.
-- Schema metadata theo version.
-- Kết quả rule theo node hoặc project snapshot.
+- Tokens/ASTs by file content hash.
+- Semantic models by AST and dependency version.
+- Schema metadata by version.
+- Rule results by node or project snapshot.
 
-Khi file thay đổi, chỉ invalidation những kết quả phụ thuộc vào nội dung hoặc symbol liên quan.
+When a file changes, invalidate only results depending on the altered content or symbols.
 
-### 21.2. Chạy song song
+### 21.2. Parallel Execution
 
-Các file độc lập có thể parse và chạy local rules song song. Những bước phụ thuộc project index cần chờ dữ liệu chung. Checker phải tránh chia sẻ mutable state không an toàn giữa worker.
+Independent files can be parsed and checked with local rules in parallel. Steps depending on the project index must wait for shared data. Checkers must avoid unsafe mutable state sharing across workers.
 
-### 21.3. Ưu tiên file đang mở
+### 21.3. Prioritizing Open Files
 
-Trong IDE, file đang mở có thể được kiểm tra trước để phản hồi nhanh. Phân tích toàn project có thể chạy nền và cập nhật diagnostics sau.
+In an IDE, open files can be checked first for fast feedback. Full-project analysis can run in the background and update diagnostics afterward.
 
-### 21.4. Giới hạn diagnostics
+### 21.4. Limiting Diagnostics
 
-Một lỗi parser có thể gây nhiều lỗi dây chuyền. Checker có thể giới hạn số diagnostics hoặc dùng error recovery để tránh output quá lớn. Khi đạt giới hạn, cần báo rằng kết quả bị cắt theo chính sách, không khiến người dùng hiểu nhầm chỉ có từng đó vấn đề.
+A single parser error can trigger cascading errors. The checker can cap diagnostic counts or use error recovery to avoid massive outputs. When a limit is reached, report that results were truncated by policy rather than letting users assume only that many issues exist.
 
-### 21.5. Đo thời gian
+### 21.5. Timing Measurements
 
-Checker có thể cung cấp thống kê theo pha:
+The checker can report per-phase statistics:
 
 ~~~text
 Project discovery:       45 ms
@@ -960,47 +960,47 @@ Domain validation:      180 ms
 Total:                1,075 ms
 ~~~
 
-Thống kê giúp xác định bottleneck mà không phải suy đoán. Không nên bật profiling chi tiết mặc định nếu nó làm output hoặc hiệu năng bị ảnh hưởng đáng kể.
+Statistics help locate bottlenecks without guessing. Do not enable detailed profiling by default if it noticeably affects output or performance.
 
-## 22. Chất lượng và độ tin cậy của checker
+## 22. Quality and Reliability of a Checker
 
-Checker cũng là phần mềm cần được kiểm thử. Kết quả pass không có nghĩa mọi lỗi có thể xảy ra đều đã được phát hiện; nó chỉ có nghĩa các rule được chạy không tìm thấy vi phạm theo dữ liệu và cấu hình hiện có.
+A checker is itself software that requires testing. A passing result does not mean every possible bug has been caught; it means only that the executed rules found no violations under current inputs and configuration.
 
-### 22.1. Unit tests cho rule
+### 22.1. Unit Tests for Rules
 
-Mỗi rule nên có:
+Every rule should have:
 
-- Ví dụ source hợp lệ không tạo diagnostic.
-- Ví dụ source vi phạm tạo đúng diagnostic.
-- Vị trí diagnostic chính xác.
-- Severity và rule ID đúng.
-- Trường hợp biên.
+- Valid source examples producing no diagnostics.
+- Violating source examples producing exact diagnostics.
+- Accurate diagnostic locations.
+- Correct severity and rule IDs.
+- Edge cases.
 
-### 22.2. Golden diagnostics
+### 22.2. Golden Diagnostics
 
-Có thể lưu output diagnostics mong đợi và so sánh với kết quả thực tế. Golden test giúp phát hiện thay đổi message, range và ordering.
+Expected diagnostic outputs can be saved and compared against actual results. Golden tests help catch changes in messages, ranges, and ordering.
 
-### 22.3. Integration tests
+### 22.3. Integration Tests
 
-Test toàn project với module, schema và dependency thật để xác nhận các pha phối hợp đúng.
+Test entire projects with real modules, schemas, and dependencies to verify that phases coordinate correctly.
 
-### 22.4. Regression tests
+### 22.4. Regression Tests
 
-Mỗi bug đã sửa nên có input tái hiện để ngăn lỗi quay lại.
+Every fixed bug should have a reproducible input preventing the bug from returning.
 
-### 22.5. Negative tests
+### 22.5. Negative Tests
 
-Test các input lỗi như file hỏng, URI không hợp lệ, dependency thiếu, config sai kiểu hoặc plugin không tương thích. Checker không nên crash hoặc trả pass giả khi gặp đầu vào bất thường.
+Test malformed inputs such as corrupted files, invalid URIs, missing dependencies, mistyped configs, or incompatible plugins. A checker must not crash or report false passes on abnormal inputs.
 
-### 22.6. Kiểm thử output format
+### 22.6. Testing Output Formats
 
-JSON/SARIF phải parse được theo schema. Exit code, stdout/stderr và thứ tự diagnostics cần ổn định theo hợp đồng CLI.
+JSON/SARIF must validate against their schemas. Exit codes, stdout/stderr separation, and diagnostic ordering must remain stable per the CLI contract.
 
-## 23. API để nhúng checker
+## 23. APIs for Embedding a Checker
 
-Ngoài CLI, checker có thể cung cấp API để ứng dụng chủ tích hợp.
+Beyond a CLI, a checker can expose an API for host applications to integrate.
 
-Ví dụ mã giả:
+Pseudocode example:
 
 ~~~typescript
 const checker = createChecker({
@@ -1019,41 +1019,41 @@ if (!result.passed) {
 }
 ~~~
 
-API nên xác định:
+The API should define:
 
-- Cách tạo và giải phóng checker instance.
-- Cấu hình và dependency resolver.
-- Kiểu input: file, text snapshot hoặc project.
-- Cách nhận cancellation/progress.
-- Cấu trúc diagnostic ổn định.
-- Cách đăng ký custom rules.
-- Quy tắc thread-safety và concurrent calls.
+- How to create and dispose checker instances.
+- Configuration and dependency resolvers.
+- Input types: file, text snapshot, or project.
+- Cancellation/progress handling.
+- Stable diagnostic structures.
+- Custom rule registration.
+- Thread-safety and concurrent call semantics.
 - Version compatibility.
 
-### 23.1. Không để API phụ thuộc CLI
+### 23.1. Do Not Couple the API to the CLI
 
-CLI nên là một adapter gọi checker engine. Nếu logic rule nằm trong command handler, IDE hoặc ứng dụng nhúng sẽ khó tái sử dụng và có nguy cơ cho kết quả khác.
+The CLI should be an adapter invoking the checker engine. If rule logic resides inside command handlers, IDEs or embedded applications struggle to reuse it and risk producing divergent results.
 
-### 23.2. Immutable project snapshot
+### 23.2. Immutable Project Snapshots
 
-API có thể nhận project snapshot bất biến để một lần check nhìn thấy cùng một trạng thái source và config. Điều này tránh việc file thay đổi giữa các pha làm kết quả không nhất quán.
+The API can accept immutable project snapshots so a check run observes a consistent state of sources and configs. This prevents files changing mid-phase from causing inconsistent results.
 
-## 24. Quy trình sử dụng checker trong dự án
+## 24. Workflow for Using a Checker in a Project
 
-Một quy trình làm việc phổ biến:
+A common workflow:
 
-1. Cài đặt hoặc chọn phiên bản checker.
-2. Tạo file cấu hình project và bật các rule cần thiết.
-3. Chạy checker trên file đang chỉnh sửa.
-4. Sửa errors và xem xét warnings.
-5. Dùng quick fix cho các thay đổi an toàn.
-6. Chạy checker trên toàn project trước khi commit.
-7. Chạy cùng policy trong CI.
-8. Lưu machine-readable report khi cần code scanning.
-9. Review suppression và baseline định kỳ.
-10. Nâng phiên bản checker có kiểm soát và xem xét diagnostics mới.
+1. Install or select a checker version.
+2. Create a project configuration file and enable needed rules.
+3. Run the checker on edited files.
+4. Fix errors and review warnings.
+5. Use quick fixes for safe edits.
+6. Run the checker on the whole project before committing.
+7. Run the same policy in CI.
+8. Save machine-readable reports when needed for code scanning.
+9. Review suppressions and baselines periodically.
+10. Upgrade checker versions in a controlled manner and review new diagnostics.
 
-Ví dụ:
+For example:
 
 ~~~text
 dsl check src/rules/
@@ -1061,11 +1061,11 @@ dsl check . --format json --fail-on error
 dsl check . --format sarif --fail-on warning
 ~~~
 
-Lệnh cụ thể phụ thuộc công cụ. Điều quan trọng là developer và CI dùng cùng cấu hình, cùng dependency version và cùng ngưỡng chặn.
+Exact commands depend on the tool. What matters is that developers and CI share the same configuration, dependency versions, and blocking thresholds.
 
-## 25. Ví dụ tổng hợp: checker cho DSL workflow
+## 25. End-to-End Example: Checker for a Workflow DSL
 
-Xét source:
+Consider the source:
 
 ~~~text
 workflow "release" {
@@ -1086,16 +1086,16 @@ workflow "release" {
 }
 ~~~
 
-Checker có thể chạy các lớp:
+The checker can run these layers:
 
-1. Parser xác nhận cấu trúc block và thuộc tính.
-2. Name resolution xác nhận build, test, deploy và tham chiếu publish.
-3. Type checking xác nhận command là String và retries là Integer.
-4. Domain validation phát hiện step publish không tồn tại.
-5. Domain validation phát hiện retries phải lớn hơn hoặc bằng 1.
-6. Graph validation kiểm tra dependency cycle sau khi các reference hợp lệ.
+1. Parser validates block and property structure.
+2. Name resolution checks `build`, `test`, `deploy`, and the `publish` reference.
+3. Type checking validates that `command` is a String and `retries` is an Integer.
+4. Domain validation detects that step `publish` does not exist.
+5. Domain validation detects that `retries` must be at least 1.
+6. Graph validation checks for dependency cycles once references are valid.
 
-Diagnostics có thể là:
+Diagnostics might look like:
 
 ~~~text
 release.dsl:15:15
@@ -1106,64 +1106,64 @@ error WF205: 'retries' must be at least 1.
 Current value: 0.
 ~~~
 
-Checker không nên báo cycle dựa trên graph chưa resolve đầy đủ nếu missing reference khiến cấu trúc graph không đáng tin cậy. Có thể tiếp tục những kiểm tra độc lập và bỏ qua rule phụ thuộc dữ liệu chưa hợp lệ.
+The checker should not report cycles on an incompletely resolved graph if missing references make graph structure unreliable. Independent checks can proceed while skipping rules that depend on invalid data.
 
-## 26. Những lỗi thiết kế thường gặp
+## 26. Common Design Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Chỉ kiểm tra cú pháp | Lỗi tên, kiểu và nghiệp vụ lọt qua | Bổ sung semantic và domain validation |
-| Trộn warning với error | Người dùng khó biết lỗi nào chặn build | Định nghĩa severity và fail threshold |
-| Rule không có ID ổn định | Config và CI dễ hỏng khi message đổi | Dùng rule code ổn định |
-| Chỉ có output text | IDE/CI khó tích hợp | Cung cấp JSON hoặc SARIF có schema |
-| Log trộn vào JSON stdout | Machine consumer không parse được | Tách stdout và stderr |
-| Kiểm tra một file mà bỏ qua project context | Bỏ sót dependency hoặc reference | Có chế độ project check |
-| Cache không invalidation | Kết quả cũ được dùng sau khi source đổi | Theo dõi dependency của từng kết quả |
-| Chạy mọi rule sau lỗi parser | Sinh nhiều diagnostics sai lệch | Dùng recovery và dependency gating |
-| Autofix thay đổi semantics | Có thể làm hỏng chương trình | Phân loại safe/unsafe và kiểm tra lại |
-| Suppression quá rộng | Lỗi mới bị che khuất | Giới hạn scope, yêu cầu reason và review |
-| Plugin không được kiểm soát | Checker có thể chạy mã không tin cậy | Version pinning và trust policy |
-| CI dùng version không cố định | Kết quả thay đổi theo thời gian | Pin checker và dependency |
-| Baseline không được quản lý | Technical debt tồn tại vô thời hạn | Fingerprint, owner và quy trình review |
-| Báo pass khi thiếu dependency | Kết quả tạo cảm giác an toàn giả | Báo incomplete hoặc lỗi môi trường |
+| Checking only syntax | Name, type, and business errors slip through | Add semantic and domain validation |
+| Mixing warnings with errors | Users struggle to see what blocks builds | Define severities and fail thresholds |
+| Rules without stable IDs | Configs and CI break when messages change | Use stable rule codes |
+| Text-only output | Hard to integrate with IDEs/CI | Provide schema-backed JSON or SARIF |
+| Logs mixed into JSON stdout | Machine consumers fail to parse output | Separate stdout and stderr |
+| Checking one file ignoring project context | Misses dependencies or references | Support project check mode |
+| Uninvalidated caches | Stale results used after source changes | Track dependencies for each result |
+| Running all rules after parser errors | Generates misleading cascading diagnostics | Use recovery and dependency gating |
+| Autofixes altering semantics | Can break programs | Classify safe/unsafe fixes and re-check |
+| Overly broad suppressions | New errors get hidden | Limit scope, require reasons and review |
+| Uncontrolled plugins | Checker may execute untrusted code | Version pinning and trust policies |
+| Unpinned checker versions in CI | Results drift over time | Pin checker and dependency versions |
+| Unmanaged baselines | Technical debt lingers indefinitely | Use fingerprints, owners, and review workflows |
+| Passing when dependencies are missing | Gives false sense of safety | Report incomplete or environment errors |
 
-## 27. Quy trình thiết kế một checker cho DSL
+## 27. Process for Designing a DSL Checker
 
-Khi xây dựng checker mới, có thể thực hiện theo các bước:
+When building a new checker, you can follow these steps:
 
-1. **Xác định đối tượng kiểm tra:** file đơn, project, workspace hay artifact.
-2. **Liệt kê nhóm quy tắc:** lexical, syntax, name, type, domain, policy và style.
-3. **Xác định dữ liệu cần:** AST, symbol table, type model, schema, dependency graph hoặc environment metadata.
-4. **Thiết kế pipeline:** sắp xếp pha theo dependency và cho phép bỏ qua rule không đủ dữ liệu.
-5. **Định nghĩa diagnostic schema:** rule ID, severity, message, source range và related information.
-6. **Xây rule registry:** metadata, cấu hình, dependency và lifecycle của mỗi rule.
-7. **Thiết kế giao diện:** CLI, API, Language Server hoặc CI adapter.
-8. **Quy định exit code và output format:** giữ contract ổn định cho automation.
-9. **Thiết kế suppression và autofix:** giới hạn phạm vi và bảo đảm khả năng truy vết.
-10. **Tích hợp project/dependency resolver:** hỗ trợ multi-file và version pinning.
-11. **Tối ưu incremental và parallel analysis:** chỉ khi workload yêu cầu.
-12. **Kiểm thử:** unit, golden diagnostics, integration, regression và failure cases.
-13. **Tài liệu hóa policy:** giải thích rule, severity, cấu hình và cách xử lý findings.
+1. **Identify check targets:** single file, project, workspace, or artifact.
+2. **List rule categories:** lexical, syntax, name, type, domain, policy, and style.
+3. **Determine required data:** AST, symbol table, type model, schemas, dependency graph, or environment metadata.
+4. **Design the pipeline:** order phases by dependencies and allow skipping rules lacking required data.
+5. **Define diagnostic schema:** rule ID, severity, message, source range, and related information.
+6. **Build a rule registry:** metadata, configuration, dependencies, and lifecycle per rule.
+7. **Design interfaces:** CLI, API, Language Server, or CI adapter.
+8. **Define exit codes and output formats:** keep contracts stable for automation.
+9. **Design suppression and autofix:** restrict scope and ensure traceability.
+10. **Integrate project/dependency resolver:** support multi-file projects and version pinning.
+11. **Optimize incremental and parallel analysis:** only when workload demands it.
+12. **Test:** unit tests, golden diagnostics, integration, regression, and failure cases.
+13. **Document policies:** explain rules, severities, configs, and how to handle findings.
 
-Một checker nên bắt đầu với nhóm rule thiết yếu, có giá trị rõ ràng cho người dùng. Có thể mở rộng rule set khi đã có diagnostic contract, cấu hình và cách kiểm thử ổn định.
+A checker should start with essential rules that deliver clear value to users. The rule set can expand once the diagnostic contract, configuration, and testing setup are stable.
 
-## 28. Tiêu chí của một trình kiểm tra tốt
+## 28. Criteria for a Good Checker
 
-Một checker tốt đưa ra kết quả có thể hành động: chỉ đúng vị trí, giải thích quy tắc bị vi phạm, phân biệt lỗi với cảnh báo và cho biết những phần nào chưa thể kiểm tra vì thiếu dữ liệu. Nó chạy nhất quán trong terminal, IDE và CI, đồng thời không biến một kết quả chưa đầy đủ thành trạng thái pass.
+A good checker yields actionable results: it points to exact locations, explains violated rules, separates errors from warnings, and reports which parts could not be checked due to missing data. It behaves consistently in terminals, IDEs, and CI, and never turns an incomplete check into a passing status.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Checker kiểm tra source, project hay artifact?
-- Những lớp kiểm tra nào được chạy?
-- Rule nào cần schema, dependency hoặc metadata bên ngoài?
-- Diagnostics có rule ID và source range ổn định không?
-- Severity và exit code được định nghĩa thế nào?
-- CLI có output machine-readable không?
-- IDE và CI có dùng chung rule engine không?
-- Incremental checking có invalidation cache chính xác không?
-- Autofix và suppression có kiểm soát được không?
-- Plugin và custom rule có trust/version policy không?
-- Khi dependency không sẵn sàng, checker báo incomplete hay pass?
-- Có thể tái hiện kết quả bằng phiên bản checker và cấu hình đã pin không?
+- Does the checker inspect files, projects, or artifacts?
+- Which checking layers are executed?
+- Which rules require schemas, dependencies, or external metadata?
+- Do diagnostics have stable rule IDs and source ranges?
+- How are severities and exit codes defined?
+- Does the CLI provide machine-readable output?
+- Do the IDE and CI share the same rule engine?
+- Does incremental checking invalidate caches accurately?
+- Are autofixes and suppressions properly controlled?
+- Do plugins and custom rules have trust/version policies?
+- When dependencies are unavailable, does the checker report incomplete or pass?
+- Can results be reproduced using pinned checker versions and configs?
 
-Trình kiểm tra là lớp công cụ giúp người dùng DSL hiểu source của họ có thỏa cú pháp, ngữ nghĩa và policy hay không trước khi đưa vào sử dụng. Khi pipeline, rule, diagnostics, cấu hình và cách tích hợp được thiết kế rõ ràng, checker trở thành một phần thống nhất của quy trình phát triển, review và triển khai DSL.
+A checker is the tool layer that helps DSL users verify whether their source satisfies syntax, semantics, and policies prior to use. When its pipeline, rules, diagnostics, configuration, and integrations are clearly designed, the checker becomes a cohesive part of DSL development, review, and deployment workflows.

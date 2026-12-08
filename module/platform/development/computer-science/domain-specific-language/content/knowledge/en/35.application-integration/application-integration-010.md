@@ -1,12 +1,12 @@
-# Kiểm thử tích hợp host
+# Host Integration Testing
 
-## Kiểm thử tích hợp host trong DSL là gì?
+## What Is Host Integration Testing in DSLs?
 
-Một ngôn ngữ chuyên miền (domain-specific language, DSL) thường không hoạt động độc lập. Nó được nhúng vào một ứng dụng host để mô tả rule nghiệp vụ, truy vấn, workflow, template, policy, cấu hình hoặc thao tác tự động hóa. Ứng dụng host chịu trách nhiệm cung cấp dữ liệu, dịch vụ, quyền truy cập, vòng đời thực thi và cách hiển thị kết quả.
+A domain-specific language (DSL) rarely operates in isolation. It is embedded inside a host application to describe business rules, queries, workflows, templates, policies, configurations, or automation actions. The host application is responsible for supplying data, services, access permissions, execution lifecycles, and how results are surfaced.
 
-**Kiểm thử tích hợp host (host integration testing)** là hoạt động kiểm tra DSL khi nó được kết nối với ứng dụng host và các thành phần thật mà DSL phụ thuộc. Mục tiêu là xác nhận toàn bộ ranh giới tích hợp hoạt động đúng: DSL được nạp, biên dịch hoặc diễn giải đúng; context được truyền chính xác; host API được gọi đúng; dữ liệu được ánh xạ đúng; lỗi được chuyển thành kết quả phù hợp; và các quy tắc bảo mật, transaction, lifecycle được giữ nguyên.
+**Host integration testing** is the practice of testing a DSL when wired into its host application and the real components the DSL depends on. The goal is to confirm the entire integration boundary works properly: the DSL loads, compiles, or interprets correctly; contexts are populated accurately; host APIs are called properly; data maps accurately; errors translate into appropriate outcomes; and security, transaction, and lifecycle rules hold.
 
-Ví dụ, một ứng dụng thương mại điện tử nhúng DSL để xác định điều kiện giảm giá:
+For example, an e-commerce application embeds a DSL to specify discount conditions:
 
 ~~~text
 RULE "VIP discount"
@@ -17,23 +17,23 @@ THEN
   APPLY discount
 ~~~
 
-Unit test của interpreter có thể chứng minh phép so sánh và phép nhân hoạt động đúng. Nhưng chỉ host integration test mới xác nhận được những vấn đề như:
+Interpreter unit tests can prove comparison and multiplication work. Only host integration tests verify issues such as:
 
-- Host có truyền đúng customer và order vào DSL context không?
-- Giá trị tiền có được chuyển sang kiểu Decimal với scale phù hợp không?
-- DSL có nhìn thấy dữ liệu mới nhất trong transaction hiện tại không?
-- Action APPLY có gọi đúng service giảm giá không?
-- Host có rollback nếu action thất bại không?
-- Người dùng không có quyền có thể chạy rule này hay không?
-- Kết quả DSL có được ánh xạ đúng vào response của ứng dụng không?
+- Does the host pass the right `customer` and `order` into the DSL context?
+- Are monetary values converted to a `Decimal` type with the right scale?
+- Does the DSL see up-to-date data inside the current transaction?
+- Does the `APPLY` action call the right discount service?
+- Does the host roll back if the action fails?
+- Can an unauthorized user execute this rule?
+- Does the DSL result map properly into the application's response?
 
-Một host integration test thường chạy nhiều thành phần thật cùng nhau, nhưng vẫn có thể thay thế một số dependency bên ngoài bằng test double có kiểm soát. Điều quan trọng là kiểm tra đúng hợp đồng giữa DSL runtime và host application.
+A host integration test typically exercises multiple real components together while optionally replacing certain external dependencies with controlled test doubles. What matters is verifying the real contract between the DSL runtime and the host application.
 
-## Host application và ranh giới tích hợp
+## Host Application and Integration Boundaries
 
-Host application là ứng dụng sở hữu hoặc nhúng DSL runtime. Nó có thể là web service, desktop application, backend nghiệp vụ, nền tảng automation, IDE, hệ thống báo cáo hoặc một service điều phối.
+The host application is the application that owns or embeds the DSL runtime. It may be a web service, desktop application, business backend, automation platform, IDE, reporting system, or orchestration service.
 
-Kiến trúc tổng quát:
+Overall architecture:
 
 ~~~text
 User / External Client
@@ -70,82 +70,82 @@ Host adapters and services
   - Authorization service
 ~~~
 
-Ranh giới tích hợp thường nằm giữa DSL runtime và các khả năng mà host cung cấp. Các điểm cần kiểm tra gồm:
+Integration boundaries typically sit between the DSL runtime and host-provided capabilities. Points to test include:
 
-- Nạp source DSL và xác định version.
-- Resolve module, import và dependency.
-- Biên dịch hoặc tạo execution plan.
-- Xây dựng context từ request và domain object.
-- Chuyển kiểu giữa host và DSL.
-- Đăng ký function, operator, action hoặc plugin.
-- Truy cập repository và external service.
-- Xử lý transaction và side effect.
-- Kiểm soát quyền thực thi.
-- Chuyển diagnostics và exception về host.
-- Quản lý cache, reload và shutdown.
-- Theo dõi metrics, logs và trace.
+- Loading DSL source and resolving versions.
+- Resolving modules, imports, and dependencies.
+- Compiling or building execution plans.
+- Building contexts from requests and domain objects.
+- Type conversion between host and DSL.
+- Registering functions, operators, actions, or plugins.
+- Accessing repositories and external services.
+- Handling transactions and side effects.
+- Enforcing execution permissions.
+- Returning diagnostics and exceptions to the host.
+- Managing caching, reloads, and shutdown.
+- Tracking metrics, logs, and traces.
 
-Không phải mọi test đều cần khởi động toàn bộ ứng dụng. Một test có thể dùng host test harness để khởi tạo đúng integration layer và một số service thật. Phạm vi test nên đủ rộng để kiểm tra hợp đồng đang quan tâm nhưng vẫn có thể chạy lặp lại và chẩn đoán khi thất bại.
+Not every test needs to boot the entire application. A test can use a host test harness to instantiate just the integration layer and relevant real services. Scope should be wide enough to verify the contract of interest while remaining repeatable and easy to diagnose on failure.
 
-## Phân biệt unit test, host integration test, contract test và end-to-end test
+## Distinguishing Unit, Host Integration, Contract, and End-to-End Tests
 
-Các cấp kiểm thử có mục tiêu khác nhau.
+Each testing tier serves a different purpose.
 
-| Loại test | Phạm vi | Ví dụ |
+| Test type | Scope | Example |
 |---|---|---|
-| Unit test | Một hàm hoặc thành phần nhỏ | Evaluator xử lý biểu thức AND |
-| DSL integration test | Các thành phần nội bộ DSL phối hợp | Parser, resolver và interpreter cùng xử lý một file |
-| Host integration test | DSL được nối với host services | Rule gọi repository thật trong host test application |
-| Contract test | Hai phía tuân thủ interface đã định nghĩa | Host adapter trả đúng kiểu và lỗi theo contract |
-| End-to-end test | Luồng từ client đến hệ thống triển khai | Gửi HTTP request, chạy DSL, ghi DB và nhận response |
-| System test | Hệ thống hoàn chỉnh trong môi trường gần production | Kiểm tra ứng dụng cùng broker, database và identity provider |
+| Unit test | A single function or small component | Evaluator handles an `AND` expression |
+| DSL integration test | Internal DSL components working together | Parser, resolver, and interpreter process a file together |
+| Host integration test | DSL wired to host services | Rule calls a real repository in a host test application |
+| Contract test | Both sides adhere to a defined interface | Host adapter returns expected types and errors per contract |
+| End-to-end test | Flow from client to deployed system | Send HTTP request, run DSL, write DB, receive response |
+| System test | Full system in a production-like environment | Test application alongside broker, database, and identity provider |
 
-Host integration test thường tập trung vào boundary giữa DSL và host. Nó có thể khởi động một phần host application, nhưng không nhất thiết phải triển khai mọi thành phần bên ngoài như một end-to-end test.
+Host integration tests focus on the boundary between the DSL and the host. They may boot part of the host application without deploying every external component like a full end-to-end test.
 
-### Khi nào cần host integration test?
+### When Are Host Integration Tests Needed?
 
-Nên có host integration test khi:
-- DSL được nhúng trong ứng dụng và phụ thuộc vào domain services.
-- Host tự xây context hoặc bind function vào runtime.
-- Có chuyển đổi kiểu giữa DSL và host language.
-- DSL có thể đọc hoặc ghi dữ liệu qua repository.
-- Action của DSL tạo side effect trong ứng dụng.
-- Quyền truy cập phụ thuộc user, tenant hoặc request.
-- Host hỗ trợ hot reload hoặc cache compiled module.
-- Lỗi DSL cần được ánh xạ sang API error hoặc domain error.
-- Version của DSL runtime có thể khác version host adapter.
+Host integration tests are needed when:
+- The DSL is embedded in an application and relies on domain services.
+- The host builds contexts or binds functions into the runtime.
+- Type conversions occur between the DSL and host language.
+- The DSL reads or writes data via repositories.
+- DSL actions trigger side effects in the application.
+- Access permissions depend on user, tenant, or request.
+- The host supports hot reloads or caches compiled modules.
+- DSL errors must map to API errors or domain errors.
+- DSL runtime versions may differ from host adapter versions.
 
-Nếu một lỗi chỉ có thể xuất hiện khi hai thành phần giao tiếp, unit test riêng từng thành phần có thể không phát hiện được.
+If a bug can occur only when two components communicate, unit tests on each component alone will not catch it.
 
-## Xác định test boundary và mục tiêu
+## Defining Test Boundaries and Goals
 
-Trước khi viết test, cần xác định boundary nào đang được kiểm tra và điều gì được xem là hành vi đúng.
+Before writing a test, identify which boundary is under test and what constitutes correct behavior.
 
-Ví dụ, với một DSL rule engine:
-- Input boundary: source text, rule ID và domain context.
-- Compilation boundary: parser/compiler nhận source và trả compiled artifact hoặc diagnostics.
-- Runtime boundary: host gọi evaluate với context và execution options.
-- Service boundary: DSL gọi function hoặc action do host đăng ký.
-- Data boundary: host repository đọc hoặc ghi dữ liệu.
-- Output boundary: runtime result được host chuyển thành domain response.
-- Security boundary: authorization và capability được áp dụng.
+For example, with a DSL rule engine:
+- Input boundary: source text, rule ID, and domain context.
+- Compilation boundary: parser/compiler takes source and returns compiled artifacts or diagnostics.
+- Runtime boundary: host invokes `evaluate` with context and execution options.
+- Service boundary: DSL calls host-registered functions or actions.
+- Data boundary: host repositories read or write data.
+- Output boundary: runtime result is converted by the host into a domain response.
+- Security boundary: authorization and capabilities are enforced.
 
-Một test case tốt nêu rõ:
-1. Host state ban đầu.
-2. DSL source hoặc compiled definition.
-3. Principal và execution context.
-4. Các service hoặc adapter tham gia.
-5. Hành động được thực hiện.
-6. Kết quả mong đợi trong DSL runtime.
-7. Kết quả mong đợi ở host, database hoặc message boundary.
+A solid test case specifies:
+1. Initial host state.
+2. DSL source or compiled definition.
+3. Principal and execution context.
+4. Participating services or adapters.
+5. Action performed.
+6. Expected result in the DSL runtime.
+7. Expected result at the host, database, or message boundary.
 
-Không nên chỉ assert rằng một method đã được gọi. Cần kiểm tra kết quả quan sát được tại boundary có ý nghĩa: dữ liệu được lưu đúng, event được phát đúng, quyền được áp dụng và trạng thái host nhất quán.
+Never assert solely that a method was called. Verify meaningful observable outcomes at the boundary: data persisted properly, events emitted properly, permissions enforced, and host state consistent.
 
-## Thiết kế host test harness
+## Designing a Host Test Harness
 
-Test harness là thành phần khởi tạo môi trường cần thiết để chạy host integration test. Nó giúp các test dùng cùng cách cấu hình và giảm lỗi do setup không nhất quán.
+A test harness initializes the environment needed to run host integration tests. It lets tests share setup patterns and reduces errors from inconsistent configuration.
 
-Một harness có thể cung cấp:
+A harness might provide:
 
 ~~~text
 HostTestHarness
@@ -161,94 +161,94 @@ HostTestHarness
   stopHost()
 ~~~
 
-Các method chỉ là mô hình khái niệm. API thực tế phụ thuộc framework của host.
+Exact methods are conceptual; real APIs depend on the host framework.
 
-### Khởi tạo host thật ở mức cần thiết
+### Booting Enough of the Real Host
 
-Nếu mục tiêu là kiểm tra dependency injection, configuration binding hoặc application lifecycle, nên khởi tạo application context thật trong test. Nếu chỉ cần kiểm tra một adapter, có thể tạo adapter qua test fixture và dùng repository test.
+If testing dependency injection, configuration binding, or application lifecycle, boot the real application context in tests. If testing only one adapter, construct the adapter via a test fixture and use a test repository.
 
-Tránh tạo một harness quá giả lập đến mức bỏ qua chính integration layer cần kiểm tra.
+Avoid making a harness so heavily mocked that it bypasses the very integration layer you intend to test.
 
-### Test configuration
+### Test Configuration
 
-Host có thể đăng ký DSL runtime bằng configuration file, dependency injection module hoặc plugin registry. Test cần dùng cấu hình tương đương production ở những điểm quan trọng:
+The host may register the DSL runtime via configuration files, DI modules, or plugin registries. Tests must mirror production configuration on critical points:
 - Runtime version.
-- Module search path.
+- Module search paths.
 - Function registry.
-- Type mapping.
-- Security policy.
+- Type mappings.
+- Security policies.
 - Cache options.
 - Transaction manager.
 - Serialization settings.
 
-Có thể thay endpoint bên ngoài bằng test endpoint, nhưng không nên thay cấu hình binding bằng một implementation khác với production nếu mục tiêu là kiểm tra binding.
+External endpoints can be swapped for test endpoints, but never swap binding configurations for an implementation different from production when testing the bindings themselves.
 
 ### Lifecycle
 
-Harness cần đóng host context, thread pool, database connection, file watcher và executor sau test. Nếu không, test có thể rò rỉ thread hoặc giữ port khiến các lần chạy sau thất bại.
+The harness must shut down host contexts, thread pools, database connections, file watchers, and executors after tests. Otherwise, tests leak threads or hold ports, breaking subsequent runs.
 
-### Cô lập test
+### Test Isolation
 
-Mỗi test nên có dữ liệu và namespace riêng. Có thể dùng transaction rollback, database schema riêng, tenant riêng hoặc unique test ID. Cách cô lập cần phù hợp với hành vi cần kiểm tra; rollback không thể thay thế nếu test cần quan sát commit thật hoặc event được phát sau commit.
+Each test should have its own data and namespace. Options include transaction rollbacks, separate database schemas, separate tenants, or unique test IDs. Choose isolation matching the behavior under test; rollback cannot substitute if the test must observe real commits or post-commit events.
 
-## Kiểm thử nạp và biên dịch DSL trong host
+## Testing DSL Loading and Compilation in the Host
 
-Host thường chịu trách nhiệm tìm source DSL, chọn version, nạp module và gọi compiler hoặc interpreter.
+The host is usually responsible for locating DSL source, picking versions, loading modules, and invoking the compiler or interpreter.
 
-Các trường hợp cần kiểm tra:
+Cases to test:
 
-- Source được tìm đúng theo module ID.
-- Include/import được resolve trong module namespace.
-- Encoding và newline được xử lý nhất quán.
-- Compiler nhận đúng language version.
-- Schema và symbol registry của host được cung cấp.
-- Compile error được chuyển thành diagnostics.
-- Compiled artifact được cache theo đúng dependency.
-- Source thay đổi làm cache invalidation.
-- Module không hợp lệ không được đưa vào runtime registry.
-- Host shutdown không để compiler task chạy nền.
+- Source is located accurately by module ID.
+- Includes/imports resolve inside the module namespace.
+- Encoding and newlines are handled consistently.
+- The compiler receives the right language version.
+- Host schemas and symbol registries are supplied.
+- Compile errors turn into diagnostics.
+- Compiled artifacts cache against the right dependencies.
+- Source edits trigger cache invalidation.
+- Invalid modules are kept out of the runtime registry.
+- Host shutdown leaves no background compiler tasks running.
 
-Ví dụ test:
+Example test:
 
 ~~~text
 Given:
-  Host application đã khởi tạo DSL runtime
-  Module "pricing" được đăng ký trong test workspace
-  Rule "vip-discount" có source hợp lệ
+  Host application has initialized the DSL runtime
+  Module "pricing" is registered in the test workspace
+  Rule "vip-discount" has valid source
 
 When:
-  Host load module "pricing"
+  Host loads module "pricing"
 
 Then:
-  Module được compile thành công
-  Rule có thể được resolve theo ID
-  Runtime registry chứa đúng version
-  Không có diagnostic error
+  Module compiles successfully
+  Rule resolves by ID
+  Runtime registry holds the right version
+  No diagnostic errors are present
 ~~~
 
-### Compile tại startup và compile khi cần
+### Startup Compilation vs. On-Demand Compilation
 
-Một số host compile toàn bộ DSL khi khởi động. Một số khác compile lazy khi rule được gọi lần đầu. Test cần xác nhận đúng policy:
+Some hosts compile all DSLs at startup. Others compile lazily when a rule is first invoked. Tests must verify the intended policy:
 
-- Lỗi compile có làm host startup thất bại không?
-- Module lỗi có làm các module khác không dùng được không?
-- Lazy compilation có được đồng bộ khi nhiều request gọi cùng lúc không?
-- Compiled artifact có được tái sử dụng không?
-- Khi source đổi, request đang chạy dùng version cũ hay mới?
+- Do compile errors fail host startup?
+- Does a broken module prevent other modules from working?
+- Is lazy compilation synchronized when multiple requests arrive concurrently?
+- Are compiled artifacts reused?
+- When source changes, do in-flight requests use the old or new version?
 
-### Dependency và module resolution
+### Dependency and Module Resolution
 
-Một module có thể import function, type hoặc module khác. Host cần đăng ký đúng dependency graph và version. Test nên có trường hợp dependency không tồn tại, version không tương thích và cycle import nếu DSL có quy tắc cấm cycle.
+A module can import functions, types, or other modules. The host must register accurate dependency graphs and versions. Tests should cover missing dependencies, incompatible versions, and import cycles if cycles are forbidden.
 
-### Cache invalidation
+### Cache Invalidation
 
-Nếu cache chỉ dựa trên tên file, thay đổi schema hoặc host function registry có thể không làm compiled artifact được tạo lại. Test nên thay đổi từng dependency có ảnh hưởng rồi xác nhận cache key hoặc invalidation hoạt động đúng.
+If caches key solely by filename, changes to schemas or the host function registry may fail to recompile artifacts. Tests should mutate each relevant dependency and verify cache keys or invalidation trigger properly.
 
-## Kiểm thử context giữa host và DSL
+## Testing Context Between Host and DSL
 
-Context là dữ liệu và khả năng mà host cung cấp cho một lần thực thi DSL. Đây là một trong những boundary quan trọng nhất.
+Context holds the data and capabilities the host gives a single DSL execution. It is one of the most critical boundaries.
 
-Ví dụ context:
+Example context:
 
 ~~~text
 ExecutionContext
@@ -263,39 +263,39 @@ ExecutionContext
   executionLimits
 ~~~
 
-### Đúng dữ liệu và đúng scope
+### Correct Data and Correct Scope
 
-Test cần xác nhận context chứa đúng object và đúng scope:
-- User hiện tại.
-- Tenant hiện tại.
-- Request hoặc correlation ID.
-- Entity được yêu cầu.
-- Các service được phép truy cập.
-- Locale và timezone.
-- Clock hoặc timestamp.
-- Cancellation và resource limits.
+Tests must verify the context carries the right objects and scopes:
+- Current user.
+- Current tenant.
+- Request or correlation ID.
+- Requested entities.
+- Permitted services.
+- Locale and timezone.
+- Clock or timestamp.
+- Cancellation and resource limits.
 
-Không nên đưa toàn bộ application container vào DSL context nếu DSL chỉ cần một số interface cụ thể. Context quá rộng làm tăng coupling và mở rộng quyền ngoài ý muốn.
+Never pass the whole application container into the DSL context when the DSL only needs specific interfaces. Overly broad contexts increase coupling and expand permissions unintentionally.
 
-### Tenant isolation
+### Tenant Isolation
 
-Với host đa tenant, test phải xác nhận rule của tenant A không đọc hoặc sửa dữ liệu tenant B. Tenant identity nên được lấy từ authenticated host context, không lấy từ một field tự khai báo trong DSL source.
+For multi-tenant hosts, tests must prove a rule for tenant A cannot read or modify tenant B's data. Tenant identity must come from the authenticated host context, never from a self-declared field in DSL source.
 
-Có thể tạo hai tenant có dữ liệu tương tự nhưng khác ID, chạy cùng rule với từng context và xác nhận kết quả không lẫn dữ liệu.
+Create two tenants with similar data and different IDs, run the same rule under each context, and verify results never mix data.
 
-### Context snapshot
+### Context Snapshots
 
-Nếu dữ liệu thay đổi trong lúc DSL đang chạy, cần biết evaluation dùng snapshot nào. Có thể dùng immutable context snapshot hoặc transaction-bound context. Test nên xác nhận một lần evaluation không đọc nửa dữ liệu trước và nửa dữ liệu sau khi host cập nhật.
+If data mutates while a DSL runs, verify which snapshot evaluation sees. Immutable context snapshots or transaction-bound contexts can be used. Tests should verify a single evaluation never reads half pre-update data and half post-update data.
 
-### Context propagation bất đồng bộ
+### Asynchronous Context Propagation
 
-Nếu DSL action tạo task nền hoặc gọi async service, context như trace ID, tenant, principal và cancellation cần được truyền theo contract. Không nên truyền toàn bộ security token vào task nền nếu task chỉ cần một capability hẹp.
+If DSL actions spawn background tasks or call async services, context values such as trace ID, tenant, principal, and cancellation must propagate per contract. Never pass full security tokens into background tasks if the task only requires a narrow capability.
 
-## Kiểm thử host API bindings và function registry
+## Testing Host API Bindings and Function Registries
 
-Host thường cung cấp function hoặc action để DSL tương tác với miền ứng dụng.
+Hosts typically expose functions or actions for the DSL to interact with the application domain.
 
-Ví dụ:
+Example:
 
 ~~~text
 HOST_FUNCTION customer.isActive(customerId)
@@ -303,116 +303,116 @@ HOST_FUNCTION inventory.available(productId)
 HOST_ACTION order.reserve(productId, quantity)
 ~~~
 
-Function thường trả dữ liệu và nên có semantics rõ về purity. Action tạo side effect cần có contract về quyền, transaction và idempotency.
+Functions usually return data and should have clear purity semantics. Actions create side effects and need contracts for permissions, transactions, and idempotency.
 
-### Function resolution
+### Function Resolution
 
-Test cần xác nhận:
-- Function name được resolve đúng.
-- Overload được chọn theo kiểu tham số.
-- Return type được ánh xạ đúng.
-- Optional hoặc nullable value được biểu diễn đúng.
-- Function không được đăng ký thì tạo diagnostic hoặc runtime error theo policy.
-- Function cùng tên từ module khác không va chạm ngoài ý muốn.
+Tests must confirm:
+- Function names resolve accurately.
+- Overloads are selected by parameter types.
+- Return types map properly.
+- Optional or nullable values are represented accurately.
+- Unregistered functions trigger diagnostics or runtime errors per policy.
+- Same-named functions from different modules do not collide unexpectedly.
 
-### Type conversion
+### Type Conversion
 
-Host language và DSL có thể dùng mô hình kiểu khác nhau. Ví dụ:
-- Integer rộng và integer hẹp.
-- Decimal và floating point.
-- Timestamp có timezone và timestamp không timezone.
-- Enum và string.
-- Optional, nullable và missing.
-- Collection mutable và immutable.
-- Domain object và DSL record.
+The host language and DSL may use different type models. Examples:
+- Wide vs. narrow integers.
+- Decimals vs. floating point.
+- Timezone-aware vs. naive timestamps.
+- Enums vs. strings.
+- Optional, nullable, and missing values.
+- Mutable vs. immutable collections.
+- Domain objects vs. DSL records.
 
-Test nên kiểm tra boundary values, overflow, precision, null, Unicode và serialization round trip khi có liên quan.
+Tests should cover boundary values, overflows, precision, nulls, Unicode, and serialization round-trips where relevant.
 
-Đặc biệt với tiền tệ, không nên chuyển Decimal sang floating point nếu điều đó làm mất precision. Với thời gian, cần xác định timezone và cách xử lý daylight saving.
+Specifically for money, never convert `Decimal` to floating point if precision is lost. For time, verify timezones and daylight saving transitions.
 
-### Exception mapping
+### Exception Mapping
 
-Host function có thể ném exception. Runtime cần chuyển exception thành lỗi DSL có cấu trúc, đồng thời giữ nguyên cause để log hoặc debug.
+Host functions may throw exceptions. The runtime must convert exceptions into structured DSL errors while retaining causes for logs or debugging.
 
-Không nên trả stack trace hoặc internal class name cho end user nếu đó là thông tin nội bộ. Host có thể cung cấp error code, message an toàn và correlation ID.
+Never expose stack traces or internal class names to end users when those details are internal. The host can supply error codes, safe messages, and correlation IDs.
 
-### Function purity và side effects
+### Function Purity and Side Effects
 
-Nếu function được khai báo pure, test cần xác nhận nó không thay đổi host state. Nếu function đọc dữ liệu ngoài, metadata có thể đánh dấu non-deterministic hoặc external dependency để optimizer/cache không sử dụng sai.
+If a function is declared pure, tests must confirm it does not mutate host state. If a function reads external data, metadata should mark it non-deterministic or externally dependent so optimizers/caches do not misuse it.
 
-Action có side effect cần được kiểm tra riêng về retry, duplicate invocation và rollback.
+Actions with side effects must be tested separately for retries, duplicate invocations, and rollbacks.
 
-## Kiểm thử truy cập dữ liệu và transaction
+## Testing Data Access and Transactions
 
-DSL thường đọc hoặc ghi dữ liệu qua repository hoặc host service. Test cần xác nhận dữ liệu được nhìn thấy và thay đổi theo transaction model của host.
+DSLs frequently read or write data via repositories or host services. Tests must confirm data is read and modified in line with the host's transaction model.
 
-### Read path
+### Read Path
 
-Kiểm tra:
-- Query dùng đúng tenant và authorization filter.
-- Mapping field đúng.
-- Null và missing được phân biệt.
-- Lazy-loaded data không gây lỗi sau khi transaction đóng.
-- Pagination hoặc streaming không làm mất record.
-- Kết quả có ordering đúng khi contract yêu cầu.
+Verify:
+- Queries apply the right tenant and authorization filters.
+- Field mappings are accurate.
+- Null and missing are distinguished.
+- Lazy-loaded data does not fail after transactions close.
+- Pagination or streaming does not drop records.
+- Results maintain required ordering when specified by contract.
 
-### Write path
+### Write Path
 
-Kiểm tra:
-- Validation trước khi ghi.
-- Field được phép sửa.
-- Entity version và optimistic locking.
-- Constraint violation.
-- Duplicate request.
-- Rollback khi action thất bại.
+Verify:
+- Pre-write validation.
+- Permitted mutable fields.
+- Entity versions and optimistic locking.
+- Constraint violations.
+- Duplicate requests.
+- Rollbacks on action failures.
 - Audit metadata.
-- Event được phát theo commit semantics.
+- Events emitted per commit semantics.
 
-### Transaction boundary
+### Transaction Boundaries
 
-Một execution có thể chạy trong transaction host hoặc tự quản lý transaction. Contract cần xác định:
-- Một DSL invocation có transaction riêng không?
-- Nhiều action dùng cùng transaction không?
-- Có nested transaction hoặc savepoint không?
-- Action gọi external API có nằm trong transaction không?
-- Khi evaluation fail, host rollback phần nào?
-- Event được publish trước hay sau commit?
+An execution may run inside a host transaction or manage its own. Contracts must specify:
+- Does one DSL invocation get its own transaction?
+- Do multiple actions share one transaction?
+- Are nested transactions or savepoints used?
+- Are external API calls inside the transaction?
+- When evaluation fails, what does the host roll back?
+- Are events published before or after commit?
 
-Ví dụ test:
+Example test:
 
 ~~~text
 Given:
-  Order có trạng thái Draft
-  Host transaction đang hoạt động
+  Order is in Draft status
+  Host transaction is active
 
 When:
-  DSL reserve inventory rồi cập nhật order
-  Action thứ hai thất bại
+  DSL reserves inventory and then updates the order
+  The second action fails
 
 Then:
-  Order vẫn ở trạng thái Draft
-  Inventory reservation được rollback
-  Không có OrderConfirmed event được publish
+  Order remains in Draft status
+  Inventory reservation is rolled back
+  No OrderConfirmed event is published
 ~~~
 
-Nếu external service không hỗ trợ transaction chung, cần kiểm tra compensation hoặc outbox pattern thay vì giả định database rollback sẽ đảo ngược side effect bên ngoài.
+If external services do not share a transaction, test compensation or the outbox pattern instead of assuming database rollback undoes external side effects.
 
-### Isolation level và concurrency
+### Isolation Levels and Concurrency
 
-Hai DSL execution có thể cùng cập nhật một entity. Test cần mô phỏng concurrent invocation và xác nhận:
-- Optimistic locking phát hiện conflict.
-- Không mất update.
-- Invariant domain được giữ.
-- Retry không tạo side effect lặp.
-- Result của mỗi invocation phản ánh đúng version dữ liệu.
+Two DSL executions may update the same entity concurrently. Tests should simulate concurrent invocations and confirm:
+- Optimistic locking detects conflicts.
+- No lost updates occur.
+- Domain invariants hold.
+- Retries do not duplicate side effects.
+- Each invocation's result reflects the right data version.
 
-## Kiểm thử event, message và callback
+## Testing Events, Messages, and Callbacks
 
-DSL có thể phát event hoặc nhận message từ host. Event integration cần xác định delivery semantics, ordering, correlation và duplicate handling.
+DSLs can emit events or receive messages from the host. Event integration requires defining delivery semantics, ordering, correlation, and duplicate handling.
 
-### Outgoing event
+### Outgoing Events
 
-Khi DSL hoàn tất một hành động, host có thể publish event:
+When a DSL completes an action, the host may publish an event:
 
 ~~~text
 ON OrderApproved
@@ -422,95 +422,95 @@ ON OrderApproved
   }
 ~~~
 
-Test cần xác nhận:
-- Đúng event type.
-- Payload đúng schema.
-- Tenant và correlation metadata được gắn đúng.
-- Event chỉ được publish theo commit policy.
-- Không publish khi transaction rollback.
-- Duplicate event được xử lý theo idempotency contract.
+Tests must verify:
+- Right event type.
+- Payload matches schema.
+- Tenant and correlation metadata are attached properly.
+- Events publish only per commit policy.
+- Nothing publishes when transactions roll back.
+- Duplicate events follow the idempotency contract.
 
-### Incoming event
+### Incoming Events
 
-Host có thể nhận message rồi kích hoạt DSL. Test cần kiểm tra:
-- Message được validate.
-- Event được correlate đúng process hoặc entity.
-- Message từ tenant khác bị từ chối.
-- Duplicate và out-of-order event được xử lý theo policy.
-- Poison message không làm worker lặp vô hạn.
-- Retry và dead-letter behavior đúng.
+The host may receive messages that trigger the DSL. Tests must verify:
+- Messages are validated.
+- Events correlate to the right process or entity.
+- Messages from other tenants are rejected.
+- Duplicate and out-of-order events follow policy.
+- Poison messages do not loop workers infinitely.
+- Retries and dead-letter behaviors work properly.
 
-### Callback và async completion
+### Callbacks and Async Completion
 
-Nếu DSL gọi host API bất đồng bộ, test cần chờ completion bằng cơ chế deterministic như future, latch hoặc test scheduler. Tránh dùng sleep cố định vì làm test chậm và không ổn định.
+If the DSL invokes async host APIs, tests should await completion deterministically via futures, latches, or test schedulers. Avoid fixed `sleep` calls, which make tests slow and flaky.
 
-## Kiểm thử lifecycle và concurrency của DSL runtime
+## Testing DSL Runtime Lifecycle and Concurrency
 
-Host có thể quản lý một runtime dùng chung cho nhiều request. Cần xác nhận lifecycle và concurrency không làm rò rỉ state giữa các lần chạy.
+Hosts often manage a shared runtime serving multiple requests. Confirm that lifecycle and concurrency never leak state across runs.
 
-### Runtime startup và shutdown
+### Runtime Startup and Shutdown
 
-Kiểm tra:
-- Registry được khởi tạo trước khi nhận request.
-- Plugin và host binding được đăng ký đúng thứ tự.
-- Shutdown ngừng nhận execution mới.
-- Execution đang chạy được chờ hoặc hủy theo policy.
-- Cache và resource được giải phóng.
-- Thread pool và scheduler được đóng.
-- Không còn task hoặc file watcher sau shutdown.
+Verify:
+- Registries initialize before accepting requests.
+- Plugins and host bindings register in the proper order.
+- Shutdown stops accepting new executions.
+- In-flight executions complete or cancel per policy.
+- Caches and resources are released.
+- Thread pools and schedulers close.
+- No stray tasks or file watchers linger after shutdown.
 
-### Shared runtime và per-execution state
+### Shared Runtime and Per-Execution State
 
-Runtime có thể được chia sẻ, nhưng context và mutable state của từng execution phải được cô lập. Test nên chạy nhiều invocation đồng thời với user, tenant và input khác nhau rồi xác nhận không có data leakage.
+Runtimes can be shared, yet per-execution contexts and mutable state must be isolated. Tests should run concurrent invocations across different users, tenants, and inputs and confirm zero data leakage.
 
-### Thread safety
+### Thread Safety
 
-Nếu function registry, module cache hoặc compiled plan được cập nhật đồng thời, cần kiểm tra race condition. Một module đang reload không được làm request đọc trạng thái nửa cũ nửa mới.
+If function registries, module caches, or compiled plans update concurrently, test for race conditions. A reloading module must never let requests observe a half-old, half-new state.
 
-### Cancellation và timeout
+### Cancellation and Timeouts
 
-Khi host request bị hủy hoặc quá thời gian, cancellation cần truyền xuống interpreter, host function và task nền theo contract. Test cần xác nhận:
-- Execution dừng trong giới hạn hợp lý.
-- Không tiếp tục side effect sau cancellation nếu policy không cho phép.
-- Resource được giải phóng.
-- Kết quả trả về đúng cancellation/timeout status.
-- Host thread không bị giữ vô hạn.
+When host requests cancel or time out, cancellation must propagate to the interpreter, host functions, and background tasks per contract. Tests must verify:
+- Executions halt within reasonable bounds.
+- Side effects do not continue after cancellation unless allowed by policy.
+- Resources are released.
+- Returned results carry proper cancellation/timeout statuses.
+- Host threads are not held indefinitely.
 
-## Kiểm thử security và authorization tại host boundary
+## Testing Security and Authorization at the Host Boundary
 
-DSL có thể được author bởi developer, operator hoặc người dùng cuối. Không nên giả định mọi source DSL đều đáng tin.
+DSLs may be authored by developers, operators, or end users. Never assume all DSL source is trustworthy.
 
-### Principal propagation
+### Principal Propagation
 
-Host cần truyền identity đã xác thực vào execution context. Test nên thử sửa field principal trong DSL input và xác nhận runtime không chấp nhận identity giả.
+The host must supply the authenticated identity to the execution context. Tests should attempt tampering with principal fields in DSL input and confirm the runtime rejects forged identities.
 
-### Permission theo function/action
+### Per-Function/Action Permissions
 
-Một host function có thể yêu cầu permission cụ thể. Test cần xác nhận:
-- Principal được phép gọi function.
-- Principal không có quyền bị từ chối.
-- Resource scope được kiểm tra.
-- Tenant boundary được giữ.
-- Permission bị thu hồi có hiệu lực theo policy.
-- Error không tiết lộ dữ liệu nhạy cảm.
+A host function may require specific permissions. Tests must verify:
+- Permitted principals can invoke the function.
+- Unauthorized principals are denied.
+- Resource scopes are checked.
+- Tenant boundaries hold.
+- Revoked permissions take effect per policy.
+- Errors never leak sensitive data.
 
-### Sandbox
+### Sandboxes
 
-Nếu DSL có thể gọi command, plugin hoặc script, test cần xác nhận sandbox giới hạn filesystem, network, process và resource. Test path traversal, symbolic link, network egress và access đến host credentials trong môi trường an toàn chuyên dụng.
+If a DSL can run commands, plugins, or scripts, tests must verify the sandbox limits filesystem, network, process, and resource usage. Test path traversal, symlinks, network egress, and host credential access in dedicated safe environments.
 
-### Secret handling
+### Secret Handling
 
-Kiểm tra secret chỉ được inject vào execution được cấp quyền, không xuất hiện trong source snapshot, result, diagnostic, logs hoặc cache không bảo vệ. Có thể dùng secret giả lập có marker dễ nhận diện để kiểm tra redaction.
+Confirm secrets are injected only into authorized executions and never appear in source snapshots, results, diagnostics, logs, or unprotected caches. Use synthetic marker secrets to verify redaction.
 
-### Policy failure
+### Policy Failures
 
-Nếu authorization service không khả dụng, host cần có hành vi fail-closed cho action nhạy cảm. Test phải phân biệt deny có chủ đích với indeterminate do dependency failure.
+If the authorization service is unavailable, the host must fail closed for sensitive actions. Tests should distinguish intentional denials from indeterminate failures caused by dependency outages.
 
-## Kiểm thử kết quả và error mapping
+## Testing Results and Error Mapping
 
-DSL runtime có thể trả result, diagnostic, warning hoặc exception. Host phải ánh xạ các trạng thái này thành response phù hợp.
+The DSL runtime can return results, diagnostics, warnings, or exceptions. The host must map these states into appropriate responses.
 
-Một result model có thể gồm:
+A result model might include:
 
 ~~~text
 HostDslResult
@@ -523,9 +523,9 @@ HostDslResult
   correlationId
 ~~~
 
-Các trường hợp cần kiểm tra:
-- Evaluation thành công.
-- Result null hoặc empty.
+Cases to test:
+- Successful evaluation.
+- Null or empty result.
 - Compile error.
 - Type error.
 - Runtime exception.
@@ -534,170 +534,170 @@ Các trường hợp cần kiểm tra:
 - Timeout.
 - Cancellation.
 - Resource limit exceeded.
-- Partial result nếu DSL hỗ trợ.
-- Warning không làm thất bại execution.
+- Partial results if supported by the DSL.
+- Warnings that do not fail execution.
 
-### Error taxonomy
+### Error Taxonomy
 
-Nên phân loại lỗi theo nguồn:
-- DSL syntax/semantic error.
-- Host integration error.
-- Domain validation error.
-- External dependency error.
-- Security error.
-- Runtime infrastructure error.
+Classify errors by origin:
+- DSL syntax/semantic errors.
+- Host integration errors.
+- Domain validation errors.
+- External dependency errors.
+- Security errors.
+- Runtime infrastructure errors.
 
-Host có thể chuyển nhóm lỗi thành HTTP status, domain error code hoặc workflow state. Không nên ánh xạ mọi lỗi thành 500 hoặc trả raw exception message.
+The host can translate categories into HTTP statuses, domain error codes, or workflow states. Never map every error to 500 or return raw exception messages.
 
-### Source location
+### Source Locations
 
-Nếu lỗi phát sinh trong function binding hoặc action, runtime nên giữ source span của call site. Host có thể trả diagnostic trỏ về dòng DSL gây lỗi, kèm execution ID để điều tra.
+When errors occur inside function bindings or actions, the runtime should retain the call site's source span. The host can return diagnostics pointing to the offending DSL line alongside the execution ID for investigation.
 
-### Partial side effects
+### Partial Side Effects
 
-Một DSL execution có thể hoàn tất một số action trước khi lỗi xảy ra. Host cần biết execution có atomic hay không và result phải thể hiện trạng thái partial/compensated nếu contract hỗ trợ. Không nên báo success chỉ vì interpreter trả được một value cuối cùng khi side effect bắt buộc đã thất bại.
+A DSL execution may complete several actions before failing. The host must know whether execution is atomic, and results must reflect partial/compensated status if contracted. Never report success merely because the interpreter produced a final value when a mandatory side effect failed.
 
-## Kiểm thử serialization và boundary data
+## Testing Serialization and Boundary Data
 
-DSL thường nhận input từ JSON, database record, API request hoặc message. Dữ liệu phải được chuyển qua các boundary mà không mất thông tin.
+DSLs often receive input from JSON, database records, API requests, or messages. Data must cross boundaries without losing information.
 
-### Serialization format
+### Serialization Formats
 
-Kiểm tra:
+Verify:
 - Field name mapping.
-- Nested object.
-- Array và map.
-- Enum.
+- Nested objects.
+- Arrays and maps.
+- Enums.
 - Date/time.
-- Decimal.
+- Decimals.
 - Binary data.
 - Unicode.
-- Null và missing.
-- Unknown field policy.
+- Null vs. missing.
+- Unknown field policies.
 
-### Round-trip
+### Round-Trips
 
-Nếu host serialize domain object sang DSL value rồi chuyển kết quả trở lại host object, test round-trip có thể phát hiện mất precision, field bị bỏ qua hoặc default không mong muốn.
+If the host serializes domain objects into DSL values and converts results back into host objects, round-trip tests expose precision loss, dropped fields, or unwanted defaults.
 
-Không phải mọi domain object đều cần round-trip hoàn toàn. Contract có thể chỉ cho phép một subset field hoặc immutable projection.
+Not every domain object requires full round-trips. Contracts may allow only a field subset or an immutable projection.
 
-### Version compatibility
+### Version Compatibility
 
-Source DSL, host API schema và serialized payload có thể được version độc lập. Test nên bao phủ:
-- DSL cũ với host API mới.
-- DSL mới với schema tương thích.
-- Payload cũ được migrate.
-- Unknown field hoặc deprecated field.
-- Runtime từ chối version không tương thích với diagnostic rõ.
+DSL source, host API schemas, and serialized payloads may version independently. Tests should cover:
+- Old DSL with new host API.
+- New DSL with compatible schema.
+- Migrated old payloads.
+- Unknown or deprecated fields.
+- Runtime rejecting incompatible versions with clear diagnostics.
 
-### Boundary values
+### Boundary Values
 
-Các giá trị như số âm, số cực lớn, chuỗi rỗng, Unicode supplementary character, timestamp ở ranh giới timezone và collection rỗng thường làm lộ lỗi mapping.
+Values like negative numbers, huge numbers, empty strings, Unicode supplementary characters, timezone boundary timestamps, and empty collections frequently expose mapping bugs.
 
-## Kiểm thử plugin và extension của host
+## Testing Host Plugins and Extensions
 
-Một số DSL cho phép host đăng ký plugin, custom function, type provider hoặc connector.
+Some DSLs allow the host to register plugins, custom functions, type providers, or connectors.
 
-### Plugin discovery
+### Plugin Discovery
 
-Kiểm tra:
-- Plugin được tìm đúng.
-- Version và dependency được resolve.
-- Plugin lỗi không làm registry ở trạng thái nửa khởi tạo.
-- Plugin bị disable không được load.
-- Plugin cùng ID nhưng khác version được xử lý theo policy.
+Verify:
+- Plugins are discovered properly.
+- Versions and dependencies resolve.
+- Broken plugins do not leave the registry half-initialized.
+- Disabled plugins are not loaded.
+- Same-ID plugins with differing versions follow policy.
 
-### Registration contract
+### Registration Contracts
 
-Plugin có thể khai báo:
-- Function name và signature.
-- Input/output type.
-- Permission cần thiết.
+Plugins may declare:
+- Function names and signatures.
+- Input/output types.
+- Required permissions.
 - Side-effect metadata.
 - Version compatibility.
-- Lifecycle callback.
-- Configuration schema.
+- Lifecycle callbacks.
+- Configuration schemas.
 
-Host cần validate manifest trước khi cho plugin tham gia runtime.
+The host must validate manifests before admitting plugins to the runtime.
 
-### Plugin isolation
+### Plugin Isolation
 
-Nếu plugin không đáng tin, có thể cần process isolation hoặc sandbox. Test cần xác nhận plugin không truy cập API hoặc resource ngoài capability được cấp.
+For untrusted plugins, process isolation or sandboxing may be required. Tests must verify plugins cannot access APIs or resources beyond granted capabilities.
 
-### Extension lifecycle
+### Extension Lifecycle
 
-Kiểm tra register, activate, deactivate, reload và shutdown. Một plugin bị unload không được tiếp tục nhận request hoặc giữ thread/resource ngoài ý muốn.
+Test register, activate, deactivate, reload, and shutdown. Unloaded plugins must stop receiving requests and release threads/resources.
 
-### Backward compatibility
+### Backward Compatibility
 
-Thay đổi host API có thể làm plugin cũ lỗi. Contract test hoặc compatibility suite giúp xác nhận extension API giữ cam kết đã công bố.
+Host API changes can break older plugins. Contract tests or compatibility suites confirm extension APIs honor published commitments.
 
-## Kiểm thử tích hợp với database và service thật
+## Integration Testing with Real Databases and Services
 
-Host integration test có thể dùng database thật trong container hoặc test instance để xác nhận driver, transaction và mapping. External service có thể được thay bằng test server nếu mục tiêu là kiểm tra protocol và adapter.
+Host integration tests can run real databases in containers or test instances to verify drivers, transactions, and mappings. External services can be replaced by test servers when verifying protocols and adapters.
 
-### Khi nên dùng database thật?
+### When to Use a Real Database
 
-Nên dùng database engine thật khi cần kiểm tra:
-- SQL dialect hoặc query mapping.
-- Constraint và index behavior.
+Use a real database engine when verifying:
+- SQL dialects or query mappings.
+- Constraints and index behavior.
 - Transaction isolation.
 - Locking.
-- Type mapping.
-- Migration.
+- Type mappings.
+- Migrations.
 - Driver-specific behavior.
 
-In-memory database có thể không tương đương engine production, đặc biệt về SQL dialect, collation, locking và transaction. Nếu test chỉ cần repository contract, test double có thể đủ.
+In-memory databases may behave differently from production engines, especially around SQL dialects, collations, locking, and transactions. If a test only needs repository contracts, test doubles may suffice.
 
-### External service test double
+### External Service Test Doubles
 
-Một test server có thể mô phỏng response success, timeout, retryable error và malformed payload. Nó giúp test adapter thật mà không phụ thuộc dịch vụ production.
+A test server can simulate success responses, timeouts, retryable errors, and malformed payloads. It tests real adapters without depending on production services.
 
-Test double nên mô phỏng contract, không tạo một protocol khác với service thật.
+Test doubles should simulate the real contract, not invent a different protocol from the actual service.
 
-### Containerized dependencies
+### Containerized Dependencies
 
-Database, broker hoặc service phụ trợ có thể chạy bằng container trong CI. Cần pin version, health check, port isolation và cleanup. Không nên dùng một container dùng chung cho nhiều test song song nếu dữ liệu có thể va chạm.
+Databases, brokers, or supporting services can run in containers during CI. Pin versions, use health checks, isolate ports, and clean up. Avoid sharing one container across parallel tests if data can collide.
 
-### Test data
+### Test Data
 
-Fixture nên tạo dữ liệu qua API hoặc builder có kiểm soát. Tránh phụ thuộc ID tự tăng cố định hoặc thứ tự trả về không có contract.
+Fixtures should build data through controlled APIs or builders. Avoid relying on fixed auto-increment IDs or uncontracted return orders.
 
-## Kiểm thử hiệu năng và resource usage tại host boundary
+## Testing Performance and Resource Usage at Host Boundaries
 
-Host integration test không thay thế benchmark chuyên sâu, nhưng có thể phát hiện regression rõ ràng trong lifecycle và adapter.
+Host integration tests do not replace dedicated benchmarks, yet they can catch obvious regressions in lifecycles and adapters.
 
-Các điểm có thể đo:
-- Host startup time với DSL registry.
+Points to measure:
+- Host startup time with the DSL registry.
 - Module load/compile time.
 - Context construction time.
 - Host function invocation latency.
-- Database query count.
+- Database query counts.
 - Number of remote calls.
-- Memory allocation theo execution.
-- Cache hit/miss.
+- Per-execution memory allocation.
+- Cache hit/miss rates.
 - Concurrent execution throughput.
 - Cancellation completion time.
 
-### Tránh assertion thời gian quá chặt
+### Avoid Overly Tight Timing Assertions
 
-Test CI chạy trên máy có tải khác nhau. Thay vì yêu cầu một execution luôn dưới vài millisecond, có thể kiểm tra không có N+1 query, số remote call không vượt ngưỡng hoặc benchmark riêng với môi trường ổn định.
+CI runners run under varying loads. Instead of asserting an execution always finishes in a few milliseconds, check for zero N+1 queries, bounded remote call counts, or run dedicated benchmarks in stable environments.
 
-### Kiểm tra resource leak
+### Checking for Resource Leaks
 
-Sau nhiều execution, xác nhận số thread, connection, file handle và cache entry không tăng vô hạn. Có thể dùng nhiều vòng chạy và kiểm tra xu hướng thay vì chỉ một lần invocation.
+After many executions, confirm thread counts, connections, file handles, and cache entries do not grow unboundedly. Run multiple iterations and inspect trends rather than relying on a single invocation.
 
-### Load và stress test
+### Load and Stress Tests
 
-Stress test cần tách khỏi test suite nhanh nếu thời gian và tài nguyên lớn. Nó có thể chạy nhiều host request đồng thời, mixed tenant, module reload và external dependency failure để quan sát hệ thống.
+Separate stress tests from fast suites when time and resource costs are high. Run concurrent host requests, mixed tenants, module reloads, and external dependency failures to observe system behavior.
 
-## Fixtures, test data và deterministic execution
+## Fixtures, Test Data, and Deterministic Execution
 
-Một test integration tốt phải tái lập được. Kết quả không nên phụ thuộc thời gian thật, thứ tự test hoặc dữ liệu còn sót từ lần chạy trước.
+Good integration tests must be reproducible. Outcomes should never depend on wall-clock time, test execution order, or leftover data from earlier runs.
 
-### Fixture builder
+### Fixture Builders
 
-Có thể tạo builder cho domain object:
+Create builders for domain objects:
 
 ~~~text
 order = OrderFixture()
@@ -707,55 +707,55 @@ order = OrderFixture()
   .build()
 ~~~
 
-Fixture nên tạo object hợp lệ theo domain invariant, tránh dùng dữ liệu tùy tiện khiến test thất bại trước khi DSL được gọi.
+Fixtures should produce valid objects obeying domain invariants, avoiding arbitrary data that fails before the DSL is even invoked.
 
-### Fake clock
+### Fake Clocks
 
-Guard hoặc function phụ thuộc thời gian nên dùng clock có thể điều khiển. Test có thể đặt thời gian cố định, tiến đồng hồ và kiểm tra deadline mà không sleep.
+Time-dependent guards or functions should use controllable clocks. Tests can set fixed timestamps, advance time, and test deadlines without sleeping.
 
-### Deterministic ID và random source
+### Deterministic IDs and Random Sources
 
-Nếu DSL tạo ID hoặc dùng random, inject generator để test kiểm soát kết quả. Không nên dựa vào giá trị random cố định từ môi trường.
+If the DSL generates IDs or uses randomness, inject generators so tests control outcomes. Never rely on unseeded environment randomness.
 
-### Test isolation
+### Test Isolation
 
-Các test song song cần namespace riêng cho database, file, queue và cache. Dùng unique execution ID hoặc tenant fixture để tránh đụng dữ liệu.
+Parallel tests need isolated namespaces across databases, files, queues, and caches. Use unique execution IDs or tenant fixtures to avoid collisions.
 
 ### Cleanup
 
-Cleanup nên chạy cả khi assertion thất bại. Test harness có thể dùng lifecycle hook hoặc resource scope để đóng context và xóa fixture.
+Cleanup must run even when assertions fail. Test harnesses can use lifecycle hooks or resource scopes to close contexts and delete fixtures.
 
-## Kiểm thử reload và thay đổi DSL khi host đang chạy
+## Testing Reloads and DSL Changes While the Host Is Running
 
-Host có thể hỗ trợ chỉnh sửa rule hoặc workflow mà không restart ứng dụng. Đây là một boundary có nhiều trạng thái cạnh tranh.
+Hosts may allow editing rules or workflows without restarting the application. This is a boundary full of race conditions.
 
-### Reload behavior
+### Reload Behavior
 
-Kiểm tra:
-- Source mới được parse và compile.
-- Diagnostics của version mới được công bố.
-- Module lỗi không thay thế module đang hoạt động nếu policy yêu cầu atomic reload.
-- Cache liên quan được invalidation.
-- Request mới dùng version mới sau thời điểm publish.
-- Request đang chạy tiếp tục dùng version cũ hoặc được hủy theo contract.
+Verify:
+- New source parses and compiles.
+- Diagnostics for the new version are published.
+- Broken modules do not replace working ones when atomic reload is required.
+- Affected caches are invalidated.
+- New requests use the new version after publish.
+- In-flight requests finish on the old version or cancel per contract.
 
-### Atomic registry swap
+### Atomic Registry Swaps
 
-Một cách triển khai là tạo registry mới hoàn chỉnh rồi thay reference nguyên tử. Không nên cập nhật từng function hoặc rule vào registry đang được request đọc nếu điều đó tạo trạng thái một phần.
+One pattern is building the entire new registry and swapping references atomically. Never mutate individual functions or rules in place inside a registry actively read by requests if doing so creates partial state.
 
-### Version pinning
+### Version Pinning
 
-Mỗi execution có thể gắn với DSL definition version. Result và audit cần ghi version đó để tái dựng hành vi.
+Each execution can be pinned to a DSL definition version. Results and audits must record that version to reproduce behavior.
 
-### Concurrent reload
+### Concurrent Reloads
 
-Chạy nhiều request trong khi reload lặp lại. Kiểm tra không có class cast error, missing binding, mixed schema hoặc kết quả từ version không xác định.
+Run concurrent requests while repeatedly reloading. Verify no class cast errors, missing bindings, mixed schemas, or indeterminate-version results occur.
 
-## Observability và chẩn đoán test failure
+## Observability and Diagnosing Test Failures
 
-Khi test thất bại, cần đủ thông tin để xác định lỗi ở DSL, host adapter hay dependency.
+When a test fails, enough information must be available to tell whether the bug lies in the DSL, host adapter, or dependency.
 
-Có thể ghi:
+Record:
 - Test case ID.
 - Execution ID.
 - DSL module/version.
@@ -764,79 +764,79 @@ Có thể ghi:
 - Correlation ID.
 - Source span.
 - Authorization decision ID.
-- Database transaction ID hoặc test fixture key.
+- Database transaction ID or test fixture key.
 - External request stub history.
 
-### Structured logs
+### Structured Logs
 
-Logs trong test nên có event và field ổn định. Không in secret, credential hoặc toàn bộ domain payload nếu chứa dữ liệu nhạy cảm.
+Test logs should have stable events and fields. Never print secrets, credentials, or full domain payloads containing sensitive data.
 
-### Trace
+### Traces
 
-Trace có thể nối:
+Traces can link:
 - Host request.
 - Context construction.
 - DSL compile/evaluate.
-- Host function.
-- Repository call.
-- External service.
+- Host functions.
+- Repository calls.
+- External services.
 - Result mapping.
 
-Trace giúp nhận biết thời gian nằm ở interpreter hay host dependency.
+Traces reveal whether time was spent in the interpreter or host dependencies.
 
-### Assertion messages
+### Assertion Messages
 
-Assertion nên mô tả điều kiện mong đợi và trạng thái thực tế, ví dụ expected order state Paid but actual state Approved, kèm execution ID. Tránh assertion chỉ trả về expected true but was false mà không có context.
+Assertions should state expected conditions and actual states, such as `expected order state Paid but actual state Approved`, paired with the execution ID. Avoid bare assertions like `expected true but was false` without context.
 
-### Artifact khi thất bại
+### Failure Artifacts
 
-CI có thể lưu diagnostics, sanitized execution trace và test report. Source DSL hoặc payload chỉ nên được lưu nếu policy cho phép và dữ liệu không nhạy cảm.
+CI can save diagnostics, sanitized execution traces, and test reports. DSL source or payloads should only be archived when policy permits and data is non-sensitive.
 
-## Tổ chức bộ host integration test
+## Organizing the Host Integration Test Suite
 
-Một suite có thể được chia theo boundary để dễ chạy và chẩn đoán:
+A suite can be organized by boundary for easy execution and diagnosis:
 
-| Nhóm test | Nội dung |
+| Test group | Contents |
 |---|---|
-| Runtime bootstrap | Nạp runtime, đăng ký function và cấu hình |
-| Compilation integration | Module resolution, compiler và cache |
-| Context mapping | Principal, tenant, domain object và clock |
-| Host bindings | Function/action, type conversion và exception |
-| Persistence | Repository, transaction, rollback và concurrency |
-| Messaging | Event, callback, retry và idempotency |
-| Security | Authorization, tenant isolation và sandbox |
-| Lifecycle | Startup, shutdown, reload và cancellation |
-| Extensions | Plugin discovery, registration và compatibility |
-| API mapping | Result, diagnostics và error response |
-| Performance smoke | Query count, resource leak và basic latency |
+| Runtime bootstrap | Loading runtime, registering functions, configuration |
+| Compilation integration | Module resolution, compiler, caching |
+| Context mapping | Principal, tenant, domain objects, clock |
+| Host bindings | Functions/actions, type conversion, exceptions |
+| Persistence | Repositories, transactions, rollback, concurrency |
+| Messaging | Events, callbacks, retries, idempotency |
+| Security | Authorization, tenant isolation, sandboxing |
+| Lifecycle | Startup, shutdown, reload, cancellation |
+| Extensions | Plugin discovery, registration, compatibility |
+| API mapping | Results, diagnostics, error responses |
+| Performance smoke | Query counts, resource leaks, basic latency |
 
-### Test naming
+### Test Naming
 
-Tên test nên thể hiện hành vi và điều kiện, ví dụ:
-- evaluating_rule_uses_authenticated_tenant_context
-- host_action_failure_rolls_back_domain_transaction
-- reload_keeps_previous_module_when_new_source_is_invalid
-- unauthorized_execution_does_not_call_host_service
-- duplicate_event_does_not_repeat_external_action
+Test names should describe behavior and conditions, for example:
+- `evaluating_rule_uses_authenticated_tenant_context`
+- `host_action_failure_rolls_back_domain_transaction`
+- `reload_keeps_previous_module_when_new_source_is_invalid`
+- `unauthorized_execution_does_not_call_host_service`
+- `duplicate_event_does_not_repeat_external_action`
 
-Tên test mô tả kết quả mong đợi giúp người đọc hiểu contract ngay cả khi không xem implementation.
+Names stating expected outcomes let readers grasp contracts without reading implementations.
 
-### Chạy theo profile
+### Running by Profile
 
-Có thể có các profile:
-- Fast integration: database và host test harness nhẹ.
-- Full integration: database/broker thật trong container.
-- Security integration: sandbox và permission boundary.
-- Compatibility: nhiều runtime/host version.
-- Performance smoke: số liệu cơ bản, không phải benchmark đầy đủ.
+Profiles can include:
+- Fast integration: lightweight database and host test harness.
+- Full integration: real databases/brokers in containers.
+- Security integration: sandboxes and permission boundaries.
+- Compatibility: multiple runtime/host versions.
+- Performance smoke: baseline metrics, not full benchmarks.
 
-Mỗi profile cần có dependency và điều kiện chạy rõ ràng.
+Each profile needs clear dependencies and execution conditions.
 
-## Tích hợp host test trong CI
+## Integrating Host Tests into CI
 
-Host integration test cần chạy tự động trong pipeline để phát hiện lỗi binding và behavior trước khi release.
+Host integration tests must run automatically in pipelines to catch binding and behavioral bugs before release.
 
-Một pipeline minh họa:
+Illustrative pipeline:
 
 ~~~text
 Checkout
@@ -863,99 +863,99 @@ Run security / compatibility suites
 Build release artifact
 ~~~
 
-### Dependency setup
+### Dependency Setup
 
-CI cần khởi động database, broker hoặc mock service với version xác định. Có health check và timeout để test không chạy trước khi dependency sẵn sàng.
+CI must boot databases, brokers, or mock services at pinned versions. Use health checks and timeouts so tests never run before dependencies are ready.
 
-### Parallel execution
+### Parallel Execution
 
-Nếu test chạy song song, mỗi test hoặc worker cần namespace riêng. Tránh dùng chung database row, queue name hoặc fixed port.
+If tests run in parallel, each test or worker needs its own namespace. Avoid sharing database rows, queue names, or fixed ports.
 
-### Flaky test
+### Flaky Tests
 
-Test flaky thường phụ thuộc sleep, thời gian thật, thứ tự test, shared state hoặc network không ổn định. Có thể giảm bằng fake clock, deterministic scheduler, isolated fixture và test server cục bộ.
+Flaky tests usually stem from sleeps, wall-clock time, test ordering, shared state, or unstable networks. Reduce flakiness with fake clocks, deterministic schedulers, isolated fixtures, and local test servers.
 
-Không nên tự động retry mọi test thất bại rồi coi pipeline thành công. Retry có thể che giấu race condition hoặc lỗi thật. Cần ghi nhận retry và điều tra nguyên nhân.
+Never auto-retry failing tests just to turn the pipeline green. Retries can mask race conditions or real bugs. Track retries and investigate root causes.
 
-### Test report
+### Test Reports
 
-Báo cáo nên phân biệt:
-- Setup failure.
-- Test assertion failure.
-- Dependency unavailable.
-- Timeout.
-- Infrastructure failure.
-- Test skipped theo cấu hình.
+Reports should distinguish:
+- Setup failures.
+- Test assertion failures.
+- Dependency unavailability.
+- Timeouts.
+- Infrastructure failures.
+- Skipped tests by configuration.
 
-Nếu host không khởi động do thiếu config, đó là lỗi setup hoặc integration bootstrap, không phải DSL evaluation failure.
+If the host fails to start due to missing config, classify it as a setup or integration bootstrap failure, not a DSL evaluation failure.
 
-## Các lỗi thường gặp khi kiểm thử tích hợp host
+## Common Pitfalls in Host Integration Testing
 
-### Chỉ test interpreter mà không khởi tạo host adapter
+### Testing Only the Interpreter Without Booting Host Adapters
 
-Interpreter có thể chạy đúng trong isolation nhưng host function registry bị thiếu hoặc mapping sai. Cần ít nhất một test đi qua đường khởi tạo thực tế của host.
+The interpreter may pass in isolation while the host function registry is missing or mis-mapped. Include at least one test running through the real host initialization path.
 
-### Dùng mock cho chính boundary cần kiểm tra
+### Mocking the Very Boundary Under Test
 
-Nếu test thay toàn bộ host repository bằng mock, nó không kiểm tra transaction, query mapping hoặc dependency injection. Chọn test double theo mục tiêu và giữ implementation thật ở boundary đang được xác nhận.
+Replacing the entire host repository with a mock fails to test transactions, query mapping, or dependency injection. Choose test doubles by goal and keep real implementations at the boundary being verified.
 
-### Dùng context quá rộng
+### Using Overly Broad Contexts
 
-Truyền toàn bộ host container khiến DSL truy cập nhiều khả năng hơn dự kiến. Test nên xác nhận context chỉ expose interface cần thiết và quyền phù hợp.
+Passing the entire host container exposes far more capabilities to the DSL than intended. Tests should verify contexts expose only needed interfaces with proper permissions.
 
-### Không kiểm tra tenant và principal
+### Skipping Tenant and Principal Checks
 
-Một rule chạy được chưa chứng minh nó chạy trong đúng security context. Cần test user không quyền, tenant khác và context bị giả mạo.
+A rule executing does not prove it ran in the right security context. Test unauthorized users, other tenants, and tampered contexts.
 
-### Không kiểm tra side effect và rollback
+### Ignoring Side Effects and Rollbacks
 
-Assert result của interpreter mà không kiểm tra database hoặc event có thể bỏ sót việc action đã thực hiện một phần. Kiểm tra cả host state và external boundary.
+Asserting only the interpreter's return value misses partially executed actions. Verify both host state and external boundaries.
 
-### Dựa vào sleep trong async test
+### Relying on Sleep in Async Tests
 
-Sleep tạo race và làm suite chậm. Dùng future, latch, deterministic scheduler hoặc event probe.
+Sleeps cause races and slow down suites. Use futures, latches, deterministic schedulers, or event probes.
 
-### Dùng in-memory database thay cho engine production khi cần
+### Substituting In-Memory Databases for Production Engines When Needed
 
-In-memory engine có thể không tái hiện transaction, collation hoặc SQL dialect. Chọn database thật khi behavior đó thuộc contract cần kiểm tra.
+In-memory engines may miss production transaction behavior, collations, or SQL dialects. Use real databases whenever that behavior is part of the verified contract.
 
-### Không cô lập cache và registry
+### Failing to Isolate Caches and Registries
 
-State còn lại từ test trước có thể làm test sau pass giả hoặc fail ngẫu nhiên. Reset hoặc tạo namespace riêng cho module cache, plugin registry và result cache.
+Leftover state from an earlier test causes false passes or random failures in later tests. Reset or namespace module caches, plugin registries, and result caches.
 
-### Bỏ qua reload và shutdown
+### Skipping Reload and Shutdown
 
-Host có thể chạy tốt lúc startup nhưng lỗi khi reload hoặc đóng ứng dụng. Lifecycle cần có test riêng.
+A host may boot cleanly yet break on reload or shutdown. Give lifecycles dedicated tests.
 
-### Log dữ liệu nhạy cảm khi test fail
+### Logging Sensitive Data on Failure
 
-Test report và CI artifact có thể được lưu lâu hoặc nhiều người truy cập. Cần sanitize payload, secret và token trước khi xuất.
+Test reports and CI artifacts may be retained long-term or viewed broadly. Sanitize payloads, secrets, and tokens before exporting.
 
-## Quy trình xây dựng host integration test cho DSL
+## Process for Building Host Integration Tests for a DSL
 
-Một quy trình thực tế có thể đi theo các bước:
+A practical workflow can follow these steps:
 
-1. **Xác định host boundary:** liệt kê runtime, context builder, bindings, repository, event, authorization và result mapping.
-2. **Viết contract mong đợi:** mô tả input, output, side effect, transaction và lỗi ở mỗi boundary.
-3. **Chọn test harness:** khởi tạo đúng host configuration và DSL runtime cần kiểm tra.
-4. **Thiết kế fixture:** tạo principal, tenant, domain data, clock và external dependency deterministic.
-5. **Kiểm tra bootstrap và compilation:** module loading, registration, version và cache.
-6. **Kiểm tra context và type mapping:** identity, scope, null, Decimal, time và collection.
-7. **Kiểm tra host API:** function/action, exception mapping, permission và idempotency.
-8. **Kiểm tra persistence:** read/write, transaction, rollback, locking và event consistency.
-9. **Kiểm tra lifecycle:** concurrent execution, cancellation, reload và shutdown.
-10. **Kiểm tra security:** tenant isolation, authorization, sandbox và secret handling.
-11. **Kiểm tra output:** result, diagnostics, error taxonomy và source location.
-12. **Tích hợp CI:** dependency version, parallel isolation, reports và timeout.
-13. **Theo dõi độ ổn định:** loại bỏ sleep, shared state và nondeterminism.
-14. **Mở rộng theo rủi ro:** thêm compatibility, stress hoặc security suite khi boundary tương ứng thay đổi.
+1. **Identify host boundaries:** list runtime, context builders, bindings, repositories, events, authorization, and result mapping.
+2. **Write expected contracts:** specify inputs, outputs, side effects, transactions, and errors at each boundary.
+3. **Choose a test harness:** instantiate the exact host configuration and DSL runtime under test.
+4. **Design fixtures:** build deterministic principals, tenants, domain data, clocks, and external dependencies.
+5. **Test bootstrap and compilation:** module loading, registration, versions, and caching.
+6. **Test context and type mapping:** identity, scope, null, `Decimal`, time, and collections.
+7. **Test host APIs:** functions/actions, exception mapping, permissions, and idempotency.
+8. **Test persistence:** reads/writes, transactions, rollbacks, locking, and event consistency.
+9. **Test lifecycle:** concurrent executions, cancellation, reloads, and shutdown.
+10. **Test security:** tenant isolation, authorization, sandboxing, and secret handling.
+11. **Test outputs:** results, diagnostics, error taxonomy, and source locations.
+12. **Integrate into CI:** dependency versions, parallel isolation, reporting, and timeouts.
+13. **Monitor stability:** eliminate sleeps, shared state, and nondeterminism.
+14. **Expand by risk:** add compatibility, stress, or security suites when corresponding boundaries change.
 
-Mỗi test nên xác định rõ phần nào là implementation thật và phần nào là test double. Điều đó giúp người đọc hiểu test chứng minh điều gì, đồng thời tránh nhầm một test cô lập với bằng chứng cho toàn bộ hệ thống.
+Every test should make clear which parts are real implementations and which are test doubles. That tells readers what the test actually proves and prevents mistaking an isolated test for end-to-end proof of the whole system.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử tích hợp host xác nhận DSL hoạt động đúng khi được nhúng vào ứng dụng thực tế và kết nối với context, domain service, repository, event system, authorization và lifecycle của host. Nó tập trung vào các hợp đồng giữa DSL runtime và host application: nạp module, compile, resolve binding, chuyển kiểu, thực thi action, quản lý transaction và ánh xạ result hoặc error.
+Host integration testing confirms that a DSL behaves properly when embedded in a real application and wired into the host's context, domain services, repositories, event systems, authorization, and lifecycle. It focuses on the contracts between the DSL runtime and the host application: loading modules, compiling, resolving bindings, converting types, executing actions, managing transactions, and mapping results or errors.
 
-Một bộ test có giá trị cần dùng host test harness phù hợp, fixture deterministic và test boundary rõ ràng. Cần kiểm tra cả success path lẫn lỗi, tenant isolation, quyền thực thi, rollback, duplicate event, concurrency, cancellation, reload và shutdown. Database hoặc service thật nên được dùng khi behavior của chúng thuộc contract cần xác nhận; test double phù hợp cho dependency bên ngoài khi cần kiểm soát response.
+A valuable test suite relies on an appropriate host test harness, deterministic fixtures, and clear test boundaries. Test both happy paths and error paths, tenant isolation, execution permissions, rollbacks, duplicate events, concurrency, cancellation, reloads, and shutdowns. Use real databases or services when their behavior belongs to the verified contract; use test doubles for external dependencies when controlled responses are needed.
 
-Khi được tổ chức theo boundary và chạy tự động trong CI, host integration test phát hiện những lỗi mà unit test của DSL hoặc host riêng lẻ không nhìn thấy. Nó giúp bảo đảm một DSL không chỉ diễn giải đúng biểu thức mà còn tương tác đúng, an toàn và nhất quán với ứng dụng sở hữu nó.
+When organized by boundary and automated in CI, host integration tests catch failures invisible to isolated DSL or host unit tests. They ensure a DSL not only evaluates expressions properly, but also interacts accurately, safely, and consistently with the application that owns it.

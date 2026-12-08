@@ -1,40 +1,40 @@
-# Đặt logic điều phối ứng dụng vào đối tượng miền
+# Placing Application Orchestration Logic Inside Domain Objects
 
-Trong Domain-Driven Design (DDD), một lỗi thiết kế thường gặp là đưa toàn bộ quy trình của một use case vào Aggregate hoặc Entity. Đối tượng miền ban đầu chỉ nên bảo vệ trạng thái và quy tắc của chính nó, nhưng dần dần lại phải tải Repository, gọi cổng thanh toán, yêu cầu kho giữ hàng, gửi email, ghi log và điều phối nhiều hệ thống. Kết quả là domain model phụ thuộc vào hạ tầng, khó kiểm thử, khó tái sử dụng và khó thay đổi khi quy trình ứng dụng phát triển.
+In Domain-Driven Design (DDD), a common design mistake is putting the entire workflow of a use case inside an Aggregate or Entity. Initially, the domain object should only protect its own state and rules, yet over time it ends up loading Repositories, calling payment gateways, asking inventory to reserve stock, sending emails, writing logs, and coordinating multiple systems. As a result, the domain model depends on infrastructure, becomes hard to test, hard to reuse, and hard to change as application workflows evolve.
 
-Lỗi ngược lại cũng phổ biến: mọi quy tắc nghiệp vụ đều bị đặt trong Application Service. Aggregate chỉ còn các field và getter/setter; service tự kiểm tra trạng thái, tính toán và cập nhật dữ liệu. Đây là mô hình domain nghèo nàn (Anemic Domain Model), khiến invariant bị phân tán giữa nhiều use case và caller có thể thay đổi trạng thái theo những cách không hợp lệ.
+The opposite mistake is equally common: placing every business rule inside the Application Service. The Aggregate is reduced to fields and getters/setters; the service checks state, performs calculations, and updates data itself. This is an Anemic Domain Model, causing invariants to scatter across many use cases and allowing callers to mutate state in invalid ways.
 
-Thiết kế đúng cần phân biệt hai trách nhiệm. **Domain Model quyết định điều gì hợp lệ trong nghiệp vụ và bảo vệ invariant. Application Layer điều phối một use case bằng cách nạp đối tượng, gọi hành vi domain, phối hợp các port và quản lý ranh giới giao dịch.** Domain Service diễn đạt quy tắc nghiệp vụ không thuộc tự nhiên về một Entity hoặc Aggregate cụ thể. Application Service không thay thế quy tắc domain, và Aggregate không nên trở thành nơi điều khiển toàn bộ hệ thống.
+Sound design must distinguish two responsibilities. **The Domain Model decides what is valid in the business and protects invariants. The Application Layer orchestrates a use case by loading objects, invoking domain behavior, coordinating ports, and managing transaction boundaries.** Domain Services express business rules that do not naturally belong to a specific Entity or Aggregate. Application Services do not replace domain rules, and Aggregates should not become controllers for the entire system.
 
-Bài viết dùng quy trình hủy đơn hàng để giải thích ranh giới này. Aggregate Order quyết định đơn có được hủy và ghi nhận sự kiện OrderCancelled. Application Service điều phối việc nạp/lưu Order và gọi use case cần thiết. Những bước kéo dài qua Inventory, Payment và Shipping có thể được phối hợp bằng Saga hoặc Process Manager. Qua đó, ta sẽ nhận diện dấu hiệu đặt sai logic, refactor theo trách nhiệm và kiểm thử đúng từng lớp.
+This article uses the order cancellation workflow to explain this boundary. The `Order` Aggregate decides whether an order can be cancelled and records the `OrderCancelled` event. The Application Service orchestrates loading/saving `Order` and invokes the necessary use case. Steps spanning Inventory, Payment, and Shipping can be coordinated via a Saga or Process Manager. Through this, we will recognize signs of misplaced logic, refactor by responsibility, and test each layer properly.
 
-## 1. Phân biệt Domain Logic và Application Orchestration
+## 1. Distinguishing Domain Logic from Application Orchestration
 
-Hai loại logic có thể cùng xuất hiện trong một use case nhưng trả lời những câu hỏi khác nhau.
+Both kinds of logic can appear in the same use case yet answer different questions.
 
-- **Domain Logic:** Quy tắc nào đúng trong nghiệp vụ? Trạng thái nào được phép? Một hành động làm thay đổi ý nghĩa hoặc trạng thái của Aggregate ra sao?
-- **Application Orchestration:** Để hoàn thành yêu cầu của người dùng, cần gọi những thành phần nào, theo thứ tự nào, trong transaction hoặc workflow nào?
+- **Domain Logic:** Which rules hold in the business? Which states are permitted? How does an action change the meaning or state of an Aggregate?
+- **Application Orchestration:** To fulfill a user's request, which components must be called, in what order, and within which transaction or workflow?
 
-Ví dụ với việc hủy đơn:
+Example with order cancellation:
 
-| Câu hỏi | Trách nhiệm phù hợp |
+| Question | Appropriate Responsibility |
 |---|---|
-| Đơn đã giao có được hủy không? | Domain Model |
-| Lý do hủy có bắt buộc không? | Domain Model nếu đó là quy tắc nghiệp vụ |
-| Phí hủy được tính theo chính sách nào? | Domain Policy hoặc Domain Service |
-| Lấy Order từ đâu? | Application Service + Repository |
-| Ai gọi cổng hoàn tiền? | Application/Integration Adapter hoặc Payment use case |
-| Ghi Order và Outbox trong transaction nào? | Application/Infrastructure |
-| Gửi thông báo cho khách qua email nào? | Application/Infrastructure |
-| Khi hoàn tiền thất bại thì workflow tiếp tục ra sao? | Saga/Process Manager cùng chính sách nghiệp vụ |
+| Can a delivered order be cancelled? | Domain Model |
+| Is a cancellation reason required? | Domain Model if that is a business rule |
+| Under what policy is a cancellation fee calculated? | Domain Policy or Domain Service |
+| Where is Order loaded from? | Application Service + Repository |
+| Who calls the refund gateway? | Application/Integration Adapter or Payment use case |
+| In which transaction are Order and Outbox written? | Application/Infrastructure |
+| Which email sends notification to the customer? | Application/Infrastructure |
+| When a refund fails, how does the workflow proceed? | Saga/Process Manager with business policy |
 
-Ranh giới không dựa trên việc một đoạn code có vẻ “quan trọng” hay “phức tạp”. Nó dựa trên ý nghĩa của quyết định và trách nhiệm của thành phần.
+The boundary is not based on whether a piece of code looks "important" or "complex". It is based on the meaning of the decision and the component's responsibility.
 
-### 1.1. Domain Model bảo vệ quy tắc
+### 1.1. Domain Model Protects Rules
 
-Aggregate Root là cổng vào để thay đổi trạng thái thuộc Aggregate. Các hành vi như đặt đơn, hủy đơn, thay đổi số lượng hoặc xác nhận điều kiện phải bảo vệ invariant mà mọi caller đều cần tuân thủ.
+The Aggregate Root is the gateway for modifying state belonging to the Aggregate. Behaviors such as placing an order, cancelling an order, changing quantity, or confirming conditions must protect invariants that every caller must obey.
 
-Ví dụ:
+For example:
 
 ~~~java
 public class Order {
@@ -53,11 +53,11 @@ public class Order {
 }
 ~~~
 
-Order không cần biết dữ liệu đang nằm trong PostgreSQL hay database khác. Nó chỉ biết quy tắc nào cho phép hủy đơn.
+Order does not need to know whether data sits in PostgreSQL or another database. It only knows the rules allowing an order to be cancelled.
 
-### 1.2. Application Layer điều phối use case
+### 1.2. Application Layer Orchestrates the Use Case
 
-Application Service nhận yêu cầu, tải Aggregate, gọi hành vi domain và lưu kết quả:
+The Application Service receives the request, loads the Aggregate, calls domain behavior, and saves the result:
 
 ~~~java
 public class CancelOrderUseCase {
@@ -80,21 +80,21 @@ public class CancelOrderUseCase {
 }
 ~~~
 
-Application Service biết Repository và trình tự thao tác của use case. Nó không tự quyết định trạng thái nào được hủy; quyết định đó thuộc Order.
+The Application Service knows the Repository and the sequence of steps in the use case. It does not decide which statuses can be cancelled; that decision belongs to Order.
 
-### 1.3. Không phải mọi câu lệnh đều phải nằm trong Domain Model
+### 1.3. Not Every Statement Belongs in the Domain Model
 
-Việc kiểm tra input HTTP, chuyển DTO thành Command, mở transaction, gọi Repository, ghi Outbox, gửi message hoặc chuyển exception thành HTTP response không phải hành vi của Aggregate.
+Validating HTTP input, converting DTOs into Commands, opening transactions, calling Repositories, writing to the Outbox, sending messages, or mapping exceptions to HTTP responses are not behaviors of an Aggregate.
 
-Một số thao tác có thể chứa quy tắc nghiệp vụ nhưng vẫn cần được đặt ở Domain Policy hoặc Domain Service. Hãy hỏi: “Đây là quyết định về ý nghĩa nghiệp vụ, hay là bước kỹ thuật để hoàn thành một use case?”
+Some operations may contain business rules yet still belong in a Domain Policy or Domain Service. Ask: "Is this a decision about business meaning, or a technical step to complete a use case?"
 
-## 2. Khi Aggregate trở thành nơi điều phối toàn bộ ứng dụng
+## 2. When an Aggregate Becomes the Orchestrator of the Entire Application
 
-Một Aggregate có thể bắt đầu rất nhỏ, nhưng dần được bổ sung các dependency vì mỗi yêu cầu mới đều được triển khai bằng cách thêm một bước vào phương thức của nó.
+An Aggregate may start very small, then gradually accumulate dependencies because every new requirement is implemented by adding one more step to its method.
 
-### 2.1. Ví dụ thiết kế sai
+### 2.1. Example of Flawed Design
 
-Giả sử Order được viết như sau:
+Suppose Order is written as follows:
 
 ~~~java
 public class Order {
@@ -124,51 +124,51 @@ public class Order {
 }
 ~~~
 
-Phương thức này trộn lẫn nhiều trách nhiệm:
+This method mixes multiple responsibilities:
 
-- Kiểm tra quy tắc hủy đơn.
-- Gọi hệ thống kho.
-- Gọi cổng thanh toán.
-- Gọi hệ thống giao vận.
-- Lưu Aggregate.
-- Gửi email.
+- Checking order cancellation rules.
+- Calling the inventory system.
+- Calling the payment gateway.
+- Calling the shipping system.
+- Saving the Aggregate.
+- Sending an email.
 
-Order đã trở thành một Application Service thu nhỏ. Nó còn giữ dependency tới hạ tầng và biết quá nhiều về các Bounded Context khác.
+Order has turned into a miniature Application Service. It also holds infrastructure dependencies and knows too much about other Bounded Contexts.
 
-### 2.2. Những vấn đề phát sinh
+### 2.2. Problems That Arise
 
-**Domain phụ thuộc hạ tầng.** Để kiểm thử Order, phải dựng hoặc mock nhiều gateway. Một thay đổi ở SDK thanh toán có thể ảnh hưởng class domain.
+**Domain depends on infrastructure.** Testing Order requires setting up or mocking multiple gateways. A payment SDK change can affect domain classes.
 
-**Không có ranh giới transaction rõ.** Database có thể rollback sau khi hàng đã được giải phóng hoặc tiền đã hoàn. Giao dịch bên ngoài không tự rollback cùng transaction database.
+**No clear transaction boundary.** The database may roll back after stock was released or money refunded. External operations do not automatically roll back with the database transaction.
 
-**Khó tái sử dụng hành vi.** Một use case khác muốn hủy đơn nhưng có quy trình hoàn tiền khác sẽ phải truyền thêm cờ hoặc tạo overload.
+**Behavior is hard to reuse.** Another use case wanting to cancel an order with a different refund workflow will have to pass extra flags or create overloads.
 
-**Khó xử lý lỗi từng bước.** Nếu Inventory giải phóng thành công nhưng Payment timeout, Aggregate đang ở trạng thái nào? Gọi lại phương thức có giải phóng reservation lần nữa không?
+**Step-by-step errors are hard to handle.** If Inventory releases successfully yet Payment times out, what state is the Aggregate in? Does retrying the method release the reservation a second time?
 
-**Aggregate có quá nhiều lý do để thay đổi.** Quy tắc hủy đơn, cách gọi gateway, mẫu email và cơ chế persistence có vòng đời khác nhau nhưng bị gom vào một class.
+**The Aggregate has too many reasons to change.** Cancellation rules, gateway invocation details, email templates, and persistence mechanisms have different lifecycles yet are packed into one class.
 
-**Khó quan sát và vận hành.** Retry, timeout, idempotency và trạng thái workflow bị ẩn bên trong một phương thức đồng bộ.
+**Hard to observe and operate.** Retries, timeouts, idempotency, and workflow state are hidden inside a synchronous method.
 
-### 2.3. Dấu hiệu nhận biết
+### 2.3. Signs to Watch For
 
-Hãy xem xét thiết kế khi Aggregate hoặc Entity:
+Inspect the design when an Aggregate or Entity:
 
-- Có constructor nhận Repository, HTTP client, message publisher hoặc email sender.
-- Tự mở transaction hoặc gọi trực tiếp ORM.
-- Gọi nhiều hệ thống bên ngoài trong một hành vi.
-- Tự tìm Aggregate khác bằng Repository.
-- Có các phương thức như processAll, executeWorkflow hoặc synchronizeEverything.
-- Chứa logic retry, timeout hoặc cấu hình endpoint.
-- Chỉ có thể kiểm thử bằng cách mock rất nhiều dependency.
-- Có nhiều trạng thái trung gian liên quan tới tiến trình của hệ thống khác.
+- Has a constructor accepting Repositories, HTTP clients, message publishers, or email senders.
+- Opens transactions or invokes an ORM directly.
+- Calls multiple external systems inside a single behavior.
+- Looks up other Aggregates itself using a Repository.
+- Has methods like `processAll`, `executeWorkflow`, or `synchronizeEverything`.
+- Contains retry logic, timeouts, or endpoint configuration.
+- Can only be tested by mocking many dependencies.
+- Has many intermediate states tied to the progress of external systems.
 
-Một Aggregate có thể phát Domain Event hoặc nhận một Value Object chứa dữ liệu từ context khác. Điều đó không có nghĩa nó nên gọi trực tiếp hệ thống khác.
+An Aggregate may emit Domain Events or accept a Value Object containing data from another context. That does not mean it should call external systems directly.
 
-## 3. Lỗi ngược lại: Application Service chứa mọi quy tắc nghiệp vụ
+## 3. The Opposite Mistake: Application Service Holds All Business Rules
 
-Để tránh Aggregate quá lớn, một số đội chuyển toàn bộ logic sang Application Service. Cách này cũng gây vấn đề.
+To avoid oversized Aggregates, some teams move all logic into the Application Service. This also causes problems.
 
-### 3.1. Ví dụ Anemic Domain Model
+### 3.1. Anemic Domain Model Example
 
 ~~~java
 public class Order {
@@ -194,7 +194,7 @@ public class Order {
 }
 ~~~
 
-Application Service phải tự kiểm tra và thay đổi trạng thái:
+The Application Service must check and mutate state itself:
 
 ~~~java
 public void cancelOrder(OrderId id) {
@@ -215,19 +215,19 @@ public void cancelOrder(OrderId id) {
 }
 ~~~
 
-Một use case có thể hoạt động, nhưng quy tắc hủy đơn đang nằm trong Application Service. Nếu một message handler, batch job hoặc use case khác cũng cần hủy đơn, logic có thể bị sao chép hoặc bỏ sót.
+One use case may work, yet the order cancellation rule lives in the Application Service. If a message handler, batch job, or another use case also needs to cancel an order, the logic may be duplicated or omitted.
 
-### 3.2. Vì sao đây là vấn đề?
+### 3.2. Why Is This a Problem?
 
-- Invariant không được bảo vệ tại Aggregate Root.
-- Caller có thể thay đổi trạng thái bằng setter mà không kiểm tra quy tắc.
-- Quy tắc dễ bị sao chép giữa REST, message consumer và batch job.
-- Unit Test của domain không thể chứng minh hành vi vì domain gần như không có hành vi.
-- Application Service trở thành nơi chứa nhiều điều kiện nghiệp vụ và khó bảo trì.
+- Invariants are not protected at the Aggregate Root.
+- Callers can change state with setters without checking rules.
+- Rules are easily duplicated across REST endpoints, message consumers, and batch jobs.
+- Domain Unit Tests cannot prove behavior because the domain has almost no behavior.
+- Application Services turn into dumping grounds for many business conditions and become hard to maintain.
 
-### 3.3. Cách sửa
+### 3.3. How to Fix It
 
-Đưa quyết định nghiệp vụ về đối tượng chịu trách nhiệm:
+Return business decisions to the responsible object:
 
 ~~~java
 public class Order {
@@ -248,43 +248,43 @@ public class Order {
 }
 ~~~
 
-Application Service vẫn điều phối nạp và lưu Aggregate, nhưng không tự thực hiện invariant. Đây là cách cân bằng giữa Domain Model có hành vi và Application Layer có trách nhiệm điều phối.
+The Application Service still orchestrates loading and saving the Aggregate, yet does not enforce invariants itself. This balances a behavior-rich Domain Model with an Application Layer responsible for orchestration.
 
-## 4. Phân loại logic theo trách nhiệm
+## 4. Classifying Logic by Responsibility
 
-Khi một phương thức có nhiều bước, hãy phân loại từng bước trước khi quyết định nơi đặt code.
+When a method has many steps, classify each step before deciding where code belongs.
 
-### 4.1. Quy tắc và invariant thuộc Domain Model
+### 4.1. Rules and Invariants Belong to the Domain Model
 
-Ví dụ:
+Examples:
 
-- Đơn đã giao không thể bị hủy.
-- Số lượng của một dòng hàng phải lớn hơn không.
-- Không thể thêm dòng hàng sau khi đơn đã được đặt.
-- Giá trị hoàn tiền không được vượt số tiền có thể hoàn theo chính sách.
-- Một Reservation không thể giải phóng sau khi đã tiêu thụ.
+- A delivered order cannot be cancelled.
+- A line item's quantity must be greater than zero.
+- Line items cannot be added after an order is placed.
+- Refund amount must not exceed the refundable limit under policy.
+- A Reservation cannot be released after being consumed.
 
-Các quy tắc này phải được bảo vệ bởi Aggregate, Entity, Value Object hoặc Domain Service phù hợp.
+These rules must be protected by the appropriate Aggregate, Entity, Value Object, or Domain Service.
 
-### 4.2. Điều phối thuộc Application Layer
+### 4.2. Orchestration Belongs to the Application Layer
 
-Ví dụ:
+Examples:
 
-- Tải Order theo ID.
-- Kiểm tra caller đã xác thực và được phép gọi use case.
-- Gọi hành vi Order.cancel.
-- Lưu Aggregate trong transaction.
-- Ghi Outbox.
-- Trả kết quả cho Controller.
-- Gọi hoặc gửi command tới một use case khác theo workflow.
+- Loading Order by ID.
+- Checking that the caller is authenticated and permitted to invoke the use case.
+- Calling `Order.cancel`.
+- Saving the Aggregate within a transaction.
+- Writing to the Outbox.
+- Returning the result to the Controller.
+- Invoking or sending a command to another use case in a workflow.
 
-Application Service có thể biết thứ tự bước thực hiện, nhưng không nên trở thành nơi tự diễn giải và thay đổi trạng thái nội bộ của Aggregate.
+The Application Service may know the sequence of steps, yet should not interpret and mutate the Aggregate's internal state itself.
 
-### 4.3. Quy tắc domain không thuộc một Entity cụ thể
+### 4.3. Domain Rules That Do Not Belong to One Specific Entity
 
-Khi một quyết định nghiệp vụ cần nhiều đối tượng và không thuộc tự nhiên về một Aggregate, dùng Domain Service hoặc Domain Policy.
+When a business decision spans multiple objects and does not naturally belong to a single Aggregate, use a Domain Service or Domain Policy.
 
-Ví dụ, chính sách xác định phí hủy có thể phụ thuộc thời điểm hủy, loại dịch vụ và trạng thái giao vận:
+For example, a policy determining a cancellation fee may depend on cancellation timing, service type, and fulfillment status:
 
 ~~~java
 public interface CancellationPolicy {
@@ -296,21 +296,21 @@ public interface CancellationPolicy {
 }
 ~~~
 
-Tên CancellationPolicy và CancellationDecision diễn đạt một khái niệm domain. Service này có thể là logic thuần domain; nếu cần dữ liệu từ nhiều context, Application Layer có thể thu thập dữ liệu rồi truyền vào policy.
+The names `CancellationPolicy` and `CancellationDecision` express a domain concept. This service can contain pure domain logic; if data from multiple contexts is needed, the Application Layer can gather it and pass it to the policy.
 
-Không biến Domain Service thành lớp chứa mọi thao tác kỹ thuật. Nó cần biểu đạt một quy tắc nghiệp vụ thực sự.
+Do not turn a Domain Service into a class holding every technical operation. It must express a genuine business rule.
 
-### 4.4. Chi tiết kỹ thuật thuộc Infrastructure
+### 4.4. Technical Details Belong to Infrastructure
 
-Các thành phần như JPA Repository adapter, HTTP client, message broker publisher, email sender và database transaction manager thuộc Infrastructure hoặc adapter ở ranh giới.
+Components such as JPA Repository adapters, HTTP clients, message broker publishers, email senders, and database transaction managers belong to Infrastructure or boundary adapters.
 
-Domain và Application phụ thuộc vào abstraction phù hợp; Infrastructure triển khai các abstraction đó. Việc gọi API bên ngoài phải được đặt ở adapter hoặc use case phù hợp, không đưa SDK của nhà cung cấp vào Aggregate.
+Domain and Application depend on appropriate abstractions; Infrastructure implements those abstractions. Calling external APIs must sit in adapters or appropriate use cases—do not bring vendor SDKs into Aggregates.
 
-## 5. Ví dụ refactor: từ Order điều phối sang use case điều phối
+## 5. Refactoring Example: From Orchestrating Order to Orchestrating Use Case
 
-Ta sẽ tách quy trình hủy đơn thành ba phần: hành vi của Order, use case hủy đơn và workflow xử lý các context liên quan.
+We will separate the cancellation workflow into three parts: Order's behavior, the cancel-order use case, and the workflow handling related contexts.
 
-### 5.1. Aggregate chỉ thay đổi trạng thái thuộc phạm vi của nó
+### 5.1. Aggregate Only Changes State Within Its Scope
 
 ~~~java
 public class Order {
@@ -332,9 +332,9 @@ public class Order {
 }
 ~~~
 
-Order biết quy tắc hủy đơn và ghi nhận Domain Event. Nó không gửi email, gọi Payment Gateway hoặc cập nhật Inventory.
+Order knows cancellation rules and records the Domain Event. It does not send emails, call the Payment Gateway, or update Inventory.
 
-### 5.2. Application Service điều phối use case
+### 5.2. Application Service Orchestrates the Use Case
 
 ~~~java
 public final class CancelOrderUseCase {
@@ -368,11 +368,11 @@ public final class CancelOrderUseCase {
 }
 ~~~
 
-Ví dụ rút gọn này giả định quyền truy cập đã được xác thực ở Application boundary. Nếu quyền hủy phụ thuộc quy tắc domain như vai trò của người yêu cầu hoặc điều kiện hợp đồng, hãy truyền thông tin có ý nghĩa vào domain policy và để policy quyết định. Không nên để Aggregate tự đọc security context hoặc HTTP request.
+This simplified example assumes access permissions were verified at the Application boundary. If cancellation eligibility depends on domain rules such as requester role or contract terms, pass meaningful information into a domain policy and let the policy decide. Do not let the Aggregate read the security context or HTTP request itself.
 
-### 5.3. Lưu Aggregate và Outbox trong cùng transaction
+### 5.3. Saving Aggregate and Outbox in the Same Transaction
 
-Nếu OrderCancelled cần kích hoạt các xử lý khác, event nên được lưu bền vững cùng transaction cập nhật Order. Transactional Outbox giúp tránh trường hợp database commit nhưng message không được publish.
+If `OrderCancelled` must trigger further processing, the event should be durably stored in the same transaction updating Order. Transactional Outbox avoids cases where the database commits yet the message is never published.
 
 ~~~java
 @Transactional
@@ -391,49 +391,49 @@ public CancelOrderResult handle(CancelOrderCommand command) {
 }
 ~~~
 
-Đây là phác thảo. Cách lấy và xóa Domain Event phụ thuộc thiết kế Aggregate và Unit of Work. Điều quan trọng là thay đổi Order và bản ghi Outbox được commit nguyên tử trong cùng database transaction. Publisher đọc Outbox sau commit và gửi message; consumer cần idempotent vì message có thể được giao lại.
+This is a sketch. How Domain Events are pulled and cleared depends on Aggregate and Unit of Work design. What matters is that the Order change and Outbox record commit atomically in the same database transaction. A publisher reads the Outbox after commit and dispatches messages; consumers must be idempotent because messages can be redelivered.
 
-### 5.4. Workflow bên ngoài được điều phối riêng
+### 5.4. External Workflow Is Orchestrated Separately
 
-Khi OrderCancelled được công bố, các bước có thể gồm:
+Once `OrderCancelled` is published, steps may include:
 
-- Inventory giải phóng Reservation nếu còn hiệu lực.
-- Payment kiểm tra điều kiện và thực hiện Refund.
-- Shipping yêu cầu dừng Shipment nếu chưa bàn giao.
-- Notification gửi thông báo phù hợp cho khách hàng.
+- Inventory releasing the Reservation if still active.
+- Payment checking eligibility and executing a Refund.
+- Shipping requesting to halt Shipment if not yet handed off.
+- Notification sending an appropriate notice to the customer.
 
-Các hành động này thuộc những capability hoặc Bounded Context khác nhau. Chúng không nên được gọi trực tiếp từ Order Aggregate.
+These actions belong to different capabilities or Bounded Contexts. They should not be called directly from the Order Aggregate.
 
-## 6. Domain Event, Saga và Process Manager
+## 6. Domain Events, Sagas, and Process Managers
 
-Khi một use case chỉ thay đổi một Aggregate trong một transaction, Application Service có thể điều phối đơn giản. Khi quy trình đi qua nhiều Aggregate hoặc Bounded Context và kéo dài theo thời gian, cần mô hình hóa workflow rõ ràng.
+When a use case modifies only one Aggregate in one transaction, an Application Service can orchestrate simply. When a workflow spans multiple Aggregates or Bounded Contexts over time, model the workflow explicitly.
 
-### 6.1. Domain Event ghi nhận điều đã xảy ra
+### 6.1. Domain Event Records What Happened
 
-OrderCancelled diễn đạt một sự việc đã xảy ra trong Ordering. Event không nên mang ý nghĩa “hãy hủy đơn” vì đó là command.
+`OrderCancelled` expresses a fact that happened inside Ordering. Events should not mean "please cancel the order", as that is a command.
 
-Phân biệt:
+Distinguish:
 
-| Loại | Ví dụ | Ý nghĩa |
+| Type | Example | Meaning |
 |---|---|---|
-| Command | CancelOrder | Yêu cầu thực hiện hành động |
-| Domain Event | OrderCancelled | Đơn đã được hủy trong domain |
-| Integration Event | OrderCancellationAccepted | Contract công bố cho context khác |
-| Process State | CancellationWorkflow | Trạng thái tiến trình nhiều bước |
+| Command | CancelOrder | Request to perform an action |
+| Domain Event | OrderCancelled | Order has been cancelled in the domain |
+| Integration Event | OrderCancellationAccepted | Contract published for other contexts |
+| Process State | CancellationWorkflow | State of a multi-step process |
 
-Tên event cần ở dạng sự việc đã xảy ra. Một event được phát ra sau khi Aggregate đã quyết định và transaction ghi nhận thay đổi thành công.
+Event names should be in past tense for something that already happened. An event is emitted after the Aggregate decides and the transaction successfully records the change.
 
-### 6.2. Saga điều phối quy trình nhiều bước
+### 6.2. Saga Orchestrates Multi-Step Processes
 
-Một quy trình hủy đơn có thể cần:
+An order cancellation process might require:
 
-1. Ghi nhận yêu cầu hủy.
-2. Giải phóng reservation.
-3. Hoàn tiền nếu có khoản đã capture.
-4. Hủy shipment nếu có thể.
-5. Hoàn tất hoặc ghi nhận phần việc cần xử lý thủ công.
+1. Recording the cancellation request.
+2. Releasing the reservation.
+3. Refunding if a payment was captured.
+4. Cancelling the shipment if possible.
+5. Completing or flagging tasks requiring manual handling.
 
-Các bước có thể chạy bất đồng bộ và không nằm trong cùng một transaction. Saga/Process Manager lưu trạng thái workflow, gửi command tới context tương ứng, nhận event kết quả và quyết định bước tiếp theo.
+Steps can run asynchronously and outside the same transaction. A Saga/Process Manager persists workflow state, sends commands to relevant contexts, receives result events, and decides the next step.
 
 ~~~mermaid
 flowchart TD
@@ -451,46 +451,46 @@ flowchart TD
     I -->|No| K["Retry, compensate or manual review"]
 ~~~
 
-Sơ đồ thể hiện một workflow khái niệm. Thứ tự thực tế phụ thuộc chính sách: có thể phải xác nhận khả năng hủy shipment trước khi hoàn tiền, hoặc thực hiện song song các bước độc lập.
+The diagram shows a conceptual workflow. Actual ordering depends on policy: it may be necessary to confirm shipment cancellation capability before refunding, or run independent steps in parallel.
 
-### 6.3. Xử lý thất bại bằng retry và hành động bù
+### 6.3. Handling Failures with Retries and Compensations
 
-Trong distributed workflow, không có rollback tự động cho một API bên ngoài đã thành công. Nếu Inventory đã giải phóng hàng nhưng Payment không hoàn tiền được, hệ thống cần ghi nhận trạng thái tiến trình và quyết định:
+In distributed workflows, there is no automatic rollback for an external API call that already succeeded. If Inventory released goods yet Payment fails to refund, the system must record progress state and decide:
 
-- Retry khi lỗi có tính tạm thời.
-- Chờ phản hồi từ nhà cung cấp.
-- Gửi command bù nếu một bước trước cần được đảo ngược.
-- Chuyển sang xử lý thủ công nếu cần quyết định nghiệp vụ.
-- Thông báo cho người dùng trạng thái phù hợp.
+- Retry when errors are transient.
+- Wait for a provider response.
+- Send a compensating command if a prior step must be undone.
+- Escalate to manual review if a business decision is required.
+- Inform the user of an accurate status.
 
-Hành động bù không nhất thiết là đảo ngược chính xác hành động trước. Ví dụ, nếu shipment đã bàn giao cho hãng vận chuyển, không thể chỉ “undo dispatch”; có thể cần yêu cầu return hoặc intercept.
+A compensating action is not necessarily an exact reversal of the previous action. For example, if a shipment was already handed to a carrier, you cannot simply "undo dispatch"; a return or intercept request may be needed.
 
-### 6.4. Không nhầm Saga với Domain Service
+### 6.4. Do Not Confuse a Saga with a Domain Service
 
-Domain Service diễn đạt quy tắc nghiệp vụ thuần hoặc quyết định domain. Saga/Process Manager quản lý tiến trình nhiều bước, trạng thái chờ, retry và phản ứng với event theo thời gian.
+A Domain Service expresses pure business rules or domain decisions. A Saga/Process Manager manages multi-step progress, waiting states, retries, and reacting to events over time.
 
-Saga có thể cần áp dụng chính sách domain, nhưng không nên trở thành Aggregate Order hoặc Domain Service chỉ vì nó có tên nghiệp vụ.
+A Saga may apply domain policies, yet should not become the Order Aggregate or a Domain Service merely because it has a business name.
 
-## 7. Phân biệt Application Service, Domain Service và Domain Event Handler
+## 7. Distinguishing Application Service, Domain Service, and Domain Event Handler
 
-Ba thành phần này thường bị nhầm lẫn khi thiết kế.
+These three components are frequently confused in design.
 
-| Thành phần | Trách nhiệm chính | Có thể phụ thuộc Repository/port? |
+| Component | Primary Responsibility | Can Depend on Repository/Port? |
 |---|---|---|
-| Aggregate / Entity | Bảo vệ invariant và hành vi thuộc đối tượng | Không gọi hạ tầng trực tiếp |
-| Domain Service | Quy tắc domain không thuộc tự nhiên về một Entity | Có thể dùng abstraction domain khi cần, nhưng không phụ thuộc framework |
-| Application Service | Điều phối một use case | Có, qua port/repository |
-| Domain Event Handler | Phản ứng với event trong phạm vi context | Tùy handler; thường điều phối use case hoặc xử lý domain |
-| Saga / Process Manager | Theo dõi workflow nhiều bước | Có, cần lưu trạng thái và gửi command |
-| Infrastructure Adapter | Giao tiếp database, broker, HTTP, email | Có phụ thuộc công nghệ |
+| Aggregate / Entity | Protect invariants and object behavior | Does not call infrastructure directly |
+| Domain Service | Domain rules not naturally belonging to one Entity | Can use domain abstractions when needed, yet framework-independent |
+| Application Service | Orchestrate a use case | Yes, via ports/repositories |
+| Domain Event Handler | React to events within context scope | Depends on handler; typically orchestrates a use case or domain processing |
+| Saga / Process Manager | Track multi-step workflow | Yes, needs to persist state and send commands |
+| Infrastructure Adapter | Communicate with database, broker, HTTP, email | Technology-dependent |
 
-### 7.1. Application Service không phải nơi chứa mọi quyết định
+### 7.1. Application Service Is Not Where Every Decision Lives
 
-Application Service có thể kiểm tra điều kiện kỹ thuật như caller đã xác thực, request có đủ dữ liệu và dependency có sẵn. Nhưng nếu điều kiện mang ý nghĩa nghiệp vụ, chẳng hạn đơn có thể hủy trước khi đóng gói, quyết định phải được bảo vệ ở domain.
+An Application Service can check technical conditions such as whether the caller is authenticated, the request is complete, and dependencies are available. Yet if a condition has business meaning—such as whether an order can be cancelled before packing—the decision must be protected in the domain.
 
-### 7.2. Domain Service không phải Application Service đổi tên
+### 7.2. Domain Service Is Not a Renamed Application Service
 
-Một class tên OrderDomainService nhưng chứa logic sau đây vẫn là điều phối ứng dụng:
+A class named `OrderDomainService` containing the following logic is still application orchestration:
 
 ~~~java
 public void cancel(OrderId id) {
@@ -503,19 +503,19 @@ public void cancel(OrderId id) {
 }
 ~~~
 
-Tên class không thay đổi trách nhiệm. Hãy phân loại theo việc nó đang làm.
+Class name does not change responsibility. Classify by what it actually does.
 
-### 7.3. Event handler cũng cần ranh giới rõ
+### 7.3. Event Handlers Also Need Clear Boundaries
 
-Một handler nhận OrderCancelled có thể gọi một Application Use Case hoặc gửi command sang context khác. Nó không nên tự viết lại quy tắc hủy đơn. Nếu handler cần thay đổi Aggregate khác, hãy nạp Aggregate đó và gọi hành vi của nó.
+A handler receiving `OrderCancelled` can invoke an Application Use Case or send a command to another context. It should not rewrite order cancellation rules itself. If a handler needs to modify another Aggregate, load that Aggregate and call its behavior.
 
-## 8. Quyền truy cập và dữ liệu từ bên ngoài
+## 8. Access Permissions and External Data
 
-Một số đoạn điều phối thường bị đưa vào Aggregate vì người viết muốn “gom logic vào domain”. Tuy nhiên, có những thông tin thuộc ranh giới ứng dụng hoặc bảo mật.
+Some orchestration gets placed inside Aggregates because authors want to "keep logic in the domain". However, certain information belongs to the application or security boundary.
 
-### 8.1. Không để Aggregate đọc security context
+### 8.1. Do Not Let Aggregates Read Security Context
 
-Không nên viết:
+Do not write:
 
 ~~~java
 public void cancel(CancellationReason reason) {
@@ -524,122 +524,122 @@ public void cancel(CancellationReason reason) {
 }
 ~~~
 
-Aggregate không nên phụ thuộc Spring Security, HTTP session hoặc thread-local. Application Layer lấy danh tính đã xác thực và truyền vào dưới dạng ActorId hoặc một dữ liệu domain có ý nghĩa nếu quy tắc cần nó.
+Aggregates should not depend on Spring Security, HTTP sessions, or thread-locals. The Application Layer extracts the authenticated identity and passes it in as `ActorId` or meaningful domain data if the rule needs it.
 
-### 8.2. Phân biệt authorization kỹ thuật và quy tắc nghiệp vụ
+### 8.2. Distinguish Technical Authorization from Business Rules
 
-- “Người dùng có quyền gọi endpoint này không?” thường thuộc Application/Security boundary.
-- “Chỉ người tạo yêu cầu mới được hủy trước khi xử lý?” có thể là quy tắc domain.
-- “Nhân viên quản lý có thể hủy khi đơn chưa đóng gói?” là chính sách nghiệp vụ cần được mô hình hóa rõ.
+- "Is the user allowed to call this endpoint?" usually belongs to the Application/Security boundary.
+- "May only the requester cancel before processing?" can be a domain rule.
+- "Can a manager cancel while the order is unpacked?" is a business policy that should be modeled explicitly.
 
-Một policy có thể nhận Actor và Order để quyết định. Không để Aggregate tự truy vấn hệ thống quyền hoặc đọc token.
+A policy can accept `Actor` and `Order` to decide. Do not let an Aggregate query an authorization service or read tokens itself.
 
-### 8.3. Không để Aggregate gọi dịch vụ bên ngoài để lấy dữ liệu
+### 8.3. Do Not Let Aggregates Call External Services to Fetch Data
 
-Nếu hành vi cần dữ liệu từ context khác, Application Service có thể lấy dữ liệu qua port và truyền vào hành vi hoặc Domain Policy. Hãy xác định thời điểm dữ liệu được đọc và liệu nó có thể thay đổi trước khi transaction commit hay không.
+If behavior needs data from another context, the Application Service can fetch data via a port and pass it into the behavior or Domain Policy. Clarify when the data is read and whether it might change before transaction commit.
 
-Nếu quyết định cần bảo đảm nguyên tử xuyên context, một lời gọi HTTP đồng bộ không tạo ra transaction phân tán an toàn. Cần thiết kế reservation, version, idempotency hoặc workflow phù hợp.
+If a decision must guarantee atomicity across contexts, a synchronous HTTP call does not create a safe distributed transaction. Design appropriate reservations, versions, idempotency, or workflows.
 
-## 9. Transaction boundary và consistency
+## 9. Transaction Boundaries and Consistency
 
-Application Layer thường xác định ranh giới transaction cho một use case. Aggregate bảo vệ invariant trong ranh giới nhất quán của nó; Application Service không nên giả định mọi hệ thống ngoài có thể rollback cùng database.
+The Application Layer typically defines the transaction boundary for a use case. The Aggregate protects invariants within its consistency boundary; the Application Service should not assume external systems can roll back with the database.
 
-### 9.1. Transaction cho một Aggregate
+### 9.1. Transaction for One Aggregate
 
-Một use case có thể:
+A use case can:
 
-1. Mở transaction.
-2. Nạp Order.
-3. Gọi Order.cancel().
-4. Lưu Order và Outbox.
+1. Open transaction.
+2. Load Order.
+3. Call `Order.cancel()`.
+4. Save Order and Outbox.
 5. Commit.
 
-Đây là ranh giới phù hợp khi các thay đổi cần nhất quán cùng nhau nằm trong một database transaction.
+This boundary fits when changes needing mutual consistency fit inside a single database transaction.
 
-### 9.2. Không giữ transaction database trong lúc chờ HTTP lâu
+### 9.2. Do Not Hold Database Transactions Open During Slow HTTP Calls
 
-Gọi Payment Gateway hoặc Shipping API trong khi giữ transaction mở có thể làm connection bị chiếm lâu, tăng lock duration và tạo rủi ro timeout. Thường nên commit trạng thái workflow hoặc Outbox rồi xử lý tích hợp bất đồng bộ.
+Calling a Payment Gateway or Shipping API while holding a transaction open ties up connections, lengthens lock duration, and creates timeout risks. Usually it is better to commit workflow state or Outbox first and process integration asynchronously.
 
-Nếu nghiệp vụ cần một quyết định đồng bộ trước khi chấp nhận hành động, hãy thiết kế timeout, idempotency, retry và trạng thái không chắc chắn rõ ràng. Không nên coi timeout là bằng chứng rằng hệ thống ngoài chưa thực hiện hành động.
+If the business requires a synchronous decision before accepting an action, design clear timeouts, idempotency, retries, and uncertain states. Do not treat a timeout as proof that the external system did not execute the action.
 
-### 9.3. Eventual consistency cần được thể hiện trong mô hình
+### 9.3. Eventual Consistency Must Be Reflected in the Model
 
-Nếu hủy đơn được ghi nhận ngay nhưng refund hoàn tất sau đó, UI và API cần phân biệt trạng thái đơn với trạng thái hoàn tiền. Ví dụ:
+If cancellation is recorded immediately while the refund completes later, UIs and APIs must distinguish order status from refund status. For example:
 
-- OrderStatus: CANCELLED.
-- RefundStatus: PENDING.
-- CancellationWorkflowStatus: IN_PROGRESS.
+- `OrderStatus`: CANCELLED.
+- `RefundStatus`: PENDING.
+- `CancellationWorkflowStatus`: IN_PROGRESS.
 
-Không nên ép tất cả thành một enum OrderStatus có hàng chục giá trị kết hợp. Các context và quy trình có vòng đời khác nhau cần mô hình riêng.
+Do not cram everything into one `OrderStatus` enum with dozens of combined values. Contexts and workflows with different lifecycles need separate models.
 
-## 10. Refactor từng bước khi logic điều phối đang nằm trong Aggregate
+## 10. Refactoring Step by Step When Orchestration Lives Inside an Aggregate
 
-Không cần viết lại toàn bộ hệ thống. Có thể tách trách nhiệm theo từng hành vi và giữ tương thích trong quá trình chuyển đổi.
+No full system rewrite is needed. Responsibilities can be separated behavior by behavior while keeping compatibility during transition.
 
-### Bước 1: Ghi lại hành vi hiện tại
+### Step 1: Capture Current Behavior
 
-Chọn một phương thức có nhiều dependency, ví dụ Order.cancel. Ghi lại:
+Choose a method with many dependencies, such as `Order.cancel`. Document:
 
-- Quy tắc nghiệp vụ đang được kiểm tra.
-- Các hệ thống được gọi.
-- Thứ tự thao tác.
-- Những thay đổi database.
-- Các lỗi và cách retry.
-- Các caller đang sử dụng phương thức.
+- Business rules being checked.
+- External systems called.
+- Operation order.
+- Database updates.
+- Error and retry handling.
+- Callers invoking the method.
 
-Tạo characterization test để bảo vệ hành vi hiện tại trước khi refactor.
+Write characterization tests to protect current behavior before refactoring.
 
-### Bước 2: Phân loại từng đoạn logic
+### Step 2: Classify Each Piece of Logic
 
-Đánh dấu từng đoạn là:
+Label each section as:
 
-- Invariant hoặc quyết định domain.
-- Điều phối use case.
-- Tích hợp hạ tầng.
-- Xử lý giao dịch.
-- Trình bày hoặc thông báo.
+- Invariant or domain decision.
+- Use case orchestration.
+- Infrastructure integration.
+- Transaction handling.
+- Presentation or notification.
 
-Đừng di chuyển code chỉ dựa vào tên class. Xác định ý nghĩa và nguồn dữ liệu của mỗi quyết định.
+Do not move code based solely on class names. Identify the meaning and data source of each decision.
 
-### Bước 3: Đưa hành vi về Aggregate
+### Step 3: Move Behavior Back to the Aggregate
 
-Tạo phương thức domain có tên rõ, ví dụ Order.cancel(reason). Chuyển các điều kiện trạng thái và thay đổi dữ liệu thuộc Order vào phương thức đó.
+Create clearly named domain methods, such as `Order.cancel(reason)`. Move state checks and data mutations belonging to Order into that method.
 
-Giữ các dependency hạ tầng bên ngoài Aggregate.
+Keep infrastructure dependencies outside the Aggregate.
 
-### Bước 4: Tạo hoặc chỉnh Application Use Case
+### Step 4: Create or Adjust the Application Use Case
 
-Application Service nạp Aggregate, lấy dữ liệu cần thiết từ các port, gọi hành vi domain, lưu thay đổi và ghi Outbox nếu cần.
+The Application Service loads the Aggregate, fetches needed data from ports, calls domain behavior, saves changes, and writes to the Outbox if needed.
 
-Không để Application Service tự sửa private state qua setter hoặc reflection.
+Do not let the Application Service modify private state via setters or reflection.
 
-### Bước 5: Tách workflow nhiều context
+### Step 5: Separate Multi-Context Workflows
 
-Nếu use case gọi Inventory, Payment và Shipping, xác định bước nào đồng bộ, bước nào bất đồng bộ, bước nào có thể retry hoặc cần hành động bù. Dùng Saga/Process Manager khi workflow có trạng thái kéo dài và nhiều phản hồi.
+If the use case calls Inventory, Payment, and Shipping, determine which steps are synchronous, asynchronous, retryable, or require compensation. Use a Saga/Process Manager when workflows have long-lived state and multiple callbacks.
 
-### Bước 6: Bảo vệ compatibility
+### Step 6: Protect Compatibility
 
-Nếu caller cũ đang gọi phương thức điều phối trên Aggregate, có thể giữ một façade tạm thời trong giai đoạn chuyển đổi nhưng chuyển trách nhiệm sang Application Service. Lập kế hoạch loại bỏ API cũ sau khi caller được cập nhật.
+If legacy callers call the orchestrating method on the Aggregate, you can keep a temporary facade during migration while delegating responsibility to the Application Service. Plan to remove the legacy API once callers are updated.
 
-Không giữ façade lâu dài nếu nó tiếp tục khiến domain phụ thuộc vào Application Layer hoặc tạo hai cách thực hiện không nhất quán.
+Do not keep a facade long-term if it keeps the domain dependent on the Application Layer or creates two inconsistent execution paths.
 
-### Bước 7: Xóa đường đi cũ và kiểm tra lại
+### Step 7: Remove Old Paths and Re-Verify
 
-Khi caller đã chuyển:
+Once callers have migrated:
 
-- Xóa dependency hạ tầng khỏi Aggregate.
-- Loại bỏ setter chỉ phục vụ quy trình cũ.
-- Kiểm tra không còn caller tự thực hiện invariant.
-- Chạy Unit Test domain, Application Test và Integration Test adapter.
-- Kiểm tra log, metric và retry của workflow mới.
+- Remove infrastructure dependencies from the Aggregate.
+- Remove setters created solely for the old workflow.
+- Verify no callers still enforce invariants themselves.
+- Run domain Unit Tests, Application Tests, and adapter Integration Tests.
+- Check logs, metrics, and retries of the new workflow.
 
-## 11. Kiểm thử theo đúng ranh giới
+## 11. Testing According to Proper Boundaries
 
-Khi logic được đặt đúng nơi, test có thể nhỏ hơn và tập trung vào trách nhiệm cụ thể.
+When logic sits in the right place, tests can be smaller and focused on specific responsibilities.
 
-### 11.1. Unit Test cho Aggregate
+### 11.1. Unit Tests for Aggregates
 
-Kiểm tra các quy tắc:
+Verify rules:
 
 ~~~java
 @Test
@@ -653,112 +653,112 @@ void deliveredOrderCannotBeCancelled() {
 }
 ~~~
 
-Test không cần mock Payment Gateway hoặc Inventory vì Aggregate không gọi các thành phần đó.
+Tests do not need to mock Payment Gateway or Inventory because the Aggregate does not call them.
 
-### 11.2. Unit Test cho Domain Service hoặc Policy
+### 11.2. Unit Tests for Domain Services or Policies
 
-Nếu CancellationPolicy quyết định phí hủy, kiểm tra các điều kiện nghiệp vụ:
+If `CancellationPolicy` determines the cancellation fee, test business conditions:
 
-- Hủy trước khi đóng gói.
-- Hủy sau khi bàn giao.
-- Loại sản phẩm không được hủy.
-- Yêu cầu hủy do doanh nghiệp khởi tạo.
-- Mốc thời gian và chính sách có hiệu lực.
+- Cancellation before packing.
+- Cancellation after handoff.
+- Non-cancellable product types.
+- Business-initiated cancellations.
+- Effective timestamps and policies.
 
-Dùng dữ liệu domain rõ ràng thay vì mock mọi đối tượng.
+Use clear domain data rather than mocking every object.
 
-### 11.3. Application Test cho điều phối
+### 11.3. Application Tests for Orchestration
 
-Test Application Service với fake Repository và fake port có thể xác minh:
+Testing Application Services with fake Repositories and fake ports can verify:
 
-- Aggregate được nạp theo ID đúng.
-- Hành vi domain được gọi.
-- Aggregate được lưu khi thao tác thành công.
-- Không lưu nếu domain từ chối.
-- Outbox hoặc command được tạo đúng theo contract.
-- Quyền truy cập được kiểm tra ở boundary phù hợp.
+- The Aggregate is loaded by the right ID.
+- Domain behavior is invoked.
+- The Aggregate is saved on success.
+- Not saved if the domain rejects.
+- Outbox entries or commands are produced according to contract.
+- Access permissions are checked at the right boundary.
 
-Application Test không cần chứng minh SQL chạy đúng; việc đó thuộc Repository Integration Test.
+Application Tests do not need to prove SQL runs correctly; that belongs to Repository Integration Tests.
 
-### 11.4. Integration Test cho transaction và Outbox
+### 11.4. Integration Tests for Transactions and Outbox
 
-Dùng database test thật để xác minh:
+Use a real test database to verify:
 
-- Order và Outbox cùng commit.
-- Nếu transaction rollback, cả hai đều không được lưu.
-- Publisher chỉ xử lý bản ghi đã commit.
-- Consumer xử lý message trùng an toàn.
-- Retry không tạo refund hoặc release reservation lặp ngoài chính sách.
+- Order and Outbox commit together.
+- On rollback, neither is saved.
+- Publisher only processes committed records.
+- Consumers handle duplicate messages safely.
+- Retries do not issue duplicate refunds or reservation releases beyond policy.
 
-### 11.5. Test Saga bằng chuỗi event
+### 11.5. Testing Sagas with Event Sequences
 
-Một test workflow có thể mô phỏng:
+A workflow test can simulate:
 
-1. Nhận OrderCancelled.
-2. Gửi ReleaseReservation và RefundPayment.
-3. Nhận ReservationReleased.
-4. Nhận RefundFailed.
-5. Kiểm tra Saga ghi nhận trạng thái chờ retry hoặc manual review.
-6. Nhận RefundCompleted sau retry.
-7. Kiểm tra workflow kết thúc.
+1. Receiving `OrderCancelled`.
+2. Sending `ReleaseReservation` and `RefundPayment`.
+3. Receiving `ReservationReleased`.
+4. Receiving `RefundFailed`.
+5. Checking the Saga records waiting-for-retry or manual-review state.
+6. Receiving `RefundCompleted` after retry.
+7. Checking workflow completion.
 
-Test cần xác minh trạng thái và command phát ra, không phụ thuộc vào thời gian thực của hệ thống bên ngoài.
+Tests should verify state and emitted commands without depending on external systems' real-time execution.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-**Đưa Repository vào Aggregate để Aggregate tự nạp đối tượng khác.** Điều này làm domain phụ thuộc persistence và dễ vượt ranh giới Aggregate. Application Layer nạp các dữ liệu cần thiết rồi gọi hành vi phù hợp.
+**Injecting Repositories into Aggregates so they load other objects.** This couples domain to persistence and easily crosses Aggregate boundaries. The Application Layer loads needed data and calls appropriate behavior.
 
-**Đưa HTTP client hoặc SDK vào Entity.** Domain bị gắn với công nghệ và khó kiểm thử. Giao tiếp bên ngoài thuộc adapter hoặc use case.
+**Putting HTTP clients or SDKs into Entities.** Domain becomes tied to technology and hard to test. External communication belongs in adapters or use cases.
 
-**Đưa mọi quy tắc vào Application Service.** Aggregate trở thành túi dữ liệu và invariant bị phân tán. Đưa quyết định nghiệp vụ về Aggregate, Value Object hoặc Domain Service.
+**Putting all rules in Application Services.** Aggregates become data bags and invariants scatter. Move business decisions back to Aggregates, Value Objects, or Domain Services.
 
-**Đổi tên Application Service thành Domain Service nhưng giữ nguyên trách nhiệm.** Tên không quyết định kiến trúc. Hãy xem thành phần có đang điều phối Repository, email, gateway và transaction hay đang diễn đạt một quy tắc domain.
+**Renaming an Application Service to Domain Service while keeping responsibilities.** Names do not determine architecture. Look at whether the component orchestrates Repositories, emails, gateways, and transactions or expresses a domain rule.
 
-**Cho Aggregate phát email hoặc gọi message broker.** Việc gửi có thể thất bại hoặc lặp, và không nguyên tử với transaction database. Ghi Domain Event/Outbox rồi xử lý ở adapter hoặc workflow.
+**Letting Aggregates send emails or call message brokers.** Sending can fail or repeat, and is not atomic with database transactions. Record Domain Events/Outbox and handle them in adapters or workflows.
 
-**Dùng một transaction cho nhiều hệ thống độc lập.** Một database transaction không rollback được HTTP call đã thành công. Dùng Saga, idempotency và hành động bù theo quy trình.
+**Using one transaction across multiple independent systems.** A database transaction cannot roll back an already succeeded HTTP call. Use Sagas, idempotency, and workflow compensations.
 
-**Đặt toàn bộ workflow dài vào một phương thức đồng bộ.** Caller khó hiểu trạng thái chờ và retry. Mô hình hóa tiến trình nếu nó kéo dài qua nhiều bước hoặc context.
+**Putting an entire long workflow into one synchronous method.** Callers struggle to understand pending states and retries. Model the process explicitly if it spans steps or contexts.
 
-**Để Domain Event làm command.** Event mô tả việc đã xảy ra; command yêu cầu hành động. Phân biệt hai loại để tránh phát thông báo thành công trước khi domain commit.
+**Treating Domain Events as commands.** Events describe what already happened; commands request action. Separate the two to avoid announcing success before domain commit.
 
-**Để event handler tự sửa field Aggregate.** Handler phải gọi hành vi của Aggregate được nạp, không bỏ qua invariant bằng setter.
+**Letting event handlers mutate Aggregate fields directly.** Handlers must call behavior on a loaded Aggregate rather than bypassing invariants with setters.
 
-**Đưa security context vào Aggregate.** Domain phụ thuộc framework và môi trường thực thi. Application Layer lấy Actor đã xác thực rồi truyền dữ liệu cần thiết.
+**Putting security context into Aggregates.** Domain becomes coupled to frameworks and execution environments. The Application Layer extracts the authenticated Actor and passes needed data.
 
-**Chuyển logic mà không có characterization test.** Refactor có thể vô tình thay đổi semantics. Ghi nhận hành vi cũ và kiểm thử trước khi di chuyển.
+**Moving logic without characterization tests.** Refactoring may unintentionally alter semantics. Capture old behavior and test before moving code.
 
-## 13. Quy trình quyết định nơi đặt logic
+## 13. Decision Process for Placing Logic
 
-Khi gặp một đoạn code mới, có thể dùng chuỗi câu hỏi sau:
+When encountering a new piece of code, use this sequence of questions:
 
-1. Đoạn code có quyết định một quy tắc hoặc trạng thái nghiệp vụ không?
-2. Quy tắc đó thuộc identity hoặc invariant của Aggregate nào?
-3. Nếu không thuộc một Entity cụ thể, có phải một Domain Service/Policy không?
-4. Đoạn code có nạp/lưu dữ liệu, gọi port, mở transaction hoặc phối hợp use case không?
-5. Nó có kéo dài qua nhiều context hoặc chờ event từ hệ thống khác không?
-6. Có cần lưu trạng thái tiến trình, retry hoặc hành động bù không?
-7. Thành phần có thể được kiểm thử mà không cần khởi động toàn bộ hạ tầng không?
+1. Does the code decide a business rule or state?
+2. Which Aggregate's identity or invariants does that rule belong to?
+3. If not belonging to a specific Entity, is it a Domain Service/Policy?
+4. Does the code load/save data, call ports, open transactions, or coordinate a use case?
+5. Does it span multiple contexts or wait for events from external systems?
+6. Does it need to store progress state, retries, or compensations?
+7. Can the component be tested without booting the entire infrastructure?
 
-Gợi ý phân loại:
+Placement guide:
 
-| Nếu đoạn code... | Nơi thường phù hợp |
+| If the code... | Usually Fits In |
 |---|---|
-| Bảo vệ trạng thái và invariant của Order | Order Aggregate |
-| Kiểm tra địa chỉ có phục vụ được theo policy | Domain Policy/Service nếu là quy tắc nghiệp vụ |
-| Nạp Order và gọi order.cancel() | Application Service |
-| Lưu Order bằng JPA | Repository Adapter |
-| Gửi message ra broker | Outbox Publisher/Infrastructure |
-| Điều phối refund, release stock và shipment qua thời gian | Saga/Process Manager |
-| Chuyển request HTTP thành Command | Controller/Adapter |
+| Protects Order state and invariants | Order Aggregate |
+| Checks whether an address is serviceable under policy | Domain Policy/Service if a business rule |
+| Loads Order and calls `order.cancel()` | Application Service |
+| Persists Order with JPA | Repository Adapter |
+| Sends messages to a broker | Outbox Publisher/Infrastructure |
+| Coordinates refunds, stock release, and shipments over time | Saga/Process Manager |
+| Converts HTTP requests into Commands | Controller/Adapter |
 
-Đây là hướng dẫn, không phải công thức máy móc. Một quyết định có thể cần nhiều lớp cùng tham gia, nhưng mỗi lớp cần giữ một trách nhiệm rõ.
+This is a guide, not a mechanical formula. One decision may involve multiple layers, yet each layer must retain a clear responsibility.
 
-## 14. Ví dụ hoàn chỉnh: luồng hủy đơn có workflow bất đồng bộ
+## 14. Complete Example: Order Cancellation Flow with Asynchronous Workflow
 
-Giả sử khách hàng yêu cầu hủy đơn sau khi thanh toán. Ordering quyết định đơn có được hủy. Payment chịu trách nhiệm hoàn tiền. Inventory quản lý reservation. Shipping quản lý shipment.
+Suppose a customer requests to cancel an order after paying. Ordering decides whether the order can be cancelled. Payment handles refunds. Inventory manages reservations. Shipping manages shipments.
 
-### 14.1. Command đầu vào
+### 14.1. Input Command
 
 ~~~java
 public record CancelOrderCommand(
@@ -768,9 +768,9 @@ public record CancelOrderCommand(
 ) {}
 ~~~
 
-Controller xác thực caller và chuyển request thành command. Application Service kiểm tra quyền ở boundary; nếu chính sách hủy phụ thuộc người yêu cầu, thông tin ActorId được truyền vào policy hoặc hành vi domain.
+The Controller authenticates the caller and translates the request into a command. The Application Service checks permissions at the boundary; if cancellation policy depends on the requester, `ActorId` is passed into the policy or domain behavior.
 
-### 14.2. Aggregate bảo vệ quy tắc
+### 14.2. Aggregate Protects Rules
 
 ~~~java
 public void cancel(
@@ -787,9 +787,9 @@ public void cancel(
 }
 ~~~
 
-Trong ví dụ, cancellationPolicy có thể là một policy thuần domain được truyền vào Aggregate hoặc được gọi bởi một domain service trước hành vi. Chọn cách nào phụ thuộc độ phức tạp và khả năng giữ invariant; không để policy truy cập trực tiếp HTTP hoặc database.
+In the example, `cancellationPolicy` can be a pure domain policy passed into the Aggregate or called by a domain service before the behavior. Which option you choose depends on complexity and preserving invariants; do not let the policy directly access HTTP or databases.
 
-### 14.3. Use case ghi nhận việc hủy
+### 14.3. Use Case Records the Cancellation
 
 ~~~java
 @Transactional
@@ -811,13 +811,13 @@ public CancelOrderResult handle(CancelOrderCommand command) {
 }
 ~~~
 
-Khi transaction commit, đơn đã được ghi nhận là hủy và event có thể được publish. Kết quả ACCEPTED nói rằng yêu cầu đã được tiếp nhận theo quy tắc Ordering; nó không khẳng định tiền đã hoàn hoặc shipment đã dừng.
+When the transaction commits, the order is recorded as cancelled and events can be published. The `ACCEPTED` result states the request was accepted under Ordering's rules; it does not assert that money has already been refunded or shipment halted.
 
-### 14.4. Saga theo dõi phần việc còn lại
+### 14.4. Saga Tracks Remaining Work
 
-Saga nhận event và gửi command tới các context. Nó lưu trạng thái từng bước, correlation ID, retry count và kết quả. Khi mọi bước bắt buộc hoàn tất, workflow được đánh dấu Completed. Nếu có lỗi, nó retry hoặc chuyển manual review theo chính sách.
+The Saga receives events and sends commands to contexts. It stores step states, correlation IDs, retry counts, and results. When all required steps finish, the workflow is marked Completed. On errors, it retries or escalates to manual review according to policy.
 
-API có thể cung cấp hai thông tin riêng:
+The API can expose separate pieces of status:
 
 ~~~json
 {
@@ -827,47 +827,46 @@ API có thể cung cấp hai thông tin riêng:
 }
 ~~~
 
-Cấu trúc này giúp client hiểu đơn đã hủy trong Ordering nhưng phần hoàn tiền vẫn đang xử lý. Không nên gộp các trạng thái khác vòng đời vào một field duy nhất.
+This structure helps clients understand the order is cancelled in Ordering while the refund is still being processed. Do not merge states with different lifecycles into a single field.
 
-## 15. Checklist rà soát Aggregate và Application Service
+## 15. Aggregate and Application Service Review Checklist
 
 **Domain Model**
 
-- Aggregate có bảo vệ invariant của chính nó không?
-- Hành vi có tên theo ngôn ngữ nghiệp vụ không?
-- Có setter công khai cho trạng thái cần bảo vệ không?
-- Aggregate có phụ thuộc HTTP, ORM, message broker hoặc SDK không?
-- Domain Service chỉ chứa quy tắc domain có ý nghĩa không?
+- Does the Aggregate protect its own invariants?
+- Are behaviors named in business language?
+- Are there public setters for state that needs protection?
+- Does the Aggregate depend on HTTP, ORM, message brokers, or SDKs?
+- Do Domain Services contain only meaningful domain rules?
 
 **Application Layer**
 
-- Use case có nạp đúng Aggregate và gọi hành vi domain không?
-- Application Service có tự sửa field hoặc lặp lại invariant không?
-- Quyền truy cập kỹ thuật có được kiểm tra ở boundary phù hợp không?
-- Transaction và Outbox có được quản lý rõ không?
-- Các port được gọi theo trình tự và contract dễ kiểm thử không?
+- Does the use case load the right Aggregate and invoke domain behavior?
+- Does the Application Service mutate fields directly or duplicate invariants?
+- Are technical access permissions checked at the appropriate boundary?
+- Are transactions and Outbox managed clearly?
+- Are ports called in a clear sequence and with testable contracts?
 
-**Workflow nhiều context**
+**Multi-Context Workflows**
 
-- Có trạng thái tiến trình khi thao tác kéo dài không?
-- Retry và idempotency có được xác định không?
-- Hành động bù có phản ánh thực tế nghiệp vụ không?
-- Có phân biệt trạng thái Aggregate với trạng thái workflow không?
-- Người dùng có thể biết phần việc nào đang chờ hoặc thất bại không?
+- Is there explicit progress state when operations span time?
+- Are retries and idempotency defined?
+- Do compensating actions reflect business reality?
+- Is Aggregate state distinguished from workflow state?
+- Can users see which parts are pending or failed?
 
-**Kiểm thử và vận hành**
+**Testing and Operations**
 
-- Aggregate có Unit Test độc lập không?
-- Application Service có test điều phối không?
-- Repository/Outbox có Integration Test với database phù hợp không?
-- Saga có test chuỗi event, retry và lỗi không?
-- Có log, metric và correlation ID để theo dõi tiến trình không?
+- Does the Aggregate have independent Unit Tests?
+- Does the Application Service have orchestration tests?
+- Do Repository/Outbox have Integration Tests with an appropriate database?
+- Does the Saga have tests for event sequences, retries, and failures?
+- Are logs, metrics, and correlation IDs present to trace progress?
 
-## 16. Kết luận
+## 16. Conclusion
 
-Đặt logic điều phối ứng dụng vào đối tượng miền làm Aggregate trở nên phụ thuộc vào Repository, hệ thống ngoài, transaction và cơ chế vận hành. Nhưng chuyển mọi quy tắc sang Application Service cũng khiến domain model nghèo nàn và invariant bị phân tán.
+Placing application orchestration logic into domain objects couples Aggregates to Repositories, external systems, transactions, and operational mechanics. Yet moving all rules into Application Services also leaves the domain model anemic and invariants scattered.
 
-DDD yêu cầu giữ rõ hai trách nhiệm: Domain Model bảo vệ quy tắc và trạng thái nghiệp vụ; Application Layer điều phối use case bằng cách nạp đối tượng, gọi hành vi, phối hợp port và quản lý transaction. Domain Service diễn đạt quy tắc không thuộc tự nhiên về một Entity. Saga hoặc Process Manager điều phối workflow kéo dài qua nhiều Aggregate hay Bounded Context.
+DDD requires keeping two responsibilities clear: the Domain Model protects business rules and state; the Application Layer orchestrates use cases by loading objects, invoking behavior, coordinating ports, and managing transactions. Domain Services express rules that do not naturally belong to an Entity. Sagas or Process Managers orchestrate workflows spanning multiple Aggregates or Bounded Contexts.
 
-Khi refactor, hãy bắt đầu từ một hành vi cụ thể, ghi lại semantics hiện tại, đưa invariant về Aggregate, chuyển việc nạp/lưu và tích hợp sang Application Layer, rồi mô hình hóa các bước bất đồng bộ bằng event và workflow phù hợp. Kiểm thử từng ranh giới sẽ giúp domain giữ được tính độc lập, use case dễ đọc và hệ thống có thể tiến hóa mà không biến Aggregate thành bộ điều khiển của toàn ứng dụng.
-
+When refactoring, start with one specific behavior, capture current semantics, move invariants to the Aggregate, move loading/saving and integration to the Application Layer, and model asynchronous steps with appropriate events and workflows. Testing each boundary keeps the domain independent, use cases readable, and the system able to evolve without turning Aggregates into controllers of the whole application.

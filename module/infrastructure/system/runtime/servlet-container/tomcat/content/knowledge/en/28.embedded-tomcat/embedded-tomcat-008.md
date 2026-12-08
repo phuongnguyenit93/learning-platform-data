@@ -1,44 +1,44 @@
-# Truyền cấu hình và quản lý tài nguyên dùng chung
+# Passing Configuration and Managing Shared Resources
 
-**Apache Tomcat nhúng (embedded Tomcat)** cho phép một ứng dụng Java tự khởi tạo và quản lý servlet container trong chính tiến trình của mình, thay vì triển khai WAR vào một Tomcat độc lập đã được vận hành sẵn. Mô hình này phổ biến với ứng dụng Spring Boot chạy bằng `java -jar`, nhưng cũng có thể dùng trực tiếp API `org.apache.catalina.startup.Tomcat`. Dù chọn cách nào, ứng dụng phải giải quyết hai vấn đề liên quan chặt chẽ: **cấu hình đi từ môi trường triển khai vào các thành phần Tomcat như thế nào**, và **ai sở hữu, chia sẻ, đóng những tài nguyên được nhiều request hoặc thành phần sử dụng**.
+**Embedded Apache Tomcat** lets a Java application initialize and manage its servlet container inside its own process, instead of deploying a WAR onto a pre-configured standalone Tomcat. This model is widespread in Spring Boot applications launched via `java -jar`, yet can also be built directly using the `org.apache.catalina.startup.Tomcat` API. Either way, an application must solve two tightly coupled problems: **how configuration flows from the deployment environment into Tomcat components**, and **who owns, shares, and closes resources used across multiple requests or components**.
 
-Một lỗi cấu hình tưởng nhỏ có thể khiến Tomcat lắng nghe sai cổng, dùng default `maxThreads` thay vì giá trị mong muốn, mở public management endpoint hoặc kết nối vào nhầm database. Một lỗi vòng đời cũng có thể gây hậu quả lớn: tạo một JDBC pool cho từng request, không shutdown scheduler khi ứng dụng dừng, đóng nhầm DataSource đang dùng chung, hoặc giữ static reference khiến Context/classloader cũ không được giải phóng.
+A seemingly minor configuration mistake can leave Tomcat listening on the wrong port, falling back to default `maxThreads` instead of the intended value, exposing public management endpoints, or connecting to the wrong database. A lifecycle mistake can be equally damaging: creating a JDBC pool per request, failing to shut down a scheduler on app exit, closing a shared `DataSource` prematurely, or holding static references that prevent old Contexts/classloaders from being reclaimed.
 
-Bài học thuộc chương **Tomcat nhúng** của mô-đun nghiên cứu kiến trúc và vận hành Apache Tomcat làm servlet container. Trọng tâm là **truyền cấu hình có kiểm soát và quản lý tài nguyên dùng chung theo đúng phạm vi/vòng đời**, bao gồm ví dụ Tomcat thuần Java, Spring Boot, JNDI, JDBC, Executor, bảo mật, giám sát, triển khai và kiểm thử production.
+This lesson belongs to the **Embedded Tomcat** chapter of the module studying Apache Tomcat architecture and operations as a servlet container. It focuses on **controlled configuration propagation and lifecycle-scoped shared resource management**, including pure Java Tomcat examples, Spring Boot, JNDI, JDBC, Executors, security, observability, deployment, and production troubleshooting.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt cấu hình do JVM, framework, Tomcat Connector, Context và application component sở hữu.
-2. Thiết kế luồng truyền cấu hình từ command line, environment, files/secret manager đến đối tượng cấu hình đã kiểm tra hợp lệ.
-3. Khởi tạo Tomcat embedded bằng API và áp dụng những tham số cần thiết **trước khi start**.
-4. Dùng Spring Boot properties và `WebServerFactoryCustomizer` khi cần tùy biến Tomcat nhúng.
-5. Phân biệt singleton trong ApplicationContext, `ServletContext` attributes, JNDI Resource, process-wide static state và shared resource ở cấp cluster.
-6. Lựa chọn owner và lifecycle cho DataSource/connection pool, thread pool, scheduler, HTTP client và cache.
-7. Hiểu khác biệt giữa application-managed DataSource và Tomcat-managed JNDI DataSource.
-8. Tránh classloader/resource leak khi stop, restart trong test hoặc redeploy.
-9. Quản lý config/secrets, TLS, runtime overrides, dynamic reload và thay đổi cần restart.
-10. Thiết kế observability, bài thực hành, rollout và troubleshooting có thể kiểm chứng.
+1. Distinguish configuration owned by the JVM, framework, Tomcat Connector, Context, and application components.
+2. Design configuration flows from command line, environment, files/secret managers into validated configuration objects.
+3. Initialize embedded Tomcat via API and apply required parameters **before `start()`**.
+4. Use Spring Boot properties and `WebServerFactoryCustomizer` when customizing embedded Tomcat.
+5. Distinguish singletons in `ApplicationContext`, `ServletContext` attributes, JNDI Resources, process-wide static state, and cluster-wide shared resources.
+6. Assign ownership and lifecycles for `DataSource`/connection pools, thread pools, schedulers, HTTP clients, and caches.
+7. Understand differences between application-managed `DataSource`s and Tomcat-managed JNDI `DataSource`s.
+8. Prevent classloader/resource leaks on stop, test restarts, or redeploys.
+9. Manage config/secrets, TLS, runtime overrides, dynamic reloads, and settings requiring restarts.
+10. Design observability, hands-on labs, rollouts, and verifiable troubleshooting workflows.
 
-## 2. Tomcat nhúng khác Tomcat độc lập ở đâu?
+## 2. Where Does Embedded Tomcat Differ from Standalone Tomcat?
 
-Với **Tomcat độc lập**, đội vận hành thường quản lý `$CATALINA_BASE/conf/server.xml`, `context.xml`, thư viện container, script start/stop và triển khai WAR. Với **Tomcat nhúng**, ứng dụng tạo hoặc nhận một Tomcat instance qua library/framework, nên cấu hình thường được đưa vào từ code, properties và runtime environment.
+With **standalone Tomcat**, operations typically manage `$CATALINA_BASE/conf/server.xml`, `context.xml`, container libraries, start/stop scripts, and WAR deployments. With **embedded Tomcat**, the application constructs or receives a Tomcat instance via libraries/frameworks, so configuration usually enters from code, properties, and the runtime environment.
 
-| Khía cạnh | Tomcat độc lập (external) | Tomcat nhúng (embedded) |
+| Aspect | Standalone (external) Tomcat | Embedded Tomcat |
 |---|---|---|
-| Ai khởi tạo container? | Script/service manager của Tomcat | Main method hoặc framework |
-| Cấu hình Connector | `server.xml` và management tooling | Java API hoặc framework properties/customizer |
-| Đơn vị deploy phổ biến | WAR vào webapps/Context | Executable JAR hoặc ứng dụng có embedded runtime |
-| Ứng dụng sở hữu lifecycle? | Chủ yếu Tomcat độc lập | Thường application process/framework |
-| DataSource | Hay dùng JNDI container-managed | Hay dùng framework-managed pool; vẫn có thể cấu hình JNDI khi phù hợp |
-| Dependency/classloader | Common/Webapp phân tách rõ | Phụ thuộc cách đóng gói và bootstrap classloaders |
-| JVM flags | `CATALINA_OPTS`/service script | `java -jar`, container entrypoint, service manager/JAVA_TOOL_OPTIONS |
-| Restart | Restart Tomcat ảnh hưởng các WAR trong JVM | Restart app thường restart Tomcat nhúng cùng JVM |
+| Who initializes the container? | Tomcat scripts/service manager | Main method or framework |
+| Connector configuration | `server.xml` and management tooling | Java API or framework properties/customizers |
+| Common deploy unit | WAR into `webapps`/Context | Executable JAR or app bundling embedded runtime |
+| App owns lifecycle? | Primarily standalone Tomcat | Usually application process/framework |
+| DataSource | Often container-managed JNDI | Often framework-managed pool; JNDI still configurable when appropriate |
+| Dependencies/classloaders | Clear Common/Webapp separation | Depends on packaging and bootstrap classloaders |
+| JVM flags | `CATALINA_OPTS`/service scripts | `java -jar`, container entrypoint, service manager/`JAVA_TOOL_OPTIONS` |
+| Restart | Restarting Tomcat affects all WARs in JVM | Restarting app restarts embedded Tomcat in the same JVM |
 
-**Embedded không có nghĩa bỏ qua Tomcat internals.** Connector, Servlet lifecycle, HTTP parser, session manager, thread pools, classloading và TLS vẫn hiện diện; khác biệt lớn là **nơi cấu hình và quyền sở hữu vòng đời**.
+**Embedded does not mean ignoring Tomcat internals.** Connectors, Servlet lifecycles, HTTP parsers, session managers, thread pools, classloading, and TLS remain present; the big difference lies in **where configuration originates and who owns the lifecycle**.
 
-## 3. Bản đồ cấu hình: từ nguồn bên ngoài đến runtime
+## 3. Configuration Map: From External Sources to Runtime
 
 ```mermaid
 flowchart TD
@@ -55,35 +55,35 @@ flowchart TD
     APP --> HTTP
 ```
 
-Một luồng cấu hình tốt gồm bốn bước:
+A clean configuration pipeline has four steps:
 
-1. **Load** từ các nguồn đã được cho phép.
-2. **Resolve precedence** và xác định giá trị thực đang có hiệu lực.
-3. **Validate** về kiểu dữ liệu, khoảng hợp lệ, điều kiện bảo mật và liên kết giữa các thông số.
-4. **Apply** vào đúng component tại đúng giai đoạn lifecycle.
+1. **Load** from permitted sources.
+2. **Resolve precedence** and determine effective values.
+3. **Validate** data types, valid ranges, security constraints, and cross-parameter invariants.
+4. **Apply** to the right component at the right lifecycle phase.
 
-Không nên để mỗi Servlet tự gọi `System.getenv()` hoặc đọc file YAML trong mỗi request; cách đó có thể tạo behavior không đồng nhất, khó kiểm thử và vô tình lộ secret.
+Avoid letting individual Servlets call `System.getenv()` or read YAML files on every request; that yields inconsistent behavior, hinders testing, and risks exposing secrets.
 
-## 4. Phân biệt các lớp cấu hình
+## 4. Separating Configuration Layers
 
-| Lớp | Ví dụ | Thời điểm áp dụng |
+| Layer | Examples | When applied |
 |---|---|---|
-| JVM/process | `-Xmx`, `-Xss`, GC, truststore system properties | Trước hoặc lúc JVM start |
-| Embedded Tomcat server | Base directory, Engine/Host, shutdown lifecycle | Trước Tomcat start |
-| Connector | `port`, protocol, bind address, `maxThreads`, `maxConnections`, TLS | Chủ yếu trước Connector start |
-| Web application Context | Context path, docBase, Servlet registrations, session settings | Trước Context start hoặc theo API hỗ trợ |
-| Framework | `server.port`, Spring profiles, DataSource beans | Trong application context bootstrap |
-| Shared services | JDBC pool, HTTP client, Executor, scheduler, cache | Khi tạo bean/service; đóng ở lifecycle owner |
-| Request-scoped | Request ID, authentication context, transaction | Mỗi request/transaction |
+| JVM/process | `-Xmx`, `-Xss`, GC, truststore system properties | Before or at JVM start |
+| Embedded Tomcat server | Base directory, Engine/Host, shutdown lifecycle | Before Tomcat start |
+| Connector | `port`, protocol, bind address, `maxThreads`, `maxConnections`, TLS | Primarily before Connector start |
+| Web application Context | Context path, `docBase`, Servlet registrations, session settings | Before Context start or per API support |
+| Framework | `server.port`, Spring profiles, `DataSource` beans | During application context bootstrap |
+| Shared services | JDBC pool, HTTP client, Executor, scheduler, cache | On bean/service creation; closed by lifecycle owner |
+| Request-scoped | Request ID, authentication context, transaction | Per request/transaction |
 | Deployment infrastructure | Image, container CPU/RAM, env/secret mounts | Deployment/Pod/service start |
 
-Không coi `server.tomcat.threads.max` của Spring Boot và `-Xmx` là cùng một loại property: một cái điều chỉnh worker capacity thông qua container customization, một cái phải được **JVM** nhận ngay lúc khởi động.
+Do not treat Spring Boot's `server.tomcat.threads.max` and `-Xmx` as the same kind of setting: one tunes worker concurrency via container customization, while the other must be read by the **JVM** at startup.
 
-## 5. Ưu tiên một đối tượng cấu hình đã kiểm tra hợp lệ
+## 5. Prefer a Validated Configuration Object
 
-Một mô hình tốt là tạo **typed settings** một lần, sau đó truyền qua constructor hoặc dependency injection. Điều này tránh việc một class đọc `HTTP_PORT` tại T0, class khác đọc lại tại T1 sau một thay đổi môi trường/file và nhận giá trị khác.
+A solid pattern is building **typed settings** once and passing them via constructor or dependency injection. This prevents one class from reading `HTTP_PORT` at T0 and another reading it at T1 after an external file/environment change and seeing a different value.
 
-Ví dụ Java 17:
+Java 17 example:
 
 ```java
 public record HttpSettings(
@@ -109,13 +109,13 @@ public record HttpSettings(
 }
 ```
 
-`record` phù hợp khi mục tiêu là cấu hình bất biến theo JVM/application startup. Giới hạn 2.000 ở trên là **business validation minh họa**, không phải giới hạn chuẩn của Tomcat; hệ thống thực phải xác định guardrails theo tải/memory budget.
+A `record` fits immutable JVM/application startup configuration well. The upper limit `2000` above is **illustrative business validation**, not a hard Tomcat limit; production systems must establish guardrails based on load and memory budgets.
 
-Nếu dự án đang dùng Java 11, có thể dùng một class immutable thay vì record. Không bật property nóng thay đổi runtime chỉ bằng cách cho mọi thành phần đọc lại env: **environment variables của process thường không được cập nhật như một config store động**.
+On Java 11, use an immutable class instead of a record. Never attempt hot runtime property updates simply by re-reading env everywhere: **process environment variables generally do not update dynamically like a config store**.
 
-## 6. Nạp environment có default và fail-fast
+## 6. Loading Environment Variables with Defaults and Fail-Fast Validation
 
-Ví dụ loader không phụ thuộc framework:
+Framework-independent loader example:
 
 ```java
 public final class SettingsLoader {
@@ -151,16 +151,16 @@ public final class SettingsLoader {
 }
 ```
 
-Điểm cần lưu ý:
+Key points:
 
-- Default `127.0.0.1` phù hợp lab hoặc Tomcat nằm cùng network namespace với proxy. Trong container, cần bind interface phù hợp (thường `0.0.0.0` với network policy) nếu service phải nhận traffic từ ngoài container.
-- **Fail fast** trên giá trị sai kiểu/ngoài khoảng; không “âm thầm dùng default” khi operator đã khai báo giá trị lỗi.
-- Không log toàn bộ `System.getenv()` hoặc dump config chưa lọc vì có thể chứa password/token.
-- `port=0` đôi khi hữu ích khi test và để OS chọn cổng ngẫu nhiên; ví dụ trên cố tình không cho phép trong cấu hình runtime production. Unit/integration test nên dùng nhánh cấu hình riêng.
+- Default `127.0.0.1` suits a lab or Tomcat sharing a network namespace with a proxy. In containers, bind the appropriate interface (often `0.0.0.0` behind network policies) if the service receives cross-container traffic.
+- **Fail fast** on malformed or out-of-range values; never silently fall back to defaults when an operator explicitly configured an invalid value.
+- Never log full `System.getenv()` or unfiltered config dumps, as they may contain passwords/tokens.
+- `port=0` is occasionally handy in tests to let the OS choose an ephemeral port; this example intentionally forbids it in production runtime configs. Unit/integration tests should use separate test configuration.
 
-## 7. Quy tắc precedence phải rõ ràng
+## 7. Precedence Rules Must Be Explicit
 
-Một thiết kế có thể đặt thứ tự cụ thể, ví dụ:
+A custom design might establish a clear order, such as:
 
 ```text
 Explicit command-line overrides
@@ -169,21 +169,21 @@ Explicit command-line overrides
     > safe application defaults
 ```
 
-Nhưng đây là **quy tắc tự thiết kế**, không phải thứ tự mặc định chung của mọi framework. Spring Boot có **PropertySource ordering** riêng, bao gồm command line, environment, application properties/YAML, profiles, tests, `SPRING_APPLICATION_JSON` và các nguồn khác; phải kiểm tra theo version.
+However, this is a **self-defined rule**, not a universal default across all frameworks. Spring Boot has its own **`PropertySource` ordering**, spanning command line, environment, application properties/YAML, profiles, tests, `SPRING_APPLICATION_JSON`, and more; check your exact version.
 
-Những nguy cơ thường gặp:
+Common pitfalls:
 
-- Một giá trị ở CLI ghi đè file mà team đã review.
-- Environment variable trong orchestrator thắng `application-prod.yml` không như người vận hành dự kiến.
-- Test profile kế thừa giá trị production nhạy cảm vì loader tự viết dùng fallback sai.
-- Một factory bean có cấu hình code khác `server.tomcat.*` trong file.
-- Có hai chỗ cùng sửa `Connector.maxThreads` và không biết cái nào áp sau cùng.
+- A CLI flag overrides a reviewed config file unexpectedly.
+- An orchestrator environment variable wins over `application-prod.yml` contrary to operator expectations.
+- A test profile inherits sensitive production settings because a custom loader uses bad fallbacks.
+- A factory bean configures something differently from `server.tomcat.*` in config files.
+- Two places both mutate `Connector.maxThreads`, leaving it unclear which wins last.
 
-Nên định nghĩa **mỗi property có một owner** và chỉ một đường override được kiểm soát. Khi khởi động, có thể ghi **tóm tắt config không nhạy cảm** như bind host, port, worker limit và mode với provenance được phép.
+Give **each property a single owner** and a single controlled override path. At startup, you can log a **non-sensitive config summary**—such as bind host, port, worker limits, and mode—with allowed provenance.
 
-## 8. Bootstrap Tomcat nhúng bằng API Java
+## 8. Bootstrapping Embedded Tomcat via Java API
 
-Ví dụ tối giản cho **Tomcat 10.1+ với Jakarta Servlet và Java 17**, dùng dependency Tomcat embed tương thích. Đây là ví dụ cấu hình, chưa phải một ứng dụng production có shutdown orchestration đầy đủ:
+Minimal example for **Tomcat 10.1+ with Jakarta Servlet and Java 17**, using compatible embedded Tomcat dependencies. This is a configuration example, not a full production application with complete shutdown orchestration:
 
 ```java
 import jakarta.servlet.http.HttpServlet;
@@ -226,18 +226,18 @@ public final class EmbeddedMain {
         context.addServletMappingDecoded("/health", "health");
 
         tomcat.start();
-        // Trong ứng dụng thật, phải có cơ chế await/shutdown được quản lý.
+        // In real applications, managed await/shutdown handling is required.
     }
 }
 ```
 
-Khi chạy với `HTTP_PORT=8080`, đường thử nghiệm là `/orders/health`. Ví dụ cố tình dùng temporary directories để tách các instance test; **production cần đường dẫn baseDir/docBase ổn định và policy cleanup**, thay vì tạo thư mục mới không bao giờ xóa sau mỗi start.
+When run with `HTTP_PORT=8080`, the test path is `/orders/health`. The example intentionally uses temporary directories to isolate test instances; **production requires stable `baseDir`/`docBase` paths and cleanup policies**, rather than creating uncleaned directories on every boot.
 
-Đối tượng `HttpSettings` được load **trước** khi tạo Connector; sau đó mã áp dụng cấu hình vào Tomcat. Khi framework tạo Tomcat thay bạn, dùng cơ chế customizer của framework thay vì khởi tạo một Tomcat thứ hai bên trong cùng ứng dụng.
+`HttpSettings` is loaded **before** creating the Connector; code then applies those settings to Tomcat. When a framework creates Tomcat on your behalf, use the framework's customizers rather than constructing a second Tomcat inside the same app.
 
-## 9. Tạo server và áp dụng cấu hình trước `start()`
+## 9. Creating the Server and Applying Configuration Before `start()`
 
-Lifecycle cơ bản:
+Basic lifecycle:
 
 ```mermaid
 flowchart LR
@@ -250,73 +250,73 @@ flowchart LR
     G --> H[Close owned resources / cleanup]
 ```
 
-Các thay đổi phù hợp với giai đoạn **trước start**:
+Settings suited for the **pre-start** phase:
 
-- Host/bind address, port và Connector protocol.
-- Executor/worker limits và các thuộc tính Connector.
+- Host/bind address, port, and Connector protocol.
+- Executor/worker limits and Connector attributes.
 - Context path, Servlet/Filter/Listener registrations.
-- Session configuration, error pages, security constraints.
-- Naming support/JNDI resources nếu dùng.
-- TLS keystore/certificates hoặc SSLHostConfig theo Tomcat version.
-- Tài nguyên dùng chung cần tồn tại trước khi request đầu tiên chạy.
+- Session configuration, error pages, and security constraints.
+- Naming support/JNDI resources if used.
+- TLS keystores/certificates or `SSLHostConfig` per Tomcat version.
+- Shared resources that must exist before the first request arrives.
 
-Không coi `setProperty("maxThreads", ...)` trong một HTTP endpoint là cách an toàn để thay đổi worker limit runtime. Một số thuộc tính có thể hỗ trợ điều chỉnh động qua MBean; nhiều thuộc tính khác cần restart/reinit và không có semantics nhất quán. Với connector-level settings, dùng **controlled restart/rolling rollout** trừ khi đã xác minh chính xác thao tác động.
+Do not treat `setProperty("maxThreads", ...)` inside an HTTP endpoint as a safe way to tune worker limits at runtime. Some attributes support live MBean updates, while many require restart/reinit and lack uniform dynamic semantics. For connector-level settings, use **controlled restarts/rolling rollouts** unless dynamic behavior is explicitly verified.
 
-## 10. `baseDir`, `docBase`, thư mục tạm và ranh giới vòng đời
+## 10. `baseDir`, `docBase`, Temp Directories, and Lifecycle Boundaries
 
-Trong Tomcat embedded:
+In embedded Tomcat:
 
-- `baseDir`: thư mục làm nền cho một số hoạt động/trạng thái Tomcat instance.
-- `docBase`: vị trí tài nguyên của web application Context theo cách add Context/Webapp.
-- Temporary/work directories có thể chứa compiled JSP, cache, unpacked resources hoặc file runtime.
-- Log/output path có thể do JULI/framework/container logging quản lý.
-- Uploaded files và generated reports không nên vô tình phụ thuộc thư mục tạm bị xóa khi restart.
+- `baseDir`: foundation directory for Tomcat instance operations/state.
+- `docBase`: web application Context resource location per `addContext`/`addWebapp`.
+- Temporary/work directories may store compiled JSPs, caches, unpacked resources, or runtime files.
+- Log/output paths may be managed by JULI/framework/container logging.
+- Uploaded files and generated reports must never accidentally depend on temp directories wiped on restart.
 
-Trong test, một `baseDir` riêng cho mỗi embedded instance tránh đụng state/cổng hoặc file. Trong production, cần xác định rõ:
+In tests, a separate `baseDir` per embedded instance prevents colliding on state, ports, or files. In production, clearly establish:
 
-1. Thư mục nào có thể ghi.
-2. Thư mục nào cần tồn tại qua restart.
-3. Ai chịu trách nhiệm cleanup.
-4. Dung lượng disk và file permissions.
-5. Có mount read-only image hay không.
-6. Quyền sở hữu logs, JSP compilation, temporary uploads và diagnostics.
+1. Which directories are writable.
+2. Which directories must survive restarts.
+3. Who owns cleanup.
+4. Disk quotas and file permissions.
+5. Whether the image runs read-only.
+6. Ownership of logs, JSP compilation, temporary uploads, and diagnostics.
 
-Đừng lấy `CATALINA_HOME` của Tomcat độc lập làm giả định tự động đúng cho executable JAR nhúng.
+Never assume standalone Tomcat's `CATALINA_HOME` layout automatically applies to an embedded executable JAR.
 
-## 11. Cấu hình HTTP Connector: giới hạn nào áp ở đâu?
+## 11. HTTP Connector Configuration: Where Do Limits Apply?
 
-| Tham số | Ý nghĩa | Cần quan sát |
+| Parameter | Meaning | What to observe |
 |---|---|---|
-| `port`, bind address | Địa chỉ listener | Port conflict, network exposure |
-| `maxThreads` | Worker concurrency với pool nội bộ phù hợp | Busy workers, queue, CPU/DB wait |
-| `maxConnections` | Số socket connections Connector giữ/cho phép | Open connections, FD/native memory |
-| `acceptCount` | OS listen backlog được yêu cầu | TCP connect latency/refused/OS backlog |
-| `connectionTimeout` | Timeout trạng thái connection/request tương ứng | Slow clients, proxy timeouts |
-| `keepAliveTimeout` | Chờ request tiếp theo trên keep-alive connection | Idle sockets, reuse/churn |
-| `maxKeepAliveRequests` | Giới hạn reuse theo Connector/protocol | Connection churn |
-| Executor settings | Pool/shared queue của worker | Task saturation và rejection behavior |
+| `port`, bind address | Listener endpoint | Port conflicts, network exposure |
+| `maxThreads` | Worker concurrency with internal pool | Busy workers, queues, CPU/DB wait |
+| `maxConnections` | Max socket connections held/permitted by Connector | Open connections, FD/native memory |
+| `acceptCount` | Requested OS listen backlog | TCP connect latency/refusals/OS backlog |
+| `connectionTimeout` | Connection/request-state timeout | Slow clients, proxy timeouts |
+| `keepAliveTimeout` | Wait time for next request on keep-alive connection | Idle sockets, reuse/churn |
+| `maxKeepAliveRequests` | Reuse cap per Connector/protocol | Connection churn |
+| Executor settings | Worker pool/shared queue | Task saturation and rejection behavior |
 
-**Không đồng nhất `maxConnections` với concurrent HTTP requests**: HTTP/2 multiplexing, keep-alive, WebSocket và Servlet async thay đổi quan hệ connection/request/thread. Khi Tomcat dùng **shared Executor**, giới hạn worker có thể được quyết định tại Executor thay vì `maxThreads` của riêng Connector.
+**Do not equate `maxConnections` with concurrent HTTP requests**: HTTP/2 multiplexing, keep-alive, WebSockets, and Servlet async change the connection/request/thread relationship. When Tomcat uses a **shared Executor**, worker limits can be governed by the Executor rather than the Connector's standalone `maxThreads`.
 
-Mọi giá trị tối ưu phải được đo với workload, JVM CPU quota, memory budget và downstream capacity, không lấy mặc định từ một hệ thống khác.
+Every tuned value must be measured against workload, JVM CPU quota, memory budget, and downstream capacity—not copied blindly from another system.
 
-## 12. Spring Boot tích hợp embedded Tomcat như thế nào?
+## 12. How Does Spring Boot Integrate Embedded Tomcat?
 
-Khi dùng Spring Boot với Servlet web starter và embedded Tomcat, Spring thường:
+When using Spring Boot with the Servlet web starter and embedded Tomcat, Spring typically:
 
-1. Đọc và kết hợp configuration properties thành `Environment`.
-2. Khởi tạo `ApplicationContext` và các bean.
-3. Tạo `ServletWebServerFactory` thích hợp (ví dụ `TomcatServletWebServerFactory`).
-4. Áp dụng `WebServerFactoryCustomizer` và server properties.
-5. Tạo Tomcat embedded, đăng ký Servlet, Filter, Listener.
-6. Start web server và hoàn tất startup/readiness theo lifecycle framework.
-7. Khi shutdown, dừng web server rồi dọn các bean/tài nguyên theo phụ thuộc vòng đời.
+1. Reads and merges configuration properties into `Environment`.
+2. Initializes `ApplicationContext` and beans.
+3. Creates the appropriate `ServletWebServerFactory` (e.g., `TomcatServletWebServerFactory`).
+4. Applies `WebServerFactoryCustomizer`s and server properties.
+5. Creates embedded Tomcat and registers Servlets, Filters, and Listeners.
+6. Starts the web server and completes startup/readiness per framework lifecycle.
+7. On shutdown, stops the web server and tears down beans/resources per lifecycle dependencies.
 
-Điểm quan trọng: **Spring Boot sở hữu Tomcat embedded instance theo mặc định của ứng dụng Servlet**. Bạn không cần gọi `new Tomcat()` trong một bean thông thường chỉ để đặt port; làm vậy có thể tạo một HTTP server thứ hai, mở thêm listener và gây khó quản lý lifecycle.
+Crucial point: **Spring Boot owns the embedded Tomcat instance by default in Servlet applications**. Never call `new Tomcat()` in a regular bean just to set a port; doing so creates a second HTTP server, opens another listener, and complicates lifecycle management.
 
-## 13. Cấu hình Spring Boot qua `application.yml`
+## 13. Spring Boot Configuration via `application.yml`
 
-Một ví dụ cho Spring Boot hiện đại có Tomcat Servlet stack:
+Example for modern Spring Boot with the Tomcat Servlet stack:
 
 ```yaml
 server:
@@ -343,44 +343,44 @@ management:
         include: health,info
 ```
 
-**Lưu ý phiên bản:** property names và behavior phụ thuộc Spring Boot/Tomcat version. Ví dụ trên chỉ minh họa kiểu cấu hình thường gặp ở Spring Boot 3.x và không tự bảo đảm tương thích Boot 2.x hoặc mọi bản mới.
+**Version note:** property names and behavior depend on the Spring Boot/Tomcat version. This snippet illustrates common Spring Boot 3.x style and does not guarantee compatibility with Boot 2.x or every future release.
 
-Các điểm cần làm rõ:
+Clarifications:
 
-- `server.servlet.context-path` là context path của ứng dụng.
-- `server.tomcat.threads.max` và `server.tomcat.max-connections` điều chỉnh các hạn mức khác nhau.
-- `management.*` chỉ có ý nghĩa khi có dependency/cấu hình quản lý endpoint tương ứng; việc expose endpoint phải được bảo vệ.
-- Khi chạy sau reverse proxy, cần cấu hình xử lý forwarded headers **chỉ từ nguồn tin cậy**; đừng tin client tự gửi `X-Forwarded-*`.
-- Các giá trị ở YAML có thể bị environment/CLI override theo Spring Boot property-source precedence.
+- `server.servlet.context-path` is the application's context path.
+- `server.tomcat.threads.max` and `server.tomcat.max-connections` tune distinct limits.
+- `management.*` takes effect only with the corresponding management dependencies/configs; exposed endpoints must be secured.
+- Behind a reverse proxy, configure forwarded-header handling **only from trusted sources**; never trust client-supplied `X-Forwarded-*`.
+- YAML values can be overridden by environment/CLI according to Spring Boot property-source precedence.
 
-## 14. Environment overrides trong Spring Boot
+## 14. Environment Overrides in Spring Boot
 
-Ví dụ lệnh chạy app nhúng:
+Example command launching an embedded app:
 
 ```bash
-# Ví dụ khi artifact executable JAR đã được build đúng.
+# Example once the executable JAR artifact is properly built.
 SERVER_PORT=9090 \
 SERVER_TOMCAT_THREADS_MAX=120 \
 SERVER_TOMCAT_MAX_CONNECTIONS=1500 \
 java -jar orders-service.jar
 ```
 
-Spring Boot thường hỗ trợ relaxed binding từ environment variable dạng uppercase/underscore sang property names tương ứng, nhưng **không nên suy luận mọi tên env theo một công thức ad-hoc**. Hãy kiểm tra effective configuration và documentation đúng version.
+Spring Boot typically supports relaxed binding from uppercase/underscore environment variables to matching property names, yet **you should not guess every env name via an ad-hoc formula**. Verify effective configuration and official docs for your exact version.
 
-Ví dụ điều chỉnh JVM heap:
+Example tuning JVM heap:
 
 ```bash
-# JVM flag phải xuất hiện trước -jar để JVM xử lý.
+# JVM flags must appear before -jar for the JVM to process them.
 java -Xms256m -Xmx1024m -jar orders-service.jar
 ```
 
-Chỉnh `CATALINA_OPTS` trên máy không bảo đảm ảnh hưởng executable Boot JAR: biến này thường được các **script Tomcat external** xử lý. Với embedded JAR, JVM args được cấp qua command/entrypoint/service manager hoặc một biến như `JAVA_TOOL_OPTIONS` theo chính sách runtime.
+Setting `CATALINA_OPTS` on the host will not affect an executable Boot JAR: that variable is normally consumed by **external Tomcat scripts**. With embedded JARs, JVM flags are supplied via the command/entrypoint/service manager or variables like `JAVA_TOOL_OPTIONS` per runtime policy.
 
-## 15. `@ConfigurationProperties` và binding kiểu dữ liệu
+## 15. `@ConfigurationProperties` and Typed Binding
 
-Đối với nhóm settings nghiệp vụ/tài nguyên của ứng dụng, nên dùng typed configuration thay vì tự gọi `Environment.getProperty()` ở mọi bean.
+For groups of business/resource settings, prefer typed configuration over scattering `Environment.getProperty()` calls across beans.
 
-Ví dụ Spring Boot 3.x/Java 17:
+Spring Boot 3.x / Java 17 example:
 
 ```java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -395,7 +395,7 @@ public record WorkerSettings(
 }
 ```
 
-YAML tương ứng:
+Corresponding YAML:
 
 ```yaml
 app:
@@ -406,15 +406,15 @@ app:
     shutdown-timeout: 20s
 ```
 
-Để tạo bean từ `@ConfigurationProperties`, cần bật cơ chế scan/registration (ví dụ `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties(WorkerSettings.class)`). Để fail-fast với giá trị sai, có thể áp validation bằng Jakarta Validation/Bean Validation dependency phù hợp hoặc tự kiểm tra trong constructor/factory.
+To instantiate a bean from `@ConfigurationProperties`, enable scanning/registration (e.g., `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties(WorkerSettings.class)`). To fail fast on invalid values, apply Jakarta Validation/Bean Validation dependencies or validate inside constructors/factories.
 
-Không dùng `@Value` rải khắp code cho hàng chục tham số có quan hệ ràng buộc; typed configuration giúp review và test dễ hơn.
+Avoid scattering `@Value` across code for dozens of interdependent parameters; typed configuration makes review and testing far easier.
 
-## 16. Khi nào dùng `WebServerFactoryCustomizer`?
+## 16. When to Use `WebServerFactoryCustomizer`?
 
-Với embedded Spring Boot, **ưu tiên property chuẩn** như `server.port` hoặc `server.tomcat.threads.max`. Dùng customizer khi cần khả năng không được expose đầy đủ qua properties hoặc khi logic áp cấu hình phụ thuộc ứng dụng.
+With embedded Spring Boot, **prefer standard properties** like `server.port` or `server.tomcat.threads.max`. Use customizers when needing capabilities not exposed as properties or when configuration logic depends on application logic.
 
-Ví dụ minh họa với Spring Boot/Tomcat version hỗ trợ `TomcatServletWebServerFactory`:
+Illustrative example for Spring Boot/Tomcat versions supporting `TomcatServletWebServerFactory`:
 
 ```java
 import org.springframework.boot.web.embedded.tomcat.TomcatServletWebServerFactory;
@@ -434,32 +434,32 @@ public class TomcatCustomizers {
 }
 ```
 
-Những điều cần kiểm tra:
+Things to check:
 
-- `connector.setProperty` có hỗ trợ property đó trên protocol handler/version thực tế hay không.
-- Customizer có chạy trên đúng Connector không.
-- Có cấu hình nào khác ghi đè cùng thuộc tính theo thứ tự customizers không.
-- Việc thay đổi có làm lệch yêu cầu proxy/keep-alive không.
-- Sau deploy, kiểm tra effective state bằng JMX/metrics hoặc test.
+- Whether `connector.setProperty` supports that property on your actual protocol handler/version.
+- Whether the customizer runs on the intended Connector.
+- Whether another configuration overwrites the same attribute later in customizer order.
+- Whether the change breaks proxy/keep-alive expectations.
+- After deployment, verify effective state via JMX/metrics or tests.
 
-**Không khai báo cùng một property ở YAML và customizer với hai giá trị khác nhau** mà không quy định rõ owner/precedence.
+**Never declare the same setting in YAML and in a customizer with conflicting values** without explicit ownership/precedence rules.
 
-## 17. Customizer khác gì ServletContextInitializer?
+## 17. How Customizers Differ from ServletContextInitializer
 
-| Cơ chế | Đối tượng tác động | Ví dụ |
+| Mechanism | Target affected | Examples |
 |---|---|---|
-| `WebServerFactoryCustomizer` | Embedded server factory và Connector | Keep-alive, SSL, bind/port |
-| `TomcatConnectorCustomizer` | Một Tomcat Connector | HTTP protocol handler settings |
-| `TomcatContextCustomizer` | Tomcat Context trong phạm vi factory | Cấu hình Context riêng Tomcat |
-| `ServletContextInitializer` | `ServletContext` khi web application khởi tạo | Servlet/Filter registration, attributes |
-| `FilterRegistrationBean` | Servlet Filter registration trong Spring | Filter và URL patterns |
-| `ServletRegistrationBean` | Servlet registration trong Spring | Servlet mapping và init parameters |
-| `@ConfigurationProperties` | Typed configuration object | Worker/JDBC/timeouts settings |
-| `@Bean` lifecycle | Tài nguyên do Spring quản lý | DataSource, HTTP client, Executor |
+| `WebServerFactoryCustomizer` | Embedded server factory and Connectors | Keep-alive, SSL, bind/port |
+| `TomcatConnectorCustomizer` | A Tomcat Connector | HTTP protocol handler settings |
+| `TomcatContextCustomizer` | Tomcat Context within factory scope | Tomcat-specific Context config |
+| `ServletContextInitializer` | `ServletContext` at web app init | Servlet/Filter registration, attributes |
+| `FilterRegistrationBean` | Servlet Filter registration in Spring | Filters and URL patterns |
+| `ServletRegistrationBean` | Servlet registration in Spring | Servlet mappings and init parameters |
+| `@ConfigurationProperties` | Typed configuration object | Worker/JDBC/timeout settings |
+| `@Bean` lifecycle | Spring-managed resources | `DataSource`, HTTP client, Executor |
 
-Không dùng `ServletContextInitializer` để thay `-Xmx` hay JVM GC flags. Ngược lại, `WebServerFactoryCustomizer` không phải nơi quản lý business transaction hoặc mở một JDBC Connection cho mọi request.
+Never use `ServletContextInitializer` to configure `-Xmx` or JVM GC flags. Conversely, `WebServerFactoryCustomizer` is not the place to manage business transactions or open a single JDBC `Connection` for all requests.
 
-## 18. Một tài nguyên “dùng chung” có thể chia sẻ ở phạm vi nào?
+## 18. At What Scopes Can a "Shared" Resource Be Shared?
 
 ```mermaid
 flowchart TB
@@ -476,24 +476,24 @@ flowchart TB
     TC -. Shared remotely .-> STORE
 ```
 
-Các phạm vi khác nhau:
+Distinct scopes:
 
-| Scope | Tồn tại trong | Chia sẻ được với ai | Hết vòng đời khi |
+| Scope | Lives inside | Shared with whom | Ends lifecycle when |
 |---|---|---|---|
-| Request | Một request/transaction | Code xử lý cùng request | Request/transaction hoàn tất |
-| ServletContext | Một web application Context | Servlet/Filter/Listener cùng Context | Context stop/redeploy |
-| Spring singleton | Một ApplicationContext | Các bean cùng context | ApplicationContext close |
-| Tomcat Service/Server | Một embedded Tomcat instance/JVM | Connector/Context được kết nối theo cơ chế thích hợp | Tomcat process/server stop |
-| JVM static | Classloader đã nạp class | Phụ thuộc classloader, không mặc nhiên mọi WAR | Classloader được giải phóng |
-| Cluster shared store | Nhiều instances qua network | Những apps có quyền sử dụng | Theo lifecycle external service |
+| Request | One request/transaction | Code handling that request | Request/transaction finishes |
+| `ServletContext` | One web application Context | Servlets/Filters/Listeners in same Context | Context stops/redeploys |
+| Spring singleton | One `ApplicationContext` | Beans in the same context | `ApplicationContext` closes |
+| Tomcat Service/Server | One embedded Tomcat instance/JVM | Connected Connectors/Contexts per mechanism | Tomcat process/server stops |
+| JVM `static` | Classloader that loaded the class | Depends on classloader, not automatically all WARs | Classloader is unloaded |
+| Cluster shared store | Multiple instances over network | Authorized apps | Per external service lifecycle |
 
-**Singleton không đồng nghĩa “một object duy nhất trên toàn cluster”.** Một Spring singleton được tạo ở mỗi ApplicationContext/Pod; khi scale từ 1 lên 10 replicas, có thể có 10 pools/schedulers/caches riêng.
+**Singleton does not mean "one unique object across the entire cluster".** One Spring singleton is created per `ApplicationContext`/Pod; scaling from 1 to 10 replicas produces 10 separate pools/schedulers/caches.
 
-## 19. Dùng `ServletContext` attribute để chia sẻ đúng phạm vi
+## 19. Using `ServletContext` Attributes for Properly Scoped Sharing
 
-`ServletContext.setAttribute` có thể chia sẻ một object giữa các Servlet/Filter/Listener trong **cùng web application context**.
+`ServletContext.setAttribute` shares an object among Servlets/Filters/Listeners inside **the same web application context**.
 
-Ví dụ listener giữ một immutable configuration object:
+Example listener storing an immutable configuration object:
 
 ```java
 import jakarta.servlet.ServletContextEvent;
@@ -517,47 +517,47 @@ public final class SettingsContextListener implements ServletContextListener {
 }
 ```
 
-Khi đọc từ Servlet:
+Reading from a Servlet:
 
 ```java
 Object value = getServletContext().getAttribute("app.info");
 if (value instanceof SettingsContextListener.AppInfo info) {
-    // Đọc thông tin immutable, không mutate state dùng chung.
+    // Read immutable info; do not mutate shared state.
 }
 ```
 
-Đây là **memory sharing trong một JVM/Context**, không nhân bản sang các Tomcat nodes khác và cũng không mặc định chia sẻ giữa hai WAR Context. Với ứng dụng Spring, bean injection thường tốt hơn việc đặt mọi service vào `ServletContext`.
+This is **in-memory sharing within a single JVM/Context**; it is neither replicated across Tomcat nodes nor shared between two WAR Contexts by default. In Spring apps, bean injection is usually cleaner than placing services into `ServletContext`.
 
-## 20. Khi nào không nên chia sẻ mutable object?
+## 20. When Should Mutable Objects Not Be Shared?
 
-Một resource có thể dùng chung an toàn khi implementation có concurrency contract rõ. Ví dụ:
+A resource can be shared safely when its implementation has a clear concurrency contract. For instance:
 
-- `javax.sql.DataSource` thường được thiết kế để nhiều thread gọi `getConnection()`.
-- Pool-managed HTTP client hiện đại thường hỗ trợ concurrent requests theo API.
-- `ExecutorService` nhận jobs từ nhiều thread nếu lifecycle đúng.
-- Immutable settings object có thể chia sẻ an toàn.
-- Cache concurrent có thể chia sẻ nếu có TTL/size limits.
+- `javax.sql.DataSource` is typically designed for concurrent calls to `getConnection()`.
+- Modern pool-managed HTTP clients generally support concurrent requests per their API.
+- `ExecutorService` accepts tasks from multiple threads when lifecycle is managed properly.
+- Immutable settings objects can be shared safely.
+- Concurrent caches can be shared when bounded by TTL/size limits.
 
-Nhưng:
+Conversely:
 
-- JDBC `Connection` riêng lẻ **không nên share đồng thời giữa HTTP requests**.
-- `ResultSet`, `PreparedStatement` cần scope ngắn, đóng đúng lúc.
-- `SimpleDateFormat` mutable truyền thống không thread-safe, nếu dùng cần giải pháp phù hợp; ưu tiên `java.time`.
-- `HashMap` mutable thường không an toàn khi nhiều thread cập nhật không đồng bộ.
-- `HttpServletRequest` và `HttpServletResponse` không phải global resources.
-- `ThreadLocal` trên worker pool có nguy cơ giữ state qua requests nếu quên `remove()`.
+- Individual JDBC `Connection` instances **must not be shared concurrently across HTTP requests**.
+- `ResultSet` and `PreparedStatement` require short scopes and prompt closing.
+- Traditional mutable `SimpleDateFormat` is not thread-safe; prefer `java.time`.
+- Mutable `HashMap` is unsafe under unsynchronized concurrent updates.
+- `HttpServletRequest` and `HttpServletResponse` are never global resources.
+- `ThreadLocal` on worker pools risks leaking state across requests if `remove()` is forgotten.
 
-**Dùng chung factory/pool, không dùng chung resource lease** là nguyên tắc quan trọng cho JDBC và nhiều network clients.
+**Share the factory/pool, never share an individual resource lease** is a core rule for JDBC and many network clients.
 
-## 21. DataSource nên có một owner rõ ràng
+## 21. A DataSource Must Have One Clear Owner
 
-Một lựa chọn phổ biến với embedded Tomcat qua Spring Boot:
+Common pattern in embedded Tomcat with Spring Boot:
 
-- Spring tạo một `DataSource` bean, thường dựa trên một connection pool.
-- Repository/transaction manager nhận cùng bean qua dependency injection.
-- Mỗi transaction borrow một `Connection`, commit/rollback và trả về pool.
-- ApplicationContext đóng pool khi ứng dụng shutdown theo bean lifecycle.
-- Không tạo pool mỗi khi có request hoặc mỗi khi tạo repository.
+- Spring creates a single `DataSource` bean, usually backed by a connection pool.
+- Repositories/transaction managers receive that same bean via dependency injection.
+- Each transaction borrows a `Connection`, commits/rolls back, and returns it to the pool.
+- `ApplicationContext` closes the pool when the app shuts down per bean lifecycle.
+- Never create a new pool per request or per repository instantiation.
 
 ```mermaid
 flowchart LR
@@ -570,11 +570,11 @@ flowchart LR
     C2 --> DB
 ```
 
-Trong ứng dụng thuần embedded Tomcat không có Spring, main/bootstrap hoặc một dedicated lifecycle manager phải sở hữu DataSource và đóng nó khi container dừng. Không để từng Servlet tự quyết định đóng một DataSource mà các Servlet khác vẫn đang dùng.
+In plain embedded Tomcat without Spring, `main`/bootstrap or a dedicated lifecycle manager must own the `DataSource` and close it when the container stops. Never let an individual Servlet close a `DataSource` that other Servlets still use.
 
-## 22. Spring Boot: ví dụ pool được tạo qua framework
+## 22. Spring Boot: Example Framework-Managed Pool
 
-Ví dụ với ứng dụng Spring Boot dùng HikariCP và JDBC driver phù hợp:
+Example for a Spring Boot application using HikariCP and an appropriate JDBC driver:
 
 ```yaml
 spring:
@@ -589,21 +589,21 @@ spring:
       max-lifetime: 1800000
 ```
 
-Đây là **snippet minh họa**, không lưu password production trong source/config được commit. Trong môi trường thật, dùng secret manager hoặc môi trường đã có access control, xác nhận framework lấy đúng secret.
+This is an **illustrative snippet**; never store production passwords in committed source/configs. In real environments, use a secret manager or access-controlled environment and verify the framework loads the right secret.
 
-Điểm khác biệt:
+Key distinctions:
 
-- `maximum-pool-size` là giới hạn tối đa **của pool Hikari ở một application instance**, không phải toàn cụm.
-- `connection-timeout` là thời gian chờ mượn connection; **không** giới hạn SQL execution time.
-- `max-lifetime` liên quan vòng đời physical connection, cần cân đối với DB/proxy/network idle policies.
-- JDBC URL, TLS verification, username và driver settings phải đúng database.
-- Framework thường auto-configure DataSource nếu dependency/config đáp ứng điều kiện; đừng giả định luôn có Hikari trong mọi project.
+- `maximum-pool-size` caps **the Hikari pool of a single application instance**, not the entire cluster.
+- `connection-timeout` limits waiting to borrow a connection; it does **not** cap SQL execution time.
+- `max-lifetime` governs physical connection lifespan and must align with DB/proxy/network idle timeouts.
+- JDBC URL, TLS verification, username, and driver settings must match the database.
+- Frameworks typically auto-configure `DataSource` when dependencies/configs match; do not assume Hikari is always active in every project.
 
-Nếu đã có một `DataSource` được đăng ký thủ công, auto-configuration có thể back off tùy conditional bean logic. Hãy xác minh **bean thực tế** và số connection pools đang chạy.
+If a `DataSource` bean is registered manually, auto-configuration may back off depending on conditional bean rules. Verify the **actual bean** and running pool count.
 
-## 23. Tạo pool thủ công: gắn cleanup ngay với owner
+## 23. Creating a Pool Manually: Tie Cleanup Directly to the Owner
 
-Ví dụ Java thuần khi không dùng DI framework:
+Plain Java example without a DI framework:
 
 ```java
 import com.zaxxer.hikari.HikariConfig;
@@ -633,34 +633,34 @@ public final class DataSourceOwner implements AutoCloseable {
 }
 ```
 
-Code sử dụng `DataSourceOwner` phải đảm bảo:
+Code using `DataSourceOwner` must ensure:
 
-1. **Chỉ tạo một owner theo phạm vi mong muốn**, không tạo theo request.
-2. Truyền `pool` vào Servlet/service bằng constructor hoặc registry có lifecycle.
-3. Mỗi request gọi `getConnection()` và `Connection.close()` (try-with-resources).
-4. Khi dừng nhận request và đã drain, owner gọi `close()` đúng một lần.
-5. Nếu tạo pool không thành công giữa bootstrap, không start Tomcat ở trạng thái thiếu dependency.
+1. **Only one owner is created per desired scope**, never per request.
+2. `pool` is passed to Servlets/services via constructor or a lifecycle-managed registry.
+3. Each request calls `getConnection()` and `Connection.close()` (try-with-resources).
+4. Once request intake stops and draining finishes, the owner calls `close()` once.
+5. If pool creation fails during bootstrap, do not start Tomcat without its required dependency.
 
-Cần dependency HikariCP/JDBC driver tương thích; đoạn code không tự thực hiện secret rotation hoặc DB failover.
+Compatible HikariCP/JDBC driver dependencies are required; this snippet does not handle secret rotation or DB failover automatically.
 
-## 24. Hai lần `close()` khác nhau về nghĩa
+## 24. Two Meanings of `close()`
 
-| Đối tượng | `close()` thường có nghĩa | Ai gọi? |
+| Object | What `close()` usually means | Who calls it? |
 |---|---|---|
-| `Connection` borrow từ pool | Trả connection lease về pool | Code xử lý transaction |
-| `PreparedStatement`, `ResultSet` | Giải phóng resources của statement/result | Code dùng JDBC |
-| `HikariDataSource` hoặc pool owner | Đóng physical connections và quản lý thread pool | Owner của DataSource |
-| HTTP client pool | Đóng connections/threads thuộc client | Owner của client |
-| File/stream | Đóng file descriptor hoặc stream | Code sở hữu handle |
-| ExecutorService | Dùng `shutdown()`/`awaitTermination()`, không mặc nhiên `close()` trên mọi API/JDK | Owner của Executor |
+| `Connection` borrowed from pool | Returns the connection lease to the pool | Transaction-handling code |
+| `PreparedStatement`, `ResultSet` | Releases statement/result resources | JDBC-using code |
+| `HikariDataSource` or pool owner | Closes physical connections and pool threads | Owner of the `DataSource` |
+| HTTP client pool | Closes client connections/threads | Owner of the client |
+| File/stream | Closes file descriptor or stream | Code owning the handle |
+| `ExecutorService` | Use `shutdown()`/`awaitTermination()`, not implicitly `close()` on all APIs/JDKs | Owner of the Executor |
 
-Một Servlet không được gọi `dataSource.close()` trên pool singleton khi kết thúc request. Ngược lại, nếu không gọi `connection.close()` trên lease, pool có thể cạn dù số SQL request nhỏ.
+A Servlet must never call `dataSource.close()` on a singleton pool when a request finishes. Conversely, forgetting `connection.close()` on a lease exhausts the pool even under light SQL traffic.
 
-Với Spring transactions, ưu tiên để transaction manager mở/đóng connection theo framework contract; không tự commit hoặc đóng connection được framework đang quản lý theo cách phá transaction.
+With Spring transactions, let the transaction manager acquire/release connections per framework contract; do not manually commit or close framework-managed connections in ways that break transaction state.
 
-## 25. Khi nào embedded Tomcat cần JNDI?
+## 25. When Does Embedded Tomcat Need JNDI?
 
-JNDI cho phép code lookup resource như:
+JNDI allows code to look up resources like:
 
 ```java
 import javax.naming.InitialContext;
@@ -670,20 +670,20 @@ DataSource ds = (DataSource) new InitialContext()
         .lookup("java:comp/env/jdbc/Orders");
 ```
 
-Trong Tomcat external, JNDI resources thường do container cấu hình từ `context.xml` hoặc `server.xml`. Với Tomcat nhúng, **bạn phải bật naming và đăng ký resources** nếu muốn dùng Tomcat JNDI; không nên giả định JNDI đã được setup chỉ vì có library Tomcat.
+In external Tomcat, JNDI resources are normally configured by the container from `context.xml` or `server.xml`. With embedded Tomcat, **you must enable naming and register resources** if using Tomcat JNDI; never assume JNDI is active merely because Tomcat libraries are present.
 
-Những trường hợp cân nhắc JNDI trong embedded:
+Cases for considering JNDI in embedded mode:
 
-- Di chuyển ứng dụng WAR truyền thống phụ thuộc `java:comp/env`.
-- Giữ một hợp đồng tài nguyên chuẩn giữa các runtime.
-- Có integration yêu cầu component environment naming.
-- Có chính sách external configuration cho container resource.
+- Migrating a legacy WAR relying on `java:comp/env`.
+- Maintaining a standard resource contract across runtimes.
+- Integrating components requiring component environment naming.
+- Following an external container resource configuration policy.
 
-Nếu ứng dụng Spring Boot đã inject một `DataSource` do framework quản lý, thêm Tomcat JNDI pool thứ hai chỉ để có “tính enterprise” thường không có lợi. Chọn **một mô hình ownership** rồi giữ nhất quán.
+If a Spring Boot application already injects a framework-managed `DataSource`, adding a second Tomcat JNDI pool just to look "enterprise" brings no benefit. Pick **one ownership model** and stay consistent.
 
-## 26. Tomcat naming và `ContextResource` trong raw embedded
+## 26. Tomcat Naming and `ContextResource` in Raw Embedded Mode
 
-Ví dụ ý tưởng cho Tomcat 10.x API khi các JNDI components/DBCP factory tương ứng đã có trong runtime classpath:
+Conceptual example for Tomcat 10.x API when compatible JNDI components/DBCP factory are on the runtime classpath:
 
 ```java
 import org.apache.catalina.Context;
@@ -692,7 +692,7 @@ import org.apache.tomcat.util.descriptor.web.ContextResource;
 
 public final class NamingSetup {
     public static void configure(Tomcat tomcat, Context context) {
-        // Phải làm trước khi Context/Server được start.
+        // Must be done before Context/Server starts.
         tomcat.enableNaming();
 
         ContextResource jdbc = new ContextResource();
@@ -713,21 +713,21 @@ public final class NamingSetup {
 }
 ```
 
-**Quan trọng khi áp dụng:**
+**Important notes when applying:**
 
-- Mẫu giả định class `ContextResource`, `Tomcat.enableNaming()` và factory tương thích với Tomcat version; kiểm tra API/packaging cụ thể khi build.
-- Driver JDBC và factory phải được nạp từ classloader phù hợp với resource được tạo. Đừng chỉ xác minh trong IDE: cần kiểm thử **executable JAR/container image thực**.
-- `javax.sql.DataSource` và `javax.naming` thuộc Java SE, **không đổi thành `jakarta.sql`/`jakarta.naming`** khi sử dụng Tomcat 10.x/Jakarta Servlet.
-- Không lưu credential production trong Java source hoặc log; example password là placeholder.
-- Nếu dùng Spring Boot, việc bật JNDI qua Tomcat customization có thể phải diễn ra trước lúc Context được khởi tạo và phức tạp hơn cấu hình Spring DataSource thuần; không dùng snippet raw này như một drop-in Boot bean.
+- This sample assumes `ContextResource`, `Tomcat.enableNaming()`, and the factory match your Tomcat version; check API/packaging during build.
+- Both the JDBC driver and factory must be loadable by the appropriate classloader for the created resource. Never verify only in an IDE: test on the **actual executable JAR/container image**.
+- `javax.sql.DataSource` and `javax.naming` belong to Java SE; **do not rename to `jakarta.sql`/`jakarta.naming`** when using Tomcat 10.x/Jakarta Servlet.
+- Never store production credentials in Java source or logs; the example password is a placeholder.
+- With Spring Boot, enabling JNDI via Tomcat customization must happen before Context initialization and is more complex than standard Spring `DataSource` config; do not drop this raw snippet straight into a Boot bean.
 
-Sau khi start, cần lookup thử `java:comp/env/jdbc/Orders` và borrow/trả một connection để xác nhận resource được tạo đúng.
+After startup, verify `java:comp/env/jdbc/Orders` lookup and borrow/return a connection to confirm the resource works.
 
-## 27. Shared JNDI resource qua `GlobalNamingResources`
+## 27. Shared JNDI Resources via `GlobalNamingResources`
 
-Tomcat có thể đăng ký resource ở phạm vi server và tạo `ResourceLink` để một Context nhìn thấy resource global.
+Tomcat can register a resource at server scope and create a `ResourceLink` so a Context sees the global resource.
 
-Một sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
@@ -738,7 +738,7 @@ flowchart TD
     L2 --> B[WAR /orders-B]
 ```
 
-Minh họa API (cần kiểm tra khả năng của version/runtime factory):
+API illustration (verify version/runtime factory capabilities):
 
 ```java
 import org.apache.catalina.Context;
@@ -749,7 +749,7 @@ import org.apache.tomcat.util.descriptor.web.ContextResourceLink;
 public final class GlobalDataSourceSetup {
     public static void link(Tomcat tomcat, Context context,
                             ContextResource sharedResource) {
-        // Naming phải được enable trước khi Tomcat start.
+        // Naming must be enabled before Tomcat starts.
         tomcat.enableNaming();
         tomcat.getServer().getGlobalNamingResources()
                 .addResource(sharedResource);
@@ -763,48 +763,48 @@ public final class GlobalDataSourceSetup {
 }
 ```
 
-`sharedResource` phải được cấu hình với tên `jdbc/SharedOrders` và factory/credential/driver hợp lệ. Đoạn minh họa **không tự đảm bảo một singleton physical pool** cho mọi factory; phải xác minh `singleton`/factory semantics, ObjectName, pool instance count và lifecycle đúng Tomcat version.
+`sharedResource` must be configured with name `jdbc/SharedOrders` and a valid factory/credentials/driver. This illustration **does not automatically guarantee a single shared physical pool** for every factory; verify `singleton`/factory semantics, `ObjectName`, pool instance count, and lifecycle for your Tomcat version.
 
-Shared pool giảm số connection tiềm năng nhưng tạo **rủi ro noisy neighbor**: Context A giữ cạn pool khiến B chậm. Không dùng global resource cho nhiều ứng dụng nếu cần quota/credential/transaction policy độc lập.
+A shared pool lowers potential connection count yet introduces **noisy-neighbor risk**: Context A exhausting the pool slows down Context B. Avoid global resources across applications needing independent quotas, credentials, or transaction policies.
 
-## 28. Phạm vi JNDI không giống Spring singleton
+## 28. JNDI Scope Differs from Spring Singletons
 
-Một vài cấu hình dễ bị nhầm:
+Commonly confused scopes:
 
-- `Context.getNamingResources().addResource(...)`: resource thuộc component environment của **một Context**.
-- `GlobalNamingResources`: resource đăng ký cấp Tomcat Server.
-- `ResourceLink`: tên local trong Context tham chiếu resource global.
-- `@Bean` singleton: một bean **trong Spring ApplicationContext**.
-- `ServletContext.setAttribute`: object chia sẻ **giữa các component trong một ServletContext**.
-- `static`: state gắn với **classloader đã nạp class**, không phải một singleton trên mọi WAR và mọi JVM.
+- `Context.getNamingResources().addResource(...)`: resource in the component environment of **one Context**.
+- `GlobalNamingResources`: resource registered at Tomcat Server level.
+- `ResourceLink`: local name inside a Context referencing a global resource.
+- `@Bean` singleton: one bean **inside a Spring `ApplicationContext`**.
+- `ServletContext.setAttribute`: object shared **among components inside one `ServletContext`**.
+- `static`: state tied to **the classloader that loaded the class**, not a singleton across all WARs or all JVMs.
 
-Với Spring Boot chỉ chạy một web application trên một JVM, `DataSource` Spring singleton thường đã đáp ứng nhu cầu chia sẻ giữa nhiều services/repositories. JNDI ResourceLink hữu ích chủ yếu khi thật sự có **nhiều Context** và cần contract/naming riêng.
+In Spring Boot running one web application in one JVM, a Spring singleton `DataSource` normally satisfies sharing across services/repositories. JNDI `ResourceLink` is mainly useful when genuinely hosting **multiple Contexts** needing separate naming contracts.
 
-Trong multi-node cluster, **cả JNDI resource global của một Tomcat server lẫn Spring singleton đều không tự chia sẻ object memory giữa các node**.
+In a multi-node cluster, **neither a Tomcat global JNDI resource nor a Spring singleton shares in-memory objects across nodes**.
 
-## 29. Classloader và dependency khi dùng JNDI trong embedded
+## 29. Classloaders and Dependencies When Using JNDI in Embedded Mode
 
-Tomcat external thường tách `Common ClassLoader` và `WebappClassLoader` với thư viện ở `$CATALINA_BASE/lib` và `WEB-INF/lib`. Với embedded Tomcat, jar packaging và launcher quyết định classloader thực tế:
+External Tomcat normally separates `Common ClassLoader` and `WebappClassLoader` with libraries in `$CATALINA_BASE/lib` and `WEB-INF/lib`. With embedded Tomcat, JAR packaging and the launcher determine actual classloaders:
 
-- Raw Tomcat nhúng từ classpath Java thông thường có thể thấy library application-level theo bootstrap design.
-- Spring Boot executable JAR có cơ chế loader/nested JARs riêng; không giả định nó giống `CATALINA_BASE/lib`.
-- Tomcat JNDI factory phải load được JDBC driver và resource provider đúng classloader.
-- Hai phiên bản driver/pool ở các classloader có thể gây `ClassCastException`, `ClassNotFoundException` hoặc cleanup phức tạp.
-- Static registry/thread của library sống lâu có thể giữ classloader khi test/redeploy một Context.
+- Raw Tomcat embedded from a normal Java classpath may expose app-level libraries depending on bootstrap design.
+- Spring Boot executable JARs use custom loaders/nested JARs; never assume they behave like `CATALINA_BASE/lib`.
+- The Tomcat JNDI factory must be able to load the JDBC driver and resource provider in the proper classloader.
+- Two versions of a driver/pool across classloaders can cause `ClassCastException`, `ClassNotFoundException`, or messy cleanup.
+- Long-lived static registries/threads inside libraries can pin classloaders across test/redeploy cycles of a Context.
 
-Để xác minh: kiểm tra class/resource được nạp thành công trong **artifact đóng gói thật**, thử JNDI lookup và DB connection dưới CI/staging, xem logs và số pool instances. Không thêm JAR trùng lặp tùy tiện để chữa lỗi classloading.
+To verify: confirm classes/resources load in the **real packaged artifact**, test JNDI lookup and DB connections in CI/staging, and check logs and pool counts. Never add duplicate JARs indiscriminately to mask classloading errors.
 
-## 30. Một Executor chung: lợi ích và nguy cơ
+## 30. A Shared Executor: Benefits and Risks
 
-Một `ExecutorService` có thể dùng chung cho nhiều service tasks hoặc các async actions, nhưng cần giới hạn rõ:
+An `ExecutorService` can be shared across multiple service tasks or async actions, provided clear bounds exist:
 
-- Số threads và queue depth.
-- Loại task được phép chạy.
-- Deadline/cancel policy.
-- Task exception handling và metrics.
-- Context propagation như trace/security với cleanup.
-- Shutdown sequencing và waiting/grace period.
-- Tách workload quan trọng khỏi background task nặng khi cần.
+- Thread count and queue depth.
+- Permitted task types.
+- Deadline/cancellation policies.
+- Task exception handling and metrics.
+- Context propagation (such as trace/security) with cleanup.
+- Shutdown sequencing and await/grace periods.
+- Separating latency-critical workloads from heavy background tasks when needed.
 
 ```mermaid
 flowchart LR
@@ -814,11 +814,11 @@ flowchart LR
     E --> Q[Bounded task queue]
 ```
 
-Không dùng một global Executor không giới hạn cho cả request-critical work và batch reporting. Một job chậm có thể chiếm mọi worker; đó là **noisy neighbor bên trong một JVM**, tương tự shared JNDI pool. Cân nhắc **bulkheads** theo mức quan trọng của công việc.
+Never share an unbounded global Executor for both request-critical work and batch reporting. A slow job can occupy every worker; that creates **intra-JVM noisy-neighbor contention**, similar to a shared JNDI pool. Consider **bulkheads** by workload criticality.
 
-## 31. Spring-managed Executor và lifecycle
+## 31. Spring-Managed Executor and Lifecycle
 
-Một cách phổ biến là tạo Executor có cấu hình bằng bean:
+A common approach is configuring an Executor bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -841,89 +841,89 @@ public class WorkerPoolConfiguration {
 }
 ```
 
-Đây là **ví dụ cấu hình cho Spring**, không phải cách thay trực tiếp Tomcat Connector worker pool. Spring sẽ quản lý lifecycle bean theo convention/implementation nếu bean được đăng ký đúng; cần xác nhận shutdown behavior ở framework version đang dùng.
+This is a **Spring configuration example**, not a direct replacement for the Tomcat Connector worker pool. Spring manages the bean lifecycle per convention/implementation once registered; verify shutdown behavior in your framework version.
 
-Nếu định nghĩa worker settings riêng, bind chúng qua `@ConfigurationProperties` rồi validate range/queue. Không tạo `new ThreadPoolTaskExecutor()` trong mỗi request. Đừng cho phép queue không giới hạn khi traffic burst có thể vượt tốc độ xử lý.
+If defining custom worker settings, bind them via `@ConfigurationProperties` and validate ranges/queues. Never call `new ThreadPoolTaskExecutor()` per request. Do not allow unbounded queues when traffic bursts can outpace processing speed.
 
-## 32. Tomcat Connector Executor và application task Executor là hai thứ khác
+## 32. Tomcat Connector Executor and Application Task Executor Are Different Things
 
-Tomcat có thể dùng một `org.apache.catalina.Executor` để xử lý công việc Connector. Spring hoặc code của bạn lại có `ExecutorService` cho jobs/async business logic. Chúng **không mặc nhiên là cùng một pool**.
+Tomcat can use an `org.apache.catalina.Executor` for Connector request processing. Spring or your application code has its own `ExecutorService` for jobs/async business logic. They **are not automatically the same pool**.
 
-| Pool | Ai sở hữu thường gặp | Tác vụ |
+| Pool | Typical owner | Workload |
 |---|---|---|
-| Tomcat Connector/Service Executor | Tomcat/framework server factory | HTTP request processing và các công việc của Connector |
-| Spring `ThreadPoolTaskExecutor` | Spring ApplicationContext | `@Async`, service background tasks theo config |
-| `ScheduledExecutorService` | Application/framework | Scheduled jobs và timers |
-| JDBC connection pool | DataSource/framework/Tomcat naming | Borrow physical DB connections |
+| Tomcat Connector/Service Executor | Tomcat/framework server factory | HTTP request processing and Connector work |
+| Spring `ThreadPoolTaskExecutor` | Spring `ApplicationContext` | `@Async`, configured service background tasks |
+| `ScheduledExecutorService` | Application/framework | Scheduled jobs and timers |
+| JDBC connection pool | `DataSource`/framework/Tomcat naming | Borrowing physical DB connections |
 | HTTP client connection pool | HTTP client bean | Outbound network connections |
 
-Nếu một request HTTP chờ future được gửi vào một application Executor đã cạn queue, thêm Tomcat `maxThreads` thường không chữa được root cause. Cần đo **từng pool/queue** và xác định deadline của mỗi loại task.
+If an HTTP request waits on a future submitted to a saturated application Executor, increasing Tomcat `maxThreads` will not fix the root cause. Measure **each pool/queue** and assign deadlines per task class.
 
-## 33. Scheduler dùng chung nhưng không được nhân đôi giữa replicas
+## 33. Shared Schedulers Must Not Duplicate Across Replicas
 
-Trong một embedded Tomcat JVM, một scheduler singleton có thể hợp lý. Nhưng khi scale out:
+Inside one embedded Tomcat JVM, a singleton scheduler may make sense. When scaling out:
 
 ```text
 1 JVM -> 1 scheduler instance
-5 replicas -> có thể có 5 scheduler instances
+5 replicas -> potentially 5 scheduler instances
 ```
 
-Nếu mọi scheduler cùng chạy “tạo báo cáo thanh toán hàng ngày” thì nghiệp vụ có thể bị nhân bản.
+If every scheduler runs "generate daily billing report", business operations get duplicated.
 
-Giải pháp tùy yêu cầu:
+Solutions depending on requirements:
 
-- Chuyển scheduled jobs sang một worker service độc lập.
-- Dùng distributed lock có lease/timeout được thiết kế an toàn.
-- Dùng durable queue/broker và consumer group.
-- Leader election hoặc database job claim với transaction/idempotency.
-- Cho phép duplicate execution nhưng **idempotent** nếu nghiệp vụ phù hợp.
+- Move scheduled jobs into a dedicated worker service.
+- Use a safely designed distributed lock with leases/timeouts.
+- Use durable queues/brokers and consumer groups.
+- Use leader election or transactional/idempotent database job claiming.
+- Allow duplicate runs only if operations are **idempotent**.
 
-Không coi `@Scheduled`/singleton bean là global cluster singleton. Một process restart có thể chạy lại job; quyền sở hữu và retry semantics phải được thiết kế theo khả năng lỗi.
+Never treat `@Scheduled`/singleton beans as global cluster singletons. A process restart can re-trigger jobs; ownership and retry semantics must account for failure modes.
 
-## 34. HTTP client và cache cũng là tài nguyên dùng chung
+## 34. HTTP Clients and Caches Are Also Shared Resources
 
-Ví dụ nhiều services trong một app cần gọi downstream:
+When multiple services inside an app call downstream endpoints:
 
-- Tạo một HTTP client/pool có connection limits, idle timeout, TLS và retry policy.
-- Chia sẻ qua DI thay vì tạo một client mới per request.
-- Dọn executor/socket/client khi owner dừng.
-- Quản lý cookies, auth tokens, tenant isolation cẩn thận; không để mutable request-specific headers nằm trong một singleton global.
-- Theo dõi active/idle/leased connections, retry counts và p95/p99 latency.
+- Create a shared HTTP client/pool with connection limits, idle timeouts, TLS, and retry policies.
+- Share it via DI instead of creating a new client per request.
+- Close executors/sockets/clients when the owner stops.
+- Carefully manage cookies, auth tokens, and tenant isolation; never store mutable per-user request headers in a global singleton.
+- Track active/idle/leased connections, retry counts, and p95/p99 latency.
 
-Tương tự, cache singleton cần:
+Similarly, a singleton cache needs:
 
-- Entry count hoặc memory size cap.
-- TTL/expiry/eviction policy.
-- Bảo mật khi lưu dữ liệu theo user/tenant.
-- Chiến lược invalidation khi nhiều replicas cập nhật cùng dữ liệu.
-- Không dùng cache local làm source of truth nếu mất node sẽ mất dữ liệu nghiệp vụ.
+- Entry count or memory size caps.
+- TTL/expiry/eviction policies.
+- Isolation when caching user/tenant-scoped data.
+- Invalidation strategies when multiple replicas update shared data.
+- Avoid using local caches as the source of truth if losing a node loses business data.
 
-“Dùng chung” giúp giảm chi phí khởi tạo, **không đồng nghĩa bỏ hết giới hạn hoặc kiểm soát truy cập**.
+"Sharing" reduces initialization overhead; it **does not remove the need for bounds or access controls**.
 
-## 35. Không giữ resource trong static global registry vô thời hạn
+## 35. Never Hold Resources in Unbounded Static Global Registries
 
-Một mẫu nguy hiểm:
+Dangerous pattern:
 
 ```java
 public final class BadGlobalRegistry {
-    // Dễ giữ pool và ClassLoader cũ khi lifecycle không rõ.
+    // Easily retains pools and old ClassLoaders when lifecycle is unclear.
     public static Object dataSource;
     public static Object executor;
 }
 ```
 
-Vấn đề:
+Problems:
 
-- Không biết ai tạo/đóng và khi nào.
-- Unit tests có thể chia sẻ state ngoài ý muốn.
-- Nếu registry nằm ở classloader sống lâu, nó có thể giữ object của ứng dụng cũ.
-- Race condition khi nhiều Context cùng ghi một field.
-- Không thể kiểm soát quyền truy cập theo component.
-- Hot reload/redeploy khó cleanup.
+- Unclear who creates/closes resources and when.
+- Unit tests can leak state across runs unintentionally.
+- If the registry lives in a long-lived classloader, it pins objects from unloaded apps.
+- Race conditions when multiple Contexts write the same field.
+- Impossible to enforce component-level access controls.
+- Hard to clean up on hot reload/redeploy.
 
-Giải pháp: dùng owner object/DI bean với **lifecycle và scope rõ**, inject phụ thuộc bằng constructor. Nếu cần process-wide resource thật, cần reference counting/ownership policy hoặc một manager có start/stop contract, thay vì static setter.
+Solution: use an owner object/DI bean with **clear lifecycle and scope**, injecting dependencies via constructor. If a truly process-wide resource is needed, use reference counting/ownership policies or a manager with explicit start/stop contracts instead of static setters.
 
-## 36. Vòng đời Tomcat embedded và tài nguyên
+## 36. Embedded Tomcat and Resource Lifecycles
 
 ```mermaid
 sequenceDiagram
@@ -942,19 +942,19 @@ sequenceDiagram
     Main->>T: destroy / cleanup
 ```
 
-Đây là **trình tự khái niệm**, không cố định thứ tự shutdown từng bean cho mọi framework. Trong thực tế:
+This is a **conceptual sequence**, not a fixed per-bean shutdown order across all frameworks. In practice:
 
-- Ngừng nhận request mới.
-- Cho in-flight requests hoàn tất trong deadline phù hợp.
-- Ngừng scheduler/consumers mới hoặc chuyển sang chế độ drain.
-- Đóng outbound clients/JDBC pool khi không còn task cần chúng.
-- Dừng/destroy Tomcat và dọn tệp/threads theo ownership.
+- Stop accepting new requests.
+- Allow in-flight requests to finish within a reasonable deadline.
+- Stop new schedulers/consumers or switch them to drain mode.
+- Close outbound clients/JDBC pools once no tasks still depend on them.
+- Stop/destroy Tomcat and clean up files/threads per ownership.
 
-Nếu đóng DataSource **trước** khi các request đang chạy commit/rollback, sẽ gây lỗi. Ngược lại, nếu chờ tất cả WebSocket connections đóng vô hạn, JVM không bao giờ shutdown. Cần có **termination grace period** và chính sách ứng dụng cụ thể.
+Closing the `DataSource` **before** active requests commit/roll back causes errors. Conversely, waiting forever for all WebSocket connections to close prevents the JVM from ever exiting. Define a **termination grace period** and concrete application policy.
 
-## 37. Raw embedded Tomcat: thiết kế shutdown có kiểm soát
+## 37. Raw Embedded Tomcat: Designing Controlled Shutdown
 
-Với code tự tạo `Tomcat`, ứng dụng phải quản lý `start()`/`stop()`/`destroy()` và resource ownership. Một pattern đơn giản cho service chạy lâu là:
+When constructing `Tomcat` manually, the app must manage `start()`/`stop()`/`destroy()` and resource ownership. A simple pattern for a long-running service:
 
 ```java
 import org.apache.catalina.LifecycleException;
@@ -975,18 +975,18 @@ public final class ServerRunner {
         }, "tomcat-stop-hook"));
 
         tomcat.start();
-        forever.await(); // Main thread chờ; JVM hook xử lý shutdown.
+        forever.await(); // Main thread waits; JVM hook handles shutdown.
     }
 }
 ```
 
-Đây chỉ là minh họa **một phương án shutdown hook**. Nó không tự drain LB, không xử lý Windows service signals và không đóng resource owners khác. Trong ứng dụng có Spring Boot, nên dùng lifecycle của framework thay vì tự tạo shutdown hook thứ hai làm tranh đua đóng server.
+This only illustrates **one shutdown hook pattern**. It does not drain load balancers, handle Windows service signals, or close other resource owners. In Spring Boot apps, rely on the framework lifecycle rather than adding a second shutdown hook competing to stop the server.
 
-Với production, chạy qua service manager/orchestrator có **termination budget** hữu hạn. Phải đảm bảo shutdown hook thực thi đủ ngắn và có phương án force-stop sau deadline; đừng chờ vô hạn các background jobs.
+In production, service managers/orchestrators enforce a finite **termination budget**. Ensure shutdown hooks run swiftly and enforce force-stop fallbacks past deadlines; never wait indefinitely on background jobs.
 
-## 38. Spring Boot graceful shutdown
+## 38. Spring Boot Graceful Shutdown
 
-Trên các Spring Boot versions hỗ trợ, một cấu hình phổ biến:
+On supported Spring Boot versions, a common configuration is:
 
 ```yaml
 server:
@@ -997,19 +997,19 @@ spring:
     timeout-per-shutdown-phase: 30s
 ```
 
-Điều này yêu cầu Spring Boot phối hợp dừng web server và lifecycle beans theo cơ chế framework. Nhưng:
+This directs Spring Boot to coordinate stopping the web server and lifecycle beans per framework behavior. However:
 
-- Không bảo đảm mọi business job hoặc WebSocket session hoàn thành.
-- Không thay thế readiness/LB drain propagation.
-- Không biết client đã retry một POST commit nhưng mất response hay chưa.
-- Không đóng resources do code tự tạo ngoài container mà không có lifecycle.
-- Không sửa được background worker leak chỉ bằng timeout dài.
+- It does not guarantee every business job or WebSocket session finishes.
+- It does not replace readiness/LB drain propagation.
+- It cannot know whether a client retried a committed `POST` whose response was lost.
+- It does not close resources created outside container/Spring lifecycle management.
+- Long timeouts alone cannot fix leaking background workers.
 
-Khi dùng Kubernetes, cần phối hợp `terminationGracePeriodSeconds`, preStop/draining nếu thực sự cần, ingress updates và deadline downstream. Test stop/restart với **request đang chạy** thay vì chỉ gọi health endpoint lúc idle.
+In Kubernetes, coordinate `terminationGracePeriodSeconds`, `preStop`/draining if truly needed, ingress updates, and downstream deadlines. Test stop/restart under **active requests** rather than only hitting a health endpoint while idle.
 
-## 39. `@PreDestroy`, `DisposableBean` và bean destroy methods
+## 39. `@PreDestroy`, `DisposableBean`, and Bean Destroy Methods
 
-Với Spring/Jakarta, những lựa chọn lifecycle phổ biến:
+In Spring/Jakarta, common lifecycle choices:
 
 ```java
 import jakarta.annotation.PreDestroy;
@@ -1038,31 +1038,31 @@ public class BackgroundWorkerOwner {
 }
 ```
 
-`@PreDestroy` được gọi khi Spring bean/context có lifecycle dọn đúng theo framework. Với Java EE/Tomcat/Boot version cũ, annotation namespace có thể khác.
+`@PreDestroy` is invoked when Spring beans/contexts clean up per framework lifecycle. On older Java EE/Tomcat/Boot versions, annotation namespaces may differ.
 
-Nếu đã dùng `@Bean(destroyMethod="close")` cho một custom resource thì **không** gọi `close()` riêng từ nhiều beans khác. Tốt hơn là một owner và các dependents nhận resource qua injection, để shutdown ordering rõ ràng.
+If `@Bean(destroyMethod="close")` is set on a custom resource, **do not** also call `close()` independently from multiple other beans. Have a single owner while dependents receive the resource via injection so shutdown ordering stays deterministic.
 
-## 40. Config immutability và hot reload: phân loại trước
+## 40. Config Immutability and Hot Reload: Classify First
 
-Không phải mọi setting nên được reload tại runtime:
+Not every setting should be reloaded at runtime:
 
-| Loại cấu hình | Ví dụ | Cách thay đổi an toàn thường gặp |
+| Configuration type | Examples | Typical safe change method |
 |---|---|---|
-| JVM startup | `-Xmx`, GC, truststore options | Restart process |
-| Connector/network | Port, protocol, SSL Connector config | Rolling restart trừ khi API hỗ trợ đổi động đã xác minh |
-| Resource pool size | Hikari max pool hoặc HTTP client limits | API/management khi hỗ trợ, hoặc recreate resource có kiểm soát |
-| Business feature flag | Bật/tắt một tính năng | Config store/feature-flag service có version |
-| Request threshold | Quota/rate limit | Atomic snapshot/reload có kiểm soát |
-| Secrets | DB password, API token, cert | Secret rotation protocol theo resource/driver |
-| Schema/config migration | Session/JSON/DB schema | Thay đổi có version và backward compatibility |
+| JVM startup | `-Xmx`, GC, truststore options | Process restart |
+| Connector/network | Port, protocol, SSL Connector config | Rolling restart unless live API reload verified |
+| Resource pool size | Hikari max pool or HTTP client limits | Management API when supported, or controlled resource recreation |
+| Business feature flag | Enable/disable a feature | Versioned config store/feature-flag service |
+| Request threshold | Quotas/rate limits | Controlled atomic snapshot/reload |
+| Secrets | DB passwords, API tokens, certs | Secret rotation protocol per resource/driver |
+| Schema/config migration | Session/JSON/DB schema | Versioned changes with backward compatibility |
 
-Một config file có thay đổi trên disk **không tự đồng nghĩa** Tomcat embedded đã đọc lại nó. Env variables cấp khi container start cũng không tự cập nhật trong JVM đang chạy khi ConfigMap/Secret thay đổi ở orchestrator.
+A config file changing on disk **does not automatically mean** embedded Tomcat re-read it. Process environment variables injected at container start likewise do not update inside a running JVM when ConfigMaps/Secrets change in the orchestrator.
 
-Để giảm rủi ro, ưu tiên **immutable boot-time config + rolling restart** cho Connector, ThreadPool và DataSource settings, trừ khi có nhu cầu runtime reload thật và đã kiểm thử.
+To reduce risk, prefer **immutable boot-time config + rolling restarts** for Connector, ThreadPool, and `DataSource` settings unless runtime reload is genuinely required and tested.
 
-## 41. Atomic snapshot khi thật sự cần dynamic config
+## 41. Atomic Snapshots When Dynamic Config Is Truly Needed
 
-Nếu một nhóm business settings cần thay đổi nóng, có thể xuất bản một immutable snapshot qua `AtomicReference`. Đây không phải cách tự đổi live Connector properties:
+When business thresholds require hot updates, publish an immutable snapshot via `AtomicReference`. This is not a way to live-mutate Connector properties:
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -1090,85 +1090,85 @@ public final class RatePolicyHolder {
 }
 ```
 
-Lợi ích: mỗi request thấy một snapshot nhất quán; tránh đọc từng field mutable từ nhiều nguồn. Nhưng **phải quản lý nguồn cập nhật, xác thực, version, audit, rollback và điều kiện validation**. Nếu policy đổi trên một node, các node khác không tự cập nhật; cần config distribution ở cấp cluster.
+Benefits: each request sees a consistent snapshot, avoiding torn reads across mutable fields from multiple sources. Yet **you must manage update sources, authentication, versioning, auditing, rollbacks, and validation**. Updating a policy on one node does not update others; cluster-wide config distribution is required.
 
-Không để API public gửi JSON rồi trực tiếp thay cấu hình ứng dụng mà không có authentication/authorization và change control.
+Never expose a public API accepting JSON and overwriting app config directly without authentication/authorization and change control.
 
-## 42. Secrets và cấu hình nhạy cảm
+## 42. Secrets and Sensitive Configuration
 
-Các secrets có thể liên quan:
+Sensitive items involved:
 
-- Database username/password và JDBC driver options.
-- TLS private keys, truststores, keystore passwords.
-- Session signing keys, OAuth client secrets, API tokens.
+- Database usernames/passwords and JDBC driver options.
+- TLS private keys, truststores, and keystore passwords.
+- Session signing keys, OAuth client secrets, and API tokens.
 - JMX/Actuator/exporter credentials.
 - HTTP client mTLS materials.
 
-Nguyên tắc:
+Principles:
 
-1. Không hard-code trong source, `application.yml` commit hoặc container image.
-2. Không in toàn bộ effective config vào logs, exception message hoặc `/actuator/env`.
-3. Dùng secret manager/mounted secrets/environment theo chính sách; hạn chế quyền đọc.
-4. Kiểm tra file permissions và các process cùng host/pod có thể đọc secrets không.
-5. Có cơ chế rotate mà không tạo connection storm.
-6. Xác định resource nào cần recreate/reconnect để dùng secret mới.
-7. Bảo vệ heap dumps, JFR, thread dumps và diagnostic endpoints chứa metadata nhạy cảm.
-8. Không truyền credential qua plain HTTP nội bộ nếu threat model yêu cầu TLS/mTLS.
+1. Never hardcode secrets in source, committed `application.yml`, or container images.
+2. Never print full effective configs to logs, exception messages, or `/actuator/env`.
+3. Use secret managers/mounted secrets/env per policy with least-privilege read access.
+4. Audit file permissions and check whether co-located host/pod processes can read secrets.
+5. Support rotation without triggering connection storms.
+6. Identify which resources must recreate/reconnect to pick up rotated secrets.
+7. Protect heap dumps, JFR, thread dumps, and diagnostic endpoints exposing sensitive metadata.
+8. Never send credentials over plain internal HTTP if your threat model mandates TLS/mTLS.
 
-**Secret rotation không đồng nghĩa thay một value trong config object**. Ví dụ JDBC pool đang giữ physical connections cũ; pool hoặc driver có thể cần vòng đời reconnect/recreate có kiểm soát.
+**Secret rotation is not merely swapping a value in a config object**. For instance, a JDBC pool holds existing physical connections; the pool or driver may require controlled reconnect/recreation lifecycles.
 
-## 43. TLS, reverse proxy và forwarded headers
+## 43. TLS, Reverse Proxy, and Forwarded Headers
 
-Khi Tomcat nhúng chạy sau reverse proxy, cần xác định nơi kết thúc TLS:
+When embedded Tomcat runs behind a reverse proxy, clarify where TLS terminates:
 
-**TLS termination tại proxy:**
+**TLS termination at proxy:**
 
-- Public request là HTTPS, backend có thể là HTTP nội bộ.
-- Tomcat phải hiểu external scheme/host/port qua trusted forwarding mechanism.
-- Không tin `X-Forwarded-Proto`/`X-Forwarded-For` trực tiếp từ client ngoài trust boundary.
-- Cookies và redirects phải dùng scheme/public host đúng, đặc biệt secure cookies/OAuth redirects.
-- Proxy/backend timeouts/keep-alive cần phối hợp.
+- Public requests use HTTPS; backend traffic may use internal HTTP.
+- Tomcat must learn the external scheme/host/port via a trusted forwarding mechanism.
+- Never trust `X-Forwarded-Proto`/`X-Forwarded-For` directly from clients outside the trust boundary.
+- Cookies and redirects must reflect the public scheme/host, especially `Secure` cookies and OAuth redirects.
+- Proxy/backend timeouts and keep-alives must align.
 
-**TLS end-to-end tới Tomcat:**
+**End-to-end TLS to Tomcat:**
 
-- Embedded Connector cần keystore/certificate/truststore và cấu hình SSL theo version.
-- Cert rotation có thể cần reload Connector hoặc rolling restart.
-- File secrets phải có quyền và lifecycle phù hợp.
-- Đồng bộ cipher/protocol policy giữa proxy, Tomcat và clients.
+- Embedded Connector requires keystore/certificate/truststore and version-specific SSL config.
+- Certificate rotation may require Connector reload or rolling restart.
+- Secret files need proper permissions and lifecycles.
+- Align cipher/protocol policies across proxy, Tomcat, and clients.
 
-Với Spring Boot, dùng `server.ssl.*` hoặc customizer chỉ khi properties framework chưa đáp ứng. Với raw embedded API, SSL configuration qua `SSLHostConfig`/Connector API phụ thuộc Tomcat version; không tự đặt một chuỗi `scheme="https"` rồi coi kết nối đã được mã hóa.
+In Spring Boot, use `server.ssl.*` or customizers only when framework properties fall short. With raw embedded APIs, SSL config via `SSLHostConfig`/Connector APIs depends on Tomcat version; never merely set `scheme="https"` and assume traffic is encrypted.
 
-## 44. Cấu hình chạy nhiều instance và tránh xung đột
+## 44. Running Multiple Instances and Avoiding Conflicts
 
-Trong integration tests, một JVM có thể tạo nhiều embedded Tomcat instances. Cần tách:
+In integration tests, a single JVM may spin up multiple embedded Tomcat instances. Separate:
 
-- HTTP port — hai Connector không bind cùng host:port.
+- HTTP ports — two Connectors cannot bind the same host:port.
 - `baseDir`/work/temp directories.
-- JNDI naming scope và resource registrations.
-- ApplicationContext/Webapp Context lifecycle.
-- Executor threads và thread names.
-- DataSource pool names, JMX MBean names và DB connection budgets.
-- Singleton/static state, nếu code có.
-- Logs/temp files và cleanup sau tests.
+- JNDI naming scopes and resource registrations.
+- `ApplicationContext`/Webapp Context lifecycles.
+- Executor threads and thread names.
+- `DataSource` pool names, JMX MBean names, and DB connection budgets.
+- Singleton/static state, if any exists.
+- Logs/temp files and post-test cleanup.
 
-Một test có thể dùng port ngẫu nhiên do OS cấp thay vì hard-code 8080. Với Spring Boot, dùng `@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)` để test chạy web server thật; đừng mặc định cùng một fixed port trên CI song song.
+Tests can use OS-assigned ephemeral ports instead of hardcoding 8080. In Spring Boot, use `@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)` to test a real web server; never assume a fixed port works in parallel CI runs.
 
-Khi test hoàn thành, framework hoặc test harness phải đóng ApplicationContext/Tomcat; nếu không, các thread, ports và files còn tồn tại sẽ gây test flakiness.
+Upon test completion, the framework or test harness must close `ApplicationContext`/Tomcat; otherwise lingering threads, ports, and files cause flaky tests.
 
-## 45. Kubernetes ConfigMap/Secret và cập nhật cấu hình
+## 45. Kubernetes ConfigMap/Secret and Configuration Updates
 
-Một cấu hình triển khai container thường dùng ConfigMap/Secret để cung cấp dữ liệu qua environment hoặc mounted volumes. Hai cách này có semantics khác nhau:
+Container deployments commonly supply data via `ConfigMap`/`Secret` as environment variables or mounted volumes. Both have distinct semantics:
 
-- **Environment variables** của process được thiết lập lúc khởi động; sửa ConfigMap/Secret không tự cập nhật `System.getenv()` trong JVM đang chạy.
-- **Mounted volume files** có thể được kubelet cập nhật theo cơ chế eventual propagation (trừ một số cách mount như `subPath`), nhưng ứng dụng không tự reload nếu không có watcher/refresh logic.
-- **Spring Cloud/config provider** có thể cung cấp refresh khi được tích hợp đúng, nhưng không phải tính năng mặc định của Tomcat embedded.
-- Kubernetes rolling restart có thể áp phiên bản secret/config mới một cách kiểm soát hơn với Connector/DataSource startup config.
+- **Environment variables** are fixed at process start; updating a `ConfigMap`/`Secret` does not update `System.getenv()` inside a running JVM.
+- **Mounted volume files** propagate eventually via kubelet (barring mounts like `subPath`), yet the application will not reload them automatically without file watchers/refresh logic.
+- **Spring Cloud/config providers** can add refresh support when properly integrated, though this is not a built-in default of embedded Tomcat.
+- Kubernetes rolling restarts apply new secrets/configs deterministically for Connector/`DataSource` startup configs.
 
-Quy trình tốt là version hóa configuration, theo dõi digest/build và dùng rolling rollout để tránh node A và B áp một policy khác nhau không chủ đích. Với TLS cert/DB secret rotation, kiểm thử thời điểm old/new credential cùng tồn tại.
+Good practice versions configuration, tracks digests/builds, and performs rolling rollouts so nodes A and B never diverge unintentionally. For TLS cert/DB secret rotations, test windows where old and new credentials coexist.
 
-## 46. Logging và quan sát effective config một cách an toàn
+## 46. Logging and Observing Effective Configuration Safely
 
-Khi khởi động, có thể ghi **metadata không nhạy cảm**:
+At startup, log **non-sensitive metadata**:
 
 ```text
 service=orders-service
@@ -1183,28 +1183,28 @@ db_pool_max=12
 shutdown_grace_seconds=30
 ```
 
-Không log:
+Never log:
 
-- Raw `System.getenv()` hoặc toàn bộ Spring Environment.
-- JDBC URL chứa credentials, database password, OAuth token.
-- Keystore/truststore password, private key, session signing secret.
-- Arbitrary `ServletContext` attributes hoặc JNDI environment dump.
-- `/actuator/env` output không được sanitization/authentication đầy đủ.
+- Raw `System.getenv()` or the full Spring `Environment`.
+- JDBC URLs containing credentials, DB passwords, or OAuth tokens.
+- Keystore/truststore passwords, private keys, or session signing secrets.
+- Arbitrary `ServletContext` attributes or JNDI environment dumps.
+- Unsanitized/unauthenticated `/actuator/env` outputs.
 
-Kiểm chứng thực tế bằng:
+Verify in reality via:
 
-1. Startup log về bind port và application ready.
-2. JMX `Catalina:type=ThreadPool,*` hoặc Executor MBeans để xác nhận worker limits.
-3. Metrics JDBC pool active/max.
-4. JVM flags (nếu cần) và container CPU/RAM budget.
-5. Health/readiness và request smoke test trên đúng node.
-6. Comparison giữa config revision dự kiến và actual runtime metadata.
+1. Startup logs confirming bound port and application readiness.
+2. JMX `Catalina:type=ThreadPool,*` or Executor MBeans confirming worker limits.
+3. JDBC pool active/max metrics.
+4. JVM flags (if needed) and container CPU/RAM budgets.
+5. Health/readiness and request smoke tests on the actual node.
+6. Comparing expected config revision against actual runtime metadata.
 
-**Đừng coi config file đang ở disk là bằng chứng cấu hình đã được áp dụng.**
+**Never treat a config file sitting on disk as proof that settings were applied.**
 
-## 47. Shared resources và quan sát capacity khi scale out
+## 47. Shared Resources and Capacity Planning When Scaling Out
 
-Mỗi embedded Tomcat process thường sở hữu một hoặc nhiều resources riêng. Ví dụ:
+Each embedded Tomcat process typically owns its own resources. For example:
 
 ```text
 3 pods × 12 JDBC connections/pod = 36 potential DB connections.
@@ -1212,256 +1212,255 @@ Rolling update maxSurge=1:
 4 pods × 12 = 48 connections at possible peak.
 
 8 application worker threads per pod × 4 pods
-= 32 worker threads total across replicas (nếu tất cả cùng cấu hình).
+= 32 worker threads total across replicas (if identically configured).
 ```
 
-Con số trên là *tiềm năng* theo limits, không phải số resources thực sự đang active. Không dùng pool max như một đại lượng trực tiếp dự đoán throughput.
+These figures represent *potential* limits, not actively utilized connections. Never use max pool size as a direct predictor of throughput.
 
-Cần tính thêm:
+Account additionally for:
 
-- Old/new replicas chạy song song.
-- Nhiều ApplicationContexts/Context versions trong cùng JVM.
-- Background jobs và extra JDBC pools.
-- Session cache và outbound client pools.
-- Database max connections còn dành cho migration/monitoring/ops.
-- Startup burst khi tất cả pods đồng thời mở connections.
+- Old and new replicas overlapping during rollouts.
+- Multiple `ApplicationContext`s/Context versions inside one JVM.
+- Background jobs and auxiliary JDBC pools.
+- Session caches and outbound client pools.
+- Database max connections reserved for migrations/monitoring/ops.
+- Startup bursts when pods simultaneously initialize pools.
 
-**Spring singleton là per ApplicationContext**, nên tăng replicas có thể tăng tổng connection/thread footprint. Vấn đề “dùng chung” trong một JVM không tự giải quyết budget khi scale out.
+**Spring singletons are per `ApplicationContext`**, so scaling replicas multiplies connection/thread footprints. "Sharing" inside one JVM does not solve cluster-wide budgets.
 
-## 48. Khi nào cần một resource thật sự chia sẻ giữa các node?
+## 48. When Do You Truly Need a Resource Shared Across Nodes?
 
-Nếu cần dùng chung **dữ liệu hoặc coordination** qua nhiều embedded Tomcat instances, thường phải dùng một dịch vụ ngoài JVM:
+Sharing **data or coordination** across multiple embedded Tomcat instances usually requires an out-of-JVM service:
 
-| Nhu cầu | Hướng tiếp cận điển hình |
+| Need | Typical approach |
 |---|---|
-| Session state nhất quán qua nodes | Stateless token hoặc external session store/replication phù hợp |
-| Dữ liệu nghiệp vụ | Database/shared durable store |
-| Cache chung | Redis/distributed cache với TTL/consistency policy |
+| Consistent session state across nodes | Stateless tokens or external session store/replication |
+| Business data | Database/shared durable store |
+| Shared cache | Redis/distributed cache with TTL/consistency policy |
 | File uploads | Object storage/shared file service |
-| Background jobs không chạy trùng | Durable broker/queue, leader election, distributed lock |
-| Distributed configuration | Config service/versioned deployment, có rollout |
-| Feature flags | Feature-flag service với audit/authorization |
-| Service coordination | Orchestrator/service discovery phù hợp |
+| Non-duplicate background jobs | Durable broker/queue, leader election, distributed lock |
+| Distributed configuration | Config service/versioned deployments with rollouts |
+| Feature flags | Feature-flag service with audit/authorization |
+| Service coordination | Orchestrator/service discovery |
 
-Không chia sẻ một Java `Connection` hoặc `ExecutorService` object qua network bằng serialization. Những đối tượng này thuộc một process và có lifecycle/network handles riêng.
+Never try sharing a Java `Connection` or `ExecutorService` object across the network via serialization. Those objects belong to a single process and hold local lifecycle/network handles.
 
-## 49. Quản lý quyền truy cập tài nguyên dùng chung
+## 49. Managing Access Control on Shared Resources
 
-Một pool hoặc client singleton được dùng bởi nhiều thành phần phải có ranh giới quyền:
+A singleton pool or client shared by multiple components needs clear access boundaries:
 
-- Nhiều tenants dùng cùng DataSource: tenant filtering/schema selection và connection state reset phải được kiểm chứng.
-- HTTP client shared: không dùng mutable global header chứa token của một user.
-- Cache shared: key namespace không để user A đọc dữ liệu của B.
-- Executor shared: quota/bulkhead để một job không chiếm hết thread/queue.
-- JNDI Global Resource: mỗi Context được cấp `ResourceLink` có thể ảnh hưởng một pool chung; cần kiểm soát ACL/quota.
-- Management/Actuator/JMX: chỉ cấp quyền đọc metrics cho hệ giám sát, tránh expose operations quản trị qua Internet.
+- Multiple tenants sharing a `DataSource`: tenant filtering/schema selection and connection state resets must be verified.
+- Shared HTTP client: never put one user's auth token into mutable global headers.
+- Shared cache: namespace keys so user A never reads user B's entries.
+- Shared Executor: quotas/bulkheads so one job cannot starve all threads/queues.
+- JNDI Global Resource: every Context given a `ResourceLink` shares one pool; enforce ACLs/quotas.
+- Management/Actuator/JMX: grant read-only metrics access to monitoring systems; never expose admin operations to the Internet.
 
-**Resource sharing không chỉ là kỹ thuật performance** mà còn là quyết định isolation/security. Khi nhiều nhóm nghiệp vụ có SLA khác nhau, tách pool/Executor theo use case có thể an toàn hơn một global pool rất lớn.
+**Resource sharing is not only a performance technique**—it is also an isolation and security decision. When business domains have differing SLAs, separate pools/Executors per use case can be safer than one huge global pool.
 
-## 50. Chẩn đoán lỗi cấu hình theo từng lớp
+## 50. Layer-by-Layer Configuration Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Nơi kiểm tra |
+| Symptom | Possible cause | Where to check |
 |---|---|---|
-| `BindException: Address already in use` | Port bị chiếm, nhiều embedded instances cùng cổng | OS listeners, `server.port`, embedded bootstrap |
-| Tomcat lắng nghe sai địa chỉ | Default bind/override env khác dự kiến | Effective Connector address và network namespace |
-| `server.tomcat.threads.max` không có hiệu lực | Customizer override, sai Boot version hoặc shared Executor | Property source, factory customizers, JMX |
-| Boot `java -jar` không nhận `CATALINA_OPTS` | Entry point không xử lý biến của external Tomcat | JVM process args/entrypoint |
-| `NameNotFoundException` với `jdbc/...` | JNDI naming chưa bật, resource/link chưa tạo | `enableNaming()`, Context naming resources |
-| `ClassNotFoundException` của JDBC driver | Factory/classloader không thấy driver | Executable artifact packaging, dependency tree từ build review |
-| Có hai pools cho một DB | Auto-config + manual bean/JNDI | Bean graph, MBeans, DB connection counts |
-| DB connections tăng mỗi request | Tạo DataSource theo request | Constructor/DI scope, pool lifecycle |
-| Sau shutdown thread vẫn chạy | Executor/scheduler/HTTP client không close | `@PreDestroy`, thread dump, process lifecycle |
-| Reload WAR/test liên tiếp làm heap/Metaspace tăng | Static/ThreadLocal/classloader/resource leak | Retained references, thread and class count |
-| File cấu hình trên volume đã đổi, app không đổi | App không có reload mechanism | Config source/update policy, restart |
-| DB secret đã rotate nhưng kết nối mới lỗi | Pool vẫn dùng credential cũ | Secret revision, pool rebuild/reconnect |
-| Liveness xanh nhưng readiness fail | Startup dependency chưa sẵn, app không nhận traffic | Readiness state, DB/cache, deployment |
-| Một service dùng hết shared Executor | Queue không giới hạn hoặc thiếu bulkhead | Active/queue/reject metrics |
-| TLS redirect về HTTP | Forwarded headers không được xử lý đúng | Trusted proxy, scheme/host/cookie config |
-| Một pod nhận nhiều WebSocket hơn node khác | Connection affinity và long-lived sockets | Per-node connection/session metrics |
-| `OutOfMemoryError` sau tăng pool/threads | Native/heap footprint vượt limit | JVM/cgroup memory, thread/direct buffer metrics |
-| Startup thất bại do property sai | Validation fail-fast hoạt động như dự kiến | Sanitized config key/error, deployment revisions |
+| `BindException: Address already in use` | Port occupied, multiple embedded instances on same port | OS listeners, `server.port`, embedded bootstrap |
+| Tomcat listens on wrong address | Unexpected default bind or env override | Effective Connector address and network namespace |
+| `server.tomcat.threads.max` has no effect | Customizer override, wrong Boot version, or shared Executor | Property sources, factory customizers, JMX |
+| Boot `java -jar` ignores `CATALINA_OPTS` | Entrypoint does not read external Tomcat env vars | JVM process args/entrypoint |
+| `NameNotFoundException` on `jdbc/...` | JNDI naming disabled, resource/link missing | `enableNaming()`, Context naming resources |
+| `ClassNotFoundException` for JDBC driver | Factory/classloader cannot see driver | Executable packaging, dependency tree from build |
+| Two pools exist for one DB | Auto-config + manual bean/JNDI | Bean graph, MBeans, DB connection counts |
+| DB connections grow per request | `DataSource` created per request | Constructor/DI scope, pool lifecycle |
+| Threads remain alive after shutdown | Executor/scheduler/HTTP client not closed | `@PreDestroy`, thread dump, process lifecycle |
+| Repeated WAR/test reloads grow heap/Metaspace | Static/`ThreadLocal`/classloader/resource leak | Retained references, thread and class counts |
+| Volume config file changed, app unchanged | App lacks reload mechanism | Config source/update policy, restart |
+| DB secret rotated yet new connections fail | Pool still holds old credentials | Secret revision, pool rebuild/reconnect |
+| Liveness green yet readiness fails | Startup dependency unready, app rejects traffic | Readiness state, DB/cache, deployment |
+| One service starves shared Executor | Unbounded queue or missing bulkhead | Active/queue/reject metrics |
+| TLS redirects to HTTP | Forwarded headers mishandled | Trusted proxies, scheme/host/cookie config |
+| One pod holds more WebSockets than peers | Connection affinity and long-lived sockets | Per-node connection/session metrics |
+| `OutOfMemoryError` after raising pool/threads | Native/heap footprint exceeds limit | JVM/cgroup memory, thread/direct buffer metrics |
+| Startup fails on bad property | Fail-fast validation working as designed | Sanitized config key/error, deployment revisions |
 
-Khi troubleshooting, xác định **config source → effective value → owner/component → lifecycle → observed behavior**. Không đổi đồng thời vài settings rồi quy nguyên nhân cho một flag.
+When troubleshooting, trace **config source → effective value → owner/component → lifecycle → observed behavior**. Never tweak multiple settings simultaneously and guess which flag mattered.
 
-## 51. Những sai lầm phổ biến trong embedded Tomcat
+## 51. Common Mistakes in Embedded Tomcat
 
-1. **Tạo hai Tomcat instances**: Spring Boot đã sở hữu server, code lại tự `new Tomcat()`.
-2. **Cho mỗi Servlet một DataSource pool**: làm tăng DB connections và khó đóng.
-3. **Dùng static fields cho resource vô hạn**: classloader/test lifecycle leak.
-4. **Đóng một shared pool từ request**: tất cả requests khác lỗi borrow.
-5. **Quên `Connection.close()`** vì tưởng pool tự thu hồi ngay.
-6. **Nhầm Tomcat Connector Executor với app `@Async` Executor**.
-7. **Đặt `maxThreads` quá lớn** rồi không tính JDBC/DB capacity.
-8. **Assume JNDI đã bật** trong raw embedded Tomcat.
-9. **Assume file ConfigMap thay đổi thì JVM tự reload**.
-10. **Dùng `CATALINA_OPTS` như với external Tomcat** cho mọi executable JAR.
-11. **Nhận secrets trong CLI** và log lại `VM.command_line`.
-12. **Phơi `/actuator/env` hoặc JMX RMI trên public network**.
-13. **Không drain/close khi SIGTERM** và để connection pool leak qua shutdown.
-14. **Thử trong IDE thành công, packaged executable JAR thất bại** do classloader/dependency.
-15. **Coi singleton per JVM là singleton toàn cluster**, khiến scheduled jobs chạy trùng.
+1. **Creating two Tomcat instances**: Spring Boot already owns the server while code calls `new Tomcat()`.
+2. **Giving every Servlet its own `DataSource` pool**: balloons DB connections and complicates closing.
+3. **Using unbounded static fields for resources**: leaks classloaders and test state.
+4. **Closing a shared pool from a request**: breaks borrowing for all concurrent requests.
+5. **Forgetting `Connection.close()`** assuming the pool reclaims it immediately.
+6. **Confusing Tomcat's Connector Executor with app `@Async` Executors**.
+7. **Setting `maxThreads` too high** without budgeting JDBC/DB capacity.
+8. **Assuming JNDI is enabled** in raw embedded Tomcat.
+9. **Assuming updating a `ConfigMap` automatically reloads the JVM**.
+10. **Using `CATALINA_OPTS` like standalone Tomcat** for every executable JAR.
+11. **Passing secrets via CLI flags** and logging `VM.command_line`.
+12. **Exposing `/actuator/env` or JMX RMI publicly**.
+13. **Skipping drain/close on `SIGTERM`** and leaking pools across shutdown.
+14. **Passing in the IDE, failing in the packaged executable JAR** due to classloader/dependency layout.
+15. **Treating per-JVM singletons as cluster singletons**, running scheduled jobs repeatedly.
 
-Đa số vấn đề có thể tránh bằng ba nguyên tắc: **một owner**, **một nguồn cấu hình có precedence rõ**, **một vòng đời cleanup có kiểm chứng**.
+Most issues are avoided by three principles: **one owner**, **one config source with clear precedence**, and **one verified cleanup lifecycle**.
 
-## 52. Lab 1: truyền environment vào raw embedded Tomcat
+## 52. Lab 1: Passing Environment Variables into Raw Embedded Tomcat
 
-**Môi trường:** JDK 17, Tomcat 10.1-compatible embed dependencies, máy staging/lab có quyền sử dụng; không dùng production secrets.
+**Environment:** JDK 17, Tomcat 10.1-compatible embed dependencies, permitted staging/lab host; no production secrets.
 
-1. Tạo `HttpSettings` và `SettingsLoader` như các ví dụ trên.
-2. Tạo `Tomcat` với `baseDir`/`docBase` riêng cho lab.
-3. Đọc `HTTP_PORT`, `HTTP_MAX_THREADS`, `HTTP_MAX_CONNECTIONS` và validate.
-4. Áp tham số trước `tomcat.start()`, đăng ký `/orders/health`.
-5. Chạy trên loopback và gửi HTTP GET để xác nhận.
-6. Kiểm tra port OS và ThreadPool MBean/effective settings.
-7. Đổi `HTTP_PORT` rồi **restart process**; xác nhận listener đổi đúng.
-8. Thử giá trị port invalid và xác nhận startup fail-fast rõ ràng.
-9. Thử cổng đã bị chiếm để thấy `BindException` và cách cleanup.
-10. Dừng Tomcat, kiểm tra thread/port/temp dirs đã được đóng/dọn.
+1. Create `HttpSettings` and `SettingsLoader` as in the examples above.
+2. Create `Tomcat` with dedicated lab `baseDir`/`docBase`.
+3. Read and validate `HTTP_PORT`, `HTTP_MAX_THREADS`, and `HTTP_MAX_CONNECTIONS`.
+4. Apply parameters before `tomcat.start()` and register `/orders/health`.
+5. Run on loopback and send an HTTP GET to confirm.
+6. Inspect the OS port and `ThreadPool` MBean/effective settings.
+7. Change `HTTP_PORT` and **restart the process**; confirm the listener changes accordingly.
+8. Pass an invalid port value and confirm startup fails fast clearly.
+9. Test an already-occupied port to observe `BindException` and cleanup.
+10. Stop Tomcat and verify threads/ports/temp directories are closed/cleaned.
 
-Kết quả mong muốn: hiểu **config đi từ nguồn → validation → Connector → runtime**, và startup-only settings không tự đổi khi biến môi trường thay đổi bên ngoài.
+Expected outcome: understand **config flowing from source → validation → Connector → runtime**, and that startup-only settings do not change dynamically when environment variables change externally.
 
-## 53. Lab 2: Spring Boot properties và customizer
+## 53. Lab 2: Spring Boot Properties and Customizers
 
-1. Chuẩn bị một Spring Boot Servlet app dùng embedded Tomcat.
-2. Khai báo `server.port` và `server.tomcat.threads.max` trong YAML staging.
-3. Chạy app và ghi startup log/ThreadPool MBean.
-4. Override `SERVER_PORT` bằng env hoặc CLI theo property source được hỗ trợ.
-5. Dùng `WebServerFactoryCustomizer` cho một property như `maxKeepAliveRequests` mà dự án cần thử.
-6. Xác minh callback chạy và thuộc tính hiệu lực tại runtime.
-7. Thử tạo hai nguồn giá trị khác nhau cho một setting, quan sát precedence/override.
-8. Di chuyển về **một nguồn duy nhất** và ghi convention.
-9. Bật graceful shutdown trên staging, thử dừng khi có request ngắn.
-10. Kiểm tra không còn listening socket/worker thread sau application close.
+1. Prepare a Spring Boot Servlet app using embedded Tomcat.
+2. Configure `server.port` and `server.tomcat.threads.max` in staging YAML.
+3. Run the app and capture startup logs/`ThreadPool` MBean.
+4. Override `SERVER_PORT` via env or CLI per supported property source.
+5. Use `WebServerFactoryCustomizer` for a property like `maxKeepAliveRequests` needed by your test.
+6. Verify the callback runs and the property takes effect at runtime.
+7. Intentionally supply two differing values across sources for one setting and observe precedence/overrides.
+8. Consolidate back to **a single source of truth** and document the convention.
+9. Enable graceful shutdown in staging and stop while handling a brief request.
+10. Confirm no listening sockets or worker threads remain after application close.
 
-Không cố áp customizer cho mọi property nếu Spring Boot đã cung cấp property chuẩn và được xác minh.
+Avoid writing customizers for settings where Spring Boot already provides verified standard properties.
 
-## 54. Lab 3: một DataSource, nhiều services, một owner
+## 54. Lab 3: One DataSource, Multiple Services, One Owner
 
-1. Dựng database test với account quyền tối thiểu.
-2. Cấu hình **một** Hikari DataSource bean hoặc một `DataSourceOwner` trong app raw.
-3. Tạo hai services/repositories cùng nhận **một** DataSource qua constructor.
-4. Tại mỗi request, borrow `Connection` bằng try-with-resources.
-5. Quan sát active/idle/total DB connections khi tăng tải vừa phải.
-6. Cố tình thử tạo pool per request **chỉ trong lab giới hạn thời gian/connections**, xem chi phí và số pool instances.
-7. Sửa lại một owner và kiểm tra connection count không tăng theo số request.
-8. Dừng app, xác minh pool và background threads cleanup.
-9. Khởi động lại, xác nhận không trùng pool cũ.
-10. Đo lại trong một môi trường giả lập nhiều replicas để thấy tổng connection budget.
+1. Provision a test database with a least-privilege account.
+2. Configure **one** Hikari `DataSource` bean or one `DataSourceOwner` in a raw app.
+3. Create two services/repositories receiving that **same** `DataSource` via constructor.
+4. On each request, borrow a `Connection` using try-with-resources.
+5. Observe active/idle/total DB connections under moderate load.
+6. Intentionally test creating a pool per request **only inside a strictly bounded lab** to observe overhead and pool counts.
+7. Restore single ownership and verify connection counts no longer grow with request count.
+8. Stop the app and verify pool and background threads clean up.
+9. Restart and verify no duplicate old pool exists.
+10. Re-measure in a simulated multi-replica setup to observe total connection budgets.
 
-Không dùng database production hoặc tạo connection storm không có ngưỡng dừng.
+Never use a production database or trigger unbounded connection storms.
 
-## 55. Lab 4: phân biệt JNDI resource và Spring bean
+## 55. Lab 4: Distinguishing JNDI Resources and Spring Beans
 
-1. Chuẩn bị raw embedded Tomcat với naming được bật trước `start()`.
-2. Đăng ký Context-level `jdbc/Orders` với factory và JDBC driver khả dụng.
-3. Lookup bằng `java:comp/env/jdbc/Orders` và chạy `SELECT 1` trên DB test.
-4. Quan sát resource lifetime, factory class và connection pool metrics.
-5. Trong một Spring Boot app riêng, cấu hình DataSource do Spring quản lý và inject vào hai services.
-6. So sánh startup, secret management, dependency packaging và shutdown semantics.
-7. **Không** đồng thời bật thêm Hikari pool và JNDI pool trên cùng app nếu không chủ đích.
-8. Thử shutdown/restart từng app, xác nhận owner đóng resource.
-9. Ghi lại tên property đúng theo pool implementation và số pool instances.
-10. Chọn mô hình phù hợp mục tiêu vận hành thay vì chọn vì thói quen.
+1. Prepare raw embedded Tomcat with naming enabled before `start()`.
+2. Register Context-level `jdbc/Orders` with an available factory and JDBC driver.
+3. Look up `java:comp/env/jdbc/Orders` and run `SELECT 1` on a test DB.
+4. Observe resource lifetime, factory class, and connection pool metrics.
+5. In a separate Spring Boot app, configure a Spring-managed `DataSource` and inject it into two services.
+6. Compare startup, secret management, dependency packaging, and shutdown semantics.
+7. **Do not** run both a Hikari pool and a JNDI pool in the same app unless intentionally testing that setup.
+8. Stop/restart each app and confirm the owner closes the resource.
+9. Record exact property names for each pool implementation and pool counts.
+10. Pick the model fitting operational goals rather than habit.
 
-Cần kiểm tra Tomcat/JNDI factory API theo phiên bản; mục tiêu lab là hiểu scope và ownership, không ép mọi môi trường phải dùng JNDI.
+Check Tomcat/JNDI factory APIs for your version; the lab goal is understanding scope and ownership, not forcing every environment onto JNDI.
 
-## 56. Lab 5: config reload và vòng đời tài nguyên
+## 56. Lab 5: Config Reload and Resource Lifecycles
 
-1. Dựng ứng dụng staging có immutable boot settings cho Connector và `RatePolicyHolder` cho một business threshold.
-2. Ghi config revision/port/rate limit hiện hành (không có secret).
-3. Update RatePolicy qua một kênh nội bộ có xác thực và version; quan sát request mới dùng snapshot mới.
-4. Đổi file chứa `server.port` trên disk **mà không restart**, xác nhận Tomcat không tự đổi port chỉ vì file đã sửa.
-5. Rolling restart để áp Connector setting mới.
-6. Kiểm tra in-flight requests, LB drain và graceful shutdown.
-7. Thử request tới backend không ready và xác minh proxy không tiếp tục route.
-8. Kiểm tra scheduler/Executor/DataSource được đóng đúng owner.
-9. Dùng metrics/ThreadCount/DB connections để phát hiện tài nguyên còn sót.
-10. Rollback revision và ghi lại các bước an toàn.
+1. Set up a staging app with immutable boot settings for Connector and `RatePolicyHolder` for a business threshold.
+2. Log current config revision/port/rate limit (without secrets).
+3. Update `RatePolicy` through an authenticated, versioned internal channel; observe new requests using the new snapshot.
+4. Edit the file containing `server.port` on disk **without restarting**; confirm Tomcat does not change ports merely from the disk edit.
+5. Perform a rolling restart to apply the new Connector setting.
+6. Verify in-flight requests, LB draining, and graceful shutdown.
+7. Send requests to a non-ready backend and verify the proxy stops routing to it.
+8. Confirm schedulers/Executors/`DataSource` close under their rightful owners.
+9. Use metrics/ThreadCount/DB connections to spot leftover resources.
+10. Roll back the revision and document the safe procedure.
 
-Thực hiện trên staging, không expose endpoint thay đổi config ra Internet.
+Run in staging; never expose config-mutation endpoints to the Internet.
 
-## 57. Quy trình rollout production
+## 57. Production Rollout Procedure
 
-1. **Inventory:** xác định raw Tomcat hay Spring Boot, Tomcat/JDK/framework versions, packaging và owner.
-2. **Config contract:** liệt kê keys, types, default, precedence, validation, sensitivity và cần restart hay không.
-3. **Resource inventory:** DataSource, JNDI, Executor, scheduler, HTTP client, caches, listeners và scope từng resource.
-4. **Capacity budget:** tính worker/queue/connection/buffer max, bộ nhớ native, DB connection totals ở mọi replicas.
-5. **Security:** secret source, TLS/trust, network bind, forwarded headers, management endpoint ACL.
-6. **Staging:** boot smoke, invalid config fail-fast, integration DB, JNDI naming nếu dùng, shutdown/drain.
-7. **Packaging check:** chạy đúng executable JAR/container image sẽ deploy, không chỉ IDE.
-8. **Canary:** rollout một instance, xác minh effective port/Connector, pools, metrics, readiness và error rate.
-9. **Gradual rollout:** theo node/pod, tính cả maxSurge/old+new pool overlap.
-10. **Graceful shutdown:** ngừng route, xử lý requests đang chạy, đóng resources đúng lifecycle.
-11. **Observe:** so trước/sau throughput, p95/p99, JMX, JDBC waits, heap/thread/FD, restart errors.
-12. **Rollback:** giữ cấu hình, image, secret revision và schema compatibility; quay về trạng thái ổn định nếu SLO xấu.
-13. **Postmortem/learning:** cập nhật config ownership và runbook khi tìm thấy drift hoặc leak.
+1. **Inventory:** identify raw Tomcat vs. Spring Boot, Tomcat/JDK/framework versions, packaging, and owners.
+2. **Config contract:** list keys, types, defaults, precedence, validation, sensitivity, and whether restart is needed.
+3. **Resource inventory:** `DataSource`, JNDI, Executor, schedulers, HTTP clients, caches, listeners, and scope of each.
+4. **Capacity budget:** compute worker/queue/connection/buffer maxima, native memory, and cluster-wide DB connection totals.
+5. **Security:** secret sources, TLS/trust, network binding, forwarded headers, management endpoint ACLs.
+6. **Staging:** boot smoke tests, fail-fast on invalid config, DB integration, JNDI naming if used, shutdown/drain.
+7. **Packaging check:** run the exact executable JAR/container image being deployed, not only the IDE.
+8. **Canary:** deploy one instance, verify effective port/Connector, pools, metrics, readiness, and error rates.
+9. **Gradual rollout:** across nodes/pods, accounting for `maxSurge`/old+new pool overlap.
+10. **Graceful shutdown:** stop routing, finish active requests, close resources per lifecycle.
+11. **Observe:** compare before/after throughput, p95/p99, JMX, JDBC waits, heap/threads/FDs, restart errors.
+12. **Rollback:** retain compatible configs, images, secret revisions, and schema compatibility; revert if SLOs degrade.
+13. **Postmortem/learning:** update config ownership and runbooks whenever drift or leaks appear.
 
-Thay đổi `server.port`, JVM flags hoặc Connector protocol thường cần tạo lại runtime/rolling restart; không dùng hot reload tùy tiện cho các thành phần chưa hỗ trợ.
+Changing `server.port`, JVM flags, or Connector protocols generally requires runtime recreation/rolling restarts; avoid ad-hoc hot reloads for unsupported components.
 
-## 58. Checklist production
+## 58. Production Checklist
 
-- [ ] Biết chính xác ai khởi tạo embedded Tomcat: raw `Tomcat` hay Spring Boot.
-- [ ] Có một contract cấu hình rõ sources, precedence, default và validation.
-- [ ] Dữ liệu cấu hình được parse một lần thành typed/immutable settings khi thích hợp.
-- [ ] Không đọc environment/file trên từng HTTP request cho startup config.
-- [ ] Mỗi Connector/Context setting có một owner, không bị customizer ghi đè bất ngờ.
-- [ ] Biết JVM flags trong executable JAR/container entrypoint, không mặc định `CATALINA_OPTS` có hiệu lực.
-- [ ] Config startup áp trước Tomcat `start()`; có kiểm tra effective values.
-- [ ] `baseDir`/`docBase`/temp/log paths có quyền, dung lượng và cleanup đúng.
-- [ ] `maxThreads`/Executor/`maxConnections`/`acceptCount` được chọn theo capacity thực và SLO.
-- [ ] DataSource/HTTP client/Executor có **một owner** theo ApplicationContext/Context/server scope.
-- [ ] `Connection` được trả qua try-with-resources; không share một lease giữa requests.
-- [ ] Application-owned pool/Executor/scheduler/client được đóng khi shutdown.
-- [ ] Không tạo pool hay thread scheduler mới theo mỗi Servlet/request.
-- [ ] Spring singleton không bị nhầm là global singleton trên nhiều replicas.
-- [ ] `ServletContext` attributes chỉ được dùng cho đúng phạm vi Context.
-- [ ] Nếu dùng JNDI, naming được bật và resource/factory/JDBC driver đúng classloader.
-- [ ] Không vô tình tạo hai pools độc lập cho cùng DB vì vừa có Spring vừa có JNDI.
-- [ ] GlobalNamingResources/ResourceLink có đánh giá shared quota và noisy-neighbor.
-- [ ] Resources dùng chung được thiết kế concurrency-safe, tránh mutable per-user state.
-- [ ] Scheduled jobs không chạy trùng khi scale out nếu nghiệp vụ không cho phép.
-- [ ] Secrets không ở Git/log/heap dumps không kiểm soát; có rotation plan.
-- [ ] Forwarded headers chỉ được chấp nhận từ proxy đáng tin, TLS/cookies đúng scheme.
-- [ ] ConfigMap/Secret reload semantics được hiểu rõ; rollout thay vì tự giả định hot reload.
-- [ ] Có readiness/liveness và graceful drain cho các requests đang xử lý.
-- [ ] JMX/Actuator/metrics endpoints không public hoặc có authentication/ACL phù hợp.
-- [ ] Có per-node labels về config revision/build và metrics pool/threads/connection/errors.
-- [ ] CI/staging test trên **đúng packaged artifact** và có shutdown/resource cleanup checks.
-- [ ] Có canary, rollback và chiến lược migration tương thích khi đổi datasource/schema.
+- [ ] Know exactly who initializes embedded Tomcat: raw `Tomcat` or Spring Boot.
+- [ ] Clear configuration contract covering sources, precedence, defaults, and validation.
+- [ ] Configuration parsed once into typed/immutable settings where appropriate.
+- [ ] Startup config never read from env/files per HTTP request.
+- [ ] Every Connector/Context setting has a single owner, never silently overridden by a customizer.
+- [ ] JVM flags set in executable JAR/container entrypoint rather than relying on `CATALINA_OPTS`.
+- [ ] Startup configs applied before Tomcat `start()`; effective values verified.
+- [ ] `baseDir`/`docBase`/temp/log paths have proper permissions, capacity, and cleanup.
+- [ ] `maxThreads`/Executor/`maxConnections`/`acceptCount` sized to real capacity and SLOs.
+- [ ] `DataSource`/HTTP client/Executor each have **one owner** scoped to `ApplicationContext`/Context/server.
+- [ ] `Connection` leases returned via try-with-resources; never shared across requests.
+- [ ] Application-owned pools/Executors/schedulers/clients closed on shutdown.
+- [ ] Never create pools or thread schedulers per Servlet/request.
+- [ ] Spring singletons not mistaken for global cluster singletons across replicas.
+- [ ] `ServletContext` attributes used strictly within Context scope.
+- [ ] When using JNDI, naming enabled and resource/factory/JDBC driver in the proper classloader.
+- [ ] No accidental duplicate DB pools from running Spring + JNDI together.
+- [ ] `GlobalNamingResources`/`ResourceLink` evaluated for shared quotas and noisy-neighbor risk.
+- [ ] Shared resources built concurrency-safe without mutable per-user state.
+- [ ] Scheduled jobs prevented from running concurrently across replicas when disallowed.
+- [ ] Secrets kept out of Git/logs/unprotected heap dumps; rotation plan tested.
+- [ ] Forwarded headers trusted only from trusted proxies; TLS/cookies match scheme.
+- [ ] `ConfigMap`/Secret reload semantics understood; rollouts used instead of assuming hot reload.
+- [ ] Readiness/liveness and graceful drain for in-flight requests implemented.
+- [ ] JMX/Actuator/metrics endpoints non-public or protected by authentication/ACLs.
+- [ ] Per-node labels for config revision/build and metrics for pools/threads/connections/errors.
+- [ ] CI/staging tests run against the **actual packaged artifact** with shutdown/cleanup checks.
+- [ ] Canary, rollback, and backward-compatible migration strategies ready for datasource/schema changes.
 
-## 59. Câu hỏi tự kiểm tra
+## 59. Self-Check Questions
 
-1. Khác biệt lớn nhất về cấu hình và vòng đời giữa Tomcat embedded và external Tomcat là gì?
-2. Vì sao `CATALINA_OPTS` thường không tự có tác dụng với một Spring Boot executable JAR?
-3. Một setting như `server.port` cần được áp ở giai đoạn nào?
-4. Cấu hình immutable giúp tránh lỗi gì khi nhiều Servlet cùng dùng settings?
-5. Khi nào nên ưu tiên `server.tomcat.*` và khi nào cần `WebServerFactoryCustomizer`?
-6. Vì sao không nên tự tạo `new Tomcat()` trong một ứng dụng đã được Spring Boot tạo embedded server?
-7. `ServletContext` attribute khác Spring singleton và JVM static field ở scope nào?
-8. `javax.sql.DataSource` tại sao vẫn có `javax` dù Servlet namespace là `jakarta.servlet`?
-9. Khi nào raw embedded Tomcat cần `enableNaming()`?
-10. `ContextResource` và `ContextResourceLink` giải quyết vấn đề nào?
-11. Resource global cấp Server có tự chia sẻ cùng physical pool giữa mọi factory không?
-12. Vì sao không nên tạo `DataSource` trong constructor của từng request handler?
-13. `Connection.close()` và `HikariDataSource.close()` khác nhau thế nào?
-14. Một shared Executor có thể gây noisy-neighbor giữa các service tasks ra sao?
-15. Vì sao Tomcat Connector Executor không phải Spring `@Async` Executor?
-16. Spring `@Scheduled` singleton có đảm bảo một job duy nhất trên toàn cluster không?
-17. Những tài nguyên nào cần dọn trong shutdown để tránh classloader/thread leak?
-18. Vì sao thay ConfigMap có thể không làm JVM nhận config mới?
-19. Làm thế nào để reload một business policy atomic mà không phá Connector lifecycle?
-20. Khi DB password rotate, pool đang giữ connection cũ có cần bước gì?
-21. Những yếu tố nào quyết định nên dùng JNDI hay Spring-managed DataSource?
-22. Làm sao kiểm tra property hiệu lực thay vì chỉ đọc `application.yml`?
-23. Sau scale out 4 pods, mỗi pool max 12, cần dự trù tối đa bao nhiêu DB connections từ nhóm đó?
-24. Khi Tomcat dừng, vì sao phải drain requests trước khi đóng DataSource?
-25. Khi gặp `BindException`, `NameNotFoundException` và pool timeout, nên khoanh vùng ở những lớp nào?
+1. What is the biggest difference in configuration and lifecycle between embedded Tomcat and external Tomcat?
+2. Why does `CATALINA_OPTS` usually have no effect on a Spring Boot executable JAR?
+3. At which stage must a setting like `server.port` be applied?
+4. What bugs does immutable configuration prevent when multiple Servlets share settings?
+5. When should you prefer `server.tomcat.*` vs. `WebServerFactoryCustomizer`?
+6. Why should you never instantiate `new Tomcat()` in an app where Spring Boot already builds an embedded server?
+7. How do `ServletContext` attributes differ in scope from Spring singletons and JVM static fields?
+8. Why does `javax.sql.DataSource` keep `javax` even when the Servlet namespace is `jakarta.servlet`?
+9. When does raw embedded Tomcat require `enableNaming()`?
+10. What problems do `ContextResource` and `ContextResourceLink` solve?
+11. Does a Server-level global resource automatically share the same physical pool across every factory?
+12. Why should you never create a `DataSource` inside each request handler's constructor?
+13. How do `Connection.close()` and `HikariDataSource.close()` differ?
+14. How can a shared Executor cause noisy-neighbor issues across service tasks?
+15. Why is the Tomcat Connector Executor not the Spring `@Async` Executor?
+16. Does a Spring `@Scheduled` singleton guarantee a single job execution across the whole cluster?
+17. Which resources must be cleaned up during shutdown to avoid classloader/thread leaks?
+18. Why might updating a `ConfigMap` fail to update config in a running JVM?
+19. How do you reload a business policy atomically without disrupting Connector lifecycle?
+20. When rotating a DB password, what step may a pool holding old connections require?
+21. Which factors decide between JNDI vs. Spring-managed `DataSource`?
+22. How do you verify effective properties rather than just reading `application.yml`?
+23. Scaling out to 4 pods with max pool 12 each, how many potential DB connections must you budget for that group?
+24. When Tomcat stops, why must requests drain before closing the `DataSource`?
+25. When encountering `BindException`, `NameNotFoundException`, and pool timeouts, which layers do you inspect?
 
-## 60. Kết luận
+## 60. Conclusion
 
-Với **Tomcat nhúng**, ứng dụng hoặc framework không chỉ sở hữu business logic mà còn chịu trách nhiệm **đưa cấu hình vào servlet container và quản lý vòng đời các tài nguyên**. Cần thiết kế một luồng cấu hình có nguồn, precedence, validation và **effective values** rõ ràng; áp đúng property vào JVM, Connector, Context hoặc Spring beans theo lifecycle của từng loại. Trong raw embedded Tomcat, bootstrap code tạo và cấu hình `Tomcat`; trong Spring Boot, ưu tiên `server.*`, `@ConfigurationProperties` và customizer đúng phạm vi thay vì tạo thêm server.
+With **embedded Tomcat**, the application or framework owns not only business logic, but also **passing configuration into the servlet container and managing resource lifecycles**. You need a configuration flow with clear sources, precedence, validation, and **effective values**; apply each property to the JVM, Connector, Context, or Spring beans at its appropriate lifecycle phase. In raw embedded Tomcat, bootstrap code creates and configures `Tomcat`; in Spring Boot, prefer `server.*`, `@ConfigurationProperties`, and properly scoped customizers over spawning extra servers.
 
-Với tài nguyên dùng chung, nguyên tắc cốt lõi là **chia sẻ factory/pool khi thread-safe, nhưng mỗi request chỉ mượn lease của mình**. DataSource, Executor, HTTP client, scheduler, cache và JNDI resources phải có owner/cleanup rõ ràng; Spring singleton, `ServletContext`, global JNDI và process static **không tự là một shared resource xuyên cluster**. Secret rotation, hot reload, graceful drain và scale out đều cần được kiểm thử theo implementation/runtime thực, không giả định mọi file đổi là JVM tự cập nhật.
+For shared resources, the core principle is **sharing the thread-safe factory/pool while letting each request borrow its own lease**. `DataSource`, Executors, HTTP clients, schedulers, caches, and JNDI resources require clear owners and cleanup; Spring singletons, `ServletContext`, global JNDI, and process statics **are not cross-cluster shared resources**. Secret rotation, hot reload, graceful drain, and scale-out behavior must be verified against the real implementation/runtime rather than assuming disk edits automatically propagate to the JVM.
 
-Một embedded Tomcat vận hành tốt phải **khởi động từ config hợp lệ, chia sẻ đúng tài nguyên, giới hạn concurrency, giải phóng tài nguyên khi dừng và có khả năng giải thích trạng thái bằng metrics/logs**, nhờ đó tránh được cấu hình lệch, connection leak, double pool và shutdown bất ngờ trong production.
-
+A well-operated embedded Tomcat **boots from valid configuration, shares resources safely, bounds concurrency, releases resources on shutdown, and explains its state through metrics and logs**, avoiding config drift, connection leaks, duplicate pools, and unexpected shutdown failures in production.

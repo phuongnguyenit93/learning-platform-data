@@ -1,44 +1,44 @@
-# Cảnh báo hoặc lỗi ở bước xây dựng để kiểm tra quy tắc kiến trúc trong AOP
+# Build-Time Warnings or Errors to Enforce Architecture Rules in AOP
 
-Trong **Aspect-Oriented Programming (AOP – lập trình hướng khía cạnh)**, aspect không chỉ dùng advice để xử lý lời gọi ở runtime. Một số mô hình aspect kết hợp vào chương trình ở **compile-time hoặc post-compile weaving**, có khả năng kiểm tra những đặc điểm **cấu trúc mã và điểm nối tĩnh (static join point shadows)** ngay trong quá trình xây dựng. Khi một quy tắc kiến trúc bị vi phạm, công cụ có thể phát **warning** để người viết xem xét, hoặc **error** để từ chối tạo artifact.
+In **Aspect-Oriented Programming (AOP)**, aspects are not limited to using advice to handle runtime calls. Some aspect models integrate into the program during **compile-time or post-compile weaving**, enabling checks on **code structure and static join point shadows** right during the build process. When an architecture rule is violated, the tool can emit a **warning** for author review, or an **error** to refuse producing the artifact.
 
-Ví dụ, tổ chức phần mềm quy định **mã domain không được phụ thuộc trực tiếp vào implementation của tầng infrastructure**; hoặc một API legacy chỉ được sử dụng trong giai đoạn chuyển đổi. Thay vì chờ request thật chạy rồi quan sát log, một bộ kiểm tra ở bước build có thể phát hiện các **dependency type, chữ ký API, một số call site hoặc thay đổi cấu trúc type** theo khả năng phân tích của nó.
+For example, a software organization specifies that **domain code must not directly depend on infrastructure-layer implementations**; or that a legacy API is only allowed during a transition period. Instead of waiting for real requests to run and inspecting logs, a build-time checker can detect **type dependencies, API signatures, certain call sites, or type-structure changes** according to its analysis capabilities.
 
-Bài thuộc nhóm **Thay đổi cấu trúc**: khi aspect có khả năng **introduction/inter-type declaration**, nó có thể bổ sung interface, member hoặc quan hệ type. Quy tắc kiến trúc cần mô tả **cấu trúc mong muốn trước/sau thay đổi**, không chỉ tập phương thức được advice chặn. Trọng tâm bài là thiết kế rule, chọn severity, định vị lỗi, phối hợp với weaving, xây bộ kiểm thử và đưa kết quả vào CI.
+This lesson belongs to the **Structural Changes** group: when an aspect supports **introduction/inter-type declaration**, it can add interfaces, members, or type relationships. Architecture rules must describe the **desired structure before/after changes**, not merely the set of methods intercepted by advice. The lesson focuses on designing rules, choosing severities, locating errors, coordinating with weaving, building test suites, and integrating results into CI.
 
-**Phạm vi:** kiến thức AOP cơ bản và nâng cao **nói chung**. Không tồn tại một cú pháp warning/error hay loại static join point duy nhất cho mọi công cụ AOP. Ví dụ Java 17 ở dưới dùng **Java Compiler API và annotation processor** để minh họa rõ cách tạo diagnostic thật từ source; processor này **không phải một bytecode weaver**, nhưng là cơ chế bổ trợ hữu ích khi kiến trúc cần kiểm tra type-level structure vượt ngoài khả năng của một pointcut.
+**Scope:** **general** basic and advanced AOP knowledge. There is no single warning/error syntax or static join point kind across all AOP tools. The Java 17 example below uses the **Java Compiler API and an annotation processor** to clearly demonstrate generating real diagnostics from source; this processor is **not a bytecode weaver**, yet is a useful complementary mechanism when architecture needs type-level structure checks beyond a pointcut's capabilities.
 
-## 1. Nền tảng: cấu trúc chương trình và thời điểm kiểm tra
+## 1. Foundation: program structure and inspection timing
 
-- **Aspect:** tập hợp concern cắt ngang, pointcut/advice, đôi khi có khai báo thay đổi cấu trúc.
-- **Join point:** điểm chương trình có thể can thiệp; ví dụ method call, method execution nếu mô hình hỗ trợ.
-- **Pointcut:** điều kiện chọn tập join point; có phần xác định tĩnh và có phần phụ thuộc runtime.
-- **Advice:** hành vi before/after/around hoặc dạng khác chạy tại join point được chọn.
-- **Weaving:** kết hợp aspect vào source, compiled code, lúc load class hoặc qua proxy.
-- **Introduction/inter-type declaration:** đưa member, interface hoặc một quan hệ cấu trúc vào type qua một cơ chế AOP có hỗ trợ.
-- **Architecture invariant:** tính chất mà cấu trúc phần mềm phải bảo toàn, ví dụ chiều phụ thuộc giữa layer hoặc loại API được phép xuất hiện.
-- **Build diagnostic:** warning/error được phát bởi compiler, weaver, processor hoặc analyzer lúc xây dựng.
+- **Aspect:** a collection of crosscutting concerns, pointcuts/advice, and sometimes structural change declarations.
+- **Join point:** a program point where intervention is possible; e.g., method call or method execution if supported by the model.
+- **Pointcut:** condition selecting a set of join points; has statically determinable parts and runtime-dependent parts.
+- **Advice:** before/after/around or other behavior running at selected join points.
+- **Weaving:** integrating aspects into source, compiled code, at class loading, or via proxies.
+- **Introduction/inter-type declaration:** bringing members, interfaces, or structural relationships into a type via a supporting AOP mechanism.
+- **Architecture invariant:** a property that software structure must preserve, such as dependency direction between layers or allowed API types.
+- **Build diagnostic:** a warning/error emitted by a compiler, weaver, processor, or analyzer during the build.
 
-Với nhiều aspect, cần phân biệt:
-1. **Chọn điểm:** pointcut có thể chọn call site hoặc execution point nào.
-2. **Thay đổi cấu trúc:** introduction có thể tạo một member/type relation mới.
-3. **Kiểm chứng:** rule đọc source, type model, bytecode hoặc effective post-weave structure.
-4. **Thi hành:** advice runtime vẫn cần khi điều kiện chỉ xác định được lúc chạy.
+With multiple aspects, distinguish:
+1. **Point selection:** which call sites or execution points a pointcut can select.
+2. **Structural change:** which new members/type relations an introduction can create.
+3. **Verification:** rules reading source, type models, bytecode, or effective post-weave structure.
+4. **Enforcement:** runtime advice is still needed when conditions are only determinable at runtime.
 
-### 1.1 Static checking khác runtime advice
+### 1.1 Static checking differs from runtime advice
 
-| Tiêu chí | Cảnh báo/lỗi khi build | Advice runtime |
+| Criterion | Build-time warning/error | Runtime advice |
 | --- | --- | --- |
-| Khi nào | Phân tích source, type hoặc bytecode | Khi invocation thật xảy ra |
-| Có cần request? | Không | Có |
-| Bằng chứng | Type dependency, chữ ký, static call, artifact structure | Args, identity, target, context, control flow |
-| Kết quả | Diagnostic hoặc build failure | Log, đo đạc, trả kết quả hoặc exception |
-| Giới hạn | Không biết đủ giá trị động, reflection, implementation nạp muộn | Có thể bị bypass nếu lời gọi không qua interception boundary |
-| Chủ thể xử lý | Developer, build và CI | Caller, service, người vận hành |
+| When | Analyzing source, types, or bytecode | When actual invocations occur |
+| Requires a request? | No | Yes |
+| Evidence | Type dependencies, signatures, static calls, artifact structure | Args, identity, target, context, control flow |
+| Outcome | Diagnostic or build failure | Logs, metrics, returned result, or exception |
+| Limitations | Cannot fully know dynamic values, reflection, late-loaded implementations | Can be bypassed if calls skip the interception boundary |
+| Handled by | Developer, build, and CI | Caller, service, operators |
 
-Một lỗi kiến trúc tĩnh có thể được bắt trước khi chương trình chạy. Nhưng **PASS ở build không chứng minh mọi hành vi runtime được bảo vệ**. Ví dụ annotation “yêu cầu kiểm tra quyền” xuất hiện trong source không tự chứng minh người dùng thực sự có quyền khi một request chạy.
+A static architecture flaw can be caught before the program runs. However, **PASS at build time does not prove all runtime behavior is protected**. For example, an annotation "requires permission check" appearing in source does not prove the user actually has permission when a request runs.
 
-### 1.2 Các pha có thể xuất hiện quy tắc
+### 1.2 Phases where rules can appear
 
 ~~~text
 Source + architecture rules
@@ -61,65 +61,65 @@ Post-weave structural checks
 Tests -> Package / release
 ~~~
 
-Đây là **một pipeline khái niệm**. Không mặc định mọi công cụ thực hiện đúng thứ tự ấy: có hệ thống tích hợp weaving vào compiler, có hệ thống biến đổi binary sau compile hoặc chỉ runtime proxy. Một invariant nhắm tới **artifact sau weaving** cần được kiểm trên effective structure đúng pha; kiểm source trước introductions chưa đủ.
+This is a **conceptual pipeline**. Do not assume every tool executes in that exact order: some systems integrate weaving into the compiler, some transform binaries after compilation, or only use runtime proxies. An invariant targeting the **post-weave artifact** must be checked on the effective structure at the right phase; checking source before introductions is insufficient.
 
-## 2. Warning và error cần phản ánh chính sách
+## 2. Warnings and errors must reflect policy
 
-### 2.1 Warning – cần review nhưng không tự cấm artifact
+### 2.1 Warning – requires review without automatically blocking the artifact
 
-Warning hợp lý khi:
-- API legacy còn được phép nhưng đang trong lộ trình chuyển đổi.
-- Một type có dấu hiệu coupling hoặc naming convention đáng nghi.
-- Một method có metadata chưa đầy đủ, cần đánh giá thủ công.
-- Một call site có nguy cơ đi qua API cũ nhưng chưa chắc vi phạm.
-- Một structural introduction có thể tạo điểm cần review trong bản tiếp theo.
+Warnings make sense when:
+- A legacy API is still permitted yet on a migration path.
+- A type shows signs of coupling or suspicious naming conventions.
+- A method has incomplete metadata requiring manual evaluation.
+- A call site risks going through an old API without certainly violating policy.
+- A structural introduction may create points needing review in the next release.
 
-Warning tốt có **mã rule, location, chứng cứ và gợi ý sửa**; warning mơ hồ dễ bị lờ đi khi số lượng lớn.
+Good warnings carry a **rule ID, location, evidence, and remediation hint**; vague warnings are easily ignored when numerous.
 
-### 2.2 Error – cấm build khi bất biến bị phá
+### 2.2 Error – blocks build when an invariant is broken
 
-Error phù hợp khi policy đã có đủ bằng chứng:
-- Domain tuyên bố field phụ thuộc concrete infrastructure type bị cấm.
-- Public API để lộ một internal type bị cấm.
-- Một introduction tạo type/member không hợp lệ theo quy tắc của compiler/weaver.
-- Module dependency graph chứa cạnh hoặc cycle bị policy cấm.
-- Một static method-call join point từ vùng domain đến API bị cấm, nếu analyzer đủ khả năng xác định.
+Errors fit when policy has sufficient evidence:
+- Domain declares a field depending on a forbidden concrete infrastructure type.
+- Public API exposes a forbidden internal type.
+- An introduction creates an invalid type/member per compiler/weaver rules.
+- The module dependency graph contains an edge or cycle forbidden by policy.
+- A static method-call join point goes from domain to a forbidden API, if the analyzer can determine it.
 
-Cần phân biệt **lỗi cấu trúc thật** với một nghi vấn runtime không chứng minh được từ source. Nếu rule có false positive lớn, không tự động nâng nó thành error mà chưa định nghĩa chính sách ngoại lệ.
+Distinguish **real structural flaws** from runtime suspicions unprovable from source. If a rule has high false positives, do not automatically promote it to an error without defining an exception policy.
 
-### 2.3 Đưa warning thành error theo lộ trình
+### 2.3 Graduating warnings to errors on a roadmap
 
 ~~~text
 Discover baseline -> Warn -> Fix new violations -> Reduce debt -> Enforce error
 ~~~
 
-Lộ trình thực tế:
-1. Thu thập kết quả rule trên clean build để có baseline.
-2. Gỡ cảnh báo không chính xác, hoàn thiện matcher và tài liệu.
-3. Chặn hoặc yêu cầu review đối với vi phạm **mới**.
-4. Thu hẹp các ngoại lệ có owner và thời hạn.
-5. Nâng thành error khi một invariant đã đủ rõ và áp dụng đồng nhất.
+Practical roadmap:
+1. Collect rule output on a clean build to establish a baseline.
+2. Remove inaccurate warnings, refine matchers and documentation.
+3. Block or require review for **new** violations.
+4. Shrink existing exceptions with owners and expiration dates.
+5. Promote to error once an invariant is clear enough and consistently applied.
 
-**Warning-as-error** là chính sách riêng. Trình biên dịch Java có tùy chọn **-Werror** trong hoàn cảnh phù hợp để warning làm build fail; các analyzer/weaver khác có cơ chế riêng. Không giả định mọi warning tự động dừng build.
+**Warning-as-error** is a separate policy. The Java compiler has the **`-Werror`** option in appropriate circumstances to fail builds on warnings; other analyzers/weavers have their own mechanisms. Do not assume every warning stops the build automatically.
 
-## 3. Viết một architecture rule có thể kiểm chứng
+## 3. Writing a verifiable architecture rule
 
-Một rule nên có:
+A rule should have:
 
-| Thành phần | Ví dụ |
+| Component | Example |
 | --- | --- |
 | ID | ARC001 |
-| Mục tiêu | Domain không phụ thuộc concrete infrastructure |
-| Scope | Những type thuộc domain package |
-| Điều kiện | Field khai báo kiểu thuộc infrastructure package |
+| Goal | Domain must not depend on concrete infrastructure |
+| Scope | Types belonging to the domain package |
+| Condition | Field declared with a type belonging to the infrastructure package |
 | Severity | ERROR |
-| Vị trí | Field gây phụ thuộc |
-| Thông báo | domain depends on infrastructure |
-| Hướng sửa | Đảo dependency qua abstraction thích hợp |
-| Ngoại lệ | Có giới hạn, lý do và owner |
-| Test | Một fixture PASS, một fixture FAIL |
+| Location | The field causing the dependency |
+| Message | domain depends on infrastructure |
+| Remediation | Invert dependency through an appropriate abstraction |
+| Exceptions | Bounded, justified, with an owner |
+| Tests | One PASS fixture, one FAIL fixture |
 
-Ví dụ **pseudo-rule**, không phải một ngôn ngữ cấu hình chung:
+**Pseudo-rule** example, not a universal configuration language:
 
 ~~~text
 ARCH-RULE ARC001:
@@ -133,11 +133,11 @@ ARCH-RULE ARC002:
         WARNING "review and migrate legacy dependency"
 ~~~
 
-**Điều kiện phải hẹp và chính xác.** Hai rule trên chỉ kiểm **field type**. Chúng chưa chặn method call, constructor parameter, method return, generic type argument hoặc reflection. Không viết tài liệu “cấm mọi cách sử dụng infrastructure” khi implementation chỉ kiểm một dạng tham chiếu.
+**Conditions must be narrow and precise.** The two rules above only check **field types**. They do not block method calls, constructor parameters, method returns, generic type arguments, or reflection. Do not document "forbids all uses of infrastructure" when the implementation checks only one reference form.
 
-### 3.1 Rule call site phải quan sát đúng điểm gọi
+### 3.1 Call-site rules must observe the exact call point
 
-Giả sử source có:
+Suppose source has:
 
 ~~~text
 domain.OrderService.submit()
@@ -147,9 +147,9 @@ domain.OrderService.submit()
                               prohibited call edge
 ~~~
 
-Nếu invariant cấm **dependency từ caller domain sang callee infra**, một rule về **method call** có thể hữu ích. Chỉ chọn **method execution** của persist không đủ kết luận **caller thuộc layer nào**.
+If the invariant forbids **dependencies from a domain caller to an infra callee**, a rule on **method calls** can be useful. Selecting only **method execution** of `persist` is insufficient to determine **which layer the caller belongs to**.
 
-Một số ngôn ngữ AOP cho phép khai báo warning/error khi một **static pointcut** match call site có thể xác định tại build, ví dụ ý tưởng:
+Some AOP languages allow declaring warnings/errors when a **static pointcut** matches determinable call sites at build time, conceptually:
 
 ~~~text
 aspect ArchitectureGuard:
@@ -160,28 +160,28 @@ aspect ArchitectureGuard:
         declare WARNING "[ARC002] Legacy call requires review"
 ~~~
 
-**Đây là giả mã**, không phải cú pháp tương thích mọi trình biên dịch AOP. Static call matching phụ thuộc call-join-point semantics, owner type, symbol resolution, classpath và các quy tắc generated/bridge methods.
+**This is pseudocode**, not syntax compatible with every AOP compiler. Static call matching depends on call-join-point semantics, owner types, symbol resolution, classpath, and generated/bridge method rules.
 
-### 3.2 Rule type-level không nhất thiết là pointcut
+### 3.2 Type-level rules do not have to be pointcuts
 
-Muốn kiểm các yêu cầu như:
-- Một class phải implement đúng interface.
-- Public API không được expose implementation type.
-- Class thuộc package A không được khai báo field thuộc package B.
-- Một type không được có member bị trùng do introduction.
+To check requirements such as:
+- A class must implement the right interface.
+- Public APIs must not expose implementation types.
+- Classes in package A must not declare fields from package B.
+- A type must not have duplicate members caused by introduction.
 
-Ta có thể dùng **type checker, annotation processor, AST analyzer hoặc bytecode scanner** thay vì ép mọi thứ thành một pointcut. Architecture governance có thể là sự phối hợp nhiều loại công cụ, miễn chứng cứ và thời điểm chạy rõ ràng.
+We can use **type checkers, annotation processors, AST analyzers, or bytecode scanners** instead of forcing everything into a pointcut. Architecture governance can combine multiple tool types, as long as evidence and execution timing are clear.
 
-## 4. Ví dụ Java 17 có diagnostic thật khi biên dịch
+## 4. Java 17 example generating real compile-time diagnostics
 
-Chương trình **BuildArchitectureRulesDemo.java** chạy một compilation task trong bộ nhớ bằng **Java Compiler API**. Một **annotation processor** duyệt field của type demo.domain.OrderService và:
-- Cho phép field kiểu **demo.port.Store**.
-- Phát **ERROR ARC001** nếu field kiểu **demo.infra.***.
-- Phát **WARNING ARC002** nếu field kiểu **demo.legacy.***.
+The program **BuildArchitectureRulesDemo.java** runs an in-memory compilation task using the **Java Compiler API**. An **annotation processor** inspects fields of type `demo.domain.OrderService` and:
+- Permits fields of type **`demo.port.Store`**.
+- Emits **ERROR ARC001** if a field has type **`demo.infra.*`**.
+- Emits **WARNING ARC002** if a field has type **`demo.legacy.*`**.
 
-Ví dụ này **không là một Aspect compiler/weaver**; nó dạy cơ chế build-time diagnostics mà một hệ thống kiểm soát quy tắc kiến trúc có thể áp dụng bên cạnh AOP. Với rule kiểm **static call join point**, cần analyzer thích hợp hơn cho method body hoặc bytecode.
+This example is **not an Aspect compiler/weaver**; it teaches the build-time diagnostic mechanism an architecture rule enforcement system can apply alongside AOP. For rules checking **static call join points**, an analyzer better suited to method bodies or bytecode is needed.
 
-Lưu nguyên file sau với tên **BuildArchitectureRulesDemo.java**:
+Save the entire file below as **BuildArchitectureRulesDemo.java**:
 
 ~~~java
 import java.net.URI;
@@ -314,14 +314,14 @@ public class BuildArchitectureRulesDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17+**:
+Compile and run with **JDK 17+**:
 
 ~~~bash
 javac --release 17 BuildArchitectureRulesDemo.java
 java BuildArchitectureRulesDemo
 ~~~
 
-Output đã đối chiếu bằng việc biên dịch và chạy mã Java:
+Output verified by compiling and running the Java code:
 
 ~~~text
 CASE allowed
@@ -332,47 +332,47 @@ WARNING ARC002 review legacy dependency: demo.legacy.LegacyClient
 RESULT FAIL
 ~~~
 
-### 4.1 Vì sao allowed PASS?
+### 4.1 Why does `allowed` PASS?
 
-Type **demo.domain.OrderService** chỉ có field **demo.port.Store**. Đây là một abstraction được cho phép theo policy của ví dụ. Processor không phát diagnostic, nên compilation task thành công.
+Type **`demo.domain.OrderService`** only has field **`demo.port.Store`**. This is an allowed abstraction under the example's policy. The processor emits no diagnostics, so the compilation task succeeds.
 
-**Giới hạn:** việc phụ thuộc một interface không tự bảo đảm architecture hoàn hảo; nó chỉ **không vi phạm** các rule đã được định nghĩa.
+**Limitation:** depending on an interface does not guarantee perfect architecture; it merely **does not violate** the defined rules.
 
-### 4.2 Vì sao violation có cả error và warning?
+### 4.2 Why does `violation` have both an error and a warning?
 
-Hai field trong phiên bản vi phạm được kiểm bởi hai điều kiện:
-- Concrete dependency **demo.infra.SqlStore** → ERROR ARC001.
-- Legacy dependency **demo.legacy.LegacyClient** → WARNING ARC002.
+Both fields in the violating version are checked by two conditions:
+- Concrete dependency **`demo.infra.SqlStore`** -> ERROR ARC001.
+- Legacy dependency **`demo.legacy.LegacyClient`** -> WARNING ARC002.
 
-Một error khiến compilation task trả thất bại. Warning vẫn được thu nhận và hiển thị, không tự làm build fail khi không có error hoặc chính sách warning-as-error.
+An error causes the compilation task to return failure. The warning is still collected and displayed, and does not by itself fail the build without an error or warning-as-error policy.
 
-Diagnostic được sắp xếp khi hiển thị nhằm có **stdout xác định**. Bản thân builder/analyzer production nên định nghĩa một cách ghi kết quả có thể tái lập.
+Diagnostics are sorted when printed to yield **deterministic stdout**. A production builder/analyzer itself should define a reproducible output format.
 
-### 4.3 Vì sao dùng -proc:only?
+### 4.3 Why use `-proc:only`?
 
-Tùy chọn **-proc:only** chạy annotation processing mà không sinh artifact class output của một compilation thông thường. Trong demo, điều này phù hợp để phân biệt **bước kiểm tra** với **bước đóng gói**. Build production có thể đặt checker trong compiler thật hoặc một build step riêng; không bắt buộc dùng tùy chọn này cho mọi dự án.
+The **`-proc:only`** option runs annotation processing without generating class output artifacts of a normal compilation. In the demo, this is convenient to separate the **checking step** from the **packaging step**. Production builds can place checkers inside the real compiler or a separate build step; using this option is not mandatory for every project.
 
-### 4.4 Phạm vi giới hạn của processor
+### 4.4 Limited scope of the processor
 
-Processor này cố ý chỉ xét:
-- **Một type duy nhất**, đúng tên demo.domain.OrderService.
-- **Những field** được khai báo trên type.
-- **Chuỗi tên kiểu field** bắt đầu bằng demo.infra. hoặc demo.legacy.
+This processor intentionally inspects only:
+- **A single type**, named `demo.domain.OrderService`.
+- **Fields** declared on that type.
+- **Field type name strings** starting with `demo.infra.` or `demo.legacy.`.
 
-Nó **không** kiểm:
-- Constructor/method parameter hay return types.
-- Method calls trong thân hàm.
-- Generics với loại bị cấm nằm trong type arguments.
-- Import không được dùng, reflection, dynamic class loading.
-- Toàn bộ class thuộc domain package khác.
-- Type hierarchy sau một AOP structural introduction.
-- Runtime authorization, cache bypass hoặc async behavior.
+It **does not** check:
+- Constructor/method parameter or return types.
+- Method calls inside method bodies.
+- Generics with forbidden types inside type arguments.
+- Unused imports, reflection, dynamic class loading.
+- All other classes in the domain package.
+- Type hierarchy after an AOP structural introduction.
+- Runtime authorization, cache bypass, or async behavior.
 
-Bởi vậy **PASS của demo không phải chứng chỉ kiến trúc toàn ứng dụng**. Một analyzer production phải duyệt đầy đủ các kinds đã cam kết và kiểm đúng representation.
+Therefore, **PASS in the demo is not an application-wide architecture certificate**. A production analyzer must traverse all committed element kinds and inspect the right representations.
 
-## 5. Cảnh báo/lỗi khi structural introductions thay đổi type
+## 5. Warnings/errors when structural introductions alter types
 
-Một ngôn ngữ AOP có thể **thêm interface hoặc method** vào type thông qua introduction. Ví dụ khái niệm:
+An AOP language can **add interfaces or methods** to types via introductions. Conceptual example:
 
 ~~~text
 Before weaving:
@@ -387,106 +387,106 @@ After weaving:
   Ledger has auditKey()
 ~~~
 
-Cần xác định quy tắc:
-1. Có cho phép một aspect thay public API của Ledger không?
-2. Nếu Ledger đã có method auditKey với chữ ký không tương thích, compiler báo gì?
-3. Type được giới thiệu có thuộc đúng architectural layer không?
-4. Member mới có tạo direct dependency từ domain sang infra không?
-5. Rule kiểm **source trước weave** hay **effective structure sau weave**?
-6. Pointcut khác có chọn member mới không, và có tạo recursion/advice overlap không?
+Rules must be defined:
+1. Is an aspect allowed to alter `Ledger`'s public API?
+2. If `Ledger` already has an `auditKey` method with an incompatible signature, what does the compiler report?
+3. Does the introduced type belong to the right architectural layer?
+4. Does the new member create a direct dependency from domain to infra?
+5. Do rules check **pre-weave source** or **post-weave effective structure**?
+6. Do other pointcuts select the new member, and could that cause recursion/advice overlap?
 
-**Không có quy tắc cố định mọi introduction đều được phép hay bị cấm.** Lỗi/cảnh báo phải theo invariant được chủ sở hữu kiến trúc định nghĩa.
+**There is no fixed rule that every introduction is allowed or forbidden.** Errors/warnings must follow invariants defined by the architecture owner.
 
-### 5.1 Pre-weave vs post-weave là hai câu hỏi khác
+### 5.1 Pre-weave vs post-weave are two different questions
 
-| Pha | Ví dụ invariant | Hạn chế |
+| Phase | Example invariant | Limitation |
 | --- | --- | --- |
-| Trước weave | Source domain không khai báo direct infra field | Chưa nhìn thấy member được đưa thêm |
-| Sau weave | Effective Ledger thật sự implement Auditable | Phụ thuộc pipeline và metadata sau weaving |
-| Sau compile/classfile | Classfile không có dependency cấm | Có thể mất thông tin source-level hữu ích |
-| Runtime | Audit thật sự phát event ở invocation phù hợp | Không thể suy từ chỉ một type declaration |
+| Pre-weave | Domain source declares no direct infra fields | Does not yet see introduced members |
+| Post-weave | Effective `Ledger` actually implements `Auditable` | Depends on pipeline and post-weave metadata |
+| Post-compile/classfile | Classfile contains no forbidden dependencies | May lose useful source-level information |
+| Runtime | Audit actually emits events at appropriate invocations | Cannot be deduced from a single type declaration |
 
-Nếu checker chạy trước introduction nhưng invariant nói về **artifact sau weaving**, kết quả PASS chỉ là **kiểm một pha**, không chứng minh trạng thái cuối.
+If a checker runs before introduction while the invariant speaks about the **post-weave artifact**, a PASS result is only a **single-phase check**, not proof of the final state.
 
-### 5.2 Thứ tự nhiều transformation
+### 5.2 Order of multiple transformations
 
-Một weaver A có thể đưa thêm method mà weaver B dùng để lựa chọn join point; đổi thứ tự xử lý có thể thay tập điểm B nhìn thấy. Khái niệm:
+Weaver A can add a method that Weaver B uses to select join points; changing processing order can alter the set of points B sees. Concept:
 
 ~~~text
 W2(W1(Program)) may differ from W1(W2(Program))
 ~~~
 
-Do đó cần quản lý build order, version, classpath, mã sinh và quy tắc reweaving theo công cụ thật. Đừng mặc định các phép biến đổi giao hoán hoặc cùng artifact được weave lại nhiều lần mà không thay hành vi.
+Thus, manage build order, versions, classpath, generated code, and reweaving rules per the real tool. Do not assume transformations commute or that the same artifact can be rewoven repeatedly without changing behavior.
 
-## 6. Chất lượng rule: loại false positive và false negative
+## 6. Rule quality: eliminating false positives and false negatives
 
-**False positive:** rule báo vi phạm khi cấu trúc hợp lệ theo policy.
+**False positive:** a rule reports a violation when the structure is valid under policy.
 
-**False negative:** một cấu trúc bị cấm không được báo.
+**False negative:** a forbidden structure is not reported.
 
-Nguyên nhân thường gặp:
-- So khớp tên class bằng substring không resolve symbol.
-- Nhầm package/tên trùng trong các module khác nhau.
-- Bỏ sót constructor parameters hoặc API return types.
-- Bỏ sót nested generic types và arrays.
-- Không phân biệt method call và method execution.
-- Bỏ sót code generation ở pha sau.
-- Không nhìn thấy reflection/dynamic loading.
-- Scanner trên source chưa biết hierarchy được introduction thay đổi.
-- Cache của incremental build giữ metadata cũ.
-- Rule bị disable/suppress ngoài ý định.
+Common causes:
+- Matching class names by substring without symbol resolution.
+- Confusing same-named packages/types across different modules.
+- Missing constructor parameters or API return types.
+- Missing nested generic types and arrays.
+- Failing to distinguish method call from method execution.
+- Missing code generation at a later phase.
+- Failing to see reflection/dynamic loading.
+- Scanning source unaware of hierarchies altered by introductions.
+- Incremental build caches holding stale metadata.
+- Rules being accidentally disabled/suppressed.
 
-**Kiểm tra bằng symbol/type model** thường đáng tin hơn tìm chuỗi trong source comment. Nhưng ngay cả type model cũng cần quyết định rõ **kiểu khai báo** khác gì **implementation runtime** khi kiểm dependency.
+**Checking via symbol/type models** is usually far more reliable than searching strings in source comments. Yet even a type model must clearly distinguish **declared types** from **runtime implementations** when checking dependencies.
 
-### 6.1 Mô tả đúng độ phủ
+### 6.1 Accurately reporting coverage
 
-Một architecture report nên cho biết:
-- Tập source/module được kiểm.
-- Số type/call sites được quan sát.
-- Rule IDs nào enabled.
-- Những loại dependency có kiểm và không kiểm.
-- Số warning/error/suppression theo ID.
-- Analyzer chạy pre-weave hay post-weave.
-- Classpath, generated sources và build variant.
-- Có clean/incremental validation hay không.
+An architecture report should state:
+- Set of sources/modules checked.
+- Number of types/call sites observed.
+- Which rule IDs are enabled.
+- Which dependency kinds are checked and unchecked.
+- Warning/error/suppression counts by ID.
+- Whether the analyzer ran pre-weave or post-weave.
+- Classpath, generated sources, and build variant.
+- Whether clean/incremental validation ran.
 
-Nếu checker không chạy, **không thấy lỗi không phải PASS**. CI nên fail nếu checker bắt buộc bị bỏ qua do plugin bị tắt hoặc task không được thực thi.
+If the checker did not run, **seeing no errors is not a PASS**. CI should fail if a mandatory checker was skipped because a plugin was disabled or a task did not execute.
 
-## 7. Fixture kiểm thử: đúng phải pass, sai phải fail
+## 7. Test fixtures: valid must pass, invalid must fail
 
-Một rule tốt phải có test theo cả hai hướng.
+A good rule must be tested in both directions.
 
 | Test | Expected |
 | --- | --- |
-| Domain field tham chiếu port được phép | PASS |
-| Domain field tham chiếu concrete infra | ERROR ARC001, build FAIL |
-| Domain field tham chiếu legacy API | WARNING ARC002 |
-| Một type hợp lệ cùng simple name nhưng khác package | Không báo nhầm |
-| Domain constructor nhận infra khi rule đã bao phủ constructor | ERROR của rule mở rộng |
-| Domain public API trả infra type nếu cấm | ERROR |
-| Static call từ domain tới method infra nếu rule call hỗ trợ | ERROR |
-| Reflection string chỉ chứa chữ SqlStore | Không báo nhầm như type reference |
-| Introduction hợp lệ | PASS post-weave |
-| Introduction tạo member conflict | ERROR nếu compiler/weaver quy định |
-| Source sau khi sửa dependency bị cấm | PASS ở clean và incremental |
-| Processor không chạy dù bắt buộc | CI FAIL về cấu hình kiểm tra |
+| Domain field references allowed port | PASS |
+| Domain field references concrete infra | ERROR ARC001, build FAIL |
+| Domain field references legacy API | WARNING ARC002 |
+| Valid type with same simple name in different package | Not falsely reported |
+| Domain constructor receives infra when rule covers constructors | ERROR from extended rule |
+| Domain public API returns infra type if forbidden | ERROR |
+| Static call from domain to infra method if call rule supported | ERROR |
+| Reflection string merely containing text `SqlStore` | Not falsely reported as type reference |
+| Valid introduction | PASS post-weave |
+| Introduction creating member conflict | ERROR if compiler/weaver specifies |
+| Source after fixing forbidden dependency | PASS in clean and incremental |
+| Processor did not run despite being mandatory | CI FAIL on check configuration |
 
-### 7.1 Kiểm tra boundary có giá trị cao
+### 7.1 High-value boundary tests
 
-- **Overload:** các method cùng tên nhưng parameter types khác nhau.
-- **Generic erasure:** bridge methods có thể xuất hiện trong bytecode.
-- **Inner/nested types:** package, visibility và target name resolution.
-- **Interface call:** một call qua interface có thể dẫn tới concrete runtime implementation khác.
-- **Default method:** rules static phải rõ điểm call/execution được kiểm.
-- **Generated source:** thứ tự tạo mã và phân tích có thể khác.
-- **Reflection:** một type có thể được load không có direct dependency được scanner phát hiện.
-- **Multi-module:** analyzer có thực sự biết dependency graph đầy đủ không?
+- **Overloads:** methods with the same name but different parameter types.
+- **Generic erasure:** bridge methods can appear in bytecode.
+- **Inner/nested types:** package, visibility, and target name resolution.
+- **Interface calls:** a call through an interface can lead to another concrete runtime implementation.
+- **Default methods:** static rules must specify the exact call/execution point checked.
+- **Generated sources:** generation and analysis order can differ.
+- **Reflection:** a type can be loaded without a direct dependency detectable by scanners.
+- **Multi-module:** does the analyzer actually know the full dependency graph?
 
-Không viết một rule “forbid ALL runtime calls to module X” rồi chỉ scan source text cho tên module X. Hãy giới hạn câu chữ theo bằng chứng có thể nhận diện và bổ sung runtime controls khi cần.
+Do not write a rule "forbid ALL runtime calls to module X" and then only scan source text for module name X. Scope wording strictly to identifiable evidence and add runtime controls where needed.
 
-## 8. Tổ chức CI và xử lý kết quả
+## 8. Organizing CI and handling results
 
-Một pipeline chặt chẽ có thể có:
+A strict pipeline can look like:
 
 ~~~text
 compile inputs
@@ -502,17 +502,17 @@ compile inputs
   +--> package artifact only if required checks pass
 ~~~
 
-### 8.1 Chính sách thực thi
+### 8.1 Enforcement policy
 
-- **ERROR:** bất biến bắt buộc bị phá → không phát hành.
-- **WARNING:** hiển thị, triage, có owner; fail CI chỉ khi policy yêu cầu.
-- **CHECKER FAILED:** lỗi tool/config khác rule violation; không im lặng coi PASS.
-- **CHECKER SKIPPED:** không được coi như đã kiểm.
-- **SUPPRESSION:** phải có lý do, scope cụ thể, thời hạn; không tắt toàn bộ rule không kiểm soát.
+- **ERROR:** mandatory invariant broken -> do not release.
+- **WARNING:** displayed, triaged, has an owner; fail CI only if policy requires.
+- **CHECKER FAILED:** tool/config error distinct from rule violation; never silently treat as PASS.
+- **CHECKER SKIPPED:** must not be treated as checked.
+- **SUPPRESSION:** must have justification, specific scope, and expiration date; do not disable entire rules uncontrolled.
 
-### 8.2 Diagnostic hữu ích hơn một thông báo chung
+### 8.2 Diagnostics more useful than a generic message
 
-Một thông báo đề xuất:
+A suggested message:
 
 ~~~text
 ERROR ARC001
@@ -522,153 +522,153 @@ Invariant: domain must not directly reference infrastructure types
 Suggestion: introduce a domain-owned port and wire adapter elsewhere
 ~~~
 
-Đây **không phải stdout của demo**, mà là mẫu thông báo phát triển. Các rule cần ghi **vị trí thật** khi compiler có metadata vị trí nguồn; sử dụng phần tử field ở processor giúp compiler gắn diagnostic đến thành phần liên quan.
+This **is not stdout of the demo**, but a development message template. Rules should record **exact locations** when the compiler has source position metadata; passing the field element in the processor helps the compiler attach the diagnostic to the relevant element.
 
-### 8.3 Warning baseline và suppression
+### 8.3 Warning baselines and suppressions
 
-Nếu hệ thống đã có nhiều vi phạm legacy:
-- Chỉ cho baseline những trường hợp được phê duyệt.
-- Ngăn baseline tăng tự do.
-- Yêu cầu lý do và hạn chót của suppression.
-- Không suppress lỗi bắt buộc nếu policy không cho phép.
-- Có báo cáo theo thời gian để giảm nợ kiến trúc.
-- Khi rule đổi semantics, chạy lại fixture và baseline thay vì tin danh sách suppress cũ.
+If a system already has many legacy violations:
+- Baseline only approved cases.
+- Prevent the baseline from growing freely.
+- Require justification and expiration deadlines for suppressions.
+- Do not suppress mandatory errors if policy forbids it.
+- Track reports over time to reduce architectural debt.
+- When a rule changes semantics, rerun fixtures and baselines instead of trusting old suppression lists.
 
-## 9. Clean build so với incremental build
+## 9. Clean builds vs incremental builds
 
-Một source change có thể làm thay đổi type hierarchy hoặc call edges ở nhiều module. Nếu build incremental không invalidates các kết quả liên quan, checker có thể **không báo lỗi mới**, trong khi clean build lại FAIL.
+A source change can alter type hierarchies or call edges across multiple modules. If an incremental build fails to invalidate relevant outputs, the checker might **report no new error**, whereas a clean build FAILS.
 
-Kiểm thử pipeline:
-1. Clean build với code hợp lệ → PASS.
-2. Thêm dependency bị cấm → ARC001 ERROR, FAIL.
-3. Gỡ dependency → PASS.
-4. Thay interface hoặc structural introduction dùng chung → các consumer liên quan phải được recheck.
-5. Chạy cùng chuỗi trên incremental build → kết quả rule nhất quán.
-6. Xác minh artifact cuối đã dùng đúng code và thứ tự weaver.
+Test the pipeline:
+1. Clean build with valid code -> PASS.
+2. Add forbidden dependency -> ARC001 ERROR, FAIL.
+3. Remove dependency -> PASS.
+4. Change shared interface or structural introduction -> affected consumers must be rechecked.
+5. Run the same sequence on incremental builds -> rule outcomes stay consistent.
+6. Verify the final artifact uses the right code and weaver order.
 
-Nếu một rule kiểm **post-weave member** nhưng CI chỉ chạy pre-weave task, đó là lỗi cấu hình kiểm tra, không phải một bằng chứng kiến trúc hợp lệ.
+If a rule checks **post-weave members** while CI only runs a pre-weave task, that is a check-configuration bug, not valid architectural evidence.
 
-### 9.1 Dependency và precedence cycles
+### 9.1 Dependency and precedence cycles
 
-Một graph architecture có thể có cạnh module A→B, B→C, C→A. Nếu policy yêu cầu DAG, analyzer cần phát hiện cycle và báo đường cụ thể.
+An architecture graph might have module edges A->B, B->C, C->A. If policy requires a DAG, the analyzer must detect cycles and report the specific path.
 
-Nhưng cần phân biệt:
-- **Module dependency cycle:** vòng ở type/package/module graph.
-- **Advice precedence cycle:** ràng buộc A ngoài B, B ngoài C, C ngoài A; không có thứ tự hợp lệ.
-- **Runtime recursion:** advice gọi helper bị chính pointcut chọn lại.
+However, distinguish:
+- **Module dependency cycle:** loop in the type/package/module graph.
+- **Advice precedence cycle:** constraints A outside B, B outside C, C outside A; no valid order exists.
+- **Runtime recursion:** advice calls a helper selected again by the same pointcut.
 
-Ba loại này không thể được xử lý chỉ bằng một phép sort đơn giản trên danh sách aspect. Một rule build-time phải nêu rõ **loại cạnh** nó thực sự phân tích.
+These three cannot be handled by a simple sort over an aspect list. A build-time rule must state clearly **which kind of edge** it actually analyzes.
 
-## 10. Phối hợp với kiểm soát runtime
+## 10. Coordinating with runtime controls
 
-Một kiến trúc sạch vẫn có thể xuất hiện lỗi:
-- Direct target call bypass proxy advice.
-- Around advice ngoài short-circuit và bỏ qua kiểm tra quyền bên trong.
-- Async completion xảy ra sau method return nên after-returning chạy sớm.
-- Cache trả dữ liệu của tenant khác do cache key thiếu thành phần.
-- Reflection hoặc dynamic classloading kích hoạt implementation chưa được kiểm.
-- Retry lặp lại side effect không idempotent.
+A clean architecture can still suffer bugs:
+- Direct target calls bypass proxy advice.
+- Outer around advice short-circuits and skips inner permission checks.
+- Async completion occurs after method return, so after-returning runs too early.
+- Caches return another tenant's data due to a missing component in cache keys.
+- Reflection or dynamic classloading activates an unchecked implementation.
+- Retries repeat non-idempotent side effects.
 
-Các trường hợp này cần **runtime authorization, validation, tracing hoặc kiểm thử** đúng cách; static warning/error không thể thay thế. Ngược lại, runtime advice cũng không tự bảo đảm mọi structural dependency sạch.
+These cases need proper **runtime authorization, validation, tracing, or testing**; static warnings/errors cannot replace them. Conversely, runtime advice alone does not guarantee all structural dependencies are clean.
 
-Chính sách kiến trúc nên chia:
-- **Static rule:** những điều compiler/weaver/analyzer có thể chứng minh.
-- **Runtime invariant:** những điều phụ thuộc identity, args, flow, side effects hoặc môi trường.
-- **Test coverage:** chứng minh mọi đường vào cần thiết thực sự được kiểm soát.
+Architectural policy should split:
+- **Static rules:** what the compiler/weaver/analyzer can prove.
+- **Runtime invariants:** what depends on identity, args, flow, side effects, or environment.
+- **Test coverage:** proving every necessary entry path is actually controlled.
 
-## 11. Các ngộ nhận thường gặp
+## 11. Common misconceptions
 
-1. **“AOP chỉ có runtime advice.”** Một số cơ chế hỗ trợ khai báo cấu trúc và diagnostics ở build.
-2. **“Mọi AOP proxy tự báo lỗi kiến trúc khi compile.”** Không, khả năng phụ thuộc mô hình.
-3. **“Warning luôn phải fail.”** Chỉ khi policy warning-as-error được áp dụng.
-4. **“Error luôn là lỗi cú pháp.”** Có thể là lỗi custom architectural rule.
-5. **“Không thấy ARC001 là không còn dependency.”** Chỉ đúng theo scope checker đã chạy.
-6. **“Processor field-only bắt được method calls.”** Không.
-7. **“Một method execution pointcut cho biết caller nào vi phạm.”** Chưa đủ nếu invariant về call direction.
-8. **“Pre-weave PASS bảo đảm mọi member post-weave đúng.”** Không.
-9. **“Một interface introduction luôn giải dependency sai.”** Không nếu quan hệ thực vẫn bị cấm.
-10. **“Static analysis luôn nhận ra reflection và mọi implementation runtime.”** Không.
-11. **“Chỉ cần 1 test vi phạm.”** Phải có positive và boundary fixtures.
-12. **“Cấu hình checker không chạy thì mặc định PASS.”** Phải coi chưa được kiểm chứng.
-13. **“Incremental PASS chắc giống clean PASS.”** Cần kiểm cache và invalidation.
-14. **“Tất cả warning nên được suppress cho sạch output.”** Làm mất giá trị triage.
-15. **“Làm warning thành error là thay được security runtime.”** Không.
-16. **“Một rule có tên chung sẽ tự bao phủ mọi loại dependency.”** Cần ghi đúng data model và phạm vi.
-17. **“Generated code không đáng quan tâm.”** Có thể là artifact cuối bị policy ràng buộc.
-18. **“Chỉ thay thứ tự weaving là giải mọi conflict.”** Một invariant mâu thuẫn vẫn không có lời giải.
-19. **“Một diagnostic không có ID/vị trí vẫn đủ.”** Thiếu khả năng tra cứu và sửa nhanh.
-20. **“PASS ở build nghĩa hệ thống không thể vi phạm lúc chạy.”** Static và dynamic proof khác nhau.
+1. **"AOP only has runtime advice."** Some mechanisms support structural declarations and diagnostics at build time.
+2. **"Every AOP proxy automatically reports architecture errors at compile time."** No; capability depends on the model.
+3. **"Warnings must always fail."** Only when a warning-as-error policy is applied.
+4. **"Errors are always syntax errors."** They can be custom architectural rule errors.
+5. **"Seeing no ARC001 means no dependencies remain."** Only true within the scope of the checker that actually ran.
+6. **"A field-only processor catches method calls."** No.
+7. **"A method execution pointcut tells which caller violated."** Insufficient if the invariant concerns call direction.
+8. **"Pre-weave PASS guarantees all post-weave members are right."** No.
+9. **"An interface introduction always resolves wrong dependencies."** Not if the underlying relation remains forbidden.
+10. **"Static analysis always recognizes reflection and every runtime implementation."** No.
+11. **"Only 1 violation test is needed."** Positive and boundary fixtures are required.
+12. **"Checker configured not to run defaults to PASS."** It must be treated as unverified.
+13. **"Incremental PASS definitely matches clean PASS."** Caches and invalidation must be tested.
+14. **"All warnings should be suppressed for clean output."** Destroys triage value.
+15. **"Turning warnings into errors replaces runtime security."** No.
+16. **"A rule with a broad name automatically covers all dependency types."** State exact data model and scope.
+17. **"Generated code isn't worth caring about."** It can be the final artifact bound by policy.
+18. **"Just changing weaving order resolves every conflict."** Contradictory invariants still have no solution.
+19. **"A diagnostic without ID/location is good enough."** Lacks traceability and fast remediation.
+20. **"Build PASS means the system cannot violate at runtime."** Static and dynamic proofs differ.
 
-## 12. Checklist cho một bài thực hành và triển khai thực tế
+## 12. Checklist for practice and real-world deployment
 
-- [ ] Viết invariant kiến trúc bằng câu ngắn có thể bác bỏ.
-- [ ] Chỉ rõ source, typed AST, compiled bytecode hay effective post-weave type được kiểm.
-- [ ] Xác định scope: type, field, method signature, call site hoặc execution join point.
-- [ ] Chọn severity WARNING/ERROR nhất quán với policy.
-- [ ] Gán mã rule, vị trí, observed type/call và hướng sửa.
-- [ ] Chọn AOP declaration nếu model hỗ trợ; dùng processor/analyzer bổ trợ khi cần.
-- [ ] Kiểm tra quá trình structural introduction có thay representation hay không.
-- [ ] Viết test hợp lệ PASS và vi phạm FAIL.
-- [ ] Viết test riêng cho warning không fail trong chính sách mặc định.
-- [ ] Viết boundary cases: overload, generics, reflection, generated code, module graph.
-- [ ] Xác minh checker luôn chạy trong CI và không bị skip.
-- [ ] Chạy clean + incremental builds để phát hiện cache stale.
-- [ ] Quản lý suppressions/baseline bằng owner và ngày hết hạn.
-- [ ] Không log dữ liệu nhạy cảm trong diagnostics hoặc test.
-- [ ] Bảo toàn runtime authentication/authorization ngoài quy tắc tĩnh.
-- [ ] Không tạo artifact release nếu một invariant bắt buộc FAIL.
+- [ ] Write the architectural invariant as a short falsifiable sentence.
+- [ ] Specify whether source, typed AST, compiled bytecode, or effective post-weave type is checked.
+- [ ] Define scope: type, field, method signature, call site, or execution join point.
+- [ ] Choose WARNING/ERROR severity consistent with policy.
+- [ ] Assign rule ID, location, observed type/call, and remediation hint.
+- [ ] Choose AOP declarations if supported by the model; use complementary processors/analyzers when needed.
+- [ ] Check whether structural introductions alter the representation.
+- [ ] Write valid PASS and violating FAIL tests.
+- [ ] Write separate tests verifying warnings do not fail under default policy.
+- [ ] Write boundary cases: overloads, generics, reflection, generated code, module graph.
+- [ ] Verify the checker always runs in CI and is never skipped.
+- [ ] Run clean + incremental builds to detect stale caches.
+- [ ] Manage suppressions/baselines with owners and expiration dates.
+- [ ] Do not log sensitive data in diagnostics or tests.
+- [ ] Preserve runtime authentication/authorization outside static rules.
+- [ ] Do not produce a release artifact if a mandatory invariant FAILS.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**Câu 1.** Domain khai báo field concrete infra, policy cấm. Warning hay error?
+**Question 1.** Domain declares a concrete infra field forbidden by policy. Warning or error?
 
-**Đáp:** ERROR nếu ràng buộc bắt buộc có chứng cứ rõ, như ARC001.
+**Answer:** ERROR if a mandatory constraint has clear evidence, such as ARC001.
 
-**Câu 2.** Một legacy API còn được dùng trong migration, muốn đánh dấu để review?
+**Question 2.** A legacy API is still used during migration, and we want to mark it for review?
 
-**Đáp:** WARNING phù hợp; có thể nâng thành ERROR khi policy cấm sử dụng.
+**Answer:** WARNING fits; can be promoted to ERROR once policy forbids usage.
 
-**Câu 3.** Processor demo có kiểm method body calls không?
+**Question 3.** Does the demo processor check method body calls?
 
-**Đáp:** không. Nó chỉ duyệt field trong một type. Cần AST/call analysis hoặc bytecode scanner để kiểm lời gọi.
+**Answer:** No. It only inspects fields inside one type. AST/call analysis or a bytecode scanner is needed to check calls.
 
-**Câu 4.** Tại sao một rule cấm call từ domain tới infra cần phân biệt call và execution?
+**Question 4.** Why must a rule forbidding calls from domain to infra distinguish call from execution?
 
-**Đáp:** invariant nói về **hướng dependency** từ caller. Execution của callee không tự xác định một call site bị cấm.
+**Answer:** The invariant concerns **dependency direction** from the caller. Execution of the callee does not identify a forbidden call site.
 
-**Câu 5.** Type được AOP thêm interface sau khi analyzer đã chạy. PASS trước weave chứng minh type cuối đã implement interface chưa?
+**Question 5.** A type gains an interface via AOP after the analyzer ran. Does pre-weave PASS prove the final type implements the interface?
 
-**Đáp:** chưa; cần kiểm effective post-weave structure.
+**Answer:** Not yet; the effective post-weave structure must be checked.
 
-**Câu 6.** Tại sao warning trong output demo không phải lý do duy nhất của RESULT FAIL?
+**Question 6.** Why is the warning in the demo output not the sole reason for `RESULT FAIL`?
 
-**Đáp:** có ARC001 ERROR. Warning không mặc định fail nếu không có warning-as-error.
+**Answer:** There is ARC001 ERROR. Warnings do not fail by default without warning-as-error.
 
-**Câu 7.** Cùng source mà clean build báo ARC001, incremental build không báo. Có đủ an toàn để release?
+**Question 7.** With the same source, a clean build reports ARC001 while an incremental build does not. Is it safe to release?
 
-**Đáp:** chưa. Phải kiểm cache/invalidation và bảo đảm task checker quan sát đúng representation.
+**Answer:** No. Check caching/invalidation and ensure the checker task observes the right representation.
 
-**Câu 8.** Nếu người dùng runtime không được phân quyền, error về package dependency có bảo vệ được không?
+**Question 8.** If a runtime user is unauthorized, can an error on package dependencies protect against it?
 
-**Đáp:** không. Static architecture rule không tự kiểm tra identity và permission runtime.
+**Answer:** No. Static architecture rules do not verify runtime identity and permissions.
 
-**Câu 9.** Nếu checker đã bị tắt nhưng output không có lỗi, đó có phải PASS?
+**Question 9.** If the checker was disabled yet output shows no errors, is that PASS?
 
-**Đáp:** không. Đó là **chưa được kiểm tra**, phải có chính sách fail cho bước bắt buộc.
+**Answer:** No. That is **unchecked**; mandatory checks need a failure policy.
 
-**Câu 10.** Vì sao một architecture rule cần cả fixture hợp lệ?
+**Question 10.** Why does an architecture rule also need valid fixtures?
 
-**Đáp:** để phát hiện false positive, đảm bảo rule không chặn các trường hợp nằm trong chính sách cho phép.
+**Answer:** To detect false positives, ensuring the rule does not block cases allowed by policy.
 
-## 14. Kết luận
+## 14. Conclusion
 
-**Cảnh báo hoặc lỗi ở bước xây dựng để kiểm tra quy tắc kiến trúc** giúp biến kiến trúc từ văn bản hướng dẫn thành **hệ ràng buộc có thể kiểm tra tự động**. Trong AOP có thay đổi cấu trúc, điều này đặc biệt quan trọng vì các introduction hoặc bước weaving có thể khiến type và tập join point sau build khác source ban đầu.
+**Build-time warnings or errors to enforce architecture rules** turn architecture from prose guidelines into an **automatically verifiable constraint system**. In AOP with structural changes, this is especially important because introductions or weaving steps can make post-build types and join point sets differ from initial source.
 
-Để thiết kế đúng:
-1. **Xác định invariant và pha phân tích trước khi viết rule.**
-2. **Warning phục vụ review; error chặn vi phạm không được phép.**
-3. **Rule phải có chứng cứ, ID, vị trí và bộ test hai chiều.**
-4. **Không hứa quá khả năng phân tích tĩnh hoặc dùng nó thay security runtime.**
-5. **Đưa kiểm tra vào CI, quản lý baseline và đối chiếu clean/incremental builds.**
+To design properly:
+1. **Define invariants and analysis phases before writing rules.**
+2. **Warnings serve review; errors block disallowed violations.**
+3. **Rules must have evidence, IDs, locations, and two-way test suites.**
+4. **Do not overpromise static analysis or use it to replace runtime security.**
+5. **Integrate checks into CI, manage baselines, and cross-check clean/incremental builds.**
 
-Ghi nhớ: **Một build PASS chỉ có ý nghĩa khi biết checker thực sự đã chạy trên đúng cấu trúc, đúng phạm vi và đúng phiên bản artifact.**
+Remember: **A build PASS is only meaningful when you know the checker actually ran on the right structure, the right scope, and the right artifact version.**

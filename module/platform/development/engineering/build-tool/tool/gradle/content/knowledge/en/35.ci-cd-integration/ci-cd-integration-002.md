@@ -1,13 +1,13 @@
-# Thiết kế các bước kiểm tra, kiểm thử, đóng gói và phát hành với Gradle trong CI/CD
+# Designing Verification, Testing, Packaging, and Release Steps with Gradle in CI/CD
 
-## 1. Kết quả mong đợi của một pipeline
+## 1. Expected Outcome of a Pipeline
 
-Một pipeline Gradle cho Java phải biến **một commit đã được xác định** thành **artifact đã được kiểm tra**, sau đó chỉ phát hành khi đạt các điều kiện về chất lượng và quyền truy cập. Bốn bước chính không được đánh đồng:
+A Gradle pipeline for Java must transform **an identified commit** into **a verified artifact**, and only publish it when quality and access control conditions are met. Four core stages must not be conflated:
 
-1. **Kiểm tra (verification):** dự án cấu hình/biên dịch đúng, Java style/static analysis/dependency policy đạt yêu cầu.
-2. **Kiểm thử (testing):** unit tests, integration/contract tests được chọn và chạy đúng môi trường; reports lưu lại.
-3. **Đóng gói (packaging):** sinh JAR, application distribution ZIP/TAR hoặc artifact loại khác, kiểm tra nội dung và checksum.
-4. **Phát hành (publishing/release):** xuất bản chính artifact và metadata sang Maven repository hoặc distribution server sau khi được phê duyệt.
+1. **Verification:** the project configures/compiles properly, and Java style/static analysis/dependency policies pass requirements.
+2. **Testing:** unit tests and integration/contract tests are selected and executed in the proper environment; reports are retained.
+3. **Packaging:** generates a JAR, application distribution ZIP/TAR, or another artifact type, verifying contents and checksums.
+4. **Publishing/Release:** publishes the exact artifact and metadata to a Maven repository or distribution server after approval.
 
 ~~~text
 Git commit / pull request
@@ -43,56 +43,56 @@ publish :core:publishMavenJavaPublicationToReleaseRepository
 verify published bytes/coordinates and record provenance
 ~~~
 
-**Đừng coi `./gradlew build` là toàn bộ CD pipeline**: Java/Base plugin định nghĩa lifecycle `build` thường phụ thuộc `assemble` và `check`; `maven-publish` tạo các task xuất bản riêng. Bất cứ thao tác deploy server, promote release, kiểm tra environment, thu hồi release hoặc chạy health check nào cũng cần mô hình hóa qua CI/CD hoặc các plugin/tasks bổ sung.
+**Do not treat `./gradlew build` as the entire CD pipeline**: the Java/Base plugin defines the `build` lifecycle, which usually depends on `assemble` and `check`; `maven-publish` creates separate publication tasks. Any server deployment, release promotion, environment checks, release revocation, or health checks must be modeled via CI/CD or additional plugins/tasks.
 
-Bài này cung cấp một lab **Gradle Kotlin DSL + Java 17** gồm Java library `:core`, Java Application `:app`, JUnit unit tests, JVM integration test suite, Maven publication staging, run/distribution commands và GitHub Actions workflow. Các code block ví dụ độc lập được ghi đầy đủ; những mảnh mở rộng dùng repository thật được chỉ rõ là tùy chọn.
+This lesson provides a **Gradle Kotlin DSL + Java 17** lab featuring a Java library `:core`, a Java Application `:app`, JUnit unit tests, a JVM integration test suite, Maven publication staging, run/distribution commands, and a GitHub Actions workflow. Complete standalone example code blocks are provided; extensions that use a real repository are explicitly marked as optional.
 
-## 2. Nhận diện đúng lifecycle tasks của Gradle
+## 2. Identifying Gradle Lifecycle Tasks Correctly
 
-| Gradle task | Phạm vi và chức năng | Điều nó KHÔNG tự bảo đảm |
+| Gradle Task | Scope and Function | What It Does NOT Automatically Guarantee |
 | --- | --- | --- |
-| `compileJava` | Compile Java source và dependencies cần thiết. | Không chạy JUnit assertions. |
-| `test` | Chạy unit tests trong default test source set. | Không tự chọn integration suites khác. |
-| `check` | Lifecycle verification: thường gồm `test` và verification tasks được khai báo. | Không bao gồm plugin kiểm tra chưa được áp hoặc suite chưa được nối. |
-| `jar` | Đóng JAR từ Java classes/resources của project. | Không tự thành executable/fat JAR đủ runtime libraries. |
-| `assemble` | Tập hợp artifacts đã đăng ký của project. | Không nhất thiết chạy tests. |
-| `build` | Lifecycle thường đòi `assemble` và `check`. | Không tự publish artifact. |
-| `run` | Application plugin chạy main class từ runtime classpath. | Không thử distribution đã đóng gói. |
-| `installDist` | Application plugin tạo installation directory với scripts/libs. | Không cài vào production server. |
-| `distZip`/`distTar` | Application plugin tạo full distribution. | Không tự upload release. |
-| `publishToMavenLocal` | Xuất publication vào local Maven repository. | Không publish tới server remote. |
-| `publish` | Aggregate Maven Publish tasks cho các publishing repositories đã cấu hình. | Không biết CI approval/credentials policy. |
-| `publish<Name>PublicationTo<Repo>Repository` | Publish đúng publication→repository. | Không mặc nhiên chạy mọi integration/security gate. |
+| `compileJava` | Compiles Java sources and required dependencies. | Does not run JUnit assertions. |
+| `test` | Runs unit tests in the default test source set. | Does not automatically include other integration suites. |
+| `check` | Verification lifecycle: usually includes `test` and declared verification tasks. | Does not include unapplied check plugins or unwired suites. |
+| `jar` | Packages a JAR from the project's Java classes/resources. | Does not automatically become an executable/fat JAR with all runtime libraries. |
+| `assemble` | Assembles all registered artifacts of the project. | Does not necessarily run tests. |
+| `build` | Lifecycle usually requiring `assemble` and `check`. | Does not automatically publish artifacts. |
+| `run` | Application plugin runs the main class from the runtime classpath. | Does not test the packaged distribution. |
+| `installDist` | Application plugin creates an installation directory with scripts/libs. | Does not install onto a production server. |
+| `distZip`/`distTar` | Application plugin creates a full distribution. | Does not automatically upload a release. |
+| `publishToMavenLocal` | Publishes the publication to the local Maven repository. | Does not publish to a remote server. |
+| `publish` | Aggregates Maven Publish tasks for all configured publishing repositories. | Does not know about CI approval/credentials policies. |
+| `publish<Name>PublicationTo<Repo>Repository` | Publishes the exact publication→repository pair. | Does not inherently run every integration/security gate. |
 
-Từ root multi-project build, `./gradlew build` là **task selector** chọn các `build` tasks phù hợp ở root/subprojects; `./gradlew :build` chọn **root-only** task rồi chạy prerequisites của nó. Nếu chỉ muốn app:
+From the root of a multi-project build, `./gradlew build` is a **task selector** that runs matching `build` tasks across root/subprojects; `./gradlew :build` selects the **root-only** task and runs its prerequisites. If you only want the app:
 
 ~~~bash
 ./gradlew :app:build
 ~~~
 
-Lệnh này có thể kéo tasks compile/artifact của `:core` khi app phụ thuộc project, nhưng **không tự chạy `:core:test`** chỉ vì `implementation(project(":core"))`. Release CI nên chọn cả `:core:check` và `:app:check`.
+This command can pull in compile/artifact tasks of `:core` when the app has a project dependency on it, but it **does not automatically run `:core:test`** just because of `implementation(project(":core"))`. Release CI should select both `:core:check` and `:app:check`.
 
-## 3. Xác lập các gates trước khi viết YAML
+## 3. Defining Gates Before Writing YAML
 
-| Stage | Task / kiểm tra | Điều kiện PASS | Artifact / chứng cứ |
+| Stage | Task / Check | PASS Condition | Artifact / Evidence |
 | --- | --- | --- | --- |
-| Setup | Wrapper validation, JDK/toolchain, checkout commit | Phiên bản và đường dẫn hợp lệ. | Git SHA, Gradle/JDK versions. |
-| Fast checks | `compileJava`, static style nếu có plugin | Compiler/linter pass. | Compile/log/reports. |
-| Unit tests | `:core:test :app:test` | JUnit assertions pass, không bị skip ngoài ý muốn. | JUnit XML/HTML. |
-| Integration tests | `:app:integrationTest` | Cross-module hoặc service contract pass. | Separate reports/logs. |
-| Quality gate | `:core:check :app:check` | Mọi task được nối vào check pass. | Job status, verification reports. |
-| Package | `:core:jar :app:distZip` | JAR/ZIP thực sự tồn tại và nội dung hợp lệ. | JAR/ZIP, SHA-256. |
-| Staging | Maven publication vào repository file/isolated server | GAV, POM/metadata/artifacts hợp lệ. | Staged Maven tree. |
-| Release | protected tag + approval + credentials + publish | Remote repository nhận đúng artifact/version. | URL, GAV, signing/provenance. |
-| Post-publish | External consumer resolves artifact, checksum verify | Bytes + contract thực tế đúng. | Downloaded hash/smoke results. |
+| Setup | Wrapper validation, JDK/toolchain, commit checkout | Valid versions and paths. | Git SHA, Gradle/JDK versions. |
+| Fast checks | `compileJava`, static style if plugin present | Compiler/linter passes. | Compile logs/reports. |
+| Unit tests | `:core:test :app:test` | JUnit assertions pass, none unintentionally skipped. | JUnit XML/HTML. |
+| Integration tests | `:app:integrationTest` | Cross-module or service contract passes. | Separate reports/logs. |
+| Quality gate | `:core:check :app:check` | Every task wired into `check` passes. | Job status, verification reports. |
+| Package | `:core:jar :app:distZip` | JAR/ZIP actually exist and contents are valid. | JAR/ZIP, SHA-256. |
+| Staging | Maven publication to file repo/isolated server | Valid GAV, POM/metadata/artifacts. | Staged Maven tree. |
+| Release | Protected tag + approval + credentials + publish | Remote repository receives exact artifact/version. | URL, GAV, signing/provenance. |
+| Post-publish | External consumer resolves artifact, verifies checksum | Actual bytes + contract are correct. | Downloaded hash/smoke results. |
 
-Các plugin Checkstyle, SpotBugs, JaCoCo, SCA, CycloneDX/SBOM hoặc signing **không tự xuất hiện** chỉ vì Gradle được cài. Nếu pipeline đòi chúng, phải apply plugin, pin version, cấu hình rules/thresholds và nối task vào gate. Còn `--dry-run` chỉ in task graph dự kiến, **không** xác nhận pass.
+Plugins such as Checkstyle, SpotBugs, JaCoCo, SCA, CycloneDX/SBOM, or signing **do not appear automatically** just because Gradle is installed. If the pipeline requires them, you must apply the plugin, pin its version, configure rules/thresholds, and wire tasks into gates. Meanwhile, `--dry-run` only prints the planned task graph and **does not** confirm passing checks.
 
-Tối ưu thứ tự gate dựa trên chi phí: các checks nhanh nên fail sớm, các tests chậm cần cách cô lập resources, publish phải chạy với quyền riêng. Không dùng retry để che mã nguồn fail test một cách ổn định.
+Optimize gate order based on cost: fast checks should fail early, slow tests need isolated resources, and publishing must run with dedicated permissions. Do not use retries to mask consistently failing tests.
 
-## 4. Lab đầy đủ: Java library và Java application
+## 4. Full Lab: Java Library and Java Application
 
-### 4.1. Cấu trúc
+### 4.1. Structure
 
 ~~~text
 pipeline-lab/
@@ -115,7 +115,7 @@ pipeline-lab/
 └── .github/workflows/ci.yml
 ~~~
 
-Yêu cầu: Gradle Wrapper hoạt động, Gradle version tương thích với JVM Test Suite plugin, JDK 17 có thể resolve bằng local installation/toolchain, Maven Central truy cập được để tải JUnit. JVM Test Suite plugin còn được tài liệu Gradle đánh dấu **incubating**, nên kiểm thử compatibility khi nâng Gradle. Các lệnh `./gradlew` dành cho Unix; PowerShell dùng `.\gradlew.bat`.
+Requirements: a working Gradle Wrapper, a Gradle version compatible with the JVM Test Suite plugin, JDK 17 resolvable via local installation/toolchain, and access to Maven Central to download JUnit. The JVM Test Suite plugin is still marked **incubating** in Gradle documentation, so test compatibility when upgrading Gradle. `./gradlew` commands are for Unix; PowerShell uses `.\gradlew.bat`.
 
 ### 4.2. Root `settings.gradle.kts`
 
@@ -124,7 +124,7 @@ rootProject.name = "pipeline-lab"
 include("core", "app")
 ~~~
 
-Hai subprojects `:core`/`:app` thuộc **cùng một multi-project build**. Không thay `include("core")` bằng `includeBuild("core")` trong lab, vì app sẽ dùng project dependency `project(":core")`.
+The two subprojects `:core`/`:app` belong to the **same multi-project build**. Do not replace `include("core")` with `includeBuild("core")` in this lab, because `:app` will use the project dependency `project(":core")`.
 
 ### 4.3. Root `build.gradle.kts`
 
@@ -140,7 +140,7 @@ tasks.register("verifyAll") {
 }
 ~~~
 
-`verifyAll` là root aggregator tự tạo. Root `:build` của Base plugin không tự chọn hai child `:build` tasks nếu không có explicit dependency; từ root dùng selector `./gradlew build` hoặc task `:verifyAll` của bài.
+`verifyAll` is a custom root aggregator. The Base plugin's root `:build` does not automatically select the two child `:build` tasks without an explicit dependency; from the root, use the selector `./gradlew build` or this lesson's `:verifyAll` task.
 
 ### 4.4. Library `core/build.gradle.kts`
 
@@ -197,15 +197,15 @@ publishing {
 }
 ~~~
 
-**Giải thích:**
-- `java-library` tạo compilations, JAR, Java component và test lifecycle.
-- `maven-publish` chỉ tạo publishing model/tasks; không tự publish khi chạy `build`.
-- `group` và `version` kết hợp `artifactId = "pipeline-core"` xác định GAV `dev.example.pipeline:pipeline-core:1.0.0-SNAPSHOT` theo default.
-- `from(components["java"])` xuất artifact cùng dependencies/variants metadata của Java component.
-- `withSourcesJar`/`withJavadocJar` yêu cầu artifacts bổ sung cho publication.
-- `testing.suites.named<JvmTestSuite>("test")` cấu hình built-in unit test suite chạy JUnit Jupiter. `useJUnitJupiter` cung cấp test framework dependencies cho suite, thay vì phải cấu hình thủ công các dependencies của Test task.
-- Repo `staging` là Maven-compatible directory nằm dưới `core/build/`, không cần credentials và **không phải production**.
-- `releaseVersion` đọc từ Gradle project property, default snapshot. CI phải đưa cùng value cho verification và publishing nếu chúng ở các jobs khác nhau.
+**Explanation:**
+- `java-library` creates compilations, JAR, Java component, and test lifecycle.
+- `maven-publish` only creates the publishing model/tasks; it does not auto-publish when running `build`.
+- `group` and `version` combined with `artifactId = "pipeline-core"` define the GAV `dev.example.pipeline:pipeline-core:1.0.0-SNAPSHOT` by default.
+- `from(components["java"])` publishes the artifacts along with the Java component's dependencies/variants metadata.
+- `withSourcesJar`/`withJavadocJar` request additional artifacts for the publication.
+- `testing.suites.named<JvmTestSuite>("test")` configures the built-in unit test suite to run JUnit Jupiter. `useJUnitJupiter` supplies test framework dependencies for the suite instead of manually configuring `Test` task dependencies.
+- The `staging` repo is a Maven-compatible directory under `core/build/`, requiring no credentials and **is not production**.
+- `releaseVersion` is read from a Gradle project property, defaulting to snapshot. CI must pass the same value to verification and publishing if they run in separate jobs.
 
 ### 4.5. App `app/build.gradle.kts`
 
@@ -268,9 +268,9 @@ tasks.named("check") {
 }
 ~~~
 
-Gradle JVM Test Suite plugin được `java`/`application` áp dụng gián tiếp. **Additional suite** cần `implementation(project())` để test classes compile against app production outputs và dependencies; nếu thiếu, integration test có thể không nhìn thấy `demo.app.Main`. `shouldRunAfter(test)` là **ordering**, không tự chọn task `test`. `dependsOn(testing.suites.named("integrationTest"))` thêm suite vào `:app:check`.
+The Gradle JVM Test Suite plugin is applied indirectly by `java`/`application`. An **additional suite** needs `implementation(project())` so test classes compile against the app's production outputs and dependencies; without it, integration tests may not see `demo.app.Main`. `shouldRunAfter(test)` is an **ordering** constraint and does not select the `test` task automatically. `dependsOn(testing.suites.named("integrationTest"))` adds the suite to `:app:check`.
 
-Một production integration suite có thể cần Docker/Testcontainers, database/HTTP service, isolated ports, credentials và data cleanup. Lab dùng kiểm thử phối hợp **app → core** đơn giản để có thể chạy mà không cần service bên ngoài.
+A production integration suite might require Docker/Testcontainers, database/HTTP services, isolated ports, credentials, and data cleanup. The lab uses a simple **app → core** coordination test so it can run without external services.
 
 ### 4.6. `core/src/main/java/demo/core/Messages.java`
 
@@ -367,11 +367,11 @@ class AppIntegrationTest {
 }
 ~~~
 
-Test này kiểm chứng app gọi API thư viện qua project dependency. Nó là **integration tối thiểu giữa modules**, chưa phải end-to-end test HTTP/database/production deployment. Source folder `src/integrationTest/java` được test suite tên `integrationTest` dùng theo convention.
+This test verifies that the app calls the library API via the project dependency. It is a **minimal inter-module integration check**, not an end-to-end HTTP/database/production deployment test. The source folder `src/integrationTest/java` is used by the test suite named `integrationTest` by convention.
 
-## 5. Chạy lab tại local: kiểm tra stdout và các stage
+## 5. Running the Lab Locally: Checking Stdout and Stages
 
-### 5.1. Chạy Java Application
+### 5.1. Running the Java Application
 
 ~~~bash
 ./gradlew :app:run --args="CI"
@@ -383,16 +383,16 @@ PowerShell:
 .\gradlew.bat :app:run --args="CI"
 ~~~
 
-**Hai dòng do `Main.main` in:**
+**Two lines printed by `Main.main`:**
 
 ~~~text
 PIPELINE_OK=pipeline-core:CI
 ARG_COUNT=1
 ~~~
 
-Gradle có thể in thêm `> Task :app:run`, daemon/logging/warning. Hai dòng trên là Java stdout, không phải toàn bộ terminal transcript bất biến.
+Gradle may also print `> Task :app:run` and daemon/logging/warning lines. Those two lines are Java stdout, not a complete immutable terminal transcript.
 
-### 5.2. `javac`/`java` độc lập
+### 5.2. Standalone `javac`/`java`
 
 Unix:
 
@@ -421,49 +421,49 @@ javac -encoding UTF-8 -cp build/manual/core -d build/manual/app app/src/main/jav
 java -cp "build/manual/core;build/manual/app" demo.app.Main CI
 ~~~
 
-Expected Java stdout vẫn:
+Expected Java stdout remains:
 
 ~~~text
 PIPELINE_OK=pipeline-core:CI
 ARG_COUNT=1
 ~~~
 
-Đây chỉ là kiểm tra Java source và classpath; nó **không chứng minh** Gradle Test Suite/publishing đúng. Trên Unix, `:` là Java classpath separator; trên Windows dùng `;`. Cú pháp đó không cùng nghĩa Gradle task path.
+This only tests the Java source and classpath; it **does not prove** Gradle Test Suite/publishing are correct. On Unix, `:` is the Java classpath separator; on Windows, `;` is used. That syntax does not share the same meaning as a Gradle task path.
 
-### 5.3. Chạy từng gate
+### 5.3. Running Each Gate
 
 ~~~bash
-# Biết các project/task thật.
+# Discover actual projects/tasks.
 ./gradlew --version
 ./gradlew projects
 ./gradlew :app:tasks --all
 
-# Compile nhanh.
+# Fast compile.
 ./gradlew :core:compileJava :app:compileJava
 
 # Unit tests.
 ./gradlew :core:test :app:test
 
-# Integration test suite riêng.
+# Dedicated integration test suite.
 ./gradlew :app:integrationTest
 
-# Quality gate (bao gồm integrationTest ở app).
+# Quality gate (includes integrationTest in app).
 ./gradlew :core:check :app:check
 ./gradlew :verifyAll
 ~~~
 
-`:app:compileJava` có thể kéo producer tasks của `:core`, nhưng **không** mặc nhiên chạy `:core:test`. Đó là lý do CI chọn core và app tests riêng, rồi quality gate tổng thể.
+`:app:compileJava` can trigger producer tasks of `:core`, but **does not** automatically run `:core:test`. That is why CI explicitly selects core and app tests, followed by the overall quality gate.
 
-Khi `:app:integrationTest` không có: kiểm tra `testing.suites.register<JvmTestSuite>("integrationTest")`, Gradle version, `src/integrationTest/java` và `:app:tasks --all`. `--dry-run` giúp xem graph, không chạy assertions.
+When `:app:integrationTest` is missing: check `testing.suites.register<JvmTestSuite>("integrationTest")`, Gradle version, `src/integrationTest/java`, and `:app:tasks --all`. `--dry-run` inspects the graph without running assertions.
 
-### 5.4. Các báo cáo test
+### 5.4. Test Reports
 
-Test tasks thường lưu:
-- `core/build/test-results/test/` và `core/build/reports/tests/test/`.
-- `app/build/test-results/test/` và `app/build/reports/tests/test/`.
-- `app/build/test-results/integrationTest/` và `app/build/reports/tests/integrationTest/`.
+Test tasks typically save outputs to:
+- `core/build/test-results/test/` and `core/build/reports/tests/test/`.
+- `app/build/test-results/test/` and `app/build/reports/tests/test/`.
+- `app/build/test-results/integrationTest/` and `app/build/reports/tests/integrationTest/`.
 
-XML reports để CI parse, HTML để debug. Không nên upload logs chứa passwords/tokens hoặc test fixtures có dữ liệu nhạy cảm. Nếu một project báo `NO-SOURCE`, kiểm tra test discovery và source folders; đừng đánh đồng với “tất cả assertions đã chạy pass”.
+XML reports are for CI parsing; HTML is for debugging. Do not upload logs containing passwords/tokens or test fixtures with sensitive data. If a project reports `NO-SOURCE`, check test discovery and source folders; do not equate that with "all assertions passed".
 
 ### 5.5. Package
 
@@ -474,13 +474,13 @@ XML reports để CI parse, HTML để debug. Không nên upload logs chứa pas
 ./gradlew :app:installDist
 ~~~
 
-- Plain `:app:jar` thường **không bundle toàn bộ runtime libraries** và không mặc nhiên là executable `java -jar`.
-- Application plugin `distZip`/`distTar` đóng app JAR, runtime classpath dependencies và launch scripts.
-- `installDist` tạo install directory để smoke test scripts.
+- Plain `:app:jar` typically **does not bundle all runtime libraries** and is not automatically an executable `java -jar`.
+- Application plugin `distZip`/`distTar` package the app JAR, runtime classpath dependencies, and launch scripts.
+- `installDist` creates an install directory to smoke-test launch scripts.
 
-Với version default, ZIP thường ở `app/build/distributions/app-1.0.0-SNAPSHOT.zip`. Nếu project customize `archiveFileName`/`destinationDirectory`, dùng task output Provider thay vì giả định path.
+With the default version, the ZIP is usually at `app/build/distributions/app-1.0.0-SNAPSHOT.zip`. If the project customizes `archiveFileName`/`destinationDirectory`, use the task output Provider rather than assuming a path.
 
-Smoke test Unix:
+Smoke test on Unix:
 
 ~~~bash
 ./gradlew :app:installDist
@@ -494,17 +494,17 @@ PowerShell:
 .\app\build\install\app\bin\app.bat CI
 ~~~
 
-Khi launcher và JDK đúng, Java stdout là hai dòng `PIPELINE_OK=pipeline-core:CI` và `ARG_COUNT=1`. Đây là kiểm tra **distribution packaging** khác với chỉ dùng `:app:run`.
+When the launcher and JDK are right, Java stdout consists of the two lines `PIPELINE_OK=pipeline-core:CI` and `ARG_COUNT=1`. This tests **distribution packaging**, unlike merely running `:app:run`.
 
-## 6. Tạo staging Maven publication
+## 6. Creating a Staging Maven Publication
 
-Maven Publish plugin của `:core` có publication `mavenJava` và repository `staging`. Gọi:
+`:core`'s Maven Publish plugin defines publication `mavenJava` and repository `staging`. Invoke:
 
 ~~~bash
 ./gradlew :core:publishMavenJavaPublicationToStagingRepository
 ~~~
 
-Dự kiến repo file được tạo trong:
+Expected repository files generated in:
 
 ~~~text
 core/build/staging-repository/
@@ -513,12 +513,12 @@ core/build/staging-repository/
         ├── pipeline-core-1.0.0-SNAPSHOT.jar
         ├── pipeline-core-1.0.0-SNAPSHOT.pom
         ├── pipeline-core-1.0.0-SNAPSHOT.module
-        └── source/javadoc artifacts, checksums, metadata khác
+        └── source/javadoc artifacts, checksums, other metadata
 ~~~
 
-Tên đích chính xác tùy snapshot policy/repository plugin, và một số repository manager dùng timestamped snapshots. Staging file repo trong lab không sử dụng Maven Central và không cần network credentials.
+Exact target filenames depend on snapshot policies/repository plugins, and some repository managers use timestamped snapshots. The lab's staging file repo does not touch Maven Central and needs no network credentials.
 
-### Đường đi của publication
+### Publication Flow
 
 ~~~text
 core Java component
@@ -535,7 +535,7 @@ MavenPublication("mavenJava")
 Maven repository "staging"
 ~~~
 
-Các task diagnostic:
+Diagnostic tasks:
 
 ~~~bash
 ./gradlew :core:generatePomFileForMavenJavaPublication
@@ -543,17 +543,17 @@ Các task diagnostic:
 ./gradlew :core:publishMavenJavaPublicationToStagingRepository
 ~~~
 
-**Lưu ý tên file:** JAR output thường của `:core:jar` là `core-1.0.0-SNAPSHOT.jar` theo project name `core`; Maven artifact sau publishing là `pipeline-core-1.0.0-SNAPSHOT.jar` do `artifactId="pipeline-core"`. Maven artifactId không tự đổi `jar.archiveBaseName`.
+**Filename note:** the normal JAR output of `:core:jar` is `core-1.0.0-SNAPSHOT.jar` based on the project name `core`; the Maven artifact after publishing is `pipeline-core-1.0.0-SNAPSHOT.jar` due to `artifactId="pipeline-core"`. Maven `artifactId` does not automatically change `jar.archiveBaseName`.
 
-Đừng dùng `./gradlew publish` ở PR khi build đã cấu hình remote repository; task aggregate có thể publish vào **tất cả** repositories đã đăng ký. Dùng task publication→repository cụ thể để tránh xuất bản ngoài ý muốn.
+Do not run `./gradlew publish` on PRs when the build has remote repositories configured; the aggregate task can publish to **all** registered repositories. Use the specific publication→repository task to avoid unintended publishing.
 
-### Kiểm tra POM và variants
+### Checking POM and Variants
 
-Maven POM `groupId/artifactId/version` phải khớp release policy. Gradle Module Metadata có variants/dependency information phong phú hơn POM trong một số trường hợp. Build cùng project dependency có thể pass nhưng **published artifact** vẫn có POM sai; cần một external consumer test giải quyết GAV từ staging/remote repository để kiểm tra contract thật.
+Maven POM `groupId/artifactId/version` must match release policy. Gradle Module Metadata carries richer variants/dependency information than POM in several cases. A build with a project dependency can pass while the **published artifact** still has an invalid POM; an external consumer test resolving the GAV from the staging/remote repository is needed to verify the real contract.
 
-## 7. Remote Maven publish an toàn: chỉ bật khi release
+## 7. Safe Remote Maven Publishing: Enable Only on Release
 
-Để cấu hình remote repository, thêm **mảnh tùy chọn** sau block `publishing` trong `core/build.gradle.kts`:
+To configure a remote repository, add this **optional snippet** after the `publishing` block in `core/build.gradle.kts`:
 
 ~~~kotlin
 import org.gradle.api.credentials.PasswordCredentials
@@ -573,23 +573,23 @@ if (releaseRepoUrl.isPresent) {
 }
 ~~~
 
-Đặt `import` ở đầu file Kotlin DSL trước `plugins` nếu áp dụng. `if (releaseRepoUrl.isPresent)` giúp PR không cần remote URL; build chỉ có release repository khi biến đó được cấp. Khi có repository tên `release`, task publication-to-repository tương ứng:
+Place the `import` at the top of the Kotlin DSL file before `plugins` if applied. `if (releaseRepoUrl.isPresent)` ensures PRs do not need a remote URL; the build only registers the `release` repository when that property is supplied. When the repository named `release` is present, the corresponding publication-to-repository task is:
 
 ~~~bash
 ./gradlew :core:publishMavenJavaPublicationToReleaseRepository \
   -PreleaseVersion=2.3.0
 ~~~
 
-**Chỉ chạy lệnh thật khi** đã có Maven server, URL hợp lệ, credentials/approvals và policy. Lab thuần local sử dụng `staging`.
+**Run the real command only when** you have an actual Maven server, valid URL, credentials/approvals, and policy. The purely local lab uses `staging`.
 
-Với `credentials(PasswordCredentials::class)`, Gradle có thể tự inject project properties theo repository name:
+With `credentials(PasswordCredentials::class)`, Gradle can automatically inject project properties named after the repository:
 
 ~~~text
 releaseUsername
 releasePassword
 ~~~
 
-Trên GitHub Actions, dùng environment variables:
+On GitHub Actions, use environment variables:
 
 ~~~text
 ORG_GRADLE_PROJECT_releaseRepoUrl
@@ -597,19 +597,19 @@ ORG_GRADLE_PROJECT_releaseUsername
 ORG_GRADLE_PROJECT_releasePassword
 ~~~
 
-Giá trị được lấy từ **CI Secrets/Variables**, không commit vào repo `gradle.properties` và không in log. Repository có thể là Nexus, Artifactory, GitHub Packages hoặc server Maven-compatible khác với policy auth/version riêng.
+Values are sourced from **CI Secrets/Variables**, never committed to the repo's `gradle.properties` and never printed in logs. The repository can be Nexus, Artifactory, GitHub Packages, or another Maven-compatible server with its own auth/version policies.
 
-### Maven Central không giống mọi Maven server
+### Maven Central Is Not Like Every Maven Server
 
-Maven Central hiện hành sử dụng Central Portal workflow và không còn legacy OSSRH deployment path như trước; theo Gradle docs, publish lên Maven Central cần plugin/workflow phù hợp. Không chỉ đổi `releaseRepoUrl` sang một Maven Central URL rồi khẳng định publishing hoàn chỉnh.
+Current Maven Central uses the Central Portal workflow and no longer uses the legacy OSSRH deployment path as before; per Gradle docs, publishing to Maven Central requires the appropriate plugin/workflow. Do not simply swap `releaseRepoUrl` to a Maven Central URL and claim publishing is complete.
 
-### Khi publish fail một phần
+### When Publishing Fails Partially
 
-Server có thể đã nhận JAR nhưng POM/metadata/signature bị lỗi sau đó, hoặc response timeout dù artifact đã tồn tại. Đừng retry mù, nhất là khi release GAV là immutable. Kiểm tra server state, checksum và release policy, sau đó chọn retry/resume/rollback thích hợp. Không overwrite cùng version bằng bytes mới chỉ để “sửa nhanh”.
+A server might accept the JAR while the POM/metadata/signature fails afterward, or a response may time out even though the artifact already exists. Do not retry blindly, especially when release GAVs are immutable. Inspect server state, checksums, and release policy, then choose the appropriate retry/resume/rollback action. Never overwrite the same version with new bytes just for a "quick fix".
 
-## 8. Phiên bản và tính tái lập giữa jobs
+## 8. Versioning and Reproducibility Across Jobs
 
-Lab sử dụng:
+The lab uses:
 
 ~~~kotlin
 version = providers.gradleProperty("releaseVersion")
@@ -617,19 +617,19 @@ version = providers.gradleProperty("releaseVersion")
     .get()
 ~~~
 
-Từ CLI:
+From the CLI:
 
 ~~~bash
 ./gradlew :core:jar :app:distZip -PreleaseVersion=2.3.0
 ~~~
 
-Mọi project phải nhận **cùng version value** nếu release muốn gắn artifacts vào cùng bản phát hành. Lệnh `-PreleaseVersion` không tự chứng minh đã kiểm thử version đó; CI cần commit SHA, tag, build run ID, Java/Gradle/compiler versions và hashes.
+Every project must receive the **same version value** if a release wants its artifacts bound to the same release. Passing `-PreleaseVersion` does not by itself prove that version was tested; CI needs the commit SHA, tag, build run ID, Java/Gradle/compiler versions, and hashes.
 
-### Reproducible bytes
+### Reproducible Bytes
 
-Hai builds từ cùng source **có thể tạo JAR/ZIP khác SHA-256** do timestamp, file order, Gradle/plugin/JDK version, locale, random seed, generated build time hoặc absolute paths. Gradle 9.x có defaults giúp archive reproducibility, nhưng code generator/plugin khác vẫn có thể gây khác biệt.
+Two builds from the same source **can produce JARs/ZIPs with different SHA-256 hashes** due to timestamps, file order, Gradle/plugin/JDK versions, locale, random seeds, generated build times, or absolute paths. Gradle 9.x includes defaults that aid archive reproducibility, though other code generators/plugins can still introduce differences.
 
-Khi hỗ trợ Gradle cũ hoặc muốn policy tường minh:
+When supporting older Gradle versions or wanting an explicit policy:
 
 ~~~kotlin
 tasks.withType<AbstractArchiveTask>().configureEach {
@@ -638,20 +638,20 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ~~~
 
-Đây là cấu hình **tùy chọn** trong Gradle Kotlin DSL project script. SHA-256 xác nhận bytes giống nhau, không thay chữ ký/provenance và không chứng minh artifact an toàn trước mã độc.
+This is an **optional** configuration in a Gradle Kotlin DSL project script. SHA-256 verifies identical bytes; it does not replace signatures/provenance and does not prove an artifact is free of malware.
 
-Một release nên lưu:
+A release should record:
 - `group:artifactId:version`.
-- Git commit SHA và protected tag.
+- Git commit SHA and protected tag.
 - Gradle Wrapper/JDK version.
 - Artifact SHA-256, POM/Module Metadata.
-- SBOM/signatures khi policy yêu cầu.
-- CI run ID và actor/approval.
+- SBOM/signatures when policy requires.
+- CI run ID and actor/approval.
 - Remote repository URL/immutable release status.
 
-## 9. GitHub Actions: workflow có 4 bước gate và release job riêng
+## 9. GitHub Actions: Workflow with 4 Gate Steps and a Separate Release Job
 
-Tài liệu Gradle chính thức mô tả `gradle/actions/setup-gradle@v6`: quản lý Gradle User Home caching, phân tích build và kiểm tra Wrapper. Kết hợp `actions/checkout@v4`, `actions/setup-java@v4`, `actions/upload-artifact@v4`; trong hệ thống bảo mật cao, nên pin action SHAs đã review thay vì chỉ major tags.
+Official Gradle documentation describes `gradle/actions/setup-gradle@v6`: managing Gradle User Home caching, analyzing builds, and validating the Wrapper. Combine with `actions/checkout@v4`, `actions/setup-java@v4`, `actions/upload-artifact@v4`; in high-security systems, pin reviewed action SHAs rather than major tags alone.
 
 ### 9.1. `.github/workflows/ci.yml`
 
@@ -760,36 +760,36 @@ jobs:
           ./gradlew :core:publishMavenJavaPublicationToReleaseRepository -PreleaseVersion="$VERSION" --stacktrace --console=plain
 ~~~
 
-**Điều kiện ngoài file YAML:**
-- Tạo GitHub Environment tên `production-release` và approvals/tag protection thích hợp.
-- Cấp `RELEASE_REPO_URL`, `RELEASE_REPO_USERNAME`, `RELEASE_REPO_PASSWORD` cho release environment.
-- Đã thêm remote Maven repo snippet mục 7 trong `core/build.gradle.kts`.
-- Tag `v2.3.0` phải trỏ tới commit đã được review; bảo vệ quyền tạo tags.
-- Maven server tồn tại, credentials đúng scope; pipeline không tự tạo server.
-- Pin action SHAs nếu policy supply-chain yêu cầu; bảo vệ default branch/Workflow changes.
+**Prerequisites outside the YAML file:**
+- Create a GitHub Environment named `production-release` with appropriate approvals/tag protection.
+- Supply `RELEASE_REPO_URL`, `RELEASE_REPO_USERNAME`, `RELEASE_REPO_PASSWORD` to the release environment.
+- Have the remote Maven repo snippet from section 7 added to `core/build.gradle.kts`.
+- Tag `v2.3.0` must point to a reviewed commit; protect tag creation permissions.
+- Maven server exists and credentials have the right scope; the pipeline does not provision the server.
+- Pin action SHAs if supply-chain policy requires; protect default branch/workflow edits.
 
-### 9.2. Vì sao tách release job?
+### 9.2. Why Separate the Release Job?
 
-`pull_request` không được trao publishing secrets. Chỉ push tag hợp lệ và có `needs: verify-and-package` mới được chạy release; GitHub protected environment có thể yêu cầu approval. Tuy nhiên, **một tag tên v... không tự chứng minh tag an toàn** nếu repo không bảo vệ quyền tạo tag.
+`pull_request` is not granted publishing secrets. Only a valid tag push with `needs: verify-and-package` can run `release`; a GitHub protected environment can require approval. However, **a tag named `v...` does not by itself prove the tag is safe** if the repository does not protect tag creation permissions.
 
-### 9.3. Cảnh báo: hai runners có hai filesystem riêng
+### 9.3. Warning: Two Runners Have Two Separate Filesystems
 
-Verify job tạo staging JAR/POM, upload `verified-artifacts`. Release job checkout lại commit và chạy Gradle publish mới; nó **có thể rebuild artifacts**. Dùng cùng commit/version không bảo đảm **bytes identical** nếu output phụ thuộc timestamp/host/JDK/plugin state.
+The verify job creates the staging JAR/POM and uploads `verified-artifacts`. The release job checks out the commit again and runs a new Gradle publish; it **may rebuild artifacts**. Using the same commit/version does not guarantee **identical bytes** if outputs depend on timestamps/host/JDK/plugin state.
 
-Nếu yêu cầu **publish exact tested artifact**, thiết kế production nên:
-1. Build canonical release artifacts một lần.
-2. Tính SHA-256/provenance và archive chúng vào protected artifact storage.
-3. Release job tải đúng bytes đó, kiểm tra hashes/signatures.
-4. Promote/upload **those bytes** bằng repository-specific promotion workflow, không build lại.
-5. Sau publish, tải từ repository và so SHA-256.
+If **publishing the exact tested artifact** is required, production design should:
+1. Build canonical release artifacts once.
+2. Compute SHA-256/provenance and archive them into protected artifact storage.
+3. Have the release job download those exact bytes and verify hashes/signatures.
+4. Promote/upload **those bytes** using a repository-specific promotion workflow, without rebuilding.
+5. After publishing, download from the repository and compare SHA-256.
 
-Workflow trong bài là mẫu rõ stages và đủ để luyện tập khi có server, **không** tự cài artifact promotion logic hoặc bảo đảm bit-for-bit release provenance. Một hệ thống production cần làm thêm bước này nếu chính sách yêu cầu.
+The workflow in this lesson clearly models the stages and suffices for practicing when a server is available; it **does not** implement artifact promotion logic itself or guarantee bit-for-bit release provenance. A production system needs to add these steps if policy requires.
 
-### 9.4. Không dùng cache trùng
+### 9.4. Do Not Duplicate Caches
 
-`gradle/actions/setup-gradle` quản lý cache Gradle User Home; tránh thêm một `actions/cache` khác cache nguyên `~/.gradle` chồng lên nó gây conflict. Cache cải thiện performance, không bỏ quality gates. Một job `BUILD SUCCESSFUL` chỉ xác nhận các tasks **được chọn** thành công.
+`gradle/actions/setup-gradle` manages the Gradle User Home cache; avoid adding another `actions/cache` caching the whole `~/.gradle` on top of it, which causes conflicts. Caching improves performance and does not bypass quality gates. A `BUILD SUCCESSFUL` job only confirms the **selected** tasks succeeded.
 
-## 10. Thử package và checksum trước publish
+## 10. Testing Packaging and Checksums Before Publishing
 
 Unix:
 
@@ -809,82 +809,82 @@ jar tf core/build/libs/core-1.0.0-SNAPSHOT.jar
 Get-FileHash -Algorithm SHA256 app/build/distributions/app-1.0.0-SNAPSHOT.zip
 ~~~
 
-Dùng version mặc định từ lab; nếu cung cấp `-PreleaseVersion=...`, file names thay tương ứng. Không hard-code version artifact path trong reusable CI nếu project customize archives.
+Uses the lab's default version; if `-PreleaseVersion=...` is passed, filenames change accordingly. Do not hard-code versioned artifact paths in reusable CI if projects customize archives.
 
-Cần inspect:
-- JAR chứa expected `demo/core/Messages.class` và không chứa secrets.
-- ZIP chứa app launcher scripts và runtime library JARs.
-- POM có đúng GAV và required dependencies.
-- Gradle Module Metadata không mất variants cần cho Gradle consumers.
-- SHA-256/provenance được lưu và có thể đối chiếu với published binary.
-- Smoke test launcher `installDist` thành công với expected Java stdout.
+Inspect:
+- The JAR contains expected `demo/core/Messages.class` and contains no secrets.
+- The ZIP contains app launcher scripts and runtime library JARs.
+- The POM has the right GAV and required dependencies.
+- Gradle Module Metadata retains the variants needed by Gradle consumers.
+- SHA-256/provenance are stored and comparable against the published binary.
+- The `installDist` smoke test launcher succeeds with expected Java stdout.
 
-**Tại sao plain app JAR không đủ?** Gradle Application plugin tạo `distZip`/`distTar` để đóng runtime dependencies và scripts. Nếu muốn executable fat JAR, cần plugin/packaging strategy riêng, không đổi ý nghĩa `jar` mặc định bằng cách đặt tên file “app-all.jar”.
+**Why isn't a plain app JAR enough?** The Gradle Application plugin produces `distZip`/`distTar` to package runtime dependencies and scripts. If you want an executable fat JAR, a dedicated plugin/packaging strategy is needed rather than changing the meaning of the default `jar` by naming a file "app-all.jar".
 
-## 11. Supply-chain security cho pipeline Gradle
+## 11. Supply-Chain Security for Gradle Pipelines
 
-### Wrapper validation
+### Wrapper Validation
 
-Commit `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.properties` và `gradle-wrapper.jar` hợp lệ; pin Gradle distribution/version. GitHub `setup-gradle` hỗ trợ Wrapper validation; nếu không dùng action đó, có thể chạy `gradle/actions/wrapper-validation@v6` riêng.
+Commit `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.properties`, and a valid `gradle-wrapper.jar`; pin the Gradle distribution/version. GitHub `setup-gradle` supports Wrapper validation; if not using that action, you can run `gradle/actions/wrapper-validation@v6` separately.
 
-### Dependency locking và verification
+### Dependency Locking and Verification
 
-Để kiểm soát resolution:
-- Pin versions/version catalog và dùng dependency locking theo chính sách khi cần.
-- Cấu hình `gradle/verification-metadata.xml` với checksums/signatures đã review.
-- Tách **dependency integrity verification** khỏi **vulnerability scanning**. Một JAR đúng SHA-256 vẫn có thể chứa CVE.
+To control resolution:
+- Pin versions/version catalogs and use dependency locking per policy when needed.
+- Configure `gradle/verification-metadata.xml` with reviewed checksums/signatures.
+- Separate **dependency integrity verification** from **vulnerability scanning**. A JAR with a valid SHA-256 can still contain a CVE.
 
-Lệnh bootstrap metadata, dùng một lần khi thiết lập/đổi dependencies:
+Bootstrap command for metadata, run once when setting up/changing dependencies:
 
 ~~~bash
 ./gradlew --write-verification-metadata sha256
 ~~~
 
-**Không chạy câu lệnh bootstrap này mặc định trong mỗi CI job**. Nó tự tin vào artifact bytes hiện có từ repository và tạo metadata; phải review hashes độc lập trước khi commit. Khi metadata được giữ trong VCS, strict verification giúp phát hiện artifact checksum khác expected.
+**Do not run this bootstrap command by default in every CI job**. It trusts the artifact bytes currently coming from the repository and generates metadata; hashes must be reviewed independently before committing. When metadata is kept in VCS, strict verification helps detect if an artifact checksum differs from expected.
 
-### Signatures, SBOM và provenance
+### Signatures, SBOM, and Provenance
 
-Maven Publish plugin không tự tạo ký số release nếu chưa cấu hình Signing plugin hoặc server-specific process. Nếu yêu cầu:
-- Signing key/credential qua secret management, không commit private key.
-- SBOM theo CycloneDX/SPDX plugin/tool riêng, không tự có với Java plugin.
-- Release provenance theo CI attestations/build run/commit, và checksum trước-sau.
-- Chọn registry/token privileges thấp nhất, định danh các approved publishing principals.
-- Xem xét OIDC/short-lived tokens nếu Maven repository hỗ trợ.
+The Maven Publish plugin does not automatically digitally sign releases unless the Signing plugin or a server-specific process is configured. If required:
+- Pass signing keys/credentials through secret management; never commit private keys.
+- Generate SBOMs using dedicated CycloneDX/SPDX plugins/tools; they are not included automatically with the Java plugin.
+- Record release provenance via CI attestations/build run/commit, and before-and-after checksums.
+- Choose least-privilege registry/token scopes and identify approved publishing principals.
+- Consider OIDC/short-lived tokens if the Maven repository supports them.
 
-### Trust boundary
+### Trust Boundary
 
-- PR code không được chạy với production secrets.
-- Protected tag/release environment cần approvers có quyền.
-- CI actions nên pin SHA để hạn chế tags bị đổi.
-- Logs/artifacts/test reports có thể chứa dữ liệu nhạy cảm; kiểm tra policy retention và access.
-- Remote Build Cache chỉ nên cho trusted CI push khi có governance; không xem cache outputs như artifact signed/released.
+- PR code must not run with production secrets.
+- Protected tag/release environments require authorized approvers.
+- CI actions should pin SHAs to reduce tag-mutation risk.
+- Logs/artifacts/test reports may contain sensitive data; review retention and access policies.
+- Remote Build Cache should only allow pushes from trusted CI with governance; do not treat cache outputs as signed/released artifacts.
 
-## 12. Lỗi CI thường gặp
+## 12. Common CI Errors
 
-| Triệu chứng | Lý do | Hành động sửa |
+| Symptom | Reason | Fix |
 | --- | --- | --- |
-| `./gradlew :build` từ root không chạy app tests | Root-only path. | Dùng task selector `build` hoặc `:core:check :app:check`. |
-| `:app:build` pass nhưng core tests không chạy | App chỉ cần core artifact producers. | Chọn `:core:test`/`:core:check` rõ. |
-| `integrationTest` không tồn tại | Chưa khai báo JVM Test Suite. | `register<JvmTestSuite>("integrationTest")`, xem `:app:tasks --all`. |
-| Integration code không thấy Main | Additional suite thiếu project dependency. | `implementation(project())` trong suite. |
-| Integration test chạy nhưng không thuộc `check` | Không nối lifecycle. | `tasks.named("check") { dependsOn(testing.suites.named("integrationTest")) }`. |
-| `shouldRunAfter` mà unit tests không chạy | Ordering rule không select task. | Cần gọi tasks/suite hoặc nối check. |
-| Java 17 toolchain không resolve | Runner thiếu JDK/toolchain config. | `setup-java@v4` hoặc toolchain resolver hợp lệ. |
-| Plain app JAR không chạy | Không có runtime libs/start script. | Dùng `distZip`/`installDist`. |
-| `publishToMavenLocal` pass nhưng remote trống | Local Maven là filesystem của runner. | Gọi exact remote publication task. |
-| GHA tag job thiếu publish task | `releaseRepoUrl` không được cung cấp, repo không được đăng ký. | Cấp property và verify Settings/build.gradle.kts. |
-| 401/403 lúc publish | Token/permissions/URL sai. | Least privilege, secrets mapping, validate endpoint. |
-| Maven version đã tồn tại | Server enforce immutable artifact. | Kiểm tra hashes/state, không overwrite mù. |
-| Publish pass nhưng consumer không resolve được | POM/module metadata/GAV/repo cấu hình sai. | Test từ clean external consumer. |
-| Test reports upload step fail ở compile | Chưa có report. | `if: failure()` và `if-no-files-found: ignore`. |
-| Artifact upload không thấy ZIP | distZip chưa chạy/path sai. | Inspect tasks/output directories, giữ `if-no-files-found: error`. |
-| CI build pass rất nhanh với `NO-SOURCE` | Tests không được tìm. | Kiểm tra source folder/test discovery. |
-| `FROM-CACHE` nhưng artifact sai | Task input/output contract thiếu hoặc nondeterminism. | So no-cache execution và SHA, sửa task model. |
-| Integration test flaky trong parallel CI | DB/port/files shared, dữ liệu không isolated. | Tách test fixtures/namespaces, hạn chế concurrency hợp lý. |
-| Tag release version khác tested version | Jobs derive version khác nhau. | Áp cùng `releaseVersion`, lưu commit SHA. |
-| Có secret trong log/test report | Config vô tình print raw credential. | Redact, revoke/rotate token, sửa logging. |
+| `./gradlew :build` from root does not run app tests | Root-only path. | Use task selector `build` or `:core:check :app:check`. |
+| `:app:build` passes but core tests do not run | App only needs core artifact producers. | Explicitly select `:core:test`/`:core:check`. |
+| `integrationTest` does not exist | JVM Test Suite not declared. | `register<JvmTestSuite>("integrationTest")`, inspect `:app:tasks --all`. |
+| Integration code cannot see `Main` | Additional suite missing project dependency. | Add `implementation(project())` in the suite. |
+| Integration tests run but are not part of `check` | Not wired into lifecycle. | `tasks.named("check") { dependsOn(testing.suites.named("integrationTest")) }`. |
+| `shouldRunAfter` does not run unit tests | Ordering rule does not select tasks. | Invoke tasks/suite or wire into `check`. |
+| Java 17 toolchain fails to resolve | Runner missing JDK/toolchain config. | Use `setup-java@v4` or a valid toolchain resolver. |
+| Plain app JAR fails to run | Missing runtime libs/start script. | Use `distZip`/`installDist`. |
+| `publishToMavenLocal` passes but remote is empty | Local Maven is on the runner's filesystem. | Invoke the exact remote publication task. |
+| GHA tag job missing publish task | `releaseRepoUrl` not provided, repo not registered. | Provide the property and verify `settings`/`build.gradle.kts`. |
+| 401/403 during publish | Wrong token/permissions/URL. | Use least privilege, check secrets mapping, validate endpoint. |
+| Maven version already exists | Server enforces immutable artifacts. | Check hashes/state; do not overwrite blindly. |
+| Publish passes but consumer cannot resolve | Misconfigured POM/module metadata/GAV/repo. | Test from a clean external consumer. |
+| Test reports upload step fails on compile error | No reports yet. | Use `if: failure()` and `if-no-files-found: ignore`. |
+| Artifact upload cannot find ZIP | `distZip` did not run/wrong path. | Inspect tasks/output directories, keep `if-no-files-found: error`. |
+| CI build passes very quickly with `NO-SOURCE` | Tests were not discovered. | Check source folder/test discovery. |
+| `FROM-CACHE` yet wrong artifact | Missing task input/output contract or nondeterminism. | Compare no-cache execution and SHA; fix task model. |
+| Integration test flaky in parallel CI | Shared DB/port/files, non-isolated data. | Isolate test fixtures/namespaces, limit concurrency appropriately. |
+| Tag release version differs from tested version | Jobs derive versions differently. | Apply the same `releaseVersion`, record commit SHA. |
+| Secret in logs/test report | Config accidentally prints raw credentials. | Redact, revoke/rotate token, fix logging. |
 
-### Troubleshooting commands
+### Troubleshooting Commands
 
 ~~~bash
 ./gradlew --version
@@ -895,68 +895,68 @@ Maven Publish plugin không tự tạo ký số release nếu chưa cấu hình 
 ./gradlew :core:publishMavenJavaPublicationToStagingRepository --info
 ~~~
 
-`--dry-run` chỉ cho thấy graph. `--stacktrace`/`--info` giúp debug nhưng có thể chứa paths/environment, cần kiểm tra trước khi chia sẻ. Không dùng `--refresh-dependencies` hay xóa `~/.gradle/caches` như cách chữa chung cho mọi CI failure.
+`--dry-run` only shows the graph. `--stacktrace`/`--info` aid debugging but can contain paths/environment details, so review before sharing. Do not use `--refresh-dependencies` or delete `~/.gradle/caches` as a blanket fix for every CI failure.
 
-## 13. Checklist review trước khi merge workflow
+## 13. Review Checklist Before Merging Workflow
 
-- [ ] Root project paths đúng, không nhầm `build` và `:build`.
-- [ ] Commit Gradle Wrapper và pin Gradle/JDK versions.
-- [ ] Tất cả modules quan trọng có unit tests được chọn.
-- [ ] Integration suite có dependencies, ordering, `check` wiring và isolation.
-- [ ] Static analyzers thực sự được apply/cấu hình, không gọi task tưởng tượng.
-- [ ] `check` gate chạy và reports upload/retention hợp lý.
-- [ ] Package stage tạo đúng JAR/distribution và smoke test runtime.
-- [ ] Maven publication đặt group/artifact/version + metadata chính xác.
-- [ ] Stage staging không có production credentials.
-- [ ] Release job chỉ có trên trusted tags/approval và được guard bằng `needs`.
-- [ ] Gradle project properties cho repo URL/credentials được inject an toàn.
-- [ ] Không gọi aggregate `publish` vô tình đến nhiều repos.
-- [ ] Version và git SHA nhất quán giữa jobs.
-- [ ] Có chính sách canonical artifact/exact bytes promotion khi cần.
-- [ ] SHA-256, provenance, signing/SBOM theo release policy.
-- [ ] External consumer verify published artifact, không chỉ project dependency.
-- [ ] Registry version immutability/partial failure/retry được xử lý.
-- [ ] Không cung cấp secrets cho untrusted PR code.
-- [ ] Hạn chế cache/xóa cache vô cớ, phân biệt Build Cache với pass gates.
-- [ ] Có runbook lỗi compile/test/packaging/publishing.
-- [ ] Releases không bị nhầm với deployment đã thành công.
+- [ ] Root project paths are correct; `build` and `:build` are not confused.
+- [ ] Gradle Wrapper is committed and Gradle/JDK versions are pinned.
+- [ ] All critical modules have unit tests selected.
+- [ ] Integration suite has dependencies, ordering, `check` wiring, and isolation.
+- [ ] Static analyzers are genuinely applied/configured, not imaginary tasks.
+- [ ] `check` gate runs and report upload/retention are sensible.
+- [ ] Package stage produces the expected JAR/distribution and runs a runtime smoke test.
+- [ ] Maven publication sets accurate group/artifact/version + metadata.
+- [ ] Staging stage has no production credentials.
+- [ ] Release job runs only on trusted tags/approvals and is guarded by `needs`.
+- [ ] Gradle project properties for repo URL/credentials are injected securely.
+- [ ] Aggregate `publish` is not accidentally invoked across multiple repos.
+- [ ] Version and git SHA are consistent across jobs.
+- [ ] Canonical artifact/exact bytes promotion policy exists when needed.
+- [ ] SHA-256, provenance, and signing/SBOM follow release policy.
+- [ ] External consumer verifies published artifact, not just project dependency.
+- [ ] Registry version immutability/partial failure/retry are handled.
+- [ ] No secrets are exposed to untrusted PR code.
+- [ ] Unnecessary caching/cache clearing is avoided; Build Cache is distinguished from passing gates.
+- [ ] Runbook exists for compile/test/packaging/publishing failures.
+- [ ] Releases are not confused with successful deployments.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. `assemble` có chạy unit tests mặc định không? Không, nó phục vụ packaging; `check` mới là verification lifecycle.
-2. `build` có tự gọi Maven publish không? Không.
-3. `:app:build` có mặc nhiên chạy `:core:test` khi app phụ thuộc core không? Không.
-4. Tại sao cần `implementation(project())` cho additional JVM test suite? Để thấy production code/dependencies.
-5. `shouldRunAfter(test)` có làm test tự chạy không? Không, chỉ áp ordering khi tasks được chọn.
-6. Làm sao nối integration suite vào check gate? `dependsOn(testing.suites.named("integrationTest"))`.
-7. Plain JAR khác application distribution ở điểm nào? Distribution có runtime dependencies và launch scripts.
-8. `publishToMavenLocal` có upload remote Maven repository không? Không.
-9. Tại sao nên gọi `publishMavenJavaPublicationToReleaseRepository` thay vì `publish`? Giới hạn đúng publication và repository.
-10. Tại sao PR không nên có production publishing credentials? Mã PR có thể không tin cậy, nguy cơ secret exfiltration.
-11. Hai jobs cùng commit/version có bảo đảm cùng SHA-256 artifact không? Không, có thể build nondeterministic.
-12. Cần gì để publish exact tested bytes? Canonical artifacts được lưu, download/promote đúng bytes và checksum verification.
-13. Dependency verification khác vulnerability scanning ra sao? Checksum/signatures xác minh identity/integrity; CVE scan tìm known vulnerabilities.
-14. `--dry-run` có làm Maven server nhận JAR không? Không.
-15. Vì sao tag cần được bảo vệ? Để release event chỉ do actor được phép tạo với commit approved.
-16. Khi publish HTTP timeout, nên retry ngay không? Kiểm tra remote state và immutable version policy trước.
-17. `NO-SOURCE` có nghĩa tests pass không? Không, nó báo không có sources cho task.
-18. CI artifact ZIP có chứng minh đã deploy production không? Không.
-19. Maven `artifactId` đổi có tự đổi `jar.archiveFileName` không? Không nhất thiết.
-20. Mục tiêu cốt lõi của pipeline là gì? Artifact đúng, được kiểm thử, có nguồn gốc và chỉ phát hành với quyền/điều kiện được kiểm soát.
+1. Does `assemble` run unit tests by default? No, it handles packaging; `check` is the verification lifecycle.
+2. Does `build` automatically call Maven publish? No.
+3. Does `:app:build` implicitly run `:core:test` when app depends on core? No.
+4. Why is `implementation(project())` needed for an additional JVM test suite? To see production code/dependencies.
+5. Does `shouldRunAfter(test)` automatically run `test`? No, it only applies ordering when tasks are selected.
+6. How do you wire the integration suite into the `check` gate? `dependsOn(testing.suites.named("integrationTest"))`.
+7. How does a plain JAR differ from an application distribution? A distribution includes runtime dependencies and launch scripts.
+8. Does `publishToMavenLocal` upload to a remote Maven repository? No.
+9. Why call `publishMavenJavaPublicationToReleaseRepository` instead of `publish`? To restrict to the exact publication and repository.
+10. Why should PRs not have production publishing credentials? PR code may be untrusted, risking secret exfiltration.
+11. Do two jobs on the same commit/version guarantee the same artifact SHA-256? No, builds can be nondeterministic.
+12. What is needed to publish the exact tested bytes? Canonical artifacts stored, downloaded/promoted using those exact bytes, and checksum verification.
+13. How does dependency verification differ from vulnerability scanning? Checksums/signatures verify identity/integrity; CVE scanning finds known vulnerabilities.
+14. Does `--dry-run` cause the Maven server to receive the JAR? No.
+15. Why must tags be protected? So release events can only be triggered by authorized actors on approved commits.
+16. On a publish HTTP timeout, should you retry immediately? Check remote state and immutable version policy first.
+17. Does `NO-SOURCE` mean tests passed? No, it reports there are no sources for the task.
+18. Does a CI artifact ZIP prove production deployment succeeded? No.
+19. Does changing Maven `artifactId` automatically change `jar.archiveFileName`? Not necessarily.
+20. What is the core goal of the pipeline? A correct, tested artifact with provenance, released only under controlled permissions and conditions.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
 - [Gradle — Building Java Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): compile, test, assemble.
 - [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): Test tasks, reports, integration testing.
-- [Gradle — JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): `integrationTest`, `implementation(project())` và check wiring.
+- [Gradle — JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): `integrationTest`, `implementation(project())`, and check wiring.
 - [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`, `installDist`, `distZip`, `distTar`.
 - [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): MavenPublication, publish repositories, metadata.
-- [Gradle — Publishing Setup](https://docs.gradle.org/current/userguide/publishing_setup.html): cấu hình publication.
+- [Gradle — Publishing Setup](https://docs.gradle.org/current/userguide/publishing_setup.html): publication configuration.
 - [Gradle — Repository Credentials](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): PasswordCredentials, Gradle property auto-lookup.
 - [Gradle — Gradle on GitHub Actions](https://docs.gradle.org/current/userguide/github-actions.html): `gradle/actions/setup-gradle`, wrapper validation/caching.
 - [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksums/signatures, verification metadata.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): output cache reuse và correctness.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): output cache reuse and correctness.
 - [Gradle — Security Best Practices](https://docs.gradle.org/current/userguide/best_practices_security.html): reproducible archives, dependency policies.
-- [Gradle — Base Plugin](https://docs.gradle.org/current/userguide/base_plugin.html): lifecycle build/check/assemble.
+- [Gradle — Base Plugin](https://docs.gradle.org/current/userguide/base_plugin.html): build/check/assemble lifecycle.
 - [GitHub Actions — Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax): jobs, needs, if, permissions, environments.
 - [GitHub Actions — Security hardening](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions): secret handling, least privilege, pinned actions.

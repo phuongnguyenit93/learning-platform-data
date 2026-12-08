@@ -1,24 +1,24 @@
-# Dùng công cụ định dạng để giảm tranh luận thủ công
+# Using Formatters to Reduce Manual Debates
 
-Một pull request chỉ sửa công thức tính phí giao hàng, nhưng phần trao đổi lại kéo dài vì những câu hỏi như: “Dấu `{` nên xuống dòng không?”, “Nên dùng bốn dấu cách hay tab?”, “Danh sách tham số dài nên ngắt ở đâu?”, “Import này đặt trước hay sau import kia?”. Hai lập trình viên có thể có sở thích khác nhau và đều đưa ra lý do hợp lý. Nếu mỗi lần review phải quyết định lại những việc như vậy, thời gian thảo luận bị tiêu vào cách trình bày thay vì tính đúng đắn, khả năng bảo trì và rủi ro của thay đổi.
+A pull request only fixes a shipping fee formula, yet the review drags on with questions like: "Should `{` go on a new line?", "Four spaces or tabs?", "Where should long parameter lists wrap?", "Does this import go before or after that one?". Two developers can have different preferences and both give reasonable arguments. If those decisions are re-litigated on every review, discussion time goes into presentation instead of correctness, maintainability, and the risk of the change.
 
-**Công cụ định dạng mã tự động (*code formatter*) giúp chuyển những quyết định có thể chuẩn hóa thành quy tắc được thực thi nhất quán.** Nhóm vẫn cần thống nhất công cụ và chính sách ban đầu, nhưng không phải tranh luận lại từng dấu cách ở mỗi pull request.
+**Automated code formatters (*code formatters*) turn standardizable choices into consistently enforced rules.** The team still needs to agree on the tool and policy upfront, yet it no longer has to argue over individual spaces on every pull request.
 
-Trong chương **Quy ước và nhất quán** thuộc module `CODE_QUALITY_FUNDAMENTALS`, mục tiêu là hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Định dạng thống nhất không tự làm thuật toán đúng hoặc thiết kế tốt hơn, nhưng nó giảm nhiễu khi đọc mã, hạn chế thay đổi hình thức không cần thiết và giúp việc review tập trung vào những vấn đề thực chất.
+In the **Conventions and Consistency** chapter of the `CODE_QUALITY_FUNDAMENTALS` module, the goal is understanding the properties that determine whether source code is **reliable, understandable, and changeable**. Uniform formatting does not automatically make an algorithm right or a design better, yet it reduces reading noise, limits unnecessary cosmetic diffs, and lets reviews focus on substantive issues.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **định dạng tự động**, **quy ước đặt tên**, **kiểm tra style** và **phân tích chất lượng mã**.
-- Nhận diện những tranh luận nên giao cho formatter thay vì xử lý thủ công trong code review.
-- Thiết lập nguyên tắc chọn formatter, phiên bản, cấu hình và phạm vi áp dụng thống nhất cho cả nhóm.
-- Tổ chức quy trình **format khi phát triển, kiểm tra khi CI**, tránh việc mã định dạng khác nhau giữa các máy.
-- Áp dụng công cụ cho mã Java và quản lý các quy ước tệp cơ bản như mã hóa, xuống dòng, khoảng trắng cuối dòng.
-- Đưa formatter vào repository cũ mà không tạo một thay đổi khổng lồ khó kiểm tra.
-- Biết giới hạn của formatter và vẫn review hành vi, bảo mật, hiệu năng, test và thiết kế.
+- Distinguish **automated formatting**, **naming conventions**, **style checking**, and **code quality analysis**.
+- Identify debates that belong to a formatter instead of manual code review.
+- Establish principles for choosing a formatter, version, configuration, and consistent scope across a team.
+- Organize a workflow of **format during development, check in CI**, preventing formatting drift across machines.
+- Apply tooling for Java code and manage basic file conventions such as encoding, line endings, and trailing whitespace.
+- Introduce a formatter into a legacy repository without creating one massive, unreviewable diff.
+- Recognize formatter limitations and continue reviewing behavior, security, performance, tests, and design.
 
-## 1. Vì sao tranh luận định dạng dễ lặp lại?
+## 1. Why Do Formatting Debates Repeat Easily?
 
-Một đoạn mã có nhiều cách trình bày hợp lệ về cú pháp:
+A piece of code has many syntactically valid ways to be laid out:
 
 ```java
 class ShippingFee {
@@ -29,7 +29,7 @@ return fee;
 }
 ```
 
-Cùng một thuật toán có thể viết dễ đọc hơn:
+The exact same algorithm can be written more readably:
 
 ```java
 class ShippingFee {
@@ -42,70 +42,70 @@ class ShippingFee {
 }
 ```
 
-Ở ví dụ trên, việc thụt đầu dòng, chèn khoảng trắng và đặt ngoặc nhọn là **vấn đề định dạng**. Việc thay `500000` bằng `500_000` là thay cách viết literal cho dễ đọc; formatter thông thường **không nhất thiết** tự thực hiện thay đổi đó. Việc chọn tên `subtotal`, `fee`, hay dùng một hằng `FREE_SHIPPING_THRESHOLD_VND` là **vấn đề diễn đạt ý nghĩa**, không thể mặc nhiên giao cho formatter.
+In this example, indentation, spacing, and brace placement are **formatting concerns**. Replacing `500000` with `500_000` changes how the literal is written for readability; a typical formatter **does not necessarily** perform that change automatically. Choosing names like `subtotal`, `fee`, or a constant `FREE_SHIPPING_THRESHOLD_VND` is a **meaning-expression concern** that cannot be delegated to a formatter.
 
-Khi không có quy tắc chung, mỗi thành viên có thể vô thức định dạng theo sở thích hoặc cấu hình IDE riêng. Kết quả là:
+Without shared rules, each team member may unconsciously format code by personal preference or local IDE settings. The result is:
 
-- Một file được sửa lại về khoảng trắng mỗi khi đổi người bảo trì.
-- Pull request chứa nhiều dòng chỉ thay đổi trình bày, làm khó nhìn phần logic thật.
-- Review có bình luận lặp đi lặp lại về vị trí dấu ngoặc, import và ngắt dòng.
-- Merge conflict phát sinh do cùng đoạn mã bị sửa hình thức ở nhiều nhánh.
-- Người mới không biết nên theo phong cách của file hiện tại, dự án khác hay IDE của mình.
+- A file's whitespace changes back and forth whenever a different maintainer edits it.
+- Pull requests contain many presentation-only lines, obscuring real logic.
+- Reviews accumulate repetitive comments about braces, imports, and line wrapping.
+- Merge conflicts arise when the same code is reformatted on multiple branches.
+- Newcomers do not know whether to follow the current file, another project, or their own IDE.
 
-Đây là **chi phí phối hợp**. Nó không xuất hiện dưới dạng lỗi chạy chương trình, nhưng làm chậm quá trình thay đổi và tăng số thứ người đọc phải chú ý.
+This is **coordination cost**. It does not surface as runtime crashes, yet it slows down change and increases what readers must pay attention to.
 
-## 2. Format, style, lint và phân tích mã không phải một việc
+## 2. Formatting, Style, Linting, and Code Analysis Are Not the Same Task
 
-Bốn loại quy tắc thường bị gộp dưới tên “code style”. Phân biệt chúng giúp giao đúng việc cho đúng công cụ.
+Four kinds of rules are often lumped under "code style". Distinguishing them assigns the right job to the right tool.
 
-| Loại | Câu hỏi cần giải quyết | Ví dụ | Cơ chế phù hợp |
+| Type | Question addressed | Examples | Suitable mechanism |
 | --- | --- | --- | --- |
-| **Formatter** | Mã được trình bày thế nào? | Thụt đầu dòng, ngắt dòng, khoảng trắng, ngoặc, thứ tự import khi công cụ hỗ trợ | Tự động viết lại mã theo quy tắc |
-| **Quy ước đặt tên và tổ chức** | Khái niệm được gọi tên và bố trí thế nào? | `calculateTotalVnd`, tên package, trách nhiệm class | Quy ước nhóm, review, một phần có thể lint |
-| **Style/linter** | Mã có vi phạm các quy tắc được chọn không? | Import không dùng, đặt tên không đúng quy tắc, quy ước Javadoc | Kiểm tra và báo vi phạm; một số quy tắc có auto-fix |
-| **Static analysis / test** | Có dấu hiệu sai hoặc rủi ro không? | Null dereference, truy cập tài nguyên, quy tắc bảo mật, hành vi sai | Phân tích tĩnh, unit/integration test, review |
+| **Formatter** | How is code laid out? | Indentation, wrapping, spaces, braces, import order when supported | Automatically rewrites code per rules |
+| **Naming & organization conventions** | How are concepts named and placed? | `calculateTotalVnd`, package names, class responsibilities | Team conventions, review, partially lintable |
+| **Style/linter** | Does code violate chosen rules? | Unused imports, rule-breaking names, Javadoc conventions | Checks and flags violations; some auto-fixes |
+| **Static analysis / tests** | Are there signs of bugs or risks? | Null dereference, resource leaks, security rules, wrong behavior | Static analysis, unit/integration tests, review |
 
-Một formatter có thể sắp xếp import, nhưng không thể tự biết một tên biến như `x` có diễn đạt tốt ý nghĩa “số tiền đã thanh toán” hay không. Một linter có thể cảnh báo tên phương thức vi phạm quy ước, nhưng không tự chứng minh công thức tiền đúng.
+A formatter can sort imports, yet it cannot know whether a variable name like `x` clearly conveys "amount paid". A linter can warn when a method name breaks a rule, yet it cannot prove a pricing formula is right.
 
-**Mục tiêu phù hợp:** tự động hóa những điều có thể quyết định bằng quy tắc ổn định, giữ con người tập trung vào những quyết định cần hiểu ngữ cảnh.
+**Right goal:** automate what can be decided by stable rules, keeping humans focused on decisions requiring context.
 
-### Formatter không đồng nghĩa với “clean code”
+### Formatting Does Not Equal "Clean Code"
 
-Mã sau có thể được định dạng rất nhất quán:
+The following line may be formatted consistently:
 
 ```java
 boolean valid = x > 0 && y != null && z == 2;
 ```
 
-Nhưng người đọc vẫn không biết `x`, `y`, `z` đại diện cho cái gì. Một tên hàm rõ nghĩa, kiểu dữ liệu phù hợp và bất biến nghiệp vụ có thể quan trọng hơn sự hoàn hảo của khoảng trắng.
+Yet readers still have no idea what `x`, `y`, and `z` represent. Meaningful function names, proper data types, and business invariants can matter far more than spotless whitespace.
 
-Tương tự, việc formatter chạy thành công không chứng minh mã không có lỗ hổng bảo mật, race condition, truy vấn chậm hay test thiếu.
+Likewise, a successful formatter run does not prove code has no security flaws, race conditions, slow queries, or missing tests.
 
-## 3. Khi nào nên giao quyết định cho công cụ?
+## 3. When Should Decisions Be Delegated to Tools?
 
-Những quy tắc thích hợp để tự động hóa thường có đặc điểm:
+Rules suited for automation generally share these traits:
 
-1. **Quyết định có thể lặp lại:** cùng một input, phiên bản công cụ và cấu hình sẽ cho kết quả dự kiến giống nhau.
-2. **Ít phụ thuộc ngữ nghĩa nghiệp vụ:** không cần hiểu tại sao đơn hàng miễn phí hay không.
-3. **Có nhiều điểm sử dụng:** mọi file Java đều gặp quy tắc thụt dòng hoặc import.
-4. **Chi phí tranh luận lớn hơn lợi ích cá nhân hóa:** chọn một phong cách chung giảm tổng công duy trì.
-5. **Có thể kiểm tra bằng máy:** CI có thể xác nhận mã đã tuân theo quy ước.
+1. **Repeatable decision:** given the same input, tool version, and configuration, output is predictably identical.
+2. **Low dependence on business semantics:** no need to know why an order gets free shipping.
+3. **High frequency:** every Java file encounters indentation or import rules.
+4. **Debate cost exceeds personalization benefit:** adopting one shared style lowers total maintenance effort.
+5. **Machine-verifiable:** CI can confirm code follows the convention.
 
-Ví dụ những lựa chọn thường được formatter xử lý: khoảng trắng quanh toán tử, thụt dòng, ngắt các biểu thức dài, bố trí dấu ngoặc và một số quy tắc về import.
+Examples commonly handled by formatters: spacing around operators, indentation, wrapping long expressions, brace layout, and certain import rules.
 
-Những lựa chọn vẫn cần con người: tên lớp có thể hiểu được không, phương thức quá nhiều trách nhiệm không, có cần tách abstraction không, xử lý exception có đúng, thuật toán có hiệu năng phù hợp không.
+Decisions still needing humans: whether a class name makes sense, whether a method holds too many responsibilities, whether an abstraction should be extracted, whether exceptions are handled properly, and whether an algorithm has adequate performance.
 
-### Nhất quán không có nghĩa mọi dự án phải dùng cùng một formatter
+### Consistency Does Not Mean Every Project Must Use the Same Formatter
 
-Một nhóm có thể chọn một style gần với hệ sinh thái hoặc quy tắc đã có. Điều quan trọng là **trong phạm vi repository hoặc module được quản lý, kết quả có thể dự đoán và được tất cả công cụ cùng tôn trọng**.
+A team can choose a style close to its ecosystem or existing norms. What matters is that **within the managed repository or module, output is predictable and respected uniformly by all tools**.
 
-Không nên đổi formatter liên tục chỉ vì một người thích một kiểu ngắt dòng khác. Khi thay đổi quy tắc, cần có lý do, tác động và kế hoạch chuyển đổi rõ ràng.
+Do not keep switching formatters because someone prefers a different line-wrapping style. When changing rules, establish clear rationale, impact, and a migration plan.
 
-## 4. Ví dụ Java: tách sửa logic khỏi sửa cách trình bày
+## 4. Java Example: Separating Logic Fixes From Presentation Fixes
 
-Giả sử yêu cầu là: “Đơn có giá trị từ 500.000 VND trở lên được miễn phí giao hàng; còn lại trả phí 25.000 VND.”
+Suppose the requirement is: "Orders valued at 500,000 VND or more receive free shipping; otherwise pay 25,000 VND."
 
-Một phiên bản có hành vi đúng nhưng trình bày không thống nhất:
+A behaviorally right version with inconsistent presentation:
 
 ```java
 final class FeePolicy{
@@ -119,7 +119,7 @@ return 25_000L;
 }
 ```
 
-Sau khi định dạng, ý tưởng vẫn là:
+After formatting, the logic remains:
 
 ```java
 final class FeePolicy {
@@ -135,48 +135,48 @@ final class FeePolicy {
 }
 ```
 
-Đoạn sau là **minh họa cách trình bày**, không cam kết chính xác từng dấu ngoặc và dòng trống mà mọi phiên bản formatter đều tạo ra. Một số formatter có thể giữ hoặc đổi những chi tiết khác tùy quy tắc.
+The second snippet **illustrates presentation**, without promising the exact brace or blank-line behavior of every formatter version. Some formatters may keep or alter other details per their rules.
 
-Khi review chức năng, người đọc vẫn cần kiểm tra:
+When reviewing the feature, readers still need to verify:
 
-- `subtotalVnd` có được âm không?
-- Ngưỡng 500.000 VND là quy tắc cố định hay cấu hình?
-- Phí 25.000 VND có áp dụng mọi khu vực không?
-- Có test ở 499.999 và 500.000 VND không?
-- Có thay đổi hành vi nào ngoài yêu cầu không?
+- Can `subtotalVnd` be negative?
+- Is the 500,000 VND threshold fixed or configurable?
+- Does the 25,000 VND fee apply across all regions?
+- Are there tests at 499,999 and 500,000 VND?
+- Were any unintended behavioral changes introduced?
 
-**Format giúp bớt một lớp nhiễu để các câu hỏi này nổi bật hơn.** Nó không trả lời thay những câu hỏi đó.
+**Formatting removes one layer of noise so these questions stand out.** It does not answer them for you.
 
-### Tránh “sửa tay cho đẹp hơn” sau khi formatter chạy
+### Avoid "Hand-Tweaking to Look Prettier" After Formatting
 
-Nếu formatter tự động đặt ngoặc hoặc ngắt dòng theo quy tắc của nó, việc liên tục chỉnh tay để ép một phong cách khác thường dẫn tới vòng lặp:
+If a formatter places braces or wraps lines automatically by its rules, repeatedly editing by hand to force a different style often causes a loop:
 
 ```text
-Lập trình viên sửa tay
+Developer edits by hand
         |
         v
-CI chạy formatter và báo khác biệt
+CI runs formatter and reports diff
         |
         v
-Lập trình viên sửa lại
+Developer edits again
         |
         v
-Reviewer đề nghị sửa về kiểu cá nhân
+Reviewer requests personal style
         |
-        +----> Lặp lại
+        +----> Repeat
 ```
 
-Cách giải quyết không phải yêu cầu mọi người nhớ một ngoại lệ ngầm. Hãy chọn cấu hình thống nhất hoặc chấp nhận kết quả formatter trong phạm vi đã thống nhất. Ngoại lệ thực sự cần có cơ chế chính thức và lý do cụ thể, không tùy ý từng pull request.
+The solution is not asking everyone to memorize an unwritten exception. Choose a consistent configuration or accept formatter output within the agreed scope. Genuine exceptions need a formal mechanism and concrete justification—not ad-hoc overrides per pull request.
 
-## 5. Ba lớp quy ước thường cần trong một dự án
+## 5. Three Layers of Conventions Typically Needed in a Project
 
-Một dự án Java có thể cần kiểm soát ba lớp khác nhau.
+A Java project may need control across three distinct layers.
 
-### Lớp 1: quy tắc của tệp văn bản
+### Layer 1: Text File Rules
 
-Các quy ước như UTF-8, ký tự xuống dòng, dòng cuối tệp, khoảng trắng thừa. Công cụ như EditorConfig giúp nhiều editor thống nhất **những thuộc tính được editor/plugin hỗ trợ**.
+Conventions like UTF-8, line endings, final newline, and trailing whitespace. Tools like EditorConfig help different editors align on **properties supported by the editor/plugin**.
 
-Ví dụ tệp `.editorconfig` mang tính minh họa:
+Illustrative `.editorconfig` file:
 
 ```ini
 root = true
@@ -195,76 +195,76 @@ indent_size = 4
 trim_trailing_whitespace = false
 ```
 
-Một số tệp Markdown dùng hai dấu cách cuối dòng làm ký hiệu xuống dòng; vì vậy cấu hình có thể chủ động giữ khoảng trắng cuối dòng trong Markdown. Đây là quyết định theo định dạng tệp, không phải một quy tắc tuyệt đối.
+Some Markdown files use two trailing spaces as a line break; configuration can deliberately preserve trailing whitespace in Markdown. This is a file-format decision, not an absolute rule.
 
-EditorConfig **không thay thế** Java formatter. Nó không tự quyết định đầy đủ việc ngắt biểu thức Java, sắp xếp import hoặc bố trí mọi dấu ngoặc. Một số cài đặt có thể bị formatter hoặc IDE ưu tiên khác đi; nhóm nên thử kết quả thực tế.
+EditorConfig **does not replace** a Java formatter. It does not fully govern Java expression wrapping, import sorting, or every brace rule. Some settings may be overridden by a formatter or IDE; the team should test actual output.
 
-### Lớp 2: định dạng cú pháp Java
+### Layer 2: Java Syntax Formatting
 
-Một formatter Java, chẳng hạn `google-java-format` hoặc cơ chế format được nhóm chọn trong IDE, có thể tự động viết lại hình thức mã theo các quy tắc cụ thể.
+A Java formatter, such as `google-java-format` or a team-selected IDE formatting setup, automatically rewrites code appearance according to concrete rules.
 
-Khi chọn công cụ, nên đánh giá:
+When evaluating tools, assess:
 
-- Có hỗ trợ phiên bản Java và cú pháp hiện dự án dùng không?
-- Có thể chạy từ command line hoặc build để CI kiểm tra không?
-- Có thể chốt **phiên bản** công cụ thay vì để mỗi máy chọn một bản khác nhau không?
-- Có thể áp dụng trong IDE để người phát triển thấy kết quả trước khi commit không?
-- Có cách quy định phạm vi file nguồn và ngoại lệ hợp lý không?
+- Does it support the Java version and syntax the project uses?
+- Can it run from the command line or build so CI can check it?
+- Can the tool **version** be pinned rather than letting each machine pick its own?
+- Can it run inside IDEs so developers see results before committing?
+- Is there a sensible way to scope source files and exceptions?
 
-### Lớp 3: quy ước vượt quá định dạng
+### Layer 3: Conventions Beyond Formatting
 
-Các quy tắc về tên package, tên hằng, Javadoc hoặc những điều cấm sử dụng có thể được kiểm tra bằng Checkstyle hoặc công cụ khác, nếu phù hợp. Static analysis và test tiếp tục bảo vệ lỗi lập trình và hành vi nghiệp vụ.
+Rules on package names, constant names, Javadoc, or banned APIs can be checked with Checkstyle or other tools when appropriate. Static analysis and tests continue guarding against programming errors and business bugs.
 
-Không nên cấu hình hai công cụ cùng sửa một khía cạnh nhưng cho **kết quả đối nghịch**. Ví dụ IDE tự định dạng một kiểu, plugin build lại yêu cầu kiểu khác sẽ khiến người phát triển liên tục chạy format qua lại.
+Never configure two tools to rewrite the same aspect with **conflicting results**. For example, if the IDE formats one way and a build plugin expects another, developers will constantly bounce formatting back and forth.
 
-## 6. Quy trình tối thiểu: một nguồn quy tắc, hai điểm thực thi
+## 6. Minimal Workflow: One Source of Rules, Two Enforcement Points
 
-Một quy trình dễ duy trì có thể trông như sau:
+A maintainable workflow can look like this:
 
 ```text
-Nhóm chọn formatter và chốt phiên bản/cấu hình
+Team picks formatter and pins version/config
                      |
                      v
-         Repository giữ quy ước
+       Repository holds conventions
                      |
          +-----------+-------------+
          |                         |
          v                         v
- Máy lập trình viên              CI / build
- Format trước commit             Kiểm tra format
+ Developer machine              CI / build
+ Format before commit           Check formatting
          |                         |
          +-----------+-------------+
                      |
                      v
-             Pull request
+              Pull request
                      |
                      v
-      Review logic, thiết kế, test
+      Review logic, design, tests
 ```
 
-**Local:** người viết có cách chủ động chạy formatter, có thể tích hợp trong IDE hoặc command build. Không nhất thiết ép format toàn repository mỗi khi lưu một file.
+**Local:** authors have an active way to run the formatter, integrated into IDE or build commands. Formatting the whole repository on every file save is not required.
 
-**CI:** kiểm tra mã đang trong pull request có tuân theo quy ước không. CI nên báo lỗi có hướng dẫn chạy công cụ, không âm thầm thay đổi file trong một job kiểm tra rồi bỏ kết quả.
+**CI:** checks whether code in the pull request complies with conventions. CI should fail with instructions on how to run the tool rather than silently mutating files in a check job and discarding results.
 
-**Review:** phần thảo luận về dấu cách và ngoặc nên được chuyển về kết quả công cụ. Reviewer vẫn xử lý những trường hợp thay đổi định dạng vô tình làm khó đọc một biểu thức phức tạp bằng cách xem có cần chia nhỏ biểu thức theo **ý nghĩa** hay không.
+**Review:** discussions on spaces and braces defer to tool output. Reviewers still address cases where formatting unintentionally makes a complex expression hard to read by evaluating whether to break the expression down by **meaning**.
 
-### Vì sao cần chốt phiên bản?
+### Why Pin Versions?
 
-Hai phiên bản formatter có thể khác nhau về cách xử lý cú pháp mới, import hoặc ngắt dòng. Nếu mỗi thành viên dùng một phiên bản cài riêng trên máy, cùng một file có thể bị format lại mỗi lần đổi người sửa.
+Two formatter versions can differ on how they handle new syntax, imports, or line breaks. If each member uses a locally installed version, the same file may be reformatted every time another person edits it.
 
-Muốn có kết quả lặp lại, tối thiểu phải thống nhất:
+For repeatable output, standardize at minimum:
 
-- Công cụ và phiên bản.
-- Quy tắc hoặc profile được chọn (nếu công cụ có nhiều profile).
-- Phạm vi file được định dạng.
-- Cách chạy từ build và CI.
-- Cách xử lý những ngoại lệ được chấp thuận.
+- Tool and version.
+- Chosen rule set or profile (if the tool offers multiple profiles).
+- Scope of formatted files.
+- How to run from build and CI.
+- How approved exceptions are handled.
 
-Khi nâng phiên bản formatter, coi đó là **thay đổi quy ước có kiểm soát**, có thể tạo diff định dạng riêng.
+Treat upgrading a formatter version as a **controlled convention change**, which may merit a dedicated formatting diff.
 
-## 7. Minh họa tích hợp formatter trong Gradle
+## 7. Illustrating Formatter Integration in Gradle
 
-Ví dụ sau dùng một plugin formatter thường gặp trong hệ sinh thái Gradle: **Spotless** kết hợp với `google-java-format`. Đây là cấu hình **minh họa cho Gradle Groovy DSL**, không khẳng định repository đang dùng plugin hay phiên bản cụ thể.
+The example below uses a common formatter plugin in the Gradle ecosystem: **Spotless** paired with `google-java-format`. This is an **illustrative Gradle Groovy DSL configuration**, without asserting that a repository uses that specific plugin or version.
 
 ```groovy
 plugins {
@@ -280,230 +280,230 @@ spotless {
 }
 ```
 
-Các chuỗi `<approved-plugin-version>` và `<approved-formatter-version>` là **chỗ thay thế**, cần điền các phiên bản thực đã được dự án kiểm tra tương thích trước khi chạy. Chúng không phải cấu hình có thể sao chép nguyên xi vào build sản xuất.
+The strings `<approved-plugin-version>` and `<approved-formatter-version>` are **placeholders**, needing real versions verified for project compatibility before running. They are not copy-paste-ready production build settings.
 
-Với cấu hình tương ứng, quy trình thường là:
+With a matching configuration, the workflow typically looks like:
 
 ```text
-# Máy Windows/PowerShell tại thư mục dự án:
+# Windows/PowerShell in the project directory:
 .\gradlew.bat spotlessApply
 .\gradlew.bat spotlessCheck
 
-# Máy macOS/Linux:
+# macOS/Linux:
 ./gradlew spotlessApply
 ./gradlew spotlessCheck
 ```
 
-- `spotlessApply`: áp dụng định dạng cho file nằm trong phạm vi cấu hình.
-- `spotlessCheck`: kiểm tra xem file có đúng format dự kiến không; không nhằm thay đổi file nguồn.
-- Có thể thêm bước check vào pipeline CI để bảo đảm mã đưa vào nhánh chính thống nhất.
+- `spotlessApply`: applies formatting to files within the configured scope.
+- `spotlessCheck`: checks whether files match expected formatting; does not modify source files.
+- The check step can be added to the CI pipeline to keep code entering the main branch consistent.
 
-Tên task trên là ví dụ theo cách Spotless Gradle plugin cung cấp. Cấu hình, dependency, phiên bản và tác vụ thực tế phải được xác minh theo công cụ mà dự án sử dụng. **Không chạy thêm formatter khác chỉ vì ví dụ này** nếu repository đã có quy ước riêng.
+The task names above follow what the Spotless Gradle plugin provides. Actual configuration, dependencies, versions, and tasks must be verified against the tools your project uses. **Do not add another formatter merely because of this example** if the repository already has its own conventions.
 
-### Phạm vi file là một phần quan trọng của cấu hình
+### File Scope Is a Key Part of Configuration
 
-Định dạng mọi file `*.java` có thể vô tình chạm mã được sinh tự động hoặc thư viện chép vào repository. Cần xem phạm vi nào là mã do nhóm sở hữu, tệp nào do generator tạo và tệp nào thuộc bên thứ ba.
+Formatting every `*.java` file may accidentally touch auto-generated code or vendored libraries copied into the repository. Distinguish which scope is team-owned source, which files are generated, and which belong to third parties.
 
-Quy tắc thường hợp lý:
+A usually sensible rule:
 
-- **Mã nguồn do nhóm sở hữu:** áp dụng formatter chung.
-- **Mã được sinh lại bằng công cụ:** ưu tiên cấu hình generator; tránh chỉnh file đầu ra thủ công.
-- **Mã vendor/bên ngoài:** không tự ý format nếu việc thay đổi làm mất khả năng cập nhật hay đối chiếu nguồn.
-- **Tệp có cú pháp đặc biệt hoặc cấu trúc nhúng:** đánh giá formatter có hỗ trợ đúng không trước khi đưa vào phạm vi.
+- **Team-owned source:** apply the shared formatter.
+- **Tool-regenerated code:** prefer configuring the generator; avoid manual edits to generated output.
+- **Vendored/external code:** do not reformat arbitrarily if changes hinder upstream updates or diffs.
+- **Files with special syntax or embedded structures:** verify formatter support before including them in scope.
 
-Không nên tạo một danh sách ngoại lệ quá rộng chỉ để “cho CI xanh”. Mỗi ngoại lệ cần có lý do và người bảo trì hiểu rõ.
+Do not create an overly broad exclusion list just "to make CI green". Every exception needs a reason and maintainers who understand it.
 
-## 8. IDE và CI phải cùng đưa ra một câu trả lời
+## 8. IDE and CI Must Give the Same Answer
 
-Một nhóm có thể dùng IntelliJ IDEA, Eclipse, VS Code hoặc trình soạn thảo khác. Việc mỗi người dùng IDE khác nhau không buộc cả nhóm phải thay đổi công cụ yêu thích, nhưng **đầu ra định dạng trong repository phải nhất quán**.
+A team may use IntelliJ IDEA, Eclipse, VS Code, or other editors. Having people use different IDEs does not force everyone onto the same favorite tool, yet **formatting output in the repository must be consistent**.
 
-Có ba cách phối hợp thường gặp:
+Three common coordination approaches:
 
-1. Dùng tích hợp formatter tương ứng trong IDE để định dạng ngay tại nơi viết.
-2. Dùng lệnh build chung làm nguồn sự thật và chạy khi chuẩn bị commit.
-3. Kết hợp cả hai: IDE chạy nhanh, CI xác nhận cuối cùng bằng cùng phiên bản/cấu hình.
+1. Use matching formatter integration inside the IDE to format while writing.
+2. Use a shared build command as the source of truth and run it when preparing commits.
+3. Combine both: IDE runs fast locally, and CI performs final verification with the exact same version/configuration.
 
-Nguy cơ hay gặp là IDE dùng bộ format riêng, còn CI dùng một bộ khác. Khi đó người viết format trong IDE xong vẫn bị CI báo lỗi, dù không sửa logic.
+A frequent pitfall is when the IDE uses its built-in formatter while CI runs a different one. Developers then format in the IDE and still fail CI without changing any logic.
 
-Cách kiểm chứng đơn giản: chuẩn bị cùng một file mẫu có phương thức dài, import và biểu thức lồng nhau; format bằng IDE rồi chạy lệnh check trong build. Nếu check báo khác biệt, phải đồng bộ công cụ hoặc ngừng coi nút “Reformat Code” mặc định của IDE là nguồn quy ước của dự án.
+A simple verification: prepare one sample file containing long methods, imports, and nested expressions; format it with the IDE, then run the build check command. If the check flags diffs, synchronize the tools or stop treating the IDE's default "Reformat Code" action as the project's convention source.
 
-**Đừng yêu cầu lập trình viên tự đoán formatter nào “đúng hơn”.** Repository và pipeline cần có một nguồn quy tắc đã thống nhất.
+**Do not ask developers to guess which formatter is "more right".** The repository and pipeline need one agreed source of rules.
 
-## 9. Tự động format lúc nào là phù hợp?
+## 9. When Is Auto-Formatting Appropriate?
 
-Có nhiều điểm kích hoạt:
+There are multiple trigger points:
 
-| Thời điểm | Lợi ích | Rủi ro/cần cân nhắc |
+| Timing | Benefits | Risks/considerations |
 | --- | --- | --- |
-| Khi lưu file | Phản hồi rất sớm, gần như không tốn công nhớ | Có thể làm thay đổi lớn ngoài ý muốn khi mở file cũ |
-| Trước commit | Có cơ hội kiểm tra diff trước khi ghi commit | Hook quá chậm hoặc tự sửa nhiều file có thể gây khó chịu |
-| Chạy lệnh theo yêu cầu | Chủ động kiểm soát phạm vi thay đổi | Dễ quên nếu CI không kiểm tra |
-| Trong CI ở chế độ check | Mọi nhánh được kiểm tra như nhau | Không tự sửa file local; cần báo cách khắc phục |
-| Trong job tự sửa PR | Giảm thao tác thủ công | Phải quản lý quyền ghi, commit sinh tự động và tránh vòng lặp pipeline |
+| On file save | Very early feedback, almost zero memory burden | Can cause large unintended diffs when opening legacy files |
+| Pre-commit | Lets you inspect diff before recording commit | Slow hooks or mutating many files can frustrate developers |
+| On-demand command | Deliberate control over scope of changes | Easy to forget if CI does not check |
+| In CI check mode | Every branch verified identically | Does not auto-fix local files; must print fix command |
+| In PR auto-fix job | Reduces manual work | Must manage write permissions, bot commits, and pipeline loops |
 
-Với bài học này, cách mặc định dễ lý giải là **cho developer chạy format khi viết; để CI chỉ kiểm tra**. Nếu nhóm dùng bot tự format PR, cần thống nhất quyền, cách hiển thị diff và trách nhiệm review; không nên tạo commit thay đổi từ nguồn không rõ.
+For this lesson, a clear default is **developers run formatting while authoring; CI only checks**. If a team uses an auto-formatting PR bot, align on permissions, diff visibility, and review responsibility; avoid commits from unclear origins.
 
-Đặc biệt cẩn thận với hook chạy trên **toàn repository** khi mỗi commit chỉ sửa vài dòng. Nó có thể làm một commit nghiệp vụ vô tình đổi hàng nghìn dòng chỉ vì plugin hoặc cấu hình trên máy khác phiên bản.
+Be especially cautious with hooks running across **the entire repository** when a commit edits only a few lines. A business commit can accidentally rewrite thousands of lines just because a local plugin or version differed.
 
-## 10. Vì sao format tự động làm code review tốt hơn?
+## 10. Why Automated Formatting Improves Code Review
 
-Một pull request chứa hai loại thay đổi:
+A pull request contains two kinds of changes:
 
-- **Thay đổi ngữ nghĩa:** điều kiện, thuật toán, trạng thái, quyền, exception, dữ liệu lưu trữ.
-- **Thay đổi trình bày:** khoảng trắng, thụt lề, vị trí ngoặc, import sắp xếp lại.
+- **Semantic changes:** conditions, algorithms, state, permissions, exceptions, stored data.
+- **Presentation changes:** whitespace, indentation, brace placement, reordered imports.
 
-Khi chúng trộn vào nhau, reviewer phải tách bằng mắt trước khi hiểu logic.
+When they are mixed together, reviewers must mentally untangle them before understanding the logic.
 
-Ví dụ phần code cần sửa chỉ là:
+Suppose the only logic change needed is:
 
 ```java
-// Trước:
+// Before:
 if (subtotalVnd > FREE_SHIPPING_THRESHOLD_VND) {
     return 0L;
 }
 
-// Sau:
+// After:
 if (subtotalVnd >= FREE_SHIPPING_THRESHOLD_VND) {
     return 0L;
 }
 ```
 
-Điểm quan trọng nhất là thay `>` thành `>=`, nghĩa là **đơn đúng bằng ngưỡng** giờ được miễn phí. Nếu cùng commit còn thay hàng trăm dòng định dạng xung quanh, thay đổi biên này có thể bị bỏ qua.
+The crucial point is changing `>` to `>=`, meaning **orders right at the threshold** now get free shipping. If the same commit also changes hundreds of surrounding formatting lines, this boundary fix can be missed.
 
-Dùng formatter giúp file dần hội tụ về một cách trình bày. Nhưng khi đưa formatter vào hệ thống cũ, cần chiến lược riêng để tránh tạo nhiễu lớn trong pull request tính năng.
+Using a formatter helps files gradually converge on one layout. Yet introducing a formatter into a legacy system requires a dedicated strategy to avoid massive noise in feature pull requests.
 
-### Review không nên lặp lại công việc của CI
+### Reviews Should Not Duplicate CI's Work
 
-Nếu `spotlessCheck` đã xác nhận quy ước, reviewer không cần bình luận từng dấu cách. Review có thể tập trung vào:
+Once `spotlessCheck` confirms convention compliance, reviewers need not comment on individual spaces. Reviews can focus on:
 
-- Mã có diễn đạt đúng yêu cầu không?
-- Xử lý đầu vào sai và ngoại lệ có hợp lý không?
-- Tên biến/hàm có bộc lộ ý định không?
-- Có nguy cơ lộ dữ liệu, cạn tài nguyên hoặc tạo trạng thái không nhất quán không?
-- Test có bảo vệ các ranh giới cần thiết không?
+- Does the code express the requirements accurately?
+- Are invalid inputs and exceptions handled sensibly?
+- Do variable and method names reveal intent?
+- Are there risks of data leaks, resource exhaustion, or inconsistent state?
+- Do tests guard the necessary boundaries?
 
-Nếu một quy tắc hình thức thường xuyên gây tranh luận nhưng công cụ chưa bắt được, nhóm có thể xem có đáng bổ sung vào formatter/linter không, thay vì lặp cùng bình luận mãi.
+If a formatting rule repeatedly sparks debate yet tooling does not catch it, the team can consider adding it to the formatter/linter rather than repeating the same review comment forever.
 
-## 11. Áp dụng formatter vào repository đã có nhiều mã cũ
+## 11. Adopting a Formatter in a Legacy Repository
 
-Đây là tình huống thường gây tác động lớn nhất. Chạy formatter trên toàn bộ một repository nhiều năm tuổi có thể thay hàng chục nghìn dòng, làm khó review và tạo xung đột với các nhánh tính năng đang mở.
+This scenario usually has the largest impact. Running a formatter across a multi-year-old repository can alter tens of thousands of lines, hinder reviews, and create conflicts with open feature branches.
 
-Có hai chiến lược chính.
+There are two main strategies.
 
-### Chiến lược A: một thay đổi định dạng riêng, toàn diện
+### Strategy A: One Dedicated, Comprehensive Formatting Change
 
-Phù hợp khi repository tương đối nhỏ, nhóm có thể phối hợp thời điểm chuyển đổi và dễ kiểm tra sự tương đương.
+Fits when the repository is relatively small, the team can coordinate a cutover window, and equivalence is easy to verify.
 
-Quy trình:
+Process:
 
-1. Thống nhất công cụ/phiên bản, phạm vi file và cách kiểm tra.
-2. Đảm bảo baseline test và build hiện tại đáng tin.
-3. Dành một commit hoặc pull request **chỉ format**, không trộn thay đổi logic.
-4. Chạy test/check phù hợp và kiểm tra diff để phát hiện những gì không phải format.
-5. Merge trong khoảng thời gian phù hợp, thông báo các nhánh đang mở đồng bộ lại.
-6. Bật check trong CI để tránh mã mới quay về trạng thái không thống nhất.
+1. Agree on tool/version, file scope, and verification checks.
+2. Ensure baseline tests and builds are currently reliable.
+3. Dedicate one **formatting-only** commit or pull request with no logic edits mixed in.
+4. Run relevant tests/checks and inspect the diff for anything non-formatting.
+5. Merge during an appropriate window and notify open branches to rebase/sync.
+6. Enable the CI check so new code does not regress into inconsistency.
 
-Ưu điểm: sau khi hoàn tất, mọi file do nhóm sở hữu có cùng quy tắc. Nhược điểm: diff lớn và nhiều xung đột merge. Việc tách commit làm lịch sử dễ hiểu hơn nhưng không loại bỏ hoàn toàn chi phí phối hợp.
+Pros: once complete, every team-owned file follows the same rules. Cons: huge diff and many merge conflicts. Separating the commit keeps history clearer yet does not eliminate coordination cost.
 
-### Chiến lược B: áp dụng dần theo phạm vi được quản lý
+### Strategy B: Gradual Rollout by Managed Scope
 
-Phù hợp với repository lớn hoặc nhiều nhóm đang sửa song song. Có thể bắt đầu từ module mới, thư mục riêng hoặc các file đang được bảo trì, rồi mở rộng dần.
+Fits large repositories or when multiple teams work in parallel. Start with new modules, specific directories, or actively maintained files, then expand over time.
 
-Điều kiện để thành công là **phạm vi kiểm tra phải rõ ràng và nhất quán**, tránh một file bị format lúc có người đụng tới rồi bị đổi ngược bởi cấu hình cũ. Nếu chỉ kiểm tra các file thay đổi trong PR, cần xác định chính xác công cụ và cách chọn phạm vi để không bỏ lọt code mới.
+The condition for success is a **clear and consistent check scope**, preventing a file from being formatted when someone touches it only to be reverted by an old config. If checking only PR-modified files, define the tool and file selection precisely so new code does not slip through.
 
-Ưu điểm: diff nhỏ, ít gây xung đột ngay lập tức. Nhược điểm: trong giai đoạn chuyển tiếp, cùng repository có thể tồn tại nhiều phong cách; cần ghi rõ lộ trình hội tụ.
+Pros: small diffs, minimal immediate conflicts. Cons: during transition, multiple styles coexist in the same repository; document the convergence path clearly.
 
-### Đừng “format cho sạch” một vùng mã không liên quan
+### Do Not "Clean Format" Unrelated Areas
 
-Giả sử bạn sửa lỗi ở một phương thức 10 dòng, nhưng IDE tự format cả file 2.000 dòng. Pull request trở nên khó đọc và dễ xung đột với nhánh khác.
+Suppose you fix a bug in a 10-line method, and your IDE reformats the whole 2,000-line file. The pull request becomes hard to read and likely to conflict with other branches.
 
-Nếu repo chưa được format đồng loạt, cân nhắc chỉ format **phạm vi được kế hoạch cho phép** hoặc tách một commit định dạng riêng. Khi formatter hoạt động trên toàn file, việc kiểm soát phạm vi có thể cần xử lý ở cấp file/module chứ không đơn giản là “format đúng mấy dòng”; đừng tin một chế độ chọn dòng sẽ cho kết quả giống với chạy format toàn file.
+If the repo has not been formatted wholesale, consider formatting only **within the planned allowed scope** or splitting out a separate formatting commit. When a formatter operates on whole files, scope control may need to be managed at the file/module level rather than "format just a few lines"; do not assume line-range formatting always produces identical output to whole-file formatting.
 
-## 12. Giữ lịch sử Git hữu ích sau khi format hàng loạt
+## 12. Keeping Git History Useful After Bulk Formatting
 
-Một thay đổi chỉ về format có thể làm `git blame` trỏ hầu hết dòng về commit định dạng thay vì commit tạo logic ban đầu. Một số quy trình Git hỗ trợ danh sách revision bỏ qua khi blame.
+A formatting-only change can make `git blame` point most lines to the formatting commit instead of the original logic commit. Some Git workflows support ignoring a list of revisions during blame.
 
-Ví dụ minh họa cách dùng:
+Illustrative usage:
 
 ```text
-# Tệp .git-blame-ignore-revs chứa hash của commit chỉ định dạng:
+# .git-blame-ignore-revs contains hashes of formatting-only commits:
 <format-only-commit-hash>
 
-# Khi cần xem nguồn gốc logic:
+# When inspecting the origin of logic:
 git blame --ignore-revs-file .git-blame-ignore-revs path/to/Example.java
 ```
 
-`<format-only-commit-hash>` là placeholder, không phải hash thực. Việc thêm cấu hình này phải theo chính sách repository và công cụ của nhóm. Nếu commit định dạng có cả chỉnh sửa logic, bỏ qua toàn bộ commit khi blame sẽ che mất nguồn gốc thay đổi thật, vì vậy **phân tách format-only commit có giá trị thực tế**.
+`<format-only-commit-hash>` is a placeholder, not an actual hash. Adding this configuration should follow repository policies and team tooling. If a formatting commit also includes logic edits, ignoring the whole commit in blame hides real changes—which is why **isolating format-only commits has practical value**.
 
-Không phải nơi hiển thị Git nào cũng tự dùng cùng thiết lập; cần kiểm tra tích hợp trong IDE hoặc nền tảng review nếu nhóm dựa vào tính năng này.
+Not every Git viewer uses the same setting automatically; check IDE or review-platform integration if the team relies on this feature.
 
-## 13. Tính xác định và idempotence của formatter
+## 13. Formatter Determinism and Idempotence
 
-Hai thuộc tính quan trọng của một công cụ được dùng tự động:
+Two essential properties of an automated tool:
 
-**Tính xác định (*determinism*):** trong điều kiện cùng nội dung, phiên bản và cấu hình, formatter cho cùng một kết quả. Các yếu tố phụ thuộc môi trường cần được cố định khi có thể.
+**Determinism:** given identical content, version, and configuration, the formatter produces the exact same output. Environment-dependent factors should be pinned wherever possible.
 
-**Tính ổn định khi chạy lại (*idempotence*):** format lần thứ hai không thay đổi kết quả đã được format lần đầu.
+**Idempotence:** running the formatter a second time does not change output already formatted on the first pass.
 
-Có thể biểu diễn:
+Expressed as:
 
 \[
 F(F(code)) = F(code)
 \]
 
-Trong đó `F` là thao tác định dạng với cùng phiên bản và cấu hình. Nếu mỗi lần chạy lại tạo diff mới, phải kiểm tra xung đột cấu hình, các công cụ chạy nối tiếp hoặc lỗi của formatter.
+where `F` is the formatting operation under the same version and configuration. If re-running generates new diffs, investigate config conflicts, sequential tools, or formatter bugs.
 
-Một kiểm tra thực tế:
+A practical check:
 
 ```text
-1. Format file bằng công cụ chuẩn.
-2. Xem diff và xác nhận chỉ thay đổi hợp lệ.
-3. Chạy format lại trên chính file đó.
-4. Xác nhận lần thứ hai không có thay đổi.
-5. Chạy bước check của CI với cùng phiên bản.
+1. Format the file with the standard tool.
+2. Inspect the diff and confirm only valid changes occurred.
+3. Run formatting again on that same file.
+4. Confirm the second pass makes zero changes.
+5. Run the CI check step using the same version.
 ```
 
-Không nên coi việc formatter “có chạy” là đủ. CI cần xác nhận repository đã ở trạng thái chuẩn, và nhóm cần biết chính xác lệnh nào giúp sửa khi check thất bại.
+Do not treat "the formatter ran" as sufficient. CI must confirm the repository is in the canonical state, and the team must know the exact command to fix failures.
 
-### Tránh xung đột giữa nhiều công cụ
+### Avoiding Conflicts Between Multiple Tools
 
-Ví dụ:
+Example:
 
 ```text
-IDE Formatter A -> chèn dòng trống giữa các nhóm import
-Formatter B      -> bỏ dòng trống đó
-IDE Formatter A -> chèn lại dòng trống
+IDE Formatter A -> inserts blank lines between import groups
+Formatter B     -> removes those blank lines
+IDE Formatter A -> re-inserts blank lines
 ...
 ```
 
-Vấn đề không thể giải quyết bằng cách chạy nhiều lần hơn. Hãy chọn nguồn quy tắc cho phần import và tắt hoặc điều chỉnh cơ chế còn lại để không “đánh nhau”.
+Running tools more times will not solve this. Pick one source of rules for imports and disable or adjust the competing mechanism so they stop fighting.
 
-## 14. Những gì công cụ có thể thay đổi ngoài khoảng trắng
+## 14. What Tools Can Change Beyond Whitespace
 
-Nhiều formatter không chỉ sửa dấu cách. Tùy công cụ, chúng có thể:
+Many formatters do more than adjust spaces. Depending on the tool, they may:
 
-- Ngắt/gộp dòng.
-- Chuẩn hóa ngoặc hoặc bố trí toán tử.
-- Sắp xếp import hoặc loại bỏ import không dùng.
-- Định dạng comment hoặc chú thích theo một số quy tắc.
-- Chuẩn hóa xuống dòng và một số đặc điểm file.
+- Wrap or join lines.
+- Normalize braces or operator placement.
+- Sort imports or drop unused imports.
+- Format comments or annotations according to specific rules.
+- Normalize line endings and certain file properties.
 
-Một số tác vụ “auto-fix” của linter hay IDE thậm chí còn thay đổi cú pháp hoặc cấu trúc biểu thức. Vì thế cần phân biệt **formatter bảo toàn ngữ nghĩa theo cam kết của công cụ** với **tác vụ sửa mã tự động** có thể có phạm vi rộng hơn.
+Some linter or IDE "auto-fix" actions even rewrite syntax or expression structure. Therefore, distinguish **formatters that preserve semantics per tool guarantees** from **automated code-modification actions** that may have broader scope.
 
-Khi áp dụng hoặc nâng phiên bản:
+When adopting or upgrading a version:
 
-1. Xem diff thực tế, đặc biệt ở file có comment đặc biệt, annotation, text block và import tĩnh.
-2. Chạy test/build phù hợp để phát hiện hồi quy.
-3. Tránh ghép thay đổi format với cải tiến thuật toán hoặc đổi API trong một commit nếu không cần.
-4. Coi các cảnh báo về cú pháp không được hỗ trợ là blocker để chọn phiên bản tương thích.
+1. Inspect real diffs, especially in files with special comments, annotations, text blocks, and static imports.
+2. Run appropriate tests/builds to catch regressions.
+3. Avoid bundling formatting changes with algorithmic refactors or API changes in one commit unnecessarily.
+4. Treat warnings about unsupported syntax as blockers for picking a compatible version.
 
-Mã không thay đổi hành vi ở các test hiện có vẫn chưa chứng minh hoàn toàn tương đương. Tuy nhiên, tách format khỏi logic giúp review có thể kiểm tra thay đổi chính xác hơn.
+Code passing existing tests does not fully prove semantic equivalence. Still, separating formatting from logic helps reviews verify changes more accurately.
 
-## 15. Quy ước nào nên để reviewer quyết định?
+## 15. Which Conventions Should Stay With Reviewers?
 
-Sau khi tự động hóa format, vẫn sẽ có những vấn đề đọc mã khó giải quyết bằng quy tắc thuần máy:
+After automating formatting, code-reading issues remain that mechanical rules cannot solve:
 
-### Tên có phù hợp miền nghiệp vụ không?
+### Do Names Fit the Business Domain?
 
 ```java
 long calculate(long a, long b) {
@@ -511,7 +511,7 @@ long calculate(long a, long b) {
 }
 ```
 
-Formatter không thể suy ra `a` là tiền trước thuế, `b` là phí vận chuyển. Có thể cần:
+A formatter cannot deduce that `a` is pre-tax amount and `b` is shipping fee. What may be needed is:
 
 ```java
 long calculateTotalVnd(long subtotalVnd, long shippingFeeVnd) {
@@ -519,144 +519,144 @@ long calculateTotalVnd(long subtotalVnd, long shippingFeeVnd) {
 }
 ```
 
-Đây không chỉ là đổi format: nó thay cách diễn đạt hợp đồng và còn thêm hành vi phát hiện tràn số. Mọi thay đổi như vậy cần được review như thay đổi thiết kế/nghiệp vụ, không trộn với việc chuẩn hóa khoảng trắng.
+This is not just formatting: it changes how the contract is expressed and adds overflow detection. Any such edit must be reviewed as a design/business change, never blended with whitespace cleanup.
 
-### Một phương thức có làm quá nhiều việc không?
+### Does a Method Do Too Many Things?
 
-Một phương thức được format đẹp vẫn có thể vừa kiểm tra quyền, tính tiền, gọi dịch vụ ngoài, cập nhật database và gửi email. Tách trách nhiệm cần hiểu bất biến, transaction, thất bại và tác dụng phụ. Formatter không có đủ ngữ cảnh để quyết định.
+A neatly formatted method can still verify permissions, calculate pricing, call an external service, update the database, and send an email. Separating responsibilities requires understanding invariants, transactions, failures, and side effects. Formatters lack context for that decision.
 
-### Một điều kiện có dễ hiểu không?
+### Is a Condition Easy to Understand?
 
-Một biểu thức boolean có thể được formatter ngắt nhiều dòng nhưng vẫn khó hiểu. Người viết có thể cần trích ra hàm tên rõ, thay magic number bằng enum hoặc dùng kiểu miền thích hợp. Đây là **refactor nhằm giảm độ phức tạp nhận thức**.
+A boolean expression can be nicely wrapped across lines by a formatter and remain hard to understand. The author may need to extract well-named functions, replace magic numbers with enums, or introduce proper domain types. That is a **refactor to reduce cognitive complexity**.
 
-### Khi nào cần ngoại lệ?
+### When Are Exceptions Needed?
 
-Đôi khi mã sinh tự động, đoạn nhúng theo định dạng riêng hoặc file được chia sẻ với công cụ bên ngoài không nên chạy formatter chung. Reviewer và người bảo trì cần đánh giá ranh giới đó thay vì tắt kiểm tra tùy ý ở mọi file khó xử lý.
+Sometimes generated code, custom-formatted embedded blocks, or files shared with external tools should not go through the general formatter. Reviewers and maintainers must evaluate those boundaries rather than disabling checks arbitrarily on every tricky file.
 
-## 16. Dùng formatter để hỗ trợ onboarding và làm việc đa nhóm
+## 16. Using Formatters to Support Onboarding and Cross-Team Work
 
-Một người mới tham gia dự án phải học nhiều thứ: kiến trúc, dữ liệu, API, quy tắc lỗi và cách deploy. Nếu còn phải nhớ hàng chục quy ước về dấu cách, import và line wrapping, chi phí nhập môn tăng thêm mà không tạo giá trị nghiệp vụ.
+A newcomer joining a project already has much to learn: architecture, data, APIs, error rules, and deployment. Having to memorize dozens of rules on spaces, imports, and line wrapping adds onboarding cost without creating business value.
 
-Khi formatter là một phần của build:
+When a formatter is part of the build:
 
-- Người mới có thể chạy một lệnh rõ ràng để đưa file về quy ước.
-- Quy tắc không phụ thuộc việc ai là reviewer.
-- Người dùng IDE khác nhau vẫn có cơ chế xác minh chung.
-- Tài liệu code review có thể tập trung vào câu hỏi về hành vi và chất lượng thực.
-- Các chỉnh sửa nhỏ ít bị trộn với thay đổi format do sở thích cá nhân.
+- Newcomers can run one clear command to bring files into compliance.
+- Rules do not depend on who reviews the PR.
+- Users of different IDEs share a common verification mechanism.
+- Code review guidelines can focus on behavioral and genuine quality questions.
+- Small edits are less likely to mix with personal-preference formatting diffs.
 
-Công cụ **không xóa nhu cầu học quy ước**; nó biến phần cơ học thành phản hồi cụ thể. Khi check lỗi, thông báo nên đưa ra đường dẫn file, vị trí hoặc diff hữu ích và lệnh sửa phù hợp.
+Tooling **does not remove the need to learn conventions**; it turns mechanical parts into concrete feedback. When checks fail, messages should point to file paths, locations or useful diffs, and the exact fix command.
 
-Một quy ước nhất quán cũng làm việc tìm kiếm/thay thế và đọc lịch sử mã dễ hơn. Tuy nhiên, nó không bảo đảm tên đặt đúng, ví dụ thiết kế tốt hoặc test đầy đủ.
+Consistent conventions also make search/replace and reading code history easier. Yet they do not guarantee good names, sound design, or sufficient tests.
 
-## 17. Kiểm chứng quy trình bằng một thay đổi nhỏ
+## 17. Verifying the Workflow With a Small Change
 
-Trước khi bật check cho toàn repository, hãy thử trên một tập file Java đại diện:
+Before enabling checks across the entire repository, test on a representative set of Java files:
 
-- Một file có nhiều import.
-- Một phương thức có tham số và biểu thức dài.
-- Một file có comment/Javadoc.
-- Một file dùng cú pháp phiên bản Java hiện tại, như `record` hoặc `switch` expression nếu dự án hỗ trợ.
-- Một file có newline/encoding theo quy ước.
-- Một file không nên được formatter chạm vào, ví dụ mã sinh tự động.
+- A file with many imports.
+- A method with long parameter lists and expressions.
+- A file with comments/Javadoc.
+- A file using current project Java syntax, such as `record` or `switch` expressions if supported.
+- A file with convention-compliant newlines/encoding.
+- A file the formatter should not touch, such as auto-generated code.
 
-Thử theo chuỗi:
+Test this sequence:
 
 ```text
-A. Cùng một commit và cùng cấu hình.
-B. Chạy format trên máy của developer.
-C. Chạy format lần hai: không phát sinh diff.
-D. Chạy bước check trong build: PASS.
-E. Chạy cùng check trên CI: PASS.
-F. Thử đưa một file định dạng sai:
-   CI phải FAIL và chỉ dẫn cách sửa.
-G. Sửa bằng công cụ chuẩn:
-   CI trở về PASS.
+A. Same commit and same configuration.
+B. Run formatting on a developer machine.
+C. Run formatting a second time: zero diff produced.
+D. Run the check step in the build: PASS.
+E. Run the same check on CI: PASS.
+F. Intentionally introduce a misformatted file:
+   CI must FAIL and show how to fix it.
+G. Fix with the standard tool:
+   CI returns to PASS.
 ```
 
-Trong một dự án Java, cũng nên xác nhận source vẫn biên dịch và các test cần thiết qua sau thao tác format. Nếu formatter được nâng phiên bản, lặp lại phép thử này để nhận diện thay đổi đầu ra.
+In a Java project, also confirm sources still compile and relevant tests pass after formatting. Whenever upgrading the formatter version, repeat this test to catch output changes.
 
-### Ma trận vấn đề thường gặp
+### Common Issue Matrix
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Resolution |
 | --- | --- | --- |
-| Format trên IDE xong CI vẫn lỗi | Hai formatter hoặc version khác nhau | Đồng bộ phiên bản, plugin và lệnh chuẩn |
-| Cùng file bị format lại mỗi lần save | Cấu hình format và import organizer xung đột | Chọn một nguồn quy tắc cho vùng chồng lấn |
-| PR chỉ đổi logic một dòng nhưng diff rất lớn | Chạm file cũ chưa format hoặc chạy format cả repo | Tách commit định dạng, lên kế hoạch chuyển đổi |
-| CI không phát hiện file sai format | Chưa bao phủ đúng source set/path | Xem target include/exclude và task check |
-| File generated liên tục bị sửa | Formatter chạm đầu ra generator | Chọn phạm vi phù hợp hoặc cấu hình generator |
-| Tool báo không hiểu cú pháp Java | Formatter/version không tương thích | Chọn phiên bản hỗ trợ ngôn ngữ dự án |
-| Reviewer vẫn tranh luận dấu cách | Chưa thống nhất dùng công cụ làm chuẩn | Ghi quy ước review và đường dẫn lệnh check |
-| Tắt check để PR qua | Thiếu cách sửa hoặc rule không hợp lý | Cải thiện công cụ/quy định, không mở ngoại lệ tùy tiện |
+| Formatted in IDE, yet CI fails | Two formatters or mismatched versions | Align versions, plugins, and canonical command |
+| Same file reformats on every save | Conflicting format and import-organizer settings | Pick one rule source for overlapping areas |
+| PR changes one line of logic with massive diff | Touched unformatted legacy file or formatted entire repo | Split formatting commit, plan rollout |
+| CI misses misformatted files | Wrong source set or path coverage | Check target include/exclude and check task |
+| Generated files keep getting modified | Formatter touches generator output | Adjust scope or configure the generator |
+| Tool fails to parse Java syntax | Incompatible formatter/version | Upgrade to a version supporting project Java version |
+| Reviewers still debate whitespace | Tool not agreed as standard | Document review convention and check command |
+| Checks disabled to pass PR | Missing fix instructions or unreasonable rule | Improve tooling/rules rather than arbitrary exclusions |
 
-## 18. Các sai lầm hay gặp
+## 18. Common Mistakes
 
-**“Có formatter thì mã chắc chắn sạch.”** Formatter không biết mọi quy tắc nghiệp vụ hay độ phức tạp thiết kế. Nó giải quyết cách trình bày, không thay thế review và test.
+**"With a formatter, code is guaranteed clean."** Formatters know nothing about business rules or design complexity. They address presentation, not reviews or tests.
 
-**“Mỗi người tự format theo IDE mình là được.”** Cùng file có thể đổi qua đổi lại giữa các IDE. Cần một công cụ và cấu hình được xem là chuẩn trong repo.
+**"Everyone can just format with their own IDE."** The same file can flip back and forth across IDEs. One canonical tool and configuration in the repo is needed.
 
-**“Không cần chốt phiên bản.”** Một bản nâng cấp formatter có thể đổi output dù mã nguồn không đổi. Nên pin version khi công cụ hỗ trợ.
+**"No need to pin versions."** A formatter upgrade can change output even when source code has not changed. Pin versions when tools support it.
 
-**“Cứ bật format toàn bộ ngay trong PR tính năng.”** Điều này tạo diff lớn khó review và xung đột không cần thiết. Cần kế hoạch đưa formatter vào mã cũ.
+**"Just enable full formatting inside a feature PR."** This creates huge hard-to-review diffs and unnecessary conflicts. Plan legacy formatting separately.
 
-**“CI nên âm thầm sửa file để build xanh.”** Việc tự sửa nhưng không phản ánh lại commit của developer có thể gây lệch giữa thứ đã review và thứ được kiểm tra. Với job check, nên báo sai khác và cách sửa.
+**"CI should silently fix files so the build passes."** Auto-committing changes that do not match what the developer pushed can create drift between what was reviewed and what was tested. Check jobs should report diffs and how to fix them.
 
-**“Formatter và linter là một.”** Formatter chủ yếu tạo output chuẩn; linter có thể kiểm tra quy tắc mà formatter không thể tự quyết định. Cần biết công cụ đang chịu trách nhiệm điều gì.
+**"Formatters and linters are the same."** Formatters primarily produce canonical output; linters check rules a formatter cannot decide automatically. Know which tool owns what.
 
-**“Mọi ngoại lệ nên được bỏ qua vì file khó format.”** Loại trừ tùy tiện phá tính nhất quán. Chỉ giữ ngoại lệ khi có nguyên nhân kỹ thuật hoặc quyền sở hữu rõ ràng.
+**"Any tricky file should be excluded."** Arbitrary exclusions erode consistency. Only keep exclusions with clear technical or ownership reasons.
 
-**“Định dạng là thứ quan trọng nhất trong review.”** Một thay đổi dấu so sánh, cách xử lý null hoặc ranh giới transaction có thể quan trọng hơn toàn bộ khoảng trắng trong diff.
+**"Formatting is the most important thing in review."** A comparison operator change, null-handling shift, or transaction boundary matters far more than every space in the diff.
 
-## 19. Bài tập tình huống
+## 19. Case-Study Exercises
 
-### Tình huống A: hai IDE định dạng khác nhau
+### Scenario A: Two IDEs Format Differently
 
-Nhóm có lập trình viên dùng IntelliJ và VS Code. Cả hai đều bật format-on-save, nhưng CI chạy một formatter Java riêng. Cùng file liên tục thay đổi phần import và ngắt dòng.
+A team has developers using IntelliJ and VS Code. Both enable format-on-save, yet CI runs a separate Java formatter. The same files keep flipping imports and line breaks.
 
-Hãy xác định nguồn không nhất quán, đề xuất **một nguồn quy tắc** và mô tả phép thử để xác nhận IDE/CI cho kết quả tương thích. Có cần bắt tất cả đổi IDE không?
+Identify the source of inconsistency, propose **one source of rules**, and describe a test confirming IDE and CI produce compatible output. Must everyone switch to the same IDE?
 
-### Tình huống B: đưa formatter vào mã cũ
+### Scenario B: Introducing a Formatter to Legacy Code
 
-Repository có hàng nghìn file Java; nhiều nhánh tính năng đang mở. Một thành viên chạy formatter trên toàn bộ rồi đưa vào PR sửa lỗi nhỏ, tạo diff 30.000 dòng.
+A repository has thousands of Java files; several feature branches are open. A team member runs the formatter across everything inside a small bug-fix PR, creating a 30,000-line diff.
 
-Bạn sẽ xử lý PR này thế nào để vẫn giữ khả năng review? Khi nào nên chọn format-only commit, khi nào áp dụng dần? Cần truyền đạt gì cho các nhánh đang phát triển?
+How would you handle this PR to preserve reviewability? When should you choose a format-only commit versus gradual adoption? What must be communicated to active feature branches?
 
-### Tình huống C: mã được sinh tự động
+### Scenario C: Auto-Generated Code
 
-Một thư mục Java được sinh từ schema mỗi lần build. Formatter của nhóm thay cách xuống dòng trong đầu ra, nhưng lần build kế tiếp generator lại tạo kiểu cũ.
+A Java directory is generated from a schema on every build. The team's formatter alters line breaks in the output, and the next build regenerates the old layout.
 
-Hãy xác định vì sao format trực tiếp vào file được sinh không giải quyết tận gốc. Bạn sẽ cấu hình generator, phạm vi formatter hay lộ trình xử lý như thế nào?
+Explain why formatting generated files directly does not solve the root issue. How would you configure the generator, formatter scope, or rollout plan?
 
-### Tình huống D: CI báo lỗi nhưng developer không biết sửa
+### Scenario D: CI Fails Without Telling Developers How to Fix It
 
-Một pull request thất bại với thông báo duy nhất “format check failed”. Người viết thử thêm dấu cách thủ công nhưng mỗi lần đều sai ở chỗ khác.
+A pull request fails with only the message "format check failed". The author tries adding spaces manually, yet each run fails somewhere else.
 
-Hãy đề xuất thông báo CI tốt hơn và hướng dẫn chạy lệnh format/check chung. Nếu plugin trên máy không cài được, nhóm cần cung cấp cơ chế nào để phát triển không bị lệ thuộc vào cấu hình IDE cá nhân?
+Propose better CI output and instructions for running the shared format/check command. If an IDE plugin cannot be installed locally, what mechanism should the team provide so development does not depend on individual IDE setups?
 
-### Tình huống E: formatter mới tạo diff lớn
+### Scenario E: New Formatter Version Creates Big Diffs
 
-Nhóm nâng phiên bản formatter, CI bắt đầu báo sai format ở nhiều file dù không ai sửa logic. Một người muốn chạy `formatApply` rồi trộn toàn bộ vào PR nâng dependency có thay đổi hành vi.
+The team upgrades the formatter version, and CI starts reporting formatting errors across many files even though nobody touched the logic. Someone wants to run `formatApply` and mix everything into a dependency-upgrade PR that also includes behavioral changes.
 
-Hãy đề xuất cách tách commit, kiểm tra diff, xác nhận test và giữ lịch sử blame hữu ích. Vì sao nên ghi quyết định nâng phiên bản trong PR riêng?
+Propose how to split commits, inspect diffs, verify tests, and preserve useful blame history. Why should version upgrades be recorded in a separate PR?
 
-### Tình huống F: tranh luận vẫn chưa biến mất
+### Scenario F: Debates Still Haven't Disappeared
 
-Formatter đã thống nhất mọi khoảng trắng, nhưng reviewer tiếp tục bàn cãi liệu một class có nên tách interface, đặt tên `process` hay `calculateShippingFee`, hoặc nên bắt exception ở đâu.
+The formatter standardized all whitespace, yet reviewers keep arguing whether a class should extract an interface, be named `process` or `calculateShippingFee`, or where exceptions should be caught.
 
-Hãy phân loại những vấn đề mà formatter có thể giải quyết và những vấn đề đòi hỏi hiểu ngữ cảnh. Có thể tự động hóa phần nào bằng linter không, và phần nào vẫn cần review thiết kế?
+Classify which issues a formatter can solve versus which require context. Can any part be automated with a linter, and what still requires design review?
 
-Với mỗi tình huống, hãy nêu: **triệu chứng → quy tắc có thể tự động hóa → phạm vi và công cụ → cách xác minh → việc còn cần con người quyết định**.
+For each scenario, state: **symptom -> automatable rules -> scope and tools -> verification method -> decisions still needing humans**.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-**Dùng công cụ định dạng để giảm tranh luận thủ công** không có nghĩa là ngừng quan tâm đến cách trình bày. Nó là cách biến những quy tắc cơ học lặp lại thành một **hợp đồng nhất quán, có thể kiểm tra và thực hiện bằng máy**.
+**Using formatters to reduce manual debates** does not mean stopping caring about presentation. It means turning repetitive mechanical rules into a **consistent, verifiable, machine-enforced contract**.
 
-- Chọn formatter phù hợp với ngôn ngữ và repository; chốt phiên bản/cấu hình khi có thể.
-- Phân biệt formatter với quy ước đặt tên, linter, static analysis và kiểm thử.
-- Dùng EditorConfig hoặc cơ chế tương đương cho thuộc tính tệp cơ bản; đừng mặc định nó định dạng toàn bộ cú pháp Java.
-- Cho người viết mã một lệnh format rõ ràng và để CI kiểm tra cùng quy tắc.
-- Giữ phạm vi file minh bạch; xử lý mã cũ và mã sinh tự động theo kế hoạch, tránh diff ngoài ý muốn.
-- Kiểm chứng formatter chạy lại không tạo thêm diff và IDE/CI thống nhất đầu ra.
-- Chuyển review khỏi tranh luận dấu cách để tập trung vào tính đúng, rủi ro, khả năng đọc, test và khả năng thay đổi.
+- Choose a formatter suited to the language and repository; pin versions and configuration when possible.
+- Distinguish formatters from naming conventions, linters, static analysis, and testing.
+- Use EditorConfig or equivalents for basic file properties; do not expect it to format all Java syntax.
+- Give authors a clear format command and let CI verify the same rules.
+- Keep file scope transparent; handle legacy and generated code deliberately to avoid unintended diffs.
+- Verify that re-running the formatter produces no extra diff and IDE/CI outputs match.
+- Shift reviews away from whitespace debates toward correctness, risk, readability, tests, and changeability.
 
-Một nhóm hiệu quả không nhất thiết có cùng sở thích định dạng; họ có thể **đồng ý giao việc đó cho công cụ** và dành thời gian cho những quyết định mà công cụ chưa đủ ngữ cảnh để đưa ra.
+An effective team does not have to share the same formatting tastes; they can **agree to hand that job to tooling** and spend time on decisions where tools lack sufficient context.

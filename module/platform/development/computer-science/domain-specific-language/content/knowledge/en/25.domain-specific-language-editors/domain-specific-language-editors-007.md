@@ -1,12 +1,12 @@
-# Tìm tham chiếu
+# Find References
 
-## 1. Tìm tham chiếu trong DSL editor là gì?
+## 1. What Is Find References in a DSL Editor?
 
-Trong một DSL (*Domain-Specific Language*), người dùng thường khai báo biến, kiểu, hàm, rule, workflow, trạng thái hoặc thành phần miền rồi sử dụng chúng ở nhiều vị trí khác nhau. Khi chỉnh sửa một symbol, người dùng cần biết tất cả vị trí đang phụ thuộc vào symbol đó.
+In a DSL (*Domain-Specific Language*), authors routinely declare variables, types, functions, rules, workflows, states, or domain elements and reference them in many places. When modifying a symbol, authors need to know every site that depends on that symbol.
 
-**Tìm tham chiếu (*Find References*)** là chức năng của editor giúp tìm các vị trí trong một phạm vi xác định đang tham chiếu đến cùng một symbol. Symbol có thể là biến, hàm, kiểu, field, rule, workflow step, state, module, alias hoặc một phần tử miền khác.
+**Find References** is an editor feature that locates all sites within a specified scope referencing the same symbol. A symbol can be a variable, function, type, field, rule, workflow step, state, module, alias, or other domain element.
 
-Ví dụ:
+For example:
 
 ~~~text
 let customerLimit: Money = 5000
@@ -22,28 +22,28 @@ rule "notify-limit" {
 }
 ~~~
 
-Khi đặt con trỏ trên tên customerLimit và chọn Find References, editor có thể hiển thị:
-- Dòng khai báo biến.
-- Vị trí customerLimit trong điều kiện check-limit.
-- Vị trí customerLimit trong điều kiện notify-limit.
+Placing the cursor on `customerLimit` and invoking Find References can show:
+- The variable declaration line.
+- `customerLimit` in the `check-limit` condition.
+- `customerLimit` in the `notify-limit` condition.
 
-Tất cả các vị trí đó được liên kết với cùng một declaration sau khi semantic analyzer resolve tên.
+All three sites link to the exact same declaration once the semantic analyzer resolves names.
 
-Tìm tham chiếu giúp người phát triển:
-- Hiểu phạm vi ảnh hưởng của một symbol.
-- Xác định nơi một giá trị, hàm hoặc rule đang được sử dụng.
-- Điều tra phụ thuộc trước khi sửa hoặc xóa khai báo.
-- Tìm nơi gọi một operation hoặc workflow.
-- Hiểu quan hệ giữa các module.
-- Hỗ trợ review và bảo trì chương trình DSL.
+Find References helps developers:
+- Understand the impact scope of a symbol.
+- Locate everywhere a value, function, or rule is used.
+- Investigate dependencies before editing or deleting a declaration.
+- Find call sites of an operation or workflow.
+- Understand cross-module relationships.
+- Support code review and DSL program maintenance.
 
-Điểm cốt lõi là editor tìm theo **danh tính ngữ nghĩa của symbol**, không chỉ tìm những đoạn văn bản có cùng cách viết.
+The core principle is that the editor searches by **semantic symbol identity**, not merely text matching identical spellings.
 
-## 2. Tìm tham chiếu khác tìm kiếm văn bản như thế nào?
+## 2. How Does Find References Differ from Text Search?
 
-Tìm kiếm văn bản (*text search*) tìm chuỗi ký tự khớp trong file. Find References tìm những node đã được xác định là tham chiếu đến một symbol cụ thể.
+Text search finds matching character sequences across files. Find References finds nodes resolved as references to a specific symbol.
 
-Giả sử DSL có hai scope:
+Suppose a DSL has two scopes:
 
 ~~~text
 module Billing {
@@ -57,37 +57,37 @@ module Shipping {
 }
 ~~~
 
-Text search với từ status có thể trả về cả bốn vị trí, vì chúng có cùng chuỗi ký tự.
+Text search for `status` returns all four occurrences because they share the same characters.
 
-Find References trên declaration status trong Billing chỉ nên trả về declaration và usage thuộc symbol của Billing, theo chính sách có bao gồm declaration hay không. Nó không được đưa status trong Shipping vào kết quả nếu hai declaration là hai symbol khác nhau.
+Find References on the `status` declaration in `Billing` should return only the declaration and usage belonging to `Billing`'s symbol (according to whether declarations are included). It must never include `status` from `Shipping` if the two declarations are distinct symbols.
 
-| Khả năng | Text search | Find References |
+| Capability | Text Search | Find References |
 |---|---|---|
-| So khớp chuỗi | Có | Không phải tiêu chí quyết định |
-| Phân biệt hai declaration cùng tên | Không tự biết | Có, nếu symbol resolution thành công |
-| Hiểu scope | Không | Có |
-| Theo alias/import | Không tự hiểu | Có thể, theo semantic model |
-| Tìm trong comment/string | Thường có | Thường không, trừ khi DSL định nghĩa nội dung đó là reference |
-| Hoạt động khi tên bị shadow | Trả mọi chuỗi giống nhau | Chỉ trả reference đến symbol đã resolve |
-| Cần parser/semantic analysis | Không nhất thiết | Thường cần |
+| String matching | Yes | Not the deciding criterion |
+| Distinguishes two same-named declarations | Not automatically | Yes, when symbol resolution succeeds |
+| Understands scopes | No | Yes |
+| Follows aliases/imports | Not automatically | Yes, via semantic model |
+| Matches inside comments/strings | Usually yes | Usually no, unless DSL defines them as references |
+| Handles shadowed names | Matches every identical string | Returns only references resolved to target symbol |
+| Requires parser/semantic analysis | Not necessarily | Usually required |
 
-Text search vẫn hữu ích khi tìm tài liệu, comment hoặc chuỗi literal. Find References giải quyết một câu hỏi khác: node nào trong chương trình phụ thuộc vào symbol đang được chọn?
+Text search remains useful for finding documentation, comments, or string literals. Find References answers a different question: which program nodes depend on the selected symbol?
 
-## 3. Declaration, definition và reference
+## 3. Declaration, Definition, and Reference
 
-Để hiểu kết quả Find References, cần phân biệt một số loại vị trí.
+To interpret Find References results clearly, distinguish several location roles:
 
-- **Declaration:** nơi giới thiệu tên hoặc symbol vào scope.
-- **Definition:** nơi cung cấp phần triển khai hoặc nội dung đầy đủ của symbol.
-- **Reference:** nơi sử dụng hoặc nhắc đến symbol theo ngữ nghĩa của DSL.
-- **Read:** reference đọc giá trị hoặc truy cập thông tin.
-- **Write:** reference ghi hoặc cập nhật giá trị.
-- **Call:** reference gọi hàm, rule hoặc operation.
-- **Type reference:** reference dùng tên kiểu trong annotation, cast hoặc constraint.
+- **Declaration:** where a name or symbol is introduced into scope.
+- **Definition:** where the full body or implementation of a symbol is provided.
+- **Reference:** where a symbol is used or mentioned semantically in the DSL.
+- **Read:** a reference reading a value or accessing info.
+- **Write:** a reference writing or updating a value.
+- **Call:** a reference invoking a function, rule, or operation.
+- **Type reference:** a reference using a type name in annotations, casts, or constraints.
 
-Một số DSL gộp declaration và definition thành một vị trí. DSL khác có khai báo chữ ký ở một file và phần triển khai ở file khác.
+Some DSLs combine declaration and definition into one location. Others place signatures in one file and implementations in another.
 
-Ví dụ:
+For example:
 
 ~~~text
 declare function calculateTax(amount: Money): Money
@@ -99,52 +99,52 @@ define function calculateTax(amount: Money): Money {
 let totalTax = calculateTax(order.total)
 ~~~
 
-Một symbol function có thể có declaration, definition và call site. Find References có thể trả về call site, declaration và definition tùy chế độ hiển thị. Vì vậy, UI cần phân biệt loại location thay vì hiển thị tất cả như nhau.
+A function symbol may have a declaration, a definition, and call sites. Find References can return call sites, declarations, and definitions depending on display mode. Therefore, the UI should label location roles rather than displaying every match identically.
 
-### 3.1. Có bao gồm declaration trong kết quả không?
+### 3.1. Should Results Include Declarations?
 
-Các editor có thể chọn một trong hai quy ước:
-- Find References chỉ hiển thị các usage, còn declaration được truy cập bằng Go to Definition.
-- Find References hiển thị cả declaration và usage, hoặc cung cấp tùy chọn Include Declaration.
+Editors typically adopt one of two conventions:
+- Find References lists only usages, while declarations are reached via Go to Definition.
+- Find References includes both declarations and usages, or exposes an `Include Declaration` option.
 
-Cả hai đều có thể hợp lý nếu được dùng nhất quán. Kết quả nên ghi rõ loại vị trí để người dùng biết dòng nào khai báo và dòng nào sử dụng.
+Both are valid when applied consistently. Results should clearly label which entries are declarations and which are usages.
 
-### 3.2. Definition và implementation
+### 3.2. Definition vs. Implementation
 
-Một interface hoặc abstract rule có thể có nhiều implementation. Find References trên interface có thể trả về nơi dùng interface, trong khi Find Implementations trả về các kiểu hoặc thành phần triển khai nó.
+An interface or abstract rule can have multiple implementations. Find References on the interface returns sites referencing the interface, whereas Find Implementations returns concrete types or components implementing it.
 
-Không nên nhầm Find References với Find Implementations. Một thao tác tìm usage, thao tác kia tìm quan hệ triển khai hoặc kế thừa.
+Do not conflate Find References with Find Implementations: one finds usages, while the other finds implementation or inheritance relationships.
 
-## 4. Symbol identity và semantic resolution
+## 4. Symbol Identity and Semantic Resolution
 
-### 4.1. Symbol là gì?
+### 4.1. What Is a Symbol?
 
-Symbol là đại diện ngữ nghĩa cho một tên trong chương trình. Một symbol thường chứa:
-- Tên và loại symbol.
+A symbol is the semantic representation of a name in a program. A symbol record typically stores:
+- Name and symbol kind.
 - Declaration node.
-- Scope hoặc namespace.
-- Module hoặc file sở hữu.
-- Kiểu hoặc chữ ký nếu có.
-- Visibility và accessibility.
-- Stable ID hoặc internal key.
-- Metadata phục vụ navigation và diagnostics.
+- Owning scope or namespace.
+- Owning module or file.
+- Type or signature if applicable.
+- Visibility and accessibility.
+- Stable ID or internal key.
+- Metadata for navigation and diagnostics.
 
-Hai identifier có cùng lexeme chưa chắc là cùng symbol. Ngược lại, một symbol có thể được tham chiếu qua nhiều cách viết nếu DSL hỗ trợ alias hoặc qualified name.
+Two identifiers with the same lexeme are not necessarily the same symbol. Conversely, one symbol can be referenced via different spellings if the DSL supports aliases or qualified names.
 
-### 4.2. Resolve reference
+### 4.2. Resolving References
 
-Semantic analyzer xác định identifier node tham chiếu đến declaration nào. Quá trình này thường xét:
-1. Scope hiện tại.
-2. Scope cha.
-3. Namespace.
-4. Import và alias.
+The semantic analyzer determines which declaration an identifier node points to, usually considering:
+1. Current scope.
+2. Enclosing scopes.
+3. Namespaces.
+4. Imports and aliases.
 5. Visibility.
-6. Overload resolution hoặc loại symbol.
-7. Quy tắc shadowing và ambiguity.
+6. Overload resolution or symbol kind.
+7. Shadowing and ambiguity rules.
 
-Sau khi resolve thành công, reference node có thể được gắn với symbol ID hoặc declaration ID.
+Once resolved, the reference node is linked to the symbol ID or declaration ID.
 
-Ví dụ:
+For example:
 
 ~~~text
 module Store {
@@ -156,7 +156,7 @@ module Store {
 }
 ~~~
 
-Reference price trong rule có thể resolve đến declaration price ở scope module nếu không có declaration cục bộ che khuất.
+The reference `price` inside the rule resolves to the module-scope `price` declaration if no inner declaration shadows it.
 
 ### 4.3. Shadowing
 
@@ -171,13 +171,13 @@ rule "check" {
 print(status)
 ~~~
 
-Hai identifier status trong hai lời gọi print không nhất thiết tham chiếu cùng declaration. Reference trong rule trỏ đến local status; reference ngoài rule trỏ đến global status.
+The two `status` identifiers in the two `print` calls refer to different declarations. The reference inside the rule points to local `status`; the reference outside points to global `status`.
 
-Find References trên local declaration không được đưa usage của global symbol vào kết quả.
+Find References on the local declaration must never include usages of the global symbol.
 
-### 4.4. Qualified names và alias
+### 4.4. Qualified Names and Aliases
 
-DSL có thể cho phép:
+A DSL may permit:
 
 ~~~text
 import inventory.Product as Item
@@ -185,115 +185,115 @@ import inventory.Product as Item
 let selected: Item
 ~~~
 
-Reference Item cần resolve về type Product được import qua alias. Một thao tác tìm tham chiếu trên Product có thể cần đưa alias use vào kết quả theo chính sách của language server. Nếu alias là một symbol độc lập, editor có thể hiển thị quan hệ alias riêng.
+The reference `Item` must resolve to the imported `Product` type. Find References on `Product` may need to include alias usages per language server policy. If the alias acts as an independent symbol, the editor can display the alias relationship separately.
 
-## 5. Phạm vi tìm kiếm
+## 5. Search Scopes
 
-Find References thường cho phép tìm trong một phạm vi:
-- File hiện tại.
-- Module hiện tại.
-- Project hoặc workspace.
-- Tập file đang mở.
-- Các module phụ thuộc đã được index.
-- Một tập resource do người dùng chọn.
+Find References typically allows searching within a chosen scope:
+- Current file.
+- Current module.
+- Project or workspace.
+- Currently open files.
+- Indexed dependent modules.
+- A user-selected resource set.
 
-Phạm vi phải được thể hiện rõ vì kết quả có thể khác nhau. Nếu chỉ tìm trong file hiện tại, editor không nên khiến người dùng hiểu nhầm rằng đã tìm hết workspace.
+The active scope must be made explicit because results vary accordingly. If searching only the current file, the editor must never mislead the user into thinking the entire workspace was searched.
 
-### 5.1. File scope
+### 5.1. File Scope
 
-Tìm trong file hiện tại phù hợp với DSL nhỏ hoặc file có scope cục bộ. Nó nhanh nhưng không tìm thấy usage ở file khác.
+Searching the current file suits small DSLs or strictly file-local symbols. It is fast but misses usages in other files.
 
-### 5.2. Module scope
+### 5.2. Module Scope
 
-Module scope cần hiểu import, export, namespace và module dependency. Một symbol private có thể chỉ được tham chiếu trong module; một exported symbol có thể được dùng từ module khác.
+Module scope must understand imports, exports, namespaces, and module dependencies. Private symbols may only be referenced inside the module; exported symbols can be used by external modules.
 
-### 5.3. Workspace scope
+### 5.3. Workspace Scope
 
-Workspace scope tìm trong các project hoặc folder thuộc workspace. Cần xác định:
-- Folder nào được tính là workspace root.
-- File nào bị loại trừ.
-- Generated files có được tính không.
-- Dependency source có được index không.
-- File chưa mở có được tìm không.
-- Workspace có nhiều project hoặc nhiều DSL version không.
+Workspace scope searches across projects or folders in the workspace. Determine:
+- Which folders count as workspace roots.
+- Which files are excluded.
+- Whether generated files are included.
+- Whether dependency sources are indexed.
+- Whether unopened files are searched.
+- Whether the workspace holds multiple projects or multiple DSL versions.
 
-### 5.4. Dependency scope
+### 5.4. Dependency Scope
 
-Một số DSL cho phép tham chiếu symbol từ thư viện hoặc package đã cài. Editor có thể tìm references trong dependency source nếu có dữ liệu và quyền truy cập. Với thư viện chỉ có binary metadata, có thể chỉ điều hướng đến declaration hoặc không có source locations đầy đủ.
+Some DSLs reference symbols from installed libraries or packages. The editor can search dependency sources if files and permissions exist. For libraries shipping only binary metadata, it may navigate to declarations without full cross-reference locations.
 
-## 6. Quy trình Find References
+## 6. The Find References Workflow
 
-Một quy trình phổ biến:
+A standard workflow:
 
 ~~~text
-Người dùng đặt con trỏ trên identifier
+User places cursor on identifier
                 |
                 v
-       Xác định AST node
+        Identify AST node
                 |
                 v
-       Resolve node thành symbol
+      Resolve node to symbol
                 |
                 v
-      Lấy stable symbol identity
+   Retrieve stable symbol identity
                 |
                 v
-      Tra reference index hoặc
-      duyệt semantic model
+  Query reference index or walk
+        semantic model
                 |
                 v
-      Lọc theo search scope
+     Filter by search scope
                 |
                 v
-      Tạo danh sách source locations
+   Build source location list
                 |
                 v
-      Sắp xếp và hiển thị kết quả
+    Sort and display results
 ~~~
 
-### 6.1. Xác định node tại con trỏ
+### 6.1. Identifying the Node at the Cursor
 
-Editor nhận vị trí con trỏ theo document URI và offset hoặc line/character. Parser cần xác định node tương ứng với vị trí đó.
+The editor passes the document URI and offset or line/character position. The parser identifies the matching node.
 
-Nếu con trỏ nằm trên:
-- Identifier use: tìm symbol được reference.
-- Declaration name: tìm symbol được khai báo.
-- Property access: xác định property hoặc receiver tùy vị trí.
-- Keyword: có thể không có symbol để tìm.
-- Comment hoặc string: thông thường không có semantic reference, trừ khi DSL hỗ trợ embedded language hoặc link đặc biệt.
+Depending on cursor placement:
+- Identifier usage: locate the referenced symbol.
+- Declaration name: locate the declared symbol.
+- Property access: identify either property or receiver based on position.
+- Keyword: typically no symbol to search.
+- Comment or string: normally no semantic reference, unless the DSL supports embedded languages or special links.
 
-### 6.2. Resolve symbol
+### 6.2. Resolving the Symbol
 
-Nếu node chưa được resolve, editor có thể yêu cầu semantic analysis. Khi có symbol ID, truy vấn references không cần so sánh tên text trên toàn bộ source.
+If the node is not yet resolved, run semantic analysis. Once a symbol ID is obtained, querying references avoids scanning source text by name.
 
-Nếu resolve thất bại hoặc mơ hồ, editor nên trả thông báo phù hợp thay vì tìm theo chuỗi và tạo kết quả sai.
+If resolution fails or is ambiguous, return an appropriate notice rather than falling back silently to string matching and returning false results.
 
-### 6.3. Truy vấn references
+### 6.3. Querying References
 
-Với symbol ID đã biết, hệ thống lấy các reference locations tương ứng. Kết quả có thể đến từ:
-- Reference index trong workspace.
-- Symbol graph.
-- Semantic model đã parse.
-- Language server đang giữ document state.
-- Bộ lập chỉ mục nền cho file chưa mở.
+With the symbol ID known, gather reference locations from:
+- The workspace reference index.
+- The symbol graph.
+- Parsed semantic models.
+- Document states held by the language server.
+- A background indexer for unopened files.
 
-### 6.4. Lọc và sắp xếp
+### 6.4. Filtering and Sorting
 
-Kết quả có thể được lọc theo scope, loại reference và trạng thái file. Thường sắp xếp theo:
-1. URI hoặc đường dẫn file.
-2. Dòng.
-3. Cột.
-4. Loại reference nếu cùng vị trí.
+Results can be filtered by scope, reference role, and file status. Sort deterministically by:
+1. URI or file path.
+2. Line number.
+3. Column number.
+4. Reference kind if at identical positions.
 
-Không nên dựa vào thứ tự trả về ngẫu nhiên của hash map hoặc index.
+Never rely on arbitrary iteration orders from hash maps or indexes.
 
-## 7. Reference index
+## 7. The Reference Index
 
-### 7.1. Vì sao cần index?
+### 7.1. Why Index?
 
-Nếu workspace có hàng nghìn file, mỗi lần Find References đều parse và resolve toàn bộ project sẽ chậm. Reference index lưu quan hệ giữa symbol và các vị trí sử dụng để truy vấn nhanh.
+In workspaces with thousands of files, parsing and resolving the entire project on every Find References invocation is far too slow. A reference index caches symbol-to-usage edges for fast lookup.
 
-Một cấu trúc khái niệm:
+Conceptual structure:
 
 ~~~text
 Symbol ID                         Reference locations
@@ -306,56 +306,56 @@ symbol:Shipping.status            shipping.dsl:4:5
                                   shipping.dsl:18:11
 ~~~
 
-Có thể tổ chức index theo chiều:
-- Symbol ID → danh sách reference locations.
-- Document URI → các symbol được tham chiếu trong document.
-- Document URI → declaration và symbol metadata.
+You can maintain bidirectional mappings:
+- Symbol ID → list of reference locations.
+- Document URI → symbols referenced in that document.
+- Document URI → declarations and symbol metadata.
 
-Index hai chiều giúp cả truy vấn references và cập nhật một file khi nội dung thay đổi.
+Bidirectional indexing speeds up both reference queries and single-file updates when content changes.
 
-### 7.2. Nội dung một reference record
+### 7.2. Contents of a Reference Record
 
-Một reference record có thể lưu:
+A reference record can store:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| symbolId | Stable identity của symbol |
-| documentUri | File chứa reference |
-| range | Vị trí identifier hoặc node |
-| role | Read, write, call, type use hoặc import |
-| isDeclaration | Có phải declaration location không |
-| containerId | Scope hoặc container |
-| documentVersion | Version đã được phân tích |
-| origin | Source, generated hoặc dependency |
-| metadata | Thông tin bổ sung theo DSL |
+| `symbolId` | Stable identity of the symbol |
+| `documentUri` | File containing the reference |
+| `range` | Span of the identifier or node |
+| `role` | Read, write, call, type use, or import |
+| `isDeclaration` | Whether this is a declaration site |
+| `containerId` | Enclosing scope or container |
+| `documentVersion` | Analyzed document version |
+| `origin` | Source, generated, or dependency |
+| `metadata` | DSL-specific metadata |
 
-Range nên chỉ vào phần identifier có ý nghĩa điều hướng, không nhất thiết bao trọn expression chứa nó.
+`range` should point precisely to the navigable identifier rather than the entire enclosing expression.
 
-### 7.3. Stable symbol identity
+### 7.3. Stable Symbol Identity
 
-Không nên dùng tên hiển thị làm khóa duy nhất. Hai scope có thể chứa cùng tên. Symbol ID có thể được tạo từ:
+Never use display names as unique keys; different scopes can reuse names. Construct Symbol IDs from:
 - Module identity.
 - Scope identity.
 - Declaration identity.
 - Symbol kind.
-- Stable URI hoặc model ID.
+- Stable URI or model ID.
 
-ID không nên phụ thuộc vào line number vì chèn dòng ở phía trên sẽ làm thay đổi vị trí nhưng không làm thay đổi danh tính symbol.
+IDs should not depend on line numbers, since inserting lines above shifts line numbers without altering a symbol's identity.
 
-### 7.4. Index persistence
+### 7.4. Index Persistence
 
-Index có thể:
-- Chỉ nằm trong memory và được dựng lại khi mở workspace.
-- Lưu trên disk để tăng tốc lần mở sau.
-- Lưu trong database hoặc language server cache.
+The index may be:
+- Kept purely in memory and rebuilt upon opening the workspace.
+- Persisted to disk to speed up subsequent startups.
+- Stored in a database or language server cache.
 
-Nếu lưu bền vững, index phải gắn với document version, DSL version, metamodel version và semantic configuration. Khi các thành phần này thay đổi, dữ liệu cũ có thể không còn hợp lệ.
+When persisted, tie cached data to document versions, DSL version, metamodel version, and semantic configuration. Whenever any of these change, discard or refresh stale entries.
 
-## 8. Xây dựng reference index
+## 8. Building the Reference Index
 
-### 8.1. Index theo document
+### 8.1. Per-Document Indexing
 
-Khi một file được parse và resolve, language server có thể tạo danh sách reference records của file đó.
+When a file is parsed and resolved, the language server produces reference records for that document:
 
 ~~~text
 DocumentAnalysis {
@@ -367,11 +367,11 @@ DocumentAnalysis {
 }
 ~~~
 
-Khi phân tích hoàn tất, hệ thống thay thế index cũ của document bằng index mới. Không nên trộn reference từ hai version khác nhau.
+Once analysis finishes, atomically replace the document's old index entries with the new ones. Never mix references from two different versions.
 
-### 8.2. Index theo symbol
+### 8.2. Per-Symbol Indexing
 
-Từ các document records, xây map:
+Aggregate document records into a lookup map:
 
 ~~~text
 referencesBySymbol[symbolId] = [
@@ -380,207 +380,207 @@ referencesBySymbol[symbolId] = [
 ]
 ~~~
 
-Một truy vấn Find References lúc này là lookup theo symbol ID, sau đó lọc theo phạm vi.
+A Find References query becomes a lookup by symbol ID followed by scope filtering.
 
-### 8.3. Hai phase khi resolve cross-file
+### 8.3. Two-Phase Cross-File Resolution
 
-Với project nhiều file, có thể cần:
-1. Thu thập declaration và export từ các module.
-2. Resolve reference sau khi symbol index của dependency đã sẵn sàng.
+Multi-file projects typically require two phases:
+1. Collect declarations and exports across modules.
+2. Resolve references once dependency symbol tables are populated.
 
-Nếu resolve trước khi module được nạp, một reference hợp lệ có thể bị báo unresolved tạm thời.
+Resolving references before target modules are indexed can emit false unresolved symbols temporarily.
 
-### 8.4. File chưa mở
+### 8.4. Unopened Files
 
-Editor có thể index file chưa mở bằng background workspace scan. Khi mở file, nội dung trong editor buffer có thể khác nội dung trên disk. Buffer mới là nguồn có thẩm quyền cho document đang mở.
+The editor can index unopened files via background workspace scans. Once a file opens, its in-memory editor buffer may diverge from disk. The active buffer becomes the authoritative source for open documents.
 
-Cần xác định cách hợp nhất:
-- Document mở dùng version trong memory.
-- Document chưa mở dùng nội dung trên disk hoặc cache hợp lệ.
-- Khi save, cập nhật index theo nội dung đã lưu.
-- Khi close mà không save, bỏ hoặc giữ buffer theo chính sách editor.
+Define clear merge rules:
+- Open documents use in-memory buffer versions.
+- Unopened documents use disk contents or valid cache entries.
+- On save, update disk/persisted index state.
+- On close without saving, drop or revert to disk state per editor policy.
 
-## 9. Incremental indexing khi chỉnh sửa
+## 9. Incremental Indexing on Edits
 
-Người dùng có thể sửa file liên tục. Rebuild toàn bộ workspace sau mỗi thay đổi là không cần thiết và có thể làm editor chậm.
+Users edit files continuously. Rebuilding the entire workspace index on every keystroke is wasteful and degrades responsiveness.
 
-### 9.1. Document version
+### 9.1. Document Versions
 
-Mỗi lần document thay đổi, editor hoặc language server có thể tăng document version. Reference records phải gắn với version tương ứng.
+Every document edit increments its document version. Reference records must store the version analyzed.
 
-Nếu analysis cho version 8 hoàn tất sau analysis version 9, kết quả cũ không được ghi đè index mới.
+If analysis for version 8 finishes after version 9, stale results must never overwrite the newer index.
 
-### 9.2. Thay thế index theo document
+### 9.2. Per-Document Index Replacement
 
-Một chiến lược an toàn:
-1. Nhận document change.
-2. Đánh dấu analysis cũ là stale.
-3. Parse và resolve nội dung mới.
-4. Tạo document index tạm.
-5. Nếu version vẫn là mới nhất, atomically thay index cũ bằng index mới.
-6. Cập nhật reverse references và diagnostics.
+A safe update sequence:
+1. Receive document change.
+2. Mark prior analysis as stale.
+3. Parse and resolve updated content.
+4. Build a staged per-document index.
+5. If version is still current, atomically swap out the old index for the new one.
+6. Refresh reverse references and diagnostics.
 
-Cần tránh xóa index cũ quá sớm nếu người dùng vẫn cần navigation trong lúc analysis mới đang chạy. Có thể giữ kết quả cũ với trạng thái stale cho đến khi kết quả mới sẵn sàng.
+Avoid clearing the old index prematurely if users still need navigation while background analysis runs; keep old entries marked stale until replacement is ready.
 
-### 9.3. Invalidation theo dependency
+### 9.3. Dependency-Based Invalidation
 
-Đổi tên một declaration có thể ảnh hưởng reference ở nhiều file. Sửa import hoặc export có thể làm thay đổi cách resolve symbol của nhiều document.
+Renaming a declaration can affect references in many files. Editing imports or exports can change how symbols resolve across dependent documents.
 
-Dependency graph giữa module, scope và symbol giúp xác định phạm vi cần re-resolve. Nếu chưa có dependency tracking đủ tin cậy, có thể re-index rộng hơn để bảo đảm correctness.
+A dependency graph between modules, scopes, and symbols identifies which files need re-resolution. If reliable dependency tracking is missing, re-index more broadly to guarantee correctness.
 
 ### 9.4. Cancellation
 
-Khi người dùng tiếp tục gõ hoặc phát một truy vấn mới, request Find References hoặc analysis cũ có thể bị hủy. Engine cần hỗ trợ cancellation để tránh lãng phí CPU và tránh trả kết quả cũ sau kết quả mới.
+When the user continues typing or starts a new query, earlier Find References requests or analyses can be canceled. Cancellation saves CPU and stops stale results from outrunning newer ones.
 
-## 10. Find References qua Language Server Protocol
+## 10. Find References via the Language Server Protocol
 
-Language Server Protocol (*LSP*) cung cấp cơ chế chuẩn để editor gửi yêu cầu tìm references đến language server.
+The Language Server Protocol (*LSP*) defines standard messages for editors to request references from language servers.
 
-Một request điển hình là textDocument/references. Request chứa:
+The primary request is `textDocument/references`, carrying:
 - Text document URI.
-- Vị trí line và character.
-- Context có thể yêu cầu includeDeclaration.
+- Line and character position.
+- Context containing `includeDeclaration`.
 
-Language server trả về danh sách Location hoặc LocationLink tùy phương thức và khả năng hỗ trợ. Mỗi location chứa URI và range trong document.
+The language server returns a list of `Location` or `LocationLink` entries depending on protocol support, each holding a URI and document range.
 
-### 10.1. Ý nghĩa includeDeclaration
+### 10.1. Meaning of `includeDeclaration`
 
-Context includeDeclaration cho biết client có muốn kết quả chứa declaration hay không. Server cần tôn trọng tùy chọn này khi xây response.
+The `includeDeclaration` flag indicates whether the client wants the declaration included in results. The server must honor this flag when assembling the response.
 
-Nếu DSL có nhiều loại declaration/definition, server cần có quy tắc nhất quán về vị trí nào được coi là declaration.
+If a DSL separates declarations and definitions, apply consistent rules on which locations count as declarations.
 
-### 10.2. LSP không tự giải quyết semantics
+### 10.2. LSP Does Not Solve Semantics Automatically
 
-LSP chỉ định dạng request/response và khả năng giao tiếp. Language server vẫn phải:
-- Parse DSL.
-- Resolve symbol.
-- Xây reference index hoặc tìm references.
-- Áp dụng scope và visibility.
-- Trả range đúng với encoding của client.
+LSP only defines message formats and transport. The language server must still:
+- Parse the DSL.
+- Resolve symbols.
+- Maintain reference indexes or search references.
+- Enforce scope and visibility.
+- Emit ranges matching the client's position encoding.
 
-Một server trả mọi identifier cùng tên không thực hiện semantic Find References đúng nghĩa.
+A server that returns every identically named identifier is not implementing semantic Find References.
 
-### 10.3. Position encoding
+### 10.3. Position Encoding
 
-LSP position có thể phụ thuộc encoding được client và server thương lượng, chẳng hạn UTF-16 hoặc UTF-8 trong các phiên bản hỗ trợ. Nếu lexer/parser lưu offset theo Unicode code point hoặc byte, server phải chuyển đổi chính xác.
+LSP positions follow the encoding negotiated between client and server, such as UTF-16 or UTF-8 where supported. If the lexer/parser tracks offsets in Unicode code points or UTF-8 bytes, convert accurately.
 
-Ký tự tiếng Việt có dấu kết hợp hoặc ký tự ngoài BMP có thể làm line/character sai nếu các thành phần dùng đơn vị khác nhau.
+Diacritics, combining marks, or non-BMP characters will skew line/character offsets if components disagree on units.
 
-### 10.4. Kết quả và document changes
+### 10.4. Results and Document Changes
 
-Nếu file thay đổi giữa lúc server tìm references và lúc client hiển thị kết quả, range có thể không còn trỏ đúng vị trí. Có thể dùng document version, cancellation và re-request để giảm kết quả stale.
+If a file changes between computing references and rendering results, ranges may drift. Document versions, cancellation, and re-querying mitigate stale locations.
 
-## 11. Các loại reference trong DSL
+## 11. Reference Roles in a DSL
 
-Không phải mọi reference đều là một identifier đọc giá trị. DSL có thể phân loại reference theo vai trò.
+Not all references are simple variable reads. DSLs can classify references by role.
 
-### 11.1. Read reference
+### 11.1. Read References
 
 ~~~text
 let total = subtotal + tax
 ~~~
 
-subtotal và tax là read references vì biểu thức đọc giá trị của chúng.
+`subtotal` and `tax` are read references because the expression reads their values.
 
-### 11.2. Write reference
+### 11.2. Write References
 
 ~~~text
 customer.status = "ACTIVE"
 ~~~
 
-Nếu status là field được gán, vị trí status là write reference. Trong một số DSL, receiver customer cũng là read reference.
+Because `status` is assigned, `status` is a write reference. In many DSLs, the receiver `customer` is a read reference.
 
-### 11.3. Read-write reference
+### 11.3. Read-Write References
 
 ~~~text
 counter = counter + 1
 ~~~
 
-Vế phải đọc counter; vế trái ghi counter. Cùng một symbol xuất hiện hai vị trí với hai vai trò khác nhau.
+The right side reads `counter`; the left side writes `counter`. The same symbol appears twice with distinct roles.
 
-### 11.4. Call reference
+### 11.4. Call References
 
 ~~~text
 calculateTax(order.total)
 ~~~
 
-Tên calculateTax là call reference đến function hoặc operation declaration.
+`calculateTax` is a call reference to the function or operation declaration.
 
-### 11.5. Type reference
+### 11.5. Type References
 
 ~~~text
 let customer: Customer
 ~~~
 
-Customer là type reference. Reference đến type có thể được tìm trong type declaration, generic constraint, cast hoặc function signature.
+`Customer` is a type reference. Type references appear in type annotations, generic constraints, casts, and function signatures.
 
-### 11.6. Import và alias reference
+### 11.6. Import and Alias References
 
 ~~~text
 import billing.TaxRule as Tax
 use Tax
 ~~~
 
-Tax trong use có thể resolve qua alias. Find References trên symbol gốc hoặc alias cần theo quy tắc language server đã công bố.
+`Tax` inside `use` resolves via the alias. Find References on either the original symbol or alias must follow the language server's documented rules.
 
-### 11.7. Domain reference
+### 11.7. Domain References
 
-DSL có thể tham chiếu entity hoặc resource theo ID:
+A DSL may reference entities or resources by ID:
 
 ~~~text
 notify customer "C-100"
 ~~~
 
-Nếu ID được xem là symbol reference, editor có thể cung cấp Find References. Nếu đó chỉ là literal data, chức năng phải dựa trên semantics của DSL thay vì suy đoán từ chuỗi.
+If IDs act as symbol references, Find References can track them. If they are plain data literals, base behavior on true DSL semantics rather than string guessing.
 
-## 12. Tìm tham chiếu trong các cấu trúc đặc biệt
+## 12. Finding References in Special Constructs
 
-### 12.1. Member và property access
+### 12.1. Member and Property Access
 
 ~~~text
 order.customer.address.city
 ~~~
 
-Mỗi phần của property chain có thể là một symbol riêng:
-- order là biến hoặc object reference.
-- customer là member của kiểu Order.
-- address là member của kiểu Customer.
-- city là member của kiểu Address.
+Each segment of a property chain can be its own symbol:
+- `order` is a variable or object reference.
+- `customer` is a member on type `Order`.
+- `address` is a member on type `Customer`.
+- `city` is a member on type `Address`.
 
-Khi con trỏ ở customer, Find References phải tìm member customer, không phải mọi identifier trong toàn biểu thức.
+When the cursor is on `customer`, Find References must search for member `customer` specifically, not every identifier in the chain.
 
-### 12.2. Overloaded function
+### 12.2. Overloaded Functions
 
 ~~~text
 format(dateValue)
 format(moneyValue)
 ~~~
 
-Nếu DSL hỗ trợ overload, hai lời gọi cùng tên có thể resolve đến hai function symbol khác nhau. Find References trên một overload chỉ nên trả call site đã resolve đến overload đó.
+If the DSL supports overloading, two calls with the same name resolve to distinct function symbols. Find References on one overload must return only call sites bound to that overload.
 
-Nếu resolution còn mơ hồ do thiếu type information, editor cần thể hiện kết quả không chắc chắn hoặc chờ semantic analysis.
+If resolution is ambiguous due to missing type info, flag uncertainty or wait for semantic analysis.
 
-### 12.3. Generic type và type parameter
+### 12.3. Generic Types and Type Parameters
 
 ~~~text
 function identity<T>(value: T): T
 ~~~
 
-T là type parameter symbol. Các vị trí T trong parameter và return type là references đến declaration T. Nó không phải cùng symbol với một type T có tên giống ở module khác.
+`T` is a type parameter symbol. Occurrences of `T` in the parameter and return type reference that type parameter declaration `T`, not an unrelated type `T` defined in another module.
 
-### 12.4. Macro và generated code
+### 12.4. Macros and Generated Code
 
-Nếu DSL hỗ trợ macro hoặc code generation, reference trong generated code có thể được ánh xạ về source macro hoặc template. Editor cần xác định:
-- Có tìm generated locations không?
-- Có chuyển location về source origin không?
-- Một source reference sinh ra nhiều generated references được hiển thị như thế nào?
-- Generated file có được phép sửa trực tiếp không?
+If the DSL supports macros or code generation, references in generated code may map back to source macros or templates. Decide:
+- Whether to search generated locations.
+- Whether to map locations back to source origins.
+- How to display one source reference that expands to multiple generated references.
+- Whether generated files can be edited directly.
 
-Không nên trộn generated locations với source locations mà không ghi rõ nguồn gốc.
+Never mix generated locations with source locations without labeling their origin clearly.
 
-### 12.5. Embedded language
+### 12.5. Embedded Languages
 
-Một DSL có thể nhúng SQL, expression hoặc template language:
+A DSL may embed SQL, expressions, or template languages:
 
 ~~~text
 query {
@@ -588,21 +588,21 @@ query {
 }
 ~~~
 
-customerId có thể là parameter của embedded SQL hoặc symbol trong DSL host. Language server cần biết vùng embedded language và dùng đúng resolver. Text search đơn giản có thể trả kết quả không liên quan giữa hai ngôn ngữ.
+`customerId` may be an embedded SQL parameter or a host DSL symbol. The language server must identify embedded regions and invoke the right resolver; simple text search confuses symbols across language boundaries.
 
-## 13. Find References và Rename Symbol
+## 13. Find References vs. Rename Symbol
 
-Find References và Rename Symbol thường dùng chung symbol resolution và reference index, nhưng mục đích khác nhau.
+Find References and Rename Symbol typically share symbol resolution and the reference index, though their purposes differ.
 
-- **Find References:** chỉ hiển thị các vị trí liên quan.
-- **Rename Symbol:** tạo workspace edit để đổi declaration và những reference đã resolve.
-- **Go to Definition:** chuyển đến declaration hoặc definition.
-- **Go to Type Definition:** chuyển đến declaration của kiểu.
-- **Find Implementations:** tìm implementation hoặc subtype theo quan hệ của ngôn ngữ.
+- **Find References:** read-only display of related sites.
+- **Rename Symbol:** produces a workspace edit updating the declaration and all resolved references.
+- **Go to Definition:** jumps to declaration or definition.
+- **Go to Type Definition:** jumps to the type's declaration.
+- **Find Implementations:** locates implementations or subtypes per language semantics.
 
-### 13.1. Vì sao không nên rename bằng text replace?
+### 13.1. Why Rename Cannot Use Text Replace
 
-Giả sử:
+Suppose:
 
 ~~~text
 let status = "READY"
@@ -611,36 +611,36 @@ print("status")
 -- status used by operations
 ~~~
 
-Rename symbol status cần đổi declaration và usage đã resolve. Nó không nên tự đổi string literal hoặc comment chỉ vì có cùng chuỗi.
+Renaming symbol `status` updates the declaration and resolved usages. It must not alter string literals or comments just because they contain the same word.
 
-### 13.2. Kiểm tra xung đột trước rename
+### 13.2. Checking Conflicts Before Rename
 
-Nếu đổi tên status thành state, cần kiểm tra:
-- Có symbol state khác trong cùng scope không?
-- Có tạo ambiguity ở scope con không?
-- Có làm thay đổi binding do shadowing không?
-- Có ảnh hưởng import/export hoặc public API không?
-- Có tạo tên trùng trong generated model không?
+Renaming `status` to `state` requires checking:
+- Does another `state` symbol exist in the same scope?
+- Does it cause ambiguity in inner scopes?
+- Does shadowing alter existing bindings?
+- Does it affect imports/exports or public APIs?
+- Does it create collisions in generated models?
 
-Find References giúp người dùng xem phạm vi trước khi rename; rename provider cần tự kiểm tra conflict và trả edit an toàn.
+Find References lets users preview impact before renaming; the rename provider must validate conflicts and produce safe edits.
 
-### 13.3. Rename không thay thế Find References
+### 13.3. Rename Does Not Replace Find References
 
-Người dùng có thể chỉ muốn xem usage mà không thay đổi source. Find References phải là thao tác read-only và không được ghi file.
+Users frequently want to inspect usages without modifying files. Find References must remain strictly read-only and never mutate source files.
 
-## 14. Hiển thị kết quả trong editor
+## 14. Displaying Results in the Editor
 
-Một panel kết quả hữu ích nên có:
-- Tên symbol đang được tìm.
-- Loại symbol và declaration location.
-- Phạm vi tìm kiếm.
-- Số lượng kết quả.
-- Nhóm theo file hoặc project.
-- Dòng preview có highlight identifier.
-- Loại reference nếu có.
-- Trạng thái đang tìm, hoàn tất, hủy hoặc lỗi.
+A helpful results panel should show:
+- Searched symbol name.
+- Symbol kind and declaration location.
+- Active search scope.
+- Total match count.
+- Grouping by file or project.
+- Line previews highlighting the matched identifier.
+- Reference role if available.
+- Search state: running, complete, canceled, or failed.
 
-Ví dụ:
+For example:
 
 ~~~text
 References to customerLimit (Variable)
@@ -657,142 +657,142 @@ checkout.dsl
   4. line 31, column 9 read
 ~~~
 
-### 14.1. Điều hướng
+### 14.1. Navigation
 
-Khi người dùng chọn một kết quả, editor mở đúng document và đặt con trỏ hoặc selection vào range của reference.
+Clicking a result opens the right document and places the cursor or selection on the reference range.
 
-Nếu file đã bị xóa hoặc thay đổi, editor nên báo kết quả không còn hợp lệ và có thể yêu cầu tìm lại.
+If the file was deleted or modified externally, report the entry as invalid and offer to refresh.
 
-### 14.2. Nhóm và lọc
+### 14.2. Grouping and Filtering
 
-Workspace lớn có thể trả hàng nghìn references. UI nên:
-- Nhóm theo file.
-- Có thể thu gọn nhóm.
-- Lọc theo read/write/call/type.
-- Hiển thị kết quả theo thứ tự ổn định.
-- Hỗ trợ load thêm hoặc virtualize danh sách lớn.
+Large workspaces can return thousands of references. The UI should:
+- Group matches by file.
+- Allow collapsing file groups.
+- Filter by read/write/call/type.
+- Display items in a stable deterministic order.
+- Support pagination or virtualized scrolling for large lists.
 
-### 14.3. Empty state
+### 14.3. Empty State
 
-Nếu không có reference ngoài declaration, UI nên nói rõ không tìm thấy usage trong phạm vi đã chọn. Không nên hiển thị trạng thái lỗi nếu truy vấn thành công nhưng kết quả rỗng.
+If no usages exist beyond the declaration, state clearly that no usages were found in the chosen scope. Do not display an error state when a query succeeds with zero results.
 
-### 14.4. Progress và cancellation
+### 14.4. Progress and Cancellation
 
-Truy vấn workspace lớn có thể mất thời gian. UI nên có progress indicator và khả năng hủy. Nếu kết quả đến theo từng batch, cần đánh dấu rõ kết quả partial cho đến khi hoàn tất.
+Searching large workspaces takes time. Provide a progress indicator and a cancel button. If results stream in batches, label results as partial until the search completes.
 
-## 15. Xử lý lỗi và kết quả không đầy đủ
+## 15. Handling Errors and Incomplete Results
 
-Find References có thể không trả được kết quả đầy đủ trong một số tình huống:
-- File chưa được parse.
-- Semantic analysis đang chạy.
-- Module dependency chưa tải.
-- Reference index stale.
-- Workspace có file bị exclude.
-- Parser gặp lỗi và không resolve được một số symbol.
-- Generated source không có source map.
-- File không có quyền đọc.
+Find References may return incomplete results when:
+- Files are not yet parsed.
+- Semantic analysis is still in progress.
+- Module dependencies are unloaded.
+- The reference index is stale.
+- Workspace exclusion rules skip files.
+- Parser errors prevent resolving some symbols.
+- Generated sources lack source maps.
+- Files lack read permissions.
 
-Editor cần phân biệt:
-- **No references:** truy vấn thành công, không có usage.
-- **Partial results:** chỉ một phần workspace đã được index hoặc resolve.
-- **Unresolved symbol:** không xác định được symbol tại con trỏ.
-- **Indexing:** đang xây dựng index.
-- **Cancelled:** người dùng hoặc client đã hủy.
-- **Failed:** truy vấn thất bại do lỗi hệ thống.
+The editor must distinguish:
+- **No references:** query succeeded with zero usages.
+- **Partial results:** only part of the workspace was indexed or resolved.
+- **Unresolved symbol:** symbol at cursor could not be identified.
+- **Indexing:** index construction is still running.
+- **Cancelled:** canceled by user or client.
+- **Failed:** query aborted due to system error.
 
-Không nên trả danh sách rỗng cho mọi tình huống vì người dùng sẽ hiểu nhầm rằng symbol không được sử dụng.
+Never return an empty list across all failure cases, or users will falsely conclude a symbol is unused.
 
-### 15.1. Partial semantic model
+### 15.1. Partial Semantic Models
 
-Nếu source có syntax error, parser có thể tạo recovery AST. Một số reference vẫn resolve được. Editor có thể trả kết quả partial nếu có thể phân biệt mức độ chắc chắn.
+When files contain syntax errors, recovery ASTs may still allow resolving unaffected references. Return partial results if confidence can be conveyed clearly.
 
-Nếu một identifier không resolve, không nên đoán symbol chỉ dựa trên tên để bổ sung vào kết quả chính thức. Có thể cung cấp text search như thao tác riêng.
+If an identifier fails to resolve, never guess matches by name inside official results. Offer plain text search as a separate explicit action.
 
-### 15.2. Workspace chưa hoàn tất indexing
+### 15.2. Incomplete Workspace Indexing
 
-Khi mở project lần đầu, index có thể chưa đầy đủ. UI nên thông báo đang index hoặc cho biết phạm vi kết quả. Sau khi indexing hoàn tất, có thể cập nhật kết quả.
+Upon opening a project, indexing may still be running. Inform the user that indexing is in progress or note partial coverage, then update results once indexing finishes.
 
-## 16. Hiệu năng và khả năng mở rộng
+## 16. Performance and Scalability
 
-Chi phí Find References phụ thuộc kích thước workspace, độ phức tạp semantic resolution và cách lưu index.
+Find References cost depends on workspace size, semantic resolution complexity, and index design.
 
-Các nguyên tắc:
-- Index references theo stable symbol ID.
-- Index document theo URI để thay thế hoặc xóa nhanh.
-- Cache symbol resolution khi dependency không thay đổi.
-- Chỉ re-index document bị sửa và các dependency bị ảnh hưởng.
-- Dùng background indexing cho file chưa mở.
-- Hỗ trợ cancellation.
-- Tránh đọc toàn bộ file từ disk mỗi lần truy vấn.
-- Phân trang hoặc stream kết quả lớn.
-- Giới hạn memory và số result giữ trong UI.
-- Đo latency p50/p95 trên workspace thực tế.
+Key principles:
+- Key references by stable symbol ID.
+- Index documents by URI for fast replacement or removal.
+- Cache symbol resolution when dependencies remain unchanged.
+- Re-index only edited files and affected dependents.
+- Index unopened files in the background.
+- Support cancellation.
+- Avoid reading every file from disk on every query.
+- Paginate or stream large result sets.
+- Bound memory and UI-retained results.
+- Track p50/p95 query latencies on realistic workspaces.
 
-Với index phù hợp, lookup theo symbol có thể gần O(1) trung bình, sau đó chi phí chủ yếu phụ thuộc số reference trả về R và bước lọc/sắp xếp. Nếu không có index, hệ thống có thể phải duyệt O(N) node hoặc nhiều file cho mỗi request.
+With a proper index, symbol lookup is roughly $O(1)$ average time, making query cost proportional to the number of returned references $R$ plus filtering/sorting. Without an index, each query risks scanning $O(N)$ nodes or files.
 
-### 16.1. Background indexing
+### 16.1. Background Indexing
 
-Indexing có thể chạy nền và ưu tiên:
-1. File đang mở.
-2. Module hiện tại.
-3. Dependency trực tiếp.
-4. Phần còn lại của workspace.
+Background indexing can prioritize:
+1. Open files.
+2. Current module.
+3. Direct dependencies.
+4. Remaining workspace files.
 
-Cách này giúp Find References có ích sớm mà không phải chờ toàn workspace hoàn tất.
+This makes Find References useful early without waiting for the entire workspace scan to finish.
 
-### 16.2. Kết quả lớn
+### 16.2. Large Result Sets
 
-Một symbol public có thể được tham chiếu hàng chục nghìn lần. Server nên cân nhắc streaming, pagination hoặc giới hạn có thông báo. Nếu giới hạn kết quả, phải nói rõ kết quả bị cắt và cách tải phần tiếp theo.
+A popular public symbol may have tens of thousands of references. Use streaming, pagination, or capped lists with clear truncation notices and a way to load more.
 
-### 16.3. Cache invalidation
+### 16.3. Cache Invalidation
 
-Cache phải được vô hiệu hóa khi:
-- Declaration đổi tên hoặc loại.
-- Scope thay đổi.
-- Import/export thay đổi.
-- Metamodel hoặc DSL version đổi.
-- Compiler flags hoặc semantic configuration đổi.
-- Dependency source thay đổi.
+Invalidate caches whenever:
+- A declaration changes name or kind.
+- Scopes change.
+- Imports/exports change.
+- Metamodel or DSL version changes.
+- Compiler flags or semantic settings change.
+- Dependency sources change.
 
-Cache sai có thể nguy hiểm hơn cache miss vì editor sẽ chỉ ra vị trí tham chiếu không còn đúng.
+Stale cache hits are worse than cache misses because they point users to wrong or outdated locations.
 
-## 17. Bảo mật và quyền riêng tư
+## 17. Security and Privacy
 
-Workspace có thể chứa file nhạy cảm hoặc module người dùng không có quyền đọc.
+Workspaces may contain sensitive files or modules a user is not authorized to read.
 
-Find References cần tuân thủ:
-- Quyền truy cập file và project.
+Find References must enforce:
+- File and project access permissions.
 - Tenant isolation.
-- Quyền đọc dependency source.
-- Chính sách exclude file.
-- Quyền hiển thị source preview.
-- Quyền truy cập generated artifact.
+- Dependency source read permissions.
+- File exclusion policies.
+- Source preview display permissions.
+- Generated artifact access controls.
 
-Không nên để truy vấn trên symbol của tenant này trả location thuộc tenant khác chỉ vì dùng chung index backend.
+Never let a query on one tenant's symbol return locations from another tenant due to a shared index backend.
 
-### 17.1. Không tiết lộ đường dẫn hoặc nội dung
+### 17.1. Avoiding Leaking Paths or Content
 
-Nếu người dùng không có quyền xem file, editor không nên trả đường dẫn, line preview hoặc symbol metadata có thể tiết lộ thông tin. Reference index phải áp dụng access filter trước khi trả kết quả.
+If a user lacks read access to a file, omit paths, line previews, and symbol metadata that could disclose restricted info. Apply access filters inside the reference index before returning results.
 
-### 17.2. Generated và external resources
+### 17.2. Generated and External Resources
 
-Một symbol có thể được tham chiếu từ generated code hoặc dependency. Cần quy định có hiển thị vị trí ngoài workspace hay không và quyền nào cho phép điều đó.
+A symbol may be referenced from generated code or dependencies. Define explicitly whether external locations are displayed and which permissions govern them.
 
-### 17.3. Resource exhaustion
+### 17.3. Resource Exhaustion
 
-Một truy vấn có thể tạo lượng kết quả rất lớn. Cần giới hạn:
-- Số file được index đồng thời.
-- Số result được buffer.
-- Thời gian truy vấn.
-- Bộ nhớ cho index.
-- Số request đồng thời.
-- Kích thước source preview.
+Queries can produce massive outputs. Bound:
+- Concurrent file indexing workers.
+- Buffered result counts.
+- Query timeouts.
+- Index memory usage.
+- Concurrent queries.
+- Source preview sizes.
 
-Cancellation phải giải phóng tài nguyên và không để request cũ tiếp tục chạy vô hạn.
+Cancellation must reclaim resources promptly and terminate runaway work.
 
-## 18. API và kiến trúc triển khai
+## 18. API and Implementation Architecture
 
-Một API nội bộ có thể có dạng:
+An internal service API might look like:
 
 ~~~java
 interface ReferenceService {
@@ -806,16 +806,16 @@ interface ReferenceService {
 }
 ~~~
 
-ReferenceResult có thể chứa:
+`ReferenceResult` can carry:
 - Symbol metadata.
 - Declaration location.
 - Reference locations.
 - Search scope.
 - Completeness status.
 - Document versions.
-- Diagnostic hoặc reason nếu không thể resolve.
+- Diagnostics or reason if resolution failed.
 
-### 18.1. Các thành phần chính
+### 18.1. Main Components
 
 ~~~text
 Editor Client
@@ -839,32 +839,32 @@ Language Server
 Locations / Result Panel
 ~~~
 
-- **Document store:** giữ buffer và version của file đang mở.
-- **Parser:** tạo AST hoặc syntax tree.
-- **Semantic analyzer:** resolve reference và xác định symbol identity.
-- **Reference index:** ánh xạ symbol sang source locations.
-- **Workspace indexer:** phân tích file chưa mở và dependency.
-- **Query service:** áp dụng scope, loại reference và includeDeclaration.
-- **LSP adapter:** chuyển request/response sang protocol của editor.
+- **Document store:** holds open file buffers and versions.
+- **Parser:** constructs ASTs or syntax trees.
+- **Semantic analyzer:** resolves references and establishes symbol identities.
+- **Reference index:** maps symbols to source locations.
+- **Workspace indexer:** analyzes unopened files and dependencies.
+- **Query service:** applies scope, reference roles, and `includeDeclaration`.
+- **LSP adapter:** translates requests/responses to the editor protocol.
 
-### 18.2. Phân tách protocol và semantics
+### 18.2. Separating Protocol from Semantics
 
-Không nên đặt logic tìm symbol trực tiếp trong lớp xử lý LSP. Query service nên độc lập với protocol để có thể dùng cho IDE, CLI hoặc web editor khác.
+Never embed symbol lookup logic directly inside LSP request handlers. Keep the query service protocol-agnostic so IDEs, CLIs, and web editors can share it.
 
-LSP adapter chỉ chịu trách nhiệm:
-- Chuyển position và URI.
-- Kiểm tra capability.
-- Gọi reference service.
-- Chuyển location về response.
-- Xử lý cancellation và lỗi protocol.
+The LSP adapter only handles:
+- Translating positions and URIs.
+- Checking client capabilities.
+- Invoking the reference service.
+- Formatting locations into protocol responses.
+- Handling cancellation and protocol errors.
 
-### 18.3. Read-only operation
+### 18.3. Read-Only Operation
 
-Find References là thao tác truy vấn. Nó không sửa source model, file hay index theo cách làm thay đổi semantics. Việc cập nhật index nền là trách nhiệm của document analysis và workspace indexer, không phải side effect của mỗi lần truy vấn.
+Find References is a read-only query. It must never mutate source models, files, or indexes in ways that alter semantics. Background index updates belong to document analysis and workspace indexing, not side effects of queries.
 
-## 19. Kiểm thử Find References
+## 19. Testing Find References
 
-### 19.1. Kiểm thử scope và shadowing
+### 19.1. Scope and Shadowing Tests
 
 Input:
 
@@ -879,104 +879,103 @@ rule "local" {
 print(status)
 ~~~
 
-Các test cần xác nhận:
-- Find References trên local declaration chỉ trả local usage.
-- Find References trên global declaration chỉ trả global usage.
-- Declaration có được bao gồm theo includeDeclaration hay không.
-- Không nhầm hai symbol cùng tên.
+Assertions:
+- Find References on the local declaration returns only the local usage.
+- Find References on the global declaration returns only the global usage.
+- Declaration presence obeys `includeDeclaration`.
+- Two same-named symbols are never mixed.
 
-### 19.2. Kiểm thử cross-file
+### 19.2. Cross-File Tests
 
-Tạo hai file:
-- File A khai báo và export một symbol.
-- File B import và sử dụng symbol đó.
+Create two files:
+- File A declares and exports a symbol.
+- File B imports and uses that symbol.
 
-Xác nhận workspace search trả đúng reference, file scope không trả kết quả ngoài file và module visibility được tôn trọng.
+Verify workspace search finds the cross-file reference, file-scoped search excludes external matches, and module visibility rules hold.
 
-### 19.3. Kiểm thử reference role
+### 19.3. Reference Role Tests
 
-Với assignment và call:
-- Read reference được phân loại read.
-- Write reference được phân loại write.
-- Call reference được phân loại call.
-- Type reference được phân loại type.
-- Một vị trí read-write có thể có role phù hợp với semantics của DSL.
+With assignments and calls:
+- Read references are classified as read.
+- Write references are classified as write.
+- Call references are classified as call.
+- Type references are classified as type.
+- Read-write positions carry roles matching DSL semantics.
 
-### 19.4. Kiểm thử LSP position
+### 19.4. LSP Position Tests
 
-Kiểm tra:
-- Vị trí đầu và cuối identifier.
-- Cursor ở giữa identifier.
-- UTF-8/UTF-16 position encoding.
-- Ký tự tiếng Việt có dấu.
-- Ký tự ngoài BMP.
-- Range không vượt document length.
+Test:
+- Start and end characters of an identifier.
+- Cursor in the middle of an identifier.
+- UTF-8 / UTF-16 position encodings.
+- Vietnamese accented characters.
+- Non-BMP characters.
+- Ranges within document length bounds.
 
-### 19.5. Kiểm thử incremental index
+### 19.5. Incremental Index Tests
 
-Các tình huống:
-- Thêm reference.
-- Xóa reference.
-- Đổi tên declaration.
-- Thay đổi import.
-- Di chuyển declaration giữa scope.
-- Đóng file không save.
-- Save file mới.
-- Analysis cũ hoàn tất sau analysis mới.
+Test scenarios:
+- Adding a reference.
+- Removing a reference.
+- Renaming a declaration.
+- Modifying imports.
+- Moving a declaration between scopes.
+- Closing a file without saving.
+- Saving a new file.
+- Older analysis finishing after newer analysis.
 
-Kết quả Find References phải khớp semantic model của document version mới nhất.
+Find References results must always match the semantic model of the latest document version.
 
-### 19.6. Kiểm thử cancellation và partial result
+### 19.6. Cancellation and Partial Result Tests
 
-Xác nhận:
-- Request bị hủy không tiếp tục tiêu thụ tài nguyên quá mức.
-- Kết quả cũ không ghi đè request mới.
-- Partial result được đánh dấu rõ.
-- Workspace indexing chưa xong không bị báo thành no references.
+Verify:
+- Canceled requests stop consuming excessive resources.
+- Stale results never overwrite newer requests.
+- Partial results are clearly marked.
+- Incomplete workspace indexing is never reported as zero references.
 
-### 19.7. Kiểm thử quyền truy cập
+### 19.7. Access Control Tests
 
-Xác nhận kết quả không tiết lộ file ngoài quyền, tenant khác hoặc source preview bị hạn chế. Kiểm tra cả đường dẫn và metadata, không chỉ nội dung dòng code.
+Verify results never expose unauthorized files, cross-tenant data, or restricted previews—checking paths and metadata as well as code snippets.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-1. **Tìm theo chuỗi thay vì symbol:** đưa vào kết quả những identifier cùng tên nhưng thuộc scope khác.
-2. **Không resolve alias/import:** bỏ sót reference qua namespace hoặc alias.
-3. **Dùng line number làm symbol identity:** index hỏng khi chèn hoặc xóa dòng.
-4. **Không gắn document version:** trả range stale sau khi file thay đổi.
-5. **Không phân biệt declaration và usage:** người dùng khó hiểu kết quả.
-6. **Không xử lý shadowing:** nhầm symbol cục bộ với symbol bên ngoài.
-7. **Gộp Find References với Rename:** thao tác xem kết quả vô tình làm thay đổi file.
-8. **Không báo partial indexing:** danh sách rỗng bị hiểu là không có usage.
-9. **Không hỗ trợ cancellation:** request cũ tiếp tục chạy sau khi người dùng đã gõ tiếp.
-10. **Không chuyển đổi position encoding:** highlight sai khi source có Unicode.
-11. **Không kiểm soát cardinality và memory:** symbol phổ biến làm result panel hoặc server quá tải.
-12. **Bỏ qua quyền truy cập:** rò rỉ đường dẫn hoặc nội dung từ module khác.
-13. **Index generated code không có provenance:** kết quả khó truy ngược về source.
-14. **Không invalidation dependency:** thay đổi import hoặc declaration nhưng reference index vẫn cũ.
+1. **Searching by string instead of symbol:** returns unrelated same-named identifiers from other scopes.
+2. **Failing to resolve aliases/imports:** misses usages referenced through namespaces or aliases.
+3. **Using line numbers as symbol identity:** breaks the index whenever lines are inserted or deleted.
+4. **Omitting document versions:** returns stale ranges after edits.
+5. **Not distinguishing declarations from usages:** confuses users reading results.
+6. **Ignoring shadowing:** mixes local symbols with outer symbols.
+7. **Conflating Find References with Rename:** browsing usages accidentally modifies files.
+8. **Hiding partial indexing:** empty lists mislead users into thinking symbols are unused.
+9. **Omitting cancellation:** outdated queries keep burning CPU after the user keeps typing.
+10. **Skipping position encoding conversion:** highlights wrong spans when Unicode is present.
+11. **Unbounded cardinality and memory:** widely used symbols overwhelm result panels or servers.
+12. **Skipping access control:** leaks paths or snippets from restricted modules.
+13. **Indexing generated code without provenance:** users cannot trace matches back to source.
+14. **Missing dependency invalidation:** edits to imports or declarations leave stale reference indexes.
 
-## 21. Quy trình triển khai chức năng Find References
+## 21. Implementation Workflow for Find References
 
-Một quy trình triển khai có thể gồm:
+A practical workflow includes:
 
-1. **Xác định symbol kinds:** liệt kê biến, function, type, property, rule, state và domain entity cần hỗ trợ.
-2. **Định nghĩa semantics:** xác định declaration, definition, read, write, call, type reference và alias.
-3. **Xây symbol identity:** dùng stable ID gắn với declaration và scope.
-4. **Tích hợp semantic resolver:** resolve identifier và tạo reference edges.
-5. **Xây document index:** lưu reference locations theo document version.
-6. **Xây workspace index:** kết hợp module, import, dependency và file chưa mở.
-7. **Thiết kế query API:** position, scope, includeDeclaration và cancellation.
-8. **Tích hợp editor/LSP:** chuyển position và trả Location records.
-9. **Thiết kế result UI:** nhóm theo file, preview, highlight, progress và empty state.
-10. **Hỗ trợ incremental update:** re-index document và invalidation dependency.
-11. **Áp dụng access control:** lọc file và metadata theo quyền.
-12. **Kiểm thử:** scope, shadowing, cross-file, Unicode, versioning, cancellation và permission.
-13. **Đo hiệu năng:** latency truy vấn, thời gian indexing, memory và số result.
-14. **Theo dõi chất lượng index:** ghi nhận trạng thái indexing và lỗi resolve để người dùng hiểu độ đầy đủ của kết quả.
+1. **List symbol kinds:** enumerate variables, functions, types, properties, rules, states, and domain entities.
+2. **Define semantics:** specify declarations, definitions, reads, writes, calls, type references, and aliases.
+3. **Establish symbol identities:** assign stable IDs tied to declarations and scopes.
+4. **Integrate semantic resolver:** resolve identifiers and record reference edges.
+5. **Build per-document index:** store versioned reference locations.
+6. **Build workspace index:** integrate modules, imports, dependencies, and unopened files.
+7. **Design query API:** support position, scope, `includeDeclaration`, and cancellation.
+8. **Integrate editor/LSP:** map positions and return `Location` records.
+9. **Design result UI:** file grouping, previews, highlights, progress, and empty states.
+10. **Support incremental updates:** re-index edited documents and invalidate dependents.
+11. **Enforce access control:** filter files and metadata by user permissions.
+12. **Test:** scopes, shadowing, cross-file, Unicode, versioning, cancellation, and permissions.
+13. **Measure performance:** query latency, indexing time, memory, and result counts.
+14. **Monitor index health:** expose indexing progress and resolution failures so users know result completeness.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Find References trong DSL editor tìm các vị trí đang tham chiếu đến cùng một symbol đã được semantic analyzer resolve. Chức năng này khác text search vì nó hiểu declaration, scope, shadowing, import, alias và loại symbol. Kết quả có thể bao gồm declaration, read/write/call/type references tùy semantics và tùy chọn của editor.
+Find References in a DSL editor finds every location referencing the same semantically resolved symbol. It differs from plain text search by understanding declarations, scopes, shadowing, imports, aliases, and symbol kinds. Results can distinguish declarations as well as read, write, call, and type references according to language semantics and editor preferences.
 
-Một triển khai đáng tin cậy cần stable symbol identity, reference index theo document và symbol, workspace indexing, document versioning, incremental invalidation, source ranges chính xác và tích hợp protocol như LSP. UI phải phân biệt kết quả rỗng với kết quả partial hoặc symbol chưa resolve; hệ thống cũng cần cancellation, access control và giới hạn tài nguyên. Khi những phần này được phối hợp, người dùng có thể hiểu phạm vi sử dụng của một symbol và thay đổi DSL an toàn hơn.
-
+A reliable implementation requires stable symbol identities, document- and symbol-keyed reference indexes, workspace indexing, document versioning, incremental invalidation, accurate source ranges, and protocol integration such as LSP. The UI must separate genuinely empty results from partial indexing or unresolved symbols, while the backend enforces cancellation, access control, and resource limits. Combined cleanly, these pieces let users trace symbol impact accurately and evolve DSLs safely.

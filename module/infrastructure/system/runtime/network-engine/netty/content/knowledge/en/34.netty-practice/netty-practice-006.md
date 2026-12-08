@@ -1,65 +1,65 @@
-# Chuyển tác vụ chặn khỏi EventLoop và giữ thứ tự kết quả
+# Offloading Blocking Tasks from the EventLoop and Preserving Result Order
 
-## Mục tiêu
+## Objectives
 
-Trong một ứng dụng Netty, mỗi `Channel` được phục vụ bởi một `EventLoop`. EventLoop xử lý các sự kiện I/O và các callback của pipeline theo thứ tự trên một luồng. Thiết kế này giúp Netty phục vụ nhiều kết nối mà không cần một luồng riêng cho từng kết nối, nhưng cũng tạo ra một quy tắc quan trọng: **không để công việc chậm hoặc chặn chạy trên EventLoop**.
+In a Netty application, each `Channel` is served by an `EventLoop`. The EventLoop processes I/O events and pipeline callbacks sequentially on a single thread. This design lets Netty serve many connections without needing a dedicated thread per connection, but it also establishes an important rule: **do not run slow or blocking work on the EventLoop**.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Nhận biết những lời gọi có thể chặn EventLoop và giải thích hậu quả của chúng.
-- Chuyển công việc chặn sang một executor có số luồng và hàng đợi giới hạn.
-- Trả kết quả về đúng EventLoop để cập nhật trạng thái và ghi dữ liệu an toàn.
-- Giữ thứ tự phản hồi theo thứ tự yêu cầu dù các tác vụ hoàn thành không theo thứ tự.
-- Áp dụng backpressure khi số tác vụ đang xử lý tăng cao.
-- Xử lý tình huống executor từ chối tác vụ, client ngắt kết nối và dữ liệu có reference counting.
+- Identify calls that can block the EventLoop and explain their consequences.
+- Offload blocking work to an executor with bounded threads and a bounded queue.
+- Return results to the proper EventLoop to safely update state and write data.
+- Preserve response order matching request order even when tasks complete out of order.
+- Apply backpressure when the number of in-flight tasks grows high.
+- Handle executor task rejection, client disconnects, and reference-counted data.
 
-Ví dụ dùng các kiểu `Request`, `Response` bất biến và `BlockingService` của tầng ứng dụng. Các kiểu này đại diện cho DTO đã được giải mã, không phải `ByteBuf`.
+The examples use immutable application-layer `Request`, `Response` types, and `BlockingService`. These types represent decoded DTOs, not `ByteBuf`.
 
-## 1. Vì sao không được chặn EventLoop?
+## 1. Why Must You Not Block the EventLoop?
 
-Một EventLoop thường quản lý nhiều Channel. Trong một chu kỳ, nó có thể nhận dữ liệu từ socket, chạy decoder, gọi inbound handler, xử lý tác vụ đã được xếp lịch và ghi dữ liệu ra socket. Nếu một handler thực hiện thao tác chặn, EventLoop không thể tiếp tục phục vụ các Channel khác được giao cho nó trong khoảng thời gian đó.
+An EventLoop typically manages multiple Channels. In a single cycle, it may receive data from sockets, run decoders, invoke inbound handlers, execute scheduled tasks, and write data out to sockets. If a handler performs a blocking operation, the EventLoop cannot continue serving the other Channels assigned to it during that time.
 
-Những thao tác dễ gây chặn gồm:
+Operations prone to blocking include:
 
-- Truy vấn JDBC hoặc chờ lấy connection từ connection pool.
-- Đọc/ghi file đồng bộ.
-- Gọi HTTP hoặc RPC bằng client đồng bộ.
-- Chờ `Future.get()`, `CompletableFuture.join()`, `CountDownLatch.await()` hoặc `Thread.sleep()`.
-- Gọi thư viện cũ có thời gian xử lý không dự đoán được.
-- Thực hiện phép tính CPU nặng trong một callback I/O.
+- JDBC queries or waiting to acquire a connection from a connection pool.
+- Synchronous file reads/writes.
+- Calling HTTP or RPC using synchronous clients.
+- Waiting on `Future.get()`, `CompletableFuture.join()`, `CountDownLatch.await()`, or `Thread.sleep()`.
+- Calling legacy libraries with unpredictable execution times.
+- Performing heavy CPU computations inside an I/O callback.
 
-Giả sử một EventLoop đang phục vụ 80 kết nối. Một handler gọi dịch vụ lưu trữ đồng bộ và mất 300 ms. Trong 300 ms đó, EventLoop không thể xử lý kịp các sự kiện I/O khác thuộc các Channel của nó. Hàng đợi tác vụ tăng lên, độ trễ của các kết nối không liên quan cũng tăng, và một vài client có thể timeout dù bản thân request của chúng rất nhẹ.
+Suppose an EventLoop is serving 80 connections. One handler calls a synchronous storage service that takes 300 ms. During those 300 ms, the EventLoop cannot timely process other I/O events belonging to its Channels. Task queues grow, latency for unrelated connections rises, and several clients may time out even though their own requests are lightweight.
 
-Tăng số EventLoop không sửa được nguyên nhân. Nếu mỗi EventLoop đều có thể bị giữ lại bởi các lời gọi chặn, hệ thống chỉ chuyển vấn đề sang nhiều luồng hơn, tăng chuyển ngữ cảnh và áp lực lên database hoặc dịch vụ phụ thuộc.
+Increasing the number of EventLoops does not fix the root cause. If every EventLoop can be held up by blocking calls, the system merely shifts the problem onto more threads, increasing context switching and pressure on the database or downstream services.
 
-CPU-bound và blocking I/O cũng cần được phân biệt. Tác vụ CPU nặng không nhất thiết chờ I/O, nhưng nếu chạy lâu trên EventLoop thì vẫn chiếm luồng xử lý sự kiện. Có thể đưa cả hai loại công việc ra khỏi EventLoop, song nên dùng pool và giới hạn tài nguyên phù hợp với từng loại.
+CPU-bound work and blocking I/O must also be distinguished. Heavy CPU tasks do not necessarily wait on I/O, yet running long on the EventLoop still occupies the event-processing thread. Both types of work can be moved off the EventLoop, though appropriate pools and resource limits should be used for each.
 
-## 2. Luồng xử lý sau khi offload
+## 2. Processing Flow After Offloading
 
-Handler trên EventLoop nên làm những việc ngắn và có thời gian dự đoán được: kiểm tra trạng thái, lấy dữ liệu cần thiết, cấp số thứ tự, gửi tác vụ đi và tiếp nhận kết quả. Worker thực hiện phần chặn. Khi có kết quả, worker lên lịch một callback trên EventLoop của Channel để cập nhật trạng thái và ghi phản hồi.
+Handlers on the EventLoop should perform short, predictable tasks: check state, extract necessary data, assign a sequence number, dispatch the task, and receive the result. Workers perform the blocking portion. Once a result is ready, the worker schedules a callback on the Channel's EventLoop to update state and write the response.
 
 ```mermaid
 flowchart TD
-    A["Channel nhận Request"] --> B["EventLoop: giải mã, cấp sequence"]
-    B --> C["Đưa tác vụ vào worker pool có giới hạn"]
-    C --> D["Worker: gọi dịch vụ chặn"]
-    D --> E["Đưa Completion về Channel EventLoop"]
-    E --> F["Lưu Completion theo sequence"]
-    F --> G{"Có sequence kế tiếp?"}
-    G -- "Có" --> H["Ghi Response theo thứ tự"]
+    A["Channel receives Request"] --> B["EventLoop: decode, assign sequence"]
+    B --> C["Submit task to bounded worker pool"]
+    C --> D["Worker: call blocking service"]
+    D --> E["Post Completion back to Channel EventLoop"]
+    E --> F["Store Completion by sequence"]
+    F --> G{"Next sequence available?"}
+    G -- "Yes" --> H["Write Response in order"]
     H --> G
-    G -- "Chưa có" --> I["Chờ Completion còn thiếu"]
+    G -- "No" --> I["Wait for missing Completion"]
 ```
 
-Giả sử ba request có số thứ tự `0`, `1`, `2`. Worker xử lý song song và hoàn thành theo thứ tự `1`, `2`, `0`. Nếu ghi ngay khi worker xong, client nhận phản hồi theo thứ tự `1`, `2`, `0`. Nếu giao thức yêu cầu phản hồi FIFO, EventLoop phải giữ kết quả `1` và `2` trong bộ đệm, chờ kết quả `0`, sau đó ghi lần lượt `0`, `1`, `2`.
+Suppose three requests have sequence numbers `0`, `1`, `2`. Workers process them concurrently and complete in order `1`, `2`, `0`. If written immediately as each worker finishes, the client receives responses in order `1`, `2`, `0`. If the protocol requires FIFO responses, the EventLoop must buffer results `1` and `2`, wait for result `0`, and then write `0`, `1`, `2` in sequence.
 
-TCP bảo toàn thứ tự byte trên một kết nối. Tuy nhiên, TCP không tự bảo đảm thứ tự hoàn thành của các tác vụ ứng dụng. Khi ứng dụng chạy nhiều tác vụ đồng thời, chính tầng ứng dụng phải quyết định thứ tự phản hồi.
+TCP preserves byte order on a connection. However, TCP does not automatically guarantee completion order of application tasks. When an application runs multiple tasks concurrently, the application layer itself must enforce response ordering.
 
-## 3. Chọn cách offload phù hợp
+## 3. Choosing the Right Offloading Approach
 
-### 3.1. Dùng DefaultEventExecutorGroup cho handler đồng bộ
+### 3.1. Using DefaultEventExecutorGroup for Synchronous Handlers
 
-Nếu toàn bộ callback của một handler có thể chạy tuần tự và mỗi callback chỉ thực hiện một thao tác chặn rồi trả về, có thể gắn handler vào `DefaultEventExecutorGroup`:
+If all callbacks of a handler can run sequentially and each callback merely performs one blocking operation and returns, you can attach the handler to a `DefaultEventExecutorGroup`:
 
 ```java
 DefaultEventExecutorGroup blockingGroup =
@@ -69,17 +69,17 @@ pipeline.addLast(blockingGroup, "legacyHandler",
         new LegacyBlockingHandler());
 ```
 
-Netty chạy handler đó trên một `EventExecutor` thuộc group thay vì Channel EventLoop. Với cùng một handler context của một Channel, các sự kiện được xử lý tuần tự trên executor đã gắn với context đó. Cách này đơn giản và có thể giữ thứ tự gọi handler.
+Netty runs that handler on an `EventExecutor` from the group instead of the Channel EventLoop. For the same handler context of a Channel, events are processed sequentially on the executor bound to that context. This approach is simple and preserves handler invocation order.
 
-Đổi lại, một callback chặn vẫn chiếm worker thread trong suốt thời gian chờ. Những Channel được phân công cho cùng worker có thể phải chờ nhau. Cách này không tự giải quyết thứ tự hoàn thành nếu handler nhanh chóng gửi nhiều tác vụ bất đồng bộ sang một pool khác rồi nhận callback theo thứ tự ngẫu nhiên.
+In return, a blocking callback still occupies a worker thread for the duration of the wait. Channels assigned to the same worker may have to wait behind one another. This approach does not automatically solve completion ordering if the handler quickly dispatches multiple asynchronous tasks to another pool and receives callbacks in arbitrary order.
 
-### 3.2. Dùng worker pool riêng khi cần xử lý song song
+### 3.2. Using a Dedicated Worker Pool for Concurrent Processing
 
-Khi muốn nhiều request của cùng một Channel được xử lý đồng thời, hãy giữ handler điều phối trên Channel EventLoop và gửi phần công việc chặn sang một executor riêng. Khi worker hoàn thành, đưa kết quả về EventLoop bằng `channel.eventLoop().execute(...)`.
+When you want multiple requests from the same Channel to be processed concurrently, keep the coordination handler on the Channel EventLoop and dispatch the blocking work to a separate executor. When a worker finishes, post the result back to the EventLoop using `channel.eventLoop().execute(...)`.
 
-Executor dùng chung cho các Channel, có số worker cố định hoặc giới hạn rõ ràng và hàng đợi hữu hạn. Không tạo một pool riêng cho từng Channel: số luồng sẽ tăng theo số kết nối và khó kiểm soát.
+The executor is shared across Channels, with a fixed or clearly bounded worker count and a bounded queue. Do not create a separate pool per Channel: thread counts would grow with connection counts and become hard to control.
 
-Ví dụ tạo pool:
+Example pool creation:
 
 ```java
 int workerCount = 8;
@@ -96,7 +96,7 @@ ThreadPoolExecutor blockingWorkers = new ThreadPoolExecutor(
 );
 ```
 
-Trong `ChannelInitializer`, đặt handler sau decoder và encoder:
+In `ChannelInitializer`, place the handler after the decoder and encoder:
 
 ```java
 pipeline.addLast("frameDecoder", decoder);
@@ -105,25 +105,25 @@ pipeline.addLast("orderedOffload",
         new OrderedOffloadHandler(blockingWorkers, service, 32));
 ```
 
-Tạo một `OrderedOffloadHandler` cho mỗi Channel. Các trường sequence và reorder buffer thuộc về một kết nối, vì vậy handler này không được đánh dấu `@Sharable` hoặc dùng chung một instance cho nhiều pipeline. Executor `blockingWorkers` thì được chia sẻ ở cấp server.
+Create an `OrderedOffloadHandler` per Channel. The sequence fields and reorder buffer belong to one connection, so this handler must not be annotated `@Sharable` or shared across multiple pipelines. The `blockingWorkers` executor is shared at the server level.
 
-`ArrayBlockingQueue` giới hạn số tác vụ đang chờ. Khi cả worker lẫn hàng đợi đều đầy, `AbortPolicy` ném `RejectedExecutionException` để ứng dụng xử lý tình trạng quá tải. Tránh `CallerRunsPolicy` cho pool này: khi pool đầy, policy đó có thể chạy tác vụ chặn ngay trên luồng gọi `execute()`, tức là EventLoop đang gửi request.
+`ArrayBlockingQueue` bounds the number of queued tasks. When both workers and queue are full, `AbortPolicy` throws `RejectedExecutionException` so the application can handle overload. Avoid `CallerRunsPolicy` for this pool: when the pool is full, that policy can run the blocking task directly on the thread calling `execute()`, which is the EventLoop dispatching the request.
 
-Kích thước pool cần dựa trên thời gian chờ, thông lượng, giới hạn connection pool và năng lực của dịch vụ phụ thuộc. Tăng worker không làm database xử lý nhanh hơn nếu database chỉ cho phép một số lượng connection nhỏ.
+Pool sizing should be based on wait time, throughput, connection pool limits, and downstream service capacity. Adding workers will not make a database faster if the database only permits a small number of connections.
 
-## 4. Giữ thứ tự phản hồi bằng sequence và reorder buffer
+## 4. Preserving Response Order with Sequences and a Reorder Buffer
 
-Ta cần ba thành phần cho mỗi Channel:
+We need three pieces of state per Channel:
 
-1. `nextSubmitted`: sequence tiếp theo sẽ cấp cho request mới.
-2. `nextToWrite`: sequence tiếp theo được phép ghi ra Channel.
-3. `ready`: map chứa các kết quả đã hoàn thành nhưng có thể đang phải chờ kết quả trước đó.
+1. `nextSubmitted`: next sequence number to assign to a new request.
+2. `nextToWrite`: next sequence number permitted to be written to the Channel.
+3. `ready`: map holding completed results that may be waiting on earlier results.
 
-Các biến này chỉ được truy cập trên Channel EventLoop. EventLoop cấp sequence khi nhận request; worker không tự cấp số. Khi worker xong, nó gửi `Completion` về EventLoop. EventLoop đưa kết quả vào `ready`, sau đó lấy liên tiếp từ `nextToWrite` trở đi cho đến khi gặp một sequence chưa có kết quả.
+These variables are accessed exclusively on the Channel EventLoop. The EventLoop assigns sequences when receiving requests; workers do not assign numbers themselves. When a worker finishes, it posts a `Completion` back to the EventLoop. The EventLoop stores the result in `ready`, then drains consecutively starting from `nextToWrite` until encountering a sequence that has not yet completed.
 
-### 4.1. Handler minh họa
+### 4.1. Illustrative Handler
 
-Đoạn mã sau minh họa phần điều phối. `Request` phải là DTO bất biến, `Response` là kiểu phản hồi của ứng dụng và `BlockingService.process()` thực hiện thao tác có thể chặn. Handler được thêm vào pipeline theo cách thông thường, không gắn nó vào `DefaultEventExecutorGroup`, để phần trạng thái và callback của handler luôn chạy trên Channel EventLoop.
+The following snippet illustrates the coordination logic. `Request` must be an immutable DTO, `Response` is the application's reply type, and `BlockingService.process()` performs the potentially blocking work. The handler is added to the pipeline normally, without attaching it to `DefaultEventExecutorGroup`, so all handler state and callbacks always run on the Channel EventLoop.
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -145,7 +145,7 @@ public final class OrderedOffloadHandler
     private final BlockingService service;
     private final int maxInFlight;
 
-    // Chỉ đọc/ghi các trường dưới đây trên Channel EventLoop.
+    // Read/write these fields only on the Channel EventLoop.
     private final NavigableMap<Long, Completion> ready = new TreeMap<>();
     private long nextSubmitted;
     private long nextToWrite;
@@ -169,8 +169,8 @@ public final class OrderedOffloadHandler
             ChannelHandlerContext ctx,
             Request request) {
 
-        // Bảo vệ giới hạn cứng nếu một frame đã được đọc trong cùng
-        // chu kỳ trước khi autoRead=false có hiệu lực.
+        // Enforce hard limit if another frame was already read in the same
+        // cycle before autoRead=false took effect.
         if (inFlight >= maxInFlight) {
             ctx.close();
             return;
@@ -195,17 +195,17 @@ public final class OrderedOffloadHandler
                     result = Completion.failure(requestId, cause);
                 }
 
-                // Worker không ghi Channel trực tiếp và không sửa ready.
+                // Worker does not write to Channel directly and does not mutate ready.
                 try {
                     ctx.channel().eventLoop().execute(
                             () -> writeCompletedInOrder(ctx, sequence, result));
                 } catch (RejectedExecutionException shuttingDown) {
-                    // EventLoop đã dừng; không còn nơi an toàn để ghi kết quả.
+                    // EventLoop has stopped; no safe place left to write the result.
                 }
             });
         } catch (RejectedExecutionException overloaded) {
-            // execute() bị từ chối trên EventLoop: vẫn hoàn tất sequence này
-            // để không tạo khoảng trống làm kẹt các response phía sau.
+            // execute() rejected on the EventLoop: still complete this sequence
+            // so no gap stalls subsequent responses.
             writeCompletedInOrder(
                     ctx, sequence, Completion.failure(requestId, overloaded));
         }
@@ -216,7 +216,7 @@ public final class OrderedOffloadHandler
             long sequence,
             Completion completion) {
 
-        // Phương thức này chỉ được gọi trên Channel EventLoop.
+        // This method must only be called on the Channel EventLoop.
         if (!ctx.channel().isActive()) {
             return;
         }
@@ -289,65 +289,65 @@ public final class OrderedOffloadHandler
 }
 ```
 
-`Response.error(...)` là factory của tầng ứng dụng để tạo phản hồi lỗi an toàn. Hãy ghi log `Completion.failure` ở phía server với request ID và thông tin chẩn đoán phù hợp; không gửi thông tin exception, câu SQL hoặc chi tiết nội bộ cho client.
+`Response.error(...)` is an application-layer factory for creating safe error responses. Log `Completion.failure` on the server side with the request ID and appropriate diagnostics; do not send exception details, SQL statements, or internal details to the client.
 
-### 4.2. Vì sao đoạn mã giữ được thứ tự?
+### 4.2. Why Does This Code Preserve Order?
 
-Giả sử EventLoop cấp `0`, `1`, `2`. Worker hoàn thành `1` trước, nên map có `{1}`. `nextToWrite` vẫn bằng `0`, do đó chưa ghi gì. Khi `2` hoàn thành, map có `{1, 2}` và vẫn chưa ghi gì. Khi `0` hoàn thành, EventLoop lấy được `0`, sau đó tiếp tục lấy `1` và `2` trong cùng vòng lặp. Các lệnh `ctx.write()` đều được gọi trên EventLoop theo thứ tự đó.
+Suppose the EventLoop assigns `0`, `1`, `2`. A worker finishes `1` first, so the map holds `{1}`. `nextToWrite` is still `0`, so nothing is written yet. When `2` finishes, the map holds `{1, 2}` and still nothing is written. When `0` finishes, the EventLoop retrieves `0`, then continues retrieving `1` and `2` in the same loop. All `ctx.write()` calls are invoked on the EventLoop in that exact order.
 
-Điểm quan trọng là **thứ tự được khôi phục tại nơi ghi**, không phải bằng cách ép worker hoàn thành tuần tự. Worker vẫn có thể xử lý song song.
+The key point is that **order is restored at the write point**, not by forcing workers to finish sequentially. Workers can still process concurrently.
 
-`inFlight` giảm khi một response được lấy ra theo thứ tự để ghi, không giảm ngay khi worker hoàn thành. Nhờ vậy, các kết quả đã xong nhưng đang chờ sequence trước vẫn chiếm hạn mức. Nếu giảm bộ đếm ngay khi worker xong, một request chậm ở đầu hàng có thể khiến map `ready` tích lũy rất nhiều kết quả phía sau.
+`inFlight` decreases when a response is drained in order for writing, not immediately when a worker finishes. Consequently, finished results waiting on an earlier sequence still count toward the quota. If the counter were decremented as soon as a worker finished, a slow request at the head of the line could allow the `ready` map to accumulate huge numbers of trailing results.
 
-### 4.3. Phạm vi bảo đảm thứ tự
+### 4.3. Scope of Ordering Guarantees
 
-Sequence trong ví dụ thuộc về một Channel, vì thứ tự request được xác định theo luồng request của kết nối đó. Không dùng một bộ đếm toàn cục để buộc các Channel độc lập chờ nhau.
+The sequence in this example is scoped to one Channel, because request order is defined along that connection's request stream. Do not use a global counter to force independent Channels to wait on one another.
 
-Chỉ cần reorder response khi giao thức yêu cầu phản hồi FIFO. Nếu giao thức có request ID và cho phép phản hồi out-of-order, server có thể ghi response ngay khi sẵn sàng; client dùng request ID để ghép response với request tương ứng. Khi đó không cần giữ các response phía sau chỉ vì một request trước đó chậm.
+Reordering responses is only necessary when the protocol requires FIFO responses. If the protocol uses request IDs and permits out-of-order responses, the server can write a response as soon as it is ready; the client uses the request ID to match the response to its corresponding request. In that case, there is no need to hold back later responses just because an earlier request is slow.
 
-Reorder buffer tạo ra head-of-line blocking ở tầng ứng dụng: một request chậm có thể giữ lại các response đã hoàn thành phía sau nó. Đây là chi phí cần chấp nhận khi giao thức yêu cầu FIFO. Hạn mức in-flight, timeout và giới hạn thời gian xử lý giúp kiểm soát chi phí này.
+A reorder buffer introduces head-of-line blocking at the application layer: one slow request can hold back completed responses behind it. This is a cost that must be accepted when the protocol mandates FIFO. In-flight limits, timeouts, and processing time bounds help keep this cost under control.
 
-## 5. Backpressure và giới hạn tài nguyên
+## 5. Backpressure and Resource Limits
 
-Offload không giới hạn số tác vụ chỉ chuyển điểm nghẽn từ EventLoop sang worker pool. Nếu request đến nhanh hơn tốc độ xử lý, hàng đợi sẽ tăng, bộ nhớ bị chiếm dụng và độ trễ tăng theo.
+Offloading without bounding task counts merely moves the bottleneck from the EventLoop to the worker pool. If requests arrive faster than processing speed, queues grow, memory gets consumed, and latency rises.
 
-Trong ví dụ, `maxInFlight` giới hạn số request của một Channel đang chờ được ghi theo thứ tự. Khi đạt ngưỡng, handler tắt `autoRead`; khi số lượng giảm xuống dưới ngưỡng, handler bật lại. Việc tắt đọc giúp giảm tốc độ nhận dữ liệu từ socket và để TCP receive window tham gia điều tiết luồng.
+In the example, `maxInFlight` bounds the number of a Channel's requests waiting to be written in order. When the threshold is reached, the handler disables `autoRead`; when the count drops below the threshold, the handler re-enables it. Pausing reads slows data intake from the socket and lets the TCP receive window participate in flow control.
 
-Có ba lớp giới hạn nên được xem xét cùng nhau:
+Three layers of limits should be considered together:
 
-| Lớp | Giới hạn | Mục đích |
+| Layer | Limit | Purpose |
 |---|---|---|
-| Mỗi Channel | `maxInFlight` | Không để một client chiếm quá nhiều tác vụ hoặc kết quả đang chờ |
-| Toàn server | Số worker và queue capacity | Giới hạn tổng tài nguyên xử lý và bộ nhớ chờ |
-| Dịch vụ phụ thuộc | Connection pool, quota, timeout | Không gửi nhiều công việc hơn năng lực database hoặc dịch vụ bên ngoài |
+| Per Channel | `maxInFlight` | Prevent one client from occupying too many pending tasks or results |
+| Whole server | Worker count and queue capacity | Bound total processing resources and queued memory |
+| Dependent services | Connection pool, quota, timeout | Avoid sending more work than database or external service capacity |
 
-Một số điểm cần chú ý khi đưa backpressure vào hệ thống thật:
+Key considerations when introducing backpressure into a real system:
 
-- `autoRead` là cấu hình của Channel. Nếu nhiều handler cùng bật/tắt nó, chúng có thể ghi đè quyết định của nhau. Nên có một nơi sở hữu chính sách đọc hoặc một cơ chế phối hợp chung.
-- Trong một chu kỳ đọc, Netty có thể đã giải mã thêm frame trước khi thay đổi `autoRead` ngăn được lần đọc kế tiếp. Ví dụ đóng Channel nếu frame vượt hạn mức cứng. Ứng dụng có thể chọn chính sách khác, nhưng phải giữ giới hạn cho hàng đợi chờ và vẫn bảo toàn sequence.
-- Queue của worker phải hữu hạn. Queue vô hạn che giấu tình trạng quá tải và làm độ trễ tăng mà không có điểm dừng rõ ràng.
-- Khi executor từ chối tác vụ, phải hoàn tất sequence tương ứng bằng một kết quả lỗi có thể ghi theo đúng thứ tự, hoặc chủ động đóng Channel. Bỏ mất sequence mà không có chính sách thay thế sẽ làm `nextToWrite` chờ mãi.
-- Timeout ở tầng ứng dụng nên giới hạn cả thời gian chờ worker lẫn thời gian gọi dịch vụ phụ thuộc. Việc client ngắt kết nối không tự động hủy một lời gọi JDBC hoặc HTTP đang chạy.
+- `autoRead` is a Channel setting. If multiple handlers toggle it independently, they can overwrite each other's decisions. Establish a single owner for read policy or a shared coordination mechanism.
+- Within a single read cycle, Netty may have already decoded extra frames before changing `autoRead` prevents the next read. The example closes the Channel if frames exceed a hard limit. An application can choose another policy, but must keep waiting queues bounded and still preserve sequences.
+- Worker queues must be bounded. Unbounded queues hide overload and let latency grow without a clear stopping point.
+- When the executor rejects a task, you must complete the corresponding sequence with an error result that can be written in order, or proactively close the Channel. Dropping a sequence without a fallback leaves `nextToWrite` waiting forever.
+- Application-layer timeouts should bound both worker wait time and downstream service call time. A client disconnecting does not automatically cancel an in-progress JDBC or HTTP call.
 
-Ví dụ trên dùng `AbortPolicy`, nên khi pool đầy, handler tạo completion lỗi cho sequence vừa cấp. Nếu hệ thống cần trả mã lỗi quá tải riêng, hãy ánh xạ `RejectedExecutionException` thành mã như `OVERLOADED` thay vì `INTERNAL_ERROR`.
+The example uses `AbortPolicy`, so when the pool is full, the handler creates an error completion for the newly assigned sequence. If the system needs a specific overload error code, map `RejectedExecutionException` to a code such as `OVERLOADED` instead of `INTERNAL_ERROR`.
 
-## 6. Quyền sở hữu ByteBuf khi chuyển sang worker
+## 6. ByteBuf Ownership When Passing to Workers
 
-`SimpleChannelInboundHandler` thường tự giải phóng message có reference counting sau khi `channelRead0()` kết thúc. Vì thế không được giữ một `ByteBuf` hoặc `ByteBufHolder` trong lambda của worker rồi truy cập sau khi handler đã trả về.
+`SimpleChannelInboundHandler` normally releases reference-counted messages automatically after `channelRead0()` finishes. Therefore, do not capture a `ByteBuf` or `ByteBufHolder` inside a worker lambda and access it after the handler has returned.
 
-Cách an toàn thường là giải mã và sao chép dữ liệu cần thiết thành DTO bất biến trước khi submit:
+The safe approach is usually decoding and copying required data into an immutable DTO before submitting:
 
 ```java
 protected void channelRead0(
         ChannelHandlerContext ctx,
         Request request) {
-    // Request là DTO bất biến, không chứa ByteBuf hay buffer có vòng đời
-    // phụ thuộc vào inbound message.
+    // Request is an immutable DTO without any ByteBuf or buffer whose lifecycle
+    // depends on the inbound message.
     workers.execute(() -> service.process(request));
 }
 ```
 
-Nếu bắt buộc chuyển một buffer sang worker, phải xác định rõ ai giữ quyền sở hữu và ai giải phóng. Ví dụ, `retain()` trước khi rời handler và `release()` trong `finally` của worker:
+If passing a buffer to a worker is unavoidable, clearly define who holds ownership and who releases it. For example, `retain()` before leaving the handler and `release()` in the worker's `finally`:
 
 ```java
 ByteBuf retained = message.content().retain();
@@ -361,21 +361,21 @@ try {
     });
 } catch (RejectedExecutionException rejected) {
     retained.release();
-    // Hoàn tất sequence hoặc xử lý quá tải trên EventLoop.
+    // Complete the sequence or handle overload on the EventLoop.
 }
 ```
 
-Đoạn mã này chỉ đúng khi quyền sở hữu được chuyển duy nhất cho worker sau `retain()`. Không giải phóng buffer ở cả handler lẫn worker sau khi đã chuyển quyền, và không truy cập buffer sau lần `release()` cuối cùng. Với dữ liệu nhỏ, DTO bất biến thường đơn giản và dễ kiểm tra hơn.
+This code is only valid when ownership transfers exclusively to the worker after `retain()`. Do not release the buffer in both the handler and the worker once ownership has transferred, and do not access the buffer after the final `release()`. For small payloads, immutable DTOs are usually simpler and easier to verify.
 
-## 7. Xử lý vòng đời và lỗi
+## 7. Lifecycle and Error Handling
 
-Offload tạo ra khoảng thời gian mà Channel có thể đóng trước khi worker hoàn thành. Callback được gửi về EventLoop cần kiểm tra Channel còn active trước khi ghi. `channelInactive()` xóa reorder buffer để không giữ các response không còn nơi nhận.
+Offloading creates a window during which the Channel may close before the worker finishes. Callbacks posted back to the EventLoop must check whether the Channel is still active before writing. `channelInactive()` clears the reorder buffer to avoid holding responses with no recipient left.
 
-Việc đóng Channel không nhất thiết dừng công việc đang chạy. Nếu thao tác phụ thuộc hỗ trợ hủy, có thể lưu `Future` hoặc cancellation token theo request và yêu cầu hủy khi Channel đóng. Với JDBC hoặc HTTP client, cần cấu hình timeout ở chính client hoặc driver; gọi `Future.cancel(true)` không bảo đảm mọi thư viện sẽ dừng ngay.
+Closing the Channel does not necessarily stop in-progress work. If the downstream operation supports cancellation, you can store a `Future` or cancellation token per request and request cancellation on Channel close. For JDBC or HTTP clients, configure timeouts on the client or driver itself; calling `Future.cancel(true)` does not guarantee every library stops immediately.
 
-Khi shutdown server, dừng nhận request mới, đóng hoặc drain các Channel theo chính sách của ứng dụng, rồi shutdown worker pool từ luồng quản lý vòng đời. Không gọi `awaitTermination()` trên EventLoop vì thao tác chờ đó lại chặn EventLoop.
+During server shutdown, stop accepting new requests, close or drain Channels per application policy, and then shut down the worker pool from a lifecycle management thread. Do not call `awaitTermination()` on an EventLoop because waiting blocks the EventLoop.
 
-Ví dụ, phần chờ kết thúc pool phải chạy trên luồng quản lý shutdown của ứng dụng:
+For example, waiting for pool termination must run on the application's shutdown management thread:
 
 ```java
 blockingWorkers.shutdown();
@@ -384,68 +384,68 @@ if (!blockingWorkers.awaitTermination(10, TimeUnit.SECONDS)) {
 }
 ```
 
-Mỗi đường đi sau khi cấp sequence phải có kết thúc xác định:
+Every path after assigning a sequence must have a deterministic outcome:
 
-- Worker thành công: gửi completion thành công về EventLoop.
-- Worker ném exception nghiệp vụ hoặc kỹ thuật: gửi completion lỗi.
-- Executor từ chối: tạo completion lỗi ngay trên EventLoop.
-- Channel đóng: bỏ kết quả không còn nơi nhận và giải phóng tài nguyên đã giữ.
-- EventLoop đã shutdown: không thể ghi completion; ghi nhận tình trạng này trong log/metric nếu cần chẩn đoán.
+- Worker succeeds: post a success completion to the EventLoop.
+- Worker throws a business or technical exception: post a failure completion.
+- Executor rejects: create a failure completion directly on the EventLoop.
+- Channel closes: discard results with no recipient and release held resources.
+- EventLoop has shut down: cannot write completion; record this condition in logs/metrics if needed for diagnostics.
 
-Không nên chuyển mọi `Throwable` thành response lỗi thông thường. Các lỗi nghiêm trọng của JVM cần được xử lý theo chính sách dừng hoặc phục hồi của tiến trình. Với lỗi ứng dụng thông thường, hãy bảo đảm mỗi sequence đã cấp được hoàn tất hoặc Channel được đóng rõ ràng.
+Do not convert every `Throwable` into a standard error response. Severe JVM errors should be handled according to the process's shutdown or recovery policy. For normal application errors, ensure every assigned sequence completes or the Channel is explicitly closed.
 
-## 8. Kiểm thử với EmbeddedChannel
+## 8. Testing with EmbeddedChannel
 
-Mục tiêu quan trọng nhất của bài kiểm thử là chứng minh kết quả được ghi đúng thứ tự khi worker hoàn thành sai thứ tự. Có thể dùng một executor điều khiển thủ công trong test để quyết định thời điểm chạy từng tác vụ:
+The primary goal of testing is proving results are written in order when workers finish out of order. A manually controlled executor can be used in tests to decide when each task runs:
 
-1. Tạo `EmbeddedChannel` với encoder và `OrderedOffloadHandler`.
-2. Gửi ba request có ID lần lượt `A`, `B`, `C`.
-3. Xác nhận ba tác vụ được submit và EventLoop không phải chờ worker chạy.
-4. Chạy tác vụ `B`, sau đó `C`; kiểm tra outbound chưa có response nếu `A` vẫn chưa hoàn thành.
-5. Chạy tác vụ `A`, gọi các tác vụ pending của EmbeddedChannel và kiểm tra outbound lần lượt là `A`, `B`, `C`.
-6. Lặp lại với một tác vụ bị lỗi và một lần executor từ chối; xác nhận sequence không bị kẹt.
+1. Create an `EmbeddedChannel` with the encoder and `OrderedOffloadHandler`.
+2. Send three requests with IDs `A`, `B`, `C` respectively.
+3. Verify three tasks were submitted and the EventLoop did not wait for workers to run.
+4. Run task `B`, then `C`; verify outbound has no responses while `A` is still incomplete.
+5. Run task `A`, execute pending tasks on EmbeddedChannel, and verify outbound yields `A`, `B`, `C` in order.
+6. Repeat with one failing task and one executor rejection; verify the sequence does not stall.
 
-Các tình huống nên có trong bộ kiểm thử:
+Scenarios to include in the test suite:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Worker hoàn thành theo thứ tự ngược | Response vẫn được ghi theo sequence |
-| Request đầu tiên xử lý rất lâu | Kết quả sau được giữ trong giới hạn in-flight |
-| Worker ném exception | Có response lỗi đúng vị trí trong chuỗi |
-| Executor từ chối task | Không tạo khoảng trống sequence |
-| Đạt `maxInFlight` | Tạm dừng đọc; tiếp tục đọc khi đã giảm tải |
-| Channel đóng trước khi worker xong | Không ghi response vào Channel đã đóng |
-| Buffer được chuyển sang worker | Không truy cập sau release và không rò rỉ reference |
-| Nhiều Channel cùng hoạt động | Sequence của Channel này không ảnh hưởng Channel khác |
+| Workers complete in reverse order | Responses are still written in sequence order |
+| First request takes very long | Subsequent results are bounded within the in-flight limit |
+| Worker throws exception | Error response appears in the right spot in the sequence |
+| Executor rejects task | No sequence gap is introduced |
+| Reaching `maxInFlight` | Reads pause; reads resume once load drops |
+| Channel closes before worker finishes | No response is written to the closed Channel |
+| Buffer passed to worker | No use-after-release and no reference leak |
+| Multiple active Channels | One Channel's sequences do not affect another Channel |
 
-`EmbeddedChannel` phù hợp để kiểm tra logic handler và thứ tự callback. Nó không mô phỏng đầy đủ socket TCP, áp lực mạng hoặc hành vi backpressure ngoài hệ điều hành; các đặc tính đó cần được kiểm tra thêm bằng integration test.
+`EmbeddedChannel` is well suited for testing handler logic and callback ordering. It does not fully simulate TCP sockets, network pressure, or OS-level backpressure behavior; those properties require additional integration tests.
 
-## 9. Những lỗi triển khai thường gặp
+## 9. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gọi `Future.get()` hoặc `join()` trên EventLoop | Chặn xử lý I/O | Đăng ký callback và đưa kết quả về EventLoop |
-| Worker gọi `writeAndFlush()` trực tiếp từ nhiều luồng | Thứ tự ghi phụ thuộc thời điểm các luồng tranh quyền gửi | Đưa completion về EventLoop và ghi tại một điểm điều phối |
-| Dùng pool có queue vô hạn | Bộ nhớ và độ trễ tăng khi quá tải | Dùng queue hữu hạn, hạn mức in-flight và chính sách từ chối |
-| Dùng `CallerRunsPolicy` cho tác vụ chặn | Tác vụ có thể chạy ngay trên EventLoop | Dùng `AbortPolicy` hoặc chính sách từ chối không chạy trên caller |
-| Chỉ sắp xếp response sau khi ghi | Client đã nhận dữ liệu sai thứ tự | Sắp xếp completion trước khi gọi `write()` |
-| Giảm `inFlight` ngay khi worker xong | Kết quả chờ sequence trước không được tính vào hạn mức | Giảm khi lấy kết quả theo thứ tự để ghi |
-| Giữ `ByteBuf` sau khi inbound handler trả về | Có thể gặp `IllegalReferenceCountException` hoặc đọc dữ liệu không hợp lệ | Sao chép sang DTO hoặc retain/release đúng vòng đời |
-| Bật `autoRead` từ nhiều handler độc lập | Một handler có thể phá trạng thái backpressure của handler khác | Tập trung quyền điều khiển đọc tại một nơi |
+| Calling `Future.get()` or `join()` on the EventLoop | Blocks I/O processing | Register callbacks and post results back to the EventLoop |
+| Workers calling `writeAndFlush()` directly from multiple threads | Write order depends on thread scheduling races | Post completions to the EventLoop and write at one coordinator |
+| Using a pool with an unbounded queue | Memory and latency grow under overload | Use a bounded queue, in-flight limits, and rejection policies |
+| Using `CallerRunsPolicy` for blocking tasks | Tasks may run directly on the EventLoop | Use `AbortPolicy` or a rejection policy that does not run on the caller |
+| Ordering responses only after writing | Client already received out-of-order data | Order completions before calling `write()` |
+| Decrementing `inFlight` as soon as worker finishes | Results waiting on earlier sequences are excluded from the quota | Decrement when draining results in order for writing |
+| Keeping `ByteBuf` after inbound handler returns | Risk of `IllegalReferenceCountException` or reading invalid data | Copy to a DTO or retain/release along the lifecycle |
+| Enabling `autoRead` from multiple independent handlers | One handler can break another handler's backpressure state | Centralize read control in one place |
 
-## 10. Checklist áp dụng
+## 10. Adoption Checklist
 
-Trước khi đưa handler offload vào production, hãy kiểm tra:
+Before deploying an offload handler to production, verify:
 
-- Handler điều phối và mọi thao tác với trạng thái sequence đều chạy trên Channel EventLoop.
-- Worker pool có giới hạn số luồng, hàng đợi và chính sách từ chối rõ ràng.
-- Không dùng `CallerRunsPolicy` cho tác vụ có thể chặn.
-- Request gửi sang worker là DTO bất biến hoặc có quy tắc retain/release cụ thể.
-- Mọi sequence đều có completion thành công, completion lỗi hoặc kết thúc bằng việc đóng Channel.
-- Reorder buffer và số request in-flight có giới hạn.
-- Chính sách FIFO phù hợp với giao thức; nếu dùng request ID và cho phép out-of-order thì không cần reorder không cần thiết.
-- Có timeout cho thao tác phụ thuộc và có chính sách khi client ngắt kết nối.
-- Có metric cho số tác vụ đang chạy, độ sâu queue, số lần bị từ chối, thời gian xử lý và thời gian chờ trong reorder buffer.
-- Có kiểm thử hoàn thành sai thứ tự, lỗi, quá tải, đóng Channel và nhiều Channel đồng thời.
+- The coordinator handler and all sequence state operations run on the Channel EventLoop.
+- The worker pool has bounded threads, a bounded queue, and an explicit rejection policy.
+- `CallerRunsPolicy` is not used for potentially blocking tasks.
+- Requests sent to workers are immutable DTOs or follow explicit retain/release rules.
+- Every sequence ends with a success completion, failure completion, or Channel closure.
+- The reorder buffer and in-flight request count are bounded.
+- FIFO policy fits the protocol; if request IDs are used and out-of-order is allowed, avoid unnecessary reordering.
+- Timeouts exist for downstream operations and a policy exists for client disconnects.
+- Metrics exist for active tasks, queue depth, rejection counts, processing duration, and reorder buffer wait time.
+- Tests cover out-of-order completion, errors, overload, Channel closure, and multiple concurrent Channels.
 
-Khi các điều kiện này được đáp ứng, EventLoop chỉ làm công việc điều phối ngắn, worker đảm nhận phần chặn, và tầng ghi phản hồi vẫn giữ đúng quy tắc thứ tự mà giao thức yêu cầu.
+When these conditions are met, the EventLoop performs only brief coordination, workers handle blocking work, and the response-writing layer preserves the exact ordering rules required by the protocol.

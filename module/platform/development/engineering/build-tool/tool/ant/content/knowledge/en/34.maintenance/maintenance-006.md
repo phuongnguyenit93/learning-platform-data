@@ -1,18 +1,18 @@
-# Kiểm thử hồi quy build bằng clean build, ca lỗi và kiểm tra sản phẩm trong Apache Ant
+# Build Regression Testing with Clean Builds, Failure Cases, and Artifact Verification in Apache Ant
 
-Trong quá trình **bảo trì** một dự án dùng **Apache Ant**, một thay đổi nhỏ ở `build.xml`, thư viện build, đường dẫn resource hoặc cách đóng gói có thể làm hỏng hành vi đã hoạt động trước đó. Build vẫn có thể in `BUILD SUCCESSFUL` nhưng JAR thiếu class, thiếu cấu hình, mang manifest sai, không chạy được, hoặc chứa file cũ từ lần biên dịch trước.
+During **maintenance** of a project using **Apache Ant**, a small edit to `build.xml`, build libraries, resource paths, or packaging rules can break previously working behavior. The build may still print `BUILD SUCCESSFUL` while the JAR is missing classes, missing configuration, carrying a wrong manifest, failing to launch, or containing stale files from an earlier compile.
 
-**Kiểm thử hồi quy build (build regression testing)** là việc chạy lại những tình huống đại diện để xác nhận các **hợp đồng của quá trình build** vẫn được giữ sau khi chỉnh sửa. Bài học này tập trung vào ba nhóm phép thử bổ sung cho nhau:
+**Build regression testing** means re-running representative scenarios to confirm that the **build's contracts** still hold after changes. This lesson focuses on three complementary test categories:
 
-1. **Clean build:** xây dựng từ trạng thái không có đầu ra cũ, bảo đảm mọi đầu vào cần thiết được khai báo và quy trình tự tạo đủ sản phẩm.
-2. **Ca lỗi (negative/failure cases):** cố ý đưa điều kiện không hợp lệ vào một môi trường thử nghiệm, chứng minh build **phải thất bại rõ ràng** và không phát hành kết quả không đạt.
-3. **Kiểm tra sản phẩm (artifact verification):** kiểm tra chính JAR/ZIP hoặc gói phân phối được tạo: sự tồn tại, cấu trúc, metadata, khả năng chạy và các điều kiện của bản phát hành.
+1. **Clean build:** building from a state with no prior outputs, verifying all required inputs are declared and the workflow regenerates the full product.
+2. **Failure cases (negative/failure cases):** intentionally supplying invalid conditions in a test environment, proving the build **fails explicitly** and does not publish invalid outputs.
+3. **Artifact verification:** inspecting the generated JAR/ZIP or distribution package itself—existence, structure, metadata, runnability, and release conditions.
 
-Ba phép thử giải quyết ba câu hỏi khác nhau: **có xây lại được không, có từ chối điều kiện sai không, và sản phẩm được tạo có đúng hợp đồng không?**
+These three test groups answer three distinct questions: **can it rebuild cleanly, does it reject invalid conditions, and does the produced artifact satisfy the contract?**
 
-## 1. Vì sao “Ant trả exit code 0” chưa đủ?
+## 1. Why Is "Ant Returned Exit Code 0" Not Enough?
 
-Xét một dự án Java trước đây có các file:
+Consider a Java project previously containing:
 
 ```text
 src/demo/App.java
@@ -21,53 +21,53 @@ resources/application.properties
 build.xml
 ```
 
-Nhà phát triển xóa `Unused.java`, sửa `build.xml` và chạy một target đóng JAR trên thư mục `build/classes` đã tồn tại. Nếu classfile `Unused.class` từ lần build cũ vẫn còn trong thư mục đầu ra, artifact mới có thể chứa class không còn thuộc mã nguồn.
+A developer deletes `Unused.java`, edits `build.xml`, and runs a JAR-packaging target over an existing `build/classes` directory. If `Unused.class` from an old build remains in the output folder, the new artifact may include a class that no longer belongs to the source code.
 
-Một ví dụ khác: task `<copy>` dùng cấu hình sai nên bỏ qua `resources/application.properties`; task `<jar>` vẫn chạy thành công; khi triển khai, ứng dụng mới phát hiện thiếu cấu hình. Vì vậy, **thành công của lệnh build là một tín hiệu cần nhưng chưa đủ**.
+Another example: a `<copy>` task has a misconfigured pattern and skips `resources/application.properties`; `<jar>` still succeeds; only at deployment does the app fail from missing configuration. Thus, **build command success is a necessary signal, not a sufficient one**.
 
-| Tình huống | Có thể vẫn thấy `BUILD SUCCESSFUL`? | Phép thử phát hiện |
-| --- | --- | --- |
-| Class cũ còn trong thư mục output | Có | Clean build + đối chiếu entry JAR |
-| Resource bị quên đóng gói | Có | Kiểm tra entry/resource bắt buộc |
-| `Main-Class` trong manifest trỏ đến class sai | Có, nếu chỉ chạy `jar` | Chạy thử JAR đã đóng gói |
-| Phiên bản hoặc metadata phát hành sai | Có | Đọc/kiểm tra manifest và metadata |
-| Công cụ ngoài trả exit code khác 0 nhưng Ant bỏ qua | Có khi thiếu `failonerror="true"` | Negative test và kiểm tra mã thoát |
-| Thiếu file bắt buộc nhưng target bị bỏ qua | Có nếu logic không chặn | Ca thiếu input, kỳ vọng exit khác 0 |
-| Bản release chứa file từ lần chạy trước | Có | Clean build trong workspace sạch |
-| File JAR có mặt nhưng rỗng/sai định dạng | Có trong pipeline kiểm tra sơ sài | Kiểm tra cấu trúc, kích thước và thực thi |
+| Situation | Might still show `BUILD SUCCESSFUL`? | Test that catches it |
+|---|---|---|
+| Stale `.class` remains in output dir | Yes | Clean build + JAR entry comparison |
+| Resource omitted from packaging | Yes | Required entry/resource check |
+| `Main-Class` in manifest points to wrong class | Yes, if only `jar` ran | Smoke-running the packaged JAR |
+| Wrong release version or metadata | Yes | Inspecting manifest and metadata |
+| External tool exits non-zero but Ant ignores it | Yes when `failonerror="true"` is missing | Negative test and exit-code check |
+| Required file missing and target skipped | Yes if logic does not fail | Missing-input case expecting non-zero exit |
+| Release includes files from previous run | Yes | Clean build in a fresh workspace |
+| JAR file exists but is empty/corrupt | Yes in superficial checks | Structure, size, and execution checks |
 
-**Hợp đồng build** cần được viết thành các điều kiện quan sát được: tên sản phẩm, nội dung cần có, đầu vào bắt buộc, mã thoát khi lỗi, cách xử lý output thất bại và kết quả chạy thử.
+**The build contract** should be written as observable conditions: artifact name, required contents, required inputs, failure exit codes, handling of failed outputs, and runtime smoke results.
 
-## 2. Định nghĩa baseline trước khi sửa build
+## 2. Defining a Baseline Before Editing the Build
 
-Trước khi bảo trì, nên mô tả hành vi dự kiến của build ở một revision ổn định. Đây là **baseline hành vi**, không nhất thiết chỉ là một file checksum.
+Before maintenance, document the expected build behavior on a known stable revision. This is a **behavioral baseline**, not necessarily just a checksum file.
 
-Ví dụ hợp đồng cho một dự án Java nhỏ:
+Example contract for a small Java project:
 
-| Mã | Đầu vào / thao tác | Kết quả phải có |
-| --- | --- | --- |
-| B01 | Chạy `ant release` từ checkout sạch | Process exit `0`; tạo `dist/demo.jar` |
-| B02 | Đọc JAR vừa tạo | Có `demo/Main.class` và `META-INF/MANIFEST.MF` |
-| B03 | Đọc manifest | `Main-Class: demo.Main`, `Implementation-Version: 1.0.0` |
-| B04 | Chạy `java -jar dist/demo.jar` | Exit `0`, stdout đúng `ant-regression-ok` |
-| B05 | Thiếu source bắt buộc | Process exit khác `0`; không có JAR release |
-| B06 | Manifest trỏ đến main class không tồn tại | Build từ chối phát hành JAR, process exit khác `0` |
-| B07 | Thay source rồi clean build | Artifact phản ánh source mới; không giữ class cũ |
-| B08 | Chạy build trong môi trường CI đã chốt | Kết quả đúng hợp đồng ở nền tảng được hỗ trợ |
+| ID | Input / action | Required outcome |
+|---|---|---|
+| B01 | Run `ant release` from a clean checkout | Process exits `0`; creates `dist/demo.jar` |
+| B02 | Inspect generated JAR | Contains `demo/Main.class` and `META-INF/MANIFEST.MF` |
+| B03 | Read manifest | `Main-Class: demo.Main`, `Implementation-Version: 1.0.0` |
+| B04 | Run `java -jar dist/demo.jar` | Exits `0`, stdout matches `ant-regression-ok` |
+| B05 | Missing required source | Process exits non-zero; no release JAR exists |
+| B06 | Manifest points to nonexistent main class | Build refuses to publish JAR, process exits non-zero |
+| B07 | Edit source then clean build | Artifact reflects new source; no stale classes remain |
+| B08 | Run build in pinned CI environment | Matches contract on supported platforms |
 
-Không nên chọn chỉ tiêu một cách tùy tiện. Ví dụ nếu byte JAR được yêu cầu **tái lập**, baseline có thể kèm SHA-256 ổn định; nếu toolchain, timestamp hoặc chữ ký chưa được cố định, hash có thể khác dù nội dung chức năng vẫn đúng. Khi đó phải kiểm tra **các bất biến thực sự cần thiết**, đồng thời xử lý riêng việc chuẩn hóa byte artifact nếu đó là yêu cầu phát hành.
+Do not pick metrics arbitrarily. For instance, if JAR bytes must be **reproducible**, the baseline may include a stable SHA-256; if toolchain, timestamps, or signatures are not normalized, hashes can differ even while functional contents remain valid. Check **the invariants that are actually required**, and handle byte-level normalization separately when required for release.
 
-Một baseline hữu ích có đủ bốn thành phần: **đầu vào được kiểm soát, thao tác cần chạy, trạng thái/mã thoát mong đợi và bằng chứng ở sản phẩm cuối**. Lưu lại revision, phiên bản Ant/JDK, lệnh và kỳ vọng để lần bảo trì tiếp theo có thể lặp lại.
+A useful baseline has four parts: **controlled inputs, commands to run, expected status/exit code, and final artifact evidence**. Record the revision, Ant/JDK versions, command, and expectations so future maintenance runs can repeat it.
 
-## 3. Clean build: xóa đúng đầu ra, xây lại từ nguồn
+## 3. Clean Build: Deleting Only Build Outputs, Rebuilding from Source
 
-### 3.1. Phân biệt incremental build và clean build
+### 3.1. Incremental Build vs Clean Build
 
-**Incremental build** cố tận dụng classfile/resource đã tạo; Ant có thể bỏ qua `<javac>` hoặc `<copy>` khi so sánh thời gian sửa file và tình trạng đầu ra. Cách này giúp tăng tốc vòng lặp phát triển nhưng phụ thuộc trạng thái trên đĩa.
+**Incremental builds** reuse previously compiled classes/resources; Ant can skip `<javac>` or `<copy>` after comparing modification timestamps and output state. This speeds up local development loops but depends on on-disk state.
 
-**Clean build** xóa sản phẩm trung gian và sản phẩm phát hành do build sở hữu, sau đó thực hiện đầy đủ các bước tạo lại.
+**Clean builds** delete intermediate and distribution outputs owned by the build, then run every generation step from scratch.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="demo" default="release" basedir=".">
@@ -80,33 +80,33 @@ Ví dụ:
     </target>
 
     <target name="compile">
-        <!-- compile thực tế -->
+        <!-- actual compile -->
     </target>
 
     <target name="package" depends="compile">
-        <!-- tạo artifact thực tế -->
+        <!-- actual artifact creation -->
     </target>
 
     <target name="release" depends="clean,package"/>
 </project>
 ```
 
-Trong ví dụ này, `ant release` buộc chạy target `clean` trước `package`. Ant duyệt dependency của target theo thứ tự được khai báo và không chạy lại một target đã thực hiện trong cùng invocation. Nếu chỉ gọi `ant package`, quy trình không nhất thiết dọn đầu ra trước.
+Here, `ant release` forces `clean` before `package`. Ant traverses target dependencies in declared order and does not re-run a target already executed in the same invocation. Calling `ant package` alone does not automatically wipe prior outputs.
 
-Hai cách thường dùng:
+Two common invocations:
 
 ```bash
 ant clean package
 ant release
 ```
 
-Hai lệnh trên có thể thực hiện khác nhau nếu `release` còn có bước kiểm tra, ký hoặc sao chép sản phẩm. Khi viết CI, hãy chọn **target đại diện đúng luồng phát hành** và ghi rõ trong hợp đồng.
+These two commands can differ if `release` also performs validation, signing, or artifact promotion. In CI, invoke **the target representing the real release pipeline** and document it in the contract.
 
-### 3.2. Clean không được xóa dữ liệu ngoài phạm vi build
+### 3.2. Clean Must Never Delete Data Outside Build Scope
 
-Target `clean` cần biết **đầu ra nào do build sở hữu**. Không cho một biến được cấp tùy ý quyết định vị trí xóa thư mục quan trọng.
+The `clean` target must know **which outputs the build owns**. Never let an unchecked caller variable dictate deletion of critical directories.
 
-Ví dụ cấu hình rủi ro:
+Risky configuration example:
 
 ```xml
 <target name="clean">
@@ -114,28 +114,28 @@ Ví dụ cấu hình rủi ro:
 </target>
 ```
 
-Nếu `output.dir` lấy từ `-Doutput.dir=...` mà chưa kiểm soát, lệnh clean có thể xóa nhầm dữ liệu ngoài dự án. Với pipeline tin cậy, xác định rõ các thư mục dành riêng cho output (chẳng hạn `build/`, `dist/`), giới hạn nguồn cấu hình và chạy trong workspace cô lập. Không dùng glob quá rộng trùm cả source hoặc thư mục người dùng.
+If `output.dir` comes from `-Doutput.dir=...` without validation, `clean` could delete files outside the project. In reliable pipelines, fix dedicated output directories (such as `build/`, `dist/`), restrict configuration sources, and run inside isolated workspaces. Avoid broad globs covering sources or user home folders.
 
-**Clean build mạnh hơn “chạy clean một lần”.** Để biết dự án thật sự đủ đầu vào, cần kiểm tra cả checkout sạch, dependencies đã định nghĩa và file cấu hình không bị rò rỉ từ máy phát triển. Một workspace mới tạo trong CI có giá trị kiểm chứng hơn thư mục đã dùng lâu và chỉ xóa một vài output.
+**A clean build means more than "running clean once."** To prove the project truly declares all inputs, test from a fresh checkout with declared dependencies and no leaked config files from a developer machine. A newly provisioned CI workspace provides stronger verification than a long-lived folder with only a few directories deleted.
 
-### 3.3. Clean build chưa giải quyết mọi trạng thái ẩn
+### 3.3. Clean Builds Still Do Not Catch All Hidden State
 
-Dù đã xóa `build/` và `dist/`, các nguồn trạng thái khác có thể tồn tại:
+Even after wiping `build/` and `dist/`, other hidden state can exist:
 
-- Cache dependency ngoài workspace; artifact được tải không có version cố định.
-- File sinh trong `src/` hoặc một thư mục không bị clean xóa.
-- Cấu hình cục bộ, biến môi trường, secret hoặc file path tuyệt đối.
-- Công cụ đọc thời gian hiện tại, hostname, timezone hoặc locale.
-- Một target chỉ chạy khi file tồn tại và lặng lẽ bỏ qua bước bắt buộc.
-- Công cụ ngoài sử dụng trạng thái tạm nằm trong thư mục hệ thống.
+- External dependency caches; unpinned downloaded artifacts.
+- Files generated inside `src/` or a directory not wiped by clean.
+- Local config files, environment variables, secrets, or absolute file paths.
+- Tools reading current time, hostname, timezone, or locale.
+- Targets guarded by file existence that silently skip a mandatory step.
+- External tools writing temporary state in system directories.
 
-Vì thế kiểm thử hồi quy có thể cần **hai mức**: clean build thông thường cho mỗi thay đổi và build từ checkout/runner sạch, toolchain chốt cho release.
+Regression testing may therefore need **two tiers**: routine clean builds per change, and builds from a fresh checkout/runner with a pinned toolchain for releases.
 
-## 4. Ví dụ hoàn chỉnh: build, kiểm tra JAR, rồi mới công bố
+## 4. Complete Example: Build, Verify the JAR, Then Publish Locally
 
-Ví dụ dưới sử dụng **Apache Ant có hỗ trợ thuộc tính `release` của `<javac>`** và **JDK 17+**. Nó mô phỏng một ứng dụng Java nhỏ. Mục tiêu là tạo JAR vào vùng staging, kiểm tra nội dung và chạy thử, sau đó mới sao chép sang `dist/` để đại diện cho sản phẩm phát hành cục bộ.
+The example below uses **Apache Ant supporting `<javac>`'s `release` attribute** and **JDK 17+**. It simulates a small Java app. The goal is to build the JAR into a staging area, inspect its contents and smoke-test it, and only then copy it to `dist/` to represent a local release artifact.
 
-Cấu trúc:
+Layout:
 
 ```text
 ant-regression-demo/
@@ -143,11 +143,11 @@ ant-regression-demo/
 ├── src/
 │   └── demo/
 │       └── Main.java
-├── build/                   # Ant tạo, có thể xóa
+├── build/                   # Ant-generated, safe to delete
 │   ├── classes/
 │   ├── staging/
 │   └── inspection/
-└── dist/                    # Chỉ có sau bước xác minh thành công
+└── dist/                    # Populated only after verification succeeds
 ```
 
 **File `src/demo/Main.java`:**
@@ -171,7 +171,7 @@ public final class Main {
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="ant-regression-demo" default="release" basedir=".">
 
-    <!-- Các -D... có thể ghi đè giá trị mặc định khi thử ca lỗi. -->
+    <!-- -D... overrides can replace defaults when testing failure cases. -->
     <property name="src.dir" value="src"/>
     <property name="work.dir" value="build"/>
     <property name="classes.dir" value="${work.dir}/classes"/>
@@ -184,7 +184,7 @@ public final class Main {
     <property name="release.version" value="1.0.0"/>
 
     <target name="clean">
-        <!-- Chỉ xóa output thuộc build. -->
+        <!-- Delete only build-owned outputs. -->
         <delete dir="${work.dir}"/>
         <delete dir="${dist.dir}"/>
     </target>
@@ -194,7 +194,7 @@ public final class Main {
                    type="file"
                    property="source.exists"/>
         <fail unless="source.exists"
-              message="Thiếu source bắt buộc: demo/Main.java"/>
+              message="Missing required source: demo/Main.java"/>
     </target>
 
     <target name="prepare" depends="check-input">
@@ -212,7 +212,7 @@ public final class Main {
     </target>
 
     <target name="package" depends="compile">
-        <!-- Chưa công bố vào dist/: đầu ra đang chờ xác minh. -->
+        <!-- Do not publish to dist/ yet: output is awaiting verification. -->
         <jar destfile="${stage.jar}"
              basedir="${classes.dir}"
              duplicate="fail"
@@ -232,10 +232,10 @@ public final class Main {
                    type="file"
                    property="jar.exists"/>
         <fail unless="jar.exists"
-              message="Không tìm thấy JAR ở vùng staging"/>
+              message="Staging JAR not found"/>
 
-        <!-- Quan sát entry thật từ JAR, không giả định vì compile
-             thành công thì file chắc chắn được đóng gói. -->
+        <!-- Inspect actual JAR entries rather than assuming compile
+             success guarantees files were packaged. -->
         <unzip src="${stage.jar}"
                dest="${inspection.dir}"/>
 
@@ -247,11 +247,11 @@ public final class Main {
                    property="manifest.in.jar"/>
 
         <fail unless="main.class.in.jar"
-              message="JAR thiếu demo/Main.class"/>
+              message="JAR missing demo/Main.class"/>
         <fail unless="manifest.in.jar"
-              message="JAR thiếu META-INF/MANIFEST.MF"/>
+              message="JAR missing META-INF/MANIFEST.MF"/>
 
-        <!-- Xác nhận phiên bản phát hành trong manifest. -->
+        <!-- Confirm release version in manifest. -->
         <loadfile property="manifest.text"
                   srcFile="${inspection.dir}/META-INF/MANIFEST.MF"
                   encoding="UTF-8"/>
@@ -260,9 +260,9 @@ public final class Main {
                       substring="Implementation-Version: ${release.version}"/>
         </condition>
         <fail unless="manifest.version.ok"
-              message="Manifest không chứa version mong đợi"/>
+              message="Manifest does not contain expected version"/>
 
-        <!-- Smoke test trên chính JAR, không chạy class rời. -->
+        <!-- Smoke test the JAR itself, not loose class files. -->
         <java jar="${stage.jar}"
               fork="true"
               failonerror="true"
@@ -275,7 +275,7 @@ public final class Main {
                     trim="true"/>
         </condition>
         <fail unless="smoke.ok"
-              message="Output smoke test không khớp"/>
+              message="Smoke test output mismatch"/>
     </target>
 
     <target name="publish-local" depends="verify-artifact">
@@ -288,9 +288,9 @@ public final class Main {
                    type="file"
                    property="release.jar.exists"/>
         <fail unless="release.jar.exists"
-              message="Không tạo được dist/demo.jar"/>
+              message="Failed to create dist/demo.jar"/>
 
-        <!-- Chứng minh bản sao phát hành giống bản đã kiểm tra. -->
+        <!-- Prove published copy matches verified artifact. -->
         <checksum file="${stage.jar}"
                   algorithm="SHA-256"
                   property="stage.sha256"/>
@@ -303,16 +303,16 @@ public final class Main {
                     casesensitive="false"/>
         </condition>
         <fail unless="published.bytes.match"
-              message="JAR phát hành khác byte JAR đã xác minh"/>
+              message="Published JAR differs in bytes from verified JAR"/>
     </target>
 
-    <!-- Luồng phát hành bắt buộc xóa output cũ trước. -->
+    <!-- Release flow forces wiping prior outputs first. -->
     <target name="release"
             depends="clean,publish-local"/>
 </project>
 ```
 
-**Chạy clean build:**
+**Run clean build:**
 
 ```bash
 ant -version
@@ -320,93 +320,93 @@ java -version
 ant release
 ```
 
-Trong một workspace có hai file đầu vào như trên, quy trình dự kiến:
+In a workspace with those two input files, the expected flow is:
 
 ```text
 ant release
    |
    v
-clean                  xóa build/, dist/
+clean                  deletes build/, dist/
    |
    v
-check-input            đòi src/demo/Main.java tồn tại
+check-input            requires src/demo/Main.java to exist
    |
    v
-prepare -> compile     sinh build/classes/demo/Main.class
+prepare -> compile     generates build/classes/demo/Main.class
    |
    v
-package                sinh build/staging/demo.jar
+package                generates build/staging/demo.jar
    |
    v
-verify-artifact        kiểm tra entry, manifest, java -jar
+verify-artifact        checks entries, manifest, java -jar
    |
    v
-publish-local          copy -> dist/demo.jar; so SHA-256
+publish-local          copies -> dist/demo.jar; compares SHA-256
    |
    v
 BUILD SUCCESSFUL
 ```
 
-**Vì sao ví dụ tạo JAR ở staging?** Nếu compile hoặc kiểm tra JAR thất bại, bản JAR chưa đạt không được tự động đặt vào vị trí release. Điều này không thay thế cơ chế publish có giao dịch/atomicity ở artifact repository thực tế, nhưng là một cách tổ chức build rõ ràng: **kiểm tra xong rồi mới công bố**.
+**Why build the JAR in staging?** If compilation or JAR verification fails, an unverified JAR is never placed in the release directory. While this does not replace transactional/atomic publishing in a real artifact repository, it establishes a clean build rule: **verify first, publish second**.
 
-**Vì sao dùng `java jar="..." fork="true"`?** Smoke test chạy chính archive được đóng gói bằng một JVM con, đọc `Main-Class` trong manifest. Nếu chỉ gọi `<java classname="demo.Main" classpath="build/classes">`, chương trình có thể chạy dù JAR thiếu entry hoặc manifest sai, và phép thử sẽ bỏ sót lỗi đóng gói.
+**Why use `java jar="..." fork="true"`?** The smoke test runs the packaged archive in a child JVM using `Main-Class` from the manifest. Running `<java classname="demo.Main" classpath="build/classes">` could pass even if the JAR lacked entries or had a broken manifest, missing packaging regressions.
 
-**Vì sao cần `loadfile`/`contains`?** Chạy thử chứng minh JAR khởi động nhưng chưa xác nhận phiên bản được khai báo. Manifest là một phần hợp đồng của artifact, nên được đọc từ file vừa đóng gói và đối chiếu với kỳ vọng.
+**Why check `loadfile`/`contains`?** Launching the JAR proves startup works, not that the declared version is present. The manifest is part of the artifact contract, so read it back from the packaged archive and verify expectations.
 
-**Giới hạn của ví dụ:** Chạy được JAR và có hai entry chính chưa chứng minh một hệ thống lớn có đầy đủ resource, dependency, chữ ký hoặc đường dẫn cấu hình cần dùng. Với ứng dụng thực tế, mở rộng các điều kiện kiểm tra tương ứng hợp đồng triển khai.
+**Scope limits of the example:** Launching a JAR with two entries does not prove a large system has every required resource, dependency, signature, or config path. In real applications, expand verification checks to match the deployment contract.
 
-## 5. Ca lỗi: buộc build thất bại trong các điều kiện đã biết
+## 5. Failure Cases: Forcing the Build to Fail Under Known Bad Conditions
 
-Một bộ kiểm thử hồi quy chỉ chạy **happy path** dễ bỏ sót những thay đổi khiến Ant “nuốt lỗi”. **Negative test** phải có đầu vào không hợp lệ, kết quả mong đợi là *thất bại*, và phép xác nhận rằng không có artifact release hợp lệ nào được xuất ra.
+A regression suite testing only the **happy path** easily misses edits that make Ant "swallow errors." A **negative test** supplies invalid inputs, expects *failure*, and verifies that no valid release artifact is emitted.
 
-### 5.1. Thiếu source bắt buộc
+### 5.1. Missing Required Source
 
-Ví dụ project cho phép `-Dsrc.dir=...` ghi đè vị trí source, nên có thể chạy:
+Because the project allows `-Dsrc.dir=...` to override the source location, you can run:
 
 ```bash
 ant -Dsrc.dir=missing-source release
 ```
 
-Kỳ vọng:
+Expectations:
 
-- `clean` được chạy trước, làm trống `build/` và `dist/` cũ.
-- Target `check-input` không tìm thấy `missing-source/demo/Main.java`.
-- `<fail>` khiến Ant kết thúc với exit code **khác 0**.
-- Không có `dist/demo.jar` được công bố.
+- `clean` runs first, clearing old `build/` and `dist/`.
+- `check-input` does not find `missing-source/demo/Main.java`.
+- `<fail>` makes Ant exit with a **non-zero** exit code.
+- No `dist/demo.jar` is published.
 
-Đây là test cho **validation của đầu vào bắt buộc**. Nếu build vẫn thành công do chỉ tạo một JAR rỗng hoặc do `<javac>` không thấy source và lặng lẽ bỏ qua, hợp đồng đã bị vi phạm.
+This tests **validation of mandatory inputs**. If the build still passes by creating an empty JAR or letting `<javac>` find zero sources and quietly succeed, the contract is broken.
 
-### 5.2. Manifest chỉ đến main class sai
+### 5.2. Manifest Pointing to a Nonexistent Main Class
 
-Sử dụng property `main.class` để tạo một lỗi có chủ đích:
+Use `main.class` to inject an intentional error:
 
 ```bash
 ant -Dmain.class=demo.DoesNotExist release
 ```
 
-`<javac>` vẫn có thể thành công; `<jar>` vẫn có thể đóng gói một manifest ghi `Main-Class: demo.DoesNotExist`. Nhưng bước `<java jar="..." fork="true" failonerror="true">` phải thất bại khi không tìm được entry point. Vì `publish-local` chỉ chạy sau `verify-artifact`, `dist/demo.jar` sẽ không xuất hiện trong một lần clean release thất bại.
+`<javac>` still succeeds; `<jar>` still packages a manifest with `Main-Class: demo.DoesNotExist`. However, `<java jar="..." fork="true" failonerror="true">` must fail when the entry point cannot be found. Since `publish-local` runs only after `verify-artifact`, `dist/demo.jar` will not exist after a failed clean release.
 
-Ca này cho thấy **kiểm tra artifact khác kiểm tra có tạo được file**. Chỉ yêu cầu `dist/demo.jar` tồn tại không đủ bảo đảm JAR thực sự dùng được.
+This case shows why **verifying the artifact differs from checking file creation**. Checking only that `dist/demo.jar` exists cannot prove the JAR is usable.
 
-### 5.3. Lỗi biên dịch
+### 5.3. Compilation Error
 
-Trong một bản sao làm việc phục vụ test, tạo lỗi cú pháp nhỏ ở `Main.java` rồi chạy `ant release`. Kỳ vọng:
+In a test working copy, introduce a small syntax error in `Main.java` and run `ant release`. Expectations:
 
-- Task `<javac failonerror="true">` trả lỗi và Ant dừng.
-- Không chạy task `package` hoặc `publish-local`.
-- Log xác định được file/dòng lỗi biên dịch.
-- Lệnh build trả exit code khác `0`.
+- `<javac failonerror="true">` fails and stops Ant.
+- Neither `package` nor `publish-local` runs.
+- Logs identify the failing file/line.
+- The build command exits non-zero.
 
-Không nên chủ động thay đổi mã nguồn thật của nhánh phát hành để tạo negative test. Có thể chuẩn bị fixture riêng hoặc một checkout tạm; mọi thao tác phá hoại đầu vào phải được giới hạn trong vùng thử nghiệm.
+Never intentionally break real release-branch sources to run negative tests. Use a separate fixture or temporary checkout; keep all destructive input modifications strictly inside the test sandbox.
 
-### 5.4. Công cụ ngoài lỗi
+### 5.4. External Tool Failure
 
-Nếu dự án có `<exec>` để chạy Git, trình nén, trình ký số hoặc tool generator, phải test ít nhất hai lớp lỗi:
+If the project uses `<exec>` to run Git, an archiver, a signing tool, or a code generator, test at least two failure classes:
 
-1. **Không khởi chạy được** — tên/path executable không tồn tại hoặc không có quyền chạy.
-2. **Có chạy nhưng trả exit code khác 0** — chương trình báo thất bại khi xử lý input.
+1. **Failed to launch** — executable name/path does not exist or lacks execute permission.
+2. **Ran but returned non-zero exit code** — the program failed while processing inputs.
 
-Ví dụ cách gọi trong bước nghiệp vụ:
+Example invocation in a build step:
 
 ```xml
 <exec executable="${tool.executable}"
@@ -419,32 +419,32 @@ Ví dụ cách gọi trong bước nghiệp vụ:
 </exec>
 ```
 
-`failifexecutionfails="true"` xử lý tình huống không thể tạo process; `failonerror="true"` xử lý tình huống chương trình chạy xong với exit code khác 0. Nếu công cụ bắt buộc, cả hai tình huống phải dừng build. Cũng cần kiểm tra sản phẩm của công cụ ngoài, vì một chương trình có thể trả `0` nhưng không tạo đúng output do hợp đồng hoặc bug của chính chương trình.
+`failifexecutionfails="true"` handles inability to spawn the process; `failonerror="true"` handles the process exiting non-zero. When a tool is mandatory, both conditions must halt the build. Also inspect outputs from external tools, since a binary can exit `0` yet fail to create the expected output due to contract mismatches or bugs.
 
-### 5.5. Cách test một lệnh được kỳ vọng phải thất bại
+### 5.5. How to Test a Command That Is Expected to Fail
 
-Một negative test được coi là **đạt** khi lệnh được thử **thất bại như mong đợi**. Nếu Ant bất ngờ trả `0`, chính test phải fail.
+A negative test **passes** when the tested command **fails as expected**. If Ant unexpectedly returns `0`, the test itself must fail.
 
-Ví dụ shell cho Linux/macOS:
+Unix shell example (Linux/macOS):
 
 ```bash
 #!/bin/sh
 set -eu
 
 if ant -Dsrc.dir=missing-source release; then
-    echo "ERROR: build thieu source da thanh cong ngoai mong doi"
+    echo "ERROR: missing-source build succeeded unexpectedly"
     exit 1
 fi
 
 if test -e dist/demo.jar; then
-    echo "ERROR: artifact release ton tai sau build that bai"
+    echo "ERROR: release artifact exists after failed build"
     exit 1
 fi
 
-echo "PASS: thieu source duoc tu choi, khong publish artifact"
+echo "PASS: missing source rejected, no artifact published"
 ```
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ```powershell
 & ant -Dsrc.dir=missing-source release
@@ -457,56 +457,56 @@ if (Test-Path -LiteralPath 'dist/demo.jar') {
 Write-Output 'PASS: missing input rejected'
 ```
 
-Hai ví dụ kiểm tra cả **exit code** lẫn **điều kiện sau thất bại**. Với codebase thực tế, nên chạy các negative cases ở workspace độc lập để không va chạm output của các phép thử khác. Nếu dùng chung workspace, cần bảo đảm từng ca bắt đầu từ trạng thái sạch và kết thúc với dữ liệu được khôi phục.
+Both examples check **exit code** and **post-failure state**. In real codebases, run negative cases in isolated workspaces so they cannot collide with outputs from other tests. If sharing a workspace, ensure every case starts clean and restores data afterward.
 
-### 5.6. Phân biệt lỗi mong đợi với lỗi hạ tầng
+### 5.6. Distinguishing Expected Failure from Infrastructure Failure
 
-Một negative test có thể trả exit khác 0 vì nhiều lý do: đúng validation, hết ổ đĩa, thiếu JDK, không tải được dependency, hoặc runner bị hỏng. **Exit code khác 0 là điều kiện cần, chưa đủ để xác nhận đúng nguyên nhân.**
+A negative test can exit non-zero for many reasons: valid validation failure, full disk, missing JDK, unreachable dependencies, or a broken runner. **A non-zero exit code is necessary, not sufficient, to prove the right failure occurred.**
 
-Với ca quan trọng, ngoài exit code và không có artifact, hãy kiểm tra thêm dấu hiệu lỗi đặc trưng như thông báo `Thiếu source bắt buộc` hoặc mã lỗi do task của dự án quy định. Khi test phụ thuộc chuỗi log, chọn marker ổn định do chính build kiểm soát, tránh đối chiếu cả log của compiler/JDK vốn có thể thay đổi.
+For critical cases, beyond checking the exit code and absence of artifacts, check a specific error marker such as `Missing required source` or a project-defined task error code. When asserting log messages, match stable markers controlled by the build itself rather than full compiler/JDK wording that can change across versions.
 
-Bản build kiểm thử cũng cần cách phân biệt *test không chạy được* với *test chạy và phát hiện lỗi đúng*. Nếu thiếu Ant/JDK, CI phải báo lỗi hạ tầng và không ghi nhận test là pass chỉ vì exit khác 0.
+The test harness should also separate *test could not run* from *test ran and caught the error*. If Ant or the JDK is missing, CI must report an infrastructure error instead of marking the negative test green simply because the exit code was non-zero.
 
-## 6. Kiểm tra sản phẩm: xác minh đúng thứ đem triển khai
+## 6. Artifact Verification: Proving What Gets Deployed Is Right
 
-### 6.1. Không dừng ở điều kiện “file tồn tại”
+### 6.1. Do Not Stop at "File Exists"
 
-Kiểm tra đơn giản:
+A minimal check:
 
 ```xml
 <available file="dist/demo.jar"
            type="file"
            property="artifact.exists"/>
 <fail unless="artifact.exists"
-      message="Khong co artifact"/>
+      message="Missing artifact"/>
 ```
 
-Điều này chứng minh có một file tại path, nhưng không trả lời:
+This proves a file exists at that path, but does not answer:
 
-- JAR có phải một ZIP hợp lệ không?
-- File có thực sự vừa được build hay còn từ lần trước?
-- Có đúng class, resource và manifest cần thiết không?
-- Manifest có phiên bản và entry point đúng không?
-- JAR có chạy được trên môi trường mục tiêu không?
-- Có chứa file bị cấm như secret, bản backup, cache, file riêng máy không?
-- Có thể đưa JAR này vào repository phát hành một cách an toàn không?
+- Is the JAR a valid ZIP archive?
+- Was the file freshly built or left over from a prior run?
+- Does it contain the right classes, resources, and manifest?
+- Do the manifest version and entry point match?
+- Does the JAR actually run on the target environment?
+- Does it contain forbidden files such as secrets, backups, caches, or machine-specific files?
+- Is this JAR safe to publish to a release repository?
 
-Vì vậy, nên kiểm tra theo **nhiều tầng**, tùy hợp đồng của sản phẩm.
+Therefore, inspect in **layers** matching the product contract.
 
-### 6.2. Bốn tầng kiểm tra JAR/ZIP
+### 6.2. Four Layers of JAR/ZIP Inspection
 
-| Tầng | Điều kiện | Cách kiểm tra |
-| --- | --- | --- |
-| File vật lý | Đúng tên, đúng vị trí, kích thước hợp lý, được tạo từ run hiện tại | `<available>`; clean/staging; thông tin file |
-| Cấu trúc archive | ZIP đọc được, có entry bắt buộc, không có entry cấm | `jar tf`, `<unzip>`, công cụ kiểm tra ZIP |
-| Metadata | `Main-Class`, `Implementation-Version`, manifest, cấu hình phát hành đúng | Đọc `META-INF/MANIFEST.MF` và resource |
-| Hành vi | JAR chạy/test/smoke thành công; output và exit đúng | `java -jar`, `<java fork="true">`, integration test |
+| Layer | Requirements | How to verify |
+|---|---|---|
+| Physical file | Right name, right path, reasonable size, created by current run | `<available>`; clean/staging; file metadata |
+| Archive structure | Valid readable ZIP, required entries present, no forbidden entries | `jar tf`, `<unzip>`, ZIP verification tools |
+| Metadata | Correct `Main-Class`, `Implementation-Version`, manifest, release config | Inspect `META-INF/MANIFEST.MF` and resources |
+| Behavior | JAR runs/passes smoke/tests; expected stdout and exit code | `java -jar`, `<java fork="true">`, integration tests |
 
-Một hệ thống phức tạp có thể có tầng thứ năm: **kiểm tra nguồn gốc và tính toàn vẹn của artifact phát hành**, chẳng hạn SHA-256, chữ ký hợp lệ, danh sách dependency hoặc provenance. Những kiểm tra đó cần gắn với quy trình release thực tế.
+Complex systems can add a fifth layer: **provenance and integrity verification**, such as SHA-256 digests, valid signatures, dependency bills of materials, or provenance attestations tied to the actual release process.
 
-### 6.3. Xem archive bằng công cụ JDK
+### 6.3. Inspecting Archives with JDK Tools
 
-Sau khi build, có thể xem:
+After building, inspect:
 
 ```bash
 jar tf dist/demo.jar
@@ -514,7 +514,7 @@ jar tvf dist/demo.jar
 java -jar dist/demo.jar
 ```
 
-`jar tf` liệt kê entry; `jar tvf` cho thêm metadata như kích thước/thời gian; `java -jar` chạy thử entry point. Nếu cần đọc manifest mà không dùng `unzip`, có thể giải nén vào thư mục kiểm thử riêng:
+`jar tf` lists entries; `jar tvf` adds metadata like size and timestamps; `java -jar` exercises the entry point. To inspect the manifest without `unzip`, extract into a dedicated inspection directory:
 
 ```bash
 mkdir inspection
@@ -522,77 +522,77 @@ cd inspection
 jar xf ../dist/demo.jar
 ```
 
-Các lệnh trên giả sử shell và thư mục hiện tại phù hợp. **Không giải nén một archive chưa đáng tin vào vị trí chứa dữ liệu quan trọng.** Với artifact từ nguồn lạ, sử dụng thư mục cô lập và kiểm tra path entry để phòng nguy cơ ghi đè/traversal.
+These commands assume the current shell and working directory are appropriate. **Never extract an untrusted archive into a location containing important data.** For external artifacts, use an isolated directory and inspect entry paths against path-traversal risks.
 
-Trong Ant, ví dụ ở mục 4 dùng `<unzip>` để tạo `build/inspection/`, sau đó kiểm tra class và manifest trực tiếp bằng `<available>`. Cách này tránh phụ thuộc vào `grep` hoặc `unzip` CLI của từng hệ điều hành.
+Inside Ant, the example in section 4 uses `<unzip>` into `build/inspection/`, then verifies class and manifest presence directly via `<available>`. This avoids relying on OS-specific `grep` or `unzip` CLI tools.
 
-### 6.4. Kiểm tra nội dung bị cấm
+### 6.4. Checking for Forbidden Contents
 
-Ngoài các entry bắt buộc, danh mục **entry không được xuất hiện** cũng là một phần hợp đồng:
+Besides required entries, a list of **entries that must never appear** is part of the contract:
 
-- File `.env` hoặc cấu hình chứa token/password.
-- Thư mục `.git/`, `node_modules/`, cache và log cá nhân không thuộc gói phát hành.
-- File sao lưu `*.bak`, `*.tmp`, bản build cũ và dữ liệu test.
-- Path tuyệt đối/hostname của build agent trong metadata, nếu phạm vi phát hành yêu cầu build tái lập.
-- Class hoặc resource đã bị xóa khỏi source nhưng còn trong output cũ.
+- `.env` files or configurations containing tokens/passwords.
+- `.git/`, `node_modules/`, caches, and personal logs outside release scope.
+- Backup files `*.bak`, `*.tmp`, old builds, and test-only fixtures.
+- Build-agent absolute paths or hostnames in metadata, if reproducible builds are required.
+- Classes or resources deleted from source that lingered in stale outputs.
 
-Có thể đọc danh sách entry rồi so với allowlist hoặc quy tắc đóng gói cụ thể. Với JAR Java thuần, việc tạo `<jar basedir="${classes.dir}">` từ thư mục classes sạch thường dễ kiểm soát hơn gom toàn bộ project với `<fileset dir=".">`.
+Read the entry list and validate it against an allowlist or explicit packaging rules. For pure Java JARs, building `<jar basedir="${classes.dir}">` from a clean classes directory is much safer to control than scooping up the whole project with `<fileset dir=".">`.
 
-### 6.5. Kiểm tra phiên bản và thành phần phụ thuộc
+### 6.5. Checking Versions and Bundled Components
 
-Nếu JAR phải khai báo `Implementation-Version: 1.0.0`, kiểm tra manifest là bắt buộc. Nếu một bản phân phối ZIP phải có `bin/start.sh`, `lib/app.jar` và `config/default.yml`, kiểm tra từng entry bắt buộc. Nếu release yêu cầu tất cả dependency đi kèm, một smoke test riêng từ môi trường sạch thường phát hiện thiếu thư viện mà chạy từ IDE chưa chắc thấy.
+If the JAR must declare `Implementation-Version: 1.0.0`, checking the manifest is mandatory. If a ZIP distribution must ship `bin/start.sh`, `lib/app.jar`, and `config/default.yml`, verify every required entry. If a release requires all runtime dependencies bundled, a separate smoke test in a clean environment catches missing libraries that running inside an IDE can mask.
 
-Khi ứng dụng cần các điều kiện từ dịch vụ ngoài (database, message broker...), tách **smoke test tối thiểu của artifact** khỏi **integration test phụ thuộc hạ tầng**. Không làm cho một yêu cầu dịch vụ ngoài không liên quan khiến mọi clean build cục bộ bất khả thi; nhưng cũng không tuyên bố release đã kiểm thử đầy đủ khi chưa chạy integration test cần thiết.
+When an application relies on external services (databases, message brokers...), separate the **minimal artifact smoke test** from **infrastructure-dependent integration tests**. Do not let an unrelated external service make every local clean build impossible; equally, do not declare a release fully tested without running required integration tests.
 
-## 7. Kiểm thử hồi quy riêng cho incremental build
+## 7. Dedicated Regression Testing for Incremental Builds
 
-Clean build chứng minh quy trình có thể dựng lại từ nguồn; **incremental regression** kiểm tra độ đúng khi build nhiều lần trong cùng workspace. Hai nhóm test không thay thế cho nhau.
+Clean builds prove the workflow can reconstruct from source; **incremental regression** tests correctness across repeated builds in the same workspace. Neither replaces the other.
 
-Một chuỗi thử nghiệm điển hình:
+A typical test sequence:
 
-1. Chạy `ant release` từ trạng thái sạch; ghi nhận entry JAR.
-2. Sửa một source hợp lệ và chạy target compile/package tương ứng **không clean**; kiểm tra class và hành vi mới.
-3. Xóa một source class không còn dùng; chạy incremental; kiểm tra class cũ có còn trong JAR không.
-4. So lại với artifact sau một clean build cùng revision. Nếu hai sản phẩm cần tương đương, khác biệt là dấu hiệu cơ chế dọn stale output hoặc packaging chưa đúng.
-5. Chạy lại target không thay đổi input; xác nhận không có sự khác biệt bất ngờ do timestamp, phiên bản sinh tự động hoặc resource cũ.
+1. Run `ant release` from a clean state; record JAR entries.
+2. Edit a valid source file and run compile/package targets **without clean**; verify updated class and behavior.
+3. Delete an unused source class; run incremental build; check whether the stale class remains in the JAR.
+4. Compare against a clean-build artifact from the same revision. If they are expected to match, differences expose missing stale-output cleanup or packaging flaws.
+5. Re-run the target with unchanged inputs; check for unexpected diffs from timestamps, generated versions, or leftover resources.
 
-Ví dụ ngắn: trước đây có `src/demo/Legacy.java`, sau khi xóa file source, `build/classes/demo/Legacy.class` vẫn có thể tồn tại vì `<javac>` không mặc nhiên dọn classfile cho source đã bị xóa. Một `<jar basedir="build/classes">` sẽ có nguy cơ đóng gói class cũ. Do đó:
+Short example: suppose `src/demo/Legacy.java` existed; after deleting the Java file, `build/classes/demo/Legacy.class` may stay behind because `<javac>` does not automatically prune `.class` files for deleted sources. `<jar basedir="build/classes">` risks packaging the stale class. Therefore:
 
-- **Clean release** cho phép sản phẩm không chứa class cũ.
-- **Incremental package** có thể cần cơ chế dọn stale outputs hoặc điều kiện bắt buộc clean tại ranh giới phát hành.
-- **Artifact verification** phải kiểm tra các entry cấm để biến vấn đề thành lỗi quan sát được.
+- **Clean releases** ensure products contain no stale classes.
+- **Incremental packaging** may need stale-output pruning or mandatory clean at release boundaries.
+- **Artifact verification** should check for forbidden entries so such issues become observable failures.
 
-Không nhất thiết mọi lệnh phát triển đều phải clean (chi phí cao), nhưng luồng release cần có hợp đồng rõ về việc loại bỏ stale files.
+Not every local developer invocation needs a full clean (which is slower), but the release pipeline needs an explicit contract for eliminating stale files.
 
-## 8. Cách tổ chức bộ ca hồi quy build trong CI
+## 8. Organizing a Build Regression Suite in CI
 
-Một ma trận kiểm thử giúp phân biệt lỗi chức năng build với lỗi do nền tảng, phiên bản công cụ hoặc trạng thái cache:
+A test matrix separates build logic bugs from platform, tool version, or cache state bugs:
 
-| Nhóm | Kịch bản | Kết quả mong đợi |
-| --- | --- | --- |
-| Clean positive | Workspace sạch, JDK/Ant đúng version, `ant release` | Exit `0` và có artifact đạt kiểm tra |
-| Artifact positive | Liệt kê entry, đọc manifest, chạy smoke | Đủ thành phần, đúng metadata, exit/output chuẩn |
-| Missing input negative | `src.dir` trỏ đến source không tồn tại | Exit khác `0`, không có bản release |
-| Invalid entry point | `main.class` sai | Đóng JAR vào staging có thể thành công, smoke fail, không publish |
-| Compile failure | Source thử nghiệm có lỗi cú pháp | Compiler fail, package/publish không chạy |
-| Tool failure | Binary thiếu hoặc trả mã lỗi | Build fail, không báo thành công giả |
-| Repeat clean | Cùng source/toolchain, chạy clean hai lần | Cùng hợp đồng; nếu yêu cầu byte tái lập thì cùng digest |
-| Incremental change | Source/resource đổi hoặc bị xóa | Artifact phản ánh thay đổi, không chứa stale files |
-| Cross-platform | Windows/Linux/macOS được hỗ trợ | Hành vi và gói sản phẩm nhất quán theo hợp đồng |
+| Category | Scenario | Expected outcome |
+|---|---|---|
+| Clean positive | Clean workspace, pinned JDK/Ant, `ant release` | Exit `0` and verified artifact produced |
+| Artifact positive | List entries, inspect manifest, run smoke | Complete contents, valid metadata, expected exit/output |
+| Missing input negative | `src.dir` points to nonexistent folder | Non-zero exit, no release artifact |
+| Invalid entry point | Wrong `main.class` | Staging JAR may build, smoke fails, no publish |
+| Compile failure | Test source has syntax error | Compiler fails, package/publish never run |
+| Tool failure | Missing binary or non-zero exit | Build fails, no false success |
+| Repeat clean | Same source/toolchain, clean run twice | Same contract; same digest if byte-reproducible |
+| Incremental change | Source/resource edited or deleted | Artifact reflects change without stale files |
+| Cross-platform | Supported Windows/Linux/macOS | Consistent behavior and package per contract |
 
-Có thể chia quy trình thành ba lớp chi phí:
+You can structure the suite into three cost tiers:
 
-**Lớp nhanh (mỗi pull request).** Chạy clean build + verify artifact + vài negative cases chủ chốt trên một nền tảng chuẩn. Mục tiêu phát hiện thay đổi dễ gây regress trong `build.xml` trước khi merge.
+**Fast tier (every pull request).** Run clean build + artifact verification + key negative cases on a primary platform. Catches common `build.xml` regressions before merge.
 
-**Lớp mở rộng (PR nhạy cảm hoặc theo lịch).** Chạy nhiều OS, Java version được hỗ trợ, input missing, tool missing, incremental file deletion và resource packaging. Mục tiêu phát hiện sai biệt theo môi trường và trường hợp biên.
+**Extended tier (sensitive PRs or scheduled).** Run across multiple OSes, supported Java versions, missing inputs, missing tools, incremental file deletions, and resource packaging. Catches OS differences and edge cases.
 
-**Lớp phát hành (tag/revision được duyệt).** Chạy release trên workspace/runner sạch, kiểm tra sản phẩm cuối, metadata, chữ ký, digest, dependency, smoke/integration cần thiết rồi mới cho job publish tiếp tục.
+**Release tier (approved tag/revision).** Run release on a clean workspace/runner, verify final artifact, metadata, signatures, digests, dependencies, and required smoke/integration tests before allowing publish jobs to proceed.
 
-Nếu môi trường CI dùng cache để tăng tốc, vẫn nên có một job **không phụ thuộc cache đầu ra biên dịch**. Nếu không, lỗi thiếu dependency hoặc đầu ra không thể tạo lại có thể bị che lấp.
+Even when CI uses caches for speed, retain a job **that does not depend on cached compile outputs**. Otherwise missing dependencies or unrebuildable outputs can stay hidden.
 
-### 8.1. Cần kiểm tra mã thoát từ process Ant
+### 8.1. Checking Exit Codes from Ant Processes
 
-Khi CI gọi Ant qua script, chính script điều phối test phải dừng khi Ant thất bại ngoài mong đợi.
+When CI invokes Ant through a script, the orchestration script itself must stop if Ant fails unexpectedly.
 
 Shell:
 
@@ -620,131 +620,130 @@ if ($LASTEXITCODE -ne 0) {
 }
 ```
 
-Một pipeline có thể vô tình báo xanh nếu script bỏ qua `$LASTEXITCODE` hoặc dùng một lệnh sau cùng thành công để che thất bại trước đó. Đây là lỗi của **bộ kiểm thử build**, không chỉ của chính `build.xml`.
+A pipeline can falsely report green if a script ignores `$LASTEXITCODE` or masks an earlier failure with a trailing successful command. That is a bug in **the build test suite**, not just `build.xml`.
 
-### 8.2. Cách theo dõi kết quả có ích khi bảo trì
+### 8.2. Useful Evidence to Capture for Maintenance
 
-Với mỗi lần chạy, lưu các bằng chứng sau trong kết quả CI:
+For each run, save the following evidence in CI artifacts/logs:
 
-- Revision nguồn và phiên bản Ant/JDK, OS/architecture.
-- Lệnh/target đã chạy cùng những tham số quan trọng (không chứa secrets).
-- Mã thoát của positive/negative cases và tên ca được thực hiện.
-- Danh sách entry hoặc metadata đã kiểm tra trong artifact.
-- SHA-256 của sản phẩm cuối, khi việc lưu digest có ích để đối chiếu.
-- Log thất bại và vị trí artifact đã được xác minh.
+- Source revision, Ant/JDK versions, OS/architecture.
+- Commands/targets executed along with non-secret parameters.
+- Exit codes and names of executed positive/negative cases.
+- Entry lists or metadata verified inside artifacts.
+- SHA-256 of the final artifact when digest tracking aids comparison.
+- Failure logs and paths of verified artifacts.
 
-Việc lưu **digest kèm revision** cho phép truy vết và so sánh, nhưng không tự bảo đảm tính tái lập hay nguồn gốc tin cậy. Cần dùng thêm các kiểm soát source/toolchain và quy trình publish theo chính sách dự án.
+Recording **digests alongside revisions** enables traceability and comparison, though it alone does not guarantee reproducibility or provenance trust. Pair it with source/toolchain controls and publishing policies per project standards.
 
-## 9. Hồi quy khi thay đổi build.xml: chọn ca phù hợp với thay đổi
+## 9. Regression Testing When Editing `build.xml`: Matching Cases to Changes
 
-Không phải mọi thay đổi cần chạy mọi hệ thống phụ trợ, nhưng nên xem tác động của thay đổi lên các **hợp đồng build**.
+Not every edit needs to trigger every external subsystem, yet you should evaluate its impact against **build contracts**.
 
-| Thay đổi | Rủi ro chính | Ca nên ưu tiên |
-| --- | --- | --- |
-| Sửa đường dẫn `srcdir`, `destdir` | Không compile đúng source, class cũ còn | Clean, missing input, class JAR |
-| Sửa `<copy>` và `fileset` | Thiếu/thừa resource | Kiểm tra entry bắt buộc/cấm |
-| Đổi `Main-Class` hoặc manifest | JAR không chạy, version sai | Đọc manifest, `java -jar` |
-| Thêm `<exec>` | Lỗi bị bỏ qua, thiếu binary trên CI | Exit code, missing tool, probe, cross-platform |
-| Thêm `<taskdef>`/antlib | Classpath sai, task không có, dependency drift | Clean từ runner mới, pin dependency |
-| Đổi target `depends` | Thứ tự thao tác sai, bỏ bước kiểm tra | Clean/release, negative test, xác minh gating |
-| Đổi cấu hình timestamp/version | Artifact thay đổi không chủ đích | So metadata và digest khi cần |
-| Đổi cách nén/ký | JAR/ZIP không hợp lệ hoặc mất chữ ký | Kiểm tra archive và verify chữ ký |
-| Thêm cache/incremental optimization | Dùng stale output | Clean vs incremental comparison |
-| Đổi output path | Publish sai file hoặc file cũ | Kiểm tra đúng file sản phẩm cuối |
+| Change | Primary risk | Cases to prioritize |
+|---|---|---|
+| Edit `srcdir`, `destdir` paths | Wrong sources compiled, stale classes left | Clean, missing input, JAR class entries |
+| Edit `<copy>` and `fileset` | Missing or extra resources | Required and forbidden entry checks |
+| Change `Main-Class` or manifest | JAR fails to run, wrong version | Manifest check, `java -jar` |
+| Add `<exec>` | Errors swallowed, missing binary on CI | Non-zero exit, missing tool, probe, cross-platform |
+| Add `<taskdef>`/antlib | Wrong classpath, missing task, dependency drift | Clean build on fresh runner, pin dependencies |
+| Change target `depends` | Wrong execution order, skipped checks | Clean/release, negative tests, gate checks |
+| Change timestamp/version settings | Unintended artifact changes | Compare metadata and digests if required |
+| Change compression/signing | Invalid JAR/ZIP or broken signature | Archive validation and signature verify |
+| Add caching/incremental logic | Stale output reused | Clean vs incremental comparison |
+| Change output paths | Wrong or stale file published | Verify exact final artifact path |
 
-Ví dụ sau là một **regression rất dễ bị bỏ sót**:
+Here is a **very easy-to-miss regression**:
 
 ```xml
 <target name="release" depends="package,verify-artifact"/>
 ```
 
-Nếu `package` tạo thẳng `dist/demo.jar` rồi `verify-artifact` thất bại, file chưa đạt đã nằm trong vị trí release. Tốt hơn là dùng **staging + verify + publish-local** như ví dụ hoàn chỉnh, đồng thời coi job xuất bản ra ngoài là một bước riêng chỉ chạy sau khi tất cả kiểm tra đạt.
+If `package` writes directly to `dist/demo.jar` and `verify-artifact` fails afterward, a broken file already sits in the release location. Prefer **staging + verify + publish-local** as in the full example, and treat external publishing as a separate step gated behind all verification checks passing.
 
-Một hồi quy khác là xóa `failonerror="true"` khỏi `<exec>`: trình ký số hoặc generator thất bại, nhưng lệnh `ant release` vẫn có thể báo thành công. Ca lỗi cố ý cho công cụ trả exit khác 0 sẽ phát hiện hành vi sai này.
+Another common regression is dropping `failonerror="true"` from `<exec>`: a signer or generator fails, yet `ant release` still reports success. A negative case where the tool exits non-zero catches this mistake immediately.
 
-## 10. Tránh phép thử không ổn định và kết luận sai
+## 10. Avoiding Flaky Tests and False Conclusions
 
-### 10.1. Test phụ thuộc thời gian hoặc mạng
+### 10.1. Time- or Network-Dependent Tests
 
-Nếu test phụ thuộc API internet, mốc thời gian hệ thống hoặc server bên ngoài, một kết quả fail có thể không liên quan thay đổi trong build. Chọn fixture cục bộ và input được chốt cho hồi quy build cốt lõi; đặt integration test phụ thuộc mạng ở lớp riêng với điều kiện chạy rõ ràng.
+If core build regression tests call internet APIs, depend on system clocks, or hit external servers, failures can be unrelated to build changes. Use local fixtures and pinned inputs for core build regression; isolate network-dependent integration tests in a separate tier with clear preconditions.
 
-### 10.2. Hash khác chưa chắc là hồi quy chức năng
+### 10.2. Differing Hashes Do Not Always Mean Functional Regression
 
-Khi hash artifact khác giữa hai môi trường, xác minh đầu tiên là: source có giống, JDK/Ant có giống, timestamp archive và manifest có được chuẩn hóa, thứ tự đóng gói có ổn định không? Nếu yêu cầu release là **byte-for-byte reproducibility**, mọi khác biệt đều phải được điều tra. Nếu yêu cầu chỉ là chức năng, hash khác là tín hiệu phân tích thêm, không thay cho kiểm tra cấu trúc và hành vi.
+When artifact hashes differ across two environments, first check: are sources identical, are JDK/Ant versions identical, are archive/manifest timestamps normalized, and is entry ordering deterministic? If release rules require **byte-for-byte reproducibility**, every diff must be investigated. If only functional equivalence is required, a differing hash is an analytical cue rather than a substitute for structure and behavior checks.
 
-### 10.3. Negative test fail vì sai lý do
+### 10.3. Negative Tests Failing for the Wrong Reason
 
-Ví dụ test thiếu source trả exit khác 0 vì JDK chưa được cài. Nếu bộ điều phối chỉ xem mã thoát, nó có thể thông báo **PASS** sai. Thêm kiểm tra điều kiện tiên quyết và marker lỗi ổn định từ chính Ant, đồng thời phân loại failure hạ tầng.
+For example, a missing-source test exits non-zero because the JDK is not installed. If the test runner only checks the exit code, it reports a false **PASS**. Add prerequisite checks and assert stable error markers emitted by Ant itself, separating infrastructure failures cleanly.
 
-### 10.4. Artifact cũ khiến phép thử cho kết quả giả
+### 10.4. Stale Artifacts Producing False Test Results
 
-Nếu `dist/demo.jar` đã có từ lần build thành công trước, một lần build thất bại vẫn có thể để lại file đó. Test “thất bại rồi không có JAR” phải bắt đầu bằng clean hoặc workspace mới; còn pipeline phát hành thật nên tách staging khỏi đích cuối và không dùng output cũ làm kết quả mới.
+If `dist/demo.jar` already exists from a previous successful build, a failed build can leave that file behind. A "fails and produces no JAR" test must start clean or in a fresh workspace; real release pipelines should keep staging separate from final output and never reuse stale outputs as new results.
 
-### 10.5. Kiểm tra class rời nhưng không kiểm tra archive
+### 10.5. Testing Loose Classes Without Testing the Archive
 
-Chạy `java -cp build/classes demo.Main` chỉ chứng minh class ở thư mục build có thể chạy; không chứng minh JAR có manifest và entry cần thiết. **Luôn smoke test sản phẩm thực tế** khi hợp đồng phát hành là một JAR có thể chạy.
+Running `java -cp build/classes demo.Main` proves only that classes in the build directory run; it does not prove the JAR has the right manifest or packaged entries. **Always smoke-test the actual artifact** when the release contract is a runnable JAR.
 
-### 10.6. Overwrite đầu vào hoặc fixture trong lúc kiểm thử
+### 10.6. Overwriting Inputs or Fixtures During Tests
 
-Ca lỗi nên thực hiện trên bản sao riêng, thư mục test hoặc file fixture. Không dùng target `clean` xóa thư mục nguồn hoặc thay data thật để tiện tạo negative case. Một bộ kiểm thử gây phá hoại dữ liệu làm giảm độ tin cậy của quy trình bảo trì.
+Run negative cases on isolated copies, test folders, or fixture files. Never point `clean` at source folders or modify real files just to stage a failure test. Destructive test suites undermine confidence in the maintenance process.
 
-### 10.7. Đặt kỳ vọng quá yếu
+### 10.7. Setting Expectations Too Weakly
 
-Những khẳng định như “log có chữ BUILD SUCCESSFUL”, “file JAR tồn tại” hay “jar có kích thước lớn hơn 0” có giá trị nhưng quá yếu nếu đứng một mình. Dự án cần chọn ít nhất những điều kiện thể hiện **mục đích sử dụng của artifact**: class/resource đúng, metadata đúng, chạy/khởi tạo được, và không được publish khi thất bại.
+Checks such as "log contains BUILD SUCCESSFUL", "JAR file exists", or "JAR size > 0" are helpful yet far too weak on their own. Projects should enforce at least the conditions representing **how the artifact is actually used**: required classes/resources, valid metadata, successful launch/initialization, and no publishing on failure.
 
-## 11. Bộ tiêu chí bàn giao sau khi bảo trì build
+## 11. Handoff Acceptance Criteria After Build Maintenance
 
-Khi một thay đổi ở Ant đã hoàn tất, người bảo trì nên có khả năng đưa ra câu trả lời có bằng chứng cho các câu hỏi sau:
+Once an Ant change is complete, the maintainer should be able to answer these questions with evidence:
 
-| Câu hỏi | Bằng chứng mong đợi |
-| --- | --- |
-| Có build lại từ trạng thái sạch không? | Log clean release ở workspace mới, exit 0 |
-| Có phụ thuộc output cũ không? | Thử xóa build/dist và so với lần chạy incremental |
-| Khi thiếu input, Ant có dừng không? | Negative test thiếu source, exit khác 0 |
-| Khi biên dịch sai, Ant có dừng trước đóng gói không? | Compiler failure, không có release artifact |
-| Khi tool ngoài lỗi, Ant có trả thất bại không? | Case exit nonzero và missing executable |
-| Artifact có chứa đúng thành phần không? | Danh sách entry JAR và kiểm tra resource |
-| Metadata có đúng không? | Manifest/phiên bản/entry point được kiểm tra |
-| Artifact có dùng được không? | Smoke test trên chính file JAR/ZIP |
-| Có thể phát hành nhầm file chưa đạt không? | Chỉ chuyển từ staging sang dist sau khi verify |
-| CI có báo đúng trạng thái không? | Mã thoát Ant được kiểm tra; negative test không pass giả |
-| Cần hỗ trợ OS/JDK nào? | Ma trận chạy trên môi trường đã xác định |
-| Có thể truy vết lần build không? | Revision, toolchain, log, digest phù hợp |
+| Question | Expected evidence |
+|---|---|
+| Does it build from a clean state? | Clean release log in a fresh workspace, exit 0 |
+| Does it depend on stale outputs? | Comparison after deleting build/dist vs incremental run |
+| Does Ant halt on missing inputs? | Missing-source negative test, non-zero exit |
+| Does Ant halt before packaging on compile errors? | Compiler failure, no release artifact present |
+| Does Ant fail when external tools fail? | Non-zero exit and missing-executable cases |
+| Does the artifact contain all required components? | JAR entry listing and resource checks |
+| Is metadata accurate? | Checked manifest, version, and entry point |
+| Does the artifact actually work? | Smoke test on the JAR/ZIP itself |
+| Can a bad artifact be published accidentally? | Only promoted from staging to dist after verification |
+| Does CI report status accurately? | Ant exit codes checked; negative tests cannot false-pass |
+| Which OS/JDK versions are supported? | Matrix run across defined environments |
+| Is the build traceable? | Revision, toolchain, logs, and digests recorded |
 
-Đây là **tiêu chí cho quy trình bảo trì**, không phải yêu cầu chèn tất cả kiểm tra vào một target. Một số kiểm tra nằm trong `build.xml`, một số trong script CI, một số ở job release. Điều quan trọng là mọi điều kiện bắt buộc đều được thực thi trước khi artifact được coi là hợp lệ.
+These are **maintenance process criteria**, not a rule to cram every check into one target. Some checks live in `build.xml`, some in CI scripts, and some in release jobs. What matters is that every mandatory condition is enforced before an artifact is considered valid.
 
-## 12. Bài thực hành
+## 12. Practice Exercises
 
-### Bài 1 — Clean build và sản phẩm đúng
+### Exercise 1 — Clean Build and Valid Artifact
 
-Tạo hai file `build.xml` và `src/demo/Main.java` ở mục 4, chạy `ant release`. Quan sát `build/staging/demo.jar` và `dist/demo.jar`. Dùng `jar tf` và `java -jar` để xem archive thực sự chứa gì và chạy ra output nào. Ghi nhận các điều kiện mà target `verify-artifact` đã kiểm tra.
+Create `build.xml` and `src/demo/Main.java` from section 4 and run `ant release`. Inspect `build/staging/demo.jar` and `dist/demo.jar`. Use `jar tf` and `java -jar` to inspect the archive's actual contents and output. Note all checks performed by `verify-artifact`.
 
-### Bài 2 — Negative case thiếu source
+### Exercise 2 — Missing Source Negative Case
 
-Chạy `ant -Dsrc.dir=missing-source release` trong một workspace thử nghiệm. Kiểm tra **cả** exit code lẫn sự không tồn tại của `dist/demo.jar`. Giải thích vai trò của `check-input` và vì sao không nên chỉ dựa vào hành vi mặc định của `javac` khi không thấy source.
+Run `ant -Dsrc.dir=missing-source release` in a test workspace. Check **both** the exit code and the absence of `dist/demo.jar`. Explain `check-input`'s role and why relying solely on `<javac>`'s default behavior when sources are missing is unsafe.
 
-### Bài 3 — Negative case manifest sai
+### Exercise 3 — Wrong Manifest Negative Case
 
-Chạy `ant -Dmain.class=demo.DoesNotExist release`. Tìm hiểu vì sao `package` có thể tạo JAR ở `build/staging` nhưng `verify-artifact` thất bại. Trả lời: vì sao `dist/demo.jar` phải vắng mặt, và nếu package được ghi thẳng vào dist thì sẽ có rủi ro gì?
+Run `ant -Dmain.class=demo.DoesNotExist release`. Inspect why `package` can create a JAR in `build/staging` while `verify-artifact` fails. Answer: why must `dist/demo.jar` remain absent, and what risk arises if `package` writes straight to `dist/`?
 
-### Bài 4 — Hồi quy stale class
+### Exercise 4 — Stale Class Regression
 
-Trong bản sao dự án, thêm `src/demo/Legacy.java` và biên dịch. Xóa file Java này, rồi chạy `ant package` **không clean** để quan sát khả năng `Legacy.class` còn nằm trong JAR. Sau đó chạy `ant release` và đối chiếu danh sách entry. Thảo luận khi nào pipeline cần clean bắt buộc, khi nào có thể dựa vào cơ chế dọn output cũ.
+In a project copy, add `src/demo/Legacy.java` and compile. Delete the Java file, then run `ant package` **without clean** to observe `Legacy.class` lingering in the JAR. Next run `ant release` and compare entry lists. Discuss when a pipeline must force clean and when stale-output pruning can be used.
 
-### Bài 5 — Tự thiết kế bảng regression cho dự án thật
+### Exercise 5 — Design a Regression Table for a Real Project
 
-Chọn một dự án Ant có JAR/ZIP hoặc generated resources. Xác định ít nhất một ca của mỗi nhóm: **clean positive**, **negative input/tool failure** và **artifact verification**. Với mỗi ca, mô tả input, target, exit code mong đợi, file đầu ra và phép kiểm xác nhận. Nếu dự án chạy trên nhiều OS, nêu rõ môi trường nào phải thực thi từng ca.
+Pick an Ant project producing a JAR/ZIP or generated resources. Define at least one case for each category: **clean positive**, **negative input/tool failure**, and **artifact verification**. For each case, specify inputs, target, expected exit code, output files, and verification checks. If the project supports multiple OSes, state which environments must run each case.
 
-## Tài liệu tham khảo
+## References
 
-- Apache Ant — [Targets](https://ant.apache.org/manual/targets.html): target, `depends`, `if`/`unless` và thứ tự thực thi.
-- Apache Ant — [Delete task](https://ant.apache.org/manual/Tasks/delete.html): xóa thư mục/file đầu ra trong `clean`.
-- Apache Ant — [Javac task](https://ant.apache.org/manual/Tasks/javac.html): biên dịch và các thuộc tính ảnh hưởng incremental compilation.
-- Apache Ant — [Jar task](https://ant.apache.org/manual/Tasks/jar.html): manifest, đóng gói, kiểm soát archive.
-- Apache Ant — [Unzip task](https://ant.apache.org/manual/Tasks/unzip.html), [Available task](https://ant.apache.org/manual/Tasks/available.html) và [Checksum task](https://ant.apache.org/manual/Tasks/checksum.html): kiểm tra file và thành phần sản phẩm.
-- Apache Ant — [Java task](https://ant.apache.org/manual/Tasks/java.html): smoke test ứng dụng Java/JAR bằng JVM con, xử lý exit và output.
-- Apache Ant — [Exec task](https://ant.apache.org/manual/Tasks/exec.html): công cụ ngoài, `failonerror`, `failifexecutionfails`, `resultproperty`.
-- Apache Ant — [Fail task](https://ant.apache.org/manual/Tasks/fail.html), [Condition task](https://ant.apache.org/manual/Tasks/condition.html), [LoadFile task](https://ant.apache.org/manual/Tasks/loadfile.html): biểu diễn điều kiện bắt buộc và báo lỗi có chủ đích.
+- Apache Ant — [Targets](https://ant.apache.org/manual/targets.html): targets, `depends`, `if`/`unless`, and execution order.
+- Apache Ant — [Delete task](https://ant.apache.org/manual/Tasks/delete.html): deleting output directories/files in `clean`.
+- Apache Ant — [Javac task](https://ant.apache.org/manual/Tasks/javac.html): compilation and attributes affecting incremental compilation.
+- Apache Ant — [Jar task](https://ant.apache.org/manual/Tasks/jar.html): manifests, packaging, and archive controls.
+- Apache Ant — [Unzip task](https://ant.apache.org/manual/Tasks/unzip.html), [Available task](https://ant.apache.org/manual/Tasks/available.html), and [Checksum task](https://ant.apache.org/manual/Tasks/checksum.html): inspecting files and artifact contents.
+- Apache Ant — [Java task](https://ant.apache.org/manual/Tasks/java.html): smoke-testing Java apps/JARs in a child JVM, handling exit codes and output.
+- Apache Ant — [Exec task](https://ant.apache.org/manual/Tasks/exec.html): external tools, `failonerror`, `failifexecutionfails`, `resultproperty`.
+- Apache Ant — [Fail task](https://ant.apache.org/manual/Tasks/fail.html), [Condition task](https://ant.apache.org/manual/Tasks/condition.html), and [LoadFile task](https://ant.apache.org/manual/Tasks/loadfile.html): expressing required conditions and intentional failures.
 
-**Kết luận cần nhớ:** Một thay đổi ở `build.xml` chỉ đáng tin sau khi đã chứng minh quy trình **build sạch được từ nguồn**, **từ chối các điều kiện lỗi đại diện** và **tạo đúng artifact thực tế được sử dụng hoặc triển khai**. Chạy clean, chạy ca lỗi và kiểm tra sản phẩm là ba lớp bằng chứng khác nhau; kết hợp chúng thành một hợp đồng hồi quy có thể lặp lại giúp bảo trì Ant mà không vô tình phá hỏng đường phát hành.
-
+**Key takeaway:** A change to `build.xml` is trustworthy only after proving the workflow **builds cleanly from source**, **rejects representative failure conditions**, and **produces the exact artifact actually used or deployed**. Clean runs, failure cases, and artifact verification form three distinct layers of evidence; combining them into a repeatable regression contract lets you maintain Ant without accidentally breaking release paths.

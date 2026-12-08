@@ -1,27 +1,27 @@
-# Quản lý dependency của build logic tách khỏi dependency ứng dụng trong Gradle
+# Managing Build Logic Dependencies Separately from Application Dependencies in Gradle
 
-## 1. Cùng là `dependencies` nhưng không phải cùng một classpath
+## 1. Both say `dependencies`, yet they are not the same classpath
 
-Một dự án Java sử dụng Gradle có ít nhất **hai thế giới mã nguồn** cùng xuất hiện trong quá trình build:
+A Java project using Gradle involves at least **two worlds of source code** during a build:
 
-1. **Build logic**: mã giúp Gradle hiểu cần áp dụng plugin nào, tạo/cấu hình task nào, kiểm tra project ra sao và tổ chức quy trình build như thế nào. Nó chạy trong quá trình **Gradle thực thi build**, thường trên Gradle JVM và plugin/build-script classloaders.
-2. **Application/library code**: mã `src/main/java` hoặc `src/main/kotlin` mà dự án đang tạo ra. Nó được biên dịch thành classes/JAR, chạy trên JVM của ứng dụng hoặc được thư viện bên ngoài sử dụng.
+1. **Build logic**: code that tells Gradle which plugins to apply, which tasks to create/configure, how to check the project, and how to organize the build workflow. It runs while **Gradle executes the build**, typically on the Gradle JVM and plugin/build-script classloaders.
+2. **Application/library code**: code in `src/main/java` or `src/main/kotlin` that the project produces. It is compiled into classes/JARs, executed on the application's JVM, or consumed by external libraries.
 
-Hai thế giới này đều có thể khai báo thư viện Java, nhưng **lý do và nơi chúng cần thư viện hoàn toàn khác nhau**.
+Both worlds can declare Java libraries, yet **why and where they need those libraries are completely different**.
 
-Ví dụ:
+For example:
 
-- Một convention plugin dùng **Guava** để chuẩn hóa nhãn task trong build. Guava phải có mặt khi **plugin được chạy bởi Gradle**, không phải vì ứng dụng Java cần Guava.
-- Ứng dụng dùng **Apache Commons Lang** trong phương thức `Main.main`. Commons Lang phải có mặt trên **compile/runtime classpath của ứng dụng**, không phải dependency bắt buộc để compile convention plugin.
-- JUnit Jupiter phục vụ **unit tests của ứng dụng**; nó không tự trở thành library runtime của ứng dụng và cũng không tự là test dependency của project chứa build logic.
+- A convention plugin uses **Guava** to normalize task labels during the build. Guava must be present when **the plugin is run by Gradle**, not because the Java application needs Guava.
+- The application uses **Apache Commons Lang** inside `Main.main`. Commons Lang must be on the **application's compile/runtime classpath**, not a mandatory dependency for compiling the convention plugin.
+- JUnit Jupiter serves **the application's unit tests**; it does not automatically become an application runtime library, nor is it automatically a test dependency of the build-logic project.
 
-Kết luận quan trọng:
+Key conclusion:
 
-> **`implementation(...)` có ý nghĩa trong phạm vi project và plugin đã khai báo nó.** `implementation("com.google.guava:guava:...")` trong `build-logic/build.gradle.kts` không tự thêm Guava vào `app:runtimeClasspath`. Muốn ứng dụng dùng Guava, phải khai báo dependency tương ứng ở app hoặc để một plugin chủ động thêm dependency vào project app.
+> **`implementation(...)` applies within the scope of the project and plugin that declared it.** `implementation("com.google.guava:guava:...")` in `build-logic/build.gradle.kts` does not automatically add Guava to `app:runtimeClasspath`. For the application to use Guava, the corresponding dependency must be declared on `app` or explicitly added to the `app` project by a plugin.
 
-Đây là kỹ thuật cốt lõi khi xây dựng **build logic dùng chung**: giữ cho build tools không trộn với thư viện nghiệp vụ, tránh classpath phình to, xung đột versions và rủi ro đưa công cụ build vào sản phẩm đã phát hành.
+This is a core principle when building **shared build logic**: keep build tools separate from business libraries to avoid classpath bloat, version conflicts, and the risk of shipping build tools inside released products.
 
-## 2. Sơ đồ các classpath và repository độc lập
+## 2. Diagram of independent classpaths and repositories
 
 ```text
                       Gradle invocation
@@ -45,42 +45,42 @@ Kết luận quan trọng:
         |                                           |     commons-lang3
         v                                           v
   Gradle plugin classpath                       Application classpath
-  Guava hỗ trợ plugin/task                      Commons Lang hỗ trợ Main
+  Guava supports plugin/task                    Commons Lang supports Main
         |                                           |
-        +------ plugin có thể CẤU HÌNH app ---------+
-               nhưng dependency plugin KHÔNG
-               tự chuyển thành dependency app
+        +------ plugin can CONFIGURE app -----------+
+               yet plugin dependency does NOT
+               automatically become app dependency
 ```
 
-Có thể hình dung một plugin như một **công cụ trong xưởng**, còn application dependencies như **linh kiện trong sản phẩm**. Búa, thước hay thiết bị kiểm thử phục vụ công đoạn sản xuất; không tự được đóng gói vào sản phẩm khi nó rời xưởng.
+You can picture a plugin as **a tool in the factory**, and application dependencies as **components in the product**. Hammers, rulers, and test rigs support manufacturing; they are not automatically packaged into the product when it leaves the factory.
 
-Điều này là **mô hình khái niệm**, không khẳng định Gradle chỉ có đúng hai Java classloaders. Thực tế còn Gradle runtime, settings script, build scripts, plugin classloaders, included builds, annotation processors và toolchains. Điểm cần bảo toàn là **phạm vi dependency resolution và classpath của từng mục đích**.
+This is a **conceptual model**, not a claim that Gradle only has exactly two Java classloaders. In reality there are also the Gradle runtime, settings scripts, build scripts, plugin classloaders, included builds, annotation processors, and toolchains. What must be preserved is **the scope of dependency resolution and classpath for each purpose**.
 
-### 2.1. Bảng phân biệt nhanh
+### 2.1. Quick distinction table
 
-| Nơi cấu hình | Dependency phục vụ | Có tự nằm trên runtime classpath ứng dụng? |
+| Where configured | Whom the dependency serves | Automatically on app runtime classpath? |
 | --- | --- | --- |
-| `build-logic/build.gradle.kts` → `implementation` | Mã custom plugin/task trong build logic | **Không** |
-| `buildSrc/build.gradle.kts` → `implementation` | Mã build logic trong `buildSrc` | **Không** |
-| `buildscript { dependencies { classpath(...) } }` | Legacy build script/plugin classpath | **Không** |
-| `plugins { id("...") version "..." }` | Gradle plugin áp dụng cho project | **Không**, trừ khi plugin chủ động thêm app dependency |
-| `pluginManagement.repositories` | Tìm plugin markers/implementations theo plugin DSL | Không phải app runtime repository |
-| `app/dependencies { implementation(...) }` | Mã chính ứng dụng khi compile và chạy | **Có** trên runtime classpath của app |
-| `app/dependencies { runtimeOnly(...) }` | Mã chỉ cần khi chạy | **Có** trên runtime classpath |
-| `app/dependencies { testImplementation(...) }` | Compile/chạy test trong test source set | Không tự vào main runtime classpath |
-| `app/dependencies { compileOnly(...) }` | Compile nhưng không được đưa vào main runtime bởi khai báo đó | Không |
-| `annotationProcessor(...)` | Processor chạy khi JavaCompile biên dịch | Không mặc định là app runtime |
-| `gradlePluginPortal()` | Repository tìm plugin artifacts | Không tự làm application repository |
+| `build-logic/build.gradle.kts` → `implementation` | Custom plugin/task code in build logic | **No** |
+| `buildSrc/build.gradle.kts` → `implementation` | Build logic code in `buildSrc` | **No** |
+| `buildscript { dependencies { classpath(...) } }` | Legacy build script/plugin classpath | **No** |
+| `plugins { id("...") version "..." }` | Gradle plugin applied to project | **No**, unless the plugin explicitly adds an app dependency |
+| `pluginManagement.repositories` | Locating plugin markers/implementations for the plugin DSL | Not an app runtime repository |
+| `app/dependencies { implementation(...) }` | Main application code at compile and runtime | **Yes**, on the app's runtime classpath |
+| `app/dependencies { runtimeOnly(...) }` | Code needed only at runtime | **Yes**, on the runtime classpath |
+| `app/dependencies { testImplementation(...) }` | Compiling/running tests in the test source set | Not automatically in main runtime classpath |
+| `app/dependencies { compileOnly(...) }` | Compilation, without entering main runtime from that declaration | No |
+| `annotationProcessor(...)` | Processor running when `JavaCompile` compiles | Not app runtime by default |
+| `gradlePluginPortal()` | Repository for finding plugin artifacts | Not automatically an application repository |
 
-**Một thư viện có thể xuất hiện ở nhiều phạm vi nếu bạn khai báo nó ở nhiều nơi.** Khi Guava vừa là tool dependency của plugin vừa là implementation dependency của app, hai khai báo có thể dùng versions khác nhau, tùy Gradle/plugin compatibility và graph riêng. Không nên cố dựa vào Guava do Gradle/plugin đã tải để app biên dịch.
+**A library can appear in multiple scopes if declared in multiple places.** When Guava is both a plugin tool dependency and an app implementation dependency, the two declarations can use different versions depending on Gradle/plugin compatibility and their separate graphs. Never rely on Guava downloaded by Gradle/a plugin to compile the app.
 
-## 3. Nhiều cơ chế build logic và phạm vi dependency của chúng
+## 3. Build logic mechanisms and their dependency scopes
 
-Gradle hỗ trợ nhiều cách tổ chức mã build logic. Cần biết chúng chạy ở đâu để đặt dependency vào đúng nơi.
+Gradle supports several ways of organizing build logic code. Know where they run so dependencies go in the right place.
 
-### 3.1. Build script trực tiếp
+### 3.1. Direct build script
 
-Một project có thể viết logic ngay trong `build.gradle.kts`:
+A project can write logic directly inside `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -94,13 +94,13 @@ tasks.register("printInfo") {
 }
 ```
 
-Đoạn script được Gradle đánh giá để cấu hình tasks; nó không trở thành Java class của ứng dụng. Khi script phức tạp hoặc nhiều modules dùng chung, nên trích thành plugin/convention plugin có cấu trúc và kiểm thử riêng.
+The script is evaluated by Gradle to configure tasks; it does not become an application Java class. When scripts get complex or shared across modules, extract them into structured, independently tested plugins/convention plugins.
 
 ### 3.2. `buildSrc`
 
-`buildSrc` là thư mục đặc biệt được Gradle phát hiện ở root của build. Gradle biên dịch source ở đó rồi đưa classes/build logic của nó vào classpath build scripts của build chính.
+`buildSrc` is a special directory detected by Gradle at the build root. Gradle compiles sources there and places its classes/build logic onto the classpath of the main build's build scripts.
 
-Ví dụ:
+Example:
 
 ```text
 root/
@@ -114,7 +114,7 @@ root/
     └── src/main/java/...
 ```
 
-Nếu `buildSrc` cần thư viện khi biên dịch helper:
+If `buildSrc` needs a library to compile the helper:
 
 ```kotlin
 // buildSrc/build.gradle.kts
@@ -131,15 +131,15 @@ dependencies {
 }
 ```
 
-Guava ở đây là dependency của **buildSrc project**. Việc `BuildHelper.java` có thể dùng `CaseFormat` không làm `app/src/main/java` tự import được Guava.
+Guava here is a dependency of **the `buildSrc` project**. The fact that `BuildHelper.java` can use `CaseFormat` does not allow `app/src/main/java` to import Guava automatically.
 
-`buildSrc` rất tiện cho bước đầu, nhưng Gradle thường phải biên dịch và quan sát thay đổi `buildSrc` trước khi cấu hình main build. Với dự án lớn, `buildSrc` có thể làm nhiều build scripts/configuration phụ thuộc chung vào một phạm vi build logic rộng. Do đó **included build `build-logic` chuyên dụng** thường phù hợp hơn cho logic dùng chung quy mô lớn. Đây là khuyến nghị tổ chức, không phải `buildSrc` bị cấm.
+`buildSrc` is convenient initially, yet Gradle often must compile and watch `buildSrc` changes before configuring the main build. In large projects, `buildSrc` can make many build scripts/configurations share a broad build-logic scope. Therefore, a dedicated **included build `build-logic`** is often better suited for large-scale shared logic. This is an organizational recommendation, not that `buildSrc` is forbidden.
 
 ### 3.3. Included build `build-logic`
 
-Một thư mục `build-logic` có `settings.gradle.kts`, `build.gradle.kts` và source độc lập có thể là một **included build**. Nó có dependency repositories, configurations và plugin tasks của riêng mình.
+A `build-logic` directory with independent `settings.gradle.kts`, `build.gradle.kts`, and sources can act as an **included build**. It has its own dependency repositories, configurations, and plugin tasks.
 
-Ví dụ trong root settings:
+Example in root settings:
 
 ```kotlin
 pluginManagement {
@@ -150,13 +150,13 @@ rootProject.name = "dependency-boundaries-lab"
 include("app")
 ```
 
-Khi `build-logic` tạo Gradle plugins, `pluginManagement.includeBuild(...)` giúp plugin resolution ở main build tìm plugin từ source local **sớm đủ để áp dụng trong `plugins { ... }`**.
+When `build-logic` builds Gradle plugins, `pluginManagement.includeBuild(...)` lets plugin resolution in the main build find plugins from local source **early enough to apply in `plugins { ... }`**.
 
-Trong một số cấu trúc khác, `includeBuild("build-logic")` nằm ngoài `pluginManagement` cũng có thể tham gia composite builds và plugin resolution theo mô hình phù hợp. Nhưng bài này dùng dạng trong `pluginManagement` cho **plugin-producing build** để ý định rõ ràng. Không nhầm nó với `include(":build-logic")`: latter sẽ đăng ký subproject, không tạo một included build riêng.
+In some setups, `includeBuild("build-logic")` outside `pluginManagement` can also participate in composite builds and plugin resolution accordingly. However, this article uses the `pluginManagement` form for **plugin-producing builds** to make intent explicit. Do not confuse it with `include(":build-logic")`: the latter registers a subproject rather than creating a separate included build.
 
-### 3.4. Plugin đã publish trên Plugin Portal/Maven repository
+### 3.4. Plugins published on the Plugin Portal / Maven repositories
 
-Khi plugin được phát hành để nhiều dự án dùng:
+When a plugin is published for reuse across projects:
 
 ```kotlin
 plugins {
@@ -164,17 +164,17 @@ plugins {
 }
 ```
 
-Gradle cần resolve plugin ID, version, marker và implementation từ những plugin repositories thích hợp. Các JAR đó phục vụ **Gradle build logic**; không tự biến thành app dependencies.
+Gradle must resolve the plugin ID, version, marker, and implementation from appropriate plugin repositories. Those JARs serve **Gradle build logic**; they do not automatically turn into app dependencies.
 
-Trong bài, ID/version trên là **minh họa cú pháp**, không phải lời khẳng định có plugin thực tên `some.public.plugin`. Ví dụ runnable sẽ dùng plugin local `dev.learning.java-conventions` do chính build tạo.
+In this article, that ID/version is **illustrative syntax**, not a claim that a real plugin named `some.public.plugin` exists. The runnable example uses local plugin `dev.learning.java-conventions` built by the build itself.
 
-## 4. Phân biệt repository dùng cho plugin, build logic và ứng dụng
+## 4. Distinguishing repositories for plugins, build logic, and applications
 
-Cùng là `mavenCentral()` hoặc `gradlePluginPortal()`, nhưng **nơi khai báo** quyết định phạm vi dùng.
+Both might say `mavenCentral()` or `gradlePluginPortal()`, yet **where it is declared** determines its scope.
 
 ### 4.1. `pluginManagement.repositories`
 
-Trong `settings.gradle.kts` của main build:
+In the main build's `settings.gradle.kts`:
 
 ```kotlin
 pluginManagement {
@@ -185,13 +185,13 @@ pluginManagement {
 }
 ```
 
-Danh sách này chủ yếu giải quyết **plugin requests** từ `plugins { ... }` và plugin resolution của build tương ứng. Nếu một plugin chỉ có trong repository nội bộ, cần cấu hình plugin repository phù hợp tại đây hoặc qua các cơ chế plugin resolution được Gradle hỗ trợ.
+This list primarily resolves **plugin requests** from `plugins { ... }` and plugin resolution for that build. If a plugin only exists in an internal repository, configure the appropriate plugin repository here or through Gradle-supported plugin resolution mechanisms.
 
-**Không** suy ra ứng dụng sẽ tải được `org.apache.commons:commons-lang3` chỉ vì main build có `pluginManagement.repositories.mavenCentral()`.
+**Do not** infer that the application can download `org.apache.commons:commons-lang3` simply because the main build has `pluginManagement.repositories.mavenCentral()`.
 
-### 4.2. `app.repositories` hoặc `dependencyResolutionManagement.repositories`
+### 4.2. `app.repositories` or `dependencyResolutionManagement.repositories`
 
-Trong `app/build.gradle.kts`:
+In `app/build.gradle.kts`:
 
 ```kotlin
 repositories {
@@ -199,7 +199,7 @@ repositories {
 }
 ```
 
-Đây là nơi project `:app` resolve các dependencies `implementation`, `testImplementation`, `runtimeOnly` v.v. Nếu tổ chức dùng tập trung repositories ở settings:
+This is where project `:app` resolves `implementation`, `testImplementation`, `runtimeOnly`, etc. If an organization centralizes repositories in settings:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -209,11 +209,11 @@ dependencyResolutionManagement {
 }
 ```
 
-thì cần tuân theo repository mode của build. Với `RepositoriesMode.FAIL_ON_PROJECT_REPOS`, không nên thêm `repositories` vào từng project nữa. Ví dụ runnable của bài dùng cách khai báo **tại app project** để thấy ranh giới rõ.
+then you must obey the build's repository mode. Under `RepositoriesMode.FAIL_ON_PROJECT_REPOS`, do not add `repositories` blocks inside individual projects. The runnable example in this article declares it **in the app project** to make the boundary visible.
 
 ### 4.3. `build-logic.repositories`
 
-Included build `build-logic` là một Gradle build riêng, nên nó phải có nguồn lấy **dependency của plugin implementation**:
+The included build `build-logic` is a separate Gradle build, so it must have a source to fetch **plugin implementation dependencies**:
 
 ```kotlin
 // build-logic/build.gradle.kts
@@ -226,11 +226,11 @@ dependencies {
 }
 ```
 
-Không phải vì main build có `app.repositories.mavenCentral()` mà `build-logic` tự mượn repository này. Nếu build logic cần private Maven repository, phải cấu hình phù hợp **trong build logic/settings của nó**, không khai báo nhầm ở `:app`.
+Having `app.repositories.mavenCentral()` in the main build does not let `build-logic` borrow that repository automatically. If build logic needs a private Maven repository, configure it **inside `build-logic` or its settings**, not mistakenly inside `:app`.
 
-### 4.4. `buildscript.repositories` và legacy classpath
+### 4.4. `buildscript.repositories` and the legacy classpath
 
-Legacy plugin/build logic có thể viết:
+Legacy plugins/build logic may write:
 
 ```kotlin
 buildscript {
@@ -243,35 +243,35 @@ buildscript {
 }
 ```
 
-Đây là **build script classpath**, không phải `app:implementation`. Một library có mặt ở đó có thể được build script/plugin sử dụng trong bối cảnh classloader phù hợp, nhưng Java source của ứng dụng vẫn cần dependency của chính nó khi import lớp đó.
+This is the **build script classpath**, not `app:implementation`. A library present there can be used by build scripts/plugins in the appropriate classloader context, yet the application's Java source still needs its own dependency to import that class.
 
-`buildscript` hữu ích khi làm việc với một số legacy plugins; với plugin hiện đại, thường ưu tiên `plugins { ... }`, `pluginManagement` và convention plugins để dễ hiểu plugin resolution/versions.
+`buildscript` is useful when working with certain legacy plugins; for modern plugins, prefer `plugins { ... }`, `pluginManagement`, and convention plugins for clearer plugin resolution and versioning.
 
-### 4.5. Bảng repository và configuration
+### 4.5. Repository and configuration table
 
-| Câu hỏi | Nơi cần kiểm tra |
+| Question | Where to check |
 | --- | --- |
-| Plugin ID từ `plugins` được tìm ở đâu? | `settings.pluginManagement.repositories` hoặc plugin-producing included build |
-| JAR giúp chạy custom Gradle plugin được tìm ở đâu? | Repositories của project build plugin, ví dụ `build-logic.repositories` |
-| Commons Lang được `:app` tải ở đâu? | `:app.repositories` hoặc `dependencyResolutionManagement.repositories` |
-| Legacy plugin classpath được tải ở đâu? | `buildscript.repositories` |
-| App test libraries được tìm ở đâu? | Cùng project dependency repositories nhưng configuration `testImplementation`/`testRuntimeOnly` |
-| Plugin publish ra repository nào? | `publishing.repositories` của plugin-producing build |
-| App/library artifacts publish ra repository nào? | `publishing.repositories` của project ứng dụng/thư viện |
+| Where are plugin IDs from `plugins` looked up? | `settings.pluginManagement.repositories` or a plugin-producing included build |
+| Where are JARs needed to run a custom Gradle plugin fetched? | Repositories of the plugin build project, e.g., `build-logic.repositories` |
+| Where does `:app` download Commons Lang from? | `:app.repositories` or `dependencyResolutionManagement.repositories` |
+| Where is a legacy plugin classpath downloaded from? | `buildscript.repositories` |
+| Where are app test libraries fetched from? | Same project dependency repositories, but `testImplementation`/`testRuntimeOnly` configuration |
+| Which repository are plugin artifacts published to? | `publishing.repositories` of the plugin-producing build |
+| Which repository are app/library artifacts published to? | `publishing.repositories` of the app/library project |
 
-**Repository không phải classpath.** Repository cho biết Gradle có thể tìm artifacts ở đâu; **configuration/dependency declaration** quyết định artifact có thuộc graph nào. Có `mavenCentral()` mà không khai báo `implementation` cũng không tự đặt Commons Lang vào compile classpath của app.
+**A repository is not a classpath.** A repository tells Gradle where to find artifacts; a **configuration/dependency declaration** decides which graph an artifact belongs to. Having `mavenCentral()` without declaring `implementation` will not put Commons Lang onto the app's compile classpath.
 
-## 5. Bài thực hành hoàn chỉnh: Java 17, hai dependency graphs độc lập
+## 5. Complete practice lab: Java 17, two independent dependency graphs
 
-Ta xây project gồm:
+We build a project containing:
 
-- Một **included build `build-logic`** viết **binary Gradle plugin bằng Java 17**.
-- Plugin đó dùng **Guava `CaseFormat`** trong một task Gradle `conventionInfo`.
-- Một **app Java 17** áp dụng plugin trên, nhưng trong source ứng dụng chỉ dùng **Apache Commons Lang `StringUtils`**.
-- App có unit test JUnit 5, để làm rõ test dependency cũng có phạm vi riêng.
-- Các lệnh xem `runtimeClasspath` của app và build-logic chứng minh **Guava không tự xuất hiện trong graph của app**.
+- An **included build `build-logic`** implementing a **Java 17 binary Gradle plugin**.
+- That plugin uses **Guava `CaseFormat`** in a Gradle task `conventionInfo`.
+- A **Java 17 app** applying the plugin, while its own source uses only **Apache Commons Lang `StringUtils`**.
+- The app has a JUnit 5 unit test, showing test dependencies also have their own scope.
+- Commands inspecting `runtimeClasspath` of the app and `build-logic` prove **Guava does not automatically appear in the app's graph**.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory layout
 
 ```text
 dependency-boundaries-lab/
@@ -289,9 +289,9 @@ dependency-boundaries-lab/
         └── test/java/demo/MainTest.java
 ```
 
-Không cần tạo sẵn `build/`. Gradle tạo output khi compile/run. Với project mới, nếu chưa có Gradle Wrapper, cần Gradle tương thích đã cài để sinh Wrapper một lần.
+No need to pre-create `build/`. Gradle generates outputs during compile/run. In a brand-new project without a Gradle Wrapper, a compatible installed Gradle version is needed to generate the Wrapper once.
 
-**Môi trường:** Gradle hiện đại hỗ trợ Java 17 (ví dụ Gradle 8.5+), JDK 17 được Gradle nhận diện, Maven Central hoặc dependency cache phù hợp. Ví dụ không cần Android SDK, Kotlin application plugin, Docker hay credential repository.
+**Environment:** Modern Gradle supporting Java 17 (e.g., Gradle 8.5+), JDK 17 recognized by Gradle, Maven Central or an appropriate dependency cache. The example needs no Android SDK, Kotlin application plugin, Docker, or repository credentials.
 
 ### 5.2. Root `settings.gradle.kts`
 
@@ -304,13 +304,13 @@ rootProject.name = "dependency-boundaries-lab"
 include("app")
 ```
 
-Phân tích:
+Analysis:
 
-- `includeBuild("build-logic")` đăng ký plugin-producing build cục bộ.
-- `include("app")` đăng ký **subproject ứng dụng** trong main build.
-- `build-logic` có `settings` riêng, không phải `:build-logic` subproject của root.
-- Root project name là `dependency-boundaries-lab`; nó không ảnh hưởng tọa độ Commons Lang/Guava.
-- Chưa cần thêm plugin repository ngoài mặc định vì các Gradle plugins sử dụng trong lab là built-in hoặc plugin local của included build.
+- `includeBuild("build-logic")` registers the local plugin-producing build.
+- `include("app")` registers the **application subproject** in the main build.
+- `build-logic` has its own `settings`; it is not a `:build-logic` subproject of root.
+- The root project name is `dependency-boundaries-lab`; it does not affect Commons Lang/Guava coordinates.
+- No extra plugin repository beyond defaults is needed since the Gradle plugins used in the lab are built-in or local to the included build.
 
 ### 5.3. `build-logic/settings.gradle.kts`
 
@@ -318,7 +318,7 @@ Phân tích:
 rootProject.name = "build-logic"
 ```
 
-Một build độc lập nên có identity dễ phân biệt. Nếu có nhiều included builds trong dự án thật, hãy tránh tên build trùng khiến Gradle khó định danh project/task paths.
+An independent build should have a distinct identity. When a real project has multiple included builds, avoid duplicate build names so Gradle can clearly distinguish project/task paths.
 
 ### 5.4. `build-logic/build.gradle.kts`
 
@@ -336,7 +336,7 @@ java {
 }
 
 dependencies {
-    // Chỉ phục vụ compile/runtime của custom Gradle plugin.
+    // Serves only compilation/runtime of the custom Gradle plugin.
     implementation("com.google.guava:guava:33.3.0-jre")
 }
 
@@ -350,13 +350,13 @@ gradlePlugin {
 }
 ```
 
-Plugin `java-gradle-plugin` (Gradle Plugin Development plugin) giúp đăng ký plugin ID/implementation class, cung cấp Gradle API cho plugin compilation theo cơ chế của nó và tạo plugin descriptors.
+The `java-gradle-plugin` (Gradle Plugin Development plugin) registers plugin IDs/implementation classes, provides the Gradle API for plugin compilation as designed, and generates plugin descriptors.
 
-**Guava nằm trong `dependencies` của project `build-logic`**, không nằm trong `app`. Nó được tải để mã `ConventionInfoTask` có thể import `com.google.common.base.CaseFormat`. Phần plugin implementation và các dependency cần thiết phải có thể được Gradle load khi plugin/task chạy.
+**Guava sits inside `dependencies` of the `build-logic` project**, not inside `app`. It is downloaded so `ConventionInfoTask` can import `com.google.common.base.CaseFormat`. The plugin implementation and its required dependencies must be loadable by Gradle when the plugin/task runs.
 
-Không gọi `implementation("com.google.guava:guava:...")` trong app chỉ để “cho plugin chạy được”: đó sẽ là cách thêm Guava vào graph ứng dụng không cần thiết, không sửa đúng nguyên nhân nếu build-logic thiếu classpath.
+Do not add `implementation("com.google.guava:guava:...")` in `app` just to "make the plugin work": that adds Guava unnecessarily to the application graph without fixing the root cause if `build-logic` lacks classpath dependencies.
 
-### 5.5. Mã Java đăng ký plugin
+### 5.5. Java code registering the plugin
 
 **File `build-logic/src/main/java/dev/learning/JavaConventionsPlugin.java`:**
 
@@ -379,16 +379,16 @@ public final class JavaConventionsPlugin implements Plugin<Project> {
 }
 ```
 
-Lớp triển khai `Plugin<Project>`, được Gradle gọi khi project áp dụng ID `dev.learning.java-conventions`.
+This class implements `Plugin<Project>`, invoked by Gradle when a project applies ID `dev.learning.java-conventions`.
 
-- `apply("java")` yêu cầu project app có Java plugin.
-- `register("conventionInfo", ...)` tạo một task cho app.
-- Plugin **không thêm Guava vào `app.dependencies`**.
-- Task type `ConventionInfoTask` do build logic cung cấp, không phải một class ứng dụng.
+- `apply("java")` ensures the app project has the Java plugin.
+- `register("conventionInfo", ...)` creates a task for the app.
+- The plugin **does not add Guava to `app.dependencies`**.
+- The `ConventionInfoTask` task type is supplied by build logic, not an application class.
 
-Trong project thật, convention plugin có thể cấu hình toolchain, compiler flags, test framework hoặc quality checks, nhưng không phải tùy chỉnh nào cũng nên thực hiện vô điều kiện. Bài lab cố tình giữ plugin nhỏ và dễ kiểm tra để tập trung vào dependency isolation.
+In a real project, a convention plugin might configure toolchains, compiler flags, test frameworks, or quality checks, though not every customization should be applied unconditionally. The lab intentionally keeps the plugin small and easy to inspect to focus on dependency isolation.
 
-### 5.6. Custom task thật sự gọi Guava
+### 5.6. Custom task actually calling Guava
 
 **File `build-logic/src/main/java/dev/learning/ConventionInfoTask.java`:**
 
@@ -412,9 +412,9 @@ public abstract class ConventionInfoTask extends DefaultTask {
 }
 ```
 
-Lệnh `CaseFormat.LOWER_HYPHEN.to(CaseFormat.UPPER_CAMEL, "build-logic")` trả về **`BuildLogic`**. Đây là nơi dependency Guava **được sử dụng thật** bởi một Gradle task implementation.
+`CaseFormat.LOWER_HYPHEN.to(CaseFormat.UPPER_CAMEL, "build-logic")` returns **`BuildLogic`**. This is where the Guava dependency **is actually used** by a Gradle task implementation.
 
-Task này chỉ ghi một dòng diagnostic, không tạo output files và không được thiết kế để cache. Gradle có thể chạy task trong mọi invocation được yêu cầu; đây là hành vi phù hợp cho một task minh họa. Với task biến đổi file trong production, phải khai báo `@Input`/`@OutputFile` hoặc các Gradle Property APIs và đảm bảo tương thích configuration cache.
+This task only logs a diagnostic line, produces no output files, and is not designed to be cacheable. Gradle will execute the task whenever requested; this behavior fits an illustrative task. For production tasks that transform files, declare `@Input`/`@OutputFile` or Gradle Property APIs and ensure configuration cache compatibility.
 
 ### 5.7. `app/build.gradle.kts`
 
@@ -433,10 +433,10 @@ repositories {
 }
 
 dependencies {
-    // Chỉ app cần Commons Lang để chạy Main.main.
+    // Only the app needs Commons Lang to run Main.main.
     implementation("org.apache.commons:commons-lang3:3.14.0")
 
-    // Test dependencies thuộc test classpath của app.
+    // Test dependencies belong to the app's test classpath.
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.2")
 }
@@ -450,17 +450,17 @@ tasks.test {
 }
 ```
 
-Chú ý:
+Notice:
 
-- `application` là Gradle built-in plugin, cung cấp task `run`.
-- `id("dev.learning.java-conventions")` tìm plugin từ included `build-logic`; không cần publish plugin lên Portal.
-- Custom plugin `apply("java")` và Application plugin cùng yêu cầu Java plugin; Gradle áp dụng Java plugin theo cơ chế idempotent, không tạo hai Java plugins xung đột chỉ vì được yêu cầu ở hai nơi.
-- `repositories.mavenCentral()` trong app dùng cho Commons Lang và JUnit của app; **không thay thế** `repositories` trong build-logic.
-- `implementation(commons-lang3)` đưa Commons Lang vào main compile/runtime classpaths.
-- `testImplementation(JUnit)` không tự thêm JUnit vào `app:runtimeClasspath` dành cho source main.
-- Không có `implementation(Guava)` trong app: app không cần Guava để build hoặc chạy Java code chính.
+- `application` is a built-in Gradle plugin providing the `run` task.
+- `id("dev.learning.java-conventions")` locates the plugin from included `build-logic`; no need to publish the plugin to the Portal.
+- Both the custom plugin's `apply("java")` and the Application plugin request the Java plugin; Gradle applies the Java plugin idempotently without creating two conflicting Java plugins just because it was requested twice.
+- `repositories.mavenCentral()` in `app` serves Commons Lang and JUnit for `app`; it **does not replace** `repositories` in `build-logic`.
+- `implementation(commons-lang3)` places Commons Lang on the main compile/runtime classpaths.
+- `testImplementation(JUnit)` does not automatically add JUnit to `app:runtimeClasspath` for main sources.
+- There is no `implementation(Guava)` in `app`: the app does not need Guava to compile or run its main Java code.
 
-### 5.8. Mã ứng dụng
+### 5.8. Application code
 
 **File `app/src/main/java/demo/Main.java`:**
 
@@ -484,7 +484,7 @@ public final class Main {
 }
 ```
 
-`Main` import `StringUtils` từ Commons Lang vì đó là **ứng dụng cần** thư viện này. Không import Guava `CaseFormat`; class đó thuộc code plugin của build logic.
+`Main` imports `StringUtils` from Commons Lang because **the application needs** this library. It does not import Guava `CaseFormat`; that class belongs to the build-logic plugin code.
 
 **File `app/src/test/java/demo/MainTest.java`:**
 
@@ -503,17 +503,17 @@ final class MainTest {
 }
 ```
 
-Test sử dụng JUnit Jupiter từ `app:testImplementation`. Plugin build logic không cần JUnit Jupiter của app để compile mã plugin.
+The test uses JUnit Jupiter from `app:testImplementation`. The build-logic plugin does not need the app's JUnit Jupiter to compile plugin code.
 
-### 5.9. Tạo Gradle Wrapper và chạy
+### 5.9. Generating the Gradle Wrapper and running
 
-Nếu repo đã có Gradle Wrapper, giữ Wrapper có sẵn. Nếu dựng project hoàn toàn mới, máy cần bản Gradle tương thích để chạy một lần:
+If the repo already has a Gradle Wrapper, keep the existing Wrapper. If building from scratch, you need a compatible Gradle installation to run once:
 
 ```bash
 gradle wrapper
 ```
 
-Sau đó, từ thư mục **`dependency-boundaries-lab`**:
+Then, from **`dependency-boundaries-lab`**:
 
 Linux/macOS:
 
@@ -533,29 +533,29 @@ Windows PowerShell:
 .\gradlew.bat :app:test --console=plain
 ```
 
-Khi build-logic, Java toolchain và dependencies được chuẩn bị đúng:
+When `build-logic`, the Java toolchain, and dependencies are properly set up:
 
-**Dòng do custom Gradle task `conventionInfo` ghi ở mức lifecycle:**
+**Line logged by custom Gradle task `conventionInfo` at lifecycle level:**
 
 ```text
 Build logic helper: BuildLogic
 ```
 
-**Stdout do ứng dụng `Main.main` tạo khi chạy `:app:run --quiet`:**
+**Stdout produced by application `Main.main` when running `:app:run --quiet`:**
 
 ```text
 Hello, Gradle!
 ```
 
-Gradle có thể in thêm các dòng task và build status cho `conventionInfo` vì đang chạy `--console=plain`, nhưng chuỗi của custom task là chính xác như trên. Lệnh `:app:test` cần hoàn thành không có assertion failures.
+Gradle may print extra task and build status lines for `conventionInfo` since `--console=plain` is used, yet the custom task's string is exact as above. `:app:test` should complete with zero assertion failures.
 
-**Các lệnh trên không khẳng định app đã chứa Guava.** Nó chứng minh plugin chạy được với Guava ở classpath build logic, còn ứng dụng dùng Commons Lang của chính mình.
+**These commands do not claim the app contains Guava.** They demonstrate the plugin runs with Guava on the build-logic classpath while the application uses its own Commons Lang.
 
-## 6. Chứng minh hai dependency graphs không trộn nhau
+## 6. Proving the two dependency graphs do not mix
 
-### 6.1. Xem app compile/runtime classpaths
+### 6.1. Inspecting app compile/runtime classpaths
 
-Đứng tại root project:
+From the root project:
 
 ```bash
 ./gradlew :app:dependencies --configuration compileClasspath
@@ -563,18 +563,18 @@ Gradle có thể in thêm các dòng task và build status cho `conventionInfo` 
 ./gradlew :app:dependencies --configuration testRuntimeClasspath
 ```
 
-Với lab:
+For the lab:
 
-- `compileClasspath` của app chứa `org.apache.commons:commons-lang3:3.14.0`.
-- `runtimeClasspath` của app cũng chứa Commons Lang vì `implementation`.
-- `testRuntimeClasspath` chứa những dependency cần cho app tests, gồm JUnit/JUnit Platform theo cấu hình.
-- **Guava không được app yêu cầu qua `implementation`, nên không phải dependency của app chỉ vì plugin dùng nó.**
+- `app`'s `compileClasspath` contains `org.apache.commons:commons-lang3:3.14.0`.
+- `app`'s `runtimeClasspath` also contains Commons Lang because of `implementation`.
+- `testRuntimeClasspath` contains dependencies required for app tests, including JUnit/JUnit Platform as configured.
+- **Guava was not requested by `app` via `implementation`, so it is not an app dependency merely because the plugin uses it.**
 
-Nếu một plugin khác hoặc dependency khác của app chủ động kéo Guava vào, graph thực sẽ khác. Điều đúng cần nói là: **plugin dependency không tự được copy sang app runtime graph**; không phải “Guava tuyệt đối không thể xuất hiện trong mọi build”.
+If another plugin or another dependency of `app` actively pulls Guava in, the real graph will differ. The accurate statement is: **plugin dependencies are not automatically copied into the app runtime graph**; not "Guava can never appear in any build."
 
-### 6.2. Xem build-logic runtimeClasspath riêng
+### 6.2. Inspecting `build-logic`'s own `runtimeClasspath`
 
-Dùng Wrapper ở root để yêu cầu Gradle chạy một task trên thư mục build-logic độc lập:
+Use the root Wrapper to run a task against the independent `build-logic` directory:
 
 ```bash
 ./gradlew -p build-logic dependencies --configuration runtimeClasspath
@@ -586,13 +586,13 @@ Windows PowerShell:
 .\gradlew.bat -p build-logic dependencies --configuration runtimeClasspath
 ```
 
-Output của project `build-logic` có `com.google.guava:guava:33.3.0-jre` cùng các transitive dependencies tương ứng. Project build-logic không tự có dependency `org.apache.commons:commons-lang3:3.14.0` chỉ vì app đã khai báo Commons Lang.
+`build-logic` output includes `com.google.guava:guava:33.3.0-jre` along with its transitive dependencies. `build-logic` does not automatically gain `org.apache.commons:commons-lang3:3.14.0` just because `app` declared Commons Lang.
 
-Nếu muốn dùng tasks của included build từ root, có thể xem build identity trong composite và gọi path thích hợp theo Gradle version; cách `-p build-logic` ở trên rõ ràng về project directory mà ta muốn quan sát.
+To address included-build tasks from root, you can check the composite build identity and use the corresponding path per your Gradle version; `-p build-logic` above is explicit about which project directory we are inspecting.
 
-### 6.3. So sánh bằng `dependencyInsight`
+### 6.3. Comparing with `dependencyInsight`
 
-Ở app:
+In `app`:
 
 ```bash
 ./gradlew :app:dependencyInsight \
@@ -600,59 +600,59 @@ Nếu muốn dùng tasks của included build từ root, có thể xem build ide
     --configuration runtimeClasspath
 ```
 
-Lệnh một dòng nếu shell không hỗ trợ backslash:
+One-line command if your shell does not support backslashes:
 
 ```bash
 ./gradlew :app:dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ```
 
-Ở build-logic:
+In `build-logic`:
 
 ```bash
 ./gradlew -p build-logic dependencyInsight --dependency guava --configuration runtimeClasspath
 ```
 
-`dependencyInsight` giúp thấy vì sao module/version được chọn trong **configuration đang hỏi**. Đừng chạy `:app:dependencyInsight --dependency guava` rồi kết luận Guava “không có ở bất kỳ đâu” khi lệnh chỉ xét graph của app.
+`dependencyInsight` shows why a module/version was selected within **the queried configuration**. Never run `:app:dependencyInsight --dependency guava` and conclude Guava "does not exist anywhere" when the command only inspects `app`'s graph.
 
-### 6.4. Thử import Guava vào application source
+### 6.4. Trying to import Guava into application source
 
-Trên **bản sao** project, thêm import và lời gọi sau vào code app:
+On a **copy** of the project, add the following import and call to the app code:
 
 ```java
-// Mảnh minh họa đặt trong app, không phải file Java độc lập:
+// Illustrative snippet placed in app, not a standalone Java file:
 import com.google.common.base.CaseFormat;
 ```
 
 ```java
-// Mảnh phương thức/biểu thức dùng trong app:
+// Method/expression snippet used in app:
 String label = CaseFormat.LOWER_HYPHEN.to(
         CaseFormat.UPPER_CAMEL,
         "app-source"
 );
 ```
 
-Nếu app không khai báo Guava và không có dependency khác đưa Guava vào compile classpath, `:app:compileJava` **không thể resolve `com.google.common.base.CaseFormat`**. Build logic dùng Guava không cứu được lỗi compiler của app.
+If `app` has not declared Guava and no other dependency brings Guava onto its compile classpath, `:app:compileJava` **cannot resolve `com.google.common.base.CaseFormat`**. Build logic using Guava cannot rescue the app's compiler error.
 
-**Cách sửa đúng tùy mục đích:**
+**The right fix depends on intent:**
 
-- Nếu đây thực sự là chức năng ứng dụng: thêm `implementation("com.google.guava:guava:33.3.0-jre")` trong **`app/build.gradle.kts`**, đánh giá API/license/security/runtime.
-- Nếu chỉ cần chuẩn hóa nhãn task Gradle: giữ code Guava ở **build-logic**, bỏ import khỏi app.
-- Nếu một plugin muốn áp đặt common dependency cho app: plugin phải **chủ động cấu hình app dependency** (xem mục 8), không kỳ vọng classpath tự tràn qua ranh giới.
+- If this is genuinely an application feature: add `implementation("com.google.guava:guava:33.3.0-jre")` in **`app/build.gradle.kts`**, reviewing API/license/security/runtime impact.
+- If it is only needed to normalize Gradle task labels: keep the Guava code in **`build-logic`** and remove the import from `app`.
+- If a plugin wants to impose a common dependency on `app`: the plugin must **explicitly configure the app dependency** (see section 7), rather than expecting classpaths to leak across boundaries.
 
-Sau thí nghiệm, khôi phục `Main.java` bản gốc để project chạy như mục 5.
+After the experiment, restore the original `Main.java` so the project runs as in section 5.
 
-## 7. Tại sao một plugin có dependency riêng vẫn có thể thêm app dependency?
+## 7. Why can a plugin with its own dependencies still add app dependencies?
 
-Cần phân biệt hai thao tác:
+Distinguish two operations:
 
-1. **Plugin sử dụng thư viện để tự chạy**: `build-logic.dependencies.implementation(Guava)` làm Gradle plugin task dùng được `CaseFormat`.
-2. **Plugin cấu hình dependencies cho project mà nó áp dụng**: `project.getDependencies().add("implementation", "...")` làm **application project** nhận một dependency mới.
+1. **Plugin uses a library to execute itself**: `build-logic.dependencies.implementation(Guava)` enables the Gradle plugin task to use `CaseFormat`.
+2. **Plugin configures dependencies for the project it is applied to**: `project.getDependencies().add("implementation", "...")` gives **the application project** a new dependency.
 
-Cùng là plugin nhưng hai hành vi khác nhau.
+Both happen inside the plugin, yet they are two distinct behaviors.
 
-### 7.1. Ví dụ plugin cố ý thêm dependency vào app
+### 7.1. Example of a plugin intentionally adding a dependency to the app
 
-Mảnh Java để đặt trong `apply(Project project)` của custom plugin **nếu chính sách tổ chức muốn làm vậy**:
+Java snippet to put inside `apply(Project project)` of a custom plugin **if organizational policy wants this**:
 
 ```java
 project.getPluginManager().apply("java");
@@ -663,27 +663,27 @@ project.getDependencies().add(
 );
 ```
 
-Khi plugin được app áp dụng, Guava sẽ trở thành dependency trong `app:implementation`, được resolve qua repositories của app. **Đó là một quyết định cấu hình tường minh, không phải hệ quả tự động từ Guava nằm trong build-logic.**
+When the app applies the plugin, Guava becomes a dependency in `app:implementation`, resolved through `app`'s repositories. **That is an explicit configuration decision, not an automatic side effect of Guava being in `build-logic`.**
 
-Mảnh này không cần thêm vào project lab; nếu thêm thì thí nghiệm `app không có Guava` ở mục 6 sẽ không còn đúng.
+Do not add this snippet to the lab project; doing so would invalidate the `app has no Guava` experiment in section 6.
 
-### 7.2. Quy tắc áp dụng dependency qua convention plugin
+### 7.2. Rules for adding dependencies via convention plugins
 
-Một convention plugin có thể thêm các dependencies **có chủ đích** để thống nhất:
+A convention plugin may **intentionally** add dependencies to standardize:
 
-- JUnit test runtime / testImplementation khi team quy định.
-- Logging API hoặc annotation processor dùng chung.
-- Plugin kiểm tra code quality với tool dependencies riêng.
-- Dependency platform/BOM theo policy.
-- Library dùng trong generated code khi thật sự cần.
+- JUnit test runtime / `testImplementation` when mandated by the team.
+- A shared logging API or annotation processor.
+- Code quality check plugins with their own tool dependencies.
+- A dependency platform/BOM per policy.
+- A library used by generated code when genuinely required.
 
-Nhưng cần tránh giấu quá nhiều dependencies quan trọng ở nơi developers không nhìn thấy. Convention plugin nên có tên rõ, tài liệu chính sách, khả năng chẩn đoán graph và test đảm bảo cấu hình không thêm nhầm runtime dependencies.
+Avoid hiding too many important dependencies where developers cannot see them. Convention plugins should have clear names, documented policies, graph diagnostics, and tests ensuring configuration does not accidentally inject unwanted runtime dependencies.
 
-### 7.3. Không gọi `project.dependencies.add` trước khi configuration tồn tại
+### 7.3. Do not call `project.dependencies.add` before the configuration exists
 
-Trong plugin code, một configuration như `implementation` thường được tạo khi Java plugin đã áp dụng. Nếu plugin thêm dependency trước khi áp dụng Java plugin, có thể gặp lỗi configuration không tồn tại.
+In plugin code, a configuration like `implementation` is typically created once the Java plugin has been applied. If a plugin adds a dependency before applying the Java plugin, it may fail with a missing configuration error.
 
-Do đó thứ tự minh họa:
+Thus the illustrative sequence:
 
 ```java
 project.getPluginManager().apply("java");
@@ -693,13 +693,13 @@ project.getDependencies().add(
 );
 ```
 
-có ý nghĩa khi custom plugin thật sự muốn thống nhất Commons Lang ở app. Nhưng cách này cũng làm plugin ảnh hưởng app dependency graph; nên chỉ dùng khi đúng yêu cầu, không dùng để sửa thiếu dependency của chính plugin build-logic.
+makes sense when a custom plugin truly wants to standardize Commons Lang across apps. However, this also mutates the app dependency graph; only do it when required, never to patch a missing dependency of the `build-logic` plugin itself.
 
-## 8. `plugins` DSL, `buildscript` và dependency của plugin khác nhau ở đâu?
+## 8. How do `plugins` DSL, `buildscript`, and plugin dependencies differ?
 
-### 8.1. `plugins { id(...) }`: yêu cầu plugin theo ID
+### 8.1. `plugins { id(...) }`: requesting a plugin by ID
 
-Ví dụ:
+Example:
 
 ```kotlin
 plugins {
@@ -707,9 +707,9 @@ plugins {
 }
 ```
 
-Khi plugin nằm trong included build đã được đăng ký ở `pluginManagement.includeBuild`, Gradle tìm implementation từ build-logic local, compile plugin và load code của nó.
+When the plugin resides in an included build registered in `pluginManagement.includeBuild`, Gradle finds the implementation from local `build-logic`, compiles the plugin, and loads its code.
 
-Nếu dùng plugin từ repository:
+If using a plugin from a repository:
 
 ```kotlin
 plugins {
@@ -717,11 +717,11 @@ plugins {
 }
 ```
 
-đây chỉ là **cú pháp minh họa**; `org.example.analysis` không được khẳng định là plugin tồn tại. Version thường giúp xác định plugin marker và implementation artifact. Plugin repositories được cấu hình tại `pluginManagement` của build liên quan.
+this is **illustrative syntax**; `org.example.analysis` is not claimed to exist. The version helps locate the plugin marker and implementation artifact. Plugin repositories are configured in the relevant build's `pluginManagement`.
 
-### 8.2. `buildscript { classpath(...) }`: classpath của build script
+### 8.2. `buildscript { classpath(...) }`: the build script's classpath
 
-Ví dụ legacy:
+Legacy example:
 
 ```kotlin
 buildscript {
@@ -734,13 +734,13 @@ buildscript {
 }
 ```
 
-Nó không làm Commons Lang tự xuất hiện trong `:app:compileClasspath`. Đây là thêm classpath để **chạy build script hoặc legacy plugin code**, không phải khai báo dependency cho output Java application.
+It does not automatically place Commons Lang onto `:app:compileClasspath`. This adds to the classpath for **running the build script or legacy plugin code**, not declaring dependencies for the Java application output.
 
-Nếu mã Gradle script dùng plugin từ `buildscript.classpath`, có thể áp dụng theo cơ chế legacy `apply(plugin = "...")` khi plugin ID và descriptor phù hợp. Với plugin hiện đại, `plugins` DSL thường dễ quản lý phiên bản và repository hơn.
+If Gradle script code uses a plugin from `buildscript.classpath`, it can be applied via the legacy `apply(plugin = "...")` mechanism when plugin ID and descriptor match. With modern plugins, the `plugins` DSL is usually easier for managing versions and repositories.
 
-### 8.3. `build-logic implementation`: dependency để build/execute plugin
+### 8.3. `build-logic implementation`: dependency to build/execute the plugin
 
-Khi `build-logic` có:
+When `build-logic` has:
 
 ```kotlin
 dependencies {
@@ -748,9 +748,9 @@ dependencies {
 }
 ```
 
-nó tạo dependency trong **project build-logic**. Điều đó khác `buildscript.classpath` vì Guava được biên dịch/đóng gói trong **Gradle plugin implementation dependency graph** của một build độc lập. Kết quả cuối cùng vẫn là Guava phục vụ plugin code, **không phải app runtime dependency**.
+it creates a dependency in **the `build-logic` project**. That differs from `buildscript.classpath` because Guava is compiled/packaged within **the Gradle plugin implementation dependency graph** of an independent build. The end result is still that Guava serves plugin code, **not an app runtime dependency**.
 
-### 8.4. `app implementation`: dependency sản phẩm
+### 8.4. `app implementation`: product dependency
 
 ```kotlin
 dependencies {
@@ -758,30 +758,30 @@ dependencies {
 }
 ```
 
-Mục tiêu là app compile/run với Commons Lang. Khi Application plugin tạo distribution, Commons Lang có thể được đặt trong thư mục `lib` runtime của app; Guava chỉ dùng bởi convention plugin thì không có lý do tự xuất hiện ở đây.
+The goal is compiling/running the app with Commons Lang. When the Application plugin builds a distribution, Commons Lang can be placed inside the app's runtime `lib` directory; Guava, used solely by the convention plugin, has no reason to appear there automatically.
 
-### 8.5. Cùng tên `implementation` nhưng configuration khác
+### 8.5. Same name `implementation`, different configuration
 
-Trong mỗi project, plugin `java` hoặc `java-library` tạo những configurations phục vụ Java source của **project đó**. Build-logic là project Java riêng, app là project Java riêng.
+In each project, the `java` or `java-library` plugin creates configurations serving **that project's** Java sources. `build-logic` is a separate Java project, and `app` is a separate Java project.
 
-Vì vậy câu hỏi đúng không chỉ là “đã khai báo `implementation` chưa?”, mà là:
+Therefore, the right question is not just "was `implementation` declared?", but:
 
-- `implementation` **ở project nào?**
-- Plugin nào đã tạo configuration?
-- Task nào tiêu thụ configuration?
-- Artifact nào bị đưa vào runtime/compile classpath?
-- Repository nào được dùng để resolve configuration đó?
+- `implementation` **in which project?**
+- Which plugin created the configuration?
+- Which task consumes the configuration?
+- Which artifacts enter runtime/compile classpaths?
+- Which repository resolves that configuration?
 
-## 9. Plugin marker và implementation artifacts
+## 9. Plugin marker and implementation artifacts
 
-Một external Gradle plugin thường có hai lớp tọa độ:
+An external Gradle plugin typically has two coordinate layers:
 
-1. **Plugin ID/version** được request trong `plugins` DSL.
-2. **Artifact implementation** chứa code plugin và những dependencies mà plugin cần để chạy.
+1. **Plugin ID/version** requested in the `plugins` DSL.
+2. **Implementation artifact** containing plugin code and the dependencies the plugin needs to run.
 
-Gradle Plugin Portal/marker artifacts giúp ánh xạ plugin request tới implementation. Nếu plugin đã được đăng ký trong included build qua `java-gradle-plugin`, Gradle có thể giải quyết nó từ **source build** thay vì phải publish plugin marker ra repository.
+Gradle Plugin Portal / marker artifacts map a plugin request to its implementation. When a plugin is registered in an included build via `java-gradle-plugin`, Gradle resolves it from **the source build** instead of needing to publish a plugin marker to a repository.
 
-Đừng giả định việc thêm:
+Do not assume adding:
 
 ```kotlin
 repositories {
@@ -789,36 +789,36 @@ repositories {
 }
 ```
 
-trong `app/build.gradle.kts` sẽ sửa lỗi:
+to `app/build.gradle.kts` will fix:
 
 ```text
 Plugin [id: 'org.example.plugin'] was not found
 ```
 
-Plugin resolution thường cần cấu hình `pluginManagement.repositories` hoặc included plugin build; còn app project repository phục vụ các dependency configurations của ứng dụng.
+Plugin resolution requires configuring `pluginManagement.repositories` or an included plugin build, whereas app project repositories serve the application's dependency configurations.
 
-### 9.1. Plugin dependency transitive và xung đột versions
+### 9.1. Plugin transitive dependencies and version conflicts
 
-Plugin implementation có thể phụ thuộc vào Guava, ASM, Kotlin, Groovy hoặc nhiều library khác. Những thư viện này có thể nằm trên plugin classloaders, nhưng không nên dựa vào chúng như classpath cho Java app source.
+A plugin implementation may depend on Guava, ASM, Kotlin, Groovy, or various other libraries. Those libraries can live on plugin classloaders, yet should never be relied upon as classpath for Java app sources.
 
-Nếu hai plugins cần versions không tương thích của cùng library, có thể phát sinh xung đột classloader hoặc API linkage trong build logic. Hướng debug là:
+If two plugins require incompatible versions of the same library, classloader or API linkage conflicts can arise in build logic. Debugging steps:
 
-- Xem plugin IDs/versions và Gradle Wrapper version.
-- Xem `build-logic:dependencies` hoặc legacy `buildEnvironment` đúng scope.
-- Kiểm tra Java runtime chạy Gradle, plugin compatibility và classloaders.
-- Không “chữa” bằng cách sửa ngẫu nhiên `app:implementation`; điều đó thường không thay đổi Gradle plugin classpath.
+- Inspect plugin IDs/versions and the Gradle Wrapper version.
+- Inspect `build-logic:dependencies` or legacy `buildEnvironment` in the right scope.
+- Check the Java runtime running Gradle, plugin compatibility, and classloaders.
+- Do not "fix" it by randomly editing `app:implementation`; that normally does not alter the Gradle plugin classpath.
 
-### 9.2. Build logic dependency không nhất thiết có trên JAR classpath của app
+### 9.2. A build logic dependency is not necessarily on the app's JAR classpath
 
-Kể cả khi Guava đã tải xuống trong `~/.gradle/caches` cho plugin, file cache chỉ chứng minh Gradle có artifact trên đĩa. Nó **không chứng minh artifact là một thành phần của `:app:runtimeClasspath`**.
+Even if Guava was downloaded into `~/.gradle/caches` for the plugin, the cache file only proves Gradle has the artifact on disk. It **does not prove the artifact is part of `:app:runtimeClasspath`**.
 
-Cache lưu artifacts phục vụ nhiều configurations/projects. Để xác định graph, luôn dùng `dependencies --configuration ...` hoặc `dependencyInsight` đúng project/configuration.
+The cache stores artifacts for many configurations/projects. To inspect a graph, always use `dependencies --configuration ...` or `dependencyInsight` on the exact project/configuration.
 
-## 10. Precompiled script convention plugin: một phương án khác
+## 10. Precompiled script convention plugin: an alternative
 
-Thay vì viết binary plugin Java, Gradle có thể biên dịch script convention plugin `.gradle.kts` trong một included build.
+Instead of writing a Java binary plugin, Gradle can compile a `.gradle.kts` convention script plugin inside an included build.
 
-Ví dụ một **phương án độc lập**:
+Example of an **independent alternative**:
 
 ```text
 build-logic/
@@ -828,7 +828,7 @@ build-logic/
     └── dev.learning.java-conventions.gradle.kts
 ```
 
-**File `build-logic/build.gradle.kts` trong phương án này:**
+**File `build-logic/build.gradle.kts` in this option:**
 
 ```kotlin
 plugins {
@@ -852,20 +852,20 @@ java {
 }
 ```
 
-Đây là **một lựa chọn thay thế cho `java-gradle-plugin` + Java classes** ở bài lab, không phải tập file cần trộn vào ví dụ chính. Với precompiled script plugin, plugin ID thường được suy ra từ tên file script (bỏ `.gradle.kts`); phần implementation được biên dịch trong build-logic.
+This is **an alternative to `java-gradle-plugin` + Java classes** from the lab, not files to mix into the main example. With precompiled script plugins, the plugin ID is usually inferred from the script filename (minus `.gradle.kts`); the implementation is compiled inside `build-logic`.
 
-Nếu convention script cần một **external Gradle plugin** được áp dụng bên trong:
+If the convention script needs to apply an **external Gradle plugin** inside:
 
-- Dependency artifact của external plugin có thể phải được khai báo trong `build-logic.dependencies` để script compiler/plugin implementation có nó.
-- Trong một precompiled script plugin, thường apply plugin ID **không kèm version** trong khối `plugins` của convention script vì version được quản lý qua dependency của build logic.
-- Plugin portal của build-logic phục vụ resolution cần thiết cho việc compile plugin build logic.
-- Không đặt external plugin implementation dependency trong `app:implementation` để chữa lỗi plugin ID not found.
+- The external plugin's implementation artifact may need to be declared in `build-logic.dependencies` so the script compiler/plugin implementation has it.
+- Inside a precompiled script plugin, normally apply the plugin ID **without a version** in the convention script's `plugins` block because the version is managed via `build-logic` dependencies.
+- `build-logic`'s plugin portal serves resolution required to compile the build logic plugins.
+- Do not put external plugin implementation dependencies inside `app:implementation` to fix a "plugin ID not found" error.
 
-Ví dụ về một plugin external sẽ phụ thuộc vào **tọa độ implementation artifact và phiên bản thật**, không phải lúc nào cũng trùng hoàn toàn với plugin ID. Cần tra tài liệu đúng plugin và xác nhận Gradle version compatibility trước khi khai báo.
+A real external plugin example depends on **real implementation artifact coordinates and version**, which do not always match the plugin ID. Check the plugin's documentation and verify Gradle version compatibility before declaring.
 
-### 10.1. Vì sao không dùng `subprojects { ... }` để ép mọi quy tắc?
+### 10.1. Why not use `subprojects { ... }` to enforce every rule?
 
-Một root script có thể viết:
+A root script could write:
 
 ```kotlin
 subprojects {
@@ -873,31 +873,31 @@ subprojects {
 }
 ```
 
-nhưng đây là kiểu **cross-project configuration**, dễ làm khó nhận biết project nhận policy từ đâu, tạo configuration-time coupling và cản trở một số tối ưu Gradle.
+but that is **cross-project configuration**, making it hard to tell where a project gets its policies, creating configuration-time coupling, and hindering Gradle optimizations.
 
-Convention plugins thường giúp:
+Convention plugins usually help:
 
-- Mỗi project khai báo rõ plugin policy mà nó áp dụng.
-- Build logic có source/tests/dependencies riêng.
-- Thay đổi được review như source code.
-- Tách dependencies phục vụ plugin khỏi graph của app.
-- Tái sử dụng across builds khi publish plugin hoặc includeBuild.
+- Each project explicitly declares the plugin policies it applies.
+- Build logic has its own sources/tests/dependencies.
+- Changes are reviewed like source code.
+- Dependencies serving plugins stay separate from the app's graph.
+- Reusable across builds via published plugins or `includeBuild`.
 
-Không nhất thiết chuyển một project rất nhỏ sang cấu trúc plugin phức tạp, nhưng khi logic dùng chung tăng nhanh, đây là hướng có lợi.
+A very small project does not need a complex plugin setup, but as shared logic grows, this approach pays off.
 
-## 11. Version catalogs trong build logic và trong app
+## 11. Version catalogs in build logic and in the app
 
-Version catalog ở main build thường nằm:
+The main build's version catalog usually resides at:
 
 ```text
 gradle/libs.versions.toml
 ```
 
-và xuất hiện như `libs` accessor trong các project thuộc main build nếu được cấu hình mặc định. **Included build `build-logic` là một build riêng**, do đó **không tự kế thừa version catalog của main build** chỉ nhờ `includeBuild("build-logic")`.
+and is exposed as the `libs` accessor in projects of the main build when configured by default. **Included build `build-logic` is a separate build**, so it **does not automatically inherit the main build's version catalog** just from `includeBuild("build-logic")`.
 
-### 11.1. Hai catalog không tự đồng nhất
+### 11.1. Two catalogs do not unify automatically
 
-Giả sử main build có:
+Suppose the main build has:
 
 ```toml
 [versions]
@@ -907,7 +907,7 @@ commons = "3.14.0"
 commons-lang3 = { module = "org.apache.commons:commons-lang3", version.ref = "commons" }
 ```
 
-App có thể viết:
+The app can write:
 
 ```kotlin
 dependencies {
@@ -915,11 +915,11 @@ dependencies {
 }
 ```
 
-nhưng build-logic không mặc định có cùng `libs` accessor nếu chưa cấu hình version catalog riêng hoặc import catalog phù hợp.
+yet `build-logic` does not automatically get the same `libs` accessor unless it configures its own version catalog or imports the catalog appropriately.
 
-### 11.2. Chia sẻ catalog bằng import khi thật sự cần
+### 11.2. Sharing a catalog via import when genuinely needed
 
-Một phương án trong **`build-logic/settings.gradle.kts`** nếu main repo có file `gradle/libs.versions.toml`:
+One option in **`build-logic/settings.gradle.kts`** when the main repo has `gradle/libs.versions.toml`:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -933,33 +933,33 @@ dependencyResolutionManagement {
 rootProject.name = "build-logic"
 ```
 
-Đây là **phương án thay thế** cho file settings ngắn trong lab. Nó yêu cầu file catalog được tạo thật và đường dẫn relative phù hợp. Không dán vào lab nếu project không có file TOML tương ứng.
+This is an **alternative** to the short settings file in the lab. It requires the catalog file to exist and the relative path to be valid. Do not paste it into the lab unless the project has a corresponding TOML file.
 
-Dù chia sẻ **version definitions**, các dependency configurations vẫn là riêng: `build-logic.dependencies.implementation(libs.guava)` và `app.dependencies.implementation(libs.guava)` là hai khai báo ở **hai project khác nhau**. Một alias chung không biến graph thành một classpath chung.
+Even when sharing **version definitions**, the dependency configurations remain separate: `build-logic.dependencies.implementation(libs.guava)` and `app.dependencies.implementation(libs.guava)` are two declarations in **two different projects**. A shared alias does not merge their graphs into one shared classpath.
 
-### 11.3. Plugin aliases và plugin version management
+### 11.3. Plugin aliases and plugin version management
 
-Ở main build, có thể quản lý plugin versions trong `pluginManagement` hoặc version catalog. Included build dùng external plugin có thể cần versions riêng theo Gradle/Kotlin DSL/plugin compatibility.
+In the main build, plugin versions can be managed via `pluginManagement` or a version catalog. An included build using external plugins may require separate versions depending on Gradle/Kotlin DSL/plugin compatibility.
 
-Đừng assume main `libs.plugins.*` có sẵn trong `build-logic`, và cũng đừng xóa version ở mọi nơi chỉ vì muốn một chỗ quản lý chung. Mục tiêu là **version policy rõ ràng** mà vẫn giữ dependency boundaries.
+Do not assume main `libs.plugins.*` is available in `build-logic`, and do not remove versions everywhere just for the sake of a single central file. The goal is **a clear version policy** while keeping dependency boundaries intact.
 
-## 12. Toolchain cho Java app và JVM chạy Gradle plugin
+## 12. Toolchains for the Java app vs the JVM running Gradle plugins
 
-Có thể xuất hiện ba Java-related versions:
+Three Java-related versions may be involved:
 
-| Java context | Điều gì đang chạy? | Cách xem/cấu hình |
+| Java context | What is running? | How to inspect/configure |
 | --- | --- | --- |
-| Gradle runtime JVM | Gradle daemon và plugin code | `./gradlew --version`, IDE Gradle JVM |
-| Java toolchain cho `build-logic` | Compiler biên dịch custom plugin classes | `build-logic/java.toolchain` |
-| Java toolchain cho `app` | Compiler biên dịch Java application | `app/java.toolchain` |
+| Gradle runtime JVM | Gradle daemon and plugin code | `./gradlew --version`, IDE Gradle JVM |
+| Java toolchain for `build-logic` | Compiler building custom plugin classes | `build-logic/java.toolchain` |
+| Java toolchain for `app` | Compiler building the Java application | `app/java.toolchain` |
 
-Bài lab chọn Java 17 toolchain cho cả build-logic và app để đơn giản. Nhưng **toolchain không tự chép thư viện plugin sang runtime classpath ứng dụng**.
+The lab picks the Java 17 toolchain for both `build-logic` and `app` for simplicity. However, **the toolchain does not copy plugin libraries onto the application's runtime classpath**.
 
-Một plugin compiled cho Java 21 bytecode có thể không chạy trên Gradle daemon Java 17, dù app target Java 17 vẫn hoàn toàn hợp lệ. Ngược lại app có thể target Java 11, nhưng plugin cần chạy trên Gradle runtime Java 17 nếu Gradle/plugin version yêu cầu. Đây là hai compatibility contracts khác nhau.
+A plugin compiled to Java 21 bytecode may fail to run on a Java 17 Gradle daemon, even if the app validly targets Java 17. Conversely, the app may target Java 11 while the plugin needs a Java 17 Gradle runtime if Gradle/plugin versions require it. These are two separate compatibility contracts.
 
-### 12.1. `options.release` không thay dependency scopes
+### 12.1. `options.release` does not change dependency scopes
 
-Nếu app dùng:
+If `app` uses:
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -967,17 +967,17 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-thì JavaCompile giới hạn source/bytecode/Java SE API baseline 11 cho task đó. Nó **không tự thay đổi** `build-logic.dependencies.implementation(Guava)` hay chuyển Guava sang app graph. JDK compatibility và dependency classpath là hai trục cấu hình độc lập.
+then `JavaCompile` constrains the source/bytecode/Java SE API baseline to 11 for that task. It **does not change** `build-logic.dependencies.implementation(Guava)` or move Guava into the app graph. JDK compatibility and dependency classpaths are two independent configuration axes.
 
-### 12.2. Plugin code phải hợp JVM chạy Gradle
+### 12.2. Plugin code must fit the JVM running Gradle
 
-Nếu build-logic custom plugin đang được Gradle tải, JVM chạy Gradle phải có khả năng load bytecode và APIs mà plugin sử dụng. Gradle toolchain để biên dịch plugin vẫn cần được chọn phù hợp với yêu cầu chạy plugin.
+If a `build-logic` custom plugin is loaded by Gradle, the JVM running Gradle must be able to load the bytecode and APIs used by the plugin. The Gradle toolchain compiling the plugin must still be chosen to fit plugin execution requirements.
 
-Không áp `options.release.set(8)` cho toàn bộ build logic chỉ vì app phát hành Java 8, trừ khi có chủ đích cần Gradle plugin hỗ trợ JVM 8 và Gradle version phù hợp (các Gradle hiện đại có JVM runtime tối thiểu riêng). Chọn target của plugin theo Gradle runtime compatibility, target của app theo sản phẩm.
+Do not set `options.release.set(8)` across all build logic just because the app targets Java 8, unless you intentionally need a Gradle plugin supporting JVM 8 on a compatible Gradle version (modern Gradle releases enforce their own minimum runtime JVM). Choose the plugin's target for Gradle runtime compatibility, and the app's target for the product.
 
-## 13. Testing dependency của build logic khác testing dependency của app
+## 13. Testing dependencies of build logic vs testing dependencies of the app
 
-Ứng dụng có:
+The application has:
 
 ```kotlin
 dependencies {
@@ -985,9 +985,9 @@ dependencies {
 }
 ```
 
-Nếu muốn viết unit tests riêng cho plugin trong `build-logic`, phải khai báo test dependencies **ở `build-logic/build.gradle.kts`**.
+If you want to write unit tests for the plugin inside `build-logic`, you must declare test dependencies **in `build-logic/build.gradle.kts`**.
 
-Ví dụ mảnh bổ sung:
+Supplementary snippet example:
 
 ```kotlin
 dependencies {
@@ -1001,43 +1001,43 @@ tasks.test {
 }
 ```
 
-`gradleTestKit()` hỗ trợ Gradle TestKit khi kiểm thử plugin. Những đoạn này là **tùy chọn cho build-logic**, không phải yêu cầu để lab `conventionInfo` chạy. Việc app đã có JUnit Jupiter không tự khiến build-logic test source compile được.
+`gradleTestKit()` provides Gradle TestKit support for plugin testing. These snippets are **optional for `build-logic`**, not required to run the `conventionInfo` lab. The fact that `app` already has JUnit Jupiter does not make `build-logic` test sources compile automatically.
 
-### 13.1. Tại sao nên dùng TestKit cho convention plugin?
+### 13.1. Why use TestKit for convention plugins?
 
-Plugin code có thể đăng ký/cấu hình tasks sai, thêm dependency không chủ ý hoặc không tương thích Gradle version khác. Unit test cho helper logic là hữu ích, nhưng nhiều vấn đề chỉ phát hiện khi Gradle thực thi một build thật.
+Plugin code can register/configure tasks wrongly, add unintended dependencies, or fail on another Gradle version. Unit tests for helper logic are helpful, yet many bugs only surface when Gradle executes a real build.
 
-Gradle TestKit có thể chạy một fixture project tạm:
+Gradle TestKit can run a temporary fixture project to:
 
-- Áp dụng plugin bằng ID.
-- Gọi một task do plugin tạo.
-- Xác nhận task outcome và log mong đợi.
-- Kiểm tra plugin không đưa dependency không mong muốn vào `runtimeClasspath`.
-- Thử plugin trên Gradle/JDK versions được tổ chức hỗ trợ.
+- Apply the plugin by ID.
+- Invoke a task created by the plugin.
+- Assert expected task outcomes and logs.
+- Verify the plugin does not inject unwanted dependencies into `runtimeClasspath`.
+- Test the plugin across Gradle/JDK versions supported by the organization.
 
-**Không** chạy TestKit bằng cách tự động kết nối đến production repository và ghi đè artifacts. Dùng fixtures/repositories an toàn, pin dependencies và kiểm soát network access.
+**Never** run TestKit in a way that connects automatically to production repositories and overwrites artifacts. Use safe fixtures/repositories, pin dependencies, and control network access.
 
-### 13.2. Đừng nhầm test runtime của plugin với test runtime của ứng dụng
+### 13.2. Do not confuse plugin test runtime with application test runtime
 
-`build-logic:testRuntimeClasspath` có thể chứa Gradle TestKit, JUnit hoặc Guava. `app:testRuntimeClasspath` có thể chứa Commons Lang và JUnit. Chúng là **hai graphs riêng**, dù sử dụng một số artifacts cùng version.
+`build-logic:testRuntimeClasspath` may contain Gradle TestKit, JUnit, or Guava. `app:testRuntimeClasspath` may contain Commons Lang and JUnit. They are **two separate graphs**, even when sharing some artifacts at the same version.
 
-Một lỗi test plugin không nên được “sửa” bằng cách thêm implementation dependency vào app. Đọc đúng task và project path mà error stacktrace chỉ ra.
+A plugin test failure should not be "fixed" by adding an implementation dependency to `app`. Read the exact task and project path shown in the error stacktrace.
 
-## 14. Annotation processors, code generation và tool dependencies
+## 14. Annotation processors, code generation, and tool dependencies
 
-Build logic không chỉ gồm Gradle plugins. Một số công cụ chạy trong quá trình build:
+Build logic is not limited to Gradle plugins. Several tools run during a build:
 
-- Annotation processors được `javac` chạy khi compile source.
-- Code generators tạo Java/Kotlin sources hoặc resources.
-- Checkstyle/PMD/SpotBugs tools chạy trong verification tasks.
-- Javadoc/doclet, formatting tools hoặc API compatibility scanners.
-- Kotlin compiler plugins hoặc bytecode transformers.
+- Annotation processors executed by `javac` while compiling sources.
+- Code generators creating Java/Kotlin sources or resources.
+- Checkstyle/PMD/SpotBugs tools running inside verification tasks.
+- Javadoc/doclets, formatting tools, or API compatibility scanners.
+- Kotlin compiler plugins or bytecode transformers.
 
-Tùy plugin, các công cụ này dùng **configurations riêng**, không nhất thiết là `app:implementation` hay `build-logic:implementation`.
+Depending on the plugin, these tools use **dedicated configurations**, not necessarily `app:implementation` or `build-logic:implementation`.
 
-### 14.1. Ví dụ annotation processor
+### 14.1. Annotation processor example
 
-Trong Java application project:
+In a Java application project:
 
 ```kotlin
 dependencies {
@@ -1045,23 +1045,23 @@ dependencies {
 }
 ```
 
-Đây là **tọa độ minh họa**, không khẳng định có artifact thật. Về ý định, processor phục vụ compile task và có classpath riêng; nó **không tự trở thành runtime dependency của app**.
+These are **illustrative coordinates**, not a claim of a real artifact. By intent, the processor serves the compile task with its own classpath; it **does not automatically become an app runtime dependency**.
 
-Nếu generated source dùng một thư viện runtime cụ thể, app vẫn cần khai báo dependency phù hợp. Công cụ sinh source và thư viện mà generated code gọi là **hai nhu cầu khác nhau**.
+If generated source calls a specific runtime library, the app still needs to declare the matching dependency. The tool generating source and the library called by generated code are **two separate needs**.
 
-### 14.2. Tool dependency của scanner
+### 14.2. Scanner tool dependencies
 
-Checkstyle plugin có configuration riêng phục vụ Checkstyle tool và những extensions; code quality tool JAR không có lý do nằm trong `app:runtimeClasspath`. Nếu chỉ vì áp dụng Checkstyle mà JAR app chứa Checkstyle dependencies, cần xem lại cách đóng gói hoặc dependencies được thêm vào app sai.
+The Checkstyle plugin has its own configuration for the Checkstyle tool and extensions; code quality tool JARs have no business sitting in `app:runtimeClasspath`. If merely applying Checkstyle puts Checkstyle dependencies into the app JAR, check packaging settings or misplaced app dependencies.
 
-Tương tự một scanner vulnerability dùng thư viện HTTP client trong plugin không có nghĩa app phải dùng client đó. Đừng đưa mọi dependency hỗ trợ build vào `implementation` của Java app.
+Likewise, a vulnerability scanner using an HTTP client library inside a plugin does not mean the app must use that client. Never put every build-supporting dependency into a Java app's `implementation`.
 
-## 15. Rủi ro khi trộn dependency scopes
+## 15. Risks of mixing dependency scopes
 
 ### 15.1. Classpath pollution
 
-Nếu copy toàn bộ libraries của build logic sang app `implementation`, app compile classpath phình to, thời gian resolution/analysis tăng, và có thể vô tình dựa trên library không thuộc API/sản phẩm.
+If you copy all build-logic libraries into `app` `implementation`, the app compile classpath bloats, resolution/analysis slows down, and code may accidentally rely on libraries outside the product's intended API.
 
-Ví dụ app không cần Guava nhưng thêm vì convention plugin dùng nó:
+For example, `app` does not need Guava, yet adds it because the convention plugin uses it:
 
 ```kotlin
 dependencies {
@@ -1069,39 +1069,39 @@ dependencies {
 }
 ```
 
-Lệnh này thực sự đổi app's dependency graph. Nếu package/distribution sao chép runtime dependencies, Guava và transitives có thể được đưa vào sản phẩm. Tránh khai báo “cho chắc” khi mã app không cần.
+This actually alters the app's dependency graph. When packaging/distributions copy runtime dependencies, Guava and its transitives end up shipped in the product. Avoid adding "just in case" declarations when app code does not need them.
 
-### 15.2. Conflict versions giữa công cụ build và ứng dụng
+### 15.2. Version conflicts between build tools and the application
 
-Một plugin có thể cần Guava version A trong Gradle JVM, ứng dụng cần Guava version B trong runtime. Nếu hai graph tách biệt, chúng có thể được quản lý riêng, nhưng plugin classloader vẫn có thể có xung đột với **plugin khác**.
+A plugin might need Guava version A in the Gradle JVM while the app needs Guava version B at runtime. When the two graphs stay separate, they can be managed independently, though the plugin classloader can still conflict with **other plugins**.
 
-Cố ép cả plugin và app về cùng một version mà không biết compatibility có thể gây lỗi ở cả hai. Cần kiểm tra:
+Forcing both plugin and app onto one version without checking compatibility can break both. Always verify:
 
-- Build logic tool/version compatibility.
+- Build-logic tool/version compatibility.
 - App API/ABI/runtime compatibility.
 - Gradle plugin API/JVM requirements.
-- Runtime graph của application.
-- Những transitive dependency constraints/versions được resolve.
+- The application's runtime graph.
+- Resolved transitive dependency constraints/versions.
 
-### 15.3. Tăng attack surface của artifact
+### 15.3. Increasing the artifact's attack surface
 
-Nếu một package tool không cần thiết bị đưa vào app runtime, artifact trở nên lớn hơn, có thêm libraries phải cập nhật lỗ hổng và có thể tăng surface để phát hiện CVE. Ngược lại, dependency build logic cũng là thành phần đáng tin cậy vì plugin code chạy với quyền của build process/CI.
+When an unneeded build-tool package enters app runtime, the artifact grows larger, adds libraries requiring vulnerability updates, and expands CVE surface area. Conversely, build-logic dependencies are also sensitive because plugin code runs with build-process/CI privileges.
 
-**Tách classpath không có nghĩa bỏ qua bảo mật build dependencies.** Cả hai phải được kiểm soát, nhưng bằng chính sách phù hợp với quyền và môi trường chạy của từng nhóm.
+**Separating classpaths does not mean ignoring build dependency security.** Both must be governed, using policies matched to each group's privileges and runtime environment.
 
-### 15.4. Không suy ra từ `~/.gradle/caches`
+### 15.4. Do not draw conclusions from `~/.gradle/caches`
 
-Có thể nhìn thấy `guava-33.3.0-jre.jar` trong Gradle dependency cache sau khi build. Điều đó không nói nó thuộc app JAR. Artifact cache lưu files cho nhiều project/configurations.
+You may see `guava-33.3.0-jre.jar` in the Gradle dependency cache after a build. That does not mean it belongs in the app JAR. The artifact cache stores files for many projects/configurations.
 
-Hãy kiểm tra **graph của project và cấu hình phù hợp**. `./gradlew :app:dependencies --configuration runtimeClasspath` là câu trả lời đáng tin hơn việc tìm tên file Guava trên đĩa.
+Inspect **the graph of the right project and configuration**. `./gradlew :app:dependencies --configuration runtimeClasspath` is far more reliable than searching for Guava filenames on disk.
 
-## 16. Dependency locking và verification theo từng build
+## 16. Per-build dependency locking and verification
 
-Included build `build-logic` có thể là một build riêng với cấu hình dependencies và version policy riêng. Main build cũng có thể dùng dependency locking/verification riêng cho app.
+The included build `build-logic` is a separate build with its own dependency configuration and version policy. The main build can likewise use separate dependency locking/verification for the app.
 
-### 16.1. Cấu hình version rõ, hạn chế dynamic versions
+### 16.1. Explicit versions, avoiding dynamic versions
 
-Với plugin/tool dependencies:
+For plugin/tool dependencies:
 
 ```kotlin
 dependencies {
@@ -1109,125 +1109,125 @@ dependencies {
 }
 ```
 
-Version cụ thể giúp review thay đổi và tái lập lỗi dễ hơn. Tránh tùy tiện:
+Specific versions make changes easier to review and bugs easier to reproduce. Avoid carelessly writing:
 
 ```kotlin
-// KHÔNG KHUYẾN NGHỊ cho build logic cần tái lập:
+// NOT RECOMMENDED for reproducible build logic:
 dependencies {
     implementation("com.google.guava:guava:+")
 }
 ```
 
-Dynamic version có thể làm CI hôm nay chọn plugin dependency khác hôm qua và ảnh hưởng build behavior, ngay cả khi app dependencies không thay đổi.
+Dynamic versions can cause CI today to pick a different plugin dependency than yesterday and alter build behavior even when app dependencies did not change.
 
-### 16.2. Version catalog chung không thay lock state riêng
+### 16.2. A shared version catalog does not replace separate lock states
 
-Dùng một `libs.versions.toml` cho cả app và build-logic có thể giúp **nhất quán version requests**, nhưng không tự đồng nhất dependency graphs, build cache hoặc lockfiles. Gradle dependency locking cần được áp dụng/duy trì trong phạm vi build/configurations liên quan.
+Using one `libs.versions.toml` for both `app` and `build-logic` helps **align version requests**, yet does not unify dependency graphs, build caches, or lockfiles. Gradle dependency locking must be applied/maintained within the relevant build/configurations.
 
-Nếu project build-logic và app resolve transitive dependencies với constraints khác nhau, kết quả vẫn có thể khác nhau. Điều đó không nhất thiết sai vì hai dự án có mục tiêu sử dụng khác nhau.
+If `build-logic` and `app` resolve transitive dependencies under different constraints, results can still differ. That is not necessarily wrong since the two projects have different purposes.
 
-### 16.3. Dependency verification và supply chain
+### 16.3. Dependency verification and supply chain
 
-Plugin dependencies được thực thi trong build process, có thể đọc source/credentials hoặc ghi output; vì thế cần đặc biệt chú trọng:
+Plugin dependencies execute within the build process and may read sources/credentials or write outputs; therefore pay special attention to:
 
-1. Chỉ dùng plugins từ nguồn tin cậy, version rõ ràng.
-2. Kiểm tra checksums/signatures/dependency verification khi chính sách yêu cầu.
-3. Giới hạn repository và lọc groups/credentials đúng.
-4. Tránh plugin repository “bất kỳ URL nào” không kiểm soát.
-5. Hạn chế quyền token CI, không in secrets trong plugin logs.
-6. Cập nhật dependencies của build logic khi có CVE/bug phù hợp.
-7. Không đánh đồng việc plugin chạy thành công với việc app code đã được kiểm tra.
+1. Using plugins only from trusted sources with explicit versions.
+2. Checking checksums/signatures/dependency verification when policy requires.
+3. Scoping repositories and filtering groups/credentials properly.
+4. Avoiding uncontrolled "arbitrary URL" plugin repositories.
+5. Restricting CI token permissions and never logging secrets in plugins.
+6. Updating build-logic dependencies for relevant CVEs/bugs.
+7. Never equating "the plugin ran successfully" with "the app code was verified."
 
-Build logic ở included build có thể cần cấu hình dependency verification riêng; không mặc định mọi policy của main build tự được tái áp dụng ở build độc lập.
+Build logic in an included build may need its own dependency verification setup; do not assume every main-build policy automatically reapplies in an independent build.
 
-## 17. Configuration cache và tác động khi thay build logic
+## 17. Configuration cache and impact when changing build logic
 
-Một ưu điểm của convention plugin là logic có nguồn và cấu trúc rõ hơn so với việc lặp các đoạn cấu hình ở root `subprojects`.
+One advantage of convention plugins is that logic has a clearer source and structure than duplicating blocks in root `subprojects`.
 
-Tuy nhiên, khi sửa `build-logic`:
+However, when editing `build-logic`:
 
-- Plugin classes hoặc behavior có thể thay đổi.
-- Gradle có thể cần biên dịch lại build-logic.
-- Các project dùng plugin cần được cấu hình/đánh giá lại khi đầu vào liên quan thay đổi.
-- Configuration cache và build cache chỉ có ích nếu các task/plugin tương thích và khai báo state/inputs đúng.
-- Classpath changes có thể làm vô hiệu hóa cache của những phần phụ thuộc plugin tương ứng.
+- Plugin classes or behavior may change.
+- Gradle may need to recompile `build-logic`.
+- Projects using the plugin may need to be reconfigured/re-evaluated when relevant inputs change.
+- Configuration cache and build cache only help if tasks/plugins are compatible and declare state/inputs properly.
+- Classpath changes can invalidate caches for dependent plugins.
 
-Không suy ra “chuyển vào `build-logic` chắc chắn làm mọi build nhanh hơn” mà không đo. Giá trị chính là **phạm vi rõ ràng, tái sử dụng, bảo trì, khả năng test và isolation**.
+Do not conclude "moving into `build-logic` definitely makes every build faster" without measuring. The main value is **clear scope, reuse, maintainability, testability, and isolation**.
 
-### 17.1. Tránh giữ Project reference trong task action
+### 17.1. Avoid keeping `Project` references in task actions
 
-Trong plugin/task production, không nên viết anonymous task action giữ tham chiếu tới `Project` rồi đọc tùy tiện Gradle model tại execution phase. Điều này có thể làm configuration cache không tương thích.
+In production plugins/tasks, never write anonymous task actions capturing `Project` references to arbitrarily read the Gradle model during execution. That can break configuration cache compatibility.
 
-Bài lab dùng một **typed task class** `ConventionInfoTask` với `@TaskAction`; không cần capture `Project` trong closure. Với task xử lý file thật, hãy truyền dữ liệu qua Gradle `Property`/`Provider` và khai báo inputs/outputs.
+The lab uses a **typed task class** `ConventionInfoTask` with `@TaskAction`; there is no need to capture `Project` in a closure. For tasks processing real files, pass data via Gradle `Property`/`Provider` and declare inputs/outputs.
 
-### 17.2. In log không thay thế test
+### 17.2. Logging does not replace tests
 
-`conventionInfo` cho thấy Guava được load và gọi thành công trong plugin, nhưng một diagnostic log **không phải unit test toàn diện**. Với plugin bắt buộc cho CI/production, cần plugin validation và integration tests đủ tốt.
+`conventionInfo` shows Guava was loaded and called inside the plugin, yet a diagnostic log **is not a comprehensive unit test**. For plugins required in CI/production, add proper plugin validation and integration tests.
 
-## 18. Một số câu hỏi về dependency của external Gradle plugins
+## 18. Questions on external Gradle plugin dependencies
 
-### 18.1. Nếu convention plugin muốn áp dụng external plugin?
+### 18.1. What if a convention plugin wants to apply an external plugin?
 
-Có thể cần đưa **implementation artifact của external plugin** vào `build-logic.dependencies` và áp dụng plugin ID trong convention plugin. Đây là dependency cho **build logic**, không phải app `implementation`.
+You may need to add the **external plugin's implementation artifact** to `build-logic.dependencies` and apply the plugin ID inside the convention plugin. That is a dependency for **build logic**, not `app` `implementation`.
 
-Một plugin public có thể có:
+A public plugin may have:
 
-- Plugin ID khác artifact coordinates.
-- Plugin marker trỏ tới implementation module riêng.
-- Transitive dependencies yêu cầu JDK/Gradle versions nhất định.
-- Repository riêng cho plugin marker hoặc implementation.
+- A plugin ID different from its artifact coordinates.
+- A plugin marker pointing to a separate implementation module.
+- Transitive dependencies requiring specific JDK/Gradle versions.
+- Separate repositories for plugin markers or implementations.
 
-Do đó cần đọc tài liệu của đúng plugin/version, thay vì suy luận:
+Therefore, read the documentation for that exact plugin/version rather than assuming:
 
 ```text
 plugin id = artifactId = Gradle module name
 ```
 
-luôn đúng. Điều đó **không được bảo đảm**.
+always holds. That **is not guaranteed**.
 
-### 18.2. Khi nào đặt plugin version ở root?
+### 18.2. When is a plugin version placed at the root?
 
-Plugin version có thể được quản lý qua `pluginManagement.plugins`, version catalogs hoặc convention plugin dependency model, tùy cách plugin được áp dụng. Nếu một external plugin được áp dụng trong precompiled convention plugin, việc quản lý version thường nằm ở build-logic dependencies thay vì thêm `version` vào precompiled script plugin request.
+Plugin versions can be managed via `pluginManagement.plugins`, version catalogs, or convention plugin dependency models depending on how the plugin is applied. When an external plugin is applied inside a precompiled convention plugin, version management normally lives in `build-logic` dependencies instead of adding `version` to the precompiled script plugin's request.
 
-Điều quan trọng là biết **ai thực sự resolve plugin**: main build's `plugins` DSL, legacy `buildscript` hay build-logic project. Mỗi trường hợp dùng repository và dependency configuration khác nhau.
+The key is knowing **who actually resolves the plugin**: the main build's `plugins` DSL, legacy `buildscript`, or the `build-logic` project. Each uses different repositories and dependency configurations.
 
-### 18.3. Nếu plugin yêu cầu Java cao hơn application?
+### 18.3. What if a plugin requires a newer Java version than the application?
 
-Plugin code chạy trên Gradle JVM. App code chạy trên app runtime. Về nguyên tắc plugin Java 17 có thể giúp build một library target Java 11 nếu Gradle runtime/JDK/compiler hỗ trợ thiết kế đó. Không cần phát hành plugin dependencies kèm library để đáp ứng yêu cầu đó.
+Plugin code runs on the Gradle JVM. App code runs on the app runtime. In principle, a Java 17 plugin can build a library targeting Java 11 if the Gradle runtime/JDK/compiler support that setup. There is no need to ship plugin dependencies alongside the library to satisfy that requirement.
 
-## 19. Chẩn đoán lỗi và quy trình sửa đúng lớp
+## 19. Troubleshooting and fixing at the right layer
 
-| Lỗi/triệu chứng | Nguyên nhân hay gặp | Nơi cần sửa |
+| Error/symptom | Common cause | Where to fix |
 | --- | --- | --- |
-| `Package com.google.common.base does not exist` trong `ConventionInfoTask` | Build-logic thiếu Guava compile dependency | `build-logic/dependencies`, build-logic repositories |
-| `NoClassDefFoundError: com/google/common/base/CaseFormat` khi chạy plugin task | Plugin runtime classpath không có Guava hoặc xung đột classloader | Build-logic runtime dependency/plugin packaging |
-| `Package org.apache.commons.lang3 does not exist` trong `app/Main.java` | App thiếu Commons Lang compile dependency | `app/dependencies`, app repositories |
-| App không import được Guava dù plugin đang dùng được | Hai scopes tách biệt đúng như thiết kế | Chỉ thêm Guava vào app nếu app thực sự cần |
-| `Plugin [id: 'dev.learning.java-conventions'] was not found` | `pluginManagement.includeBuild` sai path hoặc plugin ID/registration sai | Root settings và `gradlePlugin` |
-| `Plugin [id: 'external.plugin'] was not found` | Thiếu plugin repo/marker/version | `pluginManagement.repositories` hoặc plugin resolution |
-| App không resolve `commons-lang3` nhưng plugin tải được Guava | App thiếu project dependency repository hoặc network | App repositories/settings dependencyResolutionManagement |
-| Build logic không resolve Guava dù app tải Commons Lang | Build-logic thiếu own repository | `build-logic.repositories` |
-| `Task 'conventionInfo' not found` | Plugin không được apply hoặc task đăng ký ở project khác | `app/plugins`, JavaConventionsPlugin, task path |
-| `UnsupportedClassVersionError` khi load plugin | Gradle runtime JVM quá cũ cho plugin bytecode | Gradle JVM / build-logic compilation target |
-| `UnsupportedClassVersionError` khi chạy app | Application runtime quá cũ cho app bytecode | App toolchain/release target hoặc runtime |
-| Plugin Gradle chạy lỗi `NoSuchMethodError` | Plugin API/classpath version conflict | Gradle/plugin versions, build-logic transitive dependencies |
-| App runtime thiếu Commons Lang | Đóng gói classpath không chứa implementation dependency | App runtimeClasspath/distribution |
-| App có thêm Guava không mong muốn | Plugin chủ động thêm dependency hoặc app dependency transitively kéo vào | `:app:dependencies --configuration runtimeClasspath` |
-| `buildSrc` code thấy Guava nhưng app code không thấy | BuildSrc classpath là build logic, không phải app | Thiết kế đúng; xem app implementation |
-| `libs` accessor không có trong included build | Version catalog chưa được import vào build độc lập | `build-logic/settings.gradle.kts` |
-| Test Gradle plugin thiếu JUnit | App test dependency không tự phục vụ build-logic tests | `build-logic/testImplementation` |
-| Build chậm sau sửa plugin | Rebuild/configuration cache invalidation hoặc plugin tasks | Phân tích task graph, Gradle performance tools |
-| `repository ... not found` khi plugin request | Plugin repositories và project repositories bị nhầm | Settings pluginManagement vs project repositories |
-| Scan báo CVE ở Guava của plugin | Build logic có dependency riêng và quyền CI nhạy cảm | Upgrade/test build-logic Guava, review plugin |
-| Scan báo CVE ở Commons Lang của app | Ứng dụng dùng library trong sản phẩm | Upgrade/test app dependency graph |
-| CI local pass nhưng remote fail | Toolchain, network, plugin repo/credentials khác | Kiểm tra môi trường từng build và pin versions |
-| `dependencies` hiển thị trống ở project root | Hỏi nhầm project/configuration | Chạy `:app:dependencies` hoặc `-p build-logic` |
+| `Package com.google.common.base does not exist` in `ConventionInfoTask` | `build-logic` lacks Guava compile dependency | `build-logic/dependencies`, `build-logic` repositories |
+| `NoClassDefFoundError: com/google/common/base/CaseFormat` running plugin task | Plugin runtime classpath lacks Guava or classloader conflict | `build-logic` runtime dependency/plugin packaging |
+| `Package org.apache.commons.lang3 does not exist` in `app/Main.java` | `app` lacks Commons Lang compile dependency | `app/dependencies`, `app` repositories |
+| `app` cannot import Guava even though plugin uses it | Two scopes properly isolated as designed | Only add Guava to `app` if `app` truly needs it |
+| `Plugin [id: 'dev.learning.java-conventions'] was not found` | `pluginManagement.includeBuild` wrong path or plugin ID/registration wrong | Root settings and `gradlePlugin` |
+| `Plugin [id: 'external.plugin'] was not found` | Missing plugin repo/marker/version | `pluginManagement.repositories` or plugin resolution |
+| `app` cannot resolve `commons-lang3`, yet plugin downloads Guava | `app` missing project dependency repository or network | `app` repositories/settings `dependencyResolutionManagement` |
+| Build logic cannot resolve Guava even though `app` downloads Commons Lang | `build-logic` lacks its own repository | `build-logic.repositories` |
+| `Task 'conventionInfo' not found` | Plugin not applied or task registered in another project | `app/plugins`, `JavaConventionsPlugin`, task path |
+| `UnsupportedClassVersionError` loading plugin | Gradle runtime JVM too old for plugin bytecode | Gradle JVM / `build-logic` compilation target |
+| `UnsupportedClassVersionError` running app | Application runtime too old for app bytecode | App toolchain/release target or runtime |
+| Gradle plugin fails with `NoSuchMethodError` | Plugin API/classpath version conflict | Gradle/plugin versions, `build-logic` transitive dependencies |
+| App runtime missing Commons Lang | Packaged classpath missing `implementation` dependency | App `runtimeClasspath`/distribution |
+| App unexpectedly contains Guava | Plugin explicitly added dependency or app dependency pulls it transitively | `:app:dependencies --configuration runtimeClasspath` |
+| `buildSrc` sees Guava, yet app code does not | `buildSrc` classpath is build logic, not app | Expected design; check app `implementation` |
+| `libs` accessor missing in included build | Version catalog not imported into independent build | `build-logic/settings.gradle.kts` |
+| Gradle plugin tests missing JUnit | App test dependency does not serve `build-logic` tests | `build-logic/testImplementation` |
+| Build slow after plugin edit | Rebuild/configuration cache invalidation or plugin tasks | Analyze task graph, Gradle performance tools |
+| `repository ... not found` on plugin request | Confused plugin repositories with project repositories | Settings `pluginManagement` vs project repositories |
+| Security scan flags CVE in plugin's Guava | Build logic has its own dependencies and sensitive CI privileges | Upgrade/test `build-logic` Guava, review plugin |
+| Security scan flags CVE in app's Commons Lang | Application uses library in the product | Upgrade/test app dependency graph |
+| CI passes locally, fails remotely | Toolchain, network, plugin repo/credentials differ | Inspect each build's environment and pin versions |
+| `dependencies` shows empty at project root | Queried wrong project/configuration | Run `:app:dependencies` or `-p build-logic` |
 
-### 19.1. Debug theo lớp
+### 19.1. Layer-by-layer debugging
 
-**Bước 1 — xác định stacktrace xảy ra ở đâu.** `ConventionInfoTask.java`, `JavaConventionsPlugin.java`, `app/Main.java` hay một plugin bên ngoài? Vị trí lỗi giúp chọn build cần sửa.
+**Step 1 — locate where the stacktrace happens.** `ConventionInfoTask.java`, `JavaConventionsPlugin.java`, `app/Main.java`, or an external plugin? The location tells you which build to fix.
 
-**Bước 2 — kiểm tra Gradle/plugin/JDK:**
+**Step 2 — inspect Gradle/plugin/JDK:**
 
 ```bash
 ./gradlew --version
@@ -1235,7 +1235,7 @@ Plugin code chạy trên Gradle JVM. App code chạy trên app runtime. Về ngu
 ./gradlew :app:tasks --all
 ```
 
-**Bước 3 — xem đúng dependency graph:**
+**Step 3 — inspect the exact dependency graphs:**
 
 ```bash
 ./gradlew :app:dependencies --configuration compileClasspath
@@ -1243,16 +1243,16 @@ Plugin code chạy trên Gradle JVM. App code chạy trên app runtime. Về ngu
 ./gradlew -p build-logic dependencies --configuration runtimeClasspath
 ```
 
-**Bước 4 — xem nguyên nhân version selection:**
+**Step 4 — inspect why versions were selected:**
 
 ```bash
 ./gradlew :app:dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ./gradlew -p build-logic dependencyInsight --dependency guava --configuration runtimeClasspath
 ```
 
-**Bước 5 — phân biệt plugin resolution với project dependency resolution.** Nếu plugin ID không tìm được, xem settings `pluginManagement`/registration. Nếu app Java import không được, xem `app:compileClasspath`.
+**Step 5 — separate plugin resolution from project dependency resolution.** If a plugin ID is not found, check settings `pluginManagement`/registration. If app Java imports fail, check `app:compileClasspath`.
 
-**Bước 6 — chạy lại một task nhỏ đúng scope:**
+**Step 6 — rerun a small task in the right scope:**
 
 ```bash
 ./gradlew :app:conventionInfo --stacktrace --console=plain
@@ -1260,11 +1260,11 @@ Plugin code chạy trên Gradle JVM. App code chạy trên app runtime. Về ngu
 ./gradlew :app:run --console=plain
 ```
 
-Không xóa cả Gradle caches như bước đầu tiên. Nếu thông tin resolution đúng nhưng task sử dụng output cũ, mới xem up-to-date inputs, Gradle logs và trạng thái caches phù hợp.
+Do not wipe all Gradle caches as your first step. Only if resolution is right yet a task uses stale outputs should you inspect up-to-date inputs, Gradle logs, and cache states.
 
-## 20. Groovy DSL tương đương cho phần cấu hình
+## 20. Equivalent Groovy DSL configuration
 
-Nếu dự án sử dụng Groovy DSL, tư duy ranh giới vẫn giữ nguyên. Đây là **phương án thay thế** cho một số file Kotlin DSL, không phải script cần chạy đồng thời.
+If the project uses Groovy DSL, the boundary mindset remains identical. This is an **alternative** for several Kotlin DSL files, not scripts to run simultaneously.
 
 **Root `settings.gradle`:**
 
@@ -1341,94 +1341,94 @@ tasks.named('test', Test) {
 }
 ```
 
-Java source/plugin classes ở mục 5 không cần thay khi chuyển DSL. Mỗi build dùng **một** DSL file thích hợp; đừng để cả `build.gradle` và `build.gradle.kts` cùng thư mục với nội dung song song rồi mong Gradle gộp chúng.
+The Java source/plugin classes from section 5 need no changes when switching DSLs. Each build uses **one** suitable DSL file; never leave both `build.gradle` and `build.gradle.kts` with parallel contents in the same directory expecting Gradle to merge them.
 
-## 21. Khi nào build logic dependency được đưa vào sản phẩm một cách hợp lệ?
+## 21. When may a build-logic dependency legitimately enter the product?
 
-Có những trường hợp công cụ build tạo code hoặc đóng gói các thư viện phụ thuộc, nhưng việc đưa một JAR vào sản phẩm phải là **quyết định có thể giải thích**, không phải hệ quả ngoài ý muốn.
+There are cases where build tools generate code or bundle supporting libraries, yet placing a JAR in the product must be an **explainable decision**, not an accidental side effect.
 
-Ví dụ hợp lệ:
+Valid examples:
 
-- Plugin thống nhất `testImplementation(JUnit)` cho mọi app có test suite theo policy.
-- Plugin áp dụng một BOM/platform vào các Java projects được chọn.
-- Plugin thêm một runtime library vì generated code của framework yêu cầu nó.
-- Plugin tạo một plugin-specific configuration cho tool execution.
-- Build pipeline đóng gói agent/launcher cần thiết vào distribution nếu được thiết kế như vậy.
+- A plugin standardizes `testImplementation(JUnit)` for every app with a test suite per policy.
+- A plugin applies a BOM/platform to selected Java projects.
+- A plugin adds a runtime library because framework-generated code requires it.
+- A plugin creates a plugin-specific configuration for tool execution.
+- A build pipeline packages a required agent/launcher into the distribution by design.
 
-Ví dụ không hợp lý:
+Unreasonable examples:
 
-- App không dùng Guava nhưng copy Guava vào `app:implementation` chỉ vì plugin dùng Guava.
-- Đưa `gradleApi()` hoặc các thư viện Gradle runtime vào application JAR.
-- Đặt Maven repository credentials vào `src/main/resources` để plugin có thể truy cập.
-- Dùng `fileTree("~/.gradle/caches")` làm app runtime classpath.
-- Cố import classes của build-logic trong `app/src/main/java` thay vì tạo một shared library được công bố đúng.
+- App does not use Guava, yet copies Guava into `app:implementation` just because a plugin uses Guava.
+- Adding `gradleApi()` or Gradle runtime libraries into the application JAR.
+- Putting Maven repository credentials into `src/main/resources` so a plugin can access them.
+- Using `fileTree("~/.gradle/caches")` as the app runtime classpath.
+- Trying to import `build-logic` classes in `app/src/main/java` instead of creating a properly published shared library.
 
-Nếu ứng dụng thật sự cần dùng **một loại Java code** vốn đang nằm trong build logic, nên xem xét tách nó thành **library domain-neutral** với API/contract rõ ràng, rồi để build logic và app khai báo dependency độc lập vào library đó. Đừng phụ thuộc thẳng vào Gradle plugin implementation artifact như một thư viện nghiệp vụ.
+If the application genuinely needs **a piece of Java code** currently sitting in build logic, extract it into a **domain-neutral library** with a clear API/contract, and let build logic and the app depend on that library independently. Never depend directly on a Gradle plugin implementation artifact as a business library.
 
-## 22. Bài tập thực hành
+## 22. Practice exercises
 
-**Bài tập A — tạo lab.** Tạo file/cây thư mục mục 5, chạy `:app:conventionInfo` và `:app:run --quiet`. Xác nhận dòng Gradle task `Build logic helper: BuildLogic` và stdout app `Hello, Gradle!`.
+**Exercise A — create the lab.** Create the files/directory tree from section 5, run `:app:conventionInfo` and `:app:run --quiet`. Confirm Gradle task line `Build logic helper: BuildLogic` and app stdout `Hello, Gradle!`.
 
-**Bài tập B — đối chiếu graphs.** Chạy `:app:dependencies --configuration runtimeClasspath` và `-p build-logic dependencies --configuration runtimeClasspath`. Ghi lại Commons Lang và Guava thuộc project/configuration nào.
+**Exercise B — compare graphs.** Run `:app:dependencies --configuration runtimeClasspath` and `-p build-logic dependencies --configuration runtimeClasspath`. Note which project/configuration owns Commons Lang and Guava.
 
-**Bài tập C — cố tình import Guava ở app.** Trên bản sao, thêm `CaseFormat` trong app `Main.java` mà không khai báo dependency. Dự đoán lỗi compiler. Vì sao build-logic đã có Guava không giúp app?
+**Exercise C — intentionally import Guava in `app`.** On a copy, add `CaseFormat` in `app`'s `Main.java` without declaring the dependency. Predict the compiler error. Why didn't `build-logic` having Guava help `app`?
 
-**Bài tập D — sửa đúng lớp.** Nếu app thực sự cần `CaseFormat`, thêm Guava vào `app.dependencies.implementation` và chạy lại compile. Sau đó xóa dependency nếu app không cần để phục hồi nguyên tắc dependency tối thiểu.
+**Exercise D — fix at the right layer.** If `app` actually needed `CaseFormat`, add Guava to `app.dependencies.implementation` and recompile. Then remove the dependency since `app` does not need it, restoring minimal dependency discipline.
 
-**Bài tập E — thiếu Guava trong build-logic.** Tạm bỏ `implementation(Guava)` tại `build-logic` và chạy `:app:conventionInfo`. Lỗi xảy ra ở plugin compilation hay app compilation? Khôi phục dependency đúng build.
+**Exercise E — missing Guava in `build-logic`.** Temporarily remove `implementation(Guava)` from `build-logic` and run `:app:conventionInfo`. Does the error happen during plugin compilation or app compilation? Restore the dependency in the right build.
 
-**Bài tập F — plugin chủ động thêm app dependency.** Trong bản sao plugin, dùng `project.getDependencies().add("implementation", Guava coordinate)` sau khi áp dụng Java plugin. Quan sát `app:runtimeClasspath` có Guava. Giải thích sự khác biệt giữa thao tác này và dependency trong `build-logic`.
+**Exercise F — plugin actively adding an app dependency.** On a plugin copy, call `project.getDependencies().add("implementation", Guava coordinate)` after applying the Java plugin. Observe Guava appearing in `app:runtimeClasspath`. Explain the difference between this operation and a dependency in `build-logic`.
 
-**Bài tập G — repositories.** Tạm bỏ `mavenCentral()` ở `build-logic` trong một môi trường cache sạch. Vì sao app repositories không tự cung cấp Guava cho included build? Khôi phục cấu hình.
+**Exercise G — repositories.** Temporarily remove `mavenCentral()` from `build-logic` in a clean-cache environment. Why don't `app` repositories supply Guava to the included build? Restore the configuration.
 
-**Bài tập H — plugin resolution.** Bỏ `pluginManagement.includeBuild("build-logic")` rồi thử áp dụng custom plugin local. Lỗi báo về plugin ID ở đâu? Vì sao thêm `mavenCentral()` vào app.repositories không phải cách sửa đúng?
+**Exercise H — plugin resolution.** Remove `pluginManagement.includeBuild("build-logic")` and try applying the local custom plugin. Where does the plugin ID error get reported? Why isn't adding `mavenCentral()` to `app.repositories` the right fix?
 
-**Bài tập I — test classpaths.** Thêm unit test Gradle plugin trong `build-logic` và cài JUnit/TestKit dependencies riêng. Tại sao `app:testImplementation` không giúp plugin tests compile?
+**Exercise I — test classpaths.** Add a Gradle plugin unit test in `build-logic` and configure JUnit/TestKit dependencies separately. Why doesn't `app:testImplementation` compile plugin tests?
 
-**Bài tập J — version catalog.** Tạo catalog chung và import vào `build-logic/settings.gradle.kts`, dùng alias cho Guava. Vì sao catalog alias giống nhau không trộn hai configurations?
+**Exercise J — version catalog.** Create a shared catalog and import it into `build-logic/settings.gradle.kts`, using an alias for Guava. Why doesn't sharing the catalog alias merge the two configurations?
 
-**Bài tập K — security review.** Giả sử Guava của plugin bị CVE nhưng app không dùng Guava. Hãy phân loại ảnh hưởng tới Gradle CI build environment và app runtime, đồng thời đề xuất cách nâng cấp/kiểm thử đúng build.
+**Exercise K — security review.** Suppose the plugin's Guava has a CVE while the app does not use Guava. Classify the impact on the Gradle CI build environment vs app runtime, and propose how to upgrade/test the right build.
 
-**Bài tập L — kiểm thử plugin độc lập.** Dùng Gradle TestKit để áp dụng convention plugin vào fixture project, kiểm tra task `conventionInfo` và xác minh plugin không tự thêm Guava vào app runtime.
+**Exercise L — independent plugin testing.** Use Gradle TestKit to apply the convention plugin to a fixture project, verify task `conventionInfo`, and assert the plugin does not add Guava to app runtime.
 
-**Bài tập M — chuyển DSL.** Viết lại root/settings, `build-logic` và app với Groovy DSL theo mục 20 nhưng giữ Java sources. Chạy lại các lệnh kiểm tra output.
+**Exercise M — switch DSL.** Rewrite root/settings, `build-logic`, and `app` in Groovy DSL per section 20 while keeping the Java sources. Re-run output verification commands.
 
-**Bài tập N — compiler version.** Thay app toolchain thành một baseline khác trong một bản sao và giải thích vì sao plugin code có compatibility với JVM chạy Gradle độc lập với Java target của app.
+**Exercise N — compiler version.** Change the app toolchain to another baseline in a copy and explain why plugin code compatibility with the Gradle JVM is independent of the app's Java target.
 
-**Bài tập O — anti-pattern.** Một team đưa `gradleApi()` và JUnit của build tools vào `app:implementation`. Hãy lập checklist xác định dependencies nào cần dời sang build-logic/test/tool configurations.
+**Exercise O — anti-pattern.** A team puts `gradleApi()` and build-tool JUnit into `app:implementation`. Create a checklist identifying which dependencies should move to `build-logic`/test/tool configurations.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Build logic và application code chạy ở hai giai đoạn/context nào?
-2. Vì sao `build-logic.dependencies.implementation(Guava)` không tự vào app runtimeClasspath?
-3. `buildSrc` được Gradle dùng cho mục đích gì?
-4. `build-logic` khác một subproject `:build-logic` như thế nào?
-5. `pluginManagement.includeBuild` giúp plugin resolution tại thời điểm nào?
-6. `pluginManagement.repositories` khác `app.repositories` như thế nào?
-7. `buildscript.classpath` khác `app.implementation` ra sao?
-8. Vì sao external plugin ID có thể khác Maven implementation coordinates?
-9. Plugin có thể chủ động thêm dependency vào application bằng API nào?
-10. Khi plugin thêm vào `implementation`, configuration đó phải tồn tại từ plugin nào?
-11. Vì sao plugin dùng Guava nhưng app dùng Commons Lang vẫn chạy được?
-12. Lệnh nào xem runtime graph của app?
-13. Lệnh nào xem runtime graph của project build-logic?
-14. `dependencyInsight` hỗ trợ debug version selection trong scope nào?
-15. `gradlePluginPortal()` có tự cho app tải Maven library không?
-16. `testImplementation` của app có sẵn cho plugin tests không?
-17. Gradle TestKit thường thuộc dependency scope của build nào?
-18. Version catalog ở root có tự xuất hiện trong included build không?
-19. Shared version catalog có đồng nghĩa shared dependency graph không?
-20. Annotation processor có tự trở thành app runtime library không?
-21. Vì sao cần kiểm tra JVM chạy Gradle khi plugin bị `UnsupportedClassVersionError`?
-22. Vì sao app toolchain version không tự quyết định plugin classpath?
-23. Nếu Guava bị báo CVE trong plugin, có thể bỏ qua vì app không dùng không?
-24. Một convention plugin nên được test những hành vi cấu hình nào?
-25. Thay `--refresh-dependencies` có sửa được project plugin ID không tồn tại không?
-26. Khi nào nên chuyển logic lặp từ root `subprojects` sang convention plugin?
-27. Làm sao chứng minh một thư viện không có trong main app runtime graph?
-28. Nếu một code helper cần dùng cả ở app và plugin, nên tổ chức thư viện đó thế nào?
+1. In which two phases/contexts do build logic and application code run?
+2. Why does `build-logic.dependencies.implementation(Guava)` not automatically enter `app` `runtimeClasspath`?
+3. What is `buildSrc` used for by Gradle?
+4. How does `build-logic` differ from a `:build-logic` subproject?
+5. When does `pluginManagement.includeBuild` aid plugin resolution?
+6. How does `pluginManagement.repositories` differ from `app.repositories`?
+7. How does `buildscript.classpath` differ from `app.implementation`?
+8. Why can an external plugin ID differ from Maven implementation coordinates?
+9. Which API lets a plugin explicitly add a dependency to an application?
+10. When a plugin adds to `implementation`, which plugin must have created that configuration?
+11. Why does the app using Commons Lang still run while the plugin uses Guava?
+12. Which command inspects the app's runtime graph?
+13. Which command inspects the `build-logic` project's runtime graph?
+14. Within which scope does `dependencyInsight` help debug version selection?
+15. Does `gradlePluginPortal()` automatically allow the app to download Maven libraries?
+16. Is `app`'s `testImplementation` available to plugin tests?
+17. Which build's dependency scope does Gradle TestKit normally belong to?
+18. Does a root version catalog automatically appear in an included build?
+19. Does sharing a version catalog mean sharing a dependency graph?
+20. Does an annotation processor automatically become an app runtime library?
+21. Why check the JVM running Gradle when a plugin throws `UnsupportedClassVersionError`?
+22. Why doesn't the app's toolchain version dictate the plugin classpath?
+23. If Guava reports a CVE in the plugin, can it be ignored because the app does not use it?
+24. Which configuration behaviors should a convention plugin test?
+25. Can running `--refresh-dependencies` fix a missing project plugin ID?
+26. When should repeated logic move from root `subprojects` into a convention plugin?
+27. How do you prove a library is absent from the main app runtime graph?
+28. If a helper needs to be used in both the app and the plugin, how should that library be organized?
 
-**Tài liệu chính thức:**
+**Official documentation:**
 - [Gradle — Sharing Build Logic using buildSrc](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html)
 - [Gradle — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html)
 - [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html)
@@ -1437,4 +1437,4 @@ Nếu ứng dụng thật sự cần dùng **một loại Java code** vốn đan
 - [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html)
 - [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html)
 
-**Ghi nhớ:** `build-logic`, `buildSrc`, `buildscript.classpath` và plugin resolution phục vụ **Gradle build**, còn `app:implementation`/`runtimeOnly`/`testImplementation` phục vụ **Java project theo từng classpath**. Dependency của plugin **không tự được sao chép vào ứng dụng**; chỉ khi plugin/app khai báo rõ mới xuất hiện trong app graph. Hãy đặt thư viện đúng project/configuration, cấu hình repositories đúng nơi, kiểm tra `dependencies`/`dependencyInsight` trên cả hai builds, và thử ứng dụng lẫn convention plugin độc lập.
+**Remember:** `build-logic`, `buildSrc`, `buildscript.classpath`, and plugin resolution serve **the Gradle build**, whereas `app:implementation`/`runtimeOnly`/`testImplementation` serve **each Java project's respective classpaths**. Plugin dependencies **are not automatically copied into the application**; they enter the app graph only when explicitly declared by the plugin or app. Place libraries in the right project/configuration, configure repositories in the right scope, inspect `dependencies`/`dependencyInsight` on both builds, and test both the application and the convention plugin independently.

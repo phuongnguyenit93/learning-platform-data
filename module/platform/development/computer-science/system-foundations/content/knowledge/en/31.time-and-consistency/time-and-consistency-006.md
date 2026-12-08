@@ -1,29 +1,29 @@
-# Nhất quán nhân quả, nhất quán cuối cùng và các bảo đảm trong một phiên
+# Causal Consistency, Eventual Consistency, and Session Guarantees
 
-Trong hệ phân tán, dữ liệu thường được sao chép trên nhiều máy để tăng khả năng chịu lỗi, mở rộng đọc và đặt dịch vụ gần người dùng. Vì các replica cập nhật qua mạng với độ trễ khác nhau, hai người dùng có thể đọc hai phiên bản khác nhau trong cùng một thời điểm. Câu hỏi quan trọng là hệ thống cam kết thứ tự quan sát và mức độ mới của dữ liệu đến đâu.
+In distributed systems, data is often replicated across multiple machines to improve fault tolerance, scale reads, and place services closer to users. Because replicas receive updates over a network with varying latencies, two users can read different versions at the same instant. A key question is what ordering of observations and level of data freshness the system commits to provide.
 
-**Causal consistency** bảo đảm những thao tác có quan hệ nhân quả được mọi tiến trình quan sát theo thứ tự phù hợp. **Eventual consistency** bảo đảm các replica sẽ hội tụ nếu cập nhật dừng lại và việc truyền/giải quyết xung đột cuối cùng hoàn tất. **Session guarantees** bổ sung các bảo đảm theo từng phiên người dùng, chẳng hạn đọc thấy ghi của chính mình hoặc không quay lại phiên bản cũ hơn sau khi đã đọc phiên bản mới.
+**Causal consistency** guarantees that causally related operations are observed in a consistent order by all processes. **Eventual consistency** guarantees that replicas will converge if updates stop and propagation/conflict resolution eventually completes. **Session guarantees** add per-user-session guarantees, such as seeing one's own writes or never moving backward to an older version after reading a newer one.
 
-Ba khái niệm giải quyết các vấn đề khác nhau. Causal consistency giữ thứ tự giữa các sự kiện phụ thuộc nhau; eventual consistency mô tả khả năng hội tụ; session guarantees giữ trải nghiệm nhất quán trong các lần tương tác của cùng một người dùng. Một hệ thống có thể kết hợp cả ba.
+These three concepts address different concerns. Causal consistency preserves order among dependent events; eventual consistency describes convergence; session guarantees maintain a consistent experience across interactions from the same user. A system can combine all three.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao replication tạo ra độ trễ và các bản đọc khác nhau giữa replica.
-- Xác định quan hệ nhân quả bằng quan hệ happens-before.
-- Phân biệt thao tác có quan hệ nhân quả với thao tác đồng thời (concurrent).
-- Mô tả causal consistency và phân biệt nó với linearizability, sequential consistency và eventual consistency.
-- Giải thích điều kiện hội tụ của eventual consistency và vai trò của conflict resolution.
-- Phân biệt read-your-writes, monotonic reads, monotonic writes và writes-follow-reads.
-- Giải thích cách version vector hoặc causal token mang thông tin phụ thuộc giữa các replica.
-- Chọn cách thực thi session guarantee khi request được chuyển đến nhiều replica.
-- Phân tích ví dụ mạng xã hội, giỏ hàng và hồ sơ người dùng.
-- Thiết kế kiểm thử để phát hiện đọc lùi phiên bản, đảo thứ tự nhân quả và replica không hội tụ.
+- Explain why replication introduces delay and differing read results across replicas.
+- Identify causal relationships using the happens-before relation.
+- Distinguish causally related operations from concurrent operations.
+- Describe causal consistency and distinguish it from linearizability, sequential consistency, and eventual consistency.
+- Explain the convergence conditions of eventual consistency and the role of conflict resolution.
+- Distinguish read-your-writes, monotonic reads, monotonic writes, and writes-follow-reads.
+- Explain how version vectors or causal tokens carry dependency metadata across replicas.
+- Choose ways to enforce session guarantees when requests are routed across multiple replicas.
+- Analyze examples involving social feeds, shopping carts, and user profiles.
+- Design tests to detect version regression, causal order inversion, and replica divergence.
 
-## 1. Vì sao hệ phân tán cần mô hình nhất quán?
+## 1. Why Do Distributed Systems Need Consistency Models?
 
-Giả sử một dịch vụ lưu hồ sơ người dùng trên ba replica A, B và C. Người dùng cập nhật tên trên A. Hệ thống truyền cập nhật sang B và C qua mạng. Trong khoảng thời gian truyền, một request đọc đến B có thể nhận tên cũ, trong khi request khác đến A nhận tên mới.
+Suppose a service stores user profiles across three replicas A, B, and C. A user updates their name on A. The system propagates the update to B and C over the network. During propagation, a read routed to B might return the old name, while a request to A returns the new name.
 
 ```mermaid
 sequenceDiagram
@@ -31,220 +31,220 @@ sequenceDiagram
     participant A as Replica A
     participant B as Replica B
     participant C as Replica C
-    U->>A: Ghi tên = "Linh"
-    A-->>U: Ghi thành công
-    Note over A,C: Replication chưa hoàn tất
-    U->>B: Đọc hồ sơ
-    B-->>U: Tên cũ
-    A-->>B: Truyền cập nhật
-    A-->>C: Truyền cập nhật
-    U->>B: Đọc lại hồ sơ
-    B-->>U: Tên = "Linh"
+    U->>A: Write name = "Linh"
+    A-->>U: Write succeeded
+    Note over A,C: Replication not yet complete
+    U->>B: Read profile
+    B-->>U: Old name
+    A-->>B: Propagate update
+    A-->>C: Propagate update
+    U->>B: Read profile again
+    B-->>U: Name = "Linh"
 ```
 
-Kết quả đọc cũ ngay sau khi ghi có thể là hành vi được mô hình nhất quán cho phép, nhưng có thể gây bất ngờ cho người dùng. Một ứng dụng cần quyết định mức bảo đảm nào là đủ:
+Reading stale data right after a write may be permitted by a consistency model, yet it can surprise users. An application must decide what level of guarantee suffices:
 
-- Dữ liệu tài khoản hoặc số dư có thể cần thứ tự mạnh và tránh đọc lùi.
-- Bảng tin xã hội có thể chấp nhận cập nhật đến trễ, nhưng không nên hiển thị câu trả lời trước bài đăng mà nó trả lời.
-- Bộ đếm lượt xem có thể chấp nhận hội tụ sau một khoảng thời gian.
-- Một người dùng vừa sửa hồ sơ thường mong lần đọc tiếp theo trong phiên thấy thay đổi của mình.
+- Account data or balances may require strong ordering and protection against stale regressions.
+- A social feed may tolerate delayed updates, yet should not display a reply before the post it replies to.
+- View counters may accept converging after some time.
+- A user who just updated their profile typically expects the next read in their session to show the change.
 
-Không có một mô hình duy nhất phù hợp cho mọi dữ liệu. Mô hình nhất quán là hợp đồng giữa hệ thống lưu trữ và ứng dụng về những gì người đọc có thể quan sát.
+No single model fits all data. A consistency model is a contract between the storage system and the application specifying what readers are allowed to observe.
 
-## 2. Thứ tự nhân quả và happens-before
+## 2. Causal Order and Happens-Before
 
-Hai thao tác có quan hệ nhân quả khi thao tác sau phụ thuộc thông tin hoặc kết quả của thao tác trước. Một cách hình thức hóa phổ biến là quan hệ **happens-before**, ký hiệu \(\rightarrow\).
+Two operations are causally related when the later operation depends on information or the outcome of the earlier one. A common formalization is the **happens-before** relation, denoted \(\rightarrow\).
 
-Các quy tắc cơ bản:
+Basic rules:
 
-1. Nếu hai thao tác diễn ra theo thứ tự trong cùng một tiến trình, thao tác trước happens-before thao tác sau.
-2. Nếu một tiến trình đọc được kết quả của thao tác ghi từ tiến trình khác, thao tác ghi happens-before thao tác đọc.
-3. Quan hệ có tính bắc cầu: nếu \(a\rightarrow b\) và \(b\rightarrow c\), thì \(a\rightarrow c\).
+1. If two operations occur sequentially within the same process, the earlier operation happens-before the later one.
+2. If a process reads the result of a write performed by another process, the write happens-before the read.
+3. The relation is transitive: if \(a\rightarrow b\) and \(b\rightarrow c\), then \(a\rightarrow c\).
 
-Nếu không có quan hệ happens-before theo hai chiều, hai thao tác được xem là **concurrent** trong mô hình này. Concurrent không nhất thiết có nghĩa chúng xảy ra đúng cùng một thời điểm; nó có nghĩa không có quan hệ nhân quả được xác định giữa chúng.
+If neither direction of happens-before holds, the two operations are considered **concurrent** in this model. Concurrent does not necessarily mean they occurred at the exact same instant; it means no causal relationship is established between them.
 
-### Ví dụ bài đăng và bình luận
+### Post and Comment Example
 
-Alice đăng một bài viết P. Bob đọc P rồi viết bình luận C để phản hồi. Vì Bob chỉ tạo C sau khi đọc P, ta có:
+Alice publishes a post P. Bob reads P and then writes a comment C in reply. Because Bob only creates C after reading P, we have:
 
 \[
 P \rightarrow Read_B(P) \rightarrow C
 \]
 
-Do đó P có quan hệ nhân quả trước C. Nếu một người dùng khác nhìn thấy C nhưng chưa thấy P, giao diện sẽ khó hiểu. Causal consistency yêu cầu mọi replica hiển thị cả hai phải tôn trọng thứ tự P trước C.
+Hence P causally precedes C. If another user sees C without seeing P, the UI becomes confusing. Causal consistency requires any replica displaying both to respect P before C.
 
-### Ví dụ hai cập nhật độc lập
+### Two Independent Updates Example
 
-Alice đổi ảnh đại diện, trong khi Bob cập nhật trạng thái của riêng mình mà không đọc hay phụ thuộc thay đổi của Alice. Hai cập nhật có thể concurrent. Causal consistency không bắt buộc mọi replica phải quan sát chúng theo cùng một thứ tự toàn cục; replica A có thể thấy ảnh đại diện trước, replica B thấy trạng thái trước, miễn là mọi quan hệ nhân quả được giữ.
+Alice changes her profile picture while Bob updates his own status without reading or depending on Alice's change. The two updates can be concurrent. Causal consistency does not force every replica to observe them in the same global order; replica A might see the profile picture first and replica B the status first, as long as all causal links are preserved.
 
 ```mermaid
 flowchart TD
-    P[Đăng bài P] --> R[Bob đọc P]
-    R --> C[Bob viết bình luận C]
-    X[Đổi ảnh đại diện X] -. độc lập .- P
-    Y[Cập nhật trạng thái Y] -. độc lập .- C
+    P[Publish post P] --> R[Bob reads P]
+    R --> C[Bob writes comment C]
+    X[Change avatar X] -. independent .- P
+    Y[Update status Y] -. independent .- C
 ```
 
-Các đường nét đứt minh họa những thao tác không có quan hệ nhân quả được giả định trong ví dụ. Không nên suy ra quan hệ nhân quả chỉ từ timestamp gần nhau.
+Dashed lines illustrate operations assumed to have no causal relationship in the example. Do not infer causality merely from close timestamps.
 
-## 3. Causal consistency là gì?
+## 3. What Is Causal Consistency?
 
-Một hệ thống có **causal consistency** khi mọi replica hoặc tiến trình quan sát các thao tác có quan hệ nhân quả theo cùng thứ tự nhân quả. Nếu thao tác B phụ thuộc A, không tiến trình nào được quan sát B như thể A chưa xảy ra.
+A system provides **causal consistency** when every replica or process observes causally related operations in the same causal order. If operation B depends on A, no process may observe B as if A had not occurred.
 
-Các thao tác concurrent có thể được quan sát theo thứ tự khác nhau ở những replica khác nhau. Vì vậy causal consistency yếu hơn linearizability: nó không áp đặt một thứ tự toàn cục duy nhất cho mọi thao tác độc lập.
+Concurrent operations can be observed in different orders on different replicas. Thus causal consistency is weaker than linearizability: it does not impose a single global order on all independent operations.
 
-### Điều causal consistency bảo đảm
+### What Causal Consistency Guarantees
 
-- Nếu một ghi phụ thuộc vào một ghi khác, người đọc không thấy ghi phụ thuộc trước ghi nền tảng của nó.
-- Một thông điệp hoặc bình luận không xuất hiện trước nội dung mà nó tham chiếu nếu quan hệ phụ thuộc được hệ thống ghi nhận.
-- Nếu một client đã đọc phiên bản A rồi dựa trên A để ghi B, hệ thống giữ A trước B khi các replica quan sát.
+- If a write depends on another write, readers never see the dependent write before its foundational write.
+- A message or comment never appears before the content it references if the system tracks the dependency.
+- If a client reads version A and then writes B based on A, the system keeps A before B as replicas observe them.
 
-### Điều causal consistency không tự bảo đảm
+### What Causal Consistency Does Not Guarantee by Itself
 
-- Không nhất thiết mọi client đọc cùng một giá trị tại cùng thời điểm.
-- Không nhất thiết mọi ghi concurrent có một thứ tự toàn cục giống nhau.
-- Không nhất thiết client luôn đọc được ghi mới nhất.
-- Không tự động bảo đảm read-your-writes hoặc monotonic reads nếu ứng dụng chuyển phiên sang replica không giữ được lịch sử đã quan sát.
-- Không thay thế quy tắc giải quyết xung đột giữa các ghi concurrent.
+- Does not ensure every client reads the same value at the same time.
+- Does not ensure concurrent writes share a uniform global order.
+- Does not ensure a client always reads the newest write.
+- Does not automatically guarantee read-your-writes or monotonic reads if an application routes a session to a replica lacking previously observed history.
+- Does not replace conflict resolution rules for concurrent writes.
 
-Một triển khai causal consistency thường cần metadata biểu diễn phụ thuộc, hàng đợi ghi chưa đủ điều kiện áp dụng hoặc cơ chế trì hoãn công bố cho đến khi các phụ thuộc đã có.
+Implementing causal consistency typically requires dependency metadata, queues for writes whose dependencies are not yet met, or mechanisms that delay surfacing an update until predecessors are present.
 
-## 4. Eventual consistency là gì?
+## 4. What Is Eventual Consistency?
 
-**Eventual consistency** là một bảo đảm hội tụ: nếu hệ thống ngừng nhận cập nhật mới, các cập nhật đã chấp nhận cuối cùng được truyền đến các replica và xung đột được giải quyết, các replica cuối cùng sẽ hội tụ về cùng một trạng thái logic.
+**Eventual consistency** is a convergence guarantee: if the system stops accepting new updates, accepted updates eventually propagate to all replicas, and conflicts are resolved, then replicas will eventually converge to the same logical state.
 
-Điều kiện “cuối cùng” phụ thuộc giả định về mạng, tiến trình và cơ chế replication. Nếu replica bị mất vĩnh viễn, thông điệp không được truyền lại hoặc xung đột không có quy tắc hội tụ, hệ thống không thể tự bảo đảm hội tụ chỉ nhờ gọi tên mô hình là eventual consistency.
+"Eventually" depends on assumptions about the network, processes, and replication mechanism. If a replica is permanently lost, messages are never retransmitted, or conflicts lack a convergent rule, the system cannot guarantee convergence merely by labeling itself eventual consistency.
 
-### Ví dụ bộ đếm lượt thích
+### Like Counter Example
 
-Giả sử hai replica nhận thao tác tăng bộ đếm độc lập:
+Suppose two replicas receive independent counter increments:
 
 ```text
 Replica A: likes = 10 -> 11
 Replica B: likes = 10 -> 11
 ```
 
-Nếu hệ thống chỉ sao chép giá trị tuyệt đối và dùng last-write-wins, một cập nhật có thể ghi đè cập nhật còn lại, dẫn đến kết quả 11 dù có hai lượt thích mới. Nếu dùng bộ đếm CRDT phù hợp, các phần tăng có thể được hợp nhất để hội tụ về 12.
+If the system only replicates raw values and uses last-write-wins, one update can overwrite the other, leaving 11 despite two new likes. Using an appropriate counter CRDT lets the increments merge and converge to 12.
 
-Eventual consistency không tự nói hệ thống sẽ chọn kết quả 11 hay 12. Cần biết kiểu dữ liệu, quy tắc merge và ý nghĩa nghiệp vụ của thao tác.
+Eventual consistency alone does not tell you whether the system yields 11 or 12. You must examine the data type, merge rules, and business semantics of operations.
 
-### Hội tụ không đồng nghĩa đọc luôn tăng
+### Convergence Does Not Mean Reads Always Move Forward
 
-Một client có thể đọc từ replica A nhận phiên bản mới, rồi request tiếp theo đến replica B đang chậm và nhận phiên bản cũ hơn. Các replica vẫn có thể hội tụ sau đó. Do đó eventual consistency đơn thuần không đảm bảo monotonic reads hoặc read-your-writes.
+A client can read from replica A and receive a newer version, then send the next request to a lagging replica B and receive an older version. Replicas may still converge later. Therefore, eventual consistency alone does not guarantee monotonic reads or read-your-writes.
 
-## 5. So sánh các mô hình nhất quán
+## 5. Comparing Consistency Models
 
-| Mô hình | Bảo đảm chính | Điều có thể vẫn xảy ra |
+| Model | Key guarantee | What can still happen |
 |---|---|---|
-| Linearizability | Mỗi thao tác có thể được xem như xảy ra tại một thời điểm giữa gọi và trả kết quả, phù hợp một thứ tự toàn cục tôn trọng thời gian thực | Hệ thống có thể phải chờ quorum/leader hoặc từ chối request khi mất kết nối cần thiết |
-| Sequential consistency | Mọi tiến trình thấy cùng một thứ tự tuần tự các thao tác, giữ thứ tự chương trình của từng tiến trình | Thứ tự toàn cục không nhất thiết tôn trọng thời gian thực |
-| Causal consistency | Mọi quan hệ nhân quả được giữ thứ tự; concurrent operations có thể được sắp khác nhau | Các replica có thể tạm thời thấy các thứ tự khác nhau cho thao tác concurrent |
-| Eventual consistency | Khi cập nhật dừng và replication/merge hoàn tất, replica hội tụ | Có thể đọc dữ liệu cũ hoặc thấy trạng thái khác nhau trong thời gian hội tụ |
-| Session guarantees | Giữ một số tính chất đọc/ghi trong phạm vi phiên người dùng | Không nhất thiết tạo một thứ tự toàn cục giữa các phiên |
+| Linearizability | Each operation appears to happen at a single point between invocation and response, matching a global real-time order | System may wait for quorum/leader or reject requests when required connectivity is lost |
+| Sequential consistency | All processes see the same sequential order of operations, preserving each process's program order | Global order need not respect real time |
+| Causal consistency | All causal relationships stay ordered; concurrent operations may be ordered differently | Replicas can temporarily observe different orders for concurrent operations |
+| Eventual consistency | Once updates stop and replication/merging completes, replicas converge | Reads can return stale data or differing states while converging |
+| Session guarantees | Preserves specific read/write properties within a user session | Does not necessarily create a global order across sessions |
 
-Các mô hình này không phải lúc nào cũng xếp thành một chuỗi đơn giản cho mọi hệ thống. Một hệ thống có thể cung cấp causal consistency và eventual convergence, đồng thời thêm một số session guarantees. Linearizability mạnh hơn causal consistency ở việc áp đặt thứ tự toàn cục tôn trọng thời gian thực.
+These models do not always form a single linear hierarchy for every system. A system can provide causal consistency and eventual convergence alongside selected session guarantees. Linearizability is stronger than causal consistency because it imposes a global order respecting real time.
 
-## 6. Các bảo đảm trong một phiên
+## 6. Session Guarantees
 
-Một **session** là chuỗi thao tác của một client hoặc người dùng trong một khoảng tương tác. Session có thể kéo dài qua nhiều HTTP request, nhiều kết nối TCP hoặc nhiều replica; cách nhận diện session là quyết định của ứng dụng.
+A **session** is a sequence of operations performed by a client or user during an interaction span. A session may span multiple HTTP requests, TCP connections, or replicas; how a session is identified is an application decision.
 
-Session guarantees giúp trải nghiệm nhất quán ngay cả khi hệ thống phía sau có replication lag.
+Session guarantees keep the user experience consistent even when the underlying system has replication lag.
 
-### Read-your-writes (RYW)
+### Read-Your-Writes (RYW)
 
-Sau khi một session ghi giá trị x thành công, các lần đọc tiếp theo trong cùng session phải thấy giá trị đó hoặc một phiên bản mới hơn theo thứ tự dữ liệu.
+After a session successfully writes value x, subsequent reads in that same session must see that value or a newer version in data order.
 
-Ví dụ: người dùng đổi tên hiển thị thành “Mai”. Khi mở lại trang hồ sơ ngay sau đó, hệ thống không nên trả tên cũ chỉ vì request đọc được gửi đến replica chưa nhận cập nhật.
+Example: a user changes their display name to "Mai". When reloading the profile page immediately afterward, the system should not return the old name simply because the read hit a replica that has not yet applied the update.
 
-RYW có thể được thực hiện bằng cách:
+RYW can be implemented by:
 
-- Định tuyến các lần đọc của session đến leader hoặc replica đã nhận ghi.
-- Trả về một version token sau khi ghi và yêu cầu replica đọc đạt ít nhất version đó.
-- Chờ replica bắt kịp trước khi phục vụ lần đọc.
-- Đọc từ một nguồn nhất quán mạnh hơn cho dữ liệu vừa ghi.
+- Routing the session's reads to the leader or a replica that has received the write.
+- Returning a version token after writing and requiring the reading replica to be at least at that version.
+- Waiting for the replica to catch up before serving the read.
+- Reading recently written data from a stronger-consistency source.
 
-### Monotonic reads
+### Monotonic Reads
 
-Nếu một session đã đọc được phiên bản v, các lần đọc tiếp theo trong session không được trả về phiên bản cũ hơn v.
+If a session has read version v, subsequent reads in that session must never return a version older than v.
 
-Ví dụ: người dùng thấy trạng thái đơn hàng là “Đang giao”. Khi tải lại trang, họ không nên thấy “Đã xác nhận” nếu đó là trạng thái cũ hơn trong cùng lịch sử cập nhật.
+Example: a user sees their order status as "Shipping". On refresh, they should not see "Confirmed" if that is an earlier state in the same update history.
 
-Monotonic reads không nhất thiết bảo đảm lần đọc tiếp theo thấy cập nhật mới nhất; nó chỉ ngăn lùi về trạng thái đã cũ hơn những gì session từng quan sát.
+Monotonic reads does not necessarily guarantee the next read sees the absolute latest update; it only prevents regressing to a state older than what the session already observed.
 
-### Monotonic writes
+### Monotonic Writes
 
-Các thao tác ghi của cùng một session phải được áp dụng theo thứ tự session phát ra. Nếu session gửi W1 rồi W2, hệ thống không được áp dụng W2 trước W1 theo cách làm sai ý nghĩa dữ liệu.
+Writes issued by the same session must be applied in the order the session issued them. If a session sends W1 then W2, the system must not apply W2 before W1 in a way that corrupts data meaning.
 
-Ví dụ: người dùng tạo một tài liệu rồi cập nhật tiêu đề của tài liệu đó. Cập nhật tiêu đề cần được xử lý sau thao tác tạo tài liệu.
+Example: a user creates a document and then updates its title. The title update must be processed after document creation.
 
-### Writes-follow-reads (WFR)
+### Writes-Follow-Reads (WFR)
 
-Một thao tác ghi được tạo sau khi session đọc phiên bản v phải được áp dụng sau các thao tác mà phiên bản v phụ thuộc vào. Nói cách khác, ghi mới phải giữ quan hệ nhân quả với dữ liệu mà session đã đọc.
+A write performed after a session reads version v must be applied after the operations upon which version v depends. In other words, new writes must preserve causal dependencies on data the session has read.
 
-Ví dụ: Bob đọc bài đăng P rồi viết bình luận C. WFR yêu cầu C được đặt sau P trong thứ tự nhân quả, tránh để một replica công bố bình luận trước khi bài đăng nền tảng có mặt.
+Example: Bob reads post P and then writes comment C. WFR requires C to be placed after P in causal order, preventing a replica from surfacing the comment before the underlying post is present.
 
-### Bảng tổng hợp session guarantees
+### Summary Table of Session Guarantees
 
-| Bảo đảm | Điều được giữ trong một session | Câu hỏi kiểm tra |
+| Guarantee | What is preserved within a session | Check question |
 |---|---|---|
-| Read-your-writes | Đọc sau ghi thấy ghi của chính session hoặc bản mới hơn | Tôi có thấy thay đổi vừa lưu không? |
-| Monotonic reads | Lần đọc sau không cũ hơn dữ liệu session đã thấy | Trang có quay lùi trạng thái không? |
-| Monotonic writes | Ghi của session được áp dụng theo thứ tự phát ra | Cập nhật có chạy trước thao tác tạo không? |
-| Writes-follow-reads | Ghi sau một lần đọc giữ phụ thuộc nhân quả vào dữ liệu đã đọc | Bình luận có đứng sau bài viết mà nó tham chiếu không? |
+| Read-your-writes | Reads after a write see the session's own write or newer | Do I see the change I just saved? |
+| Monotonic reads | Later reads are never older than data the session already saw | Does the page roll back to an older state? |
+| Monotonic writes | Session writes are applied in the order issued | Could an update run before creation? |
+| Writes-follow-reads | A write after a read preserves causal dependency on the read data | Does the comment follow the post it references? |
 
-Các bảo đảm có thể được triển khai riêng hoặc kết hợp. RYW và monotonic reads thường gắn với trải nghiệm đọc; monotonic writes và WFR giữ thứ tự các thao tác ghi và phụ thuộc.
+Guarantees can be implemented individually or combined. RYW and monotonic reads typically govern read experience; monotonic writes and WFR preserve write ordering and dependencies.
 
-## 7. Session guarantee không phải một transaction
+## 7. A Session Guarantee Is Not a Transaction
 
-Session guarantees thường áp dụng cho chuỗi thao tác của một client, không tự tạo giao dịch nguyên tử trên nhiều bản ghi hoặc nhiều dịch vụ.
+Session guarantees generally apply to a single client's operation sequence and do not automatically create atomic transactions across multiple records or services.
 
-Ví dụ, RYW có thể bảo đảm người dùng thấy thay đổi tên của chính mình, nhưng không bảo đảm hai cập nhật ở hai dịch vụ khác nhau cùng commit hoặc cùng rollback. Muốn có atomicity, ứng dụng cần transaction phù hợp, distributed transaction, saga hoặc quy trình bù trừ theo nghiệp vụ.
+For example, RYW ensures a user sees their own name change, yet does not ensure two updates across two different services both commit or both roll back. For atomicity, the application needs appropriate transactions, distributed transactions, sagas, or business-level compensation workflows.
 
-Session guarantees cũng không tự giải quyết xung đột giữa hai người dùng cùng chỉnh sửa một tài liệu. Chúng chỉ giữ các quan hệ được xác định trong từng session; quy tắc merge và conflict resolution vẫn cần được thiết kế riêng.
+Nor do session guarantees automatically resolve conflicts when two users edit the same document concurrently. They only preserve relationships defined within each session; merge rules and conflict resolution still need separate design.
 
-## 8. Metadata nhân quả: version vector
+## 8. Causal Metadata: Version Vectors
 
-Hệ phân tán không thể dựa hoàn toàn vào đồng hồ tường để xác định thứ tự nhân quả. Đồng hồ có thể lệch, cập nhật NTP có thể làm thời gian nhảy và hai thao tác concurrent vẫn có timestamp khác nhau.
+Distributed systems cannot rely solely on wall-clock time to determine causality. Clocks can skew, NTP updates can jump time, and two concurrent operations still have different timestamps.
 
-Một cách biểu diễn quan hệ nhân quả là **vector clock** hoặc **version vector**. Với ba replica A, B và C, metadata có thể là vector:
+One way to represent causality is a **vector clock** or **version vector**. With three replicas A, B, and C, metadata can be a vector:
 
 \[
 V=[v_A,v_B,v_C]
 \]
 
-Mỗi thành phần ghi nhận số phiên bản/hoạt động đã biết từ replica tương ứng theo quy tắc triển khai. Nếu vector X nhỏ hơn hoặc bằng Y ở mọi thành phần và nhỏ hơn nghiêm ngặt ở ít nhất một thành phần, X có thể được xem là có trước Y:
+Each component records the known version/activity count from the corresponding replica per implementation rules. If vector X is less than or equal to Y in every component and strictly less in at least one, X can be seen as preceding Y:
 
 \[
 X\leq Y \iff \forall i, X_i\leq Y_i
 \]
 
-Nếu X không nhỏ hơn hoặc bằng Y và Y cũng không nhỏ hơn hoặc bằng X, hai version có thể concurrent.
+If neither X ≤ Y nor Y ≤ X holds, the two versions may be concurrent.
 
-### Ví dụ
+### Example
 
 ```text
-Replica A tạo version X: [1, 0, 0]
-Replica B nhận X rồi tạo Y: [1, 1, 0]
+Replica A creates version X: [1, 0, 0]
+Replica B receives X then creates Y: [1, 1, 0]
 
-X <= Y  => X có trước Y
+X <= Y  => X precedes Y
 ```
 
-Nếu A và B tạo cập nhật độc lập khi chưa thấy nhau:
+If A and B create independent updates without seeing each other:
 
 ```text
 Update A: [2, 0, 0]
 Update B: [1, 1, 0]
 ```
 
-Hai vector không so sánh được theo quan hệ thành phần; đây là dấu hiệu các cập nhật concurrent trong mô hình vector tương ứng.
+The two vectors are incomparable component-wise; this indicates concurrent updates in the corresponding vector model.
 
-Vector clock giúp phát hiện quan hệ trước-sau và concurrency, nhưng metadata tăng theo số replica/actor được theo dõi. Hệ thống lớn có thể dùng dotted version vector, actor compaction hoặc cấu trúc metadata khác để kiểm soát kích thước.
+Vector clocks detect before-and-after relationships and concurrency, yet metadata grows with the number of tracked replicas/actors. Large systems may use dotted version vectors, actor compaction, or other metadata structures to bound size.
 
-## 9. Causal token và phục vụ request qua nhiều replica
+## 9. Causal Tokens and Serving Requests Across Multiple Replicas
 
-Một hệ thống có thể trả về **causal token** hoặc version token để client mang theo giữa các request. Token mô tả phiên bản mà client đã ghi hoặc đã quan sát.
+A system can return a **causal token** or version token for the client to carry across requests. The token describes the version the client wrote or observed.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 sequenceDiagram
@@ -254,113 +254,113 @@ sequenceDiagram
     C->>A: Write profile
     A-->>C: Success + token v7
     C->>B: Read profile, minimum version v7
-    alt B đã áp dụng đến v7
-        B-->>C: Trả dữ liệu >= v7
-    else B còn chậm
-        B->>B: Chờ replication hoặc chuyển sang replica đủ mới
-        B-->>C: Trả dữ liệu >= v7
+    alt B has applied up to v7
+        B-->>C: Return data >= v7
+    else B is lagging
+        B->>B: Wait for replication or forward to an up-to-date replica
+        B-->>C: Return data >= v7
     end
 ```
 
-Replica B có một số lựa chọn:
+Replica B has several options:
 
-- Chờ đến khi đã áp dụng mọi dependency trong token.
-- Chuyển request đến replica đã bắt kịp.
-- Đọc từ leader hoặc quorum theo cơ chế của hệ thống.
-- Trả lỗi/timeout nếu không thể đáp ứng guarantee trong thời hạn cho phép.
+- Wait until all dependencies in the token are applied.
+- Forward the request to a replica that has caught up.
+- Read from the leader or quorum per system mechanisms.
+- Return an error/timeout if the guarantee cannot be satisfied within the allowed deadline.
 
-Nếu B trả dữ liệu cũ hơn token, RYW hoặc monotonic reads có thể bị vi phạm. Token cần được xác thực và gắn đúng tenant/session; không nên cho client tự tùy ý nâng version token vì có thể gây chờ vô hạn hoặc truy cập sai phạm vi dữ liệu.
+If B returns data older than the token, RYW or monotonic reads may be violated. Tokens should be authenticated and bound to the right tenant/session; clients should not be allowed to arbitrarily forge higher version tokens, which could trigger infinite waits or unauthorized scope access.
 
-## 10. Phân biệt vector clock với timestamp và last-write-wins
+## 10. Distinguishing Vector Clocks from Timestamps and Last-Write-Wins
 
-Một cách giải quyết xung đột đơn giản là **last-write-wins (LWW)**: chọn giá trị có timestamp lớn nhất. Cách này dễ triển khai nhưng có giới hạn:
+A simple conflict-resolution approach is **last-write-wins (LWW)**: choose the value with the largest timestamp. While easy to implement, it has limitations:
 
-- Đồng hồ các máy có thể lệch.
-- Cập nhật concurrent có thể bị một cập nhật ghi đè dù cả hai đều có ý nghĩa.
-- Timestamp không chứng minh quan hệ nhân quả.
-- Nếu hai cập nhật có timestamp bằng nhau, hệ thống cần quy tắc tie-break.
+- Machine clocks can diverge.
+- Concurrent updates can be silently overwritten even when both matter.
+- Timestamps do not prove causality.
+- If two updates have equal timestamps, the system needs a tie-breaking rule.
 
-Vector clock lưu thông tin nhân quả tốt hơn: nó có thể phân biệt cập nhật nào đi sau cập nhật khác và cập nhật nào concurrent. Nhưng vector clock không tự quyết định giá trị nghiệp vụ cuối cùng; ứng dụng vẫn cần merge hoặc hỏi người dùng khi xung đột.
+Vector clocks capture causality better: they distinguish which update follows another from which updates are concurrent. Still, vector clocks do not decide the final business value on their own; the application must merge or ask the user when conflicts occur.
 
-Không nên dùng timestamp lớn nhất như bằng chứng duy nhất rằng một cập nhật là hậu duệ nhân quả của cập nhật khác.
+Do not use the larger timestamp as sole proof that one update is a causal descendant of another.
 
-## 11. Conflict resolution và CRDT
+## 11. Conflict Resolution and CRDTs
 
-Khi hai replica nhận cập nhật concurrent, hệ thống cần quyết định cách hợp nhất.
+When two replicas receive concurrent updates, the system must decide how to merge them.
 
-Các chiến lược thường gặp:
+Common strategies:
 
-- **Last-write-wins:** chọn một cập nhật theo timestamp và tie-breaker.
-- **Application merge:** áp dụng quy tắc nghiệp vụ, ví dụ giữ cả hai chỉnh sửa hoặc yêu cầu người dùng giải quyết.
-- **Set union:** hợp nhất các phần tử của tập nếu ngữ nghĩa dữ liệu cho phép.
-- **CRDT (Conflict-free Replicated Data Type):** kiểu dữ liệu được thiết kế với phép merge bảo đảm hội tụ khi các cập nhật được truyền đầy đủ.
+- **Last-write-wins:** choose one update based on timestamp and tie-breaker.
+- **Application merge:** apply business rules, such as preserving both edits or prompting the user to resolve.
+- **Set union:** merge set elements if data semantics allow.
+- **CRDT (Conflict-free Replicated Data Type):** a data type designed with merge operations that guarantee convergence once updates are fully delivered.
 
-CRDT có thể hỗ trợ eventual convergence mà không cần một leader duy nhất cho mọi thao tác. Tuy nhiên, phải chọn đúng kiểu dữ liệu và ngữ nghĩa: G-Counter phù hợp với bộ đếm chỉ tăng; OR-Set hỗ trợ thêm/xóa phần tử với metadata; không thể tùy tiện dùng phép union cho mọi dữ liệu.
+CRDTs can support eventual convergence without requiring a single leader for every operation. However, you must pick the right data type and semantics: a G-Counter fits an increment-only counter; an OR-Set supports adds/removals with metadata; you cannot arbitrarily apply set union to every kind of data.
 
-Một CRDT hội tụ không tự động tạo linearizability hoặc mọi session guarantee. Ứng dụng vẫn cần xác định cách đọc và thứ tự quan sát.
+A convergent CRDT does not automatically yield linearizability or every session guarantee. The application still needs to specify how reads and observation ordering work.
 
-## 12. Ví dụ tổng hợp: bảng tin mạng xã hội
+## 12. Integrated Example: Social Media Feed
 
-Giả sử Alice đăng bài P. Bob đọc P rồi bình luận C. Charlie đăng một bài độc lập Q trong cùng thời gian.
+Suppose Alice publishes post P. Bob reads P and comments C. Charlie independently publishes post Q around the same time.
 
-Các quan hệ:
+Relationships:
 
 \[
 P\rightarrow Read_B(P)\rightarrow C
 \]
 
-Q có thể concurrent với P và C nếu Charlie không đọc hay phụ thuộc các thao tác đó.
+Q can be concurrent with P and C if Charlie neither read nor depended on those operations.
 
-Một hệ thống causal consistency cần giữ P trước C ở mọi replica. Hệ thống không cần bắt buộc Q đứng trước hay sau P/C trên tất cả replica nếu Q thực sự độc lập.
+A causally consistent system must keep P before C on every replica. It need not force Q before or after P/C across all replicas if Q is genuinely independent.
 
-Eventual consistency yêu cầu các replica cuối cùng nhận đủ P, C và Q, rồi hội tụ theo quy tắc merge. Trong lúc replication lag, một replica có thể chưa thấy Q hoặc C.
+Eventual consistency requires replicas to eventually receive all of P, C, and Q, and converge per merge rules. During replication lag, a replica might not yet show Q or C.
 
-Session guarantees bổ sung trải nghiệm:
+Session guarantees enhance the experience:
 
-- Bob đọc P rồi tạo C: WFR giữ C sau P.
-- Bob tải lại bảng tin: monotonic reads tránh quay về snapshot cũ hơn mà Bob đã thấy.
-- Alice đăng P rồi mở trang cá nhân: RYW giúp Alice thấy P ngay sau khi đăng.
-- Nếu Alice đăng P rồi sửa nội dung P2, monotonic writes giữ thứ tự P trước P2.
+- Bob reads P then writes C: WFR keeps C after P.
+- Bob refreshes the feed: monotonic reads prevents rolling back to an older snapshot Bob already saw.
+- Alice posts P then opens her profile: RYW lets Alice see P immediately after posting.
+- If Alice posts P and then edits it to P2, monotonic writes keeps P before P2.
 
 ```mermaid
 flowchart TD
-    P[Alice đăng P] --> R[Bob đọc P]
-    R --> C[Bob bình luận C]
-    P --> TOKEN[Token mang dependency của P]
-    TOKEN --> REPLICA[Replica chỉ công bố C sau khi có P]
-    Q[Charlie đăng Q độc lập] -. concurrent .- P
-    REPLICA --> FEED[Bảng tin hiển thị theo causal order]
-    Q --> MERGE[Replication và merge]
+    P[Alice posts P] --> R[Bob reads P]
+    R --> C[Bob comments C]
+    P --> TOKEN[Token carries P dependency]
+    TOKEN --> REPLICA[Replica surfaces C only after P]
+    Q[Charlie posts Q independently] -. concurrent .- P
+    REPLICA --> FEED[Feed displays in causal order]
+    Q --> MERGE[Replication and merge]
     FEED --> MERGE
 ```
 
-## 13. Ví dụ tổng hợp: giỏ hàng và hồ sơ người dùng
+## 13. Integrated Example: Shopping Cart and User Profile
 
-### Giỏ hàng
+### Shopping Cart
 
-Hai thiết bị cùng thêm sản phẩm vào giỏ hàng. Nếu dữ liệu dùng một giá trị số lượng đơn giản và hai replica ghi đè nhau, một thao tác thêm có thể bị mất. Cần mô hình dữ liệu hỗ trợ merge đúng, hoặc điều phối ghi qua một nguồn có thứ tự.
+Two devices add items to a shopping cart simultaneously. If the data stores a plain quantity integer and two replicas overwrite each other, one addition can be lost. You need a data model supporting proper merging, or write coordination through an ordered source.
 
-Nếu người dùng thêm sản phẩm trên điện thoại rồi mở giỏ hàng trên laptop trong cùng session đăng nhập, họ thường mong thấy sản phẩm vừa thêm. RYW yêu cầu lần đọc sau phải thấy ghi đó hoặc phiên bản mới hơn. Session token có thể mang version cần đạt.
+If a user adds an item on their phone and then opens the cart on a laptop within the same logged-in session, they generally expect to see the newly added item. RYW requires the subsequent read to see that write or a newer version. A session token can carry the required version floor.
 
-### Hồ sơ người dùng
+### User Profile
 
-Người dùng đổi tên rồi đọc lại trang hồ sơ. RYW giữ thay đổi mới. Nếu sau đó một thiết bị khác cập nhật địa chỉ, hệ thống cần quy tắc merge hoặc conflict resolution cho hai trường. Causal consistency chỉ giữ thứ tự nếu thao tác sau thực sự phụ thuộc thao tác trước; nó không tự quyết định hai thay đổi độc lập nên ghép như thế nào.
+A user changes their name and reloads the profile page. RYW preserves the new change. If another device subsequently updates the address, the system needs merge or conflict resolution rules for the two fields. Causal consistency only preserves order if the later operation actually depends on the earlier one; it does not decide how two independent changes should be combined.
 
-## 14. Availability, partition và độ trễ
+## 14. Availability, Partitions, and Latency
 
-Trong hệ phân tán, replica có thể mất kết nối tạm thời. Khi đó hệ thống phải quyết định tiếp tục phục vụ bằng dữ liệu cục bộ, chờ replica khác, hoặc từ chối request.
+In distributed systems, replicas can temporarily lose connectivity. The system must then decide whether to keep serving using local data, wait for other replicas, or reject requests.
 
-CAP theorem thường được diễn giải trong bối cảnh network partition: khi partition xảy ra, một hệ thống phân tán không thể đồng thời bảo đảm mọi request đều được phục vụ (availability theo định nghĩa CAP) và một dạng consistency mạnh như linearizability cho cùng dữ liệu. Đây không phải tuyên bố rằng hệ thống luôn phải chọn đúng hai trong ba ở mọi thời điểm bình thường.
+The CAP theorem is often explained in the context of network partitions: when a partition occurs, a distributed system cannot simultaneously guarantee that all requests are served (availability under CAP's definition) and a strong consistency guarantee like linearizability for the same data. This is not a claim that a system must always pick two of three properties during normal operation.
 
-Các mô hình causal hoặc eventual có thể cho phép phục vụ nhiều request từ replica gần người dùng hơn trong khi partition, nhưng ứng dụng phải chấp nhận dữ liệu chưa mới nhất và xử lý xung đột. Causal consistency vẫn cần metadata và phụ thuộc; nếu replica chưa có dependency, nó có thể phải chờ hoặc trì hoãn công bố cập nhật.
+Causal or eventual models can allow serving more requests from replicas closer to users during a partition, yet applications must tolerate stale data and handle conflicts. Causal consistency still requires metadata and dependencies; if a replica lacks a dependency, it may need to wait or delay surfacing an update.
 
-### Độ trễ của guarantee
+### Latency Cost of Guarantees
 
-Một session guarantee có thể làm tăng latency nếu replica đích chưa đạt version token. Ví dụ RYW có thể yêu cầu chờ replication hoặc route đến leader. Vì vậy, guarantee là một đánh đổi thiết kế giữa trải nghiệm nhất quán, độ sẵn sàng và thời gian phản hồi.
+A session guarantee can add latency if the target replica has not reached the version token. For instance, RYW may require waiting for replication or routing to the leader. Guarantees therefore represent a design trade-off among consistency experience, availability, and response time.
 
-## 15. Thiết kế API và luồng ứng dụng
+## 15. API Design and Application Flow
 
-Một API có thể triển khai session guarantee bằng token rõ ràng:
+An API can implement session guarantees using explicit tokens:
 
 ```text
 POST /profile
@@ -371,116 +371,116 @@ POST /profile
 GET /profile
   header: X-Min-Version: opaque-version-token
   response:
-    dữ liệu có version >= token
+    data with version >= token
 ```
 
-Token thực tế nên là dữ liệu opaque do server phát hành, có thể mã hóa hoặc ký để ngăn sửa đổi. Không nhất thiết lộ vector clock nội bộ ra API công khai.
+In practice, the token should be opaque data issued by the server, encrypted or signed to prevent tampering. Internal vector clocks need not be exposed in public APIs.
 
-Ở phía server:
+On the server side:
 
-1. Xác định session và phạm vi dữ liệu.
-2. Đọc causal/session token đã gửi kèm request.
-3. Chọn replica có thể đáp ứng token hoặc chờ replica bắt kịp.
-4. Trả dữ liệu cùng token phiên bản mới.
-5. Client giữ token mới nhất cho request tiếp theo trong session.
+1. Identify the session and data scope.
+2. Read the causal/session token sent with the request.
+3. Select a replica that satisfies the token or wait for a replica to catch up.
+4. Return the data along with the updated version token.
+5. The client retains the latest token for the next request in the session.
 
-Nếu client mở nhiều tab hoặc nhiều thiết bị, cần định nghĩa session guarantee áp dụng cho từng tab, thiết bị hay toàn tài khoản. Đồng bộ token giữa các thiết bị có thể tạo thêm chi phí và phải xử lý token đến không theo thứ tự.
+If a client opens multiple tabs or devices, define whether session guarantees apply per tab, per device, or across the whole account. Syncing tokens across devices adds overhead and must handle out-of-order token arrivals.
 
-## 16. Kiểm thử causal consistency và session guarantees
+## 16. Testing Causal Consistency and Session Guarantees
 
-Kiểm thử nên tạo lịch thao tác có quan hệ nhân quả rõ ràng, rồi đọc từ các replica khác nhau.
+Tests should construct operation schedules with clear causal links, then read from different replicas.
 
-### Kiểm thử causal order
+### Testing Causal Order
 
-1. Client A ghi bài P lên replica 1.
-2. Client B đọc P từ replica 2.
-3. Client B ghi bình luận C dựa trên P.
-4. Đọc từ replica 3.
-5. Xác minh replica 3 không công bố C trước khi có P.
+1. Client A writes post P to replica 1.
+2. Client B reads P from replica 2.
+3. Client B writes comment C based on P.
+4. Read from replica 3.
+5. Verify replica 3 never surfaces C before P is present.
 
-### Kiểm thử read-your-writes
+### Testing Read-Your-Writes
 
-1. Session S ghi giá trị V1.
-2. Nhận token sau ghi.
-3. Gửi GET đến một replica khác cùng token.
-4. Xác minh kết quả không cũ hơn V1.
+1. Session S writes value V1.
+2. Capture the returned token after the write.
+3. Send GET with that token to a different replica.
+4. Verify the result is not older than V1.
 
-### Kiểm thử monotonic reads
+### Testing Monotonic Reads
 
-1. Session S đọc phiên bản V5.
-2. Request tiếp theo được route sang replica khác.
-3. Xác minh kết quả không nhỏ hơn V5 theo thứ tự phiên bản.
+1. Session S reads version V5.
+2. Route the next request to a different replica.
+3. Verify the result is not smaller than V5 in version order.
 
-### Kiểm thử monotonic writes
+### Testing Monotonic Writes
 
-1. Session S gửi W1 rồi W2.
-2. Tạo điều kiện mạng làm W2 đến replica trước W1.
-3. Xác minh hệ thống vẫn áp dụng/hiển thị theo thứ tự W1 trước W2.
+1. Session S issues W1 then W2.
+2. Introduce network conditions causing W2 to reach a replica before W1.
+3. Verify the system still applies/displays W1 before W2.
 
-### Kiểm thử writes-follow-reads
+### Testing Writes-Follow-Reads
 
-1. Session S đọc version V.
-2. S ghi W dựa trên dữ liệu V.
-3. Đọc từ replica khác và xác minh dependency của W được giữ.
+1. Session S reads version V.
+2. S writes W based on V's data.
+3. Read from another replica and verify W's dependencies are preserved.
 
-Khi kiểm thử, ghi lại request ID, session ID, replica xử lý, version token, thời điểm và kết quả. Không dùng timestamp tường đơn lẻ để khẳng định thứ tự nhân quả.
+During tests, log request ID, session ID, handling replica, version token, timestamps, and outcomes. Never rely solely on wall-clock timestamps to assert causal order.
 
-## 17. Lỗi thường gặp
+## 17. Common Mistakes
 
-**Đồng nhất eventual consistency với read-your-writes.** Replica có thể hội tụ sau này nhưng session vẫn có thể đọc lại giá trị cũ trước khi hội tụ.
+**Equating eventual consistency with read-your-writes.** Replicas may converge later while a session can still read stale data before convergence.
 
-**Cho rằng causal consistency tạo một thứ tự toàn cục cho mọi ghi.** Nó chỉ bắt buộc giữ thứ tự nhân quả; thao tác concurrent có thể được sắp khác nhau.
+**Assuming causal consistency imposes a global total order on all writes.** It only enforces causal order; concurrent operations can be ordered differently.
 
-**Dùng timestamp để suy ra nhân quả.** Đồng hồ lệch và concurrent update khiến timestamp không đủ để chứng minh happens-before.
+**Using timestamps to infer causality.** Clock skew and concurrent updates make timestamps insufficient to prove happens-before.
 
-**Cho rằng session guarantees là transaction.** Chúng giữ một số quan hệ trong session, không tự cung cấp atomic commit trên nhiều bản ghi/dịch vụ.
+**Treating session guarantees as transactions.** They preserve specific relationships within a session rather than providing atomic commits across multiple records/services.
 
-**Quên mang token qua lần chuyển replica.** Nếu request tiếp theo không mang version floor hoặc không có session affinity, RYW/monotonic reads có thể bị vi phạm.
+**Forgetting to carry the token across replica hops.** If subsequent requests lack a version floor or session affinity, RYW/monotonic reads can be violated.
 
-**Cho rằng CRDT giải quyết mọi xung đột nghiệp vụ.** CRDT chỉ phù hợp với kiểu dữ liệu và phép merge được thiết kế; ngữ nghĩa nghiệp vụ vẫn cần được xác định.
+**Assuming CRDTs solve every business conflict.** CRDTs fit only the data types and merge operations they were designed for; business semantics still need definition.
 
-**Cho rằng causal consistency luôn không cần chờ.** Replica chưa có dependency có thể phải đợi, trì hoãn ghi hoặc chuyển request.
+**Assuming causal consistency never waits.** A replica missing a dependency may have to wait, delay surfacing writes, or forward requests.
 
-**Cho rằng CAP có nghĩa hệ thống chỉ được chọn hai thuộc tính trong mọi tình huống.** CAP nói về lựa chọn khi network partition xảy ra và định nghĩa availability/consistency cụ thể.
+**Thinking CAP means a system can only pick two properties at all times.** CAP addresses the choice when a network partition occurs under specific definitions of availability and consistency.
 
-## 18. Quy trình chọn mô hình cho một tính năng
+## 18. Process for Choosing a Model for a Feature
 
-1. **Xác định invariant nghiệp vụ:** điều gì tuyệt đối không được xảy ra, ví dụ số dư âm hoặc bình luận không có bài gốc.
-2. **Xác định quan hệ nhân quả:** thao tác nào đọc kết quả thao tác trước và phụ thuộc vào nó?
-3. **Chọn phạm vi guarantee:** toàn hệ thống, một đối tượng, một tài khoản hay một session?
-4. **Đánh giá độ trễ cho phép:** có thể chờ replica bắt kịp hay phải phục vụ ngay?
-5. **Chọn mô hình:** linearizability cho invariant cần thứ tự toàn cục; causal consistency cho dependency; eventual consistency cho dữ liệu có thể hội tụ; session guarantees cho trải nghiệm đọc/ghi trong phiên.
-6. **Thiết kế conflict resolution:** xác định merge, versioning, CRDT hoặc quy trình yêu cầu người dùng giải quyết.
-7. **Truyền metadata:** version token, vector clock hoặc session context cần đi qua các service nào?
-8. **Kiểm thử lịch bất lợi:** đảo thứ tự message, replica lag, retry, duplicate request và network partition.
-9. **Quan sát vận hành:** đo replication lag, causal wait time, stale read, conflict rate và số request phải fallback.
+1. **Identify business invariants:** what must never happen, such as negative balances or orphan comments without a parent post.
+2. **Identify causal relationships:** which operations read and depend on results of earlier operations?
+3. **Choose the guarantee scope:** system-wide, per object, per account, or per session?
+4. **Evaluate tolerable latency:** can reads wait for replicas to catch up, or must they respond immediately?
+5. **Select models:** linearizability for invariants needing global order; causal consistency for dependencies; eventual consistency for convergent data; session guarantees for in-session read/write experience.
+6. **Design conflict resolution:** choose merge rules, versioning, CRDTs, or user-resolution workflows.
+7. **Propagate metadata:** which services must pass version tokens, vector clocks, or session contexts?
+8. **Test adverse schedules:** message reordering, replica lag, retries, duplicate requests, and network partitions.
+9. **Monitor operations:** measure replication lag, causal wait time, stale reads, conflict rates, and fallback counts.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Hai thao tác concurrent có nhất thiết xảy ra cùng thời điểm không?
-2. Vì sao bình luận C cần được quan sát sau bài đăng P nếu Bob đọc P trước khi bình luận?
-3. Eventual consistency bảo đảm điều gì khi cập nhật mới dừng lại?
-4. Vì sao eventual consistency không tự bảo đảm monotonic reads?
-5. Phân biệt causal consistency với linearizability.
-6. Read-your-writes khác monotonic reads như thế nào?
-7. Writes-follow-reads bảo vệ quan hệ nào?
-8. Vector clock giúp nhận biết hai cập nhật concurrent ra sao?
-9. Vì sao LWW timestamp có thể làm mất một cập nhật có ý nghĩa?
-10. Khi replica chưa đạt causal token, hệ thống có thể xử lý request bằng những cách nào?
+1. Must two concurrent operations occur at the exact same instant?
+2. Why must comment C be observed after post P if Bob read P before commenting?
+3. What does eventual consistency guarantee once new updates stop?
+4. Why does eventual consistency not automatically guarantee monotonic reads?
+5. Distinguish causal consistency from linearizability.
+6. How does read-your-writes differ from monotonic reads?
+7. What relationship does writes-follow-reads protect?
+8. How do vector clocks help detect two concurrent updates?
+9. Why can LWW timestamps lose a meaningful update?
+10. When a replica has not reached a causal token, how can a system handle the request?
 
-### Gợi ý trả lời
+### Answer Hints
 
-- Concurrent nghĩa là không có quan hệ happens-before; chúng không nhất thiết cùng thời điểm.
-- Causal consistency giữ P trước C vì C được tạo dựa trên việc đọc P.
-- Eventual consistency yêu cầu replica hội tụ khi cập nhật dừng và replication/merge hoàn tất.
-- Client có thể đọc replica mới rồi chuyển sang replica cũ; eventual convergence không ngăn lần đọc lùi tạm thời.
-- Linearizability yêu cầu thứ tự toàn cục tôn trọng thời gian thực; causal consistency chỉ giữ thứ tự giữa thao tác có quan hệ nhân quả.
-- RYW giữ ghi của chính session; monotonic reads giữ các lần đọc sau không cũ hơn dữ liệu session đã thấy.
-- WFR bảo đảm ghi sau lần đọc giữ dependency với phiên bản được đọc.
-- Hai vector không so sánh được theo quan hệ thành phần thường biểu thị các cập nhật concurrent.
-- Đồng hồ có thể lệch và timestamp không chứng minh quan hệ nhân quả; LWW có thể ghi đè cập nhật concurrent.
-- Replica có thể chờ, chuyển sang replica đủ mới, đọc từ leader/quorum hoặc trả lỗi/timeout theo chính sách.
+- Concurrent means there is no happens-before link; they need not occur at the same instant.
+- Causal consistency preserves P before C because C was created based on reading P.
+- Eventual consistency requires replicas to converge once updates stop and replication/merging completes.
+- A client may read a fresh replica and then hit a lagging one; eventual convergence does not stop temporary regressions.
+- Linearizability requires a global order respecting real time; causal consistency only preserves order among causally related operations.
+- RYW preserves the session's own writes; monotonic reads prevents subsequent reads from being older than previously observed data.
+- WFR ensures writes issued after a read preserve dependencies on the read version.
+- Two component-wise incomparable vectors typically indicate concurrent updates.
+- Clocks can skew and timestamps do not prove causality; LWW can overwrite concurrent updates.
+- The replica can wait, route to an up-to-date replica, read from the leader/quorum, or return an error/timeout per policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-Causal consistency bảo đảm mọi thao tác có quan hệ nhân quả được quan sát theo đúng thứ tự; các thao tác concurrent có thể được quan sát theo thứ tự khác nhau. Eventual consistency bảo đảm replica hội tụ khi cập nhật dừng, thông tin được truyền đầy đủ và xung đột được giải quyết; nó không tự ngăn đọc dữ liệu cũ trong lúc hội tụ. Session guarantees giữ trải nghiệm của một client: read-your-writes, monotonic reads, monotonic writes và writes-follow-reads. Version vector hoặc causal token mang metadata để nhận biết dependency và yêu cầu replica đạt một phiên bản tối thiểu. Khi thiết kế, hãy xác định invariant nghiệp vụ, quan hệ nhân quả, phạm vi session, cách merge và đánh đổi giữa độ mới dữ liệu, availability và latency.
+Causal consistency ensures causally related operations are observed in proper order; concurrent operations can be observed in different orders. Eventual consistency guarantees replicas converge when updates stop, messages are fully delivered, and conflicts are resolved; it does not prevent reading stale data while converging. Session guarantees preserve a single client's experience: read-your-writes, monotonic reads, monotonic writes, and writes-follow-reads. Version vectors or causal tokens carry metadata to identify dependencies and require replicas to reach a minimum version. When designing, identify business invariants, causal links, session scope, merge rules, and trade-offs among freshness, availability, and latency.

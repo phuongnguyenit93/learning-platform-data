@@ -1,79 +1,79 @@
-# Trang dữ liệu, bản ghi, bộ đệm và đường đi của thao tác đọc, ghi
+# Data Pages, Records, Buffers, and the Read/Write Path
 
-## 1. Vì sao hệ quản trị dữ liệu cần trang và bộ đệm?
+## 1. Why does a database management system need pages and buffers?
 
-Một câu lệnh truy vấn thường diễn đạt dữ liệu theo bảng, hàng và cột. Tuy nhiên, thiết bị lưu trữ không đọc một hàng SQL theo cách ứng dụng nhìn thấy. SSD và ổ đĩa trao đổi dữ liệu theo đơn vị khối; hệ điều hành và hệ quản trị cơ sở dữ liệu (DBMS) tổ chức các khối đó thành những cấu trúc phù hợp để tìm kiếm, cập nhật và bảo vệ dữ liệu.
+A query statement typically expresses data in terms of tables, rows, and columns. However, storage devices do not read an SQL row the way an application sees it. SSDs and hard drives exchange data in block units; the operating system and database management system (DBMS) organize those blocks into structures suited for searching, updating, and protecting data.
 
-DBMS thường dùng **trang dữ liệu (page)** làm đơn vị quản lý và trao đổi dữ liệu với tầng lưu trữ. Một trang có thể chứa nhiều **bản ghi (record)**, siêu dữ liệu của trang và cấu trúc giúp tìm vị trí từng bản ghi. Khi cần đọc hoặc sửa dữ liệu, DBMS nạp trang vào vùng nhớ đệm, thao tác trên bản sao trong RAM rồi quyết định khi nào ghi trang đã thay đổi trở lại thiết bị.
+A DBMS typically uses a **data page** as its unit of storage management and data exchange with the storage layer. A page can contain multiple **records**, page metadata, and structures for locating each record. When reading or modifying data, the DBMS loads the page into a buffer area, operates on the copy in RAM, and then decides when to write the modified page back to the device.
 
-Có thể hình dung đường đi cơ bản:
+You can visualize the basic path as follows:
 
-    Ứng dụng / câu lệnh SQL
+    Application / SQL statement
               |
               v
-       Bộ thực thi truy vấn
+       Query executor
               |
               v
-       Bộ quản lý lưu trữ
+       Storage manager
               |
               v
-       Buffer pool trong RAM
+       Buffer pool in RAM
               |
-              | cache miss / ghi trang
+              | cache miss / page write
               v
-       Tệp dữ liệu và tầng lưu trữ
+       Data files and storage layer
               |
               v
-       Hệ điều hành / thiết bị lưu trữ
+       OS / storage device
 
-Trang, bản ghi và bộ đệm là ba khái niệm bổ trợ nhau:
+Pages, records, and buffers are three complementary concepts:
 
-- Trang là đơn vị tổ chức và truyền dữ liệu giữa bộ nhớ và lưu trữ.
-- Bản ghi là đơn vị biểu diễn một thực thể hoặc một hàng dữ liệu trong trang.
-- Bộ đệm giữ các trang đang được sử dụng trong RAM để giảm số lần truy cập thiết bị.
+- A page is the unit of organization and data transfer between memory and storage.
+- A record is the unit representing an entity or a data row within a page.
+- A buffer keeps actively used pages in RAM to reduce the number of device accesses.
 
-Bài học này giải thích cấu trúc trang, cách bản ghi được đặt trong trang, cách buffer pool phục vụ đọc và ghi, cũng như vai trò của nhật ký ghi trước (WAL) trong việc bảo đảm độ bền của giao dịch.
+This lesson explains page structure, how records are laid out in a page, how the buffer pool serves reads and writes, and the role of write-ahead logging (WAL) in ensuring transaction durability.
 
-## 2. Trang dữ liệu: đơn vị tổ chức lưu trữ
+## 2. Data pages: the unit of storage organization
 
-### 2.1. Trang là gì?
+### 2.1. What is a page?
 
-**Trang dữ liệu** là một vùng dữ liệu có kích thước xác định do DBMS sử dụng làm đơn vị quản lý lưu trữ. Kích thước trang phụ thuộc hệ quản trị và cấu hình; các hệ thống có thể dùng những kích thước như 4 KiB, 8 KiB, 16 KiB hoặc giá trị khác. Không nên giả định mọi DBMS đều dùng cùng một kích thước.
+A **data page** is a fixed-size region of data used by a DBMS as its unit of storage management. Page size depends on the DBMS and configuration; systems may use sizes such as 4 KiB, 8 KiB, 16 KiB, or other values. You should not assume every DBMS uses the same size.
 
-Một tệp dữ liệu có thể được chia thành các trang được đánh số. DBMS dùng định danh trang (page ID) hoặc cặp thông tin như tệp và số trang để tìm đúng trang. Nếu trang có kích thước cố định, vị trí tương đối của trang trong tệp có thể được tính từ số trang và kích thước trang, nhưng cách ánh xạ thực tế còn phụ thuộc định dạng tệp và kiến trúc lưu trữ.
+A data file can be divided into numbered pages. The DBMS uses a page identifier (page ID) or a pair such as file and page number to locate the right page. If pages have a fixed size, the relative offset of a page in the file can be calculated from the page number and page size, though the actual mapping depends on the file format and storage architecture.
 
-Ví dụ, một bảng có hàng triệu bản ghi có thể được lưu trong nhiều trang. Khi truy vấn cần một số hàng, DBMS chỉ cần nạp các trang có liên quan thay vì đọc toàn bộ bảng vào RAM.
+For example, a table with millions of records can be stored across many pages. When a query needs a few rows, the DBMS only needs to load the relevant pages rather than reading the entire table into RAM.
 
-### 2.2. Vì sao dùng trang thay vì đọc từng bản ghi?
+### 2.2. Why use pages instead of reading individual records?
 
-Trang tạo ra một đơn vị làm việc hiệu quả cho nhiều tầng:
+Pages provide an efficient working unit across multiple layers:
 
-- Thiết bị lưu trữ và hệ điều hành thường xử lý dữ liệu theo khối hoặc vùng dữ liệu; đọc theo trang giúp gom nhiều bản ghi vào một lần truy cập.
-- DBMS có thể quản lý bộ nhớ đệm, khóa và trạng thái bẩn ở cấp trang.
-- Các cấu trúc chỉ mục như B-tree có thể tổ chức nút thành trang, giúp tìm kiếm qua một số ít lần đọc trang.
-- Việc ghi một trang đã thay đổi có thể được lên lịch và phối hợp với nhật ký giao dịch.
+- Storage devices and operating systems typically handle data in blocks or regions; reading by page groups multiple records into a single access.
+- The DBMS can manage buffer memory, locks, and dirty state at the page level.
+- Index structures like B-trees can organize nodes as pages, enabling lookups in a small number of page reads.
+- Writing a modified page can be scheduled and coordinated with the transaction log.
 
-Đọc cả trang có thể mang theo một số bản ghi chưa cần dùng ngay. Đó là đánh đổi giữa chi phí truy cập thiết bị và lượng dữ liệu thực sự cần thiết. Nếu truy vấn đọc tuần tự nhiều hàng, việc đọc trước (read-ahead) có thể hữu ích; nếu truy vấn chỉ cần một bản ghi ngẫu nhiên, nạp cả trang vẫn có thể là chi phí chấp nhận được.
+Reading a whole page may bring in some records that are not needed immediately. That is a trade-off between device access cost and the amount of data actually needed. If a query reads many rows sequentially, read-ahead can be beneficial; if a query only needs one random record, loading an entire page can still be an acceptable cost.
 
-### 2.3. Cấu trúc khái quát của một trang
+### 2.3. General structure of a page
 
-Nhiều DBMS dùng cấu trúc trang dạng slotted page để quản lý bản ghi có độ dài khác nhau. Một trang kiểu này thường có:
+Many DBMSs use a slotted-page layout to manage variable-length records. A page of this style typically includes:
 
-- **Page header:** thông tin như định danh trang, loại trang, trạng thái, vị trí vùng trống và một số siêu dữ liệu quản lý.
-- **Slot directory:** danh sách mục chỉ tới vị trí hoặc mô tả của từng bản ghi trong trang.
-- **Record area:** vùng chứa nội dung bản ghi.
-- **Free space:** vùng chưa sử dụng, dành cho bản ghi mới hoặc thay đổi kích thước bản ghi.
+- **Page header:** information such as page ID, page type, status, free space location, and management metadata.
+- **Slot directory:** a list of entries pointing to the location or description of each record in the page.
+- **Record area:** the region containing record contents.
+- **Free space:** unused space reserved for new records or record size changes.
 
-Sơ đồ đơn giản, không thể hiện tỷ lệ thực:
+Simplified diagram, not to scale:
 
     +------------------------------------+
     | Page header                        |
     +------------------------------------+
     | Slot 1 | Slot 2 | Slot 3 | ...      |
-    | (offset / metadata của bản ghi)    |
+    | (record offset / metadata)         |
     +------------------------------------+
     |                                    |
-    |          Vùng trống                |
+    |          Free space                |
     |                                    |
     +------------------------------------+
     | Record C                           |
@@ -83,315 +83,314 @@ Sơ đồ đơn giản, không thể hiện tỷ lệ thực:
     | Record A                           |
     +------------------------------------+
 
-Slot directory cho phép DBMS di chuyển bản ghi trong vùng dữ liệu khi cần tổ chức lại trang mà không nhất thiết phải thay đổi mọi tham chiếu logic tới slot. Cách bố trí cụ thể khác nhau giữa các DBMS; sơ đồ chỉ mô tả một mẫu phổ biến.
+The slot directory allows the DBMS to move records within the data area when reorganizing a page without necessarily changing every logical reference to the slot. Specific layouts vary between DBMSs; the diagram illustrates one common pattern.
 
-Khi bản ghi bị xóa hoặc cập nhật, DBMS có thể đánh dấu slot không còn hợp lệ, để lại vùng trống hoặc tái tổ chức trang. Vì vậy, kích thước vùng trống và số slot không luôn phản ánh trực tiếp số hàng đang nhìn thấy trong kết quả truy vấn.
+When a record is deleted or updated, the DBMS may mark the slot invalid, leave free space, or reorganize the page. Therefore, free space size and slot count do not always directly reflect the number of visible rows in query results.
 
-### 2.4. Định danh trang và vị trí bản ghi
+### 2.4. Page identifier and record location
 
-DBMS cần định vị trang và bản ghi. Một định danh vật lý có thể bao gồm:
+The DBMS needs to locate both the page and the record. A physical identifier may include:
 
-- Định danh tệp hoặc quan hệ.
-- Số trang trong tệp.
-- Slot của bản ghi bên trong trang.
+- File or relation identifier.
+- Page number within the file.
+- Record slot within the page.
 
-Tổ hợp tệp, trang và slot thường được gọi là định danh hàng vật lý hoặc RID trong một số hệ thống. Khóa chính lại là định danh logic do lược đồ dữ liệu quy định. Hai loại định danh có mục đích khác nhau: khóa chính biểu diễn danh tính nghiệp vụ của hàng, còn RID giúp DBMS tìm vị trí vật lý hiện tại của hàng.
+The combination of file, page, and slot is often called a physical row identifier or RID in some systems. A primary key, by contrast, is a logical identifier defined by the data schema. The two identifiers serve different purposes: the primary key represents the business identity of the row, while the RID helps the DBMS find the row's current physical location.
 
-Sau khi dồn trang, di chuyển bản ghi hoặc tái tổ chức bảng, vị trí vật lý có thể thay đổi. Ứng dụng nên dựa vào khóa và giao diện truy vấn được DBMS cung cấp, không tự lưu địa chỉ vật lý của bản ghi như một định danh lâu dài.
+After page compaction, record movement, or table reorganization, physical locations can change. Applications should rely on keys and the query interface provided by the DBMS rather than storing a record's physical address as a long-lived identifier.
 
-## 3. Bản ghi: cách một hàng được biểu diễn
+## 3. Records: how a row is represented
 
-### 3.1. Bản ghi và trường dữ liệu
+### 3.1. Records and fields
 
-**Bản ghi (record)** là đơn vị dữ liệu biểu diễn một hàng hoặc một mục trong cấu trúc lưu trữ. Bản ghi thường gồm các trường (field), tương ứng với các thuộc tính như mã khách hàng, tên, ngày tạo hoặc số dư.
+A **record** is the data unit representing a row or entry in a storage structure. A record typically consists of fields corresponding to attributes such as customer ID, name, creation date, or balance.
 
-Ví dụ, một bảng tài khoản có thể chứa hàng:
+For example, an accounts table might contain the row:
 
 | account_id | owner | balance | active |
 |---|---|---:|---|
 | 1042 | An | 2500000 | true |
 
-Trong lưu trữ, hàng không nhất thiết được giữ dưới dạng văn bản có dấu phân cách. DBMS có thể dùng biểu diễn nhị phân với kiểu dữ liệu, độ dài, bit trạng thái và siêu dữ liệu. Một giá trị số nguyên có thể được lưu dưới dạng một số byte; chuỗi có thể kèm độ dài; giá trị NULL cần được phân biệt với chuỗi rỗng hoặc số 0.
+In storage, rows are not necessarily kept as delimited text. A DBMS may use a binary representation with data types, lengths, status bits, and metadata. An integer might be stored as a fixed number of bytes; a string might include a length prefix; NULL values must be distinguished from empty strings or the number 0.
 
-### 3.2. Bản ghi độ dài cố định và biến đổi
+### 3.2. Fixed-length and variable-length records
 
-**Bản ghi độ dài cố định** có các trường với kích thước đã biết. Việc tính vị trí trường có thể đơn giản hơn, nhưng có thể lãng phí không gian nếu trường thường chứa giá trị ngắn.
+**Fixed-length records** have fields with known sizes. Calculating field offsets can be simpler, but space may be wasted if fields often hold short values.
 
-**Bản ghi độ dài biến đổi** cho phép trường như chuỗi hoặc dữ liệu nhị phân có kích thước thay đổi. DBMS cần lưu thông tin độ dài hoặc offset để tìm trường. Trang dạng slotted page hỗ trợ việc đặt các bản ghi có kích thước khác nhau trong cùng trang.
+**Variable-length records** allow fields such as strings or binary data to vary in size. The DBMS needs to store length or offset information to locate fields. Slotted pages support placing records of different sizes within the same page.
 
-Một số DBMS lưu giá trị lớn ngoài trang chính (overflow hoặc large object storage) rồi giữ tham chiếu trong bản ghi. Cách này giúp trang chính không phải chứa toàn bộ nội dung lớn, nhưng truy vấn cần lấy trường đó có thể phát sinh thêm lần đọc.
+Some DBMSs store large values outside the main page (overflow or large object storage) and keep a reference inside the record. This keeps the main page from holding the entire large payload, though queries needing that field may incur additional reads.
 
-### 3.3. NULL, padding và siêu dữ liệu
+### 3.3. NULLs, padding, and metadata
 
-Một bản ghi có thể chứa bitmap NULL để đánh dấu trường nào không có giá trị. NULL không đồng nghĩa với 0, false hoặc chuỗi rỗng; nó thể hiện trạng thái thiếu hoặc không xác định theo ngữ nghĩa của DBMS và SQL.
+A record may contain a NULL bitmap to mark which fields have no value. NULL is not equivalent to 0, false, or an empty string; it represents a missing or unknown state according to DBMS and SQL semantics.
 
-DBMS cũng có thể dùng padding để căn chỉnh dữ liệu, cờ trạng thái hàng, phiên bản bản ghi hoặc thông tin phục vụ MVCC. Các chi tiết này ảnh hưởng đến kích thước hàng và số bản ghi có thể chứa trong một trang.
+A DBMS may also use padding for data alignment, row status flags, record versions, or MVCC metadata. These details affect row size and how many records fit on a page.
 
-### 3.4. Hàng logic và bản ghi vật lý
+### 3.4. Logical rows and physical records
 
-Một hàng mà ứng dụng nhìn thấy có thể được biểu diễn qua nhiều thành phần vật lý: phần dữ liệu chính, trường lớn nằm ngoài trang, chỉ mục tham chiếu tới hàng và thông tin phiên bản. Ngược lại, một trang có thể chứa nhiều hàng.
+A row seen by the application may be represented across multiple physical components: main row data, out-of-page large fields, index entries referencing the row, and version information. Conversely, one page can hold many rows.
 
-Vì thế, số hàng trong kết quả SQL không cho biết chính xác số trang phải đọc. Một truy vấn có thể đọc trang chỉ mục, trang dữ liệu và trang chứa giá trị lớn; bộ đệm có thể đã giữ sẵn một số trang trong RAM nên không cần truy cập thiết bị cho mọi lần đọc.
+Therefore, the number of rows in an SQL result does not tell you the exact number of pages that had to be read. A query may read index pages, data pages, and overflow pages; meanwhile, the buffer may already hold some pages in RAM so device access is not needed for every read.
 
-## 4. Buffer pool: bộ đệm trang trong bộ nhớ
+## 4. Buffer pool: the page cache in memory
 
-### 4.1. Buffer pool là gì?
+### 4.1. What is a buffer pool?
 
-**Buffer pool** là vùng RAM do DBMS quản lý để giữ các trang dữ liệu và trang chỉ mục đang được sử dụng. Khi bộ thực thi cần một trang, bộ quản lý lưu trữ tìm trang trong buffer pool. Nếu trang đã có sẵn, DBMS có thể dùng ngay bản sao trong RAM; nếu chưa có, DBMS phải đọc trang từ tầng lưu trữ vào một frame trong buffer pool.
+A **buffer pool** is a region of RAM managed by the DBMS to hold active data pages and index pages. When the executor needs a page, the storage manager looks for it in the buffer pool. If the page is already present, the DBMS can use the RAM copy immediately; if not, the DBMS must read the page from the storage layer into a frame in the buffer pool.
 
-Một **buffer frame** là chỗ chứa một trang trong bộ đệm. DBMS thường duy trì cấu trúc tra cứu để ánh xạ page ID sang frame tương ứng. Khi không còn frame trống, DBMS cần chọn trang có thể thay thế để nạp trang khác.
+A **buffer frame** is a slot holding one page in the buffer. The DBMS typically maintains a lookup structure to map page IDs to corresponding frames. When no free frames remain, the DBMS must select a replaceable page to evict so it can load another.
 
-Buffer pool giúp giảm độ trễ vì truy cập RAM thường nhanh hơn truy cập SSD hoặc ổ đĩa. Nó cũng cho phép nhiều truy vấn dùng chung các trang nóng như trang gốc của chỉ mục hoặc trang chứa dữ liệu thường xuyên được truy cập.
+The buffer pool reduces latency because RAM access is typically much faster than SSD or disk access. It also allows multiple queries to share hot pages such as index root pages or frequently accessed data pages.
 
-### 4.2. Cache hit và cache miss
+### 4.2. Cache hits and cache misses
 
-- **Buffer hit:** trang cần dùng đã có trong buffer pool. DBMS tránh được lần đọc từ tầng lưu trữ.
-- **Buffer miss:** trang chưa có trong buffer pool. DBMS cần chọn frame, đọc trang vào bộ đệm và cập nhật cấu trúc quản lý.
-- **Dirty page:** trang trong buffer pool đã bị sửa đổi so với bản lưu trên thiết bị.
-- **Clean page:** trang trong bộ đệm chưa có thay đổi cần ghi lại.
+- **Buffer hit:** the needed page is already in the buffer pool. The DBMS avoids a read from the storage layer.
+- **Buffer miss:** the page is not in the buffer pool. The DBMS must choose a frame, read the page into the buffer, and update management structures.
+- **Dirty page:** a page in the buffer pool that has been modified relative to the copy stored on disk.
+- **Clean page:** a page in the buffer without pending changes to write back.
 
-Tỷ lệ hit cao thường có lợi, nhưng không phải chỉ số duy nhất để đánh giá hiệu năng. Một workload quét bảng lớn có thể làm giảm hit ratio; một truy vấn vẫn có thể nhanh nếu dữ liệu được đọc tuần tự hiệu quả. Cần xem cả độ trễ, số lần đọc vật lý, kích thước dữ liệu, loại truy vấn và mức cạnh tranh.
+A high hit ratio is usually beneficial, but it is not the sole metric for evaluating performance. A large table scan workload can lower the hit ratio; a query can still be fast if data is read sequentially efficiently. You should examine latency, physical read counts, dataset size, query type, and contention levels as well.
 
-### 4.3. Pin count, latch và quản lý frame
+### 4.3. Pin count, latches, and frame management
 
-Khi một truy vấn đang sử dụng frame, DBMS cần tránh việc bộ thay thế thu hồi frame đó. Một cơ chế phổ biến là **pin count**: tiến trình tăng bộ đếm khi bắt đầu sử dụng trang và giảm bộ đếm khi hoàn tất. Trang đang được pin không được chọn để thay thế theo quy tắc thông thường.
+While a query is using a frame, the DBMS must prevent the replacement policy from evicting that frame. A common mechanism is a **pin count**: a process increments the counter when it begins using a page and decrements it when finished. A pinned page is not chosen for eviction under normal rules.
 
-DBMS còn dùng **latch** hoặc khóa ngắn hạn để bảo vệ cấu trúc trong bộ nhớ, ví dụ slot directory hoặc danh sách frame, khỏi bị nhiều luồng sửa đồng thời. Latch thường bảo vệ tính nhất quán cấu trúc ở thời gian ngắn.
+The DBMS also uses **latches** or short-term locks to protect in-memory structures, such as the slot directory or frame table, from concurrent modification by multiple threads. Latches typically protect structural consistency for short durations.
 
-Không nên nhầm latch với **transaction lock**. Transaction lock thường quản lý xung đột logic giữa các giao dịch trên hàng, trang hoặc đối tượng dữ liệu; nó có thể được giữ lâu hơn và tham gia vào cơ chế cô lập giao dịch. Latch bảo vệ cấu trúc bộ nhớ trong khi thao tác diễn ra. Một hệ thống có thể cần cả hai loại.
+Do not confuse a latch with a **transaction lock**. A transaction lock typically manages logical conflicts between transactions on rows, pages, or data objects; it may be held longer and participates in transaction isolation. A latch protects memory structures while an operation is executing. A system may need both.
 
-### 4.4. Chính sách thay thế trang
+### 4.4. Page replacement policies
 
-Khi buffer pool đầy, DBMS chọn frame để giải phóng. Một số chính sách hoặc chiến lược thường gặp:
+When the buffer pool is full, the DBMS selects a frame to free. Common policies or strategies include:
 
-- **LRU (Least Recently Used):** ưu tiên thay thế trang ít được sử dụng gần đây.
-- **Clock / Second Chance:** dùng bit tham chiếu và vòng quét để xấp xỉ LRU với chi phí thấp.
-- **Phân vùng hoặc nhiều danh sách:** tách vùng cho các nhóm workload hoặc dùng thông tin tần suất, tuổi trang và trạng thái truy cập.
+- **LRU (Least Recently Used):** prioritizes evicting the page used least recently.
+- **Clock / Second Chance:** uses a reference bit and a circular scan to approximate LRU with low overhead.
+- **Partitioned or multi-list policies:** separates regions for different workload classes or uses frequency, page age, and access state.
 
-LRU thuần có thể không phù hợp với truy vấn quét bảng lớn: một lượt quét có thể đẩy các trang nóng ra khỏi bộ đệm. DBMS có thể dùng chiến lược chống ô nhiễm cache hoặc phân vùng buffer để hạn chế hiện tượng đó.
+Pure LRU can perform poorly on large table scans: a single scan can flush hot pages out of the buffer. A DBMS may use cache-pollution resistance strategies or buffer partitioning to mitigate this effect.
 
-### 4.5. Trang bẩn và ghi nền
+### 4.5. Dirty pages and background writes
 
-Khi truy vấn cập nhật bản ghi, trang tương ứng trong buffer pool trở thành dirty page. DBMS không nhất thiết ghi ngay trang đó xuống thiết bị. Một tiến trình nền có thể ghi trang bẩn theo lô, trong checkpoint hoặc khi cần giải phóng frame.
+When a query updates a record, the corresponding page in the buffer pool becomes a dirty page. The DBMS does not necessarily write that page immediately to the device. A background process can write dirty pages in batches, during a checkpoint, or when a frame needs to be freed.
 
-Việc trì hoãn ghi giúp gom nhiều thay đổi, giảm số lần ghi nhỏ và cho phép giao dịch tiếp tục nhanh hơn. Nhưng DBMS phải có cơ chế phục hồi để bảo đảm một thay đổi đã được xác nhận commit không bị mất khi mất điện hoặc tiến trình bị dừng đột ngột.
+Deferring writes helps coalesce multiple changes, reduces small writes, and lets transactions proceed faster. However, the DBMS must have a recovery mechanism to ensure a committed change is not lost on power failure or sudden process termination.
 
-## 5. Đường đi của thao tác đọc
+## 5. The read path
 
-Một truy vấn đọc có thể dùng chỉ mục hoặc quét bảng. Dù kế hoạch thực thi khác nhau, dữ liệu cuối cùng thường được lấy từ các trang qua buffer pool.
+A read query may use an index or a table scan. Regardless of the execution plan, data is ultimately fetched from pages through the buffer pool.
 
-### 5.1. Đọc bằng chỉ mục
+### 5.1. Reading via an index
 
-Giả sử bảng tài khoản có chỉ mục B-tree trên account_id và ứng dụng thực hiện:
+Suppose the accounts table has a B-tree index on `account_id` and the application runs:
 
     SELECT owner, balance
     FROM accounts
     WHERE account_id = 1042;
 
-Một đường đi điển hình:
+A typical path:
 
-1. Bộ tối ưu hóa chọn kế hoạch dùng chỉ mục nếu chi phí ước tính phù hợp.
-2. Bộ thực thi yêu cầu trang gốc của B-tree.
-3. Buffer manager tìm page ID trong buffer pool. Nếu hit, trang được dùng ngay; nếu miss, trang được đọc vào frame.
-4. DBMS đi qua các trang nhánh cho tới trang lá chứa khóa 1042 hoặc vùng khóa phù hợp.
-5. Trang lá cung cấp tham chiếu tới hàng hoặc chứa dữ liệu hàng tùy kiểu chỉ mục.
-6. Nếu cần trang dữ liệu riêng, DBMS yêu cầu trang đó qua buffer manager.
-7. DBMS kiểm tra phiên bản hàng phù hợp với snapshot của giao dịch, lấy các cột owner và balance rồi trả kết quả.
+1. The optimizer chooses an index plan if estimated costs are favorable.
+2. The executor requests the B-tree root page.
+3. The buffer manager looks up the page ID in the buffer pool. On a hit, the page is used immediately; on a miss, the page is read into a frame.
+4. The DBMS traverses branch pages down to the leaf page containing key 1042 or the appropriate key range.
+5. The leaf page provides a reference to the row or contains the row data itself depending on the index type.
+6. If a separate data page is needed, the DBMS requests that page through the buffer manager.
+7. The DBMS checks the row version visible to the transaction's snapshot, extracts the `owner` and `balance` columns, and returns the result.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
-    Truy vấn theo account_id
+    Query by account_id
               |
               v
-        Trang gốc B-tree
+        B-tree root page
               |
               v
-        Trang nhánh
+        Branch pages
               |
               v
-        Trang lá / RID
+        Leaf page / RID
               |
               v
-        Trang dữ liệu
+        Data page
               |
               v
-       Kiểm tra phiên bản
+       Version visibility check
               |
               v
-          Kết quả hàng
+          Row result
 
-Một chỉ mục có thể là covering index nếu chứa đủ cột cần thiết cho truy vấn, giúp tránh đọc trang dữ liệu riêng trong một số trường hợp. Tuy nhiên, điều này phụ thuộc cấu trúc chỉ mục và điều kiện truy vấn.
+An index can act as a covering index if it contains all columns needed by the query, avoiding a separate data page read in some cases. However, this depends on the index structure and query conditions.
 
-### 5.2. Đọc tuần tự hoặc quét bảng
+### 5.2. Sequential reads or table scans
 
-Nếu truy vấn cần phần lớn hàng trong bảng, DBMS có thể chọn quét tuần tự. Bộ quản lý lưu trữ đọc lần lượt các trang của vùng dữ liệu, thường tận dụng read-ahead để yêu cầu các trang tiếp theo trước khi truy vấn cần đến.
+If a query needs most rows in a table, the DBMS may choose a sequential scan. The storage manager reads pages of the data region in order, often leveraging read-ahead to request subsequent pages before the query needs them.
 
-Quét tuần tự có thể hiệu quả hơn việc tra chỉ mục rồi nhảy tới nhiều trang rời rạc. Kế hoạch tối ưu phụ thuộc số hàng cần đọc, mức phân tán dữ liệu, độ chọn lọc của điều kiện và chi phí I/O ước tính.
+A sequential scan can be more efficient than looking up an index and jumping to many scattered pages. The optimal plan depends on the number of rows to read, data dispersion, predicate selectivity, and estimated I/O cost.
 
-### 5.3. Cache hit và cache miss trong một lần đọc
+### 5.3. Cache hits and misses during a single read
 
-Giả sử trang lá của B-tree đã có trong buffer pool nhưng trang dữ liệu chưa có:
+Suppose the B-tree leaf page is already in the buffer pool, but the data page is not:
 
-- Lần tìm trang lá là buffer hit.
-- Lần lấy trang dữ liệu là buffer miss.
-- DBMS yêu cầu đọc trang dữ liệu từ tầng lưu trữ, nạp vào frame rồi trả tham chiếu cho bộ thực thi.
-- Lần truy vấn sau truy cập cùng trang có thể trở thành hit nếu trang vẫn còn trong buffer pool.
+- Looking up the leaf page is a buffer hit.
+- Fetching the data page is a buffer miss.
+- The DBMS requests reading the data page from storage, loads it into a frame, and returns a reference to the executor.
+- A subsequent query accessing the same page can become a hit if the page remains in the buffer pool.
 
-Một buffer miss không luôn đồng nghĩa thiết bị vật lý phải đọc dữ liệu. Hệ điều hành có thể giữ dữ liệu trong page cache, hoặc thiết bị có cache riêng. Từ góc nhìn DBMS, nó vẫn cần yêu cầu đọc vào buffer pool, nhưng tầng dưới có thể phục vụ nhanh hơn một lần đọc thiết bị thực sự.
+A buffer miss does not always mean the physical device must perform a read. The OS may hold the data in its page cache, or the device may have its own cache. From the DBMS's perspective, it still must request a read into the buffer pool, though lower layers may serve it faster than an actual physical media read.
 
-## 6. Đường đi của thao tác ghi
+## 6. The write path
 
-Thao tác ghi phức tạp hơn đọc vì DBMS phải duy trì tính nhất quán, xử lý đồng thời và bảo đảm độ bền khi giao dịch commit.
+Write operations are more complex than reads because the DBMS must maintain consistency, handle concurrency, and ensure durability when a transaction commits.
 
-Xét câu lệnh:
+Consider the statement:
 
     UPDATE accounts
     SET balance = balance - 500000
     WHERE account_id = 1042;
 
-Một đường đi khái quát:
+A general path:
 
-1. DBMS xác định trang chỉ mục và trang dữ liệu cần truy cập.
-2. Các trang được tìm hoặc nạp vào buffer pool.
-3. DBMS kiểm tra quyền, điều kiện, xung đột khóa và phiên bản dữ liệu phù hợp.
-4. Bộ thực thi tính giá trị mới và cập nhật bản ghi trong trang ở buffer pool.
-5. Trang được đánh dấu dirty; thay đổi chưa nhất thiết được ghi ngay vào tệp dữ liệu.
-6. DBMS ghi thông tin cần thiết vào write-ahead log (WAL).
-7. Khi giao dịch commit, DBMS bảo đảm bản ghi log cần thiết, gồm thông tin commit, đã được ghi bền vững theo cấu hình trước khi xác nhận thành công.
-8. Trang dữ liệu có thể được ghi xuống thiết bị sau đó, chẳng hạn trong tiến trình ghi nền hoặc checkpoint.
+1. The DBMS identifies the index pages and data pages to access.
+2. The pages are located in or loaded into the buffer pool.
+3. The DBMS checks permissions, conditions, lock conflicts, and appropriate data versions.
+4. The executor computes the new value and updates the record on the page in the buffer pool.
+5. The page is marked dirty; the change is not necessarily written immediately to the data file.
+6. The DBMS writes the necessary information to the write-ahead log (WAL).
+7. When the transaction commits, the DBMS ensures the required log records, including commit info, are durably written according to configuration before confirming success.
+8. The data page can be written to the device later, such as by a background writer or during a checkpoint.
 
 ### 6.1. Write-ahead logging (WAL)
 
-**WAL** là cơ chế ghi nhật ký trước khi ghi trang dữ liệu tương ứng. Nguyên tắc cơ bản là thông tin log cần thiết để phục hồi một thay đổi phải được lưu bền vững trước khi trang dữ liệu chứa thay đổi đó được phép ghi xuống nơi lưu trữ bền vững.
+**WAL** is the mechanism of writing log records before writing the corresponding data pages. The fundamental rule is that log information required to recover a change must be persisted durably before the data page containing that change is allowed to be written to durable storage.
 
-Nhật ký có thể chứa thông tin đủ để redo thay đổi, undo thay đổi hoặc kết hợp cả hai, tùy kiến trúc DBMS. Log thường được ghi tuần tự vào vùng lưu trữ dành cho nhật ký, giúp giảm chi phí so với việc ghi ngẫu nhiên nhiều trang dữ liệu.
+The log may contain enough information to redo changes, undo changes, or both, depending on DBMS architecture. Logs are typically written sequentially to a dedicated log storage area, reducing overhead compared to randomly writing many data pages.
 
-Sơ đồ:
+Diagram:
 
-    Giao dịch cập nhật hàng
+    Transaction updates row
               |
               v
-      Sửa trang trong RAM
+      Modify page in RAM
               |
               +----------------------+
               |                      |
               v                      v
-       Tạo WAL record          Trang trở thành dirty
+       Create WAL record       Page becomes dirty
               |
               v
-       Ghi / flush WAL
+       Write / flush WAL
               |
               v
-      Ghi nhận COMMIT bền vững
+      Record durable COMMIT
               |
               v
-       Trả kết quả thành công
+       Return success result
                                      |
                                      v
-                             Ghi trang dữ liệu
-                              sau đó / checkpoint
+                             Write data page
+                              later / checkpoint
 
-Sơ đồ mô tả nguyên tắc phổ biến. Chi tiết commit, nhóm flush, loại log record và thứ tự ghi cụ thể phụ thuộc DBMS, chế độ đồng bộ và cấu hình lưu trữ.
+The diagram illustrates the general principle. Exact commit details, group flush, log record types, and write ordering depend on the DBMS, sync mode, and storage configuration.
 
-### 6.2. Vì sao WAL quan trọng?
+### 6.2. Why is WAL important?
 
-Giả sử giao dịch đã được xác nhận thành công nhưng trang dữ liệu còn nằm trong RAM. Nếu máy bị mất điện, nội dung trang bẩn có thể biến mất. Khi khởi động lại, DBMS đọc WAL để xác định giao dịch nào đã commit và áp dụng lại các thay đổi cần thiết.
+Suppose a transaction has been confirmed as committed, but the data page is still only in RAM. If power is lost, the dirty page contents can vanish. Upon restart, the DBMS reads the WAL to determine which transactions committed and reapplies the necessary changes.
 
-Nếu trang dữ liệu được ghi xuống trước khi log tương ứng bền vững, hệ thống có thể rơi vào trạng thái dữ liệu đã thay đổi nhưng không có đủ thông tin nhật ký để phục hồi nhất quán. Quy tắc WAL ngăn thứ tự nguy hiểm này.
+If a data page were written before its corresponding log became durable, the system could end up with modified data on disk without sufficient log information to recover consistently. The WAL rule prevents this dangerous ordering.
 
-### 6.3. Commit, group commit và độ bền
+### 6.3. Commit, group commit, and durability
 
-Khi giao dịch commit, DBMS thường cần flush log tới vị trí log sequence number (LSN) liên quan trước khi trả xác nhận thành công, theo mức bảo đảm được cấu hình. Một số hệ thống hỗ trợ **group commit**: gom nhiều giao dịch vào cùng một lần flush để giảm số lần đồng bộ thiết bị.
+When a transaction commits, the DBMS typically needs to flush the log up to the relevant log sequence number (LSN) before returning confirmation, according to the configured guarantee level. Some systems support **group commit**: batching multiple transactions into a single flush to reduce the number of device sync operations.
 
-Độ bền thực tế còn phụ thuộc tầng lưu trữ có thực sự bảo đảm dữ liệu đã được ghi bền vững hay không. DBMS có thể dùng fsync, FUA hoặc lệnh flush tương đương qua hệ điều hành và thiết bị. Bộ điều khiển lưu trữ có cache không được bảo vệ khi mất điện có thể làm suy yếu giả định bền vững nếu báo hoàn tất trước khi dữ liệu được bảo vệ an toàn.
+Actual durability also depends on whether the storage layer genuinely guarantees data is persisted. The DBMS may use `fsync`, FUA, or equivalent flush commands via the OS and device. A storage controller with a volatile cache unprotected against power loss can undermine durability assumptions if it reports completion before data is safely persisted.
 
-Vì vậy, cấu hình durability cần phù hợp với đặc tính thiết bị, bộ điều khiển, hệ thống tệp và chính sách sao lưu.
+Therefore, durability configuration must match the characteristics of the device, controller, filesystem, and backup policy.
 
-### 6.4. Checkpoint và ghi trang bẩn
+### 6.4. Checkpoints and dirty page flushing
 
-**Checkpoint** là quá trình DBMS ghi nhận một mốc phục hồi và thường phối hợp ghi các trang bẩn xuống lưu trữ để giới hạn lượng công việc phải xử lý khi khôi phục. Checkpoint không nhất thiết ghi mọi trang trong một khoảnh khắc; nhiều hệ thống thực hiện theo từng đợt để giảm ảnh hưởng đến truy vấn đang chạy.
+A **checkpoint** is the process by which a DBMS records a recovery milestone and typically coordinates flushing dirty pages to storage to bound the amount of work needed during recovery. Checkpoints do not necessarily write every page in a single instant; many systems spread writes over time to reduce impact on running queries.
 
-Các tiến trình background writer hoặc page cleaner có thể ghi trang bẩn trước khi checkpoint. DBMS cần theo dõi LSN của trang và WAL để bảo đảm quy tắc ghi trước vẫn được giữ.
+Background writer or page cleaner processes may write dirty pages ahead of a checkpoint. The DBMS must track page LSNs and WAL positions to ensure the write-ahead rule is still upheld.
 
-## 7. Đồng thời: nhiều giao dịch dùng chung trang
+## 7. Concurrency: multiple transactions sharing a page
 
-Nhiều giao dịch có thể đọc hoặc sửa cùng một trang. DBMS phải bảo vệ cấu trúc trang khỏi bị hỏng và bảo đảm các giao dịch nhìn thấy dữ liệu theo mức cô lập đã chọn.
+Multiple transactions may read or modify the same page. The DBMS must protect page structures from corruption and ensure transactions see data according to the chosen isolation level.
 
-### 7.1. Latch bảo vệ cấu trúc trang
+### 7.1. Latches protect page structures
 
-Khi một luồng tìm slot hoặc sửa nội dung trang trong buffer pool, DBMS có thể dùng latch để ngăn luồng khác đồng thời sửa cấu trúc theo cách gây hỏng dữ liệu. Latch thường được giữ trong khoảng ngắn quanh thao tác trên cấu trúc bộ nhớ.
+When a thread searches a slot or modifies page contents in the buffer pool, the DBMS can use a latch to prevent another thread from concurrently modifying structures in a way that corrupts data. Latches are typically held briefly around operations on in-memory structures.
 
-### 7.2. Transaction lock bảo vệ xung đột dữ liệu
+### 7.2. Transaction locks protect data conflicts
 
-Transaction lock điều phối xung đột logic giữa giao dịch. Ví dụ, hai giao dịch cùng cập nhật số dư một tài khoản có thể cần khóa hàng hoặc khóa phạm vi để tránh mất cập nhật hoặc vi phạm ràng buộc. Chính sách khóa phụ thuộc mô hình cô lập và DBMS.
+Transaction locks coordinate logical conflicts between transactions. For example, two transactions updating an account's balance may require row or range locks to prevent lost updates or constraint violations. Locking policies depend on the isolation model and DBMS.
 
-Một giao dịch có thể giữ khóa logic trong thời gian dài hơn latch. Vì vậy, không nên dùng hai thuật ngữ thay thế cho nhau.
+A transaction can hold a logical lock much longer than a latch. Therefore, the two terms should not be used interchangeably.
 
-### 7.3. MVCC và phiên bản bản ghi
+### 7.3. MVCC and record versions
 
-Một số DBMS dùng **Multi-Version Concurrency Control (MVCC)** để giữ nhiều phiên bản của một hàng. Giao dịch đọc có thể thấy phiên bản phù hợp với snapshot của nó trong khi giao dịch khác đang tạo phiên bản mới.
+Some DBMSs use **Multi-Version Concurrency Control (MVCC)** to keep multiple versions of a row. Read transactions can see the version matching their snapshot while other transactions create new versions.
 
-MVCC giảm một số xung đột đọc/ghi, nhưng DBMS cần quản lý phiên bản cũ, thời điểm có thể thu hồi và không gian lưu trữ liên quan. Tùy DBMS, thông tin phiên bản có thể nằm trong trang dữ liệu, vùng undo hoặc cấu trúc riêng.
+MVCC reduces certain read/write conflicts, but the DBMS must manage old versions, when they can be reclaimed, and the associated storage space. Depending on the DBMS, version information may reside in data pages, undo space, or separate structures.
 
-## 8. Buffer pool và cache của hệ điều hành
+## 8. The buffer pool and the operating system cache
 
-DBMS chạy trên hệ điều hành, nên dữ liệu có thể đi qua nhiều tầng bộ đệm:
+A DBMS runs on an operating system, so data can pass through multiple cache layers:
 
-1. Buffer pool của DBMS giữ trang theo định dạng nội bộ.
-2. Page cache của hệ điều hành có thể giữ các trang của tệp.
-3. Thiết bị lưu trữ có thể có cache nội bộ.
+1. The DBMS buffer pool holds pages in internal format.
+2. The OS page cache may hold file pages.
+3. The storage device may have an internal cache.
 
-Nếu DBMS dùng I/O đệm thông thường, cùng dữ liệu có thể được giữ trong buffer pool và page cache, tạo ra nhiều bản sao trong RAM. Một số DBMS hỗ trợ direct I/O hoặc cơ chế khác để kiểm soát việc dùng page cache; lựa chọn này phụ thuộc nền tảng và yêu cầu đồng bộ.
+If a DBMS uses standard buffered I/O, the same data may reside in both the buffer pool and the page cache, creating duplicate copies in RAM. Some DBMSs support direct I/O or other mechanisms to control page cache usage; this choice depends on the platform and synchronization requirements.
 
-Hai tầng cache có chính sách và mục tiêu khác nhau. DBMS hiểu page ID, trạng thái giao dịch, dirty page và WAL; hệ điều hành quản lý cache tệp và bộ nhớ ở cấp hệ thống. Tối ưu một tầng mà không hiểu tầng kia có thể dẫn đến dùng RAM không hiệu quả hoặc độ trễ khó giải thích.
+The two cache tiers have different policies and goals. The DBMS understands page IDs, transaction state, dirty pages, and WAL; the OS manages file and memory caches at the system level. Optimizing one tier without understanding the other can lead to inefficient RAM usage or hard-to-explain latency.
 
-Cũng cần phân biệt buffer pool với CPU cache. CPU cache giữ các dòng cache chứa dữ liệu và lệnh mà CPU truy cập gần đây; buffer pool giữ các trang dữ liệu DBMS ở cấp phần mềm. Chúng hoạt động ở các tầng khác nhau và có đơn vị quản lý khác nhau.
+It is also important to distinguish the buffer pool from CPU caches. CPU caches hold cache lines containing data and instructions recently accessed by the CPU; the buffer pool holds DBMS data pages at the software level. They operate at different layers with different management units.
 
-## 9. Các yếu tố ảnh hưởng hiệu năng đọc và ghi
+## 9. Factors affecting read and write performance
 
-| Yếu tố | Ảnh hưởng | Dấu hiệu cần xem xét |
+| Factor | Impact | Signals to examine |
 |---|---|---|
-| Kích thước trang | Trang lớn chứa nhiều dữ liệu hơn nhưng có thể đọc dư nhiều byte | Số trang đọc, độ chọn lọc truy vấn, lượng dữ liệu mỗi hàng |
-| Buffer hit ratio | Hit nhiều thường giảm I/O từ DBMS xuống tầng lưu trữ | Buffer hit/miss, working set, áp lực RAM |
-| Chỉ mục | Giảm số trang phải tìm khi điều kiện chọn lọc phù hợp | Kế hoạch truy vấn, số lần đọc trang chỉ mục và trang dữ liệu |
-| Quét tuần tự | Có thể hiệu quả khi cần phần lớn bảng | Read-ahead, thông lượng, số trang được quét |
-| Dirty page và WAL | Ghi log đồng bộ có thể tạo độ trễ commit; ghi trang nền ảnh hưởng I/O | WAL flush latency, checkpoint, tốc độ ghi nền |
-| Cạnh tranh latch/lock | Nhiều luồng cùng dùng một trang hoặc hàng có thể phải chờ | Thời gian chờ latch, lock wait, deadlock |
-| Tầng lưu trữ | Độ trễ và khả năng flush ảnh hưởng cả đọc lẫn durability | IOPS, throughput, latency, hàng đợi thiết bị |
+| Page size | Larger pages hold more data but may read extra unneeded bytes | Pages read, query selectivity, bytes per row |
+| Buffer hit ratio | Higher hits typically reduce I/O from DBMS to storage | Buffer hit/miss, working set, RAM pressure |
+| Indexes | Reduce pages searched when selective conditions match | Execution plan, index and data page reads |
+| Sequential scan | Can be efficient when most of a table is needed | Read-ahead, throughput, pages scanned |
+| Dirty pages and WAL | Synchronous log writes can add commit latency; background writes affect I/O | WAL flush latency, checkpoints, background write rate |
+| Latch/lock contention | Multiple threads accessing the same page or row may wait | Latch wait time, lock waits, deadlocks |
+| Storage layer | Latency and flush capability affect both reads and durability | IOPS, throughput, latency, device queue depth |
 
-Một buffer hit ratio cao không tự động chứng minh truy vấn tối ưu. Nếu truy vấn quét quá nhiều trang trong RAM, CPU vẫn có thể tiêu tốn đáng kể. Ngược lại, một truy vấn có một số buffer miss nhưng đọc tuần tự trên SSD nhanh vẫn có thể đáp ứng tốt.
+A high buffer hit ratio alone does not prove a query is optimal. If a query scans too many pages in RAM, CPU consumption can still be significant. Conversely, a query with some buffer misses that reads sequentially on a fast SSD can still perform well.
 
-Khi điều tra vấn đề, nên kết hợp số trang được yêu cầu, số lần đọc vật lý, thời gian chờ I/O, độ trễ WAL, số lần latch/lock wait và kế hoạch truy vấn. Không nên tối ưu chỉ dựa trên một chỉ số riêng lẻ.
+When investigating issues, combine requested page counts, physical reads, I/O wait times, WAL latency, latch/lock waits, and the execution plan. Do not optimize based on a single isolated metric.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common misconceptions
 
-**“Một hàng dữ liệu chính là một trang.”** Thông thường một trang chứa nhiều bản ghi; một bản ghi lớn cũng có thể tham chiếu tới dữ liệu nằm ở trang khác.
+**"One data row is one page."** Typically a page holds many records; a large record can also reference data stored on other pages.
 
-**“Đọc một bản ghi chỉ cần đọc đúng số byte của bản ghi.”** DBMS thường nạp cả trang chứa bản ghi vào buffer pool. Truy vấn còn có thể phải đọc trang chỉ mục hoặc trang chứa dữ liệu ngoài trang.
+**"Reading a record only reads the exact bytes of that record."** The DBMS usually loads the entire containing page into the buffer pool. A query may also need to read index pages or overflow pages.
 
-**“Buffer pool và page cache là một.”** Buffer pool do DBMS quản lý theo trang nội bộ; page cache do hệ điều hành quản lý theo tệp và trang bộ nhớ. Chúng có thể cùng tồn tại.
+**"The buffer pool and page cache are the same thing."** The buffer pool is managed by the DBMS in internal page units; the page cache is managed by the OS at the file and memory-page level. Both can coexist.
 
-**“Sửa trang trong RAM nghĩa là dữ liệu đã được lưu bền vững.”** Chưa chắc. Trang có thể vẫn là dirty page trong buffer pool. DBMS cần WAL và quy trình flush phù hợp để bảo vệ giao dịch đã commit.
+**"Modifying a page in RAM means the data is durably saved."** Not necessarily. The page may still be a dirty page in the buffer pool. The DBMS needs WAL and proper flush procedures to protect committed transactions.
 
-**“Commit thành công có nghĩa mọi trang dữ liệu đã được ghi ngay.”** Nhiều DBMS chỉ cần log liên quan được lưu bền vững theo cấu hình; trang dữ liệu có thể được ghi sau. WAL giúp phục hồi thay đổi khi xảy ra sự cố.
+**"A successful commit means all data pages have been written immediately."** Many DBMSs only require the relevant log records to be durably saved per configuration; data pages can be written later. WAL enables recovering changes after a crash.
 
-**“WAL và bản sao lưu có thể thay thế nhau.”** WAL phục vụ phục hồi giao dịch và khôi phục tới mốc phù hợp; bản sao lưu cung cấp bản dữ liệu để khôi phục khi tệp bị mất hoặc hỏng. Hệ thống bền vững thường cần cả hai.
+**"WAL and backups can replace each other."** WAL serves transaction recovery and recovery to a consistent point; backups provide data copies to restore when files are lost or corrupted. Resilient systems usually need both.
 
-**“Latch và transaction lock là cùng một thứ.”** Latch bảo vệ cấu trúc bộ nhớ trong thời gian ngắn; transaction lock điều phối xung đột logic giữa giao dịch.
+**"Latches and transaction locks are the same thing."** Latches protect in-memory structures for brief periods; transaction locks coordinate logical conflicts between transactions.
 
-## 11. Kết nối với nền tảng hệ thống máy tính
+## 11. Connection to computer system foundations
 
-Đường đi của dữ liệu trong DBMS cho thấy nhiều kiến thức nền tảng phối hợp:
+The data path inside a DBMS illustrates how multiple foundational concepts work together:
 
-- **Biểu diễn nhị phân:** trường dữ liệu, độ dài, bit NULL và siêu dữ liệu được lưu dưới dạng byte.
-- **CPU và bộ nhớ:** CPU xử lý bản ghi trong RAM; cache CPU và buffer pool giảm các loại độ trễ ở các tầng khác nhau.
-- **Hệ điều hành:** DBMS dùng tệp, system call, bộ nhớ ảo, I/O và cơ chế đồng bộ của hệ điều hành.
-- **Lưu trữ:** trang dữ liệu và WAL được ghi xuống thiết bị qua hệ thống tệp hoặc giao diện lưu trữ.
-- **Mạng:** truy vấn từ ứng dụng từ xa đi qua socket và giao thức trước khi DBMS thực hiện thao tác lưu trữ.
-- **Đồng bộ và hệ phân tán:** nhiều giao dịch, nhiều tiến trình hoặc nhiều nút cần phối hợp trạng thái, khóa, log và phục hồi.
-- **Ảo hóa và container:** giới hạn RAM, I/O và CPU của môi trường chạy có thể tác động tới kích thước buffer pool và độ trễ flush.
+- **Binary representation:** fields, lengths, NULL bits, and metadata are stored as bytes.
+- **CPU and memory:** the CPU processes records in RAM; CPU caches and buffer pools reduce different types of latency at different layers.
+- **Operating system:** the DBMS uses OS files, system calls, virtual memory, I/O, and synchronization primitives.
+- **Storage:** data pages and WAL are written to devices via filesystems or storage interfaces.
+- **Networking:** queries from remote applications traverse sockets and protocols before the DBMS executes storage operations.
+- **Concurrency and distributed systems:** multiple transactions, processes, or nodes must coordinate state, locks, logs, and recovery.
+- **Virtualization and containers:** runtime RAM, I/O, and CPU limits can affect buffer pool sizing and flush latency.
 
-Khi một truy vấn chậm, hãy lần theo đường đi: kế hoạch có chọn đúng chỉ mục không; trang đã nằm trong buffer pool chưa; có phải chờ đọc thiết bị không; có tranh chấp latch hoặc lock không; thao tác ghi có chờ WAL flush hay checkpoint không? Khi một giao dịch bị mất sau sự cố, hãy kiểm tra mối quan hệ giữa log đã bền vững, trang dữ liệu và quy trình recovery.
+When a query is slow, trace its path: did the plan pick the right index; are the pages already in the buffer pool; is it waiting on device reads; is there latch or lock contention; are writes waiting on WAL flush or checkpoints? When a transaction is lost after a crash, examine the relationship between durable logs, data pages, and the recovery procedure.
 
-Hiểu trang, bản ghi và bộ đệm giúp kết nối câu lệnh SQL ở mức logic với các thao tác RAM, I/O và lưu trữ thực tế, từ đó giải thích được cả hiệu năng lẫn độ tin cậy của hệ quản trị dữ liệu.
-
+Understanding pages, records, and buffers connects logical SQL statements to actual RAM, I/O, and storage operations, explaining both the performance and reliability of a database management system.

@@ -1,623 +1,623 @@
-# Xác định kỹ năng chuyên sâu và khả năng đáp ứng của nhóm
+# Identifying Specialized Skills and Team Capacity
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một chiến lược kiểm thử chỉ có thể thực hiện được khi nhóm có đủ kỹ năng, thời gian và quyền tiếp cận cần thiết. Một kế hoạch có thể yêu cầu kiểm thử hiệu năng, bảo mật, dữ liệu, tích hợp, tự động hóa và vận hành CI/CD, nhưng nhóm hiện tại có thể chỉ có kinh nghiệm kiểm thử chức năng. Ngược lại, nhóm có nhiều chuyên gia nhưng thiếu thời gian, môi trường hoặc sự phối hợp với chủ sở hữu hệ thống thì vẫn không đáp ứng được kế hoạch.
+A test strategy can only succeed when the team holds the necessary skills, time, and access permissions. A plan may demand performance, security, data, integration, automation, and CI/CD operations testing, whereas the current team may possess only functional testing experience. Conversely, a team full of specialists yet short on time, environments, or coordination with system owners still cannot deliver the plan.
 
-Trong VALIDATION_TESTING_STRATEGY, cần đánh giá đồng thời **năng lực chuyên môn** (capability) và **khả năng đáp ứng công việc** (capacity). Năng lực cho biết nhóm có kiến thức, kỹ năng và kinh nghiệm để thực hiện một loại kiểm thử hay không. Khả năng đáp ứng cho biết nhóm có đủ thời gian, nhân lực, công cụ, môi trường và quyền hạn để hoàn thành công việc trong thời hạn yêu cầu hay không. Hai yếu tố này liên quan nhưng không thay thế nhau.
+Within VALIDATION_TESTING_STRATEGY, both **capability** and **capacity** must be assessed together. Capability indicates whether the team has the knowledge, skills, and experience to perform a type of testing. Capacity indicates whether the team has enough time, people, tools, environments, and authority to finish the work within required deadlines. These two factors interact yet cannot substitute for one another.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt năng lực, mức thành thạo, công suất làm việc và khả năng đáp ứng.
-- Xác định các kỹ năng chuyên sâu cần thiết theo rủi ro và phạm vi kiểm thử.
-- Xây dựng ma trận kỹ năng với tiêu chí thành thạo có thể quan sát.
-- Đánh giá năng lực bằng bằng chứng thực tế thay vì chỉ dựa trên tự nhận xét.
-- Dự báo nhu cầu nguồn lực theo khối lượng, thời hạn và mức độ ưu tiên.
-- Nhận diện khoảng trống kỹ năng, điểm phụ thuộc vào một cá nhân và rủi ro quá tải.
-- Lập kế hoạch đào tạo, chia sẻ kiến thức, điều phối, tuyển dụng hoặc thuê chuyên gia.
-- Theo dõi khả năng đáp ứng và điều chỉnh chiến lược kiểm thử khi nguồn lực thay đổi.
+- Distinguish capability, proficiency, capacity, and readiness.
+- Identify specialized skills required based on risks and testing scope.
+- Build a skills matrix with observable proficiency criteria.
+- Assess capability via concrete evidence rather than self-assessment alone.
+- Forecast resource demand by volume, deadline, and priority.
+- Detect skill gaps, single-person dependencies, and overload risks.
+- Plan training, knowledge sharing, coordination, hiring, or specialist engagement.
+- Track readiness and adapt the test strategy when resources shift.
 
-## 1. Năng lực và khả năng đáp ứng là hai câu hỏi khác nhau
+## 1. Capability and Capacity Are Two Separate Questions
 
-Khi lập kế hoạch kiểm thử, nhóm cần trả lời hai câu hỏi:
+When planning testing, teams must answer two questions:
 
-1. **Chúng ta có thể làm công việc này không?** Đây là câu hỏi về năng lực: kiến thức, kỹ năng, kinh nghiệm và khả năng sử dụng công cụ.
-2. **Chúng ta có thể hoàn thành công việc này trong điều kiện hiện tại không?** Đây là câu hỏi về khả năng đáp ứng: thời gian, số người, lịch làm việc, môi trường, ngân sách và các cam kết khác.
+1. **Can we do this work?** This asks about capability: knowledge, skills, experience, and tool mastery.
+2. **Can we finish this work under current constraints?** This asks about capacity: time, headcount, schedules, environments, budget, and competing commitments.
 
-Ví dụ, một nhóm có chuyên gia kiểm thử hiệu năng đủ khả năng thiết kế kịch bản tải phức tạp. Tuy nhiên, nếu chuyên gia đó chỉ có thể dành một ngày trong khi kế hoạch cần hai tuần chuẩn bị, chạy thử và phân tích, nhóm vẫn không có khả năng đáp ứng đúng hạn.
+For instance, a team has a performance testing specialist capable of designing complex load scenarios. However, if that specialist has only one day available while the plan needs two weeks for preparation, test runs, and analysis, the team still lacks capacity to deliver on time.
 
-Ngược lại, nhóm có nhiều người rảnh nhưng chưa ai có kinh nghiệm đánh giá lỗ hổng bảo mật có thể có công suất làm việc nhưng thiếu năng lực để tự thực hiện đánh giá chuyên sâu. Trong trường hợp đó, cần đào tạo, phối hợp với chuyên gia hoặc thay đổi phạm vi kiểm tra theo quyết định có thẩm quyền.
+Conversely, a team with plenty of free capacity yet zero security vulnerability assessment experience may have working hours available yet lack capability to conduct deep assessments independently. In that case, train staff, partner with specialists, or adjust check scope through authorized decisions.
 
-### 1.1. Các khái niệm cần phân biệt
+### 1.1. Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Câu hỏi cần trả lời |
+| Concept | Meaning | Question to Answer |
 |---|---|---|
-| Năng lực (capability) | Khả năng thực hiện một loại công việc với chất lượng cần thiết. | Nhóm có kiến thức và kỹ năng cần thiết không? |
-| Mức thành thạo (proficiency) | Mức độ độc lập, chiều sâu và độ tin cậy khi thực hiện kỹ năng. | Người thực hiện cần hướng dẫn ở mức nào? |
-| Công suất (capacity) | Thời gian làm việc có thể phân bổ sau khi trừ các cam kết và hoạt động không dành cho dự án. | Nhóm có bao nhiêu thời gian thực sự? |
-| Nhu cầu nguồn lực (demand) | Khối lượng công việc và kỹ năng cần thiết trong một khoảng thời gian. | Công việc cần bao nhiêu người, giờ và chuyên môn? |
-| Khả năng đáp ứng (readiness) | Mức độ sẵn sàng tổng hợp về người, kỹ năng, công suất, công cụ, dữ liệu và môi trường. | Nhóm có thể thực hiện an toàn và đúng hạn không? |
-| Độ bao phủ kỹ năng | Mức độ các kỹ năng quan trọng được nhiều người có thể thực hiện. | Nhóm có phụ thuộc vào một cá nhân không? |
+| Capability | Ability to execute a type of work at required quality. | Does the team hold the necessary knowledge and skills? |
+| Proficiency | Level of independence, depth, and reliability when applying a skill. | How much guidance does the practitioner need? |
+| Capacity | Allocatable work time remaining after subtracting other commitments and non-project activities. | How much real time does the team have? |
+| Resource demand | Volume of work and skills needed during a timeframe. | How many people, hours, and specialties does the work require? |
+| Readiness | Overall preparedness across people, skills, capacity, tools, data, and environments. | Can the team execute safely and on time? |
+| Skill coverage | Extent to which critical skills can be performed by multiple people. | Does the team rely on a single individual? |
 
-### 1.2. Năng lực không chỉ nằm ở chức danh
+### 1.2. Capability Is Not Defined by Job Titles Alone
 
-Chức danh như QA Engineer, Automation Engineer, SDET hoặc Performance Engineer không mô tả đầy đủ những gì một người có thể làm. Hai người cùng chức danh có thể có kinh nghiệm khác nhau về phân tích rủi ro, thiết kế dữ liệu, kiểm thử API, concurrency hoặc điều tra production issue.
+Titles like QA Engineer, Automation Engineer, SDET, or Performance Engineer do not fully describe what an individual can do. Two people with the same title can differ sharply in risk analysis, data design, API testing, concurrency debugging, or production issue investigation.
 
-Đánh giá nên dựa trên công việc đã thực hiện, mức độ độc lập, chất lượng kết quả và khả năng hỗ trợ người khác. Không nên mặc định một người có thể đảm nhiệm mọi kỹ năng chỉ vì họ thuộc nhóm kiểm thử.
+Assessments should rely on executed work, degree of independence, output quality, and ability to support others. Never assume someone covers every testing skill merely because they sit on the QA team.
 
-## 2. Xác định kỹ năng cần thiết từ mục tiêu và rủi ro kiểm thử
+## 2. Deriving Required Skills from Testing Goals and Risks
 
-Không nên xây dựng danh sách kỹ năng chỉ dựa trên công nghệ đang thịnh hành hoặc sở thích của nhóm. Hãy bắt đầu từ sản phẩm, rủi ro và bằng chứng cần thu thập.
+Do not build a skill list around trending technologies or team preferences. Start from the product, risks, and evidence required.
 
-### 2.1. Đi từ rủi ro đến kỹ năng
+### 2.1. Moving from Risks to Skills
 
-Ví dụ:
+Example:
 
-| Rủi ro hoặc mục tiêu | Kỹ năng có thể cần |
+| Risk or Objective | Skills That May Be Needed |
 |---|---|
-| Sai quy tắc nghiệp vụ và luồng người dùng | Phân tích yêu cầu, khám phá nghiệp vụ, thiết kế test, UAT. |
-| Lỗi giao tiếp giữa dịch vụ | API testing, contract testing, message/event testing, integration debugging. |
-| Lỗi phân quyền hoặc rò rỉ dữ liệu | Security testing, identity/access control, tenant isolation, data privacy. |
-| Suy giảm hiệu năng khi tải cao | Performance engineering, workload modeling, profiling, capacity analysis. |
-| Dữ liệu không nhất quán hoặc migration lỗi | Database testing, data validation, migration testing, reconciliation. |
-| Pipeline không đáng tin cậy | CI/CD, test automation, flaky test analysis, observability. |
-| Hệ thống không phục hồi sau sự cố | Resilience testing, backup/restore, failover, incident operations. |
-| Khác biệt thiết bị hoặc khả năng tiếp cận | Cross-browser/device testing, accessibility testing, usability evaluation. |
-| Lỗi khó tái hiện trong môi trường thật | Log/trace analysis, debugging, production observability, exploratory testing. |
+| Wrong business rules and user flows | Requirement analysis, business discovery, test design, UAT. |
+| Inter-service communication bugs | API testing, contract testing, message/event testing, integration debugging. |
+| Broken authorization or data leaks | Security testing, identity/access control, tenant isolation, data privacy. |
+| Performance degradation under high load | Performance engineering, workload modeling, profiling, capacity analysis. |
+| Inconsistent data or broken migrations | Database testing, data validation, migration testing, reconciliation. |
+| Unreliable pipelines | CI/CD, test automation, flaky test analysis, observability. |
+| Failure to recover after incidents | Resilience testing, backup/restore, failover, incident operations. |
+| Device differences or accessibility gaps | Cross-browser/device testing, accessibility testing, usability evaluation. |
+| Bugs hard to reproduce in real environments | Log/trace analysis, debugging, production observability, exploratory testing. |
 
-Một dự án không nhất thiết cần tất cả kỹ năng ở mức chuyên gia. Cần xác định kỹ năng nào phải có nội bộ, kỹ năng nào có thể phối hợp hoặc thuê ngoài, và kỹ năng nào chỉ cần hiểu biết cơ bản để nhận diện rủi ro.
+A project does not necessarily require expert-level mastery in every skill. Identify which skills must reside in-house, which can be partnered or outsourced, and which need only baseline awareness to spot risks.
 
-### 2.2. Phân nhóm kỹ năng
+### 2.2. Grouping Skills
 
-Có thể phân loại theo các nhóm sau:
+Skills can be categorized into four groups:
 
-**Kỹ năng nền tảng về kiểm thử**
+**Foundational Testing Skills**
 
-- Phân tích yêu cầu và tiêu chí chấp nhận.
-- Thiết kế test case, phân vùng tương đương và giá trị biên.
-- Phân tích rủi ro và thiết kế độ bao phủ.
-- Kiểm thử thủ công và khám phá.
-- Ghi nhận lỗi, tái hiện và điều tra nguyên nhân.
-- Kiểm thử hồi quy và đánh giá tác động thay đổi.
+- Analyzing requirements and acceptance criteria.
+- Designing test cases, equivalence partitions, and boundary values.
+- Risk analysis and coverage design.
+- Manual and exploratory testing.
+- Logging defects, reproducing, and root-cause investigation.
+- Regression testing and change-impact assessment.
 
-**Kỹ năng kỹ thuật**
+**Technical Skills**
 
-- Lập trình và đọc mã nguồn.
-- Kiểm thử API, contract và tích hợp.
-- Tự động hóa giao diện, dịch vụ và dữ liệu.
-- Cơ sở dữ liệu, SQL, migration và transaction.
-- Message broker, event-driven system và xử lý bất đồng bộ.
-- Container, cloud, network và cấu hình môi trường.
-- CI/CD, quản lý artifact và pipeline debugging.
+- Programming and reading source code.
+- API, contract, and integration testing.
+- Automating UI, services, and data checks.
+- Databases, SQL, migrations, and transactions.
+- Message brokers, event-driven systems, and asynchronous processing.
+- Containers, cloud, networking, and environment configuration.
+- CI/CD, artifact management, and pipeline debugging.
 
-**Kỹ năng chuyên sâu**
+**Specialized Skills**
 
-- Kiểm thử hiệu năng, tải, stress và endurance.
-- Kiểm thử bảo mật và phân tích quyền truy cập.
-- Kiểm thử khả năng phục hồi, failover và disaster recovery.
-- Kiểm thử dữ liệu, chất lượng dữ liệu và đối soát.
-- Accessibility và đánh giá khả năng sử dụng.
-- Compatibility, localization và kiểm thử đa nền tảng.
-- Kiểm thử AI/ML nếu sản phẩm có mô hình hoặc hành vi xác suất.
+- Performance, load, stress, and endurance testing.
+- Security testing and access-control analysis.
+- Resilience, failover, and disaster recovery testing.
+- Data testing, data quality, and reconciliation.
+- Accessibility and usability evaluation.
+- Compatibility, localization, and cross-platform testing.
+- AI/ML testing when products contain probabilistic models or behaviors.
 
-**Kỹ năng phối hợp và vận hành**
+**Coordination and Operational Skills**
 
-- Hiểu miền nghiệp vụ.
-- Quản lý test strategy và test governance.
-- Phân tích bằng chứng và truyền đạt rủi ro.
-- Điều phối UAT và làm việc với stakeholder.
-- Quản lý incident, release gate và escalation.
-- Hướng dẫn, mentoring và chia sẻ kiến thức.
+- Business domain understanding.
+- Test strategy and test governance management.
+- Evidence analysis and risk communication.
+- UAT facilitation and stakeholder collaboration.
+- Incident management, release gates, and escalation.
+- Coaching, mentoring, and knowledge sharing.
 
-### 2.3. Chọn chiều sâu cần thiết
+### 2.3. Selecting Required Depth
 
-Với mỗi kỹ năng, hãy xác định mức độ cần thiết theo rủi ro:
+For each skill, determine the needed depth based on risk:
 
-- **Nhận biết:** hiểu thuật ngữ, giới hạn và dấu hiệu cần chuyên gia.
-- **Thực hiện theo hướng dẫn:** có thể chạy quy trình hoặc công cụ đã được chuẩn bị.
-- **Thực hiện độc lập:** có thể thiết kế, thực thi và phân tích công việc thông thường.
-- **Chuyên sâu:** có thể giải quyết tình huống phức tạp, thiết kế phương pháp và hướng dẫn người khác.
-- **Dẫn dắt/kiến trúc:** có thể định hướng chiến lược, đặt tiêu chuẩn, đánh giá trade-off và chịu trách nhiệm chuyên môn.
+- **Awareness:** understands terms, limits, and signs requiring a specialist.
+- **Guided execution:** can run prepared procedures or tools.
+- **Independent execution:** can design, execute, and analyze routine tasks.
+- **Advanced / Deep:** can solve complex situations, design methods, and coach others.
+- **Lead / Architect:** sets strategy, establishes standards, weighs trade-offs, and owns technical direction.
 
-Không phải mọi kỹ năng đều cần một chuyên gia toàn thời gian. Ví dụ, nhóm có thể cần nhiều người biết chạy performance smoke test, nhưng chỉ cần một chuyên gia thiết kế workload và phân tích điểm nghẽn trong giai đoạn nhất định.
+Not every skill requires a full-time specialist. For example, a team may need several people able to run performance smoke tests, yet only one specialist to design workloads and diagnose bottlenecks during targeted phases.
 
-## 3. Xây dựng ma trận kỹ năng của nhóm
+## 3. Building a Team Skills Matrix
 
-Ma trận kỹ năng (skills matrix) cho biết nhóm có những kỹ năng nào, mức thành thạo ra sao và có thể phân bổ vào công việc nào. Ma trận nên đủ chi tiết để hỗ trợ quyết định, nhưng không quá phức tạp khiến việc cập nhật trở thành gánh nặng.
+A skills matrix shows which skills the team holds, at what proficiency levels, and where people can be allocated. Make the matrix detailed enough to guide decisions without becoming a maintenance burden.
 
-### 3.1. Ví dụ ma trận kỹ năng
+### 3.1. Example Skills Matrix
 
-Thang mức minh họa:
+Illustrative rating scale:
 
-- 0 — Chưa có kinh nghiệm thực tế.
-- 1 — Nhận biết khái niệm, cần hướng dẫn sát.
-- 2 — Thực hiện công việc cơ bản theo quy trình.
-- 3 — Thực hiện độc lập và xử lý tình huống thông thường.
-- 4 — Chuyên sâu, có thể thiết kế phương pháp và hướng dẫn người khác.
+- 0 — No practical experience.
+- 1 — Conceptual awareness; needs close guidance.
+- 2 — Executes basic tasks following defined procedures.
+- 3 — Executes independently and handles normal situations.
+- 4 — Advanced; designs approaches and coaches others.
 
-| Kỹ năng | An | Bình | Chi | Dũng | Mức cần cho dự án |
-|---|---:|---:|---:|---:|---:|
-| Phân tích yêu cầu và thiết kế test | 4 | 3 | 3 | 2 | 3 |
+| Skill | An | Binh | Chi | Dung | Project Target Level |
+|---|---|---|---|---|---|
+| Requirement analysis & test design | 4 | 3 | 3 | 2 | 3 |
 | API/contract testing | 3 | 4 | 2 | 2 | 3 |
 | UI automation | 2 | 3 | 4 | 1 | 3 |
 | Database/data testing | 3 | 2 | 2 | 3 | 3 |
 | Performance testing | 1 | 3 | 1 | 2 | 3 |
 | Security testing | 1 | 2 | 1 | 1 | 3 |
-| CI/CD và pipeline debugging | 2 | 3 | 3 | 4 | 3 |
+| CI/CD & pipeline debugging | 2 | 3 | 3 | 4 | 3 |
 | Domain/UAT facilitation | 3 | 2 | 4 | 2 | 3 |
 
-Bảng này chỉ minh họa cách tổ chức thông tin, không phải đánh giá nhân sự thực tế. Mức cần cho dự án cần được suy ra từ phạm vi và rủi ro đã thống nhất.
+This table only illustrates information layout, not real staff evaluations. Project target levels must be derived from agreed scope and risks.
 
-### 3.2. Ghi rõ bằng chứng và phạm vi
+### 3.2. Record Evidence and Scope
 
-Một con số đơn lẻ có thể gây hiểu nhầm. Mức thành thạo nên đi kèm bằng chứng như:
+A single score can mislead. Proficiency should pair with evidence such as:
 
-- Đã thiết kế và triển khai loại kiểm thử nào.
-- Có thể tự xử lý đến mức nào.
-- Có sản phẩm hoặc kết quả đã được review.
-- Đã xử lý tình huống phức tạp nào.
-- Có thể hướng dẫn hoặc review công việc của người khác không.
-- Kỹ năng còn mới hay đã được sử dụng gần đây.
-- Có giới hạn công nghệ hoặc miền nghiệp vụ nào.
+- Types of testing designed and implemented.
+- Degree of independent problem-solving.
+- Reviewed deliverables or artifacts.
+- Complex scenarios successfully resolved.
+- Ability to mentor or review others' work.
+- Whether the skill is fresh or used recently.
+- Technology or domain limitations.
 
-Ví dụ, một người có mức 3 về API testing với REST và JSON không nhất thiết có mức tương tự với gRPC, GraphQL hoặc message-based integration. Ma trận nên ghi rõ phạm vi công nghệ khi sự khác biệt quan trọng.
+For instance, someone rated 3 in REST/JSON API testing does not automatically hold the same level in gRPC, GraphQL, or message-based integration. Record technology scope when distinctions matter.
 
-### 3.3. Đánh giá theo bằng chứng, không chỉ tự chấm điểm
+### 3.3. Assess Using Evidence, Not Just Self-Rating
 
-Có thể kết hợp nhiều cách:
+Combine multiple methods:
 
-- Tự đánh giá để ghi nhận mức tự tin và nhu cầu phát triển.
-- Review công việc thực tế hoặc portfolio nội bộ.
-- Quan sát thực hiện một nhiệm vụ đại diện.
-- Pairing hoặc mentoring để xem khả năng giải quyết vấn đề.
-- Review test plan, code, báo cáo hoặc phân tích sự cố.
-- Phản hồi từ người phối hợp và chủ sở hữu kỹ thuật.
+- Self-assessment to capture confidence and growth goals.
+- Reviewing actual work or internal portfolios.
+- Observing execution of a representative task.
+- Pairing or mentoring to observe problem-solving.
+- Reviewing test plans, code, reports, or incident analyses.
+- Gathering feedback from collaborators and technical owners.
 
-Không nên dùng ma trận kỹ năng như bảng xếp hạng cá nhân hoặc căn cứ duy nhất cho đánh giá hiệu suất. Mục đích chính là tìm cách bố trí công việc, giảm điểm phụ thuộc và lập kế hoạch phát triển năng lực.
+Never turn a skills matrix into an individual ranking leaderboard or sole basis for performance appraisals. Its primary purpose is staffing allocation, reducing single-person bottlenecks, and planning capability growth.
 
-### 3.4. Cập nhật ma trận theo thời gian
+### 3.4. Keep the Matrix Updated Over Time
 
-Kỹ năng có thể tăng, giảm hoặc thay đổi phạm vi. Một người có thể chưa dùng công cụ trong thời gian dài; một công nghệ mới có thể khiến kỹ năng cũ không còn đủ. Nên rà soát khi:
+Skills grow, fade, or shift in scope. Someone may not have used a tool for months; new tech may make older skills insufficient. Revisit the matrix when:
 
-- Phạm vi sản phẩm hoặc kiến trúc thay đổi.
-- Có kỹ năng mới trở thành yêu cầu trọng yếu.
-- Thành viên gia nhập hoặc rời nhóm.
-- Một người được đào tạo hoặc hoàn thành dự án chuyên sâu.
-- Phát sinh sự cố cho thấy năng lực hiện tại chưa đủ.
-- Bắt đầu chu kỳ lập kế hoạch hoặc phát hành lớn.
+- Product scope or architecture changes.
+- A new skill becomes critical.
+- Members join or leave the team.
+- Someone completes training or a specialized project.
+- An incident exposes insufficient current capability.
+- A major planning cycle or release begins.
 
-Ghi ngày đánh giá và người xác nhận để tránh dùng một ma trận cũ như dữ liệu hiện tại.
+Record review dates and confirmers to avoid relying on stale matrices as current facts.
 
-## 4. Đánh giá mức độ thành thạo bằng hành vi quan sát được
+## 4. Evaluating Proficiency via Observable Behaviors
 
-Mức thành thạo cần mô tả người thực hiện có thể làm gì trong điều kiện thực tế. Tránh định nghĩa mơ hồ như “biết tốt”, “khá giỏi” hoặc “expert” mà không có tiêu chí.
+Proficiency levels must describe what practitioners can do under realistic conditions. Avoid vague labels like "knows well," "pretty good," or "expert" without observable criteria.
 
-### 4.1. Thang năng lực gợi ý
+### 4.1. Suggested Proficiency Scale
 
-| Mức | Mô tả hành vi | Phạm vi trách nhiệm |
+| Level | Behavioral Description | Scope of Responsibility |
 |---|---|---|
-| 0 — Chưa có | Chưa có kinh nghiệm hoặc chưa thể giải thích các khái niệm cơ bản. | Chưa giao nhiệm vụ độc lập. |
-| 1 — Nhận biết | Hiểu mục đích, thuật ngữ và có thể nhận diện khi nào cần hỗ trợ. | Tham gia quan sát hoặc thực hiện bước đơn giản có hướng dẫn. |
-| 2 — Cơ bản | Thực hiện quy trình đã định nghĩa, dùng công cụ và báo cáo kết quả thông thường. | Làm việc với review thường xuyên. |
-| 3 — Độc lập | Lựa chọn phương pháp, thiết kế và thực thi kiểm tra, phân tích kết quả và xử lý tình huống phổ biến. | Sở hữu một phạm vi công việc. |
-| 4 — Chuyên sâu | Giải quyết vấn đề phức tạp, thiết kế phương pháp, đánh giá rủi ro và mentoring. | Là đầu mối chuyên môn cho một lĩnh vực. |
-| 5 — Dẫn dắt | Định hướng tiêu chuẩn, kiến trúc, chiến lược và phát triển năng lực của nhiều nhóm. | Chịu trách nhiệm định hướng chuyên môn ở cấp rộng hơn. |
+| 0 — None | No experience or unable to explain foundational concepts. | Not assigned independent tasks. |
+| 1 — Awareness | Understands purpose, terminology, and when to seek help. | Observes or performs simple guided steps. |
+| 2 — Basic | Follows defined workflows, uses tools, and reports routine results. | Works with regular reviews. |
+| 3 — Independent | Chooses methods, designs and runs checks, analyzes results, handles common cases. | Owns a defined scope of work. |
+| 4 — Advanced | Solves complex problems, designs methodologies, assesses risks, and mentors. | Serves as domain point-of-contact for a specialty. |
+| 5 — Lead | Shapes standards, architecture, strategy, and capability across multiple teams. | Accountable for broader cross-team technical direction. |
 
-Thang điểm chỉ có ý nghĩa khi được gắn với ví dụ công việc. Không nên kỳ vọng mọi kỹ năng đều cần mức 5 trong cùng một nhóm.
+The scale gains meaning only when anchored to concrete work examples. Do not expect every skill to require level 5 inside the same team.
 
-### 4.2. Ví dụ tiêu chí cho performance testing
+### 4.2. Example Criteria for Performance Testing
 
-- **Mức 1:** hiểu throughput, latency, concurrency và biết đọc một báo cáo tải cơ bản.
-- **Mức 2:** chạy được kịch bản đã có, kiểm tra dữ liệu đầu vào và ghi nhận kết quả.
-- **Mức 3:** xây dựng workload đại diện, thiết lập baseline, chạy thử và phân tích bottleneck thông thường.
-- **Mức 4:** thiết kế kiểm thử tải phức tạp, phân tích hệ thống phân tán, phối hợp profiling và đề xuất cải thiện.
-- **Mức 5:** định hướng performance strategy, capacity model, tiêu chuẩn đo lường và quy trình kiểm soát hiệu năng liên nhóm.
+- **Level 1:** understands throughput, latency, and concurrency, and reads a basic load report.
+- **Level 2:** executes existing scripts, checks input data, and logs results.
+- **Level 3:** builds representative workloads, establishes baselines, runs trials, and diagnoses common bottlenecks.
+- **Level 4:** designs complex load tests, analyzes distributed systems, coordinates profiling, and proposes optimizations.
+- **Level 5:** defines performance strategy, capacity models, measurement standards, and cross-team performance governance.
 
-### 4.3. Ví dụ tiêu chí cho security testing
+### 4.3. Example Criteria for Security Testing
 
-- **Mức 1:** hiểu các nhóm rủi ro cơ bản và biết báo cáo dấu hiệu bất thường.
-- **Mức 2:** thực hiện checklist hoặc scan đã được cấu hình và phân loại kết quả ban đầu.
-- **Mức 3:** kiểm tra luồng xác thực, phân quyền và các tình huống truy cập trái phép theo phạm vi đã định.
-- **Mức 4:** thiết kế kiểm tra bảo mật chuyên sâu, phân tích exploitability và phối hợp xử lý phát hiện.
-- **Mức 5:** xây dựng chương trình kiểm thử bảo mật, mô hình đe dọa và tiêu chuẩn kiểm soát cho nhiều hệ thống.
+- **Level 1:** understands basic risk categories and flags abnormal findings.
+- **Level 2:** runs checklists or preconfigured scans and performs initial triage.
+- **Level 3:** tests authentication, authorization, and unauthorized access scenarios within defined scope.
+- **Level 4:** designs in-depth security checks, analyzes exploitability, and coordinates remediation.
+- **Level 5:** builds security testing programs, threat models, and control standards across systems.
 
-Việc một người có thể chạy scanner không đồng nghĩa họ đủ chuyên môn để kết luận một lỗ hổng không có rủi ro. Những đánh giá chuyên sâu cần người có năng lực tương ứng và quy trình phê duyệt phù hợp.
+Being able to run a scanner does not mean someone is qualified to conclude a vulnerability carries zero risk. Deep evaluations need qualified specialists and proper approval workflows.
 
-## 5. Tính toán công suất và khả năng đáp ứng
+## 5. Calculating Capacity and Delivery Capability
 
-Sau khi biết nhóm có kỹ năng gì, cần tính thời gian thực tế có thể dành cho công việc. Tổng số giờ theo hợp đồng không phải toàn bộ công suất dự án.
+Once team skills are mapped, calculate realistic available time. Contracted hours do not equal project testing capacity.
 
-### 5.1. Từ thời gian danh nghĩa đến công suất khả dụng
+### 5.1. From Nominal Time to Available Capacity
 
-Có thể dùng công thức đơn giản:
+A simple formula:
 
 \[
-C_{\text{khả dụng}} =
-C_{\text{danh nghĩa}}
-- C_{\text{nghỉ}}
-- C_{\text{họp}}
-- C_{\text{hỗ trợ}}
-- C_{\text{vận hành}}
-- C_{\text{cam kết khác}}
+C_{\text{available}} =
+C_{\text{nominal}}
+- C_{\text{leave}}
+- C_{\text{meetings}}
+- C_{\text{support}}
+- C_{\text{operations}}
+- C_{\text{other commitments}}
 \]
 
-Ví dụ, một người có 40 giờ làm việc trong tuần. Sau khi trừ 4 giờ họp, 3 giờ hỗ trợ vận hành, 2 giờ đào tạo và 4 giờ dành cho công việc đã cam kết, công suất còn lại cho dự án là 27 giờ. Con số này vẫn cần điều chỉnh theo mức gián đoạn và đặc điểm công việc.
+For example, one person has 40 working hours per week. After subtracting 4 hours of meetings, 3 hours of operational support, 2 hours of training, and 4 hours on existing commitments, remaining project capacity is 27 hours. Even this figure needs adjustment for interruptions and task specifics.
 
-### 5.2. Tính công suất theo nhóm
+### 5.2. Calculating Team Capacity
 
-Giả sử nhóm có bốn người, mỗi người có công suất dự án khả dụng khác nhau:
+Suppose a team has four members with different available project capacities:
 
-| Thành viên | Công suất khả dụng/tuần |
+| Member | Available Capacity / Week |
 |---|---:|
-| An | 27 giờ |
-| Bình | 24 giờ |
-| Chi | 30 giờ |
-| Dũng | 20 giờ |
-| **Tổng** | **101 giờ** |
+| An | 27 hours |
+| Binh | 24 hours |
+| Chi | 30 hours |
+| Dung | 20 hours |
+| **Total** | **101 hours** |
 
-Tổng 101 giờ không có nghĩa nhóm có thể xử lý mọi loại công việc. Nếu chỉ Bình có thể thiết kế performance test, công suất chung không thể thay thế công suất chuyên sâu của Bình. Cần tính theo kỹ năng và vai trò, không chỉ cộng tổng giờ.
+A total of 101 hours does not mean the team can handle every type of work. If only Binh can design performance tests, general team hours cannot substitute for Binh's specialized capacity. Plan by skill and role, not just raw total hours.
 
-### 5.3. Dự báo nhu cầu theo công việc
+### 5.3. Forecasting Demand by Work Item
 
-Với mỗi hoạt động, ước lượng:
+For each activity, estimate:
 
-- Kết quả cần bàn giao.
-- Kỹ năng cần thiết.
-- Người hoặc vai trò cần tham gia.
-- Số giờ thực hiện và review.
-- Thời điểm bắt đầu và thời hạn.
-- Phụ thuộc vào môi trường, dữ liệu hoặc đội khác.
-- Mức độ bất định và dự phòng.
+- Deliverable outputs.
+- Required skills.
+- People or roles needed.
+- Execution and review hours.
+- Start time and deadline.
+- Dependencies on environments, data, or other teams.
+- Uncertainty and contingency buffer.
 
-Ví dụ:
+Example:
 
-| Công việc | Kỹ năng chính | Nhu cầu ước tính | Thời điểm |
+| Work Item | Primary Skill | Estimated Demand | Timing |
 |---|---|---:|---|
-| Thiết kế API contract test | API/contract | 24 giờ | Tuần 1 |
-| Tự động hóa luồng chính | UI/API automation | 48 giờ | Tuần 1–2 |
-| Kiểm thử hiệu năng | Performance | 32 giờ | Tuần 2 |
-| Rà soát quyền truy cập | Security/access control | 24 giờ | Tuần 2 |
-| Tích hợp CI và báo cáo | CI/CD, observability | 20 giờ | Tuần 2–3 |
+| Design API contract tests | API/contract | 24 hours | Week 1 |
+| Automate core journeys | UI/API automation | 48 hours | Weeks 1–2 |
+| Performance testing | Performance | 32 hours | Week 2 |
+| Access permission review | Security/access control | 24 hours | Week 2 |
+| CI integration and reporting | CI/CD, observability | 20 hours | Weeks 2–3 |
 
-Các ước lượng cần có độ bất định. Không nên xem chúng như cam kết chính xác khi chưa rõ môi trường hoặc phụ thuộc.
+Estimates carry uncertainty. Never treat them as hard commitments before environments and dependencies are clear.
 
-### 5.4. Công suất không bằng mức sử dụng 100%
+### 5.4. Capacity Does Not Equal 100% Utilization
 
-Nếu lập kế hoạch sử dụng toàn bộ giờ khả dụng, nhóm sẽ không có không gian cho sự cố, review, hỗ trợ và thay đổi ưu tiên. Cần giữ phần dự phòng phù hợp với độ biến động của công việc.
+Scheduling 100% of available hours leaves zero room for incidents, reviews, support, and shifting priorities. Reserve buffer matching work volatility.
 
-Một cách lập kế hoạch là dùng hệ số tập trung (focus factor), chẳng hạn chỉ phân bổ một tỷ lệ công suất khả dụng cho công việc đã lên kế hoạch. Tỷ lệ này cần dựa trên dữ liệu thực tế của nhóm, không dùng một con số cố định cho mọi tổ chức.
+One approach applies a focus factor—allocating only a realistic fraction of available capacity to planned work. Base that ratio on actual team history rather than picking a universal number across organizations.
 
-## 6. Đánh giá khả năng đáp ứng theo kỹ năng
+## 6. Assessing Capacity by Skill
 
-Một nhóm có đủ tổng giờ nhưng thiếu một kỹ năng trọng yếu vẫn có thể không hoàn thành. Vì vậy, cần so sánh nhu cầu và công suất theo từng kỹ năng.
+A team with enough total hours yet missing a critical skill can still fail to deliver. Compare demand against supply per skill.
 
-### 6.1. Bảng cung-cầu kỹ năng
+### 6.1. Skill Supply–Demand Table
 
-| Kỹ năng | Nhu cầu trong giai đoạn | Người có thể thực hiện độc lập | Rủi ro |
+| Skill | Period Demand | Independent Practitioners | Risk |
 |---|---:|---:|---|
-| API/contract testing | 40 giờ | 2 | Có thể đáp ứng nếu phân bổ hợp lý. |
-| UI automation | 48 giờ | 1 | Phụ thuộc một người; cần review và hỗ trợ. |
-| Performance testing | 32 giờ | 1 | Nút thắt chuyên môn. |
-| Security testing | 24 giờ | 0 | Chưa đủ năng lực nội bộ để tự thực hiện. |
-| CI/CD | 20 giờ | 2 | Có dự phòng cơ bản. |
+| API/contract testing | 40 hours | 2 | Deliverable if scheduled cleanly. |
+| UI automation | 48 hours | 1 | Single-person dependency; needs review and support. |
+| Performance testing | 32 hours | 1 | Specialist bottleneck. |
+| Security testing | 24 hours | 0 | Insufficient in-house capability to execute independently. |
+| CI/CD | 20 hours | 2 | Basic redundancy available. |
 
-Bảng cho thấy không thể kết luận nhóm đáp ứng chỉ bằng tổng công suất. Security testing cần chuyên gia bên ngoài hoặc nguồn lực từ nhóm bảo mật; performance cần bảo vệ thời gian của người có kỹ năng.
+This table shows total capacity alone cannot prove readiness. Security testing needs external specialists or security-team capacity; performance testing requires protecting the specialist's schedule.
 
-### 6.2. Kiểm tra mức phủ tối thiểu
+### 6.2. Check Minimum Coverage
 
-Với mỗi kỹ năng quan trọng, hãy xác định:
+For each critical skill, verify:
 
-- Có ít nhất một người đủ khả năng thực hiện độc lập không?
-- Có người thứ hai có thể review hoặc thay thế khi cần không?
-- Có người hiểu kiến trúc và bối cảnh của kỹ năng đó không?
-- Có công cụ, dữ liệu và môi trường để thực hiện không?
-- Người có kỹ năng có thời gian trong đúng giai đoạn cần thiết không?
-- Có phụ thuộc vào một người đang kiêm nhiệm nhiều dự án không?
+- Is at least one person capable of independent execution?
+- Is there a second person able to review or step in if needed?
+- Does someone understand the architecture and domain context behind the skill?
+- Are tools, data, and environments ready for execution?
+- Does the skilled person have availability in the exact window needed?
+- Are we relying on someone split across multiple projects?
 
-Một kỹ năng có một chuyên gia nhưng người đó không có thời gian vẫn là khoảng trống về khả năng đáp ứng. Một người dự phòng có mức thành thạo cơ bản có thể giảm rủi ro vận hành nhưng chưa chắc đủ để thay thế chuyên gia trong tình huống phức tạp.
+A skill held by one specialist who lacks available time is still a readiness gap. A backup with basic proficiency reduces operational risk yet may not fully replace an expert in complex situations.
 
-### 6.3. Phân biệt thiếu kỹ năng và thiếu công suất
+### 6.3. Distinguish Skill Gaps from Capacity Gaps
 
-| Tình huống | Chẩn đoán | Hành động phù hợp |
+| Situation | Diagnosis | Appropriate Action |
 |---|---|---|
-| Có người đủ kỹ năng nhưng không có thời gian | Thiếu công suất. | Điều chỉnh ưu tiên, lịch, phạm vi hoặc bổ sung người. |
-| Có thời gian nhưng chưa ai biết thực hiện | Thiếu năng lực. | Đào tạo, mentoring, thuê chuyên gia hoặc phối hợp nhóm khác. |
-| Có kỹ năng và thời gian nhưng thiếu môi trường | Thiếu điều kiện thực hiện. | Chuẩn bị môi trường, sandbox, dữ liệu hoặc công cụ. |
-| Có chuyên gia nhưng chỉ một người hiểu hệ thống | Rủi ro phụ thuộc cá nhân. | Pairing, tài liệu hóa và phát triển người thay thế. |
-| Nhu cầu thay đổi liên tục | Bất định kế hoạch. | Lập kế hoạch theo giai đoạn, dự phòng và rà soát thường xuyên. |
+| Skilled people exist, but lack time | Capacity gap. | Adjust priorities, schedule, scope, or add staffing. |
+| Time exists, but nobody knows how to do it | Capability gap. | Train, mentor, hire specialists, or partner with another team. |
+| Skills and time exist, but environments are missing | Prerequisite gap. | Prepare environments, sandboxes, data, or tools. |
+| Experts exist, yet only one knows the system | Single-person dependency risk. | Pair, document, and train a backup. |
+| Demand shifts continuously | Planning uncertainty. | Plan in phases, add buffers, and review frequently. |
 
-## 7. Nhận diện khoảng trống và rủi ro phụ thuộc cá nhân
+## 7. Identifying Gaps and Single-Person Dependencies
 
-Khoảng trống kỹ năng là sự chênh lệch giữa năng lực hiện có và năng lực cần thiết. Khoảng trống có thể xuất hiện ở mức chuyên môn, số người, công suất, công cụ hoặc khả năng phối hợp.
+A skill gap is the delta between existing capability and required capability. Gaps can appear in expertise depth, headcount, capacity, tools, or coordination.
 
-### 7.1. Phân tích khoảng trống
+### 7.1. Gap Analysis
 
-Với mỗi kỹ năng, ghi:
+For each skill, record:
 
-- Mức cần thiết theo rủi ro.
-- Mức hiện tại của nhóm.
-- Số người có thể thực hiện độc lập.
-- Số người có thể review hoặc thay thế.
-- Công suất thực tế trong giai đoạn.
-- Mức độ phụ thuộc vào bên ngoài.
-- Thời gian cần để phát triển năng lực.
+- Required level per risk.
+- Team's current level.
+- Number of independent practitioners.
+- Number of reviewers or backups.
+- Actual capacity during the period.
+- External dependency degree.
+- Time needed to build capability.
 
-Có thể dùng ma trận khoảng trống:
+A gap matrix can help:
 
-| Kỹ năng | Mức cần | Mức hiện tại | Số người độc lập | Khoảng trống | Ưu tiên |
+| Skill | Required Level | Current Level | Independent Count | Gap | Priority |
 |---|---:|---:|---:|---|---|
-| API/contract | 3 | 3 | 2 | Nhỏ | Trung bình |
-| Performance | 3 | 2 | 1 | Thiếu chiều sâu | Cao |
-| Security | 4 | 1 | 0 | Thiếu chuyên gia | Rất cao |
-| Data testing | 3 | 2 | 1 | Thiếu dự phòng | Cao |
+| API/contract | 3 | 3 | 2 | Small | Medium |
+| Performance | 3 | 2 | 1 | Lacks depth | High |
+| Security | 4 | 1 | 0 | Lacks specialist | Very high |
+| Data testing | 3 | 2 | 1 | Lacks backup | High |
 
-### 7.2. Bus factor và điểm phụ thuộc
+### 7.2. Bus Factor and Dependency Points
 
-Bus factor là cách gọi phổ biến cho số người tối thiểu có thể rời nhóm trước khi nhóm mất khả năng duy trì một phần công việc quan trọng. Không cần dùng thuật ngữ này để đánh giá cá nhân; hãy dùng nó để nhận diện rủi ro kiến thức tập trung.
+Bus factor is a common term for the minimum number of people who could leave before a team loses the ability to sustain critical work. Do not use it to judge individuals; use it to spot concentrated knowledge risks.
 
-Ví dụ, nếu chỉ một người có thể vận hành performance test và người đó nghỉ phép, hoạt động có thể dừng. Nếu chỉ một người hiểu cách khôi phục dữ liệu test, một sự cố môi trường có thể kéo dài.
+For example, if only one person can operate performance tests and goes on leave, testing halts. If only one person knows how to restore test data, an environment failure drags on.
 
-Các biện pháp giảm phụ thuộc:
+Measures to reduce dependencies:
 
-- Pairing và shadowing.
-- Tài liệu hóa quy trình và quyết định.
-- Tạo người dự phòng có thể thực hiện độc lập.
-- Review chéo test plan, script và báo cáo.
-- Chia sẻ quyền truy cập và hướng dẫn vận hành theo nguyên tắc an toàn.
-- Tạo bài tập thực hành hoặc diễn tập chuyển giao.
-- Luân phiên nhiệm vụ khi phù hợp.
+- Pairing and shadowing.
+- Documenting workflows and decisions.
+- Developing backups who can execute independently.
+- Cross-reviewing test plans, scripts, and reports.
+- Sharing access and operational runbooks securely.
+- Running practice drills or handoff exercises.
+- Rotating responsibilities where appropriate.
 
-Không nên đặt mục tiêu mọi người đều phải biết mọi thứ. Mục tiêu là bảo đảm các kỹ năng trọng yếu có độ phủ phù hợp và không phụ thuộc vào một điểm duy nhất mà không có phương án.
+Do not aim for everyone to know everything. The goal is ensuring critical skills hold adequate coverage without unmitigated single points of failure.
 
-## 8. Lựa chọn cách lấp khoảng trống kỹ năng
+## 8. Choosing How to Close Skill Gaps
 
-Khi phát hiện thiếu năng lực hoặc công suất, có nhiều lựa chọn. Cần chọn theo mức độ khẩn cấp, độ sâu cần thiết, thời gian phát triển và tính chất lâu dài của nhu cầu.
+Multiple options exist when capability or capacity falls short. Select based on urgency, required depth, ramp-up time, and long-term demand.
 
-| Phương án | Khi phù hợp | Ưu điểm | Giới hạn |
+| Option | When Appropriate | Advantages | Limitations |
 |---|---|---|---|
-| Đào tạo nội bộ | Kỹ năng có thể phát triển trong thời gian dự án cho phép. | Tăng năng lực bền vững và hiểu biết sản phẩm. | Cần thời gian học và cơ hội thực hành. |
-| Mentoring/pairing | Có chuyên gia nội bộ và người học có nền tảng phù hợp. | Truyền kiến thức gắn với công việc thực tế. | Có thể làm giảm công suất ngắn hạn của chuyên gia. |
-| Luân chuyển nhiệm vụ | Cần tạo dự phòng và mở rộng trải nghiệm. | Giảm phụ thuộc cá nhân. | Cần giám sát để không ảnh hưởng chất lượng. |
-| Phối hợp nhóm chuyên môn | Kỹ năng nằm ở nhóm bảo mật, dữ liệu, SRE hoặc nền tảng. | Dùng được chuyên môn sẵn có. | Cần lịch, quyền ưu tiên và trách nhiệm rõ. |
-| Thuê chuyên gia hoặc nhà cung cấp | Cần chuyên môn sâu, hiếm hoặc khẩn cấp. | Có thể lấp khoảng trống nhanh. | Cần quản lý phạm vi, chi phí, dữ liệu và chuyển giao. |
-| Tuyển dụng | Nhu cầu lâu dài, liên tục và đủ lớn. | Tăng năng lực nội bộ bền vững. | Thời gian tuyển và hòa nhập dài. |
-| Giảm hoặc chia giai đoạn phạm vi | Không thể bổ sung nguồn lực kịp thời. | Tập trung vào rủi ro ưu tiên cao. | Cần người có thẩm quyền chấp nhận phần rủi ro chưa kiểm tra. |
+| Internal training | Skill can develop within project timelines. | Builds lasting capability and product knowledge. | Takes study time and hands-on practice. |
+| Mentoring/pairing | Internal expert exists and learner has solid basics. | Transfers knowledge tied to real work. | Temporarily reduces the expert's capacity. |
+| Task rotation | Need backups and broader exposure. | Cuts individual dependency. | Requires oversight to protect quality. |
+| Partner with specialist teams | Expertise sits in security, data, SRE, or platform teams. | Leverages existing expertise. | Needs scheduling, priority alignment, and clear ownership. |
+| Hire contractors or vendors | Need deep, scarce, or urgent expertise. | Closes gaps quickly. | Requires managing scope, cost, data, and handoff. |
+| Hiring | Demand is long-term, continuous, and substantial. | Builds durable internal capability. | Long recruiting and onboarding timelines. |
+| Reduce or phase scope | Cannot add resources in time. | Focuses on highest-priority risks. | Authorized decision-maker must accept untested risks. |
 
-### 8.1. Chọn theo thời gian và mức rủi ro
+### 8.1. Choose by Timeline and Risk Level
 
-- Nếu rủi ro cao và thời hạn gần, cần chuyên gia đủ năng lực ngay; đào tạo người mới có thể không kịp.
-- Nếu nhu cầu lặp lại lâu dài, đầu tư đào tạo hoặc tuyển dụng có thể hợp lý hơn thuê ngoài từng lần.
-- Nếu công việc chỉ xuất hiện một lần, phối hợp chuyên gia hoặc thuê dịch vụ có thể phù hợp.
-- Nếu không thể đáp ứng, cần điều chỉnh phạm vi, thời hạn hoặc kế hoạch phát hành qua quyết định có thẩm quyền.
+- If risk is high and deadlines are tight, bring in qualified experts immediately; training novices will be too slow.
+- If demand recurs long-term, investing in training or hiring beats repeated ad-hoc contracting.
+- If work is one-off, partnering with specialists or contracting services fits better.
+- If demand cannot be met, adjust scope, deadlines, or release plans via authorized decisions.
 
-Không nên giao một nhiệm vụ bảo mật, hiệu năng hoặc phục hồi quan trọng cho người chưa đủ năng lực chỉ để lấp một ô trong ma trận.
+Never assign a critical security, performance, or resilience task to someone unqualified just to fill a cell in a matrix.
 
-### 8.2. Kế hoạch phát triển năng lực
+### 8.2. Capability Development Plan
 
-Một kế hoạch đào tạo nên xác định:
+A training plan should specify:
 
-- Kỹ năng mục tiêu và mức thành thạo cần đạt.
-- Khoảng trống hiện tại.
-- Người hướng dẫn hoặc nguồn học.
-- Bài tập thực tế hoặc nhiệm vụ có giám sát.
-- Thời gian và công suất dành cho học tập.
-- Bằng chứng hoàn thành.
-- Người review và thời điểm đánh giá lại.
-- Phạm vi công việc có thể giao sau đào tạo.
+- Target skill and required proficiency level.
+- Current gap.
+- Mentor or learning resources.
+- Practical exercises or supervised tasks.
+- Time and capacity reserved for learning.
+- Completion evidence.
+- Reviewer and reassessment date.
+- Scope of work assignable post-training.
 
-Hoàn thành khóa học không tự động chứng minh năng lực thực tế. Cần có cơ hội thực hành và review kết quả.
+Completing a course does not automatically prove practical capability. Hands-on execution and output review are essential.
 
-## 9. Kết hợp kỹ năng trong nhóm và mô hình làm việc
+## 9. Combining Skills Across Team Models
 
-Một chiến lược kiểm thử thường cần phối hợp nhiều chuyên môn. Có thể tổ chức theo các mô hình:
+A testing strategy usually blends multiple specialties. Teams can organize under several models:
 
-### 9.1. Nhóm đa kỹ năng (cross-functional)
+### 9.1. Cross-Functional Teams
 
-Các thành viên có kỹ năng bổ trợ cùng làm việc trong một nhóm sản phẩm. Cách này giúp phản hồi nhanh và chia sẻ trách nhiệm chất lượng xuyên suốt.
+Members with complementary skills work together inside one product team. This accelerates feedback and embeds shared quality ownership across the lifecycle.
 
-Phù hợp khi kiểm thử cần phối hợp thường xuyên với phát triển, sản phẩm và vận hành. Cần tránh việc một người bị kỳ vọng làm mọi vai trò mà không có chiều sâu chuyên môn.
+Fits when testing needs tight coordination with engineering, product, and operations. Avoid expecting one person to play every role without deep expertise.
 
-### 9.2. Nhóm chuyên môn tập trung (center of excellence hoặc enabling team)
+### 9.2. Specialized Central Teams (Center of Excellence or Enabling Team)
 
-Một nhóm nhỏ chuyên sâu về performance, security, automation hoặc test platform hỗ trợ nhiều nhóm sản phẩm. Họ có thể:
+A small group specializing in performance, security, automation, or test platforms supports multiple product teams. They can:
 
-- Xây dựng tiêu chuẩn và công cụ dùng chung.
-- Hướng dẫn và review phương pháp.
-- Tham gia các đánh giá có rủi ro cao.
-- Đào tạo người trong nhóm sản phẩm.
-- Duy trì năng lực chuyên sâu khó phân bổ toàn thời gian.
+- Build shared standards and tooling.
+- Coach and review methodologies.
+- Participate in high-risk evaluations.
+- Train members inside product teams.
+- Maintain specialized capabilities hard to staff full-time everywhere.
 
-Cần có cơ chế ưu tiên và thời gian hỗ trợ rõ ràng; nếu không, nhóm chuyên môn có thể trở thành nút thắt cho mọi yêu cầu.
+Establish clear prioritization and support SLAs; otherwise, central teams become bottlenecks for every request.
 
-### 9.3. Mô hình kết hợp
+### 9.3. Hybrid Model
 
-Một mô hình phổ biến là mỗi nhóm sản phẩm có năng lực kiểm thử nền tảng, còn chuyên gia chuyên sâu được chia sẻ theo nhu cầu. Ví dụ, nhóm sản phẩm tự sở hữu unit, API và regression test; chuyên gia security hỗ trợ threat-based testing; performance engineer tham gia trước các đợt tăng tải lớn.
+A common pattern keeps foundational testing capabilities inside each product team while sharing deep specialists on demand. For instance, product teams own unit, API, and regression tests; security specialists support threat-based testing; performance engineers join ahead of major traffic spikes.
 
-Mô hình này cần xác định rõ ai chịu trách nhiệm cuối cùng cho kết quả và ai chỉ cung cấp tư vấn.
+This model must clearly define who is ultimately accountable for outcomes and who acts purely as an advisor.
 
-## 10. Lập kế hoạch nguồn lực theo giai đoạn
+## 10. Planning Resources by Lifecycle Phase
 
-Nhu cầu kỹ năng thay đổi theo vòng đời sản phẩm. Không nên phân bổ cùng một nhóm người và công suất cho mọi giai đoạn.
+Skill demand shifts across the product lifecycle. Do not allocate the exact same people and capacity to every phase.
 
-| Giai đoạn | Nhu cầu kỹ năng thường gặp | Trọng tâm nguồn lực |
+| Phase | Common Skill Demands | Resource Focus |
 |---|---|---|
-| Khám phá và thiết kế | Phân tích nghiệp vụ, risk assessment, test strategy, architecture review. | Người hiểu miền nghiệp vụ và kiến trúc. |
-| Phát triển ban đầu | Unit/component test, API test, automation, data setup. | Developer, QA/SDET và test automation. |
-| Tích hợp | Contract, integration, database, event và environment debugging. | Nhóm dịch vụ, integration tester, platform/data. |
-| Trước phát hành | Regression, security, performance, UAT, release readiness. | Chuyên gia theo rủi ro và người có quyền chấp nhận. |
-| Sau triển khai | Smoke, observability, incident response, production verification. | SRE/operations, component owner và QA. |
-| Bảo trì | Flaky test, test data, regression optimization, capability development. | Test owner, platform và nhóm sản phẩm. |
+| Discovery and design | Business analysis, risk assessment, test strategy, architecture review. | Domain and architecture experts. |
+| Early development | Unit/component tests, API tests, automation, data setup. | Developers, QA/SDET, and automation engineers. |
+| Integration | Contract, integration, database, event, and environment debugging. | Service teams, integration testers, platform/data. |
+| Pre-release | Regression, security, performance, UAT, release readiness. | Risk-aligned specialists and authorized approvers. |
+| Post-deployment | Smoke checks, observability, incident response, production verification. | SRE/operations, component owners, and QA. |
+| Maintenance | Flaky tests, test data, regression optimization, capability growth. | Test owners, platform, and product teams. |
 
-### 10.1. Dự báo theo mốc và phụ thuộc
+### 10.1. Forecast by Milestones and Dependencies
 
-Lập kế hoạch cần xét thời điểm kỹ năng phải sẵn sàng. Một chuyên gia có thể có công suất trong tháng nhưng không có trong tuần cần kiểm thử. Một bài kiểm thử cần môi trường được cấp trước; nếu môi trường đến muộn, nhân lực có sẵn vẫn không thể làm việc.
+Planning must consider *when* skills must be available. A specialist may have monthly capacity yet be unavailable during the crucial testing week. A test needs a provisioned environment first; if the environment arrives late, available staff sit idle.
 
-Với mỗi mốc, ghi:
+For each milestone, record:
 
-- Kỹ năng bắt buộc.
-- Người hoặc nhóm cung cấp.
-- Thời điểm cần bắt đầu và kết thúc.
-- Phụ thuộc môi trường/dữ liệu/công cụ.
-- Thời gian review và xử lý phát hiện.
-- Dự phòng cho lỗi và thay đổi.
-- Quyết định nếu nguồn lực không sẵn sàng.
+- Mandatory skills.
+- Supplying person or team.
+- Needed start and end dates.
+- Environment/data/tool dependencies.
+- Time for review and remediation.
+- Buffer for defects and changes.
+- Contingency plan if resources become unavailable.
 
-### 10.2. Không phân bổ cùng một chuyên gia cho nhiều việc đồng thời
+### 10.2. Avoid Overallocating One Specialist Across Projects
 
-Một chuyên gia có thể được nhiều nhóm yêu cầu. Nếu lịch không được điều phối, các dự án đều giả định rằng người đó sẵn sàng, dẫn đến quá tải và trễ hạn.
+A single specialist often gets pulled by multiple teams. Without centralized scheduling, every project assumes that person is free, causing overload and missed deadlines.
 
-Nên có một cơ chế ưu tiên dựa trên rủi ro, thời hạn và tác động. Ghi rõ phần trăm hoặc số giờ cam kết, các giai đoạn cần tham gia và người thay thế khi vắng mặt.
+Use a prioritization mechanism based on risk, deadlines, and impact. Explicitly record committed percentages or hours, target phases, and backup coverage during absences.
 
-## 11. Đánh giá khả năng đáp ứng của nhóm qua kịch bản
+## 11. Stress-Testing Team Readiness Through Scenarios
 
-Thay vì chỉ nhìn ma trận, có thể kiểm tra khả năng đáp ứng bằng các câu hỏi tình huống:
+Instead of relying solely on matrices, challenge readiness with scenario questions:
 
-- Nếu chuyên gia security nghỉ hai tuần trước release, ai có thể tiếp nhận và phần nào cần hoãn?
-- Nếu performance test phát hiện bottleneck, nhóm có người phân tích profiling và phối hợp với developer không?
-- Nếu CI runner ngừng hoạt động, ai khôi phục và ai quyết định về các gate đang chờ?
-- Nếu test data bị lỗi, ai hiểu quan hệ dữ liệu và có quyền reset môi trường?
-- Nếu một người sở hữu test automation rời nhóm, ai có thể duy trì pipeline?
-- Nếu hai dự án cùng cần một chuyên gia, ai ưu tiên và theo tiêu chí nào?
-- Nếu yêu cầu thay đổi sát thời hạn, nhóm có thể đánh giá tác động và ước lượng lại không?
+- If the security specialist is out for two weeks before release, who steps in and what gets deferred?
+- If performance tests reveal a bottleneck, does the team have people to profile and debug alongside developers?
+- If CI runners go down, who restores them and who rules on blocked gates?
+- If test data breaks, who understands data relationships and holds permission to reset environments?
+- If an automation owner leaves, who can maintain the pipeline?
+- If two projects need the same specialist simultaneously, who decides priority and by what criteria?
+- If requirements change close to deadline, can the team assess impact and re-estimate quickly?
 
-Kịch bản giúp phát hiện khoảng trống về người thay thế, quyền truy cập, tài liệu và quyết định, không chỉ khoảng trống kiến thức.
+Scenarios expose gaps in backups, access permissions, documentation, and decision authority—not just knowledge gaps.
 
-### 11.1. Đánh giá readiness theo từng hoạt động
+### 11.1. Activity-Level Readiness Check
 
-Một hoạt động có thể được coi là sẵn sàng khi:
+An activity is ready when:
 
-- Có người đủ năng lực thực hiện và review.
-- Có công suất trong thời gian cần thiết.
-- Mục tiêu, phạm vi và tiêu chí đã rõ.
-- Có công cụ, dữ liệu và môi trường.
-- Có quyền truy cập và phê duyệt cần thiết.
-- Có phương án khi người hoặc phụ thuộc chính không sẵn sàng.
-- Có cách ghi nhận kết quả và xử lý phát hiện.
+- Qualified practitioners and reviewers are available.
+- Capacity exists during the required timeframe.
+- Objectives, scope, and criteria are clear.
+- Tools, data, and environments are ready.
+- Necessary access permissions and approvals are granted.
+- Fallbacks exist if key people or dependencies fail.
+- Result logging and finding remediation workflows are established.
 
-Nếu thiếu một điều kiện trọng yếu, cần ghi rõ và quyết định khắc phục trước khi bắt đầu hoặc điều chỉnh kế hoạch.
+If a critical prerequisite is missing, document it and decide whether to fix it before starting or adjust the plan.
 
-## 12. Quản lý kiến thức và khả năng thay thế
+## 12. Knowledge Management and Substitutability
 
-Kỹ năng cá nhân chỉ trở thành năng lực bền vững của nhóm khi kiến thức có thể được chia sẻ và tái sử dụng.
+Individual skills become sustainable team capabilities only when knowledge is shared and reusable.
 
-Các tài sản kiến thức có thể gồm:
+Knowledge assets may include:
 
-- Hướng dẫn chạy kiểm thử chuyên sâu.
-- Test strategy và risk model.
-- Mẫu workload, test data builder và fixture.
-- Runbook cho pipeline, môi trường và sự cố.
-- Hướng dẫn phân tích log, trace và profiling.
-- Quy tắc bảo mật và quy trình phê duyệt.
-- Bài học từ incident và lỗi đã xảy ra.
-- Ví dụ về test tốt, báo cáo tốt và cách diễn giải kết quả.
+- Guides for running specialized tests.
+- Test strategies and risk models.
+- Workload templates, test data builders, and fixtures.
+- Runbooks for pipelines, environments, and incidents.
+- Guides for analyzing logs, traces, and profiling data.
+- Security rules and approval procedures.
+- Lessons learned from past incidents and defects.
+- Examples of good tests, strong reports, and result interpretation.
 
-Tài liệu cần có owner, phiên bản và ngày rà soát. Tài liệu lỗi thời có thể nguy hiểm hơn không có tài liệu nếu người thực hiện tin rằng hướng dẫn vẫn đúng.
+Documents need owners, versions, and review dates. Outdated documentation can be worse than none if practitioners trust wrong instructions.
 
-### 12.1. Kiểm tra khả năng chuyển giao
+### 12.1. Verifying Knowledge Transfer
 
-Có thể dùng shadowing và reverse shadowing:
+Shadowing and reverse shadowing work well:
 
-1. Người có kinh nghiệm thực hiện nhiệm vụ và giải thích quyết định.
-2. Người học quan sát và thực hành một phần.
-3. Người học thực hiện nhiệm vụ dưới sự giám sát.
-4. Người học tự thực hiện, người hướng dẫn chỉ review.
-5. Người học xử lý một tình huống phát sinh và giải thích lựa chọn.
-6. Nhóm cập nhật tài liệu và xác nhận người dự phòng đã sẵn sàng.
+1. The experienced practitioner executes the task and explains decisions.
+2. The learner observes and executes part of the work.
+3. The learner executes the task under supervision.
+4. The learner executes independently while the mentor only reviews.
+5. The learner handles an emergent issue and explains their choices.
+6. The team updates docs and confirms the backup is ready.
 
-Việc hoàn thành các bước này cung cấp bằng chứng tốt hơn việc chỉ ghi tên một người vào ma trận.
+Completing these steps provides stronger evidence than merely typing a name into a matrix.
 
-## 13. Đo lường năng lực và khả năng đáp ứng
+## 13. Measuring Capability and Capacity
 
-Chỉ số nên hỗ trợ quyết định về rủi ro và kế hoạch, không trở thành bảng xếp hạng cá nhân.
+Metrics should guide risk and planning decisions, never serve as individual scorecards.
 
-| Chỉ số | Ý nghĩa | Cách sử dụng |
+| Metric | Meaning | How to Use |
 |---|---|---|
-| Skill coverage | Tỷ lệ kỹ năng trọng yếu có ít nhất một người đạt mức cần thiết. | Nhận diện lĩnh vực chưa có năng lực tối thiểu. |
-| Backup coverage | Tỷ lệ kỹ năng trọng yếu có người thứ hai có thể thay thế. | Đánh giá rủi ro phụ thuộc cá nhân. |
-| Capacity coverage | Công suất khả dụng so với nhu cầu theo giai đoạn. | Nhận diện quá tải hoặc thiếu thời gian. |
-| Demand/capacity ratio | Nhu cầu giờ hoặc effort chia cho công suất khả dụng. | Hỗ trợ ưu tiên và điều chỉnh phạm vi. |
-| Time to proficiency | Thời gian để người học đạt mức thực hiện độc lập. | Lập kế hoạch đào tạo và succession. |
-| External dependency | Mức độ công việc phụ thuộc chuyên gia hoặc nhà cung cấp ngoài. | Đánh giá tính bền vững và chi phí. |
-| Planned vs actual effort | Chênh lệch giữa ước lượng và thời gian thực tế. | Cải thiện dự báo và hiểu nguồn gây gián đoạn. |
-| Work in progress | Số công việc đang mở trên mỗi người hoặc nhóm. | Nhận diện phân mảnh và quá tải. |
-| Critical skill concentration | Mức tập trung kỹ năng vào một vài người. | Lập kế hoạch chia sẻ kiến thức và dự phòng. |
+| Skill coverage | Share of critical skills with at least one person at target proficiency. | Spot areas lacking minimum capability. |
+| Backup coverage | Share of critical skills with a qualified second person. | Assess single-person dependency risk. |
+| Capacity coverage | Available capacity vs. demand per phase. | Spot overload or time shortages. |
+| Demand/capacity ratio | Demanded hours or effort divided by available capacity. | Guide prioritization and scope adjustments. |
+| Time to proficiency | Time for learners to reach independent execution. | Plan training and succession. |
+| External dependency | Degree of work relying on outside experts or vendors. | Evaluate sustainability and cost. |
+| Planned vs. actual effort | Variance between estimates and realized time. | Improve forecasts and spot disruption sources. |
+| Work in progress | Open tasks per person or team. | Detect fragmentation and overload. |
+| Critical skill concentration | Concentration of key skills in a few individuals. | Plan knowledge sharing and backups. |
 
-Không nên diễn giải demand/capacity ratio vượt 1 như một kết luận tự động rằng dự án chắc chắn thất bại; cần xem xét lịch, mức độ song song, khả năng điều chỉnh phạm vi và độ bất định. Tuy nhiên, tỷ lệ vượt công suất trong nhiều giai đoạn là tín hiệu cần quyết định sớm.
+Do not interpret a demand/capacity ratio above 1 as automatic failure; consider scheduling, parallelism, scope flexibility, and uncertainty. Still, demand exceeding capacity across consecutive phases is a clear signal for early intervention.
 
-## 14. Ví dụ thực tế: nhóm kiểm thử cho một nền tảng dịch vụ
+## 14. Practical Example: Testing Team for a Service Platform
 
-Một nhóm có năm người chuẩn bị cho đợt phát hành nền tảng dịch vụ gồm API, giao diện web, xử lý sự kiện và thanh toán. Các rủi ro ưu tiên là tính đúng của giao dịch, quyền truy cập, hiệu năng và độ tin cậy của pipeline.
+A five-person team prepares a service platform release covering APIs, a web UI, event processing, and payments. Priority risks are transaction correctness, access control, performance, and pipeline reliability.
 
-### 14.1. Đánh giá ban đầu
+### 14.1. Initial Assessment
 
-- Hai người có thể thực hiện API và contract test độc lập.
-- Một người có kinh nghiệm sâu về UI automation.
-- Một người có thể vận hành CI/CD và điều tra runner.
-- Một người có kinh nghiệm performance ở mức cơ bản.
-- Không ai đủ năng lực đánh giá bảo mật chuyên sâu.
-- Chỉ một người hiểu toàn bộ test data và fixture cho giao dịch.
+- Two members can execute API and contract tests independently.
+- One member has deep UI automation experience.
+- One member can operate CI/CD and investigate runners.
+- One member has basic performance testing experience.
+- Nobody can perform in-depth security evaluations independently.
+- Only one member understands the full transaction test data and fixtures.
 
-Tổng công suất danh nghĩa của nhóm là 200 giờ/tuần, nhưng sau các cuộc họp, hỗ trợ vận hành và công việc đã cam kết, công suất dành cho dự án còn 132 giờ. Chuyên gia UI automation chỉ có 18 giờ trong tuần đầu vì đang hỗ trợ một dự án khác.
+Nominal team capacity is 200 hours/week, yet after meetings, operational support, and existing commitments, project capacity drops to 132 hours. The UI automation specialist has only 18 hours in week one due to supporting another project.
 
-### 14.2. Nhận diện khoảng trống
+### 14.2. Identifying Gaps
 
-| Nhu cầu | Hiện trạng | Khoảng trống |
+| Need | Current State | Gap |
 |---|---|---|
-| API/contract | Hai người độc lập | Có thể đáp ứng. |
-| UI automation | Một người, công suất hạn chế | Rủi ro thời hạn và điểm phụ thuộc. |
-| Performance | Một người ở mức cơ bản | Thiếu chiều sâu cho workload và phân tích bottleneck. |
-| Security | Chưa có chuyên gia | Cần phối hợp nhóm security hoặc thuê chuyên gia. |
-| Test data | Một người hiểu fixture chính | Rủi ro bus factor và khả năng khôi phục. |
-| CI/CD | Một người chuyên sâu, một người cơ bản | Cần phát triển người dự phòng. |
+| API/contract | Two independent practitioners | Deliverable. |
+| UI automation | One person, limited capacity | Schedule risk and single dependency. |
+| Performance | One person at basic level | Lacks depth for workload modeling and bottleneck analysis. |
+| Security | No specialist | Must partner with security team or hire contractor. |
+| Test data | One person knows core fixtures | Bus factor risk and recovery vulnerability. |
+| CI/CD | One advanced, one basic | Needs backup development. |
 
-### 14.3. Kế hoạch đáp ứng
+### 14.3. Response Plan
 
-1. Ưu tiên thời gian của người UI automation cho luồng thanh toán cốt lõi; chuyển kiểm tra ít rủi ro sang API test phù hợp.
-2. Đặt lịch chuyên gia performance tham gia thiết kế workload và review kết quả; người nội bộ thực hiện các bước chạy theo hướng dẫn.
-3. Yêu cầu nhóm security thực hiện đánh giá chuyên sâu trước release, đồng thời nhóm kiểm thử chuẩn bị dữ liệu và luồng cần xác minh.
-4. Pairing để một người thứ hai có thể tạo và khôi phục test data.
-5. Tài liệu hóa runbook CI/CD và cho người dự phòng thực hành khôi phục runner trong môi trường thử nghiệm.
-6. Chia công việc theo giai đoạn và giữ thời gian dự phòng cho phát hiện nghiêm trọng.
+1. Prioritize the UI automation specialist's hours on core payment journeys; shift lower-risk checks to suitable API tests.
+2. Book a performance specialist to design workloads and review results; internal staff execute guided runs.
+3. Request an in-depth security review from the security team pre-release while QA prepares verification data and flows.
+4. Pair a second person to build and restore test data.
+5. Document CI/CD runbooks and have the backup practice runner recovery in a test environment.
+6. Phase work and hold contingency time for severe findings.
 
-### 14.4. Quyết định readiness
+### 14.4. Readiness Decision
 
-Nhóm có thể tự thực hiện API, contract, UI và CI ở phạm vi đã định. Đánh giá bảo mật chuyên sâu phụ thuộc nhóm chuyên môn; performance cần review của chuyên gia. Nếu hai nguồn lực đó không sẵn sàng trước mốc phát hành, release owner cần điều chỉnh lịch hoặc chấp nhận rủi ro theo thẩm quyền. Không nên ghi toàn bộ chiến lược “đã sẵn sàng” chỉ vì nhóm có đủ tổng số giờ.
+The team can independently deliver API, contract, UI, and CI work within defined scope. Deep security assessment depends on the security team; performance testing requires specialist review. If those two resources are unavailable before the release milestone, the release owner must adjust dates or accept the risk per governance authority. Never mark the entire strategy "ready" simply because total hours look sufficient.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-- **Đánh đồng số người với năng lực:** đông người không có nghĩa đủ chuyên môn.
-- **Đánh đồng giờ làm với công suất dự án:** bỏ qua họp, hỗ trợ, vận hành và cam kết khác.
-- **Chỉ dùng tự đánh giá:** không có bằng chứng về khả năng thực hiện độc lập.
-- **Dùng chức danh làm đại diện kỹ năng:** bỏ qua khác biệt về công nghệ và chiều sâu.
-- **Yêu cầu mọi người biết mọi thứ:** tạo ma trận không thực tế và khó phát triển chuyên môn.
-- **Chỉ có một chuyên gia cho kỹ năng trọng yếu:** tạo điểm phụ thuộc và rủi ro khi vắng mặt.
-- **Không tính thời gian review và phối hợp:** ước lượng effort thấp hơn thực tế.
-- **Không tính thời điểm cần kỹ năng:** chuyên gia có thể rảnh nhưng không đúng giai đoạn.
-- **Giao việc chuyên sâu cho người chưa đủ năng lực:** tạo rủi ro chất lượng và trách nhiệm.
-- **Đào tạo mà không có thực hành:** không chứng minh kỹ năng đã chuyển thành năng lực.
-- **Thuê ngoài mà không chuyển giao:** kiến thức và khả năng vận hành vẫn phụ thuộc nhà cung cấp.
-- **Không cập nhật ma trận:** quyết định dựa trên năng lực đã thay đổi.
-- **Tối ưu mức sử dụng đến 100%:** không có chỗ cho phát hiện, sự cố và thay đổi ưu tiên.
+- **Equating headcount with capability:** more people does not guarantee the right expertise.
+- **Equating work hours with project capacity:** ignoring meetings, support, operations, and other commitments.
+- **Relying solely on self-ratings:** lacking evidence of independent execution.
+- **Using job titles as skill proxies:** overlooking technology and depth differences.
+- **Expecting everyone to know everything:** creating unrealistic matrices and blocking deep specialization.
+- **Keeping only one expert for critical skills:** creating single points of failure during absences.
+- **Omitting review and coordination time:** underestimating true effort.
+- **Ignoring *when* skills are needed:** experts might be free overall yet booked during the target phase.
+- **Assigning specialized work to unqualified staff:** introducing quality and accountability risks.
+- **Training without practice:** failing to prove skills translated into real capability.
+- **Outsourcing without knowledge transfer:** leaving operational capability trapped with vendors.
+- **Failing to update the matrix:** making decisions on stale capability data.
+- **Targeting 100% utilization:** leaving zero room for findings, incidents, and shifting priorities.
 
-## 16. Checklist xác định kỹ năng và khả năng đáp ứng
+## 16. Checklist for Identifying Skills and Team Capacity
 
-- [ ] Mục tiêu, rủi ro và phạm vi kiểm thử đã được xác định.
-- [ ] Các kỹ năng nền tảng và chuyên sâu cần thiết đã được liệt kê.
-- [ ] Mức thành thạo cần thiết được xác định theo rủi ro.
-- [ ] Tiêu chí từng mức thành thạo mô tả hành vi có thể quan sát.
-- [ ] Ma trận kỹ năng có bằng chứng và ngày rà soát.
-- [ ] Có phân biệt năng lực, công suất và khả năng đáp ứng.
-- [ ] Công suất đã trừ nghỉ phép, họp, hỗ trợ và cam kết khác.
-- [ ] Nhu cầu được dự báo theo kỹ năng và thời điểm cần.
-- [ ] Có kiểm tra mức phủ tối thiểu và người dự phòng cho kỹ năng trọng yếu.
-- [ ] Khoảng trống được phân loại thành thiếu năng lực, công suất hoặc điều kiện.
-- [ ] Có kế hoạch đào tạo, mentoring, phối hợp, thuê chuyên gia hoặc điều chỉnh phạm vi.
-- [ ] Có lịch và quyền ưu tiên cho chuyên gia dùng chung.
-- [ ] Kiến thức và runbook có owner, phiên bản và người thay thế.
-- [ ] Readiness được đánh giá theo từng hoạt động, không chỉ tổng số giờ.
-- [ ] Rủi ro chưa được đáp ứng được báo cáo cho người có thẩm quyền.
-- [ ] Chỉ số được theo dõi và ma trận được cập nhật khi nhóm hoặc sản phẩm thay đổi.
+- [ ] Testing objectives, risks, and scope are defined.
+- [ ] Required foundational and specialized skills are listed.
+- [ ] Target proficiency levels are set by risk.
+- [ ] Criteria per proficiency level describe observable behaviors.
+- [ ] The skills matrix includes evidence and review dates.
+- [ ] Capability, capacity, and readiness are distinguished.
+- [ ] Capacity subtracts leave, meetings, support, and competing commitments.
+- [ ] Demand is forecasted by skill and needed timeframe.
+- [ ] Minimum coverage and backups exist for critical skills.
+- [ ] Gaps are classified into capability, capacity, or prerequisite gaps.
+- [ ] Plans exist for training, mentoring, partnering, contracting, or scope adjustments.
+- [ ] Shared specialists have schedules and clear prioritization rules.
+- [ ] Knowledge assets and runbooks have owners, versions, and backups.
+- [ ] Readiness is assessed per activity rather than by total hours alone.
+- [ ] Unmet risks are escalated to authorized decision-makers.
+- [ ] Metrics are tracked and matrices updated as the team or product evolves.
 
-## Kết luận
+## Conclusion
 
-Xác định kỹ năng chuyên sâu và khả năng đáp ứng cần kết hợp đánh giá năng lực, mức thành thạo, công suất và điều kiện thực hiện. Hãy suy ra kỹ năng từ mục tiêu và rủi ro kiểm thử, mô tả mức thành thạo bằng hành vi có thể quan sát, đối chiếu cung-cầu theo từng kỹ năng và thời điểm. Khoảng trống có thể được xử lý bằng đào tạo, mentoring, phối hợp chuyên gia, tuyển dụng, thuê ngoài hoặc điều chỉnh phạm vi theo quyết định có thẩm quyền. Ma trận kỹ năng và kế hoạch nguồn lực chỉ hữu ích khi được cập nhật bằng bằng chứng, có người dự phòng cho lĩnh vực trọng yếu và phản ánh thời gian thực sự nhóm có thể dành cho công việc.
+Identifying specialized skills and team capacity requires assessing capability, proficiency, capacity, and execution prerequisites together. Derive skills from testing goals and risks, define proficiency through observable behaviors, and match supply against demand by skill and timing. Close gaps via training, mentoring, specialist collaboration, hiring, contracting, or authorized scope adjustments. A skills matrix and resource plan work only when backed by evidence, backed up for critical domains, and grounded in the time the team can genuinely dedicate.

@@ -1,45 +1,45 @@
-# Đồng thời và song song: vai trò của luồng thực thi
+# Concurrency and Parallelism: The Role of Execution Threads
 
-Trong lập trình bất đồng bộ, nhiều công việc có thể tiến triển mà chương trình không phải chờ từng công việc hoàn tất. Tuy nhiên, việc nhiều tác vụ cùng tồn tại không đồng nghĩa chúng thực sự chạy cùng một thời điểm. Để thiết kế pipeline reactive đúng cách, cần phân biệt **đồng thời (concurrency)** với **song song (parallelism)**, đồng thời hiểu luồng thực thi quyết định tác vụ nào được chạy ở đâu và khi nào.
+In asynchronous programming, multiple pieces of work can make progress without the program having to wait for each one to finish. However, the coexistence of multiple tasks does not mean they actually run at the exact same instant. To design reactive pipelines properly, it is essential to distinguish **concurrency** from **parallelism**, and to understand how execution threads determine which task runs where and when.
 
-Chủ đề này thuộc chương **Bất đồng bộ** của REACTIVE_PROGRAMMING. Khi làm việc với các luồng sự kiện, Publisher–Subscriber, Mono và Flux, ta thường mô tả *dòng dữ liệu* bằng các toán tử và điều khiển *nơi thực thi* bằng scheduler. Hai phần đó liên quan chặt chẽ nhưng không phải cùng một khái niệm: một pipeline có thể bất đồng bộ mà không chạy song song, và việc chuyển sang luồng khác không tự động làm cho mọi phép tính nhanh hơn.
+This topic belongs to the **Asynchronous Programming** chapter of REACTIVE_PROGRAMMING. When working with event streams, Publisher–Subscriber, Mono, and Flux, we typically describe the *data flow* using operators and control *where execution happens* using schedulers. Those two parts are closely related but are not the same concept: a pipeline can be asynchronous without running in parallel, and switching to another thread does not automatically make every calculation faster.
 
-## Đồng thời và song song khác nhau thế nào?
+## How Are Concurrency and Parallelism Different?
 
-**Đồng thời** là khả năng quản lý nhiều tác vụ đang tiến triển trong cùng một khoảng thời gian. Bộ lập lịch có thể luân phiên thực thi chúng: tác vụ A chạy một đoạn, tạm nhường CPU để chờ I/O, rồi tác vụ B được chạy. Các tác vụ có thể chồng lấp về thời gian dù tại một thời điểm chỉ có một tác vụ sử dụng một lõi CPU.
+**Concurrency** is the ability to manage multiple tasks making progress within the same time span. A scheduler may interleave their execution: task A runs a portion, yields the CPU to wait on I/O, and then task B runs. Tasks can overlap in time even if at any single instant only one task uses a CPU core.
 
-**Song song** là việc thực thi nhiều tác vụ thực sự cùng thời điểm, thường trên nhiều lõi CPU hoặc nhiều bộ xử lý. Song song là một cách triển khai đồng thời, nhưng đồng thời không đòi hỏi song song.
+**Parallelism** is executing multiple tasks at the exact same instant, typically across multiple CPU cores or multiple processors. Parallelism is one way to implement concurrency, but concurrency does not require parallelism.
 
-| Khía cạnh | Đồng thời (concurrency) | Song song (parallelism) |
+| Aspect | Concurrency | Parallelism |
 |---|---|---|
-| Ý nghĩa | Nhiều tác vụ cùng tiến triển | Nhiều tác vụ thực thi cùng lúc |
-| CPU | Có thể luân phiên trên một lõi | Thường dùng nhiều lõi |
-| Mục tiêu thường gặp | Tổ chức nhiều công việc, chờ I/O hiệu quả | Tăng thông lượng tính toán |
-| Thách thức | Điều phối, trạng thái dùng chung, thứ tự sự kiện | Tranh chấp tài nguyên, đồng bộ và chi phí phối hợp |
-| Ví dụ | Một luồng xử lý lần lượt các phản hồi mạng khi từng phản hồi sẵn sàng | Nhiều luồng tính toán các phần độc lập của một tập dữ liệu |
+| Meaning | Multiple tasks making progress together | Multiple tasks executing at the same instant |
+| CPU | Can interleave on a single core | Usually uses multiple cores |
+| Common goal | Organizing multiple activities, waiting on I/O efficiently | Increasing computational throughput |
+| Challenges | Coordination, shared state, event ordering | Resource contention, synchronization, coordination overhead |
+| Example | One thread handling network responses sequentially as each becomes ready | Multiple threads computing independent partitions of a dataset |
 
-Hãy hình dung một dịch vụ cần gọi ba API độc lập. Nếu gửi yêu cầu thứ hai sau khi yêu cầu thứ nhất trả lời, rồi mới gửi yêu cầu thứ ba, thời gian chờ bị cộng dồn. Nếu gửi cả ba trước và xử lý mỗi phản hồi khi nó đến, các yêu cầu tiến triển đồng thời. Điều đó không bắt buộc cần ba lõi CPU: phần lớn thời gian các tác vụ đang chờ mạng. Ngược lại, nếu cần mã hóa ba khối dữ liệu lớn, chia phép tính thành các phần độc lập và chạy trên nhiều lõi có thể tạo ra song song thực sự.
+Imagine a service that needs to call three independent APIs. If you send the second request only after the first replies, and then send the third, wait times add up. If you send all three upfront and handle each response as it arrives, the requests progress concurrently. That does not necessarily require three CPU cores: most of the time the tasks are waiting on the network. Conversely, if you need to encrypt three large blocks of data, splitting the computation into independent parts and running them across multiple cores can achieve true parallelism.
 
-## Luồng thực thi là gì?
+## What Is an Execution Thread?
 
-Luồng (thread) là đơn vị thực thi mà hệ điều hành hoặc runtime lập lịch. Một luồng có ngăn xếp lời gọi và luồng điều khiển riêng; nhiều luồng trong cùng tiến trình thường chia sẻ heap và các tài nguyên của tiến trình. Vì vậy, chúng có thể phối hợp qua đối tượng dùng chung, nhưng cũng có thể gây race condition nếu đọc và ghi trạng thái mà không có đồng bộ phù hợp.
+A thread is the unit of execution scheduled by the operating system or runtime. A thread has its own call stack and control flow; multiple threads within the same process usually share the heap and process resources. As a result, they can coordinate through shared objects, yet can also cause race conditions if reading and writing state without proper synchronization.
 
-Một **luồng** không đồng nghĩa với một **tác vụ**. Tác vụ là công việc logic, chẳng hạn lấy hồ sơ khách hàng hoặc tính tổng đơn hàng. Luồng là nơi công việc đó được thực thi. Một luồng có thể xử lý nhiều tác vụ nối tiếp; một tác vụ cũng có thể được tiếp tục trên luồng khác nếu mô hình thực thi cho phép. Trong các hệ thống reactive, scheduler thường quản lý một nhóm luồng và quyết định nơi các tín hiệu được xử lý.
+A **thread** is not synonymous with a **task**. A task is logical work, such as fetching a customer profile or computing an order total. A thread is where that work executes. One thread can handle multiple tasks sequentially; a task can also resume on another thread if the execution model permits. In reactive systems, schedulers usually manage a group of threads and decide where signals are processed.
 
-Các luồng nền tảng (platform threads) của Java thường gắn với tài nguyên hệ điều hành tương đối tốn kém. Vì thế, tạo một luồng mới cho mỗi sự kiện hoặc mỗi yêu cầu có thể gây áp lực lên bộ nhớ, bộ lập lịch và khả năng chuyển ngữ cảnh. Pool luồng tái sử dụng một số luồng hữu hạn để xử lý nhiều tác vụ. Với I/O có thời gian chờ dài, mô hình non-blocking cho phép một luồng phục vụ nhiều luồng công việc đang chờ mà không bị giữ lại trong lời gọi blocking.
+Java platform threads are typically tied to relatively expensive operating system resources. Consequently, creating a new thread for every event or every request can put pressure on memory, the OS scheduler, and context switching. Thread pools reuse a finite number of threads to handle many tasks. For long-waiting I/O, a non-blocking model allows a single thread to serve many waiting work streams without being held inside a blocking call.
 
-Java cũng có virtual threads từ Java 21, là luồng nhẹ do JVM quản lý. Chúng giúp viết mã theo phong cách blocking dễ mở rộng hơn cho nhiều tác vụ I/O đồng thời. Virtual thread không làm một phép tính đơn luồng tự nhiên chạy song song; khả năng song song vẫn phụ thuộc số lõi và cách phân chia công việc. Chúng cũng không thay thế việc quản lý giới hạn kết nối, giới hạn dịch vụ ngoài hay các tài nguyên có dung lượng hữu hạn.
+Java also provides virtual threads starting in Java 21, which are lightweight threads managed by the JVM. They make imperative blocking code easier to scale for many concurrent I/O tasks. Virtual threads do not automatically make a single-threaded computation run in parallel; parallelism still depends on core count and how work is partitioned. Nor do they replace managing connection limits, external service limits, or finite-capacity resources.
 
-## Đồng thời trong pipeline reactive
+## Concurrency in a Reactive Pipeline
 
-Trong Reactive Streams, Publisher phát tín hiệu đến Subscriber theo hợp đồng; Mono và Flux của Project Reactor cung cấp các kiểu Publisher quen thuộc. Việc khai báo một chuỗi toán tử không có nghĩa mỗi toán tử sẽ tự tạo một luồng riêng. Nếu không có ranh giới chuyển scheduler, các bước thường tiếp tục trên luồng đang phát tín hiệu. Luồng đó có thể là luồng gọi `subscribe`, luồng phát dữ liệu của nguồn, hoặc luồng do toán tử upstream sử dụng.
+In Reactive Streams, a Publisher emits signals to a Subscriber according to the contract; Project Reactor's Mono and Flux provide familiar Publisher types. Declaring a chain of operators does not mean each operator creates its own thread. Without a scheduler-switching boundary, steps normally continue on whichever thread emitted the signal. That thread might be the thread that called `subscribe`, the source's emission thread, or a thread used by an upstream operator.
 
-Điều này có hai hệ quả thực tế:
+This has two practical consequences:
 
-- Một thao tác blocking trong pipeline có thể chiếm giữ luồng đang phát tín hiệu. Nếu đó là luồng sự kiện dùng chung, các tác vụ khác cũng có thể bị chậm.
-- Thêm luồng và chuyển scheduler có chi phí. Chỉ nên chuyển khi có lý do rõ ràng, chẳng hạn cô lập I/O blocking hoặc thực hiện phép tính độc lập có thể hưởng lợi từ nhiều lõi.
+- A blocking operation in a pipeline can tie up the thread emitting signals. If that is a shared event thread, other tasks can also slow down.
+- Adding threads and switching schedulers has overhead. Only switch when there is a clear reason, such as isolating blocking I/O or performing independent computations that can benefit from multiple cores.
 
-### Ví dụ: một chuỗi chạy đồng bộ trên luồng gọi
+### Example: A Chain Running Synchronously on the Calling Thread
 
 ```java
 import reactor.core.publisher.Flux;
@@ -58,11 +58,11 @@ public class ConcurrencyExample {
 }
 ```
 
-Với nguồn `Flux.range` đồng bộ và không có toán tử đổi scheduler, các phép `map` và consumer thường chạy trên luồng gọi `subscribe`. Tên luồng cụ thể phụ thuộc cách chạy chương trình, nhưng các bước của ví dụ không tự chuyển sang pool khác chỉ vì chúng nằm trong Flux.
+With a synchronous `Flux.range` source and no scheduler-switching operator, the `map` operations and consumer usually run on the thread that calls `subscribe`. Exact thread names depend on how the program is launched, but the steps in the example do not automatically hop to another pool just because they are inside a Flux.
 
-### Ví dụ: cô lập thao tác blocking
+### Example: Isolating a Blocking Operation
 
-Khi phải gọi một API blocking hoặc thư viện cũ không hỗ trợ reactive, có thể chuyển phần công việc đó sang `boundedElastic`:
+When you must call a blocking API or a legacy library that does not support reactive execution, you can shift that work onto `boundedElastic`:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -77,11 +77,11 @@ profile.subscribe(
 );
 ```
 
-`fromCallable` trì hoãn lời gọi cho đến khi có subscription. `subscribeOn` chỉ định scheduler dùng để bắt đầu thực thi phần nguồn của chuỗi; ở đây lời gọi blocking được chạy trên scheduler có giới hạn dành cho công việc có thể chặn. Cách này giúp tránh giữ luồng sự kiện nhạy cảm, nhưng không biến API blocking thành non-blocking. Cần đặt timeout, giới hạn concurrency và xử lý lỗi theo đặc tính của dịch vụ được gọi.
+`fromCallable` defers the call until subscription occurs. `subscribeOn` specifies the scheduler used to initiate execution of the source portion of the chain; here the blocking call runs on a bounded scheduler meant for work that may block. This prevents tying up sensitive event threads, though it does not turn a blocking API into non-blocking. You still need timeouts, concurrency limits, and error handling tailored to the downstream service.
 
-### Ví dụ: xử lý các phần tử trên scheduler song song
+### Example: Processing Elements on a Parallel Scheduler
 
-Với phép tính CPU-bound độc lập, `parallel` kết hợp `runOn` có thể phân phối các rail trên scheduler song song:
+For independent CPU-bound computations, `parallel` combined with `runOn` can distribute rails onto a parallel scheduler:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -95,18 +95,18 @@ Flux.range(1, 8)
     .subscribe(System.out::println);
 ```
 
-`parallel()` chia luồng thành các rail; `runOn` chỉ định scheduler thực thi các rail; `sequential()` hợp nhất kết quả trở lại thành Flux. Thứ tự phát kết quả sau khi hợp nhất không nên được giả định là thứ tự đầu vào. Nếu từng phép tính phụ thuộc kết quả trước đó hoặc cập nhật trạng thái dùng chung, việc chia rail có thể làm thay đổi hành vi hoặc tạo lỗi đồng bộ. Chỉ dùng cách này khi công việc đủ độc lập và chi phí chia/hợp luồng nhỏ hơn lợi ích thu được.
+`parallel()` splits the stream into rails; `runOn` specifies the scheduler executing the rails; `sequential()` merges the results back into a Flux. Emission order after merging should not be assumed to match input order. If each calculation depends on a prior result or mutates shared state, splitting rails can alter behavior or introduce synchronization bugs. Only use this approach when the work is sufficiently independent and the splitting/merging overhead is smaller than the gain.
 
-## `subscribeOn` và `publishOn` điều khiển luồng ở những điểm khác nhau
+## `subscribeOn` and `publishOn` Control Threads at Different Points
 
-Hai toán tử thường gặp trong Reactor là `subscribeOn` và `publishOn`:
+Two common operators in Reactor are `subscribeOn` and `publishOn`:
 
-| Toán tử | Tác động chính | Cách hiểu khi đọc pipeline |
+| Operator | Primary Effect | How to Read It in a Pipeline |
 |---|---|---|
-| `subscribeOn(scheduler)` | Điều khiển scheduler dùng cho quá trình subscription và việc bắt đầu phát từ nguồn | Đặt gần nguồn để chỉ rõ nguồn nên bắt đầu chạy ở đâu |
-| `publishOn(scheduler)` | Chuyển việc xử lý các tín hiệu downstream kể từ vị trí toán tử | Tạo ranh giới chuyển luồng cho các bước phía sau |
+| `subscribeOn(scheduler)` | Controls the scheduler used for subscription and starting source emission | Place near the source to state clearly where the source should start running |
+| `publishOn(scheduler)` | Shifts processing of downstream signals starting from the operator's position | Creates a thread-switching boundary for subsequent steps |
 
-Ví dụ sau minh họa ranh giới đó:
+The following example illustrates that boundary:
 
 ```java
 Mono.just("order-17")
@@ -117,47 +117,47 @@ Mono.just("order-17")
     .subscribe();
 ```
 
-Các bước trước `publishOn` xử lý tín hiệu trên luồng phát upstream; các bước sau nó được lên lịch trên scheduler đã chọn. `publishOn` không buộc mỗi phần tử có một luồng riêng, cũng không đảm bảo một phần tử luôn dùng một luồng mới. Scheduler thường tái sử dụng luồng trong pool.
+Steps before `publishOn` handle signals on the upstream emission thread; steps after it are scheduled on the chosen scheduler. `publishOn` does not force each element onto its own thread, nor does it guarantee an element always gets a brand-new thread. Schedulers typically reuse threads from a pool.
 
-Nếu đặt `subscribeOn` ở nhiều vị trí, cần nhớ rằng nó tác động đến subscription của nguồn và không tạo ra một ranh giới downstream giống `publishOn`. Trong đa số pipeline, một `subscribeOn` gần nguồn đủ diễn đạt ý định. Có thể kết hợp hai toán tử khi cần điều khiển nơi nguồn bắt đầu và nơi phần downstream tiếp tục, nhưng mỗi ranh giới cần có lý do cụ thể.
+If you place `subscribeOn` in multiple positions, remember that it affects subscription to the source and does not create a downstream boundary like `publishOn`. In most pipelines, a single `subscribeOn` near the source suffices to express intent. Both operators can be combined when you need to control where the source starts and where downstream processing continues, provided each boundary has a specific reason.
 
-## Chọn mô hình thực thi theo loại công việc
+## Choosing an Execution Model by Workload Type
 
-| Loại công việc | Đặc điểm | Hướng lựa chọn |
+| Workload Type | Characteristics | Selection Direction |
 |---|---|---|
-| I/O non-blocking | Chờ socket hoặc sự kiện mà không giữ luồng trong lúc chờ | Giữ mô hình event-driven; tránh chuyển scheduler không cần thiết |
-| I/O blocking | Lời gọi giữ luồng cho đến khi hoàn tất | Cô lập bằng `boundedElastic` hoặc cân nhắc virtual threads ở kiến trúc phù hợp |
-| CPU-bound | Tiêu thụ CPU liên tục, có thể chia thành phần độc lập | Cân nhắc `Schedulers.parallel()` hoặc executor giới hạn theo năng lực CPU |
-| Tuần tự theo khóa hoặc trạng thái | Các thao tác phải theo thứ tự hoặc cùng cập nhật một trạng thái | Giữ tuần tự tại ranh giới cần thiết; thiết kế đồng bộ rõ ràng nếu chia sẻ trạng thái |
+| Non-blocking I/O | Waits on sockets or events without holding a thread while waiting | Keep an event-driven model; avoid unnecessary scheduler switches |
+| Blocking I/O | Call holds the thread until completion | Isolate with `boundedElastic` or consider virtual threads in a suitable architecture |
+| CPU-bound | Continuously consumes CPU, can be split into independent chunks | Consider `Schedulers.parallel()` or an executor bounded by CPU capacity |
+| Sequential by lock or state | Operations must stay ordered or update shared state together | Preserve sequentiality at needed boundaries; design explicit synchronization if sharing state |
 
-Đừng chọn scheduler chỉ dựa trên tên. Cần xem tác vụ có blocking không, có tiêu thụ CPU không, có cần giữ thứ tự không và tài nguyên downstream có giới hạn nào. Ví dụ, chuyển hàng nghìn lời gọi blocking sang một pool không giới hạn có thể làm cạn kết nối cơ sở dữ liệu dù số luồng tăng lên. Scheduler chỉ điều phối thực thi; nó không tự cung cấp backpressure ở mọi ranh giới và không thay thế giới hạn concurrency của ứng dụng.
+Do not pick a scheduler solely by name. Check whether the task is blocking, CPU-intensive, order-sensitive, and what limits downstream resources impose. For instance, offloading thousands of blocking calls onto an unbounded pool can exhaust database connections even as thread count grows. A scheduler only coordinates execution; it does not automatically provide backpressure at every boundary and does not replace application concurrency limits.
 
-## Các lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-**Đồng nhất bất đồng bộ với song song.** Một API trả về `Mono` hoặc `Flux` không có nghĩa công việc được chạy trên nhiều luồng. Hãy xác định nguồn phát tín hiệu và các ranh giới scheduler trước khi kết luận về luồng thực thi.
+**Equating asynchronous with parallel.** An API returning `Mono` or `Flux` does not mean work runs across multiple threads. Identify the signal-emitting source and scheduler boundaries before drawing conclusions about execution threads.
 
-**Chặn luồng event loop.** Gọi `block()`, `Thread.sleep()` hoặc thư viện blocking trong một callback chạy trên luồng sự kiện có thể làm đình trệ nhiều yêu cầu. Hãy ưu tiên API non-blocking; nếu phải dùng thư viện blocking, cô lập đúng đoạn gọi và giới hạn số tác vụ đang chạy.
+**Blocking the event-loop thread.** Calling `block()`, `Thread.sleep()`, or a blocking library inside a callback running on an event thread can stall many requests. Prefer non-blocking APIs; if you must use a blocking library, isolate the exact call site and bound in-flight tasks.
 
-**Tạo quá nhiều luồng hoặc pool.** Mỗi pool có chi phí và giới hạn riêng. Tạo scheduler mới cho từng request khiến việc quản lý vòng đời khó khăn và tiêu tốn tài nguyên. Dùng scheduler dùng chung phù hợp, và quản lý việc dispose nếu ứng dụng tự tạo scheduler.
+**Creating too many threads or pools.** Every pool carries overhead and its own limits. Creating a new scheduler per request makes lifecycle management difficult and wastes resources. Use appropriate shared schedulers, and manage disposal if the application creates custom schedulers.
 
-**Giả định thứ tự khi xử lý song song.** Các phần tử có thể hoàn tất theo thứ tự khác đầu vào. Nếu yêu cầu nghiệp vụ cần thứ tự, chọn toán tử và chiến lược xử lý bảo toàn thứ tự hoặc thiết kế bước sắp xếp/hợp nhất có chủ đích.
+**Assuming order under parallel processing.** Elements may finish in a different order than the input. If business rules require ordering, choose order-preserving operators and strategies or design an explicit sorting/merging step.
 
-**Chia sẻ trạng thái có thể thay đổi.** Nhiều rail hoặc nhiều luồng cùng ghi một `ArrayList`, bộ đếm hay đối tượng mutable có thể gây race condition. Ưu tiên phép biến đổi bất biến, gom kết quả theo pipeline, hoặc dùng cơ chế đồng bộ phù hợp khi thực sự cần chia sẻ.
+**Sharing mutable state.** Multiple rails or threads writing to the same `ArrayList`, counter, or mutable object can cause race conditions. Prefer immutable transformations, collect results within the pipeline, or use proper synchronization primitives when sharing is genuinely necessary.
 
-**Tăng concurrency mà không giới hạn tải.** Nhiều tác vụ đồng thời có thể làm quá tải dịch vụ bên ngoài. Dùng giới hạn concurrency, timeout, retry có kiểm soát và backpressure ở các ranh giới hỗ trợ Reactive Streams.
+**Increasing concurrency without load limits.** Many concurrent tasks can overload external services. Use concurrency limits, timeouts, controlled retries, and backpressure at boundaries supporting Reactive Streams.
 
-## Cách quan sát và kiểm chứng
+## How to Observe and Verify
 
-Khi điều tra một pipeline, hãy ghi lại tên luồng tại các điểm quan trọng bằng `Thread.currentThread().getName()` hoặc `doOnNext` kết hợp logging. Đặt log trước và sau `publishOn`, trong nguồn, và trong callback subscription để nhận ra ranh giới chuyển luồng. Với bài toán hiệu năng, đo thời gian chờ, CPU, số tác vụ đang hoạt động, độ dài hàng đợi và độ trễ đầu cuối; chỉ nhìn số luồng không đủ để kết luận hệ thống đang hoạt động tốt.
+When investigating a pipeline, log thread names at key points using `Thread.currentThread().getName()` or `doOnNext` with logging. Place logs before and after `publishOn`, inside the source, and inside subscription callbacks to spot thread-switching boundaries. For performance problems, measure wait times, CPU usage, active task counts, queue depths, and end-to-end latency; looking only at thread count is insufficient to conclude a system is healthy.
 
-Một cách kiểm chứng thiết kế hữu ích là bắt đầu từ câu hỏi nghiệp vụ: tác vụ có thể chạy độc lập không, có cần giữ thứ tự không, có blocking không, và tài nguyên bị giới hạn là gì? Sau đó chọn scheduler hoặc giữ nguyên luồng hiện tại, rồi đo hành vi dưới tải đại diện. Kết quả đo mới cho biết việc chuyển scheduler có cải thiện thông lượng hay chỉ tăng chi phí chuyển ngữ cảnh.
+A practical way to verify a design is to start from business questions: can tasks run independently, must order be preserved, is anything blocking, and which resources are bounded? Then pick a scheduler or stay on the current thread, and measure behavior under representative load. Measured results tell you whether switching schedulers improved throughput or merely added context-switching overhead.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Một ứng dụng gửi đồng thời 100 yêu cầu HTTP non-blocking trên một event loop. Đây có phải là song song không? Giải thích dựa trên số luồng và thời gian chờ.
-2. Một phép tính ảnh độc lập được chia thành bốn phần và chạy trên bốn lõi. Đặc điểm nào khiến đây là song song?
-3. Vì sao lời gọi JDBC blocking cần được cô lập khỏi luồng sự kiện trong một pipeline reactive?
-4. Trong pipeline có `publishOn`, những toán tử downstream chịu ảnh hưởng như thế nào? `subscribeOn` giải quyết điểm nào khác?
-5. Khi dùng `parallel()` và `runOn`, vì sao không nên giả định kết quả sẽ phát theo đúng thứ tự đầu vào?
+1. An application sends 100 concurrent non-blocking HTTP requests on a single event loop. Is this parallelism? Explain based on thread count and wait time.
+2. An independent image calculation is split into four parts and executed across four cores. What characteristic makes this parallelism?
+3. Why should a blocking JDBC call be isolated from the event thread in a reactive pipeline?
+4. In a pipeline with `publishOn`, how are downstream operators affected? What does `subscribeOn` solve differently?
+5. When using `parallel()` and `runOn`, why should you not assume results will be emitted in the exact input order?
 
-Nếu phân biệt được tác vụ logic với luồng thực thi, đồng thời nhận diện được nơi pipeline chuyển scheduler, bạn có thể chọn mô hình phù hợp cho I/O và tính toán CPU, tránh chặn luồng xử lý sự kiện và kiểm soát tải tốt hơn.
+Once you distinguish logical tasks from execution threads and recognize where a pipeline switches schedulers, you can choose the right model for I/O and CPU computation, avoid blocking event-processing threads, and keep load under better control.

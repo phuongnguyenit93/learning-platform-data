@@ -1,23 +1,23 @@
-# Chạy target mặc định, target cụ thể và nhiều target trong Apache Ant
+# Running the default target, a specific target, and multiple targets in Apache Ant
 
-Apache Ant điều khiển build thông qua các target được khai báo trong build file. Khi gọi lệnh ant, bạn có thể để Ant chọn target mặc định, chỉ định một target cụ thể hoặc yêu cầu nhiều target trong cùng một lần chạy. Target cũng có thể phụ thuộc vào target khác, nên cần hiểu cả thứ tự trên dòng lệnh lẫn đồ thị dependency để dự đoán chính xác những công việc sẽ được thực hiện.
+Apache Ant drives a build through targets declared in a build file. When invoking the `ant` command, you can let Ant choose the default target, specify a single target, or request multiple targets in the same run. Targets can also depend on other targets, so you need to understand both command-line order and the dependency graph to accurately predict which tasks will execute.
 
-## 1. Cú pháp chung của lệnh Ant
+## 1. General syntax of the Ant command
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~bash
 ant [options] [target [target2 [target3] ...]]
 ~~~
 
-Trong đó:
+Where:
 
-- **ant** là chương trình khởi chạy Apache Ant.
-- **options** là các tùy chọn điều khiển build file, property, mức log hoặc cách xử lý lỗi.
-- **target** là tên target được khai báo trong build file.
-- Bạn có thể ghi nhiều tên target sau các tùy chọn; Ant xử lý chúng theo thứ tự được chỉ định.
+- **ant** is the Apache Ant launcher.
+- **options** are options controlling the build file, properties, log level, or error handling.
+- **target** is a target name declared in the build file.
+- You can specify multiple target names after the options; Ant processes them in the order specified.
 
-Ví dụ:
+Examples:
 
 ~~~bash
 ant
@@ -26,33 +26,33 @@ ant clean compile
 ant clean compile test package
 ~~~
 
-| Lệnh | Ý nghĩa |
+| Command | Meaning |
 |---|---|
-| `ant` | Chạy target mặc định của project. |
-| `ant compile` | Chạy target `compile` và các dependency của nó. |
-| `ant clean compile` | Chạy `clean`, sau đó chạy `compile` cùng dependency cần thiết. |
-| `ant clean compile test package` | Yêu cầu chạy lần lượt các target theo thứ tự ghi trên dòng lệnh, đồng thời xử lý dependency của từng target. |
+| `ant` | Runs the project's default target. |
+| `ant compile` | Runs the `compile` target and its dependencies. |
+| `ant clean compile` | Runs `clean`, then runs `compile` along with its required dependencies. |
+| `ant clean compile test package` | Requests running each target sequentially in the order written on the command line, while resolving each target's dependencies. |
 
-Ant cần tìm được build file để đọc các target. Theo mặc định, Ant tìm `build.xml` trong thư mục làm việc hiện tại. Nếu file có tên khác hoặc nằm ở vị trí khác, dùng tùy chọn `-f` để chỉ rõ file.
+Ant needs to find a build file to read the targets. By default, Ant looks for `build.xml` in the current working directory. If the file has a different name or is in another location, use the `-f` option to specify the file explicitly.
 
 ~~~bash
 ant -f build.xml compile
 ant -f build/release.xml package
 ~~~
 
-Trên Windows hoặc khi đường dẫn có khoảng trắng, đặt đường dẫn trong dấu nháy kép:
+On Windows or when a path contains spaces, enclose the path in double quotes:
 
 ~~~powershell
 ant -f "build scripts/release.xml" package
 ~~~
 
-`-f` là dạng viết ngắn; `-file` và `-buildfile` cũng có thể dùng để chỉ định build file.
+`-f` is the short form; `-file` and `-buildfile` can also be used to specify the build file.
 
-## 2. Chạy target mặc định
+## 2. Running the default target
 
-### 2.1. Khai báo target mặc định trong project
+### 2.1. Declaring the default target in a project
 
-Target mặc định được chỉ định bằng thuộc tính `default` của phần tử `<project>`:
+The default target is specified using the `default` attribute of the `<project>` element:
 
 ~~~xml
 <project name="sample-app" default="package" basedir=".">
@@ -72,72 +72,72 @@ Target mặc định được chỉ định bằng thuộc tính `default` của
 </project>
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Project có tên `sample-app`.
-- Target mặc định là `package`.
-- `package` phụ thuộc vào `compile`.
-- `compile` phụ thuộc vào `init`.
+- The project is named `sample-app`.
+- The default target is `package`.
+- `package` depends on `compile`.
+- `compile` depends on `init`.
 
-Khi chạy:
+When running:
 
 ~~~bash
 ant
 ~~~
 
-Ant chọn `package` làm target được yêu cầu. Trước khi thực hiện phần thân của `package`, Ant thực hiện các dependency theo thứ tự. Luồng công việc là:
+Ant selects `package` as the requested target. Before executing the body of `package`, Ant executes its dependencies in order. The workflow is:
 
 ~~~text
 init → compile → package
 ~~~
 
-Gọi target mặc định không có nghĩa là Ant chạy tất cả target trong file. Ant chỉ chạy target mặc định cùng các target cần thiết theo dependency của nó.
+Invoking the default target does not mean Ant runs every target in the file. Ant only runs the default target along with the targets required by its dependencies.
 
-### 2.2. Target mặc định là tên target, không phải một lệnh đặc biệt
+### 2.2. The default target is a target name, not a special command
 
-Trong khai báo:
+In the declaration:
 
 ~~~xml
 <project name="sample-app" default="package">
 ~~~
 
-`package` vẫn là một target bình thường được đặt tên trong build file. Thuộc tính `default` chỉ cho Ant biết cần chọn target nào khi người dùng không ghi tên target trên dòng lệnh.
+`package` is still a regular named target in the build file. The `default` attribute simply tells Ant which target to choose when the user does not specify a target name on the command line.
 
-Hai lệnh sau thường tạo ra cùng chuỗi thực thi:
+The following two commands normally produce the same execution sequence:
 
 ~~~bash
 ant
 ant package
 ~~~
 
-Điều kiện là build file đang dùng có `default="package"` và không có tùy chọn hoặc cấu hình khác làm thay đổi việc chọn build file.
+The condition is that the active build file has `default="package"` and no other options or configuration alter build file selection.
 
-Nếu gọi một target khác:
+If you invoke another target:
 
 ~~~bash
 ant compile
 ~~~
 
-Ant chạy `compile` cùng dependency của nó. Target mặc định `package` không được tự động chạy sau đó.
+Ant runs `compile` along with its dependencies. The default target `package` does not run automatically afterward.
 
-### 2.3. Khi nào nên dùng target mặc định?
+### 2.3. When should you use a default target?
 
-Target mặc định nên đại diện cho thao tác tổng thể mà người dùng thường muốn thực hiện, ví dụ:
+The default target should represent the overall operation users most commonly want to perform, for example:
 
-- `package`: tạo artifact có thể phân phối.
-- `build`: thực hiện các bước build chính.
-- `test`: chạy bộ kiểm thử mặc định.
-- `verify`: chạy chuỗi kiểm tra trước khi phát hành.
+- `package`: creates a distributable artifact.
+- `build`: performs the main build steps.
+- `test`: runs the default test suite.
+- `verify`: runs the pre-release verification sequence.
 
-Tên target mặc định phụ thuộc vào quy ước của project. Ant không bắt buộc target mặc định phải tên `default`, `build` hay `package`.
+The default target name depends on project conventions. Ant does not require the default target to be named `default`, `build`, or `package`.
 
-Nếu muốn hỗ trợ lệnh `ant` không có đối số, project cần khai báo `default` trỏ đến một target tồn tại. Trong project có nhiều thao tác khác nhau, hãy chọn một target mặc định có hành vi dễ dự đoán.
+If you want to support running `ant` with no arguments, the project must declare `default` pointing to an existing target. In a project with many different operations, choose a default target with predictable behavior.
 
-## 3. Chạy một target cụ thể
+## 3. Running a specific target
 
-Bạn có thể chạy trực tiếp bất kỳ target nào được khai báo trong build file bằng cách ghi tên target sau lệnh Ant.
+You can run any target declared in the build file directly by writing the target name after the Ant command.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="sample-app" default="package">
@@ -161,7 +161,7 @@ Ví dụ:
 </project>
 ~~~
 
-Một số cách gọi:
+Some ways to invoke it:
 
 ~~~bash
 ant clean
@@ -170,31 +170,31 @@ ant compile
 ant package
 ~~~
 
-Mỗi lệnh yêu cầu Ant thực hiện target tương ứng. Nếu target có thuộc tính `depends`, Ant thực hiện các dependency trước target đó.
+Each command asks Ant to execute the corresponding target. If the target has a `depends` attribute, Ant executes the dependencies before that target.
 
-Với `compile depends="init"`:
+With `compile depends="init"`:
 
 ~~~bash
 ant compile
 ~~~
 
-Ant chạy `init` rồi mới chạy `compile`.
+Ant runs `init` and then runs `compile`.
 
-Với `package depends="compile"` và `compile depends="init"`:
+With `package depends="compile"` and `compile depends="init"`:
 
 ~~~bash
 ant package
 ~~~
 
-Ant chạy `init`, `compile`, rồi `package`.
+Ant runs `init`, `compile`, and then `package`.
 
-Bạn có thể gọi một target dependency trực tiếp dù nó không phải target mặc định. Điều này hữu ích khi chỉ muốn thực hiện một giai đoạn, chẳng hạn chuẩn bị thư mục hoặc biên dịch mà chưa cần đóng gói.
+You can invoke a dependency target directly even if it is not the default target. This is useful when you only want to perform one stage, such as preparing directories or compiling without packaging yet.
 
-### 3.1. Gọi target không đồng nghĩa chạy các target đứng trước nó trong file
+### 3.1. Invoking a target does not run targets written above it in the file
 
-Ant không tự chạy target chỉ vì target đó được viết phía trên target được gọi.
+Ant does not automatically run a target simply because it is written above the invoked target.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="sample-app" default="package">
@@ -214,15 +214,15 @@ Ví dụ:
 </project>
 ~~~
 
-Lệnh:
+The command:
 
 ~~~bash
 ant package
 ~~~
 
-chỉ chạy `package`, bởi target này không khai báo dependency. `clean` và `compile` không tự động chạy chỉ vì chúng xuất hiện trước `package` trong XML.
+runs only `package`, because that target declares no dependencies. `clean` and `compile` do not run automatically just because they appear before `package` in the XML.
 
-Nếu muốn `package` cần `compile`, phải mô tả rõ:
+If `package` needs `compile`, you must state it explicitly:
 
 ~~~xml
 <target name="package" depends="compile">
@@ -230,19 +230,19 @@ Nếu muốn `package` cần `compile`, phải mô tả rõ:
 </target>
 ~~~
 
-Cấu trúc dependency mới là căn cứ để Ant quyết định các target phải chạy trước.
+The dependency structure is what Ant uses to determine which targets must run beforehand.
 
-## 4. Chạy nhiều target trong một lần gọi
+## 4. Running multiple targets in one invocation
 
-Ant cho phép ghi nhiều target trên cùng dòng lệnh:
+Ant lets you list multiple targets on the same command line:
 
 ~~~bash
 ant clean compile test package
 ~~~
 
-Các target được yêu cầu theo thứ tự từ trái sang phải. Với mỗi target, Ant xử lý dependency trước khi thực hiện phần thân của target đó.
+Targets are requested in left-to-right order. For each target, Ant resolves its dependencies before executing that target's body.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="sample-app" default="package">
@@ -274,13 +274,13 @@ Ví dụ:
 </project>
 ~~~
 
-Lệnh:
+The command:
 
 ~~~bash
 ant clean package test docs
 ~~~
 
-được xử lý theo trình tự:
+is processed in the sequence:
 
 ~~~text
 clean
@@ -296,18 +296,18 @@ test
 docs
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Ant chạy `clean` trước vì đây là target đầu tiên trên dòng lệnh.
-2. Ant chuyển đến `package`. Target này cần `compile`; `compile` cần `init`, nên Ant chạy `init` rồi `compile`, sau đó mới chạy `package`.
-3. Ant chuyển đến `test`. `test` cũng phụ thuộc `compile`, nhưng `compile` đã chạy trong cùng lần gọi Ant nên Ant không thực hiện lại target đó. Ant chạy phần thân của `test`.
-4. Ant chạy `docs` sau cùng vì đây là target tiếp theo được yêu cầu và không có dependency trong ví dụ.
+1. Ant runs `clean` first because it is the first target on the command line.
+2. Ant moves to `package`. This target requires `compile`; `compile` requires `init`, so Ant runs `init` then `compile`, and afterward runs `package`.
+3. Ant moves to `test`. `test` also depends on `compile`, but `compile` already ran in the same Ant invocation, so Ant does not re-execute that target. Ant runs the body of `test`.
+4. Ant runs `docs` last because it is the next requested target and has no dependencies in the example.
 
-Thứ tự khai báo target trên dòng lệnh có ý nghĩa. Ant không tự sắp xếp các target độc lập theo tên hoặc theo vị trí của chúng trong build file.
+The order of targets on the command line matters. Ant does not automatically sort independent targets by name or by their position in the build file.
 
-### 4.1. Một dependency được dùng chung chỉ chạy một lần
+### 4.1. A shared dependency runs only once
 
-Giả sử hai target cùng phụ thuộc `compile`:
+Suppose two targets both depend on `compile`:
 
 ~~~xml
 <target name="compile">
@@ -323,21 +323,21 @@ Giả sử hai target cùng phụ thuộc `compile`:
 </target>
 ~~~
 
-Khi gọi:
+When invoking:
 
 ~~~bash
 ant test package
 ~~~
 
-Ant thực hiện `compile`, rồi `test`, rồi `package`. Target `compile` chỉ chạy một lần trong lần gọi build đó, dù nó được yêu cầu qua hai nhánh dependency.
+Ant executes `compile`, then `test`, then `package`. The `compile` target runs only once during that build invocation, even though it is required by two dependency branches.
 
-Tương tự, nếu một target vừa là dependency vừa được ghi trực tiếp trên dòng lệnh, Ant không thực hiện lại target đó trong cùng lần gọi.
+Similarly, if a target is both a dependency and also listed directly on the command line, Ant does not re-execute that target in the same invocation.
 
-Đây là hành vi quan trọng khi thiết kế chuỗi build có nhiều target cùng sử dụng bước chuẩn bị, biên dịch hoặc tạo resource.
+This is important behavior when designing build chains where multiple targets share a preparation, compilation, or resource-generation step.
 
-### 4.2. Thứ tự dependency bên trong target
+### 4.2. Dependency order inside a target
 
-Khi một target có nhiều dependency, thứ tự liệt kê trong `depends` quyết định thứ tự xử lý các dependency:
+When a target has multiple dependencies, the order listed in `depends` determines the order in which those dependencies are processed:
 
 ~~~xml
 <target name="package" depends="compile,copy-resources,prepare-metadata">
@@ -345,18 +345,18 @@ Khi một target có nhiều dependency, thứ tự liệt kê trong `depends` q
 </target>
 ~~~
 
-Ant xử lý `compile`, sau đó `copy-resources`, rồi `prepare-metadata`, trước khi chạy các task trong `package` (đồng thời vẫn tuân theo dependency riêng của từng target).
+Ant processes `compile`, then `copy-resources`, then `prepare-metadata`, before running the tasks inside `package` (while still honoring each target's own dependencies).
 
-Nên liệt kê dependency theo thứ tự mà quy trình thực sự cần. Nếu các bước không phụ thuộc lẫn nhau về dữ liệu, thứ tự vẫn xác định cách Ant đi qua đồ thị target, nhưng không nên dựa vào thứ tự tình cờ để thay thế một dependency bị thiếu.
+You should list dependencies in the order the workflow actually needs. Even if steps do not depend on each other for data, the order still determines how Ant traverses the target graph, though you should not rely on incidental ordering to substitute for a missing dependency.
 
-## 5. Thứ tự target trên dòng lệnh và dependency khác nhau thế nào?
+## 5. How do command-line target order and dependencies differ?
 
-Hai cơ chế này thường bị nhầm lẫn:
+These two mechanisms are often confused:
 
-- Danh sách target trên dòng lệnh cho biết những target gốc mà người dùng muốn chạy và thứ tự yêu cầu chúng.
-- Thuộc tính `depends` cho biết một target cần target nào hoàn thành trước khi bản thân nó chạy.
+- The target list on the command line specifies the root targets the user wants to run and the order in which they are requested.
+- The `depends` attribute specifies which targets a target needs completed before it runs itself.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="compile" depends="init">
@@ -368,47 +368,47 @@ Ví dụ:
 </target>
 ~~~
 
-Lệnh:
+The command:
 
 ~~~bash
 ant package clean
 ~~~
 
-yêu cầu `package` trước rồi mới đến `clean`. Vì `package` phụ thuộc `compile`, và `compile` phụ thuộc `init`, thứ tự là:
+requests `package` first and then `clean`. Because `package` depends on `compile`, and `compile` depends on `init`, the order is:
 
 ~~~text
 init → compile → package → clean
 ~~~
 
-Ngược lại:
+Conversely:
 
 ~~~bash
 ant clean package
 ~~~
 
-có thứ tự:
+has the order:
 
 ~~~text
 clean → init → compile → package
 ~~~
 
-Nếu `clean` xóa thư mục đầu ra, hai lệnh này có kết quả cuối cùng khác nhau: lệnh đầu tiên có thể xóa artifact vừa tạo; lệnh thứ hai dọn dẹp trước rồi mới tạo artifact.
+If `clean` deletes the output directory, these two commands produce different final outcomes: the first may delete the artifact just created; the second cleans first and then creates the artifact.
 
-Do đó, khi kết hợp target có tác động đối lập như `clean` và `package`, hãy đặt chúng theo thứ tự mong muốn một cách rõ ràng.
+Therefore, when combining targets with opposing effects like `clean` and `package`, place them in the intended order explicitly.
 
-## 6. Dùng property và tùy chọn cùng target
+## 6. Using properties and options with targets
 
-Ngoài tên target, lệnh Ant có thể nhận property từ dòng lệnh để thay đổi cấu hình của build.
+Besides target names, the Ant command can accept properties from the command line to alter build configuration.
 
-### 6.1. Truyền property bằng -D
+### 6.1. Passing properties with -D
 
-Cú pháp:
+Syntax:
 
 ~~~bash
 ant -Dproperty.name=value target
 ~~~
 
-Ví dụ build file:
+Example build file:
 
 ~~~xml
 <project name="sample-app" default="package">
@@ -424,61 +424,61 @@ Ví dụ build file:
 </project>
 ~~~
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 ant package
 ~~~
 
-Ant sử dụng các giá trị mặc định `local` và `1.0.0`.
+Ant uses the default values `local` and `1.0.0`.
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 ant -Denvironment=staging -Dapp.version=2.5.0 package
 ~~~
 
-Ant sử dụng giá trị được truyền từ dòng lệnh. Property đã được đặt trước sẽ không bị khai báo mặc định thông thường trong build file ghi đè, theo nguyên tắc first definition wins của Ant.
+Ant uses the values passed from the command line. A property that is already set will not be overwritten by ordinary default declarations in the build file, following Ant's first-definition-wins rule.
 
-Có thể kết hợp property với nhiều target:
+You can combine properties with multiple targets:
 
 ~~~bash
 ant -Denvironment=production clean package deploy
 ~~~
 
-Trong ví dụ này, Ant nhận property `environment` cho toàn bộ lần chạy build, rồi xử lý các target theo thứ tự đã yêu cầu và dependency tương ứng.
+In this example, Ant receives the `environment` property for the entire build run, then processes the targets in the requested order along with their corresponding dependencies.
 
-### 6.2. Chỉ định build file bằng -f
+### 6.2. Specifying a build file with -f
 
-Khi có nhiều build file hoặc bạn đang đứng ở thư mục khác với thư mục chứa build file, hãy dùng `-f`:
+When there are multiple build files or you are in a directory different from the one containing the build file, use `-f`:
 
 ~~~bash
 ant -f path/to/build.xml package
 ~~~
 
-Có thể kết hợp `-f`, `-D` và nhiều target:
+You can combine `-f`, `-D`, and multiple targets:
 
 ~~~bash
 ant -f build/release.xml -Denvironment=production clean package deploy
 ~~~
 
-Tùy chọn nên được đặt trước danh sách target để lệnh dễ đọc và dễ phân tích.
+Options should be placed before the target list so the command is easy to read and parse.
 
-### 6.3. Xem danh sách target bằng -projecthelp
+### 6.3. Viewing the target list with -projecthelp
 
-Khi chưa biết build file cung cấp những target nào, dùng:
+When you do not yet know which targets a build file provides, use:
 
 ~~~bash
 ant -projecthelp
 ~~~
 
-Hoặc dạng viết ngắn:
+Or the short form:
 
 ~~~bash
 ant -p
 ~~~
 
-Ant hiển thị thông tin trợ giúp và các target có mô tả. Để target xuất hiện với phần mô tả dễ hiểu, nên khai báo thuộc tính `description`:
+Ant displays help information and targets that have descriptions. For a target to appear with a clear description, declare the `description` attribute:
 
 ~~~xml
 <target name="compile" description="Compile application source">
@@ -486,13 +486,13 @@ Ant hiển thị thông tin trợ giúp và các target có mô tả. Để targ
 </target>
 ~~~
 
-`-projecthelp` giúp khám phá các thao tác mà build file công bố. Nó không chạy các target build thông thường.
+`-projecthelp` helps discover the operations a build file exposes. It does not execute regular build targets.
 
-## 7. Điều gì xảy ra khi một target thất bại?
+## 7. What happens when a target fails?
 
-Theo mặc định, Ant dừng lần chạy build khi gặp lỗi làm target thất bại. Những target phụ thuộc vào kết quả của target lỗi không thể tiếp tục như bình thường.
+By default, Ant stops the build run when an error causes a target to fail. Targets that depend on the result of the failed target cannot proceed normally.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="compile">
@@ -508,34 +508,34 @@ Ví dụ:
 </target>
 ~~~
 
-Lệnh:
+Command:
 
 ~~~bash
 ant test docs
 ~~~
 
-Nếu `compile` thất bại, target `test` không thể thực hiện vì dependency của nó không hoàn thành. Theo hành vi mặc định, Ant dừng lần chạy build khi lỗi xảy ra, nên `docs` cũng không được thực hiện trong lần chạy này.
+If `compile` fails, the `test` target cannot execute because its dependency did not complete. Under default behavior, Ant stops the build run when an error occurs, so `docs` is also not executed in this run.
 
-### 7.1. Tùy chọn -keep-going
+### 7.1. The -keep-going option
 
-Ant cung cấp `-keep-going` (hoặc `-k`) để tiếp tục thực hiện các target không phụ thuộc vào target đã thất bại:
+Ant provides `-keep-going` (or `-k`) to continue executing targets that do not depend on the failed target:
 
 ~~~bash
 ant -keep-going test docs
 ~~~
 
-Với tùy chọn này:
+With this option:
 
-- Ant vẫn báo lỗi của target thất bại.
-- Target phụ thuộc vào target lỗi sẽ không được thực hiện như thể dependency đã thành công.
-- Những target độc lập không phụ thuộc vào nhánh lỗi có thể tiếp tục chạy.
-- Kết quả cuối cùng vẫn phản ánh rằng build có lỗi.
+- Ant still reports the error of the failed target.
+- Targets depending on the failed target will not be executed as if the dependency had succeeded.
+- Independent targets not depending on the failing branch can continue to run.
+- The final result still reflects that the build had errors.
 
-`-keep-going` hữu ích khi một lần chạy có nhiều target độc lập và bạn muốn thu thập thêm kết quả. Nó không biến dependency thất bại thành thành công và không bảo đảm mọi target đều chạy được.
+`-keep-going` is useful when a run has multiple independent targets and you want to gather more results. It does not turn a failed dependency into a success and does not guarantee all targets can run.
 
-## 8. Ví dụ hoàn chỉnh về lựa chọn target
+## 8. Complete example of target selection
 
-File `build.xml` sau minh họa target mặc định, target cụ thể, dependency, nhiều target và property từ dòng lệnh:
+The following `build.xml` file illustrates default target, specific targets, dependencies, multiple targets, and command-line properties:
 
 ~~~xml
 <project name="sample-app" default="package" basedir=".">
@@ -587,95 +587,94 @@ File `build.xml` sau minh họa target mặc định, target cụ thể, depende
 </project>
 ~~~
 
-Các lệnh tiêu biểu:
+Typical commands:
 
-| Mục tiêu | Lệnh |
+| Goal | Command |
 |---|---|
-| Chạy target mặc định `package`. | `ant` |
-| Chạy riêng target `compile` và dependency. | `ant compile` |
-| Dọn đầu ra rồi đóng gói. | `ant clean package` |
-| Chạy test rồi đóng gói. | `ant test package` |
-| Đóng gói rồi triển khai. | `ant deploy` |
-| Chạy nhiều target độc lập theo thứ tự. | `ant docs clean` |
-| Đóng gói với môi trường staging. | `ant -Denvironment=staging package` |
-| Dọn, đóng gói và triển khai lên production. | `ant -Denvironment=production clean deploy` |
-| Xem danh sách target. | `ant -projecthelp` |
+| Run the default target `package`. | `ant` |
+| Run only the `compile` target and its dependencies. | `ant compile` |
+| Clean output then package. | `ant clean package` |
+| Run tests then package. | `ant test package` |
+| Package then deploy. | `ant deploy` |
+| Run multiple independent targets in order. | `ant docs clean` |
+| Package for the staging environment. | `ant -Denvironment=staging package` |
+| Clean, package, and deploy to production. | `ant -Denvironment=production clean deploy` |
+| View the target list. | `ant -projecthelp` |
 
-Trong ví dụ này, task `echo` được dùng để thể hiện luồng điều khiển. Trong build thực tế, bạn có thể thay bằng `javac`, `copy`, `jar`, task kiểm thử hoặc task triển khai tương ứng. Quan hệ target và cách gọi dòng lệnh vẫn giữ nguyên.
+In this example, the `echo` task is used to illustrate control flow. In a real build, you can replace it with `javac`, `copy`, `jar`, a testing task, or the corresponding deployment task. Target relationships and command-line invocation remain the same.
 
-### 8.1. Phân tích lệnh ant -Denvironment=production clean deploy
+### 8.1. Analyzing the command ant -Denvironment=production clean deploy
 
-Đây là một lệnh kết hợp nhiều cơ chế:
+This command combines multiple mechanisms:
 
-1. `-Denvironment=production` đặt property cho lần chạy build.
-2. `clean` là target đầu tiên được yêu cầu; nó xóa thư mục build.
-3. `deploy` là target tiếp theo. `deploy` phụ thuộc `package`.
-4. `package` phụ thuộc `compile`; `compile` phụ thuộc `init`.
-5. Ant thực hiện `init`, `compile`, `package`, rồi `deploy`.
-6. Các task sử dụng property `environment` sẽ nhận giá trị `production`.
+1. `-Denvironment=production` sets a property for the build run.
+2. `clean` is the first target requested; it deletes the build directory.
+3. `deploy` is the next target. `deploy` depends on `package`.
+4. `package` depends on `compile`; `compile` depends on `init`.
+5. Ant executes `init`, `compile`, `package`, and then `deploy`.
+6. Tasks using the `environment` property receive the value `production`.
 
-Chuỗi thực thi:
+Execution sequence:
 
 ~~~text
 clean → init → compile → package → deploy
 ~~~
 
-Target `test` không nằm trong dependency của `deploy`, nên lệnh này không tự chạy `test`. Nếu cần kiểm thử trước khi triển khai, hãy khai báo `deploy` phụ thuộc `test` hoặc ghi rõ target `test` trong lệnh gọi theo đúng quy trình của project.
+The `test` target is not in the dependency chain of `deploy`, so this command does not automatically run `test`. If testing is required before deployment, declare `deploy` to depend on `test` or explicitly include the `test` target in the command according to the project's workflow.
 
-## 9. Các nhầm lẫn thường gặp
+## 9. Common misconceptions
 
-### 9.1. Nghĩ rằng chạy ant sẽ chạy tất cả target
+### 9.1. Thinking that running ant runs every target
 
-Lệnh không có tên target chỉ chạy target được chỉ định trong thuộc tính `default` của project và các dependency cần thiết. Target độc lập khác không tự động chạy.
+A command with no target name only runs the target specified in the project's `default` attribute and its required dependencies. Other independent targets do not run automatically.
 
-### 9.2. Nghĩ rằng target mặc định luôn tên là default hoặc build
+### 9.2. Thinking that the default target is always named default or build
 
-`default` là tên thuộc tính trên phần tử project. Giá trị của nó là tên một target thực tế, ví dụ `package`, `build` hoặc `verify`.
+`default` is an attribute name on the `project` element. Its value is the name of an actual target, such as `package`, `build`, or `verify`.
 
-### 9.3. Nghĩ rằng target đứng trước trong XML sẽ chạy trước
+### 9.3. Thinking that targets appearing earlier in XML run first
 
-Vị trí khai báo trong XML không khiến target độc lập tự động được thực hiện. Ant dựa vào target được gọi và dependency của chúng.
+Declaration order in XML does not cause independent targets to execute automatically. Ant relies on the invoked targets and their dependencies.
 
-### 9.4. Nghĩ rằng nhiều target trên dòng lệnh có thể chạy theo thứ tự tùy ý
+### 9.4. Thinking that multiple targets on the command line can run in any order
 
-Ant xử lý các target gốc theo thứ tự được ghi trên dòng lệnh. Dependency của mỗi target được thực hiện trước target tương ứng. Vì vậy, thay đổi vị trí `clean`, `package` hoặc `deploy` có thể thay đổi kết quả cuối cùng.
+Ant processes root targets in the order written on the command line. Each target's dependencies execute before that target. Therefore, changing the position of `clean`, `package`, or `deploy` can change the final result.
 
-### 9.5. Nghĩ rằng dependency chung sẽ bị chạy lại
+### 9.5. Thinking that a shared dependency runs again
 
-Một target đã được thực hiện trong lần gọi Ant hiện tại sẽ không được thực hiện lần thứ hai chỉ vì target khác cũng phụ thuộc vào nó.
+A target that has already been executed in the current Ant invocation will not be executed a second time just because another target also depends on it.
 
-### 9.6. Nghĩ rằng -keep-going bỏ qua mọi lỗi
+### 9.6. Thinking that -keep-going ignores all errors
 
-`-keep-going` cho phép Ant tiếp tục các nhánh không phụ thuộc vào target thất bại. Target cần kết quả từ dependency lỗi vẫn không thể chạy đúng.
+`-keep-going` allows Ant to continue branches that do not depend on the failed target. Targets needing results from a failed dependency still cannot run properly.
 
-### 9.7. Nghĩ rằng -D là tên target
+### 9.7. Thinking that -D is a target name
 
-`-Dname=value` là tùy chọn đặt property. Tên target là đối số riêng sau các tùy chọn, ví dụ `ant -Denv=staging package`.
+`-Dname=value` is an option for setting a property. Target names are separate arguments after the options, for example `ant -Denv=staging package`.
 
-## 10. Cách chọn lệnh phù hợp
+## 10. How to choose the right command
 
-Khi quyết định chạy lệnh Ant, hãy xác định rõ kết quả cần đạt:
+When deciding which Ant command to run, clearly determine the desired outcome:
 
-1. Nếu muốn thực hiện quy trình mặc định của project, chạy `ant`.
-2. Nếu chỉ cần một giai đoạn, gọi trực tiếp target đó, ví dụ `ant compile`.
-3. Nếu cần dọn kết quả trước khi build, đặt `clean` trước target build, ví dụ `ant clean package`.
-4. Nếu cần nhiều bước độc lập, ghi các target theo đúng thứ tự mong muốn, ví dụ `ant compile test docs`.
-5. Nếu target đã mô tả đầy đủ dependency, chỉ cần gọi target cuối cùng, ví dụ `ant deploy`.
-6. Nếu cần cấu hình theo môi trường, truyền property bằng `-D`, ví dụ `ant -Denvironment=staging deploy`.
-7. Nếu chưa rõ target có sẵn, xem `ant -projecthelp`.
-8. Nếu cần tiếp tục các nhánh độc lập sau một lỗi, cân nhắc `ant -keep-going ...` và đọc kỹ kết quả lỗi.
+1. If you want to execute the project's default workflow, run `ant`.
+2. If you only need a single stage, invoke that target directly, e.g., `ant compile`.
+3. If you need to clean previous output before building, place `clean` before the build target, e.g., `ant clean package`.
+4. If you need multiple independent steps, list the targets in the exact order desired, e.g., `ant compile test docs`.
+5. If a target already declares all its dependencies, you only need to invoke the final target, e.g., `ant deploy`.
+6. If environment-specific configuration is needed, pass properties with `-D`, e.g., `ant -Denvironment=staging deploy`.
+7. If you are unsure which targets are available, check `ant -projecthelp`.
+8. If you need to continue independent branches after an error, consider `ant -keep-going ...` and read the error output carefully.
 
-Trước khi chạy một lệnh có `clean`, `delete` hoặc thao tác triển khai, hãy đọc phần thân target để hiểu tác động của nó. Thứ tự target là một phần của ý nghĩa lệnh, đặc biệt khi một target xóa đầu ra mà target khác vừa tạo.
+Before running a command containing `clean`, `delete`, or deployment operations, read the target body to understand its impact. Target order is part of the command's meaning, especially when one target deletes output that another target just created.
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-- **`ant`** không kèm target sẽ chọn target được khai báo trong thuộc tính `default` của project.
-- **`ant targetName`** chạy target cụ thể và các dependency cần thiết.
-- **`ant targetA targetB`** yêu cầu nhiều target theo thứ tự từ trái sang phải; dependency được thực hiện trước target tương ứng.
-- Một target chỉ được thực hiện một lần trong cùng một lần gọi Ant, kể cả khi nhiều target cùng phụ thuộc vào nó.
-- **`depends`** mô tả quan hệ giữa các target; danh sách target trên dòng lệnh mô tả các thao tác người dùng muốn gọi.
-- **`-f`** chọn build file; **`-D`** truyền property; **`-projecthelp`** liệt kê trợ giúp; **`-keep-going`** cho phép tiếp tục các nhánh độc lập sau lỗi.
-- Đặt `clean`, `package`, `deploy` theo đúng thứ tự mong muốn vì thứ tự gọi có thể làm thay đổi kết quả cuối cùng.
+- **`ant`** with no target selects the target declared in the project's `default` attribute.
+- **`ant targetName`** runs a specific target and its required dependencies.
+- **`ant targetA targetB`** requests multiple targets in left-to-right order; dependencies execute before their respective target.
+- A target executes only once within a single Ant invocation, even if multiple targets depend on it.
+- **`depends`** describes relationships between targets; the target list on the command line describes the operations the user wants to invoke.
+- **`-f`** selects a build file; **`-D`** passes a property; **`-projecthelp`** lists help; **`-keep-going`** allows continuing independent branches after an error.
+- Place `clean`, `package`, and `deploy` in the desired order because invocation order can alter the final result.
 
-Khi hiểu sự khác nhau giữa target mặc định, target được gọi trực tiếp, danh sách target trên dòng lệnh và dependency, bạn có thể điều khiển build Ant chính xác mà không cần gọi riêng từng bước đã được mô tả trong dependency của project.
-
+Once you understand the difference between the default target, directly invoked targets, the command-line target list, and dependencies, you can control Ant builds accurately without manually invoking every step already described in the project's dependencies.

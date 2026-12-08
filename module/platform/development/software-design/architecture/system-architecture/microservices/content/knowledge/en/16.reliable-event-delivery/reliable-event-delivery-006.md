@@ -1,79 +1,79 @@
-# Thời điểm xác nhận thông điệp so với thời điểm commit trong Microservices
+# Message Acknowledgment Timing vs. Commit Timing in Microservices
 
-## 1. Vấn đề cốt lõi: commit rồi mới ack, hay ack rồi mới commit?
+## 1. The Core Problem: Commit First Then Ack, or Ack First Then Commit?
 
-Trong kiến trúc microservices giao tiếp bằng message broker, một consumer thường thực hiện các bước:
+In a microservices architecture communicating via a message broker, a consumer typically follows these steps:
 
-1. Nhận thông điệp từ broker.
-2. Kiểm tra schema, identity và quy tắc nghiệp vụ.
-3. Đọc hoặc thay đổi dữ liệu trong database của mình.
-4. Commit giao dịch cục bộ.
-5. Thông báo với broker rằng thông điệp đã được xử lý: acknowledgment (ack), hoặc ghi nhận tiến độ consumer bằng committed offset.
+1. Receive a message from the broker.
+2. Validate schema, identity, and business rules.
+3. Read or modify data in its own database.
+4. Commit the local transaction.
+5. Notify the broker that the message has been processed: acknowledgment (ack), or record consumer progress via a committed offset.
 
-**Thứ tự bước 4 và 5 quyết định một lớp lỗi rất quan trọng:**
+**The ordering of steps 4 and 5 determines a crucial class of failures:**
 
-- Nếu **ack trước commit**, consumer có thể crash sau ack nhưng trước khi lưu dữ liệu. Broker coi message đã được xử lý, nên nghiệp vụ có thể bị **mất**.
-- Nếu **commit trước ack**, consumer có thể crash sau commit nhưng trước khi broker ghi nhận ack. Broker có thể giao lại message; nghiệp vụ phải chịu được **xử lý trùng**.
+- If **ack precedes commit**, the consumer can crash after acking yet before persisting data. The broker treats the message as handled, so business work can be **lost**.
+- If **commit precedes ack**, the consumer can crash after committing yet before the broker records the ack. The broker may redeliver the message; business logic must tolerate **duplicate processing**.
 
-Không thể xóa hoàn toàn hai cửa sổ này chỉ bằng việc di chuyển một dòng code. Trong trường hợp thông thường, **broker và business database là hai hệ thống có trạng thái và commit độc lập**. Vì vậy, chiến lược phổ biến cho thông điệp nghiệp vụ quan trọng là **durable local commit trước, ack sau, kết hợp idempotency**.
+You cannot eliminate both windows simply by moving a line of code. In the standard case, **the broker and business database are two systems with independent states and commits**. Therefore, the common strategy for important business messages is **durable local commit first, ack second, combined with idempotency**.
 
-Nguyên tắc thực hành:
+Practical principle:
 
-> **Không xác nhận thành công một thông điệp trước khi tác dụng nghiệp vụ cần bảo vệ đã được commit bền vững, hoặc trước khi đã ghi một intent đủ bền vững để tiếp tục xử lý an toàn. Khi ack sau commit, phải coi redelivery là hành vi bình thường và thiết kế consumer idempotent.**
+> **Never acknowledge a message as successful before the protected business effect has durably committed, or before a sufficiently durable intent has been persisted to continue processing safely. When acking after commit, treat redelivery as normal behavior and design idempotent consumers.**
 
-Bài học nằm trong chủ đề **Truyền sự kiện tin cậy** của thiết kế Microservices. Ngoài trường hợp consumer, còn cần xem thời điểm producer nhận publisher confirm và thứ tự commit database với publish event.
+This lesson sits within **Reliable Event Delivery** in Microservices design. Beyond consumers, we must also examine when producers receive publisher confirms and the order between database commits and event publishing.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **DB commit**, **consumer ack**, **offset commit**, **producer confirm** và **business completion**.
-2. Giải thích chính xác các cửa sổ crash trước/sau commit hoặc acknowledgment.
-3. Thiết kế consumer **at-least-once + idempotent effect** bằng unique key, local transaction và inbox.
-4. Giải thích vì sao ack trước commit có thể mất thông điệp và ack sau commit có thể nhận trùng.
-5. Triển khai mẫu an toàn trên Kafka hoặc RabbitMQ/AMQP theo khả năng của từng hệ thống.
-6. Xử lý transaction thất bại, retry, redelivery, poison messages, DLQ và unknown outcome.
-7. Dùng transactional outbox để phối hợp giữa business transaction và ý định publish event.
-8. Kiểm thử crash windows bằng thử nghiệm có chủ đích thay vì chỉ chạy happy path.
+1. Distinguish **DB commit**, **consumer ack**, **offset commit**, **producer confirm**, and **business completion**.
+2. Explain accurately the crash windows before/after commit or acknowledgment.
+3. Design **at-least-once + idempotent effect** consumers using unique keys, local transactions, and an inbox.
+4. Explain why acking before commit can drop messages and acking after commit can cause duplicates.
+5. Implement safe patterns on Kafka or RabbitMQ/AMQP within each system's capabilities.
+6. Handle failed transactions, retries, redeliveries, poison messages, DLQs, and unknown outcomes.
+7. Use transactional outbox to coordinate business transactions and event-publishing intents.
+8. Test crash windows through deliberate fault injection instead of running only the happy path.
 
-## 2. Từ vựng và ranh giới bảo đảm
+## 2. Vocabulary and Guarantee Boundaries
 
-### 2.1. Consumer acknowledgment
+### 2.1. Consumer Acknowledgment
 
-**Consumer acknowledgment** là tín hiệu của consumer cho broker biết delivery có thể được coi là hoàn tất theo protocol đang dùng. Với một số broker, ack loại delivery khỏi trạng thái đang chờ; với hệ thống dạng log như Kafka, consumer thường **commit offset** để ghi nhận tiến độ đọc của một consumer group.
+**Consumer acknowledgment** is the signal from a consumer telling the broker a delivery can be considered finished per the active protocol. On some brokers, ack removes the delivery from pending state; on log-based systems like Kafka, consumers typically **commit offsets** to record a consumer group's read progress.
 
-Ack/offset commit **không phải** là bằng chứng database đã commit. Broker thường không thể nhìn thấy transaction trong PostgreSQL, MySQL hay một API thanh toán bên ngoài.
+Ack/offset commit **is not** proof the database committed. The broker usually cannot see transactions inside PostgreSQL, MySQL, or an external payment API.
 
-### 2.2. Database commit
+### 2.2. Database Commit
 
-**DB commit** là thời điểm hệ thống lưu trữ xác nhận local transaction hoàn tất theo cơ chế durability/isolation đã cấu hình. Một transaction có thể cập nhật nhiều bảng trong cùng database/resource, ví dụ ghi Order, OrderStatusHistory và Outbox.
+**DB commit** is the moment the storage engine confirms the local transaction completed per configured durability/isolation semantics. One transaction can update multiple tables in the same database/resource, such as writing `Order`, `OrderStatusHistory`, and `Outbox`.
 
-DB commit không tự xác nhận rằng message đã được broker nhận; cũng không tự đánh dấu consumer offset.
+DB commit does not automatically confirm the broker received a message, nor does it mark consumer offsets.
 
-### 2.3. Producer acknowledgment / publisher confirm
+### 2.3. Producer Acknowledgment / Publisher Confirm
 
-Ở chiều ngược lại, producer gửi một message đến broker và có thể đợi **publisher confirm** hoặc kết quả gửi tương đương. Đây là tín hiệu liên quan việc broker đã chấp nhận message theo cấu hình cụ thể.
+In the opposite direction, a producer sends a message to the broker and may await a **publisher confirm** or equivalent send outcome. This signal reflects the broker accepting the message under specific settings.
 
-Producer confirm **không đồng nghĩa consumer đã xử lý**, và càng không đồng nghĩa downstream đã hoàn thành business transaction.
+Producer confirm **does not mean consumers processed the message**, let alone that downstream completed its business transaction.
 
-### 2.4. Business acknowledgment
+### 2.4. Business Acknowledgment
 
-Một số quy trình có event riêng như PaymentAuthorized hoặc OrderConfirmed để nói **kết quả nghiệp vụ đã xảy ra**. Đây không phải broker ack. Một message đã được delivery-ack có thể chỉ có nghĩa consumer đã lưu yêu cầu xử lý vào durable queue cục bộ, trong khi business workflow còn ở trạng thái PENDING.
+Some workflows emit dedicated events like `PaymentAuthorized` or `OrderConfirmed` to indicate **a business outcome occurred**. That is not a broker ack. A delivery-acked message might only mean the consumer persisted a processing request to a local durable queue while the business workflow remains `PENDING`.
 
-Vì vậy, cần mô tả rõ ranh giới:
+Clearly state these boundaries:
 
-| Tín hiệu | Ai phát? | Trả lời câu hỏi nào? | Không tự bảo đảm điều gì? |
+| Signal | Who emits it? | What question does it answer? | What does it NOT guarantee alone? |
 | --- | --- | --- | --- |
-| Publish return/confirm | Broker hoặc producer client | Broker đã chấp nhận/ghi message ở mức nào? | Consumer đã xử lý nghiệp vụ |
-| Consumer ack | Consumer gửi cho broker | Delivery có thể đánh dấu hoàn tất? | Local database commit nếu app ack sớm |
-| Offset commit | Kafka consumer/group | Group tiếp tục đọc từ vị trí nào? | Business side effect đúng một lần |
-| DB commit | Database | Các thay đổi local đã commit? | Broker đã nhận ack hoặc event |
-| Business result event | Owner nghiệp vụ | Quy trình có kết quả gì? | Broker bảo đảm end-to-end exactly once |
-| HTTP 200/202 | Service/application | Yêu cầu được xử lý/tiếp nhận theo contract? | Mọi downstream đã hoàn tất nếu chỉ trả Accepted |
+| Publish return/confirm | Broker or producer client | To what level did the broker accept/persist the message? | Consumer processed business logic |
+| Consumer ack | Consumer to broker | Can delivery be marked done? | Local DB committed if app acks early |
+| Offset commit | Kafka consumer/group | From where will the group resume reading? | Business side effect executed once |
+| DB commit | Database | Were local changes committed? | Broker received ack or event |
+| Business result event | Business owner | What outcome did the workflow reach? | End-to-end broker exactly-once |
+| HTTP 200/202 | Service/application | Was request processed/accepted per contract? | All downstream finished if merely returning Accepted |
 
-Một hệ thống đáng tin cần mô tả đầy đủ **cả giao nhận message lẫn hậu quả nghiệp vụ**, không chỉ ghi một dòng “enable manual ack”.
+A reliable system must document **both message delivery and business consequences**, rather than writing a single line "enable manual ack."
 
-## 3. Sơ đồ consumer tiêu chuẩn
+## 3. Standard Consumer Diagram
 
 ```mermaid
 sequenceDiagram
@@ -90,15 +90,15 @@ sequenceDiagram
     Note over C,B: Ack failure may cause redelivery
 ```
 
-**Tại sao phải commit trước ack?** Nếu consumer chết trước khi commit, message chưa được ack nên broker có thể phân phối lại; business effect chưa có và lần sau có thể thử tiếp.
+**Why commit before ack?** If the consumer dies before committing, the message remains unacked so the broker can redeliver it; no business effect occurred and the next attempt can proceed.
 
-**Tại sao vẫn cần chống trùng?** Nếu consumer chết hoặc mất mạng sau commit nhưng trước khi broker lưu ack, message có thể quay lại dù thay đổi nghiệp vụ đã được ghi.
+**Why is deduplication still required?** If the consumer dies or loses network after committing yet before the broker records the ack, the message can return even though the business change was already persisted.
 
-Đây là một bài toán kinh điển về hai hệ thống không chia sẻ cùng transaction: consumer **không biết chắc** broker đã nhận ack, còn broker **không biết chắc** consumer đã commit DB.
+This is the classic problem of two systems sharing no transaction: the consumer **cannot be certain** the broker received the ack, while the broker **cannot be certain** the consumer committed the DB.
 
-## 4. Kịch bản A: ack trước commit dẫn đến bỏ sót
+## 4. Scenario A: Ack Before Commit Causes Lost Work
 
-Giả sử một thông điệp StockReserveRequested yêu cầu giữ hai sản phẩm cho đơn O-123.
+Suppose a `StockReserveRequested` message requests reserving two items for order `O-123`.
 
 ```mermaid
 sequenceDiagram
@@ -112,39 +112,39 @@ sequenceDiagram
     Note over DB: No reservation committed
 ```
 
-Thông điệp đã được coi là tiêu thụ. Consumer không kịp ghi reservation. Nếu broker không redeliver và không có một cơ chế phục hồi khác, yêu cầu giữ hàng **bị bỏ sót**.
+The message is considered consumed. The consumer died before persisting the reservation. Unless the broker redelivers or another recovery mechanism exists, the reservation request **is dropped**.
 
-Ở Kafka, nếu application commit offset bao phủ record trước khi xử lý bền vững, crash có thể khiến group bắt đầu từ vị trí sau record đó. Ở AMQP với auto-ack hoặc manual ack quá sớm, delivery cũng có thể được coi là xong trước khi database thay đổi.
+In Kafka, committing an offset covering a record before durable processing can cause the group to resume past that record after a crash. In AMQP with auto-ack or premature manual ack, delivery can also be marked finished before the database changes.
 
-### 4.1. Khi nào chủ động chấp nhận ack sớm?
+### 4.1. When Is Early Ack Intentionally Acceptable?
 
-Chỉ khi sản phẩm chấp nhận mất một số thông điệp, ví dụ:
+Only when the product tolerates dropping some messages, such as:
 
-- Một điểm telemetry/metric có tần suất cao mà việc mất mẫu không làm sai nghĩa nghiệp vụ quan trọng.
-- Một cập nhật thoáng qua phục vụ hiển thị, có thể refresh từ nguồn mới.
-- Một dòng log không bắt buộc có audit/compliance, với chính sách sampling rõ.
+- High-frequency telemetry/metric points where missing samples do not corrupt critical business meaning.
+- Transient display updates refreshable from an authoritative source.
+- Non-mandatory logs outside audit/compliance scope, under explicit sampling policies.
 
-Với OrderPlaced, PaymentRequested, StockReserveRequested, CreditChanged hoặc một lệnh có tác động tài chính, **ack sớm thường không phải lựa chọn phù hợp**.
+For `OrderPlaced`, `PaymentRequested`, `StockReserveRequested`, `CreditChanged`, or commands with financial impact, **early ack is usually inappropriate**.
 
-### 4.2. “Xử lý trước” chưa chắc đã commit
+### 4.2. "Executed Before" Does Not Mean Committed
 
-Một lỗi rất dễ gặp:
+A very common bug:
 
 ```java
 @Transactional
 public void onMessage(Event event, Acknowledgment ack) {
     repository.save(toEntity(event));
-    ack.acknowledge(); // RỦI RO: method chưa return, transaction có thể chưa commit.
+    ack.acknowledge(); // RISK: method has not returned; transaction may not have committed.
 }
 ```
 
-Ở nhiều mô hình proxy transaction, local transaction commit **sau khi method được bọc transaction return thành công**, không phải ngay khi repository.save() được gọi. Ack bên trong method này có thể đi trước commit thực tế.
+In many proxy-based transaction models, the local transaction commits **after the transaction-wrapped method returns successfully**, not immediately when `repository.save()` runs. Acking inside this method can precede the actual commit.
 
-**Đặt ack ngoài transactional method, sau khi lời gọi method kết thúc thành công**, hoặc dùng cơ chế framework chứng minh đã commit trước khi tiến độ message được ghi nhận. Cần phân biệt transaction của DB với transaction của broker.
+**Place ack outside the transactional method, after the method call finishes cleanly**, or use a framework mechanism verified to fire post-commit before recording message progress. Distinguish DB transactions from broker transactions.
 
-## 5. Kịch bản B: commit trước ack dẫn đến nhận trùng
+## 5. Scenario B: Commit Before Ack Causes Duplicates
 
-Giả sử consumer đã ghi reservation và commit, sau đó crash trước khi gửi ack.
+Suppose the consumer records a reservation, commits, and crashes before sending ack.
 
 ```mermaid
 sequenceDiagram
@@ -163,35 +163,35 @@ sequenceDiagram
     C-->>B: ACK after safe no-op
 ```
 
-Nếu lần thứ hai consumer chạy lại lệnh “available = available - 2” mà không có idempotency, tồn kho sẽ giảm hai lần. Nếu tạo payment attempt mới, người dùng có thể bị trừ tiền lặp.
+If the consumer re-runs `available = available - 2` without idempotency, inventory drops twice. If it initiates a new payment attempt, the user can be double-charged.
 
-**At-least-once delivery coi khả năng redelivery là một phần contract**, không phải lỗi hiếm cần “không bao giờ xảy ra”. Cấu hình retry/rebalance, kết nối bị gián đoạn và consumer shutdown đều có thể kích hoạt lại message chưa được broker ghi nhận thành công.
+**At-least-once delivery treats redelivery as part of the contract**, not a rare bug that "should never happen." Retries/rebalances, dropped connections, and consumer shutdowns can all re-queue messages not yet confirmed complete at the broker.
 
-### 5.1. Vậy ack sau commit có phải exactly-once?
+### 5.1. So Is Ack After Commit Exactly-Once?
 
-Không. Ack sau commit giúp **giảm nguy cơ mất xử lý** nếu broker còn giữ thông điệp và retry được, nhưng không loại bỏ duplicate. Để có **effectively-once business effect** cho một thao tác, consumer cần cơ chế idempotency và transaction ở nơi xảy ra side effect.
+No. Ack after commit **reduces the risk of lost processing** when the broker retains messages and retries, yet does not eliminate duplicates. To achieve an **effectively-once business effect** for an operation, consumers need idempotency and transactions where side effects occur.
 
-Một hệ thống có thể nhận một message ba lần nhưng tạo đúng **một reservation**. Điều cần kiểm chứng là **số hiệu ứng nghiệp vụ**, không phải số lần broker deliver bằng một.
+A system may receive a message three times yet create **exactly one reservation**. Verify the **number of business effects**, not that broker delivery count equals one.
 
-## 6. Ma trận crash windows
+## 6. Crash Window Matrix
 
-| Thời điểm xảy ra sự cố | Consumer ack trước DB commit | Consumer DB commit trước ack |
+| Failure timing | Consumer acks before DB commit | Consumer commits DB before ack |
 | --- | --- | --- |
-| Trước khi broker giao M | Tùy broker/storage có giữ M | Tùy broker/storage có giữ M |
-| Đã giao M, chưa xử lý | Nếu đã ack: nguy cơ mất | Chưa ack: có thể redeliver |
-| Đang trong DB transaction | Nếu đã ack: rollback có thể làm mất | DB rollback: redeliver và thử lại |
-| DB commit thành công | Có thể không có duplicate từ redelivery, nhưng ack sớm nguy hiểm ở các tình huống trước | Nếu chưa ack: có thể redeliver |
-| Gửi ack nhưng mạng mất | Broker có thể đã/ chưa ghi ack | Broker có thể đã/ chưa ghi ack; cần idempotency |
-| Ack được broker ghi nhận | Không redeliver theo policy thông thường | Không redeliver theo policy thông thường |
-| Consumer restart/rebalance | Record được đọc lại hay không phụ thuộc tiến độ đã commit | Có thể lặp các record chưa có ack/offset commit |
+| Before broker delivers M | Depends on broker/storage retaining M | Depends on broker/storage retaining M |
+| Delivered M, not yet processed | If already acked: risk of loss | Unacked: eligible for redelivery |
+| Mid-DB transaction | If already acked: rollback can drop work | DB rollback: redeliver and retry |
+| DB commit succeeded | May avoid redelivery duplicates, yet early ack is dangerous in prior windows | Unacked: eligible for redelivery |
+| Sending ack, network drops | Broker may or may not have recorded ack | Broker may or may not have recorded ack; idempotency needed |
+| Ack recorded by broker | No redelivery under normal policy | No redelivery under normal policy |
+| Consumer restart/rebalance | Whether record is re-read depends on committed progress | Records without ack/committed offset can repeat |
 
-**Các giới hạn cần ghi rõ:** broker không nhất thiết giữ thông điệp vô thời hạn. TTL, retention, queue policy, persistence/replication, operator actions và lỗi không phục hồi đều ảnh hưởng khả năng redelivery. Không nên quảng cáo at-least-once như lời hứa tuyệt đối khi các điều kiện ấy chưa được bảo đảm.
+**Explicitly state limits:** brokers do not necessarily retain messages indefinitely. TTL, retention, queue policies, persistence/replication, operator actions, and unrecoverable failures all affect redelivery. Never advertise at-least-once as an absolute promise when those conditions are unverified.
 
-## 7. Mốc commit nằm ở đâu trong Java/Spring Boot?
+## 7. Where Does the Commit Point Sit in Java/Spring Boot?
 
-### 7.1. Service method chứa local transaction
+### 7.1. Service Method Containing the Local Transaction
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -216,10 +216,10 @@ public class ReserveStockHandler {
     public void handle(ReserveStockRequested event) {
         if (!processedMessages.insertIfAbsent(
                 "inventory-reserver", event.eventId())) {
-            return; // Đã xử lý thành công trong transaction trước.
+            return; // Already processed successfully in an earlier transaction.
         }
 
-        // Concurrency guard thực phải được bảo vệ ở DB.
+        // Real concurrency guard must be enforced at the DB.
         boolean reserved = stockRepository.reserveAtomically(
             event.sku(), event.quantity());
 
@@ -237,20 +237,20 @@ public class ReserveStockHandler {
 }
 ```
 
-Trong ví dụ này, khi method **hoàn tất thành công qua Spring transaction proxy**, transaction manager mới commit theo cấu hình. Nếu commit thất bại, caller nhận exception và **không được ack như thành công**.
+In this example, when the method **completes cleanly through the Spring transaction proxy**, the transaction manager commits per configuration. If commit fails, the caller receives an exception and **must not ack as successful**.
 
-Lưu ý implementation thực tế cần xử lý:
+Implementation notes for real systems:
 
-- Unique reservationId, eventId và kiểm tra payload khác nhau dưới cùng business operation key.
-- Nếu insert reservation bị unique violation, rollback toàn transaction (bao gồm trừ stock), sau đó có thể đọc kết quả đã commit ở transaction riêng.
-- Kiểu lỗi business như OUT_OF_STOCK có semantics kết thúc hợp lệ; lưu rejection + outbox nếu yêu cầu downstream nhận kết quả.
-- Trạng thái domain và outbox phải ở **cùng transactional database resource**.
-- Logic validation không được cập nhật dữ liệu trước khi xác định branch lỗi.
-- Một câu UPDATE atomic chống oversell, ví dụ WHERE available >= quantity, thường an toàn hơn kiểu đọc rồi ghi không có khóa.
+- Unique `reservationId`, `eventId`, and payload mismatch checks under the same business operation key.
+- If inserting the reservation hits a unique violation, roll back the whole transaction (including stock deduction), and optionally read the previously committed result in a separate transaction.
+- Business failures such as `OUT_OF_STOCK` are valid terminal semantics; persist the rejection + outbox if downstream needs the outcome.
+- Domain state and outbox must share the **same transactional database resource**.
+- Validation logic must not mutate data before evaluating error branches.
+- An atomic `UPDATE` preventing overselling, such as `WHERE available >= quantity`, is usually safer than an unlocked read-then-write.
 
-### 7.2. Adapter nhận message quyết định ack
+### 7.2. Message Adapter Decides When to Ack
 
-Ví dụ giả lập listener/adapter:
+Illustrative listener/adapter:
 
 ```java
 public void onBrokerDelivery(
@@ -258,7 +258,7 @@ public void onBrokerDelivery(
         DeliveryAck ack) {
     try {
         handler.handle(event);
-        // handle() đã return sau proxy transaction commit.
+        // handle() returned after proxy transaction commit.
         ack.ack();
     } catch (TransientPersistenceException ex) {
         ack.retryLater(ex);
@@ -268,21 +268,21 @@ public void onBrokerDelivery(
 }
 ```
 
-Đây là pseudocode về thứ tự. DeliveryAck, exceptions và cơ chế retry/quarantine cần adapter cụ thể. Không tự tạo API ack giả rồi nghĩ nó đã được broker hỗ trợ.
+This is pseudocode illustrating ordering. `DeliveryAck`, exceptions, and retry/quarantine mechanisms require concrete adapters. Do not invent fake ack APIs assuming a broker supports them.
 
-**Quan trọng:** method handler.handle phải được gọi qua bean/proxy có @Transactional thật. Nếu tự gọi method trong cùng object (self-invocation) hoặc cấu hình transaction manager sai, giả định “return = commit” có thể không đúng.
+**Important:** `handler.handle` must be invoked through a genuinely `@Transactional`-proxied bean. Self-invocation inside the same object or misconfigured transaction managers breaks the assumption that "return = commit."
 
-### 7.3. Không ack trong callback chỉ báo repository.save thành công
+### 7.3. Do Not Ack in a Callback Reporting Only `repository.save` Success
 
-Với ORM/JPA, save có thể chỉ đưa entity vào persistence context, SQL thực sự flush muộn hơn và constraint violation có thể chỉ xuất hiện lúc flush/commit. Chỉ ack sau khi service transaction đã hoàn thành thành công.
+With ORM/JPA, `save` may merely add an entity to the persistence context; SQL flushes later and constraint violations can surface only at flush/commit. Ack only after the service transaction completely succeeds.
 
-Cần test lỗi constraint xảy ra **tại commit**. Một service có thể chạy hết logic mà vẫn rollback, nên try/catch bên trong transaction chưa chắc quan sát được commit failure ở đúng điểm.
+Test constraint failures occurring **at commit time**. A service can finish its method body and still roll back, so a `try/catch` inside the transaction cannot observe commit failures at the right point.
 
-## 8. Inbox và business idempotency
+## 8. Inbox and Business Idempotency
 
-### 8.1. Inbox / processed_messages
+### 8.1. Inbox / `processed_messages`
 
-Trong database Inventory:
+In the Inventory database:
 
 ```sql
 CREATE TABLE processed_message (
@@ -293,24 +293,24 @@ CREATE TABLE processed_message (
 );
 ```
 
-Consumer ghi messageId đã xử lý **trong cùng transaction** với thay đổi nghiệp vụ. Khi message được giao lại, unique constraint giúp nhận ra lần xử lý trước đã commit.
+The consumer writes the processed `messageId` **in the same transaction** as business changes. When the message is redelivered, the unique constraint reveals the earlier execution committed.
 
-Đây không phải nơi lưu log tùy ý: bản ghi “processed” phải có semantics **business effect đã commit** hoặc “kết quả nghiệp vụ đã được ghi bền vững” theo hợp đồng. Đừng mark processed trước rồi thực hiện side effect trong transaction khác mà không có kế hoạch phục hồi.
+This is not an arbitrary log: a "processed" record must mean **the business effect committed** or "the business outcome was durably persisted" per contract. Never mark processed first and apply side effects in another transaction without a recovery plan.
 
-### 8.2. Tránh SELECT rồi INSERT không có ràng buộc duy nhất
+### 8.2. Avoid Unlocked `SELECT`-then-`INSERT`
 
-Hai consumer xử lý cùng message đồng thời:
+Two consumers processing the same message concurrently:
 
-1. Consumer A SELECT, chưa thấy messageId.
-2. Consumer B SELECT, cũng chưa thấy.
-3. A và B cùng thực hiện business effect.
-4. Cả hai mới INSERT dấu “đã xử lý”.
+1. Consumer A `SELECT`s, does not see `messageId`.
+2. Consumer B `SELECT`s, also sees nothing.
+3. Both A and B execute the business effect.
+4. Both then `INSERT` the "processed" marker.
 
-Nếu không có unique key và transaction đúng, duplicate vẫn xuất hiện. Cần dựa vào **database-enforced uniqueness**, lock/conditional update và cách xử lý conflict sau rollback.
+Without a unique key and proper transactions, duplicates still occur. Rely on **database-enforced uniqueness**, locks/conditional updates, and conflict handling after rollback.
 
-### 8.3. PostgreSQL INSERT ... ON CONFLICT DO NOTHING
+### 8.3. PostgreSQL `INSERT ... ON CONFLICT DO NOTHING`
 
-Một ví dụ ở adapter:
+Adapter example:
 
 ```sql
 INSERT INTO processed_message(
@@ -321,41 +321,41 @@ ON CONFLICT (consumer_name, message_id)
 DO NOTHING;
 ```
 
-Adapter dựa vào affected rows để biết insert mới hay đã tồn tại. Đây là cách tránh unique-violation làm transaction rơi vào failed state khi muốn xử lý duplicate an toàn.
+The adapter inspects affected rows to tell a fresh insert from an existing record. This prevents unique-violation errors from aborting the transaction when safely handling duplicates.
 
-Nhưng hãy đảm bảo nếu messageId đã tồn tại thì đó là **kết quả đã commit**, không phải một intent PENDING đang phải tiếp tục thực hiện. Trong nhiều thiết kế, inbox record có trạng thái PENDING/COMPLETED và lease để xử lý work dài; trường hợp ấy phải kiểm soát claim/visibility rõ thay vì “có record = xong”.
+Ensure that if `messageId` exists, it represents a **committed result**, not a `PENDING` intent still needing execution. In designs where inbox records carry `PENDING`/`COMPLETED` states and leases for long work, check claim/visibility explicitly instead of assuming "row exists = done."
 
-### 8.4. Business operation ID khác event ID
+### 8.4. Business Operation ID Differs from Event ID
 
-Nếu producer phát hai messages khác eventId nhưng đều là ReserveStock(reservationId=R-123), inbox theo eventId sẽ cho cả hai message đi qua. Inventory vẫn cần unique reservationId để bảo đảm **cùng thao tác giữ hàng chỉ áp dụng một lần**.
+If a producer emits two messages with different `eventId`s that both mean `ReserveStock(reservationId=R-123)`, an `eventId`-only inbox lets both pass. Inventory still needs unique `reservationId` so **the same reservation executes only once**.
 
-Ba loại identity:
+Three kinds of identity:
 
-| Identity | Chống vấn đề | Ví dụ |
+| Identity | Guards against | Example |
 | --- | --- | --- |
-| Message/event ID | Redelivery của cùng logical event | evt-9a1 |
-| Business operation ID | Hai message khác nhau cho cùng lệnh | reservation R-123 |
-| Delivery attempt | Theo dõi từng lần broker gửi | attempt 1, 2, 3 |
+| Message/event ID | Redelivery of the same logical event | `evt-9a1` |
+| Business operation ID | Two distinct messages for the same command | reservation `R-123` |
+| Delivery attempt | Tracking individual broker deliveries | attempt 1, 2, 3 |
 
-Không dùng delivery tag hoặc offset như business idempotency key một cách máy móc. Offset có ý nghĩa theo partition, còn delivery tag theo channel; chúng không đồng nghĩa một reservation hay payment attempt.
+Never mechanically use delivery tags or offsets as business idempotency keys. Offsets are scoped to partitions, delivery tags to channels; neither equals a reservation or payment attempt.
 
-### 8.5. Thời gian giữ dấu idempotency
+### 8.5. How Long to Keep Idempotency Markers
 
-Xóa processed_messages quá sớm có thể khiến một message cũ được replay lại sau nhiều ngày và tạo effect trùng. Retention nên dựa vào:
+Purging `processed_messages` too early can let an old message replayed days later cause duplicate effects. Retention should consider:
 
-- Thời gian broker có thể redeliver.
-- Khả năng replay/backfill vận hành.
-- Tuổi tối đa của business command.
-- Mức quan trọng của side effect.
-- Chính sách lưu trữ/audit/privacy.
+- How long the broker can redeliver.
+- Operational replay/backfill horizons.
+- Maximum lifetime of business commands.
+- Criticality of side effects.
+- Storage/audit/privacy policies.
 
-Với nghiệp vụ tài chính, business-operation uniqueness có thể cần dài hơn TTL một message; không được chỉ dựa vào inbox table có TTL ngắn.
+For financial domains, business-operation uniqueness may need to outlast message TTLs; never rely solely on a short-TTL inbox table.
 
-## 9. Cơ chế xác nhận ở Kafka
+## 9. Acknowledgment Mechanisms in Kafka
 
-Kafka là log phân vùng theo topic-partition. Consumer group dùng **committed offsets** để xác định vị trí tiếp tục đọc. Offset commit không nhất thiết xảy ra ngay khi application nhận record.
+Kafka is a topic-partitioned log. Consumer groups use **committed offsets** to track where to resume reading. Offset commits do not have to occur the moment the application receives a record.
 
-### 9.1. At-most-once với offset commit sớm
+### 9.1. At-Most-Once with Early Offset Commit
 
 ```text
 records = consumer.poll()
@@ -363,9 +363,9 @@ commit offsets covering records
 process records and update business DB
 ```
 
-Nếu consumer crash sau offset commit và trước DB commit, group thường không tự đọc lại record đã được ghi là tiêu thụ. Nguy cơ mất business processing xuất hiện.
+If the consumer crashes after committing offsets and before committing DB, the group will not automatically re-read the already-marked record. Business processing can be lost.
 
-### 9.2. At-least-once với offset commit sau DB commit
+### 9.2. At-Least-Once with Offset Commit After DB Commit
 
 ```text
 records = consumer.poll()
@@ -376,60 +376,60 @@ for each record in partition order:
 commit only offsets for fully processed records
 ```
 
-Nếu consumer crash sau DB commit nhưng trước offset commit, record có thể được poll lại sau restart/rebalance. Consumer phải nhận diện duplicate.
+If the consumer crashes after DB commit yet before offset commit, the record can be re-polled after restart/rebalance. The consumer must recognize duplicates.
 
-### 9.3. Offset là vị trí tiếp theo
+### 9.3. Offsets Mark the Next Position
 
-Khi đã xử lý thành công record ở offset 17, committed offset thường là **18** (vị trí tiếp tục), không phải 17. Với một batch có các offsets 10, 11, 12, nếu 12 thất bại thì không được commit tiến độ qua 12 như thể tất cả đã xử lý.
+After processing offset 17 successfully, the committed offset is typically **18** (the next position to read), not 17. For a batch containing offsets 10, 11, 12, if 12 fails, never commit progress past 12 as if all succeeded.
 
-Tình huống cần lưu ý:
+Watch out for:
 
-- Commit vị trí cuối batch khi **một record trong batch lỗi** có thể làm bỏ qua record chưa xử lý.
-- Nếu xử lý song song, record offset 20 xong không có nghĩa offset 19 đã xong; không commit vượt “lỗ” chưa được xử lý.
-- Nếu rebalance xảy ra, consumer có thể mất ownership partition trước khi commit; transaction DB đã commit của record cũ vẫn cần idempotency.
-- Auto-commit theo chu kỳ có thể làm lệch tiến độ khỏi durable business processing nếu code/framework cấu hình không phù hợp.
-- Retention có thể loại record cũ dù offset chưa được commit, nên phải tính cả retention và backlog SLO.
+- Committing the end of a batch when **one record in the batch failed**, skipping unfinished records.
+- Under parallel processing, offset 20 finishing does not mean offset 19 finished; never commit past unprocessed "holes."
+- During rebalances, a consumer can lose partition ownership before committing; committed DB changes for earlier records still need idempotency.
+- Periodic auto-commit can drift progress away from durable business processing if misconfigured.
+- Retention can purge old records before offsets commit, so account for retention and backlog SLOs.
 
-### 9.4. Kafka transaction có phạm vi cụ thể
+### 9.4. Kafka Transactions Have a Specific Scope
 
-Kafka có các cơ chế transaction/idempotent producer để đạt bảo đảm mạnh cho một số pipeline **Kafka topic → xử lý → Kafka topic**, khi offsets và writes tham gia một transaction Kafka phù hợp và downstream đọc với isolation thích hợp.
+Kafka provides transaction/idempotent producer features yielding strong guarantees for certain **Kafka topic -> processing -> Kafka topic** pipelines when offsets and writes join a Kafka transaction and downstream reads with matching isolation.
 
-Tuy nhiên:
+However:
 
-- Kafka transaction **không tự bao phủ** một PostgreSQL DB độc lập.
-- Kafka transaction **không rollback** email đã gửi, HTTP call hoặc payment gateway.
-- Khi có external DB side effect, vẫn cần local transaction + idempotency và quyết định offset commit an toàn.
-- Muốn tránh lost outbox publish, dùng một cơ chế kết nối local DB commit với intent publish.
+- Kafka transactions **do not automatically cover** an independent PostgreSQL DB.
+- Kafka transactions **do not roll back** sent emails, HTTP calls, or payment gateways.
+- With external DB side effects, local transactions + idempotency + safe offset commits remain necessary.
+- To avoid lost outbox publishes, connect local DB commits to publish intents.
 
-Không đưa ra tuyên bố chung “bật exactly once cho Kafka là không thể nhận message trùng” mà không nói rõ phạm vi Kafka topic/state store, DB và business effect.
+Never make sweeping claims like "enabling Kafka exactly-once makes duplicate messages impossible" without stating exact Kafka topic/state-store, DB, and business-effect boundaries.
 
-### 9.5. Spring Kafka: điểm cần xác minh trong project
+### 9.5. Spring Kafka: Things to Verify in Your Project
 
-Tùy phiên bản Spring Kafka, listener container có nhiều ack modes (record, batch, manual, transactional). Người triển khai phải xác định:
+Depending on the Spring Kafka version, listener containers offer multiple ack modes (`record`, `batch`, `manual`, `transactional`). Implementers must verify:
 
-- Auto commit của Kafka consumer có bị vô hiệu hóa hay đang hoạt động?
-- Container commit offset tại thời điểm nào so với listener return và DB commit?
-- Có Kafka transaction hay chỉ DB transaction?
-- Error handler có seek/retry, recover hoặc DLT những records chưa xử lý không?
-- Listener batch có commit offset vượt record lỗi không?
-- Partition reassignment khi rebalance được handle ra sao?
-- Các callback transaction/ack có chạy đúng lifecycle và thread không?
+- Is Kafka consumer auto-commit disabled or active?
+- When does the container commit offsets relative to listener return and DB commit?
+- Are Kafka transactions used, or only DB transactions?
+- Does the error handler seek/retry, recover, or DLT unprocessed records?
+- Can batch listeners commit offsets past failed records?
+- How is partition reassignment handled during rebalances?
+- Do transaction/ack callbacks run on the proper lifecycle and thread?
 
-Không sao chép annotation hoặc cấu hình “MANUAL ack” từ ví dụ khác mà không test **crash sau DB commit, trước offset commit** và **DB commit failure** trong phiên bản framework thực tế.
+Never copy `MANUAL ack` annotations or settings from an example without testing **crash after DB commit, before offset commit** and **DB commit failure** in your actual framework version.
 
-## 10. Cơ chế xác nhận ở RabbitMQ/AMQP
+## 10. Acknowledgment Mechanisms in RabbitMQ/AMQP
 
-Trong mô hình queue của RabbitMQ, consumer có thể dùng **automatic acknowledgment** hoặc **manual acknowledgment**.
+In RabbitMQ's queue model, consumers can use **automatic acknowledgment** or **manual acknowledgment**.
 
-### 10.1. Auto ack
+### 10.1. Auto Ack
 
-Với auto ack, broker coi delivery đã được xác nhận theo cơ chế ngay khi giao hoặc không đợi consumer hoàn tất business effect. Nếu consumer chết trong lúc xử lý, message có thể bị mất về mặt nghiệp vụ.
+With auto-ack, the broker considers delivery confirmed upon dispatch or without waiting for business effects to complete. If the consumer dies mid-processing, the message can be lost from a business standpoint.
 
-Phù hợp với một số workload chấp nhận mất, nhưng không nên mặc định cho lệnh tạo order, giữ hàng hoặc ghi sổ.
+Suitable for workloads tolerating loss, yet inappropriate by default for order creation, stock reservation, or ledger entries.
 
-### 10.2. Manual ack
+### 10.2. Manual Ack
 
-Consumer nhận delivery, xử lý và chỉ gửi basicAck khi local DB transaction đã commit.
+The consumer receives a delivery, processes it, and sends `basicAck` only after the local DB transaction commits.
 
 ```text
 receive delivery M (manual ack)
@@ -440,22 +440,22 @@ commit DB
 basicAck(deliveryTag)
 ```
 
-Nếu channel/connection đóng khi message còn unacked, RabbitMQ thường đưa delivery về trạng thái có thể giao lại theo semantics và cấu hình queue. Bản redelivery có thể có **delivery tag khác**. Dùng eventId/business key cho dedup, không dùng deliveryTag làm khóa nghiệp vụ.
+If the channel/connection closes while a message remains unacked, RabbitMQ normally requeues the delivery for redelivery per queue semantics and config. The redelivered copy may carry a **different delivery tag**. Use `eventId`/business keys for deduplication, never `deliveryTag`.
 
-### 10.3. Ack, nack, reject và requeue
+### 10.3. Ack, Nack, Reject, and Requeue
 
-- **basicAck:** xác nhận đã xử lý delivery.
-- **basicNack/basicReject:** báo không xử lý thành công, có thể yêu cầu requeue hoặc không theo policy.
-- **Dead-letter routing:** đưa message lỗi sang nơi cách ly khi cấu hình hỗ trợ.
-- **Prefetch:** giới hạn số delivery chưa ack; ảnh hưởng backpressure, fairness và memory.
+- **`basicAck`:** confirms delivery processing succeeded.
+- **`basicNack`/`basicReject`:** reports processing failed, optionally requeuing or not per policy.
+- **Dead-letter routing:** routes failing messages to quarantine when configured.
+- **Prefetch:** caps unacked deliveries; shapes backpressure, fairness, and memory.
 
-Nếu message lỗi schema vĩnh viễn được nack(requeue=true) liên tục, có thể tạo **hot retry loop**. Cần phân loại lỗi và delay/limit retries hoặc DLQ.
+Calling `nack(requeue=true)` repeatedly on a permanent schema error creates a **hot retry loop**. Classify errors and add delayed/bounded retries or DLQs.
 
-### 10.4. Publisher confirms là khác hoàn toàn consumer ack
+### 10.4. Publisher Confirms Are Completely Different from Consumer Ack
 
-RabbitMQ có **publisher confirms** cho producer biết broker đã nhận/tiếp nhận publish theo mức bảo đảm và cấu hình. Consumer basicAck dùng để báo delivery đã được xử lý ở phía consumer.
+RabbitMQ offers **publisher confirms** telling producers the broker received/accepted a publish per durability settings. Consumer `basicAck` confirms delivery processing on the consumer side.
 
-Hai tín hiệu này không thay nhau:
+These two signals do not substitute for one another:
 
 ```mermaid
 sequenceDiagram
@@ -471,24 +471,24 @@ sequenceDiagram
     C-->>B: basicAck delivery
 ```
 
-Ngay cả khi producer nhận publisher confirm, consumer vẫn có thể chưa đọc message. Ngay cả khi consumer xử lý rồi basicAck, producer không nhất thiết biết business outcome nếu contract không có result event.
+Even after a producer receives a publisher confirm, consumers might not have read the message yet. Even after a consumer processes and `basicAck`s, the producer does not automatically know the business outcome without a result event contract.
 
-### 10.5. Queue durability, persistence và quorum
+### 10.5. Queue Durability, Persistence, and Quorum
 
-Manual ack chỉ giải quyết việc broker biết delivery đã được xử lý chưa. Độ bền khi broker crash còn phụ thuộc queue type, durability/persistence, replication, confirms và cấu hình thực tế.
+Manual ack only tells the broker whether a delivery was processed. Durability across broker crashes also depends on queue type, durability/persistence, replication, confirms, and actual configuration.
 
-Không suy luận rằng “manual ack = bảo đảm không thể mất message”. Với lệnh quan trọng cần thiết kế cả **producer-to-broker durability** và **consumer processing**.
+Never deduce "manual ack = messages can never be lost." Critical commands require designing both **producer-to-broker durability** and **consumer processing**.
 
-## 11. Producer: commit database trước hay publish trước?
+## 11. Producer: Commit Database First or Publish First?
 
-Cho Order Service:
+For Order Service:
 
-1. Lưu Order mới.
-2. Phát OrderPlaced để Inventory và Notification tiếp tục.
+1. Save a new Order.
+2. Emit `OrderPlaced` so Inventory and Notification proceed.
 
-Nếu dùng hai thao tác độc lập, có hai thứ tự đều có cửa sổ lỗi:
+Using two independent operations leaves failure windows in both orderings:
 
-### 11.1. DB commit trước, publish sau
+### 11.1. DB Commit First, Publish After
 
 ```mermaid
 sequenceDiagram
@@ -501,9 +501,9 @@ sequenceDiagram
     Note over B: No OrderPlaced event
 ```
 
-Order đã tồn tại nhưng downstream có thể không biết. Nếu event là bắt buộc để tiến trình tiếp tục, đây là **lost event** sau DB commit.
+The Order exists, yet downstream may never know. If the event is required for workflow progression, this is a **lost event** after DB commit.
 
-### 11.2. Publish trước, DB commit sau
+### 11.2. Publish First, DB Commit After
 
 ```mermaid
 sequenceDiagram
@@ -516,11 +516,11 @@ sequenceDiagram
     Note over B: Event exists for missing Order
 ```
 
-Consumer có thể xử lý một order chưa commit hoặc không tồn tại. Ngay cả nếu publish bị chặn cho tới khi gần commit, luôn có race khi broker và DB không dùng chung atomic transaction.
+Consumers can process an uncommitted or non-existent order. Even if publishing waits until right before commit, a race always exists when broker and DB lack a shared atomic transaction.
 
-### 11.3. Transactional outbox
+### 11.3. Transactional Outbox
 
-Giải pháp phổ biến là lưu **state và outbox event intent** trong cùng local DB transaction:
+The common solution saves **state and outbox event intent** in the same local DB transaction:
 
 ```mermaid
 sequenceDiagram
@@ -539,169 +539,169 @@ sequenceDiagram
     Relay->>DB: Mark delivery progress
 ```
 
-**Ưu điểm:** nếu Order commit, outbox intent cũng tồn tại; relay có thể tiếp tục phát sau crash. Nếu transaction rollback, cả Order và outbox đều không tồn tại.
+**Pros:** if Order commits, the outbox intent exists; the relay can resume publishing after crashes. If the transaction rolls back, neither Order nor outbox exists.
 
-**Khoảng hở mới:** broker có thể nhận publish, relay crash trước khi đánh dấu đã gửi. Lần chạy sau relay publish lại cùng eventId. Vì thế outbox thường cho **at-least-once publish**; consumer phải idempotent.
+**New gap:** the broker can accept the publish and the relay crashes before marking sent. On restart, the relay republishes the same `eventId`. Thus outbox provides **at-least-once publishing**; consumers must be idempotent.
 
-### 11.4. Không dùng “publish after transaction callback” làm giải pháp duy nhất
+### 11.4. Do Not Rely Solely on "Publish After Transaction Callback"
 
-Một callback chạy sau commit rồi publish trực tiếp có thể tránh phát event cho DB transaction đã rollback, nhưng **không tự bảo đảm delivery**: process vẫn có thể crash giữa commit và callback/publish. Nếu mất event là không chấp nhận được, cần intent bền vững như outbox hoặc một cơ chế transactionally integrated tương đương.
+A post-commit callback publishing directly avoids emitting events for rolled-back DB transactions, yet **does not guarantee delivery**: the process can still crash between commit and callback/publish. When lost events are unacceptable, durable intent like an outbox or an equivalent transactionally integrated mechanism is needed.
 
-## 12. Bảng tóm tắt thứ tự ở producer và consumer
+## 12. Summary Table of Producer and Consumer Ordering
 
-| Đường | Thứ tự | Cửa sổ lỗi | Cơ chế cần |
+| Path | Order | Failure window | Required mechanism |
 | --- | --- | --- | --- |
-| Consumer sai cho dữ liệu quan trọng | ACK → DB COMMIT | Crash sau ack → mất xử lý | Đổi sang commit trước ack |
-| Consumer at-least-once | DB COMMIT → ACK | Crash sau commit → duplicate | Inbox + business idempotency |
-| Producer dễ mất event | DB COMMIT → publish | Crash sau DB commit → không phát | Transactional outbox |
-| Producer có phantom event | Publish → DB COMMIT | DB rollback sau publish | Transactional outbox |
-| Outbox relay | Publish → confirm → mark sent | Crash trước mark sent → publish trùng | Stable eventId + idempotent consumer |
-| Consumer xử lý external API | Call provider → DB COMMIT → ACK | Provider thành công, DB rollback | Provider idempotency + reconciliation |
+| Wrong consumer for critical data | ACK -> DB COMMIT | Crash after ack -> lost processing | Switch to commit before ack |
+| At-least-once consumer | DB COMMIT -> ACK | Crash after commit -> duplicate | Inbox + business idempotency |
+| Producer risking lost events | DB COMMIT -> publish | Crash after DB commit -> unpublished | Transactional outbox |
+| Producer risking phantom events | Publish -> DB COMMIT | DB rollback after publish | Transactional outbox |
+| Outbox relay | Publish -> confirm -> mark sent | Crash before mark sent -> duplicate publish | Stable `eventId` + idempotent consumer |
+| Consumer calling external API | Call provider -> DB COMMIT -> ACK | Provider succeeds, DB rolls back | Provider idempotency + reconciliation |
 
-“Đúng thứ tự” không có nghĩa tất cả hệ thống được commit như một transaction. Nó làm rõ **hướng ưu tiên: không bỏ sót, chấp nhận thử lại có kiểm soát**, đồng thời bổ sung idempotency để giữ kết quả nghiệp vụ đúng.
+"Right order" does not mean all systems commit as a single transaction. It clarifies **priority: avoid dropping work, tolerate controlled retries**, while adding idempotency to preserve correct business outcomes.
 
-## 13. Đối với tác dụng phụ bên ngoài: DB commit không đủ
+## 13. For External Side Effects: DB Commit Is Not Enough
 
-Giả sử Payment Consumer nhận PaymentRequested, gọi gateway để authorize, rồi ghi DB và ack.
+Suppose Payment Consumer receives `PaymentRequested`, calls a gateway to authorize, then writes DB and acks.
 
-1. Gateway thực hiện authorization thành công.
-2. Kết nối bị timeout.
-3. Consumer không biết gateway đã hoàn tất.
-4. DB chưa có kết quả.
-5. Broker giao lại PaymentRequested.
-6. Consumer gọi gateway lần nữa bằng một key mới.
+1. Gateway executes authorization successfully.
+2. Connection times out.
+3. Consumer does not know the gateway succeeded.
+4. DB has no result yet.
+5. Broker redelivers `PaymentRequested`.
+6. Consumer calls the gateway again with a new key.
 
-Điều này có thể tạo hai authorizations, dù consumer tuân theo “DB commit rồi ack” ở những trường hợp bình thường. Lý do là **external gateway nằm ngoài local DB transaction**.
+This can create two authorizations even though the consumer follows "DB commit then ack" in normal cases. The reason is that **the external gateway sits outside the local DB transaction**.
 
-### 13.1. Lưu intent trước khi gọi ngoài
+### 13.1. Save Intent Before Calling External Systems
 
-Một mô hình an toàn hơn:
+A safer model:
 
-- Nhận PaymentRequested với paymentAttemptId ổn định.
-- Trong DB transaction, tạo hoặc tìm payment attempt, trạng thái PENDING, lưu idempotency key.
-- Commit ý định xử lý.
-- Gọi gateway với **cùng idempotency key** qua retry, nếu gateway hỗ trợ contract ấy.
-- Nếu thành công hoặc bị từ chối rõ, ghi kết quả trong transaction khác và outbox event.
-- Nếu kết quả Unknown, query/reconcile theo cùng attempt; không tạo yêu cầu mới vô điều kiện.
-- Chỉ ack inbound message sau khi đã **ghi bền vững trạng thái đủ để phục hồi và tiếp tục xử lý**, theo chính sách workflow, không nhất thiết sau khi mọi external step đã hoàn tất.
+- Receive `PaymentRequested` with a stable `paymentAttemptId`.
+- In a DB transaction, create or find the payment attempt in `PENDING` state, persisting the idempotency key.
+- Commit the processing intent.
+- Call the gateway with the **same idempotency key** across retries, if supported by the gateway contract.
+- If clearly succeeded or declined, record outcome in a separate transaction plus outbox event.
+- If outcome is Unknown, query/reconcile under the same attempt; never issue a fresh request unconditionally.
+- Only ack the inbound message after **durably persisting sufficient state to recover and continue**, per workflow policy—not necessarily waiting until every external step finishes.
 
-Đây là khác biệt giữa **ack “đã tiếp nhận an toàn”** và **ack “toàn bộ business process đã xong”**. Có thể ack khi work đã được bền vững hóa và một worker khác đảm bảo tiếp tục, nhưng phải tài liệu hóa rõ mốc ấy.
+This distinguishes **acking "safely ingested"** from **acking "entire business process finished."** Acking once work is durable and another worker guarantees continuation is valid, provided that milestone is clearly documented.
 
-### 13.2. Không ack chỉ vì đã gọi thành công API ngoài
+### 13.2. Do Not Ack Merely Because an External API Call Succeeded
 
-Một HTTP 200 từ provider có thể không mang cùng nghĩa với một trạng thái nghiệp vụ đã được ghi/đối soát trong database. Nếu consumer ack rồi crash trước khi lưu provider reference, hệ thống có thể không biết cách tiếp tục hoặc bù trừ.
+An HTTP 200 from a provider does not carry the same meaning as a business state recorded/reconciled in the database. If the consumer acks and crashes before persisting the provider reference, the system may not know how to proceed or compensate.
 
-Lưu các định danh và trạng thái quan trọng, hoặc durable intent, trước khi coi trách nhiệm của consumer đã được chuyển an toàn sang bước kế tiếp.
+Persist key identifiers and states—or durable intents—before treating the consumer's responsibility as safely handed off.
 
-## 14. Trạng thái business failure khác lỗi xử lý message
+## 14. Business Failure States Differ from Message Processing Errors
 
-Ví dụ Inventory nhận ReserveStock nhưng hết hàng.
+For instance, Inventory receives `ReserveStock` yet stock is exhausted.
 
-**Hết hàng là một kết quả nghiệp vụ hợp lệ**, không nhất thiết là lỗi tạm cần broker redeliver hàng trăm lần.
+**Out-of-stock is a valid business outcome**, not a transient failure for the broker to redeliver hundreds of times.
 
-Một luồng hợp lý:
+A sensible flow:
 
-1. Transaction ghi kết quả REJECTED hoặc event StockReservationRejected khi cần.
-2. Commit trạng thái/intent bền vững.
-3. Ack message.
-4. Owner Order nhận rejection và xử lý quy trình.
+1. Transaction records `REJECTED` or a `StockReservationRejected` event if needed.
+2. Commit durable state/intent.
+3. Ack the message.
+4. Order owner receives the rejection and handles the workflow.
 
-Ngược lại, nếu database connection bị reset và transaction không commit, không ack như thành công; retry khi điều kiện kỹ thuật phục hồi.
+Conversely, if the database connection resets and the transaction fails to commit, do not ack as successful; retry once infrastructure recovers.
 
-### 14.1. Ma trận lỗi
+### 14.1. Error Matrix
 
-| Loại lỗi | Ví dụ | Xử lý khuyến nghị |
+| Error type | Example | Recommended handling |
 | --- | --- | --- |
-| Thành công nghiệp vụ | Reservation committed | Ack sau commit |
-| Business rejection hợp lệ | OUT_OF_STOCK, credit limit exceeded | Ghi kết quả bền vững, ack; phát result event nếu cần |
-| Transient infrastructure | DB timeout, broker connection lost | Không ghi nhận hoàn tất; retry có backoff |
-| Invalid payload / unknown schema | Thiếu trường bắt buộc, không deserialize | Quarantine/DLQ có evidence; không retry nóng mãi |
-| Duplicate message | Event ID đã commit thành công | Safe no-op hoặc trả kết quả cũ, rồi ack |
-| Same business key khác payload | ReservationId lặp nhưng quantity khác | Conflict/alert; không áp dụng lệnh mới âm thầm |
-| Unknown provider outcome | Gateway timeout sau request | Reconcile với stable key trước retry effect |
-| Programming bug | Null pointer trên event hợp lệ | Cách ly/cảnh báo, sửa code và replay an toàn |
-| Commit failure | Unique violation, deadlock, serialization abort | Transaction rollback; classify/retry trong ngân sách |
+| Business success | Reservation committed | Ack after commit |
+| Valid business rejection | `OUT_OF_STOCK`, credit limit exceeded | Persist outcome, ack; emit result event if needed |
+| Transient infrastructure | DB timeout, broker disconnect | Do not confirm completion; retry with backoff |
+| Invalid payload / unknown schema | Missing required field, deserialization error | Quarantine/DLQ with evidence; avoid tight retry loops |
+| Duplicate message | Event ID already committed | Safe no-op or return prior result, then ack |
+| Same business key, different payload | Repeated `reservationId` with different quantity | Conflict/alert; never silently apply new command |
+| Unknown provider outcome | Gateway timeout after request | Reconcile with stable key before retrying effect |
+| Programming bug | Null pointer on valid event | Isolate/alert, fix code, replay safely |
+| Commit failure | Unique violation, deadlock, serialization abort | Transaction rolls back; classify/retry within budget |
 
-DLQ chỉ ghi nhận message không thể xử lý theo chính sách, **không đồng nghĩa business process đã hoàn tất**. Cần runbook replay và xử lý kết quả thiếu.
+DLQ only records messages unprocessable per policy; **it does not mean the business process completed**. Maintain replay runbooks and handling for missing outcomes.
 
-## 15. Poison message và DLQ: ack sau khi nào?
+## 15. Poison Messages and DLQs: When to Ack?
 
-Một message hỏng vĩnh viễn không thể bị giao lại vô hạn trên hot queue. Có thể route sang dead-letter và xem delivery gốc đã được xử lý theo policy.
+A permanently broken message cannot be redelivered endlessly on the hot queue. Route it to dead-letter storage and treat the original delivery as handled per policy.
 
-Tuy nhiên, nếu tự viết consumer **publish sang DLQ rồi ack delivery gốc**, lại xuất hiện một cửa sổ giữa hai thao tác:
+However, if a consumer manually **publishes to a DLQ and then acks the original delivery**, another two-step window opens:
 
-- Ack gốc trước khi DLQ được ghi bền vững → message có thể mất khỏi cả hai nơi.
-- DLQ publish thành công trước ack gốc → crash khiến message xuất hiện lại và có thể tạo hai DLQ copies.
+- Ack original before DLQ write is durable -> message lost from both places.
+- DLQ publish succeeds before original ack -> crash makes message reappear and can create two DLQ copies.
 
-Một giải pháp là sử dụng **broker-native dead-lettering** đã được cấu hình và hiểu rõ semantics, hoặc lưu quarantine intent bền vững và chấp nhận duplicate có kiểm soát. Không nói rằng publish-to-DLQ + ack thủ công là transaction nguyên tử nếu công nghệ không có bảo đảm đó.
+One solution is using **broker-native dead-lettering** configured with well-understood semantics, or saving durable quarantine intents while tolerating controlled duplicates. Never claim manual publish-to-DLQ + ack is an atomic transaction unless the technology explicitly guarantees it.
 
-### 15.1. DLQ cần gì?
+### 15.1. What Does a DLQ Need?
 
-- Original event ID và business operation ID.
-- Error class và số attempts.
-- Thời điểm first-seen và last failure.
+- Original event ID and business operation ID.
+- Error class and attempt count.
+- First-seen and last-failure timestamps.
 - Correlation/causation IDs.
-- Safe payload metadata, không vô ý log secret hoặc PII.
-- Quy trình khôi phục, replay, giới hạn thời gian và người phụ trách.
-- Consumer idempotency khi re-drive message.
+- Safe payload metadata without accidentally logging secrets or PII.
+- Recovery, replay, time-limit, and owner procedures.
+- Consumer idempotency upon re-driving messages.
 
-Khi replay, tốt nhất giữ **business identity ban đầu**. Đổi sang ID nghiệp vụ mới để “tránh dedup” có thể gây hiệu ứng trùng tai hại.
+On replay, preserve **the original business identity**. Changing to a new business ID to "bypass deduplication" can cause harmful duplicate effects.
 
-## 16. Xử lý batch và acknowledgment: đừng bỏ qua record lỗi
+## 16. Batch Processing and Acknowledgment: Never Skip Failed Records
 
-Với batch processing, một consumer có thể poll 100 records, xử lý 99 thành công và record thứ 70 lỗi. Nếu commit offset tới sau record 100, các records chưa xử lý thành công trước đó có thể bị bỏ qua.
+With batch processing, a consumer may poll 100 records, process 99 cleanly, and fail on record 70. Committing offsets past record 100 can skip earlier unfinished records.
 
-### 16.1. Quy tắc contiguous progress
+### 16.1. Contiguous Progress Rule
 
-Đối với một Kafka topic-partition, chỉ commit tiến độ vượt qua **dải records liên tiếp** đã xử lý thành công theo chính sách. Nếu records 10–14 thành công, 15 chưa xử lý, 16–20 đã xong song song, chưa được commit offset 21 nếu việc đó làm bỏ qua 15.
+For a Kafka topic-partition, advance committed progress only past a **contiguous range of records** processed successfully per policy. If records 10–14 succeeded, 15 is unfinished, and 16–20 finished in parallel, never commit offset 21 if doing so skips 15.
 
-### 16.2. Parallel workers
+### 16.2. Parallel Workers
 
-Nếu listener giao records vào thread pool rồi return ngay, framework có thể coi callback đã xử lý trong khi worker còn đang chạy. Cần một chiến lược rõ:
+If a listener hands records to a thread pool and returns immediately, the framework may assume the callback finished while workers are still running. Define a clear strategy:
 
-- Chỉ ack khi CompletableFuture/worker hoàn tất và effect đã commit.
-- Không gọi ack API từ thread không được framework/protocol cho phép.
-- Theo dõi in-flight jobs khi consumer rebalance/shutdown.
-- Duy trì thứ tự và không commit vượt “lỗ” trên partition.
-- Dùng bounded concurrency/backpressure để không poll quá nhiều message.
+- Ack only once `CompletableFuture`/workers finish and effects commit.
+- Never call ack APIs from threads disallowed by the framework/protocol.
+- Track in-flight jobs during consumer rebalances/shutdowns.
+- Maintain order and never commit past "holes" in a partition.
+- Use bounded concurrency/backpressure to avoid polling too many messages.
 
-Khi consumer mất quyền sở hữu partition sau rebalance, nó có thể đã commit DB nhưng chưa commit offset. Consumer tiếp theo vẫn cần idempotency.
+When a consumer loses partition ownership on rebalance, it may have committed the DB without committing offsets. The next consumer still needs idempotency.
 
-### 16.3. RabbitMQ multiple ack
+### 16.3. RabbitMQ Multiple Ack
 
-Với AMQP, một số API cho phép ack nhiều deliveries tới một delivery tag. **Không dùng multiple ack** nếu có delivery trước đó chưa xử lý thành công; điều này có thể xác nhận cả những deliveries còn dở dang.
+In AMQP, some APIs permit acking multiple deliveries up to a delivery tag. **Do not use multiple ack** if any prior delivery has not finished processing; doing so confirms incomplete deliveries.
 
-Cần hiểu delivery tag scope của channel và lifecycle khi channel đóng. Chỉ gọi ack theo cách framework/protocol đảm bảo không nuốt các công việc chưa hoàn thành.
+Understand channel-scoped delivery tags and channel-close lifecycles. Invoke ack only in ways guaranteed by the framework/protocol not to swallow unfinished work.
 
-## 17. Lỗi retry storm khi ack sau commit
+## 17. Retry Storms When Acking After Commit
 
-Ack sau commit an toàn hơn trước nguy cơ mất xử lý, nhưng nếu lỗi vĩnh viễn khiến consumer không bao giờ commit, broker liên tục gửi lại có thể tạo:
+Acking after commit protects against lost work, yet if a permanent error stops the consumer from ever committing, constant redelivery can trigger:
 
-- Requeue hot loop và CPU cao.
-- Một partition Kafka kẹt vĩnh viễn.
-- Hàng đợi phát triển vượt giới hạn.
-- Tăng tải database với nhiều transaction lặp.
-- DLQ bị bỏ qua vì retry vô hạn.
-- Hệ thống downstream saturation.
+- Requeue hot loops and high CPU.
+- A permanently stalled Kafka partition.
+- Unbounded queue growth.
+- Elevated DB load from repeated transactions.
+- Bypassed DLQs due to infinite retries.
+- Downstream saturation.
 
-Cần policy:
+Establish policies:
 
-1. Lỗi tạm thời vs vĩnh viễn.
-2. Backoff + jitter, giới hạn attempts/thời gian.
-3. Timeout/deadline và retry budget.
-4. DLQ/quarantine khi không thể xử lý.
-5. Alert theo độ tuổi/lag thay vì chỉ số lỗi.
-6. Replay/reconciliation khi đã sửa nguyên nhân.
+1. Transient vs. permanent errors.
+2. Backoff + jitter, attempt/time limits.
+3. Timeouts/deadlines and retry budgets.
+4. DLQ/quarantine when unprocessable.
+5. Alerts on age/lag rather than error counts alone.
+6. Replay/reconciliation once root cause is fixed.
 
-**Không ack trước transaction như một “mẹo giảm retry”** nếu kết quả nghiệp vụ bắt buộc phải được thực hiện.
+**Never ack before transaction commit as a "trick to cut retries"** if the business effect must be executed.
 
-## 18. Idempotency và concurrency: giao lại trên hai consumer
+## 18. Idempotency and Concurrency: Redelivery Across Two Consumers
 
-Một vấn đề nâng cao: khi queue/partition ownership thay đổi, hoặc có nhiều messages độc lập chứa cùng business key, hai consumer có thể chạy đồng thời.
+An advanced scenario: when queue/partition ownership shifts, or independent messages carry the same business key, two consumers can execute concurrently.
 
-Nếu cả hai cùng SELECT “reservation R-123 chưa có” rồi trừ stock, business effect vẫn có thể lặp dù có check trong application.
+If both run `SELECT` seeing "reservation R-123 does not exist" and deduct stock, the business effect still duplicates despite application checks.
 
-### 18.1. Dùng unique business key ở DB
+### 18.1. Enforce Unique Business Keys in the DB
 
 ```sql
 CREATE TABLE stock_reservation (
@@ -713,9 +713,9 @@ CREATE TABLE stock_reservation (
 );
 ```
 
-Nếu duplicate request cùng reservationId đến, unique constraint ngăn hai reservation records. **Mọi thay đổi stock phải nằm trong cùng transaction** để insert conflict rollback việc trừ stock đã làm.
+If a duplicate request with the same `reservationId` arrives, the unique constraint blocks a second reservation record. **All stock changes must share that transaction** so an insert conflict rolls back the stock deduction.
 
-### 18.2. Atomic stock update
+### 18.2. Atomic Stock Update
 
 ```sql
 UPDATE stock
@@ -725,19 +725,19 @@ WHERE sku = :sku
 RETURNING available;
 ```
 
-Nếu 0 rows được cập nhật, có thể SKU không tồn tại hoặc không đủ hàng; business code cần phân biệt theo contract. Query này chống oversell cho mô hình đơn giản khi được thực thi đúng transaction và khóa uniqueness.
+If 0 rows update, either the SKU does not exist or stock is insufficient; business code distinguishes per contract. This query prevents overselling in simple models when run inside proper transactions and uniqueness locks.
 
-Một câu if trong Java sau SELECT chưa đủ nếu request đồng thời cùng thấy stock=5. Cần bảo vệ invariant ở đúng nguồn lưu trữ.
+A Java `if` after `SELECT` fails when concurrent requests both see `stock=5`. Enforce invariants in the authoritative store.
 
-### 18.3. Transaction isolation
+### 18.3. Transaction Isolation
 
-READ COMMITTED, REPEATABLE READ và SERIALIZABLE có semantics khác nhau tùy DB. Isolation level cao có thể làm transaction bị abort do serialization conflict; ứng dụng cần retry **toàn transaction** khi được phép.
+`READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE` vary across DBs. Higher isolation levels can abort transactions on serialization conflicts; applications should retry **the entire transaction** when allowed.
 
-Không dựa vào một mức isolation chung để bỏ qua unique constraint và business identity. Cơ chế cụ thể phải khớp invariant được bảo vệ.
+Never rely on a generic isolation level to skip unique constraints and business identity. Specific safeguards must match protected invariants.
 
-## 19. Thực hành với Spring Boot và RabbitMQ
+## 19. Practice with Spring Boot and RabbitMQ
 
-Ví dụ dưới minh họa việc **tách listener không transactional khỏi service transactional**, để ack chỉ sau lời gọi service đã return/commit.
+The example below illustrates **separating a non-transactional listener from a transactional service**, so ack executes only after the service call returns/commits.
 
 ```java
 @Component
@@ -755,34 +755,34 @@ public class ReservationRabbitListener {
         @Header(AmqpHeaders.DELIVERY_TAG) long tag
     ) throws IOException {
         try {
-            handler.handle(event);  // @Transactional DB đã commit khi return.
+            handler.handle(event);  // @Transactional DB committed upon return.
             channel.basicAck(tag, false);
         } catch (TransientDataAccessException ex) {
-            // Chính sách thực nên backoff/delay; requeue ngay có thể hot loop.
+            // Real policy should backoff/delay; immediate requeue can hot loop.
             channel.basicNack(tag, false, true);
         } catch (InvalidEventException ex) {
-            // Chỉ phù hợp nếu DLX/quarantine được cấu hình và giám sát.
+            // Only suitable if DLX/quarantine is configured and monitored.
             channel.basicReject(tag, false);
         }
     }
 }
 ```
 
-**Điều kiện bắt buộc của ví dụ:**
+**Mandatory conditions for this example:**
 
-- Listener container phải được cấu hình **manual acknowledgment**, không phải AUTO/auto-ack theo ngữ nghĩa khác.
-- Import các loại Channel, header và exceptions phù hợp phiên bản project.
-- Framework container có error handler, retry và transaction policy riêng; không trộn xử lý exception thủ công với container recovery theo cách làm double-ack.
-- Hành vi khi channel đóng, ack thất bại và redelivery phải được test.
-- handler.handle phải dùng cùng local DB transaction cho state/inbox/outbox.
-- Không dùng basicNack(requeue=true) liên tục cho poison message.
-- Nếu ứng dụng dùng declarative container transaction/AMQP transaction, xem lại thời điểm commit từng resource thay vì giả định sample này bảo đảm mọi thứ.
+- The listener container must be configured for **manual acknowledgment**, not AUTO/auto-ack under other semantics.
+- Import Channel, header, and exception types matching your project version.
+- Framework containers have their own error handlers, retries, and transaction policies; do not mix manual exception handling with container recovery in ways causing double-acks.
+- Test behavior on channel closure, ack failure, and redelivery.
+- `handler.handle` must share one local DB transaction for state/inbox/outbox.
+- Do not call `basicNack(requeue=true)` continuously for poison messages.
+- If using declarative container/AMQP transactions, inspect exact commit timing per resource rather than assuming this sample covers everything.
 
-**Ví dụ là sơ đồ trách nhiệm**, không phải cấu hình production có thể dán nguyên xi vào mọi phiên bản Spring AMQP.
+**This example is a responsibility diagram**, not production config to paste verbatim across all Spring AMQP versions.
 
-## 20. Thực hành với Spring Kafka: phân biệt DB transaction và offset
+## 20. Practice with Spring Kafka: Separating DB Transactions and Offsets
 
-Ví dụ cấu trúc listener:
+Illustrative listener structure:
 
 ```java
 @Component
@@ -796,218 +796,218 @@ public class OrderEventKafkaListener {
     @KafkaListener(topics = "orders.events", groupId = "billing")
     public void onEvent(OrderEvent event, Acknowledgment ack) {
         service.applyInLocalTransaction(event);
-        // Sau khi service return/commit thành công.
+        // After service returns/commits successfully.
         ack.acknowledge();
     }
 }
 ```
 
-### 20.1. Những gì phải cấu hình/xác minh
+### 20.1. What Must Be Configured/Verified
 
-- Listener container đang dùng **manual acknowledgment** phù hợp và có cung cấp Acknowledgment parameter.
-- Thời điểm acknowledgment được framework convert thành offset commit có thể phụ thuộc ack mode; không nhất thiết commit ngay trong cùng stack frame.
-- Nếu service ném exception/commit thất bại, listener không ack.
-- Error handler/seek/retry và DLT policy không đánh dấu record là hoàn tất sai cách.
-- Đã xác định consumer auto-commit hay không và việc đó không vô tình chạy trước DB commit.
-- Nếu listener xử lý batch, quản lý offset tương ứng từng record/partition.
-- Với rebalances, in-flight tasks và commit failures, idempotency giữ business effect đúng.
+- Listener container uses proper **manual acknowledgment** and supplies the `Acknowledgment` parameter.
+- When the framework converts acknowledgment into an offset commit depends on ack mode; it may not commit in the same stack frame.
+- If the service throws an exception / fails commit, the listener does not ack.
+- Error handler/seek/retry and DLT policies do not wrongly mark records complete.
+- Verify consumer auto-commit is off and cannot accidentally run prior to DB commit.
+- If processing batches, manage offsets per record/partition.
+- Across rebalances, in-flight tasks, and commit failures, idempotency keeps business effects accurate.
 
-Một số mode có thể được framework tự quản lý offset sau listener thành công, không cần gọi manual ack. Mấu chốt là **chứng minh tiến độ được ghi nhận sau durable processing**, chứ không phải ép mọi dự án dùng một annotation hoặc API.
+Some modes let the framework manage offsets after listener completion without calling manual ack. The key is **proving progress records only after durable processing**, not forcing every project onto a single annotation or API.
 
-## 21. Bài toán đổi thứ tự commit giữa DB và broker
+## 21. Reordering Commits Between DB and Broker
 
-Có thể có người đề xuất “dùng transaction của broker và transaction của DB, commit cả hai trong một method”.
+Someone may propose: "use a broker transaction and a DB transaction, committing both inside one method."
 
-Tùy framework, hai transaction local có thể được phối hợp theo một thứ tự; nhưng nếu không có cơ chế atomic commit phân tán thực sự, vẫn còn cửa sổ:
+Depending on the framework, two local transactions can be ordered sequentially; yet without true distributed atomic commit, windows persist:
 
-- DB commit thành công, broker transaction commit thất bại.
-- Broker commit thành công, DB commit thất bại.
-- Coordinator/process crash giữa hai commit.
+- DB commits, broker transaction commit fails.
+- Broker commits, DB commit fails.
+- Coordinator/process crashes between the two commits.
 
-**Đặt hai annotation @Transactional gần nhau không tự biến hai resources thành một distributed ACID transaction.**
+**Placing two `@Transactional` annotations next to each other does not turn two resources into a distributed ACID transaction.**
 
-### 21.1. Khi nào 2PC/XA?
+### 21.1. When 2PC/XA?
 
-Một cơ chế two-phase commit có thể cung cấp atomic commit cho những tài nguyên và driver hỗ trợ đúng giao thức, với chi phí về coordinator, lock, recovery và availability. Tuy nhiên, nhiều broker, API ngoài hoặc cloud services không cung cấp hợp đồng XA end-to-end thích hợp cho quy trình.
+Two-phase commit provides atomic commits across resources and drivers genuinely supporting the protocol, at the cost of coordinators, locks, recovery complexity, and availability. Many brokers, external APIs, or cloud services lack suitable end-to-end XA contracts.
 
-Với microservices độc lập, outbox/inbox và idempotent workflow thường thực dụng hơn. Nếu tổ chức lựa chọn distributed transaction, phải ghi rõ resources tham gia, recovery semantics và failure modes, không coi nó là tính năng mặc định.
+For independent microservices, outbox/inbox and idempotent workflows are usually more practical. If adopting distributed transactions, document participating resources, recovery semantics, and failure modes instead of treating it as a default feature.
 
-### 21.2. Không đánh tráo nghĩa “exactly once”
+### 21.2. Do Not Misuse the Term "Exactly Once"
 
-Một câu như “Kafka exactly once” phải được diễn giải theo phạm vi:
+A phrase like "Kafka exactly once" must be scoped explicitly:
 
-- Bản ghi trong output Kafka topics?
+- Records in output Kafka topics?
 - Kafka Streams state store?
 - Consumer local DB?
-- Kết quả gửi email?
-- Payment captured ở external provider?
-- Kết quả cuối cùng của saga?
+- Email delivery result?
+- Payment captured at an external provider?
+- Final saga outcome?
 
-Chỉ tuyên bố bảo đảm cho phạm vi đã có bằng chứng kỹ thuật/test. Đối với external side effect, cần business idempotency và reconciliation theo contract provider.
+Claim guarantees only for scopes backed by technical/test evidence. External side effects still need business idempotency and reconciliation per provider contracts.
 
-## 22. Trạng thái Unknown và quyết định ack
+## 22. Unknown States and Ack Decisions
 
-Trong hệ phân tán, “request bị timeout” không chứng minh “downstream chưa xử lý”. Ví dụ:
+In distributed systems, "request timed out" does not prove "downstream never processed." For example:
 
-1. Inventory A nhận ReserveStock.
-2. Transaction commit thành công.
-3. Response về caller bị mất.
-4. Caller retry qua Inventory B.
-5. B có thể đọc cùng database với A.
+1. Inventory A receives `ReserveStock`.
+2. Transaction commits cleanly.
+3. Response to caller drops.
+4. Caller retries via Inventory B.
+5. B reads the same database as A.
 
-Nếu dùng reservationId ổn định và unique key, B trả ALREADY_RESERVED hoặc kết quả trước đó. Nếu tạo reservationId mới, hệ thống có thể giữ thêm hàng.
+With a stable `reservationId` and unique key, B returns `ALREADY_RESERVED` or the prior outcome. Generating a fresh `reservationId` would reserve additional stock.
 
-Điều này cho thấy ranh giới ack cần gắn với **business operation identity**, không chỉ một delivery attempt.
+This shows ack boundaries must bind to **business operation identity**, not individual delivery attempts.
 
-### 22.1. Ack khi chỉ mới tiếp nhận vào durable work queue?
+### 22.1. Acking Upon Ingestion into a Durable Work Queue?
 
-Có thể hợp lệ nếu một consumer làm vai trò “ingestion adapter”: nó nhận message, ghi **durable intent** vào DB/queue cục bộ cùng dedup rồi ack broker. Một worker khác tiếp tục xử lý sau.
+Valid when a consumer acts as an "ingestion adapter": it receives a message, writes a **durable intent** into a local DB/queue alongside deduplication, and then acks the broker. Another worker processes it later.
 
-Nhưng hệ thống phải có:
+However, the system must ensure:
 
-- Bản ghi work không mất sau crash.
-- Một worker/reconciler chắc chắn sẽ đọc lại phần chưa hoàn tất theo SLA.
-- Idempotency ở bước tiếp theo.
-- Visibility timeout/lease hoặc state machine để tránh work bị kẹt.
-- Dead-letter/manual handling cho công việc không hoàn thành.
-- Theo dõi tuổi Pending và khả năng khôi phục.
+- Work records survive crashes.
+- A worker/reconciler reliably reads unfinished items within SLA.
+- Downstream steps remain idempotent.
+- Visibility timeouts/leases or state machines prevent stuck work.
+- Dead-letter/manual handling exists for uncompletable tasks.
+- Pending age and recovery capability are monitored.
 
-Nếu chỉ ghi vào in-memory queue rồi ack, process crash có thể làm mất work. **Durable acceptance khác với hoàn tất nghiệp vụ**; contract phải nói rõ.
+If written only to an in-memory queue before acking, process crashes lose work. **Durable acceptance differs from business completion**; contracts must state this clearly.
 
-## 23. Rủi ro thực tế khi phản hồi “thành công” quá sớm
+## 23. Practical Risks of Reporting "Success" Too Early
 
-Hãy phân biệt:
+Distinguish:
 
-- Broker ack: consumer không cần nhận lại delivery đó theo policy thông thường.
-- HTTP 202 Accepted: server đã tiếp nhận yêu cầu để xử lý sau theo contract.
-- HTTP 200 OK: operation trả kết quả tại thời điểm hiện tại theo contract.
-- Domain event BusinessCompleted: nghiệp vụ tương ứng được owner ghi nhận đã hoàn tất.
+- Broker ack: consumer need not receive that delivery again under normal policy.
+- HTTP 202 Accepted: server accepted the request for asynchronous processing per contract.
+- HTTP 200 OK: operation returns its current result per contract.
+- Domain event `BusinessCompleted`: the domain owner recorded completion of the business step.
 
-Nếu một Checkout API trả “Order Confirmed” trong khi chỉ mới enqueue PaymentRequested, người dùng có thể hiểu sai trạng thái. Một thiết kế đúng có thể trả Pending và cung cấp GET status/query event result.
+If a Checkout API returns "Order Confirmed" when it merely enqueued `PaymentRequested`, users get misled. Proper designs return `Pending` and expose status queries or result events.
 
-Sự khác biệt này cũng liên quan **outbox**: Order có thể commit PENDING và outbox event trước khi Payment thực hiện authorization; không nên coi outbox được ghi là bằng chứng Payment đã thành công.
+This distinction also applies to **outboxes**: Order can commit `PENDING` and an outbox event before Payment runs authorization; never treat writing the outbox as proof Payment succeeded.
 
-## 24. Metrics và observability cho ack/commit
+## 24. Metrics and Observability for Ack/Commit
 
-Một hệ thống truyền sự kiện tin cậy cần giám sát riêng:
+Reliable event delivery systems need dedicated tracking:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| consumer_processing_success/error | Số messages xử lý thành công/thất bại |
-| local_db_commit_success/failure | Số transaction commit/rollback |
-| consumer_ack_success/failure | Vấn đề với tiến độ broker |
-| offset_commit_lag | Records đã xử lý nhưng tiến độ group chưa ghi |
-| redelivery_count | Bao nhiêu delivery được gửi lại |
-| duplicate_detected_count | Idempotency đang chặn tác dụng phụ lặp |
-| retry_attempts_per_operation | Retry amplification |
-| oldest_unacked_age | Message chưa được xác nhận quá lâu |
-| consumer_lag | Dữ liệu Kafka/queue chưa xử lý |
-| outbox_oldest_age | Event intent chưa được publish |
-| publisher_confirm_error | Producer/relay chưa chắc broker nhận |
-| DLQ_depth/oldest_age | Message lỗi chưa xử lý |
-| reconciliation_pending_age | Business effect có kết quả chưa rõ |
-| business_invariant_violation | Lỗi thực sự cần ưu tiên cao |
+| `consumer_processing_success/error` | Messages processed successfully/failed |
+| `local_db_commit_success/failure` | Transaction commits/rollbacks |
+| `consumer_ack_success/failure` | Broker progress issues |
+| `offset_commit_lag` | Processed records whose group progress is uncommitted |
+| `redelivery_count` | Deliveries sent again |
+| `duplicate_detected_count` | Idempotency blocking repeated side effects |
+| `retry_attempts_per_operation` | Retry amplification |
+| `oldest_unacked_age` | Longest-unacknowledged message |
+| `consumer_lag` | Unprocessed Kafka/queue data |
+| `outbox_oldest_age` | Unpublished event intents |
+| `publisher_confirm_error` | Producer/relay unsure broker persisted |
+| `DLQ_depth/oldest_age` | Unhandled failed messages |
+| `reconciliation_pending_age` | Business effects with unclear outcomes |
+| `business_invariant_violation` | High-priority real errors |
 
-Không cố làm duplicate_detected_count bằng 0 bằng cách tắt redelivery. **Duplicate được phát hiện và bỏ qua an toàn là một cơ chế phòng vệ hoạt động đúng**.
+Do not try to force `duplicate_detected_count` to 0 by disabling redelivery. **Safely detected and skipped duplicates prove defenses are working.**
 
-### 24.1. Trace và correlation
+### 24.1. Traces and Correlation
 
-Message metadata có thể gồm:
+Message metadata can include:
 
-- eventId, eventType, schemaVersion.
-- businessOperationId, aggregateId, aggregateVersion.
-- correlationId, causationId.
-- occurredAt/publishedAt/processedAt.
-- Consumer name, retry attempt và outcome.
+- `eventId`, `eventType`, `schemaVersion`.
+- `businessOperationId`, `aggregateId`, `aggregateVersion`.
+- `correlationId`, `causationId`.
+- `occurredAt`/`publishedAt`/`processedAt`.
+- Consumer name, retry attempt, and outcome.
 
-Log nên phân biệt:
+Logs should distinguish:
 
-- FIRST_PROCESSING_COMMITTED.
-- DUPLICATE_ALREADY_COMMITTED.
-- TRANSIENT_ERROR_RETRY_SCHEDULED.
-- REJECTED_BUSINESS_OUTCOME.
-- QUARANTINED_INVALID_EVENT.
-- UNKNOWN_EXTERNAL_OUTCOME.
-- ACK_FAILED_AFTER_COMMIT.
+- `FIRST_PROCESSING_COMMITTED`.
+- `DUPLICATE_ALREADY_COMMITTED`.
+- `TRANSIENT_ERROR_RETRY_SCHEDULED`.
+- `REJECTED_BUSINESS_OUTCOME`.
+- `QUARANTINED_INVALID_EVENT`.
+- `UNKNOWN_EXTERNAL_OUTCOME`.
+- `ACK_FAILED_AFTER_COMMIT`.
 
-Không log raw credit card data, access token hoặc PII không cần thiết vào payload/metric labels. Một trace có thể lưu thông tin business identity đã được giảm thiểu, không cần chứa toàn bộ message.
+Never log raw credit card numbers, access tokens, or unnecessary PII in payloads/metric labels. Traces can carry minimized business identifiers without storing entire messages.
 
-## 25. Kế hoạch kiểm thử failure windows
+## 25. Failure-Window Testing Plan
 
-Happy path “nhận → save → ack” không chứng minh an toàn. Cần dừng process tại từng điểm:
+Happy-path "receive -> save -> ack" proves little safety. Stop processes at every boundary:
 
-### 25.1. Test 1 — Crash trước DB commit
+### 25.1. Test 1 — Crash Before DB Commit
 
-- Consumer nhận message.
-- Bắt đầu DB transaction, chưa commit.
-- Chủ động kill process hoặc gây rollback.
-- Khởi động lại consumer.
-- **Mong đợi:** broker có thể redeliver (theo policy, retention và cấu hình); lần xử lý tiếp theo commit effect một lần.
+- Consumer receives message.
+- Begins DB transaction, has not committed yet.
+- Force-kill process or induce rollback.
+- Restart consumer.
+- **Expected:** broker can redeliver (per policy, retention, config); next attempt commits effect once.
 
-### 25.2. Test 2 — Crash sau DB commit, trước ack
+### 25.2. Test 2 — Crash After DB Commit, Before Ack
 
-- Consumer nhận message.
-- Commit thành công stock/reservation/inbox.
-- Dừng process trước acknowledgment.
-- Cho message được giao lại.
-- **Mong đợi:** duplicate được nhận diện; stock không giảm lần thứ hai; consumer ack sau khi xác nhận đã xử lý an toàn.
+- Consumer receives message.
+- Commits stock/reservation/inbox cleanly.
+- Kill process before acknowledgment.
+- Let message redeliver.
+- **Expected:** duplicate detected; stock not deducted twice; consumer acks after confirming safe handling.
 
-### 25.3. Test 3 — Commit thất bại muộn
+### 25.3. Test 3 — Late Commit Failure
 
-- Tạo conflict/constraint violation phát sinh khi flush hoặc commit.
-- Listener phải quan sát exception từ transactional service.
-- **Mong đợi:** không ack thành công; toàn bộ local effect rollback; retry hoặc phân loại lỗi thích hợp.
+- Trigger conflict/constraint violation during flush or commit.
+- Listener must observe the exception from the transactional service.
+- **Expected:** no success ack; all local effects roll back; retry or classify error properly.
 
-### 25.4. Test 4 — Ack không chắc chắn
+### 25.4. Test 4 — Uncertain Ack
 
-- Cho DB commit hoàn tất.
-- Cắt kết nối broker ngay khi gửi ack/commit offset.
-- **Mong đợi:** dù broker ghi nhận ack hay chưa, lần redelivery nếu có không làm tác dụng phụ lặp.
+- Let DB commit finish.
+- Sever broker connection right while sending ack/committing offset.
+- **Expected:** whether broker recorded ack or not, any redelivery creates zero duplicate side effects.
 
-### 25.5. Test 5 — Publisher confirm mất
+### 25.5. Test 5 — Lost Publisher Confirm
 
-- Outbox relay publish.
-- Broker nhận nhưng confirm về relay bị mất.
-- Relay retry với cùng eventId.
-- **Mong đợi:** consumer idempotent, trạng thái cuối đúng; outbox tiến triển sau khi có bằng chứng/đối soát hợp lệ.
+- Outbox relay publishes.
+- Broker persists yet confirm back to relay drops.
+- Relay retries with the same `eventId`.
+- **Expected:** consumer is idempotent, final state correct; outbox advances once valid proof/reconciliation arrives.
 
-### 25.6. Test 6 — Batch có record lỗi ở giữa
+### 25.6. Test 6 — Batch with Mid-Batch Failure
 
 - Poll offsets 10–19.
-- Record 14 thất bại; records sau có thể xử lý song song.
-- **Mong đợi:** không commit vượt qua record 14 như đã hoàn tất; replay an toàn mà không làm trùng effects của records đã commit DB.
+- Record 14 fails while later records may run concurrently.
+- **Expected:** never commit past record 14 as done; safe replay without duplicating DB-committed effects.
 
-### 25.7. Test 7 — Rebalance, shutdown và takeover
+### 25.7. Test 7 — Rebalance, Shutdown, and Takeover
 
-- Consumer A có record đang xử lý.
-- Bị revoke partition/channel hoặc mất connection.
-- Consumer B nhận lại record.
-- **Mong đợi:** uniqueness và state machine giữ invariant; không double reservation.
+- Consumer A has an in-flight record.
+- Partition/channel revoked or connection lost.
+- Consumer B receives the record.
+- **Expected:** uniqueness and state machines preserve invariants; zero double reservations.
 
-### 25.8. Test 8 — Poison message và DLQ
+### 25.8. Test 8 — Poison Message and DLQ
 
-- Một payload không thể deserialize.
-- Retry hữu hạn/delay hoặc DLQ theo policy.
-- **Mong đợi:** không hot loop; message còn có evidence để xử lý; backlog có alert; replay không đổi business identity.
+- Un-deserializable payload.
+- Bounded/delayed retries or DLQ per policy.
+- **Expected:** no hot loop; message retains evidence for resolution; backlog alerts; replay keeps business identity.
 
-### 25.9. Test 9 — External side effect Unknown
+### 25.9. Test 9 — Unknown External Side Effect
 
-- Payment gateway thành công nhưng response timeout.
-- Consumer crash trước khi lưu result.
-- Broker redeliver.
-- **Mong đợi:** cùng paymentAttemptId/idempotency key và reconciliation, không charge mới bừa bãi.
+- Payment gateway succeeds yet drops response on timeout.
+- Consumer crashes before persisting result.
+- Broker redelivers.
+- **Expected:** same `paymentAttemptId`/idempotency key and reconciliation; no blind new charge.
 
-### 25.10. Test 10 — Business rejection
+### 25.10. Test 10 — Business Rejection
 
-- Inventory không đủ hàng.
-- Ghi rejection result/outbox có kiểm soát.
-- **Mong đợi:** ack sau khi outcome bền vững; không retry mãi như lỗi database.
+- Inventory lacks stock.
+- Persist rejection outcome/outbox cleanly.
+- **Expected:** ack after durable outcome; never retry endlessly like a DB outage.
 
-Các kiểm thử này nên chạy với broker và database gần production semantics, ví dụ môi trường tích hợp/Testcontainers phù hợp. Fake in-memory hữu ích để test domain nhưng không mô phỏng đầy đủ offset commit, channel close, crash, network partition và unique constraint concurrency.
+Run these tests against brokers and databases matching production semantics, e.g., appropriate integration environments/Testcontainers. In-memory fakes help test domain rules yet fail to simulate offset commits, channel closures, crashes, network partitions, and unique constraint concurrency.
 
-## 26. Kịch bản đầu-cuối: Order → Inventory → Payment
+## 26. End-to-End Scenario: Order -> Inventory -> Payment
 
-### 26.1. Kiến trúc đề xuất
+### 26.1. Proposed Architecture
 
 ```mermaid
 flowchart TD
@@ -1024,123 +1024,123 @@ flowchart TD
     Broker --> Order
 ```
 
-Mỗi owner có local transaction. Order, Inventory, Payment không cùng commit bằng một transaction SQL chung.
+Each owner has local transactions. Order, Inventory, and Payment do not commit together inside a shared SQL transaction.
 
-### 26.2. Luồng thành công
+### 26.2. Success Flow
 
-1. Order ghi PENDING và outbox OrderPlaced trong một local transaction.
-2. Outbox relay publish event và xử lý broker confirm.
-3. Inventory consume, transactionally dedup + reserve stock + ghi result outbox.
-4. **Inventory ack sau khi transaction commit**.
-5. StockReserved được relay ra broker (có thể trùng).
-6. Payment nhận command/result theo workflow, quản lý payment attempt ID bền vững.
-7. Payment gọi gateway bằng idempotency key, ghi kết quả + outbox và ack khi đã hoàn tất trách nhiệm có thể phục hồi.
-8. Order consume result, update state idempotent rồi ack sau local commit.
+1. Order writes `PENDING` and outbox `OrderPlaced` in one local transaction.
+2. Outbox relay publishes event and handles broker confirm.
+3. Inventory consumes, transactionally deduplicates + reserves stock + writes result outbox.
+4. **Inventory acks after transaction commit.**
+5. `StockReserved` is relayed to broker (duplicates possible).
+6. Payment receives command/result per workflow, managing durable payment attempt IDs.
+7. Payment calls gateway with idempotency key, writes result + outbox, and acks once recoverable responsibility is complete.
+8. Order consumes result, updates state idempotently, and acks after local commit.
 
-### 26.3. Một số nhánh thất bại
+### 26.3. Failure Branches
 
-**Inventory commit rồi crash trước ack:** StockReserved vẫn được ghi outbox; redelivery OrderPlaced không làm reserve thêm nếu reservationId đã tồn tại.
+**Inventory commits then crashes before ack:** `StockReserved` is already in outbox; redelivery of `OrderPlaced` avoids extra reservation because `reservationId` already exists.
 
-**Outbox publish rồi crash trước mark sent:** StockReserved có thể phát hai lần; downstream dedup eventId và business operation.
+**Outbox publishes then crashes before mark sent:** `StockReserved` may emit twice; downstream deduplicates `eventId` and business operation.
 
-**Payment gateway timeout:** Payment giữ trạng thái UNKNOWN/PENDING_RECONCILIATION và không gọi bằng key mới vô điều kiện.
+**Payment gateway timeout:** Payment holds `UNKNOWN`/`PENDING_RECONCILIATION` and avoids calling unconditionally with a fresh key.
 
-**Order consumer nhận duplicate PaymentAuthorized:** Order không chuyển trạng thái lần hai hoặc tạo hai shipment requests nếu operation key/state guard đã đúng.
+**Order consumer receives duplicate `PaymentAuthorized`:** Order neither transitions state twice nor emits two shipment requests if operation keys/state guards work properly.
 
-**Broker DLQ một event quan trọng:** Workflow vẫn Pending/Compensating và hệ thống có alarm, không giả định đã hoàn tất vì message ra khỏi queue chính.
+**Broker DLQs a critical event:** Workflow stays Pending/Compensating and alarms fire rather than assuming completion simply because the message left the main queue.
 
-### 26.4. Khái niệm "hoàn tất"
+### 26.4. Definition of "Complete"
 
-Với từng điểm cần thống nhất:
+Agree explicitly per milestone:
 
-- Outbox persisted: đã ghi **ý định phát**.
-- Broker confirmed: message được broker tiếp nhận ở mức được cấu hình.
-- Consumer DB committed: business effect của consumer đã được ghi.
-- Consumer acked: delivery được broker coi là hoàn tất theo protocol.
-- Workflow completed: trạng thái nghiệp vụ tổng thể đã đạt một kết thúc hợp lệ.
+- Outbox persisted: **publish intent** saved.
+- Broker confirmed: message accepted by broker at configured durability.
+- Consumer DB committed: consumer's business effect persisted.
+- Consumer acked: delivery treated as done by broker per protocol.
+- Workflow completed: overall business state reached a valid terminal outcome.
 
-Một dashboard có thể hiển thị riêng các mốc này. Không gộp thành một cờ SUCCESS mơ hồ.
+Dashboards can show each milestone separately. Never collapse them into one vague `SUCCESS` flag.
 
-## 27. Những anti-pattern cần tránh
+## 27. Anti-Patterns to Avoid
 
-### 27.1. Ack trong method @Transactional trước khi method return
+### 27.1. Acking Inside `@Transactional` Before Return
 
-Lỗi: tưởng repository.save là DB commit. Giải pháp: tách listener và transactional handler hoặc dùng transaction callback có chứng minh commit đúng thời điểm.
+Bug: assuming `repository.save` equals DB commit. Fix: separate listener from transactional handler or use transaction callbacks proven to align with commit timing.
 
-### 27.2. DB commit sau khi ack vì “sợ nhận message trùng”
+### 27.2. DB Commit After Ack Out of "Fear of Duplicate Messages"
 
-Lỗi: có thể mất nghiệp vụ khi crash. Giải pháp: commit trước ack và xử lý idempotency, trừ khi workload chấp nhận mất có chủ ý.
+Bug: work can be lost on crash. Fix: commit before ack and handle idempotency, unless the workload intentionally tolerates loss.
 
-### 27.3. Coi manual ack là exactly-once
+### 27.3. Treating Manual Ack as Exactly-Once
 
-Lỗi: crash sau commit trước ack vẫn có redelivery. Giải pháp: inbox, business unique key, atomic transaction và replay tests.
+Bug: crash after commit before ack still causes redelivery. Fix: inbox, business unique keys, atomic transactions, and replay tests.
 
-### 27.4. Producer publish sau DB commit nhưng không có outbox
+### 27.4. Producer Publishes After DB Commit Without an Outbox
 
-Lỗi: crash giữa hai bước làm mất event. Giải pháp: transactional outbox hoặc cơ chế đáng tin cậy tương đương.
+Bug: crash between the two steps loses events. Fix: transactional outbox or equivalent durable mechanism.
 
-### 27.5. Outbox relay thay eventId mỗi lần retry
+### 27.5. Outbox Relay Changes `eventId` on Each Retry
 
-Lỗi: consumer không biết hai messages là cùng logical event. Giải pháp: lưu eventId một lần trong outbox và phát lại cùng identity.
+Bug: consumer cannot tell two messages represent the same logical event. Fix: store `eventId` once in the outbox and re-emit the same identity.
 
-### 27.6. Ghi processed_message trong transaction riêng trước business state
+### 27.6. Writing `processed_message` in a Separate Transaction Before Business State
 
-Lỗi: crash sau mark processed khiến lần sau bỏ qua công việc chưa hoàn thành. Giải pháp: cùng local transaction, hoặc durable work state machine có resume.
+Bug: crashing after marking processed skips unfinished work on future retries. Fix: share one local transaction, or use a resumable durable work state machine.
 
-### 27.7. Chỉ dedup theo broker offset/delivery tag
+### 27.7. Deduplicating Only by Broker Offset / Delivery Tag
 
-Lỗi: identity không phản ánh business operation; replay hoặc producer duplicate có thể khác identity. Giải pháp: eventId và business operation ID ổn định.
+Bug: identities do not reflect business operations; replays or producer duplicates carry different broker identities. Fix: stable `eventId` and business operation IDs.
 
-### 27.8. Commit offset cho cả batch dù một record chưa xong
+### 27.8. Committing Offset for an Entire Batch Despite One Unfinished Record
 
-Lỗi: record lỗi có thể bị bỏ qua. Giải pháp: contiguous progress theo partition, phối hợp parallel processing và error handler.
+Bug: failing records can be skipped. Fix: contiguous partition progress coordinating parallel processing and error handling.
 
-### 27.9. Nack/requeue vô hạn ngay lập tức
+### 27.9. Infinite Immediate Nack/Requeue
 
-Lỗi: poison message gây hot loop và nghẽn queue/partition. Giải pháp: retry có giới hạn, delay/backoff, DLQ và vận hành replay.
+Bug: poison messages trigger hot loops and stall queues/partitions. Fix: bounded retries, delay/backoff, DLQ, and replay ops.
 
-### 27.10. Nhầm publisher confirm với consumer business completion
+### 27.10. Confusing Publisher Confirm with Consumer Business Completion
 
-Lỗi: producer nghĩ nhận confirm là stock/payment đã xử lý. Giải pháp: domain result event hoặc query trạng thái theo contract.
+Bug: producer assumes receiving a confirm means stock/payment finished. Fix: domain result events or contract-based status queries.
 
-### 27.11. Gọi payment gateway lại với idempotency key mới sau timeout
+### 27.11. Retrying Payment Gateway with a New Idempotency Key After Timeout
 
-Lỗi: external outcome có thể đã thành công. Giải pháp: stable paymentAttemptId, provider idempotency và reconciliation.
+Bug: external outcome may have already succeeded. Fix: stable `paymentAttemptId`, provider idempotency, and reconciliation.
 
-### 27.12. Ack khi mới ghi message vào in-memory executor
+### 27.12. Acking Once Enqueued to an In-Memory Executor
 
-Lỗi: process crash mất công việc. Giải pháp: durable intent/work queue rồi mới ack, cùng chính sách phục hồi.
+Bug: process crash drops work. Fix: durable intent/work queue before ack, plus recovery policies.
 
-### 27.13. Dùng @Transactional chung cho Kafka và DB rồi giả định XA
+### 27.13. Sharing `@Transactional` Across Kafka and DB Assuming XA
 
-Lỗi: nhiều transaction managers không tạo atomic commit giữa resources. Giải pháp: xác định ranh giới thực, outbox/inbox và test crash giữa các commit.
+Bug: multiple transaction managers do not create cross-resource atomic commits. Fix: document real boundaries, use outbox/inbox, and test crashes between commits.
 
-### 27.14. Không quan sát ack failures vì “message đã xử lý rồi”
+### 27.14. Ignoring Ack Failures Because "The Message Was Already Processed"
 
-Lỗi: redelivery và retry amplification làm hệ thống quá tải; duplicate vô hại vẫn cần đo. Giải pháp: metrics theo processing/commit/ack/duplicate và backlog.
+Bug: redeliveries and retry amplification overload systems; even harmless duplicates must be measured. Fix: metrics on processing/commit/ack/duplicates and backlog.
 
-## 28. Mẫu quyết định thiết kế: ack policy của một consumer
+## 28. Design Decision Template: A Consumer's Ack Policy
 
-| Câu hỏi | Nội dung cần xác định |
+| Question | Details to specify |
 | --- | --- |
-| Consumer | Tên service, group/queue, owner |
+| Consumer | Service name, group/queue, owner |
 | Business message | Event/command, version, semantics |
-| Data owner | Service nào có authoritative state |
-| Local atomic writes | Những bảng trong cùng transaction |
-| Commit boundary | Handler nào, transaction manager nào |
+| Data owner | Which service holds authoritative state |
+| Local atomic writes | Which tables share a transaction |
+| Commit boundary | Which handler, which transaction manager |
 | Ack mechanism | Kafka offset / AMQP manual ack / framework-managed |
-| Ack time | Sau local durable commit hoặc durable acceptance có resume |
-| Duplicate identity | eventId, businessOperationId |
-| Concurrency control | Unique keys, conditional update, version/locks |
-| Retry policy | Lỗi nào retry, attempts, delay, budget |
+| Ack timing | After local durable commit or resumable durable acceptance |
+| Duplicate identity | `eventId`, `businessOperationId` |
+| Concurrency control | Unique keys, conditional updates, versions/locks |
+| Retry policy | Retryable errors, attempts, delays, budget |
 | Poison message | DLQ/quarantine, audit, replay |
-| Producer side | Outbox/publisher confirm, stable eventId |
+| Producer side | Outbox/publisher confirm, stable `eventId` |
 | External effects | Provider idempotency, Unknown/reconciliation |
-| Batch/parallel | Offset gap, channel lifecycle, bounded concurrency |
+| Batch/parallel | Offset gaps, channel lifecycle, bounded concurrency |
 | SLO | Lag, oldest unacked, processing p99, replay completion |
-| Tests | Crash before/after commit, ack loss, duplicate, rebalance |
+| Tests | Crash before/after commit, lost ack, duplicates, rebalances |
 
-### Mẫu ADR rút gọn
+### Compact ADR Template
 
 ```markdown
 # ADR: Acknowledge StockReserveRequested only after durable commit
@@ -1175,24 +1175,24 @@ A command may be redelivered if ack is lost or consumer restarts.
 - Trigger outbox relay publish-confirm ambiguity.
 ```
 
-## 29. Bài tập thực hành
+## 29. Applied Exercises
 
-### Bài 1 — Phân tích timeline
+### Exercise 1 — Timeline Analysis
 
-Cho ba bước trong listener:
+Given three steps inside a listener:
 
 A. Update Inventory DB.
 B. Ack message.
 C. Commit DB transaction.
 
-Hãy lập bảng hậu quả nếu crash ở mọi khoảng giữa các bước cho hai thứ tự:
+Build a consequence table for crashes in every gap between steps under two orderings:
 
-1. B → A → C.
-2. A → C → B.
+1. B -> A -> C.
+2. A -> C -> B.
 
-Giải thích vì sao thứ tự thứ hai thường thích hợp hơn cho lệnh giữ hàng, nhưng vẫn cần idempotency.
+Explain why the second ordering is usually preferable for stock reservations while still requiring idempotency.
 
-### Bài 2 — Lỗi @Transactional trong Spring
+### Exercise 2 — Spring `@Transactional` Bug
 
 ```java
 @Transactional
@@ -1202,74 +1202,74 @@ public void handle(Event event, Acknowledgment ack) {
 }
 ```
 
-Hãy giải thích vì sao ack có thể diễn ra trước commit, nhất là khi JPA flush/commit ở cuối method. Viết lại thành listener gọi transactional service rồi mới acknowledge.
+Explain why `ack` can happen before commit, especially when JPA flushes/commits at method exit. Rewrite as a listener calling a transactional service before acknowledging.
 
-### Bài 3 — Kafka batch offset
+### Exercise 3 — Kafka Batch Offsets
 
-Consumer poll được offsets 40, 41, 42, 43, 44 của cùng partition. Record 42 lỗi, 40–41 đã commit DB, 43–44 đã xử lý trên worker song song.
+A consumer polls offsets 40, 41, 42, 43, 44 of the same partition. Record 42 fails, 40–41 committed DB, and 43–44 finished on parallel workers.
 
-1. Consumer có được commit offset 45 không?
-2. Nếu commit offset 42 (next position sau 41), record nào sẽ đọc lại?
-3. Idempotency giúp record 43–44 không gây effect trùng thế nào khi replay?
-4. Nếu framework không hỗ trợ per-record ack an toàn trong mô hình hiện tại, cần đổi cách điều phối ra sao?
+1. Can the consumer commit offset 45?
+2. If committing offset 42 (next position after 41), which records get re-read?
+3. How does idempotency stop records 43–44 from duplicating effects upon replay?
+4. If the framework lacks safe per-record acking in this model, how should coordination change?
 
-### Bài 4 — Publisher confirm khác consumer ack
+### Exercise 4 — Publisher Confirm Differs from Consumer Ack
 
-Order DB đã commit và outbox relay publish OrderPlaced. Broker gửi publisher confirm, nhưng Inventory chưa nhận event.
+Order DB committed and outbox relay published `OrderPlaced`. Broker sends publisher confirm, yet Inventory has not received the event.
 
-1. Order có được tuyên bố StockReserved chưa?
-2. Consumer ack xuất hiện ở bước nào?
-3. Relay crash sau confirm trước mark sent sẽ gây điều gì?
-4. EventId và reservationId giải quyết những loại trùng nào khác nhau?
+1. Can Order declare `StockReserved` yet?
+2. At which step does consumer ack occur?
+3. What happens if the relay crashes after confirm before marking sent?
+4. Which different classes of duplicates do `eventId` and `reservationId` address?
 
-### Bài 5 — Payment Unknown
+### Exercise 5 — Payment Unknown
 
-Consumer gọi gateway, gateway charge thành công nhưng response timeout trước khi Payment DB lưu kết quả.
+A consumer calls the gateway; the gateway charges successfully, yet the response times out before Payment DB saves the outcome.
 
-1. Một DB transaction có rollback được charge không?
-2. Có nên gửi charge mới bằng attemptId khác?
-3. Cần lưu durable intent và idempotency key như thế nào?
-4. Khi nào được ack inbound message mà không đánh mất trách nhiệm xử lý?
+1. Can a DB transaction roll back the charge?
+2. Should a new charge be sent using a different `attemptId`?
+3. How should durable intent and idempotency keys be stored?
+4. When can the inbound message be acked without dropping processing responsibility?
 
-### Bài 6 — Poison message
+### Exercise 6 — Poison Message
 
-Một payload có trường bắt buộc bị thiếu, khiến consumer thất bại trước DB transaction. Broker redeliver ngay khi nack.
+A payload misses a required field, failing the consumer before DB transaction. The broker immediately redelivers on nack.
 
-Hãy thiết kế đường xử lý giới hạn retry, DLQ/quarantine, preserving original identity, alert và replay an toàn sau khi sửa code/schema.
+Design a pipeline with bounded retries, DLQ/quarantine, preserving original identity, alerts, and safe replay after fixing code/schema.
 
-## 30. Checklist triển khai
+## 30. Implementation Checklist
 
-- [ ] Đã xác định rõ producer confirm, consumer ack, offset commit và DB commit khác nhau.
-- [ ] Đã chọn delivery semantics theo hậu quả mất/trùng của business operation.
-- [ ] Consumer không ack trước khi local transaction hoặc durable acceptance hoàn tất.
-- [ ] Transactional service commit thực trước khi listener ghi nhận tiến độ broker.
-- [ ] DB state, dedup/inbox và outbox nằm cùng local transactional resource khi cần atomicity.
-- [ ] EventId và businessOperationId ổn định qua retry/redelivery.
-- [ ] Unique constraints và concurrency control ngăn duplicate side effect.
-- [ ] Retry transient errors có giới hạn/backoff, tránh hot loop.
-- [ ] Business rejection được lưu/đưa kết quả nghiệp vụ trước khi ack.
-- [ ] Invalid messages có quarantine/DLQ, metadata và replay policy.
-- [ ] Offset commit không vượt record chưa xử lý thành công trong batch/parallel workflows.
-- [ ] Rabbit manual ack/requeue/prefetch/channel lifecycle được hiểu đúng.
-- [ ] Kafka ack mode, auto-commit, transaction managers và error handler được kiểm chứng.
-- [ ] Publisher có outbox hoặc cơ chế bền vững thay thế, không dựa vào callback sau commit đơn thuần.
-- [ ] Outbox relay giữ eventId và consumer chịu được publish trùng.
-- [ ] External API/gateway side effects có stable idempotency key và reconciliation.
-- [ ] Có metrics về DB commit failures, ack failures, duplicates, retries, DLQ và oldest unacked.
-- [ ] Có thể khôi phục message chưa xử lý trong giới hạn retention/TTL.
-- [ ] Đã test crash trước commit, sau commit trước ack và ack outcome uncertain.
-- [ ] Đã test rebalance/shutdown, batch gap, out-of-order và duplicate concurrency.
-- [ ] Đã kiểm tra rằng ack “đã tiếp nhận bền vững” không bị hiểu là “quy trình đã hoàn tất”.
-- [ ] Documentation/ADR ghi rõ ai sở hữu commit boundary và responsibility sau ack.
+- [ ] Clearly distinguish producer confirm, consumer ack, offset commit, and DB commit.
+- [ ] Delivery semantics chosen based on business loss/duplication consequences.
+- [ ] Consumers never ack before local transactions or durable acceptance complete.
+- [ ] Transactional services genuinely commit before listeners record broker progress.
+- [ ] DB state, dedup/inbox, and outbox share the same local transactional resource when atomicity is needed.
+- [ ] `eventId` and `businessOperationId` stay stable across retries/redeliveries.
+- [ ] Unique constraints and concurrency controls block duplicate side effects.
+- [ ] Transient errors retry with limits/backoff, avoiding hot loops.
+- [ ] Business rejections persist/emit outcomes before acking.
+- [ ] Invalid messages have quarantine/DLQ, metadata, and replay policies.
+- [ ] Offset commits never skip unfinished records in batch/parallel workflows.
+- [ ] RabbitMQ manual ack/requeue/prefetch/channel lifecycles are well understood.
+- [ ] Kafka ack modes, auto-commit, transaction managers, and error handlers are verified.
+- [ ] Producers use an outbox or durable alternative rather than post-commit callbacks alone.
+- [ ] Outbox relays preserve `eventId` and consumers tolerate duplicate publishes.
+- [ ] External API/gateway side effects have stable idempotency keys and reconciliation.
+- [ ] Metrics track DB commit failures, ack failures, duplicates, retries, DLQs, and oldest unacked.
+- [ ] Unprocessed messages can recover within retention/TTL limits.
+- [ ] Tested crashes before commit, after commit before ack, and uncertain ack outcomes.
+- [ ] Tested rebalances/shutdowns, batch gaps, out-of-order, and duplicate concurrency.
+- [ ] Verified "durably accepted" acks are never confused with "workflow completed."
+- [ ] Documentation/ADRs specify commit boundary ownership and post-ack responsibility.
 
-## 31. Tổng kết
+## 31. Summary
 
-**Thời điểm xác nhận thông điệp so với commit** quyết định hệ thống sẽ đánh đổi thế nào giữa **nguy cơ mất xử lý** và **nguy cơ xử lý lặp** khi consumer, broker hoặc mạng gặp sự cố.
+**Message acknowledgment timing relative to commit** determines how a system trades off **risk of lost processing** against **risk of duplicate processing** when consumers, brokers, or networks fail.
 
-- **Ack trước DB commit:** có thể bỏ sót tác dụng nghiệp vụ nếu consumer crash sau ack.
-- **DB commit trước ack:** cho phép phục hồi/retry an toàn hơn, nhưng có thể redeliver message sau khi hiệu ứng đã ghi.
-- **Idempotency + unique business key + local transaction:** biến redelivery thành thao tác không gây side effect lặp.
-- **Transactional outbox ở producer:** giải quyết cửa sổ DB commit thành công nhưng chưa publish; relay vẫn có thể publish trùng.
-- **External side effects:** cần stable operation ID và reconciliation vì local DB rollback không đảo ngược gateway/email/API ngoài.
+- **Ack before DB commit:** can lose business effects if the consumer crashes after ack.
+- **DB commit before ack:** enables safer recovery/retries, yet can redeliver messages after effects were persisted.
+- **Idempotency + unique business keys + local transactions:** turn redeliveries into operations causing zero repeated side effects.
+- **Transactional outbox at producers:** solves the window where DB committed yet publish has not run; relays can still emit duplicates.
+- **External side effects:** need stable operation IDs and reconciliation since local DB rollbacks cannot undo external gateways/emails/APIs.
 
-Quy tắc có thể nhớ là **“commit bền vững trước, acknowledge sau; chấp nhận redelivery và xử lý nó một cách an toàn”**, nhưng phải áp dụng đúng ranh giới thực: broker, DB, durable work acceptance và kết quả nghiệp vụ không phải một giao dịch duy nhất. Một thiết kế đáng tin là thiết kế chịu được crash ở mọi khoảng giữa các mốc ấy mà vẫn giữ invariant và có cách tiếp tục hoặc đối soát.
+A rule to remember is **"commit durably first, acknowledge after; accept redelivery and handle it safely"**, applied within true boundaries: the broker, DB, durable work acceptance, and business outcome are not a single transaction. A reliable design withstands crashes in every gap between those milestones while preserving invariants and providing clear continuation or reconciliation paths.

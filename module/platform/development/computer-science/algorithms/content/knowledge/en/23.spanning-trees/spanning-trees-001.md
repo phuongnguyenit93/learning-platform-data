@@ -1,250 +1,250 @@
-# Cây khung nhỏ nhất, rừng khung và điều kiện liên thông
+# Minimum Spanning Tree, Spanning Forest, and Connectivity Conditions
 
-> **Chủ đề:** Computer Science Algorithms → Cây khung (*Spanning Trees*).  
-> **Trọng tâm:** Hiểu **khi nào cây khung tồn tại**, phân biệt cây khung (*spanning tree*) với **cây khung nhỏ nhất** (*minimum spanning tree — MST*), rừng khung (*spanning forest*) với **rừng khung nhỏ nhất** (*minimum spanning forest — MSF*), chứng minh quy tắc cạnh an toàn, xử lý đồ thị không liên thông, và cài đúng Kruskal/Prim trên đồ thị vô hướng có trọng số. Ví dụ sử dụng **Java 17+**, gồm chương trình chạy độc lập, stdout, bài tập và đối chiếu bằng vét cạn.
+> **Topic:** Computer Science Algorithms → Spanning Trees.  
+> **Focus:** Understand **when a spanning tree exists**, distinguish a spanning tree from a **minimum spanning tree (MST)** and a spanning forest from a **minimum spanning forest (MSF)**, prove the safe-edge rule, handle disconnected graphs, and correctly implement Kruskal/Prim on weighted undirected graphs. Examples use **Java 17+**, including standalone runnable programs, stdout, exercises, and brute-force cross-checks.
 
-## 1. Từ đồ thị vô hướng đến cây khung
+## 1. From Undirected Graphs to Spanning Trees
 
-Cho đồ thị vô hướng `G=(V,E)` với `n=|V|` đỉnh và `m=|E|` cạnh. Cạnh `{u,v}` có trọng số `w(u,v)`, có thể âm, bằng 0 hoặc dương nếu đề bài không giới hạn.
+Given an undirected graph `G=(V,E)` with `n=|V|` vertices and `m=|E|` edges. An edge `{u,v}` has weight `w(u,v)`, which can be negative, zero, or positive unless restricted by the problem statement.
 
-Một **cây** là một đồ thị vô hướng **liên thông** và **không chứa chu trình**. Với `n>=1`, ba tính chất kinh điển tương đương khi đồ thị có đúng n đỉnh:
+A **tree** is an undirected graph that is **connected** and **acyclic**. For `n>=1`, three classical properties are equivalent when a graph has exactly `n` vertices:
 
-1. Liên thông và không có chu trình.
-2. Liên thông và có đúng `n−1` cạnh.
-3. Không có chu trình và có đúng `n−1` cạnh.
+1. Connected and acyclic.
+2. Connected and has exactly `n−1` edges.
+3. Acyclic and has exactly `n−1` edges.
 
-Một **cây khung** của G là một cây `T=(V,E_T)` dùng **toàn bộ đỉnh gốc** nhưng chỉ lấy những cạnh thuộc G:
+A **spanning tree** of `G` is a tree `T=(V,E_T)` that uses **all original vertices** while taking only edges belonging to `G`:
 
 - `V(T)=V(G)`.
 - `E_T ⊆ E(G)`.
-- T liên thông và không có chu trình.
-- Với `n>=1`, `|E_T|=n−1`.
+- `T` is connected and acyclic.
+- For `n>=1`, `|E_T|=n−1`.
 
-Từ “khung” nghĩa là **không bỏ đỉnh**. Cây khung có thể bỏ nhiều cạnh của G, nhưng không được bỏ một đỉnh nào, kể cả đỉnh ít cạnh.
+The word "spanning" means **not omitting any vertex**. A spanning tree may omit many edges of `G`, but it must not omit any vertex, even vertices with few incident edges.
 
-### 1.1. Trọng số cây và bài toán MST
+### 1.1. Tree Weight and the MST Problem
 
-Với một cây khung T, tổng trọng số:
+For a spanning tree `T`, its total weight is:
 
 `weight(T) = Σ_(e∈E_T) w(e)`.
 
-**Minimum Spanning Tree — MST** là một cây khung có **tổng trọng số nhỏ nhất** trong mọi cây khung của cùng đồ thị.
+A **Minimum Spanning Tree — MST** is a spanning tree with the **minimum total weight** among all spanning trees of the same graph.
 
-Không có yêu cầu “mỗi cạnh đều nhẹ nhất” hoặc “đường đi từ một gốc tới mọi đỉnh là ngắn nhất”. Mục tiêu là **tối thiểu tổng trọng số của toàn bộ tập cạnh nối tất cả đỉnh**.
+There is no requirement that "every edge is the lightest" or that "paths from a root to every vertex are shortest paths." The objective is to **minimize the total weight of the entire edge set connecting all vertices**.
 
-Trong mạng cáp, đường ống hoặc hệ thống kết nối hai chiều, MST mô hình hóa việc kết nối đủ các điểm với **tổng chi phí xây dựng nhỏ nhất**, nếu chi phí có thể cộng theo cạnh và không có những ràng buộc thêm.
+In cable networks, pipelines, or bidirectional connection systems, an MST models connecting all points with the **minimum total construction cost**, provided costs are additive over edges and there are no additional constraints.
 
-### 1.2. Cây khung có thể không duy nhất
+### 1.2. A Spanning Tree May Not Be Unique
 
-Một đồ thị có thể có nhiều cây khung. Ngay cả MST cũng có thể có nhiều nghiệm cùng tổng trọng số.
+A graph can have many spanning trees. Even an MST can have multiple optimal solutions with the same total weight.
 
-Ví dụ tam giác ba cạnh đều trọng số 1: chọn bất kỳ **hai cạnh** nào cũng nối cả ba đỉnh không tạo chu trình, cho tổng 2. Vì thế có **ba MST** khác nhau.
+For example, a triangle whose three edges all have weight 1: choosing any **two edges** connects all three vertices without creating a cycle, giving total 2. Therefore, there are **three distinct MSTs**.
 
-Khi đề chỉ yêu cầu **một MST**, Kruskal/Prim có thể trả bất kỳ nghiệm tối ưu nào. Khi đề yêu cầu tất cả MST, số lượng MST hoặc thứ tự từ điển của cạnh, phải thiết kế thêm cơ chế riêng.
+When a problem asks only for **one MST**, Kruskal/Prim may return any optimal solution. When a problem asks for all MSTs, the count of MSTs, or lexicographical edge ordering, additional mechanisms must be designed.
 
-## 2. Điều kiện tồn tại cây khung: tính liên thông là bắt buộc
+## 2. Existence Condition for a Spanning Tree: Connectivity Is Mandatory
 
-Với đồ thị vô hướng có **ít nhất một đỉnh**:
+For an undirected graph with **at least one vertex**:
 
-> **G có cây khung khi và chỉ khi G liên thông.**
+> **G has a spanning tree if and only if G is connected.**
 
-### 2.1. Chứng minh chiều cần
+### 2.1. Proof of Necessity
 
-Nếu G có một cây khung T, thì giữa hai đỉnh bất kỳ u và v có đường đi trong T vì T liên thông. Mọi cạnh của T cũng thuộc G, nên u và v có đường đi trong G. Vì vậy **G liên thông**.
+If `G` has a spanning tree `T`, then between any two vertices `u` and `v` there is a path in `T` because `T` is connected. Every edge of `T` also belongs to `G`, so `u` and `v` have a path in `G`. Therefore **G is connected**.
 
-### 2.2. Chứng minh chiều đủ
+### 2.2. Proof of Sufficiency
 
-Giả sử G liên thông. Có thể bắt đầu từ một đỉnh và chạy DFS/BFS, mỗi khi phát hiện một đỉnh mới thì giữ lại cạnh đã dẫn tới nó.
+Suppose `G` is connected. We can start from one vertex and run DFS/BFS; whenever a new vertex is discovered, keep the edge that led to it.
 
-- Mọi đỉnh đều được phát hiện, vì G liên thông.
-- Mỗi đỉnh khác nguồn có đúng **một cạnh cha** khi lần đầu phát hiện.
-- Các cạnh cha không tạo chu trình, vì mỗi cạnh nối một đỉnh đã thăm với một đỉnh **chưa thăm**.
-- Có đúng `n−1` cạnh cha.
+- Every vertex is discovered, because `G` is connected.
+- Every vertex other than the source has exactly **one parent edge** when first discovered.
+- The parent edges form no cycles, because each edge connects a visited vertex to an **unvisited** vertex.
+- There are exactly `n−1` parent edges.
 
-Những cạnh được chọn tạo thành một cây khung. Vì tập cây khung hữu hạn với đồ thị hữu hạn, cũng tồn tại cây khung có tổng trọng số nhỏ nhất: **MST tồn tại**.
+Those chosen edges form a spanning tree. Since the set of spanning trees is finite for a finite graph, a spanning tree with the minimum total weight also exists: **an MST exists**.
 
-### 2.3. Trường hợp n=1
+### 2.3. The Case n=1
 
-Đồ thị chỉ có **một đỉnh** và không có cạnh vẫn được coi là **liên thông**. Cây khung duy nhất là chính đỉnh đó với **0 cạnh** và tổng trọng số **0**.
+A graph with **only one vertex** and no edges is still considered **connected**. Its unique spanning tree is that single vertex itself, with **0 edges** and total weight **0**.
 
-Đây là trường hợp rất dễ bị xử lý sai nếu code cứng nhắc đòi “đã chọn được ít nhất một cạnh”.
+This case is very easy to mishandle if code rigidly requires "at least one edge was selected."
 
-### 2.4. Trường hợp n=0
+### 2.4. The Case n=0
 
-Một đồ thị **không có đỉnh** có quy ước khác nhau giữa tài liệu: “đồ thị rỗng có liên thông không?” hoặc “có cây khung rỗng không?” không phải lúc nào cũng được định nghĩa giống nhau.
+A graph with **no vertices** has different conventions across references: "is the empty graph connected?" or "is there an empty spanning tree?" are not always defined the same way.
 
-**Quy ước lập trình của bài học:** với `n=0`, trả rừng rỗng có tổng chi phí 0, **số thành phần 0**, và `hasSpanningTree=false` vì không có cây với ít nhất một đỉnh. Với `n>=1`, kiểm tra đúng định lý `components==1`.
+**Programming convention of this lesson:** for `n=0`, return an empty forest with total cost 0, **component count 0**, and `hasSpanningTree=false` because there is no tree with at least one vertex. For `n>=1`, check the exact theorem `components==1`.
 
-Một đề thi có thể quy định khác; khi đó phải tuân thủ **hợp đồng đầu vào/đầu ra của đề**, không áp mặc định quy ước này.
+A problem statement may specify a different convention; in that case, follow **the problem's input/output contract**, rather than applying this convention blindly.
 
-### 2.5. Nếu G không liên thông?
+### 2.5. What If G Is Disconnected?
 
-Nếu G có `k>=2` thành phần liên thông, không thể chọn cạnh của G để nối những thành phần đó, bởi **không có cạnh nào giữa chúng**. Vì vậy **không có cây khung cho toàn bộ G**, và cũng **không có MST toàn đồ thị**.
+If `G` has `k>=2` connected components, we cannot pick edges of `G` to connect those components, because **there are no edges between them**. Therefore **there is no spanning tree for all of G**, and likewise **no graph-wide MST**.
 
-Không nên trả một cây nhỏ trong một thành phần rồi gọi đó là MST của toàn G. Có thể trả **rừng khung nhỏ nhất (MSF)**, gồm một MST cho **mỗi thành phần**.
+Do not return a small tree inside one component and call it the MST of all of `G`. Instead, you can return a **minimum spanning forest (MSF)**, consisting of one MST for **each component**.
 
-## 3. Rừng khung và rừng khung nhỏ nhất
+## 3. Spanning Forest and Minimum Spanning Forest
 
-Một **rừng** là đồ thị vô hướng **không có chu trình**; mỗi thành phần liên thông của nó là một cây, trong đó một đỉnh đứng riêng cũng là một cây.
+A **forest** is an undirected **acyclic** graph; each of its connected components is a tree, where an isolated single vertex is also a tree.
 
-Với bài học này, **rừng khung** của G được định nghĩa chặt như sau:
+In this lesson, a **spanning forest** of `G` is defined strictly as follows:
 
-- Chứa **mọi đỉnh của G**.
-- Dùng **chỉ các cạnh thuộc G**.
-- Không có chu trình.
-- **Trong mỗi thành phần liên thông ban đầu của G**, những đỉnh đó được nối với nhau bằng **một cây** của rừng.
+- Contains **all vertices of G**.
+- Uses **only edges belonging to G**.
+- Is acyclic.
+- **Within each original connected component of G**, those vertices are connected together by **one tree** of the forest.
 
-Điều kiện cuối phân biệt rừng khung đầy đủ với một **đồ thị con không chu trình nhưng chưa nối đủ**. Chẳng hạn “không lấy cạnh nào” là đồ thị con không chu trình, nhưng **không** là rừng khung đầy đủ nếu G có cạnh nối các đỉnh cần nối.
+The last condition distinguishes a full spanning forest from an **acyclic subgraph that does not yet span completely**. For example, "taking no edges" is an acyclic subgraph, but it is **not** a full spanning forest if `G` has edges connecting vertices that need to be connected.
 
-**Rừng khung nhỏ nhất — Minimum Spanning Forest, MSF** là rừng khung có tổng trọng số nhỏ nhất. Tương đương:
+A **Minimum Spanning Forest (MSF)** is a spanning forest with the minimum total weight. Equivalently:
 
-> Lấy một MST độc lập cho **mỗi thành phần liên thông** của G rồi hợp các cây lại.
+> Take an independent MST for **each connected component** of `G` and combine the trees.
 
-Nếu G liên thông, MSF chỉ có **một cây**, chính là MST. Nếu G không liên thông, MSF có từ hai cây trở lên; mỗi đỉnh cô lập tạo **một cây một đỉnh, không cạnh, trọng số 0**.
+If `G` is connected, the MSF has only **one tree**, which is the MST. If `G` is disconnected, the MSF has two or more trees; each isolated vertex forms **a single-vertex tree with no edges and weight 0**.
 
-### 3.1. Công thức số cạnh
+### 3.1. Edge Count Formula
 
-Giả sử G có n đỉnh và k thành phần liên thông. Thành phần thứ i có `n_i` đỉnh. MST của thành phần đó có `n_i−1` cạnh. Do đó mọi rừng khung đầy đủ đều có:
+Suppose `G` has `n` vertices and `k` connected components. The `i`-th component has `n_i` vertices. An MST of that component has `n_i−1` edges. Hence every full spanning forest has:
 
-`Σ_i(n_i−1) = Σ_i n_i−k = n−k` cạnh.
+`Σ_i(n_i−1) = Σ_i n_i−k = n−k` edges.
 
-**Công thức nền tảng:**
+**Fundamental formula:**
 
 `edgesInSpanningForest = n − components`.
 
-Áp dụng kể cả khi một thành phần là đỉnh cô lập (`n_i=1`, có 0 cạnh). Với n=0 và k=0 theo quy ước, công thức cũng cho 0.
+This applies even when a component is an isolated vertex (`n_i=1`, having 0 edges). With `n=0` and `k=0` by convention, the formula also yields 0.
 
-### 3.2. Liên thông, số cạnh và chu trình
+### 3.2. Connectivity, Edge Count, and Cycles
 
-Trên đồ thị vô hướng bất kỳ, chỉ biết `m=n−1` **không đủ** kết luận liên thông hay là cây nếu không kiểm thêm tính chu trình/liên thông.
+On an arbitrary undirected graph, knowing only `m=n−1` is **not enough** to conclude connectivity or that it is a tree without additionally checking acyclicity/connectivity.
 
-Ví dụ n=4, các cạnh tạo tam giác giữa ba đỉnh (3 cạnh), đỉnh thứ tư cô lập: `m=3=n−1`, nhưng G **không liên thông** và có chu trình. Đây không phải cây.
+For example, `n=4`, with edges forming a triangle among three vertices (3 edges) and the fourth vertex isolated: `m=3=n−1`, yet `G` is **disconnected** and contains a cycle. This is not a tree.
 
-Ngược lại, nếu một đồ thị **không có chu trình** và có đúng `n−1` cạnh với `n>=1`, nó liên thông. Nếu một đồ thị **liên thông** và có `n−1` cạnh, nó không có chu trình.
+Conversely, if a graph is **acyclic** and has exactly `n−1` edges with `n>=1`, it is connected. If a graph is **connected** and has `n−1` edges, it is acyclic.
 
-### 3.3. Công thức MSF từ thành phần
+### 3.3. MSF Formula from Components
 
-Giả sử các thành phần là `C_1,...,C_k`, và `MST(C_i)` là một cây khung nhỏ nhất của đồ thị cảm sinh trên thành phần i. Khi đó:
+Suppose the components are `C_1,...,C_k`, and `MST(C_i)` is a minimum spanning tree of the induced subgraph on component `i`. Then:
 
 `weight(MSF(G)) = Σ_(i=1..k) weight(MST(C_i))`.
 
-**Chứng minh:** mỗi rừng khung phải nối đủ đỉnh **bên trong từng thành phần**, và không có cạnh liên thông giữa các thành phần khác nhau để đánh đổi trọng số. Tối ưu tổng bằng tổng các bài toán tối ưu độc lập.
+**Proof:** every spanning forest must connect all vertices **within each component**, and there are no edges between different components to trade off weights. Minimizing the sum equals the sum of independent optimization problems.
 
-Không cần “bù” cạnh nhân tạo có trọng số cực lớn để ép đồ thị thành liên thông. Thêm cạnh ngoài G thay đổi bài toán.
+There is no need to "pad" with artificial huge-weight edges to force the graph to be connected. Adding edges outside `G` changes the problem.
 
-## 4. Ví dụ có đỉnh cô lập, cạnh âm và self-loop
+## 4. Example with Isolated Vertex, Negative Edge, and Self-Loop
 
-Xét đồ thị vô hướng có 7 đỉnh `0..6`, các cạnh:
+Consider an undirected graph with 7 vertices `0..6` and edges:
 
-| Cạnh | Trọng số | Vai trò |
+| Edge | Weight | Role |
 |---|---:|---|
-| 0—1 | 4 | Thành phần thứ nhất |
-| 0—2 | 3 | Thành phần thứ nhất |
-| 1—2 | 1 | Thành phần thứ nhất |
-| 1—3 | 2 | Thành phần thứ nhất |
-| 2—3 | 5 | Thành phần thứ nhất |
-| 0—3 | 8 | Thành phần thứ nhất |
-| 4—5 | −2 | Thành phần thứ hai |
-| 1—1 | −100 | **Self-loop**, không được đưa vào rừng |
-| 2—1 | 6 | **Cạnh song song** giữa 1 và 2, nặng hơn cạnh 1—2 trọng số 1 |
+| 0—1 | 4 | First component |
+| 0—2 | 3 | First component |
+| 1—2 | 1 | First component |
+| 1—3 | 2 | First component |
+| 2—3 | 5 | First component |
+| 0—3 | 8 | First component |
+| 4—5 | −2 | Second component |
+| 1—1 | −100 | **Self-loop**, cannot enter the forest |
+| 2—1 | 6 | **Parallel edge** between 1 and 2, heavier than edge 1—2 of weight 1 |
 
-Đỉnh 6 không có cạnh.
+Vertex 6 has no edges.
 
-Tập đỉnh tách thành **3 thành phần liên thông**:
+The vertex set partitions into **3 connected components**:
 
 - `{0,1,2,3}`.
 - `{4,5}`.
 - `{6}`.
 
-Không có đường từ 0 tới 5 hoặc 6; vì thế **không tồn tại cây khung toàn bộ 7 đỉnh**.
+There is no path from 0 to 5 or 6; thus **no spanning tree exists for all 7 vertices**.
 
-### 4.1. MSF của ví dụ
+### 4.1. MSF of the Example
 
-Một MSF chọn các cạnh sau:
+An MSF selects the following edges:
 
 ```text
-4—5  trọng số −2
-1—2  trọng số  1
-1—3  trọng số  2
-0—2  trọng số  3
+4—5  weight −2
+1—2  weight  1
+1—3  weight  2
+0—2  weight  3
 ```
 
-Tổng trọng số:
+Total weight:
 
 `−2 + 1 + 2 + 3 = 4`.
 
-Có đúng `7−3=4` cạnh và đúng 3 cây:
+There are exactly `7−3=4` edges and 3 trees:
 
 ```text
-Cây 1:
+Tree 1:
 0 --(3)-- 2 --(1)-- 1 --(2)-- 3
 
-Cây 2:
+Tree 2:
 4 --(-2)-- 5
 
-Cây 3:
-6   (đỉnh cô lập)
+Tree 3:
+6   (isolated vertex)
 ```
 
-Cây 1 có tổng 6. Cây 2 có tổng −2. Cây 3 có tổng 0. Vì vậy MSF toàn đồ thị có tổng **4**.
+Tree 1 has sum 6. Tree 2 has sum −2. Tree 3 has sum 0. Thus the MSF of the entire graph has total **4**.
 
-### 4.2. Self-loop có trọng số âm rất nhỏ vẫn không được chọn
+### 4.2. A Very Negative Self-Loop Is Still Not Chosen
 
-Cạnh `1—1` trọng số −100 không nối thêm đỉnh nào. Nó tạo một chu trình dài 1, nên **không thuộc bất kỳ cây khung/rừng khung nào**, dù trọng số rất hấp dẫn.
+The edge `1—1` of weight −100 connects no additional vertices. It forms a cycle of length 1, so it **cannot belong to any spanning tree/spanning forest**, no matter how attractive its weight is.
 
-Đây là khác biệt giữa tối thiểu tổng trọng số **trên tập cạnh bất kỳ** và tối thiểu tổng trọng số **của rừng khung hợp lệ**.
+This is the difference between minimizing total weight **over an arbitrary edge set** and minimizing total weight **of a valid spanning forest**.
 
-### 4.3. Cạnh song song được phép trong mô hình multigraph
+### 4.3. Parallel Edges Are Allowed in the Multigraph Model
 
-Hai cạnh cùng cặp đỉnh 1 và 2 nhưng trọng số 1 và 6 là **hai cạnh khác nhau**. Khi chọn cạnh 1—2 trọng số 1, chọn tiếp cạnh 2—1 trọng số 6 tạo chu trình độ dài 2 trong multigraph; DSU sẽ từ chối vì hai đầu đã chung thành phần.
+Two edges between the same pair of vertices 1 and 2 with weights 1 and 6 are **two distinct edges**. Once edge 1—2 of weight 1 is selected, selecting edge 2—1 of weight 6 creates a cycle of length 2 in the multigraph; DSU rejects it because both endpoints are already in the same component.
 
-Nếu cả hai cạnh song song có cùng trọng số nhẹ nhất, có thể tạo **nhiều MST khác nhau** do chọn cạnh nào; nếu đề chỉ xét tập cặp đỉnh mà không phân biệt ID cạnh, cách đếm nghiệm phải định nghĩa tương ứng.
+If both parallel edges have the same lightest weight, they can produce **multiple distinct MSTs** depending on which edge is picked; if a problem considers only vertex pairs without distinguishing edge IDs, solution counting must be defined accordingly.
 
-## 5. Hai tính chất cốt lõi: lát cắt và chu trình
+## 5. Two Core Properties: Cut and Cycle
 
-Tại sao có thể chọn cạnh theo trọng số tăng mà vẫn tối ưu? Câu trả lời nằm ở **cut property** và **cycle property**.
+Why can we select edges in increasing order of weight and still stay optimal? The answer lies in the **cut property** and the **cycle property**.
 
-### 5.1. Lát cắt (*cut*)
+### 5.1. Cut
 
-Một lát cắt chia tập đỉnh của một thành phần thành hai nhóm không rỗng `(S,V\S)`. Một cạnh được gọi là **đi qua lát cắt** nếu một đầu thuộc S và đầu kia thuộc V\S.
+A cut partitions the vertex set of a component into two non-empty groups `(S,V\S)`. An edge is said to **cross the cut** if one endpoint is in `S` and the other is in `V\S`.
 
-Một cạnh **nhẹ nhất đi qua lát cắt** (*light edge*) có trọng số nhỏ nhất trong tất cả các cạnh vượt cắt.
+A **light edge** crossing the cut has the smallest weight among all edges crossing the cut.
 
-**Tính chất lát cắt:** với một đồ thị vô hướng liên thông, **một cạnh nhẹ nhất của một lát cắt luôn thuộc ít nhất một MST**. Nếu một tập cạnh A đã được chọn và lát cắt **tôn trọng A** (không cạnh nào của A vượt cắt), một cạnh nhẹ nhất vượt cắt có thể được thêm vào A một cách **an toàn** trong quá trình xây MST.
+**Cut property:** for a connected undirected graph, **a lightest edge crossing a cut always belongs to at least one MST**. If an edge set `A` has already been chosen and the cut **respects `A`** (no edge of `A` crosses the cut), a lightest edge crossing the cut can be **safely** added to `A` while building an MST.
 
-**Cẩn trọng khi có cạnh hòa trọng số:** nói “mọi cạnh nhẹ nhất đều bắt buộc thuộc **mọi** MST” là sai. Chỉ có thể khẳng định cạnh nhẹ nhất là **an toàn cho ít nhất một MST phù hợp**. Nếu cạnh đó là **duy nhất nhẹ nhất** vượt cắt thì nó thuộc **mọi MST**.
+**Caution with tied weights:** saying "every light edge must belong to **every** MST" is false. We can only assert that a light edge is **safe for at least one compatible MST**. If that edge is the **unique lightest** crossing the cut, then it belongs to **every MST**.
 
-### 5.2. Chứng minh bằng phép đổi cạnh (*exchange argument*)
+### 5.2. Proof by Exchange Argument
 
-Chọn một MST T mà ta muốn điều chỉnh để chứa cạnh nhẹ nhất `e=(u,v)` vượt cắt.
+Choose an MST `T` that we want to adjust so that it contains the lightest crossing edge `e=(u,v)`.
 
-- Nếu T đã có e, xong.
-- Nếu chưa có e, thêm e vào T tạo đúng **một chu trình**.
-- Chu trình phải có ít nhất một cạnh khác `f` cũng vượt lát cắt, vì đi từ u thuộc S sang v ngoài S rồi quay về phải cắt qua biên nhóm.
-- Vì e nhẹ nhất vượt cắt: `w(e) <= w(f)`.
-- Bỏ f khỏi chu trình, giữ e, thu một cây khung T' với:
+- If `T` already contains `e`, we are done.
+- If `T` does not contain `e`, adding `e` to `T` creates exactly **one cycle**.
+- The cycle must contain at least one other edge `f` that also crosses the cut, because going from `u` in `S` to `v` outside `S` and returning must cross the boundary between the groups.
+- Since `e` is lightest across the cut: `w(e) <= w(f)`.
+- Removing `f` from the cycle and keeping `e` yields a spanning tree `T'` with:
 
   `weight(T') = weight(T) + w(e) − w(f) <= weight(T)`.
 
-Vì T vốn tối ưu, T' cũng tối ưu, và T' chứa e. Đó là lý do có thể chọn e mà không làm mất khả năng hoàn thành tới một MST.
+Because `T` is already optimal, `T'` is also optimal, and `T'` contains `e`. That is why `e` can be chosen without losing the ability to complete an MST.
 
-### 5.3. Tính chất chu trình (*cycle property*)
+### 5.3. Cycle Property
 
-Trong một chu trình, nếu một cạnh e là **duy nhất có trọng số lớn nhất**, e **không thể thuộc bất kỳ MST nào**.
+In any cycle, if an edge `e` is **strictly the heaviest**, `e` **cannot belong to any MST**.
 
-Chứng minh: nếu một MST T chứa e, bỏ e làm T tách hai phần. Những cạnh khác của chu trình tạo một đường nối hai đầu e; trên đường ấy có cạnh f vượt hai phần và `w(f)<w(e)`. Thay e bằng f cho cây có tổng trọng số nhỏ hơn, mâu thuẫn tối ưu.
+Proof: if an MST `T` contains `e`, removing `e` splits `T` into two parts. The remaining edges of the cycle form a path connecting the endpoints of `e`; on that path there is an edge `f` crossing between the two parts with `w(f)<w(e)`. Replacing `e` with `f` gives a tree with strictly smaller total weight, contradicting optimality.
 
-Nếu nhiều cạnh cùng là lớn nhất, **không** được khẳng định từng cạnh lớn nhất đều bị cấm trong tất cả MST. Có thể có nghiệm dùng cạnh này và nghiệm khác dùng cạnh kia.
+If multiple edges tie for heaviest, we **cannot** claim each heaviest edge is forbidden in all MSTs. One solution may use one of them and another solution may use another.
 
-### 5.4. Cạnh cầu và lát cắt duy nhất
+### 5.4. Bridges and Unique Cuts
 
-**Cạnh cầu** (*bridge*) là cạnh mà bỏ đi khiến số thành phần liên thông tăng. Với thành phần ban đầu có ít nhất hai đỉnh, mọi cây khung của thành phần **phải chứa cạnh cầu** đó: nếu không, hai phía của cầu không có đường nối.
+A **bridge** is an edge whose removal increases the number of connected components. For an original component with at least two vertices, every spanning tree of the component **must contain that bridge**: otherwise, the two sides of the bridge have no connecting path.
 
-Điều này đúng dù cầu có trọng số lớn, nhỏ hay âm. Tối ưu MST không thể bỏ một cạnh bắt buộc để đổi lấy cạnh “rẻ hơn” vốn không tồn tại qua lát cắt.
+This holds whether the bridge has a large, small, or negative weight. MST optimization cannot skip a mandatory edge in exchange for a "cheaper" edge across that cut that does not exist.
 
-## 6. Kruskal: sắp cạnh và hợp nhất thành phần
+## 6. Kruskal: Sort Edges and Merge Components
 
-**Kruskal** bắt đầu từ rừng n cây đơn đỉnh. Nó xét các cạnh theo **trọng số tăng dần** và chọn cạnh nếu cạnh đó nối **hai thành phần khác nhau** của rừng đang xây.
+**Kruskal** starts from a forest of `n` single-vertex trees. It examines edges in **non-decreasing order of weight** and selects an edge if it connects **two different components** of the forest being built.
 
 Pseudocode:
 
@@ -265,55 +265,55 @@ Kruskal(G):
     return selected, total, components
 ```
 
-Chỉ thêm cạnh nối hai tập khác nhau nên **không tạo chu trình**. Mỗi lần thêm cạnh, số thành phần trong DSU giảm đúng 1.
+Because it only adds edges connecting two different sets, it **creates no cycles**. Each added edge reduces the number of DSU components by exactly 1.
 
-Sau khi xét hết các cạnh, DSU mô tả đúng **các thành phần liên thông của đồ thị gốc**, và rừng đã chọn nối đủ từng thành phần. Vì mỗi cạnh được chọn theo quy tắc cạnh nhẹ nhất qua một lát cắt phù hợp, rừng có trọng số tối thiểu: **MSF**.
+After inspecting all edges, DSU accurately represents **the connected components of the original graph**, and the selected forest fully spans each component. Since every selected edge is a lightest edge across an appropriate cut, the forest has minimum weight: an **MSF**.
 
-### 6.1. DSU (Disjoint Set Union) là gì?
+### 6.1. What Is DSU (Disjoint Set Union)?
 
-DSU, còn gọi là Union–Find, quản lý các nhóm đỉnh đã nối trong rừng:
+DSU, also called Union–Find, manages the groups of vertices already connected in the forest:
 
-- `find(x)`: tìm đại diện của nhóm chứa x.
-- `union(a,b)`: nếu hai đại diện khác nhau, gộp nhóm và trả `true`; nếu cùng nhóm, trả `false`.
-- `components`: số nhóm hiện tại.
+- `find(x)`: finds the representative of the group containing `x`.
+- `union(a,b)`: if the two representatives differ, merges the groups and returns `true`; if they are in the same group, returns `false`.
+- `components`: the current number of groups.
 
-Hai tối ưu kinh điển:
+Two classic optimizations:
 
-1. **Path compression:** khi tìm đại diện, cập nhật đường parent tới đại diện để các lần tìm sau nhanh hơn.
-2. **Union by size/rank:** gắn cây DSU nhỏ dưới cây lớn để tránh độ sâu lớn.
+1. **Path compression:** when finding a representative, update parent pointers along the path directly to the representative so future lookups are faster.
+2. **Union by size/rank:** attach the smaller DSU tree under the larger tree to keep depth small.
 
-Với cả hai kỹ thuật, chuỗi thao tác có chi phí **gần hằng số trung bình theo nghĩa amortized**, thường viết `O(α(n))` mỗi thao tác, trong đó α là hàm Ackermann ngược tăng cực chậm.
+With both techniques, a sequence of operations has **nearly constant amortized cost**, commonly written `O(α(n))` per operation, where `α` is the extremely slowly growing inverse Ackermann function.
 
-DSU **không trực tiếp lưu cạnh MST**. Vì vậy code cần giữ danh sách những cạnh union thành công để in kết quả.
+DSU **does not directly store the MST edges**. Therefore code must maintain a list of edges whose `union` succeeded in order to print the result.
 
-### 6.2. Bất biến của Kruskal
+### 6.2. Invariant of Kruskal
 
-Sau khi xét một tiền tố của danh sách cạnh đã sort:
+After inspecting a prefix of the sorted edge list:
 
-- Những cạnh chọn được là một **rừng**.
-- DSU chính xác biểu diễn liên thông trong rừng ấy.
-- Tập cạnh đã chọn **có thể được mở rộng** thành một MST của mỗi thành phần gốc (tính chất cạnh an toàn).
-- Nếu union thành công, `chosenEdgeCount` tăng 1 và `components` giảm 1.
+- The chosen edges form a **forest**.
+- DSU accurately represents connectivity within that forest.
+- The chosen edge set **can be extended** to an MST of each original component (safe-edge property).
+- Whenever a `union` succeeds, `chosenEdgeCount` increases by 1 and `components` decreases by 1.
 
-Kết thúc, không còn cạnh của G nối hai thành phần DSU khác nhau. Nếu có, Kruskal đã xét nó và phải union khi hai đầu còn khác nhóm, mâu thuẫn. Vì vậy rừng bao phủ trọn vẹn mỗi thành phần gốc.
+At termination, no edge of `G` connects two different DSU components. If one existed, Kruskal would have inspected it and merged the two groups while they were still distinct, a contradiction. Hence the forest spans each original component completely.
 
-### 6.3. Kiểm tra liên thông ngay bằng Kruskal
+### 6.3. Checking Connectivity Directly with Kruskal
 
-Sau khi hoàn tất:
+Upon completion:
 
-- `components==1` với `n>=1` ⇒ G liên thông, rừng chính là **MST** toàn đồ thị.
-- `components>1` ⇒ G không liên thông, chỉ có **MSF**, không có MST toàn đồ thị.
-- `n==0` ⇒ theo quy ước bài học, MSF rỗng, `components=0`, `hasSpanningTree=false`.
+- `components==1` with `n>=1` ⇒ `G` is connected, and the forest is a graph-wide **MST**.
+- `components>1` ⇒ `G` is disconnected; there is only an **MSF**, and no graph-wide MST.
+- `n==0` ⇒ by this lesson's convention, an empty MSF, `components=0`, `hasSpanningTree=false`.
 
-Ngoài ra:
+Additionally:
 
 `selectedEdgeCount = n − components`.
 
-Đây là invariant kiểm thử rất hữu ích. Nếu không đúng thì code có thể đã thêm cạnh tạo chu trình, quên đỉnh cô lập, hoặc tính sai số thành phần.
+This is a very useful testing invariant. If it fails, the code may have added a cycle-forming edge, forgotten an isolated vertex, or miscounted components.
 
-## 7. Java 17 — Kruskal trả cả MSF và điều kiện liên thông
+## 7. Java 17 — Kruskal Returning Both MSF and Connectivity Status
 
-Lưu thành **KruskalMinimumSpanningForestDemo.java**:
+Save as **KruskalMinimumSpanningForestDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -418,7 +418,7 @@ public class KruskalMinimumSpanningForestDemo {
             new Edge(0, 3, 8, 5),
             new Edge(4, 5, -2, 6),
             new Edge(1, 1, -100, 7), // Loop: union false.
-            new Edge(2, 1, 6, 8)     // Cạnh song song nặng hơn.
+            new Edge(2, 1, 6, 8)     // Heavier parallel edge.
         };
     }
 
@@ -456,7 +456,7 @@ public class KruskalMinimumSpanningForestDemo {
 }
 ```
 
-Chạy với Java 17 trở lên:
+Run with Java 17 or higher:
 
 ```bash
 javac -encoding UTF-8 KruskalMinimumSpanningForestDemo.java
@@ -477,82 +477,82 @@ No-edge components: 3
 Connected graph MST cost: 6
 ```
 
-### 7.1. Vì sao self-loop âm bị bỏ qua?
+### 7.1. Why Is the Negative Self-Loop Ignored?
 
-Khi xét cạnh `(1,1,-100)`, `find(1)==find(1)` nên `union(1,1)` trả false. Cạnh không được thêm, dù được sort lên đầu vì trọng số âm. Rừng vẫn không có chu trình.
+When inspecting `(1,1,-100)`, `find(1)==find(1)`, so `union(1,1)` returns false. The edge is not added, even though it was sorted to the front because of its negative weight. The forest remains acyclic.
 
-### 7.2. Tại sao một cạnh có hướng ngược được coi là cùng kiểu vô hướng?
+### 7.2. Why Is an Edge Written in Reverse Order Treated as the Same Undirected Type?
 
-Đối với DSU, `union(1,2)` và `union(2,1)` thử nối cùng hai nhóm. Cạnh `(2,1,6)` là một **cạnh song song khác** trong input, không làm xuất hiện hướng đi một chiều. Hai đầu là đối xứng trong phép nối.
+For DSU, `union(1,2)` and `union(2,1)` attempt to connect the same two groups. The edge `(2,1,6)` is **another parallel edge** in the input, not a one-way directed edge. Both endpoints are symmetric in the merge operation.
 
-### 7.3. Tính chính xác số học
+### 7.3. Arithmetic Accuracy
 
-`weight` là `long`, và `Math.addExact` phát hiện nếu tổng vượt miền `long` thay vì tràn im lặng. Nếu bài cho giá trị hoặc số cạnh khiến tổng thật có thể vượt `long`, cần đổi sang `BigInteger`.
+`weight` is a `long`, and `Math.addExact` detects if the sum overflows the `long` range instead of overflowing silently. If a problem allows weights or edge counts whose true sum can exceed `long`, switch to `BigInteger`.
 
-Comparator dùng `comparingLong`, không dùng phép trừ `(int)(a.weight-b.weight)` vì có thể tràn và vi phạm quy tắc sắp xếp.
+The comparator uses `comparingLong`, never subtraction `(int)(a.weight-b.weight)`, because subtraction can overflow and violate sorting rules.
 
-### 7.4. Độ phức tạp Kruskal
+### 7.4. Kruskal Complexity
 
-Gọi `V=n`, `E=m`. Với cách cài có sort toàn bộ cạnh:
+Let `V=n`, `E=m`. With an implementation that sorts all edges:
 
-- Khởi tạo DSU: `O(V)`.
-- Sort: `O(E log E)`, với E=0 thao tác sort rỗng.
-- Kiểm tra/hợp nhất các cạnh: `O(E α(V))` amortized; có thể coi chi phí DSU gần hằng số trong thực hành.
-- Tổng: `O(V + E log E + E α(V))`.
-- Bộ nhớ: `O(V+E)` cho DSU, mảng cạnh sort copy và danh sách chọn.
+- Initialize DSU: `O(V)`.
+- Sort: `O(E log E)` (`E=0` is an empty sort).
+- Check/merge edges: `O(E α(V))` amortized; DSU cost can be treated as nearly constant in practice.
+- Total: `O(V + E log E + E α(V))`.
+- Memory: `O(V+E)` for DSU, the cloned sorted edge array, and the selected list.
 
-Với đồ thị đơn không có cạnh song song, `E<=V(V−1)/2`, thường viết `O(E log V)` cho phần sorting khi V đủ lớn. Công thức `O(E log E)` vẫn rõ ràng và phù hợp multigraph có rất nhiều cạnh song song.
+For simple graphs with no parallel edges, `E<=V(V−1)/2`, so the sorting part is often written `O(E log V)` when `V` is sufficiently large. The formula `O(E log E)` remains clearer and accurate for multigraphs with many parallel edges.
 
-## 8. Prim: mở rộng cây từ đỉnh gốc
+## 8. Prim: Growing a Tree from a Root Vertex
 
-**Prim** chọn cạnh nhẹ nhất **đi ra từ tập đỉnh đã đưa vào cây hiện tại** sang một đỉnh chưa thuộc cây.
+**Prim** selects the lightest edge **leaving the current set of tree vertices** to a vertex not yet in the tree.
 
-Với đồ thị liên thông:
+For a connected graph:
 
-1. Chọn bất kỳ đỉnh gốc r.
-2. Đánh dấu r thuộc cây.
-3. Trong các cạnh có một đầu đã thuộc cây và một đầu chưa thuộc cây, lấy cạnh nhẹ nhất.
-4. Thêm đỉnh mới cùng cạnh nối vào cây.
-5. Lặp cho tới khi mọi đỉnh thuộc cây.
+1. Pick any root vertex `r`.
+2. Mark `r` as in the tree.
+3. Among edges with one endpoint in the tree and the other outside the tree, pick the lightest edge.
+4. Add the new vertex and connecting edge to the tree.
+5. Repeat until all vertices are in the tree.
 
-Mỗi cạnh được chọn là một **cạnh nhẹ nhất vượt lát cắt giữa tập đã chọn và tập chưa chọn**, nên an toàn theo cut property.
+Each chosen edge is a **lightest edge crossing the cut between the chosen set and the unchosen set**, so it is safe by the cut property.
 
-### 8.1. Prim thường được giới thiệu cho MST liên thông
+### 8.1. Prim Is Usually Introduced for Connected MSTs
 
-Nếu chỉ chạy Prim từ đỉnh 0 trên **đồ thị không liên thông**, thuật toán **chỉ duyệt thành phần chứa 0**. Nó không thể đến các thành phần khác, và nếu cứ gọi kết quả là MST toàn đồ thị thì sai.
+If you only run Prim from vertex 0 on a **disconnected graph**, the algorithm **only traverses the component containing 0**. It cannot reach other components, and calling the result a graph-wide MST is wrong.
 
-Để tạo **MSF** bằng Prim, thêm vòng ngoài:
+To build an **MSF** with Prim, add an outer loop:
 
 ```text
 for root = 0 .. n-1:
-    if root chưa được thăm:
-        bắt đầu một cây mới từ root
-        mở rộng cây bằng Prim cho tới khi heap hết
+    if root is unvisited:
+        start a new tree from root
+        grow the tree with Prim until the heap is empty
 ```
 
-Vòng ngoài xử lý cả **đỉnh cô lập**: một root không có cạnh vẫn đóng góp **một cây đơn đỉnh**, tăng số thành phần lên 1 mà không thêm cạnh/trọng số.
+The outer loop also handles **isolated vertices**: a root with no edges still contributes **a single-vertex tree**, incrementing the component count by 1 without adding edges or weight.
 
-### 8.2. Prim và Kruskal khác nhau ở trạng thái
+### 8.2. How Prim and Kruskal Differ in State
 
-- **Kruskal:** xét cạnh toàn cục theo thứ tự tăng; DSU duy trì nhiều cây cùng lúc và union khi an toàn.
-- **Prim:** tập trung phát triển **một cây** cho tới khi hết đỉnh có thể tới; priority queue duy trì cạnh ứng viên vượt biên cây.
-- Cả hai dựa trên **cut property**, không yêu cầu trọng số không âm.
-- Trên đồ thị có MST không duy nhất, hai thuật toán có thể chọn **tập cạnh khác nhau**, nhưng tổng trọng số MST/MSF đều tối ưu.
+- **Kruskal:** inspects edges globally in increasing order; DSU maintains multiple trees simultaneously and merges them when safe.
+- **Prim:** focuses on growing **one tree** until all reachable vertices are covered; a priority queue maintains candidate edges crossing the tree boundary.
+- Both rely on the **cut property** and do not require non-negative weights.
+- On graphs where the MST is not unique, the two algorithms may select **different edge sets**, yet both achieve the optimal MST/MSF total weight.
 
-### 8.3. Prim dùng priority queue dạng lazy
+### 8.3. Lazy Priority-Queue Prim
 
-Thay vì cập nhật giảm khóa của từng đỉnh, ta có thể đẩy nhiều **cạnh ứng viên** vào `PriorityQueue`.
+Instead of performing decrease-key on individual vertices, we can push multiple **candidate edges** into a `PriorityQueue`.
 
-Khi pop cạnh:
+When popping an edge:
 
-- Nếu đỉnh đích **đã nằm trong cây hiện tại**, cạnh là stale/không thêm được ⇒ bỏ qua.
-- Nếu đỉnh đích **chưa thuộc cây**, chọn cạnh đó, đánh dấu đích, rồi đẩy các cạnh đi ra từ đích tới đỉnh chưa thăm.
+- If the destination vertex is **already in the current tree**, the edge is stale/adds no new vertex ⇒ skip it.
+- If the destination vertex is **not yet in the tree**, select that edge, mark the destination visited, and push outgoing edges from the destination to unvisited vertices.
 
-Với đồ thị vô hướng, danh sách kề có **hai cung** cho mỗi cạnh `{u,v}`; nhưng khi thêm cạnh ứng viên từ một đỉnh đã thăm, chỉ đẩy sang đỉnh **chưa thăm**, tránh đưa vòng lặp tự thân vào heap.
+For an undirected graph, the adjacency list has **two arcs** for each edge `{u,v}`; however, when adding candidate edges from a visited vertex, pushing only toward **unvisited** vertices avoids inserting self-loops into the heap.
 
-## 9. Java 17 — Prim nhiều thành phần, có đỉnh cô lập
+## 9. Java 17 — Multi-Component Prim with Isolated Vertices
 
-Lưu thành **PrimMinimumSpanningForestDemo.java**:
+Save as **PrimMinimumSpanningForestDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -603,12 +603,12 @@ public class PrimMinimumSpanningForestDemo {
                 throw new IllegalArgumentException("Invalid endpoint");
             }
 
-            // Self-loop không giúp nối một đỉnh mới.
+            // A self-loop cannot connect a new vertex.
             if (e.u() == e.v()) {
                 continue;
             }
 
-            // Đồ thị vô hướng: thêm cả hai chiều.
+            // Undirected graph: add both directions.
             graph.get(e.u()).add(new Arc(e.v(), e.weight(), i));
             graph.get(e.v()).add(new Arc(e.u(), e.weight(), i));
         }
@@ -633,7 +633,7 @@ public class PrimMinimumSpanningForestDemo {
             visited[root] = true;
             addCandidates(root, visited, graph, heap);
 
-            // Heap cạn khi đã duyệt hết thành phần của root.
+            // Heap becomes empty once the root's component is exhausted.
             while (!heap.isEmpty()) {
                 Candidate candidate = heap.remove();
                 int to = candidate.to();
@@ -701,7 +701,7 @@ public class PrimMinimumSpanningForestDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 PrimMinimumSpanningForestDemo.java
@@ -720,63 +720,63 @@ Connected n=4 MST weight: 6
 No-edge roots: [0, 1, 2]
 ```
 
-### 9.1. Giải thích thứ tự cạnh của Prim
+### 9.1. Explaining Prim's Edge Order
 
-Bắt đầu root 0:
+Starting at root 0:
 
-1. Trong các cạnh đi ra từ 0, nhẹ nhất là `0—2` trọng số 3.
-2. Khi đã có `{0,2}`, cạnh nhẹ nhất vượt cắt là `2—1` trọng số 1.
-3. Khi có `{0,1,2}`, cạnh nhẹ nhất để nối 3 là `1—3` trọng số 2.
-4. Heap cạn, cây đầu tiên có trọng số 6.
-5. Root chưa thăm tiếp theo là 4, chọn `4—5` trọng số −2.
-6. Root cuối là 6, không có cạnh nào, tạo cây một đỉnh.
+1. Among edges leaving 0, the lightest is `0—2` of weight 3.
+2. Once `{0,2}` is in the tree, the lightest edge crossing the cut is `2—1` of weight 1.
+3. Once `{0,1,2}` is in the tree, the lightest edge to connect 3 is `1—3` of weight 2.
+4. The heap empties; the first tree has weight 6.
+5. The next unvisited root is 4, selecting `4—5` of weight −2.
+6. The final root is 6, with no edges, forming a single-vertex tree.
 
-Do đó có 3 root thành phần, 4 cạnh chọn và tổng chi phí 4.
+Thus there are 3 component roots, 4 selected edges, and total cost 4.
 
-Kruskal có thể chọn cùng các **cạnh vô hướng** nhưng theo thứ tự trọng số tăng toàn cục, nên thứ tự xuất list khác Prim. Không nên so sánh hai list theo thứ tự chuỗi rồi kết luận thuật toán sai.
+Kruskal may pick the same **undirected edges** but in globally increasing order of weight, so its output list order differs from Prim's. Do not compare two lists by string order and conclude an algorithm is wrong.
 
-### 9.2. Độ phức tạp Prim lazy
+### 9.2. Complexity of Lazy Prim
 
-Khi dùng danh sách kề và heap cạnh:
+When using an adjacency list and an edge heap:
 
-- Tạo adjacency: `O(V+E)` thời gian/bộ nhớ.
-- Mỗi cạnh vô hướng có hai cung trong danh sách kề; với quy tắc chỉ enqueue cạnh tới đỉnh chưa thăm, mỗi cạnh được đưa vào heap tối đa một lần khi đầu thứ nhất của nó trở thành visited, ngoại trừ loop được bỏ.
-- Có thể có `O(E)` entry trong heap ⇒ thao tác heap `O(log(E+1))`.
-- Tổng thời gian `O(V+E log(E+1))`.
-- Bộ nhớ `O(V+E)` cho adjacency, visited, heap và tập cạnh chọn.
+- Building the adjacency list: `O(V+E)` time and memory.
+- Each undirected edge has two arcs in the adjacency list; with the rule of only enqueueing edges toward unvisited vertices, each edge is pushed into the heap at most once when its first endpoint becomes visited, excluding skipped self-loops.
+- There can be `O(E)` entries in the heap ⇒ heap operations cost `O(log(E+1))`.
+- Total time: `O(V+E log(E+1))`.
+- Memory: `O(V+E)` for adjacency lists, `visited`, heap, and selected edges.
 
-Với **đồ thị đơn**, vì `E<=V²`, cách viết thường gặp là `O(E log V)` (cộng khởi tạo V). Với multigraph có nhiều cạnh song song, giữ công thức `log E` rõ ràng.
+For **simple graphs**, since `E<=V²`, this is commonly written as `O(E log V)` (plus `V` initialization). For multigraphs with many parallel edges, keep `log E` explicit.
 
-Một biến thể Prim với mảng `minEdge[v]` và heap giảm khóa có thể có cách phân tích khác. Dù là biến thể nào, **không tự coi chi phí heap bằng hằng số**.
+A Prim variant using a `minEdge[v]` array and a decrease-key heap has a different analysis. Regardless of variant, **never assume heap operations are constant time**.
 
-## 10. Kiểm chứng bằng vét cạn trên đồ thị nhỏ
+## 10. Verification by Brute Force on Small Graphs
 
-Kruskal và Prim đều dựa vào cut property. Khi kiểm thử code, nên dùng thêm một **oracle độc lập**: vét cạn tất cả các tập cạnh nhỏ.
+Both Kruskal and Prim rely on the cut property. When testing code, also use an **independent oracle**: brute-forcing all small edge subsets.
 
-Với n đỉnh, m cạnh và k thành phần liên thông gốc:
+With `n` vertices, `m` edges, and `k` original connected components:
 
-1. Tính `k` từ **toàn bộ cạnh gốc**.
-2. Mỗi rừng khung đầy đủ phải có chính xác `n−k` cạnh.
-3. Duyệt các tập con cạnh có đúng `n−k` phần tử.
-4. Với mỗi tập con, dùng DSU độc lập để kiểm tra **không chu trình**.
-5. Nếu không chu trình và số thành phần sau chọn bằng k, tập con là rừng khung hợp lệ.
-6. Tính tổng trọng số; giữ tổng nhỏ nhất và đếm có bao nhiêu rừng khung cùng đạt tổng đó.
+1. Compute `k` from **all original edges**.
+2. Every full spanning forest must have exactly `n−k` edges.
+3. Iterate over edge subsets of size exactly `n−k`.
+4. For each subset, use an independent DSU to verify **acyclicity**.
+5. If acyclic and the resulting component count equals `k`, the subset is a valid spanning forest.
+6. Compute its total weight; track the minimum sum and count how many spanning forests achieve that sum.
 
-Cách này có chi phí **hàm mũ theo m**, chỉ dùng làm oracle cho đồ thị **rất nhỏ**; không thay thế Kruskal/Prim cho bài thật.
+This approach is **exponential in `m`**, used only as an oracle for **very small** graphs; it does not replace Kruskal/Prim for real inputs.
 
-### 10.1. Tại sao điều kiện `n−k` và không chu trình đủ?
+### 10.1. Why Are `n−k` Edges and Acyclicity Sufficient?
 
-Nếu chọn những cạnh từ G và tập chọn không chu trình, số thành phần của tập chọn là:
+If we pick edges from `G` and the chosen set is acyclic, the number of components of the chosen set is:
 
 `n−selectedEdgeCount`.
 
-Nếu số cạnh là `n−k`, rừng chọn có đúng k thành phần. Vì các cạnh chọn đều thuộc G, **một thành phần của rừng không thể chứa đỉnh từ hai thành phần khác nhau của G**. Nếu rừng có đúng k thành phần — bằng số thành phần gốc — thì mỗi thành phần gốc đã được nối trọn thành **một cây**.
+If the edge count is `n−k`, the chosen forest has exactly `k` components. Since all chosen edges belong to `G`, **a forest component cannot contain vertices from two different components of `G`**. If the forest has exactly `k` components — matching the original component count — then every original component has been fully connected into **one tree**.
 
-Vì vậy có thể kiểm tra rừng khung đầy đủ bằng điều kiện `acyclic && selectedEdgeCount==n−k`, cùng ràng buộc cạnh được chọn thuộc G. Trong mã vẫn có kiểm tra số thành phần cuối để tăng tính rõ ràng.
+Hence a full spanning forest can be checked by `acyclic && selectedEdgeCount==n−k`, together with the constraint that chosen edges belong to `G`. The code still checks the final component count for clarity.
 
-### 10.2. Các cạnh bằng trọng số và nhiều MST
+### 10.2. Equal-Weight Edges and Multiple MSTs
 
-Xét đồ thị bốn đỉnh:
+Consider a four-vertex graph:
 
 ```text
 0—1 : 1
@@ -786,23 +786,23 @@ Xét đồ thị bốn đỉnh:
 2—3 : 2
 ```
 
-Trong tam giác giữa 0,1,2, ta phải chọn **hai trong ba** cạnh trọng số 1: có 3 cách.
+In the triangle among `0,1,2`, we must choose **two of the three** weight-1 edges: 3 ways.
 
-Để nối đỉnh 3, chọn một trong hai cạnh `1—3` hoặc `2—3` trọng số 2: có 2 cách.
+To connect vertex 3, choose one of the two weight-2 edges `1—3` or `2—3`: 2 ways.
 
-Có chính xác:
+There are exactly:
 
-`3×2 = 6 MST`,
+`3×2 = 6 MSTs`,
 
-mỗi MST có tổng trọng số:
+each with total weight:
 
 `1+1+2=4`.
 
-**Kết luận:** một thuật toán chỉ trả một trong 6 nghiệm ấy vẫn đúng nếu đề chỉ hỏi một MST. Đếm MST đòi thuật toán bổ sung, và không phải chỉ “đếm số tie trong lúc sort”.
+**Conclusion:** an algorithm that returns just one of those 6 solutions is still correct if the problem only asks for one MST. Counting MSTs requires an additional algorithm, and is not simply "counting ties during sorting."
 
-## 11. Java 17 — oracle nhỏ và đếm số rừng khung nhỏ nhất
+## 11. Java 17 — Small Oracle and Counting Minimum Spanning Forests
 
-Lưu thành **MinimumSpanningForestBruteOracleDemo.java**:
+Save as **MinimumSpanningForestBruteOracleDemo.java**:
 
 ```java
 import java.util.Objects;
@@ -969,7 +969,7 @@ public class MinimumSpanningForestBruteOracleDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 MinimumSpanningForestBruteOracleDemo.java
@@ -986,97 +986,97 @@ Disconnected: components=2, optimum=1, min forests=1
 Singleton: components=1, optimum=0, min forests=1
 ```
 
-### 11.1. Vì sao tổng số spanning tree hợp lệ là 8?
+### 11.1. Why Is the Total Number of Valid Spanning Trees 8?
 
-Ở đồ thị 4 đỉnh có 5 cạnh của ví dụ tied, cần chọn đúng **3 cạnh** để thành cây. Có `C(5,3)=10` tổ hợp ba cạnh.
+In the 4-vertex, 5-edge graph of the `tied` example, we must pick **3 edges** to form a tree. There are `C(5,3)=10` three-edge combinations.
 
-- Chọn cả ba cạnh của tam giác 0–1–2 tạo chu trình, đồng thời không nối đỉnh 3 ⇒ không hợp lệ.
-- Chọn cả ba cạnh `0—1`, `1—3`, `2—3` thì hợp lệ nhưng tổng lớn hơn optimum.
-- Tổng cộng có **8 cây khung hợp lệ**; trong số này **6 cây** có tổng bằng 4.
+- Picking all three edges of triangle `0–1–2` creates a cycle and leaves vertex 3 disconnected ⇒ invalid.
+- Picking the three edges `0—1`, `1—3`, `2—3` is valid, but its total exceeds the optimum.
+- In total there are **8 valid spanning trees**; of these, **6 trees** have sum 4.
 
-Mã không suy luận bằng công thức cố định: nó thật sự thử mọi mask, bỏ tập có chu trình hoặc chưa nối đủ thành phần.
+The code does not deduce via a fixed formula: it genuinely tests every mask, discarding sets that contain cycles or fail to span all components.
 
-### 11.2. Lỗi đếm do cạnh song song
+### 11.2. Counting Pitfalls with Parallel Edges
 
-Nếu multigraph có hai cạnh song song cùng hai đầu và cùng trọng số, chương trình coi chúng là **hai lựa chọn cạnh riêng** vì chúng nằm ở hai chỉ số input khác nhau. Nếu đề định nghĩa “hai MST chọn cùng cặp đỉnh được xem là một” thì kết quả đếm phải chuẩn hóa theo ngữ nghĩa đề.
+If a multigraph has two parallel edges with the same endpoints and the same weight, the program treats them as **two distinct edge choices** because they sit at different input indices. If a problem defines "two MSTs selecting the same vertex pairs are considered one," the counting must be normalized to match that semantics.
 
-### 11.3. Độ phức tạp oracle
+### 11.3. Oracle Complexity
 
-Với m cạnh, có `2^m` mask, mỗi mask kiểm tối đa m cạnh (DSU). Một chặn trên dễ hiểu:
+With `m` edges, there are `2^m` masks, and each mask checks at most `m` edges (DSU). A straightforward upper bound:
 
-- Thời gian `O(2^m·(m α(n)+n))` theo cách xây DSU mới ở mỗi mask.
-- Bộ nhớ phụ `O(n+m)` ngoài input, khi chỉ giữ optimum và số lượng; mỗi lần xét một mask được xử lý tuần tự.
+- Time: `O(2^m·(m α(n)+n))` since a fresh DSU is built for each mask.
+- Auxiliary memory: `O(n+m)` beyond the input when keeping only the optimum and count; each mask is processed sequentially.
 
-Giới hạn `m<=20` chỉ nhằm **không vô ý dùng brute force lên đồ thị lớn**. Nó không phải giới hạn toán học của việc tồn tại MSF.
+The `m<=20` limit only prevents **accidentally running brute force on large graphs**. It is not a mathematical limit on MSF existence.
 
-## 12. Vì sao Kruskal và Prim tìm cùng trọng số?
+## 12. Why Do Kruskal and Prim Find the Same Weight?
 
-Hai thuật toán dùng cùng nguyên lý cạnh an toàn nhưng duyệt khác nhau:
+Both algorithms rely on the same safe-edge principle while traversing differently:
 
-- Kruskal chọn cạnh nhẹ nhất **toàn cục trong những cạnh chưa xét**, miễn nó nối hai nhóm DSU khác nhau.
-- Prim chọn cạnh nhẹ nhất **vượt cắt của một cây đang phát triển**.
+- Kruskal chooses the **globally** lightest edge among unexamined edges, provided it connects two different DSU groups.
+- Prim chooses the lightest edge **crossing the cut of a growing tree**.
 
-Mỗi cạnh được chọn đều có thể chứng minh thuộc một MST phù hợp với lựa chọn trước đó. Sau khi thêm đủ `n−k` cạnh, tập chọn là MSF, nên cả hai có tổng trọng số bằng giá trị optimum duy nhất về mặt số học.
+Every selected edge can be proven to belong to an MST compatible with prior choices. After adding `n−k` edges, the selected set is an MSF, so both achieve the arithmetically unique optimal total weight.
 
-Nếu các trọng số khác nhau và MST duy nhất, hai thuật toán buộc chọn **cùng tập cạnh** (dù thứ tự khác). Nếu có nhiều MST đồng tối ưu, tập cạnh có thể khác nhau.
+If all edge weights are distinct and the MST is unique, both algorithms must pick **the exact same edge set** (though in different orders). If multiple MSTs tie for optimal, the edge sets may differ.
 
-### 12.1. Trọng số cạnh âm có làm hỏng quy tắc không?
+### 12.1. Do Negative Edge Weights Break the Rules?
 
-**Không.** Cả cut property, cycle property, Kruskal và Prim đều dựa vào thứ tự so sánh **trọng số** và cấu trúc cây, không dùng giả thiết trọng số không âm.
+**No.** The cut property, cycle property, Kruskal, and Prim all depend only on comparing **weights** and tree structure, without assuming non-negative weights.
 
-Ví dụ cạnh 4—5 trọng số −2 là cạnh duy nhất kết nối hai đỉnh trong thành phần `{4,5}`. Nó phải có trong MSF. Cộng trọng số âm cho tổng 4 là hoàn toàn đúng.
+For example, edge `4—5` of weight −2 is the only edge connecting the two vertices in component `{4,5}`. It must appear in the MSF. Adding negative weights to get total 4 is completely valid.
 
-**Phân biệt với Dijkstra:** Dijkstra shortest path cần trọng số **không âm** để chốt đỉnh; MST không yêu cầu giả thiết ấy.
+**Distinction from Dijkstra:** Dijkstra's shortest-path algorithm requires **non-negative** weights to finalize vertices; MST requires no such assumption.
 
-### 12.2. Có thể chọn rừng tổng trọng số âm mà không nối đủ không?
+### 12.2. Can We Pick a Forest with Negative Total Weight Without Full Spanning?
 
-Giả sử chỉ lấy vài cạnh âm và bỏ hết những cạnh dương. Tập chọn có thể có tổng nhỏ hơn một MSF, nhưng nếu nó **không nối đủ từng thành phần ban đầu**, thì **không phải rừng khung đầy đủ**, không được dùng để so sánh.
+Suppose we pick only a few negative edges and drop all positive edges. The selected set might have a smaller sum than an MSF, yet if it **fails to fully connect each original component**, it is **not a full spanning forest** and cannot be compared.
 
-Tối ưu cần thỏa **đủ điều kiện ràng buộc**, không chỉ tối thiểu một biểu thức tổng.
+Optimization must satisfy **all structural constraints**, not merely minimize a sum expression.
 
-## 13. MST không phải cây đường đi ngắn nhất
+## 13. An MST Is Not a Shortest-Path Tree
 
-Đây là hai mục tiêu khác nhau, thường bị nhầm:
+These are two distinct objectives that are often confused:
 
-- **MST:** giảm **tổng trọng số tất cả cạnh trong cây**, không có nguồn cố định.
-- **Shortest Path Tree — SPT:** với một nguồn s, đường trong cây từ s đến mỗi đỉnh phải có độ dài đúng bằng **khoảng cách ngắn nhất trong G**.
+- **MST:** minimizes the **total weight of all edges in the tree**, with no fixed source.
+- **Shortest Path Tree — SPT:** given a source `s`, the tree path from `s` to each vertex must equal the **shortest-path distance in G**.
 
-Ví dụ đồ thị 4 đỉnh có:
+Example 4-vertex graph:
 
 ```text
 0—1:2, 0—2:2, 0—3:2
 1—2:1, 2—3:1
 ```
 
-Nếu cần shortest paths từ nguồn 0:
+If shortest paths from source 0 are needed:
 
-- Đường ngắn nhất từ 0 tới 1 dài 2.
-- Đường ngắn nhất từ 0 tới 2 dài 2.
-- Đường ngắn nhất từ 0 tới 3 dài 2.
+- Shortest path from 0 to 1 has length 2.
+- Shortest path from 0 to 2 has length 2.
+- Shortest path from 0 to 3 has length 2.
 
-Một SPT tự nhiên lấy ba cạnh sao tâm `0—1`, `0—2`, `0—3`, tổng trọng số **6**.
+A natural SPT takes the three star edges `0—1`, `0—2`, `0—3`, total weight **6**.
 
-Một MST thì có thể chọn:
+An MST, however, can choose:
 
 `1—2 (1), 2—3 (1), 0—1 (2)`,
 
-tổng trọng số **4**. Nhưng đường từ 0 tới đỉnh 3 trong MST dài `2+1+1=4`, dài hơn đường trực tiếp 0—3 bằng 2.
+with total weight **4**. Yet the path from 0 to vertex 3 in the MST has length `2+1+1=4`, longer than the direct edge `0—3` of length 2.
 
-Vậy MST **không** đảm bảo đường từ một nguồn tới mọi đỉnh ngắn nhất. Ngược lại, SPT không đảm bảo tổng trọng số cạnh của cây nhỏ nhất.
+Thus an MST **does not** guarantee shortest paths from a source to every vertex. Conversely, an SPT does not guarantee the minimum total tree edge weight.
 
-Không dùng Prim/Kruskal để giải bài **đường đi ngắn nhất** chỉ vì cả hai đều dùng ưu tiên trọng số. Dijkstra chọn đỉnh theo **khoảng cách tích lũy từ nguồn**; Prim chọn cạnh theo **trọng số nối qua lát cắt**.
+Do not use Prim/Kruskal to solve **shortest-path** problems just because both prioritize by weight. Dijkstra selects vertices by **accumulated distance from the source**; Prim selects edges by **weight crossing a cut**.
 
-## 14. Khi nào MST là duy nhất?
+## 14. When Is an MST Unique?
 
-### 14.1. Các trọng số đôi một khác nhau ⇒ MST duy nhất
+### 14.1. Pairwise Distinct Weights ⇒ Unique MST
 
-Nếu **mọi cạnh có trọng số khác nhau**, MST của đồ thị liên thông là duy nhất. Trực giác: tại các lát cắt, cạnh nhẹ nhất là duy nhất, và phép chọn cạnh an toàn được ép theo cấu trúc.
+If **all edges have distinct weights**, the MST of a connected graph is unique. Intuition: at every cut, the lightest edge is unique, so safe-edge choices are structurally forced.
 
-Cách chứng minh bằng phản chứng: giả sử có hai MST T và T' khác nhau. Chọn cạnh e nhẹ nhất trong hiệu đối xứng của hai tập cạnh; không mất tính tổng quát e thuộc T nhưng không thuộc T'. Thêm e vào T' tạo chu trình; trên chu trình có cạnh f thuộc T' mà không thuộc T. Do e được chọn nhẹ nhất trong hiệu đối xứng và trọng số đều khác nhau, `w(e)<w(f)`. Thay f bằng e làm T' nhẹ hơn, mâu thuẫn.
+Proof by contradiction: suppose there are two distinct MSTs `T` and `T'`. Pick the lightest edge `e` in the symmetric difference of the two edge sets; without loss of generality `e` belongs to `T` but not `T'`. Adding `e` to `T'` creates a cycle; on that cycle there is an edge `f` in `T'` that is not in `T`. Since `e` was chosen as the lightest in the symmetric difference and all weights are distinct, `w(e)<w(f)`. Replacing `f` with `e` makes `T'` lighter, a contradiction.
 
-### 14.2. Có trọng số trùng nhau không suy ra nhiều MST
+### 14.2. Duplicate Weights Do Not Imply Multiple MSTs
 
-Ví dụ tam giác:
+Consider a triangle:
 
 ```text
 0—1:1
@@ -1084,437 +1084,437 @@ Ví dụ tam giác:
 0—2:2
 ```
 
-Hai cạnh trọng số 1 phải được chọn để tối ưu; MST duy nhất có tổng 2, dù có **hai cạnh cùng trọng số**.
+Both weight-1 edges must be picked for optimality; the unique MST has total 2, even though there are **two equal-weight edges**.
 
-Do đó:
+Therefore:
 
-- **Cạnh đều khác trọng số:** điều kiện **đủ** để đảm bảo duy nhất.
-- **Có cạnh cùng trọng số:** chưa thể kết luận duy nhất hay không.
+- **All distinct edge weights:** a **sufficient** condition to guarantee uniqueness.
+- **Equal edge weights exist:** not enough by itself to conclude uniqueness or non-uniqueness.
 
-### 14.3. Một tiêu chuẩn kiểm MST được chọn
+### 14.3. A Criterion for Checking a Chosen MST
 
-Giả sử T là một MST của đồ thị vô hướng liên thông. Với mỗi cạnh e=(u,v) **không thuộc T** và không phải self-loop, giữa u và v có một đường duy nhất trong T.
+Suppose `T` is an MST of a connected undirected graph. For every edge `e=(u,v)` **not in `T`** and not a self-loop, there is a unique path between `u` and `v` in `T`.
 
-Gọi `maxWeightOnTreePath(u,v)` là trọng số lớn nhất trên đường ấy.
+Let `maxWeightOnTreePath(u,v)` be the maximum edge weight along that path.
 
-- Vì T là MST, phải có `w(e) >= maxWeightOnTreePath(u,v)`.
-- Nếu có cạnh ngoài T với `w(e) == maxWeightOnTreePath(u,v)`, có thể đổi e với một cạnh nặng nhất trên đường để tạo **MST khác** cùng tổng.
-- Nếu **mọi** cạnh ngoài T có `w(e) > maxWeightOnTreePath(u,v)`, T là MST **duy nhất**.
+- Since `T` is an MST, we must have `w(e) >= maxWeightOnTreePath(u,v)`.
+- If there exists a non-tree edge with `w(e) == maxWeightOnTreePath(u,v)`, we can swap `e` with a heaviest edge on the path to form **another MST** with the same total.
+- If **every** non-tree edge satisfies `w(e) > maxWeightOnTreePath(u,v)`, then `T` is the **unique** MST.
 
-Với đồ thị không liên thông, áp dụng tiêu chuẩn cho từng cây thành phần của MSF. Self-loop không làm thành cây thay thế. Cạnh song song được xét như các cạnh có ID riêng, nếu định nghĩa nghiệm phân biệt cạnh.
+For disconnected graphs, apply the criterion to each component tree of the MSF. Self-loops do not produce alternative trees. Parallel edges are considered as distinct edges with their own IDs if solution definitions distinguish edges.
 
-Tiêu chuẩn này rất hữu ích để **kiểm chứng** một nghiệm hoặc phân loại uniqueness, nhưng cần dữ liệu hỗ trợ truy vấn max-edge-on-path như DFS cho bài nhỏ, hoặc binary lifting/LCA cho nhiều truy vấn trên cây lớn.
+This criterion is very useful for **verifying** a solution or classifying uniqueness, though it requires data structures for max-edge-on-path queries such as DFS for small inputs, or binary lifting/LCA for many queries on large trees.
 
-## 15. Liên thông, MSF và những bài yêu cầu khác
+## 15. Connectivity, MSF, and Other Problem Variations
 
-### 15.1. Đề yêu cầu “MST” nhưng đầu vào có thể không liên thông
+### 15.1. Problem Asks for "MST" When Input May Be Disconnected
 
-Cần xem hợp đồng đầu ra:
+Check the output contract:
 
-- Trả “**IMPOSSIBLE**” hoặc `-1` nếu không có cây khung toàn G.
-- Trả rừng khung nhỏ nhất và số cây.
-- Trả tổng trọng số nhỏ nhất có thể khi nối tối đa những đỉnh vốn có cạnh thông nhau.
+- Return "**IMPOSSIBLE**" or `-1` if no graph-wide spanning tree exists.
+- Return the minimum spanning forest and tree count.
+- Return the minimum total weight possible to connect as many vertices as are reachable by existing edges.
 
-Không tự thay điều kiện này bằng việc cho phép thêm một cạnh ngoài G, trừ khi đề định nghĩa chi phí bổ sung hoặc đầy đủ các cặp đỉnh.
+Do not silently change this requirement by allowing edges outside `G` to be added, unless the problem defines extra connection costs or all-pairs edges.
 
-Trong ba chương trình Java, kết quả luôn có **MSF**; trường `hasSpanningTree` cho biết có thể gọi kết quả đó là một MST cho **toàn bộ** G hay không.
+In the three Java programs, the result always provides the **MSF**; the `hasSpanningTree` field indicates whether that result can be called an MST for the **entire** graph `G`.
 
-### 15.2. Đề chỉ hỏi kiểm tra liên thông
+### 15.2. Problem Only Asks to Check Connectivity
 
-Không cần tính MSF nếu không cần trọng số. Chạy BFS/DFS từ một đỉnh hoặc dùng DSU gộp mọi cạnh, kiểm `components==1` khi n>=1. Với đồ thị vô hướng, O(V+E) thời gian là đủ để kiểm tra liên thông bằng BFS/DFS.
+There is no need to compute an MSF if weights are not needed. Run BFS/DFS from one vertex or use DSU to union all edges and check `components==1` for `n>=1`. For undirected graphs, `O(V+E)` time suffices to check connectivity via BFS/DFS.
 
-Kruskal phải sort cạnh vì nó còn **tối ưu trọng số**; sort là thừa nếu chỉ hỏi liên thông.
+Kruskal must sort edges because it also **optimizes weight**; sorting is unnecessary if only connectivity is asked.
 
-### 15.3. Đề yêu cầu số cạnh tối thiểu để nối thành mạng
+### 15.3. Problem Asks for the Minimum Number of Edges to Connect a Network
 
-Nếu được phép **thêm cạnh mới giữa những thành phần**, đồ thị có k thành phần cần ít nhất `k−1` cạnh mới để thành liên thông (với n>=1), miễn thêm được các cạnh nối thích hợp.
+If **new edges may be added between components**, a graph with `k` components needs at least `k−1` new edges to become connected (for `n>=1`), provided suitable connecting edges can be added.
 
-Nhưng **chọn k−1 cạnh mới nào, chi phí bao nhiêu, và có được nối mọi cặp thành phần không** là các điều kiện bổ sung. Công thức `k−1` chỉ nói về **số lượng tối thiểu theo cấu trúc**, không phải đáp án chi phí MST trên đồ thị có sẵn.
+However, **which `k−1` new edges to choose, what they cost, and whether all component pairs are allowed** are additional constraints. The `k−1` formula describes only the **structural minimum count**, not the MST cost on the existing graph.
 
-### 15.4. Cây khung lớn nhất (*maximum spanning tree*)
+### 15.4. Maximum Spanning Tree
 
-Nếu mục tiêu là **tối đa** tổng trọng số, thay thứ tự xét cạnh của Kruskal bằng **giảm dần**, hoặc Prim chọn cạnh lớn nhất vượt lát cắt.
+If the goal is to **maximize** total weight, change Kruskal's edge order to **descending**, or have Prim pick the heaviest edge crossing the cut.
 
-Đó là **maximum spanning tree/forest**, không phải MST. Đừng nhầm chữ “minimum” với “maximum” khi thay comparator. Tính liên thông vẫn là điều kiện tồn tại cây khung toàn đồ thị.
+That gives a **maximum spanning tree/forest**, not an MST. Do not confuse "minimum" and "maximum" when changing the comparator. Connectivity remains the condition for a graph-wide spanning tree to exist.
 
-### 15.5. Đồ thị có hướng
+### 15.5. Directed Graphs
 
-Khái niệm cây khung vô hướng của bài học **không áp trực tiếp** cho đồ thị có hướng. Bài tương ứng có thể là **minimum directed spanning arborescence** với một gốc, mỗi đỉnh reachable bằng đường có hướng và có điều kiện cạnh vào.
+The undirected spanning tree concept in this lesson **does not apply directly** to directed graphs. The corresponding problem may be a **minimum directed spanning arborescence** with a root, where every vertex is reachable via directed paths and in-degree constraints apply.
 
-Kruskal/Prim được trình bày ở đây là **cho đồ thị vô hướng**. Nếu chỉ bỏ hướng của các cạnh có hướng rồi chạy Kruskal, ta đã **đổi mô hình**, không giải bài arborescence gốc.
+The Kruskal/Prim algorithms presented here are **for undirected graphs**. Simply stripping edge directions and running Kruskal **changes the model** and does not solve the original arborescence problem.
 
-## 16. Kiểm tra một kết quả rừng khung đã chọn
+## 16. Verifying a Selected Spanning Forest
 
-Một tập cạnh được báo là MSF phải vượt qua **hai lớp** kiểm tra:
+An edge set reported as an MSF must pass **two verification layers**:
 
-**Lớp cấu trúc:**
+**Structural layer:**
 
-1. Mọi cạnh được chọn tồn tại trong input (nếu multigraph, đối chiếu ID cạnh).
-2. Các đầu cạnh nằm trong tập đỉnh hợp lệ.
-3. Có đủ mọi đỉnh trong rừng, kể cả đỉnh cô lập.
-4. Không chứa chu trình, self-loop hoặc chu trình hai cạnh song song.
-5. Số cạnh bằng `n−k`, với k là số thành phần của G gốc.
-6. Số thành phần rừng bằng k, nối đúng mỗi thành phần G.
+1. Every selected edge exists in the input (in multigraphs, match edge IDs).
+2. All endpoints lie within the valid vertex set.
+3. All vertices are included in the forest, including isolated vertices.
+4. No cycles, self-loops, or 2-edge parallel cycles are present.
+5. Edge count equals `n−k`, where `k` is the component count of original `G`.
+6. Forest component count equals `k`, connecting each component of `G` properly.
 
-**Lớp tối ưu:**
+**Optimality layer:**
 
-1. Tổng trọng số được tính đúng, không overflow.
-2. Với dữ liệu nhỏ, đối chiếu brute force.
-3. Với dữ liệu lớn, đối chiếu Kruskal và Prim độc lập.
-4. Có thể kiểm tra không tồn tại cạnh ngoài T có thể thay một cạnh nặng hơn trên đường của T; nếu có, cây chưa tối ưu.
-5. Nếu đòi tính duy nhất, kiểm các cạnh ngoài có thể thay cùng trọng số.
+1. Total weight is computed accurately without overflow.
+2. For small inputs, cross-check against brute force.
+3. For large inputs, cross-check independent Kruskal and Prim implementations.
+4. Verify no non-tree edge can replace a strictly heavier edge on its tree path; if one exists, the tree is not optimal.
+5. If uniqueness is required, check whether any non-tree edge can swap at equal weight.
 
-Lớp cấu trúc **không đủ** để kết luận tối ưu: bất kỳ cây khung nào cũng không có chu trình và có n−1 cạnh, nhưng có thể nặng hơn MST.
+The structural layer alone is **not sufficient** to conclude optimality: any spanning tree is acyclic and has `n−1` edges, yet may be heavier than an MST.
 
-### 16.1. Kiểm tra totalWeight của cạnh âm
+### 16.1. Checking `totalWeight` with Negative Edges
 
-Một kết quả tổng âm không có nghĩa thuật toán bị lỗi. Nếu đồ thị chứa cạnh âm, MSF có thể âm; mọi phép so phải dùng tổng có dấu đúng.
+A negative total does not mean the algorithm failed. If the graph has negative edges, the MSF total can be negative; all comparisons must use proper signed sums.
 
-Với ví dụ 7 đỉnh, cây thứ nhất trọng số 6, cây thứ hai -2, cây thứ ba 0 ⇒ `totalWeight=4`.
+In the 7-vertex example, the first tree weighs 6, the second −2, and the third 0 ⇒ `totalWeight=4`.
 
-### 16.2. Đồ thị có nhiều thành phần và một số cạnh thừa
+### 16.2. Graph with Multiple Components and Redundant Edges
 
-Khi thêm một cạnh nối hai đỉnh **đã cùng nhóm DSU**, cạnh ấy tạo chu trình và phải bị bỏ. Điều này đúng dù cạnh là âm, dương hay có trọng số bằng cạnh đã chọn.
+When inspecting an edge connecting two vertices **already in the same DSU group**, that edge forms a cycle and must be rejected. This holds whether the edge is negative, positive, or tied in weight with a chosen edge.
 
-Ngược lại, khi một cạnh nối **hai thành phần khác nhau**, việc chọn nó có thể cần thiết để rừng khung nối trọn vẹn thành phần gốc; nếu nó là cạnh nhẹ nhất qua lát cắt phù hợp, Kruskal có cơ sở chọn an toàn.
+Conversely, when an edge connects **two different components**, selecting it may be necessary to span the original component; if it is a lightest edge across an appropriate cut, Kruskal has a safe basis to select it.
 
-## 17. So sánh Kruskal, Prim và BFS/DFS
+## 17. Comparing Kruskal, Prim, and BFS/DFS
 
-| Tiêu chí | BFS/DFS | Kruskal | Prim |
+| Criterion | BFS/DFS | Kruskal | Prim |
 |---|---|---|---|
-| Bài toán chính | Liên thông, cây DFS/BFS, duyệt | MST/MSF tối ưu trọng số | MST/MSF tối ưu trọng số |
-| Có quan tâm trọng số? | Không trong kiểm liên thông | Có, sort tăng | Có, chọn min qua cut |
-| Cấu trúc chính | Queue/stack, visited | DSU + danh sách cạnh sort | Adjacency + visited + min-heap |
-| Với đồ thị không liên thông | Tạo forest nếu chạy từ mọi nguồn | Tự cho MSF | Cần restart mỗi thành phần |
-| Với đỉnh cô lập | Thành phần một đỉnh | DSU giữ thành phần | Root mới không thêm cạnh |
-| Với trọng số âm | Không ảnh hưởng liên thông | Hỗ trợ | Hỗ trợ |
-| Output tổng nhỏ nhất? | **Không đảm bảo** | Có | Có |
-| Chi phí điển hình | `O(V+E)` | `O(V+E log E+Eα(V))` | `O(V+E log(E+1))` lazy |
+| Main problem | Connectivity, DFS/BFS trees, traversal | Weight-optimal MST/MSF | Weight-optimal MST/MSF |
+| Considers weights? | No, for connectivity checks | Yes, sorts ascending | Yes, picks min across cut |
+| Primary structures | Queue/stack, visited | DSU + sorted edge list | Adjacency + visited + min-heap |
+| Disconnected graphs | Produces forest if run from all sources | Naturally produces MSF | Must restart per component |
+| Isolated vertices | Single-vertex component | DSU retains component | New root adds no edges |
+| Negative weights | Does not affect connectivity | Supported | Supported |
+| Minimum total output? | **Not guaranteed** | Yes | Yes |
+| Typical cost | `O(V+E)` | `O(V+E log E+Eα(V))` | `O(V+E log(E+1))` lazy |
 
-**Một cây DFS/BFS** của đồ thị liên thông là một **cây khung**, nhưng thường **không** là MST nếu các cạnh có trọng số khác nhau. BFS tối ưu **số cạnh trên đường từ nguồn**, không tối ưu tổng trọng số của cả cây.
+**A DFS/BFS tree** of a connected graph is a **spanning tree**, but generally **not** an MST when edge weights differ. BFS minimizes **edge count along paths from the source**, not total tree weight.
 
-### 17.1. Chọn Kruskal hay Prim?
+### 17.1. Choosing Kruskal or Prim?
 
-- Nếu input là **edge list**, cần xử lý đồ thị rời rạc và muốn code trực quan, **Kruskal + DSU** thường dễ.
-- Nếu input là **adjacency list** hoặc đồ thị dày, **Prim** có thể phù hợp; nhưng cần xét biến thể heap/mảng và chi phí cạnh.
-- Nếu đồ thị không liên thông và cần MSF, **Kruskal** tự hoạt động, còn **Prim** phải có vòng ngoài.
-- Nếu chỉ cần kết luận liên thông, BFS/DFS/DSU **không cần sort**.
+- If the input is an **edge list**, disconnected graphs must be handled, and straightforward code is preferred, **Kruskal + DSU** is usually easy.
+- If the input is an **adjacency list** or the graph is dense, **Prim** may fit well; consider heap/array variants and edge costs.
+- If the graph is disconnected and an MSF is needed, **Kruskal** handles it automatically, whereas **Prim** needs an outer restart loop.
+- If only connectivity is needed, BFS/DFS/DSU **needs no sorting**.
 
-Không có khẳng định thuật toán nào nhanh hơn tuyệt đối trên mọi đồ thị, vì cấu trúc dữ liệu, mật độ cạnh, chi phí sort và heap khác nhau.
+Neither algorithm is unconditionally faster on every graph, as data structures, edge density, sorting cost, and heap overhead differ.
 
-## 18. Những lỗi thường gặp
+## 18. Common Pitfalls
 
-### Lỗi 1 — Báo MST khi đồ thị không liên thông
+### Pitfall 1 — Reporting an MST When the Graph Is Disconnected
 
-Nếu có k>1 thành phần, không tồn tại một cây khung toàn đồ thị. Kết quả Kruskal/Prim nhiều cây là **MSF**, không phải MST.
+If there are `k>1` components, no graph-wide spanning tree exists. A multi-tree output of Kruskal/Prim is an **MSF**, not an MST.
 
-### Lỗi 2 — Bỏ đỉnh cô lập ra khỏi V
+### Pitfall 2 — Dropping Isolated Vertices from V
 
-Nếu đầu vào có n=7 nhưng chỉ có cạnh trên các đỉnh 0..5, đỉnh 6 vẫn phải được tính. Số thành phần là 3 thay vì 2. MSF chứa cả cây `{6}`.
+If input has `n=7` but edges appear only on vertices `0..5`, vertex 6 must still be counted. The component count is 3 rather than 2. The MSF includes the tree `{6}`.
 
-### Lỗi 3 — So nhầm số cạnh với liên thông
+### Pitfall 3 — Confusing Edge Count with Connectivity
 
-Chỉ biết `m=n−1` chưa chắc đồ thị là cây. Có thể có chu trình trong một thành phần và đỉnh cô lập ở thành phần khác.
+Knowing only `m=n−1` does not guarantee a tree. There may be a cycle in one component and an isolated vertex in another.
 
-### Lỗi 4 — Chọn mọi cạnh trọng số âm
+### Pitfall 4 — Selecting Every Negative-Weight Edge
 
-Một self-loop âm hoặc cạnh âm nối hai đỉnh đã cùng thành phần tạo chu trình; không được chọn trong rừng khung. Mục tiêu là **tổng nhỏ nhất trong rừng hợp lệ**, không phải tổng các cạnh âm.
+A negative self-loop or a negative edge between two vertices already in the same component creates a cycle; it must not enter the spanning forest. The goal is the **minimum sum among valid spanning forests**, not the sum of negative edges.
 
-### Lỗi 5 — Không kiểm tra chu trình trong Kruskal
+### Pitfall 5 — Omitting Cycle Checks in Kruskal
 
-Chọn cạnh theo trọng số tăng mà không DSU có thể tạo chu trình, số cạnh lớn hơn `n−k` và kết quả không phải rừng.
+Picking edges in increasing order without DSU can create cycles, yield more than `n−k` edges, and fail to produce a forest.
 
-### Lỗi 6 — Cho Prim chạy từ một gốc duy nhất rồi gọi là MSF
+### Pitfall 6 — Running Prim from One Root Only and Calling It an MSF
 
-Nếu đồ thị rời rạc, heap cạn chỉ chứng minh đã duyệt xong **thành phần hiện tại**. Phải restart từ mỗi đỉnh chưa thăm để trả MSF toàn đồ thị.
+If the graph is disconnected, an empty heap only proves **the current component** is finished. You must restart from every unvisited root to return the graph-wide MSF.
 
-### Lỗi 7 — Cấm trọng số âm một cách không cần thiết
+### Pitfall 7 — Unnecessarily Forbidding Negative Weights
 
-Kruskal/Prim hỗ trợ cạnh âm. Không copy điều kiện `w>=0` của Dijkstra sang MST nếu đề không yêu cầu.
+Kruskal/Prim support negative edges. Do not copy Dijkstra's `w>=0` assumption to MST unless the problem states it.
 
-### Lỗi 8 — Dùng comparator trừ hai trọng số
+### Pitfall 8 — Subtracting Two Weights in a Comparator
 
-Trả `(int)(a.weight-b.weight)` có thể tràn và làm sort sai. Dùng `Long.compare` hoặc `Comparator.comparingLong`.
+Returning `(int)(a.weight-b.weight)` can overflow and corrupt sorting. Use `Long.compare` or `Comparator.comparingLong`.
 
-### Lỗi 9 — Dùng int cho tổng lớn
+### Pitfall 9 — Using `int` for Large Sums
 
-Tổng nhiều cạnh có thể vượt `int` dù từng trọng số vừa `int`. Dùng `long` và kiểm tra tràn; với dữ liệu lớn hơn dùng `BigInteger`.
+The sum of many edges can exceed `int` even when individual weights fit in `int`. Use `long` with overflow checks; for larger inputs use `BigInteger`.
 
-### Lỗi 10 — Không xử lý self-loop
+### Pitfall 10 — Failing to Handle Self-Loops
 
-Self-loop không giúp kết nối thêm đỉnh, nhưng có thể có trọng số rất nhỏ. DSU `find(u)==find(v)` tự từ chối; Prim nên bỏ loop khi dựng adjacency hoặc khi xét ứng viên.
+A self-loop helps connect no new vertices, yet may have a tiny negative weight. DSU `find(u)==find(v)` rejects it automatically; Prim should skip loops when building adjacency lists or examining candidates.
 
-### Lỗi 11 — Coi hai cạnh song song là một không có điều kiện
+### Pitfall 11 — Unconditionally Treating Parallel Edges as One
 
-Trong multigraph, cạnh song song khác ID hoặc khác trọng số là **hai lựa chọn**. Loại nhầm cạnh có thể làm tăng tổng MST hoặc làm sai số MST nếu đề đếm nghiệm.
+In a multigraph, parallel edges with distinct IDs or weights are **separate choices**. Accidentally dropping one can increase the MST sum or miscount MSTs.
 
-### Lỗi 12 — Dùng DSU kiểm kết nối sau khi chỉ xét vài cạnh
+### Pitfall 12 — Using DSU After Only Partially Scanning Edges to Check Connectivity
 
-DSU của những cạnh **đã chọn** có thể chưa phản ánh số thành phần của **G gốc** khi chưa duyệt hết input. Để xác định liên thông của G, phải xét đầy đủ cạnh gốc hoặc chạy BFS/DFS trên G.
+The DSU of **chosen** edges may not reflect the component count of **original `G`** before scanning all input. To determine connectivity of `G`, process all original edges or run BFS/DFS on `G`.
 
-### Lỗi 13 — Nhầm rừng không chu trình bất kỳ với rừng khung đầy đủ
+### Pitfall 13 — Confusing Any Acyclic Forest with a Full Spanning Forest
 
-Không chọn cạnh nào chắc chắn không tạo chu trình nhưng thường **không** nối đủ những đỉnh vốn thuộc cùng thành phần gốc. Cần `n−k` cạnh và kết nối đúng từng thành phần.
+Selecting no edges is certainly acyclic, yet usually **fails** to connect vertices belonging to the same original component. We need `n−k` edges spanning each component properly.
 
-### Lỗi 14 — Đòi tất cả MST giống nhau khi có tie
+### Pitfall 14 — Expecting Identical MST Edge Lists When Ties Exist
 
-Cạnh cùng trọng số có thể tạo nhiều MST. Kruskal/Prim có thể in tập cạnh khác nhau nhưng **cùng tổng tối ưu**.
+Equal-weight edges can produce multiple MSTs. Kruskal and Prim may print different edge sets while achieving the **same optimal sum**.
 
-### Lỗi 15 — Kết luận nhiều MST chỉ vì có trọng số trùng
+### Pitfall 15 — Concluding Multiple MSTs Solely Because Duplicate Weights Exist
 
-Trọng số khác nhau là **điều kiện đủ** cho tính duy nhất, không phải điều kiện cần. Tam giác 1,1,2 vẫn có một MST duy nhất.
+Distinct weights are a **sufficient** condition for uniqueness, not a necessary one. Triangle `1,1,2` still has a unique MST.
 
-### Lỗi 16 — Dùng MST để trả lời shortest path
+### Pitfall 16 — Using an MST to Answer Shortest-Path Queries
 
-MST giảm tổng cạnh trong cây. Một đường từ nguồn trên MST có thể dài hơn đường ngắn nhất trong đồ thị gốc.
+An MST minimizes total edge weight in the tree. A path from a source in the MST can be longer than the shortest path in the original graph.
 
-### Lỗi 17 — Áp Kruskal/Prim lên đồ thị có hướng
+### Pitfall 17 — Applying Undirected Kruskal/Prim to Directed Graphs
 
-Hai thuật toán ở đây dùng cấu trúc vô hướng. Bài minimum directed arborescence yêu cầu thuật toán khác.
+Both algorithms here rely on undirected structure. Minimum directed arborescence requires a different algorithm.
 
-### Lỗi 18 — Không tính số thành phần sau union
+### Pitfall 18 — Not Tracking Component Count After Unions
 
-Nếu không giữ `components` hoặc không đọc `n−selectedCount`, khó biết rừng đã nối đủ, đặc biệt khi đầu vào không liên thông.
+Without maintaining `components` or computing `n−selectedCount`, it is hard to verify full spanning, especially on disconnected inputs.
 
-### Lỗi 19 — Quên cập nhật visited của Prim trước khi thêm cạnh mới
+### Pitfall 19 — Forgetting to Mark Prim's `visited` Before Pushing New Edges
 
-Một đỉnh được thêm vào cây phải được đánh dấu ngay khi chọn cạnh vào nó. Nếu chậm đánh dấu, có thể chọn nhiều cạnh vào cùng một đỉnh và tạo chu trình.
+A vertex added to the tree must be marked visited as soon as the edge into it is selected. Delaying this can allow multiple edges into the same vertex and create a cycle.
 
-### Lỗi 20 — Không bỏ entry heap stale trong Prim
+### Pitfall 20 — Not Skipping Stale Heap Entries in Prim
 
-Heap có thể giữ cạnh đến một đỉnh đã visited; phải bỏ qua khi pop. Đừng cộng trọng số những entry cũ.
+The heap may hold edges to an already-visited vertex; skip them when popped. Never add stale entry weights to the total.
 
-### Lỗi 21 — Không tạo adjacency hai chiều
+### Pitfall 21 — Not Creating Bidirectional Adjacency Lists
 
-Trong đồ thị vô hướng, nếu chỉ thêm cung `u→v` mà không thêm `v→u`, Prim có thể không nhìn thấy cạnh khi mở rộng từ phía ngược.
+In an undirected graph, adding only `u→v` without `v→u` can prevent Prim from seeing the edge when expanding from the opposite side.
 
-### Lỗi 22 — Nhầm số component khi n=0 hoặc n=1
+### Pitfall 22 — Miscounting Components When `n=0` or `n=1`
 
-Đồ thị một đỉnh có **một component**, có MST rỗng trọng số 0. Đồ thị 0 đỉnh được xử lý theo **quy ước bài**, không tự áp `components==1`.
+A single-vertex graph has **one component** and an empty MST of weight 0. A 0-vertex graph follows **the problem convention**, rather than blindly asserting `components==1`.
 
-### Lỗi 23 — Không phân biệt minimum và maximum
+### Pitfall 23 — Confusing Minimum and Maximum
 
-Kruskal tăng dần cho **minimum**, giảm dần cho **maximum**. Một comparator sai hướng đảo bài toán.
+Ascending Kruskal yields **minimum**; descending yields **maximum**. A reversed comparator flips the problem.
 
-### Lỗi 24 — Giả định kết quả phụ thuộc thứ tự input là luôn cố định
+### Pitfall 24 — Assuming Input-Order-Dependent Output Is Always Fixed
 
-Nếu nhiều cạnh cùng trọng số, thứ tự xét quyết định MST nào được chọn. Muốn test ổn định, phá hòa bằng chỉ số cạnh gốc hoặc một quy tắc cụ thể.
+When multiple edges share the same weight, inspection order decides which MST is chosen. For deterministic tests, break ties by original edge index or an explicit rule.
 
-## 19. Bộ test bắt buộc cho MST và MSF
+## 19. Mandatory Test Cases for MST and MSF
 
-| Đồ thị | Kết quả đúng cần kiểm |
+| Graph | Expected behavior to verify |
 |---|---|
-| Một đỉnh, không cạnh | Liên thông, MST 0 cạnh, tổng 0 |
-| Ba đỉnh, không cạnh | 3 components, MSF 0 cạnh, **không có MST toàn đồ thị** |
-| Hai đỉnh, một cạnh trọng số −3 | Liên thông, MST chứa cạnh âm, tổng −3 |
-| Ba đỉnh tạo tam giác 1,2,3 | MST chọn 1 và 2, tổng 3 |
-| Tam giác 1,1,1 | 3 MST khác nhau, cùng tổng 2 |
-| Tam giác 1,1,2 | MST duy nhất, tổng 2 |
-| 7 đỉnh ví dụ phần 4 | 3 components, 4 cạnh MSF, tổng 4 |
-| Cạnh self-loop −100 | Không bao giờ được chọn vào rừng |
-| Hai cạnh song song trọng số 1 và 6 | Cạnh 6 bị loại nếu 1 đã nối cùng hai đỉnh |
-| Cạnh cầu trọng số rất lớn | Cầu vẫn bắt buộc trong mọi spanning tree của thành phần |
-| Đồ thị liên thông mọi trọng số khác nhau | MST duy nhất |
-| Một đồ thị có nhiều MST | Kruskal/Prim có thể khác list cạnh nhưng chi phí bằng nhau |
-| n=0 | Theo quy ước: MSF rỗng, components 0, không có spanning tree |
-| n=2 với cạnh 0—1=0 | MST tổng 0 dù có cạnh thật |
-| Đồ thị có hai thành phần nhưng tất cả cạnh đều dương | Vẫn phải nối đủ từng thành phần; không được bỏ cạnh “đắt” nếu nó bắt buộc |
+| One vertex, no edges | Connected, 0-edge MST, total 0 |
+| Three vertices, no edges | 3 components, 0-edge MSF, **no graph-wide MST** |
+| Two vertices, one edge weight −3 | Connected, MST includes negative edge, total −3 |
+| Three vertices forming triangle 1,2,3 | MST picks 1 and 2, total 3 |
+| Triangle 1,1,1 | 3 distinct MSTs, all with total 2 |
+| Triangle 1,1,2 | Unique MST, total 2 |
+| 7-vertex example from Section 4 | 3 components, 4 MSF edges, total 4 |
+| Self-loop −100 | Never selected into the forest |
+| Two parallel edges weights 1 and 6 | Edge 6 rejected once 1 connects the two vertices |
+| Very heavy bridge edge | Bridge still mandatory in every spanning tree of the component |
+| Connected graph with all distinct weights | Unique MST |
+| Graph with multiple MSTs | Kruskal/Prim may return different edge lists with equal cost |
+| `n=0` | By convention: empty MSF, 0 components, no spanning tree |
+| `n=2` with edge `0—1=0` | MST total 0 despite a real edge |
+| Graph with two components and all positive edges | Must still connect each component fully; cannot drop "expensive" mandatory edges |
 
-### 19.1. Kiểm thử so chéo trên đồ thị nhỏ
+### 19.1. Cross-Checking on Small Graphs
 
-Một quy trình đánh giá đáng tin:
+A reliable evaluation workflow:
 
-1. Sinh một đồ thị vô hướng nhỏ, có thể không liên thông.
-2. Giữ cả `n` kể cả đỉnh không có cạnh.
-3. Tính số thành phần gốc bằng DSU/BFS trên **toàn bộ cạnh**.
-4. Chạy Kruskal để tạo MSF và tổng.
-5. Chạy Prim với vòng restart để tạo MSF và tổng.
-6. Dùng vét cạn nếu m nhỏ để tìm MSF tối ưu độc lập.
-7. So sánh: ba tổng bằng nhau, số cây bằng số thành phần gốc, số cạnh chọn đúng `n−k`.
-8. Kiểm tra mọi cạnh chọn thuộc input, không tạo chu trình.
-9. Với trường hợp nhiều MST, **không** yêu cầu danh sách cạnh hoàn toàn giống nhau.
-10. Thử trọng số âm, 0, trùng, self-loop và cạnh song song.
+1. Generate a small undirected graph, possibly disconnected.
+2. Keep full `n`, including vertices with no edges.
+3. Compute original component count using DSU/BFS over **all edges**.
+4. Run Kruskal to obtain MSF and total.
+5. Run Prim with restart loop to obtain MSF and total.
+6. Run brute force when `m` is small to obtain an independent optimal MSF.
+7. Compare: all three totals match, tree count equals original component count, selected edge count equals `n−k`.
+8. Verify every chosen edge belongs to the input and no cycles exist.
+9. When multiple MSTs exist, **do not** require identical edge lists.
+10. Test negative weights, zero weights, duplicates, self-loops, and parallel edges.
 
-### 19.2. Một oracle cấu trúc đơn giản
+### 19.2. A Simple Structural Oracle
 
-Cho danh sách các cạnh đã chọn từ thuật toán:
+Given a list of edges chosen by the algorithm:
 
 ```text
 checkForest(n, allEdges, chosen):
     originalComponents = DSU union allEdges
     selectedComponents = DSU union chosen
-    nếu bất kỳ union(chosenEdge) trả false:
-        FAIL (chu trình)
-    nếu selectedComponents != originalComponents:
-        FAIL (chưa khung đủ)
-    nếu chosen.size() != n-originalComponents:
+    if any union(chosenEdge) returns false:
+        FAIL (cycle)
+    if selectedComponents != originalComponents:
+        FAIL (not fully spanning)
+    if chosen.size() != n-originalComponents:
         FAIL
-    nếu bất kỳ chosenEdge không nằm trong allEdges:
+    if any chosenEdge is not in allEdges:
         FAIL
-    nếu sum(chosen.weight) != reportedCost:
+    if sum(chosen.weight) != reportedCost:
         FAIL
-    PASS về cấu trúc
+    PASS structurally
 ```
 
-Đây chỉ là kiểm cấu trúc. Để xác minh **minimum**, vẫn cần so optimum độc lập hoặc chứng minh bằng cut/cycle property.
+This checks structure only. To verify **minimum**, you still need an independent optimum comparison or cut/cycle property proof.
 
-## 20. Bài tập tự luyện có đáp án
+## 20. Self-Study Exercises with Answers
 
-### Bài 1 — Điều kiện tồn tại
+### Exercise 1 — Existence Condition
 
-Đồ thị vô hướng có 8 đỉnh và 2 thành phần liên thông. Có cây khung cho cả đồ thị không?
+An undirected graph has 8 vertices and 2 connected components. Does a spanning tree exist for the entire graph?
 
-**Đáp án:** không. Cây khung toàn bộ tồn tại khi và chỉ khi đồ thị liên thông; hai thành phần không có cạnh nối.
+**Answer:** No. A graph-wide spanning tree exists if and only if the graph is connected; two components have no connecting edges.
 
-### Bài 2 — Số cạnh của MSF
+### Exercise 2 — Edge Count of an MSF
 
-Đồ thị có `n=10`, `k=4` thành phần. Rừng khung đầy đủ có bao nhiêu cạnh?
+A graph has `n=10`, `k=4` components. How many edges does a full spanning forest have?
 
-**Đáp án:** `n−k=10−4=6`.
+**Answer:** `n−k=10−4=6`.
 
-### Bài 3 — Đỉnh cô lập
+### Exercise 3 — Isolated Vertex
 
-Một đồ thị có 4 đỉnh nối thành một component và 1 đỉnh cô lập. Nếu có 5 đỉnh tổng cộng, MSF gồm bao nhiêu cây?
+A graph has 4 vertices connected into one component and 1 isolated vertex. With 5 vertices total, how many trees are in the MSF?
 
-**Đáp án:** 2 cây: một trên 4 đỉnh và một cây một đỉnh cô lập.
+**Answer:** 2 trees: one on the 4 vertices and one single-vertex tree for the isolated vertex.
 
-### Bài 4 — Cây một đỉnh
+### Exercise 4 — Single-Vertex Tree
 
-Đồ thị `V={0}`, `E=∅` có MST không và trọng số là bao nhiêu?
+Does the graph `V={0}`, `E=∅` have an MST, and what is its weight?
 
-**Đáp án:** có, cây rỗng cạnh trên một đỉnh, tổng 0.
+**Answer:** Yes, an empty-edge tree on one vertex, total 0.
 
-### Bài 5 — Cạnh âm
+### Exercise 5 — Negative Edge
 
-Đồ thị hai đỉnh 0 và 1 có cạnh trọng số −7. MST có tổng bao nhiêu?
+A two-vertex graph on 0 and 1 has an edge of weight −7. What is the MST total?
 
-**Đáp án:** −7. Cạnh là cầu duy nhất nối hai đỉnh, phải được chọn.
+**Answer:** −7. The edge is the sole bridge connecting the two vertices and must be chosen.
 
-### Bài 6 — Self-loop âm
+### Exercise 6 — Negative Self-Loop
 
-Đồ thị có cạnh `2—2` trọng số −1000. Nó có thể thuộc một rừng khung không?
+A graph has an edge `2—2` of weight −1000. Can it belong to a spanning forest?
 
-**Đáp án:** không, vì tự nó là một chu trình; không nối thêm đỉnh.
+**Answer:** No, because it is a cycle by itself and connects no additional vertices.
 
-### Bài 7 — Tam giác
+### Exercise 7 — Triangle
 
-Tam giác cạnh trọng số 2,5,7 có MST tổng bao nhiêu?
+What is the MST total of a triangle with edge weights 2, 5, 7?
 
-**Đáp án:** chọn hai cạnh nhẹ nhất 2 và 5, tổng 7.
+**Answer:** Choose the two lightest edges 2 and 5, total 7.
 
-### Bài 8 — Đếm cạnh
+### Exercise 8 — Edge Count
 
-Đồ thị liên thông 15 đỉnh. Mọi cây khung có bao nhiêu cạnh?
+A connected graph has 15 vertices. How many edges does every spanning tree have?
 
-**Đáp án:** `15−1=14`.
+**Answer:** `15−1=14`.
 
-### Bài 9 — MSF nhiều thành phần
+### Exercise 9 — Multi-Component MSF
 
-Ba component có MST tổng lần lượt 8,−3,0. Tổng MSF là bao nhiêu?
+Three components have MST totals 8, −3, and 0 respectively. What is the MSF total?
 
-**Đáp án:** `8−3+0=5`.
+**Answer:** `8−3+0=5`.
 
-### Bài 10 — Kruskal và DSU
+### Exercise 10 — Kruskal and DSU
 
-Nếu một cạnh nối u và v mà `find(u)==find(v)`, Kruskal có chọn cạnh ấy không?
+If an edge connects `u` and `v` where `find(u)==find(v)`, does Kruskal select that edge?
 
-**Đáp án:** không. Chọn nó tạo chu trình trong rừng hiện tại.
+**Answer:** No. Selecting it creates a cycle in the current forest.
 
-### Bài 11 — Prim không liên thông
+### Exercise 11 — Disconnected Prim
 
-Prim bắt đầu từ đỉnh 0 và heap cạn, nhưng còn đỉnh chưa thăm. Có kết luận đã tạo MSF toàn đồ thị chưa?
+Prim starts at vertex 0 and the heap empties, yet unvisited vertices remain. Can we conclude the graph-wide MSF is complete?
 
-**Đáp án:** chưa. Phải restart từ một đỉnh chưa thăm và tiếp tục đến khi mọi đỉnh được xử lý.
+**Answer:** No. You must restart from an unvisited vertex and continue until every vertex is processed.
 
-### Bài 12 — Unique MST
+### Exercise 12 — Unique MST
 
-Mọi cạnh có trọng số khác nhau. MST có chắc duy nhất không?
+All edges have distinct weights. Is the MST guaranteed to be unique?
 
-**Đáp án:** có, với đồ thị vô hướng liên thông. Nếu không liên thông, từng component có MST duy nhất và MSF cũng duy nhất về tập cạnh.
+**Answer:** Yes, for a connected undirected graph. If disconnected, each component has a unique MST, so the MSF is also unique in edge set.
 
-### Bài 13 — Equal weights
+### Exercise 13 — Equal Weights
 
-Một số cạnh có trọng số bằng nhau. Có chắc có nhiều MST không?
+Some edges have equal weights. Are there guaranteed to be multiple MSTs?
 
-**Đáp án:** không. Tam giác trọng số 1,1,2 có một MST duy nhất.
+**Answer:** No. A triangle with weights 1, 1, 2 has a unique MST.
 
-### Bài 14 — Cut property
+### Exercise 14 — Cut Property
 
-Một lát cắt có ba cạnh đi qua trọng số 2,4,9; cạnh trọng số 2 có thể chọn an toàn không?
+A cut has three crossing edges with weights 2, 4, 9; can the weight-2 edge be safely selected?
 
-**Đáp án:** có, đó là cạnh nhẹ nhất qua cut. Nếu lát cắt tôn trọng rừng đã chọn, thêm cạnh ấy là một bước MST an toàn.
+**Answer:** Yes, it is the lightest crossing edge. If the cut respects the already-chosen forest, adding that edge is a safe MST step.
 
-### Bài 15 — Cạnh duy nhất nhẹ nhất
+### Exercise 15 — Unique Lightest Edge
 
-Nếu e là **duy nhất** nhẹ nhất đi qua một lát cắt, e có nằm trong mọi MST không?
+If `e` is the **unique** lightest edge crossing a cut, does `e` lie in every MST?
 
-**Đáp án:** có. Nếu MST nào bỏ e, phép đổi cạnh sẽ làm giảm tổng, mâu thuẫn tối ưu.
+**Answer:** Yes. If any MST omitted `e`, an exchange would strictly reduce the total, contradicting optimality.
 
-### Bài 16 — Cycle property
+### Exercise 16 — Cycle Property
 
-Một chu trình có trọng số các cạnh 1,3,8,5. Cạnh duy nhất trọng số 8 có thể thuộc MST không?
+A cycle has edge weights 1, 3, 8, 5. Can the unique weight-8 edge belong to an MST?
 
-**Đáp án:** không. Nó là cạnh duy nhất lớn nhất trên chu trình, có thể đổi bằng cạnh nhẹ hơn để giảm tổng.
+**Answer:** No. It is the strictly heaviest edge on the cycle and could be replaced by a lighter edge to reduce the total.
 
-### Bài 17 — Cầu
+### Exercise 17 — Bridge
 
-Một cạnh cầu có trọng số rất lớn. MST có thể bỏ cầu đó vì quá đắt không?
+A bridge edge has a very large weight. Can an MST omit that bridge because it is too expensive?
 
-**Đáp án:** không, nếu bỏ sẽ ngắt kết nối thành phần; mọi spanning tree đều phải chứa cầu.
+**Answer:** No; removing it disconnects the component, so every spanning tree must contain the bridge.
 
-### Bài 18 — MST và SPT
+### Exercise 18 — MST vs SPT
 
-Đồ thị có cạnh 0—1,0—2,0—3 cùng trọng số 2 và 1—2,2—3 trọng số 1. Chi phí MST và cây shortest path gốc 0 của ví dụ là gì?
+A graph has edges `0—1`, `0—2`, `0—3` each of weight 2, and `1—2`, `2—3` of weight 1. What are the costs of the MST and the shortest-path tree rooted at 0?
 
-**Đáp án:** MST tổng 4; SPT dạng sao từ 0 tổng 6. Hai bài tối ưu tiêu chí khác nhau.
+**Answer:** MST total 4; star-shaped SPT from 0 total 6. The two problems optimize different criteria.
 
-### Bài 19 — Kết quả Kruskal ví dụ
+### Exercise 19 — Kruskal Result on the Example
 
-Với graph 7 đỉnh phần 4, Kruskal chọn bao nhiêu cạnh, gồm bao nhiêu cây, tổng trọng số bao nhiêu?
+For the 7-vertex graph in Section 4, how many edges and trees does Kruskal select, and what is the total weight?
 
-**Đáp án:** 4 cạnh, 3 cây, tổng 4.
+**Answer:** 4 edges, 3 trees, total 4.
 
-### Bài 20 — Các nghiệm MST đồng tối ưu
+### Exercise 20 — Co-Optimal MST Solutions
 
-Đồ thị bốn đỉnh gồm tam giác ba cạnh trọng số 1 và hai cạnh nối đỉnh thứ tư trọng số 2. Có bao nhiêu MST?
+A four-vertex graph consists of a triangle with three weight-1 edges and two weight-2 edges connecting the fourth vertex. How many MSTs exist?
 
-**Đáp án:** `3×2=6`, mỗi MST tổng 4.
+**Answer:** `3×2=6`, each with total 4.
 
-### Bài 21 — Kiểm tra liên thông bằng số cạnh
+### Exercise 21 — Checking Connectivity via Edge Count
 
-Đồ thị có 4 đỉnh, 3 cạnh, gồm một tam giác và một đỉnh cô lập. Nó có cây khung không?
+A graph has 4 vertices and 3 edges, consisting of a triangle and an isolated vertex. Does it have a spanning tree?
 
-**Đáp án:** không. Dù `m=n−1`, đồ thị không liên thông và có chu trình.
+**Answer:** No. Even though `m=n−1`, the graph is disconnected and contains a cycle.
 
-### Bài 22 — Kiểu đồ thị
+### Exercise 22 — Graph Type
 
-Một mạng đường một chiều cho phép đi từ u tới v nhưng không được ngược lại. Có dùng nguyên Kruskal/Prim cho directed arborescence không?
+A one-way road network allows travel from `u` to `v` but not back. Can Kruskal/Prim be used unmodified for a directed arborescence?
 
-**Đáp án:** không. Phải dùng mô hình/thuật toán cho cây có hướng phù hợp, hoặc đề phải rõ rằng đang xét kết nối vô hướng.
+**Answer:** No. You must use a suitable directed spanning-tree model/algorithm, or the problem must clarify that undirected connectivity is intended.
 
-## 21. Checklist trước khi nộp lời giải MST/MSF
+## 21. Pre-Submission Checklist for MST/MSF Solutions
 
-1. **Đồ thị có vô hướng không?** Nếu có hướng, cần định nghĩa bài toán khác.
-2. **Đề yêu cầu MST toàn đồ thị hay MSF cho từng thành phần?**
-3. **Có đảm bảo G liên thông không?** Nếu không, đã xử lý `components>1` đúng hợp đồng?
-4. **n có thể bằng 0 hoặc 1 không?** Quy ước đầu ra đã rõ?
-5. **Mọi đỉnh, kể cả cô lập, đã được tính vào n và DSU/visited?**
-6. **Các cạnh có thể âm/0/parallel/self-loop không?** Alg có xử lý đúng?
-7. **Kruskal có sort trọng số tăng và union hai nhóm khác nhau?**
-8. **Comparator có tránh tràn số không?**
-9. **Prim có dùng cạnh nhẹ nhất vượt cắt, kiểm visited lúc pop không?**
-10. **Nếu không liên thông, Prim có restart từ mọi root chưa visited không?**
-11. **Số cạnh chọn có đúng `n−components` không?**
-12. **Tập cạnh có thực sự không chu trình và nối đủ các component gốc không?**
-13. **Tổng trọng số có kiểm tràn không?** Có cần BigInteger?
-14. **Có trả riêng `hasSpanningTree` và `MSF cost` để tránh nhầm không?**
-15. **Nếu bài đếm số MST, có xét tie và định nghĩa cạnh song song là nghiệm khác không?**
-16. **Nếu bài yêu cầu MST duy nhất, có kiểm chứ không suy từ “có tie” đơn thuần không?**
-17. **Nếu chỉ cần liên thông, có dùng BFS/DFS/DSU thay vì sort thừa không?**
-18. **Nếu bài tìm đường ngắn nhất, đã chọn thuật toán SPT thay MST chưa?**
-19. **Đã test negative weights, bridges, self-loop, isolated, duplicates và graph trống?**
-20. **Đã đối chiếu Kruskal, Prim và brute force trên graph nhỏ chưa?**
-21. **Đã chứng minh cạnh greedy an toàn qua cut/exchange argument?**
-22. **Kết luận chính xác: nếu connected là MST, nếu disconnected là MSF?**
+1. **Is the graph undirected?** If directed, a different problem definition applies.
+2. **Does the problem ask for a graph-wide MST or a per-component MSF?**
+3. **Is `G` guaranteed connected?** If not, is `components>1` handled per the contract?
+4. **Can `n` be 0 or 1?** Is the output convention clear?
+5. **Are all vertices, including isolated ones, counted in `n` and DSU/visited?**
+6. **Can edges be negative/0/parallel/self-loops?** Does the algorithm handle them correctly?
+7. **Does Kruskal sort weights ascending and union two distinct groups?**
+8. **Does the comparator avoid integer overflow?**
+9. **Does Prim pick the lightest crossing edge and check `visited` upon popping?**
+10. **If disconnected, does Prim restart from every unvisited root?**
+11. **Does the selected edge count equal `n−components`?**
+12. **Is the edge set truly acyclic and spanning each original component?**
+13. **Is total weight checked for overflow?** Is `BigInteger` needed?
+14. **Are `hasSpanningTree` and `MSF cost` returned separately to avoid confusion?**
+15. **If counting MSTs, are ties handled and parallel edges defined properly as distinct solutions?**
+16. **If checking MST uniqueness, is it tested properly rather than inferred merely from "ties exist"?**
+17. **If only connectivity is needed, is BFS/DFS/DSU used instead of unnecessary sorting?**
+18. **If finding shortest paths, was an SPT algorithm chosen instead of MST?**
+19. **Have negative weights, bridges, self-loops, isolated vertices, duplicates, and empty graphs been tested?**
+20. **Have Kruskal, Prim, and brute force been cross-checked on small graphs?**
+21. **Has the greedy choice been justified via cut/exchange argument?**
+22. **Is the conclusion accurate: connected gives MST, disconnected gives MSF?**
 
-**Ghi nhớ:** với đồ thị vô hướng có ít nhất một đỉnh, **cây khung toàn đồ thị tồn tại khi và chỉ khi đồ thị liên thông**. Nếu đồ thị có k thành phần, một **rừng khung đầy đủ** có `n−k` cạnh và gồm **k cây**, kể cả những cây chỉ có một đỉnh cô lập. **MSF** là hợp các MST của từng thành phần; **Kruskal** tự xây MSF bằng DSU, còn **Prim** cần chạy lại ở mỗi thành phần. Tối ưu được bảo đảm bởi **cut property và exchange argument**, không phải bởi giả định trọng số không âm. Cuối cùng, MST tối thiểu **tổng cạnh trong cây**, không đồng nghĩa cây đường đi ngắn nhất từ một nguồn.
+**Takeaway:** for an undirected graph with at least one vertex, **a graph-wide spanning tree exists if and only if the graph is connected**. If the graph has `k` components, a **full spanning forest** has `n−k` edges and **k trees**, including single-vertex trees for isolated vertices. An **MSF** is the union of the MSTs of each component; **Kruskal** builds an MSF automatically via DSU, whereas **Prim** must restart at each component. Optimality is guaranteed by the **cut property and exchange argument**, not by an assumption of non-negative weights. Finally, an MST minimizes **total edge weight in the tree**, which is not synonymous with a shortest-path tree from a source.

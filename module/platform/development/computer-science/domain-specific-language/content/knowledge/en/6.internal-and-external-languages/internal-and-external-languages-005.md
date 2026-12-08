@@ -1,20 +1,20 @@
-﻿# DSL lai
+﻿# Hybrid DSL
 
-Ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL) được thiết kế để diễn đạt công việc trong một miền cụ thể bằng các khái niệm gần với người sử dụng miền. Có DSL được nhúng bên trong một ngôn ngữ chủ, tận dụng cú pháp và công cụ của ngôn ngữ đó; có DSL độc lập với cú pháp và bộ phân tích riêng. **DSL lai (hybrid DSL)** kết hợp hai cách tiếp cận này trong cùng một giải pháp: một phần mô tả được viết bằng cú pháp DSL độc lập, phần khác được biểu đạt bằng API hoặc mã của ngôn ngữ chủ, hoặc người dùng có thể lựa chọn cả hai hình thức tùy theo nhiệm vụ.
+A Domain-Specific Language (DSL) is designed to express work in a specific domain using concepts close to the domain's users. Some DSLs are embedded inside a host language, leveraging that language's syntax and tooling; others are independent with their own syntax and parser. A **hybrid DSL** combines these two approaches within the same solution: part of the description is written in an independent DSL syntax, while another part is expressed via an API or code in the host language, or users can choose either form depending on the task.
 
-Mục tiêu của cách kết hợp là cân bằng giữa khả năng đọc, tính khai báo và sự gần gũi với miền của DSL độc lập với tính linh hoạt, khả năng mở rộng và sức mạnh lập trình của DSL nhúng. Một cấu hình có thể mô tả cấu trúc và chính sách phổ biến bằng cú pháp dễ đọc, trong khi phần logic đặc biệt được viết bằng ngôn ngữ chủ hoặc gọi thư viện đã có.
+The goal of this combination is to balance the readability, declarativeness, and domain proximity of an independent DSL with the flexibility, extensibility, and programming power of an embedded DSL. A configuration can describe common structures and policies in readable syntax, while special-case logic is written in the host language or invokes existing libraries.
 
-DSL lai không có một cú pháp duy nhất hay một kiến trúc bắt buộc. Thuật ngữ này mô tả cách một hệ thống phối hợp nhiều hình thức biểu đạt. Điều quan trọng là các hình thức đó cùng tuân theo một mô hình miền và ngữ nghĩa được xác định rõ, để cùng một ý định không tạo ra kết quả khác nhau chỉ vì được viết ở hai nơi khác nhau.
+A hybrid DSL does not have a single syntax or a mandatory architecture. The term describes how a system coordinates multiple forms of expression. What matters is that those forms adhere to a well-defined domain model and semantics, so that the same intent does not produce different outcomes merely because it was written in two different places.
 
-## 1. Ôn lại DSL nhúng và DSL độc lập
+## 1. Reviewing Embedded DSLs and Independent DSLs
 
-Để hiểu DSL lai, cần phân biệt hai hình thức thường được kết hợp.
+To understand hybrid DSLs, it helps to distinguish the two forms that are commonly combined.
 
-### 1.1. DSL nhúng (internal hoặc embedded DSL)
+### 1.1. Embedded DSL (Internal or Embedded DSL)
 
-DSL nhúng được xây dựng bên trong một ngôn ngữ chủ (host language), thường thông qua hàm, đối tượng, toán tử, lambda hoặc API dạng fluent. Cú pháp của ngôn ngữ chủ vẫn chi phối cách viết, còn thư viện cung cấp các khái niệm và thao tác thuộc miền.
+An embedded DSL is built inside a host language, typically through functions, objects, operators, lambdas, or fluent-style APIs. Host language syntax still governs how code is written, while the library provides domain concepts and operations.
 
-Ví dụ minh họa bằng Kotlin:
+Illustrative example in Kotlin:
 
 ```kotlin
 workflow {
@@ -27,15 +27,15 @@ workflow {
 }
 ```
 
-Khối `workflow` và các lời gọi `task`, `dependsOn` có thể là API của thư viện. Kotlin xử lý cú pháp, kiểu dữ liệu, lambda và kiểm tra tên; thư viện diễn giải lời gọi theo mô hình workflow.
+The `workflow` block and calls to `task` and `dependsOn` can be library APIs. Kotlin handles syntax, data types, lambdas, and name checking; the library interprets the calls according to the workflow model.
 
-Ưu điểm của DSL nhúng là có thể tái sử dụng compiler, hệ thống kiểu, thư viện, IDE và công cụ gỡ lỗi của ngôn ngữ chủ. Người viết có thể dùng vòng lặp, hàm và trừu tượng hóa khi cần. Hạn chế là cú pháp miền bị ràng buộc bởi ngôn ngữ chủ; người dùng thường phải hiểu ít nhất một phần ngôn ngữ lập trình đó.
+The advantage of an embedded DSL is that it can reuse the compiler, type system, libraries, IDE, and debugging tools of the host language. Authors can use loops, functions, and abstractions when needed. The limitation is that domain syntax is constrained by the host language; users usually have to understand at least part of that programming language.
 
-### 1.2. DSL độc lập (external DSL)
+### 1.2. Independent DSL (External DSL)
 
-DSL độc lập có ngữ pháp và cú pháp riêng, thường được viết trong tệp cấu hình hoặc tài liệu tách khỏi mã nguồn của ứng dụng. Hệ thống cần lexer/parser hoặc một bộ đọc định dạng để phân tích nó.
+An independent DSL has its own grammar and syntax, usually written in configuration files or documents separate from the application's source code. The system needs a lexer/parser or a format reader to analyze it.
 
-Ví dụ một DSL khai báo workflow:
+Example of a declarative workflow DSL:
 
 ```text
 workflow "release" {
@@ -49,37 +49,37 @@ workflow "release" {
 }
 ```
 
-Cú pháp có thể được thiết kế gần với ngôn ngữ của miền và không phụ thuộc trực tiếp vào Java, Kotlin hay Python. Người dùng không chuyên lập trình có thể đọc cấu trúc khai báo dễ hơn. Đổi lại, nhóm phát triển phải duy trì ngữ pháp, parser, hệ thống kiểu hoặc kiểm tra ngữ nghĩa, thông báo lỗi và công cụ biên tập riêng.
+The syntax can be designed close to the domain's language and does not depend directly on Java, Kotlin, or Python. Non-programmer users can read declarative structures more easily. In return, the development team must maintain a custom grammar, parser, type system or semantic checks, error messages, and editing tools.
 
-| Khía cạnh | DSL nhúng | DSL độc lập |
+| Aspect | Embedded DSL | Independent DSL |
 |---|---|---|
-| Cú pháp | Dựa trên ngôn ngữ chủ | Có ngữ pháp riêng |
-| Công cụ | Tận dụng compiler và IDE của ngôn ngữ chủ | Cần công cụ hoặc hỗ trợ riêng cho DSL |
-| Tính linh hoạt | Có thể dùng hàm, vòng lặp, thư viện của ngôn ngữ chủ | Bị giới hạn bởi những cấu trúc DSL cung cấp |
-| Khả năng tiếp cận | Thường cần biết ngôn ngữ chủ | Có thể gần với chuyên gia miền hơn |
-| Kiểm soát biểu đạt | Khó giới hạn hoàn toàn vì có thể thoát sang mã chủ | Có thể giới hạn cú pháp và khả năng thực thi rõ hơn |
+| Syntax | Based on host language | Has its own grammar |
+| Tooling | Leverages host language's compiler and IDE | Needs dedicated tooling or custom DSL support |
+| Flexibility | Can use functions, loops, and libraries of the host language | Constrained by the constructs the DSL provides |
+| Approachability | Usually requires knowing the host language | Can be closer to domain experts |
+| Control over expression | Hard to restrict completely because users can escape into host code | Can restrict syntax and execution capabilities more clearly |
 
-## 2. DSL lai kết hợp những gì?
+## 2. What Does a Hybrid DSL Combine?
 
-Một DSL lai kết hợp cú pháp độc lập với một hoặc nhiều khả năng của ngôn ngữ chủ. Sự kết hợp có thể diễn ra theo nhiều cách:
+A hybrid DSL combines independent syntax with one or more capabilities of a host language. The combination can take place in several ways:
 
-- **Cấu hình ngoài, logic trong:** tệp DSL mô tả cấu trúc, dữ liệu và quy tắc phổ biến; mã của ngôn ngữ chủ cung cấp hàm tùy chỉnh hoặc xử lý trường hợp đặc biệt.
-- **DSL trong gọi DSL ngoài:** API nhúng tải, phân tích hoặc tạo tài liệu DSL độc lập rồi kết hợp kết quả vào chương trình.
-- **Biểu thức chủ trong tài liệu DSL:** một số vị trí trong tệp DSL cho phép nhúng biểu thức hoặc lời gọi hàm của ngôn ngữ chủ.
-- **Nhiều mặt cú pháp cho cùng mô hình:** người dùng có thể viết cùng một khái niệm bằng tệp khai báo hoặc bằng API nhúng; cả hai được chuyển về cùng mô hình miền.
-- **Lõi khai báo và phần mở rộng lập trình:** phần lớn công việc dùng cấu trúc khai báo dễ đọc, còn plugin hoặc extension dùng mã chủ để mở rộng hành vi.
+- **External configuration, internal logic:** the DSL file describes structure, data, and common rules; host-language code provides custom functions or handles special cases.
+- **Internal calls external DSL:** an embedded API loads, parses, or generates independent DSL documents and then integrates the result into the program.
+- **Host expressions inside DSL documents:** certain places in a DSL file allow embedding expressions or function calls from the host language.
+- **Multiple syntactic surfaces for the same model:** users can write the same concept using declarative files or an embedded API; both are transformed into the same domain model.
+- **Declarative core and programmatic extensions:** most tasks use readable declarative constructs, while plugins or extensions use host code to extend behavior.
 
-Ví dụ, hệ thống triển khai có thể cho phép người dùng khai báo dịch vụ, cổng và tài nguyên trong tệp cấu hình. Nếu một nhóm cần quy tắc đặt tên tài nguyên phức tạp, họ có thể viết hàm mở rộng bằng Kotlin hoặc Java và đăng ký hàm đó với bộ thực thi. Cả tệp cấu hình và hàm mở rộng đều tác động lên một mô hình triển khai chung.
+For example, a deployment system might allow users to declare services, ports, and resources in a configuration file. If a team needs complex resource-naming rules, they can write an extension function in Kotlin or Java and register it with the executor. Both the configuration file and the extension function operate on a shared deployment model.
 
-Điểm cốt lõi của thiết kế lai là xác định rõ phần nào thuộc cú pháp DSL, phần nào thuộc ngôn ngữ chủ và cách hai phần trao đổi dữ liệu. Nếu ranh giới không rõ, người dùng phải đoán một biểu thức được đánh giá trong môi trường nào, biến nào có thể truy cập và lỗi sẽ xuất hiện ở đâu.
+The core of a hybrid design is clearly defining which part belongs to the DSL syntax, which belongs to the host language, and how the two parts exchange data. If the boundary is unclear, users have to guess which environment an expression is evaluated in, which variables are accessible, and where errors will appear.
 
-## 3. Các mẫu kiến trúc DSL lai
+## 3. Hybrid DSL Architectural Patterns
 
-### 3.1. Tệp khai báo kết hợp hàm tùy chỉnh
+### 3.1. Declarative Files Combined with Custom Functions
 
-Đây là mẫu phổ biến: tệp ngoài giữ cấu hình dễ đọc, còn mã chủ cung cấp những hành vi không thể hoặc không nên mô tả bằng DSL lõi.
+This is a common pattern: external files keep configuration readable, while host code supplies behaviors that cannot or should not be described in the core DSL.
 
-Tệp DSL giả định:
+Hypothetical DSL file:
 
 ```text
 pipeline "daily-import" {
@@ -89,7 +89,7 @@ pipeline "daily-import" {
 }
 ```
 
-Mã Kotlin đăng ký hàm xử lý:
+Kotlin code registering the handler function:
 
 ```kotlin
 registry.registerTransform("normalize-order") { row ->
@@ -97,11 +97,11 @@ registry.registerTransform("normalize-order") { row ->
 }
 ```
 
-Khi nạp pipeline, bộ thực thi phân giải tên `normalize-order` trong registry và gắn hàm vào bước biến đổi tương ứng. Tệp khai báo vẫn cho thấy cấu trúc luồng dữ liệu, còn phần xử lý đặc thù được viết trong ngôn ngữ lập trình đầy đủ.
+When loading the pipeline, the executor resolves the name `normalize-order` in the registry and attaches the function to the corresponding transform step. The declarative file still shows the data flow structure, while specialized processing is written in a full programming language.
 
-### 3.2. API nhúng tạo hoặc mở rộng mô hình DSL ngoài
+### 3.2. Embedded API Creating or Extending External DSL Models
 
-Một ứng dụng có thể dùng API của ngôn ngữ chủ để tải tệp DSL, thêm cấu hình theo môi trường hoặc tạo các thành phần có tính lặp lại.
+An application can use a host-language API to load a DSL file, add environment-specific configuration, or generate repetitive components.
 
 ```kotlin
 val model = loadWorkflow("release.workflow")
@@ -116,27 +116,27 @@ model.configure {
 engine.run(model)
 ```
 
-Ở đây, tệp ngoài lưu cấu hình dùng chung; mã Kotlin điều chỉnh mô hình theo môi trường chạy. API nên thay đổi mô hình đã được kiểm tra qua các thao tác miền được hỗ trợ, thay vì sửa chuỗi văn bản tùy ý.
+Here, the external file stores shared configuration; Kotlin code adjusts the model for the runtime environment. The API should modify the validated model through supported domain operations rather than editing arbitrary raw text strings.
 
-### 3.3. Nhúng biểu thức của ngôn ngữ chủ
+### 3.3. Embedding Host-Language Expressions
 
-Một DSL có thể cho phép dùng biểu thức hoặc callback của ngôn ngữ chủ trong một số vị trí. Ví dụ, một cấu hình giao diện có thể khai báo bố cục trong DSL và gắn sự kiện bằng hàm JavaScript hoặc Kotlin.
+A DSL can allow using host-language expressions or callbacks in certain places. For example, a UI configuration might declare layout in the DSL and attach events using JavaScript or Kotlin functions.
 
 ```text
 screen "profile" {
-    title = "Thông tin cá nhân"
+    title = "Personal Information"
     button "save" {
-        label = "Lưu"
+        label = "Save"
         on_click = host("saveProfile")
     }
 }
 ```
 
-Trong ví dụ, `host("saveProfile")` là điểm liên kết đến hàm do ứng dụng đăng ký. DSL không nhất thiết cho phép viết tùy ý toàn bộ mã JavaScript bên trong tệp. Nó có thể chỉ cho phép tham chiếu đến những hàm đã đăng ký và có hợp đồng đầu vào/đầu ra cụ thể.
+In this example, `host("saveProfile")` is a binding point to a function registered by the application. The DSL does not necessarily allow writing arbitrary full JavaScript code inside the file. It may only allow referencing registered functions with concrete input/output contracts.
 
-### 3.4. Nhiều giao diện cho cùng mô hình miền
+### 3.4. Multiple Interfaces for the Same Domain Model
 
-Một nền tảng có thể cung cấp cả cú pháp tệp và API nhúng. Cả hai front end chuyển nội dung về cùng một biểu diễn trung gian hoặc mô hình miền:
+A platform can provide both file syntax and an embedded API. Both front ends transform content into the same intermediate representation or domain model:
 
 ```mermaid
 flowchart TD
@@ -147,11 +147,11 @@ flowchart TD
     E --> F[Host Application or Platform]
 ```
 
-Mẫu này hữu ích khi một nhóm muốn lưu cấu hình trong hệ thống quản lý phiên bản, còn nhóm khác muốn tạo cấu hình động bằng mã. Vì cả hai hình thức dùng chung ngữ nghĩa, backend không cần biết mô hình được tạo ra từ tệp hay API.
+This pattern is useful when one team wants to store configurations in version control while another wants to generate configurations dynamically with code. Because both forms share the same semantics, the backend does not need to know whether the model was produced from a file or an API.
 
-## 4. Ví dụ: cấu hình pipeline lai
+## 4. Example: Hybrid Pipeline Configuration
 
-Giả sử một nền tảng dữ liệu có DSL để mô tả pipeline. Tệp khai báo xác định các bước và quan hệ phụ thuộc:
+Suppose a data platform has a DSL for describing pipelines. The declarative file defines steps and dependency relationships:
 
 ```yaml
 pipeline:
@@ -170,7 +170,7 @@ pipeline:
       depends_on: [normalize]
 ```
 
-Ứng dụng Java đăng ký handler:
+The Java application registers the handler:
 
 ```java
 registry.register("normalize-order", input -> {
@@ -182,120 +182,120 @@ Pipeline pipeline = dslLoader.load("daily-orders.yml", registry);
 pipelineRunner.run(pipeline);
 ```
 
-Trong ví dụ này, YAML chỉ mô tả cấu trúc và tên handler. Java định nghĩa cách biến đổi dữ liệu. Bộ nạp đọc tệp, kiểm tra các bước, phân giải handler và tạo mô hình pipeline. Runtime thực thi các bước theo quan hệ phụ thuộc.
+In this example, YAML only describes structure and the handler name. Java defines how the data is transformed. The loader reads the file, validates steps, resolves handlers, and builds the pipeline model. The runtime executes steps according to dependency relationships.
 
-Cần có hợp đồng rõ ràng cho handler: kiểu đầu vào, kiểu đầu ra, lỗi có thể phát sinh, quyền truy cập dữ liệu và hành vi khi thử lại. Nếu handler có thể thay đổi dữ liệu bên ngoài, runtime cũng cần quy định giao dịch và cách tránh thực hiện một hiệu ứng hai lần khi một bước được chạy lại.
+There must be a clear contract for handlers: input types, output types, possible exceptions, data access permissions, and retry behavior. If a handler can modify external data, the runtime also needs to specify transactions and how to avoid applying an effect twice when a step is retried.
 
-## 5. Vì sao chọn cách tiếp cận lai?
+## 5. Why Choose a Hybrid Approach?
 
-DSL lai hữu ích khi một hình thức biểu đạt đơn lẻ không đáp ứng tốt tất cả người dùng hoặc mọi loại yêu cầu.
+A hybrid DSL is useful when a single form of expression does not serve all users or all kinds of requirements well.
 
-**Giữ cấu hình phổ biến dễ đọc.** Những thông tin có cấu trúc ổn định như tên dịch vụ, thứ tự bước, giới hạn, ánh xạ trường hoặc chính sách đơn giản có thể nằm trong tệp DSL. Người đọc có thể xem xét thay đổi mà không phải đi sâu vào mã ứng dụng.
+**Keep common configurations readable.** Information with stable structure such as service names, step order, limits, field mappings, or simple policies can live in DSL files. Readers can review changes without diving deep into application code.
 
-**Cho phép mở rộng bằng ngôn ngữ đầy đủ.** Những trường hợp cần thuật toán, thư viện chuyên dụng, tính toán phức tạp hoặc tích hợp đặc biệt có thể dùng hàm của ngôn ngữ chủ. Nhóm không phải bổ sung mọi khả năng lập trình vào ngữ pháp DSL.
+**Allow extension in a full language.** Cases requiring algorithms, specialized libraries, complex calculations, or special integrations can use host-language functions. The team does not have to add every programming capability to the DSL grammar.
 
-**Phù hợp nhiều nhóm người dùng.** Chuyên gia miền có thể chỉnh sửa cấu hình khai báo; lập trình viên có thể xây dựng extension và tích hợp. Mỗi nhóm làm việc ở mức trừu tượng phù hợp với nhiệm vụ.
+**Suit multiple user groups.** Domain experts can edit declarative configurations; programmers can build extensions and integrations. Each group works at the level of abstraction appropriate for their task.
 
-**Tái sử dụng hệ sinh thái hiện có.** Phần nhúng có thể dùng hệ thống kiểu, thư viện, kiểm thử và công cụ của ngôn ngữ chủ. Phần ngoài có thể được lưu, xem xét và triển khai như dữ liệu cấu hình.
+**Reuse existing ecosystems.** The embedded part can use the host language's type system, libraries, testing, and tooling. The external part can be stored, reviewed, and deployed like configuration data.
 
-**Hỗ trợ thay đổi theo môi trường.** Một mô hình khai báo chung có thể được điều chỉnh bằng mã chủ dựa trên môi trường, quyền hoặc thông tin chỉ có khi chạy.
+**Support environment-specific variations.** A shared declarative model can be adjusted with host code based on environment, permissions, or information only available at runtime.
 
-## 6. Chi phí và rủi ro của DSL lai
+## 6. Costs and Risks of Hybrid DSLs
 
-Kết hợp hai hình thức cũng làm tăng số khái niệm mà người dùng và nhóm phát triển phải hiểu.
+Combining two forms also increases the number of concepts users and the development team must understand.
 
-### 6.1. Hai ngữ cảnh cú pháp và lỗi
+### 6.1. Two Syntactic and Error Contexts
 
-Người dùng có thể gặp lỗi parser của DSL, lỗi biên dịch của ngôn ngữ chủ hoặc lỗi khi runtime gọi extension. Thông báo cần chỉ ra lỗi thuộc phần nào và liên kết được với vị trí trong tệp hoặc hàm tương ứng.
+Users may encounter DSL parser errors, host-language compile errors, or runtime errors when invoking extensions. Messages must indicate which part the error belongs to and link back to the corresponding file location or function.
 
-### 6.2. Ngữ nghĩa không nhất quán
+### 6.2. Inconsistent Semantics
 
-Nếu cùng một quy tắc được triển khai riêng trong parser, API nhúng và extension, các phiên bản có thể cho kết quả khác nhau. Cần đặt ngữ nghĩa cốt lõi trong một mô hình miền hoặc thư viện chung, rồi để các front end chuyển đổi về mô hình đó.
+If the same rule is implemented separately in the parser, embedded API, and extensions, the versions may yield different results. Core semantics must reside in a shared domain model or library, and front ends should translate into that model.
 
-### 6.3. Phụ thuộc vào ngôn ngữ chủ
+### 6.3. Dependency on the Host Language
 
-Một phần DSL lai có thể yêu cầu người dùng biết Java, Kotlin, Python hoặc ngôn ngữ khác. Điều này làm giảm khả năng tiếp cận đối với người chỉ muốn chỉnh sửa cấu hình. Cần giới hạn phần yêu cầu lập trình và cung cấp các thao tác dựng sẵn cho nhu cầu phổ biến.
+Part of a hybrid DSL may require users to know Java, Kotlin, Python, or another language. This reduces approachability for those who only want to edit configuration. Restrict the parts requiring programming and provide built-in operations for common needs.
 
-### 6.4. Khả năng tái lập
+### 6.4. Reproducibility
 
-Nếu kết quả phụ thuộc vào biến môi trường, thư viện cài trên máy hoặc mã extension thay đổi theo thời gian, cùng một tệp DSL có thể tạo ra kết quả khác nhau ở hai môi trường. Nên ghi nhận phiên bản extension, cấu hình, phụ thuộc và môi trường cần thiết để có thể tái tạo kết quả.
+If results depend on environment variables, locally installed libraries, or extension code that changes over time, the same DSL file may produce different results in two environments. Versions of extensions, configurations, dependencies, and the environment needed to reproduce results should be recorded.
 
-### 6.5. Bảo mật và độ tin cậy
+### 6.5. Security and Reliability
 
-Cho phép chạy mã của ngôn ngữ chủ đồng nghĩa với việc cấp quyền cho mã đó. Một tệp cấu hình được xem là dữ liệu có thể trở thành điểm khởi chạy mã nếu DSL cho phép biểu thức tùy ý. Với tệp do người dùng hoặc bên ngoài cung cấp, cần xác thực nguồn, giới hạn quyền, sandbox hoặc danh sách hàm được phép, giới hạn thời gian và tài nguyên. Không nên coi một tệp khai báo là an toàn nếu nó có thể gọi mã tùy ý.
+Allowing host-language code to run is equivalent to granting permissions to that code. A configuration file treated as data can become a code-execution entry point if the DSL allows arbitrary expressions. For files supplied by users or external sources, verify provenance, restrict permissions, sandbox or allowlist permitted functions, and enforce time and resource limits. Do not treat a declarative file as safe if it can invoke arbitrary code.
 
-### 6.6. Phiên bản và tương thích
+### 6.6. Versioning and Compatibility
 
-Cú pháp tệp, API nhúng, mô hình miền và extension có thể phát triển ở tốc độ khác nhau. Cần quy định phiên bản DSL, phiên bản API, chính sách tương thích và cách xử lý extension không còn phù hợp. Một cấu hình cũ nên được phân tích với ngữ nghĩa phiên bản đã công bố, hoặc được chuyển đổi có kiểm soát.
+File syntax, embedded APIs, domain models, and extensions can evolve at different rates. DSL versions, API versions, compatibility policies, and how to handle outdated extensions must be defined. Old configurations should be parsed with published version semantics or migrated under control.
 
-## 7. Nguyên tắc thiết kế ranh giới lai
+## 7. Principles for Designing the Hybrid Boundary
 
-Một DSL lai tốt cần làm rõ trách nhiệm của từng hình thức biểu đạt.
+A good hybrid DSL must clarify the responsibility of each form of expression.
 
-- **Đặt phần khai báo vào DSL ngoài:** cấu trúc, tham số, quan hệ và chính sách phổ biến nên dễ đọc, dễ so sánh và dễ kiểm tra trong tệp.
-- **Đặt thuật toán đặc thù vào ngôn ngữ chủ:** chỉ dùng extension khi thực sự cần khả năng lập trình hoặc thư viện bên ngoài.
-- **Dùng mô hình miền chung:** cả parser ngoài và API nhúng nên tạo cùng một kiểu mô hình hoặc IR.
-- **Quy định điểm mở rộng rõ ràng:** tên handler, kiểu dữ liệu, hợp đồng lỗi, quyền và vòng đời của extension cần được công bố.
-- **Tránh nhúng mã tùy ý không cần thiết:** cung cấp callback hoặc hàm đã đăng ký khi chỉ cần một số hành vi có giới hạn.
-- **Giữ chẩn đoán xuyên suốt:** lỗi phải chỉ ra nguồn là tệp DSL, lời gọi API hay mã extension.
-- **Quản lý phiên bản:** ràng buộc phiên bản schema, runtime và extension để kết quả có thể tái lập.
-- **Kiểm soát hiệu ứng phụ:** quy định ai được phép đọc, ghi hoặc gọi dịch vụ bên ngoài và cách xử lý thử lại.
+- **Put declarative parts in the external DSL:** common structures, parameters, relationships, and policies should be easy to read, compare, and validate in files.
+- **Put specialized algorithms in the host language:** use extensions only when programming capabilities or external libraries are truly needed.
+- **Use a shared domain model:** both the external parser and the embedded API should produce the same model or IR type.
+- **Define clear extension points:** handler names, data types, error contracts, permissions, and extension lifecycles must be published.
+- **Avoid unnecessary embedding of arbitrary code:** provide callbacks or registered functions when only a limited set of behaviors is needed.
+- **Keep diagnostics end-to-end:** errors must pinpoint whether the source is a DSL file, an API call, or extension code.
+- **Manage versions:** bind schema, runtime, and extension versions so outcomes are reproducible.
+- **Control side effects:** specify who is allowed to read, write, or call external services and how retries are handled.
 
-Ranh giới nên được xác định từ công việc thực tế. Nếu người dùng thường xuyên phải viết mã chủ chỉ để khai báo những cấu trúc phổ biến, DSL ngoài có thể đang thiếu khái niệm miền. Nếu tệp DSL chứa nhiều đoạn mã nhúng phức tạp, có thể phần khai báo chưa đủ hoặc phần logic nên chuyển về thư viện của ứng dụng.
+The boundary should be determined from real work. If users frequently have to write host code just to declare common constructs, the external DSL may be missing domain concepts. If a DSL file contains many complex embedded code snippets, the declarative part may be insufficient or logic should move back to an application library.
 
-## 8. Quy trình thiết kế và triển khai DSL lai
+## 8. Process for Designing and Implementing a Hybrid DSL
 
-Có thể triển khai theo các bước sau:
+Implementation can follow these steps:
 
-1. **Xác định người dùng và nhiệm vụ:** phân loại phần việc nào là cấu hình thường xuyên, phần nào cần logic lập trình hoặc tích hợp.
-2. **Thiết kế mô hình miền:** xác định đối tượng, thuộc tính, quan hệ, quy tắc và các thao tác hợp lệ.
-3. **Chọn phần biểu đạt ngoài:** xây dựng cú pháp cho cấu trúc và chính sách phổ biến, có thể phân tích và kiểm tra độc lập.
-4. **Thiết kế API nhúng:** cung cấp hàm hoặc extension cho các hành vi đặc thù, với kiểu và hợp đồng rõ ràng.
-5. **Xây dựng mô hình trung gian chung:** chuyển tệp DSL và lời gọi API về cùng mô hình để tránh hai cách thực thi khác nhau.
-6. **Xác định chính sách runtime:** quy định thứ tự xử lý, dữ liệu đầu vào, hiệu ứng phụ, quyền, giới hạn tài nguyên và xử lý lỗi.
-7. **Xây dựng công cụ:** hỗ trợ parser, kiểm tra tĩnh, gợi ý, tài liệu, định dạng và thông báo lỗi có vị trí nguồn.
-8. **Kiểm thử hai hướng:** xác nhận tệp ngoài và API nhúng tạo ra cùng kết quả cho cùng một mô hình, đồng thời kiểm thử extension và tích hợp.
-9. **Quản lý phiên bản:** xác định schema, API, runtime và cách chuyển đổi khi có thay đổi.
+1. **Identify users and tasks:** classify which work is frequent configuration and which requires programming logic or integration.
+2. **Design the domain model:** define objects, properties, relationships, rules, and valid operations.
+3. **Choose external expressions:** build syntax for common structures and policies that can be parsed and validated independently.
+4. **Design the embedded API:** provide functions or extensions for specialized behaviors, with clear types and contracts.
+5. **Build a shared intermediate model:** translate DSL files and API calls into the same model to avoid two differing execution paths.
+6. **Define runtime policies:** specify processing order, input data, side effects, permissions, resource limits, and error handling.
+7. **Build tooling:** support parser, static checks, autocomplete, documentation, formatting, and error messages with source locations.
+8. **Test in both directions:** verify that external files and the embedded API produce the same results for the same model, while also testing extensions and integrations.
+9. **Manage versioning:** specify schema, API, runtime, and migration paths when changes occur.
 
-Việc kiểm thử hai hướng đặc biệt quan trọng. Nếu một pipeline được tạo từ tệp và một pipeline tương đương được tạo từ API nhúng, chúng nên có cùng mô hình chuẩn hóa và hành vi. Điều này kiểm tra rằng hai giao diện thực sự là hai cách diễn đạt của cùng một DSL.
+Bidirectional testing is particularly important. If a pipeline created from a file and an equivalent pipeline created from the embedded API are compared, they should produce the same normalized model and behavior. This verifies that both interfaces are truly two expressions of the same DSL.
 
-## 9. Khi nào nên dùng DSL lai?
+## 9. When Should You Use a Hybrid DSL?
 
-DSL lai phù hợp khi có nhiều nhóm người dùng với nhu cầu khác nhau, khi phần lớn công việc có cấu trúc nhưng một số trường hợp cần mở rộng bằng mã, hoặc khi một nền tảng cần hỗ trợ cả cấu hình lưu trữ lẫn tạo mô hình động.
+A hybrid DSL is appropriate when multiple user groups have differing needs, when most work is structured yet some cases require extension in code, or when a platform must support both stored configuration and dynamic model creation.
 
-| Tình huống | Cách tiếp cận có thể phù hợp |
+| Situation | Potentially Suitable Approach |
 |---|---|
-| Người dùng chủ yếu khai báo cấu trúc cố định | DSL độc lập |
-| Người dùng đều là lập trình viên và cần trừu tượng hóa nhỏ | DSL nhúng |
-| Cấu hình phổ biến cần dễ đọc, nhưng có logic đặc thù | DSL lai |
-| Nhiều hệ thống cần tạo cùng một mô hình bằng các cách khác nhau | DSL lai với mô hình miền chung |
-| Tệp do người dùng không tin cậy cung cấp và không cần logic tùy ý | DSL độc lập có khả năng biểu đạt giới hạn |
-| Hầu hết cấu hình đều trở thành mã chủ phức tạp | Xem xét lại ranh giới hoặc dùng thư viện/API thông thường |
+| Users primarily declare fixed structures | Independent DSL |
+| Users are all programmers and need small abstractions | Embedded DSL |
+| Common configuration must be readable, yet special logic exists | Hybrid DSL |
+| Multiple systems need to build the same model in different ways | Hybrid DSL with a shared domain model |
+| Files are supplied by untrusted users and need no arbitrary logic | Independent DSL with restricted expressiveness |
+| Almost all configurations turn into complex host code | Re-evaluate the boundary or use standard libraries/APIs |
 
-Không nên chọn DSL lai chỉ vì có thể kết hợp nhiều cú pháp. Mỗi hình thức bổ sung đều tạo chi phí về tài liệu, kiểm thử, phiên bản, bảo mật và hỗ trợ. Nếu một DSL độc lập đã giải quyết tốt công việc hoặc một API nhúng đã đủ tự nhiên, thêm hình thức thứ hai có thể làm hệ thống khó học hơn.
+Do not choose a hybrid DSL just because combining multiple syntaxes is possible. Every added form incurs costs in documentation, testing, versioning, security, and support. If an independent DSL already solves the job well or an embedded API is already natural enough, adding a second form can make the system harder to learn.
 
-## 10. Một số ví dụ thực tế về cách kết hợp
+## 10. Real-World Examples of Combination Patterns
 
-Các công cụ và hệ sinh thái phần mềm thường phối hợp cấu hình khai báo với mã của ngôn ngữ chủ theo nhiều mức độ khác nhau:
+Software tools and ecosystems often combine declarative configuration with host-language code to varying degrees:
 
-- **Hệ thống build:** cấu hình build có thể được viết bằng DSL nhúng trong Groovy hoặc Kotlin, đồng thời sử dụng tệp thuộc tính, plugin và mã của ngôn ngữ chủ để tùy biến theo dự án.
-- **Truy vấn dữ liệu:** ứng dụng có thể dùng SQL viết trong chuỗi hoặc tệp truy vấn, kết hợp với API Java/Python để truyền tham số, ánh xạ kết quả và điều phối giao dịch.
-- **Pipeline dữ liệu:** tệp YAML/JSON mô tả nguồn, đích và thứ tự bước; hàm Python hoặc Java xử lý biến đổi đặc thù.
-- **Template và giao diện:** tài liệu template mô tả cấu trúc hiển thị, trong khi hàm của ứng dụng cung cấp dữ liệu và hành vi sự kiện.
+- **Build systems:** build configuration may be written in an embedded DSL in Groovy or Kotlin, while also using property files, plugins, and host-language code for project customization.
+- **Data querying:** applications may use SQL written in strings or query files, combined with Java/Python APIs to pass parameters, map results, and coordinate transactions.
+- **Data pipelines:** YAML/JSON files describe sources, targets, and step order; Python or Java functions handle specialized transformations.
+- **Templates and UI:** template documents describe display structure, while application functions supply data and event behaviors.
 
-Đây là những mẫu kết hợp thường gặp, không có nghĩa mọi công cụ trong nhóm đều tự nhận mình là một DSL lai theo cùng một định nghĩa. Khi phân tích một hệ thống cụ thể, cần xem xét ngữ pháp, API và runtime thực tế để xác định phần nào là DSL, phần nào là cấu hình và phần nào là mã ứng dụng.
+These are common combination patterns; it does not mean every tool in these groups labels itself a hybrid DSL under the same definition. When analyzing a concrete system, examine its actual grammar, API, and runtime to identify which part is DSL, which is configuration, and which is application code.
 
-## 11. Đánh giá một thiết kế DSL lai
+## 11. Evaluating a Hybrid DSL Design
 
-Khi xem xét một thiết kế, hãy kiểm tra những câu hỏi sau:
+When reviewing a design, check the following questions:
 
-- Người đọc có thể nhận ra phần nào là khai báo miền và phần nào là mã của ngôn ngữ chủ không?
-- Có thể hiểu kết quả của chương trình mà không phải chạy extension không?
-- Hai cách viết có cùng ngữ nghĩa và cùng quy tắc xác thực không?
-- API extension có kiểu dữ liệu, quyền và hợp đồng lỗi rõ ràng không?
-- Có thể kiểm tra tệp DSL độc lập trước khi thực thi không?
-- Thông báo lỗi có chỉ được vị trí và nguồn phát sinh không?
-- Có thể tái tạo kết quả với cùng phiên bản DSL, runtime và extension không?
-- Mã tùy chỉnh có bị giới hạn quyền và tài nguyên phù hợp không?
+- Can readers tell which part is domain declaration and which is host-language code?
+- Can the program's outcome be understood without running extensions?
+- Do both writing styles share the same semantics and validation rules?
+- Do extension APIs have clear data types, permissions, and error contracts?
+- Can DSL files be validated independently before execution?
+- Do error messages point to the location and origin of the failure?
+- Can results be reproduced given the same DSL, runtime, and extension versions?
+- Is custom code appropriately restricted in permissions and resources?
 
-Một thiết kế thành công giữ phần khai báo dễ đọc và cung cấp điểm mở rộng vừa đủ cho những trường hợp đặc biệt. Mô hình miền chung là nền tảng để các hình thức cú pháp phối hợp nhất quán. Khi ranh giới giữa tệp DSL, API chủ và runtime được xác định rõ, DSL lai có thể phục vụ cả nhu cầu cấu hình dễ hiểu lẫn nhu cầu lập trình linh hoạt mà vẫn duy trì được khả năng kiểm soát, kiểm thử và phát triển lâu dài.
+A successful design keeps declarative parts readable and provides just enough extension points for special cases. A shared domain model is the foundation for syntactic forms to coordinate consistently. When the boundaries between DSL files, host APIs, and the runtime are clearly defined, a hybrid DSL can serve both understandable configuration needs and flexible programming needs while remaining controllable, testable, and maintainable long-term.

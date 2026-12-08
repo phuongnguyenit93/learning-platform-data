@@ -1,295 +1,295 @@
-# Mở rộng tài nguyên và thay đổi cấu hình database trên Alibaba Cloud
+# Resource scaling and database configuration changes on Alibaba Cloud
 
-## 1. Bối cảnh và mục tiêu học tập
+## 1. Context and learning objectives
 
-Khi số học viên truy cập nền tảng tăng, API **Spring Boot** có thể gặp lỗi timeout khi truy vấn dữ liệu khóa học, tải báo cáo chậm, số kết nối đến database chạm ngưỡng, hoặc ổ đĩa database sắp đầy. Có nhiều phản ứng khác nhau: tăng CPU/RAM cho instance hiện có, tăng dung lượng lưu trữ, tạo read-only instance để chia tải truy vấn, thay loại ổ đĩa, điều chỉnh tham số hoặc chuyển sang kiến trúc phân tán.
+As learner traffic on the platform grows, **Spring Boot** APIs may suffer timeouts when querying course data, slow report generation, exhausted database connection limits, or nearly full database disks. Various responses exist: upgrading CPU/RAM on the existing instance, expanding storage capacity, adding read-only instances to offload queries, changing disk types, tuning parameters, or adopting a distributed architecture.
 
-**Không phải mọi dấu hiệu chậm đều được giải quyết bằng nâng cấu hình.** Nếu câu SQL thiếu index, transaction giữ lock quá lâu hoặc HikariCP tạo quá nhiều connections, thêm vCPU chỉ có thể khiến hóa đơn cao hơn mà độ trễ vẫn xấu. Mặt khác, nếu database thực sự thiếu CPU, bộ nhớ hay IOPS trong giờ cao điểm, tối ưu code mà không điều chỉnh năng lực vật lý có thể cũng không đáp ứng được SLO.
+**Not every symptom of slowness can be solved by upgrading specifications.** If SQL queries lack indexes, transactions hold locks too long, or HikariCP opens too many connections, adding vCPUs may simply raise the monthly bill while latency stays bad. Conversely, if the database genuinely runs out of CPU, memory, or IOPS during peak hours, tuning code without adding physical capacity may fail to meet SLOs.
 
-Bài thuộc chương **Cơ sở dữ liệu quan hệ** của module **CLOUD_PROVIDERS_ALIBABA**: tìm hiểu cách xây dựng và vận hành ứng dụng trên Alibaba Cloud từ RAM/VPC/ECS/OSS đến RDS, container, serverless, tích hợp sự kiện, bảo mật, mở rộng, giám sát và chi phí. Trọng tâm là **ApsaraDB RDS for MySQL**, đồng thời phân biệt những điều kiện của **RDS for PostgreSQL** và **PolarDB for MySQL** để tránh áp dụng một quy tắc cho mọi engine/edition.
+This lesson belongs to the **Relational Databases** chapter of **CLOUD_PROVIDERS_ALIBABA**, covering how to build and run applications on Alibaba Cloud spanning RAM/VPC/ECS/OSS, RDS, containers, serverless, event integration, security, scaling, monitoring, and cost control. It focuses on **ApsaraDB RDS for MySQL**, while distinguishing rules specific to **RDS for PostgreSQL** and **PolarDB for MySQL** so one rule is never blindly applied across engines or editions.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chẩn đoán CPU, RAM, IOPS, storage, connection và truy vấn trước khi scale.
-2. So sánh **vertical scaling**, **storage expansion**, **read scaling** và các kiến trúc phân tán.
-3. Chọn instance type, edition, storage type và thời điểm switchover phù hợp.
-4. Mở rộng RDS MySQL/PostgreSQL an toàn, biết tác động downtime và endpoint.
-5. Hiểu read-only instances, **database proxy**, replication lag và read-after-write consistency.
-6. Phân biệt thay **instance specifications** với sửa **database engine parameters**.
-7. Xem xét auto scaling bằng DAS, auto storage expansion, giới hạn serverless/PolarDB.
-8. Chuẩn bị backup/PITR, runbook, rollback, RAM/IAM, ứng dụng Spring Boot tự kết nối lại.
-9. Dự toán ngân sách và thực hành thay cấu hình trên môi trường test có kiểm soát.
+1. Diagnose CPU, RAM, IOPS, storage, connections, and queries before scaling.
+2. Compare **vertical scaling**, **storage expansion**, **read scaling**, and distributed architectures.
+3. Choose appropriate instance types, editions, storage types, and switchover windows.
+4. Scale RDS MySQL/PostgreSQL safely, understanding downtime and endpoint impacts.
+5. Understand read-only instances, **database proxies**, replication lag, and read-after-write consistency.
+6. Distinguish changing **instance specifications** from modifying **database engine parameters**.
+7. Evaluate DAS auto scaling, automatic storage expansion, and serverless/PolarDB limits.
+8. Prepare backups/PITR, runbooks, rollbacks, RAM/IAM controls, and Spring Boot reconnection logic.
+9. Estimate budgets and practice configuration changes in a controlled test environment.
 
-## 2. Xác định nút thắt trước khi nâng cấu hình
+## 2. Identifying bottlenecks before upgrading specifications
 
-### 2.1. Những tài nguyên chi phối hiệu năng
+### 2.1. Resources governing performance
 
-| Tài nguyên hoặc chỉ số | Triệu chứng khi bão hòa | Tăng cấu hình có giúp? | Kiểm chứng |
+| Resource or metric | Symptoms when saturated | Does upgrading specs help? | How to verify |
 | --- | --- | --- | --- |
-| **CPU utilization** | Query p95 tăng, CPU cao kéo dài | Có nếu CPU thực là nút thắt | CPU, execution time, slow SQL |
-| **Available memory / buffer pool** | Page cache miss, disk reads tăng | Có thể; kiểm tra SQL và working set | Memory, InnoDB buffer pool, page reads |
-| **Disk IOPS / throughput / latency** | Ghi/đọc bị chậm khi CPU còn dư | Có thể cần storage type/PL lớn hơn | IOPS, read/write latency, disk queue |
-| **Storage used/free** | Ghi thất bại, cảnh báo hết dung lượng | Cần capacity expansion, cleanup | GiB used/free, binlog, temp files |
-| **Active/max connections** | Too many connections / connection acquire timeout | Có thể nhưng thường cần pool tuning | Connections, Hikari wait, leak |
-| **Lock wait / deadlock** | Transaction chậm, deadlock nhiều | Không phải biện pháp chính | Lock graph, transaction size, SQL |
-| **Replication delay** | Replica trả dữ liệu cũ | Thêm read replica có thể làm nặng thêm lag | Replica delay, long transactions |
-| **Network RTT/packet loss** | App timeout dù DB khỏe | Thường không | VPC, zone, DNS, TLS, network metrics |
-| **Application retry storm** | Tải DB tăng khi gặp lỗi ngắn | Không; cần backoff và giới hạn retry | Logs, tracing, per-request retry |
+| **CPU utilization** | Query p95 rises; sustained high CPU | Yes, if CPU is genuinely the bottleneck | CPU, execution time, slow SQL |
+| **Available memory / buffer pool** | Page cache misses; disk reads climb | Possibly; inspect SQL and working set | Memory, InnoDB buffer pool, page reads |
+| **Disk IOPS / throughput / latency** | Reads/writes slow down while CPU has headroom | May need higher storage type/PL | IOPS, read/write latency, disk queue |
+| **Storage used/free** | Writes fail; disk-full warnings | Requires capacity expansion, cleanup | GiB used/free, binlogs, temp files |
+| **Active/max connections** | `Too many connections` / connection acquire timeouts | Possibly, though pool tuning is often needed | Connections, Hikari waits, leaks |
+| **Lock waits / deadlocks** | Slow transactions, frequent deadlocks | Not a primary solution | Lock graph, transaction scope, SQL |
+| **Replication delay** | Replicas return stale data | Adding replicas can worsen lag | Replica delay, long transactions |
+| **Network RTT / packet loss** | App timeouts despite healthy DB | Usually no | VPC, zones, DNS, TLS, network metrics |
+| **Application retry storms** | DB load surges during transient glitches | No; enforce backoff and retry caps | Logs, tracing, per-request retries |
 
-Ví dụ: CPU MySQL 25%, disk IOPS chạm giới hạn, latency của truy vấn `SELECT` tăng. Tăng từ 4 lên 8 vCPU có thể không cải thiện đáng kể; nên kiểm tra **ESSD performance level, execution plan, index và truy vấn đọc lặp lại**.
+For example: MySQL CPU sits at 25%, disk IOPS hits its ceiling, and `SELECT` query latency spikes. Upgrading from 4 to 8 vCPUs may help little; inspect **ESSD performance levels, execution plans, indexes, and redundant reads** instead.
 
-### 2.2. Phân biệt các kiểu “hết tài nguyên”
+### 2.2. Distinguishing types of “resource exhaustion”
 
 ~~~mermaid
 flowchart TD
-    A["API latency / error tăng"] --> B{"Database CPU cao kéo dài?"}
-    B -->|"Có"| C["Slow SQL, index, lock, CPU saturation"]
-    B -->|"Không"| D{"Disk IOPS/latency cao hoặc storage gần đầy?"}
-    D -->|"Có"| E["Storage type, IOPS, binlog, capacity"]
-    D -->|"Không"| F{"Connections/lock wait cao?"}
-    F -->|"Có"| G["Hikari pool, transactions, max_connections"]
-    F -->|"Không"| H["Network, application, downstream, cache"]
-    C --> I["Tối ưu workload + chọn scale phù hợp"]
+    A["API latency / errors rise"] --> B{"Sustained high DB CPU?"}
+    B -->|"Yes"| C["Slow SQL, indexes, locks, CPU saturation"]
+    B -->|"No"| D{"High disk IOPS/latency or storage nearly full?"}
+    D -->|"Yes"| E["Storage type, IOPS, binlogs, capacity"]
+    D -->|"No"| F{"High connections / lock waits?"}
+    F -->|"Yes"| G["Hikari pool, transactions, max_connections"]
+    F -->|"No"| H["Network, application, downstream, cache"]
+    C --> I["Optimize workload + choose right scaling path"]
     E --> I
     G --> I
     H --> I
 ~~~
 
-Mục tiêu là có **giả thuyết có thể đo** trước khi bấm Change Specifications. Nếu lỗi đến từ câu truy vấn chạy full table scan trên hàng trăm triệu dòng, thêm replica chỉ tăng số máy cùng thực hiện truy vấn kém hiệu quả.
+The objective is forming a **measurable hypothesis** before clicking Change Specifications. If failures stem from a query running full table scans over hundreds of millions of rows, adding replicas merely multiplies the machines running inefficient queries.
 
-### 2.3. Nhóm metric phải lấy làm baseline
+### 2.3. Baseline metrics to capture beforehand
 
-Trước mỗi thay đổi, ghi trong tối thiểu một chu kỳ tải đại diện:
+Before every change, record at least one representative load cycle:
 
-- CPU utilization p50/p95 và peak theo giờ.
-- Memory usage/buffer pool hiệu quả, page reads.
-- Disk used/free và **tốc độ tăng GiB/ngày**.
-- Disk read/write IOPS, throughput, latency, queue.
-- Connections active/max, new connections per second.
-- Query QPS/TPS, slow SQL count, p95/p99 SQL latency.
-- Lock wait, deadlocks, long-running transactions.
-- Replica delay, network RTT, failover events.
-- Spring Boot request p95/p99, HTTP 5xx, Hikari wait và GC.
-- Cost hiện tại và budget còn lại.
+- Hourly p50/p95 and peak CPU utilization.
+- Memory utilization, buffer pool hit efficiency, and page reads.
+- Disk used/free and **daily growth rate (GiB/day)**.
+- Disk read/write IOPS, throughput, latency, and queue depth.
+- Active/max connections and new connections per second.
+- Query QPS/TPS, slow SQL counts, and p95/p99 SQL latency.
+- Lock waits, deadlocks, and long-running transactions.
+- Replica delay, network RTT, and failover events.
+- Spring Boot request p95/p99, HTTP 5xx, Hikari waits, and GC pauses.
+- Current spend and remaining budget.
 
-Các metric có thể được xem qua **RDS Monitoring, Database Autonomy Service (DAS), CloudMonitor, performance insight/SQL insight** và APM phía ứng dụng theo edition/gói. Tên màn hình có thể đổi theo region và console version.
+Metrics can be inspected through **RDS Monitoring, Database Autonomy Service (DAS), CloudMonitor, Performance Insight/SQL Insight**, and application APM depending on edition/tier. Screen names may vary by region and console version.
 
-### 2.4. Ước lượng theo tăng trưởng
+### 2.4. Estimating capacity from growth
 
-Ví dụ giả định:
+Illustrative calculation:
 
 ~~~text
-Dung lượng hiện tại:        180 GiB
-Dữ liệu tăng trung bình:      4 GiB/ngày
-Peak tăng dự kiến:            6 GiB/ngày
-Ngưỡng cần giữ trống:        25% dung lượng
-Dung lượng cấp hiện tại:    250 GiB
+Current used space:       180 GiB
+Average daily growth:       4 GiB/day
+Projected peak growth:      6 GiB/day
+Required free headroom:    25% of capacity
+Current provisioned space: 250 GiB
 
-Sau 20 ngày ở tốc độ 6 GiB/ngày:
+After 20 days at 6 GiB/day:
   used = 180 + 6 × 20 = 300 GiB
-=> Đã vượt 250 GiB nếu không scale.
+=> Exceeds 250 GiB if not scaled.
 
-Muốn chỉ dùng <= 75% disk ở ngày thứ 20:
-  capacity >= 300 / 0,75 = 400 GiB.
+To keep usage <= 75% of disk on day 20:
+  capacity >= 300 / 0.75 = 400 GiB.
 ~~~
 
-Đây chỉ là **capacity model**. Cần tính thêm binary logs, temporary tables, index rebuild, transaction logs và backup behavior theo engine. Không sử dụng giá trị 25% như ngưỡng mặc định Alibaba Cloud.
+This is strictly a **capacity model**. You must also account for binary logs, temporary tables, index rebuilds, transaction logs, and engine-specific backup behavior. Never treat 25% as an official Alibaba Cloud threshold.
 
-## 3. Bốn hướng mở rộng database
+## 3. Four database scaling directions
 
-### 3.1. Scale up/down dọc (vertical scaling)
+### 3.1. Vertical scaling (scale up/down)
 
-Thay instance type để có thêm hoặc bớt **vCPU, memory và năng lực kết nối/I/O** theo cấu hình được sản phẩm hỗ trợ.
+Changing the instance type to add or remove **vCPUs, memory, and connection/I/O limits** within supported product tiers.
 
-- **Scale up:** khi CPU, memory hoặc connection throughput thực sự thiếu.
-- **Scale down:** sau peak hoặc khi tối ưu workload làm giảm nhu cầu; phải đo headroom và tác động restart/switchover.
-- **Ưu điểm:** không yêu cầu sharding dữ liệu, endpoint thường giữ nguyên, ít thay đổi schema.
-- **Hạn chế:** có trần instance type, tăng chi phí, có thể có ngắt kết nối và không xử lý query/lock sai.
+- **Scale up:** when CPU, memory, or connection capacity is genuinely constrained.
+- **Scale down:** after traffic peaks or after optimizations lower demand; verify headroom and restart/switchover effects.
+- **Pros:** requires no data sharding, endpoints generally remain unchanged, minimal schema disruption.
+- **Cons:** instance-type ceiling exists, higher recurring cost, potential transient disconnects, does not fix bad queries or lock contention.
 
-### 3.2. Storage expansion và điều chỉnh storage type
+### 3.2. Storage expansion and storage-type changes
 
-Tăng GiB, thay loại disk (ví dụ Standard SSD sang **Enterprise SSD / ESSD** khi hỗ trợ), chọn **ESSD PL** đáp ứng throughput/IOPS.
+Adding GiB, upgrading disk tiers (e.g., Standard SSD to **Enterprise SSD / ESSD** where supported), and selecting an **ESSD PL** matching IOPS/throughput needs.
 
-- **Capacity** và **performance** khác nhau: 1 TiB không mặc nhiên có IOPS vô hạn.
-- Có thể mở rộng storage độc lập với CPU/RAM ở những cấu hình hỗ trợ.
-- Thu hẹp storage (scale-in) bị hạn chế hơn mở rộng; không coi là thao tác đối xứng.
-- Phải chú ý thời gian snapshot đang chạy, storage type và tác động network switchover.
+- **Capacity** and **performance** are distinct: 1 TiB does not automatically imply unlimited IOPS.
+- Storage can often be scaled independently of CPU/RAM in supported configurations.
+- Shrinking storage (scale-in) is far more restricted than expansion; do not assume symmetry.
+- Account for active snapshots, storage types, and network/switchover effects.
 
-### 3.3. Scale out theo read-only instances
+### 3.3. Scaling out with read-only instances
 
-Với hệ thống đọc nhiều hơn ghi, thêm **read-only instances** và điều hướng `SELECT` có thể giảm tải primary. Cần hiểu:
+For read-heavy workloads, adding **read-only instances** and routing `SELECT` traffic offloads the primary. Keep in mind:
 
-- Read-only không đồng nghĩa HA secondary/standby.
-- **INSERT/UPDATE/DELETE** vẫn cần writer.
-- Replication lag làm dữ liệu đọc có thể cũ.
-- Có thể dùng database proxy hoặc routing thủ công trong Spring Boot.
-- Số replica tăng có chi phí compute/storage/network và quản lý consistency.
+- Read-only nodes are not HA secondary/standby nodes.
+- **`INSERT`/`UPDATE`/`DELETE`** still require the writer.
+- Replication lag means reads can return stale data.
+- Can use a database proxy or manual routing inside Spring Boot.
+- Each replica adds compute/storage/network costs and consistency management overhead.
 
-### 3.4. Scale theo kiến trúc (horizontal data partitioning)
+### 3.4. Architectural scaling (horizontal data partitioning)
 
-Khi writer đạt trần dù đã tối ưu SQL và nâng instance type, có thể xem xét:
+When the writer saturates despite SQL optimization and maximum instance sizing, consider:
 
-- Tách dữ liệu theo tenant, course, thời gian hoặc business domain.
-- Sharding / phân vùng logic nhiều database instances.
-- Queue, batch, cache cho workload thích hợp.
-- Chuyển workload đọc/phân tích sang kho riêng.
-- Dùng **PolarDB** hoặc sản phẩm phù hợp khi cần kiến trúc storage/compute độc lập và read scaling.
+- Splitting data by tenant, course, time window, or business domain.
+- Sharding / logical partitioning across multiple database instances.
+- Offloading suitable work via queues, batching, and caching.
+- Moving analytical/reporting reads to dedicated analytics stores.
+- Adopting **PolarDB** or suitable architectures needing decoupled storage/compute and read scaling.
 
-**Sharding không phải bước nâng cấu hình một nút bấm**: phải thiết kế routing key, multi-shard transaction, unique IDs, migration, global queries và recovery.
+**Sharding is not a one-click spec upgrade**: it demands routing keys, multi-shard transaction handling, globally unique IDs, migrations, cross-shard query strategies, and coordinated recovery.
 
-### 3.5. Ma trận chọn phương án
+### 3.5. Strategy selection matrix
 
-| Tình huống | Hướng ưu tiên | Điều phải chứng minh |
+| Situation | Preferred direction | What must be proven |
 | --- | --- | --- |
-| CPU MySQL 90% giờ cao điểm | Tối ưu slow SQL; cân nhắc scale up | p95 và CPU giảm sau thay đổi |
-| Buffer pool miss lớn, disk read nhiều | Index/working set và thêm RAM | Cache hit, read IOPS cải thiện |
-| Storage còn 8%, tăng 5 GiB/ngày | Expand storage / auto expansion | Không gián đoạn ghi, cảnh báo hiệu quả |
-| Báo cáo SELECT chiếm 70% CPU | Read replica + proxy/routing | Writer CPU giảm, lag đáp ứng SLA |
-| Too many connections | Tune Hikari/pooling, DB proxy nếu hỗ trợ | Wait time/connection churn giảm |
-| Một transaction giữ lock 60 giây | Fix transaction/SQL | Lock wait giảm |
-| Nhiều tenant với writer bottleneck | Thiết kế phân vùng/sharding hoặc nền tảng khác | Mô hình nhất quán và data migration |
-| Lượng truy cập thay đổi bất thường | DAS auto performance scaling nếu eligible | SLO, scale activities và billing |
+| MySQL CPU at 90% during peak hours | Optimize slow SQL; consider vertical scale up | p95 latency and CPU drop afterward |
+| Heavy buffer pool misses, high disk reads | Optimize indexes/working set and add RAM | Cache hit ratio improves, read IOPS falls |
+| Storage at 8% free, growing 5 GiB/day | Expand storage / auto storage expansion | Zero write outages, working alerts |
+| Reporting `SELECT`s burn 70% CPU | Read replica + proxy/routing | Writer CPU falls, lag stays within SLA |
+| `Too many connections` errors | Tune Hikari/pooling, DB proxy if supported | Wait times and connection churn drop |
+| One transaction holds locks for 60 s | Fix transaction scope and SQL | Lock waits drop |
+| Multi-tenant writer bottleneck | Design partitioning/sharding or change platform | Consistency model and data migration plan |
+| Highly variable burst traffic | DAS auto performance scaling if eligible | SLO compliance, scale logs, billing control |
 
-## 4. RDS instance model và điều kiện thay cấu hình
+## 4. RDS instance models and specification change rules
 
-### 4.1. Engine và edition rất quan trọng
+### 4.1. Engine and edition matter critically
 
-Alibaba Cloud **ApsaraDB RDS** hỗ trợ các engine như **MySQL, PostgreSQL, SQL Server và MariaDB**, nhưng **không cùng một bảng thay đổi configuration**. Ngay trong MySQL còn phụ thuộc:
+Alibaba Cloud **ApsaraDB RDS** supports **MySQL, PostgreSQL, SQL Server, and MariaDB**, yet **they do not share a single specification-change matrix**. Even within MySQL, rules depend on:
 
-- **Basic, High-availability, Cluster, Enterprise edition** (theo engine/version).
+- **Basic, High-availability, Cluster, Enterprise editions** (by engine/version).
 - **Local disk, standard SSD, ESSD, premium-performance cloud disk**.
-- **Subscription, pay-as-you-go hoặc serverless billing**.
-- Region/zone và loại instance (dedicated/general-purpose/YiTian/legacy).
-- Engine major/minor version, RDS read-only instances và backup status.
+- **Subscription, pay-as-you-go, or serverless billing**.
+- Region/zone and instance families (dedicated/general-purpose/YiTian/legacy).
+- Engine major/minor version, read-only replicas, and backup states.
 
-Không lấy thao tác dành cho MySQL High-availability ESSD áp dụng nguyên vào PostgreSQL Basic/local disk.
+Never copy procedures for MySQL High-availability ESSD onto PostgreSQL Basic/local disk.
 
-### 4.2. Trạng thái và order
+### 4.2. Instance state and change orders
 
-Theo tài liệu **RDS MySQL Change configuration** cập nhật **18/08/2026**:
+Per **RDS MySQL Change configuration** documentation updated **August 18, 2026**:
 
-1. Instance thường phải đang **Running**.
-2. Account không có unpaid renewal orders; phương thức **subscription/pay-as-you-go** được hỗ trợ ở trang hướng dẫn này. **Serverless** có workflow riêng.
-3. Nếu instance legacy, có thể phải nâng sang instance type còn bán trước.
-4. Một số thay đổi edition/product type/storage type bị giới hạn bởi zone hoặc engine version.
-5. Sau khi submit change order, **không thể hủy đơn** theo hạn chế được tài liệu nêu. Phải review cấu hình mới và tác động trước khi confirm.
-6. Không thực hiện DDL trong khoảng thay đổi cấu hình đang tiến hành theo cảnh báo.
+1. The instance typically must be in **Running** status.
+2. The account must have no unpaid renewal orders; **subscription and pay-as-you-go** workflows are covered in that guide, while **Serverless** uses a separate workflow.
+3. Legacy instance types may need upgrading to currently available instance families first.
+4. Certain edition/product-type/storage-type transitions are restricted by zone or engine version.
+5. Once a change order is submitted, **it cannot be canceled** per documented limits. Review target specs and impacts carefully before confirming.
+6. Do not run DDL operations while a configuration change is in progress per warnings.
 
-Đừng tự động chạy job đổi cấu hình trong production nếu chưa có cửa sổ bảo trì, backup và người phê duyệt.
+Never automate production specification changes without maintenance windows, backups, and explicit approvals.
 
-### 4.3. High-availability edition và Basic edition
+### 4.3. High-availability Edition vs Basic Edition
 
-**RDS Basic Edition** thường chỉ có một database node, **không có hot standby**. Khi thay cấu hình hoặc engine version, outage có thể dài hơn hẳn RDS High-availability/Cluster. Với ứng dụng cần availability cao, chọn edition phù hợp thay vì chỉ nâng CPU của Basic.
+**RDS Basic Edition** typically runs a single database node with **no hot standby**. Specification or engine version changes can cause noticeably longer outages than RDS High-availability/Cluster editions. Workloads requiring high availability should select the appropriate edition rather than merely adding vCPUs to Basic.
 
-**High-availability/Cluster** có cơ chế primary/secondary và switchover được quản lý. Thay CPU/RAM/edition vẫn có thể gây **transient disconnection**, nên ứng dụng phải tự reconnect và thực hiện retry an toàn.
+**High-availability/Cluster** editions use managed primary/secondary topologies and switchovers. Changing CPU/RAM/edition can still cause a **transient disconnection**, so applications must reconnect and retry safely.
 
-Không nhầm **standby node bảo đảm HA** với **read-only instance phục vụ scale-out truy vấn**; đây là vai trò khác nhau.
+Never confuse an **HA standby node** with a **read-only instance for read scaling**; they serve distinct roles.
 
-### 4.4. Endpoint và IP khi thay cấu hình
+### 4.4. Endpoints and IPs during spec changes
 
-Với RDS MySQL/PostgreSQL theo workflow change specifications, **instance ID và connection endpoint không đổi**, nhưng **IP phía sau DNS có thể đổi** nếu instance di chuyển host/switchover.
+In RDS MySQL/PostgreSQL spec-change workflows, **the instance ID and connection endpoint remain unchanged**, while **the underlying IP behind DNS may change** during host migration/switchover.
 
 ~~~text
 Application JDBC:
   jdbc:mysql://<rds-private-endpoint>:3306/learning
 
-Không dùng:
+Never use:
   jdbc:mysql://<hard-coded-current-ip>:3306/learning
 ~~~
 
-Tài liệu MySQL khuyến nghị Java có DNS cache TTL **60 giây hoặc ngắn hơn** khi cần theo kịp đổi VIP; đây là **khuyến nghị kết nối lại** chứ không phải một điều kiện luôn đủ. DNS TTL, driver, pool và network cần được kiểm tra thực tế.
+MySQL documentation recommends configuring Java DNS cache TTL to **60 seconds or less** to follow VIP changes promptly; this is a **reconnection recommendation**, not an automatic cure-all. Verify DNS TTL, drivers, pools, and networking end-to-end.
 
-## 5. Tác động downtime của scale và storage
+## 5. Downtime impacts of scaling and storage changes
 
-### 5.1. Bảng tác động theo MySQL
+### 5.1. MySQL impact summary
 
-| Thao tác | Tác động được tài liệu mô tả | Lưu ý |
+| Operation | Documented impact | Notes |
 | --- | --- | --- |
-| Đổi instance type hoặc edition trên local disk | Có thể migration rồi switchover | Data volume ảnh hưởng thời gian migration |
-| Đổi instance type trên cloud disk | Thường vài phút để xử lý, có switchover | Kết nối có thể gián đoạn ngắn |
-| **Scale out storage trên standard SSD** | Có thể transient disconnection | Test, chọn low-traffic window |
-| **Scale out storage trên ESSD / premium-performance disk** | Theo tài liệu, không có transient disconnection ở thao tác storage expansion thuần túy | Snapshot đang chạy có thể trì hoãn |
-| **Scale in storage** khi được hỗ trợ | Có transient disconnection | Không hỗ trợ cho mọi storage type |
-| Đổi thông số Basic Edition | Có thể outage dài vì không có standby | Tránh giờ phục vụ người dùng |
+| Changing instance type or edition on local disk | May perform migration followed by switchover | Data volume affects migration duration |
+| Changing instance type on cloud disk | Typically processes in minutes with switchover | Brief connection interruption possible |
+| **Scaling out storage on standard SSD** | May cause transient disconnection | Test and pick a low-traffic window |
+| **Scaling out storage on ESSD / premium-performance disk** | Documented with no transient disconnection for pure storage expansion | Active snapshots may delay execution |
+| **Scaling in storage** where supported | Causes transient disconnection | Not supported on all storage types |
+| Modifying specs on Basic Edition | Can incur extended outage due to no standby | Avoid user-facing peak hours |
 
-Tài liệu MySQL nêu switchover thường gây ngắt kết nối **khoảng 15 giây**, nhưng có thể lâu hơn do driver, connection recovery và workload; tài liệu giới hạn chung nêu mức/biến thiên khác. **Không đặt “15 giây” làm SLA**: phải đo và lập budget outage theo edition/engine thực.
+MySQL docs mention switchovers typically disconnect clients for **around 15 seconds**, though actual recovery can run longer depending on drivers, connection pooling, and active load; general limit pages note variations. **Never treat “15 seconds” as an SLA**: measure and budget outages for your exact edition and engine.
 
-### 5.2. Storage expansion không giống storage shrink
+### 5.2. Storage expansion is not symmetric with storage shrink
 
-Một RDS MySQL instance có hỗ trợ scale down disk không có nghĩa mọi instance đều thu nhỏ được:
+Just because one RDS MySQL instance supports disk scale-in does not mean all instances do:
 
-- **Standard SSD** có hạn chế scale-in.
-- Một số High-availability/Basic + cloud disk có quy trình scale-in, nhưng phụ thuộc disk type/edition.
-- Local disk scale-in có điều kiện.
-- Khi shrink, cần xem used space, binlogs, temporary space, read-only replicas và downtime.
-- **DELETE** rows không mặc định làm file dữ liệu co ngay; tái tổ chức bảng/`OPTIMIZE TABLE` có thể có lock/IO/space impact và phải đánh giá trước.
+- **Standard SSD** restricts scale-in.
+- Certain High-availability/Basic + cloud disk setups support scale-in subject to disk type and edition rules.
+- Local disk scale-in carries specific conditions.
+- Before shrinking, check used space, binlogs, temporary space, read-only replicas, and downtime impact.
+- **`DELETE`-ing rows does not automatically shrink data files on disk**; table reorganization/`OPTIMIZE TABLE` carries locking, I/O, and temp-space implications that must be evaluated beforehand.
 
-Trước khi giảm disk, không chỉ nhìn business table rows; database có logs, index, temporary files và backup-related local usage.
+Before shrinking storage, check more than business table row counts: databases hold logs, indexes, temporary files, and local backup artifacts.
 
-### 5.3. Instance endpoint còn nguyên không đồng nghĩa transaction còn nguyên
+### 5.3. An unchanged endpoint does not mean transactions survive intact
 
-Khi switchover:
+During switchover:
 
-- Connections đang mở có thể lỗi.
-- Một transaction chưa commit có thể rollback; kết quả của commit ngay trước timeout có thể **không rõ phía client**.
-- Prepared statements/session variables/temp tables có thể cần được khởi tạo lại trên connection mới.
-- Connection pool cần loại bỏ connections hỏng, không giữ socket cũ.
-- Request API cần phân biệt **retry được** với **retry gây ghi trùng**.
+- In-flight open connections may fail.
+- Uncommitted transactions roll back; the fate of a commit sent right before timeout may be **ambiguous to the client**.
+- Prepared statements, session variables, and temp tables must be re-initialized on new connections.
+- Connection pools must evict broken connections rather than retaining dead sockets.
+- API endpoints must distinguish **safe retries** from **duplicate-writing retries**.
 
-Đối với thanh toán hoặc ghi điểm học viên, phải có **idempotency key** và database unique constraints, không tự retry một `INSERT` không idempotent chỉ vì thấy `Communications link failure`.
+For payments or learner grades, enforce **idempotency keys** and unique DB constraints—never blindly retry a non-idempotent `INSERT` upon seeing `Communications link failure`.
 
-## 6. Thay đổi instance specifications trong RDS Console
+## 6. Changing instance specifications in the RDS Console
 
-### 6.1. Runbook trước khi bấm Apply
+### 6.1. Pre-Apply runbook
 
-1. Chọn đúng **Alibaba Cloud account, region, RDS instance ID, engine, edition và billing method**.
-2. Ghi baseline performance/cost, snapshot of parameters, DB version và endpoints.
-3. Kiểm tra backlog replication và trạng thái read-only instances.
-4. Xác nhận RDS **backup policy, log backup/PITR** và ít nhất một restore drill đã qua.
-5. Kiểm tra RAM permissions và change approval; xác nhận không có unpaid order.
-6. Chọn target CPU/RAM/storage/type đủ cho dự báo peak + headroom.
-7. Đánh giá thời gian migration/switchover và khả năng rollback bằng instance cũ/backup.
-8. Kiểm tra **Java DNS/reconnect, Hikari pool, retries** và không có long transaction khó ngắt.
-9. Thông báo change window; đặt freeze DDL và batch jobs nếu rủi ro.
-10. Chuẩn bị dashboard/alert và người phụ trách kiểm thử ứng dụng sau đổi.
+1. Confirm the exact **Alibaba Cloud account, region, RDS instance ID, engine, edition, and billing method**.
+2. Record baseline performance/cost, parameter snapshots, DB version, and endpoints.
+3. Check replication lag and read-only instance health.
+4. Confirm active **RDS backup policies, log backups/PITR**, and a recently passed restore drill.
+5. Verify RAM permissions and change approvals; confirm zero unpaid renewal orders.
+6. Select target CPU/RAM/storage/type sufficient for peak forecasts plus headroom.
+7. Estimate migration/switchover duration and rollback options via old specs or backups.
+8. Verify **Java DNS/reconnect settings, Hikari pools, retry logic**, and absence of uninterruptible long transactions.
+9. Announce the change window; freeze risky DDL and heavy batch jobs if needed.
+10. Ready dashboards/alerts and application validation owners for post-change checks.
 
-### 6.2. Quy trình trên console MySQL
+### 6.2. MySQL Console procedure
 
-Theo menu RDS:
+Through the RDS menus:
 
-1. Mở **ApsaraDB RDS Console → Instances**.
-2. Chọn region chính xác, mở instance.
-3. Trong **Basic Information → Configuration Information**, chọn **Change Specifications / Change Configurations**.
-4. Với subscription, chọn upgrade/downgrade và xem chênh lệch phí.
-5. Chọn instance type/edition/storage capacity/storage type được hỗ trợ.
-6. Chọn **Switch Time**: **Execute Immediately** hoặc **Switch Within Maintenance Window**, nếu workflow hiển thị lựa chọn này.
-7. Review target specification và **Impacts**. Một số thay đổi storage thuần túy thực hiện ngay và không có tùy chọn maintenance window.
-8. Xác nhận order/payment sau khi được phê duyệt. Vì không thể hủy order sau khi submit, đừng dùng production làm màn hình demo.
-9. Theo dõi **Task List**, trạng thái Upgrading/Downgrading/Switching.
-10. Khi hoàn tất, kiểm tra CPU/memory/storage đã thay, endpoint DNS, connections và SLO.
+1. Open **ApsaraDB RDS Console → Instances**.
+2. Select the exact region and open the instance.
+3. Under **Basic Information → Configuration Information**, click **Change Specifications / Change Configurations**.
+4. For subscriptions, choose upgrade/downgrade and inspect the price difference.
+5. Pick supported instance type, edition, storage capacity, and storage type.
+6. Choose **Switch Time**: **Execute Immediately** or **Switch Within Maintenance Window** when presented by the workflow.
+7. Review target specifications and **Impacts**. Pure storage expansions often execute immediately without a maintenance-window delay option.
+8. Confirm the order/payment after approval. Because submitted orders cannot be canceled, never test clicks in production.
+9. Watch the **Task List** through Upgrading/Downgrading/Switching states.
+10. Once finished, verify updated CPU/memory/storage, DNS resolution, connections, and SLOs.
 
-**Trong khi đang chờ switchover**, instance có thể vẫn ở trạng thái Upgrading/Downgrading, và các thao tác khác như renew/change spec/cross-zone migration có thể không thực hiện được.
+**While awaiting switchover**, the instance may stay in Upgrading/Downgrading state, blocking operations such as renewals, subsequent spec changes, or cross-zone migrations.
 
-### 6.3. Những việc cần kiểm tra sau đổi
+### 6.3. Post-change verification checklist
 
 ~~~text
-A. RDS instance status trở về Running
-B. Target specification/storage hiện chính xác
-C. Database endpoint vẫn resolve và nhận kết nối
-D. Không có alert replication lag / storage / failed tasks
-E. Spring Boot /actuator/health/readiness healthy
-F. API GET + write test được cấp phép thành công
-G. p95/p99, throughput, error rate trở lại SLO
-H. Connection pool chấp nhận kết nối mới và loại bỏ kết nối lỗi
-I. Cost/billing thực tế phản ánh cấu hình mới
-J. Có báo cáo completion và evidence
+A. RDS instance status returned to Running
+B. Target specification/storage reflects new values accurately
+C. Database endpoint resolves and accepts connections
+D. Zero alerts for replication lag, storage, or failed tasks
+E. Spring Boot /actuator/health/readiness reports healthy
+F. Authorized API GET + write smoke tests succeed
+G. p95/p99 latency, throughput, and error rate return within SLO
+H. Connection pool opens fresh connections and evicts broken ones
+I. Actual cost/billing reflects the updated specification
+J. Completion report and evidence archived
 ~~~
 
-Không chỉ dựa vào một thông báo console “Succeeded”: ứng dụng có thể vẫn gặp DNS caching hoặc pool stale connections sau switchover.
+Never rely solely on a Console “Succeeded” badge: applications can still hit DNS caching or stale pool sockets after switchover.
 
-## 7. Mở rộng read capacity bằng read-only instance và proxy
+## 7. Scaling read capacity with read-only instances and proxies
 
-### 7.1. Primary, standby và read-only là ba chức năng khác nhau
+### 7.1. Primary, standby, and read-only serve three separate functions
 
 ~~~mermaid
 flowchart LR
@@ -302,121 +302,121 @@ flowchart LR
     PRI -. "Async replication" .-> RO2
 ~~~
 
-Sơ đồ mang tính logic: phương thức đồng bộ HA, replication và số node thay đổi theo edition. **Read-only instances phục vụ SELECT, không phải bản secondary hot standby**. Khi primary cần failover, cơ chế HA riêng mới điều phối writer; không tự giả định replica đọc sẽ được nâng thành writer.
+Logical diagram: HA synchronization methods, replication modes, and node counts vary by edition. **Read-only instances serve `SELECT` traffic, not hot standby HA.** During primary failover, separate HA mechanisms promote the standby; never assume a read replica will automatically become the writer.
 
-### 7.2. Điều kiện phù hợp
+### 7.2. Suitable use cases
 
-Read-only instances hữu ích khi:
+Read-only instances help when:
 
-- Truy vấn đọc nhiều và chiếm CPU/I/O trên primary.
-- Báo cáo hoặc dashboard có thể chấp nhận độ trễ dữ liệu theo SLA.
-- Cần tách heavy SELECT/BI queries ra khỏi transaction write path.
-- Ứng dụng có routing hoặc dùng database proxy hỗ trợ read/write splitting.
+- Read queries dominate and saturate CPU/I/O on the primary.
+- Reporting or dashboards can tolerate SLA-bounded replication lag.
+- Heavy `SELECT`/BI queries must be isolated from transactional write paths.
+- Applications implement read/write routing or use a database proxy with read/write splitting.
 
-Không giúp đáng kể khi writer bị nghẽn bởi INSERT/UPDATE/DELETE, lock hoặc storage throughput viết.
+They help little when the writer bottlenecks on `INSERT`/`UPDATE`/`DELETE`, locking, or write storage throughput.
 
-### 7.3. Tạo read-only instance
+### 7.3. Creating a read-only instance
 
-Quy trình tổng quát:
+General steps:
 
-1. Kiểm tra engine/edition/version hỗ trợ read-only.
-2. Đánh giá storage/cấu hình của primary và dung lượng đọc.
-3. Vào mục **Read-only Instances** trong RDS instance details hoặc tương đương.
-4. Tạo read-only instance ở VPC/zone/instance type hợp lệ.
-5. Chờ initial replication hoàn tất; kiểm tra độ trễ.
-6. Xác minh network whitelist, RAM/DB account và monitoring.
-7. Chỉ sau đó chuyển luồng đọc có thể chịu lag sang replica/proxy.
-8. Benchmark writer latency và read replica lag sau chuyển tải.
+1. Confirm engine/edition/version support for read-only replicas.
+2. Size storage and compute against primary and read load.
+3. Open **Read-only Instances** in RDS instance details or equivalent.
+4. Provision the read-only instance in a compatible VPC/zone/instance type.
+5. Wait for initial replication sync to finish; inspect replication delay.
+6. Verify network whitelists, RAM/DB accounts, and monitoring.
+7. Only then shift lag-tolerant reads to the replica/proxy.
+8. Benchmark writer latency and replica lag after shifting load.
 
 ### 7.4. RDS Database Proxy
 
-**RDS for MySQL database proxy** hỗ trợ khi edition/version đáp ứng điều kiện, không hỗ trợ trên **RDS Basic Edition** theo tài liệu 09/10/2026. Khả năng gồm **read/write splitting, connection pooling, persistent connections, session consistency modes, SSL** theo cấu hình.
+**RDS for MySQL database proxy** is available on eligible editions/versions and **not supported on RDS Basic Edition** per October 9, 2026 docs. Capabilities include **read/write splitting, connection pooling, persistent connections, session consistency modes, and SSL** per configuration.
 
-Thông thường luồng setup:
+Typical setup flow:
 
-1. Có primary RDS và ít nhất một read-only instance.
-2. Bật **Database Proxy** trong console.
-3. Tạo proxy endpoint có **Read/Write attribute**.
-4. Đặt read weights hoặc auto weights.
-5. Chọn consistency level phù hợp.
-6. Chuyển JDBC URL từ primary endpoint sang proxy endpoint khi đã kiểm thử.
-7. Giám sát query routing, lag, proxy latency, writer CPU và cost.
+1. Ensure a primary RDS and at least one read-only instance exist.
+2. Enable **Database Proxy** in the Console.
+3. Create a proxy endpoint with **Read/Write attribute**.
+4. Configure read weights or automatic weight assignment.
+5. Choose the appropriate consistency level.
+6. Update JDBC URLs from primary endpoint to proxy endpoint once tested.
+7. Monitor query routing, lag, proxy latency, writer CPU, and cost.
 
-Endpoint proxy là **hostname riêng**; không hard-code IP resolve ra. Thay endpoint của app có thể cần deployment/config update, khác với việc đổi instance spec giữ nguyên endpoint.
+A proxy endpoint is a **separate hostname**; never hard-code resolved IPs. Switching the app endpoint usually requires a config/deployment rollout, unlike vertical spec changes that keep endpoints unchanged.
 
-### 7.5. Read-after-write và replica lag
+### 7.5. Read-after-write and replica lag
 
-RDS read-only thường dùng replication **asynchronous**, do đó sau khi ghi có thể đọc thấy dữ liệu cũ:
+RDS read-only instances typically use **asynchronous replication**, so reads right after writes may observe stale state:
 
 ~~~text
-T0    API ghi điểm học viên = 95 vào Primary.
-T0+5ms Replica chưa nhận/apply binlog mới.
-T0+8ms API đọc điểm qua proxy → replica có thể trả điểm cũ.
-T0+100ms Replica áp dụng thay đổi.
+T0     API writes student score = 95 to Primary.
+T0+5ms Replica has not received/applied the new binlog yet.
+T0+8ms API reads score via proxy → replica may return the old score.
+T0+100ms Replica applies the change.
 ~~~
 
-**Các mốc thời gian chỉ minh họa**, không phải SLA replication. Với nghiệp vụ cần dữ liệu mới nhất:
+**Timestamps are purely illustrative**, not replication SLAs. When workflows need immediate consistency:
 
-- Thực hiện read-after-write trên **primary endpoint**.
-- Hoặc dùng consistency mode / force-master routing của proxy theo engine/version.
-- Với RDS MySQL, các chế độ **session/global consistency** có thể chờ replica bắt kịp GTID, tăng latency và đôi khi chuyển tải về primary.
-- Tránh đưa mọi SELECT về primary nếu mục đích là scale reads.
+- Execute read-after-write queries against the **primary endpoint**.
+- Or use proxy consistency modes / force-master routing per engine/version support.
+- In RDS MySQL, **session/global consistency** modes wait for replicas to catch up to GTIDs, adding latency and potentially falling back to the primary.
+- Avoid sending every `SELECT` to the primary if the goal is read scaling.
 
-Tài liệu proxy có cơ chế hint `/*FORCE_MASTER*/` cho truy vấn cần strong read, nhưng chỉ dùng khi endpoint/proxy version hỗ trợ và kiểm thử ORM/SQL comments không bị lọc.
+Proxy docs describe the `/*FORCE_MASTER*/` hint for strong reads, usable only where the proxy version supports it and after confirming ORM/driver layers do not strip SQL comments.
 
-### 7.6. Read weights và ứng dụng
+### 7.6. Read weights and application behavior
 
-Ví dụ giả định primary weight 20, replica A 40, replica B 40 **không bảo đảm từng query phân bố đúng tỷ lệ cố định**: transaction, consistency, lag, health và proxy routing rules đều ảnh hưởng. Quan trọng là **đo query distribution và business consistency**, không chỉ đặt weight.
+Setting hypothetical weights like primary 20, replica A 40, replica B 40 **does not guarantee an exact fixed per-query split**: transactions, consistency modes, replica lag, node health, and proxy routing rules all influence distribution. Always **measure actual query distribution and business consistency**, not just configured weights.
 
-## 8. RDS PostgreSQL và PolarDB: không copy quy tắc MySQL
+## 8. RDS PostgreSQL and PolarDB: do not copy MySQL rules blindly
 
 ### 8.1. RDS for PostgreSQL
 
-Theo hướng dẫn **Change instance specifications** cập nhật **10/10/2026**, PostgreSQL hỗ trợ thay edition, product type, storage type/capacity, instance type theo ràng buộc. Có thể có **transient connections** hoặc **restart**; downgrade instance type có thể restart primary. **Instance ID/endpoint** thường giữ nguyên.
+Per **Change instance specifications** updated **October 10, 2026**, PostgreSQL supports changing edition, product type, storage type/capacity, and instance type under defined constraints. **Transient disconnections** or **restarts** may occur; instance downgrades can restart the primary. **Instance IDs and endpoints** generally stay unchanged.
 
-Với read-only instances của PostgreSQL, tài liệu nhấn mạnh thứ tự khi đổi storage/instance type:
+For PostgreSQL read-only instances, documentation emphasizes strict ordering when modifying storage or instance classes:
 
-- **Mở rộng storage:** tăng read-only instances trước, rồi primary.
-- **Thu nhỏ storage:** giảm primary trước, sau đó read-only instances.
-- **Nâng instance type:** read-only trước, primary sau.
-- **Hạ instance type:** primary trước, read-only sau.
+- **Expanding storage:** expand read-only instances first, then the primary.
+- **Shrinking storage:** shrink the primary first, then read-only instances.
+- **Upgrading instance type:** upgrade read-only instances first, then the primary.
+- **Downgrading instance type:** downgrade the primary first, then read-only instances.
 
-Đây là **quy tắc được nêu cho PostgreSQL theo tài liệu tương ứng**, không phải trình tự mặc định cho tất cả các động cơ/database. Phải xác minh trên instance thực.
+This is a **documented PostgreSQL-specific sequence**, not a universal rule for all databases. Always verify against your live instance.
 
-### 8.2. PolarDB for MySQL: shared storage và compute nodes
+### 8.2. PolarDB for MySQL: shared storage and compute nodes
 
-**PolarDB** có kiến trúc storage/compute tách biệt theo edition, cluster endpoint và các read-only nodes. Đối với PolarDB MySQL:
+**PolarDB** features decoupled storage and compute per edition, cluster endpoints, and read-only nodes. For PolarDB MySQL:
 
-- Scale compute có thể tăng node specifications hoặc số read-only nodes theo model/edition.
-- Shared storage khác với disk PV hoặc RDS local disk; quy tắc storage capacity phụ thuộc **subscription/pay-as-you-go và storage model**.
-- Cluster/proxy endpoint có thể định tuyến đọc/ghi; cần kiểm tra consistency và auto-associate new read-only nodes vào custom endpoints.
-- Những phiên bản PolarDB có **Serverless** có cơ chế elasticity khác với DAS auto scaling truyền thống.
-- Không đánh đồng giới hạn PolarDB với RDS MySQL, kể cả khi SQL dialect tương tự.
+- Compute scaling adjusts node specifications or the count of read-only nodes per edition/model.
+- Shared storage differs from PVC disks or RDS local disks; capacity mechanics depend on **subscription/pay-as-you-go and storage billing models**.
+- Cluster/proxy endpoints handle read/write routing; verify consistency modes and auto-association of new read-only nodes into custom endpoints.
+- **Serverless** PolarDB editions employ elasticity mechanisms distinct from traditional DAS auto scaling.
+- Never equate PolarDB limits with RDS MySQL limits even though SQL dialects look similar.
 
-Tài liệu PolarDB ngày **10/10/2026** lưu ý phương án DAS auto scaling truyền thống trong tài liệu đó hiện áp dụng cho **MySQL 5.6**, còn các edition khác cung cấp Serverless elasticity. Trước khi triển khai hãy kiểm tra đúng **version/series/edition**; trang DAS khác có thể mô tả phạm vi rộng hơn.
+PolarDB documentation dated **October 10, 2026** notes that the legacy DAS auto scaling path described in that document applies to **MySQL 5.6**, while newer editions offer Serverless elasticity. Verify your exact **version, series, and edition** before deployment, as general DAS docs may cite broader scopes.
 
-### 8.3. PolarDB đọc nhiều không tự giải quyết writer
+### 8.3. PolarDB read scaling does not fix writer bottlenecks
 
-Nếu primary write load đang bão hòa, thêm read-only nodes không làm `INSERT` nhanh lên. Có thể cần thay compute spec cho primary/cluster, tối ưu indexes/transactions hoặc xem xét mô hình dữ liệu. Auto scaling node count cũng không thay thế **read-after-write guarantees**.
+If primary write load is saturated, adding read-only nodes will not speed up `INSERT` statements. You may need to scale primary/cluster compute specs, optimize indexes/transactions, or rethink the data model. Elastic read-node scaling also does not automatically solve **read-after-write guarantees**.
 
-## 9. Automatic performance scaling và tự mở rộng storage
+## 9. Automatic performance scaling and storage auto-expansion
 
-### 9.1. DAS và auto scaling không phải một nút bấm chung
+### 9.1. DAS and auto scaling are not a universal button
 
-**Database Autonomy Service (DAS)** cung cấp nhiều khả năng quan sát, tối ưu và tự động hóa cho các RDS instances đủ điều kiện. Với **RDS for MySQL**, tài liệu **Configure performance auto scaling** ngày 21/08/2026 mô tả chính sách dựa vào CPU:
+**Database Autonomy Service (DAS)** offers monitoring, tuning, and automation for eligible RDS instances. For **RDS for MySQL**, **Configure performance auto scaling** (updated August 21, 2026) outlines CPU-driven policies:
 
-1. Theo dõi CPU utilization trong **observation window**.
-2. Nếu mức sử dụng vượt **trigger threshold**, thực hiện scale up theo một bậc thông số instance type.
-3. Có thể lặp theo chính sách cho đến **maximum specifications**.
-4. Khi tải giảm, có thể scale down sau observation/stabilization theo điều kiện.
-5. Việc nâng hạng có thể tăng thêm memory, IOPS và max connections theo instance class.
+1. Track CPU utilization over an **observation window**.
+2. If utilization breaches the **trigger threshold**, scale up one specification tier.
+3. Repeat per policy up to **maximum specifications**.
+4. Once load subsides, optionally scale down after stabilization periods per policy rules.
+5. Tier upgrades may also raise memory, IOPS, and max connections per instance class.
 
-**Điều kiện và thuật toán khác nhau** giữa loại disk, instance type, edition và version. Scale tự động có thể phát sinh **switchover**, chi phí mới và độ trễ cung cấp tài nguyên. Không coi nó như HPA tăng Pod mà không gián đoạn connection.
+**Eligibility and algorithms vary** across disk types, instance families, editions, and versions. Auto scaling can trigger **switchovers**, extra charges, and provisioning lag—never liken it to Kubernetes HPA adding a Pod without connection interruption.
 
-### 9.2. Policy mô tả
+### 9.2. Illustrative policy model
 
 ~~~yaml
-# Worksheet, KHÔNG phải DAS API payload.
+# Planning worksheet, NOT a DAS API payload.
 rdsAutoPerformanceScaling:
   engine: "MySQL"
   enabled: true
@@ -429,84 +429,84 @@ rdsAutoPerformanceScaling:
   notify: ["database-operations"]
 ~~~
 
-Các giá trị trên là **mẫu thảo luận**, không phải default của console. Kiểm tra điều kiện instance/region, DAS service-linked role, billing, max spec và khả năng scale-down trước khi bật.
+Values above are **discussion examples**, not Console defaults. Verify instance/region eligibility, DAS service-linked roles, billing impact, ceiling specs, and scale-down behavior before enabling.
 
 ### 9.3. Automatic storage expansion
 
-Theo tài liệu cập nhật **09/10/2026**, RDS MySQL hỗ trợ tự tăng storage theo threshold khi dùng **cloud disk và edition phù hợp**:
+Per docs updated **October 9, 2026**, RDS MySQL supports threshold-triggered storage auto-expansion when using eligible **cloud disks and editions**:
 
-- High-availability/Cluster Edition dùng cloud disk được hỗ trợ theo điều kiện.
-- Một số Basic Edition cloud disk có đường cấu hình riêng qua DAS.
-- Serverless RDS có cơ chế storage tự tăng riêng.
-- Phải có account balance/quota và instance Running.
-- Tăng dung lượng không sửa được data growth do bug, index/temp files hoặc binlogs.
+- High-availability/Cluster Editions on cloud disks are conditionally supported.
+- Certain Basic Edition cloud-disk setups configure via DAS.
+- Serverless RDS manages storage elasticity natively.
+- Requires positive account balance/quotas and **Running** status.
+- Adding disk space cannot cure runaway data growth caused by bugs, uncleaned temp/index files, or stuck binlogs.
 
-Có thể đặt upper bound khi service hỗ trợ để **tránh chi phí không kiểm soát**. Không tin auto storage expansion sẽ cứu mọi instance đúng lúc khi mức tăng write đột ngột vượt ngưỡng dự đoán.
+Set upper bounds where supported to **prevent runaway spending**. Never assume auto storage expansion reacts instantaneously if sudden write bursts exceed monitoring intervals.
 
-### 9.4. Dự báo và tự thực thi là hai chức năng khác nhau
+### 9.4. Prediction vs execution are distinct features
 
-Tính năng **prediction-based auto scaling** của RDS MySQL, theo tài liệu cập nhật **08/10/2026**, phân tích dữ liệu hiệu năng lịch sử rồi **đề xuất** scale-out; **không tự thay instance type**. Phải phân biệt:
+RDS MySQL's **prediction-based scaling** (documented **October 8, 2026**) analyzes historical performance trends and **recommends** scaling actions—it **does not modify instance specs automatically**. Distinguish clearly:
 
-| Loại | Hành vi | Quyền vận hành |
+| Type | Behavior | Operational governance |
 | --- | --- | --- |
-| Prediction/recommendation | Tạo đề xuất nâng cấu hình | Operator xét và đặt order |
-| Auto performance scaling | Thực thi theo policy | DAS role + policy guardrails |
-| Scheduled scale | Thực thi theo thời điểm định trước | Kiểm tra overlap và maintenance |
-| Storage auto expansion | Tăng GiB theo ngưỡng | Storage type/edition/ceiling/budget |
+| Prediction / recommendation | Generates upgrade advisories | Operator reviews and submits order |
+| Auto performance scaling | Executes changes via policy | Requires DAS role and policy guardrails |
+| Scheduled scaling | Executes at predetermined times | Verify overlaps and maintenance windows |
+| Storage auto expansion | Adds GiB at usage thresholds | Subject to disk type, edition, ceiling, budget |
 
-Chỉ bật tự động khi đã benchmark application reconnect, có alerts về **scale activities** và hệ thống downstream có khả năng chịu thay đổi.
+Enable automation only after testing application reconnection, setting alerts on **scale activities**, and confirming downstream services tolerate transitions.
 
-## 10. Thay đổi database parameters thay vì chỉ nâng cấu hình máy
+## 10. Modifying database parameters instead of just upgrading hardware
 
-### 10.1. Phân biệt instance specification và engine parameter
+### 10.1. Instance specifications vs engine parameters
 
-| Loại thay đổi | Ví dụ | Tác động |
+| Change type | Example | Impact |
 | --- | --- | --- |
-| Instance specification | 4 vCPU/8GiB → 8 vCPU/16GiB | Có thể switchover/migration |
-| Storage capacity | 250GiB → 400GiB | Phụ thuộc disk type |
-| Storage type | Standard SSD → ESSD khi được hỗ trợ | Phụ thuộc edition/region |
-| Engine parameter | `wait_timeout`, `max_connections` | Có thể dynamic hoặc restart |
-| JDBC pool settings | Hikari max pool, maxLifetime | Thường chỉ restart/redeploy app |
-| Proxy routing | Direct primary → RDS proxy endpoint | Đổi connection strategy, consistency |
+| Instance specification | 4 vCPU/8 GiB → 8 vCPU/16 GiB | May trigger switchover/migration |
+| Storage capacity | 250 GiB → 400 GiB | Depends on disk type |
+| Storage type | Standard SSD → ESSD where supported | Depends on edition/region |
+| Engine parameter | `wait_timeout`, `max_connections` | Dynamic or restart-required |
+| JDBC pool settings | Hikari max pool, `maxLifetime` | Typically requires app restart/redeploy |
+| Proxy routing | Direct primary → RDS proxy endpoint | Changes connection handling and consistency |
 
-**Thông số RDS không phải mọi tham số MySQL đều sửa được.** Theo tài liệu **Modify instance parameters** ngày 07/08/2026:
+**In RDS, not every MySQL parameter can be altered.** Per **Modify instance parameters** (August 7, 2026):
 
-1. Vào RDS Instance → **Parameters**.
-2. Chọn **Editable Parameters**, xem current value, valid range và cột **Force Restart**.
-3. Chỉ chỉnh giá trị nằm trong khoảng cho phép.
-4. Nhấn **Apply Changes**.
-5. Một số thay đổi không cần restart nhưng **chỉ có hiệu lực trên kết nối mới**.
-6. Một số parameter bắt buộc restart. Kiểm tra change impact và lên maintenance window.
-7. Xem **Edit History**, lưu trước/sau và rollback plan.
-8. Xác minh quy tắc đồng bộ parameters sang read-only instances.
+1. Open RDS Instance → **Parameters**.
+2. Inspect **Editable Parameters**, checking current values, valid ranges, and the **Force Restart** column.
+3. Enter only values within permitted ranges.
+4. Click **Apply Changes**.
+5. Non-restart changes may still **apply only to new connections**.
+6. Parameters requiring restarts need impact assessment and maintenance windows.
+7. Review **Edit History**, recording before/after values and rollback steps.
+8. Verify parameter synchronization rules for read-only replicas.
 
-Tài liệu MySQL nêu `SET GLOBAL` tùy tiện không được hỗ trợ cho tham số do RDS quản lý; không bỏ qua console/API để thay thông số ngoài phạm vi được cho phép.
+MySQL docs clarify that arbitrary `SET GLOBAL` commands are unsupported for RDS-managed parameters; always modify allowed parameters via the official Console/API.
 
-### 10.2. Khi nào không nên tăng max_connections?
+### 10.2. When NOT to raise `max_connections`
 
-Một ứng dụng Spring Boot có 20 replicas, mỗi replica pool tối đa 20 connections. Upper bound ứng dụng có thể lên **400 connections**, chưa tính worker, dashboard và admin.
+Consider a Spring Boot service running 20 replicas, each with a pool cap of 20 connections. Upper bound from the app alone is **400 connections**, excluding workers, dashboards, and admin tools.
 
-Tăng `max_connections` từ 500 lên 5000 không đồng nghĩa RDS có đủ CPU/RAM phục vụ 5000 queries đồng thời. Nhiều sessions có thể tăng memory, lock contention và context switching. Giải pháp tốt hơn có thể là:
+Bumping `max_connections` from 500 to 5,000 does not grant RDS enough CPU/RAM to serve 5,000 concurrent queries. More active sessions increase memory overhead, lock contention, and context switching. Better remedies include:
 
-- Giảm Hikari maximumPoolSize dựa theo DB throughput.
-- Tối ưu query thời gian lâu và transaction giữ lock.
-- Dùng database proxy/pooling nếu edition hỗ trợ.
-- Giới hạn concurrency các batch jobs.
-- Điều chỉnh backpressure tại API/queue, không để retry storm.
-- Nâng instance type khi đã chứng minh thiếu resources.
+- Lowering Hikari `maximumPoolSize` to align with DB throughput.
+- Optimizing slow queries and lock-holding transactions.
+- Adding a database proxy/connection pooling where supported.
+- Throttling batch job concurrency.
+- Enforcing API/queue backpressure to block retry storms.
+- Upgrading instance size only after proving physical resource shortage.
 
-### 10.3. Ví dụ thay wait_timeout có kiểm soát
+### 10.3. Controlled example: tuning `wait_timeout`
 
-1. Đo `Threads_connected`, idle sessions và app pool behavior.
-2. Kiểm tra Hikari `maxLifetime`/`keepaliveTime` và TCP/network timeout.
-3. Chọn `wait_timeout` hợp lệ theo RDS, không dùng giá trị tùy ý.
-4. Xem có cần restart hay không.
-5. Apply trong change window, theo dõi connection churn và lỗi socket.
-6. Đóng/mở pool nếu tham số chỉ hiệu lực với sessions mới.
-7. Ghi lại edit history và khả năng revert.
+1. Measure `Threads_connected`, idle session counts, and app pool patterns.
+2. Inspect Hikari `maxLifetime`/`keepaliveTime` and TCP/network timeouts.
+3. Choose an RDS-valid `wait_timeout` rather than arbitrary numbers.
+4. Check whether a restart is needed.
+5. Apply within a change window, monitoring connection churn and socket errors.
+6. Recycle app pools if the parameter affects only new sessions.
+7. Record edit history and rollback instructions.
 
 ~~~yaml
-# Change record, KHÔNG phải payload RDS parameter API.
+# Change record, NOT an RDS parameter API payload.
 parameterChange:
   instanceId: "<staging-instance-id>"
   parameter: "wait_timeout"
@@ -519,13 +519,13 @@ parameterChange:
     - "Spring Boot p95 latency"
 ~~~
 
-### 10.4. Vấn đề không thể giải quyết bằng parameter
+### 10.4. Problems parameters cannot fix
 
-Truy vấn thiếu index, ORM N+1, long-running transactions, deadlocks, report full table scan và khóa giữ quá lâu cần **SQL/index/transaction redesign**. Nếu sửa server parameters trong lúc chuẩn bị schema migration lớn, rất khó xác định nguyên nhân các regression; hãy thay từng nhóm một và lưu baseline.
+Missing indexes, ORM N+1 queries, long-running transactions, deadlocks, full-scanning reports, and prolonged locks require **SQL, index, and transaction redesign**. Mixing server parameter changes with major schema migrations obscures regression causes; isolate change batches and establish baselines between them.
 
-## 11. Spring Boot: reconnect an toàn sau RDS switchover
+## 11. Spring Boot: reconnecting safely after RDS switchover
 
-### 11.1. Những gì có thể xảy ra khi đổi cấu hình
+### 11.1. What happens during configuration switchovers
 
 ~~~mermaid
 sequenceDiagram
@@ -544,9 +544,9 @@ sequenceDiagram
     API->>POOL: Retry only safe operation
 ~~~
 
-HikariCP/driver không tự retry business transaction theo cách bảo đảm an toàn. Một số transaction có thể rollback, nhưng client cũng có thể mất connection **sau khi commit thành công và trước khi nhận response**.
+HikariCP and JDBC drivers do not automatically retry business transactions with safety guarantees. Some transactions roll back, while others may **commit on the server right before the client loses the response**.
 
-### 11.2. application.yml và HikariCP
+### 11.2. `application.yml` and HikariCP
 
 ~~~yaml
 spring:
@@ -567,60 +567,60 @@ spring:
     open-in-view: false
 ~~~
 
-**Đây là thông số minh họa**, chưa bật TLS bắt buộc hoặc trust-store validation. Khi triển khai thật, cấu hình MySQL Connector/J SSL mode, CA/trust store và DB credentials theo chính sách. Các đơn vị Hikari trên là **milliseconds**. `socketTimeout=10000` có thể quá thấp với report queries dài, phải chọn theo SLO và workload.
+**These are illustrative values** without mandatory TLS or trust-store validation shown. In real deployments, configure MySQL Connector/J SSL mode, CA trust stores, and credentials per security policy. Hikari durations above are in **milliseconds**. `socketTimeout=10000` may be too short for long reporting queries; tune per SLO and workload.
 
-Điều kiện `keepaliveTime < maxLifetime` và DB `wait_timeout` cần nhất quán; nếu pool giữ connection lâu hơn server timeout, nó có thể phát lỗi khi cấp connection cũ.
+Align `keepaliveTime < maxLifetime` consistently with DB `wait_timeout`; if the pool retains sockets longer than the server timeout, stale connections cause checkout errors.
 
-### 11.3. Kế hoạch số connections
+### 11.3. Connection budget planning
 
-Giả định:
+Assumed topology:
 
 ~~~text
 API replicas:             12
 API maximumPoolSize:      15
 Worker replicas:           4
 Worker maximumPoolSize:    8
-Reserve admin/other:      30
+Reserved admin/other:     30
 
 Potential client connections:
   12 × 15 + 4 × 8 + 30 = 242.
 ~~~
 
-Đây là **upper bound**, không phải số connections thường xuyên mở. Khi scale API từ 2 lên 12 replicas trong giờ thi, DB phải chịu connection churn và các request concurrent lớn hơn. Đừng scale API mà không theo dõi RDS max connections, CPU và query p95.
+This is an **upper bound**, not steady-state usage. When auto-scaling APIs from 2 to 12 replicas during an exam launch, the DB absorbs heavy connection churn and concurrency spikes. Never auto-scale application pods without checking RDS `max_connections`, CPU, and query p95.
 
 ### 11.4. DNS caching
 
-Tài liệu MySQL RDS khuyến nghị **Java DNS TTL 60 giây hoặc ngắn hơn** để ứng dụng nhận diện VIP mới sau instance switchover. `networkaddress.cache.ttl` là Java security property; tùy JDK và runtime phải cấu hình đúng `java.security` hoặc API Java Security rất sớm.
+RDS MySQL documentation recommends a **Java DNS TTL of 60 seconds or shorter** so apps pick up new VIPs post-switchover. `networkaddress.cache.ttl` is a Java security property; depending on JDK and runtime, set it in `java.security` or early via the Java Security API.
 
 ~~~text
-# Ví dụ Java security properties, KHÔNG phải lệnh shell.
+# Illustrative Java security properties, NOT shell commands.
 networkaddress.cache.ttl=60
 networkaddress.cache.negative.ttl=10
 ~~~
 
-Không khẳng định `-Dnetworkaddress.cache.ttl=60` chắc chắn có tác dụng, vì đây không phải system property thông thường. Tránh cache private IP hoặc cấu hình hosts tĩnh cho RDS. Kiểm thử actual driver, JVM image, DNS và connection pool trên staging.
+Do not assume `-Dnetworkaddress.cache.ttl=60` works automatically, because it is not a standard system property. Never cache private IPs or hardcode static `/etc/hosts` entries for RDS. Validate your actual driver, JVM image, DNS resolver, and pool behavior in staging.
 
-Ví dụ kiểm tra DNS từ máy Linux/ECS **được cấp quyền trong mạng RDS** (không in mật khẩu):
+Example DNS check from an **authorized Linux/ECS host inside the RDS network** (without printing secrets):
 
 ~~~bash
-# Thay bằng private endpoint của RDS test.
+# Substitute your test RDS private endpoint.
 RDS_HOST="<rds-private-endpoint>"
 
-# Quan sát DNS record trước và sau switchover.
+# Observe DNS resolution before and after switchover.
 nslookup "$RDS_HOST"
 
-# Dành cho Linux có getent.
+# On Linux with getent available.
 getent hosts "$RDS_HOST"
 ~~~
 
-Kết quả DNS chỉ là một phép đo tại thời điểm chạy, **không chứng minh** mọi JDBC socket đã chuyển sang host mới. Cần đối chiếu Hikari metrics, application errors và request thử thực tế.
+DNS output only reflects resolution at that instant—**it does not prove every JDBC socket switched hosts**. Correlate with Hikari metrics, application logs, and live smoke tests.
 
-### 11.5. Retry đúng hoặc gây ghi trùng
+### 11.5. Safe retries vs duplicate writes
 
-Một transaction write có ba khả năng khi connection bị ngắt: chưa thực hiện; đã rollback; hoặc **đã commit nhưng client không biết**. Không retry `INSERT` ghi điểm học viên một cách mù quáng.
+When a write connection drops, three outcomes are possible: never started, rolled back, or **committed without client acknowledgment**. Never blindly retry an `INSERT` recording learner grades.
 
 ~~~sql
--- MySQL/RDS demo, chỉ chạy trên database test.
+-- MySQL/RDS demo; run ONLY on a test database.
 CREATE TABLE assignment_submission (
   submission_id BIGINT PRIMARY KEY AUTO_INCREMENT,
   idempotency_key VARCHAR(120) NOT NULL,
@@ -632,9 +632,9 @@ CREATE TABLE assignment_submission (
 );
 ~~~
 
-API tạo idempotency key ổn định, sau lỗi có thể truy vấn key đó để xác định trạng thái. Với thao tác đọc an toàn có thể retry vài lần với exponential backoff/jitter; không retry vô hạn khi RDS đang failover.
+With a deterministic `idempotency_key`, the API can query the key after an ambiguous failure to learn the outcome. Safe read queries may retry briefly using exponential backoff and jitter—never retry infinitely while RDS is failing over.
 
-### 11.6. Ví dụ JDBC read service
+### 11.6. JDBC read service example
 
 ~~~java
 package com.example.learning;
@@ -660,22 +660,22 @@ public class CourseCatalogService {
 }
 ~~~
 
-Ví dụ cần schema/index phù hợp và Spring JDBC dependency; **không bao gồm retry logic**. Khi thêm retry, phân biệt transient disconnect với constraint violation, lock timeout, auth failure và SQL syntax error.
+This snippet requires matching schemas, indexes, and the Spring JDBC dependency; **retry logic is omitted**. When implementing retries, separate transient disconnects from constraint violations, lock timeouts, auth failures, and SQL syntax errors.
 
-## 12. Spring Boot read/write routing và consistency
+## 12. Spring Boot read/write routing and consistency
 
-### 12.1. Hai mô hình
+### 12.1. Two patterns
 
-**Mô hình A — proxy endpoint:** app dùng một JDBC URL tới RDS Database Proxy để tách queries theo quy tắc proxy; ưu điểm ít code, nhưng cần hiểu SQL/session behavior và consistency.
+**Pattern A — Proxy endpoint:** the app configures one JDBC URL pointing at RDS Database Proxy, letting the proxy split queries; minimal code changes, though requires understanding SQL/session rules and consistency modes.
 
-**Mô hình B — writer và reader datasources:** app mở hai pools và chọn datasource phù hợp theo nghiệp vụ. Ưu điểm chủ động, nhưng quản trị transaction consistency và routing phức tạp hơn.
+**Pattern B — Dedicated writer and reader datasources:** the app maintains two pools and selects datasources explicitly per business rule. Offers fine-grained control, at the expense of transaction and consistency complexity.
 
-**`@Transactional(readOnly=true)` không tự route query sang RDS read-only** nếu chưa cấu hình routing datasource/proxy. Annotation này chỉ khai báo transaction hint có ngữ nghĩa tùy ORM/driver.
+**`@Transactional(readOnly=true)` does not automatically route queries to an RDS read-only replica** unless you configure a routing datasource or proxy. It merely sets a transaction hint with ORM/driver-dependent behavior.
 
-### 12.2. Hai JDBC endpoints (pseudo-config)
+### 12.2. Dual JDBC endpoints (pseudo-config)
 
 ~~~yaml
-# Mẫu thiết kế, không tự khởi tạo 2 Spring DataSources.
+# Design pattern illustration; does not auto-create two Spring DataSources.
 app:
   database:
     writer:
@@ -688,236 +688,236 @@ app:
 
 ~~~text
 POST /api/submissions -> writerDataSource (transaction)
-GET /api/catalog -> readerDataSource (chấp nhận lag)
-GET /api/submissions/{id} ngay sau POST -> writerDataSource
+GET /api/catalog -> readerDataSource (lag-tolerant)
+GET /api/submissions/{id} right after POST -> writerDataSource
 ~~~
 
-Nếu cần read-your-writes, dùng primary hoặc consistency mode/hint được proxy hỗ trợ. Không tự routing SQL chỉ bằng tìm chuỗi `SELECT`, vì có session/transaction semantics, CTE, functions, lock hints và prepared statements.
+Where read-your-writes is required, route to the primary or enable proxy consistency hints. Never route SQL solely by scanning strings for `SELECT`: session state, CTEs, functions, locking hints, and prepared statements complicate naive regex checks.
 
-### 12.3. Những rủi ro của replica
+### 12.3. Read-replica pitfalls
 
-- Replication lag có thể làm API thấy dữ liệu cũ.
-- Read-only instances cũng có giới hạn connections và CPU riêng.
-- Một long-running SELECT trên replica có thể làm replication apply chậm.
-- Proxy read weights không phải bảo đảm phân phối đều từng query.
-- Khi replica unhealthy, proxy có thể fail back sang primary theo chế độ; primary CPU tăng.
-- Với strong/global consistency mode, proxy có thể phải chờ GTID hoặc định tuyến về primary, tăng latency.
-- RDS MySQL-specific `/*FORCE_MASTER*/` hint chỉ dùng khi proxy/version hỗ trợ và đã test.
+- Replication lag exposes stale state to API callers.
+- Read-only instances also enforce their own connection and CPU limits.
+- Long-running `SELECT` queries on a replica can stall replication apply threads.
+- Proxy read weights do not guarantee uniform per-query balancing.
+- When a replica turns unhealthy, the proxy may fail traffic back to the primary, spiking primary CPU.
+- Strong/global consistency modes may stall on GTID waits or fall back to the primary, increasing latency.
+- Use RDS MySQL-specific `/*FORCE_MASTER*/` hints only after verifying proxy support and end-to-end execution.
 
-## 13. Backup, PITR và rollback trước khi mở rộng database
+## 13. Backups, PITR, and rollback readiness before scaling
 
-### 13.1. Tại sao phải kiểm tra backup dù RDS nói không mất dữ liệu?
+### 13.1. Why verify backups even when RDS preserves data?
 
-Tài liệu đổi thông số RDS cho biết dữ liệu được giữ sau thay đổi thông số được hỗ trợ, nhưng không vì vậy bỏ qua backup. Sự cố có thể đến từ **DDL khác đang chạy, dữ liệu bị ghi sai, credential bị thay, ứng dụng rollback không tương thích schema hoặc đổi cấu hình gây gián đoạn kéo dài**.
+RDS spec-change documentation confirms supported parameter/spec upgrades retain data, yet backups remain mandatory. Failures can arise from **concurrent DDL, buggy writes, rotated credentials, schema-incompatible app rollbacks, or extended config outages**.
 
-**Ba loại phục hồi khác nhau:**
+**Three distinct recovery scopes:**
 
-| Mục tiêu | Cách thực hiện | Giới hạn |
+| Goal | Action | Limitation |
 | --- | --- | --- |
-| Quay lại CPU/RAM cũ | Đặt lệnh change specification mới nếu được hỗ trợ | Có thể phải switchover, phát sinh phí |
-| Quay lại parameter cũ | Chỉnh giá trị trước đổi và Apply | Có thể cần restart, không đảo ngược transaction |
-| Khôi phục dữ liệu | RDS backup/PITR tới recovery point | Có thể cần instance mới, mất thay đổi sau mốc đó |
+| Revert CPU/RAM tier | Submit a reverse change-specification order if eligible | May require switchover and incur fees |
+| Revert engine parameter | Restore previous value and Apply | May require restart; does not undo transactions |
+| Restore data | RDS backup/PITR to a recovery timestamp | Usually creates a new instance; excludes subsequent writes |
 
-**Rollback spec không phải rollback dữ liệu**, và restore database không tự undo những side effects trong OSS, cache hay queue.
+**Rolling back hardware specs does not roll back data**, and database restoration does not undo external side effects across OSS, caches, or message queues.
 
-### 13.2. Data backup và log backup
+### 13.2. Data backups and log backups
 
-Với RDS MySQL khi edition/version hỗ trợ:
+In RDS MySQL where edition/version supports:
 
-- **Full/data backup** giữ một điểm dữ liệu của RDS.
-- **Log backup/binlog retention** hỗ trợ phục hồi giữa các điểm backup tới thời gian nằm trong recovery window.
-- **Point-in-Time Recovery (PITR)** cần chuỗi backup/log đầy đủ phù hợp engine và khoảng retention.
-- **Read-only replica** không phải backup: nó có thể nhận dữ liệu bị xóa/sửa sai từ primary.
-- **HA standby** giúp continuity/failover, không thay thế điểm phục hồi độc lập.
+- **Full/data backups** preserve a consistent RDS baseline snapshot.
+- **Log backup/binlog retention** allows recovery between full snapshots up to timestamps inside the recovery window.
+- **Point-in-Time Recovery (PITR)** requires intact backup and log chains within retention limits.
+- **Read-only replicas** are not backups: erroneous deletes replicate immediately.
+- **HA standbys** provide availability/failover, not independent point-in-time recovery.
 
-Trước thay cấu hình, xem **last successful backup, restore window và free storage**, không chỉ check một checkbox “Backup enabled”.
+Before modifying specs, verify the **latest successful backup, restore window, and free space**, rather than trusting an “Enabled” toggle.
 
-### 13.3. Kiểm thử restore trước production
+### 13.3. Testing restores before production changes
 
-1. Chọn RDS instance lab và recovery point hợp lệ.
-2. Khởi tạo **RDS instance mới từ backup/PITR** trong VPC/region phù hợp.
-3. Dùng credentials test và Security Group chỉ cho nguồn được duyệt.
-4. Kiểm tra schema migrations, số rows, checksums và truy vấn đại diện.
-5. Nếu RDS tham chiếu OSS, kiểm chứng object keys và thời điểm đồng bộ.
-6. Đo thời gian restore và phần công việc thủ công.
-7. Không trỏ production API tới instance phục hồi khi chưa có approval/cutover plan.
+1. Pick a lab RDS instance and valid recovery point.
+2. Launch a **new RDS instance from backup/PITR** in the proper VPC/region.
+3. Apply test credentials and Security Groups scoped strictly to authorized sources.
+4. Validate schema migrations, row counts, checksums, and sample queries.
+5. If RDS stores OSS keys, cross-check object keys and synchronization timing.
+6. Measure total restore time and manual effort.
+7. Never repoint production APIs to a restored instance without formal cutover approvals.
 
-**RPO/RTO thực tế** phải gồm backup chain, tạo instance, apply logs, security setup, validation và cập nhật endpoint trong ứng dụng.
+**True RPO/RTO** includes chain recovery, instance provisioning, log replay, security hardening, validation, and application endpoint updates.
 
-### 13.4. Backup và thay cấu hình đồng thời
+### 13.4. Overlapping backups and configuration changes
 
-Khi snapshot đang được tạo, một số tác vụ scale storage trên cloud disk có thể **đợi snapshot hoàn tất**. Nếu DDL dài, replication lag hoặc backup job đang hoạt động, tổng thời gian change có thể khác dự báo.
+When a snapshot is actively running, cloud-disk storage expansions may **wait until the snapshot completes**. Long DDL, replication lag, or active backups can alter actual change durations.
 
-Nên bố trí:
+Recommended timeline:
 
 ~~~text
 T-60m:  Check last successful backup, restore policy, approvals.
-T-30m:  Capture performance baseline, storage/free and replica lag.
-T-15m:  Freeze heavy DDL, risky batch jobs and schema migrations.
+T-30m:  Capture performance baseline, storage/free space, and replica lag.
+T-15m:  Freeze heavy DDL, risky batch jobs, and schema migrations.
 T0:     Submit approved spec change / parameter change.
-T+?:    Observe task status, switchover, reconnect and DNS.
-T+10m:  Check Spring Boot API, replica lag, RDS health and 5xx.
-T+30m:  Review SLO/cost and decide completion/rollback strategy.
+T+?:    Observe task status, switchover, reconnect, and DNS.
+T+10m:  Check Spring Boot API, replica lag, RDS health, and 5xx errors.
+T+30m:  Review SLOs/costs and confirm completion or rollback strategy.
 ~~~
 
-Các mốc là **cửa sổ vận hành minh họa**, không phải thời lượng Alibaba Cloud cam kết.
+These timestamps are **illustrative operational milestones**, not Alibaba Cloud duration guarantees.
 
-## 14. Bảo mật, RAM và thay cấu hình database có kiểm soát
+## 14. Security, RAM, and controlled database changes
 
-### 14.1. Quyền thay đổi cấu hình khác quyền đọc dữ liệu
+### 14.1. Configuration permissions differ from data-read permissions
 
-Một tài khoản CI/CD chỉ cần deploy Spring Boot không nhất thiết phải có quyền đổi RDS instance type. Một DBA được phép sửa engine parameter không nhất thiết được cấp quyền RAM AdministratorAccess.
+A CI/CD account deploying Spring Boot should not necessarily hold permission to resize RDS instance types. A DBA authorized to tune engine parameters should not receive account-wide RAM `AdministratorAccess`.
 
-| Danh tính | Quyền phù hợp | Không cấp mặc định |
+| Identity | Appropriate privileges | Should not hold |
 | --- | --- | --- |
-| Platform operator | Xem instance, thực hiện approved change orders | Xóa mọi instance/backup |
-| DBA | Xem SQL/metrics, sửa engine parameters theo role | IAM admin toàn account |
-| App deployer | Quản lý app/JDBC config trong scope | Thay RDS CPU/RAM tùy ý |
-| Security auditor | Xem config changes, audit và policies | Dữ liệu PII và SQL write access |
-| Budget owner | Phê duyệt spec/dung lượng/chi phí | Database superuser |
-| DR operator | Restore từ backup tới environment được duyệt | Xóa/ghi đè production không approval |
+| Platform operator | Inspect instances, execute approved change orders | Unrestricted instance/backup deletion |
+| DBA | Inspect SQL/metrics, edit scoped engine parameters | Full-account IAM admin |
+| App deployer | Manage app/JDBC settings in scope | Arbitrary RDS CPU/RAM changes |
+| Security auditor | View config changes, audits, and policies | PII access or SQL write privileges |
+| Budget owner | Approve spec/storage/cost upgrades | Database superuser |
+| DR operator | Restore backups to authorized environments | Unapproved production deletion/overwrite |
 
-Các API như `ModifyDBInstanceSpec` có thể có **tác động vận hành và hóa đơn**; nên hạn chế theo RAM resource/action/region mà sản phẩm hỗ trợ. Dùng MFA, approval, logging, alert cho những thao tác cấu hình nguy hiểm.
+APIs like `ModifyDBInstanceSpec` carry **operational and financial impact**; restrict them via RAM policies by resource, action, and region where supported. Enforce MFA, approvals, audit trails, and alerts on critical change APIs.
 
-### 14.2. VPC, TLS và whitelist
+### 14.2. VPC, TLS, and IP whitelists
 
-- Dùng **RDS private endpoint** và mạng riêng VPC khi ứng dụng cùng vùng.
-- Security Group/IP whitelist chỉ cho nguồn tin cậy từ SAE/ACK/ECS.
-- Không mở `0.0.0.0/0` để “fix kết nối”.
-- Cấu hình MySQL Connector/J TLS, CA trust và certificate hostname validation theo engine.
-- Proxy endpoint có thể có chính sách và SSL behavior riêng, phải kiểm chứng.
-- Không ghi fixed IP của RDS vào Java config hay DNS hosts file.
+- Connect via **RDS private endpoints** inside the same VPC.
+- Scope Security Groups and IP whitelists strictly to trusted SAE/ACK/ECS sources.
+- Never open `0.0.0.0/0` to “fix connectivity”.
+- Configure MySQL Connector/J TLS, CA trust, and hostname verification per engine support.
+- Verify SSL/policy behavior separately on database proxy endpoints.
+- Never pin fixed RDS IPs in Java configuration or local `hosts` files.
 
-### 14.3. KMS, secrets và audit
+### 14.3. KMS, secrets, and auditing
 
-- DB password lưu ở Secrets Manager/secret injection bảo mật, không commit Git.
-- Giới hạn quyền đọc/rotation DB secret, phân biệt staging và production.
-- Disk/database encryption sử dụng key lifecycle theo edition và chính sách; backup phải còn key để restore.
-- Ghi lại operator, change ticket, instance ID, before/after config, task ID và timestamps.
-- Không log SQL containing sensitive data hoặc JDBC URL có mật khẩu.
-- Với data layer có thông tin học viên, áp dụng retention và access audit theo chính sách nội bộ.
+- Store DB passwords in Secrets Manager / secure secret injection—never commit to Git.
+- Restrict secret read/rotation privileges and isolate staging from production.
+- Manage disk/database encryption keys per edition policies; keep keys intact so backups stay restorable.
+- Log operator, change ticket, instance ID, before/after specs, task IDs, and timestamps.
+- Never log SQL containing sensitive user fields or JDBC URLs with passwords.
+- Enforce data retention and access auditing across layers holding learner data.
 
-## 15. Dự toán chi phí và lợi ích sau scale
+## 15. Estimating post-scaling costs and value
 
-### 15.1. Các hạng mục có thể đổi phí
+### 15.1. Cost components affected
 
-| Thành phần | Cách chi phí có thể tăng |
+| Component | How costs can rise |
 | --- | --- |
-| Primary instance | Instance type CPU/RAM/edition/product type mới |
-| Storage | GiB nhiều hơn, ESSD performance level/type |
-| Read-only instances | Một hoặc nhiều node đọc thêm |
-| Database proxy | Proxy capacity/billing theo tính năng |
-| Backup/PITR | Storage/log backup, long retention, restore drills |
-| Network | Egress/cross-region, application connectivity |
-| Monitoring | DAS nâng cao, SQL insight/tracing theo gói |
-| Migration test | Chạy song song instance cũ/mới, dữ liệu test |
+| Primary instance | New CPU/RAM/edition/product tier |
+| Storage | Higher GiB capacity, ESSD performance level/tier |
+| Read-only instances | Each additional read node |
+| Database proxy | Proxy capacity/billing per feature rules |
+| Backup/PITR | Data/log backup storage, extended retention, restore drills |
+| Network | Egress/cross-region traffic, application connectivity |
+| Monitoring | Advanced DAS, SQL insight/tracing packages |
+| Migration tests | Parallel old/new instances, test datasets |
 
-Theo **Billing rules for configuration changes** cập nhật **24/07/2026**:
+Per **Billing rules for configuration changes** updated **July 24, 2026**:
 
-- **Pay-as-you-go:** áp dụng giá cấu hình mới sau khi thay đổi có hiệu lực, theo billing method.
-- **Subscription:** upgrade tạo khoản chênh lệch cho thời gian subscription còn lại; downgrade theo chính sách hoàn chênh lệch.
-- Giá thực tế phụ thuộc region, engine, edition, promotion, coupon và thời gian sử dụng.
+- **Pay-as-you-go:** new configuration rates apply once the change takes effect per billing rules.
+- **Subscription:** upgrades charge the prorated difference over remaining term; downgrades follow refund/credit rules.
+- Actual pricing depends on region, engine, edition, promotions, coupons, and usage duration.
 
-### 15.2. Bài tính giả định
+### 15.2. Hypothetical cost exercise
 
 ~~~text
-BEFORE (USD / tháng, số giả định):
+BEFORE (USD / month, synthetic numbers):
   Primary RDS       350
   Read-only RDS     200
   DB proxy           50
   Backup             25
   Total             625
 
-AFTER (USD / tháng, số giả định):
+AFTER (USD / month, synthetic numbers):
   Primary RDS       600
   Read-only RDS     200
   DB proxy           50
   Backup             35
   Total             885
 
-Delta = 885 - 625 = 260 USD/tháng
+Delta = 885 - 625 = 260 USD/month
 Relative increase = 260 / 625 × 100 = 41.6%
 ~~~
 
-**Đây không phải giá Alibaba Cloud hiện hành**, chỉ là bài tập FinOps. Khi nâng read-only instances theo primary, chi phí có thể cao hơn. Không dùng bảng này để tạo đơn mua thực tế.
+**These are not actual Alibaba Cloud prices**, only a FinOps calculation exercise. Upgrading read-only nodes alongside the primary increases costs further. Never use this table for real procurement budgets.
 
-### 15.3. Đo giá trị theo kết quả
+### 15.3. Measuring value by business outcomes
 
-Chi phí tăng không hẳn là thất bại nếu hệ thống giữ SLO khi số học viên tăng gấp đôi. Nên đo:
+Higher infrastructure spend is justified if it maintains SLOs as learner volume doubles. Track:
 
-- Cost / 1.000 API requests thành công.
-- Cost / 1.000 transactions ghi RDS.
-- Query p95/p99 latency tại throughput thực.
-- DB connections và CPU headroom khi HPA/SAE scale.
-- Error budget consumed trong cửa sổ change.
-- Storage headroom tại mốc 30/90 ngày và chi phí backup.
-- Savings khi scale down theo giờ thấp điểm.
+- Cost per 1,000 successful API requests.
+- Cost per 1,000 RDS write transactions.
+- Query p95/p99 latency at live throughput.
+- DB connection and CPU headroom when HPA/SAE scales out.
+- Error budget consumed during the change window.
+- Storage headroom at 30/90-day horizons and backup costs.
+- Savings achieved when scaling down during off-peak hours.
 
-**Không kết luận “scale thành công” chỉ vì CPU giảm**. Một instance lớn có thể vẫn xử lý truy vấn kém và cost per transaction tăng.
+**Never equate “CPU dropped” with “scaling succeeded”.** An oversized instance can still execute poor queries inefficiently while raising cost per transaction.
 
-## 16. Maintenance window, failover và phối hợp thay đổi
+## 16. Maintenance windows, failover, and change coordination
 
-### 16.1. Một change window an toàn
+### 16.1. Conducting a safe change window
 
-1. Xác định chính xác engine/instance ID/region/edition.
-2. Review change type và tác động Basic vs High-availability.
-3. Snapshot current metrics/configuration và kiểm tra backup.
-4. Thông báo nhóm ứng dụng, DBA, SRE và support.
-5. Tạm hoãn DDL lớn, backup jobs xung đột hoặc batch load lớn nếu cần.
-6. Chuẩn bị phê duyệt và kịch bản rollback/failover.
-7. Chọn **Switch Within Maintenance Window** khi workflow cho phép.
-8. Theo dõi task logs/metrics và ứng dụng realtime.
-9. Kiểm thử web API read/write, replica delay và RDS health.
-10. Ghi completion report, cost delta và các lesson learned.
+1. Confirm exact engine, instance ID, region, and edition.
+2. Review change type and Basic vs High-availability disruption profiles.
+3. Snapshot current metrics/configuration and verify backups.
+4. Notify app, DBA, SRE, and support teams.
+5. Defer large DDL, conflicting backups, or heavy batch imports if needed.
+6. Secure approvals and prepare rollback/failover playbooks.
+7. Choose **Switch Within Maintenance Window** when available.
+8. Watch task logs, metrics, and application health in real time.
+9. Smoke-test API reads/writes, check replica lag, and verify RDS health.
+10. Document completion report, cost delta, and lessons learned.
 
-### 16.2. Health checks và Hikari trong lúc switchover
+### 16.2. Health checks and Hikari during switchover
 
-- **Liveness:** không nên khiến tất cả API pods/SAE instances restart vì RDS mất kết nối trong vài giây.
-- **Readiness:** thiết kế phản ánh khả năng phục vụ, tránh flapping khi failover ngắn.
-- **Retry:** giới hạn số lần và exponential backoff/jitter; phân biệt đọc với ghi.
-- **Pool:** connection validation, eviction of broken connections và DNS refresh.
-- **Batch:** job dài có thể phải pause/checkpoint khi change.
-- **Monitoring:** theo dõi 5xx/p95 trước, trong và sau thay đổi.
-- **Circuit breaker:** giảm tải nếu DB tạm lỗi, nhưng không che mất sự cố thật.
+- **Liveness:** should not restart every API pod/SAE instance merely because RDS drops connections for several seconds.
+- **Readiness:** accurately reflects serving health without violent flapping during brief failovers.
+- **Retries:** bounded attempts with exponential backoff and jitter; distinguish reads from writes.
+- **Pool:** active connection validation, broken-socket eviction, and DNS refresh.
+- **Batch jobs:** pause or checkpoint long-running jobs during changes.
+- **Monitoring:** watch 5xx rates and p95 before, during, and after changes.
+- **Circuit breakers:** shed load during temporary DB outages without hiding real failures.
 
-### 16.3. Không thực hiện đồng thời quá nhiều thay đổi
+### 16.3. Avoid bundling too many simultaneous changes
 
-Một lần nâng instance type + sửa `max_connections` + đổi proxy endpoint + nâng Spring Boot phiên bản lớn làm khó xác định nguyên nhân lỗi. Tách các change sets, đo baseline giữa các lần, nhất là khi có schema migration ảnh hưởng tính tương thích ngược.
+Upgrading instance specs + modifying `max_connections` + switching to a proxy endpoint + upgrading Spring Boot major versions simultaneously makes debugging failures nearly impossible. Split change sets and measure baselines between steps, especially around schema changes affecting backward compatibility.
 
-### 16.4. Vì sao “endpoint không đổi” vẫn có lỗi?
+### 16.4. Why do errors still occur when the “endpoint stays the same”?
 
-Khi switchover, hostname có thể resolve tới IP mới nhưng:
+Even when a hostname keeps its name and points to a new IP:
 
-- JVM DNS cache còn giữ IP cũ.
-- Pool có nhiều TCP sockets cũ.
-- NAT/network path có connection tracking cũ.
-- Database session variables/prepared statements cần thiết lập lại.
-- Một số clients reconnect quá nhanh gây connection spike.
+- JVM DNS caches may hold the previous IP.
+- Connection pools still hold stale TCP sockets.
+- NAT/network conntrack layers retain stale session state.
+- DB session variables and prepared statements must be re-established.
+- Aggressive client reconnect loops can trigger a connection storm.
 
-Đo thời gian phục hồi **từ góc nhìn Spring Boot**, không chỉ thời gian instance chuyển sang trạng thái Running.
+Measure recovery duration **from Spring Boot's perspective**, not just the moment RDS status flips back to Running.
 
-## 17. Bài thực hành A: nâng cấu hình RDS MySQL trong môi trường test
+## 17. Hands-on lab A: vertically scaling RDS MySQL in a test environment
 
-### 17.1. Mục tiêu và điều kiện
+### 17.1. Objectives and prerequisites
 
-Bài lab thiết kế cho **RDS MySQL instance thử nghiệm** do người học được cấp quyền. Không thay cấu hình production, không dùng dữ liệu học viên thật.
+Designed for an authorized **test RDS MySQL instance**. Never alter production specs or use real learner data.
 
-| Thành phần | Giá trị ví dụ |
+| Item | Example value |
 | --- | --- |
-| Engine | RDS MySQL edition/instance class hỗ trợ change |
-| Billing | Pay-as-you-go test với budget cap |
-| Region/VPC | Region hỗ trợ, private VPC với Spring Boot lab |
-| Initial specs | Một instance type nhỏ có hỗ trợ change |
-| Target specs | Một instance type tăng CPU/RAM hợp lệ |
-| Database | learning_lab |
-| Client | Spring Boot + Hikari hoặc mysql CLI đã được cấp quyền |
-| Storage | Đủ dung lượng và backup để thử, không dùng dữ liệu thật |
+| Engine | Change-eligible RDS MySQL edition/instance class |
+| Billing | Test pay-as-you-go instance with a budget cap |
+| Region/VPC | Supported region, private VPC shared with Spring Boot lab |
+| Initial specs | Small instance type supporting spec changes |
+| Target specs | Valid higher CPU/RAM instance tier |
+| Database | `learning_lab` |
+| Client | Spring Boot + Hikari or authorized `mysql` CLI |
+| Storage | Adequate disk and backup capacity; zero real PII |
 | Metrics | CPU, disk IOPS, connections, p95 SQL/API, 5xx |
 | Safety | Backup + restore plan, quota, approval, cleanup |
 
-### 17.2. Bước A1 — Chuẩn bị dữ liệu và SQL baseline
+### 17.2. Step A1 — Prepare demo data and SQL baseline
 
-Chỉ chạy trên **database lab**:
+Run strictly on the **lab database**:
 
 ~~~sql
 CREATE TABLE course (
@@ -941,93 +941,93 @@ EXPLAIN SELECT id, title FROM course
 WHERE published = TRUE ORDER BY id LIMIT 20;
 ~~~
 
-SQL minh họa dữ liệu giả. Index có thể chưa cần cho 3 rows nhưng hữu ích để giảng dạy; không dùng `EXPLAIN` của một dataset nhỏ kết luận performance sẽ tốt ở production.
+SQL uses synthetic rows. An index isn't strictly required for 3 rows, though it serves learning goals; never use a tiny table's `EXPLAIN` output to predict production performance.
 
-### 17.3. Bước A2 — Đo baseline
+### 17.3. Step A2 — Capture baseline
 
-Trong 10–30 phút ở tải thử hợp lệ:
+Over 10–30 minutes of controlled test load:
 
-1. Ghi CPU/RAM/disk IOPS và memory used/free.
-2. Ghi `Threads_connected`, slow SQL, query p95.
-3. Ghi HTTP p95/p99 của `GET /api/courses`.
-4. Ghi RDS instance spec/current cost.
-5. Kiểm tra backup và khoảng PITR khả dụng.
-6. Xác nhận tài khoản, region, instance ID bằng người vận hành.
+1. Record CPU/RAM/disk IOPS and memory used/free.
+2. Record `Threads_connected`, slow SQL, and query p95.
+3. Record HTTP p95/p99 for `GET /api/courses`.
+4. Note current RDS spec and estimated rate.
+5. Verify backups and PITR window availability.
+6. Have the operator confirm account, region, and instance ID.
 
-### 17.4. Bước A3 — Nâng cấu hình
+### 17.4. Step A3 — Upgrade specifications
 
-1. Mở **RDS Console → Instances → đúng instance test**.
-2. Chọn **Change Specifications**.
-3. Chọn target type tăng CPU/RAM hợp lệ, không đổi edition/storage nếu chưa cần.
-4. Đọc impact/restrictions, chọn switch time nếu workflow hỗ trợ.
-5. Xác nhận order sau khi review budget/phê duyệt.
-6. Theo dõi task state; không submit lần nữa khi instance đang Updating/Switching.
-7. Ghi start/end time, connection resets/5xx ở Spring Boot.
-8. Sau Running, kiểm tra spec mới và endpoint DNS.
+1. Open **RDS Console → Instances → target test instance**.
+2. Click **Change Specifications**.
+3. Pick a valid higher CPU/RAM tier without changing edition/storage unnecessarily.
+4. Read impacts/restrictions and choose switch timing if offered.
+5. Confirm the order after checking budget and approvals.
+6. Monitor task state; never re-submit while Updating/Switching.
+7. Record start/end timestamps plus any Spring Boot connection resets/5xx errors.
+8. Once Running, inspect the updated spec and endpoint DNS resolution.
 
-### 17.5. Bước A4 — Kiểm chứng sau thay
+### 17.5. Step A4 — Verify post-change state
 
 ~~~text
-A. Instance Running và target specification khớp order?
-B. DB endpoint DNS resolve đúng, không hard-code IP?
-C. Spring Boot readiness và GET /api/courses thành công?
-D. Một INSERT test với idempotency key hoạt động?
-E. Connection pool loại bỏ sockets cũ?
-F. Replica lag (nếu có) trong giới hạn?
-G. p95/p99 ở cùng tải so sánh với baseline?
-H. CPU/RAM/IOPS có headroom và không có lỗi mới?
-I. Chi phí sau change trong budget?
+A. Instance Running and target specification matches the order?
+B. DB endpoint resolves cleanly via DNS with zero hard-coded IPs?
+C. Spring Boot readiness and GET /api/courses succeed?
+D. A test INSERT with an idempotency key succeeds?
+E. Connection pool cleanly evicts broken sockets?
+F. Replica lag (if present) stays within acceptable bounds?
+G. p95/p99 under matching load compares favorably to baseline?
+H. CPU/RAM/IOPS show healthy headroom with zero new errors?
+I. Post-change spend stays within budget?
 ~~~
 
-Nếu mục tiêu không đạt, không tự hạ cấu hình ngay lập tức: điều tra SQL, pool và metrics; đánh giá rollback order mới có gây thêm ngắt kết nối hay không.
+If targets fall short, do not immediately downgrade: investigate SQL, pools, and metrics first, and evaluate whether another change order introduces extra disconnects.
 
-## 18. Bài thực hành B: thêm read-only instance và kiểm tra read-after-write
+## 18. Hands-on lab B: adding a read-only instance and verifying read-after-write
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-Lớp học có API truy vấn danh mục khóa học và API nộp bài. Khi nhiều học viên cùng truy cập danh mục, `SELECT` có thể chiếm phần lớn tài nguyên primary RDS. Bài lab minh họa việc **thêm read-only instance** và chuyển truy vấn đọc có thể chịu lag sang replica hoặc database proxy.
+The classroom platform serves a course catalog API and a submission API. When many students browse catalogs simultaneously, `SELECT` queries can consume most primary RDS capacity. This lab demonstrates **adding a read-only instance** and shifting lag-tolerant reads onto a replica or database proxy.
 
-**Điều kiện:** chỉ dùng RDS MySQL test, edition/version hỗ trợ read-only instances và proxy. Phải có ngân sách, quyền RAM và VPC/private endpoint phù hợp. Không kết nối tới dữ liệu thực của học viên.
+**Prerequisites:** test RDS MySQL only, edition/version supporting read-only instances and proxy, approved budget, RAM rights, and VPC/private endpoints. Never connect to real student records.
 
-### 18.2. Bước B1 — Baseline primary
+### 18.2. Step B1 — Baseline primary
 
-1. Đo read QPS, write TPS, slow SQL và CPU primary.
-2. Lấy query plan cho `SELECT course ...`, xác nhận index đã hợp lý.
-3. Ghi tỉ lệ đọc/ghi và mục tiêu giảm tải primary.
-4. Xác nhận app đang dùng **writer endpoint**, không có hard-coded IP.
-5. Ghi JDBC pool sizes và số ứng dụng/worker instances.
-6. Kiểm tra backup/PITR, RDS instance health.
+1. Measure read QPS, write TPS, slow SQL, and primary CPU.
+2. Check query plans for `SELECT course ...`, verifying proper indexing.
+3. Record read/write ratio and primary offload goals.
+4. Confirm the app uses the **writer endpoint** with zero hard-coded IPs.
+5. Note JDBC pool sizes and app/worker replica counts.
+6. Verify backups/PITR and RDS health.
 
-### 18.3. Bước B2 — Tạo read-only instance
+### 18.3. Step B2 — Provision read-only instance
 
-1. Vào RDS Console → instance MySQL test.
-2. Trong mục **Read-only Instances**, chọn tạo instance phù hợp với primary.
-3. Chọn cấu hình storage, instance type, zone và network đúng hỗ trợ.
-4. Tạo instance sau khi duyệt giá/chi phí.
-5. Đợi synchronization hoạt động, xem replication delay metric.
-6. Kiểm tra account/permission và endpoint đọc.
-7. Chạy một số SELECT không ảnh hưởng dữ liệu trên replica.
-8. Không chuyển traffic trước khi initial sync/health được xác minh.
+1. Open RDS Console → test MySQL instance.
+2. Under **Read-only Instances**, create one aligned with the primary.
+3. Choose supported storage, instance type, zone, and networking.
+4. Confirm pricing/cost and provision the instance.
+5. Wait for initial sync to finish; check replication delay metrics.
+6. Confirm accounts, privileges, and read endpoint.
+7. Run read-only `SELECT` checks against the replica.
+8. Do not shift live traffic until initial sync and health checks pass.
 
-**Phải phân biệt:** instance read-only không phải standby HA. Nó có chức năng phân tải và chịu **replication lag**.
+**Remember:** a read-only instance is not an HA standby. It distributes read traffic and experiences **replication lag**.
 
-### 18.4. Bước B3 — Cấu hình database proxy
+### 18.4. Step B3 — Configure database proxy
 
-Nếu edition/engine version đủ điều kiện:
+Where edition and version qualify:
 
-1. Bật **Database Proxy**.
-2. Thiết lập endpoint loại Read/Write, chọn read-only instances.
-3. Cấu hình read weights hoặc system-assigned weights.
-4. Đặt consistency mode theo nhu cầu nghiệp vụ; kiểm tra session consistency có được hỗ trợ không.
-5. Đổi JDBC URL staging từ primary endpoint sang proxy endpoint.
-6. Khởi động/redeploy app test sau config change theo quy trình.
-7. Ghi QPS phân phối giữa primary/replica và replication lag.
-8. Test failover của read-only instance **chỉ bằng phương pháp được phép**, không xóa dữ liệu hoặc cố tình phá primary.
+1. Enable **Database Proxy**.
+2. Set up a Read/Write proxy endpoint attached to the read-only instance(s).
+3. Configure custom or automatic read weights.
+4. Select a consistency mode matching business needs; verify whether session consistency is supported.
+5. Point staging JDBC URLs from the primary endpoint to the proxy endpoint.
+6. Restart/redeploy test apps cleanly after updating config.
+7. Observe QPS distribution across primary/replicas and replication lag.
+8. Test read-only failover **only using approved methods**, never deleting data or breaking the primary intentionally.
 
-### 18.5. Bước B4 — Test nhất quán nghiệp vụ
+### 18.5. Step B4 — Test business consistency
 
 ~~~sql
--- Chỉ chạy trên RDS lab schema.
+-- Run ONLY in the RDS lab schema.
 CREATE TABLE student_score (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   student_id BIGINT NOT NULL,
@@ -1043,235 +1043,235 @@ SELECT score FROM student_score
 WHERE student_id = 42 AND assignment_id = 101;
 ~~~
 
-Thực hiện **đọc ngay sau khi ghi** qua writer endpoint và qua replica/proxy trong cửa sổ test. Nếu đôi khi replica chưa thấy điểm 95, đó là dấu hiệu cần xử lý **read-after-write**; không phải nhất thiết lỗi replication nếu lag nằm trong SLA được thiết kế.
+Execute **immediate read-after-write** via the writer endpoint and via the replica/proxy during testing. If the replica occasionally misses score `95`, that proves **read-after-write handling** is needed—not necessarily a replication bug if lag falls within SLA.
 
-Lặp lại với writer-only read path hoặc consistency mode được proxy hỗ trợ; đo latency penalty và primary CPU.
+Re-test using writer-only paths or proxy consistency modes; measure latency overhead and primary CPU impact.
 
-### 18.6. Bước B5 — So sánh kết quả
+### 18.6. Step B5 — Compare outcomes
 
-| Phép đo | Trước khi thêm replica | Sau khi thêm replica | Kỳ vọng cần xác minh |
+| Measurement | Before replica | After replica | Target to verify |
 | --- | --- | --- | --- |
-| Primary CPU | Đo thực tế | Đo thực tế | Giảm nếu read-heavy bottleneck |
-| Primary write latency p95 | Đo thực tế | Đo thực tế | Không suy giảm |
-| Reader CPU/QPS | Không có | Đo thực tế | Xác nhận thực sự nhận đọc |
-| Replication lag | Không có | Đo thực tế | Trong SLA đã xác định |
-| JDBC/Proxy errors | Đo thực tế | Đo thực tế | Không tăng bất thường |
-| Read-after-write correctness | Đúng trên writer | Phải có phương án strong reads | Không trả điểm cũ khi nghiệp vụ không cho phép |
-| Cost/1.000 API queries | Tính thử | Tính lại | Phân tích lợi ích và phí replica/proxy |
+| Primary CPU | Observed | Observed | Drops under read-heavy load |
+| Primary write latency p95 | Observed | Observed | Does not degrade |
+| Reader CPU/QPS | N/A | Observed | Confirms reads are actually offloaded |
+| Replication lag | N/A | Observed | Stays within SLA |
+| JDBC/Proxy errors | Observed | Observed | No abnormal spikes |
+| Read-after-write accuracy | Accurate on writer | Needs strong-read routing | Never returns stale scores where disallowed |
+| Cost / 1,000 API queries | Calculated | Recalculated | Weighs benefits vs replica/proxy fees |
 
-**Không tự điền số benchmark** nếu chưa chạy lab. Mỗi phép đo phải có timestamp, version, request rate và data distribution để so sánh công bằng.
+**Never invent benchmark numbers** without running the lab. Attach timestamps, versions, request rates, and data shapes to every measurement for fair comparison.
 
-## 19. Bài thực hành C: sửa parameter và kiểm tra connection pool
+## 19. Hands-on lab C: modifying a parameter and observing the connection pool
 
-### 19.1. Mục tiêu
+### 19.1. Objective
 
-Minh họa rằng **thay một database parameter có thể tác động tới JDBC sessions**, ngay cả khi không đổi CPU/RAM. Dùng instance test và một parameter được console cho phép sửa, không chọn ngẫu nhiên tham số có nguy cơ restart production.
+Demonstrate that **modifying a database parameter impacts JDBC sessions**, even without altering CPU or RAM. Use a test instance and an approved editable parameter—never randomly toggle parameters that restart production.
 
-### 19.2. Quy trình
+### 19.2. Procedure
 
-1. Ghi current RDS `wait_timeout`, Hikari `maxLifetime` và `idleTimeout`.
-2. Kiểm tra **Editable Parameters**, valid range và Force Restart.
-3. Chọn target value được DBA duyệt cho lab.
-4. Apply Changes và theo dõi RDS task status.
-5. Nếu tham số chỉ áp dụng cho sessions mới, tạo connections mới bằng app lab.
-6. Gửi request đều đặn, theo dõi connection validation errors.
-7. Thay Hikari settings khi có căn cứ, không tăng pool vô hạn.
-8. Khôi phục parameter cũ theo change record và kiểm tra lại.
+1. Record current RDS `wait_timeout`, Hikari `maxLifetime`, and `idleTimeout`.
+2. Inspect **Editable Parameters**, valid ranges, and Force Restart flags.
+3. Choose a DBA-approved target value for the lab.
+4. Click Apply Changes and track RDS task status.
+5. If the setting applies only to new sessions, open fresh connections from the lab app.
+6. Send steady requests and watch for connection validation errors.
+7. Adjust Hikari settings only with justification; never uncap pool size.
+8. Revert the parameter per change records and verify restoration.
 
-### 19.3. Kịch bản kiểm thử tiêu cực
+### 19.3. Negative test matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Parameter ngoài valid range | Console/API từ chối; không force |
-| Không bấm Apply Changes | Running value chưa đổi |
-| Force Restart required | Có maintenance impact, không tự xử lý production |
-| Idle DB session hết hạn | Pool tạo connection mới, không liên tục trả lỗi cũ |
-| Hikari maximumPoolSize quá lớn | DB connection count/lock contention tăng |
-| DNS trỏ IP mới sau RDS switch | Driver/pool reconnect qua endpoint |
-| Một transaction write mất response | API không blind retry tạo duplicate |
-| Read replica lag sau DDL lớn | Chuyển critical reads về primary hoặc dùng consistency mode |
+| Parameter outside valid range | Console/API rejects it; do not force |
+| Forgot to click Apply Changes | Runtime value remains unchanged |
+| Force Restart required | Incurs maintenance impact; never run casually in prod |
+| Idle DB session expires | Pool opens fresh connection instead of failing callers repeatedly |
+| Hikari `maximumPoolSize` too high | DB session count and lock contention climb |
+| DNS points to new IP post-switchover | Driver/pool reconnects via endpoint |
+| Write transaction loses response | API avoids blind retries that cause duplicate writes |
+| Replica lags after heavy DDL | Route critical reads to primary or enforce consistency mode |
 
-**Mục tiêu học là kỹ năng phân biệt nguyên nhân**, không phải tạo lỗi bằng cách ngắt máy chủ production.
+**The training goal is diagnosing root causes**, not inducing outages on production servers.
 
-## 20. Xử lý sự cố khi scale RDS
+## 20. Troubleshooting RDS scaling incidents
 
-### 20.1. Ma trận lỗi
+### 20.1. Failure matrix
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra đầu tiên |
+| Symptom | Likely causes | Check first |
 | --- | --- | --- |
-| Không thấy Change Specifications | Instance không Running, unpaid order, legacy/unsupported type | RDS status, billing, edition |
-| `OperationDenied.DBInstanceStatus` | Đang có operation/migration/switchover | Task List, Running status |
-| Change order không cancel được | Giới hạn quy trình order | Approval trước submit, support path |
-| Application lỗi ngay khi switchover | JDBC sockets cũ, DNS cache, transaction rollback | Hikari metrics, JVM DNS, driver version |
-| JDBC Communications link failure | Connection reset/host switch/network | RDS task, TCP/DNS, reconnect |
-| `Too many connections` | Tổng pools của API/jobs > DB limit | Connection metrics, pool sizes |
-| CPU vẫn cao sau upgrade | Truy vấn kém, full scan, lock/wait | Slow SQL, EXPLAIN, p95 |
-| Disk expansion chưa thực hiện | Snapshot đang chạy hoặc storage/type restriction | Snapshot jobs, Task List |
-| Storage scale-in không có | Disk type/edition không hỗ trợ | Configuration limitations |
-| Database vẫn gần đầy | Binlogs/temporary files/index growth | Storage usage categories, cleanup plan |
-| RDS read-only lag cao | Long transaction, DDL, write burst, read replica I/O | Replica delay, binlog apply, slow SQL |
-| Read-after-write trả dữ liệu cũ | Proxy gửi SELECT tới replica đang lag | Strong reads/writer routing |
-| Proxy không bật được | Basic Edition hoặc minor version không đủ | Proxy prerequisites |
-| App throughput không tăng khi thêm replica | Workload write-heavy hoặc app vẫn dùng writer URL | Query routing, per-node QPS |
-| Parameter sửa nhưng không hiệu lực | Chưa Apply hoặc chỉ áp dụng new connections | Edit history, restart requirement |
-| Parameter đổi gây restart | Force Restart flag bị bỏ qua | Change window/console |
-| Billing tăng bất ngờ | Spec mới, read-only, proxy, storage auto expansion | Billing itemization |
-| PolarDB storage scale-in bị từ chối | Billing/serverless/storage mode không hỗ trợ | PolarDB-specific docs |
-| Restore backup thiếu dữ liệu | PITR logs/retention hoặc wrong recovery point | Backup chain, restore window |
-| RDS IP whitelist không hợp lệ | Caller VPC/SG/source IP khác kỳ vọng | Network route, security, actual source |
+| Change Specifications missing | Instance not Running, unpaid order, legacy/unsupported tier | RDS status, billing, edition |
+| `OperationDenied.DBInstanceStatus` | Active operation, migration, or switchover running | Task List, Running status |
+| Cannot cancel change order | Order-processing constraint | Pre-submit approval, support escalation |
+| App errors right at switchover | Stale JDBC sockets, DNS cache, rolled-back transactions | Hikari metrics, JVM DNS, driver version |
+| JDBC `Communications link failure` | Connection reset, host swap, network interruption | RDS tasks, TCP/DNS, reconnect settings |
+| `Too many connections` | Combined API/job pools exceed DB cap | Connection metrics, pool configurations |
+| CPU remains high post-upgrade | Bad queries, full scans, lock waits | Slow SQL, `EXPLAIN`, p95 |
+| Disk expansion delayed | Active snapshot or storage/type limit | Snapshot tasks, Task List |
+| Storage scale-in unavailable | Unsupported disk type/edition | Configuration limitations |
+| Disk remains nearly full | Binlogs, temp files, index bloat | Storage breakdown, cleanup plan |
+| High RDS read-only lag | Long transactions, DDL, write bursts, replica I/O | Replica delay, binlog apply rate, slow SQL |
+| Read-after-write returns stale data | Proxy routed `SELECT` to lagging replica | Strong reads / writer routing |
+| Cannot enable Proxy | Basic Edition or insufficient minor version | Proxy prerequisites |
+| Throughput flat after adding replica | Write-bound load or app still points to writer URL | Query routing, per-node QPS |
+| Edited parameter shows no effect | Unapplied or affects only new connections | Edit history, restart flags |
+| Parameter edit triggered restart | Overlooked Force Restart indicator | Change window / Console logs |
+| Unexpected billing spike | Higher tier, replicas, proxy, storage auto-expansion | Itemized billing details |
+| PolarDB storage scale-in rejected | Billing/serverless/storage model restrictions | PolarDB-specific docs |
+| Backup restore misses recent data | PITR log gap, retention limit, or wrong target point | Backup chain, restore window |
+| RDS IP whitelist rejects app | Unexpected caller VPC/SG/source IP | Network paths, security, actual source IP |
 
-### 20.2. Runbook theo tầng
+### 20.2. Layered runbook
 
 ~~~mermaid
 flowchart TD
-    START["RDS hoặc Spring Boot báo lỗi"] --> STATUS{"RDS Running / đang Switching?"}
-    STATUS -->|"Đang switching"| WAIT["Task list + maintenance window + app reconnect"]
-    STATUS -->|"Running"| NET{"JDBC TCP/DNS thông?"}
-    NET -->|"Không"| ROUTE["Endpoint hostname, DNS TTL, VPC, SG, whitelist"]
-    NET -->|"Có"| AUTH{"DB login thành công?"}
-    AUTH -->|"Không"| SECRET["DB account/credential/TLS/privileges"]
-    AUTH -->|"Có"| PERF{"SQL chậm hay replica lag?"}
-    PERF -->|"SQL chậm"| SQL["Slow queries, EXPLAIN, CPU/IOPS/locks"]
+    START["RDS or Spring Boot reports error"] --> STATUS{"RDS Running or Switching?"}
+    STATUS -->|"Switching"| WAIT["Task list + maintenance window + app reconnect"]
+    STATUS -->|"Running"| NET{"JDBC TCP/DNS reachable?"}
+    NET -->|"No"| ROUTE["Endpoint hostname, DNS TTL, VPC, SG, whitelist"]
+    NET -->|"Yes"| AUTH{"DB auth succeeds?"}
+    AUTH -->|"No"| SECRET["DB account/credentials/TLS/privileges"]
+    AUTH -->|"Yes"| PERF{"Slow SQL or replica lag?"}
+    PERF -->|"Slow SQL"| SQL["Slow queries, EXPLAIN, CPU/IOPS/locks"]
     PERF -->|"Replica lag"| REP["Replication delay/consistency/routing"]
-    SQL --> CHANGE["Tối ưu + scale phù hợp"]
+    SQL --> CHANGE["Optimize + scale appropriately"]
     REP --> CHANGE
 ~~~
 
-Đừng sửa RAM permissions khi ứng dụng đang có lỗi SQL lock; đừng scale instance chỉ vì Spring Boot không resolve hostname. Phân loại lỗi **mạng → xác thực → kết nối → SQL/replication** theo evidence.
+Do not tweak RAM permissions when the app hits SQL locking; do not scale instance CPUs because Spring Boot cannot resolve DNS. Triage **network → authentication → connections → SQL/replication** strictly by evidence.
 
-### 20.3. Thu thập chứng cứ để mở support case
+### 20.3. Evidence to gather for support cases
 
-Ghi:
+Collect:
 
-- Region/instance ID, engine/edition, storage type, subscription mode.
-- Change task ID, start/end times và trạng thái.
-- Logs RDS (không lộ secrets), CloudMonitor/DAS screenshots hoặc metrics.
-- App logs và trace IDs quanh switchover.
-- SQL error codes, Hikari connection pool metrics.
-- DNS resolved endpoint, network path, driver/JDK versions.
-- Replica lag trước/sau, storage free và disk IOPS.
+- Region, instance ID, engine/edition, storage type, subscription mode.
+- Change task ID, start/end timestamps, and states.
+- RDS logs (scrubbed of secrets), CloudMonitor/DAS screenshots or metrics.
+- Application logs and trace IDs around switchover.
+- SQL error codes and Hikari connection pool metrics.
+- Resolved DNS endpoint, network paths, driver/JDK versions.
+- Replica lag before/after, free disk, and disk IOPS.
 - Business impact: 5xx rate, peak p95, failed transactions, RPO/RTO.
 
-Không gửi full JDBC password, raw production data hay private tokens vào ticket chưa được bảo vệ.
+Never attach raw JDBC passwords, unmasked production records, or private tokens to unprotected tickets.
 
-## 21. Các sai lầm thường gặp
+## 21. Common misconceptions
 
-**“CPU 90% thì chỉ cần nâng vCPU.”** Không luôn đúng: full table scan, N+1 queries hoặc lock contention có thể vẫn tồn tại.
+**“CPU at 90% means just add vCPUs.”** Not always: full table scans, N+1 queries, or lock contention may still bottleneck.
 
-**“Tăng instance type là đổi endpoint.”** Với workflow change specifications RDS MySQL/PostgreSQL, endpoint thường giữ nguyên nhưng resolved IP có thể đổi.
+**“Upgrading instance type changes the endpoint.”** In RDS MySQL/PostgreSQL spec-change workflows, endpoints usually stay fixed while underlying resolved IPs may change.
 
-**“RDS scale không làm mất kết nối vì là managed.”** Sai: switchover và restart vẫn có thể gây transient disconnection.
+**“Managed RDS scaling never drops connections.”** False: switchovers and restarts can cause transient disconnections.
 
-**“Storage tăng luôn không gián đoạn.”** Phụ thuộc storage type: standard SSD MySQL có thể transient; ESSD expansion có điều kiện khác.
+**“Adding storage is always zero-disruption.”** Depends on disk type: MySQL Standard SSD expansion can cause brief disconnects; ESSD has different behavior.
 
-**“Giảm storage xuống cỡ cũ là việc dễ dàng.”** Không; scale-in bị giới hạn theo disk type/edition và có thể gây downtime.
+**“Shrinking storage back down is simple.”** No; scale-in is restricted by disk type/edition and can incur downtime.
 
-**“READ replica là backup.”** Sai. Dữ liệu xóa/ghi sai có thể được replicate. Cần RDS backup/PITR độc lập.
+**“Read replicas are backups.”** False. Erroneous deletes/updates replicate immediately; maintain independent RDS backups/PITR.
 
-**“Thêm read replica tăng write throughput.”** Không. INSERT/UPDATE/DELETE vẫn ghi trên primary.
+**“Adding read replicas boosts write throughput.”** No. `INSERT`/`UPDATE`/`DELETE` still execute on the primary.
 
-**“Replica luôn trả dữ liệu mới nhất.”** Không, do asynchronous replication lag; cần writer/consistency routing cho read-after-write.
+**“Replicas always serve the latest data.”** No, due to asynchronous replication lag; route read-after-write carefully.
 
-**“Bật database proxy thì mọi SELECT luôn nhanh hơn.”** Không; có network/proxy overhead, read weights và consistency modes.
+**“Enabling Database Proxy automatically speeds up every SELECT.”** No; consider proxy hop overhead, read weights, and consistency modes.
 
-**“`@Transactional(readOnly=true)` tự route Spring query tới replica.”** Không khi chưa cấu hình routing/proxy.
+**“`@Transactional(readOnly=true)` automatically sends Spring queries to replicas.”** Not without explicit routing datasources or proxy rules.
 
-**“SET GLOBAL như MySQL tự quản lý là cách sửa RDS parameter.”** RDS MySQL chỉ cho phép parameters được console/API hỗ trợ.
+**“`SET GLOBAL` works just like self-managed MySQL on RDS.”** RDS MySQL restricts changes to Console/API-exposed parameters.
 
-**“Hạ quota max_connections chữa được lỗi Too many connections.”** Cần tính pools, concurrency, RAM, proxy và queries; tùy tình huống không phải tăng/hạ một số cố định.
+**“Lowering `max_connections` fixes `Too many connections`.”** Size pools, concurrency, RAM, proxies, and queries together rather than picking arbitrary caps.
 
-**“DNS hostname giống trước nên client không cần reconnect.”** Connection cũ có thể bị ngắt, VIP/IP có thể đổi.
+**“Same DNS hostname means clients don't need to reconnect.”** Existing TCP sockets drop, and VIP/IPs can change.
 
-**“Retry mọi transaction lỗi là an toàn.”** Sai, commit có thể đã thành công trước khi client mất response.
+**“Retrying any failed transaction is safe.”** False; commits can succeed on the server before the client loses the response.
 
-**“Auto performance scaling không làm phát sinh downtime/chi phí.”** Không, có điều kiện switchover và billable instance spec.
+**“Auto performance scaling has zero downtime or cost surprises.”** False; switchovers can happen and upgraded specs incur billing.
 
-**“DAS prediction là auto scale đã chạy.”** Không, prediction-based advisory feature chỉ gợi ý theo tài liệu 2026.
+**“DAS prediction means auto scaling is active.”** No; prediction-based advisory features only generate recommendations per 2026 docs.
 
-**“Sao lưu MySQL cùng ứng dụng Spring Boot JAR là đủ.”** Không. Database backup/PITR là workflow riêng.
+**“Backing up MySQL alongside the Spring Boot JAR suffices.”** No. Database backup/PITR is an independent workflow.
 
-**“Nâng primary tự nâng read-only nodes.”** Không; có những engine/edition yêu cầu thay read-only instances riêng, đúng trình tự.
+**“Upgrading the primary automatically upgrades read-only nodes.”** No; some engines/editions require resizing read-only nodes separately in strict order.
 
-**“PolarDB và RDS MySQL luôn dùng cùng bảng giới hạn.”** Không, architecture/billing/auto scaling/storage model khác nhau.
+**“PolarDB and RDS MySQL share identical limit tables.”** No; architecture, billing, elasticity, and storage models differ.
 
-## 22. Checklist production và câu hỏi ôn tập
+## 22. Production checklist and review questions
 
-### 22.1. Checklist trước khi đổi database
+### 22.1. Pre-change database checklist
 
-- [ ] Xác nhận đúng Alibaba Cloud account, region, RDS/PolarDB instance ID và environment.
-- [ ] Ghi engine, major/minor version, edition, disk/storage type, billing method.
-- [ ] Đã xác định bottleneck qua CPU, memory, IOPS, storage, connections, locks và slow SQL.
-- [ ] Có baseline SQL/API p95/p99, 5xx, RDS QPS, replication lag và billing.
-- [ ] Đã tối ưu index/query/pool có tác động rõ trước khi mua thêm compute.
-- [ ] Target spec nằm trong bảng hỗ trợ và có headroom cho peak/growth.
-- [ ] Có bản backup thành công, PITR window và restore drill gần đây.
-- [ ] Đã đánh giá impact Basic vs HA/Cluster, local disk vs standard SSD vs ESSD.
-- [ ] Đã sắp xếp read-only instances đúng storage/instance upgrade order theo engine.
-- [ ] Có maintenance window, approval và cảnh báo cho switchover.
-- [ ] Không submit change order khi đang có task xung đột.
-- [ ] Application dùng RDS hostname, không hard-code IP; JVM DNS TTL phù hợp.
-- [ ] HikariCP và driver tự loại bỏ sockets lỗi; pool không vượt DB connection budget.
-- [ ] Write APIs có idempotency key và không retry mù khi commit uncertain.
-- [ ] Read/write proxy hoặc routing được kiểm thử với read-after-write.
-- [ ] Database parameters chỉ sửa qua console/API hỗ trợ và có record before/after.
-- [ ] Auto scaling, auto storage expansion có max caps, alerts và budget.
-- [ ] RAM/database accounts, VPC/SG/whitelist và TLS vẫn theo least privilege.
-- [ ] Chi phí instance, replicas, proxy, backup, storage sau đổi được dự toán.
-- [ ] Có runbook dừng/rollback, chủ sở hữu và acceptance criteria.
-- [ ] Sau change, xác minh RDS Running, application healthy, business tests và SLO.
-- [ ] Có tài liệu kết quả và cập nhật threshold/forecast cho lần mở rộng sau.
+- [ ] Verified Alibaba Cloud account, region, RDS/PolarDB instance ID, and environment.
+- [ ] Documented engine, major/minor version, edition, storage type, and billing method.
+- [ ] Pinpointed bottleneck across CPU, memory, IOPS, storage, connections, locks, and slow SQL.
+- [ ] Captured baseline SQL/API p95/p99, 5xx, RDS QPS, replica lag, and current spend.
+- [ ] Completed obvious index/query/pool optimizations before buying extra compute.
+- [ ] Confirmed target spec is supported and provides headroom for peaks/growth.
+- [ ] Confirmed recent successful backup, PITR window, and restore drill.
+- [ ] Evaluated Basic vs HA/Cluster and local disk vs standard SSD vs ESSD disruption profiles.
+- [ ] Ordered read-only replica updates per engine storage/instance rules.
+- [ ] Scheduled maintenance window, approvals, and switchover alerts.
+- [ ] Verified no conflicting change/maintenance tasks are currently running.
+- [ ] App uses RDS hostname without hard-coded IPs; JVM DNS TTL tuned appropriately.
+- [ ] HikariCP and driver evict broken sockets; total pool budget stays under DB caps.
+- [ ] Write APIs enforce idempotency keys and avoid blind retries on uncertain commits.
+- [ ] Read/write proxy or routing tested against read-after-write scenarios.
+- [ ] Engine parameters edited solely via supported Console/API with before/after records.
+- [ ] Auto scaling and storage auto-expansion configured with upper bounds, alerts, and budgets.
+- [ ] RAM/DB accounts, VPC/SG/whitelists, and TLS enforce least privilege.
+- [ ] Post-change cost estimated across primary, replicas, proxy, backups, and storage.
+- [ ] Rollback runbook, owners, and acceptance criteria documented.
+- [ ] Post-change verification passes: RDS Running, app healthy, smoke tests, SLOs met.
+- [ ] Results documented and capacity forecasts/thresholds updated for next cycle.
 
-### 22.2. Câu hỏi tự đánh giá
+### 22.2. Self-assessment questions
 
-1. Khi API chậm, vì sao chưa nên nâng CPU ngay?
-2. Phân biệt vertical scaling, storage expansion và read scaling.
-3. Tại sao storage GiB lớn hơn không bảo đảm IOPS đủ cao?
-4. Basic Edition có điểm yếu gì khi change configurations?
-5. Instance ID/hostname và IP của RDS thay đổi thế nào khi switchover?
-6. Vì sao nên giảm Java DNS cache TTL khi RDS đổi VIP?
-7. Storage expansion trên standard SSD và ESSD có thể khác nhau thế nào?
-8. Khi nào storage scale-in bị từ chối?
-9. Tại sao thêm read-only instance không tăng write throughput?
-10. Read-only node khác HA standby như thế nào?
-11. Vì sao read-after-write có thể trả dữ liệu cũ trên replica?
-12. RDS Database Proxy giúp gì và yêu cầu edition nào với MySQL?
-13. Vì sao `@Transactional(readOnly=true)` không tự quyết định JDBC endpoint?
-14. DAS auto performance scaling và prediction advisory khác nhau thế nào?
-15. Tại sao auto storage expansion vẫn cần alerts và cost cap?
-16. Engine parameters khác instance specifications như thế nào?
-17. Vì sao RDS MySQL không cho sửa mọi parameter bằng `SET GLOBAL`?
-18. Thay parameter dynamic có thể vẫn cần reconnect vì sao?
-19. Vì sao tăng max_connections có thể làm DB tệ hơn?
-20. RDS switchover gây rủi ro nào cho một POST nộp bài?
-21. Retry với idempotency key giúp gì?
-22. Vì sao PITR không giống read replica và standby?
-23. Rollback spec có rollback giao dịch dữ liệu không?
-24. Chi phí thêm read-only node/proxy có thể làm thay đổi cost per query như thế nào?
-25. Vì sao không copy nguyên quy tắc scale MySQL sang PolarDB/PostgreSQL?
+1. When an API slows down, why shouldn't you upgrade CPU immediately?
+2. Distinguish vertical scaling, storage expansion, and read scaling.
+3. Why does higher storage GiB not guarantee high IOPS?
+4. What weakness does Basic Edition exhibit during configuration changes?
+5. How do an RDS instance ID/hostname and IP behave during switchover?
+6. Why lower the Java DNS cache TTL when RDS VIPs can rotate?
+7. How can storage expansion differ between standard SSD and ESSD?
+8. When is storage scale-in unavailable?
+9. Why does adding read-only instances fail to boost write throughput?
+10. How does a read-only node differ from an HA standby node?
+11. Why can read-after-write return stale data from a replica?
+12. What does RDS Database Proxy do, and which MySQL editions does it require?
+13. Why doesn't `@Transactional(readOnly=true)` select JDBC endpoints by itself?
+14. How do DAS auto performance scaling and prediction advisories differ?
+15. Why does automatic storage expansion still require alerts and cost ceilings?
+16. How do engine parameters differ from instance specifications?
+17. Why doesn't RDS MySQL let you change every parameter via `SET GLOBAL`?
+18. Why might changing a dynamic parameter still require reconnecting clients?
+19. Why can raising `max_connections` worsen database health?
+20. What risk does an RDS switchover pose to a grade-submission `POST` request?
+21. How do retries paired with an idempotency key mitigate this risk?
+22. Why is PITR distinct from read replicas and HA standbys?
+23. Does rolling back hardware specs roll back data transactions?
+24. How can adding read-only nodes and a proxy alter cost per query?
+25. Why must you not blindly apply MySQL scaling rules to PolarDB or PostgreSQL?
 
-**Gợi ý:** (1) Query/index/IOPS/lock/network có thể là bottleneck. (2) Tăng năng lực node, tăng GiB/disk, thêm nơi xử lý SELECT. (3) Storage performance level có giới hạn riêng. (4) Thiếu standby, outage dài hơn. (5) Hostname/ID thường không đổi, resolved IP có thể đổi. (6) JVM kịp thấy IP mới. (7) Standard SSD có thể transient; ESSD expand thường không theo tài liệu MySQL. (8) Disk type/edition và used space không phù hợp. (9) Primary vẫn là writer. (10) Replica phục vụ reads; standby phục vụ HA. (11) Async replication lag. (12) Read/write splitting/pooling, RDS MySQL HA/Cluster đủ version. (13) Cần routing datasource/proxy. (14) Auto thực thi, prediction gợi ý. (15) Dữ liệu runaway có thể gây phí. (16) CPU/RAM/storage khác engine tuning. (17) Managed RDS giới hạn những parameters expose. (18) Session cũ giữ giá trị cũ. (19) RAM/concurrency contention. (20) Commit uncertain, duplicate write. (21) Chống tác dụng lặp. (22) Recovery point độc lập. (23) Không. (24) Tăng phí và giảm latency có thể bù nhau; cần đo. (25) Các engine có giới hạn và kiến trúc khác.
+**Answer hints:** (1) Queries, indexes, IOPS, locks, or networking may be the real bottleneck. (2) Upgrading node compute, adding disk/tier, adding `SELECT` replicas. (3) Storage performance levels carry independent limits. (4) Lacks standby, causing longer outages. (5) Hostname/ID stay unchanged; resolved IP may change. (6) Ensures JVM picks up new IPs promptly. (7) Standard SSD may see brief disconnects; ESSD expansion avoids them per MySQL docs. (8) Unsupported disk type/edition or high used space. (9) Primary remains the sole writer. (10) Replicas serve reads; standby serves HA failover. (11) Asynchronous replication lag. (12) Read/write splitting/pooling; requires eligible RDS MySQL HA/Cluster. (13) Requires routing datasource or proxy. (14) Auto scaling executes changes; prediction suggests them. (15) Runaway data growth can inflate bills. (16) Hardware CPU/RAM/disk vs engine runtime tuning. (17) Managed RDS governs exposed parameters. (18) Existing pooled sessions retain old values. (19) Memory overhead and concurrency contention. (20) Ambiguous commit status and duplicate write hazard. (21) Prevents duplicate side effects. (22) Independent point-in-time recovery. (23) No. (24) Extra infrastructure costs vs latency gains must be measured. (25) Distinct architectures, limits, and rules across engines.
 
-## 23. Tài liệu Alibaba Cloud chính thức tham khảo
+## 23. Official Alibaba Cloud reference documentation
 
-Tài liệu và khả năng thay đổi theo region, engine version, instance edition, storage type và thời điểm. Các nguồn tham khảo dưới đây được đối chiếu theo tài liệu năm **2026**:
+Documentation and capabilities vary by region, engine version, edition, storage type, and date. References below were checked against **2026** documentation:
 
-- [RDS: How to scale an RDS instance](https://www.alibabacloud.com/help/en/rds/support/how-do-i-scale-an-apsaradb-rds-instance) — manual scaling, performance auto scaling, automatic storage expansion; cập nhật 25/08/2026.
-- [RDS MySQL: Change configuration](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/change-the-specifications-of-an-apsaradb-rds-for-mysql-instance) — change order, CPU/RAM/storage/edition, impact và endpoint; cập nhật 18/08/2026.
-- [RDS MySQL: Configuration items](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configuration-items-for-an-apsaradb-rds-for-mysql-instance) — loại thay đổi và restrictions; cập nhật 28/03/2026.
-- [RDS PostgreSQL: Change instance specifications](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/change-the-specifications-of-an-apsaradb-rds-for-postgresql-instance) — tác động, read-only ordering, edition/storage; cập nhật 10/10/2026.
-- [RDS MySQL: Modify instance parameters](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/modify-the-parameters-of-an-apsaradb-rds-for-mysql-instance) — parameter edit/apply/restart; cập nhật 07/08/2026.
-- [RDS MySQL: Configure automatic performance scaling](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/enable-the-automatic-scale-up-feature-for-an-apsaradb-rds-for-mysql-instance) — DAS observation/CPU trigger/scale-down; cập nhật 21/08/2026.
-- [RDS MySQL: Automatic storage expansion](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-automatic-storage-expansion-for-an-apsaradb-rds-for-mysql-instance) — eligibility, cloud disk, không restart; cập nhật 09/10/2026.
-- [RDS MySQL: Prediction-based scaling](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-prediction-based-auto-scaling-feature-for-an-apsaradb-rds-for-mysql-instance) — advisory không tự mở rộng; cập nhật 08/10/2026.
-- [RDS MySQL: Create read-only instance](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/create-a-read-only-apsaradb-rds-for-mysql-instance) — replica creation, lag và prerequisites.
-- [RDS MySQL: Use read/write splitting](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-read-writing-splitting) — read replica và database proxy; cập nhật 31/08/2026.
-- [RDS MySQL: Enable database proxy](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/enable-and-configure-the-dedicated-proxy-feature-for-an-apsaradb-rds-for-mysql-instance) — HA/Cluster prerequisite, proxy pooling/SSL; cập nhật 09/10/2026.
+- [RDS: How to scale an RDS instance](https://www.alibabacloud.com/help/en/rds/support/how-do-i-scale-an-apsaradb-rds-instance) — manual scaling, performance auto scaling, automatic storage expansion; updated August 25, 2026.
+- [RDS MySQL: Change configuration](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/change-the-specifications-of-an-apsaradb-rds-for-mysql-instance) — change orders, CPU/RAM/storage/edition, impacts, endpoints; updated August 18, 2026.
+- [RDS MySQL: Configuration items](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configuration-items-for-an-apsaradb-rds-for-mysql-instance) — change categories and restrictions; updated March 28, 2026.
+- [RDS PostgreSQL: Change instance specifications](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/change-the-specifications-of-an-apsaradb-rds-for-postgresql-instance) — impacts, read-only ordering, edition/storage; updated October 10, 2026.
+- [RDS MySQL: Modify instance parameters](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/modify-the-parameters-of-an-apsaradb-rds-for-mysql-instance) — parameter edits/apply/restart behavior; updated August 7, 2026.
+- [RDS MySQL: Configure automatic performance scaling](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/enable-the-automatic-scale-up-feature-for-an-apsaradb-rds-for-mysql-instance) — DAS observation/CPU triggers/scale-down; updated August 21, 2026.
+- [RDS MySQL: Automatic storage expansion](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-automatic-storage-expansion-for-an-apsaradb-rds-for-mysql-instance) — eligibility, cloud disk, no-restart rules; updated October 9, 2026.
+- [RDS MySQL: Prediction-based scaling](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-prediction-based-auto-scaling-feature-for-an-apsaradb-rds-for-mysql-instance) — advisory recommendations without automatic scaling; updated October 8, 2026.
+- [RDS MySQL: Create read-only instance](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/create-a-read-only-apsaradb-rds-for-mysql-instance) — replica creation, lag, and prerequisites.
+- [RDS MySQL: Use read/write splitting](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-read-writing-splitting) — read replicas and database proxy; updated August 31, 2026.
+- [RDS MySQL: Enable database proxy](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/enable-and-configure-the-dedicated-proxy-feature-for-an-apsaradb-rds-for-mysql-instance) — HA/Cluster prerequisites, proxy pooling/SSL; updated October 9, 2026.
 - [RDS MySQL: Configure consistency levels](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-consistency-levels) — GTID and session/global consistency.
-- [RDS MySQL: Database proxy FAQ](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/faq-about-database-proxies) — proxy DNS, FORCE_MASTER, replication lag.
-- [RDS MySQL: Billing rules for configuration changes](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/specification-changes) — pay-as-you-go và subscription upgrade/downgrade; cập nhật 24/07/2026.
-- [PolarDB MySQL: Elastic auto scaling](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/automatic-configuration-changes-auto-scaling) — điều kiện MySQL 5.6, cluster node scaling và Serverless; cập nhật 10/10/2026.
-- [PolarDB MySQL: Manually scale storage capacity](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/manually-scale-up-the-storage-capacity-of-a-cluster-1) — storage billing/model restrictions; cập nhật 17/04/2026.
-- [Spring Boot: Data access and JDBC configuration](https://docs.spring.io/spring-boot/reference/data/sql.html) — DataSource, Hikari và JDBC.
-- [HikariCP configuration README](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby) — connection timeout, maxLifetime và keepalive.
+- [RDS MySQL: Database proxy FAQ](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/faq-about-database-proxies) — proxy DNS, `FORCE_MASTER`, replication lag.
+- [RDS MySQL: Billing rules for configuration changes](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/specification-changes) — pay-as-you-go and subscription upgrades/downgrades; updated July 24, 2026.
+- [PolarDB MySQL: Elastic auto scaling](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/automatic-configuration-changes-auto-scaling) — MySQL 5.6 rules, cluster node scaling, Serverless; updated October 10, 2026.
+- [PolarDB MySQL: Manually scale storage capacity](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/manually-scale-up-the-storage-capacity-of-a-cluster-1) — storage billing/model restrictions; updated April 17, 2026.
+- [Spring Boot: Data access and JDBC configuration](https://docs.spring.io/spring-boot/reference/data/sql.html) — DataSource, Hikari, and JDBC.
+- [HikariCP configuration README](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby) — connection timeout, `maxLifetime`, and keepalive.
 
-**Kết luận:** **Mở rộng tài nguyên và thay đổi cấu hình database** trên Alibaba Cloud phải xuất phát từ **metrics và truy vấn thực**, không từ cảm giác thiếu CPU. Với RDS, tăng CPU/RAM, mở rộng disk, thêm read-only instances, bật DAS auto scaling và chỉnh engine parameters đều có điều kiện riêng, rủi ro switchover/replication lag và tác động billing khác nhau. Thiết kế an toàn phải chuẩn bị **backup/PITR, maintenance window, RAM/VPC, Java DNS refresh, connection pools, idempotency và phép đo SLO/cost sau change**. Làm đúng các bước này giúp ứng dụng Spring Boot trên ECS, ACK hoặc SAE mở rộng ổn định mà vẫn kiểm soát được dữ liệu, tính sẵn sàng và chi phí trên Alibaba Cloud.
+**Conclusion:** **Scaling resources and modifying database configurations** on Alibaba Cloud must be grounded in **real metrics and queries**, not guesswork about CPU shortages. On RDS, upgrading CPU/RAM, expanding disks, adding read-only instances, enabling DAS auto scaling, and adjusting engine parameters each come with distinct prerequisites, switchover/replication-lag risks, and billing rules. Safe engineering requires preparing **backups/PITR, maintenance windows, RAM/VPC controls, Java DNS refresh, connection pool tuning, idempotency, and post-change SLO/cost verification**. Following these practices enables Spring Boot applications on ECS, ACK, or SAE to scale reliably while keeping data integrity, availability, and cloud spend under control on Alibaba Cloud.

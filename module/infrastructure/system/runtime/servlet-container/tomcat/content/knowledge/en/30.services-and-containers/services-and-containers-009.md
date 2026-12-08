@@ -1,39 +1,39 @@
-# Liveness, readiness và thời gian khởi động
+# Liveness, Readiness, and Startup Time
 
-Một Apache Tomcat có thể **đang chạy**, cổng HTTP có thể đã mở, nhưng ứng dụng web Java bên trong vẫn **chưa sẵn sàng nhận request thực**. Ngược lại, khi database chậm trong vài chục giây, ứng dụng có thể tạm thời không phục vụ được một số tác vụ nhưng tiến trình Tomcat vẫn khỏe và **không cần bị khởi động lại**. Nếu coi hai tình huống đó là một, health check dễ biến sự cố nhỏ thành vòng lặp restart hoặc làm hệ thống mất hết backend khả dụng.
+An Apache Tomcat instance can be **running** with its HTTP port open while the Java web application inside is still **unready to handle real requests**. Conversely, when a database slows down for tens of seconds, the app may temporarily fail certain operations while the Tomcat process remains healthy and **should not be restarted**. Conflating those two scenarios turns minor glitches into restart storms or strips the service of every usable backend.
 
-Trong môi trường **dịch vụ và container** — Tomcat chạy dưới systemd, Docker, Kubernetes hoặc làm Embedded Tomcat trong Spring Boot — cần phân biệt ba câu hỏi độc lập:
+In **service and container** environments—Tomcat running under systemd, Docker, Kubernetes, or Embedded Tomcat in Spring Boot—three independent questions must be separated:
 
-1. **Liveness:** tiến trình/app còn có khả năng tiếp tục hoạt động, hay đã rơi vào tình trạng không tự phục hồi và cần restart?
-2. **Readiness:** instance **ngay lúc này** có nên được load balancer gửi traffic nghiệp vụ mới tới không?
-3. **Startup:** instance đã hoàn tất giai đoạn khởi tạo cần thiết để các cơ chế giám sát liên tục hoạt động bình thường chưa?
+1. **Liveness:** can the process/app continue operating, or is it stuck in an unrecoverable state requiring a restart?
+2. **Readiness:** should the load balancer route new business traffic to this instance **right now**?
+3. **Startup:** has the instance completed its initialization phase so continuous monitoring probes can operate normally?
 
-Bài học tập trung vào thiết kế health endpoints đúng ngữ nghĩa, chọn timeout và ngưỡng theo thời gian khởi động đo được, viết cấu hình Kubernetes probes, triển khai với Tomcat standalone hoặc Spring Boot, và khắc phục lỗi production như `CrashLoopBackOff`, readiness flap, probe 404/401, database outage hoặc restart hàng loạt.
+This lesson focuses on designing semantically accurate health endpoints, sizing timeouts and thresholds from measured startup times, writing Kubernetes probe configs for standalone Tomcat or Spring Boot, and troubleshooting production failures such as `CrashLoopBackOff`, readiness flapping, probe 404/401s, database outages, and cascading restarts.
 
-> **Nguyên tắc vận hành:** `Running` không đồng nghĩa `Ready`. Readiness thất bại **không** mặc định là lý do restart. Liveness thất bại là tín hiệu mạnh dẫn tới restart nên phải kiểm tra nhẹ, ổn định và tránh phụ thuộc vào dịch vụ chung dễ hỏng.
+> **Operational principle:** `Running` does not mean `Ready`. Readiness failure is **not** a default reason to restart. Liveness failure is a strong signal triggering restarts, so checks must be lightweight, stable, and decoupled from fragile shared services.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ba loại probe và hệ quả của từng loại trong Kubernetes.
-- Phân biệt liveness, readiness, startup, TCP socket đang mở, container Running, Pod Ready và business availability.
-- Đọc chuỗi khởi động **JVM → Catalina → Connector → Host/Context → Servlet → dữ liệu/cache → nhận traffic**.
-- Viết endpoint `/health/live`, `/health/ready`, `/health/startup` theo Jakarta Servlet mà không tạo `HttpSession`.
-- Tính và hiệu chỉnh `periodSeconds`, `timeoutSeconds`, `failureThreshold`, `successThreshold` và `initialDelaySeconds`.
-- Dùng `startupProbe` để tránh liveness giết tiến trình trong lúc Tomcat khởi động chậm.
-- Viết manifest Kubernetes cho ứng dụng triển khai dưới context path cụ thể.
-- Sử dụng các health groups `liveness`/`readiness` của Spring Boot Actuator đúng phiên bản/port/path.
-- Tránh gọi DB, cache, DNS hoặc hệ thống external từ **liveness** theo cách gây cascading failure.
-- Thiết kế readiness theo mức phục vụ nghiệp vụ, graceful drain và thời gian chờ rollout.
-- Hiểu sự khác biệt giữa Docker `HEALTHCHECK`, systemd restart policy và Kubernetes probes.
-- Điều tra CrashLoopBackOff, rollout treo, 503 từ Service, probe timeouts và overload.
-- Kiểm thử cold start, cache warm-up, failure injection, readiness withdrawal và graceful shutdown trên lab.
+- Explain the three probe types and their consequences in Kubernetes.
+- Distinguish liveness, readiness, startup, open TCP sockets, container Running, Pod Ready, and business availability.
+- Trace the startup chain **JVM → Catalina → Connector → Host/Context → Servlet → data/caches → serving traffic**.
+- Write `/health/live`, `/health/ready`, and `/health/startup` endpoints in Jakarta Servlet without creating an `HttpSession`.
+- Calculate and tune `periodSeconds`, `timeoutSeconds`, `failureThreshold`, `successThreshold`, and `initialDelaySeconds`.
+- Use `startupProbe` to prevent liveness from killing slow-starting Tomcat processes.
+- Author Kubernetes manifests for applications deployed under specific context paths.
+- Use Spring Boot Actuator `liveness`/`readiness` health groups with matching versions, ports, and paths.
+- Avoid calling DBs, caches, DNS, or external systems from **liveness** in ways that trigger cascading failures.
+- Design readiness aligned with business serving capability, graceful draining, and rollout windows.
+- Understand differences between Docker `HEALTHCHECK`, systemd restart policies, and Kubernetes probes.
+- Investigate `CrashLoopBackOff`, stalled rollouts, Service 503s, probe timeouts, and overload.
+- Test cold starts, cache warm-ups, failure injection, readiness withdrawal, and graceful shutdown in labs.
 
-## 1. Nhìn toàn bộ vòng đời một Tomcat container
+## 1. Full Lifecycle View of a Tomcat Container
 
 ~~~text
-Container runtime tạo container
+Container runtime creates container
    |
    v
 JVM main() / catalina.sh run
@@ -45,107 +45,107 @@ Catalina bootstrap: Server -> Service -> Engine -> Host
 Deploy /orders web application (Context, listeners, filters, servlets)
    |
    v
-Connector HTTP bind port; Context có thể chưa sẵn sàng
+HTTP Connector binds port; Context may still be initializing
    |
    v
-Khởi tạo DataSource, kiểm tra schema, cache warm-up, startup tasks
+Initialize DataSource, verify schema, warm caches, startup tasks
    |
    v
-Ứng dụng đủ điều kiện xử lý nghiệp vụ -> READY
+Application fit for business traffic -> READY
    |
    v
-Traffic qua Service / Load balancer
+Traffic via Service / Load balancer
    |
    v
 SIGTERM / Pod termination / drain -> NOT READY -> stop/destroy
 ~~~
 
-Thứ tự cụ thể của **Connector start** so với deploy Context, listener và các tác vụ riêng có thể khác theo Tomcat version/embedded bootstrap và cách ứng dụng tổ chức async startup. Sơ đồ thể hiện **những mốc cần quan sát**, không phải cam kết Connector luôn bind trước hay sau một lớp cụ thể. Đừng chọn “port mở” làm tín hiệu duy nhất cho việc dữ liệu, bảo mật và routes đã sẵn sàng.
+Exact ordering of **Connector start** relative to Context deployment, listeners, and app tasks varies by Tomcat version/embedded bootstrap and async initialization logic. This flow shows **milestones to observe**, not a guarantee that Connectors always bind before or after a given layer. Never use "port open" alone as proof that data, security, and routes are ready.
 
-### 1.1. Những trạng thái khác nhau
+### 1.1. Distinct Signals
 
-| Tín hiệu | Chứng minh được | Không chứng minh được |
+| Signal | What it proves | What it does not prove |
 |---|---|---|
-| PID/JVM còn tồn tại | Process chưa chết | Servlet đã khởi tạo, không deadlock |
-| Container `state.running=true` | Container đang chạy | Pod đã Ready, application đáp ứng SLO |
-| Socket `:8080 LISTEN` | Connector/OS đang nghe cổng | Context `/orders` đã hoạt động, DB khả dụng |
-| TCP probe thành công | Có listener nhận TCP connection | HTTP route đúng, auth không chặn, response nghiệp vụ tốt |
-| `GET /orders/health/live` trả 204 | Liveness endpoint đã trả kết quả tốt | Checkout, database, payment hoạt động |
-| `GET /orders/health/ready` trả 204 | Quy tắc readiness của **ứng dụng** đang thỏa | Toàn bộ đường ngoài Internet, LB/DNS đều khỏe |
-| Pod condition `Ready=True` | Kubelet báo Pod phù hợp để nhận traffic theo probes/gates | Mọi client đều gọi thành công, không bị policy ở ingress |
+| PID/JVM exists | Process has not exited | Servlets initialized, no deadlocks |
+| Container `state.running=true` | Container is running | Pod is Ready, app meets SLOs |
+| Socket `:8080 LISTEN` | Connector/OS is listening on port | Context `/orders` works, DB reachable |
+| TCP probe succeeds | Listener accepts TCP connections | Correct HTTP route, auth unblocked, valid business responses |
+| `GET /orders/health/live` returns 204 | Liveness endpoint succeeded | Checkout, database, payments work |
+| `GET /orders/health/ready` returns 204 | **Application** readiness rules pass | Entire Internet path, LB/DNS are healthy |
+| Pod condition `Ready=True` | Kubelet marks Pod eligible per probes/gates | All client calls succeed without ingress policy blocks |
 
-Health endpoint tốt là **một hợp đồng có phạm vi rõ ràng**. Không nên hứa “mọi chức năng đều khỏe” chỉ bằng một HTTP 200.
+A good health endpoint is **a strictly scoped contract**. Never promise "every feature is healthy" with a single HTTP 200.
 
-## 2. Ba loại probe: hành vi trong Kubernetes
+## 2. Three Probe Types: Kubernetes Behavior
 
-Kubelet định kỳ chạy probe bằng HTTP, TCP, exec hoặc gRPC tùy định nghĩa. Ba loại probe có mục đích và hành động khác nhau.
+Kubelet periodically runs probes via HTTP, TCP, exec, or gRPC as configured. Each probe type serves a different purpose and triggers different actions.
 
-| Probe | Câu hỏi | Khi thất bại đủ ngưỡng | Chạy khi nào? |
+| Probe | Question | When failing past threshold | When does it run? |
 |---|---|---|---|
-| **`startupProbe`** | Khởi động đã thành công chưa? | Kubelet dừng/restart container theo chính sách Pod | Chỉ trong giai đoạn startup tới khi thành công |
-| **`livenessProbe`** | Container còn sống/hồi phục được không? | Kubelet restart container theo policy | Định kỳ, **sau startupProbe thành công** nếu có |
-| **`readinessProbe`** | Có nhận traffic mới ngay lúc này không? | Pod bị đánh dấu chưa Ready, thường rút khỏi Service traffic | Định kỳ, **sau startupProbe thành công** nếu có; tiếp tục suốt vòng đời |
+| **`startupProbe`** | Has startup succeeded yet? | Kubelet stops/restarts container per Pod policy | Only during startup until first success |
+| **`livenessProbe`** | Is the container still alive/recoverable? | Kubelet restarts container per policy | Periodically **after `startupProbe` succeeds** (if defined) |
+| **`readinessProbe`** | Should it receive new traffic right now? | Pod marked unready, normally removed from Service traffic | Periodically **after `startupProbe` succeeds** (if defined); runs throughout lifecycle |
 
-**Điểm cần nhớ:** `startupProbe` **chặn việc thực hiện cả liveness và readiness** cho tới khi startup thành công. Không có `startupProbe`, readiness và liveness hoạt động độc lập: readiness chưa thành công **không** ngăn liveness kiểm tra hay restart container.
+**Key rule:** `startupProbe` **gates both liveness and readiness** until startup succeeds. Without `startupProbe`, readiness and liveness run independently: readiness failing **does not** stop liveness from checking or restarting the container.
 
 ~~~text
-Pod vừa chạy
+Pod starts
   |
   +--> startupProbe configured?
           |
-          +-- YES --> probe startup tới khi thành công
-          |             | thành công
+          +-- YES --> run startupProbe until it passes
+          |             | succeeds
           |             v
-          |        liveness + readiness định kỳ
+          |        periodic liveness + readiness
           |
-          +-- NO --> liveness + readiness theo lịch riêng
+          +-- NO --> independent liveness + readiness schedules
 
-readiness FAIL --> ngừng/giảm routing qua Service, KHÔNG restart chỉ vì readiness
-liveness FAIL  --> restart container sau ngưỡng
-startup FAIL   --> restart nếu không hoàn tất trong startup budget
+readiness FAIL --> stop/reduce Service routing, NEVER restart solely on readiness
+liveness FAIL  --> restart container after threshold
+startup FAIL   --> restart if incomplete within startup budget
 ~~~
 
-### 2.1. Trường hợp không cần livenessProbe phức tạp
+### 2.1. When Complex livenessProbes Are Unnecessary
 
-Nếu ứng dụng khi gặp lỗi fatal sẽ **thoát process khác 0** một cách đáng tin, kubelet đã có cơ chế restart theo `restartPolicy` phù hợp (trong Deployment thông thường là `Always`). Một liveness check nhiều dependency có thể thêm rủi ro hơn lợi ích. Chỉ thêm liveness có ý nghĩa khi nó phát hiện được tình huống bị treo không thể tự hồi phục và việc restart thật sự giúp khôi phục.
+If the app reliably **exits with a non-zero status** on fatal errors, kubelet already restarts it per `restartPolicy` (`Always` in standard Deployments). Adding dependency-heavy liveness checks creates more risk than value. Add meaningful liveness checks only when they detect unrecoverable hangs where restarting actually restores service.
 
-### 2.2. Readiness không phải phép sửa backend
+### 2.2. Readiness Does Not Heal Backends
 
-Khi readiness fail, Kubernetes đặt Pod `Ready=False` và Service EndpointSlice sẽ cập nhật trạng thái endpoint để không chọn Pod cho traffic thường. **Kubelet không sửa query, không restart DB và không tự hồi phục business logic.** Nếu tất cả Pods cùng thấy DB down và cùng NotReady, Service có thể không còn backend nào để route — dù mỗi JVM hoàn toàn sống khỏe.
+When readiness fails, Kubernetes sets Pod `Ready=False` and Service EndpointSlice updates endpoint readiness to exclude the Pod from normal traffic. **Kubelet does not fix queries, restart the DB, or heal business logic.** If every Pod sees the DB down and flips NotReady simultaneously, the Service loses all endpoints—even though every JVM is perfectly healthy.
 
-### 2.3. Không có probes vẫn có hành vi mặc định
+### 2.3. Default Behavior Without Probes
 
-Kubernetes không bắt buộc phải khai báo đủ ba probes. Nếu **không có readinessProbe**, tình trạng container started thường được coi ready theo điều kiện Pod trừ các readiness gates/điều kiện khác; điều đó **không đảm bảo** ứng dụng đã warm-up xong. Nếu không có livenessProbe, kubelet không chạy liveness health check riêng nhưng vẫn nhận biết process exit/container failure.
+Kubernetes does not mandate all three probes. Without a `readinessProbe`, container started status normally makes the Pod eligible unless readiness gates intervene—which **does not guarantee** warm-up finished. Without a `livenessProbe`, kubelet performs no custom HTTP liveness checks yet still detects process exits and container failures.
 
-## 3. Startup time: đo gì để đặt ngưỡng?
+## 3. Startup Time: What to Measure to Set Thresholds?
 
-**Startup duration** phải được xác định từ mốc nào tới mốc nào. Những định nghĩa dễ bị trộn:
+**Startup duration** needs clear start and end markers. Easily conflated milestones:
 
-1. **Image pull/container create:** phụ thuộc registry, disk/network; diễn ra trước app JVM.
-2. **JVM process start:** bắt đầu từ khi PID Java chạy.
-3. **Tomcat initialized:** server/container components đã khởi tạo ở mức Catalina.
-4. **HTTP listener ready:** port đã bind, nhưng có thể còn Context/initializer đang chạy.
-5. **Ứng dụng live:** có thể phục hồi/đáp ứng health liveness.
-6. **Ứng dụng ready:** đã đủ điều kiện nhận business traffic.
-7. **First useful request latency:** có thể lớn hơn vì JIT, lazy beans, cache, DB pool warm-up.
+1. **Image pull/container creation:** depends on registry, disk/network; precedes app JVM.
+2. **JVM process start:** begins when the Java PID executes.
+3. **Tomcat initialized:** Catalina server/container components initialized.
+4. **HTTP listener ready:** port bound, though Contexts/initializers may still run.
+5. **Application live:** able to pass liveness checks.
+6. **Application ready:** fit to handle business traffic.
+7. **First useful request latency:** may be slower due to JIT, lazy beans, caches, and DB pool warm-up.
 
-StartupProbe thường cần một phép kiểm tra **khởi động đã tiến triển đủ** để các probes còn lại có thể đánh giá ổn định. Readiness có thể tiếp tục false sau đó, nếu service chưa sẵn sàng nhận traffic. Trong ứng dụng đơn giản, cùng một endpoint có thể được dùng cho startup và liveness, nhưng **không** mặc định startup = readiness = liveness.
+`startupProbe` typically checks whether **initialization progressed far enough** for ongoing probes to evaluate cleanly. Readiness may remain false afterward if warm-up is still underway. Simple apps may reuse the same endpoint for startup and liveness, yet **never** assume startup = readiness = liveness universally.
 
-### 3.1. Vì sao cold start chậm hơn warm start?
+### 3.1. Why Cold Starts Are Slower Than Warm Starts
 
-- JVM classloading, verification, JIT compilation và CDS/lazy loading.
-- Tomcat quét `WEB-INF/lib`, `web.xml`/annotations/ServletContainerInitializer tùy cấu hình.
-- Spring application context và dependency injection/auto-configuration.
-- Kết nối JDBC pool, DNS, TLS handshake tới service khác.
-- Khởi tạo schema check, validation, migrations hoặc đọc cấu hình.
-- Tải cache/index/reference data từ DB/object storage.
-- CPU quota/throttling khi nhiều Pods cùng lên.
-- Secrets/config mount/network/sidecars chưa sẵn sàng.
-- Rolling deploy tạo spike DB connections và downstream requests.
+- JVM classloading, bytecode verification, JIT compilation, and CDS/lazy loading.
+- Tomcat scanning `WEB-INF/lib`, `web.xml`/annotations/`ServletContainerInitializer`s per config.
+- Spring application context, dependency injection, and auto-configuration.
+- JDBC pool initialization, DNS lookups, and TLS handshakes to peers.
+- Schema checks, validation, migrations, or config loading.
+- Fetching initial caches/indexes/reference data from DB/object storage.
+- CPU quota/throttling when multiple Pods start simultaneously.
+- Secret/config mounts, networking, or sidecars not yet ready.
+- Rolling deployments triggering DB connection and downstream request spikes.
 
-Không chọn startup budget chỉ theo lần chạy **trên laptop sau khi cache đã nóng**. Dùng các lần khởi động mới trên môi trường gần production, bao gồm áp lực CPU/memory thực và dependency latency thực tế.
+Never set startup budgets solely from **warm-cache laptop runs**. Measure fresh cold starts in production-like environments with realistic CPU/memory caps and dependency latencies.
 
-### 3.2. Các mốc đo cần log/tracing
+### 3.2. Milestones to Log/Trace
 
 ~~~text
 T0  JVM main entered
@@ -157,95 +157,95 @@ T5  readiness success
 T6  First business request within latency SLO
 ~~~
 
-Đo `T5 - T0` theo p50/p95/p99 cho mỗi nhóm pod/version/instance type. Đồng thời đo `T3 - T0` vì probe HTTP không thể trả response khi Connector chưa mở, và `T6 - T5` để phát hiện “readiness xanh nhưng request đầu rất chậm”.
+Measure `T5 - T0` across p50/p95/p99 per Pod group/version/instance type. Also measure `T3 - T0`, since HTTP probes cannot answer before the Connector opens, and `T6 - T5` to catch "readiness green yet first user request stalls".
 
-## 4. Probe mechanism: HTTP, TCP, exec, gRPC
+## 4. Probe Mechanisms: HTTP, TCP, exec, gRPC
 
-| Cơ chế | Kiểm tra | Phù hợp | Rủi ro / lưu ý |
+| Mechanism | Checks | Best for | Risks / notes |
 |---|---|---|---|
-| HTTP GET | Status từ endpoint qua cổng | Health endpoint Tomcat/Boot có semantic rõ | Path/context/auth/Host/scheme sai; HTTP server overload |
-| TCP socket | Kết nối được tới port | Dịch vụ TCP không có health API, smoke thô | Port mở không bảo đảm Servlet hoạt động |
-| `exec` | Lệnh chạy **bên trong container** trả exit code 0 | Kiểm tra nội bộ hoặc khi không thể dùng network probe | Tốn CPU/process spawn, phải có shell/công cụ, permissions |
-| gRPC | gRPC Health Checking Protocol qua service/port | Dịch vụ gRPC thực | Không tự áp dụng cho HTTP Servlet API |
+| HTTP GET | Status from endpoint on port | Tomcat/Boot health endpoints with clear semantics | Wrong path/context/auth/Host/scheme; HTTP server overload |
+| TCP socket | Port accepts TCP connections | Non-HTTP TCP services, crude smoke checks | Open port doesn't prove Servlets work |
+| `exec` | Command run **inside container** returns exit 0 | Internal checks or when network probes aren't feasible | Spawns processes/CPU overhead; requires shell/tools and permissions |
+| gRPC | gRPC Health Checking Protocol on service/port | Native gRPC services | Not directly applicable to HTTP Servlet APIs |
 
-Với Kubernetes HTTP probe, HTTP status **từ 200 đến dưới 400** được coi là thành công (theo tài liệu hiện hành); **4xx/5xx** là thất bại. Điều này có nghĩa một endpoint trả **302 redirect sang login** có thể vô tình được xem thành công: health check nên trả **204 No Content** hoặc 200 ngắn gọn trực tiếp, không redirect và không yêu cầu login browser flow.
+For Kubernetes HTTP probes, status codes **200 up to 399** count as success per current docs; **4xx/5xx** fail. Thus a **302 redirect to a login page** can falsely register as healthy: health endpoints should return **204 No Content** or a brief 200 directly without redirects or browser login flows.
 
-### 4.1. Dùng đúng network namespace
+### 4.1. Using the Right Network Namespace
 
-Kubelet gửi HTTP GET tới **Pod IP** trên port được chỉ định (trừ khi cấu hình host đặc biệt). Nếu Tomcat chỉ bind `127.0.0.1` trong Pod, probe từ node tới Pod IP có thể thất bại dù `curl localhost` bên trong container thành công. Trong Kubernetes thường bind cổng backend trên interface thích hợp (ví dụ `0.0.0.0`) rồi giới hạn tiếp cận bằng Service, NetworkPolicy, firewall, auth; không dùng `0.0.0.0` làm địa chỉ client gọi.
+Kubelet sends HTTP GET to the **Pod IP** on the specified port (unless using specialized host setups). If Tomcat binds only `127.0.0.1` inside the Pod, node-to-Pod-IP probes fail even when `curl localhost` works inside the container. In Kubernetes, bind backend ports on the appropriate interface (e.g. `0.0.0.0`) and restrict access via Services, NetworkPolicies, firewalls, and auth; never use `0.0.0.0` as a client destination address.
 
-### 4.2. Health check phải nhẹ
+### 4.2. Health Checks Must Be Lightweight
 
-Một request kiểm tra không nên:
+A probe request must never:
 
-- Tạo session mới `JSESSIONID`, chạy Filter login/CSRF nặng hoặc tạo nhiều cookie.
-- Scan DB hàng trăm rows, migrate schema hay lấy full thread dump.
-- Gọi hàng loạt service bên ngoài với retries dài.
-- Truyền stack traces, secrets hoặc heap metrics lớn trong response.
-- Tạo nhiều log INFO/DEBUG trên mỗi lần kubelet gọi.
+- Create new `JSESSIONID` sessions, run heavy login/CSRF filters, or emit large cookies.
+- Scan hundreds of DB rows, run schema migrations, or collect full thread dumps.
+- Fan out to external services with long retries.
+- Return stack traces, secrets, or huge heap metrics in response bodies.
+- Emit verbose INFO/DEBUG logs on every kubelet poll.
 
-Kubelet quan tâm status, không cần body lớn. Một `204 No Content` là lựa chọn phù hợp với Servlet health endpoints không trả dữ liệu.
+Kubelet cares about the status code, not large payloads. `204 No Content` fits Servlet health endpoints returning no body cleanly.
 
-## 5. Liveness: kiểm tra cái gì, và không kiểm tra cái gì?
+## 5. Liveness: What to Check and What Never to Check
 
-Liveness nên phản ánh **một thất bại bên trong instance mà restart có khả năng sửa**: event loop/critical executor bị deadlock không hồi phục, state machine nội bộ fatal, background service lõi kẹt vĩnh viễn, hoặc cơ chế tự giám sát xác định process đã mất khả năng tiến triển.
+Liveness should reflect **an internal instance failure that restarting can fix**: permanently deadlocked event loops/critical executors, fatal internal state corruption, stuck core background services, or self-watchdogs confirming zero forward progress.
 
-**Không nên** để liveness fail chỉ vì:
+**Never** fail liveness merely because:
 
-- DB đang bảo trì hoặc có network partition chung.
-- Redis/cache chung chậm tạm thời.
-- API thanh toán/downstream trả 503.
-- Instance CPU cao ngắn hạn nhưng vẫn phục hồi.
-- Cấu hình feature flag từ control plane tạm mất kết nối.
-- Một nghiệp vụ tùy chọn không khả dụng.
+- A shared DB is in maintenance or hit a network partition.
+- Shared Redis/cache is briefly slow.
+- Downstream payment API returns 503.
+- Instance CPU spikes briefly while still recovering.
+- Feature flag control plane is temporarily unreachable.
+- An optional business feature is degraded.
 
-Vì sao? Nếu 10 Tomcat pods cùng gọi DB trong liveness rồi DB down, **cả 10 pods có thể cùng restart**. Khi khởi động lại, mỗi pod còn tạo lại JDBC connections, cache warm-up, classloading/GC, khiến DB đang yếu nhận thêm tải — một **restart storm**.
+Why? If 10 Tomcat Pods check the DB in liveness and the DB blips, **all 10 Pods restart at once**. On reboot, each Pod reopens JDBC pools, warms caches, and triggers classloading/GC—hammering the recovering DB in a **restart storm**.
 
-### 5.1. Liveness check quá nhẹ có tác dụng không?
+### 5.1. Is a Very Lightweight Liveness Check Useful?
 
-Một health Servlet chỉ trả 204 xác nhận Tomcat HTTP request path đang có thể xử lý probe. Nó không thể phát hiện mọi deadlock ở business executor hoặc DB. Nếu các requests xử lý qua một shared Executor đã bão hòa, chính probe cũng có thể xếp hàng và timeout rồi gây restart. Vì thế cần:
+A health Servlet returning 204 confirms Tomcat's HTTP request path can still execute probes. It cannot catch every deadlock in business executors or DB layers. If requests share one saturated Executor, probes also queue and time out, causing restarts. Therefore:
 
-- Chọn ngưỡng `timeoutSeconds`/`failureThreshold` chịu được latency spike ngắn.
-- Giám sát thread pool saturation và queue wait riêng.
-- Tách liveness khỏi external dependency.
-- Với app rất nhạy cảm, xem xét independent watchdog nhẹ hoặc dedicated management path, nhưng nhớ management-only port có thể xanh trong khi main Connector chết.
+- Tune `timeoutSeconds`/`failureThreshold` to survive brief latency spikes.
+- Monitor thread pool saturation and queue waits separately.
+- Keep liveness decoupled from external dependencies.
+- For ultra-sensitive apps, evaluate lightweight independent watchdogs or dedicated management paths, remembering management-only ports can stay green when the main Connector stalls.
 
-Không có liveness probe nào vừa “rẻ, không false positive” vừa phát hiện mọi kiểu failure. Định nghĩa nó theo failure modes **đã thử trên hệ thống thực**.
+No liveness probe is both "zero false positives" and "catches every hang". Tailor it to **observed failure modes on your real system**.
 
-## 6. Readiness: tiêu chí sẵn sàng nhận traffic
+## 6. Readiness: Criteria for Receiving Traffic
 
-Readiness thường cần kết hợp **trạng thái ứng dụng** và **năng lực tạm thời của instance**:
+Readiness normally combines **application lifecycle state** with **current instance capacity**:
 
-- Context đã start, routes và security filters cần thiết đã sẵn sàng.
-- Các tác vụ khởi tạo bắt buộc đã hoàn thành.
-- Cấu hình/secret cần thiết đã load thành công.
-- Instance chưa vào trạng thái draining để shutdown.
-- Nếu một dependency **thiết yếu cho mọi request** hoàn toàn mất khả năng dùng, có thể cân nhắc chuyển NotReady.
-- Nếu backlog/connection pool cạn kéo dài và node không thể phục vụ thêm request, có thể tạm rút khỏi traffic.
+- Context started; essential routes and security filters ready.
+- Mandatory startup initialization completed.
+- Required configs/secrets loaded cleanly.
+- Instance is not draining for shutdown.
+- If a dependency **essential to every request** becomes completely unusable, consider flipping NotReady.
+- If severe backlog/pool exhaustion prevents serving further requests, consider shedding traffic temporarily.
 
-Nhưng lựa chọn external dependency phải cẩn thận: nếu database chung lỗi, đánh dấu **mọi Pod NotReady** có thể biến lỗi DB thành “không có endpoint nào”, làm mất cả những chức năng vẫn có thể trả thông tin cache/fallback. Readiness không phải bản sao của dashboard “mọi dependency đều UP”.
+Be careful with external dependencies: if a shared DB breaks, marking **every Pod NotReady** leaves zero Service endpoints, breaking even cached or fallback routes. Readiness is not a clone of an "all dependencies UP" dashboard.
 
-### 6.1. Khác biệt giữa fail-closed và graceful degradation
+### 6.1. Fail-Closed vs. Graceful Degradation
 
-| Tình huống | Readiness có thể nên | Vì sao? |
+| Scenario | Recommended readiness | Why? |
 |---|---|---|
-| App chưa load config bắt buộc | Fail | Chưa thể xử lý request đúng |
-| Đang drain để rollout | Fail | Không nhận request mới |
-| Một instance có corruption/critical pool chết | Fail | Chỉ instance này không còn phục vụ tốt |
-| DB chung mất toàn bộ, app mọi route đều cần DB | Quyết định theo ingress/fallback/error contract | Rút hết Pod có thể tạo 503 từ Service, không sửa DB |
-| Service email tùy chọn down | Pass nếu core vẫn hoạt động | Giữ chức năng chính khả dụng |
-| Cache warming đang chạy nhưng có fallback DB | Có thể pass sau ngưỡng kiểm chứng | Không cần chờ cache 100% nếu SLO vẫn đạt |
-| Một batch task nền fail, HTTP route vẫn tốt | Thường pass | Không trộn availability của batch và HTTP |
+| Required config failed to load | Fail | Cannot process requests safely |
+| Draining for rollout | Fail | Stop accepting new requests |
+| Single instance corrupted/critical pool dead | Fail | Only this instance is broken |
+| Shared DB completely down and all routes need DB | Decide per ingress/fallback/error contract | Dropping all Pods yields ingress 503s without fixing DB |
+| Optional email service down | Pass if core works | Keep primary features available |
+| Cache warming running with DB fallback | May pass after verification threshold | No need to wait for 100% cache if SLOs hold |
+| Background batch task failed while HTTP routes work | Usually pass | Do not mix batch and HTTP availability |
 
-### 6.2. Readiness flap
+### 6.2. Readiness Flapping
 
-Nếu readiness trả 200, rồi 503, rồi 200 liên tục sát ngưỡng, Pod có thể vào/ra Service liên tục. Việc này ảnh hưởng load balancing, session affinity và connection reuse. Cần điều tra căn nguyên, đo p95 probe latency, cân nhắc hysteresis/successThreshold và tránh readiness dựa trên metric biến động từng mili giây.
+If readiness alternates 200 → 503 → 200 rapidly near a threshold, the Pod cycles in and out of Service endpoints, disrupting load balancing, session affinity, and connection reuse. Investigate root causes, measure p95 probe latency, add hysteresis/`successThreshold`, and never base readiness on millisecond-level metrics.
 
-## 7. Tomcat standalone: không mặc định có health API cho nghiệp vụ
+## 7. Standalone Tomcat: No Built-In Business Health API
 
-Tomcat có `Lifecycle`, JMX, `Manager`/`Host Manager` khi được triển khai riêng, nhưng **không nên dùng giao diện quản trị làm public liveness/readiness API**. Một servlet container có thể chạy bình thường trong khi WAR `/orders` chưa deploy hoặc Servlet init thất bại.
+Tomcat provides `Lifecycle`, JMX, and `Manager`/`Host Manager` (when deployed), yet **never expose administrative interfaces as public liveness/readiness APIs**. A servlet container can run fine while the `/orders` WAR failed to deploy or Servlet init crashed.
 
-Thiết kế tốt là tạo **endpoint health nhỏ** trong chính application Context hoặc một component được quản lý có thể kiểm tra đúng application lifecycle:
+The right design adds **tiny health endpoints** inside the app Context itself or a managed component reflecting true app lifecycle:
 
 ~~~text
 Tomcat connector :8080
@@ -257,7 +257,7 @@ Tomcat connector :8080
          +-- /api/orders
 ~~~
 
-URL ngoài container tương ứng (ví dụ):
+Corresponding in-cluster URLs (example):
 
 ~~~text
 http://<pod-ip>:8080/orders/health/startup
@@ -265,15 +265,15 @@ http://<pod-ip>:8080/orders/health/live
 http://<pod-ip>:8080/orders/health/ready
 ~~~
 
-Nếu WAR deploy dưới root Context `/` (context path rỗng) thì các đường trên sẽ khác. Nếu sử dụng Tomcat 9 với `javax.servlet.*`, ví dụ Java Jakarta trong phần sau cần chuyển API/target version; Tomcat 10.1/11 dùng `jakarta.servlet.*`.
+If deployed at root Context `/` (empty context path), paths omit `/orders`. On Tomcat 9 with `javax.servlet.*`, adjust imports/API levels; Tomcat 10.1/11 uses `jakarta.servlet.*`.
 
-### 7.1. Không dùng port 8005/Manager thay cho health
+### 7.1. Do Not Use Port 8005/Manager for Health
 
-Tomcat standalone có thể có shutdown listener theo cấu hình, nhưng nó **không phải HTTP health endpoint** và không nên expose. `/manager/status` có thể yêu cầu authentication/role, có dữ liệu nội bộ; không bật Manager public chỉ để kubelet gọi. Thay vào đó, triển khai WAR/controller health có policy truy cập private phù hợp và quan sát Tomcat JMX qua kênh quản trị riêng.
+Standalone Tomcat may expose a configured shutdown listener, which **is not an HTTP health endpoint** and must not be exposed. `/manager/status` requires auth/roles and leaks internals; never make Manager public just for kubelet. Implement a properly scoped WAR/controller health endpoint and keep Tomcat JMX on private management channels.
 
-## 8. Ví dụ Servlet health tối giản, không tạo session
+## 8. Minimal Sessionless Servlet Health Example
 
-Với **Tomcat 10.1/11** và Jakarta Servlet API, tạo file `HealthServlet.java` bên trong application WAR:
+For **Tomcat 10.1/11** with Jakarta Servlet API, create `HealthServlet.java` inside the WAR:
 
 ~~~java
 package com.example.orders.health;
@@ -288,8 +288,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @WebServlet(urlPatterns = "/health/*", loadOnStartup = 1)
 public final class HealthServlet extends HttpServlet {
 
-    // Trạng thái chỉ mang tính minh họa trong MỘT JVM.
-    // Production nên sử dụng bean/lifecycle service quản lý rõ ràng.
+    // State is illustrative for a SINGLE JVM only.
+    // Production should use an explicitly managed lifecycle bean/service.
     public static final class State {
         private static final AtomicBoolean STARTED = new AtomicBoolean(false);
         private static final AtomicBoolean READY = new AtomicBoolean(false);
@@ -342,50 +342,50 @@ public final class HealthServlet extends HttpServlet {
 }
 ~~~
 
-Đoạn trên là **ví dụ API/lifecycle minh họa**, không phải production health subsystem hoàn chỉnh. Các phương thức `startupCompleted()` và `acceptTraffic()` phải được gọi từ **phần bootstrap thực sự** sau khi các việc bắt buộc hoàn tất; `beginDrain()` khi chuẩn bị ngừng nhận traffic; `fatalFailure()` chỉ cho lỗi bên trong instance được định nghĩa rõ.
+This illustrates **API/lifecycle mechanics**, not a full production health subsystem. `startupCompleted()` and `acceptTraffic()` must be invoked from **real bootstrap logic** once mandatory tasks complete; `beginDrain()` when preparing to refuse traffic; and `fatalFailure()` strictly on well-defined unrecoverable internal errors.
 
-**Cảnh báo:** `@WebServlet` chỉ được quét khi WAR/Context triển khai với annotation processing phù hợp. Nếu tạo Embedded Tomcat bằng `Tomcat.addContext()` ở chế độ programmatic không scanning, cần đăng ký Servlet bằng `Tomcat.addServlet()` và mapping qua `Context` tường minh. Không giả định annotation tự hoạt động trong mọi mode.
+**Warning:** `@WebServlet` is scanned only when the WAR/Context enables annotation scanning. With programmatic Embedded Tomcat via `Tomcat.addContext()` without scanning, register and map the Servlet explicitly via `Tomcat.addServlet()` and `Context`. Never assume annotations work across every mode.
 
-### 8.1. Vì sao không tạo HttpSession?
+### 8.1. Why Avoid Creating an HttpSession?
 
-Endpoint `/health/*` không gọi `request.getSession()`, không lấy user cookie và không tạo session mới. Tuy nhiên, **Filter/framework bên ngoài Servlet** có thể làm điều đó. Kiểm tra thực tế bằng `curl -i` xem có `Set-Cookie: JSESSIONID` hoặc redirect login hay không. Health traffic có thể rất lớn trên hàng trăm replicas; tạo session mỗi probe là lãng phí heap và tăng GC.
+`/health/*` never calls `request.getSession()`, reads user cookies, or allocates sessions. Still, **external Filters/frameworks** might create one anyway. Verify with `curl -i` that no `Set-Cookie: JSESSIONID` or login redirect appears. Across hundreds of replicas, probe traffic is high; creating a session per probe wastes heap and drives GC.
 
-### 8.2. Có nên gọi database trong code này?
+### 8.2. Should This Code Query the Database?
 
-Không trong **liveness**. Với readiness, có thể tích hợp thông tin dependency có deadline ngắn và cache kết quả theo cơ chế riêng, nhưng đừng làm một `SELECT 1` + ba HTTP calls mỗi khi kubelet GET `/health/ready` nếu việc đó tạo tải lớn, đặc biệt khi DB đang yếu. Trạng thái dependency nên được cập nhật bởi health monitor riêng rồi health endpoint **đọc trạng thái đã tính**, với TTL/hysteresis có thiết kế.
+Never in **liveness**. In readiness, bounded dependency state with short deadlines and caching may be appropriate, but avoid firing `SELECT 1` plus three HTTP calls on every kubelet `GET /health/ready` if that loads a struggling DB. Run dependency checks in a background monitor and have the health endpoint **read the cached state** with designed TTL/hysteresis.
 
-### 8.3. Liveness thật sự của process không chỉ là boolean
+### 8.3. Real Process Liveness Is More Than a Boolean
 
-Trong ví dụ, `State.FATAL` mặc định false nên `/health/live` trả 204 khi Servlet thread chạy được. Điều này **không** phát hiện mọi deadlock hoặc memory leak. Trước production phải xác định failure modes, ngưỡng, status codes và cleanup. Nếu Tomcat không nhận request do hết worker threads, liveness cũng timeout; đó có thể là overload tạm thời chứ không phải deadlock fatal.
+In the snippet, `State.FATAL` defaults to false so `/health/live` returns 204 whenever Servlet threads run. That **does not** catch all deadlocks or memory leaks. Define failure modes, thresholds, status codes, and cleanup before production. If Tomcat exhausts worker threads, liveness also times out—which may signal temporary overload rather than a fatal deadlock.
 
-## 9. Định thời probe: period, timeout, threshold và startup budget
+## 9. Probe Timing: Period, Timeout, Thresholds, and Startup Budget
 
-Các trường phổ biến của Kubernetes Probe:
+Common Kubernetes Probe fields:
 
-| Thuộc tính | Vai trò | Điểm cần nhớ |
+| Field | Role | Key points |
 |---|---|---|
-| `initialDelaySeconds` | Chờ trước lần probe đầu tiên | Không phải bảo đảm webapp sẽ ready sau khoảng này |
-| `periodSeconds` | Khoảng thời gian giữa các lần thử theo lịch kubelet | Mặc định 10 giây; readiness có thể được probe nhanh hơn khi NotReady |
-| `timeoutSeconds` | Timeout mỗi lần probe | Mặc định 1 giây, quá ngắn với node đang CPU-throttled có thể gây false negative |
-| `failureThreshold` | Số lần thất bại liên tiếp trước khi coi probe fail | Mặc định 3; liveness/startup fail đủ số dẫn tới restart |
-| `successThreshold` | Số lần thành công liên tiếp để chuyển thành success | Mặc định 1; **liveness và startup phải là 1** |
-| `terminationGracePeriodSeconds` ở probe | Grace period khi liveness/startup gây termination (nếu hỗ trợ) | Không khai báo ở readiness; đừng nhầm Pod-level grace |
+| `initialDelaySeconds` | Wait before first probe | Does not guarantee the webapp is ready afterward |
+| `periodSeconds` | Interval between kubelet polls | Default 10s; readiness may poll faster while NotReady |
+| `timeoutSeconds` | Per-probe timeout | Default 1s; too short on CPU-throttled nodes causes false negatives |
+| `failureThreshold` | Consecutive failures to mark failed | Default 3; liveness/startup failures trigger restart |
+| `successThreshold` | Consecutive successes to mark healthy | Default 1; **must be 1 for liveness and startup** |
+| probe `terminationGracePeriodSeconds` | Override grace when liveness/startup kills container (if supported) | Invalid on readiness; do not confuse with Pod-level grace |
 
-Các giá trị và ràng buộc phải đối chiếu với **API server/Kubernetes version thực tế**. Không dùng YAML probe field mà cluster không hỗ trợ rồi chỉ nhìn thông báo Helm deploy thành công.
+Check exact fields and constraints against your **actual Kubernetes API server version**. Never adopt unsupported YAML probe fields just because Helm templated without errors.
 
-### 9.1. Cách tính gần đúng thời gian cho startupProbe
+### 9.1. Approximating startupProbe Duration
 
-Giả sử sau cold boot trong môi trường test:
+Suppose cold-start measurements in testing show:
 
 ~~~text
-Từ JVM start đến startup endpoint pass:
-  p50 = 34 giây
-  p95 = 91 giây
-  p99 = 126 giây
-  worst-case hợp lệ từng quan sát = 152 giây
+From JVM start until startup endpoint passes:
+  p50 = 34 seconds
+  p95 = 91 seconds
+  p99 = 126 seconds
+  valid worst-case observed = 152 seconds
 ~~~
 
-Chọn:
+Choose:
 
 ~~~yaml
 startupProbe:
@@ -397,17 +397,17 @@ startupProbe:
   failureThreshold: 36
 ~~~
 
-Ngân sách **xấp xỉ**:
+**Approximate** budget:
 
 \[
 36 \times 5\ \text{s} = 180\ \text{s}.
 \]
 
-Đây là **cách lập ngân sách sơ bộ**, không phải cam kết kubelet giết đúng tại giây 180: còn lịch probe, lần đầu, timeout, start time và độ trễ node. Lập kế hoạch có margin cho image/container startup, CPU throttling và những thay đổi deployment hợp lệ; nếu workload thường cần 12 phút, phải giải thích nghiệp vụ và có tối ưu riêng, không che bằng startupProbe kéo dài vô hạn.
+This is a **rough budget**, not a promise kubelet kills precisely at 180s: probe scheduling, first attempt, timeouts, startup time, and node delays all apply. Budget margin for image/container startup, CPU throttling, and valid release changes; if startup regularly takes 12 minutes, optimize initialization instead of extending `startupProbe` indefinitely.
 
-### 9.2. Vì sao liveness nên ngắn hơn startup budget?
+### 9.2. Why Should Liveness Be Shorter Than the Startup Budget?
 
-Nếu cold start hợp lệ kéo dài tới 150 giây, không nên nâng liveness failure budget lên 150 giây **suốt vòng đời** chỉ để không bị kill lúc khởi động. Với `startupProbe`, sau khi app được coi started, liveness có thể dùng ngưỡng ngắn hơn để phát hiện deadlock/treo thực:
+When valid cold starts take 150 seconds, raising liveness failure budget to 150 seconds **for the entire lifetime** delays detecting real hangs. With `startupProbe`, once the app starts, liveness uses a tighter window to detect real deadlocks:
 
 ~~~yaml
 livenessProbe:
@@ -419,9 +419,9 @@ livenessProbe:
   failureThreshold: 3
 ~~~
 
-Ngưỡng khoảng ba lần đo liên tiếp giúp không restart do **một** spike. Chọn threshold theo lịch sử p99 probe latency và failure mode, không dùng con số 3 như tiêu chuẩn bắt buộc cho mọi hệ thống.
+Three consecutive checks prevent restarting over **one** transient spike. Tune thresholds from p99 probe latency history and failure modes rather than treating `3` as universal law.
 
-### 9.3. Đặt readiness successThreshold để giảm flap
+### 9.3. Setting Readiness successThreshold to Dampen Flaps
 
 ~~~yaml
 readinessProbe:
@@ -434,11 +434,11 @@ readinessProbe:
   successThreshold: 2
 ~~~
 
-Trong ví dụ, cần hai lần success liên tiếp để trở lại ready **sau khi đã fail**. Điều này giúp giảm đảo trạng thái khi ngưỡng dao động, nhưng cũng kéo dài thời gian phục hồi traffic; nên đo trước/sau canary.
+Here, two consecutive passes are required to turn ready again **after failing**. That dampens rapid oscillation near thresholds while slightly lengthening traffic recovery; measure before/after in canary.
 
-## 10. Manifest Kubernetes tham khảo cho Tomcat WAR /orders
+## 10. Reference Kubernetes Manifest for Tomcat WAR /orders
 
-Giả sử container image đã được build hợp lệ, Tomcat lắng nghe `0.0.0.0:8080`, ứng dụng WAR deploy dưới Context `/orders` và **cả ba health endpoints thực sự tồn tại**. Đây là **manifest lab**, không phải deploy-ready production config:
+Assuming a valid image, Tomcat listening on `0.0.0.0:8080`, the WAR deployed at Context `/orders`, and **all three health endpoints implemented**. This is a **lab manifest**, not deploy-ready production config:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -506,79 +506,79 @@ spec:
   type: ClusterIP
 ~~~
 
-**Bắt buộc thay** image, CPU/memory budgets, path/port và các ngưỡng bằng cấu hình phù hợp với hệ thống đã được kiểm chứng. Domain `registry.example.invalid` chỉ là placeholder, không phải registry để pull. Nếu WAR deploy tên `ROOT.war` hoặc `Context path=""`, phải bỏ prefix `/orders` khỏi đường probe. `containerPort: 8080` **không** tự đổi Connector port bên trong Tomcat.
+**Must replace** image, CPU/memory budgets, paths/ports, and thresholds with verified values. `registry.example.invalid` is a placeholder, not a pullable registry. If deploying `ROOT.war` or `Context path=""`, strip `/orders` from probe paths. `containerPort: 8080` **does not** alter Tomcat's internal Connector port.
 
-### 10.1. Diễn tiến dự kiến của manifest
+### 10.1. Expected Progression of the Manifest
 
 ~~~text
 Pod container started
   |
   +--> startupProbe /orders/health/startup -> 503 / connection refused
-  |        (liveness và readiness chưa được chạy)
+  |        (liveness and readiness do not run yet)
   |
   +--> startup complete -> startupProbe 204
   |
   +--> liveness /orders/health/live -> 204
   |
-  +--> readiness /orders/health/ready -> 503 nếu còn warm-up/drain
-  |        Pod Ready=False, Service không chọn làm backend thường
+  +--> readiness /orders/health/ready -> 503 if still warming/draining
+  |        Pod Ready=False, Service excludes from normal routing
   |
-  +--> readiness -> 204, đạt successThreshold
-           Pod Ready=True theo các Pod conditions khác
-           Service có thể route request
+  +--> readiness -> 204, reaches successThreshold
+           Pod Ready=True per other Pod conditions
+           Service can route requests
 ~~~
 
-Sự chuyển trạng thái không luôn tức thì: controller/EndpointSlice/LB có độ trễ cập nhật, một số client có keep-alive connections, và readiness gates/containers khác cũng có thể ảnh hưởng Pod Ready. **Không** coi readiness fail là đảm bảo tuyệt đối rằng ngay lập tức **không còn** request mới tới instance.
+Transitions are not instantaneous: controllers/EndpointSlices/LBs have propagation delays, clients keep persistent connections, and readiness gates/sidecars affect Pod Ready. **Never** assume failing readiness immediately stops **every** incoming request.
 
-### 10.2. Lưu ý readiness có thể được thăm dò nhanh hơn period
+### 10.2. Note That Readiness May Poll Faster Than Period
 
-Kubernetes có thể thực hiện readiness probes dày hơn `periodSeconds` khi container chưa ready để phục hồi nhanh. Do đó, đừng dựa vào công thức `số replicas / periodSeconds` như **trần tuyệt đối** của số request health. Nếu endpoint dùng DB, cần rate limiting/caching và đo traffic thật từ kubelet/ingress/monitoring.
+Kubernetes may poll readiness probes more frequently than `periodSeconds` while a container is unready to speed recovery. Never treat `replicas / periodSeconds` as a **strict upper bound** on health traffic. If the endpoint touches a DB, add rate limiting/caching and measure real kubelet/ingress/monitoring call rates.
 
-### 10.3. Ngưỡng tài nguyên ở manifest không phải khuyến nghị mặc định
+### 10.3. Resource Values Here Are Not Default Recommendations
 
-`cpu: 1` và `memory: 768Mi` được viết để minh họa container quotas; ứng dụng WAR có heap, metaspace, direct buffers, thread stacks và startup memory riêng. Nếu memory limit quá thấp, JVM có thể OOMKilled trước khi startupProbe pass. Tăng `failureThreshold` không khắc phục thiếu bộ nhớ; cần phân tích peak RSS/heap/GC và CPU throttling khi warm-up.
+`cpu: 1` and `memory: 768Mi` illustrate container quotas; WAR apps carry their own heap, metaspace, direct buffers, thread stacks, and startup memory peaks. If the memory limit is too tight, the JVM gets OOMKilled before `startupProbe` passes. Raising `failureThreshold` never cures insufficient memory; profile peak RSS/heap/GC and CPU throttling during warm-up.
 
-## 11. Đường dẫn probe phải khớp Context/Host/port thật
+## 11. Probe Paths Must Match the Real Context, Host, and Port
 
-Một HTTP request tới Tomcat đi qua ba tầng:
+An HTTP request to Tomcat traverses three layers:
 
 ~~~text
 PodIP:8080              -> Connector
 /orders                 -> Servlet Context path
-/health/ready           -> Servlet mapping trong Context
+/health/ready           -> Servlet mapping inside Context
 ~~~
 
-Nếu thêm reverse proxy rewrite `/api` thành `/orders` cho user, **kubelet thường đi trực tiếp tới Pod IP**, bỏ qua proxy public. Health probe path phải khớp URL **tại backend**, không nhất thiết public URL. Nếu có `spring.mvc.servlet.path`, Manager app, virtual host hoặc dedicated port, phải tính tất cả các lớp.
+If a reverse proxy rewrites `/api` to `/orders` for users, **kubelet normally connects straight to the Pod IP**, bypassing the public proxy. Health probe paths must match the **backend URL**, not necessarily the public URL. Account for `spring.mvc.servlet.path`, Manager apps, virtual hosts, and dedicated ports across all layers.
 
-### 11.1. Những lỗi đường dẫn phổ biến
+### 11.1. Common Path Mistakes
 
-| Path probe khai báo | Backend thực | Kết quả có thể |
+| Declared probe path | Actual backend | Possible outcome |
 |---|---|---|
-| `/health/ready` | WAR nằm dưới `/orders` | 404; Pod NotReady |
-| `/orders/health/ready` | WAR `ROOT.war` | 404; prefix thừa |
-| `/actuator/health/readiness` trên main port | Actuator ở management port khác | 404/connection refused |
-| `/orders/health/live` | Security bắt login | 302/401/403, probe không đúng semantics |
-| `/orders/health/live` qua HTTP | Connector thực là HTTPS | TLS/protocol error |
-| `:8080` | Container bind `127.0.0.1` | Kubelet không vào được qua Pod IP |
-| `Host` header không khớp Tomcat virtual Host | App ở Host khác | Context mismatch/404 |
+| `/health/ready` | WAR sits at `/orders` | 404; Pod NotReady |
+| `/orders/health/ready` | WAR is `ROOT.war` | 404; extra prefix |
+| `/actuator/health/readiness` on main port | Actuator runs on separate management port | 404/connection refused |
+| `/orders/health/live` | Security enforces login | 302/401/403; broken probe semantics |
+| `/orders/health/live` over HTTP | Connector is HTTPS | TLS/protocol failure |
+| `:8080` | Container binds `127.0.0.1` | Kubelet cannot connect via Pod IP |
+| `Host` header mismatches Tomcat virtual Host | App lives on different Host | Context mismatch/404 |
 
-### 11.2. HTTP 302 có thể là false positive
+### 11.2. HTTP 302 Can Be a False Positive
 
-Nếu Spring Security/Filter chuyển request `/health/live` sang `/login` bằng 302, kubelet có thể chấp nhận mã 3xx là success hoặc đi theo một số redirects tùy điều kiện. **Đây không phải health thành công.** Cần cấu hình security để health endpoint được truy cập **từ mạng probe được phép** và trả 200/204 trực tiếp; không tắt xác thực cho cả `/manager`/`/actuator/**` hoặc mọi route để chữa 401.
+If Spring Security/a Filter redirects `/health/live` to `/login` with 302, kubelet treats 3xx as success or follows redirects under certain conditions. **That is not healthy.** Configure security so health endpoints respond 200/204 directly to **authorized probe networks**, never disabling auth across `/manager` or `/actuator/**` just to fix 401s.
 
-## 12. Spring Boot Actuator trên Embedded Tomcat
+## 12. Spring Boot Actuator on Embedded Tomcat
 
-Nếu ứng dụng dùng Spring Boot với Embedded Tomcat, thường **không cần tự viết cả ba Servlet health**. Spring Boot Actuator có `ApplicationAvailability`, `LivenessState` và `ReadinessState`; cung cấp các health groups:
+With Spring Boot and Embedded Tomcat, you usually **do not write all three health Servlets manually**. Spring Boot Actuator provides `ApplicationAvailability`, `LivenessState`, and `ReadinessState`, exposing health groups:
 
 ~~~text
 /actuator/health/liveness
 /actuator/health/readiness
 ~~~
 
-Khi deploy dưới Kubernetes, probes có thể được bật theo môi trường; cũng có thể bật tường minh:
+In Kubernetes, probes may auto-enable by environment detection or explicitly via:
 
 ~~~yaml
-# Ví dụ Spring Boot Servlet application (thêm actuator dependency).
+# Example Spring Boot Servlet app (requires actuator dependency).
 management:
   endpoint:
     health:
@@ -586,33 +586,33 @@ management:
         enabled: true
 ~~~
 
-Để có Actuator, ứng dụng cần **`spring-boot-starter-actuator`** tương ứng version được Boot BOM quản lý và exposure/security phù hợp. Chỉ cấu hình YAML ở app không có Actuator dependency **không** tạo tự động health endpoints.
+Actuator requires **`spring-boot-starter-actuator`** matching Boot's BOM plus proper exposure/security. Adding YAML without the Actuator dependency **does not** generate health endpoints.
 
-### 12.1. Trạng thái Spring Boot theo lifecycle
+### 12.1. Spring Boot States Across Lifecycle
 
-| Giai đoạn | LivenessState | ReadinessState | Ý nghĩa |
+| Phase | `LivenessState` | `ReadinessState` | Meaning |
 |---|---|---|---|
-| Đang khởi tạo | `BROKEN` | `REFUSING_TRAFFIC` | Đừng nhận business traffic, HTTP health có thể chưa gọi được |
-| App context đã initialized, còn startup tasks | `CORRECT` | `REFUSING_TRAFFIC` | Process có thể sống, nhưng chưa ready |
-| Đã ready | `CORRECT` | `ACCEPTING_TRAFFIC` | Cho phép route traffic |
-| Graceful shutdown | Thường `CORRECT` | `REFUSING_TRAFFIC` | Ngừng nhận request mới, hoàn tất request cũ |
+| Initializing | `BROKEN` | `REFUSING_TRAFFIC` | Refuse business traffic; HTTP health may not listen yet |
+| App context initialized, startup tasks running | `CORRECT` | `REFUSING_TRAFFIC` | Process alive, not yet ready |
+| Ready | `CORRECT` | `ACCEPTING_TRAFFIC` | Safe to route traffic |
+| Graceful shutdown | Usually `CORRECT` | `REFUSING_TRAFFIC` | Reject new requests, finish active ones |
 
-Đây là mô hình theo tài liệu Boot; thời điểm HTTP Connector thực sự nhận request thay đổi theo bootstrap/shutdown. Trong giai đoạn đầu, HTTP probe có thể nhận `connection refused` thay vì response `503`, và đó vẫn có thể là hành vi hợp lệ để startupProbe chờ.
+This follows Boot docs; exact timing when the HTTP Connector accepts requests varies across bootstrap/shutdown. Early on, HTTP probes see `connection refused` rather than `503`—valid behavior for `startupProbe` to wait through.
 
-### 12.2. Health groups trên main server port
+### 12.2. Health Groups on the Main Server Port
 
-Nếu dùng Actuator ở cùng main port và `server.servlet.context-path=/orders`, đường probe thường là:
+With Actuator on the main port and `server.servlet.context-path=/orders`, probe URLs are normally:
 
 ~~~text
 http://<pod-ip>:8080/orders/actuator/health/liveness
 http://<pod-ip>:8080/orders/actuator/health/readiness
 ~~~
 
-Tuy nhiên, cấu hình `management.endpoints.web.base-path` hoặc dedicated `management.server.port` có thể đổi đường đi. Phải xác minh bằng request **từ cùng network path như kubelet**, thay vì lấy URL từ tài liệu rồi dùng ngay.
+However, `management.endpoints.web.base-path` or a dedicated `management.server.port` changes the URL. Verify via requests **from the same network path as kubelet** instead of copying URLs blindly from docs.
 
-### 12.3. Actuator ở port riêng có thể báo xanh giả
+### 12.3. Actuator on a Separate Port Can Give False Greens
 
-Giả sử app chính ở `8080` và Actuator management ở `9001`. Port 9001 có thể nhận request probe trong khi thread pool/Connector HTTP chính ở 8080 không nhận traffic. Boot khuyến nghị cân nhắc expose health groups trên **main server port**:
+Suppose main traffic uses `8080` and Actuator management uses `9001`. Port 9001 may answer probes cleanly while the main HTTP Connector/thread pool on 8080 stalls. Boot recommends considering exposing health groups on the **main server port**:
 
 ~~~yaml
 management:
@@ -625,31 +625,31 @@ management:
         add-additional-paths: true
 ~~~
 
-Theo tài liệu Spring Boot, các group này có additional paths mặc định:
+Per Spring Boot docs, these groups gain default additional paths:
 
 ~~~text
 /livez
 /readyz
 ~~~
 
-Trên servlet application có Context path `/orders`, URL ở **main app port** thường cần prefix Context:
+In a servlet app with Context path `/orders`, URLs on the **main app port** usually include the Context prefix:
 
 ~~~text
 http://<pod-ip>:8080/orders/livez
 http://<pod-ip>:8080/orders/readyz
 ~~~
 
-Chúng không biến thành `/orders/actuator/health/...` trên port 8080 nếu đang dùng additional-path; dùng đúng một path đã kiểm tra. Nếu application có URL prefix khác do proxy/Servlet mapping, test thực tế trước khi rollout.
+They do not turn into `/orders/actuator/health/...` on port 8080 when using additional paths; verify the exact path before rollout if proxies/Servlet mappings add prefixes.
 
-### 12.4. Liveness không thêm dependency chung
+### 12.4. Keep Shared Dependencies Out of Liveness
 
-Spring Boot không tự đưa tất cả HealthIndicators như database/cache vào `liveness`/`readiness` groups. **Đừng** thêm toàn bộ indicators vào liveness để “kiểm tra đủ”. Nếu database chung mất kết nối, mọi Tomcat pods có thể đồng loạt thất bại liveness và restart; lỗi hạ tầng bên ngoài sẽ bị khuếch đại.
+Spring Boot excludes general `HealthIndicator`s like DB/cache from `liveness`/`readiness` groups by default. **Never** add all indicators to liveness to "be thorough". If a shared DB drops, every Tomcat Pod fails liveness and restarts simultaneously, amplifying an external outage.
 
-Readiness có thể thêm `customCheck` nếu chức năng đó là điều kiện bắt buộc để phục vụ, nhưng cần hiểu trường hợp mọi replicas cùng chuyển NotReady. Có thể chọn readiness dựa trên trạng thái ứng dụng và dùng các endpoint riêng cho báo động DB/downstream, thay vì bắt orchestration rút hết Pods khi một dependency dùng chung có vấn đề.
+Readiness may include a `customCheck` when mandatory for serving, provided you understand fleet-wide NotReady risk. Prefer deriving readiness from app state and monitoring DB/downstreams via dedicated alerting endpoints rather than pulling every Pod out of the Service on shared glitches.
 
-## 13. Cấu hình Boot mẫu: startup, readiness và graceful shutdown
+## 13. Sample Boot Config: Startup, Readiness, and Graceful Shutdown
 
-Một `application.yml` minh họa Spring Boot/Embedded Tomcat:
+Illustrative `application.yml` for Spring Boot/Embedded Tomcat:
 
 ~~~yaml
 server:
@@ -671,7 +671,7 @@ management:
         add-additional-paths: true
 ~~~
 
-Manifest Kubernetes dùng với config này có thể gọi:
+Matching Kubernetes probe config:
 
 ~~~yaml
 startupProbe:
@@ -697,13 +697,13 @@ readinessProbe:
   timeoutSeconds: 2
 ~~~
 
-Startup dùng `/livez` là mô hình Spring Boot docs gợi ý: trước khi app bật Connector, HTTP probe chưa vào được; sau khi LivenessState chuyển `CORRECT` và endpoint phản hồi, startupProbe thành công. Readiness vẫn có thể fail cho tới khi application availability chuyển `ACCEPTING_TRAFFIC`.
+Using `/livez` for startup follows Spring Boot doc recommendations: HTTP probes fail until the Connector opens; once `LivenessState` reaches `CORRECT` and the endpoint responds, `startupProbe` passes. Readiness can still fail until availability transitions to `ACCEPTING_TRAFFIC`.
 
-**Quan trọng:** Spring Boot 3.x/4.x có thể khác nhau về dependency name, package hoặc đặc tính auto-configuration; luôn đọc docs **nhánh Boot đang dùng**. `spring.lifecycle.timeout-per-shutdown-phase` chỉ giới hạn một phase shutdown của Boot; nó không đặt Kubernetes Pod grace period và không bảo đảm request rất dài sẽ được chạy hết.
+**Important:** Spring Boot 3.x/4.x may differ in dependency names, packages, or auto-configuration details; always verify your **specific Boot branch docs**. `spring.lifecycle.timeout-per-shutdown-phase` caps one Boot shutdown phase; it does not set Kubernetes Pod grace or guarantee ultra-long requests finish.
 
-## 14. Tomcat standalone trên systemd: process restart khác readiness
+## 14. Standalone Tomcat on systemd: Process Restart Differs from Readiness
 
-Một Tomcat standalone chạy trực tiếp trên Linux có thể do **systemd** giám sát thay vì Kubernetes. Ví dụ fragment service unit:
+Standalone Tomcat on Linux may be supervised by **systemd** instead of Kubernetes. Example unit fragment:
 
 ~~~ini
 [Unit]
@@ -727,70 +727,70 @@ TimeoutStopSec=60
 WantedBy=multi-user.target
 ~~~
 
-Đoạn trên là **ví dụ để hiểu ownership lifecycle**, không phải file unit production copy-paste: đường dẫn, version JDK, `CATALINA_BASE`, quyền file/log/JDK, JVM opts, sandboxing systemd và cách dừng process phải được kiểm tra trong môi trường thực. `Type=simple` nói rằng systemd theo dõi process, **không bảo đảm Context/DB đã ready** ngay lúc unit ở trạng thái active.
+This is an **example for understanding ownership lifecycles**, not a copy-paste production unit: verify paths, JDK version, `CATALINA_BASE`, file/log/JDK permissions, JVM opts, systemd sandboxing, and stop behavior in your real environment. `Type=simple` tells systemd to track the process; **it does not ensure Context/DB readiness** when the unit reports active.
 
-### 14.1. systemd restart policy không phải liveness check HTTP
+### 14.1. systemd Restart Policy Is Not an HTTP Liveness Check
 
-`Restart=on-failure` giúp restart nếu process exit do failure; nó không tự phát hiện `/orders/health/ready` trả 503 hay một Servlet deadlock mà JVM vẫn sống. Nếu muốn systemd watchdog/`Type=notify`, app phải có tích hợp `sd_notify` tương ứng và phát `READY=1`/watchdog heartbeats đúng protocol; chỉ thêm `Type=notify` vào unit mà không có bên gửi notify sẽ khiến startup bị timeout hoặc service không báo ready.
+`Restart=on-failure` restarts if the process exits with a failure; it cannot detect `/orders/health/ready` returning 503 or a Servlet deadlock while the JVM stays alive. For systemd watchdog/`Type=notify`, the app must implement `sd_notify` sending `READY=1`/heartbeats per protocol; setting `Type=notify` without a notifier stalls startup or fails health.
 
-### 14.2. Dịch vụ đứng sau Nginx/HAProxy
+### 14.2. Services Behind Nginx/HAProxy
 
-Nếu không dùng Kubernetes, load balancer vẫn nên có **HTTP readiness check** tới một URL business-neutral, ví dụ `GET /orders/health/ready` và ngừng route traffic vào instance fail. Cần hiểu health check interval/failure threshold của LB, khả năng drain keep-alive/WebSocket và thời gian cập nhật upstream. Liveness/restart có thể do supervisor khác đảm nhận. Đừng mặc định LB probe và systemd restart có cùng nhiệm vụ.
+Outside Kubernetes, load balancers should still run **HTTP readiness checks** against a business-neutral URL like `GET /orders/health/ready` and pull failing backends from rotation. Understand LB check intervals, failure thresholds, keep-alive/WebSocket draining, and upstream update lag. Liveness/restarts belong to a separate supervisor; never equate LB probes with systemd restarts.
 
-## 15. Docker HEALTHCHECK so với Kubernetes probes
+## 15. Docker HEALTHCHECK vs. Kubernetes Probes
 
-Dockerfile có thể định nghĩa một health check:
+A Dockerfile can declare a health check:
 
 ~~~dockerfile
-# Fragment bổ sung vào Dockerfile lab đã có Java/Tomcat và curl.
-# Lệnh này chỉ đúng nếu image có /bin/sh và curl.
+# Fragment added to a lab Dockerfile that already includes Java/Tomcat and curl.
+# Only works if the image contains /bin/sh and curl.
 HEALTHCHECK --interval=15s --timeout=3s --start-period=120s --retries=3 \
   CMD curl --fail --silent --show-error \
       http://127.0.0.1:8080/orders/health/ready || exit 1
 ~~~
 
-Docker HEALTHCHECK báo trạng thái `healthy/unhealthy` theo Docker semantics, nhưng **Docker Engine không tự restart mọi container chỉ vì HEALTHCHECK chuyển unhealthy** trong mọi chế độ vận hành. Restart policy thường dựa vào process exit. Docker Compose, Swarm, Kubernetes hoặc platform của cloud có thể áp dụng những chính sách riêng.
+Docker `HEALTHCHECK` reports `healthy`/`unhealthy` status per Docker semantics, yet **Docker Engine does not automatically restart containers merely for turning unhealthy** in standard standalone modes. Restart policies react to process exits. Docker Compose, Swarm, Kubernetes, or cloud platforms enforce their own rules.
 
-### 15.1. Vì sao Docker HEALTHCHECK không thay Kubernetes startupProbe?
+### 15.1. Why Doesn't Docker HEALTHCHECK Replace Kubernetes startupProbe?
 
-Kubelet chủ yếu hành động theo cấu hình `startupProbe`/`livenessProbe`/`readinessProbe` trong Pod spec, không tự biến Dockerfile HEALTHCHECK thành ba loại probe đó. Docker `--start-period` có semantics riêng, **không tương đương** từng trường Kubernetes `failureThreshold`/`periodSeconds`. Khi chuyển từ Docker Compose sang Kubernetes, cần thiết kế lại mapping theo failure modes thực tế.
+Kubelet drives Pod actions from `startupProbe`/`livenessProbe`/`readinessProbe` in the Pod spec, ignoring Dockerfile `HEALTHCHECK`. Docker `--start-period` follows different semantics and **does not map 1:1** to Kubernetes `failureThreshold`/`periodSeconds`. Translate health logic to explicit failure modes when moving from Compose to Kubernetes.
 
-### 15.2. Tránh cài curl chỉ để health
+### 15.2. Avoid Installing curl Just for Health Checks
 
-Image production tối giản có thể không có shell/curl, đặc biệt distroless. Trong Kubernetes, HTTP GET probe từ kubelet **không yêu cầu curl bên trong image**. Không mở rộng attack surface bằng cách cài thêm cả bộ công cụ quản trị vào image chỉ để có command health; chọn HTTP probe ngoài container nếu phù hợp.
+Minimal production images, especially distroless ones, omit shells and `curl`. In Kubernetes, kubelet HTTP GET probes **do not need `curl` inside the image**. Avoid expanding attack surface with admin tools just to run a health command; prefer external HTTP probes when appropriate.
 
-## 16. Graceful shutdown: readiness, EndpointSlice và SIGTERM
+## 16. Graceful Shutdown: Readiness, EndpointSlice, and SIGTERM
 
-Khi rolling deployment hoặc scaling down, một Pod có thể bị đánh dấu **Terminating**. Kubernetes cập nhật EndpointSlice, đặt condition `ready=false` cho terminating endpoints để load balancer tránh gửi traffic thường. Cùng lúc, kubelet chạy `preStop` (nếu có) rồi gửi TERM signal; **thời gian grace period bắt đầu trước khi preStop chạy**.
+During rolling updates or scale-downs, a Pod enters **Terminating**. Kubernetes updates the EndpointSlice with `ready=false` on terminating endpoints so load balancers stop sending normal traffic. Simultaneously, kubelet invokes `preStop` (if present) then sends TERM; **the grace period clock starts before `preStop` executes**.
 
 ~~~text
 kubectl rollout / Pod deletion / scale down
        |
        v
 Pod termination started
-       |--> EndpointSlice terminating / ready=false (lan truyền bất đồng bộ)
-       |--> kubelet chạy preStop nếu khai báo
+       |--> EndpointSlice terminating / ready=false (asynchronous propagation)
+       |--> kubelet runs preStop if declared
        |
        v
-SIGTERM tới JVM (PID 1 trong container)
+SIGTERM to JVM (PID 1 in container)
        |
        v
 Tomcat/Boot graceful shutdown
-       |--> ngừng nhận business traffic mới
-       |--> hoàn thành/đóng in-flight work theo time budget
-       |--> cleanup JDBC pool, threads, sessions, logs
+       |--> stop accepting new business traffic
+       |--> complete/close in-flight work within time budget
+       |--> clean up JDBC pool, threads, sessions, logs
        |
        v
 JVM exits
        |
-       +--> nếu quá grace: runtime có thể SIGKILL
+       +--> if grace exceeded: runtime may send SIGKILL
 ~~~
 
-`readinessProbe` fail do app drain cũng có thể giúp loại instance khỏi traffic khi chủ động ngừng nhận request. Nhưng khi Pod đang bị xóa, EndpointSlice termination condition **đã có ý nghĩa**, không nhất thiết phải đợi readinessProbe chạy một lần để đánh dấu rời Service. Dù vậy, việc loại endpoint khỏi Service không bảo đảm mọi ingress/client keep-alive đã ngừng request ngay lập tức.
+`readinessProbe` failing due to app drain can also remove an instance from traffic when proactively stopping intake. During Pod deletion, EndpointSlice termination conditions **already take effect** without waiting for a readiness probe cycle. Still, endpoint removal never guarantees all ingresses/keep-alive clients immediately stop sending requests.
 
-### 16.1. Một preStop có giới hạn, không lạm dụng sleep
+### 16.1. Bounded preStop Without Abusing Sleep
 
-Ví dụ minh họa nếu nền tảng cần một khoảng propagation nhỏ:
+Illustrative example if the platform needs a small propagation buffer:
 
 ~~~yaml
 spec:
@@ -804,64 +804,64 @@ spec:
             command: ["/bin/sh", "-c", "sleep 5"]
 ~~~
 
-Khi dùng đoạn này, image **phải có** `/bin/sh` và `sleep`. Lệnh `sleep 5` chỉ cho hệ thống thời gian cập nhật routing; bản thân nó **không gọi ứng dụng chuyển NotReady hoặc ngừng nhận request**. Có thể thay bằng một hook được thiết kế an toàn để bắt đầu drain rồi chờ. Không dùng sleep dài thiếu đo đạc: nó **ăn vào tổng `terminationGracePeriodSeconds`**.
+To use this, the image **must contain** `/bin/sh` and `sleep`. `sleep 5` merely buys time for routing updates; **it does not tell the app to flip NotReady or stop intake**. You can substitute a secured hook that initiates drain and waits. Never use unmeasured long sleeps: they **eat into `terminationGracePeriodSeconds`**.
 
-### 16.2. Tính tổng thời gian shutdown
+### 16.2. Calculating Total Shutdown Time
 
-Ví dụ giả định:
+Hypothetical budget:
 
 ~~~text
-preStop/drain propagation:          5 giây
-Tomcat graceful wait requests:     30 giây
-Cleanup/log flush/DB pools:        10 giây
-Safety margin:                     10 giây
+preStop/drain propagation:          5 seconds
+Tomcat graceful wait requests:     30 seconds
+Cleanup/log flush/DB pools:        10 seconds
+Safety margin:                     10 seconds
 -------------------------------------------
-terminationGracePeriodSeconds >=  55 giây (ước tính)
+terminationGracePeriodSeconds >=   55 seconds (estimated)
 ~~~
 
-Không phải mọi giai đoạn tuần tự hoàn toàn; đây là cách lập budget dễ hiểu. Nếu request dài 120 giây nhưng Pod grace chỉ 60 giây, request có nguy cơ bị cắt. Cần chọn timeouts, hợp đồng retry/idempotency và session storage phù hợp, chứ không chỉ tăng Pod grace vô hạn.
+Stages are not purely sequential; this provides a practical budgeting guide. If a request runs 120 seconds under a 60-second Pod grace, it risks truncation. Align timeouts, retry/idempotency contracts, and session stores rather than raising Pod grace endlessly.
 
-### 16.3. PreStop không thay thế xử lý SIGTERM
+### 16.3. PreStop Does Not Replace Handling SIGTERM
 
-PreStop có thể bị lỗi/không chạy trong một số sự cố, process có thể bị `SIGKILL` do OOM hoặc node chết. Ứng dụng phải:
+PreStop can fail or be skipped in some incidents, or the process can get `SIGKILL` from OOM or node failure. Applications must:
 
-- Tránh công việc không idempotent ở shutdown hook.
-- Đảm bảo không làm mất dữ liệu giao dịch chỉ ở session RAM.
-- Trả pooled DB connections, đóng executors và drain streaming/WebSocket phù hợp.
-- Log mốc shutdown để hậu kiểm.
-- Có supervisor/termination budget đủ để hoàn tất phần việc hợp lý.
+- Avoid non-idempotent work in shutdown hooks.
+- Never keep committed transaction data only in session RAM.
+- Return pooled DB connections, close executors, and drain streams/WebSockets properly.
+- Log shutdown milestones for postmortems.
+- Size supervisor/termination budgets to complete reasonable work.
 
-## 17. Thời gian khởi động: tối ưu trước khi tăng failureThreshold
+## 17. Startup Time: Optimize Before Increasing failureThreshold
 
-Nếu p99 startup tăng từ 50 giây lên 150 giây sau release, tăng startupProbe budget từ 180 lên 360 giây có thể tránh restart tức thì, nhưng **không giải quyết nguyên nhân**. Cần tìm nơi thời gian tăng:
+If p99 startup jumps from 50s to 150s after a release, bumping `startupProbe` from 180s to 360s avoids immediate restarts without **fixing the slowdown**. Pinpoint the slow stage:
 
-| Giai đoạn chậm | Quan sát | Hướng xử lý |
+| Slow stage | Observations | Mitigation |
 |---|---|---|
-| Download container image | Pod Pending/ContainerCreating lâu | Registry, image size, layer caching, image pull policy |
-| JVM/Tomcat bootstrap | CPU cao, classloading/JIT, thread dumps | Profile startup, size dependencies, CPU request/limit |
-| WAR/Context deployment | Annotation scanning/JAR scanning, SCI/Servlet init | Kiểm soát libs/scanning, tránh initializer không cần thiết |
-| Spring context initialization | Bean graph, auto-configuration, eager tasks | Startup tracing, tránh network calls không bound |
-| DB pool creation | Connection opens chậm, DB connection limits | Connection budget theo fleet, warm-up staggered |
-| Schema migration | Lock/migration lâu, nhiều replicas chạy cùng | Dedicated migration job, khóa/coordination và rollout |
-| Cache warm-up | DB/Redis/object storage tải nhiều | Batching, preload/cache policy, progressive readiness |
-| Insufficient CPU/RAM | CPU throttling, GC/heap, OOMKilled | Correct resources và JVM heap/native budgets |
-| External dependency | DNS timeout, TLS/retry kéo dài | Finite timeouts, backoff, phù hợp offline/degraded startup |
+| Container image pull | Long Pod `Pending`/`ContainerCreating` | Registry speed, image size, layer caching, pull policy |
+| JVM/Tomcat bootstrap | High CPU, classloading/JIT, thread dumps | Profile startup, trim dependencies, CPU requests/limits |
+| WAR/Context deployment | Annotation/JAR scanning, SCI/Servlet init | Control libs/scanning, trim unneeded initializers |
+| Spring context init | Bean graph, auto-configuration, eager tasks | Startup tracing, bound network calls |
+| DB pool creation | Slow connection opens, DB connection caps | Fleet connection budget, staggered warm-up |
+| Schema migration | Long locks/migrations, concurrent replica runs | Dedicated migration job, locking/coordination and rollout |
+| Cache warm-up | Heavy DB/Redis/object storage reads | Batching, preload policies, progressive readiness |
+| Insufficient CPU/RAM | CPU throttling, GC/heap, `OOMKilled` | Right-size resources and JVM heap/native budgets |
+| External dependency | DNS timeouts, prolonged TLS/retries | Finite timeouts, backoff, offline/degraded startup support |
 
-### 17.1. Annotation/JAR scanning: tối ưu có kiểm soát
+### 17.1. Annotation/JAR Scanning: Optimize Under Control
 
-Tomcat deploy WAR và Servlet annotations/SCIs có thể quét libraries; có cấu hình `JarScanner`/`JarScanFilter`. Nhưng **đừng tắt quét toàn bộ** chỉ để startup nhanh hơn: bạn có thể làm mất ServletContainerInitializer, WebSocket hoặc framework discovery, khiến app “started” nhưng chức năng không chạy. Profile đúng thư viện gây tốn thời gian, lọc theo danh sách được kiểm chứng và test WAR startup + routes.
+Tomcat scans libraries for Servlet annotations/SCIs when deploying WARs; `JarScanner`/`JarScanFilter` can trim this. **Never disable scanning wholesale** just to boot faster: you can break `ServletContainerInitializer`, WebSockets, or framework discovery, leaving an app "started" with broken routes. Profile slow libraries, filter verified allow/skip lists, and test WAR startup plus routes.
 
-### 17.2. Lazy init và false readiness
+### 17.2. Lazy Init and False Readiness
 
-Spring lazy bean initialization hoặc Servlet lazy load-on-first-request có thể giảm thời gian đến HTTP 200, nhưng chuyển phần chi phí sang **request người dùng đầu tiên**. Nếu readiness pass trước khi các handler bắt buộc sẵn sàng, p95/p99 lúc canary nhận traffic sẽ xấu. Chỉ chọn lazy init khi có warm-up đáng tin, timeouts và test first-request latency; đo `time-to-first-useful-response` chứ không chỉ JVM uptime.
+Spring lazy bean initialization or lazy load-on-first-request Servlets speed up reaching HTTP 200 by shifting initialization costs onto the **first user request**. If readiness passes before mandatory handlers are warm, canary p95/p99 suffers. Use lazy init only alongside reliable warm-ups, timeouts, and first-request latency tests; measure `time-to-first-useful-response`, not just JVM uptime.
 
-### 17.3. Startup tasks và DB migrations
+### 17.3. Startup Tasks and DB Migrations
 
-Chạy database migration trong **mỗi pod startup** có thể khiến rollout đồng thời tạo lock contention/DDL conflicts. Với nhiều Tomcat replicas, cân nhắc một migration Job được điều phối riêng trước rollout hoặc một chiến lược migration an toàn có lock và backward compatibility. `startupProbe` không thay thế migration coordination; kéo dài failureThreshold cũng không làm DDL an toàn hơn.
+Running database migrations on **every Pod startup** during concurrent rollouts triggers lock contention and DDL conflicts. Across multiple Tomcat replicas, run a coordinated pre-rollout migration Job or backward-compatible locked migration strategy. `startupProbe` does not coordinate migrations; raising `failureThreshold` never makes concurrent DDL safe.
 
-## 18. Không đưa tất cả dependency health vào liveness
+## 18. Do Not Cram All Dependency Health Checks Into Liveness
 
-Mô hình sai:
+Wrong pattern:
 
 ~~~text
 liveness = Tomcat alive
@@ -871,7 +871,7 @@ liveness = Tomcat alive
            AND object storage reachable
 ~~~
 
-Giả sử DB chung mất 40 giây. Liveness thất bại trên mọi instance, kubelet restart cùng lúc, rồi startup lại mở connections khiến DB càng khó phục hồi. Kết quả có thể là:
+Suppose the shared DB drops for 40 seconds. Liveness fails everywhere, kubelet restarts all instances simultaneously, and startup connection storms prevent the DB from recovering:
 
 ~~~text
 Shared DB outage
@@ -882,224 +882,224 @@ Shared DB outage
                      |
                      +--> connection storm / cache warm-up
                              |
-                             +--> DB phục hồi chậm hơn
+                             +--> DB recovers even slower
                                      |
                                      +--> repeat...
 ~~~
 
-Đường đúng hơn:
+Better approach:
 
-- **Liveness:** app/process tiến triển được, không phụ thuộc DB chung.
-- **Readiness:** phản ánh khả năng phục vụ traffic hiện tại theo contract, có thể cân nhắc một số dependency thật sự thiết yếu.
-- **Dedicated dependency health/metrics:** cảnh báo DB/cache/payment ngoài orchestration restarts.
-- **Bulkhead/timeouts/circuit breaker:** tránh một dependency treo làm cạn Servlet threads.
-- **Business fallback:** nếu một chức năng có thể giảm cấp nhưng vẫn trả kết quả hợp lệ, đừng rút cả app khỏi Service chỉ vì dependency tùy chọn lỗi.
+- **Liveness:** process/app makes internal progress; independent of shared DBs.
+- **Readiness:** reflects ability to serve current traffic per contract, considering truly essential dependencies.
+- **Dedicated dependency health/metrics:** alert on DB/cache/payment issues outside orchestrator restarts.
+- **Bulkheads/timeouts/circuit breakers:** keep a hanging downstream from exhausting Servlet threads.
+- **Business fallback:** if degraded features still return valid responses, keep serving instead of pulling the app from the Service over an optional dependency.
 
-### 18.1. Cẩn thận với “readiness phụ thuộc DB”
+### 18.1. Be Careful with "DB-Dependent Readiness"
 
-Nếu mọi route đều cần DB và DB đã down, readiness của mọi Pods có thể chuyển false là hợp lý theo một số SLO/fail-closed policies. Nhưng phải hiểu hệ quả: Service không còn healthy endpoints, user có thể nhận 503 từ ingress thay vì response lỗi cụ thể từ app. Nếu một số route như catalog cache vẫn phục vụ được, một readiness chung phụ thuộc DB có thể làm mất cả phần khỏe. Lựa chọn cần dựa trên traffic mix, SLO, failover model và khả năng degrade, không phải “cứ check SELECT 1”.
+If every route requires the DB and the DB is down, flipping all Pods NotReady fits certain fail-closed SLOs. Understand the consequence: the Service has zero healthy endpoints and ingress returns 503 instead of app-specific fallback responses. If cached routes like catalog browsing still work, a blanket DB readiness check kills healthy features too. Base the choice on traffic mix, SLOs, failover models, and degradation capabilities—not knee-jerk `SELECT 1`.
 
-## 19. Health check và hiệu năng: self-inflicted overload
+## 19. Health Checks and Performance: Self-Inflicted Overload
 
-Tưởng tượng một hệ thống có 200 pods, mỗi pod bị probe cứ 2 giây, và mỗi readiness gọi một query DB. **Chỉ riêng readiness** có thể tạo khoảng 100 queries/s trong điều kiện đều đặn, chưa kể liveness, startup, ingress/LB/monitoring và retry bursts.
+Imagine 200 Pods probed every 2 seconds where readiness runs a DB query. **Readiness alone** generates ~100 queries/s continuously—before adding liveness, startup, ingress/LB/monitoring, and retry bursts.
 
-Lượng probe thực tế có thể tăng khi Pod NotReady, kubelet retry theo lịch riêng, và test harness/monitoring cũng gọi endpoint. Một health endpoint truy cập DB gây vòng xoáy:
+Actual probe traffic rises when Pods turn NotReady, kubelet polls faster, and test harnesses/monitors hit the endpoint. Heavy DB probes create a feedback loop:
 
-1. DB chậm → health endpoint chậm.
-2. Health timeouts → NotReady/Restart nếu liveness cũng phụ thuộc DB.
-3. Nhiều pods retry startup và mở lại JDBC connections.
-4. DB càng chậm; probes tăng tải khi hệ thống cần giảm tải.
+1. DB slows → health endpoints slow.
+2. Health timeouts → NotReady/Restarts if liveness hits the DB.
+3. Pods restart and reopen JDBC pools.
+4. DB slows further; probes add load right when the system needs relief.
 
-Thiết kế:
+Design guidelines:
 
-- Kết quả readiness có thể được cache ngắn/hysteresis với thời gian stale tối đa có chủ đích.
-- External check chạy qua background monitor có deadline và concurrency limit.
-- Probe endpoint trả phản hồi tối thiểu từ trạng thái đã tính, không truy vấn lớn.
-- Không log INFO mỗi lần health; dùng counters/histograms và sampling.
-- Phân biệt health metric và synthetic business transaction checks; synthetic transaction nên chạy tần suất thấp, không chi phối liveness.
+- Cache readiness results briefly with hysteresis and an explicit max stale window.
+- Run external checks on a background monitor with strict deadlines and concurrency caps.
+- Have probe endpoints return a minimal status from precomputed state without heavy queries.
+- Avoid `INFO` logging on every health hit; use counters/histograms and sampling.
+- Keep synthetic business transaction checks infrequent and separate from liveness.
 
-### 19.1. Nếu main Connector quá tải?
+### 19.1. What If the Main Connector Overloads?
 
-Probe HTTP cùng Connector có thể bị queue trong Tomcat worker pool, chậm rồi fail dù JVM còn sống. Điều này **có thể** phản ánh không còn năng lực phục vụ user, nhưng restart toàn Pod không nhất thiết tốt hơn giảm tải/bulkhead/backpressure. Đo `currentThreadsBusy`, request executor queue, JDBC waiters, DB locks và CPU throttling. Nếu liveness fail do quá tải tạm thời, điều chỉnh root cause/traffic management chứ không tăng mọi threshold một cách mù quáng.
+HTTP probes sharing the main Connector queue behind busy worker threads and time out even while the JVM is alive. That **can** indicate inability to serve users, yet restarting Pods is rarely better than load shedding/bulkheads/backpressure. Inspect `currentThreadsBusy`, executor queues, JDBC waiters, DB locks, and CPU throttling. If liveness fails during temporary spikes, fix capacity/traffic control instead of blindly bumping probe thresholds.
 
-## 20. Memory, GC và OOMKilled khi khởi động
+## 20. Memory, GC, and OOMKilled at Startup
 
-Một startupProbe không thể cứu process bị OOMKilled trước khi health endpoint hoạt động. Những khoản tiêu thụ bộ nhớ của Tomcat:
+A `startupProbe` cannot rescue a process killed by OOM before health endpoints open. Tomcat startup memory demands include:
 
-- Java heap khi classloading, object graph, caches.
-- Metaspace cho WAR/library classes.
+- Java heap for classloading, object graphs, and caches.
+- Metaspace for WAR/library classes.
 - Thread stacks/native allocations.
-- Direct buffers, TLS/native memory.
-- JSP compilation/temp files nếu dùng JSP.
-- Serialized sessions hoặc session restore.
-- JDBC/HTTP client pool và startup work queues.
+- Direct buffers and TLS/native memory.
+- JSP compilation/temp files if using JSPs.
+- Serialized sessions or session restore.
+- JDBC/HTTP client pools and startup work queues.
 
-Nếu `kubectl describe pod` ghi `OOMKilled` hoặc `ExitCode 137`, phân biệt memory limit/container OOM với probe-triggered kill. `CrashLoopBackOff` là trạng thái backoff sau nhiều lần restart, **không phải nguyên nhân gốc**. Xem `lastState.terminated.reason`, events, `kubectl logs --previous`, GC/JVM logs và memory peak.
+If `kubectl describe pod` shows `OOMKilled` or `ExitCode 137`, separate container memory limits from probe-triggered kills. `CrashLoopBackOff` is the backoff state after repeated restarts, **not the root cause**. Check `lastState.terminated.reason`, events, `kubectl logs --previous`, GC/JVM logs, and memory peaks.
 
-### 20.1. CPU throttling có thể biến startup hợp lệ thành timeout
+### 20.1. CPU Throttling Can Turn Valid Startups into Timeouts
 
-JVM classloading/JIT và Spring bean initialization có thể tốn CPU đột biến. Nếu pod được cấp quota nhỏ, startup duration p99 sẽ dài hơn môi trường dev không giới hạn. Chọn `resources.requests`/`limits` có căn cứ; đo CPU throttling, node contention và bootstrap tracing. Đừng chỉ mở `startupProbe.failureThreshold` đến hàng nghìn để che CPU starvation.
+JVM classloading/JIT and Spring bean initialization spike CPU. Under tight CPU quotas, p99 startup duration stretches far past unrestricted dev laptops. Choose `resources.requests`/`limits` based on data; track CPU throttling, node contention, and bootstrap traces. Never raise `startupProbe.failureThreshold` into the thousands to hide CPU starvation.
 
-## 21. Rolling deployment, availability và startup budget
+## 21. Rolling Deployments, Availability, and Startup Budgets
 
-Trong một Deployment, rollout thông thường tạo Pods phiên bản mới, chờ chúng đạt Ready rồi mới giảm số replicas cũ theo cấu hình chiến lược. Startup duration dài ảnh hưởng trực tiếp tới **thời gian rollout** và khả năng giữ đủ capacity khi nâng phiên bản.
+In a Deployment, normal rollouts create new-version Pods and wait for them to become Ready before scaling down old replicas per strategy. Long startup times directly lengthen **rollout duration** and impact capacity during upgrades.
 
 ~~~text
-Version A pods (đang phục vụ)
+Version A pods (serving)
       |
       +---- rollout version B
                  |
                  +-- New Pod B1 STARTING / NOT READY
                  +-- New Pod B2 STARTING / NOT READY
                  |
-                 +-- Khi B1 READY, controller có thể giảm A theo strategy
+                 +-- Once B1 READY, controller may reduce A per strategy
                  |
-                 +-- Khi B2 READY, tiếp tục rollout
+                 +-- Once B2 READY, rollout continues
 ~~~
 
-### 21.1. startupProbe không thay readinessProbe
+### 21.1. startupProbe Does Not Replace readinessProbe
 
-StartupProbe chỉ bảo vệ giai đoạn khởi động khỏi liveness restart sớm; nó **không** nói rằng pod đủ khả năng nhận business traffic. Ví dụ:
+`startupProbe` protects startup against premature liveness restarts; it **does not** prove the Pod is ready for business traffic. Example:
 
 ~~~text
-JVM start:              0 giây
-HTTP live endpoint:    25 giây
-Required cache warm:   65 giây
-readiness success:     70 giây
+JVM start:              0 seconds
+HTTP live endpoint:    25 seconds
+Required cache warm:   65 seconds
+readiness success:     70 seconds
 ~~~
 
-Trong thiết kế này, startupProbe có thể pass ở 25 giây và readiness tiếp tục fail tới 70 giây. Nếu chỉ có startupProbe mà không có readinessProbe, Pod có thể được xem ready quá sớm theo các điều kiện khác — làm user requests đến khi cache/route chưa sẵn sàng.
+Here `startupProbe` passes at 25s while readiness stays false until 70s. Using `startupProbe` without `readinessProbe` marks the Pod Ready prematurely, sending user traffic before caches/routes finish warming.
 
-### 21.2. Khi rollout bị treo
+### 21.2. When a Rollout Stalls
 
-Không đoán “Kubernetes bị lỗi” khi `kubectl rollout status` không tiến triển. Các khả năng:
+Do not assume "Kubernetes broke" when `kubectl rollout status` hangs. Check:
 
-- Image pull không thành công hoặc registry/auth lỗi.
-- Process crash sau startup vì config/secret sai.
-- StartupProbe path hoặc port sai, app chưa bao giờ pass.
-- Startup mất lâu hơn budget và bị kill theo chu kỳ.
-- Readiness fail do app state, dependencies hoặc callback init chưa hoàn tất.
-- Một sidecar/readiness gate khác vẫn NotReady.
-- Deployment `maxUnavailable`/`maxSurge`/resource quota không cho tạo đủ capacity.
-- PVC/storage/network policy chặn webapp readiness.
+- Failed image pulls or registry/auth errors.
+- Process crashes after startup due to bad configs/secrets.
+- Wrong `startupProbe` path/port causing endless failures.
+- Startup exceeding budget and getting killed cyclically.
+- Readiness failing due to app state, dependencies, or incomplete init callbacks.
+- Another sidecar/readiness gate remaining NotReady.
+- `maxUnavailable`/`maxSurge`/resource quotas blocking Pod scheduling.
+- PVC/storage/network policies blocking webapp readiness.
 
-Đo trạng thái theo **Pod events/last termination reason/endpoint status**, không chỉ log app cuối cùng. Việc tăng `progressDeadlineSeconds` có thể cần nếu startup hợp lệ dài, nhưng không nên dùng để giấu bug deployment.
+Diagnose via **Pod events, last termination reason, and endpoint status**, not just the tail of app logs. Raising `progressDeadlineSeconds` helps legitimate slow startups, but should never hide deployment bugs.
 
-### 21.3. N-1 capacity và probe-triggered removal
+### 21.3. N-1 Capacity and Probe-Triggered Removal
 
-Ngay cả khi một pod NotReady, các pod còn lại phải đủ năng lực phục vụ tải đang đến. Nếu mỗi Tomcat đang chạy sát trần threads/JDBC pool, rút một pod khỏi Service có thể đẩy pod còn lại quá tải → readiness fail tiếp → toàn cụm mất backend. Cần **capacity headroom**, admission control, bounded retries và readiness hysteresis; probe chỉ là tín hiệu routing, không tạo công suất mới.
+Even when one Pod turns NotReady, surviving Pods must absorb incoming load. If every Tomcat already runs near thread/JDBC pool limits, pulling one Pod overloads survivors → cascading readiness failures → zero backends left. Maintain **capacity headroom**, admission control, bounded retries, and readiness hysteresis; probes only signal routing, never create capacity.
 
-## 22. Quan sát liveness/readiness/startup bằng dữ liệu
+## 22. Observing Liveness/Readiness/Startup with Data
 
-Giám sát ít nhất ba nhóm: **trạng thái probes**, **khả năng phục vụ request** và **nguyên nhân nội bộ**:
+Monitor at least three layers: **probe state**, **request-serving capacity**, and **internal causes**:
 
-| Lớp | Metrics/logs/sự kiện | Giúp trả lời |
+| Layer | Metrics / logs / events | Helps answer |
 |---|---|---|
-| Kubernetes | Pod Ready, restartCount, lastState reason, probe failures, events | Pod bị rút khỏi traffic hay đang restart? |
-| EndpointSlice/Service | Endpoints conditions, ready/serving/terminating | Có backend sẵn sàng được chọn không? |
-| Tomcat Connector | `currentThreadsBusy`, `connectionCount`, request/error count | Request probe có bị queue/timeout do threads không? |
-| Tomcat Context | Lifecycle state, failed Context deploy, Servlet init errors | WAR đã deploy thật chưa? |
-| JVM | Startup duration, CPU throttling, heap/RSS, GC, thread dump/JFR | Chậm do classloading, GC hay CPU? |
-| Application | startup milestones, readiness transitions, required task outcomes | Vì sao app còn REFUSING_TRAFFIC? |
-| JDBC/DB | Pool active/wait, query p95, connection creation errors | Dependency có làm chậm init hay business traffic? |
-| Proxy/LB | 502/503/504, upstream connect/read latency, backend choice | Lỗi đến từ proxy hay Tomcat? |
-| Release | Image digest, WAR version, config hash, startup probe version | Lỗi có bắt đầu sau rollout không? |
+| Kubernetes | Pod Ready, `restartCount`, `lastState` reason, probe failures, events | Is the Pod pulled from traffic or restarting? |
+| EndpointSlice/Service | Endpoint conditions, ready/serving/terminating | Are healthy backends selectable? |
+| Tomcat Connector | `currentThreadsBusy`, `connectionCount`, request/error counts | Are probe requests queuing behind busy threads? |
+| Tomcat Context | Lifecycle state, failed Context deploys, Servlet init errors | Did the WAR actually deploy? |
+| JVM | Startup duration, CPU throttling, heap/RSS, GC, thread dumps/JFR | Slow due to classloading, GC, or CPU? |
+| Application | Startup milestones, readiness transitions, required task outcomes | Why is the app still `REFUSING_TRAFFIC`? |
+| JDBC/DB | Pool active/wait, query p95, connection creation errors | Is a dependency slowing init or business traffic? |
+| Proxy/LB | 502/503/504, upstream connect/read latency, backend selection | Is the error at the proxy or Tomcat? |
+| Release | Image digest, WAR version, config hash, probe versions | Did errors begin right after rollout? |
 
-### 22.1. Không coi restartCount là nguyên nhân gốc
+### 22.1. Do Not Treat restartCount as Root Cause
 
-`restartCount=12` nói container đã restart nhiều lần, không giải thích **vì sao**. Phân tích theo:
+`restartCount=12` tells you the container restarted repeatedly, not **why**. Break down by:
 
-- `Liveness probe failed` trong Events.
-- `Startup probe failed` và ngưỡng khởi động.
+- `Liveness probe failed` in Events.
+- `Startup probe failed` vs. startup threshold.
 - `OOMKilled`, exit code 137.
-- Process exit khác 0 do exception/config.
-- SIGTERM do rollout/scale-down thông thường.
-- Node disruption/preemption.
+- Non-zero process exit from exceptions/configs.
+- SIGTERM from normal rollouts/scale-downs.
+- Node disruptions/preemptions.
 
-Một pod có `RestartCount=0` nhưng `Ready=False` liên tục cũng là incident, không nên bị bỏ qua chỉ vì dashboard restartCount xanh.
+A Pod with `RestartCount=0` stuck at `Ready=False` is still an incident—never overlook it just because `restartCount` is green.
 
-### 22.2. SLO từ người dùng vẫn là mục tiêu
+### 22.2. User-Facing SLOs Remain the Goal
 
-Readiness đúng giúp LB tránh backend chưa chuẩn bị, nhưng vẫn phải đo:
+Proper readiness shields LBs from unready backends, yet you must still track:
 
-- Goodput/success rate ở client hoặc ingress.
-- HTTP p95/p99, 502/503/504.
-- Number of ready replicas và available capacity.
-- Time-to-ready p50/p95/p99 cho từng release.
-- Số readiness flips/probe failures, service error window.
-- Thời gian rollout và số session/request bị gián đoạn khi drain.
+- Client/ingress goodput and success rate.
+- HTTP p95/p99 and 502/503/504 rates.
+- Ready replica count and available capacity.
+- Time-to-ready p50/p95/p99 per release.
+- Readiness flip counts, probe failures, and error windows.
+- Rollout duration and interrupted sessions/requests during drains.
 
-`/health/ready` trả 204 không có nghĩa checkout SLO đang đạt; probe thường bỏ qua authentication, DB contention theo endpoint và payload lớn. Dùng **synthetic business transactions** riêng với tần suất phù hợp nếu cần kiểm tra hành vi người dùng, không nhét toàn bộ vào liveness.
+`/health/ready` returning 204 does not guarantee checkout SLOs hold; probes skip auth, endpoint-specific DB contention, and large payloads. Run separate low-frequency **synthetic business transactions** when user-journey checks are needed—never inside liveness.
 
-## 23. Bảng triệu chứng và nguyên nhân có thể
+## 23. Symptom and Likely-Cause Table
 
-| Triệu chứng | Giả thuyết ưu tiên | Bằng chứng/lệnh cần xem |
+| Symptom | Primary hypothesis | Evidence / commands to inspect |
 |---|---|---|
-| Pod `Running` nhưng `Ready=False` | Readiness 503/timeout/404 hoặc readiness gate fail | `kubectl describe pod`, probe events, endpoint test |
-| `CrashLoopBackOff` sau 2 phút mỗi lần | StartupProbe budget không đủ hoặc app crash | Events, lastState, `logs --previous`, startup timeline |
-| StartupProbe 404 | Sai Context path/Servlet mapping | WAR name, request URL, Tomcat deploy logs |
-| Liveness 302/401 | Security redirect/auth filter sai | `curl -i`, filter chain, headers |
-| Health 200 qua localhost, fail qua Pod IP | `server.address=127.0.0.1` hoặc Connector bind loopback | `ss -ltnp` trong Pod namespace |
-| Probe TLS handshake fail | Kubelet gọi HTTP vào HTTPS port hoặc ngược lại | Probe `scheme`, Connector SSL configuration |
-| Readiness 503 khi DB down toàn cụm | Dependency health quá rộng | DB status, group policy, pods Ready count |
-| Liveness fail cùng lúc DB timeout | Liveness phụ thuộc DB | Endpoint code/Actuator health group membership |
-| Liveness fail sau CPU spike | Worker threads queue/CPU throttle/GC pause | JFR/GC logs, thread dumps, CPU metrics |
-| Pod OOMKilled trước khi health startup | Memory limit không đủ, leak/peak startup | `lastState`, memory peak/heap, image/JDK opts |
-| Rollout `ProgressDeadlineExceeded` | New pods không Ready hoặc resource/strategy bottleneck | Deployment events, `kubectl rollout status` |
-| Pod Ready nhưng 502 qua ingress | Service targetPort, proxy/network policy, no upstream | Ingress logs, Pod IP connectivity, EndpointSlice |
-| Graceful shutdown vẫn có 5xx | LB propagation delay, requests in flight, SIGKILL sớm | Endpoint condition timeline, termination grace, access logs |
-| `/actuator/health/readiness` 404 | Chưa có Actuator, wrong path/port/context | Dependency, management port, probe config |
-| Management health xanh nhưng app chính chết | Different management Connector/port still alive | Main-port additional paths, main thread pool |
-| Readiness ra/vào liên tục | Metric sát threshold, flaky dependency/too-short timeout | Time series, frequency, hysteresis |
-| Probe tải cao trong database | Endpoint check quá nặng/tần suất quá lớn | DB query logs, health call rate, caching |
+| Pod `Running` yet `Ready=False` | Readiness 503/timeout/404 or readiness gate failed | `kubectl describe pod`, probe events, endpoint check |
+| `CrashLoopBackOff` every ~2 minutes | Insufficient `startupProbe` budget or app crash | Events, `lastState`, `logs --previous`, startup timeline |
+| `StartupProbe` 404 | Wrong Context path/Servlet mapping | WAR name, request URL, Tomcat deploy logs |
+| Liveness 302/401 | Wrong security redirect/auth filter | `curl -i`, filter chain, headers |
+| Health 200 on localhost, fails on Pod IP | `server.address=127.0.0.1` or loopback Connector bind | `ss -ltnp` in Pod namespace |
+| Probe TLS handshake fails | Kubelet sends HTTP to HTTPS port or vice versa | Probe `scheme`, Connector SSL config |
+| Readiness 503 across cluster when DB drops | Overly broad dependency check | DB status, health group policy, Ready Pod count |
+| Liveness fails during DB timeout | Liveness depends on DB | Endpoint code/Actuator health group members |
+| Liveness fails after CPU spike | Worker thread queues/CPU throttle/GC pauses | JFR/GC logs, thread dumps, CPU metrics |
+| Pod `OOMKilled` before startup health passes | Tight memory limit, startup peak/leak, image/JDK opts | `lastState`, peak memory/heap, image/JDK opts |
+| Rollout `ProgressDeadlineExceeded` | New Pods unready or resource/strategy bottleneck | Deployment events, `kubectl rollout status` |
+| Pod Ready yet ingress returns 502 | Service `targetPort`, Pod bind address, network policy, no upstream | Ingress logs, Pod IP reachability, EndpointSlice |
+| 5xx during graceful shutdown | LB propagation lag, active requests, early SIGKILL | Endpoint condition timeline, termination grace, access logs |
+| `/actuator/health/readiness` 404 | Missing Actuator, wrong path/port/context | Dependencies, management port, probe config |
+| Management health green yet main app hung | Dedicated management Connector/port still responsive | Main-port additional paths, main thread pool |
+| Readiness flaps continuously | Metric near threshold, flaky dependency/short timeout | Time series, frequency, hysteresis |
+| Heavy probe load on database | Probe runs expensive SQL/frequency too high | DB query logs, health call rate, caching |
 
-## 24. Runbook điều tra khi probe fail
+## 24. Runbook: Investigating Probe Failures
 
-**Không bắt đầu bằng `kubectl delete pod`** trừ khi có tình huống khẩn cấp và kế hoạch phục hồi rõ. Xóa pod làm mất thread state/log buffers và thường chỉ tạo một pod mới với cùng lỗi.
+**Do not start with `kubectl delete pod`** outside emergencies with clear recovery plans. Deleting Pods wipes thread state/log buffers and usually spawns a replacement with the identical bug.
 
-### 24.1. Lệnh chỉ đọc trong môi trường được cấp quyền
+### 24.1. Read-Only Commands in Authorized Environments
 
 ~~~bash
-# Thay <namespace>, <pod-name>, <deployment-name> bằng giá trị thật.
+# Replace <namespace>, <pod-name>, <deployment-name> with actual values.
 kubectl -n <namespace> get pods -o wide
 kubectl -n <namespace> describe pod <pod-name>
 kubectl -n <namespace> logs <pod-name> -c tomcat --timestamps
 
-# Log từ container instance trước nếu đã restart và log còn khả dụng.
+# Prior container instance logs if restarted and still retained.
 kubectl -n <namespace> logs <pod-name> -c tomcat --previous --timestamps
 
-# Xem rollout/version; các lệnh dưới chỉ đọc trạng thái.
+# Inspect rollout/versions; commands below are read-only.
 kubectl -n <namespace> rollout status deployment/<deployment-name>
 kubectl -n <namespace> get deployment <deployment-name> -o wide
 kubectl -n <namespace> get endpointslice -l kubernetes.io/service-name=tomcat-orders
 ~~~
 
-Các placeholder trong dấu `<...>` là ví dụ, **không** phải shell redirection: phải thay trước khi chạy. Kubernetes RBAC có thể không cho `logs`/`describe` hoặc dữ liệu đã bị log rotation; không cố dùng cluster-admin để vượt ranh giới được giao.
+`<...>` placeholders are examples, **not** shell redirection: substitute real names before running. Kubernetes RBAC may restrict `logs`/`describe` or logs may have rotated; never escalate to cluster-admin to bypass assigned boundaries.
 
-### 24.2. Xác định probe nào fail và hành động nào đã xảy ra
+### 24.2. Identify Which Probe Failed and What Action Triggered
 
-1. Ghi timestamp UTC, pod UID, node, container ID, image digest, release version.
-2. Đọc `Events` để thấy thông báo `Startup probe failed`, `Liveness probe failed` hay `Readiness probe failed`.
-3. Nếu container restart: xem `lastState`, exit code, `OOMKilled`, `logs --previous`.
-4. Nếu không restart nhưng NotReady: kiểm tra readiness HTTP status và Pod readiness gates.
-5. Kiểm tra `startupProbe` có tồn tại và thực sự gating liveness/readiness không.
-6. Đối chiếu port/scheme/path/Host với Tomcat Context và application route.
-7. Nếu probe timeouts, đo main Connector threads, CPU/GC, NodePressure và network.
-8. Nếu 503 hợp lệ, đọc tín hiệu application đang drain/warm-up/dependency state.
-9. Chỉ sau khi có chứng cứ mới cân nhắc sửa probe thresholds, app logic, DB capacity hay readiness policy.
+1. Record UTC timestamp, Pod UID, node, container ID, image digest, and release version.
+2. Read `Events` for `Startup probe failed`, `Liveness probe failed`, or `Readiness probe failed`.
+3. If the container restarted: inspect `lastState`, exit code, `OOMKilled`, and `logs --previous`.
+4. If not restarting yet NotReady: check readiness HTTP status and Pod readiness gates.
+5. Verify whether `startupProbe` exists and actually gates liveness/readiness.
+6. Match port/scheme/path/Host against Tomcat Context and app routes.
+7. On probe timeouts, check main Connector threads, CPU/GC, NodePressure, and networking.
+8. If 503 is intentional, inspect app draining/warm-up/dependency signals.
+9. Adjust probe thresholds, app logic, DB capacity, or readiness policy only after gathering evidence.
 
-### 24.3. Kiểm tra endpoint từ đúng vị trí
+### 24.3. Testing Endpoints from the Right Network Path
 
 ~~~bash
-# Chỉ trong lab hoặc môi trường được phép, từ namespace của container,
-# giả sử image có curl:
+# Lab/authorized environment only, inside container namespace,
+# assuming the image includes curl:
 curl --silent --show-error --include \
   http://127.0.0.1:8080/orders/health/ready
 ~~~
 
-Test localhost không đủ khi kubelet kết nối tới Pod IP. Nếu container không có curl (distroless), dùng công cụ debug đã được tổ chức cho phép qua pod/service network hoặc `kubectl port-forward` cho smoke test, nhưng hiểu rằng **port-forward có đường mạng khác** với kubelet/Ingress và không chứng minh network policy của production Pod-to-Pod. Không để credentials trong command/history/logs.
+Localhost checks are insufficient when kubelet targets the Pod IP. On minimal/distroless containers lacking `curl`, use organization-approved debug tooling on the pod/service network or `kubectl port-forward` for smoke checks—noting **`port-forward` uses a different network path** than kubelet/Ingress and cannot verify production Pod-to-Pod NetworkPolicies. Never leak credentials in commands, history, or logs.
 
-### 24.4. Đọc timeline thay vì chỉ chụp một metric
+### 24.4. Reading Timelines Instead of Single Metrics
 
 ~~~text
 11:00:00   Pod container started
@@ -1112,159 +1112,159 @@ Test localhost không đủ khi kubelet kết nối tới Pod IP. Nếu containe
 11:01:23   First user request routed
 ~~~
 
-Các mốc là **giả lập**. Nếu Pod mất 80 giây sau readiness pass mới nhận request, có thể do EndpointSlice/LB rollout/capacity; nếu readiness 204 trước cache warm completion, có thể do application logic không phản ánh readiness thật. Ghép log JVM, kubelet, controller và gateway trong cùng timezone.
+Timestamps are **simulated**. If 80 seconds elapse between readiness passing and traffic arriving, inspect EndpointSlice/LB propagation/capacity; if readiness returns 204 before cache warming finishes, fix app readiness logic. Align JVM, kubelet, controller, and gateway logs in the same timezone.
 
-## 25. Bài thực hành A — startupProbe bảo vệ Tomcat khởi động chậm
+## 25. Lab Exercise A — `startupProbe` Protecting Slow-Starting Tomcat
 
-**Môi trường:** cụm Kubernetes lab riêng có quyền triển khai ứng dụng test, ít nhất hai replicas khi test failover, WAR/Boot service có health endpoints như mục 8 hoặc 13. Không dùng namespace production, dữ liệu thật hoặc dịch vụ dùng chung không có phép.
+**Environment:** dedicated lab Kubernetes cluster authorized for test deployments, at least two replicas for failover tests, WAR/Boot service implementing health endpoints as in section 8 or 13. Never use production namespaces, real data, or unauthorized shared services.
 
-### Pha A — baseline cold start
+### Phase A — Cold-Start Baseline
 
-1. Deploy ứng dụng lab và xác minh `/orders/health/live`, `/orders/health/ready`, `/orders/health/startup` trong đúng Context.
-2. Ghi thời gian từ `ContainerStarted` tới startup pass và readiness pass.
-3. Đọc `kubectl describe pod` và events để biết probe timings.
-4. Gửi một request nghiệp vụ thử nghiệm qua Service sau Pod Ready.
-5. Đo p95 startup qua nhiều lần chạy **có chủ đích**, không chỉ một lần cache nóng.
+1. Deploy the lab app and verify `/orders/health/live`, `/orders/health/ready`, and `/orders/health/startup` in the right Context.
+2. Record timestamps from `ContainerStarted` to startup pass and readiness pass.
+3. Inspect `kubectl describe pod` and events for probe timings.
+4. Send a test business request through the Service once Pod Ready turns true.
+5. Measure p95 startup across **multiple intentional runs**, not one warm-cache boot.
 
-### Pha B — mô phỏng startup lâu
+### Phase B — Simulating Slow Startup
 
-1. Trong **application lab**, thêm startup task giả lập `sleep 70s` hoặc cơ chế warm-up mô phỏng và vẫn **không báo startup complete** trước khi task thật hoàn tất.
-2. Nếu liveness fail sớm khi **không có startupProbe**, ghi nhận vì sao Pod restart trước khi app kịp init.
-3. Bật `startupProbe` với `failureThreshold * periodSeconds` đủ cho 70 giây cộng margin.
-4. Quan sát trong lúc startup pending: liveness/readiness chưa chạy, Pod chưa phục vụ traffic.
-5. Khi startup pass, readiness tiếp tục chịu trách nhiệm chặn traffic nếu app còn warm-up.
-6. Hạ ngưỡng startup trong lab xuống không đủ để kiểm chứng container bị restart do probe timeout; sau đó **khôi phục cấu hình hợp lý**.
+1. In the **lab application**, add a simulated `sleep 70s` startup task or warm-up delay, ensuring **startup completion is not signaled** before the task finishes.
+2. Observe early liveness failure **without `startupProbe`**, noting why the Pod restarts before initialization finishes.
+3. Enable `startupProbe` with `failureThreshold * periodSeconds` covering 70s plus margin.
+4. Watch during pending startup: liveness/readiness stay paused and the Pod receives no traffic.
+5. Once startup passes, verify readiness continues blocking traffic if warm-up remains incomplete.
+6. Intentionally shrink the lab startup budget below 70s to confirm timeout restarts, then **restore the proper config**.
 
-### Pha C — ghi bảng kết quả
+### Phase C — Record Results Table
 
-| Kịch bản | Startup thời gian thực | Startup budget | Restart count | Readiness đầu tiên | Kết luận |
+| Scenario | Actual startup time | Startup budget | Restart count | First readiness | Conclusion |
 |---|---:|---:|---:|---|---|
 | Baseline | ... | ... | ... | ... | ... |
-| Slow init, không startupProbe | ... | N/A | ... | ... | ... |
-| Slow init, có startupProbe | ... | ... | ... | ... | ... |
-| Startup budget cố ý quá ngắn | ... | ... | ... | ... | ... |
+| Slow init, no `startupProbe` | ... | N/A | ... | ... | ... |
+| Slow init, with `startupProbe` | ... | ... | ... | ... | ... |
+| Startup budget intentionally too short | ... | ... | ... | ... | ... |
 
-Không lấy thời gian restarts làm phép tính đơn giản `period * threshold` một cách chính xác tuyệt đối: scheduling, timeout và runtime cũng ảnh hưởng.
+Never treat restart timing as exact `period * threshold`: scheduling, timeouts, and runtime delays shift actual intervals.
 
-## 26. Bài thực hành B — DB outage, readiness và graceful drain
+## 26. Lab Exercise B — DB Outage, Readiness, and Graceful Drain
 
-**Mục tiêu:** thấy được readiness tách khỏi liveness và kiểm chứng ứng dụng không tự restart hàng loạt khi downstream chung lỗi.
+**Objective:** observe readiness decoupled from liveness and prove the app avoids fleet-wide restart storms during shared downstream outages.
 
-1. Dùng một dependency database **giả lập** hoặc instance DB riêng của lab, không đụng môi trường shared/prod.
-2. Bảo đảm `/health/live` không gọi DB; readiness có một rule đã định nghĩa rõ cho tình huống DB không phục vụ.
-3. Trong lab, đưa DB giả lập vào trạng thái unavailable trong 20–30 giây.
-4. Ghi `Ready` pods, liveness status, restartCount, Service endpoints, HTTP errors/goodput.
-5. Kiểm tra không có restart storm do liveness check DB.
-6. Khôi phục DB; quan sát readiness recovery/hysteresis và thời gian EndpointSlice cập nhật.
-7. Bắt đầu graceful termination của **một pod lab** theo quy trình rollout, quan sát `ready=false`, in-flight request completion và SIGTERM/Pod grace.
-8. So sánh `terminationGracePeriodSeconds` với thời gian request dài nhất có phép trong lab; không tạo công việc tài chính/đơn hàng thật.
-9. Ghi lại thời điểm proxy/Service ngừng chọn pod đang Terminating và những request còn tiếp tục do connection reuse.
-10. Tổng kết cơ chế thực sự làm hệ thống giữ SLO: đủ replicas, bounded retries, idempotency, DB recovery và readiness policy.
+1. Use a **mock** dependency database or isolated lab DB instance—never shared/prod.
+2. Ensure `/health/live` never touches the DB; readiness applies a clear rule when DB is unavailable.
+3. In the lab, make the mock DB unavailable for 20–30 seconds.
+4. Record `Ready` Pods, liveness state, `restartCount`, Service endpoints, and HTTP errors/goodput.
+5. Confirm zero restart storms from DB-coupled liveness checks.
+6. Restore the DB; observe readiness recovery/hysteresis and EndpointSlice update lag.
+7. Initiate graceful termination on **one lab Pod** per rollout procedure, observing `ready=false`, in-flight completion, and SIGTERM/Pod grace.
+8. Compare `terminationGracePeriodSeconds` against the longest permitted lab request; never generate real financial/order actions.
+9. Record when the proxy/Service stops choosing the Terminating Pod vs. requests continuing on reused connections.
+10. Summarize what truly protects SLOs: sufficient replicas, bounded retries, idempotency, DB recovery, and readiness policies.
 
-### 26.1. Các câu hỏi kiểm tra nhận thức
+### 26.1. Comprehension Check Questions
 
-- DB down có luôn khiến readiness fail không? **Tùy hợp đồng nghiệp vụ và degrade policy.**
-- DB down có nên khiến liveness fail không? **Thông thường không**, vì restart Tomcat không sửa DB.
-- StartupProbe pass có nghĩa Pod đã nhận user traffic chưa? **Chưa chắc**, readiness vẫn có thể fail.
-- Pod Ready=True có nghĩa user p99 luôn tốt không? **Không**, đó là điều kiện routing theo probe.
-- Readiness fail có restart container không? **Không chỉ vì readiness**, trừ khi process/probe khác cũng dẫn tới restart.
-- Kubelet xoá Pod khỏi Endpoints ngay khi app gọi `beginDrain()`? **Không tức thời**, phụ thuộc probe/Pod termination/controller propagation.
+- Should DB down always fail readiness? **Depends on business contract and degradation policy.**
+- Should DB down fail liveness? **Usually no**, because restarting Tomcat will not fix the DB.
+- Does `startupProbe` passing mean the Pod takes user traffic? **Not necessarily**; readiness can still be false.
+- Does `Pod Ready=True` guarantee user p99 is good? **No**; it only indicates probe-based routing eligibility.
+- Does readiness failing restart the container? **Not by itself**, unless another process/probe condition triggers restart.
+- Does kubelet strip a Pod from Endpoints instantaneously when the app calls `beginDrain()`? **No**; it depends on probe cycles, Pod termination, and controller propagation.
 
-## 27. Runbook ứng phó incident production
+## 27. Production Incident Response Runbooks
 
-### 27.1. Khi tất cả Pods đồng loạt NotReady
+### 27.1. When All Pods Turn NotReady Simultaneously
 
-1. Xác định thay đổi gần nhất: image, config, DB, DNS, ingress, Context path, Secrets.
-2. Kiểm tra Pod process có sống không và lỗi từ **readiness** hay **startup/liveness**.
-3. Xem dependency chung nào đang fail; nếu DB đang down, đánh giá fallback và không restart mọi Tomcat chỉ để thử.
-4. Xác minh health endpoint không cần user authentication/session và không gọi DB quá nặng.
-5. Bảo vệ capacity còn lại, áp dụng admission/load shedding theo runbook được phép.
-6. Giữ bằng chứng, ghi timeline; khôi phục dependency hoặc rollback config đúng nguyên nhân.
+1. Identify recent changes: images, configs, DB, DNS, ingress, Context path, Secrets.
+2. Check whether Pod processes are alive and whether failures come from **readiness** or **startup/liveness**.
+3. Check which shared dependency is failing; if the DB is down, evaluate fallbacks and avoid restarting every Tomcat blindly.
+4. Confirm health endpoints need no user auth/session and avoid heavy DB calls.
+5. Protect surviving capacity; apply admission control/load shedding per approved runbooks.
+6. Preserve evidence and timelines; restore the dependency or roll back offending configs.
 
-### 27.2. Khi Pods liên tục CrashLoopBackOff
+### 27.2. When Pods Loop in CrashLoopBackOff
 
-1. Kiểm tra last termination reason: `OOMKilled`, exit code, probe failure hoặc process exception.
-2. Nếu startupProbe fail: kiểm tra path, address, port, SSL, WAR deploy, startup timing và CPU quota.
-3. Nếu liveness fail sau startup: lấy thread dumps/JFR/GC/CPU/JMX có tác động thấp trước khi restart khi có thể.
-4. Nếu OOM: điều tra native memory/heap/threads và limits; tăng probe budget không sửa OOM.
-5. Nếu error ngay khi init: xác minh secrets/JDBC/schema/config, không che bằng restart liên tục.
-6. Sau sửa, rollout canary và theo dõi startup p95/p99, Ready replicas, errors và restarts.
+1. Check last termination reason: `OOMKilled`, exit code, probe failure, or process exception.
+2. If `startupProbe` failed: check path, address, port, SSL, WAR deployment, startup timing, and CPU quota.
+3. If `livenessProbe` failed post-startup: collect low-overhead thread dumps/JFR/GC/CPU/JMX before restarting if possible.
+4. If OOM: investigate native memory/heap/threads and limits; raising probe budgets will not cure OOM.
+5. If crashing at init: verify secrets/JDBC/schema/configs instead of masking with restarts.
+6. After fixing, canary-rollout and watch startup p95/p99, Ready replicas, errors, and restarts.
 
-### 27.3. Khi Pod Ready nhưng user vẫn thấy 502/504
+### 27.3. When Pods Are Ready Yet Users See 502/504
 
-1. Phân biệt proxy có nhận backend endpoints không; `Ready=True` không chứng minh ingress route đúng.
-2. Kiểm tra Service `targetPort`, Pod listen address và network policies.
-3. Đọc Connector busy threads, request queues, JDBC waits, DB locks và downstream timeouts.
-4. Nếu health được phục vụ từ management port khác, test health path **qua main Connector**.
-5. Kiểm tra retry amplification/timeout mismatch ở proxy và app; đừng sửa bằng tăng tất cả threads/probe timeouts.
-6. Giữ đúng semantics: 502/504 ở proxy có thể không xuất hiện trong Tomcat access log.
+1. Verify whether the proxy sees backend endpoints; `Ready=True` does not prove ingress routing matches.
+2. Check Service `targetPort`, Pod listen address, and network policies.
+3. Inspect Connector busy threads, request queues, JDBC waits, DB locks, and downstream timeouts.
+4. If health runs on a separate management port, test health **via the main Connector**.
+5. Check retry amplification and timeout mismatches between proxy and app; do not fix by blindly raising all threads/probe timeouts.
+6. Keep semantics clear: proxy 502/504 responses may never appear in Tomcat access logs.
 
-## 28. Những anti-pattern cần tránh
+## 28. Anti-Patterns to Avoid
 
-| Anti-pattern | Hậu quả | Thay thế tốt hơn |
+| Anti-pattern | Consequence | Better alternative |
 |---|---|---|
-| Dùng cùng một `/health` gọi DB cho cả liveness và readiness | DB down gây restart storm | Liveness nội bộ nhẹ; readiness theo business contract |
-| Chỉ dùng TCP port check cho readiness | Port mở dù Context/Servlet chưa phục vụ được | HTTP endpoint ứng dụng có state rõ |
-| Không có readiness, chỉ có startupProbe | Startup pass nhưng cache/tasks chưa xong vẫn nhận traffic | Readiness suốt lifecycle |
-| Tăng liveness initialDelay lên vài phút để che cold start | Deadlock sau startup bị phát hiện rất muộn | StartupProbe có ngân sách riêng |
-| Đặt `timeoutSeconds=1` trên Pod CPU-throttled mà chưa đo | False negatives và restart | Đo probe latency và đặt timeout hợp lý |
-| Đặt `failureThreshold=1` ở mọi liveness | Restart do một spike tạm thời | Ngưỡng theo failure budget |
-| Cho readiness đổi trạng thái theo CPU từng giây | Flapping, đẩy tải qua lại giữa pods | Hysteresis + admission control |
-| Expose `/manager`/JMX ra public để lấy health | Tăng rủi ro quản trị/bảo mật | Health endpoint riêng, network policy |
-| Health endpoint tạo session/login cookie | Heap/session churn, probe redirect | Endpoint no-session, 204/200 ngắn gọn |
-| Health URL không có Context path | Pod luôn NotReady/CrashLoop | Test backend URL thực trước rollout |
-| Health qua cổng Actuator riêng, app chính không nhận HTTP | False healthy | Main-port additional paths nếu phù hợp |
-| Thấy `CrashLoopBackOff` liền xóa Pod | Lặp lỗi, mất bằng chứng | Đọc events/lastState/previous logs |
-| Tăng startup budget liên tục để sửa OOM | Không giải quyết thiếu memory | Điều tra heap/native/GC/resources |
-| Sleep preStop dài hơn grace period | Không còn thời gian drain/Tomcat shutdown | Budget preStop + graceful + cleanup |
-| Đánh dấu tất cả Pods NotReady khi một service tùy chọn lỗi | Mất cả chức năng khỏe | Phân loại dependency bắt buộc, degrade |
-| Probe làm SQL/HTTP calls nặng cho mỗi request | Tạo thêm tải đúng lúc downstream yếu | Cache health state, deadline, low-cost checks |
-| Gọi `/health/ready` trả 200 vì PID còn sống | Cho traffic vào app chưa warm | Separate ready flag từ lifecycle thật |
-| Cho tất cả replicas migrate DB lúc startup | Lock contention, rollout block | Điều phối migration riêng/leader strategy |
-| Đo localhost thay cho Pod IP | Bỏ sót bind/network policy | Kiểm thử từ network path tương ứng kubelet |
-| Chỉ nhìn HTTP probe 204, không nhìn client SLO | Readiness xanh nhưng user 504 | Kết hợp proxy, Tomcat, DB và synthetic traffic |
+| Using one `/health` hitting the DB for both liveness and readiness | DB outage sparks restart storm | Lightweight internal liveness; contract-based readiness |
+| TCP port check alone for readiness | Port open while Context/Servlet broken | App HTTP endpoint reflecting real state |
+| Using `startupProbe` with no `readinessProbe` | Startup passes before caches/tasks finish, taking traffic early | Readiness running throughout lifecycle |
+| Setting huge liveness `initialDelay` to mask cold starts | Post-startup deadlocks go undetected too long | Dedicated `startupProbe` budget |
+| `timeoutSeconds=1` on CPU-throttled Pods unmeasured | False negatives and unnecessary restarts | Measure probe latency and size timeouts |
+| `failureThreshold=1` on all liveness probes | Restarts on single transient spikes | Threshold aligned with failure budget |
+| Tying readiness directly to 1-second CPU spikes | Flapping bounces load across Pods | Hysteresis + admission control |
+| Exposing `/manager`/JMX publicly for health checks | Widens admin/security attack surface | Dedicated health endpoint + network policy |
+| Health endpoint creates sessions/login cookies | Heap/session churn, probe redirects | Sessionless endpoint returning crisp 204/200 |
+| Health URL missing Context path | Pod stuck NotReady/CrashLoop | Test real backend URL before rollout |
+| Health only on separate Actuator port while main port hung | False healthy | Main-port additional paths when appropriate |
+| Deleting Pods immediately on `CrashLoopBackOff` | Repeats failure and destroys evidence | Read events/`lastState`/previous logs first |
+| Raising startup budgets repeatedly to fix OOM | Fails to solve memory exhaustion | Investigate heap/native/GC/resources |
+| `preStop` sleep longer than grace period | Leaves zero time for drain/Tomcat shutdown | Budget `preStop` + graceful + cleanup |
+| Marking all Pods NotReady when an optional service fails | Drops healthy core features | Classify required dependencies; degrade gracefully |
+| Probe runs heavy SQL/HTTP calls every request | Amplifies load when downstreams struggle | Cache health state with deadlines and cheap checks |
+| Returning 200 on `/health/ready` just because PID is alive | Routes traffic into unwarmed app | Drive ready flag from real lifecycle |
+| Every replica runs DB migrations at startup | Lock contention, rollout blocks | Separate coordinated migration/leader strategy |
+| Testing localhost instead of Pod IP | Misses bind address/network policy bugs | Test along kubelet's network path |
+| Watching HTTP 204 probes while ignoring client SLOs | Probes green while users hit 504 | Monitor proxy, Tomcat, DB, and synthetic traffic |
 
-## 29. Checklist trước khi đưa health probes lên production
+## 29. Pre-Production Health Probe Checklist
 
-- [ ] Đã viết rõ **khái niệm liveness/readiness/startup** và hành động mong đợi cho từng trạng thái.
-- [ ] Không đặt database/cache/downstream chung vào liveness theo cách gây restart cả fleet.
-- [ ] StartupProbe có budget dựa trên **cold-start p95/p99** và đủ margin được đo.
-- [ ] Liveness timeout/failureThreshold chịu được spike ngắn nhưng vẫn phát hiện kẹt thực.
-- [ ] Readiness có state lifecycle, không chỉ trả 200 khi port mở.
-- [ ] Endpoint health chạy nhẹ, không tạo `HttpSession`, không redirect login và không lộ secrets.
-- [ ] HTTP status thành công trả 200/204 trực tiếp, thất bại 503, không chỉ status 200 kèm JSON `"DOWN"`.
-- [ ] Probe path bao gồm đúng Tomcat Context path, Spring MVC path/Actuator path nếu có.
-- [ ] Port và scheme đúng Connector, app bind địa chỉ Pod IP có thể truy cập được khi dùng HTTP kubelet probe.
-- [ ] Nếu dùng Host-based virtual hosting, probe `Host` header đã được thiết kế rõ.
-- [ ] Có kiểm tra TLS/forwarded headers ở ingress, không dựa health response qua management port làm bằng chứng main port khỏe.
-- [ ] Nếu dùng Spring Boot, Actuator health groups/liveness/readiness được bật với dependency/security và đúng port.
-- [ ] Nếu dùng Tomcat standalone, không dùng shutdown port/Manager webapp công khai làm health API.
-- [ ] Phân biệt Docker HEALTHCHECK, systemd process restart và Kubernetes probes.
-- [ ] Tính đúng `successThreshold`/`failureThreshold` và không dùng các giá trị không được API chấp nhận.
-- [ ] Không bật probe-level termination grace trên readiness.
-- [ ] Pod grace đủ cho preStop, graceful shutdown, inflight work và cleanup có margin.
-- [ ] Khi Pod terminating, hiểu EndpointSlice `ready=false` và thời gian lan truyền LB không tức thời.
-- [ ] Hệ thống có capacity khi N-1 replicas, chính sách session/connection draining và retry có giới hạn.
-- [ ] Readiness không phụ thuộc tất cả dịch vụ tùy chọn và không rút cả fleet trong sự cố chung không cần thiết.
-- [ ] Metrics có time-to-ready, probe latency/failures, restarts, OOMKilled, Pod Ready và client SLO.
-- [ ] Đã thử image pull cold start, CPU throttling, DB timeout, Pod kill và graceful rollout trên staging/lab.
-- [ ] Có runbook khi health endpoint 404/401/302, pod NotReady hoặc CrashLoopBackOff.
-- [ ] Có canary và rollback nếu restart count/readiness flap/client errors tăng.
-- [ ] Không cấp quyền quản trị/cluster-admin hay log session tokens trong quá trình probe diagnostics.
+- [ ] Clearly documented **liveness/readiness/startup semantics** and expected actions for each state.
+- [ ] Shared databases/caches/downstreams excluded from liveness so outages never restart the fleet.
+- [ ] `startupProbe` budget derived from measured **cold-start p95/p99** with margin.
+- [ ] Liveness `timeout`/`failureThreshold` tolerate brief spikes while catching true hangs.
+- [ ] Readiness tracks application lifecycle state, not just open TCP ports.
+- [ ] Health endpoints run cheaply, create no `HttpSession`, never redirect to login, and leak no secrets.
+- [ ] Healthy responses return 200/204 directly; unhealthy return 503—not 200 with JSON `"DOWN"`.
+- [ ] Probe paths include the exact Tomcat Context path and Spring MVC/Actuator prefixes if present.
+- [ ] Ports and schemes match the Connector; app binds a Pod-IP-reachable address for kubelet HTTP probes.
+- [ ] With Host-based virtual hosting, probe `Host` headers are explicitly configured.
+- [ ] Ingress TLS/forwarded headers verified; management-port health is never mistaken for main-port health.
+- [ ] In Spring Boot, Actuator health groups/liveness/readiness configured with proper dependencies, security, and ports.
+- [ ] In standalone Tomcat, shutdown ports and public Manager webapps are never used as health APIs.
+- [ ] Clearly distinguished Docker `HEALTHCHECK`, systemd process restarts, and Kubernetes probes.
+- [ ] Calculated valid `successThreshold`/`failureThreshold` accepted by the API server.
+- [ ] Avoided unsupported probe-level termination grace on readiness.
+- [ ] Pod grace suffices for `preStop`, graceful shutdown, in-flight work, and cleanup with margin.
+- [ ] Accounted for asynchronous EndpointSlice `ready=false` and LB propagation delays on Pod termination.
+- [ ] System preserves N-1 replica capacity, connection/session draining, and bounded retries.
+- [ ] Readiness avoids unnecessary fleet-wide withdrawal over optional services.
+- [ ] Metrics track time-to-ready, probe latency/failures, restarts, `OOMKilled`, Pod Ready, and client SLOs.
+- [ ] Tested cold image pulls, CPU throttling, DB timeouts, Pod kills, and graceful rollouts in staging/labs.
+- [ ] Runbooks cover 404/401/302 health responses, NotReady Pods, and `CrashLoopBackOff`.
+- [ ] Canary and rollback criteria cover rising restarts, readiness flaps, or client error spikes.
+- [ ] Probe diagnostics never require cluster-admin privileges or log session tokens.
 
-## 30. Tổng kết
+## 30. Summary
 
-- **Liveness** trả lời “instance có cần restart không?”, **readiness** trả lời “có nên nhận traffic mới không?”, và **startupProbe** bảo vệ khoảng thời gian khởi tạo hợp lệ trước khi liveness/readiness định kỳ được chạy.
-- Tomcat process đang chạy hoặc Connector port mở **không chứng minh** Context, Servlet, Spring beans, cache và nghiệp vụ đã ready.
-- `startupProbe` thất bại đủ ngưỡng dẫn tới restart; `livenessProbe` thất bại đủ ngưỡng cũng dẫn tới restart; `readinessProbe` thất bại làm instance bị đánh dấu không sẵn sàng cho Service traffic nhưng **không tự restart** container.
-- Startup budget nên dựa trên thời gian khởi động **đã đo**, có margin; không dùng timeout lớn để che CPU/memory, Java classloading, schema migration hoặc lỗi init.
-- Liveness phải nhẹ và **không gắn trực tiếp vào sức khỏe một dependency chung**. Readiness có thể xét dependency thiết yếu nhưng phải hiểu tác động nếu tất cả replicas cùng bị rút khỏi Service.
-- Spring Boot Actuator cung cấp liveness/readiness health groups; với management port riêng, kiểm tra thêm đường trên **main Connector** để tránh báo xanh giả.
-- Đường health HTTP phải khớp **IP/port, scheme, Context path và servlet mapping** mà kubelet thực sự gọi. Không dùng localhost/container shell như bằng chứng duy nhất.
-- Khi terminate Pod, cần hiểu EndpointSlice, preStop, SIGTERM và `terminationGracePeriodSeconds`; readiness không thay thế graceful shutdown.
-- Quan sát **client SLO, capacity của các replicas còn lại, Pod events, restart causes, Tomcat Executor, DB và CPU/GC** để biết probes thực sự đang giúp hay đang tạo lỗi mới.
+- **Liveness** answers "does this instance need restarting?", **readiness** answers "should it take new traffic right now?", and **`startupProbe`** protects valid initialization before periodic liveness/readiness begin.
+- A running Tomcat process or open Connector port **does not prove** Contexts, Servlets, Spring beans, caches, and business logic are ready.
+- Failing `startupProbe` past threshold triggers restarts; failing `livenessProbe` past threshold triggers restarts; failing `readinessProbe` pulls the instance from Service traffic **without restarting** the container.
+- Base startup budgets on **measured** startup times with margin rather than inflating timeouts to hide CPU/memory limits, classloading, schema migrations, or init bugs.
+- Liveness must stay lightweight and **never couple directly to shared dependency outages**. Readiness may weigh critical dependencies while accounting for fleet-wide Service exhaustion.
+- Spring Boot Actuator exposes liveness/readiness health groups; when using a separate management port, also check paths on the **main Connector** to prevent false greens.
+- HTTP health paths must match the exact **IP/port, scheme, Context path, and servlet mapping** called by kubelet—never trust localhost shell checks alone.
+- On Pod termination, coordinate EndpointSlice, `preStop`, SIGTERM, and `terminationGracePeriodSeconds`; readiness never replaces graceful shutdown.
+- Monitor **client SLOs, surviving replica capacity, Pod events, restart reasons, Tomcat Executor, DB, and CPU/GC** to confirm probes help rather than amplify incidents.
 
-## Tài liệu tham khảo
+## References
 
 - [Kubernetes — Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/)
 - [Kubernetes — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
@@ -1281,4 +1281,4 @@ Không lấy thời gian restarts làm phép tính đơn giản `period * thresh
 - [Dockerfile Reference — HEALTHCHECK](https://docs.docker.com/reference/dockerfile/#healthcheck)
 - [systemd.service Reference](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html)
 
-Một cấu hình probe đúng không chỉ làm dashboard chuyển xanh. Nó phải giúp hệ thống **không đón traffic quá sớm, không restart vô ích và có đủ thời gian thoát ra an toàn** khi một Tomcat instance bị lỗi hoặc được thay thế. Phân biệt rõ ba tín hiệu và kiểm thử theo đúng network path, cold-start latency và failure modes của ứng dụng là cách xây dựng availability có thể đo được trong production.
+Proper probe configuration does more than turn dashboards green. It ensures the system **never accepts traffic too early, never restarts needlessly, and has time to exit safely** when a Tomcat instance fails or gets replaced. Separating all three signals and testing along real network paths, cold-start latencies, and failure modes is how you build measurable availability in production.

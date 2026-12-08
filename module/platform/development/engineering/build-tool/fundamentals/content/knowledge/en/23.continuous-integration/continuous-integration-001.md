@@ -1,149 +1,149 @@
-# Vai trò của CI trong việc kiểm chứng một thay đổi mã nguồn
+# The Role of CI in Verifying a Source Code Change
 
-Khi lập trình viên tạo một thay đổi mã nguồn, việc mã chạy được trên máy cá nhân mới chỉ là bước kiểm tra ban đầu. Môi trường local có thể đã có dependency trong cache, dùng JDK khác với môi trường phát hành, chứa file generated chưa được commit hoặc có cấu hình riêng của IDE. Một thay đổi cũng có thể ảnh hưởng đến module khác, làm hỏng test tích hợp hoặc vi phạm quy tắc chất lượng mà người viết chưa chạy.
+When a developer makes a source code change, getting the code to run on a personal machine is only an initial check. A local environment might already have dependencies in its cache, use a different JDK than the release environment, contain uncommitted generated files, or have IDE-specific configurations. A change can also affect other modules, break integration tests, or violate quality rules that the author has not run.
 
-Continuous Integration (CI) đưa thay đổi vào một quy trình build và kiểm chứng tự động, thường chạy trên môi trường sạch sau khi có commit hoặc pull request. CI lấy đúng source revision, thiết lập toolchain, resolve dependency, compile, chạy test và các kiểm tra đã được nhóm thống nhất. Kết quả được gửi lại dưới dạng trạng thái pass/fail, log và báo cáo để nhóm quyết định có thể review, merge hoặc phát hành thay đổi hay không.
+Continuous Integration (CI) puts the change into an automated build and verification process, typically running in a clean environment after a commit or pull request. CI checks out the exact source revision, sets up the toolchain, resolves dependencies, compiles, runs tests, and executes the checks agreed upon by the team. The results are sent back as a pass/fail status, logs, and reports so the team can decide whether the change can be reviewed, merged, or released.
 
-CI không tự chứng minh chương trình hoàn toàn đúng. Giá trị của CI nằm ở việc áp dụng cùng một quy trình kiểm tra cho mọi thay đổi, phát hiện lỗi sớm, tạo bằng chứng có thể truy vết và ngăn thay đổi chưa đạt điều kiện đi tiếp trong quy trình phát triển.
+CI does not by itself prove a program is completely bug-free. The value of CI lies in applying the same verification process to every change, catching errors early, producing traceable evidence, and preventing changes that fail required conditions from moving forward in the development workflow.
 
-## 1. Continuous Integration là gì?
+## 1. What Is Continuous Integration?
 
-Continuous Integration là thực hành tích hợp các thay đổi mã nguồn thường xuyên vào một nhánh chung và tự động kiểm tra chúng bằng build/test pipeline. Mỗi lần có thay đổi phù hợp, hệ thống CI có thể checkout source, chạy build và báo kết quả cho nhóm.
+Continuous Integration is the practice of integrating source code changes frequently into a shared branch and automatically verifying them using a build/test pipeline. Whenever an eligible change occurs, the CI system can check out the source, run the build, and report the results to the team.
 
 ~~~mermaid
 flowchart TD
-    A["Lập trình viên commit thay đổi"] --> B["Push branch hoặc mở pull request"]
-    B --> C["CI nhận sự kiện"]
-    C --> D["Checkout đúng revision"]
-    D --> E["Thiết lập JDK và build tool"]
-    E --> F["Compile và kiểm tra"]
+    A["Developer commits changes"] --> B["Push branch or open pull request"]
+    B --> C["CI receives event"]
+    C --> D["Checkout exact revision"]
+    D --> E["Set up JDK and build tool"]
+    E --> F["Compile and check"]
     F --> G["Unit / integration tests"]
-    G --> H["Phân tích và lưu báo cáo"]
-    H --> I{"Các required checks đạt?"}
-    I -->|Không| J["Trả trạng thái fail và chi tiết lỗi"]
-    I -->|Có| K["Cho phép review/merge theo chính sách"]
+    G --> H["Analyze and store reports"]
+    H --> I{"Required checks pass?"}
+    I -->|No| J["Return fail status and error details"]
+    I -->|Yes| K["Allow review/merge per policy"]
 ~~~
 
-CI thường được tích hợp với hệ thống quản lý source như GitHub, GitLab, Bitbucket hoặc Azure DevOps. Pipeline được kích hoạt bởi push, pull request, merge request, tag hoặc lịch chạy định kỳ.
+CI is typically integrated with a source management system such as GitHub, GitLab, Bitbucket, or Azure DevOps. The pipeline is triggered by a push, pull request, merge request, tag, or scheduled run.
 
-### 1.1. CI giải quyết những vấn đề nào?
+### 1.1. What Problems Does CI Solve?
 
-- Phát hiện lỗi compile và test ngay sau khi thay đổi được gửi lên.
-- Xác nhận source trong repository có thể build trên môi trường được kiểm soát.
-- Kiểm tra ảnh hưởng của thay đổi đến module hoặc consumer khác.
-- Áp dụng cùng formatter, static analysis, test và security checks cho mọi thay đổi.
-- Cung cấp log/report để reviewer hiểu kết quả thay đổi.
-- Ngăn merge khi required checks chưa đạt.
-- Tạo dấu vết về commit, môi trường và artifact được tạo.
+- Detecting compile and test errors right after a change is pushed.
+- Confirming that the source in the repository can be built in a controlled environment.
+- Checking the impact of a change on other modules or consumers.
+- Applying the same formatter, static analysis, tests, and security checks to every change.
+- Providing logs/reports so reviewers understand the results of the change.
+- Blocking merges when required checks have not passed.
+- Creating an audit trail of the commit, environment, and produced artifacts.
 
-Nếu không có CI, nhóm thường dựa vào việc từng lập trình viên tự chạy một tập lệnh khác nhau. Điều đó làm kết quả phụ thuộc vào thói quen và môi trường cá nhân, đồng thời khiến lỗi tích hợp chỉ xuất hiện muộn.
+Without CI, teams often rely on individual developers running different sets of commands manually. This makes results dependent on personal habits and environments, while causing integration errors to surface late.
 
-### 1.2. CI và Continuous Delivery/Deployment
+### 1.2. CI and Continuous Delivery/Deployment
 
-CI tập trung vào việc tích hợp và kiểm chứng thay đổi. Continuous Delivery mở rộng quy trình để sản phẩm sau khi kiểm chứng có thể được đóng gói và sẵn sàng phát hành. Continuous Deployment tự động đưa thay đổi đã đạt điều kiện lên môi trường đích theo chính sách.
+CI focuses on integrating and verifying changes. Continuous Delivery extends the workflow so that the verified product can be packaged and ready for release. Continuous Deployment automatically deploys qualifying changes to the target environment according to policy.
 
-| Thực hành | Trọng tâm |
+| Practice | Focus |
 |---|---|
-| Continuous Integration | Tích hợp thường xuyên và tự động kiểm chứng thay đổi |
-| Continuous Delivery | Duy trì khả năng phát hành sản phẩm sau khi các kiểm tra đạt |
-| Continuous Deployment | Tự động triển khai thay đổi đủ điều kiện lên môi trường đã chọn |
+| Continuous Integration | Frequent integration and automated verification of changes |
+| Continuous Delivery | Maintaining the ability to release the product after checks pass |
+| Continuous Deployment | Automatically deploying qualifying changes to the selected environment |
 
-Một pipeline có thể thực hiện CI mà không tự deploy production. Việc deploy cần thêm kiểm soát môi trường, quyền truy cập, approval, rollback và quan sát sau triển khai.
+A pipeline can perform CI without automatically deploying to production. Deployment requires additional environment controls, access permissions, approvals, rollback mechanisms, and post-deployment observability.
 
-## 2. CI kiểm chứng một thay đổi ở những thời điểm nào?
+## 2. When Does CI Verify a Change?
 
-Pipeline thường được thiết kế theo sự kiện để đưa phản hồi đến đúng thời điểm.
+Pipelines are typically event-driven to deliver feedback at the right time.
 
-### 2.1. Khi push commit
+### 2.1. On Commit Push
 
-Khi lập trình viên push một commit lên branch, CI có thể chạy build và test cho revision mới. Điều này giúp phát hiện lỗi sớm trước khi tạo pull request hoặc trước khi merge vào nhánh chung.
+When a developer pushes a commit to a branch, CI can run the build and tests for the new revision. This helps catch errors early before creating a pull request or merging into a shared branch.
 
-### 2.2. Khi mở hoặc cập nhật pull request
+### 2.2. On Opening or Updating a Pull Request
 
-Pull request là điểm quan trọng để kiểm tra thay đổi trong ngữ cảnh tích hợp. CI có thể chạy trên head commit của pull request, hoặc trên một merge result giả lập giữa branch nguồn và branch đích tùy nền tảng.
+A pull request is a critical point for checking a change in an integration context. Depending on the platform, CI can run on the head commit of the pull request or on a simulated merge result between the source branch and target branch.
 
-Hai cách này trả lời các câu hỏi khác nhau:
+These two approaches answer different questions:
 
-- Kiểm tra head commit xác nhận riêng nội dung branch nguồn.
-- Kiểm tra merge result giúp phát hiện vấn đề chỉ xuất hiện khi kết hợp với branch đích hiện tại.
+- Checking the head commit verifies the contents of the source branch in isolation.
+- Checking the merge result helps detect issues that only appear when combined with the current target branch.
 
-Nền tảng có thể tạo merge commit tạm thời để chạy CI. Cần biết pipeline đang kiểm tra revision nào và hiển thị SHA đó trong log/report.
+The platform may create a temporary merge commit to run CI. It is important to know which revision the pipeline is checking and to display that SHA in the logs/reports.
 
-### 2.3. Khi merge vào nhánh chính
+### 2.3. On Merge to the Main Branch
 
-Sau khi merge, pipeline trên nhánh chính xác nhận trạng thái tích hợp thực tế. Kết quả pull request trước merge không thay thế hoàn toàn build sau merge, vì branch đích có thể đã thay đổi hoặc quá trình merge tạo ra một revision mới.
+After merging, the pipeline on the main branch confirms the actual integrated state. Pre-merge pull request results do not completely replace post-merge builds, because the target branch may have changed or the merge process creates a new revision.
 
-### 2.4. Khi tạo tag hoặc release
+### 2.4. On Creating a Tag or Release
 
-Release pipeline thường chạy lại các kiểm tra cần thiết trên tag hoặc commit phát hành, tạo artifact và lưu metadata. Việc phát hành nên gắn với một revision xác định để có thể truy vết artifact về source.
+A release pipeline typically re-runs necessary checks on the release tag or commit, builds artifacts, and stores metadata. Releases should be tied to a specific revision so artifacts can be traced back to the source.
 
-### 2.5. Chạy theo lịch
+### 2.5. On a Schedule
 
-Một số kiểm tra không cần chạy trên mọi commit, ví dụ full integration test tốn nhiều thời gian, kiểm tra tương thích với nhiều JDK hoặc OS, dependency vulnerability scan toàn diện, kiểm tra hiệu năng hoặc dependency update.
+Some checks do not need to run on every commit, such as long-running full integration tests, compatibility checks across multiple JDKs or OSes, comprehensive dependency vulnerability scans, performance checks, or dependency updates.
 
-Pipeline định kỳ bổ sung cho kiểm tra pull request. Không nên dùng lịch chạy thay cho các kiểm tra nhanh cần thiết trước khi merge.
+Scheduled pipelines complement pull request checks. Schedules should not be used as a substitute for fast checks required before merging.
 
-## 3. CI bắt đầu bằng checkout đúng source
+## 3. CI Starts by Checking Out the Right Source
 
-Một pipeline chỉ có ý nghĩa nếu biết nó đang kiểm tra source nào.
+A pipeline is only meaningful if it knows which source it is verifying.
 
-Thông tin nên được ghi nhận:
+Information that should be recorded:
 
-- Repository và commit SHA.
-- Branch/tag hoặc pull request number.
-- Base revision và head revision nếu là pull request.
-- Submodule commit nếu repository sử dụng submodule.
-- Git LFS object nếu có.
-- Trạng thái working tree sau checkout.
+- Repository and commit SHA.
+- Branch/tag or pull request number.
+- Base revision and head revision if it is a pull request.
+- Submodule commits if the repository uses submodules.
+- Git LFS objects if present.
+- Working tree status after checkout.
 
-### 3.1. Checkout sạch
+### 3.1. Clean Checkout
 
-CI runner thường checkout source vào workspace mới hoặc workspace được làm sạch trước khi chạy. Điều này giúp tránh phụ thuộc vào file chưa commit hoặc output cũ từ lần build trước.
+CI runners typically check out the source into a fresh workspace or a workspace cleaned before running. This avoids depending on uncommitted files or stale outputs from a previous build.
 
-Checkout sạch không tự bảo đảm toàn bộ môi trường sạch: dependency cache, tool cache, Docker image hoặc remote service có thể vẫn được tái sử dụng. Tuy nhiên, source tree nên phản ánh đúng revision được yêu cầu.
+A clean checkout does not automatically guarantee the entire environment is clean: dependency caches, tool caches, Docker images, or remote services may still be reused. However, the source tree should reflect the exact requested revision.
 
-### 3.2. Submodule và Git LFS
+### 3.2. Submodules and Git LFS
 
-Nếu repository sử dụng Git submodule, pipeline cần khởi tạo và checkout đúng commit submodule được tham chiếu. Nếu dùng Git LFS, pipeline cần tải đúng nội dung object thay vì chỉ lấy pointer file. Thiếu submodule hoặc LFS object có thể làm build thất bại hoặc khiến task xử lý sai dữ liệu.
+If a repository uses Git submodules, the pipeline must initialize and check out the exact referenced submodule commit. If using Git LFS, the pipeline must fetch the actual object contents rather than only retrieving pointer files. Missing submodules or LFS objects can cause the build to fail or tasks to process incorrect data.
 
-### 3.3. Không kiểm tra nhầm revision
+### 3.3. Avoiding Checking Out the Wrong Revision
 
-Trong pull request, một số nền tảng cung cấp ref đặc biệt đại diện cho merge result. Hãy ghi SHA thực tế được checkout trong log. Khi điều tra lỗi, so sánh revision CI chạy với revision mà reviewer nghĩ đang được kiểm tra.
+In pull requests, some platforms provide a special ref representing the merge result. Record the actual checked-out SHA in the log. When investigating failures, compare the revision CI ran against the revision reviewers thought was being checked.
 
-## 4. Thiết lập môi trường build nhất quán
+## 4. Setting Up a Consistent Build Environment
 
-CI cần thiết lập build tool và JDK theo yêu cầu dự án. Nếu dùng Gradle hoặc Maven Wrapper, pipeline nên chạy Wrapper từ repository thay vì dựa vào bản cài toàn cục trên runner.
+CI needs to set up the build tool and JDK as required by the project. If using the Gradle or Maven Wrapper, the pipeline should run the Wrapper from the repository instead of relying on a global installation on the runner.
 
 ### 4.1. Gradle Wrapper
 
-Gradle Wrapper giúp cố định Gradle distribution của dự án. Các file thường được commit gồm:
+The Gradle Wrapper pins the project's Gradle distribution. Commonly committed files include:
 
     gradlew
     gradlew.bat
     gradle/wrapper/gradle-wrapper.jar
     gradle/wrapper/gradle-wrapper.properties
 
-Pipeline có thể chạy:
+The pipeline can run:
 
     ./gradlew --version
     ./gradlew clean check
 
-Wrapper cố định Gradle version, nhưng JDK dùng để chạy Gradle và toolchain compile vẫn cần được thiết lập riêng.
+The Wrapper pins the Gradle version, but the JDK used to run Gradle and the compile toolchain still need to be configured separately.
 
 ### 4.2. Maven Wrapper
 
-Maven Wrapper giúp dự án sử dụng Maven version được khai báo trong repository:
+The Maven Wrapper ensures the project uses the Maven version declared in the repository:
 
     ./mvnw --version
     ./mvnw --batch-mode clean verify
 
-Trên Windows, pipeline có thể dùng mvnw.cmd. Wrapper giúp giảm khác biệt giữa máy cá nhân và CI do mỗi nơi cài một Maven version khác nhau.
+On Windows, the pipeline can use mvnw.cmd. The Wrapper reduces differences between personal machines and CI caused by different locally installed Maven versions.
 
-### 4.3. JDK và Java toolchain
+### 4.3. JDK and Java Toolchain
 
-Pipeline nên chọn JDK vendor/version phù hợp với dự án. Cần phân biệt JDK chạy Gradle/Maven, JDK toolchain dùng để compile/test, Java release mà bytecode/API hướng tới và runtime Java dùng để chạy artifact trong môi trường đích.
+The pipeline should select a JDK vendor/version appropriate for the project. Distinguish between the JDK running Gradle/Maven, the JDK toolchain used for compiling/testing, the Java release targeted by bytecode/APIs, and the Java runtime used to run the artifact in the target environment.
 
-Ví dụ, Gradle có thể chạy trên JDK 21 nhưng compile hướng tới Java 17:
+For example, Gradle can run on JDK 21 while compiling for Java 17:
 
     java {
         toolchain {
@@ -155,64 +155,64 @@ Ví dụ, Gradle có thể chạy trên JDK 21 nhưng compile hướng tới Jav
         options.release = 17
     }
 
-Nếu local dùng JDK 21 nhưng CI dùng JDK 17, build có thể cho kết quả khác hoặc không khởi chạy được Gradle/plugin. Hãy ghi log java -version, javac -version và phiên bản Wrapper ở đầu pipeline.
+If local uses JDK 21 while CI uses JDK 17, the build may produce different results or fail to start Gradle/plugins. Log java -version, javac -version, and the Wrapper version at the start of the pipeline.
 
-### 4.4. Hệ điều hành và kiến trúc
+### 4.4. Operating System and Architecture
 
-Một pipeline dùng runner Linux có thể không phát hiện lỗi chỉ xảy ra trên Windows hoặc macOS. Các yếu tố như case sensitivity của filesystem, line endings, shell, quyền executable, native library và CPU architecture có thể ảnh hưởng build.
+A pipeline using a Linux runner may miss errors that only occur on Windows or macOS. Factors such as filesystem case sensitivity, line endings, shells, executable permissions, native libraries, and CPU architecture can affect the build.
 
-Nếu sản phẩm hỗ trợ nhiều môi trường, có thể dùng CI matrix để chạy các tổ hợp OS/JDK quan trọng. Không nhất thiết chạy mọi tổ hợp trên mọi commit; hãy chọn tập kiểm tra phù hợp với rủi ro và thời gian phản hồi.
+If the product supports multiple environments, a CI matrix can be used to run important OS/JDK combinations. It is not necessary to run every combination on every commit; choose a check suite suited to the risk and feedback time.
 
-## 5. Các bước kiểm chứng thường có trong pipeline Java
+## 5. Common Verification Steps in a Java Pipeline
 
-Một pipeline Java có thể bao gồm nhiều lớp kiểm tra. Mỗi lớp có mục tiêu và chi phí khác nhau.
+A Java pipeline can include multiple layers of checks. Each layer has a different goal and cost.
 
-| Bước | Mục tiêu | Ví dụ |
+| Step | Goal | Examples |
 |---|---|---|
-| Validate build configuration | Kiểm tra cấu hình và plugin | Gradle help, Maven validate |
-| Compile | Phát hiện lỗi source/type/API | JavaCompile, Maven Compiler |
-| Format check | Đảm bảo source theo formatter | Spotless check |
-| Style/lint | Kiểm tra quy ước và mẫu code | Checkstyle, PMD |
-| Static analysis | Tìm lỗi tiềm ẩn | SpotBugs, Error Prone, Sonar analyzers |
-| Unit test | Kiểm tra hành vi đơn vị | JUnit |
-| Integration test | Kiểm tra tương tác giữa thành phần | Testcontainers, test database |
-| Coverage | Đo phần code được test thực thi | JaCoCo |
-| Dependency/security scan | Phát hiện dependency có rủi ro | Dependency scanner, SBOM tooling |
-| Package | Tạo artifact | JAR, WAR |
+| Validate build configuration | Verify configuration and plugins | Gradle help, Maven validate |
+| Compile | Detect source/type/API errors | JavaCompile, Maven Compiler |
+| Format check | Ensure source follows formatter | Spotless check |
+| Style/lint | Check conventions and code patterns | Checkstyle, PMD |
+| Static analysis | Find potential bugs | SpotBugs, Error Prone, Sonar analyzers |
+| Unit test | Verify unit behavior | JUnit |
+| Integration test | Verify interaction between components | Testcontainers, test database |
+| Coverage | Measure code executed by tests | JaCoCo |
+| Dependency/security scan | Detect risky dependencies | Dependency scanner, SBOM tooling |
+| Package | Produce artifact | JAR, WAR |
 
-Không phải dự án nào cũng cần tất cả các bước trên ở mọi lần chạy. Điều quan trọng là nhóm xác định bước nào bắt buộc trước merge, bước nào chạy định kỳ và bước nào cần trước release.
+Not every project needs all of the above steps on every run. What matters is that the team defines which steps are mandatory before merging, which run on a schedule, and which are required before release.
 
 ### 5.1. Compile
 
-Compile kiểm tra source có hợp lệ với compiler, classpath và Java release đã chọn hay không. Đây là phản hồi nhanh và thường nên chạy trên mọi pull request.
+Compile checks whether the source is valid against the selected compiler, classpath, and Java release. This provides fast feedback and should generally run on every pull request.
 
-### 5.2. Unit test
+### 5.2. Unit Test
 
-Unit test kiểm tra các hành vi nhỏ với input và dependency được kiểm soát. CI nên chạy test và lưu report để biết test nào fail, assertion nào không đạt và stack trace liên quan.
+Unit tests verify small behaviors with controlled inputs and dependencies. CI should run tests and save reports to know which tests failed, which assertions did not pass, and the associated stack traces.
 
-### 5.3. Integration test
+### 5.3. Integration Test
 
-Integration test xác nhận các thành phần phối hợp, ví dụ ứng dụng với database, HTTP service, message broker hoặc file system. Test này có thể cần service container, credential hoặc dữ liệu fixture.
+Integration tests confirm that components work together, such as the application with a database, HTTP service, message broker, or file system. These tests may require service containers, credentials, or fixture data.
 
-Nếu integration test tốn thời gian, có thể tách thành job riêng nhưng vẫn phải quyết định rõ test nào là required check trước merge và test nào chạy ở pipeline sâu hơn.
+If integration tests are time-consuming, they can be split into a separate job, while still clearly deciding which tests are required checks before merging and which run in a deeper pipeline.
 
-### 5.4. Static analysis và formatting
+### 5.4. Static Analysis and Formatting
 
-Formatter check, Checkstyle, PMD, SpotBugs hoặc Sonar analysis giúp phát hiện vấn đề mà compile/test có thể bỏ sót. Các rule và threshold cần được quản lý trong repository hoặc hệ thống quality profile để mọi lần chạy có chính sách nhất quán.
+Formatter checks, Checkstyle, PMD, SpotBugs, or Sonar analysis help detect issues that compilation and tests may miss. Rules and thresholds should be managed in the repository or a quality profile system so every run enforces a consistent policy.
 
 ### 5.5. Coverage
 
-JaCoCo có thể tạo báo cáo coverage và kiểm tra threshold. Coverage là tín hiệu về phần code được thực thi, không phải thước đo trực tiếp cho chất lượng assertion hoặc số bug còn lại. Nên xem coverage của code mới và kết hợp với test review.
+JaCoCo can generate coverage reports and check thresholds. Coverage is a signal of how much code was executed, not a direct measure of assertion quality or remaining bugs. Look at coverage of new code and combine it with test reviews.
 
-### 5.6. Security và dependency checks
+### 5.6. Security and Dependency Checks
 
-Dependency scan có thể phát hiện thư viện chứa lỗ hổng đã biết. Kết quả phụ thuộc database vulnerability, version dependency và policy của tổ chức. Nên lưu thời điểm scan, tool version và nguồn advisory để giải thích vì sao cùng source có thể có kết quả scan khác nhau ở các ngày khác nhau.
+Dependency scans can detect libraries containing known vulnerabilities. Results depend on the vulnerability database, dependency versions, and organizational policies. Record the scan timestamp, tool version, and advisory source to explain why the same source might yield different scan results on different days.
 
-## 6. CI với Gradle
+## 6. CI with Gradle
 
-Gradle Java plugin cung cấp lifecycle task check để tập hợp các bước verification. Các plugin như Checkstyle, PMD, JaCoCo và Spotless có thể tạo task riêng và nối chúng vào check.
+The Gradle Java plugin provides the check lifecycle task to aggregate verification steps. Plugins such as Checkstyle, PMD, JaCoCo, and Spotless can create their own tasks and wire them into check.
 
-Một build script có thể cấu hình:
+A build script can configure:
 
     plugins {
         id 'java'
@@ -237,94 +237,94 @@ Một build script có thể cấu hình:
         dependsOn('spotlessCheck')
     }
 
-Đây là cấu hình minh họa; phiên bản plugin cần được chọn theo Gradle/JDK mà dự án hỗ trợ. Một số plugin tự nối task của mình vào check, vì vậy hãy kiểm tra task graph trước khi thêm dependency trùng lặp.
+This is an illustrative configuration; plugin versions must be chosen according to the Gradle/JDK versions supported by the project. Some plugins automatically wire their tasks into check, so inspect the task graph before adding duplicate dependencies.
 
-Chạy verification:
+Running verification:
 
     ./gradlew clean check
 
-Nếu cần đóng gói:
+If packaging is needed:
 
     ./gradlew clean build
 
-Với Java plugin, build thường phụ thuộc vào check và assemble, nên build là điểm vào tổng hợp cho verification và packaging theo convention. Dự án có thể tùy chỉnh lifecycle, do đó cần xác nhận các task bắt buộc thực sự được nối vào.
+With the Java plugin, build typically depends on check and assemble, making build the combined entry point for verification and packaging by convention. Projects can customize the lifecycle, so verify that mandatory tasks are actually wired in.
 
-### 6.1. Chạy task riêng để điều tra
+### 6.1. Running Individual Tasks for Investigation
 
-Khi pipeline fail ở một bước, có thể chạy task tương ứng:
+When a pipeline fails at a specific step, the corresponding task can be run directly:
 
     ./gradlew test
     ./gradlew checkstyleMain
     ./gradlew jacocoTestReport
     ./gradlew dependencies --configuration runtimeClasspath
 
-Task path có thể khác khi dự án nhiều module. Dùng project path rõ ràng, ví dụ :service:check hoặc :library:test.
+Task paths can differ in multi-module projects. Use explicit project paths, such as :service:check or :library:test.
 
-### 6.2. Build scan và log
+### 6.2. Build Scans and Logs
 
-Gradle log ở mức info/debug có thể giúp hiểu task nào chạy, task nào up-to-date, task nào lấy từ cache và dependency nào được resolve. Build scan có thể cung cấp thông tin chi tiết hơn về task graph, thời gian và môi trường, tùy dịch vụ và cấu hình.
+Gradle logs at info/debug levels help reveal which tasks ran, which were up-to-date, which were fetched from cache, and which dependencies were resolved. Build scans can provide deeper details on the task graph, timing, and environment, depending on the service and configuration.
 
-Trước khi publish build scan, cần xem chính sách dữ liệu của tổ chức vì scan có thể chứa tên project, đường dẫn, thông tin môi trường hoặc metadata build.
+Before publishing a build scan, review the organization's data policy because scans can contain project names, file paths, environment details, or build metadata.
 
-## 7. CI với Maven
+## 7. CI with Maven
 
-Maven có default lifecycle với các phase như validate, compile, test, package, verify, install và deploy. Pipeline có thể chạy đến phase phù hợp để kích hoạt các plugin goals đã được gắn vào lifecycle.
+Maven has a default lifecycle with phases such as validate, compile, test, package, verify, install, and deploy. A pipeline can run up to the appropriate phase to trigger plugin goals bound to the lifecycle.
 
-Ví dụ:
+For example:
 
     ./mvnw --batch-mode clean verify
 
-Lệnh này chạy các phase trước và bao gồm verify trong default lifecycle. Nếu plugin chỉ được khai báo mà goal không được gắn vào phase hoặc không được gọi trực tiếp, nó có thể không chạy khi thực hiện lệnh này.
+This command runs phases up to and including verify in the default lifecycle. If a plugin is declared without binding its goal to a phase or invoking it directly, it may not run during this command.
 
-### 7.1. Vì sao thường dùng verify trong CI?
+### 7.1. Why Is verify Commonly Used in CI?
 
-Verify là một phase thích hợp để chạy các bước xác minh bổ sung sau test/package, ví dụ integration checks, static analysis hoặc coverage verification. Dự án cần cấu hình plugin executions để các bước này thực sự chạy ở phase tương ứng.
+Verify is an appropriate phase for running additional verification steps after test/package, such as integration checks, static analysis, or coverage verification. The project needs to configure plugin executions so these steps actually run in the corresponding phase.
 
-### 7.2. Phân biệt verify, install và deploy
+### 7.2. Distinguishing verify, install, and deploy
 
-- verify: chạy các kiểm tra được gắn đến phase verify.
-- install: cài artifact vào local Maven repository.
-- deploy: publish artifact lên remote repository theo cấu hình.
+- verify: runs checks bound up to the verify phase.
+- install: installs the artifact into the local Maven repository.
+- deploy: publishes the artifact to a remote repository according to configuration.
 
-CI pull request thường không cần deploy artifact production. Release pipeline mới thực hiện publish/deploy theo quyền và approval được kiểm soát.
+Pull request CI usually does not need to deploy production artifacts. A release pipeline performs publish/deploy under controlled permissions and approvals.
 
-### 7.3. Xem dependency graph và effective POM
+### 7.3. Inspecting Dependency Graph and Effective POM
 
-Khi local và CI resolve dependency khác nhau, có thể dùng:
+When local and CI resolve dependencies differently, you can use:
 
     ./mvnw dependency:tree -Dverbose
     ./mvnw help:effective-pom
 
-Dependency tree cho biết dependency bắc cầu và version được chọn; effective POM giúp hiểu parent, profile, plugin và dependency management sau khi hợp nhất.
+The dependency tree shows transitive dependencies and selected versions; the effective POM helps understand the merged parent, profiles, plugins, and dependency management.
 
-## 8. Thiết kế pipeline nhiều giai đoạn
+## 8. Designing a Multi-Stage Pipeline
 
-Một pipeline không nhất thiết chạy mọi thứ trong một job. Có thể chia thành các stage hoặc job để phản hồi nhanh và cô lập môi trường.
+A pipeline does not have to run everything in a single job. It can be split into stages or jobs for fast feedback and environment isolation.
 
 ~~~mermaid
 flowchart TD
-    A["Checkout"] --> B["Compile và format"]
+    A["Checkout"] --> B["Compile and format"]
     B --> C["Unit tests"]
-    C --> D["Static analysis và coverage"]
+    C --> D["Static analysis and coverage"]
     D --> E["Integration tests"]
     E --> F["Package artifact"]
-    F --> G["Lưu artifact và reports"]
-    G --> H["Release/deploy stage có kiểm soát"]
+    F --> G["Store artifacts and reports"]
+    G --> H["Controlled release/deploy stage"]
 ~~~
 
-Ví dụ cách chia:
+Example split:
 
-- Job nhanh: compile, format, unit test.
-- Job phân tích: static analysis, coverage, dependency scan.
-- Job tích hợp: database/service containers và integration tests.
-- Job package: tạo JAR/WAR và lưu artifact.
-- Job release: chỉ chạy từ tag hoặc nhánh được phép, có quyền publish/deploy.
+- Fast job: compile, format, unit tests.
+- Analysis job: static analysis, coverage, dependency scan.
+- Integration job: database/service containers and integration tests.
+- Package job: build JAR/WAR and store artifact.
+- Release job: runs only from allowed tags or branches, with publish/deploy permissions.
 
-Một job có thể phụ thuộc vào kết quả job khác. Nếu compile fail, không cần chạy integration test sử dụng artifact chưa được tạo. Tuy nhiên, nếu muốn thu thập nhiều loại finding cùng lúc, có thể cấu hình một số job chạy song song và tổng hợp kết quả sau.
+A job can depend on the results of another job. If compilation fails, there is no need to run integration tests that use an artifact that was not created. However, if you want to collect multiple types of findings simultaneously, you can configure certain jobs to run in parallel and aggregate results afterward.
 
-## 9. CI matrix: kiểm tra nhiều JDK và hệ điều hành
+## 9. CI Matrix: Testing Multiple JDKs and Operating Systems
 
-CI matrix chạy cùng một job với nhiều tổ hợp giá trị. Ví dụ, một thư viện cần hỗ trợ Java 17 và 21 có thể có hai job tương ứng, mỗi job thiết lập một JDK rồi chạy cùng lệnh verification.
+A CI matrix runs the same job across multiple combinations of values. For example, a library that needs to support Java 17 and 21 can have two corresponding jobs, each setting up a JDK and running the same verification command.
 
 ~~~yaml
 strategy:
@@ -340,51 +340,51 @@ steps:
     run: ./gradlew clean check
 ~~~
 
-Đây là ví dụ cấu trúc GitHub Actions; trong workflow thật, giá trị matrix cần được truyền vào java-version theo cú pháp expression của nền tảng. Nếu build tool chỉ chạy trên một số JDK, có thể tách JDK chạy Gradle khỏi toolchain compile.
+This is a structural GitHub Actions example; in a real workflow, the matrix value needs to be passed into java-version using the platform's expression syntax. If the build tool only runs on certain JDKs, separate the JDK running Gradle from the compile toolchain.
 
-Matrix hữu ích khi thư viện hỗ trợ nhiều Java release, ứng dụng chạy trên nhiều OS, có native code/platform-specific resource hoặc cần xác nhận tương thích với nhiều database/runtime.
+A matrix is useful when a library supports multiple Java releases, an application runs on multiple OSes, there is native code/platform-specific resources, or compatibility must be verified across multiple databases/runtimes.
 
-Không nên tạo matrix quá lớn cho mọi pull request nếu chi phí cao. Có thể chạy một tổ hợp nhanh trên pull request và mở rộng matrix trên nhánh chính hoặc lịch định kỳ.
+Do not create an overly large matrix for every pull request if the cost is high. You can run a fast combination on pull requests and expand the matrix on the main branch or on a recurring schedule.
 
-## 10. Required checks và branch protection
+## 10. Required Checks and Branch Protection
 
-CI chỉ có tác dụng ngăn merge nếu kết quả pipeline được liên kết với quy tắc của repository. Một job có thể fail nhưng pull request vẫn merge được nếu branch protection không yêu cầu trạng thái đó.
+CI only prevents merges if pipeline results are linked to repository rules. A job can fail yet a pull request can still be merged if branch protection does not require that status.
 
-Các khái niệm:
+Key concepts:
 
-- **Status check:** trạng thái do CI job hoặc integration gửi về hệ thống quản lý source.
-- **Required check:** status check bắt buộc phải thành công trước khi merge.
-- **Branch protection/ruleset:** chính sách bảo vệ nhánh, quy định required checks, review và các điều kiện khác.
+- **Status check:** a status reported by a CI job or integration back to the source management system.
+- **Required check:** a status check that must succeed before merging.
+- **Branch protection/ruleset:** branch protection policy specifying required checks, reviews, and other conditions.
 
-Một pull request có thể yêu cầu build và unit test pass, format/static analysis pass, required integration checks pass, review từ người có quyền và branch được cập nhật với trạng thái mới nhất của base branch.
+A pull request might require build and unit tests to pass, formatting/static analysis to pass, required integration checks to pass, reviews from authorized approvers, and the branch to be up-to-date with the latest state of the base branch.
 
-Tên required check cần ổn định. Nếu đổi tên job trong workflow mà branch protection vẫn yêu cầu tên cũ, repository có thể chặn merge hoặc không áp dụng đúng kiểm tra mong muốn.
+Required check names must be stable. If a job name in the workflow changes while branch protection still requires the old name, the repository might block merges or fail to enforce the intended check.
 
-### 10.1. Tránh status check không đại diện cho công việc
+### 10.1. Avoiding Status Checks That Do Not Represent the Work
 
-Một job tổng hợp có thể báo success dù một job con bị bỏ qua ngoài ý muốn. Hãy kiểm tra điều kiện if/needs và cách workflow xử lý skipped jobs. Required check phải phản ánh đúng các kiểm tra bắt buộc.
+An aggregate job can report success even if a child job was unintentionally skipped. Check `if`/`needs` conditions and how the workflow handles skipped jobs. Required checks must accurately reflect the mandatory checks.
 
-### 10.2. Re-run và kết quả mới nhất
+### 10.2. Re-runs and Latest Results
 
-Khi CI fail do lỗi hạ tầng tạm thời, có thể re-run job. Tuy nhiên, kết quả cần gắn với cùng source revision và cần ghi rõ lần chạy nào được dùng để quyết định merge. Không dùng một kết quả pass cũ cho commit đã thay đổi.
+When CI fails due to a transient infrastructure error, the job can be re-run. However, the result must correspond to the same source revision, and it must be clear which run was used to decide the merge. Do not use a stale pass result for a modified commit.
 
-## 11. Phản hồi CI phải dễ hiểu và có thể hành động
+## 11. CI Feedback Must Be Clear and Actionable
 
-CI không chỉ chạy lệnh; nó cần truyền thông tin cho người chịu trách nhiệm sửa thay đổi.
+CI does not just execute commands; it must communicate information to the person responsible for fixing the change.
 
-Một phản hồi tốt gồm trạng thái tổng thể pass/fail, job/task/phase thất bại, commit SHA và pull request liên quan, log đủ để thấy lỗi đầu tiên có ý nghĩa, test/static analysis/coverage report, artifact hoặc file đầu ra khi cần và link tới tài liệu hoặc rule liên quan.
+Good feedback includes the overall pass/fail status, the failed job/task/phase, the related commit SHA and pull request, sufficient logs to see the first meaningful error, test/static analysis/coverage reports, artifacts or output files when needed, and links to relevant documentation or rules.
 
-### 11.1. Phân biệt lỗi source và lỗi hạ tầng
+### 11.1. Distinguishing Source Errors from Infrastructure Errors
 
-Một pipeline có thể fail vì compile error hoặc test assertion fail, quality gate không đạt, dependency repository timeout, runner image không sẵn sàng, credentials hết hạn, service container không khởi động hoặc quota/storage CI bị vượt.
+A pipeline can fail due to a compile error or test assertion failure, a failed quality gate, a dependency repository timeout, an unavailable runner image, expired credentials, a service container failing to start, or exceeded CI quota/storage.
 
-Không nên gán mọi build failure cho code của lập trình viên. Hãy phân loại lỗi trước khi sửa. Nếu là lỗi hạ tầng, nhóm cần khôi phục runner/repository/service và chạy lại đúng revision.
+Do not blame every build failure on the developer's code. Classify the error before fixing it. If it is an infrastructure error, the team needs to restore the runner/repository/service and re-run the exact revision.
 
-### 11.2. Lưu report ngay cả khi job fail
+### 11.2. Saving Reports Even When a Job Fails
 
-Test report và static analysis report có thể được tạo trước khi pipeline thất bại. Cấu hình upload với điều kiện luôn chạy khi job còn khả năng thực thi giúp giữ bằng chứng điều tra.
+Test reports and static analysis reports may have been generated before the pipeline failed. Configuring uploads with a condition to always run while the job can still execute preserves investigation evidence.
 
-Ví dụ GitHub Actions:
+GitHub Actions example:
 
 ~~~yaml
 - name: Upload test reports
@@ -398,176 +398,176 @@ Ví dụ GitHub Actions:
     if-no-files-found: ignore
 ~~~
 
-Đường dẫn này phù hợp với ví dụ Gradle. Với Maven, report thường nằm dưới target; cần bổ sung đường dẫn tương ứng. Không upload secret hoặc file cấu hình nhạy cảm cùng report.
+These paths suit the Gradle example. With Maven, reports are usually under target; add the corresponding paths. Do not upload secrets or sensitive configuration files alongside reports.
 
-### 11.3. Thông báo phải dẫn đến bước tiếp theo
+### 11.3. Notifications Must Point to the Next Step
 
-Thông báo chỉ ghi “Build failed” không đủ hữu ích. Nên có link tới job, log, report và commit. Nếu có nhiều job, summary nên nêu rõ job nào fail, job nào bị skipped và vì sao.
+A notification saying only "Build failed" is not helpful enough. It should include links to the job, logs, reports, and commit. If there are multiple jobs, the summary should clearly state which job failed, which jobs were skipped, and why.
 
-## 12. Test ổn định và flaky tests
+## 12. Stable Tests and Flaky Tests
 
-Flaky test là test đôi khi pass, đôi khi fail với cùng source và điều kiện dự kiến. Nguyên nhân có thể là race condition, thời gian, random, phụ thuộc network, test dùng chung trạng thái hoặc thứ tự thực thi.
+A flaky test is a test that sometimes passes and sometimes fails with the same source and expected conditions. Causes can include race conditions, timing, randomness, network dependencies, shared test state, or execution order.
 
-Flaky test làm giảm niềm tin vào CI. Khi nhóm thường xuyên re-run đến khi pass, một lỗi thật có thể bị xem như nhiễu.
+Flaky tests erode trust in CI. When teams routinely re-run until green, a real failure can be dismissed as noise.
 
-### 12.1. Nguyên nhân thường gặp
+### 12.1. Common Causes
 
-- Test phụ thuộc thứ tự chạy.
-- Chia sẻ database, file hoặc port giữa test.
-- Dùng sleep cố định thay vì chờ điều kiện.
-- Phụ thuộc API bên ngoài hoặc network không ổn định.
-- Không reset trạng thái trước/sau test.
-- Dùng thời gian hiện tại hoặc random seed không kiểm soát.
-- Race condition hoặc timeout quá ngắn.
-- Resource của CI runner bị giới hạn hơn máy local.
+- Tests depending on execution order.
+- Sharing a database, file, or port between tests.
+- Using fixed sleeps instead of waiting for a condition.
+- Depending on external APIs or an unstable network.
+- Not resetting state before/after tests.
+- Using the current time or uncontrolled random seeds.
+- Race conditions or overly tight timeouts.
+- CI runner resources being more constrained than a local machine.
 
-### 12.2. Cách điều tra
+### 12.2. How to Investigate
 
-1. Lưu log, seed, thời gian và môi trường của lần fail.
-2. Chạy lại cùng test riêng lẻ để xác định có phụ thuộc test khác không.
-3. Chạy test lặp nhiều lần trong môi trường tương tự CI.
-4. Kiểm tra resource, concurrency, port, file và dữ liệu dùng chung.
-5. Loại phụ thuộc dịch vụ ngoài bằng fake/mock/container phù hợp.
-6. Sửa nguyên nhân race/timeout thay vì chỉ tăng timeout tùy tiện.
+1. Save the logs, seed, timestamp, and environment from the failure.
+2. Re-run the test in isolation to determine if it depends on other tests.
+3. Run the test repeatedly in an environment similar to CI.
+4. Check resources, concurrency, ports, files, and shared data.
+5. Remove external service dependencies using appropriate fakes/mocks/containers.
+6. Fix the root cause of the race/timeout instead of arbitrarily increasing timeouts.
 
-### 12.3. Re-run có kiểm soát
+### 12.3. Controlled Re-runs
 
-Một lần re-run có thể giúp phân biệt lỗi tạm thời của hạ tầng với lỗi lặp lại. Nhưng không nên tự động re-run mọi failure vô hạn. Nếu policy cho phép retry, giới hạn số lần, lưu kết quả ban đầu và ghi nhận test nào flaky.
+A single re-run can help distinguish a transient infrastructure failure from a repeatable error. However, do not automatically re-run every failure indefinitely. If policy allows retries, cap the retry count, preserve the initial result, and track which tests are flaky.
 
-Một test được đánh dấu quarantine có thể không chặn pipeline tạm thời, nhưng phải có owner và thời hạn xử lý. Quarantine không nên biến thành cách bỏ qua test vĩnh viễn.
+A quarantined test may temporarily avoid blocking the pipeline, but it must have an owner and a resolution deadline. Quarantine should not become a way to permanently ignore tests.
 
-## 13. CI và dependency/build cache
+## 13. CI and Dependency/Build Caches
 
-CI runner có thể sử dụng dependency cache hoặc Gradle build cache để giảm thời gian. Hai loại cache có vai trò khác nhau:
+CI runners can use a dependency cache or Gradle build cache to reduce execution time. The two caches serve different roles:
 
-- Dependency cache lưu JAR/POM/module metadata đã resolve.
-- Gradle build cache lưu output của task cacheable.
-- CI cache action có thể lưu thư mục cache giữa các runner/job.
-- Remote build cache có thể chia sẻ task outputs qua nhiều máy.
+- Dependency cache stores resolved JARs/POMs/module metadata.
+- Gradle build cache stores outputs of cacheable tasks.
+- A CI cache action can persist cache directories between runners/jobs.
+- A remote build cache can share task outputs across multiple machines.
 
-### 13.1. Cache không thay thế kiểm chứng
+### 13.1. Caches Do Not Replace Verification
 
-Build cache có thể khôi phục output task khi cache key phù hợp. Task không cacheable vẫn phải chạy. Test phụ thuộc trạng thái bên ngoài không nên được cache nếu mục tiêu là xác nhận trạng thái hiện tại.
+A build cache can restore task outputs when the cache key matches. Non-cacheable tasks still have to run. Tests depending on external state should not be cached if the goal is to verify the current state.
 
-### 13.2. Cache key của CI
+### 13.2. CI Cache Keys
 
-Nếu CI dùng cache action để lưu dependency cache, key thường cần xét OS, JDK hoặc file lock/version build tool tùy nội dung cache. Cache key quá rộng có thể khôi phục trạng thái không tương thích; key quá hẹp làm giảm cache hit.
+If CI uses a cache action to store a dependency cache, the key usually needs to account for OS, JDK, or lockfiles/build tool versions depending on the cache contents. A cache key that is too broad can restore incompatible state; a key that is too narrow lowers the cache hit rate.
 
-Với Gradle remote build cache, cache key do Gradle tính dựa trên task inputs/implementation. Không nên tự tạo một CI cache key rồi nhầm nó với cache key task của Gradle.
+With Gradle's remote build cache, the cache key is computed by Gradle based on task inputs/implementation. Do not invent a CI cache key and confuse it with Gradle's task cache key.
 
-### 13.3. Bảo vệ remote cache
+### 13.3. Protecting the Remote Cache
 
-Không cấp quyền push remote build cache cho untrusted pull request. Một thay đổi từ fork có thể sửa build logic hoặc task implementation và ghi output mà các build tin cậy sử dụng sau này.
+Do not grant push permissions to the remote build cache for untrusted pull requests. A change from a fork could modify build logic or task implementations and write outputs that trusted builds later consume.
 
-Nên tách read/write credentials, giới hạn write cho branch/workflow tin cậy và theo dõi cache backend. Cache output phải được xem như dữ liệu có nguồn gốc cần kiểm soát.
+Separate read/write credentials, restrict writes to trusted branches/workflows, and monitor the cache backend. Cached outputs must be treated as data whose provenance requires control.
 
-## 14. CI và bảo mật của pipeline
+## 14. CI and Pipeline Security
 
-Pipeline có quyền truy cập source, dependency repository, package registry, deployment environment và secret. Vì vậy, workflow CI cũng là một phần của bề mặt bảo mật.
+Pipelines have access to source code, dependency repositories, package registries, deployment environments, and secrets. Therefore, CI workflows are also part of the security surface.
 
-### 14.1. Quyền tối thiểu
+### 14.1. Least Privilege
 
-Chỉ cấp quyền cần thiết cho từng job. Job compile/test thường không cần quyền deploy production. Job đọc dependency repository không nhất thiết cần token publish.
+Grant only the permissions needed for each job. A compile/test job typically does not need production deployment permissions. A job reading a dependency repository does not necessarily need a publish token.
 
-### 14.2. Secret
+### 14.2. Secrets
 
-- Lưu secret trong secret manager của nền tảng CI.
-- Không ghi token/password vào build script hoặc source control.
-- Không in secret vào log.
-- Hạn chế cấp secret cho pull request từ fork.
-- Tách credential đọc repository, publish package và deploy.
-- Luân chuyển secret theo chính sách tổ chức.
+- Store secrets in the CI platform's secret manager.
+- Never hardcode tokens/passwords in build scripts or source control.
+- Never print secrets in logs.
+- Restrict providing secrets to pull requests from forks.
+- Separate credentials for reading repositories, publishing packages, and deploying.
+- Rotate secrets according to organizational policy.
 
-### 14.3. Untrusted pull request
+### 14.3. Untrusted Pull Requests
 
-Pull request từ fork có thể sửa workflow, build script và task. Không chạy code không tin cậy trong context có quyền ghi package, deploy hoặc đọc secret nhạy cảm nếu nền tảng không bảo vệ đúng cách.
+Pull requests from forks can modify workflows, build scripts, and tasks. Do not run untrusted code in a context that has permissions to write packages, deploy, or read sensitive secrets if the platform does not adequately isolate them.
 
-Hãy kiểm tra event type, permission token và workflow trigger. Một job chỉ cần build/test nên có quyền read-only hoặc không có secret nếu dependency công khai.
+Check event types, token permissions, and workflow triggers. A job that only needs to build/test should have read-only permissions or no secrets if dependencies are public.
 
-### 14.4. Pin action và tool
+### 14.4. Pinning Actions and Tools
 
-Action, container image, plugin và tool được tải trong CI đều là đầu vào của pipeline. Pin version hoặc commit SHA theo chính sách supply chain của tổ chức. Review cập nhật định kỳ và xác minh nguồn cung cấp.
+Actions, container images, plugins, and tools downloaded in CI are all pipeline inputs. Pin versions or commit SHAs per the organization's supply chain policy. Review updates regularly and verify sources.
 
-### 14.5. Artifact và provenance
+### 14.5. Artifacts and Provenance
 
-Artifact được tạo bởi CI nên gắn với commit SHA, build run ID, toolchain và checksum. Với pipeline phát hành, có thể tạo SBOM và provenance để biết artifact gồm thành phần nào và được tạo từ source/quy trình nào.
+Artifacts produced by CI should be tied to the commit SHA, build run ID, toolchain, and checksum. For release pipelines, SBOMs and provenance can be generated to show what components an artifact contains and which source/process produced it.
 
-## 15. CI artifact và build output
+## 15. CI Artifacts and Build Outputs
 
-Artifact là đầu ra mà pipeline lưu để job khác hoặc người dùng tải xuống. Ví dụ JAR/WAR, test report và coverage report, static analysis report, SBOM, Docker image digest hoặc generated documentation.
+An artifact is an output that a pipeline stores for another job or user to download. Examples include JARs/WARs, test and coverage reports, static analysis reports, SBOMs, Docker image digests, or generated documentation.
 
-### 15.1. Phân biệt artifact tạm và artifact phát hành
+### 15.1. Distinguishing Temporary Artifacts from Release Artifacts
 
-Artifact của pull request có thể chỉ dùng để kiểm thử hoặc review. Artifact release cần có version, checksum, provenance và chính sách lưu trữ rõ ràng.
+Pull request artifacts may only be used for testing or review. Release artifacts require explicit versions, checksums, provenance, and retention policies.
 
-Không nên để một artifact snapshot từ pull request tự động trở thành artifact production nếu chưa qua release gate.
+A snapshot artifact from a pull request should never automatically become a production artifact without passing a release gate.
 
-### 15.2. Truyền artifact giữa các job
+### 15.2. Passing Artifacts Between Jobs
 
-Nếu job package tạo JAR và job integration test cần dùng nó, pipeline nên upload/download artifact rõ ràng. Điều này bảo đảm job sau kiểm tra đúng binary đã được tạo ở job trước, thay vì tự build lại với môi trường có thể khác.
+If a package job builds a JAR and an integration test job needs to use it, the pipeline should explicitly upload and download the artifact. This guarantees the downstream job tests the exact binary created by the upstream job, rather than rebuilding it in a potentially different environment.
 
-### 15.3. Không dùng artifact name làm định danh duy nhất
+### 15.3. Do Not Use Artifact Name as a Unique Identifier
 
-Nhiều build có thể tạo cùng tên file nhưng nội dung khác nhau. Hãy gắn artifact với run ID, commit SHA, version và checksum. Khi tải artifact để điều tra, xác nhận digest trước khi sử dụng.
+Multiple builds can produce the same filename with different contents. Associate artifacts with run ID, commit SHA, version, and checksum. When downloading an artifact for investigation, verify its digest before using it.
 
-## 16. CI trong dự án nhiều module
+## 16. CI in Multi-Module Projects
 
-Một repository Gradle/Maven nhiều module có thể chứa thư viện dùng chung và nhiều ứng dụng. Thay đổi ở một module có thể ảnh hưởng consumer khác.
+A multi-module Gradle/Maven repository can contain shared libraries and multiple applications. Changes in one module can impact other consumers.
 
-### 16.1. Build đúng phạm vi nhưng không bỏ sót consumer
+### 16.1. Building the Right Scope Without Missing Consumers
 
-Gradle có thể dùng project path và task graph để build module cùng prerequisite:
+Gradle can use project paths and the task graph to build a module along with its prerequisites:
 
     ./gradlew :order-app:check
 
-Maven có thể chọn module và dependency trong reactor:
+Maven can select a module and its dependencies in the reactor:
 
     ./mvnw -pl order-app -am verify
 
-Đây là cách chạy phạm vi có chủ đích. Tuy nhiên, nếu thay đổi shared library, chỉ build một consumer có thể chưa đủ. CI cần xác định consumer liên quan và chạy test phù hợp.
+This is an intentional scoped run. However, if a shared library changes, building just one consumer may not be enough. CI needs to identify affected consumers and run appropriate tests.
 
-### 16.2. Full build và affected-module build
+### 16.2. Full Builds vs. Affected-Module Builds
 
-Với monorepo lớn, chạy full build trên mọi pull request có thể tốn kém. Có thể xác định module bị ảnh hưởng và consumer phụ thuộc để chỉ chạy phần liên quan, nhưng logic xác định affected modules phải chính xác.
+In large monorepos, running a full build on every pull request can be expensive. You can identify affected modules and dependent consumers to run only relevant parts, provided the affected-module detection logic is accurate.
 
-Nếu dependency graph hoặc script không nhận diện được quan hệ, pipeline có thể bỏ sót module cần test. Một chiến lược phổ biến là chạy affected tests nhanh trên pull request và chạy full build định kỳ hoặc trước release.
+If the dependency graph or script fails to recognize a relationship, the pipeline may miss a module that needs testing. A common strategy is running fast affected tests on pull requests and running full builds on a schedule or before releases.
 
-### 16.3. Contract và integration tests
+### 16.3. Contract and Integration Tests
 
-Shared library hoặc API contract nên được kiểm tra cùng các consumer quan trọng. Khi public API thay đổi, pipeline có thể build/test các module sử dụng API đó để phát hiện lỗi compile hoặc behavior sớm.
+Shared libraries or API contracts should be tested alongside key consumers. When a public API changes, the pipeline can build/test modules using that API to catch compilation or behavioral errors early.
 
-## 17. Thời gian phản hồi và thứ tự ưu tiên
+## 17. Feedback Time and Priority Ordering
 
-CI hiệu quả cần cân bằng tốc độ và độ bao phủ. Nếu mọi pull request phải chờ một pipeline rất dài, lập trình viên có thể trì hoãn tích hợp hoặc bỏ qua kết quả.
+Effective CI balances speed and coverage. If every pull request has to wait for a very long pipeline, developers may delay integrating or ignore results.
 
-Một thứ tự thường hữu ích:
+A generally useful order:
 
-1. Kiểm tra cấu hình và compile.
-2. Format/style check.
-3. Unit test nhanh.
-4. Static analysis và coverage.
-5. Integration test.
-6. Security scan và compatibility matrix.
-7. Package và release-specific verification.
+1. Configuration validation and compilation.
+2. Format/style checks.
+3. Fast unit tests.
+4. Static analysis and coverage.
+5. Integration tests.
+6. Security scans and compatibility matrices.
+7. Packaging and release-specific verification.
 
-Thứ tự chính xác phụ thuộc dependency giữa task và mục tiêu phản hồi. Một số job độc lập có thể chạy song song. Những bước rẻ và thường phát hiện lỗi nên chạy sớm.
+The exact order depends on task dependencies and feedback goals. Some independent jobs can run in parallel. Cheap steps that frequently catch errors should run early.
 
-### 17.1. Không đánh đổi độ tin cậy để lấy tốc độ
+### 17.1. Do Not Trade Reliability for Speed
 
-Nếu build chậm, hãy đo task nào tốn thời gian. Có thể dùng Gradle build cache, test partitioning, parallel execution, dependency caching hoặc runner phù hợp. Không nên bỏ required test mà không đánh giá rủi ro.
+If a build is slow, measure which tasks take time. You can use the Gradle build cache, test partitioning, parallel execution, dependency caching, or appropriate runners. Do not drop required tests without assessing the risk.
 
-### 17.2. Chia pipeline nhanh và sâu
+### 17.2. Separating Fast and Deep Pipelines
 
-- Pull request: compile, unit test, formatting, static analysis cơ bản.
-- Main branch: full integration, matrix quan trọng và scan sâu.
-- Nightly: compatibility, performance, dependency updates và full test suite.
-- Release: clean verification, package, SBOM/provenance và publish/deploy có kiểm soát.
+- Pull request: compile, unit tests, formatting, basic static analysis.
+- Main branch: full integration, key matrices, and deep scans.
+- Nightly: compatibility, performance, dependency updates, and full test suite.
+- Release: clean verification, packaging, SBOM/provenance, and controlled publish/deploy.
 
-Phân tầng không có nghĩa là kiểm tra quan trọng bị bỏ qua. Nó xác định thời điểm và điều kiện thực thi phù hợp.
+Tiering does not mean skipping critical checks. It determines the appropriate timing and execution conditions.
 
-## 18. Ví dụ pipeline CI cho Gradle trên GitHub Actions
+## 18. Example Gradle CI Pipeline on GitHub Actions
 
-Workflow minh họa dưới đây chạy khi có pull request và push lên main:
+The illustrative workflow below runs on pull requests and pushes to main:
 
 ~~~yaml
 name: Java CI
@@ -612,13 +612,13 @@ jobs:
           if-no-files-found: ignore
 ~~~
 
-Đây là ví dụ tối giản. Version action và JDK cần được pin theo chính sách của tổ chức; pipeline thực tế có thể cần quyền read dependency repository, matrix, integration services hoặc remote cache credentials. Nếu build cần Java toolchain khác JDK chạy Gradle, cấu hình toolchain trong build script và cung cấp JDK tương ứng.
+This is a minimal example. Action and JDK versions must be pinned according to organizational policy; real pipelines may require read permissions for dependency repositories, matrices, integration services, or remote cache credentials. If the build needs a Java toolchain different from the JDK running Gradle, configure the toolchain in the build script and provision the corresponding JDK.
 
-Để ngăn merge khi kiểm tra fail, cấu hình branch protection/ruleset yêu cầu status check của job verify. Chỉ khai báo workflow không tự tạo chính sách chặn merge.
+To prevent merging when checks fail, configure branch protection/rulesets to require the status check of the verify job. Declaring the workflow alone does not enforce a merge-blocking policy.
 
-## 19. Ví dụ pipeline CI cho Maven
+## 19. Example Maven CI Pipeline
 
-Một job Maven có thể chạy:
+A Maven job can run:
 
 ~~~yaml
 name: Maven CI
@@ -664,86 +664,86 @@ jobs:
           if-no-files-found: ignore
 ~~~
 
-Workflow này giả định repository có Maven Wrapper và plugin/report được cấu hình. Surefire thường lưu unit test report; Failsafe thường lưu integration test report. Các đường dẫn khác tùy plugin.
+This workflow assumes the repository has the Maven Wrapper and configured plugins/reports. Surefire typically stores unit test reports; Failsafe typically stores integration test reports. Other paths depend on plugins.
 
-## 20. Quản lý build failure
+## 20. Managing Build Failures
 
-Khi CI fail, mục tiêu đầu tiên là xác định đúng lớp nguyên nhân.
+When CI fails, the first goal is to identify the right category of cause.
 
-### 20.1. Compile failure
+### 20.1. Compile Failure
 
-Đọc compiler diagnostic đầu tiên có ý nghĩa, xác định file/dòng và kiểm tra JDK/release/classpath. Lỗi dây chuyền phía sau có thể là hậu quả của lỗi đầu tiên.
+Read the first meaningful compiler diagnostic, identify the file/line, and check the JDK/release/classpath. Cascading errors afterward may be consequences of the first error.
 
-### 20.2. Test failure
+### 20.2. Test Failure
 
-Xem test report và stack trace, xác định assertion, setup hoặc dependency ngoài. Chạy riêng test thất bại với cùng JDK/property nếu có thể.
+Inspect test reports and stack traces to identify the assertion, setup, or external dependency involved. Re-run the failing test in isolation with the same JDK/properties if possible.
 
-### 20.3. Quality gate failure
+### 20.3. Quality Gate Failure
 
-Xem report của formatter, linter, static analyzer hoặc coverage. Xác định rule và phạm vi áp dụng; không sửa code chỉ để làm biến mất cảnh báo khi chưa hiểu nguyên nhân.
+Inspect reports from the formatter, linter, static analyzer, or coverage tool. Identify the rule and its applicable scope; do not alter code just to silence warnings without understanding the root cause.
 
-### 20.4. Infrastructure failure
+### 20.4. Infrastructure Failure
 
-Các lỗi như repository timeout, runner mất kết nối, service container không khởi động hoặc quota bị vượt cần được xử lý ở hạ tầng. Nếu retry, giữ lại log lần đầu và ghi nhận đây là retry do infrastructure.
+Errors such as repository timeouts, runner disconnects, service containers failing to start, or exceeded quotas need to be addressed at the infrastructure level. If retrying, keep the initial logs and note that the retry was due to infrastructure.
 
-### 20.5. Không che giấu failure bằng continue-on-error
+### 20.5. Do Not Mask Failures with continue-on-error
 
-Một số workflow cho phép tiếp tục job dù bước trước fail. Điều này hữu ích khi muốn thu thập nhiều report, nhưng nếu bước bắt buộc bị đánh dấu continue-on-error và summary vẫn success, gate có thể bị vô hiệu hóa.
+Some workflows allow a job to continue even if a previous step fails. This is useful for collecting multiple reports, but if a mandatory step is marked continue-on-error and the summary still reports success, the gate can be bypassed.
 
-Hãy dùng điều kiện chạy tiếp để thu thập thông tin, sau đó tổng hợp trạng thái fail đúng cách. Required check phải phản ánh tất cả bước bắt buộc.
+Use continuation conditions to collect information, then aggregate the failure status properly. Required checks must reflect all mandatory steps.
 
-## 21. CI và chất lượng của thay đổi, không chỉ trạng thái build
+## 21. CI and the Quality of the Change, Not Just Build Status
 
-Build pass chỉ xác nhận những kiểm tra đã được cấu hình đều đạt ở revision/môi trường đó. Nó không chứng minh logic đáp ứng mọi yêu cầu nghiệp vụ, test bao phủ mọi trường hợp quan trọng, thiết kế dễ bảo trì, không có lỗ hổng chưa biết hoặc hiệu năng production luôn đạt.
+A passing build only confirms that the configured checks passed at that revision/environment. It does not prove that the logic satisfies all business requirements, that tests cover every critical case, that the design is maintainable, that there are no unknown vulnerabilities, or that production performance will always meet targets.
 
-Vì vậy, CI cần kết hợp với code review, thiết kế, test strategy, security review và quan sát runtime. CI cung cấp bằng chứng lặp lại được để hỗ trợ quyết định, không thay thế trách nhiệm kỹ thuật của nhóm.
+Therefore, CI must be combined with code review, design, test strategy, security review, and runtime observability. CI provides repeatable evidence to support decisions, rather than replacing the engineering responsibility of the team.
 
-### 21.1. Code review vẫn cần thiết
+### 21.1. Code Review Remains Essential
 
-Reviewer đánh giá ý định thay đổi, thiết kế, API, khả năng bảo trì, rủi ro và các trường hợp mà automated checks chưa mô hình hóa. CI giúp reviewer không phải tự chạy mọi lệnh và có thể tập trung vào nội dung.
+Reviewers evaluate the intent of the change, design, API, maintainability, risks, and edge cases not modeled by automated checks. CI saves reviewers from manually running every command so they can focus on substance.
 
-### 21.2. Test quality quan trọng hơn số lượng
+### 21.2. Test Quality Matters More Than Quantity
 
-Một pipeline có hàng nghìn test vẫn có thể bỏ sót lỗi nếu assertion yếu hoặc test không kiểm tra điều kiện quan trọng. Hãy review test mới như một phần của thay đổi.
+A pipeline with thousands of tests can still miss bugs if assertions are weak or tests do not verify critical conditions. Review new tests as part of the change.
 
-### 21.3. Theo dõi sau khi deploy
+### 21.3. Post-Deployment Monitoring
 
-Một số lỗi chỉ xuất hiện với traffic, dữ liệu hoặc môi trường production. Logging, metrics, tracing, alert và rollback là phần bổ sung sau CI/CD. Không nên coi CI pass là kết thúc hoàn toàn việc kiểm chứng sản phẩm.
+Some bugs only appear under production traffic, data, or environments. Logging, metrics, tracing, alerts, and rollback are essential complements after CI/CD. A passing CI run should not be treated as the complete end of product verification.
 
-## 22. Những hiểu nhầm thường gặp
+## 22. Common Misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| CI chỉ là chạy build trên server | CI là quy trình tích hợp, kiểm chứng, báo kết quả và áp dụng chính sách |
-| Local build pass nghĩa là CI chắc chắn pass | JDK, dependency, environment, source revision và service có thể khác |
-| Pull request đã pass thì build sau merge không cần chạy | Merge result/branch chính có thể là revision khác |
-| Có workflow là merge đã bị chặn khi fail | Cần cấu hình required checks/branch protection |
-| Build pass chứng minh ứng dụng không có bug | Chỉ các kiểm tra đã chạy mới được xác nhận |
-| Mọi test nên chạy trên mọi commit | Có thể phân tầng nhanh/sâu, nhưng phải xác định gate trước merge |
-| Re-run đến khi pass là xử lý flaky test | Cần lưu failure ban đầu và tìm nguyên nhân |
-| Cache giúp CI bỏ qua mọi test | Cache chỉ áp dụng cho task phù hợp và không thay thế kiểm tra trạng thái cần chạy |
-| Artifact có cùng tên là cùng nội dung | Cần commit/version và checksum để nhận diện |
-| CI failure luôn do source code | Có thể là lỗi toolchain, repository, credentials hoặc runner |
-| Continue-on-error chỉ ảnh hưởng log | Nó có thể làm trạng thái gate không phản ánh lỗi bắt buộc |
+| CI is just running builds on a server | CI is a workflow of integrating, verifying, reporting results, and enforcing policies |
+| A passing local build means CI will definitely pass | JDK, dependencies, environment, source revision, and services may differ |
+| Passing pull request checks mean post-merge builds are unnecessary | The merge result/main branch may be a different revision |
+| Having a workflow automatically blocks merges on failure | Required checks/branch protection must be configured |
+| A passing build proves the application has no bugs | Only the checks that were run are verified |
+| Every test should run on every commit | Fast/deep tiers can be separated, but pre-merge gates must be defined |
+| Re-running until passing fixes flaky tests | Initial failures must be preserved and root causes investigated |
+| Caching lets CI skip all tests | Caching only applies to eligible tasks and does not replace required state checks |
+| Artifacts with the same name have the same contents | Commit/version and checksum are required for identification |
+| CI failures are always caused by source code | Failures can stem from toolchains, repositories, credentials, or runners |
+| Continue-on-error only affects logs | It can prevent the gate status from reflecting mandatory failures |
 
-## 23. Checklist thiết kế CI cho thay đổi mã nguồn
+## 23. Checklist for Designing CI for Code Changes
 
-Khi thiết lập hoặc review pipeline, hãy xác nhận:
+When setting up or reviewing a pipeline, verify:
 
-1. Pipeline được kích hoạt bởi đúng sự kiện và đúng branch/PR?
-2. Log ghi nhận commit SHA và revision thực tế được checkout?
-3. Submodule/LFS được lấy đúng nếu dự án sử dụng?
-4. Gradle/Maven Wrapper và JDK/toolchain được cố định?
-5. Compile, unit test và các required checks được chạy?
-6. Integration test cần thiết có service và fixture phù hợp?
-7. Formatter, static analysis, coverage và security checks được cấu hình theo policy?
-8. Log và report được lưu ngay cả khi job fail?
-9. CI status được cấu hình thành required check trước merge?
-10. Job có quyền tối thiểu và secret không bị cấp cho code không tin cậy?
-11. Cache được dùng đúng mục đích và remote cache có quyền read/write phù hợp?
-12. Artifact được gắn với commit, run ID và checksum?
-13. Lỗi source được phân biệt với lỗi hạ tầng?
-14. Flaky test có owner và quy trình xử lý?
-15. Release/deploy có điều kiện và quyền riêng?
+1. Is the pipeline triggered by the right events and the right branches/PRs?
+2. Do logs record the commit SHA and the actual checked-out revision?
+3. Are submodules/LFS fetched properly if used by the project?
+4. Are the Gradle/Maven Wrapper and JDK/toolchain pinned?
+5. Are compilation, unit tests, and required checks executed?
+6. Do necessary integration tests have appropriate services and fixtures?
+7. Are formatter, static analysis, coverage, and security checks configured per policy?
+8. Are logs and reports saved even when a job fails?
+9. Is the CI status configured as a required check before merging?
+10. Do jobs have least-privilege permissions and are secrets withheld from untrusted code?
+11. Are caches used for their intended purpose and does the remote cache have appropriate read/write permissions?
+12. Are artifacts tied to the commit, run ID, and checksum?
+13. Are source failures distinguished from infrastructure failures?
+14. Do flaky tests have an owner and a resolution process?
+15. Do release/deploy stages have separate conditions and permissions?
 
-CI đóng vai trò kiểm chứng tự động cho từng thay đổi bằng cách chạy cùng một quy trình trên source revision xác định và môi trường được quản lý. Nó giúp phát hiện compile/test/quality failure sớm, cung cấp report cho review và kết nối kết quả với required checks để kiểm soát merge. Một pipeline đáng tin cậy cần cố định Wrapper/JDK, xác định đúng revision, chạy các bước phù hợp, lưu bằng chứng, bảo vệ secret/cache và phân loại lỗi source với lỗi hạ tầng. CI là một lớp bảo đảm quan trọng trong quy trình phát triển; nó hỗ trợ code review và kiểm chứng sau triển khai, chứ không thay thế chúng.
+CI serves as automated verification for each change by running the same process on a defined source revision and a managed environment. It helps catch compile/test/quality failures early, provides reports for review, and connects results to required checks to govern merges. A reliable pipeline requires pinning the Wrapper/JDK, identifying the exact revision, running appropriate steps, preserving evidence, protecting secrets/caches, and distinguishing source errors from infrastructure errors. CI is an important assurance layer in the development workflow; it supports code review and post-deployment verification rather than replacing them.

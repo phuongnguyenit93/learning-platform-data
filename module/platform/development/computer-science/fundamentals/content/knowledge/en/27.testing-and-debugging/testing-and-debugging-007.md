@@ -1,26 +1,26 @@
-# Test double, mock, stub và giới hạn của môi trường giả lập
+# Test Doubles, Mocks, Stubs, and the Limits of Simulated Environments
 
-Một ứng dụng bán hàng có chức năng **đặt đơn**: đọc giá từ danh mục, kiểm tra tồn kho, ghi giao dịch vào cơ sở dữ liệu, gọi cổng thanh toán và gửi email xác nhận. Khi muốn kiểm thử hàm đặt đơn, có nên gửi email thật, trừ tiền thật hoặc kết nối tới cơ sở dữ liệu production trong mỗi lần chạy test? **Không.** Ta cần kiểm soát các phụ thuộc để thử những trường hợp khác nhau mà không tạo tác dụng phụ không mong muốn.
+An e-commerce application has an **order placement** feature: reading prices from a catalog, checking inventory, recording transactions in a database, calling a payment gateway, and sending confirmation emails. When testing the order placement function, should we send real emails, charge real money, or connect to the production database on every test run? **No.** We need to control dependencies to exercise different scenarios without causing unwanted side effects.
 
-Một cách phổ biến là dùng **test double**: đối tượng, hàm hoặc dịch vụ thay thế một phụ thuộc thật trong phạm vi kiểm thử. Nó có thể cung cấp dữ liệu được sắp đặt, lưu trạng thái trong bộ nhớ, ghi nhận lời gọi hoặc xác minh tương tác. Nhưng nếu test chỉ nói chuyện với những bản giả do chính đội phát triển dựng lên, nó có thể **đạt tất cả kiểm thử trong khi vẫn lỗi khi kết nối hệ thống thật**.
+A common approach is using a **test double**: an object, function, or service that replaces a real dependency within the scope of a test. It can supply predetermined data, store state in memory, record calls, or verify interactions. Yet if tests only talk to fakes built by the development team itself, they can **pass every test while still breaking when connected to real systems**.
 
-Đây là điểm cân bằng của bài học **“Test double, mock, stub và giới hạn của môi trường giả lập”** trong chương **Kiểm thử và gỡ lỗi** thuộc **COMPUTER_SCIENCE_FUNDAMENTALS**: dùng test double để kiểm soát biến đầu vào và cô lập lỗi, đồng thời hiểu rõ nó **đang mô phỏng điều gì, bỏ qua điều gì và cần loại kiểm chứng bổ sung nào**.
+That is the central balance of **"Test Doubles, Mocks, Stubs, and the Limits of Simulated Environments"** in the **Testing and Debugging** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**: using test doubles to control input variables and isolate faults, while clearly understanding **what they simulate, what they omit, and what complementary verification is required**.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Phân biệt những khái niệm **dummy, stub, fake, spy, mock** và giải thích vì sao cách đặt tên trong framework đôi khi khác nhau.
-- Chọn giữa **kiểm thử trạng thái/kết quả (state-based)** và **kiểm thử tương tác (interaction-based)** theo hợp đồng hành vi.
-- Thiết kế **seam**, dependency injection và interface để thay phụ thuộc mà không làm mất nghĩa nghiệp vụ.
-- Viết kiểm thử có thể chạy lặp lại với clock, nguồn ngẫu nhiên, filesystem, API, database và hàng đợi được kiểm soát.
-- Nhận diện **over-mocking**, kiểm thử khẳng định chi tiết triển khai, lời gọi bị stub quá mức và lỗi bị che bởi môi trường giả.
-- Giải thích vì sao fake DB, giả lập mạng hoặc HTTP mock không tự bảo đảm đúng transaction, độ trễ, retry, bảo mật hay hợp đồng hệ thống bên ngoài.
-- Kết hợp unit test, integration/contract test, end-to-end test và fault-injection để tăng độ tin cậy mà không phụ thuộc hoàn toàn vào một mức kiểm thử.
+- Distinguish **dummy, stub, fake, spy, and mock** and explain why naming varies across frameworks.
+- Choose between **state-based testing** and **interaction-based testing** according to behavioral contracts.
+- Design **seams**, dependency injection, and interfaces to swap dependencies without losing business semantics.
+- Write repeatable tests with controlled clocks, random sources, filesystems, APIs, databases, and queues.
+- Spot **over-mocking**, tests asserting implementation details, over-stubbed calls, and bugs hidden by simulated environments.
+- Explain why fake DBs, network simulators, or HTTP mocks do not guarantee transactions, latency, retries, security, or external system contracts.
+- Combine unit tests, integration/contract tests, end-to-end tests, and fault injection to raise confidence without over-relying on any single layer.
 
-**Lưu ý:** Những đoạn code là ví dụ giáo dục và được nêu rõ giả định. Có thể chạy một số mẫu Python độc lập, nhưng chúng không phải một hệ thống thanh toán production. Tên “mock” trong thư viện có thể chỉ một đối tượng linh hoạt vừa stub vừa spy; cần phân biệt **vai trò trong phép thử** với **tên class/API**.
+**Note:** Code snippets are educational examples with explicit assumptions. Some Python samples can run standalone, but they do not constitute a production payment system. The name "mock" in libraries often refers to a flexible object acting as both stub and spy; distinguish **role in a test** from **class/API name**.
 
-## 1. Vì sao cần thay phụ thuộc khi kiểm thử?
+## 1. Why replace dependencies when testing?
 
-Một hàm thuần:
+A pure function:
 
 ```python
 def add_tax(subtotal_minor: int, tax_rate_bps: int) -> int:
@@ -30,27 +30,27 @@ def add_tax(subtotal_minor: int, tax_rate_bps: int) -> int:
 assert add_tax(10_000, 800) == 10_800
 ```
 
-chỉ nhận số và trả số, nên rất dễ thử: biết input, tính expected output và so sánh. Nhưng phần mềm thực tế thường có **side effect**:
+takes numbers and returns a number, making it easy to test: know the input, compute expected output, and compare. Real-world software, however, usually has **side effects**:
 
 ```python
 def checkout(order, payment_gateway, database, email_sender):
-    # ... đọc trạng thái, gọi thanh toán, lưu dữ liệu, gửi thông báo ...
+    # ... read state, invoke payment, persist data, send notifications ...
     ...
 ```
 
-Nếu mỗi test phải gọi cổng thanh toán thật, test có thể:
+If every test had to call a live payment gateway, tests could:
 
-- Tốn phí hoặc thay đổi dữ liệu ngoài ý muốn.
-- Phụ thuộc Internet, giới hạn API, khóa bí mật và trạng thái bên thứ ba.
-- Chạy chậm, flaky hoặc thất bại khi dịch vụ ngoài mất kết nối.
-- Không dễ tạo tình huống “payment đã thành công nhưng response bị mất”.
-- Khó chạy đồng thời và lặp lại trên máy developer/CI.
+- Incur fees or mutate unintended external data.
+- Depend on the Internet, API rate limits, secret keys, and third-party availability.
+- Run slowly, flake, or fail whenever external services disconnect.
+- Struggle to produce scenarios like "payment succeeded on server, but response was lost."
+- Be hard to run concurrently and repeat deterministically on developer laptops or CI.
 
-**Test double** cung cấp cách thay một phụ thuộc tại điểm được thiết kế để thay thế, giúp điều khiển đầu vào và quan sát phản ứng của mã đang kiểm thử.
+**Test doubles** provide a way to swap a dependency at a substitution point, letting you control inputs and observe how code under test reacts.
 
 ### System Under Test
 
-Gọi **SUT (System Under Test)** là đơn vị hoặc hệ thống đang được kiểm thử. Ở cấp unit, SUT có thể là một hàm/class; ở cấp integration, SUT có thể gồm API cùng DB thật trong test container; ở cấp end-to-end, SUT có thể là toàn bộ ứng dụng triển khai.
+Call the **SUT (System Under Test)** the unit or system being verified. At the unit level, the SUT may be a function/class; at the integration level, the SUT may be an API plus a real DB inside a test container; at the end-to-end level, the SUT may be the entire deployed application.
 
 ```mermaid
 flowchart LR
@@ -58,40 +58,40 @@ flowchart LR
     S --> P["PaymentGateway dependency"]
     S --> D["Repository dependency"]
     S --> E["EmailSender dependency"]
-    P -. "Có thể thay bằng double" .-> DP["Stub/spy/mock/fake"]
-    D -. "Có thể thay bằng double" .-> DD["Fake repository"]
-    E -. "Có thể thay bằng double" .-> DE["Recording sender"]
+    P -. "Can swap with double" .-> DP["Stub/spy/mock/fake"]
+    D -. "Can swap with double" .-> DD["Fake repository"]
+    E -. "Can swap with double" .-> DE["Recording sender"]
 ```
 
-Điều quan trọng không phải **thay được càng nhiều càng tốt**, mà là **biết test đang kiểm tra boundary nào và giữ phụ thuộc thật nào** để phép thử có ý nghĩa.
+What matters is not **replacing as much as possible**, but **knowing which boundary a test checks and which dependencies remain real** so the test carries genuine value.
 
-## 2. Test double là thuật ngữ bao trùm
+## 2. Test double is the umbrella term
 
-Trong điện ảnh, một diễn viên đóng thế xuất hiện thay diễn viên chính ở cảnh nhất định. Trong kiểm thử, **test double** xuất hiện thay một cộng tác viên thật để tạo một trạng thái hoặc quan sát hành vi.
+In film, a stunt double steps in for a lead actor during specific scenes. In testing, a **test double** steps in for a real collaborator to establish a state or observe behavior.
 
-Các thuật ngữ kinh điển thường gồm:
+Classic terminology typically includes:
 
-| Loại | Vai trò chính | Câu hỏi mà test có thể trả lời |
+| Kind | Primary role | Question the test can answer |
 | --- | --- | --- |
-| **Dummy** | Được truyền vào chỉ để đủ tham số, không được sử dụng trong đường kiểm thử | “Đường này không cần cộng tác viên ấy” |
-| **Stub** | Trả về dữ liệu/kết quả đã định khi được gọi | “SUT xử lý thế nào khi phụ thuộc trả X?” |
-| **Fake** | Có implementation làm việc được nhưng đơn giản hóa, ví dụ in-memory repository | “SUT có tương tác và cập nhật trạng thái theo mô hình fake không?” |
-| **Spy** | Ghi lại lời gọi/tham số để test kiểm tra sau | “SUT đã gửi thông điệp nào?” |
-| **Mock** | Được cấu hình expectation về tương tác và kiểm tra chúng | “SUT có tuân thủ giao thức tương tác đã mong đợi không?” |
+| **Dummy** | Passed solely to satisfy parameter lists; unused on the tested path | "Does this path avoid touching that collaborator?" |
+| **Stub** | Returns canned data/results when called | "How does the SUT behave when the dependency returns X?" |
+| **Fake** | Working but simplified implementation, e.g. an in-memory repository | "Does the SUT interact and update state per the fake model?" |
+| **Spy** | Records calls and arguments for later inspection | "Which messages did the SUT send?" |
+| **Mock** | Configured with interaction expectations and verifies them | "Did the SUT follow the expected interaction protocol?" |
 
-Đây là **phân loại theo vai trò** để thảo luận. Nhiều thư viện gọi chung mọi đối tượng thay thế là `mock`, và một đối tượng có thể đồng thời **stub kết quả + ghi lại lời gọi + xác minh expectation**.
+This is a **role-based taxonomy** for discussion. Many libraries call every substitute a `mock`, and a single object can simultaneously **stub results + record calls + verify expectations**.
 
-### Một hiểu lầm quan trọng
+### An important misconception
 
-“Dùng `unittest.mock.Mock`” không chứng minh test đó là *mockist test* theo nghĩa lý thuyết. Nếu chỉ cấu hình `return_value` và kiểm kết quả SUT, đối tượng đang **đóng vai trò stub**. Nếu assert `assert_called_once_with`, ta đang **kiểm tương tác như spy/mock**.
+Using `unittest.mock.Mock` does not automatically make a test a *mockist test* in the theoretical sense. If you only configure `return_value` and assert the SUT's return value, the object is **acting as a stub**. If you assert `assert_called_once_with`, you are **checking interaction like a spy/mock**.
 
-### Test double không phải mọi dữ liệu giả
+### Not all fake data is a test double
 
-Một chuỗi `"user-42"` đặt trong test là **test data**. Một object `FakeUserRepository` thay repository thật mới là **test double**. Một bản sao môi trường production chứa dữ liệu ẩn danh là **test environment**, không tự là mock.
+A string `"user-42"` placed in a test is **test data**. An object `FakeUserRepository` replacing a real repository is a **test double**. A staging copy of production holding anonymized data is a **test environment**, not a mock by itself.
 
-## 3. Dummy: tham số không được sử dụng trong kịch bản
+## 3. Dummy: an unused parameter in a scenario
 
-Giả sử một hàm có tham số logger nhưng đường kiểm thử dừng trước khi ghi log:
+Suppose a function accepts a `logger` parameter, but the tested path returns before logging:
 
 ```python
 def validate_quantity(quantity: int, logger) -> bool:
@@ -103,33 +103,33 @@ def validate_quantity(quantity: int, logger) -> bool:
 
 class FailIfUsed:
     def info(self, message):
-        raise AssertionError("Logger không được sử dụng ở nhánh này")
+        raise AssertionError("Logger must not be used on this branch")
 
 
 assert validate_quantity(0, FailIfUsed()) is False
 ```
 
-`FailIfUsed` là một **dummy có tính canh gác** trong kịch bản này: nó được truyền vào nhưng không được dùng. Nếu SUT thay đổi và chạm logger, test ném lỗi.
+`FailIfUsed` acts as a **guarding dummy** in this scenario: it is passed in and expected never to be used. If the SUT changes and touches the logger, the test raises an error.
 
-### Khi nào dùng?
+### When to use
 
-- API cần tham số mà đường được kiểm thử không quan tâm tới.
-- Muốn tránh tạo hạ tầng thật cho một nhánh logic hoàn toàn độc lập.
-- Muốn chứng minh nhánh lỗi input **không tạo side effect** ngoài ý muốn.
+- An API requires a parameter irrelevant to the path under test.
+- You want to avoid spinning up real infrastructure for an independent branch of logic.
+- You want to prove an invalid-input branch **creates no unintended side effects**.
 
-### Khi nào không nên dùng?
+### When not to use
 
-Nếu code thật luôn cần gọi dependency trong đường đó, dùng dummy sẽ làm test lỗi không vì yêu cầu nghiệp vụ mà vì setup sai. Khi dependency được gọi, cần một **stub, fake, spy hoặc mock** phù hợp.
+If real code must call the dependency on that path, passing a dummy makes the test fail from broken setup rather than business rules. Whenever a dependency is invoked, use an appropriate **stub, fake, spy, or mock**.
 
-### Đừng tạo dummy nguy hiểm
+### Avoid dangerous dummies
 
-Một “dummy” trả giá trị mặc định có vẻ hợp lệ dù bị gọi có thể che lỗi. Khi mục đích là chứng minh không sử dụng dependency, một đối tượng **raise-on-use** hoặc strict mock thường rõ nghĩa hơn.
+A "dummy" that silently returns plausible default values if called can hide bugs. When the goal is proving a dependency is never touched, a **raise-on-use** object or strict mock is much clearer.
 
-## 4. Stub: điều khiển dữ liệu trả về
+## 4. Stub: controlling return values
 
-**Stub** cung cấp các câu trả lời cố định hoặc theo tình huống để tạo nhánh kiểm thử.
+A **stub** supplies fixed or scenario-specific answers to drive branches under test.
 
-Ví dụ bộ tra tỷ giá:
+Example of a currency rate provider:
 
 ```python
 from decimal import Decimal
@@ -151,9 +151,9 @@ def convert(amount: Decimal, base: str, quote: str, rates) -> Decimal:
 assert convert(Decimal("2"), "USD", "VND", FixedRateProvider()) == Decimal("50000")
 ```
 
-Đoạn test đang chứng minh **công thức chuyển đổi và cách xử lý kết quả rate=25.000** trong SUT. Nó **không chứng minh** dịch vụ tỷ giá thực sẽ trả `Decimal`, hỗ trợ cặp đó hay không, có timeout/schema khác hay không.
+This test proves **the conversion formula and handling of rate=25,000** inside the SUT. It **does not prove** whether the live rate service returns `Decimal`, supports that pair, or avoids timeouts/schema changes.
 
-### Stub nhiều kịch bản
+### Stubbing multiple scenarios
 
 ```python
 class RateUnavailable:
@@ -172,20 +172,20 @@ assert convert_or_fallback(Decimal("2"), "USD", "VND",
                            RateUnavailable()) is None
 ```
 
-Test này chủ động chọn **nhánh lỗi phụ thuộc** để xem SUT có trả trạng thái như hợp đồng hay không.
+This test deliberately exercises the **dependency-failure branch** to check whether the SUT returns the contract-specified fallback state.
 
-### Hạn chế của stub
+### Limitations of stubs
 
-- Có thể trả dữ liệu **quá đẹp**, thiếu null/field lạ/biên số.
-- Có thể luôn trả ngay, che timeout và race.
-- Có thể bỏ qua kiểm tra auth, quota, retry, pagination.
-- Có thể bị cấu hình dựa trên **giả định sai** về API thật.
+- May return overly **clean data**, lacking nulls, unexpected fields, or numeric extremes.
+- Often respond instantaneously, masking timeouts and race conditions.
+- May skip auth checks, quotas, retries, and pagination.
+- May be configured based on **wrong assumptions** about the real API.
 
-Để stub hữu ích, hãy rút kịch bản từ **hợp đồng được kiểm chứng** và có integration/contract tests chống sai lệch.
+To keep stubs useful, derive scenarios from **verified contracts** and pair them with integration/contract tests against drift.
 
-## 5. Fake: một implementation đơn giản vẫn có hành vi
+## 5. Fake: a simplified working implementation
 
-**Fake** thường là implementation đủ để hoạt động trong test nhưng không có tất cả đặc tính production. Ví dụ repository lưu bản ghi trong bộ nhớ:
+A **fake** is a working implementation suitable for tests that omits production characteristics. For instance, an in-memory repository:
 
 ```python
 from dataclasses import dataclass
@@ -218,37 +218,37 @@ def create_note(repo, note_id: str, owner_id: str, text: str) -> Note:
 
 
 repo = InMemoryNoteRepository()
-created = create_note(repo, "n-1", "u-42", "Học về test double")
+created = create_note(repo, "n-1", "u-42", "Learning about test doubles")
 assert repo.find("n-1") == created
 ```
 
-### Fake khác stub thế nào?
+### How does a fake differ from a stub?
 
-`FixedRateProvider` ở mục trước trả một giá trị dựng sẵn cho một lời gọi. `InMemoryNoteRepository` ở đây **lưu và đọc lại trạng thái** theo một implementation đơn giản. Fake có thể hỗ trợ nhiều thao tác và giúp test workflow dài hơn.
+`FixedRateProvider` in the prior section returned a canned value per call. `InMemoryNoteRepository` here **stores and reads back state** via a simplified implementation. Fakes support multi-step operations and longer workflows.
 
-### Giới hạn nghiêm trọng của fake repository
+### Serious limitations of fake repositories
 
-Repository in-memory này **không** mô phỏng chính xác:
+This in-memory repository **does not** accurately simulate:
 
-- SQL transaction và rollback.
-- Isolation, lock và những race giữa nhiều transaction.
-- Unique constraint, foreign key, collation, index.
-- Crash/restart và durability.
-- Network partition/replication lag.
-- Permission/database row-level security.
-- Truy vấn và phân trang theo SQL thực.
+- SQL transactions and rollbacks.
+- Isolation levels, locks, and races across concurrent transactions.
+- Unique constraints, foreign keys, collations, and indexes.
+- Crash/restart recovery and durability.
+- Network partitions or replication lag.
+- Database permissions or row-level security.
+- Real SQL query execution and pagination behavior.
 
-Hai request đồng thời cùng sửa `_notes` có thể có hành vi khác cơ sở dữ liệu production. Một test với fake xanh **không chứng minh** thao tác ghi đúng dưới concurrency thật.
+Two concurrent requests modifying `_notes` behave differently from a production database. Passing a test with a fake **does not prove** write correctness under real concurrency.
 
-### Fake có thể là nơi lưu in-memory, nhưng tên không quyết định
+### A fake can be in-memory storage, yet the name does not decide semantics
 
-Một SQLite database thật chạy trong memory không đồng nghĩa fake database MySQL/PostgreSQL. Nó là **implementation DB khác**, với semantics SQL/isolation/type riêng. Tùy mục tiêu, có thể hữu ích cho test một phần, nhưng không thay được integration test với DB engine production.
+A real SQLite database running in memory is not identical to a fake MySQL/PostgreSQL database. It is a **different database implementation** with its own SQL, isolation, and type semantics. Depending on goals, it helps partial verification, yet cannot replace integration tests against the production DB engine.
 
-## 6. Spy: ghi nhận điều đã được gọi
+## 6. Spy: recording what was called
 
-**Spy** là cộng tác viên hoặc wrapper có khả năng **ghi lại tương tác** để test kiểm tra sau khi SUT chạy. Nó có thể không thực hiện side effect thật.
+A **spy** is a collaborator or wrapper capable of **recording interactions** so the test can inspect them after running the SUT. It may avoid performing real side effects.
 
-Ví dụ một cổng gửi thông báo:
+Example of a notification gateway:
 
 ```python
 class RecordingNotifier:
@@ -262,36 +262,36 @@ class RecordingNotifier:
 def notify_confirmation(recipient: str, booking_id: str, notifier) -> None:
     if not booking_id:
         raise ValueError("booking_id cannot be empty")
-    notifier.send(recipient, f"Đặt lịch {booking_id} đã được xác nhận")
+    notifier.send(recipient, f"Booking {booking_id} has been confirmed")
 
 
 notifier = RecordingNotifier()
 notify_confirmation("u-42", "A-7", notifier)
 assert notifier.sent == [
-    ("u-42", "Đặt lịch A-7 đã được xác nhận")
+    ("u-42", "Booking A-7 has been confirmed")
 ]
 ```
 
-Test ở đây kiểm tra **SUT yêu cầu gửi thông báo có nội dung và người nhận như mong đợi**, chứ không chứng minh dịch vụ email/SMS thật đã chuyển thông báo tới thiết bị người dùng.
+This test verifies that **the SUT requests sending a notification with the expected recipient and message**, without proving a real email/SMS provider delivers it to the user's device.
 
-### Spy không nhất thiết ngăn side effect
+### Spies do not automatically block side effects
 
-Một spy có thể **bọc một implementation thật**, ghi nhận lời gọi rồi chuyển tiếp. Nếu bọc email sender thật trong test, nó có thể vẫn gửi email. Vì vậy tên “spy” **không đủ** để đảm bảo test an toàn; phải hiểu nó có thực thi method gốc hay không.
+A spy can **wrap a real implementation**, recording calls before forwarding them. Wrapping a real email sender in a test could still send real emails. Therefore, the name "spy" alone **is not enough** to ensure safety; check whether it invokes the underlying method.
 
-### Khi nào kiểm lời gọi là hợp lý?
+### When is verifying calls justified?
 
-- Phát một domain event với payload đúng sau khi có trạng thái đủ điều kiện.
-- Yêu cầu tạo audit event theo hợp đồng.
-- Gọi cổng thanh toán đúng **một lần cho một ý định** trong một kịch bản.
-- Không gọi phụ thuộc khi input không hợp lệ.
+- Emitting a domain event with the right payload once qualifying state is reached.
+- Recording an audit event per contract.
+- Calling a payment gateway **at most once per payment intent** in a scenario.
+- Skipping a dependency call completely when inputs are invalid.
 
-Không nên kiểm mọi lời gọi private helper nếu thay đổi cách tổ chức code không làm thay hợp đồng với bên ngoài.
+Avoid asserting every private helper call when refactoring code organization does not alter external contracts.
 
-## 7. Mock: đặt kỳ vọng lên tương tác
+## 7. Mock: setting expectations on interactions
 
-Trong phân loại kinh điển, **mock object** được lập trình với các **expectation** về lời gọi và có thể xác minh rằng SUT đã tuân thủ một giao thức tương tác mong muốn.
+In classic terminology, a **mock object** is programmed with **expectations** about calls and verifies that the SUT adhered to an expected interaction protocol.
 
-Ví dụ dùng `unittest.mock` của Python:
+Example using Python's `unittest.mock`:
 
 ```python
 from unittest.mock import Mock
@@ -313,19 +313,19 @@ repo.cancel.assert_called_once_with("A-7")
 audit.record.assert_called_once_with("booking.cancel_requested", "A-7")
 ```
 
-Ở đây `repo` và `audit` là những đối tượng do thư viện tên `Mock` cung cấp, và phép thử kiểm **số lần/các tham số gọi**. Ta chưa biết một repository thật có transaction đúng hay audit pipeline có lưu bền.
+Here `repo` and `audit` come from a library class named `Mock`, and the test checks **call counts and arguments**. We still do not know whether a real repository handles transactions properly or whether the audit pipeline persists durably.
 
-### Vai trò của expectation
+### Role of expectations
 
-Expectation có thể kiểm:
+Expectations can verify:
 
-- Method nào được gọi.
-- Được gọi bao nhiêu lần.
-- Tham số/cấu trúc payload nào.
-- Thứ tự gọi, nếu thứ tự là **một phần của hợp đồng**.
-- Điều kiện “không được gọi” khi bị từ chối.
+- Which method was called.
+- How many times it was called.
+- Which arguments or payload structure were passed.
+- Call order, when ordering is **part of the contract**.
+- That a method was **not called** upon rejection.
 
-Ví dụ:
+Example:
 
 ```python
 gateway = Mock()
@@ -337,59 +337,59 @@ assert result["status"] == "approved"
 gateway.charge.assert_called_once_with("O-1", 10_000)
 ```
 
-Object này **vừa stub response vừa kiểm call như spy/mock**. Không cần cố phân chia thành các “hộp” tuyệt đối: tên chính xác phải dựa trên điều test **dự đoán và xác minh**.
+This object **both stubs a response and verifies calls like a spy/mock**. Do not obsess over rigid boxes: accurate naming follows what the test **supplies and verifies**.
 
-### Mock có thể chấp nhận quá nhiều hành vi
+### Mocks can be overly permissive
 
-Trong Python, `Mock()` có thể tạo child mocks khi truy cập thuộc tính chưa khai báo:
+In Python, `Mock()` creates child mocks dynamically when accessing undeclared attributes:
 
 ```python
 service = Mock()
-service.nonexistent_method("x")  # Có thể không báo sai ngay.
+service.nonexistent_method("x")  # Might not fail immediately.
 ```
 
-Nếu tên method thật bị đổi hoặc gõ sai, một mock quá linh hoạt có thể tiếp tục khiến test xanh. Dùng **`spec`/`spec_set`/`autospec`** khi phù hợp để tăng khả năng phát hiện lệch interface, nhưng chúng vẫn không thay thế kiểm thử tích hợp với implementation thật.
+If a real method is renamed or misspelled, an unconstrained mock can keep tests green. Use **`spec`/`spec_set`/`autospec`** where appropriate to catch interface drift, though they still cannot substitute for integration tests against the real implementation.
 
-## 8. Chọn test double theo câu hỏi kiểm thử
+## 8. Choosing test doubles by the question under test
 
-Không có bảng quy tắc “unit test phải mock tất cả”. Hãy bắt đầu từ **hành vi cần chứng minh**.
+There is no rule saying "unit tests must mock everything." Start from **the behavior you need to prove**.
 
-| Mục tiêu | Lựa chọn thường phù hợp | Điều vẫn chưa biết |
+| Goal | Usually suitable choice | What remains unknown |
 | --- | --- | --- |
-| Test nhánh trả kết quả khi API trả 404 | Stub trả lỗi 404 theo contract | API thật có trả cùng schema/mã? |
-| Test tạo object rồi đọc lại trong bộ nhớ | Fake repository | SQL constraints/transactions thật? |
-| Test không gửi email khi input sai | Spy/strict dummy | Môi trường thật có chặn gửi email qua đường khác? |
-| Test gửi đúng một yêu cầu thanh toán | Mock/spy tại gateway boundary | Gateway có nhận/commit một lần không? |
-| Test logic tính giá/thuế thuần | Không cần double | Chỉ cần kiểm dữ liệu, làm tròn, biên |
-| Test migration DB | DB engine thật trong môi trường test | Production data scale/config vẫn khác |
-| Test hợp đồng JSON của đối tác | Contract test với provider/verified schema | SLA/network live vẫn khác |
-| Test UI đặt hàng từ đầu tới cuối | E2E trên stack gần thực | Mọi tổ hợp lỗi hiếm vẫn chưa được bao phủ |
+| Test branch when API returns 404 | Stub returning 404 per contract | Does the real API return the same schema/status? |
+| Test creating then reading an object in memory | Fake repository | Real SQL constraints and transactions? |
+| Test no email sent on invalid input | Spy / strict dummy | Could real environment send emails via another path? |
+| Test sending one payment request | Mock / spy at gateway boundary | Does the gateway commit once? |
+| Test pure price/tax math | No double needed | Only test data, rounding, and boundaries |
+| Test DB migration | Real DB engine in test env | Production data scale and config still differ |
+| Test partner JSON contract | Contract test with provider / verified schema | Live SLA and network still differ |
+| Test checkout UI end-to-end | E2E on production-like stack | Rare error combinations still uncovered |
 
-### Nguyên tắc thực hành
+### Practical guidelines
 
-1. Nếu phụ thuộc **rẻ, thuần và deterministic**, hãy dùng implementation thật khi hợp lý.
-2. Nếu phụ thuộc có **side effect hoặc không ổn định**, dùng double để tạo test nhanh, an toàn.
-3. Nếu hành vi phụ thuộc chứa **rủi ro kỹ thuật quan trọng**, phải có kiểm thử với implementation gần thật ở một tầng khác.
-4. Nếu cả bài test lẫn SUT đều dựa vào cùng một giả định sai, test xanh không chứng minh giả định ấy đúng.
+1. If a dependency is **cheap, pure, and deterministic**, use the real implementation when reasonable.
+2. If a dependency has **side effects or instability**, use a double for fast, safe tests.
+3. If a dependency's behavior carries **major technical risk**, include tests against near-real implementations at another layer.
+4. If both test and SUT rely on the exact same wrong assumption, a green test proves nothing about that assumption.
 
-### Một cạm bẫy về tên gọi
+### A trap in naming
 
-“Stub API” đôi khi là một HTTP server chạy thật nhưng trả response dựng sẵn. Nó có thể là **stub ở tầng HTTP**, đồng thời là **fake service** ở mức hệ thống. Cách gọi ít quan trọng hơn việc nói rõ:
+An "API stub" is sometimes a real HTTP server returning canned responses. It acts as a **stub at the HTTP layer** while serving as a **fake service** at the system level. Labels matter less than stating explicitly:
 
-> “Trong test này, server giả hỗ trợ endpoint X và trả JSON Y, nhưng không mô phỏng giới hạn quota, bất đối xứng mạng hay nghiệp vụ thật của provider.”
+> "In this test, the mock server supports endpoint X and returns JSON Y, but does not simulate rate limits, asymmetric network faults, or real provider business logic."
 
-## 9. Test dữ liệu đầu ra hay test tương tác?
+## 9. Testing outputs/state or testing interactions?
 
-Hai phong cách phổ biến:
+Two common styles:
 
-- **State-based testing:** đưa input vào SUT, kiểm tra **result, state, output** bên ngoài có ý nghĩa.
-- **Interaction-based testing:** kiểm tra SUT **đã cộng tác với dependency như thế nào**.
+- **State-based testing:** feed inputs into the SUT and assert meaningful external **results, state, or outputs**.
+- **Interaction-based testing:** verify **how the SUT collaborated with dependencies**.
 
-### Ví dụ cùng một nghiệp vụ
+### Same business goal, two styles
 
-Giả sử ta cần bảo đảm “tạo một đơn chứa đúng tổng tiền”.
+Suppose we must ensure "creating an order records the right total."
 
-**Kiểm kết quả:**
+**Checking output/state:**
 
 ```python
 def calculate_order_total(items):
@@ -399,7 +399,7 @@ def calculate_order_total(items):
 assert calculate_order_total([(2500, 2), (1000, 3)]) == 8000
 ```
 
-**Kiểm tương tác:**
+**Checking interaction:**
 
 ```python
 from unittest.mock import Mock
@@ -414,27 +414,27 @@ persist_order(repo, "O-7", 8000)
 repo.save.assert_called_once_with("O-7", 8000)
 ```
 
-Test tính giá chứng minh một **kết quả nghiệp vụ**. Test repository kiểm tra code **yêu cầu lưu** số tiền đó. Nó không chứng minh dữ liệu đã thực sự được lưu nếu DB thật có lỗi.
+The pricing test proves a **business result**. The repository test verifies that code **requested saving** that amount. It does not prove data actually persisted if the real DB fails.
 
-### Tránh kiểm hai lần đúng một chi tiết triển khai
+### Avoid locking down implementation details twice
 
-Nếu test yêu cầu SUT gọi `repo.find()` rồi `repo.save()` theo đúng thứ tự nhưng một bản triển khai tốt hơn dùng một `repo.update_if_version()` nguyên tử, test có thể đỏ dù hợp đồng được giữ và thậm chí tính đúng concurrency đã cải thiện.
+If a test forces the SUT to call `repo.find()` then `repo.save()` in exact order, and a better implementation switches to an atomic `repo.update_if_version()`, the test fails even though the contract holds and concurrency safety improved.
 
-**Không kiểm thứ tự gọi nếu thứ tự không phải hợp đồng.** Một số thứ tự lại thật sự quan trọng, chẳng hạn:
+**Do not assert call order unless order is part of the contract.** Some orderings truly matter, such as:
 
-- Không charge trước khi biết đơn/ý định hợp lệ.
-- Không gửi thông báo hoàn tất trước khi transaction đã commit.
-- Không sử dụng token trước khi xác minh.
+- Never charge before verifying order/intent validity.
+- Never send completion notifications before the transaction commits.
+- Never consume a token before validating it.
 
-Khi thứ tự quan trọng, hãy ghi **vì sao quan trọng và ranh giới quan sát**, không đơn giản sao chép cấu trúc method của phiên bản code hiện tại.
+When ordering matters, document **why it matters and the observation boundary**, rather than copying the method call structure of the current code.
 
-## 10. Arrange–Act–Assert và thiết kế phép thử
+## 10. Arrange–Act–Assert and test design
 
-Một bài test dễ đọc thường tách:
+A readable test separates:
 
-1. **Arrange:** tạo dữ liệu, cấu hình fake/stub/clock, định nghĩa kỳ vọng.
-2. **Act:** gọi đúng hành vi SUT muốn kiểm tra.
-3. **Assert:** so kết quả, trạng thái và những tương tác có ý nghĩa.
+1. **Arrange:** build inputs, configure fakes/stubs/clocks, define expectations.
+2. **Act:** invoke the target SUT behavior.
+3. **Assert:** verify outcomes, state, and meaningful interactions.
 
 ```python
 def reserve_seat(seat_id: str, inventory, notifier) -> bool:
@@ -472,23 +472,23 @@ assert result is False
 assert notifier.events == []
 ```
 
-### Test này chứng minh gì?
+### What does this test prove?
 
-Với **stub trả False**, SUT trả False và không gửi event. Điều này hữu ích. Nhưng `SeatStub` không lưu chỗ hoặc mô phỏng transaction; không thể lấy test này làm bằng chứng rằng **hai người tranh cùng một chỗ cuối thì không bao giờ bán trùng**.
+With **a stub returning False**, the SUT returns False and emits no event. That is useful. However, `SeatStub` neither stores seats nor models transactions; this test cannot serve as proof that **two users competing for the last seat will never double-book**.
 
-### Một test nên có lý do thất bại rõ
+### Each test should have a clear failure reason
 
-Nếu test tạo 20 mocks và assert hơn 40 lời gọi, khi nó đỏ có thể rất khó hiểu **hành vi nào sai**. Tách theo các tình huống nghiệp vụ và chỉ xác minh những gì có ý nghĩa sẽ giúp gỡ lỗi nhanh hơn.
+If a test creates 20 mocks and asserts 40+ calls, a failure obscures **which behavior broke**. Split by business scenario and assert only meaningful commitments to speed up debugging.
 
-## 11. Seam và dependency injection: chỗ để thay phụ thuộc
+## 11. Seams and dependency injection: where to swap dependencies
 
-**Seam** là vị trí mà hành vi có thể được thay thế/điều khiển mà không phải viết lại logic chính. **Dependency injection (DI)** là kỹ thuật cung cấp dependency từ bên ngoài qua constructor, tham số hàm, factory hoặc cơ chế framework thay vì tạo cứng bên trong.
+A **seam** is a place where behavior can be substituted or controlled without rewriting core logic. **Dependency injection (DI)** supplies dependencies from the outside via constructors, function parameters, factories, or framework containers instead of hardcoding them inside.
 
-### Thiết kế khó kiểm thử
+### Hard-to-test design
 
 ```python
 def register_customer(email: str):
-    # Mã giả: hard-code phụ thuộc trực tiếp trong logic.
+    # Pseudocode: hardcodes dependency directly inside logic.
     import requests
     response = requests.post(
         "https://external.example.invalid/customers",
@@ -499,9 +499,9 @@ def register_customer(email: str):
     return response.json()["id"]
 ```
 
-Hàm trên phụ thuộc URL/HTTP client và network, muốn kiểm thử không gọi mạng phải patch đúng nơi hoặc chỉnh thiết kế.
+This function couples directly to URL, HTTP client, and network; testing offline requires patching specific symbols or refactoring.
 
-### Tách một port có nghĩa nghiệp vụ
+### Extracting a business-meaningful port
 
 ```python
 class CustomerRegistrar:
@@ -523,33 +523,33 @@ service = CustomerRegistrar(GatewayStub())
 assert service.register("a@example.invalid") == "customer-007"
 ```
 
-`CustomerRegistrar` tập trung vào **quy tắc ứng dụng**; adapter thật đảm nhiệm HTTP và error mapping. Test có thể thay adapter dễ dàng.
+`CustomerRegistrar` focuses on **application rules**; the real adapter handles HTTP and error mapping. Tests swap the adapter cleanly.
 
-### Port không nên phản chiếu quá sát một thư viện
+### Ports should not mirror a library too closely
 
-Port tốt có thể là:
+A good port looks like:
 
 ```text
 PaymentGateway.authorize(order_id, amount_minor, idempotency_key)
 ```
 
-thay vì bắt mọi use case gọi:
+rather than forcing every use case to call:
 
 ```text
 HttpClient.post(url, headers, body, timeout)
 ```
 
-Ở mức domain, không cần biết chi tiết header HTTP. Ngược lại, test adapter HTTP phải kiểm tra **serialization, status/error mapping, authentication, timeouts** với tầng giao tiếp thật hoặc giả có hợp đồng rõ.
+At the domain level, raw HTTP headers do not belong. Conversely, tests for the HTTP adapter itself must verify **serialization, status/error mapping, authentication, and timeouts** against a real transport or well-contracted HTTP simulator.
 
-### DI không đồng nghĩa mỗi class phải có interface
+### DI does not mean every class needs an interface
 
-Với một hàm thuần chỉ cộng số, không cần tạo `CalculatorInterface` chỉ để mock nó. Trừu tượng nên được đặt nơi có **ranh giới thay đổi hoặc tác dụng phụ rõ**, tránh làm mã phức tạp quá mức.
+For a pure arithmetic helper, do not invent a `CalculatorInterface` just to mock it. Place abstractions at **boundaries with real variability or side effects**, avoiding unnecessary complexity.
 
-## 12. Patch đúng nơi tham chiếu được sử dụng
+## 12. Patching where the reference is looked up
 
-Trong nhiều ngôn ngữ/thư viện, monkey patch/mock có thể thay tên ở runtime. Khi đó **nơi patch** quyết định test có thực sự thay dependency mà SUT gọi hay không.
+In many languages/libraries, monkey patching replaces names at runtime. **Where you patch** decides whether the test actually intercepts the dependency the SUT calls.
 
-Ví dụ Python giả định trong mã nguồn:
+Hypothetical Python module structure:
 
 ```python
 # module a.py
@@ -563,9 +563,9 @@ def quote():
     return 2 * read_rate()
 ```
 
-Nếu `b.py` đã import tên `read_rate` vào namespace của nó, trong test cần patch **tên mà `b.quote` tra cứu**, ví dụ `b.read_rate`, không luôn chỉ patch `a.read_rate`.
+Because `b.py` imported `read_rate` into its own namespace, tests must patch **the name `b.quote` looks up**—namely `b.read_rate`—not always `a.read_rate`.
 
-Mã kiểm thử minh họa:
+Illustrative test code:
 
 ```python
 from unittest.mock import patch
@@ -576,22 +576,22 @@ with patch("b.read_rate", return_value=26_000) as rate_stub:
     rate_stub.assert_called_once_with()
 ```
 
-### Tại sao patch sai vẫn nguy hiểm?
+### Why patching the wrong target is dangerous
 
-- Test vô tình gọi network thật.
-- Test có thể xanh do cache hoặc môi trường local khác nhau.
-- Mock được tạo ra nhưng **không bao giờ được sử dụng**, nên assert không có ý nghĩa.
-- Khi refactor import, test bị phụ thuộc implementation details.
+- The test may accidentally call the real network.
+- The test may pass due to local caching or environment differences.
+- The mock is created yet **never invoked**, rendering assertions meaningless.
+- Refactoring imports breaks tests coupled to module internals.
 
-### Biện pháp
+### Guidance
 
-Ưu tiên **DI rõ ràng** cho các boundary quan trọng. Nếu dùng patch, chỉ rõ lookup location, assert interaction khi có ý nghĩa, và thêm test integration cho adapter. Không patch quá sâu vào thư viện bên thứ ba chỉ để né việc thiết kế port.
+Prefer **explicit DI** at major boundaries. If patching is necessary, target the lookup location, verify meaningful interactions, and cover the adapter with integration tests. Avoid deep patching into third-party libraries just to bypass designing clean ports.
 
-## 13. Strict mock, spec và autospec
+## 13. Strict mocks, specs, and autospecs
 
-Mock linh hoạt dễ viết test nhanh nhưng cũng dễ **chấp nhận method không tồn tại** hoặc chữ ký sai.
+Permissive mocks let you write tests quickly, yet easily **accept nonexistent methods** or wrong signatures.
 
-### Spec giới hạn tên thuộc tính
+### Specs constrain attribute names
 
 ```python
 from unittest.mock import Mock, create_autospec
@@ -609,32 +609,32 @@ assert payment.authorize("O-7", 10_000) == "AUTH-7"
 payment.authorize.assert_called_once_with("O-7", 10_000)
 ```
 
-`create_autospec` giúp giới hạn chữ ký lời gọi theo đối tượng spec; `spec_set` hạn chế việc gắn/truy cập thuộc tính không thuộc interface được chỉ định.
+`create_autospec` enforces call signatures from the spec object; `spec_set` forbids setting or accessing attributes absent from the specified interface.
 
-### Giới hạn của autospec
+### Limits of autospec
 
-Autospec **không biết semantics**:
+Autospec **knows nothing about semantics**:
 
-- `amount_minor=0` có được chấp nhận không?
-- Hai lời gọi với cùng key có được trả cùng authorization không?
-- Token có hết hạn không?
-- Khi timeout thì gateway có thể đã charge không?
-- Lỗi HTTP 409 tương ứng với lỗi domain nào?
+- Is `amount_minor=0` accepted?
+- Do two calls with the same key return the same authorization?
+- Can tokens expire?
+- On timeout, could the gateway have charged already?
+- Which domain error corresponds to HTTP 409?
 
-Test có chữ ký đúng vẫn có thể giả định **hành vi sai** về bên ngoài. Interface shape là một phần của hợp đồng, không phải toàn bộ hợp đồng.
+Tests with matching signatures can still encode **wrong assumptions** about external behavior. Interface shape is part of a contract, not the whole contract.
 
-### Khi strict mock làm test giòn
+### When strict mocks make tests brittle
 
-Một thay đổi thêm lời gọi telemetry có thể khiến test fail nếu mock mặc định không cho bất kỳ tương tác khác. Nếu telemetry không thuộc business contract của unit đang kiểm thử, đừng buộc test phải nhận biết mọi chi tiết ấy. Strictness hữu ích khi nó **bảo vệ hợp đồng**, không phải khi nó **đóng băng cấu trúc code**.
+Adding a telemetry call can break tests if mocks reject any unconfigured interaction. When telemetry is not part of the unit's business contract, do not force tests to know about it. Strictness helps when it **protects contracts**, not when it **freezes internal code structure**.
 
-## 14. Over-mocking: phép thử triển khai, không thử hành vi
+## 14. Over-mocking: testing implementation instead of behavior
 
-**Over-mocking** xảy ra khi test thay quá nhiều cộng tác viên, kể cả phần logic thật nên được kiểm, và xác minh tỉ mỉ những lời gọi không phải hợp đồng nghiệp vụ.
+**Over-mocking** occurs when a test replaces too many collaborators—including domain logic that ought to be exercised—and asserts granular calls irrelevant to business contracts.
 
-### Ví dụ mùi thiết kế
+### Example of a test smell
 
 ```text
-Test "đơn hàng được tính tổng đúng" nhưng:
+Test "order total is computed accurately" yet:
 
 mock PriceCalculator
 mock TaxCalculator
@@ -643,38 +643,38 @@ mock RoundingStrategy
 mock OrderEntity
 mock Repository
 
-Mỗi mock được cấu hình để trả kết quả đã mong đợi.
-Cuối cùng assert repository.save(10000).
+Each mock is wired to return the expected partial answer.
+Finally assert repository.save(10000).
 ```
 
-Test ấy có thể chỉ chứng minh **cấu hình mocks khớp với chính mình**. Nó chưa thực sự thử công thức tính tiền, làm tròn hoặc giới hạn phiếu giảm giá.
+Such a test may prove only **that mock wiring agrees with itself**. It never tests the pricing formula, rounding rules, or coupon caps.
 
-### Một quy tắc thực dụng
+### A pragmatic rule of thumb
 
-- **Logic domain thuần:** ưu tiên **object thật** với input đa dạng.
-- **Boundary bên ngoài:** thay bằng double để kiểm sự phản ứng của domain.
-- **Adapter/serialization/DB integration:** có test riêng với implementation thật hoặc môi trường đủ gần.
+- **Pure domain logic:** prefer **real objects** with diverse inputs.
+- **External boundaries:** substitute doubles to test how domain logic reacts.
+- **Adapters/serialization/DB integration:** test separately against real implementations or close equivalents.
 
-### Hai kiểu lỗi đối nghịch
+### Two opposite failure modes
 
-1. **False positive:** test xanh nhưng production sai vì toàn bộ phụ thuộc được lập trình trả kết quả “đẹp”.
-2. **False negative/giòn:** test đỏ vì method được gọi khác thứ tự, dù kết quả quan sát đúng theo contract.
+1. **False positive:** test passes while production breaks because every dependency was programmed to return "happy" data.
+2. **False negative / brittle:** test fails because methods ran in a different order even though observable outcomes meet the contract.
 
-Một suite tốt cần giảm cả hai kiểu, thay vì tối đa hóa số lượng assert.
+A strong suite minimizes both rather than maximizing assertion count.
 
-### Cách phản biện một assertion
+### Challenging an assertion
 
-Với mỗi `assert_called_once_with`, hãy hỏi:
+For every `assert_called_once_with`, ask:
 
-> “Nếu một cách triển khai khác vẫn giữ đúng hành vi bên ngoài mà không thực hiện lời gọi này, test có nên thất bại không?”
+> "If a different implementation preserved all external behavior without making this call, should the test fail?"
 
-Nếu câu trả lời **không**, có thể ta đang test chi tiết triển khai thay vì requirement.
+If the answer is **no**, you may be testing implementation details instead of requirements.
 
-## 15. Stub quá mức và nguy cơ tự xác nhận giả định sai
+## 15. Over-stubbing and the risk of self-confirming wrong assumptions
 
-Một stub do nhóm tự viết thường dựa vào **cách nhóm tin rằng dependency sẽ hoạt động**. Nếu giả định ấy sai, SUT và test có thể đồng thời sai.
+Hand-written stubs reflect **how the team believes a dependency works**. If that belief is wrong, both SUT and tests fail together.
 
-### Ví dụ JSON bên ngoài
+### External JSON example
 
 Stub:
 
@@ -686,7 +686,7 @@ Stub:
 }
 ```
 
-Nhưng provider thật có thể trả:
+Yet the real provider might return:
 
 ```json
 {
@@ -697,11 +697,11 @@ Nhưng provider thật có thể trả:
 }
 ```
 
-Nếu cả client và test đều được viết theo JSON stub đầu tiên, test xanh nhưng **tích hợp thất bại**.
+If both client and tests are written against the first stub JSON, tests pass while **integration fails**.
 
-### Dữ liệu đẹp che tình huống xấu
+### Clean stub data hides bad scenarios
 
-Một stub trả:
+A stub returning:
 
 ```text
 status = SUCCESS
@@ -712,59 +712,59 @@ data = sorted
 duplicates = none
 ```
 
-có thể che các tình huống:
+can hide scenarios like:
 
-- Field tùy chọn vắng mặt hoặc `null`.
-- Số quá lớn, encoding khác, thứ tự bản ghi không bảo đảm.
-- Pagination/cursor thay đổi.
-- Rate limiting, HTTP error hoặc retry-after.
-- Duplicate messages, out-of-order delivery.
-- Timeout xảy ra **sau khi** side effect phía server đã commit.
+- Optional fields absent or `null`.
+- Oversized numbers, different encodings, unsorted records.
+- Changing pagination cursors.
+- Rate limiting, HTTP errors, or `Retry-After` headers.
+- Duplicate messages and out-of-order delivery.
+- Timeouts occurring **after** server-side side effects committed.
 
-### Chiến lược cải thiện
+### Improvement strategies
 
-1. Dùng **hợp đồng được phiên bản hóa** và ví dụ lấy từ provider/documentation đáng tin.
-2. Viết **contract tests** để so consumer expectation với provider behavior.
-3. Tạo stub case cho **biên, lỗi, dữ liệu thiếu, duplicate và timeouts**.
-4. Kiểm thử kết nối **thật nhưng an toàn** trên môi trường staging/test account khi thích hợp.
-5. Ghi rõ **điều stub không mô phỏng**, không diễn giải pass thành bảo đảm toàn hệ.
+1. Use **versioned contracts** and examples from verified provider documentation.
+2. Write **contract tests** comparing consumer expectations with provider behavior.
+3. Add stub cases for **boundaries, errors, missing fields, duplicates, and timeouts**.
+4. Test **real but safe** connections in staging/sandbox accounts where appropriate.
+5. Document explicitly **what stubs do not simulate** instead of interpreting green tests as system-wide guarantees.
 
-Mục tiêu không phải biến stub thành bản sao hoàn hảo của provider, vì điều đó khó và tốn kém; thay vào đó kết hợp các tầng kiểm thử để phát hiện những sai lệch quan trọng.
+The goal is not turning stubs into exact replicas of providers—which is hard and costly—but combining test layers to catch critical mismatches.
 
-## 16. Deterministic test: cùng đầu vào, cùng kết quả kỳ vọng
+## 16. Deterministic tests: same input, same expected outcome
 
-Một phép thử **deterministic** nên cho cùng kết quả trong các điều kiện đã xác định, không phụ thuộc tùy tiện vào thời gian, thứ tự test trước, kết nối mạng hoặc dữ liệu còn sót.
+A **deterministic** test produces consistent outcomes under defined conditions without arbitrary dependence on clock time, preceding test order, network flakiness, or leftover state.
 
-### Nguồn nondeterminism thường gặp
+### Common sources of nondeterminism
 
-| Nguồn | Lỗi có thể xuất hiện | Cách kiểm soát khi thích hợp |
+| Source | Bug that can appear | How to control appropriately |
 | --- | --- | --- |
-| Thời gian thật | Qua đúng ranh giới ngày/hạn token khiến test lúc pass lúc fail | Inject clock/fake clock |
-| Randomness | ID hoặc lựa chọn thay đổi | Inject random source hoặc kiểm bất biến thay vì số cụ thể |
-| Network | Latency, timeout, mất gói | Stub protocol/fault-injection trong tầng phù hợp |
-| Filesystem | File cũ, permission, separator đường dẫn | Temp directory, isolation/cleanup |
-| Database | Dữ liệu test khác nhau, transaction còn sót | Schema/data fixture độc lập |
-| Concurrency | Race/scheduling không ổn định | Đồng bộ thử nghiệm, deterministic scheduler khi phù hợp |
-| Locale/timezone | Format và ngày giờ thay đổi | Cấu hình environment và explicit timezone |
-| Global state | Test chạy sau test khác tạo kết quả khác | Reset state, tránh singleton mutable |
+| Real wall-clock time | Crossing midnight/token expiry flips pass/fail | Inject clock / fake clock |
+| Randomness | Varying IDs or choices | Inject random source or assert invariants instead of literals |
+| Network | Latency, timeouts, packet loss | Protocol stubs / fault injection at right layer |
+| Filesystem | Stale files, permissions, path separators | Temp directories, isolation/cleanup |
+| Database | Different test data, lingering transactions | Independent schema/data fixtures |
+| Concurrency | Unstable races/scheduling | Test synchronization, deterministic schedulers where suitable |
+| Locale/timezone | Changed formatting and date math | Pin environment and explicit timezones |
+| Global state | Running after another test alters outcomes | Reset state, avoid mutable singletons |
 
-### Test deterministic không đồng nghĩa kiểm đúng tất cả
+### Deterministic tests do not mean everything is verified
 
-Một test luôn pass vì đã stub mọi thứ trả kết quả đúng là **deterministic nhưng có thể vô ích**. Cần cả:
+A test that always passes because every dependency is stubbed to return success is **deterministic yet potentially useless**. Aim for all three:
 
-- **Repeatability:** chạy lặp lại có kết quả ổn định.
-- **Validity:** phép thử thực sự đo/kiểm hành vi mà nó tuyên bố.
-- **Representativeness:** giả định/môi trường có phản ánh những đặc tính quan trọng của hệ thật không.
+- **Repeatability:** repeated runs yield consistent results.
+- **Validity:** the test actually verifies the behavior it claims to test.
+- **Representativeness:** assumptions/environment reflect essential characteristics of the real system.
 
-### Đừng chỉ tăng sleep để sửa flaky
+### Do not fix flakiness merely by increasing sleep
 
-Nếu test concurrency lúc pass lúc fail vì worker chưa xử lý xong, `time.sleep(3)` có thể làm test chậm mà **không loại bỏ race**. Dùng sự kiện đồng bộ, trạng thái có điều kiện chờ, deadline rõ hoặc virtual time/scheduler phù hợp.
+If a concurrency test flakes because a worker has not finished yet, adding `time.sleep(3)` slows down tests without **eliminating the race**. Use synchronization events, condition polling, clear deadlines, or virtual time/schedulers instead.
 
-## 17. Fake clock: kiểm thời gian mà không ngủ thật
+## 17. Fake clocks: testing time without sleeping in real time
 
-Những nghiệp vụ như “không cho hủy đơn sau 24 giờ” phụ thuộc thời gian. Test dùng `datetime.now()` trực tiếp có thể khó tạo chính xác thời điểm ranh giới.
+Rules like "disallow cancellation after 24 hours" depend on time. Tests calling `datetime.now()` directly struggle to hit exact boundaries cleanly.
 
-### Cung cấp clock qua interface
+### Providing clocks via an interface
 
 ```python
 from datetime import datetime, timedelta, timezone
@@ -797,32 +797,32 @@ clock.advance(timedelta(microseconds=1))
 assert not can_cancel(start, clock, timedelta(hours=24))
 ```
 
-Test chạy gần như tức thì nhưng kiểm được **chính xác ranh giới**, không chờ 24 giờ.
+The test finishes nearly instantaneously while checking **the exact boundary** without waiting 24 hours.
 
-### “Fake clock” có thể che sai lầm gì?
+### What can a "fake clock" mask?
 
-Clock giả ở trên chỉ có một thời gian tường minh tăng theo `advance`. Nó không mô phỏng:
+The fake clock above advances monotonically by `advance`. It does not simulate:
 
-- OS điều chỉnh wall-clock tiến/lùi.
-- Leap second hoặc cách biểu diễn thời gian khác.
-- Timezone rule thay đổi hoặc local time mơ hồ.
-- Chênh lệch clock giữa nhiều node.
-- Sự khác biệt **wall-clock** và **monotonic clock**.
+- OS wall-clock adjustments jumping forward or backward.
+- Leap seconds or differing time representations.
+- Timezone rule updates or ambiguous local times.
+- Clock skew across multiple nodes.
+- Differences between **wall-clock** and **monotonic clocks**.
 
-Nếu nghiệp vụ liên quan deadline phân tán, cần test thêm với **clock skew/uncertainty và message delay**; việc tất cả service dùng chung fake clock có thể quá lý tưởng.
+For distributed deadlines, add tests with **clock skew/uncertainty and message delays**; sharing one fake clock across all services can be overly idealized.
 
-### Wall-clock và monotonic không nên lẫn
+### Do not confuse wall-clock and monotonic time
 
-- **Wall-clock** dùng cho timestamp lịch, thời điểm sự kiện, quy tắc “trước 09:00 UTC”.
-- **Monotonic** dùng đo thời gian đã trôi qua trong cùng môi trường hỗ trợ.
+- **Wall-clock:** calendar timestamps, event times, rules like "before 09:00 UTC."
+- **Monotonic clock:** measuring elapsed durations within a single environment.
 
-Không lấy raw monotonic timestamp từ máy A gửi sang máy B rồi so trực tiếp nếu không có protocol đồng bộ. Fake clock nên làm rõ **loại thời gian** mà SUT đang tiêu thụ.
+Never send raw monotonic timestamps from machine A to machine B for direct comparison without a synchronization protocol. A fake clock should clarify **which kind of time** the SUT consumes.
 
-## 18. Kiểm thử nguồn ngẫu nhiên mà không kiểm implementation chi tiết
+## 18. Testing randomness without locking onto internal details
 
-Nhiều chức năng tạo mã ngẫu nhiên, chọn mẫu hoặc backoff jitter. Cách test khác nhau tùy mục tiêu.
+Many features generate random IDs, sample items, or add backoff jitter. Testing strategies vary by goal.
 
-### Thuật toán deterministic dùng nguồn ngẫu nhiên có thể inject
+### Deterministic algorithm with injectable random source
 
 ```python
 class SequenceRandom:
@@ -843,34 +843,34 @@ def choose_delay_ms(rng, max_delay_ms: int) -> int:
 assert choose_delay_ms(SequenceRandom([37]), 100) == 37
 ```
 
-Test này kiểm phép tính/lời gọi **trên một giá trị nguồn ngẫu nhiên đã đặt**.
+This tests the calculation/invocation **given a controlled random output**.
 
-### Đừng thay cryptographic randomness bằng PRNG yếu trong production
+### Never replace cryptographic randomness with weak PRNGs in production
 
-Khi sinh session IDs, CSRF tokens, reset tokens hoặc private keys, nguồn ngẫu nhiên phải có đặc tính mật mã phù hợp. Để test logic sử dụng token, có thể inject nguồn test trong phạm vi tách biệt; nhưng cần test/kiểm tra adapter production có dùng **CSPRNG** đúng.
+When generating session IDs, CSRF tokens, reset tokens, or private keys, randomness must have cryptographic strength. You may inject a test source in isolated logic tests, while separately verifying that the production adapter uses an appropriate **CSPRNG**.
 
-### Test bất biến thay vì đóng băng mọi byte
+### Assert invariants instead of freezing every byte
 
-Với một hàm sinh ID ngẫu nhiên, có thể kiểm:
+For a random ID generator, check:
 
-- Định dạng hợp lệ.
-- Độ dài/miền giá trị.
-- Không trùng trong một bộ mẫu ở mức kiểm tra smoke, **không chứng minh xác suất không trùng tuyệt đối**.
-- Sử dụng API sinh ngẫu nhiên an toàn ở tầng adapter.
+- Valid format.
+- Length and character-set/range bounds.
+- Uniqueness across a sample as a smoke check—**which does not prove absolute zero collision probability**.
+- Usage of a secure random API at the adapter layer.
 
-Không cần assert một ID production luôn bằng `"ABC123"`; điều đó biến randomness thành hành vi giả tạo.
+Avoid asserting that a production ID must equal `"ABC123"`; that turns randomness into artificial determinism.
 
-## 19. Filesystem fake, temporary directory và giới hạn quyền OS
+## 19. Fake filesystems, temporary directories, and OS permission limits
 
-Một chương trình xuất báo cáo ra file có thể được test bằng:
+A program exporting reports to files can be tested using:
 
-1. **Fake filesystem** lưu file trong cấu trúc dữ liệu.
-2. **Temporary directory thật** trên filesystem của môi trường test.
-3. **Integration test** trên OS/container/config tương tự production.
+1. **Fake filesystem** storing files in memory structures.
+2. **Real temporary directory** on the test machine's filesystem.
+3. **Integration tests** on an OS/container/config matching production.
 
-Mỗi lựa chọn phát hiện lỗi khác nhau.
+Each catches different bugs.
 
-### Ví dụ dùng filesystem thật nhưng cô lập
+### Example using a real isolated filesystem
 
 ```python
 from pathlib import Path
@@ -887,31 +887,31 @@ def write_report(folder: Path, name: str, content: str) -> Path:
 
 with TemporaryDirectory() as directory:
     root = Path(directory)
-    path = write_report(root, "summary.txt", "Tổng kết")
-    assert path.read_text(encoding="utf-8") == "Tổng kết"
+    path = write_report(root, "summary.txt", "Summary")
+    assert path.read_text(encoding="utf-8") == "Summary"
 ```
 
-Test này dùng **filesystem thật trong thư mục tạm**, nên kiểm được encoding/basic I/O thực, không cần fake. Nhưng nó chưa kiểm đầy đủ:
+This test uses a **real filesystem in a temporary directory**, exercising real encoding and basic I/O without faking them. Still, it does not fully cover:
 
-- Khác biệt Windows/Linux về path, case-sensitivity.
-- Quyền trên thư mục và symlink attacks.
-- Disk full/permission revoked giữa lúc ghi.
-- Ghi atomic/`fsync` và durability sau crash.
-- Concurrent readers/writers và file locking.
+- Windows vs. Linux path differences and case sensitivity.
+- Directory permissions and symlink attacks.
+- Disk full or permissions revoked mid-write.
+- Atomic writes/`fsync` and crash durability.
+- Concurrent readers/writers and file locking.
 
-### Chú ý path traversal
+### Beware path traversal
 
-Ví dụ kiểm `Path(name).name==name` là mô hình đơn giản để chặn tên chứa path segment, **không phải một bộ bảo vệ file path hoàn chỉnh** trong mọi platform/threat model. Một hệ lưu file từ input không tin cậy còn cần canonicalization, ràng buộc root, symlink handling, quyền và sandbox phù hợp.
+Checking `Path(name).name == name` is a simple guard against path segments, **not a complete file-path defense** across all platforms and threat models. Storing files from untrusted input requires canonicalization, root containment, symlink handling, permissions, and appropriate sandboxing.
 
-### Fake filesystem và in-memory stream
+### Fake filesystems and in-memory streams
 
-`io.StringIO` hoặc `io.BytesIO` hữu ích để kiểm logic serialize/parse, nhưng không mô phỏng permission, flush/durability hay encoding ở ranh giới OS nếu code phụ thuộc chúng. Hãy test **phần logic thuần bằng stream**, và phần tích hợp filesystem bằng một lớp kiểm thử riêng.
+`io.StringIO` or `io.BytesIO` excel at testing serialization/parsing logic, yet do not simulate OS permissions, flush/durability, or filesystem boundary encoding. Test **pure formatting logic with streams**, and filesystem integration in a dedicated layer.
 
-## 20. Fixture, setup/teardown và cô lập trạng thái
+## 20. Fixtures, setup/teardown, and state isolation
 
-**Test fixture** là dữ liệu, dependency và môi trường chuẩn bị cho một trường hợp kiểm thử. Fixtures giúp test ngắn hơn nhưng cũng có thể làm test **phụ thuộc ngầm**.
+A **test fixture** is the data, dependencies, and environment prepared for a test case. Fixtures shorten tests yet can introduce **hidden coupling**.
 
-### Ví dụ fixture rõ
+### Example of a clear fixture
 
 ```python
 def make_order(order_id="O-1", status="PENDING", amount_minor=10_000):
@@ -926,45 +926,45 @@ order = make_order(status="PAID")
 assert order["status"] == "PAID"
 ```
 
-Một factory nhỏ nêu **những field có ý nghĩa**, tránh phải tạo 50 field không liên quan trong mỗi test.
+A small factory exposes **meaningful fields**, avoiding repeating 50 irrelevant fields in every test.
 
 ### Test isolation
 
-Nếu test A thêm bản ghi vào fake repository global và test B dựa trên số lượng record ban đầu, kết quả sẽ phụ thuộc **thứ tự chạy**. Mỗi test nên có fixture riêng hoặc reset state theo hợp đồng. Với DB thật, có thể sử dụng transaction rollback, schema/database per test hoặc cleanup có kiểm soát.
+If Test A inserts a record into a global fake repository and Test B relies on the initial count, results depend on **execution order**. Each test should prepare its own fixture or reset state per contract. With real DBs, use transaction rollbacks, per-test schemas/databases, or controlled cleanup.
 
-### Một lựa chọn cần thận trọng
+### A choice requiring caution
 
-Rollback mỗi test rất nhanh nhưng không kiểm được **commit thật**, trigger sau commit hoặc message được phát sau commit. Do đó vẫn cần một số integration tests **cho transaction hoàn tất thật**, với dữ liệu được tạo và dọn trong phạm vi test.
+Rolling back after every test is fast, yet fails to test **real commits**, post-commit triggers, or messages published after commit. Keep some integration tests that **commit transactions for real**, creating and cleaning up scoped test data.
 
-### Shared fake tạo ra phụ thuộc ẩn
+### Shared fakes create hidden dependencies
 
 ```text
-Test A -> FakeRepository thêm user:42
-Test B -> FakeRepository giả định user:42 tồn tại
+Test A -> FakeRepository inserts user:42
+Test B -> FakeRepository assumes user:42 exists
 ```
 
-Test B có thể pass khi chạy cả suite nhưng fail khi chạy một mình. Một phép kiểm tra tốt: chạy test **độc lập, đảo thứ tự, chạy song song khi được hỗ trợ** và xem có rò rỉ state không.
+Test B may pass in the full suite while failing when run alone. A great sanity check: run tests **individually, in shuffled order, and in parallel where supported** to uncover state leaks.
 
-### Cleanup không được hủy dữ liệu ngoài phạm vi
+### Cleanup must never destroy data out of scope
 
-Fixtures tạo email, file, queue hay DB test phải có **namespace/ID riêng** và quy tắc cleanup không thể xóa nhầm dữ liệu thật. Không để test có đường kết nối tới tài nguyên production chỉ vì một biến môi trường mặc định.
+Fixtures creating emails, files, queues, or test DB records must use **dedicated namespaces/IDs** and safe cleanup rules that cannot delete real data. Never let default environment variables point tests at production resources.
 
-## 21. Fake database không chứng minh tính đúng transaction
+## 21. Fake databases do not prove transaction correctness
 
-Giả sử một hệ thống chuyển 100 đơn vị tiền từ tài khoản A sang B. Một fake repository có thể giảm `balance_A` rồi tăng `balance_B` bằng hai phép gán trong một dictionary. Unit test kiểm tổng tiền vẫn đúng trong chạy tuần tự.
+Suppose a system transfers 100 currency units from account A to B. A fake repository can decrement `balance_A` and increment `balance_B` via two dictionary assignments. Sequential unit tests verify the total sum stays constant.
 
-Nhưng cơ sở dữ liệu thật còn có:
+Real databases, however, involve:
 
-- Transaction atomicity và rollback.
-- Isolation và truy cập cạnh tranh.
-- Unique/foreign-key constraints.
-- Locking, deadlock và retry transaction.
-- Durability và crash recovery.
-- Replication/consistency theo cấu hình.
+- Transaction atomicity and rollbacks.
+- Isolation levels and concurrent access.
+- Unique and foreign-key constraints.
+- Locking, deadlocks, and transaction retries.
+- Durability and crash recovery.
+- Replication/consistency guarantees per configuration.
 
-### Ví dụ race mất cập nhật
+### Example of a lost-update race
 
-Số dư tồn kho `stock=1`, hai request đồng thời:
+Inventory `stock=1`, two concurrent requests:
 
 ```mermaid
 sequenceDiagram
@@ -975,14 +975,14 @@ sequenceDiagram
     B->>DB: SELECT stock => 1
     A->>DB: UPDATE stock = 0
     B->>DB: UPDATE stock = 0
-    Note over A,B: Hai request đều có thể báo đã bán 1 sản phẩm
+    Note over A,B: Both requests may report selling 1 item
 ```
 
-Một fake chạy tuần tự không tái tạo interleaving này. Test logic `if stock > 0` đúng **không chứng minh** hệ thống không bán quá số lượng.
+A sequential fake never reproduces this interleaving. Passing tests for `if stock > 0` **does not prove** the system prevents overselling.
 
-### Bảo vệ bất biến ở điểm commit
+### Protecting invariants at the commit point
 
-Ví dụ một dạng conditional update:
+Example of a conditional update:
 
 ```sql
 UPDATE inventory
@@ -991,74 +991,74 @@ WHERE sku = :sku
   AND available >= 1;
 ```
 
-Ứng dụng phải kiểm **affected row count** và transaction boundary đúng. Nếu update thành công ở một DB còn order record được ghi ở hệ khác, vẫn cần giao thức phối hợp/đối soát riêng.
+The application must verify **affected row counts** and proper transaction boundaries. If the inventory update hits one DB while the order record hits another system, separate coordination/reconciliation protocols are needed.
 
-### Các test cần có với DB thật
+### Tests needed against a real database
 
-| Test | Vì sao fake khó thay thế |
+| Test | Why fakes struggle to substitute |
 | --- | --- |
-| Unique key tranh chấp | Ràng buộc DB và hành vi transaction thực |
-| Rollback khi một lệnh giữa chuỗi lỗi | Isolation/atomicity |
-| Foreign key constraint | Fake có thể không implement |
-| Deadlock và retry | Phụ thuộc engine/isolation/workload |
-| Migration schema | SQL dialect, dữ liệu cũ và index |
-| Concurrency giữ tồn kho | Lock/conditional update/commit behavior |
-| Phân quyền theo row | DB role và RLS/session context |
+| Conflicting unique keys | Real DB constraints and transaction handling |
+| Rollback on mid-sequence failure | Isolation and atomicity |
+| Foreign-key constraints | Fakes often omit enforcement |
+| Deadlocks and retries | Engine-, isolation-, and workload-dependent |
+| Schema migrations | SQL dialect, legacy data, and indexes |
+| Concurrent inventory protection | Locks, conditional updates, commit semantics |
+| Row-level authorization | DB roles and RLS/session context |
 
-Test fake vẫn rất hữu ích cho **logic nghiệp vụ**. Giải pháp không phải bỏ fake, mà là **không gán cho nó bảo đảm của một DB thật**.
+Fake tests remain highly valuable for **business logic**. The solution is not abandoning fakes, but **never attributing real-DB guarantees to them**.
 
-## 22. In-memory SQLite không đồng nhất PostgreSQL, MySQL hay storage production
+## 22. In-memory SQLite is not identical to PostgreSQL, MySQL, or production storage
 
-Một test dùng SQLite in-memory có thể chạy SQL thật nên mạnh hơn dictionary fake ở một số khía cạnh. Nhưng **không được suy rằng nó mô phỏng chính xác engine production**.
+Running tests on in-memory SQLite executes real SQL, making it stronger than a dictionary fake in several ways. Still, **never infer it accurately mirrors a production engine**.
 
-Các điểm có thể khác:
+Potential differences include:
 
-- Kiểu dữ liệu và ép kiểu ngầm.
-- Collation, so sánh chuỗi và Unicode.
-- Transaction isolation và locking.
-- Cú pháp SQL, JSON operators, generated columns.
-- Trigger, stored procedure, index behavior.
-- Unique constraints với `NULL` và các semantics engine-specific.
-- Pagination và query planner ở dữ liệu lớn.
-- Concurrent connections, connection pool và timeout.
+- Data types and implicit type affinity/coercion.
+- Collations, string comparisons, and Unicode sorting.
+- Transaction isolation and locking models.
+- SQL dialect, JSON operators, and generated columns.
+- Triggers, stored procedures, and index behavior.
+- Unique constraints with `NULL` and engine-specific semantics.
+- Pagination and query plans on large datasets.
+- Concurrent connections, connection pooling, and timeouts.
 
-### Ví dụ logic phụ thuộc collation
+### Example of collation-dependent logic
 
-Một tìm kiếm username có thể phân biệt `"Alice"` với `"alice"` ở một cấu hình nhưng không ở cấu hình khác. Nếu yêu cầu nói “username không phân biệt hoa/thường”, phải kiểm trên **DB collation/schema thực** hoặc chuẩn hóa rõ, thay vì tin một fake dictionary dùng key string mặc định.
+A username lookup may treat `"Alice"` and `"alice"` as distinct under one configuration yet equal under another. If requirements mandate "case-insensitive usernames," test on **real DB collations/schemas** or explicit normalization instead of trusting a fake dictionary's exact string keys.
 
-### Dữ liệu nhỏ che lỗi hiệu năng
+### Small datasets hide performance bugs
 
-Một fake/in-memory DB với 10 dòng không phát hiện được query thiếu index gây quét 50 triệu hàng ở production. Integration/performance tests cần **kích thước và phân phối dữ liệu có ý nghĩa** để đánh giá SLO.
+A fake or in-memory DB with 10 rows will not expose a missing index causing a 50-million-row full table scan in production. Integration and performance tests need **meaningful data sizes and distributions** to evaluate SLOs.
 
-### Tách mục tiêu test
+### Separating test goals
 
-- **Unit:** tính đúng chính sách và transformation.
-- **DB integration:** truy vấn và transaction trên engine thật.
-- **Migration:** chuyển đổi schema/dữ liệu theo phiên bản.
-- **Performance:** workload, dataset, concurrency và môi trường đo.
+- **Unit:** policy math and transformations.
+- **DB integration:** queries and transactions on the real engine.
+- **Migration:** schema/data upgrades across versions.
+- **Performance:** realistic workloads, datasets, concurrency, and measurement environments.
 
-Mỗi tầng kiểm các tính chất khác nhau, không phải chỉ lặp lại cùng một assert.
+Each layer verifies distinct properties rather than repeating identical assertions.
 
-## 23. HTTP stub và wire-level integration
+## 23. HTTP stubs and wire-level integration
 
-Một HTTP stub server cho phép SUT gửi request thật qua network stack cục bộ nhưng nhận response dựng sẵn. Nó có ích hơn method stub khi cần kiểm:
+An HTTP stub server lets the SUT send real requests over the local network stack while receiving canned responses. It is more informative than a method stub when verifying:
 
-- URL/path/query parameters.
-- Headers và content type.
+- URL, path, and query parameters.
+- Headers and content types.
 - JSON serialization/deserialization.
 - HTTP status codes.
-- Timeout và một số tình huống connection error.
+- Timeouts and certain connection errors.
 
-### Ví dụ hợp đồng JSON
+### JSON contract example
 
-Client mong:
+Client sends:
 
 ```http
 GET /v1/customers/C-7
 Accept: application/json
 ```
 
-Server trả:
+Server returns:
 
 ```json
 {
@@ -1070,37 +1070,37 @@ Server trả:
 }
 ```
 
-Một method stub chỉ trả dictionary có thể không bắt được lỗi dùng sai HTTP verb, sai header hoặc parser sai charset. HTTP stub server có thể phát hiện một số lỗi **trên dây**.
+A method stub returning a dictionary can miss wrong HTTP verbs, missing headers, or charset parser bugs. An HTTP stub server catches some **on-the-wire** bugs.
 
-### Nhưng vẫn chưa phải provider thật
+### Still not a real provider
 
-Stub server có thể không có:
+A stub server may lack:
 
-- Hành vi token hết hạn và refresh.
-- Rate-limit/throttling đúng.
-- Chính sách idempotency và commit.
-- Redirect, TLS certificate, DNS, proxy.
-- Network topology và latency tương quan.
-- Version rollout, backward compatibility trên môi trường live.
+- Token expiration and refresh behavior.
+- Accurate rate limiting/throttling.
+- Idempotency and commit policies.
+- Redirects, TLS certificates, DNS, and proxies.
+- Network topology and correlated latency.
+- Version rollouts and backward compatibility in live environments.
 
-### Không tự viết response mà thiếu nguồn
+### Never invent responses without an authoritative source
 
-Nếu đội tự đặt JSON response của provider theo suy đoán, client và stub cùng giả định sai. Nên dùng schema/hợp đồng chính thức được phiên bản hóa, ví dụ từ OpenAPI hoặc mẫu response đã được xác nhận, rồi có kiểm thử **provider verification**.
+If a team fabricates provider JSON responses by guessing, both client and stub share the wrong assumptions. Use versioned formal schemas/contracts—such as OpenAPI or verified response samples—paired with **provider verification**.
 
-### Một nguyên tắc phân tầng
+### A layered principle
 
-Stub HTTP kiểm **consumer serialization/error paths** rất tốt. Staging/sandbox provider kiểm **tương tác với hợp đồng bên ngoài** ở mức tốt hơn. End-to-end production-like test kiểm **hành vi xuyên dịch vụ**, nhưng vẫn không mô phỏng mọi sự cố production.
+HTTP stubs test **consumer serialization and error paths** very well. Provider staging/sandboxes test **external contract interactions** better. End-to-end production-like tests examine **cross-service behavior**, yet still cannot reproduce every production failure.
 
-## 24. Contract testing: chống lệch giữa consumer và provider
+## 24. Contract testing: preventing drift between consumer and provider
 
-**Contract test** kiểm rằng hai bên của một ranh giới giao tiếp cùng tuân thủ các kỳ vọng đã thống nhất về cấu trúc và semantics.
+A **contract test** verifies that both sides of a communication boundary conform to agreed structural and semantic expectations.
 
-### Hai hướng tiếp cận thường gặp
+### Two common approaches
 
-1. **Schema/provider contract:** provider công bố OpenAPI/JSON Schema/AsyncAPI hay hợp đồng tương tự; client và provider được kiểm tương thích với schema và ví dụ.
-2. **Consumer-driven contract:** consumer ghi các tương tác mà nó cần; provider được kiểm chứng rằng nó đáp ứng những kỳ vọng đã được phê duyệt.
+1. **Schema/provider contract:** the provider publishes OpenAPI, JSON Schema, AsyncAPI, or similar contracts; both client and provider verify compatibility against the schema and examples.
+2. **Consumer-driven contract:** the consumer records the interactions it requires; the provider is verified against those approved expectations.
 
-### Ví dụ hợp đồng đặt lịch
+### Booking contract example
 
 ```yaml
 operation: GetAppointment
@@ -1120,38 +1120,38 @@ errors:
   forbidden: 403
 ```
 
-Đây là **schema minh họa**, không phải một file OpenAPI hợp lệ. Test production cần một định dạng/validator cụ thể và quy tắc rõ hơn về nullable fields, timezone, error body, pagination, token và state transitions.
+This is an **illustrative schema**, not a valid OpenAPI file. Production tests need a concrete format/validator plus explicit rules for nullable fields, timezones, error bodies, pagination, tokens, and state transitions.
 
-### Hợp đồng gồm hành vi, không chỉ hình dạng JSON
+### Contracts include behavior, not just JSON shape
 
-Hai API có thể trả cùng schema nhưng khác semantics:
+Two APIs can return identical schemas yet have different semantics:
 
-- Provider A trả HTTP 200 sau **commit**.
-- Provider B trả HTTP 200 sau khi **xếp queue**.
+- Provider A returns HTTP 200 after **committing**.
+- Provider B returns HTTP 200 after **enqueueing**.
 
-Consumer giả định response đồng nghĩa thanh toán đã hoàn tất sẽ gặp lỗi dù JSON trùng khớp. Vì vậy cần **semantic contract**, ví dụ idempotency, ordering, retry, timeout, rate limiting, consistency và trạng thái nghiệp vụ.
+A consumer assuming the response means payment is finalized fails even though the JSON matches. Therefore, **semantic contracts** are essential—covering idempotency, ordering, retries, timeouts, rate limits, consistency, and business states.
 
-### Contract test không thay resilience test
+### Contract tests do not replace resilience tests
 
-Provider có thể thỏa schema mà vẫn ngắt kết nối giữa request. Hệ thống cần kiểm fault cases riêng. Ngược lại, một simulation trả 503 đúng lúc không chứng minh provider sẽ thực sự trả 503 trong hoàn cảnh đó hoặc support `Retry-After`.
+A provider can satisfy a schema while still dropping connections mid-request. Test failure cases separately. Conversely, a simulator returning 503 on demand does not prove the real provider actually emits 503 under that condition or supports `Retry-After`.
 
-### Quản lý phiên bản
+### Version management
 
-Khi provider thay endpoint, cần kiểm:
+When a provider modifies an endpoint, verify:
 
-- Consumer nào còn dùng field cũ.
-- Field mới optional hay required.
-- Enum có thêm giá trị mà consumer cũ chưa xử lý không.
-- Error code/semantics có đổi không.
-- Một khoảng chạy song song phiên bản có cần thiết không.
+- Which consumers still rely on old fields.
+- Whether new fields are optional or required.
+- Whether enums add values older consumers fail to handle.
+- Whether error codes/semantics changed.
+- Whether parallel version support is needed during transition.
 
-Vì vậy contract suite nên chạy trong CI của **cả hai bên** ở phạm vi phù hợp, không chỉ test với stub đứng yên hàng năm.
+Run contract suites in CI on **both sides** where appropriate, instead of testing solely against static stubs for years.
 
-## 25. Asynchronous code và AsyncMock
+## 25. Asynchronous code and AsyncMock
 
-Trong chương trình bất đồng bộ, method là coroutine và cần `await`. Dùng một mock đồng bộ sai cách có thể làm test khác đáng kể runtime thực.
+In asynchronous code, methods are coroutines requiring `await`. Misusing a synchronous mock makes tests diverge noticeably from real runtime execution.
 
-### Ví dụ Python
+### Python example
 
 ```python
 import asyncio
@@ -1176,48 +1176,48 @@ async def test_async():
 asyncio.run(test_async())
 ```
 
-### Gọi coroutine chưa chắc đã thực thi nó
+### Calling a coroutine does not mean awaiting it
 
-Một hàm async có thể được **gọi để tạo coroutine object** nhưng không `await`, và side effect mong muốn không xảy ra. Vì vậy một test cần kiểm **awaited**, không chỉ `called`, khi đó là contract.
+An async function can be **called to create a coroutine object** without `await`, leaving intended side effects unexecuted. Thus, tests should assert **awaited**, not merely `called`, when awaiting is part of the contract.
 
-### Những thứ AsyncMock chưa mô phỏng
+### What AsyncMock does not simulate
 
-- Scheduler thực và race giữa tasks.
-- Cancellation khi timeout.
-- Backpressure và bounded queue.
-- Deadlock hoặc starvation khi nhiều task cùng chờ.
-- Lỗi ở connection pool, event loop và I/O.
-- Side effect hoàn tất sau khi client timeout.
+- Real schedulers and races between tasks.
+- Cancellation during timeouts.
+- Backpressure and bounded queues.
+- Deadlocks or starvation when multiple tasks wait.
+- Connection pool, event loop, and I/O failures.
+- Side effects completing after the client timed out.
 
-### Kiểm cancellation theo hợp đồng
+### Testing cancellation per contract
 
-Nếu SUT nhận `asyncio.CancelledError`, test phải xác định cleanup và trạng thái còn lại theo contract. Không mặc định cancellation sẽ **rollback mọi tác động bên ngoài**; một HTTP request đã gửi có thể đã được server thực hiện.
+If the SUT receives `asyncio.CancelledError`, tests must verify cleanup and remaining state per contract. Never assume cancellation automatically **rolls back external effects**; an HTTP request already dispatched may have been executed by the server.
 
-## 26. Mạng giả lập: timeout, packet loss và câu trả lời không rõ
+## 26. Simulated networks: timeouts, packet loss, and ambiguous outcomes
 
-Một stub trả lỗi `TimeoutError` giúp thử nhánh xử lý timeout. Nhưng trong hệ phân tán, timeout thường chỉ có nghĩa là **caller chưa nhận kết quả trước deadline**.
+A stub raising `TimeoutError` exercises timeout-handling branches. Yet in distributed systems, a timeout usually means only that **the caller did not receive a reply before the deadline**.
 
-### Ba kịch bản không phân biệt được từ phía client
+### Three scenarios indistinguishable from the client side
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    Note over C,S: Trường hợp 1: Request không tới server
-    C-xS: Request bị mất
+    Note over C,S: Case 1: Request never reaches server
+    C-xS: Request lost
     Note left of C: Timeout
-    Note over C,S: Trường hợp 2: Server nhận nhưng thất bại trước commit
+    Note over C,S: Case 2: Server receives but fails before commit
     C->>S: Request
-    Note right of S: Reject/rollback, response mất
+    Note right of S: Reject/rollback, response lost
     Note left of C: Timeout
-    Note over C,S: Trường hợp 3: Server đã commit, response mất
+    Note over C,S: Case 3: Server committed, response lost
     C->>S: Request
-    Note right of S: COMMIT thành công
-    S--xC: Response bị mất
+    Note right of S: COMMIT succeeds
+    S--xC: Response lost
     Note left of C: Timeout
 ```
 
-Một test stub kiểu:
+A stub like:
 
 ```python
 class PaymentTimeoutStub:
@@ -1225,31 +1225,31 @@ class PaymentTimeoutStub:
         raise TimeoutError("no response")
 ```
 
-**không xác định** được server thật đã charge hay chưa. Nếu code bắt timeout rồi phát **charge lần hai với key mới**, khách hàng có thể bị trừ tiền hai lần.
+**cannot tell** whether the real server already charged. If code catches the timeout and issues a **second charge with a new key**, the customer can be charged twice.
 
-### Thử hành vi đúng khi không biết kết quả
+### Testing proper behavior when outcome is unknown
 
-Một requirement hợp lý có thể là:
+A reasonable requirement might be:
 
-> Khi charge timeout hoặc connection bị ngắt sau khi request đã gửi, ứng dụng phải giữ trạng thái kết quả **UNKNOWN/RECONCILING** và tái sử dụng idempotency key để tra/đối soát thay vì mặc định giao dịch thất bại.
+> When a charge times out or disconnects after sending the request, the application must keep an **UNKNOWN/RECONCILING** state and reuse the idempotency key to query/reconcile instead of assuming the transaction failed.
 
-Test stub có thể kiểm state transition **PENDING→RECONCILING**. Một integration test với provider sandbox/contract cần kiểm thêm semantics **idempotency, retry và lookup**.
+Stub tests can check the **PENDING→RECONCILING** state transition. Integration tests with provider sandboxes/contracts verify **idempotency, retry, and lookup** semantics.
 
-### Các trường hợp cần fault injection
+### Cases needing fault injection
 
-- Connect timeout trước khi gửi bytes.
-- Read timeout khi server đang xử lý.
-- Response body bị cắt hoặc không hợp schema.
-- HTTP 429/503 và backoff.
-- DNS/TLS/connection reset theo phạm vi test.
-- Server trả thành công nhưng message downstream đến muộn.
-- Retry xảy ra cùng lúc với request gốc.
+- Connect timeout before sending bytes.
+- Read timeout while the server is processing.
+- Truncated or schema-invalid response bodies.
+- HTTP 429/503 responses and backoff.
+- DNS/TLS/connection resets within test scope.
+- Server returns success while downstream messages arrive late.
+- Retries racing with the original in-flight request.
 
-Không nên làm các fault injection này trên tài nguyên không được cấp phép hoặc môi trường production ngoài kế hoạch kiểm thử được duyệt.
+Never inject such faults against unauthorized resources or production environments outside an approved testing plan.
 
-## 27. Fake message queue có thể che duplicate và out-of-order delivery
+## 27. Fake message queues can hide duplicates and out-of-order delivery
 
-Một fake queue đơn giản:
+A simple fake queue:
 
 ```python
 from collections import deque
@@ -1266,16 +1266,16 @@ class FakeQueue:
         return self.pending.popleft() if self.pending else None
 ```
 
-Mô hình này FIFO và không tự lặp lại event; rất tiện để test handler trong bộ nhớ. Nhưng broker thực có thể có:
+This model is strictly FIFO and never duplicates events—convenient for in-memory handler tests. Real brokers, however, exhibit:
 
-- At-least-once delivery và **duplicate**.
-- Consumer crash sau xử lý nhưng trước ACK.
-- Rebalance/partition và thứ tự giới hạn theo partition.
-- Retention, dead-letter queue và retry policy.
-- Backpressure và delayed processing.
-- Transaction boundaries giữa DB và message broker.
+- At-least-once delivery and **duplicates**.
+- Consumer crashes after processing yet before ACK.
+- Rebalances/partitions with ordering scoped per partition.
+- Retention policies, dead-letter queues, and retry policies.
+- Backpressure and delayed processing.
+- Transaction boundaries between DB and message broker.
 
-### Một test fake xanh vẫn có thể che lỗi
+### A green fake-queue test can mask a bug
 
 ```python
 def apply_payment_event(balance_by_order, event):
@@ -1288,31 +1288,31 @@ apply_payment_event(balances, event)
 assert balances["O-7"] == 1000
 ```
 
-Nếu broker gửi lại `E-1`, phép cộng thực hiện **hai lần**. Để phát hiện, test cần chủ động lặp event và xác định expected behavior theo nghiệp vụ.
+If the broker redelivers `E-1`, addition executes **twice**. To catch this, tests must deliberately replay events and assert business-expected behavior.
 
-### Dedup theo transaction/identity phù hợp
+### Deduplicating within the right transaction/identity boundary
 
-Một giải pháp có thể lưu **event ID đã xử lý cùng thay đổi dữ liệu trong transaction**, rồi bỏ qua ID lặp. Nhưng phạm vi ID, retention, side effects ngoài DB và exactly-once semantics vẫn phải được đặc tả.
+One approach stores **processed event IDs alongside data changes inside the same transaction**, skipping duplicate IDs. Even then, ID scope, retention, external non-DB side effects, and exactly-once semantics must be explicitly specified.
 
-### Out-of-order version
+### Out-of-order versions
 
 ```text
 Event v8: account.status = SUSPENDED
 Event v7: account.status = ACTIVE
 ```
 
-Nếu consumer áp state snapshot v7 sau v8, state có thể quay lui. Fake queue luôn FIFO sẽ không thử tình huống này khi dữ liệu đi qua nhiều partition, retry hoặc các đường xử lý song song.
+If a consumer applies snapshot v7 after v8, state regresses. A strictly FIFO fake queue never tests this case when events cross partitions, retries, or parallel workers.
 
-### Kết hợp hai tầng
+### Combining two layers
 
-1. **Unit/handler:** dùng fake queue và dữ liệu duplicate/out-of-order được inject.
-2. **Broker integration:** chạy consumer thật với broker test có cấu hình, partition/ACK/retry phù hợp để xác minh contract.
+1. **Unit/handler:** use a fake queue and explicitly inject duplicate and out-of-order events.
+2. **Broker integration:** run the real consumer against a configured test broker with partitions, ACKs, and retries to verify the contract.
 
-## 28. Test đồng thời: interleaving mới là điều nguy hiểm
+## 28. Concurrency testing: interleaving is the real hazard
 
-Trong lập trình đồng thời, một kết quả có thể phụ thuộc **thứ tự thực thi những bước nhỏ**. Chạy test hai lần liên tiếp và thấy xanh không chứng minh mọi interleaving đều đúng.
+In concurrent programming, outcomes depend on **the interleaving order of fine-grained steps**. Running a test twice and seeing it pass does not prove all interleavings are safe.
 
-### Ví dụ hai worker rút tồn kho
+### Example of two workers decrementing inventory
 
 ```text
 available = 1
@@ -1324,10 +1324,10 @@ Worker B: approve order B
 Worker A: update available => 0
 Worker B: update available => 0
 
-Đã xác nhận 2 order trong khi tồn kho chỉ 1.
+2 orders confirmed despite stock of only 1.
 ```
 
-Một fake repository chạy trong single-threaded event loop theo thứ tự không tranh chấp có thể luôn pass. Cần kiểm **bất biến**:
+A fake repository in a single-threaded, non-contending event loop always passes. Verify the **invariant**:
 
 \[
 \forall s:\ \mathrm{confirmed}(s)\le\mathrm{capacity}(s).
@@ -1335,188 +1335,188 @@ Một fake repository chạy trong single-threaded event loop theo thứ tự kh
 
 ### Deterministic interleaving
 
-Test có thể dùng barrier/controlled scheduler để buộc hai tác vụ **cùng đọc** trước khi một tác vụ ghi, sau đó quan sát kết quả. Cách này giúp tái hiện race thay vì hy vọng hệ điều hành tự tạo đúng lịch thực thi.
+Tests can use barriers or controlled schedulers to force two tasks to **both read** before either writes, then observe the result. This deterministically reproduces races instead of hoping the OS scheduler happens to pick the bad interleaving.
 
-### Property-based và stress test
+### Property-based and stress tests
 
-- **Property tests:** sinh nhiều trạng thái/số lượng thao tác, assert invariants.
-- **Stress tests:** tăng concurrency và chạy nhiều lần để tìm race.
-- **Schedule exploration/model checking:** trong phạm vi mô hình nhỏ, duyệt những thứ tự xảy ra có thể, tìm phản ví dụ.
+- **Property tests:** generate varied states and operation counts, asserting invariants.
+- **Stress tests:** raise concurrency and repeat runs to expose races.
+- **Schedule exploration / model checking:** for small models, explore possible execution orders to uncover counterexamples.
 
-Không phương pháp nào tự chứng minh hệ phân tán vô hạn trạng thái hoàn toàn đúng chỉ sau vài vòng chạy. Cần nối test với **failure model và bất biến được định nghĩa**.
+No method automatically proves an infinite-state distributed system completely correct after a few runs. Tie tests directly to **defined failure models and invariants**.
 
-### Không thay locking bằng mock expectation
+### Do not substitute lock mock expectations for real concurrency tests
 
-Một test assert `lock.acquire()` được gọi không chứng minh **lock thực sự bảo vệ critical section dưới concurrency**. Cần test tại nơi sở hữu dữ liệu/transaction và kiểm postconditions.
+Asserting `lock.acquire()` was called does not prove **the lock actually protects the critical section under concurrency**. Test at the data/transaction owner and assert postconditions.
 
-## 29. Mô phỏng lỗi có kiểm soát (*fault injection*)
+## 29. Controlled fault injection
 
-**Fault injection** tạo tình huống bất lợi có chủ đích để kiểm tra hệ thống xử lý. Đây là một phần quan trọng khi muốn vượt giới hạn của stub “luôn trả thành công”.
+**Fault injection** deliberately creates adverse conditions to test how the system handles them. This is vital when moving beyond stubs that "always succeed."
 
-### Các tầng có thể inject
+### Layers where faults can be injected
 
-| Tầng | Lỗi minh họa | Yêu cầu liên quan |
+| Layer | Illustrative faults | Related requirements |
 | --- | --- | --- |
-| Hàm thuần | Input null, số âm, số rất lớn | Validation và invariant |
-| Adapter HTTP | 429, 500, timeout, malformed JSON | Retry/fallback/error mapping |
-| Database | Transaction rollback, connection lost, deadlock | Atomicity và recovery |
-| Broker | Message lặp, delay, out-of-order | Idempotency/ordering |
-| Filesystem | Permission denied, disk full | Không báo lưu thành công giả |
-| Time | Clock jump, token hết hạn, DST boundary | Deadline/session |
-| Runtime | Process pause/crash/restart | Lease/state persistence |
-| Network | Partition, latency, asymmetric loss | Availability/consistency |
+| Pure functions | Null, negative, oversized inputs | Validation and invariants |
+| HTTP adapters | 429, 500, timeouts, malformed JSON | Retries, fallbacks, error mapping |
+| Databases | Transaction rollbacks, dropped connections, deadlocks | Atomicity and recovery |
+| Brokers | Duplicate messages, delays, out-of-order events | Idempotency and ordering |
+| Filesystems | Permission denied, disk full | Never falsely report saved |
+| Time | Clock jumps, expired tokens, DST transitions | Deadlines and sessions |
+| Runtime | Process pauses, crashes, restarts | Leases and state persistence |
+| Network | Partitions, latency spikes, asymmetric packet loss | Availability and consistency |
 
-### Test case chỉ có ý nghĩa khi có oracle
+### Fault injection is meaningless without an oracle
 
-“Kill database trong lúc xử lý” là hành động inject, **chưa phải test case đầy đủ**. Cần xác định:
+"Kill the database mid-request" is an injection action, **not a complete test case**. Specify:
 
-- Khi nào inject?
-- SUT đang ở trạng thái nào?
-- Kết quả được phép: retry, fail, unknown, rollback?
-- Dữ liệu đã commit được bảo vệ ra sao?
-- Có mất hoặc lặp side effect không?
-- Recovery diễn ra trong thời gian bao lâu?
+- When to inject?
+- What state is the SUT in?
+- What outcomes are allowed: retry, fail, unknown, rollback?
+- How is committed data protected?
+- Are side effects lost or duplicated?
+- Within what time bound must recovery complete?
 
-### Blast radius và môi trường
+### Blast radius and environments
 
-Fault injection có thể gây mất dữ liệu test hoặc khiến dependency dùng chung không sẵn sàng. Chạy trong môi trường **được cấp phép, cô lập và có phương án cleanup/restore**. Với production chaos engineering, cần quy trình phê duyệt và giới hạn blast radius riêng.
+Fault injection can destroy test data or render shared dependencies unavailable. Run inside **authorized, isolated environments with cleanup/restore plans**. Production chaos engineering requires separate approvals and strict blast-radius limits.
 
-## 30. Mức độ “giống thật” không chỉ là một con số
+## 30. "Realism" is not a single percentage
 
-Không thể đánh giá môi trường giả lập chỉ bằng câu “giống production 90%”. Nó có thể giống ở một khía cạnh và khác rất nhiều ở khía cạnh khác.
+A simulated environment cannot be rated merely as "90% like production." It can match closely along one dimension while diverging completely on another.
 
-### Ma trận fidelity
+### Fidelity matrix
 
-| Chiều giống thật | Fake đơn giản | Test environment nâng cao |
+| Fidelity dimension | Simple fake | Advanced test environment |
 | --- | --- | --- |
-| Interface/method signature | Có thể giống | Contract/version verified |
-| Data shape/types | Dữ liệu dựng sẵn | Bộ dữ liệu theo schema và biên |
-| Business semantics | Có thể thiếu | Có test với provider/engine thật |
-| Timing/latency | Thường 0 | Có phân phối độ trễ/fault injection |
-| Concurrency/isolation | Thường tuần tự | DB/broker/worker thật và race tests |
-| Security/auth | Có thể bypass | Token/role/policy đúng cấu hình test |
-| Durability/restart | In-memory | Có restart/crash/restore |
-| Capacity/performance | Dữ liệu nhỏ | Dataset/workload có ý nghĩa |
-| Failure modes | Một vài lỗi được inject | Mở rộng theo failure model |
+| Interface/method signatures | May match | Contract/version verified |
+| Data shape/types | Canned samples | Schema-compliant and boundary datasets |
+| Business semantics | Often absent | Verified against real providers/engines |
+| Timing/latency | Usually 0 | Latency distributions and fault injection |
+| Concurrency/isolation | Usually sequential | Real DB/broker/workers and race tests |
+| Security/auth | Often bypassed | Tokens, roles, policies configured realistically |
+| Durability/restarts | In-memory | Includes restarts, crashes, restores |
+| Capacity/performance | Tiny datasets | Representative datasets and workloads |
+| Failure modes | A few injected errors | Expanded per failure model |
 
-Một môi trường test có DB production-like nhưng data rất nhỏ **chưa đáng tin về hiệu năng**. Một HTTP mock có JSON đúng nhưng không mô phỏng quota/latency **chưa đáng tin về resilience**.
+A test environment with a production-like DB engine holding tiny data **cannot be trusted for performance**. An HTTP mock with accurate JSON that skips quotas/latency **cannot be trusted for resilience**.
 
-### Định nghĩa giới hạn trong tài liệu test
+### Stating scope limits in test documentation
 
-Ví dụ:
+Example:
 
-> “Unit suite sử dụng fake repository, fixed clock và fake notification sender. Nó kiểm logic tính tiền, state transitions và quyết định gửi sự kiện; không kiểm SQL transaction, provider payment semantics, network failures hoặc thời gian gửi email thật. Những thuộc tính ấy được kiểm ở DB integration/contract/E2E suites tương ứng.”
+> "The unit suite uses a fake repository, fixed clock, and fake notification sender. It verifies pricing math, state transitions, and event emission decisions; it does not verify SQL transactions, payment provider semantics, network failures, or real email delivery. Those properties are verified in the corresponding DB integration, contract, and E2E suites."
 
-Một tuyên bố minh bạch như vậy giúp người đọc hiểu **test xanh thực sự chứng minh điều gì**.
+Transparent statements like this tell readers **what green tests actually prove**.
 
-## 31. Unit, component, integration, contract và end-to-end test
+## 31. Unit, component, integration, contract, and end-to-end tests
 
-Không có một loại test nào bao phủ toàn bộ rủi ro. Một chiến lược thực tế thường kết hợp nhiều mức kiểm thử với **mục tiêu và giả định riêng**.
+No single test type covers every risk. A practical strategy combines multiple layers, each with **its own goal and assumptions**.
 
-| Loại | Boundary điển hình | Giá trị chính | Giới hạn |
+| Type | Typical boundary | Core value | Limitations |
 | --- | --- | --- | --- |
-| **Unit** | Hàm/class/domain logic, dependency double | Nhanh, định vị lỗi, nhiều trường hợp biên | Không chứng minh tích hợp thật |
-| **Component/service** | Một service/API, có thể với DB test | Kiểm wiring, handler, serialization, policy | Chưa có hệ ngoài thật |
-| **Integration** | Hai hoặc nhiều thành phần thật | Kiểm protocol, SQL, transaction, config | Chi phí và độ ổn định cao hơn |
-| **Contract** | Giao diện consumer–provider | Phát hiện lệch schema/semantics đã mô tả | Không bảo đảm mọi tình huống runtime |
-| **End-to-end** | Luồng xuyên giao diện tới backend/phụ thuộc | Kiểm khả năng hoạt động của hành trình người dùng | Chậm, khó cô lập lỗi, ít bao phủ tổ hợp |
-| **Performance/resilience** | Workload/failure model xác định | Kiểm SLO, recovery, tail latency | Phụ thuộc môi trường, dữ liệu và tải |
+| **Unit** | Functions/classes/domain logic, dependency doubles | Fast, localizes faults, high boundary coverage | Does not prove real integration |
+| **Component/service** | One service/API, possibly with test DB | Verifies wiring, handlers, serialization, policies | External systems still simulated |
+| **Integration** | Two or more real components | Verifies protocols, SQL, transactions, configs | Higher cost and lower stability |
+| **Contract** | Consumer–provider interface | Catches schema/semantic drift | Does not cover all runtime edge cases |
+| **End-to-end** | UI through backend and dependencies | Verifies full user journeys | Slow, hard to isolate faults, thin combinatorial coverage |
+| **Performance/resilience** | Defined workloads/failure models | Verifies SLOs, recovery, tail latency | Sensitive to environment, data, and load |
 
-### Test pyramid là heuristic, không phải luật đếm test
+### The test pyramid is a heuristic, not a counting law
 
-Ý tưởng thường gặp: nhiều unit tests nhanh ở đáy, số lượng integration vừa phải, E2E ít hơn vì chậm/dễ giòn. Tỷ lệ lý tưởng **phụ thuộc kiến trúc và rủi ro**.
+The familiar heuristic: many fast unit tests at the base, moderate integration tests, and fewer E2E tests since they are slower and more brittle. Ideal ratios **depend on architecture and risk**.
 
-Một ứng dụng chỉ là phép tính toán thuần có thể cần rất nhiều unit/property tests. Một ứng dụng có business logic nhỏ nhưng phụ thuộc SQL, queue và giao thức bên ngoài cần đầu tư **integration/contract tests** tương xứng.
+A pure-computation library needs mostly unit and property tests. A thin orchestration service heavy on SQL, queues, and external protocols needs substantial investment in **integration and contract tests**.
 
-### Sơ đồ bổ sung bằng chứng
+### Complementary evidence diagram
 
 ```mermaid
 flowchart TD
-    U["Unit tests với stub/fake/spy"] --> Q["Logic và phản ứng ở boundary"]
-    I["Integration DB/API/broker thật"] --> R["Protocol, transaction, cấu hình"]
+    U["Unit tests with stubs/fakes/spies"] --> Q["Logic and boundary reactions"]
+    I["Real DB/API/broker integration"] --> R["Protocols, transactions, config"]
     C["Contract tests"] --> S["Consumer/provider agreement"]
-    E["E2E tests"] --> T["Hành trình người dùng xuyên stack"]
-    F["Fault/performance tests"] --> V["SLO và resilience dưới điều kiện đo"]
-    Q --> A["Đánh giá mức tin cậy theo yêu cầu"]
+    E["E2E tests"] --> T["Full-stack user journeys"]
+    F["Fault/performance tests"] --> V["SLOs and resilience under measurement"]
+    Q --> A["Confidence assessment against requirements"]
     R --> A
     S --> A
     T --> A
     V --> A
 ```
 
-Điều cần tìm là **đường dẫn từ yêu cầu → một hoặc nhiều bằng chứng kiểm thử**, không phải “đạt 100% số lượng test”.
+Aim for **traceability from each requirement → one or more pieces of test evidence**, rather than chasing arbitrary test counts.
 
-## 32. Quyết định ở đâu dùng double, ở đâu dùng thực
+## 32. Deciding where to use doubles vs. real implementations
 
-Xét một dịch vụ `OrderService` có:
+Consider an `OrderService` involving:
 
-- Logic tính giá và giảm giá.
-- Repository ghi đơn.
-- Cổng thanh toán.
+- Pricing and discount calculation logic.
+- Order repository persistence.
+- Payment gateway.
 - Email sender.
-- Clock cấp thời hạn.
+- Clock for deadlines.
 
-Một cấu hình hợp lý cho các lớp kiểm thử:
+A sensible allocation across test layers:
 
-| Thành phần | Unit tests | Integration/contract | E2E |
+| Component | Unit tests | Integration/contract | E2E |
 | --- | --- | --- | --- |
-| Pricing rules | Implementation thật | Một vài end-to-end assertions nếu cần | Số tiền thực hiển thị đúng |
-| Clock | Fixed/fake clock | Test timezone/time abstraction | Deadline thật trong scenario |
-| Repository | Fake hoặc spy | DB engine thật, transaction, migration | Ghi đơn xuyên API |
-| Payment port | Stub lỗi/thành công | Provider sandbox/contract, idempotency | Quy trình thanh toán an toàn |
-| Email port | Recording spy | Email test sink/provider test account | Chỉ kiểm hành trình thông báo quan trọng |
-| HTTP/API | Trực tiếp handler/service | Route/auth/serialization thật | Client-to-API flow |
+| Pricing rules | Real implementation | End-to-end spot checks if needed | Real displayed totals match |
+| Clock | Fixed/fake clock | Timezone/time abstraction tests | Real deadlines in scenarios |
+| Repository | Fake or spy | Real DB engine, transactions, migrations | Order persistence via API |
+| Payment port | Success/failure stubs | Provider sandbox/contract, idempotency | Safe sandbox checkout flow |
+| Email port | Recording spy | Email test sink / test account | Critical notification journeys only |
+| HTTP/API | Direct handler/service calls | Real routing/auth/serialization | Client-to-API flow |
 
-### Không phải mọi unit test đều cần mock
+### Not every unit test needs a mock
 
-Nếu `OrderService` tạo object domain không có side effect, dùng object thật thường đơn giản hơn. Tạo mock cho `Money`, `Price` hoặc `OrderLine` có thể biến code thành chuỗi các kỳ vọng không kiểm toán học thật.
+If `OrderService` instantiates side-effect-free domain objects, using real objects is simpler. Mocking `Money`, `Price`, or `OrderLine` turns tests into scripted expectations that verify zero real arithmetic.
 
-### Không phải mọi integration test cần môi trường khổng lồ
+### Not every integration test needs a giant environment
 
-Thử SQL transaction với database container cô lập có thể nhanh và đáng tin hơn việc giả lập toàn bộ DB semantics bằng hàng nghìn dòng fake. Nhưng không cần khởi động UI/browser cho một kiểm thử foreign key.
+Testing SQL transactions against an isolated database container is faster and more trustworthy than writing thousands of lines of fake DB semantics. Yet you do not need to launch a browser just to test a foreign-key constraint.
 
-### “Test real” phải an toàn
+### "Testing real" must remain safe
 
-Kết nối thật không có nghĩa kết nối tới **production**. Dùng tài khoản/khóa test, dữ liệu giả hoặc ẩn danh hợp lệ, giới hạn side effect, quota và chi phí. Không để test thanh toán vô tình chuyển tiền thật.
+Connecting to real components never means hitting **production**. Use test keys/accounts, synthetic or properly anonymized data, capped side effects, quotas, and budgets. Never let payment tests accidentally move real money.
 
-## 33. Gỡ lỗi test thất bại: phân biệt lỗi SUT, double và môi trường
+## 33. Debugging failing tests: distinguishing SUT bugs, double bugs, and environment issues
 
-Một test thất bại có thể do nhiều nguyên nhân:
+A failing test can stem from several sources:
 
-1. SUT vi phạm yêu cầu.
-2. Test expectation sai hoặc đã lỗi thời.
-3. Stub/fake không còn phản ánh hợp đồng.
-4. Môi trường test cấu hình sai.
-5. Race/nondeterminism hoặc state từ test khác.
-6. Phụ thuộc thật thay đổi schema hoặc hành vi.
+1. SUT violates requirements.
+2. Test expectations are wrong or outdated.
+3. Stub/fake drifted from the contract.
+4. Test environment is misconfigured.
+5. Races/nondeterminism or state leaked from another test.
+6. A real dependency changed schema or behavior.
 
-### Quy trình chẩn đoán
+### Diagnostic workflow
 
 ```mermaid
 flowchart TD
-    A["Test fail"] --> B["Tái hiện độc lập và thu bằng chứng"]
-    B --> C{"Failure deterministic?"}
-    C -- "Không" --> D["Điều tra thời gian, state, concurrency, network"]
-    C -- "Có" --> E["So actual vs expected & requirement"]
+    A["Test fails"] --> B["Reproduce independently and gather evidence"]
+    B --> C{"Deterministic failure?"}
+    C -- "No" --> D["Investigate timing, state, concurrency, network"]
+    C -- "Yes" --> E["Compare actual vs expected & requirement"]
     D --> E
-    E --> F{"Mismatch tại boundary nào?"}
+    E --> F{"Mismatch at which boundary?"}
     F --> G["SUT logic"]
-    F --> H["Double/test expectation"]
-    F --> I["Adapter/environment/contract"]
-    G --> J["Sửa đúng nguồn; viết regression test"]
+    F --> H["Double / test expectation"]
+    F --> I["Adapter / environment / contract"]
+    G --> J["Fix actual source; add regression test"]
     H --> J
     I --> J
 ```
 
-### Ghi thông tin hữu ích khi test fail
+### Reporting useful diagnostics on failure
 
-Thay vì:
+Instead of:
 
 ```text
 AssertionError: Expected true, got false
 ```
 
-hãy cung cấp:
+provide:
 
 ```text
 Scenario: cancel booking after deadline
@@ -1528,60 +1528,60 @@ actual: ALLOW
 resource_status: CONFIRMED
 ```
 
-Với dữ liệu nhạy cảm, không in token/cookie/PII nguyên văn vào thông báo lỗi CI. Sử dụng ID tham chiếu và redaction phù hợp.
+For sensitive data, never print raw tokens, cookies, or PII into CI failure logs. Use reference IDs and proper redaction.
 
-### Khi mock expectation đỏ sau refactor
+### When mock expectations fail after refactoring
 
-Hỏi:
+Ask:
 
-- Có thay đổi **hành vi quan sát** không?
-- Call order/number có phải một phần contract?
-- Có thể chuyển assertion sang **state/output** để test bền hơn không?
+- Did **observable behavior** change?
+- Is call order/count part of the contract?
+- Can assertions shift to **state/output** for better durability?
 
-Đừng sửa SUT cho khớp một expectation không cần thiết chỉ để làm test xanh; cũng đừng xóa expectation bảo vệ nghiệp vụ quan trọng.
+Never warp the SUT just to satisfy an unnecessary mock expectation; equally, never delete an expectation protecting an important business rule.
 
-## 34. Flaky tests và sự ổn định của test suite
+## 34. Flaky tests and suite stability
 
-**Flaky test** lúc pass lúc fail dù không có thay đổi code đáng kể; có thể do concurrency, thời gian, tài nguyên, environment hoặc dữ liệu bên ngoài.
+A **flaky test** passes and fails intermittently without meaningful code changes; causes include concurrency, clocks, resources, environments, or external data.
 
-### Những mùi thường gặp
+### Common smells
 
-- Test chỉ pass khi chạy toàn suite hoặc chỉ pass khi chạy một mình.
-- Test dùng `sleep(1)` để “đợi event xong”.
-- Kiểm chính xác timestamp hiện tại với tolerance rất nhỏ mà không kiểm soát clock.
-- Gọi API thật không có sandbox hoặc rate-limit.
-- Chia sẻ DB/queue/files mà không namespace theo test.
-- Test order được chạy ngẫu nhiên rồi lỗi chỉ ở một thứ tự.
+- Passes only in the full suite or only when run alone.
+- Uses `sleep(1)` to "wait for event completion."
+- Checks exact current timestamps with tiny tolerances without controlling the clock.
+- Calls live APIs without sandboxes or rate-limit protection.
+- Shares DB/queues/files without per-test namespaces.
+- Shuffling test execution order triggers failures in only one ordering.
 
-### Không chữa flaky bằng cách retry vô điều kiện
+### Never cure flakiness with blind retries
 
-CI tự retry có thể giảm báo động giả nhưng cũng **che race hoặc bug production**. Có thể dùng retry như tín hiệu tạm thời để thu bằng chứng, song phải theo dõi flaky rate và ưu tiên sửa nguyên nhân.
+Auto-retrying in CI reduces false alarms yet can **hide real races or production bugs**. Retries can serve as a temporary diagnostic signal while tracking flake rates, but prioritize fixing the root cause.
 
-### Thiết kế chờ điều kiện
+### Condition-based waiting
 
-Với hệ bất đồng bộ, thay `sleep` tùy ý bằng:
+For asynchronous systems, replace arbitrary `sleep` calls with:
 
 ```text
 deadline = now_monotonic + 5s
-poll trạng thái đến khi:
-    - đạt điều kiện thành công; hoặc
-    - deadline hết hạn; hoặc
-    - nhận lỗi xác định.
+poll status until:
+    - target condition holds; or
+    - deadline expires; or
+    - a deterministic failure occurs.
 ```
 
-Poll phải có interval, timeout và cleanup hợp lý. Nếu fake clock/virtual scheduler được dùng, test có thể chủ động advance để kiểm timeout mà không chờ thật.
+Polling needs sensible intervals, timeouts, and cleanup. With a fake clock or virtual scheduler, tests can advance time directly to verify timeouts without real waiting.
 
-### Có thể cần giữ vài test môi trường thật
+### Keep real-environment tests where needed
 
-Không nên biến toàn bộ suite thành unit tests với time/network double chỉ để tránh flaky. Những lỗi integration cần được phát hiện, do đó phải **cô lập môi trường, kiểm soát dữ liệu và quan sát tốt hơn**, không bỏ hẳn tích hợp.
+Do not replace every integration test with unit doubles just to eliminate flakiness. Integration bugs must be caught; **isolate environments, control data, and improve observability** rather than discarding integration coverage.
 
-## 35. Coverage, mutation testing và câu hỏi “test có thật sự bắt lỗi?”
+## 35. Coverage, mutation testing, and "do tests actually catch bugs?"
 
-**Code coverage** đo phần mã được thực thi trong một tập test, ví dụ line/branch coverage. Nó là một tín hiệu nhưng không chứng minh test có assertion đúng.
+**Code coverage** measures which lines/branches executed in a suite. It is a useful signal, yet proves nothing about assertion quality.
 
-### 100% coverage vẫn có thể không bảo vệ nghiệp vụ
+### 100% coverage can still leave business rules unprotected
 
-Ví dụ:
+Example:
 
 ```python
 def apply_discount(price_minor: int, discount_percent: int) -> int:
@@ -1589,10 +1589,10 @@ def apply_discount(price_minor: int, discount_percent: int) -> int:
 
 
 def test_discount_weak():
-    apply_discount(10_000, 20)  # Dòng chạy, nhưng không assert gì.
+    apply_discount(10_000, 20)  # Line runs, yet asserts nothing.
 ```
 
-Một test có thể chạy toàn bộ function nhưng không kiểm expected result. Tốt hơn:
+A test can run the entire function without checking any expected output. Better:
 
 ```python
 def test_discount_observable():
@@ -1600,47 +1600,47 @@ def test_discount_observable():
     assert apply_discount(0, 20) == 0
 ```
 
-Đương nhiên cần input validation/rule về discount range theo đặc tả thực.
+Of course, input validation and discount-range rules are also needed per actual specification.
 
 ### Mutation testing
 
-**Mutation testing** tạo những thay đổi nhỏ có hệ thống lên mã (ví dụ đổi `>` thành `>=`, bỏ điều kiện) rồi chạy test để xem suite có phát hiện thay đổi sai hay không.
+**Mutation testing** applies systematic small edits to source code (e.g., `>` to `>=`, deleting conditions) and checks whether tests fail on the mutants.
 
-Ví dụ nếu thay:
+For instance, mutating:
 
 ```text
 if amount > 0:
 ```
 
-thành:
+into:
 
 ```text
 if amount >= 0:
 ```
 
-mà test vẫn pass, có thể còn thiếu boundary case `amount=0`.
+without breaking any test suggests a missing boundary case `amount=0`.
 
-### Mutation score có giới hạn
+### Limits of mutation scores
 
-Một mutation có thể **tương đương về semantics** trong phạm vi chương trình, hoặc tool không tạo mutation có ý nghĩa. Mutation score cao không chứng minh không còn bug, và rất dễ bị đánh lừa nếu mock đã làm mất logic thật của SUT.
+A mutant can be **semantically equivalent** within the program scope, or tooling may generate unhelpful mutations. A high mutation score does not prove zero bugs remain—and becomes deeply misleading if mocks stubbed out core SUT logic.
 
-### Hỏi về chất lượng assertion
+### Questions on assertion quality
 
-- Assertion có kiểm một **hậu quả đúng/sai theo requirement** không?
-- Nếu SUT thực hiện sai, test có thất bại không?
-- Nếu refactor nhưng giữ contract, test có nên tiếp tục pass không?
-- Nếu double có hành vi sai so với thật, test nào sẽ phát hiện?
+- Does the assertion verify a **right/wrong consequence per requirement**?
+- If the SUT behaves wrongly, will the test fail?
+- If refactored while keeping the contract, will the test keep passing?
+- If a double misrepresents real behavior, which test catches it?
 
-Đây là những câu hỏi quan trọng hơn việc chỉ đếm “đã có bao nhiêu test”.
+These questions matter far more than counting "how many tests we have."
 
-## 36. Mock và bảo mật: xác thực giả có thể che lỗi phân quyền
+## 36. Mocks and security: fake authentication can hide authorization bugs
 
-Trong kiểm thử API, người lập trình đôi khi mock middleware authentication để mọi request đều có `current_user`. Điều đó giúp tập trung vào logic bên trong, nhưng nếu chỉ có test như vậy, ta có thể **bỏ sót lỗi ranh giới bảo mật**.
+In API tests, developers sometimes mock authentication middleware so every request gets a `current_user`. That lets unit tests focus on internal logic, yet relying solely on such tests **misses security boundary flaws**.
 
-### Một tình huống nguy hiểm
+### A dangerous scenario
 
 ```python
-# Mã minh họa: endpoint chưa đầy đủ.
+# Illustrative code: incomplete endpoint.
 def get_document(document_id, repo, current_user):
     return repo.find(document_id)
 
@@ -1653,142 +1653,142 @@ class FakeRepo:
 assert get_document("DOC-7", FakeRepo(), {"id": "u42"})["id"] == "DOC-7"
 ```
 
-Test xanh vì mock principal có mặt và repository trả document. Nhưng SUT **không hề kiểm owner/tenant/permission**, nên user A có thể xem dữ liệu tenant B. Cấp một user giả hợp lệ không kiểm được authorization.
+The test passes because the mock principal exists and the fake repository returns a document. Yet the SUT **never checks owner/tenant/permission**, allowing user A to read tenant B's data. Supplying a valid fake user never tests authorization.
 
-### Các tầng test cần bổ sung
+### Complementary security test layers
 
-| Tầng | Trường hợp |
+| Layer | Cases |
 | --- | --- |
-| Policy unit | Allow/Deny theo principal, action, resource, tenant |
-| API integration | Request không token, token sai audience, thiếu permission |
-| DB integration | Tenant filter/RLS và DB context thật |
-| End-to-end | User A không thể xem dữ liệu B qua UI, API, export |
-| Audit | Từ chối và thao tác nhạy cảm được ghi đúng mà không lộ secret |
+| Policy unit | Allow/Deny across principal, action, resource, tenant |
+| API integration | Missing token, wrong audience, insufficient permissions |
+| DB integration | Real tenant filters / RLS and DB session context |
+| End-to-end | User A cannot view B's data across UI, API, exports |
+| Audit | Denials and sensitive actions logged properly without leaking secrets |
 
-### Test double có thể tạo đường “bypass”
+### Test doubles can accidentally create "bypass" paths
 
-Một fake IdP trả `is_admin=True` cho mọi user để tiện test có thể làm mất những tình huống quan trọng. Thay vào đó xây **security fixtures có danh tính/roles/tenants rõ**, tạo cả user được phép và bị từ chối, và kiểm parser/token validation thật ở một tầng thích hợp.
+A fake IdP returning `is_admin=True` for every user skips critical test scenarios. Instead, build **security fixtures with explicit identities, roles, and tenants**, test both allowed and denied actors, and verify real token parsing/validation at an appropriate layer.
 
-### “Mock authorization” khác “kiểm authorization”
+### "Mocking authorization" differs from "testing authorization"
 
-Nếu test viết:
+Writing:
 
 ```python
 authz = Mock()
 authz.is_allowed.return_value = True
 ```
 
-thì chỉ đang kiểm **SUT phản ứng khi được cho phép**. Nó không chứng minh `is_allowed` tính đúng. Cần test riêng cho policy engine và cách PEP thực thi quyết định.
+only tests **how the SUT behaves when permitted**. It proves nothing about whether `is_allowed` computes permissions right. Test the policy engine and enforcement point separately.
 
-### Test secret handling
+### Testing secret handling
 
-Không chỉ kiểm response thành công. Cần bảo đảm log/trace/error không chứa mật khẩu, session cookie, refresh token hoặc thông tin nhạy cảm vượt mục đích. Việc mock logger để assert `logger.info` được gọi không thay được kiểm rằng **log thật đã redact dữ liệu đầu vào**.
+Verify more than success responses. Ensure logs, traces, and errors omit passwords, session cookies, refresh tokens, and sensitive personal data beyond policy scope. Mocking the logger to assert `logger.info` was called does not prove **real logs redact sensitive inputs**.
 
-## 37. Performance và giới hạn của phụ thuộc trả lời tức thì
+## 37. Performance and the limits of instantaneous dependencies
 
-Một mock thường trả response gần như tức thời. Nó có thể giúp test logic rất nhanh nhưng không mô phỏng **queueing, network round trips, connection pool, cache miss, DB scan hoặc giới hạn tài nguyên**.
+Mocks normally respond nearly instantaneously. That speeds up logic tests, yet omits **queueing, network round trips, connection pools, cache misses, DB table scans, and resource caps**.
 
-### Ví dụ số học
+### Arithmetic example
 
-Một request thật phải:
+A real request must:
 
-1. Gọi inventory API 80 ms.
-2. Gọi payment API 150 ms.
-3. Lưu DB 40 ms.
+1. Call inventory API: 80 ms.
+2. Call payment API: 150 ms.
+3. Write to DB: 40 ms.
 
-Nếu ba chặng chạy tuần tự và bỏ qua overhead, latency xấp xỉ:
+If executed sequentially ignoring overhead, latency is roughly:
 
 \[
 T_{\mathrm{serial}}\approx80+150+40=270\ \mathrm{ms}.
 \]
 
-Trong unit test với cả ba mocks trả tức thì, request có thể dưới 1 ms, nhưng **số đo ấy không chứng minh** mục tiêu p95 dưới 100 ms trong môi trường thật.
+In unit tests with instantaneous mocks, the request takes under 1 ms, yet **that measurement proves nothing** about meeting a p95 target below 100 ms in production.
 
-### Fan-out và tail latency
+### Fan-out and tail latency
 
-Nếu một request cần 20 shard song song, thời gian hoàn tất thường phụ thuộc shard chậm nhất:
+If a request fans out across 20 shards in parallel, completion time is typically governed by the slowest shard:
 
 \[
 T_{\mathrm{fanout}}\approx\max(T_1,\ldots,T_{20})+T_{\mathrm{merge}}.
 \]
 
-Một fake trả tất cả shard sau chính xác 10 ms không thể phản ánh phân phối tail latency, correlation do resource chung, timeout và retry.
+A fake returning all 20 shards in exactly 10 ms hides tail-latency distributions, shared-resource contention, timeouts, and retries.
 
-### Thử tải trên engine và dataset phù hợp
+### Load testing with suitable engines and datasets
 
-Để kiểm yêu cầu như:
+To verify requirements like:
 
-> “Ở 1.000 request/s, p95 API dưới 200 ms, error rate dưới 0,1%.”
+> "At 1,000 requests/s, API p95 under 200 ms, error rate under 0.1%."
 
-phải xác định **workload, dataset, caching, hardware/config, test duration và điểm đo**. Benchmark một method với fake database 10 dòng không đủ.
+define **workload, dataset, caching, hardware/config, duration, and measurement points**. Benchmarking a method against a 10-row fake database is insufficient.
 
-### Simulated latency vẫn chưa giống thật hoàn toàn
+### Simulated latency still differs from reality
 
-Thêm `sleep(100ms)` vào stub tạo một delay đều, nhưng mạng thật có **phân phối độ trễ, mối tương quan, đứt kết nối, retry và queueing**. Có thể mô phỏng phân phối theo dữ liệu đo, nhưng mọi simulation vẫn cần nêu assumptions và kiểm nghiệm với số liệu thật.
+Adding `sleep(100ms)` to a stub creates a uniform delay, whereas real networks have **latency distributions, correlation, disconnects, retries, and queueing**. Distributions can be modeled from empirical measurements, yet simulations still require stated assumptions and validation against real telemetry.
 
-### Test hiệu năng không nên cấp quyền làm hại môi trường thật
+### Performance tests must never harm live environments
 
-Load test có thể tạo chi phí và rủi ro availability; dùng hệ được cấp phép, tải được kiểm soát và có rollback/stop conditions. Tránh sử dụng production bên ngoài phạm vi phê duyệt.
+Load tests carry cost and availability risks; use authorized environments, controlled traffic ramps, and clear abort/rollback criteria. Stay away from unapproved production load testing.
 
-## 38. Một test suite có thể bỏ sót cả một nhóm lỗi
+## 38. A test suite can miss entire classes of bugs
 
-Nếu mỗi test chỉ yêu cầu `status=SUCCESS`, ta có thể bỏ qua:
+If every test only asserts `status=SUCCESS`, we can miss:
 
-- Tính đúng dữ liệu sau khi thành công.
-- Không có side effect khi bị từ chối.
-- Không xảy ra duplicate khi retry.
-- Phân quyền từng object.
-- Độ bền sau crash/restart.
-- Kết quả khi input và dữ liệu biên.
-- Lỗi khi dependency đổi schema.
-- Giới hạn thời gian và tài nguyên.
+- Data integrity after success.
+- Absence of side effects on rejection.
+- Deduplication on retries.
+- Per-object authorization.
+- Durability across crashes/restarts.
+- Boundary inputs and edge data.
+- Failures when dependencies change schemas.
+- Time and resource bounds.
 
-### Ma trận điều kiện cần xem xét
+### Condition matrix to review
 
-| Khía cạnh | Happy path | Negative/boundary | Race/failure |
+| Aspect | Happy path | Negative / boundary | Race / failure |
 | --- | --- | --- | --- |
-| Validation | Input hợp lệ | Thiếu/null/sai kiểu | Input thay đổi cạnh tranh |
-| Authorization | User có quyền | User khác tenant/không quyền | Role thu hồi khi thao tác |
-| DB | Commit success | Unique/foreign-key fail | Deadlock, crash trước/sau commit |
-| Network | HTTP 200 | 400/401/403/429/500 | Timeout, reset, response lost |
-| Broker | Một event | Invalid/duplicate | Out-of-order/rebalance |
-| Clock | Trong thời hạn | Đúng ranh giới | Clock skew/jump/restart |
-| UI | Tác vụ hoàn tất | Validation errors | Mất mạng, reload, thao tác lặp |
+| Validation | Valid input | Missing/null/wrong type | Concurrent input mutation |
+| Authorization | Permitted user | Cross-tenant / unauthorized | Role revoked mid-operation |
+| DB | Commit succeeds | Unique/foreign-key violation | Deadlock, crash before/after commit |
+| Network | HTTP 200 | 400/401/403/429/500 | Timeout, reset, lost response |
+| Broker | Single event | Invalid/duplicate | Out-of-order/rebalance |
+| Clock | Within window | Right at boundary | Clock skew/jump/restart |
+| UI | Flow completes | Validation errors | Network drop, reload, double submit |
 
-Không cần nhân mọi tổ hợp của ma trận thành hàng triệu test. Cần **risk-based selection**, kỹ thuật partition/equivalence class, boundary value, pairwise khi phù hợp, và một số test kết hợp rủi ro cao.
+Do not multiply every cell into millions of tests. Apply **risk-based selection**, equivalence partitioning, boundary values, pairwise testing where suitable, and targeted high-risk combinations.
 
-### Dùng bất biến làm trọng tâm
+### Centering on invariants
 
-Ví dụ với đơn hàng:
+For orders:
 
 \[
 \mathrm{confirmedOrders}(sku)\le\mathrm{availableInventory}(sku)
 \]
 
-trong mô hình bán hàng không overbooking theo đơn vị được cấp, hoặc:
+in a non-overbooking sales model per allocated unit, or:
 
 \[
 \mathrm{chargeCount}(idempotencyKey)\le1
 \]
 
-theo định nghĩa một ý định giao dịch nếu hệ thanh toán cam kết semantics ấy.
+per transaction intent if the payment system commits to those semantics.
 
-Những bất biến giúp test phản ánh **điều không được sai**, thay vì chỉ xác minh chuỗi lời gọi.
+Invariants anchor tests on **what must never break**, rather than merely verifying call sequences.
 
-## 39. Thiết kế test có khả năng phát hiện sai lệch giữa double và thực
+## 39. Designing tests capable of catching divergence between doubles and reality
 
-Một chiến lược có thể theo chu trình:
+A practical verification cycle:
 
-1. **Định nghĩa hợp đồng:** interface, data types, errors, timing/ordering và các invariant cần quan sát.
-2. **Dùng double cho phép thử logic:** tạo các scenario có kiểm soát, cả thành công và thất bại.
-3. **Xác minh adapter thật:** test serialization, SQL, auth, exception mapping và transaction.
-4. **Đối chiếu consumer/provider contract:** hạn chế việc cả client và stub cùng hiểu sai.
-5. **Thử tương tác xuyên hệ thống:** E2E và resilience trong môi trường an toàn.
-6. **Quan sát production theo quyền:** telemetry, error reports và dữ liệu hợp lệ để cập nhật các trường hợp test.
+1. **Define contracts:** interfaces, data types, errors, timing/ordering, and observable invariants.
+2. **Use doubles for logic tests:** exercise controlled success and failure scenarios.
+3. **Verify real adapters:** test serialization, SQL, auth, exception mapping, and transactions.
+4. **Verify consumer/provider contracts:** prevent client and stub from sharing misunderstandings.
+5. **Test cross-system interactions:** E2E and resilience in safe environments.
+6. **Observe production within policy:** telemetry, error reports, and valid data feed back into new test cases.
 
 ### Contract parity tests
 
-Nếu fake repository và real repository cùng được kỳ vọng tuân một số operation:
+If both a fake repository and a real repository must obey operations:
 
 ```text
 save(note)
@@ -1796,33 +1796,33 @@ find(note_id)
 delete(note_id)
 ```
 
-có thể dùng **cùng một bộ contract tests** chạy trên cả fake và adapter thật để phát hiện lệch hành vi trên những điều kiện trong scope. Tuy nhiên **cùng test pass không làm fake có đủ concurrency/isolation của DB** nếu contract suite chưa kiểm những trường hợp ấy.
+run **the exact same contract test suite** against both the fake and the real adapter to expose divergence within scope. Still, **passing the same parity suite does not grant the fake real DB concurrency/isolation** if the parity suite omits concurrency tests.
 
-### Không thử mô phỏng mọi byte của production
+### Do not try to simulate every production byte
 
-Mục tiêu không phải viết một database giả hoàn chỉnh. Nếu test bắt đầu phải mô phỏng MVCC, lock manager, WAL và query planner, chi phí/cơ hội sai của simulation có thể vượt lợi ích. Thường nên **dùng DB thật trong integration test** cho những đặc tính đó.
+The goal is not building a complete fake database. Once tests start simulating MVCC, lock managers, WALs, and query planners, simulation cost and bug risk outweigh benefits. Use **real databases in integration tests** for those properties.
 
-### Luôn ghi rõ giới hạn phạm vi kết luận
+### Always state scope limits on conclusions
 
-Một báo cáo kiểm thử tốt nói:
+A strong test summary states:
 
-> “Đã kiểm 25 kịch bản logic xử lý timeout với gateway stub; 8 contract cases với provider sandbox; 5 DB concurrency scenarios với engine thật. Chưa kiểm network partition xuyên vùng và tải peak production.”
+> "Verified 25 timeout-handling logic scenarios with a gateway stub; 8 contract cases against provider sandbox; 5 DB concurrency scenarios on the real engine. Cross-region network partitions and peak production load were not tested."
 
-Điều này đáng tin hơn:
+That is far more credible than:
 
-> “Tất cả mock tests pass, hệ thống chắc chắn an toàn.”
+> "All mock tests pass, so the system is definitely safe."
 
-## 40. Case study 1: thanh toán timeout sau khi đã commit
+## 40. Case study 1: payment timeout after server commit
 
-### Bối cảnh
+### Context
 
-Một dịch vụ `CheckoutService` tạo lệnh thanh toán qua bên cung cấp. Người dùng bấm thanh toán, mạng giữa client và gateway bị gián đoạn. Hệ thống có nguy cơ **gọi lại charge với một khóa giao dịch khác**, tạo double charge.
+A `CheckoutService` initiates payments via an external provider. A user clicks pay, and the network between client and gateway drops. The system risks **retrying the charge with a fresh transaction key**, causing a double charge.
 
-### Yêu cầu nghiệp vụ
+### Business requirement
 
-> Một ý định thanh toán có idempotency key ổn định. Nếu kết quả lần gọi trước chưa xác định, hệ thống phải giữ trạng thái cần đối soát, không mặc định thất bại và không tự tạo một giao dịch độc lập mới.
+> One payment intent carries a stable idempotency key. If a prior call's outcome is unknown, the system must retain a reconciliation-needed status rather than assuming failure or creating a new independent transaction.
 
-### Một port đơn giản
+### A simple port
 
 ```python
 from dataclasses import dataclass
@@ -1877,63 +1877,63 @@ assert first.status == "UNKNOWN"
 assert second == first
 ```
 
-### Test trên chứng minh gì?
+### What does this test prove?
 
-Với một fake store **tuần tự** và gateway luôn timeout, lần gọi hai cùng key thấy record trước và trả `UNKNOWN`. Điều này hữu ích để thử state handling.
+With a **sequential** fake store and a gateway that always times out, the second call with the same key sees the stored record and returns `UNKNOWN`. That helps verify state handling.
 
-### Những gì nó chưa chứng minh
+### What it does not prove
 
-**Quan trọng:** Mẫu trên **không phải production-safe idempotency implementation**:
+**Important:** the snippet above is **not a production-safe idempotency implementation**:
 
-- Hai request đồng thời có thể cùng thấy `find(key)=None` rồi cùng charge.
-- Store in-memory không bền khi process restart.
-- Một timeout không nói gateway đã commit hay chưa.
-- Gateway thật có semantics idempotency, tra cứu giao dịch và trả kết quả khác.
-- Một key bị dùng lại với payload khác phải được xử lý theo hợp đồng.
-- Có thể cần transaction/unique constraint và trạng thái `IN_PROGRESS` để tránh race.
+- Two concurrent requests can both observe `find(key)=None` and both charge.
+- An in-memory store loses state on process restart.
+- A timeout alone does not reveal whether the gateway committed.
+- Real gateways have specific idempotency, lookup, and result semantics.
+- Key reuse with a mismatched payload must be handled per contract.
+- Transactions, unique constraints, and `IN_PROGRESS` states may be needed to block races.
 
-### Các tầng test cần thêm
+### Additional test layers needed
 
-| Tầng | Scenario | Kỳ vọng |
+| Layer | Scenario | Expectation |
 | --- | --- | --- |
-| Unit với stub | Charge timeout | Kết quả UNKNOWN/RECONCILING |
-| Unit với spy | Cùng key gọi tuần tự | Không gọi gateway lần hai trong scope mô hình |
-| DB integration | Hai request cùng key đồng thời | Không tạo hai side effect theo protocol |
-| Provider contract | Key reuse và lookup | Đúng semantics provider thực |
-| Failure injection | Commit rồi mất response | Không double charge khi retry |
-| E2E | Người dùng reload sau timeout | Trạng thái hiển thị trung thực |
+| Unit with stub | Charge times out | Result is `UNKNOWN`/`RECONCILING` |
+| Unit with spy | Sequential call with same key | Gateway not called a second time within model scope |
+| DB integration | Two concurrent requests with same key | Never creates two side effects per protocol |
+| Provider contract | Key reuse and status lookup | Matches real provider semantics |
+| Failure injection | Commit then drop response | No double charge on retry |
+| E2E | User reloads after timeout | Status shown accurately |
 
-### Bài học
+### Lesson
 
-Double trả `TimeoutError` rất tốt để kiểm **SUT không tuyên bố thất bại chắc chắn**. Nhưng không được coi nó là bằng chứng hệ thống thanh toán đã đạt exactly-once toàn bộ chuỗi.
+A stub raising `TimeoutError` is great for verifying **the SUT does not falsely declare deterministic failure**. Never treat it as proof of end-to-end exactly-once payment processing.
 
-## 41. Case study 2: đặt vé cuối cùng và fake database
+## 41. Case study 2: booking the last ticket and fake databases
 
-### Bối cảnh
+### Context
 
-Một website bán vé chỉ còn một chỗ. Unit test sử dụng `InMemorySeatRepository`, lần đầu `reserve("S-1")` trả True, lần sau False. Tất cả test đều xanh.
+A ticketing site has one seat left. Unit tests use `InMemorySeatRepository`: the first `reserve("S-1")` returns True, the second returns False. All tests pass.
 
-### Rủi ro khi triển khai
+### Deployment risk
 
-Trong production, hai request đi qua hai application nodes và cùng chạy:
+In production, two requests hit two application nodes simultaneously and run:
 
 ```text
 SELECT available FROM seats WHERE id='S-1';
--- cả hai trả available=1
+-- both return available=1
 
--- cả hai đều xác nhận bán
+-- both confirm the sale
 UPDATE seats SET available=0 WHERE id='S-1';
 ```
 
-Fake tuần tự che race vì nó cập nhật trạng thái ngay trong một process.
+The sequential fake masked the race by mutating in-process memory immediately.
 
-### Functional requirement cần bảo vệ
+### Functional requirement to protect
 
-> Với mỗi seat có capacity=1, không được có hơn một đơn đã xác nhận giữ seat đó trong các trạng thái commit hợp lệ, kể cả khi nhiều request tới đồng thời.
+> For every seat with capacity=1, at most one confirmed order may hold that seat across valid committed states, even under concurrent requests.
 
-### Test tương tác không đủ
+### Interaction testing is not enough
 
-Một test:
+A test like:
 
 ```python
 from unittest.mock import Mock
@@ -1944,43 +1944,43 @@ assert repository.reserve("S-1")
 repository.reserve.assert_called_once_with("S-1")
 ```
 
-chỉ chứng minh **mock được cấu hình trả True và đã được gọi**. Nó không test gì về overselling.
+proves only that **the mock was configured to return True and was called**. It tests nothing about overselling.
 
-### Test phù hợp hơn
+### Better testing strategy
 
-1. **Unit:** xác minh logic trạng thái sau khi repository báo success/failure.
-2. **DB integration:** chạy hai transaction cạnh tranh trên engine thật, assert `confirmedCount≤capacity`.
-3. **Fault test:** worker crash giữa reserve và publish event; kiểm state/compensation.
-4. **API integration:** test idempotency key, status code và rejection.
-5. **Performance:** tải peak không làm mất invariant dù có error/retry.
+1. **Unit:** verify state logic after the repository reports success or failure.
+2. **DB integration:** run two competing transactions on the real engine and assert `confirmedCount <= capacity`.
+3. **Fault test:** worker crashes between reserve and event publish; verify state/compensation.
+4. **API integration:** test idempotency keys, status codes, and conflict rejections.
+5. **Performance:** peak load preserves invariants despite errors and retries.
 
-### Thiết kế kiểm thử cạnh tranh
+### Designing the concurrency test
 
 ```text
 Arrange:
-    DB thật có seat S-1, capacity=1.
-    Tạo hai client được phép mua.
+    Real DB containing seat S-1, capacity=1.
+    Create two authorized buyer clients.
 
 Act:
-    Dùng barrier phát hai request gần đồng thời.
+    Use a barrier to launch both requests nearly simultaneously.
 
 Assert:
-    Số order CONFIRMED giữ S-1 <= 1.
-    Quyết định trả cho từng client phù hợp DB commit.
-    Không tạo double charge/duplicate notification do retry.
+    CONFIRMED orders holding S-1 <= 1.
+    Responses returned to each client match DB commit outcome.
+    No double charge or duplicate notification on retry.
 ```
 
-Barrier giúp tăng khả năng tái hiện race, nhưng **không chứng minh đã duyệt mọi interleaving**. Với mức rủi ro cao, kết hợp transaction design review, stress testing và fault injection.
+A barrier raises the chance of hitting the race, yet **does not prove all interleavings were explored**. For high risk, combine transaction design reviews, stress testing, and fault injection.
 
-### Bài học
+### Lesson
 
-Fake repository hữu ích để thử **luồng ứng dụng**, nhưng không thể thay **database concurrency semantics** trong một bất biến về giao dịch.
+Fake repositories help test **application flows**, yet cannot substitute for **database concurrency semantics** when protecting transactional invariants.
 
-## 42. Case study 3: mock authentication che lỗi phân quyền theo tenant
+## 42. Case study 3: mocked authentication hiding tenant authorization bugs
 
-### Bối cảnh
+### Context
 
-Một hệ SaaS chứa tài liệu của tenant A và tenant B. Trong unit tests, middleware authentication luôn trả:
+A SaaS platform stores documents for tenant A and tenant B. In unit tests, authentication middleware always returns:
 
 ```json
 {
@@ -1990,73 +1990,73 @@ Một hệ SaaS chứa tài liệu của tenant A và tenant B. Trong unit tests
 }
 ```
 
-Các test chỉ kiểm API trả `200` khi role là admin. Nhưng role admin **không có phạm vi tenant**, còn repository tìm document bằng ID toàn cục.
+Tests only verify the API returns `200` when role is admin. Yet the admin role **is not tenant-scoped**, and the repository fetches documents by global ID.
 
 ### Production bug
 
-User ở tenant A biết hoặc nhận được document ID của tenant B. API vẫn thấy `is_admin=True` và trả nội dung B.
+A user in tenant A guesses or receives a document ID belonging to tenant B. The API sees `is_admin=True` and returns tenant B's document.
 
-### Vì sao mock không phát hiện?
+### Why didn't the mock catch it?
 
-Mock chỉ tạo **principal được phép theo giả định của test**. Test chưa đặt câu hỏi đúng:
+The mock fabricated a **permitted principal per test assumptions**. Tests never asked the right question:
 
 \[
 \operatorname{Allow}(subject,action,resource,tenant,context)?
 \]
 
-### Test policy với nhiều trường hợp
+### Testing policies across multiple cases
 
 | Principal | Resource | Action | Expected |
 | --- | --- | --- | --- |
-| User A, role viewer ở A | Document A được chia sẻ | read | ALLOW |
-| User A, role viewer ở A | Document B | read | DENY |
-| Admin A | Document B | delete | DENY nếu không có ủy quyền ngoài tenant |
-| User A bị vô hiệu hóa | Document A | read | DENY |
-| User A có read | Document A | delete | DENY |
+| User A, viewer in A | Shared document A | read | ALLOW |
+| User A, viewer in A | Document B | read | DENY |
+| Admin A | Document B | delete | DENY unless cross-tenant delegation exists |
+| Disabled User A | Document A | read | DENY |
+| User A with read | Document A | delete | DENY |
 
-### Test API thực
+### Testing the real API
 
-Chạy request qua **authentication middleware và authorization layer thật** trong môi trường test, sử dụng token/test IdP được cấu hình đúng, và kiểm:
+Route requests through **real authentication middleware and authorization layers** in the test environment using properly configured tokens/test IdP, and verify:
 
-- Issuer/audience/lifetime của token.
-- Tenant membership từ nguồn đáng tin.
+- Token issuer, audience, and lifetime.
+- Tenant membership from a trusted source.
 - Resource-level permissions.
-- Repository query không trả dữ liệu tenant B.
-- Search/export/cache cũng tuân thủ cùng scope.
+- Repository queries never return tenant B data.
+- Search, export, and caches enforce the exact same scope.
 
-Nếu môi trường test bypass auth hoàn toàn, phải có một suite **security integration** riêng. Không phát biểu “đã test authentication” khi đã mock phần xác thực rồi chỉ kiểm business logic.
+If a test setup bypasses auth completely, maintain a separate **security integration** suite. Never claim "authentication is tested" when auth was mocked out to test only business logic.
 
-### Test side effects và audit
+### Testing side effects and auditing
 
-Với request bị DENY:
+For DENIED requests:
 
 ```text
 Expected:
-  response không chứa document content
-  không có update/delete ngoài quyền
-  audit ghi actor/action/resource/outcome theo chính sách
-  không ghi token/session secret vào log
+  response contains no document content
+  no unauthorized updates or deletes occur
+  audit records actor/action/resource/outcome per policy
+  no tokens or session secrets appear in logs
 ```
 
-### Bài học
+### Lesson
 
-Mock identity giúp kiểm logic business trong một số unit. Nó **không thay** test auth/token validation và object-level authorization ở ranh giới thực.
+Mocked identities help test business logic in isolated units. They **do not replace** testing auth/token validation and object-level authorization at real boundaries.
 
-## 43. Case study 4: nền tảng học tập và đồng bộ tiến độ offline
+## 43. Case study 4: learning platform and offline progress synchronization
 
-### Bối cảnh
+### Context
 
-Một nền tảng học tập cho phép học viên hoàn thành bài offline, sau đó gửi sự kiện tiến độ lên server. Worker tổng hợp tiến độ từ queue.
+A learning platform lets learners complete lessons offline, then upload progress events to the server. A worker aggregates progress from a queue.
 
-Trong test, queue giả gửi đúng mỗi event một lần, đúng thứ tự. Học viên chuyển thiết bị hoặc mất mạng có thể khiến:
+In tests, a fake queue delivers each event once, in order. Real learners switching devices or losing connectivity can cause:
 
-- Event được gửi lại.
-- Event phiên bản cũ đến sau.
-- Hai thiết bị cùng ghi tiến độ.
-- Clock của điện thoại khác clock server.
-- Worker crash sau commit nhưng trước ACK.
+- Replayed events.
+- Older-version events arriving late.
+- Two devices writing progress concurrently.
+- Phone clocks differing from server clocks.
+- Workers crashing after DB commit yet before ACK.
 
-### Một fake đơn giản
+### A naive fake
 
 ```python
 class SimpleProgressConsumer:
@@ -2073,24 +2073,24 @@ consumer.on_event({"type": "LESSON_COMPLETED", "event_id": "E-7"})
 assert consumer.completed_count == 1
 ```
 
-Test xanh nhưng nếu `E-7` đến lần hai thì `completed_count=2`. Nếu chỉ đếm số bài hoàn thành duy nhất, đây là lỗi nghiệp vụ.
+The test passes, yet if `E-7` arrives twice, `completed_count=2`. If the requirement counts unique completed lessons, this is a business defect.
 
-### Xác định semantics trước khi chọn double
+### Define semantics before picking doubles
 
-> “Với mỗi cặp learner–lesson, trạng thái completed có thể chuyển false→true theo quy tắc khóa học; nhận lại cùng event ID không làm tăng số bài hoàn thành hoặc tạo điểm thưởng trùng.”
+> "For each learner–lesson pair, completed state can transition false→true per course rules; receiving the same event ID again must neither increase completed count nor award duplicate points."
 
-Yêu cầu này khác “nhận được event là tăng counter”.
+This requirement differs from "increment counter whenever an event arrives."
 
-### Bộ test đề xuất
+### Proposed test suite
 
-1. **Unit:** cùng event ID được xử lý hai lần không lặp kết quả.
-2. **Unit:** hai version khác thứ tự; kiểm rule merge/version.
-3. **Contract:** event schema gồm `event_id`, `learner_id`, `lesson_id`, `version/epoch` và ngữ nghĩa cụ thể.
-4. **Broker integration:** consumer crash/retry/ACK để kiểm delivery semantics trong broker được chọn.
-5. **DB integration:** dedup record và update tiến độ thực hiện nguyên tử theo policy.
-6. **E2E:** hoàn thành offline ở điện thoại, đồng bộ lại, tiếp tục ở laptop; hiển thị trạng thái phù hợp.
+1. **Unit:** processing the same event ID twice does not duplicate outcomes.
+2. **Unit:** two out-of-order versions; verify merge/version rules.
+3. **Contract:** event schema includes `event_id`, `learner_id`, `lesson_id`, `version/epoch`, and explicit semantics.
+4. **Broker integration:** consumer crash/retry/ACK testing delivery semantics on the chosen broker.
+5. **DB integration:** atomic deduplication record + progress update per policy.
+6. **E2E:** complete offline on phone, reconnect, continue on laptop; final displayed state matches contract.
 
-### Mô hình dữ liệu minh họa
+### Illustrative data model
 
 ```json
 {
@@ -2103,321 +2103,321 @@ Yêu cầu này khác “nhận được event là tăng counter”.
 }
 ```
 
-Mẫu trên chưa phải giao thức giải quyết mọi conflict. Các định danh thiết bị/sequence cần được xác thực và có phạm vi duy nhất; timestamp thiết bị không tự cho biết thứ tự nhân quả xuyên hai thiết bị.
+This sample is not a complete protocol for resolving every conflict. Device/sequence identifiers must be authenticated and uniquely scoped; device timestamps do not establish causal order across two separate devices.
 
-### Môi trường giả lập có thể quá lý tưởng
+### Simulated environments can be overly idealized
 
-Nếu fake queue luôn FIFO, fake clock dùng chung một nguồn và fake DB không có transaction race, cả ba yếu tố khó nhất của offline sync bị bỏ qua. Cần **cố ý đưa vào duplicate, delay, out-of-order, concurrent updates và restart** để test gần hành vi thực hơn.
+If a fake queue is strictly FIFO, a fake clock uses one shared source, and a fake DB has no transaction races, all three hardest aspects of offline sync vanish. **Deliberately inject duplicates, delays, out-of-order events, concurrent updates, and restarts** so tests reflect real behavior.
 
-### Bài học
+### Lesson
 
-Một test double phải phục vụ **một giả định được nêu rõ**, không nên ngầm thay thế toàn bộ bất định của mạng và trạng thái phân tán.
+A test double must serve **an explicitly stated assumption**, never silently erasing distributed-state and network uncertainty.
 
-## 44. Những ngộ nhận thường gặp
+## 44. Common misconceptions
 
-### “Mock, stub, fake và spy hoàn toàn là từ đồng nghĩa”
+### "Mock, stub, fake, and spy are complete synonyms"
 
-Không theo cách phân loại khái niệm kinh điển. **Stub** trả câu trả lời, **fake** có implementation đơn giản, **spy** ghi tương tác, **mock** đặt/xác minh expectation. Tuy vậy các framework có thể gọi tất cả là `Mock` và một đối tượng có thể đảm nhiệm nhiều vai trò.
+Not in classic conceptual classification. **Stubs** return canned answers, **fakes** have simplified working implementations, **spies** record interactions, and **mocks** set/verify expectations. Libraries often name everything `Mock`, and one object can serve multiple roles.
 
-### “Test double là một framework bắt buộc”
+### "Test doubles require a framework"
 
-Không. Một class Python 10 dòng lưu `sent_messages` có thể là spy; dictionary-backed repository có thể là fake. Không nhất thiết cài thư viện nếu một implementation nhỏ, rõ ràng phù hợp.
+No. A 10-line Python class storing `sent_messages` is a spy; a dictionary-backed repository is a fake. Avoid pulling in heavy libraries when a small, clear hand-written double suffices.
 
-### “Dùng object tên Mock thì test đang mock tương tác”
+### "Using an object named Mock means the test is mocking interactions"
 
-Không nhất thiết. Nếu chỉ đặt `return_value`, object có thể đang được dùng như **stub**. Mục tiêu của assertion mới quyết định vai trò.
+Not necessarily. Setting only `return_value` uses the object as a **stub**. What the assertions verify decides its role.
 
-### “Test có nhiều mock thì tự động tốt hơn”
+### "More mocks automatically mean better tests"
 
-Không. Quá nhiều mock có thể khiến **logic cần kiểm cũng bị giả lập**, test chỉ xác nhận cấu hình do người viết tự đặt.
+No. Too many mocks can end up **simulating the very logic under test**, leaving the test proving only the author's wiring setup.
 
-### “Mọi dependency trong unit test đều phải mock”
+### "Every dependency in a unit test must be mocked"
 
-Không. Hàm thuần, value object và domain logic rẻ/deterministic nên được kiểm với implementation thật khi hợp lý.
+No. Pure functions, value objects, and cheap deterministic domain logic should run with real implementations whenever sensible.
 
-### “Mock test xanh chứng minh code gọi dịch vụ thật đúng”
+### "Green mock tests prove code calls real services properly"
 
-Không. Mock có thể không bắt lỗi URL, header, TLS, schema, auth, transaction, rate limit hoặc network.
+No. Mocks miss wrong URLs, headers, TLS, schemas, auth, transactions, rate limits, and network issues.
 
-### “Stub có status=200 tức là provider thật sẽ trả 200”
+### "Stubbing status=200 means the real provider returns 200"
 
-Không. Stub chỉ cung cấp response theo giả định đã cấu hình. Contract/provider tests cần kiểm giả định ấy.
+No. Stubs only emit configured assumptions. Contract/provider tests verify those assumptions.
 
-### “Fake DB có save/find thì tương đương database production”
+### "A fake DB with save/find equals a production database"
 
-Không. Nó thường thiếu transaction, rollback, isolation, index, constraint, durability và concurrent semantics.
+No. It normally lacks transactions, rollbacks, isolation, indexes, constraints, durability, and concurrency semantics.
 
-### “SQLite in-memory luôn tương đương PostgreSQL”
+### "In-memory SQLite is always equivalent to PostgreSQL"
 
-Không. SQL dialect, locking, type, collation và engine semantics có thể khác.
+No. SQL dialects, locking, type handling, collations, and engine semantics differ.
 
-### “Dùng fake repository có thể kiểm không overbooking trong mọi trường hợp”
+### "Fake repositories can verify zero overbooking in all cases"
 
-Không. Test tuần tự chưa kiểm race giữa hai request/transaction. Phải kiểm bất biến với DB/giao thức commit thật.
+No. Sequential tests miss races across concurrent requests/transactions. Verify invariants at real DB/commit protocols.
 
-### “Kiểm repo.save được gọi nghĩa là dữ liệu đã được ghi bền”
+### "Asserting repo.save was called means data persisted durably"
 
-Không. Lời gọi có thể thất bại, rollback, bị mất khi crash hoặc chưa được commit.
+No. The real call might fail, roll back, get lost on crash, or remain uncommitted.
 
-### “Spy chỉ quan sát, không thể có side effect”
+### "Spies only observe and cannot trigger side effects"
 
-Không mặc định. Một spy wrapper có thể gọi tiếp implementation thật. Phải kiểm cách nó được cấu hình.
+Not by default. A spy wrapper may forward to a real implementation. Inspect how it is configured.
 
-### “Mock chỉ kiểm được method được gọi, không kiểm được tham số”
+### "Mocks only check method names, not arguments"
 
-Không. Mock/spy thường ghi tham số, số lần, thứ tự và lời gọi không mong muốn; chỉ nên assert điều thuộc hợp đồng.
+No. Mocks/spies routinely capture arguments, call counts, order, and unexpected calls; assert only what belongs to the contract.
 
-### “Assert mọi lời gọi nội bộ làm test vững hơn”
+### "Asserting every internal call makes tests stronger"
 
-Không. Test có thể **giòn** khi refactor hợp lệ, khiến đội ngại cải thiện kiến trúc.
+No. It makes tests **brittle** during valid refactoring, discouraging architectural improvements.
 
-### “Chỉ cần patch class tại file khai báo”
+### "Patching a class at its definition file is always enough"
 
-Không luôn đúng. Trong Python cần patch **tên mà SUT tra cứu** tại runtime, ví dụ namespace đã `from ... import ...`.
+Not always. In Python, patch **the name the SUT looks up** at runtime—such as the namespace containing `from ... import ...`.
 
-### “Mock() tự phát hiện mọi method gõ sai”
+### "Mock() catches every misspelled method name"
 
-Không. Một `Mock` linh hoạt có thể tạo child mock khi truy cập thuộc tính lạ; spec/autospec giúp giới hạn interface nhưng không kiểm semantics.
+No. A permissive `Mock` creates child mocks for unknown attributes; specs/autospecs constrain interfaces yet still ignore semantics.
 
-### “Autospec là contract test của provider”
+### "Autospec serves as a provider contract test"
 
-Không. Autospec kiểm một phần chữ ký/attributes, chưa kiểm response schema/side effects/timeout/version của provider thật.
+No. Autospec checks partial method shapes/signatures, not real provider response schemas, side effects, timeouts, or versioning.
 
-### “Mọi thứ test được bằng dummy”
+### "Anything can be tested with a dummy"
 
-Không. Dummy phù hợp khi dependency không được dùng. Nếu SUT cần kết quả hay ghi tương tác, dummy có thể là setup sai.
+No. Dummies fit unused parameters. When the SUT needs return values or records interactions, a dummy indicates broken setup.
 
-### “Test deterministic là test đúng”
+### "A deterministic test is a correct test"
 
-Không. Một test trả đúng kết quả đã hard-code trong stub có thể lặp lại hoàn hảo nhưng không phát hiện sai nghiệp vụ.
+No. A test returning hardcoded stubbed values repeats flawlessly without catching broken business logic.
 
-### “Tăng sleep đủ dài sẽ sửa flaky”
+### "Adding a long enough sleep fixes flakiness"
 
-Không. Sleep dài có thể làm giảm xác suất lỗi, tăng thời gian chạy và che race, không giải quyết nguồn đồng bộ.
+No. Long sleeps lower failure probability, slow down runs, and mask races without fixing synchronization.
 
-### “CI retry pass lần hai thì test không có bug”
+### "CI passing on retry means there is no bug"
 
-Không. Pass sau retry là tín hiệu flaky hoặc phụ thuộc môi trường; cần điều tra, không xem đó là bằng chứng bảo đảm.
+No. Passing on retry signals flakiness or environment dependence; investigate rather than treating it as proof.
 
-### “Fake clock mô phỏng đầy đủ thời gian thực”
+### "Fake clocks fully simulate real time"
 
-Không. Nó thường không mô phỏng wall-clock jump, drift, timezone, leap seconds hay clock skew giữa nhiều node.
+No. They usually omit wall-clock jumps, drift, timezone shifts, leap seconds, and multi-node clock skew.
 
-### “Monotonic timestamp trên hai server có thể so trực tiếp”
+### "Monotonic timestamps across two servers can be compared directly"
 
-Không mặc định. Monotonic clocks giữa host thường không có epoch chung; deadline xuyên host cần giao thức rõ.
+Not by default. Monotonic clocks on separate hosts lack a shared epoch; cross-host deadlines need explicit protocols.
 
-### “Fixed random seed chứng minh security random an toàn”
+### "A fixed random seed proves cryptographic security"
 
-Không. Seed chỉ giúp deterministic test; nguồn ID/token production phải dùng **CSPRNG** khi cần bảo mật.
+No. Fixed seeds enable deterministic tests; production IDs/tokens need **CSPRNGs** whenever security matters.
 
-### “Fake filesystem giống thật đủ để đảm bảo atomic write”
+### "Fake filesystems are realistic enough to verify atomic writes"
 
-Không. Permission, crash, flush/fsync, locking và path semantics thuộc OS/storage thực.
+No. Permissions, crashes, flush/fsync, locking, and path semantics belong to real OS/storage stacks.
 
-### “Test chạy trên temp directory nghĩa là mọi vấn đề bảo mật file đã được kiểm”
+### "Running on a temp directory proves file security is covered"
 
-Không. Còn path traversal, symlink, race, quyền và điều kiện platform-specific.
+No. Path traversal, symlinks, races, permissions, and platform quirks still require dedicated checks.
 
-### “Rollback DB sau mỗi test cũng kiểm được hiệu ứng sau commit”
+### "Rolling back the DB after every test checks post-commit effects"
 
-Không. Nếu không commit thật, trigger, event publication hoặc workflow sau commit có thể không được chạy như production.
+No. Without real commits, triggers, event publications, and post-commit workflows may never execute as in production.
 
-### “Một HTTP stub server kiểm được mọi hành vi mạng”
+### "An HTTP stub server verifies all networking behavior"
 
-Không. Nó có thể kiểm HTTP serialization nhưng không tự mô phỏng DNS, TLS, proxy, network partition và latency thực.
+No. It tests HTTP serialization yet skips DNS, TLS, proxies, network partitions, and real latency.
 
-### “Contract test chỉ cần JSON shape trùng nhau”
+### "Contract tests only need matching JSON shapes"
 
-Không. Semantics như thời điểm commit, retry, idempotency, version và error states cũng quan trọng.
+No. Commit timing, retries, idempotency, versioning, and error states matter equally.
 
-### “Nếu provider sandbox pass thì production chắc chắn giống hệt”
+### "If provider sandbox passes, production is guaranteed identical"
 
-Không. Sandbox có thể khác config, tải, quota, dữ liệu hoặc edge cases; cần nêu phạm vi bảo đảm và quan sát thực tế.
+No. Sandboxes differ in config, load, quotas, data, and edge cases; state coverage boundaries and monitor production.
 
-### “Async function được gọi tức là đã await và chạy xong”
+### "Calling an async function means it was awaited and finished"
 
-Không. Trong Python, gọi coroutine có thể chỉ tạo coroutine object. Dùng `assert_awaited...` khi kiểm interaction async.
+No. In Python, calling a coroutine only returns a coroutine object. Use `assert_awaited...` for async interaction contracts.
 
-### “Cancellation/timeout chắc chắn hủy side effect đã gửi”
+### "Cancellation or timeout definitely undoes server side effects"
 
-Không. Server có thể đã commit; cần trạng thái UNKNOWN/reconciliation/idempotency theo hợp đồng.
+No. The server may have already committed; design `UNKNOWN`/reconciliation/idempotency per contract.
 
-### “Queue luôn FIFO trong mọi trường hợp”
+### "Queues are strictly FIFO in every case"
 
-Không. Broker có thể bảo đảm thứ tự trong phạm vi partition/producer nhất định nhưng delivery/retry/multiple consumers tạo các tình huống khác.
+No. Brokers may guarantee ordering only within partitions/producers, while redeliveries, retries, and multiple consumers break global order.
 
-### “At-least-once delivery nghĩa là không có duplicate”
+### "At-least-once delivery means no duplicates"
 
-Ngược lại: at-least-once có thể giao **cùng event nhiều lần**. Consumer cần idempotency hoặc semantics xử lý trùng phù hợp.
+The opposite: at-least-once can deliver **the same event multiple times**. Consumers need idempotency or duplicate-safe semantics.
 
-### “Chạy concurrency test một lần là chứng minh không có race”
+### "Running a concurrency test once proves there is no race"
 
-Không. Chỉ thử một hoặc vài lịch thực thi; cần kết hợp invariants, controlled interleavings, stress/model checking và thiết kế đồng bộ đúng.
+No. That explores only one or a few schedules; combine invariants, controlled interleavings, stress/model checking, and sound synchronization.
 
-### “Gọi lock.acquire là đủ chứng minh không mất cập nhật”
+### "Asserting lock.acquire proves no lost updates"
 
-Không. Phải biết lock có bao phủ đúng critical section, những process khác có dùng chung khóa không, và DB commit thực có giữ invariant không.
+No. Verify the lock covers the entire critical section, all processes share it, and real DB commits preserve invariants.
 
-### “Mock auth trả admin giúp chứng minh API an toàn”
+### "Mocking auth to return admin proves the API is secure"
 
-Không. Nó chỉ tạo principal giả. Phải kiểm cả **authentication thật, authorization theo resource/tenant và enforcement**.
+No. It only fabricates a principal. Test **real authentication, resource/tenant authorization, and enforcement**.
 
-### “100% coverage nghĩa là mọi bug đều bị bắt”
+### "100% coverage means every bug is caught"
 
-Không. Mã có thể được chạy mà không có assertion; mutation tests và kiểm bất biến có thể cho thấy thiếu test quan trọng.
+No. Lines can execute without assertions; mutation tests and invariants often expose missing checks.
 
-### “Mutation score cao chứng minh hệ thống hoàn toàn đúng”
+### "High mutation score proves the system is completely bug-free"
 
-Không. Phạm vi mutation, equivalent mutants, dữ liệu/môi trường và integrations đều có giới hạn.
+No. Mutant scope, equivalent mutants, data/environment limits, and integration boundaries remain.
 
-### “p95 dưới 100 ms với mocks là p95 production”
+### "p95 under 100 ms with mocks predicts production p95"
 
-Không. Mocks loại bỏ network, queue, DB, CPU contention và tail latency.
+No. Mocks strip away network, queues, DBs, CPU contention, and tail latency.
 
-### “Simulated delay=100 ms giống hệt mạng thật”
+### "Simulated delay=100 ms matches real networks"
 
-Không. Mạng thật có jitter, loss, queueing, correlation và bất đối xứng.
+No. Real networks have jitter, packet loss, queueing, correlation, and asymmetry.
 
-### “Chỉ cần E2E, khỏi cần unit test”
+### "Only E2E tests are needed; skip unit tests"
 
-Không. E2E thường chậm và khó định vị nguyên nhân, không thuận tiện để bao phủ nhiều trường hợp logic biên; các mức test bổ trợ nhau.
+No. E2E tests are slow and poor at isolating root causes or covering combinatorial logic edges; layers complement one another.
 
-### “Chỉ cần unit test, khỏi cần integration”
+### "Only unit tests are needed; skip integration"
 
-Không. Interface shape, SQL semantics, configuration, auth và external contracts phải được kiểm ở boundary thật.
+No. Interface shapes, SQL semantics, configuration, auth, and external contracts must be verified at real boundaries.
 
-### “Test nhiều hơn luôn cho tin cậy hơn”
+### "More tests always mean higher confidence"
 
-Không nếu các test đều lặp lại một giả định sai hoặc chỉ assert method calls. Độ tin cậy cần **bằng chứng ở đúng tầng**.
+Not if tests all repeat a false assumption or assert internal method calls. Confidence requires **evidence at the right layer**.
 
-### “Một test suite pass cho phép khẳng định mọi lỗi đã biến mất”
+### "A passing test suite proves all bugs are gone"
 
-Không. Test là bằng chứng trong **phạm vi kịch bản, dữ liệu, môi trường và giả định** đã xác định. Điều quan trọng là biết chính xác phạm vi ấy.
+No. Tests are evidence within **defined scenarios, data, environments, and assumptions**. Knowing that exact scope is what matters.
 
-## 45. Bài tập thực hành
+## 45. Practice exercises
 
-Hãy tự làm trước khi đọc đáp án. Khi trả lời, luôn nêu **SUT là gì, dependency nào đang thay thế, assertion nào là bằng chứng và điều gì test chưa thể kết luận**.
+Try solving before checking answers. In every answer, state **what the SUT is, which dependency is replaced, which assertion serves as evidence, and what the test cannot conclude**.
 
-**Bài 1 — Khái niệm.** Test double là gì? Phân biệt nó với test data và test environment.
+**Exercise 1 — Concepts.** What is a test double? Distinguish it from test data and test environments.
 
-**Bài 2 — Dummy.** Một hàm nhận `logger` nhưng nhánh validation trả ngay trước khi log. Nên dùng loại double nào để chứng minh logger không được chạm?
+**Exercise 2 — Dummy.** A function takes `logger`, yet the validation branch returns before logging. Which kind of double proves the logger is untouched?
 
-**Bài 3 — Stub.** Một service tính phí vận chuyển cần API trả giá 30.000 đồng. Loại double nào phù hợp để điều khiển response và kiểm công thức tổng tiền?
+**Exercise 3 — Stub.** A shipping service needs an API returning a 30,000 VND rate. Which double controls that response so you can test the total-price formula?
 
-**Bài 4 — Fake.** Một repository lưu user vào dictionary và hỗ trợ `save/find/delete`. Đó gần với loại nào? Nêu hai tính chất DB thật mà nó thiếu.
+**Exercise 4 — Fake.** A repository stores users in a dictionary supporting `save/find/delete`. Which kind is closest? Name two real-DB properties it lacks.
 
-**Bài 5 — Spy.** Muốn biết SUT đã yêu cầu gửi email tới đúng người với nội dung đúng, nhưng không gửi email thật. Nên dùng cấu trúc gì?
+**Exercise 5 — Spy.** You want to verify the SUT requested sending an email to the right user with the right body without sending real emails. What structure fits best?
 
-**Bài 6 — Mock.** Muốn test xác minh `audit.record("order.cancel", "O-1")` được gọi đúng một lần. Đang kiểm state hay interaction?
+**Exercise 6 — Mock.** You want a test asserting `audit.record("order.cancel", "O-1")` ran exactly once. Are you testing state or interaction?
 
-**Bài 7 — Tên thư viện.** Dùng Python `Mock()` chỉ cấu hình `return_value=5`, không assert lời gọi. Vì sao có thể gọi vai trò của nó là stub?
+**Exercise 7 — Library naming.** You configure Python's `Mock()` with `return_value=5` and make no call assertions. Why is its role actually a stub?
 
-**Bài 8 — Lựa chọn đúng.** Hàm `add_tax` chỉ tính từ hai số nguyên. Có cần tạo mock cho phép nhân/chia không? Giải thích.
+**Exercise 8 — Right choice.** `add_tax` computes from two integers. Should you mock multiplication and division? Explain.
 
-**Bài 9 — State vs interaction.** Test nào bền hơn khi refactor từ `repo.find()+repo.save()` sang một conditional update: assert calls cũ hay assert trạng thái đúng? Khi nào thứ tự calls vẫn đáng kiểm?
+**Exercise 9 — State vs. interaction.** Which test survives refactoring from `repo.find()+repo.save()` to a single conditional update: asserting old calls or asserting right post-state? When is asserting call order still worth keeping?
 
-**Bài 10 — AAA.** Viết Arrange–Act–Assert cho trường hợp không có hàng trong kho: hàm reserve trả False và không phát event.
+**Exercise 10 — AAA.** Write Arrange–Act–Assert for out-of-stock inventory: `reserve` returns False and emits no event.
 
-**Bài 11 — Dependency injection.** Vì sao `CheckoutService(payment_gateway)` dễ test hơn `CheckoutService` tự tạo HTTP client và gọi URL cố định?
+**Exercise 11 — Dependency injection.** Why is `CheckoutService(payment_gateway)` easier to test than `CheckoutService` instantiating its own HTTP client to a hardcoded URL?
 
-**Bài 12 — Port design.** So sánh `PaymentPort.charge(order_id, amount)` và truyền raw `HttpClient` vào mọi use case. Port nào có thể giảm phụ thuộc chi tiết HTTP ở domain?
+**Exercise 12 — Port design.** Compare `PaymentPort.charge(order_id, amount)` with passing raw `HttpClient` into every use case. Which reduces HTTP coupling in domain logic?
 
-**Bài 13 — Patch location.** Trong Python, `b.py` dùng `from a import read_rate`. Khi test `b.quote()`, thường patch `a.read_rate` hay `b.read_rate`? Vì sao?
+**Exercise 13 — Patch location.** In Python, `b.py` uses `from a import read_rate`. When testing `b.quote()`, do you usually patch `a.read_rate` or `b.read_rate`? Why?
 
-**Bài 14 — Mock permissive.** Một mock cho phép gọi `nonexistent_method()` mà không lỗi. Giải pháp nào có thể kiểm interface shape chặt hơn?
+**Exercise 14 — Permissive mocks.** A mock lets you call `nonexistent_method()` without error. What tightens interface-shape checking?
 
-**Bài 15 — Over-mocking.** Test tính thuế nhưng mock toàn bộ `TaxCalculator` trả sẵn số tiền mong đợi. Test đã kiểm công thức thuế thật chưa?
+**Exercise 15 — Over-mocking.** A tax test mocks all of `TaxCalculator` to return the expected tax. Did the test verify the real tax formula?
 
-**Bài 16 — Stub drift.** JSON của stub có `status` nhưng provider đổi thành `state`. Những test nào nên giúp phát hiện sai lệch?
+**Exercise 16 — Stub drift.** Stub JSON has `status`, yet the provider renamed it to `state`. Which tests should catch this drift?
 
-**Bài 17 — Determinism.** Một test đôi lúc fail vì so `datetime.now()` với deadline chính xác ở ranh giới. Cách kiểm soát nào phù hợp?
+**Exercise 17 — Determinism.** A test flakes because it compares `datetime.now()` against a boundary deadline. How should time be controlled?
 
-**Bài 18 — Fake clock.** Fake clock cố định có đủ để chứng minh deadline xuyên hai server với clock skew không? Tại sao?
+**Exercise 18 — Fake clocks.** Does a single fixed fake clock prove cross-server deadlines under clock skew? Why or why not?
 
-**Bài 19 — Randomness.** Có được dùng PRNG seed cố định cho session token production vì test cần deterministic không? Phương án đúng?
+**Exercise 19 — Randomness.** Can production session tokens use a fixed-seed PRNG so tests stay deterministic? What is the right approach?
 
-**Bài 20 — Filesystem.** Test dùng `StringIO` để viết báo cáo CSV. Nó có chứng minh đường dẫn, permission, encoding filesystem và fsync đúng không?
+**Exercise 20 — Filesystem.** A test uses `StringIO` to write a CSV report. Does it prove file paths, permissions, filesystem encoding, and fsync work?
 
-**Bài 21 — Fixture.** Test B chỉ pass sau khi test A chạy vì A tạo một user global. Đây là lỗi gì? Cách xử lý?
+**Exercise 21 — Fixtures.** Test B passes only after Test A runs because A inserts a global user. What bug is this, and how do you fix it?
 
-**Bài 22 — Fake DB.** Hai request cùng đọc stock=1 rồi đều xác nhận bán. Vì sao fake chạy tuần tự thường bỏ sót? Nêu bất biến test cần kiểm.
+**Exercise 22 — Fake DBs.** Two requests both read `stock=1` and confirm sales. Why do sequential fakes miss this? State the invariant tests must verify.
 
-**Bài 23 — DB integration.** Vì sao SQLite in-memory không tự thay thế PostgreSQL production cho test transaction isolation và collation?
+**Exercise 23 — DB integration.** Why does in-memory SQLite not substitute for production PostgreSQL on transaction isolation and collations?
 
-**Bài 24 — HTTP stub.** Method stub trả dictionary đúng nhưng request thật sai Content-Type. Test ở tầng nào có thể phát hiện tốt hơn?
+**Exercise 24 — HTTP stubs.** A method stub returns the right dictionary, yet real HTTP requests send the wrong `Content-Type`. Which test layer catches this better?
 
-**Bài 25 — Contract semantics.** Hai provider cùng trả HTTP 200 + JSON `success=true`. Một provider trả trước commit, một sau commit. Vì sao schema contract thôi chưa đủ?
+**Exercise 25 — Contract semantics.** Two providers both return HTTP 200 + JSON `success=true`. One returns before commit, the other after commit. Why is JSON schema alone insufficient?
 
-**Bài 26 — Async.** `AsyncMock` được gọi nhưng coroutine không `await`. Phép assert nào giúp kiểm SUT thật sự await dependency?
+**Exercise 26 — Async.** An `AsyncMock` is called, yet the coroutine is never `await`ed. Which assertion verifies the SUT truly awaited the dependency?
 
-**Bài 27 — Network timeout.** Client timeout sau khi gửi charge. Có thể khẳng định gateway chưa trừ tiền không? Thiết kế retry nên làm gì?
+**Exercise 27 — Network timeouts.** A client times out after sending a charge. Can it assume the gateway did not deduct money? How should retry logic behave?
 
-**Bài 28 — Queue duplicate.** Consumer cộng 100 điểm mỗi lần nhận event `E-7`. Nếu broker giao hai lần, kết quả ra sao? Nêu một cách tránh tác dụng phụ lặp.
+**Exercise 28 — Queue duplicates.** A consumer adds 100 points per `E-7` event. If the broker delivers twice, what happens? Propose a way to avoid duplicate side effects.
 
-**Bài 29 — Out-of-order.** Consumer nhận state snapshot version 8 trước version 7, rồi áp version 7 cuối. Lỗi gì có thể xảy ra?
+**Exercise 29 — Out-of-order.** A consumer receives state snapshot version 8 before version 7, then applies version 7 last. What defect occurs?
 
-**Bài 30 — Concurrency.** Test mock assert `lock.acquire()` được gọi một lần. Có đủ chứng minh không bán quá một vé cuối không? Bổ sung test nào?
+**Exercise 30 — Concurrency.** A mock test asserts `lock.acquire()` ran once. Does that prove the last ticket will never oversell? What tests should be added?
 
-**Bài 31 — Fault injection.** Test dừng database trong lúc tạo order. Nêu tối thiểu bốn điều phải xác định để bài thử có oracle rõ.
+**Exercise 31 — Fault injection.** A test kills the database while creating an order. List at least four details required for a clear oracle.
 
-**Bài 32 — Fidelity.** Một môi trường test dùng DB engine thật nhưng chỉ có 10 dòng dữ liệu. Nó có đủ để chứng minh p99 truy vấn ở 10 triệu dòng không? Vì sao?
+**Exercise 32 — Fidelity.** A test environment runs the real DB engine with 10 rows. Is that enough to prove p99 query latency at 10 million rows? Why?
 
-**Bài 33 — Test pyramid.** Một hệ gồm nhiều rules thuần và một provider thanh toán ngoài. Nên phân bố các loại test ra sao theo rủi ro thay vì chỉ đếm số lượng?
+**Exercise 33 — Test pyramid.** A system has rich pure business rules and one external payment provider. How should test layers be distributed by risk rather than raw count?
 
-**Bài 34 — Flaky.** Một test dùng `time.sleep(1)` rồi assert event trong queue; đôi lúc fail trên CI. Nêu cách cải thiện.
+**Exercise 34 — Flakiness.** A test runs `time.sleep(1)` then checks an event in a queue; it flakes in CI. How do you improve it?
 
-**Bài 35 — Coverage.** Một test chỉ gọi hàm nhưng không assert gì, làm line coverage tăng. Điều này chứng minh điều gì và không chứng minh điều gì?
+**Exercise 35 — Coverage.** A test calls a function without asserting anything, raising line coverage. What does that prove, and what does it fail to prove?
 
-**Bài 36 — Mutation.** Nếu đổi điều kiện `amount > 0` thành `amount >= 0` mà test vẫn xanh, case nào có thể đang thiếu?
+**Exercise 36 — Mutation.** Changing `amount > 0` to `amount >= 0` leaves all tests green. Which test case is likely missing?
 
-**Bài 37 — Auth mock.** Middleware test luôn trả admin thuộc tenant A; API trả document tenant B. Cần test điều gì ngoài việc token hợp lệ?
+**Exercise 37 — Auth mocks.** Test middleware always returns an admin in tenant A; the API leaks tenant B's document. Beyond valid tokens, what must be tested?
 
-**Bài 38 — Performance.** Unit test với payment mock trả trong 0 ms có p95=1 ms. Có thể lấy đó làm p95 của API production không?
+**Exercise 38 — Performance.** A unit test with a 0 ms payment mock measures p95=1 ms. Can that serve as production API p95?
 
-**Bài 39 — Case study.** Với một service đặt hàng, hãy đề xuất một test dùng stub, một dùng spy, một với DB thật và một contract/provider test. Ghi mỗi test bảo đảm gì.
+**Exercise 39 — Case study.** For an ordering service, propose one stub test, one spy test, one real-DB test, and one contract/provider test. State what each guarantees.
 
-**Bài 40 — Tổng hợp.** Thiết kế chiến lược kiểm thử cho nền tảng học tập offline: fake clock, fake queue, repository, version, dữ liệu duplicate/out-of-order, bảo mật tenant, tích hợp với broker/DB và E2E đa thiết bị. Nêu giới hạn của ít nhất ba double và cách bổ sung bằng chứng.
+**Exercise 40 — Synthesis.** Design a test strategy for an offline learning platform: fake clock, fake queue, repository, versions, duplicate/out-of-order data, tenant security, broker/DB integration, and multi-device E2E. Note limits of at least three doubles and how to supply missing evidence.
 
-## 46. Đáp án và giải thích
+## 46. Answers and explanations
 
-### Bài 1 — Test double, test data và environment
+### Exercise 1 — Test doubles, test data, and environments
 
-**Test double** là cộng tác viên/phụ thuộc được thay trong phạm vi test, chẳng hạn `FakeRepository`. **Test data** là input như `{"quantity": 2}`. **Test environment** là bối cảnh thực thi gồm OS, DB container, network, config, fixtures và các dịch vụ. Một test environment có thể chứa test doubles nhưng không đồng nghĩa tất cả môi trường là double.
+A **test double** is a substituted collaborator/dependency in test scope, like `FakeRepository`. **Test data** is input like `{"quantity": 2}`. A **test environment** is the execution context including OS, DB containers, network, config, fixtures, and services. A test environment may contain test doubles, yet not everything in the environment is a double.
 
-### Bài 2 — Dummy
+### Exercise 2 — Dummy
 
-Dùng **dummy**, tốt nhất một object **raise-on-use**, để nhánh validation vẫn chạy mà bất kỳ lời gọi logger không mong đợi nào đều làm test fail. Như vậy test chứng minh không có side effect logging trong nhánh đang xét.
+Use a **dummy**, ideally a **raise-on-use** object, so validation runs while any unexpected logger call fails the test. This proves no logging side effects happen on that branch.
 
-### Bài 3 — Stub
+### Exercise 3 — Stub
 
-Dùng **shipping-rate stub** trả 30.000 đồng cho scenario đã chọn. SUT thực hiện phép tính thật rồi assert tổng tiền. Stub không chứng minh dịch vụ vận chuyển production có cùng response hoặc SLA; cần kiểm adapter/contract riêng.
+Use a **shipping-rate stub** returning 30,000 VND for the chosen scenario. The SUT runs real total math, and the test asserts the total. The stub does not prove the live shipping service matches response format or SLA; test adapters/contracts separately.
 
-### Bài 4 — Fake
+### Exercise 4 — Fake
 
-Đó là **fake repository** vì có implementation stateful với save/find/delete. Nó có thể thiếu **SQL transaction/rollback, concurrent isolation, durability, constraints và database permissions**. Không dùng chỉ fake để chứng minh bất biến về cạnh tranh.
+That is a **fake repository** because it has a stateful implementation with save/find/delete. It lacks **SQL transactions/rollbacks, concurrent isolation, durability, constraints, and database permissions**. Never rely solely on fakes to prove concurrency invariants.
 
-### Bài 5 — Spy
+### Exercise 5 — Spy
 
-Dùng **recording notifier/spy** lưu các cặp `(recipient, message)`. SUT gọi `send`; test assert danh sách lời gọi và payload. Spy không gửi thật nên test chưa chứng minh deliverability qua email provider.
+Use a **recording notifier/spy** saving `(recipient, message)` pairs. The SUT calls `send`; the test asserts call history and payloads. Because the spy does not send real emails, deliverability via email providers remains untested here.
 
-### Bài 6 — Interaction
+### Exercise 6 — Interaction
 
-Đây là **interaction-based test**. Nó kiểm `audit.record` được gọi **đúng một lần với hai đối số**, không tự chứng minh event đã được lưu bền trong audit store. Cần kiểm integration nếu durability là requirement.
+This is an **interaction-based test**. It checks `audit.record` was called **once with two arguments**, without proving the event persisted durably in an audit store. Add integration tests if durability is required.
 
-### Bài 7 — Mock class đóng vai stub
+### Exercise 7 — Mock class acting as a stub
 
-Tên class là `Mock` nhưng test chỉ **điều khiển câu trả lời** bằng `return_value=5`. Theo mục đích, nó đang là stub. Nếu test thêm `assert_called_once_with` thì đồng thời có vai trò spy/mock interaction.
+The class name is `Mock`, yet the test only **controls return values** via `return_value=5`. By role, it is a stub. Adding `assert_called_once_with` gives it an additional spy/mock interaction role.
 
-### Bài 8 — Hàm thuần
+### Exercise 8 — Pure functions
 
-Không cần. Hãy test **implementation thật** của công thức với input bình thường và biên như 0, số lớn, làm tròn. Mock phép toán khiến chính điều cần kiểm bị thay thế, dễ tạo test vô ích.
+No. Test the **real implementation** of the formula with normal and boundary inputs such as 0, large integers, and rounding cases. Mocking arithmetic replaces the very behavior under test, producing empty tests.
 
-### Bài 9 — State và refactor
+### Exercise 9 — State and refactoring
 
-**Assert trạng thái/kết quả đúng** thường bền hơn khi implementation đổi nhưng semantics giữ nguyên. Test call order chỉ đáng giữ khi thứ tự là **hợp đồng hoặc bất biến an toàn**, chẳng hạn “không publish success trước commit”.
+**Asserting post-state/outcomes** usually survives implementation changes better when semantics stay unchanged. Call-order assertions belong only where ordering is **a contract or safety invariant**, like "never publish success before commit."
 
-### Bài 10 — Arrange–Act–Assert
+### Exercise 10 — Arrange–Act–Assert
 
 ```python
 class OutOfStock:
@@ -2450,353 +2450,353 @@ assert result is False
 assert events.events == []
 ```
 
-Điều đã chứng minh: **với stock stub trả False**, code không gửi event. Chưa chứng minh stock thật có concurrency correctness.
+What is proved: **given a stock stub returning False**, code emits no event. Real stock concurrency remains unproved.
 
-### Bài 11 — Dependency injection
+### Exercise 11 — Dependency injection
 
-Injection cho phép test **truyền gateway stub/mock** thay vì gọi URL ngoài. Nó cũng tách **business rules** khỏi adapter HTTP, giúp kiểm lỗi và trạng thái mà không phụ thuộc mạng. Adapter thật vẫn phải có tests riêng.
+Injection lets tests **pass a gateway stub/mock** instead of calling external URLs. It also separates **business rules** from the HTTP adapter, allowing fast error and state tests offline. The real adapter still needs its own tests.
 
-### Bài 12 — Port ở mức domain
+### Exercise 12 — Domain-level ports
 
-`PaymentPort.charge` hoặc `authorize` mô tả **ý nghĩa nghiệp vụ**, nên domain không phải biết header, URL, JSON và retry HTTP. Raw `HttpClient` có thể cần thiết trong adapter, nhưng truyền xuyên mọi use case làm test phụ thuộc nhiều chi tiết giao thức.
+`PaymentPort.charge` or `authorize` expresses **business meaning**, shielding domain logic from HTTP headers, URLs, JSON, and retries. Raw `HttpClient` belongs in adapters; threading it through every use case couples tests to protocol details.
 
-### Bài 13 — Patch namespace
+### Exercise 13 — Patching namespaces
 
-Thông thường patch **`b.read_rate`** vì `b.quote` tra tên đã import trong namespace `b`. Patch `a.read_rate` sau khi `b` import có thể không thay tham chiếu mà SUT tra cứu. Phải kiểm cách mã thật import/lookup.
+Typically patch **`b.read_rate`**, because `b.quote` looks up the name imported into `b`'s namespace. Patching `a.read_rate` after `b` imported it may miss the reference the SUT actually calls. Always check how real code imports and looks up symbols.
 
-### Bài 14 — Spec/autospec
+### Exercise 14 — Spec/autospec
 
-Dùng `spec`, `spec_set` hoặc `create_autospec` theo API của thư viện để hạn chế method/attributes sai và kiểm chữ ký. Nhưng điều ấy **không xác minh** business semantics của implementation thật.
+Use `spec`, `spec_set`, or `create_autospec` per library APIs to forbid invalid methods/attributes and enforce signatures. Even so, that **does not verify** business semantics of real implementations.
 
-### Bài 15 — Over-mocking
+### Exercise 15 — Over-mocking
 
-**Chưa.** Nếu `TaxCalculator` bị stub trả số đã biết, test chỉ kiểm SUT sử dụng số ấy hoặc gọi đúng method. Cần test công thức thuế thật với dữ liệu biên và làm tròn, rồi test integration nơi cần.
+**No.** Stubbing `TaxCalculator` to return a canned number tests only that the SUT consumes that number or calls the method. Test the real tax formula on boundary and rounding inputs, plus integration where required.
 
-### Bài 16 — Contract drift
+### Exercise 16 — Contract drift
 
-**Consumer/provider contract tests** và **adapter integration** nên phát hiện `status` không còn tồn tại hoặc semantics thay đổi. Stub cần được cập nhật dựa trên hợp đồng đã xác minh, không chỉ sửa test để xanh.
+**Consumer/provider contract tests** and **adapter integration tests** should catch missing `status` or changed semantics. Update stubs from verified contracts rather than blindly editing tests to pass.
 
-### Bài 17 — Fixed clock
+### Exercise 17 — Fixed clocks
 
-Inject **fake/fixed clock** với thời điểm rõ ràng; advance qua ranh giới bằng một đơn vị nhỏ và assert trước/đúng/sau hạn. Không dùng `sleep` cho test một ngày trôi qua. Phải nêu timezone/clock type.
+Inject a **fake/fixed clock** with an explicit timestamp; advance across the boundary by one small unit and assert before/at/after the deadline. Never use `sleep` to wait a full day. Always document timezone and clock type.
 
-### Bài 18 — Clock skew
+### Exercise 18 — Clock skew
 
-**Không.** Fake clock dùng chung một giá trị có thể che sai lệch giữa A và B. Khi test deadline phân tán, tạo **clock riêng cho mỗi node** với offset/drift được kiểm soát và message delay; integration/fault test thêm theo protocol.
+**No.** A single shared fake clock hides drift between A and B. For distributed deadlines, give **each node its own clock** with controlled offset/drift plus message delays, paired with protocol-appropriate integration/fault tests.
 
-### Bài 19 — Randomness mật mã
+### Exercise 19 — Cryptographic randomness
 
-**Không.** Seed cố định phù hợp **nguồn giả cho test logic**, không được thay CSPRNG trong production session token. Phải có adapter production dùng nguồn ngẫu nhiên mật mã an toàn, kiểm việc dùng đúng API và có secret lifecycle phù hợp.
+**No.** Fixed seeds fit **test doubles for logic**, never production CSPRNGs for session tokens. Production adapters must use cryptographically secure randomness, verified for proper API use and secret lifecycle rules.
 
-### Bài 20 — StringIO
+### Exercise 20 — StringIO
 
-**Không.** `StringIO` kiểm việc ghi/đọc ký tự trong bộ nhớ, không kiểm permission, path resolution, filesystem encoding boundary, atomicity hoặc fsync/durability. Cần temp directory/filesystem integration và những bài thử OS/storage thích hợp.
+**No.** `StringIO` verifies in-memory character formatting, not permissions, path resolution, filesystem encoding limits, atomicity, or fsync/durability. Add temp-directory/filesystem integration and OS/storage checks as needed.
 
-### Bài 21 — Fixture không cô lập
+### Exercise 21 — Unisolated fixtures
 
-Đây là **test order dependency/shared mutable state**. Mỗi test phải tự tạo dữ liệu cần thiết, có cleanup/reset state hoặc DB fixture riêng. Kiểm thử bằng cách chạy từng test độc lập, đảo thứ tự hoặc song song khi được phép.
+This is **test order dependency / shared mutable state**. Every test must create its own data and clean up or isolate DB fixtures. Verify by running tests standalone, in reversed order, and in parallel where permitted.
 
-### Bài 22 — Race trên tồn kho
+### Exercise 22 — Inventory race
 
-Fake chạy tuần tự không tái hiện **hai request đọc cùng một stock trước khi ghi**. Cần kiểm:
+Sequential fakes never reproduce **two requests reading the same stock before writing**. Check:
 
 \[
 \mathrm{confirmed}(seat)\le\mathrm{capacity}(seat)
 \]
 
-ở DB commit boundary với hai giao dịch cạnh tranh, kết hợp conditional update/transaction semantics phù hợp. Unit test chỉ logic riêng không đủ.
+at the real DB commit boundary with competing transactions, using conditional updates/proper transaction semantics. Logic-only unit tests cannot suffice.
 
-### Bài 23 — Database engine khác nhau
+### Exercise 23 — Different database engines
 
-SQLite và PostgreSQL có thể khác **SQL dialect, collation, type affinity, locking và isolation**. Do đó phải có ít nhất một tầng integration dùng **engine/config production-like** cho thuộc tính quan trọng. SQLite vẫn hữu ích trong những test có scope rõ.
+SQLite and PostgreSQL differ in **SQL dialect, collations, type affinity, locking, and isolation**. Include at least one integration tier running a **production-like engine/config** for critical guarantees. SQLite remains useful for well-scoped checks.
 
-### Bài 24 — HTTP boundary
+### Exercise 24 — HTTP boundary
 
-Một **HTTP integration test với stub server** hoặc contract test có thể xác minh method, URL, Content-Type và JSON serialization. Method stub trả dictionary không kiểm được lớp giao thức HTTP.
+An **HTTP integration test with a stub server** or contract test verifies methods, URLs, `Content-Type`, and JSON serialization. Method stubs returning dictionaries bypass HTTP protocol mechanics completely.
 
-### Bài 25 — Semantics commit
+### Exercise 25 — Commit semantics
 
-JSON schema giống nhau không nói `success=true` là **accepted, queued hay committed**. Consumer cần hợp đồng về **thời điểm có hiệu lực, idempotency, retry/lookup và event ordering**, và có provider verification theo đúng semantics.
+Matching JSON schemas do not clarify whether `success=true` means **accepted, queued, or committed**. Consumers need contracts covering **effective timing, idempotency, retry/lookup, and event ordering**, backed by semantic provider verification.
 
-### Bài 26 — Async await
+### Exercise 26 — Async await
 
-Dùng:
+Use:
 
 ```python
 api.fetch_profile.assert_awaited_once_with("u-42")
 ```
 
-với `AsyncMock` phù hợp. `assert_called_once_with` có thể chỉ nói coroutine được tạo/gọi, chưa đủ chứng minh được await.
+with `AsyncMock`. `assert_called_once_with` only proves the coroutine was created/called, not awaited.
 
-### Bài 27 — Timeout không rõ kết quả
+### Exercise 27 — Ambiguous timeouts
 
-**Không.** Server có thể đã charge và response mất. Dùng **idempotency key ổn định**, trạng thái UNKNOWN/RECONCILING, lookup đối soát và provider contract phù hợp. Không tự phát lại charge với key mới rồi coi là an toàn.
+**No.** The server may have charged and lost the response. Use a **stable idempotency key**, `UNKNOWN/RECONCILING` status, reconciliation lookup, and matching provider contracts. Never blindly retry with a fresh key.
 
-### Bài 28 — Duplicate event
+### Exercise 28 — Duplicate events
 
-Nếu không có dedup, cộng hai lần thành **200 điểm**. Có thể lưu event ID đã xử lý và business update **cùng transaction** để thao tác lặp không đổi kết quả lần nữa. Cần xét retention, ID uniqueness và side effect ngoài DB.
+Without deduplication, two deliveries award **200 points**. Store processed event IDs alongside business updates **in the same transaction** so replays do not re-apply effects. Also specify retention, ID uniqueness, and non-DB side effects.
 
-### Bài 29 — Version bị quay lui
+### Exercise 29 — Version rollback
 
-State snapshot v7 đến sau v8 có thể **ghi đè phiên bản mới bằng dữ liệu cũ**. Consumer cần version/order policy và cập nhật nguyên tử, không chỉ tin arrival order.
+Snapshot v7 arriving after v8 can **overwrite newer state with stale data**. Consumers need version/ordering checks and atomic conditional updates rather than trusting arrival order.
 
-### Bài 30 — Lock mock
+### Exercise 30 — Lock mocks
 
-**Không.** Việc gọi `lock.acquire` chưa chứng minh lock bảo vệ đúng dữ liệu ở mọi node và interleaving. Cần **DB integration/concurrency test** với hai request tranh chấp một vé, assert không quá một order confirmed và không double charge.
+**No.** Calling `lock.acquire` does not prove the lock guards data across all nodes and interleavings. Add **DB integration/concurrency tests** where two requests race for one seat, asserting at most one confirmed order and zero double charges.
 
-### Bài 31 — Fault injection oracle
+### Exercise 31 — Fault injection oracles
 
-Ít nhất cần:
+At minimum specify:
 
-1. **Thời điểm** DB bị dừng (trước, trong hay sau commit).
-2. **Trạng thái ban đầu** và dữ liệu cần bảo vệ.
-3. **Kết quả được phép** (rollback, success, unknown).
-4. **Bất biến sau recovery** (không mất đơn đã xác nhận, không duplicate).
-5. **Giới hạn recovery** và cách đo.
-6. **Cleanup/khôi phục** test environment.
+1. **Exact moment** DB stops (before, during, or after commit).
+2. **Initial state** and data to protect.
+3. **Permitted outcomes** (rollback, success, unknown).
+4. **Post-recovery invariants** (no lost confirmed orders, no duplicates).
+5. **Recovery time bounds** and measurement method.
+6. **Cleanup/restoration** of the test environment.
 
-Nếu không có oracle, thao tác kill DB chỉ là gây lỗi, chưa phải một kiểm thử có thể kết luận.
+Without an oracle, killing the DB is just fault generation, not a decisive test.
 
-### Bài 32 — Fidelity và dữ liệu
+### Exercise 32 — Fidelity and data scale
 
-**Không đủ.** Engine giống thật nhưng 10 dòng không phản ánh query planner, index selectivity, data skew, cache misses và I/O ở 10 triệu dòng. Cần workload/dataset gần điều kiện thực để đo p99, đồng thời vẫn giữ unit/integration tests cho logic.
+**No.** Even on the real engine, 10 rows misrepresent query plans, index selectivity, data skew, cache misses, and I/O at 10 million rows. Measure p99 under representative workloads/datasets while keeping unit/integration tests for logic.
 
-### Bài 33 — Phân bổ theo rủi ro
+### Exercise 33 — Risk-based allocation
 
-Viết nhiều **unit/property tests** cho rules thuần và boundary cases; dùng stubs cho API failures của payment port; có **contract/provider sandbox tests** cho idempotency/status; **DB integration** cho transaction/concurrency; một số E2E kiểm checkout thực. Tỷ lệ cụ thể phụ thuộc chi phí/rủi ro, không nên ép một con số test pyramid cố định.
+Write abundant **unit/property tests** for pure rules and edge cases; use stubs for payment API failure branches; run **contract/sandbox tests** for idempotency/status semantics; run **DB integration** for transactions/concurrency; run targeted E2E for real checkout flows. Adjust ratios by risk/cost rather than rigid pyramid quotas.
 
-### Bài 34 — Flaky sleep
+### Exercise 34 — Flaky sleeps
 
-Đợi **điều kiện được quan sát** với deadline rõ, dùng synchronization signal hoặc test hook đáng tin, hay fake scheduler khi kiểm logic timeout. Cô lập queue data, có cleanup và ghi trạng thái khi fail. Không dùng retry/sleep dài làm phương án cuối cùng che race.
+Wait on an **observable condition** with an explicit deadline, using synchronization signals, reliable test hooks, or virtual schedulers for timeout logic. Isolate queue data, clean up properly, and dump state on failure. Never mask races with retries or long sleeps.
 
-### Bài 35 — Coverage
+### Exercise 35 — Coverage
 
-Nó chỉ chứng minh **dòng code đã được thực thi** trong bài test. Không chứng minh công thức, output hoặc postcondition đúng vì test không có assertion. Cần kiểm kết quả và negative/boundary cases.
+It proves only that **lines executed** during the test. It proves neither formula, output, nor postcondition correctness because the test lacks assertions. Add output assertions plus negative and boundary cases.
 
-### Bài 36 — Mutation
+### Exercise 36 — Mutation
 
-Có thể thiếu trường hợp `amount=0`. Nếu requirement cần từ chối zero, test tại ranh giới đó phải làm mutant `>=` fail. Cần cân nhắc mutation tương đương khi zero không có ý nghĩa hoặc code khác đã chặn.
+`amount=0` is likely missing. If requirements forbid zero, a boundary test at 0 must kill the `>=` mutant. Check for equivalent mutants when zero is disallowed or already blocked upstream.
 
-### Bài 37 — Auth và tenant
+### Exercise 37 — Auth and tenants
 
-Cần kiểm **object-level authorization**: role admin trong tenant A không tự có quyền tài liệu B. Test token validation, tenant membership, policy PEP và query scoping trong integration; thêm list/export/negative cases. Mock admin không chứng minh security.
+Verify **object-level authorization**: admin in tenant A must not automatically access tenant B's documents. Test token validation, tenant membership, policy enforcement points, and scoped queries in integration, adding list/export/negative cases. Mocked admin principals do not test security.
 
-### Bài 38 — Mock latency
+### Exercise 38 — Mocked latency
 
-**Không.** Con số đo một unit test với mock không gồm network, DB, queue, contention và tail latency. p95 production cần được đo trên **workload/dataset/môi trường/điểm đo** tương ứng với yêu cầu.
+**No.** Timings from mocked unit tests exclude networking, DBs, queues, contention, and tail latency. Production p95 must be measured under **representative workloads, datasets, environments, and measurement points**.
 
-### Bài 39 — Bốn tầng cho order
+### Exercise 39 — Four layers for orders
 
-Ví dụ:
+Example:
 
-- **Stub:** gateway trả `DECLINED` → SUT giữ order unpaid, không phát sự kiện success.
-- **Spy:** ghi các yêu cầu gửi notification → chỉ phát sau khi order đạt trạng thái phù hợp.
-- **DB thật:** hai request có cùng idempotency key đồng thời → không tạo hai order/charge instruction trong transaction boundary đã định.
-- **Provider contract:** xác minh error schemas, callback/order status và semantics key reuse của gateway sandbox/contract thật.
+- **Stub:** gateway returns `DECLINED` → SUT keeps order unpaid and emits no success event.
+- **Spy:** records notification requests → triggered only after order reaches qualifying state.
+- **Real DB:** two concurrent requests sharing an idempotency key → never create two orders/charge instructions within transaction bounds.
+- **Provider contract:** verifies error schemas, callback/order statuses, and key-reuse semantics against real gateway contracts/sandboxes.
 
-Mỗi tầng cho một loại bằng chứng khác nhau; không thể lấy test stub thay cho transaction/provider semantics.
+Each layer contributes distinct evidence; stub tests cannot prove transaction or provider semantics.
 
-### Bài 40 — Chiến lược nền tảng học tập offline
+### Exercise 40 — Strategy for offline learning platform
 
-Một lời giải:
+One solution:
 
-1. **Unit với fake clock:** kiểm hết hạn khóa học, deadline đồng bộ và ranh giới thời gian. Giới hạn: không mô phỏng drift/UTC giữa thiết bị.
-2. **Unit với fake queue:** đẩy event duplicate/out-of-order do test chủ động chọn, kiểm dedup và merge/version policy. Giới hạn: không mô phỏng broker ACK, partition và consumer crash.
-3. **Unit với fake repository:** kiểm state transitions `NOT_STARTED→IN_PROGRESS→COMPLETED`. Giới hạn: không mô phỏng DB transaction/isolation/durability.
-4. **Security policy tests:** user ngoài tenant/khóa học không được xem hoặc ghi tiến độ; test principal từ nguồn đáng tin và quyền bị thu hồi.
-5. **DB integration:** lưu dedup record + tiến độ có transaction/unique constraint; kiểm concurrency.
-6. **Broker integration:** thử redelivery, ACK sau xử lý, rebalancing/restart theo broker thực.
-7. **Contract tests:** schema event gồm ID, learner, lesson, version/epoch và semantics rõ.
-8. **E2E đa thiết bị:** hoàn thành offline, reconnect, xung đột hai thiết bị và hiển thị cuối cùng theo hợp đồng, với môi trường có mạng gián đoạn.
+1. **Unit with fake clock:** test course expiry, sync deadlines, and time boundaries. Limit: omits cross-device drift/UTC offsets.
+2. **Unit with fake queue:** inject duplicate and out-of-order events deliberately to test deduplication and merge/version policies. Limit: omits broker ACKs, partitions, and consumer crashes.
+3. **Unit with fake repository:** verify state transitions `NOT_STARTED→IN_PROGRESS→COMPLETED`. Limit: omits DB transactions, isolation, and durability.
+4. **Security policy tests:** users outside tenant/course cannot view or update progress; test trusted principals and revoked permissions.
+5. **DB integration:** store deduplication records + progress atomically with transactions/unique constraints; test concurrency.
+6. **Broker integration:** test redelivery, post-processing ACKs, and rebalances/restarts on the real broker.
+7. **Contract tests:** event schema with explicit IDs, learner, lesson, version/epoch, and semantics.
+8. **Multi-device E2E:** complete offline, reconnect, resolve two-device conflicts, and display final state per contract over flaky networks.
 
-Khi báo cáo, ghi rõ **test nào dùng double nào, giả định nào chưa kiểm và bằng chứng bổ sung nằm ở tầng nào**.
+When reporting, document **which test uses which doubles, which assumptions stay unverified, and which layer supplies missing evidence**.
 
-**Tổng kết bài tập:** Test double giúp tạo kịch bản nhanh và có kiểm soát, nhưng **mọi phép kết luận đều có phạm vi**. Cần đối chiếu expectation với requirement, xác minh boundary thật và chủ động thử những điều mà double đơn giản thường loại bỏ: concurrency, lỗi mạng, trạng thái không chắc chắn, quyền và dữ liệu thật.
+**Exercise summary:** Test doubles enable fast, controlled scenarios, yet **every conclusion has boundaries**. Compare expectations against requirements, verify real boundaries, and deliberately test what simple doubles strip out: concurrency, network faults, uncertain state, authorization, and real data.
 
-## 47. Checklist chọn test double và bảo vệ độ tin cậy của phép thử
+## 47. Checklist for choosing test doubles and safeguarding test reliability
 
-Một test tốt không phải là test sử dụng nhiều mock nhất, mà là test có **mục tiêu đúng, oracle rõ và giả định minh bạch**.
+A strong test is not one packed with mocks, but one with **the right goal, a clear oracle, and transparent assumptions**.
 
-### A. Câu hỏi trước khi tạo double
+### A. Questions before introducing a double
 
-1. **SUT là gì?** Hàm, class, API, service hay toàn hệ thống?
-2. **Yêu cầu nào đang được kiểm?** Có functional/quality requirement hoặc invariant rõ không?
-3. **Dependency có tác dụng phụ không?** Network, DB, email, payment, filesystem?
-4. **Dependency có deterministic/rẻ không?** Nếu có, vì sao không dùng implementation thật?
-5. **Test cần điều khiển output hay quan sát interaction?** Chọn stub/fake/spy/mock theo nhiệm vụ.
-6. **Có cần fake stateful không?** Nếu chỉ cần một response, stub có thể đơn giản hơn.
-7. **Dummy có chắc không được gọi?** Có nên dùng raise-on-use?
-8. **Mock có bị quá linh hoạt không?** Spec/autospec có cần thiết?
-9. **Có đang mock logic domain cần kiểm không?** Nếu có, test có thể rỗng về nội dung.
-10. **Assertion kiểm contract hay implementation?** Refactor hợp lệ có làm test đỏ không?
+1. **What is the SUT?** Function, class, API, service, or whole system?
+2. **Which requirement is under test?** Is there an explicit functional/quality requirement or invariant?
+3. **Does the dependency have side effects?** Network, DB, email, payment, filesystem?
+4. **Is the dependency deterministic and cheap?** If so, why not use the real implementation?
+5. **Does the test need to control outputs or observe interactions?** Pick stub/fake/spy/mock per role.
+6. **Is a stateful fake really needed?** If one response suffices, a stub is simpler.
+7. **Should a dummy never be called?** Should it be raise-on-use?
+8. **Is the mock overly permissive?** Are spec/autospec needed?
+9. **Are we mocking the domain logic under test?** If yes, the test may prove nothing.
+10. **Do assertions check contracts or implementation?** Will valid refactoring break the test?
 
-### B. Kiến trúc và dependency injection
+### B. Architecture and dependency injection
 
-11. **Có seam rõ ở boundary có side effect không?**
-12. **Port có mô tả nghiệp vụ thay vì phụ thuộc raw HTTP không?**
-13. **Có tạo class/interface dư thừa cho những hàm thuần không?**
-14. **Patch có đúng nơi SUT lookup tên không?**
-15. **Có nguy cơ test gọi mạng/thanh toán thật do patch sai không?**
-16. **Không có secret production trong test fixture và CI chứ?**
-17. **Double có thể thực hiện side effect thật khi là spy wrapper không?**
-18. **Lời gọi/async await có được kiểm đúng kiểu không?**
+11. **Are there clear seams at side-effect boundaries?**
+12. **Do ports express business concepts instead of raw HTTP?**
+13. **Are unnecessary classes/interfaces avoided for pure functions?**
+14. **Do patches target the exact namespace the SUT looks up?**
+15. **Is there any risk a mis-scoped patch hits real networks or payments?**
+16. **Are production secrets absent from test fixtures and CI?**
+17. **Could a spy wrapper accidentally run real side effects?**
+18. **Are async calls/awaits checked with the right assertions?**
 
-### C. Tính đúng của stub/fake
+### C. Accuracy of stubs and fakes
 
-19. **Response stub lấy từ hợp đồng được xác minh hay suy đoán?**
-20. **Có test dữ liệu thiếu, null, sai kiểu, số lớn, unknown enum không?**
-21. **Có test các error codes thực tế và body lỗi không?**
-22. **Fake stateful có reset giữa tests không?**
-23. **Có chạy contract tests chung cho fake và real adapter khi phù hợp không?**
-24. **Có ghi những semantics fake không mô phỏng không?**
-25. **Có unit test không cần fake để kiểm công thức/invariant thật không?**
+19. **Do stubbed responses come from verified contracts rather than guesses?**
+20. **Are missing fields, nulls, wrong types, large numbers, and unknown enums tested?**
+21. **Are realistic error codes and error bodies tested?**
+22. **Do stateful fakes reset cleanly between tests?**
+23. **Are shared contract tests run against both fakes and real adapters where sensible?**
+24. **Are semantics omitted by fakes explicitly documented?**
+25. **Do pure unit tests without fakes verify real formulas and invariants?**
 
-### D. Mạng, thời gian, concurrency và dữ liệu
+### D. Networks, time, concurrency, and data
 
-26. **Timeout có được xử lý là UNKNOWN khi kết quả chưa rõ không?**
-27. **Có kịch bản response lost sau commit không?**
-28. **Retry có dùng idempotency key và budget theo contract không?**
-29. **Fake queue có được thử duplicate/out-of-order không?**
-30. **Có test consumer crash sau DB commit trước ACK không?**
-31. **Fake clock đã kiểm ranh giới thời gian chưa?**
-32. **Có phân biệt wall-clock và monotonic deadline không?**
-33. **Clock skew giữa node có nằm trong failure model không?**
-34. **DB tests có engine/transaction/isolation thật ở tầng cần thiết không?**
-35. **Có race test hai writer đọc cùng state không?**
-36. **Các invariant được assert trên trạng thái sau commit không?**
-37. **Có thử rollback, deadlock hoặc network partition theo risk không?**
-38. **Filesystem tests có quyền, path, durability/cleanup theo scope không?**
+26. **Are timeouts handled as UNKNOWN when outcomes remain uncertain?**
+27. **Is "response lost after server commit" covered?**
+28. **Do retries preserve idempotency keys and respect contract budgets?**
+29. **Do fake queues get tested with duplicate and out-of-order deliveries?**
+30. **Are consumer crashes between DB commit and broker ACK tested?**
+31. **Do fake clocks exercise exact time boundaries?**
+32. **Are wall-clock timestamps distinguished from monotonic deadlines?**
+33. **Is cross-node clock skew included in the failure model?**
+34. **Do DB tests run on real engines/transactions/isolation where needed?**
+35. **Are concurrency races tested with two writers reading the same initial state?**
+36. **Are invariants asserted on post-commit state?**
+37. **Are rollbacks, deadlocks, or network partitions tested per risk?**
+38. **Do filesystem tests cover permissions, paths, and durability/cleanup within scope?**
 
-### E. Bảo mật, hiệu năng và vận hành
+### E. Security, performance, and operations
 
-39. **Mock authentication có che kiểm token/audience/expiry không?**
-40. **Authorization theo subject/action/resource/tenant có test deny không?**
-41. **Có test log không lộ token/password/dữ liệu nhạy cảm không?**
-42. **Performance test có dùng workload và dataset đủ đại diện không?**
-43. **Có phân biệt unit mock latency với end-to-end latency không?**
-44. **Có test xử lý dependency outage và recovery không?**
-45. **Có đo flaky rate và điều tra thay vì chỉ retry CI không?**
-46. **Có test quan sát/telemetry đủ để chẩn đoán khi production lỗi không?**
+39. **Does mocked auth leave token/audience/expiry checks uncovered?**
+40. **Are deny cases tested for subject/action/resource/tenant authorization?**
+41. **Are logs tested not to leak tokens, passwords, or sensitive PII?**
+42. **Do performance tests use representative workloads and datasets?**
+43. **Is unit mock latency kept clearly separate from end-to-end latency?**
+44. **Are dependency outages and recovery flows tested?**
+45. **Are flake rates measured and investigated rather than hidden by CI retries?**
+46. **Is observability/telemetry tested to ensure diagnosability on production failure?**
 
-### F. Báo cáo và quy trình phát triển
+### F. Reporting and development workflow
 
-47. **Mỗi test có tên scenario và expected behavior rõ không?**
-48. **Có Arrange–Act–Assert hoặc cách cấu trúc tương đương dễ đọc không?**
-49. **Có test positive, negative, boundary và failure theo rủi ro không?**
-50. **Có traceability từ requirement đến unit/integration/contract/E2E tests không?**
-51. **Khi provider thay contract, CI có phát hiện drift không?**
-52. **Khi refactor, test có giữ hợp đồng thay vì đóng băng method internals không?**
-53. **Có ghi giới hạn simulation và những đặc tính chưa kiểm không?**
-54. **Có đủ test với implementation thật cho các boundary quan trọng không?**
-55. **Có plan tăng fidelity khi phát hiện production incident hoặc giả định sai không?**
-56. **Test report có tránh kết luận quá mức từ một suite pass không?**
+47. **Does each test name state the scenario and expected behavior?**
+48. **Is Arrange–Act–Assert or an equally clear structure used?**
+49. **Are positive, negative, boundary, and failure cases balanced by risk?**
+50. **Is there traceability from requirements to unit/integration/contract/E2E tests?**
+51. **Will CI catch contract drift when a provider changes?**
+52. **During refactoring, do tests preserve contracts instead of freezing method internals?**
+53. **Are simulation limits and untested properties documented?**
+54. **Are critical boundaries backed by sufficient real-implementation tests?**
+55. **Is there a plan to raise fidelity when production incidents or wrong assumptions arise?**
+56. **Do test reports avoid overclaiming from a single passing suite?**
 
-### Bảng chọn nhanh
+### Quick selection table
 
-| Câu hỏi kiểm thử | Dụng cụ phù hợp | Bằng chứng cần bổ sung |
+| Test question | Suitable tool | Complementary evidence needed |
 | --- | --- | --- |
-| Khi price provider trả X, domain tính gì? | Stub + domain thật | Provider contract và data edge cases |
-| Có gửi notification cho đúng user không? | Recording spy | Email/SMS adapter integration |
-| Có gọi gateway đúng một lần trong path này không? | Mock/spy | Idempotency và concurrent/provider test |
-| Có lưu rồi đọc lại object trong workflow unit không? | Fake repository | DB transaction/migration tests |
-| Có giữ đúng unique constraint khi tranh chấp không? | DB integration thật | Failure/stress scenarios |
-| Có xử lý token thiếu hoặc sai audience không? | API auth integration | Security policy review/E2E |
-| Có đáp ứng p95 dưới peak workload không? | Load test trên stack phù hợp | Monitoring và dữ liệu production |
-| Có xử lý clock deadline đúng tại biên không? | Fixed/fake clock | Skew/timezone/cross-host tests |
-| Có tránh duplicate khi broker redeliver không? | Fake queue tạo duplicate | Broker + DB integration |
-| Có đọc CSV/file thật đúng không? | Temp directory thật | OS/permission/durability tests |
+| Given rate X from price provider, what does domain compute? | Stub + real domain | Provider contract and data edge cases |
+| Are notifications queued for the right user? | Recording spy | Email/SMS adapter integration |
+| Does this path call the gateway once? | Mock/spy | Idempotency and concurrent/provider tests |
+| Can workflow units save and read objects? | Fake repository | DB transaction/migration tests |
+| Do unique constraints hold under contention? | Real DB integration | Failure/stress scenarios |
+| Are missing or wrong-audience tokens rejected? | API auth integration | Security policy review/E2E |
+| Does p95 hold under peak workload? | Load test on realistic stack | Production monitoring and metrics |
+| Are clock deadlines accurate at boundaries? | Fixed/fake clock | Skew/timezone/cross-host tests |
+| Are duplicates blocked on broker redelivery? | Fake queue injecting duplicates | Broker + DB integration |
+| Are real CSV/files written properly? | Real temp directory | OS/permission/durability tests |
 
-### Mẫu ghi phạm vi một bài kiểm thử
+### Template for documenting a test's scope
 
 ```text
 Test ID:
 Requirement / invariant:
 SUT:
-Dependency thay thế:
-Loại double và hành vi được cấu hình:
+Replaced dependency:
+Double type and configured behavior:
 Input / initial state:
 Act / trigger:
 Expected output / state / interaction:
-Những lỗi/điều kiện đã được inject:
-Phạm vi kết luận:
-Điều chưa mô phỏng:
-Integration/contract/E2E test bù đắp:
+Injected faults / conditions:
+Scope of conclusions:
+What is not simulated:
+Compensating integration/contract/E2E tests:
 ```
 
-Mẫu này không bắt buộc mọi unit test phải điền thành tài liệu dài. Với những test **đặc biệt quan trọng hoặc dễ hiểu sai phạm vi**, ghi rõ assumptions giúp review và gỡ lỗi hiệu quả.
+This template does not require turning every unit test into lengthy paperwork. For **high-stakes or easily misinterpreted tests**, explicitly recording assumptions greatly aids reviews and debugging.
 
-## 48. Từ vựng, sơ đồ tổng kết và nguyên tắc cuối bài
+## 48. Glossary, synthesis diagram, and closing principles
 
-### Bảng thuật ngữ
+### Glossary
 
-| Thuật ngữ | Ý nghĩa ngắn |
+| Term | Brief meaning |
 | --- | --- |
-| **SUT (System Under Test)** | Đơn vị/hệ thống đang được kiểm thử |
-| **Collaborator/dependency** | Thành phần mà SUT gọi hoặc phụ thuộc |
-| **Test double** | Thành phần thay một dependency trong phạm vi test |
-| **Dummy** | Đối tượng chỉ để đủ tham số, không được dùng trong scenario |
-| **Stub** | Phụ thuộc trả kết quả/câu trả lời đã định |
-| **Fake** | Implementation đơn giản nhưng có hành vi hữu dụng, như in-memory repository |
-| **Spy** | Ghi nhận lời gọi và dữ liệu tương tác để kiểm sau |
-| **Mock** | Đối tượng mang kỳ vọng về tương tác và cách xác minh |
-| **State-based test** | Kiểm kết quả/trạng thái quan sát được |
-| **Interaction-based test** | Kiểm lời gọi, đối số, thứ tự/số lần khi là contract |
-| **Seam** | Điểm thay thế/điều khiển hành vi phục vụ kiểm thử |
-| **Dependency injection** | Cung cấp dependency từ bên ngoài thay vì hard-code |
-| **Port/adapter** | Giao diện nghiệp vụ và implementation kết nối hạ tầng |
-| **Monkey patch / patch** | Thay tên/thuộc tính tại runtime trong phạm vi kiểm thử |
-| **Spec/autospec** | Công cụ hạn chế shape/chữ ký của mock trong thư viện phù hợp |
-| **Fixture** | Dữ liệu và môi trường setup/teardown cho test |
-| **Deterministic test** | Phép thử có kết quả ổn định theo điều kiện đã xác định |
-| **Flaky test** | Test thất bại/thành công không ổn định vì nguyên nhân ngoài thay đổi mã |
-| **Fake clock / virtual time** | Nguồn thời gian kiểm soát được trong test |
-| **Contract test** | Kiểm sự tương thích consumer/provider theo hợp đồng |
-| **Unit / integration / E2E** | Kiểm logic nhỏ / tương tác thực / luồng xuyên toàn hệ |
-| **Test oracle** | Cơ sở xác định đúng/sai cho kết quả kiểm thử |
-| **Fault injection** | Chủ động tạo lỗi/điều kiện bất lợi để kiểm hệ thống |
-| **Idempotency** | Cùng một ý định/operation lặp lại không tạo tác động ngoài ý muốn theo hợp đồng |
-| **TOCTOU / race condition** | Điều kiện đổi giữa check/use / kết quả phụ thuộc thứ tự chạy |
-| **Transaction isolation** | Mức các giao dịch đồng thời nhìn thấy/ảnh hưởng lẫn nhau |
-| **At-least-once delivery** | Message được giao ít nhất một lần dưới giả định protocol, có thể bị lặp |
-| **Out-of-order delivery** | Message/event tới hoặc được áp không theo thứ tự kỳ vọng |
-| **Fidelity** | Mức môi trường test phản ánh các đặc tính cụ thể của hệ thật |
-| **Coverage** | Phần code/branch hoặc tập yêu cầu được test chạy/chạm tới theo cách đo |
-| **Mutation testing** | Thay đổi nhỏ vào mã để xem suite có phát hiện sai khác không |
-| **False positive test result** | Test pass dù sản phẩm không thỏa điều cần kiểm |
-| **False negative/brittle test** | Test fail vì chi tiết không thuộc hợp đồng hoặc điều kiện test sai |
-| **Regression test** | Test bảo vệ hành vi đã xác định trước nguy cơ lỗi quay lại |
+| **SUT (System Under Test)** | Unit or system currently being verified |
+| **Collaborator / dependency** | Component invoked or relied upon by the SUT |
+| **Test double** | Substitute replacing a dependency within test scope |
+| **Dummy** | Object passed solely to fill parameters; unused in scenario |
+| **Stub** | Dependency returning predetermined answers/outcomes |
+| **Fake** | Simplified working implementation, such as an in-memory repository |
+| **Spy** | Records calls and interaction data for post-execution inspection |
+| **Mock** | Object holding interaction expectations and verification logic |
+| **State-based test** | Verifies observable outputs and post-execution state |
+| **Interaction-based test** | Verifies calls, arguments, order/counts when part of the contract |
+| **Seam** | Substitution or control point enabling testing |
+| **Dependency injection** | Supplying dependencies externally rather than hardcoding them |
+| **Port / adapter** | Business interface vs. infrastructure-connecting implementation |
+| **Monkey patch / patch** | Swapping names/attributes at runtime within test scope |
+| **Spec / autospec** | Library mechanisms restricting mock shapes and signatures |
+| **Fixture** | Setup/teardown data and environment for tests |
+| **Deterministic test** | Test producing repeatable results under defined conditions |
+| **Flaky test** | Test alternating pass/fail without relevant code changes |
+| **Fake clock / virtual time** | Controllable time source inside tests |
+| **Contract test** | Verifies consumer/provider compatibility against agreements |
+| **Unit / integration / E2E** | Small logic / real component interactions / full-system flows |
+| **Test oracle** | Basis deciding pass vs. fail for test outcomes |
+| **Fault injection** | Deliberately introducing faults/adverse conditions to test behavior |
+| **Idempotency** | Repeating an identical operation/intent causes no extra side effects per contract |
+| **TOCTOU / race condition** | State changing between check and use / output depending on execution order |
+| **Transaction isolation** | Extent to which concurrent transactions see or affect one another |
+| **At-least-once delivery** | Messages delivered >= 1 time under protocol assumptions, allowing duplicates |
+| **Out-of-order delivery** | Messages/events arriving or applying outside expected sequence |
+| **Fidelity** | Degree to which a test environment reflects specific real-system traits |
+| **Coverage** | Share of code/branches or requirements touched by tests under a metric |
+| **Mutation testing** | Small code edits testing whether the suite detects discrepancies |
+| **False positive test result** | Test passes even though the product violates what was meant to be checked |
+| **False negative / brittle test** | Test fails due to non-contract details or broken test conditions |
+| **Regression test** | Test guarding confirmed behavior against regressions |
 
-### Sơ đồ kết nối toàn bài
+### End-to-end synthesis diagram
 
 ```mermaid
 flowchart TD
-    R["Requirement / invariant"] --> S["Chọn SUT và boundary"]
-    S --> D{"Dependency cần thay?"}
-    D -- "Thuần/rẻ/deterministic" --> REAL["Dùng implementation thật"]
-    D -- "Side effect/bên ngoài/khó điều khiển" --> DOUBLE["Dùng dummy/stub/fake/spy/mock"]
+    R["Requirement / invariant"] --> S["Choose SUT and boundary"]
+    S --> D{"Needs dependency double?"}
+    D -- "Pure/cheap/deterministic" --> REAL["Use real implementation"]
+    D -- "Side effects/external/uncontrollable" --> DOUBLE["Use dummy/stub/fake/spy/mock"]
     REAL --> UNIT["Unit / component evidence"]
     DOUBLE --> UNIT
-    UNIT --> L["Ghi phạm vi và giả định"]
-    L --> INT["Integration DB / HTTP / broker"]
+    UNIT --> L["Document scope and assumptions"]
+    L --> INT["DB / HTTP / broker integration"]
     INT --> CON["Contract/provider verification"]
     CON --> E2E["E2E + performance + fault injection"]
-    E2E --> V["Đánh giá yêu cầu trong điều kiện thật"]
-    V --> F["Phản hồi và cập nhật tests / doubles"]
+    E2E --> V["Evaluate requirements under real conditions"]
+    V --> F["Feedback to update tests / doubles"]
     F --> R
 ```
 
-### Năm nguyên tắc cốt lõi
+### Five core principles
 
-1. **Chọn double theo câu hỏi cần kiểm, không theo tên class.** Stub trả lời, fake có hành vi, spy ghi gọi, mock kiểm expectation; một implementation có thể đóng nhiều vai trò.
-2. **Kiểm domain logic thật khi có thể.** Đừng mock chính thuật toán/công thức mà test được tạo để xác minh.
-3. **Giữ test độc lập và có oracle rõ.** Fake clock, dữ liệu fixture và dependency injection tạo phép thử deterministic, nhưng deterministic không đồng nghĩa test đúng.
-4. **Nêu ranh giới của môi trường giả.** Fake DB không thay transaction isolation, HTTP stub không thay provider thật, fake queue không thay broker delivery, mock auth không thay kiểm phân quyền.
-5. **Dùng nhiều tầng bằng chứng để tăng tin cậy.** Unit, integration, contract, E2E, concurrency, performance và fault-injection bổ trợ nhau; kết luận phải gắn với phạm vi đã đo.
+1. **Pick doubles by the question under test, not class names.** Stubs answer, fakes behave, spies record, mocks assert expectations; one object can play multiple roles.
+2. **Exercise real domain logic whenever possible.** Never mock the very algorithm or formula a test is meant to verify.
+3. **Keep tests isolated with clear oracles.** Fake clocks, fixtures, and dependency injection make tests deterministic, yet determinism alone never guarantees correctness.
+4. **State simulation boundaries explicitly.** Fake DBs do not replace transaction isolation, HTTP stubs do not replace real providers, fake queues do not replace broker delivery, and mocked auth does not test authorization.
+5. **Layer evidence to build confidence.** Unit, integration, contract, E2E, concurrency, performance, and fault-injection tests complement each other; bind every claim to the scope actually measured.
 
-### Kết luận cuối bài
+### Closing note
 
-Test double là công cụ mạnh trong **kiểm thử và gỡ lỗi** vì nó cho phép biến những tình huống khó tạo thành đầu vào có thể kiểm soát và giúp định vị lỗi nhanh. Nhưng mọi bản thay thế đều bỏ bớt đặc tính của hệ thật: latency, lỗi mạng, schema bên ngoài, quyền, transaction, đồng thời, crash hay trạng thái phân tán.
+Test doubles are powerful tools in **testing and debugging** because they turn hard-to-create edge cases into controllable inputs and speed up fault localization. Yet every substitute strips away real-system traits: latency, network failures, external schemas, permissions, transactions, concurrency, crashes, and distributed state.
 
-Một bộ test đáng tin không tự hỏi “mock đã được gọi đúng chưa?” rồi dừng lại. Nó phải hỏi thêm **“hành vi nghiệp vụ nào đã được chứng minh, giả định nào do chính ta tạo ra và test ở tầng nào sẽ phát hiện giả định sai?”**. Chính việc đặt câu hỏi ấy giúp kết nối kiến thức về thuật toán, cấu trúc dữ liệu, hệ điều hành, mạng, cơ sở dữ liệu và lập trình thành một quy trình phát triển có khả năng kiểm chứng.
+A trustworthy test suite never stops at asking "was the mock called right?". It asks further: **"which business behavior was proved, which assumptions did we invent ourselves, and which test layer will catch wrong assumptions?"** Asking those questions connects algorithms, data structures, operating systems, networks, databases, and programming into a verifiable engineering workflow.
 
-Hãy sử dụng test double để **kiểm soát kịch bản**, sử dụng implementation thật để **xác minh các ranh giới quan trọng**, và trình bày kết quả kiểm thử cùng **giới hạn của môi trường giả lập**. Đó là nền tảng để một suite xanh mang lại **sự tự tin có căn cứ**, thay vì chỉ là cảm giác an toàn.
+Use test doubles to **control scenarios**, use real implementations to **verify critical boundaries**, and report test results alongside **the limits of simulated environments**. That is how a green suite earns **evidence-backed confidence**, rather than a false sense of security.

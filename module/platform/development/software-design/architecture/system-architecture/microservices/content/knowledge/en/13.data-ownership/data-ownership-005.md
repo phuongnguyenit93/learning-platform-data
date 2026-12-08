@@ -1,90 +1,90 @@
-# Ranh giới giao dịch cục bộ và quy tắc bất biến trong Microservices
+# Local Transaction Boundaries and Invariant Rules in Microservices
 
-## 1. Mục tiêu và bối cảnh
+## 1. Purpose and context
 
-Khi xây dựng microservices, việc tách một hệ thống thành nhiều dịch vụ độc lập khiến **ranh giới dữ liệu** và **ranh giới giao dịch** trở thành hai quyết định kiến trúc quan trọng nhất. Trong một ứng dụng đơn khối dùng một database, nhà phát triển có thể mở transaction rồi cập nhật nhiều bảng trước khi commit. Sau khi chia hệ thống theo bounded context, mỗi dịch vụ thường sở hữu dữ liệu của mình, vì vậy không thể mặc nhiên dùng một giao dịch ACID duy nhất để cập nhật trạng thái của tất cả các dịch vụ.
+When building microservices, splitting a system into independent services turns **data boundaries** and **transaction boundaries** into two of the most critical architectural decisions. In a monolithic application using a single database, a developer can open a transaction and update multiple tables before committing. Once a system is divided by bounded contexts, each service typically owns its own data, so you cannot simply rely on one ACID transaction to update state across all services.
 
-Ví dụ người dùng đặt một đơn hàng:
+For example, when a user places an order:
 
-- Order cần ghi nhận đơn hàng.
-- Inventory cần giữ hàng.
-- Payment cần thực hiện ủy quyền thanh toán.
-- Shipping cần tạo yêu cầu giao hàng sau khi các điều kiện phù hợp.
+- Order must record the order.
+- Inventory must reserve stock.
+- Payment must authorize payment.
+- Shipping must create a shipment request once prerequisites are met.
 
-Nếu cả bốn nhiệm vụ nằm ở các dịch vụ và database khác nhau, **một lệnh đặt hàng không còn tương đương một transaction SQL duy nhất**. Mỗi dịch vụ bảo vệ dữ liệu của mình bằng local transaction, còn toàn bộ quy trình phải chấp nhận những trạng thái trung gian, lỗi từng phần, retry và một số hình thức phối hợp liên dịch vụ.
+If all four responsibilities reside in different services and databases, **an order placement command no longer maps to a single SQL transaction**. Each service protects its own data with local transactions, while the overall process must accommodate intermediate states, partial failures, retries, and cross-service coordination.
 
-Bài học này tập trung vào hai câu hỏi:
+This lesson focuses on two questions:
 
-1. **Quy tắc bất biến (invariant) nào phải đúng ngay tại thời điểm commit, và ai sở hữu nó?**
-2. **Giao dịch cục bộ nên bao gồm những thay đổi nào, và những bước nào cần phối hợp bằng hợp đồng liên dịch vụ thay vì cố kéo transaction qua mạng?**
+1. **Which invariant rules must hold immediately at commit time, and who owns them?**
+2. **Which changes belong inside a local transaction, and which steps require coordination via cross-service contracts rather than stretching transactions over the network?**
 
-Một thiết kế đúng không nhất thiết làm mọi trạng thái trong hệ thống thay đổi cùng một thời điểm. Nó làm rõ trạng thái nào bắt buộc đúng nguyên tử, trạng thái nào được phép nhất quán sau và hệ thống sẽ phục hồi thế nào khi một bước thất bại.
+A sound design does not necessarily mutate every state across the system at the exact same instant. It clarifies which states must commit atomically, which may become consistent later, and how the system recovers when a step fails.
 
-### Sau bài học, người đọc có thể
+### After this lesson, readers can
 
-1. Phân biệt local ACID transaction, invariant, aggregate, distributed workflow và eventual consistency.
-2. Xác định ranh giới transaction theo dữ liệu owner và aggregate consistency boundary.
-3. Phân biệt business invariant với input validation, giới hạn kỹ thuật và chính sách quy trình.
-4. Chọn công cụ database phù hợp để bảo vệ invariant dưới concurrent requests.
-5. Xác định transaction boundary trong ứng dụng Java/Spring Boot mà không kéo khóa qua HTTP hoặc message broker.
-6. Thiết kế idempotency, outbox/inbox và saga cho những quy trình nhiều dịch vụ.
-7. Phân tích tình huống crash trước/sau commit và lỗi có kết quả không chắc chắn.
-8. Đặt ra tiêu chí kiểm thử, monitoring và quyết định thiết kế khi invariant liên quan nhiều bounded contexts.
+1. Distinguish local ACID transactions, invariants, aggregates, distributed workflows, and eventual consistency.
+2. Define transaction boundaries based on data ownership and aggregate consistency boundaries.
+3. Distinguish business invariants from input validation, technical limits, and workflow policies.
+4. Select appropriate database mechanisms to protect invariants under concurrent requests.
+5. Define transaction boundaries in Java/Spring Boot applications without holding locks across HTTP calls or message brokers.
+6. Design idempotency, outbox/inbox, and sagas for multi-service processes.
+7. Analyze pre-/post-commit crashes and uncertain failure outcomes.
+8. Establish testing criteria, monitoring, and design choices when invariants span bounded contexts.
 
-## 2. Các khái niệm nền tảng
+## 2. Foundational concepts
 
-### 2.1. Local transaction là gì?
+### 2.1. What is a local transaction?
 
-**Giao dịch cục bộ** là một nhóm thao tác được hệ quản trị dữ liệu hỗ trợ commit hoặc rollback theo một ranh giới xác định. Trong database quan hệ, transaction ACID thường gồm:
+A **local transaction** is a group of operations that a data management system supports committing or rolling back within a defined boundary. In relational databases, an ACID transaction typically provides:
 
-- **Atomicity:** các thao tác thuộc cùng transaction có kết quả commit như một đơn vị hoặc rollback theo cơ chế được database bảo đảm.
-- **Consistency:** các ràng buộc được định nghĩa và thực thi vẫn được giữ sau transaction hợp lệ; database không tự hiểu mọi luật nghiệp vụ nếu ứng dụng không mã hóa chúng.
-- **Isolation:** những transaction đồng thời quan sát và tác động đến nhau theo mức cô lập được cấu hình.
-- **Durability:** dữ liệu đã commit được lưu bền vững theo cam kết và cấu hình của hệ thống lưu trữ.
+- **Atomicity:** operations in the same transaction either commit as one unit or roll back under database guarantees.
+- **Consistency:** defined and enforced constraints hold after valid transactions; databases do not automatically understand business rules unless encoded by the application.
+- **Isolation:** concurrent transactions observe and affect one another according to the configured isolation level.
+- **Durability:** committed data persists according to the storage system's guarantees and configuration.
 
-Một local transaction trong Inventory có thể cập nhật bảng stock, ghi reservation và ghi bản ghi outbox **nếu chúng nằm trong cùng transactional resource/transaction manager**. Nó không tự bao gồm trạng thái trong Order database, HTTP response của Payment, hoặc email đã gửi.
+A local transaction in Inventory can update the stock table, write a reservation, and insert an outbox record **if they share the same transactional resource/transaction manager**. It does not automatically cover state in the Order database, Payment's HTTP response, or sent emails.
 
-### 2.2. Invariant là gì?
+### 2.2. What is an invariant?
 
-**Quy tắc bất biến** là điều kiện nghiệp vụ phải luôn đúng tại các thời điểm được thiết kế cho một miền. Ví dụ:
+An **invariant** is a business condition that must always hold true at designated points in a domain. Examples:
 
-- Tồn kho không thể reserve vượt số lượng khả dụng.
-- Một reservationId không tạo hai reservation chủ động có cùng tác dụng.
-- Tổng tiền đã chốt của đơn hàng phải bằng tổng các dòng và điều chỉnh hợp lệ theo quy tắc làm tròn.
-- Một đơn hàng không được chuyển trực tiếp từ CANCELED sang SHIPPED nếu state machine không cho phép.
-- Một tài khoản không được chi vượt hạn mức theo mô hình số dư đã cam kết.
-- Một payment attempt không được ghi nhận là captured nhiều lần vì cùng một lệnh nghiệp vụ.
+- Inventory cannot reserve more stock than is available.
+- One `reservationId` must not produce two active reservations with duplicate effect.
+- The finalized order total must equal the sum of its lines and valid adjustments under rounding rules.
+- An order must not jump directly from `CANCELED` to `SHIPPED` if the state machine forbids it.
+- An account must not spend beyond its limit under the committed balance model.
+- A payment attempt must not be marked captured multiple times for the same business command.
 
-Từ “luôn đúng” cần gắn với **phạm vi thời gian**. Một invariant cục bộ có thể phải đúng tại mỗi database commit. Một invariant tiến trình như “đơn đã thanh toán sẽ được giao hoặc được hoàn tiền” có thể là nghĩa vụ **eventual**; trong thời gian chờ giữa các bước, trạng thái Pending/Compensating vẫn hợp lệ.
+"Always true" must be tied to a **time scope**. A local invariant may have to hold at every database commit. A process invariant such as "a paid order will eventually be shipped or refunded" may be an **eventual** obligation; in between steps, `Pending`/`Compensating` states remain valid.
 
-### 2.3. Aggregate là ranh giới nhất quán trong domain
+### 2.3. An aggregate is the domain consistency boundary
 
-Trong Domain-Driven Design, một **aggregate** là cụm đối tượng nghiệp vụ có root và những invariant cần được kiểm soát nhất quán trong ranh giới đó. Thay vì cho code ở nhiều nơi cập nhật trực tiếp field, thao tác thay đổi đi qua các hành vi có ý nghĩa, ví dụ:
+In Domain-Driven Design, an **aggregate** is a cluster of domain objects with a root and invariants that must stay consistent within that boundary. Instead of letting code everywhere mutate fields directly, changes go through meaningful behaviors, such as:
 
-- Stock.reserve(quantity)
-- Order.confirm(paymentReference)
-- CreditAccount.debit(amount)
-- Reservation.release(reason)
+- `Stock.reserve(quantity)`
+- `Order.confirm(paymentReference)`
+- `CreditAccount.debit(amount)`
+- `Reservation.release(reason)`
 
-Aggregate root từ chối trạng thái không hợp lệ. Tuy nhiên, **aggregate không thay thế transaction và cơ chế concurrency của database**. Hai request có thể cùng đọc một trạng thái hợp lệ rồi đồng thời ghi giá trị sai nếu không có lock, version, conditional update hoặc constraint.
+Aggregate roots reject invalid state transitions. However, **aggregates do not replace database transactions and concurrency controls**. Two concurrent requests can read the same valid state and both write invalid values unless protected by locks, versions, conditional updates, or constraints.
 
-Không bắt buộc một aggregate tương đương đúng một bảng. Một aggregate có thể có nhiều bảng trong cùng nguồn lưu trữ; điều quyết định là quy tắc cần bảo vệ nguyên tử.
+An aggregate does not have to map 1:1 to a single table. One aggregate may span multiple tables in the same datastore; the deciding factor is which rules require atomic protection.
 
-### 2.4. Phân biệt ba phạm vi
+### 2.4. Distinguishing three scopes
 
-| Phạm vi | Bảo vệ điều gì? | Ví dụ |
+| Scope | What does it protect? | Example |
 | --- | --- | --- |
-| Domain invariant | Luật và chuyển trạng thái hợp lệ | Không giữ vượt tồn, không chi âm |
-| Local transaction | Commit/rollback các ghi cục bộ | Stock + reservation + outbox cùng commit |
-| Cross-service process | Tiến triển nghiệp vụ qua nhiều transaction | Order Pending → Inventory Reserved → Payment Authorized |
+| Domain invariant | Valid rules and state transitions | No over-reservation, no negative balance |
+| Local transaction | Commit/rollback of local writes | Stock + reservation + outbox commit together |
+| Cross-service process | Business progression across transactions | Order Pending → Inventory Reserved → Payment Authorized |
 
-Một quyết định tốt thường giữ **invariant nguyên tử ở cùng owner/local transaction**, trong khi quy trình xuyên service có trạng thái rõ, thông điệp tin cậy và cách xử lý khi chỉ một phần đã hoàn tất.
+Good design keeps **atomic invariants within the same owner/local transaction**, while cross-service workflows maintain explicit states, reliable messaging, and partial-failure recovery.
 
-## 3. Vì sao ranh giới microservice liên quan đến ranh giới transaction?
+## 3. Why do microservice boundaries relate to transaction boundaries?
 
-Tách service theo package hoặc container nhưng dùng chung bảng và một shared transaction manager có thể khiến các dịch vụ phụ thuộc chặt vào schema, tốc độ deploy và availability của nhau.
+Splitting services by package or container while sharing tables and a single shared transaction manager tightly couples services to each other's schemas, deployment pace, and availability.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -94,9 +94,9 @@ flowchart LR
     Order -. "Direct UPDATE stock" .-> DB
 ```
 
-Trong mô hình đó, Order có thể cập nhật bảng Inventory, bỏ qua các kiểm tra tồn kho, event/audit và quyền sở hữu dữ liệu. Dù runtime tách thành ba dịch vụ, dữ liệu và quy tắc chưa được cô lập.
+In this model, Order can update Inventory tables directly, bypassing stock checks, events/audits, and data ownership. Though split into three processes at runtime, data and rules remain unisolated.
 
-Mô hình rõ hơn:
+A clearer model:
 
 ```mermaid
 flowchart LR
@@ -109,72 +109,72 @@ flowchart LR
     P -. "PaymentAuthorized / Declined" .-> O
 ```
 
-Điều kiện:
+Conditions:
 
-1. Mỗi owner quyết định và ghi dữ liệu authoritative của mình.
-2. Không có đường SQL trực tiếp cho dịch vụ khác UPDATE bảng nội bộ.
-3. Mỗi use case commit bằng local transaction phù hợp.
-4. Các dịch vụ trao đổi qua command/query API hoặc domain event có version và semantics rõ.
-5. Cross-service workflow không giả định commit đồng thời hay rollback nguyên tử xuyên các database.
+1. Each owner decides and writes its own authoritative data.
+2. No direct SQL paths exist for other services to `UPDATE` internal tables.
+3. Each use case commits using an appropriate local transaction.
+4. Services interact via command/query APIs or domain events with clear versions and semantics.
+5. Cross-service workflows never assume simultaneous commits or atomic rollback across databases.
 
-Điều này cũng đúng khi các service dùng chung một PostgreSQL server nhưng tách schema và **runtime roles**: nếu không cấp quyền truy cập bảng chéo, ownership có thể được thực thi ở mức database. Database-per-service là một mô hình triển khai hữu ích, nhưng ownership quan trọng hơn việc buộc mỗi service có một máy chủ vật lý riêng.
+This also holds when services share one PostgreSQL server using separate schemas and **runtime roles**: without cross-table grants, ownership is enforced at the database layer. Database-per-service is a helpful deployment model, but ownership matters more than forcing a separate physical server per service.
 
-## 4. Tìm invariant trước, chọn transaction sau
+## 4. Find invariants first, choose transactions second
 
-Một lỗi kiến trúc phổ biến là bắt đầu bằng câu “service nào nên có transaction?” thay vì “quy tắc nào cần giữ ngay lúc commit?”.
+A common architectural mistake is starting with "which service should own the transaction?" instead of "which rules must hold at commit time?"
 
-### 4.1. Danh mục invariant của hệ thống bán hàng
+### 4.1. Invariant catalog for an e-commerce system
 
-| Quy tắc | Owner đề xuất | Thời điểm phải đúng | Cơ chế bảo vệ |
+| Rule | Proposed owner | When it must hold | Protection mechanism |
 | --- | --- | --- | --- |
-| Không reserve quá tồn khả dụng | Inventory | Khi commit reservation | Lock/version/atomic conditional update |
-| Một reservationId không bị áp dụng hai lần | Inventory | Khi commit | Unique key + idempotency |
-| Order total đã chốt khớp dòng đơn | Order | Khi commit tạo/chốt order | Domain calculation + constraints |
-| Order không chuyển trạng thái trái phép | Order | Mỗi lần commit trạng thái | State machine + version check |
-| Payment attempt không thu trùng trong cùng operation | Payment + gateway contract | Khi hoàn tất/đối soát attempt | Stable idempotency key, ledger constraints |
-| Order đã trả tiền cuối cùng phải giao hoặc hoàn/đối soát | Cross-service process | Trong thời hạn nghiệp vụ cho phép | Saga/process manager + reconciliation |
+| Do not reserve beyond available stock | Inventory | At reservation commit | Lock/version/atomic conditional update |
+| One `reservationId` cannot apply twice | Inventory | At commit | Unique key + idempotency |
+| Finalized order total matches lines | Order | At order creation/finalization commit | Domain calculation + constraints |
+| Order cannot make illegal state transitions | Order | On every state commit | State machine + version check |
+| Payment attempt not double-charged for same operation | Payment + gateway contract | Upon attempt completion/reconciliation | Stable idempotency key, ledger constraints |
+| Paid order must eventually ship or refund/reconcile | Cross-service process | Within allowed business deadline | Saga/process manager + reconciliation |
 
-Không nên dùng local transaction của Order để cưỡng chế invariant stock thuộc Inventory. Chính Inventory cần cung cấp thao tác ReserveStock có hiệu lực nguyên tử.
+Never use Order's local transaction to enforce stock invariants owned by Inventory. Inventory itself must expose an atomic `ReserveStock` operation.
 
-### 4.2. Ba câu hỏi định ranh giới
+### 4.2. Three boundary-defining questions
 
-**Câu hỏi A — Ai sở hữu dữ liệu được thay đổi?** Nếu một invariant cần cập nhật hai entity trong cùng miền, cân nhắc một aggregate hoặc một local transaction tại owner. Nếu đụng hai owner khác nhau, xác định phần nào là cam kết cục bộ và phần nào là kết quả quy trình.
+**Question A — Who owns the data being mutated?** If an invariant updates two entities inside the same domain, consider one aggregate or one local transaction at the owner. If it touches two distinct owners, determine what commits locally vs. what belongs to workflow progression.
 
-**Câu hỏi B — Điều gì phải đúng đồng thời?** Nếu cập nhật balance và reservation mà thiếu một trong hai làm sai số liệu, chúng phải commit cùng nhau hoặc dùng một cơ chế lưu trữ nguyên tử tương đương.
+**Question B — What must be true simultaneously?** If updating balance and reservation separately leaves broken totals when one is missing, they must commit together or use an equivalent atomic persistence mechanism.
 
-**Câu hỏi C — Điều gì có thể tồn tại tạm thời?** Một Order PENDING_STOCK trong khi Inventory chưa xử lý command có thể là trạng thái hợp lệ. Nhưng Inventory.available âm ngay sau commit là lỗi nếu domain cấm.
+**Question C — What may exist temporarily?** An Order in `PENDING_STOCK` while Inventory has not yet processed the command can be a valid state. By contrast, negative `Inventory.available` right after commit is a bug if the domain forbids it.
 
-### 4.3. Invariant cứng và điều kiện tiến trình
+### 4.3. Hard invariants vs. progression conditions
 
-Ví dụ “khách không được đặt hàng vượt hạn mức” có thể được diễn giải theo nhiều cách:
+For example, "customers may not order above their credit limit" can be interpreted in multiple ways:
 
-- Không được **xác nhận** order nếu tổng nghĩa vụ đã chốt vượt hạn mức.
-- Có thể **tạo** order Pending, sau đó từ chối nếu hạn mức không được giữ.
-- Hạn mức do Credit service sở hữu, cần command ReserveCredit nguyên tử.
-- Hiển thị số dư dự kiến có thể chậm nhưng kiểm tra khi commit phải authoritative.
+- An order cannot be **confirmed** if total committed obligations exceed the limit.
+- A `Pending` order may be **created**, then rejected if credit cannot be reserved.
+- Credit limits are owned by a Credit service requiring an atomic `ReserveCredit` command.
+- Displayed estimated balances can lag, whereas commit-time checks must be authoritative.
 
-Một yêu cầu mơ hồ có thể dẫn đến sai lầm: dùng cache cũ để quyết định một invariant cần tuyệt đối đúng. Trước khi chọn saga/event, cần viết rõ **mức độ nhất quán, thời điểm hiệu lực và chi phí chấp nhận sai lệch tạm**.
+An ambiguous requirement invites errors like using stale caches to enforce strict invariants. Before choosing sagas/events, write down **consistency requirements, enforcement timing, and acceptable temporary divergence costs**.
 
-## 5. Thiết kế aggregate và boundary trong một dịch vụ
+## 5. Designing aggregates and boundaries within one service
 
-### 5.1. Ví dụ Inventory
+### 5.1. Inventory example
 
-Một mô hình Inventory có:
+An Inventory model has:
 
-- StockBalance(sku, warehouse, available)
-- Reservation(reservationId, orderId, sku, quantity, status)
-- InventoryOutbox(eventId, type, payload)
+- `StockBalance(sku, warehouse, available)`
+- `Reservation(reservationId, orderId, sku, quantity, status)`
+- `InventoryOutbox(eventId, type, payload)`
 
-Quy tắc khi ReserveStock:
+Rules for `ReserveStock`:
 
-1. Quantity > 0.
-2. SKU/warehouse hợp lệ.
-3. ReservationId chưa được áp dụng trước hoặc lệnh trùng phải trả kết quả idempotent.
-4. Available >= quantity tại điểm ghi có kiểm soát concurrency.
-5. Nếu thành công, giảm available và ghi reservation.
-6. Ghi intent phát StockReserved trong cùng transaction, nếu quy trình yêu cầu publish tin cậy.
+1. `Quantity > 0`.
+2. Valid SKU/warehouse.
+3. `ReservationId` not previously applied, or duplicate commands return an idempotent result.
+4. `Available >= quantity` at the concurrency-controlled write point.
+5. On success, decrement `available` and insert the reservation.
+6. Write the `StockReserved` intent inside the same transaction if the workflow requires reliable publishing.
 
-Trong một transaction SQL:
+In one SQL transaction:
 
 ```mermaid
 flowchart TD
@@ -188,38 +188,38 @@ flowchart TD
     Commit --> Ack["Return success / acknowledge message"]
 ```
 
-Một transaction chỉ nên bao những thao tác dữ liệu cục bộ cần atomicity. Việc publish ra broker thường được thực hiện **sau commit** qua outbox relay, vì broker không cùng database transaction.
+A transaction should wrap only the local data operations needing atomicity. Publishing to the broker typically happens **after commit** via an outbox relay, since the broker is outside the database transaction.
 
-### 5.2. Không phải mọi use case cần aggregate lớn
+### 5.2. Not every use case needs a large aggregate
 
-Nếu một use case chỉ chỉnh một setting độc lập, local transaction có thể rất nhỏ. Nếu một thao tác cần ghi 15 bảng vì aggregate được thiết kế quá rộng, contention và latency có thể tăng.
+If a use case updates a single independent setting, the local transaction can be tiny. If an operation writes 15 tables because an aggregate was modeled too broadly, contention and latency rise.
 
-Thiết kế aggregate dựa trên **invariant thật**, không dựa trên sơ đồ quan hệ foreign key. Một bảng có thể chứa nhiều aggregate instances; một aggregate có thể có nhiều bảng. Không cần ép mọi quan hệ tham chiếu thành một transaction khổng lồ.
+Design aggregates around **real invariants**, not foreign-key ER diagrams. One table can hold many aggregate instances; one aggregate can span multiple tables. Do not force every reference into one giant transaction.
 
-### 5.3. Tham chiếu aggregate khác bằng định danh
+### 5.3. Reference other aggregates by identifier
 
-Một Order aggregate có thể chứa customerId, productId, reservationId và paymentAttemptId như **references**, không phải JPA entity của những service khác được load/cascade trong transaction Order.
+An Order aggregate can hold `customerId`, `productId`, `reservationId`, and `paymentAttemptId` as **references**—not JPA entities of other services loaded/cascaded inside Order transactions.
 
-Không cấu hình ORM cascade để một thao tác lưu Order tự động UPDATE các bảng do Inventory hoặc Payment sở hữu. Quan hệ tham chiếu xuyên bounded context được quản lý bằng contracts, trạng thái workflow và reconciliation.
+Never configure ORM cascades so saving an Order automatically issues `UPDATE`s on tables owned by Inventory or Payment. Cross-context references are managed via contracts, workflow states, and reconciliation.
 
-## 6. Local ACID không tự bảo vệ invariant khi có concurrent requests
+## 6. Local ACID alone does not protect invariants under concurrent requests
 
-Một domain method có kiểm tra điều kiện đúng vẫn có thể thất bại khi hai transaction chạy đồng thời.
+A domain method checking conditions properly can still fail when two transactions execute concurrently.
 
 ### 6.1. Lost update / oversell
 
-Giả sử SKU-42 còn 5 đơn vị:
+Suppose `SKU-42` has 5 units left:
 
-1. Transaction T1 đọc available=5, muốn reserve 4.
-2. Transaction T2 cũng đọc available=5, muốn reserve 3.
-3. Cả hai kiểm tra thành công vì dữ liệu đọc ban đầu đủ.
-4. Nếu ghi đè không an toàn, database có thể lưu giá trị sai hoặc cả hai reservation đều thành công dù tổng cần 7.
+1. Transaction T1 reads `available=5`, wants to reserve 4.
+2. Transaction T2 also reads `available=5`, wants to reserve 3.
+3. Both checks pass because initial reads look sufficient.
+4. Without safe write synchronization, the database may save corrupted values or allow both reservations despite needing 7 units total.
 
-**Không thể giải quyết chỉ bằng câu if (available >= quantity).** Cần cơ chế đồng bộ quyết định tại nguồn lưu trữ.
+**An `if (available >= quantity)` check alone cannot solve this.** Synchronization at the persistence source is required.
 
 ### 6.2. Atomic conditional update
 
-Một phương án PostgreSQL:
+A PostgreSQL approach:
 
 ```sql
 UPDATE inventory.stock
@@ -230,13 +230,13 @@ WHERE sku = :sku
 RETURNING sku, available;
 ```
 
-Nếu cập nhật 1 dòng, transaction đã giữ điều kiện available >= quantity tại điểm ghi. Nếu không có dòng nào, cần phân biệt SKU không tồn tại với không đủ hàng tùy yêu cầu API.
+If 1 row updates, the transaction enforced `available >= quantity` at the write point. If 0 rows update, distinguish missing SKU from insufficient stock per API needs.
 
-Reservation record và outbox phải được lưu trong **cùng transaction** với UPDATE này. Unique constraint trên reservationId vẫn cần để không trừ lần nữa khi command được gửi lặp.
+The reservation record and outbox must be written in the **same transaction** as this `UPDATE`. A unique constraint on `reservationId` is still required to avoid deducting again on duplicate commands.
 
 ### 6.3. Pessimistic locking
 
-Một cách khác là SELECT ... FOR UPDATE hoặc cơ chế JPA PESSIMISTIC_WRITE trên stock row, rồi kiểm tra và ghi trong transaction đó.
+Another approach uses `SELECT ... FOR UPDATE` or JPA `PESSIMISTIC_WRITE` on the stock row, then checks and writes inside that transaction.
 
 ```sql
 BEGIN;
@@ -246,9 +246,9 @@ FROM inventory.stock
 WHERE sku = :sku
 FOR UPDATE;
 
--- Application kiểm tra available >= quantity.
--- Nếu không đủ: ROLLBACK hoặc kết thúc transaction hợp lệ.
--- Nếu đủ:
+-- Application checks available >= quantity.
+-- If insufficient: ROLLBACK or end transaction cleanly.
+-- If sufficient:
 UPDATE inventory.stock
 SET available = available - :quantity
 WHERE sku = :sku;
@@ -264,11 +264,11 @@ INSERT INTO inventory.outbox(
 COMMIT;
 ```
 
-Ví dụ dùng cú pháp SQL định hướng PostgreSQL. Trong code thật, cần xử lý branch không đủ hàng, duplicate key, timeout và rollback tự động. Lock có thể tạo contention; đừng giữ row lock khi gọi HTTP hoặc chờ broker.
+This uses PostgreSQL-style SQL syntax. Real code must handle insufficient stock branches, duplicate keys, timeouts, and automatic rollbacks. Locks create contention; never hold row locks while making HTTP calls or waiting on brokers.
 
 ### 6.4. Optimistic locking
 
-Thêm version cho aggregate:
+Add a version to the aggregate:
 
 ```sql
 UPDATE inventory.stock
@@ -278,9 +278,9 @@ WHERE sku = :sku
   AND version = :expectedVersion;
 ```
 
-Nếu affected rows = 0, transaction khác đã thay đổi bản ghi; cần reload/retry **có giới hạn và an toàn** hoặc trả conflict. Version là cơ chế chống lost update, nhưng nghiệp vụ phải xử lý retry và uniqueness đúng. Với workload tranh chấp cao, optimistic retries nhiều có thể tốn chi phí hơn row locking/conditional update.
+If affected rows = 0, another transaction mutated the record; reload/retry **within safe limits** or return a conflict. Versions prevent lost updates, though business logic must handle retries and uniqueness properly. Under heavy contention, frequent optimistic retries can cost more than row locks/conditional updates.
 
-### 6.5. Unique constraint và idempotency
+### 6.5. Unique constraints and idempotency
 
 ```sql
 ALTER TABLE inventory.reservation
@@ -288,24 +288,24 @@ ADD CONSTRAINT uq_reservation_id
 UNIQUE (reservation_id);
 ```
 
-Nếu cùng reservationId được gửi hai lần, database ngăn hai bản ghi trùng. Tuy nhiên, thứ tự thao tác và rollback rất quan trọng: nếu UPDATE stock thành công nhưng INSERT reservation bị unique violation, **transaction phải rollback toàn bộ** để không trừ stock lần thứ hai.
+If the same `reservationId` arrives twice, the database blocks duplicate rows. However, operation order and rollback matter greatly: if the stock `UPDATE` succeeds yet the reservation `INSERT` fails a unique violation, **the entire transaction must roll back** so stock is not deducted a second time.
 
-Một SELECT existsById trước INSERT **không thay thế** unique constraint; hai request có thể cùng SELECT không thấy và cùng cố INSERT. Lưu nội dung command/payload hash theo idempotency key nếu cần phát hiện cùng ID nhưng quantity khác.
+Running `SELECT existsById` before `INSERT` **does not replace** a unique constraint; two requests can both see nothing and both attempt `INSERT`. Also store a payload hash alongside the idempotency key if you must detect identical IDs carrying different quantities.
 
-### 6.6. Isolation levels không được hiểu máy móc
+### 6.6. Do not interpret isolation levels mechanically
 
-- READ COMMITTED thường ngăn đọc dữ liệu chưa commit nhưng vẫn có thể xuất hiện non-repeatable reads/những anomaly khác tùy SQL và DB.
-- REPEATABLE READ giữ cách nhìn snapshot ổn định hơn theo implementation cụ thể, nhưng không đồng nghĩa mọi invariant đều an toàn.
-- SERIALIZABLE cố gắng tạo kết quả tương đương một thứ tự tuần tự, nhưng có thể abort transaction do serialization conflict; ứng dụng cần retry toàn transaction theo chính sách.
-- Row locks và atomic conditions giúp giải một số invariant cục bộ mà không buộc mọi transaction toàn hệ thống dùng SERIALIZABLE.
+- `READ COMMITTED` prevents dirty reads yet still permits non-repeatable reads and other anomalies depending on SQL and DB.
+- `REPEATABLE READ` maintains a steadier snapshot view per engine implementation, yet does not automatically make all invariants safe.
+- `SERIALIZABLE` aims for results equivalent to a serial schedule, yet can abort transactions on serialization conflicts; applications must retry entire transactions per policy.
+- Row locks and atomic conditions enforce specific local invariants without forcing the whole system onto `SERIALIZABLE`.
 
-**Mức isolation phải được chọn theo kiểu truy cập và invariant**, không chỉ theo mức “cao nhất”. Độ an toàn thực còn phụ thuộc database, index, truy vấn, điều kiện unique và cách ứng dụng handle lỗi.
+**Isolation levels must match access patterns and invariants**, not blindly pick "the highest." True safety also depends on the database engine, indexes, queries, unique constraints, and application error handling.
 
-## 7. Ví dụ Java: domain model và application transaction
+## 7. Java example: domain model and application transaction
 
 ### 7.1. Domain invariant
 
-Ví dụ Java thuần, không phụ thuộc HTTP hoặc JPA:
+Plain Java example, independent of HTTP or JPA:
 
 ```java
 public final class Stock {
@@ -339,9 +339,9 @@ public final class Stock {
 }
 ```
 
-Stock.reserve biểu đạt business rule. Nhưng để chống concurrent updates, adapter persistence phải bảo vệ bằng optimistic locking, pessimistic locking hoặc atomic conditional update thích hợp.
+`Stock.reserve` expresses the business rule. To guard against concurrent updates, the persistence adapter must add optimistic locking, pessimistic locking, or atomic conditional updates.
 
-### 7.2. Inbound port/use case
+### 7.2. Inbound port / use case
 
 ```java
 public record ReserveStockCommand(
@@ -365,13 +365,13 @@ public interface ReserveStockUseCase {
 }
 ```
 
-Command đi vào application, còn controller hoặc message consumer ở adapter nhận payload và chuyển đổi. Domain không cần biết HTTP status hoặc Kafka headers.
+Commands enter the application layer, while controllers or message consumers in adapters translate incoming payloads. The domain stays unaware of HTTP statuses or Kafka headers.
 
 ### 7.3. Outbound ports
 
 ```java
 public interface StockRepositoryPort {
-    // Tải row với concurrency policy đã thống nhất.
+    // Load row using the agreed concurrency policy.
     Stock loadForUpdate(String sku);
     void save(Stock stock);
 }
@@ -386,9 +386,9 @@ public interface OutboxPort {
 }
 ```
 
-Port có thể nằm trong application/domain tùy cách chia module. Adapter PostgreSQL/JPA implement chúng. Không để application import JPA entity hoặc EntityManager nếu mục tiêu là giữ lõi độc lập với persistence.
+Ports reside in application/domain depending on module layout, implemented by PostgreSQL/JPA adapters. Avoid importing JPA entities or `EntityManager` inside the application layer if keeping the core persistence-agnostic.
 
-### 7.4. Application service điều phối local transaction
+### 7.4. Application service coordinating the local transaction
 
 ```java
 @Service
@@ -446,54 +446,54 @@ public class ReserveStockService implements ReserveStockUseCase {
 }
 ```
 
-Đây là **minh họa trách nhiệm**, không phải một implementation production đầy đủ. Các type Reservation, OutboxEvent và exceptions cần định nghĩa riêng. Cần thêm concurrency control thực ở persistence, unique constraint trên reservationId và xử lý conflict. Với cách trả OUT_OF_STOCK trong transaction, lưu ý transaction vẫn có thể commit những thay đổi vô tình đã được thực hiện trước khi trả; giữ nhánh reject không có tác dụng phụ hoặc chủ động rollback.
+This illustrates **responsibilities**, not a complete production implementation. `Reservation`, `OutboxEvent`, and exception types must be defined explicitly. Add real persistence concurrency controls, a unique constraint on `reservationId`, and conflict handling. When returning `OUT_OF_STOCK` inside a transaction, note that accidental prior mutations would still commit; keep rejection paths side-effect-free or roll back deliberately.
 
-**Một race vẫn tồn tại** nếu hai request cùng reservationId đọc chưa có bản ghi. Database unique constraint và rollback toàn transaction là hàng rào cuối. Khi gặp duplicate concurrent insert, ứng dụng nên rollback rồi đọc lại kết quả đã commit; không chỉ swallow exception trong một transaction đã bị đánh dấu failed.
+**A race still exists** if two requests with the same `reservationId` both read no existing row. Database unique constraints and full transaction rollback serve as the final guardrail. Upon hitting a duplicate concurrent insert, roll back and re-read the committed outcome rather than swallowing an exception inside a rollback-only transaction.
 
-### 7.5. Transaction boundary đặt ở đâu?
+### 7.5. Where should the transaction boundary sit?
 
-Với Spring, đặt @Transactional ở public application service method là lựa chọn thực dụng. Nếu muốn application là Java thuần, có thể dùng transactional decorator/adapter bên ngoài. Hai lựa chọn có trade-off:
+With Spring, placing `@Transactional` on public application service methods is a pragmatic choice. To keep the application layer pure Java, use an external transactional decorator/adapter. Both involve trade-offs:
 
-- Annotation Spring dễ đọc và cấu hình, nhưng application phụ thuộc một phần framework.
-- Decorator giữ core độc lập nhưng tăng cấu hình và wiring.
+- Spring annotations are concise and readable, coupling application classes partially to the framework.
+- Decorators preserve a framework-free core at the cost of extra configuration and wiring.
 
-Dù chọn gì, controller và message consumer phải gọi **đúng entry point được bao transaction**, không gọi trực tiếp một method nội bộ và vô tình bỏ qua transaction proxy.
+Either way, controllers and message consumers must invoke **the transaction-wrapped entry point**, never calling an internal method that bypasses the transaction proxy.
 
-### 7.6. Một transaction không thể bao trùm tùy ý mọi resource
+### 7.6. A transaction cannot span arbitrary resources
 
-@Transactional chỉ có hiệu lực trên **transaction manager và resources được cấu hình tham gia**. Nếu StockRepository dùng PostgreSQL A, OutboxPort dùng database B, và application gọi HTTP Payment trong cùng method, một annotation không tự mang lại atomic commit giữa chúng.
+`@Transactional` governs only **the configured transaction manager and participating resources**. If `StockRepository` uses PostgreSQL A, `OutboxPort` uses database B, and the application calls HTTP Payment inside the same method, an annotation will not atomically commit across them.
 
-Khi local transaction là bất biến thiết kế, cần kiểm tra:
+When local transactions enforce invariants, verify:
 
-- Stock, reservation và outbox có thực sự dùng chung transaction manager không?
-- Nếu có nhiều data sources, có transaction coordination được thiết kế minh bạch không?
-- ORM có flush/cascade đúng trước commit không?
-- Exception có làm rollback theo policy mong muốn không?
-- Khi publish event, có dùng outbox thay vì side effect chưa commit không?
+- Do stock, reservation, and outbox truly share the same transaction manager?
+- If multiple data sources exist, is transaction coordination explicitly designed?
+- Does the ORM flush/cascade properly before commit?
+- Do exceptions trigger rollback according to policy?
+- When publishing events, is outbox used instead of uncommitted side effects?
 
-## 8. Các lỗi transaction thường gặp trong ứng dụng Java/Spring
+## 8. Common transaction mistakes in Java/Spring applications
 
-### 8.1. Self-invocation bỏ qua proxy
+### 8.1. Self-invocation bypassing the proxy
 
-Một method @Transactional được gọi từ một method khác **trên cùng object** có thể không đi qua Spring AOP proxy theo cấu hình phổ biến. Vì vậy transaction mới có thể không được tạo như mong đợi.
+Calling a `@Transactional` method from another method **on the same object** can bypass Spring's AOP proxy under typical configurations, failing to start the expected transaction.
 
-Nên đặt boundary ở public bean method được gọi từ bên ngoài proxy, hoặc dùng programmatic transaction/decorator thích hợp.
+Place boundaries on externalized public bean methods or use programmatic transactions/decorators where appropriate.
 
-### 8.2. Checked exception và rollback rules
+### 8.2. Checked exceptions and rollback rules
 
-Trong cấu hình transaction phổ biến của Spring, mặc định rollback cho RuntimeException và Error, còn checked exceptions có thể không gây rollback nếu không cấu hình. Nếu use case ném checked exception sau khi đã sửa nhiều bảng, phải khai báo rollbackFor hoặc dùng design tránh mơ hồ.
+In common Spring configurations, transactions roll back by default on `RuntimeException` and `Error`, whereas checked exceptions may not trigger rollback unless configured. If a use case throws a checked exception after mutating tables, declare `rollbackFor` or avoid ambiguous designs.
 
-Đừng giả định mọi throw đều rollback giống nhau; cần test đường lỗi sau khi đã ghi dữ liệu.
+Never assume every `throw` rolls back equally; write tests checking error paths after writes.
 
-### 8.3. Transaction chỉ bao quanh mỗi repository.save
+### 8.3. Scoping transactions only around individual `repository.save` calls
 
-Nếu application gọi saveStock rồi saveReservation mà từng repository tự mở và commit transaction riêng, một bước lỗi có thể để lại trạng thái nửa chừng.
+If an application calls `saveStock` and then `saveReservation` while each repository opens and commits its own transaction, a failure in the second leaves half-finished state.
 
-Đặt transaction bao quanh **toàn bộ nhóm ghi cần atomicity**, không chỉ từng statement. Tránh để mỗi adapter cố tự quyết định commit khi application cần sự nhất quán giữa chúng.
+Wrap the transaction around **the entire atomic write set**, not individual statements. Prevent adapters from committing independently when application consistency requires both.
 
-### 8.4. Gọi HTTP trong lúc giữ transaction
+### 8.4. Making HTTP calls while holding a transaction
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -505,29 +505,29 @@ public void confirmOrder(String orderId) {
 }
 ```
 
-Nếu Payment chậm 10 giây, transaction có thể giữ connection và lock nhiều giây. Nếu Payment đã authorize nhưng Order transaction rollback, side effect bên ngoài vẫn tồn tại.
+If Payment stalls for 10 seconds, the transaction holds connections and locks for seconds. If Payment authorizes yet the Order transaction rolls back, the external side effect remains.
 
-**Giải pháp:** tách các bước: ghi Pending/intent → commit, gọi Payment có idempotency key → ghi kết quả trong transaction mới; hoặc dùng process manager/saga tùy yêu cầu. Khi cần quyết định đồng bộ, vẫn phải tránh giả định rollback local có thể đảo ngược side effect mạng.
+**Solution:** split steps: persist `Pending`/intent → commit, call Payment with an idempotency key → persist outcome in a new transaction; or use a process manager/saga. Even for synchronous user flows, never assume local rollback undoes network side effects.
 
-### 8.5. Transaction quá rộng
+### 8.5. Overly broad transactions
 
-Giữ transaction cho cả xử lý file, tính toán nặng, gửi email, gọi API ngoài và chờ event làm tăng thời gian giữ lock, connection pool pressure và độ khó khôi phục.
+Holding transactions across file processing, heavy computations, sending emails, calling external APIs, and awaiting events increases lock duration, connection pool pressure, and recovery difficulty.
 
-Phạm vi transaction nên **ngắn, rõ và tập trung vào ghi nguyên tử**. Đưa công việc chậm ra ngoài transaction, trừ khi semantics thật sự yêu cầu và có công nghệ hỗ trợ.
+Transactions should be **short, clear, and focused on atomic writes**. Move slow work outside the transaction unless semantics truly demand it and the tech supports it.
 
-## 9. Transactional Outbox: kết nối transaction với thông điệp
+## 9. Transactional Outbox: bridging transactions and messaging
 
-Khi local transaction hoàn tất, microservice có thể cần thông báo cho dịch vụ khác. Một lỗi phổ biến là:
+Once a local transaction finishes, a microservice may need to notify other services. A common bug is:
 
-1. INSERT order rồi commit DB.
-2. Publish OrderPlaced tới broker.
-3. Crash giữa hai bước.
+1. `INSERT` order and commit DB.
+2. Publish `OrderPlaced` to broker.
+3. Crash between steps.
 
-Kết quả: Order đã tồn tại nhưng downstream không có event. Nếu publish trước commit rồi DB rollback, downstream lại thấy event của một order không tồn tại.
+Result: the Order exists, yet downstream never receives the event. Publishing before commit and then rolling back leaves downstream acting on an order that does not exist.
 
-### 9.1. Ý tưởng outbox
+### 9.1. Outbox idea
 
-Ghi **business state và intent phát event** trong cùng database transaction:
+Persist **business state and event-publishing intent** in the same database transaction:
 
 ```mermaid
 sequenceDiagram
@@ -545,38 +545,38 @@ sequenceDiagram
     Relay->>DB: Record publish progress
 ```
 
-Điều này bảo đảm một thay đổi Order và bản ghi outbox **cùng có hoặc cùng không có** tại local commit. Relay có thể publish trùng nếu crash sau khi broker nhận nhưng trước khi đánh dấu đã phát; consumer phải idempotent.
+This ensures an Order mutation and its outbox record **exist together or fail together** at local commit. The relay may still publish duplicates if it crashes after broker ACK before marking published; consumers must be idempotent.
 
-### 9.2. Outbox không tạo distributed ACID
+### 9.2. Outbox does not create distributed ACID
 
-Không hiểu outbox là transaction bao cả broker và mọi consumer. Nó chỉ giúp bảo đảm **ý định phát** gắn với commit nguồn; việc giao và xử lý ở downstream có thể diễn ra sau, trùng và sai thứ tự trong một số điều kiện.
+Do not mistake outbox for a transaction covering the broker and all consumers. It ensures **publishing intent** ties atomically to the source commit; downstream delivery and processing can still lag, duplicate, or reorder under certain conditions.
 
-Mỗi consumer cần tự bảo vệ invariant cục bộ. Với một bước chuyển trạng thái dựa trên event, cần:
+Each consumer must protect its own local invariants. Event-driven state transitions need:
 
-- eventId và businessOperationId ổn định.
-- Consumer inbox/dedup hoặc unique business key.
-- Transaction cục bộ của consumer.
-- State machine/version check khi event sai thứ tự.
-- Retry, DLQ và reconciliation khi chưa xử lý được.
+- Stable `eventId` and `businessOperationId`.
+- Consumer inbox/dedup or unique business keys.
+- Consumer-side local transactions.
+- State machine/version checks for out-of-order events.
+- Retries, DLQs, and reconciliation for stuck messages.
 
-## 10. Idempotency là điều kiện cho local transaction an toàn khi retry
+## 10. Idempotency enables safe local transactions under retries
 
-### 10.1. Khi response bị mất
+### 10.1. When responses are lost
 
-Inventory đã commit reservation R-123 rồi trả response, nhưng mạng bị mất. Order không biết Inventory có thành công không, nên gửi lại ReserveStock với **cùng reservationId**.
+Inventory commits reservation `R-123` and sends the response, which is lost on the network. Order cannot tell if Inventory succeeded, so it resends `ReserveStock` with **the same `reservationId`**.
 
-Nếu Inventory trừ stock một lần nữa, invariant có thể bị phá hoặc tồn giảm quá mức. Nếu Inventory nhận diện request trùng và trả trạng thái đã lưu, request có thể retry an toàn hơn.
+If Inventory deducts stock again, invariants break or stock drops twice. If Inventory recognizes the duplicate request and returns the saved outcome, retries stay safe.
 
-### 10.2. Business key và message key
+### 10.2. Business keys vs. message keys
 
-Hai ID khác nhau có mục đích khác nhau:
+Two distinct IDs serve different purposes:
 
-- **messageId/eventId:** chống xử lý lặp của cùng bản tin khi broker redelivery.
-- **reservationId/paymentAttemptId/orderOperationId:** chống tác dụng phụ trùng của cùng thao tác nghiệp vụ, kể cả upstream gửi hai message với eventId khác nhau.
+- **`messageId`/`eventId`:** prevents reprocessing the exact same message upon broker redelivery.
+- **`reservationId`/`paymentAttemptId`/`orderOperationId`:** prevents repeating business side effects for the same operation, even if upstream emits two messages with distinct `eventId`s.
 
-Chỉ dedup messageId có thể chưa đủ nếu producer tạo sự kiện mới cho cùng business command. Một business key nên có phạm vi, validation payload và thời hạn sống được định nghĩa rõ.
+Deduplicating `messageId` alone fails if producers issue a new message for the same business command. Business keys need explicit scope, payload validation, and retention lifecycles.
 
-### 10.3. Bảng xử lý thông điệp trong consumer
+### 10.3. Processed-message table in consumers
 
 ```sql
 CREATE TABLE inventory.processed_message (
@@ -587,42 +587,42 @@ CREATE TABLE inventory.processed_message (
 );
 ```
 
-Consumer có thể insert dấu xử lý cùng transaction với cập nhật domain. Nếu một delivery trùng đến, unique constraint ngăn ghi lại. Tuy vậy, bảng processed_message chỉ chống **trùng theo event identity**, không thay thế unique reservationId, concurrency control và business state rules.
+The consumer inserts the processed marker in the same transaction as domain updates. Duplicate deliveries hit the unique constraint and stop. Still, `processed_message` guards only **event-identity duplication**, not unique `reservationId`s, concurrency races, or business state rules.
 
-### 10.4. Ack phải sau durable processing
+### 10.4. Ack after durable processing
 
-Với at-least-once delivery, consumer nên commit local database transaction thành công rồi mới ack/commit offset. Nếu crash sau DB commit trước ack, message có thể được giao lại; idempotency ngăn business effect trùng.
+With at-least-once delivery, consumers must commit the local database transaction before ACKing/committing offsets. If a crash hits between DB commit and ACK, redelivery occurs and idempotency suppresses duplicate business effects.
 
-Nếu ack trước commit, crash có thể làm mất message về mặt nghiệp vụ. Không có một thời điểm ack nào tự tạo exactly-once end-to-end giữa broker và database độc lập.
+ACKing before commit risks losing business work on crashes. No ACK timing creates true end-to-end exactly-once across an independent broker and database.
 
-## 11. Bất biến xuyên dịch vụ: điều gì thật sự cần nguyên tử?
+## 11. Cross-service invariants: what genuinely must be atomic?
 
-Giả sử yêu cầu: “Không bao giờ tồn tại Order CONFIRMED nếu chưa giữ hàng”.
+Suppose a requirement states: "Never allow an Order to be `CONFIRMED` without reserved stock."
 
-Có ít nhất hai diễn giải:
+There are at least two interpretations:
 
-1. **Hard condition lúc xác nhận:** Order chỉ chuyển CONFIRMED sau khi đã nhận bằng chứng Inventory Reserved. Nếu chưa có, Order ở PENDING_STOCK.
-2. **Mọi bước cùng commit ngay lập tức:** tạo Order, reserve stock và authorize payment phải atomic trong một transaction xuyên nhiều service.
+1. **Hard condition at confirmation:** Order transitions to `CONFIRMED` only after receiving proof of `Inventory Reserved`. Before then, Order stays `PENDING_STOCK`.
+2. **All steps commit instantaneously together:** creating Order, reserving stock, and authorizing payment must be atomic in one transaction across multiple services.
 
-Diễn giải thứ hai thường không phù hợp với mục tiêu độc lập của microservices và hạ tầng thực tế. Diễn giải thứ nhất có thể đạt bằng **state machine + authoritative reservation + idempotent workflow**, nhưng vẫn cần xử lý tình huống Inventory reserved mà event về Order chưa đến.
+Interpretation 2 generally conflicts with microservice autonomy and real infrastructure. Interpretation 1 is achievable via **state machines + authoritative reservations + idempotent workflows**, though you still must handle cases where Inventory reserved stock while the event back to Order has not yet arrived.
 
-### 11.1. Không dùng cached state để bảo vệ invariant cứng của owner
+### 11.1. Never use cached state to enforce an owner's hard invariant
 
-Nếu Inventory là owner của stock, Order không nên đọc cached available=5 rồi tự quyết định reserve 5 thành công. Cache có thể cũ; một request khác đã giữ hàng trong lúc đó.
+If Inventory owns stock, Order must not read cached `available=5` and conclude a reservation of 5 succeeded. Caches grow stale; another request may have claimed stock meanwhile.
 
-Order có thể dùng cache để **hiển thị ước lượng** hoặc gợi ý UX, nhưng lệnh ReserveStock phải kiểm tra và commit tại Inventory.
+Order may use caches for **display estimates** or UX hints, while `ReserveStock` must validate and commit at Inventory.
 
-### 11.2. Đặt invariant ở nơi thay đổi dữ liệu
+### 11.2. Place invariants where data mutates
 
-Nếu invariant liên quan cả stock balance và reservation, để Inventory quyết định. Nếu invariant liên quan cả order lines và discount đã chốt của đơn, Order/Pricing boundary phải được xác định rõ ai có thẩm quyền. Nếu hai service luôn phải cùng transaction để bảo vệ một luật không thể tách, hãy **xem lại service boundary**.
+If an invariant spans stock balance and reservation, let Inventory decide. If an invariant spans order lines and finalized order discounts, clearly designate whether Order or Pricing holds authority. If two services always require committing together for an inseparable rule, **revisit service boundaries**.
 
-Không nhất thiết thêm saga để “bắt cầu” mọi ranh giới chưa tốt; có trường hợp gộp hai aggregate liên quan vào cùng owner đơn giản hơn và an toàn hơn.
+Do not automatically add a saga to bridge flawed boundaries; sometimes merging two tightly coupled aggregates under one owner is simpler and safer.
 
-## 12. Saga và process manager cho workflow nhiều dịch vụ
+## 12. Sagas and process managers for multi-service workflows
 
-**Saga** là một cách tổ chức quy trình thành các **local transactions** phối hợp với nhau, có bước bù trừ hoặc phục hồi khi một số bước thất bại. Nó không tạo một ACID transaction phủ toàn bộ hệ thống.
+A **Saga** organizes a process into coordinated **local transactions** with compensation or recovery steps when individual steps fail. It does not create a system-wide ACID transaction.
 
-Ví dụ Checkout:
+Checkout example:
 
 ```mermaid
 flowchart LR
@@ -633,9 +633,9 @@ flowchart LR
     E --> F["Order: Reject/Cancel"]
 ```
 
-### 12.1. Trạng thái workflow minh bạch
+### 12.1. Explicit workflow states
 
-Một Order có thể đi qua:
+An Order might progress through:
 
 ```mermaid
 stateDiagram-v2
@@ -648,113 +648,113 @@ stateDiagram-v2
     COMPENSATING --> MANUAL_REVIEW: CompensationFailed
 ```
 
-Đây là ví dụ trạng thái, không phải state machine duy nhất. Các hệ thống còn có timeout, duplicate, cancellation, partial fulfillment, fraud review và các trạng thái Unknown phải xác định rõ.
+This is an illustrative state diagram, not the only state machine. Real systems also model timeouts, duplicates, cancellations, partial fulfillment, fraud reviews, and `Unknown` states explicitly.
 
-### 12.2. Choreography và orchestration
+### 12.2. Choreography vs. orchestration
 
-**Choreography:** các service phát/nhận events để tiến triển workflow. Ưu điểm là không cần một coordinator tập trung; nhược điểm là luồng tổng thể có thể khó quan sát khi nhiều bên cùng phản ứng và phát sự kiện.
+**Choreography:** services emit/consume events to advance workflows. Advantage: no central coordinator needed; drawback: end-to-end flows become hard to observe as many participants react and emit events.
 
-**Orchestration:** một process manager/coordinator gửi commands, theo dõi trạng thái và chọn bước tiếp theo. Ưu điểm là workflow dễ mô tả tập trung; nhược điểm là cần bảo đảm coordinator bền vững, không trở thành God Service chiếm invariant của tất cả miền.
+**Orchestration:** a process manager/coordinator sends commands, tracks state, and picks next steps. Advantage: centralized workflow visibility; drawback: the coordinator must be durable and avoid turning into a God Service usurping domain invariants.
 
-Bất kể cách nào, mỗi owner vẫn thực hiện local transaction riêng và giữ quyền quyết định của domain mình.
+Either way, every owner still runs its own local transactions and retains domain authority.
 
-### 12.3. Compensation không giống rollback
+### 12.3. Compensation is not rollback
 
-ReleaseStock có thể bù lại ReserveStock nếu chưa giao hàng. Nhưng hoàn tiền sau khi đã capture có phí, độ trễ hoặc kiểm soát pháp lý; nó **không hoàn nguyên lịch sử** giống rollback SQL.
+`ReleaseStock` can compensate for `ReserveStock` prior to shipping. Yet refunding after capture incurs fees, delays, or regulatory rules; it **does not rewind history** like a SQL rollback.
 
-Do đó cần mô tả bù trừ bằng nghiệp vụ cụ thể, không chỉ gọi một hàm undo tổng quát. Có những side effects không thể bù hoàn toàn; kiến trúc phải có chính sách trạng thái cuối hoặc manual intervention.
+Model compensations as explicit business actions rather than a generic undo function. Some side effects cannot be fully compensated; architecture must define terminal states or manual intervention policies.
 
-### 12.4. Có deadline và reconciliation
+### 12.4. Deadlines and reconciliation
 
-Một saga có thể bị kẹt khi event không đến, worker crash hoặc downstream outage kéo dài. Cần:
+A saga can stall when events go missing, workers crash, or downstream outages persist. Provide:
 
-- Timeout theo bước và toàn workflow.
-- Durable state của process manager.
-- Idempotent commands và deduplicated responses.
-- Retry có backoff, giới hạn và DLQ.
-- Reconciliation cho Pending/Unknown quá hạn.
-- Dashboard hiển thị những workflow đang chờ, đang bù, hoặc cần hỗ trợ thủ công.
+- Step-level and overall workflow timeouts.
+- Durable state in the process manager.
+- Idempotent commands and deduplicated responses.
+- Bounded retries with backoff and DLQs.
+- Reconciliation for overdue `Pending`/`Unknown` workflows.
+- Dashboards highlighting pending, compensating, or manual-review workflows.
 
-**Không coi một request HTTP được trả 202 là workflow đã hoàn tất**. Hệ thống phải tiếp tục tiến triển hoặc kết thúc trong một trạng thái nghiệp vụ có thể giải thích.
+**Never treat an HTTP 202 response as workflow completion.** The system must drive flows forward or terminate in explainable business states.
 
-## 13. “Unknown outcome” là bài toán quan trọng
+## 13. "Unknown outcome" is a critical problem
 
-Giả sử Payment gateway đã authorize thành công nhưng Payment service crash trước khi commit kết quả hoặc trả response.
+Suppose a payment gateway authorizes successfully, yet the Payment service crashes before committing the result or returning a response.
 
-Caller nhìn thấy timeout, không thể kết luận authorization thất bại. Nếu gửi yêu cầu mới với key khác, khách có thể bị xử lý tài chính trùng.
+The caller sees a timeout and cannot conclude authorization failed. Resending with a new key risks double-charging the customer.
 
-Cách thiết kế:
+Design approach:
 
-1. Tạo paymentAttemptId và idempotency key ổn định.
-2. Ghi intent/trạng thái PENDING trong local transaction trước khi gọi gateway.
-3. Dùng cùng key qua retry nếu provider hỗ trợ.
-4. Nếu timeout không rõ kết quả, query provider hoặc reconciliation theo attempt.
-5. Chỉ chuyển trạng thái Paid/Declined khi có bằng chứng hợp lệ.
-6. Ghi event downstream qua outbox, không publish trước local commit.
-7. Có quy trình Manual Review nếu provider không trả kết quả có thể tin cậy.
+1. Generate a stable `paymentAttemptId` and idempotency key.
+2. Persist `PENDING`/intent in a local transaction before calling the gateway.
+3. Reuse the same key across retries if supported by the provider.
+4. On ambiguous timeouts, query the provider or reconcile by attempt.
+5. Transition to `Paid`/`Declined` only with valid evidence.
+6. Emit downstream events via outbox, never before local commit.
+7. Maintain a Manual Review path if the provider yields no reliable answer.
 
-**Transaction rollback trong Payment DB không rollback giao dịch đã xảy ra ở cổng thanh toán.** Đây là ranh giới side effect mà local transaction không thể vượt qua bằng annotation.
+**Rolling back a transaction in the Payment DB does not roll back a transaction at the payment gateway.** That is a side-effect boundary no annotation can cross.
 
-## 14. Bảng phân chia bảo đảm theo từng ranh giới
+## 14. Guarantee division across boundaries
 
-| Tình huống | Local transaction giải quyết? | Cần thêm gì? |
+| Scenario | Solved by local transaction? | What else is needed? |
 | --- | --- | --- |
-| Stock balance và reservation cập nhật cùng DB | Có, nếu cùng transaction | Invariant + concurrency control + unique key |
-| Order state và Order outbox cùng DB | Có | Relay + consumer idempotency |
-| Order DB và Inventory DB cùng cập nhật | Không tự động | Command/event workflow, saga hoặc xem lại boundary |
-| Database commit nhưng HTTP response mất | Không tự xóa bất định | Idempotency key + query/reconciliation |
-| Message đã xử lý nhưng broker ack mất | Không tạo exactly-once | Inbox/dedup + ack sau commit |
-| Payment gateway thành công rồi app crash | Không | Provider idempotency + durable attempt + reconciliation |
-| Cần query dữ liệu hiện tại của service khác | Không nên đọc DB chéo | Query API hoặc owner command |
-| Read model trễ so với source of truth | Không cần local cross-DB transaction | Freshness policy, version, replay |
-| Consumer nhận event sai thứ tự | Không tự sửa được | Aggregate version/state machine/ordering |
-| Hai request ghi cùng resource | Tùy isolation/SQL | Lock, version, conditional update, constraint |
+| Stock balance & reservation in same DB | Yes, if same transaction | Invariant + concurrency control + unique key |
+| Order state & Order outbox in same DB | Yes | Relay + consumer idempotency |
+| Order DB & Inventory DB updated together | Not automatically | Command/event workflow, saga, or boundary review |
+| DB commits, HTTP response lost | Does not clear ambiguity | Idempotency key + status query/reconciliation |
+| Message processed, broker ACK lost | Does not yield exactly-once | Inbox/dedup + post-commit ACK |
+| Payment gateway succeeds, then app crashes | No | Provider idempotency + durable attempt + reconciliation |
+| Querying another service's live data | Never query DB directly | Query API or owner command |
+| Read model lags source of truth | Does not need cross-DB txn | Freshness policy, versions, replay |
+| Consumer receives out-of-order events | Not solved locally | Aggregate version/state machine/ordering |
+| Two requests write the same resource | Depends on isolation/SQL | Locks, versions, conditional updates, constraints |
 
-## 15. Thiết kế transaction boundary trong microservice thực tế
+## 15. Designing transaction boundaries in real microservices
 
-### 15.1. Quy trình quyết định
+### 15.1. Decision workflow
 
-1. **Liệt kê use cases:** CreateOrder, ReserveStock, AuthorizePayment, ShipOrder.
-2. **Liệt kê dữ liệu bị thay đổi** trong mỗi use case và owner của từng bộ dữ liệu.
-3. **Viết invariants** dưới dạng điều kiện có thể kiểm chứng, không ghi chung chung “phải nhất quán”.
-4. **Xác định atomic commit set:** những thay đổi phải cùng thành công/thất bại trong một transactional resource.
-5. **Thiết kế aggregate/API:** đưa quyết định invariant về owner.
-6. **Chọn persistence concurrency policy:** unique/constraint, lock, version, atomic update.
-7. **Xác định cross-service process:** state Pending, command/event, compensation và timeout.
-8. **Thiết kế durability:** outbox, inbox/idempotency, ack và replay.
-9. **Xác định failure modes:** crash trước/sau commit, unknown outcome và phân hoạch mạng.
-10. **Kiểm thử/giám sát:** đo invariant violation, stuck workflow, retry và latency.
+1. **List use cases:** `CreateOrder`, `ReserveStock`, `AuthorizePayment`, `ShipOrder`.
+2. **List mutated data** per use case and the owner of each dataset.
+3. **Write invariants** as testable conditions rather than vague phrases like "must stay consistent."
+4. **Determine the atomic commit set:** changes that must succeed/fail together within one transactional resource.
+5. **Design aggregates/APIs:** keep invariant enforcement inside the owner.
+6. **Choose persistence concurrency policy:** unique constraints, locks, versions, atomic updates.
+7. **Define cross-service processes:** `Pending` states, commands/events, compensations, timeouts.
+8. **Design durability:** outbox, inbox/idempotency, ACKs, replay.
+9. **Analyze failure modes:** pre-/post-commit crashes, unknown outcomes, network partitions.
+10. **Test/monitor:** track invariant violations, stuck workflows, retries, and latencies.
 
-### 15.2. Transaction checklist cho mỗi use case
+### 15.2. Per-use-case transaction checklist
 
-| Câu hỏi | Trả lời cần có |
+| Question | Required answer |
 | --- | --- |
-| Owner dữ liệu? | Service/aggregate chịu trách nhiệm |
-| Các ghi atomic? | Bảng/records cùng local transaction |
-| Invariant cụ thể? | Công thức hoặc trạng thái không được vi phạm |
-| Isolation/concurrency? | Lock, version, conditional update, unique |
-| Transaction bắt đầu/kết thúc ở đâu? | Application boundary, manager và resource |
-| Có network call trong transaction không? | Tốt nhất không; nếu có phải có lý do và kiểm soát |
-| Có phát event cần tin cậy không? | Outbox commit cùng dữ liệu |
-| Command có thể bị gửi lại không? | Idempotency và duplicate policy |
-| Nếu crash sau commit thì sao? | Read/retry/reconcile không nhân đôi effect |
-| Nếu bước kế tiếp fail thì sao? | Pending/compensation/manual review |
-| Có bảo vệ privilege boundary không? | Chỉ owner ghi authoritative data |
+| Data owner? | Responsible service/aggregate |
+| Atomic writes? | Tables/records inside the same local transaction |
+| Specific invariant? | Formula or state rule that must never break |
+| Isolation/concurrency? | Locks, versions, conditional updates, unique keys |
+| Where does transaction start/end? | Application boundary, manager, and participating resource |
+| Any network calls inside transaction? | Ideally none; if present, justified and strictly controlled |
+| Reliable events needed? | Outbox committed alongside domain data |
+| Can commands be retried? | Idempotency and duplicate policy |
+| What if a crash occurs post-commit? | Read/retry/reconcile without duplicating effects |
+| What if the next step fails? | `Pending`/compensation/manual review |
+| Are privilege boundaries enforced? | Only owner writes authoritative data |
 
-## 16. Nghiên cứu tình huống: đơn hàng và tồn kho
+## 16. Case study: orders and inventory
 
-### 16.1. Thiết kế sai: một transaction khái niệm xuyên dịch vụ
+### 16.1. Flawed design: a conceptual cross-service transaction
 
-Order mở transaction, ghi đơn, gọi Inventory qua HTTP để update stock, gọi Payment qua HTTP rồi commit Order. Nếu Payment timeout:
+Order opens a transaction, inserts the order, calls Inventory over HTTP to update stock, calls Payment over HTTP, and then commits Order. If Payment times out:
 
-- Inventory có thể đã commit reservation.
-- Order rollback, không còn bản ghi đơn tương ứng.
-- Payment có thể đã authorize hoặc không.
-- HTTP timeout không nói được trạng thái commit của bên kia.
+- Inventory may have committed its reservation.
+- Order rolls back, leaving no order record.
+- Payment may or may not have authorized.
+- HTTP timeout reveals nothing about remote commit state.
 
-**Không có một lệnh ROLLBACK ở Order giải quyết được tất cả.** Kể cả dùng orchestration đồng bộ, các side effects ở service khác đã có transaction riêng.
+**No `ROLLBACK` inside Order can undo everything.** Even under synchronous orchestration, remote side effects live in separate transactions.
 
-### 16.2. Thiết kế có owner và local transactions
+### 16.2. Owner-scoped design with local transactions
 
 ```mermaid
 sequenceDiagram
@@ -784,81 +784,81 @@ sequenceDiagram
     ODB-->>Order: Commit
 ```
 
-Sơ đồ tuần tự trình bày một **happy path** minh họa; triển khai có thể dùng message broker thay HTTP, và trạng thái thực tế cần thêm nhánh lỗi/reconciliation.
+This sequence diagram illustrates an illustrative **happy path**; implementations may use a message broker instead of HTTP, and real systems must add failure branches and reconciliation.
 
-### 16.3. Invariants từng bước
+### 16.3. Step-by-step invariants
 
-- **Tx1 Order:** không tạo hai Order cho cùng client operation; dữ liệu đơn và outbox cùng commit.
-- **Tx2 Inventory:** không reserve vượt tồn; một reservationId chỉ áp dụng một lần; stock/reservation/outbox cùng commit.
-- **Tx3 Payment:** payment attempt có identity ổn định, chuyển trạng thái hợp lệ, external outcome được đối soát.
-- **Tx4 Order:** chỉ CONFIRMED khi có bằng chứng reservation + authorization phù hợp; transition idempotent và được bảo vệ bằng version.
+- **Tx1 Order:** do not create two Orders for the same client operation; order data and outbox commit together.
+- **Tx2 Inventory:** do not over-reserve; one `reservationId` applies once; stock/reservation/outbox commit together.
+- **Tx3 Payment:** payment attempts have stable identities, valid state transitions, and reconciled external outcomes.
+- **Tx4 Order:** transition to `CONFIRMED` only with valid reservation + authorization evidence; transitions are idempotent and version-guarded.
 
-### 16.4. Tình huống cần bù trừ
+### 16.4. Compensation scenario
 
-Nếu Inventory đã reserve nhưng Payment từ chối:
+If Inventory reserved stock yet Payment declined:
 
-1. Order chuyển sang COMPENSATING hoặc REJECTED theo state machine.
-2. Process manager gửi ReleaseReservation với cùng reservationId.
-3. Inventory kiểm tra reservation còn active, release nguyên tử, ghi outbox.
-4. Order ghi nhận completion sau khi thấy ReservationReleased.
-5. Nếu Release không hoàn tất, workflow giữ trạng thái cần xử lý và retry/reconcile có kiểm soát.
+1. Order transitions to `COMPENSATING` or `REJECTED` per state machine.
+2. Process manager sends `ReleaseReservation` using the same `reservationId`.
+3. Inventory checks the reservation is still active, releases atomically, and records outbox.
+4. Order records completion upon receiving `ReservationReleased`.
+5. If release fails to complete, the workflow preserves a pending remediation state and retries/reconciles safely.
 
-Không “bù” bằng cách Order trực tiếp UPDATE inventory.stock: hành động phải do owner Inventory thực thi.
+Never "compensate" by having Order directly `UPDATE inventory.stock`: the action must run through owner Inventory.
 
-## 17. Sự khác nhau giữa dữ liệu snapshot và invariant mạnh
+## 17. Difference between snapshots and strong invariants
 
-Trong Order, một bản sao productNameAtPurchase hoặc unitPriceAtPurchase có thể được sở hữu bởi Order để tái hiện lịch sử giao dịch. Nhưng Order đọc số lượng tồn hiển thị từ projection và tự cho rằng đó là reservation có hiệu lực sẽ sai nếu business invariant cần mới nhất.
+In Order, copies like `productNameAtPurchase` or `unitPriceAtPurchase` can be owned by Order to preserve transaction history. Conversely, Order reading stock counts from a projection and treating that as a valid hold breaks down when invariants need current truth.
 
-Phân loại:
+Classification:
 
-- **Snapshot lịch sử:** dữ liệu đã chốt làm bằng chứng cho giao dịch, không cần thay khi Catalog đổi.
-- **Read projection:** dữ liệu dẫn xuất/có thể trễ, phù hợp hiển thị hoặc gợi ý nếu nghiệp vụ cho phép.
-- **Authoritative command result:** quyết định có tác dụng thay đổi nguồn sự thật, phải do owner bảo vệ invariant tại commit.
-- **Workflow state:** tổng hợp kết quả từ nhiều owner, có trạng thái Pending/Unknown và cần đối soát.
+- **Historical snapshot:** locked evidence of a transaction; does not change when Catalog changes.
+- **Read projection:** derived/potentially lagging data suited for display or hints when allowed.
+- **Authoritative command result:** state-changing decision whose invariants must be protected by the owner at commit.
+- **Workflow state:** aggregated progress across owners, carrying `Pending`/`Unknown` states and needing reconciliation.
 
-Tách các khái niệm này giúp giảm phụ thuộc đồng bộ mà vẫn giữ đúng quy tắc bắt buộc.
+Separating these concepts trims synchronous dependencies while keeping mandatory rules intact.
 
-## 18. Các lựa chọn khi invariant thật sự trải rộng nhiều service
+## 18. Options when an invariant genuinely spans multiple services
 
-Đôi khi team nhận thấy một quy tắc cần đồng thời kiểm tra dữ liệu A và B. Có ba hướng cần cân nhắc nghiêm túc:
+Sometimes teams discover a rule needing simultaneous checks on data A and B. Three serious directions exist:
 
-### 18.1. Chuyển quyền quyết định về một owner
+### 18.1. Consolidate decision authority under one owner
 
-Tạo một dịch vụ/aggregate sở hữu quyết định có hiệu lực nguyên tử. Các bên khác gửi command hoặc cung cấp snapshot/contract. Điều này thường phù hợp khi invariant thuộc cùng bounded context nhưng đã bị chia quá nhỏ.
+Create one service/aggregate owning the atomic decision. Others send commands or supply snapshots/contracts. This often fits when an invariant belongs inside one bounded context that was over-split.
 
-### 18.2. Reserve/commit protocol ở cấp nghiệp vụ
+### 18.2. Business-level reserve/commit protocols
 
-Dùng những thao tác có ngữ nghĩa như HoldCredit, ReserveStock, ConfirmPayment, ReleaseReservation. Mỗi thao tác commit local và trả token/ID, không giữ DB locks qua toàn workflow.
+Use operations carrying semantics like `HoldCredit`, `ReserveStock`, `ConfirmPayment`, `ReleaseReservation`. Each commits locally and returns a token/ID without holding DB locks across the whole workflow.
 
-Ưu điểm: có thể phục hồi và bù trừ. Đánh đổi: nhiều trạng thái trung gian, timeout, expiry và reconciliation. Phải định nghĩa trường hợp token hết hạn hay người dùng hủy giữa chừng.
+Advantages: recoverable and compensable. Trade-offs: extra intermediate states, timeouts, expiries, and reconciliation. Define what happens if tokens expire or users cancel mid-flow.
 
-### 18.3. Hệ thống quản lý giao dịch phân tán có chủ đích
+### 18.3. Deliberate distributed transaction management
 
-Một số hệ thống dùng 2PC/XA hoặc một nền tảng dữ liệu có transaction xuyên nguồn. Đây là một lựa chọn kỹ thuật **có điều kiện**, nhưng tăng coupling tới coordinator, availability, resource locking và yêu cầu driver/resource hỗ trợ. Không được mặc định rằng nó tự hoạt động với HTTP microservices hay payment gateway.
+Some platforms use 2PC/XA or data engines supporting cross-source transactions. This is a **conditional** technical option increasing coordinator coupling, availability sensitivity, resource locking, and driver/resource requirements. Never assume it works out of the box across HTTP microservices or external payment gateways.
 
-Với microservices độc lập, business workflow có trạng thái rõ thường được ưu tiên hơn giữ distributed lock dài. Nhưng nếu yêu cầu nghiệp vụ thật sự đòi atomicity xuyên resource và công nghệ hỗ trợ, cần đánh giá chi phí và failure semantics cụ thể thay vì cấm tuyệt đối theo khẩu hiệu.
+For autonomous microservices, explicit stateful business workflows are generally preferred over long distributed locks. Yet if a domain truly demands cross-resource atomicity and the stack supports it, evaluate specific costs and failure semantics rather than banning it blindly by slogan.
 
-## 19. Outbox, inbox và uniqueness không thay thế nhau
+## 19. Outbox, inbox, and uniqueness do not replace one another
 
-| Cơ chế | Đối tượng bảo vệ | Chưa giải quyết |
+| Mechanism | What it protects | What it leaves unsolved |
 | --- | --- | --- |
-| Domain invariant | Quy tắc và transition tại một owner | Race nếu DB không bảo vệ |
-| Unique constraint | Không tạo hai records cùng business key | Mọi loại cạnh tranh hoặc side effect bên ngoài |
-| Optimistic/pessimistic lock | Concurrency trên dữ liệu được ghi | Duplicate command khi retry |
-| Local transaction | Atomicity của một tập ghi trong resource | Commit của resource khác |
-| Transactional outbox | Ý định publish đi cùng local commit | Delivery duplicate, downstream effect |
-| Consumer inbox/dedup | Xử lý lặp cùng message | Hai message khác ID cho cùng business operation |
-| Business idempotency | Chống side effect lặp của cùng operation | Unknown outcome bên provider không hỗ trợ |
-| Saga/process manager | Tiến triển và bù trừ nhiều local transactions | ACID rollback xuyên hệ thống |
-| Reconciliation | Phát hiện và chữa trạng thái kẹt/lệch | Loại bỏ mọi cửa sổ bất nhất tức thời |
+| Domain invariant | Rules and transitions inside one owner | Races if DB does not enforce |
+| Unique constraint | Prevents duplicate rows per business key | Other races or external side effects |
+| Optimistic/pessimistic locks | Concurrency on written records | Duplicate commands on retry |
+| Local transaction | Atomicity of a write set inside one resource | Commits on other resources |
+| Transactional outbox | Publishing intent tied to local commit | Duplicate delivery, downstream effects |
+| Consumer inbox/dedup | Reprocessing the exact same message | Two distinct message IDs for one business operation |
+| Business idempotency | Duplicate side effects for the same operation | Unknown outcomes at unsupported providers |
+| Saga/process manager | Progress and compensation across local txns | System-wide ACID rollback |
+| Reconciliation | Detecting and healing stuck/drifted states | Eliminating transient inconsistency windows |
 
-Một hệ thống đáng tin thường dùng **nhiều lớp bảo vệ bổ sung**, không kỳ vọng một cơ chế bao quát mọi failure.
+Reliable systems layer **multiple complementary safeguards** rather than expecting one tool to handle every failure mode.
 
-## 20. Kiểm thử invariant và transaction boundary
+## 20. Testing invariants and transaction boundaries
 
 ### 20.1. Domain unit tests
 
-Kiểm tra quy tắc trong mô hình domain không cần database:
+Verify domain model rules without a database:
 
 ```java
 @Test
@@ -873,212 +873,212 @@ void cannotReserveMoreThanAvailable() {
 }
 ```
 
-Test này chứng minh method không cho phép thao tác sai **trong cùng một object instance**. Nó chưa chứng minh database không oversell khi có nhiều request đồng thời.
+This proves the method forbids invalid mutations **on a single object instance**. It does not prove the database avoids overselling under concurrent requests.
 
-### 20.2. Integration test cho transaction atomicity
+### 20.2. Integration tests for transaction atomicity
 
-Dùng database có semantics giống production, ví dụ PostgreSQL qua Testcontainers:
+Use a database with production-like semantics, e.g., PostgreSQL via Testcontainers:
 
-1. Tạo stock=5.
-2. Trong transaction, update stock và insert reservation.
-3. Cố tình gây lỗi trước khi insert outbox.
-4. Assert rollback: stock vẫn 5, reservation không tồn tại, outbox không có event.
-5. Lặp test với lỗi sau insert outbox nhưng trước commit.
+1. Seed `stock=5`.
+2. Inside the transaction, update stock and insert reservation.
+3. Inject a failure right before inserting outbox.
+4. Assert rollback: stock remains 5, reservation does not exist, outbox has no event.
+5. Repeat with a failure after inserting outbox but before commit.
 
-Cần kiểm tra rollback rules thực của framework và persistence adapters, không chỉ giả định mọi exception đều rollback.
+Test real framework and persistence-adapter rollback behavior rather than assuming all exceptions roll back.
 
-### 20.3. Concurrency test
+### 20.3. Concurrency tests
 
-Gửi hai reserve requests cho cùng SKU có tổng quantity vượt available, chạy đồng thời với barrier/latch. Kết quả mong đợi:
+Send two parallel reserve requests for the same SKU whose combined quantity exceeds `available`, synchronized with a barrier/latch. Expected results:
 
-- Không có hơn một tập reservation làm tổng lượng reserve vượt stock.
-- Available không âm.
-- Database không mất update.
-- Các request thất bại trả business outcome rõ hoặc retry an toàn.
-- Unique reservation ID đúng dưới concurrency.
+- No set of reservations exceeds available stock.
+- `available` never drops below zero.
+- No lost updates in the database.
+- Failing requests return clear business outcomes or retry safely.
+- Unique reservation IDs hold under concurrency.
 
-Không kiểm tra bằng một chuỗi test tuần tự rồi kết luận đã chống race.
+Never run sequential tests and declare the system race-safe.
 
-### 20.4. Idempotency test
+### 20.4. Idempotency tests
 
-Gửi cùng reservationId 5 lần, cùng payload:
+Send the same `reservationId` 5 times with identical payloads:
 
-- Chỉ một business effect.
-- Nếu message đến trùng, handler trả result cũ hoặc no-op hợp lệ.
-- Một reservationId với payload khác phải được phân loại conflict, không âm thầm chấp nhận như cùng lệnh.
-- Không có hai outbox intents vô tình tạo hai sự kiện độc lập cho một thao tác nghiệp vụ.
+- Only one business effect occurs.
+- Duplicate messages return the prior result or a valid no-op.
+- Reusing a `reservationId` with a different payload is flagged as a conflict rather than silently accepted.
+- Duplicate outbox intents are never generated for one business action.
 
-### 20.5. Crash-window test
+### 20.5. Crash-window tests
 
-Mô phỏng:
+Simulate:
 
-- Crash trước DB commit.
-- Crash sau DB commit nhưng trước HTTP response.
-- Crash sau DB commit nhưng trước broker ack.
-- Outbox relay publish thành công rồi crash trước mark-sent.
-- Workflow đã reserve nhưng chưa nhận kết quả Payment.
-- Compensation gửi lại nhiều lần.
-- Event đến sai thứ tự hoặc out-of-date.
+- Crash before DB commit.
+- Crash after DB commit, before HTTP response.
+- Crash after DB commit, before broker ACK.
+- Outbox relay publishes successfully, then crashes before marking sent.
+- Workflow reserved stock yet hasn't received Payment result.
+- Compensation redelivered multiple times.
+- Out-of-order or outdated events arriving.
 
-Test đúng ở các điểm này quan trọng hơn việc chỉ có một happy-path integration test với tất cả service luôn hoạt động.
+Testing these exact fault windows matters more than running one happy-path integration suite where every service stays healthy.
 
-## 21. Monitoring và vận hành
+## 21. Monitoring and operations
 
-Những chỉ số nên theo dõi:
+Metrics worth tracking:
 
-| Chỉ số | Diễn giải |
+| Metric | Interpretation |
 | --- | --- |
-| transaction_commit/rollback | Số commit và rollback theo use case |
-| deadlock/serialization_conflicts | Dấu hiệu concurrent writes và isolation conflicts |
-| lock_wait_duration | Thời gian chờ lock hoặc row contention |
-| invariant_rejection_count | Business rejection như OUT_OF_STOCK |
-| duplicate_command_count | Lệnh trùng được xử lý idempotent |
-| outbox_backlog/oldest_age | Ý định publish chưa ra broker |
-| consumer_retry/DLQ | Downstream không thể tiến triển bình thường |
-| pending_workflow_age | Quy trình kéo dài bất thường |
-| compensation_failure_count | Bước bù trừ bị kẹt |
-| reconciliation_open_items | Số trường hợp Unknown chưa được giải quyết |
-| cross_service_db_access_denied | Hàng rào dữ liệu đang phát hiện đường SQL sai |
-| payment_unknown_outcome | External side effect cần xác minh |
+| `transaction_commit`/`rollback` | Commit and rollback counts per use case |
+| `deadlock`/`serialization_conflicts` | Concurrent write contention and isolation conflicts |
+| `lock_wait_duration` | Lock waiting or row contention |
+| `invariant_rejection_count` | Business rejections like `OUT_OF_STOCK` |
+| `duplicate_command_count` | Idempotently handled duplicate commands |
+| `outbox_backlog`/`oldest_age` | Unpublished intents awaiting broker |
+| `consumer_retry`/`DLQ` | Downstream unable to progress normally |
+| `pending_workflow_age` | Abnormally long-running processes |
+| `compensation_failure_count` | Stuck compensation steps |
+| `reconciliation_open_items` | Unresolved `Unknown` cases |
+| `cross_service_db_access_denied` | Data boundaries catching invalid SQL paths |
+| `payment_unknown_outcome` | External side effects needing verification |
 
-Logs/traces nên mang correlationId, orderId, reservationId và paymentAttemptId phù hợp, nhưng tránh đưa thông tin tài chính/PII nhạy cảm vào nhãn metrics hoặc log chưa che. Cần có runbook điều tra:
+Logs/traces should carry `correlationId`, `orderId`, `reservationId`, and `paymentAttemptId` as appropriate, avoiding unmasked sensitive financial data or PII in metric labels or logs. Keep an investigation runbook:
 
-1. Workflow đang ở trạng thái nào?
-2. Local transaction nào đã commit?
-3. Event/outbox nào đã được phát/ack?
-4. Có duplicate/timeout/unknown outcome hay không?
-5. Owner nào có quyền thực hiện bước phục hồi?
-6. Lệnh replay/compensation có giữ idempotency key cũ không?
+1. Which state is the workflow in?
+2. Which local transactions committed?
+3. Which events/outbox records were published/ACKed?
+4. Did duplicates/timeouts/unknown outcomes occur?
+5. Which owner has authority to execute recovery?
+6. Do replay/compensation commands preserve original idempotency keys?
 
-Không xử lý sự cố bằng việc trực tiếp UPDATE bảng của service khác khi không có công cụ và quy trình được phê duyệt; điều đó có thể bỏ qua invariant và audit.
+Do not resolve incidents by directly `UPDATE`-ing another service's tables outside approved tools and procedures, as doing so bypasses invariants and auditing.
 
-## 22. Anti-pattern thường gặp
+## 22. Common anti-patterns
 
-### “Có @Transactional là toàn bộ quy trình an toàn”
+### "Having `@Transactional` makes the whole process safe"
 
-Annotation chỉ bảo vệ những resource tham gia transaction manager. Nó không rollback HTTP call, Kafka message đã nhận hay payment capture từ hệ thống ngoài.
+Annotations protect only resources bound to the transaction manager. They do not roll back HTTP calls, already-consumed Kafka messages, or external payment captures.
 
-### “Nếu kiểm tra available trước khi trừ thì không bao giờ âm”
+### "If we check `available` before deducting, it can never go negative"
 
-Hai transaction có thể đồng thời đọc cùng available. Cần database constraint, lock, version hoặc conditional update để xử lý concurrency thực.
+Two concurrent transactions can read the same `available`. Database constraints, locks, versions, or conditional updates are required for real concurrency.
 
-### “Đơn hàng chỉ có Confirmed hoặc Cancelled; không cần Pending”
+### "Orders only need `Confirmed` or `Cancelled`; `Pending` isn't needed"
 
-Trong quy trình nhiều dịch vụ, từng bước có thể commit độc lập. Nếu không cho biểu diễn trạng thái trung gian, hệ thống có thể giấu trạng thái không chắc chắn hoặc trả kết quả sai.
+In multi-service processes, steps commit independently. Hiding intermediate states conceals uncertainty or returns misleading results.
 
-### “Saga có thể rollback mọi thứ”
+### "Sagas can roll back anything"
 
-Compensation là hành vi nghiệp vụ mới, có thể trễ, thất bại hoặc không thể đảo ngược hoàn toàn. Cần mô tả nghĩa và điều kiện bù trừ cụ thể.
+Compensations are new business actions that can lag, fail, or be partially irreversible. Specify exact semantics and compensation conditions.
 
-### “Mỗi use case phải có một transaction thật dài”
+### "Every use case needs one really long transaction"
 
-Transaction càng dài càng tăng lock wait và connection pressure. Chỉ giữ những ghi cần atomicity bên trong; network side effect được phối hợp bằng cơ chế khác.
+Longer transactions increase lock waits and connection pressure. Keep only writes needing atomicity inside; coordinate network side effects externally.
 
-### “Dùng outbox là exactly-once”
+### "Using outbox gives exactly-once"
 
-Outbox bảo đảm intent được lưu cùng state cục bộ, relay có thể phát trùng. Consumer vẫn cần idempotency và version/state checks.
+Outbox ties event intent to local commits; relays can still publish duplicates. Consumers still need idempotency and version/state checks.
 
-### “Một query read-only từ DB khác không ảnh hưởng ranh giới”
+### "One read-only query against another DB doesn't hurt boundaries"
 
-Đọc bảng nội bộ owner khác tạo schema coupling, có thể lộ dữ liệu và làm sai quyết định vì thiếu business semantics; dùng query API/public projection phù hợp.
+Reading another owner's internal tables couples schemas, risks data leaks, and invites semantic misinterpretation; use query APIs or public projections.
 
-### “Kiểm tra duplicate bằng SELECT là đủ”
+### "Checking duplicates with `SELECT` is enough"
 
-SELECT trước INSERT có race. Unique constraint, transaction và policy xử lý conflict mới là phòng vệ hiệu lực.
+`SELECT` before `INSERT` has race conditions. Unique constraints, transactions, and conflict handling provide effective protection.
 
-### “Eventual consistency nghĩa là trạng thái nào cũng được”
+### "Eventual consistency means any state goes"
 
-Không đúng: mỗi local invariant vẫn phải được giữ. Eventual consistency áp dụng cho **sự đồng bộ giữa các owner** theo một thời hạn, trạng thái và chính sách phục hồi được định nghĩa rõ.
+False: every local invariant must still hold. Eventual consistency applies to **synchronization across owners** under explicit deadlines, states, and recovery policies.
 
-### “Chuyển hết sang SERIALIZABLE là xong”
+### "Just switch everything to `SERIALIZABLE`"
 
-Serializable có thể tăng abort/retry và không mở rộng transaction qua database/service khác. Nó cũng không thay thế ownership, idempotency và external reconciliation.
+`SERIALIZABLE` increases aborts/retries and still does not span across separate databases/services. Nor does it replace ownership, idempotency, or external reconciliation.
 
-### “Càng chia nhỏ microservices càng độc lập”
+### "The smaller the microservices, the more independent they are"
 
-Nếu hai service luôn cần commit cùng nhau để giữ invariant không thể bù trừ, ranh giới dịch vụ có thể sai. Cần xác định lại bounded context/aggregate thay vì cố duy trì distributed transaction phức tạp.
+If two services must always commit together to preserve an uncompensable invariant, boundaries may be wrong. Revisit bounded contexts/aggregates instead of maintaining convoluted distributed transactions.
 
-## 23. Mẫu ADR cho quyết định transaction boundary
+## 23. ADR template for transaction boundary decisions
 
 ```markdown
 # ADR: Inventory reservation transaction boundary
 
 ## Context
-Order tạo đơn và Inventory giữ hàng.
-Stock balance và reservation phải nhất quán nguyên tử.
-Order và Inventory là hai data owners riêng.
+Order creates orders and Inventory reserves stock.
+Stock balance and reservation must stay atomically consistent.
+Order and Inventory are separate data owners.
 
 ## Decision
-- Inventory sở hữu stock và reservation.
-- ReserveStock là command công khai, có reservationId idempotent.
-- Inventory dùng một local transaction cho:
+- Inventory owns stock and reservations.
+- ReserveStock is a public command with idempotent reservationId.
+- Inventory uses one local transaction for:
   + atomic stock decrement / concurrency guard;
   + unique reservation record;
-  + StockReserved/Rejected outbox intent (khi phù hợp).
-- Order không UPDATE Inventory DB.
-- Order giữ trạng thái PENDING_STOCK đến khi nhận bằng chứng.
-- Cross-service workflow có timeout, retry, reconciliation.
-- Payment là resource ngoài transaction Inventory.
+  + StockReserved/Rejected outbox intent (where applicable).
+- Order does not UPDATE Inventory DB.
+- Order stays PENDING_STOCK until proof arrives.
+- Cross-service workflows enforce timeouts, retries, reconciliation.
+- Payment is outside Inventory's transaction.
 
 ## Consequences
-- Có trạng thái trung gian và cần outbox/consumer idempotency.
-- Có thể triển khai Inventory schema độc lập hơn.
-- Không có rollback SQL toàn hệ thống; compensation có semantics riêng.
+- Introduces intermediate states and requires outbox/consumer idempotency.
+- Inventory schemas can evolve more independently.
+- No system-wide SQL rollback; compensation has explicit semantics.
 
 ## Validation
-- Parallel reservation tests; no oversell.
-- Rollback tests; stock/reservation/outbox atomic.
+- Parallel reservation tests; zero oversell.
+- Rollback tests; stock/reservation/outbox atomicity.
 - Duplicate reservationId tests.
 - Crash-after-commit, before-response tests.
-- Workflow stuck/reconciliation monitoring.
+- Stuck workflow/reconciliation monitoring.
 ```
 
-## 24. Bài tập thực hành
+## 24. Practice exercises
 
-### Bài 1 — Tìm atomic commit set
+### Exercise 1 — Finding the atomic commit set
 
-Cho Inventory gồm bảng stock, reservation, outbox và bảng analytics_counter trong cùng database. Khi ReserveStock thành công, hệ thống cần trừ tồn, tạo reservation, phát thông báo và tăng số đo thống kê.
+Inventory contains `stock`, `reservation`, `outbox`, and `analytics_counter` tables in one database. When `ReserveStock` succeeds, the system deducts stock, inserts a reservation, publishes a notification, and increments analytics counts.
 
-Hãy xác định:
+Determine:
 
-- Những ghi nào phải cùng transaction để giữ invariant?
-- Bản ghi outbox nằm ở đâu?
-- Có cần giữ analytics_counter trong cùng critical transaction không?
-- Nếu publish broker thất bại sau commit, xử lý thế nào?
+- Which writes must share a transaction to protect invariants?
+- Where does the outbox record sit?
+- Should `analytics_counter` sit inside the critical transaction?
+- If broker publishing fails post-commit, how is it handled?
 
-**Gợi ý:** stock + reservation + outbox là nhóm ghi quan trọng nếu event cần tin cậy; thống kê có thể được cập nhật từ event/projection khi nghiệp vụ chấp nhận, tránh làm dài transaction.
+**Hint:** `stock` + `reservation` + `outbox` form the critical write group if events must be reliable; analytics counts can update asynchronously from events/projections when the business allows, keeping critical transactions short.
 
-### Bài 2 — Hai lệnh reserve cạnh tranh
+### Exercise 2 — Two competing reserve commands
 
-Available=5. Hai request song song reserve 4 và 3. Cả hai gọi Stock.reserve sau khi đọc available=5.
+`Available=5`. Two parallel requests reserve 4 and 3. Both invoke `Stock.reserve` after reading `available=5`.
 
-1. Vì sao unit test domain vẫn pass nhưng integration có thể oversell?
-2. Viết câu atomic conditional update hoặc đề xuất optimistic version.
-3. Xử lý return 0 rows như thế nào?
-4. Nếu request reserve 4 bị retry với cùng reservationId, điều gì ngăn giảm thêm 4?
+1. Why do domain unit tests pass while integration can still oversell?
+2. Write an atomic conditional update or propose an optimistic version check.
+3. How should a 0-row update result be handled?
+4. If the reserve-4 request retries with the same `reservationId`, what stops deducting 4 again?
 
-### Bài 3 — Payment Unknown
+### Exercise 3 — Payment Unknown
 
-Order đã tạo Pending và giữ hàng. Payment gọi gateway nhưng timeout; không rõ tiền đã bị authorize hay chưa.
+Order created `Pending` and reserved stock. Payment calls the gateway and times out; unclear whether authorization succeeded.
 
-1. Có nên gọi authorize mới bằng attemptId khác ngay không?
-2. Bước nào cần local transaction trong Payment?
-3. Cần idempotency key và reconciliation ra sao?
-4. Khi nào được release reservation? Khi nào phải Manual Review?
+1. Should a new authorize call with a different `attemptId` run immediately?
+2. Which steps need local transactions inside Payment?
+3. What idempotency key and reconciliation are required?
+4. When may the reservation be released? When is Manual Review needed?
 
-### Bài 4 — Phân loại invariant
+### Exercise 4 — Classifying invariants
 
-Cho các yêu cầu:
+Given these requirements:
 
-- Stock available không âm.
-- Order có địa chỉ giao hàng chốt lại tại thời điểm checkout.
-- Nếu Payment đã capture, Order cuối cùng phải Confirmed hoặc được xử lý hoàn tiền.
-- Sản phẩm đã đổi tên trên Catalog phải xuất hiện ngay ở Order History cũ.
-- Một reservationId không thể thực hiện trừ tồn hai lần.
+- Stock available cannot be negative.
+- Order captures the delivery address finalized at checkout.
+- If Payment captured funds, Order must eventually confirm or process a refund.
+- A product renamed in Catalog must immediately change in old Order History.
+- One `reservationId` cannot deduct stock twice.
 
-Hãy phân loại invariant cứng, snapshot semantics, eventual workflow obligation và yêu cầu có thể sai về mặt nghiệp vụ. Với mỗi mục, chỉ ra owner và transaction boundary phù hợp.
+Classify each as hard invariant, snapshot semantics, eventual workflow obligation, or potentially flawed business requirement. For each, specify the owner and transaction boundary.
 
-### Bài 5 — Kiểm tra code Spring
+### Exercise 5 — Reviewing Spring code
 
 ```java
 @Service
@@ -1093,38 +1093,38 @@ class CheckoutService {
 }
 ```
 
-Hãy liệt kê những side effects không được rollback khi Order DB rollback, nguy cơ giữ connection/lock, cách refactor thành local transactions và workflow có state. Đề xuất thêm test crash window tương ứng.
+List the side effects not rolled back if Order DB rolls back, connection/lock holding risks, and how to refactor into local transactions plus a stateful workflow. Propose matching crash-window tests.
 
-## 25. Checklist triển khai
+## 25. Implementation checklist
 
-- [ ] Mỗi dataset/aggregate có owner rõ.
-- [ ] Invariant được viết thành điều kiện có thể kiểm chứng, nêu thời điểm phải đúng.
-- [ ] Không để hai services cùng ghi authoritative table.
-- [ ] Các ghi cần atomicity nằm trong cùng local transactional resource.
-- [ ] Transaction boundary nằm ở use case/application thích hợp, không rải ở từng save.
-- [ ] Domain model bảo vệ state transitions và validation nghiệp vụ.
-- [ ] Database có unique/constraint/lock/version/conditional update cần thiết.
-- [ ] Concurrency tests xác nhận không oversell, lost update hoặc double-spend.
-- [ ] Runtime transaction manager thực sự bao các repository/outbox liên quan.
-- [ ] Không giữ DB transaction trong lúc chờ HTTP/broker/external gateway khi không có thiết kế đặc biệt.
-- [ ] Outbox được dùng khi thay đổi cục bộ cần phát event tin cậy.
-- [ ] Consumer có idempotency, inbox/dedup và ack sau durable processing.
-- [ ] Business operation ID giữ nguyên qua retry, không chỉ messageId.
-- [ ] Có state Pending/Unknown/Compensating khi workflow có thể dở dang.
-- [ ] Cross-service saga/manager có timeout, retry, compensation, reconciliation.
-- [ ] Side effects ngoài DB có khóa idempotency hoặc cơ chế xác minh outcome.
-- [ ] Event contracts/version và state machine xử lý duplicate/out-of-order.
-- [ ] Isolation level và rollback policy được kiểm thử bằng database thực.
-- [ ] Đường đọc projection không bị hiểu lầm là nguồn quyết định authoritative.
-- [ ] Negative tests đảm bảo service không thể sửa bảng thuộc owner khác.
-- [ ] Logs/metrics/traces hiển thị rollback, outbox lag và workflow kẹt.
-- [ ] Có runbook replay/compensation và thao tác hỗ trợ có quản trị.
-- [ ] Khi invariant không thể tách, ranh giới service được đánh giá lại.
+- [ ] Every dataset/aggregate has a clear owner.
+- [ ] Invariants are written as testable conditions specifying when they must hold.
+- [ ] Two services never concurrently write to the same authoritative table.
+- [ ] Writes needing atomicity sit within one local transactional resource.
+- [ ] Transaction boundaries sit at appropriate use-case/application entry points, not scattered per `save`.
+- [ ] Domain models guard state transitions and business validation.
+- [ ] Databases enforce needed unique constraints, locks, versions, or conditional updates.
+- [ ] Concurrency tests verify zero oversell, lost updates, or double-spend.
+- [ ] Runtime transaction managers cover all participating repositories and outbox writes.
+- [ ] DB transactions are never held open awaiting HTTP/broker/external gateways absent special design.
+- [ ] Outbox is used when local changes require reliable event emission.
+- [ ] Consumers enforce idempotency, inbox/dedup, and post-commit ACKs.
+- [ ] Business operation IDs persist across retries, not just `messageId`.
+- [ ] `Pending`/`Unknown`/`Compensating` states exist where workflows can sit incomplete.
+- [ ] Cross-service sagas/managers include timeouts, retries, compensations, and reconciliation.
+- [ ] Off-DB side effects carry idempotency keys or outcome verification mechanisms.
+- [ ] Event contracts/versions and state machines tolerate duplicates and out-of-order delivery.
+- [ ] Isolation levels and rollback policies are tested against a real database.
+- [ ] Projection read paths are never mistaken for authoritative decision sources.
+- [ ] Negative tests ensure services cannot modify tables owned by others.
+- [ ] Logs/metrics/traces surface rollbacks, outbox lag, and stuck workflows.
+- [ ] Runbooks cover replay/compensation and governed operational interventions.
+- [ ] When invariants cannot be separated, service boundaries are re-evaluated.
 
-## 26. Kết luận
+## 26. Conclusion
 
-**Ranh giới transaction và ranh giới quyền sở hữu dữ liệu phải cùng kể một câu chuyện.** Một dịch vụ có nhiệm vụ bảo vệ invariant đối với dữ liệu nó sở hữu; local transaction là công cụ commit những thay đổi phải thành công hoặc thất bại cùng nhau. Domain rule phải được hỗ trợ bởi concurrency control của database để vẫn đúng khi nhiều yêu cầu chạy đồng thời.
+**Transaction boundaries and data ownership boundaries must tell the same story.** A service is responsible for protecting invariants over the data it owns; a local transaction is the tool for committing changes that must succeed or fail together. Domain rules must be backed by database concurrency controls so they remain valid under concurrent requests.
 
-Khi nghiệp vụ cần phối hợp nhiều microservices, không kéo một local transaction qua network rồi kỳ vọng rollback mọi hệ thống. Thay vào đó, xác định trạng thái trung gian hợp lệ, command/event contracts, idempotency, transactional outbox, saga hoặc process manager, compensation và reconciliation. Với invariant không thể tách hoặc bù, hãy xem lại bounded context/service boundary.
+When business processes span multiple microservices, never stretch a local transaction across the network expecting system-wide rollback. Instead, define valid intermediate states, command/event contracts, idempotency, transactional outbox, sagas or process managers, compensations, and reconciliation. For invariants that cannot be split or compensated, revisit bounded context/service boundaries.
 
-**Thiết kế đáng tin không bảo đảm rằng mọi dịch vụ thay đổi cùng một thời điểm; nó bảo đảm rằng mỗi local commit không vi phạm quy tắc của owner, còn workflow xuyên dịch vụ có thể tiến triển, phát hiện lỗi và phục hồi một cách giải thích được.**
+**Reliable design does not guarantee every service changes at the exact same instant; it guarantees each local commit preserves the owner's rules, while cross-service workflows advance, detect failures, and recover transparently.**

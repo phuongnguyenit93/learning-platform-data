@@ -1,66 +1,66 @@
-# Kiểm thử upload lớn, client chậm và client ngắt kết nối trên Apache Tomcat
+# Testing Large Uploads, Slow Clients, and Client Disconnects on Apache Tomcat
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Một ứng dụng chạy trên **Apache Tomcat** có thể hoạt động tốt với request nhỏ nhưng gặp sự cố khi người dùng tải lên tệp hàng trăm MB, gửi dữ liệu qua đường truyền chậm hoặc đóng kết nối giữa chừng. Các tình huống này thường bộc lộ lỗi về giới hạn request, timeout, quản lý luồng xử lý, bộ nhớ, ổ đĩa tạm, ghi log và giải phóng tài nguyên. Kiểm thử cần xem xét cả hành vi mà client nhìn thấy và trạng thái của Tomcat sau sự cố.
+An application running on **Apache Tomcat** may work fine with small requests yet fail when users upload files of hundreds of MB, send data over slow connections, or close the connection mid-transfer. These scenarios often expose bugs in request limits, timeouts, worker thread management, memory, temporary disk storage, logging, and resource cleanup. Testing must examine both client-visible behavior and Tomcat's state after the failure.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt giới hạn kích thước tệp, tổng request multipart, thời gian chờ socket và thời gian xử lý ứng dụng.
-- Thiết kế phép thử cho upload hợp lệ, upload vượt giới hạn, gửi chậm liên tục, tạm ngừng gửi dữ liệu và ngắt kết nối đột ngột.
-- Dùng Servlet mẫu, `curl` và một client TCP nhỏ để tái hiện tình huống trong môi trường kiểm thử.
-- Đối chiếu HTTP response, log, JMX, số thread bận và dung lượng lưu trữ tạm để xác định kết quả.
-- Xác nhận hệ thống hồi phục và không giữ lại tệp dở dang hoặc tài nguyên sau khi client rời đi.
+- Distinguish individual file size limits, total multipart request limits, socket timeouts, and application processing time.
+- Design test cases for valid uploads, oversized uploads, steady slow uploads, stalled uploads, and abrupt client disconnects.
+- Use a sample Servlet, `curl`, and a small TCP client to reproduce these scenarios in a test environment.
+- Correlate HTTP responses, logs, JMX metrics, busy threads, and temporary storage usage to determine outcomes.
+- Verify that the system recovers without retaining partial files or leaked resources after a client disconnects.
 
-Phạm vi chính là **Tomcat làm servlet container cho ứng dụng web Java** (ví dụ Tomcat 10.1 sử dụng `jakarta.servlet`). Các phiên bản và cách triển khai khác nhau có thể thay đổi mã lỗi, thông điệp log và chính sách đóng kết nối; cần kiểm tra cấu hình thực tế trước khi chốt tiêu chí.
+The primary scope is **Tomcat acting as a servlet container for Java web applications** (for example, Tomcat 10.1 using `jakarta.servlet`). Different versions and deployments may alter status codes, log messages, and connection-closing behavior; check the actual configuration before finalizing pass/fail criteria.
 
-## 2. Điều gì xảy ra khi một request upload đi vào Tomcat?
+## 2. What Happens When an Upload Request Enters Tomcat?
 
 ```mermaid
 flowchart LR
-    C[Client gửi HTTP body] --> P[Proxy / Load Balancer nếu có]
+    C[Client sends HTTP body] --> P[Proxy / Load Balancer if present]
     P --> T[Tomcat HTTP Connector]
-    T --> R[Đọc request body / phân tích multipart]
-    R --> S[Servlet xử lý]
-    R --> TMP[(Vùng lưu tạm)]
-    S --> OUT[(Nơi lưu tệp)]
+    T --> R[Read request body / parse multipart]
+    R --> S[Servlet processing]
+    R --> TMP[(Temporary storage)]
+    S --> OUT[(File destination)]
     S --> RESP[HTTP response]
 ```
 
-Một request có thể đi qua reverse proxy trước khi tới Tomcat. Proxy có thể đệm toàn bộ body rồi mới gửi tới backend. Khi đó, việc ngắt kết nối giữa trình duyệt và proxy **không nhất thiết** tạo ra một request bị ngắt tại Tomcat; proxy có thể đã nhận hết dữ liệu. Vì vậy, nên chạy hai nhóm: gửi **trực tiếp** tới Tomcat để kiểm thử container và gửi **qua proxy** để xác minh hành vi toàn hệ thống.
+A request may pass through a reverse proxy before reaching Tomcat. A proxy can buffer the entire request body before forwarding it to the backend. In that case, a disconnect between browser and proxy **does not necessarily** produce an aborted request at Tomcat; the proxy may have already received all bytes. Therefore, run two test groups: send **directly** to Tomcat to test the container, and send **through the proxy** to verify end-to-end behavior.
 
-Với Servlet nhận `multipart/form-data`, lời gọi `request.getPart("file")` hoặc `request.getParts()` có thể kích hoạt phân tích multipart. Dữ liệu có thể được ghi vào vùng tạm theo cấu hình `@MultipartConfig` trước khi mã xử lý tệp của ứng dụng chạy. Với Servlet đọc `request.getInputStream()`, mã ứng dụng trực tiếp tiêu thụ luồng body. Hai kiểu này có điểm tiêu thụ tài nguyên khác nhau và cần được xác định rõ trong mỗi phép thử.
+For a Servlet receiving `multipart/form-data`, calling `request.getPart("file")` or `request.getParts()` can trigger multipart parsing. Data may be written to temporary storage according to `@MultipartConfig` before application file-handling code executes. For a Servlet reading `request.getInputStream()`, application code consumes the body stream directly. These two approaches consume resources at different points and must be clearly distinguished in each test.
 
-Phân biệt bốn hiện tượng thường bị nhầm:
+Distinguish four commonly confused phenomena:
 
-| Hiện tượng | Điều cần kiểm thử | Tín hiệu thường thấy |
+| Phenomenon | What to Test | Typical Signals |
 |---|---|---|
-| **Upload lớn** | Kích thước tệp và tổng request có nằm trong giới hạn? Có làm đầy disk/heap? | Thành công, bị từ chối vì quá lớn, hoặc socket bị đóng khi body chưa gửi hết |
-| **Client gửi chậm nhưng đều** | Tomcat có chịu được thời gian upload kéo dài và số kết nối đồng thời? | Thời gian xử lý dài; thread, kết nối hoặc tài nguyên tạm tăng |
-| **Client ngừng gửi giữa body** | Cơ chế timeout khi không còn byte mới có tác dụng không? | Timeout, đóng socket, đôi khi có HTTP 408 tùy đường đi |
-| **Client tự ngắt kết nối** | Request dở dang có được dọn và hệ thống còn phục vụ request khác? | EOF, connection reset, broken pipe, `ClientAbortException` hoặc không có response đầy đủ |
+| **Large upload** | Are file size and total request size within limits? Does it exhaust disk/heap? | Success, rejection for exceeding limit, or socket closed before full body is sent |
+| **Steady slow client** | Can Tomcat sustain long upload durations and concurrent slow connections? | Long processing time; increased active threads, connections, or temporary storage |
+| **Client stalls mid-body** | Does the no-data read timeout take effect? | Timeout, socket closed, sometimes HTTP 408 depending on path |
+| **Client disconnects abruptly** | Are partial request resources cleaned up and can the server handle subsequent requests? | EOF, connection reset, broken pipe, `ClientAbortException`, or incomplete/missing response |
 
-**Lưu ý về timeout:** client gửi một lượng byte nhỏ nhưng *đều đặn* có thể vượt qua các timeout dựa trên khoảng thời gian không có dữ liệu. `connectionUploadTimeout` không phải là giới hạn tổng số giây được phép cho một lượt upload.
+**Note on timeouts:** A client sending a small but *steady* stream of bytes can bypass timeouts based on idle intervals without data. `connectionUploadTimeout` is not a total elapsed-time cap for an upload.
 
-## 3. Chọn giới hạn và chuẩn bị môi trường kiểm thử
+## 3. Choosing Limits and Preparing the Test Environment
 
-Nên sử dụng một môi trường riêng có cùng cấu hình quan trọng với production: phiên bản Tomcat, Java, connector HTTP/1.1 hay HTTP/2, reverse proxy, bộ nhớ, vùng tạm và chính sách lưu file. Trước khi test, xác nhận quyền truy cập log, công cụ theo dõi JVM/OS và cách xóa dữ liệu thử nghiệm.
+Use an isolated environment matching key production settings: Tomcat version, Java version, HTTP/1.1 or HTTP/2 connector, reverse proxy, memory, temporary directory, and storage policy. Before testing, verify access to logs, JVM/OS monitoring tools, and test-data cleanup procedures.
 
-Ví dụ chọn ngân sách cho endpoint `POST /demo/upload`:
+Example test budget for `POST /demo/upload`:
 
-| Thành phần | Ngưỡng minh họa | Ý nghĩa |
+| Component | Illustrative Threshold | Meaning |
 |---|---:|---|
-| Mỗi tệp multipart | 200 MiB | `@MultipartConfig(maxFileSize)` |
-| Toàn bộ multipart request | 210 MiB | `@MultipartConfig(maxRequestSize)`, bao gồm phần phụ của multipart |
-| Ngưỡng ghi tệp multipart ra disk | 1 MiB | `@MultipartConfig(fileSizeThreshold)` |
-| Timeout đọc trong lúc upload bị đứng | 10 giây | Thí nghiệm với `disableUploadTimeout=false` và `connectionUploadTimeout=10000` |
-| Giới hạn nuốt phần body còn lại sau khi hủy đọc | 2 MiB | Ví dụ `maxSwallowSize=2097152` |
+| Individual multipart file | 200 MiB | `@MultipartConfig(maxFileSize)` |
+| Total multipart request | 210 MiB | `@MultipartConfig(maxRequestSize)`, including multipart overhead |
+| Multipart disk spill threshold | 1 MiB | `@MultipartConfig(fileSizeThreshold)` |
+| Read timeout when upload stalls | 10 seconds | Experiment with `disableUploadTimeout=false` and `connectionUploadTimeout=10000` |
+| Remaining body swallow limit after abort | 2 MiB | Example `maxSwallowSize=2097152` |
 
-**Các ngưỡng trên chỉ là cấu hình thử nghiệm**, không phải giá trị mặc định hay khuyến nghị cố định cho production. Khi xây dựng tiêu chí, cần thống nhất cả giới hạn tại proxy, Servlet, container, ứng dụng và nơi lưu trữ.
+**The thresholds above are test configurations only**, not defaults or fixed production recommendations. When defining criteria, align limits across proxy, Servlet, container, application, and storage.
 
-### 3.1. Cấu hình Connector cần hiểu
+### 3.1. Connector Settings to Understand
 
-Ví dụ sau minh họa một Connector HTTP/1.1 trong `conf/server.xml`. Chỉ dùng cho môi trường test phù hợp và xác nhận thuộc tính được hỗ trợ trên phiên bản Tomcat đang chạy:
+The following example illustrates an HTTP/1.1 Connector in `conf/server.xml`. Use only in an appropriate test environment and confirm attribute support on the running Tomcat version:
 
 ```xml
 <Connector
@@ -72,17 +72,17 @@ Ví dụ sau minh họa một Connector HTTP/1.1 trong `conf/server.xml`. Chỉ 
     maxSwallowSize="2097152" />
 ```
 
-- `connectionTimeout` là timeout của connector khi chờ dữ liệu ở các pha kết nối/request theo giao thức, **không nên suy diễn** thành tổng thời gian được phép để tải lên một tệp.
-- Khi `disableUploadTimeout="false"`, `connectionUploadTimeout` có thể được dùng trong giai đoạn nhận request body. Nó kiểm soát **thời gian chờ hoạt động đọc**, khác với giới hạn tổng thời lượng.
-- `maxSwallowSize` chi phối lượng request body mà Tomcat cố đọc rồi bỏ qua sau khi quá trình xử lý đã từ chối/hủy đọc. Nếu body còn quá nhiều, Tomcat có thể đóng socket trước khi client nhận đầy đủ HTTP response. Đặt `-1` cho phép nuốt không giới hạn nên có hệ quả về tài nguyên và cần cân nhắc kỹ.
-- `maxPostSize` chủ yếu giới hạn dữ liệu POST mà Tomcat phân tích thành **request parameters** trong các tình huống được hỗ trợ. Đây **không** phải giới hạn phổ quát cho mọi upload, mọi `Content-Type` hay luồng `ServletInputStream`.
-- `maxThreads`, `maxConnections` và cơ chế executor quyết định năng lực chịu tải; số connection đang mở không đồng nghĩa với số thread đang bận. Với Servlet đồng bộ, một lần đọc body bị chặn có thể giữ thread xử lý.
+- `connectionTimeout` is the connector timeout waiting for data in protocol connection/request phases; **do not interpret it** as the total allowed time to upload a file.
+- When `disableUploadTimeout="false"`, `connectionUploadTimeout` can be used while reading the request body. It controls **read operation wait time**, unlike a total duration cap.
+- `maxSwallowSize` governs how much remaining request body Tomcat tries to read and discard after processing has rejected or aborted reading. If too much body remains, Tomcat may close the socket before the client receives the full HTTP response. Setting `-1` allows unlimited swallowing, which has resource implications and must be weighed carefully.
+- `maxPostSize` primarily limits POST data that Tomcat parses into **request parameters** in supported scenarios. It is **not** a universal limit for all uploads, all `Content-Type`s, or raw `ServletInputStream` reads.
+- `maxThreads`, `maxConnections`, and the executor determine capacity; open connection count does not equal busy thread count. With synchronous Servlets, blocking body reads can hold worker threads.
 
-Nếu có proxy, cũng kiểm tra giới hạn body và các timeout tương ứng (ví dụ `client_max_body_size`, timeout đọc body hoặc chế độ request buffering của Nginx). Một lỗi `413` có thể xuất phát từ proxy trước khi request tới Tomcat.
+If a proxy is present, check its body size limits and timeouts as well (such as Nginx `client_max_body_size`, client body read timeout, or request buffering mode). A `413` error may originate at the proxy before the request ever reaches Tomcat.
 
-### 3.2. Dữ liệu đầu vào và quan sát
+### 3.2. Test Inputs and Observations
 
-Chuẩn bị các tệp 1 MiB, 199 MiB và 205 MiB. Có thể tạo tệp có kích thước logic bằng Python 3 trên máy kiểm thử:
+Prepare files of 1 MiB, 199 MiB, and 205 MiB. You can create files of specific logical sizes using Python 3 on the test machine:
 
 ```python
 from pathlib import Path
@@ -94,13 +94,13 @@ for size_mib in (1, 199, 205):
     print(target, target.stat().st_size)
 ```
 
-`truncate` có thể tạo tệp thưa (sparse file); khi `curl` đọc tệp, lượng byte logic của nó vẫn được gửi. Để kiểm tra nội dung thực và checksum sau khi lưu, nên dùng thêm một tệp có dữ liệu không đồng nhất và so sánh SHA-256.
+`truncate` may create sparse files; when `curl` reads the file, its full logical byte count is still transmitted. To verify content integrity and checksums after saving, also use a file with non-uniform data and compare SHA-256 hashes.
 
-Ghi lại **đường đi của request** (trực tiếp hay qua proxy), phiên bản HTTP, giới hạn đã áp dụng, dung lượng trống của thư mục tạm, số thread/kết nối trước test và thời điểm bắt đầu. Không sử dụng tệp nhạy cảm làm dữ liệu thử.
+Record the **request path** (direct or via proxy), HTTP version, configured limits, free space in the temp directory, baseline thread/connection counts, and start time. Never use sensitive files as test payloads.
 
-## 4. Servlet mẫu để tái hiện và đo lường upload
+## 4. Sample Servlet to Reproduce and Measure Uploads
 
-Ví dụ sử dụng Jakarta Servlet API tương thích Tomcat 10.1+. Đóng gói vào một ứng dụng WAR có context path `/demo` và đặt tên phần multipart là `file`. Servlet lưu file vào vùng tạm của webapp, đếm số byte thực đọc rồi xóa bản thử nghiệm. Đây là endpoint kiểm thử, không phải thiết kế lưu file production.
+This example uses the Jakarta Servlet API compatible with Tomcat 10.1+. Package it in a WAR with context path `/demo` and multipart field name `file`. The Servlet writes the upload to the webapp's temp directory, counts actual bytes read, and deletes the test file. This is a test probe endpoint, not a production file-storage design.
 
 ```java
 package example;
@@ -166,13 +166,13 @@ public class UploadProbeServlet extends HttpServlet {
             response.setContentType("text/plain;charset=UTF-8");
             response.getWriter().println("received=" + bytes);
         } catch (IllegalStateException limitProblem) {
-            // Minh họa cách phản hồi lỗi giới hạn trong endpoint thử nghiệm.
+            // Illustrates limit error handling in the test endpoint.
             getServletContext().log("Multipart limit/state failure", limitProblem);
             if (!response.isCommitted()) {
                 response.sendError(413, "Upload rejected");
             }
         } catch (IOException ioProblem) {
-            // Có thể do client đóng socket, đĩa lỗi hoặc nguyên nhân I/O khác.
+            // May be caused by client closing socket, disk error, or other I/O failure.
             getServletContext().log("Upload I/O failure", ioProblem);
             throw ioProblem;
         } finally {
@@ -198,28 +198,28 @@ public class UploadProbeServlet extends HttpServlet {
 }
 ```
 
-Lời gọi `getPart` có thể đọc gần như toàn bộ request trước khi vòng lặp sao chép bắt đầu. Vì thế, thời gian `durationMs` bao gồm cả giai đoạn phân tích multipart. Trong thực tế, có trường hợp Tomcat từ chối request ngay tại connector/parser và Servlet không được gọi. Không được chỉ dựa vào log trong Servlet để kết luận request đã đến Tomcat hay chưa.
+Calling `getPart` may read almost the entire request before the copy loop starts. Therefore, `durationMs` includes the multipart parsing phase. In practice, Tomcat may reject requests at the connector/parser level before the Servlet is even invoked. Never rely solely on Servlet logs to determine whether a request reached Tomcat.
 
-Đoạn `catch (IllegalStateException)` là cách phản hồi đơn giản cho demo; lỗi này còn có thể do trạng thái không hợp lệ khác. Hệ thống thật cần phân loại rõ nguồn lỗi và thống nhất mapping lỗi qua tầng xử lý exception. Nếu client đã ngắt, `sendError` cũng có thể thất bại hoặc không đến được client.
+The `catch (IllegalStateException)` block is a simple demo error response; `IllegalStateException` can also stem from other invalid states. Real systems should classify error sources clearly and standardize error mapping via an exception-handling layer. If the client has already disconnected, `sendError` may fail or never reach the client.
 
-## 5. Thiết kế ma trận kiểm thử
+## 5. Designing the Test Matrix
 
-| Mã | Kịch bản | Kết quả cần xác minh |
+| ID | Scenario | Results to Verify |
 |---|---|---|
-| U01 | Tệp 1 MiB, đường truyền bình thường | `201`, số byte nhận đúng, tài nguyên được dọn |
-| U02 | Tệp 199 MiB dưới giới hạn | Hoàn tất không tràn heap/disk; `201` và byte count đúng |
-| U03 | Tệp 205 MiB vượt `maxFileSize` | Bị từ chối; có thể nhận `413` hoặc connection close/reset tùy tầng xử lý |
-| U04 | Client gửi chậm nhưng liên tục | Không bị đánh đồng với kết nối đứng; đo tổng thời gian, thread và disk tạm |
-| U05 | Client gửi một phần rồi đứng quá timeout đọc | Socket được xử lý theo timeout; không giữ request dở mãi |
-| U06 | Client tự đóng kết nối khi đang POST | Không có bản upload hoàn chỉnh giả; file tạm và tài nguyên được dọn |
-| U07 | Client đọc response rất chậm hoặc ngắt khi download | Ghi nhận lỗi ghi response; thread và output stream hồi phục |
-| U08 | Một nhóm client chậm/abort song song rồi gửi request bình thường | Sức khỏe hệ thống phục hồi; request bình thường vẫn đáp ứng |
+| U01 | 1 MiB file, normal network | `201`, accurate byte count, resources cleaned up |
+| U02 | 199 MiB file below limit | Completes without heap/disk exhaustion; `201` and accurate byte count |
+| U03 | 205 MiB file exceeding `maxFileSize` | Rejected; may receive `413` or connection close/reset depending on handling layer |
+| U04 | Client sends slowly but continuously | Not conflated with stalled connection; measure total duration, threads, and temp disk |
+| U05 | Client sends part of body then stalls past read timeout | Socket handled per timeout; partial request not held indefinitely |
+| U06 | Client closes connection mid-POST | No false completed upload; temp files and resources cleaned up |
+| U07 | Client reads response very slowly or aborts download | Response write failure recorded; thread and output stream recover |
+| U08 | Small group of slow/aborting clients in parallel, followed by normal request | System health recovers; normal request still served promptly |
 
-Mã HTTP chính xác không phải lúc nào cũng dự đoán được. Ví dụ, `curl` có thể hiển thị `HTTP=000` khi socket đóng trước lúc nhận status line. HTTP `499` là quy ước của một số reverse proxy (chẳng hạn Nginx), **không phải mã HTTP do Tomcat bắt buộc trả về**. Hãy đánh giá kết quả bằng nhiều tín hiệu thay vì ép mọi client abort phải có cùng một mã.
+Exact HTTP codes are not always predictable. For instance, `curl` may report `HTTP=000` if the socket closes before the status line arrives. HTTP `499` is a convention of some reverse proxies (such as Nginx), **not an HTTP status Tomcat is required to return**. Evaluate outcomes using multiple signals rather than requiring every client abort to produce the same status code.
 
-## 6. Thực hiện upload bình thường và upload vượt ngưỡng
+## 6. Executing Normal and Over-Limit Uploads
 
-Đổi URL dưới đây cho khớp host, port và context path thực tế. Nên thử trực tiếp vào connector trước:
+Adjust the URLs below to match your actual host, port, and context path. Test directly against the connector first:
 
 ```bash
 curl --http1.1 -v \
@@ -241,17 +241,17 @@ curl --http1.1 -v \
   http://127.0.0.1:8080/demo/upload
 ```
 
-Với U01 và U02, kiểm tra status `201` và nội dung `received=...`. `size_upload` của `curl` thường lớn hơn kích thước tệp vì còn boundary và header multipart. Không so sánh giá trị `size_upload` trực tiếp với `maxFileSize`; trường này đếm payload HTTP đã gửi, còn `maxFileSize` áp cho từng `Part`.
+For U01 and U02, verify status `201` and `received=...` in the body. `curl`'s `size_upload` is typically larger than the file size because it includes multipart boundaries and headers. Do not compare `size_upload` directly against `maxFileSize`; `size_upload` counts total HTTP payload sent, whereas `maxFileSize` applies per `Part`.
 
-Với U03, ghi lại đồng thời response, stderr của `curl`, log Servlet/Tomcat và truy cập mạng. Khi Tomcat ngừng đọc do giới hạn kích thước, `maxSwallowSize` có thể khiến kết nối bị đóng trước khi `curl` nhận mã `413`. Xem đây là kết quả có thể giải thích được, nhưng ứng dụng nên hướng tới phản hồi lỗi rõ ràng trong đường đi triển khai của mình. Nếu proxy có giới hạn thấp hơn 205 MiB, request có thể bị chặn trước khi vào Tomcat.
+For U03, capture the response, `curl` stderr, Servlet/Tomcat logs, and network behavior together. When Tomcat stops reading due to size limits, `maxSwallowSize` may cause the connection to close before `curl` receives `413`. Treat this as an explainable outcome, though production applications should aim for clear error responses along their deployment path. If a proxy has a lower limit than 205 MiB, the request may be blocked before reaching Tomcat.
 
-Sau mỗi lượt, kiểm tra thư mục tạm không tăng liên tục và các request nhỏ tiếp theo vẫn thành công. Thất bại cần được ghi nhận nếu file thử nghiệm tồn tại lâu dài hoặc không còn dung lượng cho lượt tiếp theo.
+After each run, verify that the temp directory does not grow continuously and subsequent small requests still succeed. Record a failure if test files persist or disk space runs out for the next run.
 
-## 7. Kiểm thử client gửi dữ liệu chậm
+## 7. Testing Slow Clients
 
-### 7.1. Gửi đều với băng thông giới hạn
+### 7.1. Steady Rate-Limited Upload
 
-Lệnh sau giới hạn tốc độ upload khoảng 64 KiB/giây. Tệp 1 MiB có thời gian truyền lý thuyết khoảng 16 giây, chưa tính overhead:
+The following command limits upload speed to about 64 KiB/s. A 1 MiB file takes roughly 16 seconds theoretically, excluding overhead:
 
 ```bash
 curl --http1.1 -v \
@@ -261,11 +261,11 @@ curl --http1.1 -v \
   http://127.0.0.1:8080/demo/upload
 ```
 
-Quan sát `currentThreadsBusy`, số kết nối, request đang chạy và tổng thời gian. Với Servlet đồng bộ, nếu nhiều request cùng chờ đọc body, thread có thể bị chiếm trong thời gian đáng kể. Một request chạy quá 10 giây **không đủ** để kết luận `connectionUploadTimeout=10000` không hoạt động: timeout đọc thường được làm mới khi có dữ liệu tiếp tục đến.
+Observe `currentThreadsBusy`, connection counts, active requests, and total duration. With synchronous Servlets, if many requests block waiting to read body bytes, threads may be occupied for a significant time. A request taking longer than 10 seconds **is not sufficient** to conclude that `connectionUploadTimeout=10000` is broken: read timeouts typically reset whenever new data arrives.
 
-### 7.2. Client gửi một phần body rồi dừng hẳn
+### 7.2. Client Sends Partial Body Then Stalls Completely
 
-Để xác minh timeout do **không có byte mới**, dùng một client TCP kiểm soát thời điểm gửi. Mẫu Python 3 tạo request multipart hợp lệ, gửi đoạn đầu, chờ 15 giây rồi thử gửi phần còn lại:
+To verify timeouts caused by **no new bytes arriving**, use a TCP client that controls send timing. This Python 3 example builds a valid multipart request, sends the initial segment, waits 15 seconds, and then attempts to send the rest:
 
 ```python
 import socket
@@ -292,7 +292,7 @@ headers = (
 with socket.create_connection((host, port), timeout=5) as sock:
     sock.settimeout(20)
     sock.sendall(headers + body[:256])
-    time.sleep(15)  # Lớn hơn timeout đọc 10 giây của ví dụ.
+    time.sleep(15)  # Longer than the 10s read timeout in the example.
     try:
         sock.sendall(body[256:])
         print(sock.recv(4096))
@@ -300,15 +300,15 @@ with socket.create_connection((host, port), timeout=5) as sock:
         print("Socket closed or timed out:", type(exc).__name__)
 ```
 
-Nếu Connector thật đang áp dụng timeout đọc 10 giây ở pha này, kết nối có thể bị đóng trong lúc client đứng. Phản hồi có thể là HTTP lỗi, EOF hoặc reset tùy triển khai. Đo bằng timestamp ở client và log server. Không khẳng định mọi trường hợp luôn trả `408`; một số trường hợp không có response HTTP hoàn chỉnh.
+If the Connector applies the 10-second read timeout in this phase, the connection may close while the client stalls. The outcome may be an HTTP error, EOF, or reset depending on implementation. Measure via client timestamps and server logs. Do not assert that every case must return `408`; some cases end without a complete HTTP response.
 
-Lặp lại với thời gian đứng **ngắn hơn** ngưỡng cấu hình, sau đó với ngưỡng dài hơn. Điều này giúp phân biệt timeout hoạt động với lỗi mạng ngẫu nhiên. Đối chiếu cách proxy buffer body nếu thử lại qua proxy.
+Repeat with a stall duration **shorter** than the configured threshold, then longer. This distinguishes active timeout enforcement from random network errors. Compare against proxy body buffering when retesting through a proxy.
 
-## 8. Kiểm thử client ngắt kết nối đột ngột
+## 8. Testing Abrupt Client Disconnects
 
-### 8.1. Ngắt giữa chừng khi POST
+### 8.1. Aborting Mid-POST
 
-Khởi động upload lớn với tốc độ giới hạn, chờ vài giây để request đang gửi, sau đó nhấn **Ctrl+C**:
+Start a large rate-limited upload, wait a few seconds while data is transferring, and press **Ctrl+C**:
 
 ```bash
 curl --http1.1 -v \
@@ -317,15 +317,15 @@ curl --http1.1 -v \
   http://127.0.0.1:8080/demo/upload
 ```
 
-Ghi lại thời điểm ngắt, số byte `curl` đã gửi và kết quả ở phía server. Client chủ động dừng thường **không nhận được response cuối**; vì thế không đặt tiêu chí rằng phải nhìn thấy `4xx` tại client. Ở phía Tomcat có thể xuất hiện `EOFException`, `ClientAbortException`, `Broken pipe` hoặc `Connection reset by peer`; thông điệp chính xác tùy thời điểm, giao thức và hệ điều hành. Cũng có trường hợp Tomcat không log một exception rõ ràng.
+Record the abort timestamp, bytes `curl` reported sending, and server-side observations. A client that aborts actively usually **does not receive a final response**; do not require `4xx` on the client. On Tomcat, you may see `EOFException`, `ClientAbortException`, `Broken pipe`, or `Connection reset by peer`; the exact message depends on timing, protocol, and OS. Sometimes Tomcat logs no explicit exception at all.
 
-Kiểm tra tệp tạm do multipart parser tạo, bản sao ứng dụng đang viết, file descriptor, request đang xử lý và tốc độ phục hồi. Nếu ứng dụng lưu dữ liệu vào hệ thống khác, cần xác nhận cơ chế đánh dấu hoàn tất, hủy transaction hoặc dọn upload chưa hoàn chỉnh.
+Check temp files created by the multipart parser, partial files written by the application, file descriptors, active requests, and recovery speed. If the application writes to external storage, verify completion markers, transaction rollback, or incomplete-upload cleanup.
 
-**Không dùng số byte client báo đã gửi để khẳng định server đã ghi đủ số byte đó.** Dữ liệu có thể đang nằm trong buffer TCP, proxy hoặc bộ đệm parser. Cần đo từ phía server và đối chiếu checksum khi upload thành công.
+**Do not use client-reported bytes sent to claim the server wrote all those bytes.** Data may still sit in TCP buffers, proxy buffers, or parser buffers. Measure on the server side and verify checksums on successful uploads.
 
-### 8.2. Client nhận dữ liệu chậm hoặc ngắt khi đang download
+### 8.2. Client Reads Slowly or Disconnects Mid-Download
 
-Chiều ngược lại cũng đáng kiểm thử nếu ứng dụng có endpoint tải file:
+The reverse direction is also worth testing if the application has download endpoints:
 
 ```bash
 curl --http1.1 -v \
@@ -334,30 +334,30 @@ curl --http1.1 -v \
   http://127.0.0.1:8080/demo/large-download
 ```
 
-Trong lúc response đang truyền, nhấn **Ctrl+C** và kiểm tra Servlet có đóng `OutputStream`, handle file và giải phóng thread không. Một lỗi khi **ghi response** khác với lỗi khi **đọc upload**, dù cả hai đều có thể hiện ra là connection reset. Nếu server đã commit status `200` rồi mới bị ngắt, access log có thể vẫn hiển thị `200`; không đồng nghĩa client đã nhận tệp nguyên vẹn.
+While the response is streaming, press **Ctrl+C** and verify the Servlet closes its `OutputStream`, file handles, and frees its worker thread. A failure **writing the response** differs from a failure **reading an upload**, even though both may manifest as connection reset. If the server already committed status `200` before the disconnect, the access log may still show `200`; that does not mean the client received the intact file.
 
-### 8.3. Một số tình huống biên nên thử thêm
+### 8.3. Additional Edge Cases to Test
 
-- Ngắt ngay sau khi gửi header nhưng trước body, ngắt giữa body và ngắt sau byte cuối nhưng trước response.
-- Body có `Content-Length`, body dạng chunked (nếu được hỗ trợ) và multipart có nhiều `Part`.
-- Request có `Expect: 100-continue` để quan sát việc client có gửi body sau phản hồi sơ bộ hay không.
-- HTTP/1.1 keep-alive và HTTP/2, nếu hệ thống thực sự sử dụng; kiểm tra đóng stream so với đóng cả kết nối.
-- Client timeout rồi tự retry: xác minh việc ghi file không bị nhân đôi. Ứng dụng cần cơ chế idempotency hoặc định danh upload khi nghiệp vụ yêu cầu.
+- Disconnect right after headers before body, mid-body, and after the final body byte before the response arrives.
+- Bodies with `Content-Length`, chunked bodies (if supported), and multipart requests with multiple `Part`s.
+- Requests with `Expect: 100-continue` to observe whether the client sends the body after the interim response.
+- HTTP/1.1 keep-alive and HTTP/2, if actually used; verify stream closure vs. full connection closure.
+- Client timeout followed by automatic retry: verify file writes are not duplicated. Applications require idempotency or upload IDs when business logic demands it.
 
-## 9. Quan sát và xác định nguyên nhân
+## 9. Observability and Root-Cause Identification
 
-Không kết luận chỉ từ một log line. Với từng kịch bản, thu thập:
+Never conclude from a single log line. For each scenario, collect:
 
-| Nguồn | Dữ liệu cần ghi | Câu hỏi cần trả lời |
+| Source | Data to Record | Question to Answer |
 |---|---|---|
-| Client | Status, lỗi socket, byte đã gửi/nhận, thời gian, thời điểm ngắt | Client thấy phản hồi hay bị đóng kết nối? |
-| Reverse proxy | Request ID, upstream status, bytes, timeout, buffering | Request có thật sự tới Tomcat? |
-| Tomcat access log | Thời gian, method/path, status, số byte response, thời lượng | Request được Tomcat xử lý đến giai đoạn nào? |
-| Log ứng dụng/Tomcat | Bắt đầu/hoàn tất, exception chain, byte thực đọc, lỗi cleanup | Lỗi xảy ra khi parse, đọc, lưu hay ghi response? |
-| JMX/metrics | `currentThreadsBusy`, số connection, request count, error count, thời gian xử lý | Tài nguyên có bị giữ sau khi request kết thúc? |
-| JVM và hệ điều hành | Heap, GC, CPU, số file descriptor/handle, disk và inode trống | Có rò rỉ bộ nhớ, file tạm hoặc cạn disk không? |
+| Client | Status, socket errors, bytes sent/received, timing, disconnect timestamp | Did the client see a response or a closed connection? |
+| Reverse proxy | Request ID, upstream status, bytes, timeouts, buffering | Did the request actually reach Tomcat? |
+| Tomcat access log | Timestamp, method/path, status, response bytes, duration | How far did Tomcat process the request? |
+| Application/Tomcat logs | Start/completion, exception chain, actual bytes read, cleanup errors | Did the failure happen during parsing, reading, saving, or writing response? |
+| JMX/metrics | `currentThreadsBusy`, connection count, request count, error count, processing time | Are resources retained after the request ends? |
+| JVM and OS | Heap, GC, CPU, file descriptor/handle count, free disk and inodes | Are memory, temp files, or disk space leaking or exhausted? |
 
-Có thể bật `AccessLogValve` với các trường đủ để đối chiếu; ví dụ pattern dùng `%D` để ghi thời lượng request tính theo mili giây:
+You can enable `AccessLogValve` with fields sufficient for correlation; for example, a pattern using `%D` records request duration in milliseconds:
 
 ```xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -367,55 +367,55 @@ Có thể bật `AccessLogValve` với các trường đủ để đối chiếu
        pattern="%h %t &quot;%r&quot; %s %b %D" />
 ```
 
-Nếu đã có access log trong cấu hình, cập nhật nó một cách có kiểm soát thay vì khai báo trùng Valve. Để điều tra chính xác hơn, thêm request ID xuyên suốt proxy và ứng dụng, timestamp có độ phân giải phù hợp, số byte thực được server xử lý và lý do kết thúc. Hạn chế ghi tên file nhạy cảm, body hay thông tin xác thực vào log.
+If an access log is already configured, update it in a controlled manner instead of declaring a duplicate Valve. For finer investigation, add a request ID across proxy and application, high-resolution timestamps, actual bytes processed by the server, and termination reason. Avoid logging sensitive filenames, request bodies, or credentials.
 
-Trong JMX, các MBean thuộc nhóm `ThreadPool` và `GlobalRequestProcessor` của Connector thường cung cấp chỉ số hữu ích (ví dụ `currentThreadsBusy`, `requestCount`, `errorCount`, `bytesReceived`). Tên cụ thể còn phụ thuộc giao thức và cấu hình; xác nhận từ instance đang chạy. Việc socket được đóng không chứng minh mọi tệp tạm đã xóa: phải đo thư mục tạm và nơi ứng dụng tự ghi riêng biệt.
+In JMX, MBeans in the Connector's `ThreadPool` and `GlobalRequestProcessor` groups typically expose useful metrics (such as `currentThreadsBusy`, `requestCount`, `errorCount`, `bytesReceived`). Exact names depend on protocol and configuration; verify against the running instance. Socket closure does not prove all temp files were deleted: inspect the temp directory and application output directory separately.
 
-## 10. Kiểm thử đồng thời và khả năng phục hồi
+## 10. Concurrency and Resilience Testing
 
-Sau khi kiểm thử từng request, thực hiện một bài tải **có giới hạn** trong môi trường cô lập:
+After single-request tests, run a **bounded** concurrency test in an isolated environment:
 
-1. Đo baseline bằng 10–20 request nhỏ bình thường; lưu latency p50/p95, error rate, số thread bận và dung lượng disk trống.
-2. Chạy một nhóm nhỏ client chậm, ví dụ 5 kết nối, rồi tăng từng mức 10 và 20 nếu tài nguyên cho phép. Giữ một nhóm request nhỏ làm đối chứng.
-3. Chủ động ngắt một phần client đang upload và ghi thời điểm ngắt. Theo dõi số request còn chạy, `currentThreadsBusy` và tệp tạm trong vài chu kỳ quan sát.
-4. Dừng tải, chạy lại nhóm request nhỏ; so sánh latency, lỗi và dung lượng trống với baseline.
-5. Lặp lại qua reverse proxy; phân biệt kết quả do proxy giới hạn, timeout hoặc buffering.
+1. Measure a baseline with 10–20 small normal requests; record p50/p95 latency, error rate, busy threads, and free disk space.
+2. Run a small group of slow clients, e.g., 5 connections, then step up to 10 and 20 if resources allow. Keep a parallel stream of small requests as a control group.
+3. Deliberately abort a subset of uploading clients and record abort timestamps. Monitor active requests, `currentThreadsBusy`, and temp files across several observation intervals.
+4. Stop the load and rerun the small request group; compare latency, errors, and free disk space against the baseline.
+5. Repeat through the reverse proxy; distinguish proxy limits, timeouts, or buffering effects.
 
-Không nên khởi động hàng trăm upload 199 MiB cùng lúc nếu chưa tính ngân sách disk, băng thông và số kết nối. Một phép thử đúng phải tạo áp lực được đo lường, có điều kiện dừng, ghi lại cấu hình và có thể tái lập.
+Do not launch hundreds of concurrent 199 MiB uploads without budgeting disk, bandwidth, and connection counts. A valid test applies measured pressure with defined stop conditions, recorded configuration, and repeatability.
 
-Một mẫu bảng ghi kết quả:
+Sample results table template:
 
-| Run ID | Đường đi / giao thức | Kịch bản | Client outcome | Tomcat outcome | Temp sau test | Threads hồi phục | Đánh giá |
+| Run ID | Path / Protocol | Scenario | Client Outcome | Tomcat Outcome | Temp After Test | Threads Recovered | Assessment |
 |---|---|---|---|---|---|---|---|
-| RUN-01 | Direct / HTTP/1.1 | U01 - 1 MiB | `201` | Nhận đủ byte | Sạch | Có | PASS nếu các điều kiện đều đạt |
-| RUN-02 | Direct / HTTP/1.1 | U03 - 205 MiB | `413` hoặc reset có lý do | Từ chối vượt ngưỡng | Sạch | Có | Kiểm tra policy + log |
-| RUN-03 | Proxy / HTTP/1.1 | U06 - abort | Client chủ động dừng | Xác định proxy đã forward bao nhiêu | Sạch | Có | So với kỳ vọng của đường đi |
+| RUN-01 | Direct / HTTP/1.1 | U01 - 1 MiB | `201` | Received all bytes | Clean | Yes | PASS if all criteria met |
+| RUN-02 | Direct / HTTP/1.1 | U03 - 205 MiB | `413` or explained reset | Rejected over limit | Clean | Yes | Verify policy + logs |
+| RUN-03 | Proxy / HTTP/1.1 | U06 - abort | Client aborted | Determine how much proxy forwarded | Clean | Yes | Compare to path expectations |
 
-Đây là bảng **mẫu kỳ vọng**, không phải kết quả đã chạy. Không điền PASS trước khi có bằng chứng đo thực tế.
+This is an **expected-result template**, not executed results. Never mark PASS before collecting real measurement evidence.
 
-## 11. Những lỗi triển khai thường được phát hiện
+## 11. Common Implementation Bugs Exposed
 
-**Đặt sai giới hạn kích thước.** Chỉ tăng `maxPostSize` rồi tưởng mọi upload 2 GiB đều bị kiểm soát. Với multipart, cần áp đúng `maxFileSize`, `maxRequestSize`, chính sách của ứng dụng và giới hạn proxy. Với upload streaming, ứng dụng phải tự đếm số byte và từ chối khi vượt ngân sách.
+**Misconfigured size limits.** Increasing `maxPostSize` and assuming 2 GiB uploads are controlled. For multipart uploads, configure `maxFileSize`, `maxRequestSize`, application policy, and proxy limits appropriately. For streaming uploads, the application must count bytes itself and reject once over budget.
 
-**Giữ toàn bộ body trong heap.** Đọc file bằng `readAllBytes()` hoặc gom vào `ByteArrayOutputStream` làm bộ nhớ tăng theo số lượt upload đồng thời. Nên streaming theo buffer cố định và có giới hạn kích thước/disk phù hợp.
+**Buffering entire bodies on the heap.** Calling `readAllBytes()` or collecting into a `ByteArrayOutputStream` scales memory consumption with concurrent uploads. Stream with a fixed-size buffer and enforce size/disk limits.
 
-**Không làm sạch file dở dang.** Client hủy, parser lỗi hoặc lưu file thất bại nhưng ứng dụng không có `finally`/cơ chế cleanup. Test phải kiểm tra cả đường dẫn tạm của Tomcat và thư mục lưu của ứng dụng. Hệ thống production còn cần dọn các file tồn tại sau JVM crash.
+**Failing to clean up partial files.** The client aborts, parsing fails, or saving throws an error, yet the application lacks `finally` cleanup. Tests must inspect both Tomcat's temp path and the application's storage directory. Production systems also need cleanup for files orphaned after a JVM crash.
 
-**Hiểu sai timeout.** Một client gửi đều 1 byte mỗi vài giây không nhất thiết vi phạm idle timeout. Nên đánh giá cả quota tốc độ, số kết nối đồng thời, thời gian nghiệp vụ tổng thể và bảo vệ ở proxy/network phù hợp.
+**Misunderstanding timeouts.** A client steadily sending 1 byte every few seconds may not trigger an idle read timeout. Evaluate rate quotas, concurrent connection caps, overall business-operation deadlines, and appropriate proxy/network protections.
 
-**Nhầm lỗi phía client với lỗi máy chủ.** `Connection reset` không tự động chứng minh Tomcat bị crash; `200` ở access log cũng không chứng minh phía client đã nhận trọn response. Phải ghép client trace, proxy trace, application log và số byte thực.
+**Confusing client faults with server crashes.** `Connection reset` does not automatically prove Tomcat crashed; a `200` in access logs does not prove the client received the full response. Correlate client traces, proxy traces, application logs, and actual byte counts.
 
-**Retry tạo dữ liệu trùng lặp.** Client không nhận ACK cuối nên tự gửi lại dù server đã hoàn tất. Với upload gắn với nghiệp vụ, dùng upload ID, trạng thái hoàn tất rõ ràng và xử lý idempotent theo thiết kế.
+**Retries creating duplicate records.** The client misses the final ACK and retries even though the server completed processing. For business uploads, use upload IDs, explicit completion states, and idempotent handling by design.
 
-## 12. Tiêu chí hoàn thành kiểm thử
+## 12. Test Completion Criteria
 
-Một lượt kiểm thử đạt yêu cầu khi có đủ bằng chứng cho những điểm sau:
+A test cycle is complete when there is sufficient evidence for the following:
 
-- Upload hợp lệ được xử lý đầy đủ, đếm byte chính xác và có thể đối chiếu checksum khi nghiệp vụ lưu file thực.
-- Upload vượt giới hạn bị từ chối đúng tầng; response hoặc cơ chế đóng kết nối được ghi nhận và giải thích, không có file hoàn tất giả.
-- Client gửi chậm liên tục và client ngừng gửi được phân biệt bằng thử nghiệm cùng cấu hình timeout và quan sát thực tế.
-- Khi client abort, ứng dụng không giữ lại dữ liệu dở dang ngoài chính sách đã định; file tạm, handle, thread và connection có xu hướng trở về baseline sau khi xử lý kết thúc.
-- Trong bài tải đồng thời, request bình thường vẫn hoạt động trong ngưỡng SLO đã thống nhất; quá tải nếu có tạo ra phản hồi và log có thể chẩn đoán.
-- Kết quả có timestamp, phiên bản Tomcat/Java, topology, cấu hình giới hạn, số lượng client, lệnh tái hiện và bằng chứng log/metric để người khác chạy lại.
+- Valid uploads are processed completely, byte counts are accurate, and checksums match when real file persistence is tested.
+- Over-limit uploads are rejected at the expected layer; the response or connection-closure behavior is documented and explained, with no false completed files.
+- Steady slow clients and stalled clients are distinguished experimentally alongside actual timeout configuration and observations.
+- Upon client abort, the application does not retain partial data beyond defined policy; temp files, handles, threads, and connections return toward baseline after processing ends.
+- Under concurrent load, normal requests still meet agreed SLO thresholds; overload, if reached, produces diagnosable responses and logs.
+- Results include timestamps, Tomcat/Java versions, topology, limit configuration, client counts, reproduction commands, and log/metric evidence so others can rerun the test.
 
-Sau khi hoàn tất, xóa các fixture lớn, file response và dữ liệu thử trong môi trường test; lưu báo cáo riêng với những thay đổi cấu hình cần xem xét. **Giới hạn, timeout, log và cleanup phải được kiểm thử như một chuỗi xuyên suốt từ client qua Tomcat đến storage**, vì lỗi upload thường nằm ở tương tác giữa các tầng này.
+After completion, remove large fixtures, response artifacts, and test data from the test environment; file a separate report detailing any configuration changes to review. **Limits, timeouts, logs, and cleanup must be tested as an end-to-end chain from client through Tomcat to storage**, because upload failures usually arise at the interactions between these layers.

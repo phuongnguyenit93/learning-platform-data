@@ -1,30 +1,30 @@
-# Phân biệt mô hình nghiệp vụ với entity và mô hình ánh xạ lưu trữ
+# Distinguishing Business Models from Entities and Persistence Mapping Models
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, nhằm giúp người học tổ chức phần mềm theo kiến trúc phân tầng. Trong chương **Tầng truy cập dữ liệu**, ta phân biệt mô hình mô tả nghiệp vụ với các đối tượng được thiết kế để lưu và đọc dữ liệu. Việc hiểu rõ các vai trò này giúp tầng truy cập dữ liệu cô lập công nghệ lưu trữ, đồng thời giữ cho quy tắc nghiệp vụ không bị chi phối bởi cấu trúc bảng hoặc framework ORM.
+This lesson belongs to the module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, aimed at helping learners organize software using layered architecture. In the **Data Access Layer** chapter, we distinguish models that describe business concepts from objects designed to store and read data. Understanding these roles clearly helps the data access layer isolate storage technology while keeping business rules free from table structures or ORM frameworks.
 
-## 1. Một từ “entity”, nhiều ý nghĩa
+## 1. One Word "Entity," Multiple Meanings
 
-Trong tài liệu và mã nguồn Java, từ *entity* thường được dùng cho hai khái niệm khác nhau:
+In Java documentation and codebases, the word *entity* is often used for two different concepts:
 
-- **Domain entity (thực thể miền):** đối tượng nghiệp vụ có danh tính ổn định và vòng đời riêng. Nó biểu diễn một khái niệm trong miền, có thể chứa dữ liệu, hành vi và quy tắc bảo vệ trạng thái.
-- **JPA entity (thực thể ánh xạ):** lớp được đánh dấu bằng `@Entity` để ORM ánh xạ đối tượng với dữ liệu lưu trữ. Lớp này có các yêu cầu và chi tiết kỹ thuật phục vụ việc nạp, lưu, quản lý quan hệ và đồng bộ trạng thái với cơ sở dữ liệu.
+- **Domain entity:** a business object with a stable identity and its own lifecycle. It represents a concept in the domain and can contain data, behaviors, and rules protecting state.
+- **JPA entity (persistence entity):** a class annotated with `@Entity` so an ORM can map the object to stored data. This class carries technical requirements and details for loading, saving, managing relationships, and synchronizing state with the database.
 
-Hai vai trò có thể được đảm nhiệm bởi cùng một lớp, nhưng không đồng nghĩa. Một `Order` trong miền có thể là domain entity vì nó có mã đơn và hành vi hủy. Một `OrderRow` có thể là JPA entity vì nó ánh xạ một hàng trong bảng. Cũng có dự án đặt `@Entity` trực tiếp lên lớp `Order` và dùng nó cho cả hai vai trò.
+Both roles can be fulfilled by the same class, but they are not synonymous. An `Order` in the domain can be a domain entity because it has an order ID and cancellation behavior. An `OrderRow` can be a JPA entity because it maps a row in a table. Some projects also put `@Entity` directly on the `Order` class and use it for both roles.
 
-Vì vậy, khi nói “mô hình nghiệp vụ” và “entity lưu trữ”, cần xác định rõ đang nói đến entity theo ngữ nghĩa miền hay entity theo ngữ nghĩa JPA.
+Therefore, when discussing "business models" and "persistence entities," be explicit about whether you mean an entity in the domain sense or an entity in the JPA sense.
 
-## 2. Mô hình nghiệp vụ trả lời câu hỏi của miền
+## 2. The Business Model Answers Domain Questions
 
-Mô hình nghiệp vụ (domain model) mô tả các khái niệm, mối quan hệ, hành vi, chính sách và bất biến của hoạt động kinh doanh. Ví dụ với đơn hàng, mô hình có thể bao gồm:
+The business model (domain model) describes the concepts, relationships, behaviors, policies, and invariants of business operations. For example, for orders, the model may include:
 
-- `Order` có mã đơn, khách hàng, các dòng hàng và trạng thái.
-- `OrderLine` biểu diễn sản phẩm và số lượng đã đặt.
-- `Money` biểu diễn số tiền cùng loại tiền tệ.
-- `Order.cancel(...)` kiểm tra trạng thái và điều kiện được hủy trước khi chuyển trạng thái.
+- `Order` with an order ID, customer, order lines, and status.
+- `OrderLine` representing a product and ordered quantity.
+- `Money` representing an amount together with currency.
+- `Order.cancel(...)` checking status and cancellation eligibility before transitioning state.
 
-Mô hình này được thiết kế để trả lời câu hỏi như: đơn hàng có được hủy không, số lượng có hợp lệ không, tổng tiền được tính thế nào và trạng thái nào có thể chuyển tiếp. Nó không cần biết dữ liệu được lưu trong PostgreSQL, MySQL, MongoDB hay một hệ thống khác.
+This model is designed to answer questions such as: can the order be cancelled, is the quantity valid, how is the total calculated, and which state transitions are allowed? It does not need to know whether data is stored in PostgreSQL, MySQL, MongoDB, or another system.
 
-Ví dụ miền đơn giản:
+Simple domain example:
 
 ```java
 package com.example.orders.domain;
@@ -58,21 +58,21 @@ public class Order {
 }
 ```
 
-Đoạn mã minh họa một phần mô hình miền; các kiểu `OrderId`, `OrderLine`, `OrderStatus` và exception được giả định đã được định nghĩa. `Order` kiểm tra điều kiện nghiệp vụ và kiểm soát thay đổi trạng thái. Không có annotation JPA, tên bảng hoặc kiểu cột trong ví dụ này.
+This snippet illustrates part of a domain model; `OrderId`, `OrderLine`, `OrderStatus`, and the exception are assumed to be defined. `Order` enforces business conditions and controls state transitions. There are no JPA annotations, table names, or column types in this example.
 
-## 3. Mô hình lưu trữ trả lời câu hỏi của cơ sở dữ liệu và ORM
+## 3. The Persistence Model Answers Database and ORM Questions
 
-Mô hình lưu trữ (persistence model) mô tả cách dữ liệu được biểu diễn để công nghệ lưu trữ có thể đọc, ghi và truy vấn. Với JPA, mô hình này thường gồm các lớp `@Entity`, `@Embeddable`, các quan hệ `@OneToMany`, `@ManyToOne`, khóa chính, khóa ngoại và các thuộc tính phục vụ quản lý phiên bản.
+The persistence model describes how data is represented so the storage technology can read, write, and query it. With JPA, this model typically consists of `@Entity` classes, `@Embeddable` types, `@OneToMany` and `@ManyToOne` associations, primary keys, foreign keys, and fields used for version management.
 
-Mô hình lưu trữ có thể chịu ảnh hưởng bởi:
+The persistence model can be shaped by:
 
-- Cấu trúc bảng, tên cột, kiểu dữ liệu, khóa chính và khóa ngoại.
-- Chiến lược nạp quan hệ (`LAZY` hoặc `EAGER`) và cách ORM theo dõi thay đổi.
-- Ràng buộc duy nhất, chỉ mục, khả năng truy vấn và yêu cầu hiệu năng.
-- Lịch sử schema, khả năng tương thích dữ liệu cũ và quy trình migration.
-- Các trường kỹ thuật như phiên bản để optimistic locking hoặc dấu thời gian phục vụ audit.
+- Table structures, column names, data types, primary keys, and foreign keys.
+- Association fetch strategies (`LAZY` or `EAGER`) and how the ORM tracks changes.
+- Unique constraints, indexes, queryability, and performance requirements.
+- Schema history, legacy data compatibility, and migration processes.
+- Technical fields such as version numbers for optimistic locking or audit timestamps.
 
-Ví dụ một lớp lưu trữ có thể trông như sau:
+Example of what a persistence class might look like:
 
 ```java
 package com.example.orders.infrastructure.persistence;
@@ -99,7 +99,7 @@ public class OrderJpaEntity {
     private List<OrderLineJpaEntity> lines = new ArrayList<>();
 
     protected OrderJpaEntity() {
-        // Constructor dành cho JPA.
+        // Constructor required by JPA.
     }
 
     public String getId() { return id; }
@@ -108,26 +108,26 @@ public class OrderJpaEntity {
 }
 ```
 
-`OrderJpaEntity` tập trung vào cách ORM ánh xạ dữ liệu: tên bảng, cột, khóa và quan hệ. Trường `version` hỗ trợ phát hiện cập nhật cạnh tranh. Quan hệ `lines` mô tả cách các dòng đơn hàng được lưu cùng đơn hàng trong cấu hình này. Các chi tiết ấy không nhất thiết là khái niệm mà miền cần biết.
+`OrderJpaEntity` focuses on how the ORM maps data: table names, columns, keys, and associations. The `version` field supports detecting concurrent updates. The `lines` association describes how order lines are stored alongside the order in this configuration. Those details are not necessarily concepts the domain needs to know about.
 
-Một lớp JPA entity thực tế còn cần các phương thức khởi tạo hoặc cập nhật phù hợp với mapping, quyền truy cập field/property và cách xử lý quan hệ hai chiều. Ví dụ trên chỉ minh họa vai trò của mô hình lưu trữ, không phải một mapping hoàn chỉnh để sao chép nguyên trạng.
+A real JPA entity class also needs constructors or update methods suited to the mapping, field/property access rules, and bidirectional relationship handling. The example above only illustrates the role of the persistence model, not a complete mapping to copy verbatim.
 
-## 4. So sánh hai mô hình
+## 4. Comparing the Two Models
 
-| Khía cạnh | Mô hình nghiệp vụ | Mô hình lưu trữ / JPA entity |
+| Aspect | Business model | Persistence model / JPA entity |
 |---|---|---|
-| Mục tiêu | Diễn đạt khái niệm và quy tắc nghiệp vụ | Ánh xạ dữ liệu với công nghệ lưu trữ |
-| Câu hỏi chính | Hành động nào hợp lệ? Trạng thái nào đúng? | Dữ liệu nằm ở bảng/cột nào và được nạp ra sao? |
-| Thành phần thường gặp | Entity miền, value object, domain service, aggregate | `@Entity`, `@Embeddable`, quan hệ ORM, khóa, version |
-| Thay đổi khi | Chính sách hoặc khái niệm nghiệp vụ thay đổi | Schema, ORM, truy vấn hoặc yêu cầu lưu trữ thay đổi |
-| Phụ thuộc framework | Có thể không cần framework | Thường phụ thuộc JPA hoặc thư viện persistence |
-| Người sử dụng chính | Use case và các thành phần miền | Repository adapter và ORM |
+| Goal | Express domain concepts and business rules | Map data to storage technology |
+| Primary questions | Which actions are valid? Which state is right? | Which table/column holds the data and how is it loaded? |
+| Common elements | Domain entities, value objects, domain services, aggregates | `@Entity`, `@Embeddable`, ORM relationships, keys, version |
+| Changes when | Business policies or concepts change | Schema, ORM, queries, or storage requirements change |
+| Framework coupling | Can be framework-free | Usually depends on JPA or persistence libraries |
+| Primary consumers | Use cases and domain components | Repository adapters and ORM |
 
-Ranh giới này có thể được hiện thực bằng hai nhóm lớp riêng, hoặc một lớp cùng đảm nhiệm cả hai vai trò. Quyết định phụ thuộc vào độ phức tạp nghiệp vụ, mức độ thay đổi của schema, nhu cầu kiểm thử độc lập và chi phí mapping.
+This boundary can be implemented with two separate sets of classes, or with a single class serving both roles. The decision depends on business complexity, schema volatility, independent testing needs, and mapping cost.
 
-## 5. Vì sao cần mô hình ánh xạ ở tầng truy cập dữ liệu?
+## 5. Why Do We Need a Mapping Model in the Data Access Layer?
 
-Khi hai mô hình được tách riêng, cần một bước chuyển đổi giữa chúng. Mapper hoặc data mapper chịu trách nhiệm chuyển dữ liệu từ JPA entity sang domain object và ngược lại.
+When the two models are separated, a conversion step between them is required. A mapper or data mapper is responsible for converting data from JPA entities to domain objects and vice versa.
 
 ```java
 package com.example.orders.infrastructure.persistence;
@@ -154,12 +154,12 @@ class OrderMapper {
         OrderJpaEntity row = new OrderJpaEntity();
         row.setId(order.id().value());
         row.setStatus(order.status().name());
-        // Ánh xạ các dòng hàng và thiết lập quan hệ phía sở hữu.
+        // Map order lines and set owning-side relationship.
         return row;
     }
 
     private OrderLine lineToDomain(OrderLineJpaEntity row) {
-        // Chuyển mã sản phẩm, số lượng và giá lưu trữ thành kiểu miền.
+        // Convert product ID, quantity, and stored price into domain types.
         return new OrderLine(
             new ProductId(row.getProductId()),
             row.getQuantity(),
@@ -169,13 +169,13 @@ class OrderMapper {
 }
 ```
 
-Đây là phác thảo về trách nhiệm mapper; các phương thức factory như `Order.reconstitute(...)`, setter dành cho mapping và constructor của `OrderLineJpaEntity` được lược bỏ. Trong hệ thống thực tế, mapper cần xử lý đầy đủ mọi trường, quan hệ và quy tắc tái tạo trạng thái đã lưu.
+This is a sketch of a mapper's responsibilities; factory methods such as `Order.reconstitute(...)`, mapping setters, and `OrderLineJpaEntity` constructors are omitted. In a real system, the mapper must handle all fields, relationships, and rules for restoring persisted state.
 
-Mapper không nên tự phát minh quy tắc nghiệp vụ. Khi đọc một đơn hàng đã lưu, `reconstitute` có thể khôi phục trạng thái miền đã tồn tại mà không giả lập lại một hành động mới như đặt đơn. Nếu dữ liệu cũ không còn thỏa các bất biến hiện tại, cần có chính sách xử lý dữ liệu lịch sử: từ chối, chuyển đổi bằng migration, hoặc khôi phục theo quy tắc tương thích được xác định rõ.
+A mapper should not invent business rules. When reading a saved order, `reconstitute` can restore existing domain state without replaying a new action like placing an order. If legacy data no longer satisfies current invariants, there must be a policy for handling historical data: rejecting, transforming via migration, or restoring under clearly defined compatibility rules.
 
-## 6. Repository adapter giữ chi tiết lưu trữ ở đúng tầng
+## 6. Repository Adapters Keep Storage Details in the Right Layer
 
-Tầng ứng dụng thường sử dụng một hợp đồng repository để tải và lưu mô hình mà nó cần. Adapter trong tầng truy cập dữ liệu hiện thực hợp đồng bằng JPA và mapper.
+The application layer typically uses a repository contract to load and persist the models it needs. An adapter in the data access layer implements the contract using JPA and the mapper.
 
 ```java
 package com.example.orders.infrastructure.persistence;
@@ -210,84 +210,84 @@ class JpaOrderRepositoryAdapter implements OrderRepository {
 }
 ```
 
-`SpringDataOrderRepository` là repository do Spring Data cung cấp hoặc được khai báo trong module persistence. Domain và Application chỉ biết hợp đồng `OrderRepository`; chúng không cần import `OrderJpaEntity`, `JpaRepository` hay annotation JPA.
+`SpringDataOrderRepository` is a Spring Data repository provided or declared in the persistence module. Domain and Application only know the `OrderRepository` contract; they do not need to import `OrderJpaEntity`, `JpaRepository`, or JPA annotations.
 
 ```mermaid
 flowchart LR
     A[Application Service] -->|Domain OrderRepository| P[Repository Port]
-    I[JpaOrderRepositoryAdapter] -. hiện thực .-> P
+    I[JpaOrderRepositoryAdapter] -. implements .-> P
     I --> M[OrderMapper]
     M <--> E[JPA Entity / Persistence Model]
     E <--> DB[(Database)]
     M <--> D[Domain Model]
 ```
 
-Sơ đồ cho thấy adapter nằm ở tầng truy cập dữ liệu. Nó chuyển đổi giữa mô hình miền và mô hình lưu trữ, đồng thời giao tiếp với ORM và cơ sở dữ liệu. Tầng ứng dụng không phải biết cách các bảng được tổ chức.
+The diagram shows that the adapter lives in the data access layer. It converts between the domain model and the persistence model while communicating with the ORM and database. The application layer does not need to know how tables are organized.
 
-## 7. Những lỗi thường gặp khi trộn hai mô hình
+## 7. Common Mistakes When Mixing the Two Models
 
-### Đưa annotation và quan hệ ORM vào mô hình miền
+### Putting ORM Annotations and Relationships into the Business Model
 
-Nếu lớp miền phụ thuộc trực tiếp vào `@Entity`, `@OneToMany`, `EntityManager` hoặc proxy của Hibernate, việc thay đổi persistence có thể kéo theo thay đổi mô hình nghiệp vụ. Domain model cũng khó được kiểm thử độc lập hơn. Cách này vẫn có thể là lựa chọn hợp lý cho ứng dụng đơn giản, nhưng cần nhận thức rõ sự gắn kết mà nó tạo ra.
+If domain classes directly depend on `@Entity`, `@OneToMany`, `EntityManager`, or Hibernate proxies, persistence changes can force changes onto the business model. The domain model also becomes harder to unit-test independently. This can still be a reasonable choice for simple applications, provided the resulting coupling is understood.
 
-### Để controller trả JPA entity trực tiếp
+### Letting Controllers Return JPA Entities Directly
 
-Khi controller trả thẳng entity, cấu trúc lưu trữ trở thành hợp đồng HTTP. Việc đổi tên cột, thêm quan hệ hoặc điều chỉnh cách nạp dữ liệu có thể làm thay đổi JSON API. Lazy loading cũng có thể gây truy vấn ngoài dự kiến hoặc lỗi khi persistence context đã đóng. DTO phản hồi giúp định nghĩa hợp đồng giao tiếp độc lập với schema và ORM.
+When a controller returns an entity directly, the storage structure becomes the HTTP contract. Renaming a column, adding a relationship, or adjusting fetch settings can break the JSON API. Lazy loading can also trigger unexpected queries or fail once the persistence context closes. Response DTOs define a communication contract independent of the schema and ORM.
 
-### Để quy tắc nghiệp vụ nằm trong callback hoặc setter của persistence entity
+### Putting Business Rules Inside Persistence Entity Callbacks or Setters
 
-Một callback như `@PreUpdate` có thể phù hợp để thiết lập trường kỹ thuật hoặc kiểm tra yêu cầu mapping đơn giản. Nhưng chính sách như đơn đã giao không thể hủy nên được biểu diễn trong mô hình nghiệp vụ để mọi đường gọi đều tuân thủ, kể cả khi không đi qua một thao tác JPA cụ thể.
+A callback such as `@PreUpdate` can be suitable for setting technical fields or simple mapping checks. However, policies like preventing cancellation of a shipped order should be expressed in the business model so every call path enforces them, even outside a specific JPA operation.
 
-### Sao chép toàn bộ cấu trúc bảng sang domain model
+### Mirroring Every Table Structure One-to-One in the Domain Model
 
-Một bảng có thể được tách hoặc gộp vì lý do lưu trữ, hiệu năng hay lịch sử migration. Không phải mỗi bảng cần một domain entity, và không phải mỗi domain object cần một bảng riêng. Hãy để mô hình nghiệp vụ phản ánh ngôn ngữ và quy tắc miền, còn mô hình lưu trữ phản ánh nhu cầu persistence.
+A table may be split or merged for storage, performance, or migration history reasons. Not every table requires a domain entity, and not every domain object requires its own table. Let the business model reflect domain language and rules, and let the persistence model reflect persistence needs.
 
-## 8. Quan hệ, tải dữ liệu và ranh giới aggregate
+## 8. Relationships, Data Loading, and Aggregate Boundaries
 
-ORM cho phép khai báo quan hệ đối tượng như `@OneToMany` và `@ManyToOne`, nhưng quan hệ trong schema không tự động quyết định ranh giới nghiệp vụ. Một khóa ngoại chỉ thể hiện liên kết lưu trữ. Aggregate boundary được xác định bởi những bất biến cần được bảo vệ cùng nhau.
+ORMs allow declaring object associations such as `@OneToMany` and `@ManyToOne`, but schema relationships do not automatically dictate business boundaries. A foreign key only represents a storage link. An aggregate boundary is defined by the invariants that must be protected together.
 
-Ví dụ, các dòng hàng có thể thuộc aggregate `Order` và được thay đổi thông qua root `Order`. Tuy nhiên, một `Customer` được tham chiếu bởi nhiều đơn hàng không nhất thiết là đối tượng con của mỗi aggregate đơn hàng. Trong persistence model, `OrderJpaEntity` có thể lưu `customer_id` dưới dạng khóa ngoại; domain model có thể chỉ giữ `CustomerId` thay vì nạp toàn bộ đối tượng khách hàng.
+For example, order lines can belong to the `Order` aggregate and be mutated through the `Order` root. However, a `Customer` referenced by many orders is not necessarily a child object of each order aggregate. In the persistence model, `OrderJpaEntity` might store `customer_id` as a foreign key; the domain model might hold only `CustomerId` rather than loading the entire customer object.
 
-Với quan hệ lớn, nên cân nhắc tải tường minh hoặc truy vấn projection phù hợp. Không nên dựa vào việc truy cập getter tùy tiện để ORM tự tải cả đồ thị đối tượng. Điều đó có thể tạo N+1 query, tải quá nhiều dữ liệu hoặc làm việc chuyển đổi mô hình vô tình kích hoạt truy vấn ngoài dự kiến.
+For large associations, consider explicit loading or suitable projection queries. Avoid relying on arbitrary getter traversal that triggers the ORM to load an entire object graph. That can produce N+1 queries, over-fetch data, or cause model conversion to trigger unintended queries.
 
-## 9. Khi nào nên dùng chung một lớp, khi nào nên tách?
+## 9. When to Share One Class vs. When to Separate
 
-Tách domain model và persistence model mang lại ranh giới rõ hơn nhưng cũng có chi phí: thêm lớp, mapper, kiểm thử mapping và công sức đồng bộ hai mô hình. Không phải ứng dụng nào cũng cần hai bộ lớp.
+Separating the domain model and persistence model brings clearer boundaries, but also carries costs: extra classes, mappers, mapping tests, and effort to keep both models in sync. Not every application needs two sets of classes.
 
-| Bối cảnh | Cách cân nhắc |
+| Context | Considerations |
 |---|---|
-| Ứng dụng CRUD nhỏ, quy tắc đơn giản, schema ổn định | Có thể dùng cùng một lớp cho domain và JPA nếu mức phụ thuộc chấp nhận được |
-| Nghiệp vụ nhiều bất biến và hành vi phức tạp | Nên ưu tiên mô hình miền thể hiện hành vi rõ ràng; cân nhắc tách mapping để bảo vệ miền |
-| Schema thay đổi vì tối ưu hoặc tích hợp hệ thống cũ | Tách persistence model giúp thay đổi lưu trữ ít ảnh hưởng mô hình miền |
-| Cần thay ORM hoặc hỗ trợ nhiều nguồn dữ liệu | Hợp đồng repository và mapper giúp cô lập từng adapter |
-| Dịch vụ đọc cần projection riêng để tối ưu truy vấn | Có thể dùng read model/DTO chuyên biệt thay vì tái sử dụng domain aggregate |
+| Small CRUD app, simple rules, stable schema | Can share one class for domain and JPA if the coupling is acceptable |
+| Complex business invariants and behaviors | Prefer a domain model that expresses behavior clearly; consider separating mapping to protect the domain |
+| Schema changing for optimization or legacy integration | Separating the persistence model limits storage impact on the business model |
+| Need to swap ORMs or support multiple data sources | Repository contracts and mappers help isolate each adapter |
+| Read services needing custom projections for query optimization | Use dedicated read models/DTOs instead of reusing domain aggregates |
 
-Một lớp duy nhất vẫn có thể giữ hành vi nghiệp vụ và được ánh xạ bằng JPA. Ngược lại, việc tách hai lớp không tự động tạo ra kiến trúc tốt nếu mapper phức tạp, hai mô hình trùng lặp không có lý do hoặc mọi thay đổi đều phải cập nhật hai nơi. Hãy chọn mức tách tương xứng với nhu cầu thay đổi và giá trị của sự độc lập.
+A single class can still hold business behavior while being mapped with JPA. Conversely, splitting into two classes does not automatically produce good architecture if mappers are complex, the two models duplicate each other pointlessly, or every change forces updates in two places. Choose a level of separation proportional to change needs and the value of independence.
 
-## 10. Kiểm thử từng ranh giới
+## 10. Testing Each Boundary
 
-Khi mô hình được phân biệt rõ, các loại kiểm thử có mục tiêu riêng:
+When models are clearly distinguished, tests have focused goals:
 
-- **Unit test mô hình miền:** kiểm tra hành vi và bất biến như chuyển trạng thái đơn hàng, tính tiền hoặc xác thực dòng hàng. Không cần Spring hay database.
-- **Test mapper:** xác minh dữ liệu persistence chuyển thành đúng kiểu miền và ngược lại, gồm ID, enum, tiền tệ, quan hệ và giá trị null theo hợp đồng.
-- **Integration test repository:** dùng database thử nghiệm để xác minh truy vấn, lưu/đọc, cascade, khóa và transaction hoạt động đúng với mapping thực tế.
-- **Test API:** xác minh controller trả DTO đúng hợp đồng, không làm lộ entity lưu trữ hoặc phụ thuộc vào cấu trúc bảng.
+- **Domain model unit tests:** verify behaviors and invariants such as order state transitions, money calculations, or line item validation. No Spring or database needed.
+- **Mapper tests:** verify persistence data converts accurately to domain types and back, including IDs, enums, money, relationships, and null values per contract.
+- **Repository integration tests:** use a test database to verify queries, save/load, cascades, locking, and transactions work with real mappings.
+- **API tests:** verify controllers return DTOs matching the contract without exposing persistence entities or depending on table structures.
 
-Test mapper đặc biệt hữu ích khi schema hoặc domain model thay đổi. Nó giúp phát hiện trường bị bỏ sót, enum không tương thích hoặc quan hệ được ánh xạ sai trước khi lỗi xuất hiện ở luồng nghiệp vụ.
+Mapper tests are especially valuable when schemas or domain models change. They catch missing fields, incompatible enums, or mis-mapped relationships before failures show up in business flows.
 
-## 11. Cách quyết định ranh giới trong dự án
+## 11. How to Decide Boundaries in a Project
 
-Khi thiết kế một lớp hoặc repository, hãy tự hỏi:
+When designing a class or repository, ask yourself:
 
-1. Lớp này mô tả một khái niệm và hành vi nghiệp vụ, hay mô tả cách dữ liệu được lưu?
-2. Nếu đổi tên bảng, kiểu cột hoặc ORM, lớp này có cần thay đổi không?
-3. Nếu chính sách nghiệp vụ thay đổi, quy tắc có được biểu diễn ở mô hình miền thay vì rải trong mapping hoặc callback không?
-4. Use case có thể làm việc với hợp đồng repository và domain model mà không import JPA entity không?
-5. Có lý do cụ thể để tách hai mô hình, chẳng hạn nghiệp vụ phức tạp, schema không ổn định hoặc nhiều adapter không?
-6. Việc ánh xạ có xử lý đúng danh tính, trạng thái, quan hệ và dữ liệu lịch sử không?
+1. Does this class describe a business concept and behavior, or how data is stored?
+2. If a table name, column type, or ORM changes, should this class have to change?
+3. If a business policy changes, is the rule expressed in the business model rather than scattered in mappings or callbacks?
+4. Can use cases work with repository contracts and domain models without importing JPA entities?
+5. Is there a concrete reason to separate the two models, such as complex business logic, an unstable schema, or multiple adapters?
+6. Does mapping properly handle identity, state, relationships, and historical data?
 
-Ranh giới tốt giúp mỗi mô hình có một lý do thay đổi dễ hiểu. Mô hình nghiệp vụ thay đổi khi ngôn ngữ hoặc chính sách nghiệp vụ đổi; mô hình lưu trữ thay đổi khi cách tổ chức, truy vấn hoặc công nghệ lưu dữ liệu đổi. Hai loại thay đổi có thể xảy ra cùng lúc, nhưng không nên buộc chúng luôn phải xảy ra cùng nhau.
+Good boundaries give each model one clear reason to change. The business model changes when business language or policies change; the persistence model changes when storage organization, queries, or persistence technologies change. Both kinds of change can happen at the same time, but they should not be forced to always happen together.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Mô hình nghiệp vụ diễn đạt khái niệm, hành vi và bất biến của miền; JPA entity và mô hình lưu trữ diễn đạt cách dữ liệu được ánh xạ với bảng, cột, quan hệ và cơ chế ORM. Từ “entity” có thể chỉ domain entity hoặc JPA entity, nên cần nói rõ ngữ cảnh. Khi hai mô hình được tách, repository adapter và mapper chuyển đổi giữa chúng, giữ chi tiết persistence ở tầng truy cập dữ liệu. Tách lớp có chi phí và không bắt buộc cho mọi ứng dụng: hệ thống CRUD đơn giản có thể dùng chung một lớp, còn nghiệp vụ phức tạp hoặc schema hay thay đổi thường hưởng lợi từ ranh giới riêng. Hãy chọn theo nhu cầu thực tế và kiểm thử riêng quy tắc miền, mapping, repository và hợp đồng API.
+The business model expresses domain concepts, behaviors, and invariants; JPA entities and persistence models express how data maps to tables, columns, relationships, and ORM mechanisms. The word "entity" can mean either a domain entity or a JPA entity, so clarify the context. When the two models are separated, repository adapters and mappers translate between them, keeping persistence details inside the data access layer. Separating models has a cost and is not mandatory for every application: simple CRUD systems can share one class, while complex business logic or evolving schemas often benefit from separate boundaries. Choose based on practical needs and test domain rules, mappings, repositories, and API contracts separately.

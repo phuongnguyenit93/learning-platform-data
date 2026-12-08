@@ -1,74 +1,74 @@
-# URL rewriting và rủi ro lộ mã phiên
+# URL Rewriting and Session ID Exposure Risks
 
-Khi người dùng truy cập một ứng dụng web Java trên Apache Tomcat, HTTP không tự ghi nhớ người dùng giữa các request. Tomcat dùng `HttpSession` kết hợp với một **session identifier** để liên kết các request vào cùng phiên. Cách phổ biến là gửi mã phiên trong cookie `JSESSIONID`. Tuy nhiên, Jakarta Servlet còn hỗ trợ **URL rewriting**: nếu phương thức theo dõi phiên qua URL được bật, ứng dụng có thể gắn mã phiên trực tiếp vào đường dẫn liên kết hoặc URL chuyển hướng.
+When a user visits a Java web application on Apache Tomcat, HTTP does not automatically remember the user across requests. Tomcat uses `HttpSession` paired with a **session identifier** to bind requests to the same session. The common approach is sending the session ID in a `JSESSIONID` cookie. However, Jakarta Servlet also supports **URL rewriting**: if URL-based session tracking is enabled, the application can embed the session ID directly into link paths or redirect URLs.
 
-URL có mã phiên có thể hoạt động như một **bearer credential**: bất kỳ ai lấy được mã phiên còn hợp lệ và được container chấp nhận đều có thể gửi request mang mã đó để sử dụng cùng session. Nguy cơ đặc biệt lớn khi URL xuất hiện trong log, lịch sử trình duyệt, bookmark, công cụ analytics, proxy, ảnh chụp màn hình hoặc header `Referer`. HTTPS bảo vệ đường truyền nhưng không xóa các bản sao URL trong những hệ thống ấy.
+A URL carrying a session ID acts as a **bearer credential**: anyone who obtains a still-valid session ID accepted by the container can send requests carrying that ID to use the same session. The risk is especially severe when URLs appear in logs, browser history, bookmarks, analytics tools, proxies, screenshots, or the `Referer` header. HTTPS protects the transport channel but does not erase copies of URLs stored across those systems.
 
-Bài học thuộc chương **Phiên làm việc** của module vận hành Apache Tomcat. Mục tiêu là hiểu chính xác URL rewriting trong Servlet, điều kiện dẫn đến `;jsessionid=...`, cách loại bỏ cơ chế này khi dùng cookie được, và cách kiểm tra toàn bộ chuỗi Tomcat–reverse proxy–ứng dụng trước khi đưa vào production.
+This lesson belongs to the **Sessions** chapter of the Apache Tomcat operations module. Its goal is to understand URL rewriting accurately in Servlet, the conditions that produce `;jsessionid=...`, how to eliminate this mechanism when cookies are usable, and how to verify the entire Tomcat–reverse proxy–application chain before going to production.
 
-## 1. URL rewriting trong quản lý phiên là gì?
+## 1. What Is URL Rewriting in Session Management?
 
-“URL rewriting” có nhiều nghĩa trong hạ tầng web. Nginx có thể rewrite một đường dẫn vào backend; router có thể đổi route; ứng dụng có thể tạo URL thân thiện. **URL rewriting để theo dõi phiên** là cơ chế riêng của Servlet, trong đó mã phiên được thêm vào **path parameter** của URL.
+"URL rewriting" has multiple meanings in web infrastructure. Nginx can rewrite a path before forwarding to a backend; routers can transform routes; applications can generate friendly URLs. **URL rewriting for session tracking** is a specific Servlet mechanism in which the session ID is appended as a **path parameter** to the URL.
 
-Ví dụ minh họa, không phải mã phiên thật:
+Illustrative examples, not real session IDs:
 
 ~~~text
-Không có mã phiên:
+Without session ID:
 https://shop.example.test/orders/cart
 
-Có URL session tracking:
+With URL session tracking:
 https://shop.example.test/orders/cart;jsessionid=REDACTED_SESSION_ID
 
-Có query parameter bình thường:
+With normal query parameters:
 https://shop.example.test/orders/cart;jsessionid=REDACTED_SESSION_ID?view=compact
 ~~~
 
-Các điểm cần phân biệt:
+Key distinctions:
 
-- `;jsessionid=...` là **tham số trên path**, đứng trước phần query `?view=compact`.
-- `?jsessionid=...` là query parameter; **không phải dạng URL session tracking chuẩn** được Jakarta Servlet quy định.
-- `#fragment` ở cuối URL do trình duyệt xử lý; nó không phải nơi Servlet đặt mã phiên.
-- `JSESSIONID` là tên cookie chuẩn thường gặp; khi ghi vào URL, tên path parameter tiêu chuẩn là `jsessionid`.
-- Nếu ứng dụng tùy biến tên session cookie, quy tắc định danh tham số URI có thể thay đổi theo Servlet specification và cấu hình container.
+- `;jsessionid=...` is a **path parameter**, appearing before the query string `?view=compact`.
+- `?jsessionid=...` is a query parameter; it is **not the standard URL session tracking format** specified by Jakarta Servlet.
+- `#fragment` at the end of a URL is handled by the browser; it is not where Servlet places session IDs.
+- `JSESSIONID` is the standard default cookie name; when written into a URL, the standard path parameter name is `jsessionid`.
+- If an application customizes the session cookie name, the URI parameter naming rule may vary according to the Servlet specification and container configuration.
 
-Một URL chứa `;jsessionid=...` có thể trở thành một cách để bên khác mạo danh phiên nếu ID còn hợp lệ. Vì vậy không nên xem URL đó như một liên kết thông thường có thể công khai.
+A URL containing `;jsessionid=...` can allow another party to impersonate the session while the ID remains valid. Therefore, never treat such a URL as an ordinary shareable link.
 
-### 1.1. Cookie và URL truyền mã phiên khác nhau ra sao?
+### 1.1. How Do Cookie Tracking and URL Tracking Differ?
 
-| Tiêu chí | Cookie tracking | URL rewriting tracking |
+| Criterion | Cookie tracking | URL rewriting tracking |
 |---|---|---|
-| Kênh truyền | Header `Cookie` của HTTP request | Path của URL |
-| Minh họa | `Cookie: JSESSIONID=...` | `/cart;jsessionid=...` |
-| Có xuất hiện trên thanh địa chỉ? | Thông thường không | Có, nếu người dùng đi theo URL đã rewrite |
-| Có thể lọt vào bookmark/copy link? | Không qua URL thông thường | Có |
-| Có thể lọt vào access log ghi URI? | Cookie không nằm trong URI; log vẫn có thể ghi header nếu cấu hình | Có |
-| Có `HttpOnly`/`SameSite`/`Secure`? | Có thể cấu hình thuộc tính cookie | Không có các thuộc tính cookie tương đương cho path token |
-| Khi client không chấp nhận cookie | Không duy trì được session bằng cookie | Có thể dùng URL nếu container/application cho phép |
-| Đề xuất cho phiên đăng nhập web | Ưu tiên COOKIE | Tránh dùng khi cookie phù hợp |
+| Transport channel | `Cookie` header of HTTP request | URL path |
+| Illustration | `Cookie: JSESSIONID=...` | `/cart;jsessionid=...` |
+| Appears in address bar? | Normally no | Yes, if the user follows a rewritten URL |
+| Can leak into bookmarks/copied links? | Not via ordinary URLs | Yes |
+| Can leak into access logs recording URIs? | Cookie is not in the URI; logs may still record headers if configured | Yes |
+| Supports `HttpOnly`/`SameSite`/`Secure`? | Cookie attributes can be configured | No equivalent cookie attributes exist for path tokens |
+| When client rejects cookies | Cannot maintain session via cookies | Can use URL if container/application permits |
+| Recommendation for web login sessions | Prefer `COOKIE` | Avoid when cookies are suitable |
 
-Cookie cũng có rủi ro riêng nếu bị lộ, bị đánh cắp qua XSS/thiết bị người dùng, truyền qua HTTP hoặc cấu hình sai. Ưu điểm của cookie tracking là ID được tách khỏi đường dẫn có xu hướng lan truyền rộng.
+Cookies carry their own risks if exposed, stolen via XSS/compromised devices, sent over plain HTTP, or misconfigured. The advantage of cookie tracking is separating the ID from URLs that tend to propagate widely.
 
-## 2. URL rewriting hoạt động như thế nào trong Servlet?
+## 2. How Does URL Rewriting Work in Servlet?
 
-Container và ứng dụng phối hợp để đưa ID vào URL khi cần. Container quản lý ID, nhưng **ứng dụng phải tạo liên kết/redirect qua API thích hợp** nếu muốn cơ chế URL tracking hoạt động.
+The container and the application cooperate to place the ID into URLs when required. The container manages the ID, while **the application must generate links/redirects through the appropriate APIs** for URL tracking to operate.
 
 ~~~mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant T as Tomcat / Servlet
     participant A as Application
-    B->>T: GET /shop/cart (chưa có session cookie)
+    B->>T: GET /shop/cart (no session cookie yet)
     T->>A: Dispatch request
     A->>T: request.getSession()
-    T-->>A: HttpSession với ID mới
+    T-->>A: HttpSession with new ID
     A->>T: response.encodeURL("/shop/checkout")
-    T-->>A: URL có thể mang ;jsessionid=...
-    T-->>B: HTML link và/hoặc Set-Cookie
-    B->>T: GET URL đã rewrite hoặc request có Cookie
-    T-->>A: Tìm session bằng cơ chế tracking còn bật
+    T-->>A: URL potentially carrying ;jsessionid=...
+    T-->>B: HTML link and/or Set-Cookie
+    B->>T: GET rewritten URL or request with Cookie
+    T-->>A: Look up session via enabled tracking mode
 ~~~
 
-Đây là luồng khái niệm: Tomcat chỉ chèn ID nếu xác định URL encoding là cần thiết và session URL tracking được phép. Việc chỉ có `HttpSession` không bắt buộc mọi URL đều bị rewrite.
+This is a conceptual flow: Tomcat inserts the ID only if it determines URL encoding is necessary and URL session tracking is enabled. Simply having an `HttpSession` does not force every URL to be rewritten.
 
 ### 2.1. HttpServletResponse.encodeURL
 
@@ -78,9 +78,9 @@ API:
 String encoded = response.encodeURL(url);
 ~~~
 
-`encodeURL(String)` có thể trả về URL kèm mã phiên hoặc giữ nguyên URL nếu không cần/không được URL tracking. Servlet specification giao cho container quyết định có rewrite hay không, dựa trên tracking mode và thông tin request.
+`encodeURL(String)` may return the URL with a session ID appended or return the URL unchanged if URL tracking is unnecessary or disabled. The Servlet specification lets the container decide whether to rewrite based on tracking modes and request metadata.
 
-Ví dụ dành cho **lab có bật URL tracking**:
+Example for a **lab with URL tracking enabled**:
 
 ~~~java
 import jakarta.servlet.ServletException;
@@ -99,7 +99,7 @@ public class DemoLinkServlet extends HttpServlet {
             HttpServletResponse response
     ) throws ServletException, IOException {
 
-        request.getSession(true); // Chỉ minh họa tạo session trong lab.
+        request.getSession(true); // Demonstrates session creation in a lab only.
 
         String target = request.getContextPath() + "/next";
         String encoded = response.encodeURL(target);
@@ -110,63 +110,63 @@ public class DemoLinkServlet extends HttpServlet {
 }
 ~~~
 
-Nếu tracking mode chỉ có `COOKIE`, `encodeURL` sẽ không chèn ID để theo dõi session bằng URL. Trường hợp khác, tùy cách Tomcat đánh giá cookie từ client, bạn có thể thấy `;jsessionid=...` trong kết quả.
+If the tracking mode is `COOKIE` only, `encodeURL` will not insert the ID for URL-based session tracking. Otherwise, depending on how Tomcat evaluates cookies from the client, you may see `;jsessionid=...` in the output.
 
-**Đừng triển khai endpoint minh họa này trong production**: nó cố ý hiển thị kết quả encoding để học cơ chế, và có thể làm lộ ID thật nếu URL tracking đang bật.
+**Never deploy this demo endpoint in production**: it intentionally outputs the encoded result to illustrate the mechanism, and could expose real IDs if URL tracking is enabled.
 
 ### 2.2. HttpServletResponse.encodeRedirectURL
 
-Redirect có API riêng:
+Redirects have a dedicated API:
 
 ~~~java
 String redirectUrl = request.getContextPath() + "/checkout";
 response.sendRedirect(response.encodeRedirectURL(redirectUrl));
 ~~~
 
-`encodeRedirectURL(String)` dành cho URL dùng với `sendRedirect`. Quy tắc quyết định có rewrite có thể khác `encodeURL` vì điều kiện của redirect khác liên kết HTML.
+`encodeRedirectURL(String)` is meant for URLs passed to `sendRedirect`. Its decision rules for rewriting can differ from `encodeURL` because redirect conditions differ from HTML links.
 
-Không dùng `encodeURL` thay cho `encodeRedirectURL` chỉ vì hai phương thức thường cho kết quả giống nhau trong một thử nghiệm. Khi chỉ cho phép cookie, cả hai không cần đưa session ID vào đường dẫn.
+Do not use `encodeURL` in place of `encodeRedirectURL` simply because both returned the same output in one test. When only cookies are permitted, neither needs to place a session ID in the path.
 
-### 2.3. Ứng dụng có thể vô tình ghi URL đã encode ra nhiều nơi
+### 2.3. Applications Can Accidentally Output Encoded URLs in Many Places
 
-URL sinh bởi `encodeURL` có thể được đưa vào:
+URLs produced by `encodeURL` can end up in:
 
-- Thuộc tính `href` của liên kết.
-- `action` của form.
-- URL tải tài nguyên trong HTML.
-- Nội dung JSON nếu backend tự xuất link.
-- Header `Location` trong redirect.
-- Email, thông báo hoặc đường dẫn dùng lại sau này.
+- Link `href` attributes.
+- Form `action` attributes.
+- Resource URLs in HTML.
+- JSON payloads if the backend renders links.
+- `Location` headers in redirects.
+- Emails, notifications, or URLs reused later.
 
-**Không dùng `encodeURL` cho URL bên thứ ba hoặc tự nối `;jsessionid=...` vào URL.** Trên môi trường có chủ đích COOKIE-only, hãy kiểm tra framework/template có còn tự rewrite link hoặc nối session ID không.
+**Never call `encodeURL` on third-party URLs or manually append `;jsessionid=...` to URLs.** In intentionally `COOKIE`-only environments, verify that frameworks and templates are not independently rewriting links or appending session IDs.
 
-## 3. Khi nào Tomcat dùng URL session tracking?
+## 3. When Does Tomcat Use URL Session Tracking?
 
-Có ba khái niệm riêng:
+There are three separate factors:
 
-1. Session có tồn tại hay không.
-2. Những tracking mode nào được bật cho Context.
-3. Client có gửi cookie phiên hợp lệ hoặc container có thể xác định sử dụng cookie hay không.
+1. Whether a session exists.
+2. Which tracking modes are enabled for the Context.
+3. Whether the client sent a valid session cookie or the container can verify cookie support.
 
-Không phải mọi request không có cookie đều có URL rewritten. Ngược lại, **request đầu tiên** của trình duyệt vẫn có thể nhận link rewritten nếu ứng dụng gọi `encodeURL` trong cấu hình cho phép URL tracking, vì container chưa có bằng chứng client sẽ trả cookie ở request kế tiếp.
+Not every cookie-less request results in rewritten URLs. Conversely, a browser's **very first request** can still receive rewritten links if the application calls `encodeURL` under a config permitting URL tracking, because the container has no proof yet that the client will return cookies on the next request.
 
-Một ứng dụng cũ có thể gọi `encodeURL` ở mọi liên kết để tương thích client không hỗ trợ cookie. Đó là lựa chọn hợp lý trong lịch sử nhưng tạo bề mặt rò rỉ hiện nay.
+An older application might call `encodeURL` on every link to support clients without cookies. That was a reasonable choice historically, yet it creates an exposure surface today.
 
-### 3.1. Các SessionTrackingMode
+### 3.1. SessionTrackingMode Options
 
-Jakarta Servlet định nghĩa:
+Jakarta Servlet defines:
 
-| Tracking mode | Ý nghĩa | Nhận xét |
+| Tracking mode | Meaning | Remarks |
 |---|---|---|
-| `COOKIE` | Theo dõi session bằng cookie HTTP | Lựa chọn chính cho web application hiện đại |
-| `URL` | Theo dõi session bằng path parameter | Mang nguy cơ lộ mã phiên |
-| `SSL` | Theo dõi bằng SSL session | Cơ chế ít phổ biến, phụ thuộc hỗ trợ của container/connector |
+| `COOKIE` | Track sessions via HTTP cookies | Primary choice for modern web applications |
+| `URL` | Track sessions via path parameter | Carries session ID leakage risks |
+| `SSL` | Track via SSL session | Less common mechanism; depends on container/connector support |
 
-Việc một mode được Servlet API định nghĩa không có nghĩa mọi cách kết hợp mode đều có ý nghĩa hoặc được hỗ trợ trong runtime đang dùng. Hãy cấu hình theo đặc tả và xác minh trên bản Tomcat thực tế.
+Just because a mode is defined by the Servlet API does not mean every combination of modes makes sense or is supported in your runtime. Configure according to the specification and verify against your actual Tomcat version.
 
-### 3.2. Cấu hình cho phép COOKIE-only bằng web.xml
+### 3.2. Configuring COOKIE-Only in web.xml
 
-Đây là cách ưu tiên để loại bỏ URL-based session tracking:
+This is the preferred way to eliminate URL-based session tracking:
 
 ~~~xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
@@ -186,13 +186,13 @@ Việc một mode được Servlet API định nghĩa không có nghĩa mọi c�
 </web-app>
 ~~~
 
-Ví dụ dành cho Tomcat 10.1 / Jakarta Servlet 6.0, trên ứng dụng được truy cập qua HTTPS. Khi chỉ bật `COOKIE`, trình duyệt không chấp nhận cookie sẽ không giữ được session bằng cách gắn ID vào URL. Đây là hành vi phù hợp với chính sách bảo vệ session; ứng dụng nên thông báo yêu cầu bật cookie thay vì hạ mức an toàn âm thầm.
+This example is for Tomcat 10.1 / Jakarta Servlet 6.0 on an application accessed over HTTPS. When only `COOKIE` is enabled, browsers that reject cookies cannot keep a session by embedding the ID in URLs. This aligns with session protection policy; the application should prompt the user to enable cookies rather than silently downgrading security.
 
-`<session-timeout>20</session-timeout>` là thời gian không hoạt động của session tính bằng phút trong ví dụ. Nó không đồng nghĩa tất cả session tự mất hiệu lực đúng sau 20 phút kể từ lúc đăng nhập: timeout tính dựa trên truy cập và chính sách ứng dụng.
+`<session-timeout>20</session-timeout>` is the session inactivity timeout in minutes in the example. It does not mean every session expires strictly 20 minutes after login: timeout depends on access activity and application policy.
 
-### 3.3. Cấu hình bằng ServletContext trong startup
+### 3.3. Configuring via ServletContext at Startup
 
-Ứng dụng cũng có thể chọn mode bằng API trong giai đoạn khởi tạo Context thích hợp:
+Applications can also select the mode programmatically during Context initialization:
 
 ~~~java
 import jakarta.servlet.ServletContextEvent;
@@ -214,125 +214,125 @@ public class SessionTrackingListener implements ServletContextListener {
 }
 ~~~
 
-`setSessionTrackingModes` phải được gọi trong giai đoạn được Servlet specification cho phép và bởi listener có quyền cấu hình tương ứng. Thao tác quá muộn có thể ném `IllegalStateException`; một số trường hợp listener không được đăng ký phù hợp có thể gây `UnsupportedOperationException`. Chọn **một nguồn cấu hình có thẩm quyền**, ưu tiên descriptor nếu tổ chức quản lý tập trung chính sách này.
+`setSessionTrackingModes` must be called during the phase permitted by the Servlet specification and by a listener authorized to configure it. Calling it too late can throw `IllegalStateException`; improperly registered listeners may trigger `UnsupportedOperationException`. Pick **one authoritative configuration source**, preferring descriptors if your organization manages this policy centrally.
 
-### 3.4. Cảnh báo về cấu hình Tomcat cũ
+### 3.4. Warnings About Legacy Tomcat Configurations
 
-Trong Tomcat hiện đại:
+In modern Tomcat:
 
-- Thuộc tính Context `cookies="false"` **tắt cookie**, khiến ứng dụng phải dựa vào URL rewriting nếu muốn duy trì session. Không dùng thuộc tính này để ngăn lộ session ID.
-- Thuộc tính Context `disableURLRewriting` từ các phiên bản Tomcat rất cũ đã bị **loại bỏ từ Tomcat 7**. Dùng `session-config/tracking-mode` trong `web.xml` hoặc cấu hình `CATALINA_BASE/conf/web.xml` được tổ chức kiểm soát.
-- Không suy luận rằng chỉ cần tránh gọi `encodeURL` ở một servlet là đã khóa toàn bộ URL tracking: framework, JSP tag hoặc route khác có thể còn sử dụng.
-- Hãy kiểm tra cấu hình hiệu lực sau deploy vì Context descriptor, global `web.xml` và deployment metadata có thể khác giữa máy chủ.
+- The Context attribute `cookies="false"` **disables cookies**, forcing the app to rely on URL rewriting to maintain sessions. Never use this attribute to prevent session ID leakage.
+- The Context attribute `disableURLRewriting` from very old Tomcat versions was **removed in Tomcat 7**. Use `session-config/tracking-mode` in `web.xml` or organization-controlled `$CATALINA_BASE/conf/web.xml` configuration.
+- Do not assume merely omitting `encodeURL` in one servlet disables all URL tracking: frameworks, JSP tags, or other routes may still invoke it.
+- Verify the effective configuration after deployment because Context descriptors, global `web.xml`, and deployment metadata can vary across servers.
 
-## 4. Mã phiên rò rỉ theo những con đường nào?
+## 4. Through Which Channels Do Session IDs Leak?
 
-Theo Jakarta Servlet specification, URL session tracking làm ID xuất hiện tại những nơi vốn dành cho URL, như log, bookmark, header `Referer`, cached HTML và thanh địa chỉ.
+According to the Jakarta Servlet specification, URL session tracking places IDs anywhere URLs are recorded, such as logs, bookmarks, `Referer` headers, cached HTML, and the address bar.
 
-| Kênh | Tình huống cụ thể | Hậu quả |
+| Channel | Specific Scenario | Consequence |
 |---|---|---|
-| Thanh địa chỉ | Người dùng vào `/profile;jsessionid=...` | Người đứng gần màn hình, ảnh chụp hoặc screen share có thể thấy |
-| Lịch sử trình duyệt | Browser lưu URL đầy đủ | ID còn lại trong history, sync hoặc backup |
-| Bookmark | Người dùng lưu đường dẫn hiện tại | Link mang session ID có thể được gửi cho người khác |
-| Access log | Proxy/Tomcat ghi request URI hoặc request line | Nhân sự/ứng dụng đọc log có thể thấy ID |
-| APM/tracing | Span attribute `http.url` hoặc target thô | ID lan sang hệ thống observability |
-| Analytics | Script gửi URL hiện tại | ID có thể tới nhà cung cấp bên ngoài |
-| `Referer` | Trang chuyển hoặc tải tài nguyên khác origin | URL hiện tại có thể được chia sẻ tùy Referrer-Policy |
-| Redirect `Location` | Backend trả đường dẫn đã encode | ID xuất hiện trong response header, proxy log và URL đích |
-| Cache HTML | Link chứa `;jsessionid` nằm trong trang được cache | Người dùng khác có thể nhận URL từ phiên trước |
-| Clipboard/chat/email | Copy link trực tiếp | ID bị truyền cho người nhận hoặc bot quét link |
+| Address bar | User visits `/profile;jsessionid=...` | Nearby observers, screenshots, or screen sharing can expose it |
+| Browser history | Browser records full URL | ID persists in history, sync, or backups |
+| Bookmarks | User bookmarks current URL | Link carrying session ID can be shared with others |
+| Access logs | Proxy/Tomcat logs request URI or request line | Staff or apps reading logs can see the ID |
+| APM/tracing | Span attribute `http.url` or raw target | ID propagates into observability platforms |
+| Analytics | Scripts send current URL | ID may reach external analytics vendors |
+| `Referer` | Page navigates or loads cross-origin resources | Current URL may be shared depending on `Referrer-Policy` |
+| Redirect `Location` | Backend returns encoded URL | ID appears in response headers, proxy logs, and target URL |
+| Cached HTML | Link with `;jsessionid` inside cached page | Other users may receive URLs from a prior session |
+| Clipboard/chat/email | Copying link directly | ID is passed to recipients or link-scanning bots |
 
-Độ nguy hiểm phụ thuộc ID có còn hợp lệ không, ứng dụng có chấp nhận session từ URL không, chính sách login/role và thời gian session còn sống. Không nên “đánh giá nhẹ” chỉ vì token có entropy cao: entropy chống đoán ID, không ngăn **rò ID đã tạo**.
+Severity depends on whether the ID remains valid, whether the app still accepts URL-based sessions, login/role policies, and remaining session lifetime. Never downplay the risk simply because the token has high entropy: entropy prevents guessing an ID, not **leaking an already-issued ID**.
 
-### 4.1. Một đường rò qua Referer
+### 4.1. Leakage via Referer
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Browser người dùng
+    participant U as User browser
     participant T as Tomcat: shop.example.test
-    participant X as Website/Service khác
+    participant X as External website/service
 
     U->>T: GET /account;jsessionid=REDACTED
-    T-->>U: Trang có link/tài nguyên đi ra ngoài
-    U->>X: Request đến origin khác
-    Note over U,X: Tùy Referrer-Policy và browser, Referer có thể chứa URL nguồn
+    T-->>U: Page containing outbound links/resources
+    U->>X: Request to different origin
+    Note over U,X: Depending on Referrer-Policy and browser, Referer may contain source URL
     X-->>U: Response
 ~~~
 
-Không phải mọi trình duyệt đều gửi full URL cross-origin; giá trị phụ thuộc chính sách referrer hiện hành. Một cấu hình giảm thiểu như `Referrer-Policy: no-referrer` giúp giảm đường rò qua header này, nhưng **không xử lý lịch sử, bookmark, log hoặc ID trong HTML**.
+Not every browser sends the full URL cross-origin; the value depends on active referrer policy. A mitigation such as `Referrer-Policy: no-referrer` reduces leakage through this header, yet **does not address history, bookmarks, logs, or IDs inside HTML**.
 
-### 4.2. HTTPS không giải quyết việc ID nằm trong URL
+### 4.2. HTTPS Does Not Solve IDs Embedded in URLs
 
-HTTPS mã hóa kết nối giữa các điểm kết thúc TLS. Sau khi proxy, gateway hoặc ứng dụng giải mã request, URL có thể vẫn được ghi vào log hoặc gửi sang công cụ theo dõi.
+HTTPS encrypts traffic between TLS termination points. Once a proxy, gateway, or application decrypts the request, the URL can still be logged or forwarded to monitoring tools.
 
-Cookie có cờ `Secure` cũng không làm URL session ID được an toàn; thuộc tính này chỉ điều khiển cách browser gửi **cookie**.
+A `Secure` flag on a cookie does not secure a URL session ID either; that flag governs only how browsers transmit **cookies**.
 
-## 5. Session hijacking và session fixation: giống và khác gì?
+## 5. Session Hijacking and Session Fixation: Similarities and Differences
 
-### 5.1. Session hijacking bằng mã bị lộ
+### 5.1. Session Hijacking via a Leaked ID
 
-Kịch bản đơn giản:
+Simple scenario:
 
-1. Người dùng đăng nhập và có một session hợp lệ.
-2. Ứng dụng phát ra URL mang `;jsessionid=REDACTED`.
-3. URL bị lưu vào một nơi người khác có quyền đọc.
-4. Bên đó thử dùng URL khi session còn hiệu lực.
-5. Nếu Tomcat còn chấp nhận URL tracking và không có cơ chế bảo vệ bổ sung, request có thể được gắn vào session của người dùng.
+1. A user logs in and holds a valid session.
+2. The application emits a URL containing `;jsessionid=REDACTED`.
+3. The URL is stored somewhere another party can read.
+4. That party uses the URL while the session remains valid.
+5. If Tomcat still accepts URL tracking and no extra controls block it, the request attaches to the user's session.
 
-Mã phiên là credential nhạy cảm. Không phải mật khẩu nhưng có thể cho phép sử dụng trạng thái xác thực hiện có. Một token đã lộ phải được xử lý theo cùng tinh thần với việc mất credential phiên.
+A session ID is a sensitive credential. It is not a password, yet it can grant access to an active authenticated state. A leaked token must be handled with the same urgency as a compromised session credential.
 
-### 5.2. Session fixation
+### 5.2. Session Fixation
 
-Session fixation xảy ra khi bên tấn công khiến nạn nhân sử dụng **mã phiên mà bên tấn công biết**, sau đó phiên đó được nâng quyền khi nạn nhân đăng nhập mà ID không được đổi.
+Session fixation occurs when an attacker forces a victim to use **a session ID known to the attacker**, and that session is later elevated when the victim logs in without the ID changing.
 
-URL rewriting làm việc gửi một ID cố định trong link dễ hình dung hơn. Tuy nhiên, khả năng fixation thực tế còn phụ thuộc container có chấp nhận ID đã được tạo sẵn và ứng dụng có rotate session ID lúc login hay không.
+URL rewriting makes sending a fixed ID in a link especially intuitive. Still, actual exploitability depends on whether the container accepts pre-created IDs and whether the application rotates the session ID on login.
 
-**Biện pháp quan trọng:** đổi mã phiên khi xác thực thành công hoặc khi quyền truy cập tăng, chẳng hạn bằng `HttpServletRequest.changeSessionId()`.
+**Essential countermeasure:** rotate the session ID upon successful authentication or privilege escalation, for example with `HttpServletRequest.changeSessionId()`.
 
-### 5.3. Phân biệt với CSRF và XSS
+### 5.3. Distinguishing from CSRF and XSS
 
-- **Hijacking:** bên khác có được ID để sử dụng session.
-- **Fixation:** bên khác biết/chủ động gắn ID trước bước nâng quyền.
-- **CSRF:** trình duyệt của nạn nhân tự gửi request có cookie xác thực đến server theo hành động được bên tấn công kích hoạt.
-- **XSS:** mã script không đáng tin được thực thi trên origin của ứng dụng; nó có thể thao tác thay mặt người dùng, và tùy mức phòng vệ có thể gây lộ dữ liệu.
+- **Hijacking:** another party obtains the ID to use the session.
+- **Fixation:** another party knows/plants the ID prior to privilege elevation.
+- **CSRF:** the victim's browser automatically sends a request carrying authentication cookies to the server via an attacker-triggered action.
+- **XSS:** untrusted script executes in the application's origin; it can act on behalf of the user and, depending on defenses, exfiltrate data.
 
-`SameSite` cookie và anti-CSRF token hỗ trợ giảm CSRF, nhưng không thay thế việc bỏ ID khỏi URL. `HttpOnly` chống script đọc cookie trực tiếp, nhưng không bảo vệ ID nếu chính trang đưa ID vào link hoặc DOM.
+`SameSite` cookies and anti-CSRF tokens help mitigate CSRF, yet do not replace removing IDs from URLs. `HttpOnly` prevents scripts from reading cookies directly, yet does not protect an ID placed into page links or the DOM.
 
-### 5.4. Không dùng IP/User-Agent làm biện pháp bảo vệ chính
+### 5.4. Do Not Use IP/User-Agent as Primary Protection
 
-Ràng buộc session tuyệt đối vào IP dễ làm người dùng di động, NAT hoặc proxy bị logout; IP cũng không chứng minh danh tính. User-Agent có thể giống nhau hoặc bị giả. Các tín hiệu này có thể hỗ trợ đánh giá rủi ro, nhưng không thể thay thế secret của session, cookie protection và session rotation.
+Binding sessions strictly to IP addresses frequently logs out mobile, NAT, or proxy users; IPs also do not prove identity. User-Agents can be identical or spoofed. Such signals can inform risk scoring, but cannot replace session secrets, cookie protection, and session rotation.
 
-## 6. Phòng ngừa chính: chỉ dùng COOKIE tracking
+## 6. Primary Prevention: Use COOKIE Tracking Exclusively
 
-Cách hiệu quả nhất để tránh rò qua `;jsessionid=...` là **không cho mã phiên xuất hiện trong URL ngay từ đầu**.
+The most effective way to prevent leakage via `;jsessionid=...` is **never letting session IDs appear in URLs in the first place**.
 
-Khuyến nghị thực tế:
+Practical recommendations:
 
-1. Cấu hình `<tracking-mode>COOKIE</tracking-mode>` tại web application.
-2. Bật HTTPS cho toàn luồng đăng nhập và request có session.
-3. Đặt `HttpOnly` và `Secure` cho cookie phiên.
-4. Chọn `SameSite` theo luồng authentication/cross-site thực tế.
-5. Đổi session ID sau login và khi tăng đặc quyền.
-6. Dùng timeout phù hợp, logout thực sự invalidate session.
-7. Kiểm tra mọi link, form action và redirect không chứa session ID.
-8. Giảm khả năng log ghi credential, không gửi URL nhạy cảm tới analytics.
+1. Configure `<tracking-mode>COOKIE</tracking-mode>` at the web application level.
+2. Enable HTTPS across the entire login flow and all session-bearing requests.
+3. Set `HttpOnly` and `Secure` on session cookies.
+4. Choose `SameSite` based on real authentication and cross-site flows.
+5. Rotate the session ID after login and privilege elevation.
+6. Set appropriate timeouts and truly invalidate sessions on logout.
+7. Verify no links, form actions, or redirects contain session IDs.
+8. Minimize credential logging and never send sensitive URLs to analytics.
 
-### 6.1. Có nên vô hiệu URL rewriting trên toàn server?
+### 6.1. Should URL Rewriting Be Disabled Server-Wide?
 
-Nếu các ứng dụng đều chấp nhận chính sách COOKIE-only, có thể chuẩn hóa qua `$CATALINA_BASE/conf/web.xml` hoặc deployment policy tương ứng của Tomcat, sau đó xác minh Context nhận chính sách nào.
+If all hosted apps accept a `COOKIE`-only policy, you can standardize it in `$CATALINA_BASE/conf/web.xml` or Tomcat's matching deployment policy, then verify which policy each Context receives.
 
-Cần lưu ý:
+Keep in mind:
 
-- Không sửa mù quáng global config nếu có ứng dụng legacy thật sự cần URL tracking.
-- Cấu hình của từng ứng dụng và chính sách của container cần được kiểm tra kết hợp.
-- Khi chuyển sang COOKIE-only, người dùng đã chặn cookie sẽ không còn duy trì session như trước.
-- Nếu thay đổi global Tomcat config, phải kiểm tra tác động tới tất cả Context trên instance.
+- Do not blindly alter global config if a legacy application genuinely requires URL tracking.
+- Per-application config and container policy must be verified together.
+- Switching to `COOKIE`-only means users blocking cookies can no longer maintain sessions as before.
+- Changing global Tomcat config requires checking impact across every Context on the instance.
 
-Phương án quản trị tốt là đặt chính sách trong artifact và kiểm tra tự động, đồng thời có quy định ở cấp hạ tầng để phát hiện ứng dụng sai cấu hình.
+Good governance sets the policy inside the artifact, verifies it automatically, and uses infrastructure rules to catch misconfigured apps.
 
-### 6.2. Nếu ứng dụng không cần session
+### 6.2. When an Application Does Not Need a Session
 
-Không gọi `getSession(true)` một cách mặc định cho mọi endpoint. Với endpoint stateless, dùng `getSession(false)` nếu chỉ cần kiểm tra session đã tồn tại:
+Do not call `getSession(true)` by default on every endpoint. On stateless endpoints, use `getSession(false)` when only checking whether a session already exists:
 
 ~~~java
 HttpSession session = request.getSession(false);
@@ -343,25 +343,25 @@ if (session == null) {
 }
 ~~~
 
-Tránh tạo session cho tài nguyên không cần phiên: nó làm tăng state và có thể tạo ra token trên những response không cần thiết.
+Avoid creating sessions for resources that do not need state: it adds state overhead and can generate tokens on unnecessary responses.
 
-## 7. Củng cố session cookie khi dùng COOKIE-only
+## 7. Hardening Session Cookies Under COOKIE-Only
 
-Cookie tracking cần được bảo vệ đúng cách. Các thuộc tính điển hình:
+Cookie tracking must be properly protected. Typical attributes:
 
-| Thuộc tính | Tác dụng | Lưu ý |
+| Attribute | Effect | Notes |
 |---|---|---|
-| `Secure` | Browser chỉ gửi cookie qua HTTPS | Cần TLS và cấu hình proxy/Tomcat phản ánh đúng request scheme |
-| `HttpOnly` | JavaScript không đọc được cookie qua API thông thường | Không ngăn XSS thực hiện request thay người dùng |
-| `SameSite=Lax` | Hạn chế phần lớn request cross-site không phù hợp | Vẫn cho một số top-level navigation an toàn; không thay CSRF protection |
-| `SameSite=Strict` | Hạn chế cross-site chặt hơn | Có thể ảnh hưởng đăng nhập/điều hướng từ trang khác |
-| `SameSite=None` | Cho phép cross-site cookie | Browser hiện đại yêu cầu `Secure`; chỉ dùng khi luồng nghiệp vụ cần |
-| `Path` | Giới hạn đường dẫn gửi cookie | Dùng theo Context, tránh chia sẻ rộng ngoài ý muốn |
-| `Domain` | Điều khiển phạm vi host | Ưu tiên host-only nếu không cần chia sẻ subdomain |
+| `Secure` | Browser sends cookie only over HTTPS | Requires TLS and proxy/Tomcat config reflecting accurate request scheme |
+| `HttpOnly` | JavaScript cannot read cookie via standard APIs | Does not stop XSS from sending requests on the user's behalf |
+| `SameSite=Lax` | Blocks most inappropriate cross-site requests | Permits certain safe top-level navigations; does not replace CSRF protection |
+| `SameSite=Strict` | Stricter cross-site restriction | Can disrupt logins/navigations arriving from other sites |
+| `SameSite=None` | Allows cross-site cookies | Modern browsers require `Secure`; use only when business flows require it |
+| `Path` | Restricts paths receiving cookie | Scope to Context; avoid unintended broad sharing |
+| `Domain` | Controls host scope | Prefer host-only unless subdomain sharing is required |
 
-### 7.1. Tomcat CookieProcessor và SameSite
+### 7.1. Tomcat CookieProcessor and SameSite
 
-Trong Tomcat 10.1, có thể cấu hình `Rfc6265CookieProcessor` dưới Context:
+In Tomcat 10.1, `Rfc6265CookieProcessor` can be configured inside `Context`:
 
 ~~~xml
 <Context>
@@ -371,41 +371,41 @@ Trong Tomcat 10.1, có thể cấu hình `Rfc6265CookieProcessor` dưới Contex
 </Context>
 ~~~
 
-Đây là **một fragment** của Context descriptor, không phải file cấu hình đầy đủ để ghi đè. `sameSiteCookies` hỗ trợ các giá trị như `unset`, `none`, `lax` và `strict`; cần chọn theo hợp đồng SSO, embedded app hoặc luồng cross-origin.
+This is a **fragment** of a Context descriptor, not a complete file to overwrite blindly. `sameSiteCookies` supports values like `unset`, `none`, `lax`, and `strict`; choose based on SSO contracts, embedded apps, or cross-origin flows.
 
-Không dùng `SameSite=None` chỉ để tránh việc người dùng phải login lại nếu không có luồng cross-site cần thiết.
+Do not set `SameSite=None` merely to stop users from having to log in again if no genuine cross-site flow exists.
 
-### 7.2. Cấu hình TLS sau reverse proxy
+### 7.2. TLS Configuration Behind a Reverse Proxy
 
-Nếu TLS kết thúc ở ingress rồi gửi HTTP nội bộ đến Tomcat, ứng dụng có thể nhìn thấy scheme khác với HTTPS của client. Kiểm tra Connector/proxy configuration, `RemoteIpValve` nếu sử dụng, forwarded headers và biên giới tin cậy.
+If TLS terminates at ingress and forwards internal HTTP to Tomcat, the app may perceive a different scheme than the client's HTTPS. Inspect Connector/proxy configuration, `RemoteIpValve` if used, forwarded headers, and trust boundaries.
 
-Không tin `X-Forwarded-Proto` do client Internet tự gửi. Chỉ nhận forwarded metadata từ reverse proxy được tin cậy. Xác minh thực tế response `Set-Cookie` chứa `Secure` và không xuất hiện qua endpoint HTTP công khai.
+Never trust `X-Forwarded-Proto` supplied by Internet clients. Accept forwarded metadata only from trusted reverse proxies. Verify that live `Set-Cookie` responses include `Secure` and do not appear over public plain HTTP endpoints.
 
-### 7.3. Không hardcode JSESSIONID theo cách làm hỏng môi trường
+### 7.3. Do Not Hardcode JSESSIONID in Ways That Break Environments
 
-Cookie mặc định thường tên `JSESSIONID`, nhưng application/Context có thể cấu hình tên khác. Các filter, log redactor hoặc công cụ giám sát nên dựa vào cấu hình hiệu lực nếu cần nhận biết ID, thay vì mặc định mọi môi trường dùng một tên.
+The default cookie is usually `JSESSIONID`, yet an application or Context may configure another name. Filters, log redactors, or monitoring tools should consult effective configuration when identifying session IDs rather than assuming every environment uses one name.
 
-## 8. Rotation, timeout và logout
+## 8. Rotation, Timeout, and Logout
 
-Đổi kênh truyền ID chưa đủ. Cần bảo vệ vòng đời session.
+Changing the ID transport channel is not enough. You must also protect the session lifecycle.
 
-### 8.1. Đổi session ID sau đăng nhập
+### 8.1. Rotating Session IDs After Login
 
-Ví dụ:
+Example:
 
 ~~~java
 HttpSession session = request.getSession(true);
 
-// Sau khi xác thực thông tin người dùng thành công:
+// After verifying user credentials successfully:
 request.changeSessionId();
 session.setAttribute("authenticatedUser", authenticatedUser);
 ~~~
 
-`changeSessionId()` đổi định danh của session hiện tại mà không nhất thiết xóa toàn bộ attribute. Việc này giảm rủi ro fixation khi ID trước đăng nhập đã bị biết.
+`changeSessionId()` rotates the current session's ID without necessarily wiping all attributes. This mitigates fixation risks when the pre-login ID was known.
 
-Trong ứng dụng có framework security, ưu tiên dùng cơ chế session-fixation protection sẵn có của framework. Không trộn hai chiến lược rotation gây mất state hoặc tạo session ngoài ý muốn.
+In applications using security frameworks, prefer the framework's built-in session-fixation protection. Do not mix two rotation strategies, which can drop state or create unintended sessions.
 
-### 8.2. Hủy session khi logout
+### 8.2. Destroying the Session on Logout
 
 ~~~java
 HttpSession session = request.getSession(false);
@@ -417,57 +417,57 @@ if (session != null) {
 response.sendRedirect(request.getContextPath() + "/login");
 ~~~
 
-`invalidate()` làm session phía server không còn hợp lệ. Việc xóa cookie của trình duyệt là một phần UI cleanup hữu ích nhưng **không thay thế** server-side invalidation.
+`invalidate()` renders the server-side session invalid. Clearing the browser cookie is helpful UI cleanup, yet **does not replace** server-side invalidation.
 
-### 8.3. Timeout có nhiều lớp
+### 8.3. Multi-Layered Timeouts
 
-- `HttpSession.setMaxInactiveInterval` hoặc `<session-timeout>`: timeout vì không hoạt động.
-- Absolute session lifetime: ứng dụng/security framework tự áp dụng khi yêu cầu.
-- Authentication recheck: thao tác nhạy cảm có thể yêu cầu xác thực lại.
-- Token rotation/revocation: làm ID đã lộ hết giá trị khi session bị thu hồi.
+- `HttpSession.setMaxInactiveInterval` or `<session-timeout>`: inactivity timeout.
+- Absolute session lifetime: enforced by the app/security framework when required.
+- Authentication recheck: sensitive actions may require re-authentication.
+- Token rotation/revocation: renders leaked IDs useless once the session is revoked.
 
-Không dựa chỉ vào timeout dài hoặc đóng tab để kết thúc session. URL đã bị rò có thể tiếp tục hoạt động đến khi ID bị vô hiệu theo chính sách runtime.
+Do not rely solely on long timeouts or closing tabs to end sessions. A leaked URL can remain exploitable until its ID is invalidated by runtime policy.
 
-## 9. Link, form, redirect và các tài nguyên bên ngoài
+## 9. Links, Forms, Redirects, and External Resources
 
-### 9.1. Tự tạo URL chứa session ID là sai
+### 9.1. Manually Constructing URLs with Session IDs Is Wrong
 
-Không làm:
+Do not do this:
 
 ~~~java
-// MẪU SAI: chỉ minh họa anti-pattern.
+// ANTI-PATTERN: illustrates wrong practice only.
 String unsafe = "/orders/checkout;jsessionid=" + session.getId();
 response.sendRedirect(unsafe);
 ~~~
 
-Nó phát tán mã phiên và bỏ qua logic quyết định của container. Không đưa `session.getId()` vào URL, HTML, JavaScript, email, analytics hay log.
+This broadcasts the session ID and bypasses container decision logic. Never place `session.getId()` in URLs, HTML, JavaScript, emails, analytics, or logs.
 
-### 9.2. Tránh đưa token vào link được chia sẻ
+### 9.2. Avoid Putting Tokens in Shareable Links
 
-Link chia sẻ, link tải hóa đơn, link xác nhận email và link đến tài nguyên public phải có cơ chế định danh/phân quyền riêng. Không dựa vào `JSESSIONID` trong URL để “giữ đăng nhập” khi người dùng chia sẻ đường dẫn.
+Shareable links, invoice download links, email confirmation links, and links to public resources must use dedicated identification/authorization mechanisms. Never rely on `JSESSIONID` in a URL to "stay logged in" when users share links.
 
-Nếu nghiệp vụ buộc phải có link một lần, dùng token riêng có mục đích rõ ràng, thời hạn ngắn, ràng buộc hành động, thu hồi sau sử dụng và lưu/so khớp an toàn. Token chia sẻ **không được là session ID dùng cho cả phiên đăng nhập**.
+If business logic truly requires a one-time link, use a dedicated single-purpose token with a short lifetime, action binding, revocation after use, and secure storage/comparison. A shared token **must never be a full login session ID**.
 
-### 9.3. Redirect và external origin
+### 9.3. Redirects and External Origins
 
-Nếu ứng dụng redirect ra domain khác, tuyệt đối không đưa session ID của ứng dụng vào URL. Ngoài rủi ro leak, còn cần kiểm soát open redirect.
+If the application redirects to another domain, never embed the application's session ID in the URL. Beyond leakage risks, also guard against open redirects.
 
-Đối với URL quay về sau login, chỉ chấp nhận relative path đã được validate hoặc allowlist origin được duyệt. Không lấy URL đầy đủ do client cung cấp rồi đưa trực tiếp vào `sendRedirect`.
+For post-login return URLs, accept only validated relative paths or an approved origin allowlist. Never pass a full client-supplied URL straight into `sendRedirect`.
 
-### 9.4. Cache và Referrer-Policy
+### 9.4. Caching and Referrer-Policy
 
-Các response chứa thông tin riêng nên có cache policy phù hợp, ví dụ:
+Responses carrying private data should carry appropriate cache headers, for example:
 
 ~~~http
 Cache-Control: no-store
 Referrer-Policy: no-referrer
 ~~~
 
-`Cache-Control: no-store` hạn chế cache lưu response theo chính sách HTTP; `Referrer-Policy: no-referrer` tránh gửi referrer URL của trang nguồn. Hai header này là **giảm thiểu bổ sung**, không phải lý do để tiếp tục phát hành mã phiên trong URL.
+`Cache-Control: no-store` instructs caches not to store responses per HTTP rules; `Referrer-Policy: no-referrer` prevents sending the source page URL as a referrer. Both headers are **supplemental mitigations**, not justification to keep issuing session IDs in URLs.
 
-## 10. Reverse proxy, load balancer và semicolon path parameter
+## 10. Reverse Proxies, Load Balancers, and Semicolon Path Parameters
 
-Trong production, Tomcat thường đứng sau Nginx, Apache HTTP Server, ingress controller hoặc service mesh. Một URL có `;jsessionid=...` có thể trải qua nhiều tầng.
+In production, Tomcat typically sits behind Nginx, Apache HTTP Server, an ingress controller, or a service mesh. A URL with `;jsessionid=...` traverses multiple layers.
 
 ~~~mermaid
 flowchart LR
@@ -481,31 +481,31 @@ flowchart LR
     F --> G["Observability storage"]
 ~~~
 
-### 10.1. Proxy có thể giữ hoặc biến đổi dấu chấm phẩy
+### 10.1. Proxies May Preserve or Alter Semicolons
 
-`;jsessionid` là path parameter. Một số proxy, router và middleware có hành vi khác nhau đối với dấu chấm phẩy, URL normalization hoặc encoded path. Nếu legacy URL tracking còn được bật, cần thử qua **toàn bộ đường đi**, không chỉ truy cập trực tiếp Tomcat.
+`;jsessionid` is a path parameter. Proxies, routers, and middleware vary in how they handle semicolons, URL normalization, or encoded paths. If legacy URL tracking remains enabled, test across the **entire request path**, not just directly against Tomcat.
 
-Tuy nhiên, tránh việc “sửa proxy để truyền session ID trong URL tốt hơn” nếu nghiệp vụ có thể dùng cookie. Hướng an toàn hơn là COOKIE-only và loại bỏ token khỏi mọi link.
+However, avoid "tweaking the proxy to pass URL session IDs better" when cookies are viable. The safer direction is `COOKIE`-only and stripping tokens from all links.
 
-### 10.2. Session affinity khác URL rewriting
+### 10.2. Session Affinity Differs from URL Rewriting
 
-Load balancer có thể dùng sticky session để chuyển client đến cùng backend Tomcat. Điều đó **không bắt buộc** phải dùng `;jsessionid` trong URL.
+A load balancer can use sticky sessions to route a client to the same Tomcat backend. This **does not require** `;jsessionid` in URLs.
 
-Sticky session, session replication và session persistence liên quan cách session state được tìm thấy giữa các node. URL rewriting liên quan **kênh truyền mã phiên từ client**. Hai vấn đề cần được cấu hình và kiểm thử riêng.
+Sticky sessions, session replication, and session persistence concern how session state is located across nodes. URL rewriting concerns **the client transport channel for the session ID**. Configure and test both concerns independently.
 
-Một số Tomcat cluster gắn route suffix vào session ID khi dùng `jvmRoute`. Suffix không làm ID bớt nhạy cảm, và không nên phân tích nó trong log như thể phần còn lại của ID có thể được hiển thị công khai.
+Some Tomcat clusters append a route suffix to session IDs when using `jvmRoute`. The suffix does not make the ID any less sensitive, and should not be parsed out in logs as if the rest of the ID were safe to display publicly.
 
-### 10.3. Access log và APM
+### 10.3. Access Logs and APM
 
-Các format log ghi request line hoặc request URI có nguy cơ chứa `;jsessionid`. Ví dụ những trường mang URL/path có thể xuất hiện trong access log, CDN, WAF, tracing hoặc dashboard.
+Log formats capturing the request line or request URI risk recording `;jsessionid`. URL/path fields can surface in access logs, CDNs, WAFs, distributed traces, and dashboards.
 
-**Không coi việc chuyển từ log request line sang log path đơn thuần là đủ**: path vẫn có thể chứa `;jsessionid`. Cần bảo đảm pipeline có cơ chế redaction trước khi lưu/truyền log và không tạo bản sao thô ở tầng khác.
+**Switching from logging the full request line to logging only the path is insufficient**: the path itself can still contain `;jsessionid`. Ensure pipelines redact tokens before storing/shipping logs and do not keep raw copies at another layer.
 
-Tránh đưa `getRequestedSessionId()` hoặc `session.getId()` vào metric label hoặc trace attribute. Những giá trị động còn gây vấn đề cardinality.
+Avoid placing `getRequestedSessionId()` or `session.getId()` in metric labels or trace attributes. Such dynamic values also cause high-cardinality explosions.
 
-## 11. Phát hiện request dùng URL session ID
+## 11. Detecting Requests Using URL Session IDs
 
-Servlet API có phương thức giúp xác định nguồn session ID:
+The Servlet API provides methods to inspect the source of a session ID:
 
 ~~~java
 boolean fromCookie = request.isRequestedSessionIdFromCookie();
@@ -514,20 +514,20 @@ String requestedId = request.getRequestedSessionId();
 boolean valid = request.isRequestedSessionIdValid();
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-| API | Trả lời câu hỏi |
+| API | Answers the Question |
 |---|---|
-| `isRequestedSessionIdFromCookie()` | Request đã cung cấp ID phiên theo cơ chế cookie? |
-| `isRequestedSessionIdFromURL()` | Request đã cung cấp ID theo cơ chế URL tracking? |
-| `getRequestedSessionId()` | ID được client yêu cầu là gì? |
-| `isRequestedSessionIdValid()` | ID được yêu cầu có gắn với session hợp lệ không? |
+| `isRequestedSessionIdFromCookie()` | Did the request supply the session ID via a cookie? |
+| `isRequestedSessionIdFromURL()` | Did the request supply the ID via URL tracking? |
+| `getRequestedSessionId()` | What ID did the client supply? |
+| `isRequestedSessionIdValid()` | Does the supplied ID map to a valid session? |
 
-Không cần đọc `getRequestedSessionId()` để làm metric hoặc chặn URL tracking; chỉ dùng boolean nguồn và trạng thái hợp lệ. Không log raw ID.
+Do not read `getRequestedSessionId()` for metrics or blocking URL tracking; use only the boolean source flags and validity state. Never log raw IDs.
 
-### 11.1. Một Filter chặn path có ;jsessionid
+### 11.1. A Filter Blocking Paths Containing ;jsessionid
 
-Nếu chính sách ứng dụng là COOKIE-only, có thể chặn rõ ràng URL chứa tham số session để phát hiện link cũ hoặc hoạt động bất thường:
+If application policy is `COOKIE`-only, you can explicitly reject URLs containing session parameters to catch stale links or anomalous traffic:
 
 ~~~java
 package com.example.web;
@@ -574,182 +574,182 @@ public final class RejectUrlSessionIdFilter implements Filter {
 }
 ~~~
 
-Giới hạn của ví dụ:
+Limitations of this example:
 
-- Bộ lọc dùng tên tham số mặc định `jsessionid` và giả định đường request còn giữ pattern này.
-- Container/proxy có thể xử lý hoặc chuẩn hóa path trước khi Filter thấy request.
-- Nếu ứng dụng dùng tên session parameter tùy biến, cần điều chỉnh quy tắc kiểm tra.
-- Reject rule có thể ảnh hưởng ứng dụng sử dụng path parameter hợp lệ; phải kiểm thử trên staging.
-- Filter là bước phòng vệ bổ sung; **cấu hình tracking-mode COOKIE mới là biện pháp chính**.
+- The filter assumes the default parameter name `jsessionid` and expects the request path still retains that pattern.
+- Containers or proxies may parse or normalize the path before the Filter sees the request.
+- If the app uses a custom session parameter name, update the check accordingly.
+- A reject rule could break applications using legitimate path parameters; test thoroughly on staging.
+- A Filter is defense-in-depth; **configuring `tracking-mode COOKIE` remains the primary control**.
 
-Dùng mã lỗi 400 minh họa cho yêu cầu không đúng chính sách. Một số hệ thống có thể chọn 403 tùy hợp đồng API. Không redirect tới URL mang lại chính ID cũ, vì thao tác đó chỉ chuyển nơi rò rỉ.
+Status `400` illustrates policy non-compliance. Some systems may prefer `403` depending on API contracts. Never redirect back to a URL carrying the same old ID, as that merely moves the leak elsewhere.
 
-### 11.2. Quan sát mà không lưu ID
+### 11.2. Observing Without Storing IDs
 
-Có thể đếm request bị chặn với metric dạng:
+Count rejected requests using a metric such as:
 
 ~~~text
 session_tracking_rejected_total{source="url",route="orders"} 18
 ~~~
 
-Không thêm session ID, URL thô, email, customer ID hoặc query string làm label. Event log cần ghi loại vi phạm, route tổng quát, request correlation ID và thời gian, nhưng phải redact token trước khi lưu.
+Never add session IDs, raw URLs, emails, customer IDs, or query strings as labels. Event logs should record violation type, general route, request correlation ID, and timestamp, redacting any token before persistence.
 
-## 12. Phòng ngừa rò rỉ trong log và tracing
+## 12. Preventing Leakage in Logs and Tracing
 
-Ngay cả khi tắt URL rewriting, log có thể chứa URL cũ do bookmark hoặc bot gửi tới. Vì vậy cần bảo vệ tầng observability.
+Even after disabling URL rewriting, logs may still encounter legacy URLs sent by bookmarks or bots. Protect the observability layer accordingly.
 
-### 12.1. Những trường nên rà soát
+### 12.1. Fields to Audit
 
 - HTTP request target / raw request line.
-- `request.getRequestURI()` và `request.getRequestURL()`.
-- Header `Referer` và `Location`.
-- HTTP tracing attributes như `url.full`, `http.target` hoặc tên trường do APM sử dụng.
-- Web server access log và WAF event.
-- Error report có đính kèm URL.
-- Query string, request body hoặc header cookie nếu log ứng dụng ghi thô.
+- `request.getRequestURI()` and `request.getRequestURL()`.
+- `Referer` and `Location` headers.
+- HTTP tracing attributes such as `url.full`, `http.target`, or APM-specific field names.
+- Web server access logs and WAF events.
+- Error reports with attached URLs.
+- Query strings, request bodies, or `Cookie` headers if application logs record raw requests.
 
-### 12.2. Redaction theo pattern
+### 12.2. Pattern-Based Redaction
 
-Pattern minh họa để che session ID dạng mặc định trong URL:
+Illustrative pattern to mask default-format session IDs in URLs:
 
 ~~~text
 (?i);jsessionid=[^/?#;]*
 
-Thay bằng:
+Replace with:
 ;jsessionid=[REDACTED]
 ~~~
 
-Regex này chỉ là ví dụ; nếu giá trị chứa ký tự được encode, proxy đổi tên, hoặc hệ thống có session parameter tùy biến, phải mở rộng quy tắc. Tránh ghi lại ID gốc trong quá trình debug regex.
+This regex is illustrative only; if values contain encoded characters, proxies rename parameters, or custom session parameters exist, broaden the rule. Avoid logging raw IDs while debugging regex rules.
 
-### 12.3. Phòng thủ nhiều tầng
+### 12.3. Defense in Depth
 
-Hướng triển khai tốt:
+Sound implementation steps:
 
-1. Ngăn ứng dụng sinh token trong URL.
-2. Bỏ các field nhạy cảm khỏi log khi có thể.
-3. Redact URL/header trước khi gửi vào central logging.
-4. Giới hạn quyền truy cập log và thời gian lưu trữ.
-5. Kiểm tra sample log thực tế sau deploy bằng dữ liệu thử nghiệm.
-6. Nếu token thật từng bị ghi, xử lý vòng đời session và quyền truy cập log như một sự cố bảo mật.
+1. Prevent applications from generating tokens in URLs.
+2. Omit sensitive fields from logs whenever possible.
+3. Redact URLs/headers before shipping to central logging.
+4. Restrict log access permissions and retention windows.
+5. Inspect real sample logs after deployment using test data.
+6. If a real token is ever logged, treat session lifecycle and log access as a security incident.
 
-Không xem access log đã redact là bằng chứng rằng CDN, load balancer hoặc trình duyệt cũng đã không lưu URL.
+Do not assume a redacted access log means the CDN, load balancer, or browser never stored the raw URL.
 
-## 13. Chuyển ứng dụng cũ từ URL tracking sang COOKIE-only
+## 13. Migrating a Legacy App from URL Tracking to COOKIE-Only
 
-Một ứng dụng legacy có thể phụ thuộc vào `response.encodeURL` vì từng hỗ trợ browser không lưu cookie, thiết bị nhúng hoặc trình duyệt cũ. Chuyển sang COOKIE-only cần kiểm tra hợp đồng client.
+A legacy application might rely on `response.encodeURL` to support cookie-less browsers, embedded devices, or older clients. Migrating to `COOKIE`-only requires auditing client contracts.
 
-### 13.1. Kiểm kê trước khi đổi
+### 13.1. Pre-Change Inventory
 
-Tìm trong code và template:
+Search code and templates for:
 
-- `encodeURL` và `encodeRedirectURL`.
-- `;jsessionid=` được nối thủ công.
-- JSP tag/framework helper xây dựng link.
-- Redirect sau login, logout và thanh toán.
-- Client kiểm thử gửi ID qua path.
-- Kiosk, thiết bị nhúng hoặc integration được cấu hình tắt cookie.
+- `encodeURL` and `encodeRedirectURL`.
+- Manually concatenated `;jsessionid=`.
+- JSP tags/framework helpers constructing links.
+- Post-login, logout, and checkout redirects.
+- Test clients passing IDs in paths.
+- Kiosks, embedded devices, or integrations configured with cookies disabled.
 
-Không cần xóa mọi lời gọi `encodeURL` ngay khi đổi tracking mode: Servlet API có thể trả về URL giữ nguyên trong cấu hình COOKIE-only. Tuy nhiên, kiểm tra code chủ động nối ID và mọi nơi xuất link là bắt buộc.
+You do not have to delete every `encodeURL` call immediately upon switching tracking mode: the Servlet API returns the URL unchanged under `COOKIE`-only. However, auditing code that manually appends IDs and all link-generation sites is mandatory.
 
-### 13.2. Phương án cho client không hỗ trợ cookie
+### 13.2. Alternatives for Cookie-Less Clients
 
-Tùy nghiệp vụ:
+Depending on business needs:
 
-- Web browser: yêu cầu bật cookie cần thiết và giải thích rõ.
-- API client: sử dụng cơ chế token xác thực trong header theo hợp đồng API, có scopes, expiry, revocation và bảo vệ TLS.
-- Tác vụ server-to-server: dùng client credentials hoặc mTLS/OAuth phù hợp.
-- Link một lần: token riêng giới hạn hành động, tránh dùng session login.
-- Thiết bị cũ: đánh giá nâng cấp client hoặc proxy có quản lý state an toàn.
+- Web browsers: require essential cookies and communicate clearly.
+- API clients: use header-based authentication tokens per API contract with scopes, expiry, revocation, and TLS.
+- Server-to-server jobs: use client credentials or mTLS/OAuth as appropriate.
+- One-time links: dedicated action-scoped tokens rather than login sessions.
+- Legacy devices: evaluate upgrading clients or introducing a proxy managing state safely.
 
-**Không thay `;jsessionid` bằng `?token=...` hoặc `/token/...`** nếu token vẫn cấp toàn bộ quyền như session ID. Thay tên/định dạng token trong URL không xóa rủi ro URL leakage.
+**Never replace `;jsessionid` with `?token=...` or `/token/...`** if that token still grants full session privileges. Changing a token's name or syntax in the URL does not eliminate URL leakage risk.
 
-### 13.3. Triển khai thay đổi an toàn
+### 13.3. Safe Rollout Plan
 
-1. Bật COOKIE-only trên staging.
-2. Thử luồng login, logout, redirect, form, CSRF và session timeout.
-3. Kiểm thử browser bật cookie; xác nhận không có `;jsessionid`.
-4. Kiểm thử browser chặn cookie; xác nhận ứng dụng không phát hành token URL.
-5. Kiểm thử API client/legacy client còn hoạt động theo phương án thay thế.
-6. Đảm bảo log/analytics không giữ URL session cũ.
-7. Rollout có giám sát session errors và support cases.
-8. Có kế hoạch rollback cấu hình ứng dụng nhưng không tự động bật lại URL tracking nếu đã phát hiện rủi ro rò credential.
+1. Enable `COOKIE`-only on staging.
+2. Exercise login, logout, redirects, forms, CSRF, and session timeout flows.
+3. Test with cookies enabled; confirm no `;jsessionid` appears.
+4. Test with cookies blocked; confirm the app does not emit URL tokens.
+5. Verify API/legacy clients continue working via their replacement flows.
+6. Verify logs/analytics no longer retain legacy session URLs.
+7. Roll out while monitoring session errors and support tickets.
+8. Maintain a configuration rollback plan, though never silently re-enable URL tracking if credential leakage has been detected.
 
-## 14. Khi nghi ngờ session ID đã bị lộ
+## 14. When a Session ID Is Suspected Exposed
 
-Một URL session có thể là dữ liệu nhạy cảm còn hiệu lực. Nếu xuất hiện trong ticket, log, analytics, screenshot hoặc kênh công khai, đừng chỉ che chuỗi ID trong một nơi rồi coi sự cố kết thúc.
+A session URL can represent a live sensitive credential. If one surfaces in a ticket, log, analytics, screenshot, or public channel, do not merely mask the string in one place and close the issue.
 
-### 14.1. Quy trình phản ứng
+### 14.1. Incident Response Workflow
 
-1. Xác định môi trường, ứng dụng, thời gian và kênh xuất hiện URL.
-2. Hạn chế quyền truy cập và ngừng phát tán thêm bản sao.
-3. Kiểm tra ứng dụng có chấp nhận session ID từ URL tại thời điểm đó không.
-4. Vô hiệu session hoặc nhóm session liên quan theo năng lực ứng dụng/session store.
-5. Xem log truy cập đã được bảo vệ để tìm dấu hiệu dùng session khác thường.
-6. Xóa/redact token tại các nơi lưu giữ theo chính sách và đánh giá backup/retention.
-7. Cập nhật cấu hình COOKIE-only hoặc sửa code tạo URL.
-8. Xác minh bằng test regression và ghi lại sự cố.
+1. Identify environment, application, timestamp, and exposure channel.
+2. Restrict access and stop further copying/propagation.
+3. Verify whether the app accepted URL session IDs at that time.
+4. Invalidate the affected session or session group per application/store capabilities.
+5. Inspect protected access logs for signs of anomalous session usage.
+6. Purge/redact the token across storage systems per policy and assess backups/retention.
+7. Update to `COOKIE`-only config or fix URL-generating code.
+8. Verify with regression tests and document the incident.
 
-### 14.2. Không dùng chính ID bị lộ cho việc điều tra thông thường
+### 14.2. Never Use the Exposed ID Directly During Routine Investigation
 
-Tránh sao chép URL đầy đủ vào chat/ticket hoặc gửi email để nhờ người khác kiểm tra. Có thể dùng mã tham chiếu nội bộ, timestamp, route đã redact và request correlation ID để điều tra.
+Avoid pasting the full URL into chat/tickets or emailing it to colleagues for debugging. Use internal reference IDs, timestamps, redacted routes, and request correlation IDs instead.
 
-Nếu bắt buộc xử lý ID gốc trong quy trình forensic, lưu trong hệ thống có quyền phù hợp, giới hạn thời gian và cân nhắc rotate/invalidate nhanh chóng.
+If forensics strictly require handling the raw ID, store it in an access-controlled system, limit retention, and rotate/invalidate promptly.
 
-### 14.3. Hiệu lực session có thể nằm ngoài một Tomcat instance
+### 14.3. Session Validity Can Span Beyond One Tomcat Instance
 
-Với session replication, Redis-backed session store, sticky session hoặc clustered Tomcat, invalidate ở một node chưa chắc đủ nếu cơ chế đồng bộ chưa đúng. Xác minh chính sách invalidation trên toàn cụm.
+With session replication, Redis-backed session stores, sticky sessions, or clustered Tomcat, invalidating on one node is insufficient if synchronization is misconfigured. Verify invalidation propagation across the whole cluster.
 
-Khi logout hoặc revoke, cần kiểm tra cả session được lưu trong memory, session persistence nếu bật, và framework security session registry nếu đang dùng.
+On logout or revocation, verify in-memory sessions, session persistence if enabled, and any active security framework session registries.
 
-## 15. Kiểm thử URL tracking bằng trình duyệt và công cụ HTTP
+## 15. Testing URL Tracking with Browsers and HTTP Tools
 
-### 15.1. Kiểm thử có cookie
+### 15.1. Testing with Cookies Enabled
 
-Trong browser Developer Tools:
+In browser Developer Tools:
 
-1. Mở trang login qua HTTPS.
-2. Xác minh response `Set-Cookie` của `JSESSIONID` (hoặc tên tùy chỉnh).
-3. Kiểm tra `Secure`, `HttpOnly`, `SameSite`, `Path`.
-4. Điều hướng nhiều trang và kiểm tra URL trên thanh địa chỉ, `href`, `form action`, redirect `Location`.
-5. Xác nhận không có mã phiên trong path/query/body, analytics event hoặc URL được copy.
+1. Open the login page over HTTPS.
+2. Verify the `Set-Cookie` response for `JSESSIONID` (or custom name).
+3. Check `Secure`, `HttpOnly`, `SameSite`, and `Path`.
+4. Navigate across pages and inspect the address bar, `href` attributes, `form action`, and redirect `Location` headers.
+5. Confirm no session IDs appear in paths/queries/bodies, analytics events, or copied URLs.
 
-**Đừng chụp màn hình hoặc chia sẻ giá trị cookie thật** trong báo cáo. Khi tạo test artifact, dùng session thử nghiệm và redact ID.
+**Never screenshot or share real cookie values** in reports. When generating test artifacts, use test sessions and redact IDs.
 
-### 15.2. Kiểm thử khi cookie bị chặn
+### 15.2. Testing with Cookies Blocked
 
-Dùng browser profile riêng hoặc chặn cookie cho domain thử nghiệm:
+Use a dedicated browser profile or block cookies for the test domain:
 
-1. Truy cập ứng dụng từ trạng thái không có cookie.
-2. Đăng nhập theo flow lab, nếu hệ thống cho phép.
-3. Kiểm tra xem app tạo `;jsessionid` trong link/redirect không.
-4. Với chính sách COOKIE-only, dự kiến session không duy trì được khi cookie bị chặn; ứng dụng phải xử lý có kiểm soát.
-5. Không xem việc “session không hoạt động khi chặn cookie” là lỗi của chính sách bảo mật.
+1. Visit the app starting with no cookies.
+2. Attempt login in a lab flow, if permitted.
+3. Check whether the app appends `;jsessionid` to links or redirects.
+4. Under `COOKIE`-only policy, sessions are expected not to persist when cookies are blocked; the app must handle this gracefully.
+5. Do not treat "sessions fail when cookies are blocked" as a bug in the security policy.
 
-### 15.3. Kiểm thử curl có cookie jar
+### 15.3. Testing with curl and Cookie Jars
 
-Ví dụ trên môi trường lab:
+Lab example:
 
 ~~~bash
-# Lấy trang và lưu cookie vào file test riêng.
+# Fetch page and save cookie into a dedicated test file.
 curl --silent --show-error \
   --cookie-jar cookies-lab.txt \
   --dump-header headers-lab.txt \
   https://shop.example.test/orders/demo
 
-# Gửi lại cookie trong request tiếp theo.
+# Send cookie back on the next request.
 curl --silent --show-error \
   --cookie cookies-lab.txt \
   --dump-header headers-next.txt \
   https://shop.example.test/orders/cart
 ~~~
 
-Cookie jar và header dump có thể chứa ID còn hiệu lực; **chỉ dùng tài khoản/session thử nghiệm** và bảo vệ/xóa file sau lab. Không commit file này vào Git hoặc đính kèm raw output vào ticket.
+Cookie jars and header dumps may hold active IDs; **use test accounts/sessions only**, protect them, and delete them after the lab. Never commit these files to Git or paste raw output into tickets.
 
-Với test không cookie, gọi endpoint không dùng `--cookie` và không lưu cookie jar, rồi kiểm tra link/redirect được trả về. Không dùng raw session ID trong command history.
+For cookie-less tests, call endpoints without `--cookie` and without saving a cookie jar, then inspect returned links/redirects. Never put raw session IDs in shell command history.
 
-### 15.4. Kiểm tra URL chứa marker giả
+### 15.4. Testing URLs with a Fake Marker
 
-Một test nhẹ có thể gửi marker không có giá trị xác thực thực:
+A lightweight check can send a harmless invalid marker:
 
 ~~~bash
 curl --path-as-is \
@@ -757,45 +757,45 @@ curl --path-as-is \
   "https://shop.example.test/orders/cart;jsessionid=INVALID_TEST_MARKER"
 ~~~
 
-Nếu app có Filter chặn URL session token, kỳ vọng response 400/403 theo chính sách. Nếu không chặn, URL tracking mode COOKIE-only vẫn phải bảo đảm marker này không được dùng để phục hồi phiên. **Chỉ làm trên môi trường được phép kiểm thử**; kết quả 404 hoặc 200 không tự chứng minh cấu hình session đã an toàn nếu chưa kiểm tra state/cookie.
+If the app includes a Filter blocking URL session tokens, expect a `400`/`403` response per policy. Even without a Filter, `COOKIE`-only tracking must guarantee the marker cannot recover or attach to a session. **Run only against authorized test environments**; a `404` or `200` alone does not prove session handling is safe without inspecting state/cookies.
 
-## 16. Bài lab: quan sát leak và chặn URL rewriting
+## 16. Lab: Observing Leaks and Blocking URL Rewriting
 
-Bài lab gồm hai cấu hình riêng trên Tomcat 10.1: một cấu hình legacy có URL tracking để quan sát, và cấu hình an toàn COOKIE-only để đối chiếu. Dùng session test, không dùng tài khoản thật.
+This lab compares two distinct configurations on Tomcat 10.1: a legacy URL-tracking setup for observation, and a secure `COOKIE`-only setup for comparison. Use test sessions, never real accounts.
 
-### Bước 1. Chuẩn bị ứng dụng
+### Step 1. Prepare the Application
 
-Tạo WAR nhỏ có:
+Build a small WAR containing:
 
-- Endpoint `/demo` tạo một session test và trả link được xử lý bằng `response.encodeURL`.
-- Endpoint `/redirect` dùng `encodeRedirectURL` để chuyển đến `/next`.
-- Endpoint `/whoami` chỉ trả về nguồn session (`cookie`, `url`, `none`) và trạng thái ID hợp lệ, tuyệt đối không trả ID.
-- Endpoint logout gọi `invalidate()`.
+- `/demo` endpoint creating a test session and returning a link processed with `response.encodeURL`.
+- `/redirect` endpoint using `encodeRedirectURL` to redirect to `/next`.
+- `/whoami` endpoint returning only session source (`cookie`, `url`, `none`) and ID validity boolean—never returning the raw ID.
+- Logout endpoint calling `invalidate()`.
 
-### Bước 2. Chạy chế độ quan sát URL tracking
+### Step 2. Run in URL Tracking Observation Mode
 
-Trong môi trường lab, dùng tracking mode cho phép URL và COOKIE theo cơ chế được Servlet/Tomcat hỗ trợ. Không đưa cấu hình này vào production có thông tin đăng nhập thật.
+In the lab environment, enable tracking modes allowing `URL` and `COOKIE` per Servlet/Tomcat support. Never deploy this config to production with real credentials.
 
-Không gửi cookie trong request đến `/demo`; xem kết quả link/redirect có thêm `;jsessionid` không. Nếu không, kiểm tra session đã được tạo, URL có cùng Context và tracking mode thực sự cho phép URL.
+Send a request to `/demo` without cookies; observe whether links/redirects append `;jsessionid`. If not, check that a session was created, the URL targets the same Context, and URL tracking is actually enabled.
 
-**Không ghi ID thật trong báo cáo lab.** Thay mọi giá trị sau `;jsessionid=` bằng `[REDACTED]`.
+**Never record real IDs in lab reports.** Replace every value after `;jsessionid=` with `[REDACTED]`.
 
-### Bước 3. Kiểm tra các đường rò
+### Step 3. Inspect Leakage Channels
 
-Quan sát ở môi trường lab:
+Observe in the lab environment:
 
-- Thanh địa chỉ và browser history.
-- Redirect `Location` trong Network tab.
-- Access log của Tomcat và reverse proxy.
-- HTML/JS chứa link đã encode.
-- APM/tracing nếu cấu hình.
-- Header `Referer` theo Referrer-Policy đang dùng.
+- Address bar and browser history.
+- Redirect `Location` in the Network tab.
+- Tomcat and reverse proxy access logs.
+- HTML/JS containing encoded links.
+- APM/tracing if configured.
+- `Referer` headers under the active `Referrer-Policy`.
 
-Ghi nhận vị trí xuất hiện ID, không chép nguyên giá trị.
+Note where the ID appears without copying the raw value.
 
-### Bước 4. Chuyển sang COOKIE-only
+### Step 4. Switch to COOKIE-Only
 
-Thêm vào `web.xml`:
+Add to `web.xml`:
 
 ~~~xml
 <session-config>
@@ -807,119 +807,118 @@ Thêm vào `web.xml`:
 </session-config>
 ~~~
 
-Deploy lại và lặp test. Kiểm tra `encodeURL`/`encodeRedirectURL` không tạo `;jsessionid`, session hợp lệ qua cookie hoạt động, và browser chặn cookie không nhận được fallback qua URL.
+Redeploy and repeat tests. Confirm `encodeURL`/`encodeRedirectURL` no longer generate `;jsessionid`, valid cookie sessions still work, and browsers blocking cookies receive no URL fallback.
 
-### Bước 5. Thêm Filter reject URL token
+### Step 5. Add the URL Token Rejection Filter
 
-Áp dụng Filter ở mục 11 trên staging, dùng marker giả. Kiểm tra:
+Apply the Filter from Section 11 on staging using a fake marker. Verify:
 
-- Request chứa marker bị từ chối theo chính sách.
-- Request bình thường không bị ảnh hưởng.
-- Proxy không làm sai logic của Filter.
-- Log không chứa mã phiên đầy đủ.
+- Requests with the marker are rejected per policy.
+- Normal requests remain unaffected.
+- Proxies do not break the Filter's logic.
+- Logs never contain full session IDs.
 
-### Bước 6. Tổng hợp kết quả
+### Step 6. Compare Results
 
-| Tình huống | Legacy URL-enabled | COOKIE-only |
+| Scenario | Legacy URL-enabled | COOKIE-only |
 |---|---|---|
-| Có cookie hợp lệ | Ghi nguồn session | Ghi nguồn session |
-| Không có cookie | Có thể nhận link rewrite | Không phát hành token trong URL |
-| `encodeURL` | Có thể thêm `;jsessionid` | Không dùng URL session tracking |
-| Redirect | Có thể chứa path token | Không chứa path token |
-| Link được copy | Có nguy cơ mang ID | Không mang session ID |
-| Access log nhận URI | Có thể ghi ID | Không có ID do server tạo |
-| Client chặn cookie | Có thể tiếp tục qua URL | Cần bật cookie hoặc flow thay thế |
-| Guard request `;jsessionid` | Tùy cấu hình | Chặn nếu bật Filter |
+| Valid cookie present | Records cookie source | Records cookie source |
+| No cookie | May receive rewritten links | Emits no token in URL |
+| `encodeURL` | May append `;jsessionid` | Does not use URL session tracking |
+| Redirect | May contain path token | Contains no path token |
+| Copied link | Risks carrying ID | Carries no session ID |
+| Access log URI | May record ID | Contains no server-issued ID |
+| Cookie-blocking client | Can continue via URL | Must enable cookies or use alternative flow |
+| `;jsessionid` request guard | Depends on config | Blocked if Filter enabled |
 
-### Bước 7. Điều kiện nghiệm thu
+### Step 7. Acceptance Criteria
 
-Lab đạt khi người học chứng minh được:
+The lab passes when learners can demonstrate:
 
-- Vì sao ID trong URL có thể làm lộ phiên.
-- `encodeURL` và `encodeRedirectURL` có mục đích khác nhau.
-- COOKIE-only giải quyết nguy cơ phát hành URL token ở cấp tracking.
-- Cookie có `Secure` và `HttpOnly` trong luồng HTTPS.
-- Đăng nhập đổi ID và logout vô hiệu session.
-- Log/tracing không phát tán token do test tạo ra.
-- Reverse proxy và Tomcat xử lý URL theo cùng chính sách.
+- Why IDs in URLs can expose sessions.
+- `encodeURL` and `encodeRedirectURL` serve different contexts.
+- `COOKIE`-only eliminates URL token issuance at the tracking layer.
+- Cookies carry `Secure` and `HttpOnly` over HTTPS.
+- Login rotates the ID and logout invalidates the session.
+- Logs/traces do not propagate test tokens.
+- Reverse proxy and Tomcat enforce consistent URL policies.
 
-## 17. Các nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-| Nhận định | Đánh giá đúng |
+| Claim | Accurate Assessment |
 |---|---|
-| “Có HTTPS rồi nên `;jsessionid` trong URL an toàn” | Sai; URL vẫn có thể nằm trong lịch sử, log và hệ thống giám sát |
-| “`HttpOnly` bảo vệ ID trên URL” | Sai; HttpOnly chỉ áp dụng cho cookie |
-| “`SameSite=Lax` ngăn kẻ khác dùng ID bị lộ” | Không; SameSite điều khiển cookie cross-site, không phải path token |
-| “Chỉ cần không gọi `encodeURL` là xong” | Chưa đủ; framework và route khác có thể phát URL, cấu hình tracking vẫn cần khóa |
-| “`cookies=false` sẽ tắt URL rewriting” | Sai; Tomcat dùng tùy chọn này để tắt cookie, có thể khiến ứng dụng dựa vào URL |
-| “Tomcat còn `disableURLRewriting=true` trong Context” | Không đúng với Tomcat hiện đại; thuộc tính cũ đã bị loại bỏ |
-| “`;jsessionid` nằm trong query string” | Sai; chuẩn Servlet dùng path parameter |
-| “Đổi tên `jsessionid` làm token an toàn” | Sai; bản chất rủi ro là bearer token trong URL |
-| “Xóa cookie ở client đủ để logout” | Sai; cần invalidate session phía server |
-| “Chỉ cần xóa log chứa token” | Chưa đủ; session còn hiệu lực và các bản sao khác có thể tồn tại |
+| "We have HTTPS, so `;jsessionid` in URLs is safe" | False; URLs still land in history, logs, and monitoring systems |
+| "`HttpOnly` protects IDs in URLs" | False; `HttpOnly` applies solely to cookies |
+| "`SameSite=Lax` stops attackers from using leaked IDs" | No; `SameSite` governs cross-site cookies, not path tokens |
+| "Just avoid calling `encodeURL` and we are done" | Insufficient; frameworks and other routes can emit URLs, so lock tracking config too |
+| "`cookies=false` disables URL rewriting" | False; Tomcat uses that option to disable cookies, which can push apps onto URLs |
+| "Tomcat still has `disableURLRewriting=true` on Context" | Incorrect for modern Tomcat; that old attribute was removed |
+| "`;jsessionid` lives in the query string" | False; the Servlet standard uses a path parameter |
+| "Renaming `jsessionid` makes URL tokens safe" | False; the underlying flaw is a bearer token in the URL |
+| "Clearing the client cookie logs the user out" | False; server-side session invalidation is required |
+| "Deleting logs containing the token fixes the leak" | Insufficient; the session may still be active and other copies may exist |
 
-## 18. Checklist áp dụng trên production
+## 18. Production Checklist
 
-### Cấu hình
+### Configuration
 
-- [ ] Ứng dụng chỉ bật `SessionTrackingMode.COOKIE`.
-- [ ] Global `web.xml`/deployment descriptor không bật lại URL tracking ngoài ý muốn.
-- [ ] Không dùng `cookies=false` để cố tắt URL rewriting.
-- [ ] Cookie phiên có `Secure` và `HttpOnly`.
-- [ ] `SameSite` được chọn theo mô hình đăng nhập và luồng cross-site.
-- [ ] Toàn bộ session traffic đi qua HTTPS; proxy forwarding được kiểm soát.
-- [ ] Cookie Domain/Path phù hợp với Context.
+- [ ] Application enables `SessionTrackingMode.COOKIE` exclusively.
+- [ ] Global `web.xml`/deployment descriptors do not accidentally re-enable URL tracking.
+- [ ] `cookies=false` is never used to attempt disabling URL rewriting.
+- [ ] Session cookies enforce `Secure` and `HttpOnly`.
+- [ ] `SameSite` is selected according to login and cross-site flows.
+- [ ] All session traffic traverses HTTPS; proxy forwarding is controlled.
+- [ ] Cookie Domain/Path match the Context.
 
-### Code ứng dụng
+### Application Code
 
-- [ ] Không nối `session.getId()` vào link, redirect hoặc payload.
-- [ ] Framework/Servlet/JSP không sinh `;jsessionid` trong chế độ COOKIE-only.
-- [ ] Không tạo session ngoài nhu cầu; endpoint stateless dùng `getSession(false)`.
-- [ ] Sau login/đổi quyền, session ID được rotate.
-- [ ] Logout invalidate session phía server.
-- [ ] Phòng vệ CSRF/XSS, open redirect và cache policy được kiểm tra.
-- [ ] Không dùng link chứa session ID làm link chia sẻ.
+- [ ] Never concatenate `session.getId()` into links, redirects, or payloads.
+- [ ] Frameworks/Servlets/JSPs never emit `;jsessionid` under `COOKIE`-only mode.
+- [ ] Never create sessions unnecessarily; stateless endpoints use `getSession(false)`.
+- [ ] Session ID is rotated after login/privilege change.
+- [ ] Logout invalidates the session server-side.
+- [ ] CSRF/XSS defenses, open redirect checks, and cache policies are verified.
+- [ ] Links containing session IDs are never used as shareable links.
 
-### Hạ tầng và quan sát
+### Infrastructure and Observability
 
-- [ ] Reverse proxy/CDN/WAF không ghi session ID trong raw URL.
-- [ ] Access log/APM/tracing có redaction hoặc không lưu raw URL nhạy cảm.
-- [ ] Có cảnh báo/tín hiệu phát hiện `;jsessionid` tại ingress.
-- [ ] Cache không tái sử dụng HTML chứa link từ session cũ.
-- [ ] Referrer-Policy phù hợp với trang nhạy cảm.
-- [ ] Session store cluster tuân thủ invalidation và timeout.
-- [ ] Browser test cả khi có cookie và khi chặn cookie.
+- [ ] Reverse proxies/CDNs/WAFs do not log session IDs inside raw URLs.
+- [ ] Access logs/APM/tracing apply redaction or avoid storing sensitive raw URLs.
+- [ ] Alerts/signals detect `;jsessionid` arriving at ingress.
+- [ ] Caches never reuse HTML containing links from prior sessions.
+- [ ] `Referrer-Policy` aligns with sensitive pages.
+- [ ] Clustered session stores enforce invalidation and timeouts.
+- [ ] Browser tests cover both cookies enabled and cookies blocked.
 
-### Release và vận hành
+### Release and Operations
 
-- [ ] Đã kiểm thử `encodeURL` và `encodeRedirectURL` trên staging.
-- [ ] Đã kiểm tra header `Location` và `Set-Cookie` thực tế.
-- [ ] Đã smoke test login, logout, redirect, timeout và session rotation.
-- [ ] Có phương án cho client legacy không hỗ trợ cookie.
-- [ ] Có runbook xử lý session ID lộ trong log/ticket.
-- [ ] Không gửi raw session ID trong bug report hay screenshot.
+- [ ] `encodeURL` and `encodeRedirectURL` tested on staging.
+- [ ] Actual `Location` and `Set-Cookie` headers verified.
+- [ ] Smoke tests cover login, logout, redirects, timeouts, and session rotation.
+- [ ] Alternative strategy exists for legacy cookie-less clients.
+- [ ] Runbook exists for session IDs leaked in logs/tickets.
+- [ ] Raw session IDs are never included in bug reports or screenshots.
 
-## 19. Kết quả học tập
+## 19. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao Servlet hỗ trợ URL rewriting và nhận diện `;jsessionid` là path parameter.
-2. Phân biệt cookie session tracking với URL session tracking và các giới hạn của từng cơ chế.
-3. Dùng `encodeURL`/`encodeRedirectURL` đúng ngữ cảnh, hiểu điều kiện Tomcat có thể rewrite.
-4. Cấu hình `<tracking-mode>COOKIE</tracking-mode>` trên Tomcat 10.1.
-5. Nhận diện các kênh leak như log, browser history, bookmark, `Referer`, analytics và cached HTML.
-6. Phân biệt session hijacking và session fixation, biết sử dụng `changeSessionId()` và `invalidate()`.
-7. Hardening session cookie, TLS, reverse proxy và log redaction.
-8. Thử nghiệm cookie-enabled/cookie-blocked, ngăn legacy URL token và đối chiếu hành vi staging.
-9. Xử lý mã phiên có nguy cơ đã lộ theo quy trình thu hồi và điều tra có kiểm soát.
+1. Explain why Servlet supports URL rewriting and recognize `;jsessionid` as a path parameter.
+2. Distinguish cookie session tracking from URL session tracking and each mechanism's limitations.
+3. Use `encodeURL`/`encodeRedirectURL` appropriately and understand when Tomcat may rewrite.
+4. Configure `<tracking-mode>COOKIE</tracking-mode>` on Tomcat 10.1.
+5. Identify leakage channels such as logs, browser history, bookmarks, `Referer`, analytics, and cached HTML.
+6. Distinguish session hijacking from session fixation, and apply `changeSessionId()` and `invalidate()`.
+7. Harden session cookies, TLS, reverse proxies, and log redaction.
+8. Test cookie-enabled and cookie-blocked scenarios, block legacy URL tokens, and verify staging behavior.
+9. Respond to potentially leaked session IDs with controlled revocation and investigation procedures.
 
-## Tài liệu tham khảo
+## References
 
-- [Jakarta Servlet 6.0 Specification — Chương Sessions](https://jakarta.ee/specifications/servlet/6.0/jakarta-servlet-spec-6.0.html): cookie, SSL, URL rewriting và những nơi session ID có thể bị lộ.
-- [Jakarta Servlet 6.0 API — HttpServletResponse](https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/http/httpservletresponse): `encodeURL` và `encodeRedirectURL`.
-- [Jakarta Servlet 6.0 API — SessionTrackingMode](https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/sessiontrackingmode): các mode COOKIE, URL và SSL.
-- [Jakarta Servlet 6.0 API — ServletContext](https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/servletcontext): `setSessionTrackingModes` và cấu hình trong startup.
-- [Apache Tomcat 10.1 — Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): `cookies`, `sessionCookieName`, `sessionCookiePath` và cấu hình Context.
-- [Apache Tomcat 10.1 — Cookie Processor](https://tomcat.apache.org/tomcat-10.1-doc/config/cookie-processor.html): thuộc tính `sameSiteCookies` và parser cookie.
-- [Apache Tomcat — Migration Guide 7](https://tomcat.apache.org/migration-7): lưu ý việc loại bỏ thuộc tính Context `disableURLRewriting`.
-
+- [Jakarta Servlet 6.0 Specification — Sessions Chapter](https://jakarta.ee/specifications/servlet/6.0/jakarta-servlet-spec-6.0.html): cookies, SSL, URL rewriting, and places where session IDs can leak.
+- [Jakarta Servlet 6.0 API — HttpServletResponse](https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/http/httpservletresponse): `encodeURL` and `encodeRedirectURL`.
+- [Jakarta Servlet 6.0 API — SessionTrackingMode](https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/sessiontrackingmode): `COOKIE`, `URL`, and `SSL` modes.
+- [Jakarta Servlet 6.0 API — ServletContext](https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/servletcontext): `setSessionTrackingModes` and startup configuration.
+- [Apache Tomcat 10.1 — Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): `cookies`, `sessionCookieName`, `sessionCookiePath`, and Context options.
+- [Apache Tomcat 10.1 — Cookie Processor](https://tomcat.apache.org/tomcat-10.1-doc/config/cookie-processor.html): `sameSiteCookies` attribute and cookie parsing.
+- [Apache Tomcat — Migration Guide 7](https://tomcat.apache.org/migration-7): note on removal of the `disableURLRewriting` Context attribute.

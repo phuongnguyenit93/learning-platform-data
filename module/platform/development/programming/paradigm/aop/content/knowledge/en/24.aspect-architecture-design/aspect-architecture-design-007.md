@@ -1,48 +1,48 @@
-# So sánh Aspect (AOP) với Decorator, Middleware, Interceptor và Instrumentation
+# Comparing Aspects (AOP) with Decorators, Middleware, Interceptors, and Instrumentation
 
-## 1. Vì sao cần phân biệt?
+## 1. Why distinguish them?
 
-Khi muốn bổ sung ghi log, đo thời gian, kiểm tra quyền, cache, retry hoặc theo dõi lỗi vào nhiều thành phần, lập trình viên thường gặp những tên gọi: **Aspect-Oriented Programming (AOP)**, **Decorator**, **Middleware**, **Interceptor** và **Instrumentation**. Chúng có thể cùng giải quyết một vấn đề xuyên suốt (*cross-cutting concern*), nhưng **không cùng cấp độ khái niệm, không luôn cùng phạm vi can thiệp và không bảo đảm cùng khả năng kiểm soát lời gọi**.
+When adding logging, timing, permission checks, caching, retries, or error tracking across multiple components, developers commonly encounter the terms **Aspect-Oriented Programming (AOP)**, **Decorator**, **Middleware**, **Interceptor**, and **Instrumentation**. They can all address *cross-cutting concerns*, yet they **do not sit at the same conceptual level, do not always cover the same interception scope, and do not guarantee the same call control**.
 
-- **AOP** là cách tổ chức chương trình theo các *concern* cắt ngang nhiều điểm thực thi: định nghĩa *join point*, *pointcut*, *advice* và cách gắn chúng vào chương trình.
-- **Decorator** là mẫu thiết kế bao một đối tượng sau một giao diện tương thích để thêm hành vi qua lời gọi vào wrapper.
-- **Middleware** thường là một giai đoạn trong *pipeline* xử lý request, message hoặc một tác vụ, có thể gọi chặng kế tiếp và xử lý kết quả trên đường quay về.
-- **Interceptor** là một cơ chế/hook chặn một loại hoạt động nhất định, có thể chạy trước/sau hoặc quyết định tiếp tục, tùy hợp đồng.
-- **Instrumentation** là kỹ thuật chèn điểm quan sát hoặc điều khiển vào chương trình/runtime, có thể thông qua bytecode, compiler, agent, profiling hook hoặc mã đo thủ công.
+- **AOP** is a paradigm for organizing programs around concerns that cut across multiple execution points: defining *join points*, *pointcuts*, *advice*, and how they are attached to the program.
+- **Decorator** is a design pattern wrapping an object behind a compatible interface to add behavior through calls to the wrapper.
+- **Middleware** is typically a stage in a request, message, or task processing *pipeline*, capable of invoking the next stage and handling results on the way back.
+- **Interceptor** is a hook mechanism intercepting a specific category of activity, running before/after or deciding whether to proceed, depending on contract.
+- **Instrumentation** is a technique for inserting observation or control points into a program/runtime via bytecode, compilers, agents, profiling hooks, or manual measurement code.
 
-Những phạm trù này **có thể chồng lấn**: một bộ máy AOP có thể triển khai advice bằng interceptor, proxy hoặc bytecode instrumentation; một decorator có thể chứa logic như một advice; middleware có thể là interceptor chuyên cho pipeline. Không nên xếp chúng thành những công nghệ hoàn toàn loại trừ nhau.
+These categories **can overlap**: an AOP engine may implement advice using interceptors, proxies, or bytecode instrumentation; a decorator may hold advice-like logic; middleware can be an interceptor specialized for pipelines. Never treat them as mutually exclusive technologies.
 
-Bài học nhằm giúp chọn đúng công cụ dựa trên **điểm can thiệp**, **phạm vi bao phủ**, **cách cấu hình**, **ngữ nghĩa của proceed/next**, **khả năng short-circuit**, **chi phí vận hành** và **yêu cầu về tính đúng đắn**.
+This lesson helps choose the right tool based on **interception point**, **coverage scope**, **configuration style**, **semantics of `proceed`/`next`**, **short-circuiting capability**, **operational cost**, and **correctness requirements**.
 
-## 2. Trục so sánh quan trọng nhất: can thiệp ở đâu?
+## 2. The most important comparison axis: where does interception happen?
 
-Một thiết kế cần trả lời trước: **Sự kiện nào tạo ra hook?** Không thể chọn chỉ dựa vào việc muốn “thêm log”.
+Design must first answer: **What event triggers the hook?** You cannot choose based solely on wanting to "add logging."
 
-| Trục | Câu hỏi thiết kế |
+| Axis | Design Question |
 | --- | --- |
-| **Đối tượng bị chặn** | Một method của đối tượng, một request qua pipeline, một API call, hay sự kiện JVM/runtime? |
-| **Đường đi được bảo vệ/quan sát** | Có buộc tất cả đường gọi đi qua wrapper/hook không? |
-| **Bắt đầu/kết thúc** | Quanh lời gọi đồng bộ, toàn request, từng message, hay tới lúc tác vụ bất đồng bộ hoàn tất? |
-| **Khả năng quyết định luồng** | Chỉ quan sát, biến đổi dữ liệu, gọi lại, trì hoãn, hay có thể không chạy target? |
-| **Khả năng chọn điểm** | Đăng ký thủ công, chọn route, pattern method, annotation, signature, hay chèn bytecode? |
-| **Ngữ cảnh** | Tham số method, request headers, principal, transaction, trace context, thread state? |
-| **Chi phí/độ phức tạp** | Wrapper thủ công, registry middleware, proxy, weaving, agent hoặc profiler? |
-| **Tính minh bạch** | Caller và người đọc code có nhận ra logic bổ sung không? Khả năng debug/test ra sao? |
+| **Target intercepted** | An object's method, a request traversing a pipeline, an API call, or a JVM/runtime event? |
+| **Protected/observed paths** | Are all call paths forced to go through the wrapper/hook? |
+| **Start/end boundary** | Around a synchronous call, an entire request, each message, or until an async task completes? |
+| **Flow control authority** | Observe only, transform data, re-invoke, delay, or skip running the target altogether? |
+| **Point selection** | Manual registration, route matching, method patterns, annotations, signatures, or bytecode injection? |
+| **Available context** | Method arguments, request headers, principal, transaction, trace context, thread state? |
+| **Cost/complexity** | Manual wrapper, middleware registry, proxy, weaving, agent, or profiler? |
+| **Transparency** | Can callers and code readers see the added logic? How straightforward are debugging and testing? |
 
-Cùng một hoạt động `charge(order)` có thể được nhìn qua middleware của request đầu vào, interceptor ở tầng transport client, decorator của `PaymentClient`, advice tại execution của `PaymentService.charge`, hoặc instrumentation quanh lệnh I/O. **Mỗi điểm phản ánh một phạm vi khác nhau**; không thể dùng dấu “request đã trả 200” để kết luận mọi việc ở worker nền đã hoàn tất.
+The exact same `charge(order)` activity can be observed via inbound request middleware, transport-client interceptors, a `PaymentClient` decorator, execution advice on `PaymentService.charge`, or instrumentation around I/O calls. **Each point reflects a different scope**; you cannot use "HTTP request returned 200" to conclude all background worker tasks finished.
 
-## 3. AOP: mô hình concern → pointcut → advice
+## 3. AOP: concern -> pointcut -> advice model
 
-AOP giải quyết vấn đề một chính sách lặp trên nhiều nơi trong chương trình. Các khái niệm nền tảng:
+AOP addresses policies repeated across many locations in a program. Core concepts:
 
-- **Aspect:** đơn vị đóng gói concern xuyên suốt và các quy tắc áp dụng.
-- **Join point:** vị trí trong thực thi có thể được bộ máy AOP hỗ trợ can thiệp, ví dụ call/execution của method. Bộ máy khác nhau hỗ trợ tập join point khác nhau.
-- **Pointcut:** biểu thức chọn join point cần áp chính sách.
-- **Advice:** logic chạy tại join point, chẳng hạn *before*, *after returning*, *after throwing*, *after/finally* hoặc *around* theo khả năng nền tảng.
-- **Weaving:** quá trình gắn advice vào join point, có thể xảy ra khi biên dịch, tải lớp hoặc tại runtime. Một số hệ thống dùng proxy thay vì biến đổi bytecode.
-- **Proceed:** lời gọi tiếp tục tới advice tiếp theo hoặc target trong *around advice*, theo hợp đồng của bộ máy.
+- **Aspect:** the unit encapsulating a cross-cutting concern and its application rules.
+- **Join point:** an execution point where the AOP engine supports intervention, such as method call or execution. Different engines support different join point sets.
+- **Pointcut:** an expression selecting join points where a policy applies.
+- **Advice:** logic executing at a join point, such as *before*, *after returning*, *after throwing*, *after/finally*, or *around*, depending on platform capabilities.
+- **Weaving:** the process attaching advice to join points, occurring at compile time, class-load time, or runtime. Some systems use proxies instead of bytecode transformation.
+- **Proceed:** the call continuing to the next advice or target inside *around advice*, per the engine's contract.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
                   +-----------------------------+
@@ -57,49 +57,49 @@ Policy "audit" -->| Aspect: pointcut + advice   |
              [audit]          [audit]           [audit]
 ~~~
 
-Không phải mọi bộ máy AOP đều hỗ trợ cả ba loại ví dụ trong sơ đồ: **join point là tập điểm mà công cụ cụ thể cho phép**, chứ không tự động là “mọi thứ xảy ra trong chương trình”.
+Not every AOP engine supports all three examples in the diagram: **join points are only the points supported by a given tool**, not automatically "anything happening in the program."
 
-### Ưu điểm
+### Strengths
 
-AOP hữu ích khi một chính sách thực sự xuyên nhiều method/type, cần được chọn bằng pointcut, có thể quản lý nhất quán ở một nơi và thay đổi mà ít làm xáo trộn nghiệp vụ. Ví dụ: gắn measurement lên toàn bộ một tập operation, áp policy kiểm soát truy cập ở những boundary được quy định, hoặc thêm trace correlation.
+AOP is useful when a policy truly spans many methods/types, needs selection via pointcuts, can be governed consistently in one place, and evolves with minimal disruption to business code. Examples: attaching measurements across an operation suite, enforcing access policies at designated boundaries, or adding trace correlation.
 
-### Chi phí
+### Costs
 
-Logic có thể trở nên “ẩn” với người chỉ nhìn body phương thức. Pointcut quá rộng, thứ tự advice phức tạp, proxy không được sử dụng hoặc weaving chưa kích hoạt có thể khiến hành vi bất ngờ. AOP không tự bảo đảm rằng mọi method đều bị chặn hoặc transaction/caching/security thực sự đúng.
+Logic can become "hidden" to readers looking only at method bodies. Overly broad pointcuts, complex advice ordering, bypassed proxies, or inactive weaving can trigger unexpected behavior. AOP does not automatically guarantee every method is intercepted or that transactions, caching, and security are genuinely correct.
 
-## 4. Decorator: một đối tượng bao một đối tượng khác
+## 4. Decorator: one object wrapping another
 
-**Decorator** là mẫu thiết kế cấu trúc: một wrapper triển khai giao diện tương đương rồi ủy quyền cho đối tượng bên trong, thêm hành vi trước/sau lời gọi hoặc thay đổi cách trả kết quả.
+**Decorator** is a structural design pattern: a wrapper implements an equivalent interface and delegates to an inner object, adding behavior before/after calls or altering how results are returned.
 
 ~~~text
 Caller --> LoggingDecorator --> CachingDecorator --> RealService
               |                     |
-           ghi log               hit: trả ngay
-                                 miss: gọi tiếp
+           log call              hit: return immediately
+                                 miss: forward call
 ~~~
 
-Một decorator có thể thêm tracing, validation, giới hạn số lần gọi, caching hoặc biến đổi kết quả. Vì wrapper **nắm quyền gọi delegate**, nó cũng có thể không gọi delegate, gọi nhiều lần hoặc thay đổi exception nếu hợp đồng cho phép.
+A decorator can add tracing, validation, call limits, caching, or result transformation. Because the wrapper **controls calling the delegate**, it can also skip calling the delegate, call it multiple times, or translate exceptions if the contract permits.
 
-Điểm mạnh:
+Strengths:
 
-- Tường minh tại nơi tạo/lắp ráp object graph; dễ hiểu thứ tự các wrapper.
-- Không cần bộ weaving hoặc runtime agent.
-- Dễ viết unit test bằng fake delegate.
-- Có thể dùng trong môi trường Java thuần, bất kể có framework AOP hay không.
+- Explicit where object graphs are constructed/wired; wrapper ordering is easy to read.
+- Requires no weaving tool or runtime agent.
+- Easy to unit-test with fake delegates.
+- Usable in plain Java regardless of AOP frameworks.
 
-Giới hạn:
+Limitations:
 
-- Mỗi wrapper thường phải triển khai/forward các method của giao diện; nhiều interface hoặc nhiều type có thể tạo boilerplate.
-- Chỉ lời gọi đi qua wrapper được bảo vệ. Đoạn code giữ tham chiếu tới đối tượng gốc có thể bỏ qua decorator.
-- Lời gọi nội bộ từ method của đối tượng gốc tới method khác trên cùng `this` không đi vòng qua wrapper bên ngoài.
-- Nếu không tổ chức composition rõ ràng, wrapper order có thể thay đổi hành vi.
-- Metadata hay join point nằm ngoài giao diện/đường delegate không tự được intercept.
+- Each wrapper typically implements/forwards every interface method; many interfaces or types create boilerplate.
+- Only calls routed through the wrapper are protected. Code holding a reference to the raw object bypasses decorators.
+- Internal calls from one method on the raw object to another method on `this` do not loop back through outer wrappers.
+- Without clear composition structure, wrapper ordering can silently alter behavior.
+- Metadata or join points outside the interface/delegate path are not intercepted automatically.
 
-**Điểm khác với AOP:** decorator là **cách bao đối tượng cụ thể**; AOP là **mô hình mô tả và áp chính sách trên tập join point**. Có thể dùng decorator để triển khai một aspect cho một interface, nhưng chỉ dùng vài decorator không mặc nhiên có ngôn ngữ pointcut hoặc weaving.
+**Difference from AOP:** Decorator is a **technique for wrapping specific objects**; AOP is a **model for describing and applying policies across join point sets**. You can use decorators to implement an aspect for one interface, yet merely using a few decorators does not provide a pointcut language or weaving.
 
-## 5. Middleware: phần tử trong pipeline xử lý
+## 5. Middleware: a stage in a processing pipeline
 
-**Middleware** là một tầng trong chuỗi xử lý, thường được tổ chức kiểu:
+**Middleware** is a layer in a processing chain, typically structured like:
 
 ~~~text
 Request --> Auth --> Trace --> RateLimit --> Handler
@@ -107,9 +107,9 @@ Request --> Auth --> Trace --> RateLimit --> Handler
                  \----- Response <---------/
 ~~~
 
-Một middleware thường nhận **context của pipeline**, thao tác request/message, sau đó gọi `next` hoặc không gọi tiếp. Nó có thể trả response lỗi sớm, thêm header, đo thời gian, xử lý exception hoặc gắn correlation ID.
+Middleware usually receives a **pipeline context**, inspects/modifies the request or message, and either calls `next` or terminates early. It can return early error responses, attach headers, measure duration, handle exceptions, or inject correlation IDs.
 
-Mẫu tổng quát:
+General pattern:
 
 ~~~text
 middleware(context, next):
@@ -121,92 +121,92 @@ middleware(context, next):
     return result
 ~~~
 
-Đây là pseudocode. Cơ chế `next` không nhất thiết là một lời gọi đồng bộ: ở pipeline bất đồng bộ, `next` có thể trả future/promise hoặc dùng callback. Phải đọc hợp đồng của pipeline để biết “after” chạy khi return handle hay sau completion.
+This is pseudocode. `next` is not necessarily a synchronous call: in asynchronous pipelines, `next` may return a future/promise or use callbacks. Read the pipeline's contract to know whether "after" runs upon handle return or upon completion.
 
-Middleware phù hợp khi concern chủ yếu sống ở **boundary của pipeline**: HTTP request/response, message ingestion, RPC call chain, queue processing, command pipeline. Nó thường thấy được headers, transport metadata, session/request context; nhưng không tự quan sát tất cả method Java mà handler gọi sâu bên trong.
+Middleware fits when concerns live primarily at **pipeline boundaries**: HTTP request/response, message ingestion, RPC call chains, queue processing, command pipelines. It typically sees headers, transport metadata, and session/request context, yet does not automatically observe internal Java methods called deeper inside handlers.
 
-**Giới hạn đường đi:** một scheduled job không đi qua pipeline HTTP thì middleware HTTP không chạy; một function gọi trực tiếp business service cũng có thể bỏ qua pipeline. Nếu một thao tác nhạy cảm phải luôn được bảo vệ, chỉ gắn authorization ở HTTP middleware là chưa đủ khi còn entry point khác.
+**Path limitation:** a scheduled job skipping the HTTP pipeline never runs HTTP middleware; a function invoking a business service directly skips the pipeline as well. If a sensitive operation must always be protected, attaching authorization only in HTTP middleware is insufficient when other entry points exist.
 
-Middleware có thể được cài như một chuỗi interceptor hoặc decorator của handler. Tên “middleware” nhấn mạnh **vai trò trong pipeline**, không bắt buộc một kỹ thuật bytecode cụ thể.
+Middleware may be implemented as an interceptor chain or handler decorators. The term "middleware" emphasizes **pipeline role**, not a specific bytecode mechanism.
 
-## 6. Interceptor: hợp đồng chặn một loại hoạt động
+## 6. Interceptor: hook contract around an activity kind
 
-**Interceptor** là một tên rộng cho hook được mời chạy trước, quanh hoặc sau một hoạt động mà hệ thống quản lý: method invocation, request dispatch, database call, serialization, message send, v.v.
+**Interceptor** is a broad name for a hook invoked before, around, or after a system-managed operation: method invocation, request dispatch, database call, serialization, message send, etc.
 
-Một interceptor có thể:
+An interceptor can:
 
-- Nhận metadata của invocation và parameters.
-- Ghi nhận trạng thái trước khi chạy.
-- Quyết định có gọi `proceed()`/`next()` không nếu API hỗ trợ.
-- Bọc kết quả, dịch exception hoặc thực hiện logic sau thực thi.
-- Chuyển tiếp request hoặc từ chối nó.
+- Receive invocation metadata and parameters.
+- Record pre-execution state.
+- Decide whether to invoke `proceed()`/`next()` if the API allows it.
+- Wrap results, translate exceptions, or run post-execution logic.
+- Forward or reject requests.
 
-Khái niệm này **không quy định sẵn pointcut, weaving, cách tìm tất cả call site hay phạm vi cần bảo vệ**. Một method interceptor triển khai trên dynamic proxy chỉ thấy lời gọi qua proxy. Một transport interceptor chỉ thấy request đi qua transport. Một interceptor ở compiler/runtime có thể thấy những điểm khác.
+This concept **does not prescribe pointcuts, weaving, call-site discovery, or protection scope**. A method interceptor on a dynamic proxy sees only calls passing through the proxy. A transport interceptor sees only requests passing through that transport. Compiler/runtime interceptors see other points.
 
-**Không phải interceptor nào cũng được quyền bỏ qua target.** Một callback chỉ đọc dữ liệu trước/sau sự kiện là observer; một quanh-invocation interceptor mới có thể short-circuit nếu API cho phép. “Interceptor” mô tả vị trí/hợp đồng hook, còn “aspect” nhấn mạnh concern và quy tắc chọn tập join point. Chúng thường phối hợp: AOP runtime phân giải pointcut rồi gọi một chuỗi method interceptors.
+**Not every interceptor may skip the target.** A read-only callback running before/after an event is an observer; only an around-invocation interceptor can short-circuit if the API permits. "Interceptor" describes the hook location/contract, whereas "aspect" emphasizes the cross-cutting concern and join point selection rules. They often work together: an AOP runtime resolves pointcuts and invokes a chain of method interceptors.
 
-## 7. Instrumentation: thay đổi hoặc quan sát thực thi ở tầng kỹ thuật
+## 7. Instrumentation: modifying or observing execution at the technical layer
 
-**Instrumentation** là quá trình thêm mã quan sát/kiểm soát vào chương trình. Có hai dạng cần phân biệt:
+**Instrumentation** is the process of adding observation or control code into a program. Two forms should be distinguished:
 
-1. **Instrumentation thủ công:** lập trình viên chèn log, counter, span hoặc timer tại các method/tác vụ cần theo dõi.
-2. **Instrumentation tự động/động:** compiler plugin, bytecode transformer, Java agent, class-load hook, profiler hoặc tooling runtime thêm điểm quan sát vào các vùng có thể instrument.
+1. **Manual instrumentation:** developers insert logs, counters, spans, or timers inside methods/tasks to monitor.
+2. **Automatic/dynamic instrumentation:** compiler plugins, bytecode transformers, Java agents, class-load hooks, profilers, or runtime tooling inject observation hooks across instrumentable regions.
 
-Instrumentation có thể là **cơ chế để thực hiện AOP weaving**, nhưng cũng có thể phục vụ profiling/telemetry mà không có khái niệm aspect hay pointcut ở lớp ứng dụng. Ví dụ agent ghi lại số lần chạy method bằng bytecode instrumentation có thể hữu ích cho chẩn đoán; nó không tự là một transaction/security aspect.
+Instrumentation can act as **the mechanism implementing AOP weaving**, yet also serves profiling/telemetry without application-level aspects or pointcuts. For instance, an agent counting method invocations via bytecode instrumentation aids diagnostics without automatically becoming a transaction or security aspect.
 
-### Java agent ở mức khái niệm
+### Conceptual Java agent overview
 
-Trong Java, một agent có thể dùng `java.lang.instrument.Instrumentation`, với manifest thích hợp và điểm vào như `premain` hoặc `agentmain` theo chế độ cài đặt, để đăng ký `ClassFileTransformer` và biến đổi bytecode của lớp phù hợp. Việc biến đổi chính xác bị giới hạn bởi JVM/class format, class loader, module boundaries và khả năng retransformation/redefinition được hỗ trợ. **Không phải mọi phép đổi đều được phép với lớp đã load**, và không phải mọi agent có khả năng skip method hoặc sửa semantics tùy ý.
+In Java, an agent can use `java.lang.instrument.Instrumentation`—with an appropriate manifest and entry points like `premain` or `agentmain` depending on attachment mode—to register a `ClassFileTransformer` and transform bytecode of eligible classes. Valid transformations are bounded by JVM/class format rules, class loaders, module boundaries, and supported retransformation/redefinition capabilities. **Not all transformations are allowed on already-loaded classes**, and not every agent can arbitrarily skip methods or rewrite semantics.
 
-Dòng xử lý minh họa:
+Illustrative flow:
 
 ~~~text
 JVM loads class
     |
-    +--> transformer được đăng ký?
+    +--> transformer registered?
             |
-            +--> chọn lớp/method có thể transform
+            +--> match eligible class/method
                      |
-                     +--> tạo bytecode đã instrument hợp lệ
+                     +--> produce valid instrumented bytecode
                               |
-                              +--> class được dùng để thực thi
+                              +--> class used for execution
 ~~~
 
-Với lớp đã load, nếu công cụ và JVM hỗ trợ, có thể cần retransformation; chỉ đăng ký transformer sau lúc class đã được load không có nghĩa lớp ấy đương nhiên được thay đổi.
+For already-loaded classes, if tooling and the JVM support it, retransformation may be required; merely registering a transformer after a class loads does not automatically transform that class.
 
-Rủi ro instrumentation:
+Instrumentation risks:
 
-- Bytecode hỏng hoặc không tương thích làm class không load được.
-- Overhead CPU, memory allocation hoặc trace volume lớn.
-- Thay đổi hành vi do thời điểm instrumentation/class loading.
-- Context class loader, dynamic class generation, module access và version JVM.
-- Khó debug vì logic không thấy trong source của method.
-- Instrumentation sâu làm tăng bề mặt quan sát dữ liệu nhạy cảm; cần redaction và giới hạn quyền agent.
+- Malformed or incompatible bytecode prevents classes from loading.
+- High CPU overhead, memory allocation, or trace volume.
+- Behavior shifts caused by instrumentation/class-loading timing.
+- Context class loaders, dynamic class generation, module access, and JVM version quirks.
+- Harder debugging because injected logic is invisible in method source.
+- Deep instrumentation widens exposure of sensitive data; redaction and agent privilege limits are necessary.
 
-Instrumentation phù hợp khi cần bao phủ một tập method lớn mà khó sửa source hoặc cần quan sát sâu ở runtime. Nhưng nếu chỉ muốn thêm logic cho một interface do chính mình kiểm soát, decorator/interceptor đơn giản hơn thường dễ kiểm chứng.
+Instrumentation fits when broad method coverage is needed without modifying source or when deep runtime visibility is required. However, if you only want to add logic around an interface you control, simpler decorators or interceptors are easier to verify.
 
-## 8. Bảng so sánh tổng hợp
+## 8. Comprehensive comparison table
 
-| Tiêu chí | AOP | Decorator | Middleware | Interceptor | Instrumentation |
+| Criterion | AOP | Decorator | Middleware | Interceptor | Instrumentation |
 | --- | --- | --- | --- | --- | --- |
-| **Bản chất** | Mô hình tách cross-cutting concern bằng pointcut/advice | Mẫu bao đối tượng cùng giao diện | Thành phần pipeline | Hợp đồng hook quanh một hoạt động | Kỹ thuật chèn điểm quan sát/điều khiển |
-| **Điểm áp dụng** | Join point do nền tảng hỗ trợ | Lời gọi qua wrapper | Chặng request/message/job pipeline | Điểm mà host phát hook | Vị trí source/bytecode/runtime được instrument |
-| **Cách chọn phạm vi** | Pointcut, metadata, quy tắc | Lắp wrapper cụ thể | Đăng ký pipeline/route | Đăng ký hook/selector tùy host | Chọn lớp/method/event/bytecode |
-| **Short-circuit** | Có nếu around advice/hệ thống hỗ trợ | Có khi wrapper quyết định không delegate | Có nếu pipeline cho phép không gọi next | Phụ thuộc interceptor contract | Phụ thuộc loại instrumentation/hook |
-| **Self-invocation** | Proxy-based có thể bỏ qua; weaving tùy join point | Đường gọi nội bộ của delegate bỏ wrapper | Không liên quan trực tiếp method nội bộ | Tùy host/proxy | Tùy điểm instrument |
-| **Lời gọi không qua boundary** | Không được chặn nếu ngoài pointcut/interception | Bỏ qua wrapper | Không đi qua pipeline | Host không kích hoạt hook | Ngoài vùng instrument |
-| **Phụ thuộc runtime** | Proxy, weaving hoặc cơ chế khác | Chủ yếu composition object | Pipeline host | Interceptor host | Tooling/JVM/compiler/agent |
-| **Quan sát sâu trong hàm** | Tùy join point mà bộ máy hỗ trợ | Không tự động | Không tự động | Tùy loại hook | Có thể nếu cơ chế hỗ trợ |
-| **Độ rõ của luồng gọi** | Logic có thể ẩn bởi pointcut/weaving | Thứ tự wrapper tương đối tường minh | Chuỗi pipeline thường rõ | Tùy registry/hook | Có thể khó truy vết từ source |
-| **Phù hợp** | Policy xuyên nhiều điểm | Mở rộng một object/interface | Xử lý đầu/cuối pipeline | Hook vào tầng có API | Tracing/profiling/weaving sâu |
+| **Nature** | Paradigm separating cross-cutting concerns via pointcuts/advice | Pattern wrapping an object behind the same interface | Pipeline stage | Hook contract around an activity | Technique inserting observation/control points |
+| **Application point** | Join points supported by platform | Calls through wrapper | Request/message/job pipeline stage | Points where host fires hook | Source/bytecode/runtime locations instrumented |
+| **Scope selection** | Pointcuts, metadata, rules | Explicit wrapper wiring | Pipeline/route registration | Host-specific hook/selector registration | Selecting classes/methods/events/bytecode |
+| **Short-circuiting** | Yes if around advice/engine supports it | Yes when wrapper chooses not to delegate | Yes if pipeline allows skipping `next` | Depends on interceptor contract | Depends on instrumentation/hook type |
+| **Self-invocation** | Proxy-based may skip; weaving depends on join point | Internal calls on delegate bypass wrapper | Not directly tied to internal methods | Depends on host/proxy | Depends on instrumentation point |
+| **Calls bypassing boundary** | Unintercepted if outside pointcut/interception | Bypasses wrapper | Skips pipeline | Host never fires hook | Outside instrumented region |
+| **Runtime dependency** | Proxies, weaving, or other mechanisms | Mainly object composition | Pipeline host | Interceptor host | Tooling/JVM/compiler/agent |
+| **Deep in-method observation** | Depends on engine's join point support | Not automatic | Not automatic | Depends on hook kind | Possible if mechanism supports it |
+| **Call-flow visibility** | Logic may be hidden behind pointcuts/weaving | Wrapper order relatively explicit | Pipeline chain usually clear | Depends on registry/hook | Can be hard to trace from source |
+| **Best fit** | Policies spanning many points | Extending a specific object/interface | Pipeline ingress/egress handling | Hooking into APIs with extension points | Deep tracing/profiling/weaving |
 
-Bảng mô tả **khuynh hướng phổ biến**, không phải giới hạn tuyệt đối. Chẳng hạn một middleware cho request có thể được viết như một decorator của handler; một aspect có thể được thực thi bằng một chuỗi interceptors; instrumentation có thể đóng vai trò weaving cho AOP.
+This table shows **typical tendencies**, not rigid limits. For instance, request middleware can be written as a handler decorator; an aspect can execute via an interceptor chain; instrumentation can implement AOP weaving.
 
-## 9. Ví dụ Java 17: cùng chức năng log theo ba cơ chế
+## 9. Java 17 example: the same logging feature across three mechanisms
 
-Ví dụ độc lập sau cho thấy rõ **decorator**, **method interceptor qua dynamic proxy** và **middleware pipeline**. Cả ba đều ghi log trước/sau, nhưng điểm điều khiển khác nhau.
+This standalone example clearly shows a **decorator**, a **method interceptor via dynamic proxy**, and a **middleware pipeline**. All three log before/after, yet their control points differ.
 
-Lưu toàn bộ mã dưới tên **`MechanismComparisonDemo.java`**:
+Save all code as **`MechanismComparisonDemo.java`**:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -315,14 +315,14 @@ public class MechanismComparisonDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac MechanismComparisonDemo.java
 java MechanismComparisonDemo
 ~~~
 
-Đầu ra chính xác:
+Exact output:
 
 ~~~text
 === Decorator ===
@@ -342,38 +342,38 @@ result=23
 status=200
 ~~~
 
-**Phân tích từng phần:**
+**Part-by-part analysis:**
 
-- `LoggingDecorator` tự triển khai `PriceService` rồi gọi `delegate.quote(...)`. Đây là **object composition**: caller nhận một đối tượng bọc cụ thể, không có pointcut tự động.
-- `MethodInterceptor` là hợp đồng hook. Dynamic proxy giữ vai trò **cơ chế interception** cho method trên `PriceService` được gọi qua proxy; `Invocation.proceed()` gọi target bằng reflection và unwrap `InvocationTargetException`. Mã ví dụ không định nghĩa một pointcut đa lớp; nếu thêm bộ chọn method và nhiều advice, nó có thể là cơ sở của một AOP runtime nhỏ.
-- `Middleware` nhận `Handler next`, trả một `Handler` mới và xử lý trước/sau `next.handle(...)`. Đây là **pipeline composition**: middleware thấy `Request/Response`, không tự thấy những method sâu bên trong service.
-- Cả ba in “before/after” vì ba lời gọi đều **đồng bộ**, target return bình thường. Nếu target ném exception, dòng “after” như viết ở đây không chạy; cần `try/finally` cho cleanup hoặc `catch` cho failure logging tùy policy.
-- `PriceServiceImpl` không có phương thức nào gọi method khác trên chính nó trong demo. Nếu có *self-invocation*, việc gọi qua decorator/proxy bên ngoài không tự áp hook vào đường gọi nội bộ.
-- Ví dụ không dùng agent. Instrumentation bytecode thực sự cần build/manifest/hook và bảo đảm tương thích runtime riêng; dùng mã giả để “giả làm” agent sẽ dễ tạo cảm giác sai về mức bao phủ.
+- `LoggingDecorator` implements `PriceService` directly and calls `delegate.quote(...)`. This is **object composition**: callers receive a specific wrapper object, with no automatic pointcut.
+- `MethodInterceptor` is a hook contract. The dynamic proxy serves as the **interception mechanism** for `PriceService` methods called through the proxy; `Invocation.proceed()` calls the target reflectively and unwraps `InvocationTargetException`. The snippet does not define a multi-class pointcut; adding a method selector and multiple advice layers could form the basis of a tiny AOP runtime.
+- `Middleware` accepts `Handler next`, returns a new `Handler`, and runs logic before/after `next.handle(...)`. This is **pipeline composition**: middleware observes `Request`/`Response`, not methods invoked deep inside services.
+- All three print "before/after" because all three calls are **synchronous** and targets return normally. If a target throws an exception, the "after" lines written here will not run; `try/finally` is needed for cleanup or `catch` for failure logging per policy.
+- `PriceServiceImpl` has no method calling another method on itself in this demo. With *self-invocation*, routing through an outer decorator/proxy does not automatically apply hooks to internal calls.
+- The example does not use an agent. Real bytecode instrumentation requires builds/manifests/hooks and dedicated runtime compatibility guarantees; faking an agent with mock code creates a false sense of coverage.
 
-Từ góc nhìn AOP, một *around advice* có thể có hình dạng khá giống `MethodInterceptor`, nhưng AOP còn yêu cầu **quy tắc chọn join point** và cơ chế gắn advice vào các điểm được chọn. Vì vậy không nên nói dynamic proxy và AOP là hai lựa chọn hoàn toàn độc lập.
+From an AOP perspective, *around advice* closely resembles `MethodInterceptor`, yet AOP additionally requires **join-point selection rules** and a mechanism attaching advice to selected points. Thus dynamic proxies and AOP should not be treated as completely unrelated alternatives.
 
-## 10. Có thể short-circuit ở đâu?
+## 10. Where can short-circuiting occur?
 
-Mọi cơ chế cho phép bao quanh lời gọi đều **có thể** bỏ qua chặng kế tiếp nếu contract cho phép. Tuy nhiên, thời điểm và ý nghĩa khác nhau:
+Any mechanism wrapping a call **can** skip the next stage if its contract permits. However, timing and meaning differ:
 
-| Chỗ short-circuit | Ví dụ | Điều sẽ bị bỏ qua |
+| Short-Circuit Location | Example | What Gets Skipped |
 | --- | --- | --- |
-| Decorator của service | Cache hit trả giá trị từ wrapper | Delegate và mọi logic bên trong nó |
-| Around advice tại method | Policy deny hoặc cache hit không gọi proceed | Advice phía trong và target theo thứ tự nesting |
-| Middleware ở pipeline | Thiếu token trả 401 sớm | Middleware phía trong và handler phía sau |
-| Method interceptor | Từ chối invocation | Target method nếu hook kiểm soát proceed |
-| Instrumented hook | Có thể từ chối/đổi return nếu hook cho phép | Phụ thuộc điểm chèn; không mặc nhiên được quyền skip |
+| Service decorator | Cache hit returns value from wrapper | Delegate and all logic inside it |
+| Method around advice | Policy denial or cache hit skips `proceed` | Inner advice layers and target per nesting order |
+| Pipeline middleware | Missing token returns 401 early | Inner middleware and downstream handler |
+| Method interceptor | Rejects invocation | Target method if hook controls `proceed` |
+| Instrumented hook | Can deny/alter return if hook permits | Depends on injection point; not automatically allowed to skip |
 
-Một profiler chỉ quan sát stack sample **không có cơ chế short-circuit method**. Một observer chạy sau sự kiện cũng không thể quay lại ngăn việc target đã xảy ra. Hãy đọc đúng contract của tool/hook, đừng suy khả năng từ nhãn “instrumentation” hay “interceptor”.
+A profiler merely sampling stacks **has no mechanism to short-circuit methods**. An observer running post-event cannot go back and prevent a target from running either. Read each tool/hook's exact contract rather than inferring capabilities from labels like "instrumentation" or "interceptor."
 
-Với middleware trả response sớm, có thể bỏ qua luôn metrics/audit ở các tầng **phía trong**. Với aspect caching bao ngoài security advice, cache hit có thể bỏ qua authorization ở phía trong. Thứ tự phải được thiết kế theo quy định **chính sách nào bắt buộc chạy trên mọi lời gọi**.
+When middleware returns an early response, it can skip metrics/auditing in **inner** layers. When a caching aspect wraps security advice, cache hits can skip inner authorization. Ordering must follow rules defining **which policies must execute on every call**.
 
-## 11. Phân biệt “phạm vi lời gọi” và “phạm vi yêu cầu”
+## 11. Distinguishing "invocation scope" from "request scope"
 
-Middleware của một HTTP request thường quan sát đường request từ lúc vào pipeline đến lúc pipeline tạo response. Một method advice đo từ lúc một method được gọi tới lúc method return. Instrumentation của một lệnh I/O có thể đo đến lúc hệ điều hành trả trạng thái hoặc đến completion thực tế tùy API.
+HTTP request middleware typically observes a request from pipeline entry until response creation. Method advice measures from method entry until method return. I/O instrumentation may measure until the OS returns status or until actual completion depending on API.
 
-Ví dụ:
+Example:
 
 ~~~text
 HTTP middleware start
@@ -387,66 +387,66 @@ background worker later completes
 HTTP middleware completion? -> depends on its async contract
 ~~~
 
-**Không đồng nhất các mốc.** Với method trả `CompletionStage<T>`, after-returning advice chạy khi có stage, không phải khi computation hoàn tất. Nếu middleware chỉ quan sát return của handler, nó có thể ghi “xử lý xong” quá sớm. Nếu middleware pipeline được thiết kế để đợi stage/terminal signal thì thời gian quan sát khác. Instrumentation đo method exit cũng không tự đo completion của task phát sinh ở luồng khác.
+**Do not equate these milestones.** For a method returning `CompletionStage<T>`, after-returning advice executes when the stage is produced, not when the computation finishes. If middleware observes only handler return, it may record "processing done" prematurely. If a middleware pipeline is built to await stages/terminal signals, observed duration differs. Instrumentation measuring method exits likewise does not measure tasks spawned on other threads.
 
-Cần đặt tên rõ:
+Name metrics clearly:
 
-- `method.return_latency`: đến khi method trả handle.
-- `operation.completion_latency`: tới khi contract báo công việc xong.
-- `request.pipeline_latency`: theo thời điểm pipeline/host xác nhận hoàn tất.
-- `resource.operation_latency`: theo hợp đồng của thao tác tài nguyên được instrument.
+- `method.return_latency`: until method returns handle.
+- `operation.completion_latency`: until contract signals work finished.
+- `request.pipeline_latency`: per pipeline/host completion milestone.
+- `resource.operation_latency`: per contract of the instrumented resource operation.
 
-Với publisher/lazy stream, việc trả publisher chưa chắc bắt đầu thực thi; subscription, onNext, onComplete/onError và cancellation là những mốc riêng. Không chọn bừa một hook trên method return rồi gọi đó là toàn bộ stream latency.
+With publishers/lazy streams, returning a publisher does not necessarily start execution; subscription, `onNext`, `onComplete`/`onError`, and cancellation are distinct milestones. Never pick a random hook on method return and call it full stream latency.
 
-## 12. Chọn theo vị trí của concern
+## 12. Choosing based on concern location
 
-### 12.1. Cross-cutting concern trên nhiều phương thức
+### 12.1. Cross-cutting concerns across many methods
 
-Nếu cần một policy nhất quán áp trên tập method độc lập, chẳng hạn đo latency của mọi command theo naming hoặc metadata, **AOP** với pointcut/advice thường phù hợp. Chú ý proxy/weaving coverage, method visibility, self-invocation và ordering.
+When a consistent policy must apply across an independent set of methods—e.g., measuring latency across all commands by naming or metadata—**AOP** with pointcuts/advice typically fits. Pay attention to proxy/weaving coverage, method visibility, self-invocation, and ordering.
 
-Nếu chỉ một hoặc vài interface cần chức năng bổ sung, **decorator** có thể rõ ràng và dễ test hơn, đặc biệt khi object graph do ứng dụng tạo và kiểm soát.
+If only one or a few interfaces need added behavior, **decorators** can be clearer and easier to test, especially when the application constructs and controls its object graph.
 
-### 12.2. Concern của giao thức hoặc pipeline
+### 12.2. Protocol or pipeline concerns
 
-Nếu cần đọc header, chặn request không hợp lệ, gắn request ID, chuẩn hóa response hoặc xử lý error của route, **middleware** phù hợp vì nhận được context ở đúng tầng pipeline. Không để middleware giao thức thay thế các kiểm tra resource-level bắt buộc khi cùng nghiệp vụ còn có entry path khác.
+When reading headers, rejecting malformed requests, attaching request IDs, normalizing responses, or handling route errors, **middleware** fits because it receives context at the exact pipeline layer. Never let protocol middleware replace mandatory resource-level checks when the same business logic has other entry paths.
 
-Nếu host đã có **interceptor API** ổn định ở transport, ORM, serializer, method invocation, client API, hãy dùng đúng extension point thay vì thêm lớp instrumentation sâu hơn chỉ vì muốn “không sửa source”.
+If a host already exposes a stable **interceptor API** for transport, ORM, serialization, method invocation, or clients, use that extension point rather than adding deeper instrumentation merely to "avoid editing source."
 
-### 12.3. Quan sát hệ thống sâu hoặc thư viện không kiểm soát source
+### 12.3. Deep system observation or libraries without source control
 
-**Instrumentation** hữu ích để profiling, tracing call graph, đo allocation, chèn hooks vào thư viện hoặc áp policy quan sát runtime rộng. Nên đánh giá overhead, rủi ro tương thích, quyền agent, class loading và khả năng bảo trì. Không dùng bytecode transformation chỉ để thêm hai dòng log ở một interface nội bộ nếu decorator là đủ.
+**Instrumentation** helps with profiling, call-graph tracing, allocation tracking, hooking third-party libraries, or applying broad runtime observation. Evaluate overhead, compatibility risks, agent privileges, class loading, and maintainability. Do not use bytecode transformation just to add two log lines around an internal interface when a decorator suffices.
 
-### 12.4. Chính sách bảo mật và giao dịch
+### 12.4. Security and transaction policies
 
-Kiểm tra quyền hoặc transaction không chỉ là câu hỏi “có hook chưa?”. Một điểm enforcement có hiệu lực phải bao phủ **mọi đường tới hành động cần bảo vệ**, được thực thi trước side effect và có context đáng tin cậy. Chọn proxy AOP, decorator hay middleware đều có thể bị bypass nếu caller giữ raw target hoặc có đường gọi trực tiếp resource.
+Permission checks and transactions are not merely "is a hook attached?" An effective enforcement point must cover **every path to the protected action**, run before side effects, and possess trustworthy context. Whether using AOP proxies, decorators, or middleware, all can be bypassed if callers hold raw targets or access resources directly.
 
-Một transaction advice cũng không tự tạo tính nguyên tử: còn cần transaction manager và tài nguyên hỗ trợ; một method return handle bất đồng bộ không chứng minh transaction của worker đã hoàn tất. Đặt enforcement/transaction ở nơi có hợp đồng và ownership phù hợp quan trọng hơn tên kỹ thuật.
+Transaction advice alone does not create atomicity either: a transaction manager and supporting resources are required; a method returning an async handle does not prove worker transactions finished. Placing enforcement/transactions where proper contracts and ownership reside matters far more than the technique's label.
 
-## 13. Những giới hạn Java cần nhớ
+## 13. Java limitations to remember
 
-### 13.1. Proxy, method visibility và self-invocation
+### 13.1. Proxies, method visibility, and self-invocation
 
-Với **interface dynamic proxy**, chỉ các method gọi qua interface proxy được interceptor quan sát. Lời gọi trực tiếp implementation hoặc lời gọi nội bộ `this.method()` có thể bỏ qua proxy ngoài. Subclass proxy có giới hạn đối với method không thể override và những đường gọi không qua wrapper. Bytecode weaving tại execution join point có thể intercept trong trường hợp khác, nhưng chỉ nếu công cụ thật sự cấu hình đúng.
+With **interface dynamic proxies**, interceptors observe only calls made through the proxy interface. Direct calls to the implementation or internal `this.method()` calls bypass the outer proxy. Subclass proxies have limits on non-overridable methods and paths bypassing the wrapper. Bytecode weaving at execution join points can intercept in additional cases, but only if the tool is properly configured.
 
-Không nên nói “AOP luôn bỏ qua self-invocation”: đó là giới hạn điển hình của **proxy-based interception**, không phải định nghĩa chung của AOP.
+Never claim "AOP always skips self-invocation": that is a classic limitation of **proxy-based interception**, not a universal definition of AOP.
 
-### 13.2. Exception và kiểu trả về
+### 13.2. Exceptions and return types
 
-Decorator và middleware thường dùng lời gọi Java trực tiếp. Reflective interceptor có thể gặp `InvocationTargetException` và cần truyền đúng `cause` cho caller. Dynamic proxy có các quy tắc Java về checked exception: ném checked exception không khai báo qua một method interface có thể dẫn tới wrapper runtime. Các hook không được tự thay lỗi nghiệp vụ bằng giá trị thành công ngoài ý muốn.
+Decorators and middleware typically use direct Java calls. Reflective interceptors can encounter `InvocationTargetException` and must unwrap and rethrow `cause` to callers. Dynamic proxies obey Java checked-exception rules: throwing an undeclared checked exception through an interface method can yield a runtime wrapper exception. Hooks must never accidentally turn business errors into success values.
 
-Nếu short-circuit, giá trị phải tương thích return type và contract. Không được trả `null` cho primitive return, trả một object sai kiểu hoặc làm mất cancellation/exception semantics của stage.
+When short-circuiting, return values must match the return type and contract. Never return `null` for primitive returns, return incompatible types, or break stage cancellation/exception semantics.
 
-### 13.3. Thread context và async
+### 13.3. Thread context and asynchrony
 
-Logging/tracing/authorization context có thể được giữ trong `ThreadLocal` nhưng không tự lan qua executor hay callbacks. Decorator, middleware, interceptor, advice và instrumentation đều phải quan tâm propagation và cleanup. Hook chạy trong một thread chỉ chứng minh trạng thái trong scope đó; nếu worker tiếp tục ở thread khác, cần thiết kế context lifecycle phù hợp.
+Logging/tracing/authorization contexts stored in `ThreadLocal` do not automatically cross executors or callbacks. Decorators, middleware, interceptors, advice, and instrumentation must all manage propagation and cleanup. A hook running on one thread proves state only inside that scope; if work continues on another thread, design an appropriate context lifecycle.
 
-### 13.4. Thứ tự và nested interception
+### 13.4. Ordering and nested interception
 
-Có thể có nhiều decorator lồng nhau, nhiều middleware trong pipeline, nhiều interceptors trong registry và nhiều advice với pointcut trùng. Outer wrapper chạy trước trên đường đi vào, thường chạy sau trên đường đi ra, nhưng short-circuit và exception làm thay đổi đường đi. Phải vẽ chuỗi thực tế, thay vì chỉ nói “cùng có log trước/sau nên như nhau”.
+You can have multiple nested decorators, multiple middleware stages in a pipeline, multiple registered interceptors, and multiple advice layers matching overlapping pointcuts. Outer wrappers enter first and usually exit last, yet short-circuiting and exceptions alter paths. Always diagram the real chain instead of assuming "both print before/after so they behave identically."
 
-## 14. Ví dụ phân tích một kiến trúc thực tế
+## 14. Example analyzing a realistic architecture
 
-Giả sử hệ thống nhận request để lấy báo cáo, dùng service nội bộ và gọi thư viện tạo PDF:
+Suppose a system receives a request to generate a report, invokes an internal service, and calls a PDF rendering library:
 
 ~~~text
 Client
@@ -474,80 +474,80 @@ Storage client interceptor
   +-- record retries / endpoint latency
 ~~~
 
-Từng lớp có lý do riêng:
+Each layer has a clear rationale:
 
-- Middleware gắn với request boundary, truy cập headers và danh tính ở đầu vào.
-- Security advice ở service boundary vẫn cần vì service có thể còn được gọi từ batch/CLI/message consumer.
-- Decorator cache thuộc interface cụ thể, có logic key/invalidation riêng và chỉ short-circuit nếu không bỏ security bắt buộc.
-- Instrumentation đo phần thư viện không tiện sửa source; agent cần kiểm soát overhead.
-- Client interceptor theo dõi outbound I/O, không đồng nhất một lần retry với toàn bộ use-case thành công.
+- Middleware binds to the request boundary, accessing headers and identity at ingress.
+- Security advice at the service boundary remains necessary because the service may also be called from batch jobs, CLI, or message consumers.
+- The caching decorator belongs to a specific interface, owns its key/invalidation logic, and only short-circuits if mandatory security is not bypassed.
+- Instrumentation observes a library impractical to modify at source; the agent must bound overhead.
+- The client interceptor tracks outbound I/O without conflating a single retry attempt with overall use-case success.
 
-**Phạm vi cùng tồn tại** phải được xem xét để tránh double-count metrics. Ví dụ request latency và method latency là hai chỉ số khác, có thể lồng nhau. Một trace có thể có span cho cả pipeline và service nhưng không được tạo correlation giả rằng mọi hoạt động ở worker nền đều kết thúc cùng lúc.
+**Coexisting scopes** must be analyzed to avoid double-counting metrics. Request latency and method latency are distinct metrics that nest naturally. A trace can include spans for both the pipeline and the service, yet must not falsely correlate background worker completions as finishing synchronously.
 
-## 15. Mô hình quyết định lựa chọn
+## 15. Decision model for choosing
 
-Hãy đánh giá theo thứ tự:
+Evaluate in order:
 
-1. **Sự kiện cần can thiệp thực sự là gì?** Method call, object operation, inbound request, outbound RPC hay runtime event?
-2. **Ai sở hữu đối tượng/pipeline?** Có thể tự tạo wrapper và kiểm soát mọi caller hay không?
-3. **Phạm vi cần bao phủ rộng đến đâu?** Một interface, một nhóm method, toàn giao thức hay mọi thư viện?
-4. **Có cần quyền kiểm soát proceed/next không?** Chỉ quan sát sau sự kiện khác với cho phép short-circuit/retry.
-5. **Có thể xuất hiện lời gọi bypass?** Raw target, self-invocation, direct resource access, job background, reflection hoặc agent chưa instrument?
-6. **Cần dữ liệu context gì?** Request headers, method args, identity/tenant, transaction, JVM state?
-7. **Chính sách có đòi tính đúng đắn mạnh?** Authorization và transaction cần được bảo đảm ở enforcement boundary, không chỉ nhờ vị trí hook tiện lợi.
-8. **Chi phí vận hành có tương xứng không?** Complexity của weaving/agent so với decorator hoặc middleware?
-9. **Async lifecycle kết thúc ở đâu?** Return handle, completion stage, terminal event hay resource callback?
-10. **Cách kiểm thử coverage là gì?** Có case âm tính chứng minh lời gọi không qua hook sẽ bị phát hiện/chặn đúng không?
+1. **What exact event needs interception?** Method call, object operation, inbound request, outbound RPC, or runtime event?
+2. **Who owns the object/pipeline?** Can you construct wrappers and govern every caller?
+3. **How broad must coverage be?** One interface, a group of methods, an entire protocol, or all libraries?
+4. **Is control over `proceed`/`next` needed?** Post-event observation differs from permitting short-circuit/retry.
+5. **Can bypass paths occur?** Raw targets, self-invocation, direct resource access, background jobs, reflection, or uninstrumented agents?
+6. **What context data is required?** Request headers, method args, identity/tenant, transaction, JVM state?
+7. **Does the policy demand strict correctness?** Authorization and transactions must be guaranteed at enforcement boundaries, not merely convenient hooks.
+8. **Is operational cost justified?** Complexity of weaving/agents compared to decorators or middleware?
+9. **Where does the async lifecycle end?** Handle return, completion stage, terminal event, or resource callback?
+10. **How is coverage tested?** Are there negative tests proving calls bypassing hooks are detected or blocked properly?
 
-### Một số quy tắc chọn nhanh
+### Quick selection rules
 
-| Nhu cầu | Điểm khởi đầu phù hợp | Lý do |
+| Need | Suitable Starting Point | Rationale |
 | --- | --- | --- |
-| Thêm logging cho một interface tự quản lý | Decorator | Dễ nhìn, rõ delegate, test đơn giản |
-| Áp policy lặp trên nhiều method theo quy tắc | AOP | Pointcut/advice đóng gói concern |
-| Chặn request thiếu token trước routing | Middleware của request pipeline | Có context/next ở đúng boundary |
-| Theo dõi method do thư viện đã có interceptor API công bố | Interceptor của thư viện | Dùng đúng extension point |
-| Profiling thư viện/JVM không thể sửa source | Instrumentation | Có thể quan sát tầng thấp hoặc diện rộng |
-| Cache với quyền bỏ qua target tại join point | Around advice hoặc decorator | Cần điều khiển proceed/delegate |
-| Quan sát outbound client retries | Client interceptor | Gắn với mỗi attempt hoặc logical call theo host |
-| Authorization của thao tác nhạy cảm từ nhiều entry point | Enforcement ở service/resource với coverage kiểm chứng | Tránh chỉ bảo vệ một đường request |
+| Add logging to one self-managed interface | Decorator | Visible, clear delegate, simple testing |
+| Apply repeated policy across many methods by rule | AOP | Pointcuts/advice encapsulate the concern |
+| Reject requests missing tokens before routing | Request pipeline middleware | Has context/`next` at exact ingress boundary |
+| Observe library methods exposing an interceptor API | Library interceptor | Uses the official extension point |
+| Profile libraries/JVM where source cannot be edited | Instrumentation | Can observe low-level or broad scopes |
+| Cache with authority to skip target at join point | Around advice or decorator | Needs control over `proceed`/delegate |
+| Observe outbound client retries | Client interceptor | Tied to each attempt or logical call per host |
+| Authorize sensitive ops across multiple entry points | Service/resource enforcement with verified coverage | Avoids protecting only one request path |
 
-Không có câu trả lời tuyệt đối rằng AOP “mạnh hơn” decorator hay instrumentation “tốt hơn” middleware. Các cơ chế khác nhau về **boundary** và **hợp đồng**, không tạo một thang bậc tuyến tính.
+There is no absolute rule saying AOP is "stronger" than decorators or instrumentation is "better" than middleware. These mechanisms differ in **boundaries** and **contracts**, not along a linear hierarchy.
 
-## 16. Sai lầm thường gặp
+## 16. Common mistakes
 
-| Sai lầm | Vì sao sai | Cách hiểu đúng |
+| Mistake | Why It Is Wrong | Accurate Understanding |
 | --- | --- | --- |
-| “AOP = dynamic proxy” | AOP là mô hình; proxy chỉ là một cách triển khai | Xác định join points, pointcuts và cơ chế áp |
-| “Interceptor luôn là AOP” | Nhiều hook chỉ ở một API/pipeline | Interceptor có thể là thành phần của AOP, không bắt buộc |
-| “Middleware chỉ là logging decorator” | Middleware mang request/message context và pipeline semantics | Xem contract next, lifecycle, order |
-| “Instrumentation chỉ là log thủ công” | Có thể dùng agent, compiler, bytecode hoặc runtime hooks | Phân biệt manual/automatic instrumentation |
-| “Agent có thể chặn tất cả method” | Giới hạn class loader, module, bytecode, hook và JVM | Xác minh coverage và quyền hook |
-| “AOP bảo vệ mọi lời gọi nội bộ” | Proxy có thể bỏ qua self-invocation | Kiểm tra kỹ thuật interception thật |
-| “Thêm cache ngoài auth luôn an toàn” | Cache hit có thể không gọi auth phía trong | Thiết kế ordering và security boundary |
-| “After advice luôn chạy khi task xong” | Method return có thể chỉ trả future | Tách method exit và async completion |
-| “Đổi exception giúp thống nhất lỗi” | Có thể che cause/đổi hợp đồng | Giữ semantics lỗi và stack trace |
-| “Có pointcut thì mọi nơi được instrument” | Pointcut có thể sai hoặc weaving chưa kích hoạt | Kiểm thử runtime coverage |
-| “Cùng in before/after tức là hai kỹ thuật tương đương” | Phạm vi, context và khả năng bypass khác nhau | So sánh đường đi và contract thực tế |
-| “Thêm nhiều hook càng an toàn” | Có thể duplicate logging, deadlock hoặc overhead | Kiến trúc enforcement và ownership rõ |
+| "AOP = dynamic proxy" | AOP is a paradigm; proxy is just one implementation | Distinguish join points, pointcuts, and attachment mechanisms |
+| "Every interceptor is AOP" | Many hooks serve only one API/pipeline | Interceptors can implement AOP, not vice versa |
+| "Middleware is just a logging decorator" | Middleware carries request/message context and pipeline semantics | Check `next` contract, lifecycle, and order |
+| "Instrumentation is just manual logging" | Can use agents, compilers, bytecode, or runtime hooks | Distinguish manual vs. automatic instrumentation |
+| "Agents can intercept every method" | Class loaders, modules, bytecode, hooks, and JVM impose limits | Verify coverage and hook permissions |
+| "AOP protects all internal calls" | Proxies can skip self-invocation | Verify actual interception technology |
+| "Caching outside auth is always safe" | Cache hits may skip inner auth | Design ordering and security boundaries |
+| "After advice always runs when task ends" | Method return may only return a future | Separate method exit from async completion |
+| "Translating exceptions unifies errors" | Can mask cause or break contracts | Preserve error semantics and stack traces |
+| "Having a pointcut means everywhere is instrumented" | Pointcut may be wrong or weaving inactive | Test runtime coverage |
+| "Printing before/after means two tools are equivalent" | Scope, context, and bypass exposure differ | Compare call paths and real contracts |
+| "More hooks means more safety" | Can cause duplicate logs, deadlocks, or overhead | Clarify enforcement architecture and ownership |
 
-## 17. Checklist kiểm chứng thiết kế
+## 17. Design verification checklist
 
-- **Boundary:** đã xác định method, object, pipeline hay runtime event chưa?
-- **Selection:** pointcut/registration chọn đúng các điểm cần áp chưa?
-- **Execution:** đã chứng minh hook thực sự chạy trong đường gọi production chưa?
-- **Bypass:** raw target, self-invocation, callback, CLI/job hoặc direct resource có đi vòng không?
-- **Semantics:** `proceed`/`next` được gọi đúng số lần, đúng thời điểm, đúng exception/return contract không?
-- **Ordering:** những kiểm tra bắt buộc có chạy cả khi cache/fallback trả sớm không?
-- **Async:** metric và cleanup có bám đúng completion signal theo contract không?
-- **State/context:** thread-safety, correlation ID, principal và transaction scope có đúng không?
-- **Overhead:** latency, memory, class loading và số lượng sự kiện có được đo thực tế không?
-- **Maintainability:** người bảo trì có tìm được nơi policy được gắn, thay đổi và kiểm thử không?
-- **Safety:** nếu pointcut hoặc instrumentation không áp được, cơ chế bảo vệ quan trọng có fail closed hoặc có kiểm soát bổ sung không?
-- **Verification:** có kiểm thử kết quả và đường đi, không chỉ assert rằng một dòng log xuất hiện không?
+- **Boundary:** Have you defined whether it is method, object, pipeline, or runtime event?
+- **Selection:** Do pointcuts/registrations select the exact intended points?
+- **Execution:** Have you proven hooks actually execute on production call paths?
+- **Bypass:** Can raw targets, self-invocation, callbacks, CLI/jobs, or direct resource access go around?
+- **Semantics:** Are `proceed`/`next` called the exact expected times, at the right moment, upholding exception/return contracts?
+- **Ordering:** Do mandatory checks still execute when caches/fallbacks return early?
+- **Async:** Do metrics and cleanup track completion signals per contract?
+- **State/context:** Are thread safety, correlation IDs, principals, and transaction scopes correct?
+- **Overhead:** Have latency, memory, class loading, and event volume been measured realistically?
+- **Maintainability:** Can maintainers locate where policies attach, evolve, and get tested?
+- **Safety:** If pointcuts or instrumentation fail to apply, do critical protections fail closed or have supplemental guards?
+- **Verification:** Do tests assert outcomes and paths rather than merely checking a log line appeared?
 
-## 18. Kết luận
+## 18. Conclusion
 
-**AOP** là mô hình tổ chức logic xuyên suốt qua join point/pointcut/advice. **Decorator** là wrapper object. **Middleware** là một chặng trong pipeline. **Interceptor** là hợp đồng hook quanh một hoạt động. **Instrumentation** là kỹ thuật chèn hoặc thu thập tín hiệu thực thi, có thể được dùng để triển khai AOP.
+**AOP** is a paradigm for organizing cross-cutting logic via join points, pointcuts, and advice. **Decorator** is an object wrapper. **Middleware** is a pipeline stage. **Interceptor** is a hook contract around an activity. **Instrumentation** is a technique for injecting or collecting execution signals, which can also implement AOP.
 
-Chúng có thể kết hợp: một AOP runtime dùng interceptors; một middleware có hình thức decorator của handler; instrumentation có thể thực hiện weaving; decorator có thể biểu diễn một concern. Điều quyết định lựa chọn không phải tên gọi mà là **hook có thực sự bao phủ đường gọi cần xử lý, có đủ quyền điều khiển luồng và có bảo toàn ngữ nghĩa nghiệp vụ hay không**.
+They can combine: an AOP runtime uses interceptors; middleware can take the form of a handler decorator; instrumentation can perform weaving; decorators can express a concern. What determines the right choice is not the label, but **whether the hook reliably covers the target call paths, possesses adequate flow control, and preserves business semantics**.

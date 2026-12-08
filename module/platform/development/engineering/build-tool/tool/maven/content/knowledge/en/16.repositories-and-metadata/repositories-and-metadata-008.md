@@ -1,12 +1,12 @@
-# Repository manager, proxy cache và mirror trong tổ chức
+# Repository Managers, Proxy Caches, and Mirrors in Organizations
 
-## 1. Vì sao nhóm phát triển Maven cần một repository manager?
+## 1. Why does a Maven development team need a repository manager?
 
-Một dự án Maven không chỉ tải JAR khai báo trực tiếp trong `pom.xml`. Nó còn cần **parent POM**, dependency bắc cầu, Maven plugin, các dependency của plugin và đôi khi metadata để xác định phiên bản. Nếu mọi laptop, máy CI và môi trường build đều tự truy cập nhiều nguồn Internet, nhóm dễ gặp tình trạng tải lặp, lỗi mạng, quyền truy cập phân tán, phụ thuộc một repository bên ngoài hoặc không biết binary nào đã được đưa vào build.
+A Maven project does not download only the JARs declared directly in `pom.xml`. It also needs **parent POMs**, transitive dependencies, Maven plugins, plugin dependencies, and sometimes metadata to resolve versions. If every laptop, CI machine, and build environment accesses multiple Internet sources independently, the team easily faces repeated downloads, network failures, fragmented access control, reliance on external repositories, or uncertainty about which binaries entered a build.
 
-**Repository manager** là một dịch vụ quản lý kho artifact nhị phân, có khả năng đứng trước các remote repository, **proxy và cache** artifact/metadata, lưu artifact nội bộ và cung cấp một endpoint dùng chung cho nhiều người. Các sản phẩm thường gặp gồm **Sonatype Nexus Repository** và **JFrog Artifactory**; tên chức năng và đường dẫn cấu hình có thể khác theo sản phẩm/phiên bản.
+A **repository manager** is a binary artifact repository management service capable of sitting in front of remote repositories, **proxying and caching** artifacts/metadata, storing internal artifacts, and providing a single shared endpoint. Common products include **Sonatype Nexus Repository** and **JFrog Artifactory**; specific feature names and configuration paths vary by product and version.
 
-Một kiến trúc được dùng phổ biến trong tổ chức là:
+A widely used organizational architecture is:
 
 ~~~text
 Developer laptop / CI runner
@@ -15,69 +15,69 @@ Developer laptop / CI runner
     v
 Maven local repository (~/.m2/repository)
     |
-    | cache miss / metadata cần cập nhật
+    | cache miss / metadata needing update
     v
-Maven mirror URL (ví dụ: corp-maven)
+Maven mirror URL (e.g., corp-maven)
     |
     v
-Repository manager (đầu vào nhóm: maven-public)
+Repository manager (group entry point: maven-public)
     |
-    +-- proxy-central ----> Maven Central qua HTTPS
+    +-- proxy-central ----> Maven Central over HTTPS
     |
-    +-- proxy-partner ----> kho bên thứ ba được duyệt
+    +-- proxy-partner ----> approved third-party repository
     |
-    +-- hosted-releases -> bản phát hành của công ty
+    +-- hosted-releases -> company released artifacts
     |
-    +-- hosted-snapshots -> bản SNAPSHOT nội bộ
+    +-- hosted-snapshots -> internal SNAPSHOT builds
 ~~~
 
-Sơ đồ mô tả **luồng tải**. Artifact được build để phát hành nội bộ thường đi theo **luồng upload riêng** tới hosted releases/snapshots qua `mvn deploy`, không phải gửi upload vào URL mirror chỉ dùng để tải.
+The diagram depicts the **download flow**. Artifacts built for internal release typically follow a **separate upload flow** to hosted releases/snapshots via `mvn deploy`, rather than uploading to a download-only mirror URL.
 
-**Mục tiêu chính:** quản lý nguồn binary ở một điểm tin cậy, giảm lượt tải ra ngoài, tăng độ ổn định, có khả năng kiểm soát quyền, audit và chính sách artifact. Tuy nhiên repository manager **không tự làm artifact an toàn**, không tự đảm bảo mọi dependency có sẵn và không tự hoạt động offline khi chưa được cấu hình/vận hành đúng.
+**Main goal:** govern binary sources at one trusted point, reduce external downloads, improve reliability, and enable access control, auditing, and artifact policies. However, a repository manager **does not automatically make artifacts safe**, does not guarantee every dependency is available, and does not work offline automatically without proper configuration and operation.
 
-## 2. Phân biệt năm thành phần hay bị nhầm
+## 2. Distinguishing five frequently confused components
 
-| Khái niệm | Nằm ở đâu? | Vai trò |
+| Concept | Where does it live? | Role |
 | --- | --- | --- |
-| **Remote repository** | POM, settings profile, parent/Super POM | Nguồn Maven biết có thể dùng để giải quyết artifact theo **repository ID và URL**. |
-| **Mirror** | `settings.xml` mục `mirrors` | Quy tắc client **đổi endpoint truy cập** của một repository ID sang URL thay thế. |
-| **Repository manager** | Dịch vụ máy chủ (Nexus, Artifactory...) | Proxy/cache, quản lý hosted/group repository và áp dụng chính sách tập trung. |
-| **Local repository** | Thường `~/.m2/repository` trên máy build | Cache artifact/metadata của **một môi trường Maven**; Maven dùng nó trước khi cần truy cập remote. |
-| **HTTP proxy** | `settings.xml` mục `proxies` hoặc hệ thống mạng | Trung gian truyền kết nối HTTP(S); không phải Maven mirror và không tự hiểu artifact/repository group. |
+| **Remote repository** | POM, settings profile, parent/Super POM | A source Maven knows it can use to resolve artifacts by **repository ID and URL**. |
+| **Mirror** | `settings.xml` under `mirrors` | A client rule **replacing the access endpoint** of a repository ID with an alternate URL. |
+| **Repository manager** | Server service (Nexus, Artifactory...) | Proxies/caches, manages hosted/group repositories, and enforces centralized policies. |
+| **Local repository** | Usually `~/.m2/repository` on the build machine | Cache of artifacts/metadata for **one Maven environment**; Maven checks it before contacting remotes. |
+| **HTTP proxy** | `settings.xml` under `proxies` or OS/network config | Intermediary forwarding HTTP(S) connections; not a Maven mirror and unaware of artifact/repository groups. |
 
-**Mirror không phải một repository manager.** Một mirror chỉ là **quy tắc chọn URL phía Maven client**. URL đó có thể trỏ tới repository manager, một mirror server độc lập hoặc một repository khác.
+**A mirror is not a repository manager.** A mirror is purely a **Maven client-side URL selection rule**. That URL can point to a repository manager, a standalone mirror server, or another repository.
 
-**Proxy cache trong repository manager không phải local repository.** Local cache tồn tại trên máy của từng developer/runner; repository manager cache nằm trên server và có thể chia sẻ cho nhiều build. Một artifact đã có ở repository manager nhưng chưa ở local repository vẫn phải được Maven tải về máy client (thường là qua mạng nội bộ).
+**A proxy cache inside a repository manager is not the local repository.** The local cache lives on each developer/runner machine; the repository manager cache lives on the server and can be shared across many builds. An artifact already cached on the repository manager yet absent from the local repository must still be downloaded by Maven to the client machine (usually over the internal network).
 
-**Mirror không phải load balancer/failover list.** Maven chọn một mirror phù hợp cho một repository; không tự thử tuần tự mọi mirror được khai báo nếu endpoint đã chọn lỗi. Muốn HA/failover thì thiết kế ở tầng repository manager, DNS, load balancer hoặc hạ tầng phù hợp.
+**A mirror is not a load balancer/failover list.** Maven selects one matching mirror for a repository; it does not sequentially try every declared mirror if the chosen endpoint fails. For HA/failover, design at the repository manager, DNS, load balancer, or infrastructure layer.
 
-## 3. Repository manager thường có những loại kho nào?
+## 3. What repository types does a repository manager usually provide?
 
 ### 3.1. Proxy repository
 
-**Proxy** là một kho trung gian trỏ tới nguồn upstream, ví dụ Maven Central. Khi client yêu cầu artifact:
+A **proxy** is an intermediary repository pointing to an upstream source, such as Maven Central. When a client requests an artifact:
 
-1. Repository manager kiểm tra liệu dữ liệu phù hợp đã được cache không.
-2. Nếu có bản cache hợp lệ và chính sách cho phép, server trả về từ cache.
-3. Nếu chưa có hoặc cần kiểm tra cập nhật, repository manager truy cập upstream, nhận artifact/metadata rồi lưu cache theo chính sách.
-4. Server trả nội dung cho Maven client; Maven có thể lưu thêm một bản trong local repository.
+1. The repository manager checks whether suitable cached data exists.
+2. If a valid cached copy exists and policy allows, the server returns it from cache.
+3. If missing or needing an update check, the repository manager contacts upstream, receives the artifact/metadata, and caches it per policy.
+4. The server returns the content to the Maven client; Maven may store an additional copy in the local repository.
 
-Ưu điểm là giảm truy cập lặp tới upstream và có thể tiếp tục phục vụ một số artifact đã cache khi upstream gặp sự cố. **Không nên khẳng định proxy cache luôn chạy được offline:** artifact chưa từng cache, metadata cần làm mới, snapshot mới, chính sách hết hạn hoặc yêu cầu kiểm tra an toàn có thể vẫn phụ thuộc upstream.
+The benefit is fewer redundant upstream requests and continued service for already-cached artifacts if upstream experiences an outage. **Do not claim a proxy cache always works offline:** never-cached artifacts, metadata refreshes, new snapshots, expiration policies, or security checks may still require upstream.
 
-**Không cần — và không nên — sao chép toàn bộ Maven Central theo kiểu mirror đồng bộ đầy đủ.** Tài liệu Apache Maven khuyến nghị dùng repository manager làm proxy cache thay vì cố mirror toàn bộ Central.
+**There is no need—and it is not recommended—to mirror all of Maven Central via full synchronization.** Apache Maven documentation recommends using a repository manager as a caching proxy instead of attempting to mirror all of Central.
 
 ### 3.2. Hosted repository
 
-**Hosted** là kho do chính tổ chức lưu và quản lý. Nó thường chứa artifact do pipeline của tổ chức tạo ra:
+A **hosted** repository is stored and managed directly by the organization itself. It typically holds artifacts produced by the organization's pipelines:
 
-- `maven-releases`: các version ổn định, ví dụ `1.4.2`.
-- `maven-snapshots`: các version đang phát triển, ví dụ `1.5.0-SNAPSHOT`.
+- `maven-releases`: stable versions, e.g., `1.4.2`.
+- `maven-snapshots`: in-development versions, e.g., `1.5.0-SNAPSHOT`.
 
-Server cần được cấu hình **đúng chính sách release/snapshot**, quyền ghi và bảo vệ phiên bản release khỏi bị ghi đè tùy tiện.
+The server must be configured with **proper release/snapshot policies**, write permissions, and protection against arbitrarily overwriting release versions.
 
-### 3.3. Group hoặc virtual repository
+### 3.3. Group or virtual repository
 
-**Group** (một số sản phẩm gọi là virtual repository) là endpoint hợp nhất **nhiều repository thành một giao diện đọc**:
+A **group** (called a virtual repository in some products) is a single endpoint unifying **multiple repositories into one read interface**:
 
 ~~~text
 maven-public (group)
@@ -85,70 +85,70 @@ maven-public (group)
     +-- maven-releases (hosted)
     +-- maven-snapshots (hosted)
     +-- maven-central (proxy)
-    +-- partner-libs (proxy, nếu được duyệt)
+    +-- partner-libs (proxy, if approved)
 ~~~
 
-Client có thể dùng một URL, còn **repository manager** quyết định thành viên nào được tìm và theo chính sách/thứ tự nào. Không giả định mọi sản phẩm giải quyết thành viên theo cùng một thuật toán; quản trị viên cần cấu hình và kiểm thử order/policy của group.
+Clients can use one URL while the **repository manager** decides which member is queried and in what policy/order. Do not assume every product resolves group members with the exact same algorithm; administrators must configure and test group ordering/policies.
 
-**Group endpoint thường dành cho tải, không phải nơi dùng làm đích upload mặc định.** Lệnh `mvn deploy` cần đích hosted phù hợp, có quyền ghi và có release/snapshot policy tương ứng.
+**Group endpoints are typically read-only for downloads, not default upload targets.** `mvn deploy` requires an appropriate hosted target with write permissions and matching release/snapshot policy.
 
-### Khi nào chọn loại nào?
+### When to choose which?
 
-| Nhu cầu | Loại kho phù hợp |
+| Need | Suitable repository type |
 | --- | --- |
-| Cache Maven Central | Proxy tới Maven Central HTTPS. |
-| Lưu thư viện công ty đã phát hành | Hosted releases. |
-| Lưu bản build phát triển | Hosted snapshots. |
-| Một địa chỉ cho Maven tải public và private artifacts | Group/virtual chứa các thành viên được duyệt. |
-| Upload bản phát hành | Hosted releases, không phụ thuộc mirror download. |
-| Upload phiên bản `-SNAPSHOT` | Hosted snapshots. |
+| Cache Maven Central | Proxy to Maven Central HTTPS. |
+| Store released company libraries | Hosted releases. |
+| Store development builds | Hosted snapshots. |
+| Single address for Maven to download public and private artifacts | Group/virtual containing approved members. |
+| Upload release builds | Hosted releases, independent of download mirrors. |
+| Upload `-SNAPSHOT` versions | Hosted snapshots. |
 
-**Một group không tự làm kho upstream được phép truy cập.** Nếu upstream chưa được thêm vào group/proxy, artifact đó có thể vẫn 404 mặc dù client đã chọn đúng mirror.
+**A group does not automatically authorize or include every upstream repository.** If an upstream has not been added to the group/proxy, that artifact can still return 404 even though the client picked the right mirror.
 
-## 4. Dòng chảy artifact, POM và metadata từ client tới cache
+## 4. Flow of artifacts, POMs, and metadata from client to cache
 
-Maven artifact có tọa độ **groupId:artifactId:version**; còn có `type`/`classifier` khi dùng artifact đặc biệt. Với Maven repository layout thông thường, tọa độ:
+Maven artifacts have coordinates **groupId:artifactId:version**, plus `type`/`classifier` for special artifacts. Under standard Maven repository layout, coordinates:
 
 ~~~text
 org.apache.commons:commons-lang3:3.14.0
 ~~~
 
-tương ứng những đường dẫn remote gần như:
+correspond roughly to remote paths:
 
 ~~~text
 org/apache/commons/commons-lang3/3.14.0/
     commons-lang3-3.14.0.pom
     commons-lang3-3.14.0.jar
-    các checksum / chữ ký nếu nguồn cung cấp
+    checksums / signatures if supplied by source
 ~~~
 
-**POM của dependency cũng quan trọng như JAR** vì Maven đọc nó để biết transitive dependencies, packaging và metadata xây dựng dependency graph.
+**The dependency's POM is just as important as the JAR** because Maven reads it for transitive dependencies, packaging, and metadata to construct the dependency graph.
 
-Các file **`maven-metadata.xml`** có vai trò riêng:
+**`maven-metadata.xml`** files serve distinct roles:
 
-- Ở mức **groupId**: hỗ trợ ánh xạ plugin prefix của Maven plugin.
-- Ở mức **groupId/artifactId**: giúp phát hiện danh sách phiên bản/release metadata.
-- Ở mức **groupId/artifactId/baseVersion-SNAPSHOT**: giúp ánh xạ snapshot timestamped artifacts.
+- At the **`groupId`** level: supports Maven plugin prefix mapping.
+- At the **`groupId/artifactId`** level: helps discover version lists and release metadata.
+- At the **`groupId/artifactId/baseVersion-SNAPSHOT`** level: helps map timestamped snapshot artifacts.
 
-Metadata là dữ liệu Maven đọc và cập nhật theo chính sách, không phải một dependency người dùng thêm vào `pom.xml`. Một proxy cache có thể lưu cả **artifact** và **metadata**. Vì vậy hiện tượng “JAR đã nằm trong kho nhưng Maven vẫn không thấy phiên bản mới” có thể đến từ metadata hoặc cache policy, chứ không đơn thuần là thiếu file JAR.
+Metadata is data Maven reads and updates by policy, not a dependency users add to `pom.xml`. A proxy cache can cache both **artifacts** and **metadata**. Thus, the symptom "the JAR is already in the repository yet Maven still doesn't see the new version" can stem from metadata or cache policies rather than a missing JAR file.
 
-**Release và snapshot có hành vi cập nhật khác nhau.** Release version nên được giữ bất biến trong quy trình phát hành. Snapshot được thiết kế để đổi nội dung qua những lần triển khai mới, thường có metadata timestamp/sequence; cần cẩn trọng khi cache, cập nhật và điều tra “sao CI vẫn lấy bản cũ”.
+**Releases and snapshots have different update behavior.** Release versions should be kept immutable in release workflows. Snapshots are designed to change contents across new deployments, usually carrying timestamp/sequence metadata; take care when caching, updating, and investigating "why CI still gets the old build".
 
-## 5. Maven lấy danh sách remote repositories từ đâu?
+## 5. Where does Maven get its list of remote repositories?
 
-Maven có thể biết về repository qua nhiều nơi:
+Maven can learn about repositories from several sources:
 
-- `repositories` trong POM của dự án hoặc parent, bao gồm các profile hoạt động.
-- `pluginRepositories` trong POM/profile, phục vụ việc tải Maven plugin.
-- Settings profiles (`settings.xml`) khi được kích hoạt.
-- Super POM có repository mặc định như Maven Central.
-- Các repository trong ngữ cảnh POM của dependency khi quá trình resolution áp dụng.
+- `repositories` in the project or parent POM, including active profiles.
+- `pluginRepositories` in POMs/profiles, for downloading Maven plugins.
+- Settings profiles (`settings.xml`) when activated.
+- The Super POM providing default repositories such as Maven Central.
+- Repositories declared inside dependency POMs when resolution rules apply.
 
-Maven xác lập thứ tự repository theo **effective settings**, **effective POM** và ngữ cảnh dependency, sau đó **áp dụng mirror selection trước khi gửi request**. Các repository có ID khác nhau dù dùng chung host vẫn được xét theo ID riêng. Bởi vậy:
+Maven establishes repository ordering from **effective settings**, **effective POM**, and dependency context, then **applies mirror selection before sending requests**. Repositories with different IDs sharing the same host are still evaluated under their individual IDs. Hence:
 
-**`repositories` xác định các nguồn Maven được phép tìm. `mirrors` xác định endpoint thay thế khi Maven định truy cập một nguồn. Repository manager là dịch vụ phía server thực hiện proxy/cache/group.**
+**`repositories` defines which sources Maven is allowed to search. `mirrors` defines replacement endpoints when Maven attempts to access a source. The repository manager is the server-side service performing proxying/caching/grouping.**
 
-Đoạn POM minh họa một nguồn private:
+Illustrative POM snippet for a private source:
 
 ~~~xml
 <repositories>
@@ -159,15 +159,15 @@ Maven xác lập thứ tự repository theo **effective settings**, **effective 
 </repositories>
 ~~~
 
-Đây là **đoạn đặt trong `<project>`**, không phải POM hoàn chỉnh. Domain `.invalid` chỉ làm mẫu, không tồn tại để tải thật. Mirror có `mirrorOf=central` không áp dụng cho repository có ID `partner-releases`; mirror có `mirrorOf=external:*` có thể áp dụng nếu URL là external theo quy tắc Maven.
+This is a **snippet inside `<project>`**, not a complete POM. The `.invalid` domain is an example only and cannot serve real downloads. A mirror with `mirrorOf=central` does not apply to a repository with ID `partner-releases`; a mirror with `mirrorOf=external:*` can apply if the URL counts as external per Maven rules.
 
-**Đừng thay mọi POM để hardcode URL repo manager của công ty.** Cấu hình tải phù hợp nên nằm trong `settings.xml`/CI khi mục tiêu là điều hướng chung mà không gắn project source với hạ tầng của một môi trường cụ thể.
+**Do not edit every POM to hardcode the company repo manager URL.** Download routing configuration belongs in `settings.xml`/CI when the goal is centralized redirection without coupling project sources to one environment's infrastructure.
 
-## 6. Cấu hình mirrorOf để đưa lượt tải qua repository manager
+## 6. Configuring `mirrorOf` to route downloads through a repository manager
 
-Trong Maven 3, settings người dùng thường ở `~/.m2/settings.xml`, global settings trong thư mục `conf` của Maven đang chạy. Có thể chỉ định user settings khác bằng tùy chọn `-s path/to/settings.xml`.
+In Maven 3, user settings typically live at `~/.m2/settings.xml`, and global settings in the `conf` directory of the active Maven installation. You can specify another user settings file with `-s path/to/settings.xml`.
 
-Một file settings có mục mirror cơ bản:
+A settings file with a basic mirror section:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -185,43 +185,43 @@ Một file settings có mục mirror cơ bản:
 </settings>
 ~~~
 
-**Đây là file XML hợp lệ về cấu trúc, nhưng URL `repo.example.invalid` là URL minh họa không thể truy cập.** Khi áp dụng thật, quản trị viên phải thay bằng endpoint HTTPS có thật, có quyền truy cập và cấu hình proxy/group đầy đủ. Không cố chạy build qua địa chỉ ví dụ rồi kết luận Maven hoặc repository manager bị lỗi.
+**This XML file is structurally valid, yet `repo.example.invalid` is an unreachable illustrative URL.** In real deployments, admins must replace it with a real HTTPS endpoint with proper permissions and complete proxy/group setup. Do not try running builds against the example address and conclude Maven or the repository manager is broken.
 
-Giải thích:
+Explanation:
 
-- `id=corp-maven` là **ID của mirror**, không phải ID của Maven Central.
-- `url` là endpoint Maven sử dụng để tải khi mirror được chọn.
-- `mirrorOf=external:*` chọn repository external; theo Maven, external loại những URL là localhost hoặc `file:`.
-- Một repository nội bộ tại hostname `repo.company.internal` **vẫn có thể được xem là external**: external trong cú pháp Maven **không có nghĩa ngoài mạng công ty**.
-- Muốn bảo toàn một remote repository cụ thể, có thể dùng ngoại lệ **theo repository ID**.
+- `id=corp-maven` is the **mirror's ID**, not Maven Central's ID.
+- `url` is the endpoint Maven uses for downloads when the mirror is selected.
+- `mirrorOf=external:*` selects external repositories; in Maven, external excludes `localhost` or `file:` URLs.
+- An internal repository at hostname `repo.company.internal` **still counts as external**: `external` in Maven syntax **does not mean outside the corporate network**.
+- To preserve a specific remote repository, use an exclusion **by repository ID**.
 
-### Các biểu thức mirrorOf phổ biến
+### Common `mirrorOf` expressions
 
-| Biểu thức | Phạm vi áp dụng |
+| Expression | Scope |
 | --- | --- |
-| `central` | Chỉ repository gốc có ID chính xác `central`. |
-| `central,partner-releases` | Repository có một trong hai ID được nêu. |
-| `*` | Tất cả repository IDs phù hợp, kể cả nguồn `file:`/localhost nếu không bị loại. |
-| `external:*` | Repository không ở localhost và không dùng `file:`. |
-| `external:http:*` | Repository HTTP external; có từ Maven 3.8.0, thường liên quan chính sách chặn HTTP. |
-| `*,!corp-direct` | Tất cả ngoại trừ repository có ID `corp-direct`. |
-| `external:*,!corp-direct` | Các repository external trừ repository `corp-direct`. |
+| `central` | Only the original repository with exact ID `central`. |
+| `central,partner-releases` | Repositories with either of the listed IDs. |
+| `*` | All eligible repository IDs, including `file:`/localhost sources unless excluded. |
+| `external:*` | Repositories not on localhost and not using `file:`. |
+| `external:http:*` | External HTTP repositories; available since Maven 3.8.0, commonly used for HTTP blocking policies. |
+| `*,!corp-direct` | Everything except the repository with ID `corp-direct`. |
+| `external:*,!corp-direct` | External repositories except `corp-direct`. |
 
-**Đây không phải regex hoặc phép lọc tọa độ dependency.** `mirrorOf` so với **ID của remote repository gốc**; dấu `!` loại theo ID, dấu phẩy phân tách token. Tránh khoảng trắng thừa: ví dụ `!repo1,*` đúng với ý định wildcard loại trừ, còn `!repo1, *` có thể không match như dự kiến.
+**These are not regexes or dependency coordinate filters.** `mirrorOf` matches against the **original remote repository's ID**; `!` excludes by ID and commas separate tokens. Avoid extra spaces: e.g. `!repo1,*` matches the intended wildcard exclusion, whereas `!repo1, *` may not match as expected.
 
-### Mirror được chọn theo ưu tiên nào?
+### What precedence is used when choosing a mirror?
 
-Maven kiểm tra mirror có **`mirrorOf` khớp chính xác repository ID** trước, rồi mới xét những pattern; nếu nhiều pattern cùng khớp, **thứ tự mirror trong effective settings** ảnh hưởng kết quả: Maven chọn match đầu tiên theo quy tắc.
+Maven checks mirrors whose **`mirrorOf` exactly matches the repository ID** first, then evaluates patterns; if multiple patterns match, **mirror order in effective settings** determines the outcome: Maven picks the first match according to rules.
 
-Ví dụ có mirror A: `mirrorOf=external:*`, mirror B: `mirrorOf=central`. Khi Maven xét repository ID `central`, **mirror B có thể được chọn dù khai báo sau**, vì khớp trực tiếp ID.
+For example, given mirror A (`mirrorOf=external:*`) and mirror B (`mirrorOf=central`): when Maven evaluates repository ID `central`, **mirror B can be chosen even though declared later**, because of the exact ID match.
 
-**Một repository chỉ được chọn một mirror tại thời điểm truy cập.** Không tạo nhiều mirror cùng `mirrorOf=*` và kỳ vọng Maven cân bằng tải hoặc chuyển sang cái thứ hai khi cái thứ nhất 503. Nếu cần hợp nhất nhiều upstream, hãy làm việc đó trong repository manager.
+**Only one mirror is selected per repository access.** Do not create multiple mirrors with `mirrorOf=*` expecting Maven to load balance or fail over to the second when the first returns 503. To combine multiple upstreams, configure that inside the repository manager.
 
-## 7. Chính sách mirror trong tổ chức: một đầu vào hay ngoại lệ có kiểm soát?
+## 7. Organizational mirror policy: single entry point or controlled exceptions?
 
-Có hai mô hình hay dùng:
+Two common patterns:
 
-**Mô hình A — một đầu vào cho mọi remote repo**
+**Pattern A — single entry point for all remote repos**
 
 ~~~xml
 <mirror>
@@ -231,9 +231,9 @@ Có hai mô hình hay dùng:
 </mirror>
 ~~~
 
-Ưu điểm: dễ áp chính sách “mọi lượt tải đi qua kho được duyệt”. Điều kiện: repository manager phải cung cấp những artifact cần thiết hoặc proxy các nguồn được phép. Nhược điểm: có thể mirror cả localhost/file repositories phục vụ test; repository chưa được group proxy sẽ không được truy cập trực tiếp. Dùng khi tổ chức thực sự cần chặn mọi nguồn download khác.
+Pros: easy to enforce "all downloads go through an approved repository". Condition: the repository manager must provide needed artifacts or proxy approved sources. Cons: may mirror localhost/`file:` repositories used for testing; unproxied repositories cannot be reached directly. Use when the organization truly needs to block all other download sources.
 
-**Mô hình B — chỉ mirror external, giữ một nguồn riêng**
+**Pattern B — mirror external only, keep a dedicated source**
 
 ~~~xml
 <mirror>
@@ -243,13 +243,13 @@ Có hai mô hình hay dùng:
 </mirror>
 ~~~
 
-`corp-direct` là **repository ID** giả định cần được khai báo ở POM/settings hợp lệ nếu thực sự muốn truy cập; ngoại lệ không tự tạo repository. Mô hình này có thể giữ các kho `file:`/localhost cho integration test và một remote ID riêng.
+`corp-direct` is a hypothetical **repository ID** that must still be declared in a valid POM/settings if you actually want to access it; an exclusion does not create a repository. This pattern can preserve `file:`/localhost repos for integration tests plus one dedicated remote ID.
 
-**Không dùng ngoại lệ cho nguồn công cộng chưa được kiểm duyệt chỉ để làm build tạm thành công.** Ngoại lệ có thể đi vòng kiểm soát artifact của tổ chức. Nếu thiếu thư viện hợp lệ, hãy bổ sung proxy/upstream hoặc quy trình nạp artifact được phê duyệt vào repository manager.
+**Do not add exceptions for unvetted public sources just to make a build temporarily pass.** Exceptions can bypass organizational artifact controls. If a legitimate library is missing, add an approved proxy/upstream or artifact-ingestion process in the repository manager.
 
-## 8. Xác thực: server ID phải khớp mirror ID
+## 8. Authentication: server ID must match mirror ID
 
-Nếu endpoint mirror yêu cầu đăng nhập, Maven lấy thông tin từ `servers` trong settings. Ví dụ file settings hoàn chỉnh có cả mirror và server:
+If the mirror endpoint requires login, Maven reads credentials from `servers` in settings. Example complete settings file with both mirror and server:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -273,29 +273,29 @@ Nếu endpoint mirror yêu cầu đăng nhập, Maven lấy thông tin từ `ser
 </settings>
 ~~~
 
-Đây là **cấu hình minh họa**, phải thay URL và cấp biến môi trường bằng secret management tin cậy. Với repository manager cho phép đọc ẩn danh, có thể bỏ `servers` cho download. Không commit settings chứa token vào Git hoặc đưa token vào POM.
+This is an **illustrative configuration**; replace the URL and supply environment variables via trusted secret management. For repository managers allowing anonymous reads, `<servers>` can be omitted for downloads. Never commit settings containing tokens to Git or place tokens in POMs.
 
-**Khóa xác thực ở đây là `corp-maven` — ID của mirror đang được dùng**, không phải repository gốc `central`. Nếu mirror ID và server ID khác nhau, một request có thể nhận 401/403 dù URL là đúng.
+**The authentication key here is `corp-maven` — the ID of the active mirror**, not the original `central` repository. If mirror ID and server ID differ, a request may receive 401/403 even with the right URL.
 
-Bản Maven mới có thể có cơ chế ràng buộc credentials theo **origin (scheme/host/port)** ngoài ID; xem đúng tài liệu version Maven của tổ chức. Nguyên tắc an toàn vẫn là tránh để một repository không được tin cậy nhận credentials thông qua ID trùng nhau.
+Newer Maven versions may also restrict credentials by **origin (scheme/host/port)** in addition to ID; consult documentation for your organization's Maven version. The core safety rule remains preventing untrusted repositories from receiving credentials via colliding IDs.
 
-### Proxy mạng khác mirror
+### Network proxies differ from mirrors
 
-Nếu máy chỉ ra Internet thông qua HTTP(S) proxy, settings còn có mục `<proxies>`. Nó quản lý **đường truyền mạng**, khác với mirror chọn Maven repository. Trong một mạng doanh nghiệp, Maven có thể vừa dùng **proxy mạng**, vừa dùng **mirror URL của repository manager**; cấu hình hai lớp theo đúng kiến trúc mạng. Không chép proxy credentials vào `servers` rồi kỳ vọng HTTP proxy mạng tự nhận được.
+If machines reach the Internet only via an HTTP(S) proxy, settings also has a `<proxies>` section. That manages **network transport**, unlike mirrors selecting Maven repositories. In corporate networks, Maven can use **both a network proxy and a repository manager mirror URL**; configure both layers according to network architecture. Never copy proxy credentials into `<servers>` expecting the HTTP network proxy to pick them up.
 
-### Các nguyên tắc secrets cho CI
+### Secrets principles for CI
 
-- Dùng account/token quyền **read** cho job chỉ cần tải dependency.
-- Job deploy có thể cần account/token **write** riêng; phân quyền theo repo release/snapshot.
-- Không in toàn bộ biến môi trường hoặc nội dung `settings.xml` có secrets.
-- Cấp settings/credentials bằng cơ chế secret store của CI, theo đúng runner/container thực thi Maven.
-- Ưu tiên endpoint HTTPS và kiểm tra chain certificate; không vô hiệu hóa kiểm tra TLS để qua lỗi tạm.
+- Use **read**-only accounts/tokens for jobs that only download dependencies.
+- Deploy jobs may need separate **write** accounts/tokens; scope permissions by release/snapshot repo.
+- Never print all environment variables or `settings.xml` contents containing secrets.
+- Supply settings/credentials via CI's secret store to the appropriate execution runner/container.
+- Prefer HTTPS endpoints and verify certificate chains; never disable TLS verification to bypass transient errors.
 
-## 9. Luồng deploy khác luồng tải
+## 9. Deploy flow differs from download flow
 
-**`mirrors` chuyển hướng việc Maven giải quyết dependency/plugin**, không mặc nhiên sửa URL được cấu hình cho `mvn deploy`.
+**`mirrors` redirects Maven dependency/plugin resolution**, and does not automatically alter URLs configured for `mvn deploy`.
 
-Khi phát hành artifact của dự án, Deploy Plugin thường đọc `distributionManagement` của POM:
+When publishing a project's artifacts, Deploy Plugin normally reads `distributionManagement` from the POM:
 
 ~~~xml
 <distributionManagement>
@@ -310,9 +310,9 @@ Khi phát hành artifact của dự án, Deploy Plugin thường đọc `distrib
 </distributionManagement>
 ~~~
 
-Đây là **đoạn XML đặt trong POM**, không phải file độc lập; hai URL là ví dụ, chưa có server thật. Bản release dùng đích `repository`, bản version kết thúc `-SNAPSHOT` thường dùng đích `snapshotRepository` nếu khai báo.
+This is an **XML snippet placed in the POM**, not a standalone file; both URLs are examples with no real server. Releases use `<repository>`, while versions ending in `-SNAPSHOT` typically use `<snapshotRepository>` when declared.
 
-Thông tin xác thực trong settings cho deploy có ID khớp các đích:
+Deploy credentials in settings have IDs matching those targets:
 
 ~~~xml
 <servers>
@@ -329,46 +329,46 @@ Thông tin xác thực trong settings cho deploy có ID khớp các đích:
 </servers>
 ~~~
 
-Đoạn `<servers>` này được **đặt cùng file settings** với phần download mirror nếu áp dụng; không tạo hai phần `<servers>` độc lập trong cùng file. Quyền ghi và policy bất biến của release cần được repository manager áp dụng. Cũng có thể dùng hai token/role riêng cho release và snapshot khi chính sách yêu cầu.
+This `<servers>` block is **placed inside the same settings file** as the download mirror if applicable; do not create two separate `<servers>` elements in the same file. Write permissions and release immutability policies must be enforced by the repository manager. Separate tokens/roles can also be used for releases and snapshots if policy requires.
 
-| Hoạt động | Đích thường dùng | ID cho credentials |
+| Operation | Typical target | ID for credentials |
 | --- | --- | --- |
-| `mvn dependency:resolve`, compile/test | Mirror trỏ tới group/proxy download | **Mirror ID**, ví dụ `corp-maven`. |
-| Maven tải plugin | Mirror của plugin repository có ID phù hợp | Mirror ID được chọn. |
-| `mvn deploy` release | Hosted releases theo distributionManagement | **Deployment repository ID**, ví dụ `corp-releases`. |
-| `mvn deploy` snapshot | Hosted snapshots theo distributionManagement | **Snapshot repository ID**, ví dụ `corp-snapshots`. |
+| `mvn dependency:resolve`, compile/test | Mirror pointing to download group/proxy | **Mirror ID**, e.g. `corp-maven`. |
+| Maven downloading plugins | Mirror of plugin repository with matching ID | Selected mirror ID. |
+| `mvn deploy` release | Hosted releases per `distributionManagement` | **Deployment repository ID**, e.g. `corp-releases`. |
+| `mvn deploy` snapshot | Hosted snapshots per `distributionManagement` | **Snapshot repository ID**, e.g. `corp-snapshots`. |
 
-**Lỗi deploy 401/403 không nên được sửa đầu tiên bằng `mirrorOf`.** Hãy kiểm tra deployment URL, permissions, matching server ID, release/snapshot policy và việc artifact đã tồn tại.
+**Deploy 401/403 errors should not first be "fixed" with `mirrorOf`.** Check the deployment URL, permissions, matching server ID, release/snapshot policy, and whether the artifact already exists.
 
-## 10. Releases, snapshots và metadata cần chính sách khác nhau
+## 10. Releases, snapshots, and metadata need different policies
 
-Một repository manager phục vụ cả binary phát hành và bản phát triển phải có policy rõ:
+A repository manager serving both released binaries and development builds needs clear policies:
 
-- **Release:** version ổn định, nên bất biến; công bố một lần và kiểm soát quyền ghi/ghi đè. Thực thi quy trình promotion, approval, scan theo yêu cầu tổ chức.
-- **Snapshot:** có thể được triển khai lặp lại với version `-SNAPSHOT`, metadata timestamped resolution có thể thay đổi. Tránh dùng snapshot vô kiểm soát trong sản phẩm phát hành.
-- **Artifact metadata:** `maven-metadata.xml` và checksum/signature giúp Maven giải quyết phiên bản/snapshot và kiểm tra tính nhất quán. Metadata cũng bị cache, có chính sách cập nhật riêng.
-- **Proxy negative cache:** một số repository manager có thể cache kết quả không tìm thấy artifact/metadata trong khoảng thời gian nhất định; việc upstream vừa xuất bản artifact không có nghĩa mọi lượt tải lập tức thấy nó.
-- **Retention:** snapshot cũ nên có chính sách dọn dẹp dựa trên nhu cầu tái lập/audit; không xóa release quan trọng tùy tiện.
-- **An ninh nguồn:** chỉ proxy những upstream được duyệt, áp kiểm tra checksum, vulnerability/license policy khi công cụ của tổ chức hỗ trợ. Cache nhanh không phải bảo đảm artifact an toàn.
+- **Releases:** stable versions, should be immutable; published once with controlled write/overwrite permissions. Enforce promotion, approval, and scanning workflows per organizational requirements.
+- **Snapshots:** can be deployed repeatedly with `-SNAPSHOT` versions; timestamped resolution metadata can change. Avoid uncontrolled snapshots in production releases.
+- **Artifact metadata:** `maven-metadata.xml` and checksums/signatures help Maven resolve versions/snapshots and verify consistency. Metadata is also cached and has its own update policies.
+- **Proxy negative cache:** some repository managers cache artifact/metadata not-found results for a period; an artifact just published upstream does not mean every client download immediately sees it.
+- **Retention:** old snapshots should have cleanup policies balanced against reproducibility/audit needs; never arbitrarily delete important releases.
+- **Source security:** proxy only approved upstreams, and enforce checksum, vulnerability, and license policies where organizational tooling supports them. A fast cache is not proof an artifact is safe.
 
-### Maven updatePolicy không phải TTL của repository manager
+### Maven `updatePolicy` is not the repository manager's TTL
 
-Trong POM/settings repository policy, Maven hỗ trợ những giá trị `updatePolicy` như **`always`**, **`daily`**, **`interval:N`** (phút) và **`never`**. Chúng tác động tới **quyết định cập nhật của Maven client** cho repository/metadata theo ngữ cảnh.
+In POM/settings repository policies, Maven supports `updatePolicy` values such as **`always`**, **`daily`**, **`interval:N`** (minutes), and **`never`**. They affect the **Maven client's update check decisions** for repositories/metadata in context.
 
-Repository manager có **cache/metadata/negative-cache TTL riêng**. Hai lớp này độc lập về chức năng: đổi một policy ở phía client **không tự xóa cache server**, và xóa cache server **không có nghĩa local Maven sẽ lập tức tải lại mọi JAR**.
+The repository manager has its own **cache/metadata/negative-cache TTLs**. These two layers are functionally independent: changing a client-side policy **does not purge the server cache**, and purging the server cache **does not make local Maven immediately re-download every JAR**.
 
-**`mvn -U`** yêu cầu Maven kiểm tra cập nhật phù hợp, đặc biệt cho snapshot và trạng thái thiếu release theo cơ chế Maven. Nó **không phải lệnh “xóa toàn bộ cache hai tầng rồi tải lại tất cả”**. Khi debug, phải phân biệt local cache, remote manager cache và upstream.
+**`mvn -U`** asks Maven to check for applicable updates, especially for snapshots and missing releases per Maven's rules. It **is not a command to "wipe both cache layers and re-download everything"**. When debugging, separate local cache, remote manager cache, and upstream.
 
-## 11. Plugin repositories cũng phải đi qua đúng nguồn
+## 11. Plugin repositories must also route through the right source
 
-Một project có thể tải dependency thành công nhưng thất bại khi giải quyết Maven plugin. Nguyên nhân thường gặp:
+A project can download dependencies successfully yet fail when resolving a Maven plugin. Common causes:
 
-- Maven có **`repositories`** cho dependency nhưng **`pluginRepositories`** khác ID/URL.
-- Repository manager group chứa dependency nhưng không có plugin hoặc các dependency của plugin cần thiết.
-- Mirror selection chỉ bao phủ một repository ID, ví dụ `mirrorOf=central`, còn plugin repository của dự án có ID khác.
-- Plugin prefix resolution cần metadata về plugin group và artifact mà manager chưa phục vụ đúng.
+- Maven has **`repositories`** for dependencies, while **`pluginRepositories`** has a different ID/URL.
+- The repository manager group contains dependencies yet lacks plugins or needed plugin dependencies.
+- Mirror selection covers only one repository ID, e.g., `mirrorOf=central`, while the project's plugin repository has another ID.
+- Plugin prefix resolution needs metadata about plugin groups and artifacts that the manager is not serving properly.
 
-Ví dụ đoạn POM có hai repository IDs:
+Example POM snippet with two repository IDs:
 
 ~~~xml
 <repositories>
@@ -385,15 +385,15 @@ Ví dụ đoạn POM có hai repository IDs:
 </pluginRepositories>
 ~~~
 
-Đây chỉ là **đoạn POM minh họa**. Mirror với `mirrorOf=partner-deps` **không** match `partner-plugins`; muốn chuyển cả hai cần danh sách IDs hoặc pattern phù hợp.
+This is only an **illustrative POM fragment**. A mirror with `mirrorOf=partner-deps` **does not** match `partner-plugins`; redirecting both requires a list of IDs or an appropriate pattern.
 
-**Repository manager phải phục vụ Maven plugin POM/JAR và dependency của plugin**, không chỉ application libraries. Khi plugin không giải quyết được, trước hết xem **artifact nào** và **repository ID/URL nào** Maven đang thử.
+**The repository manager must serve Maven plugin POMs/JARs and plugin dependencies**, not only application libraries. When a plugin fails to resolve, first inspect **which artifact** and **which repository ID/URL** Maven is trying.
 
-## 12. Ví dụ Java 17: kiểm chứng tải dependency qua kho
+## 12. Java 17 example: verifying dependency downloads through a repository
 
-Ví dụ dùng một dependency trên Maven Central để tạo yêu cầu tải thực tế. Nó chạy được **khi không cấu hình mirror hỏng** và Maven có kết nối tới nguồn artifact; sau đó dùng settings mirror **đã thay URL thật** để kiểm chứng repository manager tổ chức.
+This example uses a dependency on Maven Central to trigger real download requests. It runs **when no broken mirror is configured** and Maven can reach the artifact source; afterward, use settings with a mirror **using real URLs** to verify the organization's repository manager.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 repo-manager-demo/
@@ -403,7 +403,7 @@ repo-manager-demo/
     └── test/java/vn/example/repository/AppTest.java
 ~~~
 
-### 12.1. pom.xml hoàn chỉnh
+### 12.1. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -457,9 +457,9 @@ repo-manager-demo/
 </project>
 ~~~
 
-POM này **không khai báo hạ tầng nội bộ**. Nó mô tả dependencies và plugin mà build cần; việc chọn tải trực tiếp hay qua manager do Maven settings của môi trường quyết định.
+This POM **declares no internal infrastructure**. It describes the dependencies and plugins the build needs; whether Maven downloads directly or through a manager is determined by the environment's Maven settings.
 
-### 12.2. src/main/java/vn/example/repository/App.java
+### 12.2. `src/main/java/vn/example/repository/App.java`
 
 ~~~java
 package vn.example.repository;
@@ -480,7 +480,7 @@ public final class App {
 }
 ~~~
 
-### 12.3. src/test/java/vn/example/repository/AppTest.java
+### 12.3. `src/test/java/vn/example/repository/AppTest.java`
 
 ~~~java
 package vn.example.repository;
@@ -496,18 +496,18 @@ class AppTest {
 }
 ~~~
 
-### 12.4. Baseline build không dùng URL minh họa
+### 12.4. Baseline build without illustrative URLs
 
-Từ thư mục `repo-manager-demo/`, trên máy Maven/JDK có khả năng tải dependencies:
+From `repo-manager-demo/`, on a Maven/JDK machine able to download dependencies:
 
 ~~~bash
 mvn --version
 mvn -B -ntp clean verify
 ~~~
 
-Build dùng những repository có hiệu lực của môi trường đó; mặc định Maven có thể truy cập Maven Central, nhưng nếu user/global settings đã có mirror khác thì Maven vẫn sử dụng mirror ấy. Muốn biết nguồn thật cần kiểm tra settings và log, không suy luận chỉ từ POM.
+The build uses whichever repositories are effective in that environment; by default Maven can reach Maven Central, yet if user/global settings already define another mirror, Maven uses that mirror. To know the real source, inspect settings and logs rather than inferring from the POM alone.
 
-Copy runtime dependency và chạy trên Linux/macOS:
+Copy runtime dependencies and run on Linux/macOS:
 
 ~~~bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.6.1:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/runtime-libs
@@ -520,200 +520,200 @@ Windows PowerShell/cmd.exe:
 java -cp "target\classes;target\runtime-libs\*" vn.example.repository.App
 ~~~
 
-**Stdout chính xác của riêng lệnh Java khởi chạy App**, khi console hiển thị Unicode đúng:
+**Exact stdout of the Java command launching App**, when the console renders Unicode properly:
 
 ~~~text
 Repository OK: Maven
 ~~~
 
-`mvn verify` chỉ build/test, không tự in ra stdout của `App.main`. Commons Lang được copy vào runtime-libs vì `includeScope=runtime` của Dependency Plugin bao gồm cả compile dependencies. Không dùng `java -jar` vì POM chưa khai báo `Main-Class` trong manifest và JAR thường không chứa Commons Lang.
+`mvn verify` only builds/tests; it does not automatically print `App.main` stdout. Commons Lang is copied into `runtime-libs` because Dependency Plugin's `includeScope=runtime` includes compile dependencies as well. Do not use `java -jar` because the POM has no `Main-Class` in the manifest and the JAR does not normally bundle Commons Lang.
 
-### 12.5. Build qua repository manager của tổ chức
+### 12.5. Building through the organization's repository manager
 
-Sau khi có **corp-settings.xml với URL thực tế**, thử:
+Once you have **`corp-settings.xml` with real URLs**, try:
 
 ~~~bash
 mvn -s corp-settings.xml -B -ntp clean verify
 ~~~
 
-Nếu repository manager được cấu hình đúng, nó phục vụ dependency, plugin và metadata cần thiết; Maven báo build thành công. **Không dùng nguyên URL `.invalid` của bài**: nó cố tình không tồn tại và build sẽ thất bại nếu Maven thực sự cần kết nối.
+If the repository manager is configured properly, it serves the required dependencies, plugins, and metadata; Maven reports build success. **Do not use the `.invalid` URLs from this lesson verbatim**: they are intentionally nonexistent and the build will fail if Maven needs to connect.
 
-Để chứng minh **mirror selection** trong log, có thể dùng:
+To observe **mirror selection** in logs, you can run:
 
 ~~~bash
 mvn -s corp-settings.xml -B -ntp -X org.apache.maven.plugins:maven-dependency-plugin:3.6.1:resolve
 ~~~
 
-Trong một số phiên bản Maven, debug log có dòng tương tự:
+In some Maven versions, debug logs contain a line similar to:
 
 ~~~text
 Using mirror corp-maven (https://repo.example.invalid/repository/maven-public/) for central (https://repo.maven.apache.org/maven2/).
 ~~~
 
-Dòng này **chỉ là mẫu minh họa**, không phải log chắc chắn xuất hiện nguyên văn. Với URL thật, địa chỉ sẽ khác. Nếu tất cả artifact nằm trong local repository, Maven có thể ít phát sinh request; mirror selection và việc tải thực sự là hai bước cần đọc khác nhau.
+This line is **only an illustrative sample**, not a log guaranteed to appear verbatim. With real URLs, the address will differ. If all artifacts are already in the local repository, Maven may issue few requests; mirror selection and actual downloading are two distinct steps to read carefully.
 
-## 13. Cách kiểm tra settings, repository order và luồng mạng
+## 13. Checking settings, repository order, and network flow
 
-### Bước 1 — xác định Maven/JDK
+### Step 1 — identify Maven/JDK
 
 ~~~bash
 mvn --version
 ~~~
 
-Nếu dự án có Maven Wrapper, kiểm tra cùng bản Maven của CI qua `./mvnw --version` hoặc `.\mvnw.cmd --version` trên Windows. Một số tính năng mirror/HTTP blocker và cách xử lý settings có thể khác giữa Maven 3 và Maven 4.
+If the project uses Maven Wrapper, check the same Maven version as CI via `./mvnw --version` or `.\mvnw.cmd --version` on Windows. Certain mirror/HTTP blocker features and settings handling can differ between Maven 3 and Maven 4.
 
-### Bước 2 — xem effective settings
+### Step 2 — view effective settings
 
 ~~~bash
 mvn help:effective-settings
 mvn -s corp-settings.xml help:effective-settings
 ~~~
 
-Nếu mirror được cấu hình sai làm Maven không tải nổi Help Plugin, lệnh trên có thể thất bại; khi ấy đọc settings bằng công cụ soạn thảo bảo mật và xem log lỗi đầu tiên. Khi chia sẻ output effective settings, phải loại bỏ thông tin hạ tầng, ID nhạy cảm và credentials.
+If a misconfigured mirror stops Maven from downloading Help Plugin, those commands can fail; in that case read settings in a secure editor and check the first error line. When sharing `effective-settings` output, strip infrastructure details, sensitive IDs, and credentials.
 
-### Bước 3 — kiểm tra effective POM và profile
+### Step 3 — check effective POM and profiles
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 mvn help:active-profiles
 ~~~
 
-Những lệnh này giúp hiểu repository IDs/URLs xuất phát từ POM/parent/profile nào. Repository thứ nhất mà Maven thử **có thể khác** với repository bạn nhìn đầu tiên trong file POM đơn lẻ; Maven xét effective settings, POM và ngữ cảnh theo quy tắc repository order.
+These commands show which POM/parent/profile contributed each repository ID/URL. The first repository Maven tries **can differ** from the first repository you see in a single POM file; Maven considers effective settings, POMs, and context per repository ordering rules.
 
-### Bước 4 — kiểm tra log mirror và artifact
+### Step 4 — inspect mirror and artifact logs
 
 ~~~bash
 mvn -B -ntp -X dependency:resolve
 ~~~
 
-Đọc dòng có `Using mirror ... for ...`, repository ID gốc, mirror ID, URL endpoint, artifact coordinate và HTTP status thực tế. **Không đăng nguyên debug log** lên kênh công khai khi có địa chỉ nội bộ hoặc secrets.
+Read lines with `Using mirror ... for ...`, original repository ID, mirror ID, endpoint URL, artifact coordinates, and actual HTTP status. **Never post raw debug logs** to public channels when they contain internal addresses or secrets.
 
-### Bước 5 — so sánh cache hai tầng
+### Step 5 — compare two cache tiers
 
-- **Client local repository:** artifact/POM/metadata đã nằm trên runner chưa?
-- **Repository manager:** artifact được cache trong proxy/hosted/group nào? Có bị negative cache hoặc metadata stale không?
-- **Upstream:** manager có quyền truy cập đúng HTTPS endpoint và policy không?
-- **Repository/Release policy:** artifact là release hay snapshot, group endpoint có phục vụ loại đó không?
+- **Client local repository:** are artifact/POM/metadata already on the runner?
+- **Repository manager:** is the artifact cached in which proxy/hosted/group? Is there a negative cache or stale metadata?
+- **Upstream:** does the manager have access to the right HTTPS endpoint and policy?
+- **Repository/Release policy:** is the artifact a release or snapshot, and does the group endpoint serve that kind?
 
-Không xóa toàn bộ `~/.m2/repository` của máy thật khi chưa hiểu lỗi. Nếu cần thử từ một local repository tách biệt, có thể tạo một thư mục mới và chạy:
+Do not delete all of `~/.m2/repository` on a real machine before understanding the error. To test from a clean local repository, create a new directory and run:
 
 ~~~bash
 mvn -Dmaven.repo.local=target/fresh-m2 -B -ntp clean verify
 ~~~
 
-Cách này thử khả năng tải artifact/plugin cần thiết vào một local cache riêng trong dự án, nhưng **không làm repository manager trở thành cache sạch**. Có thể dùng path riêng ở CI/terminal để tránh chạm kho Maven chính; chú ý `target/` sẽ bị `clean` xóa đầu ra, và Maven có thể tái sử dụng cấu hình khác từ user settings.
+This tests downloading needed artifacts/plugins into an isolated project-local cache, yet **does not turn the repository manager into a clean cache**. You can use a separate path in CI/terminal to avoid touching the main Maven repo; note that `target/` will be wiped by `clean`, and Maven can still reuse other configuration from user settings.
 
-## 14. Đọc lỗi đúng tầng thay vì sửa ngẫu nhiên
+## 14. Read errors at the right layer instead of guessing fixes
 
-| Triệu chứng | Tầng có thể gặp vấn đề | Kiểm tra đầu tiên |
+| Symptom | Layer likely at fault | First check |
 | --- | --- | --- |
-| Maven tiếp tục truy cập Central trực tiếp | Mirror selection/settings | Kiểm tra `mirrorOf`, repository ID gốc, file settings và debug log. |
-| `401 Unauthorized` | Xác thực | `servers/server/id` có trùng mirror/deploy ID không, token có được cấp trên runner không? |
-| `403 Forbidden` | Quyền/chính sách | Account có quyền đọc/ghi đúng repository? Artifact có bị cấm hoặc quarantine? |
-| `404 Not Found` | Nội dung/group/upstream | Group có chứa hosted/proxy cần thiết, releases/snapshots đúng loại, negative cache còn hiệu lực không? |
-| `429 Too Many Requests` | Rate limiting/quota | Hạn chế song song/retry mù, xác định điểm phát sinh 429 ở manager/upstream và quota liên quan. |
-| `502/503/504` | Manager/upstream/network | Kiểm tra health, timeout, DNS, gateway, upstream status, tài nguyên máy chủ. |
-| `PKIX path building failed` | TLS/certificate | Kiểm tra chain và truststore JDK, hostname và proxy TLS; không tắt kiểm tra chứng chỉ. |
-| `Blocked mirror for repositories` | Chính sách HTTP không an toàn | Chuyển sang HTTPS hoặc repo manager HTTPS được duyệt; xem `external:http:*`. |
-| Dependency tải được nhưng plugin không tải được | Plugin repositories/plugin graph | Kiểm tra pluginRepositories, mirror ID và plugin artifacts trong group. |
-| `-SNAPSHOT` vẫn lấy bản cũ | Metadata/update policy/cache | Kiểm tra timestamped metadata, local update check, proxy cache TTL và bản đã deploy. |
-| Release có vẻ đổi nội dung | Quy trình phát hành | Kiểm tra immutability/checksum; không ghi đè release để sửa lỗi tạm. |
-| CI khác máy cá nhân | Settings/runner/cache | So sánh Maven/JDK, settings, profiles, token, cache và nguồn thực sự được truy cập. |
+| Maven keeps accessing Central directly | Mirror selection/settings | Check `mirrorOf`, original repository ID, settings file, and debug logs. |
+| `401 Unauthorized` | Authentication | Does `servers/server/id` match mirror/deploy ID? Is the token supplied on the runner? |
+| `403 Forbidden` | Permissions/policy | Does account have read/write access to the right repo? Is the artifact blocked or quarantined? |
+| `404 Not Found` | Content/group/upstream | Does the group include the needed hosted/proxy, right release/snapshot type, or active negative cache? |
+| `429 Too Many Requests` | Rate limiting/quota | Limit blind parallelism/retries; locate whether 429 comes from manager or upstream and check quotas. |
+| `502/503/504` | Manager/upstream/network | Check health, timeouts, DNS, gateway, upstream status, server resources. |
+| `PKIX path building failed` | TLS/certificate | Check chain and JDK truststore, hostname, and TLS proxy; never disable certificate verification. |
+| `Blocked mirror for repositories` | Insecure HTTP policy | Switch to HTTPS or approved HTTPS repo manager; check `external:http:*`. |
+| Dependencies download yet plugins fail | Plugin repositories/plugin graph | Check `pluginRepositories`, mirror ID, and plugin artifacts in the group. |
+| `-SNAPSHOT` still gets old build | Metadata/update policy/cache | Check timestamped metadata, local update checks, proxy cache TTL, and deployed builds. |
+| Release appears to change content | Release workflow | Check immutability/checksums; never overwrite releases as a quick fix. |
+| CI differs from personal machine | Settings/runner/cache | Compare Maven/JDK, settings, profiles, tokens, cache, and actual accessed sources. |
 
-**401 khác 403; 404 khác lỗi DNS.** Nhiều vấn đề Maven đều được gói trong thông báo `Could not resolve dependencies`, nên cần đọc **root cause** (artifact, repo ID, URL, HTTP status, certificate) trước khi đổi POM.
+**401 differs from 403; 404 differs from DNS failure.** Many Maven problems are wrapped in `Could not resolve dependencies`, so read the **root cause** (artifact, repo ID, URL, HTTP status, certificate) before changing the POM.
 
 ### HTTP blocker
 
-Từ Maven 3.8.1, phân phối Maven dùng chính sách chặn các repository HTTP external theo cấu hình mặc định (dựa vào mirror selector `external:http:*` và thuộc tính `blocked`). Mục tiêu là giảm nguy cơ tải artifact qua kênh không an toàn.
+Starting with Maven 3.8.1, Maven distributions apply a default policy blocking external insecure HTTP repositories (using mirror selector `external:http:*` and `blocked` attribute). The goal is to reduce the risk of downloading artifacts over unencrypted channels.
 
-Đừng tắt blocker hoặc thêm mirror HTTP ngẫu nhiên chỉ để làm build qua. Nên thay nguồn bằng HTTPS, cập nhật dependency/POM có URL cũ hoặc đưa artifact vào repository manager HTTPS có kiểm soát.
+Do not disable the blocker or add arbitrary HTTP mirrors just to pass a build. Switch sources to HTTPS, update dependencies/POMs holding legacy URLs, or ingest artifacts into a controlled HTTPS repository manager.
 
-## 15. Thiết kế hạ tầng cho CI và nhiều nhóm
+## 15. Designing infrastructure for CI and multiple teams
 
-### Phân tách quyền
+### Permission separation
 
-- Developer và CI build job: **read** qua group download.
-- Release pipeline: **write** vào hosted release đích đã duyệt.
-- Snapshot CI job: quyền triển khai vào hosted snapshot theo quy trình.
-- Quản trị viên: cấu hình group/proxy/retention và allowlist, không chia sẻ quyền admin cho runner.
+- Developers and CI build jobs: **read** via download group.
+- Release pipelines: **write** to approved hosted release targets.
+- Snapshot CI jobs: deploy permissions to hosted snapshots per workflow.
+- Administrators: configure groups/proxies/retention and allowlists; never share admin credentials with runners.
 
-### Khả năng sẵn sàng và hiệu năng
+### Availability and performance
 
-Repository manager có thể trở thành **điểm phụ thuộc chung**. Cân nhắc backup, giám sát dung lượng, HA/load balancing theo hỗ trợ của sản phẩm, health checks, metrics cache hit/miss, độ trễ upstream và cơ chế khôi phục. **Một mirror trong settings** không giải quyết tự động high availability của server.
+The repository manager can become a **shared dependency**. Consider backups, storage monitoring, HA/load balancing as supported by the product, health checks, cache hit/miss metrics, upstream latency, and recovery procedures. **A mirror in settings** does not automatically give server high availability.
 
-### Chính sách nguồn và bảo mật chuỗi cung ứng
+### Source policies and supply chain security
 
-Dùng upstream allowlist, HTTPS, checksum/signature khi có, đánh giá lỗ hổng và license, quarantine artifact không đạt chính sách. Những khả năng như scan hoặc admission policy **không phải mặc định của mọi repository manager**; phải triển khai và giám sát.
+Use upstream allowlists, HTTPS, checksums/signatures where available, vulnerability and license evaluation, and quarantine non-compliant artifacts. Capabilities such as scanning or admission policies **are not enabled by default in every repository manager**; they must be deployed and monitored.
 
-Ghi lại **artifact coordinates, checksum, repository gốc, thời điểm tải và build provenance** khi hệ thống hỗ trợ. Điều đó giúp truy nguyên khi library nội bộ bị thay đổi hoặc có thông báo bảo mật.
+Record **artifact coordinates, checksums, source repositories, download timestamps, and build provenance** where supported. That enables tracing when an internal library changes or a security advisory drops.
 
-### Quản lý chi phí
+### Cost management
 
-Theo dõi dung lượng blob store, metadata, artifact không còn dùng và retention snapshots. Caching tăng tốc download lặp nhưng không có nghĩa lưu vô hạn mọi bản snapshot là miễn phí.
+Monitor blob store capacity, metadata, unused artifacts, and snapshot retention. Caching speeds up repeated downloads, yet keeping every snapshot forever is not free.
 
-### Cache trong CI
+### Caching in CI
 
-Các runner ephemeral có thể mất local Maven repository sau mỗi job; repository manager vẫn giúp giảm tải upstream vì cache dùng chung. Nếu runner cache local Maven artifact, nên chú ý thời gian sống, quyền truy cập, nhiều Maven versions và rủi ro lưu lại artifact cũ. Không chia sẻ local repository ghi đồng thời giữa nhiều runner theo cách không được Maven/hệ thống build hỗ trợ.
+Ephemeral runners may lose the local Maven repository after each job; a repository manager still cuts upstream load via its shared cache. If runners cache local Maven artifacts, pay attention to TTL, permissions, multiple Maven versions, and risks of stale artifacts. Never share a concurrently writable local repository across runners in a way unsupported by Maven or the build system.
 
-## 16. Những sai lầm thường gặp trong tổ chức
+## 16. Common organizational mistakes
 
-**“Thêm một mirror là Maven tự proxy được mọi kho.”** Sai. Mirror chỉ chuyển endpoint; repository manager phải cấu hình proxy/group cho những nguồn thực sự được duyệt.
+**"Adding a mirror makes Maven automatically proxy every repository."** False. A mirror only redirects endpoints; the repository manager must be configured to proxy/group actually approved sources.
 
-**“Có nhiều mirror cùng pattern thì Maven tự failover.”** Sai. Maven chọn một mirror phù hợp, không tự tổng hợp/failover các mirror.
+**"Multiple mirrors with the same pattern fail over automatically."** False. Maven picks one matching mirror; it does not combine or fail over between mirrors.
 
-**“external:* nghĩa là chỉ repository trên Internet công cộng.”** Sai. Một hostname nội bộ không phải localhost cũng có thể match.
+**"`external:*` means only repositories on the public Internet."** False. An internal hostname other than localhost can also match.
 
-**“Đổi mirrorOf sẽ chuyển luôn đích mvn deploy.”** Sai. Deploy dùng distributionManagement/Deploy Plugin hoặc cấu hình deploy tương ứng.
+**"Changing `mirrorOf` redirects the `mvn deploy` target too."** False. Deploy uses `distributionManagement`/Deploy Plugin or corresponding deploy configuration.
 
-**“server ID phải bằng central.”** Sai nếu Maven dùng mirror ID `corp-maven`; credentials tải theo ID endpoint đã chọn.
+**"Server ID must equal `central`."** False if Maven uses mirror ID `corp-maven`; download credentials follow the selected endpoint ID.
 
-**“Maven chỉ giải quyết dependencies, không cần mirror plugin.”** Sai. Plugin, plugin dependency và metadata cũng cần repository phù hợp.
+**"Maven only resolves dependencies; plugin mirrors are unnecessary."** False. Plugins, plugin dependencies, and metadata also need suitable repositories.
 
-**“Nếu build thành công một lần, cache chắc chắn đủ mọi build sau.”** Sai. Có thể có artifact/plugin mới, snapshot mới, profile khác hoặc metadata hết hạn.
+**"If one build passes, the cache is guaranteed sufficient for all future builds."** False. New artifacts/plugins, new snapshots, different profiles, or expired metadata can change needs.
 
-**“Dùng -U là xóa sạch cache.”** Sai. Cần hiểu update checks ở client và chính sách cache của server.
+**"Using `-U` wipes the entire cache."** False. Understand client update checks vs. server cache policies.
 
-**“Cache artifact đồng nghĩa nó an toàn và đã qua scan.”** Sai. Cần xây dựng chính sách kiểm soát nguồn, kiểm tra checksum/provenance và các bước security tương ứng.
+**"A cached artifact is automatically safe and scanned."** False. Implement source control policies, checksum/provenance checks, and appropriate security steps.
 
-**“Tắt TLS/HTTP blocker là cách sửa ổn.”** Sai. Nó bỏ đi một lớp bảo vệ; ưu tiên HTTPS và trust chain đúng.
+**"Disabling TLS/HTTP blockers is a fine fix."** False. That removes a protective layer; prefer HTTPS and proper trust chains.
 
-**“Group có chứa hosted releases, snapshots thì upload vào group cũng được.”** Không nên giả định. Deployment thường cần endpoint hosted có quyền ghi rõ ràng.
+**"A group contains hosted releases and snapshots, so uploading to the group works too."** Do not assume that. Deployments usually require a hosted endpoint with explicit write permissions.
 
-## 17. Checklist triển khai repository manager cho một nhóm
+## 17. Checklist for deploying a repository manager for a team
 
-1. **Liệt kê nguồn** dự án thật sự cần: Maven Central, đối tác, private libraries, plugins, snapshot và đích deploy.
-2. **Chọn repository manager** phù hợp về vận hành, quyền truy cập, backup, HA và policy; không coi sản phẩm nào tự an toàn mà không cấu hình.
-3. **Tạo proxy** tới những upstream HTTPS được duyệt, với cache, metadata, SSL và policy thích hợp.
-4. **Tạo hosted releases/snapshots** với quy tắc version, quyền ghi và retention riêng.
-5. **Tạo group đọc** chứa những thành viên cần thiết; xác nhận order và release/snapshot support.
-6. **Tạo mirror ID/URL** trong settings của máy/CI; chọn `central`, `external:*` hoặc `*` theo chính sách, thêm ngoại lệ chỉ khi có lý do.
-7. **Cấp credentials theo ID thực tế** và tách quyền read/write; dùng secret store thay vì commit mật khẩu.
-8. **Thiết kế deploy** bằng distributionManagement trỏ trực tiếp tới hosted phù hợp.
-9. **Kiểm tra cả dependency và plugin** từ một local cache thử nghiệm riêng; kiểm tra source repository, artifact, POM, metadata và checksum.
-10. **Thử release và snapshot** có kiểm soát; xác nhận timestamped metadata và updatePolicy không làm CI dùng artifact cũ.
-11. **Chạy bài test Java/Maven thật**: compile, test, package, và chạy ứng dụng với runtime classpath đúng.
-12. **Kiểm tra trường hợp lỗi**: sai token, repo 404, proxy upstream down, HTTP blocked, chứng chỉ hết hạn; xác định đội chịu trách nhiệm.
-13. **Theo dõi vận hành**: cache hit, error rate, disk usage, latency, cert validity, availability và retention.
-14. **Tài liệu hóa cho developer**: file settings được cấp, mirror ID, URL đích (không chứa secrets), cách debug và quy trình yêu cầu thêm upstream.
-15. **Rà soát định kỳ** các proxy/hosted/group và quyền truy cập; tránh để những repository cũ, HTTP endpoints hoặc token toàn quyền tồn tại vô hạn.
+1. **List sources** projects truly need: Maven Central, partners, private libraries, plugins, snapshots, and deploy targets.
+2. **Choose a repository manager** fitting operational needs, access control, backups, HA, and policies; never assume any product is secure unconfigured.
+3. **Create proxies** to approved HTTPS upstreams with appropriate caching, metadata, SSL, and policies.
+4. **Create hosted releases/snapshots** with separate versioning rules, write permissions, and retention.
+5. **Create a read group** containing required members; verify ordering and release/snapshot support.
+6. **Configure mirror ID/URL** in machine/CI settings; pick `central`, `external:*`, or `*` per policy, adding exclusions only with justification.
+7. **Issue credentials for the actual IDs** and separate read/write permissions; use secret stores instead of committing passwords.
+8. **Design deployments** with `distributionManagement` pointing directly to the appropriate hosted repo.
+9. **Test both dependencies and plugins** from an isolated test local cache; inspect source repos, artifacts, POMs, metadata, and checksums.
+10. **Test releases and snapshots** in a controlled way; verify timestamped metadata and `updatePolicy` do not leave CI on stale artifacts.
+11. **Run a real Java/Maven test**: compile, test, package, and run the app with the proper runtime classpath.
+12. **Test failure modes**: wrong token, 404 repo, upstream proxy down, HTTP blocked, expired certificate; assign team ownership.
+13. **Monitor operations**: cache hit rate, error rate, disk usage, latency, cert validity, availability, and retention.
+14. **Document for developers**: supplied settings file, mirror ID, target URL (no secrets), debugging steps, and upstream request process.
+15. **Audit periodically** proxies/hosted/groups and permissions; prevent stale repos, HTTP endpoints, or overly broad tokens from lingering indefinitely.
 
-### Bài tập kiểm chứng
+### Verification exercises
 
-**Bài 1 — ba lớp cache.** Vẽ local Maven repository, proxy cache của manager và Maven Central; cho biết khi máy A đã tải một artifact nhưng máy B chưa tải, server cache có thể giúp thế nào.
+**Exercise 1 — three cache layers.** Draw the local Maven repository, the manager's proxy cache, and Maven Central; show how, when machine A has downloaded an artifact yet machine B has not, the server cache helps.
 
-**Bài 2 — mirrorOf.** Cho repo ID `central`, `partner`, `corp-direct` với URL external. Dự đoán kết quả của `mirrorOf=central`, `external:*`, và `external:*,!corp-direct`. Giải thích tại sao `corp-direct` phải là ID, không phải hostname.
+**Exercise 2 — `mirrorOf`.** Given repo IDs `central`, `partner`, `corp-direct` with external URLs, predict the behavior of `mirrorOf=central`, `external:*`, and `external:*,!corp-direct`. Explain why `corp-direct` must be an ID, not a hostname.
 
-**Bài 3 — credentials.** Mirror có ID `corp-maven` và nguồn gốc ID `central`. Chọn đúng `servers/server/id` cho download, rồi chọn ID riêng cho deploy release `corp-releases`.
+**Exercise 3 — credentials.** Mirror has ID `corp-maven` and original repo ID `central`. Choose the right `servers/server/id` for downloads, then choose the separate ID for release deploys `corp-releases`.
 
-**Bài 4 — chẩn đoán.** Trên môi trường thử nghiệm được phép, cấu hình group thiếu một proxy cần thiết. Quan sát 404 và xác định tại sao sửa `mirrorOf=*` không tự tạo artifact trong group.
+**Exercise 4 — diagnostics.** In an authorized test environment, configure a group missing a needed proxy. Observe the 404 and explain why changing `mirrorOf=*` cannot conjure the artifact into the group.
 
-**Bài 5 — CI.** Với một runner dùng local repo trống, chạy dự án Java 17 ở mục 12 qua settings thật, xem log mirror; sau đó chạy lại để so sánh hành vi cache nhưng không kết luận mọi lần tải lại chắc chắn là cache hit.
+**Exercise 5 — CI.** On a runner with an empty local repo, run the Java 17 project in section 12 with real settings and inspect mirror logs; then re-run to compare caching behavior without assuming every subsequent download is guaranteed to be a cache hit.
 
-### Tổng kết
+### Summary
 
-**Maven mirror quyết định “gửi request tới URL nào”, repository manager quyết định “phục vụ artifact từ kho/nguồn nào”, còn local repository quyết định “máy build đã có dữ liệu nào”.** Proxy cache giúp chia sẻ artifact được tải qua nhiều developer/CI; hosted repositories giữ binary tổ chức; group repository gom nguồn thành một đầu vào. Một hệ thống tốt còn cần HTTPS, credentials/permissions, release/snapshot policy, kiểm soát metadata, giám sát và quy trình debug theo từng tầng.
+**Maven mirrors decide "which URL to send the request to", the repository manager decides "which repositories/sources serve the artifact", and the local repository decides "which data the build machine already has".** Proxy caches share downloaded artifacts across developers and CI; hosted repositories store organizational binaries; group repositories combine sources behind one entry point. A solid setup also requires HTTPS, credentials/permissions, release/snapshot policies, metadata governance, monitoring, and layered debugging.
 
-### Tài liệu chính thức
+### Official documentation
 
 - [Apache Maven — Best Practice: Using a Repository Manager](https://maven.apache.org/repository-management.html)
 - [Apache Maven — Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings.html)

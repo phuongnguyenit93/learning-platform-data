@@ -1,17 +1,17 @@
-# Đưa phụ thuộc ra constructor bằng các bước nhỏ
+# Moving Dependencies to Constructors in Small Steps
 
-Một ứng dụng Java lâu năm có thể hoạt động ổn định nhưng rất khó kiểm thử và thay đổi vì lớp nghiệp vụ **tự tạo mọi cộng tác viên bên trong**. Khi cần đổi database, thay adapter gửi thông báo hoặc kiểm thử một đường lỗi, lập trình viên phải sửa chính lớp nghiệp vụ thay vì chỉ thay cấu hình lắp ghép.
+A long-lived Java application may work reliably yet be very hard to test and change because a business class **creates all its collaborators internally**. Whenever you need to change databases, swap notification adapters, or test an error path, developers have to modify the business class itself rather than just changing wiring configuration.
 
-Trong **Dependency Injection (DI)**, hướng thiết kế tốt hơn là để lớp **nhận dependency qua constructor**, còn nơi khởi động ứng dụng (*composition root*) chịu trách nhiệm tạo và nối các đối tượng. Tuy nhiên, chuyển cả một hệ thống sang DI bằng một lần chỉnh sửa lớn thường rất rủi ro: nhiều constructor thay đổi cùng lúc, caller bị hỏng, scope bị đổi và hành vi cũ có thể vô tình khác đi.
+In **Dependency Injection (DI)**, the better design is for the class to **receive dependencies through its constructor**, while the application startup area (*composition root*) creates and connects the objects. However, migrating an entire system to DI in one big edit is risky: many constructors change simultaneously, callers break, scopes shift, and old behavior can unintentionally change.
 
-Bài học thuộc chương **Refactor sang DI** của module **Dependency Injection**. Ta sẽ thực hiện một lộ trình **từng bước nhỏ, có điểm kiểm tra sau mỗi bước**: chụp lại hành vi hiện tại, tạo ranh giới phụ thuộc, đưa từng dependency ra constructor, giữ tương thích tạm thời, chuyển việc lắp ghép về composition root và cuối cùng thu hồi lối tạo cũ. Mọi ví dụ dùng **Java thuần** trước khi cần tới DI container.
+This lesson belongs to the **Refactoring to DI** chapter of the **Dependency Injection** module. We will follow a **small-step roadmap with checkpoints after every step**: capture current behavior, create a dependency boundary, move one dependency at a time to the constructor, preserve temporary compatibility, move wiring to the composition root, and finally retire the legacy creation path. Every example uses **plain Java** before reaching for a DI container.
 
-## 1. Vấn đề ban đầu: lớp tự tạo dependency
+## 1. Initial problem: a class creating its own dependencies
 
-Giả sử một service dùng để nhận đơn hàng, lưu đơn vào kho và ghi nhận một sự kiện audit:
+Suppose a service accepts orders, saves them to a store, and records an audit event:
 
 ~~~java
-// Mã minh họa trước refactor; các kiểu được định nghĩa ở phần thực hành.
+// Illustrative code before refactoring; types are defined in the practice section.
 final class OrderService {
     private final InMemoryOrderRepository repository =
             new InMemoryOrderRepository();
@@ -26,73 +26,73 @@ final class OrderService {
 }
 ~~~
 
-Nhìn từ ngoài, chỉ cần gọi `new OrderService()`. Nhưng bên trong, service tự quyết định **repository nào** và **cách ghi audit ra đâu**. Các quyết định này không thuộc trách nhiệm của nghiệp vụ đặt hàng.
+From the outside, callers only invoke `new OrderService()`. Inside, however, the service decides **which repository** and **where audit events go**. Those decisions do not belong to order-placement business logic.
 
-Hệ quả:
+Consequences:
 
-- **Thay implementation khó:** muốn chuyển từ kho trong bộ nhớ sang database phải sửa `OrderService`.
-- **Kiểm thử đường lỗi khó:** không thể dễ dàng truyền repository giả cố tình ném ngoại lệ.
-- **Không kiểm soát quan hệ chia sẻ:** mỗi `OrderService` tự tạo kho riêng, kể cả khi nhiều service cần cùng một nguồn trạng thái.
-- **Vòng đời không rõ:** nếu thay repository bằng adapter có connection pool, service dễ kiêm luôn trách nhiệm mở/đóng tài nguyên.
-- **Khó cấu hình theo môi trường:** production, staging và test đều bị buộc cùng lựa chọn ở bên trong class.
+- **Hard to swap implementations:** switching from an in-memory store to a database requires editing `OrderService`.
+- **Hard to test failure paths:** you cannot easily pass a fake repository that intentionally throws an exception.
+- **No control over sharing:** every `OrderService` creates its own store, even when multiple services need the same source of state.
+- **Unclear lifecycle:** if the repository is replaced by an adapter holding a connection pool, the service easily ends up responsible for opening/closing resources.
+- **Hard to configure per environment:** production, staging, and tests are all forced into the same internal choice.
 
-**Mục tiêu refactor không phải xóa hết mọi lệnh `new`.** Tạo một đối tượng giá trị hoặc một collection dùng nội bộ thường không phải vấn đề. Ta chỉ cần đưa ra ngoài **những dependency có chính sách triển khai, cấu hình, scope hoặc test double cần thay đổi**.
+**The goal of refactoring is not to delete every `new` call.** Instantiating a value object or an internal collection is usually harmless. We only need to externalize **dependencies whose implementation policy, configuration, scope, or test doubles need to vary**.
 
-## 2. Nguyên tắc refactor an toàn: mỗi bước phải giữ một hợp đồng rõ ràng
+## 2. Principle of safe refactoring: every step must preserve a clear contract
 
-Một quá trình tốt có hai trục cần theo dõi:
+A sound process tracks two axes:
 
-1. **Hành vi:** dữ liệu đầu vào, giá trị trả về, ngoại lệ, trạng thái được lưu, side effect quan trọng và điều kiện phát sinh chúng.
-2. **Wiring:** ai tạo dependency, instance có được chia sẻ không, cấu hình lấy từ đâu và resource thuộc vòng đời của ai.
+1. **Behavior:** inputs, return values, exceptions, persisted state, important side effects, and the conditions triggering them.
+2. **Wiring:** who creates dependencies, whether instances are shared, where configuration comes from, and who owns resource lifecycles.
 
-Các bước nhỏ cho phép kiểm tra **cả hai trục** sau mỗi lần thay đổi, thay vì tranh luận rất nhiều lỗi xuất hiện trong một bản diff lớn.
+Small steps let you verify **both axes** after every change, rather than debugging dozens of defects emerging from one massive diff.
 
-| Giai đoạn | Thay đổi nhỏ | Điều kiện chấp nhận |
+| Phase | Small change | Acceptance criteria |
 | --- | --- | --- |
-| **0. Đóng băng hành vi** | Viết characterization test quanh API hiện có | Nắm được kết quả đúng của những luồng quan trọng |
-| **1. Tạo seam/port** | Đặt một abstraction quanh dependency biến động | Logic nghiệp vụ và hành vi công khai không đổi |
-| **2. Đưa dependency thứ nhất ra constructor** | Constructor mới nhận repository; đường tạo cũ ủy quyền tạm thời | Caller cũ vẫn hoạt động, test có thể tiêm fake repository |
-| **3. Đưa dependency tiếp theo ra constructor** | Constructor đầy đủ nhận thêm audit sink | Kiểm thử được side effect mà không cần console thật |
-| **4. Di chuyển lệnh tạo về composition root** | Root chọn adapter và truyền đúng instance | Không còn production caller nào lệ thuộc đường tự tạo cũ |
-| **5. Thu hồi cầu nối tạm** | Bỏ hoặc deprecate constructor mặc định theo kế hoạch | API cuối rõ ràng, ownership/scope không bị che giấu |
+| **0. Freeze behavior** | Write characterization tests around the existing API | Expected outcomes for critical flows are captured |
+| **1. Create seam/port** | Place an abstraction around a varying dependency | Business logic and public behavior remain unchanged |
+| **2. Move first dependency to constructor** | New constructor accepts repository; legacy path delegates temporarily | Existing callers keep working; tests can inject a fake repository |
+| **3. Move next dependency to constructor** | Full constructor additionally accepts audit sink | Side effects can be tested without a real console |
+| **4. Move instantiation to composition root** | Root chooses adapters and passes appropriate instances | No production callers depend on the old self-creation path |
+| **5. Retire temporary bridge** | Remove or deprecate default constructor as planned | Final API is clean; ownership/scope are no longer hidden |
 
-**Không nhất thiết thực hiện tất cả trong một commit.** Đặc biệt với dự án đang phục vụ traffic, có thể tách từng bước thành thay đổi nhỏ và triển khai độc lập sau khi kiểm chứng.
+**Not everything has to happen in one commit.** Especially on a system serving live traffic, each step can be split into a small change and deployed independently after verification.
 
-## 3. Bước 0 — Characterization test: xác nhận hành vi đang có
+## 3. Step 0 — Characterization tests: confirming existing behavior
 
-**Characterization test** ghi lại các hành vi quan sát được của mã hiện tại trước khi chỉnh cấu trúc. Nó khác với việc khẳng định mọi chi tiết cũ đều là thiết kế tốt: test nhằm tạo **mạng an toàn khi thay đổi**, đồng thời cung cấp bằng chứng để thảo luận nếu muốn sửa hành vi sau này.
+**Characterization tests** record the observable behavior of existing code before structural edits. That is different from claiming every legacy detail is good design: tests build a **safety net during change** while providing evidence for later discussions if behavior should be updated.
 
-Với `OrderService`, các điều kiện nên ghi nhận có thể là:
+For `OrderService`, facts to capture might include:
 
-- Một đơn hợp lệ được lưu và trả biên nhận đúng mã, đúng số lượng.
-- Không lưu hai lần đơn có cùng mã, theo chính sách hiện hành.
-- Chỉ ghi audit khi lưu đơn thành công.
-- Khi lưu thất bại, lỗi được truyền ra theo hợp đồng và không phát sự kiện audit thành công.
+- A valid order is saved and returns a receipt with the right ID and quantity.
+- Duplicate orders with the same ID are not saved twice, per current policy.
+- Audit is recorded only when saving succeeds.
+- When saving fails, the error propagates per contract and no success audit event is emitted.
 
-Trước khi có dependency injection, một số side effect khó quan sát trực tiếp. Có thể kiểm tra qua **API công khai** hoặc tạo seam mỏng ở ranh giới I/O mà không đổi nghiệp vụ.
+Before dependency injection is in place, some side effects are hard to observe directly. You can check through the **public API** or introduce a thin seam at the I/O boundary without changing business rules.
 
-**Tránh kiểm tra quá sâu nội bộ.** Một test yêu cầu `repository.save()` được gọi đúng một lần khi bản thân số lần gọi không thuộc hợp đồng sẽ rất dễ vỡ khi ta refactor. Cần ưu tiên **kết quả và side effect có ý nghĩa**, không ép nguyên vẹn mọi đường gọi private helper.
+**Avoid overly coupled internal checks.** A test asserting `repository.save()` is called exactly once when call count itself is not part of the contract breaks easily during refactoring. Prefer **meaningful outcomes and side effects** over locking down every private helper path.
 
-### Khi hành vi cũ có lỗi thì làm sao?
+### What if existing behavior has bugs?
 
-Đừng tự động lấy tất cả lỗi cũ làm “chuẩn bất biến”. Hãy phân loại rõ:
+Do not automatically treat every old bug as an immutable spec. Classify clearly:
 
-- **Hành vi hiện hành cần giữ** trong giai đoạn refactor cấu trúc.
-- **Lỗi đã biết** cần sửa bằng một thay đổi nghiệp vụ riêng, có test và quyết định rõ.
-- **Điểm chưa chắc chắn** cần thêm dữ liệu hoặc làm rõ hợp đồng trước khi đổi.
+- **Current behavior to preserve** during structural refactoring.
+- **Known bugs** to fix in a separate business change with explicit tests and decisions.
+- **Uncertainties** requiring more data or contract clarification before modifying.
 
-Nếu vừa thay API DI, vừa đổi quy tắc lưu, vừa sửa retry, bản diff sẽ khó kiểm tra và rollback. Tách refactor **không đổi hành vi** khỏi thay đổi hành vi giúp tìm nguyên nhân chính xác hơn.
+Changing DI APIs, altering persistence rules, and modifying retries all at once makes diffs hard to review and roll back. Separating **behavior-preserving refactoring** from behavior changes makes root causes much clearer.
 
-## 4. Bước 1 — Tạo một ranh giới phụ thuộc nhỏ
+## 4. Step 1 — Creating a small dependency boundary
 
-Ở phiên bản cũ, trường của `OrderService` có kiểu implementation cụ thể:
+In the old version, the field on `OrderService` has a concrete implementation type:
 
 ~~~java
 private final InMemoryOrderRepository repository =
         new InMemoryOrderRepository();
 ~~~
 
-Ta tạo một **port** nhỏ mô tả điều service cần, không mô tả toàn bộ khả năng của adapter:
+Introduce a small **port** describing what the service needs, not every capability of the adapter:
 
 ~~~java
 interface OrderRepository {
@@ -102,60 +102,60 @@ interface OrderRepository {
 }
 
 final class InMemoryOrderRepository implements OrderRepository {
-    // Implementation hiện tại vẫn có thể giữ nguyên.
+    // Existing implementation can remain unchanged.
 }
 ~~~
 
-Sau đó, có thể đổi kiểu trường sang interface mà vẫn giữ cách khởi tạo hiện tại:
+Next, change the field type to the interface while keeping the current initialization:
 
 ~~~java
 private final OrderRepository repository =
         new InMemoryOrderRepository();
 ~~~
 
-Bước này **chưa phải constructor injection**, nhưng nó tạo một **seam**: service bắt đầu phụ thuộc vào một hợp đồng đủ nhỏ thay vì trực tiếp gắn với class cụ thể.
+This step is **not yet constructor injection**, but it establishes a **seam**: the service now depends on a minimal contract rather than directly on a concrete class.
 
-Lưu ý quan trọng:
+Key notes:
 
-- Đặt interface theo **nhu cầu của consumer**, không tự động sao chép 30 phương thức từ adapter hạ tầng.
-- Nếu code có nhiều implementation hoặc cần test double, port thường có giá trị rõ.
-- Nếu hiện tại chỉ có một class và không có lý do thay thế, không bắt buộc tạo interface chỉ để “đúng bài DI”. Constructor có thể nhận một class cụ thể nếu đó là hợp đồng hợp lý.
-- Giữ nguyên semantics của adapter cũ; tránh thay cả logic lưu trữ trong bước chỉ tạo abstraction.
+- Design the interface around **consumer needs**, rather than mechanically copying 30 methods from an infrastructure adapter.
+- If there are multiple implementations or test doubles needed, a port provides clear value.
+- If only one class exists with no reason to substitute it, you do not have to force an interface just to "follow DI rules." A constructor may accept a concrete class if that is a sensible contract.
+- Keep the old adapter's semantics intact; avoid rewriting storage logic during an abstraction-only step.
 
-**Điểm kiểm tra sau bước 1:** các luồng đã mô tả ở bước 0 vẫn cho kết quả như cũ.
+**Checkpoint after step 1:** all flows documented in step 0 still produce the same results.
 
-## 5. Bước 2 — Inject dependency đầu tiên, giữ đường tạo cũ tạm thời
+## 5. Step 2 — Injecting the first dependency while temporarily keeping the old path
 
-Bây giờ đưa **repository** ra constructor. Để không phải sửa tất cả caller cùng lúc, thêm constructor nhận dependency và cho constructor không tham số **ủy quyền**:
+Now move **repository** to the constructor. To avoid updating every caller at once, add a constructor accepting the dependency and have the no-arg constructor **delegate**:
 
 ~~~java
 final class OrderService {
     private final OrderRepository repository;
     private final ConsoleAuditSink audit;
 
-    // Cầu nối tạm thời để caller hiện có vẫn biên dịch.
+    // Temporary bridge so existing callers continue to compile.
     OrderService() {
         this(new InMemoryOrderRepository());
     }
 
-    // Đường mới cho test và composition root.
+    // New path for tests and composition root.
     OrderService(OrderRepository repository) {
         this.repository = java.util.Objects.requireNonNull(
                 repository, "repository");
-        this.audit = new ConsoleAuditSink(); // Chưa refactor dependency này.
+        this.audit = new ConsoleAuditSink(); // Not yet refactored.
     }
 
-    // Các phương thức nghiệp vụ giữ nguyên.
+    // Business methods stay the same.
 }
 ~~~
 
-Bước này vừa đủ nhỏ để thay thế repository khi test, nhưng **chưa buộc đổi tất cả nơi tạo service**. Constructor mặc định vẫn biểu diễn lựa chọn cũ; phải coi nó là **cầu nối có kế hoạch thu hồi**, không phải cách cấu hình vĩnh viễn.
+This step is small enough to swap the repository in tests without **forcing changes across all service creation sites**. The default constructor still represents the legacy choice; treat it as a **bridge scheduled for removal**, not a permanent configuration mechanism.
 
-### Vì sao constructor chaining hữu ích?
+### Why constructor chaining helps
 
-Sử dụng `this(new InMemoryOrderRepository())` khiến cả đường cũ và đường mới đi qua **một nơi gán trường và kiểm tra null**, tránh hai constructor có logic lắp ghép khác nhau. Có thể giữ trường `final` để bảo đảm dependency bắt buộc sẵn sàng ngay sau constructor.
+Using `this(new InMemoryOrderRepository())` routes both the legacy path and the new path through **one field-assignment and null-check location**, avoiding divergent wiring logic across constructors. Fields remain `final`, guaranteeing required dependencies are ready right after construction.
 
-Không nên viết:
+Avoid writing:
 
 ~~~java
 OrderService(OrderRepository repository) {
@@ -165,36 +165,36 @@ OrderService(OrderRepository repository) {
 }
 ~~~
 
-Nếu một caller mới vô tình truyền `null`, fallback như trên **che lỗi wiring**. Với dependency bắt buộc, hãy **fail fast** bằng `Objects.requireNonNull`. Nếu cần đường mặc định để tương thích, hãy cung cấp **một constructor hoặc factory có tên rõ**, thay vì âm thầm thay giá trị null.
+If a new caller accidentally passes `null`, a fallback like this **masks wiring bugs**. For required dependencies, **fail fast** with `Objects.requireNonNull`. If a default path is needed for compatibility, provide a **clearly named constructor or factory** rather than silently substituting for null.
 
-**Điểm kiểm tra sau bước 2:** đường tạo cũ hoạt động; đường tạo mới tiêm fake repository được; logic đặt hàng và lỗi lưu không đổi.
+**Checkpoint after step 2:** the legacy path works; the new path accepts a fake repository; order placement and save-error behavior remain unchanged.
 
-## 6. Bước 3 — Đưa dependency thứ hai ra constructor
+## 6. Step 3 — Moving the second dependency to the constructor
 
-Sau khi repository đã có thể inject, ta tách tiếp **audit sink**:
+Once the repository is injectable, extract the **audit sink** next:
 
 ~~~java
 final class OrderService {
     private final OrderRepository repository;
     private final AuditSink audit;
 
-    // Cầu nối cũ được gom về constructor đầy đủ.
+    // Legacy bridge now delegates to the full constructor.
     OrderService() {
         this(new InMemoryOrderRepository(), new ConsoleAuditSink());
     }
 
-    // Constructor dành cho caller mới.
+    // Constructor for new callers.
     OrderService(OrderRepository repository, AuditSink audit) {
         this.repository = java.util.Objects.requireNonNull(
                 repository, "repository");
         this.audit = java.util.Objects.requireNonNull(audit, "audit");
     }
 
-    // Các phương thức nghiệp vụ không phải biết cách tạo adapter.
+    // Business methods no longer know how adapters are created.
 }
 ~~~
 
-`AuditSink` là interface nhỏ:
+`AuditSink` is a small interface:
 
 ~~~java
 @FunctionalInterface
@@ -203,58 +203,58 @@ interface AuditSink {
 }
 ~~~
 
-Tại thời điểm này, **mọi dependency cần thay đổi chính sách** đã có thể được cung cấp từ ngoài. Bài test có thể dùng một `RecordingAuditSink` để kiểm tra sự kiện thay vì bắt và phân tích output của console. Đây là **kiểm thử kết quả ở ranh giới side effect**; không cần test biết service có bao nhiêu helper nội bộ.
+At this point, **every dependency whose policy needs to vary** can be supplied externally. Tests can pass a `RecordingAuditSink` to inspect events instead of capturing and parsing console output. That is **testing outcomes at the side-effect boundary**; tests do not need to know how many internal helpers the service uses.
 
-**Một bước nhỏ thực sự:** nếu code còn `Clock.systemUTC()`, `new JdbcClient()` hoặc `System.getenv()` bên trong use case, hãy đánh giá từng dependency còn lại theo cùng cách, không nhất thiết thay cả ba cùng một lần. Chỉ đưa ra constructor những thứ có **vòng đời hoặc chính sách phụ thuộc** cần được quản lý từ bên ngoài.
+**Keep steps genuinely small:** if the code still contains `Clock.systemUTC()`, `new JdbcClient()`, or `System.getenv()` inside use cases, evaluate each remaining dependency the same way—you do not have to extract all three in one go. Only move to the constructor things whose **lifecycle or policy** must be managed from the outside.
 
-### Đừng làm thay đổi hành vi mặc định trong lúc chuyển
+### Do not alter default behavior during transition
 
-Nếu chương trình cũ gửi audit ra console, constructor không tham số nên tiếp tục dùng `ConsoleAuditSink` trong giai đoạn tương thích. Thay bằng `event -> { }` (No-Op) chỉ để test chạy yên là một **thay đổi hành vi**; trong hệ thống yêu cầu audit, cách đó còn có thể làm mất sự kiện quan trọng.
+If the old program logged audits to the console, the no-arg constructor should keep using `ConsoleAuditSink` during the compatibility phase. Replacing it with `event -> { }` (a No-Op) just to silence test output is a **behavioral change**; in systems requiring auditing, it can even drop critical events.
 
-## 7. Bước 4 — Di chuyển việc tạo phụ thuộc về composition root
+## 7. Step 4 — Moving dependency creation to the composition root
 
-Đến đây, constructor mới đã đủ để composition root lắp ghép:
+At this stage, the new constructor is ready for the composition root to wire:
 
 ~~~java
-// Đặt tại phần khởi động ứng dụng, không đặt trong OrderService.
+// Placed in application startup, not inside OrderService.
 OrderRepository repository = new InMemoryOrderRepository();
 AuditSink audit = new ConsoleAuditSink();
 
 OrderService orders = new OrderService(repository, audit);
 ~~~
 
-Trong production, root có thể chọn `JdbcOrderRepository` hoặc adapter khác và cung cấp cấu hình, connection pool, executor tương ứng. Trong test, root sử dụng `InMemoryOrderRepository` cùng `RecordingAuditSink`.
+In production, the root can select `JdbcOrderRepository` or another adapter and supply its configuration, connection pool, and executor. In tests, the root passes `InMemoryOrderRepository` with `RecordingAuditSink`.
 
 ~~~mermaid
 flowchart TD
-    subgraph Before["Trước refactor"]
+    subgraph Before["Before refactoring"]
         OldCaller["Caller"] --> OldService["OrderService"]
-        OldService -->|"tự new"| OldRepo["InMemoryOrderRepository"]
-        OldService -->|"tự new"| OldAudit["ConsoleAuditSink"]
+        OldService -->|"self-instantiates"| OldRepo["InMemoryOrderRepository"]
+        OldService -->|"self-instantiates"| OldAudit["ConsoleAuditSink"]
     end
-    subgraph After["Sau refactor"]
-        Root["Composition root"] -->|"tạo"| Repo["OrderRepository adapter"]
-        Root -->|"tạo"| Sink["AuditSink adapter"]
+    subgraph After["After refactoring"]
+        Root["Composition root"] -->|"creates"| Repo["OrderRepository adapter"]
+        Root -->|"creates"| Sink["AuditSink adapter"]
         Root -->|"constructor injection"| NewService["OrderService"]
-        Repo -->|"được truyền"| NewService
-        Sink -->|"được truyền"| NewService
+        Repo -->|"passed in"| NewService
+        Sink -->|"passed in"| NewService
         NewCaller["Caller"] --> NewService
     end
 ~~~
 
-Quan hệ dùng dependency không đổi: `OrderService` vẫn lưu đơn và ghi audit. Chỉ có **quyền quyết định implementation** được di chuyển ra ngoài. Đây là điểm thực hành **IoC** trong thiết kế: lớp nghiệp vụ được sử dụng phụ thuộc nhưng không còn tự chọn cách tạo và lắp ghép chúng.
+How dependencies are used does not change: `OrderService` still saves orders and records audits. Only **the authority to pick implementations** moved outward. This is **IoC** in practice: the business class uses dependencies without deciding how to create and wire them.
 
-### Chia sẻ instance có chủ đích
+### Deliberate instance sharing
 
-Nếu nhiều service cần cùng một repository có trạng thái trong bộ nhớ, root có thể tạo **một instance** rồi truyền cho cả hai. Nếu không cần chia sẻ, root có thể tạo instance riêng. Hãy xác định từ yêu cầu về **scope**, không cố biến class thành Singleton pattern.
+If multiple services need the same in-memory stateful repository, the root can create **one instance** and pass it to both. If they should not share state, the root creates separate instances. Decide based on **scope** requirements rather than forcing classes into the Singleton pattern.
 
-Với adapter kết nối database, nhiều repository instance có thể cùng dùng pool mà không phải cùng identity. Chia sẻ **pool/factory thread-safe** khác với chia sẻ **một session hoặc transaction đang mang trạng thái request**.
+With database adapters, multiple repository instances can share a connection pool without sharing identity. Sharing a **thread-safe pool/factory** differs from sharing **a request-bound session or active transaction**.
 
-## 8. Ví dụ Java 17 hoàn chỉnh: giữ đường cũ, thêm đường DI và kiểm thử
+## 8. Complete Java 17 example: keeping old path, adding DI path, and testing
 
-Ví dụ dưới đây là **trạng thái trung gian có chủ đích**: `OrderService` đã có constructor injection đầy đủ nhưng vẫn còn constructor không tham số để người dùng cũ chuyển dần. Nó minh họa cách một thay đổi nhỏ vừa giữ tương thích vừa tạo **seam cho kiểm thử**.
+The following example represents an **intentional intermediate state**: `OrderService` now has full constructor injection while keeping a no-arg constructor so legacy callers can migrate gradually. It illustrates how a small step preserves compatibility while creating a **testing seam**.
 
-Lưu mã vào một file `Main.java`. Các loại trừ `Main` được khai báo package-private để chạy trong một file. Khi đưa vào thư viện thực tế, hãy phân chia kiểu public/package phù hợp.
+Save the code into a single file `Main.java`. Types other than `Main` are package-private to run from one file. When organizing a real library, adjust `public`/package visibility appropriately.
 
 ~~~java
 import java.util.ArrayList;
@@ -327,12 +327,12 @@ final class OrderService {
     private final OrderRepository repository;
     private final AuditSink audit;
 
-    // CẦU NỐI: giữ lại trong giai đoạn migrate caller cũ.
+    // BRIDGE: retained while migrating legacy callers.
     OrderService() {
         this(new InMemoryOrderRepository(), new ConsoleAuditSink());
     }
 
-    // ĐƯỜNG DI: ứng dụng/test tự chọn dependency.
+    // DI PATH: application/test chooses dependencies.
     OrderService(OrderRepository repository, AuditSink audit) {
         this.repository = Objects.requireNonNull(
                 repository, "repository");
@@ -342,7 +342,7 @@ final class OrderService {
     Receipt place(Order order) {
         Objects.requireNonNull(order, "order");
 
-        // Giữ thứ tự nghiệp vụ: lưu thành công rồi mới ghi audit.
+        // Preserve business order: save succeeds before recording audit.
         repository.save(order);
         audit.record("order-placed:" + order.id());
         return new Receipt(order.id(), order.quantity());
@@ -355,16 +355,16 @@ final class OrderService {
 
 public class Main {
     public static void main(String[] args) {
-        // 1. Đường tạo cũ vẫn dùng được.
+        // 1. Legacy creation path still works.
         OrderService legacy = new OrderService();
         Order oldOrder = new Order("LEG-1", 1);
         Receipt oldReceipt = legacy.place(oldOrder);
         check(oldReceipt.equals(new Receipt("LEG-1", 1)),
-                "Đường cũ phải trả biên nhận đúng");
+                "Legacy path must return accurate receipt");
         check(legacy.findById("LEG-1").equals(Optional.of(oldOrder)),
-                "Đường cũ vẫn phải lưu đơn");
+                "Legacy path must still save order");
 
-        // 2. Đường DI cho phép dùng test double và quan sát behavior.
+        // 2. DI path allows test doubles and observing behavior.
         InMemoryOrderRepository store = new InMemoryOrderRepository();
         RecordingAuditSink recorder = new RecordingAuditSink();
         OrderService injected = new OrderService(store, recorder);
@@ -372,26 +372,26 @@ public class Main {
         Order order = new Order("NEW-1", 2);
         Receipt receipt = injected.place(order);
         check(receipt.equals(new Receipt("NEW-1", 2)),
-                "Đường DI phải trả biên nhận đúng");
+                "DI path must return accurate receipt");
         check(store.findById("NEW-1").equals(Optional.of(order)),
-                "Đường DI phải lưu đúng đơn vào store được tiêm");
+                "DI path must save order to injected store");
         check(recorder.events().equals(List.of("order-placed:NEW-1")),
-                "Đường DI phải ghi đúng audit theo hợp đồng");
+                "DI path must record audit per contract");
 
-        // 3. Trùng mã: không thay đơn đã lưu và không thêm audit.
+        // 3. Duplicate ID: neither overwrites saved order nor emits new audit.
         boolean duplicateRejected = false;
         try {
             injected.place(new Order("NEW-1", 99));
         } catch (IllegalArgumentException expected) {
             duplicateRejected = true;
         }
-        check(duplicateRejected, "Đơn trùng phải bị từ chối");
+        check(duplicateRejected, "Duplicate order must be rejected");
         check(store.findById("NEW-1").equals(Optional.of(order)),
-                "Đơn cũ phải giữ nguyên");
+                "Original order must remain intact");
         check(recorder.events().size() == 1,
-                "Đơn trùng không được phát audit thành công mới");
+                "Duplicate order must not emit new success audit");
 
-        // 4. Fake repository gây lỗi: dễ test mà không cần DB thật.
+        // 4. Failing fake repository: easy to test without a real DB.
         OrderRepository failingStore = new OrderRepository() {
             @Override
             public void save(Order ignored) {
@@ -413,24 +413,24 @@ public class Main {
         } catch (IllegalStateException expected) {
             storageFailed = true;
         }
-        check(storageFailed, "Lỗi lưu phải được chuyển ra caller");
+        check(storageFailed, "Save error must propagate to caller");
         check(failureRecorder.events().isEmpty(),
-                "Không ghi audit thành công khi save thất bại");
+                "Must not record success audit when save fails");
 
-        // 5. Dependency bắt buộc: không âm thầm thay null bằng default.
+        // 5. Required dependency: do not silently replace null with default.
         boolean nullRejected = false;
         try {
             new OrderService(null, recorder);
         } catch (NullPointerException expected) {
             nullRejected = true;
         }
-        check(nullRejected, "Constructor phải từ chối thiếu repository");
+        check(nullRejected, "Constructor must reject missing repository");
 
-        // 6. Root quyết định instance nào được chia sẻ hoặc tách biệt.
+        // 6. Root decides which instances are shared or isolated.
         OrderService isolated = new OrderService(
                 new InMemoryOrderRepository(), new RecordingAuditSink());
         check(isolated.findById("NEW-1").isEmpty(),
-                "Repository khác phải có trạng thái riêng");
+                "Different repository must have separate state");
 
         System.out.println("PASS");
     }
@@ -443,33 +443,33 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac -encoding UTF-8 Main.java
 java Main
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 AUDIT order-placed:LEG-1
 PASS
 ~~~
 
-Những điều test xác minh:
+What the tests verify:
 
-1. **Tương thích hành vi:** đường `new OrderService()` cũ vẫn lưu đơn và trả biên nhận đúng.
-2. **Có thể thay thế dependency:** `OrderService(repo, audit)` nhận được fake/test double tùy ý.
-3. **Kết quả nghiệp vụ:** lưu đúng, không ghi audit mới khi trùng mã và không ghi audit thành công khi lưu thất bại.
-4. **Fail fast về wiring:** truyền `null` cho dependency bắt buộc bị từ chối.
-5. **Quyền quyết định scope:** caller có thể cung cấp repository riêng cho service mới.
+1. **Behavioral compatibility:** the legacy `new OrderService()` path still saves orders and returns accurate receipts.
+2. **Replaceable dependencies:** `OrderService(repo, audit)` accepts any fake/test double.
+3. **Business outcomes:** saves properly, emits no new audit on duplicate IDs, and emits no success audit when saving fails.
+4. **Fail-fast wiring:** passing `null` for a required dependency is rejected.
+5. **Scope control:** callers can provide separate repositories for separate services.
 
-**Giới hạn cố ý:** ví dụ dùng `HashMap` nên không có kiểm soát concurrency; việc kiểm tra và lưu trùng khóa nằm trong một phương thức đơn giản chứ không là transaction production. Nếu adapter JDBC thực phải xử lý hai request đồng thời, cần ràng buộc unique/atomicity ở tầng lưu trữ. Việc lưu thành công nhưng audit thất bại cũng cần chính sách riêng nếu audit là bắt buộc; DI tự nó không tạo được transaction xuyên qua hai hệ thống.
+**Intentional limitations:** the example uses `HashMap`, so it has no concurrency control; duplicate-key checking and saving sit in a simple method rather than a production transaction. If a real JDBC adapter handles concurrent requests, unique constraints and atomicity are required at the storage layer. A successful save followed by a failed audit also requires a dedicated policy if auditing is mandatory; DI alone does not create transactions spanning two systems.
 
-## 9. Bước 5 — Di chuyển tất cả caller rồi mới thu hồi cầu nối
+## 9. Step 5 — Migrate all callers before retiring the bridge
 
-Khi production code đã được chuyển sang constructor nhận dependency và điểm lắp ghép đã nằm ở root, có thể xóa constructor mặc định **sau khi đánh giá ảnh hưởng tương thích**:
+Once production code uses the dependency-accepting constructor and wiring lives at the root, the default constructor can be removed **after assessing compatibility impact**:
 
 ~~~java
 final class OrderService {
@@ -481,82 +481,82 @@ final class OrderService {
         this.audit = java.util.Objects.requireNonNull(audit);
     }
 
-    // Không còn OrderService() tự new các adapter.
+    // No more OrderService() self-instantiating adapters.
 }
 ~~~
 
-Đây là **hướng đích cuối**; không cần áp dụng ngay trong chính commit đưa constructor vào. Với một thư viện public đã phát hành, xóa constructor có thể là **breaking change** cả ở mức mã nguồn lẫn binary compatibility. Có thể đánh dấu deprecated và đặt mốc loại bỏ theo phiên bản, thay vì bỏ đột ngột.
+This is the **final target state**; it does not need to happen in the very commit that introduces the new constructor. For a published public library, deleting a constructor is a **breaking change** at both source and binary compatibility levels. Deprecate it and schedule removal across releases instead of deleting abruptly.
 
-Quy trình migration thích hợp:
+A suitable migration workflow:
 
-1. Tạo constructor mới và giữ đường cũ.
-2. Chuyển **một nhóm caller** sang composition root.
-3. Kiểm tra behavior, đường lỗi và scope.
-4. Chuyển tiếp các caller còn lại, tìm mọi điểm tạo trực tiếp.
-5. Khi không còn phụ thuộc vào cầu nối và chính sách tương thích cho phép, bỏ constructor cũ hoặc công bố deprecation.
+1. Add the new constructor and keep the legacy path.
+2. Migrate **one group of callers** to the composition root.
+3. Verify behavior, error paths, and scope.
+4. Migrate remaining callers, locating every direct instantiation site.
+5. Once nothing relies on the bridge and compatibility policy allows, remove the old constructor or publish deprecation.
 
-Nếu một caller thực sự cần cấu hình mặc định có chủ đích, có thể tạo **factory tên rõ ràng ở tầng ứng dụng**. Tránh để service nghiệp vụ tự mang một loạt default hạ tầng không kiểm soát được.
+If a caller genuinely needs an intentional default configuration, create a **clearly named factory at the application layer**. Avoid leaving business services saddled with uncontrolled infrastructure defaults.
 
-## 10. Scope và quyền sở hữu không được đổi ngầm khi refactor
+## 10. Scope and ownership must not shift silently during refactoring
 
-DI không chỉ thay cú pháp tạo object. Khi chuyển dependency ra composition root, bạn có thể **vô tình đổi vòng đời của nó**.
+DI changes more than object creation syntax. Moving dependency creation to the composition root can **accidentally alter its lifecycle**.
 
-Trước refactor, mỗi `OrderService` có một `InMemoryOrderRepository` riêng. Sau refactor, nếu root cung cấp cùng một repository cho nhiều service, chúng bỗng **chia sẻ dữ liệu**. Điều đó có thể là mục tiêu hoặc là một bug.
+Before refactoring, every `OrderService` owned its own `InMemoryOrderRepository`. After refactoring, if the root supplies the same repository to multiple services, they suddenly **share data**. That may be intentional—or a bug.
 
-Tương tự, nếu trước đây service mở kết nối cho từng thao tác nhưng root chuyển sang tạo một session duy nhất cho toàn ứng dụng, bạn có thể tạo lỗi thread safety hoặc lẫn transaction. Không nên coi “ít lệnh `new` hơn” đồng nghĩa với thiết kế tốt hơn.
+Likewise, if the service previously opened a connection per operation and the root switches to a single application-wide session, you can introduce thread-safety bugs or interleaved transactions. Never equate "fewer `new` calls" with better design.
 
-| Câu hỏi kiểm tra | Vì sao quan trọng |
+| Check question | Why it matters |
 | --- | --- |
-| Dependency trước đây được tạo **mỗi service/mỗi request/mỗi lần gọi**? | Giữ hoặc chủ động thay đổi scope dựa trên yêu cầu thực |
-| Nó có trạng thái mutable không? | Chia sẻ instance có thể tạo tranh chấp hoặc rò rỉ dữ liệu |
-| Nó có `close()` hoặc giữ resource ngoài không? | Phải chỉ rõ ai là owner sau khi chuyển |
-| Có nhiều service dùng chung nó không? | Đảm bảo đúng instance được tiêm khi cần chia sẻ |
-| Có callback hoặc async task còn chạy sau khi method trả về không? | Resource phải sống đến lần sử dụng cuối |
-| Có DI container quản lý nó sau migration không? | Xác minh cách container tạo, quản lý và đóng instance theo registration |
+| Was the dependency previously created **per service/per request/per call**? | Preserve or deliberately revise scope based on real needs |
+| Does it hold mutable state? | Sharing an instance can cause contention or data leaks |
+| Does it have `close()` or hold external resources? | Must clearly assign who owns it after the move |
+| Do multiple services share it? | Ensure the exact shared instance is injected where needed |
+| Do callbacks or async tasks continue running after the method returns? | Resource must outlive its last use |
+| Will a DI container manage it after migration? | Verify how the container creates, manages, and closes instances per registration |
 
-### Ví dụ ownership khi chuyển một repository JDBC
+### Ownership example when migrating a JDBC repository
 
-Giả sử root tạo `ConnectionPool` dùng chung, rồi tạo `JdbcOrderRepository(pool)`, cuối cùng tiêm repository vào `OrderService`. Khi đó:
+Suppose the root creates a shared `ConnectionPool`, creates `JdbcOrderRepository(pool)`, and injects the repository into `OrderService`. Then:
 
-- **Composition root hoặc lifecycle manager** thường sở hữu pool.
-- `JdbcOrderRepository` **mượn** pool; không nên tự đóng pool sau một lệnh `save`.
-- Một transaction/connection được mượn cho từng thao tác phải được trả theo hợp đồng của adapter.
-- Service nghiệp vụ không được gọi `pool.close()` vì không sở hữu pool.
+- **The composition root or lifecycle manager** typically owns the pool.
+- `JdbcOrderRepository` **borrows** the pool; it should not close the pool after a single `save`.
+- A transaction/connection borrowed per operation must be returned per the adapter's contract.
+- The business service must never call `pool.close()` because it does not own the pool.
 
-Vì vậy refactor constructor injection cần đi kèm việc **định nghĩa ownership**. Không nên đẩy phương thức `close()` vào mọi consumer chỉ vì trước đó consumer từng tạo resource trực tiếp.
+Constructor-injection refactoring must therefore include **defining ownership**. Do not push `close()` onto every consumer simply because the consumer used to instantiate the resource directly.
 
-## 11. Thứ tự refactor khi có nhiều dependency
+## 11. Refactoring order when a class has many dependencies
 
-Trong một class có 5–10 dependency, việc đưa tất cả ra constructor ngay có thể gây xung đột code và khiến kiểm thử khó tập trung. Có thể ưu tiên theo tiêu chí:
+In a class with 5–10 dependencies, pushing everything into the constructor at once causes code conflicts and scatters test focus. Prioritize by these criteria:
 
-- **Phụ thuộc gây side effect khó kiểm soát** như database, network, filesystem.
-- **Phụ thuộc làm test không ổn định** như đồng hồ hệ thống, random generator, biến môi trường.
-- **Phụ thuộc cần thay implementation theo môi trường**.
-- **Phụ thuộc có scope/ownership chưa rõ**.
-- **Phụ thuộc đang làm tăng trách nhiệm của class**.
+- **Dependencies causing hard-to-control side effects** such as databases, networks, or filesystems.
+- **Dependencies causing flaky tests** such as system clocks, random generators, or environment variables.
+- **Dependencies needing different implementations per environment**.
+- **Dependencies with unclear scope/ownership**.
+- **Dependencies inflating the class's responsibilities**.
 
-Một thứ tự điển hình: tách port cho repository → inject repository → inject notifier/audit → đưa cấu hình và clock ra root → xác định vòng đời resource → chuyển caller → bỏ đường cũ.
+A typical order: extract repository port → inject repository → inject notifier/audit → move config and clock to root → clarify resource lifecycles → migrate callers → drop old path.
 
-Đừng biến DI thành mục tiêu “mỗi field có một interface”. Những đối tượng giá trị như `Order`, `Receipt`, `Money` hoặc collection phục vụ một thuật toán có thể vẫn được tạo cục bộ. Constructor nên biểu diễn **những cộng tác viên dài hạn bắt buộc để object thực hiện trách nhiệm**, không trở thành nơi nhận mọi tham số phương thức.
+Do not turn DI into "one interface per field." Value objects like `Order`, `Receipt`, `Money`, or collections serving an algorithm can stay locally constructed. Constructors should express **long-lived collaborators required for an object to fulfill its role**, not become buckets for every method argument.
 
-### Nếu constructor đã có quá nhiều tham số?
+### What if the constructor already has too many parameters?
 
-Đó có thể là tín hiệu class đang gánh quá nhiều trách nhiệm, không nhất thiết là vấn đề giải quyết bằng một “bag of services” hoặc service locator. Hãy xem xét:
+That may signal the class is taking on too many responsibilities—not a problem to hide behind a "bag of services" or service locator. Consider:
 
-- Có thể tách một nhóm trách nhiệm thành collaborator rõ ràng không?
-- Có nhiều dependency chỉ được dùng trong một phương thức và phù hợp để truyền qua method parameter không?
-- Có cấu hình **giá trị** nào nên nhóm thành immutable config có tên không?
-- Những dependency nào thực sự bắt buộc để object luôn ở trạng thái hợp lệ?
+- Can a group of responsibilities be extracted into a clear collaborator?
+- Are several dependencies used in only one method and better passed as method parameters?
+- Are there **value** configurations that belong in a named immutable config object?
+- Which dependencies are truly required for the object to always be in a valid state?
 
-Tránh đưa mọi thứ vào `Map<String, Object>` hoặc một `GlobalServices.get(...)`. Chúng giấu phụ thuộc thay vì giải quyết vấn đề thiết kế.
+Avoid stuffing everything into a `Map<String, Object>` or `GlobalServices.get(...)`. Those hide dependencies instead of fixing the design.
 
-## 12. Cạm bẫy trong quá trình chuyển
+## 12. Pitfalls during migration
 
-### 12.1. Đổi mọi thứ trong một lần
+### 12.1. Changing everything at once
 
-Tách port, thay database, đổi strategy retry, thêm cache và sửa nghiệp vụ cùng lúc khiến rất khó xác định lỗi đến từ đâu. Giữ mỗi bước đủ nhỏ để rollback và so sánh kết quả.
+Extracting ports, changing databases, altering retry strategies, adding caches, and editing business logic together makes finding the source of bugs very hard. Keep each step small enough to roll back and compare outcomes.
 
-### 12.2. Dùng fallback cho null để tránh sửa caller
+### 12.2. Using a null fallback to avoid updating callers
 
 ~~~java
 OrderService(OrderRepository repository) {
@@ -566,9 +566,9 @@ OrderService(OrderRepository repository) {
 }
 ~~~
 
-Cách này che lỗi cấu hình và có thể khiến production âm thầm chạy với kho trong bộ nhớ. Với dependency bắt buộc, dùng `requireNonNull` và sửa wiring ở composition root.
+This masks configuration errors and can let production silently run against an in-memory store. For required dependencies, use `requireNonNull` and fix wiring at the composition root.
 
-### 12.3. Vừa dùng constructor injection vừa tiếp tục new trong method
+### 12.3. Using constructor injection while still calling `new` inside methods
 
 ~~~java
 void place(Order order) {
@@ -577,92 +577,92 @@ void place(Order order) {
 }
 ~~~
 
-Dù constructor đã nhận `repository`, việc tự tạo repository bên trong method vẫn bỏ qua instance đã tiêm. Hãy dùng `this.repository` đúng nhất quán ở mọi đường code.
+Even when the constructor accepts `repository`, creating one inside the method bypasses the injected instance. Use `this.repository` consistently across all code paths.
 
-### 12.4. Đưa dependency vào static global registry
+### 12.4. Putting dependencies into a static global registry
 
-Thay `new X()` bằng `GlobalRegistry.get(X.class)` trong service chuyển việc tạo đối tượng thành **tra cứu phụ thuộc ngầm**. Caller/test vẫn khó nhìn thấy và thay thế quan hệ phụ thuộc. Constructor injection phù hợp hơn cho dependency bắt buộc.
+Replacing `new X()` with `GlobalRegistry.get(X.class)` inside a service turns object creation into **implicit dependency lookup**. Callers and tests still struggle to see and replace dependencies. Constructor injection is better for required dependencies.
 
-### 12.5. Giữ constructor mặc định vĩnh viễn dù nó chọn hạ tầng
+### 12.5. Keeping the infrastructure-selecting default constructor permanently
 
-Một constructor mặc định cần giữ tương thích tạm thời có thể hữu ích. Nhưng để nó trở thành đường production lâu dài làm phân tán cấu hình, che cách lựa chọn adapter và khó chứng minh scope. Theo dõi việc loại bỏ như một bước migration riêng.
+A temporary compatibility default constructor is helpful. Letting it remain the long-term production path scatters configuration, hides adapter choices, and obscures scopes. Track its removal as an explicit migration step.
 
-### 12.6. Thay đổi instance identity ngoài ý muốn
+### 12.6. Unintentionally changing instance identity
 
-Ví dụ chuyển từ mỗi service một `InMemoryOrderRepository` riêng sang một repository dùng chung thay đổi kết quả quan sát được. Phải quyết định và test scope theo yêu cầu, không tự cho là tương đương.
+For example, switching from one `InMemoryOrderRepository` per service to a single shared repository changes observable results. Decide and test scope intentionally rather than assuming equivalence.
 
-### 12.7. Không có đường cleanup khi chuyển quyền tạo
+### 12.7. Missing cleanup paths when transferring creation authority
 
-Khi root bắt đầu tạo pool/client dùng chung, nó cũng cần quy tắc đóng sau khi các consumer ngừng sử dụng. Nếu một factory vẫn tạo session theo từng lời gọi, mỗi session tiếp tục cần owner và cleanup riêng.
+When the root begins creating a shared pool/client, it also needs rules for closing it after consumers stop using it. If a factory still creates sessions per call, each session still needs clear ownership and cleanup.
 
-### 12.8. Dùng unit test fake thay cho kiểm thử wiring thật
+### 12.8. Substituting unit tests with fakes for real wiring tests
 
-Unit test chứng minh service hoạt động với dependency được tiêm; nó **không chứng minh** production root đã nối đúng repository, audit sink, config và scope. Cần thêm một số test wiring/integration phù hợp khi chuyển caller.
+Unit tests prove the service works with injected dependencies; they **do not prove** the production root wired the right repository, audit sink, config, and scope. Add appropriate wiring/integration tests as callers migrate.
 
-## 13. Kiểm thử trong từng lát refactor
+## 13. Testing inside each refactoring slice
 
-Mỗi lát nên có **điểm dừng để xác nhận**, không chỉ chạy test cuối cùng.
+Each slice should have a **verification checkpoint**, rather than running tests only at the very end.
 
-| Lát thay đổi | Điều nên kiểm tra |
+| Change slice | What to verify |
 | --- | --- |
-| Trước refactor | Hành vi hiện có ở API và side effect quan trọng |
-| Sau tạo interface/port | Không thay đổi kết quả; adapter cũ vẫn triển khai đúng |
-| Sau inject repository | Test có thể tiêm fake lỗi; caller cũ vẫn chạy |
-| Sau inject audit | Event đúng khi thành công, không phát success khi lưu thất bại |
-| Sau chuyển composition root | Production dùng đúng adapter, đúng cùng instance khi cần |
-| Sau sửa scope/lifecycle | Có quy tắc đóng tài nguyên, không giữ context ngắn hạn quá lâu |
-| Sau bỏ đường cũ | Không còn caller phụ thuộc constructor mặc định; kiểm tra compatibility theo chính sách |
+| Before refactoring | Existing API behavior and important side effects |
+| After creating interface/port | No change in outcomes; legacy adapter implements contract properly |
+| After injecting repository | Tests can inject failing fakes; legacy callers still run |
+| After injecting audit | Correct event on success; no success event when save fails |
+| After moving to composition root | Production uses right adapter and shares instances where intended |
+| After fixing scope/lifecycle | Resource closing rules exist; short-lived contexts are not retained too long |
+| After removing legacy path | No callers depend on default constructor; compatibility meets policy |
 
-Trong ví dụ `Main.java`, các phép kiểm `check(...)` là test bằng Java thuần để người học tập trung vào DI. Trong dự án thật có thể dùng JUnit và test double framework, nhưng cần giữ nguyên nguyên tắc: **test behavior và contract trước, chi tiết tương tác nội bộ sau**.
+In `Main.java`, the `check(...)` assertions use plain Java so learners can focus on DI. Real projects can use JUnit and test double frameworks while keeping the same principle: **test behavior and contracts first, internal interaction details second**.
 
-Một *wiring test* có thể tạo object graph như production và xác minh đúng implementation được cung cấp; một *integration test* với database thật cần kiểm tra constraint và quản lý transaction. Đừng cố kiểm tra mọi thứ bằng một loại test duy nhất.
+A *wiring test* can assemble the production object graph and verify the right implementations are supplied; an *integration test* against a real database checks constraints and transaction management. Do not try to verify everything with a single test type.
 
-## 14. Checklist trước khi xem một đợt refactor đã hoàn tất
+## 14. Checklist before considering a refactoring complete
 
-Có thể rà soát ngắn gọn theo các nhóm:
+Review briefly across these areas:
 
-**Hành vi:** đầu vào, đầu ra, ngoại lệ và side effect quan trọng vẫn giữ theo hợp đồng đã chọn. Những lỗi sửa thêm được tách rõ khỏi refactor cấu trúc.
+**Behavior:** inputs, outputs, exceptions, and significant side effects match the chosen contract. Bug fixes are kept distinct from structural refactoring.
 
-**Độ hiển thị dependency:** constructor nêu đủ cộng tác viên bắt buộc; dependency không còn bị ẩn trong lệnh `new` của use case, static registry hoặc đọc môi trường bên trong service.
+**Dependency visibility:** constructors list all required collaborators; dependencies are no longer hidden inside use-case `new` calls, static registries, or in-service environment reads.
 
-**Composition root:** tạo và cấu hình adapter theo môi trường; cung cấp đúng instance vào đúng consumer; chọn scope có chủ đích.
+**Composition root:** creates and configures environment-appropriate adapters; passes the right instances to the right consumers; chooses scopes intentionally.
 
-**Vòng đời:** resource do root/factory tạo có owner rõ ràng; không đóng resource được mượn hoặc quên đóng resource caller-owned; task async được xử lý theo vòng đời thật.
+**Lifecycle:** resources created by the root/factory have explicit owners; borrowed resources are not closed by consumers, nor are caller-owned resources leaked; async tasks respect real lifetimes.
 
-**Kiểm thử:** có characterization test, unit test qua fake và test wiring/integration khi cần; assertion không trói buộc tùy tiện vào helper hoặc thứ tự gọi nội bộ.
+**Tests:** characterization tests, unit tests via fakes, and wiring/integration tests exist as needed; assertions do not needlessly lock down helpers or internal call order.
 
-**Tương thích:** constructor cũ được giữ/deprecate/bỏ theo một kế hoạch công bố; không để fallback ẩn gây sai cấu hình production.
+**Compatibility:** old constructors are retained/deprecated/removed on an announced schedule; no hidden fallbacks silently corrupt production configuration.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-**Bài 1 — Chia refactor thành ba commit.** Một `ReportService` tự tạo `JdbcReportRepository` và `EmailSender`. Đề xuất ba commit nhỏ để đưa hai dependency ra constructor mà caller cũ vẫn chạy trong giai đoạn chuyển. Ghi test bảo vệ ở cuối từng commit.
+**Exercise 1 — Splitting a refactoring into three commits.** A `ReportService` instantiates `JdbcReportRepository` and `EmailSender`. Propose three small commits to move both dependencies to the constructor while keeping legacy callers working during transition. Note protective tests at the end of each commit.
 
-**Bài 2 — Test lỗi lưu.** Với `Main.java`, thay fake repository bằng implementation ném `IllegalStateException` tại `save()`. Xác minh service truyền lỗi và không ghi sự kiện audit thành công.
+**Exercise 2 — Testing save failure.** In `Main.java`, replace the fake repository with an implementation throwing `IllegalStateException` inside `save()`. Verify the service propagates the error and emits no success audit event.
 
-**Bài 3 — Scope.** Hai service cần đọc cùng trạng thái trong một repository bộ nhớ, nhưng các request khác nhau phải dùng `RequestContext` riêng. Hãy vẽ composition root tạo dependency dùng chung và scope theo request; giải thích tại sao không được dùng một context toàn cục.
+**Exercise 3 — Scope.** Two services need to read the same state from an in-memory repository, but different requests must use separate `RequestContext` instances. Sketch the composition root creating the shared dependency and per-request scope; explain why a global context must not be used.
 
-**Bài 4 — Quy tắc ownership.** Trong quá trình refactor, service chuyển từ tự tạo HTTP client sang nhận client do root cấp. Ai đóng client? Nếu client đã được service khác dùng chung, việc service cũ gọi `close()` có vấn đề gì?
+**Exercise 4 — Ownership rules.** During refactoring, a service switches from creating its own HTTP client to receiving one from the root. Who closes the client? If the client is shared with another service, what goes wrong if the old service still calls `close()`?
 
-**Bài 5 — Constructor compatibility.** Một thư viện đã công bố `OrderService()`. Hãy đề xuất lộ trình chuyển sang `OrderService(OrderRepository, AuditSink)` có chú ý đến deprecation và khả năng tương thích nguồn/binary.
+**Exercise 5 — Constructor compatibility.** A library published `OrderService()`. Propose a migration path to `OrderService(OrderRepository, AuditSink)` taking deprecation and source/binary compatibility into account.
 
-## 16. Tự kiểm tra mức độ hiểu
+## 16. Check your understanding
 
-**Câu 1.** Vì sao nên có characterization test trước refactor? **Để** quan sát và bảo vệ behavior quan trọng, tránh vô tình đổi nghiệp vụ trong lúc thay cấu trúc phụ thuộc.
+**Question 1.** Why write characterization tests before refactoring? **To** observe and protect critical behavior, avoiding unintentional business changes while altering dependency structure.
 
-**Câu 2.** Có cần đưa tất cả dependency ra constructor trong một commit không? **Không.** Có thể đưa từng dependency, giữ đường tạo cũ tạm thời và kiểm tra ở mỗi điểm.
+**Question 2.** Do all dependencies need to move to the constructor in one commit? **No.** You can move one dependency at a time, keep the legacy creation path temporarily, and test at each checkpoint.
 
-**Câu 3.** Constructor mặc định gọi `this(new DefaultRepository(), new DefaultAudit())` có luôn là thiết kế cuối tốt không? **Không.** Nó hữu ích như cầu nối tương thích; về lâu dài, nơi lắp ghép nên quyết định adapter và scope rõ ràng.
+**Question 3.** Is a default constructor calling `this(new DefaultRepository(), new DefaultAudit())` always a good final design? **No.** It is useful as a compatibility bridge; long term, the assembler should choose adapters and scopes explicitly.
 
-**Câu 4.** Vì sao không nên cho phép `null` rồi tự tạo repository mặc định? **Vì** che lỗi wiring và có thể khiến production chạy với implementation không mong muốn.
+**Question 4.** Why shouldn't you accept `null` and fall back to a default repository? **Because** it hides wiring bugs and can cause production to run with an unintended implementation.
 
-**Câu 5.** Sau refactor, vì sao cần quan tâm đến resource ownership? **Vì** vị trí tạo pool/client đã đổi, nên người đóng và thời điểm đóng phải được xác định để tránh rò rỉ hoặc đóng sớm.
+**Question 5.** After refactoring, why pay attention to resource ownership? **Because** where pools/clients are created has changed, so who closes them and when must be defined to avoid leaks or premature closure.
 
-**Câu 6.** Unit test với fake có thay thế được integration test composition root không? **Không.** Unit test kiểm tra behavior của service; integration/wiring test kiểm tra lựa chọn adapter, scope, lifecycle và hạ tầng thật.
+**Question 6.** Do unit tests with fakes replace composition root integration tests? **No.** Unit tests verify service behavior; integration/wiring tests verify adapter selection, scope, lifecycle, and real infrastructure.
 
-## Ghi nhớ
+## Key takeaways
 
-- **Refactor sang DI theo từng lát nhỏ**: bảo vệ hành vi trước, tạo seam, đưa một dependency ra constructor, kiểm tra, rồi mới chuyển dependency tiếp theo.
-- **Constructor injection** công khai dependency bắt buộc; dùng `Objects.requireNonNull` thay vì fallback ngầm gây che lỗi cấu hình.
-- **Constructor chaining** có thể giữ caller cũ hoạt động trong giai đoạn chuyển, nhưng đường tạo mặc định phải có **kế hoạch thu hồi hoặc chính sách tương thích rõ**.
-- **Composition root** là nơi chọn implementation, tạo đúng instance, quyết định scope và quản lý resource. Đừng thay lệnh `new` bằng service locator hoặc global registry.
-- **Giữ behavior không có nghĩa giữ mọi chi tiết implementation**. Kiểm thử kết quả/side effect quan trọng sau mỗi bước, rồi bổ sung wiring/integration test để xác nhận object graph production.
+- **Refactor to DI in small slices**: protect behavior first, create a seam, move one dependency to the constructor, verify, and then move the next dependency.
+- **Constructor injection** surfaces required dependencies; use `Objects.requireNonNull` instead of silent fallbacks that hide configuration errors.
+- **Constructor chaining** keeps old callers working during migration, but the default creation path must have a **clear retirement plan or compatibility policy**.
+- **The composition root** is where implementations are chosen, instances are created, scopes are decided, and resources are managed. Do not replace `new` with a service locator or global registry.
+- **Preserving behavior does not mean preserving every implementation detail**. Test outcomes and important side effects after each step, then add wiring/integration tests to verify the production object graph.

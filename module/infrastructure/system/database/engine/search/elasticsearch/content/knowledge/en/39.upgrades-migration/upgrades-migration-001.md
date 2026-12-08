@@ -1,55 +1,55 @@
-# Đọc release notes, breaking changes và deprecation
+# Reading Release Notes, Breaking Changes, and Deprecations
 
-Trước mỗi lần nâng cấp Elasticsearch, cần xác định phiên bản đích thay đổi điều gì, những hành vi nào có thể làm ứng dụng hoặc cluster ngừng hoạt động, và các tính năng nào đang dùng sẽ bị loại bỏ trong tương lai. Release notes cho biết thay đổi theo từng phiên bản; breaking changes mô tả những thay đổi có thể cần hành động từ phía người vận hành hoặc ứng dụng; deprecation cảnh báo một tính năng vẫn còn hoạt động nhưng đã có lộ trình thay thế hoặc loại bỏ.
+Before every Elasticsearch upgrade, you need to determine what changes in the target version, which behaviors could cause the application or cluster to stop working, and which features currently in use will be removed in the future. Release notes describe changes per version; breaking changes describe changes that may require action from operators or applications; deprecations warn that a feature still works but already has a replacement or removal roadmap.
 
-Đọc ba nguồn thông tin này có hệ thống giúp lập kế hoạch nâng cấp, tạo kiểm thử hồi quy đúng trọng tâm và tránh phát hiện vấn đề lần đầu trên production.
+Reading these three sources of information systematically helps plan the upgrade, build focused regression tests, and avoid discovering issues for the first time in production.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tìm đúng release notes và tài liệu migration cho đường nâng cấp đang dự kiến.
-- Phân biệt feature, bug fix, breaking change, deprecation và removal.
-- Đánh giá một thay đổi dựa trên API, cấu hình, dữ liệu, truy vấn, plugin và client mà hệ thống thực sự sử dụng.
-- Thu thập cảnh báo deprecation từ cluster và ứng dụng, rồi chuyển chúng thành công việc migration có thể kiểm chứng.
-- Lập bảng tác động và checklist trước khi nâng cấp Elasticsearch.
+- Locate the right release notes and migration documentation for the planned upgrade path.
+- Distinguish between a feature, bug fix, breaking change, deprecation, and removal.
+- Evaluate a change based on the APIs, configurations, data, queries, plugins, and clients that the system actually uses.
+- Collect deprecation warnings from the cluster and applications, then convert them into verifiable migration tasks.
+- Build an impact matrix and pre-upgrade checklist for Elasticsearch.
 
-## 1. Vì sao phải đọc release notes trước khi nâng cấp?
+## 1. Why Read Release Notes Before Upgrading?
 
-Một cluster Elasticsearch có thể phục vụ nhiều thành phần cùng lúc: ứng dụng ghi và tìm kiếm dữ liệu, ingest pipeline, index template, plugin, công cụ vận hành, snapshot repository và các client như Java API Client hoặc Spring Data Elasticsearch. Một thay đổi nhỏ ở một thành phần có thể ảnh hưởng đến toàn bộ luồng dữ liệu.
+An Elasticsearch cluster can serve multiple components at the same time: applications that write and search data, ingest pipelines, index templates, plugins, operational tools, snapshot repositories, and clients such as Java API Client or Spring Data Elasticsearch. A small change in one component can affect the entire data flow.
 
-Ví dụ, API vẫn trả về HTTP 200 sau khi nâng cấp nhưng một tham số truy vấn đã đổi mặc định. Ứng dụng không lỗi kết nối, tuy nhiên thứ tự kết quả hoặc số lượng document trả về thay đổi. Một trường hợp khác là plugin không tương thích với phiên bản node mới khiến node không khởi động. Các tình huống này khó phát hiện nếu chỉ kiểm tra cluster có chuyển sang trạng thái green hay không.
+For example, an API may still return HTTP 200 after an upgrade, yet a query parameter has changed its default value. The application has no connection errors, but the order of results or the number of returned documents changes. Another case is a plugin incompatible with the new node version preventing the node from starting. These situations are hard to catch if you only check whether the cluster turns green.
 
-Release notes là bản ghi thay đổi của một phiên bản. Chúng giúp trả lời:
+Release notes are the record of changes for a release. They help answer:
 
-- Phiên bản này bổ sung, sửa hoặc thay đổi điều gì?
-- Có API, setting, định dạng dữ liệu hoặc hành vi nào bị thay đổi không?
-- Có cảnh báo deprecation nào cần xử lý trước một lần nâng cấp lớn hơn không?
-- Có điều kiện tương thích nào liên quan đến plugin, client, Kibana hoặc các thành phần Elastic Stack khác không?
+- What does this version add, fix, or change?
+- Have any APIs, settings, data formats, or behaviors changed?
+- Are there deprecation warnings that must be addressed before a larger upgrade?
+- Are there compatibility requirements involving plugins, clients, Kibana, or other Elastic Stack components?
 
-Release notes không thay thế hướng dẫn nâng cấp. Khi release notes chỉ ra thay đổi ảnh hưởng đến migration, hãy mở tài liệu breaking changes, migration guide và tài liệu của thành phần liên quan để xác định quy trình được hỗ trợ.
+Release notes do not replace upgrade guides. When release notes indicate a change affecting migration, open the breaking changes documentation, migration guide, and documentation for the relevant component to determine the supported procedure.
 
-## 2. Phân biệt các loại thay đổi
+## 2. Distinguishing Types of Changes
 
-| Loại thay đổi | Ý nghĩa | Cách đánh giá |
+| Change Type | Meaning | How to Evaluate |
 | --- | --- | --- |
-| Feature | Khả năng mới được bổ sung | Xác định có giúp hệ thống hay cần cấu hình thêm không |
-| Enhancement | Cải thiện khả năng hoặc hiệu năng hiện có | Kiểm tra ảnh hưởng đến tài nguyên, kết quả và cách vận hành |
-| Bug fix | Sửa hành vi sai đã được xác định | Kiểm tra xem hệ thống có đang phụ thuộc vào hành vi cũ hay không |
-| Security fix | Sửa lỗ hổng hoặc tăng cường bảo mật | Xác định mức độ ưu tiên và yêu cầu cấu hình bảo mật mới |
-| Breaking change | Thay đổi có thể làm API, cấu hình, dữ liệu hoặc hành vi hiện tại không còn tương thích | Tìm thành phần đang sử dụng và xác định hành động bắt buộc |
-| Deprecation | Tính năng vẫn còn dùng được nhưng đã bị đánh dấu không nên tiếp tục sử dụng | Tìm nơi sử dụng, thay thế và hoàn tất migration trước thời điểm bị loại bỏ |
-| Removal | Tính năng hoặc hành vi đã bị loại bỏ | Xác nhận hệ thống không còn phụ thuộc trước khi nâng cấp |
+| Feature | New capability added | Determine whether it helps the system or requires additional configuration |
+| Enhancement | Improvement to existing capability or performance | Check impact on resources, results, and operations |
+| Bug fix | Correction to an identified incorrect behavior | Check whether the system currently depends on the old behavior |
+| Security fix | Vulnerability fix or security hardening | Determine priority and any new security configuration requirements |
+| Breaking change | Change that may make existing APIs, configurations, data, or behavior incompatible | Identify affected components and determine mandatory actions |
+| Deprecation | Feature still works but is marked as discouraged for continued use | Find usage sites, replace, and complete migration before removal |
+| Removal | Feature or behavior has been removed | Confirm the system has no remaining dependencies before upgrading |
 
-Deprecation và removal là hai trạng thái khác nhau. Một API được đánh dấu deprecated vẫn có thể hoạt động trong phiên bản hiện tại, nhưng có thể phát cảnh báo và bị loại bỏ trong phiên bản sau. Khi tính năng đã bị removed, việc tiếp tục gửi request hoặc giữ cấu hình cũ có thể dẫn đến lỗi.
+Deprecation and removal are two different states. An API marked as deprecated can still work in the current version, though it may emit warnings and be removed in a later version. Once a feature has been removed, continuing to send requests or keep old configurations may lead to errors.
 
-Breaking change và deprecation cũng không đồng nghĩa. Một thay đổi có thể là breaking change ngay trong phiên bản giới thiệu nó. Một deprecation có thể chưa làm hệ thống hỏng ở phiên bản hiện tại nhưng tạo ra công việc bắt buộc cho lần nâng cấp kế tiếp.
+Breaking change and deprecation are not synonymous either. A change can be a breaking change immediately in the version that introduces it. A deprecation may not break the system in the current version, but it creates mandatory work for the next upgrade.
 
-Không nên suy luận mức độ an toàn chỉ từ số phiên bản major, minor hoặc patch. Quy tắc tương thích và nội dung thay đổi cụ thể của từng phiên bản mới là căn cứ quyết định. Hãy kiểm tra release notes và upgrade path chính thức cho đúng cặp phiên bản nguồn và đích.
+Do not infer safety solely from major, minor, or patch version numbers. Compatibility rules and the specific changes of each version are the deciding factors. Check the official release notes and upgrade path for the exact pair of source and target versions.
 
-## 3. Xác định phạm vi nâng cấp
+## 3. Scoping the Upgrade
 
-Trước khi đọc release notes, hãy ghi lại phiên bản nguồn, phiên bản đích và các thành phần đang tham gia vào hệ thống. Nếu chưa biết chính xác cluster đang chạy phiên bản nào, có thể truy vấn Elasticsearch bằng REST API:
+Before reading release notes, record the source version, target version, and the components participating in the system. If you do not know the exact version the cluster is running, you can query Elasticsearch using the REST API:
 
 ```http
 GET /
@@ -59,216 +59,216 @@ GET /_nodes/plugins
 GET /_cluster/settings?include_defaults=true&flat_settings=true
 ```
 
-Các request trên lần lượt giúp kiểm tra phiên bản cluster, phiên bản từng node, sức khỏe cluster, plugin đã cài và cấu hình cluster cùng giá trị mặc định. Cần lưu kết quả vào hồ sơ nâng cấp để đối chiếu sau khi thay đổi.
+These requests check the cluster version, individual node versions, cluster health, installed plugins, and cluster settings along with default values. Save the output in the upgrade record for comparison after the change.
 
-Lập danh sách những thành phần có thể chịu ảnh hưởng:
+List all components that may be affected:
 
-- Elasticsearch node, node role, plugin và extension tự phát triển.
-- Kibana, Logstash, Beats, Elastic Agent và các thành phần Elastic Stack đang kết nối.
-- Java API Client, Spring Data Elasticsearch hoặc client REST được ứng dụng sử dụng.
-- Index template, component template, mapping, analyzer, ingest pipeline và script.
-- Query DSL, aggregation, bulk indexing, scroll hoặc point-in-time search.
-- Cấu hình bảo mật, TLS, authentication, authorization và snapshot repository.
-- Công cụ triển khai, giám sát, backup, restore và các script quản trị.
+- Elasticsearch nodes, node roles, plugins, and custom extensions.
+- Kibana, Logstash, Beats, Elastic Agent, and other connected Elastic Stack components.
+- Java API Client, Spring Data Elasticsearch, or REST clients used by applications.
+- Index templates, component templates, mappings, analyzers, ingest pipelines, and scripts.
+- Query DSL, aggregations, bulk indexing, scroll, or point-in-time search.
+- Security settings, TLS, authentication, authorization, and snapshot repositories.
+- Deployment, monitoring, backup, restore tools, and administrative scripts.
 
-Ghi lại cả những hành vi mà ứng dụng phụ thuộc vào nhưng không được thể hiện trong cấu hình. Chẳng hạn, một service có thể gọi API trực tiếp bằng HTTP dù phần lớn thao tác khác đi qua thư viện Java. Nếu chỉ kiểm kê dependency trong build file, API call trực tiếp có thể bị bỏ sót.
+Record behaviors the application depends on even when they are not reflected in configuration. For instance, a service might call an API directly over HTTP even though most other operations go through a Java library. If you only inventory dependencies in build files, direct API calls may be missed.
 
-## 4. Cách đọc release notes theo một quy trình nhất quán
+## 4. A Consistent Process for Reading Release Notes
 
-### Bước 1: Xác nhận upgrade path
+### Step 1: Confirm the Upgrade Path
 
-Đối chiếu phiên bản nguồn và đích với tài liệu nâng cấp chính thức. Một số đường nâng cấp yêu cầu đi qua phiên bản trung gian hoặc hoàn tất một bước chuẩn bị trước khi chuyển major version. Không tự giả định có thể nâng cấp trực tiếp chỉ vì hai phiên bản có thể giao tiếp trong một số tình huống.
+Cross-check the source and target versions against the official upgrade documentation. Some upgrade paths require passing through an intermediate version or completing a preparation step before moving across major versions. Do not assume you can upgrade directly just because two versions can communicate in some scenarios.
 
-Nếu nâng cấp qua nhiều phiên bản, hãy đọc release notes của các phiên bản nằm giữa nguồn và đích, đặc biệt là các phiên bản minor và major. Một thay đổi được giới thiệu ở phiên bản trung gian có thể trở thành removal ở phiên bản đích.
+If upgrading across multiple versions, read the release notes of the versions between source and target, especially minor and major versions. A change introduced in an intermediate version can become a removal in the target version.
 
-### Bước 2: Đọc release notes của từng phiên bản
+### Step 2: Read the Release Notes for Each Version
 
-Tập trung vào các mục sau:
+Focus on the following sections:
 
-1. Breaking changes: xác định thay đổi có thể yêu cầu sửa ứng dụng, cấu hình hoặc dữ liệu.
-2. Deprecations: tìm những tính năng hệ thống đang dùng và thời điểm chúng có thể bị loại bỏ.
-3. Security: kiểm tra thay đổi liên quan đến TLS, authentication, authorization và quyền truy cập.
-4. Bug fixes: xem các lỗi đã được sửa có liên quan đến truy vấn, indexing, replication hoặc vận hành không.
-5. Features và enhancements: xác định thay đổi mặc định, yêu cầu tài nguyên hoặc cơ hội thay thế giải pháp cũ.
-6. Known issues và upgrade notes: ghi lại giới hạn đã biết, điều kiện tiên quyết và thao tác sau nâng cấp.
+1. Breaking changes: identify changes that may require modifying applications, configurations, or data.
+2. Deprecations: find features the system uses and when they may be removed.
+3. Security: check changes related to TLS, authentication, authorization, and access privileges.
+4. Bug fixes: check whether fixed bugs relate to querying, indexing, replication, or operations.
+5. Features and enhancements: identify default changes, resource requirements, or opportunities to replace older solutions.
+6. Known issues and upgrade notes: record known limitations, prerequisites, and post-upgrade actions.
 
-Đừng chỉ đọc tiêu đề. Mở chi tiết của từng mục có khả năng liên quan để biết phạm vi ảnh hưởng, phiên bản bắt đầu thay đổi, điều kiện kích hoạt và cách thay thế.
+Do not read only the headings. Open the details of every potentially relevant item to learn the scope of impact, the version where the change starts, trigger conditions, and replacements.
 
-### Bước 3: Đối chiếu với cách hệ thống đang sử dụng Elasticsearch
+### Step 3: Cross-Check Against How the System Uses Elasticsearch
 
-Với mỗi mục đáng chú ý, hãy trả lời bốn câu hỏi:
+For each notable item, answer four questions:
 
-- Hệ thống có sử dụng API, setting, loại dữ liệu hoặc hành vi này không?
-- Việc sử dụng nằm ở ứng dụng, cluster configuration, index, plugin hay công cụ vận hành?
-- Thay đổi chỉ tạo cảnh báo, làm đổi kết quả hay khiến thao tác thất bại?
-- Cần thay đổi gì và bằng cách nào để chứng minh thay đổi đã hoàn tất?
+- Does the system use this API, setting, data type, or behavior?
+- Is the usage in the application, cluster configuration, index, plugin, or operational tooling?
+- Does the change only emit a warning, alter results, or cause the operation to fail?
+- What needs to be changed, and how will we prove the change is complete?
 
-Nếu chưa tìm thấy bằng chứng hệ thống có sử dụng tính năng, hãy ghi trạng thái là chưa xác minh. Không đánh dấu an toàn chỉ vì chưa thấy nó trong một file cấu hình.
+If you have not yet found evidence that the system uses a feature, mark its status as unverified. Do not mark it safe just because it does not appear in a single configuration file.
 
-### Bước 4: Đọc tài liệu migration liên quan
+### Step 4: Read Related Migration Documentation
 
-Khi release notes đề cập đến một API, setting hoặc định dạng dữ liệu bị thay đổi, mở tài liệu migration của đúng phiên bản. Tài liệu này thường giải thích điều kiện tương thích, bước chuẩn bị, thao tác chuyển đổi và giới hạn cần biết. Với thay đổi thuộc client hoặc plugin, đọc thêm tài liệu tương thích của thư viện hoặc nhà cung cấp tương ứng.
+When release notes mention an API, setting, or data format change, open the migration documentation for that exact version. That documentation usually explains compatibility conditions, preparation steps, conversion actions, and known limitations. For changes belonging to a client or plugin, also read the compatibility documentation of the corresponding library or vendor.
 
-### Bước 5: Lưu bằng chứng và hành động
+### Step 5: Record Evidence and Actions
 
-Mỗi phát hiện cần có liên kết tới mục release notes hoặc migration guide, thành phần bị ảnh hưởng, mức độ rủi ro, người phụ trách, hành động và kiểm thử xác nhận. Bản ghi này trở thành checklist nâng cấp và là cơ sở review trước khi triển khai.
+Each finding should include a link to the release notes or migration guide entry, affected components, risk level, owner, action, and verification test. This record becomes the upgrade checklist and the basis for pre-deployment review.
 
-## 5. Phân tích breaking changes theo lớp
+## 5. Analyzing Breaking Changes by Layer
 
-Breaking changes có thể xuất hiện ở nhiều lớp. Khi đọc một mục, hãy phân loại nó để tìm đúng nơi cần kiểm tra.
+Breaking changes can appear across multiple layers. When reading an item, categorize it to find the right place to inspect.
 
-| Lớp | Nội dung cần rà soát | Dấu hiệu ảnh hưởng |
+| Layer | What to Review | Signs of Impact |
 | --- | --- | --- |
-| REST API | Endpoint, HTTP method, request parameter, response field, error code | Request cũ bị từ chối hoặc client parse response sai |
-| Cấu hình | Node setting, cluster setting, index setting, giá trị mặc định | Node không khởi động, setting bị từ chối hoặc hành vi thay đổi |
-| Mapping và dữ liệu | Field type, index format, mapping parameter, yêu cầu reindex | Index cũ không đáp ứng điều kiện hoặc dữ liệu cần chuyển đổi |
-| Query và aggregation | Query DSL, sort, script, analyzer, aggregation | Kết quả, scoring, thứ tự hoặc chi phí truy vấn thay đổi |
-| Bảo mật | TLS, authentication, authorization, role và privilege | Kết nối bị từ chối hoặc quyền truy cập thay đổi |
-| Plugin và tích hợp | Plugin API, phiên bản plugin, client library, framework | Plugin không tải được hoặc ứng dụng không tương thích |
-| Vận hành | Rolling upgrade, snapshot, restore, node role và cluster coordination | Quy trình triển khai hoặc khôi phục không còn hợp lệ |
+| REST API | Endpoints, HTTP methods, request parameters, response fields, error codes | Old requests are rejected or the client parses responses incorrectly |
+| Configuration | Node settings, cluster settings, index settings, default values | Nodes fail to start, settings are rejected, or behavior changes |
+| Mapping and data | Field types, index formats, mapping parameters, reindex requirements | Old indices do not meet requirements or data needs conversion |
+| Query and aggregation | Query DSL, sort, scripts, analyzers, aggregations | Results, scoring, ordering, or query cost changes |
+| Security | TLS, authentication, authorization, roles, and privileges | Connections are rejected or access permissions change |
+| Plugins and integrations | Plugin APIs, plugin versions, client libraries, frameworks | Plugins fail to load or applications are incompatible |
+| Operations | Rolling upgrades, snapshots, restores, node roles, and cluster coordination | Deployment or recovery procedures are no longer valid |
 
-Một breaking change không nhất thiết làm ứng dụng compile thất bại. Thay đổi mặc định của một setting có thể khiến hệ thống vẫn chạy nhưng tạo ra kết quả tìm kiếm khác, tăng tải hoặc thay đổi hành vi bảo mật. Vì vậy, kiểm thử cần bao gồm cả tính đúng đắn và đặc tính vận hành.
+A breaking change does not necessarily cause application compilation to fail. A changed default on a setting can allow the system to keep running while producing different search results, increasing load, or altering security behavior. Therefore, testing must cover both correctness and operational characteristics.
 
-### Đánh giá mức độ tác động
+### Assessing Impact Severity
 
-Có thể dùng ba mức để phân loại ban đầu:
+Three levels can be used for initial classification:
 
-- Cao: thao tác hiện tại sẽ thất bại, dữ liệu có nguy cơ không truy cập được, quyền bảo mật thay đổi hoặc cluster không thể khởi động.
-- Trung bình: hệ thống vẫn chạy nhưng cần đổi client, cấu hình, query hoặc quy trình; kết quả hoặc hiệu năng có thể thay đổi.
-- Thấp: không có thành phần sử dụng trực tiếp hoặc thay đổi không tác động đến cấu hình hiện tại; vẫn cần ghi lại bằng chứng xác minh.
+- High: current operations will fail, data risks becoming inaccessible, security permissions change, or the cluster cannot start.
+- Medium: the system still runs, but clients, configurations, queries, or procedures must change; results or performance may change.
+- Low: no component uses it directly, or the change does not affect current configuration; verification evidence must still be recorded.
 
-Mức phân loại này giúp ưu tiên công việc, không thay thế đánh giá rủi ro theo môi trường. Một thay đổi nhỏ trong môi trường thử nghiệm có thể trở thành rủi ro cao nếu nó ảnh hưởng đến luồng ghi dữ liệu quan trọng trong production.
+This classification helps prioritize work and does not replace environment-specific risk assessment. A small change in a test environment can become high risk if it affects a critical write path in production.
 
-## 6. Theo dõi deprecation trước khi nâng cấp
+## 6. Tracking Deprecations Before Upgrading
 
-Deprecation là tín hiệu cho biết một API, setting hoặc hành vi đã cũ và nên được thay thế. Việc xử lý sớm giúp chia migration thành các thay đổi nhỏ, có thể kiểm thử riêng, thay vì phải sửa nhiều thành phần cùng lúc khi tính năng bị loại bỏ.
+Deprecations signal that an API, setting, or behavior is outdated and should be replaced. Addressing them early lets you break migration into small, independently testable changes instead of modifying many components at once when the feature is removed.
 
-### Nguồn phát hiện deprecation
+### Sources for Detecting Deprecations
 
-**Deprecation warning trong HTTP response**
+**Deprecation warnings in HTTP responses**
 
-Một số API có thể trả về cảnh báo deprecation trong HTTP response header. Khi kiểm tra request, hãy xem cả header thay vì chỉ đọc body và status code:
+Some APIs can return deprecation warnings in HTTP response headers. When testing requests, inspect headers rather than reading only the body and status code:
 
 ```bash
 curl -i "$ES_URL/_search"
 ```
 
-Tìm các header cảnh báo và ghi lại API, tham số hoặc hành vi được nhắc tới. Một request thành công vẫn có thể chứa cảnh báo cần xử lý.
+Look for warning headers and record the API, parameter, or behavior mentioned. A successful request can still contain warnings that require action.
 
 **Deprecation logs**
 
-Elasticsearch có thể ghi các lần sử dụng tính năng deprecated vào deprecation log. Kiểm tra log của các node trong khoảng thời gian có tải thực tế, bao gồm cả batch job, tác vụ định kỳ và luồng quản trị. Một lần quan sát ngắn có thể bỏ sót API chỉ chạy vào cuối ngày hoặc cuối tháng.
+Elasticsearch can write uses of deprecated features to deprecation logs. Inspect node logs over a period with realistic load, including batch jobs, scheduled tasks, and administrative workflows. A brief observation window can miss APIs that only run at end-of-day or end-of-month.
 
-**Migration API và Kibana Upgrade Assistant**
+**Migration API and Kibana Upgrade Assistant**
 
-Trên các phiên bản hỗ trợ, có thể dùng Migration API để xem các deprecation mà cluster phát hiện:
+On supported versions, you can use the Migration API to view deprecations detected by the cluster:
 
 ```http
 GET /_migration/deprecations
 ```
 
-Kibana Upgrade Assistant cũng có thể tổng hợp một số vấn đề cần xử lý trước nâng cấp. Phạm vi kiểm tra và giao diện phụ thuộc phiên bản đang sử dụng; hãy đối chiếu kết quả với release notes và log thực tế.
+Kibana Upgrade Assistant can also aggregate several issues that must be resolved before upgrading. Inspection scope and UI depend on the version in use; cross-check the output against release notes and actual logs.
 
-**Tìm trong mã nguồn và cấu hình ứng dụng**
+**Searching application source code and configuration**
 
-Cảnh báo runtime chỉ phát hiện đường đi đã được thực thi. Hãy tìm thêm endpoint, tham số, setting và thư viện được khai báo trong source code, file cấu hình, pipeline triển khai và script vận hành. Với ứng dụng Java, kiểm tra cả dependency version lẫn các REST request tự xây dựng.
+Runtime warnings only detect executed code paths. Search additionally for endpoints, parameters, settings, and libraries declared in source code, configuration files, deployment pipelines, and operational scripts. For Java applications, check both dependency versions and hand-crafted REST requests.
 
-### Quy trình xử lý một deprecation
+### Workflow for Resolving a Deprecation
 
-1. Thu thập cảnh báo, thời điểm, node hoặc service phát sinh và nội dung API/setting liên quan.
-2. Xác định caller bằng request log, trace, source code hoặc lịch chạy tác vụ.
-3. Đọc tài liệu deprecation để xác định phương án thay thế và phiên bản dự kiến loại bỏ.
-4. Sửa caller hoặc cấu hình; cập nhật client nếu thay đổi thuộc thư viện.
-5. Viết kiểm thử chứng minh luồng mới cho kết quả tương đương hoặc đúng theo yêu cầu mới.
-6. Triển khai lên môi trường thử nghiệm và theo dõi deprecation log trong một khoảng thời gian bao phủ các tác vụ định kỳ.
-7. Xác nhận cảnh báo đã hết, hoặc ghi rõ cảnh báo còn lại cùng lý do và kế hoạch xử lý.
+1. Collect the warning, timestamp, originating node or service, and the related API/setting details.
+2. Identify the caller using request logs, traces, source code, or job schedules.
+3. Read the deprecation documentation to determine the replacement and planned removal version.
+4. Update the caller or configuration; update the client if the change belongs to a library.
+5. Write tests proving the new flow produces equivalent results or matches the new requirements.
+6. Deploy to a test environment and monitor deprecation logs over a period covering scheduled tasks.
+7. Confirm the warning is gone, or document any remaining warning along with the reason and remediation plan.
 
-Không nên tắt deprecation logging chỉ để làm sạch log. Việc đó che mất tín hiệu cần thiết cho migration. Nếu cảnh báo bị lặp nhiều lần, hãy nhóm theo API và caller để xử lý nguyên nhân thay vì chỉ xóa từng dòng log.
+Do not disable deprecation logging just to clean up logs. Doing so hides signals needed for migration. If a warning repeats frequently, group by API and caller to fix the root cause rather than merely suppressing log lines.
 
-### Deprecation không chỉ nằm trong Elasticsearch
+### Deprecations Do Not Live Only in Elasticsearch
 
-Ứng dụng có thể không gọi API deprecated trực tiếp nhưng vẫn bị ảnh hưởng thông qua client library, framework hoặc plugin. Ví dụ, một phiên bản thư viện có thể tạo request chứa tham số cũ. Vì vậy, hãy kiểm tra cả code do nhóm phát triển và request do thư viện tạo ra.
+An application may not call a deprecated API directly and still be affected through a client library, framework, or plugin. For example, a library version might construct requests containing an outdated parameter. Therefore, check both code written by the development team and requests generated by libraries.
 
-REST API compatibility mode, nếu được phiên bản và client hỗ trợ, có thể giúp duy trì khả năng tương thích trong một giai đoạn chuyển tiếp. Đây là biện pháp hỗ trợ migration cho API; nó không tự giải quyết thay đổi về plugin, setting, index format, dữ liệu hoặc hành vi nghiệp vụ. Cần đọc giới hạn của chế độ tương thích trong tài liệu phiên bản cụ thể.
+REST API compatibility mode, if supported by the version and client, can help maintain compatibility during a transition period. This is a migration aid for APIs; it does not automatically resolve changes in plugins, settings, index formats, data, or business behavior. Read the limitations of compatibility mode in the documentation for the specific version.
 
-## 7. Ví dụ phân tích một thay đổi
+## 7. Example of Analyzing a Change
 
-Giả sử release notes của phiên bản đích ghi rằng một endpoint tìm kiếm cũ đã bị deprecated và có endpoint thay thế. Đây là ví dụ minh họa quy trình, không phải thông báo về một endpoint cụ thể của Elasticsearch.
+Suppose the release notes of the target version state that an older search endpoint has been deprecated and has a replacement endpoint. This is an example illustrating the workflow, not an announcement about a specific Elasticsearch endpoint.
 
-| Nội dung | Kết quả phân tích |
+| Item | Analysis Result |
 | --- | --- |
-| Thay đổi | Endpoint cũ tiếp tục hoạt động nhưng phát cảnh báo deprecation |
-| Thành phần có thể bị ảnh hưởng | Backend service, batch job, script vận hành và client tự xây dựng request |
-| Cách xác minh | Tìm endpoint trong source code và cấu hình; kiểm tra deprecation log và HTTP response header |
-| Rủi ro | Request có thể thất bại sau khi endpoint bị loại bỏ ở phiên bản tương lai |
-| Hành động | Chuyển caller sang endpoint thay thế và cập nhật client nếu cần |
-| Kiểm thử | So sánh response, số lượng kết quả, sort, filter, aggregation và lỗi ở hai luồng |
-| Điều kiện hoàn tất | Không còn caller sử dụng endpoint cũ; kiểm thử và log xác nhận luồng mới |
+| Change | The old endpoint continues to work but emits a deprecation warning |
+| Potentially affected components | Backend services, batch jobs, operational scripts, and custom request-building clients |
+| How to verify | Search for the endpoint in source code and configuration; inspect deprecation logs and HTTP response headers |
+| Risk | Requests may fail after the endpoint is removed in a future version |
+| Action | Switch callers to the replacement endpoint and update clients if needed |
+| Testing | Compare responses, result counts, sorting, filters, aggregations, and errors across both flows |
+| Completion criteria | No callers remain on the old endpoint; tests and logs confirm the new flow |
 
-Ví dụ này cho thấy một dòng release notes cần được chuyển thành một công việc có thể thực hiện và nghiệm thu. Chỉ ghi chú rằng endpoint đã deprecated chưa đủ để chứng minh hệ thống đã sẵn sàng nâng cấp.
+This example shows that a single line in release notes needs to be turned into an actionable, verifiable task. Merely noting that an endpoint is deprecated is not enough to prove the system is ready to upgrade.
 
-## 8. Lập bảng tác động cho kế hoạch nâng cấp
+## 8. Building an Impact Matrix for the Upgrade Plan
 
-Nên duy trì một bảng theo dõi thống nhất cho tất cả thay đổi có liên quan. Có thể dùng cấu trúc sau:
+Maintain a unified tracking table for all relevant changes. You can use the following structure:
 
-| Phiên bản | Thay đổi | Loại | Thành phần sử dụng | Mức tác động | Hành động | Kiểm thử/bằng chứng | Trạng thái |
+| Version | Change | Type | Using Component | Impact Level | Action | Test/Evidence | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Nguồn → đích | Tóm tắt mục release notes | Breaking/deprecation/security/... | Service, index, plugin hoặc setting | Cao/trung bình/thấp | Việc cần làm | Test, log hoặc kết quả đối chiếu | Open/Done/Blocked |
+| Source → target | Summary of release notes item | Breaking/deprecation/security/... | Service, index, plugin, or setting | High/medium/low | Work required | Test, log, or comparison result | Open/Done/Blocked |
 
-Mỗi dòng cần trỏ tới nguồn chính thức và nêu rõ cách xác minh. Nếu chưa biết thành phần nào sử dụng một API, hãy tạo một nhiệm vụ điều tra riêng thay vì để mục đó ở trạng thái hoàn tất.
+Each row should point to an official source and clearly state how to verify it. If it is not yet known which component uses an API, create a separate investigation task instead of leaving the item marked complete.
 
-Bảng này cũng giúp phân biệt ba trạng thái:
+This table also helps distinguish three states:
 
-- Chưa xác minh: chưa đủ bằng chứng về việc hệ thống có sử dụng thay đổi hay không.
-- Không ảnh hưởng: đã kiểm tra các caller và cấu hình liên quan, có bằng chứng cho thấy thay đổi không áp dụng.
-- Cần xử lý: đã xác định tác động và có hành động migration cụ thể.
+- Unverified: not enough evidence yet on whether the system uses the change.
+- Not affected: relevant callers and configurations have been checked, with evidence showing the change does not apply.
+- Action required: impact has been identified and a concrete migration action exists.
 
-## 9. Kết nối kết quả phân tích với kiểm thử
+## 9. Connecting Analysis Results to Testing
 
-Sau khi phân loại thay đổi, xây dựng kiểm thử theo đúng lớp bị ảnh hưởng:
+After categorizing changes, build tests targeting the affected layers:
 
-- API và client: kiểm tra request, response, error handling, timeout và retry.
-- Search: so sánh document trả về, sort, scoring, filter, aggregation và phân trang.
-- Indexing: kiểm tra mapping, analyzer, ingest pipeline, bulk request và xử lý document lỗi.
-- Dữ liệu: kiểm tra index cũ, yêu cầu reindex, snapshot và khả năng restore theo phiên bản được hỗ trợ.
-- Bảo mật: kiểm tra TLS, xác thực, role, privilege và truy cập giữa các service.
-- Plugin và tích hợp: xác nhận phiên bản tương thích, node khởi động được và chức năng hoạt động.
-- Vận hành: kiểm tra rolling upgrade hoặc quy trình nâng cấp được chọn, cluster health, log và khả năng khôi phục.
+- API and client: verify requests, responses, error handling, timeouts, and retries.
+- Search: compare returned documents, sorting, scoring, filters, aggregations, and pagination.
+- Indexing: verify mappings, analyzers, ingest pipelines, bulk requests, and failed document handling.
+- Data: check old indices, reindex requirements, snapshots, and restore capability according to supported versions.
+- Security: verify TLS, authentication, roles, privileges, and inter-service access.
+- Plugins and integrations: confirm compatible versions, that nodes start cleanly, and that functionality works.
+- Operations: verify the rolling upgrade or chosen upgrade procedure, cluster health, logs, and recovery capability.
 
-Đối với các thay đổi có thể làm kết quả tìm kiếm thay đổi, nên dùng tập dữ liệu đại diện và truy vấn chuẩn đã lưu từ trước. So sánh kết quả theo tiêu chí nghiệp vụ như document được chọn, thứ tự, tổng số kết quả và độ trễ. Không chỉ so sánh HTTP status.
+For changes that may alter search results, use a representative dataset and pre-saved baseline queries. Compare results by business criteria such as selected documents, ordering, total hit count, and latency. Do not compare only HTTP status.
 
-Trước khi thực hiện nâng cấp thật, xác nhận snapshot đã hoàn tất và có thể khôi phục theo quy trình đã thử. Kiểm tra điều kiện tương thích của snapshot repository, plugin, index và client theo tài liệu của phiên bản đích. Không xem downgrade cluster là phương án rollback mặc định; hãy lập kế hoạch khôi phục dựa trên snapshot và quy trình được hỗ trợ.
+Before executing the real upgrade, confirm that a snapshot has completed and can be restored using a tested procedure. Check compatibility conditions for snapshot repositories, plugins, indices, and clients against the target version's documentation. Do not treat cluster downgrade as a default rollback option; plan recovery based on snapshots and supported procedures.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-**Chỉ đọc release notes của phiên bản đích.** Thay đổi có thể được giới thiệu ở phiên bản trung gian và bị loại bỏ ở phiên bản sau. Hãy đọc toàn bộ các phiên bản trên upgrade path.
+**Reading only the target version's release notes.** Changes can be introduced in intermediate versions and removed in later ones. Read all versions along the upgrade path.
 
-**Cho rằng mọi minor hoặc patch đều không có rủi ro.** Cần kiểm tra nội dung thay đổi và upgrade notes của đúng phiên bản. Không quyết định chỉ dựa trên số phiên bản.
+**Assuming every minor or patch release is risk-free.** Review the actual changes and upgrade notes for the exact version. Do not decide based on version numbers alone.
 
-**Bỏ qua deprecation vì request vẫn thành công.** Cảnh báo cho biết hệ thống đang phụ thuộc vào hành vi có thể biến mất. Hãy xử lý trước khi chuyển sang phiên bản loại bỏ tính năng.
+**Ignoring deprecations because requests still succeed.** Warnings indicate the system depends on behavior that may disappear. Address them before moving to a version that removes the feature.
 
-**Chỉ kiểm tra cấu hình cluster.** Caller có thể nằm trong ứng dụng, thư viện, batch job hoặc script. Kết hợp log runtime với tìm kiếm source code và inventory dependency.
+**Checking only cluster configuration.** Callers can reside in applications, libraries, batch jobs, or scripts. Combine runtime logs with source code search and dependency inventories.
 
-**Coi cluster green là nâng cấp thành công hoàn toàn.** Cluster health không chứng minh query trả về đúng, ứng dụng tương thích, quyền truy cập chính xác hoặc hiệu năng đạt yêu cầu.
+**Treating a green cluster as a completely successful upgrade.** Cluster health does not prove queries return correct results, applications are compatible, permissions are accurate, or performance meets requirements.
 
-**Nâng cấp plugin và client theo cảm tính.** Xác minh phiên bản tương thích từ tài liệu chính thức của từng thành phần và kiểm tra trong môi trường thử nghiệm.
+**Upgrading plugins and clients by guesswork.** Verify compatible versions from the official documentation of each component and test in a staging environment.
 
-## 11. Checklist trước khi bắt đầu nâng cấp
+## 11. Pre-Upgrade Checklist
 
-- [ ] Đã ghi nhận phiên bản nguồn, phiên bản đích và upgrade path được hỗ trợ.
-- [ ] Đã kiểm tra release notes của các phiên bản nằm trên đường nâng cấp.
-- [ ] Đã đọc breaking changes, deprecations, migration guide và known issues liên quan.
-- [ ] Đã kiểm kê node, plugin, client, framework, index template, pipeline và script vận hành.
-- [ ] Đã đối chiếu từng thay đổi với source code, cấu hình và log thực tế.
-- [ ] Đã xử lý hoặc có kế hoạch được chấp nhận cho các deprecation còn tồn tại.
-- [ ] Đã cập nhật client và plugin theo ma trận tương thích.
-- [ ] Đã chuẩn bị kiểm thử API, search, indexing, security, performance và restore.
-- [ ] Đã tạo snapshot và kiểm chứng quy trình khôi phục.
-- [ ] Đã ghi rõ tiêu chí hoàn tất, người phụ trách và phương án xử lý khi kiểm thử thất bại.
+- [ ] Source version, target version, and supported upgrade path are recorded.
+- [ ] Release notes for all versions along the upgrade path have been reviewed.
+- [ ] Related breaking changes, deprecations, migration guides, and known issues have been read.
+- [ ] Nodes, plugins, clients, frameworks, index templates, pipelines, and operational scripts are inventoried.
+- [ ] Each change has been cross-checked against source code, configuration, and actual logs.
+- [ ] Remaining deprecations have been resolved or have an approved remediation plan.
+- [ ] Clients and plugins have been updated according to the compatibility matrix.
+- [ ] API, search, indexing, security, performance, and restore tests are prepared.
+- [ ] A snapshot has been created and the restore procedure has been verified.
+- [ ] Completion criteria, owners, and failure handling procedures are clearly documented.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-Luôn chọn tài liệu khớp với phiên bản nguồn và phiên bản đích. Các trang `current` có thể thay đổi theo bản phát hành mới; khi lập kế hoạch cho một cluster cụ thể, hãy chuyển sang tài liệu của đúng phiên bản đó.
+Always select documentation matching the source and target versions. `current` pages can change with new releases; when planning for a specific cluster, switch to the documentation for that exact version.
 
 - [Elasticsearch release notes](https://www.elastic.co/guide/en/elasticsearch/reference/current/es-release-notes.html)
 - [Elasticsearch breaking changes](https://www.elastic.co/guide/en/elasticsearch/reference/current/breaking-changes.html)
@@ -276,4 +276,4 @@ Luôn chọn tài liệu khớp với phiên bản nguồn và phiên bản đí
 - [Elasticsearch Migration API](https://www.elastic.co/guide/en/elasticsearch/reference/current/migration-api.html)
 - [Kibana Upgrade Assistant](https://www.elastic.co/guide/en/kibana/current/upgrade-assistant.html)
 
-Việc đọc release notes chỉ có giá trị khi mỗi thay đổi liên quan được nối với một thành phần cụ thể, một hành động migration và một bằng chứng kiểm thử. Hãy dùng quy trình này cho mỗi lần nâng cấp để giảm rủi ro tương thích và giữ cho hệ thống Elasticsearch vận hành ổn định.
+Reading release notes is only valuable when every relevant change is linked to a specific component, a migration action, and test evidence. Use this process for every upgrade to reduce compatibility risks and keep the Elasticsearch system operating reliably.

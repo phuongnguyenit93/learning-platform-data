@@ -1,18 +1,18 @@
-# Tham số hóa chính sách thay vì chép lại advice trong AOP
+# Parameterizing Policy Instead of Duplicating Advice in AOP
 
-## 1. Bài toán: một cơ chế, nhiều biến thể chính sách
+## 1. The problem: one mechanism, multiple policy variants
 
-Trong **Aspect-Oriented Programming (AOP)**, một **aspect** mô-đun hóa mối quan tâm xuyên cắt bằng **pointcut** (quy tắc chọn join point) và **advice** (hành vi bổ sung tại điểm được chọn). Những concern phổ biến như ghi nhật ký, kiểm tra quyền, theo dõi hiệu năng, retry, audit, rate limiting hoặc kiểm tra đầu vào thường cần những thay đổi nhỏ theo từng nhóm thao tác.
+In **Aspect-Oriented Programming (AOP)**, an **aspect** modularizes a cross-cutting concern using a **pointcut** (a rule selecting join points) and **advice** (additional behavior at the selected point). Common concerns such as logging, permission checks, performance monitoring, retries, auditing, rate limiting, or input validation often require small variations per operation group.
 
-Ví dụ cùng một cơ chế ghi nhận lời gọi:
+For example, the same call-recording mechanism:
 
-- Với thao tác tạo dữ liệu: ghi bắt đầu, thành công và thất bại.
-- Với thao tác xóa: bắt buộc ghi audit, nhưng ẩn payload nhạy cảm.
-- Với thao tác đọc: có thể chỉ theo dõi một tỷ lệ nhỏ hoặc không ghi.
-- Với thao tác tính toán nội bộ: chỉ ghi lỗi quan trọng.
-- Với thao tác có dữ liệu nhạy cảm: chỉ ghi tên operation và mã lỗi được phép, không in secret.
+- For create operations: log start, success, and failure.
+- For delete operations: enforce audit logging, while hiding sensitive payloads.
+- For read operations: track only a small percentage or log nothing.
+- For internal computation operations: log only critical errors.
+- For operations carrying sensitive data: log only the operation name and permitted error code, never printing secrets.
 
-Cách ngây thơ là chép toàn bộ advice:
+The naive approach is copying the entire advice:
 
 ~~~text
 Aspect_AuditCreate:
@@ -31,16 +31,16 @@ Aspect_AuditUpdate:
     on error -> log failure
 ~~~
 
-Ba đoạn gần giống nhau dễ dẫn tới:
+Three nearly identical blocks easily lead to:
 
-1. **Thay đổi không đồng đều:** sửa xử lý exception ở Create nhưng quên Delete.
-2. **Khác biệt ẩn:** cùng quy tắc redaction nhưng có một bản sao bỏ sót.
-3. **Test bị nhân đôi:** phải kiểm tra cùng logic ở nhiều places.
-4. **Precedence khó quản lý:** nhiều aspects cùng chặn một join point có thể tạo log trùng.
-5. **Tăng coupling:** chi tiết triển khai advice và chính sách nghiệp vụ bị trộn lẫn.
-6. **Rủi ro bảo mật:** một advice copy có thể log dữ liệu nhạy cảm sai chuẩn.
+1. **Uneven changes:** fixing exception handling in Create while forgetting Delete.
+2. **Hidden divergence:** one copy omits a shared redaction rule.
+3. **Duplicated tests:** testing the same logic in multiple places.
+4. **Hard-to-manage precedence:** multiple aspects intercepting one join point can emit duplicate logs.
+5. **Increased coupling:** advice implementation details and business policies become mixed together.
+6. **Security risks:** one copied advice may log sensitive data non-compliantly.
 
-Giải pháp kiến trúc là **tham số hóa chính sách**: giữ một cơ chế interception tái sử dụng được, còn những điểm thay đổi được biểu diễn bằng **Policy/Strategy/Configuration** có hợp đồng rõ ràng.
+The architectural solution is **policy parameterization**: keep a reusable interception mechanism, while expressing points of variation via **Policy/Strategy/Configuration** with an explicit contract.
 
 ~~~text
                Join point / operation
@@ -56,47 +56,47 @@ Giải pháp kiến trúc là **tham số hóa chính sách**: giữ một cơ c
                  Same around skeleton
 ~~~
 
-**Ý chính:** Không biến mọi khác biệt thành một advice mới. Nếu các biến thể chỉ khác **quy tắc chọn operation, dữ liệu được ghi, ngưỡng, quyết định hoặc cách biểu diễn**, hãy đưa chúng vào cấu hình/chính sách. Nếu chúng khác **hợp đồng điều khiển luồng hoặc semantics**, cần cân nhắc các mechanisms/advice riêng thay vì nhồi tất cả vào một bộ cờ.
+**Core idea:** Do not turn every difference into a new advice. When variants differ only in **operation selection rules, logged fields, thresholds, decisions, or formatting**, move them into configuration/policies. When they differ in **control-flow contracts or semantics**, consider separate mechanisms/advice instead of stuffing everything into a pile of flags.
 
-Bài này trình bày AOP cơ bản và nâng cao nói chung; các ví dụ Java 17 minh họa around-advice composition mà không đòi hỏi một framework ứng dụng hoặc bộ dệt cụ thể.
+This article presents general basic and advanced AOP; the Java 17 examples illustrate around-advice composition without requiring any specific application framework or weaver.
 
-## 2. Phân biệt mechanism và policy
+## 2. Distinguishing mechanism from policy
 
-**Mechanism (cơ chế):** thao tác có tính lặp lại và chịu trách nhiệm cho vòng đời interception.
+**Mechanism:** the repeatable operation responsible for the interception lifecycle.
 
-Ví dụ:
+For example:
 
-- Nhận thông tin join point đã chọn.
-- Gọi proceed đúng số lần theo contract.
-- Đo thời gian hoặc thu thập result/error.
-- Bảo đảm cleanup trong finally.
-- Gọi một policy object để quyết định cách xử lý.
-- Bảo toàn exception propagation và result type.
-- Cung cấp hooks trước/sau có thứ tự rõ.
+- Receive information about the selected join point.
+- Call proceed the exact number of times required by the contract.
+- Measure elapsed time or capture results/errors.
+- Guarantee cleanup in finally.
+- Consult a policy object to decide how to handle events.
+- Preserve exception propagation and result types.
+- Provide well-ordered before/after hooks.
 
-**Policy (chính sách):** quyết định khác nhau giữa các hoàn cảnh:
+**Policy:** decisions that vary across contexts:
 
-- Operation nào được quan sát?
-- Sự kiện success/failure nào cần ghi?
-- Có redaction message/error/payload không?
-- Ngưỡng thời gian nào cần báo cáo?
-- Có được retry lỗi này không, retry bao nhiêu lần?
-- Ai được phép tiếp tục execution?
-- Fail-open hay fail-closed khi một dependency gặp lỗi?
-- Khi nào record audit phải bền vững?
+- Which operations are observed?
+- Which success/failure events must be recorded?
+- Should messages, errors, or payloads be redacted?
+- Which latency threshold triggers reporting?
+- Can this error be retried, and how many times?
+- Who is allowed to proceed with execution?
+- Fail-open or fail-closed when a dependency fails?
+- When must audit records be durable?
 
-Một nguyên tắc:
+A guiding principle:
 
 ~~~text
-Mechanism biết CÁCH chạy an toàn.
-Policy quyết định KHI NÀO và THEO QUY TẮC NÀO chạy.
+Mechanism knows HOW to run safely.
+Policy decides WHEN and UNDER WHICH RULES to run.
 ~~~
 
-Tuy nhiên ranh giới không tuyệt đối: cơ chế có thể cần các hooks hỗ trợ nhiều policies, và policy không nên điều khiển các hành động làm mất invariant cơ bản.
+However, the boundary is not absolute: mechanisms may need hooks supporting multiple policies, and policies should not drive actions that break fundamental invariants.
 
-### 2.1. Tư duy Template Method / Strategy
+### 2.1. Template Method / Strategy thinking
 
-Một **around advice** có thể cung cấp template:
+An **around advice** can provide the template:
 
 ~~~text
 if policy.selects(joinPoint):
@@ -113,28 +113,28 @@ finally:
     policy.cleanup(context)
 ~~~
 
-Đây là **giả mã**, không phải Java độc lập và cần thiết kế kỹ policy exception handling. Nó minh họa chỗ hành vi cố định và chỗ thay đổi.
+This is **pseudocode**, not standalone Java, and requires careful design of policy exception handling. It illustrates where behavior is fixed and where it varies.
 
-**Strategy:** truyền một policy object hoặc function quyết định, không viết lại toàn bộ skeleton.
+**Strategy:** pass a decision policy object or function instead of rewriting the whole skeleton.
 
-**Template:** thống nhất vòng đời try/catch/finally/proceed, giữ những bất biến chung.
+**Template:** unify the try/catch/finally/proceed lifecycle, preserving shared invariants.
 
-**Configuration:** các dữ liệu đơn giản như tập operation, mức log, ngưỡng, danh sách lỗi có thể dùng immutable value object.
+**Configuration:** simple data such as operation sets, log levels, thresholds, and error lists can use immutable value objects.
 
-### 2.2. Khi nào không nên tham số hóa?
+### 2.2. When should you avoid parameterizing?
 
-Nếu một advice để thực hiện **authorization bắt buộc** còn advice khác chỉ là **telemetry best-effort**, chúng có exception/lifecycle contracts khác nhau. Gộp vào một class có 20 boolean flags có thể khiến policy khó đọc và tạo trạng thái config không hợp lệ.
+If one advice enforces **mandatory authorization** while another performs **best-effort telemetry**, they have different exception and lifecycle contracts. Combining them into a class with 20 boolean flags makes policies unreadable and creates invalid configuration states.
 
-Đừng đánh đổi ba đoạn dễ hiểu thành một “siêu advice” với nhiều nhánh mà không có invariant chung. **Tái sử dụng thực chất** là giảm lặp về semantics, không chỉ giảm số dòng mã.
+Do not trade three readable snippets for a “super advice” full of branches lacking shared invariants. **True reuse** reduces semantic duplication, not just line count.
 
-## 3. Trục tham số hóa thứ nhất: phạm vi chọn join point
+## 3. First parameterization axis: join-point selection scope
 
-Có ít nhất hai tầng:
+There are at least two tiers:
 
-1. **Pointcut selection:** engine AOP chọn các join point có thể được advise, dựa trên method/type/call/execution/annotation/runtime condition nếu được hỗ trợ.
-2. **Policy selection:** sau khi đã vào mechanism, chính sách quyết định có xử lý operation cụ thể và theo mức độ nào.
+1. **Pointcut selection:** the AOP engine selects candidate join points to advise, based on method/type/call/execution/annotation/runtime conditions where supported.
+2. **Policy selection:** once inside the mechanism, policy decides whether and at what level to process a specific operation.
 
-Ví dụ:
+Example:
 
 ~~~text
 Static candidate pointcut:
@@ -146,47 +146,47 @@ Runtime policy:
   read   -> NO-OP
 ~~~
 
-Một runtime operation filter không **thay thế hoàn toàn pointcut**; nó chỉ trả lời điều kiện trong vùng candidate đã bị interception.
+A runtime operation filter does not **completely replace a pointcut**; it evaluates conditions only within the candidate region already intercepted.
 
-### 3.1. Vì sao nên thu hẹp static candidate set?
+### 3.1. Why narrow the static candidate set?
 
-Nếu weaver chặn cả triệu lời gọi helper nhỏ nhưng policy thường trả “không xử lý”, overhead kiểm tra vẫn có thể đáng kể. Nên chọn pointcut đủ hẹp khi thông tin tĩnh có thể biểu đạt requirement, rồi dùng policy cho những điều kiện còn cần tính động.
+If the weaver intercepts millions of tiny helper calls only for the policy to return “do nothing”, checking overhead can still be substantial. Keep pointcuts narrow whenever static information expresses the requirement, then use policies for conditions that remain dynamic.
 
-### 3.2. Pointcut động cũng có vai trò
+### 3.2. Dynamic pointcuts also have a role
 
-Một số policy cần actor, args, target state hoặc dynamic control flow. Khi đó pointcut/guard có thể phụ thuộc runtime. Nhưng runtime checks có chi phí và có thể gắn với asynchronous boundaries. Đừng dùng một operation-name string filter đơn giản như bằng chứng rằng ta đã thực hiện đủ **authorization** cho mọi đường gọi.
+Some policies require actor, args, target state, or dynamic control flow. Pointcuts or guards may then depend on runtime values. However, runtime checks have costs and can interact with asynchronous boundaries. Never treat a simple operation-name string filter as proof of complete **authorization** across all call paths.
 
-### 3.3. Không tự gắn policy vào method name mơ hồ
+### 3.3. Do not bind policies to ambiguous method names
 
-Operation name có thể bị overload, rename hoặc reuse. Một mapping theo một string tự đặt cần có contract rõ, validation và tests. Với API quan trọng, sử dụng **operation identity** được quản trị, metadata type-safe hoặc explicit mapping thay vì phụ thuộc Method.toString và cấu trúc tên tùy tiện.
+Operation names can be overloaded, renamed, or reused. String-based mappings require clear contracts, validation, and tests. For critical APIs, use governed **operation identities**, type-safe metadata, or explicit mappings rather than relying on `Method.toString` and arbitrary naming schemes.
 
-## 4. Trục thứ hai: quyết định hành động tại các điểm lifecycle
+## 4. Second axis: deciding actions at lifecycle points
 
-Một cơ chế logging tái sử dụng có thể tách:
+A reusable logging mechanism can separate:
 
-| Giai đoạn | Cơ chế chung | Policy quyết định |
+| Stage | Shared mechanism | Policy decision |
 |---|---|---|
-| Entry | Nhận event context | Có log attempt không? |
-| Before proceed | Chuẩn bị trace / check | Log field nào, có sampling không? |
-| Normal return | Nhận kết quả | Có log success không; result có được xem không? |
-| Exception | Nhận lỗi | Có log failure không; redact thế nào? |
-| Finally | Khôi phục context | Có emit metrics, dọn resource ra sao? |
-| Commit outcome | Một boundary riêng nếu có transaction | Có ghi committed event không? |
-| Async completion | Callback/completion boundary | Success của task được định nghĩa thế nào? |
+| Entry | Receive event context | Log attempt? |
+| Before proceed | Prepare trace / check | Which fields to log; sample? |
+| Normal return | Receive result | Log success? Can result be inspected? |
+| Exception | Receive error | Log failure? How to redact? |
+| Finally | Restore context | Emit metrics? How to clean up resources? |
+| Commit outcome | Separate boundary if transactional | Emit committed event? |
+| Async completion | Callback/completion boundary | How is task success defined? |
 
-Cơ chế phải giữ đúng thứ tự những bước **bắt buộc**, policy mới quyết định những gì có thể tùy biến.
+The mechanism must preserve the order of **mandatory** steps, while policy decides what may vary.
 
-### 4.1. “Không log failure” khác “nuốt failure”
+### 4.1. “Do not log failure” differs from “swallow failure”
 
-Nếu policy tắt log failure, **exception vẫn phải được propagate** theo hợp đồng của target/advice. Logging policy không được biến một business failure thành return OK trừ khi aspect thực sự có trách nhiệm làm exception translation.
+If a policy disables failure logging, **exceptions must still propagate** per the target/advice contract. A logging policy must not turn a business failure into an OK return unless the aspect is explicitly responsible for exception translation.
 
-### 4.2. “Log success” có nghĩa nào?
+### 4.2. What does “log success” mean?
 
-After-returning của method nghiệp vụ không nhất thiết nghĩa transaction đã commit. Nếu cần sự kiện **committed**, phải quan sát transaction boundary thích hợp hoặc dùng cơ chế ghi outbox/audit có semantics bền vững; không sửa tên field trong policy để giả vờ biết trạng thái commit.
+After-returning of a business method does not necessarily mean a transaction committed. If a **committed** event is required, observe the appropriate transaction boundary or use durable outbox/audit recording semantics; do not rename a policy field to pretend commit status is known.
 
-## 5. Biểu diễn Policy bằng giá trị bất biến
+## 5. Representing policy with immutable values
 
-Một policy tốt thường là **immutable**, có validation và có tên dễ hiểu. Ví dụ:
+A sound policy is typically **immutable**, validated, and clearly named. Example:
 
 ~~~java
 record Policy(
@@ -207,32 +207,32 @@ record Policy(
 }
 ~~~
 
-Đây là đoạn Java minh họa (imports được cung cấp trong chương trình đầy đủ ở phần sau). Constructor compact bảo vệ name/operations và copy tập operations thành một set không cho mutate qua reference bên ngoài.
+This is an illustrative Java snippet (imports are provided in the full program later). The compact constructor guards name/operations and copies `operations` into a set that cannot be mutated via external references.
 
-**Điểm cần hiểu:** Java record không tự đảm bảo deep immutability nếu một component chứa mutable object. Với Set.copyOf, collection component được cố định ở mức tập các String bất biến. Nếu policy chứa một mutable collaborator, phải thiết kế riêng vòng đời/thread safety của collaborator.
+**Key insight:** a Java record does not automatically guarantee deep immutability if a component holds a mutable object. With `Set.copyOf`, the collection component is locked down to an immutable set of Strings. If a policy holds a mutable collaborator, manage that collaborator's lifecycle and thread safety separately.
 
 ### 5.1. Policy IDs
 
-Tên/chỉ số policy phục vụ audit và diagnostics. Một id như AUDIT hay TRACE nên có nghĩa quản trị được, không dùng giá trị user input chưa kiểm chứng để chọn một policy đặc quyền.
+Policy names/identifiers support auditing and diagnostics. An ID such as `AUDIT` or `TRACE` should have a governed meaning, never using unvalidated user input to select a privileged policy.
 
-### 5.2. Ràng buộc hợp lệ
+### 5.2. Validity constraints
 
-Một số combinations phải bị từ chối khi tạo policy:
+Certain combinations must be rejected upon policy construction:
 
-- Permission policy không được cấu hình “allow tất cả” khi thiếu policy.
-- Audit bắt buộc không được vô tình disable bằng một flag logging chung.
-- Redaction bắt buộc không được tùy ý tắt với dữ liệu nhạy cảm.
-- Timeout/retry count phải nằm trong range hợp lệ.
-- Operation identifiers không được null hoặc chứa ký tự rác.
-- Policy version phải có semantics rõ cho các requests đang chạy.
+- A permission policy must not default to “allow all” when a policy is missing.
+- Mandatory audit must not be accidentally disabled by a general logging flag.
+- Mandatory redaction must not be arbitrarily disabled for sensitive data.
+- Timeouts/retry counts must lie within valid ranges.
+- Operation identifiers must not be null or contain garbage characters.
+- Policy versions must have clear semantics for in-flight requests.
 
-**Validation tại boundary** giúp lỗi cấu hình xuất hiện sớm thay vì chỉ bộc lộ dưới traffic.
+**Validation at the boundary** surfaces configuration errors early rather than only under live traffic.
 
-## 6. Khi flags bắt đầu bùng nổ: chuyển sang kiểu diễn tả mạnh hơn
+## 6. When flags start exploding: move to more expressive types
 
-Một record với ba booleans có thể phù hợp cho demo, nhưng 12 booleans tạo ra rất nhiều combinations khó hiểu.
+A record with three booleans may fit a demo, yet 12 booleans produce a maze of confusing combinations.
 
-Ví dụ:
+For example:
 
 ~~~text
 Policy(
@@ -240,9 +240,9 @@ Policy(
 )
 ~~~
 
-Không ai dễ kiểm toán rằng combination này có được phép hay không.
+Nobody can easily audit whether a given combination is permitted.
 
-Có thể thay bằng các lựa chọn thể hiện meaning:
+Replace them with meaningful choices:
 
 ~~~java
 enum OutcomeMode {
@@ -254,35 +254,35 @@ enum FailureDetailMode {
 }
 ~~~
 
-Đây là đoạn minh họa, không phải chương trình hoàn chỉnh. Khi cần nhiều loại policy, sử dụng sealed hierarchy, strategy interfaces hoặc các value objects riêng theo concern.
+This is illustrative code, not a complete program. When multiple policy shapes are needed, use sealed hierarchies, strategy interfaces, or concern-specific value objects.
 
-### 6.1. Tách policy data và policy behavior
+### 6.1. Separating policy data from policy behavior
 
-Một ngưỡng 200ms, danh sách operations hoặc enum logLevel thường là dữ liệu cấu hình.
+A 200ms threshold, an operation list, or a `logLevel` enum is typically configuration data.
 
-Một policy quyết định “có retry lỗi X với idempotency key Y không” có thể là một function/Strategy vì nó phải xét exception, attempt và context.
+A policy deciding “should error X be retried with idempotency key Y?” can be a function/Strategy because it evaluates the exception, attempt count, and context.
 
-Không cố nhồi mọi quyết định phức tạp vào boolean flags chỉ để có một config object.
+Do not cram complex decisions into boolean flags solely to have a single config object.
 
-## 7. Java 17 runnable: một around engine, hai chính sách
+## 7. Runnable Java 17: one around engine, two policies
 
-Chương trình dưới đây là **Java 17 thuần**, mô phỏng reusable around advice bằng một hàm nhận:
+The program below is **plain Java 17**, simulating reusable around advice via a method taking:
 
-- Operation identifier.
-- Một immutable Policy.
-- Continuation được biểu diễn bằng Callable.
-- Cách in success/failure/exit theo policy.
+- An operation identifier.
+- An immutable `Policy`.
+- A continuation represented by `Callable`.
+- Policy-driven printing for success/failure/exit.
 
-Hai policy cụ thể:
+Two concrete policies:
 
-- **AUDIT:** chọn create và delete, log success/failure, redact chi tiết lỗi.
-- **TRACE:** chỉ chọn create, log success, không log failure.
+- **AUDIT:** selects `create` and `delete`, logs success/failure, redacts error details.
+- **TRACE:** selects only `create`, logs success, does not log failure.
 
-Khi hai wrappers cùng được áp vào create, output bộc lộ **precedence lồng nhau**. Khi operation không được policy chọn, mechanism vẫn gọi continuation **đúng một lần** và không emit event. Khi continuation throw, policy có thể quyết định log hay không, nhưng exception vẫn được ném lại.
+When both wrappers apply to `create`, output reveals **nested precedence**. When an operation is unselected by a policy, the mechanism calls the continuation **exactly once** without emitting events. When the continuation throws, policy decides whether to log, yet the exception is still rethrown.
 
-**Quan trọng:** Đây là simulation của around chain để học policy parameterization, **không phải một implementation của pointcut engine, transaction, security audit sink hoặc compiler weaving**.
+**Important:** This is an around-chain simulation for learning policy parameterization, **not an implementation of a pointcut engine, transactions, security audit sinks, or compiler weaving**.
 
-Tạo file **ParameterizedAdviceDemo.java**:
+Create file **ParameterizedAdviceDemo.java**:
 
 ~~~java
 import java.util.Objects;
@@ -368,14 +368,14 @@ public class ParameterizedAdviceDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17:
+Compile and run with JDK 17:
 
 ~~~bash
 javac --release 17 ParameterizedAdviceDemo.java
 java ParameterizedAdviceDemo
 ~~~
 
-**Stdout đã biên dịch/chạy kiểm chứng:**
+**Verified compiled/executed stdout:**
 
 ~~~text
 === create ===
@@ -402,53 +402,53 @@ exit:AUDIT:create
 caught:IllegalStateException
 ~~~
 
-### 7.1. Một mechanism được cấu hình khác nhau
+### 7.1. One mechanism configured differently
 
-Không có phiên bản khác nhau của around method. Cả AUDIT và TRACE dùng **cùng skeleton**, nhưng operation sets và flags làm behavior khác.
+There are no separate versions of the `around` method. Both AUDIT and TRACE use the **same skeleton**, while operation sets and flags vary behavior.
 
-- Create: hai policies cùng active.
-- Delete: chỉ AUDIT active.
-- Read: cả hai policies skip việc logging nhưng vẫn proceed.
-- Error: TRACE không log failure; AUDIT log redacted detail.
+- Create: both policies are active.
+- Delete: only AUDIT is active.
+- Read: both policies skip logging yet proceed.
+- Error: TRACE does not log failure; AUDIT logs redacted detail.
 
-Điều này thể hiện ưu điểm rõ nhất của **policy parameterization**: sửa cách catch/rethrow hoặc cleanup ở đúng một mechanism.
+This demonstrates the clearest benefit of **policy parameterization**: catch/rethrow and cleanup logic are fixed in a single mechanism.
 
-### 7.2. Error message nhạy cảm không bị in
+### 7.2. Sensitive error message is not printed
 
-Business exception có message "secret-disk-path". AUDIT redact nên chỉ in **failure:AUDIT:redacted**. Code test() chỉ in exception class, không in message.
+The business exception carries message `"secret-disk-path"`. AUDIT redacts it, printing only `failure:AUDIT:redacted`. `test()` prints only the exception class, not its message.
 
-**Nhưng đây chỉ là redaction tối giản ở một log line.** Không có đảm bảo toàn bộ hệ thống không log secret ở logger khác, stack trace collector hoặc diagnostic handler. Redaction thực tế cần xem schema fields, access control, retention, exceptions và structured logging.
+**However, this is minimal redaction on a single log line.** There is no guarantee the rest of the system avoids logging secrets in other loggers, stack-trace collectors, or diagnostic handlers. Real redaction requires auditing schema fields, access control, retention, exceptions, and structured logging.
 
-### 7.3. TRACE không log lỗi, nhưng vẫn throw
+### 7.3. TRACE skips failure logging, yet still throws
 
-Câu lệnh catch trong around luôn rethrow error sau khi policy xét logging. Vì thế caller cuối in caught:IllegalStateException. Việc cấu hình logFailure=false **không thay kết quả nghiệp vụ**.
+The `catch` block in `around` always rethrows the error after consulting logging policy. Thus the outer caller prints `caught:IllegalStateException`. Configuring `logFailure=false` **does not alter the business outcome**.
 
-### 7.4. Finally chạy từ trong ra ngoài
+### 7.4. Finally runs from inside out
 
-Khi create thành công, exit TRACE chạy trước exit AUDIT. Khi lỗi, finally của TRACE vẫn chạy rồi AUDIT thấy exception. Điều này minh họa precedence của **hai wrapper lồng nhau**.
+When `create` succeeds, TRACE's exit runs before AUDIT's exit. On error, TRACE's `finally` still runs and then AUDIT sees the exception. This illustrates precedence of **two nested wrappers**.
 
-### 7.5. Vì sao ví dụ dùng Callable?
+### 7.5. Why does the example use `Callable`?
 
-Callable<String> biểu diễn một continuation có thể throw Exception, cho phép Java demo mà không cần công cụ weave. Trong AOP thực, proceed có contract riêng với kiểu trả về, arguments, exception propagation và số lần gọi.
+`Callable<String>` models a continuation that may throw `Exception`, enabling a Java demo without a weaving tool. In real AOP, `proceed` has its own contract for return types, arguments, exception propagation, and invocation count.
 
-### 7.6. Vì sao demo chưa đủ để production?
+### 7.6. Why is the demo not production-ready?
 
-- System.out không phải audit sink bền vững.
-- Tập operation string chưa là type-safe pointcut.
-- Không có request context, data classification hoặc policy registry.
-- catch(Exception) không catch mọi Throwable/Error.
-- Không có transaction commit semantics.
-- Policy selection chưa giải quyết authentication/authorization.
-- Không có runtime refresh, metrics, async propagation hoặc sampling.
-- Không xử lý logger failure thay đổi exception gốc ở các công cụ logging thực.
+- `System.out` is not a durable audit sink.
+- A string set of operations is not a type-safe pointcut.
+- Lacks request context, data classification, or a policy registry.
+- `catch(Exception)` does not catch all `Throwable`/`Error` types.
+- No transaction commit semantics.
+- Policy selection does not address authentication/authorization.
+- Lacks runtime refresh, metrics, async propagation, or sampling.
+- Does not handle logger failures altering the original exception in real logging tools.
 
-Chương trình chứng minh **khả năng tái sử dụng cơ chế**, không chứng minh tính đúng của một sản phẩm audit/security hoàn chỉnh.
+The program proves **mechanism reusability**, not the correctness of a complete audit/security product.
 
-## 8. Tách cơ chế khỏi concern-specific semantics
+## 8. Separating mechanism from concern-specific semantics
 
-Một logging advice và một retry advice đều có thể dùng around, nhưng **không nên dùng một tham số retryCount trong logging engine để làm nó ngầm retry target**.
+Both logging advice and retry advice can use around advice, yet **you should not add a `retryCount` parameter to a logging engine to silently retry targets**.
 
-Ví dụ retry có contract:
+For example, retry has the contract:
 
 ~~~text
 around retry:
@@ -460,7 +460,7 @@ around retry:
     throw lastError
 ~~~
 
-Ngược lại logging có contract:
+By contrast, logging has the contract:
 
 ~~~text
 around logging:
@@ -474,13 +474,13 @@ around logging:
         rethrow
 ~~~
 
-Nếu trộn chúng thành một advice với nhiều flags, dễ vô tình biến một request thành nhiều executions hoặc che exception sai policy.
+Merging them into one flag-heavy advice easily turns one request into multiple executions or masks exceptions contrary to policy.
 
-Một lựa chọn tốt là **một generic around template cho instrumentation**, cùng các **Strategy policies theo concern**, còn Retry/Transaction/Security giữ boundaries rõ.
+A better option is **a generic around template for instrumentation** paired with **concern-specific Strategy policies**, while Retry/Transaction/Security keep clear boundaries.
 
-## 9. Thiết kế interface chính sách thay vì nhiều bản sao advice
+## 9. Designing policy interfaces instead of copying advice
 
-Nếu logic quyết định phức tạp hơn vài giá trị:
+When decision logic involves more than a few values:
 
 ~~~java
 interface EventPolicy {
@@ -490,33 +490,33 @@ interface EventPolicy {
 }
 ~~~
 
-Đây là code minh họa, cần định nghĩa OperationContext và Event.
+This is illustrative code; `OperationContext` and `Event` must be defined.
 
-Một reusable advice chỉ gọi policy khi tới giai đoạn tương ứng. Concrete policies có thể là:
+Reusable advice simply calls the policy at the appropriate stage. Concrete policies may be:
 
-- SecurityAuditPolicy.
-- PerformanceEventPolicy.
-- BusinessOperationTracePolicy.
+- `SecurityAuditPolicy`.
+- `PerformanceEventPolicy`.
+- `BusinessOperationTracePolicy`.
 
-Nhưng **không phải mọi EventPolicy implementation đều có cùng bảo đảm độ bền**. Mechanism cần nêu rõ event sink, failure policy, thread safety và versioning.
+However, **not every `EventPolicy` implementation provides the same durability guarantees**. The mechanism must specify the event sink, failure policy, thread safety, and versioning.
 
-### 9.1. Có nên tạo class riêng cho từng policy?
+### 9.1. Should each policy be a separate class?
 
-Nếu khác biệt chỉ là dữ liệu, tạo một instance immutable cấu hình thường đủ. Nếu khác biệt là thuật toán (vd. policy threshold theo percentile hoặc exception classifier nhiều rules), class/Strategy riêng có thể rõ hơn.
+If differences are purely data, creating configured immutable instances usually suffices. If differences are algorithmic (e.g., percentile-based thresholds or multi-rule exception classifiers), separate classes/Strategies can be clearer.
 
-Phân biệt **reuse behavior** và **reuse data shape** để tránh cả duplicate code lẫn một switch statement quá lớn.
+Distinguish **behavior reuse** from **data-shape reuse** to avoid both code duplication and giant switch statements.
 
 ### 9.2. Function parameters
 
-Java có thể truyền Predicate, Function, BiPredicate hoặc functional interfaces riêng để cấu hình policy. Khi policy phải được audit, versioning hoặc serialization, một named class/record có thể dễ theo dõi hơn một lambda vô danh.
+Java can pass `Predicate`, `Function`, `BiPredicate`, or custom functional interfaces to configure policies. When policies must be audited, versioned, or serialized, named classes/records are easier to track than anonymous lambdas.
 
-Không tùy tiện serialize arbitrary lambdas chỉ để lưu policy; một declarative policy schema có thể dễ quản trị và validate hơn.
+Do not serialize arbitrary lambdas just to persist policies; a declarative policy schema is easier to govern and validate.
 
-## 10. Phân biệt pointcut tái sử dụng và advice tái sử dụng
+## 10. Distinguishing reusable pointcuts from reusable advice
 
-Một số AOP languages cho phép **named pointcuts**, **abstract pointcuts** hoặc **abstract aspects** để tách nơi nào được match khỏi hành vi áp dụng.
+Some AOP languages provide **named pointcuts**, **abstract pointcuts**, or **abstract aspects** to separate where matching occurs from what behavior applies.
 
-Về mặt kiến trúc:
+Architecturally:
 
 ~~~text
 Abstract mechanism:
@@ -532,33 +532,33 @@ Concrete binding B:
     policy = inventoryAudit
 ~~~
 
-Đây là giả mã để biểu diễn thiết kế, không phải cú pháp hợp lệ chung của mọi AOP language.
+This is pseudocode illustrating design, not valid syntax across all AOP languages.
 
-### 10.1. Named pointcut
+### 10.1. Named pointcuts
 
-Một pointcut được đặt tên giúp tránh lặp lại một expression dài trên nhiều advices. Tuy nhiên trùng pointcut và trùng advice body là **hai vấn đề khác**:
+A named pointcut avoids repeating a long expression across multiple advices. However, duplicated pointcuts and duplicated advice bodies are **two distinct problems**:
 
-- Named pointcut giảm lặp quy tắc chọn join points.
-- Shared advice mechanism/policy Strategy giảm lặp xử lý return/error/cleanup.
+- Named pointcuts reduce repetition of join-point selection rules.
+- Shared advice mechanisms/policy Strategies reduce repetition of return/error/cleanup handling.
 
-### 10.2. Abstract aspect hoặc template
+### 10.2. Abstract aspects or templates
 
-Một abstract aspect có thể định nghĩa skeleton, còn concrete aspect chọn pointcut hoặc policy trong phạm vi ngôn ngữ hỗ trợ. Các chi tiết như method override, kiểu generic và context binding khác nhau giữa engines.
+An abstract aspect can define the skeleton while concrete aspects choose pointcuts or policies within language limits. Details such as method overriding, generics, and context binding vary across engines.
 
-Không suy rằng mọi AOP language đều cho override pointcut như override Java method; kiểm tra semantics công cụ nếu dùng thật.
+Do not assume every AOP language overrides pointcuts like Java method overriding; verify tool semantics before real use.
 
-### 10.3. Một aspect hay nhiều aspect instances?
+### 10.3. One aspect or multiple aspect instances?
 
-Một reusable mechanism không nhất thiết chỉ có một aspect instance. Nếu engine tạo aspect per-target hoặc per-flow, mỗi instance có thể có policy/config riêng. Ngược lại, shared aspect instance có thể dùng cùng immutable Policy cho nhiều threads.
+A reusable mechanism does not necessarily have only one aspect instance. If the engine instantiates aspects per-target or per-flow, each instance can hold its own policy/config. Conversely, a shared aspect instance can safely use the same immutable `Policy` across threads.
 
-**Policy object bất biến** giúp tránh race ở cấu hình, nhưng không bảo đảm state của target hay sink cũng thread-safe.
+**Immutable policy objects** prevent configuration races, though they do not guarantee the target or sink is thread-safe.
 
-## 11. Context nên là input tường minh
+## 11. Context should be an explicit input
 
-Chính sách đôi khi cần:
+Policies sometimes need:
 
 - Operation ID.
-- Actor/tenant đã được xác thực.
+- Authenticated actor/tenant.
 - Method metadata.
 - Target identity.
 - Result category.
@@ -568,7 +568,7 @@ Chính sách đôi khi cần:
 - Elapsed time.
 - Policy version.
 
-Đóng gói vào một context object với hợp đồng rõ:
+Package them into a context object with a clear contract:
 
 ~~~java
 record OperationContext(
@@ -579,48 +579,48 @@ record OperationContext(
 ) {}
 ~~~
 
-Đây là snippet minh họa, không phải implementation xác thực actor. Chỉ nên đưa dữ liệu cần cho policy; không biến context thành một global mutable bag.
+This is an illustrative snippet, not an actor authentication implementation. Include only data needed by policies; do not turn context into a global mutable bag.
 
-### 11.1. Thông tin đáng tin và không đáng tin
+### 11.1. Trusted vs. untrusted information
 
-Một request parameter như "role=admin" do client gửi không tự là authenticated actor role. Security policies cần context có nguồn tin cậy, được kiểm tra authorization theo từng resource và được áp trước side effect không được phép.
+A client-sent request parameter like `"role=admin"` is not automatically an authenticated actor role. Security policies require context from trusted sources, resource-level authorization checks, and enforcement prior to unauthorized side effects.
 
-Tham số hóa security bằng một boolean "allowed" do caller có thể tự điều khiển là **đưa quyết định quyền cho bên không đáng tin**.
+Parameterizing security via a caller-controlled `"allowed"` boolean **hands authorization decisions to an untrusted party**.
 
-### 11.2. Capture immutable snapshot
+### 11.2. Capturing an immutable snapshot
 
-Nếu policy cần dùng cùng actor, tenant và policy version xuyên suốt operation, capture một immutable snapshot tại boundary phù hợp. Đọc các mutable global fields tại nhiều điểm có thể tạo inconsistent decisions trong cùng invocation.
+If a policy needs consistent actor, tenant, and policy version throughout an operation, capture an immutable snapshot at the appropriate boundary. Reading mutable global fields at multiple stages can yield inconsistent decisions within the same invocation.
 
-## 12. Policy lookup: tĩnh, theo operation hay theo invocation?
+## 12. Policy lookup: static, per-operation, or per-invocation?
 
-Có một số cách resolve policy:
+Several ways exist to resolve policies:
 
-| Cách | Đặc điểm | Rủi ro |
+| Approach | Characteristics | Risks |
 |---|---|---|
-| Inject immutable Policy cố định | Dễ test, không phải lookup mỗi call | Khó thay đổi runtime nếu cần |
-| Immutable map operation → Policy | Chọn theo key, cấu hình rõ | Key mapping sai hoặc missing policy |
-| Registry có version | Có thể reload policy | In-flight invocation dùng version nào? |
-| Policy function theo context | Linh hoạt theo actor/operation | Cần threat model và purity |
-| Annotation/metadata mapping | Dễ gắn với type/method | Reflection/caching/class loader cần quản lý |
-| Remote policy service | Quyết định cập nhật tập trung | Network, timeouts, failure semantics |
+| Inject fixed immutable `Policy` | Easy to test, no per-call lookup | Hard to change at runtime if needed |
+| Immutable map `operation → Policy` | Key-based selection, clear configuration | Wrong key mapping or missing policy |
+| Versioned registry | Supports policy reload | Which version do in-flight invocations use? |
+| Context-based policy function | Flexible by actor/operation | Needs threat modeling and purity |
+| Annotation/metadata mapping | Easy attachment to types/methods | Reflection, caching, and class loader management |
+| Remote policy service | Centralized rule updates | Network, timeouts, failure semantics |
 
-Một lời gọi nên xác định rõ **policy được resolve lúc nào**, có được thay đổi giữa before và after hay không, và exception nào đến từ policy lookup.
+Each call must specify **when the policy is resolved**, whether it can change between before and after, and what exceptions arise from policy lookup.
 
-### 12.1. Missing policy: fail-open hay fail-closed?
+### 12.1. Missing policy: fail-open or fail-closed?
 
-- Logging best-effort thiếu config có thể dùng một conservative default theo chính sách vận hành.
-- Authorization hoặc audit bắt buộc thiếu config có thể phải **fail-closed**.
-- Một registry lỗi không nên tự động biến "no policy" thành "allow" đối với những operation nhạy cảm.
+- Best-effort logging missing config may fall back to a conservative default per operational policy.
+- Mandatory authorization or audit missing config may require **fail-closed**.
+- A failing registry must never silently turn “no policy” into “allow” for sensitive operations.
 
-Default policy là **quyết định nghiệp vụ/bảo mật**, không chỉ kỹ thuật.
+Default policy is a **business/security decision**, not merely technical.
 
-### 12.2. Policy version cho trace
+### 12.2. Policy version for tracing
 
-Ghi policy ID/version nếu cần audit. Khi điều tra hai requests xử lý khác nhau, biết hai invocations dùng rule versions nào thường quan trọng hơn biết chỉ method name.
+Record policy ID/version when auditing requires it. When investigating two requests handled differently, knowing which rule versions each invocation used often matters more than knowing just the method name.
 
-## 13. Dynamic reload và tính nhất quán trong một lời gọi
+## 13. Dynamic reload and consistency within an invocation
 
-Nếu application muốn đổi policy mà không khởi động lại, một registry có thể giữ **volatile reference đến immutable PolicySet**:
+If an application wants to change policies without restarting, a registry can hold a **volatile reference to an immutable `PolicySet`**:
 
 ~~~text
 PolicySet version 5
@@ -630,33 +630,33 @@ reload creates a NEW immutable PolicySet version 6
 publish new reference atomically
 ~~~
 
-Một around advice có thể capture snapshot tại entry và dùng snapshot cho toàn bộ before/success/failure/finally.
+Around advice can capture the snapshot on entry and use it across before/success/failure/finally.
 
-Nếu mỗi hook lại đọc registry mới, một invocation có thể:
+If each hook re-reads the latest registry, an invocation could see:
 
 ~~~text
 before under version 5
 after under version 6
 ~~~
 
-Điều này có thể gây event schema khác nhau hoặc exception policy inconsistency.
+This can produce mismatched event schemas or inconsistent exception policies.
 
-### 13.1. Atomic reference không thay thế compound correctness
+### 13.1. Atomic references do not replace compound correctness
 
-Dùng volatile/AtomicReference để publish immutable snapshot giúp visibility, nhưng nếu version update phải tương quan với resource state, transaction hoặc distributed policy propagation, cần giao thức consistency phù hợp. Đừng suy “có volatile” là đã bảo đảm cùng version trên mọi processes.
+Using `volatile`/`AtomicReference` to publish immutable snapshots provides visibility, yet if version updates must align with resource state, transactions, or distributed propagation, an appropriate consistency protocol is needed. Do not equate “uses volatile” with cross-process version consistency.
 
-### 13.2. Không mutate PolicySet đang được dùng
+### 13.2. Never mutate a `PolicySet` while in use
 
-Nếu một shared HashMap policy bị mutate trực tiếp trong lúc nhiều invocations đọc, có data race hoặc inconsistent view. Dùng immutable copy + atomic swap, hoặc một concurrent map và semantics cập nhật rõ, thay vì mutate object đang được chia sẻ.
+If a shared `HashMap` of policies is mutated directly while invocations read it, data races or inconsistent views occur. Use immutable copies + atomic swaps, or a concurrent map with clear update semantics, rather than mutating shared objects in place.
 
-## 14. Policy composition: nhiều quy tắc đồng thời
+## 14. Policy composition: multiple active rules
 
-Một operation có thể cần audit, tracing và performance metrics. Hai lựa chọn:
+An operation may need auditing, tracing, and performance metrics. Two options exist:
 
-1. Nhiều aspects khác nhau, mỗi aspect có policy riêng.
-2. Một instrumentation mechanism kết hợp nhiều event policies theo trình tự có kiểm soát.
+1. Multiple separate aspects, each with its own policy.
+2. One instrumentation mechanism combining multiple event policies in controlled sequence.
 
-Ví dụ:
+Example:
 
 ~~~text
 AuditPolicy + TracePolicy + PerformancePolicy
@@ -668,153 +668,153 @@ AuditPolicy + TracePolicy + PerformancePolicy
          Around engine
 ~~~
 
-Để composition an toàn cần quyết định:
+For safe composition, decide:
 
-- Thứ tự gọi các policies.
-- Mỗi policy có thể throw không?
-- Khi policy A từ chối, có gọi policy B không?
-- Có phát trùng record không?
-- Lỗi của telemetry policy có làm fail nghiệp vụ không?
-- Có resource state riêng cần cleanup không?
-- Có được reorder vì tối ưu hiệu năng không?
+- Order of policy invocation.
+- Can each policy throw?
+- If policy A denies, is policy B called?
+- Are duplicate records emitted?
+- Does a telemetry policy error fail business execution?
+- Is there per-policy resource state needing cleanup?
+- May policies be reordered for performance optimization?
 
-### 14.1. Không trộn policy quyết định với policy chỉ quan sát
+### 14.1. Do not mix decision policies with observation-only policies
 
-Authorization policy có thể **từ chối proceed**. Logging policy lý tưởng **chỉ quan sát** và không đổi business result trừ khi contract về audit failure quy định rõ.
+An authorization policy can **refuse to proceed**. A logging policy ideally **only observes** and does not alter business results unless an audit-failure contract explicitly mandates it.
 
-Khi một CompositePolicy có cả hai, phải nêu rõ stage ra quyết định trước khi làm side effects, và stage instrumentation sau. Không giao toàn quyền gọi proceed cho một plugin policy không đáng tin.
+When a `CompositePolicy` contains both, explicitly run decision stages before side effects and instrumentation stages afterward. Never hand `proceed` control to an untrusted plugin policy.
 
-### 14.2. Precedence của nhiều around advices
+### 14.2. Precedence of multiple around advices
 
 ~~~text
 Audit(Trace(Business))
 ~~~
 
-Khi thành công: Audit.before → Trace.before → Business → Trace.after → Audit.after.
+On success: `Audit.before → Trace.before → Business → Trace.after → Audit.after`.
 
-Khi lỗi: inner finally/exception handler chạy trước outer. Đổi thứ tự có thể làm audit thấy hoặc không thấy transaction commit exception, hoặc làm đo latency bao gồm/không bao gồm logging. **Tham số hóa không loại bỏ nhu cầu xác định precedence rõ ràng.**
+On failure: inner finally/exception handlers run before outer ones. Changing order can determine whether audit sees a transaction commit exception or whether latency includes logging overhead. **Parameterization does not eliminate the need for explicit precedence.**
 
-## 15. Truyền result và exception cho policy an toàn
+## 15. Passing results and exceptions safely to policies
 
-Một policy logging thường không cần full result object. Nếu toSuccessEvent nhận result và gọi toString vô điều kiện, có thể:
+A logging policy usually does not need the full result object. If `toSuccessEvent` receives the raw result and calls `toString` unconditionally, it may:
 
-- Lộ dữ liệu nhạy cảm.
-- Gây chi phí serialization lớn.
-- Kích hoạt lazy-loading hoặc side effects.
-- Gặp exception trong toString.
-- Tạo recursion nếu logger cũng được aspect match.
+- Expose sensitive data.
+- Incur heavy serialization cost.
+- Trigger lazy-loading or side effects.
+- Encounter an exception inside `toString`.
+- Cause recursion if the logger is also matched by an aspect.
 
-Thay vì truyền raw result cho mọi policy, có thể tạo một **whitelisted result summary** theo domain và data classification.
+Rather than passing raw results to every policy, produce a **whitelisted result summary** aligned with domain and data classification.
 
 ### 15.1. Exception policy
 
-Một failure policy có thể chọn:
+A failure policy may choose to:
 
-- Log exception class, không log message.
-- Log error code cố định.
-- Redact stack trace paths/secrets.
-- Group errors để đo metrics.
-- Retry một nhóm lỗi được xác định.
-- Translate exception ở một boundary được công bố.
+- Log exception class without message.
+- Log a fixed error code.
+- Redact stack-trace paths/secrets.
+- Group errors for metrics.
+- Retry a specified set of errors.
+- Translate exceptions at a published boundary.
 
-**Không mặc định mọi error cần log raw stack trace.** Một policy rõ giúp mọi operations áp cùng redaction rules.
+**Do not assume every error should log a raw stack trace.** A clear policy ensures every operation applies consistent redaction rules.
 
-### 15.2. Giữ lỗi gốc khi policy thất bại
+### 15.2. Preserving the original error when a policy fails
 
-Nếu logging policy throw trong lúc target đã throw, nó có thể che original exception. Có thể yêu cầu best-effort logging failure, giữ original error và lưu secondary diagnostics theo contract; audit bắt buộc có thể cần fail-closed.
+If a logging policy throws while the target already threw, it can mask the original exception. Best-effort logging failures may preserve the original error and record secondary diagnostics per contract; mandatory audit may require fail-closed behavior.
 
-Với try/finally, cleanup có thể throw và thay original error nếu không quản lý. Khi có AutoCloseable, Java try-with-resources cung cấp suppressed exceptions cho lỗi close phát sinh đồng thời với lỗi body.
+With `try/finally`, cleanup can throw and replace the original error if unmanaged. With `AutoCloseable`, Java try-with-resources supplies suppressed exceptions when a close failure coincides with a body failure.
 
-Không có một exception policy thích hợp cho tất cả concerns: định nghĩa riêng cho logging, security, transaction, retry và audit.
+No single exception policy fits every concern: define separate ones for logging, security, transactions, retries, and auditing.
 
-## 16. Retry policy là ví dụ cần phân biệt semantics
+## 16. Retry policy: an example requiring distinct semantics
 
-Một retry policy có thể gồm:
+A retry policy may include:
 
 - Maximum attempts.
 - Backoff strategy.
-- Predicate chọn retriable exception.
+- Predicate selecting retriable exceptions.
 - Deadline/cancellation.
 - Idempotency/side-effect rules.
 - Attempt ID/correlation.
-- Transaction per attempt.
+- Per-attempt transactions.
 
-Cơ chế retry dùng policy cho **điều kiện tiếp tục hoặc dừng**. Nó có thể gọi proceed **nhiều lần** nếu AOP engine hỗ trợ và contract cho phép.
+The retry mechanism consults the policy for **continue or stop conditions**. It can call `proceed` **multiple times** if the AOP engine allows and the contract permits.
 
-### 16.1. Không dùng lại advice code bằng cách copy/paste
+### 16.1. Do not reuse advice code via copy/paste
 
-Nếu ba operations retry cùng một điều kiện lỗi và chỉ khác maxAttempts, nên có một retry mechanism và ba policies. Khi sửa overflow/backoff/cancellation, chỉ thay một implementation.
+If three operations retry on the same error condition differing only in `maxAttempts`, use one retry mechanism and three policies. Fixes to overflow, backoff, or cancellation then update one implementation.
 
-### 16.2. Nhưng policy không thể tạo idempotency từ con số
+### 16.2. Policies cannot conjure idempotency out of thin air
 
-Một thao tác charge đã gửi request tới hệ thống bên ngoài không trở nên an toàn để retry chỉ vì RetryPolicy.maxAttempts = 3. Cần idempotency key và xác định result của attempt trước.
+A charge operation that has already sent an external request does not become safe to retry merely because `RetryPolicy.maxAttempts = 3`. An idempotency key and verification of prior attempt outcomes are required.
 
-### 16.3. Transaction scope và retry order
+### 16.3. Transaction scope and retry order
 
 ~~~text
 Retry(Transaction(Business))
 ~~~
 
-Có thể tạo transaction mới mỗi attempt nếu transaction aspect mở scope mỗi lần proceed.
+This can start a fresh transaction per attempt if the transaction aspect opens a scope on each `proceed`.
 
 ~~~text
 Transaction(Retry(Business))
 ~~~
 
-Có thể retry nhiều lần bên trong một transaction đang bị rollback-only hoặc giữ locks lâu. Cần chọn precedence phù hợp invariant. Một policy parameterization tốt phải làm rõ **nơi cơ chế retry bao transaction**.
+This can retry repeatedly inside a transaction marked rollback-only or hold locks for a long time. Choose precedence matching invariants. Good policy parameterization clarifies **where retry wraps transactions**.
 
-## 17. Performance policy và ngưỡng đo
+## 17. Performance policies and measurement thresholds
 
-Một timer advice có thể chia sẻ cùng skeleton, thay đổi policy về:
+A timer advice can share the same skeleton while varying policy on:
 
-- Operation nào được đo.
-- Ngưỡng slow call (ms).
+- Which operations are measured.
+- Slow-call threshold (ms).
 - Success/failure event schema.
 - Sampling rate.
 - Tagging/correlation.
-- Độ phân giải và clock source.
+- Resolution and clock source.
 
-### 17.1. Đo đúng boundary
+### 17.1. Measuring the right boundary
 
-Nếu muốn đo elapsed time của Business, ghi time ngay trước/ sau proceed. Nếu muốn đo **toàn bộ transaction completion**, timer phải bao cả transaction wrapper. Không chỉ sửa threshold để giải quyết boundary semantics.
+To measure Business elapsed time, capture timestamps immediately before and after `proceed`. To measure **full transaction completion**, the timer must wrap the transaction wrapper as well. Do not tweak thresholds to compensate for wrong boundary semantics.
 
 ### 17.2. Clock
 
-Với elapsed duration trong Java, ưu tiên một monotonic time source như System.nanoTime thay vì lấy chênh lệch wall-clock timestamps. Policy định nghĩa threshold, mechanism chọn clock và thực hiện đo nhất quán.
+For elapsed duration in Java, prefer a monotonic time source such as `System.nanoTime` instead of subtracting wall-clock timestamps. Policy defines thresholds; the mechanism picks the clock and measures consistently.
 
-### 17.3. Sampling và chi phí
+### 17.3. Sampling and cost
 
-Nếu sampling policy chỉ chọn 1% requests, có thể giảm cost của expensive event serialization, nhưng runtime interceptor/check vẫn có chi phí. Nếu metric/audit bắt buộc thì không được sampling làm mất sự kiện quan trọng theo policy.
+If a sampling policy selects only 1% of requests, it reduces expensive event serialization cost, though runtime interceptor/check overhead remains. Mandatory metrics or audits must not be sampled away in violation of policy.
 
-Sampling phải xác định theo request ID, trace ID hoặc probabilistic random để không tạo bias ngoài ý muốn; không dùng một shared mutable Random không an toàn theo cách sai.
+Sampling should be deterministic per request/trace ID or use proper probabilistic randomness without unintended bias; avoid unsafe shared mutable `Random` instances.
 
-## 18. Authorization policy: mức độ nguy hiểm khi tham số hóa sai
+## 18. Authorization policies: the danger of mis-parameterization
 
-Policy tái sử dụng có thể làm authorization rules dễ kiểm toán, nhưng cũng có thể làm **một sai sót áp dụng rộng**.
+Reusable policies make authorization rules easier to audit, yet also allow **one mistake to apply widely**.
 
-Các nguyên tắc:
+Principles:
 
-- Policy decision phải dựa identity đã authenticated, operation và resource.
-- Một caller không đáng tin không được chọn policy ID để nâng quyền.
-- Missing policy xử lý fail-closed khi yêu cầu.
-- Denial trước side effect không được phép.
-- Resource-level authorization có thể cần kiểm tra bên trong transaction để tránh TOCTOU.
-- Việc log denial phải không rò token, password hoặc PII.
-- Một authorization policy có thể ném exception/return decision, nhưng không được tùy tiện swallow denial ở advice ngoài.
+- Policy decisions must rely on authenticated identity, operation, and resource.
+- Untrusted callers must never choose a privileged policy ID.
+- Missing policies fail-closed when required.
+- Denial occurs before unauthorized side effects.
+- Resource-level authorization may need checks inside a transaction to avoid TOCTOU.
+- Denial logs must not leak tokens, passwords, or PII.
+- Authorization policies may throw or return deny decisions, and outer advice must not arbitrarily swallow denials.
 
-### 18.1. Policy reuse không thay scope coverage
+### 18.1. Policy reuse does not replace scope coverage
 
-Một pointcut chỉ match các calls đi qua proxy có thể bị bypass bởi một direct target reference hoặc self-invocation tùy mechanism. Dù policy authorization hoàn hảo, operation không được intercept sẽ không được bảo vệ bởi policy đó.
+A pointcut matching only proxy calls can be bypassed by direct target references or self-invocations depending on the mechanism. Even a flawless authorization policy leaves unintercepted operations unprotected.
 
-Vì vậy review phải kiểm tra **tập join points được bao phủ**, không chỉ nội dung policy object.
+Reviews must therefore inspect **the covered join-point set**, not only the policy object's contents.
 
-### 18.2. Security policy per tenant
+### 18.2. Per-tenant security policies
 
-Nếu mỗi tenant có rule khác, sử dụng mapping tenant ID → immutable policy có xác thực và authorization của tenant context. Không để mutable singleton field currentTenant đổi theo thread, gây context mixing giữa requests.
+If each tenant has different rules, map tenant ID → immutable policy with verified and authorized tenant context. Never store `currentTenant` in a mutable singleton field updated per thread, risking context mixing across requests.
 
-## 19. Thread safety và state ownership
+## 19. Thread safety and state ownership
 
-Một reusable advice có thể được nhiều threads gọi đồng thời. Chính sách bất biến thường dễ chia sẻ nhưng mechanism vẫn có thể chứa state:
+Reusable advice can be invoked concurrently by multiple threads. Immutable policies are easy to share, yet the mechanism can still hold state:
 
 ~~~text
 Shared around engine
@@ -824,7 +824,7 @@ Shared around engine
     Retry attempt index  -> per invocation local variable
 ~~~
 
-Nếu advice lưu currentPolicy vào một mutable field để đổi theo mỗi invocation:
+If advice stores `currentPolicy` in a mutable field swapped per invocation:
 
 ~~~text
 Thread A sets currentPolicy = AUDIT
@@ -832,67 +832,67 @@ Thread B sets currentPolicy = TRACE
 Thread A proceeds expecting AUDIT, sees TRACE
 ~~~
 
-Đây là context mixing. Tốt hơn là truyền Policy/reference qua local variable hoặc per-invocation context.
+This is context mixing. Pass `Policy` references via local variables or per-invocation contexts instead.
 
-### 19.1. Per-target aspect cũng có thể concurrent
+### 19.1. Per-target aspects can also be concurrent
 
-Một aspect instance gắn mỗi target không mặc nhiên thuộc một thread. Một target có thể được nhiều requests gọi. Introduced mutable fields, caches hoặc counters cần thread-safety tùy yêu cầu.
+An aspect instance bound per target does not belong to a single thread by default. One target can serve multiple concurrent requests. Introduced mutable fields, caches, or counters require thread safety as needed.
 
-### 19.2. ThreadLocal không thay policy registry
+### 19.2. ThreadLocal does not replace a policy registry
 
-ThreadLocal có thể lưu request context cho helper cùng thread, nhưng không phải nơi mặc định tốt để lưu mọi policy. Nó cần cleanup trong finally và không tự theo async work. Một policy immutable/versioned trong registry với per-request snapshot thường rõ hơn.
+`ThreadLocal` can hold request context for helpers on the same thread, yet is rarely ideal for storing all policies. It requires cleanup in `finally` and does not follow async work automatically. An immutable/versioned registry with per-request snapshots is usually clearer.
 
 ### 19.3. Async propagation
 
-Nếu advice trả CompletableFuture khi task chưa hoàn tất, after returning của wrapper có thể chỉ nhìn thấy future được tạo. Chính sách đo completion của task phải gắn vào completion boundary, truyền context hợp lệ và cleanup state khi task kết thúc; không coi scheduling success là business success.
+If advice wraps a method returning `CompletableFuture` before task completion, wrapper after-returning sees only future creation. Policies measuring task completion must attach to the completion boundary, propagate valid context, and clean up state when the task finishes; never treat scheduling success as business success.
 
-## 20. Lựa chọn cấu hình tĩnh hay policy nạp runtime
+## 20. Choosing static configuration vs. runtime-loaded policies
 
-| Tiêu chí | Compile/configure-time policy | Runtime-loaded policy |
+| Criterion | Compile/configure-time policy | Runtime-loaded policy |
 |---|---|---|
-| Khi đổi rule | Thường cần reconfigure/build/deploy | Có thể reload |
-| Type safety | Có cơ hội kiểm tra nhiều thứ sớm | Cần schema validation |
-| Độ phức tạp runtime | Thường thấp hơn | Lookup, versioning, consistency |
-| Khả năng audit | Dễ gắn với artifact version | Cần policy ID/version logs |
-| Rủi ro | Rule lỗi lan qua deploy | Reload sai giữa chừng, stale nodes |
-| Testing | Fixtures cố định | Cần old/new/in-flight cases |
+| Changing rules | Usually needs reconfigure/build/deploy | Can reload |
+| Type safety | More checks caught early | Needs schema validation |
+| Runtime complexity | Typically lower | Lookup, versioning, consistency |
+| Auditability | Easily tied to artifact version | Needs policy ID/version logs |
+| Risk | Bad rule ships via deploy | Mid-flight bad reload, stale nodes |
+| Testing | Fixed fixtures | Needs old/new/in-flight cases |
 
-Không phải càng dynamic càng tốt. Nếu policy là invariant quan trọng và ít đổi, explicit immutable config lúc deploy có thể an toàn và dễ hiểu hơn remote policy resolution mỗi lần gọi.
+More dynamic is not always better. When a policy encodes a critical, rarely changing invariant, explicit immutable deploy-time config can be safer and clearer than per-call remote policy resolution.
 
-### 20.1. Runtime policy thay đổi ngoài ý muốn
+### 20.1. Unintended runtime policy changes
 
-Nếu registry dùng một Map mutable và nhiều threads update trực tiếp, có thể thiếu happens-before hoặc thấy inconsistent data. Dùng snapshot publication hoặc synchronization đúng.
+If a registry uses a mutable `Map` updated concurrently by multiple threads, missing happens-before edges or inconsistent views can occur. Use snapshot publication or proper synchronization.
 
-### 20.2. Không nạp code tùy ý từ nguồn không đáng tin
+### 20.2. Never load arbitrary code from untrusted sources
 
-Nếu policy dưới dạng expressions/scripts hoặc plugins, cần sandbox/security review, validation, resource limits và khả năng audit. Cơ chế advice có quyền chặn/mở business operation nên policy code có thể thành attack surface.
+If policies take the form of expressions, scripts, or plugins, enforce sandboxing/security reviews, validation, resource limits, and auditability. Because advice mechanisms can block or allow business operations, policy code becomes an attack surface.
 
-## 21. Thiết kế để tránh policy explosion
+## 21. Designing to avoid policy explosion
 
-Một hệ thống quá tham số hóa có thể tạo:
+Over-parameterizing a system can yield:
 
 ~~~text
 Policy A -> 12 flags
 Policy B -> 12 flags
 Policy C -> 12 flags
-... mọi tổ hợp đều có thể được tạo
+... any combination can be constructed
 ~~~
 
-Nếu flags tương tác, số combinations tăng nhanh và khó test hết. Giải pháp:
+When flags interact, combinations explode and become untestable. Solutions:
 
-1. Nhóm cấu hình theo concern: logging, retry, security, metrics.
-2. Sử dụng enums/named modes cho mutually exclusive choices.
-3. Ràng buộc combinations không hợp lệ trong constructor/factory.
-4. Dùng sealed policies nếu cần các variants có cấu trúc khác nhau.
-5. Tách aspects có **control-flow contract** khác nhau.
-6. Định nghĩa immutable defaults được review, không phụ thuộc những field optional khó hiểu.
-7. Có unit tests cho từng policy mode và integration tests cho composition.
+1. Group configurations by concern: logging, retry, security, metrics.
+2. Use enums/named modes for mutually exclusive choices.
+3. Reject invalid combinations in constructors/factories.
+4. Use sealed policies when variants require distinct structures.
+5. Separate aspects with different **control-flow contracts**.
+6. Define reviewed immutable defaults instead of relying on obscure optional fields.
+7. Write unit tests per policy mode and integration tests for composition.
 
-**Tái sử dụng không có nghĩa mọi thứ phải có cùng interface.** Một interface quá tổng quát như Policy.execute(Object[]) rất khó type-check, document và test.
+**Reuse does not mean everything must share one interface.** An overly generic interface like `Policy.execute(Object[])` is hard to type-check, document, and test.
 
-## 22. So sánh trước và sau refactor
+## 22. Before and after refactoring comparison
 
-### 22.1. Trước: lặp advice
+### 22.1. Before: duplicated advice
 
 ~~~text
 CreateAdvice:
@@ -911,9 +911,9 @@ UpdateAdvice:
     finally cleanup
 ~~~
 
-Sửa logic cleanup hoặc redaction phải sửa ba nơi.
+Fixing cleanup or redaction requires editing three places.
 
-### 22.2. Sau: shared mechanism và policy mapping
+### 22.2. After: shared mechanism and policy mapping
 
 ~~~text
 LoggingMechanism:
@@ -927,233 +927,233 @@ PolicyRegistry:
     update -> AUDIT_UPDATE
 ~~~
 
-Các policies khác nhau theo operation scope, event types, redaction và severity; tất cả dùng cùng tested execution skeleton.
+Policies differ in operation scope, event types, redaction, and severity; all share one tested execution skeleton.
 
-### 22.3. Lợi ích được kiểm chứng thế nào?
+### 22.3. How are the benefits verified?
 
-- Số bản copy của try/catch/finally giảm.
-- Một fix exception propagation áp dụng cho mọi variants.
-- Unit tests policy logic độc lập với AOP weaving.
-- Integration tests xác minh pointcut binding và advice precedence.
-- Review security rules đơn giản hơn vì redaction policy được định nghĩa nhất quán.
-- Có thể thêm operation mới bằng validated policy entry khi semantics giữ nguyên.
+- Fewer copies of try/catch/finally.
+- One fix to exception propagation applies across all variants.
+- Policy logic unit-tested independently of AOP weaving.
+- Integration tests verify pointcut bindings and advice precedence.
+- Reviewing security rules is simpler because redaction policy is defined consistently.
+- Adding a new operation requires only a validated policy entry when semantics match.
 
-### 22.4. Trường hợp refactor có thể thất bại
+### 22.4. When refactoring can fail
 
-Nếu CreateAdvice trước đây bắt exception và trả fallback còn DeleteAdvice phải rethrow, gộp thành một LoggingMechanism luôn rethrow có thể thay business contract. Cần tách concern hoặc mô hình hóa chính sách exception translation một cách tường minh, rồi kiểm tra caller contract.
+If `CreateAdvice` previously caught exceptions and returned a fallback while `DeleteAdvice` had to rethrow, merging them into one always-rethrowing `LoggingMechanism` alters the business contract. Either separate concerns or model exception translation policy explicitly, then verify caller contracts.
 
-Không chỉ so số dòng mã để tuyên bố refactor tương đương.
+Never claim refactor equivalence solely by comparing line counts.
 
-## 23. Thiết kế kiểm thử theo hai tầng
+## 23. Two-tier test design
 
-### 23.1. Unit test mechanism
+### 23.1. Mechanism unit tests
 
-Với một fake continuation có đếm số lần gọi:
+Using a fake continuation that counts invocations:
 
-- Policy không chọn operation: proceed một lần, không emit event.
-- Success được chọn: proceed một lần, đúng order before/success/finally.
-- Failure được chọn: exception được preserve/rethrow.
-- Log failure bị tắt: exception vẫn thoát.
-- Redaction bật: không có error message nhạy cảm.
-- Logging sink throw: exception policy được thực hiện như thiết kế.
-- Around short-circuit chỉ khi concern cho phép và có contract.
-- Finally vẫn chạy khi proceed throw.
-- Policy immutable không bị đổi khi caller mutate collection ban đầu.
+- Policy does not select operation: proceeds once, emits no events.
+- Selected success: proceeds once, exact before/success/finally order.
+- Selected failure: exception is preserved/rethrown.
+- Failure logging disabled: exception still propagates.
+- Redaction enabled: no sensitive error messages emitted.
+- Logging sink throws: exception policy executes as designed.
+- Around short-circuits only when concern permits and contract defines it.
+- Finally still executes when proceed throws.
+- Immutable policy cannot be altered by mutating the caller's original collection.
 
-### 23.2. Unit test policies
+### 23.2. Policy unit tests
 
-- Operation allowlist/denylist.
-- Mode log success/failure.
-- Redaction theo data classification.
-- Threshold/sampling.
+- Operation allowlists/denylists.
+- Success/failure logging modes.
+- Redaction by data classification.
+- Thresholds/sampling.
 - Missing policy defaults.
-- Policy version và validation.
-- Security deny/allow theo trusted context.
-- Retry classifier và max attempts.
-- Invalid combinations bị reject khi khởi tạo.
+- Policy versioning and validation.
+- Security deny/allow based on trusted context.
+- Retry classifier and max attempts.
+- Invalid combinations rejected at construction.
 
-### 23.3. Integration test AOP binding
+### 23.3. AOP binding integration tests
 
-- Pointcut thực sự match đúng methods/operations.
-- Không áp advice sai vào helper không thuộc scope.
-- Precedence giữa Audit/Trace/Transaction phù hợp semantics.
-- Direct target/self-invocation không bypass bảo mật ngoài dự kiến.
-- Generic/overloaded methods có pointcut đúng.
-- Nested calls không tạo log trùng ngoài policy.
-- Exception từ target/advice được quan sát đúng boundary.
-- Async completion/context propagation đúng.
+- Pointcuts actually match intended methods/operations.
+- Advice is not misapplied to out-of-scope helpers.
+- Precedence across Audit/Trace/Transaction matches semantics.
+- Direct target/self-invocation does not bypass security unexpectedly.
+- Generic/overloaded methods have accurate pointcuts.
+- Nested calls do not emit duplicate logs outside policy.
+- Target/advice exceptions are observed at the right boundary.
+- Async completion/context propagation works properly.
 
-### 23.4. Regression test cho policy reload
+### 23.4. Policy reload regression tests
 
-- Request đang chạy dùng snapshot policy nào?
-- Version cũ được dọn/giữ bao lâu?
-- Invalid new policy có bị reject mà không phá old policy?
-- Nhiều nodes có log đúng version đang dùng?
-- Thay đổi config không tạo data race hoặc leak state.
+- Which policy snapshot do in-flight requests use?
+- How long are old versions retained/cleaned up?
+- Are invalid new policies rejected without disrupting the active policy?
+- Do multiple nodes log the exact active version?
+- Do config updates avoid data races or state leaks?
 
-## 24. Ma trận tình huống thực hành
+## 24. Practical scenario matrix
 
-| Tình huống | Chính sách | Behavior kỳ vọng |
+| Scenario | Policy | Expected behavior |
 |---|---|---|
-| Create thành công | AUDIT, TRACE | Hai policies active theo precedence |
-| Delete thành công | AUDIT | Chỉ event của AUDIT |
-| Read không chọn | AUDIT/TRACE đều skip | Proceed, không emit log |
-| Create throw | AUDIT redact failure | Lỗi vẫn được rethrow |
-| Failure logging disabled | TRACE | Không log failure nhưng không nuốt lỗi |
-| Policy config thiếu | Security fail-closed | Không tự allow operation |
-| Request chứa secret | Redaction mandatory | Không log raw token/payload |
-| Policy immutable | Set.copyOf | Caller không mutate selection set |
-| Policy version đổi | Snapshot | Một invocation dùng version nhất quán |
-| Retry attempt | RetryPolicy | Không vượt limit, idempotency rõ |
-| Async task | CompletionPolicy | Không log task success ngay khi schedule |
-| Logging sink down | Explicit failure mode | Không ngẫu nhiên che original error |
-| Multiple aspects | Precedence configured | Log/transaction semantics đúng |
-| Method overload | Pointcut method identity | Không lẫn các overloads |
-| Direct target call | Coverage tested | Không bypass required enforcement |
-| Shared mutable collaborator | Thread safety | Không race/context mixing |
-| Rate limit exact | Atomic reservation | Không check-then-increment race |
-| Audit committed event | Transaction-outcome policy | Không gọi success trước commit |
-| New operation | Validated registry entry | Không phải copy advice skeleton |
+| Create succeeds | AUDIT, TRACE | Both policies active per precedence |
+| Delete succeeds | AUDIT | AUDIT events only |
+| Read unselected | AUDIT/TRACE both skip | Proceeds, no logs emitted |
+| Create throws | AUDIT redacts failure | Error still rethrown |
+| Failure logging disabled | TRACE | Does not log failure, does not swallow error |
+| Policy config missing | Security fail-closed | Does not silently allow operation |
+| Request contains secrets | Mandatory redaction | No raw tokens/payloads logged |
+| Policy immutable | `Set.copyOf` | Caller cannot mutate selection set |
+| Policy version changes | Snapshot | Single invocation uses consistent version |
+| Retry attempt | `RetryPolicy` | Respects limit, explicit idempotency |
+| Async task | CompletionPolicy | Does not log task success at schedule time |
+| Logging sink down | Explicit failure mode | Does not accidentally mask original error |
+| Multiple aspects | Configured precedence | Accurate log/transaction semantics |
+| Method overload | Pointcut method identity | Does not confuse overloads |
+| Direct target call | Tested coverage | Does not bypass required enforcement |
+| Shared mutable collaborator | Thread safety | No races/context mixing |
+| Exact rate limit | Atomic reservation | No check-then-increment race |
+| Committed audit event | Transaction-outcome policy | Never declares success before commit |
+| New operation | Validated registry entry | No need to copy advice skeleton |
 
-## 25. Các lỗi thường gặp
+## 25. Common mistakes
 
-**Lỗi 1 — Chép nguyên advice chỉ để thay một ngưỡng.** Sửa chung sẽ không đồng bộ.
+**Mistake 1 — Copying entire advice just to change a threshold.** Common fixes drift out of sync.
 
-**Lỗi 2 — Chỉ dùng named pointcut mà vẫn copy/paste toàn bộ advice body.** Chưa giải quyết duplication của mechanism.
+**Mistake 2 — Using named pointcuts while still copy-pasting advice bodies.** Fails to eliminate mechanism duplication.
 
-**Lỗi 3 — Dùng một giant aspect có hàng chục booleans.** Tạo nhiều tổ hợp khó kiểm chứng.
+**Mistake 3 — Using a giant aspect with dozens of booleans.** Creates untestable combinations.
 
-**Lỗi 4 — Policy có thể gọi proceed tùy ý khi thực sự chỉ cần ghi log.** Làm thay control-flow contract.
+**Mistake 4 — Allowing a logging-only policy to call `proceed` arbitrarily.** Breaks control-flow contracts.
 
-**Lỗi 5 — logFailure=false nghĩa là nuốt exception.** Không; log selection và business error propagation độc lập.
+**Mistake 5 — Thinking `logFailure=false` means swallowing exceptions.** No; logging selection and business error propagation are independent.
 
-**Lỗi 6 — Logging success đồng nghĩa transaction committed.** Không nếu boundary chưa bao commit.
+**Mistake 6 — Treating method-return success logging as transaction commit.** Not unless the boundary includes commit.
 
-**Lỗi 7 — Một immutable Policy khiến toàn bộ system thread-safe.** Target/sink/collaborators có thể mutable.
+**Mistake 7 — Assuming an immutable `Policy` makes the whole system thread-safe.** Targets, sinks, and collaborators may still be mutable.
 
-**Lỗi 8 — Dùng mutable field currentPolicy trong shared advice.** Có thể mix policies giữa threads.
+**Mistake 8 — Storing `currentPolicy` in a mutable field on shared advice.** Mixes policies across threads.
 
-**Lỗi 9 — Mỗi hook đọc một policy version khác.** In-flight invocation bị inconsistent.
+**Mistake 9 — Each hook reading a different policy version.** In-flight invocations become inconsistent.
 
-**Lỗi 10 — Để user input chọn authorization policy đặc quyền.** Tạo privilege escalation.
+**Mistake 10 — Letting user input select privileged authorization policies.** Creates privilege escalation.
 
-**Lỗi 11 — Thiếu policy thì allow tất cả.** Không phù hợp với fail-closed security requirements.
+**Mistake 11 — Allowing all when a policy is missing.** Unsafe for fail-closed security requirements.
 
-**Lỗi 12 — Log raw result hoặc exception message theo một flag tiện lợi.** Có thể làm lộ dữ liệu.
+**Mistake 12 — Logging raw results or exception messages under a convenience flag.** Risks data leakage.
 
-**Lỗi 13 — Shared retry mechanism mà không xét idempotency.** Có thể nhân đôi side effects.
+**Mistake 13 — Sharing a retry mechanism without considering idempotency.** Can duplicate side effects.
 
-**Lỗi 14 — Gắn runtime guard vào mọi helper.** Tăng overhead candidate checking không cần thiết.
+**Mistake 14 — Attaching runtime guards to every helper.** Adds needless candidate-checking overhead.
 
-**Lỗi 15 — Runtime filter thay thế pointcut coverage.** Một method không bị intercept sẽ không qua policy.
+**Mistake 15 — Relying on runtime filters instead of pointcut coverage.** Unintercepted methods never reach the policy.
 
-**Lỗi 16 — Gộp audit bắt buộc và telemetry best-effort thành cùng failure mode.** Hai concerns có contracts khác nhau.
+**Mistake 16 — Merging mandatory audit and best-effort telemetry under one failure mode.** Two concerns with different contracts.
 
-**Lỗi 17 — Config loading không validation.** Lỗi chỉ xuất hiện ở runtime sau deploy.
+**Mistake 17 — Loading configuration without validation.** Errors surface only at runtime after deploy.
 
-**Lỗi 18 — Tái sử dụng advice mà không kiểm soát precedence.** Thứ tự có thể làm log outcomes sai.
+**Mistake 18 — Reusing advice without controlling precedence.** Order can misreport outcomes.
 
-**Lỗi 19 — Thay operation name mà quên policy registry.** Coverage có thể bị mất im lặng.
+**Mistake 19 — Renaming an operation while forgetting the policy registry.** Coverage silently vanishes.
 
-**Lỗi 20 — Chỉ unit test policy object, không test actual weaving/proxy boundary.** Có thể không hề có invocation được bảo vệ.
+**Mistake 20 — Unit-testing only policy objects without testing actual weaving/proxy boundaries.** Real invocations might not be protected at all.
 
-## 26. Quy trình thiết kế một advice tái sử dụng
+## 26. Process for designing reusable advice
 
-1. **Liệt kê các bản advice đang trùng nhau** và chỉ ra những dòng khác nhau.
-2. **Xác định invariant chung**: số lần proceed, exception propagation, resource cleanup, event semantics.
-3. **Tách những khác biệt thành policy fields hoặc Strategy methods**.
-4. **Chọn representation có nghĩa**: named enum, record, interface thay vì nhiều flags lẫn lộn.
-5. **Validate policy khi tạo** và document defaults/missing policy behavior.
-6. **Thu hẹp pointcut candidate set** bằng tiêu chí tĩnh nếu có thể.
-7. **Xác định runtime policy lookup** theo operation và trusted context.
-8. **Capture immutable policy/context snapshot** mỗi invocation khi cần.
-9. **Giữ mechanism stateless** hoặc bảo vệ shared mutable collaborators.
-10. **Thiết kế exception policy** rõ cho business failure, policy failure, logger failure.
-11. **Kiểm tra các concerns làm đổi control flow** như retry/security riêng.
-12. **Cấu hình precedence** với transaction, logging, security và các aspects khác.
-13. **Viết unit tests** cho mechanism và cho từng policy độc lập.
-14. **Viết integration tests** cho pointcut, weaving, proxy, self-invocation, async.
-15. **Đo chi phí runtime** sau khi đã chứng minh correctness.
-16. **Ghi decision record** để người sau biết vì sao sử dụng parameterization và ranh giới của nó.
+1. **List duplicated advices** and pinpoint differing lines.
+2. **Identify shared invariants**: `proceed` count, exception propagation, resource cleanup, event semantics.
+3. **Extract differences into policy fields or Strategy methods**.
+4. **Choose meaningful representations**: named enums, records, interfaces rather than tangled flags.
+5. **Validate policies at creation** and document defaults/missing-policy behavior.
+6. **Narrow candidate pointcut sets** using static criteria where possible.
+7. **Define runtime policy lookup** by operation and trusted context.
+8. **Capture immutable policy/context snapshots** per invocation when needed.
+9. **Keep the mechanism stateless** or protect shared mutable collaborators.
+10. **Design explicit exception policies** for business, policy, and logger failures.
+11. **Inspect control-flow-altering concerns** like retry/security separately.
+12. **Configure precedence** with transactions, logging, security, and other aspects.
+13. **Write unit tests** for the mechanism and each policy independently.
+14. **Write integration tests** for pointcuts, weaving, proxies, self-invocation, and async.
+15. **Measure runtime overhead** after proving correctness.
+16. **Record an architectural decision** so future maintainers know why parameterization was used and its boundaries.
 
-## 27. Câu hỏi tự kiểm tra và đáp án
+## 27. Self-check questions and answers
 
-**Câu 1.** Ba advice khác nhau chỉ ở danh sách methods và mức log, nên chọn gì?
+**Q1.** Three advices differ only in method lists and log levels. What should you choose?
 
-**Đáp:** Xem xét một reusable advice mechanism với ba policy configs, sau khi chứng minh lifecycle/exception semantics chung.
+**A:** Consider one reusable advice mechanism with three policy configs, after verifying they share lifecycle and exception semantics.
 
-**Câu 2.** Một named pointcut có giải quyết việc ba advice copy cùng try/catch không?
+**Q2.** Does a named pointcut solve three advices copying the same `try/catch`?
 
-**Đáp:** Không hoàn toàn; nó tái sử dụng pointcut selection, còn thân advice cần mechanism abstraction.
+**A:** Not completely; it reuses pointcut selection, whereas the advice body requires mechanism abstraction.
 
-**Câu 3.** Policy logFailure=false có nghĩa throw từ target được nuốt không?
+**Q3.** Does `logFailure=false` mean target exceptions are swallowed?
 
-**Đáp:** Không. Chính sách ghi log độc lập với exception propagation.
+**A:** No. Logging policy is independent of exception propagation.
 
-**Câu 4.** Tại sao nên dùng Set.copyOf với tập operations?
+**Q4.** Why use `Set.copyOf` for the operations set?
 
-**Đáp:** Để policy không bị mutate qua collection reference do caller cung cấp; đây là một phần của immutable policy design.
+**A:** So the policy cannot be mutated via a caller-held collection reference; part of immutable policy design.
 
-**Câu 5.** Java record có mặc định deep immutable không?
+**Q5.** Is a Java `record` deeply immutable by default?
 
-**Đáp:** Không, object references bên trong vẫn có thể trỏ mutable objects.
+**A:** No, inner object references can still point to mutable objects.
 
-**Câu 6.** Nếu có 20 booleans trong policy, nên làm gì?
+**Q6.** What should you do if a policy has 20 booleans?
 
-**Đáp:** Xem xét enum/named modes, Strategy hoặc tách concerns; validate invalid combinations.
+**A:** Consider enums/named modes, Strategies, or separating concerns; validate invalid combinations.
 
-**Câu 7.** Một policy registry chỉ return "allow" khi không tìm thấy config có an toàn không?
+**Q7.** Is it safe for a policy registry to return `"allow"` when config is missing?
 
-**Đáp:** Không với authorization bắt buộc; missing policy cần explicit fail-closed contract nếu yêu cầu.
+**A:** Not for mandatory authorization; missing policies require an explicit fail-closed contract when needed.
 
-**Câu 8.** Vì sao policy version cần được capture đầu invocation?
+**Q8.** Why capture policy version at invocation entry?
 
-**Đáp:** Để before/after/failure trong cùng operation không vô ý dùng rules khác nhau sau reload.
+**A:** So before/after/failure within one operation do not accidentally use different rules after a reload.
 
-**Câu 9.** Nếu policy logging throw khi business đã throw, rủi ro là gì?
+**Q9.** What is the risk if a logging policy throws when business code already threw?
 
-**Đáp:** Có thể che original error hoặc đổi transaction behavior; cần xử lý failure của sink theo contract.
+**A:** It can mask the original error or alter transaction behavior; sink failures must be handled per contract.
 
-**Câu 10.** Có thể dùng cùng mechanism cho Logging và Retry không?
+**Q10.** Can Logging and Retry share the exact same mechanism?
 
-**Đáp:** Có thể chia sẻ vài utilities, nhưng retry có thể gọi proceed nhiều lần còn logging thường quan sát một continuation; không gộp khác biệt control flow vô tội vạ.
+**A:** They can share utilities, yet retry can call `proceed` multiple times while logging usually observes one continuation; do not merge differing control flows recklessly.
 
-**Câu 11.** Vì sao đặt policy lookup bên trong shared mutable field currentPolicy nguy hiểm?
+**Q11.** Why is storing policy lookup in a shared mutable field `currentPolicy` dangerous?
 
-**Đáp:** Các threads có thể ghi chồng và áp sai policy của request khác.
+**A:** Threads can overwrite each other and apply another request's policy.
 
-**Câu 12.** Dynamic policy selection có thay pointcut không?
+**Q12.** Does dynamic policy selection replace pointcuts?
 
-**Đáp:** Không hoàn toàn; nó chỉ xử lý những joins mà mechanism thực sự được áp vào.
+**A:** Not completely; it operates only on join points where the mechanism is actually applied.
 
-**Câu 13.** Nếu chỉ cần đo elapsed time toàn operation, có cần copy một advice cho từng method không?
+**Q13.** If you only need to measure elapsed time across operations, should you copy advice per method?
 
-**Đáp:** Thường không; một around mechanism và threshold/operation policy là phù hợp.
+**A:** Usually no; one around mechanism with threshold/operation policies is appropriate.
 
-**Câu 14.** Ghi success sau method return có chứng minh DB commit không?
+**Q14.** Does logging success after method return prove DB commit?
 
-**Đáp:** Không nếu transaction completion nằm ngoài boundary được quan sát.
+**A:** No if transaction completion lies outside the observed boundary.
 
-**Câu 15.** Làm sao kiểm tra refactor policy giữ behavior cũ?
+**Q15.** How do you verify a policy refactor preserves prior behavior?
 
-**Đáp:** Characterization tests trước/sau, unit tests cho mechanism/policies và integration tests cho pointcut/precedence/exception paths.
+**A:** Characterization tests before/after, unit tests for mechanism/policies, and integration tests for pointcuts, precedence, and exception paths.
 
-**Câu 16.** Tái sử dụng mechanism có buộc mọi policy cùng failure mode không?
+**Q16.** Does reusing a mechanism force all policies to share the same failure mode?
 
-**Đáp:** Không. Failure mode là contract phải cấu hình/tách riêng một cách rõ, đặc biệt giữa telemetry và audit/security.
+**A:** No. Failure mode is a configurable/separable contract, especially between telemetry and audit/security.
 
-## 28. Sơ đồ ghi nhớ
+## 28. Summary diagram
 
 ~~~text
-     Nhiều advice có logic gần giống nhau?
+     Multiple advices with nearly identical logic?
                     |
                     v
-         Khác nhau do POLICY hay SEMANTICS?
+         Differ by POLICY or SEMANTICS?
                /                \
            POLICY              SEMANTICS
               |                   |
               v                   v
-      Shared around engine      Tách mechanisms
+      Shared around engine      Separate mechanisms
               |                / security / retry
               v
       Validated immutable
@@ -1176,13 +1176,13 @@ Với một fake continuation có đếm số lần gọi:
        pointcuts / context / async
 ~~~
 
-**Kết luận:** Tham số hóa chính sách trong AOP là tách **quy trình interception có thể dùng chung** khỏi **những quyết định thay đổi theo operation hoặc ngữ cảnh**. Nó giúp giảm duplication, thống nhất redaction, exception handling và lifecycle. Tuy nhiên phải phân biệt điểm chọn join point với runtime policy selection, giữ semantics của proceed và exception, dùng immutable policy snapshots, bảo vệ shared state, xét precedence/async/transaction và không nhồi những concerns có control-flow contracts khác nhau vào một siêu advice. Thiết kế tốt là **dễ hiểu, dễ test và đúng hợp đồng**, không đơn thuần có ít dòng code hơn.
+**Conclusion:** Policy parameterization in AOP separates a **reusable interception workflow** from **decisions varying by operation or context**. It reduces duplication and standardizes redaction, exception handling, and lifecycle management. Still, distinguish join-point selection from runtime policy selection, preserve `proceed` and exception semantics, use immutable policy snapshots, protect shared state, account for precedence/async/transactions, and avoid stuffing concerns with conflicting control-flow contracts into one super-advice. Good design is **understandable, testable, and contract-compliant**, not simply fewer lines of code.
 
-## Tài liệu tham khảo
+## References
 
-- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): pointcut, advice, around, abstract pointcuts và aspect abstraction trong một ngôn ngữ AOP.
-- [Java SE 17 — Records](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Record.html): nền tảng record values.
-- [Java SE 17 — Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html): unmodifiable sets và Set.copyOf.
-- [Java SE 17 — Callable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Callable.html): continuation abstraction minh họa.
-- [Java Language Specification SE 17 — Exceptions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-11.html): exception propagation và contracts.
-- [Java Language Specification SE 17 — Threads and Locks](https://docs.oracle.com/javase/specs/jls/se17/html/jls-17.html): memory model, synchronization và safe publication.
+- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): pointcuts, advice, around, abstract pointcuts, and aspect abstraction in an AOP language.
+- [Java SE 17 — Records](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Record.html): foundation for record values.
+- [Java SE 17 — Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html): unmodifiable sets and `Set.copyOf`.
+- [Java SE 17 — Callable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Callable.html): illustrative continuation abstraction.
+- [Java Language Specification SE 17 — Exceptions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-11.html): exception propagation and contracts.
+- [Java Language Specification SE 17 — Threads and Locks](https://docs.oracle.com/javase/specs/jls/se17/html/jls-17.html): memory model, synchronization, and safe publication.

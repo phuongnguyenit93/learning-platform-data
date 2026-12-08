@@ -1,125 +1,125 @@
-# Đo chi phí khởi tạo và cấp phát khi có vấn đề hiệu năng thực tế
+# Measuring Initialization and Allocation Costs When Real Performance Issues Arise
 
-**Chương:** Chi phí và đánh đổi  
-**Chuyên đề:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về abstract factory trong design pattern.
+**Chapter:** Costs and Trade-offs  
+**Topic:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning Abstract Factory in Design Patterns.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện những chi phí thực sự có thể xuất hiện khi sử dụng **Abstract Factory**: chọn factory, tạo sản phẩm, khởi tạo tài nguyên, cấp phát bộ nhớ và tác động đến garbage collection (GC).
-- Phân biệt **chi phí một lần lúc khởi động** với **chi phí lặp lại trên đường xử lý nóng** (*hot path*), tránh tối ưu chỉ dựa trên số lượng interface hoặc lệnh `new`.
-- Thiết kế một phép đo có **baseline**, các kịch bản so sánh công bằng và những chỉ số phù hợp với triệu chứng hiệu năng thực tế.
-- Dùng ví dụ Java để quan sát thời gian và số byte cấp phát ở một luồng, đồng thời hiểu giới hạn của cách đo minh họa.
-- Biết khi nào nên dùng **JMH**, **Java Flight Recorder (JFR)**, profiler cấp phát và phép đo tải thực tế; chọn giải pháp tối ưu mà không phá vỡ hợp đồng hoặc vòng đời sản phẩm.
+- Identify the real costs that can arise when using **Abstract Factory**: factory selection, product creation, resource initialization, memory allocation, and garbage collection (GC) impact.
+- Distinguish **one-time startup costs** from **repeated costs on a hot path**, avoiding optimization based solely on interface counts or `new` calls.
+- Design a measurement with a **baseline**, fair comparison scenarios, and metrics aligned with actual performance symptoms.
+- Use a Java example to observe elapsed time and allocated bytes on a single thread while understanding the limits of illustrative measurements.
+- Know when to use **JMH**, **Java Flight Recorder (JFR)**, allocation profilers, and realistic load tests; choose optimizations without breaking contracts or product lifecycles.
 
-## 1. Abstract Factory có gây chậm ứng dụng không?
+## 1. Does Abstract Factory slow down an application?
 
-**Abstract Factory** định nghĩa giao diện tạo ra một **họ sản phẩm có liên quan**. Ví dụ ứng dụng Java có hai loại thành phần giao diện: `Button` và `Checkbox`. Họ `Light` và `Dark` đều cung cấp đủ hai loại:
+**Abstract Factory** defines an interface for creating a **family of related products**. For instance, a Java application has two UI component types: `Button` and `Checkbox`. The `Light` and `Dark` families each provide both types:
 
-| Họ | `Button` | `Checkbox` | Factory |
+| Family | `Button` | `Checkbox` | Factory |
 | --- | --- | --- | --- |
 | Light | `LightButton` | `LightCheckbox` | `LightUiFactory` |
 | Dark | `DarkButton` | `DarkCheckbox` | `DarkUiFactory` |
 
-Một màn hình nhận `UiFactory`, rồi yêu cầu `createButton()` và `createCheckbox()`. Mã có thêm lớp trừu tượng và lời gọi qua interface so với việc dùng `new LightButton()` trực tiếp. Tuy nhiên, không thể chỉ từ sơ đồ lớp mà kết luận **chi phí runtime cao**. JVM có thể inline lời gọi ảo, tối ưu những đối tượng không thoát phạm vi và cấp phát nhanh các đối tượng nhỏ; các tối ưu thực tế phụ thuộc JIT, trạng thái chương trình và cách đối tượng được sử dụng.
+A screen receives `UiFactory`, then requests `createButton()` and `createCheckbox()`. The code introduces extra abstraction and interface calls compared to calling `new LightButton()` directly. However, you cannot conclude from a class diagram alone that **runtime cost is high**. The JVM can inline virtual calls, optimize non-escaping objects, and allocate small objects quickly; actual optimizations depend on JIT compilation, program state, and how objects are used.
 
-Vấn đề đáng quan tâm thường là **tần suất khởi tạo** hoặc **công việc bên trong quá trình tạo**:
+What usually matters is **instantiation frequency** or **work performed inside creation**:
 
-- Factory được chọn một lần khi ứng dụng khởi động hay được tìm lại trong mỗi request?
-- Mỗi lần gọi `createButton()` chỉ khởi tạo đối tượng nhẹ hay còn nạp font, đọc tệp, kết nối mạng, parse cấu hình?
-- Mỗi lần render tạo hàng nghìn product mới hay tái sử dụng những đối tượng không mang trạng thái?
-- Tỷ lệ cấp phát có làm GC xảy ra thường xuyên hoặc tăng độ trễ của thao tác người dùng không?
+- Is the factory selected once at application startup or looked up on every request?
+- Does each call to `createButton()` merely instantiate a lightweight object, or does it also load fonts, read files, open network connections, or parse configuration?
+- Does every render create thousands of new products, or can stateless objects be reused?
+- Does the allocation rate trigger frequent GC cycles or increase user-facing latency?
 
-**Nguyên tắc:** đo khi có **triệu chứng và yêu cầu hiệu năng cụ thể**, rồi tối ưu nguyên nhân đã được xác định. Không nên bỏ Abstract Factory chỉ vì thêm một interface, cũng không nên cache mọi đối tượng theo cảm tính.
+**Principle:** measure when **concrete performance symptoms and requirements exist**, then optimize the identified root cause. Neither abandon Abstract Factory merely because it adds an interface, nor cache every object blindly by intuition.
 
-## 2. Phân rã chi phí trước khi đo
+## 2. Decomposing costs before measuring
 
-Trong luồng khởi tạo một màn hình, có thể phân biệt các công đoạn:
+Within the initialization flow of a screen, several stages can be distinguished:
 
 ```mermaid
 flowchart TD
-    A["Đọc cấu hình / chọn theme"] --> B["Chọn concrete UiFactory"]
-    B --> C["createButton() và createCheckbox()"]
-    C --> D["Lắp ráp Screen"]
-    D --> E["Render / xử lý tương tác"]
-    E --> F["Đối tượng hết tham chiếu và GC khi cần"]
+    A["Read config / select theme"] --> B["Select concrete UiFactory"]
+    B --> C["createButton() and createCheckbox()"]
+    C --> D["Assemble Screen"]
+    D --> E["Render / handle interaction"]
+    E --> F["Objects lose references and GC runs when needed"]
 ```
 
-| Khoản chi phí | Ví dụ | Tần suất cần xác định | Đo bằng gì? |
+| Cost item | Example | Frequency to determine | How to measure? |
 | --- | --- | --- | --- |
-| **Chọn factory** | Đọc `theme`, tra registry, tìm plugin | Khi khởi động, request hay mỗi lần render? | Tracing, profiler CPU, phép đo từng bước |
-| **Tạo factory** | `new LightUiFactory()`, khởi tạo cache/tài nguyên | Một lần mỗi ứng dụng hay liên tục? | Thời gian khởi tạo, số lượng instance |
-| **Tạo sản phẩm** | `new LightButton()`, `new LightCheckbox()` | Mỗi màn hình, mỗi request hay mỗi khung hình? | Allocation profiler, time/op |
-| **Tài nguyên nặng** | Mở kết nối, tải file, build template, tạo thread | Một lần hay lặp lại? | Tracing, CPU sampling, I/O metrics |
-| **Lắp ráp object graph** | `new PreferencesScreen(button, checkbox)` | Theo màn hình hoặc use case | CPU time, số đối tượng |
-| **Thu gom rác** | Giải phóng các product ngắn hạn | Phụ thuộc áp lực cấp phát và heap | GC log/JFR, pause time, allocation rate |
+| **Selecting factory** | Read `theme`, look up registry, find plugin | At startup, per request, or per render? | Tracing, CPU profiler, per-step measurement |
+| **Creating factory** | `new LightUiFactory()`, initialize caches/resources | Once per application or repeatedly? | Initialization time, instance count |
+| **Creating products** | `new LightButton()`, `new LightCheckbox()` | Per screen, per request, or per frame? | Allocation profiler, time/op |
+| **Heavy resources** | Open connections, load files, build templates, create threads | Once or repeatedly? | Tracing, CPU sampling, I/O metrics |
+| **Wiring object graph** | `new PreferencesScreen(button, checkbox)` | Per screen or use case | CPU time, object count |
+| **Garbage collection** | Reclaiming short-lived products | Depends on allocation pressure and heap | GC logs/JFR, pause time, allocation rate |
 
-Một biểu thức **mang tính phân tích**, không phải công thức đo chính xác trong mọi tình huống:
+An **analytical expression**, not an exact measurement formula for every situation:
 
 ```text
-Thời gian xử lý ≈ thời gian chọn factory
-                + thời gian tạo sản phẩm
-                + thời gian lắp ráp
-                + thời gian sử dụng sản phẩm
-                + ảnh hưởng gián tiếp từ GC/I-O/lịch CPU
+Processing time ≈ factory selection time
+                + product creation time
+                + wiring time
+                + product usage time
+                + indirect effects from GC / I/O / CPU scheduling
 ```
 
-Thời gian các công đoạn có thể chồng lấp, bị JIT tối ưu hoặc chịu nhiễu hệ điều hành. Vì thế hãy tách **phép đo độ trễ toàn thao tác** khỏi **phép đo từng thành phần**.
+Stage timings can overlap, be optimized away by JIT, or suffer OS noise. Therefore, separate **end-to-end operation latency measurements** from **per-component measurements**.
 
-### Ba khái niệm bộ nhớ rất dễ nhầm
+### Three easily confused memory concepts
 
-- **Allocation rate (byte/giây):** tổng số byte cấp phát trong một khoảng thời gian. Đối tượng có thể đã bị GC ngay sau đó.
-- **Allocation per operation (byte/lượt):** số byte cấp phát chia cho số thao tác tương đương; hữu ích khi so sánh hai cách lắp ráp.
-- **Live heap / retained size:** bộ nhớ vẫn còn được giữ bởi các tham chiếu; giảm số lần cấp phát bằng cache có thể **tăng** dung lượng được giữ lâu dài.
+- **Allocation rate (bytes/second):** total bytes allocated over a time interval. Objects may be garbage-collected shortly afterward.
+- **Allocation per operation (bytes/op):** allocated bytes divided by the number of equivalent operations; useful when comparing two wiring approaches.
+- **Live heap / retained size:** memory still held by live references; reducing allocations via caching can **increase** long-lived retained memory.
 
-Ví dụ: tạo `Button` mới mỗi request có thể làm tăng byte/lượt nhưng không làm live heap tăng nhiều nếu đối tượng sống ngắn. Cache mọi `Button` có thể làm giảm byte/lượt nhưng giữ nhiều dữ liệu, hoặc vô tình chia sẻ trạng thái giữa người dùng.
+For example, creating a new `Button` per request may increase bytes/op without substantially increasing live heap if the objects are short-lived. Caching every `Button` can lower bytes/op while retaining more data, or accidentally sharing state across users.
 
-## 3. Khi nào cần bắt đầu đo?
+## 3. When should you start measuring?
 
-Đo khi có dấu hiệu có thể kiểm chứng, chẳng hạn:
+Measure when verifiable symptoms appear, such as:
 
-1. **Độ trễ vượt mục tiêu:** thời gian mở màn hình hoặc p95/p99 của request tăng khi số widget/đơn tăng.
-2. **GC gây ảnh hưởng:** thời gian pause, số lần thu gom hoặc lượng byte cấp phát/giây tăng cùng với tải.
-3. **Khởi động hoặc chuyển cấu hình chậm:** chọn factory kéo theo việc nạp tài nguyên nặng nhiều lần.
-4. **Profiler chỉ ra allocation hot spot:** các constructor sản phẩm hoặc phương thức `create...()` xuất hiện với tỷ lệ cấp phát đáng kể trên đường xử lý nóng.
+1. **Latency exceeds targets:** screen-open time or request p95/p99 climbs as widget/order counts grow.
+2. **GC causes impact:** pause times, collection counts, or allocated bytes/second rise with load.
+3. **Slow startup or config switching:** choosing a factory triggers repeatedly loading heavy resources.
+4. **Profiler reveals an allocation hot spot:** product constructors or `create...()` methods account for a notable share of allocations on a hot path.
 
-Trước khi thay đổi thiết kế, ghi lại **baseline**: phiên bản JDK, cấu hình JVM, phần cứng, kiểu tải, số lượng thao tác, độ trễ, throughput, byte/lượt và GC nếu có. Ví dụ, một yêu cầu có thể là “p95 khi mở màn hình không quá 100 ms với 200 thành phần và tải đồng thời đã xác định”; ngưỡng phải đến từ nhu cầu thực tế của ứng dụng, không phải một con số mặc định cho mọi dự án.
+Before changing the design, record a **baseline**: JDK version, JVM flags, hardware, workload profile, operation counts, latency, throughput, bytes/op, and GC data if available. For example, a requirement might be "p95 screen-open time under 100 ms with 200 components at a specified concurrency"; thresholds must come from actual application needs, not a universal number across all projects.
 
-Nếu ứng dụng chưa có triệu chứng và phép đo cấp phát cho thấy thời gian chủ yếu nằm ở I/O hoặc render, việc thay Abstract Factory bằng constructor trực tiếp thường không giải quyết nút thắt.
+If the application shows no symptoms and allocation profiling reveals time is spent mainly in I/O or rendering, replacing Abstract Factory with direct constructors will usually not fix the bottleneck.
 
-## 4. Thiết kế thí nghiệm để xác định chính xác chi phí
+## 4. Designing experiments to pinpoint exact costs
 
-Thay vì so sánh ngẫu nhiên “mã có pattern” với “mã không có pattern”, hãy thay **một yếu tố ở mỗi kịch bản**:
+Instead of randomly comparing "code with pattern" vs. "code without pattern," vary **one factor per scenario**:
 
-| Kịch bản | Quyết định chọn factory | Sản phẩm | Giả thuyết cần kiểm tra |
+| Scenario | Factory selection decision | Products | Hypothesis to test |
 | --- | --- | --- | --- |
-| **A — Factory mới mỗi lượt** | Tạo `FreshUiFactory` ở mỗi lượt | Mỗi lượt tạo `Button` và `Checkbox` mới | Khởi tạo factory lặp lại có đáng kể không? |
-| **B — Factory dùng chung** | Tạo `FreshUiFactory` một lần | Vẫn tạo sản phẩm mới mỗi lượt | Tách chi phí lựa chọn/vòng đời factory khỏi chi phí product |
-| **C — Tái sử dụng sản phẩm không trạng thái** | Tạo `CachedUiFactory` một lần | Trả về cùng product đã tạo trước | Phần allocation product có đáng kể không? |
+| **A — New factory per iteration** | Create `FreshUiFactory` on every iteration | Create new `Button` and `Checkbox` every iteration | Is repeated factory instantiation significant? |
+| **B — Shared factory** | Create `FreshUiFactory` once | Still create new products every iteration | Isolate factory selection/lifecycle cost from product cost |
+| **C — Reuse stateless products** | Create `CachedUiFactory` once | Return the same pre-created products | Is product allocation significant? |
 
-Ba kịch bản dùng cùng loại `Screen` và cùng thao tác sử dụng sản phẩm. Nếu một trong các sản phẩm chứa **trạng thái riêng theo người dùng** (ví dụ checkbox có biến `checked` có thể sửa), kịch bản C **không còn tương đương về chức năng**. Không thể dùng kết quả nhanh hơn của C để biện minh cho việc dùng chung đối tượng sai nghiệp vụ.
+All three scenarios use the same `Screen` type and identical product-usage work. If one of the products holds **per-user state** (for example, a checkbox with a mutable `checked` field), scenario C is **no longer functionally equivalent**. You cannot use C's faster result to justify sharing objects incorrectly in business logic.
 
-Ở ứng dụng thực, có thể cần thêm kịch bản **D — factory trả sản phẩm từ pool** hoặc **E — factory nạp tài nguyên lazy**, nhưng chỉ khi chức năng của hệ thống thực sự yêu cầu.
+In real applications, you may also need scenario **D — factory returning pooled products** or **E — factory loading resources lazily**, but only when system functionality truly warrants it.
 
-## 5. Ví dụ Java 8: quan sát thời gian và byte cấp phát
+## 5. Java 8 example: observing time and allocated bytes
 
-Ví dụ dưới đây dùng các sản phẩm nhẹ với mảng byte **đại diện cho dữ liệu style**. Các sản phẩm này không chứa trạng thái người dùng, không công khai mảng byte và chỉ trả về giá trị đọc, nên có thể tái sử dụng trong phạm vi minh họa.
+The example below uses lightweight products with byte arrays **representing style data**. These products hold no user state, do not expose the byte array, and only return read values, so they can be reused within the scope of this illustration.
 
-Chương trình đo:
+The program measures:
 
-- **Thời gian đã trôi qua** bằng `System.nanoTime()`.
-- **Số byte được cấp phát bởi luồng hiện tại** thông qua `com.sun.management.ThreadMXBean` nếu JVM hỗ trợ và cho phép bật đo.
-- **Checksum** và một tham chiếu `volatile` để giữ kết quả có thể quan sát, giảm nguy cơ toàn bộ công việc bị JIT loại bỏ. Các thao tác chống tối ưu này cũng có chi phí và ảnh hưởng đến kết quả.
+- **Elapsed time** via `System.nanoTime()`.
+- **Bytes allocated by the current thread** via `com.sun.management.ThreadMXBean` if the JVM supports it and permits enabling measurement.
+- **Checksum** and a `volatile` reference to keep results observable, reducing the chance that JIT eliminates the entire workload. These anti-optimization mechanisms also have overhead and affect results.
 
-Lưu toàn bộ mã dưới đây vào **`FactoryAllocationMeasurementDemo.java`**. Mã phù hợp với JDK 8 có `com.sun.management.ThreadMXBean` (thường có trong các JDK HotSpot/OpenJDK); nếu JVM không hỗ trợ đo byte cấp phát theo luồng, chương trình vẫn in thời gian và `N/A` ở phần bộ nhớ.
+Save all code below into **`FactoryAllocationMeasurementDemo.java`**. The code targets JDK 8 with `com.sun.management.ThreadMXBean` (typically present in HotSpot/OpenJDK builds); if the JVM does not support per-thread allocation tracking, the program still prints elapsed time and `N/A` for memory.
 
 ```java
 import java.lang.management.ManagementFactory;
 import java.util.Locale;
 import com.sun.management.ThreadMXBean;
 
-// Hai abstract products.
+// Two abstract products.
 interface Button {
     int renderUnits();
 }
@@ -128,13 +128,13 @@ interface Checkbox {
     int renderUnits(boolean checked);
 }
 
-// Abstract Factory: mỗi concrete factory tạo cùng một họ sản phẩm.
+// Abstract Factory: each concrete factory creates the same product family.
 interface UiFactory {
     Button createButton();
     Checkbox createCheckbox();
 }
 
-// Product "Light" chỉ đọc dữ liệu style được cấp phát khi khởi tạo.
+// "Light" products only read style data allocated during construction.
 final class LightButton implements Button {
     private final byte[] styleData = new byte[128];
 
@@ -153,7 +153,7 @@ final class LightCheckbox implements Checkbox {
     }
 }
 
-// Factory luôn tạo product mới.
+// Factory always creates new products.
 final class FreshUiFactory implements UiFactory {
     @Override
     public Button createButton() {
@@ -166,7 +166,7 @@ final class FreshUiFactory implements UiFactory {
     }
 }
 
-// Factory cache sản phẩm không mang trạng thái người dùng.
+// Factory caches products that carry no user state.
 final class CachedUiFactory implements UiFactory {
     private final Button button = new LightButton();
     private final Checkbox checkbox = new LightCheckbox();
@@ -182,7 +182,7 @@ final class CachedUiFactory implements UiFactory {
     }
 }
 
-// Client chỉ biết các abstract products.
+// Client knows only the abstract products.
 final class Screen {
     private final Button button;
     private final Checkbox checkbox;
@@ -264,15 +264,15 @@ public final class FactoryAllocationMeasurementDemo {
         long afterBytes = allocated(bean, threadId);
 
         System.out.printf(Locale.ROOT,
-                "%s: %.1f ns/lượt",
+                "%s: %.1f ns/op",
                 mode, (double) elapsed / iterations);
 
         if (beforeBytes >= 0 && afterBytes >= beforeBytes) {
             System.out.printf(Locale.ROOT,
-                    ", %.1f byte/lượt",
+                    ", %.1f bytes/op",
                     (double) (afterBytes - beforeBytes) / iterations);
         } else {
-            System.out.print(", byte/lượt=N/A");
+            System.out.print(", bytes/op=N/A");
         }
         System.out.println(", checksum=" + sum);
     }
@@ -281,13 +281,13 @@ public final class FactoryAllocationMeasurementDemo {
         int iterations = args.length == 0
                 ? 100_000 : Integer.parseInt(args[0]);
         if (iterations <= 0) {
-            throw new IllegalArgumentException("Số lượt phải dương");
+            throw new IllegalArgumentException("Iterations must be positive");
         }
 
         ThreadMXBean bean = allocationBean();
         long threadId = Thread.currentThread().getId();
 
-        // Warm-up đơn giản: giúp tải mã và kích hoạt một phần tối ưu JIT.
+        // Simple warm-up: helps load classes and trigger partial JIT optimization.
         for (Mode mode : Mode.values()) {
             runScenario(mode, 20_000);
         }
@@ -295,15 +295,15 @@ public final class FactoryAllocationMeasurementDemo {
         for (Mode mode : Mode.values()) {
             measure(mode, iterations, bean, threadId);
         }
-        // Giữ kết quả quan sát được; không phụ thuộc kết quả cố định.
+        // Keep observable results; do not depend on a fixed result.
         if (lastScreen == null || lastChecksum <= 0) {
-            throw new AssertionError("Kết quả không hợp lệ");
+            throw new AssertionError("Invalid result");
         }
     }
 }
 ```
 
-### Cách chạy
+### How to run
 
 ```bash
 javac -encoding UTF-8 FactoryAllocationMeasurementDemo.java
@@ -311,34 +311,34 @@ java FactoryAllocationMeasurementDemo
 java FactoryAllocationMeasurementDemo 200000
 ```
 
-Đầu ra sẽ có **hình thức** như sau; ký hiệu `...` là giá trị chương trình đo trên máy của bạn, **không phải số liệu chuẩn**:
+Output will have the following **format**; `...` denotes values measured on your machine, **not standard reference numbers**:
 
 ```text
-FACTORY_EACH_SCREEN: ... ns/lượt, ... byte/lượt, checksum=...
-SHARED_FACTORY_FRESH_PRODUCTS: ... ns/lượt, ... byte/lượt, checksum=...
-SHARED_FACTORY_CACHED_PRODUCTS: ... ns/lượt, ... byte/lượt, checksum=...
+FACTORY_EACH_SCREEN: ... ns/op, ... bytes/op, checksum=...
+SHARED_FACTORY_FRESH_PRODUCTS: ... ns/op, ... bytes/op, checksum=...
+SHARED_FACTORY_CACHED_PRODUCTS: ... ns/op, ... bytes/op, checksum=...
 ```
 
-Kết quả cụ thể phụ thuộc phiên bản JDK, JIT, hệ điều hành, CPU, heap, GC và tải nền. Một lượt chạy duy nhất hoặc một thứ tự thử cố định **không đủ** để khẳng định kịch bản nào nhanh hơn trong production.
+Specific results depend on JDK version, JIT, OS, CPU, heap, GC, and background load. A single run or fixed execution order is **not enough** to claim which scenario is faster in production.
 
-### Đọc phép đo đúng cách
+### Interpreting the measurements properly
 
-**A và B:** cả hai đều tạo mới `Button`, `Checkbox` và `Screen` mỗi lượt; chỉ khác cách tạo và giữ `UiFactory`. Trên JVM có khả năng tối ưu escape analysis, cấp phát factory cực nhỏ thậm chí có thể được tối ưu mất, nên số byte/lượt của hai kịch bản có thể rất gần nhau.
+**A and B:** both create a new `Button`, `Checkbox`, and `Screen` per iteration; they differ only in how `UiFactory` is created and held. On a JVM capable of escape analysis optimization, allocating a tiny factory may even be eliminated entirely, so bytes/op for the two scenarios can be very close.
 
-**B và C:** cả hai chọn factory một lần, nhưng C trả cùng hai product đã tạo trước. Với những product **được phép dùng chung**, C có thể giảm cấp phát theo lượt. Tuy nhiên, `Screen` vẫn được tạo mới, và hai product của C vẫn chiếm một lượng bộ nhớ giữ lâu hơn. Đừng áp dụng C cho widget hoặc đối tượng chứa trạng thái của từng người dùng.
+**B and C:** both select the factory once, yet C returns the same two pre-created products. For products **permitted to be shared**, C can reduce per-iteration allocation. However, `Screen` is still newly allocated, and C's two products occupy memory retained longer. Do not apply C to widgets or objects holding per-user state.
 
-**Phép đo này chỉ để minh họa kỹ thuật quan sát:** có warm-up ngắn, một mẫu mỗi kịch bản, một thứ tự đo cố định và thao tác `volatile`. Nó **không phải microbenchmark đủ tin cậy** để đưa ra kết luận hiệu năng nhỏ đến mức nano giây, cũng không đo được latency p95/p99 của hệ thống thực.
+**This measurement only illustrates observation techniques:** it has a short warm-up, one sample per scenario, a fixed measurement order, and `volatile` accesses. It is **not a reliable microbenchmark** for drawing nanosecond-level performance conclusions, nor does it measure p95/p99 latency of a real system.
 
-Ngoài ra, `ThreadMXBean.getThreadAllocatedBytes(...)` chỉ đếm allocation **trên luồng được chỉ định** (khi JVM hỗ trợ); nó không tự cộng allocation của worker thread khác, không thể hiện dung lượng heap còn sống sau GC, và không thay thế phép đo áp lực GC trên toàn tiến trình.
+Additionally, `ThreadMXBean.getThreadAllocatedBytes(...)` counts allocations **only on the specified thread** (when supported by the JVM); it does not include allocations on other worker threads, does not reflect live heap remaining after GC, and does not replace process-wide GC pressure measurements.
 
-## 6. Muốn đo microbenchmark nghiêm túc: dùng JMH
+## 6. For serious microbenchmarks: use JMH
 
-Khi profiler cho thấy thật sự cần xác định chi phí riêng của lời gọi factory, khởi tạo product hay cache, nên dùng **Java Microbenchmark Harness (JMH)**. JMH hỗ trợ nhiều lần warm-up, nhiều lần đo, tách JVM fork và tiêu thụ kết quả nhằm giảm một số lỗi benchmark phổ biến.
+When a profiler shows it is genuinely necessary to isolate the cost of factory calls, product initialization, or caching, use the **Java Microbenchmark Harness (JMH)**. JMH supports multiple warm-ups, multiple measurement iterations, separate JVM forks, and result consumption to avoid common benchmarking pitfalls.
 
-Ví dụ ý tưởng (cần dependency JMH và cấu hình chạy benchmark; **đoạn dưới không thuộc file Java 8 tự chứa ở mục 5**):
+Conceptual example (requires JMH dependencies and benchmark runner configuration; **the snippet below is not part of the self-contained Java 8 file in Section 5**):
 
 ```java
-// Ví dụ JMH rút gọn; cần import/thiết lập JMH phù hợp.
+// Abbreviated JMH example; requires appropriate JMH imports and setup.
 @State(Scope.Thread)
 public class ScreenFactoryBenchmark {
     private UiFactory factory;
@@ -357,134 +357,134 @@ public class ScreenFactoryBenchmark {
 }
 ```
 
-Khi chuyển ví dụ vào dự án benchmark, cần thêm các import `org.openjdk.jmh.annotations.*` và `org.openjdk.jmh.infra.Blackhole` cùng plugin/dependency JMH. Đây là **mẫu minh họa cấu trúc**, không phải công thức đo cố định cho mọi ứng dụng.
+When porting this example into a benchmark project, add `org.openjdk.jmh.annotations.*` and `org.openjdk.jmh.infra.Blackhole` imports along with the JMH plugin/dependencies. This is a **structural illustration template**, not a rigid measurement recipe for every application.
 
-Các điểm cần giữ khi thiết kế benchmark:
+Key points to preserve when designing benchmarks:
 
-1. **Cùng chức năng và đầu ra:** nếu so sánh factory mới/cũ, giữ các product và công việc sử dụng tương đương.
-2. **Không đặt khởi tạo ngoài phạm vi muốn đo:** nếu cần đo `new UiFactory()`, đặt nó trong method benchmark; nếu cần đo riêng product allocation, chuẩn bị factory ở `@Setup`.
-3. **Giữ kết quả có thể quan sát:** dùng `Blackhole` hoặc cơ chế do JMH hỗ trợ, tránh JIT loại bỏ cả phép tính không dùng.
-4. **Đủ warm-up, measurement và fork:** quan sát dao động giữa các lần chạy; không kết luận từ một con số `ns/op`.
-5. **Kiểm tra cả allocation:** xem số byte/op, lượng GC và các phần cấp phát gây chi phí, thay vì chỉ tập trung vào tốc độ lời gọi.
-6. **Không dùng benchmark đơn luồng để suy ra mọi độ trễ production:** đường xử lý thực có cạnh tranh tài nguyên, lock, network, GC và tải đồng thời.
+1. **Same functionality and outputs:** when comparing old/new factories, keep products and usage work equivalent.
+2. **Do not place setup outside the scope being measured:** if measuring `new UiFactory()`, place it inside the benchmark method; if measuring product allocation alone, prepare the factory in `@Setup`.
+3. **Keep results observable:** use `Blackhole` or JMH-supported mechanisms so JIT does not eliminate dead calculations.
+4. **Sufficient warm-up, measurement, and forks:** observe variance across runs; do not conclude from a single `ns/op` number.
+5. **Check allocations too:** examine bytes/op, GC activity, and costly allocation sites rather than focusing solely on call speed.
+6. **Do not extrapolate single-threaded benchmarks to all production latency:** real execution paths involve resource contention, locks, network, GC, and concurrent load.
 
-Nếu con số microbenchmark không thay đổi đáng kể p95/p99 hoặc throughput ở tải thật, đó có thể chỉ là tối ưu cục bộ không mang giá trị cho người dùng.
+If microbenchmark numbers do not meaningfully change p95/p99 or throughput under real load, it may just be a local optimization that delivers no value to users.
 
-## 7. Đo trong ứng dụng thực: profiler và chỉ số vận hành
+## 7. Measuring in real applications: profilers and operational metrics
 
-Với vấn đề cấp phát hoặc tạo đối tượng nhiều lần, nên quan sát từ **toàn thao tác** rồi đi sâu vào đoạn mã cụ thể.
+For repeated allocation or object-creation issues, observe from the **end-to-end operation** down to the specific code path.
 
-| Triệu chứng | Nên đo | Công cụ/kỹ thuật tham khảo |
+| Symptom | What to measure | Reference tools/techniques |
 | --- | --- | --- |
-| Mở màn hình chậm | Thời gian từ yêu cầu mở đến khi màn hình sẵn sàng, chia theo giai đoạn | Tracing, timestamp ứng dụng, CPU profiler |
-| Tốc độ tạo product lớn | Allocation rate và byte/op theo call stack | JFR, allocation profiler, JMH cho phần nhỏ |
-| GC dày hoặc pause dài | GC count, pause duration, live heap, promotion | GC logs, JFR/JMC, JVM metrics |
-| Factory tạo tài nguyên nặng | Thời gian connect/load/parse và số lần thực hiện | Tracing, log có cấu trúc, I/O profiler |
-| P99 bị tăng theo tải | Latency percentiles, throughput, concurrency, queueing | Load test với workload đại diện |
-| Bộ nhớ tăng sau khi thêm cache | Heap dump, retained size, số lượng instance sống | Heap profiler, heap dump analyzer |
+| Slow screen opening | Time from open request to screen ready, broken down by stage | Tracing, application timestamps, CPU profiler |
+| High product creation rate | Allocation rate and bytes/op by call stack | JFR, allocation profiler, JMH for small parts |
+| Frequent GC or long pauses | GC count, pause duration, live heap, promotion | GC logs, JFR/JMC, JVM metrics |
+| Factory creates heavy resources | Connect/load/parse durations and execution counts | Tracing, structured logs, I/O profiler |
+| P99 rises under load | Latency percentiles, throughput, concurrency, queueing | Load test with representative workload |
+| Memory grows after adding cache | Heap dump, retained size, live instance counts | Heap profiler, heap dump analyzer |
 
-**JFR** (Java Flight Recorder) và **JMC** (Java Mission Control) hữu ích để phân tích sự kiện CPU, GC và cấp phát trên JVM hỗ trợ. Cách bật/tích hợp phụ thuộc phiên bản và bản phân phối JDK; với JDK hiện đại có thể dùng `jcmd`/cờ JVM hoặc công cụ theo môi trường. Không nên giả định mọi JDK 8 đều có JFR theo cùng cơ chế với JDK mới.
+**JFR** (Java Flight Recorder) and **JMC** (Java Mission Control) are useful for analyzing CPU, GC, and allocation events on supported JVMs. How they are enabled or integrated depends on the JDK version and distribution; on modern JDKs, `jcmd`/JVM flags or environment-specific tools can be used. Do not assume every JDK 8 distribution provides JFR via the exact same mechanism as newer JDKs.
 
-Khi đọc flame graph hoặc allocation profile, hãy phân biệt:
+When reading a flame graph or allocation profile, distinguish:
 
-- **Factory xuất hiện trong call stack** không có nghĩa factory là nguyên nhân chính: phép cấp phát tốn nhiều bộ nhớ có thể nằm trong constructor product được nó gọi.
-- **Số đối tượng** không tương đương **số byte**: một object chứa mảng lớn đáng chú ý hơn nhiều object siêu nhỏ.
-- **GC pause dài** không phải lúc nào cũng do Abstract Factory; heap sizing, giữ tham chiếu lâu, tải và collector đều ảnh hưởng.
+- **A factory appearing in a call stack** does not mean the factory is the primary culprit: heavy allocations may happen inside the product constructor it calls.
+- **Object count** is not equivalent to **byte count**: one object holding a large array matters more than many tiny objects.
+- **Long GC pauses** are not always caused by Abstract Factory; heap sizing, long-lived references, workload, and the collector all contribute.
 
-Tốt nhất đo cùng một workload trước và sau một thay đổi có kiểm soát, kiểm tra cả **cải thiện mục tiêu chính** lẫn **tác dụng phụ** như tăng live heap hoặc lỗi state.
+Ideally, measure the same workload before and after a controlled change, checking both the **target improvement** and **side effects** such as increased live heap or state bugs.
 
-## 8. Những hướng tối ưu và chi phí đánh đổi
+## 8. Optimization directions and trade-off costs
 
-### 8.1. Chọn factory một lần tại composition root
+### 8.1. Select the factory once at the composition root
 
-Nếu theme chỉ thay khi mở ứng dụng hoặc khi người dùng chọn lại, composition root có thể tạo factory và truyền vào màn hình:
+If the theme only changes when opening the application or when the user switches themes, the composition root can create the factory and pass it into screens:
 
 ```java
 UiFactory factory = chooseFactory(configuredTheme);
 PreferencesScreen screen = new PreferencesScreen(factory);
 ```
 
-Nếu đang đọc JSON cấu hình, tìm plugin hoặc mở kết nối tại **mỗi lần render**, chuyển công việc đó ra khỏi đường xử lý nóng thường có ích hơn việc cố loại bỏ một interface. Tuy nhiên, khi lựa chọn phải thay đổi theo request/tenant, không được cache một factory toàn cục dẫn đến trộn cấu hình giữa người dùng.
+If JSON configuration is parsed, plugins are scanned, or connections are opened on **every render**, moving that work off the hot path is usually far more impactful than eliminating an interface. However, when selection must vary per request or per tenant, never cache a global factory that mixes configuration across users.
 
-### 8.2. Tái sử dụng **đối tượng thực sự không có trạng thái**
+### 8.2. Reuse **genuinely stateless objects**
 
-Các bộ màu, design tokens bất biến, codec không mang state hoặc cấu hình đã parse có thể được dùng chung khi phạm vi chia sẻ phù hợp. Điều này giúp tránh cấp phát và tính toán lặp lại.
+Color palettes, immutable design tokens, stateless codecs, or pre-parsed configurations can be shared when the sharing scope is appropriate. This avoids repeated allocations and computations.
 
-Nhưng `Checkbox` trong UI thật thường có **trạng thái checked, focus và vòng đời riêng**. Nếu dùng chung một instance giữa hai màn hình, tương tác ở một nơi có thể làm thay đổi nơi còn lại. Caching chỉ hợp lệ khi object có hợp đồng bất biến/thread-safe hoặc được thiết kế cho phạm vi chia sẻ đó.
+Yet a `Checkbox` in a real UI usually has **its own checked state, focus, and lifecycle**. Sharing a single instance between two screens allows interaction in one place to mutate the other. Caching is only valid when the object has an immutable/thread-safe contract or is explicitly designed for that sharing scope.
 
-### 8.3. Lazy initialization cho tài nguyên nặng
+### 8.3. Lazy initialization for heavy resources
 
-Nếu factory phải tạo resource chỉ dùng ở một tính năng hiếm gặp, có thể trì hoãn khởi tạo đến lần đầu cần dùng. Ví dụ, một factory quản lý kết nối plugin render đặc biệt có thể nạp tài nguyên khi màn hình đó được mở.
+If a factory must create resources used only in a rare feature, initialization can be deferred until first use. For example, a factory managing a specialized rendering plugin connection can load the resource when that screen opens.
 
-Đổi lại cần xử lý thread safety, lỗi ở thời điểm sử dụng, cạnh tranh lần đầu khởi tạo và chính sách retry/cleanup. **Lazy** thường chuyển thời điểm chịu chi phí, không tự làm chi phí biến mất.
+In return, you must handle thread safety, usage-time failures, first-initialization contention, and retry/cleanup policies. **Lazy** loading usually shifts when the cost is paid; it does not make the cost vanish on its own.
 
-### 8.4. Pooling không phải lựa chọn mặc định
+### 8.4. Pooling is not the default choice
 
-Với kết nối mạng hoặc tài nguyên khởi tạo đắt, pool phù hợp có thể giảm chi phí tái tạo. Với object Java nhỏ, sống ngắn, tự tạo pool thường thêm lock, quản lý vòng đời, giữ heap lâu và rủi ro rò rỉ trạng thái. Không nên lập pool cho `Button` chỉ vì thấy nhiều lệnh `new`.
+For network connections or expensively initialized resources, an appropriate pool can reduce recreation costs. For small, short-lived Java objects, building a custom pool usually adds locking, lifecycle management, longer heap retention, and state-leak risks. Do not pool `Button` merely because you see many `new` calls.
 
-### 8.5. Giữ thiết kế dễ thay thế trong quá trình tối ưu
+### 8.5. Keep the design replaceable during optimization
 
-Nếu thay `UiFactory` bằng các lệnh `new DarkButton()` rải rác chỉ vì microbenchmark có chênh lệch rất nhỏ, có thể đánh mất:
+If you replace `UiFactory` with scattered `new DarkButton()` calls just because a microbenchmark shows a tiny difference, you risk losing:
 
-- Khả năng đổi toàn bộ họ sản phẩm nhất quán.
-- Độ rõ ràng của quan hệ phụ thuộc và phạm vi tạo product.
-- Khả năng thay thế product trong test và hỗ trợ theme mới.
+- The ability to swap an entire product family consistently.
+- Clarity of dependency relationships and product creation scope.
+- Replaceability of products in tests and support for new themes.
 
-Hãy xem mức cải thiện **ở workload thật** có đủ lớn để bù chi phí bảo trì, rủi ro tương thích và việc mất tính linh hoạt hay không. Trình biên dịch/JIT đôi khi đã tối ưu chi phí dispatch; profiler sẽ giúp xác định liệu có lý do để đánh đổi hay chưa.
+Evaluate whether the improvement **under real workload** is large enough to offset maintenance costs, compatibility risks, and lost flexibility. The compiler/JIT sometimes optimizes away dispatch overhead already; a profiler will tell you whether there is a real reason to make that trade-off.
 
-## 9. Ma trận ra quyết định sau khi đo
+## 9. Post-measurement decision matrix
 
-| Quan sát đã kiểm chứng | Điều nên làm trước | Điều cần kiểm chứng sau thay đổi |
+| Verified observation | What to do first | What to verify after the change |
 | --- | --- | --- |
-| Factory được parse/resolve lại ở mỗi request không cần thiết | Hoist việc chọn factory lên phạm vi cấu hình phù hợp | P95, số lần resolve, đúng cấu hình theo tenant |
-| Product rất nhẹ nhưng được tạo nhiều lần | Đo byte/op, allocation stack trước khi cache | Allocation rate, GC và giữ trạng thái |
-| Cấp phát product không đáng kể, I/O chiếm phần lớn | Tối ưu I/O hoặc tài nguyên phía trong factory | Latency toàn thao tác và correctness |
-| Cache giảm byte/op nhưng live heap tăng mạnh | Giới hạn vòng đời hoặc thu nhỏ cache | Retained heap, GC pause, memory footprint |
-| Phép đo chỉ cải thiện vài ns/op, p95 không đổi | Giữ implementation dễ hiểu, tránh tối ưu sớm | Đánh giá lại khi workload thay đổi |
-| Khởi tạo plugin tốn thời gian chỉ lúc startup | Đánh giá lazy/eager theo yêu cầu startup và lần dùng đầu | Startup time và first-use latency |
+| Factory is unnecessarily re-parsed/re-resolved per request | Hoist factory selection to the appropriate config scope | P95, resolve count, correct per-tenant config |
+| Very lightweight product created repeatedly | Measure bytes/op and allocation stack before caching | Allocation rate, GC, and state isolation |
+| Product allocation negligible; I/O dominates | Optimize I/O or resources inside the factory | End-to-end latency and correctness |
+| Cache reduces bytes/op yet live heap spikes | Bound lifecycle or shrink the cache | Retained heap, GC pauses, memory footprint |
+| Measurement improves only a few ns/op; p95 unchanged | Keep the readable implementation; avoid premature optimization | Re-evaluate if workload changes |
+| Slow plugin initialization only at startup | Evaluate lazy vs. eager based on startup and first-use needs | Startup time and first-use latency |
 
-Không có một ngưỡng chung “`X ns/op` là quá chậm” hoặc “`Y byte/op` phải cache”. Giá trị phụ thuộc **tần suất thực tế**, SLO của hệ thống, ngân sách bộ nhớ và khả năng bảo trì.
+There is no universal threshold such as "`X ns/op` is too slow" or "`Y bytes/op` must be cached." Worth depends on **actual frequency**, system SLOs, memory budget, and maintainability.
 
-## 10. Những lỗi phổ biến khi đo hiệu năng Abstract Factory
+## 10. Common pitfalls when measuring Abstract Factory performance
 
-| Lỗi đo đạc | Vì sao gây hiểu lầm? | Cách sửa |
+| Measurement mistake | Why is it misleading? | How to fix |
 | --- | --- | --- |
-| Chỉ đo một lần bằng `System.nanoTime()` | Bị ảnh hưởng bởi JIT, GC, scheduling, thứ tự đo | Dùng JMH cho microbenchmark; đo lặp có warm-up/fork |
-| So sánh factory được cache với direct `new` có công việc khác | Hai kịch bản không tương đương | Cố định workload và điểm khởi tạo sản phẩm |
-| Không sử dụng kết quả tạo ra | JIT có thể loại bỏ allocation/công việc | Dùng Blackhole/cơ chế quan sát phù hợp |
-| Dùng `Runtime.totalMemory() - freeMemory()` làm byte cấp phát | Chỉ phản ánh heap tại thời điểm, chịu ảnh hưởng GC | Dùng allocation profiler hoặc bộ đếm cấp phát phù hợp |
-| Đồng nhất byte cấp phát với live heap | Product đã chết vẫn được tính vào allocation; cache giữ live heap | Đo riêng allocation rate và retained heap |
-| Chỉ đo một luồng khi request chạy trên nhiều luồng | Bỏ qua allocation của worker khác | Dùng profiler hoặc metrics toàn tiến trình |
-| Bỏ qua GC và độ trễ của người dùng | Có thể nhanh ở microbenchmark nhưng tệ ở tải thật | Quan sát end-to-end p95/p99, throughput, GC |
-| Cache product có trạng thái riêng theo màn hình | Sai chức năng, race condition hoặc rò rỉ state | Chỉ tái sử dụng khi hợp đồng chia sẻ cho phép |
-| Đánh đồng chi phí implementation với pattern | Constructor tốn I/O làm factory trông chậm | Đo tách factory dispatch, product init và I/O |
+| Measuring once with `System.nanoTime()` | Skewed by JIT, GC, scheduling, measurement order | Use JMH for microbenchmarks; repeated runs with warm-up/forks |
+| Comparing a cached factory to direct `new` doing different work | Two scenarios are not equivalent | Hold workload and product initialization points constant |
+| Ignoring produced results | JIT may eliminate allocation/work | Use `Blackhole` or an appropriate observation sink |
+| Using `Runtime.totalMemory() - freeMemory()` as allocated bytes | Reflects only point-in-time heap, skewed by GC | Use an allocation profiler or proper allocation counter |
+| Equating allocated bytes with live heap | Dead products still count toward allocation; caches hold live heap | Measure allocation rate and retained heap separately |
+| Measuring single-threaded when requests run across threads | Misses allocations on other worker threads | Use process-wide profilers or metrics |
+| Ignoring GC and user-facing latency | Can look fast in microbenchmarks yet perform poorly under real load | Track end-to-end p95/p99, throughput, and GC |
+| Caching products with screen-specific state | Functional bugs, race conditions, or state leaks | Reuse only when the sharing contract permits |
+| Equating implementation cost with pattern cost | I/O-heavy constructors make the factory look slow | Separate factory dispatch, product init, and I/O measurements |
 
-## 11. Bài luyện tập và tự kiểm tra
+## 11. Practice exercises and self-check
 
-**Câu 1.** Một ứng dụng mất 300 ms mở màn hình; profiler cho thấy 250 ms là tải font qua mạng trong `DarkButton`. Có nên xóa `UiFactory` để cải thiện không?
+**Question 1.** An application takes 300 ms to open a screen; a profiler shows 250 ms is spent downloading fonts over the network inside `DarkButton`. Should `UiFactory` be removed to improve performance?
 
-**Gợi ý đáp án:** Không có bằng chứng rằng lời gọi interface gây nút thắt. Cần xem lại cách tải/cache font và thời điểm thực hiện I/O; đo lại toàn thao tác trước khi quyết định thay pattern.
+**Suggested answer:** There is no evidence that interface calls are the bottleneck. Review how fonts are loaded/cached and when I/O executes; re-measure the full operation before deciding to change the pattern.
 
-**Câu 2.** Hai phiên bản có cùng throughput, nhưng phiên bản B cấp phát ít hơn 40 byte/lượt. Có thể tuyên bố B tốt hơn không?
+**Question 2.** Two versions have the same throughput, yet version B allocates 40 fewer bytes/op. Can B be declared better?
 
-**Gợi ý đáp án:** Chưa đủ. Cần xét GC, p95/p99, live heap, độ phức tạp, thread safety và chức năng. Mức chênh lệch byte/lượt chỉ đáng kể khi nhân với tần suất thao tác đủ lớn và có ảnh hưởng được quan sát.
+**Suggested answer:** Not enough evidence. Consider GC, p95/p99, live heap, complexity, thread safety, and functionality. A difference in bytes/op is only significant when multiplied by a sufficiently high operation rate and backed by observable impact.
 
-**Câu 3.** Vì sao `CachedUiFactory` trong ví dụ được phép chia sẻ `LightCheckbox` nhưng một checkbox thực tế có state `checked` không nên chia sẻ tùy tiện?
+**Question 3.** Why was `CachedUiFactory` in the example allowed to share `LightCheckbox`, whereas a real checkbox with `checked` state should not be shared arbitrarily?
 
-**Gợi ý đáp án:** Checkbox demo chỉ dùng dữ liệu style và tham số `checked` của lời gọi, không giữ trạng thái riêng. Checkbox stateful có thể rò rỉ lựa chọn của màn hình hoặc người dùng này sang nơi khác; việc cache làm thay đổi semantics.
+**Suggested answer:** The demo checkbox only uses style data and the call's `checked` parameter without storing internal state. A stateful checkbox can leak one screen's or user's selection to another; caching changes its semantics.
 
-**Câu 4.** Vì sao phép đo `System.nanoTime()` trong một vòng `for` không đủ kết luận “Abstract Factory chậm hơn direct constructor 5 ns”?
+**Question 4.** Why is measuring `System.nanoTime()` inside a `for` loop insufficient to conclude "Abstract Factory is 5 ns slower than a direct constructor"?
 
-**Gợi ý đáp án:** JVM có JIT, inlining, escape analysis, warm-up, GC và các yếu tố nhiễu. Benchmark không kiểm soát chúng có thể đo sự khác biệt do môi trường thay vì chi phí bản thân pattern. JMH và phép đo tải thật phù hợp hơn.
+**Suggested answer:** The JVM has JIT, inlining, escape analysis, warm-up, GC, and noise factors. Benchmarks that do not control for these may measure environmental variance rather than the cost of the pattern itself. JMH and real-load measurements are more appropriate.
 
-**Bài thực hành A.** Chạy `FactoryAllocationMeasurementDemo` với nhiều số lượt (ví dụ 100.000 và 200.000) và lặp lại trong các JVM process mới. Ghi lại thời gian và byte/lượt. Giải thích vì sao kết quả không cố định và không dùng một lượt chạy để khẳng định tối ưu.
+**Hands-on Exercise A.** Run `FactoryAllocationMeasurementDemo` with multiple iteration counts (e.g., 100,000 and 200,000) and repeat in fresh JVM processes. Record time and bytes/op. Explain why results are not constant and why a single run should not be used to claim an optimization.
 
-**Bài thực hành B.** Đổi `LightCheckbox` thành một lớp có trường `boolean checked` thay đổi được. Nêu tình huống hai màn hình cùng nhận một instance qua `CachedUiFactory`. Hãy xác định lỗi chia sẻ state và đề xuất chỉ cache phần style bất biến, còn mỗi màn hình vẫn tạo checkbox riêng.
+**Hands-on Exercise B.** Modify `LightCheckbox` to have a mutable `boolean checked` field. Describe a scenario where two screens receive the same instance via `CachedUiFactory`. Identify the shared-state bug and propose caching only the immutable style data while still creating a separate checkbox per screen.
 
-**Bài thực hành C.** Giả sử profiler đo được 5 MB cấp phát/giây trong `createButton()`, nhưng GC không đáng kể và độ trễ nằm ở database. Bạn sẽ ưu tiên thay đổi nào và đo chỉ số gì để chứng minh quyết định?
+**Hands-on Exercise C.** Suppose a profiler measures 5 MB/second allocated in `createButton()`, yet GC is negligible and latency lies in the database. Which change will you prioritize, and which metrics will you measure to justify the decision?
 
-**Gợi ý đáp án:** Ưu tiên nút thắt ảnh hưởng mục tiêu latency, có thể là truy vấn/cơ chế I/O của database. Đo end-to-end latency và throughput trước/sau; chỉ quay lại `createButton()` nếu có bằng chứng nó ảnh hưởng đáng kể tới SLO hoặc bộ nhớ.
+**Suggested answer:** Prioritize the bottleneck affecting latency targets, likely database queries or I/O mechanisms. Measure end-to-end latency and throughput before/after; revisit `createButton()` only if there is evidence it materially impacts SLOs or memory.
 
-## Kết luận
+## Conclusion
 
-Chi phí của **Abstract Factory** chỉ có ý nghĩa khi đặt trong **tần suất tạo đối tượng, mức cấp phát, công việc khởi tạo tài nguyên và yêu cầu hiệu năng thực tế**. Trước tiên phải xác định vấn đề bằng baseline và profiler; sau đó mới dùng phép đo nhỏ hơn để tách chi phí chọn factory khỏi chi phí tạo product. Một factory dùng chung có thể giảm công việc cấu hình lặp lại; một sản phẩm bất biến được cache có thể giảm allocation nhưng lại tăng live heap và có rủi ro nếu bị dùng nhầm cho đối tượng stateful. Hãy dùng JMH khi cần kết luận về microbenchmark và dùng số liệu từ ứng dụng thật để quyết định có nên đánh đổi tính rõ ràng, khả năng thay thế họ sản phẩm và chi phí bảo trì của thiết kế hay không.
+The cost of **Abstract Factory** is only meaningful when framed by **object-creation frequency, allocation levels, resource initialization work, and real performance requirements**. First identify the problem using a baseline and profiler; only then use smaller measurements to separate factory selection cost from product creation cost. A shared factory can avoid repeated configuration work; caching immutable products can cut allocations yet increases live heap and risks bugs if misapplied to stateful objects. Use JMH when microbenchmark conclusions are needed, and use real-application metrics to decide whether to trade design clarity, product-family replaceability, and maintenance cost.

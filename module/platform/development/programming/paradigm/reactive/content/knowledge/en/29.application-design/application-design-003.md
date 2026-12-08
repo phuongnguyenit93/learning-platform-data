@@ -1,37 +1,37 @@
-# Thiết kế ứng dụng
+# Application Design
 
-## Thiết kế API trả về kiểu phản ứng thay vì tự đăng ký
+## Design APIs to Return Reactive Types Instead of Subscribing Internally
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Ta thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Một quyết định thiết kế quan trọng là để API trả về kiểu phản ứng, mô tả công việc cần thực hiện, rồi giao quyền đăng ký cho thành phần sở hữu vòng đời tiêu thụ dữ liệu.
+In the **REACTIVE_PROGRAMMING** module, we learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and the backpressure mechanism of Reactive Streams. We practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. An important design decision is having APIs return reactive types that describe the work to be done, and delegating subscription rights to the component that owns the consumption lifecycle.
 
-Khi một phương thức service gọi `subscribe()` bên trong rồi trả về `void`, caller không còn nhìn thấy toàn bộ công việc. Nó không thể ghép bước tiếp theo, xử lý lỗi trong cùng pipeline, đặt timeout, điều khiển demand hoặc hủy công việc khi không còn cần. Ngược lại, nếu service trả về `Mono<T>` hoặc `Flux<T>`, caller có thể kết hợp nhiều thao tác thành một chuỗi và chọn điểm bắt đầu thực thi phù hợp.
+When a service method calls `subscribe()` internally and returns `void`, the caller loses visibility into the overall work. It cannot chain subsequent steps, handle errors within the same pipeline, set timeouts, control demand, or cancel the task when it is no longer needed. Conversely, if the service returns `Mono<T>` or `Flux<T>`, the caller can compose multiple operations into a single chain and choose the right point to start execution.
 
-Thiết kế này tạo ra một quy tắc ownership rõ ràng: **thành phần tạo Publisher mô tả công việc; thành phần tiêu thụ chịu trách nhiệm subscribe và quản lý vòng đời**. Trong ứng dụng Spring WebFlux, framework thường là thành phần tiêu thụ ở ranh giới HTTP. Trong một job nền hoặc tiến trình độc lập, một scheduler hoặc worker có thể sở hữu subscription. Service ở giữa giữ vai trò ghép logic nghiệp vụ và trả Publisher về caller.
+This design establishes a clear ownership rule: **the component producing the Publisher describes the work; the consuming component is responsible for subscribing and managing the lifecycle**. In a Spring WebFlux application, the framework is typically the consumer at the HTTP boundary. In a background job or standalone process, a scheduler or worker may own the subscription. The service in between acts as the composer of business logic and returns the `Publisher` to the caller.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn `Mono<T>`, `Flux<T>` hoặc `Mono<Void>` làm kiểu trả về theo hợp đồng kết quả.
-- Thiết kế repository, service và controller trả về Publisher thay vì tự gọi `subscribe()`.
-- Ghép các bước bất đồng bộ bằng `map`, `flatMap`, `zip` và `then`.
-- Đưa lỗi, timeout, retry và cancellation vào cùng pipeline.
-- Hiểu vì sao nested subscription làm mất quyền điều phối của caller.
-- Dùng `defer`, `fromCallable` và scheduler để trì hoãn hoặc cô lập công việc blocking.
-- Xác định những ranh giới hợp lệ để subscribe trong ứng dụng.
-- Bảo toàn transaction context, Reactor Context và vòng đời tài nguyên qua một chuỗi.
-- Kiểm thử API reactive bằng `StepVerifier`.
+- Choose `Mono<T>`, `Flux<T>`, or `Mono<Void>` as return types based on the result contract.
+- Design repositories, services, and controllers that return a `Publisher` instead of calling `subscribe()` themselves.
+- Compose asynchronous steps using `map`, `flatMap`, `zip`, and `then`.
+- Keep errors, timeouts, retries, and cancellation inside the same pipeline.
+- Understand why nested subscriptions strip away the caller's orchestration control.
+- Use `defer`, `fromCallable`, and schedulers to defer or isolate blocking work.
+- Identify valid boundaries for subscribing in an application.
+- Preserve transaction context, Reactor Context, and resource lifecycles across a chain.
+- Test reactive APIs using `StepVerifier`.
 
-## 1. Publisher là hợp đồng mô tả công việc
+## 1. A Publisher is a contract describing work
 
-Reactive Streams định nghĩa `Publisher<T>` là nguồn phát các phần tử kiểu `T` tới Subscriber. Trong Project Reactor, hai kiểu thường dùng là:
+Reactive Streams defines `Publisher<T>` as a source emitting elements of type `T` to a `Subscriber`. In Project Reactor, two commonly used types are:
 
-- `Mono<T>`: phát tối đa một phần tử, hoặc hoàn tất rỗng, hoặc phát lỗi.
-- `Flux<T>`: phát từ không đến nhiều phần tử, rồi hoàn tất hoặc phát lỗi.
+- `Mono<T>`: emits at most one element, or completes empty, or emits an error.
+- `Flux<T>`: emits zero to many elements, then completes or emits an error.
 
-Khi một phương thức trả về Publisher, nó cho caller biết loại dữ liệu và cách tiếp tục xử lý. Publisher cũng mang theo vòng đời reactive: subscription, demand, tín hiệu dữ liệu, lỗi, hoàn tất và cancellation.
+When a method returns a `Publisher`, it informs the caller of the data type and how to continue processing. The `Publisher` also carries the reactive lifecycle: subscription, demand, data signals, errors, completion, and cancellation.
 
-Ví dụ một repository:
+Example repository:
 
 ~~~java
 interface CustomerRepository {
@@ -43,7 +43,7 @@ interface CustomerRepository {
 }
 ~~~
 
-Các phương thức không tự subscribe. Caller có thể ghép chúng với bước nghiệp vụ:
+These methods do not subscribe on their own. The caller can compose them with business steps:
 
 ~~~java
 Mono<CustomerView> view =
@@ -53,29 +53,29 @@ Mono<CustomerView> view =
         );
 ~~~
 
-Biểu thức trên tạo một Publisher mới. Với nguồn cold thông thường, truy vấn bắt đầu khi có subscription. Caller có thể thêm timeout, logging, recovery hoặc ghép thêm dữ liệu trước khi framework tiêu thụ.
+The expression above creates a new `Publisher`. With typical cold sources, the query starts upon subscription. The caller can add timeouts, logging, recovery, or combine additional data before the framework consumes it.
 
-### Chọn kiểu trả về theo ý nghĩa nghiệp vụ
+### Choose the return type according to business meaning
 
-| Kiểu trả về | Hợp đồng | Ví dụ |
+| Return Type | Contract | Example |
 |---|---|---|
-| `Mono<Customer>` | Không quá một Customer | Tìm theo ID |
-| `Mono<Receipt>` | Một kết quả nghiệp vụ | Xác nhận thanh toán |
-| `Mono<Void>` | Chỉ cần biết hoàn tất hay lỗi | Xóa cache, lưu audit |
-| `Flux<Order>` | Một chuỗi Order | Tìm nhiều đơn |
-| `Flux<ServerSentEvent<T>>` | Dòng sự kiện liên tục | SSE stream |
-| `Publisher<T>` | Hợp đồng Reactive Streams tổng quát | API thư viện trung lập Reactor |
+| `Mono<Customer>` | At most one `Customer` | Find by ID |
+| `Mono<Receipt>` | One business result | Payment confirmation |
+| `Mono<Void>` | Only care about completion or error | Clear cache, save audit |
+| `Flux<Order>` | A sequence of `Order`s | Find multiple orders |
+| `Flux<ServerSentEvent<T>>` | Continuous event stream | SSE stream |
+| `Publisher<T>` | Generic Reactive Streams contract | Reactor-neutral library API |
 
-Ưu tiên `Mono` và `Flux` trong mã ứng dụng dùng Reactor vì chúng cung cấp các toán tử và ngữ nghĩa cụ thể. Dùng `Publisher<T>` khi muốn công khai hợp đồng Reactive Streams tổng quát hoặc tích hợp với thư viện khác.
+Prefer `Mono` and `Flux` in Reactor-based application code because they provide concrete operators and semantics. Use `Publisher<T>` when exposing a generic Reactive Streams contract or integrating with other libraries.
 
-Không dùng `void` cho một phương thức service thực hiện công việc bất đồng bộ nếu caller cần biết khi nào công việc kết thúc hoặc thất bại. Hãy trả `Mono<Void>`.
+Do not use `void` for a service method performing asynchronous work if the caller needs to know when the work finishes or fails. Return `Mono<Void>` instead.
 
-## 2. Vì sao service không nên tự subscribe?
+## 2. Why shouldn't a service subscribe on its own?
 
-Xét một service tự subscribe:
+Consider a service that subscribes internally:
 
 ~~~java
-// Không nên: service tự khởi động công việc và không trả lại Publisher.
+// Avoid: service starts work itself and does not return a Publisher.
 void sendReceipt(String orderId) {
     orderRepository.findById(orderId)
         .flatMap(order -> mailClient.sendReceipt(order))
@@ -83,17 +83,17 @@ void sendReceipt(String orderId) {
 }
 ~~~
 
-Cách viết này có vẻ ngắn, nhưng tạo ra nhiều vấn đề:
+This looks concise, but creates several problems:
 
-1. Caller không thể biết lúc nào gửi receipt hoàn tất.
-2. Lỗi không được chuyển về pipeline của caller; overload subscribe không có error consumer có thể khiến lỗi trở thành lỗi không được xử lý.
-3. Caller không thể đặt timeout hoặc retry quanh toàn bộ workflow.
-4. Caller không thể hủy tác vụ thông qua subscription mà nó sở hữu.
-5. Service có thể chạy tiếp sau khi request HTTP đã bị hủy.
-6. Test khó kiểm tra hành vi bằng `StepVerifier`, vì phương thức không trả Publisher.
-7. Transaction hoặc Reactor Context của caller không tự truyền sang subscription mới.
+1. The caller cannot tell when sending the receipt completes.
+2. Errors are not propagated back to the caller's pipeline; a `subscribe` overload without an error consumer can leave errors unhandled.
+3. The caller cannot apply timeouts or retries around the whole workflow.
+4. The caller cannot cancel the task through a subscription it owns.
+5. The service may continue running after the HTTP request has been cancelled.
+6. Tests struggle to verify behavior with `StepVerifier` because the method does not return a `Publisher`.
+7. The caller's transaction or Reactor Context does not automatically propagate to the new subscription.
 
-Thiết kế trả Publisher:
+Design returning a `Publisher`:
 
 ~~~java
 Mono<Void> sendReceipt(String orderId) {
@@ -104,7 +104,7 @@ Mono<Void> sendReceipt(String orderId) {
 }
 ~~~
 
-Caller nhận lại một `Mono<Void>` đại diện cho toàn bộ công việc. Nó có thể ghép thêm bước, xử lý lỗi và quyết định thời điểm subscribe.
+The caller receives a `Mono<Void>` representing the entire unit of work. It can attach further steps, handle errors, and decide when to subscribe.
 
 ~~~java
 Mono<Void> workflow =
@@ -115,14 +115,14 @@ Mono<Void> workflow =
         );
 ~~~
 
-Không có subscription mới bị tạo ở giữa. Một subscription cuối cùng điều phối toàn bộ chuỗi.
+No intermediate subscription is created. One final subscription orchestrates the entire chain.
 
-### Nested subscription phá vỡ composition
+### Nested subscriptions break composition
 
-Khi một phương thức gọi `subscribe()` bên trong, nó tạo một subscription độc lập. Pipeline bên ngoài không tự chờ subscription đó và không sở hữu lỗi hoặc cancellation của nó.
+When a method calls `subscribe()` internally, it creates an independent subscription. The outer pipeline does not automatically wait for that subscription and does not own its errors or cancellation.
 
 ~~~java
-// Không nên: Publisher con bị tách khỏi pipeline bên ngoài.
+// Avoid: child Publisher is detached from the outer pipeline.
 Mono<OrderView> loadView(String id) {
     return orderRepository.findById(id)
         .doOnNext(order ->
@@ -132,7 +132,7 @@ Mono<OrderView> loadView(String id) {
 }
 ~~~
 
-Nếu ghi audit là một phần của workflow, hãy ghép Publisher con bằng `flatMap` hoặc `then`:
+If recording the audit is part of the workflow, compose the child `Publisher` using `flatMap` or `then`:
 
 ~~~java
 Mono<OrderView> loadView(String id) {
@@ -144,13 +144,13 @@ Mono<OrderView> loadView(String id) {
 }
 ~~~
 
-Bây giờ kết quả chỉ phát sau khi audit hoàn tất. Nếu audit lỗi, lỗi truyền theo cùng pipeline; nếu caller hủy, cancellation có thể truyền tới thao tác audit.
+Now the result is emitted only after the audit completes. If the audit errors, the error propagates down the same pipeline; if the caller cancels, cancellation can propagate to the audit operation.
 
-Nếu audit phải được thực hiện độc lập kể cả khi caller rời đi, hãy ghi một job hoặc outbox event bền vững và để worker sở hữu công việc đó. Một lời gọi `subscribe()` không thay thế được hàng đợi công việc có vòng đời và khả năng phục hồi.
+If the audit must execute independently even if the caller leaves, persist a durable job or outbox event and let a worker own that work. A `subscribe()` call is no substitute for a durable work queue with lifecycle management and recovery.
 
-## 3. Để controller WebFlux trả Publisher cho framework
+## 3. Let WebFlux controllers return a Publisher to the framework
 
-Trong Spring WebFlux, controller có thể trả trực tiếp `Mono` hoặc `Flux`. Framework đăng ký Publisher và chuyển các tín hiệu thành HTTP response.
+In Spring WebFlux, controllers can directly return `Mono` or `Flux`. The framework subscribes to the `Publisher` and translates signals into an HTTP response.
 
 ~~~java
 @RestController
@@ -174,23 +174,23 @@ class OrderController {
 }
 ~~~
 
-Controller không cần gọi `subscribe()`. Nó trả về hợp đồng phản ứng để WebFlux quản lý subscription, demand, ghi response và cancellation.
+The controller does not need to call `subscribe()`. It returns the reactive contract so WebFlux can manage subscription, demand, response writing, and cancellation.
 
-Nếu client ngắt kết nối hoặc hủy request, framework có thể hủy subscription của response. Cancellation truyền qua pipeline và tới các Publisher con theo khả năng của adapter. Một truy vấn reactive có thể được hủy hoặc ngừng tiêu thụ; một thư viện blocking có thể không dừng thao tác bên dưới ngay lập tức.
+If the client disconnects or cancels the request, the framework can cancel the response subscription. Cancellation propagates through the pipeline and into child `Publisher`s according to each adapter's capabilities. A reactive query can be cancelled or stop consuming; a blocking library may not stop the underlying operation immediately.
 
-### Không block để lấy kết quả trong controller
+### Do not block for results in controllers
 
 ~~~java
-// Không nên trong WebFlux.
+// Avoid in WebFlux.
 @GetMapping("/{id}")
 OrderView find(@PathVariable String id) {
     return orderService.findView(id).block();
 }
 ~~~
 
-`block()` chặn thread hiện tại để chờ kết quả. Trong WebFlux, thread đó có thể là event loop đang phục vụ nhiều kết nối. Chặn event loop làm giảm khả năng đáp ứng của nhiều request khác.
+`block()` blocks the current thread waiting for the result. In WebFlux, that thread may be an event loop thread serving many connections. Blocking an event loop degrades responsiveness across many other requests.
 
-Trả Publisher để framework tiếp tục xử lý bất đồng bộ:
+Return a `Publisher` so the framework can continue processing asynchronously:
 
 ~~~java
 @GetMapping("/{id}")
@@ -199,9 +199,9 @@ Mono<OrderView> find(@PathVariable String id) {
 }
 ~~~
 
-## 4. Ghép các bước phụ thuộc bằng flatMap
+## 4. Compose dependent steps with flatMap
 
-Nếu bước sau cần giá trị từ bước trước và trả về Publisher, dùng `flatMap`.
+If the next step needs the value from the previous step and returns a `Publisher`, use `flatMap`.
 
 ~~~java
 Mono<OrderDetail> findDetail(String orderId) {
@@ -215,9 +215,9 @@ Mono<OrderDetail> findDetail(String orderId) {
 }
 ~~~
 
-`findById` trả `Mono<Order>`. Sau khi nhận order, `flatMap` gọi Publisher tìm customer và ghép kết quả. Nếu dùng `map` thay vì `flatMap`, kết quả sẽ là `Mono<Mono<OrderDetail>>`, tức Publisher lồng nhau.
+`findById` returns `Mono<Order>`. Once the order arrives, `flatMap` invokes the customer-lookup `Publisher` and combines the result. Using `map` instead of `flatMap` would produce `Mono<Mono<OrderDetail>>`, a nested `Publisher`.
 
-Với nhiều bản ghi, `flatMap` có thể chạy các Publisher con đồng thời:
+For multiple records, `flatMap` can run child `Publisher`s concurrently:
 
 ~~~java
 Flux<OrderView> views =
@@ -229,13 +229,13 @@ Flux<OrderView> views =
         );
 ~~~
 
-Tham số 12 giới hạn số Publisher con đang hoạt động đồng thời. Kết quả có thể phát theo thứ tự inner hoàn tất, không nhất thiết theo thứ tự nguồn. Nếu cần bảo toàn thứ tự, cân nhắc `flatMapSequential`; nếu cần xử lý lần lượt, dùng `concatMap`.
+The parameter `12` caps how many inner `Publisher`s are active concurrently. Results may be emitted in the order inner publishers complete rather than the source order. If order preservation is required, consider `flatMapSequential`; if sequential processing is required, use `concatMap`.
 
-Không tăng concurrency tùy tiện. Caller có thể điều khiển concurrency theo giới hạn connection pool, quota của dịch vụ phụ thuộc và năng lực xử lý.
+Do not raise concurrency arbitrarily. Callers should tune concurrency according to connection pool limits, dependent service quotas, and processing capacity.
 
-## 5. Ghép các nguồn độc lập bằng zip
+## 5. Combine independent sources with zip
 
-Nếu hai nguồn độc lập và cần cả hai kết quả, dùng `Mono.zip`:
+If two or more sources are independent and all results are needed, use `Mono.zip`:
 
 ~~~java
 Mono<OrderDashboard> dashboard =
@@ -253,9 +253,9 @@ Mono<OrderDashboard> dashboard =
     );
 ~~~
 
-Các nguồn có thể được subscribe và tiến hành độc lập. `zip` phát tuple khi mỗi nguồn cung cấp một giá trị. Nếu một nguồn hoàn tất rỗng, kết quả zip có thể hoàn tất rỗng; nếu một nguồn lỗi, lỗi được truyền tới downstream và các nguồn còn lại do toán tử quản lý có thể bị hủy.
+The sources can be subscribed to and progress independently. `zip` emits a tuple when every source supplies a value. If one source completes empty, the zipped result may complete empty; if one source errors, the error propagates downstream and the remaining sources managed by the operator may be cancelled.
 
-Nếu một dữ liệu là tùy chọn, biểu diễn giá trị mặc định trước khi zip:
+If one piece of data is optional, provide a default value before zipping:
 
 ~~~java
 Mono<Promotion> promotion =
@@ -263,11 +263,11 @@ Mono<Promotion> promotion =
         .defaultIfEmpty(Promotion.none());
 ~~~
 
-Dùng `zip` khi cần đồng thời các giá trị. Nếu chỉ cần chờ một thao tác hoàn tất mà không cần giá trị của nó, dùng `then`.
+Use `zip` when values are needed together. If you only need to wait for an operation to finish without needing its value, use `then`.
 
-## 6. Biểu diễn thao tác không có giá trị bằng Mono<Void>
+## 6. Represent valueless operations with Mono<Void>
 
-Nhiều thao tác service không có kết quả dữ liệu để trả về: xóa bản ghi, gửi thông báo, ghi audit hoặc xác nhận một command. `Mono<Void>` thể hiện rằng caller chỉ cần biết thao tác hoàn tất hay thất bại.
+Many service operations have no data value to return: deleting a record, sending a notification, writing an audit log, or acknowledging a command. `Mono<Void>` indicates that the caller only needs to know whether the operation succeeded or failed.
 
 ~~~java
 interface NotificationService {
@@ -279,7 +279,7 @@ interface OrderRepository {
 }
 ~~~
 
-Ghép hai thao tác tuần tự:
+Compose two sequential operations:
 
 ~~~java
 Mono<Void> cancelOrder(String orderId) {
@@ -288,9 +288,9 @@ Mono<Void> cancelOrder(String orderId) {
 }
 ~~~
 
-`then` chờ Publisher trước hoàn tất, bỏ giá trị của nó rồi mới subscribe Publisher tiếp theo. Nếu bước đầu lỗi, bước sau không được chạy.
+`then` waits for the preceding `Publisher` to complete, discards its value, and then subscribes to the next `Publisher`. If the first step errors, the second step is not executed.
 
-Nếu cần trả kết quả cố định sau khi thao tác hoàn tất, dùng `thenReturn`:
+If a fixed result needs to be returned after an operation finishes, use `thenReturn`:
 
 ~~~java
 Mono<CommandResult> deleteOrder(String orderId) {
@@ -299,13 +299,13 @@ Mono<CommandResult> deleteOrder(String orderId) {
 }
 ~~~
 
-Không nên đổi `Mono<Void>` thành `Mono<Boolean>` chỉ để có một phần tử giả nếu caller không cần giá trị đó. Kiểu trả về nên thể hiện chính xác hợp đồng.
+Do not turn `Mono<Void>` into `Mono<Boolean>` just to emit a dummy element if the caller does not need that value. The return type should reflect the contract accurately.
 
-## 7. Để lỗi nằm trong cùng pipeline
+## 7. Keep errors inside the same pipeline
 
-Một API trả Publisher cho phép caller quyết định chính sách lỗi ở đúng tầng có đủ ngữ cảnh.
+An API returning a `Publisher` lets the caller choose error policies at the layer with sufficient context.
 
-Service có thể chuyển lỗi hạ tầng thành lỗi miền:
+A service can translate infrastructure errors into domain errors:
 
 ~~~java
 Mono<Order> findRequired(String orderId) {
@@ -320,7 +320,7 @@ Mono<Order> findRequired(String orderId) {
 }
 ~~~
 
-Caller có thể thêm fallback nếu nghiệp vụ cho phép:
+The caller can add a fallback if business rules permit:
 
 ~~~java
 Mono<OrderView> view =
@@ -332,22 +332,22 @@ Mono<OrderView> view =
         );
 ~~~
 
-Nếu service tự subscribe, caller không thể ghép recovery vào cùng workflow. Trả Publisher giữ nguyên kênh lỗi để các tầng có thể xử lý theo chính sách của mình.
+If the service subscribes internally, the caller cannot compose recovery into the same workflow. Returning a `Publisher` preserves the error channel so each layer can handle errors according to its policy.
 
-Không nên bắt mọi lỗi rồi trả `Mono.empty()` ở service chỉ để tránh báo lỗi. Điều đó có thể làm caller nhầm lẫn giữa "không có dữ liệu" và "không thể truy cập dữ liệu". Dùng kiểu kết quả hoặc exception miền rõ ràng.
+Do not catch all errors and return `Mono.empty()` in a service just to avoid reporting errors. That can confuse callers between "no data exists" and "data could not be accessed". Use explicit result types or domain exceptions.
 
-## 8. Tạo Publisher một cách lười khi cần thiết
+## 8. Create Publishers lazily when needed
 
-Trả kiểu reactive không có nghĩa mọi biểu thức bên trong đều tự động lazy. Ví dụ:
+Returning a reactive type does not mean every expression inside it is automatically lazy. For example:
 
 ~~~java
 Mono<Customer> wrong =
     Mono.just(legacyDao.loadCustomer(customerId));
 ~~~
 
-Java đánh giá `legacyDao.loadCustomer(customerId)` trước khi gọi `Mono.just`. Nếu DAO blocking, lời gọi đã chặn thread tại thời điểm lắp ráp pipeline.
+Java evaluates `legacyDao.loadCustomer(customerId)` before calling `Mono.just`. If the DAO is blocking, the call already blocked the thread at pipeline assembly time.
 
-Dùng `fromCallable` để trì hoãn lời gọi:
+Use `fromCallable` to defer the call:
 
 ~~~java
 Mono<Customer> customer =
@@ -355,20 +355,20 @@ Mono<Customer> customer =
         .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-`fromCallable` gọi callable khi có subscription; `subscribeOn` chuyển công việc nguồn sang scheduler phù hợp cho blocking I/O. Nếu dùng một API reactive non-blocking, không cần chuyển nó sang bounded elastic chỉ vì nó giao tiếp với mạng hoặc database.
+`fromCallable` invokes the callable upon subscription; `subscribeOn` moves the source work onto a scheduler suitable for blocking I/O. If using a non-blocking reactive API, do not offload it to bounded elastic just because it communicates over a network or database.
 
-Dùng `defer` khi cần tạo Publisher mới theo từng subscription:
+Use `defer` when you need to create a fresh `Publisher` per subscription:
 
 ~~~java
 Mono<Config> config =
     Mono.defer(() -> configService.loadCurrent());
 ~~~
 
-Điều này hữu ích khi việc tạo Publisher phụ thuộc trạng thái tại thời điểm subscribe hoặc mỗi Subscriber cần một nguồn riêng.
+This is useful when `Publisher` creation depends on state at subscription time or each `Subscriber` needs its own source.
 
-## 9. Validation và lỗi đồng bộ
+## 9. Validation and synchronous errors
 
-Một phương thức Java có thể kiểm tra đối số ngay lúc được gọi. Nhưng nếu muốn mọi lỗi của thao tác được biểu diễn trong Publisher, hãy trì hoãn validation và trả `Mono.error`:
+A Java method can validate arguments immediately when called. However, if you want all errors of the operation represented within the `Publisher`, defer validation and return `Mono.error`:
 
 ~~~java
 Mono<Order> submit(OrderCommand command) {
@@ -384,13 +384,13 @@ Mono<Order> submit(OrderCommand command) {
 }
 ~~~
 
-Validation xảy ra khi subscribe, và exception được biểu diễn thành tín hiệu lỗi của Publisher. Điều này giúp caller kiểm thử và ghép lỗi cùng các bước khác.
+Validation happens at subscription time, and the exception is emitted as a `Publisher` error signal. This makes it easy for callers to test and compose errors alongside other steps.
 
-Có trường hợp validation ở assembly là hợp lý, ví dụ đối số null vi phạm hợp đồng lập trình và cần fail-fast ngay khi gọi method. Hãy chọn một chính sách nhất quán và ghi rõ trong API. Điểm quan trọng là không bắt exception rồi gọi `subscribe()` bên trong để "xử lý" nó.
+There are cases where assembly-time validation makes sense, such as null arguments violating a programming contract that should fail fast at method call time. Choose a consistent policy and document it in the API. The key point is never to catch an exception and call `subscribe()` internally to "handle" it.
 
-## 10. Cancellation và vòng đời của request
+## 10. Cancellation and request lifecycles
 
-Khi service trả Publisher, caller cuối cùng có thể hủy subscription. Trong WebFlux, framework gắn subscription với vòng đời HTTP response. Nếu client disconnect, cancellation có thể truyền từ response writer tới các Publisher con.
+When a service returns a `Publisher`, the final caller can cancel the subscription. In WebFlux, the framework binds the subscription to the HTTP response lifecycle. If the client disconnects, cancellation can propagate from the response writer to child `Publisher`s.
 
 ~~~java
 Mono<OrderView> response =
@@ -404,13 +404,13 @@ Mono<OrderView> response =
         );
 ~~~
 
-Nếu controller trả `response` cho WebFlux, framework sở hữu subscription. Nếu client hủy, `doOnCancel` có thể quan sát sự kiện và Reactor yêu cầu upstream dừng.
+If the controller returns `response` to WebFlux, the framework owns the subscription. If the client cancels, `doOnCancel` can observe the event and Reactor requests upstream to stop.
 
-Cancellation là yêu cầu ngừng công việc, không phải rollback. Một HTTP request đã gửi tới dịch vụ khác có thể đã được xử lý. Một câu lệnh database đã commit không tự được hoàn tác chỉ vì caller hủy. Với thao tác có tác dụng phụ, cần idempotency key, trạng thái workflow và đối soát.
+Cancellation is a request to stop work, not a rollback. An HTTP request already sent to another service may have already been processed. A database statement already committed will not automatically undo just because the caller cancelled. For operations with side effects, idempotency keys, workflow states, and reconciliation are needed.
 
-### Tác vụ cần tiếp tục sau khi client rời đi
+### Tasks that must continue after the client leaves
 
-Nếu nghiệp vụ yêu cầu công việc tiếp tục dù HTTP client disconnect, không gắn tác vụ đó vào subscription response. Hãy lưu job hoặc outbox event trong transaction rồi giao cho worker nền:
+If business requirements dictate that work continue even if the HTTP client disconnects, do not attach that work to the response subscription. Save a job or outbox event inside a transaction and hand it off to a background worker:
 
 ~~~java
 Mono<JobAccepted> requestExport(ExportCommand command) {
@@ -422,13 +422,13 @@ Mono<JobAccepted> requestExport(ExportCommand command) {
 }
 ~~~
 
-Worker nền subscribe hoặc consume message ở ranh giới sở hữu của nó. Client chỉ nhận job ID và có thể truy vấn trạng thái sau đó. Công việc được quản lý bằng persistence, retry và lifecycle riêng.
+The background worker subscribes or consumes messages at its own ownership boundary. The client only receives the job ID and can query status later. The work is managed via persistence, retries, and its own lifecycle.
 
-## 11. Transaction và Reactor Context
+## 11. Transactions and Reactor Context
 
-Trong reactive transaction, transaction context thường gắn với subscription và được truyền qua Reactor Context. Nếu một service tự gọi `subscribe()`, nó tạo subscription mới, tách khỏi context của caller. Hệ quả có thể là câu lệnh repository không còn tham gia transaction mà caller đã mở.
+In reactive transactions, the transaction context is typically bound to the subscription and passed via Reactor Context. If a service calls `subscribe()` itself, it creates a new subscription detached from the caller's context. Consequently, repository statements may no longer participate in the transaction opened by the caller.
 
-Ví dụ giữ các thao tác trong cùng pipeline:
+Example keeping operations within the same pipeline:
 
 ~~~java
 Mono<Void> updateOrder(Order order) {
@@ -439,25 +439,25 @@ Mono<Void> updateOrder(Order order) {
 }
 ~~~
 
-Cả hai thao tác được ghép trong Publisher mà `TransactionalOperator` quản lý. Điều này chỉ bảo đảm transaction nếu repository tham gia cùng transaction manager và cùng transactional resource theo cấu hình.
+Both operations are composed inside the `Publisher` managed by `TransactionalOperator`. This guarantees transactionality only if the repositories participate in the same transaction manager and transactional resource as configured.
 
-Reactor Context cũng có thể mang correlation ID, security context hoặc metadata theo subscription. Nested subscription không tự kế thừa context của chuỗi bên ngoài. Trả Publisher và ghép bằng toán tử giúp context đi theo cùng một đường thực thi.
+Reactor Context can also carry correlation IDs, security contexts, or metadata along the subscription. Nested subscriptions do not automatically inherit the outer chain's context. Returning a `Publisher` and composing with operators ensures the context flows along the same execution path.
 
-Không dùng ThreadLocal như cơ chế duy nhất để truyền dữ liệu xuyên scheduler trong ứng dụng reactive. Hãy dùng Reactor Context hoặc tích hợp context propagation được framework hỗ trợ.
+Do not rely on `ThreadLocal` as the sole mechanism for passing data across schedulers in reactive applications. Use Reactor Context or framework-supported context propagation integrations.
 
-## 12. Khi nào được subscribe trực tiếp?
+## 12. When is direct subscription appropriate?
 
-Quy tắc "service không tự subscribe" không có nghĩa ứng dụng không bao giờ gọi `subscribe()`. Mỗi Publisher cần một Subscriber để thực thi. Vấn đề là chọn đúng nơi sở hữu vòng đời.
+The rule "services do not subscribe themselves" does not mean an application never calls `subscribe()`. Every `Publisher` needs a `Subscriber` to execute. The issue is choosing the right place to own the lifecycle.
 
-Các ranh giới hợp lệ thường gồm:
+Valid boundaries typically include:
 
-- Framework web như Spring WebFlux tiêu thụ Publisher trả từ controller.
-- Adapter message listener tiêu thụ Publisher cho mỗi message và quản lý ack/nack.
-- Worker nền quản lý job có persistence và retry.
-- Scheduler của ứng dụng kích hoạt tác vụ định kỳ.
-- Entry point của một ứng dụng command-line hoặc batch job.
+- A web framework like Spring WebFlux consuming the `Publisher` returned by a controller.
+- A message listener adapter consuming a `Publisher` per message and managing ack/nack.
+- A background worker managing persistent jobs with retries.
+- An application scheduler triggering periodic tasks.
+- The entry point of a command-line application or batch job.
 
-Ví dụ một tác vụ nền do thành phần worker sở hữu:
+Example of a background task owned by a worker component:
 
 ~~~java
 @Component
@@ -478,13 +478,13 @@ class DailyReportWorker {
 }
 ~~~
 
-Ví dụ này chỉ phù hợp khi worker thực sự sở hữu lifecycle của job và có chính sách giữ handle, quan sát lỗi, hủy khi shutdown và bảo đảm công việc có thể phục hồi. Trong ứng dụng sản xuất, tác vụ quan trọng thường nên được ghi nhận bền vững trước khi worker xử lý; không dựa vào một subscription trong bộ nhớ như hàng đợi đáng tin cậy.
+This example is only appropriate when the worker genuinely owns the job lifecycle and has policies to hold the handle, observe errors, cancel on shutdown, and ensure the work can recover. In production applications, critical tasks should usually be durably recorded before a worker processes them; do not rely on an in-memory subscription as a reliable queue.
 
-Nếu dùng overload `subscribe()` không có error consumer, hãy bảo đảm lỗi được xử lý ở nơi khác một cách rõ ràng. Tốt hơn là dùng overload có callback lỗi hoặc một cơ chế quản lý worker tập trung. Không gọi `subscribe()` từ service chỉ vì "muốn nó chạy".
+If using a `subscribe()` overload without an error consumer, ensure errors are explicitly handled elsewhere. Better yet, use an overload with an error callback or a centralized worker management mechanism. Never call `subscribe()` from a service simply to "make it run".
 
-### Quản lý Disposable
+### Managing Disposables
 
-Các overload subscribe trả về `Disposable`. Thành phần sở hữu có thể giữ handle để hủy công việc:
+`subscribe` overloads return a `Disposable`. The owning component can retain the handle to cancel the work:
 
 ~~~java
 Disposable task = reportService.generate(reportDate)
@@ -493,17 +493,17 @@ Disposable task = reportService.generate(reportDate)
         error -> log.error("Report failed", error)
     );
 
-// Khi lifecycle của worker kết thúc:
+// When the worker lifecycle ends:
 task.dispose();
 ~~~
 
-Chỉ dispose khi chính sách nghiệp vụ cho phép hủy. Nếu job cần tiếp tục sau restart hoặc phải hoàn tất sau khi request kết thúc, hãy dùng job queue bền vững thay vì giữ một Disposable trong memory.
+Only dispose when business policy allows cancellation. If a job must survive restarts or finish after a request ends, use a durable job queue instead of holding a `Disposable` in memory.
 
-## 13. Không biến tác dụng phụ thành công việc ẩn
+## 13. Do not turn side effects into hidden work
 
-Các toán tử `doOnNext`, `doOnSuccess`, `doOnError` và `doFinally` phù hợp để quan sát: logging, metrics hoặc ghi nhận lifecycle. Chúng không phải nơi để tách một Publisher con mà không ghép nó vào chuỗi.
+Operators like `doOnNext`, `doOnSuccess`, `doOnError`, and `doFinally` are meant for observation: logging, metrics, or recording lifecycle events. They are not meant for spawning a child `Publisher` without composing it into the chain.
 
-Không nên:
+Avoid:
 
 ~~~java
 Mono<Order> order =
@@ -513,7 +513,7 @@ Mono<Order> order =
         );
 ~~~
 
-Nếu notification là một phần của workflow, hãy dùng:
+If the notification is part of the workflow, use:
 
 ~~~java
 Mono<Order> order =
@@ -524,13 +524,13 @@ Mono<Order> order =
         );
 ~~~
 
-Nếu notification là sự kiện độc lập cần phát sau khi order commit, ghi outbox trong cùng transaction và để publisher worker phát message. Cách đó làm rõ thời điểm event được chấp nhận và cho phép retry sau lỗi.
+If the notification is an independent event to be published after the order commits, write an outbox record in the same transaction and let a publisher worker emit the message. That clarifies when the event is accepted and enables retries on failure.
 
-## 14. API reactive giúp caller kiểm soát backpressure
+## 14. Reactive APIs let callers control backpressure
 
-Với `Flux`, Subscriber cuối có thể điều khiển demand. Nếu service tự subscribe và tiêu thụ nguồn ngay, caller không còn cơ hội quyết định tốc độ nhận dữ liệu.
+With `Flux`, the final `Subscriber` can control demand. If a service subscribes and consumes the source immediately on its own, the caller loses the chance to decide the consumption rate.
 
-Ví dụ API trả Flux:
+Example API returning a `Flux`:
 
 ~~~java
 Flux<OrderEvent> streamOrderEvents(String orderId) {
@@ -539,7 +539,7 @@ Flux<OrderEvent> streamOrderEvents(String orderId) {
 }
 ~~~
 
-Caller có thể giới hạn số phần tử:
+The caller can limit the number of elements:
 
 ~~~java
 Flux<OrderEvent> firstEvents =
@@ -547,7 +547,7 @@ Flux<OrderEvent> firstEvents =
         .take(100);
 ~~~
 
-Hoặc xử lý từng phần tử với concurrency hữu hạn:
+Or process each element with bounded concurrency:
 
 ~~~java
 Flux<ProcessedEvent> processed =
@@ -555,13 +555,13 @@ Flux<ProcessedEvent> processed =
         .flatMap(this::processEvent, 8);
 ~~~
 
-Khi caller hủy, cancellation có thể truyền về service và nguồn. Khi caller giới hạn demand, các toán tử có thể điều chỉnh request upstream theo prefetch và buffer policy của chúng.
+When the caller cancels, cancellation can propagate back to the service and source. When the caller limits demand, operators can adjust upstream requests according to their prefetch and buffering policies.
 
-Nếu service tự subscribe, nó tự chọn cách tiêu thụ và có thể yêu cầu không giới hạn, khiến tầng gọi không thể áp dụng backpressure theo nhu cầu của mình.
+If a service subscribes internally, it chooses its own consumption strategy and may request unboundedly, preventing the calling layer from applying backpressure according to its needs.
 
-## 15. Kiểm thử API trả Publisher
+## 15. Testing APIs that return a Publisher
 
-Vì service trả Publisher, test có thể kiểm tra tín hiệu mà không cần tự gọi `block()` hoặc tạo subscription ẩn.
+Because services return a `Publisher`, tests can verify signals without calling `block()` or creating hidden subscriptions.
 
 ~~~java
 @Test
@@ -579,7 +579,7 @@ void findViewReturnsMappedCustomer() {
 }
 ~~~
 
-Kiểm thử lỗi:
+Testing errors:
 
 ~~~java
 @Test
@@ -593,7 +593,7 @@ void missingCustomerIsReturnedAsReactiveError() {
 }
 ~~~
 
-Kiểm thử tính lazy:
+Testing laziness:
 
 ~~~java
 @Test
@@ -613,7 +613,7 @@ void sourceIsInvokedOnlyAfterSubscription() {
 }
 ~~~
 
-Kiểm thử cancellation:
+Testing cancellation:
 
 ~~~java
 @Test
@@ -634,40 +634,40 @@ void cancellationIsPropagatedToSource() {
 }
 ~~~
 
-Các test này xác minh API trả Publisher, phát dữ liệu/lỗi đúng hợp đồng và cho phép caller kiểm soát subscription. Với test transaction hoặc Reactor Context, cần kiểm tra bằng cấu hình transaction/context tương ứng; chỉ test giá trị đầu ra không đủ để chứng minh subscription không bị tách.
+These tests verify that the API returns a `Publisher`, emits data/errors per contract, and allows callers to control the subscription. For transaction or Reactor Context tests, test with the corresponding transaction/context configuration; testing output values alone is not enough to prove a subscription was not detached.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common misconceptions
 
-- **Trả Mono nghĩa là công việc tự chạy:** Publisher mô tả công việc; subscription kích hoạt nguồn theo semantics của nó.
-- **Service phải subscribe để bảo đảm công việc chạy:** caller hoặc framework sở hữu subscription ở ranh giới tiêu thụ.
-- **subscribe trong doOnNext vẫn thuộc pipeline ngoài:** nó tạo subscription độc lập, không tự chia sẻ lỗi, demand hoặc cancellation.
-- **block là cách lấy kết quả để nối các tầng:** block chặn thread; hãy ghép Publisher bằng toán tử.
-- **Mono.just(methodCall()) trì hoãn methodCall:** Java đánh giá đối số trước khi gọi just; dùng fromCallable hoặc defer.
-- **Mono<Void> không có giá trị nên không hữu ích:** nó biểu diễn hoàn tất hoặc lỗi của thao tác bất đồng bộ.
-- **doOnError thay thế onErrorResume:** doOnError chỉ quan sát; onErrorResume mới thay Publisher khi lỗi.
-- **flatMap và map giống nhau:** flatMap ghép Publisher con; map biến đổi một giá trị đồng bộ.
-- **Cancellation rollback mọi thao tác đã gửi:** cancellation yêu cầu dừng; tác dụng phụ đã commit cần idempotency và đối soát.
-- **Một worker subscribe là đủ cho job bền vững:** subscription trong memory không thay thế job store, outbox hoặc message broker.
-- **Transaction context tự truyền qua nested subscribe:** subscription mới tách khỏi context của caller; hãy giữ các thao tác trong cùng pipeline.
-- **Mọi nguồn Flux đều cold:** hot/shared Publisher có thể phát độc lập với từng Subscriber; API cần mô tả semantics kết nối và replay nếu quan trọng.
+- **Returning a Mono means the work runs automatically:** a `Publisher` describes work; subscription triggers the source according to its semantics.
+- **Services must subscribe to ensure work runs:** the caller or framework owns the subscription at the consumption boundary.
+- **Calling `subscribe` inside `doOnNext` still belongs to the outer pipeline:** it creates an independent subscription that does not share errors, demand, or cancellation.
+- **`block` is how to get results to connect layers:** `block` blocks threads; compose `Publisher`s using operators.
+- **`Mono.just(methodCall())` defers `methodCall`:** Java evaluates arguments before calling `just`; use `fromCallable` or `defer`.
+- **`Mono<Void>` has no value so it isn't useful:** it represents completion or error of an asynchronous operation.
+- **`doOnError` replaces `onErrorResume`:** `doOnError` only observes; `onErrorResume` switches to a fallback `Publisher` on error.
+- **`flatMap` and `map` are the same:** `flatMap` flattens child `Publisher`s; `map` transforms a value synchronously.
+- **Cancellation rolls back all sent operations:** cancellation requests stopping; committed side effects require idempotency and reconciliation.
+- **A worker calling `subscribe` is enough for durable jobs:** an in-memory subscription does not replace a job store, outbox, or message broker.
+- **Transaction context propagates automatically across nested `subscribe`:** a new subscription detaches from the caller's context; keep operations in the same pipeline.
+- **All `Flux` sources are cold:** hot/shared `Publisher`s can emit independently of individual `Subscriber`s; APIs must document connection and replay semantics when important.
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercise
 
-Một endpoint tạo đơn hàng cần thực hiện các bước: kiểm tra khách hàng, lưu đơn hàng, giữ tồn kho và phát sự kiện `OrderCreated`. Nếu client ngắt kết nối, hệ thống vẫn phải bảo đảm workflow đã được chấp nhận có thể hoàn tất hoặc phục hồi.
+An order creation endpoint needs to perform these steps: check the customer, save the order, reserve inventory, and emit an `OrderCreated` event. If the client disconnects, the system must still ensure the accepted workflow can complete or recover.
 
-Hãy thiết kế API:
+Design the API:
 
-1. Repository và service nên trả về những kiểu reactive nào?
-2. Controller WebFlux nên trả Publisher hay tự subscribe?
-3. Bước kiểm tra khách hàng và đọc chính sách giá có thể kết hợp bằng toán tử nào nếu độc lập?
-4. Lưu đơn hàng và outbox cần nằm trong transaction nào?
-5. Giữ tồn kho là một bước đồng bộ trong transaction hay một workflow bất đồng bộ? Giải thích ranh giới.
-6. Nếu client disconnect sau khi lệnh đã commit, tác vụ nào cần tiếp tục và ai sở hữu subscription?
-7. Làm thế nào để retry message mà không tạo đơn hàng hoặc reservation trùng?
-8. Viết test `StepVerifier` cho thành công, lỗi validation, repository rỗng và cancellation.
+1. Which reactive types should the repository and service return?
+2. Should the WebFlux controller return a `Publisher` or subscribe itself?
+3. Which operator can combine customer validation and pricing policy lookup if they are independent?
+4. Which transaction should wrap saving the order and the outbox?
+5. Is reserving inventory a synchronous step in the transaction or an asynchronous workflow? Explain the boundary.
+6. If the client disconnects after the command has committed, which tasks must continue and who owns the subscription?
+7. How can messages be retried without creating duplicate orders or reservations?
+8. Write `StepVerifier` tests for success, validation error, empty repository, and cancellation.
 
-**Gợi ý:** service trả `Mono<OrderAccepted>` hoặc `Mono<Void>` theo hợp đồng; controller trả Publisher để WebFlux quản lý subscription. Ghi đơn hàng và outbox trong cùng transaction nếu dùng cùng database. Worker outbox sở hữu subscription/consumer cho workflow tiếp tục sau request, với event ID, idempotency và trạng thái bền vững. Dùng `zip` cho các dữ liệu độc lập, `flatMap` cho bước phụ thuộc và `then` khi chỉ cần chờ thao tác hoàn tất.
+**Hint:** the service returns `Mono<OrderAccepted>` or `Mono<Void>` per the contract; the controller returns the `Publisher` so WebFlux manages the subscription. Write the order and outbox in the same transaction if using the same database. An outbox worker owns the subscription/consumer for workflows continuing after the request, using event IDs, idempotency, and durable state. Use `zip` for independent data, `flatMap` for dependent steps, and `then` when only waiting for completion.
 
-## Kết luận
+## Conclusion
 
-API reactive nên trả `Mono` hoặc `Flux` để caller có thể ghép công việc, xử lý lỗi, đặt timeout, kiểm soát demand và hủy subscription. Service mô tả workflow bằng Publisher; controller WebFlux hoặc worker ở ranh giới tiêu thụ sở hữu subscription. Tránh tự subscribe hoặc block giữa các tầng vì chúng tách lỗi, cancellation, Reactor Context và transaction khỏi pipeline của caller. Với tác vụ cần tiếp tục sau khi HTTP request kết thúc, hãy ghi job hoặc outbox bền vững rồi giao cho worker có vòng đời riêng. Thiết kế ownership rõ ràng giúp các thành phần Java reactive dễ kết hợp, dễ kiểm thử và có hành vi vận hành dự đoán được.
+Reactive APIs should return `Mono` or `Flux` so callers can compose work, handle errors, set timeouts, control demand, and cancel subscriptions. Services describe workflows with `Publisher`s; WebFlux controllers or workers at consumption boundaries own the subscriptions. Avoid subscribing or blocking between layers because doing so detaches errors, cancellation, Reactor Context, and transactions from the caller's pipeline. For tasks that must continue after an HTTP request ends, persist a durable job or outbox record and hand it off to a worker with its own lifecycle. Clear ownership design makes Java reactive components composable, testable, and predictable in production.

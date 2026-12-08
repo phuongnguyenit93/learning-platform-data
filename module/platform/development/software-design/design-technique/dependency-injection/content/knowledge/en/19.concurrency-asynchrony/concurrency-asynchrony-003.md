@@ -1,60 +1,60 @@
-# Không giữ dữ liệu người dùng trong thành phần dùng chung toàn ứng dụng
+# Do Not Hold Per-User Data in Application-Wide Shared Components
 
-> **Chương:** Đồng thời và bất đồng bộ  
-> **Bối cảnh:** Dependency Injection (DI) và Inversion of Control (IoC) giúp tách việc tạo, lắp ghép dependency khỏi lớp sử dụng. Khi composition root tạo một service dùng chung cho nhiều request, cần bảo đảm service không lưu trạng thái riêng của từng người dùng vào những trường dùng chung. Bài này dùng constructor injection và Java thuần trước khi mở rộng sang DI container.
+> **Chapter:** Concurrency and Asynchrony  
+> **Context:** Dependency Injection (DI) and Inversion of Control (IoC) separate dependency creation and wiring from the class that uses them. When a composition root creates a single service shared across multiple requests, you must ensure the service does not store individual user state in shared fields. This lesson uses constructor injection and plain Java before scaling up to a DI container.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **dependency dùng chung** với **dữ liệu riêng của từng request/người dùng** trong một object graph.
-2. Giải thích vì sao một service application-scoped/singleton có field `currentUserId` hoặc `currentTenant` dễ gây **race condition**, nhầm dữ liệu giữa request và rủi ro bảo mật.
-3. Thiết kế service **stateless theo request**: dependency được inject qua constructor, còn dữ liệu request đi qua tham số phương thức hoặc đối tượng context bất biến.
-4. Biết cách tạo **snapshot dữ liệu cần thiết** trước khi chuyển việc cho executor bất đồng bộ, thay vì lưu hoặc mượn một request-scoped object đã hết hiệu lực.
-5. Nhận diện giới hạn của `ThreadLocal`, scoped proxy, provider, mutable collaborator và `final` khi xử lý song song.
-6. Viết ví dụ Java thuần và bộ kiểm thử sử dụng fake, `CountDownLatch`, `Future`, không giả định thứ tự hoàn thành của các tác vụ.
-7. Liên hệ yêu cầu này với **scope**, **resource ownership**, **lifecycle** và khả năng mở rộng sang DI container.
+1. Distinguish **shared dependencies** from **per-request/per-user data** in an object graph.
+2. Explain why an application-scoped/singleton service with a `currentUserId` or `currentTenant` field easily causes **race conditions**, data mix-ups across requests, and security risks.
+3. Design services that are **stateless per request**: dependencies are injected via constructor, while request data flows through method parameters or immutable context objects.
+4. Know how to capture a **snapshot of required data** before handing work off to an asynchronous executor, instead of storing or borrowing an expired request-scoped object.
+5. Recognize the limits of `ThreadLocal`, scoped proxies, providers, mutable collaborators, and `final` under concurrent processing.
+6. Write plain Java examples and test suites using fakes, `CountDownLatch`, and `Future` without assuming task completion order.
+7. Connect these requirements to **scope**, **resource ownership**, **lifecycle**, and scaling to a DI container.
 
-## 2. Application scope không đồng nghĩa với một request
+## 2. Application scope does not mean a single request
 
-Trong ứng dụng web hoặc service chạy dài hạn, composition root hay DI container thường tạo một số component **một lần** rồi cho nhiều request cùng sử dụng:
+In web applications or long-running services, the composition root or DI container typically creates certain components **once** and lets many requests share them:
 
-- `NotificationService` điều phối gửi thông báo.
-- `PaymentGateway` hoặc HTTP client dùng chung.
-- `OrderRepository` hoặc một đối tượng truy cập pool đã được thiết kế an toàn cho nhiều luồng.
-- `Clock`, formatter không có trạng thái mutable, hoặc cấu hình ứng dụng ổn định.
+- `NotificationService` coordinating notification delivery.
+- A shared `PaymentGateway` or HTTP client.
+- `OrderRepository` or a pool-access object designed to be safe for multiple threads.
+- `Clock`, stateless formatters, or stable application configuration.
 
-Một bean singleton trong Spring thường là **một instance trong mỗi application context**, không mặc nhiên là một instance duy nhất toàn JVM. Nhiều request hoặc nhiều luồng có thể đồng thời gọi phương thức trên cùng instance đó.
+A singleton bean in Spring is typically **one instance per application context**, not necessarily one single instance across the entire JVM. Multiple requests or threads can invoke methods on that same instance concurrently.
 
-Ngược lại, những dữ liệu dưới đây **thường thay đổi theo từng yêu cầu**:
+By contrast, the following data **typically varies per request**:
 
-- ID người dùng đang được xác thực.
-- ID tenant hoặc phạm vi quyền truy cập của request.
-- Mã đơn hàng, tham số tìm kiếm, giỏ hàng và lựa chọn kênh nhận thông báo.
-- Correlation/request ID, kết quả kiểm tra quyền đã thực hiện cho request cụ thể.
-- Transaction, session và các resource chỉ hợp lệ trong một unit of work.
+- The authenticated user ID.
+- Tenant ID or the request's authorization scope.
+- Order ID, search parameters, shopping cart, and notification channel preference.
+- Correlation/request ID, authorization check results performed for a specific request.
+- Transactions, sessions, and resources valid only for a single unit of work.
 
-**Quy tắc trọng tâm:** Đừng đặt dữ liệu của *người dùng đang xử lý* vào trường mutable của một service dùng chung chỉ vì service đó được inject vào nhiều nơi. Việc inject service thành công không nói gì về tính an toàn của trạng thái bên trong nó.
+**Core rule:** Never place *currently-processing-user* data into a mutable field of a shared service just because that service is injected everywhere. Successfully injecting a service says nothing about the safety of its internal state.
 
-### 2.1. Phân biệt ba loại trạng thái
+### 2.1. Distinguishing three categories of state
 
-| Loại trạng thái | Ví dụ | Nơi lưu phù hợp |
+| State category | Examples | Where it belongs |
 | --- | --- | --- |
-| **Cấu hình toàn ứng dụng** | Endpoint cố định, timeout, chiến lược retry đã cấu hình | Dependency/config bất biến hoặc quản lý đồng bộ rõ ràng ở application scope |
-| **Trạng thái nghiệp vụ lâu dài có chủ sở hữu** | Số dư tài khoản, trạng thái đơn hàng | Kho lưu trữ nghiệp vụ hoặc hệ thống dữ liệu với ranh giới quyền truy cập và nhất quán rõ |
-| **Dữ liệu ngữ cảnh request/người dùng** | `currentUserId`, `tenantId` của request hiện tại | Tham số phương thức, request context hợp lệ trong scope hoặc snapshot bất biến truyền cho task |
+| **Application-wide configuration** | Fixed endpoints, timeouts, configured retry strategies | Immutable dependency/config or explicitly synchronized at application scope |
+| **Long-lived owned business state** | Account balance, order status | Business store or data system with clear access-control and consistency boundaries |
+| **Request/user context data** | `currentUserId`, `tenantId` of the current request | Method parameter, valid in-scope request context, or immutable snapshot passed to tasks |
 
-Một cache toàn ứng dụng có thể chứa dữ liệu của nhiều người dùng **khi được thiết kế có chủ đích** với khóa phân tách tenant/user, quyền truy cập, thời hạn lưu, đồng bộ và bảo vệ dữ liệu. Điều cần tránh ở đây là **trường “người dùng hiện tại” mutable trong một singleton** mà mọi request cùng đọc/ghi.
+An application-wide cache can hold data for many users **when designed intentionally** with tenant/user-partitioned keys, access control, TTL, synchronization, and data protection. What must be avoided here is a **mutable "current user" field inside a singleton** that all requests read and write.
 
-## 3. Phản ví dụ: một service dùng chung lưu `currentUserId`
+## 3. Counterexample: a shared service storing `currentUserId`
 
-Xét mã sau (các kiểu `OutboundChannel` và `UserRequest` là hợp đồng minh họa):
+Consider the following code (`OutboundChannel` and `UserRequest` are illustrative contracts):
 
 ```java
-// PHẢN VÍ DỤ: không sử dụng trong ứng dụng nhiều request.
+// COUNTEREXAMPLE: do not use in a multi-request application.
 final class UnsafeNotificationService {
     private final OutboundChannel channel;
-    private String currentUserId; // Trạng thái request nằm trong singleton.
+    private String currentUserId; // Request state living inside a singleton.
 
     UnsafeNotificationService(OutboundChannel channel) {
         this.channel = channel;
@@ -62,16 +62,16 @@ final class UnsafeNotificationService {
 
     void send(UserRequest request) {
         currentUserId = request.userId();
-        // Một request khác có thể ghi đè currentUserId tại đây.
+        // Another request can overwrite currentUserId right here.
         channel.send(request.tenantId(), currentUserId, request.message());
     }
 }
 ```
 
-Nếu có hai luồng:
+With two threads:
 
 ```text
-Thời điểm     Luồng A (người A)              Luồng B (người B)
+Time          Thread A (User A)              Thread B (User B)
 -----------   -----------------------------  ------------------------------
 T1            currentUserId = "user-A"
 T2                                           currentUserId = "user-B"
@@ -79,69 +79,69 @@ T3            channel.send(..., "user-B", ...)
 T4                                           channel.send(..., "user-B", ...)
 ```
 
-Thông báo có thể bị gắn với **người dùng khác**. Việc ghi đè có thể xảy ra giữa hai dòng code dù cả hai đều nhìn thấy một dependency được inject hợp lệ.
+Notifications can get attributed to **another user**. An overwrite can happen between two lines of code even though both threads see a properly injected dependency.
 
-### 3.1. Tại sao lỗi này nghiêm trọng?
+### 3.1. Why is this bug severe?
 
-1. **Sai hành vi nghiệp vụ:** yêu cầu của A có thể sử dụng thông tin của B.
-2. **Rò rỉ hoặc nhầm dữ liệu giữa người dùng/tenant:** nguy hiểm hơn lỗi hiển thị thông thường nếu ID tenant quyết định nguồn dữ liệu hoặc phân quyền.
-3. **Khó tái hiện:** test tuần tự có thể luôn thành công, còn lỗi chỉ xuất hiện khi hai request xen kẽ đúng thời điểm.
-4. **Giữ dữ liệu lâu không chủ đích:** field singleton có thể giữ tham chiếu đến dữ liệu của request đã kết thúc, đặc biệt khi field giữ cả object graph lớn.
-5. **Đường lỗi khó kiểm soát:** nếu method ném exception trước khi xóa field, dữ liệu request trước có thể còn được dùng nhầm ở lần sau.
+1. **Wrong business behavior:** A's request can end up using B's information.
+2. **Cross-user/cross-tenant data leak or mix-up:** far worse than a display glitch if the tenant ID governs data sources or authorization.
+3. **Hard to reproduce:** sequential tests may always pass, while the bug appears only when two requests interleave at the right moment.
+4. **Unintended data retention:** a singleton field can retain references to data from finished requests, especially if the field holds a large object graph.
+5. **Hard-to-control error paths:** if a method throws an exception before clearing the field, the previous request's data can be mistakenly used on the next call.
 
 ```mermaid
 flowchart TB
     A["Request A: user-A"] --> S["UnsafeNotificationService<br/>currentUserId: mutable"]
     B["Request B: user-B"] --> S
-    S -->|"giá trị có thể bị ghi đè"| Gateway["OutboundChannel"]
+    S -->|"value can be overwritten"| Gateway["OutboundChannel"]
 ```
 
-Đây vừa là vấn đề **shared mutable state**, vừa là vi phạm ranh giới **scope**. Thêm nhiều thread chỉ làm cơ hội xảy ra lỗi lớn hơn; ngay cả chương trình tuần tự cũng có thể lưu thông tin request quá thời gian hợp lệ nếu field không được dọn.
+This is both a **shared mutable state** issue and a **scope boundary** violation. Adding more threads only increases the chance of failure; even a sequential program can retain request information beyond its valid lifetime if the field is never cleared.
 
-### 3.2. `volatile`, `synchronized` và `final` có giải quyết không?
+### 3.2. Do `volatile`, `synchronized`, or `final` fix it?
 
-- `volatile String currentUserId` giúp bảo đảm một số quy tắc về visibility, **không gắn giá trị vào đúng request**. Luồng A vẫn có thể đọc giá trị luồng B vừa ghi.
-- Đặt `synchronized` quanh toàn bộ thao tác có thể ngăn một số xen kẽ ở code đồng bộ, nhưng **không biến trạng thái request thành application state hợp lý**. Nó cũng có thể làm nghẽn mọi request và không che phủ tác vụ bất đồng bộ được khởi chạy bên trong.
-- `final OutboundChannel channel` chỉ ngăn gán lại **tham chiếu dependency**. Nó không làm channel tự động thread-safe, cũng không bảo vệ một field `currentUserId` khác.
-- Dùng `ConcurrentHashMap` hoặc `AtomicReference` cho “current user” không tự giải quyết ý nghĩa: vẫn cần khóa theo đúng request/tenant và chính sách truy cập rõ ràng.
+- `volatile String currentUserId` ensures certain visibility rules, **not that a value belongs to the right request**. Thread A can still read the value Thread B just wrote.
+- Putting `synchronized` around the entire operation can prevent some interleavings in synchronous code, yet **does not turn request state into sensible application state**. It can also bottleneck all requests and does not cover asynchronous tasks spawned inside.
+- `final OutboundChannel channel` only prevents reassigning the **dependency reference**. It does not make the channel thread-safe, nor does it protect another field like `currentUserId`.
+- Using `ConcurrentHashMap` or `AtomicReference` for "current user" does not solve semantics by itself: you still need proper per-request/tenant keying and explicit access policies.
 
-**Cách sửa ưu tiên:** Không đưa “người dùng hiện tại” vào trạng thái dùng chung ngay từ đầu. Truyền dữ liệu cần thiết qua tham số của mỗi lời gọi hoặc giữ trong scope riêng.
+**Preferred fix:** Never put "current user" into shared state in the first place. Pass required data via parameters on each call or keep it in an isolated scope.
 
-## 4. Thiết kế tốt hơn: singleton stateless theo request
+## 4. Better design: a request-stateless singleton
 
-Một `NotificationService` dùng chung nên giữ **những collaborator được inject**, nhưng không giữ ID người dùng hoặc message hiện tại. Dữ liệu của một request được đóng gói thành object bất biến.
+A shared `NotificationService` should hold **injected collaborators**, not the current user ID or message. Data for a single request is packaged into an immutable object.
 
 ```mermaid
 flowchart TD
     Root["Composition root"]
     Channel["OutboundChannel (shared collaborator)"]
-    Service["NotificationService<br/>không có currentUser field"]
+    Service["NotificationService<br/>no currentUser field"]
     ReqA["DeliveryRequest A<br/>tenant-A / user-A"]
     ReqB["DeliveryRequest B<br/>tenant-B / user-B"]
 
-    Root -->|"tạo và inject"| Channel
-    Root -->|"tạo"| Service
-    Channel -->|"được service mượn"| Service
-    ReqA -->|"tham số notifyUser(...)"| Service
-    ReqB -->|"tham số notifyUser(...)"| Service
-    Service -->|"gửi đúng dữ liệu của từng lời gọi"| Channel
+    Root -->|"creates and injects"| Channel
+    Root -->|"creates"| Service
+    Channel -->|"borrowed by service"| Service
+    ReqA -->|"parameter notifyUser(...)"| Service
+    ReqB -->|"parameter notifyUser(...)"| Service
+    Service -->|"sends each call's own data"| Channel
 ```
 
-Các thông tin đặc trưng của người dùng đi theo **lời gọi riêng**, không qua field được các luồng cùng sửa. Đây là ứng dụng thực tế của constructor injection:
+User-specific details travel with **each individual call**, not via a field mutated concurrently by multiple threads. This is a practical application of constructor injection:
 
-- Constructor mang **dependency ổn định** cần cho service.
-- Method mang **dữ liệu nghiệp vụ** của lần xử lý.
-- Composition root chọn implementation và quản lý lifecycle của dependency dùng chung.
+- The constructor carries **stable dependencies** needed by the service.
+- Methods carry **business data** for a single processing run.
+- The composition root chooses implementations and manages lifecycles of shared dependencies.
 
-### 4.1. Đối tượng ngữ cảnh nên bất biến khi chuyển giữa các luồng
+### 4.1. Context objects should be immutable when passed across threads
 
-Một request snapshot hợp lý có thể gồm các trường `final` chỉ chứa các kiểu bất biến (ví dụ `String`), được xác thực khi xây dựng. Với danh sách/map hoặc object mutable, cần tạo **bản sao phù hợp** chứ không chỉ đặt reference vào field `final`.
+A sensible request snapshot can consist of `final` fields holding only immutable types (such as `String`), validated at construction time. For lists, maps, or mutable objects, make an **appropriate copy** rather than merely storing a reference in a `final` field.
 
-> **Lưu ý về xác thực:** Ví dụ bên dưới sử dụng các định danh tenant/user giả lập do code cung cấp. Trong hệ thống thật, tenant ID và user ID dùng để quyết định quyền truy cập phải đến từ **ngữ cảnh xác thực đáng tin cậy** và được xác minh ở ranh giới phù hợp; không nên tin trực tiếp ID do client tự gửi.
+> **Authentication note:** The example below uses synthetic tenant/user identifiers supplied in code. In a real system, tenant IDs and user IDs used for authorization decisions must come from a **trusted authentication context** and be verified at the appropriate boundary; never trust client-supplied IDs directly.
 
-## 5. Ví dụ Java thuần: một service dùng chung cho nhiều request
+## 5. Plain Java example: one shared service handling multiple requests
 
-Tạo file `Main.java` với toàn bộ mã sau. Đây là demo gửi thông báo qua console, **không kết nối tới dịch vụ gửi thật**. Mã tương thích với Java 8 trở lên.
+Create `Main.java` with the full code below. This is a console notification demo and **does not connect to a real delivery service**. Compatible with Java 8 and later.
 
 ```java
 import java.util.Objects;
@@ -150,7 +150,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
-// Snapshot bất biến của một lời gửi riêng biệt.
+// Immutable snapshot of a single delivery request.
 final class DeliveryRequest {
     private final String tenantId;
     private final String userId;
@@ -182,12 +182,12 @@ final class DeliveryRequest {
     }
 }
 
-// Hợp đồng hạ tầng mà service cần dùng.
+// Infrastructure contract required by the service.
 interface OutboundChannel {
     void send(String tenantId, String userId, String message);
 }
 
-// Adapter mô phỏng. Trong thực tế cần kiểm tra thread safety của adapter.
+// Simulated adapter. In practice, check the adapter's thread safety.
 final class ConsoleOutboundChannel implements OutboundChannel {
     @Override
     public void send(String tenantId, String userId, String message) {
@@ -196,7 +196,7 @@ final class ConsoleOutboundChannel implements OutboundChannel {
     }
 }
 
-// Service dùng chung, nhưng không lưu trạng thái của từng request.
+// Shared service that stores no per-request state.
 final class NotificationService {
     private final OutboundChannel channel;
 
@@ -215,19 +215,19 @@ final class NotificationService {
 
 public class Main {
     public static void main(String[] args) throws Exception {
-        // Composition root: chọn, tạo và inject collaborator dùng chung.
+        // Composition root: chooses, creates, and injects shared collaborator.
         OutboundChannel channel = new ConsoleOutboundChannel();
         NotificationService notifications = new NotificationService(channel);
 
-        // Mỗi request là một object bất biến độc lập.
+        // Each request is an independent immutable object.
         DeliveryRequest first = new DeliveryRequest(
-                "tenant-A", "user-A", "Thông báo của A");
+                "tenant-A", "user-A", "Notification for A");
         DeliveryRequest second = new DeliveryRequest(
-                "tenant-B", "user-B", "Thông báo của B");
+                "tenant-B", "user-B", "Notification for B");
 
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
-            // Mỗi task giữ snapshot riêng; cùng gọi một service.
+            // Each task holds its own snapshot; both call the same service.
             Future<?> a = executor.submit(
                     () -> notifications.notifyUser(first));
             Future<?> b = executor.submit(
@@ -236,7 +236,7 @@ public class Main {
             a.get(5, TimeUnit.SECONDS);
             b.get(5, TimeUnit.SECONDS);
         } finally {
-            // Root sở hữu executor nên root chịu trách nhiệm dừng.
+            // Root owns the executor, so root is responsible for stopping it.
             executor.shutdown();
             if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
                 executor.shutdownNow();
@@ -250,39 +250,39 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Chương trình in hai dòng, **thứ tự không cố định**:
+The program prints two lines in **non-deterministic order**:
 
 ```text
-tenant-A/user-A: Thông báo của A
-tenant-B/user-B: Thông báo của B
+tenant-A/user-A: Notification for A
+tenant-B/user-B: Notification for B
 ```
 
-Điều quan trọng không phải dòng nào xuất hiện trước, mà là **mỗi dòng luôn ghép đúng tenant, user và nội dung từ cùng một `DeliveryRequest`**. Không có trường `currentUserId` nào trên `NotificationService` để luồng khác ghi đè.
+What matters is not which line appears first, but that **each line always pairs the right tenant, user, and content from the same `DeliveryRequest`**. There is no `currentUserId` field on `NotificationService` for another thread to overwrite.
 
-### 5.1. Vì sao đây là DI đúng nghĩa?
+### 5.1. Why is this proper DI?
 
-`NotificationService` nhận `OutboundChannel` qua constructor. Nó không tự đọc môi trường, không tự tạo client và không biết adapter nào được chọn. `Main` là **composition root**, nơi xây object graph và sở hữu executor.
+`NotificationService` receives `OutboundChannel` via its constructor. It does not read the environment, instantiate clients itself, or know which adapter was chosen. `Main` is the **composition root**, constructing the object graph and owning the executor.
 
-Trong hệ thống lớn, một DI container có thể tạo `NotificationService` và `OutboundChannel` theo scope phù hợp. **Container chỉ tự động hóa việc lắp ghép**, không thể làm một field chứa user context trở nên an toàn nếu thiết kế vẫn dùng mutable application state.
+In a larger system, a DI container can create `NotificationService` and `OutboundChannel` with appropriate scopes. **The container only automates wiring**; it cannot make a field holding user context safe if the design still relies on mutable application state.
 
-### 5.2. Việc dùng `final` đủ chưa?
+### 5.2. Is using `final` enough?
 
-`DeliveryRequest` trong ví dụ giữ ba `String` bất biến trong các trường `final`, không có setter. Đây là snapshot phù hợp để truyền giữa các task.
+`DeliveryRequest` in the example holds three immutable `String`s in `final` fields with no setters. That is a suitable snapshot to pass between tasks.
 
-Tuy nhiên, nếu thay `String message` bằng `List<Item>` mutable, `final` chỉ cố định reference đến list. Caller vẫn có thể sửa list trong lúc worker đang đọc. Khi đó cần sao chép defensively và xét cả các phần tử có mutable hay không.
+However, if `String message` were replaced by a mutable `List<Item>`, `final` would only fix the reference to the list. The caller could still mutate the list while a worker is reading it. In that case, you must defensively copy and inspect whether the elements themselves are mutable.
 
-## 6. Bài kiểm thử Java thuần: phát hiện lẫn dữ liệu giữa request
+## 6. Plain Java test: detecting cross-request data leaks
 
-Ta sẽ xây fake thread-safe ghi nhận mỗi lời gửi. Không dùng mock framework hoặc container. Test tạo nhiều request có bộ `tenantId`/`userId`/`message` **khác nhau**, cho các tác vụ bắt đầu gần nhau qua `CountDownLatch`, sau đó xác minh tất cả bản ghi thuộc đúng request ban đầu.
+We will build a thread-safe fake that records each delivery. No mocking framework or container is used. The test creates multiple requests with **distinct** `tenantId`/`userId`/`message` tuples, starts tasks close together via `CountDownLatch`, and verifies every record matches its original request.
 
-Giữ `Main.java` của mục 5 và tạo file `NotificationConcurrencyTest.java` trong cùng thư mục:
+Keep `Main.java` from Section 5 and create `NotificationConcurrencyTest.java` in the same directory:
 
 ```java
 import java.util.ArrayList;
@@ -295,7 +295,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
-// Giá trị ghi nhận không bị sửa đổi sau khi tạo.
+// Recorded value is immutable after creation.
 final class DeliveryEvent {
     final String tenantId;
     final String userId;
@@ -308,7 +308,7 @@ final class DeliveryEvent {
     }
 }
 
-// Fake dùng ConcurrentLinkedQueue để an toàn khi các luồng cùng ghi.
+// Fake uses ConcurrentLinkedQueue for safe concurrent writes from threads.
 final class RecordingChannel implements OutboundChannel {
     private final ConcurrentLinkedQueue<DeliveryEvent> events =
             new ConcurrentLinkedQueue<>();
@@ -337,13 +337,13 @@ final class RecordingChannel implements OutboundChannel {
 public class NotificationConcurrencyTest {
     public static void main(String[] args) throws Exception {
         RecordingChannel fake = new RecordingChannel();
-        // Đúng một instance service dùng chung trong toàn bộ test.
+        // Exactly one shared service instance for the whole test.
         NotificationService notifications = new NotificationService(fake);
 
         final int total = 100;
         List<DeliveryRequest> requests = new ArrayList<>();
         for (int i = 0; i < total; i++) {
-            // userId và message riêng để phát hiện ghép sai dữ liệu.
+            // Distinct userId and message to detect cross-wired data.
             requests.add(new DeliveryRequest(
                     "tenant-" + (i % 4),
                     "user-" + i,
@@ -364,7 +364,7 @@ public class NotificationConcurrencyTest {
                 results.add(executor.submit(work));
             }
 
-            // Thả các task; không dựa vào thứ tự thực thi cụ thể.
+            // Release tasks; do not rely on any specific execution order.
             start.countDown();
             for (Future<Void> result : results) {
                 result.get(5, TimeUnit.SECONDS);
@@ -381,14 +381,14 @@ public class NotificationConcurrencyTest {
         }
 
         check(fake.count() == total,
-                "Mỗi request phải tạo đúng một delivery");
+                "Each request must produce exactly one delivery");
         for (DeliveryRequest request : requests) {
             check(fake.hasExact(request),
-                    "Sai bộ tenant/user/message của "
+                    "Mismatched tenant/user/message for "
                             + request.userId());
         }
 
-        // Một dependency bắt buộc không được là null.
+        // Required dependency must not be null.
         boolean missingDependencyRejected = false;
         try {
             new NotificationService(null);
@@ -396,9 +396,9 @@ public class NotificationConcurrencyTest {
             missingDependencyRejected = true;
         }
         check(missingDependencyRejected,
-                "Phải từ chối thiếu OutboundChannel");
+                "Must reject missing OutboundChannel");
 
-        // Request không hợp lệ phải bị chặn từ lúc tạo snapshot.
+        // Invalid request must be rejected when creating snapshot.
         boolean invalidRequestRejected = false;
         try {
             new DeliveryRequest("tenant-A", " ", "message");
@@ -406,7 +406,7 @@ public class NotificationConcurrencyTest {
             invalidRequestRejected = true;
         }
         check(invalidRequestRejected,
-                "Không chấp nhận userId trống");
+                "Must reject blank userId");
 
         System.out.println("PASS");
     }
@@ -419,57 +419,57 @@ public class NotificationConcurrencyTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java NotificationConcurrencyTest.java
 java NotificationConcurrencyTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS
 ```
 
-### 6.1. Bộ kiểm thử này chứng minh gì?
+### 6.1. What does this test suite prove?
 
-- Cùng một `NotificationService` nhận các snapshot riêng và gửi đúng bộ dữ liệu cho mỗi request trong những lần thực thi được kiểm thử.
-- Fake dùng cấu trúc dữ liệu an toàn khi nhiều luồng ghi, nên bản thân fake không tạo race vô ý.
-- `Future.get(...)` giúp quan sát lỗi ném ra trong worker, thay vì chỉ đếm sự kiện và bỏ qua exception.
-- `CountDownLatch` đồng bộ thời điểm bắt đầu tương đối giữa các tác vụ. Nó **không tạo ra một thứ tự xen kẽ cố định** và không chứng minh tuyệt đối code sẽ đúng với mọi lịch chạy.
-- Executor được dừng trong `finally`, ngay cả khi có tác vụ ném exception hoặc vượt timeout.
+- The same `NotificationService` receives isolated snapshots and sends the right tuple for each request across the tested executions.
+- The fake uses a thread-safe data structure for concurrent writes, so the fake itself does not introduce accidental races.
+- `Future.get(...)` exposes exceptions thrown inside workers, rather than just counting events and ignoring errors.
+- `CountDownLatch` roughly aligns the start time of tasks. It **does not enforce a fixed interleaving order** and does not mathematically prove the code works under every possible schedule.
+- The executor is shut down in `finally`, even if a task throws an exception or times out.
 
-Đây là **kiểm thử hành vi** của thiết kế stateless. Nó không phải bằng chứng toán học về thread safety, cũng không thay thế review thiết kế memory visibility, kiểm thử tải hay integration test với gateway/network thật.
+This is **behavioral testing** of a stateless design. It is not a mathematical proof of thread safety, nor does it replace memory-visibility design reviews, load testing, or integration testing against a real gateway/network.
 
-### 6.2. Tại sao không kiểm kết quả theo thứ tự?
+### 6.2. Why not assert results in order?
 
-Hai task `A` và `B` có thể hoàn thành theo bất kỳ thứ tự nào. Dùng assertion “sự kiện thứ nhất phải thuộc A” khiến test có thể thất bại dù nghiệp vụ vẫn đúng. Ta kiểm **tập các bộ giá trị** đã gửi và tổng số lời gọi, thay vì dựa vào thứ tự do scheduler không cam kết.
+Tasks `A` and `B` can finish in any order. Asserting "the first event must belong to A" can fail even when the business behavior is completely correct. We check the **set of tuples** sent and the total call count rather than relying on an unguaranteed scheduler order.
 
-Nếu hệ thống **thực sự yêu cầu đúng thứ tự** theo từng người dùng hoặc từng khóa giao dịch, hãy nêu điều đó trong hợp đồng và chọn cơ chế sắp hàng/đồng bộ riêng. DI không tự đảm bảo thứ tự xử lý.
+If a system **genuinely requires strict ordering** per user or transaction key, specify that in the contract and pick an explicit queuing/synchronization mechanism. DI does not automatically guarantee execution order.
 
-## 7. Bất đồng bộ: không kéo nguyên request context sang task nền một cách tùy tiện
+## 7. Asynchrony: do not arbitrarily carry whole request contexts into background tasks
 
-Một request có thể kết thúc trước khi tác vụ được submit hoàn tất. Nếu worker giữ một đối tượng context chỉ sống trong request, task có thể đọc trạng thái hết hạn, gặp lỗi scope hoặc sử dụng thông tin thay đổi sau khi submit.
+A request can finish before a submitted task completes. If a worker holds a context object valid only during the request, the task can read expired state, hit scope errors, or read data modified after submission.
 
-### 7.1. Phản ví dụ: giữ reference đến context sống ngắn
+### 7.1. Counterexample: retaining a reference to a short-lived context
 
 ```java
-// Mã minh họa; RequestContext và executor là kiểu/biến giả định.
+// Illustrative code; RequestContext and executor are hypothetical types/variables.
 void accept(RequestContext context) {
     executor.submit(() -> {
-        // Có thể chạy sau khi request đã kết thúc/đóng context.
+        // May execute after the request has ended/closed the context.
         sendFor(context.currentUserId());
     });
 }
 ```
 
-Trong các framework có request scope, việc truy cập bean request-scoped từ worker khi không còn scope hoạt động có thể gây lỗi. Nếu context mutable, worker cũng có thể nhìn thấy dữ liệu đã bị thay đổi. Và nếu lưu reference đó trong một queue tồn tại lâu, vòng đời của dữ liệu request bị kéo dài ngoài ý định.
+In frameworks with request scope, accessing a request-scoped bean from a worker when no scope is active can fail. If the context is mutable, the worker can also observe modified data. And storing that reference in a long-lived queue unintentionally extends the lifetime of request data.
 
-### 7.2. Chuyển snapshot tối thiểu tại ranh giới submit
+### 7.2. Passing a minimal snapshot at the submit boundary
 
 ```java
-// Minh họa: auth là ngữ cảnh đã được xác thực đáng tin cậy.
+// Illustrative: auth is a trusted authenticated context.
 void accept(AuthenticatedContext auth, String message) {
     DeliveryRequest snapshot = new DeliveryRequest(
             auth.tenantId(),
@@ -480,37 +480,37 @@ void accept(AuthenticatedContext auth, String message) {
 }
 ```
 
-Thay vì để worker tự tra “user hiện tại” từ singleton hay một request context đã đóng, ta chuyển một object bất biến chứa **đúng những trường cần cho công việc**. Không chuyển cookie, session, thông tin xác thực thô hoặc cả object graph chỉ để lấy một vài ID.
+Instead of having the worker look up "current user" from a singleton or closed request context, we pass an immutable object containing **only the fields needed for the job**. Do not pass cookies, sessions, raw credentials, or an entire object graph just to extract a couple of IDs.
 
-Quan trọng: snapshot không tự chứng minh quyền của người dùng **vẫn hợp lệ ở thời điểm tác vụ chạy**. Với tác vụ nhạy cảm, worker còn cần chính sách kiểm tra quyền lại, token ủy quyền có thời hạn, hoặc cơ chế chấp nhận công việc đã được phê duyệt theo thiết kế hệ thống.
+Important: a snapshot does not prove the user's permissions **are still valid when the task actually runs**. For sensitive tasks, the worker also needs a re-authorization policy, a time-bounded delegation token, or an approved-job execution model per system design.
 
-### 7.3. Context cho logging/tracing không giống context cho phân quyền
+### 7.3. Logging/tracing context is not authorization context
 
-Trace ID hoặc correlation ID có thể được đưa vào snapshot để gắn log với tác vụ. Các thư viện logging sử dụng `ThreadLocal`/MDC có thể không tự truyền context qua executor; phải chủ động truyền và **khôi phục/xóa** ở cuối tác vụ.
+A trace ID or correlation ID can be included in the snapshot to correlate logs with the task. Logging libraries using `ThreadLocal`/MDC may not propagate context across executors automatically; you must explicitly pass it and **restore/clear** it at the end of the task.
 
-Tuy nhiên, **không nên dùng giá trị MDC làm nguồn xác thực quyền truy cập**. Thông tin audit/tracing và thông tin security có hợp đồng, nguồn tin cậy và vòng đời khác nhau.
+However, **do not use MDC values as an authorization source**. Audit/tracing metadata and security information have different contracts, trust roots, and lifecycles.
 
-## 8. `ThreadLocal` không phải “request scope” tự động
+## 8. `ThreadLocal` is not an automatic "request scope"
 
-`ThreadLocal<T>` cho phép lưu giá trị theo **luồng**, không phải theo người dùng hay request. Trong server dùng thread pool, một worker thread có thể xử lý nhiều request khác nhau theo thời gian.
+`ThreadLocal<T>` stores values per **thread**, not per user or per request. On a server using a thread pool, one worker thread can handle many different requests over time.
 
-Phản ví dụ:
+Counterexample:
 
 ```java
-// Không nên dùng làm nguồn user identity mặc định.
+// Should not be used as the default source of user identity.
 private static final ThreadLocal<String> CURRENT_USER =
         new ThreadLocal<>();
 
 void process(String userId) {
     CURRENT_USER.set(userId);
-    doWork(); // Có thể ném exception.
-    // Quên remove(): worker thread còn giữ userId khi nhận request sau.
+    doWork(); // Might throw an exception.
+    // Forgot remove(): worker thread still holds userId for the next request.
 }
 ```
 
-Nếu một task không dọn `ThreadLocal`, request tiếp theo chạy trên cùng thread có thể nhìn thấy dữ liệu cũ. Mặt khác, task gửi sang một executor khác **thường không kế thừa ThreadLocal đó** theo cách mong đợi.
+If a task fails to clear `ThreadLocal`, the next request running on that same thread can see stale data. Conversely, tasks dispatched to a different executor **generally do not inherit that `ThreadLocal`** as expected.
 
-Khi một thư viện hoặc framework buộc dùng thread-bound context, phải bọc ranh giới rõ ràng:
+When a library or framework forces thread-bound context, wrap the boundary explicitly:
 
 ```java
 void process(String userId) {
@@ -523,56 +523,56 @@ void process(String userId) {
 }
 ```
 
-Đoạn này dọn context trên **luồng hiện tại**, nhưng chưa giải quyết việc context được truyền đúng sang các luồng khác hay tác vụ continuation. Với hệ thống async phức tạp, ưu tiên **truyền ngữ cảnh tường minh** hoặc dùng cơ chế context propagation/scoping chính thức mà framework hỗ trợ, kèm test về thời gian sống và cleanup.
+This cleans up context on the **current thread**, yet does not propagate context to other threads or continuation tasks. For complex async systems, prefer **explicit context passing** or an official framework-supported context propagation/scoping mechanism, backed by lifetime and cleanup tests.
 
-**`InheritableThreadLocal` không phải giải pháp tổng quát cho thread pool**: thread có thể được tái sử dụng thay vì tạo mới cho mỗi request, và việc sao chép giá trị ở thời điểm tạo thread không đồng nghĩa với truyền đúng ngữ cảnh ở thời điểm submit.
+**`InheritableThreadLocal` is not a general solution for thread pools**: threads can be reused rather than spawned fresh per request, so values copied at thread creation time do not reflect the current request.
 
-## 9. Scope của DI container và những hiểu lầm phổ biến
+## 9. DI container scopes and common misconceptions
 
-Khi chuyển lên Spring hoặc container khác, ý tưởng cơ bản không đổi:
+When moving to Spring or another container, the core principles stay the same:
 
-| Tình huống | Rủi ro | Hướng giải quyết |
+| Situation | Risk | Resolution |
 | --- | --- | --- |
-| Singleton bean có field `currentUser`/`currentTenant` mutable | Request ghi đè lẫn nhau hoặc giữ dữ liệu cũ | Giữ singleton stateless theo request; truyền tham số/context |
-| Singleton inject trực tiếp object có state theo request | Scope mismatch hoặc sử dụng reference sai vòng đời | Thiết kế request-scoped dependency, provider/proxy hoặc truyền tham số đúng ranh giới |
-| Request-scoped proxy được inject vào singleton | Proxy chung có thể trỏ đến target khác nhau theo request | Không giữ target hoặc context ngoài scope; hiểu rõ cách resolve |
-| Task executor dùng dependency chỉ hợp lệ trong request | Worker chạy khi request scope đã đóng | Chuyển snapshot, tạo scope công việc phù hợp và quản lý lifecycle |
-| Application-scoped HTTP client được dùng đồng thời | Nếu client hoặc cấu hình mutable không thread-safe, có race | Chọn adapter hỗ trợ concurrency hoặc thiết kế đồng bộ/factory |
-| Một session/transaction được chia sẻ qua nhiều request | Giao dịch lẫn nhau, lỗi trạng thái và cleanup | Session/unit-of-work theo scope của tác vụ, không inject cố định vào singleton |
+| Singleton bean has mutable `currentUser`/`currentTenant` field | Requests overwrite each other or retain stale data | Keep singletons stateless per request; pass parameters/context |
+| Singleton directly injects a per-request stateful object | Scope mismatch or invalid-lifetime reference use | Design request-scoped dependency, provider/proxy, or pass parameters at the right boundary |
+| Request-scoped proxy injected into singleton | Shared proxy resolves to different targets per request | Do not retain targets or context outside scope; understand resolution rules |
+| Task executor uses a dependency valid only during the request | Worker runs after request scope closes | Pass snapshot, create suitable work scope, and manage lifecycle |
+| Application-scoped HTTP client used concurrently | If client or mutable config isn't thread-safe, races occur | Choose concurrency-safe adapter or design synchronization/factory |
+| Single session/transaction shared across requests | Cross-talk between transactions, state and cleanup bugs | Unit-of-work/session scoped to the task, never fixed inside a singleton |
 
-### 9.1. Scoped proxy không chữa được mọi vấn đề
+### 9.1. Scoped proxies do not cure everything
 
-Một proxy cho phép component sống lâu gọi một dependency mà target được resolve theo request hợp lệ. Nhưng điều đó **không cho phép** giữ reference đến target sau khi scope kết thúc, và cũng không bảo đảm worker bất đồng bộ có request scope đang hoạt động.
+A proxy lets a long-lived component invoke a dependency whose target is resolved for the active request. Yet that **does not permit** holding a reference to the target after scope ends, nor does it guarantee an async worker has an active request scope.
 
-Nếu logic cần user ID, truyền một giá trị rõ ràng thường đơn giản hơn việc buộc lớp nghiệp vụ truy cập request-scoped security context qua provider. Khi phải dùng proxy/provider, kiểm tra contract về thời điểm resolve, quyền truy cập và cleanup.
+If business logic needs a user ID, passing an explicit value is usually simpler than forcing the business layer to pull a request-scoped security context through a provider. When proxies/providers are necessary, check contracts for resolution timing, access control, and cleanup.
 
-### 9.2. Singleton chỉ nói về identity, không nói thread safety
+### 9.2. Singleton speaks only to identity, not thread safety
 
-Một bean singleton là **một instance dùng chung theo scope của container**. Điều này không đảm bảo:
+A singleton bean is **one shared instance per container scope**. This does not guarantee:
 
-- Mọi field của nó bất biến.
-- Mọi dependency mà nó giữ đều thread-safe.
-- Mọi method của nó có thể gọi đồng thời.
-- Mọi giao dịch/connection được dùng riêng.
-- Mỗi request tự động có dữ liệu người dùng tách biệt.
+- All of its fields are immutable.
+- All dependencies it holds are thread-safe.
+- All of its methods can be called concurrently.
+- All transactions/connections are isolated.
+- Every request automatically gets isolated user data.
 
-**Quy tắc thiết kế của service và adapter vẫn cần kiểm tra**, ngay cả khi container dựng object graph thành công.
+**Design rules for services and adapters still require verification**, even when the container constructs the object graph cleanly.
 
-## 10. Resource ownership và thời gian sống của tác vụ
+## 10. Resource ownership and task lifetimes
 
-Trong ví dụ ở mục 5, composition root tạo executor và chủ động shutdown. `NotificationService` mượn `OutboundChannel` được inject, không tự đóng nó sau mỗi lần gửi.
+In the Section 5 example, the composition root creates the executor and shuts it down explicitly. `NotificationService` borrows the injected `OutboundChannel` and does not close it after each delivery.
 
-Khi dùng tài nguyên thật, cần thêm các ràng buộc:
+With real resources, additional constraints apply:
 
-1. **Tài nguyên application-scoped:** HTTP client, connection pool hoặc executor được owner đóng sau khi không còn task sử dụng.
-2. **Tài nguyên per-request/per-operation:** transaction hoặc lease phải được tạo, sử dụng, đóng đúng scope. Không truyền thẳng lease đã đóng sang task nền.
-3. **Shutdown:** ngừng nhận tác vụ mới, đợi hoặc hủy task còn chạy theo chính sách, sau đó đóng client/pool mà task phụ thuộc.
-4. **Lỗi/timeout:** task ném exception vẫn phải cleanup tài nguyên do nó sở hữu. `Future.get()` ném `TimeoutException` **không tự hủy** tác vụ; caller phải có chính sách cancel, shutdown và giám sát.
-5. **Không đóng dependency mượn:** một consumer không được gọi `close()` trên client dùng chung sau khi hoàn thành yêu cầu riêng của mình.
+1. **Application-scoped resources:** HTTP clients, connection pools, or executors are closed by the owner after no tasks remain using them.
+2. **Per-request/per-operation resources:** transactions or leases must be created, used, and closed in the proper scope. Do not hand a closed lease directly to a background task.
+3. **Shutdown:** stop accepting new tasks, wait for or cancel running tasks per policy, then close the clients/pools those tasks depend on.
+4. **Errors/timeouts:** a task throwing an exception must still clean up resources it owns. `Future.get()` throwing `TimeoutException` **does not cancel** the task automatically; callers need cancellation, shutdown, and monitoring policies.
+5. **Do not close borrowed dependencies:** a consumer must never call `close()` on a shared client after finishing its own request.
 
 ```mermaid
 flowchart LR
-    Root["Composition root<br/>owner shared resources"]
+    Root["Composition root<br/>owner of shared resources"]
     Exec["ExecutorService"]
     S["NotificationService"]
     Ch["OutboundChannel"]
@@ -582,34 +582,34 @@ flowchart LR
     Root --> Exec
     Root --> S
     Root --> Ch
-    S -->|"mượn"| Ch
+    S -->|"borrows"| Ch
     Exec --> W1
     Exec --> W2
     W1 --> S
     W2 --> S
-    Root -.->|"shutdown sau khi task hoàn tất"| Exec
+    Root -.->|"shutdown after tasks finish"| Exec
 ```
 
-Thứ tự dừng đúng quan trọng như thứ tự tạo. Việc container quản lý một client không tự chứng minh worker không còn dùng client khi context đóng.
+Proper teardown order matters just as much as creation order. Having a container manage a client does not automatically prove workers are done using it when the context closes.
 
-## 11. Kiểm tra thiết kế và kiểm thử trong dự án thực tế
+## 11. Reviewing designs and tests in real projects
 
-Khi review một service được dùng chung, hãy thực hiện:
+When reviewing a shared service, do the following:
 
-1. **Liệt kê các trường instance:** field nào là dependency ổn định; field nào chứa tenant, user, request ID, transaction hoặc dữ liệu nghiệp vụ của lần xử lý?
-2. **Truy vết đường ghi/đọc:** method nào gán trạng thái mutable, method nào đọc nó, và hai request có thể xen kẽ không?
-3. **Xem nơi tạo object:** composition root/container tạo bao nhiêu instance? Có chia sẻ giữa nhiều thread hay chỉ một request?
-4. **Chuyển dữ liệu per-request sang tham số:** tạo request snapshot bất biến ở ranh giới đã xác thực.
-5. **Xem dependency bên dưới:** service có thể stateless, nhưng một collaborator mutable không thread-safe vẫn gây race.
-6. **Xem điểm chuyển async:** có giữ `HttpServletRequest`, transaction, session hoặc context có thời gian sống ngắn trong task không?
-7. **Xác định ownership và cleanup:** ai tạo và dừng executor/client/pool? Tác vụ có hoàn tất trước khi resource đóng?
-8. **Viết test tuần tự và đồng thời:** dùng dữ liệu request đặc trưng, fake thread-safe, latch/future và assertion không phụ thuộc thứ tự.
-9. **Bổ sung integration test:** kiểm context propagation, quyền truy cập, backend thật, retry, cancellation và tải nếu có.
+1. **List instance fields:** which fields are stable dependencies; which hold tenant, user, request ID, transaction, or per-operation business data?
+2. **Trace read/write paths:** which methods assign mutable state, which read it, and can two requests interleave?
+3. **Check where objects are created:** how many instances does the composition root/container create? Shared across threads or single-request?
+4. **Move per-request data to parameters:** build an immutable request snapshot at an authenticated boundary.
+5. **Inspect underlying dependencies:** a service may be stateless, yet an unthread-safe mutable collaborator still causes races.
+6. **Check async handoff points:** are `HttpServletRequest`, transactions, sessions, or short-lived contexts captured inside tasks?
+7. **Establish ownership and cleanup:** who creates and stops executors/clients/pools? Do tasks finish before resources close?
+8. **Write sequential and concurrent tests:** use distinct request data, thread-safe fakes, latches/futures, and order-independent assertions.
+9. **Add integration tests:** verify context propagation, authorization, real backends, retries, cancellation, and load where applicable.
 
-Một số mẫu cảnh báo trong code review:
+Warning patterns in code review:
 
 ```java
-// Không nên đặt trong singleton dùng cho nhiều người dùng:
+// Should not be placed in a singleton shared across multiple users:
 private String currentTenantId;
 private UserProfile activeUser;
 private List<Order> currentCart;
@@ -617,56 +617,56 @@ private RequestContext lastRequest;
 private Transaction currentTransaction;
 ```
 
-Các trường này có thể hợp lệ trong **đối tượng có scope riêng đúng nghĩa** hoặc mô hình nghiệp vụ có ownership rõ. Nhưng khi chúng đại diện cho “request hiện tại” trong singleton, cần sửa ranh giới dữ liệu.
+These fields can be valid in an **appropriately scoped object** or a domain model with clear ownership. When they represent "the current request" inside a singleton, fix the data boundaries.
 
-## 12. Các ngộ nhận cần tránh
+## 12. Misconceptions to avoid
 
-**“Chỉ có một instance nên sẽ an toàn hơn.”** Không. Một instance được nhiều request dùng chung có thể làm tăng nguy cơ state bị ghi đè, nếu chứa trường mutable theo người dùng.
+**"Only one instance exists so it's safer."** No. A single instance shared across requests can increase the risk of overwritten state if it holds per-user mutable fields.
 
-**“Dùng `volatile` để không lẫn user.”** Không. Visibility không đảm bảo mỗi request đọc đúng giá trị của chính nó.
+**"Use `volatile` to avoid mixing users."** No. Visibility does not guarantee each request reads its own value.
 
-**“`final` làm toàn bộ object thread-safe.”** Không. `final` chỉ giới hạn gán lại reference hoặc giúp bảo đảm một số tính chất khởi tạo; nội dung object được tham chiếu vẫn có thể mutable.
+**"`final` makes the entire object thread-safe."** No. `final` only restricts reference reassignment or helps guarantee certain initialization properties; contents of referenced objects can still be mutable.
 
-**“Request scope tự truyền sang mọi worker thread.”** Không thể giả định. Một task chạy trên executor khác cần cơ chế truyền context hoặc snapshot được thiết kế rõ.
+**"Request scope automatically propagates to all worker threads."** Cannot be assumed. A task running on another executor needs an explicit context propagation mechanism or snapshot.
 
-**“`ThreadLocal` tương đương một user.”** Sai. Nó gắn với thread, không phải identity của user. Thread pool có thể tái sử dụng worker cho nhiều user.
+**"`ThreadLocal` equals one user."** False. It binds to a thread, not a user identity. Thread pools reuse workers across many users.
 
-**“Đồng bộ hóa mọi method là đủ.”** Một số race có thể được ngăn, nhưng còn vấn đề dữ liệu giữ quá lâu, lựa chọn scope sai, xử lý async và chi phí khóa không cần thiết.
+**"Synchronizing every method is enough."** Some races may be prevented, yet issues remain around holding data too long, wrong scope choice, async handling, and unnecessary lock contention.
 
-**“Provider/proxy sẽ tự sửa mọi scope mismatch.”** Không. Chúng quyết định cách lấy dependency theo ngữ cảnh; caller vẫn phải bảo đảm có scope hợp lệ và không giữ target sau khi kết thúc.
+**"Providers/proxies automatically fix every scope mismatch."** No. They govern how a dependency is retrieved per context; callers must still ensure a valid active scope and avoid retaining targets afterward.
 
-**“Test chạy 100 lần không lỗi chứng minh không có race.”** Không. Kiểm thử đồng thời tăng độ tin cậy nhưng không thể bao quát mọi cách xen kẽ. Thiết kế loại bỏ shared mutable per-user state là biện pháp gốc.
+**"Test passing 100 times proves no races exist."** No. Concurrency tests increase confidence but cannot cover every interleaving. Eliminating shared mutable per-user state by design is the root fix.
 
-**“Không lưu user context trong singleton nghĩa là không được cache.”** Không hoàn toàn. Cache dữ liệu nhiều user cần thiết kế phân tách khóa, quyền truy cập, thời hạn và nhất quán. Nó khác với một field `currentUser` bị mọi request ghi đè.
+**"Not storing user context in a singleton means caching is forbidden."** Not entirely. Multi-user caches must be designed with key partitioning, access control, TTL, and consistency. That is distinct from a `currentUser` field overwritten by every request.
 
-## 13. Bài tập tự luyện
+## 13. Self-practice exercises
 
-**Bài 1 — Nhận diện lỗi.** Một `AccountService` singleton có field `lastTenant` và gán trong `getAccount(tenantId, accountId)`. Một request khác có thể gọi method giữa lúc xử lý. Nêu rủi ro và cách truyền tenant hợp lệ hơn.
+**Exercise 1 — Spot the bug.** A singleton `AccountService` has a `lastTenant` field assigned in `getAccount(tenantId, accountId)`. Another request can invoke the method mid-processing. Identify the risk and a safer way to pass the tenant.
 
-**Bài 2 — Dùng `volatile`?** Đổi `String currentUserId` thành `volatile String currentUserId` có đảm bảo luồng A không gửi thông báo bằng ID của B không? Giải thích.
+**Exercise 2 — Use `volatile`?** Does changing `String currentUserId` to `volatile String currentUserId` guarantee Thread A will not send notifications with B's ID? Explain.
 
-**Bài 3 — Kiểm thử.** Trong `NotificationConcurrencyTest`, vì sao phải dùng fake thread-safe và vì sao không kiểm sự kiện A luôn đứng trước B? Thử thêm nhiều tenant hơn và tăng `total`, nhưng nêu giới hạn của stress test.
+**Exercise 3 — Testing.** In `NotificationConcurrencyTest`, why use a thread-safe fake and why not assert event A always precedes B? Try adding more tenants and increasing `total`, while stating the limitations of stress tests.
 
-**Bài 4 — Context bất đồng bộ.** Một HTTP handler submit công việc rồi trả response. Task giữ reference đến request-scoped object chứa session và user ID. Hãy đề xuất một snapshot an toàn hơn và xác định những dữ liệu nào **không nên** chuyển sang worker.
+**Exercise 4 — Async context.** An HTTP handler submits work and returns a response. The task holds a reference to a request-scoped object containing a session and user ID. Propose a safer snapshot and identify which data **should not** be passed to the worker.
 
-**Bài 5 — `ThreadLocal`.** Một executor dùng lại thread giữa request A và B. Handler A gọi `CURRENT_USER.set("A")` nhưng quên `remove()` khi exception. Điều gì có thể xảy ra với handler B? Cách cleanup nào bắt buộc khi phải dùng `ThreadLocal`?
+**Exercise 5 — `ThreadLocal`.** An executor reuses a thread between requests A and B. Handler A calls `CURRENT_USER.set("A")` and forgets `remove()` on exception. What can happen to handler B? What cleanup pattern is mandatory when `ThreadLocal` must be used?
 
-**Bài 6 — Ownership.** Một singleton `NotificationService` dùng HTTP client được composition root tạo. Service gọi `client.close()` trong `finally` sau mỗi lời gửi, trong khi một task khác vẫn đang chạy. Hãy sửa trách nhiệm đóng và mô tả thứ tự shutdown.
+**Exercise 6 — Ownership.** A singleton `NotificationService` uses an HTTP client created by the composition root. The service calls `client.close()` in `finally` after each send, while another task is still running. Fix the closing responsibility and describe the shutdown order.
 
-**Bài 7 — Scope của cache.** Có hệ thống bắt buộc cache dữ liệu riêng theo tenant ở application scope. Vì sao “đổi `HashMap` thành `ConcurrentHashMap`” vẫn chưa đủ? Hãy nêu các tiêu chí về khóa, quyền truy cập, TTL và thống nhất dữ liệu.
+**Exercise 7 — Cache scope.** A system requires caching per-tenant data at application scope. Why is "swapping `HashMap` for `ConcurrentHashMap`" still insufficient? List criteria for keys, access control, TTL, and data consistency.
 
-**Gợi ý đối chiếu:**
+**Self-check hints:**
 
-1. Field singleton có thể bị request khác ghi đè; truyền `tenantId` cùng dữ liệu request đã được xác thực vào lời gọi, không dùng `lastTenant` làm ngữ cảnh hiện hành.
-2. Không. `volatile` không gắn dữ liệu với từng lời gọi hoặc biến phép ghi và đọc thành một đơn vị nghiệp vụ nguyên tử.
-3. Fake phải không tự gây race; thứ tự task không được scheduler bảo đảm. Stress test có thể phát hiện lỗi nhưng không chứng minh mọi lịch chạy đều đúng.
-4. Tạo snapshot bất biến chứa các định danh/công việc tối thiểu từ nguồn tin cậy; không chuyển nguyên request/session/transaction, cookie hoặc secret không cần thiết; cân nhắc xác minh quyền lại.
-5. Thread B có thể thấy ID A cũ; dọn `remove()` trong `finally` và dùng cơ chế context propagation đúng khi chuyển thread.
-6. Service chỉ mượn client; owner dừng nhận việc, đợi/cancel task, sau đó đóng client và executor theo dependency/lifecycle được thiết kế.
-7. Concurrent map chỉ hỗ trợ một số thao tác đồng thời; vẫn cần khóa đúng tenant/user, kiểm quyền mỗi lần đọc, eviction/TTL, tính nhất quán và chính sách quản lý bộ nhớ.
+1. Singleton fields can be overwritten by other requests; pass `tenantId` along with authenticated request data per call instead of using `lastTenant` as current state.
+2. No. `volatile` does not bind data to individual calls or combine a write and read into an atomic business unit.
+3. The fake must not introduce races itself; task order is not guaranteed by the scheduler. Stress tests can uncover bugs but do not prove all schedules are valid.
+4. Create an immutable snapshot containing minimal identifiers/work details from trusted sources; do not pass entire request/session/transaction objects, cookies, or unnecessary secrets; consider re-checking permissions.
+5. Thread B can observe stale ID A; clear with `remove()` in `finally` and use proper context propagation when hopping threads.
+6. The service only borrows the client; the owner stops accepting work, awaits/cancels tasks, then closes the client and executor per the designed dependency/lifecycle order.
+7. Concurrent maps only support certain concurrent operations; you still need proper tenant/user keys, per-read authorization checks, eviction/TTL, consistency, and memory management policies.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-**Dependency dùng chung không có nghĩa dữ liệu người dùng cũng được dùng chung.** Với DI, composition root hoặc container có thể tạo một `NotificationService` cho cả ứng dụng; service nên giữ các collaborator phù hợp, còn tenant ID, user ID và thông tin của lần xử lý đi qua **tham số hoặc snapshot riêng**.
+**Shared dependencies do not mean shared user data.** With DI, a composition root or container can instantiate a single `NotificationService` for the whole application; the service should hold appropriate collaborators while tenant ID, user ID, and per-operation details flow via **parameters or isolated snapshots**.
 
-Khi xử lý đồng thời và bất đồng bộ, ưu tiên **thiết kế không có shared mutable per-user state**, rồi kiểm thử bằng Java thuần với fake thread-safe, `Future` và phép kiểm không phụ thuộc thứ tự. Quan tâm cả **scope, context propagation, quyền truy cập, ownership và shutdown** trước khi mở rộng sang DI container; container quản lý việc lắp ghép, không tự sửa lỗi chia sẻ dữ liệu giữa người dùng.
+Under concurrency and asynchrony, prioritize **designs without shared mutable per-user state**, and test in plain Java with thread-safe fakes, `Future`s, and order-independent assertions. Pay attention to **scope, context propagation, authorization, ownership, and shutdown** before scaling up to a DI container; containers manage wiring, not fixing cross-user data sharing bugs.

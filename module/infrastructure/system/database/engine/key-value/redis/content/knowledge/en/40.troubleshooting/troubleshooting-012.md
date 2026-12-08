@@ -1,141 +1,141 @@
-# Quy trình thu thập bằng chứng và phục hồi dịch vụ
+# Evidence Collection and Service Recovery Workflow
 
-Khi Redis gặp sự cố, mục tiêu đầu tiên là đưa chức năng cần thiết trở lại mà vẫn giữ được khả năng giải thích và kiểm chứng dữ liệu. Một lần restart có thể làm giảm triệu chứng nhưng xóa mất dấu vết, tạo cache miss hàng loạt hoặc làm mất dữ liệu chỉ còn trong bộ nhớ. Ngược lại, chờ thu thập mọi chỉ số mới giảm tải có thể kéo dài tác động không cần thiết.
+When Redis runs into an incident, the first objective is restoring necessary functionality while preserving the ability to explain and verify data. A quick restart may quiet symptoms yet erase traces, trigger mass cache misses, or discard in-memory-only data. Conversely, waiting to gather every possible metric before shedding load can prolong impact needlessly.
 
-Một quy trình tốt kết hợp hai luồng: lấy bằng chứng tối thiểu để chọn hành động đúng, đồng thời hạn chế tác động đang tăng. Sau đó mới đào sâu, khôi phục dữ liệu nếu cần và xác nhận hệ thống hoạt động theo đúng hợp đồng nghiệp vụ.
+A strong workflow combines two tracks: gathering minimal evidence to choose the right action while containing growing impact. Only then do you dig deeper, restore data if needed, and confirm the system operates strictly within business contracts.
 
-Bài này áp dụng cho Redis độc lập, primary/replica với Sentinel và Redis Cluster, cùng các ứng dụng Java sử dụng chúng. Lệnh, quyền và khả năng quan sát cần đối chiếu phiên bản Redis, client và nền tảng thực tế. Các con số trong tình huống minh họa không phải ngưỡng áp dụng chung.
+This lesson applies to standalone Redis, primary/replica with Sentinel, and Redis Cluster, along with Java applications using them. Commands, permissions, and observability must be cross-checked against actual Redis, client, and platform versions. Numbers in illustrative scenarios are not universal thresholds.
 
-## 1. Thế nào là “đã phục hồi”?
+## 1. What Counts as "Recovered"?
 
-Cần phân biệt bốn trạng thái:
+Distinguish four states:
 
-| Trạng thái | Ý nghĩa | Điều chưa được chứng minh |
+| State | Meaning | What remains unproven |
 | --- | --- | --- |
-| Tiến trình hoạt động | Redis hoặc container đang chạy | Có phục vụ được lệnh nghiệp vụ không |
-| Dịch vụ đáp ứng | Lệnh cần thiết hoàn tất trong điều kiện đã kiểm tra | Dữ liệu lịch sử có đầy đủ không |
-| Dữ liệu đã xác minh | Nội dung, TTL và đối soát đạt tiêu chí | Mức dự phòng đã trở lại như trước chưa |
-| Khả năng vận hành ổn định | Tải, replication, persistence và dự phòng phù hợp | Không thể xảy ra mọi loại sự cố tương lai |
+| Process running | Redis or container is alive | Whether it serves business commands |
+| Service responsive | Required commands complete under tested conditions | Whether historical data is intact |
+| Data verified | Contents, TTLs, and reconciliation meet criteria | Whether redundancy returned to prior levels |
+| Stable operations | Load, replication, persistence, and redundancy match budget | Immunity to every future failure mode |
 
-PING trả PONG chỉ kiểm tra một thao tác trên một đường kết nối. Nó không chứng minh tài khoản được ghi, mọi shard truy cập được, một consumer group đã xử lý đúng hay dữ liệu đã phục hồi đủ.
+PING returning PONG only checks one operation over one connection path. It does not prove the account can write, all shards are reachable, a consumer group processes properly, or data recovered adequately.
 
-Quy trình cần có tiêu chí kết thúc cụ thể, ví dụ:
+Workflows require explicit exit criteria, for example:
 
 ~~~text
-Chức năng: đọc/ghi cache đơn hàng từ mạng ứng dụng.
-Tiêu chí dịch vụ: tỷ lệ lỗi và độ trễ trong ngân sách của chức năng.
-Tiêu chí dữ liệu: fixture và TTL đúng; dữ liệu chuẩn vẫn đối soát được.
-Tiêu chí vận hành: replication ổn định, không còn hàng chờ tăng.
-Giới hạn: chỉ các shard và đường đi đã xác minh trong đợt này.
+Function: order cache reads/writes from application network.
+Service criterion: error rates and latency within function budget.
+Data criterion: fixtures and TTLs accurate; source-of-truth reconciles cleanly.
+Operational criterion: replication stable, queues no longer growing.
+Scope limit: only shards and paths verified during this pass.
 ~~~
 
-Không dùng một từ “khỏe” cho tất cả các lớp trên.
+Never use a single word like "healthy" to span all four layers above.
 
-## 2. Chuẩn bị trước sự cố giúp giảm thời gian suy đoán
+## 2. Pre-Incident Preparation Cuts Guesswork
 
-Một runbook nên có sẵn các thông tin sau:
+A runbook should prepare:
 
-- Redis giữ cache tái tạo được, session, hạn mức, dữ liệu phối hợp hay trạng thái xử lý message?
-- Nguồn dữ liệu chuẩn nằm ở đâu; RTO và RPO của từng nhóm chức năng là gì?
-- Topology, endpoint, node ID, shard và failure domain được quản lý ở đâu?
-- Phiên bản Redis/JVM/client, chế độ TLS, username và nơi cấp secret/CA được xác định thế nào?
-- Ai vận hành ứng dụng, Redis, mạng, lưu trữ và nền tảng quản lý?
-- Cách lấy log, metrics, trace và bản sao lưu với quyền phù hợp.
-- Những thay đổi có thể rollback, giới hạn của rollback và quy trình khôi phục dữ liệu.
-- Các fixture hoặc kiểm tra nghiệp vụ dùng để xác nhận sau phục hồi.
+- Does Redis hold regenerable cache, sessions, quotas, coordination data, or message-processing state?
+- Where lives the authoritative source of truth; what are RTO and RPO per function group?
+- Where are topology, endpoints, node IDs, shards, and failure domains managed?
+- How are Redis/JVM/client versions, TLS modes, usernames, and secret/CA sources determined?
+- Who operates the application, Redis, networking, storage, and managed platform?
+- How to pull logs, metrics, traces, and backups under proper permissions.
+- Which changes are reversible, rollback limits, and data recovery procedures.
+- Business fixtures or checks used to verify post-recovery.
 
-Cần lưu baseline theo tải và thời điểm, không chỉ một ảnh chụp khi hệ thống rảnh. Baseline giúp trả lời “số này bất thường không?” và “bất thường bắt đầu từ khi nào?”.
+Store baselines across load levels and times of day, not merely one idle snapshot. Baselines answer "is this number abnormal?" and "when did the anomaly start?".
 
-Một ngưỡng bộ nhớ hoặc số kết nối chỉ có ý nghĩa khi gắn với cấu hình, workload và giới hạn hạ tầng. Hai dịch vụ cùng dùng Redis có thể có mức tải, kích thước key và mức chấp nhận dữ liệu cũ rất khác nhau.
+A memory or connection threshold only has meaning tied to config, workload, and infrastructure caps. Two services sharing Redis can exhibit vastly different loads, key sizes, and staleness tolerances.
 
-Với dịch vụ quản lý, chuẩn bị đường truy cập metrics/log và thông tin cần gửi hỗ trợ. Nếu nền tảng không cung cấp một lệnh quản trị, sử dụng bằng chứng tương đương mà nền tảng hỗ trợ, thay vì mở rộng quyền tùy tiện.
+With managed services, prepare metrics/log access paths and support ticket templates ahead of time. If the platform hides an administrative command, use equivalent platform-provided evidence rather than arbitrarily escalating permissions.
 
-## 3. Vòng xử lý sự cố
+## 3. Incident Handling Loop
 
 ~~~mermaid
 flowchart TD
-    A[Nhận tín hiệu và xác định tác động] --> B[Lấy bằng chứng tối thiểu]
-    B --> C[Chọn giả thuyết có thể kiểm tra]
-    C --> D[Thực hiện phép kiểm tra hoặc thay đổi nhỏ]
-    D --> E{Kết quả có phù hợp dự đoán?}
-    E -->|Không| C
-    E -->|Có| F[Phục hồi theo phương án đã chọn]
-    F --> G[Xác minh dịch vụ dữ liệu và tải]
-    G --> H{Đạt tiêu chí?}
-    H -->|Chưa| C
-    H -->|Đạt| I[Bàn giao và theo dõi phần còn lại]
+    A[Receive signal and scope impact] --> B[Gather minimal evidence]
+    B --> C[Pick a testable hypothesis]
+    C --> D[Run a small check or targeted change]
+    D --> E{Result matches prediction?}
+    E -->|No| C
+    E -->|Yes| F[Recover via chosen plan]
+    F --> G[Verify service, data, and load]
+    G --> H{Criteria met?}
+    H -->|No| C
+    H -->|Yes| I[Hand off and monitor remaining items]
 ~~~
 
-Đây là vòng làm việc có điểm kiểm tra, không phải yêu cầu chỉ được giảm tải sau khi biết nguyên nhân gốc. Khi ảnh hưởng đang tăng, có thể chặn một tác vụ nền hoặc rollback một thay đổi đã có bằng chứng trong lúc tiếp tục thu thập. Cần ghi rõ đã làm gì và tác động mong đợi để không mất diễn biến.
+This is an iterative loop with checkpoints, not a rule forbidding load shedding until root cause is fully known. When blast radius grows, you may pause a background job or roll back an evidence-backed change while continuing collection. Document every action and expected effect so timeline clarity holds.
 
-### Mẫu ghi một hành động
+### Template for Logging an Action
 
 ~~~text
-Thời điểm UTC:
-Người thực hiện:
-Phạm vi instance/node/shard:
-Bằng chứng trước thay đổi:
-Giả thuyết:
-Hành động cụ thể:
-Kết quả mong đợi:
-Điều kiện dừng hoặc quay lại:
-Kết quả thực tế:
-Kết luận và phần chưa biết:
+UTC timestamp:
+Operator:
+Instance/node/shard scope:
+Pre-change evidence:
+Hypothesis:
+Exact action:
+Expected outcome:
+Stop or rollback trigger:
+Actual outcome:
+Conclusion and remaining unknowns:
 ~~~
 
-Một người điều phối thay đổi và một timeline dùng chung giúp tránh hai nhóm đồng thời sửa cấu hình theo hai giả thuyết khác nhau.
+One change coordinator and one shared timeline prevent two teams from concurrently tuning settings under conflicting hypotheses.
 
-## 4. Những phút đầu: chốt tác động và lấy bộ bằng chứng tối thiểu
+## 4. First Minutes: Lock Impact and Gather Minimal Evidence
 
-### 4.1. Hỏi theo chức năng, không chỉ theo thành phần
+### 4.1. Ask by Function, Not Just by Component
 
-Thay vì “Redis có down không?”, cần xác định:
+Instead of "is Redis down?", establish:
 
-| Câu hỏi | Ví dụ thông tin hữu ích |
+| Question | Useful details example |
 | --- | --- |
-| Người dùng gặp gì? | Checkout thất bại, session mất, danh sách cập nhật chậm |
-| Loại thao tác nào lỗi? | Chỉ ghi, chỉ lệnh blocking, mọi GET hoặc một nhóm key |
-| Phạm vi nào? | Một instance Java, một vùng mạng, một shard hay toàn hệ thống |
-| Từ khi nào? | Trước/sau deploy, rotate secret, failover, reshard, snapshot |
-| Lỗi gốc là gì? | NOAUTH, OOM, CLUSTERDOWN, PKIX, timeout chờ pool |
-| Redis giữ dữ liệu loại nào? | Cache có thể bỏ qua khác trạng thái khử trùng lặp duy nhất |
+| What do users experience? | Checkout failures, lost sessions, stale lists |
+| Which operations fail? | Writes only, blocking commands only, all GETs, or one key group |
+| What is the blast radius? | One Java instance, one network zone, one shard, or system-wide |
+| Since when? | Before/after deploy, secret rotation, failover, reshard, snapshot |
+| What is the root error? | NOAUTH, OOM, CLUSTERDOWN, PKIX, pool wait timeout |
+| What data class does Redis hold? | Droppable cache vs. deduplication state |
 
-Giảm traffic có thể làm tỷ lệ lỗi nhìn đẹp hơn dù chức năng vẫn không dùng được. Vì vậy cần ghi cả lượng request, tỷ lệ thành công, độ trễ và hành vi fallback.
+Dropping traffic can make error ratios look better even while features stay broken. Record request volume, success rate, latency, and fallback behavior together.
 
-### 4.2. Bộ bằng chứng tối thiểu
+### 4.2. Minimal Evidence Kit
 
-Ưu tiên giữ lại trước những thay đổi làm mất dấu vết:
+Prioritize preserving before evidence-wiping changes:
 
 ~~~text
-- ID sự cố và thời điểm UTC
-- Triệu chứng, chức năng và phạm vi
-- Một lỗi gốc/trace đại diện đã che dữ liệu nhạy cảm
-- Endpoint, topology, phiên bản ứng dụng/client/Redis
-- Phiên bản cấu hình, secret và CA; không ghi giá trị bí mật
-- Snapshot metrics ứng dụng và Redis trong cùng khoảng thời gian
-- Log Redis và sự kiện hạ tầng gần thời điểm bắt đầu
-- Thay đổi triển khai/vận hành vừa xảy ra
+- Incident ID and UTC timestamp
+- Symptom, affected function, and scope
+- Representative root error/trace with sensitive data masked
+- Endpoint, topology, app/client/Redis versions
+- Config, secret, and CA versions; never record secret values
+- App and Redis metric snapshots from the same time window
+- Redis logs and infra events near onset
+- Recent deployment/operational changes
 ~~~
 
-Nếu Redis không phản hồi, ghi rõ phép kiểm tra nào thất bại, từ đâu và trong bao lâu. Không lặp vô hạn các lệnh chẩn đoán vào một node đang quá tải. Có thể lấy bằng chứng từ monitoring đã có, replica hoặc nền tảng, đồng thời ghi khác biệt về nguồn quan sát.
+If Redis stops responding, record which checks failed, from where, and for how long. Never hammer an overloaded node with endless diagnostic loops. Gather evidence from existing monitoring, replicas, or platform metrics while noting source differences.
 
-## 5. Lấy snapshot Redis có mục đích và giới hạn
+## 5. Take Purposeful, Bounded Redis Snapshots
 
-### 5.1. Kết nối đúng endpoint bằng tài khoản được cấp quyền
+### 5.1. Connect to the Right Endpoint with Authorized Accounts
 
-Ví dụ mở một phiên CLI đến endpoint TLS:
+Example opening a CLI session to a TLS endpoint:
 
 ~~~powershell
 redis-cli -h cache.example.internal -p 6379 --tls --cacert C:\redis-certs\ca.pem --user ops-observe --askpass
 ~~~
 
-Với Redis Cluster, dùng chế độ Cluster khi kiểm tra lệnh dữ liệu cần theo redirect; khi đọc trạng thái một node, ghi chính xác node đang được hỏi. Tài khoản quan sát có thể khác tài khoản ứng dụng, nên thành công của nó chưa xác nhận quyền của ứng dụng.
+With Redis Cluster, use Cluster mode when testing data commands needing redirects; when reading a single node's state, record the exact queried node. Observation accounts may differ from application accounts, so their success does not verify application permissions.
 
-Không ghi password vào URI được gửi trong báo cáo. Endpoint, port, TLS và phương thức nhập secret phải khớp môi trường; không mặc định mọi triển khai có cùng cổng.
+Never paste passwords into URIs shared in reports. Endpoint, port, TLS, and secret prompts must fit the environment; do not assume identical ports across deployments.
 
-### 5.2. Chọn phần INFO cần cho giả thuyết
+### 5.2. Pick INFO Sections Serving Your Hypothesis
 
-Trong phiên CLI, một bộ snapshot khởi đầu có thể gồm:
+In CLI, a starting snapshot set can include:
 
 ~~~text
 INFO server
@@ -146,82 +146,82 @@ INFO persistence
 INFO replication
 ~~~
 
-Nếu cần phân loại theo lệnh/lỗi, lấy thêm:
+When classifying by command/error, add:
 
 ~~~text
 INFO commandstats
 INFO errorstats
 ~~~
 
-INFO cung cấp nhiều phần với trường tùy phiên bản. Dùng nó để ghi trạng thái server, client, bộ nhớ, thống kê, persistence và replication; đối chiếu định nghĩa trường với [INFO](https://redis.io/docs/latest/commands/info/).
+INFO exposes numerous sections with version-dependent fields. Use it to record server, client, memory, stats, persistence, and replication states; cross-check field definitions with [INFO](https://redis.io/docs/latest/commands/info/).
 
-Không nhất thiết lấy mọi phần ở tần suất cao. Đặt câu hỏi trước: cần biết kết nối tăng, bộ nhớ tăng, persistence lỗi hay replication gián đoạn? Một bộ bằng chứng nhỏ đúng câu hỏi thường hữu ích hơn hàng chục output không có thời điểm.
+You do not need every section polled aggressively. Ask first: do we suspect rising connections, memory pressure, broken persistence, or interrupted replication? One small targeted bundle beats dozens of un-timestamped dumps.
 
-### 5.3. Phân biệt gauge và counter
+### 5.3. Separate Gauges from Cumulative Counters
 
-| Loại số đo | Ví dụ | Cách diễn giải |
+| Metric type | Examples | Interpretation |
 | --- | --- | --- |
-| Gauge tại thời điểm | Số client đang kết nối, bộ nhớ hiện dùng | So với baseline và giới hạn tại thời điểm đó |
-| Counter tích lũy | Tổng kết nối đã nhận, key bị eviction, lỗi đã đếm | Tính chênh lệch theo cửa sổ thời gian |
-| Trạng thái | Role, trạng thái replication, persistence | Đọc cùng log chuyển trạng thái và topology |
-| Phân bố độ trễ | p50/p95/p99 phía ứng dụng | So với lượng request và từng loại thao tác |
+| Point-in-time gauge | Connected clients, current memory used | Compare against baseline and limits at that moment |
+| Cumulative counter | Total connections received, evicted keys, error counts | Compute windowed deltas |
+| State | Role, replication state, persistence status | Read alongside transition logs and topology |
+| Latency distribution | App-side p50/p95/p99 | Compare against request volume and operation types |
 
-Ví dụ từ hai snapshot cùng tiến trình:
+Example from two snapshots of the same process:
 
 ~~~text
 T0: total_connections_received = 100000
 T1: total_connections_received = 106000
-Khoảng đo = 60 giây
+Window = 60 seconds
 
-Tốc độ tạo kết nối quan sát = (106000 - 100000) / 60
-                           = 100 kết nối/giây
+Observed connection creation rate = (106000 - 100000) / 60
+                                  = 100 connections/second
 ~~~
 
-Số 106.000 tự nó không có nghĩa 106.000 kết nối đang mở. Nếu counter reset hoặc tiến trình đổi, không lấy chênh lệch qua hai mốc đó. Ghi run ID, uptime và sự kiện reset có liên quan để nhận ra đứt gãy chuỗi đo.
+The figure 106,000 alone does not mean 106,000 open connections. If counters reset or the process changed, never subtract across that boundary. Record run ID, uptime, and reset events to spot discontinuities.
 
-Tương tự, tỷ lệ hit/miss cần tính theo cửa sổ, với mẫu số khác không. Counter lookup phía Redis cũng không nhất thiết bằng “cache hit rate” ở tầng ứng dụng vì cách dùng lệnh và tầng cache khác nhau.
+Likewise, hit/miss ratios must be windowed with non-zero denominators. Redis-side lookup counters also do not necessarily equal application-tier "cache hit rate" due to differing command usage and cache tiers.
 
-## 6. SLOWLOG, latency và client list: bằng chứng có giới hạn
+## 6. SLOWLOG, Latency, and Client List: Bounded Evidence
 
-### 6.1. SLOWLOG đo thời gian thực thi phía Redis
+### 6.1. SLOWLOG Measures Redis-Side Execution Time
 
 ~~~text
 SLOWLOG GET 16
 ~~~
 
-SLOWLOG ghi các lệnh vượt ngưỡng thời gian thực thi được cấu hình. Thời gian đó không bao gồm toàn bộ giao tiếp I/O với client. Vì vậy, SLOWLOG không có lệnh chậm chưa loại trừ mạng chậm, chờ pool, client event loop nghẽn hoặc hàng chờ trước khi Redis thực thi lệnh. Xem [SLOWLOG GET](https://redis.io/docs/latest/commands/slowlog-get/).
+SLOWLOG records commands exceeding the configured execution threshold. That duration excludes full client I/O transit. Thus, an empty SLOWLOG does not rule out slow networks, pool waits, blocked client event loops, or queuing before Redis executes commands. See [SLOWLOG GET](https://redis.io/docs/latest/commands/slowlog-get/).
 
-Số lượng entry bị giới hạn bởi cấu hình và log có thể đã ghi đè. Ghi thời điểm, ID entry và ngưỡng đang có nếu lấy được bằng quyền phù hợp. Không gọi SLOWLOG RESET trước khi lưu bằng chứng.
+Entry capacity is capped and old logs get overwritten. Record timestamp, entry ID, and active threshold if accessible under permissions. Never run `SLOWLOG RESET` before saving evidence.
 
-Output có thể chứa tên key, đối số và thông tin client. Che phần dữ liệu không cần thiết khi chia sẻ; không coi đây là loại log mặc định không có payload.
+Output can expose key names, arguments, and client info. Mask unneeded details when sharing; never assume it is payload-free by default.
 
-### 6.2. Latency monitor chỉ ghi những sự kiện đáp ứng cấu hình
+### 6.2. Latency Monitor Logs Only Threshold-Meeting Events
 
 ~~~text
 LATENCY LATEST
 ~~~
 
-Lệnh trả các mẫu latency mới nhất của những event được ghi nhận. Đối chiếu thời điểm và tên event với sự cố. Xem [LATENCY LATEST](https://redis.io/docs/latest/commands/latency-latest/).
+Returns latest latency spikes for recorded events. Match timestamps and event names to the incident. See [LATENCY LATEST](https://redis.io/docs/latest/commands/latency-latest/).
 
-Latency monitor dùng threshold; mặc định có thể chưa bật. Output rỗng không chứng minh không có spike. Việc thay threshold là thay đổi cấu hình cần có mục đích và giới hạn, không phải một bước đọc vô hại. Xem [Redis latency monitoring](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency-monitor/).
+Latency monitoring relies on a threshold that may be disabled by default. Empty output does not prove zero spikes. Changing the threshold is a configuration mutation requiring purpose and bounds, not a harmless read. See [Redis latency monitoring](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency-monitor/).
 
-Các sự kiện liên quan fork, AOF hoặc chu kỳ xử lý có thể gợi ý hướng điều tra. Cần khớp với log và metrics hạ tầng; một event ở cùng khoảng thời gian chưa tự chứng minh nó giải thích toàn bộ p99 của ứng dụng.
+Events tied to fork, AOF, or processing cycles suggest investigation tracks. Correlate with infra logs and metrics; one concurrent event does not automatically explain the application's entire p99.
 
-### 6.3. CLIENT LIST cần phạm vi phù hợp
+### 6.3. CLIENT LIST Needs Appropriate Scope
 
-CLIENT LIST có thể cung cấp kết nối đang mở, tuổi kết nối, trạng thái và các trường buffer. Nó có chi phí theo số kết nối và output có thể lớn. Các tùy chọn lọc theo type hoặc ID tùy phiên bản giúp thu hẹp khi đã có đầu mối. Xem [CLIENT LIST](https://redis.io/docs/latest/commands/client-list/).
+CLIENT LIST surfaces open connections, connection age, states, and buffer fields. It carries cost proportional to connection count and output can be huge. Version-dependent type or ID filters help narrow once clues exist. See [CLIENT LIST](https://redis.io/docs/latest/commands/client-list/).
 
-Địa chỉ client sau NAT có thể đại diện nhiều instance. Client name do ứng dụng đặt chỉ là nhãn, không tự là danh tính đáng tin cậy. Đối chiếu với metadata triển khai và metrics của instance.
+Client addresses behind NAT can represent multiple instances. App-supplied client names are merely labels, not trustworthy identities. Cross-check with deployment metadata and instance metrics.
 
-### 6.4. Không dùng MONITOR làm bước mặc định
+### 6.4. Never Use MONITOR as a Default Step
 
-MONITOR phát dòng lệnh theo thời gian thực và có chi phí vận hành đáng kể, đồng thời có thể làm lộ dữ liệu lệnh. Chỉ dùng khi có câu hỏi cụ thể, phạm vi và thời gian quan sát được kiểm soát, nếu công cụ ít tác động hơn chưa đủ. Xem [MONITOR](https://redis.io/docs/latest/commands/monitor/).
+MONITOR streams real-time commands with substantial operational cost and exposes command data. Use only for specific questions under controlled scope and short duration when lighter tools fall short. See [MONITOR](https://redis.io/docs/latest/commands/monitor/).
 
-Tương tự, tránh lấy toàn bộ key/value để “giữ bằng chứng”. Thu thập chẩn đoán không đồng nghĩa sao chép mọi dữ liệu nghiệp vụ.
+Similarly, avoid dumping all keys/values to "preserve evidence". Diagnostic collection does not mean copying business datasets.
 
-## 7. Kiểm tra dữ liệu mục tiêu thay vì quét toàn bộ
+## 7. Inspect Targeted Data Instead of Full Scans
 
-Khi có một key nghi vấn và được phép đọc metadata của nó:
+When a suspect key is known and metadata reads are authorized:
 
 ~~~text
 TYPE "checkout:{order-7001}:state"
@@ -229,152 +229,152 @@ PTTL "checkout:{order-7001}:state"
 MEMORY USAGE "checkout:{order-7001}:state" SAMPLES 5
 ~~~
 
-PTTL trả TTL còn lại theo mili giây; từ Redis 2.8, -1 biểu thị key tồn tại nhưng không có hạn, -2 biểu thị key không tồn tại. Không diễn giải mọi giá trị âm thành “hết hạn”. Xem [PTTL](https://redis.io/docs/latest/commands/pttl/).
+PTTL returns remaining TTL in milliseconds; since Redis 2.8, `-1` means key exists with no expiration and `-2` means key does not exist. Never read all negatives as "expired". See [PTTL](https://redis.io/docs/latest/commands/pttl/).
 
-MEMORY USAGE ước tính bộ nhớ của key; với cấu trúc lồng, số mẫu ảnh hưởng công việc và độ ước tính. Không tự chọn SAMPLES 0 trên mọi key lớn trong lúc hệ thống đang chịu tải. Xem [MEMORY USAGE](https://redis.io/docs/latest/commands/memory-usage/).
+MEMORY USAGE estimates key footprint; for nested structures, sample counts trade accuracy for work. Avoid running `SAMPLES 0` across huge keys while under heavy load. See [MEMORY USAGE](https://redis.io/docs/latest/commands/memory-usage/).
 
-Nếu cần tìm một nhóm key, SCAN có thể chia công việc theo cursor, nhưng vẫn có tổng chi phí và không tạo snapshot nhất quán. COUNT là gợi ý công việc, không phải bảo đảm số phần tử hay thời gian mỗi lần gọi. Xem [SCAN](https://redis.io/docs/latest/commands/scan/).
+When needing to find a key group, SCAN splits work via cursor yet still carries total cost and never yields a consistent snapshot. COUNT is a work hint, not a guarantee of element count or latency per call. See [SCAN](https://redis.io/docs/latest/commands/scan/).
 
-Trong Cluster, một phép quét ở một node không tự đại diện toàn bộ keyspace; API client có thể có cách quét nhiều node riêng. Ghi rõ công cụ và phạm vi để tránh kết luận “không có key” chỉ từ một shard.
+In Cluster, scanning one node does not cover the entire keyspace; client APIs may offer multi-node scanning. Record tools and scopes to avoid concluding "key absent" from a single shard.
 
-Ngay cả thao tác chỉ đọc cũng có thể làm tốn CPU, mạng và bộ nhớ output. Đặt giới hạn số mẫu, số key và thời gian; ngừng khi đã đủ phân biệt giả thuyết.
+Even read-only commands consume CPU, network, and output buffers. Cap sample sizes, key counts, and durations; stop once hypotheses are separated.
 
-## 8. Gắn bằng chứng Redis với ứng dụng Java và hạ tầng
+## 8. Connect Redis Evidence to Java Applications and Infrastructure
 
-Độ trễ mà người dùng nhận có thể chứa nhiều phần:
+User-perceived latency can comprise many segments:
 
 ~~~text
-Thời gian request ứng dụng
-  = chờ tài nguyên/queue của ứng dụng
-  + chờ connection nếu có pool
-  + xử lý client/codec
-  + mạng và TLS khi cần
-  + chờ và thực thi tại Redis
-  + trả/giải mã phản hồi
-  + phần xử lý nghiệp vụ khác
+Application request duration
+  = app resource/queue wait
+  + connection borrow wait if pooled
+  + client/codec processing
+  + network and TLS if used
+  + Redis wait and execution
+  + response transfer/decoding
+  + remaining business work
 ~~~
 
-Đây là mô hình phân rã để đo, không phải công thức cộng trực tiếp mọi percentile. Không cộng p99 của từng tầng rồi gọi đó là p99 tổng vì các request ở các percentile có thể khác nhau.
+This is a measurement decomposition, not a formula to sum percentiles directly. Never add each layer's p99 and call it total p99, because different requests populate each percentile.
 
-### Từ phía Java, cần giữ những gì?
+### What to Preserve from Java
 
-| Bằng chứng | Câu hỏi được trả lời |
+| Evidence | Question answered |
 | --- | --- |
-| Exception cause đầy đủ | Timeout pool, DNS, TCP, TLS hay lỗi Redis thực sự? |
-| Phiên bản ứng dụng/client và cấu hình hiệu lực | Có thay đổi vòng đời client, secret, endpoint hoặc timeout không? |
-| Trace/thời gian từng bước | Thời gian mất trước hay sau khi gửi lệnh? |
-| Pool/queue/in-flight metrics | Có chờ tài nguyên hoặc backpressure không? |
-| JVM GC, thread và event loop | Có pause hoặc chặn luồng xử lý I/O không? |
-| Endpoint/node đích khi có | Chỉ một shard hoặc node được khám phá bị ảnh hưởng? |
+| Full exception cause chain | Pool timeout, DNS, TCP, TLS, or real Redis error? |
+| App/client versions and effective config | Did client lifecycle, secrets, endpoints, or timeouts change? |
+| Per-step trace/timing | Was time lost before or after sending the command? |
+| Pool/queue/in-flight metrics | Is there resource contention or backpressure? |
+| JVM GC, threads, and event loop | Are pauses or blocked I/O threads occurring? |
+| Target endpoint/node when present | Is only one shard or discovered node affected? |
 
-Không in mọi command argument để lấy trace. Ghi tên lệnh, nhóm chức năng và nhãn phạm vi phù hợp; tránh nhãn metric là key đầy đủ hoặc user ID có số lượng lớn.
+Never log all command arguments just to get traces. Log command names, feature groups, and bounded scope tags; avoid full keys or user IDs as high-cardinality metric labels.
 
-### Từ hạ tầng, cần đối chiếu gì?
+### What to Cross-Check from Infrastructure
 
-CPU theo core và quota, memory limit/RSS, sự kiện OOM, disk space/inode, độ trễ I/O, lỗi mạng, restart và thay đổi volume đều có thể quan trọng. Hệ thống nhiều core có CPU tổng không quá cao vẫn có thể nghẽn ở một luồng xử lý chính.
+Per-core CPU and quotas, memory limits/RSS, OOM events, disk space/inodes, I/O latency, packet errors, restarts, and volume changes can all matter. Multi-core systems with modest total CPU can still bottleneck on one main execution thread.
 
-Redis có nhiều nguồn gây latency, gồm lệnh tốn thời gian, fork, paging và AOF/disk I/O. Dùng các nhóm này làm hướng điều tra, không kết luận chỉ từ một chỉ số CPU tổng. Xem [Diagnosing latency issues](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/).
+Redis latency sources span slow commands, fork, paging, and AOF/disk I/O. Use these categories as investigation tracks rather than concluding from overall CPU alone. See [Diagnosing latency issues](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/).
 
-## 9. Từ quan sát đến giả thuyết có thể bác bỏ
+## 9. From Observations to Falsifiable Hypotheses
 
-Phân biệt bốn loại phát biểu:
+Separate four statement types:
 
 ~~~text
-Sự kiện:
-  04:12–04:14 UTC, instance mới có lỗi chờ connection tăng.
+Observation:
+  04:12–04:14 UTC, new instances show rising connection-wait errors.
 
-Giả thuyết:
-  Bản deploy tạo/đóng client theo request làm connection churn tăng.
+Hypothesis:
+  The new deploy creates/closes clients per request, causing connection churn.
 
-Dự đoán:
-  Chỉ instance mới có tốc độ tạo client/kết nối bất thường;
-  rollback một nhóm nhỏ sẽ giảm chỉ số đó và lỗi tương ứng.
+Prediction:
+  Only new instances exhibit abnormal client/connection creation rates;
+  rolling back a small group will drop that metric and matching errors.
 
-Kết luận:
-  Chỉ ghi sau khi đối chiếu dự đoán với kết quả thực tế.
+Conclusion:
+  Recorded only after checking the prediction against real results.
 ~~~
 
-Một bảng điều tra:
+An investigation table:
 
-| Giả thuyết | Bằng chứng ủng hộ | Bằng chứng có thể bác bỏ | Phép kiểm tra tiếp theo |
+| Hypothesis | Supporting evidence | Falsifying evidence | Next check |
 | --- | --- | --- | --- |
-| Redis thực thi lệnh chậm | SLOWLOG/event khớp thời gian và lệnh | Client chờ rất lâu trước khi gửi, Redis không có tải tương ứng | Tách thời gian client và server |
-| Mạng đến một shard lỗi | Timeout gắn endpoint đó từ cùng nguồn | Cùng đường đi hoạt động ổn định khi dùng cấu hình tương đương | Kiểm tra từ runtime ứng dụng |
-| Secret mới chưa được nạp | Connection mới báo WRONGPASS sau rotation | Secret version đúng và đăng nhập mới thành công trên instance đó | Đối chiếu cơ chế refresh |
-| Bộ nhớ gây từ chối ghi | OOM và metrics/config phù hợp | Lỗi thực là NOPERM hoặc keyspace khác | Lấy lỗi gốc và snapshot memory |
-| Persistence lỗi vì lưu trữ | Log I/O/disk và trạng thái write tương ứng | File system tốt nhưng path/permission sai | Kiểm tra path và sự kiện storage |
+| Redis executes commands slowly | SLOWLOG/events match timing and commands | Client waits long before sending; Redis shows no matching load | Separate client vs. server timing |
+| Network to one shard fails | Timeouts tied to that endpoint from same source | Same path stable with equivalent config | Test directly from app runtime |
+| New secret not loaded | New connections report WRONGPASS post-rotation | Secret version matches and new logins succeed on that instance | Inspect refresh mechanism |
+| Memory rejects writes | OOM replies with matching memory metrics/config | Actual error is NOPERM or different keyspace | Capture root error and memory snapshot |
+| Persistence fails on storage | Storage/I/O logs match write status | Filesystem healthy yet path/permissions wrong | Inspect paths and storage events |
 
-Không coi “xảy ra sau deploy” là bằng chứng đủ để kết luận deploy gây lỗi. Tuy nhiên, khi tác động cao và rollback có rủi ro thấp theo thiết kế, mối liên hệ thời gian cùng dấu hiệu kỹ thuật có thể đủ để chọn rollback làm biện pháp phục hồi có kiểm chứng.
+Never treat "happened after deploy" as sufficient proof that the deploy caused the fault. Yet when impact is high and rollback is low-risk by design, temporal correlation plus technical signs can justify rollback as a controlled recovery step.
 
-Cần ghi phần chưa biết. “Chưa xác định lỗi nằm ở mạng hay TLS” hữu ích hơn một kết luận chắc chắn không có bằng chứng.
+Record unknowns openly. "Not yet isolated between network and TLS" is far more useful than baseless certainty.
 
-## 10. Chọn hành động giảm tác động và phục hồi
+## 10. Choose Mitigation and Recovery Actions
 
-Mỗi hành động cần mô tả phạm vi, kết quả mong đợi và điều kiện quay lại. Không chọn chỉ vì nó dễ thực hiện.
+Every action must specify scope, expected result, and rollback triggers. Never pick an action simply because it feels easy.
 
-| Hành động | Khi có cơ sở cân nhắc | Điều cần xác minh |
+| Action | When justified | What to verify |
 | --- | --- | --- |
-| Giảm tải/tạm dừng tác vụ nền | Tải không thiết yếu đang làm ảnh hưởng chức năng chính | Hàng chờ được bảo toàn, có cách chạy bù |
-| Rollback một thay đổi ứng dụng | Bằng chứng tập trung ở bản mới và artifact cũ còn tương thích | Secret/schema/codec và dữ liệu đã ghi có tương thích không |
-| Sửa cấu hình kết nối/secret/CA | Đã xác định cấu hình hiệu lực sai | Kết nối mới hoạt động bằng danh tính ứng dụng |
-| Sửa mạng/endpoint | Đường cụ thể có bằng chứng lỗi | Cả client, peer và replication cần thiết đều đúng |
-| Thay primary/failover | Có nguồn replica phù hợp và điều kiện topology | Vai trò, dữ liệu, client và mức dự phòng sau đó |
-| Khôi phục bản sao lưu | Dữ liệu không còn đủ ở các bản sao hoạt động | Điểm phục hồi, TTL, mức mất dữ liệu và đối soát |
-| Tái tạo cache | Cache có nguồn chuẩn và tải refill kiểm soát được | Không dồn tải làm hỏng nguồn chuẩn |
+| Shed load / pause background tasks | Non-essential traffic degrades primary functions | Queues preserved, catch-up path exists |
+| Roll back an app change | Evidence points to new release and old artifact remains compatible | Secret/schema/codec and written data compatibility |
+| Fix connection/secret/CA config | Wrong effective config confirmed | New connections succeed with application identity |
+| Fix networking/endpoints | Specific path has failure evidence | Client, peer, and required replication paths all work |
+| Switch primary / failover | Eligible replica and topology conditions hold | Post-switch roles, data, clients, and redundancy |
+| Restore backup | Live copies lack sufficient data | Recovery point, TTLs, loss window, and reconciliation |
+| Rebuild cache | Authoritative source exists and refill rate is bounded | Refill load will not topple source of truth |
 
-### Những hành động cần hiểu đúng tác dụng
+### Actions Whose Real Effects Must Be Understood
 
-- Restart có thể sửa một trạng thái tiến trình nhưng không sửa ACL, endpoint quảng bá hoặc thiếu quorum.
-- Tăng timeout có thể giảm số lỗi timeout được quan sát nhưng tăng thời gian người dùng chờ và số request đang giữ tài nguyên.
-- Tăng pool có thể tăng tải kết nối hoặc số lệnh đồng thời mà không giải quyết lệnh chậm.
-- Xóa dữ liệu cache có thể tạo stampede; xóa nhầm dữ liệu điều phối có thể thay đổi nghiệp vụ.
-- Tắt bảo vệ persistence hoặc coverage có thể làm một số lệnh chạy trở lại nhưng thay đổi hợp đồng an toàn/dịch vụ.
-- Retry hàng loạt có thể làm hệ thống chậm thêm và nhân đôi tác dụng của lệnh có kết quả chưa rõ.
+- Restarting can clear a process state yet cannot fix ACLs, advertised endpoints, or lost quorum.
+- Raising timeouts can reduce observed timeout counts while extending user waits and holding resources longer.
+- Growing pools can raise connection load or concurrent commands without speeding up slow commands.
+- Flushing caches can trigger stampedes; deleting coordination data alters business state.
+- Disabling persistence or coverage guards can let commands pass while altering safety/service contracts.
+- Aggressive retries can slow systems further and duplicate uncertain write effects.
 
-Khi nhiều nhóm cùng làm việc, ghi mỗi mutation trước/sau với mốc thời gian. Nếu thay đổi gây xấu hơn hoặc không tạo kết quả mong đợi trong phạm vi đã định, dừng và quay lại theo phương án; không tiếp tục cộng nhiều chỉnh sửa không liên quan.
+When multiple teams collaborate, log every mutation before/after with timestamps. If a change worsens metrics or misses expected results within bounds, stop and revert per plan; avoid piling unrelated tweaks on top.
 
-## 11. Phục hồi dữ liệu khác phục hồi tiến trình
+## 11. Data Recovery Differs from Process Recovery
 
-RDB lưu snapshot tại thời điểm, AOF ghi lịch sử thao tác phục vụ tái dựng; khả năng mất dữ liệu phụ thuộc cấu hình và trạng thái thực tế. Khởi động thành công từ một file chưa chứng minh file đó chứa điểm dữ liệu nghiệp vụ cần thiết. Xem [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
+RDB captures point-in-time snapshots while AOF logs operations for reconstruction; loss exposure depends on settings and actual state. Starting cleanly from a file does not prove that file holds the required business checkpoint. See [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
 
-Một đường khôi phục dữ liệu cần có:
+A data recovery path needs:
 
-1. **Xác định nguồn.** Primary/replica còn lại, bộ RDB/AOF hay bản sao lưu nào và thuộc node/shard nào?
-2. **Bảo toàn bản gốc.** Làm việc trên bản sao phục hồi để giữ cơ hội thử lại và đối chiếu.
-3. **Khôi phục cách ly.** Chặn consumer/tác vụ tự động có thể tạo tác dụng nghiệp vụ trong khi kiểm tra.
-4. **Kiểm tra dữ liệu.** Key mẫu, cấu trúc, TTL, checkpoint và đối soát với nguồn chuẩn.
-5. **Đưa vào topology đích có chủ đích.** Không trộn role hoặc metadata của node khác một cách tùy tiện.
-6. **Mở lại theo phạm vi.** Quan sát ghi/đọc, replication và tải sau phục hồi.
+1. **Identify sources.** Surviving primaries/replicas, RDB/AOF sets, or backups, mapped to exact nodes/shards.
+2. **Preserve originals.** Work on recovery copies to keep retry and comparison options intact.
+3. **Restore in isolation.** Block consumers/automations that might emit business side effects during verification.
+4. **Verify data.** Sample keys, structures, TTLs, checkpoints, and reconciliation against authoritative sources.
+5. **Introduce into target topology deliberately.** Never mix roles or metadata across unrelated nodes arbitrarily.
+6. **Reopen traffic by scope.** Monitor reads/writes, replication, and load post-recovery.
 
-Không chạy công cụ sửa/truncate AOF trực tiếp lên bản duy nhất chỉ để Redis khởi động được. Phần dữ liệu bị loại bỏ cần được xem là một thay đổi điểm phục hồi, có bằng chứng và kế hoạch đối soát.
+Never run AOF repair/truncation directly against the sole live copy just to make Redis boot. Discarded tails represent a recovery-point shift requiring evidence and reconciliation.
 
-### TTL và trạng thái xử lý cần kiểm tra riêng
+### TTLs and Processing State Need Separate Checks
 
-Một key không còn sau restore có thể đã hết hạn theo thời gian thực. Đừng mặc định đó là file hỏng. Ngược lại, key thiếu TTL sau một thao tác tái tạo sai có thể sống lâu hơn hợp đồng.
+A key missing after restore may have legitimately expired by wall-clock time. Do not assume the file was corrupted. Conversely, keys missing TTLs after flawed reconstruction can outlive contracts.
 
-Với Streams, “message vẫn có” không đồng nghĩa tác dụng nghiệp vụ chưa xảy ra. Cần xem consumer group, pending và chiến lược xử lý lại. Với dedup key, mất bản ghi dedup có thể cho phép tác dụng phụ chạy lần nữa. Việc kiểm tra phải dựa vào hợp đồng của ứng dụng.
+With Streams, "messages still exist" does not mean business side effects have not run. Inspect consumer groups, pending entries, and replay strategies. For dedup keys, losing records can allow side effects to run twice. Verify against application contracts.
 
-Với Cluster, có đủ slot không đồng nghĩa đã có đủ dữ liệu trên từng slot. Với replication, node được bầu làm primary không đồng nghĩa mọi ghi từng được xác nhận ở primary cũ đều đã đến đó.
+With Cluster, full slot coverage does not guarantee full data inside each slot. With replication, an elected primary does not guarantee all writes acknowledged by the old primary reached it.
 
-## 12. Xác minh sau thay đổi bằng đường ứng dụng thực sự dùng
+## 12. Verify Post-Change Using Real Application Paths
 
-### 12.1. Kiểm tra theo lớp
+### 12.1. Layered Verification
 
-| Lớp | Ví dụ tiêu chí |
+| Layer | Example criteria |
 | --- | --- |
-| Kết nối | Đúng DNS/TCP/TLS/AUTH từ mạng ứng dụng |
-| Quyền | Tài khoản ứng dụng thực hiện đúng lệnh và phạm vi key |
-| Topology | Đường đến primary/shard/replica cần thiết hoạt động |
-| Dữ liệu | Giá trị, kiểu dữ liệu và TTL khớp fixture/đối soát |
-| Hiệu năng | Lỗi, latency, throughput và hàng chờ phù hợp tại tải quan sát |
-| Dự phòng | Replication/catch-up và persistence đạt trạng thái dự kiến |
-| Nghiệp vụ | Chức năng người dùng hoàn tất, không chỉ endpoint trả mã thành công |
+| Connectivity | DNS/TCP/TLS/AUTH verified from application network |
+| Permissions | Application account performs exact commands and key scopes |
+| Topology | Paths to needed primaries/shards/replicas work |
+| Data | Values, types, and TTLs match fixtures/reconciliation |
+| Performance | Errors, latency, throughput, and queues fit observed load |
+| Redundancy | Replication/catch-up and persistence reach expected state |
+| Business | End-to-end user functions finish, not just endpoint status codes |
 
-Kiểm tra connection mới đặc biệt quan trọng sau rotate secret, CA hoặc failover. Connection sống từ trước có thể che cấu hình mới sai.
+Testing fresh connections is vital after secret, CA, or failover changes. Long-lived existing connections can mask broken new-connection configuration.
 
-### 12.2. Fixture ghi cần phạm vi rõ
+### 12.2. Write Fixtures Require Clear Bounds
 
-Nếu được phép có một kiểm tra ghi, dùng key riêng có ID duy nhất và TTL ngắn, không mượn key nghiệp vụ đang hoạt động:
+If a write check is permitted, use a dedicated key with a unique ID and short TTL rather than borrowing live business keys:
 
 ~~~text
 SET "ops:probe:{probe-unique-id}:value" "probe-unique-value" NX PX 60000
@@ -382,138 +382,138 @@ GET "ops:probe:{probe-unique-id}:value"
 PTTL "ops:probe:{probe-unique-id}:value"
 ~~~
 
-Chỉ tiếp tục đọc như một fixture vừa tạo khi SET trả OK; nếu NX không tạo key, chọn ID khác thay vì ghi đè. Đối chiếu giá trị riêng và TTL còn lại. TTL giúp tự dọn; tần suất probe phải đủ thấp và được tính vào tải.
+Proceed reading as a freshly created fixture only when SET returns OK; if NX declines to create, pick another ID instead of overwriting. Verify the distinct value and remaining TTL. TTL automates cleanup; probe frequency must stay low enough to fit load budgets.
 
-Fixture chỉ xác minh đường đi và thao tác đó. Nếu tài khoản probe khác tài khoản ứng dụng, vẫn còn bước xác nhận ACL của ứng dụng. Nếu chỉ thử một slot, chưa xác nhận các shard khác.
+Fixtures verify only that specific path and operation. If the probe account differs from the application account, application ACLs remain unverified. Testing one slot leaves other shards unverified.
 
-Không thêm retry vô hạn cho probe rồi báo thành công khi cuối cùng có một lần đạt. Ghi cả các lần thất bại và thời gian hoàn tất để phản ánh chất lượng dịch vụ.
+Never wrap probes in infinite retries and declare success when one finally passes. Record failures and completion times to reflect true service quality.
 
-### 12.3. Quan sát sau mở traffic
+### 12.3. Observe After Reopening Traffic
 
-Một canary thành công khi tải thấp chưa đủ cho toàn bộ workload. Mở lại theo nhóm hoặc tỷ lệ được thiết kế, theo dõi hàng chờ và nguồn dữ liệu chuẩn. Cache cold, reconnect và replication catch-up có thể tạo đợt tải riêng.
+A successful canary under light load is insufficient for full workload. Ramp by designed cohorts or percentages while monitoring queues and authoritative data sources. Cold caches, reconnects, and replication catch-up create distinct load waves.
 
-Chọn khoảng quan sát phù hợp với lỗi đã xảy ra. Lỗi sau idle cần bao phủ idle/reconnect; lỗi theo shard cần bao phủ shard; lỗi sau rotation cần dùng connection mới. Không dùng một mốc “chờ năm phút” chung để kết luận mọi loại sự cố đã hết.
+Pick observation windows matching the original fault. Idle bugs need idle/reconnect coverage; shard bugs need full shard coverage; rotation fixes need new connections. Never apply a generic "wait five minutes" rule to close every incident type.
 
-## 13. Tình huống xuyên suốt: timeout sau deploy nhưng Redis không có lệnh chậm
+## 13. End-to-End Scenario: Post-Deploy Timeouts with No Slow Redis Commands
 
-### Diễn biến ban đầu
+### Initial Timeline
 
 ~~~text
-04:00 UTC: triển khai bản Java mới cho một nhóm instance.
-04:04 UTC: tỷ lệ timeout và thời gian chờ tài nguyên tăng.
-04:06 UTC: Redis nhận nhiều kết nối mới; CPU/disk chưa có spike tương ứng.
-04:07 UTC: SLOWLOG không có lệnh khớp thời gian chậm phía ứng dụng.
+04:00 UTC: new Java release rolled out to a subset of instances.
+04:04 UTC: timeouts and resource-wait times rise.
+04:06 UTC: Redis sees surging new connections; CPU/disk show no matching spike.
+04:07 UTC: SLOWLOG shows no commands matching app-side slowness.
 ~~~
 
-Không kết luận ngay “Redis tốt vì SLOWLOG rỗng”. Điều đã biết là chưa có bằng chứng thời gian thực thi lệnh giải thích toàn bộ triệu chứng.
+Do not immediately conclude "Redis is fine because SLOWLOG is empty". What is proven is merely that command execution duration lacks evidence explaining the full symptom.
 
-### Bộ bằng chứng được lấy
+### Evidence Collected
 
-- So sánh instance mới/cũ với cùng chức năng và tải tương đương.
-- Snapshot tổng kết nối theo hai mốc và số kết nối đang mở.
-- Trace phân tách chờ tài nguyên, tạo connection và chờ lệnh.
-- Phiên bản cấu hình và vòng đời client trong bản mới.
-- Log Redis/TLS và sự kiện mạng trong cùng khoảng thời gian.
+- Compare new vs. old instances serving identical functions and load.
+- Two-point snapshots of total connections received alongside open connections.
+- Traces breaking out resource wait, connection creation, and command wait.
+- Config versions and client lifecycle in the new release.
+- Redis/TLS logs and network events in the same window.
 
-Bằng chứng cho thấy instance mới tạo client/kết nối theo đường request thay vì dùng tài nguyên theo vòng đời ứng dụng như dự kiến. Cần chứng minh bằng code/config và metrics instance, không chỉ dựa vào counter tổng.
+Evidence shows the new instances instantiate clients/connections per request instead of sharing application-scoped resources as designed. Prove this via code/config and per-instance metrics, not global counters alone.
 
-### Phục hồi và xác nhận
+### Recovery and Verification
 
-Nhóm rollback một phần bản mới theo quy trình tương thích. Kết quả mong đợi là tốc độ tạo client/kết nối và thời gian chờ của nhóm đó giảm, trong khi throughput phục hồi. Nếu chỉ lỗi giảm vì traffic bị cắt, chưa đạt mục tiêu.
+The team rolls back a subset of new instances under a compatible procedure. Expected outcome: client/connection creation rate and wait times drop on that subset while throughput recovers. If errors only drop because traffic dried up, the criterion is unmet.
 
-Sau khi dự đoán được xác nhận, mở rộng rollback hoặc triển khai sửa vòng đời client theo phương án đã chọn. Xác minh connection mới, tải thực và hàng chờ, rồi giữ timeline làm bằng chứng.
+Once the prediction holds, expand rollback or deploy a lifecycle fix per plan. Verify fresh connections, live traffic, and queues, retaining the timeline as evidence.
 
-### Kết luận phù hợp
+### Proper Conclusion
 
 ~~~text
-Đã xác nhận:
-  Vòng đời client ở bản mới gây connection churn và chờ tài nguyên
-  trong nhóm instance được kiểm tra.
+Confirmed:
+  Client lifecycle in the new release caused connection churn and resource waits
+  across the inspected instances.
 
-Biện pháp phục hồi:
-  Rollback về artifact còn tương thích.
+Mitigation:
+  Rolled back to a compatible artifact.
 
-Việc tiếp theo:
-  Sửa vòng đời tài nguyên, thêm metrics và kiểm tra tải theo đường request.
+Follow-up:
+  Fix resource lifecycle, add metrics, and load-test request paths.
 
-Không suy rộng:
-  SLOWLOG rỗng không chứng minh mọi loại latency Redis đều không có.
+Do not overgeneralize:
+  Empty SLOWLOG does not prove all forms of Redis latency are absent.
 ~~~
 
-## 14. Hai tình huống cần chọn đường khác
+## 14. Two Scenarios Requiring Different Tracks
 
-### Ghi bị từ chối và lưu trữ gặp lỗi
+### Writes Rejected Alongside Storage Errors
 
-Nếu lỗi ghi khớp log persistence/I/O và volume đầy hoặc path không ghi được, sửa quyền/path/capacity theo nguyên nhân rồi xác minh persistence. Chỉ tắt cơ chế từ chối ghi để cho request chạy tiếp có thể thay đổi rủi ro dữ liệu mà chưa giải quyết lưu trữ.
+If write failures align with persistence/I/O logs and full volumes or unwritable paths, fix permissions/paths/capacity at the root cause and verify persistence. Merely disabling write protection to let requests pass alters data risk without fixing storage.
 
-Cần bảo toàn RDB/AOF và bằng chứng lỗi trước khi dọn dẹp. Phân biệt file tạm không cần thiết với file dữ liệu hoặc manifest đang có hiệu lực; không xóa theo tên đoán trong lúc sự cố.
+Preserve RDB/AOF files and error evidence before cleaning up. Separate disposable temporary files from live data files or active manifests; never delete by guesswork during an incident.
 
-### Cluster không phục vụ một phần keyspace
+### Cluster Failing to Serve Part of the Keyspace
 
-Nếu lỗi tập trung theo slot hoặc CLUSTERDOWN, lấy topology từ các node liên quan và kiểm tra đường peer/client. Tăng timeout hoặc restart ứng dụng không tạo ra chủ slot, quorum hay bản sao dữ liệu.
+If errors cluster by slot or report CLUSTERDOWN, pull topology from involved nodes and inspect peer/client paths. Raising timeouts or restarting applications creates neither slot owners, quorum, nor data copies.
 
-Phục hồi cần dựa trên node/replica/backup thực sự còn lại. Sau đó kiểm tra dữ liệu theo shard, khả năng định tuyến từ ứng dụng và mức dự phòng, không dừng ở cluster_state hoặc PING.
+Recovery must build from surviving nodes/replicas/backups. Afterward, verify per-shard data, application routing, and redundancy rather than stopping at `cluster_state` or PING.
 
-## 15. Gói bàn giao sau sự cố
+## 15. Post-Incident Handoff Package
 
-Một báo cáo ngắn nhưng kiểm chứng được nên gồm:
+A concise yet verifiable report should include:
 
 ~~~text
-1. Tác động:
-   chức năng, phạm vi người dùng, khoảng thời gian, mức suy giảm.
+1. Impact:
+   affected features, user scope, duration, degradation level.
 
 2. Timeline:
-   thay đổi, tín hiệu đầu tiên, các quyết định và mốc phục hồi.
+   changes, first signal, decisions, and recovery milestones.
 
-3. Bằng chứng:
-   nguồn, node/instance, thời điểm, phạm vi và giới hạn quan sát.
+3. Evidence:
+   sources, nodes/instances, timestamps, scopes, and observation limits.
 
-4. Nguyên nhân:
-   điều đã xác nhận, yếu tố góp phần, phần còn chưa biết.
+4. Root cause:
+   confirmed findings, contributing factors, remaining unknowns.
 
-5. Biện pháp:
-   thay đổi cụ thể, vì sao chọn, kết quả trước/sau.
+5. Mitigations:
+   specific changes, rationale, before/after results.
 
-6. Dữ liệu:
-   điểm phục hồi, đối soát, mất dữ liệu đã biết hoặc chưa xác định.
+6. Data:
+   recovery points, reconciliation, known or undetermined data loss.
 
-7. Trạng thái hiện tại:
-   dịch vụ, dữ liệu, dự phòng, cấu hình tạm và theo dõi còn lại.
+7. Current state:
+   service, data, redundancy, temporary settings, and ongoing monitoring.
 
-8. Hành động tiếp theo:
-   người phụ trách, tiêu chí hoàn thành và cách kiểm chứng.
+8. Next actions:
+   owners, completion criteria, and verification methods.
 ~~~
 
-Đường dẫn bằng chứng nên trỏ tới bản đã lưu theo quyền phù hợp, có manifest nguồn và thời điểm. Khi cần bảo đảm một artifact không đổi, có thể ghi hash của bản đã chốt; hash không thay thế việc biết nó được lấy từ đâu và chứa phạm vi nào.
+Evidence links should point to preserved artifacts under proper permissions with source manifests and timestamps. When artifact immutability matters, record hashes of frozen snapshots; hashes do not replace knowing provenance and scope.
 
-Tránh một mục hành động chung như “cải thiện monitoring”. Viết cụ thể: thêm metric chờ pool cho từng instance, cảnh báo tốc độ tạo client bất thường, hoặc diễn tập mất một primary với replica ở domain khác. Mỗi việc phải có kết quả có thể quan sát.
+Avoid vague action items like "improve monitoring". Write concretely: add per-instance pool-wait metrics, alert on abnormal client creation rates, or drill losing a primary whose replica sits in another domain. Every item needs observable verification.
 
-Cấu hình tạm cần chủ sở hữu và điều kiện gỡ bỏ. Nếu hệ thống đang phục vụ nhưng còn thiếu replica hoặc chưa đối soát hết dữ liệu, bàn giao đúng trạng thái đó.
+Temporary workarounds require owners and removal triggers. If serving resumed with reduced replicas or pending data reconciliation, hand off that exact status transparently.
 
-## 16. Thực hành xây một runbook dùng được
+## 16. Practice Building a Usable Runbook
 
-Chọn một ứng dụng lab với Redis thật và fixture riêng. Chuẩn bị baseline, log và một tình huống có thể đảo ngược, chẳng hạn cấu hình endpoint sai trên một instance thử nghiệm hoặc tạo chờ tài nguyên ở phía client.
+Pick a lab application with real Redis and isolated fixtures. Prepare baselines, logs, and a reversible fault such as misconfiguring an endpoint on one test instance or inducing client-side resource waits.
 
-Hoàn thành các đầu ra sau:
+Produce these deliverables:
 
-1. Mô tả chức năng và tiêu chí phục hồi.
-2. Bộ bằng chứng tối thiểu có thời điểm và nguồn.
-3. Hai giả thuyết, cùng một phép kiểm tra phân biệt chúng.
-4. Một hành động phục hồi có điều kiện dừng/quay lại.
-5. Kết quả xác minh bằng đường ứng dụng và fixture.
-6. Báo cáo ngắn phân biệt sự kiện, suy luận và phần chưa biết.
+1. Function description and recovery criteria.
+2. Minimal evidence kit with timestamps and sources.
+3. Two hypotheses plus one discriminating test separating them.
+4. One recovery action with stop/rollback triggers.
+5. Verification results using application paths and fixtures.
+6. A brief report separating facts, inferences, and unknowns.
 
-Không cần tạo lỗi dữ liệu khó đảo ngược để thực hành quy trình. Giá trị của bài tập nằm ở việc dùng bằng chứng để chọn hành động và chứng minh kết quả.
+You do not need irreversible data corruption to practice the workflow. The value lies in using evidence to pick actions and prove outcomes.
 
-Các câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Vì sao restart xong hết lỗi chưa đủ kết luận đã xử lý nguyên nhân?
-- SLOWLOG không có entry liên quan cho phép loại trừ và chưa loại trừ điều gì?
-- Khi tính tốc độ từ INFO, bạn xử lý counter reset hoặc process restart thế nào?
-- Vì sao PING bằng tài khoản ops chưa xác nhận chức năng ghi của ứng dụng?
-- Khi nào fallback cache có thể làm nguồn dữ liệu chuẩn quá tải?
-- Một timeout sau ghi khác lỗi xác thực trước khi gửi ở mức chắc chắn kết quả thế nào?
-- Bạn cần bằng chứng gì để nói dữ liệu sau restore đầy đủ trong phạm vi đã kiểm tra?
-- Báo cáo nên ghi gì nếu dịch vụ đã trở lại nhưng mức dự phòng còn giảm?
+- Why does a restart clearing errors not prove the root cause was addressed?
+- What does an empty SLOWLOG rule out, and what does it fail to rule out?
+- When deriving rates from INFO, how do you handle counter resets or process restarts?
+- Why does PING from an ops account fail to verify application write features?
+- When can cache fallbacks overload authoritative data sources?
+- How does a post-write timeout differ from a pre-send auth error regarding outcome certainty?
+- What evidence is needed to state post-restore data is complete within verified bounds?
+- What must reports record if service returned yet redundancy remains degraded?
 
-Phục hồi có chất lượng là một kết quả có thể giải thích: tác động đã giảm bằng thay đổi cụ thể, chức năng đã được xác minh trên đường dùng thực tế và giới hạn dữ liệu còn lại được ghi rõ. Quy trình thu thập bằng chứng giúp đạt kết quả đó mà không biến mỗi sự cố thành một chuỗi thử ngẫu nhiên.
+High-quality recovery is an explainable outcome: impact dropped through targeted changes, features were verified on real paths, and remaining data bounds are documented explicitly. An evidence-collection workflow achieves this without turning every incident into random trial and error.

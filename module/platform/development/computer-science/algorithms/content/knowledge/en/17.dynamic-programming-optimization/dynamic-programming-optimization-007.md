@@ -1,31 +1,31 @@
-# Tối ưu Knuth và các điều kiện bắt buộc
+# Knuth Optimization and Its Mandatory Conditions
 
-**Tối ưu Knuth** (*Knuth optimization*) là một kỹ thuật giảm số vị trí phân hoạch/nút gốc phải thử trong một lớp **quy hoạch động trên đoạn** (*interval dynamic programming*). Ở những bài thỏa đúng điều kiện toán học, kỹ thuật này giảm thời gian từ **O(n³)** xuống **O(n²)** mà vẫn giữ **O(n²)** bộ nhớ. Ví dụ kinh điển là **cây tìm kiếm nhị phân tối ưu** (*Optimal Binary Search Tree – OBST*).
+**Knuth optimization** is a technique for reducing the number of partition/root positions tried in a class of **interval dynamic programming**. For problems satisfying the proper mathematical conditions, this technique reduces time from **O(n³)** to **O(n²)** while keeping **O(n²)** space. The classic example is the **Optimal Binary Search Tree (OBST)**.
 
-Điểm khó nhất không phải thay vòng `for`, mà là chứng minh **có thể giới hạn vị trí lựa chọn tối ưu** vào một khoảng rất hẹp. Nếu làm theo “mẹo” mà không kiểm tra dạng chuyển trạng thái, tính đơn điệu của trọng số đoạn và **bất đẳng thức tứ giác** (*quadrangle inequality*), ta có thể **bỏ sót đáp án tối ưu**. Có những bài chỉ khác nhau một khoản phí tùy gốc hoặc có trọng số đoạn tùy ý mà giới hạn Knuth không còn đúng.
+The hardest part is not changing a `for` loop, but proving **the optimal choice position can be confined** to a very narrow interval. Following a "trick" blindly without checking the transition form, segment-weight monotonicity, and the **quadrangle inequality** can **miss the optimal answer**. Problems differing only by a root-dependent fee or arbitrary segment weights break Knuth's bounds.
 
-Bài học giải thích:
+This lesson explains how to:
 
-1. Nhận diện **dạng DP đoạn** có thể xét Knuth.
-2. Phát biểu đúng **các điều kiện đủ** và phân biệt chúng với tính chất “ngẫu nhiên đúng trên một bộ dữ liệu”.
-3. Hiểu **đơn điệu vị trí tối ưu** `opt[i][j−1] ≤ opt[i][j] ≤ opt[i+1][j]`.
-4. Biết **khi nào dùng được**, **khi nào không** và **cách tạo phản ví dụ**.
-5. Cài đặt cả **DP cơ bản O(n³)** và **DP Knuth O(n²)** bằng Java 17+, so sánh kết quả và số lần xét ứng viên.
-6. Chứng minh chi phí O(n²) bằng **tổng độ rộng khoảng ứng viên triệt tiêu dạng telescoping**, thay vì chỉ khẳng định mỗi đoạn thử O(1) gốc.
+1. Recognize the **interval DP form** eligible for Knuth.
+2. State the **sufficient conditions** accurately and distinguish them from "happening to work on one dataset."
+3. Understand **optimal-position monotonicity** `opt[i][j−1] ≤ opt[i][j] ≤ opt[i+1][j]`.
+4. Know **when it applies**, **when it does not**, and **how to construct counterexamples**.
+5. Implement both **basic O(n³) DP** and **Knuth O(n²) DP** in Java 17+, comparing results and candidate counts.
+6. Prove the O(n²) cost via **telescoping sums of candidate interval widths**, rather than claiming each interval tries O(1) roots.
 
-## 1. Bối cảnh: nhiều bài DP đoạn tốn O(n³) ở bước chọn gốc
+## 1. Context: many interval DP problems take O(n³) at root selection
 
-Giả sử dữ liệu có thứ tự `1,2,...,n`. Mỗi trạng thái `dp[i][j]` trả chi phí tối ưu cho đoạn **đóng** [i,j]. Khi cần chọn một vị trí `k` làm gốc hoặc một vị trí quyết định bên trong đoạn, ta thường xét:
+Suppose items are ordered `1,2,...,n`. Each state `dp[i][j]` returns the optimal cost for the **closed** interval [i,j]. When needing to pick a root `k` or decision index inside the segment, we usually run:
 
 ```text
 for length = 1 .. n:
     for i = 1 .. n-length+1:
         j = i+length-1
         for k = i .. j:
-            thử chi phí nếu chọn k làm gốc
+            try cost if k is chosen as root
 ```
 
-Có Θ(n²) đoạn [i,j] và mỗi đoạn có tối đa Θ(n) ứng viên k. Tổng:
+There are Θ(n²) intervals [i,j] and each has up to Θ(n) candidates k. Total:
 
 ```text
 sum(length * (n-length+1), length=1..n)
@@ -33,15 +33,15 @@ sum(length * (n-length+1), length=1..n)
 = Θ(n³)
 ```
 
-Nếu mỗi ứng viên được tính O(1) nhờ lưu kết quả bài toán con, tổng thời gian là **O(n³)**; bảng `dp` và `opt` tốn **O(n²)** bộ nhớ.
+If each candidate is evaluated in O(1) using stored subproblem results, total time is **O(n³)**; tables `dp` and `opt` take **O(n²)** memory.
 
-**Mục tiêu của Knuth:** Không thay đổi ý nghĩa của `dp[i][j]`, không bỏ trạng thái nào, không giả định một vị trí gốc cố định. Chỉ thay **miền duyệt k** từ toàn đoạn sang một khoảng nhỏ **được chứng minh còn chứa gốc tối ưu**.
+**Goal of Knuth:** Do not alter the meaning of `dp[i][j]`, do not drop any states, and do not assume a fixed root position. Only change the **search range of k** from the entire segment to a small interval **proven to still contain an optimal root**.
 
-Không phải bài nào có ba vòng lặp cũng áp dụng được. Bước đầu tiên luôn là **viết chính xác công thức chuyển** và làm rõ điều kiện toán học.
+Not every problem with three nested loops qualifies. The first step is always **writing the exact transition formula** and clarifying the mathematical conditions.
 
-## 2. Dạng truy hồi tiêu biểu của Knuth
+## 2. Canonical recurrence form of Knuth
 
-Dạng dùng trong cây tìm kiếm nhị phân tối ưu:
+The form used in Optimal Binary Search Trees:
 
 ```text
 dp[i][j] = W(i,j)
@@ -49,20 +49,20 @@ dp[i][j] = W(i,j)
                dp[i][k-1] + dp[k+1][j]
            }
 
-opt[i][j] = một k đạt giá trị nhỏ nhất
+opt[i][j] = a k achieving the minimum value
 
-Trạng thái rỗng dp[i][i-1] có giá trị cơ sở phù hợp.
+Empty states dp[i][i-1] have appropriate base values.
 ```
 
-Ở đây:
+Here:
 
-- `i,j` là hai biên của đoạn **theo thứ tự cố định**.
-- `k` là vị trí được chọn làm **gốc** của đoạn.
-- `dp[i][k−1]` và `dp[k+1][j]` là hai phần con nhỏ hơn.
-- `W(i,j)` là **chi phí cộng thêm phụ thuộc vào đoạn [i,j]**, **không phụ thuộc trực tiếp vào k**.
-- `opt[i][j]` lưu **vị trí gốc tối ưu**, không lưu giá trị tối ưu; giá trị đã nằm ở dp.
+- `i,j` are the two interval endpoints **in fixed order**.
+- `k` is the position chosen as the **root** of the interval.
+- `dp[i][k−1]` and `dp[k+1][j]` are the two smaller subproblems.
+- `W(i,j)` is an **added cost depending on the interval [i,j]**, **not directly depending on k**.
+- `opt[i][j]` stores the **optimal root index**, not the optimal cost; the cost is already in `dp`.
 
-Đây là **dạng root-inclusive**, trong đó gốc k **không nằm trong cây con trái hoặc phải**. Có những cách viết DP khác dùng phân hoạch giữa k và k+1:
+This is the **root-inclusive form**, where root k **does not belong to either the left or right subtree**. Other DP formulations partition between k and k+1:
 
 ```text
 dp[i][j] = W(i,j)
@@ -71,63 +71,63 @@ dp[i][j] = W(i,j)
            }
 ```
 
-Dạng thứ hai dùng **biên và công thức khác**, vì vậy **không được áp dụng nguyên xi các chỉ số opt[i][j−1], opt[i+1][j] nếu chưa chuyển đổi/kiểm tra định lý đúng cho dạng đó**. Bài này ưu tiên dạng **chọn gốc k ∈ [i,j]** và đoạn rỗng `[i,i−1]`.
+The second form uses **different boundaries and formulas**, so **never copy the indices opt[i][j−1], opt[i+1][j] verbatim without adapting/verifying the exact theorem for that form**. This lesson focuses on **picking root k ∈ [i,j]** with empty intervals `[i,i−1]`.
 
-### Vì sao W không được tùy ý phụ thuộc k?
+### Why cannot W depend arbitrarily on k?
 
-Nếu chi phí là `W(i,j,k)` hoặc có khoản phạt phụ thuộc vị trí gốc, phép chuyển không còn đúng cùng dạng chuẩn. Một số bài vẫn có tính đơn điệu của lựa chọn tối ưu nhờ định lý riêng, nhưng **không thể mặc định Knuth áp dụng**.
+If the cost is `W(i,j,k)` or has a penalty depending on root position, the transition no longer matches the canonical form. Some problems still exhibit optimal-choice monotonicity via separate theorems, yet **Knuth cannot be assumed to apply by default**.
 
-Ví dụ, nếu chọn gốc k còn bị phạt thêm theo chiều cao cây bên trái hoặc số lượng nút sâu hơn một ngưỡng, việc thay gốc ảnh hưởng đến chi phí theo cách không thể tóm tắt chỉ bằng W(i,j). Khi đó có thể cần trạng thái mới, chứng minh khác hoặc thuật toán khác.
+For example, if choosing root k incurs an extra penalty based on the left subtree height or the number of nodes deeper than a threshold, changing the root affects the cost in a way that cannot be summarized solely by W(i,j). Then a new state, a different proof, or another algorithm may be required.
 
-## 3. Kết quả then chốt: tính đơn điệu của vị trí tối ưu
+## 3. Key result: monotonicity of the optimal position
 
-Với những lớp bài thỏa giả thiết của định lý Knuth, các vị trí gốc tối ưu có tính chất:
+For problem classes satisfying Knuth's theorem assumptions, optimal root positions satisfy:
 
 ```text
 opt[i][j-1] <= opt[i][j] <= opt[i+1][j]
 ```
 
-với đoạn [i,j] dài ít nhất 2. Hai đoạn [i,j−1] và [i+1,j] ngắn hơn một phần tử, nên bảng DP được tính theo **độ dài đoạn tăng dần** đã biết cả hai giá trị opt trước khi tính [i,j].
+for intervals [i,j] of length at least 2. Both [i,j−1] and [i+1,j] are shorter by one element, so filling the DP table in **increasing interval length order** ensures both opt values are known before computing [i,j].
 
-Từ tính chất này, thay vì:
+From this property, instead of:
 
 ```text
 for k = i .. j:
-    thử k
+    try k
 ```
 
-ta chỉ cần:
+we only need:
 
 ```text
 left  = opt[i][j-1]
 right = opt[i+1][j]
 
 for k = left .. right:
-    thử k
+    try k
 ```
 
-**Khoảng [left,right] là đóng**, gồm cả hai đầu. Dùng `k < right` thay vì `k <= right` có thể bỏ gốc tối ưu ở biên phải.
+**The interval [left,right] is closed**, inclusive of both endpoints. Using `k < right` instead of `k <= right` can skip an optimal root at the right boundary.
 
-**Đối với đoạn chỉ có một khóa**, gốc duy nhất là chính khóa ấy:
+**For a single-key interval**, the unique root is that key itself:
 
 ```text
 opt[i][i] = i
 ```
 
-Không nên truy cập `opt[i][i−1]` hoặc `opt[i+1][i]` rồi coi nó là gốc của đoạn rỗng; những trạng thái ấy không có khóa thực.
+Do not access `opt[i][i−1]` or `opt[i+1][i]` and treat them as roots of empty intervals; those states contain no real keys.
 
-### Tại sao lại so với hai đoạn lệch nhau một vị trí?
+### Why compare against the two intervals shifted by one position?
 
-Ở đoạn [i,j], ta đã biết tối ưu của hai đoạn con:
+For interval [i,j], we already know the optima of two subintervals:
 
-- [i,j−1]: bỏ khóa cuối bên phải.
-- [i+1,j]: bỏ khóa đầu bên trái.
+- [i,j−1]: drop the rightmost key.
+- [i+1,j]: drop the leftmost key.
 
-Định lý nói rằng khi mở rộng đoạn từ hai hướng theo cấu trúc chi phí thích hợp, **vị trí gốc tối ưu không thể nhảy ra ngoài hai mốc ấy**. Đây là kết quả của các tính chất về chi phí đoạn và sự giao nhau của lựa chọn tối ưu; **không phải điều đúng với mọi bài quy hoạch động có gốc**.
+The theorem states that when extending an interval from either side under suitable cost structure, **the optimal root cannot jump outside those two landmarks**. This follows from properties of the segment cost and crossing of optimal choices; **it is not true for every rooted dynamic programming problem**.
 
-### Có nhiều gốc đạt cùng chi phí nhỏ nhất
+### Multiple roots achieving the same minimum cost
 
-Một số đoạn có nhiều lựa chọn k đồng tối ưu. Phải quy ước **chọn một gốc tối ưu nhất quán**, chẳng hạn **chỉ số nhỏ nhất trong các gốc đạt min**:
+Some intervals have multiple equally optimal choices of k. We must establish a **consistent tie-breaking rule**, such as **the smallest index among roots achieving the min**:
 
 ```java
 if (chosen == 0 || candidate < best) {
@@ -136,99 +136,99 @@ if (chosen == 0 || candidate < best) {
 }
 ```
 
-Nếu duyệt k tăng và chỉ cập nhật khi chi phí **nhỏ hơn nghiêm ngặt**, gốc có chỉ số nhỏ nhất được giữ khi hòa. Với OBST chuẩn, quy tắc này tương thích tính đơn điệu của gốc và thuận lợi cho việc so sánh kết quả bản O(n³) và bản Knuth.
+When iterating k ascending and updating only on **strictly smaller** cost, the smallest-index root is kept on ties. For standard OBST, this rule is compatible with root monotonicity and convenient for comparing the O(n³) and Knuth implementations.
 
-**Lưu ý:** Nếu cố ý thay chính sách hòa ở mỗi trạng thái mà không kiểm tra tính đơn điệu cho các đại diện được chọn, chỉ việc biết “có một gốc tối ưu nào đó trong khoảng” chưa đủ để khẳng định cách lưu opt đang dùng thỏa định lý cho mọi trạng thái. Một cách đơn giản là giữ chính sách chọn gốc trái nhất nhất quán.
+**Note:** If one arbitrarily alters tie-breaking per state without checking monotonicity for the chosen representatives, merely knowing "some optimal root exists in the interval" does not guarantee the stored `opt` table satisfies the theorem at all states. A simple approach is maintaining a consistent leftmost-root policy.
 
-## 4. Hai điều kiện đủ quan trọng trên trọng số đoạn
+## 4. Two key sufficient conditions on interval weights
 
-Với một lớp DP đoạn chuẩn có phí `W(i,j)` và trường hợp cơ sở thích hợp, định lý Knuth có thể suy ra tính đơn điệu của vị trí tối ưu từ hai tính chất nổi bật của chi phí đoạn.
+For a canonical interval DP with cost `W(i,j)` and proper base cases, Knuth's theorem can deduce optimal-position monotonicity from two prominent properties of the interval cost.
 
-### 4.1. Tính đơn điệu theo phép bao hàm đoạn
+### 4.1. Monotonicity with respect to interval inclusion
 
-Nếu đoạn [b,c] nằm bên trong [a,d], với `a ≤ b ≤ c ≤ d`, yêu cầu:
+If interval [b,c] lies inside [a,d], with `a ≤ b ≤ c ≤ d`, we require:
 
 ```text
 W(b,c) <= W(a,d)
 ```
 
-Nói cách khác, khi mở rộng đoạn và chỉ thêm những phần tử/truy vấn có trọng số **không âm**, tổng trọng số không thể giảm.
+In other words, expanding an interval by adding **nonnegative** weighted elements/queries cannot decrease total weight.
 
-Ví dụ W là **tổng trọng số không âm** của các phần tử/truy vấn thuộc đoạn. Khi thêm phần tử, W tăng hoặc giữ nguyên, nên điều kiện đúng.
+For instance, W is the **sum of nonnegative weights** of elements/queries in the interval. Adding elements increases or preserves W, so the condition holds.
 
-Ngược lại, với W là hàm thưởng/phạt bất kỳ theo chiều dài đoạn, W của đoạn lớn **có thể nhỏ hơn** W của đoạn con. Khi đó không được mặc định tính đơn điệu.
+Conversely, if W is an arbitrary reward/penalty function of interval length, W of a larger interval **can be smaller** than W of a subinterval. Then monotonicity must not be assumed.
 
-### 4.2. Bất đẳng thức tứ giác (quadrangle inequality, QI)
+### 4.2. Quadrangle inequality (QI)
 
-Với mọi bộ chỉ số thỏa `a ≤ b ≤ c ≤ d` trong miền hợp lệ:
+For all indices satisfying `a ≤ b ≤ c ≤ d` in the valid domain:
 
 ```text
 W(a,c) + W(b,d) <= W(a,d) + W(b,c)
 ```
 
-Đây là bất đẳng thức kiểu **Monge** cho hàm phí trên đoạn. Nó kiểm soát cách chi phí thay đổi khi dịch hoặc mở rộng hai biên.
+This is a **Monge-type** inequality for an interval cost function. It controls how costs change when shifting or expanding both endpoints.
 
-Đừng nhầm nó với bất đẳng thức tam giác của khoảng cách hình học; đây là **bốn đoạn có biên xen nhau**, không nói rằng khoảng cách ngắn nhất giữa hai điểm ≤ tổng đường đi.
+Do not confuse it with the triangle inequality for geometric distances; this involves **four intervals with interleaved endpoints**, not saying shortest path ≤ sum of segments.
 
-Đối với W là **tổng các trọng số trên một đoạn**, cả hai vế thường bằng nhau, vì phần thuộc vùng giao bị đếm hai lần ở hai vế và phần ngoài vùng giao bị đếm một lần. Đó là trường hợp rất thuận lợi để áp dụng định lý.
+When W is a **sum of weights over an interval**, both sides are usually equal, because the overlapping region is counted twice on each side and the non-overlapping parts once. That is an especially favorable case for applying the theorem.
 
-### 4.3. Cần đúng cả **dạng DP** lẫn **giả thiết của định lý**
+### 4.3. Both the **DP form** and the **theorem hypotheses** are needed
 
-Checklist trước khi áp dụng Knuth:
+Checklist before applying Knuth:
 
-- **Dạng chuyển:** Chọn gốc k, chia thành hai đoạn con và cộng phí đoạn W(i,j) **không phụ thuộc gốc k**.
-- **Miền lựa chọn:** Mỗi k cần thử trong một **đoạn liên tục**; công thức và các trường hợp cơ sở khớp mô hình định lý.
-- **Phí đoạn:** Chứng minh điều kiện **đơn điệu theo bao hàm** và **QI** trên miền chỉ số.
-- **Không âm/miền số:** Nếu W là tổng tần suất/xác suất, các trọng số cơ sở **không âm**, dữ liệu có thứ tự hợp lệ.
-- **Quy tắc hòa:** Lưu đại diện gốc đồng tối ưu theo một chính sách nhất quán, ví dụ **chỉ số nhỏ nhất**.
-- **Thứ tự tính:** Hai opt làm biên phải được tính trước; thường duyệt độ dài đoạn từ 1 lên n.
-- **Tính đầy đủ:** Khi Knuth hợp lệ, khoảng [opt[i][j−1],opt[i+1][j]] phải được lấy **bao gồm hai đầu**, và vẫn nằm trong i..j.
-- **Không nhầm kết luận:** Đủ giả thiết để áp dụng một định lý là một chuyện; “mọi bài vi phạm một điều kiện đều chắc chắn không có gốc đơn điệu” lại là kết luận sai.
+- **Transition form:** Pick root k, split into two subintervals, and add interval cost W(i,j) **independent of root k**.
+- **Choice domain:** Each k is tried over a **contiguous interval**; formula and base cases match the theorem's model.
+- **Interval cost:** Prove **inclusion monotonicity** and **QI** on the index domain.
+- **Nonnegativity/numeric domain:** If W is a sum of frequencies/probabilities, base weights are **nonnegative** and items are validly ordered.
+- **Tie-breaking rule:** Store tied optimal root representatives by a consistent policy, e.g., **smallest index**.
+- **Evaluation order:** Both boundary opt values must be computed first; typically iterate interval length from 1 up to n.
+- **Inclusivity:** When Knuth applies, [opt[i][j−1],opt[i+1][j]] must be taken **inclusive of both endpoints**, still within i..j.
+- **Do not confuse conclusions:** Having sufficient conditions to apply a theorem is one thing; claiming "every problem violating a condition definitely lacks monotonic roots" is false.
 
-**Phân biệt “điều kiện bắt buộc để dùng định lý chuẩn” với “điều kiện cần tuyệt đối của mọi dữ liệu”:** Tính đơn điệu W và QI là **điều kiện đủ thường dùng để chứng minh** giới hạn Knuth cho lớp truy hồi chuẩn, **không phải điều kiện logic cần cho từng bộ dữ liệu cụ thể**. Một dữ liệu ngoài lớp này có thể tình cờ vẫn có gốc tối ưu đơn điệu. Nhưng nếu không có chứng minh hoặc bảo đảm cấu trúc, **không được bỏ ứng viên** dựa trên suy đoán.
+**Distinguish "sufficient conditions to use the standard theorem" from "absolute necessary conditions for every input":** W monotonicity and QI are **standard sufficient conditions used to prove** Knuth bounds for the canonical recurrence class, **not logical necessities for every individual dataset**. An input outside this class might happen to have monotonic optimal roots. Yet without a proof or structural guarantee, **never prune candidates** on a guess.
 
-## 5. Ví dụ chính: cây tìm kiếm nhị phân tối ưu
+## 5. Main example: Optimal Binary Search Tree
 
-Có n khóa tăng nghiêm ngặt:
+There are n strictly increasing keys:
 
 ```text
 k1 < k2 < ... < kn
 ```
 
-Gọi:
+Let:
 
-- `p_i ≥ 0`: trọng số/tần suất tìm **thành công** khóa ki, i=1..n.
-- `q_j ≥ 0`: trọng số/tần suất tìm **thất bại** trong khoảng giữa các khóa, j=0..n.
+- `p_i ≥ 0`: weight/frequency of **successful** searches for key ki, i=1..n.
+- `q_j ≥ 0`: weight/frequency of **unsuccessful** searches in the gaps between keys, j=0..n.
 
-Một BST có n khóa có n+1 vị trí con rỗng, biểu diễn bằng các **lá giả** d0..dn (*dummy leaves*).
+A BST with n keys has n+1 empty child slots, represented by **dummy leaves** d0..dn.
 
-Định nghĩa:
+Define:
 
 ```text
-e[i][j] = chi phí độ sâu có trọng số nhỏ nhất
-          của BST trên các khóa ki..kj và các lá giả tương ứng.
+e[i][j] = minimum weighted depth cost
+          of a BST on keys ki..kj and corresponding dummy leaves.
 
-w[i][j] = tổng trọng số của:
+w[i][j] = total weight of:
           p_i, ..., p_j
           q_(i-1), ..., q_j
 
-root[i][j] = chỉ số gốc của một BST tối ưu trên [i,j]
+root[i][j] = root index of an optimal BST on [i,j]
 ```
 
-Đoạn rỗng `[i,i−1]` chỉ có dummy d(i−1):
+The empty interval `[i,i−1]` contains only dummy d(i−1):
 
 ```text
 e[i][i-1] = q_(i-1)
 w[i][i-1] = q_(i-1)
 ```
 
-Công thức trọng số:
+Weight recurrence:
 
 ```text
 w[i][j] = w[i][j-1] + p_j + q_j
 ```
 
-Công thức chọn gốc:
+Root-selection recurrence:
 
 ```text
 e[i][j] = w[i][j] +
@@ -237,42 +237,42 @@ e[i][j] = w[i][j] +
     )
 ```
 
-Như vậy OBST **khớp đúng dạng root-inclusive**. Phí thêm w[i][j] phụ thuộc **toàn đoạn**, không trực tiếp phụ thuộc lựa chọn r.
+Thus OBST **matches the root-inclusive form exactly**. The added cost w[i][j] depends on the **whole interval**, not directly on the choice of r.
 
-### Vì sao có khoản +w[i][j]?
+### Why is there a +w[i][j] term?
 
-Khi chọn gốc r, các khóa và dummy của hai cây con bị đẩy sâu hơn **một mức** so với khi chúng đứng riêng trong cây con; gốc mới cũng có độ sâu 1. Tổng tăng chi phí chính là **tổng trọng số của mọi truy vấn thuộc đoạn**, tức w[i][j]. Vì vậy:
+When choosing root r, all keys and dummies in both subtrees are pushed **one level deeper** than when standing alone in their subtrees; the new root itself also sits at depth 1. The total cost increase equals the **sum of weights of all queries in the interval**, which is w[i][j]. Therefore:
 
 ```text
-chi phí nếu chọn r = e_left + e_right + w_whole
+cost if choosing r = e_left + e_right + w_whole
 ```
 
-**Không cộng thêm p_r lần nữa**: nó đã nằm trong w_whole.
+**Do not add p_r again**: it is already included inside w_whole.
 
-### W của OBST thỏa tính đơn điệu đoạn
+### W of OBST satisfies interval monotonicity
 
-Vì mọi p_i, q_j đều **không âm**, nếu mở rộng [b,c] thành [a,d] với a≤b≤c≤d, ta chỉ thêm các trọng số không âm. Do đó:
+Because all p_i, q_j are **nonnegative**, expanding [b,c] to [a,d] with a≤b≤c≤d only adds nonnegative weights. Hence:
 
 ```text
 w[b][c] <= w[a][d]
 ```
 
-### W của OBST thỏa quadrangle inequality
+### W of OBST satisfies the quadrangle inequality
 
-Với a≤b≤c≤d, do w là tổng các trọng số gắn vào đoạn:
+For a≤b≤c≤d, since w is the sum of weights attached to an interval:
 
 ```text
 w[a][c] + w[b][d]
 = w[a][d] + w[b][c]
 ```
 
-Vế trái và phải đếm đúng cùng các trọng số, chỉ có vùng giao [b,c] bị tính hai lần. Do đó QI không chỉ đúng mà còn **đúng với dấu bằng** đối với các đoạn tương ứng của OBST.
+Both left and right sides count the exact same weights, with the overlapping region [b,c] counted twice. Thus QI not only holds, it **holds with equality** for the corresponding OBST intervals.
 
-Từ dạng DP chuẩn, base case có dummy và các giả thiết trên, có thể dùng định lý Knuth để giới hạn vị trí gốc tối ưu.
+From the canonical DP form, dummy base cases, and the properties above, Knuth's theorem applies to bound the optimal root position.
 
-## 6. Ví dụ ba khóa và tính bảng root
+## 6. Three-key example and root table calculation
 
-Giả sử:
+Suppose:
 
 ```text
 keys = [10, 20, 30]
@@ -280,9 +280,9 @@ p    = [ 3,  3,  1]
 q    = [2, 1, 1, 1]
 ```
 
-Có 3 khóa, 4 khoảng tìm thất bại; tổng trọng số 12. Dùng chỉ số khóa 1..3 cho bảng.
+There are 3 keys, 4 miss intervals; total weight is 12. Use 1-based key indices 1..3 for the tables.
 
-**Cơ sở:**
+**Base cases:**
 
 ```text
 e[1][0] = w[1][0] = q0 = 2
@@ -291,9 +291,9 @@ e[3][2] = w[3][2] = q2 = 1
 e[4][3] = w[4][3] = q3 = 1
 ```
 
-**Các trạng thái sau khi tối ưu:**
+**States after optimization:**
 
-| Đoạn [i,j] | w[i][j] | e[i][j] | root[i][j] |
+| Interval [i,j] | w[i][j] | e[i][j] | root[i][j] |
 | --- | ---: | ---: | ---: |
 | [1,1] | 6 | 9 | 1 |
 | [2,2] | 5 | 7 | 2 |
@@ -302,30 +302,30 @@ e[4][3] = w[4][3] = q3 = 1
 | [2,3] | 7 | 13 | 2 |
 | [1,3] | 12 | **26** | **2** |
 
-Với đoạn [1,3], phiên bản O(n³) thử mọi r=1,2,3:
+For interval [1,3], the O(n³) version tries all r=1,2,3:
 
 ```text
 r=1: e[1][0] + e[2][3] + w[1][3]
    = 2 + 13 + 12 = 27
 
 r=2: e[1][1] + e[3][3] + w[1][3]
-   = 9 + 5 + 12 = 26   <-- tối ưu
+   = 9 + 5 + 12 = 26   <-- optimal
 
 r=3: e[1][2] + e[4][3] + w[1][3]
    = 19 + 1 + 12 = 32
 ```
 
-Tối ưu Knuth dùng:
+Knuth optimization uses:
 
 ```text
 left  = root[1][2] = 1
 right = root[2][3] = 2
 
-Chỉ thử r=1 và r=2,
-bỏ r=3 nhưng vẫn không bỏ mất nghiệm tối ưu r=2.
+Only try r=1 and r=2,
+skipping r=3 while still not missing the optimal root r=2.
 ```
 
-Cây tối ưu:
+Optimal tree:
 
 ```text
        20
@@ -334,26 +334,26 @@ Cây tối ưu:
    / \    / \
   d0 d1  d2 d3
 
-Dạng tiền tự: (20 (10 d0 d1) (30 d2 d3))
+Prefix form: (20 (10 d0 d1) (30 d2 d3))
 ```
 
-Chi phí độ sâu có trọng số = **26**. Nếu chỉ đếm số so sánh với **khóa thật**, không tính một bước đến dummy cuối mỗi truy vấn thất bại, tổng so sánh có trọng số bằng:
+Weighted depth cost = **26**. If counting only comparisons with **real keys**, excluding the final step to a dummy leaf on misses, total weighted comparisons equal:
 
 ```text
 26 - (2+1+1+1) = 21
 ```
 
-Vì tổng trọng số = 12, kỳ vọng số so sánh với khóa thật là 21/12 = 1,75.
+Since total weight = 12, expected comparisons with real keys is 21/12 = 1.75.
 
-**Lưu ý về số ứng viên:** Với n=3, DP toàn bộ thử 1+1+1+2+2+3 = **10** gốc. Knuth thử **9** gốc trên dữ liệu này, không phải chỉ thử một gốc cho mọi đoạn. Lợi thế tiệm cận xuất hiện rõ khi n lớn.
+**Note on candidate count:** For n=3, full DP tries 1+1+1+2+2+3 = **10** roots. Knuth tries **9** roots on this data, not just one root per interval. Asymptotic advantage emerges clearly as n grows.
 
-## 7. Khi Knuth không áp dụng: phản ví dụ có trọng số đoạn không âm
+## 7. When Knuth does not apply: counterexample with nonnegative interval weights
 
-Không được suy luận rằng **chỉ cần mọi W(i,j)≥0** là đủ cho Knuth. Ta có thể dựng một DP có **cùng dạng chọn gốc** và chi phí W **không âm**, nhưng W **không thỏa điều kiện đơn điệu/QI**, khiến giới hạn tìm kiếm loại mất đáp án.
+Do not infer that **merely having all W(i,j)≥0** suffices for Knuth. We can construct a DP with **the same root-selection form** and **nonnegative** costs W, yet W **violates inclusion monotonicity/QI**, causing the restricted search to miss the answer.
 
-Cho n=3, base đoạn rỗng = 0, và W tùy ý:
+Let n=3, empty interval base = 0, and arbitrary W:
 
-| Đoạn | W |
+| Interval | W |
 | --- | ---: |
 | [1,1] | 0 |
 | [2,2] | 1 |
@@ -362,7 +362,7 @@ Cho n=3, base đoạn rỗng = 0, và W tùy ý:
 | [2,3] | 0 |
 | [1,3] | 0 |
 
-Công thức vẫn là:
+The recurrence is still:
 
 ```text
 dp[i][j] = W(i,j)
@@ -373,71 +373,71 @@ dp[i][j] = W(i,j)
 dp[i][i-1] = 0
 ```
 
-**Tính thật mọi ứng viên:**
+**Evaluating all candidates truly:**
 
 ```text
-Đoạn [1,2]:
+Interval [1,2]:
   r=1: dp[2,2] + W[1,2] = 1+2=3
   r=2: dp[1,1] + W[1,2] = 0+2=2
   opt[1,2]=2, dp[1,2]=2.
 
-Đoạn [2,3]:
+Interval [2,3]:
   r=2: dp[3,3] + W[2,3] = 2+0=2
   r=3: dp[2,2] + W[2,3] = 1+0=1
   opt[2,3]=3, dp[2,3]=1.
 
-Đoạn [1,3]:
-  r=1: dp[2,3] + W[1,3] = 1+0=1  <-- tối ưu duy nhất
+Interval [1,3]:
+  r=1: dp[2,3] + W[1,3] = 1+0=1  <-- unique optimum
   r=2: dp[1,1]+dp[3,3]+W = 0+2=2
   r=3: dp[1,2] + W = 2+0=2
   opt[1,3]=1, dp[1,3]=1.
 ```
 
-Nếu áp dụng Knuth **bất hợp lệ**:
+If applying Knuth **invalidly**:
 
 ```text
 left  = opt[1,2] = 2
 right = opt[2,3] = 3
 
-Chỉ thử r=2,3:
-  trả dp[1,3] = 2    <-- SAI
-Trong khi tối ưu thật là 1 khi r=1.
+Only try r=2,3:
+  returns dp[1,3] = 2    <-- WRONG
+Whereas the true optimum is 1 at r=1.
 ```
 
-Tính đơn điệu gốc bị phá:
+Root monotonicity is broken:
 
 ```text
 opt[1,2] <= opt[1,3]  ?
-   2     <=    1       SAI.
+   2     <=    1       FALSE.
 ```
 
-Bất đẳng thức tứ giác cũng sai ở a=1,b=2,c=2,d=3:
+The quadrangle inequality also fails at a=1,b=2,c=2,d=3:
 
 ```text
 W(1,2)+W(2,3) = 2+0 = 2
 W(1,3)+W(2,2) = 0+1 = 1
 
-2 <= 1 ? SAI.
+2 <= 1 ? FALSE.
 ```
 
-Tính bao hàm cũng sai, chẳng hạn W(2,3)=0 < W(3,3)=2 dù [3,3] nằm trong [2,3].
+Inclusion monotonicity fails too, e.g., W(2,3)=0 < W(3,3)=2 even though [3,3] lies inside [2,3].
 
-Đây là **phản ví dụ toán học trực tiếp**, không phụ thuộc lỗi code. Nó chứng minh việc thiếu giả thiết có thể gây **sai kết quả**, không chỉ chậm hơn. Tuy nhiên, một bộ dữ liệu không thỏa QI **không nhất thiết** đều tạo sai khi thử giới hạn Knuth; bài học là **không có bảo đảm**, chứ không phải “mọi trường hợp vi phạm luôn thất bại”.
+This is a **direct mathematical counterexample**, independent of code bugs. It proves missing hypotheses can produce **wrong results**, not just slower runtimes. Still, a dataset violating QI does **not necessarily** fail on every test under Knuth bounds; the lesson is **there is no guarantee**, not "every violating case always fails."
 
-## 8. Chứng minh tại sao chỉ còn O(n²) ứng viên
+## 8. Proof of why only O(n²) candidates remain
 
-Độ khó của Knuth không chỉ nằm ở việc khoảng [L,R] “có vẻ ngắn”. Trong trường hợp xấu, một khoảng cụ thể vẫn có thể dài O(n). Để khẳng định **tổng thời gian O(n²)**, phải tính tổng độ rộng các khoảng trên mỗi lớp độ dài.
+The subtlety of Knuth is not that [L,R] "looks short." In the worst case, a single specific interval can still have length O(n). To establish **O(n²) total time**, we must sum the interval widths across each length layer.
 
-Gọi đoạn [i,j] dài ℓ≥2, trong đó `j=i+ℓ−1`.
+Consider interval [i,j] of length ℓ≥2, where `j=i+ℓ−1`.
 
-Số ứng viên được xét ở đoạn:
+Number of candidates evaluated for this interval:
 
 ```text
 count(i,j)
   = opt[i+1][j] - opt[i][j-1] + 1
 ```
 
-Tổng khi i chạy từ 1 đến n−ℓ+1:
+Summing as i runs from 1 to n−ℓ+1:
 
 ```text
 Sum_count(ℓ)
@@ -451,125 +451,125 @@ Sum_count(ℓ)
     + (n-ℓ+1)
 ```
 
-Các hạng trung gian **triệt tiêu nhau (telescoping)** sau khi đổi chỉ số ở tổng thứ nhất. Vì mọi opt là chỉ số gốc nằm trong 1..n, hiệu hai opt ở biên có độ lớn tối đa O(n). Do đó:
+Intermediate terms **cancel out (telescope)** after shifting indices in the first sum. Because every opt is a root index in 1..n, the difference of the two boundary opt values is bounded by O(n). Therefore:
 
 ```text
 Sum_count(ℓ) = O(n)
 ```
 
-Có O(n) lớp độ dài, nên tổng ứng viên:
+There are O(n) length layers, so total candidates:
 
 ```text
-O(n) lớp × O(n) ứng viên/lớp = O(n²)
+O(n) layers × O(n) candidates/layer = O(n²)
 ```
 
-Cộng chi phí O(1) để tính trọng số đoạn W và lưu e/root ở mỗi trạng thái, ta được:
+Adding O(1) cost to compute interval weight W and store e/root per state gives:
 
-- **Thời gian:** O(n²).
-- **Bộ nhớ:** O(n²) cho dp, W, opt.
-- **Số trạng thái:** vẫn Θ(n²), không giảm.
+- **Time:** O(n²).
+- **Space:** O(n²) for dp, W, opt.
+- **Number of states:** still Θ(n²), unchanged.
 
-**Điểm cần nhớ:** Không được lý giải “Knuth O(n²) vì mỗi trạng thái chỉ xét O(1) gốc”; mệnh đề đó **không đúng trong từng trạng thái**. Chính **tổng số ứng viên trên mỗi lớp** mới được chặn O(n).
+**Key takeaway:** Never explain "Knuth is O(n²) because each state checks only O(1) roots"; that claim is **false per individual state**. It is the **sum of candidates across each layer** that is bounded by O(n).
 
-## 9. Phác thảo lý do định lý đơn điệu gốc đúng
+## 9. Sketch of why the root-monotonicity theorem holds
 
-Có hai tầng chứng minh riêng biệt:
+There are two separate proof levels:
 
-### 9.1. Từ giả thiết về W đến cấu trúc chi phí tốt
+### 9.1. From assumptions on W to well-behaved cost structure
 
-Tính đơn điệu theo bao hàm đảm bảo mở rộng đoạn không làm phí W giảm bất thường. Bất đẳng thức tứ giác kiểm soát cách tổng chi phí thay đổi khi hai biên dịch chuyển.
+Inclusion monotonicity ensures expanding an interval does not anomalously shrink cost W. The quadrangle inequality controls how total cost changes when both endpoints shift.
 
-Với dạng truy hồi chuẩn, các tính chất đó lan truyền qua phép cộng và phép lấy min ở những đoạn con theo một **định lý chuyên biệt** cho DP đoạn có cấu trúc Knuth. Sự lan truyền không hiển nhiên chỉ từ việc “cây con tối ưu”; nó cần **lập luận so sánh bốn đoạn và hoán đổi các vị trí gốc**. Kết quả là có thể chọn các đại diện gốc tối ưu **không nghịch chiều** khi mở rộng đoạn theo một trong hai phía.
+In the canonical recurrence form, those properties propagate through addition and taking min over subintervals via a **specialized theorem** for Knuth-structured interval DP. Propagation is not obvious merely from "optimal subtrees"; it requires a **four-interval comparison and root-swapping argument**. The result is that optimal root representatives can be chosen **non-reversing** when extending an interval on either side.
 
-### 9.2. Dùng tính đơn điệu để giới hạn gốc
+### 9.2. Using monotonicity to bound the root
 
-Khi đã có định lý:
+Once we have the theorem:
 
 ```text
 opt[i][j-1] <= opt[i][j] <= opt[i+1][j]
 ```
 
-ta biết chắc có **một gốc tối ưu thuộc khoảng đóng** giữa hai opt ngắn hơn. Do đó không cần thử những gốc ngoài khoảng. Khi duyệt mọi gốc trong khoảng và lấy min, ta vẫn tính đúng dp[i][j], rồi lưu opt[i][j] phù hợp.
+we know for sure **an optimal root lies in the closed interval** between the two shorter opt values. Hence roots outside that interval need not be tried. Scanning all roots inside the interval and taking the min still computes the exact dp[i][j], and stores a matching opt[i][j].
 
-Chứng minh tính đúng của bản Knuth được chia thành:
+The correctness proof of the Knuth implementation splits into:
 
-1. **Định lý giới hạn:** Tồn tại đại diện gốc tối ưu trong khoảng.
-2. **Quy nạp theo độ dài:** Hai bảng con và hai mốc opt đã đúng; ta thử mọi gốc trong khoảng chứa nghiệm tối ưu, vì vậy thu được cùng giá trị min như thử toàn đoạn.
-3. **Kết thúc:** Mọi đoạn con trong chuyển ngắn hơn; tất cả đã được tính trước trong thứ tự độ dài tăng.
+1. **Bounding theorem:** An optimal root representative exists in the interval.
+2. **Induction on length:** Both subtables and both opt boundaries are already correct; we check every root in the interval containing an optimum, thus obtaining the same min value as checking the entire segment.
+3. **Termination:** Every subinterval in the transition is strictly shorter; all have been computed earlier in increasing length order.
 
-Đây là **phác thảo áp dụng định lý**, không thay cho một chứng minh hình thức đầy đủ của định lý Monge/Knuth trên mọi lớp DP. Trong lập trình thi đấu và kỹ thuật, dùng đúng định lý đã được xác lập cho dạng truy hồi phù hợp là hợp lệ; không nên gán sai tên “chứng minh” cho việc chỉ chạy vài test thấy gốc đơn điệu.
+This is a **theorem-application sketch**, not a substitute for a full formal proof of the Monge/Knuth theorem across all DP classes. In competitive programming and engineering, invoking an established theorem for the matching recurrence class is valid; never mislabel running a few tests and seeing monotonic roots as a "proof."
 
-## 10. Quy trình áp dụng Knuth có kiểm chứng
+## 10. Verified workflow for applying Knuth
 
-### Bước 1: Viết định nghĩa trạng thái có ý nghĩa
+### Step 1: Write a meaningful state definition
 
-Chẳng hạn: `e[i][j]` là **chi phí độ sâu có trọng số tối thiểu** trên đoạn khóa [i,j], gồm cả truy vấn thất bại q. Không chọn kiểu “dp[i][j] là đáp án” mơ hồ; nếu không rõ ý nghĩa sẽ khó xác định phí W đúng.
+For example: `e[i][j]` is the **minimum weighted depth cost** over key interval [i,j], including miss queries q. Avoid vague descriptions like "dp[i][j] is the answer"; unclear semantics make defining W accurately difficult.
 
-### Bước 2: Viết công thức chuyển và base case
+### Step 2: Write the transition formula and base cases
 
-Cho biết chính xác:
+Specify precisely:
 
-- Vị trí k có thuộc [i,j] hay không.
-- Hai phần con [i,k−1] và [k+1,j] hay [i,k] và [k+1,j].
-- Chi phí W(i,j) có độc lập k không.
-- Đoạn rỗng được phép không và có chi phí bao nhiêu.
+- Whether k belongs to [i,j].
+- Whether subproblems are [i,k−1] and [k+1,j], or [i,k] and [k+1,j].
+- Whether cost W(i,j) is independent of k.
+- Whether empty intervals are allowed and what they cost.
 
-Sai một chỉ số có thể khiến tối ưu hóa nhị phân dùng một khoảng hoàn toàn sai.
+An off-by-one index can cause the binary-split optimization to search an entirely wrong interval.
 
-### Bước 3: Kiểm tra điều kiện toán học
+### Step 3: Verify mathematical conditions
 
-Chứng minh W đơn điệu theo bao hàm và thỏa QI. Đối với OBST, chỉ cần lập luận W là tổng trọng số không âm của các khóa và khoảng thất bại; QI trở thành đẳng thức trên đoạn giao nhau.
+Prove W is monotonic by inclusion and satisfies QI. For OBST, it suffices to note W is a sum of nonnegative weights of keys and miss gaps; QI becomes an equality on overlapping intervals.
 
-Nếu W có trọng số âm, phụ thuộc k, phụ thuộc chiều cao, hoặc thay đổi theo gốc con, phải **xét lại từ đầu**. Không lấy mô tả “interval DP” làm chứng minh.
+If W has negative weights, depends on k, depends on height, or varies with child roots, **re-examine from scratch**. Do not treat "interval DP" as a proof.
 
-### Bước 4: Cài đặt bản O(n³) đúng trước
+### Step 4: Implement the correct O(n³) baseline first
 
-Dùng thử tất cả k=i..j; đối chiếu một vài ví dụ tính tay, trường hợp rỗng, n=1, cùng trọng số, nhiều gốc hòa. Bản cơ bản làm **oracle** kiểm thử trên dữ liệu nhỏ.
+Try all k=i..j; check against several hand-worked examples, empty cases, n=1, equal weights, and tied roots. The baseline acts as a testing **oracle** on small inputs.
 
-### Bước 5: Thêm bảng opt và giới hạn vòng gốc
+### Step 5: Add the opt table and narrow the root loop
 
-Với đoạn một phần tử, gán opt[i][i]=i. Với độ dài ≥2:
+For single-element intervals, set opt[i][i]=i. For length ≥2:
 
 ```text
 for k = opt[i][j-1] .. opt[i+1][j]:
     candidate = dp[i][k-1]
               + dp[k+1][j]
               + W(i,j)
-    cập nhật min và opt[i][j]
+    update min and opt[i][j]
 ```
 
-Luôn giữ biên bao gồm hai đầu và lưu chính sách hòa rõ ràng.
+Always keep endpoints inclusive and maintain a clear tie-breaking policy.
 
-### Bước 6: Kiểm thử phân biệt lỗi và chứng minh
+### Step 6: Test to distinguish bugs from proofs
 
-So sánh với bản O(n³) cho nhiều mảng p/q không âm, gồm:
+Compare against the O(n³) version across many nonnegative p/q arrays, including:
 
-- Mọi trọng số bằng 0 (nhiều nghiệm hòa).
-- Tần suất rất lệch.
-- Một khóa và không có khóa.
-- Có nhiều q_j lớn.
-- Tổng p/q lớn nhưng vẫn nằm trong kiểu số.
-- Dữ liệu ngẫu nhiên nhỏ.
+- All weights 0 (many tied optima).
+- Heavily skewed frequencies.
+- One key and zero keys.
+- Large miss weights q_j.
+- Large sums of p/q still fitting in the numeric type.
+- Small random inputs.
 
-Các phép thử giúp **phát hiện lỗi chỉ số/tie-break**, nhưng **không phải bằng chứng đủ để bỏ qua định lý**. Một phản ví dụ cho dạng W tùy ý như phần 7 cho thấy bản tối ưu có thể sai ngay cả khi công thức DP nhìn giống nhau.
+Tests help **catch indexing/tie-break bugs**, yet **are not sufficient evidence to skip the theorem**. An arbitrary-W counterexample like section 7 shows the optimization can fail even when the DP formula looks identical.
 
-## 11. Java 17+: hai bản cài đặt và đối chiếu chính xác
+## 11. Java 17+: two implementations and exact cross-checking
 
-Chương trình có hai phương thức:
+The program has two methods:
 
-- `solveCubic` thử **mọi gốc** r=i..j.
-- `solveKnuth` thử gốc trong **[root[i][j−1],root[i+1][j]]** khi đoạn dài ≥2.
+- `solveCubic` tries **all roots** r=i..j.
+- `solveKnuth` tries roots in **[root[i][j−1],root[i+1][j]]** when interval length ≥2.
 
-Cả hai dùng **cùng định nghĩa e/w/root**, cùng chi phí đoạn, cùng quy tắc hòa lấy gốc trái nhất. Mỗi kết quả chứa tổng độ sâu có trọng số, tổng so sánh khóa thật có trọng số, tần suất tổng, khóa gốc, biểu diễn cấu trúc cây và **số ứng viên gốc đã thử**. Hàm hiển thị đối chiếu chi phí và hình cây của hai thuật toán trước khi in.
+Both use the **exact same e/w/root definitions**, same interval weights, and same leftmost-root tie-breaking rule. Each result contains total weighted depth cost, total weighted real-key comparisons, total weight, root key, tree structure representation, and **number of root candidates evaluated**. The display helper verifies that both algorithms match in costs and tree shapes before printing.
 
-Dữ liệu đầu vào:
+Input contract:
 
-- `keys` là `int[]` tăng nghiêm ngặt, **không trùng**.
-- `hits` là `long[]` chứa n trọng số không âm cho tìm thành công.
-- `misses` là `long[]` chứa n+1 trọng số không âm cho khoảng thất bại.
-- Mảng được đọc **không sửa**; tần suất không cần tổng bằng 1 vì có thể là số đếm.
+- `keys` is strictly increasing `int[]`, **no duplicates**.
+- `hits` is `long[]` containing n nonnegative weights for successful searches.
+- `misses` is `long[]` containing n+1 nonnegative weights for miss intervals.
+- Input arrays are read **without mutation**; frequencies need not sum to 1 since they can be raw counts.
 
-**Lưu tệp `KnuthOptimizationDemo.java`:**
+**Save file `KnuthOptimizationDemo.java`:**
 
 ```java
 import java.util.Objects;
@@ -633,7 +633,7 @@ public class KnuthOptimizationDemo {
         long[][] w = new long[n + 2][n + 1];
         int[][] root = new int[n + 2][n + 1];
 
-        // Doan rong [i, i-1] chi co dummy d(i-1).
+        // Empty interval [i, i-1] has only dummy d(i-1).
         for (int i = 1; i <= n + 1; i++) {
             e[i][i - 1] = misses[i - 1];
             w[i][i - 1] = misses[i - 1];
@@ -656,7 +656,7 @@ public class KnuthOptimizationDemo {
                 }
 
                 long best = Long.MAX_VALUE;
-                int selected = 0; // 0: chua chon root
+                int selected = 0; // 0: no root selected yet
 
                 for (int r = from; r <= to; r++) {
                     candidates++;
@@ -665,7 +665,7 @@ public class KnuthOptimizationDemo {
                                           e[r + 1][j]),
                             w[i][j]);
 
-                    // Duyet r tang; khi hoa giu root ben trai.
+                    // Iterate r ascending; on ties keep leftmost root.
                     if (selected == 0 || cost < best) {
                         best = cost;
                         selected = r;
@@ -793,14 +793,14 @@ public class KnuthOptimizationDemo {
 }
 ```
 
-Chạy với JDK 17 trở lên:
+Run with JDK 17 or higher:
 
 ```bash
 javac KnuthOptimizationDemo.java
 java KnuthOptimizationDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Sample: cost=26, comparisons=21/12, root=20, candidates=10->9
@@ -823,20 +823,20 @@ Bad keys: keys must be strictly increasing
 Bad weights: weights must be nonnegative
 ```
 
-### Đọc và kiểm tra output
+### Reading and checking the output
 
-- **Sample:** Hai bản cho cùng chi phí 26 và cây gốc 20; số lần xét ứng viên giảm 10→9.
-- **Classic:** Năm khóa, chi phí chuẩn 290, gốc tối ưu khóa 40; số ứng viên giảm từ 35 xuống 28. Đây là ví dụ có cả tìm thành công lẫn thất bại.
-- **Greedy trap:** Khóa 30 có trọng số thành công 3 lớn nhất nhưng gốc 20 với tổng chi phí 12 tốt hơn gốc 30. Knuth vẫn xét 10 ứng viên; **Knuth không cam kết ít ứng viên hơn trên mọi input nhỏ**.
-- **Single:** Một gốc duy nhất và hai lá giả. Cả hai bản thử đúng một ứng viên.
-- **Empty:** Không có khóa, chỉ có lá giả d0. DP có chi phí độ sâu q0=9 nhưng số so sánh với khóa thật là 0. Không có ứng viên gốc nào.
-- **All zero:** Có rất nhiều nghiệm hòa và tổng trọng số truy vấn bằng 0. Quy tắc chọn gốc trái nhất cho kết quả xác định; trung bình số so sánh **không xác định**, vì không thể chia cho 0.
-- **Equal hits:** Kiểm tra kết quả có nhiều gốc đối xứng/hòa, và việc chọn gốc nhất quán.
-- **Large gaps:** Trọng số thất bại lớn cũng tác động đến tổng chi phí; không chỉ p_i mới quan trọng.
+- **Sample:** Both versions return cost 26 and root 20; candidate evaluations drop 10→9.
+- **Classic:** Five keys, standard cost 290, optimal root key 40; candidates drop from 35 to 28. This example includes both hits and misses.
+- **Greedy trap:** Key 30 has the largest hit weight 3, yet root 20 with total cost 12 beats root 30. Knuth still evaluates 10 candidates; **Knuth does not promise fewer candidates on every small input**.
+- **Single:** One root and two dummy leaves. Both versions test exact one candidate.
+- **Empty:** No keys, only dummy leaf d0. DP has depth cost q0=9 while real-key comparisons equal 0. Zero root candidates.
+- **All zero:** Many tied optima and total query weight 0. The leftmost-root rule yields deterministic output; average comparisons are **undefined**, because division by 0 is impossible.
+- **Equal hits:** Tests results with symmetric/tied roots and consistent root selection.
+- **Large gaps:** Large miss weights also influence total cost; not only p_i matters.
 
-### Mã này tối ưu phần nào?
+### Which part does this code optimize?
 
-Trong `solve`, khác biệt duy nhất về tập gốc:
+In `solve`, the sole difference is the root range:
 
 ```java
 int from = i;
@@ -847,17 +847,17 @@ if (optimized && length >= 2) {
 }
 ```
 
-Phần còn lại giống nhau: hai bảng DP có cùng base, cùng W và cùng công thức cộng chi phí; chỉ **thu hẹp khoảng r** khi giả thiết Knuth đã được bảo đảm bởi mô hình OBST và trọng số không âm.
+Everything else is identical: both DP tables share the same base cases, same W, and same cost-addition recurrence; only **narrowing the r range** occurs once Knuth's assumptions are guaranteed by the OBST model and nonnegative weights.
 
-Bởi vậy khi so sánh, nếu hai bản cho kết quả khác nhau thì đó là **tín hiệu lỗi cài đặt hoặc vi phạm giả thiết**, không phải hai mục tiêu tối ưu khác nhau. Đoạn kiểm tra ở `show` so cả giá trị chi phí và cấu trúc cây với chính sách hòa cố định.
+Hence when comparing, any mismatch between the two versions is a **signal of an implementation bug or violated assumption**, not two different optimization objectives. The check in `show` compares both cost values and tree shapes under the fixed tie-breaking policy.
 
-**Lưu ý đo tốc độ:** Số ứng viên là chỉ số dễ phân tích và có tính tái lập hơn thời gian thực thi từng lần trong demo. Trên đầu vào nhỏ, overhead Java có thể che mất lợi thế. Ở n lớn, khác biệt O(n³) và O(n²) mới là yếu tố quan trọng. Đừng lấy một phép đo đơn lẻ trên n=3 để kết luận Knuth “nhanh gấp bao nhiêu lần”.
+**Note on speed measurement:** Candidate count is a cleaner, reproducible metric than per-run execution time in demos. On small inputs, JVM overhead can mask the advantage. At large n, the gap between O(n³) and O(n²) is what matters. Do not take a single timing run on n=3 to conclude how many times faster Knuth is.
 
-## 12. Vì sao mã xử lý cả tìm kiếm thất bại?
+## 12. Why does the code also handle unsuccessful searches?
 
-OBST chuẩn thường cung cấp tần suất tìm thành công p_i và tìm thất bại q_j. Một truy vấn thất bại sau khi đi qua các khóa thật đến liên kết null; mô hình DP tính độ sâu dummy ở mức sau nút thật cuối.
+Standard OBST typically provides successful search frequencies p_i and miss frequencies q_j. An unsuccessful query traverses real keys down to a null link; the DP model counts the dummy leaf at one level past the final real node.
 
-Do đó:
+Therefore:
 
 ```text
 weightedDepthCost  = sum(p_i * depth(key_i))
@@ -866,9 +866,9 @@ weightedDepthCost  = sum(p_i * depth(key_i))
 comparisonWeight   = weightedDepthCost - sum(q_j)
 ```
 
-Khi tổng tần suất T>0, kỳ vọng số so sánh với **khóa thật** = `comparisonWeight/T`. Chênh lệch `sum q_j` là hằng số không phụ thuộc hình dạng cây, nên **tối ưu cả hai đại lượng cho cùng cấu trúc**. Nhưng nếu in số, phải ghi rõ đang đếm **độ sâu gồm dummy** hay **so sánh khóa thật**.
+When total frequency T>0, expected comparisons with **real keys** = `comparisonWeight/T`. The difference `sum q_j` is a constant independent of tree shape, so **optimizing either metric gives the same tree structure**. Yet when printing numbers, specify clearly whether counting **depth including dummies** or **real-key comparisons**.
 
-Đối với bài **chỉ tìm thành công**, đặt tất cả q_j=0. Khi đó base đoạn rỗng bằng 0 và công thức vẫn hoạt động:
+For **hit-only** problems, set all q_j=0. Then empty-interval base cases become 0 and the recurrence still works:
 
 ```text
 dp[i][j] =
@@ -876,26 +876,26 @@ dp[i][j] =
     + min_r(dp[i][r-1] + dp[r+1][j])
 ```
 
-Nếu các khóa có trọng số âm do muốn “thưởng” cho truy vấn, đó không còn là tần suất/xác suất hợp lệ và không được áp dụng lập luận **trọng số không âm** của OBST.
+If keys have negative weights to "reward" queries, they are no longer valid frequencies/probabilities and OBST's **nonnegative weight** argument cannot be applied.
 
-## 13. Knuth khác các tối ưu DP phổ biến nào?
+## 13. How does Knuth differ from other common DP optimizations?
 
-| Kỹ thuật | Dạng phụ thuộc điển hình | Điều kiện cần chứng minh | Kết quả thường gặp |
+| Technique | Typical dependency form | Conditions to prove | Typical outcome |
 | --- | --- | --- | --- |
-| **Knuth optimization** | DP đoạn chọn gốc, hai đoạn con + phí đoạn W | Đơn điệu vị trí tối ưu; thường suy ra từ W đơn điệu bao hàm + QI | O(n³) → O(n²) |
-| **Divide and conquer DP optimization** | DP theo lớp `dp[t][j]=min_{k≤j}(dp[t−1][k]+C(k,j))` | Chỉ số quyết định tối ưu đơn điệu theo j, theo dạng bài | Giảm số ứng viên trên các lớp |
-| **Convex hull trick / Li Chao tree** | Min/max của các hàm tuyến tính theo tham số truy vấn | Dạng tuyến tính/điều kiện truy vấn và cấu trúc thích hợp | Đánh giá min/max nhanh hơn |
-| **Monotone queue optimization** | Chuyển trạng thái lấy min/max trên cửa sổ trượt | Cửa sổ có thứ tự di chuyển, tiêu chí deque phù hợp | O(n) trên nhiều bài cửa sổ |
+| **Knuth optimization** | Root-selecting interval DP, two subintervals + interval fee W | Optimal-position monotonicity; often from inclusion-monotonic W + QI | O(n³) → O(n²) |
+| **Divide and conquer DP optimization** | Layered DP `dp[t][j]=min_{k≤j}(dp[t−1][k]+C(k,j))` | Optimal decision index monotonic in j, problem-dependent | Reduces candidates across layers |
+| **Convex hull trick / Li Chao tree** | Min/max of linear functions in query parameter | Linear form/query conditions and suitable structure | Faster min/max evaluation |
+| **Monotone queue optimization** | Transition taking min/max over a sliding window | Window advances monotonically, valid deque key | O(n) on many window problems |
 
-Không được nhầm **Knuth** với mọi trường hợp “opt đơn điệu”: định lý và khoảng ứng viên của từng kỹ thuật khác nhau. Ví dụ, dạng `dp[t][j]` theo số nhóm/tầng có thể phù hợp **divide-and-conquer optimization** chứ không dùng nguyên khoảng root[i][j−1]..root[i+1][j].
+Do not confuse **Knuth** with every instance of "monotonic opt": the theorems and candidate ranges differ per technique. For example, a layered `dp[t][j]` over group count may fit **divide-and-conquer optimization** rather than copying root[i][j−1]..root[i+1][j].
 
-Mặt khác, một bài DP có **quadrangle inequality** cho C(k,j) chưa chắc tự động rơi vào công thức **root-inclusive** của Knuth. Phải đối chiếu miền k, số chiều/trạng thái, base case và kết quả định lý cụ thể.
+On the other hand, a DP having the **quadrangle inequality** for C(k,j) does not automatically fall into Knuth's **root-inclusive** formula. One must verify the domain of k, state dimensions, base cases, and the specific theorem statement.
 
-## 14. Những dấu hiệu cho thấy KHÔNG được dùng Knuth ngay
+## 14. Signs NOT to apply Knuth immediately
 
-### Chi phí phụ thuộc gốc
+### Root-dependent costs
 
-Ví dụ:
+Example:
 
 ```text
 dp[i][j] = min_k(
@@ -903,129 +903,129 @@ dp[i][j] = min_k(
 )
 ```
 
-Nếu không tách được `penalty(i,j,k)` thành một W(i,j) **độc lập k** và các phần hợp lệ cho hai đoạn con, dạng chuẩn không áp dụng. Một thuật toán khác có thể tồn tại, nhưng không được tự kết luận root monotonic.
+If `penalty(i,j,k)` cannot be separated into a k-independent W(i,j) and valid subinterval parts, the canonical form does not apply. Another algorithm may exist, yet root monotonicity cannot be assumed automatically.
 
-### Trọng số đoạn tùy ý, không thỏa QI
+### Arbitrary interval weights violating QI
 
-Phản ví dụ phần 7 dùng các W không âm nhưng khiến opt[1,3] nằm **ngoài** khoảng do Knuth dự đoán. Việc dùng cùng công thức `e_left+e_right+W` **không tự bảo vệ** thuật toán.
+The counterexample in section 7 uses nonnegative W that push opt[1,3] **outside** Knuth's predicted interval. Using the same `e_left+e_right+W` recurrence **does not by itself protect** the algorithm.
 
-### Ràng buộc không được mã hóa vào đoạn
+### Constraints not encoded in the interval
 
-Nếu một đoạn [i,j] còn phụ thuộc vào **số nút đã dùng, chiều cao còn lại, số nhóm, trạng thái màu, tài nguyên còn lại**, thì `dp[i][j]` có thể **chưa đủ thông tin tương lai**. Trước khi tối ưu vòng gốc, phải xây **trạng thái đúng**. Knuth không sửa được công thức DP đã bỏ ràng buộc.
+If an interval [i,j] still depends on **nodes used, remaining height, number of groups, color state, or remaining resource**, `dp[i][j]` may **lack sufficient future information**. Before optimizing the root loop, construct the **correct state**. Knuth cannot fix a DP recurrence missing constraints.
 
-### Công thức có dấu max thay vì min
+### Recurrence has max instead of min
 
-Những định lý về vị trí **argmin** dưới QI không tự suy sang **argmax**. Muốn dùng cho bài cực đại phải xem phép đổi dấu/chuyển đổi chi phí có giữ đúng các điều kiện hay không. Không thay “min” bằng “max” và giữ nguyên khoảng giới hạn mà không chứng minh.
+Theorems on **argmin** under QI do not automatically carry over to **argmax**. Using it for maximization requires checking whether sign-negation/cost conversion preserves the conditions. Never replace "min" with "max" while keeping the same bounded range without proof.
 
-### Dùng trung vị, chia đều hoặc greedily chọn trọng số lớn nhất
+### Using median, equal split, or greedily picking maximum weight
 
-Các mẹo này chỉ xét một vài gốc theo trực giác, không liên quan trực tiếp tới định lý Knuth. Knuth có thể chọn gốc lệch hẳn trung vị, miễn gốc thuộc khoảng đã **được bảo đảm** bởi hai đoạn con.
+Those heuristics inspect only a few intuitive roots and are unrelated to Knuth's theorem. Knuth can pick a root far from the median, as long as the root lies within the interval **guaranteed** by the two subintervals.
 
-### Dữ liệu không có thứ tự cố định
+### Data without fixed order
 
-OBST có các khóa đã sắp; chính thứ tự ấy xác định tập khóa bên trái/phải khi chọn gốc. Nếu có thể hoán vị tùy ý các phần tử ở mỗi trạng thái, các đoạn [i,j] không còn đại diện đúng các bài toán con như công thức ban đầu.
+OBST has sorted keys; that very order defines left and right key subsets when picking a root. If elements can be permuted arbitrarily per state, intervals [i,j] no longer represent valid subproblems of the original formula.
 
-## 15. Các sai lầm phổ biến
+## 15. Common mistakes
 
-1. **Thấy O(n³) là áp dụng Knuth.** Ba vòng lặp chưa đủ; phải có đúng dạng truy hồi và điều kiện toán học.
-2. **Cho rằng phí W không âm là đủ.** Phản ví dụ W không âm nhưng không đơn điệu/QI làm kết quả sai.
-3. **Không chứng minh QI.** Nhiều phí đoạn tùy ý vi phạm bất đẳng thức tứ giác.
-4. **Không chứng minh đơn điệu bao hàm.** Trọng số âm hoặc phí khuyến khích đoạn dài có thể phá điều kiện.
-5. **Nhầm điều kiện đủ với điều kiện cần tuyệt đối.** Có dữ liệu tình cờ vẫn monotonic dù không thỏa giả thiết; không có chứng minh thì không an toàn để tối ưu.
-6. **Sai dạng chỉ số.** Công thức chọn gốc r∈[i,j] khác công thức tách [i,k] và [k+1,j].
-7. **Đưa phí phụ thuộc r vào W(i,j) giả.** Không được giấu chi phí gốc trong một biểu thức được coi là độc lập r.
-8. **Truy cập root của đoạn rỗng.** Với độ dài 1, root[i][i]=i; công thức giới hạn cần hai đoạn ngắn hơn **không rỗng**.
-9. **Tính đoạn dài trước đoạn ngắn.** opt[i][j−1] và opt[i+1][j] phải sẵn sàng, cũng như chi phí của các cây con khi thử r.
-10. **Bỏ đầu phải khi duyệt.** Khoảng k từ left đến right là **đóng**.
-11. **Dùng `opt[i−1][j]` thay vì `opt[i+1][j]`.** Đó là đoạn **lớn hơn hoặc khác loại**, không phải giới hạn chuẩn.
-12. **Chỉ lưu cost mà không lưu opt.** Không có bảng gốc của các đoạn ngắn thì không biết biên để giới hạn k.
-13. **Cập nhật gốc khi hòa một cách không nhất quán.** Quy ước trái nhất hoặc phải nhất cần được giữ thống nhất và phù hợp định lý đã dùng.
-14. **Cho rằng mỗi trạng thái chỉ thử O(1) gốc.** Lập luận thời gian phải dựa vào **telescoping tổng số ứng viên trên mỗi lớp**.
-15. **Gọi thời gian O(n²) khi code vẫn thử i..j.** Chỉ giới hạn vòng k bằng opt đã chứng minh mới có cải tiến.
-16. **Sai base case dummy trong OBST.** e[i][i−1]=q_(i−1), không phải 0 nếu có tìm thất bại.
-17. **Sai chỉ số p/q trong w.** Với khóa 1-based, w[i][j]=w[i][j−1]+p_j+q_j.
-18. **Quên n+1 khoảng tìm thất bại.** Có n khóa thật thì có n+1 dummy.
-19. **Cộng p_root hai lần.** Phí W cả đoạn đã bao gồm trọng số của khóa gốc.
-20. **Nhầm chi phí dummy depth với số so sánh khóa thật.** E_compare=E_depth−sum q, không thể gắn nhãn mọi số là “comparisons” như nhau.
-21. **Dùng số thực rồi so bằng nhau tuyệt đối không cân nhắc sai số.** Nếu làm việc với xác suất double, thứ tự min gần nhau có thể bị ảnh hưởng bởi làm tròn; cân nhắc thứ tự tính và độ ổn định số.
-22. **So sánh khóa bằng phép trừ int.** Khi khóa cực trị có thể tràn; dùng dấu `<`, `>=` trực tiếp.
-23. **Không kiểm tra trọng số âm.** Với tần suất/xác suất OBST, âm là không hợp lệ.
-24. **Dùng `Long.MAX_VALUE` làm min chưa chọn mà không có cờ.** Nếu cost ứng viên bằng đúng Long.MAX_VALUE, phép kiểm tra `cost<best` không chọn được gốc; dùng cờ selected==0 như mã mẫu.
-25. **Bỏ qua tràn số khi cộng chi phí.** Math.addExact có thể báo tràn; không được âm thầm đảo thứ tự min do tràn long.
-26. **Không kiểm tra zero-total.** Kỳ vọng so sánh không xác định khi tổng tần suất 0, dù cây vẫn hợp lệ.
-27. **Mặc định nghiệm duy nhất.** Nhiều gốc hòa chi phí; cần quy ước nếu muốn tái lập đúng cây.
-28. **Không đối chiếu bản thường.** Dễ sai ở biên i,j hoặc trường hợp hòa; bản O(n³) là chuẩn kiểm thử hữu ích cho n nhỏ.
-29. **Dùng Knuth trên DP có trạng thái thiếu biến.** Tối ưu vòng lặp không thể biến công thức sai thành đúng.
-30. **Quên chi phí bộ nhớ.** Giảm thời gian xuống O(n²) nhưng ba bảng e, w, root vẫn dùng O(n²) không gian.
+1. **Seeing O(n³) and applying Knuth.** Three loops are not enough; the recurrence form and mathematical conditions must hold.
+2. **Assuming nonnegative W is sufficient.** The nonnegative-W counterexample violating monotonicity/QI produces wrong answers.
+3. **Failing to prove QI.** Many arbitrary segment costs violate the quadrangle inequality.
+4. **Failing to prove inclusion monotonicity.** Negative weights or fees favoring long segments can break the condition.
+5. **Confusing sufficient conditions with absolute necessary conditions.** Specific inputs may happen to be monotonic without meeting the hypotheses; without a proof, optimization is unsafe.
+6. **Wrong indexing form.** Root selection r∈[i,j] differs from splitting into [i,k] and [k+1,j].
+7. **Hiding r-dependent fees inside a fake W(i,j).** Never disguise root costs as k-independent expressions.
+8. **Accessing root of empty intervals.** For length 1, root[i][i]=i; the bounding formula needs two **nonempty** shorter subintervals.
+9. **Computing long intervals before short ones.** opt[i][j−1] and opt[i+1][j] must be ready, along with subtree costs when trying r.
+10. **Dropping the right endpoint when scanning.** The k-interval from left to right is **closed**.
+11. **Using `opt[i−1][j]` instead of `opt[i+1][j]`.** That is a **larger or wrong** interval, not the canonical bound.
+12. **Storing only cost without opt.** Without the root table of shorter intervals, the bounds restricting k are unknown.
+13. **Inconsistent tie updates for roots.** Leftmost or rightmost convention must stay consistent and match the theorem used.
+14. **Claiming each state tries O(1) roots.** The runtime proof must rely on **telescoping total candidates per layer**.
+15. **Calling runtime O(n²) while code still loops i..j.** Only restricting the k loop by proven opt gives the speedup.
+16. **Wrong dummy base cases in OBST.** e[i][i−1]=q_(i−1), not 0 when misses exist.
+17. **Wrong p/q indices in w.** With 1-based keys, w[i][j]=w[i][j−1]+p_j+q_j.
+18. **Forgetting n+1 miss intervals.** n real keys have n+1 dummies.
+19. **Adding p_root twice.** Interval fee W already includes the root key's weight.
+20. **Confusing dummy depth cost with real-key comparisons.** E_compare=E_depth−sum q; do not label all numbers as "comparisons" interchangeably.
+21. **Comparing floating-point equality blindly without error analysis.** With `double` probabilities, close mins can be affected by rounding; consider evaluation order and numerical stability.
+22. **Comparing keys via int subtraction.** Extreme keys can overflow; use `<`, `>=` directly.
+23. **Skipping negative-weight validation.** For OBST frequencies/probabilities, negatives are invalid.
+24. **Using `Long.MAX_VALUE` as unselected min without a flag.** If a candidate costs exact `Long.MAX_VALUE`, `cost<best` fails to select any root; use a `selected==0` flag like the sample code.
+25. **Ignoring overflow when summing costs.** `Math.addExact` catches overflow; never silently flip min ordering via `long` overflow.
+26. **Not checking zero-total weight.** Expected comparisons are undefined when total frequency is 0, even though the tree remains valid.
+27. **Assuming a unique solution.** Multiple roots tie in cost; a convention is needed to reproduce an exact tree.
+28. **Skipping comparison against standard DP.** Boundary bugs in i,j or ties are easy; O(n³) is a great oracle for small n.
+29. **Using Knuth on a DP missing state variables.** Optimizing a loop cannot make a wrong recurrence right.
+30. **Forgetting space cost.** Dropping time to O(n²) still leaves all three tables e, w, root using O(n²) space.
 
-## 16. Bài tập tự luyện có đáp án
+## 16. Practice exercises with answers
 
-**Bài 1.** Cho công thức `dp[i][j]=W(i,j)+min_{k=i..j}(dp[i][k−1]+dp[k+1][j])`. Viết khoảng ứng viên của Knuth cho đoạn dài ít nhất 2.
+**Exercise 1.** Given `dp[i][j]=W(i,j)+min_{k=i..j}(dp[i][k−1]+dp[k+1][j])`. Write Knuth's candidate range for an interval of length at least 2.
 
-**Đáp án:** Nếu các giả thiết định lý đúng và lưu opt nhất quán: thử mọi `k∈[opt[i][j−1],opt[i+1][j]]`, **bao gồm hai đầu**.
+**Answer:** Provided theorem hypotheses hold and opt is stored consistently: try every `k∈[opt[i][j−1],opt[i+1][j]]`, **inclusive of both endpoints**.
 
-**Bài 2.** Vì sao `opt[i][i]=i`?
+**Exercise 2.** Why is `opt[i][i]=i`?
 
-**Đáp án:** Đoạn một khóa chỉ có duy nhất một khóa ki để làm gốc. Không có ứng viên khác nên gốc tối ưu chắc chắn là i, không cần áp dụng công thức giới hạn bằng đoạn rỗng.
+**Answer:** A one-key interval has only the single key ki available as root. With no other candidates, the optimal root is surely i, with no need to invoke the bounding formula on empty intervals.
 
-**Bài 3.** Nếu W(i,j) là tổng trọng số **không âm** của các khóa và khoảng truy vấn trên đoạn, có tính chất gì?
+**Exercise 3.** If W(i,j) is the sum of **nonnegative** weights of keys and query intervals over the segment, what properties hold?
 
-**Đáp án:** W đơn điệu theo bao hàm vì mở rộng đoạn thêm trọng số không âm; với các đoạn giao nhau đúng cấu trúc tổng, W còn thỏa QI với dấu bằng. Vì vậy trong OBST chuẩn có thể áp dụng định lý Knuth.
+**Answer:** W is inclusion-monotonic because expanding adds nonnegative weights; on overlapping intervals matching the sum structure, W also satisfies QI with equality. Hence Knuth's theorem applies in standard OBST.
 
-**Bài 4.** Tính e[1][3] và gốc tối ưu trong ví dụ keys=[10,20,30], p=[3,3,1], q=[2,1,1,1].
+**Exercise 4.** Compute e[1][3] and the optimal root for keys=[10,20,30], p=[3,3,1], q=[2,1,1,1].
 
-**Đáp án:** e[1][3]=**26**, gốc 2 tương ứng khóa **20**. Các ứng viên r=1,2,3 lần lượt cho chi phí 27,26,32.
+**Answer:** e[1][3]=**26**, root 2 corresponding to key **20**. Candidates r=1,2,3 give costs 27,26,32 respectively.
 
-**Bài 5.** Trong bài 4, root[1][2]=1 và root[2][3]=2. Bản Knuth thử những gốc nào cho [1,3]?
+**Exercise 5.** In exercise 4, root[1][2]=1 and root[2][3]=2. Which roots does Knuth try for [1,3]?
 
-**Đáp án:** Chỉ thử r=1,2. Nhờ định lý đơn điệu, gốc tối ưu r=2 không nằm ngoài khoảng.
+**Answer:** Only r=1,2. By the monotonicity theorem, optimal root r=2 lies inside the interval.
 
-**Bài 6.** Có n=5 khóa. Số lần thử gốc của bản duyệt mọi gốc là bao nhiêu?
+**Exercise 6.** With n=5 keys, how many root trials does full scanning perform?
 
-**Đáp án:** `n(n+1)(n+2)/6=5×6×7/6=35`. Với dữ liệu Classic trong Java, bản Knuth thử 28 ứng viên.
+**Answer:** `n(n+1)(n+2)/6=5×6×7/6=35`. On the Classic dataset in Java, Knuth evaluates 28 candidates.
 
-**Bài 7.** Tại sao không được nói Knuth O(n²) vì “mỗi đoạn thử nhiều nhất 2 gốc”?
+**Exercise 7.** Why must we not say Knuth is O(n²) because "each interval tries at most 2 roots"?
 
-**Đáp án:** Khoảng [opt[i][j−1],opt[i+1][j]] có thể dài hơn 2 rất nhiều. O(n²) đến từ tổng chiều rộng các khoảng **trên cùng một lớp độ dài** triệt tiêu, chỉ còn O(n).
+**Answer:** The interval [opt[i][j−1],opt[i+1][j]] can be much wider than 2. O(n²) comes from the sum of interval widths **within the same length layer** telescoping to O(n).
 
-**Bài 8.** Nêu một phản ví dụ cho việc dùng Knuth với W không âm nhưng tùy ý.
+**Exercise 8.** Give a counterexample to applying Knuth with arbitrary nonnegative W.
 
-**Đáp án:** Lấy W11=0,W22=1,W33=2,W12=2,W23=0,W13=0 và base rỗng 0. Ta có opt[1,2]=2, opt[2,3]=3 nhưng opt[1,3]=1. Thu hẹp thành [2,3] bỏ r=1 và trả chi phí 2 thay vì tối ưu thật 1.
+**Answer:** Take W11=0,W22=1,W33=2,W12=2,W23=0,W13=0 and empty base 0. We get opt[1,2]=2, opt[2,3]=3, yet opt[1,3]=1. Narrowing to [2,3] misses r=1 and returns cost 2 instead of true optimum 1.
 
-**Bài 9.** Kiểm tra QI ở a=1,b=2,c=2,d=3 của phản ví dụ bài 8.
+**Exercise 9.** Check QI at a=1,b=2,c=2,d=3 in the counterexample of exercise 8.
 
-**Đáp án:** W12+W23=2, trong khi W13+W22=1. Điều kiện 2≤1 là sai, nên không có bảo đảm từ định lý Knuth.
+**Answer:** W12+W23=2, while W13+W22=1. The condition 2≤1 fails, so Knuth's theorem gives no guarantee.
 
-**Bài 10.** Điều kiện W đơn điệu/QI là điều kiện **cần tuyệt đối** cho mọi bộ dữ liệu có gốc đơn điệu hay là điều kiện **đủ** thường dùng?
+**Exercise 10.** Are W monotonicity/QI **absolute necessary** conditions for every dataset with monotonic roots, or standard **sufficient** conditions?
 
-**Đáp án:** Là **điều kiện đủ phổ biến** cho dạng truy hồi chuẩn. Nếu điều kiện không thỏa, gốc của một dữ liệu riêng lẻ vẫn có thể tình cờ đơn điệu; nhưng không được áp dụng Knuth cho cả lớp dữ liệu khi không có một chứng minh khác.
+**Answer:** They are **standard sufficient conditions** for the canonical recurrence class. If violated, an individual input might still happen to have monotonic roots; yet Knuth must not be applied to an entire input class without another proof.
 
-**Bài 11.** Nếu tổng trọng số tìm thất bại bằng 5, chi phí depth chuẩn 26 trên tổng trọng số 12, số so sánh khóa thật trung bình bằng bao nhiêu?
+**Exercise 11.** If total miss weight equals 5 and standard depth cost is 26 over total weight 12, what is the average number of real-key comparisons?
 
-**Đáp án:** `(26−5)/12=21/12=1,75`. Khoản trừ 5 điều chỉnh việc tính lá giả chứ không đổi cây tối ưu.
+**Answer:** `(26−5)/12=21/12=1.75`. Subtracting 5 adjusts for counting dummy leaves without altering the optimal tree.
 
-**Bài 12.** Một bài dp chọn k với phí `penalty(i,j,k)`, không tách thành W(i,j). Có được áp dụng ngay công thức Knuth không?
+**Exercise 12.** A DP picks k with cost `penalty(i,j,k)`, inseparable into W(i,j). Can Knuth's formula be applied right away?
 
-**Đáp án:** Không. Phải chứng minh một dạng định lý khác hoặc chuyển đổi hợp lệ. Chỉ vì công thức có hai cây con không đủ để kết luận opt đơn điệu.
+**Answer:** No. One must prove a different theorem or valid transformation. Merely having two subtrees is not enough to conclude opt monotonicity.
 
-**Bài 13.** Nếu p và q là tần suất không âm nhưng tổng bằng 0, e và average comparisons có giá trị thế nào?
+**Exercise 13.** If p and q are nonnegative frequencies summing to 0, what are e and average comparisons?
 
-**Đáp án:** Mọi cây có chi phí có trọng số 0; average không xác định do mẫu số 0. Chọn gốc trái nhất khi hòa vẫn tạo một cây BST hợp lệ.
+**Answer:** Every tree has weighted cost 0; average is undefined due to zero denominator. Picking the leftmost root on ties still produces a valid BST.
 
-**Bài 14.** Nếu bản O(n³) và bản Knuth cho **cùng chi phí** nhưng hình cây khác nhau, chắc chắn có lỗi không?
+**Exercise 14.** If the O(n³) and Knuth versions give the **same cost** yet different tree shapes, is there definitely a bug?
 
-**Đáp án:** Không nhất thiết nếu hai bản dùng **quy tắc hòa khác nhau** hoặc có nhiều cây đồng tối ưu. Trong chương trình mẫu, hai bản dùng cùng chính sách chọn gốc trái nhất nên có thể kiểm tra cả hình cây; trong ứng dụng tổng quát, đối chiếu chi phí và tính hợp lệ là tiêu chí cơ bản, còn dạng cây phụ thuộc tie-break.
+**Answer:** Not necessarily if the two versions use **different tie-breaking rules** or multiple optimal trees exist. In the demo program, both share the leftmost-root policy so tree shape can also be checked; in general applications, cost comparison and validity are primary, while shape depends on tie-breaking.
 
-**Bài 15.** Tại sao cần tính trạng thái theo độ dài từ 1 tới n?
+**Exercise 15.** Why must states be computed in length order from 1 to n?
 
-**Đáp án:** Khi tính [i,j], mọi đoạn con trong phép chuyển đều ngắn hơn và hai biên opt[i][j−1], opt[i+1][j] đã được lưu. Không được truy cập dữ liệu chưa tính.
+**Answer:** When computing [i,j], all subintervals in the transition are shorter and both boundaries opt[i][j−1], opt[i+1][j] are already stored. Never read uncomputed data.
 
-**Bài 16.** Nếu ràng buộc BST là “chiều cao không vượt H”, có thể giữ nguyên e[i][j] và tối ưu Knuth không?
+**Exercise 16.** If the BST constraint is "height at most H," can we keep e[i][j] and apply Knuth optimization?
 
-**Đáp án:** Không thể mặc định. Ràng buộc chiều cao có thể khiến chi phí tối ưu của một đoạn phụ thuộc vào **chiều cao còn được phép**; có thể cần trạng thái e[i][j][h] và chứng minh mới. Không áp dụng trực tiếp bảng root của OBST chuẩn.
+**Answer:** Not by default. A height constraint can make an interval's optimal cost depend on **remaining allowed height**; one may need state e[i][j][h] and a new proof. Standard OBST's root table does not apply directly.
 
-## Ghi nhớ
+## Takeaways
 
-**Knuth optimization** không phải “mẹo thay ba vòng lặp bằng hai vòng”. Nó là hệ quả của **tính đơn điệu vị trí lựa chọn tối ưu** trong một lớp **DP đoạn đặc biệt**. Với truy hồi chọn gốc k∈[i,j] và phí đoạn W(i,j) độc lập k, các giả thiết **W đơn điệu theo bao hàm** và **quadrangle inequality** là những điều kiện đủ tiêu biểu để dùng định lý. Khi hợp lệ, ta thử k từ **opt[i][j−1] đến opt[i+1][j]**, thay vì toàn bộ i..j. Chi phí được giảm từ **O(n³) xuống O(n²)** bởi **tổng số ứng viên mỗi lớp O(n)**, không phải vì mọi đoạn chỉ thử một gốc.
+**Knuth optimization** is not a "trick replacing three loops with two." It is a consequence of **monotonicity of optimal choice positions** in a **special class of interval DP**. For root-selecting recurrences k∈[i,j] with k-independent interval fee W(i,j), **inclusion monotonicity of W** and the **quadrangle inequality** are the canonical sufficient conditions to apply the theorem. When valid, we test k from **opt[i][j−1] to opt[i+1][j]**, instead of all i..j. Cost drops from **O(n³) to O(n²)** because **total candidates per layer are O(n)**, not because every interval tries one root.
 
-**Trước khi áp dụng:** Xác định đúng trạng thái, base case và công thức, chứng minh W đáp ứng điều kiện, thống nhất tie-break, đối chiếu bản O(n³) trên ca nhỏ và kiểm tra phản ví dụ. Đặc biệt, **W không âm một mình chưa đủ**: một W tùy ý có thể khiến tối ưu Knuth trả lời sai. Ở cây tìm kiếm nhị phân tối ưu với p_i,q_j không âm, W là tổng trọng số đoạn và thỏa các giả thiết chuẩn, nên Knuth là một lựa chọn vững chắc.
+**Before applying:** Define states, base cases, and recurrence accurately, verify W meets the conditions, unify tie-breaking, cross-check against O(n³) on small cases, and check counterexamples. Especially, **nonnegative W alone is insufficient**: arbitrary W can cause Knuth optimization to return wrong answers. In Optimal Binary Search Trees with nonnegative p_i,q_j, W is the interval weight sum and satisfies the standard hypotheses, making Knuth a solid choice.

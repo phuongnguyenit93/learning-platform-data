@@ -1,42 +1,42 @@
-# Lựa chọn mock, stub, fake hoặc hạ tầng thật theo điều cần chứng minh
+# Choosing Mocks, Stubs, Fakes, or Real Infrastructure Based on What Must Be Proven
 
-Khi kiểm thử một thành phần, ta thường phải quyết định nên thay dependency bằng mock, stub, fake hay kết nối đến hạ tầng thật. Chọn sai có thể khiến test nhanh nhưng không chứng minh được điều quan trọng, hoặc test quá nặng, chậm và dễ lỗi do phụ thuộc môi trường. Cách chọn phù hợp bắt đầu từ câu hỏi: **bài kiểm thử này cần chứng minh điều gì?**
+When testing a component, we often must decide whether to replace a dependency with a mock, stub, fake, or connect to real infrastructure. Choosing poorly can yield fast tests that prove nothing important, or heavy, slow, flaky tests due to environmental dependencies. The right choice starts with the question: **what does this test need to prove?**
 
-Trong module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` — học tổ chức phần mềm theo kiến trúc phân tầng — bài học này tập trung vào lựa chọn test double và hạ tầng theo ranh giới cần kiểm tra. Ta sẽ phân biệt mock, stub, fake và implementation thật; xem xét điều gì nên cô lập ở tầng trình bày, ứng dụng, nghiệp vụ và truy cập dữ liệu; sau đó chọn mức kiểm thử đủ tin cậy mà vẫn có chi phí hợp lý.
+In the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module — learning to organize software with a layered architecture — this lesson focuses on choosing test doubles and infrastructure according to the boundary under test. We distinguish mocks, stubs, fakes, and real implementations; examine what to isolate in presentation, application, business, and data access layers; and choose a test level that is sufficiently trustworthy at a reasonable cost.
 
-## 1. Bắt đầu từ bằng chứng cần thu được
+## 1. Start from the evidence to obtain
 
-Một test chỉ có ý nghĩa khi kết quả của nó cung cấp bằng chứng cho một thuộc tính cụ thể của hệ thống. Trước khi chọn công cụ, hãy viết câu cần chứng minh dưới dạng hành vi quan sát được.
+A test is only meaningful when its result provides evidence for a specific property of the system. Before picking a tool, write down the claim to prove in terms of observable behavior.
 
-Ví dụ với chức năng đặt hàng:
+For example, with an ordering feature:
 
-- Khi khách hàng không tồn tại, ca sử dụng từ chối tạo đơn và không lưu dữ liệu.
-- Khi đơn hợp lệ, dịch vụ lưu đơn và ghi outbox trong cùng transaction.
-- Repository JPA ánh xạ đúng entity và truy vấn đúng database.
-- Controller chuyển request HTTP thành command và trả đúng mã trạng thái.
-- Adapter thanh toán gửi đúng URL, header, payload và idempotency key.
+- When the customer does not exist, the use case rejects order creation and saves no data.
+- When the order is valid, the service saves the order and records the outbox entry in the same transaction.
+- The JPA repository maps the entity accurately and queries the database properly.
+- The controller converts the HTTP request into a command and returns the right status code.
+- The payment adapter sends the right URL, headers, payload, and idempotency key.
 
-Những câu trên cần các loại bằng chứng khác nhau. Unit test cho logic nghiệp vụ có thể dùng object thật và fake repository. Test repository cần database thật để chứng minh SQL, mapping và ràng buộc. Test adapter HTTP cần một server HTTP có thể quan sát request. Một mock xác nhận phương thức được gọi không thể chứng minh câu SQL chạy đúng trên database.
+These claims require different kinds of evidence. Unit tests for business logic can use real objects and a fake repository. Repository tests need a real database to prove SQL, mappings, and constraints. HTTP adapter tests need an HTTP server that can observe requests. A mock asserting that a method was called cannot prove the SQL runs properly on the database.
 
-Hãy tránh câu mục tiêu mơ hồ như “test service hoạt động”. Thay vào đó, xác định đầu vào, điều kiện, kết quả và side effect cần kiểm chứng. Khi biết điều gì cần chứng minh, việc chọn test double trở nên rõ ràng hơn.
+Avoid vague goals like "test that the service works." Instead, specify the inputs, preconditions, outcomes, and side effects to verify. Once you know what needs to be proven, choosing the test double becomes clear.
 
-## 2. Phân biệt mock, stub, fake và implementation thật
+## 2. Distinguishing mocks, stubs, fakes, and real implementations
 
-Các thuật ngữ test double thường được dùng lẫn nhau. Trong thực tế, điều quan trọng là hiểu vai trò của từng loại trong test.
+Test double terms are often used interchangeably. In practice, what matters is understanding each type's role in a test.
 
-| Loại | Cách hoạt động | Dùng để chứng minh điều gì? | Ví dụ |
+| Type | How it works | What is it used to prove? | Example |
 |---|---|---|---|
-| Stub | Trả về dữ liệu được thiết lập trước khi được gọi | Thành phần xử lý đúng với một phản hồi cụ thể | `PaymentGateway` trả về `DECLINED` |
-| Mock | Ghi nhận tương tác để test xác minh lời gọi, đối số hoặc thứ tự khi cần | Thành phần phát ra tương tác mà hợp đồng yêu cầu | Xác minh `outboxRepository.save(event)` được gọi một lần |
-| Fake | Implementation thay thế có hành vi làm việc được nhưng đơn giản hơn production | Logic consumer hoạt động với một implementation có trạng thái | Repository lưu vào `Map` trong bộ nhớ |
-| Spy | Bọc hoặc theo dõi một đối tượng thật để quan sát tương tác | Một tương tác cụ thể với đối tượng được bọc | Spy ghi nhận phương thức được gọi trong khi vẫn chạy hành vi thật |
-| Hạ tầng thật | Dùng implementation thực tế như database, broker hoặc dịch vụ được triển khai | Tích hợp công nghệ, giao thức, transaction, SQL hoặc cấu hình thực | PostgreSQL chạy bằng Testcontainers |
+| Stub | Returns preconfigured data when called | The component handles a specific response properly | `PaymentGateway` returns `DECLINED` |
+| Mock | Records interactions so tests can verify calls, arguments, or order when needed | The component emits an interaction required by the contract | Verify `outboxRepository.save(event)` was called once |
+| Fake | Alternative implementation with working behavior simpler than production | Consumer logic works against a stateful implementation | Repository storing data in an in-memory `Map` |
+| Spy | Wraps or observes a real object to monitor interactions | A specific interaction with the wrapped object | Spy records method calls while still executing real behavior |
+| Real infrastructure | Uses actual implementations like a database, broker, or deployed service | Technical integration, protocol, transaction, SQL, or real wiring | PostgreSQL running via Testcontainers |
 
-Một mock có thể được cấu hình để trả dữ liệu như stub, vì vậy ranh giới giữa các tên gọi trong thư viện không phải lúc nào cũng tuyệt đối. Hãy gọi theo vai trò mà test đang dùng: cung cấp câu trả lời cố định, kiểm tra tương tác hay thực thi hành vi thay thế.
+A mock can be configured to return data like a stub, so boundaries between library names are not always absolute. Refer to them by the role the test uses: supplying canned answers, checking interactions, or executing substitute behavior.
 
-### Stub: điều khiển câu trả lời của dependency
+### Stub: controlling a dependency's response
 
-Giả sử ca sử dụng cần biết kết quả thanh toán. Trong test, ta muốn kiểm tra nhánh bị từ chối mà không gọi nhà cung cấp thật:
+Suppose the use case needs a payment result. In the test, we want to exercise the declined branch without calling the real provider:
 
 ```java
 PaymentGateway gateway = request ->
@@ -48,11 +48,11 @@ AuthorizationResult result = useCase.authorize(samplePaymentRequest());
 assertEquals(AuthorizationStatus.DECLINED, result.status());
 ```
 
-Lambda trên đóng vai trò stub: nó cung cấp câu trả lời được định trước để test kiểm tra logic xử lý kết quả. Test không cần biết HTTP client hoặc credential.
+The lambda acts as a stub: it supplies a predefined response so the test can check result-handling logic. The test needs no knowledge of HTTP clients or credentials.
 
-### Mock: kiểm tra tương tác có ý nghĩa
+### Mock: verifying meaningful interactions
 
-Với Mockito, có thể xác minh một thông điệp outbox được tạo khi ca sử dụng hoàn tất:
+With Mockito, you can verify an outbox message is created when the use case completes:
 
 ```java
 @Test
@@ -70,13 +70,13 @@ void savesOrderAndRecordsEvent() {
 }
 ```
 
-Mock giúp xác nhận tương tác với dependency. Tuy nhiên, test này chỉ chứng minh hai phương thức được gọi với điều kiện matcher đã kiểm tra; nó không chứng minh hai thao tác cùng commit, SQL đúng hoặc message được broker nhận. Những điều đó cần test tích hợp khác.
+Mocks help confirm interactions with dependencies. However, this test only proves the two methods were called matching the checked matchers; it does not prove both operations commit together, SQL is valid, or a broker receives the message. Those require separate integration tests.
 
-Chỉ xác minh tương tác khi tương tác là một phần quan trọng của hợp đồng. Nếu test xác minh mọi lời gọi getter, setter hoặc thứ tự nội bộ không có ý nghĩa bên ngoài, nó dễ bị hỏng khi refactor dù hành vi sản phẩm không đổi.
+Only verify interactions when the interaction is an important part of the contract. If a test verifies every getter, setter, or internal call sequence with no external meaning, it will break easily during refactoring even when production behavior has not changed.
 
-### Fake: implementation thay thế có hành vi
+### Fake: an alternative implementation with working behavior
 
-Một fake repository có thể lưu entity trong bộ nhớ để test ca sử dụng:
+A fake repository can store entities in memory to test a use case:
 
 ```java
 final class InMemoryOrderRepository implements OrderRepository {
@@ -94,34 +94,34 @@ final class InMemoryOrderRepository implements OrderRepository {
 }
 ```
 
-Fake thực hiện một phần hành vi của repository và có thể được dùng trong nhiều test. Nó hữu ích khi cần lưu/đọc trạng thái thực tế nhưng không cần database. Tuy nhiên, fake này không mô phỏng transaction, SQL, khóa, constraint, kiểu dữ liệu hay hành vi đồng thời của PostgreSQL. Không được suy luận rằng test pass với fake đồng nghĩa adapter JPA hoạt động đúng.
+The fake implements part of the repository's behavior and can be reused across tests. It is helpful when saving/reading real state is needed without a database. However, this fake does not simulate PostgreSQL transactions, SQL, locking, constraints, data types, or concurrency behavior. You must not infer that passing with a fake means the JPA adapter works properly.
 
-### Implementation thật
+### Real implementation
 
-Khi câu hỏi là “repository có chạy đúng với PostgreSQL không?”, cần chạy PostgreSQL thật hoặc một môi trường tương thích đủ để kiểm chứng. Khi câu hỏi là “HTTP client có gửi đúng header và xử lý timeout không?”, cần một HTTP server test có thể nhận request thật. Hạ tầng thật cung cấp bằng chứng về tích hợp, nhưng thường tốn thời gian và cần quản lý dữ liệu, cổng mạng, khởi động và dọn dẹp.
+When the question is "does the repository work properly against PostgreSQL?", you need to run real PostgreSQL or a sufficiently compatible environment to verify it. When the question is "does the HTTP client send the right headers and handle timeouts?", you need a test HTTP server that can accept real requests. Real infrastructure provides integration evidence, but typically takes longer and requires managing data, network ports, startup, and cleanup.
 
-## 3. Chọn theo ranh giới của kiến trúc phân tầng
+## 3. Choosing along layered architecture boundaries
 
-Mỗi tầng có trách nhiệm khác nhau, vì vậy test double phù hợp cũng khác nhau. Bảng dưới đây là gợi ý, không phải quy tắc cứng cho mọi dự án.
+Each layer has different responsibilities, so appropriate test doubles also differ. The table below serves as a guideline, not a rigid rule for every project.
 
-| Thành phần đang kiểm tra | Điều cần chứng minh | Lựa chọn thường phù hợp |
+| Component under test | What to prove | Commonly suitable choice |
 |---|---|---|
-| Entity và value object | Bất biến, phép tính và chuyển trạng thái | Đối tượng thật, không cần mock chính đối tượng đang kiểm tra |
-| Domain service / policy | Quy tắc nghiệp vụ với các đầu vào đã xác định | Đối tượng thật; stub/fake cho collaborator bên ngoài nếu cần |
-| Application service | Điều phối ca sử dụng và phản ứng với kết quả dependency | Fake hoặc stub cho port; mock cho tương tác có ý nghĩa |
-| Controller | Binding HTTP, validation, mã trạng thái và response | MockMvc/WebTestClient với dependency ứng dụng giả hoặc mock |
-| Repository / DAO | SQL, mapping, query, constraint và transaction | Database thật tương thích, thường qua Testcontainers |
-| HTTP adapter | URL, header, serialization, timeout và ánh xạ response | Stub HTTP server như WireMock hoặc MockWebServer |
-| Message consumer | Deserialize, xử lý duplicate, commit và ack | Test unit với message giả; integration với broker khi cần chứng minh giao thức/ack |
-| Composition root / Spring wiring | Bean được tạo và dependency được nối đúng | Spring context test với cấu hình tương ứng |
+| Entity and value object | Invariants, calculations, and state transitions | Real objects; do not mock the object under test |
+| Domain service / policy | Business rules for defined inputs | Real objects; stubs/fakes for external collaborators if needed |
+| Application service | Use case orchestration and reactions to dependency outcomes | Fakes or stubs for ports; mocks for meaningful interactions |
+| Controller | HTTP binding, validation, status codes, and responses | MockMvc/WebTestClient with faked or mocked application dependencies |
+| Repository / DAO | SQL, mappings, queries, constraints, and transactions | Compatible real database, typically via Testcontainers |
+| HTTP adapter | URLs, headers, serialization, timeouts, and response mapping | Stub HTTP server such as WireMock or MockWebServer |
+| Message consumer | Deserialization, duplicate handling, commit, and ack | Unit tests with fake messages; broker integration when proving protocol/ack |
+| Composition root / Spring wiring | Beans are created and dependencies are wired properly | Spring context test with matching configuration |
 
-Một tầng có thể cần nhiều cấp test. Ví dụ, application service có unit test dùng fake để bao phủ các nhánh nghiệp vụ, cùng một vài integration test xác minh transaction thật với repository. Không cần chọn duy nhất một loại test double cho toàn bộ lớp.
+One layer may need multiple test levels. For example, an application service can have unit tests using fakes to cover business branches, alongside a few integration tests verifying real transactions with repositories. You do not need to pick only one type of test double for an entire class.
 
-## 4. Unit test logic nghiệp vụ bằng đối tượng thật
+## 4. Unit testing business logic with real objects
 
-Entity và value object thường là những đối tượng mà test cần kiểm tra trực tiếp. Mock chúng sẽ làm mất chính hành vi cần chứng minh.
+Entities and value objects are usually the objects a test must check directly. Mocking them destroys the very behavior you need to prove.
 
-Ví dụ, `Order` bảo vệ bất biến rằng chỉ đơn nháp mới được thêm dòng:
+For example, `Order` enforces the invariant that only draft orders can have lines added:
 
 ```java
 @Test
@@ -135,9 +135,9 @@ void cannotAddLineAfterOrderIsPlaced() {
 }
 ```
 
-Test tạo `Order` thật và gọi hành vi thật. Không cần mock `Order` vì mục tiêu là chứng minh bất biến của chính entity. Nếu `Order` phụ thuộc một service ngoài, đó có thể là dấu hiệu cần xem lại thiết kế: entity thường nên bảo vệ quy tắc dựa trên trạng thái mà nó sở hữu, còn việc gọi hệ thống ngoài được điều phối ở tầng ứng dụng hoặc domain service phù hợp.
+The test instantiates a real `Order` and invokes real behavior. Do not mock `Order` because the goal is to prove the entity's own invariants. If `Order` depends on an external service, that may be a sign to review the design: entities should generally enforce rules based on state they own, while external calls are orchestrated in the application layer or a suitable domain service.
 
-Với một policy phụ thuộc thời gian, inject `Clock` rồi dùng đồng hồ cố định:
+For a time-dependent policy, inject `Clock` and use a fixed clock:
 
 ```java
 @Test
@@ -150,13 +150,13 @@ void deadlineIsExpiredAtBoundary() {
 }
 ```
 
-Ở đây `Clock.fixed` là một dependency thật của Java nhưng được cấu hình cho test. Không cần mock `Clock` vì API đã cung cấp implementation cố định, rõ ràng và dễ dự đoán.
+Here `Clock.fixed` is a real Java dependency configured for the test. There is no need to mock `Clock` because the API already provides a fixed, clear, and predictable implementation.
 
-## 5. Test application service bằng fake hoặc stub
+## 5. Testing application services with fakes or stubs
 
-Application service thường điều phối repository, gateway, publisher hoặc các port khác. Unit test nên tập trung vào quyết định và luồng điều phối của ca sử dụng, không lặp lại kiểm thử chi tiết SQL hay HTTP.
+Application services usually orchestrate repositories, gateways, publishers, or other ports. Unit tests should focus on use case decisions and orchestration flow rather than repeating SQL or HTTP details.
 
-Giả sử `CancelOrderService` cần tải đơn và lưu trạng thái hủy. Có thể dùng fake repository:
+Suppose `CancelOrderService` needs to load an order and persist the cancelled state. You can use a fake repository:
 
 ```java
 final class InMemoryOrderRepository implements OrderRepository {
@@ -191,43 +191,43 @@ void cancellationChangesOrderState() {
 }
 ```
 
-Fake phù hợp vì test cần xem trạng thái đã lưu sau khi ca sử dụng chạy. Nếu chỉ muốn điều khiển kết quả `findById` và xác minh `save` được gọi, stub và mock có thể ngắn hơn. Chọn cách thể hiện ý định rõ nhất, tránh dựng framework giả phức tạp hơn logic đang kiểm tra.
+A fake fits well because the test checks the persisted state after running the use case. If you only want to control `findById` results and verify `save` was called, stubs and mocks can be shorter. Choose the option that expresses intent most clearly, avoiding building a fake framework more complex than the logic under test.
 
-Với lỗi dependency, stub có thể trả `Optional.empty()` hoặc ném exception theo hợp đồng. Khi đó test xác minh service trả lỗi nghiệp vụ phù hợp và không thực hiện bước tiếp theo. Các test này nên kiểm tra kết quả quan sát được, chẳng hạn trạng thái đơn, command được gửi hoặc kết quả trả về.
+For dependency failures, a stub can return `Optional.empty()` or throw an exception per contract. The test then verifies the service throws the right business error and skips subsequent steps. These tests should check observable results such as order status, dispatched commands, or return values.
 
-## 6. Khi nào dùng mock và khi nào tránh mock?
+## 6. When to use mocks and when to avoid them?
 
-Mock đặc biệt hữu ích khi muốn xác minh một side effect bắt buộc hoặc một tương tác khó quan sát qua trạng thái cuối. Ví dụ:
+Mocks are especially useful when you want to verify a mandatory side effect or an interaction that is hard to observe through final state. For example:
 
-- Service phải gọi cổng thanh toán với idempotency key gắn với payment attempt.
-- Application service phải ghi một sự kiện vào port outbox.
-- Khi kiểm tra quyền truy cập thất bại, repository không được gọi để tránh truy cập dữ liệu.
-- Một adapter phải gửi đúng tham số tới client bên dưới.
+- The service must call the payment gateway with an idempotency key tied to the payment attempt.
+- The application service must write an event to the outbox port.
+- When an access check fails, the repository must not be called to avoid data access.
+- An adapter must pass the right parameters to an underlying client.
 
-Mock thường không phù hợp khi:
+Mocks are generally unsuitable when:
 
-- Mock chính entity/value object mà test cần xác minh hành vi.
-- Mock mọi collaborator và chỉ kiểm tra chuỗi lời gọi nội bộ.
-- Dùng mock repository để kết luận SQL hoặc mapping đúng.
-- Dùng mock transaction manager để kết luận rollback thực sự hoạt động.
-- Mock một thư viện phức tạp đến mức test đang kiểm tra giả định của mock hơn là ứng dụng.
+- Mocking the entity/value object whose behavior the test needs to verify.
+- Mocking every collaborator and checking only internal call sequences.
+- Using a mocked repository to conclude SQL or mappings are correct.
+- Using a mocked transaction manager to conclude rollback actually works.
+- Mocking a complex library so heavily that the test validates mock assumptions rather than the application.
 
-Một dấu hiệu của over-mocking là thay đổi cách triển khai nhỏ làm rất nhiều test thất bại dù đầu ra và hành vi sản phẩm không đổi. Khi đó, cân nhắc fake, đối tượng thật hoặc kiểm tra trạng thái đầu ra thay vì kiểm tra chi tiết tương tác.
+A sign of over-mocking is when minor implementation changes break many tests even though outputs and product behavior remain identical. In that case, consider fakes, real objects, or asserting output state rather than interaction details.
 
-## 7. Repository cần database thật khi kiểm tra điều gì?
+## 7. When does a repository need a real database?
 
-Repository là ranh giới giữa mô hình ứng dụng và cơ chế lưu trữ. Unit test với mock có thể xác minh application service gọi repository, nhưng không chứng minh implementation repository hoạt động.
+A repository is the boundary between the application model and storage mechanisms. Unit tests with mocks can verify the application service calls the repository, but do not prove the repository implementation works.
 
-Với Spring Data JPA/JDBC, database thật hoặc database test tương thích cần thiết khi muốn xác minh:
+With Spring Data JPA/JDBC, a real database or compatible test database is required when verifying:
 
-- Entity và quan hệ được ánh xạ đúng.
-- JPQL, SQL native, query method và projection trả dữ liệu chính xác.
-- `NULL`, collation, precision/scale, timezone và kiểu dữ liệu có hành vi như mong đợi.
-- Unique constraint, foreign key, check constraint và index có tác dụng.
-- Transaction commit/rollback và isolation có hành vi phù hợp.
-- Câu truy vấn hoạt động với dialect của database production.
+- Entities and relationships map properly.
+- JPQL, native SQL, query methods, and projections return accurate data.
+- `NULL`, collation, precision/scale, timezones, and data types behave as expected.
+- Unique constraints, foreign keys, check constraints, and indexes take effect.
+- Transaction commit/rollback and isolation behave appropriately.
+- Queries work under the production database dialect.
 
-Ví dụ kiểm thử repository với PostgreSQL bằng Testcontainers:
+Example of testing a repository with PostgreSQL via Testcontainers:
 
 ```java
 @DataJpaTest
@@ -261,19 +261,19 @@ class JpaOrderRepositoryTest {
 }
 ```
 
-Đoạn mã minh họa cần các dependency Spring Boot test, Spring Data JPA và Testcontainers PostgreSQL tương thích. `@DataJpaTest` cấu hình slice kiểm thử JPA; `@Testcontainers` khởi động container database. Nếu dự án dùng migration như Flyway hoặc Liquibase, nên có kiểm thử xác minh schema được dựng bằng migration production thay vì chỉ dựa vào schema tự sinh từ entity.
+This illustrative snippet requires compatible Spring Boot test, Spring Data JPA, and Testcontainers PostgreSQL dependencies. `@DataJpaTest` configures the JPA test slice; `@Testcontainers` starts the database container. If the project uses migrations like Flyway or Liquibase, add tests verifying the schema built by production migrations rather than relying solely on entity-generated schemas.
 
-Một số test slice có thể tự rollback transaction test sau mỗi phương thức. Điều đó giúp cô lập dữ liệu nhưng không chứng minh đầy đủ ranh giới transaction của một ca sử dụng gọi từ ngoài. Với kiểm thử rollback của application service, cần kiểm soát transaction của test để quan sát commit/rollback thực tế, hoặc dùng test tích hợp không bị transaction ngoài của test che khuất kết quả.
+Some test slices automatically roll back test transactions after each method. That helps isolate data but does not fully prove transaction boundaries for an externally invoked use case. For application service rollback tests, manage test transactions explicitly to observe actual commit/rollback, or use integration tests where an outer test transaction does not mask the outcome.
 
-### H2 hoặc database thay thế có đủ không?
+### Is H2 or a substitute database enough?
 
-Database trong bộ nhớ như H2 khởi động nhanh và có thể phù hợp với một số truy vấn đơn giản. Nhưng dialect, kiểu dữ liệu, khóa, isolation, JSON, sequence hoặc hàm SQL có thể khác database production. Nếu ứng dụng phụ thuộc PostgreSQL, MySQL hay SQL Server ở các đặc tính đó, hãy dùng chính hệ quản trị tương ứng cho test tích hợp quan trọng. Chỉ dùng database thay thế khi đã xác định test không phụ thuộc hành vi riêng của production database.
+In-memory databases like H2 start fast and can work for simple queries. However, dialects, data types, locks, isolation, JSON, sequences, or SQL functions may differ from the production database. If the application depends on PostgreSQL, MySQL, or SQL Server for those features, use the matching engine for critical integration tests. Only use a substitute database when you have confirmed the test does not depend on production-specific behavior.
 
-## 8. HTTP adapter cần một server test có thể quan sát request
+## 8. HTTP adapters need an observable test server
 
-Nếu adapter gọi một API bên ngoài, mock `PaymentHttpClient` chỉ chứng minh adapter gọi client với tham số mong đợi. Nó không chứng minh URL được ghép đúng, header được gửi, JSON được serialize hay response được parse.
+If an adapter calls an external API, mocking `PaymentHttpClient` only proves the adapter invoked the client with expected arguments. It does not prove the URL is constructed properly, headers are sent, JSON serializes correctly, or responses parse accurately.
 
-Một HTTP stub server như WireMock hoặc MockWebServer cho phép adapter gửi request HTTP thật đến server cục bộ, còn test điều khiển response:
+An HTTP stub server like WireMock or MockWebServer lets the adapter send real HTTP requests to a local server while the test controls responses:
 
 ```java
 @Test
@@ -293,88 +293,88 @@ void sendsIdempotencyKeyAndMapsApprovedResponse() {
 }
 ```
 
-Ví dụ giả định `wireMockServer` đã được khởi động trên một cổng động và `gateway` được cấu hình base URL trỏ đến server đó. Cần cấu hình lifecycle server trong test và dừng server sau khi hoàn tất. Dùng token giả, không dùng credential production. Test có thể bổ sung response lỗi, timeout, body sai định dạng và header bị thiếu.
+The example assumes `wireMockServer` is started on a dynamic port and `gateway` is configured with its base URL pointing to that server. Manage the server lifecycle in tests and shut it down afterward. Use dummy tokens, never production credentials. Tests can also cover error responses, timeouts, malformed bodies, and missing headers.
 
-HTTP stub server là một server giả có hành vi được kiểm soát, không phải nhà cung cấp production. Nó cho bằng chứng tốt hơn mock client về giao thức HTTP và serialization, nhưng không chứng minh dịch vụ ngoài thật đang hoạt động hoặc có cùng chính sách xác thực. Với hợp đồng của nhà cung cấp, có thể bổ sung contract test hoặc một số kiểm thử sandbox có kiểm soát.
+An HTTP stub server is a controlled mock server, not the production provider. It gives stronger evidence of HTTP protocol and serialization handling than a client mock, but does not prove the real external service is up or shares the same auth policy. For provider contracts, supplement with contract tests or controlled sandbox checks.
 
-## 9. Message broker và các phụ thuộc bất đồng bộ
+## 9. Message brokers and asynchronous dependencies
 
-Với message consumer hoặc publisher, lựa chọn test phụ thuộc vào câu hỏi:
+For message consumers or publishers, the test choice depends on the question:
 
-- Muốn kiểm tra logic xử lý event: gọi handler bằng event object hoặc message giả.
-- Muốn kiểm tra serialize/deserialize và header: dùng serializer thật và message mẫu.
-- Muốn kiểm tra consumer ack, retry, partition hoặc transaction broker: dùng broker test tương thích, thường bằng container.
-- Muốn kiểm tra phối hợp database với outbox: dùng database thật; broker có thể được stub trong test relay, rồi bổ sung integration test với broker thật nếu cần xác minh giao thức.
+- To test event-processing logic: call the handler with event objects or fake messages.
+- To test serialization/deserialization and headers: use the real serializer and sample messages.
+- To test consumer acks, retries, partitions, or broker transactions: use a compatible test broker, typically in a container.
+- To test database coordination with an outbox: use a real database; the broker can be stubbed in relay tests, complemented by integration tests with a real broker if protocol verification is needed.
 
-Không nên dùng một mock broker để kết luận rằng broker bảo đảm thứ tự, durability hoặc semantics ack. Những thuộc tính đó thuộc về broker thật và cấu hình thực tế.
+Do not use a mocked broker to conclude that the broker guarantees ordering, durability, or ack semantics. Those properties belong to the real broker and actual configuration.
 
-## 10. Kiểm thử Spring wiring và composition root
+## 10. Testing Spring wiring and the composition root
 
-Unit test có thể khởi tạo service bằng constructor và truyền fake trực tiếp. Nhưng nó không chứng minh Spring tạo đúng bean, profile được kích hoạt hay dependency được inject đúng implementation.
+Unit tests can instantiate services via constructors and pass fakes directly. However, they do not prove Spring creates the right beans, activates profiles, or injects the right implementations.
 
-Khi cấu hình Spring là điều cần kiểm tra, dùng context test với phạm vi vừa đủ:
+When Spring configuration needs verification, use context tests with just enough scope:
 
-- `@WebMvcTest` để kiểm tra controller, binding và validation; thay application service bằng bean test.
-- `@DataJpaTest` để kiểm tra JPA repository và mapping với database phù hợp.
-- `@SpringBootTest` khi cần xác minh nhiều cấu hình và bean cùng hoạt động; tránh dùng cho mọi unit test vì chi phí khởi động cao.
-- `ApplicationContextRunner` hoặc context slice phù hợp để kiểm tra một nhóm auto-configuration hoặc conditional bean.
+- `@WebMvcTest` to verify controllers, binding, and validation; substitute application services with test beans.
+- `@DataJpaTest` to verify JPA repositories and mappings against a suitable database.
+- `@SpringBootTest` when verifying multiple configurations and beans working together; avoid using it for every unit test due to startup cost.
+- `ApplicationContextRunner` or suitable context slices to verify auto-configurations or conditional beans.
 
-Ví dụ, nếu hai adapter cùng implement `PaymentGateway`, cần test cấu hình để xác minh qualifier/profile chọn đúng implementation. Một unit test khởi tạo service trực tiếp sẽ không bắt được lỗi thiếu bean hoặc ambiguity của Spring.
+For example, if two adapters implement `PaymentGateway`, configuration tests are needed to verify qualifiers/profiles select the intended implementation. A unit test constructing the service directly will not catch missing-bean or bean-ambiguity errors in Spring.
 
-## 11. Cô lập dữ liệu và giữ test ổn định
+## 11. Isolating data and keeping tests stable
 
-Hạ tầng thật làm test có giá trị tích hợp cao hơn nhưng cũng tăng trách nhiệm dọn dẹp. Một test tốt cần dữ liệu độc lập và kết quả có thể lặp lại.
+Real infrastructure gives stronger integration evidence but increases cleanup responsibilities. Good tests require isolated data and repeatable results.
 
-- Tạo dữ liệu riêng cho từng test, dùng ID ngẫu nhiên hoặc namespace riêng nếu phù hợp.
-- Dọn dữ liệu sau test bằng transaction rollback, truncate có kiểm soát hoặc database/container riêng.
-- Không để test phụ thuộc thứ tự chạy hoặc dữ liệu còn sót từ test trước.
-- Chỉ dùng thời gian cố định qua `Clock` khi kiểm tra deadline, expiration hoặc lịch.
-- Không gọi API production hoặc gửi email thật trong test tự động.
-- Cấu hình timeout và giới hạn tài nguyên cho container, broker và server test.
-- Nếu test dùng chung container, bảo đảm dữ liệu được cô lập bằng schema/database hoặc cleanup rõ ràng.
+- Create separate data per test, using random IDs or dedicated namespaces where appropriate.
+- Clean up after tests via transaction rollback, controlled truncation, or isolated databases/containers.
+- Never let tests depend on execution order or leftover data from previous tests.
+- Use fixed time via `Clock` when testing deadlines, expirations, or schedules.
+- Never call production APIs or send real emails in automated tests.
+- Configure timeouts and resource limits for containers, brokers, and test servers.
+- If tests share a container, ensure data is isolated by schema/database or explicit cleanup.
 
-Test tích hợp thất bại ngẫu nhiên thường là dấu hiệu có trạng thái dùng chung, thời gian chờ thiếu kiểm soát, cổng xung đột hoặc phụ thuộc mạng ngoài. Đừng bỏ qua flaky test vì nó làm giảm niềm tin vào cả bộ kiểm thử.
+Flaky integration tests usually indicate shared state, uncontrolled wait times, port conflicts, or external network dependencies. Do not ignore flaky tests because they undermine confidence in the entire test suite.
 
-## 12. Một ví dụ quyết định theo câu hỏi kiểm thử
+## 12. An example of deciding based on the test question
 
-Giả sử nhóm đang xây dựng chức năng đặt hàng và cần chọn cách test cho từng câu hỏi:
+Suppose the team is building an ordering feature and needs to choose how to test each question:
 
-| Câu hỏi cần trả lời | Cách test phù hợp | Vì sao |
+| Question to answer | Appropriate test approach | Why |
 |---|---|---|
-| Đơn trống có bị từ chối không? | Unit test với `Order` thật | Cần chứng minh invariant của entity |
-| Khách hàng không tồn tại có làm use case dừng trước khi lưu không? | Unit test application service với stub/mock repository | Cần điều khiển kết quả lookup và kiểm tra hành vi use case |
-| Repository có lưu đúng quan hệ dòng hàng không? | Integration test với PostgreSQL | Cần chứng minh mapping và persistence thực |
-| API có trả 400 khi request thiếu trường bắt buộc không? | MVC slice test với MockMvc | Cần chứng minh binding và validation của Spring MVC |
-| Adapter có gửi đúng idempotency key đến cổng thanh toán không? | Test adapter với HTTP stub server | Cần quan sát HTTP request thực |
-| Hai thao tác order và outbox có rollback cùng nhau không? | Integration test với database và transaction manager thật | Cần chứng minh tính nguyên tử của transaction |
-| Spring có chọn đúng adapter theo profile production không? | Context test với profile và cấu hình tương ứng | Cần chứng minh composition root và bean wiring |
+| Are empty orders rejected? | Unit test with real `Order` | Must prove entity invariant |
+| Does a missing customer stop the use case before saving? | Application service unit test with stub/mock repository | Need to control lookup result and verify use case behavior |
+| Does the repository save order line relationships properly? | Integration test with PostgreSQL | Must prove real mapping and persistence |
+| Does the API return 400 when required fields are missing? | MVC slice test with MockMvc | Must prove Spring MVC binding and validation |
+| Does the adapter send the right idempotency key to the payment gateway? | Adapter test with HTTP stub server | Must observe actual HTTP request |
+| Do order and outbox operations roll back together? | Integration test with real database and transaction manager | Must prove transaction atomicity |
+| Does Spring select the right adapter for the production profile? | Context test with matching profile and configuration | Must prove composition root and bean wiring |
 
-Không cần chạy tất cả các test này trong mỗi thay đổi. Hãy chọn test gần nhất với rủi ro của thay đổi và duy trì một tập test tích hợp đủ bao phủ các ranh giới quan trọng.
+You do not need to run all of these tests on every single change. Pick tests closest to the risk of the change and maintain an integration suite covering key boundaries.
 
-## 13. Các dấu hiệu chọn sai test double
+## 13. Signs of choosing the wrong test double
 
-- **Mock quá sâu:** test xác minh nhiều lời gọi nội bộ, dễ vỡ khi refactor và ít nói về hành vi.
-- **Fake quá đơn giản nhưng dùng để kết luận về database:** fake không có SQL, transaction, khóa hay constraint như database thật.
-- **Stub không phản ánh hợp đồng lỗi:** test chỉ dùng phản hồi thành công nên bỏ qua timeout, lỗi xác thực hoặc kết quả từ chối.
-- **Dùng hạ tầng thật cho mọi test:** suite chậm, khó chạy local và làm việc phát triển thường ngày nặng nề.
-- **Dùng hạ tầng giả cho thuộc tính cần chứng minh:** mock broker không chứng minh ack; mock repository không chứng minh mapping.
-- **Mock chính đối tượng đang kiểm tra:** test không chạy logic cần xác minh.
-- **Không cô lập dữ liệu:** kết quả phụ thuộc thứ tự hoặc môi trường chạy.
-- **Không kiểm tra cấu hình thật:** unit test pass nhưng Spring context không khởi động do thiếu hoặc trùng bean.
+- **Over-mocking:** tests verify many internal calls, break easily on refactoring, and say little about behavior.
+- **Overly simple fake used to draw conclusions about the database:** fakes lack SQL, transactions, locks, or constraints of a real database.
+- **Stubs that omit error contracts:** tests only supply success responses, missing timeouts, auth failures, or rejections.
+- **Using real infrastructure for every test:** suites become slow, hard to run locally, and burdensome for daily development.
+- **Using fake infrastructure for the property under proof:** a mocked broker does not prove acks; a mocked repository does not prove mappings.
+- **Mocking the object under test itself:** tests do not execute the logic being verified.
+- **Unisolated data:** outcomes depend on execution order or environment.
+- **Unverified real configuration:** unit tests pass while the Spring context fails to start due to missing or duplicate beans.
 
-## 14. Quy trình chọn mock, stub, fake hay hạ tầng thật
+## 14. Process for choosing mocks, stubs, fakes, or real infrastructure
 
-Trước khi viết test, hãy trả lời lần lượt:
+Before writing a test, answer in order:
 
-1. **Thuộc tính nào cần chứng minh?** Hành vi nghiệp vụ, tương tác, mapping, transaction, giao thức hay cấu hình?
-2. **Ranh giới nào chứa thuộc tính đó?** Entity, application service, repository, adapter HTTP, broker hay Spring container?
-3. **Có thể dùng đối tượng thật mà không kéo theo hạ tầng không?** Nếu có, ưu tiên đối tượng thật cho logic đang kiểm tra.
-4. **Cần điều khiển câu trả lời hay xác minh tương tác?** Dùng stub cho câu trả lời; mock khi tương tác là một phần của hợp đồng.
-5. **Cần trạng thái thay thế có hành vi không?** Dùng fake nếu nó đủ đơn giản và có ý nghĩa.
-6. **Thuộc tính phụ thuộc công nghệ thật không?** Dùng database, broker, HTTP server hoặc Spring context tương thích để lấy bằng chứng.
-7. **Có cô lập và dọn dẹp được không?** Xác định dữ liệu, timeout, lifecycle và cleanup trước khi thêm test hạ tầng.
-8. **Test đang kiểm tra hành vi hay chi tiết triển khai?** Nếu refactor không đổi hành vi mà test vẫn hỏng hàng loạt, hãy xem lại mức độ mock và assertion.
+1. **Which property must be proven?** Business behavior, interaction, mapping, transaction, protocol, or wiring?
+2. **Which boundary holds that property?** Entity, application service, repository, HTTP adapter, broker, or Spring container?
+3. **Can real objects be used without pulling in infrastructure?** If yes, prefer real objects for the logic under test.
+4. **Do you need to control a response or verify an interaction?** Use stubs for responses; mocks when interactions are part of the contract.
+5. **Do you need stateful substitute behavior?** Use a fake if it stays simple and meaningful.
+6. **Does the property depend on real technology?** Use a compatible database, broker, HTTP server, or Spring context for evidence.
+7. **Can it be isolated and cleaned up?** Plan data, timeouts, lifecycle, and cleanup before adding infrastructure tests.
+8. **Does the test check behavior or implementation details?** If non-behavioral refactoring breaks tests en masse, review your mocking and assertions.
 
-Không có một tỷ lệ mock/fake/integration cố định đúng cho mọi dự án. Một hệ thống có nhiều quy tắc miền có thể có nhiều unit test với đối tượng thật; một hệ thống tích hợp nhiều dịch vụ có thể cần nhiều contract và integration test hơn. Điều quan trọng là mỗi test cung cấp bằng chứng đúng với mục tiêu của nó.
+There is no fixed mock/fake/integration ratio right for every project. A domain-heavy system may have many unit tests with real objects; an integration-heavy system may need more contract and integration tests. What matters is that each test provides evidence matching its goal.
 
-Khi lựa chọn mock, stub, fake hoặc hạ tầng thật dựa trên điều cần chứng minh, bộ kiểm thử sẽ có ranh giới rõ: test nhỏ xác minh logic nhanh, test tích hợp xác minh công nghệ và kết nối thật, còn test cấu hình xác minh ứng dụng được lắp ráp đúng. Nhờ vậy, kiến trúc phân tầng vừa dễ kiểm tra từng trách nhiệm, vừa có bằng chứng rằng các tầng phối hợp chính xác khi chạy cùng nhau.
+When choosing mocks, stubs, fakes, or real infrastructure based on what must be proven, the test suite gains clear boundaries: small tests verify logic quickly, integration tests verify real technology and connections, and configuration tests verify the application is wired properly. As a result, a layered architecture remains easy to test per responsibility while providing evidence that layers work accurately together at runtime.

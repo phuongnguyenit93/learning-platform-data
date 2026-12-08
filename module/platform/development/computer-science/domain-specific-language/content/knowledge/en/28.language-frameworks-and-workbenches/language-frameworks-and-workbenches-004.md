@@ -1,51 +1,51 @@
-# Framework Parser Combinator cho DSL
+# Parser Combinator Frameworks for DSLs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích parser combinator và cách xây parser từ những thành phần nhỏ có thể kết hợp.
-- Phân biệt parser combinator với parser sinh từ grammar generator và parser viết thủ công.
-- Hiểu mô hình parser như một phép biến đổi trên input, kết quả và trạng thái đọc.
-- Sử dụng primitive parser và các combinator như sequence, choice, map, bind, many, optional và separated list.
-- Thiết kế parser cho biểu thức, câu lệnh, block và cấu trúc lồng nhau của DSL.
-- Xử lý precedence, associativity, left recursion và backtracking.
-- Tạo AST có kiểu, source span và diagnostic hữu ích.
-- Tổ chức parser framework thành các module có thể tái sử dụng trong workbench.
-- Kiểm thử parser với input hợp lệ, input sai, trường hợp biên và dữ liệu ngẫu nhiên.
+- Explain parser combinators and how to build parsers from small composable components.
+- Distinguish parser combinators from grammar-generator parsers and handwritten parsers.
+- Understand the parser model as a transformation over input, results, and read state.
+- Use primitive parsers and combinators such as sequence, choice, map, bind, many, optional, and separated lists.
+- Design parsers for expressions, statements, blocks, and nested DSL structures.
+- Handle precedence, associativity, left recursion, and backtracking.
+- Build typed ASTs with source spans and helpful diagnostics.
+- Organize a parser framework into reusable modules within a workbench.
+- Test parsers with valid inputs, invalid inputs, boundary cases, and randomized data.
 
-## 1. Parser combinator là gì?
+## 1. What Is a Parser Combinator?
 
-Parser combinator là một kỹ thuật xây dựng bộ phân tích cú pháp bằng cách kết hợp các parser nhỏ thành parser lớn hơn. Mỗi parser nhận một phần input, cố gắng nhận diện một cấu trúc và trả về kết quả cùng vị trí đọc tiếp theo. Các hàm kết hợp (combinator) cho phép nối parser, chọn giữa các parser, lặp parser hoặc biến đổi kết quả.
+A parser combinator is a technique for building parsers by combining smaller parsers into larger ones. Each parser takes a slice of input, attempts to recognize a construct, and returns a result along with the next read position. Combination functions (combinators) let you sequence parsers, choose between parsers, repeat parsers, or transform results.
 
-Thay vì mô tả toàn bộ grammar trong một tệp đặc tả riêng rồi dùng công cụ sinh parser, lập trình viên có thể viết grammar bằng chính ngôn ngữ lập trình chủ. Một parser cho số nguyên có thể được kết hợp với parser cho dấu cộng và parser cho biểu thức để tạo parser số học.
+Instead of describing an entire grammar in a separate specification file and running a parser generator tool, programmers can write the grammar directly in the host programming language. An integer parser can be combined with a plus-sign parser and an expression parser to form an arithmetic parser.
 
-Ví dụ DSL:
+DSL example:
 
 ~~~text
 let total = quantity * unitPrice + shippingFee
 ~~~
 
-Có thể xây parser theo các lớp:
+A parser can be built in layers:
 
-- Parser nhận diện từ khóa let.
-- Parser nhận diện tên biến.
-- Parser nhận diện dấu gán.
-- Parser nhận diện biểu thức.
-- Parser kết hợp các phần trên thành một khai báo biến.
+- A parser recognizing the `let` keyword.
+- A parser recognizing a variable name.
+- A parser recognizing the assignment operator.
+- A parser recognizing an expression.
+- A parser combining those parts into a variable declaration.
 
-Mỗi thành phần có thể được kiểm thử độc lập và tái sử dụng trong nhiều rule khác nhau.
+Each component can be tested independently and reused across multiple rules.
 
-Parser combinator đặc biệt hữu ích khi DSL cần grammar có thể cấu hình, grammar phụ thuộc ngữ cảnh, cú pháp mở rộng theo plugin hoặc workbench cần cung cấp parser cho nhiều loại tài liệu. Nó cũng phù hợp với các DSL nhỏ và vừa mà grammar có thể được mô tả rõ bằng code.
+Parser combinators are particularly useful when a DSL requires a configurable grammar, context-dependent grammar, plugin-extensible syntax, or a workbench that supplies parsers for multiple document types. They also suit small and medium-sized DSLs whose grammars can be expressed clearly in code.
 
-## 2. Ý tưởng cốt lõi: parser là một giá trị có thể kết hợp
+## 2. Core Idea: A Parser Is a Composable Value
 
-Một parser có thể được xem là một hàm nhận input và trả về một trong hai kết quả:
+A parser can be modeled as a function that takes input and returns one of two outcomes:
 
-- Thành công: giá trị đã phân tích và vị trí tiếp tục.
-- Thất bại: thông tin lỗi và vị trí xảy ra lỗi.
+- Success: the parsed value and the continuation position.
+- Failure: error information and the position where the error occurred.
 
-Mô hình đơn giản:
+Simplified model:
 
 ~~~text
 Parser<T> : Input -> ParseResult<T>
@@ -55,23 +55,23 @@ ParseResult<T> =
   | Failure(error, position)
 ~~~
 
-Trong thực tế, parser còn có thể giữ trạng thái lexer, source span, thông tin backtracking, mức độ đã tiêu thụ input và danh sách diagnostic.
+In practice, a parser may also carry lexer state, source spans, backtracking information, how much input was consumed, and a list of diagnostics.
 
-Ví dụ, parser số nguyên nhận input:
+For example, an integer parser receives the input:
 
 ~~~text
 "123 + 4"
 ~~~
 
-Nó trả về giá trị 123 và vị trí ngay sau ký tự 3. Parser tiếp theo có thể bắt đầu từ dấu cách hoặc dấu cộng tùy cách lexer xử lý whitespace.
+It returns the value `123` and the position immediately after the character `'3'`. The next parser may start at the space or the plus sign depending on how the lexer or parser handles whitespace.
 
-### 2.1. Parser không nhất thiết phải tạo AST ngay
+### 2.1. A Parser Need Not Build an AST Immediately
 
-Một parser có thể trả về giá trị literal, token, AST node, cấu trúc dữ liệu trung gian hoặc kết quả validation cú pháp. Với compiler DSL, kết quả thường là AST có kiểu. Với editor, parser có thể tạo syntax tree giữ token và source trivia. Với parser cấu hình, nó có thể trả về object cấu hình trực tiếp.
+A parser can return literal values, tokens, AST nodes, intermediate data structures, or syntax validation results. In a DSL compiler, the result is typically a typed AST. In an editor, the parser may produce a syntax tree preserving tokens and source trivia. In a configuration parser, it may return configuration objects directly.
 
-### 2.2. Combinator là hàm nhận parser và trả parser
+### 2.2. Combinators Are Functions Taking Parsers and Returning Parsers
 
-Ví dụ khái niệm:
+Conceptual examples:
 
 ~~~text
 map(parser, transform)
@@ -81,42 +81,42 @@ many(parser)
 optional(parser)
 ~~~
 
-Các combinator này tạo parser mới. Parser mới vẫn có cùng giao diện, nên có thể tiếp tục kết hợp với những parser khác.
+These combinators construct new parsers. Because a new parser shares the same interface, it can be combined further with other parsers.
 
-### 2.3. Tính thành phần
+### 2.3. Compositionality
 
-Một parser cho biểu thức không cần biết cách parser đọc tên biến hoạt động ra sao. Nó chỉ sử dụng parser tên biến đã có. Điều này tạo ra sự phân tách rõ giữa các quy tắc từ vựng, cú pháp và ngữ nghĩa.
+An expression parser does not need to know how the variable-name parser works internally. It simply invokes the existing variable-name parser. This creates a clean separation between lexical, syntactic, and semantic rules.
 
-## 3. Parser combinator và các cách xây parser khác
+## 3. Parser Combinators vs. Other Parsing Approaches
 
-Có nhiều phương pháp triển khai parser. Không có một phương pháp tốt nhất cho mọi DSL.
+There are several ways to implement parsers. No single approach is best for every DSL.
 
-| Cách xây dựng | Cách mô tả grammar | Ưu điểm | Hạn chế thường gặp |
+| Approach | How Grammar Is Described | Strengths | Common Limitations |
 |---|---|---|---|
-| Parser combinator | Hàm và combinator trong code | Thành phần nhỏ, tái sử dụng, dễ cấu hình | Có thể khó đọc khi grammar lớn và lồng sâu |
-| Parser generator | Grammar khai báo, công cụ sinh code | Grammar tập trung, phân tích tĩnh tốt | Cần bước sinh code và quản lý toolchain |
-| Recursive descent thủ công | Hàm cho từng quy tắc | Dễ kiểm soát và debug | Có thể lặp code nếu không trừu tượng hóa |
-| Pratt parser | Hàm xử lý biểu thức theo binding power | Rất phù hợp cho expression grammar | Cần tự tổ chức phần grammar còn lại |
-| PEG parser | Grammar theo thứ tự ưu tiên | Hỗ trợ ordered choice và lookahead | Backtracking và thứ tự rule cần được hiểu rõ |
-| GLR/Earley/LR | Thuật toán parser tổng quát | Xử lý grammar phức tạp | Cấu hình và runtime có thể phức tạp hơn |
+| Parser combinators | Functions and combinators in code | Small components, reusable, easy to configure | Can become hard to read for large, deeply nested grammars |
+| Parser generator | Declarative grammar, code generation tool | Centralized grammar, strong static analysis | Requires a code-gen step and toolchain management |
+| Handwritten recursive descent | Functions per rule | Easy to control and debug | Can duplicate code without abstraction |
+| Pratt parser | Functions handling expressions via binding power | Very well suited for expression grammars | Must organize the rest of the grammar separately |
+| PEG parser | Prioritized choice grammar | Supports ordered choice and lookahead | Backtracking and rule ordering must be well understood |
+| GLR/Earley/LR | General parsing algorithms | Handles complex grammars | Configuration and runtime can be more complex |
 
-Parser combinator thường tạo ra parser kiểu recursive descent hoặc parser theo phong cách PEG. Cách hoạt động cụ thể phụ thuộc thư viện: một số thư viện backtracking tự động, một số yêu cầu đánh dấu điểm thử, một số hỗ trợ parser incremental.
+Parser combinators typically produce recursive-descent or PEG-style parsers. Exact behavior depends on the library: some libraries backtrack automatically, some require marking backtrack points, and some support incremental parsing.
 
-### 3.1. Khi nên dùng parser combinator
+### 3.1. When to Use Parser Combinators
 
-Phù hợp khi grammar được xây từ nhiều thành phần có thể tái sử dụng, cú pháp mở rộng theo plugin hoặc cấu hình, muốn kiểm thử từng parser nhỏ, cần tích hợp trực tiếp với type system của ngôn ngữ chủ, hoặc DSL có nhiều cú pháp lồng nhau nhưng vẫn có cấu trúc tương đối rõ.
+Suitable when the grammar is built from reusable parts, syntax is extended via plugins or configuration, you want to unit-test small parsers, you need direct integration with the host language's type system, or the DSL has nested syntax with a relatively clear structure.
 
-### 3.2. Khi cần cân nhắc phương pháp khác
+### 3.2. When to Consider Other Approaches
 
-Nếu grammar rất lớn, có nhiều xung đột, yêu cầu phân tích lỗi mạnh hoặc cần toolchain chuẩn hóa, parser generator có thể phù hợp hơn. Nếu DSL chủ yếu là biểu thức với toán tử tùy chỉnh, Pratt parser có thể đơn giản hơn việc dùng combinator tổng quát cho mọi tầng.
+If the grammar is very large, has many conflicts, requires strong static conflict analysis, or needs a standardized toolchain, a parser generator may be more appropriate. If the DSL consists mostly of expressions with custom operators, a Pratt parser can be simpler than using general combinators for every precedence level.
 
-## 4. Primitive parser
+## 4. Primitive Parsers
 
-Primitive parser là những parser cơ bản nhất, thường được framework cung cấp sẵn. Các parser lớn được xây từ chúng.
+Primitive parsers are the most basic parsers, typically provided out of the box by the framework. Larger parsers are built from them.
 
-### 4.1. Nhận diện một ký tự
+### 4.1. Recognizing a Single Character
 
-Một parser có thể nhận đúng một ký tự thỏa điều kiện:
+A parser can match a single character satisfying a predicate:
 
 ~~~text
 char('+')
@@ -124,11 +124,11 @@ satisfy(isDigit)
 anyCharacter
 ~~~
 
-Ví dụ, satisfy(isDigit) nhận một chữ số ở vị trí hiện tại. Nếu ký tự tiếp theo không phải chữ số, parser thất bại.
+For example, `satisfy(isDigit)` matches a digit at the current position. If the next character is not a digit, the parser fails.
 
-### 4.2. Nhận diện chuỗi cố định
+### 4.2. Recognizing a Fixed String
 
-Parser literal nhận một chuỗi chính xác:
+A literal parser matches an exact string:
 
 ~~~text
 string("rule")
@@ -136,27 +136,27 @@ string("when")
 string("then")
 ~~~
 
-Cần xác định keyword boundary. Nếu parser string("if") chấp nhận đầu của identifier "ifdef", lexer hoặc parser cần kiểm tra ký tự tiếp theo để xác nhận đây là từ khóa độc lập.
+Keyword boundaries must be checked. If `string("if")` accepts the beginning of the identifier `"ifdef"`, the lexer or parser must inspect the following character to confirm it is a standalone keyword.
 
-### 4.3. End of input
+### 4.3. End of Input
 
-Parser EOF xác nhận không còn input chưa được xử lý:
+An EOF parser confirms no unprocessed input remains:
 
 ~~~text
 document = sequence(program, eof)
 ~~~
 
-Nếu không có EOF check, parser có thể chấp nhận một chương trình hợp lệ ở đầu file rồi bỏ qua phần rác ở cuối.
+Without an EOF check, the parser might accept a valid program at the start of a file and silently ignore trailing garbage at the end.
 
-### 4.4. Parser thất bại có thông tin
+### 4.4. Informative Parser Failures
 
-Một primitive parser tốt nên trả lỗi có vị trí mong đợi, token hoặc ký tự thực tế, loại parser thất bại, mức độ đã tiêu thụ input và thông tin context nếu có. Thông tin này giúp combinator phía trên tổng hợp diagnostic tốt hơn.
+A good primitive parser should report failures with the expected position, actual character or token, the failing parser kind, how much input was consumed, and context information if available. This lets higher-level combinators synthesize better diagnostics.
 
-## 5. Sequence: kết hợp parser theo thứ tự
+## 5. Sequence: Combining Parsers in Order
 
-Sequence chạy nhiều parser nối tiếp nhau. Tất cả thành phần phải thành công theo đúng thứ tự.
+Sequence runs multiple parsers consecutively. All components must succeed in order.
 
-Ví dụ grammar khai báo biến:
+Variable declaration grammar example:
 
 ~~~text
 variableDeclaration =
@@ -168,23 +168,23 @@ variableDeclaration =
     )
 ~~~
 
-Parser trên nhận cấu trúc:
+The parser above matches:
 
 ~~~text
 let total = quantity * price
 ~~~
 
-Nếu một parser con thất bại, sequence thất bại và cung cấp thông tin về vị trí lỗi.
+If any child parser fails, `sequence` fails and reports the error location.
 
-### 5.1. Giữ kết quả của từng phần
+### 5.1. Keeping Results of Each Part
 
-Một sequence có thể trả tuple:
+A sequence may return a tuple:
 
 ~~~text
 (keywordToken, name, equalsToken, value)
 ~~~
 
-Nhưng AST thường không cần giữ keywordToken và equalsToken như các giá trị semantic. Dùng map để tạo node:
+However, ASTs usually do not need to retain `keywordToken` and `equalsToken` as semantic values. Use `map` to construct the node:
 
 ~~~text
 map(
@@ -193,9 +193,9 @@ map(
 )
 ~~~
 
-### 5.2. Sequence với nhiều thành phần
+### 5.2. Sequences with Multiple Elements
 
-Một block có thể được mô tả:
+A block can be described as:
 
 ~~~text
 block =
@@ -206,17 +206,17 @@ block =
     )
 ~~~
 
-Whitespace và comment có thể được xử lý ở lớp token hoặc bằng parser lexeme combinator bao quanh các parser terminal.
+Whitespace and comments can be handled at the token layer or via a lexeme combinator wrapping terminal parsers.
 
-### 5.3. Sequence không đồng nghĩa với chuỗi ký tự liền nhau
+### 5.3. Sequence Does Not Imply Adjacent Characters
 
-Nếu grammar cho phép whitespace giữa token, parser cần tự xử lý whitespace hoặc sử dụng parser token đã bỏ qua trivia. Không nên giả định sequence sẽ tự bỏ khoảng trắng nếu framework không quy định như vậy.
+If the grammar permits whitespace between tokens, the parser must handle whitespace explicitly or use token parsers that skip trivia. Do not assume `sequence` skips whitespace automatically unless the framework specifies so.
 
-## 6. Choice: chọn một trong nhiều parser
+## 6. Choice: Selecting One of Several Parsers
 
-Choice thử các parser thay thế. Một parser thành công sẽ tạo kết quả; nếu parser đầu thất bại, framework có thể thử parser tiếp theo tùy chính sách backtracking.
+Choice tries alternative parsers. A succeeding parser produces the result; if the first parser fails, the framework may try the next parser depending on its backtracking policy.
 
-Ví dụ một statement có thể là khai báo, gán hoặc expression statement:
+For example, a statement can be a declaration, an assignment, or an expression statement:
 
 ~~~text
 statement =
@@ -227,36 +227,36 @@ statement =
     )
 ~~~
 
-### 6.1. Thứ tự choice
+### 6.1. Choice Ordering
 
-Với ordered choice, thứ tự parser có ý nghĩa. Parser đầu có thể nhận input trước parser sau. Nếu parser đầu chấp nhận một prefix quá rộng, nhánh sau có thể không được thử.
+With ordered choice, parser order matters. An earlier parser can consume input before a later parser runs. If the first parser matches an overly broad prefix, subsequent branches may never be tried.
 
-Ví dụ, nếu identifier parser chạy trước keyword parser mà không có bước phân loại keyword, từ khóa có thể bị nhận thành định danh.
+For example, if an identifier parser runs before a keyword parser without keyword classification, keywords can be misread as identifiers.
 
 ### 6.2. Backtracking
 
-Giả sử parser A đọc một phần input rồi thất bại. Framework có thể không thử parser B nếu A đã tiêu thụ input, quay lại vị trí ban đầu và thử B, chỉ backtrack khi A được bọc trong try/attempt, hoặc dùng lookahead để quyết định nhánh trước khi tiêu thụ.
+Suppose parser A reads part of the input and fails. Depending on framework semantics, it might not try parser B if A already consumed input, might rewind to the start position and try B, might backtrack only when A is wrapped in `try`/`attempt`, or might use lookahead to select a branch before consuming input.
 
-Chính sách phải rõ vì nó ảnh hưởng cả tính đúng đắn và hiệu năng.
+The policy must be explicit because it affects both correctness and performance.
 
-### 6.3. Phân biệt lỗi có tiêu thụ và lỗi không tiêu thụ
+### 6.3. Distinguishing Consumed Failures from Empty Failures
 
-Nhiều framework phân biệt:
+Many frameworks distinguish:
 
-- Empty failure: parser thất bại mà chưa tiêu thụ input.
-- Consumed failure: parser đã tiêu thụ một phần rồi mới thất bại.
+- Empty failure: the parser failed without consuming input.
+- Consumed failure: the parser consumed some input before failing.
 
-Choice thường thử nhánh kế tiếp sau empty failure. Consumed failure có thể được coi là lỗi nghiêm trọng hơn vì parser đã xác định một nhánh và đi sâu vào cấu trúc đó.
+Choice typically tries the next branch after an empty failure. A consumed failure may be treated as a committed error because the parser entered a specific branch and progressed into its structure.
 
-### 6.4. Tránh choice mơ hồ
+### 6.4. Avoiding Ambiguous Choices
 
-Nếu nhiều nhánh có prefix giống nhau, cần thiết kế lookahead hoặc phân biệt token đầu. Nếu không, parser có thể backtrack nhiều lần và tạo diagnostic khó hiểu.
+If multiple branches share a common prefix, design lookahead or factor leading tokens. Otherwise, the parser may backtrack repeatedly and emit confusing diagnostics.
 
-## 7. Mapping và biến đổi kết quả parser
+## 7. Mapping and Transforming Parser Results
 
-Parser thường trả dữ liệu trung gian. Combinator map biến đổi giá trị đó thành node hoặc kiểu dữ liệu mong muốn.
+Parsers often return intermediate data. The `map` combinator transforms that value into the desired node or data type.
 
-Ví dụ:
+Example:
 
 ~~~text
 integer =
@@ -272,15 +272,15 @@ variableDeclaration =
     )
 ~~~
 
-### 7.1. Map không thay đổi cách parser đọc input
+### 7.1. Map Does Not Change How Input Is Read
 
-map chỉ biến đổi kết quả sau khi parser con thành công. Nó không nên tự tiêu thụ thêm input hoặc thay đổi vị trí đọc.
+`map` only transforms the value after the inner parser succeeds. It should not consume extra input or alter the read position.
 
-### 7.2. Bind hoặc flatMap
+### 7.2. Bind or flatMap
 
-Một số parser cần lựa chọn parser tiếp theo dựa trên kết quả vừa đọc. Bind/flatMap hỗ trợ tình huống này.
+Some parsers need to choose the next parser based on the value just parsed. `bind`/`flatMap` supports this case.
 
-Ví dụ, kiểu literal có thể quyết định parser phần giá trị:
+For example, a literal type may determine how the value portion is parsed:
 
 ~~~text
 typedValue =
@@ -289,39 +289,39 @@ typedValue =
     )
 ~~~
 
-Cách này hữu ích với cú pháp phụ thuộc type hoặc directive đã khai báo. Tuy nhiên, parser phụ thuộc dữ liệu có thể làm grammar khó phân tích tĩnh hơn.
+This is useful for syntax dependent on declared types or directives. However, data-dependent parsing can make the grammar harder to analyze statically.
 
-### 7.3. Applicative và monadic style
+### 7.3. Applicative vs. Monadic Style
 
-Sequence và map thường đủ để mô tả nhiều grammar. Bind/flatMap mạnh hơn vì parser sau phụ thuộc kết quả parser trước. Sử dụng bind khi thật sự cần giúp grammar dễ đọc và có thể phân tích cấu trúc tốt hơn.
+`sequence` and `map` usually suffice to express most grammars. `bind`/`flatMap` is more powerful because later parsers depend on earlier results. Restricting `bind` to cases that truly need it keeps the grammar easier to read and analyze structurally.
 
-## 8. Repetition: many, many1 và optional
+## 8. Repetition: `many`, `many1`, and `optional`
 
-Các combinator lặp cho phép mô tả danh sách và phần tử tùy chọn.
+Repetition combinators describe lists and optional elements.
 
-### 8.1. many
+### 8.1. `many`
 
-many(parser) nhận không hoặc nhiều lần xuất hiện:
+`many(parser)` matches zero or more occurrences:
 
 ~~~text
 arguments = many(expression)
 ~~~
 
-Parser có thể trả danh sách rỗng nếu không có phần tử nào.
+The parser can return an empty list if zero elements match.
 
-### 8.2. many1
+### 8.2. `many1`
 
-many1(parser) yêu cầu ít nhất một phần tử:
+`many1(parser)` requires at least one element:
 
 ~~~text
 nonEmptyArguments = many1(expression)
 ~~~
 
-Nếu input không có phần tử phù hợp, parser thất bại.
+If the input has no matching element, the parser fails.
 
-### 8.3. optional
+### 8.3. `optional`
 
-optional(parser) chấp nhận parser có hoặc không:
+`optional(parser)` accepts zero or one occurrence:
 
 ~~~text
 returnStatement =
@@ -331,51 +331,51 @@ returnStatement =
     )
 ~~~
 
-Kết quả có thể là Some(expression) hoặc None.
+The result can be `Some(expression)` or `None`.
 
-### 8.4. Repetition phải bảo đảm tiến triển
+### 8.4. Repetition Must Guarantee Progress
 
-Một lỗi quan trọng là many(parser) với parser có thể thành công mà không tiêu thụ input. Khi đó, vòng lặp có thể lặp vô hạn.
+A classic pitfall is passing a parser to `many(parser)` that can succeed without consuming input. In that case, the loop can run forever.
 
-Ví dụ, optional(identifier) luôn có thể thành công với None mà không di chuyển con trỏ. Đặt nó trực tiếp bên trong many có thể gây vòng lặp vô hạn nếu framework không phát hiện.
+For instance, `optional(identifier)` always succeeds with `None` without advancing the cursor. Placing it directly inside `many` can cause an infinite loop if the framework does not detect it.
 
-Framework nên kiểm tra vị trí trước và sau mỗi lần lặp, báo lỗi nếu parser thành công nhưng không tiến triển, và có giới hạn độ sâu hoặc số lần lặp nếu cần bảo vệ tài nguyên.
+The framework should check the cursor position before and after each iteration, report an error if the parser succeeds without making progress, and enforce depth or iteration limits where resource protection is needed.
 
-### 8.5. Lặp có dấu phân cách
+### 8.5. Separated Lists
 
-Danh sách đối số thường có dấu phẩy:
+Argument lists are commonly comma-separated:
 
 ~~~text
 arguments = separatedBy(expression, symbol(","))
 ~~~
 
-Có thể có hai dạng: sepBy cho phép danh sách rỗng; sepBy1 yêu cầu ít nhất một phần tử. Cần quy định trailing comma có được phép hay không.
+There are typically two variants: `sepBy` allows an empty list; `sepBy1` requires at least one item. Specify explicitly whether trailing commas are permitted.
 
-### 8.6. Danh sách có trailing separator
+### 8.6. Lists with Trailing Separators
 
-Một grammar có thể cho phép:
+A grammar might allow:
 
 ~~~text
 permissions = [Read, Write, Approve,]
 ~~~
 
-Combinator có thể được xây từ separated list cộng optional separator cuối. Phải tránh trường hợp parser tiêu thụ dấu phẩy rồi thất bại ở phần tử tiếp theo mà không thể backtrack đúng.
+A combinator can be built from a separated list plus an optional trailing separator. Avoid letting the parser consume a comma and then fail on the next element without backtracking properly.
 
-## 9. Whitespace, comment và lexeme
+## 9. Whitespace, Comments, and Lexemes
 
-Parser DSL cần xử lý khoảng trắng và comment nhất quán. Có hai kiến trúc phổ biến.
+A DSL parser must handle whitespace and comments consistently. Two architectures are common.
 
-### 9.1. Parser ký tự trực tiếp
+### 9.1. Direct Character-Level Parsing
 
-Mỗi parser quy tắc tự xử lý khoảng trắng. Cách này linh hoạt nhưng dễ lặp và quên xử lý whitespace ở một vị trí.
+Each rule parser handles whitespace directly. This is flexible, but repetitive and prone to forgetting whitespace handling in some rule.
 
-### 9.2. Parser token
+### 9.2. Token-Level Parsing
 
-Lexer tạo token và bỏ qua whitespace/comment không cần thiết. Parser combinator làm việc trên token stream. Cách này giúp grammar gọn hơn, đặc biệt khi DSL có string literal, escape sequence, Unicode identifier, comment nhiều dòng và lexer mode.
+A lexer produces tokens and discards unnecessary whitespace/comments. Parser combinators then run over the token stream. This keeps the grammar cleaner, especially when the DSL has string literals, escape sequences, Unicode identifiers, multi-line comments, and lexer modes.
 
-### 9.3. Lexeme combinator
+### 9.3. Lexeme Combinator
 
-Một combinator lexeme có thể chạy parser token rồi bỏ qua trailing trivia:
+A `lexeme` combinator runs a token parser and then skips trailing trivia:
 
 ~~~text
 lexeme(parser) =
@@ -383,31 +383,31 @@ lexeme(parser) =
     |> keepFirst
 ~~~
 
-Sau đó, keyword, identifier và symbol đều có thể được định nghĩa bằng lexeme.
+Keywords, identifiers, and symbols can then all be defined via `lexeme`.
 
-### 9.4. Space consumer
+### 9.4. Space Consumer
 
-Một space consumer nhận các khoảng trắng và comment được phép. Cần xác định nó xử lý dấu cách, tab, LF và CRLF, comment một dòng, comment nhiều dòng, comment lồng nhau nếu DSL hỗ trợ.
+A space consumer accepts permitted whitespace and comments. Specify whether it handles spaces, tabs, LF and CRLF, single-line comments, multi-line comments, and nested comments if supported by the DSL.
 
-### 9.5. Whitespace nhạy theo ngữ cảnh
+### 9.5. Context-Sensitive Whitespace
 
-Một DSL indentation-sensitive không thể xóa toàn bộ whitespace trước khi parse. Khi đó, lexer cần phát token INDENT và DEDENT hoặc parser cần quan sát cột đầu dòng.
+An indentation-sensitive DSL cannot strip all whitespace prior to parsing. In such cases, the lexer must emit `INDENT` and `DEDENT` tokens, or the parser must track leading column positions.
 
-## 10. Xây grammar biểu thức
+## 10. Building Expression Grammars
 
-Biểu thức thường là phần khó nhất của DSL vì có nhiều mức precedence và associativity.
+Expressions are often the trickiest part of a DSL because of multiple precedence levels and associativity rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 total = base + quantity * unitPrice
 ~~~
 
-Phép nhân cần được nhóm trước phép cộng.
+Multiplication must bind tighter than addition.
 
-### 10.1. Grammar theo tầng precedence
+### 10.1. Precedence-Layered Grammars
 
-Một cách phổ biến là định nghĩa mỗi mức thành một parser:
+A common approach defines each precedence level as its own parser:
 
 ~~~text
 expression = comparison
@@ -438,41 +438,41 @@ primary =
     )
 ~~~
 
-Trong đó chainLeft là combinator hoặc helper để phân tích dãy toán hạng với toán tử kết hợp trái.
+Here `chainLeft` is a combinator or helper that parses a sequence of operands with left-associative operators.
 
 ### 10.2. Associativity
 
-Với phép trừ, biểu thức:
+For subtraction, the expression:
 
 ~~~text
 10 - 3 - 2
 ~~~
 
-thường được hiểu là:
+is typically interpreted as:
 
 ~~~text
 (10 - 3) - 2
 ~~~
 
-Đây là left associativity. Một phép lũy thừa có thể kết hợp phải:
+This is left associativity. Exponentiation may be right-associative:
 
 ~~~text
 2 ^ 3 ^ 2
 ~~~
 
-thành:
+becoming:
 
 ~~~text
 2 ^ (3 ^ 2)
 ~~~
 
-Parser phải mã hóa đúng quy tắc của từng toán tử.
+The parser must encode the exact rule for each operator.
 
-### 10.3. Chain combinator
+### 10.3. Chain Combinators
 
-chainLeft(parser, operator) có thể parse toán hạng đầu, parse một cặp toán tử và toán hạng tiếp theo, kết hợp kết quả theo thứ tự trái sang phải và lặp đến khi không còn toán tử.
+`chainLeft(parser, operator)` parses the first operand, then parses pairs of operator and operand, folding results left-to-right until no operator remains.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 function chainLeft(term, operator):
@@ -480,94 +480,94 @@ function chainLeft(term, operator):
         |> foldLeft
 ~~~
 
-### 10.4. Prefix và postfix operator
+### 10.4. Prefix and Postfix Operators
 
-Prefix operator đứng trước toán hạng, ví dụ phủ định logic hoặc dấu âm. Postfix operator đứng sau, ví dụ kiểm tra null hoặc toán tử hậu tố do DSL định nghĩa. Nếu DSL hỗ trợ, cần quy định precedence của chúng so với call và property access.
+Prefix operators precede operands, such as logical negation or unary minus. Postfix operators follow operands, such as null checks or DSL-defined postfix operators. If supported, define their precedence relative to calls and property access.
 
-### 10.5. Function call và property access
+### 10.5. Function Calls and Property Access
 
-Các cấu trúc:
+Constructs like:
 
 ~~~text
 customer.address.city
 calculate(order.total)
 ~~~
 
-thường có precedence cao. Có thể xây parser postfix để nối chuỗi truy cập thuộc tính và lời gọi vào một primary expression.
+typically have high precedence. You can build a postfix parser that chains property accesses and calls onto a primary expression.
 
-## 11. Left recursion và cách xử lý
+## 11. Left Recursion and How to Handle It
 
-Một grammar có left recursion nếu quy tắc gọi lại chính nó ở vị trí đầu tiên mà không tiêu thụ input.
+A grammar exhibits left recursion if a rule invokes itself in the first position without consuming input.
 
-Ví dụ:
+Example:
 
 ~~~text
 Expression = Expression "+" Term | Term
 ~~~
 
-Nếu triển khai bằng recursive descent trực tiếp, parser có thể gọi chính nó vô hạn trước khi đọc ký tự nào.
+If implemented directly via recursive descent, the parser can recurse infinitely on itself before reading a single character.
 
-### 11.1. Loại bỏ left recursion
+### 11.1. Eliminating Left Recursion
 
-Có thể chuyển grammar sang dạng không đệ quy trái:
+The grammar can be rewritten into a non-left-recursive form:
 
 ~~~text
 Expression = Term ("+" Term)*
 ~~~
 
-Sau đó fold danh sách toán tử và toán hạng thành AST kết hợp trái.
+Then fold the list of operators and operands into a left-associative AST.
 
-### 11.2. Dùng chain combinator
+### 11.2. Using Chain Combinators
 
-chainLeft là cách tự nhiên để mô tả chuỗi phép toán kết hợp trái mà không cần left recursion.
+`chainLeft` is a natural way to express left-associative operator chains without left recursion.
 
-### 11.3. Pratt parser
+### 11.3. Pratt Parsers
 
-Với expression grammar có nhiều toán tử, Pratt parser dùng binding power để quyết định mức ưu tiên. Nó có thể được dùng như một thành phần trong framework parser combinator.
+For expression grammars with many operators, a Pratt parser uses binding power to determine precedence. It can be integrated as a component inside a parser combinator framework.
 
-### 11.4. Packrat hoặc memoization
+### 11.4. Packrat or Memoization
 
-Một số parser framework hỗ trợ memoization để tránh tính lại parser tại cùng vị trí. Memoization có thể hỗ trợ một số dạng grammar đệ quy, nhưng không tự động giải quyết mọi left recursion. Cần biết chính xác thư viện hỗ trợ loại grammar nào.
+Some parser frameworks support memoization to avoid re-evaluating parsers at the same position. Memoization can support certain recursive grammars, though it does not automatically solve all forms of left recursion. Know exactly which grammar classes your library supports.
 
-## 12. Lookahead, try và backtracking
+## 12. Lookahead, `try`, and Backtracking
 
-Backtracking cho phép parser thử một cách phân tích rồi quay lại nếu thất bại.
+Backtracking allows the parser to try one parse path and rewind if it fails.
 
-### 12.1. Lookahead dương
+### 12.1. Positive Lookahead
 
-Lookahead kiểm tra parser có thể thành công mà không tiêu thụ input:
+Lookahead checks whether a parser can succeed without consuming input:
 
 ~~~text
 lookAhead(keyword("rule"))
 ~~~
 
-Nó hữu ích để chọn nhánh hoặc kiểm tra prefix.
+It is useful for choosing branches or checking prefixes.
 
-### 12.2. Lookahead phủ định
+### 12.2. Negative Lookahead
 
-Negative lookahead thành công khi parser được kiểm tra thất bại. Ví dụ, identifier có thể đọc các ký tự cho đến khi gặp delimiter không thuộc identifier.
+Negative lookahead succeeds when the inner parser fails. For instance, an identifier can consume characters until encountering a non-identifier delimiter.
 
-### 12.3. Try hoặc attempt
+### 12.3. `try` or `attempt`
 
-Một combinator try có thể cho phép backtrack kể cả khi parser con đã tiêu thụ một phần input. Nó hữu ích với các nhánh có prefix chung, nhưng dùng quá nhiều có thể làm lỗi bị lùi về vị trí đầu và làm parser thử lại nhiều lần.
+A `try` combinator allows backtracking even when the inner parser already consumed part of the input. It helps with branches sharing prefixes, though overusing it can push errors back to the start position and force repeated re-parsing.
 
-### 12.4. Backtracking có chi phí
+### 12.4. Backtracking Has a Cost
 
-Nếu nhiều nhánh cùng thử lại một đoạn input dài, thời gian parse có thể tăng mạnh. Với grammar mơ hồ, một số trường hợp có thể tạo độ phức tạp rất lớn.
+If multiple branches repeatedly re-parse a long input segment, parse time can spike sharply. On ambiguous grammars, certain inputs can exhibit severe computational complexity.
 
-Nên dùng lookahead để phân biệt nhánh sớm, đặt nhánh đặc hiệu trước nhánh tổng quát, tránh backtracking không giới hạn, dùng memoization khi phù hợp và thiết kế grammar ít mơ hồ.
+Use lookahead to distinguish branches early, place specific branches before general ones, avoid unbounded backtracking, use memoization where appropriate, and keep grammars minimally ambiguous.
 
-### 12.5. Cut hoặc commit
+### 12.5. `cut` or `commit`
 
-Một số framework có combinator commit/cut để nói rằng khi đã nhận diện prefix đủ đặc trưng, không thử nhánh khác nữa. Điều này giúp tránh backtracking và cải thiện diagnostic.
+Some frameworks provide a `commit`/`cut` combinator indicating that once a sufficiently distinctive prefix is recognized, no other branches should be tried. This avoids backtracking and improves diagnostics.
 
-Ví dụ, sau khi đọc keyword rule và dấu nháy mở tên rule, parser có thể commit vào grammar rule declaration.
+For example, after reading the `rule` keyword and the opening quote of the rule name, the parser can commit to the rule declaration branch.
 
-## 13. Parser cho cấu trúc DSL
+## 13. Parsers for DSL Constructs
 
-Parser combinator giúp xây các quy tắc lớn từ parser nhỏ.
+Parser combinators build larger rules from small parsers.
 
-### 13.1. Identifier
+### 13.1. Identifiers
 
 ~~~text
 identifier =
@@ -580,11 +580,11 @@ identifier =
     )
 ~~~
 
-Quy tắc ký tự đầu và ký tự tiếp theo phải theo đặc tả DSL. Nếu có Unicode, cần dùng Unicode category và chính sách normalization đã được công bố.
+Start and continuation character rules must match the DSL specification. If Unicode is allowed, use Unicode categories and a documented normalization policy.
 
-### 13.2. Literal
+### 13.2. Literals
 
-Một parser literal có thể chọn giữa số, chuỗi, boolean và null:
+A literal parser can choose between numbers, strings, booleans, and null:
 
 ~~~text
 literal =
@@ -596,9 +596,9 @@ literal =
     )
 ~~~
 
-Thứ tự và cách nhận diện keyword cần tránh việc trueValue bị phân tích thành boolean true rồi còn Value.
+Ordering and keyword recognition must prevent `trueValue` from parsing as boolean `true` followed by leftover `Value`.
 
-### 13.3. Property access
+### 13.3. Property Access
 
 ~~~text
 propertyAccess =
@@ -608,9 +608,9 @@ propertyAccess =
     )
 ~~~
 
-Kết quả có thể là một danh sách tên hoặc một cây truy cập lồng nhau.
+The result can be a list of names or a nested access tree.
 
-### 13.4. Function call
+### 13.4. Function Calls
 
 ~~~text
 functionCall =
@@ -622,9 +622,9 @@ functionCall =
     )
 ~~~
 
-Nếu DSL hỗ trợ named argument, parser cần phân biệt đối số vị trí và đối số có tên.
+If the DSL supports named arguments, the parser must distinguish positional arguments from named arguments.
 
-### 13.5. Block
+### 13.5. Blocks
 
 ~~~text
 block =
@@ -635,9 +635,9 @@ block =
     )
 ~~~
 
-Nếu block có thể rỗng, many(statement) phù hợp. Nếu bắt buộc ít nhất một statement, dùng many1.
+If a block may be empty, `many(statement)` fits. If at least one statement is required, use `many1`.
 
-### 13.6. Rule declaration
+### 13.6. Rule Declarations
 
 ~~~text
 ruleDeclaration =
@@ -652,13 +652,13 @@ ruleDeclaration =
     |> buildRule
 ~~~
 
-Parser thực tế cần xử lý comment, source span và diagnostic cho từng thành phần.
+A production parser must also handle comments, source spans, and diagnostics for each component.
 
-## 14. Tạo AST và giữ source span
+## 14. Building ASTs and Preserving Source Spans
 
-Parser thường tạo AST để các bước sau có thể kiểm tra kiểu, tối ưu và sinh mã.
+Parsers usually produce ASTs so subsequent phases can check types, optimize, and generate code.
 
-Ví dụ:
+Example:
 
 ~~~text
 BinaryExpression {
@@ -672,163 +672,163 @@ BinaryExpression {
 }
 ~~~
 
-### 14.1. AST có kiểu
+### 14.1. Typed ASTs
 
-Mỗi node nên có kiểu rõ ràng. Điều này giúp semantic analysis tránh phải đoán node đang chứa dữ liệu gì.
+Every node should have an explicit type. This keeps semantic analysis from guessing what data a node holds.
 
-Ví dụ:
-- LiteralExpression.
-- IdentifierExpression.
-- BinaryExpression.
-- FunctionCallExpression.
-- VariableDeclaration.
-- ConditionalStatement.
-- RuleDeclaration.
+Examples:
+- `LiteralExpression`.
+- `IdentifierExpression`.
+- `BinaryExpression`.
+- `FunctionCallExpression`.
+- `VariableDeclaration`.
+- `ConditionalStatement`.
+- `RuleDeclaration`.
 
-### 14.2. Source span
+### 14.2. Source Spans
 
-Mỗi node có thể lưu offset bắt đầu, offset kết thúc, dòng và cột nếu cần, cùng source file hoặc document ID. Source span giúp diagnostic trỏ đúng đoạn code.
+Each node can record its start offset, end offset, line and column if needed, and source file or document ID. Source spans let diagnostics highlight the exact code region.
 
-### 14.3. Token span và node span
+### 14.3. Token Spans vs. Node Spans
 
-Token span mô tả vị trí token. Node span bao phủ toàn cấu trúc cú pháp. Ví dụ, span của FunctionCall có thể bắt đầu ở tên hàm và kết thúc sau dấu ngoặc đóng.
+A token span records the location of a single token. A node span covers the entire syntactic construct. For example, the span of a `FunctionCall` can start at the function name and end after the closing parenthesis.
 
-### 14.4. Giữ comment và trivia
+### 14.4. Preserving Comments and Trivia
 
-AST có thể bỏ comment để gọn. Nếu workbench cần formatter, documentation hoặc refactoring, có thể dùng CST hoặc gắn trivia vào token/node.
+An AST may discard comments for conciseness. If the workbench requires a formatter, documentation extractor, or refactoring tools, use a CST or attach trivia to tokens/nodes.
 
-### 14.5. Node tổng hợp
+### 14.5. Synthetic Nodes
 
-Một số node được tạo bởi parser hoặc bước desugaring, không tương ứng trực tiếp với token nguồn. Cần đánh dấu synthetic node hoặc giữ origin mapping để công cụ giải thích được nguồn gốc.
+Some nodes are produced by the parser or a desugaring pass and do not map directly to source tokens. Mark synthetic nodes or maintain origin mappings so tools can explain where they came from.
 
-## 15. Xử lý lỗi và diagnostic
+## 15. Error Handling and Diagnostics
 
-Parser không chỉ cần biết thành công hay thất bại. Một framework hữu ích cần tạo lỗi dễ hiểu.
+A parser needs to do more than just report pass or fail. A practical framework must generate clear error messages.
 
-### 15.1. Expected token
+### 15.1. Expected Tokens
 
-Nếu parser đang chờ dấu ngoặc đóng nhưng gặp EOF, diagnostic nên nói rõ vị trí lỗi, ký tự hoặc token mong đợi, token thực tế hoặc EOF và context đang phân tích.
+If the parser expects a closing parenthesis but hits EOF, the diagnostic should report the error location, expected character or token, actual token or EOF, and the enclosing parsing context.
 
-Ví dụ:
+Example:
 
 ~~~text
 rules.dsl:12:18: Expected ')' to close function call, found end of file.
 ~~~
 
-### 15.2. Tổng hợp lỗi từ choice
+### 15.2. Aggregating Errors Across Choices
 
-Khi nhiều nhánh thất bại, framework có thể chọn lỗi ở vị trí xa nhất mà parser đã đạt tới và hợp nhất tập expected token tại vị trí đó. Cách này thường hữu ích hơn việc chỉ báo lỗi của nhánh cuối cùng.
+When multiple branches fail, the framework can select the error at the farthest position reached by the parser and merge the sets of expected tokens at that position. This is usually much more helpful than reporting only the error from the final branch.
 
-### 15.3. Context label
+### 15.3. Context Labels
 
-Một parser có thể được gắn nhãn:
+A parser can be tagged with a descriptive label:
 
 ~~~text
 label("function argument", expression)
 ~~~
 
-Khi thất bại, diagnostic có thể hiển thị “trong đối số hàm” thay vì chỉ liệt kê nhiều token nội bộ.
+When it fails, the diagnostic can say "in function argument" instead of listing dozens of low-level tokens.
 
-### 15.4. Error severity
+### 15.4. Error Severity
 
-Có thể phân loại Error, Warning, Hint và Information. Parser thường phát error; linter hoặc semantic analyzer có thể phát các mức khác.
+Severities can include Error, Warning, Hint, and Information. Parsers usually emit errors; linters or semantic analyzers may emit the other levels.
 
-### 15.5. Tránh diagnostic trùng lặp
+### 15.5. Avoiding Duplicate Diagnostics
 
-Backtracking có thể tạo nhiều lỗi thử nghiệm không phải lỗi cuối cùng. Framework nên giữ lỗi tốt nhất theo vị trí và mức tiêu thụ input, thay vì hiển thị mọi thất bại nội bộ.
+Backtracking can generate many speculative failures that are not the true error. The framework should keep the best error by position and input consumption rather than surfacing every internal failure.
 
-## 16. Error recovery
+## 16. Error Recovery
 
-Trong editor, người dùng thường đang gõ mã chưa hoàn chỉnh. Parser cần có khả năng phục hồi để vẫn cung cấp cấu trúc cho phần còn lại.
+In an editor, users routinely type incomplete code. The parser must recover so it can still provide structure for the rest of the document.
 
-### 16.1. Panic-mode recovery
+### 16.1. Panic-Mode Recovery
 
-Parser bỏ qua token đến điểm đồng bộ như dấu chấm phẩy, dấu đóng block hoặc keyword bắt đầu statement tiếp theo. Ví dụ, khi một statement lỗi, parser có thể bỏ qua đến newline hoặc dấu đóng block để tiếp tục phân tích.
+The parser skips tokens until reaching a synchronization point such as a semicolon, closing brace, or keyword starting the next statement. For example, when a statement has a syntax error, the parser can skip to a newline or closing brace to resume parsing.
 
-### 16.2. Insertion recovery
+### 16.2. Insertion Recovery
 
-Parser giả định một token bị thiếu và chèn token tổng hợp để tiếp tục. Ví dụ, thiếu dấu ngoặc đóng trước newline. Token tổng hợp phải được đánh dấu để formatter hoặc editor không coi đó là token nguồn thực sự.
+The parser assumes a token is missing and inserts a synthetic token to continue. For instance, a missing closing parenthesis before a newline. Synthetic tokens must be flagged so formatters or editors do not treat them as real source tokens.
 
-### 16.3. Deletion recovery
+### 16.3. Deletion Recovery
 
-Parser có thể bỏ một token bất ngờ nếu token kế tiếp cho phép tiếp tục an toàn. Không nên xóa tùy tiện vì có thể làm thay đổi ý nghĩa.
+The parser may skip an unexpected token if the subsequent token lets parsing continue safely. Do not delete tokens indiscriminately, as that can distort meaning.
 
-### 16.4. Error node
+### 16.4. Error Nodes
 
-AST có thể chứa ErrorExpression hoặc ErrorStatement. Các bước sau biết vùng nào chưa hợp lệ và tránh crash khi truy cập node.
+The AST can include `ErrorExpression` or `ErrorStatement` nodes. Downstream phases know which regions are invalid and avoid crashing when traversing those nodes.
 
-### 16.5. Recovery theo cấu trúc
+### 16.5. Structural Recovery
 
-Nếu parser biết đang ở trong function call, nó có thể đồng bộ tại dấu phẩy hoặc dấu ngoặc đóng. Nếu đang ở trong block, nó có thể đồng bộ tại dấu đóng block hoặc đầu statement kế tiếp.
+If the parser knows it is inside a function call, it can synchronize at commas or closing parentheses. If inside a block, it can synchronize at the closing brace or the start of the next statement.
 
-### 16.6. Giới hạn phục hồi
+### 16.6. Recovery Limits
 
-Recovery quá mạnh có thể tạo nhiều node giả và diagnostic dây chuyền. Nên giới hạn số lỗi, tránh vòng lặp không tiến triển và giữ nguyên phần nguồn chưa hiểu.
+Overly aggressive recovery can generate cascades of spurious nodes and secondary diagnostics. Cap the error count, prevent non-advancing loops, and preserve unrecognized source spans intact.
 
-## 17. Lexer integration: parser trên ký tự hay trên token?
+## 17. Lexer Integration: Character-Level vs. Token-Level Parsing
 
-Parser combinator có thể làm việc trực tiếp trên ký tự hoặc trên token do lexer tạo.
+Parser combinators can operate directly on characters or on tokens produced by a lexer.
 
-### 17.1. Character-level parser
+### 17.1. Character-Level Parsers
 
-Ưu điểm là không cần lexer riêng, dễ xây parser cho định dạng nhỏ và có thể kết hợp lexical với syntax rule.
+Advantages include needing no separate lexer, ease of building parsers for small formats, and seamless mixing of lexical and syntactic rules.
 
-Hạn chế là grammar phải tự xử lý whitespace ở nhiều nơi, source position và comment phức tạp hơn, token nhiều ký tự và string mode cần được quản lý cẩn thận.
+Limitations include repetitive whitespace handling across rules, trickier source positions and comments, and careful management of multi-character tokens and string modes.
 
-### 17.2. Token-level parser
+### 17.2. Token-Level Parsers
 
-Lexer chuyển input thành token:
+A lexer turns input into tokens:
 
 ~~~text
 LET IDENTIFIER(total) EQUAL IDENTIFIER(quantity)
 STAR IDENTIFIER(unitPrice) PLUS IDENTIFIER(shippingFee)
 ~~~
 
-Parser làm việc trên token, không phải ký tự. Cách này phù hợp với DSL có từ khóa, literal, comment, string và nhiều mode.
+The parser operates on tokens rather than raw characters. This fits DSLs with keywords, literals, comments, strings, and multiple modes.
 
-### 17.3. Token chứa source span
+### 17.3. Tokens Carrying Source Spans
 
-Mỗi token nên giữ lexeme hoặc semantic value và vị trí nguồn. Khi parser tạo AST, node có thể hợp nhất span của token đầu và token cuối.
+Each token should carry its lexeme or semantic value and source span. When the parser constructs an AST node, its span can merge the spans of the first and last tokens.
 
-### 17.4. Trivia channel
+### 17.4. Trivia Channels
 
-Whitespace và comment có thể được giữ ở trivia channel để formatter và editor dùng, trong khi parser chỉ xử lý token chính.
+Whitespace and comments can stay on a trivia channel for formatters and editors while the parser consumes only primary tokens.
 
-### 17.5. Chia sẻ lexer trong workbench
+### 17.5. Sharing the Lexer Across the Workbench
 
-Nếu formatter, syntax highlighting và parser đều cần lexical structure, workbench nên tái sử dụng lexer hoặc token model chung để tránh mỗi thành phần hiểu token theo cách khác nhau.
+If the formatter, syntax highlighter, and parser all require lexical structure, the workbench should reuse a shared lexer or token model so components do not disagree on token boundaries.
 
-## 18. Grammar có thể mở rộng và plugin
+## 18. Extensible Grammars and Plugins
 
-Một framework parser combinator có thể hỗ trợ grammar được xây động, phù hợp với workbench cho phép extension.
+A parser combinator framework can support dynamically composed grammars, fitting workbenches that allow extensions.
 
-### 18.1. Parser registry
+### 18.1. Parser Registry
 
-Workbench có thể đăng ký parser cho Expression, Statement, Type declaration, Annotation hoặc Embedded language block. Một plugin có thể bổ sung cú pháp mới bằng cách đăng ký parser theo extension point đã định nghĩa.
+The workbench can register parsers for Expressions, Statements, Type declarations, Annotations, or Embedded language blocks. A plugin can contribute new syntax by registering a parser at a defined extension point.
 
-### 18.2. Thứ tự ưu tiên plugin
+### 18.2. Plugin Priority Ordering
 
-Nếu nhiều plugin đăng ký parser cho cùng một vị trí grammar, framework cần quy định thứ tự thử, cách khai báo priority, có được phép override parser lõi không, cách phát hiện xung đột và cách báo lỗi khi hai extension không tương thích.
+If multiple plugins register parsers for the same grammar slot, the framework must specify trial order, priority declarations, whether overriding core parsers is allowed, conflict detection, and error reporting when two extensions are incompatible.
 
-Không nên để kết quả parse phụ thuộc thứ tự load plugin không ổn định.
+Parse results must never depend on nondeterministic plugin load order.
 
-### 18.3. Grammar version
+### 18.3. Grammar Versioning
 
-Parser cần biết phiên bản DSL hoặc language profile đang sử dụng. Một cú pháp chỉ được phép từ phiên bản mới không nên vô tình được chấp nhận trong profile cũ.
+The parser needs to know which DSL version or language profile is active. Syntax introduced in a newer version should not accidentally be accepted under an older profile.
 
-### 18.4. Feature flag
+### 18.4. Feature Flags
 
-Một số cú pháp có thể bật theo cấu hình dự án. Parser có thể nhận ParserConfig hoặc LanguageProfile để quyết định parser nào được kích hoạt.
+Certain syntactic constructs can be toggled via project configuration. The parser can accept a `ParserConfig` or `LanguageProfile` to decide which parsers are enabled.
 
-### 18.5. Plugin isolation
+### 18.5. Plugin Isolation
 
-Parser plugin là code chạy trong process workbench. Nếu plugin không đáng tin cậy, cần giới hạn quyền hoặc chạy trong môi trường cô lập. Không nên cho parser tùy ý truy cập file, network hoặc dữ liệu nhạy cảm chỉ vì nó được đăng ký vào grammar.
+Parser plugins execute code inside the workbench process. If plugins are untrusted, restrict permissions or run them in isolation. Never allow a parser arbitrary access to files, networks, or sensitive data merely because it registered into the grammar.
 
-## 19. Tổ chức framework parser combinator
+## 19. Organizing a Parser Combinator Framework
 
-Một framework nên tách phần lõi parser khỏi grammar cụ thể của DSL.
+A framework should separate the core parser engine from a specific DSL's grammar.
 
-Một cấu trúc module minh họa:
+An illustrative module layout:
 
 ~~~text
 parser-framework/
@@ -872,29 +872,29 @@ parser-framework/
 
 ### 19.1. Core API
 
-Core nên định nghĩa giao diện parser, input cursor, kết quả parse và diagnostic. Các combinator không nên phụ thuộc vào một grammar cụ thể.
+Core should define the parser interface, input cursor, parse result, and diagnostics. Combinators should not depend on any specific grammar.
 
-### 19.2. Combinator library
+### 19.2. Combinator Library
 
-Các combinator nên có semantics nhất quán về backtracking, consumption, lỗi và vị trí nguồn. Tên hàm nên phản ánh đúng hành vi.
+Combinators should share consistent semantics for backtracking, input consumption, errors, and source positions. Function names should accurately reflect behavior.
 
-### 19.3. Grammar module
+### 19.3. Grammar Module
 
-Grammar của DSL sử dụng combinator để định nghĩa expression, statement, declaration và document. Module này không nên chứa chi tiết lưu file hoặc giao diện editor.
+The DSL grammar uses combinators to define expressions, statements, declarations, and documents. This module should not contain file I/O or editor UI details.
 
-### 19.4. AST module
+### 19.4. AST Module
 
-AST nên độc lập với cách parser được triển khai nếu có thể. Điều này giúp thay parser hoặc bổ sung frontend khác mà không phải viết lại toàn bộ semantic analyzer.
+The AST should remain decoupled from how the parser is implemented whenever possible. This allows swapping parsers or adding another frontend without rewriting the entire semantic analyzer.
 
-### 19.5. Workbench adapter
+### 19.5. Workbench Adapter
 
-Workbench adapter chuyển parse result, diagnostic và source span sang giao thức editor hoặc language server. Parser core không nên phụ thuộc trực tiếp vào API của một editor cụ thể.
+The workbench adapter translates parse results, diagnostics, and source spans into editor or language server protocols. Parser core should not depend directly on a specific editor's API.
 
-## 20. Ví dụ xây parser combinator từ đầu
+## 20. Example: Building a Parser Combinator from Scratch
 
-Giả sử DSL hỗ trợ phép cộng, nhân, số nguyên và dấu ngoặc.
+Suppose a DSL supports addition, multiplication, integers, and parentheses.
 
-### 20.1. Mô hình parser tối giản
+### 20.1. Minimal Parser Model
 
 ~~~text
 Parser<T> {
@@ -906,28 +906,28 @@ Result<T> =
   | Failure(error, errorPosition, consumed)
 ~~~
 
-### 20.2. Primitive digit
+### 20.2. Digit Primitive
 
 ~~~text
 digit =
     satisfy(character => character is between '0' and '9')
 ~~~
 
-### 20.3. Integer parser
+### 20.3. Integer Parser
 
 ~~~text
 integer =
     map(many1(digit), digits => parseNumber(digits))
 ~~~
 
-### 20.4. Symbol parser
+### 20.4. Symbol Parser
 
 ~~~text
 symbol(text) =
     lexeme(string(text))
 ~~~
 
-### 20.5. Primary expression
+### 20.5. Primary Expression
 
 ~~~text
 primary =
@@ -957,20 +957,20 @@ addition =
     )
 ~~~
 
-### 20.8. Expression và document
+### 20.8. Expression and Document
 
 ~~~text
 expression = addition
 document = sequence(expression, eof)
 ~~~
 
-Với input:
+Given the input:
 
 ~~~text
 2 + 3 * (4 + 1)
 ~~~
 
-AST có thể là:
+The AST can be:
 
 ~~~text
 Add(
@@ -982,33 +982,33 @@ Add(
 )
 ~~~
 
-AST thể hiện phép nhân được nhóm trước phép cộng. Sau đó evaluator có thể tính kết quả hoặc compiler có thể sinh mã.
+The AST shows multiplication grouped tighter than addition. An evaluator can then compute the result or a compiler can emit code.
 
-## 21. Parser combinator và semantic analysis
+## 21. Parser Combinators and Semantic Analysis
 
-Parser xác định cấu trúc cú pháp. Nó không nhất thiết biết một tên biến có được khai báo hay kiểu có tương thích không.
+A parser determines syntactic structure. It does not necessarily know whether a variable name is declared or whether types are compatible.
 
-Ví dụ:
+Example:
 
 ~~~text
 let total = customer.name + 10
 ~~~
 
-Parser có thể tạo AST hợp lệ dù phép cộng chuỗi và số không được DSL hỗ trợ.
+The parser can build a valid AST even though adding a string and a number is unsupported by the DSL.
 
-Semantic analyzer sẽ xây symbol table, phân giải customer và name, xác định kiểu của hai toán hạng, kiểm tra toán tử cộng có hỗ trợ cặp kiểu đó không và tạo diagnostic nếu không hợp lệ.
+The semantic analyzer builds the symbol table, resolves `customer` and `name`, determines the types of both operands, checks whether `+` supports that pair of types, and emits a diagnostic if invalid.
 
-### 21.1. Không nhồi logic nghiệp vụ vào parser
+### 21.1. Do Not Put Business Logic in the Parser
 
-Nếu parser kiểm tra trực tiếp schema database hoặc gọi service để phân giải tên, nó trở nên khó kiểm thử và không còn là parser thuần túy. Nên giữ parse syntax độc lập, sau đó chạy semantic analysis với context phù hợp.
+If a parser directly queries database schemas or invokes services to resolve names, it becomes hard to test and ceases to be a pure parser. Keep syntax parsing separate, then run semantic analysis with the appropriate context.
 
-### 21.2. Parser có thể dùng symbol context trong một số DSL
+### 21.2. Context-Dependent Parsing in Select DSLs
 
-Một số cú pháp thực sự phụ thuộc khai báo trước đó, ví dụ generic type hoặc directive mở rộng grammar. Khi đó parser có thể nhận immutable parse context hoặc symbol snapshot. Cần phân biệt đây là grammar context với việc kiểm tra ngữ nghĩa đầy đủ.
+Some syntax genuinely depends on prior declarations, such as generic types or grammar-extending directives. In those cases, the parser can accept an immutable parse context or symbol snapshot. Distinguish this grammar context from full semantic validation.
 
-### 21.3. Parse result và semantic result
+### 21.3. Parse Results vs. Semantic Results
 
-Có thể dùng các kiểu kết quả riêng:
+Distinct result types can be used:
 
 ~~~text
 ParseResult<AST>
@@ -1016,172 +1016,172 @@ SemanticResult<TypedAST>
 CompileResult<IR>
 ~~~
 
-Tách các giai đoạn giúp diagnostic có nguồn gốc và trách nhiệm rõ ràng.
+Separating stages gives diagnostics clear origins and responsibilities.
 
-## 22. Incremental parsing trong workbench
+## 22. Incremental Parsing in a Workbench
 
-Editor thường phân tích tài liệu nhiều lần khi người dùng gõ. Parse toàn bộ file sau mỗi ký tự có thể tốn thời gian.
+Editors re-analyze documents repeatedly while users type. Re-parsing an entire file after every keystroke can become slow.
 
-### 22.1. Incremental parsing
+### 22.1. Incremental Parsing
 
-Incremental parser tái sử dụng phần syntax tree không bị ảnh hưởng bởi thay đổi. Nó xác định vùng bị chỉnh sửa và cập nhật các node liên quan.
+An incremental parser reuses syntax tree subtrees unaffected by edits. It identifies the edited region and updates only affected nodes.
 
-### 22.2. Parser combinator có hỗ trợ incremental không?
+### 22.2. Do Parser Combinators Support Incremental Parsing?
 
-Không phải parser combinator nào cũng incremental. Có thể bổ sung input cursor có version, memoization theo parser ID và vị trí, dependency tracking, reparse theo vùng và syntax node có identity ổn định.
+Not every parser combinator library is incremental. Support can be added using versioned input cursors, memoization keyed by parser ID and position, dependency tracking, region-based reparsing, and syntax nodes with stable identities.
 
-Cơ chế này phức tạp hơn parser một lần và cần thiết kế từ đầu nếu workbench yêu cầu phản hồi tức thời trên tài liệu lớn.
+This machinery is more complex than one-shot parsing and must be designed upfront if the workbench requires instant feedback on large documents.
 
 ### 22.3. Memoization
 
-Memoization lưu kết quả parse của parser tại một vị trí. Khi parser được gọi lại với cùng input version và vị trí, framework có thể dùng kết quả đã lưu.
+Memoization caches a parser's result at a given position. When the parser is invoked again with the same input version and position, the framework can reuse the cached result.
 
-Cache key cần bao gồm mọi yếu tố ảnh hưởng kết quả, ví dụ grammar version hoặc parse context. Nếu chỉ dùng vị trí mà input đã thay đổi, kết quả cũ sẽ sai.
+Cache keys must include every factor affecting the outcome, such as grammar version or parse context. Keying solely by position after input changes produces stale results.
 
 ### 22.4. Invalidation
 
-Khi text thay đổi, các kết quả parse phụ thuộc vùng bị sửa cần được invalidated. Thay đổi một khai báo có thể ảnh hưởng parser phụ thuộc symbol ở nhiều vùng khác, nên dependency model cần được xác định.
+When text changes, cached parse results depending on the edited region must be invalidated. Changing a declaration can affect context-dependent parses elsewhere, so the dependency model must be well defined.
 
 ### 22.5. Cancellation
 
-Parser cho editor nên hỗ trợ cancellation để dừng công việc lỗi thời khi người dùng tiếp tục gõ. Kết quả parse của document version cũ không nên ghi đè diagnostic hoặc syntax tree mới.
+Editor parsers should support cancellation to abort obsolete work when the user keeps typing. Parse results from an older document version must never overwrite newer diagnostics or syntax trees.
 
-## 23. Hiệu năng và giới hạn tài nguyên
+## 23. Performance and Resource Limits
 
-Parser combinator tạo abstraction tiện dụng, nhưng nếu thiết kế không cẩn thận có thể gây allocation và backtracking lớn.
+Parser combinators offer convenient abstractions, yet careless design can cause heavy allocations and backtracking.
 
-### 23.1. Backtracking quá mức
+### 23.1. Excessive Backtracking
 
-Nhiều choice và attempt có thể khiến parser thử lại cùng input nhiều lần. Thiết kế grammar rõ ràng và dùng lookahead/commit đúng chỗ giúp giảm chi phí.
+Many `choice` and `attempt` calls can make the parser re-scan the same input repeatedly. Clear grammar design with well-placed lookahead and commits reduces cost.
 
-### 23.2. Deep recursion
+### 23.2. Deep Recursion
 
-Một biểu thức lồng quá sâu có thể làm call stack tràn. Framework cần giới hạn độ sâu, dùng parser stack an toàn hoặc xử lý một số cấu trúc lặp theo vòng lặp.
+Deeply nested expressions can overflow the call stack. Frameworks should limit nesting depth, use stack-safe parsing techniques, or implement iterative loops for repetitive structures.
 
-### 23.3. Allocation
+### 23.3. Allocations
 
-Mỗi combinator có thể tạo closure, tuple hoặc object kết quả. Với parser chạy nhiều lần trong editor, allocation lớn gây áp lực GC. Có thể tối ưu hot path sau khi đo.
+Every combinator can allocate closures, tuples, or result objects. For parsers invoked frequently in an editor, heavy allocation creates GC pressure. Optimize hot paths after profiling.
 
-### 23.4. Packrat memoization
+### 23.4. Packrat Memoization
 
-Packrat parser dùng memoization có thể đạt thời gian tuyến tính cho một số PEG grammar, nhưng đổi lại bộ nhớ tăng theo số parser và vị trí input. Cần đánh giá kích thước tài liệu và giới hạn cache.
+Packrat parsing uses memoization to achieve linear-time parsing for certain PEG grammars, at the cost of memory proportional to parser count and input length. Evaluate document sizes and set cache bounds.
 
-### 23.5. Input lớn hoặc độc hại
+### 23.5. Large or Malicious Inputs
 
-Workbench có thể mở tài liệu rất lớn hoặc input được tạo tự động. Cần giới hạn kích thước input, độ sâu lồng, số token, số lỗi được tích lũy, thời gian parse và số lần backtracking hoặc số trạng thái memoized.
+A workbench may open huge documents or machine-generated inputs. Enforce limits on input size, nesting depth, token counts, accumulated diagnostics, parse time, and backtracking counts or memoized states.
 
-### 23.6. Benchmark theo grammar thực tế
+### 23.6. Benchmark Realistic Grammars
 
-Không nên chỉ benchmark parser số nguyên. Hãy đo file DSL có comment, string, block lồng, biểu thức dài, lỗi cú pháp và cấu trúc mở rộng.
+Do not benchmark solely on integer-addition parsers. Measure real DSL files containing comments, strings, nested blocks, long expressions, syntax errors, and extensible constructs.
 
-## 24. Kiểm thử parser combinator
+## 24. Testing Parser Combinators
 
-Parser framework cần kiểm thử cả combinator lõi và grammar của DSL.
+A parser framework needs tests for both core combinators and DSL grammars.
 
-### 24.1. Unit test cho primitive
+### 24.1. Primitive Unit Tests
 
-Kiểm tra char nhận đúng ký tự, string nhận đúng literal, EOF chỉ thành công ở cuối input, satisfy từ chối ký tự không phù hợp và source position được cập nhật đúng.
+Verify `char` matches the exact character, `string` matches the literal, `EOF` succeeds only at the end of input, `satisfy` rejects non-matching characters, and source positions update accurately.
 
-### 24.2. Unit test cho combinator
+### 24.2. Combinator Unit Tests
 
-Kiểm tra sequence giữ đúng thứ tự và kết quả, choice thử nhánh theo semantics đã định, many và many1 xử lý số lượng phần tử, optional phân biệt có và không có giá trị, separatedBy xử lý dấu phân cách và trailing comma, lookahead không tiêu thụ input, attempt backtrack đúng và many phát hiện parser không tiến triển.
+Verify `sequence` preserves ordering and results, `choice` tries branches per defined semantics, `many` and `many1` enforce element counts, `optional` distinguishes present vs. absent values, `separatedBy` handles delimiters and trailing commas, `lookAhead` consumes no input, `attempt` backtracks properly, and `many` catches non-advancing parsers.
 
-### 24.3. Golden tests cho grammar
+### 24.3. Grammar Golden Tests
 
-Mỗi ví dụ nguồn có AST mong đợi hoặc canonical serialization. Điều này giúp phát hiện thay đổi grammar khi framework được cập nhật.
+Each source example has an expected AST or canonical serialization. This detects unintended grammar shifts when updating the framework.
 
-### 24.4. Error tests
+### 24.4. Error Tests
 
-Kiểm tra lỗi ở EOF, token không mong đợi, dấu ngoặc thiếu, keyword sai, danh sách có dấu phẩy thừa, biểu thức lồng sâu và nhánh choice mơ hồ. Xác nhận diagnostic chỉ đúng vị trí và expected token phù hợp.
+Test errors at EOF, unexpected tokens, missing delimiters, wrong keywords, lists with extra commas, deeply nested expressions, and ambiguous choice branches. Confirm diagnostics report the right positions and expected tokens.
 
-### 24.5. Recovery tests
+### 24.5. Recovery Tests
 
-Cung cấp tài liệu có nhiều lỗi và xác nhận parser vẫn tạo node cho phần hợp lệ sau điểm đồng bộ. Kiểm tra không có vòng lặp vô hạn và số lỗi không tăng vô hạn.
+Provide documents with multiple errors and verify the parser still produces AST nodes for valid constructs after synchronization points. Ensure no infinite loops occur and error counts remain bounded.
 
-### 24.6. Property-based tests
+### 24.6. Property-Based Tests
 
-Sinh input theo grammar hoặc gần grammar, kiểm tra parser không crash, không treo và AST tuân theo invariant. Với chương trình hợp lệ, có thể parse rồi serialize canonical form và parse lại.
+Generate inputs conforming to or near the grammar; verify the parser never crashes or hangs and that ASTs uphold invariants. For valid programs, parse, canonically serialize, and re-parse.
 
-### 24.7. Round-trip tests
+### 24.7. Round-Trip Tests
 
-Nếu có pretty printer:
-1. Parse nguồn.
-2. In AST thành nguồn chuẩn.
-3. Parse lại.
-4. So sánh cấu trúc hoặc semantics.
+If a pretty printer exists:
+1. Parse the source.
+2. Print the AST into canonical source.
+3. Re-parse.
+4. Compare structure or semantics.
 
-### 24.8. Fuzz tests
+### 24.8. Fuzz Tests
 
-Fuzzing giúp tìm lỗi ở chuỗi, comment, Unicode, dấu ngoặc, backtracking và recovery. Lưu seed và input gây lỗi để tái hiện.
+Fuzzing uncovers edge cases in strings, comments, Unicode, delimiters, backtracking, and recovery. Record failing seeds and inputs for reproduction.
 
-### 24.9. Kiểm thử hiệu năng
+### 24.9. Performance Tests
 
-Theo dõi thời gian parse, allocation, peak memory, số lần backtracking và thời gian phản hồi incremental. Đo cả input hợp lệ lẫn input gần hợp lệ có nhiều lỗi.
+Track parse latency, allocations, peak memory, backtrack counts, and incremental update times. Measure both valid inputs and near-valid inputs containing multiple errors.
 
-## 25. Những lỗi thiết kế thường gặp
+## 25. Common Design Mistakes
 
-### 25.1. Dùng choice không kiểm soát
+### 25.1. Uncontrolled Use of `choice`
 
-Các nhánh chồng lấn có thể backtrack quá nhiều hoặc nhận sai prefix. Hãy phân tích FIRST set, dùng lookahead và commit khi đã xác định nhánh.
+Overlapping branches can backtrack excessively or match the wrong prefix. Analyze FIRST sets, use lookahead, and commit once a branch is identified.
 
-### 25.2. Quên EOF
+### 25.2. Forgetting EOF
 
-Parser chấp nhận prefix hợp lệ nhưng bỏ qua nội dung còn lại. Parser cấp document nên xác nhận EOF.
+The parser accepts a valid prefix and silently ignores trailing content. Document-level parsers must assert EOF.
 
-### 25.3. many với parser không tiêu thụ input
+### 25.3. `many` with Non-Consuming Parsers
 
-Điều này có thể gây vòng lặp vô hạn. Framework phải kiểm tra tiến triển.
+This can cause infinite loops. Frameworks must check cursor progress.
 
-### 25.4. Không phân biệt consumed failure
+### 25.4. Ignoring Consumed Failures
 
-Nếu framework luôn thử nhánh tiếp theo sau mọi lỗi, diagnostic có thể bị che và parser làm việc thừa. Cần semantics rõ cho consumption và backtracking.
+If the framework always tries the next branch after any failure, diagnostics get masked and wasted work spikes. Define clear semantics for consumption and backtracking.
 
-### 25.5. Đưa semantic validation vào parser
+### 25.5. Mixing Semantic Validation into the Parser
 
-Parser trở nên phụ thuộc database, schema hoặc service. Hãy tách parse syntax và semantic analysis trừ khi context thực sự là một phần grammar.
+The parser becomes coupled to databases, schemas, or services. Keep syntax parsing separate from semantic analysis unless context is truly part of the grammar.
 
-### 25.6. Không giữ source span
+### 25.6. Dropping Source Spans
 
-Lỗi chỉ báo vị trí cuối cùng hoặc không có dòng/cột sẽ gây khó khăn cho editor. Token và AST node nên giữ source span.
+Errors pointing only to the end of input or lacking line/column numbers hinder editor tooling. Tokens and AST nodes should preserve source spans.
 
-### 25.7. Grammar lặp lại whitespace logic
+### 25.7. Repeating Whitespace Logic Across Rules
 
-Mỗi parser tự xử lý whitespace dễ tạo hành vi không nhất quán. Hãy dùng token parser hoặc lexeme/space consumer chung.
+Handling whitespace independently in each rule yields inconsistent behavior. Use token parsers or shared `lexeme`/space consumers.
 
-### 25.8. Không kiểm soát left recursion
+### 25.8. Unhandled Left Recursion
 
-Recursive descent trực tiếp với grammar left-recursive có thể tràn stack. Dùng grammar không đệ quy trái, chain combinator hoặc parser có hỗ trợ phù hợp.
+Direct recursive descent on left-recursive grammars overflows the stack. Use non-left-recursive forms, chain combinators, or parsers with explicit support.
 
-### 25.9. Recovery làm thay đổi ý nghĩa
+### 25.9. Recovery Altering Meaning
 
-Tự chèn hoặc xóa token mà không đánh dấu synthetic có thể khiến các bước sau coi mã giả là mã thật. Error node và origin metadata giúp tránh nhầm lẫn.
+Inserting or deleting tokens without marking them synthetic causes downstream phases to treat fabricated code as real. Error nodes and origin metadata prevent confusion.
 
-### 25.10. Không version grammar và plugin
+### 25.10. Unversioned Grammars and Plugins
 
-Kết quả parse có thể thay đổi theo thứ tự load plugin hoặc profile. Hãy quản lý grammar version và extension priority rõ ràng.
+Parse outcomes can vary with plugin load order or profiles. Manage grammar versions and extension priorities explicitly.
 
-## 26. Quy trình xây parser combinator cho DSL
+## 26. Workflow for Building a DSL Parser Combinator
 
-Một quy trình triển khai có thể gồm:
+An implementation workflow may include:
 
-1. Xác định grammar và các token của DSL.
-2. Quyết định parser làm việc trên ký tự hay token.
-3. Định nghĩa Parser, ParseResult, InputCursor, SourceSpan và Diagnostic.
-4. Cài primitive parser như char, string, satisfy và eof.
-5. Cài combinator cơ bản: sequence, choice, map, bind, many, optional và separatedBy.
-6. Quy định semantics về consumption, backtracking, lookahead và commit.
-7. Xây parser cho literal, identifier và biểu thức.
-8. Xây parser cho statement, block, declaration và toàn document.
-9. Tạo AST có kiểu và source span.
-10. Bổ sung error recovery và diagnostic cho editor.
-11. Tích hợp parser với semantic analyzer, formatter và workbench.
-12. Viết unit, golden, recovery, property-based và performance tests.
-13. Đo hiệu năng và giới hạn tài nguyên trên tài liệu đại diện.
-14. Quản lý grammar version và plugin extension nếu workbench hỗ trợ mở rộng.
+1. Define the DSL grammar and token vocabulary.
+2. Decide whether the parser operates on characters or tokens.
+3. Define `Parser`, `ParseResult`, `InputCursor`, `SourceSpan`, and `Diagnostic`.
+4. Implement primitive parsers such as `char`, `string`, `satisfy`, and `eof`.
+5. Implement core combinators: `sequence`, `choice`, `map`, `bind`, `many`, `optional`, and `separatedBy`.
+6. Specify semantics for consumption, backtracking, lookahead, and commit.
+7. Build parsers for literals, identifiers, and expressions.
+8. Build parsers for statements, blocks, declarations, and full documents.
+9. Construct typed ASTs with source spans.
+10. Add error recovery and editor-ready diagnostics.
+11. Integrate the parser with the semantic analyzer, formatter, and workbench.
+12. Write unit, golden, recovery, property-based, and performance tests.
+13. Measure performance and resource limits on representative documents.
+14. Manage grammar versions and plugin extensions if the workbench supports extensibility.
 
-## 27. Ví dụ tổng hợp: parser cho rule DSL
+## 27. End-to-End Example: Parser for a Rule DSL
 
-Nguồn:
+Source:
 
 ~~~text
 rule "bulk_discount" {
@@ -1192,7 +1192,7 @@ rule "bulk_discount" {
 }
 ~~~
 
-Một grammar khái niệm:
+Conceptual grammar:
 
 ~~~text
 document =
@@ -1255,7 +1255,7 @@ primary =
     )
 ~~~
 
-### 27.1. Kết quả AST minh họa
+### 27.1. Illustrative AST Output
 
 ~~~text
 Rule(
@@ -1282,58 +1282,58 @@ Rule(
 )
 ~~~
 
-### 27.2. Semantic analysis
+### 27.2. Semantic Analysis
 
-Sau parse, compiler kiểm tra order có trong scope hay không, quantity có kiểu số, discount nhận kiểu phần trăm, notify là hàm được phép gọi và kiểu cũng như số lượng đối số phù hợp.
+After parsing, the compiler checks whether `order` is in scope, `quantity` is numeric, `discount` accepts a percentage type, `notify` is an authorized callable function, and argument types and counts match.
 
-### 27.3. Workbench sử dụng parse result
+### 27.3. Workbench Usage of Parse Results
 
-Workbench có thể dùng AST và source span để tô màu cú pháp, hiển thị lỗi tại vị trí cụ thể, gợi ý hoàn thành sau keyword when, format block, điều hướng đến khai báo symbol và tạo preview hoặc kế hoạch thực thi.
+The workbench can use the AST and source spans for syntax highlighting, highlighting errors at exact spans, offering completion after `when`, formatting blocks, navigating to symbol declarations, and generating previews or execution plans.
 
-Parser combinator chỉ là một phần của hệ thống; giá trị của nó tăng lên khi parse result được chia sẻ bởi các công cụ khác.
+A parser combinator is just one piece of the system; its value grows when parse results are shared across tooling.
 
-## 28. Bài tập tự kiểm tra
+## 28. Self-Check Exercises
 
-### Bài 1: Primitive parser
+### Exercise 1: Primitive Parsers
 
-Hãy định nghĩa parser cho một ký tự chữ cái và parser cho chuỗi keyword. Cần xử lý thế nào để keyword if không nhận nhầm prefix của identifier ifdef?
+Define a parser for an alphabetic character and a parser for a keyword string. How should you prevent the keyword `if` from mistakenly matching the prefix of identifier `ifdef`?
 
-### Bài 2: Sequence và choice
+### Exercise 2: Sequence and Choice
 
-Một statement có thể là khai báo biến, phép gán hoặc lời gọi hàm. Hãy viết cấu trúc combinator và giải thích thứ tự choice.
+A statement can be a variable declaration, an assignment, or a function call. Write the combinator structure and explain the choice order.
 
-### Bài 3: Repetition
+### Exercise 3: Repetition
 
-Hãy xây parser cho danh sách identifier phân cách bằng dấu phẩy. DSL cho phép danh sách rỗng và trailing comma. Nêu cách ngăn many lặp vô hạn.
+Build a parser for a comma-separated list of identifiers. The DSL allows empty lists and trailing commas. Describe how to prevent `many` from looping infinitely.
 
-### Bài 4: Precedence
+### Exercise 4: Precedence
 
-Với toán tử cộng, trừ, nhân, chia và lũy thừa, hãy xác định các tầng precedence và associativity. Viết parser theo chainLeft hoặc chainRight phù hợp.
+Given addition, subtraction, multiplication, division, and exponentiation operators, define the precedence levels and associativity. Write the parser using `chainLeft` or `chainRight` as appropriate.
 
-### Bài 5: Left recursion
+### Exercise 5: Left Recursion
 
-Grammar Expression = Expression + Term | Term gây vấn đề gì với recursive descent? Hãy chuyển sang dạng không left-recursive và mô tả cách tạo AST.
+What problem does `Expression = Expression + Term | Term` cause for recursive descent? Rewrite it into a non-left-recursive form and describe how to build the AST.
 
-### Bài 6: Backtracking
+### Exercise 6: Backtracking
 
-Hai nhánh grammar cùng bắt đầu bằng keyword use. Hãy đề xuất lookahead hoặc cách phân biệt prefix để giảm backtracking.
+Two grammar branches both begin with the `use` keyword. Propose lookahead or prefix factoring to reduce backtracking.
 
-### Bài 7: Diagnostic
+### Exercise 7: Diagnostics
 
-Input kết thúc ngay sau dấu mở ngoặc của function call. Hãy thiết kế diagnostic gồm vị trí, token mong đợi và context.
+Input ends immediately after the opening parenthesis of a function call. Design a diagnostic including position, expected token, and context.
 
-### Bài 8: Error recovery
+### Exercise 8: Error Recovery
 
-Một block có ba statement, statement thứ hai sai cú pháp. Hãy chọn điểm đồng bộ và giải thích cách parser vẫn tạo AST cho statement thứ ba.
+A block has three statements, and the second statement has a syntax error. Choose synchronization points and explain how the parser still constructs an AST for the third statement.
 
-### Bài 9: Workbench integration
+### Exercise 9: Workbench Integration
 
-Một plugin bổ sung parser cho annotation. Hãy nêu cách đăng ký, xác định priority, quản lý grammar version và phát hiện xung đột.
+A plugin adds a parser for annotations. Describe how to register it, determine priority, manage grammar versions, and detect conflicts.
 
-### Bài 10: Kiểm thử
+### Exercise 10: Testing
 
-Hãy lập bộ kiểm thử cho parser framework gồm primitive, combinator, precedence, source span, EOF, recovery, property-based và performance. Nêu ít nhất một trường hợp có thể gây vòng lặp vô hạn hoặc backtracking quá mức.
+Design a test suite for a parser framework covering primitives, combinators, precedence, source spans, EOF, recovery, property-based tests, and performance. Identify at least one case capable of causing an infinite loop or excessive backtracking.
 
-## Kết luận
+## Conclusion
 
-Parser combinator là cách xây dựng parser bằng cách kết hợp những parser nhỏ thành grammar lớn thông qua sequence, choice, map, repetition, optional, lookahead và các combinator khác. Kỹ thuật này tạo parser có tính thành phần, dễ tái sử dụng và phù hợp với workbench cần grammar mở rộng. Một framework tốt cần quy định rõ cách tiêu thụ input, backtracking, left recursion, source span, diagnostic và error recovery. Parser nên tạo AST có kiểu, phối hợp với lexer và semantic analyzer, đồng thời cung cấp kết quả hữu ích cho formatter, syntax highlighting và language server. Kiểm thử từng combinator, kiểm tra EOF, bảo đảm parser luôn tiến triển và đo hiệu năng trên grammar thực tế giúp framework hoạt động ổn định khi DSL phát triển.
+Parser combinators build parsers by composing small parsers into larger grammars using `sequence`, `choice`, `map`, repetition, `optional`, lookahead, and related combinators. This technique yields modular, reusable parsers suited to workbenches needing extensible grammars. A sound framework must clearly define input consumption, backtracking, left recursion handling, source spans, diagnostics, and error recovery. Parsers should emit typed ASTs, collaborate with lexers and semantic analyzers, and supply useful results for formatters, syntax highlighters, and language servers. Testing individual combinators, checking EOF, enforcing parser progress, and benchmarking on real grammars keep the framework reliable as the DSL grows.

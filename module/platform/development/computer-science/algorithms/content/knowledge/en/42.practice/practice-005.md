@@ -1,55 +1,55 @@
-# Lập lịch và phân bổ nguồn lực theo các ràng buộc khác nhau
+# Scheduling and Resource Allocation Under Different Constraints
 
-**Chủ đề:** Computer Science Algorithms · Thực hành tổng hợp
+**Topic:** Computer Science Algorithms · Integrated Practice
 
-## 1. Bài toán lập lịch là gì?
+## 1. What Is a Scheduling Problem?
 
-**Lập lịch (scheduling)** quyết định công việc nào được thực hiện, bắt đầu lúc nào, kết thúc lúc nào và chạy trên tài nguyên nào. **Phân bổ nguồn lực (resource allocation)** quyết định mỗi công việc nhận máy, nhân lực, thiết bị, ngân sách hoặc năng lực xử lý nào.
+**Scheduling** decides which jobs run, when they start, when they finish, and on which resources they run. **Resource allocation** decides which machine, worker, equipment, budget, or processing capacity each job receives.
 
-Một bài toán thực tế thường có:
-- Nhiều công việc với thời lượng và mức ưu tiên khác nhau.
-- Một hoặc nhiều máy/nhân viên/tài nguyên.
-- Thời điểm sẵn sàng, deadline, thời gian nghỉ hoặc thời gian bảo trì.
-- Quan hệ phụ thuộc giữa công việc.
-- Giới hạn số lượng tài nguyên có thể dùng cùng lúc.
-- Mục tiêu tối ưu như hoàn tất sớm, lợi nhuận cao, ít trễ hạn hoặc sử dụng tài nguyên cân bằng.
+A practical problem typically involves:
+- Multiple jobs with varying durations and priorities.
+- One or more machines/workers/resources.
+- Ready times, deadlines, breaks, or maintenance windows.
+- Dependencies between jobs.
+- Limits on how many resources can be used simultaneously.
+- Optimization goals such as early completion, high profit, minimal lateness, or balanced utilization.
 
-Ví dụ, một đội vận hành có 8 kỹ thuật viên, mỗi người có kỹ năng khác nhau. Mỗi yêu cầu bảo trì cần một khoảng thời gian, một nhóm kỹ năng và có deadline. Không thể chỉ sắp xếp theo deadline rồi giao tùy ý: một kỹ thuật viên không thể xử lý hai việc cùng thời điểm, một công việc có thể phải chờ công việc trước, và một số thiết bị chỉ có số lượng giới hạn.
+For example, an operations team has 8 technicians, each with different skills. Each maintenance request requires a duration, a skill set, and a deadline. You cannot simply sort by deadline and assign arbitrarily: one technician cannot handle two jobs simultaneously, one job may have to wait for a predecessor, and certain equipment has limited quantity.
 
-Cần phân biệt:
-- **Scheduling:** chọn thứ tự và thời điểm thực hiện.
-- **Assignment:** gán công việc cho tài nguyên.
-- **Allocation:** cấp một lượng tài nguyên có giới hạn cho từng công việc.
-- **Routing:** chọn đường đi hoặc chuỗi máy/trạm mà công việc phải qua.
+Distinguish between:
+- **Scheduling:** choosing execution order and timing.
+- **Assignment:** mapping jobs to resources.
+- **Allocation:** granting a bounded amount of resource to each job.
+- **Routing:** choosing the path or sequence of machines/stations a job passes through.
 
-Nhiều bài toán kết hợp cả bốn. Chọn thuật toán đúng bắt đầu từ việc mô tả rõ **công việc, tài nguyên, ràng buộc và mục tiêu**.
+Many problems combine all four. Choosing the right algorithm starts by clearly specifying **jobs, resources, constraints, and objectives**.
 
-## 2. Mô hình hóa công việc và tài nguyên
+## 2. Modeling Jobs and Resources
 
-Gọi J là tập công việc. Với mỗi công việc j, có thể có:
+Let J be the set of jobs. Each job j may have:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 |---|---|
-| p_j | Thời lượng xử lý |
-| s_j | Thời điểm bắt đầu |
-| c_j | Thời điểm hoàn tất, thường c_j=s_j+p_j |
-| r_j | Release time: thời điểm sớm nhất được bắt đầu |
-| d_j | Deadline hoặc due date |
-| w_j | Trọng số/giá trị/lợi ích |
-| q_jr | Lượng tài nguyên loại r mà công việc j cần |
-| M_j | Tập máy/tài nguyên đủ điều kiện xử lý j |
-| pred(j) | Các công việc phải hoàn thành trước j |
+| p_j | Processing duration |
+| s_j | Start time |
+| c_j | Completion time, usually c_j=s_j+p_j |
+| r_j | Release time: earliest allowed start |
+| d_j | Deadline or due date |
+| w_j | Weight/value/profit |
+| q_jr | Amount of resource type r required by job j |
+| M_j | Set of eligible machines/resources for job j |
+| pred(j) | Jobs that must complete before j |
 
-Mỗi tài nguyên r có thể có:
-- Năng lực cố định C_r.
-- Năng lực thay đổi theo thời gian C_r(t).
-- Lịch sẵn sàng và bảo trì.
-- Kỹ năng hoặc loại công việc được phép.
-- Chi phí sử dụng.
+Each resource r may have:
+- Fixed capacity C_r.
+- Time-varying capacity C_r(t).
+- Availability and maintenance schedules.
+- Eligible skills or job types.
+- Usage cost.
 
-Nếu các công việc chiếm một khoảng thời gian liên tục, dùng quy ước khoảng nửa mở **[s_j,c_j)**: thời điểm bắt đầu được tính, thời điểm kết thúc không còn chiếm tài nguyên. Vì thế hai việc [1,3) và [3,5) có thể chạy nối tiếp trên cùng một máy.
+When jobs occupy contiguous time intervals, use the half-open convention **[s_j,c_j)**: start time is included, end time no longer occupies the resource. Thus two jobs [1,3) and [3,5) can run back-to-back on the same machine.
 
-### 2.1. Ràng buộc thời gian
+### 2.1. Time Constraints
 
 **Release time:**
 
@@ -57,33 +57,33 @@ Nếu các công việc chiếm một khoảng thời gian liên tục, dùng qu
 s_j\ge r_j.
 \]
 
-Công việc không được bắt đầu trước khi tài nguyên hoặc dữ liệu sẵn sàng.
+A job cannot start before its resources or data are ready.
 
-**Deadline cứng:**
+**Hard deadline:**
 
 \[
 c_j\le d_j.
 \]
 
-Nếu không thể đáp ứng, lịch đó không hợp lệ.
+If unmet, the schedule is invalid.
 
-**Due date mềm:** công việc có thể hoàn tất trễ, nhưng bị tính phạt. Ví dụ tardiness:
+**Soft due date:** a job may finish late, incurring a penalty. For example, tardiness:
 
 \[
 T_j=\max(0,c_j-d_j).
 \]
 
-**Precedence (phụ thuộc trước-sau):**
+**Precedence:**
 
 \[
-s_j\ge c_i\quad\text{nếu }i\to j.
+s_j\ge c_i\quad\text{if }i\to j.
 \]
 
-Công việc j chỉ được bắt đầu sau khi i hoàn tất.
+Job j can start only after job i completes.
 
-### 2.2. Ràng buộc tài nguyên
+### 2.2. Resource Constraints
 
-Với tài nguyên r có sức chứa C_r(t), tại mọi thời điểm t:
+For resource r with capacity C_r(t), at all times t:
 
 \[
 \boxed{
@@ -91,74 +91,74 @@ Với tài nguyên r có sức chứa C_r(t), tại mọi thời điểm t:
 }
 \]
 
-Tổng nhu cầu của các công việc đang chạy không được vượt năng lực hiện có.
+Total demand of running jobs must not exceed available capacity.
 
-Ví dụ có 4 CPU cores, một job dùng 2 cores, một job dùng 1 core và một job dùng 2 cores. Nếu chạy đồng thời cả ba thì nhu cầu 5 cores vượt giới hạn 4; ít nhất một job phải chờ.
+For example, with 4 CPU cores, one job uses 2 cores, one uses 1 core, and one uses 2 cores. Running all three simultaneously requires 5 cores, exceeding the limit of 4; at least one job must wait.
 
-Với máy đơn, mỗi máy chỉ chạy tối đa một công việc tại một thời điểm. Với tài nguyên có sức chứa nhiều đơn vị, nhiều công việc có thể cùng dùng miễn tổng nhu cầu không vượt capacity.
+For a single machine, each machine runs at most one job at a time. For multi-unit resources, multiple jobs can share the resource as long as total demand stays within capacity.
 
-### 2.3. Ràng buộc gán máy
+### 2.3. Machine Assignment Constraints
 
-Nếu công việc j chỉ được chạy trên tập máy M_j, chỉ những phép gán m∈M_j mới hợp lệ. Một máy có thể có tốc độ xử lý khác nhau, nên thời lượng thực tế có thể là p_jm thay vì một p_j chung.
+If job j can run only on machine set M_j, only assignments m∈M_j are valid. Different machines may have different processing speeds, so actual duration may be p_jm rather than a uniform p_j.
 
-Trong bài toán gán người:
-- Công việc có thể cần một kỹ năng.
-- Nhân viên có tập kỹ năng và ca làm.
-- Một người có thể không đủ điều kiện cho một số việc.
-- Thời lượng hoặc chi phí phụ thuộc người được giao.
+In workforce assignment:
+- Jobs may require specific skills.
+- Workers have skill sets and shift schedules.
+- Some workers may not be eligible for certain jobs.
+- Duration or cost may depend on the assigned worker.
 
-Chỉ kiểm tổng số người rảnh là chưa đủ; phải kiểm **đủ điều kiện**.
+Checking only the total number of idle workers is not enough; you must verify **eligibility**.
 
-## 3. Xác định mục tiêu trước khi chọn thuật toán
+## 3. Defining the Objective Before Choosing an Algorithm
 
-Cùng một tập công việc có thể có nhiều lịch hợp lệ, nhưng “tốt nhất” phụ thuộc mục tiêu.
+The same set of jobs can have many valid schedules, but "best" depends on the objective.
 
-| Mục tiêu | Cách hiểu |
+| Objective | Interpretation |
 |---|---|
-| Maximize job count | Hoàn thành nhiều công việc nhất |
-| Maximize total value | Tối đa tổng lợi nhuận/điểm ưu tiên |
-| Minimize makespan | Giảm thời điểm hoàn tất công việc cuối cùng |
-| Minimize total completion time | Giảm tổng thời điểm hoàn tất |
-| Minimize weighted completion | Ưu tiên việc có trọng số cao |
-| Minimize tardiness | Giảm tổng hoặc mức trễ deadline |
-| Maximize utilization | Tăng tỷ lệ tài nguyên đang hữu ích |
-| Fairness | Tránh một người/tài nguyên luôn nhận việc nặng |
-| Minimize cost | Giảm chi phí nhân công, máy hoặc năng lượng |
+| Maximize job count | Complete as many jobs as possible |
+| Maximize total value | Maximize total profit/priority score |
+| Minimize makespan | Reduce the completion time of the last job |
+| Minimize total completion time | Reduce the sum of completion times |
+| Minimize weighted completion | Prioritize high-weight jobs |
+| Minimize tardiness | Reduce total or maximum lateness beyond deadlines |
+| Maximize utilization | Increase the fraction of productive resource time |
+| Fairness | Avoid always assigning heavy jobs to one person/resource |
+| Minimize cost | Reduce labor, machine, or energy cost |
 
-Không có một lịch tối ưu đồng thời cho mọi mục tiêu. Ví dụ:
-- Chọn công việc ngắn có thể tăng số việc hoàn tất.
-- Chọn việc có giá trị lớn có thể tăng lợi nhuận nhưng giảm số việc.
-- Dồn việc vào một máy có thể giảm thời gian thiết lập nhưng gây mất cân bằng.
-- Giữ capacity dự phòng có thể giảm utilization nhưng giúp chống sự cố và biến động.
+No single schedule is simultaneously optimal for all objectives. For example:
+- Picking short jobs can increase completed count.
+- Picking high-value jobs can raise profit but reduce job count.
+- Packing jobs onto one machine can cut setup time but cause imbalance.
+- Keeping spare capacity lowers utilization yet protects against failures and variance.
 
-### 3.1. Feasibility và optimality là hai câu hỏi khác nhau
+### 3.1. Feasibility and Optimality Are Different Questions
 
-**Feasibility:** lịch có thỏa tất cả ràng buộc không?
+**Feasibility:** does the schedule satisfy all constraints?
 
-**Optimality:** trong các lịch hợp lệ, lịch này có tối ưu mục tiêu không?
+**Optimality:** among valid schedules, does this schedule optimize the objective?
 
-Một thuật toán heuristic có thể luôn tạo lịch hợp lệ nhưng không đảm bảo tối ưu. Ngược lại, một mô hình tối ưu hóa có thể chứng minh tối ưu nếu solver hoàn tất và có chứng nhận phù hợp, nhưng thời gian giải có thể rất lớn.
+A heuristic may always produce a valid schedule without guaranteeing optimality. Conversely, an optimization model can prove optimality if the solver finishes with a valid certificate, though solve times can be very long.
 
-Trong hệ thống thực, nên kiểm tính hợp lệ của lịch bằng một **validator độc lập** trước khi xuất lệnh thực thi.
+In real systems, validate schedules with an **independent validator** before dispatching execution commands.
 
-## 4. Bài toán cơ bản: interval scheduling trên một tài nguyên
+## 4. Base Problem: Interval Scheduling on One Resource
 
-Giả sử có n công việc, mỗi việc chiếm một khoảng [start,end), tất cả dùng chung **một máy**, không có precedence, mọi việc có giá trị như nhau và không được preempt.
+Suppose there are n jobs, each occupying `[start,end)`, all sharing **one machine**, with no precedence, equal value for all jobs, and no preemption.
 
-Mục tiêu: chọn nhiều công việc nhất sao cho không chồng lấn.
+Goal: select the maximum number of non-overlapping jobs.
 
-### 4.1. Greedy theo thời điểm kết thúc sớm nhất
+### 4.1. Earliest-Finish Greedy
 
-Thuật toán:
-1. Sắp xếp công việc theo end tăng dần.
-2. Giữ lastEnd là thời điểm kết thúc của việc được chọn gần nhất.
-3. Duyệt theo thứ tự đã sắp.
-4. Chọn j nếu start_j≥lastEnd.
-5. Cập nhật lastEnd=end_j.
+Algorithm:
+1. Sort jobs by `end` ascending.
+2. Track `lastEnd` as the end time of the most recently selected job.
+3. Scan in sorted order.
+4. Pick j if `start_j >= lastEnd`.
+5. Update `lastEnd = end_j`.
 
-Độ phức tạp O(n log n) do sort, phần duyệt O(n).
+Complexity is O(n log n) due to sorting, O(n) for scanning.
 
-Ví dụ:
+Example:
 
 ~~~text
 A: [0,3)
@@ -169,34 +169,34 @@ E: [5,8)
 F: [7,9)
 ~~~
 
-Theo end tăng dần:
-- Chọn A [0,3).
-- B bắt đầu 1<3 nên bỏ.
-- Chọn C [3,5).
-- D bắt đầu 4<5 nên bỏ.
-- Chọn E [5,8).
-- F bắt đầu 7<8 nên bỏ.
+Sorted by `end` ascending:
+- Pick A [0,3).
+- B starts 1<3, skip.
+- Pick C [3,5).
+- D starts 4<5, skip.
+- Pick E [5,8).
+- F starts 7<8, skip.
 
-Kết quả [A,C,E], tổng 3 công việc.
+Result `[A,C,E]`, total 3 jobs.
 
-### 4.2. Vì sao greedy này tối ưu?
+### 4.2. Why Is This Greedy Optimal?
 
-Gọi g là công việc kết thúc sớm nhất trong các việc còn lại. Xét một lịch tối ưu bất kỳ; công việc đầu tiên của lịch ấy là o.
+Let g be the earliest-finishing job among remaining jobs. Consider any optimal schedule; let its first job be o.
 
-Vì g kết thúc không muộn hơn o, thay o bằng g:
-- Không giảm số công việc được chọn.
-- Các công việc sau o vẫn bắt đầu sau hoặc tại end_o.
-- Vì end_g≤end_o, chúng cũng bắt đầu sau hoặc tại end_g.
+Since g finishes no later than o, replacing o with g:
+- Does not reduce the number of selected jobs.
+- All jobs after o still start at or after `end_o`.
+- Since `end_g <= end_o`, they also start at or after `end_g`.
 
-Do đó tồn tại một lịch tối ưu bắt đầu bằng g. Sau khi chọn g, phần còn lại là cùng bài toán trên các công việc có start≥end_g. Áp dụng quy nạp, greedy chọn tối ưu.
+Hence an optimal schedule exists starting with g. After picking g, the remainder is the same problem on jobs with `start >= end_g`. By induction, greedy chooses optimally.
 
-**Điều kiện quan trọng:** mục tiêu là số công việc, một tài nguyên, không có trọng số khác nhau, không có ràng buộc phụ thêm. Greedy earliest-finish không tự giải bài toán có lợi nhuận, precedence hay nhiều loại tài nguyên.
+**Critical conditions:** objective is job count, one resource, equal weights, no extra constraints. Earliest-finish greedy does not automatically solve problems with profits, precedence, or multiple resource types.
 
-## 5. Khi công việc có giá trị khác nhau: weighted interval scheduling
+## 5. When Jobs Have Different Values: Weighted Interval Scheduling
 
-Nếu mỗi công việc có lợi nhuận w_j, tối đa số lượng việc không còn tương đương tối đa lợi nhuận.
+If each job has profit w_j, maximizing count is no longer equivalent to maximizing profit.
 
-Ví dụ:
+Example:
 - A [0,3), value 5.
 - B [1,4), value 6.
 - C [3,5), value 5.
@@ -204,19 +204,19 @@ Ví dụ:
 - E [5,8), value 4.
 - F [7,9), value 3.
 
-Greedy earliest-finish chọn A,C,E với tổng giá trị 14. Lịch B,D,F hợp lệ và có tổng 17, tốt hơn.
+Earliest-finish greedy picks A,C,E for total value 14. Schedule B,D,F is valid and has total 17, which is better.
 
-### 5.1. Dynamic programming
+### 5.1. Dynamic Programming
 
-Sắp xếp theo end tăng dần. Đánh số việc từ 1 đến n. Gọi p(i) là chỉ số lớn nhất j<i sao cho:
+Sort by `end` ascending. Number jobs 1 to n. Let p(i) be the largest index j<i such that:
 
 \[
 end_j\le start_i.
 \]
 
-Nếu không có việc tương thích trước i thì p(i)=0.
+If no compatible job precedes i, set p(i)=0.
 
-Định nghĩa OPT(i) là giá trị lớn nhất từ i công việc đầu tiên:
+Define OPT(i) as the maximum value from the first i jobs:
 
 \[
 \boxed{
@@ -227,58 +227,58 @@ w_i+OPT(p(i))
 }
 \]
 
-với OPT(0)=0 nếu được phép không chọn việc nào.
+with OPT(0)=0 if choosing zero jobs is allowed.
 
-Hai lựa chọn:
-- Bỏ công việc i, lấy OPT(i−1).
-- Chọn i, khi đó chỉ có thể kết hợp với các việc kết thúc trước start_i; giá trị là w_i+OPT(p(i)).
+Two choices:
+- Skip job i, taking OPT(i−1).
+- Take job i, combining only with jobs finishing at or before `start_i`; value is w_i+OPT(p(i)).
 
-Tính p(i) bằng binary search vì danh sách đã sort theo end. Toàn bộ DP có O(n log n) thời gian và O(n) bộ nhớ. Có thể truy vết quyết định để lấy các việc được chọn.
+Compute p(i) via binary search because the list is sorted by `end`. Total DP runs in O(n log n) time and O(n) memory. Decisions can be traced back to recover chosen jobs.
 
-Nếu tất cả w_j âm và được phép không làm việc, đáp án 0 với lịch rỗng. Nếu đặc tả bắt buộc chọn ít nhất một việc, base case và xử lý kết quả phải thay đổi.
+If all w_j are negative and an empty schedule is allowed, the answer is 0 with an empty schedule. If the specification requires at least one job, the base case and result handling must change.
 
-### 5.2. Tại sao không dùng greedy theo value lớn nhất?
+### 5.2. Why Not Greedy by Largest Value?
 
-Chọn job có value cao nhất trước có thể chặn hai job khác có tổng value lớn hơn. Ví dụ:
+Picking the highest-value job first can block two other jobs whose combined value is larger. Example:
 - X [0,10), value 12.
 - Y [0,5), value 8.
 - Z [5,10), value 8.
 
-Greedy chọn X được 12, trong khi Y+Z được 16. Cần DP vì quyết định hiện tại ảnh hưởng tập lựa chọn tương thích phía sau.
+Greedy picks X for 12, while Y+Z yields 16. DP is needed because the current decision affects the set of later compatible choices.
 
-## 6. Nhiều tài nguyên giống nhau: capacity k
+## 6. Multiple Identical Resources: Capacity k
 
-Giả sử có k máy giống nhau. Mỗi công việc cần đúng một máy trong toàn bộ khoảng [start,end), không preempt, tất cả có giá trị bằng nhau và mục tiêu là **tối đa số công việc**.
+Suppose there are k identical machines. Each job needs one machine for its entire interval `[start,end)`, non-preemptively, all jobs have equal value, and the goal is to **maximize job count**.
 
-Một lịch hợp lệ cần bảo đảm tại mọi thời điểm không có quá k công việc được chọn đang chạy.
+A valid schedule must ensure at most k chosen jobs are running at any point in time.
 
-### 6.1. Chọn tập công việc có độ chồng lấn tối đa k
+### 6.1. Selecting a Job Set with Maximum Overlap at Most k
 
-Một thuật toán greedy:
-1. Sắp công việc theo start tăng dần.
-2. Duy trì tập active gồm các công việc đã chọn nhưng chưa kết thúc tại start hiện tại.
-3. Loại khỏi active các việc có end≤start hiện tại.
-4. Thêm công việc mới.
-5. Nếu active có hơn k việc, bỏ việc có **end lớn nhất** trong active.
+Greedy algorithm:
+1. Sort jobs by `start` ascending.
+2. Maintain an `active` set of selected jobs not yet finished at the current `start`.
+3. Remove from `active` any jobs with `end <= current start`.
+4. Add the new job.
+5. If `active` has more than k jobs, drop the job with the **largest end** in `active`.
 
-Vì mọi việc active đều đã bắt đầu và chưa kết thúc tại thời điểm hiện tại, chúng cùng chồng lấn ở thời điểm ấy. Nếu có k+1 việc, ít nhất một phải bị bỏ. Bỏ việc kết thúc muộn nhất giữ lại những khoảng kết thúc sớm hơn, nên để lại nhiều cơ hội nhất cho các công việc tương lai.
+Because all active jobs have started and not yet ended at the current time, they all overlap at that instant. If there are k+1 jobs, at least one must be dropped. Dropping the latest-finishing job keeps the earlier-finishing intervals, leaving maximum room for future jobs.
 
-Có thể cài active bằng TreeSet theo end tăng dần:
-- first() là việc kết thúc sớm nhất, dùng để loại việc đã hết.
-- last() là việc kết thúc muộn nhất, dùng khi phải loại một việc do vượt capacity.
+`active` can be implemented with a `TreeSet` ordered by `end` ascending:
+- `first()` is the earliest-finishing job, used to evict expired jobs.
+- `last()` is the latest-finishing job, used when dropping one job due to capacity overflow.
 
-Thuật toán này tối đa số lượng interval khi các tài nguyên **giống nhau**, mỗi job dùng một đơn vị, không có giá trị/ưu tiên khác nhau và không có ràng buộc phụ.
+This algorithm maximizes interval count when resources are **identical**, each job uses one unit, values/priorities do not differ, and there are no side constraints.
 
-### 6.2. Gán các việc đã chọn vào từng máy
+### 6.2. Assigning Chosen Jobs to Individual Machines
 
-Sau khi tập được chọn có độ chồng lấn không vượt k, sắp chúng theo start. Duy trì min-heap các máy theo thời điểm sẵn sàng:
-- Nếu máy rảnh sớm nhất có availableAt≤start_j, tái sử dụng máy đó.
-- Nếu chưa có máy rảnh nhưng đã dùng ít hơn k máy, mở một máy mới.
-- Nếu không còn máy nào mà mọi máy đều bận, lịch chọn đã vi phạm capacity hoặc bước gán bị lỗi.
+Once the chosen set has overlap at most k, sort them by `start`. Maintain a min-heap of machines ordered by availability time:
+- If the earliest-available machine has `availableAt <= start_j`, reuse that machine.
+- If no machine is free yet fewer than k machines have been opened, open a new machine.
+- If none remain and all machines are busy, either the chosen set exceeded capacity or the assignment step has a bug.
 
-Đây là **interval partitioning**: khi số khoảng chồng lấn tối đa là k, chúng có thể được phân vào tối đa k máy sao cho mỗi máy nhận những khoảng không giao nhau.
+This is **interval partitioning**: when maximum overlap is at most k, the intervals can be partitioned across at most k machines so each machine receives disjoint intervals.
 
-### 6.3. Ví dụ hai máy
+### 6.3. Two-Machine Example
 
 ~~~text
 R1 [0,4)
@@ -291,211 +291,211 @@ R7 [6,9)
 R8 [7,10)
 ~~~
 
-Với k=2, tập được chọn tối ưu có thể là:
+With k=2, an optimal selected set can be:
 
 ~~~text
 R1, R2, R4, R5, R7, R8
 ~~~
 
-Gán máy:
+Machine assignment:
 - M1: R1 [0,4), R5 [4,7), R8 [7,10).
 - M2: R2 [1,3), R4 [3,6), R7 [6,9).
 
-Có 6 công việc, không có hai việc cùng máy chồng lấn và tại mọi thời điểm tổng số việc đang chạy không vượt 2. R3 và R6 bị bỏ vì khi thêm chúng, tập active sẽ vượt capacity; bỏ interval kết thúc muộn nhất giữ được các khoảng kết thúc sớm hơn.
+There are 6 jobs, no two jobs on the same machine overlap, and at all times total running jobs do not exceed 2. R3 and R6 are dropped because adding them makes `active` exceed capacity; dropping the latest-finishing interval preserves earlier-finishing intervals.
 
-**Không áp dụng nguyên xi** cho bài toán có trọng số khác nhau, nhiều loại tài nguyên, thời lượng phụ thuộc máy hoặc precedence. Những thay đổi đó tạo ra bài toán khác.
+**Do not apply this verbatim** to problems with unequal weights, multiple resource types, machine-dependent durations, or precedence. Those changes create different problems.
 
-## 7. Precedence và lập lịch dự án
+## 7. Precedence and Project Scheduling
 
-Trong dự án, công việc có thể phụ thuộc nhau theo đồ thị có hướng. Nếu có cạnh i→j, i phải hoàn tất trước j.
+In projects, jobs may depend on each other in a directed graph. An edge i→j means i must finish before j.
 
-Nếu đồ thị precedence là DAG:
-- Topological sort cho một thứ tự hợp lệ.
-- Earliest start/finish có thể tính bằng đường dài nhất trên DAG.
-- Đường găng (critical path) là chuỗi phụ thuộc có tổng thời lượng lớn nhất.
-- Thời lượng dự án tối thiểu nếu bỏ qua tranh chấp tài nguyên bằng độ dài đường găng.
+If the precedence graph is a DAG:
+- Topological sort gives a valid ordering.
+- Earliest start/finish can be computed via longest paths in the DAG.
+- The critical path is the dependency chain with the largest total duration.
+- Minimum project duration ignoring resource contention equals critical path length.
 
-Ví dụ:
+Example:
 
 ~~~text
-A (3 ngày) -> C (4 ngày) -> E (2 ngày)
-B (5 ngày) -> D (1 ngày) -> E (2 ngày)
+A (3 days) -> C (4 days) -> E (2 days)
+B (5 days) -> D (1 day) -> E (2 days)
 ~~~
 
-Nhánh A→C kết thúc sau 7 ngày, nhánh B→D sau 6 ngày. E chỉ bắt đầu khi cả C và D hoàn tất, nên sớm nhất ngày 7; dự án kết thúc ngày 9. Đường A→C→E là critical path.
+Branch A→C finishes after 7 days, branch B→D after 6 days. E can start only when both C and D finish, so earliest day 7; the project finishes on day 9. Path A→C→E is the critical path.
 
-### 7.1. Có precedence chưa chắc có tài nguyên
+### 7.1. Precedence Without Resource Limits Is Incomplete
 
-Nếu bỏ qua giới hạn nhân lực/máy, tính critical path có thể cho một lịch hợp lệ theo precedence nhưng không thể thực thi vì hai việc cần cùng một kỹ thuật viên.
+Ignoring staff/machine limits, critical path computation may produce a precedence-valid schedule that is unexecutable because two jobs need the same technician.
 
-Khi vừa có precedence vừa có capacity tài nguyên, đó là **Resource-Constrained Project Scheduling Problem (RCPSP)**. Bài toán tổng quát khó; nhiều biến thể là NP-hard. Cần phối hợp:
-- Ràng buộc precedence.
+Combining precedence with resource capacities produces the **Resource-Constrained Project Scheduling Problem (RCPSP)**. The general problem is hard; many variants are NP-hard. It requires coordinating:
+- Precedence constraints.
 - Cumulative resource constraints.
-- Deadline/due dates.
-- Mục tiêu makespan hoặc chi phí.
-- Các quyết định về thời điểm và phân bổ.
+- Deadlines/due dates.
+- Makespan or cost objectives.
+- Timing and allocation decisions.
 
-Không thể giải RCPSP tổng quát chỉ bằng topological sort hay critical path.
+General RCPSP cannot be solved using only topological sort or critical path.
 
-## 8. Assignment: giao việc cho người hoặc máy
+## 8. Assignment: Mapping Jobs to People or Machines
 
-Nếu mỗi công việc cần đúng một người/máy, và mỗi tài nguyên nhận tối đa một công việc trong một đợt, có thể mô hình thành **bài toán ghép cặp hai phía**:
-- Phía trái: công việc.
-- Phía phải: người/máy.
-- Cạnh j→m tồn tại nếu m đủ điều kiện làm j.
-- Cost trên cạnh là thời gian, tiền, năng lượng hoặc penalty.
+If each job needs one person/machine and each resource takes at most one job in a batch, it can be modeled as **bipartite matching**:
+- Left side: jobs.
+- Right side: people/machines.
+- Edge j→m exists if m is eligible for j.
+- Edge cost is time, money, energy, or penalty.
 
-Nếu cần gán mọi công việc và mỗi máy nhận tối đa một việc, bài toán assignment có thể giải bằng Hungarian algorithm (ma trận chi phí vuông hoặc được mở rộng bằng dummy nodes). Nếu chỉ một số công việc được chọn, hoặc có capacity/luồng, **min-cost max-flow** có thể phù hợp.
+If every job must be assigned and each machine takes at most one job, assignment can be solved with the Hungarian algorithm (square cost matrix, or padded with dummy nodes). If only a subset of jobs is selected, or capacities/flows exist, **min-cost max-flow** may fit.
 
-Nếu một người có thể nhận nhiều công việc nhưng các khoảng thời gian không chồng lấn, assignment trở thành bài toán lập lịch theo tài nguyên, không còn là một matching tĩnh đơn giản.
+If one person can take multiple non-overlapping jobs over time, assignment becomes resource scheduling rather than a simple static matching.
 
-### 8.1. Kỹ năng và eligibility
+### 8.1. Skills and Eligibility
 
-Không được gán một công việc chỉ vì người đó rảnh. Cần kiểm:
-- Kỹ năng bắt buộc.
-- Chứng chỉ/hạn mức.
-- Địa điểm và ca làm.
-- Thiết bị hoặc quyền truy cập.
-- Số việc đang nhận và thời gian nghỉ.
-- Chi phí và ưu tiên.
+Never assign a job merely because someone is free. Check:
+- Required skills.
+- Certifications/quotas.
+- Location and shift.
+- Equipment or access permissions.
+- Current workload and rest breaks.
+- Cost and priority.
 
-Có thể tạo tập eligible M_j trước, rồi chỉ cho phép assignment trên các cạnh hợp lệ.
+You can precompute eligible sets M_j first and only allow assignments along valid edges.
 
-## 9. Nhiều loại tài nguyên và capacity thay đổi
+## 9. Multiple Resource Types and Time-Varying Capacity
 
-Một công việc có thể đồng thời cần:
-- 1 máy.
-- 2 kỹ thuật viên.
+A job may simultaneously require:
+- 1 machine.
+- 2 technicians.
 - 4 CPU cores.
 - 8 GB RAM.
-- Một thiết bị chuyên dụng.
-- Ngân sách hoặc năng lượng.
+- A specialized tool.
+- Budget or power.
 
-Nếu q_jr là nhu cầu tài nguyên r, ràng buộc cumulative phải thỏa với **từng loại r**. Một lịch có đủ máy vẫn có thể không khả thi vì thiếu kỹ thuật viên hoặc bộ nhớ.
+If q_jr is demand for resource r, the cumulative constraint must hold for **each resource type r**. A schedule with enough machines can still be infeasible for lack of technicians or memory.
 
-Capacity có thể thay đổi theo thời gian:
-- Nhân viên đổi ca.
-- Máy bảo trì.
-- Hạn mức cloud tăng/giảm.
-- Năng lượng bị giới hạn vào giờ cao điểm.
+Capacity can vary over time:
+- Shift changes for staff.
+- Machine maintenance.
+- Cloud quota scaling up/down.
+- Peak-hour power limits.
 
-Khi đó C_r(t) không cố định. Mô hình cần biểu diễn lịch sẵn sàng hoặc chia horizon thành các đoạn thời gian có capacity riêng.
+Then C_r(t) is non-constant. The model must represent availability calendars or split the horizon into time segments with distinct capacities.
 
-### 9.1. Thời gian rời rạc và liên tục
+### 9.1. Discrete vs. Continuous Time
 
-**Time-indexed model:** chia thời gian thành slot, quyết định công việc bắt đầu ở slot nào. Dễ biểu diễn capacity theo từng slot nhưng số biến có thể rất lớn và độ phân giải phụ thuộc bước thời gian.
+**Time-indexed model:** discretize time into slots and decide which slot a job starts in. Easy to express per-slot capacity, but variable count can explode and resolution depends on step size.
 
-**Continuous-time model:** dùng biến start/finish và ràng buộc thứ tự/non-overlap. Mô hình gọn hơn trong một số bài, nhưng các ràng buộc thứ tự có thể phức tạp.
+**Continuous-time model:** use start/finish variables and ordering/non-overlap constraints. More compact in some cases, though ordering constraints can get complex.
 
-Không nên làm tròn thời lượng 7,5 phút thành 8 phút mà không xem ảnh hưởng đến tính khả thi, deadline và tổng capacity.
+Do not round a 7.5-minute duration to 8 minutes without checking effects on feasibility, deadlines, and total capacity.
 
-## 10. Preemption, setup và các ràng buộc thực tế
+## 10. Preemption, Setup, and Practical Constraints
 
-### 10.1. Preemptive và non-preemptive
+### 10.1. Preemptive vs. Non-Preemptive
 
-**Non-preemptive:** khi bắt đầu, công việc chạy liên tục đến khi hoàn tất. Các ví dụ interval scheduling ở trên giả định loại này.
+**Non-preemptive:** once started, a job runs continuously until completion. The interval scheduling examples above assume this.
 
-**Preemptive:** có thể tạm dừng rồi tiếp tục sau, có thể đổi máy hoặc không tùy đặc tả. Khi preemption được phép, một khoảng [start,end) không còn mô tả đủ thời gian thực thi; phải mô hình hóa các đoạn processing hoặc tổng thời gian chạy.
+**Preemptive:** a job may pause and resume later, possibly on a different machine or not depending on the spec. When preemption is allowed, a single `[start,end)` interval no longer fully describes execution; you must model execution segments or total processing time.
 
-### 10.2. Setup time
+### 10.2. Setup Time
 
-Đổi từ công việc i sang j có thể mất thời gian chuẩn bị s_ij. Khi đó điều kiện tương thích có thể là:
+Switching from job i to j may require setup time s_ij. Compatibility then becomes:
 
 \[
 s_j\ge c_i+s_{ij}.
 \]
 
-Nếu setup phụ thuộc thứ tự, s_ij có thể khác s_ji. Greedy earliest-finish đơn giản không giải được toàn bộ bài toán sequence-dependent setup.
+If setup is sequence-dependent, s_ij can differ from s_ji. Simple earliest-finish greedy cannot solve general sequence-dependent setup problems.
 
-### 10.3. Maintenance và unavailable windows
+### 10.3. Maintenance and Unavailable Windows
 
-Máy có thể không sẵn sàng trong [u,v). Cần xem khoảng bảo trì như một block đã chiếm máy, hoặc đưa unavailable windows vào constraint model. Đừng chỉ kiểm việc-với-việc mà quên lịch bảo trì.
+A machine may be unavailable during `[u,v)`. Treat maintenance intervals as pre-occupied blocks, or include unavailable windows in the constraint model. Never check job-vs-job overlap while forgetting maintenance schedules.
 
-### 10.4. Deadline mềm và penalty
+### 10.4. Soft Deadlines and Penalties
 
-Một mục tiêu có thể là:
+An objective may be:
 
 \[
 \min\sum_j w_j\max(0,c_j-d_j).
 \]
 
-w_j lớn có nghĩa trễ công việc đó bị phạt nhiều hơn. Đây là bài toán khác với maximize job count hay earliest finish.
+Larger w_j means missing that job's deadline incurs a higher penalty. This differs from maximizing job count or earliest finish.
 
-### 10.5. Lịch động và online
+### 10.5. Dynamic and Online Scheduling
 
-Trong môi trường online, công việc mới đến liên tục và thời lượng thực tế có thể khác dự kiến. Scheduler cần quyết định dựa trên thông tin hiện có, đôi khi phải sửa lịch đã tạo:
-- Rolling horizon: tối ưu một khoảng tương lai rồi cập nhật.
-- Rescheduling: tính lại khi job mới, hỏng máy hoặc deadline đổi.
-- Freeze window: giữ cố định các việc sắp bắt đầu.
-- Buffer/slack: dự phòng cho biến động và sự cố.
+In online environments, new jobs arrive continuously and actual durations can differ from estimates. The scheduler decides from current information and sometimes revises existing schedules:
+- Rolling horizon: optimize a near-future window and re-update.
+- Rescheduling: recompute upon new jobs, machine failures, or deadline changes.
+- Freeze window: keep soon-to-start jobs fixed.
+- Buffers/slack: reserve margin for variance and incidents.
 
-Lịch tối ưu cho một snapshot tĩnh có thể không tốt khi dữ liệu thay đổi sau vài phút.
+A schedule optimal for one static snapshot may perform poorly a few minutes later when data shifts.
 
-## 11. Chọn thuật toán theo cấu trúc bài toán
+## 11. Choosing an Algorithm by Problem Structure
 
-| Cấu trúc | Hướng tiếp cận thường phù hợp | Bảo đảm |
+| Structure | Typically suitable approach | Guarantee |
 |---|---|---|
-| Một máy, interval, tối đa số việc | Greedy earliest finish | Tối ưu cho đúng mô hình |
-| Một máy, interval có profit | Weighted interval DP | Tối ưu O(n log n) |
-| k máy giống nhau, interval, tối đa số việc | Greedy capacity-k + partition | Tối ưu cho đúng mô hình |
-| DAG precedence, bỏ qua tranh chấp tài nguyên | Topological order + critical path | Tính earliest schedule |
-| Gán một việc cho một máy, chi phí và eligibility | Matching/Hungarian/min-cost flow | Tối ưu theo mô hình |
-| Nhiều tài nguyên cumulative + precedence | CP-SAT/MILP/RCPSP | Exact nếu solver chứng minh tối ưu |
-| Bài lớn cần đáp án nhanh | List scheduling, greedy, local search | Thường là heuristic |
-| Thời lượng không chắc chắn | Robust/stochastic optimization | Phụ thuộc mô hình xác suất |
+| Single machine, intervals, max count | Earliest-finish greedy | Optimal for this exact model |
+| Single machine, intervals with profit | Weighted interval DP | Optimal O(n log n) |
+| k identical machines, intervals, max count | Capacity-k greedy + partition | Optimal for this exact model |
+| DAG precedence, ignoring resource contention | Topological order + critical path | Computes earliest schedule |
+| One-to-one job-machine assignment, costs & eligibility | Matching/Hungarian/min-cost flow | Optimal under model |
+| Multiple cumulative resources + precedence | CP-SAT/MILP/RCPSP | Exact if solver proves optimality |
+| Large problem needing fast answer | List scheduling, greedy, local search | Usually heuristic |
+| Uncertain durations | Robust/stochastic optimization | Depends on probability model |
 
-### 11.1. Exact methods
+### 11.1. Exact Methods
 
-**Dynamic programming:** khai thác cấu trúc con tối ưu, như weighted interval scheduling.
+**Dynamic programming:** exploits optimal substructure, like weighted interval scheduling.
 
-**Min-cost flow / matching:** tốt khi quyết định gán có cấu trúc mạng và capacity rõ.
+**Min-cost flow / matching:** strong when assignment decisions form clear network/capacity structures.
 
-**MILP:** dùng biến nguyên/nhị phân và ràng buộc tuyến tính; linh hoạt nhưng có thể khó giải ở quy mô lớn.
+**MILP:** uses integer/binary variables and linear constraints; flexible, though hard at large scale.
 
-**Constraint programming / CP-SAT:** biểu diễn interval variables, precedence, optional intervals, cumulative resource constraints và mục tiêu; phù hợp nhiều bài lập lịch tổ hợp.
+**Constraint programming / CP-SAT:** models interval variables, precedence, optional intervals, cumulative resource constraints, and objectives; fits many combinatorial scheduling problems.
 
-**Branch and bound:** tìm kiếm không gian phương án, dùng cận để cắt nhánh không thể tốt hơn incumbent.
+**Branch and bound:** searches the solution space, pruning branches using bounds that cannot beat the incumbent.
 
-Exact solver có thể dừng ở trạng thái feasible hoặc time limit mà **chưa chứng minh optimality**. Cần đọc status, objective bound và gap; không gọi một nghiệm khả thi là “đã tối ưu” khi solver chưa chứng minh.
+Exact solvers may stop at a feasible solution or time limit **without proving optimality**. Always inspect solver status, objective bound, and gap; never call a feasible solution "optimal" without solver proof.
 
-### 11.2. Heuristics và metaheuristics
+### 11.2. Heuristics and Metaheuristics
 
-Khi bài toán lớn hoặc cần lịch rất nhanh:
-- **List scheduling:** chọn công việc sẵn sàng theo priority rule.
-- **Shortest processing time (SPT):** ưu tiên việc ngắn trong một số mục tiêu tổng completion time.
-- **Longest processing time (LPT):** phân việc dài trước cho máy đang rảnh để cân bằng tải trong một số bài makespan.
-- **Earliest due date (EDD):** ưu tiên deadline gần trong mô hình một máy nhất định.
-- **Local search:** thử đổi thứ tự, đổi máy hoặc dời thời điểm.
-- **Tabu search / simulated annealing / genetic algorithms:** tìm kiếm phương án tốt trong không gian lớn.
+When problems are large or need very fast schedules:
+- **List scheduling:** pick ready jobs by a priority rule.
+- **Shortest processing time (SPT):** prioritize short jobs for certain total completion objectives.
+- **Longest processing time (LPT):** assign long jobs first to the earliest-free machine to balance load in certain makespan problems.
+- **Earliest due date (EDD):** prioritize near deadlines in specific single-machine models.
+- **Local search:** swap orders, reassign machines, or shift times.
+- **Tabu search / simulated annealing / genetic algorithms:** search large spaces for good solutions.
 
-Heuristic cần một **validator** để không tạo lịch vi phạm ràng buộc. Cũng nên ghi objective value, lower bound nếu có và gap so với cận, thay vì chỉ ghi “schedule tốt”.
+Heuristics need a **validator** so they never emit constraint-violating schedules. Also record the objective value, lower bound if available, and gap rather than just saying "good schedule".
 
-## 12. Một quy trình giải bài toán thực tế
+## 12. A Practical Problem-Solving Workflow
 
-1. **Xác định đơn vị công việc:** job, task, operation hay request; thời lượng tính bằng gì.
-2. **Xác định tài nguyên:** máy, người, loại kỹ năng, capacity, ca làm, chi phí.
-3. **Viết ràng buộc cứng:** precedence, release, deadline cứng, non-overlap, eligibility, capacity.
-4. **Tách ràng buộc mềm:** deadline mềm, ưu tiên, fairness, chi phí, mức sử dụng.
-5. **Chọn objective rõ:** maximize profit hay minimize makespan; nếu nhiều mục tiêu, quy định thứ tự ưu tiên hoặc trọng số.
-6. **Nhận dạng cấu trúc:** interval scheduling, assignment, DAG, RCPSP, bin packing, flow hay tổ hợp.
-7. **Chọn exact/heuristic:** cân bằng quy mô, thời gian đáp ứng và mức tối ưu cần thiết.
-8. **Tạo lịch và kiểm độc lập:** mọi job hợp lệ, không vượt capacity, không vi phạm precedence/deadline.
-9. **Đo chất lượng:** objective, utilization, tardiness, fairness, runtime, bound/gap.
-10. **Theo dõi thay đổi:** job mới, duration thực tế, tài nguyên unavailable và nhu cầu rescheduling.
+1. **Define the unit of work:** job, task, operation, or request; what units measure duration.
+2. **Define resources:** machines, workers, skill types, capacities, shifts, costs.
+3. **Write hard constraints:** precedence, release, hard deadlines, non-overlap, eligibility, capacity.
+4. **Separate soft constraints:** soft due dates, priorities, fairness, cost, utilization.
+5. **Specify clear objective:** maximize profit or minimize makespan; if multi-objective, specify priority order or weights.
+6. **Identify structure:** interval scheduling, assignment, DAG, RCPSP, bin packing, flow, or hybrid.
+7. **Select exact/heuristic:** balance scale, latency, and required optimality.
+8. **Generate and independently validate:** all jobs valid, capacity respected, precedence/deadlines satisfied.
+9. **Measure quality:** objective, utilization, tardiness, fairness, runtime, bound/gap.
+10. **Monitor changes:** new jobs, actual durations, unavailable resources, rescheduling triggers.
 
-Một hệ thống tốt giữ riêng **schedule generator** và **schedule validator**. Validator nên kiểm lại các constraint từ dữ liệu gốc, không tin hoàn toàn vào logic tạo lịch.
+A good system separates **schedule generator** and **schedule validator**. The validator should recheck constraints directly from raw data rather than trusting generator logic.
 
-## 13. Java 17: ba thuật toán lập lịch trên khoảng thời gian
+## 13. Java 17: Three Interval Scheduling Algorithms
 
-Chương trình **SchedulingResourceDemo.java** minh họa ba mô hình riêng:
+Program **SchedulingResourceDemo.java** demonstrates three separate models:
 
-1. **Earliest-finish greedy:** tối đa số công việc trên một tài nguyên giống nhau.
-2. **Weighted interval scheduling:** tối đa tổng value trên một tài nguyên bằng DP và binary search predecessor.
-3. **Capacity-k scheduling:** chọn tối đa số interval trên k tài nguyên giống nhau, sau đó gán từng interval vào máy bằng min-heap thời điểm sẵn sàng.
+1. **Earliest-finish greedy:** maximize job count on one identical resource.
+2. **Weighted interval scheduling:** maximize total value on one resource using DP and binary search for predecessors.
+3. **Capacity-k scheduling:** select maximum interval count on k identical resources, then assign intervals to machines using a min-heap of availability times.
 
-Tất cả interval dùng [start,end), start<end. Việc kết thúc đúng lúc việc khác bắt đầu được xem là không chồng lấn. ID công việc phải duy nhất. Giá trị có thể âm; weighted DP cho phép lịch rỗng với tổng value 0. Tổng các candidate value trong ví dụ và test phải biểu diễn được bằng long.
+All intervals use `[start,end)`, `start<end`. A job ending right when another starts is non-overlapping. Job IDs must be unique. Values can be negative; weighted DP allows an empty schedule with total value 0. Sums of candidate values in examples and tests must fit in `long`.
 
-### 13.1. Mã nguồn hoàn chỉnh
+### 13.1. Complete Source Code
 
 ~~~java
 import java.util.ArrayList;
@@ -987,16 +987,16 @@ public final class SchedulingResourceDemo {
 }
 ~~~
 
-### 13.2. Biên dịch và chạy
+### 13.2. Compile and Run
 
-Dùng **JDK 17 trở lên**, lưu đúng tên file **SchedulingResourceDemo.java**:
+Requires **JDK 17 or higher**, save as **SchedulingResourceDemo.java**:
 
 ~~~bash
 javac -encoding UTF-8 SchedulingResourceDemo.java
 java SchedulingResourceDemo
 ~~~
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ~~~text
 Unweighted single resource: [A, C, E] (count=3)
@@ -1010,266 +1010,266 @@ Invalid interval rejected: true
 Self-test: 300 cases PASS
 ~~~
 
-### 13.3. Giải thích code và kết quả
+### 13.3. Code and Output Explanation
 
-**maxCountSingleMachine:** sort theo end, sau đó chọn việc đầu tiên tương thích. Dùng điều kiện start≥lastEnd vì các interval nửa mở; việc kết thúc đúng lúc việc kế tiếp bắt đầu không chồng lấn.
+**maxCountSingleMachine:** sorts by `end`, then picks the first compatible job. Uses `start >= lastEnd` because intervals are half-open; a job ending right when the next starts does not overlap.
 
-**weightedSingleMachine:** sau sort, binary search p(i), tính DP giữa bỏ việc i và chọn việc i. Khi truy vết, nếu hai phương án bằng nhau code bỏ việc hiện tại để kết quả deterministic. Nếu mọi value âm, lịch rỗng có giá trị 0.
+**weightedSingleMachine:** after sorting, binary searches p(i), computes DP between skipping job i and taking job i. During reconstruction, on a tie the code skips the current job so output is deterministic. If all values are negative, the empty schedule has value 0.
 
-**maxCountKResources:** active TreeSet giữ những interval được chọn đang chồng lấn với start hiện tại. Khi số active vượt k, pollLast loại interval kết thúc muộn nhất. Sau đó thuật toán partition các interval đã chọn vào máy sẵn sàng sớm nhất bằng PriorityQueue.
+**maxCountKResources:** `active` TreeSet holds selected intervals overlapping the current `start`. When active count exceeds k, `pollLast` removes the latest-finishing interval. Then the algorithm partitions the selected intervals onto earliest-available machines using a `PriorityQueue`.
 
-**Unweighted [A,C,E]:** greedy earliest-finish chọn ba việc. **Weighted [B,D,F] value=17:** DP chọn phương án có lợi nhuận lớn hơn phương án A,C,E value14.
+**Unweighted [A,C,E]:** earliest-finish greedy chooses three jobs. **Weighted [B,D,F] value=17:** DP finds a higher-profit plan than A,C,E's value of 14.
 
-**Hai tài nguyên:** sáu việc được chọn và gán lần lượt:
-- M1 nhận R1, R5, R8.
-- M2 nhận R2, R4, R7.
+**Two resources:** six jobs are chosen and assigned in turn:
+- M1 receives R1, R5, R8.
+- M2 receives R2, R4, R7.
 
-Mỗi chuỗi trên máy không chồng lấn và số máy không vượt hai.
+Each machine's chain is non-overlapping and machine count never exceeds two.
 
-**Empty schedule count 0:** không có công việc nào cần lập lịch. **Negative-value optimum:** nếu có thể không làm việc nào, một job value âm không được chọn.
+**Empty schedule count 0:** no jobs to schedule. **Negative-value optimum:** when doing nothing is allowed, a negative-value job is skipped.
 
-**Self-test 300 cases PASS:** với mỗi test, chương trình tạo tối đa 10 interval ngẫu nhiên và so:
-- Weighted DP với brute-force enumeration.
-- Earliest-finish greedy với nghiệm vét cạn cho một tài nguyên.
-- Capacity-k selection với nghiệm vét cạn cho k tài nguyên.
-- Kiểm mọi assignment không vượt k và không có hai interval giao nhau trên cùng máy.
+**Self-test 300 cases PASS:** for each test, the program generates up to 10 random intervals and compares:
+- Weighted DP against brute-force enumeration.
+- Earliest-finish greedy against brute force for one resource.
+- Capacity-k selection against brute force for k resources.
+- Checks every assignment stays within k and no two intervals overlap on the same machine.
 
-Oracle vét cạn chỉ dùng input nhỏ trong test, không phải thuật toán production. Chương trình không in thời gian chạy vì thời gian phụ thuộc máy/JVM; các output ở trên là kết quả logic xác định.
+The brute-force oracle is used only on small test inputs, not as a production algorithm. The program does not print runtime because runtime depends on machine/JVM; the outputs above are deterministic logical results.
 
-### 13.4. Độ phức tạp
+### 13.4. Complexity
 
-| Phương thức | Thời gian | Bộ nhớ phụ |
+| Method | Time | Auxiliary memory |
 |---|---:|---:|
-| Earliest-finish, một máy | O(n log n) | O(n) cho bản sao và output |
+| Earliest-finish, one machine | O(n log n) | O(n) for copy and output |
 | Weighted interval DP | O(n log n) | O(n) |
-| Capacity-k chọn interval | O(n log n) | O(n) |
-| Partition vào k máy | O(n log k) trên tập được chọn | O(k+n output) |
-| Brute-force oracle | O(2^n · n²) trong cài đặt kiểm tra | O(n) mỗi subset |
+| Capacity-k interval selection | O(n log n) | O(n) |
+| Partition onto k machines | O(n log k) over selected set | O(k+n output) |
+| Brute-force oracle | O(2^n · n²) in checker implementation | O(n) per subset |
 
-Ba thuật toán đầu có bảo đảm tối ưu **chỉ trong các mô hình đã nêu**. Không suy diễn bảo đảm ấy sang bài toán nhiều tài nguyên khác loại hoặc có precedence.
+The first three algorithms are guaranteed optimal **only within their stated models**. Do not extrapolate those guarantees to problems with heterogeneous resources or precedence.
 
-## 14. Kiểm thử và xác minh lịch
+## 14. Testing and Schedule Validation
 
-Một scheduler nên có một lớp validator độc lập kiểm:
+A scheduler should have an independent validator checking:
 
-1. Mọi job được chọn đều tồn tại và chỉ được chọn một lần.
-2. Thời gian start/end hợp lệ, thời lượng dương.
-3. Không bắt đầu trước release time.
-4. Không kết thúc sau hard deadline.
-5. Mọi predecessor đã hoàn tất trước successor.
-6. Máy được gán thuộc tập eligible của job.
-7. Không có hai job trên cùng máy chồng lấn.
-8. Tổng demand từng tài nguyên tại mọi thời điểm không vượt capacity.
-9. Maintenance/unavailable windows không bị sử dụng.
-10. Tổng objective được tính lại từ schedule đã xác minh.
+1. Every selected job exists and is selected at most once.
+2. Start/end times are valid with positive duration.
+3. No job starts before its release time.
+4. No job finishes after its hard deadline.
+5. Every predecessor finishes before its successor.
+6. Assigned machine belongs to the job's eligible set.
+7. No two jobs on the same machine overlap.
+8. Total demand per resource at all times does not exceed capacity.
+9. Maintenance/unavailable windows are not used.
+10. Total objective is recomputed from the validated schedule.
 
-### 14.1. Kiểm tra overlap
+### 14.1. Overlap Check
 
-Với hai khoảng nửa mở [s1,e1) và [s2,e2), chúng giao nhau khi:
+Two half-open intervals [s1,e1) and [s2,e2) overlap when:
 
 \[
-s_1<e_2\quad\text{và}\quad s_2<e_1.
+s_1<e_2\quad\text{and}\quad s_2<e_1.
 \]
 
-Không giao nhau nếu e1≤s2 hoặc e2≤s1. Đây là lý do code dùng điều kiện start≥lastEnd.
-
-### 14.2. Sweep-line cho capacity
+They do not overlap if e1≤s2 or e2≤s1. This is why the code uses `start >= lastEnd`.
+
+### 14.2. Sweep-Line Capacity Check
 
-Để kiểm capacity k:
-- Tạo event +q tại start.
-- Tạo event −q tại end.
-- Sắp theo thời gian.
-- Tại cùng timestamp, xử lý end trước start cho interval nửa mở.
-- Cộng dồn active demand và kiểm không vượt capacity.
+To check capacity k:
+- Emit event +q at start.
+- Emit event −q at end.
+- Sort by time.
+- At equal timestamps, process `end` before `start` for half-open intervals.
+- Accumulate active demand and verify it never exceeds capacity.
 
-Với nhiều loại tài nguyên, thực hiện riêng từng r hoặc dùng vector demand/capacity. Nếu có demand lớn hơn một đơn vị, chỉ đếm số interval active là không đủ.
+For multiple resource types, run separately for each r or maintain demand/capacity vectors. When demand exceeds one unit, counting active intervals alone is insufficient.
 
-### 14.3. Differential và brute-force tests
+### 14.3. Differential and Brute-Force Tests
 
-Với n nhỏ:
-- Sinh tất cả subset.
-- Loại những subset vi phạm overlap/capacity.
-- Tính objective chính xác cho các subset hợp lệ.
-- So heuristic/DP với optimum brute-force nếu thuật toán được tuyên bố optimal.
-- Nếu chỉ là heuristic, dùng brute force để đo **optimality gap**, không đòi heuristic phải bằng optimum.
+For small n:
+- Generate all subsets.
+- Filter out subsets violating overlap/capacity.
+- Compute exact objective for valid subsets.
+- Compare heuristic/DP against the brute-force optimum if the algorithm claims optimality.
+- If only a heuristic, use brute force to measure **optimality gap** rather than expecting exact equality.
 
-### 14.4. Randomized và property tests
+### 14.4. Randomized and Property Tests
 
-Một số tính chất:
-- Mọi assignment phải nằm trong capacity.
-- Đổi tên job IDs không làm thay đổi objective.
-- Thêm một job không đủ điều kiện không được cải thiện nghiệm tối ưu.
-- Tăng capacity không thể làm giảm maximum job count trong mô hình chỉ có capacity upper bound.
-- Nếu tất cả jobs có cùng khoảng và k tăng từ 1 lên 2, số việc chọn không thể giảm.
-- Với weighted interval, đảo thứ tự input không đổi optimal value nếu ID tie-breaking không tham gia objective.
+Useful properties:
+- Every assignment must stay within capacity.
+- Renaming job IDs does not change the objective.
+- Adding an ineligible job must not improve the optimal solution.
+- Increasing capacity cannot decrease maximum job count in upper-bound-only capacity models.
+- If all jobs share the same interval and k increases from 1 to 2, selected count cannot decrease.
+- For weighted intervals, reversing input order does not change optimal value if ID tie-breaking is excluded from the objective.
 
-Các property này cũng cần tiền điều kiện: thêm job mới có thể cải thiện nghiệm, nhưng **không được** làm giảm optimal objective nếu lựa chọn cũ vẫn khả thi.
+These properties also carry preconditions: adding a new job can improve a solution, yet **cannot** worsen the optimal objective if the old choices remain feasible.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Không xác định mục tiêu trước:** tối đa số việc và tối đa profit là hai bài khác nhau.
-2. **Dùng earliest-finish greedy cho weighted interval:** có thể bỏ mất lịch lợi nhuận cao hơn.
-3. **Dùng job value cao nhất trước:** một job dài có thể chặn nhiều job có tổng value cao hơn.
-4. **Nhầm [start,end] với [start,end):** xử lý sai hai việc tiếp giáp.
-5. **Dùng điều kiện start>lastEnd:** bỏ lỡ việc bắt đầu đúng lúc máy vừa rảnh.
-6. **Không validate start<end:** tạo interval rỗng hoặc ngược thời gian.
-7. **Không tính release time:** bắt đầu việc trước khi dữ liệu/tài nguyên sẵn sàng.
-8. **Coi due date mềm như hard deadline:** loại việc đáng ra có thể làm trễ với penalty.
-9. **Quên precedence:** chạy successor trước predecessor.
-10. **Dùng topological sort như lời giải RCPSP đầy đủ:** thứ tự hợp lệ chưa chắc đủ tài nguyên.
-11. **Không kiểm machine eligibility:** gán việc cho máy/người thiếu kỹ năng.
-12. **Đếm số máy rảnh nhưng không kiểm capacity tổng:** nhiều job có thể cùng vượt một loại tài nguyên khác.
-13. **Chỉ kiểm số interval active khi job dùng nhiều units:** phải cộng demand q_jr.
-14. **Xử lý start trước end tại cùng timestamp:** sai semantics interval nửa mở.
-15. **Bỏ maintenance/unavailable windows:** lịch nhìn hợp lệ nhưng máy đang bảo trì.
-16. **Dùng capacity-k greedy cho job có profit khác nhau:** thuật toán đó chỉ tối đa số lượng trong mô hình đồng nhất.
-17. **Dùng capacity-k interval algorithm cho nhiều loại tài nguyên:** không đủ biểu diễn các constraint khác nhau.
-18. **Dùng một predecessor sai trong weighted DP:** binary search phải tìm end≤start.
-19. **DP dùng sai chỉ số p(i):** nhầm 0-based/1-based và bỏ hoặc lặp job.
-20. **Không truy vết DP:** có optimal value nhưng không tạo được danh sách việc tương ứng.
-21. **Không quy định lịch rỗng có hợp lệ:** làm kết quả khi tất cả profit âm bị sai.
-22. **Tràn long khi cộng profit/duration:** objective có thể âm thầm sai nếu không kiểm.
-23. **Không dùng validator độc lập:** bug trong scheduler cũng có thể lặp lại trong code kiểm.
-24. **Gọi nghiệm feasible là optimal:** solver có thể chưa chứng minh optimality.
-25. **Không đo optimality gap:** heuristic tốt nhưng không biết cách optimum bao xa.
-26. **Discretize thời gian quá thô:** có thể làm mất lịch hợp lệ hoặc tạo lịch sai deadline.
-27. **Bỏ setup time phụ thuộc thứ tự:** chuyển máy giữa hai việc có thể tốn thời gian.
-28. **Bỏ preemption semantics:** việc có thể bị dừng/tiếp tục hay không ảnh hưởng mô hình.
-29. **Tối ưu một objective nhưng quên mục tiêu còn lại:** utilization cao có thể làm deadline/fairness tệ.
-30. **Không xét biến động thời lượng:** lịch tối ưu trên estimate có thể vỡ khi job kéo dài.
-31. **Không freeze các công việc sắp thực thi:** reschedule liên tục có thể làm hệ thống bất ổn.
-32. **Cho rằng mọi bài scheduling đều giải bằng greedy:** nhiều biến thể tổng quát là NP-hard.
-33. **Dùng brute force cho input production:** số subset tăng theo hàm mũ.
-34. **Không giữ seed và counterexample:** lỗi random khó tái lập.
-35. **Không kiểm tính duy nhất ID:** tie-breaking, truy vết và báo cáo có thể mơ hồ.
+1. **Not specifying the objective first:** maximizing count and maximizing profit are different problems.
+2. **Using earliest-finish greedy for weighted intervals:** can miss higher-profit schedules.
+3. **Picking highest job value first:** one long job can block multiple jobs with higher combined value.
+4. **Confusing [start,end] with [start,end):** mishandling adjacent jobs.
+5. **Using `start > lastEnd`:** missing jobs that start right when a machine becomes free.
+6. **Failing to validate `start < end`:** creating empty or reversed intervals.
+7. **Ignoring release times:** starting jobs before data/resources are ready.
+8. **Treating soft due dates as hard deadlines:** rejecting jobs that could finish late with a penalty.
+9. **Forgetting precedence:** running successors before predecessors.
+10. **Using topological sort as a full RCPSP solver:** valid order does not guarantee resource feasibility.
+11. **Not checking machine eligibility:** assigning jobs to machines/workers lacking required skills.
+12. **Counting free machines without checking total capacity:** multiple jobs may exceed another resource type.
+13. **Counting only active intervals when jobs use multiple units:** must sum demands q_jr.
+14. **Processing start before end at equal timestamps:** violates half-open interval semantics.
+15. **Ignoring maintenance/unavailable windows:** schedule looks valid while machine is under maintenance.
+16. **Using capacity-k greedy for jobs with unequal profits:** that algorithm only maximizes count under uniform jobs.
+17. **Using capacity-k interval algorithm for multiple resource types:** fails to model distinct resource constraints.
+18. **Using the wrong predecessor in weighted DP:** binary search must find `end <= start`.
+19. **Wrong p(i) indexing in DP:** mixing 0-based/1-based and skipping or repeating jobs.
+20. **Not reconstructing DP choices:** computing optimal value without recovering the job list.
+21. **Not specifying whether an empty schedule is valid:** breaks when all profits are negative.
+22. **Overflowing `long` when summing profits/durations:** objective silently corrupts without checks.
+23. **Skipping an independent validator:** scheduler bugs can be mirrored in validation code.
+24. **Calling a feasible solution optimal:** solver may not have proved optimality.
+25. **Not measuring optimality gap:** heuristic works, but distance from optimum is unknown.
+26. **Discretizing time too coarsely:** can lose feasible schedules or create deadline violations.
+27. **Omitting sequence-dependent setup times:** switching between two jobs on a machine may take time.
+28. **Omitting preemption semantics:** whether a job can pause/resume changes the model.
+29. **Optimizing one objective while ignoring others:** high utilization can hurt deadlines/fairness.
+30. **Ignoring duration variance:** schedules optimal on estimates can break when jobs run long.
+31. **Not freezing imminent jobs:** constant rescheduling destabilizes execution.
+32. **Assuming all scheduling problems are solved by greedy:** many general variants are NP-hard.
+33. **Using brute force on production inputs:** subset count grows exponentially.
+34. **Not saving seeds and counterexamples:** random bugs become hard to reproduce.
+35. **Not enforcing unique IDs:** tie-breaking, reconstruction, and reporting become ambiguous.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Test Questions
 
-**Câu 1.** Scheduling và assignment khác nhau thế nào?
+**Q1.** How do scheduling and assignment differ?
 
-**Đáp án:** Scheduling quyết định thứ tự/thời điểm; assignment gán công việc cho người hoặc máy. Một bài có thể cần cả hai.
+**Answer:** Scheduling decides timing/ordering; assignment maps jobs to people or machines. A problem may require both.
 
-**Câu 2.** Interval [1,3) và [3,5) có chồng lấn không?
+**Q2.** Do [1,3) and [3,5) overlap?
 
-**Đáp án:** Không; việc đầu kết thúc đúng lúc việc sau bắt đầu.
+**Answer:** No; the first finishes right when the second starts.
 
-**Câu 3.** Greedy nào tối ưu số interval trên một máy?
+**Q3.** Which greedy maximizes interval count on one machine?
 
-**Đáp án:** Sort theo end tăng và chọn job đầu tiên có start≥lastEnd.
+**Answer:** Sort by `end` ascending and pick the first job with `start >= lastEnd`.
 
-**Câu 4.** Vì sao earliest-finish greedy đúng trong mô hình ấy?
+**Q4.** Why is earliest-finish greedy correct in that model?
 
-**Đáp án:** Có thể thay job đầu của một lịch tối ưu bằng job kết thúc sớm nhất mà không làm mất các job phía sau.
+**Answer:** You can replace the first job of an optimal schedule with the earliest-finishing job without blocking any subsequent jobs.
 
-**Câu 5.** Weighted interval dùng công thức nào?
+**Q5.** What recurrence does weighted interval DP use?
 
-**Đáp án:** OPT(i)=max(OPT(i−1),w_i+OPT(p(i))).
+**Answer:** `OPT(i) = max(OPT(i-1), w_i + OPT(p(i)))`.
 
-**Câu 6.** p(i) là gì?
+**Q6.** What is p(i)?
 
-**Đáp án:** Chỉ số job cuối cùng trước i có end≤start_i.
+**Answer:** The index of the last job before i with `end <= start_i`.
 
-**Câu 7.** Vì sao weighted interval DP chạy O(n log n)?
+**Q7.** Why does weighted interval DP run in O(n log n)?
 
-**Đáp án:** Sort O(n log n), binary search predecessor cho mỗi job O(log n), DP còn lại O(n).
+**Answer:** O(n log n) sort, O(log n) binary search per job for predecessor, O(n) for the remaining DP.
 
-**Câu 8.** Nếu mọi value âm và lịch rỗng hợp lệ thì optimum là gì?
+**Q8.** If all values are negative and an empty schedule is valid, what is the optimum?
 
-**Đáp án:** Chọn không job nào, tổng value 0.
+**Answer:** Pick no jobs, total value 0.
 
-**Câu 9.** Capacity-k interval greedy bỏ job nào khi active vượt k?
+**Q9.** Which job does capacity-k interval greedy drop when `active` exceeds k?
 
-**Đáp án:** Job đang active có end lớn nhất.
+**Answer:** The active job with the largest `end`.
 
-**Câu 10.** Sau chọn interval, làm sao gán máy?
+**Q10.** After selecting intervals, how do you assign machines?
 
-**Đáp án:** Sắp theo start và tái sử dụng máy có availableAt sớm nhất nếu availableAt≤start.
+**Answer:** Sort by `start` and reuse the machine with earliest `availableAt` if `availableAt <= start`.
 
-**Câu 11.** Khi nào capacity-k greedy trong bài có bảo đảm tối ưu?
+**Q11.** When is capacity-k greedy guaranteed optimal?
 
-**Đáp án:** k tài nguyên giống nhau, mỗi job cần một đơn vị, interval cố định, mục tiêu maximize count và không có constraint phụ.
+**Answer:** k identical resources, one unit per job, fixed intervals, maximize count objective, and no side constraints.
 
-**Câu 12.** Precedence graph nên là loại đồ thị nào?
+**Q12.** What kind of graph should a precedence graph be?
 
-**Đáp án:** DAG nếu muốn có thứ tự thực hiện không chu trình.
+**Answer:** A DAG if an acyclic execution order must exist.
 
-**Câu 13.** Critical path cho biết điều gì?
+**Q13.** What does the critical path indicate?
 
-**Đáp án:** Độ dài phụ thuộc lớn nhất và thời điểm hoàn tất sớm nhất khi bỏ qua tranh chấp tài nguyên.
+**Answer:** Maximum dependency length and earliest project completion ignoring resource contention.
 
-**Câu 14.** RCPSP khác critical path ra sao?
+**Q14.** How does RCPSP differ from critical path?
 
-**Đáp án:** RCPSP còn phải thỏa capacity tài nguyên trong khi tuân precedence.
+**Answer:** RCPSP must also satisfy resource capacities while respecting precedence.
 
-**Câu 15.** Matching/min-cost flow phù hợp loại bài nào?
+**Q15.** What kinds of problems suit matching/min-cost flow?
 
-**Đáp án:** Gán việc cho người/máy theo eligibility và chi phí khi cấu trúc capacity có thể biểu diễn thành mạng.
+**Answer:** Assigning jobs to people/machines with eligibility and costs when capacity structures map to a network.
 
-**Câu 16.** Hard deadline và soft due date khác nhau thế nào?
+**Q16.** How do hard deadlines differ from soft due dates?
 
-**Đáp án:** Hard deadline vi phạm làm lịch không hợp lệ; soft due date cho phép trễ nhưng bị phạt.
+**Answer:** Violating a hard deadline makes a schedule invalid; soft due dates allow lateness with a penalty.
 
-**Câu 17.** Preemption là gì?
+**Q17.** What is preemption?
 
-**Đáp án:** Cho phép tạm dừng một công việc và tiếp tục sau, theo quy tắc của bài toán.
+**Answer:** Allowing a job to pause and resume later, subject to problem rules.
 
-**Câu 18.** Tại sao cần validator độc lập?
+**Q18.** Why is an independent validator needed?
 
-**Đáp án:** Để phát hiện lịch vi phạm capacity/precedence ngay cả khi scheduler có bug.
+**Answer:** To catch capacity/precedence violations even when the scheduler has a bug.
 
-**Câu 19.** Khi capacity tăng, maximum job count có giảm không?
+**Q19.** When capacity increases, can maximum job count decrease?
 
-**Đáp án:** Không, nếu chỉ tăng upper bound và các constraint khác giữ nguyên; tập lịch cũ vẫn khả thi.
+**Answer:** No, if only the upper bound increases while other constraints stay fixed; old schedules remain feasible.
 
-**Câu 20.** Nghiệm feasible có đồng nghĩa optimal không?
+**Q20.** Does feasible mean optimal?
 
-**Đáp án:** Không; nó chỉ chứng minh các constraint được thỏa, chưa chứng minh objective tốt nhất.
+**Answer:** No; it only proves constraints are met, not that the objective is best.
 
-**Câu 21.** Vì sao phải đọc solver status và bound?
+**Q21.** Why inspect solver status and bounds?
 
-**Đáp án:** Để biết solver đã chứng minh tối ưu, còn gap hay dừng do time limit.
+**Answer:** To know whether the solver proved optimality, still has a gap, or hit a time limit.
 
-**Câu 22.** Tại sao job có demand 2 units không thể chỉ đếm active job?
+**Q22.** Why can't a job demanding 2 units be checked just by counting active jobs?
 
-**Đáp án:** Capacity phải cộng tổng q_jr, không phải đếm số interval.
+**Answer:** Capacity must sum `q_jr`, not count active intervals.
 
-**Câu 23.** Khi nào cần rolling horizon?
+**Q23.** When is rolling horizon needed?
 
-**Đáp án:** Khi job, duration hoặc tài nguyên thay đổi liên tục và lịch phải được cập nhật.
+**Answer:** When jobs, durations, or resources change continuously and schedules must be updated.
 
-**Câu 24.** Utilization 100% luôn tốt không?
+**Q24.** Is 100% utilization always good?
 
-**Đáp án:** Không; không có slack khiến hệ thống dễ trễ khi job kéo dài hoặc có sự cố.
+**Answer:** No; zero slack makes the system brittle to overruns or incidents.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-**Bài 1 — Earliest finish:** tạo 20 interval ngẫu nhiên, so greedy một máy với brute-force maximum cardinality.
+**Exercise 1 — Earliest finish:** generate 20 random intervals, compare single-machine greedy against brute-force maximum cardinality.
 
-**Bài 2 — Weighted DP:** tạo interval có value dương/âm, so DP và brute force, kiểm cả truy vết job IDs.
+**Exercise 2 — Weighted DP:** generate intervals with positive/negative values, compare DP and brute force, and verify reconstructed job IDs.
 
-**Bài 3 — Capacity k:** thử k=1,2,3,4; xác minh overlap không vượt k và so với brute force cho n≤12.
+**Exercise 3 — Capacity k:** test k=1,2,3,4; verify overlap never exceeds k and compare against brute force for n≤12.
 
-**Bài 4 — Deadline:** thêm release time và deadline cứng; cập nhật validator để loại lịch vi phạm.
+**Exercise 4 — Deadlines:** add release times and hard deadlines; update the validator to reject violating schedules.
 
-**Bài 5 — Precedence:** xây DAG, tính critical path, rồi tạo trường hợp thiếu tài nguyên để thấy critical path chưa đủ.
+**Exercise 5 — Precedence:** build a DAG, compute critical path, then construct a resource-shortage case showing critical path alone is insufficient.
 
-**Bài 6 — Assignment:** tạo ma trận chi phí và eligibility, giải bằng Hungarian/min-cost flow, so với brute force trên ma trận nhỏ.
+**Exercise 6 — Assignment:** build a cost and eligibility matrix, solve with Hungarian/min-cost flow, and compare against brute force on small matrices.
 
-**Bài 7 — Multi-resource:** cho mỗi job demand CPU, RAM và nhân lực; viết sweep-line validator riêng cho từng resource.
+**Exercise 7 — Multi-resource:** give each job CPU, RAM, and staff demands; write a separate sweep-line validator per resource.
 
-**Bài 8 — Objective:** so lịch tối đa số job với lịch tối đa profit; giải thích vì sao không thể dùng cùng một greedy rule.
+**Exercise 8 — Objective:** compare a max-count schedule against a max-profit schedule; explain why one greedy rule cannot solve both.
 
-**Bài 9 — Rescheduling:** mô phỏng một máy hỏng giữa ca, giữ các job đã bắt đầu cố định và lập lịch lại phần còn lại.
+**Exercise 9 — Rescheduling:** simulate a mid-shift machine failure, freeze already-started jobs, and reschedule the remaining work.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Lập lịch** quyết định thời điểm/thứ tự thực hiện; **phân bổ nguồn lực** quyết định công việc nhận máy, người hoặc capacity nào. Một mô hình tốt phải xác định rõ interval, duration, release/deadline, precedence, eligibility, resource demand, capacity, preemption và objective.
+**Scheduling** decides timing/ordering; **resource allocation** decides which machine, worker, or capacity each job receives. A solid model clearly defines intervals, durations, release/deadlines, precedence, eligibility, resource demand, capacity, preemption, and objective.
 
-Một số cấu trúc có lời giải hiệu quả:
-- Interval scheduling một máy, maximize count: greedy earliest finish.
-- Weighted interval một máy: DP với predecessor binary search.
-- k máy giống nhau, interval cố định và maximize count: capacity-k greedy rồi interval partitioning.
-- Assignment có chi phí: matching/Hungarian/min-cost flow.
-- Precedence cộng nhiều cumulative resources: RCPSP/CP-SAT/MILP hoặc heuristic phù hợp.
+Key structures with efficient solutions:
+- Single-machine interval scheduling, maximize count: earliest-finish greedy.
+- Single-machine weighted intervals: DP with binary search for predecessors.
+- k identical machines, fixed intervals, maximize count: capacity-k greedy followed by interval partitioning.
+- Assignment with costs: matching/Hungarian/min-cost flow.
+- Precedence plus multiple cumulative resources: RCPSP/CP-SAT/MILP or suitable heuristics.
 
-Các thuật toán trên chỉ tối ưu trong **đúng mô hình và giả thiết đã nêu**. Khi thêm trọng số, nhiều loại tài nguyên, setup, deadline, precedence hay dữ liệu động, phải cập nhật mô hình và kiểm lại bảo đảm. Luôn có **validator độc lập** để xác nhận lịch không vi phạm ràng buộc trước khi triển khai.
+These algorithms are optimal only **under their exact stated models and assumptions**. When adding weights, multiple resource types, setups, deadlines, precedence, or dynamic data, update the model and re-verify guarantees. Always use an **independent validator** to verify no constraints are violated before deployment.

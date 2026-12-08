@@ -1,90 +1,90 @@
-# Bổ sung log, chỉ số và định danh tương quan phục vụ chẩn đoán
+# Adding Logs, Metrics, and Correlation IDs for Diagnostics
 
-Một hệ thống có thể xử lý đúng ở môi trường phát triển nhưng khó kiểm tra và sửa lỗi khi chạy trong môi trường tích hợp hoặc production nếu không để lại đủ dấu vết. Người dùng chỉ thấy một thông báo lỗi chung; log không cho biết yêu cầu thuộc phiên nào; các dịch vụ dùng tên giao dịch khác nhau; dashboard chỉ có CPU và bộ nhớ; nhóm vận hành không thể xác định yêu cầu đã đi qua những thành phần nào. Khi đó, việc tái hiện lỗi và tìm nguyên nhân phụ thuộc nhiều vào phỏng đoán.
+A system can behave properly in a development environment yet become difficult to test and debug when running in integration or production if it leaves insufficient diagnostic trails. Users see only a generic error message; logs do not indicate which session a request belonged to; services use different transaction names; dashboards show only CPU and memory; operations cannot tell which components a request traversed. In such situations, reproducing bugs and finding root causes relies heavily on guesswork.
 
-Khả năng chẩn đoán cần được thiết kế cùng với chức năng. **Log** ghi lại sự kiện có ý nghĩa, **metrics** cho biết xu hướng và mức độ hoạt động, còn **định danh tương quan và trace** giúp liên kết các bước xử lý của cùng một yêu cầu xuyên qua nhiều thành phần. Khi các tín hiệu này được chuẩn hóa và truyền đúng cách, nhóm có thể trả lời hệ thống đã làm gì, việc đó xảy ra khi nào, ảnh hưởng đến bao nhiêu yêu cầu và lỗi xuất hiện ở đâu.
+Diagnosability must be designed alongside functionality. **Logs** record meaningful events, **metrics** show trends and activity levels, and **correlation IDs and traces** link processing steps of the same request across multiple components. When these signals are standardized and propagated properly, teams can answer what the system did, when it happened, how many requests were affected, and where the failure occurred.
 
-Trong module VALIDATION_TESTING_STRATEGY, việc bổ sung các tín hiệu chẩn đoán còn giúp kiểm thử có thể xác minh hành vi trong môi trường thực tế. Một test không chỉ kiểm tra kết quả trả về mà còn có thể xác minh rằng giao dịch được ghi nhận, metric được cập nhật và ngữ cảnh tương quan được giữ qua các dịch vụ hoặc tác vụ bất đồng bộ.
+Within the `VALIDATION_TESTING_STRATEGY` module, adding diagnostic signals also enables tests to verify behavior in realistic environments. A test can check not only the returned response, but also confirm that the transaction was recorded, metrics were updated, and correlation context was preserved across services or asynchronous tasks.
 
-## 1. Khả năng chẩn đoán và khả năng kiểm thử
+## 1. Diagnosability and Testability
 
-Khả năng chẩn đoán là mức độ hệ thống cung cấp thông tin đủ tin cậy để người phát triển, tester và người vận hành hiểu trạng thái và nguyên nhân của hành vi. Một hệ thống dễ chẩn đoán thường có:
+Diagnosability is the degree to which a system provides sufficiently reliable information for developers, testers, and operators to understand the state and causes of behavior. An easily diagnosable system typically has:
 
-- Sự kiện được ghi nhận có cấu trúc và có ý nghĩa.
-- Chỉ số phản ánh tình trạng dịch vụ và hành trình quan trọng.
-- Định danh giúp liên kết request, job, message và trace.
-- Ngữ cảnh được truyền xuyên qua các ranh giới đồng bộ và bất đồng bộ.
-- Bằng chứng có thể tìm kiếm, lọc, tổng hợp và truy vết.
-- Chính sách bảo vệ dữ liệu nhạy cảm và kiểm soát chi phí lưu trữ.
+- Events recorded in a structured and meaningful format.
+- Metrics reflecting service health and critical journeys.
+- Identifiers linking requests, jobs, messages, and traces.
+- Context propagated across synchronous and asynchronous boundaries.
+- Evidence that can be searched, filtered, aggregated, and traced.
+- Policies protecting sensitive data and controlling storage costs.
 
-Khả năng chẩn đoán hỗ trợ khả năng kiểm thử theo nhiều cách:
+Diagnosability supports testability in several ways:
 
-1. Tester có thể xác nhận hệ thống đã thực hiện hành động cần thiết, kể cả khi hành động đó diễn ra ở dịch vụ nền.
-2. Khi kiểm thử thất bại, log và trace giúp tìm bước gây lỗi mà không phải đọc toàn bộ log rời rạc.
-3. Metrics cho biết lỗi có ảnh hưởng đến một trường hợp riêng lẻ hay đang xảy ra trên diện rộng.
-4. Định danh tương quan cho phép nối bằng chứng từ API gateway, dịch vụ nghiệp vụ, cơ sở dữ liệu, message broker và nhà cung cấp.
-5. Kiểm thử khả năng phục hồi có thể xác minh rằng hệ thống ghi nhận lỗi, retry hoặc hoàn tất xử lý theo chính sách.
+1. Testers can verify the system performed required actions, even when those actions run in background services.
+2. When a test fails, logs and traces help pinpoint the failing step without reading through scattered, disconnected logs.
+3. Metrics indicate whether a failure affects an isolated case or occurs broadly.
+4. Correlation IDs allow joining evidence across API gateways, business services, databases, message brokers, and providers.
+5. Resilience tests can verify the system records failures, retries, or completes processing according to policy.
 
-Không nên đồng nhất khả năng chẩn đoán với việc ghi càng nhiều log càng tốt. Quá nhiều thông tin trùng lặp, thiếu cấu trúc hoặc chứa dữ liệu nhạy cảm làm tăng chi phí và khiến tín hiệu quan trọng khó tìm hơn.
+Diagnosability should not be equated with logging as much as possible. Excessive duplicate information, lack of structure, or sensitive data increases cost and makes vital signals harder to find.
 
-## 2. Ba nhóm tín hiệu chính
+## 2. Three Primary Signal Groups
 
-| Tín hiệu | Trả lời câu hỏi | Đơn vị thông tin thường gặp | Cách sử dụng |
+| Signal | Question Answered | Common Information Units | Usage |
 |---|---|---|---|
-| Log | Điều gì đã xảy ra trong một sự kiện cụ thể? | Bản ghi sự kiện có thời điểm, mức độ và trường dữ liệu | Điều tra một request, lỗi hoặc thay đổi trạng thái |
-| Metrics | Hệ thống đang hoạt động ra sao theo thời gian? | Counter, gauge, histogram, timer | Dashboard, cảnh báo, SLI/SLO và phát hiện xu hướng |
-| Trace | Một thao tác đi qua những thành phần nào và mất thời gian ở đâu? | Trace, span, parent/child relationship | Tìm nút thắt và lỗi xuyên dịch vụ |
+| Log | What happened during a specific event? | Event record with timestamp, severity level, and data fields | Investigating a single request, error, or state change |
+| Metrics | How is the system behaving over time? | Counter, gauge, histogram, timer | Dashboards, alerts, SLI/SLO, and trend detection |
+| Trace | Which components did an operation traverse and where did time go? | Trace, span, parent/child relationship | Finding bottlenecks and errors across services |
 
-Định danh tương quan không phải một nhóm tín hiệu độc lập. Nó là thông tin giúp liên kết log, metrics có nhãn phù hợp và trace với cùng một request hoặc quy trình.
+Correlation IDs are not an independent signal group. They are metadata that links logs, appropriately labeled metrics, and traces to the same request or workflow.
 
-### 2.1. Log
+### 2.1. Logs
 
-Log là bản ghi về một sự kiện đã xảy ra. Một log có ích cần cho biết:
+A log is a record of an event that occurred. A useful log should state:
 
-- Thời điểm sự kiện.
-- Dịch vụ hoặc thành phần phát sinh.
-- Mức độ nghiêm trọng.
-- Tên sự kiện hoặc thông điệp rõ ràng.
-- Ngữ cảnh như request ID, correlation ID, trace ID hoặc mã nghiệp vụ phù hợp.
-- Kết quả, trạng thái hoặc nguyên nhân lỗi.
+- Event timestamp.
+- Emitting service or component.
+- Severity level.
+- Clear event name or message.
+- Context such as request ID, correlation ID, trace ID, or appropriate business keys.
+- Outcome, state, or failure reason.
 
-Ví dụ, thông điệp "Something went wrong" rất khó điều tra. Một sự kiện payment.authorization.failed có các trường order_id, payment_attempt, failure_category, service, trace_id và correlation_id cung cấp nhiều thông tin hơn mà không cần ghi toàn bộ nội dung thanh toán.
+For example, a message like "Something went wrong" is very hard to investigate. An event `payment.authorization.failed` with fields `order_id`, `payment_attempt`, `failure_category`, `service`, `trace_id`, and `correlation_id` provides far more insight without logging the entire payment payload.
 
 ### 2.2. Metrics
 
-Metrics là các phép đo được thu thập theo thời gian. Chúng thường được tổng hợp và dùng để theo dõi tình trạng hệ thống:
+Metrics are measurements collected over time. They are typically aggregated and used to track system health:
 
-- Số request thành công và thất bại.
-- Thời gian xử lý request.
-- Số job đang chờ hoặc đang chạy.
-- Tỷ lệ retry.
-- Số kết nối đang được sử dụng.
-- Mức tiêu thụ CPU, bộ nhớ hoặc dung lượng.
+- Counts of successful and failed requests.
+- Request processing duration.
+- Number of pending or active jobs.
+- Retry rates.
+- Number of active connections in use.
+- CPU, memory, or storage utilization.
 
-Metrics giúp nhận ra xu hướng và mức độ ảnh hưởng. Một log có thể cho biết một request bị timeout; metric về tỷ lệ timeout cho biết vấn đề có đang tăng trên toàn dịch vụ hay không.
+Metrics help identify trends and scope of impact. A log can show that one request timed out; a timeout-rate metric reveals whether the issue is rising across the entire service.
 
-### 2.3. Trace và span
+### 2.3. Traces and Spans
 
-Trace mô tả hành trình xử lý của một thao tác xuyên qua nhiều thành phần. Một trace gồm các span; mỗi span đại diện cho một đơn vị công việc như nhận HTTP request, gọi dịch vụ thanh toán, truy vấn cơ sở dữ liệu hoặc xử lý message.
+A trace describes the execution journey of an operation across multiple components. A trace consists of spans; each span represents a unit of work such as handling an HTTP request, calling a payment service, querying a database, or processing a message.
 
-Span thường có:
+A span typically contains:
 
-- Tên thao tác.
-- Thời điểm bắt đầu và thời lượng.
-- Trace ID và Span ID.
-- Quan hệ cha/con hoặc liên kết với span khác.
-- Thuộc tính mô tả thành phần, loại thao tác và kết quả.
-- Sự kiện hoặc thông tin lỗi cần thiết.
+- Operation name.
+- Start timestamp and duration.
+- Trace ID and Span ID.
+- Parent/child relationships or links to other spans.
+- Attributes describing the component, operation type, and outcome.
+- Events or error details as needed.
 
-Trace giúp tìm bước chậm, nơi phát sinh lỗi hoặc một lần bàn giao bị thiếu. Một trace có thể liên kết với nhiều log thông qua trace ID và span ID.
+Traces help identify slow steps, failure origins, or missing handoffs. A trace can link to multiple logs via trace ID and span ID.
 
-## 3. Thiết kế log có cấu trúc
+## 3. Designing Structured Logs
 
-### 3.1. Dùng cấu trúc nhất quán
+### 3.1. Use a Consistent Structure
 
-Log có cấu trúc lưu dữ liệu theo các trường riêng thay vì chỉ ghép mọi thứ thành một câu văn tự do. Định dạng JSON thường được dùng vì có thể phân tích, lọc và tổng hợp tự động.
+Structured logs store data in discrete fields instead of concatenating everything into free-form text. JSON is commonly used because it can be parsed, filtered, and aggregated automatically.
 
-Ví dụ một sự kiện:
+Example event:
 
 ~~~json
 {
@@ -104,33 +104,33 @@ Ví dụ một sự kiện:
 }
 ~~~
 
-Đây là dữ liệu minh họa. Trong hệ thống thật, định dạng và tên trường cần được thống nhất giữa các dịch vụ. Trường có giá trị không biết nên được xử lý nhất quán: bỏ qua, ghi null hoặc dùng trạng thái riêng theo schema đã chọn.
+This is illustrative data. In real systems, formats and field names should be standardized across services. Fields with unknown values should be handled consistently: omitted, recorded as null, or given a dedicated status per the chosen schema.
 
-### 3.2. Chọn các trường quan trọng
+### 3.2. Choose Important Fields
 
-Một schema log dùng chung có thể gồm:
+A shared log schema might include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| timestamp | Sắp xếp sự kiện theo thời gian; ưu tiên thời gian chuẩn hóa có múi giờ |
-| level | Phân loại mức độ như DEBUG, INFO, WARN, ERROR |
-| service | Xác định dịch vụ phát sinh |
-| environment | Phân biệt development, test, staging và production |
-| service_version | Liên kết sự kiện với phiên bản đang chạy |
-| event | Tên sự kiện ổn định, có thể tìm kiếm |
-| request_id | Nhận diện một request trong một ranh giới xử lý |
-| correlation_id | Liên kết nhiều thao tác thuộc cùng một quy trình |
-| trace_id / span_id | Liên kết log với distributed trace |
-| operation | Tên thao tác nghiệp vụ hoặc kỹ thuật |
-| outcome | Kết quả như success, rejected, timeout hoặc failed |
-| duration_ms | Thời lượng khi cần phân tích một thao tác |
-| error_code | Mã lỗi ổn định, phù hợp với phân loại lỗi |
+| timestamp | Sort events chronologically; prefer standardized time with time zone |
+| level | Classify severity such as DEBUG, INFO, WARN, ERROR |
+| service | Identify the emitting service |
+| environment | Distinguish development, test, staging, and production |
+| service_version | Link events to the running version |
+| event | Stable, searchable event name |
+| request_id | Identify a single request within one processing boundary |
+| correlation_id | Link multiple operations belonging to the same workflow |
+| trace_id / span_id | Link logs with distributed traces |
+| operation | Business or technical operation name |
+| outcome | Result such as success, rejected, timeout, or failed |
+| duration_ms | Duration when analyzing an operation |
+| error_code | Stable error code aligned with error taxonomy |
 
-Không phải log nào cũng cần mọi trường. Hãy xác định schema tối thiểu chung và cho phép trường bổ sung theo từng sự kiện. Các tên trường nên nhất quán giữa ứng dụng, nền tảng thu thập và dashboard.
+Not every log needs every field. Define a common minimum schema and allow extra event-specific fields. Field names should stay consistent across applications, collection platforms, and dashboards.
 
-### 3.3. Dùng tên sự kiện ổn định
+### 3.3. Use Stable Event Names
 
-Tên sự kiện nên mô tả điều đã xảy ra, ví dụ:
+Event names should describe what happened, for example:
 
 - order.created
 - inventory.reservation.rejected
@@ -139,190 +139,190 @@ Tên sự kiện nên mô tả điều đã xảy ra, ví dụ:
 - payment.authorization.failed
 - notification.delivery.retried
 
-Tránh dùng nội dung động làm tên sự kiện, chẳng hạn ghép mã đơn hoặc thông điệp lỗi vào tên. Giá trị động nên nằm trong trường riêng để tìm kiếm và thống kê nhất quán.
+Avoid embedding dynamic values into event names, such as concatenating order IDs or error messages into the name. Dynamic values belong in separate fields for consistent searching and aggregation.
 
-### 3.4. Chọn mức log
+### 3.4. Choose Log Levels
 
-| Mức | Mục đích | Ví dụ |
+| Level | Purpose | Examples |
 |---|---|---|
-| TRACE | Chi tiết rất sâu, thường chỉ bật có chọn lọc | Theo dõi bước nội bộ trong một thuật toán |
-| DEBUG | Thông tin hỗ trợ phát triển và điều tra | Giá trị cấu hình không nhạy cảm, nhánh xử lý |
-| INFO | Sự kiện vận hành bình thường có ý nghĩa | Đơn được tạo, job hoàn tất |
-| WARN | Tình huống bất thường nhưng có thể tiếp tục hoặc đã được xử lý | Retry do lỗi tạm thời |
-| ERROR | Thao tác thất bại cần điều tra hoặc xử lý | Không thể hoàn tất thanh toán |
+| TRACE | Very deep detail, usually enabled selectively | Tracking internal steps in an algorithm |
+| DEBUG | Information supporting development and investigation | Non-sensitive configuration values, processing branches |
+| INFO | Meaningful normal operational events | Order created, job completed |
+| WARN | Abnormal situation that can continue or was handled | Retry due to transient error |
+| ERROR | Failed operation requiring investigation or handling | Unable to complete payment |
 
-Mức log cần phản ánh mức độ và ý nghĩa của sự kiện, không chỉ loại exception. Một lỗi nghiệp vụ từ chối hợp lệ có thể là INFO hoặc WARN tùy chính sách; không phải mọi từ chối đều là ERROR.
+Log levels should reflect the severity and meaning of the event, not solely the exception type. A valid business decline might be INFO or WARN depending on policy; not every rejection is an ERROR.
 
-### 3.5. Tránh ghi trùng và ghi quá nhiều
+### 3.5. Avoid Duplicate and Excessive Logging
 
-Một lỗi có thể được ghi ở nhiều tầng: client, gateway, service và global exception handler. Nếu mọi tầng đều ghi stack trace giống nhau, một sự cố tạo ra nhiều bản ghi trùng và khó phân biệt nguyên nhân gốc.
+An error may be logged at multiple layers: client, gateway, service, and global exception handler. If every layer logs the same stack trace, one failure generates duplicate records and obscures the root cause.
 
-Nên xác định nơi chịu trách nhiệm ghi lỗi đầy đủ, các tầng khác có thể ghi sự kiện bàn giao hoặc kết quả ngắn gọn. Log cần tập trung vào thay đổi trạng thái, ranh giới tích hợp, quyết định quan trọng và lỗi có ý nghĩa.
+Designate where full error details are logged; other layers can emit brief handoff or outcome events. Logs should focus on state transitions, integration boundaries, key decisions, and meaningful failures.
 
-## 4. Thiết kế metrics có thể hành động
+## 4. Designing Actionable Metrics
 
-### 4.1. Các loại metric cơ bản
+### 4.1. Basic Metric Types
 
-| Loại | Ý nghĩa | Ví dụ |
+| Type | Meaning | Examples |
 |---|---|---|
-| Counter | Giá trị chỉ tăng, dùng đếm sự kiện | Tổng request, tổng lỗi, tổng retry |
-| Gauge | Giá trị có thể tăng hoặc giảm | Số job đang chờ, số kết nối đang mở |
-| Histogram | Phân phối giá trị theo các khoảng | Thời gian phản hồi, kích thước payload |
-| Timer | Đo thời lượng và thường kèm số lần thực hiện | Thời gian xử lý thanh toán |
+| Counter | Monotonically increasing value, counts events | Total requests, total errors, total retries |
+| Gauge | Value that can increase or decrease | Pending jobs, open connections |
+| Histogram | Value distribution across buckets | Response latency, payload size |
+| Timer | Measures duration and usually includes execution count | Payment processing duration |
 
-Chọn loại metric theo câu hỏi cần trả lời. Counter phù hợp để tính tỷ lệ; gauge phù hợp với trạng thái tức thời; histogram hoặc timer giúp phân tích phân phối và phân vị.
+Choose the metric type based on the question to answer. Counters fit rates; gauges fit instantaneous state; histograms or timers support distribution and percentile analysis.
 
-### 4.2. Bộ chỉ số RED
+### 4.2. The RED Method
 
-Đối với dịch vụ nhận request, có thể dùng ba nhóm chỉ số RED:
+For request-serving services, the three RED metrics can be used:
 
-- **Rate:** tốc độ request đến hoặc được xử lý.
-- **Errors:** số lượng hoặc tỷ lệ request lỗi.
-- **Duration:** thời gian xử lý request.
+- **Rate:** rate of incoming or processed requests.
+- **Errors:** count or rate of failed requests.
+- **Duration:** request processing time.
 
-RED giúp theo dõi nhanh sức khỏe của một dịch vụ. Khi tỷ lệ lỗi tăng, có thể lọc theo endpoint, loại lỗi hoặc phiên bản để khoanh vùng.
+RED helps track service health quickly. When error rates spike, filter by endpoint, error type, or version to narrow down the scope.
 
-### 4.3. Bộ chỉ số USE
+### 4.3. The USE Method
 
-Đối với tài nguyên hoặc thành phần hạ tầng, có thể dùng USE:
+For resources or infrastructure components, USE can be used:
 
-- **Utilization:** mức sử dụng tài nguyên.
-- **Saturation:** mức độ hàng đợi hoặc nhu cầu vượt khả năng phục vụ.
-- **Errors:** lỗi của tài nguyên hoặc thành phần.
+- **Utilization:** level of resource usage.
+- **Saturation:** degree of queuing or demand exceeding capacity.
+- **Errors:** resource or component errors.
 
-Ví dụ với connection pool: số kết nối đang dùng phản ánh utilization; số yêu cầu chờ lấy kết nối phản ánh saturation; số lần không lấy được kết nối phản ánh errors.
+For example, with a connection pool: active connections reflect utilization; requests waiting for a connection reflect saturation; failures to acquire a connection reflect errors.
 
-### 4.4. Đặt tên và đơn vị
+### 4.4. Naming and Units
 
-Tên metric cần thể hiện rõ đại lượng và đơn vị, ví dụ:
+Metric names should clearly reflect quantity and unit, for example:
 
-- http.server.request.duration với đơn vị giây.
-- http.server.request.count hoặc counter request phù hợp quy ước nền tảng.
+- http.server.request.duration in seconds.
+- http.server.request.count or request counter matching platform conventions.
 - payment.retry.count.
 - queue.consumer.lag.
 - database.connection.active.
 
-Tên cụ thể phụ thuộc hệ thống metric và quy ước của tổ chức. Không trộn giây và mili giây trong cùng một metric; không thay đổi ý nghĩa một metric mà vẫn giữ nguyên tên.
+Exact names depend on the metrics system and organizational conventions. Never mix seconds and milliseconds in the same metric; never change a metric's meaning while keeping the same name.
 
-### 4.5. Chọn nhãn có cardinality kiểm soát
+### 4.5. Choose Labels with Controlled Cardinality
 
-Label giúp phân tách metric theo dịch vụ, route, method, status hoặc loại thao tác. Tuy nhiên, mỗi tổ hợp label có thể tạo một time series riêng. Nếu đưa user_id, order_id, email hoặc request ID vào label, số series có thể tăng rất lớn, gây tốn bộ nhớ và làm hệ thống metric quá tải.
+Labels slice metrics by service, route, method, status, or operation type. However, each label combination can create a distinct time series. Putting `user_id`, `order_id`, email, or request ID into labels causes series count to explode, consuming memory and overloading the metrics backend.
 
-Nhãn thường phù hợp:
+Typically appropriate labels:
 
 - service
 - environment
 - http_method
-- route đã chuẩn hóa
+- normalized route
 - status_class
 - operation
-- failure_category có tập giá trị giới hạn
+- failure_category with a bounded set of values
 
-Nhãn cần tránh trong phần lớn trường hợp:
+Labels to avoid in most cases:
 
-- ID người dùng hoặc đơn hàng duy nhất.
-- URL đầy đủ chứa path parameter động.
-- Email, số điện thoại hoặc token.
-- Thông điệp lỗi tự do.
-- Giá trị tùy ý do người dùng nhập.
+- Unique user or order IDs.
+- Full URLs containing dynamic path parameters.
+- Emails, phone numbers, or tokens.
+- Free-form error messages.
+- Arbitrary user-supplied input.
 
-Định danh duy nhất nên nằm trong log hoặc trace để tra cứu một lần thực thi cụ thể, không nên biến thành label của metric tổng hợp.
+Unique identifiers belong in logs or traces for looking up a specific execution, not as labels on aggregated metrics.
 
-## 5. Định danh tương quan: request ID, correlation ID và trace ID
+## 5. Correlation Identifiers: Request ID, Correlation ID, and Trace ID
 
-Các định danh thường bị dùng lẫn nhau nhưng phục vụ những mục tiêu khác nhau.
+These identifiers are often used interchangeably yet serve distinct purposes.
 
-| Định danh | Phạm vi thường gặp | Mục đích |
+| Identifier | Typical Scope | Purpose |
 |---|---|---|
-| Request ID | Một request tại một ranh giới hoặc một dịch vụ | Tra cứu log của request cụ thể |
-| Correlation ID | Một quy trình hoặc giao dịch nghiệp vụ có thể gồm nhiều request | Liên kết các thao tác cùng một mục tiêu |
-| Trace ID | Một distributed trace | Liên kết các span của một lần thực thi xuyên dịch vụ |
-| Span ID | Một đơn vị công việc trong trace | Xác định bước cụ thể và quan hệ cha/con |
-| Business ID | Đối tượng nghiệp vụ như order ID hoặc payment ID | Liên kết dữ liệu nghiệp vụ lâu dài |
+| Request ID | One request at a boundary or single service | Look up logs for a specific request |
+| Correlation ID | A business workflow or transaction possibly spanning multiple requests | Link operations sharing one goal |
+| Trace ID | One distributed trace | Link spans of a cross-service execution |
+| Span ID | One unit of work within a trace | Identify a specific step and parent/child links |
+| Business ID | Business entity such as order ID or payment ID | Link long-lived business data |
 
-Một hành trình checkout có thể tạo nhiều request và message. Mỗi request có request ID riêng; toàn bộ quy trình dùng một correlation ID; mỗi trace có trace ID; từng span có span ID; đơn hàng có order ID. Những định danh này bổ sung cho nhau.
+A checkout journey may generate multiple requests and messages. Each request has its own request ID; the overall workflow uses one correlation ID; each trace has a trace ID; each span has a span ID; the order has an order ID. These identifiers complement one another.
 
-Không nên mặc định correlation ID luôn bằng trace ID. Một quy trình nghiệp vụ dài có thể kéo qua nhiều trace do thời gian, retry hoặc tác vụ bất đồng bộ. Correlation ID có thể liên kết các trace đó nếu chính sách và ngữ cảnh nghiệp vụ yêu cầu.
+Do not assume correlation ID is always identical to trace ID. A long business workflow can span multiple traces due to delays, retries, or asynchronous jobs. A correlation ID can link those traces if business policies and context require it.
 
-### 5.1. Sinh hoặc tiếp nhận định danh
+### 5.1. Generating or Accepting Identifiers
 
-Ở điểm vào hệ thống:
+At system entry points:
 
-1. Nếu request đến từ một hệ thống tin cậy và có correlation ID hợp lệ, có thể tiếp tục sử dụng theo hợp đồng.
-2. Nếu không có, sinh một định danh mới đủ duy nhất.
-3. Kiểm tra định dạng, độ dài và ký tự trước khi ghi hoặc truyền tiếp.
-4. Không dùng giá trị tùy ý từ client làm dữ liệu có độ tin cậy cao.
-5. Đưa định danh vào log context và phản hồi nếu hợp đồng API cho phép.
+1. If a request arrives from a trusted system with a valid correlation ID, continue using it per contract.
+2. Otherwise, generate a new sufficiently unique identifier.
+3. Validate format, length, and characters before logging or propagating.
+4. Do not treat arbitrary client-supplied values as high-trust data.
+5. Place the identifier into the log context and response if allowed by the API contract.
 
-Không ghi nhận một header không giới hạn độ dài trực tiếp vào log. Giá trị đầu vào có thể bị lợi dụng để gây log injection, tăng dung lượng hoặc làm rối truy vấn.
+Never log an unbounded header directly. Unvalidated input can be exploited for log injection, bloat storage, or disrupt queries.
 
-### 5.2. Truyền định danh qua HTTP
+### 5.2. Propagating Identifiers Over HTTP
 
-Khi một dịch vụ gọi dịch vụ khác, cần truyền ngữ cảnh tương quan theo hợp đồng chung. Có thể dùng header riêng cho correlation ID, đồng thời dùng W3C Trace Context (traceparent và tracestate nếu có) cho distributed tracing.
+When one service calls another, propagate correlation context per a shared contract. A dedicated header can carry correlation ID alongside W3C Trace Context (`traceparent` and `tracestate` if applicable) for distributed tracing.
 
-Không nên tự tạo hoặc sửa traceparent tùy tiện nếu đã dùng thư viện instrumentation. Thư viện OpenTelemetry hoặc agent tương thích thường tự inject/extract trace context. Nếu phải truyền thủ công, cần tuân theo chuẩn và giữ quan hệ trace/span đúng.
+Do not manually forge or alter `traceparent` arbitrarily when instrumentation libraries are in use. OpenTelemetry libraries or compatible agents automatically inject/extract trace context. If propagating manually, follow the standard and preserve proper trace/span relationships.
 
-### 5.3. Truyền định danh qua message queue
+### 5.3. Propagating Identifiers Through Message Queues
 
-Với xử lý bất đồng bộ, correlation context cần được đặt trong metadata/header của message hoặc envelope theo schema đã thống nhất. Consumer đọc ngữ cảnh và gắn nó vào log, trace của tác vụ xử lý.
+For asynchronous processing, place correlation context in message headers/metadata or an envelope matching an agreed schema. Consumers read the context and attach it to logs and traces for the processing task.
 
-Ví dụ, Order Service phát message OrderCreated; Inventory Service và Notification Service xử lý sau đó. Các consumer cần giữ correlation ID hoặc business ID để nhóm vận hành tìm được toàn bộ chuỗi sự kiện thuộc cùng đơn hàng.
+For instance, Order Service publishes an `OrderCreated` message; Inventory Service and Notification Service process it later. Consumers should preserve the correlation ID or business ID so operations can locate the entire event chain for the same order.
 
-### 5.4. Truyền ngữ cảnh qua thread pool và tác vụ nền
+### 5.4. Propagating Context Across Thread Pools and Background Tasks
 
-Trong ứng dụng đa luồng, thread-local context như MDC có thể không tự truyền sang thread khác. Nếu không xử lý, log trong tác vụ nền có thể mất correlation ID hoặc vô tình nhận context còn sót từ tác vụ trước.
+In multithreaded applications, thread-local context such as MDC may not automatically transfer across threads. Without handling, background task logs can lose the correlation ID or accidentally inherit leftover context from an earlier task.
 
-Cần dùng cơ chế context propagation của framework hoặc truyền context một cách tường minh. Khi kết thúc tác vụ, phải khôi phục hoặc xóa context để tránh rò rỉ giữa các request.
+Use the framework's context propagation mechanism or pass context explicitly. When a task finishes, restore or clear the context to prevent leakage between requests.
 
-## 6. Distributed tracing và quan hệ giữa các bước
+## 6. Distributed Tracing and Relationships Between Steps
 
-### 6.1. Tổ chức trace
+### 6.1. Organizing Traces
 
-Một trace có thể gồm:
+A trace may look like:
 
 ~~~mermaid
 flowchart TD
-    A["API Gateway<br/>Span: nhận checkout"]
-    B["Order Service<br/>Span: tạo đơn"]
-    C["Inventory Service<br/>Span: giữ tồn kho"]
-    D["Payment Service<br/>Span: yêu cầu thanh toán"]
-    E["Payment Provider<br/>Span: phản hồi bên ngoài"]
-    F["Notification Worker<br/>Span: gửi xác nhận"]
+    A["API Gateway<br/>Span: receive checkout"]
+    B["Order Service<br/>Span: create order"]
+    C["Inventory Service<br/>Span: reserve inventory"]
+    D["Payment Service<br/>Span: request payment"]
+    E["Payment Provider<br/>Span: external response"]
+    F["Notification Worker<br/>Span: send confirmation"]
     A --> B
     B --> C
     B --> D --> E
     B --> F
 ~~~
 
-Sơ đồ minh họa quan hệ xử lý. Trong thực tế, các nhánh có thể chạy song song và tác vụ nền có thể bắt đầu sau khi message được phát.
+The diagram illustrates processing relationships. In practice, branches may run concurrently and background workers may start after messages are published.
 
-### 6.2. Chọn tên span và thuộc tính
+### 6.2. Choosing Span Names and Attributes
 
-Tên span nên mô tả thao tác ổn định như POST /orders, inventory.reserve hoặc payment.authorize. Tránh đưa ID duy nhất vào tên span.
+Span names should describe stable operations such as `POST /orders`, `inventory.reserve`, or `payment.authorize`. Avoid embedding unique IDs in span names.
 
-Thuộc tính có thể gồm:
+Attributes may include:
 
-- Service name và service version.
-- Operation hoặc route đã chuẩn hóa.
-- Loại phụ thuộc như database, HTTP client hoặc message broker.
-- Kết quả hoặc loại lỗi.
-- Mã nghiệp vụ được phép ghi nhận theo chính sách.
+- Service name and service version.
+- Normalized operation or route.
+- Dependency type such as database, HTTP client, or message broker.
+- Outcome or error category.
+- Business keys permitted by policy.
 
-Không thêm token, mật khẩu, dữ liệu thẻ hoặc nội dung nhạy cảm vào span attribute. Trace có thể được lưu và chia sẻ rộng hơn log ứng dụng, nên cần áp dụng cùng chính sách bảo vệ dữ liệu.
+Do not add tokens, passwords, card details, or sensitive content to span attributes. Traces may be stored and shared more broadly than application logs, so apply the same data-protection policies.
 
-### 6.3. Span event và lỗi
+### 6.3. Span Events and Errors
 
-Span event ghi nhận một sự kiện xảy ra trong thời gian span, chẳng hạn retry bắt đầu hoặc callback nhận được. Khi thao tác thất bại, ghi nhận loại lỗi và trạng thái span phù hợp. Không nên chỉ đánh dấu lỗi mà không có thông tin phân loại, nhưng cũng không nên đưa toàn bộ payload nhạy cảm vào exception hoặc event.
+Span events record occurrences during a span's lifetime, such as a retry starting or a callback arriving. When an operation fails, record the error category and appropriate span status. Do not simply mark an error without classification, yet do not attach full sensitive payloads to exceptions or events.
 
 ### 6.4. Sampling
 
-Sampling giới hạn số trace được lưu để kiểm soát chi phí. Có thể giữ toàn bộ trace trong môi trường kiểm thử hoặc chọn mẫu phù hợp trong production. Nếu chỉ lấy mẫu ngẫu nhiên, một số lỗi hiếm có thể không có trace.
+Sampling limits the number of stored traces to control cost. Full traces can be retained in test environments, while appropriate sampling applies in production. With purely random sampling, rare errors might lack traces.
 
-Với hệ thống cần điều tra lỗi, cân nhắc tail-based sampling hoặc chính sách ưu tiên giữ trace lỗi, thời gian chậm bất thường và hành trình quan trọng nếu nền tảng hỗ trợ. Dù vậy, sampling không nên được coi là bảo đảm mọi request đều có trace.
+For error investigation, consider tail-based sampling or policies prioritizing error traces, unusually slow latencies, and critical journeys if supported by the platform. Even so, sampling should not be assumed to guarantee every request has a trace.
 
-## 7. Ví dụ Java: gắn correlation context vào log
+## 7. Java Example: Attaching Correlation Context to Logs
 
-Với SLF4J và MDC, ứng dụng có thể đặt các trường tương quan vào context để logging backend xuất chúng cùng mỗi bản ghi. Ví dụ đơn giản:
+With SLF4J and MDC, an application can place correlation fields into context so the logging backend outputs them with every record. Simple example:
 
 ~~~java
 import org.slf4j.Logger;
@@ -349,19 +349,19 @@ public final class RequestHandler {
     }
 
     private Response process(Request request) {
-        // Xử lý nghiệp vụ
+        // Business processing
         return new Response();
     }
 }
 ~~~
 
-Đoạn mã minh họa cách đặt và dọn context trong cùng luồng thực thi. Trong ứng dụng web thực tế, nên đặt correlation context ở filter/interceptor tại ranh giới request để áp dụng nhất quán cho mọi handler. Cần bảo đảm cleanup trong mọi nhánh, kể cả khi có exception.
+This snippet illustrates setting and clearing context on the same execution thread. In real web applications, set correlation context in a filter/interceptor at request boundaries so it applies consistently across handlers. Ensure cleanup runs on every path, including when exceptions occur.
 
-Nếu dùng thread pool hoặc tác vụ bất đồng bộ, MDC không tự động được truyền an toàn trong mọi cấu hình. Dùng cơ chế context propagation tương ứng và kiểm thử trường hợp hai request chạy liên tiếp trên cùng worker thread.
+When using thread pools or async tasks, MDC does not propagate safely across all configurations automatically. Use appropriate context propagation mechanisms and test the case where two consecutive requests execute on the same worker thread.
 
-## 8. Ví dụ Java: đo thời gian và số lần xử lý
+## 8. Java Example: Measuring Duration and Execution Counts
 
-Với thư viện Micrometer, có thể tạo counter và timer để theo dõi thao tác:
+With Micrometer, counters and timers can track operations:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -376,12 +376,12 @@ public final class PaymentMetrics {
     public PaymentMetrics(MeterRegistry registry) {
         this.authorizationFailures = Counter.builder(
                 "payment.authorization.failures")
-            .description("Số lần yêu cầu authorization thất bại")
+            .description("Number of failed authorization requests")
             .register(registry);
 
         this.authorizationDuration = Timer.builder(
                 "payment.authorization.duration")
-            .description("Thời gian xử lý authorization")
+            .description("Authorization processing duration")
             .register(registry);
     }
 
@@ -395,11 +395,11 @@ public final class PaymentMetrics {
 }
 ~~~
 
-Ví dụ tách lớp đo lường khỏi logic nghiệp vụ. Trong triển khai thật, nên dùng timer trực tiếp quanh thao tác để tránh tự đo thời lượng không chính xác. Có thể thêm tag với tập giá trị giới hạn như provider, outcome hoặc environment; không thêm order_id hay customer_id làm tag vì cardinality có thể tăng không kiểm soát.
+The example separates instrumentation from business logic. In production code, prefer wrapping operations directly with timer utilities to avoid inaccurate manual timing. Tags with bounded value sets such as `provider`, `outcome`, or `environment` can be added; never add `order_id` or `customer_id` as tags because cardinality can grow unchecked.
 
-## 9. Ví dụ: tạo span với OpenTelemetry
+## 9. Example: Creating Spans with OpenTelemetry
 
-API OpenTelemetry cho phép tạo span quanh một thao tác. Mã dưới đây minh họa nguyên tắc; cách khởi tạo tracer và cấu hình exporter phụ thuộc ứng dụng:
+The OpenTelemetry API creates spans around an operation. The code below illustrates the principle; tracer initialization and exporter configuration depend on the application:
 
 ~~~java
 import io.opentelemetry.api.trace.Span;
@@ -431,214 +431,214 @@ public final class PaymentService {
     }
 
     private PaymentResult callProvider(PaymentRequest request) {
-        // Gọi adapter của nhà cung cấp
+        // Call provider adapter
         return PaymentResult.pending();
     }
 }
 ~~~
 
-Scope làm cho span hiện tại có thể được các thao tác được instrument tiếp theo nhận biết trong thời gian xử lý. Trong ứng dụng thực tế, ưu tiên instrumentation tự động cho HTTP server/client, database và framework khi phù hợp; chỉ tạo span thủ công cho thao tác nghiệp vụ mà instrumentation tự động không thể mô tả đủ.
+`Scope` makes the current span visible to subsequent instrumented operations during execution. In real applications, favor automatic instrumentation for HTTP servers/clients, databases, and frameworks where appropriate; create manual spans only for business operations that automatic instrumentation cannot sufficiently describe.
 
-## 10. Bảo vệ dữ liệu và độ tin cậy của tín hiệu
+## 10. Data Protection and Signal Reliability
 
-Log, metric và trace đều có thể làm lộ thông tin hoặc tạo chi phí nếu không được thiết kế cẩn thận.
+Logs, metrics, and traces can leak information or incur heavy costs if poorly designed.
 
-### 10.1. Không ghi dữ liệu nhạy cảm
+### 10.1. Do Not Log Sensitive Data
 
-Không ghi trực tiếp:
+Never log directly:
 
-- Mật khẩu, access token, refresh token hoặc API key.
-- Số thẻ thanh toán, mã bảo mật hoặc dữ liệu xác thực.
-- Nội dung cá nhân không cần thiết như email, số điện thoại, địa chỉ đầy đủ.
-- Payload chứa bí mật hoặc dữ liệu khách hàng.
-- Secret trong URL, header hoặc exception message.
+- Passwords, access tokens, refresh tokens, or API keys.
+- Payment card numbers, security codes, or authentication credentials.
+- Unnecessary personal data such as emails, phone numbers, or full addresses.
+- Payloads containing secrets or customer data.
+- Secrets in URLs, headers, or exception messages.
 
-Nếu cần liên kết với một đối tượng nghiệp vụ, ưu tiên mã định danh nội bộ đã được phê duyệt hoặc giá trị giả danh. Cần áp dụng che dữ liệu tại nguồn và kiểm soát quyền truy cập ở nền tảng thu thập; không chỉ dựa vào việc người dùng dashboard không mở một trường.
+When linking to a business entity is needed, prefer approved internal identifiers or pseudonymized values. Apply masking at the source and enforce access controls on the collection platform; do not rely merely on dashboard users not expanding a field.
 
-### 10.2. Phòng chống log injection
+### 10.2. Preventing Log Injection
 
-Giá trị từ người dùng có thể chứa ký tự xuống dòng, ký tự điều khiển hoặc nội dung giả dạng trường log. Cần dùng logging framework có encoding an toàn, giới hạn độ dài và chuẩn hóa dữ liệu đầu vào. Không nối chuỗi trực tiếp với nội dung không tin cậy theo cách có thể tạo bản ghi giả.
+User-supplied values can contain newlines, control characters, or content masquerading as log fields. Use a logging framework with safe encoding, enforce length limits, and sanitize inputs. Do not concatenate untrusted input in ways that can forge fake log records.
 
-### 10.3. Quản lý retention và quyền truy cập
+### 10.3. Managing Retention and Access Control
 
-Xác định thời gian lưu log, metrics và trace theo nhu cầu điều tra, chính sách dữ liệu và chi phí. Giới hạn quyền truy cập theo vai trò, ghi nhận truy cập khi cần và có quy trình xóa dữ liệu hết hạn.
+Define retention periods for logs, metrics, and traces based on investigation needs, data policies, and cost. Restrict access by role, audit access where needed, and purge expired data systematically.
 
-### 10.4. Hệ thống phải tiếp tục xử lý khi nền tảng telemetry lỗi
+### 10.4. The System Must Continue Processing When Telemetry Fails
 
-Nếu log exporter hoặc telemetry backend tạm thời không sẵn sàng, ứng dụng không nên thất bại toàn bộ nghiệp vụ chỉ vì không gửi được một bản ghi chẩn đoán, trừ khi đó là yêu cầu kiểm soát đặc biệt đã được xác định. Cần cấu hình buffer, timeout, retry và giới hạn tài nguyên để telemetry không gây nghẽn hoặc làm tăng độ trễ ngoài kiểm soát.
+If a log exporter or telemetry backend is temporarily unavailable, the application should not fail entire business workflows merely because a diagnostic record failed to ship, unless explicitly required by a compliance control. Configure buffers, timeouts, retries, and resource caps so telemetry does not cause stalls or unbounded latency.
 
-### 10.5. Đồng bộ thời gian
+### 10.5. Time Synchronization
 
-Timestamp từ nhiều máy cần có đồng hồ được đồng bộ đủ tốt để sắp xếp sự kiện. Dùng thời gian chuẩn có múi giờ, thường là UTC, và theo dõi clock skew. Trace có thể cung cấp quan hệ cha/con, nhưng timestamp lệch vẫn làm khó phân tích thời lượng và thứ tự sự kiện.
+Timestamps from multiple hosts require clocks synchronized closely enough to order events. Use standardized timestamps with time zones, typically UTC, and monitor clock skew. Traces establish parent/child links, yet skewed clocks still complicate duration and sequence analysis.
 
-## 11. Kiểm thử các tín hiệu chẩn đoán
+## 11. Testing Diagnostic Signals
 
-Không nên chỉ triển khai instrumentation rồi giả định nó hoạt động. Cần kiểm thử cả nội dung, ngữ cảnh và hành vi khi telemetry không sẵn sàng.
+Do not deploy instrumentation and assume it works. Test content, context propagation, and behavior when telemetry is unavailable.
 
-### 11.1. Kiểm thử log
+### 11.1. Testing Logs
 
-- Xác minh sự kiện quan trọng được ghi ở đúng mức.
-- Xác minh tên sự kiện và các trường bắt buộc có mặt.
-- Xác minh correlation ID và trace ID được gắn đúng.
-- Xác minh lỗi có mã phân loại và stack trace ở nơi phù hợp.
-- Xác minh secret và dữ liệu nhạy cảm không xuất hiện.
-- Tránh assertion phụ thuộc vào toàn bộ câu chữ log nếu câu chữ không phải hợp đồng công khai.
+- Verify critical events are logged at the right level.
+- Verify event names and required fields are present.
+- Verify correlation IDs and trace IDs are attached accurately.
+- Verify errors carry taxonomy codes and stack traces where appropriate.
+- Verify secrets and sensitive data do not appear.
+- Avoid assertions coupled to full log wording unless wording is a public contract.
 
-Có thể kiểm tra các trường có cấu trúc thay vì so sánh nguyên văn cả dòng log. Cách này giúp test ít mong manh khi nhóm chỉnh sửa cách diễn đạt.
+Assert on structured fields rather than comparing full raw log lines. This reduces test fragility when teams refine wording.
 
-### 11.2. Kiểm thử metrics
+### 11.2. Testing Metrics
 
-- Xác minh counter tăng khi sự kiện tương ứng xảy ra.
-- Xác minh timer ghi nhận thời lượng cho thao tác.
-- Xác minh lỗi và thành công được phân loại đúng.
-- Xác minh tag chỉ dùng tập giá trị có cardinality giới hạn.
-- Xác minh metric không bị tăng hai lần do retry hoặc ghi nhận trùng.
-- Xác minh tên và đơn vị nhất quán.
+- Verify counters increment when corresponding events occur.
+- Verify timers record durations for operations.
+- Verify successes and errors are classified accurately.
+- Verify tags use only bounded value sets.
+- Verify metrics are not double-counted due to retries or duplicate recording.
+- Verify consistent naming and units.
 
-Trong unit test, có thể dùng registry trong bộ nhớ như SimpleMeterRegistry để đọc giá trị metric mà không cần kết nối backend thật.
+In unit tests, an in-memory registry like `SimpleMeterRegistry` can read metric values without connecting to a real backend.
 
-### 11.3. Kiểm thử tương quan và trace
+### 11.3. Testing Correlation and Traces
 
-- Một request đi qua nhiều dịch vụ vẫn giữ correlation ID theo hợp đồng.
-- Trace có cùng trace ID cho các span thuộc cùng một trace.
-- Span con có quan hệ với span cha đúng.
-- Message consumer nhận được context đã được inject vào message.
-- Tác vụ bất đồng bộ không mất hoặc dùng nhầm context của request khác.
-- Trace có trạng thái lỗi và thuộc tính cần thiết khi thao tác thất bại.
+- A request traversing multiple services retains the correlation ID per contract.
+- Spans belonging to the same trace share the same trace ID.
+- Child spans link accurately to parent spans.
+- Message consumers receive context injected into messages.
+- Asynchronous tasks neither drop context nor inherit context from another request.
+- Traces record error status and required attributes when operations fail.
 
-Với OpenTelemetry, có thể dùng exporter trong bộ nhớ trong kiểm thử để xác minh span được tạo và thuộc tính cần thiết được ghi. Không nên yêu cầu mọi chi tiết triển khai nội bộ phải xuất hiện trong trace nếu đó không phải mục tiêu kiểm thử.
+With OpenTelemetry, an in-memory exporter can verify spans and required attributes in tests. Avoid requiring every internal implementation detail to appear in traces unless specifically targeted.
 
-### 11.4. Kiểm thử lỗi nền tảng telemetry
+### 11.4. Testing Telemetry Platform Failures
 
-Tạo tình huống collector hoặc backend tạm thời không sẵn sàng, buffer đầy hoặc exporter timeout. Xác minh ứng dụng vẫn tuân theo chính sách đã chọn, không treo request vô hạn, không làm mất tài nguyên và có cơ chế phục hồi phù hợp.
+Simulate temporary collector or backend unavailability, full buffers, or exporter timeouts. Verify the application follows chosen policy, avoids hanging requests indefinitely, does not leak resources, and recovers cleanly.
 
-## 12. Ví dụ xuyên suốt: chẩn đoán hành trình checkout
+## 12. End-to-End Example: Diagnosing a Checkout Journey
 
-Giả sử khách hàng tạo đơn và thanh toán qua nhà cung cấp bên ngoài. Hành trình đi qua API Gateway, Order Service, Inventory Service, Payment Service và Notification Worker.
+Suppose a customer places an order and pays via an external provider. The journey traverses API Gateway, Order Service, Inventory Service, Payment Service, and Notification Worker.
 
-### 12.1. Gắn ngữ cảnh từ điểm vào
+### 12.1. Attaching Context at Entry
 
-API Gateway nhận request checkout. Nếu chưa có correlation ID hợp lệ, gateway tạo ID mới; đồng thời trace instrumentation tạo hoặc tiếp tục trace context. Các định danh được đưa vào context của request và phản hồi theo hợp đồng.
+API Gateway receives the checkout request. If no valid correlation ID is present, the gateway generates a new ID; simultaneously, trace instrumentation creates or continues trace context. Identifiers are placed into request context and responses per contract.
 
-### 12.2. Ghi log tại ranh giới nghiệp vụ
+### 12.2. Logging at Business Boundaries
 
-Order Service ghi order.created với order ID và correlation ID. Inventory Service ghi inventory.reservation.succeeded hoặc inventory.reservation.rejected. Payment Service ghi payment.authorization.started và kết quả cuối theo trạng thái nhà cung cấp.
+Order Service logs `order.created` with order ID and correlation ID. Inventory Service logs `inventory.reservation.succeeded` or `inventory.reservation.rejected`. Payment Service logs `payment.authorization.started` and the final outcome based on provider state.
 
-Các dịch vụ không cần ghi toàn bộ payload. Chỉ ghi mã nghiệp vụ, kết quả, loại lỗi và trường cần thiết để điều tra.
+Services do not need to log entire payloads. Log business keys, outcomes, error categories, and fields needed for investigation.
 
-### 12.3. Đo metrics
+### 12.3. Measuring Metrics
 
-Nhóm theo dõi:
+Teams track:
 
-- Tốc độ checkout.
-- Tỷ lệ checkout thất bại.
-- Thời gian xử lý p50, p95 và p99.
-- Tỷ lệ payment timeout.
-- Số lần retry.
-- Độ trễ hàng đợi của Notification Worker.
+- Checkout rate.
+- Checkout failure rate.
+- Processing latency p50, p95, and p99.
+- Payment timeout rate.
+- Retry counts.
+- Notification Worker queue lag.
 
-Nếu payment timeout tăng, dashboard cho thấy phạm vi và thời điểm vấn đề. Nhóm có thể chuyển sang trace để tìm nhà cung cấp hoặc bước gọi API gây chậm.
+If payment timeouts spike, dashboards show scope and timing. Teams can pivot to traces to locate the slow provider or API call.
 
-### 12.4. Truy vết một giao dịch cụ thể
+### 12.4. Tracing a Specific Transaction
 
-Khi khách báo đơn order-8451 bị treo, người điều tra tìm order ID hoặc correlation ID trong log. Từ bản ghi tìm được, họ lấy trace ID để mở trace và thấy:
+When a customer reports order `order-8451` is stuck, investigators search logs by order ID or correlation ID. From matching records, they grab the trace ID to open the trace and see:
 
-1. API Gateway nhận request.
-2. Order Service tạo đơn.
-3. Inventory Service giữ tồn kho thành công.
-4. Payment Service gọi nhà cung cấp nhưng timeout.
-5. Worker retry theo chính sách.
-6. Callback thành công đến sau đó và cập nhật trạng thái.
+1. API Gateway received the request.
+2. Order Service created the order.
+3. Inventory Service reserved inventory successfully.
+4. Payment Service called the provider and timed out.
+5. Worker retried per policy.
+6. A success callback arrived afterward and updated the status.
 
-Nếu các bước dùng ID khác nhau và không truyền context, nhóm khó biết chúng thuộc cùng một quy trình. Nếu log chỉ ghi payment failed, cũng không thể phân biệt timeout trước khi nhà cung cấp nhận yêu cầu với timeout sau khi giao dịch đã được xử lý.
+If steps used separate unlinked IDs without propagating context, linking them to one workflow would be hard. If logs merely recorded "payment failed", investigators could not distinguish a timeout before the provider received the request from a timeout after the transaction was already processed.
 
-### 12.5. Kiểm tra bằng test
+### 12.5. Verifying via Tests
 
-Một integration test có thể tạo checkout với nhà cung cấp giả lập timeout, sau đó phát callback thành công. Test xác minh trạng thái đơn, số lần ghi nhận thanh toán, log sự kiện quan trọng, metric timeout/retry và correlation context trên các message. Test không cần phụ thuộc vào câu chữ log; nó kiểm tra schema và các thuộc tính chẩn đoán đã được thống nhất.
+An integration test can trigger checkout with a simulated timeout from the provider, followed by a success callback. The test verifies order status, payment record count, key event logs, timeout/retry metrics, and correlation context on messages. The test need not depend on log prose; it verifies the agreed schema and diagnostic attributes.
 
-## 13. Quy trình bổ sung khả năng chẩn đoán
+## 13. Process for Adding Diagnosability
 
-### Bước 1: Chọn hành trình và câu hỏi điều tra
+### Step 1: Choose Journey and Investigation Questions
 
-Chọn một hành trình có rủi ro hoặc thường phát sinh lỗi. Viết ra những câu hỏi cần trả lời khi có sự cố: request đi qua đâu, bước nào thất bại, kéo dài bao lâu, ảnh hưởng bao nhiêu giao dịch và có retry hay không?
+Pick a high-risk or error-prone journey. Write down the questions that must be answered during an incident: where did the request go, which step failed, how long did it take, how many transactions were affected, and were retries attempted?
 
-### Bước 2: Xác định các ranh giới và định danh
+### Step 2: Identify Boundaries and Identifiers
 
-Liệt kê API, dịch vụ, message, job và nhà cung cấp tham gia. Xác định request ID, correlation ID, trace ID, business ID và cách truyền từng loại qua mỗi ranh giới.
+List participating APIs, services, messages, jobs, and providers. Define request ID, correlation ID, trace ID, business ID, and how each propagates across every boundary.
 
-### Bước 3: Chuẩn hóa schema log và metric
+### Step 3: Standardize Log and Metric Schemas
 
-Chọn tên sự kiện, trường bắt buộc, mức log, tên metric, đơn vị và nhãn được phép. Ghi rõ trường nào có thể chứa dữ liệu nhạy cảm và cách loại bỏ.
+Select event names, required fields, log levels, metric names, units, and allowed labels. Document which fields may contain sensitive data and how they are stripped.
 
-### Bước 4: Instrument các điểm quan trọng
+### Step 4: Instrument Key Points
 
-Bổ sung log tại điểm nhận request, quyết định nghiệp vụ, thay đổi trạng thái, gọi phụ thuộc, retry và hoàn tất. Thêm metric cho rate, error, duration, queue và saturation. Tạo span cho các thao tác xuyên dịch vụ hoặc có thời gian đáng kể.
+Add logs at request entry, business decisions, state transitions, dependency calls, retries, and completion. Add metrics for rate, errors, duration, queues, and saturation. Create spans for cross-service or significant operations.
 
-### Bước 5: Truyền context xuyên suốt
+### Step 5: Propagate Context End-to-End
 
-Kiểm tra propagation qua HTTP, message broker, thread pool và scheduler. Bảo đảm context được khôi phục hoặc xóa đúng lúc, không rò rỉ giữa các request.
+Verify propagation across HTTP, message brokers, thread pools, and schedulers. Ensure context is restored or cleared promptly with no cross-request leakage.
 
-### Bước 6: Kiểm thử và quan sát
+### Step 6: Test and Observe
 
-Chạy các trường hợp thành công, lỗi, timeout, retry, callback lặp và xử lý bất đồng bộ. Kiểm tra log, metrics, trace và quyền truy cập trên môi trường đại diện.
+Run success, error, timeout, retry, duplicate callback, and async scenarios. Inspect logs, metrics, traces, and access controls in a representative environment.
 
-### Bước 7: Thiết lập dashboard và cảnh báo
+### Step 7: Build Dashboards and Alerts
 
-Chọn dashboard theo câu hỏi vận hành và cảnh báo theo SLO hoặc ngưỡng có ý nghĩa. Tránh cảnh báo cho mọi lỗi đơn lẻ nếu nó không cần hành động; cảnh báo cần có người nhận, hướng điều tra và runbook phù hợp.
+Design dashboards around operational questions and set alerts on SLOs or meaningful thresholds. Avoid paging on every isolated error that requires no action; alerts need clear owners, investigation paths, and runbooks.
 
-### Bước 8: Rà soát theo thay đổi
+### Step 8: Review with Changes
 
-Khi thêm dịch vụ, đổi giao thức hoặc thay đổi hành trình, cập nhật schema, propagation và kiểm thử telemetry. Khả năng chẩn đoán là một phần của thiết kế hệ thống, cần được duy trì cùng mã nguồn.
+When adding services, changing protocols, or altering journeys, update schemas, propagation, and telemetry tests. Diagnosability is part of system design and must be maintained alongside source code.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Pitfalls
 
-- **Chỉ ghi thông điệp tự do:** khó lọc và tổng hợp vì tên và cấu trúc không nhất quán.
-- **Thiếu định danh chung:** log của các dịch vụ không thể liên kết thành một hành trình.
-- **Dùng một ID cho mọi mục đích:** request, correlation, trace và business ID có phạm vi khác nhau.
-- **Đưa ID duy nhất vào metric label:** tạo cardinality cao và làm backend metric quá tải.
-- **Ghi quá nhiều dữ liệu:** làm tăng chi phí và có thể làm lộ thông tin nhạy cảm.
-- **Không dọn MDC hoặc context:** request sau có thể nhận định danh của request trước khi dùng lại thread.
-- **Không truyền context qua message:** trace bị đứt khi xử lý bất đồng bộ.
-- **Chỉ đo trung bình:** bỏ qua tail latency và nhóm request chậm.
-- **Không ghi kết quả cuối:** chỉ ghi bắt đầu mà không ghi thành công, thất bại hoặc thời lượng.
-- **Lạm dụng ERROR:** lỗi nghiệp vụ dự kiến có thể tạo cảnh báo nhiễu.
-- **Phụ thuộc hoàn toàn vào sampling:** trace của lỗi hiếm có thể không được lưu.
-- **Để telemetry làm gián đoạn nghiệp vụ:** exporter lỗi có thể gây nghẽn nếu timeout và buffer không được kiểm soát.
-- **Không kiểm thử instrumentation:** tên trường, context hoặc metric có thể sai mà test chức năng vẫn đạt.
+- **Logging only free-form messages:** hard to filter and aggregate due to inconsistent names and formats.
+- **Missing shared identifiers:** logs across services cannot be stitched into one journey.
+- **Using one ID for every purpose:** request, correlation, trace, and business IDs have distinct scopes.
+- **Putting unique IDs in metric labels:** creates high cardinality and overloads the metrics backend.
+- **Logging excessive data:** increases storage cost and risks exposing sensitive information.
+- **Failing to clear MDC or context:** subsequent requests inherit a prior request's ID when threads are reused.
+- **Dropping context across messages:** traces break during asynchronous processing.
+- **Measuring averages only:** hides tail latency and slow request cohorts.
+- **Not logging final outcomes:** logging only starts without success, failure, or duration.
+- **Overusing ERROR:** expected business declines generate noisy alerts.
+- **Relying solely on sampling:** traces for rare bugs may be dropped.
+- **Letting telemetry disrupt business flows:** broken exporters can cause stalls if timeouts and buffers are unbounded.
+- **Not testing instrumentation:** field names, context, or metrics can be wrong while functional tests still pass.
 
-## 15. Checklist cho log, metrics và correlation
+## 15. Checklist for Logs, Metrics, and Correlation
 
-- [ ] Mỗi dịch vụ có tên, phiên bản và môi trường được ghi nhận nhất quán.
-- [ ] Log có timestamp, level, event name và các trường cần thiết.
-- [ ] Tên sự kiện ổn định và không chứa giá trị động.
-- [ ] Mức log phản ánh đúng ý nghĩa sự kiện.
-- [ ] Log lỗi có mã phân loại và thông tin điều tra phù hợp.
-- [ ] Request ID, correlation ID và trace context được phân biệt rõ.
-- [ ] Định danh đầu vào được kiểm tra và giới hạn độ dài.
-- [ ] Context được truyền qua HTTP, message và tác vụ nền.
-- [ ] MDC hoặc context tương đương được cleanup sau khi xử lý.
-- [ ] Metrics có loại, tên, đơn vị và nhãn phù hợp.
-- [ ] Không dùng ID duy nhất hoặc dữ liệu cá nhân làm metric label.
-- [ ] Dashboard theo dõi rate, errors, duration và tài nguyên quan trọng.
-- [ ] Trace thể hiện quan hệ span và các điểm gọi phụ thuộc cần thiết.
-- [ ] Sampling và retention phù hợp với nhu cầu điều tra và chi phí.
-- [ ] Secret và dữ liệu nhạy cảm được loại bỏ hoặc che tại nguồn.
-- [ ] Telemetry backend lỗi không gây treo hoặc làm hỏng nghiệp vụ ngoài chính sách.
-- [ ] Có kiểm thử xác minh log schema, metric và context propagation.
+- [ ] Every service records its name, version, and environment consistently.
+- [ ] Logs include timestamp, level, event name, and required fields.
+- [ ] Event names are stable and free of dynamic values.
+- [ ] Log levels accurately reflect event significance.
+- [ ] Error logs contain classification codes and investigation details.
+- [ ] Request ID, correlation ID, and trace context are clearly distinguished.
+- [ ] Incoming identifiers are validated and length-bounded.
+- [ ] Context propagates across HTTP, messages, and background tasks.
+- [ ] MDC or equivalent context is cleaned up after processing.
+- [ ] Metrics have suitable types, names, units, and labels.
+- [ ] Unique IDs and personal data are never used as metric labels.
+- [ ] Dashboards track rate, errors, duration, and key resources.
+- [ ] Traces represent span hierarchies and critical dependency calls.
+- [ ] Sampling and retention fit investigation needs and cost budgets.
+- [ ] Secrets and sensitive data are stripped or masked at the source.
+- [ ] Telemetry backend failures do not stall or break business workflows outside policy.
+- [ ] Tests verify log schemas, metrics, and context propagation.
 
-## 16. Mối liên hệ giữa tín hiệu chẩn đoán và chất lượng kiểm thử
+## 16. Relationship Between Diagnostic Signals and Test Quality
 
 ~~~mermaid
 flowchart TD
-    A["Request hoặc sự kiện nghiệp vụ"]
+    A["Request or business event"]
     B["Context: request ID, correlation ID, trace context"]
-    C["Các dịch vụ và tác vụ xử lý"]
+    C["Services and processing tasks"]
     D["Structured logs"]
     E["Metrics"]
-    F["Trace và span"]
-    G["Log search, dashboard và trace view"]
-    H["Điều tra nguyên nhân và đánh giá ảnh hưởng"]
-    I["Cải thiện test, instrumentation và hành vi"]
+    F["Traces and spans"]
+    G["Log search, dashboards, and trace views"]
+    H["Root-cause investigation and impact assessment"]
+    I["Improve tests, instrumentation, and behavior"]
     A --> B --> C
     C --> D
     C --> E
@@ -649,4 +649,4 @@ flowchart TD
     G --> H --> I
 ~~~
 
-Log cho biết sự kiện cụ thể, metrics cho biết xu hướng và mức độ ảnh hưởng, còn correlation ID cùng trace giúp nối các bước xử lý thành một câu chuyện có thể điều tra. Khi các tín hiệu được chuẩn hóa, bảo vệ dữ liệu và kiểm thử định kỳ, hệ thống trở nên dễ hiểu hơn trong cả môi trường kiểm thử lẫn vận hành. Điều đó giúp nhóm tái hiện lỗi nhanh, xác định đúng ranh giới gây vấn đề và cải thiện chất lượng sản phẩm dựa trên bằng chứng.
+Logs explain specific events, metrics show trends and scope of impact, and correlation IDs together with traces connect processing steps into an investigable story. When signals are standardized, data-protected, and routinely tested, systems become easier to understand in both testing and operations. That enables teams to reproduce bugs faster, pinpoint problematic boundaries accurately, and improve product quality based on evidence.

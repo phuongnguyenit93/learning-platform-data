@@ -1,12 +1,12 @@
-# Tài liệu hóa ngữ nghĩa
+# Documenting Semantics
 
-## 1. Ngữ nghĩa DSL là gì?
+## 1. What Is DSL Semantics?
 
-Ngôn ngữ chuyên biệt miền (*Domain-Specific Language — DSL*) cung cấp cú pháp để người dùng diễn đạt khái niệm và hành động trong một lĩnh vực cụ thể. Grammar cho biết một đoạn văn bản có được viết đúng cấu trúc hay không; **ngữ nghĩa (*semantics*)** giải thích đoạn văn bản hợp lệ đó có nghĩa gì và hệ thống phải xử lý nó như thế nào.
+A Domain-Specific Language (*DSL*) provides syntax allowing users to express concepts and actions in a specific domain. The grammar specifies whether a piece of text is structurally well-formed; **semantics** explains what that valid text means and how the system must process it.
 
-**Tài liệu hóa ngữ nghĩa** là việc mô tả có hệ thống ý nghĩa của các cấu trúc trong DSL, điều kiện sử dụng, kết quả, tác dụng phụ, lỗi và những quy tắc mà mọi implementation cần tuân theo. Tài liệu này đóng vai trò như hợp đồng giữa người thiết kế ngôn ngữ, người viết DSL, nhóm triển khai runtime và các công cụ hỗ trợ như editor, validator, compiler hoặc interpreter.
+**Documenting semantics** is the systematic description of the meaning of DSL constructs, their usage conditions, results, side effects, errors, and the rules every implementation must obey. This documentation acts as a contract among language designers, DSL authors, runtime implementers, and supporting tools such as editors, validators, compilers, or interpreters.
 
-Ví dụ một DSL tính giá:
+Example of a pricing DSL:
 
 ~~~text
 price = item.unitPrice * item.quantity
@@ -16,110 +16,110 @@ end
 total = price - discount
 ~~~
 
-Grammar có thể xác nhận rằng phép nhân, phép so sánh, câu lệnh điều kiện và phép gán được viết đúng cú pháp. Nhưng chỉ grammar chưa trả lời được:
+The grammar can confirm that multiplication, comparison, conditional statements, and assignments are syntactically valid. Yet grammar alone cannot answer:
 
-- Phép nhân giữa tiền và số lượng trả về kiểu gì?
-- So sánh chuỗi có phân biệt hoa thường không?
-- Điều kiện có thực hiện đánh giá ngắn mạch không?
-- Nếu customer không tồn tại hoặc tier là null thì sao?
-- discount chưa được gán trước đó có giá trị mặc định nào?
-- Việc tính giá có làm thay đổi dữ liệu đơn hàng hay chỉ tạo kết quả tạm?
-- Khi một biểu thức lỗi, runtime dừng ngay hay thu thập nhiều lỗi?
+- What type does multiplying money by quantity return?
+- Is string comparison case-sensitive?
+- Does the condition use short-circuit evaluation?
+- What happens if `customer` does not exist or `tier` is `null`?
+- What default value does an unassigned `discount` have?
+- Does pricing mutate order data or only compute a temporary result?
+- When an expression errors, does the runtime halt immediately or collect multiple errors?
 
-Đây là những câu hỏi thuộc ngữ nghĩa. Nếu không được tài liệu hóa, người dùng có thể hiểu cùng một biểu thức theo nhiều cách, còn các implementation khác nhau có thể cho kết quả không nhất quán.
+These are semantic questions. If undocumented, users may interpret the same expression differently, and different implementations may produce inconsistent outcomes.
 
-## 2. Phân biệt cú pháp, ngữ nghĩa và triển khai
+## 2. Distinguishing Syntax, Semantics, and Implementation
 
-Ba khái niệm này có liên quan nhưng giải quyết những câu hỏi khác nhau.
+These three concepts are related yet address distinct questions.
 
-| Lớp | Câu hỏi chính | Ví dụ |
+| Layer | Core Question | Example |
 |---|---|---|
-| Cú pháp (*syntax*) | Cấu trúc văn bản nào được chấp nhận? | Một câu lệnh gán có dạng `name = expression` |
-| Ngữ nghĩa (*semantics*) | Cấu trúc hợp lệ biểu đạt điều gì? | Câu lệnh gán đánh giá biểu thức rồi cập nhật biến trong môi trường hiện tại |
-| Triển khai (*implementation*) | Hệ thống thực hiện ngữ nghĩa bằng cách nào? | Interpreter dùng bảng biến trong bộ nhớ; compiler sinh bytecode |
+| Syntax | Which textual structures are accepted? | An assignment statement has the form `name = expression` |
+| Semantics | What does a valid construct express? | An assignment evaluates the expression and updates the variable in the current environment |
+| Implementation | How does the system realize the semantics? | An interpreter uses an in-memory variable table; a compiler emits bytecode |
 
-Ví dụ, DSL quy định toán tử cộng trên số nguyên có nghĩa là cộng số học. Một implementation có thể dùng phép cộng CPU, implementation khác có thể dùng bytecode hoặc tối ưu biểu thức. Miễn kết quả và hành vi quan sát được đáp ứng đặc tả, các cách triển khai đều phù hợp.
+For example, the DSL specifies that the `+` operator on integers means arithmetic addition. One implementation may use CPU addition, while another may use bytecode or expression optimization. As long as observable outcomes and behaviors satisfy the specification, all implementations are valid.
 
-Tài liệu ngữ nghĩa cần mô tả hành vi có thể quan sát từ phía người dùng DSL. Không nên biến chi tiết nội bộ như tên class, cấu trúc package hay thuật toán tối ưu thành quy tắc ngôn ngữ, trừ khi chúng ảnh hưởng trực tiếp đến kết quả hoặc được công bố như một phần API.
+Semantic documentation should describe behavior observable from the DSL user's perspective. Do not elevate internal details—such as class names, package layouts, or optimization algorithms—into language rules unless they directly impact outcomes or are published as part of an API.
 
-## 3. Vì sao cần tài liệu hóa ngữ nghĩa?
+## 3. Why Document Semantics?
 
-Một đặc tả ngữ nghĩa rõ ràng mang lại nhiều lợi ích:
+A clear semantic specification delivers multiple benefits:
 
-- **Giảm nhập nhằng:** người viết biết chính xác mỗi biểu thức, câu lệnh và cấu hình có ý nghĩa gì.
-- **Giữ tính nhất quán giữa implementation:** interpreter, compiler, validator và công cụ khác có chung chuẩn hành vi.
-- **Hỗ trợ học và sử dụng DSL:** người dùng có thể tra cứu cách hoạt động của từng cấu trúc mà không cần đọc mã nguồn runtime.
-- **Làm cơ sở kiểm thử:** mỗi quy tắc ngữ nghĩa có thể chuyển thành ví dụ và ca kiểm thử conformance.
-- **Hỗ trợ nâng cấp:** nhóm có thể đánh giá thay đổi ngữ nghĩa ảnh hưởng đến tài liệu DSL cũ ra sao.
-- **Giúp điều tra lỗi:** người dùng và nhóm vận hành có cùng cách hiểu về kết quả, lỗi và tác dụng phụ.
-- **Tách hợp đồng khỏi kỹ thuật triển khai:** nhóm có thể thay đổi parser, runtime hoặc ngôn ngữ chủ mà vẫn giữ hành vi đã công bố.
+- **Reduces ambiguity:** authors know precisely what every expression, statement, and configuration means.
+- **Maintains consistency across implementations:** interpreters, compilers, validators, and other tools share a behavioral standard.
+- **Supports learning and adoption:** users can look up how constructs behave without reading runtime source code.
+- **Provides a basis for testing:** each semantic rule can become examples and conformance test cases.
+- **Facilitates upgrades:** teams can evaluate how semantic changes affect legacy DSL documents.
+- **Aids debugging:** users and operators share a common understanding of outcomes, errors, and side effects.
+- **Decouples the contract from implementation technology:** teams can swap parsers, runtimes, or host languages while preserving published behavior.
 
-Nếu một DSL chỉ có một prototype, nhóm có thể bắt đầu bằng mô tả ngắn và ví dụ. Khi DSL được nhiều nhóm sử dụng, có dữ liệu lưu lâu dài hoặc nhiều runtime, cần một đặc tả chặt chẽ hơn.
+If a DSL is only a prototype, the team can start with brief descriptions and examples. Once a DSL serves multiple teams, stores long-lived data, or runs across multiple runtimes, a stricter specification is needed.
 
-## 4. Những nội dung cần có trong đặc tả ngữ nghĩa
+## 4. What a Semantic Specification Should Include
 
-Tùy quy mô DSL, tài liệu có thể gồm các phần sau:
+Depending on DSL scope, the document may cover:
 
-1. Mục tiêu, phạm vi và đối tượng sử dụng.
-2. Mô hình khái niệm và thuật ngữ.
-3. Kiểu dữ liệu và giá trị.
-4. Ý nghĩa của từng biểu thức và toán tử.
-5. Ý nghĩa của từng câu lệnh, declaration và cấu trúc điều khiển.
-6. Quy tắc đánh giá, thứ tự thực thi và phạm vi.
-7. Quy tắc chuyển đổi kiểu, null và giá trị mặc định.
-8. Trạng thái, môi trường và tác dụng phụ.
-9. Lỗi, ngoại lệ và cơ chế xử lý.
-10. Quyền truy cập và giới hạn thực thi.
-11. Ví dụ có kết quả kỳ vọng.
-12. Quy tắc tương thích, phiên bản và thay đổi ngữ nghĩa.
-13. Bộ kiểm thử tham chiếu hoặc conformance suite.
+1. Goals, scope, and target audience.
+2. Conceptual model and terminology.
+3. Data types and values.
+4. Meaning of each expression and operator.
+5. Meaning of each statement, declaration, and control structure.
+6. Evaluation rules, execution order, and scoping.
+7. Type conversion, `null`, and default value rules.
+8. State, environment, and side effects.
+9. Errors, exceptions, and handling mechanisms.
+10. Access permissions and execution limits.
+11. Examples with expected outcomes.
+12. Compatibility, versioning, and semantic change rules.
+13. Reference test suite or conformance suite.
 
-Không phải DSL nào cũng cần mọi mục. Một DSL khai báo cấu hình tĩnh có thể tập trung vào giá trị, quan hệ và validation. Một DSL workflow hoặc quy tắc có thể cần mô tả rõ thứ tự thực thi, trạng thái, retry, timeout và tác dụng phụ.
+Not every DSL needs every section. A static configuration DSL can focus on values, relationships, and validation. A workflow or rule DSL needs thorough coverage of execution order, state, retries, timeouts, and side effects.
 
-## 5. Bắt đầu từ mô hình khái niệm và thuật ngữ
+## 5. Starting with the Conceptual Model and Terminology
 
-### 5.1. Xác định khái niệm miền
+### 5.1. Define Domain Concepts
 
-Trước khi viết ý nghĩa từng cú pháp, hãy xác định những khái niệm cốt lõi của miền. Ví dụ DSL đơn hàng có thể có:
+Before writing the meaning of each syntax element, identify core domain concepts. For example, an order DSL might include:
 
-- Customer: khách hàng.
-- Product: sản phẩm.
-- Order: đơn hàng.
-- OrderLine: dòng hàng.
-- Money: giá trị tiền tệ.
-- Discount: khoản giảm giá.
-- OrderStatus: trạng thái đơn hàng.
+- `Customer`: customer.
+- `Product`: product.
+- `Order`: order.
+- `OrderLine`: order line item.
+- `Money`: monetary value.
+- `Discount`: discount amount.
+- `OrderStatus`: order status.
 
-Các thuật ngữ cần có định nghĩa ổn định. Nếu tài liệu dùng lẫn lộn "đơn", "đơn hàng", "giao dịch" để chỉ cùng một khái niệm, người đọc khó xác định các quy tắc có áp dụng cùng đối tượng hay không.
+Terms must have stable definitions. If documentation alternates between "order", "purchase", and "transaction" for the same concept, readers struggle to tell whether rules apply to the same entity.
 
-### 5.2. Tạo glossary
+### 5.2. Build a Glossary
 
-Một bảng thuật ngữ giúp người đọc hiểu cùng một ngôn ngữ:
+A glossary aligns readers on a shared vocabulary:
 
-| Thuật ngữ | Định nghĩa | Ghi chú |
+| Term | Definition | Notes |
 |---|---|---|
-| Rule | Một quy tắc gồm điều kiện và hành động | Có thể được đánh giá theo context |
-| Context | Tập dữ liệu và capability được cung cấp khi đánh giá rule | Không đồng nghĩa với biến toàn cục |
-| Evaluation | Quá trình tính giá trị của biểu thức | Có thể thuần hoặc có tác dụng phụ |
-| Validation | Kiểm tra cấu trúc và điều kiện hợp lệ | Không nhất thiết thực thi hành động |
-| Diagnostic | Thông tin mô tả lỗi hoặc cảnh báo | Có mã, mức độ và vị trí |
-| Runtime | Thành phần thực thi chương trình DSL | Có thể là interpreter hoặc engine |
+| Rule | A rule comprising a condition and an action | Can be evaluated against a context |
+| Context | The set of data and capabilities supplied when evaluating a rule | Not synonymous with global variables |
+| Evaluation | The process of computing an expression's value | May be pure or have side effects |
+| Validation | Checking structure and validity conditions | Does not necessarily execute actions |
+| Diagnostic | Information describing an error or warning | Has code, severity, and location |
+| Runtime | The component executing DSL programs | May be an interpreter or engine |
 
-Nên định nghĩa thuật ngữ một lần rồi sử dụng nhất quán trong toàn bộ đặc tả.
+Define each term once and use it consistently throughout the specification.
 
-### 5.3. Phân biệt từ khóa với khái niệm miền
+### 5.3. Distinguish Keywords from Domain Concepts
 
-Một từ khóa như `when` là thành phần cú pháp. "Điều kiện" là khái niệm miền hoặc khái niệm ngôn ngữ mà từ khóa đó biểu đạt. Tài liệu cần nói rõ cả hai: cấu trúc viết ra sao và điều kiện được đánh giá như thế nào.
+A keyword such as `when` is a syntactic token. A "condition" is the domain or language concept that the keyword expresses. Documentation must clarify both: how the construct is written and how the condition is evaluated.
 
-## 6. Mô tả ngữ nghĩa của từng cấu trúc DSL
+## 6. Describing the Semantics of Individual DSL Constructs
 
-Một cách thực tế là dùng cùng một mẫu tài liệu cho mỗi construct. Ví dụ, với câu lệnh điều kiện:
+A practical approach is using the same documentation template for every construct. For example, for a conditional statement:
 
-### 6.1. Mẫu mô tả một construct
+### 6.1. Construct Documentation Template
 
-**Tên:** Câu lệnh điều kiện `if`.
+**Name:** Conditional statement `if`.
 
-**Cú pháp:**
+**Syntax:**
 
 ~~~text
 if BooleanExpression then
@@ -129,26 +129,26 @@ else
 end
 ~~~
 
-**Ý nghĩa:** Đánh giá biểu thức điều kiện. Nếu kết quả là true, thực hiện nhánh then; nếu false, thực hiện nhánh else. Nếu không có nhánh else, không thực hiện câu lệnh nào trong trường hợp điều kiện false.
+**Meaning:** Evaluates the condition expression. If true, executes the `then` branch; if false, executes the `else` branch. If no `else` branch exists, executes no statements when the condition is false.
 
-**Điều kiện hợp lệ:**
+**Validity conditions:**
 
-- Biểu thức điều kiện phải có kiểu Boolean.
-- Các câu lệnh bên trong phải hợp lệ trong scope hiện tại.
-- Mỗi nhánh phải kết thúc theo quy tắc block của DSL.
+- The condition expression must have type `Boolean`.
+- Inner statements must be valid within the current scope.
+- Each branch must terminate according to the DSL's block rules.
 
-**Thứ tự đánh giá:**
+**Evaluation order:**
 
-1. Đánh giá biểu thức điều kiện đúng một lần.
-2. Chọn một nhánh dựa trên kết quả.
-3. Thực hiện các câu lệnh trong nhánh được chọn theo thứ tự từ trên xuống.
-4. Bỏ qua nhánh còn lại.
+1. Evaluate the condition expression exactly once.
+2. Select one branch based on the result.
+3. Execute statements in the selected branch sequentially from top to bottom.
+4. Skip the other branch.
 
-**Kết quả:** Câu lệnh không tạo giá trị trả về; nó có thể làm thay đổi trạng thái nếu các câu lệnh bên trong có tác dụng phụ.
+**Result:** The statement produces no return value; it may mutate state if inner statements have side effects.
 
-**Lỗi:** Nếu điều kiện trả về kiểu không phải Boolean, phát sinh lỗi kiểu trước khi thực thi nhánh. Nếu đánh giá điều kiện gặp lỗi runtime, lỗi được truyền theo chính sách lỗi của DSL.
+**Errors:** If the condition evaluates to a non-Boolean type, raise a type error before executing any branch. If evaluating the condition raises a runtime error, propagate the error per the DSL's error policy.
 
-**Ví dụ:**
+**Example:**
 
 ~~~text
 if order.total >= 1000000 then
@@ -158,38 +158,38 @@ else
 end
 ~~~
 
-Với cùng một mẫu, người viết tài liệu có thể mô tả phép toán, lời gọi hàm, khai báo, rule, workflow step và cấu hình.
+Using the same template, writers can document operators, function calls, declarations, rules, workflow steps, and configurations.
 
-### 6.2. Mẫu bảng cho toán tử
+### 6.2. Operator Table Template
 
-| Thuộc tính | Nội dung cần mô tả |
+| Property | Content to Describe |
 |---|---|
-| Ký hiệu | Cách viết toán tử |
-| Số toán hạng | Unary, binary hoặc nhiều toán hạng |
-| Kiểu được hỗ trợ | Các kiểu đầu vào hợp lệ |
-| Kết quả | Kiểu và miền giá trị đầu ra |
-| Thứ tự đánh giá | Trái trước phải trước hay có quy tắc khác |
-| Tác dụng phụ | Có thay đổi trạng thái hoặc gọi dịch vụ không |
-| Lỗi | Điều kiện gây lỗi và loại lỗi |
-| Ví dụ | Đầu vào và kết quả kỳ vọng |
+| Symbol | How the operator is written |
+| Arity | Unary, binary, or multi-operand |
+| Supported types | Valid input types |
+| Result | Output type and value domain |
+| Evaluation order | Left-first, right-first, or another rule |
+| Side effects | Whether it mutates state or calls services |
+| Errors | Error conditions and error types |
+| Examples | Inputs and expected outputs |
 
-Đặc tả theo mẫu giúp người đọc so sánh các construct và giúp nhóm triển khai không bỏ quên các khía cạnh quan trọng.
+Template-driven specifications help readers compare constructs and keep implementers from overlooking important details.
 
-## 7. Các cách hình thức hóa ngữ nghĩa
+## 7. Approaches to Formalizing Semantics
 
-Không phải DSL nào cũng cần ký hiệu toán học. Tuy nhiên, biết các cách hình thức hóa giúp lựa chọn mức độ chính xác phù hợp.
+Not every DSL requires mathematical notation. Nevertheless, knowing formalization methods helps choose the appropriate level of precision.
 
-### 7.1. Ngữ nghĩa vận hành (*operational semantics*)
+### 7.1. Operational Semantics
 
-Ngữ nghĩa vận hành mô tả cách chương trình thực hiện qua các bước hoặc trạng thái chuyển tiếp. Nó trả lời câu hỏi "khi chạy cấu trúc này, trạng thái tiếp theo là gì?".
+Operational semantics describes how a program executes via steps or state transitions. It answers "when this construct runs, what is the next state?".
 
-Ví dụ, môi trường thực thi được ký hiệu là `σ`, ánh xạ tên biến đến giá trị. Câu lệnh gán:
+For example, let the execution environment be denoted `σ`, mapping variable names to values. An assignment statement:
 
 ~~~text
 x = e
 ~~~
 
-có thể được mô tả bằng quy tắc:
+can be described by the rule:
 
 ~~~text
 ⟨e, σ⟩ ⇓ v
@@ -197,79 +197,79 @@ có thể được mô tả bằng quy tắc:
 ⟨x = e, σ⟩ → σ[x ↦ v]
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. Đánh giá biểu thức `e` trong môi trường `σ` để thu được giá trị `v`.
-2. Tạo trạng thái mới trong đó `x` được gán giá trị `v`.
-3. Các biến khác giữ nguyên.
+1. Evaluate expression `e` in environment `σ` to obtain value `v`.
+2. Produce a new state where `x` is bound to `v`.
+3. All other variables remain unchanged.
 
-Ký hiệu chỉ là một cách mô tả. Đặc tả thực tế cần định nghĩa rõ `σ`, miền giá trị, lỗi và cách xử lý biến chưa khai báo.
+Notation is just one way to describe this. A real specification must define `σ`, value domains, errors, and undeclared variable handling.
 
-Ngữ nghĩa vận hành hữu ích cho DSL có thứ tự thực thi quan trọng, như ngôn ngữ biểu thức, workflow, scripting hoặc quy tắc có tác dụng phụ.
+Operational semantics is useful for DSLs where execution order matters, such as expression languages, workflows, scripting, or rules with side effects.
 
-### 7.2. Ngữ nghĩa chỉ định (*denotational semantics*)
+### 7.2. Denotational Semantics
 
-Ngữ nghĩa chỉ định ánh xạ một cấu trúc DSL sang một ý nghĩa toán học hoặc một miền giá trị trừu tượng.
+Denotational semantics maps a DSL construct to a mathematical meaning or an abstract value domain.
 
-Ví dụ, biểu thức số học có thể được ánh xạ thành hàm từ môi trường sang giá trị:
+For example, arithmetic expressions can map to functions from environment to value:
 
 ~~~text
 ⟦expression⟧ : Environment → Value
 ~~~
 
-Với biến:
+For variables:
 
 ~~~text
 ⟦x⟧(ρ) = ρ(x)
 ~~~
 
-Với phép cộng:
+For addition:
 
 ~~~text
 ⟦e1 + e2⟧(ρ) = ⟦e1⟧(ρ) + ⟦e2⟧(ρ)
 ~~~
 
-Trong đó `ρ` là môi trường ánh xạ tên biến sang giá trị. Với ngôn ngữ có lỗi, hàm có thể trả về một kiểu kết quả như `Result<Value, Error>` thay vì chỉ trả về `Value`.
+Where `ρ` is the environment mapping variable names to values. In languages with errors, the function can return a result type such as `Result<Value, Error>` rather than just `Value`.
 
-Cách tiếp cận này hữu ích khi muốn định nghĩa ý nghĩa của biểu thức một cách độc lập với thuật toán thực thi cụ thể.
+This approach is useful for defining expression meanings independently of specific execution algorithms.
 
-### 7.3. Ngữ nghĩa tiên đề (*axiomatic semantics*)
+### 7.3. Axiomatic Semantics
 
-Ngữ nghĩa tiên đề mô tả hành vi bằng các điều kiện logic trước và sau thao tác, thường dùng Hoare triple:
+Axiomatic semantics describes behavior via logical preconditions and postconditions around an operation, commonly using Hoare triples:
 
 ~~~text
 {P} C {Q}
 ~~~
 
-Trong đó:
+Where:
 
-- `P` là precondition, điều kiện trước khi chạy.
-- `C` là câu lệnh hoặc chương trình.
-- `Q` là postcondition, điều kiện cần đúng sau khi chạy nếu thao tác kết thúc theo giả định của đặc tả.
+- `P` is the precondition before running.
+- `C` is the statement or program.
+- `Q` is the postcondition that holds afterward if the operation terminates under the specification's assumptions.
 
-Ví dụ:
+Example:
 
 ~~~text
 {x >= 0} x = x + 1 {x > 0}
 ~~~
 
-Đặc tả này nói rằng nếu trước khi gán `x` không âm, sau khi gán `x + 1` thì `x` dương.
+This specification states that if `x` is non-negative before assignment, then after assigning `x + 1`, `x` is positive.
 
-Ngữ nghĩa tiên đề phù hợp để tài liệu hóa invariant, thao tác miền quan trọng, quyền và điều kiện an toàn.
+Axiomatic semantics is suitable for documenting invariants, critical domain operations, permissions, and safety conditions.
 
-### 7.4. Mô tả bằng văn xuôi có cấu trúc
+### 7.4. Structured Prose Descriptions
 
-Với nhiều DSL nghiệp vụ, mô tả bằng văn xuôi kết hợp bảng, ví dụ và kết quả kỳ vọng là đủ. Điều quan trọng là văn xuôi phải cụ thể, tránh các câu như "hệ thống xử lý phù hợp" hoặc "giá trị được tính như bình thường".
+For many business DSLs, prose combined with tables, examples, and expected outcomes suffices. What matters is concrete prose, avoiding vague phrases like "the system handles appropriately" or "values are calculated as usual".
 
-Thay vào đó, hãy nêu rõ thứ tự, kiểu, điều kiện, kết quả và lỗi. Ký hiệu hình thức nên được dùng khi nó làm giảm nhập nhằng, không phải để trang trí tài liệu.
+Instead, state order, types, conditions, results, and errors explicitly. Formal notation should be used when it eliminates ambiguity, not to decorate documentation.
 
-## 8. Mô tả môi trường và mô hình đánh giá
+## 8. Documenting Environments and Evaluation Models
 
-Một biểu thức không chỉ có ý nghĩa dựa trên văn bản; nó còn phụ thuộc môi trường đánh giá.
+An expression's meaning does not depend solely on its text; it also depends on its evaluation environment.
 
 ### 8.1. Environment
 
-Environment là ánh xạ từ tên định danh đến giá trị hoặc ký hiệu. Ví dụ:
+An environment maps identifiers to values or symbols. Example:
 
 ~~~text
 customer.age = 25
@@ -277,27 +277,27 @@ order.total = 1200000
 discountRate = 0.10
 ~~~
 
-Một context có thể cung cấp các biến `customer`, `order` và `discountRate`. Đặc tả cần nói:
+A context may supply `customer`, `order`, and `discountRate`. The specification must state:
 
-- Những tên nào được cung cấp sẵn?
-- Người dùng có được khai báo thêm biến không?
-- Scope của biến là module, rule, block hay lần thực thi?
-- Biến chưa khai báo gây lỗi hay nhận giá trị mặc định?
-- Biến có thể bị ghi đè không?
-- Tên có phân biệt chữ hoa thường không?
+- Which names are pre-populated?
+- Can users declare additional variables?
+- Is variable scope module-level, rule-level, block-level, or execution-level?
+- Do undeclared variables cause an error or take a default value?
+- Can variables be overwritten?
+- Are identifiers case-sensitive?
 
-### 8.2. Store và trạng thái
+### 8.2. Store and State
 
-Với DSL có biến thay đổi được, có thể phân biệt environment và store:
+For DSLs with mutable variables, one can distinguish environment and store:
 
-- Environment ánh xạ tên đến vị trí hoặc binding.
-- Store ánh xạ vị trí đến giá trị hiện tại.
+- Environment maps names to locations or bindings.
+- Store maps locations to current values.
 
-Sự phân biệt này hữu ích khi có tham chiếu, closure hoặc biến có thể thay đổi. DSL đơn giản có thể gộp hai khái niệm thành một bảng biến, nhưng tài liệu vẫn cần nói rõ hành vi quan sát được.
+This distinction helps when modeling references, closures, or mutable variables. Simple DSLs can merge both into a single variable table, yet documentation still needs to clarify observable behavior.
 
-### 8.3. Context và capability
+### 8.3. Context and Capabilities
 
-Trong DSL nghiệp vụ, context có thể chứa dữ liệu và các thao tác được phép:
+In business DSLs, the context may contain both data and permitted operations:
 
 ~~~text
 context:
@@ -308,13 +308,13 @@ context:
         mailer: MailService
 ~~~
 
-Tài liệu cần phân biệt dữ liệu có thể đọc với capability có thể gọi. Ví dụ rule được phép đọc `order.total` nhưng chỉ một số vai trò mới được gọi `mailer.send`. Điều này vừa là ngữ nghĩa vừa là hợp đồng bảo mật.
+Documentation must distinguish readable data from callable capabilities. For example, a rule may read `order.total`, whereas only certain roles may call `mailer.send`. This serves as both semantics and a security contract.
 
-### 8.4. Giá trị mặc định
+### 8.4. Default Values
 
-Nếu DSL cho phép bỏ qua thuộc tính, phải quy định rõ giá trị mặc định và thời điểm áp dụng.
+If the DSL allows omitting properties, specify default values and when they apply clearly.
 
-Ví dụ:
+Example:
 
 ~~~text
 task "backup" {
@@ -322,147 +322,147 @@ task "backup" {
 }
 ~~~
 
-Nếu `timeout` không được khai báo, nó có thể nhận mặc định 30 giây, không giới hạn hoặc một giá trị được kế thừa từ project. Những lựa chọn này ảnh hưởng trực tiếp đến hành vi, nên phải được công bố rõ.
+If `timeout` is omitted, it might default to 30 seconds, unlimited, or a value inherited from the project. These choices directly change behavior and must be published explicitly.
 
-## 9. Ngữ nghĩa kiểu dữ liệu và chuyển đổi kiểu
+## 9. Semantics of Data Types and Type Conversions
 
-### 9.1. Kiểu nguyên thủy và kiểu miền
+### 9.1. Primitive and Domain Types
 
-Tài liệu cần định nghĩa các kiểu DSL hỗ trợ, chẳng hạn:
+Documentation must define supported DSL types, such as:
 
-| Kiểu | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 |---|---|---|
-| Boolean | Giá trị đúng/sai | `true`, `false` |
-| Integer | Số nguyên | `42` |
-| Decimal | Số thập phân chính xác theo quy tắc DSL | `12.50` |
-| String | Chuỗi ký tự | `"hello"` |
-| Date | Ngày lịch | `2026-11-15` |
-| DateTime | Thời điểm có quy tắc múi giờ rõ | `2026-11-15T10:00:00Z` |
-| Duration | Khoảng thời gian | `5 minutes` |
-| Money | Giá trị tiền và đơn vị tiền tệ | `100000 VND` |
-| List | Tập giá trị có thứ tự | `[1, 2, 3]` |
+| `Boolean` | True/false value | `true`, `false` |
+| `Integer` | Whole number | `42` |
+| `Decimal` | Exact decimal per DSL rules | `12.50` |
+| `String` | Character string | `"hello"` |
+| `Date` | Calendar date | `2026-11-15` |
+| `DateTime` | Timestamp with explicit time-zone rules | `2026-11-15T10:00:00Z` |
+| `Duration` | Time span | `5 minutes` |
+| `Money` | Monetary amount and currency unit | `100000 VND` |
+| `List` | Ordered collection of values | `[1, 2, 3]` |
 
-Kiểu miền như `Money`, `EmailAddress`, `OrderStatus` có thể mang quy tắc bổ sung ngoài kiểu cơ sở.
+Domain types like `Money`, `EmailAddress`, and `OrderStatus` may carry extra rules beyond base types.
 
-### 9.2. Type checking
+### 9.2. Type Checking
 
-Tài liệu nên nêu các toán tử và hàm chấp nhận kiểu nào.
+Documentation should specify which types operators and functions accept.
 
-Ví dụ:
+Example:
 
-| Biểu thức | Hợp lệ? | Lý do |
+| Expression | Valid? | Reason |
 |---|---|---|
-| `3 + 4` | Có | Cộng hai số nguyên |
-| `"a" + "b"` | Theo đặc tả | Có thể là nối chuỗi nếu DSL hỗ trợ |
-| `3 + "4"` | Thường không | Hai kiểu không tương thích nếu không có coercion |
-| `true and false` | Có | Toán tử logic nhận Boolean |
-| `order.total > 0` | Có nếu total là kiểu số hoặc Money hỗ trợ so sánh | Phụ thuộc kiểu miền |
+| `3 + 4` | Yes | Adds two integers |
+| `"a" + "b"` | Per specification | May be string concatenation if supported by the DSL |
+| `3 + "4"` | Usually no | Incompatible types without coercion |
+| `true and false` | Yes | Logical operator accepts `Boolean` |
+| `order.total > 0` | Yes if `total` is numeric or `Money` supporting comparison | Depends on domain type |
 
-Không nên để người dùng tự đoán hệ kiểu từ implementation. Hãy mô tả kiểu đầu vào, kiểu đầu ra và quy tắc lỗi.
+Do not force users to reverse-engineer the type system from the implementation. Document input types, output types, and error rules.
 
-### 9.3. Coercion và conversion
+### 9.3. Coercion and Conversion
 
-Nếu DSL cho phép chuyển kiểu tự động (*implicit coercion*), cần nêu:
+If the DSL supports *implicit coercion*, specify:
 
-- Những cặp kiểu nào có thể chuyển.
-- Chuyển đổi có mất dữ liệu không.
-- Chuyển đổi có phụ thuộc locale không.
-- Chuyển đổi thất bại gây lỗi hay trả null.
-- Thứ tự ưu tiên khi có nhiều cách chuyển.
+- Which type pairs can convert.
+- Whether conversion loses data.
+- Whether conversion depends on locale.
+- Whether failed conversion raises an error or returns `null`.
+- Precedence order when multiple conversions apply.
 
-Ví dụ, chuyển Integer sang Decimal có thể an toàn; chuyển Decimal sang Integer có thể cần quy tắc làm tròn hoặc từ chối phần thập phân. Chuyển String sang Date cần định dạng rõ ràng và không nên phụ thuộc locale của máy chạy.
+For instance, converting `Integer` to `Decimal` can be safe; converting `Decimal` to `Integer` may need rounding rules or reject fractional parts. Converting `String` to `Date` needs an explicit format independent of the host machine's locale.
 
-### 9.4. Null, missing và optional
+### 9.4. Null, Missing, and Optional
 
-Ba trạng thái này không phải lúc nào cũng giống nhau:
+These three states are not always identical:
 
-- **Missing:** trường không được khai báo trong tài liệu.
-- **Null:** trường được khai báo nhưng có giá trị null.
-- **Optional:** kiểu hoặc schema cho phép không có giá trị.
+- **Missing:** the field is absent from the document.
+- **Null:** the field is present with value `null`.
+- **Optional:** the type or schema permits absence of a value.
 
-Đặc tả cần xác định cách truy cập trường thiếu, so sánh với null, áp dụng giá trị mặc định và lan truyền null trong biểu thức. Nếu DSL có kiểu optional, cần mô tả thao tác unwrap hoặc kiểm tra sự tồn tại.
+The specification must clarify accessing missing fields, comparing against `null`, applying defaults, and `null` propagation across expressions. If the DSL has an optional type, describe unwrapping and presence checks.
 
-## 10. Thứ tự đánh giá và tính chất biểu thức
+## 10. Evaluation Order and Expression Properties
 
-### 10.1. Precedence và associativity
+### 10.1. Precedence and Associativity
 
-Ngữ nghĩa biểu thức phụ thuộc cách nhóm toán tử. Ví dụ:
+Expression semantics depends on operator grouping. Example:
 
 ~~~text
 2 + 3 * 4
 ~~~
 
-thường có nghĩa là `2 + (3 * 4)` vì phép nhân có độ ưu tiên cao hơn phép cộng.
+typically means `2 + (3 * 4)` because multiplication has higher precedence than addition.
 
-Đặc tả cần có bảng precedence và associativity:
+Specifications should include a precedence and associativity table:
 
-| Mức | Toán tử | Associativity |
+| Level | Operators | Associativity |
 |---:|---|---|
-| Cao | `()` | Nhóm biểu thức |
-| 1 | `*`, `/` | Trái |
-| 2 | `+`, `-` | Trái |
-| 3 | `<`, `<=`, `>`, `>=` | Theo đặc tả |
-| 4 | `==`, `!=` | Theo đặc tả |
-| 5 | `and` | Trái hoặc theo quy tắc Boolean |
-| 6 | `or` | Trái hoặc theo quy tắc Boolean |
+| Highest | `()` | Grouping |
+| 1 | `*`, `/` | Left |
+| 2 | `+`, `-` | Left |
+| 3 | `<`, `<=`, `>`, `>=` | Per specification |
+| 4 | `==`, `!=` | Per specification |
+| 5 | `and` | Left or per Boolean rules |
+| 6 | `or` | Left or per Boolean rules |
 
-Thứ tự cụ thể phải khớp grammar và đặc tả của DSL. Nếu phép so sánh không được nối chuỗi, cần ghi rõ `a < b < c` bị từ chối hay có ý nghĩa riêng.
+Exact precedence must match the DSL's grammar and specification. If comparisons do not chain, explicitly state whether `a < b < c` is rejected or has a special meaning.
 
-### 10.2. Evaluation order
+### 10.2. Evaluation Order
 
-Với biểu thức có nhiều toán hạng, phải xác định thứ tự đánh giá. Ví dụ `f() + g()` có gọi `f` trước `g` không? Nếu hai hàm có tác dụng phụ, kết quả có thể phụ thuộc thứ tự.
+For multi-operand expressions, define evaluation order. For example, does `f() + g()` invoke `f` before `g`? If both functions have side effects, outcomes can depend on order.
 
-Các lựa chọn phổ biến:
+Common choices:
 
-- Đánh giá từ trái sang phải.
-- Đánh giá từ phải sang trái.
-- Không đảm bảo thứ tự nếu biểu thức thuần và không quan sát được khác biệt.
+- Left-to-right evaluation.
+- Right-to-left evaluation.
+- Unspecified order if expressions are pure and no difference is observable.
 
-Đối với DSL nghiệp vụ có lời gọi dịch vụ hoặc hành động, nên quy định thứ tự rõ ràng.
+For business DSLs with service calls or actions, specify an explicit order.
 
-### 10.3. Short-circuit evaluation
+### 10.3. Short-Circuit Evaluation
 
-Với toán tử Boolean `and` và `or`, DSL có thể dùng đánh giá ngắn mạch:
+For Boolean `and` and `or`, the DSL can use short-circuit evaluation:
 
-- `false and e2`: không đánh giá `e2`.
-- `true or e2`: không đánh giá `e2`.
+- `false and e2`: do not evaluate `e2`.
+- `true or e2`: do not evaluate `e2`.
 
-Điều này quan trọng nếu `e2` có thể lỗi hoặc có tác dụng phụ. Ví dụ:
+This matters when `e2` can fail or produce side effects. Example:
 
 ~~~text
 customer != null and customer.age >= 18
 ~~~
 
-Nếu `and` đánh giá ngắn mạch, vế phải không được thực hiện khi customer là null. Nếu DSL không đảm bảo short-circuit, biểu thức trên có thể không an toàn.
+If `and` short-circuits, the right side is skipped when `customer` is `null`. If the DSL does not guarantee short-circuiting, the expression above may be unsafe.
 
-### 10.4. Pure expression và side effect
+### 10.4. Pure Expressions and Side Effects
 
-Một biểu thức thuần (*pure expression*) chỉ phụ thuộc đầu vào và trả kết quả, không làm thay đổi trạng thái quan sát được. Biểu thức có tác dụng phụ có thể ghi dữ liệu, gửi thông báo, gọi dịch vụ hoặc thay đổi context.
+A *pure expression* depends only on inputs and returns a result without mutating observable state. An expression with side effects can write data, send notifications, call services, or mutate context.
 
-Tài liệu cần cho biết construct nào thuần và construct nào có side effect. Điều này ảnh hưởng đến tối ưu hóa, caching, đánh giá lặp và khả năng chạy song song.
+Documentation must state which constructs are pure and which have side effects. This affects optimization, caching, repeated evaluation, and parallel execution.
 
-## 11. Ngữ nghĩa câu lệnh, rule và workflow
+## 11. Semantics of Statements, Rules, and Workflows
 
-### 11.1. Câu lệnh gán
+### 11.1. Assignment Statements
 
-Với cú pháp:
+For the syntax:
 
 ~~~text
 name = expression
 ~~~
 
-cần định nghĩa:
+define:
 
-- Biểu thức được đánh giá trước hay sau khi xác định biến đích.
-- Biến phải được khai báo trước không.
-- Gán có tạo biến mới hay chỉ cập nhật biến đã tồn tại.
-- Kiểu kết quả có cần tương thích kiểu biến không.
-- Nếu đánh giá biểu thức lỗi, biến đích có giữ giá trị cũ không.
-- Gán có trả về giá trị hay không.
+- Is the expression evaluated before or after resolving the target variable?
+- Must the variable be declared beforehand?
+- Does assignment create a new variable or only update an existing one?
+- Must the result type be compatible with the variable type?
+- If expression evaluation fails, does the target variable keep its prior value?
+- Does assignment return a value?
 
-### 11.2. Rule điều kiện và hành động
+### 11.2. Conditional Rules and Actions
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "vip-discount" {
@@ -471,31 +471,31 @@ rule "vip-discount" {
 }
 ~~~
 
-Tài liệu cần xác định:
+Documentation must specify:
 
-- Rule được đánh giá một lần hay nhiều lần.
-- Điều kiện có được đánh giá trong snapshot dữ liệu hay đọc trạng thái mới nhất.
-- Nếu điều kiện đúng, hành động được gọi bao nhiêu lần.
-- Nhiều rule được thực hiện theo thứ tự nào.
-- Nếu một hành động lỗi, các rule còn lại có tiếp tục không.
-- Rule có thể thay đổi dữ liệu dùng bởi rule tiếp theo không.
-- Có cơ chế ưu tiên, nhóm hoặc dừng sau rule đầu tiên không.
+- Is the rule evaluated once or multiple times?
+- Is the condition evaluated against a data snapshot or live state?
+- If the condition holds, how many times is the action called?
+- In what order do multiple rules execute?
+- If an action fails, do remaining rules continue?
+- Can one rule mutate data used by subsequent rules?
+- Are there priority, grouping, or stop-after-first-rule mechanisms?
 
-Nếu DSL hỗ trợ priority, cần định nghĩa thứ tự khi hai rule có cùng mức ưu tiên và liệu thứ tự khai báo có ảnh hưởng hay không.
+If the DSL supports `priority`, define ordering when two rules share the same priority and whether declaration order matters.
 
-### 11.3. Workflow
+### 11.3. Workflows
 
-Workflow thường có trạng thái và chuyển tiếp. Đặc tả nên mô tả:
+Workflows typically involve states and transitions. Specifications should describe:
 
-- Trạng thái ban đầu.
-- Điều kiện bắt đầu và kết thúc.
-- Quy tắc chọn transition.
-- Hành vi khi nhiều transition cùng hợp lệ.
-- Timeout, retry và cancellation.
-- Xử lý lỗi và compensation.
-- Cách lưu trạng thái để tiếp tục sau khi tiến trình bị dừng.
+- Initial state.
+- Start and end conditions.
+- Rules for selecting transitions.
+- Behavior when multiple transitions are simultaneously valid.
+- Timeouts, retries, and cancellation.
+- Error handling and compensation.
+- How state is persisted to resume after process interruption.
 
-Ví dụ:
+Example:
 
 ~~~text
 workflow "order-fulfillment" {
@@ -507,161 +507,161 @@ workflow "order-fulfillment" {
 }
 ~~~
 
-Nếu `capturePayment` thất bại sau khi đã giữ hàng, workflow có thể cần gọi compensation để giải phóng tồn kho. Hành vi này phải được mô tả rõ, vì thứ tự và tác dụng phụ là một phần ngữ nghĩa của workflow.
+If `capturePayment` fails after inventory has been reserved, the workflow may need to invoke compensation to release stock. This behavior must be documented clearly because ordering and side effects are part of workflow semantics.
 
-## 12. Lỗi và cách xử lý
+## 12. Errors and Error Handling
 
-Đặc tả cần phân biệt lỗi theo giai đoạn và xác định lỗi nào có thể phục hồi.
+Specifications must classify errors by phase and clarify which errors are recoverable.
 
-| Loại lỗi | Ví dụ | Thời điểm |
+| Error Type | Example | Phase |
 |---|---|---|
-| Lexical error | Ký tự không hợp lệ | Lexing |
-| Syntax error | Thiếu dấu đóng hoặc token | Parsing |
-| Type error | Cộng chuỗi với số khi không hỗ trợ | Static semantic analysis |
-| Name resolution error | Identifier chưa khai báo | Semantic analysis |
-| Constraint violation | Quantity bằng 0 | Model validation hoặc runtime |
-| Runtime error | Chia cho 0, timeout | Execution |
-| External failure | API hoặc database không sẵn sàng | Runtime integration |
-| Permission error | Capability không được cấp | Validation hoặc runtime |
+| Lexical error | Invalid character | Lexing |
+| Syntax error | Missing closing delimiter or token | Parsing |
+| Type error | Adding string and number when unsupported | Static semantic analysis |
+| Name resolution error | Undeclared identifier | Semantic analysis |
+| Constraint violation | Quantity equals zero | Model validation or runtime |
+| Runtime error | Division by zero, timeout | Execution |
+| External failure | API or database unavailable | Runtime integration |
+| Permission error | Capability not granted | Validation or runtime |
 
-Tài liệu nên xác định:
+Documentation should specify:
 
-- Lỗi có dừng toàn bộ chương trình hay chỉ dừng rule hiện tại?
-- Có rollback thay đổi trước đó không?
-- Có thể retry không, và retry có an toàn không?
-- Diagnostic có mã ổn định không?
-- Có thể tiếp tục sau lỗi không?
-- Người dùng có thể xử lý lỗi bằng construct trong DSL không?
+- Does an error halt the entire program or only the current rule?
+- Are prior changes rolled back?
+- Can the operation be retried, and is retrying safe?
+- Do diagnostics have stable error codes?
+- Can execution continue after an error?
+- Can users handle errors using constructs inside the DSL?
 
-Không nên gộp mọi lỗi thành một thông báo "execution failed". Mỗi lỗi cần đủ ngữ cảnh để người dùng hiểu nguyên nhân và cách khắc phục.
+Do not collapse all errors into a generic `"execution failed"` message. Every error needs enough context for users to understand the cause and remediation.
 
-## 13. Thời gian, tiền tệ và tính xác định
+## 13. Time, Currency, and Determinism
 
-Một số lĩnh vực có những quy tắc dễ bị bỏ sót nhưng ảnh hưởng lớn đến kết quả.
+Certain domains have easily overlooked rules that strongly affect results.
 
-### 13.1. Ngày giờ và múi giờ
+### 13.1. Dates, Times, and Time Zones
 
-Nếu DSL xử lý lịch hoặc thời hạn, phải định nghĩa:
+If the DSL handles schedules or deadlines, define:
 
-- Date có phải ngày lịch không gắn múi giờ không?
-- DateTime biểu diễn instant UTC hay local date-time?
-- Múi giờ mặc định lấy từ đâu?
-- Cách xử lý thời điểm không tồn tại hoặc bị lặp khi chuyển giờ mùa hè.
-- Định dạng ngày có phụ thuộc locale không?
+- Is `Date` a calendar date without a time zone?
+- Does `DateTime` represent a UTC instant or a local date-time?
+- Where does the default time zone come from?
+- How are nonexistent or ambiguous instants handled during daylight saving transitions?
+- Is date formatting locale-dependent?
 
-Không nên để cùng một tài liệu DSL cho kết quả khác nhau chỉ vì chạy trên máy có timezone hoặc locale khác nhau, trừ khi đó là hành vi được chủ ý công bố.
+The same DSL document should not produce different results simply because it runs on machines with different time zones or locales, unless that behavior is intentionally documented.
 
-### 13.2. Tiền tệ và làm tròn
+### 13.2. Currency and Rounding
 
-Với Money, cần xác định:
+For `Money`, specify:
 
-- Giá trị lưu bằng Decimal hay kiểu số khác.
-- Mã tiền tệ đi cùng giá trị hay được lấy từ context.
-- Cách cộng hai khoản khác tiền tệ.
-- Độ chính xác và số chữ số thập phân.
-- Quy tắc làm tròn tại từng bước hay chỉ khi xuất kết quả.
-- Thứ tự áp dụng thuế và chiết khấu.
+- Is the value stored as `Decimal` or another numeric type?
+- Is the currency code attached to the value or taken from context?
+- How are two amounts in different currencies added?
+- Precision and decimal places.
+- Rounding rules at each step versus only upon final output.
+- Order of applying taxes and discounts.
 
-Ví dụ, làm tròn từng dòng rồi cộng có thể khác với cộng toàn bộ rồi làm tròn. Đặc tả phải chỉ rõ chính sách mà runtime phải tuân theo.
+For example, rounding per line item and summing can differ from summing all lines and rounding once. The specification must state the exact policy the runtime must follow.
 
-### 13.3. Tính xác định (*determinism*)
+### 13.3. Determinism
 
-Một chương trình DSL có tính xác định nếu cùng đầu vào và cùng môi trường được quy định sẽ tạo cùng kết quả quan sát được.
+A DSL program is deterministic if identical inputs and specified environments produce identical observable outcomes.
 
-Các nguồn gây không xác định có thể gồm:
+Sources of non-determinism can include:
 
-- Thời gian hiện tại.
-- Số ngẫu nhiên.
-- Dữ liệu bên ngoài thay đổi.
-- Thứ tự duyệt collection không được đảm bảo.
-- Các rule chạy song song.
-- Thứ tự sự kiện đến từ hệ thống khác.
+- Current time.
+- Random numbers.
+- Mutable external data.
+- Unguaranteed collection iteration order.
+- Rules running in parallel.
+- Arrival order of events from external systems.
 
-Nếu DSL cho phép những yếu tố này, cần mô tả cách chúng được cung cấp hoặc kiểm soát, ví dụ truyền clock và random seed qua context, quy định thứ tự collection hoặc công bố các thao tác không xác định.
+If the DSL permits these factors, describe how they are supplied or controlled—for example passing clocks and random seeds via context, specifying collection ordering, or explicitly documenting non-deterministic operations.
 
-## 14. Tác dụng phụ, quyền và giới hạn thực thi
+## 14. Side Effects, Permissions, and Execution Limits
 
-Ngữ nghĩa không chỉ nói biểu thức trả về gì mà còn phải nói nó có thể làm gì.
+Semantics must state not only what an expression returns, but also what it can do.
 
-### 14.1. Phân loại tác dụng phụ
+### 14.1. Classifying Side Effects
 
-| Tác động | Ví dụ | Câu hỏi cần tài liệu hóa |
+| Effect | Example | Questions to Document |
 |---|---|---|
-| Đọc dữ liệu | `customer.balance` | Dữ liệu lấy từ snapshot hay trạng thái mới nhất? |
-| Ghi dữ liệu | `order.status = "PAID"` | Có transaction và rollback không? |
-| Gọi dịch vụ | `sendEmail(...)` | Timeout, retry và lỗi ra sao? |
-| Phát sự kiện | `emit OrderPlaced` | Sự kiện được gửi khi nào và có đảm bảo giao nhận không? |
-| Đọc thời gian | `now()` | Clock và timezone lấy từ đâu? |
-| Ngẫu nhiên | `random()` | Có seed để tái lập kết quả không? |
+| Data read | `customer.balance` | Is data read from a snapshot or latest state? |
+| Data write | `order.status = "PAID"` | Are transactions and rollbacks supported? |
+| Service call | `sendEmail(...)` | How do timeouts, retries, and errors behave? |
+| Event emission | `emit OrderPlaced` | When is the event sent and is delivery guaranteed? |
+| Time read | `now()` | Where do the clock and time zone come from? |
+| Randomness | `random()` | Is there a seed to reproduce results? |
 
-### 14.2. Capability model
+### 14.2. Capability Model
 
-Một DSL an toàn có thể cấp cho mỗi lần thực thi một tập capability rõ ràng. Ví dụ rule được quyền đọc đơn hàng và tồn kho, nhưng không được xóa tài khoản hoặc truy cập filesystem tùy ý.
+A secure DSL can grant each execution an explicit capability set. For example, a rule may be allowed to read orders and inventory, yet forbidden from deleting accounts or accessing the filesystem arbitrarily.
 
-Tài liệu nên mô tả:
+Documentation should describe:
 
-- Danh sách capability có sẵn.
-- Quyền mặc định.
-- Cách cấp hoặc thu hồi quyền.
-- Lỗi khi gọi capability không được phép.
-- Việc kiểm tra quyền ở lúc validate và lúc thực thi.
-- Cách ghi audit log cho hành động nhạy cảm.
+- List of available capabilities.
+- Default permissions.
+- How permissions are granted or revoked.
+- Errors when calling an unauthorized capability.
+- Permission checks at validation time and execution time.
+- Audit logging for sensitive actions.
 
-### 14.3. Resource limits
+### 14.3. Resource Limits
 
-Với DSL do người dùng cung cấp, cần công bố các giới hạn như:
+For user-authored DSLs, publish limits such as:
 
-- Thời gian chạy tối đa.
-- Số bước hoặc số lần lặp.
-- Độ sâu đệ quy.
-- Bộ nhớ hoặc kích thước dữ liệu.
-- Số lần gọi dịch vụ.
-- Kích thước output.
+- Maximum execution time.
+- Maximum steps or loop iterations.
+- Recursion depth.
+- Memory or data size.
+- Service call count.
+- Output size.
 
-Giới hạn có thể thay đổi theo cấu hình runtime, nhưng tài liệu cần nói rõ giá trị mặc định và cách hệ thống phản hồi khi vượt giới hạn.
+Limits may vary by runtime configuration, yet documentation must specify default values and how the system responds when limits are exceeded.
 
-## 15. Ví dụ đặc tả ngữ nghĩa hoàn chỉnh cho một construct
+## 15. Complete Semantic Specification Example for One Construct
 
-Xét hàm `coalesce`, trả về giá trị đầu tiên không null.
+Consider the `coalesce` function, returning the first non-null value.
 
-**Tên:** `coalesce`.
+**Name:** `coalesce`.
 
-**Cú pháp:**
+**Syntax:**
 
 ~~~text
 coalesce(expression1, expression2, ...)
 ~~~
 
-**Số đối số:** Ít nhất một đối số.
+**Argument count:** At least one argument.
 
-**Kiểu:**
+**Types:**
 
-- Các đối số phải có kiểu tương thích.
-- Kết quả có kiểu chung của các đối số sau khi áp dụng quy tắc type inference.
-- Nếu DSL dùng kiểu optional, kết quả có thể là kiểu không optional nếu có ít nhất một nhánh chắc chắn không null; điều này phụ thuộc chính sách type system.
+- Arguments must have compatible types.
+- Result has the common type of the arguments after applying type inference rules.
+- If the DSL has optional types, the result may be non-optional if at least one branch is guaranteed non-null; this depends on type-system policy.
 
-**Ngữ nghĩa:**
+**Semantics:**
 
-1. Đánh giá các đối số từ trái sang phải.
-2. Trả về giá trị đầu tiên không null.
-3. Không đánh giá các đối số còn lại sau khi tìm được giá trị phù hợp.
-4. Nếu tất cả đối số đều null, trả null hoặc phát lỗi theo chính sách được công bố.
+1. Evaluate arguments from left to right.
+2. Return the first non-null value.
+3. Do not evaluate remaining arguments once a valid value is found.
+4. If all arguments are `null`, return `null` or raise an error per published policy.
 
-**Tác dụng phụ:** Các đối số có thể chứa biểu thức có side effect nếu DSL cho phép. Do đánh giá ngắn mạch, các đối số phía sau có thể không được thực hiện.
+**Side effects:** Arguments may contain side-effecting expressions if permitted by the DSL. Due to short-circuit evaluation, trailing arguments may not execute.
 
-**Ví dụ:**
+**Example:**
 
 ~~~text
 displayName = coalesce(customer.nickname, customer.fullName, "Guest")
 ~~~
 
-Nếu nickname là null và fullName là "An Nguyen", kết quả là "An Nguyen"; literal "Guest" không được đánh giá nếu đã có giá trị trước đó.
+If `nickname` is `null` and `fullName` is `"An Nguyen"`, the result is `"An Nguyen"`; the literal `"Guest"` is not evaluated since an earlier argument succeeded.
 
-Ví dụ này cho thấy chỉ ghi "coalesce trả về giá trị đầu tiên khác null" là chưa đủ. Tài liệu cần nêu thứ tự đánh giá, short-circuit, kiểu kết quả và trường hợp tất cả đối số đều null.
+This example shows that writing only "`coalesce` returns the first non-null value" is insufficient. Documentation must cover evaluation order, short-circuiting, result types, and the all-null case.
 
-## 16. Ví dụ tài liệu hóa ngữ nghĩa cho một DSL quy tắc
+## 16. Example Documenting Semantics for a Rule DSL
 
-Giả sử DSL hỗ trợ:
+Suppose the DSL supports:
 
 ~~~text
 rule "large-order" priority 10 {
@@ -670,68 +670,68 @@ rule "large-order" priority 10 {
 }
 ~~~
 
-Một phần đặc tả có thể viết:
+An excerpt of the specification might state:
 
-### 16.1. Rule declaration
+### 16.1. Rule Declaration
 
-- Mỗi rule có một tên duy nhất trong module.
-- `priority` là số nguyên; giá trị lớn hơn được đánh giá trước.
-- Nếu không khai báo priority, giá trị mặc định là 0.
-- Các rule có cùng priority được đánh giá theo thứ tự khai báo trong module.
-- Rule không được tham chiếu đến context ngoài danh sách được cấp.
+- Every rule has a unique name within its module.
+- `priority` is an integer; larger values are evaluated first.
+- If `priority` is omitted, the default value is `0`.
+- Rules with equal priority evaluate in module declaration order.
+- Rules may not reference contexts outside the granted list.
 
-### 16.2. Điều kiện
+### 16.2. Conditions
 
-- Biểu thức sau `when` phải trả về Boolean.
-- Điều kiện được đánh giá một lần trong mỗi lượt đánh giá rule.
-- Nếu điều kiện false, hành động không được thực hiện.
-- Nếu điều kiện phát sinh runtime error, rule chuyển sang trạng thái failed và engine áp dụng chính sách lỗi của module.
+- The expression after `when` must return `Boolean`.
+- The condition is evaluated once per rule evaluation pass.
+- If the condition is `false`, the action is not executed.
+- If the condition raises a runtime error, the rule transitions to `failed` and the engine applies the module's error policy.
 
-### 16.3. Hành động
+### 16.3. Actions
 
-- `applyDiscount` phải được đăng ký trong capability của runtime.
-- Giá trị phần trăm phải nằm trong khoảng được quy định.
-- Hành động chỉ được gọi khi điều kiện true.
-- Nếu thao tác cập nhật đơn hàng lỗi, engine phải trả diagnostic và thực hiện rollback theo transaction policy đã cấu hình.
+- `applyDiscount` must be registered in the runtime's capabilities.
+- Percentage values must fall within specified bounds.
+- Actions are invoked only when the condition is `true`.
+- If the order update fails, the engine must return a diagnostic and roll back according to the configured transaction policy.
 
-### 16.4. Thứ tự giữa các rule
+### 16.4. Ordering Between Rules
 
-Nếu một rule thay đổi dữ liệu được rule sau sử dụng, đặc tả cần xác định rule sau đọc dữ liệu trước hay sau thay đổi. Nếu engine dùng snapshot, mọi rule có thể nhìn thấy cùng trạng thái ban đầu. Nếu engine dùng trạng thái tuần tự, rule sau nhìn thấy cập nhật của rule trước. Hai mô hình này có thể tạo kết quả khác nhau.
+If one rule mutates data read by a subsequent rule, the specification must clarify whether the subsequent rule reads data before or after the change. If the engine uses a snapshot, all rules see the same initial state. If the engine uses sequential state, later rules observe updates from earlier ones. These two models can produce different results.
 
-### 16.5. Kết quả kỳ vọng
+### 16.5. Expected Outcomes
 
-Với order.total bằng 1.200.000 và capability applyDiscount được cấp, điều kiện true và hành động được gọi. Với order.total bằng 500.000, hành động không được gọi. Nếu capability không được cấp, engine báo permission error theo quy tắc đã công bố.
+With `order.total` equal to `1,200,000` and capability `applyDiscount` granted, the condition is `true` and the action runs. With `order.total` equal to `500,000`, the action does not run. If the capability is missing, the engine reports a permission error per published rules.
 
-Một ví dụ có đầu vào và kết quả cụ thể giúp người đọc hiểu cách các quy tắc kết hợp với nhau.
+An example with concrete inputs and outputs helps readers understand how rules interact.
 
-## 17. Ví dụ và bảng kết quả kỳ vọng
+## 17. Examples and Expected Result Tables
 
-Ví dụ tốt nên thể hiện cả trường hợp thành công, biên và lỗi.
+Good examples demonstrate success, boundary, and error cases.
 
-| Đầu vào | Điều kiện môi trường | Kết quả kỳ vọng |
+| Input | Environment Conditions | Expected Result |
 |---|---|---|
-| `3 + 4` | Số nguyên | `7` |
-| `3 + "4"` | Không có coercion số-chuỗi | Type error |
-| `false and expensiveCheck()` | `and` short-circuit | Không gọi expensiveCheck |
-| `coalesce(null, "A")` | Null được hỗ trợ | `"A"` |
-| `order.total > 0` | total là Money có cùng currency context | Boolean |
-| `unknownField` | Không có binding | Name resolution error |
-| `sendEmail(...)` | Capability mailer không được cấp | Permission error |
+| `3 + 4` | Integers | `7` |
+| `3 + "4"` | No number-string coercion | Type error |
+| `false and expensiveCheck()` | `and` short-circuits | `expensiveCheck` not called |
+| `coalesce(null, "A")` | `null` supported | `"A"` |
+| `order.total > 0` | `total` is `Money` with matching context currency | `Boolean` |
+| `unknownField` | No binding | Name resolution error |
+| `sendEmail(...)` | Capability `mailer` not granted | Permission error |
 
-Mỗi ví dụ cần nói rõ môi trường và giả định. Nếu kết quả phụ thuộc vào kiểu dữ liệu, trạng thái hoặc capability, đừng chỉ đưa đoạn mã mà không mô tả context.
+Every example must state its environment and assumptions. When results depend on data types, state, or capabilities, never show snippets without describing the context.
 
-## 18. Tài liệu hóa lỗi và diagnostics
+## 18. Documenting Errors and Diagnostics
 
-Một diagnostic có cấu trúc thường gồm:
+A structured diagnostic typically includes:
 
-- Mã lỗi ổn định.
-- Loại lỗi và severity.
-- Vị trí nguồn.
-- Construct hoặc ký hiệu liên quan.
-- Nguyên nhân.
-- Gợi ý khắc phục nếu có.
+- Stable error code.
+- Error category and severity.
+- Source location.
+- Related construct or symbol.
+- Root cause.
+- Fix hint if available.
 
-Ví dụ:
+Example:
 
 ~~~text
 rules.dsl:8:12: error DSL-TYPE-004
@@ -739,106 +739,106 @@ Expected Boolean condition after 'when', but found Decimal.
 Use a comparison or a Boolean expression.
 ~~~
 
-Tài liệu cần giải thích mã lỗi có ổn định giữa các phiên bản không, warning có ngăn thực thi không và runtime có thể trả nhiều diagnostic trong một lần kiểm tra hay không.
+Documentation must clarify whether error codes stay stable across versions, whether warnings block execution, and whether the runtime can return multiple diagnostics in one pass.
 
-Thông báo lỗi không nên chỉ lặp lại tên lớp hoặc exception nội bộ. Người viết DSL cần nhận được giải thích bằng thuật ngữ của ngôn ngữ.
+Error messages should not merely echo internal class names or exceptions. DSL authors need explanations phrased in the terminology of the language.
 
-## 19. Tổ chức tài liệu ngữ nghĩa cho người đọc
+## 19. Organizing Semantic Documentation for Readers
 
-Một tài liệu tốt cần phục vụ nhiều nhóm người dùng:
+Good documentation serves multiple reader groups:
 
-| Đối tượng | Điều họ cần |
+| Audience | What They Need |
 |---|---|
-| Người mới học DSL | Khái niệm, ví dụ ngắn, quy tắc cơ bản |
-| Người viết rule/workflow | Ý nghĩa từng construct, thứ tự chạy, lỗi và side effect |
-| Người tích hợp DSL | Kiểu dữ liệu, context, API, capability và runtime contract |
-| Người xây compiler/interpreter | Quy tắc đánh giá chính xác, type rules và conformance cases |
-| Người vận hành | Giới hạn, lỗi, retry, logging và tính xác định |
-| Người bảo trì ngôn ngữ | Phiên bản, tương thích và lịch sử thay đổi |
+| DSL newcomers | Concepts, short examples, basic rules |
+| Rule/workflow authors | Construct meanings, execution order, errors, and side effects |
+| DSL integrators | Data types, contexts, APIs, capabilities, and runtime contracts |
+| Compiler/interpreter builders | Exact evaluation rules, type rules, and conformance cases |
+| Operators | Limits, errors, retries, logging, and determinism |
+| Language maintainers | Versioning, compatibility, and changelog |
 
-Có thể tổ chức tài liệu thành:
+Documentation can be structured into:
 
-1. **Language overview:** mục tiêu, đối tượng sử dụng, mô hình khái niệm.
-2. **Syntax reference:** grammar, từ khóa và cấu trúc.
-3. **Semantic reference:** ý nghĩa của biểu thức, câu lệnh, kiểu và hành động.
-4. **Runtime model:** context, state, thứ tự thực thi, lỗi và capability.
-5. **Examples and recipes:** tình huống nghiệp vụ có đầu vào và kết quả.
-6. **Compatibility guide:** phiên bản, thay đổi và migration.
+1. **Language overview:** goals, target audience, conceptual model.
+2. **Syntax reference:** grammar, keywords, and constructs.
+3. **Semantic reference:** meanings of expressions, statements, types, and actions.
+4. **Runtime model:** context, state, execution order, errors, and capabilities.
+5. **Examples and recipes:** business scenarios with inputs and outputs.
+6. **Compatibility guide:** versioning, changes, and migrations.
 
-Không nên trộn tài liệu hướng dẫn nhập môn với mọi chi tiết hình thức trong cùng một đoạn dài. Người mới cần ví dụ và giải thích theo nhiệm vụ; người triển khai cần quy tắc chính xác có thể tra cứu.
+Do not mix introductory tutorials with full formal specifications in one long section. Beginners need task-oriented examples and explanations; implementers need exact, searchable rules.
 
-## 20. Kiểm thử đặc tả ngữ nghĩa
+## 20. Testing the Semantic Specification
 
-Tài liệu ngữ nghĩa cần được gắn với kiểm thử để ví dụ không chỉ mang tính minh họa.
+Semantic documentation should be tied to tests so examples are not merely illustrative.
 
-### 20.1. Executable examples
+### 20.1. Executable Examples
 
-Nếu có thể, hãy lưu ví dụ cùng input và output kỳ vọng để CI chạy trực tiếp bằng interpreter hoặc compiler. Khi runtime thay đổi, ví dụ phát hiện sớm trường hợp hành vi khác với tài liệu.
+Whenever possible, store examples alongside inputs and expected outputs so CI runs them directly via the interpreter or compiler. When the runtime changes, executable examples catch divergence from documentation early.
 
-### 20.2. Conformance tests
+### 20.2. Conformance Tests
 
-Một conformance suite là tập kiểm thử xác định implementation có tuân thủ đặc tả hay không. Mỗi quy tắc ngữ nghĩa quan trọng nên có:
+A conformance suite verifies whether an implementation obeys the specification. Every important semantic rule should include:
 
-- Trường hợp hợp lệ.
-- Trường hợp không hợp lệ.
-- Giá trị biên.
-- Trường hợp lỗi.
-- Kết quả và trạng thái sau thực thi.
-- Tác dụng phụ quan sát được nếu có.
+- Valid cases.
+- Invalid cases.
+- Boundary values.
+- Error cases.
+- Post-execution results and state.
+- Observable side effects if any.
 
-Nếu có nhiều implementation, cùng một bộ test có thể chạy trên tất cả để phát hiện khác biệt.
+When multiple implementations exist, the same test suite can run against all of them to surface discrepancies.
 
-### 20.3. Golden tests
+### 20.3. Golden Tests
 
-Golden tests lưu đầu vào và kết quả kỳ vọng như giá trị trả về, diagnostics, event log hoặc trạng thái cuối. Khi thay đổi đặc tả, nhóm review sự khác biệt trước khi cập nhật golden output.
+Golden tests store inputs and expected outputs such as return values, diagnostics, event logs, or final state. When the specification changes, the team reviews diffs before updating golden outputs.
 
-### 20.4. Kiểm thử tính xác định
+### 20.4. Testing Determinism
 
-Với các construct được công bố là deterministic, chạy cùng đầu vào và context phải cho kết quả tương đương. Nếu có thời gian, random hoặc dữ liệu ngoài, test nên cố định clock, seed hoặc dependency giả lập.
+For constructs declared deterministic, running identical inputs and contexts must yield equivalent results. When time, randomness, or external data are involved, tests should pin clocks, seeds, or mock dependencies.
 
-### 20.5. Trace và giải thích thực thi
+### 20.5. Execution Traces and Explanations
 
-Với DSL rule hoặc workflow, execution trace có thể ghi:
+For rule or workflow DSLs, an execution trace can record:
 
-- Rule nào được xét.
-- Điều kiện cho kết quả gì.
-- Nhánh nào được chọn.
-- Hành động nào được gọi.
-- Trạng thái nào thay đổi.
-- Lỗi nào xảy ra.
+- Which rules were evaluated.
+- What results conditions produced.
+- Which branch was selected.
+- Which actions were invoked.
+- Which states mutated.
+- Which errors occurred.
 
-Trace giúp kiểm chứng cách diễn giải của người dùng và hỗ trợ giải thích vì sao DSL tạo ra một kết quả.
+Traces verify user mental models and help explain why the DSL produced a given outcome.
 
-## 21. Quản lý phiên bản và thay đổi ngữ nghĩa
+## 21. Versioning and Semantic Changes
 
-Thay đổi ngữ nghĩa có thể phá vỡ chương trình DSL ngay cả khi grammar không đổi.
+Semantic changes can break DSL programs even when the grammar does not change.
 
-Ví dụ, phiên bản mới thay đổi `and` từ đánh giá đầy đủ hai vế sang short-circuit. Cú pháp vẫn giống nhau, nhưng biểu thức có side effect có thể cho kết quả khác. Đây là thay đổi ngữ nghĩa và cần được công bố.
+For instance, a new version changes `and` from full evaluation of both operands to short-circuiting. Syntax remains identical, yet expressions with side effects can produce different outcomes. That is a semantic change and must be published.
 
-### 21.1. Semantic versioning cho ngôn ngữ
+### 21.1. Semantic Versioning for Languages
 
-Có thể áp dụng một chính sách phiên bản cho DSL:
+A versioning policy can be applied to the DSL:
 
-- **Patch:** sửa lỗi implementation nhưng giữ hành vi được đặc tả.
-- **Minor:** thêm construct hoặc khả năng mới theo cách tương thích.
-- **Major:** thay đổi hoặc loại bỏ hành vi có thể làm tài liệu cũ hoạt động khác.
+- **Patch:** fix implementation bugs while preserving specified behavior.
+- **Minor:** add new constructs or capabilities in a backward-compatible way.
+- **Major:** alter or remove behavior in ways that can make legacy documents behave differently.
 
-Không phải mọi dự án đều cần đúng mô hình SemVer, nhưng cần có quy tắc rõ về cách đánh version của ngôn ngữ, runtime và thư viện miền.
+Not every project needs strict SemVer, yet clear rules are required for versioning the language, runtime, and domain libraries.
 
-### 21.2. Compatibility policy
+### 21.2. Compatibility Policy
 
-Tài liệu cần nêu:
+Documentation must specify:
 
-- Phiên bản runtime hỗ trợ phiên bản DSL nào.
-- Cú pháp cũ được duy trì bao lâu.
-- Thay đổi nào là breaking change.
-- Cảnh báo deprecation xuất hiện khi nào.
-- Migration tool có sẵn không.
-- Cách xử lý tài liệu không khai báo version.
+- Which DSL versions each runtime version supports.
+- How long legacy syntax remains supported.
+- Which changes count as breaking changes.
+- When deprecation warnings appear.
+- Whether migration tools are available.
+- How documents without a declared version are handled.
 
-### 21.3. Ghi lại quyết định ngữ nghĩa
+### 21.3. Recording Semantic Decisions
 
-Khi nhóm thay đổi quy tắc, nên lưu quyết định cùng lý do và tác động. Ví dụ:
+When the team modifies a rule, record the decision along with rationale and impact. Example:
 
 ~~~text
 Decision: Logical AND uses short-circuit evaluation.
@@ -847,44 +847,43 @@ Compatibility impact: Expressions with side effects in the right operand may exe
 Version: DSL 2.0
 ~~~
 
-Decision record giúp người bảo trì hiểu vì sao quy tắc được chọn và đánh giá ảnh hưởng trong tương lai.
+Decision records help maintainers understand why rules were chosen and evaluate future impacts.
 
-## 22. Những lỗi thường gặp khi tài liệu hóa ngữ nghĩa
+## 22. Common Mistakes When Documenting Semantics
 
-1. **Chỉ mô tả cú pháp:** người dùng biết viết thế nào nhưng không biết biểu thức có nghĩa gì.
-2. **Dùng từ mơ hồ:** các từ như "thường", "tùy hệ thống" hoặc "xử lý phù hợp" không xác định được hành vi.
-3. **Bỏ qua thứ tự đánh giá:** hai implementation có thể tạo kết quả khác nhau khi biểu thức có side effect.
-4. **Không nói rõ kiểu và null:** lỗi chỉ xuất hiện khi runtime xử lý dữ liệu thực.
-5. **Không mô tả lỗi:** người dùng không biết lỗi có dừng chương trình, rollback hay cho phép tiếp tục.
-6. **Không phân biệt validation với execution:** kiểm tra mô hình không đồng nghĩa hành động đã được thực hiện.
-7. **Không công bố giá trị mặc định:** cấu hình thiếu trường có thể cho kết quả khó dự đoán.
-8. **Không xác định capability:** DSL có thể vô tình cấp quyền vượt quá nhu cầu.
-9. **Ví dụ không có context:** người đọc không biết dữ liệu đầu vào hoặc giả định kiểu.
-10. **Tài liệu lệch runtime:** ví dụ không được chạy hoặc kiểm thử nên dần không còn đúng.
-11. **Không quản lý thay đổi:** thay đổi semantics âm thầm làm hỏng rule và workflow đã lưu.
-12. **Đặc tả quá phụ thuộc implementation:** chi tiết nội bộ thay đổi làm tài liệu trở nên sai dù hành vi người dùng không đổi.
+1. **Documenting only syntax:** users know how to write code yet do not know what expressions mean.
+2. **Using vague wording:** phrases like "usually", "system-dependent", or "handled appropriately" fail to define behavior.
+3. **Omitting evaluation order:** two implementations can produce different outcomes when expressions have side effects.
+4. **Leaving types and `null` unspecified:** errors surface only when the runtime encounters real data.
+5. **Omitting error behavior:** users do not know whether errors halt execution, roll back, or allow continuing.
+6. **Conflating validation with execution:** validating a model does not mean actions have been executed.
+7. **Omitting default values:** configurations with missing fields behave unpredictably.
+8. **Failing to define capabilities:** the DSL may inadvertently grant excessive permissions.
+9. **Examples lacking context:** readers do not know input data or type assumptions.
+10. **Documentation drifting from runtime:** unexecuted, untested examples gradually become inaccurate.
+11. **Failing to manage changes:** silent semantic shifts break saved rules and workflows.
+12. **Over-coupling specs to implementation:** internal refactors invalidate docs even when user behavior stays identical.
 
-## 23. Quy trình tài liệu hóa ngữ nghĩa cho một DSL
+## 23. Process for Documenting Semantics for a DSL
 
-Có thể triển khai theo các bước sau:
+You can proceed through the following steps:
 
-1. **Xác định phạm vi:** liệt kê các construct, kiểu, thao tác và đối tượng miền mà DSL hỗ trợ.
-2. **Xây glossary:** thống nhất thuật ngữ và khái niệm.
-3. **Lập danh mục construct:** mỗi từ khóa, toán tử, declaration, function và cấu trúc điều khiển cần một mục mô tả.
-4. **Định nghĩa kiểu và giá trị:** nêu miền giá trị, null, missing, conversion và default.
-5. **Đặc tả evaluation model:** môi trường, scope, thứ tự đánh giá, trạng thái và side effect.
-6. **Định nghĩa lỗi và quyền:** phân loại lỗi, rollback, retry, capability và resource limits.
-7. **Chọn mức hình thức:** văn xuôi có cấu trúc, bảng quy tắc, operational/denotational/axiomatic semantics hoặc kết hợp.
-8. **Viết ví dụ có kết quả:** ghi rõ input, context, output, trạng thái và diagnostic.
-9. **Liên kết với test:** biến quy tắc quan trọng thành conformance test và executable example.
-10. **Quản lý version:** ghi nhận thay đổi, tương thích và migration.
-11. **Review cùng các vai trò liên quan:** người dùng DSL, người triển khai runtime và người vận hành cần hiểu cùng một hợp đồng.
+1. **Define scope:** list the constructs, types, operations, and domain entities the DSL supports.
+2. **Build a glossary:** align terminology and concepts.
+3. **Catalog constructs:** every keyword, operator, declaration, function, and control structure needs an entry.
+4. **Define types and values:** state value domains, `null`, missing fields, conversions, and defaults.
+5. **Specify the evaluation model:** environment, scope, evaluation order, state, and side effects.
+6. **Define errors and permissions:** error categories, rollbacks, retries, capabilities, and resource limits.
+7. **Choose formality level:** structured prose, rule tables, operational/denotational/axiomatic semantics, or a combination.
+8. **Write examples with outcomes:** document inputs, context, outputs, state, and diagnostics.
+9. **Link to tests:** convert critical rules into conformance tests and executable examples.
+10. **Manage versions:** record changes, compatibility, and migrations.
+11. **Review across roles:** DSL users, runtime implementers, and operators must share the same contract.
 
-Một construct chỉ nên được xem là được đặc tả đầy đủ khi người đọc có thể xác định cách viết, điều kiện hợp lệ, ý nghĩa, kiểu kết quả, thứ tự đánh giá, tác dụng phụ và cách xử lý lỗi mà không phải suy đoán từ mã nguồn.
+A construct should be considered fully specified only when readers can determine how to write it, its validity conditions, meaning, result type, evaluation order, side effects, and error handling without guessing from source code.
 
-## 24. Kết luận
+## 24. Conclusion
 
-Tài liệu hóa ngữ nghĩa xác định ý nghĩa và hành vi của các cấu trúc DSL sau khi chúng được viết đúng cú pháp. Nó giải thích kiểu dữ liệu, quy tắc đánh giá, thứ tự thực thi, trạng thái, tác dụng phụ, lỗi, quyền và các điều kiện môi trường. Tài liệu có thể dùng văn xuôi có cấu trúc, bảng, ví dụ, quy tắc hình thức hoặc kết hợp nhiều cách tùy mức độ phức tạp của ngôn ngữ.
+Documenting semantics defines the meaning and behavior of DSL constructs once they are syntactically valid. It explains data types, evaluation rules, execution order, state, side effects, errors, permissions, and environmental conditions. Documentation may use structured prose, tables, examples, formal rules, or a combination suited to language complexity.
 
-Một đặc tả ngữ nghĩa tốt là hợp đồng có thể tra cứu và kiểm chứng giữa người dùng DSL với implementation. Khi được liên kết với ví dụ thực thi, conformance tests và chính sách phiên bản, tài liệu giúp các công cụ hoạt động nhất quán, giảm hiểu nhầm và cho phép DSL phát triển mà vẫn giữ được hành vi đáng tin cậy.
-
+A strong semantic specification serves as a searchable, verifiable contract between DSL users and implementations. When linked with executable examples, conformance tests, and a versioning policy, documentation keeps tooling consistent, minimizes misunderstandings, and enables the DSL to evolve while maintaining reliable behavior.

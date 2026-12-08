@@ -1,23 +1,23 @@
-# Chọn xử lý trực tuyến hay sắp xếp lại truy vấn ngoại tuyến
+# Choosing Online Processing or Offline Query Reordering
 
-## 1. Bài toán: câu hỏi đến lần lượt hay biết trước toàn bộ?
+## 1. The problem: do questions arrive one by one or are all known up front?
 
-Trong **thiết kế thuật toán truy vấn**, có hai cách tổ chức rất khác nhau:
+In **query algorithm design**, there are two very different ways to organize processing:
 
-- **Trực tuyến (online):** khi một truy vấn đến, thuật toán phải xử lý và có thể cần trả kết quả **ngay**, trước khi biết truy vấn tiếp theo. Các truy vấn sau còn có thể phụ thuộc vào câu trả lời trước.
-- **Ngoại tuyến (offline):** toàn bộ truy vấn trong một **lô (batch)** đã được biết trước. Thuật toán có thể **sắp xếp lại thứ tự xử lý**, nhóm các truy vấn, quét dữ liệu một lần hoặc thực hiện preprocessing theo lô, miễn kết quả trả cho **đúng từng truy vấn gốc**.
+- **Online:** when a query arrives, the algorithm must process it and may need to return the result **immediately**, before knowing the next query. Subsequent queries may also depend on previous answers.
+- **Offline:** all queries in a **batch** are known up front. The algorithm can **reorder the processing sequence**, group queries, scan the data once, or perform batch preprocessing, as long as the results are returned for the **exact original queries**.
 
-Sự khác biệt không nằm ở việc có Internet hay không. “Online” và “offline” ở đây nói về **thời điểm biết các truy vấn và quyền thay đổi thứ tự xử lý**, không phải kết nối mạng.
+The difference is not whether there is an Internet connection. "Online" and "offline" here refer to **when the queries are known and whether you have permission to change the processing order**, not network connectivity.
 
-### Một ví dụ dễ hình dung
+### An easy-to-visualize example
 
-Cho mảng cố định:
+Given a fixed array:
 
 ~~~text
 a = [1, 2, 1, 3, 2, 1]
 ~~~
 
-Có các truy vấn đếm số **giá trị phân biệt** trong đoạn đóng [L,R]:
+There are queries counting the number of **distinct values** in the closed range [L,R]:
 
 ~~~text
 Query 0: [3,5] -> 3  (3,2,1)
@@ -27,26 +27,26 @@ Query 3: [2,2] -> 1
 Query 4: [1,4] -> 3  (2,1,3,2)
 ~~~
 
-Nếu biết trước toàn bộ truy vấn, ta có thể **sắp xếp theo R tăng dần** để quét mảng từ trái sang phải một lần. Sau đó đặt các đáp án vào vị trí chỉ số truy vấn ban đầu:
+If all queries are known up front, we can **sort by increasing R** to scan the array from left to right once. Then we place the answers at the original query indices:
 
 ~~~text
 answer[0..4] = [3,2,3,1,3]
 ~~~
 
-Nếu truy vấn thứ hai chỉ được sinh sau khi người dùng xem câu trả lời truy vấn thứ nhất, ta **không biết toàn bộ batch từ đầu**, nên không thể đơn giản áp dụng đúng quy trình offline này.
+If the second query is only generated after the user views the answer to the first query, we **do not know the entire batch from the start**, so we cannot simply apply this exact offline workflow.
 
-### Mục tiêu bài học
+### Lesson objectives
 
-Hiểu cách xác định **điều kiện cho phép** xử lý ngoại tuyến, chọn cấu trúc dữ liệu cho online, bảo toàn thứ tự kết quả và phân tích đánh đổi về thời gian, bộ nhớ và độ trễ. Ví dụ chính là:
+Understand how to determine the **enabling conditions** for offline processing, choose data structures for online processing, preserve result ordering, and analyze trade-offs in time, memory, and latency. The main examples are:
 
-1. **Online:** cập nhật một phần tử và lấy tổng đoạn bằng **Fenwick Tree**.
-2. **Offline:** đếm số phần tử phân biệt trong đoạn của **mảng tĩnh**, xử lý truy vấn theo đầu phải R với **last occurrence + Fenwick Tree**.
+1. **Online:** updating an element and querying a range sum using a **Fenwick Tree**.
+2. **Offline:** counting distinct elements in a range of a **static array**, processing queries by right endpoint R using **last occurrence + Fenwick Tree**.
 
-Hai ví dụ cố ý có **yêu cầu khác nhau**: ví dụ thứ nhất có cập nhật và cần trả ngay, còn ví dụ thứ hai dùng một batch truy vấn trên mảng không đổi. Không được lấy thuật toán offline thứ hai rồi cho rằng tự động hỗ trợ mọi dạng update.
+The two examples intentionally have **different requirements**: the first example has updates and requires immediate answers, while the second example uses a batch of queries on an immutable array. Do not take the second offline algorithm and assume it automatically supports every kind of update.
 
-## 2. Online: câu trả lời phải có trước truy vấn tiếp theo
+## 2. Online: the answer must be ready before the next query
 
-Hãy tưởng tượng một hệ thống duy trì một mảng điểm và nhận chuỗi thao tác:
+Imagine a system maintaining an array of scores and receiving a sequence of operations:
 
 ~~~text
 SUM(0,5)
@@ -56,9 +56,9 @@ SET(0,4)
 SUM(0,2)
 ~~~
 
-Các `SUM` phải nhìn thấy mọi cập nhật **đã xảy ra trước nó** và không được nhìn thấy cập nhật trong tương lai. Thứ tự thao tác là một phần ngữ nghĩa của bài toán.
+Each `SUM` must see every update **that occurred before it** and must not see future updates. The operation order is part of the problem semantics.
 
-Với mảng ban đầu `[1,2,1,3,2,1]`:
+With the initial array `[1,2,1,3,2,1]`:
 
 ~~~text
 SUM(0,5) = 10
@@ -68,11 +68,11 @@ SET(0,4)    -> [4,2,5,3,2,1]
 SUM(0,2) = 11
 ~~~
 
-Không thể tùy ý đưa `SET(2,5)` lên trước `SUM(0,5)` rồi vẫn mong nhận được 10. Làm vậy đã thay đổi **trạng thái dữ liệu mà truy vấn nhìn thấy**.
+You cannot arbitrarily move `SET(2,5)` before `SUM(0,5)` and still expect to get 10. Doing so changes the **data state seen by the query**.
 
-### Truy vấn thích nghi (adaptive queries)
+### Adaptive queries
 
-Một dạng online còn nghiêm ngặt hơn: truy vấn mới được tạo từ kết quả trước.
+An even stricter form of online: a new query is generated from the previous result.
 
 ~~~text
 answer1 = query(2,7)
@@ -80,32 +80,32 @@ L2 = answer1 % n
 answer2 = query(L2, n-1)
 ~~~
 
-Trước khi biết `answer1`, chưa thể xác định `L2`. Do đó không thể có sẵn toàn bộ bộ truy vấn để sắp xếp.
+Before knowing `answer1`, `L2` cannot be determined. Therefore, the full set of queries cannot be available upfront for sorting.
 
-Các đề thi đôi khi dùng cơ chế XOR với đáp án trước:
+Contest problems sometimes use an XOR mechanism with the previous answer:
 
 ~~~text
 L = inputL XOR lastAnswer
 R = inputR XOR lastAnswer
 ~~~
 
-Lúc đó, dù toàn bộ **dòng dữ liệu mã hóa** đã đọc vào bộ nhớ, các truy vấn thực sự vẫn phụ thuộc kết quả trước và cần xử lý theo thứ tự. Chỉ nhìn thấy cả file input không làm nó trở thành một batch ngoại tuyến hợp lệ.
+In that case, even though the entire **encoded input stream** has been read into memory, the actual queries still depend on previous results and must be processed in order. Simply seeing the entire input file does not make it a valid offline batch.
 
-### Online không có nghĩa không được tiền xử lý
+### Online does not mean no preprocessing
 
-Online vẫn có thể xây một cấu trúc từ dữ liệu ban đầu: prefix sums, Fenwick Tree, segment tree, sparse table hoặc persistent structures. Điều kiện là **không phải biết các truy vấn tương lai** mới xây được cấu trúc và mỗi câu trả lời phải có ở thời điểm yêu cầu.
+Online processing can still build a structure from the initial data: prefix sums, Fenwick Tree, segment tree, sparse table, or persistent structures. The condition is that **you do not need to know future queries** to build the structure, and each answer must be available at the time it is requested.
 
-## 3. Offline: được đổi thứ tự xử lý, không được đổi ý nghĩa truy vấn
+## 3. Offline: allowed to change processing order, not allowed to change query meaning
 
-Giả sử toàn bộ q truy vấn `(L_i,R_i)` đã biết trước và cùng hỏi trên một mảng **cố định**. Khi đó ta có thể:
+Suppose all q queries `(L_i,R_i)` are known up front and ask about the same **fixed** array. Then we can:
 
-1. Gắn mỗi truy vấn với **ID ban đầu**.
-2. Sắp xếp các truy vấn theo khóa hữu ích (ví dụ R, L, ngưỡng giá trị, kích thước đoạn).
-3. Chuyển một trạng thái dữ liệu từ truy vấn này sang truy vấn tiếp theo một cách tiết kiệm.
-4. Ghi `answer[id] = result`.
-5. Xuất `answer[0],answer[1],...,answer[q-1]` theo thứ tự gốc.
+1. Tag each query with its **original ID**.
+2. Sort the queries by a useful key (e.g., R, L, value threshold, segment size).
+3. Carry a data state from one query to the next economically.
+4. Write `answer[id] = result`.
+5. Output `answer[0],answer[1],...,answer[q-1]` in the original order.
 
-Ví dụ:
+Example:
 
 ~~~text
 Original order:
@@ -115,67 +115,67 @@ Order by R:
  id1:[0,2]  id3:[2,2]  id4:[1,4]  id0:[3,5]  id2:[0,5]
 ~~~
 
-Lưu ý **chỉ đổi thứ tự tính toán**. Ta không được đổi `L_i,R_i`, không thay mảng gốc, không làm kết quả của một truy vấn phụ thuộc vào truy vấn khác một cách sai.
+Note that **only the computation order changes**. We must not alter `L_i,R_i`, modify the original array, or make one query's result depend incorrectly on another query.
 
-### Đáp án theo ID khác với thứ tự xử lý
+### Answers by ID differ from processing order
 
-Lỗi rất phổ biến:
+A very common mistake:
 
 ~~~text
 for query in sortedQueries:
-    print(compute(query)) // sai thu tu cau tra loi
+    print(compute(query)) // wrong answer order
 ~~~
 
-Trong ví dụ, in ngay khi xử lý sẽ xuất:
+In the example, printing immediately during processing will output:
 
 ~~~text
 2, 1, 3, 3, 3
 ~~~
 
-nhưng bộ đáp án được yêu cầu theo thứ tự ban đầu là:
+whereas the required answers in the original order are:
 
 ~~~text
 3, 2, 3, 1, 3
 ~~~
 
-**Luôn gắn ID** nếu kết quả cần khớp đúng thứ tự input.
+**Always attach an ID** if results must match the input order.
 
-### Offline chỉ hợp lệ khi các thao tác đủ độc lập để đổi thứ tự
+### Offline is only valid when operations are independent enough to reorder
 
-Nếu các truy vấn chỉ đọc **cùng một ảnh chụp (snapshot) của dữ liệu**, thứ tự tính toán không ảnh hưởng giá trị. Nếu có cập nhật, truy vấn thời gian hoặc phụ thuộc lẫn nhau, cần giữ đúng mốc thời gian; vẫn có những thuật toán offline hỗ trợ update, nhưng phải đưa **thời gian** vào mô hình, không chỉ sort tùy ý.
+If queries only read **the same snapshot of the data**, computation order does not affect values. If there are updates, temporal queries, or mutual dependencies, timestamps must be preserved; there are offline algorithms that support updates, but they must incorporate **time** into the model rather than sorting arbitrarily.
 
-## 4. Checklist chọn online hay offline
+## 4. Checklist for choosing online or offline
 
-Trước khi chọn thuật toán, trả lời các câu hỏi:
+Before choosing an algorithm, answer these questions:
 
-| Câu hỏi | Nghiêng về online | Nghiêng về offline |
+| Question | Favors online | Favors offline |
 | --- | --- | --- |
-| Truy vấn tiếp theo phụ thuộc đáp án hiện tại? | Có | Không |
-| Phải phản hồi ngay từng câu hỏi? | Có | Có thể chờ xử lý cả batch |
-| Toàn bộ truy vấn đã biết trước? | Không | Có |
-| Dữ liệu thay đổi giữa các truy vấn? | Cần cấu trúc cập nhật | Cần xử lý mốc thời gian/thuật toán chuyên biệt |
-| Được phép thay thứ tự tính toán? | Thường không | Có, nếu bảo toàn ngữ nghĩa |
-| Q rất lớn và sort giúp quét một chiều? | Có thể vẫn online | Offline thường hấp dẫn |
-| Bộ nhớ để lưu q truy vấn hạn chế? | Có thể streaming | Cần cân nhắc O(q) bộ nhớ |
-| Latency mỗi truy vấn là yêu cầu cứng? | Ưu tiên online | Batch có thể không phù hợp |
-| Chỉ cần một lần trả kết quả cuối? | Có thể online nhưng không bắt buộc | Dễ tận dụng offline |
-| Có thể xử lý phần sau dựa trên phần trước? | Phải giữ phụ thuộc | Không được đảo phụ thuộc |
+| Does the next query depend on the current answer? | Yes | No |
+| Must each question be answered immediately? | Yes | Can wait to process the entire batch |
+| Are all queries known up front? | No | Yes |
+| Does data change between queries? | Needs an updatable structure | Needs timestamp handling / specialized algorithm |
+| Is changing computation order allowed? | Usually no | Yes, if semantics are preserved |
+| Is Q very large and sorting enables a one-way sweep? | Might still be online | Offline is often attractive |
+| Is memory to store q queries limited? | Can stream | Must account for O(q) memory |
+| Is per-query latency a hard requirement? | Prefer online | Batching may not fit |
+| Only need a single final output dump? | Can be online, not required | Easy to leverage offline |
+| Can later parts be processed based on earlier parts? | Must preserve dependencies | Must not invert dependencies |
 
-### Một quy tắc thực dụng
+### A pragmatic rule
 
-**Không chọn offline chỉ vì nhìn thấy nhiều truy vấn.** Đầu tiên phải chứng minh việc sắp xếp lại không làm thay đổi tập kết quả. Sau đó mới so tổng chi phí của hai phương án.
+**Do not choose offline just because you see many queries.** First, prove that reordering does not change the result set. Then compare the total cost of both approaches.
 
-Nếu tất cả truy vấn là tổng đoạn trên mảng **tĩnh**, một prefix sum O(n) xây một lần, trả mỗi truy vấn O(1), có thể **nhanh và đơn giản hơn** việc lưu/sort q truy vấn offline.
+If all queries are range sums on a **static** array, an O(n) prefix sum built once and answering each query in O(1) can be **faster and simpler** than storing and sorting q queries offline.
 
-Nếu có cập nhật điểm xen giữa tổng đoạn, Fenwick hoặc Segment Tree online thường tự nhiên hơn.
+If point updates are interleaved with range sums, an online Fenwick or Segment Tree is usually more natural.
 
-Nếu truy vấn là **số giá trị phân biệt trên đoạn** và mảng không thay đổi, sắp xếp theo R cùng Fenwick/last occurrence là một phương án offline rất hiệu quả.
+If the queries ask for the **number of distinct values in a range** and the array does not change, sorting by R together with Fenwick/last occurrence is a very effective offline approach.
 
-## 5. Online tổng đoạn: prefix sums và Fenwick Tree
+## 5. Online range sums: prefix sums and Fenwick Tree
 
-### Trường hợp mảng tĩnh
+### Static array case
 
-Định nghĩa prefix sum:
+Define the prefix sum:
 
 ~~~text
 prefix[0] = 0
@@ -184,17 +184,17 @@ prefix[i+1] = prefix[i] + a[i]
 sumInclusive(L,R) = prefix[R+1] - prefix[L]
 ~~~
 
-Xây prefix O(n), mỗi truy vấn tổng đoạn O(1) và dùng O(n) bộ nhớ. Nếu không có cập nhật, đây là baseline rất mạnh.
+Building the prefix takes O(n), each range sum query takes O(1), and it uses O(n) memory. If there are no updates, this is a very strong baseline.
 
-### Khi có cập nhật SET(index,value)
+### When SET(index,value) updates exist
 
-Một lệnh SET làm thay đổi nhiều prefix từ index+1 về sau. Nếu cập nhật trực tiếp vào toàn bộ prefix array, mỗi cập nhật có thể tốn O(n). Ta có thể dùng:
+A `SET` command changes many prefixes from `index+1` onward. Updating the entire prefix array directly can take O(n) per update. We can use:
 
-- **Fenwick Tree (Binary Indexed Tree):** cập nhật một điểm O(log n), tổng tiền tố O(log n), tổng đoạn O(log n).
-- **Segment Tree:** tổng đoạn và cập nhật điểm O(log n), dễ mở rộng sang nhiều phép gộp/biến thể lazy propagation nhưng chi phí cài đặt/nhớ lớn hơn.
-- **Sqrt decomposition:** cân bằng theo khối trong một số bài, thường O(√n) mỗi thao tác nếu thiết kế phù hợp.
+- **Fenwick Tree (Binary Indexed Tree):** O(log n) point update, O(log n) prefix sum, O(log n) range sum.
+- **Segment Tree:** O(log n) range sum and point update, easily extensible to other associative merges/lazy propagation variants, at higher implementation/memory cost.
+- **Sqrt decomposition:** block balancing in some problems, typically O(√n) per operation when designed appropriately.
 
-Ví dụ chuỗi thao tác online:
+Example online operation sequence:
 
 ~~~text
 a = [1,2,1,3,2,1]
@@ -208,23 +208,23 @@ SUM(0,5) -> 17
 SUM(4,5) -> 3
 ~~~
 
-Fenwick chỉ cần giữ các tổng nhóm được cập nhật khi một phần tử thay đổi. Nó không cần biết `SUM` tiếp theo sẽ hỏi ở đâu.
+A Fenwick Tree only maintains group sums that are updated when an element changes. It does not need to know where the next `SUM` will query.
 
-## 6. Fenwick Tree: cách cập nhật và hỏi tổng
+## 6. Fenwick Tree: how to update and query sums
 
-Trong Fenwick Tree 1-index, đặt:
+In a 1-indexed Fenwick Tree, define:
 
 ~~~text
 lowbit(i) = i & (-i)
 ~~~
 
-`bit[i]` chứa tổng của đoạn:
+`bit[i]` stores the sum of the range:
 
 ~~~text
-[i-lowbit(i)+1, i]  (theo chi so 1-based)
+[i-lowbit(i)+1, i]  (in 1-based indexing)
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 bit[1] -> a[1]
@@ -233,11 +233,11 @@ bit[3] -> a[3]
 bit[4] -> a[1]+a[2]+a[3]+a[4]
 ~~~
 
-Ở đây `a[1]` của ví dụ Fenwick là phần tử 1-based, khác `a[0]` của mảng Java. Trong code Java, dữ liệu gốc dùng 0-based, Fenwick nội bộ cộng 1 vào chỉ số.
+Here `a[1]` in the Fenwick example is a 1-based element, different from `a[0]` in a Java array. In the Java code, external data uses 0-based indexing, and Fenwick internally adds 1 to the index.
 
-### Cập nhật tăng một điểm
+### Point increment update
 
-Muốn tăng a[index] một lượng `delta`:
+To increase `a[index]` by `delta`:
 
 ~~~text
 i = index + 1
@@ -246,11 +246,11 @@ while i <= n:
     i += lowbit(i)
 ~~~
 
-Vì mỗi bước tiến lên nút cha tích lũy lớn hơn, có O(log n) nút bị cập nhật.
+Because each step moves up to a larger cumulative parent node, O(log n) nodes are updated.
 
-### Tổng tiền tố
+### Prefix sum
 
-Muốn tính tổng đoạn `[0,endExclusive)`:
+To compute the sum of `[0,endExclusive)`:
 
 ~~~text
 i = endExclusive
@@ -263,7 +263,7 @@ while i > 0:
 return sum
 ~~~
 
-Do đó:
+Therefore:
 
 ~~~text
 sumInclusive(L,R)
@@ -271,142 +271,142 @@ sumInclusive(L,R)
     - prefixExclusive(L)
 ~~~
 
-**R là inclusive**, nên phải truyền R+1 vào prefixExclusive.
+**R is inclusive**, so `R+1` must be passed to `prefixExclusive`.
 
-### SET thay vì ADD
+### SET instead of ADD
 
-Nếu API là `SET(index,newValue)`, ta cần biết giá trị hiện tại để tính:
+If the API is `SET(index,newValue)`, we must know the current value to compute:
 
 ~~~text
 delta = newValue - oldValue
 ~~~
 
-Sau đó Fenwick được cập nhật bằng delta và lưu giá trị mới vào mảng. Nếu chỉ cộng `newValue` vào Fenwick mà không trừ `oldValue`, ta đã triển khai **ADD** chứ không phải **SET**.
+Then the Fenwick Tree is updated by `delta` and the new value is stored in the array. If you only add `newValue` into the Fenwick Tree without subtracting `oldValue`, you have implemented **ADD** rather than **SET**.
 
-### Tính toán với giá trị âm
+### Computing with negative values
 
-Fenwick cộng tổng vẫn đúng với số âm. Nhưng nếu dùng Fenwick để tìm vị trí tiền tố theo ngưỡng bằng binary lifting, thường cần điều kiện đơn điệu của prefix, ví dụ các tần suất không âm. Không tự suy ra mọi thuật toán “tìm chỉ số theo prefix” vẫn đúng khi giá trị có thể âm.
+Fenwick summation still works with negative numbers. However, if you use a Fenwick Tree to find a prefix position by threshold via binary lifting, prefix monotonicity is usually required, such as nonnegative frequencies. Do not assume every "find index by prefix" algorithm remains valid when values can be negative.
 
-### `long` cho tổng
+### `long` for sums
 
-Dù mỗi phần tử là `int`, tổng nhiều phần tử có thể vượt `Integer.MAX_VALUE`. Java demo lưu Fenwick bằng `long`, tính delta bằng ép `(long)` trước khi trừ để tránh overflow.
+Even if every element is an `int`, the sum of many elements can exceed `Integer.MAX_VALUE`. The Java demo stores the Fenwick Tree in `long`, computing `delta` by casting to `(long)` before subtracting to avoid overflow.
 
-## 7. Offline đếm phần tử phân biệt: phát biểu chính xác
+## 7. Offline distinct element counting: exact formulation
 
-Cho **mảng tĩnh** gồm n số nguyên `a[0..n−1]` và q truy vấn:
+Given a **static array** of n integers `a[0..n−1]` and q queries:
 
 ~~~text
 distinct(L,R)
-= so gia tri khac nhau xuat hien
-  trong a[L], a[L+1],...,a[R]
+= number of distinct values appearing
+  in a[L], a[L+1],...,a[R]
 ~~~
 
-Các chỉ số **0-based**, đoạn **đóng** `[L,R]`, điều kiện:
+Indices are **0-based**, the range is **closed** `[L,R]`, subject to:
 
 ~~~text
 0 <= L <= R < n
 ~~~
 
-Một cách đơn giản là duyệt mỗi đoạn, chèn vào HashSet và trả kích thước. Tổng thời gian O(Σ(R−L+1)) trung bình theo hash; tệ nhất có thể xấp xỉ O(nq).
+A simple approach scans each range, inserts into a `HashSet`, and returns its size. Total time is O(Σ(R−L+1)) expected under hashing; worst case can be roughly O(nq).
 
-Nếu biết trước các truy vấn, ta có thể sắp xếp theo R và dùng Fenwick để trả:
+If queries are known up front, we can sort by R and use a Fenwick Tree to answer in:
 
 ~~~text
 O(n log n + q log n + q log q)  (expected hash operations)
 ~~~
 
-đồng thời bộ nhớ O(n+q).
+with O(n+q) memory.
 
-### Ý tưởng không phải lưu tần suất mọi giá trị trong mọi đoạn
+### Idea: avoid storing frequencies of every value for every range
 
-Thay vì tính lại tập distinct cho từng truy vấn, ta quét tiền tố `[0..R]` và đánh dấu **duy nhất một vị trí** cho mỗi giá trị đã xuất hiện: vị trí **xuất hiện cuối cùng không vượt R**.
+Instead of recomputing the distinct set for each query, we sweep the prefix `[0..R]` and mark **at most one position** for each value that has appeared: its **last occurrence not exceeding R**.
 
-Tại thời điểm quét đến R, đánh dấu:
+When the sweep reaches R, mark:
 
 ~~~text
 mark[i] = 1
-    iff i la lan xuat hien cuoi cua a[i]
-        trong a[0..R]
-mark[i] = 0 trong cac truong hop con lai
+    iff i is the last occurrence of a[i]
+        in a[0..R]
+mark[i] = 0 otherwise
 ~~~
 
-Như vậy, tổng `mark[L..R]` chính là số giá trị khác nhau trong `[L,R]`.
+Thus, the sum `mark[L..R]` equals the number of distinct values in `[L,R]`.
 
-### Tại sao cần xử lý theo R tăng dần?
+### Why process in increasing R order?
 
-Khi R tăng một đơn vị, ta chỉ thêm giá trị mới a[R], có thể phải xóa đánh dấu ở lần xuất hiện trước của chính giá trị đó. Đây là một trạng thái có thể cập nhật **từng bước**, không cần khởi tạo lại từ đầu cho mỗi truy vấn.
+When R increases by one, we only add the new value `a[R]`, and possibly unmark the previous occurrence of that exact value. This is a state that can be updated **incrementally**, without reinitializing from scratch for each query.
 
-Để tránh quét R từ 0 tới n−1 cho từng query, ta **sort cả batch theo R**, giữ con trỏ đang quét.
+To avoid sweeping R from 0 to n−1 for each query, we **sort the entire batch by R** and maintain a sweeping pointer.
 
-## 8. Bất biến “lần xuất hiện cuối” và các thao tác
+## 8. The "last occurrence" invariant and operations
 
-Duy trì:
+Maintain:
 
 ~~~text
-lastSeen[value] = index xuat hien gan nhat
-                  trong tien to da quet
+lastSeen[value] = most recent occurrence index
+                  in the scanned prefix
 ~~~
 
-và một Fenwick trên mảng đánh dấu 0/1.
+and a Fenwick Tree over a 0/1 marker array.
 
-Khi quét tới vị trí R:
+When scanning position R:
 
 ~~~text
 value = a[R]
 
-if value da duoc thay truoc do:
+if value was seen before:
     old = lastSeen[value]
-    fenwick.add(old, -1)    // bo danh dau cu
+    fenwick.add(old, -1)    // remove old mark
 
-fenwick.add(R, +1)         // danh dau lan moi nhat
+fenwick.add(R, +1)         // mark latest occurrence
 lastSeen[value] = R
 ~~~
 
-Sau cập nhật, tất cả giá trị đã xuất hiện trong `[0,R]` đều có **đúng một vị trí đánh dấu 1**: vị trí xuất hiện cuối cùng. Mọi vị trí khác có mark 0.
+After the update, every value that has appeared in `[0,R]` has **exactly one position marked 1**: its last occurrence. Every other position has mark 0.
 
-Khi cần trả truy vấn `(L,R)` tại đúng thời điểm đã quét tới R:
+When answering query `(L,R)` right when the sweep reaches R:
 
 ~~~text
 answer = fenwick.sumInclusive(L,R)
 ~~~
 
-### Chứng minh một giá trị được đếm đúng một lần
+### Proof that each value is counted exactly once
 
-Xét một giá trị bất kỳ x.
+Consider any value x.
 
-- Nếu x **không xuất hiện** trong `[L,R]`, thì vị trí lastSeen[x] trong tiền tố `[0,R]` hoặc không tồn tại, hoặc nằm **trước L**. Không có đánh dấu 1 cho x trong `[L,R]`.
-- Nếu x **có xuất hiện** trong `[L,R]`, vị trí xuất hiện cuối của x trong tiền tố `[0,R]` phải nằm trong `[L,R]`. Fenwick có đúng một đánh dấu 1 cho x ở vị trí ấy.
+- If x **does not appear** in `[L,R]`, then `lastSeen[x]` in prefix `[0,R]` either does not exist or lies **before L**. There is no mark of 1 for x in `[L,R]`.
+- If x **appears** in `[L,R]`, the last occurrence of x in prefix `[0,R]` must lie within `[L,R]`. The Fenwick Tree has exactly one mark of 1 for x at that position.
 
-Do vậy mỗi giá trị phân biệt trong đoạn đóng góp đúng 1 vào tổng, và giá trị ngoài đoạn không đóng góp. Tổng Fenwick trả đúng số distinct.
+Hence each distinct value in the range contributes exactly 1 to the sum, and values outside the range contribute 0. The Fenwick sum returns the exact distinct count.
 
-### Lưu ý quan trọng
+### Important notes
 
-- Có thể dùng `HashMap<Integer,Integer>` làm lastSeen; giá trị âm, 0 hoặc rất lớn đều hợp lệ.
-- Nếu miền giá trị nhỏ, có thể dùng mảng lastSeen và khởi tạo sentinel −1; phải ánh xạ chỉ số đúng và đủ bộ nhớ.
-- **Coordinate compression** thay giá trị nguyên bằng ID 0..d−1 giúp sử dụng mảng tần suất/lastSeen; có thêm chi phí sort và lập ánh xạ.
-- Nếu a[R] từng xuất hiện tại vị trí 0, `old=0` là vị trí **hợp lệ**; không được nhầm với “chưa thấy”.
-- Update phải thực hiện **xóa đánh dấu cũ rồi thêm đánh dấu mới**, không được chỉ thêm +1 vì sẽ đếm trùng các lần xuất hiện cùng giá trị.
+- You can use `HashMap<Integer,Integer>` for `lastSeen`; negative values, 0, or extreme integers are all valid.
+- If the value domain is small, you can use an array for `lastSeen` initialized with sentinel −1; indices must be mapped properly with enough memory.
+- **Coordinate compression** replaces integer values with IDs `0..d−1`, enabling frequency/`lastSeen` arrays; this adds sorting and mapping overhead.
+- If `a[R]` previously appeared at index 0, `old=0` is a **valid** index; do not confuse it with "unseen".
+- The update must **remove the old mark and then add the new mark**, never just add +1, which would double-count repeated occurrences of the same value.
 
-## 9. Mô phỏng đầy đủ trên mảng sáu phần tử
+## 9. Full simulation on a six-element array
 
-Cho:
+Given:
 
 ~~~text
 a = [1,2,1,3,2,1]
 ~~~
 
-Ta quét R từ 0 đến 5. Ký hiệu `active` là những chỉ số đang được đánh dấu 1 trong Fenwick:
+We sweep R from 0 to 5. Let `active` denote the indices currently marked 1 in the Fenwick Tree:
 
-| R sau xử lý | a[R] | Đánh dấu cũ bị xóa | Active positions | Giá trị tại active |
+| R after processing | a[R] | Old mark removed | Active positions | Values at active |
 | ---: | ---: | ---: | --- | --- |
-| 0 | 1 | Không | {0} | {1} |
-| 1 | 2 | Không | {0,1} | {1,2} |
+| 0 | 1 | None | {0} | {1} |
+| 1 | 2 | None | {0,1} | {1,2} |
 | 2 | 1 | 0 | {1,2} | {2,1} |
-| 3 | 3 | Không | {1,2,3} | {2,1,3} |
+| 3 | 3 | None | {1,2,3} | {2,1,3} |
 | 4 | 2 | 1 | {2,3,4} | {1,3,2} |
 | 5 | 1 | 2 | {3,4,5} | {3,2,1} |
 
-Queries ban đầu (không được sort khi xuất):
+Original queries (must not be sorted in output):
 
 ~~~text
 id0 [3,5] -> 3
@@ -416,7 +416,7 @@ id3 [2,2] -> 1
 id4 [1,4] -> 3
 ~~~
 
-Bộ xử lý sort theo R:
+Processor sorted by R:
 
 ~~~text
 R=2: id1 [0,2], id3 [2,2]
@@ -424,16 +424,16 @@ R=4: id4 [1,4]
 R=5: id0 [3,5], id2 [0,5]
 ~~~
 
-Tại R=2, active {1,2} nên:
+At R=2, active is {1,2}, so:
 
 ~~~text
 distinct(0,2) = 2
 distinct(2,2) = 1
 ~~~
 
-Tại R=4, active {2,3,4} nên `distinct(1,4)=3`. Tại R=5, active {3,4,5} nên `distinct(3,5)=3` và `distinct(0,5)=3`.
+At R=4, active is {2,3,4}, so `distinct(1,4)=3`. At R=5, active is {3,4,5}, so `distinct(3,5)=3` and `distinct(0,5)=3`.
 
-Ghi lại theo ID:
+Recorded by ID:
 
 ~~~text
 answer[0] = 3
@@ -445,36 +445,36 @@ answer[4] = 3
 Result = [3,2,3,1,3]
 ~~~
 
-### Vì sao không mất thông tin khi bỏ đánh dấu ở vị trí 0?
+### Why is no information lost when unmarking index 0?
 
-Ở R=2, giá trị 1 đã xuất hiện tại 0 và 2. Đánh dấu tại 0 được bỏ vì **vị trí 2 đại diện cho giá trị 1** trong mọi đoạn có đầu phải R=2. Nếu một đoạn chứa 0 nhưng **không** chứa 2, ví dụ [0,0], nó phải được xử lý ở **R=0**, không phải R=2. Đó chính là lý do xử lý offline theo R tăng dần bảo toàn kết quả.
+At R=2, value 1 has appeared at 0 and 2. The mark at 0 is removed because **index 2 represents value 1** for every range ending at R=2. If a range contains 0 but **not** 2, such as [0,0], it must have already been processed at **R=0**, not R=2. That is precisely why offline processing by increasing R preserves results.
 
-## 10. Chứng minh tính đúng của thuật toán offline
+## 10. Correctness proof of the offline algorithm
 
-Ta chứng minh với số học nguyên chính xác trong Fenwick.
+We prove this with exact integer arithmetic in the Fenwick Tree.
 
-**Bất biến sau khi xử lý chỉ số R:** với mỗi giá trị x có mặt trong tiền tố `[0,R]`, Fenwick có đúng một dấu 1 tại `lastSeen[x]`; các vị trí khác thuộc giá trị ấy có dấu 0.
+**Invariant after processing index R:** for each value x present in prefix `[0,R]`, the Fenwick Tree has exactly one mark 1 at `lastSeen[x]`; all other indices with that value have mark 0.
 
-**Cơ sở R=0:** chưa có vị trí nào được đánh dấu. Xử lý a[0] bằng `add(0,+1)`, lastSeen[a[0]]=0. Bất biến đúng.
+**Base case R=0:** no index is marked yet. Processing `a[0]` via `add(0,+1)`, `lastSeen[a[0]]=0`. The invariant holds.
 
-**Bước quy nạp:** giả sử đúng sau R−1. Tại R, với x=a[R]:
+**Inductive step:** assume it holds after R−1. At R, let `x=a[R]`:
 
-- Nếu x chưa xuất hiện, thêm dấu 1 tại R; mọi giá trị cũ giữ đại diện cuối cùng.
-- Nếu x đã xuất hiện, bỏ dấu 1 cũ ở lastSeen[x], thêm dấu 1 tại R. Giá trị x tiếp tục có đúng một đại diện và đó là vị trí mới nhất. Các giá trị khác không đổi.
+- If x has not appeared yet, add a mark 1 at R; all older values keep their last representative.
+- If x has appeared before, remove the old mark 1 at `lastSeen[x]` and add a mark 1 at R. Value x continues to have exactly one representative, and it is the newest index. Other values are unchanged.
 
-Bất biến đúng sau R.
+The invariant holds after R.
 
-**Tính đúng của truy vấn:** với query `[L,R]`, mỗi giá trị x xuất hiện trong đoạn được đếm đúng một lần bởi dấu 1 tại lần xuất hiện cuối của x trong `[0,R]`, vốn nằm trong `[L,R]`. Các giá trị không xuất hiện trong đoạn không có dấu trong đoạn. Fenwick tính tổng các dấu này nên trả chính xác số distinct.
+**Query correctness:** for query `[L,R]`, each value x appearing in the range is counted once by the mark 1 at the last occurrence of x in `[0,R]`, which lies in `[L,R]`. Values not appearing in the range have no marks in the range. The Fenwick Tree sums these marks and therefore returns the exact distinct count.
 
-**Thứ tự trả kết quả:** sort chỉ quyết định thời điểm xử lý; giá trị được đặt vào `answer[query.originalIndex]`, nên thứ tự output không bị thay đổi. Do đó toàn bộ thuật toán đúng cho mọi mảng tĩnh và batch truy vấn hợp lệ.
+**Output order:** sorting only determines processing time; values are stored in `answer[query.originalIndex]`, so output order is unchanged. Hence the entire algorithm is correct for every static array and valid query batch.
 
-### Điểm không được suy rộng sai
+### Where not to overgeneralize
 
-Chứng minh trên dùng **một snapshot của mảng**. Nếu một cập nhật đổi a[i] giữa hai truy vấn, invariant “lastSeen của các giá trị trong tiền tố đã quét” có thể không còn phản ánh trạng thái tại thời điểm query. Không được áp dụng trực tiếp cùng sweep một lần cho chuỗi thao tác có update.
+The proof above relies on **one snapshot of the array**. If an update changes `a[i]` between two queries, the invariant "lastSeen of values in the scanned prefix" may no longer reflect the state at the query's time. Do not directly apply the same single-pass sweep to an operation sequence containing updates.
 
-## 11. Sắp xếp truy vấn, chỉ số và bộ nhớ
+## 11. Query sorting, indexing, and memory
 
-Cấu trúc một truy vấn ngoại tuyến thường cần:
+An offline query structure typically needs:
 
 ~~~text
 Query {
@@ -484,112 +484,112 @@ Query {
 }
 ~~~
 
-Ta sắp xếp theo:
+We sort by:
 
 ~~~text
 (right ASC, originalIndex ASC)
 ~~~
 
-`originalIndex` dùng để đưa đáp án về đúng vị trí; tie-break theo ID làm thứ tự xử lý xác định khi hai truy vấn có cùng R. Tính đúng **không phụ thuộc** việc dùng sort stable hay unstable nếu mỗi query vẫn giữ ID.
+`originalIndex` is used to place the answer at the right slot; tie-breaking by ID makes processing order deterministic when two queries share the same R. Correctness **does not depend** on whether the sort is stable or unstable as long as each query retains its ID.
 
-### Những quy ước cần thống nhất
+### Conventions to standardize
 
-- **0-based hay 1-based?** Java demo nhận 0-based, cả L và R đều inclusive.
-- **Đoạn đóng hay nửa mở?** Demo dùng `[L,R]`, nên Fenwick tính `prefix(R+1)-prefix(L)`.
-- **Query trống có hợp lệ không?** Demo **không hỗ trợ query L>R**; cần từ chối trước khi sort.
-- **Mảng rỗng?** Có thể có **0 query**, trả mảng đáp án rỗng. Không có đoạn không rỗng hợp lệ trên n=0.
-- **L hoặc R ngoài mảng?** Từ chối ngay, không tự cắt cận.
-- **Truy vấn trùng nhau?** Hợp lệ; các ID vẫn nhận cùng đáp án.
-- **Giá trị âm / trùng / cực trị int?** HashMap hỗ trợ như các khóa bình thường.
+- **0-based or 1-based?** The Java demo takes 0-based indices, with both L and R inclusive.
+- **Closed or half-open?** The demo uses `[L,R]`, so Fenwick computes `prefix(R+1)-prefix(L)`.
+- **Are empty queries valid?** The demo **does not support queries with L>R**; reject them before sorting.
+- **Empty array?** There can be **0 queries**, returning an empty answer array. There is no valid nonempty range when n=0.
+- **L or R out of bounds?** Reject immediately; do not silently clamp bounds.
+- **Duplicate queries?** Valid; the corresponding IDs still receive the same answer.
+- **Negative / duplicate / extreme int values?** `HashMap` supports them as normal keys.
 
-### Có cần sort chính mảng giá trị a không?
+### Should we sort the value array `a` itself?
 
-**Không.** Ta chỉ sort danh sách truy vấn theo R, không sort mảng. Sort a làm thay đổi các đoạn theo vị trí và câu hỏi đã đặt. Đây là một trong những lỗi nghiêm trọng nhất khi mới học offline queries.
+**No.** We only sort the query list by R, never the array. Sorting `a` changes positional ranges and the questions being asked. This is one of the most serious mistakes when learning offline queries.
 
-### Ghi mọi đáp án trước rồi xuất theo input
+### Store all answers first, then output in input order
 
-Khi yêu cầu output lần lượt, thuật toán nên trả `int[] answer` có kích thước q. Nếu q rất lớn và bộ nhớ hạn chế, có thể cần chia batch hoặc giải pháp streaming; nhưng **không được** chia batch tùy tiện khi chiến lược cần biết tất cả truy vấn để tối ưu thứ tự.
+When sequential output is required, the algorithm should return `int[] answer` of size q. If q is very large and memory is tight, batching or streaming solutions may be needed; however, **do not** split into batches arbitrarily when the strategy requires knowing all queries to optimize ordering.
 
-## 12. Phân tích độ phức tạp và đánh đổi chính
+## 12. Complexity analysis and key trade-offs
 
-Gọi n là số phần tử mảng, q là số truy vấn, d là số giá trị khác nhau.
+Let n be the number of array elements, q the number of queries, and d the number of distinct values.
 
-### Online point update + range sum bằng Fenwick
+### Online point update + range sum with Fenwick
 
-| Thao tác | Thời gian | Ghi chú |
+| Operation | Time | Notes |
 | --- | ---: | --- |
-| Khởi tạo bằng n lần add | O(n log n) | Có thể build Fenwick O(n) bằng kỹ thuật riêng |
-| SET một phần tử | O(log n) | Dùng delta mới−cũ |
-| SUM đoạn | O(log n) | Hai prefix sums |
-| Bộ nhớ | O(n) | Mảng gốc + Fenwick |
+| Initialize with n `add` calls | O(n log n) | Can build Fenwick in O(n) via a linear build |
+| SET one element | O(log n) | Uses delta new−old |
+| Range SUM | O(log n) | Two prefix sums |
+| Memory | O(n) | Original array + Fenwick |
 
-Đáp án trả ngay sau từng thao tác. Tổng runtime phụ thuộc số cập nhật và truy vấn, không có chi phí sort q truy vấn.
+Answers are returned immediately after each operation. Total runtime depends on the number of updates and queries, with no cost to sort q queries.
 
-### Offline distinct theo R + Fenwick
+### Offline distinct by R + Fenwick
 
-| Công việc | Thời gian | Bộ nhớ |
-| --- | ---: | ---: |
-| Gắn ID cho q queries | O(q) | O(q) |
-| Sort queries theo R | O(q log q) | Phụ thuộc cài sort; có thể O(q) bộ đệm |
-| Quét n vị trí | O(n) thao tác vòng ngoài | O(n) Fenwick |
-| Mỗi vị trí xóa/thêm dấu | O(log n) | lastSeen O(d) |
-| Mỗi query lấy tổng đoạn | O(log n) | answer O(q) |
-| Tổng kỳ vọng với HashMap | O(q log q+(n+q)log n) | O(n+q+d) |
+| Task | Time | Memory |
+| --- | ---: | --- |
+| Tag q queries with ID | O(q) | O(q) |
+| Sort queries by R | O(q log q) | Depends on sort implementation; possibly O(q) buffer |
+| Scan n positions | O(n) outer loop work | O(n) Fenwick |
+| Unmark/mark each position | O(log n) | `lastSeen` O(d) |
+| Range sum per query | O(log n) | `answer` O(q) |
+| Expected total with HashMap | O(q log q+(n+q)log n) | O(n+q+d) |
 
-Dùng `HashMap<Integer,Integer>` nghĩa là thao tác ánh xạ lastSeen có thời gian **kỳ vọng** O(1) trong giả thiết hashing phù hợp. Nếu cần cận xác định cho mọi input, có thể **coordinate-compress** giá trị trước, rồi dùng mảng lastSeen; chi phí thêm khoảng O(n log n) cho sắp xếp/ánh xạ.
+Using `HashMap<Integer,Integer>` means `lastSeen` map operations take **expected** O(1) time under appropriate hashing assumptions. If deterministic worst-case bounds are needed for all inputs, you can **coordinate-compress** values beforehand and use a `lastSeen` array; this adds about O(n log n) for sorting/mapping.
 
-### Khi nào không nên dùng offline?
+### When should you avoid offline?
 
-Nếu q rất ít, chi phí sort và cấu trúc bổ sung có thể không đáng so với xử lý mỗi truy vấn trực tiếp. Nếu dữ liệu quá lớn để lưu batch hoặc cần phản hồi ở độ trễ thấp, online phù hợp hơn. Nếu cần trả kết quả cho những query không thể biết trước, offline một batch không đáp ứng yêu cầu.
+If q is very small, sorting and auxiliary structure overhead may not be worthwhile compared to processing each query directly. If data is too large to buffer a batch or low-latency response is required, online is better. If answers must be returned for queries that cannot be known in advance, single-batch offline cannot meet the requirement.
 
-### So đúng đơn vị độ phức tạp
+### Compare matching complexity units
 
-Không nên so trực tiếp “O(log n) online” với “O((n+q)log n) offline” mà bỏ qua rằng chúng giải **loại truy vấn khác nhau** trong ví dụ. Muốn quyết định phương án thực tế, phải đặt chúng trên **cùng chức năng, cùng mô hình cập nhật và cùng ràng buộc**.
+Do not directly compare "O(log n) online" against "O((n+q)log n) offline" while ignoring that they solve **different query types** in the example. To decide practically, compare them under the **same functionality, update model, and constraints**.
 
-## 13. Những kỹ thuật ngoại tuyến khác và điều kiện áp dụng
+## 13. Other offline techniques and applicability conditions
 
-Sắp xếp theo R chỉ là một mẫu chung của thuật toán offline. Tùy bài, có thể chọn khóa sort khác.
+Sorting by R is just one common offline pattern. Depending on the problem, other sort keys may be chosen.
 
-### Sweep line theo tọa độ
+### Coordinate sweep line
 
-Ví dụ đếm số điểm trong các truy vấn về tọa độ hoặc số khoảng chứa một điểm. Nếu sự kiện và query có tọa độ, sort tất cả theo tọa độ, rồi cập nhật một cấu trúc khi đi qua từng sự kiện.
+For example, counting points in coordinate queries or intervals containing a point. If events and queries have coordinates, sort all by coordinate, then update a structure as each event is passed.
 
-**Tie order** rất quan trọng: với đoạn đóng `[L,R]`, query tại đúng L/R cần xử lý sự kiện thêm/xóa ở thời điểm phù hợp; nếu sort ties sai, điểm biên có thể bị đếm thiếu hoặc thừa.
+**Tie order** is crucial: for closed segments `[L,R]`, queries at exact L or R require add/remove events to run at the right moment; wrong tie sorting can undercount or overcount boundary points.
 
-### Sort theo ngưỡng
+### Sorting by threshold
 
-Với câu hỏi “có bao nhiêu phần tử trong đoạn [L,R] lớn hơn K?”, có thể sort phần tử theo giá trị và sort query theo ngưỡng K, rồi dùng Fenwick đánh dấu các vị trí thỏa điều kiện. Cần thống nhất `>` hay `>=` vì cách xử lý các giá trị bằng K khác nhau.
+For "how many elements in `[L,R]` are greater than K?", you can sort elements by value and queries by threshold K, then use a Fenwick Tree to mark qualifying positions. Be consistent about `>` vs `>=` because elements equal to K behave differently.
 
-### Offline connectivity và DSU
+### Offline connectivity and DSU
 
-Nếu một bài chỉ **xóa cạnh** qua thời gian và hỏi liên thông, có thể đảo thời gian: biến các thao tác xóa thành **thêm cạnh** và dùng DSU, vì DSU hỗ trợ gộp thành phần rất tốt. Nhưng khi đảo, phải giữ đúng trạng thái cuối, những cạnh thực sự đang tồn tại và thứ tự câu hỏi gốc.
+If a problem only **deletes edges** over time and asks connectivity queries, you can reverse time: turn deletions into **edge additions** and use DSU, since DSU merges components efficiently. When reversing, you must maintain the exact final state, actually existing edges, and original query order.
 
-Nếu có cả thêm và xóa cạnh tùy ý, có thể cần **DSU rollback + segment tree trên thời gian**; không được coi DSU thông thường là có phép “ungroup” tự nhiên.
+If there are arbitrary edge additions and deletions, you may need **rollback DSU + segment tree over time**; do not assume ordinary DSU has a native "ungroup" operation.
 
 ### Parallel binary search
 
-Nhiều query cùng tìm ngưỡng nhỏ nhất thỏa một tính chất đơn điệu có thể dùng **parallel binary search**: nhóm các query theo mid, quét cập nhật/kiểm tra theo lô, lặp nhiều vòng. Nó chỉ đúng khi điều kiện monotone và trạng thái được reset/rebuilt phù hợp giữa các vòng.
+Multiple queries simultaneously finding the smallest threshold satisfying a monotone property can use **parallel binary search**: group queries by midpoint, sweep updates/checks in batches, and repeat over rounds. It is only valid when the condition is monotone and state is properly reset/rebuilt between rounds.
 
 ### CDQ divide-and-conquer
 
-Trong một số bài đếm cặp/truy vấn nhiều chiều, có thể chia theo thời gian hoặc chỉ số, giải đóng góp từ nửa trước sang nửa sau bằng sort+Fenwick. Đây là thuật toán offline dựa trên cấu trúc phụ thuộc, chứ không đơn giản là “sort hết mọi truy vấn”.
+In some pair-counting or multidimensional query problems, you can split by time or index and solve contributions from the first half to the second half via sort+Fenwick. This is an offline algorithm based on dependency structure, not simply "sorting all queries."
 
-### Nhận xét chung
+### General observation
 
-Thuật toán ngoại tuyến thường biến **nhiều query độc lập** thành một trình tự trạng thái biến đổi có tính đơn điệu hoặc chỉ cần chi phí cập nhật nhỏ giữa hai query liên tiếp. Bản chất là **tận dụng việc biết trước câu hỏi để chọn thứ tự tính toán rẻ hơn**.
+Offline algorithms often transform **many independent queries** into a sequence of state transitions that are monotone or require only small updates between consecutive queries. The essence is **exploiting prior knowledge of questions to choose a cheaper computation order**.
 
-## 14. Mo's algorithm: một ví dụ offline khác
+## 14. Mo's algorithm: another offline example
 
-**Mo's algorithm** xử lý các truy vấn đoạn trên **mảng tĩnh** bằng cách chọn thứ tự sao cho vị trí L và R giữa các query kế tiếp dịch chuyển ít.
+**Mo's algorithm** handles range queries on a **static array** by choosing an order so that L and R move relatively little between consecutive queries.
 
-Thường chọn kích thước block B≈√n, sort theo:
+Usually choose block size B≈√n and sort by:
 
 ~~~text
 block(L) = floor(L / B)
-then R (tang hoac dan xen giam theo block)
+then R (increasing or alternating by block)
 ~~~
 
-Duy trì cửa sổ hiện tại `[curL,curR]`. Khi chuyển đến `[L,R]`, lần lượt thêm hoặc xóa phần tử tại hai đầu cho tới khi hai đoạn trùng nhau.
+Maintain the current window `[curL,curR]`. When moving to `[L,R]`, add or remove elements at both ends until the two ranges match.
 
 ~~~text
 while curL > L: add(--curL)
@@ -599,44 +599,44 @@ while curR > R: remove(curR--)
 answer[id] = currentStatistic
 ~~~
 
-Nếu statistic có thể cập nhật O(1) khi thêm/xóa một phần tử, tổng thời gian thường được chặn bởi **O(n√n + q√n)** cho khối kích thước √n (cộng chi phí sort), với giả thiết phù hợp và q truy vấn.
+If the statistic updates in O(1) when adding/removing one element, total time is typically bounded by **O(n√n + q√n)** for block size √n (plus sorting cost), under standard assumptions with q queries.
 
-### Mo's khác sweep theo R ở đâu?
+### How does Mo's differ from sweeping by R?
 
-- Sweep theo R với last occurrence chỉ cần quét **R tăng**, biết cách mã hóa câu trả lời distinct bằng các vị trí cuối.
-- Mo's cho phép L/R dịch chuyển **theo cả hai hướng**, thường dùng các hàm statistic có thao tác add/remove hiệu quả.
-- Với **distinct count mảng tĩnh**, sweep last occurrence+Fenwick thường có độ phức tạp tiệm cận tốt hơn Mo's.
-- Với statistic khó biểu diễn bằng một phép sweep nhưng dễ duy trì cửa sổ, Mo's có thể hữu ích.
+- Sweeping by R with last occurrence only scans **increasing R**, knowing how to encode distinct answers via last positions.
+- Mo's allows L/R to move **in both directions**, typically for statistics with efficient add/remove operations.
+- For **static array distinct count**, sweeping last occurrence + Fenwick usually has better asymptotic complexity than Mo's.
+- For statistics hard to express via a single sweep but easy to maintain on a window, Mo's can be useful.
 
-### Mo's có tự hỗ trợ cập nhật không?
+### Does Mo's automatically support updates?
 
-Phiên bản Mo's cơ bản dùng **mảng tĩnh**. Có biến thể **Mo's with modifications/time dimension** để xử lý update offline, nhưng cần đưa **thời điểm** của query/update vào trạng thái, áp dụng/rollback update cẩn thận và phân tích chi phí khác. Không được áp dụng code Mo's tĩnh hoặc code last occurrence trên snapshot rồi mong nó hiểu các lần cập nhật xen giữa.
+Basic Mo's assumes a **static array**. There is a **Mo's with modifications / time dimension** variant to handle offline updates, but it requires incorporating **time** of queries/updates into the state, carefully applying/rolling back updates, and a different cost analysis. Do not take static Mo's or snapshot last-occurrence code and expect it to understand interleaved updates.
 
-## 15. Java 17: cả xử lý online và offline trong một chương trình
+## 15. Java 17: both online and offline processing in one program
 
-Chương trình sau chạy trực tiếp với JDK 17, không cần thư viện ngoài JDK.
+The following program runs directly with JDK 17 without external libraries.
 
-**API trực tuyến**:
+**Online API**:
 
-- `OnlineRangeSum` nhận `int[]`, giữ bản sao và Fenwick chứa tổng kiểu `long`.
-- `set(index,value)` thay đúng giá trị ở một vị trí, dùng delta rồi cập nhật.
-- `sum(left,right)` trả tổng đoạn đóng theo trạng thái hiện tại.
-- Input nguyên vẹn khi người gọi tạo `OnlineRangeSum`.
+- `OnlineRangeSum` accepts `int[]`, keeps a copy, and maintains a Fenwick Tree storing `long` sums.
+- `set(index,value)` updates the exact value at one position using delta.
+- `sum(left,right)` returns the closed-range sum under the current state.
+- Caller input remains untouched when constructing `OnlineRangeSum`.
 
-**API ngoại tuyến**:
+**Offline API**:
 
-- `RangeQuery(left,right)` là một đoạn đóng trên mảng gốc.
-- `offlineDistinctCounts(int[] values, RangeQuery[] queries)` nhận toàn bộ batch, validate mọi đoạn, gắn ID, sort theo R, quét lastSeen, trả đáp án theo **thứ tự truy vấn ban đầu**.
-- Mảng giá trị và mảng query của người gọi **không bị sắp xếp hay sửa**.
-- Hỗ trợ giá trị âm, trùng, cả `Integer.MIN_VALUE` và `Integer.MAX_VALUE`.
+- `RangeQuery(left,right)` is a closed range on the original array.
+- `offlineDistinctCounts(int[] values, RangeQuery[] queries)` accepts the entire batch, validates all ranges, tags IDs, sorts by R, sweeps `lastSeen`, and returns answers in **original query order**.
+- Caller value and query arrays are **not sorted or modified**.
+- Supports negative values, duplicates, and both `Integer.MIN_VALUE` and `Integer.MAX_VALUE`.
 
-**Kiểm thử**:
+**Testing**:
 
-- So offline distinct với `HashSet` vét cạn trên mọi mảng dài 0..6 có phần tử trong {−1,0,1}, tổng **1.093 mảng và 19.956 truy vấn đoạn**.
-- So online Fenwick với cách cộng trực tiếp trên mọi mảng dài 0..5, sau những cập nhật SET xác định: **364 mảng và 26.655 phép kiểm tổng đoạn**.
-- Kiểm mảng rỗng, giá trị nguyên cực trị, truy vấn ngoài cận và SET ngoài cận.
+- Compares offline distinct against brute-force `HashSet` on all arrays of length 0..6 with elements in {−1,0,1}, totaling **1,093 arrays and 19,956 range queries**.
+- Compares online Fenwick against direct summation on all arrays of length 0..5, after deterministic SET updates: **364 arrays and 26,655 range sum checks**.
+- Tests empty arrays, extreme integer values, out-of-bounds queries, and out-of-bounds SETs.
 
-**Lưu nguyên chương trình vào tệp `QueryChoiceDemo.java`:**
+**Save the entire program to `QueryChoiceDemo.java`:**
 
 ~~~java
 import java.util.ArrayList;
@@ -1014,14 +1014,14 @@ public class QueryChoiceDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and run
 
 ~~~bash
 javac QueryChoiceDemo.java
 java QueryChoiceDemo
 ~~~
 
-**Stdout dự kiến chính xác từ ví dụ và phép đếm exhaustive:**
+**Exact expected stdout from the example and exhaustive counts:**
 
 ~~~text
 online initial [0,5] = 10
@@ -1043,27 +1043,27 @@ exhaustive online sum checks = 26655
 all checks passed = true
 ~~~
 
-### Ý nghĩa từng phần của stdout
+### Meaning of each part of stdout
 
-- Các truy vấn SUM phản ánh **trạng thái sau đúng những cập nhật SET đã xảy ra**, không được reorder.
-- `input unchanged=true` xác nhận `OnlineRangeSum` sao chép mảng khởi tạo.
-- Đáp án offline `[3,2,3,1,3]` khớp **thứ tự query gốc**, dù nội bộ sort theo R.
-- Mảng rỗng với **0 query** là hợp lệ; không cố tạo một đoạn có đầu phải âm.
-- Tổng của hai `Integer.MAX_VALUE` là 4.294.967.294, vượt `int` nhưng nằm trong `long`.
-- Các truy vấn sai cận bị từ chối thay vì ngầm sửa khoảng.
-- Bộ exhaustive kiểm tra hai phương án bằng oracle độc lập, không chỉ tự so một kết quả do cùng thuật toán tính ra.
+- `SUM` queries reflect **the state after the exact SET updates that occurred**, not reordered.
+- `input unchanged=true` confirms `OnlineRangeSum` copies the initial array.
+- Offline answers `[3,2,3,1,3]` match **the original query order**, even though internally sorted by R.
+- Empty array with **0 queries** is valid; do not try to construct a range with a negative right endpoint.
+- The sum of two `Integer.MAX_VALUE`s is 4,294,967,294, exceeding `int` but fitting within `long`.
+- Out-of-bounds queries are rejected instead of silently clamping bounds.
+- The exhaustive suite verifies both approaches using independent oracles, not just comparing two outputs from the same algorithm.
 
-### Giới hạn của demo
+### Limitations of the demo
 
-`OnlineRangeSum` **không trả số distinct**; nó trả **tổng** với update online. `offlineDistinctCounts` **không hỗ trợ update**; nó đếm distinct của mảng snapshot ban đầu. Hai API minh họa **hai mô hình và hai cách tổ chức truy vấn**, không phải hai đáp án thay thế cho cùng một workload.
+`OnlineRangeSum` **does not return distinct counts**; it returns **sums** with online updates. `offlineDistinctCounts` **does not support updates**; it counts distinct values on the initial snapshot array. The two APIs illustrate **two models and two ways of organizing queries**, not interchangeable solutions for the same workload.
 
-Đối với số nguyên `int` và kích thước mảng Java thực tế, tổng các phần tử được tính bằng `long` để tránh overflow 32-bit. Với miền số rộng hơn hoặc phép tích lũy có thể vượt `long`, cần cân nhắc `BigInteger` hoặc kiểm tràn theo yêu cầu dữ liệu.
+For `int` values and practical Java array sizes, element sums are computed in `long` to avoid 32-bit overflow. For wider ranges or accumulations that could exceed `long`, consider `BigInteger` or overflow checks according to data requirements.
 
-## 16. Kiểm thử độc lập: không dùng lại thuật toán đang kiểm
+## 16. Independent testing: do not reuse the algorithm under test
 
-### Offline: vét cạn bằng HashSet
+### Offline: brute-force with HashSet
 
-Tạo tất cả mảng độ dài n=0..6 với mỗi phần tử thuộc `{−1,0,1}`. Số mảng tổng cộng:
+Generate all arrays of length n=0..6 with each element in `{−1,0,1}`. Total arrays:
 
 ~~~text
 3^0 + 3^1 + 3^2 + 3^3
@@ -1071,7 +1071,7 @@ Tạo tất cả mảng độ dài n=0..6 với mỗi phần tử thuộc `{−1
 = 1093
 ~~~
 
-Với mỗi mảng độ dài n, có `n(n+1)/2` đoạn đóng `[L,R]`. Số lần đối chiếu tổng cộng:
+For each array of length n, there are `n(n+1)/2` closed ranges `[L,R]`. Total comparisons:
 
 ~~~text
 n=0:   1*0  =     0
@@ -1085,24 +1085,24 @@ n=6: 729*21 = 15309
 Total = 19956
 ~~~
 
-Oracle cho mỗi đoạn **duyệt trực tiếp các phần tử**, thêm vào `HashSet`, rồi so kích thước. Oracle này không sử dụng `lastSeen`, không sắp xếp queries theo R và không cần Fenwick; nhờ vậy có thể phát hiện lỗi thuật toán offline.
+The oracle for each range **directly scans the elements**, adds them to a `HashSet`, and compares the size. This oracle does not use `lastSeen`, does not sort queries by R, and does not need a Fenwick Tree; therefore it can catch bugs in the offline algorithm.
 
-### Online: cộng trực tiếp sau từng SET
+### Online: direct summation after each SET
 
-Tạo tất cả mảng có n=0..5, giá trị cũng trong `{−1,0,1}`:
+Generate all arrays with n=0..5, also with values in `{−1,0,1}`:
 
 ~~~text
 Total arrays = 3^0+...+3^5 = 364
 ~~~
 
-Với mỗi mảng:
+For each array:
 
-1. Xây Fenwick từ mảng gốc.
-2. Kiểm mọi đoạn `[L,R]` bằng cách cộng trực tiếp từ L tới R.
-3. Lần lượt SET từng vị trí i thành 2.
-4. Sau mỗi SET, kiểm **lại tất cả các đoạn** bằng cộng trực tiếp.
+1. Build a Fenwick Tree from the original array.
+2. Check every range `[L,R]` by summing directly from L to R.
+3. Sequentially SET each position i to 2.
+4. After each SET, check **all ranges again** by direct summation.
 
-Số phép kiểm được xác định:
+Deterministic check count:
 
 ~~~text
 SUM_{n=0..5}
@@ -1110,71 +1110,71 @@ SUM_{n=0..5}
 = 26655
 ~~~
 
-Công thức có `(n+1)` đợt kiểm cho mỗi mảng độ dài n: một đợt trước update và n đợt sau từng SET.
+The formula has `(n+1)` checking rounds per array of length n: one round before updates and n rounds after each SET.
 
-### Kiểm các trường hợp biên
+### Edge case checks
 
-- Mảng n=0, batch q=0 phải trả `[]`.
-- Query `[i,i]` phải trả 1 distinct khi i hợp lệ.
-- Mảng toàn giá trị giống nhau có distinct=1 cho mọi đoạn không rỗng.
-- Mảng toàn giá trị khác nhau có distinct=R−L+1.
-- Các giá trị âm, 0 và cực trị int không làm hỏng HashMap lastSeen.
-- Query có R=n, L<0, L>R đều phải bị từ chối.
-- UPDATE index ngoài `[0,n−1]` bị từ chối.
-- Trùng query phải cho đáp án giống nhau ở những ID khác nhau.
-- Có thể thêm một bộ query bị đảo thứ tự để chắc chắn code trả lời theo **ID gốc**, không theo R đã sort.
-- Sau mỗi online update, mảng gốc của người gọi vẫn phải không đổi nếu API đã hứa copy.
+- Array n=0, batch q=0 must return `[]`.
+- Query `[i,i]` must return 1 distinct when i is valid.
+- An array of all identical values has distinct=1 for every nonempty range.
+- An array of all distinct values has distinct=R−L+1.
+- Negative values, 0, and extreme `int` values must not break the `lastSeen` HashMap.
+- Queries with R=n, L<0, L>R must all be rejected.
+- UPDATE index outside `[0,n−1]` is rejected.
+- Duplicate queries must give the same answer at different IDs.
+- You can add a reversed-order query batch to verify the code answers by **original ID**, not sorted R.
+- After every online update, the caller's original array must remain unchanged if the API promised a copy.
 
-### Test dùng giá trị ngẫu nhiên không đủ để chứng minh đúng
+### Random tests are not enough to prove correctness
 
-Các test random trên input lớn rất hữu ích cho hiệu năng và lỗi hiếm, nhưng với n nhỏ, **exhaustive + oracle khác ý tưởng** cho khả năng kiểm độc lập rõ ràng hơn. Chứng minh bất biến vẫn cần thiết để khẳng định đúng cho mọi n.
+Random tests on large inputs are useful for performance and rare bugs, but for small n, **exhaustive testing + an oracle with a different idea** provides clearer independent verification. Invariant proofs are still necessary to guarantee correctness for all n.
 
-## 17. So sánh các lựa chọn cho các dạng truy vấn phổ biến
+## 17. Comparing options for common query types
 
-| Workload | Hướng ưu tiên | Lý do |
+| Workload | Preferred approach | Reason |
 | --- | --- | --- |
-| Range sum, mảng tĩnh | Prefix sum online | O(n) build, O(1) query |
-| Range sum + point SET | Fenwick/Segment Tree online | O(log n) mỗi thao tác |
-| Range min/max tĩnh | Sparse table cho RMQ phù hợp | Preprocess trước, query nhanh; tùy phép toán |
-| Range min/max + update | Segment Tree online | Hỗ trợ cập nhật và gộp |
-| Distinct count tĩnh, biết cả batch | Offline sweep theo R + BIT | O((n+q) log(n+q)) gần đúng |
-| Distinct count tĩnh, query đến dần | Persistent structure hoặc cách online khác | Không được reorder truy vấn tương lai |
-| Statistic có add/remove O(1) | Mo's offline cho batch tĩnh | Sắp xếp giảm di chuyển cửa sổ |
-| Đếm phần tử >K trên đoạn | Offline sort theo K + Fenwick | Dùng trạng thái đánh dấu theo ngưỡng |
-| Query liên thông sau chỉ xóa cạnh | Offline đảo thời gian + DSU | Đổi xóa thành gộp |
-| Dynamic connectivity có thêm/xóa | Offline segment tree thời gian + rollback DSU, nếu biết batch | Giữ interval hiệu lực của cạnh |
-| Query phụ thuộc `lastAnswer` | Online hoặc thuật toán giữ được thứ tự | Không biết query sau trước khi trả lời |
-| Q rất ít, N nhỏ | Brute force có thể tốt hơn | Tránh overhead không cần thiết |
+| Range sum, static array | Online prefix sum | O(n) build, O(1) query |
+| Range sum + point SET | Online Fenwick/Segment Tree | O(log n) per operation |
+| Static range min/max | Sparse table for suitable RMQ | Preprocess upfront, fast queries; depends on operation |
+| Range min/max + updates | Online Segment Tree | Supports updates and merging |
+| Static distinct count, full batch known | Offline sweep by R + BIT | Roughly O((n+q) log(n+q)) |
+| Static distinct count, queries arrive one by one | Persistent structure or other online method | Cannot reorder future queries |
+| Statistic with O(1) add/remove | Offline Mo's for static batch | Sorting reduces window movement |
+| Count elements >K in range | Offline sort by K + Fenwick | Maintains threshold-marked state |
+| Connectivity queries with deletions only | Offline reversed time + DSU | Turns deletions into unions |
+| Dynamic connectivity with additions/deletions | Offline time segment tree + rollback DSU, if batch known | Tracks edge active intervals |
+| Queries depending on `lastAnswer` | Online or order-preserving algorithm | Next query unknown before answering |
+| Very small Q, small N | Brute force may be better | Avoids unnecessary overhead |
 
-### Online distinct với mảng tĩnh có khả thi không?
+### Is online distinct on a static array possible?
 
-Có những cấu trúc dữ liệu tĩnh dùng **persistent segment tree**, wavelet-like structures hoặc các tiền xử lý chuyên biệt để trả lời distinct query **không cần biết trước query**. Một cách là xây phiên bản persistent theo các prefix với đánh dấu ở lần xuất hiện cuối rồi truy vấn trên phiên bản R.
+There are static data structures using **persistent segment trees**, wavelet-like structures, or specialized preprocessing to answer distinct queries **without knowing queries up front**. One approach builds persistent versions across prefixes with marks at last occurrences and queries on version R.
 
-Điểm khác biệt:
+The difference:
 
-- Offline sweep chỉ giữ **một trạng thái hiện tại** và sort truy vấn để khớp trạng thái R.
-- Persistent versions giữ nhiều **ảnh chụp lịch sử**, cho phép query R bất kỳ khi nó đến, đổi lại thêm bộ nhớ và chi phí xây dựng.
+- Offline sweep keeps only **one current state** and sorts queries to match state R.
+- Persistent versions keep many **historical snapshots**, allowing any R query when it arrives, trading off extra memory and build cost.
 
-Việc cần online **không có nghĩa** mọi phép đếm distinct phải O(n) mỗi query; nó chỉ nghĩa ta phải chọn cấu trúc hỗ trợ trả lời mà không đợi toàn bộ batch.
+Needing online **does not mean** every distinct count must be O(n) per query; it simply means we must choose a structure that supports answering without waiting for the entire batch.
 
-## 18. Độ trễ, bộ nhớ và tính đúng khi có cập nhật
+## 18. Latency, memory, and correctness with updates
 
-### Tổng thời gian khác độ trễ mỗi câu trả lời
+### Total time differs from per-answer latency
 
-Một thuật toán offline có thể có **tổng runtime tốt**, nhưng phải chờ nhận q query rồi mới xử lý; người dùng tương tác có thể thấy độ trễ không chấp nhận được.
+An offline algorithm may have **good total runtime**, yet must wait to receive q queries before processing; interactive users may experience unacceptable latency.
 
-Ngược lại, một API online với Fenwick trả từng query trong O(log n), nhưng tổng thời gian cho q thao tác vẫn O(q log n). Khi so phương án sản phẩm, cần đo cả:
+Conversely, an online API with Fenwick answers each query in O(log n), while total time for q operations remains O(q log n). When comparing production options, measure:
 
-- **Latency** một truy vấn cần bao nhiêu lâu để có câu trả lời.
-- **Throughput** xử lý được bao nhiêu truy vấn mỗi giây.
-- **Batch waiting time** tích lũy trước khi chạy offline.
-- **Peak memory** để giữ queries, IDs, answers và cấu trúc.
-- **Update visibility** truy vấn phải nhìn thấy những thay đổi nào.
-- **Reproducibility** khi sort có tie và dữ liệu nhận dạng query.
+- **Latency:** how long a single query takes to get an answer.
+- **Throughput:** how many queries per second are processed.
+- **Batch waiting time:** accumulated before running offline.
+- **Peak memory:** to store queries, IDs, answers, and structures.
+- **Update visibility:** which changes a query must see.
+- **Reproducibility:** when sorting has ties and query identification data.
 
-### Một chuỗi update và query không thể sort tùy ý
+### An update-and-query sequence cannot be sorted arbitrarily
 
-Xét:
+Consider:
 
 ~~~text
 a = [5, 5]
@@ -1183,120 +1183,120 @@ SET(1,7)
 Q2 distinct(0,1) = 2
 ~~~
 
-Nếu sort `Q1,Q2` theo cùng R=1 rồi chạy trên **một snapshot duy nhất**, hai đáp án sẽ giống nhau, sai yêu cầu.
+If `Q1,Q2` are sorted by the same R=1 and run on a **single snapshot**, both answers will be identical, violating the requirement.
 
-Thuật toán offline có update phải biểu diễn thêm thời điểm, ví dụ mỗi query có `(L,R,T)` với T là số update trước nó. Mo's with modifications hoặc các cấu trúc timeline/rollback xử lý ba chiều này; đó là bài nâng cao khác.
+Offline algorithms with updates must also represent timestamps, for example each query having `(L,R,T)` where T is the number of preceding updates. Mo's with modifications or timeline/rollback structures handle these three dimensions; that is a separate advanced topic.
 
-### Các phép cập nhật có giao hoán không?
+### Do updates commute?
 
-Hai phép `ADD` vào những vị trí khác nhau có thể giao hoán về trạng thái cuối, nhưng **không nhất thiết được đảo qua một truy vấn SUM ở giữa**. Bảo toàn trạng thái cuối không đủ để bảo toàn câu trả lời trung gian.
+Two `ADD` operations at different positions may commute with respect to the final state, but **cannot necessarily be moved across an intermediate SUM query**. Preserving the final state is not enough to preserve intermediate answers.
 
-Tương tự, nếu query có side effect như tiêu thụ một item, đặt giữ chỗ hoặc làm thay đổi bộ đếm, việc sắp xếp lại chỉ hợp lệ khi có chứng minh tính giao hoán/độc lập tương ứng.
+Similarly, if a query has side effects such as consuming an item, placing a reservation, or mutating a counter, reordering is only valid when commutativity/independence is proven accordingly.
 
-### Bộ nhớ với batch rất lớn
+### Memory for very large batches
 
-Offline distinct lưu q query và q answers, thường O(q) ngoài mảng/bit. Nếu q vượt giới hạn RAM, có thể cân nhắc phân batch, sort bên ngoài (external sorting) hoặc giải pháp online/persistent; nhưng cần phân tích lại tổng chi phí I/O và điều kiện đúng. Không coi việc “đủ thời gian CPU” là đủ nếu bộ nhớ không đáp ứng.
+Offline distinct stores q queries and q answers, usually O(q) besides the array/BIT. If q exceeds RAM limits, batching, external sorting, or online/persistent solutions may be considered; however, total I/O cost and correctness conditions must be re-analyzed. Do not treat "enough CPU time" as sufficient if memory does not fit.
 
-## 19. Lỗi phổ biến và cách nhận biết
+## 19. Common mistakes and how to spot them
 
-| Sai lầm | Hậu quả | Khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Hiểu “offline” là không kết nối mạng | Chọn sai mô hình | Dựa vào việc biết trước batch |
-| Trả lời theo thứ tự đã sort | Output sai | Lưu ID và ghi `answer[id]` |
-| Sort luôn mảng gốc | Thay câu hỏi trên các đoạn | Chỉ sort query/sự kiện |
-| Reorder thao tác UPDATE và QUERY tùy ý | Sai trạng thái thời điểm | Giữ thời gian hoặc dùng thuật toán có time |
-| Coi toàn bộ dòng input mã hóa là offline | Query có thể phụ thuộc lastAnswer | Kiểm tính thích nghi |
-| Dùng Fenwick SUM để trả distinct | Sai phép toán | Chọn invariant phù hợp |
-| Dùng offline distinct snapshot với update xen giữa | Đáp án cũ | Cần thuật toán hỗ trợ modifications |
-| LastSeen không xóa vị trí cũ | Đếm trùng một giá trị | `add(old,-1)` trước `add(R,+1)` |
-| Nhầm old=0 với chưa thấy | Sai khi lần xuất hiện cũ ở index0 | Dùng null/sentinel −1 rõ |
-| Dùng `prefix(R)-prefix(L)` cho đoạn đóng | Bỏ a[R] | `prefix(R+1)-prefix(L)` |
-| Nhầm 0-based với 1-based Fenwick | Off-by-one | Quy đổi API đúng |
-| SET nhưng chỉ `add(newValue)` | Cộng chồng giá trị | Cập nhật `new-old` |
-| Tính delta int trước khi ép long | Tràn số 32-bit | Ép `(long)` trước phép trừ |
-| Query invalid mà tự cắt biên | Giấu lỗi input | Validate và từ chối |
-| Mảng rỗng mà gọi sum(0,0) | Index ngoài cận | Zero-query hợp lệ, range không |
-| Sort query nhưng dùng chỉ số sort làm ID | Ghi đáp án sai | Giữ originalIndex từ đầu |
-| Không xét tie events ở sweep | Sai biên bằng tọa độ | Quy định thứ tự event/query |
-| Nghĩ offline luôn nhanh hơn online | Overhead sort/memory | So cùng workload và constraint |
-| Nghĩ một phép sweep xử lý mọi statistic | Không có invariant phù hợp | Cân nhắc Mo/persistent/segment tree |
-| Giữ HashMap lastSeen sai khóa/kiểu | Mất phân biệt giá trị | Dùng int value nguyên bản/coordinate compression |
-| Coi expected O(1) của HashMap là worst-case | Phân tích quá mạnh | Nêu giả định hashing |
-| Test chỉ vài query không trùng | Bỏ lỗi last occurrence | Test duplicate, singleton, exhaustive |
-| Kiểm bằng oracle dùng lại BIT | Lỗi chung không bị bắt | Dùng HashSet/cộng trực tiếp |
-| Chỉ so runtime O notation và bỏ latency | Sai lựa chọn hệ thống | Đo cả thời gian chờ batch |
-| Dùng Mo's tĩnh với update | State thiếu thời gian | Mo with modifications hoặc thiết kế khác |
+| Interpreting "offline" as no network | Wrong model choice | Base on whether the batch is known up front |
+| Answering in sorted order | Wrong output | Store ID and write `answer[id]` |
+| Sorting the original array as well | Changes range questions | Sort only queries/events |
+| Reordering UPDATE and QUERY arbitrarily | Wrong point-in-time state | Preserve time or use time-aware algorithms |
+| Treating entire encrypted input stream as offline | Queries may depend on `lastAnswer` | Check for adaptiveness |
+| Using Fenwick SUM to answer distinct | Wrong operation | Choose the right invariant |
+| Using snapshot offline distinct with interleaved updates | Stale answers | Need modification-aware algorithm |
+| `lastSeen` does not unmark old position | Double-counts a value | `add(old,-1)` before `add(R,+1)` |
+| Confusing `old=0` with unseen | Bug when previous occurrence is at index 0 | Use `null` or explicit sentinel −1 |
+| Using `prefix(R)-prefix(L)` for closed range | Omits `a[R]` | `prefix(R+1)-prefix(L)` |
+| Mixing 0-based with 1-based Fenwick | Off-by-one | Convert API indices properly |
+| SET implemented as just `add(newValue)` | Accumulates values | Update by `new-old` |
+| Computing int delta before casting to long | 32-bit overflow | Cast `(long)` before subtracting |
+| Silently clamping invalid queries | Hides input bugs | Validate and reject |
+| Calling `sum(0,0)` on empty array | Index out of bounds | Zero queries valid, ranges invalid |
+| Sorting queries and using sorted index as ID | Writes answers to wrong slots | Keep `originalIndex` from the start |
+| Ignoring tie events in sweep | Wrong coordinate boundaries | Define event/query tie ordering |
+| Assuming offline is always faster than online | Sort/memory overhead | Compare same workload and constraints |
+| Assuming a single sweep handles every statistic | No suitable invariant | Consider Mo's/persistent/segment tree |
+| Wrong key/type in `lastSeen` HashMap | Loses value distinction | Use native `int` values / coordinate compression |
+| Treating HashMap expected O(1) as worst-case | Overly strong complexity claim | State hashing assumptions |
+| Testing only a few non-duplicate queries | Misses last-occurrence bugs | Test duplicates, singletons, exhaustive cases |
+| Testing against an oracle reusing BIT | Shared bugs go uncaught | Use `HashSet` / direct summation |
+| Comparing only Big-O runtime and ignoring latency | Wrong system choice | Measure batch waiting time too |
+| Using static Mo's with updates | State lacks time dimension | Mo's with modifications or different design |
 
-### Câu hỏi phản biện
+### Critical sanity question
 
-Đối với bất kỳ ý tưởng offline nào, thử hỏi: “Nếu đổi thứ tự tính toán của hai truy vấn liên tiếp, kết quả của từng truy vấn **vẫn y nguyên** chứ?” Nếu câu trả lời không chắc chắn, cần xác định thêm dependency, snapshot, thời gian hoặc hiệu ứng phụ trước khi sort.
+For any offline idea, ask: "If we swap the computation order of two consecutive queries, does each query's result stay **completely identical**?" If the answer is uncertain, identify dependencies, snapshots, timestamps, or side effects before sorting.
 
-## 20. Bài tập và tổng kết
+## 20. Exercises and summary
 
-### Bài tập từ cơ bản đến nâng cao
+### Exercises from basic to advanced
 
-1. Phân biệt online và offline theo thời điểm biết query, không theo kết nối Internet.
-2. Cho một hệ thống cần trả lời ngay mỗi câu hỏi, giải thích vì sao batch sort có thể không phù hợp.
-3. Đặt ví dụ truy vấn sau phụ thuộc `lastAnswer`.
-4. Viết checklist xét mảng tĩnh hay có cập nhật.
-5. Tính prefix sums của `[1,2,1,3,2,1]`.
-6. Dùng prefix trả tổng [1,4] khi không có update.
-7. Giải thích vì sao SET phá nhiều prefix sums.
-8. Viết `lowbit(i)=i&-i` cho i=1..8.
-9. Tự vẽ những đoạn mà Fenwick bit[1],bit[2],bit[4] lưu.
-10. Cài Fenwick `add` và `prefixExclusive`.
-11. Giải thích công thức `sum(L,R)=prefix(R+1)-prefix(L)`.
-12. Cài SET(index,value) bằng delta, không nhầm với ADD.
-13. Cho giá trị `Integer.MAX_VALUE`, giải thích tại sao tổng cần long.
-14. Định nghĩa distinct(L,R) cho đoạn đóng.
-15. Tính distinct của mọi query trong ví dụ sáu phần tử.
-16. Sort các query theo đầu phải R và ghi ID ban đầu.
-17. Mô phỏng lastSeen sau mỗi R từ 0 tới 5.
-18. Ghi các active positions sau R=2,4,5.
-19. Chứng minh giá trị a[R] chỉ có một dấu đại diện cuối cùng.
-20. Chứng minh tổng dấu trong [L,R] bằng số distinct.
-21. Cài HashMap lastSeen dùng khóa int âm và cực trị.
-22. Tạo query [0,0] và [n−1,n−1] rồi kiểm đáp án.
-23. Viết input validation từ chối L>R, R≥n, L<0.
-24. Viết chương trình in answers theo ID gốc sau khi sort.
-25. Chứng minh complexity của offline sweep gồm cả sort queries.
-26. Nếu q=1 và n nhỏ, so cách HashSet trực tiếp với offline sort.
-27. Nếu query SUM trên mảng tĩnh, chứng minh prefix sum online O(1)/query.
-28. Nếu có point SET, chọn giữa Fenwick và Segment Tree, giải thích.
-29. Nêu một workload phù hợp với Mo's algorithm.
-30. Trình bày bốn thao tác di chuyển cửa sổ `[curL,curR]` của Mo's.
-31. Giải thích vì sao Mo's cơ bản không xử lý update thời gian.
-32. Tạo ví dụ `Q1;SET;Q2` làm cả hai query cùng R nhưng khác đáp án.
-33. Nêu một bài sweep sort theo ngưỡng K thay vì R.
-34. Đề xuất offline đảo thời gian khi chỉ xóa cạnh và hỏi liên thông.
-35. Giải thích cần thêm gì khi vừa thêm vừa xóa cạnh offline.
-36. So bản snapshot với persistent versions khi cần distinct online.
-37. Tự cài oracle offline distinct bằng HashSet.
-38. Duyệt các mảng dài n≤4 với alphabet {−1,0,1}, kiểm mọi query.
-39. Duyệt đầy đủ n≤6 và xác nhận 1.093 mảng, 19.956 query.
-40. Duyệt n≤5 và các SET xác định, kiểm 26.655 tổng đoạn online.
-41. Mô tả vì sao HashMap expected O(1) không phải cận worst-case tuyệt đối.
-42. Thay HashMap bằng coordinate compression + mảng lastSeen.
-43. Thiết kế nghiệm online query distinct bằng phiên bản persistent theo prefix.
-44. Thiết kế test đảm bảo query array và input array không bị sửa.
-45. So throughput, latency và peak memory trong hệ thống streaming vs batch.
-46. Giải thích tại sao không được kết luận “offline luôn tốt hơn online” chỉ từ một ví dụ.
-47. Xây bảng quyết định thuật toán cho một bộ dữ liệu có n, q, cập nhật và SLA cụ thể.
-48. Tự chứng minh một ý tưởng sort/reorder mới bảo toàn ngữ nghĩa trước khi triển khai.
+1. Distinguish online and offline by when queries are known, not by Internet connectivity.
+2. Given a system needing immediate replies for each question, explain why batch sorting may be unsuitable.
+3. Construct an example where the next query depends on `lastAnswer`.
+4. Write a checklist distinguishing static arrays from arrays with updates.
+5. Compute prefix sums of `[1,2,1,3,2,1]`.
+6. Use prefix sums to answer `[1,4]` when there are no updates.
+7. Explain why SET invalidates many prefix sums.
+8. Write `lowbit(i)=i&-i` for i=1..8.
+9. Draw the ranges stored by Fenwick `bit[1]`, `bit[2]`, `bit[4]`.
+10. Implement Fenwick `add` and `prefixExclusive`.
+11. Explain the formula `sum(L,R)=prefix(R+1)-prefix(L)`.
+12. Implement `SET(index,value)` using delta without confusing it with ADD.
+13. Given `Integer.MAX_VALUE` values, explain why sums need `long`.
+14. Define `distinct(L,R)` for a closed range.
+15. Compute `distinct` for every query in the six-element example.
+16. Sort queries by right endpoint R and record original IDs.
+17. Trace `lastSeen` after each R from 0 to 5.
+18. List the active positions after R=2,4,5.
+19. Prove that `a[R]` has only one final representative mark.
+20. Prove that the sum of marks in `[L,R]` equals the distinct count.
+21. Implement a `lastSeen` HashMap with negative and extreme `int` keys.
+22. Create `[0,0]` and `[n−1,n−1]` queries and verify answers.
+23. Write input validation rejecting L>R, R≥n, L<0.
+24. Write a program printing answers in original ID order after sorting.
+25. Prove the complexity of the offline sweep including sorting queries.
+26. If q=1 and n is small, compare direct HashSet vs. offline sorting.
+27. If querying SUM on a static array, prove online prefix sum is O(1)/query.
+28. With point SETs, choose between Fenwick and Segment Tree and explain.
+29. Give a workload suited for Mo's algorithm.
+30. Present the four window-moving operations on `[curL,curR]` in Mo's.
+31. Explain why basic Mo's does not handle temporal updates.
+32. Construct a `Q1;SET;Q2` example where both queries share R yet have different answers.
+33. Give a sweep problem sorting by threshold K instead of R.
+34. Propose offline time-reversal when only deleting edges and querying connectivity.
+35. Explain what else is needed when both adding and deleting edges offline.
+36. Compare snapshots against persistent versions when online distinct is required.
+37. Implement an offline distinct oracle using HashSet.
+38. Enumerate arrays of length n≤4 over alphabet {−1,0,1} and check all queries.
+39. Exhaustively enumerate n≤6 and confirm 1,093 arrays and 19,956 queries.
+40. Exhaustively enumerate n≤5 and deterministic SETs, verifying 26,655 online range sums.
+41. Explain why HashMap expected O(1) is not an absolute worst-case bound.
+42. Replace HashMap with coordinate compression + a `lastSeen` array.
+43. Design an online distinct query solution using persistent prefix versions.
+44. Design tests ensuring the query array and input array are not mutated.
+45. Compare throughput, latency, and peak memory in streaming vs. batch systems.
+46. Explain why you cannot conclude "offline is always better than online" from a single example.
+47. Build an algorithm decision table for a dataset with specific n, q, updates, and SLA.
+48. Prove a new sort/reorder idea preserves semantics before implementing it.
 
-### Checklist cuối
+### Final checklist
 
-- Đã biết **mọi query từ trước** hay chưa?
-- Query mới có phụ thuộc **đáp án cũ** không?
-- Các phép update có làm đổi ý nghĩa từng query theo **thời gian** không?
-- Mỗi query có cần được trả **ngay** hay có thể chờ xử lý batch?
-- Nếu offline, đã gắn **original ID** và xuất theo ID chưa?
-- Nếu sweep, invariant có chứng minh đúng cho mọi trạng thái quét không?
-- Nếu query là đoạn đóng, đã xử lý **R+1** đúng ở Fenwick?
-- Có kiểm toàn bộ input, đoạn rỗng/sai, giá trị âm, trùng và giá trị lớn?
-- Có tính chi phí preprocessing, sort, RAM, latency, updates và readback trong lựa chọn kỹ thuật?
-- Có test độc lập bằng brute force trên các instance nhỏ?
-- Có phân biệt giải đúng snapshot tĩnh với xử lý chuỗi thao tác thay đổi theo thời gian?
-- Có lựa chọn baseline đơn giản như prefix sum trước khi dùng kỹ thuật offline phức tạp?
+- Are **all queries known up front**?
+- Does a new query depend on **previous answers**?
+- Do updates change each query's meaning over **time**?
+- Must each query be answered **immediately** or can it wait for batch processing?
+- If offline, have you attached **original IDs** and output by ID?
+- If sweeping, is the invariant proven for every sweep state?
+- If queries are closed ranges, is **R+1** handled correctly in Fenwick?
+- Are all inputs, empty/invalid ranges, negative values, duplicates, and large values tested?
+- Did you include preprocessing, sorting, RAM, latency, updates, and readback costs in your choice?
+- Are there independent brute-force tests on small instances?
+- Did you distinguish solving a static snapshot from handling a time-varying sequence of operations?
+- Did you consider a simple baseline like prefix sum before using complex offline techniques?
 
-**Kết luận:** xử lý **online** phù hợp khi các câu hỏi đến dần, cần phản hồi ngay hoặc truy vấn sau phụ thuộc đáp án trước; xử lý **offline** mạnh khi toàn bộ batch đã biết, có thể sắp xếp tính toán mà không thay ngữ nghĩa. Với tổng đoạn có cập nhật điểm, Fenwick online trả mỗi thao tác trong **O(log n)**. Với đếm distinct trên **mảng tĩnh**, sắp xếp query theo R, đánh dấu **lần xuất hiện cuối cùng** của mỗi giá trị và lấy tổng Fenwick cho đúng **O(q log q + (n+q) log n)** kỳ vọng, trả theo ID gốc. Quyết định đúng không dựa vào nhãn “nhanh hơn” chung chung mà dựa vào **độc lập truy vấn, trạng thái dữ liệu, ngân sách thời gian/bộ nhớ và phép chứng minh đúng của từng phương án**.
+**Conclusion:** **online** processing fits when questions arrive sequentially, immediate responses are required, or later queries depend on earlier answers; **offline** processing excels when the full batch is known and computation can be reordered without altering semantics. For range sums with point updates, an online Fenwick Tree handles each operation in **O(log n)**. For distinct counting on a **static array**, sorting queries by R, marking the **last occurrence** of each value, and summing with a Fenwick Tree runs in **O(q log q + (n+q) log n)** expected time and returns answers in original ID order. The right decision comes not from a generic "faster" label, but from **query independence, data state, time/memory budgets, and a correctness proof for each approach**.

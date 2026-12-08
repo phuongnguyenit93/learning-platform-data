@@ -1,62 +1,62 @@
-# Quản lý tệp, socket, khóa và thu dọn tài nguyên có giới hạn
+# Managing Files, Sockets, Locks, and Cleaning Up Bounded Resources
 
-Một chương trình có thể còn nhiều RAM nhưng vẫn dừng hoạt động vì **mở quá nhiều tệp**, **không đóng kết nối socket**, **giữ khóa quá lâu** hoặc **không trả kết nối về pool**. Các sự cố này có điểm chung: chương trình đã chiếm một **tài nguyên có giới hạn** nhưng chưa giải phóng đúng thời điểm.
+A program can still have plenty of RAM left and yet stop working because it **opened too many files**, **failed to close sockets**, **held a lock for too long**, or **did not return connections to a pool**. All of these incidents share one root cause: the program acquired a **bounded resource** and failed to release it at the right time.
 
-Ví dụ một nền tảng học tập mỗi lần sinh báo cáo đều mở tệp CSV. Nếu một nhánh lỗi quên đóng tệp, mỗi yêu cầu có thể giữ thêm một file handle. Sau nhiều yêu cầu, tiến trình chạm giới hạn handle/file descriptor của hệ điều hành. Một dịch vụ mạng khác có thể chấp nhận kết nối TCP nhưng không đóng socket khi khách ngắt giữa chừng. Một luồng có thể giữ mutex khi gọi API chậm, khiến các yêu cầu khác chờ hoặc dẫn tới deadlock.
+For example, a learning platform opens a CSV file every time it generates a report. If an error branch forgets to close the file, each failing request can leave an extra file handle open. After enough requests, the process hits the operating system's handle/file descriptor limit. Another network service might accept TCP connections yet fail to close the socket when a client disconnects mid-transfer. Or a thread might hold a mutex across a slow API call, forcing other requests to wait or triggering a deadlock.
 
-Quản lý tài nguyên liên kết **mô hình trạng thái**, **tính đúng chương trình**, **hệ điều hành**, **mạng**, **cơ sở dữ liệu**, **lập trình đồng thời** và **thiết kế lỗi an toàn**. Trong chương **Chương trình và bộ nhớ** của mô-đun **COMPUTER_SCIENCE_FUNDAMENTALS**, ta xây dựng mô hình vòng đời và các mẫu code giúp bảo đảm thu dọn khi chương trình gặp ngoại lệ, timeout, hủy tác vụ hoặc tranh chấp đồng thời.
+Resource management connects **state models**, **program correctness**, **operating systems**, **networking**, **databases**, **concurrency**, and **error-safe design**. In the **Programs and Memory** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, we build lifecycle models and code patterns that guarantee cleanup when a program encounters exceptions, timeouts, task cancellation, or concurrent contention.
 
-**Nguyên tắc:** Mỗi lần chiếm tài nguyên phải có **chủ sở hữu**, **phạm vi sử dụng** và **đường giải phóng** rõ ràng. Không được xem “hàm sẽ kết thúc bình thường” là lý do đủ để bỏ qua cleanup.
+**Principle:** Every resource acquisition must have a clear **owner**, **usage scope**, and **release path**. Assuming "the function will finish normally" is never a valid excuse to skip cleanup.
 
-## 1. Tài nguyên có giới hạn là gì?
+## 1. What Is a Bounded Resource?
 
-**Tài nguyên (resource)** là thứ chương trình cần chiếm hoặc quản lý để làm việc. Một số tài nguyên là đối tượng logic của runtime; nhiều tài nguyên được cấp bởi hệ điều hành hoặc hệ thống bên ngoài.
+A **resource** is something a program must acquire or manage to perform work. Some resources are logical runtime objects; many are provisioned by the operating system or external systems.
 
-| Tài nguyên | Hành động chiếm | Hành động khi dùng xong | Rủi ro khi quên |
+| Resource | Acquisition action | Action when finished | Risk when forgotten |
 | --- | --- | --- | --- |
-| Tệp/file descriptor | open tệp | close; kiểm tra flush/sync theo mục tiêu | Cạn handle, lỗi ghi đệm |
-| Socket TCP/UDP | socket/connect/accept | close; kết thúc giao thức nếu cần | Cạn descriptor, giữ kết nối |
-| Mutex/lock | acquire | release đúng giao thức | Chờ vô hạn, deadlock |
-| Semaphore permit | acquire một suất | release suất đã giữ | Cạn khả năng nhận việc |
-| Kết nối DB trong pool | borrow connection | Trả đúng pool | Cạn pool, request treo |
-| Transaction | BEGIN | COMMIT/ROLLBACK | Khóa tồn đọng, trạng thái không rõ |
-| Luồng/tác vụ/tiến trình | start/spawn | join/await/cancel/terminate theo hợp đồng | CPU/RAM/handle bị giữ |
-| Bộ nhớ quản lý thủ công | malloc/new/mmap | free/delete/munmap tương ứng | Rò rỉ hoặc lỗi truy cập bộ nhớ |
-| Subscription/listener | Đăng ký callback | unsubscribe/remove listener | Xử lý lặp, giữ tham chiếu |
-| Tệp tạm | Tạo artifact trung gian | Xóa hoặc bàn giao | Chiếm đĩa, rò rỉ thông tin |
+| File / file descriptor | open file | close; check flush/sync per goal | Handle exhaustion, buffered write failure |
+| TCP/UDP socket | socket/connect/accept | close; finish protocol cleanly if needed | Descriptor exhaustion, lingering connections |
+| Mutex / lock | acquire | release per protocol | Indefinite waiting, deadlock |
+| Semaphore permit | acquire a slot | release held slot | Capacity starvation |
+| DB connection in a pool | borrow connection | Return to pool | Pool exhaustion, hanging requests |
+| Transaction | BEGIN | COMMIT/ROLLBACK | Lingering locks, unclear state |
+| Thread / task / process | start/spawn | join/await/cancel/terminate per contract | Retained CPU/RAM/handles |
+| Manually managed memory | malloc/new/mmap | corresponding free/delete/munmap | Leaks or memory access errors |
+| Subscription / listener | Register callback | unsubscribe/remove listener | Duplicate handling, retained references |
+| Temporary file | Create intermediate artifact | Delete or hand off | Disk consumption, information exposure |
 
-**Không phải mọi tài nguyên có cách giải phóng giống nhau.** Đóng socket là kết thúc quyền dùng handle ở tiến trình, không bảo đảm mọi trạng thái TCP trên mạng biến mất ngay. Release lock không phải commit transaction. Đóng file không mặc nhiên nghĩa dữ liệu bền vững qua mất điện.
+**Not all resources are released the same way.** Closing a socket ends the process's authority to use that handle; it does not guarantee every TCP state across the network disappears instantly. Releasing a lock is not committing a transaction. Closing a file does not automatically mean the data is durable across a power loss.
 
-### 1.1. Bộ nhớ heap và tài nguyên hệ điều hành khác nhau
+### 1.1. Heap Memory and OS Resources Are Different
 
-Trong môi trường có **garbage collector (GC)**, runtime có thể tự thu hồi bộ nhớ của object không còn tham chiếu. Nhưng việc thu hồi object không đảm bảo file/socket được đóng **kịp thời**, hoặc transaction đã được commit theo ý nghiệp vụ.
+In environments with a **garbage collector (GC)**, the runtime can automatically reclaim memory of unreferenced objects. Yet object reclamation does not ensure a file or socket is closed **promptly**, or that a transaction was committed as intended.
 
-Thời điểm GC chạy trong nhiều runtime **không tất định**. Object bọc socket có thể tồn tại lâu sau khi code đã ngừng sử dụng; finalizer có thể không chạy trước khi tiến trình chấm dứt bất thường.
+GC timing in many runtimes is **non-deterministic**. An object wrapping a socket can survive long after code stopped using it; a finalizer might not even run if the process terminates abnormally.
 
-**Phân biệt:**
-- Thu hồi **bộ nhớ của đối tượng**.
-- Giải phóng **quyền sở hữu tài nguyên bên ngoài**.
-- Hoàn thành **tác dụng phụ có cam kết**, ví dụ flush, commit, gửi thông điệp.
+**Distinguish:**
+- Reclaiming **object memory**.
+- Releasing **ownership of an external resource**.
+- Completing **committed side effects**, such as flushing, committing, or sending messages.
 
-Ba việc liên quan nhưng **không tương đương**.
+These three actions are related, **not equivalent**.
 
-### 1.2. Các giới hạn là đa chiều
+### 1.2. Limits Are Multidimensional
 
-Một dịch vụ có thể đủ RAM nhưng không mở được descriptor; hoặc đủ descriptor nhưng hết kết nối pool DB; hoặc có socket nhưng thiếu băng thông, CPU hoặc khả năng nhận request.
+A service may have enough RAM yet fail to open a descriptor; have enough descriptors yet exhaust the DB connection pool; or have sockets available yet lack bandwidth, CPU, or request-handling capacity.
 
-Mô hình một loại tài nguyên:
+Model of a single resource type:
 
 \[
 0\le U(t)\le C,
 \]
 
-với \(U(t)\) là số tài nguyên đang chiếm tại thời điểm t và C là năng lực tối đa trong môi trường đang xét. Một yêu cầu thực tế có thể cùng lúc chiếm socket, kết nối DB, worker slot và bộ nhớ. Tăng C của một loại không tự giải quyết nghẽn ở các loại còn lại.
+where \(U(t)\) is the number of resources currently held at time \(t\) and \(C\) is the maximum capacity in the environment under consideration. A single real request may simultaneously occupy a socket, a DB connection, a worker slot, and memory. Raising \(C\) for one type does not automatically resolve bottlenecks in the others.
 
-Giới hạn file descriptor/handle **phụ thuộc hệ điều hành, cấu hình và chính sách**; không có một con số áp dụng cho mọi máy.
+File descriptor/handle limits **depend on the operating system, configuration, and policy**; there is no universal number across all machines.
 
-## 2. Vòng đời tài nguyên: acquire, use, release
+## 2. Resource Lifecycle: Acquire, Use, Release
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
           Acquire
@@ -71,36 +71,36 @@ Unowned ----------> Owned / Active
                      Released
 ~~~
 
-Có thêm các nhánh lỗi:
+There are also error branches:
 
 ~~~text
-Acquire thất bại  -> không sở hữu tài nguyên vừa xin
-Use thất bại      -> vẫn cần cleanup tài nguyên đã cấp
-Release thất bại  -> phải có chính sách báo lỗi/khôi phục
+Acquire fails -> no newly requested resource is owned
+Use fails     -> acquired resource still needs cleanup
+Release fails -> must have an error-reporting/recovery policy
 ~~~
 
-Đối với pool, release có thể nghĩa **trả kết nối về pool**, không phải đóng kết nối vật lý. Với lock, release là bỏ quyền độc chiếm, không phải hủy đối tượng mutex.
+For a pool, release may mean **returning the connection to the pool**, rather than closing the physical connection. For a lock, release means relinquishing exclusive access, not destroying the mutex object.
 
-### 2.1. Những bất biến về quyền sở hữu
+### 2.1. Ownership Invariants
 
-Trong một phạm vi quản lý handle, cần giữ:
+Within a handle-management scope, maintain:
 
-1. **Không sử dụng trước khi acquire thành công.**
-2. **Không sử dụng sau release**, trừ khi acquire lại theo hợp đồng.
-3. **Mỗi acquire thành công có đường release**, kể cả exception/return sớm.
-4. **Không release tài nguyên không sở hữu** khi không được phép bàn giao quyền.
-5. **Không đóng tài nguyên chia sẻ trong lúc thành phần khác còn dùng** nếu không có đồng bộ.
-6. **Khi bàn giao quyền, bên nhận phải biết nghĩa vụ giải phóng.**
+1. **Never use before acquire succeeds.**
+2. **Never use after release**, unless reacquired by contract.
+3. **Every successful acquire has a release path**, including exceptions and early returns.
+4. **Never release an unowned resource** when no authority was transferred.
+5. **Never close a shared resource while another component still uses it** without synchronization.
+6. **When transferring ownership, the receiver must know its obligation to release.**
 
-Có thể phát biểu yêu cầu vòng đời:
+The lifecycle requirement can be stated as:
 
 \[
 Acquire(r)\Rightarrow Eventually\,Release(r),
 \]
 
-trong những điều kiện runtime còn khả năng thực hiện cleanup. Đây không phải bảo đảm tuyệt đối khi tiến trình bị kill cứng, mất điện hoặc thiết bị hỏng.
+under conditions where the runtime remains able to run cleanup. This is not an absolute guarantee under hard process kills, power loss, or hardware failure.
 
-### 2.2. Mẫu không an toàn: chỉ cleanup ở đường thành công
+### 2.2. Unsafe Pattern: Cleanup Only on the Happy Path
 
 ~~~python
 def read_bad(path: str) -> str:
@@ -110,9 +110,9 @@ def read_bad(path: str) -> str:
     return data
 ~~~
 
-Nếu file.read() ném exception, dòng close sẽ bị bỏ qua. Một return sớm hoặc nhánh lỗi khác cũng có thể khiến tài nguyên không được đóng theo kế hoạch.
+If `file.read()` raises an exception, the `close` line is skipped. An early `return` or another error branch can likewise leave the resource unclosed.
 
-### 2.3. Mẫu an toàn: phạm vi sở hữu
+### 2.3. Safe Pattern: Scoped Ownership
 
 ~~~python
 def read_text(path: str) -> str:
@@ -120,11 +120,11 @@ def read_text(path: str) -> str:
         return file.read()
 ~~~
 
-with tạo **phạm vi sở hữu**: khi rời khối bình thường hoặc bởi exception Python thông thường, context manager thực thi phần exit/cleanup.
+`with` creates an **ownership scope**: whether leaving the block normally or via a standard Python exception, the context manager runs its exit/cleanup logic.
 
-Điều này không bảo đảm **phép đọc thành công**. Exception vẫn có thể phát ra, nhưng đường thu dọn được xác định.
+This does not guarantee the **read itself succeeds**. Exceptions can still propagate, but the cleanup path is deterministic.
 
-### 2.4. Phân biệt lỗi khi acquire và lỗi khi sử dụng
+### 2.4. Distinguishing Acquire Failures From Usage Failures
 
 ~~~python
 def process(path: str) -> str:
@@ -132,15 +132,15 @@ def process(path: str) -> str:
         return file.read().strip()
 ~~~
 
-Nếu open lỗi, chưa có file hợp lệ để đóng. Nếu open thành công nhưng read lỗi, context manager sẽ gọi thao tác đóng khi thoát khối.
+If `open` fails, no valid file handle exists to close. If `open` succeeds and `read` fails, the context manager invokes the close step on block exit.
 
-Trường hợp khó hơn là acquire **nhiều tài nguyên liên tiếp**: nếu tài nguyên thứ hai thất bại, tài nguyên thứ nhất vẫn phải được giải phóng.
+A harder case is acquiring **multiple resources sequentially**: if acquiring the second fails, the first must still be released.
 
-## 3. Quyền sở hữu, alias và hợp đồng API
+## 3. Ownership, Aliases, and API Contracts
 
-Một handle có thể được gán cho nhiều tên hoặc truyền qua nhiều hàm. Cần phân biệt **tham chiếu tới đối tượng** với **quyền đóng tài nguyên**.
+A handle can be assigned to multiple names or passed through several functions. Distinguish **referencing an object** from **owning the right to close a resource**.
 
-### 3.1. Một socket, nhiều tên
+### 3.1. One Socket, Multiple Names
 
 ~~~python
 import socket
@@ -153,19 +153,19 @@ sock.close()
 assert alias.fileno() == -1
 ~~~
 
-sock và alias là hai tên cùng tham chiếu một đối tượng socket. Đóng qua sock khiến alias không còn một socket hợp lệ để tiếp tục thao tác. Không thể dùng quy ước “hàm nào nhận handle thì có thể tự đóng” khi không xác định ownership.
+`sock` and `alias` are two names referencing the same socket object. Closing via `sock` leaves `alias` no longer holding a valid socket for further operations. One cannot adopt a convention like "any function that receives a handle may close it" without defining ownership.
 
-### 3.2. Owned, borrowed và transferred
+### 3.2. Owned, Borrowed, and Transferred
 
-| Vai trò | Quyền điển hình | Trách nhiệm |
+| Role | Typical rights | Responsibility |
 | --- | --- | --- |
-| **Owned** | Sử dụng và quyết định vòng đời | Cleanup khi không còn cần |
-| **Borrowed** | Sử dụng trong phạm vi được cấp | Không tự đóng tài nguyên của chủ |
-| **Transferred** | Nhận quyền sở hữu được bàn giao | Bên nhận chịu nghĩa vụ giải phóng |
+| **Owned** | Use and govern lifecycle | Cleanup when no longer needed |
+| **Borrowed** | Use within granted scope | Do not close the owner's resource |
+| **Transferred** | Receive handed-off ownership | Receiver assumes release obligation |
 
-Trong C++/Rust, kiểu và cơ chế ownership thể hiện được một số quy tắc tại thời điểm biên dịch. Trong Python/JavaScript, truyền một tham chiếu thường **không tự thể hiện việc chuyển quyền**, nên API và tài liệu phải rõ ràng.
+In C++/Rust, types and ownership rules express part of this at compile time. In Python/JavaScript, passing a reference usually **does not communicate ownership transfer**, so APIs and documentation must be explicit.
 
-### 3.3. Trả handle ra ngoài khối with
+### 3.3. Returning a Handle Out of a `with` Block
 
 ~~~python
 def return_closed_file(path: str):
@@ -173,9 +173,9 @@ def return_closed_file(path: str):
         return file
 ~~~
 
-Hàm trả tham chiếu tới file, nhưng khi return rời khối, file đã bị đóng. Bên gọi có object **không còn dùng để đọc**. Có thể thiết kế tốt hơn bằng cách trả nội dung đã xử lý, để bên gọi sở hữu with, hoặc trả một context manager mà bên gọi sử dụng trong phạm vi riêng.
+The function returns a reference to `file`, but when `return` exits the block, the file is already closed. The caller receives an object **that can no longer be read**. Better designs return the processed content, let the caller own the `with` block, or return a context manager the caller enters in its own scope.
 
-### 3.4. Phân biệt hàm mượn và hàm mở
+### 3.4. Distinguishing Borrowing Functions From Opening Functions
 
 ~~~python
 def count_lines(file) -> int:
@@ -187,17 +187,17 @@ def count_lines_in_path(path: str) -> int:
         return count_lines(file)
 ~~~
 
-count_lines **mượn** file, không đóng; count_lines_in_path **mở và sở hữu** file, rồi đóng. Bên gọi biết chính xác hàm nào chịu trách nhiệm vòng đời.
+`count_lines` **borrows** `file` and does not close it; `count_lines_in_path` **opens and owns** `file`, then closes it. The caller knows exactly which function manages the lifecycle.
 
-### 3.5. Handle số nguyên không phải định danh tồn tại mãi
+### 3.5. Integer Handles Are Not Permanent Identifiers
 
-Trong một số hệ điều hành, descriptor là **một số nguyên do tiến trình quản lý**. Sau close, hệ điều hành có thể cấp lại cùng con số cho một tài nguyên khác. Nếu chương trình giữ descriptor cũ và vô tình dùng nó sau close, có thể thao tác lên **tài nguyên mới**, không đơn thuần là một thao tác vô hại.
+In some operating systems, a descriptor is **a per-process integer**. After `close`, the OS can reassign that same integer to a different resource. If a program retains the old descriptor and accidentally uses it after closing, it can operate on **the new resource**, rather than being a harmless no-op.
 
-Bởi vậy phải tránh **double-close**, use-after-close và lưu trữ descriptor thô không có ownership rõ ràng. Với code hệ thống, một cơ chế wrapper/RAII hoặc quyền sở hữu duy nhất giúp giảm rủi ro.
+Therefore, avoid **double-close**, use-after-close, and storing raw descriptors without clear ownership. In systems code, RAII/wrapper types or unique ownership greatly reduce this risk.
 
-## 4. Thu dọn có cấu trúc trong Python: with và try/finally
+## 4. Structured Cleanup in Python: `with` and `try/finally`
 
-### 4.1. try/finally
+### 4.1. `try/finally`
 
 ~~~python
 def read_with_finally(path: str) -> str:
@@ -208,25 +208,25 @@ def read_with_finally(path: str) -> str:
         file.close()
 ~~~
 
-finally được chạy khi luồng điều khiển rời try qua đường bình thường, return hay exception Python thông thường. Đây là cách viết rõ cleanup không phụ thuộc đường thành công. Với tài nguyên hỗ trợ context manager, with thường ngắn hơn.
+`finally` runs when control leaves `try` normally, via `return`, or via a standard Python exception. This explicitly separates cleanup from the success path. For resources supporting context managers, `with` is usually cleaner.
 
-### 4.2. Context manager có enter và exit
+### 4.2. Context Managers With Enter and Exit
 
-Về mặt ý tưởng:
+Conceptually:
 
 ~~~text
 manager.__enter__()
     |
     v
-thực hiện công việc trong phạm vi
+perform work within scope
     |
     v
-manager.__exit__(thông tin exception nếu có)
+manager.__exit__(exception info if any)
 ~~~
 
-Đây không phải toàn bộ ngữ nghĩa của with. Phương thức __exit__ nhận thông tin lỗi; nếu nó trả truthy cho một exception, exception có thể **bị suppress**. Không nên vô tình nuốt lỗi chỉ để cleanup.
+This is not the entirety of `with` semantics. The `__exit__` method receives error information; if it returns a truthy value for an exception, the exception can be **suppressed**. Never accidentally swallow errors just for the sake of cleanup.
 
-### 4.3. Context manager tự định nghĩa
+### 4.3. Custom Context Managers
 
 ~~~python
 from contextlib import contextmanager
@@ -242,12 +242,12 @@ def traced_section(name: str):
 
 
 with traced_section("parse-report"):
-    print("Đang xử lý")
+    print("Processing")
 ~~~
 
-Khối finally được gọi khi thoát phạm vi trong những trường hợp Python thông thường. print vẫn là tác dụng phụ và có thể thất bại do I/O; việc log thành công không chứng minh nghiệp vụ thành công.
+The `finally` block executes when leaving scope under normal Python conditions. Note that `print` itself is a side effect and can fail with I/O errors; logging success does not prove business logic succeeded.
 
-### 4.4. Vì sao không dựa vào __del__?
+### 4.4. Why Not Rely on `__del__`?
 
 ~~~python
 class FileHolderBad:
@@ -258,32 +258,32 @@ class FileHolderBad:
         self.file.close()
 ~~~
 
-**Không nên dùng mẫu này làm cơ chế chính**: finalization phụ thuộc runtime, chu kỳ tham chiếu, thời điểm GC và tiến trình shutdown. __del__ có thể gặp lỗi. Dùng with, try/finally hoặc kiểu quản lý ownership có cleanup xác định.
+**Do not use this pattern as the primary mechanism:** finalization depends on the runtime, reference cycles, GC timing, and shutdown order. `__del__` itself can fail. Use `with`, `try/finally`, or an ownership pattern with deterministic cleanup.
 
-### 4.5. Cleanup cũng có giới hạn
+### 4.5. Cleanup Also Has Limits
 
-Khi mất điện, bị kill không thể xử lý hoặc runtime gặp sự cố nghiêm trọng, cleanup trong mã nguồn có thể **không chạy**. Hệ điều hành thường thu hồi tài nguyên tiến trình khi tiến trình thật sự chấm dứt, nhưng hệ thống bên ngoài có thể còn trạng thái cần timeout, lease, heartbeat hoặc phục hồi.
+On power loss, an uncatchable kill signal, or a severe runtime crash, cleanup in source code may **fail to run**. The operating system typically reclaims process-local resources when a process genuinely terminates, yet external systems may still hold state requiring timeouts, leases, heartbeats, or recovery.
 
-Đối với file/DB, **thu hồi handle không giống dữ liệu đã commit hay ghi bền vững**. Cần chính sách flush/sync, transaction hoặc giao thức phù hợp.
+For files and databases, **reclaiming a handle is not the same as committed or durable data**. You need appropriate flush/sync policies, transactions, or protocols.
 
-## 5. Tệp: open, read, write, close và lỗi I/O
+## 5. Files: Open, Read, Write, Close, and I/O Errors
 
-Tệp là tài nguyên quen thuộc nhưng dễ bị quản lý sai: không chỉ có **handle**, mà còn **chế độ mở**, **vị trí đọc/ghi**, **buffer**, **encoding** và **tác dụng bền vững** trên hệ thống tệp.
+Files are familiar resources yet easily mismanaged: there is not only the **handle**, but also the **open mode**, **read/write position**, **buffering**, **encoding**, and **durability semantics** on the filesystem.
 
-### 5.1. Chọn đúng chế độ mở
+### 5.1. Choosing the Right Open Mode
 
-| Mode Python | Ý nghĩa thường gặp | Điều cần nhớ |
+| Python mode | Common meaning | What to remember |
 | --- | --- | --- |
-| r | Đọc tệp đã có | Lỗi nếu không tồn tại |
-| w | Tạo mới hoặc truncate để ghi | Có thể làm mất nội dung cũ ngay khi mở |
-| a | Ghi nối tiếp cuối tệp | Không dùng để thay thế toàn nội dung |
-| x | Chỉ tạo nếu chưa có | Không ghi đè tệp đã tồn tại |
-| rb / wb | Đọc/ghi bytes | Không tự giải mã hoặc mã hóa text |
-| r+ / w+ | Đọc và ghi theo mode | Quy tắc truncate/vị trí tệp khác nhau |
+| `r` | Read existing file | Errors if nonexistent |
+| `w` | Create new or truncate for writing | Can wipe old content immediately upon open |
+| `a` | Append to end of file | Not for replacing entire content |
+| `x` | Create only if nonexistent | Does not overwrite existing file |
+| `rb` / `wb` | Read/write bytes | Does not decode or encode text automatically |
+| `r+` / `w+` | Read and write per mode | Truncation and file-position rules differ |
 
-Mở bằng mode w để “kiểm tra trước xem tệp có ghi được không” có thể làm mất dữ liệu. Chế độ mở là một phần **hợp đồng tác dụng phụ**, không phải chỉ tham số kỹ thuật.
+Opening with mode `w` just to "test whether a file is writable" can destroy data. The open mode is part of the **side-effect contract**, not a minor technical flag.
 
-### 5.2. Đọc văn bản và encoding
+### 5.2. Reading Text and Encoding
 
 ~~~python
 def read_utf8(path: str) -> str:
@@ -291,9 +291,9 @@ def read_utf8(path: str) -> str:
         return file.read()
 ~~~
 
-Nếu tệp không chứa UTF-8 hợp lệ, phép đọc có thể gây UnicodeDecodeError. Không nên chọn errors="ignore" chỉ để bỏ qua byte lỗi khi dữ liệu cần chính xác. Hệ thống phải quyết định **từ chối, thay thế ký tự hay xử lý định dạng khác**.
+If the file does not contain valid UTF-8, reading can raise `UnicodeDecodeError`. Do not pick `errors="ignore"` merely to drop invalid bytes when data accuracy matters. The system must decide whether to **reject, replace characters, or handle another format**.
 
-Đối với tệp lớn, read() toàn bộ có thể làm chiếm nhiều RAM. Có thể duyệt theo dòng trong đúng phạm vi:
+For large files, reading the entire file via `read()` can consume large amounts of RAM. Iterating line by line within scope helps:
 
 ~~~python
 def count_nonempty_lines(path: str) -> int:
@@ -305,9 +305,9 @@ def count_nonempty_lines(path: str) -> int:
     return count
 ~~~
 
-Đọc theo dòng giúp tránh giữ **toàn bộ nội dung** trong bộ nhớ, nhưng một dòng đơn lẻ cực dài vẫn có thể tạo áp lực bộ nhớ. Với đầu vào không tin cậy, có thể cần giới hạn kích thước và cách đọc theo khối.
+Line-by-line reading avoids keeping **the entire content** in memory, though a single extremely long line can still pressure RAM. For untrusted inputs, you may need size bounds and chunked reads.
 
-### 5.3. Ghi tệp và close không tự bảo đảm durability
+### 5.3. Writing and Closing Do Not Automatically Guarantee Durability
 
 ~~~python
 def write_report(path: str, content: str) -> None:
@@ -315,18 +315,18 @@ def write_report(path: str, content: str) -> None:
         file.write(content)
 ~~~
 
-with giúp đóng file khi rời khối; close thường xử lý buffer của đối tượng file. Nhưng **write/close thành công không đồng nghĩa dữ liệu vẫn nguyên vẹn qua mất điện**, và mode w có thể đã truncate tệp trước khi ghi đủ nội dung mới.
+`with` closes the file on exit; `close` usually flushes the file object's user-space buffer. Yet **successful write/close does not mean data survives a power failure**, and mode `w` may already have truncated the old file before the new content finished writing.
 
-Có thể phân biệt:
+Distinguish these layers:
 
-1. **Buffer cấp chương trình** nhận bytes.
-2. **Hệ điều hành** tiếp nhận yêu cầu ghi, có thể giữ trong page cache.
-3. **Thiết bị lưu trữ** xác nhận tính bền vững theo giao thức và hệ thống tệp.
-4. **Ứng dụng** kiểm tra tính nhất quán logic của toàn bộ dữ liệu.
+1. **Program-level buffer** receives bytes.
+2. **Operating system** accepts write requests, potentially holding them in the page cache.
+3. **Storage device** confirms persistence according to its protocol and filesystem.
+4. **Application** verifies logical consistency of the whole dataset.
 
-Các tầng có thể xác nhận ở thời điểm khác nhau. flush() thường đưa buffer của lớp file xuống tầng dưới; os.fsync() yêu cầu đồng bộ descriptor theo giao thức OS; không phải tất cả thiết bị, FS hoặc loại tệp đều có cùng bảo đảm.
+These layers acknowledge completion at different times. `flush()` typically pushes the file object's buffer down to the underlying layer; `os.fsync()` requests syncing the descriptor per OS semantics; not all devices, filesystems, or file types offer identical guarantees.
 
-### 5.4. flush và fsync: hai cam kết khác nhau
+### 5.4. `flush` vs. `fsync`: Two Different Commitments
 
 ~~~python
 import os
@@ -339,83 +339,82 @@ def write_and_request_sync(path: str, data: bytes) -> None:
         os.fsync(file.fileno())
 ~~~
 
-Đây là ví dụ yêu cầu đồng bộ **nội dung tệp** sau khi ghi; nó có thể ném OSError. Mức bảo đảm thực tế phụ thuộc hệ điều hành, hệ thống tệp và phần cứng.
+This example requests synchronizing **file contents** after writing; it can raise `OSError`. Actual durability guarantees depend on the OS, filesystem, and hardware.
 
-Nếu chương trình thay thế một tệp quan trọng bằng tệp mới qua rename/replace, độ bền của **thay đổi tên trong thư mục** có thể cần cơ chế đồng bộ metadata/thư mục riêng tùy nền tảng. Không nên đồng nhất “đã fsync file” với “toàn bộ giao dịch cập nhật nhiều tệp luôn bền vững”.
+If a program replaces a critical file via rename/replace, durability of the **directory entry change** may require separate directory/metadata syncing depending on the platform. Do not equate "called fsync on a file" with "multi-file updates are transactionally durable".
 
-### 5.5. Ghi tạm rồi thay thế
+### 5.5. Write-Temporary-Then-Replace
 
-Giả sử cần tạo một tệp cấu hình hoàn chỉnh, tránh trường hợp độc giả thấy một tệp mới chỉ được ghi một nửa. Một chiến lược phổ biến:
+Suppose you need to write a complete configuration file so readers never observe a half-written file. A common strategy:
 
 ~~~text
-1. Tạo tệp tạm ở cùng filesystem/thư mục phù hợp.
-2. Ghi toàn bộ nội dung mới.
-3. Flush và sync theo yêu cầu durability.
-4. Đóng tệp tạm.
-5. Thay thế tệp đích bằng thao tác replace/rename phù hợp.
-6. Nếu cần độ bền sau crash, xử lý sync metadata thư mục
-   theo nền tảng.
-7. Xóa tệp tạm còn sót nếu thất bại, theo chính sách.
+1. Create a temporary file on the appropriate same filesystem/directory.
+2. Write the entire new content.
+3. Flush and sync according to durability requirements.
+4. Close the temporary file.
+5. Replace the target file with an appropriate replace/rename operation.
+6. If crash durability is required, sync directory metadata per platform.
+7. Remove leftover temporary files on failure per policy.
 ~~~
 
-**Atomic replace** (khi nền tảng và điều kiện cho phép) giúp người đọc nhìn thấy **phiên bản cũ hoặc phiên bản mới**, thay vì nội dung một phần trong tệp đích. Nhưng atomicity của thao tác thay tên **khác** durability qua mất điện, và không phải mọi mạng filesystem, cross-device move hoặc trường hợp Windows/POSIX có cùng quy tắc.
+**Atomic replace** (where platform and conditions allow) lets readers observe **either the old version or the new version**, instead of partial contents in the target file. However, rename atomicity **differs** from power-loss durability, and not all network filesystems, cross-device moves, or Windows/POSIX cases follow identical rules.
 
-Cũng cần bảo đảm quyền, ownership, metadata, symlink, đường dẫn và bảo mật tệp tạm được xử lý đúng. Không tùy tiện ghi đè tệp ngoài phạm vi được phép.
+You must also ensure permissions, ownership, metadata, symlinks, paths, and temporary-file security are handled properly. Never blindly overwrite files outside authorized scope.
 
-### 5.6. Lỗi ghi hoặc đóng cũng là lỗi cần báo
+### 5.6. Write or Close Errors Must Also Be Reported
 
-Một lỗi I/O có thể xuất hiện **muộn** khi flush hoặc close, do dữ liệu được buffer. Nếu exception trong cleanup che exception xử lý chính, việc chẩn đoán khó hơn.
+An I/O error can surface **late** during `flush` or `close` because data was buffered. If an exception during cleanup masks the primary processing exception, diagnosis becomes harder.
 
-Hợp đồng của một tác vụ ghi tệp quan trọng cần chỉ ra:
+The contract for an important file-writing task should specify:
 
-- Khi nào tác vụ được báo thành công?
-- Có dữ liệu nào đã được ghi một phần không?
-- Khi lỗi, kết quả trên đĩa là gì?
-- Có thể retry mà không gây trùng hoặc ghi đè sai không?
-- Có phải ghi lại cả lỗi chính và lỗi cleanup không?
+- When is the operation reported as successful?
+- Could partial data have been written?
+- On error, what state remains on disk?
+- Is retry safe without duplicating or mis-overwriting data?
+- Should both primary and cleanup errors be recorded?
 
-**Đóng tài nguyên là việc cần làm; nó không phải giấy chứng nhận toàn bộ nghiệp vụ đã thành công.**
+**Closing a resource is necessary; it is not a certificate that the entire business operation succeeded.**
 
-## 6. File descriptor, handle và hiện tượng rò rỉ
+## 6. File Descriptors, Handles, and Leaks
 
-File descriptor (thường là một số nguyên trong tiến trình trên POSIX) và handle (khái niệm khác nhau ở các hệ điều hành) giúp chương trình tham chiếu tài nguyên do kernel quản lý. Socket có thể tiêu thụ một descriptor/handle tương tự file.
+A file descriptor (commonly a per-process integer on POSIX) and a handle (whose exact semantics vary across operating systems) let a program reference kernel-managed resources. Sockets consume descriptors/handles similarly to files.
 
-### 6.1. Rò rỉ tài nguyên khác rò rỉ bộ nhớ thông thường
+### 6.1. Resource Leaks Differ From Ordinary Memory Leaks
 
-Một chương trình có thể giữ rất ít đối tượng Python nhưng liên tục mở tệp/sockets mà không đóng. Khi tiến trình chạm giới hạn descriptor, việc mở tiếp có thể thất bại với lỗi tương đương **too many open files** trên môi trường áp dụng.
+A program might retain very few Python objects yet continually open files or sockets without closing them. Once the process reaches the descriptor limit, further opens fail with errors equivalent to **too many open files** on the platform.
 
-Các hậu quả:
+Consequences include:
 
-- Không mở được log khi cần chẩn đoán.
-- Không nhận thêm kết nối mới.
-- Thao tác DNS hoặc kết nối DB thất bại.
-- Một số tài nguyên dùng gián tiếp cũng không được cấp.
-- Dịch vụ có thể suy giảm dần theo tải dù CPU còn rảnh.
+- Inability to open logs when needed for diagnostics.
+- Inability to accept new connections.
+- DNS lookups or DB connections failing.
+- Indirectly used resources failing to allocate.
+- Gradual service degradation under load even when CPU is idle.
 
-Nếu chỉ tăng giới hạn descriptor mà không sửa nguyên nhân, rò rỉ có thể tiếp tục đến một giới hạn mới.
+Raising the descriptor limit without fixing the leak merely postpones failure until the higher limit is reached.
 
-### 6.2. Cách một lỗ rò hình thành theo lưu lượng
+### 6.2. How a Leak Builds Up With Traffic
 
-Giả sử mỗi yêu cầu quên đóng trung bình một descriptor và không có cơ chế khác dọn chúng. Sau r yêu cầu:
+Suppose each request forgets to close one descriptor on average and nothing else reclaims them. After \(r\) requests:
 
 \[
 U(r)=U_0+r.
 \]
 
-Nếu C là giới hạn hiện hữu, số yêu cầu trước khi đạt giới hạn xấp xỉ:
+If \(C\) is the prevailing limit, the approximate number of requests before hitting the limit is:
 
 \[
 r_{\max}\approx C-U_0.
 \]
 
-Đây là **mô hình lý tưởng hóa**, không phản ánh đầy đủ GC, giới hạn theo loại, descriptor bị tái sử dụng hoặc tài nguyên đã mở đồng thời. Nhưng nó cho thấy rò rỉ tỷ lệ theo số yêu cầu sẽ tích lũy ngay cả khi mỗi yêu cầu chạy rất nhanh.
+This is an **idealized model**; it does not reflect GC, per-type limits, descriptor reuse, or concurrent open resources. Yet it shows how a per-request leak accumulates even when every request completes quickly.
 
-### 6.3. Cấp nhiều tài nguyên và thất bại ở giữa
+### 6.3. Acquiring Multiple Resources and Failing Midway
 
 ~~~python
 def unsafe_two_files(path_a: str, path_b: str):
     first = open(path_a, "rb")
-    second = open(path_b, "rb")   # Nếu lỗi, first không được đóng.
+    second = open(path_b, "rb")   # If this fails, first is never closed.
     try:
         return first.read(), second.read()
     finally:
@@ -423,9 +422,9 @@ def unsafe_two_files(path_a: str, path_b: str):
         first.close()
 ~~~
 
-Nếu open(path_b) thất bại **trước khi vào try**, finally không được thực thi. Cách viết này có lỗ rò dù tác giả đã nhớ finally.
+If `open(path_b)` fails **before entering `try`**, `finally` never runs. This version leaks despite the author remembering `finally`.
 
-Sửa bằng **with lồng** hoặc ExitStack:
+Fix it with **nested `with` blocks** or `ExitStack`:
 
 ~~~python
 def read_two_files(path_a: str, path_b: str):
@@ -434,37 +433,37 @@ def read_two_files(path_a: str, path_b: str):
             return first.read(), second.read()
 ~~~
 
-Nếu mở second lỗi, khối with của first vẫn được thoát, giúp đóng first. Đây là ví dụ quan trọng: **cleanup phải được gắn ngay sau mỗi acquire thành công**, không đợi đến khi cấp xong tất cả.
+If opening `second` fails, `first`'s `with` block exits cleanly and closes `first`. This illustrates a vital rule: **attach cleanup immediately after each successful acquire**, rather than waiting until all acquisitions finish.
 
-### 6.4. Không đóng thứ mà mình chỉ mượn
+### 6.4. Do Not Close What You Only Borrow
 
-Một hàm nhận file đã mở:
+A function accepting an already-open file:
 
 ~~~python
 def first_line(file) -> str:
     return file.readline()
 ~~~
 
-Hàm này thường **không nên tự đóng file** nếu bên gọi vẫn cần các dòng tiếp theo. Nếu đóng, nó phá vòng đời thuộc trách nhiệm bên gọi. Trường hợp hàm được thiết kế để **nhận quyền sở hữu** cần được ghi rõ, như hàm consume_and_close hoặc dùng object biểu diễn ownership.
+This function normally **should not close `file`** if the caller still needs subsequent lines. Closing it breaks the caller's lifecycle management. Functions meant to **take ownership** should make that explicit, e.g., `consume_and_close` or an ownership-transferring wrapper.
 
-### 6.5. Dấu hiệu vận hành và cách quan sát
+### 6.5. Operational Signs and Observability
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số descriptor/handle mở theo thời gian.
-- Số socket hoạt động và socket theo trạng thái TCP.
-- Số connection đang mượn trong pool, số request phải chờ.
-- Tỷ lệ lỗi mở tệp/kết nối mới.
-- Số tác vụ treo hoặc timeout khi chờ một resource.
-- Dung lượng tệp tạm và số artifact tồn dư.
+- Open descriptors/handles over time.
+- Active sockets and sockets by TCP state.
+- Borrowed pool connections and queued requests.
+- Error rates when opening files or new connections.
+- Hanging tasks or timeouts waiting for resources.
+- Temporary file disk usage and leftover artifacts.
 
-Công cụ chẩn đoán thay đổi theo hệ điều hành và runtime. Trên một số hệ POSIX có thể kiểm tra descriptor tiến trình qua giao diện hệ điều hành hoặc công cụ quản lý tiến trình; trên Windows dùng các công cụ handle thích hợp. **Không được suy rằng một số lượng socket ở trạng thái TIME_WAIT đồng nghĩa có rò rỉ ứng dụng**: TIME_WAIT là một phần bình thường của TCP sau khi đóng kết nối, cần phân tích ngữ cảnh và xu hướng.
+Diagnostic tools depend on the OS and runtime. On many POSIX systems you can inspect process descriptors via OS interfaces or process tools; on Windows use appropriate handle utilities. **Do not assume sockets in `TIME_WAIT` automatically indicate an application leak:** `TIME_WAIT` is a normal TCP state after closing connections, requiring context and trend analysis.
 
-## 7. Socket: tạo, kết nối, trao đổi và đóng
+## 7. Sockets: Creating, Connecting, Exchanging, and Closing
 
-Socket là tài nguyên kết nối chương trình với mạng. Một **TCP socket** cung cấp dòng byte hai chiều với các bảo đảm của TCP; một **UDP socket** sử dụng datagram, không có cùng ngữ nghĩa kết nối và truyền tin.
+A socket is a resource connecting a program to the network. A **TCP socket** provides a bidirectional byte stream with TCP's guarantees; a **UDP socket** uses datagrams without the same connection or delivery semantics.
 
-### 7.1. Mẫu TCP client với phạm vi sở hữu
+### 7.1. Scoped TCP Client Pattern
 
 ~~~python
 import socket
@@ -477,18 +476,18 @@ def request_bytes(host: str, port: int, payload: bytes) -> bytes:
         return sock.recv(4096)
 ~~~
 
-Ý tưởng chính:
+Key ideas:
 
-- create_connection tạo kết nối và trả socket hoặc ném exception.
-- with giúp đóng socket khi rời khối.
-- settimeout giới hạn thời gian cho nhiều thao tác socket blocking thích hợp.
-- sendall cố gửi toàn bộ bytes; recv nhận **tối đa** 4096 bytes mỗi lần.
+- `create_connection` establishes a connection and returns a socket or raises an exception.
+- `with` closes the socket when exiting the block.
+- `settimeout` bounds waiting time for appropriate blocking socket operations.
+- `sendall` attempts to send all bytes; `recv` receives **at most** 4096 bytes per call.
 
-**Đây không phải client giao thức ứng dụng hoàn chỉnh.** Một lần recv có thể trả ít hơn một thông điệp logic, kể cả khi server dự định gửi nhiều bytes. Muốn nhận một phản hồi có framing, phải có quy tắc xác định **đủ thông điệp**.
+**This is not a complete application-protocol client.** A single `recv` may return fewer bytes than one logical message, even if the server intends to send more. To read a framed response, you need rules determining **a complete message**.
 
-Nếu timeout xảy ra sau sendall, bên kia có thể đã nhận và xử lý yêu cầu. Đóng socket không tự đảo ngược tác dụng như tạo đơn hàng hoặc trừ tiền.
+If a timeout occurs after `sendall`, the peer may already have received and processed the request. Closing the socket does not undo side effects such as placing an order or charging a balance.
 
-### 7.2. TCP server: listener và socket đã accept
+### 7.2. TCP Server: Listener Socket vs. Accepted Socket
 
 ~~~python
 import socket
@@ -508,65 +507,65 @@ def serve_one_connection() -> None:
                 conn.sendall(data)
 ~~~
 
-Có **hai socket có vòng đời riêng**:
+There are **two sockets with distinct lifetimes**:
 
-1. listener là socket đang lắng nghe; với listener bao ngoài.
-2. conn là socket đại diện **một kết nối đã chấp nhận**; với conn riêng.
+1. `listener` is the listening socket, wrapped in an outer `with`.
+2. `conn` represents **one accepted connection**, wrapped in its own `with`.
 
-Nếu chỉ đóng listener mà quên conn, kết nối được accept có thể còn giữ tài nguyên. Nếu chỉ đóng conn mà không đóng listener, cổng lắng nghe còn được sử dụng. Trong dịch vụ thật có nhiều kết nối và xử lý song song, cần quản lý cả hai cấp.
+Closing only `listener` while forgetting `conn` leaves accepted connections open. Closing only `conn` without closing `listener` keeps the listening port occupied. Real services handling multiple concurrent connections must manage both levels.
 
-Ví dụ chỉ phục vụ một kết nối tại localhost để minh họa cleanup; không phải một server production đầy đủ về framing, authentication, concurrency hoặc shutdown.
+This example serves a single connection on localhost solely to demonstrate cleanup; it is not a production server covering framing, authentication, concurrency, or shutdown.
 
-### 7.3. Đóng socket và half-close khác nhau
+### 7.3. Closing a Socket vs. Half-Close
 
-Với TCP:
+For TCP:
 
-- **close()** giải phóng quyền sử dụng socket object/handle theo ngữ nghĩa API, khởi động quy trình đóng tương ứng.
-- **shutdown(SHUT_WR)** yêu cầu ngừng gửi thêm dữ liệu trên một chiều, vẫn có thể tiếp tục đọc theo giao thức.
-- **shutdown(SHUT_RD)** và **SHUT_RDWR** có các ngữ nghĩa khác theo API.
+- **`close()`** releases the socket object/handle per API semantics and initiates closing.
+- **`shutdown(SHUT_WR)`** signals no more data will be sent in that direction, while reading may continue per protocol.
+- **`shutdown(SHUT_RD)`** and **`SHUT_RDWR`** carry other API-defined semantics.
 
-Không cần luôn gọi shutdown trước close. Nhưng nếu giao thức có bước “đã gửi hết request, chờ response”, **half-close có thể là tín hiệu kết thúc đầu vào** được thiết kế. Không nên dùng shutdown tùy tiện rồi xem nó thay cho một cơ chế framing rõ ràng.
+You do not always need `shutdown` before `close`. However, if a protocol uses "finished sending request, awaiting response", **half-close can serve as a designed end-of-input signal**. Do not call `shutdown` haphazardly as a substitute for clear framing.
 
-Đóng socket phía client không có nghĩa phía server chưa xử lý yêu cầu, và một socket object đã đóng không được dùng tiếp.
+Closing the client socket does not mean the server has not processed the request, and a closed socket object must not be used afterward.
 
-### 7.4. Socket nhận dữ liệu rỗng
+### 7.4. Sockets Receiving Empty Bytes
 
-Với TCP socket và một lệnh recv(size) có size dương, việc nhận b"" ở điều kiện bình thường thường biểu thị **đầu bên kia đã đóng hướng gửi và không còn bytes để đọc**, tức dấu EOF ở luồng này.
+On a TCP socket, calling `recv(size)` with a positive `size` and receiving `b""` under normal conditions indicates **the peer closed its sending direction and no more bytes remain**, i.e., EOF on that stream.
 
-Một lệnh recv có thể trả:
+A single `recv` call may return:
 
-- Một số bytes **ít hơn** size được yêu cầu.
-- Đúng size bytes.
-- Bytes rỗng khi gặp EOF ở điều kiện tương ứng.
-- Exception khi timeout, lỗi mạng hoặc socket không hợp lệ.
+- **Fewer** bytes than `size`.
+- Exactly `size` bytes.
+- Empty bytes on EOF under the corresponding conditions.
+- An exception on timeout, network error, or invalid socket.
 
-**Không được hiểu “recv trả ít bytes” là “thông điệp đã kết thúc”.** TCP là dòng byte, không có ranh giới thông điệp ứng dụng sẵn có.
+**Never interpret "`recv` returned fewer bytes" as "the message has ended".** TCP is a byte stream with no built-in application message boundaries.
 
-### 7.5. Vì sao close không đủ thay thế giao thức?
+### 7.5. Why `close` Alone Cannot Replace Protocol Guarantees
 
-Một client có thể gửi một lệnh và đóng kết nối ngay. Server có thể:
+A client may send a command and immediately close the connection. The server might:
 
-- Chưa nhận đủ bytes.
-- Nhận đủ và xử lý thành công.
-- Đang xử lý khi client đóng.
-- Xử lý xong nhưng phản hồi không đến client.
+- Not have received all bytes yet.
+- Have received all bytes and processed them successfully.
+- Be mid-processing when the client closed.
+- Have finished processing while the response failed to reach the client.
 
-Nếu nghiệp vụ yêu cầu biết lệnh đã commit, phải có **acknowledgment ở tầng ứng dụng**, định danh yêu cầu, kiểm tra trạng thái hoặc idempotency. Quản lý socket giải quyết **vòng đời kết nối**, không tự giải quyết **giao dịch phân tán**.
+If business logic needs confirmation that a command committed, you need **application-layer acknowledgment**, request IDs, status checks, or idempotency. Socket management solves **connection lifecycle**, not **distributed transactions**.
 
-## 8. Đọc/ghi socket đúng ranh giới thông điệp
+## 8. Reading and Writing Sockets Along Message Boundaries
 
-### 8.1. send và sendall
+### 8.1. `send` vs. `sendall`
 
-Với socket TCP, send(data) **có thể gửi ít bytes hơn** len(data); bên gọi phải xem giá trị trả và tiếp tục gửi phần còn lại nếu cần. sendall(data) cố gửi tất cả bytes hoặc báo lỗi.
+On a TCP socket, `send(data)` **may send fewer bytes** than `len(data)`; the caller must check the return value and send the remainder if needed. `sendall(data)` attempts to send all bytes or raise an error.
 
-Nhưng nếu sendall ném exception, ứng dụng thường **không biết chính xác bao nhiêu bytes đã được gửi** trước lỗi. Không thể từ đó kết luận server chưa làm gì. Retry một request có tác dụng phụ cần idempotency và logic ứng dụng.
+Yet if `sendall` raises an exception, the application typically **does not know exactly how many bytes arrived** before the error. Thus you cannot conclude the server did nothing. Retrying a side-effecting request requires idempotency and application logic.
 
-### 8.2. Đọc đúng n bytes
+### 8.2. Reading Exactly `n` Bytes
 
 ~~~python
 def recv_exact(sock, size: int) -> bytes:
     if size < 0:
-        raise ValueError("size phải không âm")
+        raise ValueError("size must be non-negative")
 
     chunks = []
     remaining = size
@@ -574,18 +573,18 @@ def recv_exact(sock, size: int) -> bytes:
     while remaining > 0:
         part = sock.recv(remaining)
         if not part:
-            raise EOFError("Kết nối kết thúc trước khi đủ dữ liệu")
+            raise EOFError("Connection closed before receiving enough data")
         chunks.append(part)
         remaining -= len(part)
 
     return b"".join(chunks)
 ~~~
 
-Hàm này đọc cho đến khi có đúng size bytes hoặc gặp lỗi/EOF. Nó giả định sock có hành vi recv của một socket blocking phù hợp. Nếu socket có timeout, khi timeout xảy ra trước khi đủ dữ liệu, hàm ném exception và bytes đã nhận nằm trong các biến cục bộ; ứng dụng cần quy tắc riêng nếu muốn bảo toàn dữ liệu giữa các lần gọi.
+This function reads until exactly `size` bytes arrive or an error/EOF occurs. It assumes `sock` has blocking `recv` behavior appropriate for the call. If the socket has a timeout and times out mid-read, the function raises and partial bytes sit in local variables; the application needs its own rules if it must preserve partial reads across calls.
 
-Không cho phép một đầu vào mạng không tin cậy tùy ý yêu cầu size cực lớn. Đọc đủ n bytes có thể chiếm O(n) bộ nhớ.
+Never allow untrusted network input to request an arbitrarily huge `size`. Reading `n` bytes upfront can take `O(n)` memory.
 
-### 8.3. Một giao thức length-prefixed đơn giản
+### 8.3. A Simple Length-Prefixed Protocol
 
 ~~~python
 import struct
@@ -593,7 +592,7 @@ import struct
 
 def send_frame(sock, payload: bytes) -> None:
     if len(payload) > 1_000_000:
-        raise ValueError("Frame vượt giới hạn")
+        raise ValueError("Frame exceeds limit")
     header = struct.pack("!I", len(payload))
     sock.sendall(header + payload)
 
@@ -602,22 +601,22 @@ def receive_frame(sock) -> bytes:
     header = recv_exact(sock, 4)
     length = struct.unpack("!I", header)[0]
     if length > 1_000_000:
-        raise ValueError("Frame vượt giới hạn")
+        raise ValueError("Frame exceeds limit")
     return recv_exact(sock, length)
 ~~~
 
-Giao thức trên sử dụng 4 bytes big-endian unsigned integer làm **độ dài payload**, rồi đúng số bytes payload. Giới hạn 1.000.000 bytes ở ví dụ là **chính sách minh họa**, không phải chuẩn mạng bắt buộc.
+This protocol uses a 4-byte big-endian unsigned integer as **payload length**, followed by that exact number of payload bytes. The 1,000,000-byte limit here is an **illustrative policy**, not a mandatory network standard.
 
-Các lưu ý:
+Notes:
 
-- TCP có thể chia header/payload qua nhiều gói; recv_exact xử lý việc đọc thiếu.
-- Phải kiểm tra length **trước khi cấp phát/đọc theo length** để tránh đầu vào lạm dụng tài nguyên.
-- Cần quy định encoding nếu payload là văn bản, và phiên bản schema nếu payload là dữ liệu cấu trúc.
-- Socket phải được đóng theo phạm vi ownership; các hàm send_frame/receive_frame **mượn socket**, không tự đóng.
+- TCP can split header/payload across packets; `recv_exact` handles short reads.
+- Check `length` **before allocating/reading `length` bytes** to prevent resource-abuse inputs.
+- Specify encoding if payloads are text, and schema versioning if payloads are structured.
+- The socket must be closed by its owning scope; `send_frame`/`receive_frame` **borrow the socket** and do not close it.
 
-### 8.4. Dùng makefile và ownership nhiều lớp
+### 8.4. Using `makefile` and Layered Ownership
 
-Một socket Python có thể tạo file-like object qua makefile. Khi kết hợp các lớp wrapper, cần biết tài nguyên nào đang giữ tham chiếu và **thứ tự đóng** phù hợp. Một mẫu:
+A Python socket can create a file-like wrapper via `makefile`. When stacking wrappers, know which resource holds references and the appropriate **closing order**. One pattern:
 
 ~~~python
 import socket
@@ -629,63 +628,63 @@ def read_first_line(host: str, port: int) -> bytes:
             return reader.readline()
 ~~~
 
-Đây là ví dụ đọc một dòng theo quy tắc dữ liệu kết thúc bởi newline hoặc EOF. Nếu phía kia không gửi newline và không đóng hướng gửi, tác vụ có thể chờ; timeout/makefile còn có các caveat khi thao tác bị gián đoạn. Với giao thức quan trọng, chọn một kiểu framing nhất quán và không tùy tiện trộn buffered reader với các lệnh recv thô trên cùng luồng vì buffer có thể đã đọc trước dữ liệu.
+This reads one line terminated by newline or EOF. If the peer sends neither a newline nor an EOF, the call can wait; timeouts and `makefile` also carry caveats when operations are interrupted. For serious protocols, pick one consistent framing scheme and avoid arbitrarily mixing buffered readers with raw `recv` calls on the same stream, since the buffer may have read ahead.
 
-## 9. Timeout và giới hạn mạng
+## 9. Timeouts and Network Limits
 
-Socket không có timeout thích hợp có thể chờ lâu hơn dự kiến nếu phía kia không phản hồi. Nhưng timeout **không** là một phép cleanup tự động trong mọi thư viện: phải bảo đảm đường exception vẫn thoát khỏi phạm vi sở hữu.
+A socket without an appropriate timeout can hang longer than expected if the peer stops responding. Yet a timeout is **not** an automatic cleanup mechanism in every library: you must still ensure the exception path exits the owning scope.
 
-### 9.1. Các loại timeout không hoàn toàn giống nhau
+### 9.1. Different Kinds of Timeouts
 
-- **Connection timeout:** Hạn chế thời gian thiết lập kết nối.
-- **Read timeout:** Hạn chế chờ bytes trong một thao tác đọc.
-- **Write timeout:** Hạn chế chờ ghi trong điều kiện nhất định.
-- **Overall deadline:** Hạn chế toàn bộ một yêu cầu hoặc giao dịch.
-- **Idle timeout:** Ngừng phiên khi không có hoạt động quá lâu.
+- **Connection timeout:** Bounds time spent establishing a connection.
+- **Read timeout:** Bounds waiting for bytes in a read operation.
+- **Write timeout:** Bounds waiting to write under certain conditions.
+- **Overall deadline:** Bounds an entire request or transaction.
+- **Idle timeout:** Ends a session after prolonged inactivity.
 
-Chỉ đặt timeout cho **một recv** không nhất thiết giới hạn **tổng thời gian của nhiều recv**. Nếu mỗi byte đến ngay trước hạn, một chương trình cứ đặt lại timeout có thể chờ rất lâu. Khi có SLA tổng, cần **deadline chung** và tính thời gian còn lại theo đồng hồ đơn điệu.
+Setting a timeout on **a single `recv`** does not necessarily bound **the total time across many `recv` calls**. If one byte arrives just before expiry each time, a program resetting per-call timeouts can stall indefinitely. When enforcing a total SLA, maintain an **overall deadline** using a monotonic clock to compute remaining time.
 
-### 9.2. Retry có thể tăng số tài nguyên đang mở
+### 9.2. Retries Can Multiply Open Resources
 
-Một ứng dụng gặp timeout rồi retry nhưng quên đóng socket cũ có thể nhanh chóng tích lũy kết nối. Thậm chí đã đóng đúng, việc retry quá dày có thể làm **tăng tải lên server** và gây thác lỗi.
+An application that retries on timeout while forgetting to close the old socket can rapidly pile up connections. Even when closing properly, aggressive retries can **amplify load on the server** and trigger cascading failures.
 
-Một chiến lược thường xem xét:
+Strategies typically consider:
 
-- Giới hạn số lần và tổng thời gian retry.
-- Backoff có kiểm soát và jitter khi phù hợp.
-- Idempotency cho thao tác có tác dụng phụ.
-- Giải phóng tài nguyên của lần thử trước.
-- Circuit breaker/bulkhead hoặc giới hạn đồng thời theo thiết kế.
-- Ghi nhận lỗi và trạng thái không xác định.
+- Capping retry count and total retry duration.
+- Controlled backoff with jitter where appropriate.
+- Idempotency for side-effecting operations.
+- Releasing resources from the previous attempt.
+- Circuit breakers, bulkheads, or concurrency limits by design.
+- Recording errors and uncertain states.
 
-### 9.3. Pool và giới hạn đồng thời
+### 9.3. Pools and Concurrency Limits
 
-Một service có thể dùng connection pool để tái sử dụng kết nối, thay vì tạo socket/DB connection mới cho mỗi yêu cầu. Pool có số slot hữu hạn. Khi pool đầy, người gọi có thể phải chờ hoặc bị từ chối theo timeout; điều này có thể là **backpressure**, không nhất thiết là lỗi của pool.
+A service may use a connection pool to reuse connections instead of opening a fresh socket/DB connection per request. A pool has finite slots. When full, callers may wait or be rejected on timeout; that is often **backpressure**, not necessarily a pool bug.
 
-Việc giữ một connection pool quá lâu trong lúc thực hiện phép tính CPU nặng hoặc gọi dịch vụ khác sẽ làm tăng thời gian giữ tài nguyên. Cần **thu hẹp thời gian borrow** nhưng không làm mất các yêu cầu về transaction và tính nhất quán.
+Holding a pooled connection across heavy CPU computation or external service calls inflates resource hold times. **Shrink the borrow window** without breaking transactional consistency requirements.
 
-## 10. Khóa (mutex): bảo vệ trạng thái chia sẻ
+## 10. Locks (Mutexes): Protecting Shared State
 
-**Mutex (mutual exclusion lock)** là một công cụ đồng bộ nhằm giới hạn việc các tác vụ đi vào **vùng găng (critical section)** cùng lúc, theo phạm vi của lock.
+A **mutex (mutual exclusion lock)** is a synchronization primitive limiting tasks from entering a **critical section** concurrently under that lock's scope.
 
-Một race condition có thể xảy ra khi thao tác tưởng như đơn giản thực chất gồm nhiều bước:
+A race condition can occur when a seemingly simple operation actually comprises multiple steps:
 
 ~~~text
-counter ban đầu = 0
+initial counter = 0
 
-A: đọc counter -> 0
-B: đọc counter -> 0
-A: tính 0 + 1
-B: tính 0 + 1
-A: ghi 1
-B: ghi 1
+A: read counter -> 0
+B: read counter -> 0
+A: compute 0 + 1
+B: compute 0 + 1
+A: write 1
+B: write 1
 
-Kết quả: counter = 1 dù đã có hai lần tăng.
+Result: counter = 1 despite two increments.
 ~~~
 
-Đây là **lost update**. Một mutex có thể bảo đảm đoạn đọc–sửa–ghi trong cùng tiến trình được thực hiện không chồng lấn giữa những luồng **đều tuân thủ cùng lock**.
+This is a **lost update**. A mutex ensures that the read–modify–write block within the same process does not overlap among threads **that all adhere to the same lock**.
 
-### 10.1. Python threading.Lock và with
+### 10.1. Python `threading.Lock` and `with`
 
 ~~~python
 import threading
@@ -711,11 +710,11 @@ assert counter.increment() == 1
 assert counter.get() == 1
 ~~~
 
-Khối with lock.acquire và lock.release theo giao thức context manager. Nếu code trong khối ném exception Python thông thường, lock sẽ được release khi thoát khối.
+The `with` block pairs `lock.acquire` and `lock.release` via the context-manager protocol. If code inside raises a normal Python exception, the lock is released on exit.
 
-Cần bảo vệ **cả thao tác đọc** nếu cần một snapshot nhất quán. Nếu mọi phép tăng được khóa mà phép đọc phức tạp không khóa, code có thể quan sát trạng thái trung gian của một cấu trúc gồm nhiều trường.
+You must also protect **reads** when a consistent snapshot is required. If every write locks yet complex reads do not, code can observe intermediate states across multiple fields.
 
-### 10.2. Vì sao không nên khóa rồi release thủ công ở cuối?
+### 10.2. Why Not Acquire and Manually Release at the End?
 
 ~~~python
 def update_bad(lock, state):
@@ -725,9 +724,9 @@ def update_bad(lock, state):
     lock.release()
 ~~~
 
-Nếu might_fail() ném exception, release không chạy. Những luồng khác có thể chờ mãi.
+If `might_fail()` raises an exception, `release` never runs. Other threads may wait forever.
 
-Nếu phải tự acquire, dùng try/finally:
+If you must acquire manually, use `try/finally`:
 
 ~~~python
 def update_safely(lock, state):
@@ -739,9 +738,9 @@ def update_safely(lock, state):
         lock.release()
 ~~~
 
-Đây là **giả định** lock.acquire đã thành công. Các thao tác acquire có timeout hoặc try-lock thường trả trạng thái, và chỉ được release nếu đã chiếm lock.
+This **assumes** `lock.acquire` succeeded. Timed acquires or try-locks return a status flag and must only be released if acquired.
 
-### 10.3. Acquire có timeout
+### 10.3. Acquire With Timeout
 
 ~~~python
 import threading
@@ -759,40 +758,40 @@ def try_update(lock: threading.Lock, state: dict, delta: int) -> bool:
         lock.release()
 ~~~
 
-Nếu timeout mà không chiếm được lock, code trả False và **không release**. Nếu đã chiếm, finally release cả khi cập nhật lỗi.
+If the timeout expires without acquiring the lock, the code returns `False` and **does not release**. If acquired, `finally` releases even if updating fails.
 
-Chú thích kiểu ở đây mang ý minh họa; tùy phiên bản và công cụ kiểm tra kiểu, nên dùng kiểu cho đối tượng lock phù hợp. Điều trọng tâm là mẫu **acquired flag + try/finally**.
+Type annotations here are illustrative; use the appropriate lock type for your Python version and type checker. The key pattern is **an `acquired` flag + `try/finally`**.
 
-### 10.4. GIL không thay thế khóa ứng dụng
+### 10.4. The GIL Does Not Replace Application Locks
 
-Trong một số triển khai CPython có **Global Interpreter Lock**, nhưng GIL không phải một lời hứa rằng mọi cập nhật nhiều bước trên dữ liệu chia sẻ là nguyên tử, hay rằng logic nghiệp vụ của chương trình đa luồng luôn đúng.
+In some Python implementations such as CPython there is a **Global Interpreter Lock**, yet the GIL is no guarantee that multi-step updates to shared data are atomic, nor that multithreaded business logic is automatically correct.
 
-Các bước của một thao tác có thể xen kẽ theo cách cần phân tích; extension, I/O và các runtime/cấu hình Python khác nhau có khả năng thực thi khác nhau. **Không dùng GIL thay cho thiết kế đồng bộ rõ ràng.**
+Steps of an operation can interleave in ways requiring analysis; extensions, I/O, and varying Python runtimes/configurations behave differently. **Never substitute the GIL for explicit synchronization design.**
 
-### 10.5. Khóa trong tiến trình khác khóa giữa tiến trình và giữa máy
+### 10.5. In-Process Locks vs. Cross-Process and Distributed Locks
 
-- threading.Lock thông thường được dùng để phối hợp các luồng trong cùng tiến trình.
-- multiprocessing có các primitive dành cho phối hợp giữa tiến trình theo cơ chế tương ứng.
-- File lock phụ thuộc API hệ điều hành và quy tắc advisory/mandatory, không giống Python threading.Lock.
-- Distributed lock cần cơ chế lease, fencing token và xử lý lỗi mạng theo một hợp đồng riêng.
+- `threading.Lock` normally coordinates threads within the same process.
+- `multiprocessing` provides primitives for inter-process coordination.
+- File locks depend on OS APIs and advisory vs. mandatory semantics, unlike Python's `threading.Lock`.
+- Distributed locks require leases, fencing tokens, and network-failure handling under their own contracts.
 
-Một mutex trong một web server process **không tự bảo vệ** bản ghi DB khi có hai server instance khác nhau cùng cập nhật. Đối với dữ liệu chia sẻ giữa máy, cần giao dịch/cập nhật nguyên tử từ nơi sở hữu trạng thái hoặc giao thức điều phối phù hợp.
+A mutex inside one web server process **does not protect** a DB record when two server instances update it concurrently. For cross-machine shared state, use transactions/atomic updates at the source of truth or an appropriate coordination protocol.
 
-## 11. Thời gian giữ khóa và deadlock
+## 11. Lock Hold Duration and Deadlocks
 
-### 11.1. Thu hẹp critical section
+### 11.1. Narrow the Critical Section
 
-Một lỗi thiết kế:
+A design flaw:
 
 ~~~python
 with lock:
     shared_state["count"] += 1
-    slow_network_call()  # Gọi mạng khi giữ lock.
+    slow_network_call()  # Network I/O while holding the lock.
 ~~~
 
-Nếu slow_network_call() chờ nhiều giây, tất cả tác vụ khác muốn cùng lock có thể bị chặn. Nếu cuộc gọi này phụ thuộc một tác vụ cũng cần lock, nguy cơ deadlock.
+If `slow_network_call()` takes seconds, all other tasks needing that lock block. If that call indirectly depends on work requiring the same lock, deadlock threatens.
 
-Một lựa chọn khi ngữ nghĩa cho phép:
+One option when semantics permit:
 
 ~~~python
 with lock:
@@ -802,60 +801,60 @@ with lock:
 slow_network_call(snapshot)
 ~~~
 
-Ta lấy một snapshot đủ thông tin trong critical section rồi làm I/O ngoài lock. **Không tự ý chuyển tất cả I/O ra ngoài lock** nếu thứ tự tác dụng phụ hoặc tính nhất quán nghiệp vụ yêu cầu serialize: cần xem hợp đồng và cách thay thế như queue, transaction hoặc version check.
+We capture a sufficient snapshot inside the critical section and run I/O outside the lock. **Do not arbitrarily move all I/O outside locks** if side-effect ordering or business consistency demands serialization: examine the contract and consider alternatives like queues, transactions, or version checks.
 
-### 11.2. Deadlock do thứ tự acquire ngược nhau
+### 11.2. Deadlock From Opposite Acquisition Order
 
-Hai khóa A và B:
+Two locks `A` and `B`:
 
 ~~~text
 Thread 1: acquire(A)
 Thread 2: acquire(B)
 
-Thread 1: chờ acquire(B)
-Thread 2: chờ acquire(A)
+Thread 1: waits to acquire(B)
+Thread 2: waits to acquire(A)
 ~~~
 
-Cả hai cùng chờ tài nguyên do bên kia giữ. Nếu không có timeout hoặc cơ chế khôi phục, chúng có thể bị kẹt vĩnh viễn.
+Both wait on resources held by the other. Without timeouts or recovery, they can stay stuck forever.
 
-Một chiến lược phòng tránh là **thứ tự khóa toàn cục**: mọi code cần A và B phải acquire theo A→B và release theo chiều ngược lại. Đây không phải cách duy nhất, nhưng giúp loại bỏ một dạng chu trình chờ.
+One avoidance strategy is a **global lock ordering**: all code needing `A` and `B` acquires `A -> B` and releases in reverse. That is not the only technique, but it prevents this class of wait cycles.
 
-### 11.3. Bốn điều kiện thường được nêu cho deadlock
+### 11.3. Four Classical Conditions Associated With Deadlock
 
-Theo mô hình hệ thống tài nguyên kinh điển, deadlock có liên hệ với:
+In classical resource models, deadlock relates to:
 
-1. **Mutual exclusion:** một số tài nguyên chỉ một tác vụ sở hữu tại một thời điểm.
-2. **Hold and wait:** tác vụ giữ tài nguyên này khi chờ tài nguyên khác.
-3. **No preemption:** tài nguyên không thể bị cưỡng bức thu hồi an toàn trong mô hình đó.
-4. **Circular wait:** có chu trình chờ giữa các tác vụ.
+1. **Mutual exclusion:** certain resources can be held by only one task at a time.
+2. **Hold and wait:** a task holds one resource while waiting for another.
+3. **No preemption:** resources cannot safely be forcibly reclaimed in that model.
+4. **Circular wait:** a cycle of waiting exists among tasks.
 
-Ngăn một điều kiện phù hợp có thể giúp phòng tránh loại deadlock theo mô hình. Tuy nhiên ứng dụng thực tế có nhiều dạng chờ, thiết bị và cơ chế retry; cần phân tích **đồ thị chờ tài nguyên** cụ thể.
+Breaking an appropriate condition prevents deadlocks matching the model. Real applications involve varied waits, devices, and retries; analyze the concrete **resource wait graph**.
 
-### 11.4. RLock và reentrancy
+### 11.4. `RLock` and Reentrancy
 
-Python threading.RLock là **khóa tái nhập (reentrant lock)**: một luồng đang sở hữu lock có thể acquire thêm lần nữa, với trách nhiệm release số lần tương ứng.
+Python's `threading.RLock` is a **reentrant lock**: the thread currently owning the lock can acquire it again, with the responsibility to release the matching number of times.
 
-RLock có ích khi một hàm giữ lock gọi hàm khác cũng cần lock ấy. Nhưng nó không sửa deadlock **giữa các khóa khác nhau**, không bảo đảm code an toàn đồng thời theo mọi bất biến, và có chi phí/đặc điểm riêng. **Không đổi mọi Lock thành RLock để che lỗi thiết kế**.
+`RLock` helps when a lock-holding function calls another function needing the same lock. However, it does not fix deadlocks **across different locks**, does not prove invariants hold across reentrant calls, and carries its own costs/semantics. **Do not convert every `Lock` to `RLock` to paper over design flaws.**
 
-### 11.5. Deadlock, livelock và starvation khác nhau
+### 11.5. Deadlock, Livelock, and Starvation Differ
 
-| Hiện tượng | Mô tả | Ví dụ |
+| Phenomenon | Description | Example |
 | --- | --- | --- |
-| Deadlock | Các tác vụ chờ nhau, không tiến triển | A giữ lock 1 chờ 2; B giữ 2 chờ 1 |
-| Livelock | Các tác vụ vẫn hoạt động nhưng không tiến triển hữu ích | Hai bên liên tục nhường nhau rồi thử lại đồng thời |
-| Starvation | Một tác vụ không được phục vụ đủ lâu | Luôn bị tác vụ ưu tiên cao vượt qua |
-| Contention | Nhiều tác vụ cạnh tranh cùng tài nguyên | Nhiều request cùng cần một mutex |
-| Priority inversion | Tác vụ ưu tiên cao phải chờ tài nguyên do tác vụ ưu tiên thấp giữ | Lock đang bị giữ bởi luồng bị trì hoãn |
+| Deadlock | Tasks wait on each other, making no progress | A holds lock 1 waits for 2; B holds 2 waits for 1 |
+| Livelock | Tasks stay active without useful progress | Two parties repeatedly yield and retry simultaneously |
+| Starvation | A task goes unserved for too long | Continuously bypassed by higher-priority tasks |
+| Contention | Many tasks compete for the same resource | Many requests contending for one mutex |
+| Priority inversion | A high-priority task waits on a resource held by a low-priority task | Lock held by a delayed thread |
 
-Giải pháp có thể là thứ tự khóa, giảm phạm vi giữ, timeout, backoff, fairness policy hoặc thiết kế trao đổi thông điệp. Không có một primitive duy nhất bảo đảm xử lý mọi tình huống.
+Remedies include lock ordering, shorter hold times, timeouts, backoff, fairness policies, or message-passing designs. No single primitive fixes every case.
 
-## 12. Semaphore, connection pool và giới hạn số việc đồng thời
+## 12. Semaphores, Connection Pools, and Concurrency Bounds
 
-Mutex thường mô tả quyền vào một vùng găng, còn **semaphore** có thể đại diện cho một **số lượng permit** có hạn.
+Whereas a mutex typically guards entry to a critical section, a **semaphore** represents a finite **number of permits**.
 
-Nếu pool tối đa 5 tác vụ cùng dùng một dịch vụ bên ngoài, có thể dùng semaphore ban đầu bằng 5 để giới hạn số thao tác đang active.
+If at most 5 tasks may concurrently call an external service, a semaphore initialized to 5 can cap active operations.
 
-### 12.1. Python BoundedSemaphore
+### 12.1. Python `BoundedSemaphore`
 
 ~~~python
 import threading
@@ -869,11 +868,11 @@ def call_limited_service(payload):
         return call_remote_service(payload)
 ~~~
 
-with semaphore acquire trước khi vào vùng giới hạn và release khi ra. BoundedSemaphore có thể báo lỗi nếu release vượt số permit ban đầu trong những tình huống kiểm soát của primitive; điều này giúp phát hiện một số lỗi release quá mức.
+`with` acquires the semaphore before entering the bounded region and releases on exit. `BoundedSemaphore` raises an error if releases exceed the initial permit count under its checking rules, helping catch over-release bugs.
 
-**Tuy nhiên:** trong ví dụ, các lệnh call_remote_service là giả mã ứng dụng, cần được triển khai. Semaphore giới hạn **số lời gọi đồng thời**, không tự đặt timeout mạng, không tự retry và không xác định chính sách ghi trạng thái.
+**Note:** `call_remote_service` here is application pseudocode needing real implementation. A semaphore bounds **concurrent calls**; it does not set network timeouts, perform retries, or enforce state-update policies.
 
-### 12.2. Acquire timeout và release đúng điều kiện
+### 12.2. Timed Acquire and Conditional Release
 
 ~~~python
 import threading
@@ -894,39 +893,39 @@ def borrow_slot(
         sem.release()
 ~~~
 
-Không release nếu acquire thất bại. Khi task() ném exception, finally vẫn trả permit rồi exception tiếp tục lan truyền.
+Do not release if acquire fails. If `task()` raises an exception, `finally` returns the permit and the exception propagates.
 
-Nếu một lời gọi giữ permit trong lúc xử lý không còn liên quan đến tài nguyên được giới hạn, nó làm giảm thông lượng. Hãy giữ permit đúng trong khoảng thời gian thật sự cần.
+If a caller holds a permit while doing unrelated work, throughput drops. Hold permits strictly for the duration actually needed.
 
-### 12.3. Chỉ dùng semaphore chưa đủ cho thread safety
+### 12.3. A Semaphore Alone Is Not Thread Safety
 
-Semaphore 5 cho phép **tối đa năm tác vụ** cùng chạy trong khu vực bảo vệ; nó **không bảo đảm chỉ một** tác vụ sửa một biến chia sẻ. Nếu cần cập nhật bộ đếm nguyên tử, dùng mutex hoặc một cấu trúc đồng bộ khác thích hợp.
+A semaphore of 5 permits **up to five tasks** inside the guarded area simultaneously; it **does not ensure only one** task mutates a shared variable. For atomic counter updates, use a mutex or suitable synchronization construct.
 
-Tương tự, giới hạn 5 kết nối DB giúp tránh quá tải pool nhưng không giải quyết hai transaction cùng ghi đè một bản ghi.
+Similarly, capping DB connections at 5 prevents overwhelming the pool, yet does not stop two concurrent transactions from overwriting the same record.
 
-### 12.4. Pool: borrow/release không đồng nghĩa connect/close
+### 12.4. Pools: Borrow/Release Is Not Connect/Close
 
-Một pool có thể giữ các kết nối vật lý lâu hơn vòng đời của một request. Khi ứng dụng gọi **release**, kết nối được trả cho pool để tái sử dụng, có thể cần reset session, rollback transaction chưa hoàn tất và kiểm tra trạng thái connection.
+A pool may keep physical connections alive across many requests. When the application calls **release**, the connection returns to the pool for reuse, potentially requiring session reset, rolling back unfinished transactions, and health validation.
 
-Đừng cho rằng một API pool tên close luôn đóng socket vật lý; nhiều thư viện dùng close để chỉ việc **trả về pool**. Phải đọc hợp đồng cụ thể của driver/pool.
+Do not assume a pool API method named `close` always closes a physical socket; many libraries use `close` to mean **return to the pool**. Read the driver/pool contract.
 
-### 12.5. Tắc nghẽn lan truyền qua hệ thống
+### 12.5. Cascading Congestion Across the System
 
-Giả sử 100 request đang chờ một pool 10 kết nối, mỗi yêu cầu có thể giữ một worker/thread khi chờ. Nếu không có timeout, queue hoặc backpressure, số tác vụ chờ có thể tăng, tiêu tốn RAM, FD và cuối cùng làm toàn dịch vụ suy giảm.
+Suppose 100 requests wait on a 10-connection pool, each tying up a worker thread while waiting. Without timeouts, bounded queues, or backpressure, queued tasks accumulate, consuming RAM, FDs, and eventually degrading the entire service.
 
-Một hệ thống có giới hạn tốt thường cần:
+Well-bounded systems typically need:
 
-- Giới hạn concurrent work phù hợp năng lực.
-- Timeout hoặc deadline cho thời gian chờ cấp tài nguyên.
-- Queue có giới hạn và chính sách từ chối khi đầy.
-- Ghi nhận độ trễ chờ pool/lock.
-- Trả tài nguyên ngay khi hết phạm vi cần thiết.
+- Concurrency limits matched to capacity.
+- Timeouts or deadlines for resource waits.
+- Bounded queues with explicit rejection policies when full.
+- Tracking pool/lock wait latency.
+- Returning resources as soon as scope ends.
 
-## 13. Condition, event và chờ đúng điều kiện
+## 13. Condition Variables, Events, and Waiting Properly
 
-Không phải mọi chờ đợi đều nên giải quyết bằng cách giữ lock và ngủ. **Condition variable** cho phép một luồng chờ một điều kiện trạng thái, đồng thời tạm nhả lock theo quy tắc primitive.
+Not every wait should hold a lock and sleep. A **condition variable** lets a thread wait for a state predicate while temporarily releasing the associated lock per primitive rules.
 
-### 13.1. Condition với predicate
+### 13.1. Condition With a Predicate
 
 ~~~python
 import threading
@@ -948,33 +947,33 @@ def take_item():
         return queue.pop(0)
 ~~~
 
-Trong ví dụ, condition dùng lock gắn với nó. wait_for kiểm tra predicate trong lúc giữ lock, và trong thời gian chờ condition sẽ giải phóng lock theo cơ chế của nó để bên sản xuất có thể vào put_item, thêm dữ liệu và notify.
+Here `condition` uses its associated lock. `wait_for` checks the predicate under the lock, and while waiting, releases the lock so producers can enter `put_item`, append data, and call `notify`.
 
-Một số hệ có **spurious wakeups**, nên chờ cần **vòng lặp kiểm tra predicate**, không chỉ “nhận notify thì chắc chắn đã có dữ liệu”. wait_for hỗ trợ mẫu này.
+Some systems experience **spurious wakeups**, so waiting must use a **predicate-checking loop**, not assume "woken by notify means data is guaranteed present". `wait_for` encapsulates this pattern.
 
-### 13.2. Chờ không có thời hạn có thể không kết thúc
+### 13.2. Unbounded Waits Can Hang Forever
 
-take_item ở trên có thể chờ mãi nếu không có bên sản xuất. Trong ứng dụng thật, có thể cần:
+`take_item` above can wait forever if no producer arrives. Real applications often need:
 
-- Timeout và cách phân biệt hết giờ.
-- Tín hiệu shutdown làm các waiter thức dậy.
-- Queue có giới hạn dung lượng.
-- Chính sách bỏ cuộc hoặc điều phối hủy.
-- Bảo đảm không giữ mutex khi thực hiện công việc chậm.
+- Timeouts and distinguishing timeout expiry.
+- Shutdown signals waking waiting threads.
+- Capacity-bounded queues.
+- Abandonment or cancellation policies.
+- Avoiding slow work while holding the mutex.
 
-Python queue.Queue và các primitive cấp cao khác thường an toàn hơn tự dựng một queue dùng list cho ứng dụng thực tế.
+Python's `queue.Queue` and higher-level primitives are usually safer than hand-rolling a list-based queue in production code.
 
-### 13.3. Thời điểm cần notify
+### 13.3. When to Notify
 
-Thông thường cần **thay đổi trạng thái** làm predicate đúng trong phạm vi đồng bộ, rồi notify để luồng đang chờ có cơ hội kiểm tra lại. Nếu phát tín hiệu nhưng không thay đổi dữ liệu hoặc thay đổi dữ liệu không đồng bộ, điều kiện có thể vẫn sai.
+Typically, **update state** so the predicate holds inside the synchronized block, then notify so waiting threads can recheck. Signaling without updating state or mutating outside synchronization can leave the condition false.
 
-Không nên xem notify là “một phần tử công việc đã được giao cho một waiter cụ thể”; condition đại diện cho **thông báo có thể có thay đổi**, predicate mới là nguồn chân lý.
+Do not treat `notify` as "a specific work item handed directly to a chosen waiter"; a condition signals **a potential state change**, while the predicate remains the source of truth.
 
-## 14. Thu dọn theo phạm vi trong C++: RAII
+## 14. Scoped Cleanup in C++: RAII
 
-**RAII (Resource Acquisition Is Initialization)** liên kết vòng đời tài nguyên với vòng đời một object. Khi object tự động ra khỏi phạm vi, destructor được gọi theo quy tắc ngôn ngữ trong các đường thoát bình thường và stack unwinding do exception.
+**RAII (Resource Acquisition Is Initialization)** binds resource lifetime to an object's lifetime. When an automatic object leaves scope, its destructor runs per language rules on both normal exits and exception stack unwinding.
 
-### 14.1. std::lock_guard quản lý mutex
+### 14.1. `std::lock_guard` for Mutexes
 
 ~~~cpp
 #include <mutex>
@@ -988,15 +987,15 @@ void increment() {
 }
 ~~~
 
-Tạo guard sẽ acquire mutex theo hợp đồng; khi guard ra khỏi scope, destructor release. Không cần tự viết unlock ở mọi đường return/exception. Đây là ý tưởng tương tự Python with nhưng **được gắn với lifetime của đối tượng** trong C++.
+Constructing `guard` acquires the mutex per contract; when `guard` leaves scope, its destructor releases it. No manual unlock calls are needed across every return or exception branch. This mirrors Python's `with`, **tied directly to object lifetime** in C++.
 
-### 14.2. std::unique_lock và nhiều tình huống điều khiển
+### 14.2. `std::unique_lock` for Flexible Control
 
-std::unique_lock có thể hỗ trợ defer_lock, try_lock, unlock/relock hoặc chuyển ownership của lock wrapper theo hợp đồng. Nó hữu ích với condition_variable và những trường hợp phải điều khiển lock linh hoạt hơn std::lock_guard.
+`std::unique_lock` supports `defer_lock`, `try_lock`, `unlock`/`relock`, and transferring lock ownership. It pairs with `condition_variable` and cases requiring more control than `std::lock_guard`.
 
-Nhưng việc dùng unlock thủ công trong lúc dữ liệu chia sẻ chưa nhất quán có thể phá bất biến. Càng linh hoạt càng cần nêu rõ **điểm nào dữ liệu được bảo vệ**.
+However, manually unlocking while shared state is inconsistent breaks invariants. Greater flexibility demands explicitly documenting **where data is protected**.
 
-### 14.3. File và con trỏ quản lý bằng RAII
+### 14.3. RAII for Files and Pointers
 
 ~~~cpp
 #include <fstream>
@@ -1015,41 +1014,41 @@ std::string first_token(const std::string& path) {
 }
 ~~~
 
-Đối tượng input được hủy khi rời scope, giúp đóng file theo quy tắc thư viện. Tuy nhiên thao tác I/O **có thể báo lỗi hoặc đặt trạng thái lỗi của stream**; nếu bắt buộc bảo đảm flush/durability cho ghi, phải kiểm tra trạng thái và dùng giao thức tương ứng.
+`input` is destroyed when leaving scope, closing the file per library rules. Still, I/O operations **can fail or set stream error flags**; if flushing/durability on writes must be verified, check stream status and invoke explicit sync protocols.
 
-### 14.4. Move ownership và tránh double-free
+### 14.4. Move Ownership and Avoiding Double-Close / Double-Free
 
-Trong C++, std::unique_ptr biểu diễn quyền sở hữu duy nhất đối với một đối tượng động và có thể **chuyển ownership bằng move**. Các wrapper RAII cho file descriptor thường vô hiệu hóa bản sao và hỗ trợ move để không có hai destructor cùng đóng một descriptor.
+In C++, `std::unique_ptr` models unique ownership of a dynamically allocated object and supports **moving ownership**. RAII wrappers for file descriptors typically disable copying and support moving so two destructors never close the same descriptor.
 
-Mẫu ý tưởng:
+Conceptual pattern:
 
 ~~~text
-Owner A giữ fd=7
+Owner A holds fd=7
         |
-        | move quyền sở hữu
+        | move ownership
         v
-Owner B giữ fd=7
-Owner A trở thành empty/invalid
+Owner B holds fd=7
+Owner A becomes empty/invalid
         |
         v
 Owner B destructor -> close(fd)
 ~~~
 
-Nếu code cho phép copy tùy ý một wrapper sở hữu duy nhất, hai bản sao có thể cùng đóng một descriptor, gây **double-close** và thậm chí ảnh hưởng tài nguyên mới được cấp lại cùng số fd. Ownership phải được thiết kế ngay tại kiểu dữ liệu.
+If a unique-ownership wrapper allowed arbitrary copying, two copies could both close the same descriptor, causing a **double-close** and even affecting a newly assigned resource sharing that fd integer. Ownership must be encoded in the type.
 
-### 14.5. Giới hạn của RAII
+### 14.5. Limits of RAII
 
-RAII giúp cleanup xác định khi destructor **được gọi**, nhưng vẫn có các trường hợp tiến trình bị kill, crash nặng hoặc hệ thống mất điện khiến destructor không chạy. Destructor cho thao tác I/O cũng không phải chỗ lý tưởng để báo lỗi dễ kiểm soát: **hoạt động commit/flush có thể cần phương thức tường minh** với cơ chế báo lỗi riêng, còn destructor là mạng an toàn thu dọn.
+RAII gives deterministic cleanup when destructors **run**, yet hard process kills, severe crashes, or power failures can prevent destructors from executing. Destructors are also poorly suited for reporting recoverable I/O errors: **commit/flush steps may need explicit methods** with dedicated error reporting, leaving destructors as cleanup safety nets.
 
-**RAII không thay thế transaction, durability hoặc giao thức phân tán.**
+**RAII does not replace transactions, durability, or distributed protocols.**
 
-## 15. Java, Go và Rust: ba cách gắn cleanup với vòng đời
+## 15. Java, Go, and Rust: Three Ways to Bind Cleanup to Lifetimes
 
-Cùng yêu cầu “đảm bảo giải phóng tài nguyên dù lỗi” nhưng các ngôn ngữ có các cơ chế riêng. Hiểu cơ chế giúp tránh sao chép một mẫu code mà không xét ngữ nghĩa thực tế.
+Despite sharing the requirement "ensure resources are released even on error", languages offer distinct mechanisms. Understanding their exact semantics prevents blindly copying idioms.
 
-### 15.1. Java try-with-resources
+### 15.1. Java `try-with-resources`
 
-Trong Java, một đối tượng thực hiện AutoCloseable có thể được dùng trong **try-with-resources**:
+In Java, objects implementing `AutoCloseable` can be used in **try-with-resources**:
 
 ~~~java
 import java.io.BufferedReader;
@@ -1066,15 +1065,15 @@ class Example {
 }
 ~~~
 
-Khi rời try do return hoặc exception, Java gọi close theo quy tắc try-with-resources. Nếu có **nhiều resource**, chúng được đóng theo thứ tự ngược với thứ tự khai báo khi đã được khởi tạo thành công.
+When exiting `try` via return or exception, Java calls `close` per try-with-resources rules. With **multiple resources**, successfully initialized ones are closed in reverse declaration order.
 
-Nếu cả code trong khối và close ném exception, cơ chế suppressed exceptions của Java cho phép ghi nhận lỗi đóng bổ sung mà không tùy tiện thay thế hoàn toàn lỗi chính. Điều này hữu ích khi chẩn đoán lỗi I/O nhiều tầng.
+If both the block body and `close` throw exceptions, Java's suppressed-exception mechanism records the closing error without silently discarding the primary error, aiding multi-layer I/O diagnosis.
 
-**Lưu ý:** một API implement AutoCloseable không luôn có cùng ý nghĩa vật lý của close. Đối với đối tượng pool/transaction, phải đọc hợp đồng thư viện.
+**Note:** Implementing `AutoCloseable` does not dictate identical physical meaning for `close`. For pool or transaction objects, check the library contract.
 
-### 15.2. Go defer
+### 15.2. Go `defer`
 
-Go có **defer** để đăng ký thao tác thực hiện khi hàm bao quanh trả về:
+Go provides **`defer`** to schedule calls to run when the enclosing function returns:
 
 ~~~go
 package example
@@ -1095,24 +1094,24 @@ func readAll(path string) ([]byte, error) {
 }
 ~~~
 
-defer giúp close được gọi khi hàm kết thúc theo đường bình thường, lỗi return hoặc panic trong những trường hợp unwind phù hợp. Nhưng ví dụ trên **bỏ qua lỗi do Close trả về**; với tác vụ ghi cần biết lỗi flush/close, phải xử lý theo chính sách, không chỉ viết defer rồi xem là xong.
+`defer` runs `Close` on normal return, error return, or panic unwinding. However, the snippet above **ignores any error returned by `Close`**; for write operations where flush/close errors matter, handle the return error per policy rather than treating `defer` as sufficient.
 
-Đặc biệt, defer được thực hiện **khi hàm hiện tại kết thúc**, không phải ngay khi một vòng lặp hoàn thành mỗi lần lặp:
+Notably, `defer` runs **when the enclosing function returns**, not at the end of each loop iteration:
 
 ~~~text
-for mỗi tệp:
-    open tệp
-    defer close tệp
+for each file:
+    open file
+    defer close file
 
-# Nếu vòng lặp trong cùng một hàm rất dài:
-# nhiều tệp có thể còn mở cho đến khi hàm trả về.
+# If a long loop stays inside one function:
+# many files may remain open until the function returns.
 ~~~
 
-Một cách khắc phục là đặt thân xử lý mỗi tệp trong **một hàm con** để mỗi lần gọi có phạm vi defer riêng, hoặc đóng đúng thời điểm qua cơ chế tường minh.
+Fixes include delegating each iteration to a **helper function** with its own `defer` scope, or closing explicitly at the end of each iteration.
 
-### 15.3. Rust ownership và Drop
+### 15.3. Rust Ownership and `Drop`
 
-Rust quản lý tài nguyên thông qua **ownership, borrowing** và trait **Drop**. Với object sở hữu tài nguyên, khi biến ra khỏi scope theo quy tắc bình thường hoặc unwinding thích hợp, quá trình drop có thể giải phóng tài nguyên.
+Rust manages resources through **ownership, borrowing**, and the **`Drop`** trait. When an owning variable goes out of scope normally or via stack unwinding, dropping releases the resource.
 
 ~~~rust
 use std::fs::File;
@@ -1126,30 +1125,30 @@ fn read_all(path: &str) -> io::Result<String> {
 }
 ~~~
 
-Tại đường return hoặc operator ?, đối tượng File sẽ được drop theo scope, giúp giải phóng handle. Hệ borrow checker cũng giúp ngăn nhiều kiểu dùng tài nguyên sai vòng đời ở compile time.
+At return or the `?` operator, `File` is dropped on scope exit, releasing the handle. The borrow checker also prevents many lifetime misuse bugs at compile time.
 
-Tuy nhiên **Drop không thể tùy tiện trả lỗi tới bên gọi**; nếu việc flush/sync cần báo lỗi rõ, nên dùng phương thức tường minh trước khi rời scope. Rust có chế độ panic abort hoặc các tình huống hủy tiến trình không thực hiện cleanup bằng destructor.
+However, **`Drop` cannot directly return errors to the caller**; if flushing or syncing requires explicit error handling, call an explicit method before leaving scope. Also note panic=abort modes or process termination where destructors do not run.
 
-### 15.4. C++ RAII, Java try-with-resources, Go defer và Python with
+### 15.4. Comparing C++ RAII, Java `try-with-resources`, Go `defer`, and Python `with`
 
-| Cơ chế | Điểm gắn cleanup | Ưu điểm | Điều phải nhớ |
+| Mechanism | Cleanup trigger | Strength | Caveat |
 | --- | --- | --- | --- |
-| Python with | Rời context block | Gần nơi acquire, rõ phạm vi | __exit__ có thể suppress exception |
-| Python try/finally | Rời try | Linh hoạt cho nhiều tình huống | Phải đặt try ngay sau acquire |
-| C++ RAII | Destructor theo scope object | Tự nhiên với ownership và move | Không phải commit/durability |
-| Java try-with-resources | Rời try | AutoCloseable, suppressed exception | Đối tượng phải được quản lý đúng |
-| Go defer | Hàm chứa defer trả về | Đăng ký cleanup gần acquire | Vòng lặp trong cùng hàm có thể giữ lâu |
-| Rust ownership/Drop | Kết thúc lifetime sở hữu | Kiểm soát ownership/borrow mạnh | Drop không báo lỗi commit tùy ý |
+| Python `with` | Leaving context block | Near acquisition, clear scope | `__exit__` can suppress exceptions |
+| Python `try/finally` | Leaving `try` | Flexible across scenarios | Must enter `try` immediately after acquire |
+| C++ RAII | Object scope destructor | Natural with ownership and move | Not commit or durability |
+| Java `try-with-resources` | Leaving `try` | `AutoCloseable`, suppressed exceptions | Objects must be managed properly |
+| Go `defer` | Enclosing function return | Registered right beside acquire | Loops in one function can retain resources too long |
+| Rust ownership/`Drop` | End of owning lifetime | Strong static ownership/borrow checks | `Drop` cannot arbitrarily return commit errors |
 
-**Cơ chế tốt là cơ chế gắn nghĩa vụ giải phóng vào vòng đời**. Tên cú pháp không quan trọng bằng các trường hợp **bị hủy, exception, return sớm, cấp phát thất bại giữa chừng và chuyển quyền sở hữu**.
+**Good mechanisms bind release obligations to lifetimes.** Syntax matters less than handling **cancellation, exceptions, early returns, mid-acquire failures, and ownership transfers**.
 
-## 16. Bất đồng bộ (async), hủy tác vụ và cleanup
+## 16. Async Execution, Cancellation, and Cleanup
 
-Khi một chương trình dùng asyncio hoặc một runtime bất đồng bộ, tác vụ có thể bị **cancel** trong lúc đang đợi mạng hoặc lock. Một thiết kế chỉ nghĩ đến return bình thường sẽ dễ bỏ sót cleanup.
+In `asyncio` or async runtimes, tasks can be **cancelled** while awaiting I/O or locks. Designs assuming only normal returns easily miss cleanup.
 
-### 16.1. async with cho tài nguyên bất đồng bộ
+### 16.1. `async with` for Asynchronous Resources
 
-Một tài nguyên có thể cần thao tác mở/đóng bất đồng bộ, ví dụ connection tới dịch vụ mạng hoặc pool:
+Resources may require async open/close steps, such as network connections or pools:
 
 ~~~python
 async def use_connection(pool):
@@ -1157,11 +1156,11 @@ async def use_connection(pool):
         return await conn.fetch("SELECT 1")
 ~~~
 
-Đây là **mẫu khái niệm của một API pool có async context manager**; tên acquire/fetch phụ thuộc thư viện thực tế. async with gọi quy tắc enter/exit bất đồng bộ; thông thường exit được yêu cầu khi rời khối, kể cả exception/cancellation được chuyển tới phạm vi tương ứng.
+This is a **conceptual pool API using an async context manager**; actual method names (`acquire`, `fetch`) depend on the library. `async with` invokes async enter/exit hooks, running exit on block leave, including exceptions and propagated cancellations.
 
-Không đồng nghĩa mọi callback đóng kết nối đều **hoàn thành bất kể mọi kiểu hủy**: cleanup bất đồng bộ có thể tiếp tục gặp exception hoặc bị cancel, cần hợp đồng runtime và kỹ thuật phù hợp.
+This does not guarantee every disconnect callback **completes under all cancellation conditions**: async cleanup itself can fail or be cancelled, demanding clear runtime contracts.
 
-### 16.2. asyncio.Lock
+### 16.2. `asyncio.Lock`
 
 ~~~python
 import asyncio
@@ -1178,9 +1177,9 @@ class AsyncCounter:
             return self.value
 ~~~
 
-asyncio.Lock dành cho **đồng bộ các task trong event loop phù hợp**, không phải mutex liên tiến trình hay giữa nhiều server. Không dùng nó làm bảo đảm an toàn DB giữa nhiều instance.
+`asyncio.Lock` coordinates **tasks within a matching event loop**—it is neither an inter-process mutex nor a multi-server lock. Do not treat it as cross-instance DB protection.
 
-### 16.3. Cancel giữa lúc giữ tài nguyên
+### 16.3. Cancellation While Holding a Resource
 
 ~~~python
 import asyncio
@@ -1191,11 +1190,11 @@ async def worker(lock: asyncio.Lock, operation):
         await operation()
 ~~~
 
-Nếu task bị cancel khi await operation() và việc hủy được lan truyền theo cơ chế asyncio, async with được yêu cầu thực hiện exit để release lock.
+If the task is cancelled during `await operation()` and cancellation propagates per `asyncio` rules, `async with` runs its exit to release `lock`.
 
-Tuy nhiên nếu operation() bỏ qua cancellation hoặc chặn event loop bằng thao tác blocking, việc hủy có thể không xảy ra kịp thời. Để hệ thống đáng tin cậy, tránh blocking lâu trên event loop và xác định timeout/deadline.
+However, if `operation()` swallows cancellation or blocks the event loop synchronously, cancellation cannot take effect promptly. For reliable systems, avoid long blocking calls on the event loop and enforce timeouts/deadlines.
 
-### 16.4. finally có thể chứa await, nhưng phải xét hủy lặp
+### 16.4. `finally` Can Contain `await`, Yet Must Handle Repeated Cancellation
 
 ~~~python
 async def work_with_cleanup(resource):
@@ -1205,13 +1204,13 @@ async def work_with_cleanup(resource):
         await resource.aclose()
 ~~~
 
-Cách viết nhằm gọi cleanup bất đồng bộ dù read lỗi/hủy. Nhưng cleanup **cũng có thể thất bại hoặc bị hủy**. Nếu yêu cầu mạnh hơn, có thể cần giới hạn riêng, shield hoặc một supervisor quản lý vòng đời; những công cụ này có caveat về việc task cleanup có còn chạy sau khi bên gọi bị hủy không.
+This aims to run async cleanup even when `read()` errors or cancels. Yet cleanup **can itself fail or be cancelled**. Stricter requirements may call for timeouts, shielding, or lifecycle supervision—bearing in mind the caveats around cleanup tasks outliving cancelled callers.
 
-Không nên khuyên “cứ shield mọi cleanup là xong”: có thể tạo task sống lâu không kiểm soát hoặc ngăn ứng dụng shutdown đúng thời điểm.
+Avoid blanket advice like "just shield all cleanup": it can leave untracked tasks running or stall graceful shutdown.
 
-### 16.5. Structured concurrency
+### 16.5. Structured Concurrency
 
-Một lỗi phổ biến:
+A common bug:
 
 ~~~python
 async def start_bad():
@@ -1219,11 +1218,11 @@ async def start_bad():
     return "done"
 ~~~
 
-Task nền được tạo và không được lưu/await trong hợp đồng quản lý. Bên gọi có thể tưởng chức năng kết thúc, trong khi tác vụ vẫn chạy, dùng socket/connection hoặc gây exception không được giám sát.
+A background task is spawned without being tracked or awaited under a management contract. The caller thinks the action finished while the task still uses sockets/connections or fails unobserved.
 
-Một ý tưởng của **structured concurrency** là quản lý các task con trong **phạm vi của task cha**; khi cha kết thúc, các task con được chờ/cancel theo chính sách rõ, tránh công việc “mồ côi”.
+**Structured concurrency** manages child tasks within **a parent task's scope**; when the parent exits, child tasks are awaited or cancelled per clear policy, avoiding orphaned work.
 
-Trong Python hiện đại có asyncio.TaskGroup ở những phiên bản hỗ trợ:
+Modern Python offers `asyncio.TaskGroup` in supported versions:
 
 ~~~python
 import asyncio
@@ -1235,11 +1234,11 @@ async def run_both(first, second):
         group.create_task(second())
 ~~~
 
-TaskGroup quản lý vòng đời hai task con. Nhưng **không** tự bảo đảm các task con đã dùng đúng transaction, không có tác dụng phụ trùng, hoặc tài nguyên ngoài đã cleanup khi task bị kill cứng.
+`TaskGroup` scopes the lifetimes of both child tasks. Yet it **does not** automatically guarantee tasks used transactions properly, avoided duplicate side effects, or cleaned up external resources on a hard process kill.
 
-### 16.6. Async generator và aclosing
+### 16.6. Async Generators and `aclosing`
 
-Một async generator có thể giữ tài nguyên qua nhiều lần yield. Nếu consumer dừng sớm, cần bảo đảm vòng đời được kết thúc:
+An async generator can retain resources across `yield` points. If a consumer exits early, ensure its lifecycle closes properly:
 
 ~~~python
 from contextlib import aclosing
@@ -1252,15 +1251,15 @@ async def consume_first(source):
     return None
 ~~~
 
-aclosing yêu cầu gọi aclose của async generator trong phạm vi được quản lý, kể cả khi rời vòng lặp sớm. Nên dùng khi generator có cleanup trong finally hoặc giữ kết nối/stream cần đóng.
+`aclosing` calls `aclose` on the async generator within the managed scope, even on early exit from a loop. Use it when generators perform `finally` cleanup or hold open streams/connections.
 
-## 17. Database connection, transaction và connection pool
+## 17. Database Connections, Transactions, and Connection Pools
 
-Kết nối DB là một **tài nguyên hệ thống**; transaction là **một phạm vi nhất quán nghiệp vụ**. Hai vòng đời có thể liên quan nhưng không đồng nhất.
+A DB connection is a **system resource**; a transaction is a **business consistency boundary**. Their lifecycles interact yet are not identical.
 
-### 17.1. Đóng connection không giống commit
+### 17.1. Closing/Returning a Connection Is Not Committing
 
-Một đoạn code:
+A code snippet:
 
 ~~~text
 conn = pool.borrow()
@@ -1268,25 +1267,25 @@ update_row(conn)
 pool.release(conn)
 ~~~
 
-chưa đủ để biết dữ liệu đã commit hay rollback. Tùy driver và chế độ autocommit, thay đổi có thể được xử lý khác nhau. Khi dùng transaction tường minh, cần xác định:
+does not tell you whether data committed or rolled back. Depending on driver and autocommit settings, behavior differs. For explicit transactions, define:
 
 ~~~text
 BEGIN
-    kiểm tra tiền điều kiện trong giao dịch
-    cập nhật hàng A
-    cập nhật hàng B
-COMMIT nếu cả hai thành công
+    check preconditions within the transaction
+    update row A
+    update row B
+COMMIT if both succeed
 
-ROLLBACK nếu không thể hoàn thành
+ROLLBACK if unable to complete
 ~~~
 
-**Commit/rollback là một phần tính đúng nghiệp vụ**, không chỉ cleanup. Nếu transaction thất bại hoặc trạng thái chưa được xác nhận, cần báo lỗi/đối soát phù hợp.
+**Commit/rollback belongs to business correctness**, not mere cleanup. If a transaction fails or its outcome is uncertain, surface errors or reconcile accordingly.
 
-### 17.2. Cảnh báo quan trọng với sqlite3 của Python
+### 17.2. Important Warning About Python's `sqlite3`
 
-Trong Python, context manager của sqlite3.Connection quản lý **việc commit/rollback một transaction theo hợp đồng tương ứng**, nhưng **không tự đóng connection** khi rời khối.
+In Python, `sqlite3.Connection`'s context manager manages **committing or rolling back a transaction per its contract**, but **does not automatically close the connection** on block exit.
 
-Một mẫu thể hiện cả hai phạm vi:
+A pattern covering both scopes:
 
 ~~~python
 import sqlite3
@@ -1302,21 +1301,21 @@ def add_course(path: str, course_id: int, title: str) -> None:
             )
 ~~~
 
-- with conn liên quan đến phạm vi transaction của sqlite3 và cơ chế commit/rollback theo trạng thái kết nối/chế độ giao dịch.
-- with closing(...) yêu cầu conn.close() khi rời phạm vi bên ngoài.
-- Dùng placeholder ? tránh tự nối chuỗi SQL với dữ liệu người dùng.
+- `with conn` governs `sqlite3`'s transaction scope and commit/rollback behavior per connection state/transaction mode.
+- `with closing(...)` ensures `conn.close()` runs on outer scope exit.
+- Using `?` placeholders avoids concatenating user data into SQL strings.
 
-Ví dụ giả định bảng courses đã tồn tại, schema phù hợp và người gọi có quyền ghi. Đây **không** phải đoạn code cần chạy trên dữ liệu thật khi chưa kiểm tra.
+This assumes the `courses` table exists with matching schema and write permission; do not run on live data unchecked.
 
-Đừng áp một kết luận “with connection luôn đóng connection” cho tất cả driver: **hợp đồng context manager là đặc thù của từng thư viện**.
+Never generalize "`with connection` always closes the connection" across drivers: **context-manager contracts are library-specific**.
 
-### 17.3. Connection pool cần reset phiên trước khi tái sử dụng
+### 17.3. Connection Pools Must Reset Session State Before Reuse
 
-Khi connection được trả về pool, pool/driver có thể phải rollback transaction còn mở, phục hồi thiết lập session hoặc xác định connection còn hợp lệ trước khi đưa cho người khác. Nếu một request để lại transaction chưa kết thúc, request sau có thể bị ảnh hưởng.
+When a connection returns to the pool, the pool or driver may need to roll back open transactions, reset session settings, and verify connection health before lending it out again. Leaving an open transaction behind can corrupt subsequent requests.
 
-**Không tự đóng kết nối vật lý** nếu thư viện pool yêu cầu return/release để tái sử dụng; và không tự cho rằng release xử lý đủ mọi trạng thái nghiệp vụ nếu chưa đọc hợp đồng.
+**Never manually close the underlying physical connection** if the pool API expects return/release for reuse; and never assume release handles business state without reading the driver's contract.
 
-### 17.4. Mẫu connection được mượn
+### 17.4. Borrowed-Connection Pattern
 
 ~~~python
 def read_student_count(conn) -> int:
@@ -1325,32 +1324,32 @@ def read_student_count(conn) -> int:
     return int(row[0])
 ~~~
 
-Hàm này **mượn conn** và không quyết định đóng/commit. Bên gọi sở hữu connection:
+This function **borrows `conn`** and does not close or commit it. The caller owns the connection lifecycle:
 
 ~~~text
 with pool.acquire() as conn:
     count = read_student_count(conn)
 ~~~
 
-Tên API là ví dụ khái niệm; pool cụ thể có thể hỗ trợ context manager hoặc phải release thủ công. Hợp đồng nên nêu **ai đóng cursor**, connection có autocommit hay transaction, và kết quả có cần snapshot nhất quán không.
+API names here are conceptual; specific pools may support context managers or require manual release. Contracts should specify **who closes cursors**, whether autocommit is active, and whether snapshot consistency is required.
 
-### 17.5. Deadlock DB và deadlock mutex không giống hệt
+### 17.5. DB Deadlocks Differ From Mutex Deadlocks
 
-Hai transaction có thể cập nhật hai bản ghi theo thứ tự ngược nhau, tạo vòng chờ lock của DBMS. DBMS có thể phát hiện deadlock, hủy một transaction và trả lỗi. Ứng dụng phải **rollback/retry toàn bộ transaction khi phù hợp**, không giữ nguyên những kết quả tính dựa trên snapshot cũ mà không kiểm tra.
+Two transactions updating two rows in opposite orders can create a DBMS lock wait cycle. The DBMS may detect the deadlock, abort one transaction, and return an error. The application must **roll back and retry the entire transaction when appropriate**, rather than keeping results derived from a stale snapshot unchecked.
 
-Tương tự mutex, một chiến lược giảm deadlock là cập nhật các tài nguyên theo **thứ tự nhất quán**. Nhưng các engine, mức cô lập và chỉ mục tạo nhiều loại khóa khác nhau; không nên tự suy rằng thứ tự câu SQL ở source là toàn bộ thứ tự khóa vật lý.
+As with mutexes, updating resources in a **consistent order** reduces deadlocks. However, storage engines, isolation levels, and indexes introduce diverse locks; never assume SQL statement order in source code equals physical locking order.
 
-## 18. Nhiều tài nguyên một lúc: cleanup từng phần và thứ tự ngược
+## 18. Multiple Resources at Once: Partial Cleanup and Reverse Order
 
-Một tác vụ có thể mở ba file, mượn DB connection và khóa một cấu trúc dữ liệu. Nếu acquire thứ ba thất bại, hai tài nguyên trước **vẫn phải được giải phóng**.
+A single task may open three files, borrow a DB connection, and acquire a lock. If the third acquisition fails, the first two **must still be released**.
 
-### 18.1. Vấn đề khi dùng một try quá muộn
+### 18.1. Problem With Placing `try` Too Late
 
 ~~~python
 def unsafe(paths):
     a = open(paths[0], "rb")
     b = open(paths[1], "rb")
-    c = open(paths[2], "rb")  # Nếu lỗi, a và b còn mở.
+    c = open(paths[2], "rb")  # On failure, a and b remain open.
     try:
         return a.read(), b.read(), c.read()
     finally:
@@ -1359,9 +1358,9 @@ def unsafe(paths):
         a.close()
 ~~~
 
-Khối finally chưa được thiết lập cho hai lần acquire đầu. Cần gắn cleanup với **mỗi thành công riêng lẻ**.
+The `finally` block does not cover the first two acquisitions. Attach cleanup to **each individual success**.
 
-### 18.2. contextlib.ExitStack
+### 18.2. `contextlib.ExitStack`
 
 ~~~python
 from contextlib import ExitStack
@@ -1376,15 +1375,15 @@ def read_many(paths: list[str]) -> list[bytes]:
         return [file.read() for file in files]
 ~~~
 
-ExitStack đăng ký cleanup mỗi khi enter_context thành công. Nếu mở tệp tiếp theo thất bại, những context manager đã được đăng ký sẽ thoát theo **thứ tự ngược**.
+`ExitStack` registers cleanup immediately upon each successful `enter_context`. If opening a later file fails, already-registered context managers exit in **reverse order**.
 
-Một ưu điểm là xử lý được số lượng tài nguyên **chỉ biết khi runtime**, không cần viết nhiều tầng with cố định.
+A key advantage is handling a resource count **known only at runtime**, without static nested `with` blocks.
 
-Tuy nhiên read_many giữ toàn bộ nội dung các file trong RAM qua list bytes. Với dữ liệu rất lớn, có thể xử lý streaming thay vì giữ tất cả.
+Note that `read_many` keeps all file contents in RAM in a list of `bytes`. For huge inputs, stream instead of buffering everything.
 
-### 18.3. LIFO và thứ tự phụ thuộc
+### 18.3. LIFO and Dependency Ordering
 
-Giả sử tạo một socket, rồi tạo file-like reader bọc socket, rồi tạo một parser dùng reader:
+Suppose you create a socket, wrap it in a file-like reader, and pass that reader to a parser:
 
 ~~~text
 Acquire socket
@@ -1395,13 +1394,13 @@ Acquire socket
 Release socket
 ~~~
 
-Thu dọn **ngược thứ tự acquire** giúp các wrapper được dọn trước khi tài nguyên nền bị đóng. Nhưng không phải mọi hệ có cùng ownership; một parser có thể không sở hữu reader và việc release parser có thể chỉ giải phóng buffer nội bộ.
+Releasing in **reverse acquisition order** cleans up wrappers before underlying resources close. Yet ownership varies: a parser might not own the reader, and releasing the parser might just flush internal buffers.
 
-**Thứ tự cleanup đúng phải theo đồ thị phụ thuộc tài nguyên**, không phải chỉ máy móc gọi close ngược trong mọi hoàn cảnh.
+**Proper cleanup order follows the resource dependency graph**, rather than blindly reversing close calls in every situation.
 
-### 18.4. AsyncExitStack
+### 18.4. `AsyncExitStack`
 
-Với nhiều tài nguyên có async context manager, Python cung cấp AsyncExitStack:
+For dynamic async context managers, Python provides `AsyncExitStack`:
 
 ~~~python
 from contextlib import AsyncExitStack
@@ -1417,43 +1416,43 @@ async def read_from_sources(sources):
         return [await resource.read() for resource in resources]
 ~~~
 
-Ví dụ giả định source.open() trả async context manager, resource.read() là awaitable. Nếu một lần mở thất bại sau khi một số lần đã thành công, các async exit đã đăng ký sẽ được yêu cầu thực hiện.
+This assumes `source.open()` returns an async context manager and `resource.read()` is awaitable. If opening fails partway, already-entered async exits are invoked.
 
-Lại cần xét **cancellation trong cleanup** và các lỗi ở tầng network nếu muốn bảo đảm cao hơn.
+Again, consider **cancellation during cleanup** and network errors for stronger guarantees.
 
-### 18.5. Cleanup ở phạm vi chứa
+### 18.5. Container-Scoped Cleanup
 
-Một lớp có thể sở hữu nhiều tài nguyên trong suốt vòng đời dịch vụ, ví dụ listener socket, một pool kết nối, một task supervisor. Khi shutdown:
+A class can own multiple resources over a service's lifetime—for example, a listener socket, a connection pool, and a task supervisor. On shutdown:
 
-1. Ngừng nhận request mới.
-2. Phát tín hiệu hủy hoặc hoàn thành cho tác vụ đang chạy.
-3. Chờ một khoảng grace period có giới hạn.
-4. Thu hồi connection/sockets và các task còn lại theo chính sách.
-5. Flush/ghi nhận trạng thái cần thiết.
-6. Báo mức độ hoàn tất và lỗi.
+1. Stop accepting new requests.
+2. Signal running tasks to finish or cancel.
+3. Wait up to a bounded grace period.
+4. Reclaim remaining connections/sockets and tasks per policy.
+5. Flush/persist required state.
+6. Report completion status and errors.
 
-Đây là **graceful shutdown** ở mức kiến trúc. Không thể luôn thu dọn hoàn hảo khi server bị tắt đột ngột, nhưng một quy trình có thứ tự giúp giảm rủi ro và dễ giám sát.
+This is architectural **graceful shutdown**. Cleanup cannot always complete perfectly during abrupt power loss, yet an ordered procedure reduces risk and improves observability.
 
-## 19. Cleanup khi có lỗi: bảo đảm tới đâu là đủ?
+## 19. Cleanup Under Errors: How Much Guarantee Is Enough?
 
-Một chương trình có thể gặp lỗi trong **quá trình xử lý chính**, hoặc trong **chính quá trình giải phóng**. Nếu bỏ qua điểm thứ hai, code có thể báo thành công sai hoặc làm mất thông tin chẩn đoán.
+Errors can occur during **main processing** or during **cleanup itself**. Ignoring the latter can misreport success or obscure diagnostic evidence.
 
-### 19.1. Lỗi xử lý và lỗi close xảy ra cùng lúc
+### 19.1. Processing Errors and Close Errors Occurring Together
 
-Giả sử một parser đang đọc dữ liệu thì ném ValueError, sau đó file.close cũng ném OSError vì lỗi I/O. Cả hai sự kiện quan trọng:
+Suppose a parser throws `ValueError` while reading, and then `file.close()` throws `OSError` due to an I/O failure. Both events matter:
 
-- ValueError cho biết dữ liệu không thỏa đặc tả.
-- OSError cho biết quá trình cleanup hoặc ghi buffer có lỗi.
+- `ValueError` indicates invalid data.
+- `OSError` indicates cleanup or buffer-flush failed.
 
-Trong một số cách viết thủ công, exception ở finally có thể làm exception chính bị che khỏi luồng trả lỗi ở cấp cao. Một số ngôn ngữ/framework có cơ chế **suppressed exception** hoặc exception chaining để giữ ngữ cảnh.
+In manual cleanup code, an exception in `finally` can mask the primary exception at higher layers. Languages/frameworks may offer **suppressed exceptions** or exception chaining to preserve both.
 
-**Nguyên tắc thiết kế:** Không tự nuốt mọi lỗi cleanup; cũng không tùy tiện làm mất lỗi chính. Chọn cách ghi nhận và báo lỗi dựa trên khả năng khôi phục và yêu cầu nghiệp vụ.
+**Design rule:** Never silently swallow all cleanup errors; nor arbitrarily discard the primary error. Decide how to record and surface errors based on recoverability and business requirements.
 
-### 19.2. cleanup nên chịu được việc gọi lại?
+### 19.2. Should Cleanup Be Idempotent?
 
-Một số API close được thiết kế **idempotent** ở phạm vi object: đóng lại có thể không gây tác dụng thêm. Một số API release lock, semaphore hoặc free vùng nhớ **không chấp nhận** release lần hai.
+Some `close` APIs are **idempotent** on the wrapper object: closing twice has no additional effect. Other APIs—releasing locks, freeing memory, releasing permits—**do not allow** double release.
 
-Ví dụ:
+Example:
 
 ~~~python
 import threading
@@ -1462,66 +1461,66 @@ lock = threading.Lock()
 lock.acquire()
 lock.release()
 
-# Không gọi release lần nữa: không còn sở hữu lock.
+# Do not call release again: lock ownership is gone.
 ~~~
 
-Cách làm an toàn là **gọi release đúng một lần sau acquire thành công**, không phải tự thử gọi lặp rồi bắt lỗi. Với file/socket, dù wrapper nào đó cho phép close lặp, quản lý vòng đời vẫn cần rõ để tránh use-after-close và sai ownership.
+Safe practice is **calling release exactly once per successful acquire**, not calling release repeatedly inside `try/except`. Even if a file/socket wrapper tolerates repeated `close`, keep lifecycle clear to avoid use-after-close and broken ownership.
 
-### 19.3. Thu dọn không đồng nghĩa hoàn tác tác dụng nghiệp vụ
+### 19.3. Cleanup Does Not Undo Business Side Effects
 
-Nếu server gửi email rồi gặp lỗi khi đóng socket, cleanup socket không thể **thu hồi email đã gửi**. Nếu một transaction DB đã commit, release connection không tự rollback commit đó. Nếu tệp đã bị truncate, close không khôi phục nội dung cũ.
+If a server sends an email and then fails closing a socket, socket cleanup cannot **unsend the email**. If a DB transaction already committed, returning the connection does not roll back that commit. If a file was truncated, closing it does not restore prior content.
 
-Đặt ba câu hỏi riêng:
+Ask three separate questions:
 
-1. **Resource cleanup:** Handle/lock/permit đã được trả chưa?
-2. **Atomicity/consistency:** Trạng thái dữ liệu có đáp ứng bất biến không?
-3. **External effects:** Email, thanh toán hoặc sự kiện có thể đã xảy ra chưa?
+1. **Resource cleanup:** Have handles/locks/permits been returned?
+2. **Atomicity/consistency:** Does persisted state satisfy invariants?
+3. **External effects:** Might emails, payments, or events already have occurred?
 
-Một thiết kế lỗi an toàn phải trả lời từng câu; không dùng một finally để xem như đã giải quyết mọi thứ.
+Fault-tolerant designs address each explicitly rather than pretending one `finally` solves all three.
 
-### 19.4. Hành động bù trừ không phải rollback tức thời
+### 19.4. Compensating Actions Are Not Instant Rollbacks
 
-Trong workflow phân tán, có khi phải thực hiện **compensating action**, ví dụ hoàn tiền sau khi một giao dịch đã được ghi. Bù trừ cũng là tác dụng phụ có thể thất bại và cần theo dõi/idempotency.
+Distributed workflows sometimes rely on **compensating actions**, such as issuing a refund after a charge committed. Compensation is itself a side effect that can fail and demands tracking and idempotency.
 
-Không có phép đảo tổng quát cho mọi thao tác bên ngoài: một thông báo đã tới người nhận không thể xóa khỏi trí nhớ của họ; một email đã gửi không thể thu hồi đáng tin. Vì vậy nên **giới hạn thời điểm commit các tác dụng không thể đảo ngược** khi kiến trúc cho phép.
+No universal undo exists for external actions: a delivered notification cannot be erased from a user's memory; a sent email cannot be reliably recalled. Therefore, **defer irreversible external side effects until commit points** whenever architecture allows.
 
-### 19.5. Thứ tự shutdown và khả năng hoàn tất
+### 19.5. Shutdown Order and Completion Guarantees
 
-Nếu một dịch vụ nhận SIGTERM, nó có thể có thời gian nhất định để hoàn thành request. Một số môi trường cung cấp grace period trước khi buộc dừng; khoảng thời gian cụ thể phụ thuộc nền tảng/cấu hình.
+When a service receives `SIGTERM`, it may have limited time to drain requests. Many platforms grant a grace period before forced termination, configured per environment.
 
-Quy trình shutdown tốt:
+A solid shutdown flow:
 
 ~~~text
-Nhận tín hiệu dừng
+Receive stop signal
     |
     v
-Ngừng nhận việc mới
+Stop accepting new work
     |
     v
-Yêu cầu công việc đang chạy hoàn tất/hủy
+Ask in-flight work to finish or cancel
     |
     v
-Chờ với deadline hợp lý
+Wait up to a reasonable deadline
     |
     v
-Đóng listener và kết nối còn giữ
+Close listeners and held connections
     |
     v
-Trả pool, flush dữ liệu khi phù hợp
+Drain pools, flush data where appropriate
     |
     v
-Đóng tài nguyên quản lý và báo trạng thái
+Close managed resources and report status
 ~~~
 
-Nếu cleanup vượt deadline, hệ có thể buộc dừng; cần dựa vào transaction, recovery log, lease, timeout để phục hồi đúng. **Một quy trình shutdown không thể thay thế thiết kế chịu sự cố.**
+If cleanup exceeds the deadline, the system may force-kill the process; recovery then relies on transactions, recovery logs, leases, and timeouts. **A shutdown procedure cannot replace crash-safe design.**
 
-## 20. Kiểm thử tính đúng của thu dọn tài nguyên
+## 20. Testing Resource Cleanup Correctness
 
-Đối với tài nguyên, chỉ kiểm tra **giá trị trả về** chưa đủ. Có thể có một hàm trả đúng nội dung tệp nhưng quên đóng handle, hoặc một hàm xử lý thành công nhưng để lock bị giữ.
+Testing only **return values** is insufficient for resources. A function can return the right file text while leaking the handle, or compute the right value while leaving a lock held.
 
-### 20.1. Kiểm thử cả đường thành công lẫn đường lỗi
+### 20.1. Testing Both Success and Failure Paths
 
-Với một tài nguyên test giả:
+With a fake test resource:
 
 ~~~python
 class FakeResource:
@@ -1540,7 +1539,7 @@ def run_task(resource: FakeResource, fail: bool) -> None:
     try:
         resource.use()
         if fail:
-            raise ValueError("Lỗi minh họa")
+            raise ValueError("Illustrative error")
     finally:
         resource.close()
 
@@ -1558,11 +1557,11 @@ except ValueError:
 assert r2.used and r2.closed
 ~~~
 
-Bộ test xác nhận **cả khi lỗi, close vẫn được gọi**. Nhưng FakeResource chưa mô phỏng lỗi trong close, aliasing hoặc tranh chấp đồng thời. Cần test thêm các tình huống theo mức rủi ro.
+The test confirms **`close` runs even on failure**. However, `FakeResource` does not simulate errors inside `close`, aliasing, or concurrent contention—add tests matching your risk profile.
 
-### 20.2. Test khi acquire tài nguyên thứ hai thất bại
+### 20.2. Testing Failure on the Second Acquire
 
-Một test giá trị cao: tạo hai context manager giả, cái đầu enter thành công, cái sau ném exception. Xác nhận cái đầu được exit đúng một lần:
+A high-value test: create two fake context managers where the first enters cleanly and the second raises on enter. Verify the first exits exactly once:
 
 ~~~python
 from contextlib import ExitStack
@@ -1575,7 +1574,7 @@ class FakeManager:
 
     def __enter__(self):
         if self.fail_enter:
-            raise RuntimeError("Không cấp được tài nguyên")
+            raise RuntimeError("Failed to acquire resource")
         return self
 
     def __exit__(self, exc_type, exc, tb):
@@ -1597,9 +1596,9 @@ assert first.exits == 1
 assert second.exits == 0
 ~~~
 
-Điểm cần chứng minh: **tài nguyên đã acquire trước đó được trả**, còn tài nguyên chưa cấp thành công không bị release như thể đã sở hữu.
+Key assertion: **the previously acquired resource is released**, while the resource that failed acquisition is never exited as if owned.
 
-### 20.3. Test lock không còn bị giữ sau exception
+### 20.3. Testing That Locks Are Released After Exceptions
 
 ~~~python
 import threading
@@ -1609,7 +1608,7 @@ lock = threading.Lock()
 
 try:
     with lock:
-        raise RuntimeError("Lỗi trong critical section")
+        raise RuntimeError("Error inside critical section")
 except RuntimeError:
     pass
 
@@ -1619,325 +1618,325 @@ if acquired:
     lock.release()
 ~~~
 
-Test dùng try-lock để xác nhận sau khi exception rời khối with, lock có thể acquire lại. **Không dùng test này để chứng minh không có deadlock trong mọi lịch trình chạy**; race condition cần những test và lập luận riêng.
+Using a non-blocking try-lock confirms the lock can be reacquired after an exception exits `with`. **Do not mistake this test for a proof against deadlocks under all schedules**; race conditions require separate tests and reasoning.
 
-### 20.4. Tài nguyên thật cần integration test
+### 20.4. Real Resources Need Integration Tests
 
-Fake giúp kiểm tra **logic gọi close/release**, nhưng không thể thay thế kiểm thử thực tế:
+Fakes verify **close/release call logic**, not real OS/driver behavior:
 
-- Mở một tệp tạm và kiểm tra thao tác ghi/đóng trong môi trường tương ứng.
-- Tạo kết nối TCP cục bộ với timeout, kiểm tra EOF và các nhánh kết thúc.
-- Đo số handle trước/sau một vòng yêu cầu đủ lớn.
-- Thử DB pool trong điều kiện concurrency, query lỗi và transaction rollback.
-- Thử cancel task khi nó đang giữ lock hoặc connection.
-- Thử dừng dịch vụ khi có request đang chạy.
+- Open a temporary file and test real write/close semantics in your target environment.
+- Open local TCP sockets with timeouts and test EOF and error branches.
+- Measure handle counts before and after large request loops.
+- Exercise DB pools under concurrency, failing queries, and rollbacks.
+- Cancel async tasks while holding locks or connections.
+- Shut down the service while requests are in flight.
 
-Trong một hệ thử nghiệm, tránh dùng dữ liệu production hoặc phá môi trường người dùng. Đối với tệp quan trọng, ưu tiên tài nguyên test được cô lập với tên/đường dẫn tạm phù hợp.
+In tests, isolate test paths and avoid touching production data or user files.
 
-### 20.5. Không chỉ đo số tài nguyên còn mở tại cuối test
+### 20.5. Do Not Measure Open Counts Only at Test End
 
-Một chương trình có thể giải phóng tất cả sau 60 giây nhưng trong 1 giây đầu mở **một lượng quá lớn**, gây lỗi trước khi kịp cleanup. Nên đo:
+A program might free everything after 60 seconds yet spike above limits in the first second, failing before cleanup runs. Also measure:
 
 - **Peak active handles/connections**.
-- **Thời gian giữ** lock, permit và connection.
-- Số request **đang chờ** cấp tài nguyên.
-- Tỷ lệ lỗi **acquire/close**.
-- Thời gian graceful shutdown và số task còn sống.
-- Tốc độ tăng lâu dài của các tài nguyên theo lưu lượng.
+- **Hold times** for locks, permits, and connections.
+- Count of requests **waiting** for resources.
+- **Acquire/close error rates**.
+- Graceful shutdown duration and leftover live tasks.
+- Long-term growth trends relative to traffic.
 
-Kết quả đúng ở cuối không đủ nếu hệ thống bị **cạn tài nguyên giữa chừng**.
+Clean counts at shutdown mean little if the system **ran out mid-load**.
 
-## 21. Phân tích năng lực, tải và áp lực tài nguyên
+## 21. Capacity Analysis, Load, and Resource Pressure
 
-### 21.1. Định luật Little và lượng công việc đồng thời
+### 21.1. Little's Law and Concurrency
 
-Trong một hệ thống ổn định và theo những giả định của lý thuyết hàng đợi, **định luật Little** liên hệ:
+In a stable system under queueing-theory assumptions, **Little's Law** relates:
 
 \[
 L=\lambda W,
 \]
 
-với L là số yêu cầu trung bình trong hệ, \(\lambda\) là thông lượng trung bình và W là thời gian trung bình một yêu cầu ở trong hệ.
+where \(L\) is the average number of requests in the system, \(\lambda\) is average throughput, and \(W\) is average time spent in the system.
 
-Nếu mỗi request chiếm **một kết nối DB** trong suốt thời gian xử lý của nó, số connection cần đang được chiếm có thể tăng theo **thời gian giữ kết nối**. Ví dụ:
+If every request holds **one DB connection** throughout its processing time, average occupied connections scale with **hold duration**. For example:
 
-- Dịch vụ xử lý 100 request/giây.
-- Mỗi request giữ connection trung bình 0,05 giây.
-- Nhu cầu kết nối đang dùng trung bình xấp xỉ \(100\times0{,}05=5\).
+- Service handles 100 requests/second.
+- Each request holds a connection for 0.05 seconds on average.
+- Average active connections needed \(\approx 100\times0.05=5\).
 
-Đây là **giá trị trung bình**, không phải cấu hình pool tối ưu tự động. Cần xét burst, phân phối thời gian xử lý, độ trễ đuôi, giới hạn DB và những request không cần connection.
+This is an **average**, not an automatic optimal pool size. Account for bursts, processing-time distributions, tail latency, DB limits, and requests that need no connection.
 
-### 21.2. Thu hẹp thời gian giữ tài nguyên có thể tăng thông lượng
+### 21.2. Shortening Hold Time Can Increase Throughput
 
-Nếu một request giữ connection 0,5 giây thay vì 0,05 giây, với cùng thông lượng trong ví dụ lý tưởng, lượng connection trung bình đang dùng tăng từ khoảng 5 lên 50. Chuyển những phép tính CPU độc lập ra **ngoài phạm vi borrow** có thể giảm số connection cần đồng thời.
+If a request holds a connection for 0.5 seconds instead of 0.05 seconds at the same idealized throughput, average connections jump from ~5 to ~50. Moving independent CPU work **outside the borrow window** cuts concurrent connection demand.
 
-Tuy vậy, nếu các phép tính ấy phải đọc một snapshot nhất quán trong transaction, thu hẹp phạm vi không được phá **đúng đắn nghiệp vụ**. Mọi tối ưu tài nguyên phải giữ tính đúng.
+However, if those computations must read a consistent transaction snapshot, shrinking scope must not break **business correctness**. Every optimization must preserve invariants.
 
-### 21.3. Giới hạn buffer và kích thước dữ liệu
+### 21.3. Buffer Limits and Payload Sizes
 
-Bài toán tải tệp lên server có thể cần:
+Handling file uploads on a server typically requires:
 
-- Giới hạn kích thước request.
-- Đọc theo khối, tránh nạp toàn bộ vào RAM.
-- Tệp tạm hoặc streaming đến nơi lưu phù hợp.
-- Timeout, quota và backpressure.
-- Cleanup tệp tạm khi upload bị hủy.
-- Kiểm tra định dạng và quyền truy cập.
+- Request size limits.
+- Chunked streaming instead of reading everything into RAM.
+- Temporary files or streaming directly to target storage.
+- Timeouts, quotas, and backpressure.
+- Cleaning up temporary files on cancelled uploads.
+- Format validation and access checks.
 
-Một cách đọc toàn bộ:
+Reading all at once:
 
 ~~~python
 payload = request_body.read()
 ~~~
 
-có thể không thích hợp nếu client gửi vài GB và ứng dụng có RAM giới hạn. Thiết kế streaming giúp giảm bộ nhớ cực đại, nhưng **cũng phải bảo đảm đóng stream và dọn tệp tạm khi lỗi**.
+can fail badly if a client uploads gigabytes into bounded RAM. Streaming reduces peak memory, provided you **also close streams and clean temp files on errors**.
 
-### 21.4. Khóa là tài nguyên có thời gian giữ
+### 21.4. Locks Are Resources With Hold Times
 
-Với một mutex bảo vệ cache, một thao tác đọc nhanh có thể giữ khóa trong thời gian rất ngắn; nếu code vô tình gọi database trong critical section, thời gian giữ có thể tăng hàng nghìn lần.
+A mutex guarding an in-memory cache might normally be held briefly; accidentally calling a database inside that critical section can raise hold time thousand-fold.
 
-Các chỉ số gồm **lock hold time**, **wait time**, **contention rate** và số lần timeout. Cũng nên xem phân phối (p95, p99) thay vì chỉ trung bình: một số lần giữ khóa rất lâu có thể gây nghẽn cho nhiều tác vụ.
+Track **lock hold time**, **wait time**, **contention rate**, and timeouts—looking at percentiles (`p95`, `p99`), not just averages, since rare long holds stall many callers.
 
-### 21.5. Quota là một phần giao thức an toàn
+### 21.5. Quotas Are Part of Safe Protocol Design
 
-Khi đối mặt với đầu vào không tin cậy, cần quy định:
+Facing untrusted inputs, enforce:
 
-- Tối đa bao nhiêu socket đồng thời?
-- Một client được mở bao nhiêu luồng tải?
-- Frame mạng tối đa bao nhiêu bytes?
-- Một request được giữ DB connection bao lâu?
-- Có bao nhiêu tác vụ được xếp hàng?
-- Nếu giới hạn bị chạm, hệ thống trả mã lỗi hay chờ?
+- Maximum concurrent sockets?
+- Concurrent upload streams per client?
+- Maximum network frame bytes?
+- Maximum DB connection hold time per request?
+- Maximum queued tasks?
+- Error vs. wait behavior when limits hit?
 
-**Giới hạn** là một phần của thiết kế chống cạn tài nguyên. Tăng tài nguyên mà không đặt quota có thể khiến hệ thống vẫn dễ bị quá tải bởi nguồn dữ liệu hoặc hành vi bên ngoài.
+**Bounds** are part of resource-exhaustion defense. Increasing capacity without quotas leaves systems vulnerable to external load spikes or abuse.
 
-## 22. Tình huống thực tế: dịch vụ nhận bài tập và trả kết quả
+## 22. Real-World Scenario: Assignment Submission and Grading Service
 
-Giả sử một nền tảng học tập có endpoint nhận tệp bài làm, lưu metadata vào DB và gửi thông điệp cho worker chấm bài. Trong một yêu cầu, ứng dụng có thể cần:
+Suppose a learning platform has an endpoint accepting assignment uploads, saving metadata to a DB, and enqueuing a message for grading workers. One request may touch:
 
-1. Một socket HTTP do web server/framework quản lý.
-2. Một stream đọc dữ liệu upload.
-3. Một tệp tạm để nhận nội dung.
-4. Một connection DB từ pool và transaction ghi metadata.
-5. Một producer gửi message sang queue.
-6. Một semaphore để giới hạn số upload đang chạy.
+1. An HTTP socket managed by the web server/framework.
+2. An upload stream reading bytes.
+3. A temporary file receiving content.
+4. A pooled DB connection and transaction writing metadata.
+5. A queue producer publishing a message.
+6. A semaphore capping concurrent uploads.
 
-### 22.1. Quyền sở hữu theo từng lớp
+### 22.1. Layered Ownership
 
-| Tài nguyên | Chủ sở hữu thích hợp | Khi nào giải phóng |
+| Resource | Appropriate owner | When to release |
 | --- | --- | --- |
-| Socket HTTP được framework nhận | Web server/framework | Khi request/connection kết thúc theo giao thức |
-| Request stream | Framework hoặc handler theo hợp đồng | Khi đọc xong/hủy request |
-| Temporary file | Handler/job quản lý upload | Sau khi chuyển vào kho bền vững hoặc khi lỗi |
-| DB connection pool | Pool; handler mượn | Sau transaction và trước khi request hoàn tất |
-| Message producer | Dịch vụ hoặc pool riêng | Theo vòng đời producer, không tự đóng mỗi lần nếu chia sẻ |
-| Semaphore permit | Bộ giới hạn ở handler | Khi hết vùng upload cần giới hạn |
+| Framework-accepted HTTP socket | Web server/framework | When request/connection finishes per protocol |
+| Request stream | Framework or handler per contract | After reading or request abort |
+| Temporary file | Upload handler/job | After moving to durable storage or on error |
+| DB connection pool | Pool; borrowed by handler | After transaction and before request finishes |
+| Message producer | Service or dedicated pool | Per producer lifecycle, not per request if shared |
+| Semaphore permit | Handler-level limiter | Immediately after bounded upload phase |
 
-Không có quy tắc “một hàm nhận reference thì phải close” áp dụng cho toàn bộ danh sách. **Chủ sở hữu của từng resource khác nhau**.
+No single rule like "any function receiving a reference must close it" fits the entire list. **Each resource has a distinct owner.**
 
-### 22.2. Dòng xử lý lý tưởng hóa
+### 22.2. Idealized Processing Flow
 
 ~~~text
 REQUEST ARRIVES
     |
     v
-Kiểm tra quyền + giới hạn kích thước
+Check permissions + size limits
     |
     v
 Acquire upload permit
     |
     v
-Mở tệp tạm -> stream theo khối -> kiểm tra dữ liệu
+Open temp file -> stream chunks -> validate data
     |
     v
-Đưa tệp sang nơi lưu bền vững theo giao thức
+Move file to durable storage per protocol
     |
     v
 Borrow DB connection
     |
     v
-BEGIN -> ghi metadata -> COMMIT
+BEGIN -> write metadata -> COMMIT
     |
     v
-Tạo/đẩy yêu cầu chấm bài theo quy tắc tin cậy
+Publish grading request reliably
     |
     v
-Trả kết quả cho người dùng
+Return response to user
     |
     v
-Release connection / tệp tạm / permit theo ownership
+Release connection / temp file / permit per ownership
 ~~~
 
-Sơ đồ mô tả các bước logic, **không tự bảo đảm tất cả nguyên tử như một transaction duy nhất**. Đặc biệt, lưu tệp vào object storage, commit DB và phát message thường thuộc **những hệ thống khác nhau**.
+This diagram shows logical stages, **without magically making everything atomic as one transaction**. Specifically, writing to object storage, committing to a DB, and publishing to a queue span **separate systems**.
 
-### 22.3. Những lỗi phải phân biệt
+### 22.3. Failures That Must Be Distinguished
 
-- **Upload vượt quota:** Không tiếp tục giữ dữ liệu không kiểm soát; trả lỗi phù hợp, dọn phần tạm theo hợp đồng.
-- **Client ngắt kết nối:** Handler phải biết cancel/EOF và cleanup stream/tệp tạm.
-- **Không ghi được tệp:** Không báo bài đã lưu; dọn tài nguyên đã acquire.
-- **DB timeout:** Không giữ connection mãi; xác định transaction đã commit hay chưa nếu phản hồi không rõ.
-- **Queue không truy cập được:** Không mặc nhiên báo chấm bài đã được xếp hàng; cần cơ chế lưu ý định bền vững hoặc retry.
-- **Worker chấm bài nhận cùng message hai lần:** Phải có idempotency của job/chấm bài.
-- **Server bị kill:** Cleanup trong mã có thể không chạy; cần dọn tệp tạm tồn dư và job chưa hoàn tất theo chính sách recovery.
+- **Upload over quota:** Stop buffering unchecked; return error, clean partial temp state.
+- **Client disconnects:** Handler detects cancellation/EOF and cleans streams/temp files.
+- **File write failure:** Do not claim saved; release acquired resources.
+- **DB timeout:** Do not hold connection indefinitely; determine commit state when uncertain.
+- **Queue unreachable:** Do not claim grading is queued; persist intent or retry cleanly.
+- **Duplicate grading message:** Grading jobs must be idempotent.
+- **Process killed:** Code cleanup may not run; use recovery policies for orphaned temp files and incomplete jobs.
 
-### 22.4. Transactional outbox: một phương án cho ranh giới DB và queue
+### 22.4. Transactional Outbox for DB–Queue Boundaries
 
-Nếu muốn bảo đảm một record đã commit sẽ có **ý định phát sự kiện** được lưu bền trong cùng DB transaction, có thể áp dụng mô hình **transactional outbox**:
+To ensure a committed DB record has its **event-publishing intent** stored durably within the same DB transaction, apply the **transactional outbox** pattern:
 
 ~~~text
 BEGIN DB transaction
-    lưu metadata bài nộp
-    lưu outbox event SubmissionCreated
+    save submission metadata
+    save outbox event SubmissionCreated
 COMMIT
 
-Một worker riêng:
-    đọc outbox đã commit
-    phát message
-    đánh dấu trạng thái phát theo chính sách
+A separate worker:
+    reads committed outbox rows
+    publishes message
+    marks publication status per policy
 ~~~
 
-Mẫu này giảm nguy cơ **DB commit thành công nhưng process chết trước khi lưu ý định gửi message**, nếu cả metadata và outbox ở cùng phạm vi transaction đúng.
+This reduces the risk of **DB committing while the process dies before recording the message intent**, provided both writes share the same transaction.
 
-Tuy vậy, worker phát message có thể bị crash sau khi gửi nhưng trước khi đánh dấu outbox, khiến message được gửi **lặp lại**. Bên nhận phải có cơ chế idempotent/dedup phù hợp. Outbox không tự cam kết exactly-once end-to-end.
+Still, the relay worker can crash after sending and before marking the outbox row, causing **duplicate delivery**. Consumers must apply idempotency/deduplication; outbox alone does not magically give end-to-end exactly-once semantics.
 
-### 22.5. Quy trình phục hồi sau crash
+### 22.5. Crash Recovery Procedures
 
-Một hệ thống đáng tin cần xử lý tài nguyên không thể cleanup kịp:
+Reliable systems account for resources that bypassed cleanup:
 
-- Tệp tạm có **tuổi thọ/TTL** và cơ chế dọn tồn dư khi chắc chắn không còn được sử dụng.
-- Job có **ID ổn định** và trạng thái bền, để phát hiện retry/trùng.
-- DB có transaction và ràng buộc trạng thái.
-- Queue có cơ chế xác nhận/đặt lại nhiệm vụ khi worker chết.
-- Object storage/tệp đã lưu có chính sách đối soát với DB.
-- Các cleanup job cũng cần quyền tối thiểu, quota và giám sát.
+- Temp files carry **TTL/age rules** and safe sweepers removing only files confirmed inactive.
+- Jobs carry **stable IDs** and durable status to detect retries/duplicates.
+- DB uses transactions and state constraints.
+- Queues use acknowledgments and redelivery on worker failure.
+- Stored objects reconcile periodically against DB state.
+- Cleanup jobs themselves obey least privilege, quotas, and monitoring.
 
-Các chi tiết phụ thuộc dịch vụ thực tế. **Một finally không thể thay thế cơ chế phục hồi sau process crash hoặc phân tán.**
+Exact details depend on your stack. **A `finally` block cannot replace process-crash recovery or distributed consistency.**
 
-## 23. Quy trình thiết kế vòng đời tài nguyên cho một chức năng
+## 23. Resource-Lifecycle Design Workflow for a New Feature
 
-Một chức năng mới có thể áp dụng quy trình dưới đây ngay từ lúc thiết kế, thay vì đợi production báo lỗi cạn handle.
+Apply this process upfront rather than waiting for handle exhaustion in production:
 
-**Bước 1 — Liệt kê mọi tài nguyên.** Không chỉ RAM: file, socket, DB connection, transaction, mutex, semaphore permit, subprocess, timer, subscription, tệp tạm, cache và khả năng ghi ra bên ngoài.
+**Step 1 — List all resources.** Beyond RAM: files, sockets, DB connections, transactions, mutexes, permits, subprocesses, timers, subscriptions, temp files, caches, and external writes.
 
-**Bước 2 — Xác định chủ sở hữu.** Tài nguyên do hàm hiện tại tạo, được mượn từ bên gọi hay được chuyển quyền sang một thành phần khác? Ai có quyền close/release? Tránh hai chủ cùng nghĩ mình phải đóng hoặc không ai nhận trách nhiệm.
+**Step 2 — Assign owners.** Did this function create it, borrow it, or transfer it? Who closes/releases? Avoid two owners double-closing or zero owners leaking.
 
-**Bước 3 — Xác định chính xác thời điểm acquire.** Nếu có thể dùng dữ liệu từ cache trước, có cần mượn DB connection ngay đầu request không? Thu hẹp thời gian giữ tài nguyên nếu không phá giao dịch.
+**Step 3 — Pinpoint acquire timing.** If cache satisfies a read, do you even need a DB connection yet? Narrow hold windows unless transactions forbid it.
 
-**Bước 4 — Gắn cleanup ngay sau acquire thành công.** Với Python, ưu tiên with/async with/ExitStack; với C++ dùng RAII; Java dùng try-with-resources; Go dùng defer đúng phạm vi; Rust dùng ownership và Drop phù hợp.
+**Step 4 — Bind cleanup right after successful acquire.** Use `with`/`async with`/`ExitStack` in Python, RAII in C++, `try-with-resources` in Java, scoped `defer` in Go, or ownership/`Drop` in Rust.
 
-**Bước 5 — Xác định khi acquire từng phần thất bại.** Nếu file A đã mở nhưng mở file B lỗi, A vẫn phải đóng. Nếu đã giữ semaphore mà không mượn được connection, phải trả permit.
+**Step 5 — Handle partial-acquire failures.** If file A opens and file B fails, A still closes. If holding a permit and DB borrow fails, release the permit.
 
-**Bước 6 — Xác định đường lỗi và hủy.** Có return sớm, exception, timeout, cancel, EOF, retry hoặc shutdown không? Mỗi đường có cleanup tương ứng hay không?
+**Step 6 — Trace error and cancellation paths.** Early returns, exceptions, timeouts, cancellations, EOF, retries, and shutdown—does every exit clean up?
 
-**Bước 7 — Nêu ranh giới commit của dữ liệu.** Đóng file khác fsync; trả connection khác commit; đóng socket khác xác nhận lệnh đã xử lý. Định nghĩa mức thành công từng thao tác.
+**Step 7 — Separate commit from handle cleanup.** Closing a file is not `fsync`; returning a connection is not commit; closing a socket is not remote execution proof. Define success boundaries.
 
-**Bước 8 — Xác định thứ tự giải phóng.** Resource wrapper thường giải phóng trước resource nền; lock phải nhả sau khi dữ liệu trong critical section đạt bất biến; transaction cần kết thúc trước khi connection về pool.
+**Step 8 — Define release order.** Wrappers usually close before underlying resources; locks release after shared invariants hold; transactions end before pooled connections return.
 
-**Bước 9 — Đặt timeout/deadline/quota.** Một lần chờ cấp lock, pool hoặc socket có thể treo; đặt giới hạn phù hợp, số retry và chính sách backpressure. Timeout phải được xử lý như **một nhánh thất bại**, không phải giả định tài nguyên đã được giải phóng.
+**Step 9 — Set timeouts, deadlines, and quotas.** Waits for locks, pools, or sockets can hang; bound waits, retries, and queue lengths. Treat timeout as a **failure path**, not proof of release.
 
-**Bước 10 — Xét đồng thời.** Tài nguyên có được chia sẻ giữa threads, tasks, processes hoặc máy không? Một mutex trong tiến trình có đủ phạm vi không? Có deadlock do thứ tự acquire khác nhau không?
+**Step 10 — Evaluate concurrency.** Shared across threads, async tasks, processes, or hosts? Does an in-process mutex suffice? Could reversed lock orders deadlock?
 
-**Bước 11 — Thiết kế giám sát.** Đếm active handle, connection checked-out, lock wait time, pending queue, cleanup errors và tài nguyên tồn dư sau restart.
+**Step 11 — Instrument observability.** Track active handles, checked-out connections, lock wait times, queue depths, cleanup errors, and post-restart leftovers.
 
-**Bước 12 — Kiểm thử trên cả đường thành công và lỗi.** Gây lỗi sau từng mốc acquire, test partial initialization, timeouts, cancel, nhiều request đồng thời và graceful shutdown.
+**Step 12 — Test happy and failure paths.** Inject faults after each acquire step, test partial initialization, timeouts, cancellations, concurrent load, and graceful shutdown.
 
-**Bước 13 — Chuẩn bị recovery.** Vì chương trình có thể bị kill/mất điện, những tài nguyên hay trạng thái bên ngoài nào phải có lease, TTL, transaction log, sweeper hoặc cơ chế đối soát?
+**Step 13 — Plan crash recovery.** When killed or powered off, which external states need leases, TTLs, logs, sweepers, or reconciliation?
 
-**Bước 14 — Tài liệu hóa hợp đồng API.** Ví dụ: “Hàm nhận file đang mở chỉ mượn, không đóng”; “Hàm trả một context manager, bên gọi phải dùng with”; “Mỗi request phải release connection về pool”; “Trả thành công chỉ sau khi DB commit”.
+**Step 14 — Document API contracts.** E.g., "Borrows open file, does not close"; "Returns context manager for `with`"; "Releases connection back to pool"; "Reports success only post-commit".
 
-### 23.1. Mẫu hợp đồng quản lý tài nguyên
+### 23.1. Resource-Management Contract Template
 
 ~~~text
 Resource:
-  Loại tài nguyên:
-  Hệ thống cấp phát:
-  Giới hạn/quota:
+  Resource type:
+  Allocating system:
+  Limit / quota:
 
 Ownership:
-  Ai acquire:
-  Ai sở hữu:
-  Có được borrow không:
-  Khi nào transfer ownership:
+  Who acquires:
+  Who owns:
+  Is borrowing allowed:
+  When ownership transfers:
 
 Lifecycle:
-  Khi acquire:
-  Phạm vi use:
-  Khi release:
-  Thứ tự giải phóng:
-  Release có thể báo lỗi không:
+  When acquired:
+  Usage scope:
+  When released:
+  Release order:
+  Can release fail:
 
 Failure paths:
-  Acquire thất bại:
-  Use thất bại:
+  Acquire fails:
+  Use fails:
   Timeout:
   Cancellation:
   Process crash:
 
 Correctness:
-  Bất biến cần giữ:
-  Trạng thái commit/rollback:
-  Retry và idempotency:
-  Quy tắc đồng thời:
+  Required invariants:
+  Commit/rollback semantics:
+  Retry and idempotency:
+  Concurrency rules:
 
 Observability:
-  Metric:
-  Log/event:
-  Test thành công:
-  Test lỗi và recovery:
+  Metrics:
+  Logs/events:
+  Happy-path tests:
+  Failure and recovery tests:
 ~~~
 
-Mẫu này hữu ích cả với một hàm đọc tệp nhỏ và một dịch vụ xử lý hàng trăm kết nối. Mục tiêu không phải tạo nhiều tài liệu hình thức, mà là **không để các câu hỏi sống còn của vòng đời bị bỏ trống**.
+This template scales from a small file helper to a high-concurrency service, ensuring **critical lifecycle questions are never skipped**.
 
-### 23.2. Thứ tự ưu tiên khi xử lý sự cố cạn tài nguyên
+### 23.2. Triage Order for Resource-Exhaustion Incidents
 
-Nếu một dịch vụ mới xuất hiện lỗi “too many open files” hoặc “connection pool exhausted”, có thể:
+When seeing "too many open files" or "connection pool exhausted":
 
-1. Xác nhận **loại tài nguyên thật sự bị cạn** và giới hạn hiện hành.
-2. Quan sát xu hướng tài nguyên đang mở theo thời gian/request.
-3. Xác định nơi acquire và nơi cleanup trong đường thành công/lỗi.
-4. Đặt chỉ số đo **active, pending, hold time** theo thành phần.
-5. Kiểm tra các nhánh timeout/cancel/retry/exception và partial acquisition.
-6. Sửa ownership, scope hoặc backpressure; kiểm thử trên tải tương tự.
-7. Chỉ sau đó cân nhắc tăng quota/pool size dựa trên năng lực hệ thống.
+1. Confirm **which exact resource is exhausted** and its active limit.
+2. Graph open resource trends against time and request rate.
+3. Locate every acquire and cleanup site across normal and error paths.
+4. Measure **active, pending, and hold time** by component.
+5. Audit timeout, cancel, retry, exception, and partial-acquire branches.
+6. Fix ownership, scoping, or backpressure, then verify under comparable load.
+7. Only then raise quotas/pool size if justified by real capacity needs.
 
-Không nên chỉ tăng số file descriptor tối đa rồi kết luận đã sửa rò rỉ. Nhưng cũng không nên quy tất cả tình huống đạt giới hạn là leak: **tải đồng thời thật sự tăng** có thể đòi thêm năng lực hoặc giới hạn công việc.
+Never blindly increase descriptor limits and declare a leak solved. Nor blame every saturation event on a leak: **genuine concurrent load growth** may call for capacity or throttling.
 
-## 24. Những ngộ nhận thường gặp
+## 24. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai hoặc thiếu | Cách hiểu đúng |
+| Misconception | Why wrong or incomplete | Accurate view |
 | --- | --- | --- |
-| “Có GC nên không cần đóng file/socket” | GC xử lý bộ nhớ, thời điểm finalization có thể trễ | Đóng bằng scope/ownership rõ ràng |
-| “Chỉ cần close sau return” | Code sau return không được thực thi | Dùng with, finally hoặc RAII |
-| “finally chỉ chạy nếu không có exception” | finally dành cho cả đường exception thông thường | Vẫn phải xét kill/crash và lỗi trong finally |
-| “Mở nhiều tài nguyên rồi đặt một try là đủ” | Acquire thứ hai có thể lỗi trước khi vào try | Gắn cleanup sau từng lần acquire, dùng ExitStack |
-| “File đã close thì dữ liệu chắc chắn bền qua mất điện” | Close khác flush/fsync/durability | Chọn cam kết ghi theo hệ điều hành và FS |
-| “Mode w không ảnh hưởng tệp cũ trước khi write” | Có thể truncate ngay khi mở | Chọn mode đúng; cân nhắc temp + replace |
-| “Socket recv(4096) chắc chắn trả một thông điệp hoàn chỉnh” | TCP là byte stream | Dùng framing và vòng đọc đủ dữ liệu |
-| “sendall thành công nghĩa là bên nhận xử lý nghiệp vụ thành công” | Chỉ có cam kết gửi bytes theo API, không phải commit từ server | Cần phản hồi ở tầng ứng dụng |
-| “Timeout nghĩa là lệnh chưa được xử lý” | Phản hồi có thể mất sau khi phía kia đã commit | Dùng ID yêu cầu, đối soát, idempotency |
-| “Đóng socket xóa ngay mọi trạng thái TCP” | TCP có quá trình kết thúc và trạng thái kernel | Phân biệt handle và giao thức |
-| “TIME_WAIT luôn là leak” | Đây có thể là trạng thái TCP bình thường | Đọc xu hướng, loại kết nối, lưu lượng |
-| “Mọi lock release lặp đều an toàn” | Release lock/semaphore sai có thể báo lỗi hoặc phá đồng bộ | Chỉ release sau acquire thành công |
-| “with lock bảo vệ mọi tiến trình” | Lock trong tiến trình có phạm vi giới hạn | Dùng cơ chế đồng bộ đúng phạm vi |
-| “GIL làm counter += 1 luôn an toàn nghiệp vụ” | Nhiều bước vẫn cần đồng bộ, tùy runtime | Dùng lock/atomic/transaction phù hợp |
-| “Cứ giữ mutex khi gọi API sẽ an toàn hơn” | I/O chậm làm tăng contention và deadlock | Thu hẹp critical section nếu ngữ nghĩa cho phép |
-| “Đổi Lock thành RLock giải quyết mọi deadlock” | RLock không giải chu trình giữa nhiều khóa | Phân tích thứ tự acquire và đồ thị chờ |
-| “Semaphore 5 đồng nghĩa mutual exclusion” | Cho phép tới 5 tác vụ cùng vào | Dùng mutex khi cần độc quyền |
-| “notify là điều kiện đã đúng vĩnh viễn” | Condition cần kiểm tra lại predicate | Dùng wait_for/vòng while theo giao thức |
-| “Trả DB connection về pool nghĩa là transaction đã commit” | Transaction và connection có vòng đời khác | Kết thúc transaction tường minh |
-| “with sqlite3.connect sẽ tự close connection” | Context manager sqlite3 có trọng tâm transaction, không đóng | Dùng closing/close ở phạm vi sở hữu |
-| “async with bảo đảm cleanup bất kể process kill” | Cleanup cần runtime chạy và có thể bị cancel/lỗi | Thiết kế cancellation và recovery |
-| “Tạo task nền rồi return là đã hoàn thành” | Task có thể còn sống hoặc lỗi không được giám sát | Quản lý task bằng structured concurrency/supervisor |
-| “RAII là bằng chứng đã commit dữ liệu bền vững” | Destructor chủ yếu giải phóng, lỗi commit cần báo tường minh | Tách cleanup và dữ liệu bền |
-| “Chỉ kiểm tra return value là đã test cleanup” | Handle/lock có thể vẫn mở dù return đúng | Test trạng thái release và lỗi ở mọi điểm |
-| “Tăng pool size là cách sửa mọi timeout” | Có thể làm quá tải DB và giữ nguyên leak | Đo hold time, leak, throughput và năng lực |
-| “Resource cleanup đồng nghĩa rollback mọi hiệu ứng” | Email, thanh toán, commit có thể không đảo ngược | Thiết kế transaction, idempotency, compensation |
+| "GC means no need to close files/sockets" | GC manages memory; finalization can lag arbitrarily | Close explicitly via scope/ownership |
+| "Just put `close` after `return`" | Code after `return` never executes | Use `with`, `finally`, or RAII |
+| "`finally` only runs without exceptions" | `finally` runs on normal exits and standard exceptions | Still account for kills/crashes and errors inside `finally` |
+| "Open several resources then use one `try`" | Second acquire can fail before entering `try` | Bind cleanup per acquire or use `ExitStack` |
+| "Closed file guarantees power-loss safety" | `close` differs from flush/fsync/durability | Match write guarantees to OS and filesystem |
+| "Opening with `w` leaves old data intact until `write`" | Opening can truncate immediately | Choose mode carefully; consider temp + replace |
+| "Socket `recv(4096)` returns one full message" | TCP is a byte stream | Use explicit framing and read loops |
+| "`sendall` succeeding means server processed request" | Only means bytes were handed off locally | Require application-level acknowledgment |
+| "Timeout means the command wasn't executed" | Response may drop after server committed | Use request IDs, state checks, idempotency |
+| "Closing a socket erases all TCP state" | TCP has teardown and kernel states | Separate process handles from protocol state |
+| "`TIME_WAIT` always means a leak" | Often normal TCP teardown behavior | Check trends, socket types, and traffic rate |
+| "Repeated lock release is harmless" | Extra release on locks/semaphores errors or breaks invariants | Release once per successful acquire |
+| "`with lock` protects across all processes" | In-process locks have single-process scope | Choose synchronization matching system scope |
+| "GIL makes `counter += 1` always business-safe" | Multi-step logic and runtimes still race | Use proper locks, atomics, or transactions |
+| "Holding mutex across slow API calls is safer" | Long I/O drives contention and deadlocks | Shrink critical sections when semantics allow |
+| "Swapping `Lock` for `RLock` fixes deadlocks" | `RLock` does not break multi-lock cycles | Analyze lock ordering and wait graphs |
+| "Semaphore of 5 means mutual exclusion" | Permits up to 5 concurrent tasks | Use a mutex for exclusivity |
+| "`notify` means condition holds permanently" | Waiters must recheck predicates | Use `wait_for` or `while` loops |
+| "Returning DB connection means transaction committed" | Connections and transactions have distinct lifecycles | End transactions explicitly |
+| "`with sqlite3.connect` closes connection" | `sqlite3` context manager manages transactions, not closing | Use `closing`/`close` at owner scope |
+| "`async with` guarantees cleanup under process kill" | Cleanup needs runtime execution and can fail/cancel | Design cancellation and crash recovery |
+| "Spawning a background task and returning means done" | Tasks can linger or fail silently | Use structured concurrency / supervisors |
+| "RAII proves data was durably committed" | Destructors primarily release; commits need explicit checks | Separate cleanup from durability |
+| "Checking return value tests cleanup" | Handles/locks can leak despite right outputs | Assert post-call resource release across errors |
+| "Bigger pool fixes all timeouts" | Can overload DB and hide leaks | Measure hold time, leaks, throughput, and capacity |
+| "Resource cleanup rolls back business effects" | Emails, payments, commits are not auto-reversed | Design transactions, idempotency, compensation |
 
-## 25. Bài tập thực hành và hướng giải
+## 25. Practice Exercises and Solutions
 
-### Bài tập 1 — Tìm lỗi trong hàm đọc tệp
+### Exercise 1 — Spot the Leak in a File Reader
 
-Cho:
+Given:
 
 ~~~python
 def read_first(path):
@@ -1949,9 +1948,9 @@ def read_first(path):
     return text
 ~~~
 
-Hàm có thể rò tài nguyên ở đâu? Hãy sửa.
+Where can this leak resources? Fix it.
 
-**Đáp án:** Nếu file rỗng thì return "EMPTY" trước close. Nếu read ném exception, close cũng bị bỏ qua. Sửa bằng:
+**Answer:** Returning `"EMPTY"` skips `close`. Also if `read` raises, `close` is skipped. Fix:
 
 ~~~python
 def read_first_safe(path):
@@ -1960,11 +1959,11 @@ def read_first_safe(path):
         return text if text else "EMPTY"
 ~~~
 
-Phạm vi with yêu cầu close dù return sớm hoặc exception Python thông thường.
+The `with` scope closes even on early returns or standard Python exceptions.
 
-### Bài tập 2 — Hai tệp và lỗi cấp tài nguyên thứ hai
+### Exercise 2 — Two Files and Second-Acquire Failure
 
-Cho:
+Given:
 
 ~~~python
 a = open("first.txt", "r", encoding="utf-8")
@@ -1976,9 +1975,9 @@ finally:
     a.close()
 ~~~
 
-Nếu open second.txt lỗi, điều gì xảy ra?
+What happens if opening `second.txt` fails?
 
-**Đáp án:** Chương trình chưa bước vào try/finally, nên **a có thể còn mở**. Dùng with lồng nhau hoặc ExitStack. Ví dụ:
+**Answer:** Execution never enters `try/finally`, so **`a` can remain open**. Use nested `with` or `ExitStack`:
 
 ~~~python
 with open("first.txt", "r", encoding="utf-8") as a:
@@ -1986,9 +1985,9 @@ with open("first.txt", "r", encoding="utf-8") as a:
         print(a.read(), b.read())
 ~~~
 
-Nếu open thứ hai lỗi, khối with của a vẫn thực hiện exit/close.
+If the second open fails, `a`'s `with` block still exits and closes `a`.
 
-### Bài tập 3 — Handle đã được đóng nhưng còn alias
+### Exercise 3 — Closed Handle With Remaining Alias
 
 ~~~python
 f = open("lesson.txt", "r", encoding="utf-8")
@@ -1996,29 +1995,29 @@ g = f
 f.close()
 ~~~
 
-Có thể tiếp tục dùng g.readline() không?
+Can `g.readline()` still be used validly?
 
-**Đáp án:** Không theo hợp đồng file còn mở. f và g cùng trỏ một đối tượng file; đóng qua f khiến đối tượng bị đóng. Có thể nhận exception khi đọc qua g. **Alias không tự có một tài nguyên độc lập**.
+**Answer:** Not under an open-file contract. `f` and `g` point to the same file object; closing through `f` closes it. Reading via `g` can raise an error. **An alias does not grant an independent resource.**
 
-### Bài tập 4 — Phân biệt flush, fsync và close
+### Exercise 4 — `flush`, `fsync`, and `close`
 
-Một ứng dụng ghi nội dung tệp cấu hình rồi close, sau đó báo “chắc chắn sống sót qua mất điện”. Nhận định có được bảo đảm không?
+An app writes a config file, calls `close`, and declares "guaranteed to survive power loss". Is that claim warranted?
 
-**Đáp án:** Không. Close có thể flush buffer của file object nhưng không mặc nhiên cam kết dữ liệu đã bền vững trên thiết bị trong mọi hệ. Nếu yêu cầu durability cao, cần cơ chế flush/fsync và quy tắc cập nhật tên/metadata phù hợp nền tảng; đồng thời vẫn cần tính nhất quán, sao lưu hoặc giao thức recovery theo yêu cầu.
+**Answer:** No. `close` may flush file-object buffers without automatically guaranteeing device persistence everywhere. High durability requires `flush`/`fsync` and platform-appropriate directory/metadata syncing, alongside consistency, backups, or recovery protocols.
 
-### Bài tập 5 — TCP recv một lần
+### Exercise 5 — Single TCP `recv`
 
-Client dự kiến nhận một thông điệp 10.000 bytes nhưng gọi recv(10000) đúng một lần và nhận 900 bytes. Có thể kết luận server chỉ gửi 900 bytes không?
+A client expects a 10,000-byte message, calls `recv(10000)` once, and gets 900 bytes. Can it conclude the server only sent 900 bytes?
 
-**Đáp án:** Không. TCP là byte stream; recv có thể trả ít hơn số bytes yêu cầu dù dữ liệu còn đang đến. Cần một giao thức framing và vòng nhận tới khi đủ bytes hoặc gặp EOF/lỗi/deadline.
+**Answer:** No. TCP is a byte stream; `recv` can return fewer bytes than requested while more data is in flight. You need framing and a read loop until enough bytes arrive or EOF/error/deadline occurs.
 
-### Bài tập 6 — sendall và lỗi sau một phần truyền
+### Exercise 6 — `sendall` and Partial Transmission Errors
 
-Một client gửi lệnh thanh toán bằng sendall, gặp timeout rồi muốn gửi lại ngay. Điều gì có thể sai?
+A client sends a payment command with `sendall`, hits a timeout, and immediately retries. What can go wrong?
 
-**Đáp án:** sendall/timeout không cho biết chắc server đã nhận và xử lý đến đâu. Lần đầu có thể đã commit thanh toán, retry tạo thanh toán thứ hai. Cần idempotency key, cơ chế đối soát trạng thái giao dịch và policy retry. Đóng socket cũ trước khi retry là cần nhưng **không tự giải quyết trùng tác dụng nghiệp vụ**.
+**Answer:** `sendall`/timeout leaves unclear how far the server processed the request. The first attempt may have committed payment, making a naive retry charge twice. Use idempotency keys, status checks, and retry policies. Closing the old socket is necessary yet **does not stop duplicate business effects**.
 
-### Bài tập 7 — Lock và exception
+### Exercise 7 — Locks and Exceptions
 
 ~~~python
 lock.acquire()
@@ -2027,107 +2026,107 @@ validate()
 lock.release()
 ~~~
 
-Nếu validate() ném exception, hậu quả gì?
+If `validate()` raises, what goes wrong?
 
-**Đáp án:** Lock không được release, tác vụ khác có thể bị chặn; state có thể đã bị sửa trước khi validation hoàn thành. Dùng with lock/try-finally để bảo đảm release; đồng thời xem lại thứ tự **validate trước khi sửa trạng thái** hoặc dùng transaction/rollback tương ứng để giữ bất biến nghiệp vụ.
+**Answer:** The lock stays acquired, blocking other tasks; and `state` was mutated prior to validation. Use `with lock` or `try/finally` to guarantee release, and **validate before mutating** (or apply transactions/rollback) to preserve invariants.
 
-### Bài tập 8 — Acquire timeout
+### Exercise 8 — Timed Acquire
 
-Một hàm gọi lock.acquire(timeout=1) và kết quả trả False. Có được gọi lock.release() trong finally không?
+A function calls `lock.acquire(timeout=1)` and gets `False`. Should `finally` call `lock.release()`?
 
-**Đáp án:** Không. Hàm không acquire được lock nên không được release như thể mình sở hữu nó. Cần ghi nhận acquired và chỉ release nếu True. Các API lock có những hợp đồng riêng, nhưng mẫu ownership này là nguyên tắc chung.
+**Answer:** No. It never acquired ownership, so releasing is invalid. Record the boolean result and release only if `True`. Specific lock APIs vary, yet this ownership check is universal.
 
-### Bài tập 9 — Hai khóa và deadlock
+### Exercise 9 — Two Locks and Deadlock
 
-Thread A lấy lock X rồi chờ Y; Thread B lấy Y rồi chờ X. Vì sao chương trình có thể treo? Nêu một phương án phòng tránh.
+Thread A acquires X then waits for Y; Thread B acquires Y then waits for X. Why can the program hang? Suggest one prevention strategy.
 
-**Đáp án:** Hai luồng có thể hình thành chu trình chờ tài nguyên. Một giải pháp là mọi luồng acquire các khóa theo **thứ tự toàn cục X rồi Y** và release ngược. Ngoài ra có thể dùng try-lock có timeout, thay đổi kiến trúc hoặc giảm nhu cầu giữ nhiều khóa cùng lúc.
+**Answer:** The two threads can form a circular wait. Enforce a **global ordering (always acquire X before Y, release in reverse)**. Other options include timed try-locks, redesigning ownership, or avoiding holding multiple locks concurrently.
 
-### Bài tập 10 — Semaphore không phải mutex
+### Exercise 10 — Semaphores Are Not Mutexes
 
-Một semaphore có giá trị ban đầu là 4. Có thể có bao nhiêu tác vụ trong vùng được giới hạn cùng lúc? Nó có ngăn hai tác vụ đồng thời sửa sai một biến toàn cục không?
+A semaphore is initialized to 4. How many tasks can enter the guarded section simultaneously? Does it prevent two concurrent tasks from corrupting a global counter?
 
-**Đáp án:** Tối đa 4 tác vụ giữ permit trong điều kiện đúng hợp đồng. **Không** tự bảo vệ cập nhật độc quyền, vì vẫn có thể có nhiều tác vụ vào cùng lúc. Nếu cần một thao tác đọc–sửa–ghi không chồng lấn, dùng mutex/atomic tương ứng.
+**Answer:** Up to 4 tasks holding permits per contract. It does **not** ensure mutually exclusive mutation, since multiple tasks enter at once. Use a mutex or atomics for exclusive read–modify–write updates.
 
-### Bài tập 11 — Condition variable
+### Exercise 11 — Condition Variables
 
-Một consumer được notify nhưng khi thức dậy queue vẫn rỗng. Đó có nhất thiết là lỗi của condition không?
+A consumer wakes from notification yet finds the queue empty. Is this necessarily a bug in the condition variable?
 
-**Đáp án:** Không. Consumer cần kiểm tra lại predicate theo vòng while hoặc wait_for; có thể có spurious wakeup hoặc consumer khác đã lấy phần tử trước. Notify chỉ báo **có khả năng điều kiện thay đổi**, không cam kết một item dành riêng.
+**Answer:** No. Consumers must recheck the predicate in a `while` loop or `wait_for`; spurious wakeups or another consumer popping the item can occur. `notify` signals **possible state change**, not a reserved item.
 
-### Bài tập 12 — Go defer trong vòng lặp
+### Exercise 12 — Go `defer` Inside a Loop
 
-Một hàm Go xử lý 10.000 file, với mỗi file gọi os.Open và defer f.Close ngay trong cùng vòng lặp của một hàm. Tại sao vẫn có thể cạn descriptor dù đã viết defer?
+A Go function processes 10,000 files, calling `os.Open` and `defer f.Close` directly inside one loop in one function. Why can descriptors run out despite `defer`?
 
-**Đáp án:** Các defer được thực hiện khi **hàm chứa defer** trở về, không phải ngay cuối mỗi lượt lặp. Trong lúc vòng lặp còn chạy, nhiều file có thể vẫn mở. Dùng hàm con xử lý từng file với defer riêng, hoặc close sau mỗi lượt theo đúng hợp đồng.
+**Answer:** Deferred calls run when the **enclosing function returns**, not per loop iteration. While looping, thousands of files remain open. Move per-file handling into a helper function with its own `defer` scope, or close explicitly per iteration.
 
-### Bài tập 13 — SQLite context manager
+### Exercise 13 — SQLite Context Manager
 
-Trong Python, có thể kết luận with sqlite3.connect(path) as conn sẽ **đóng** conn khi rời with không?
+In Python, does `with sqlite3.connect(path) as conn` automatically **close** `conn` when leaving `with`?
 
-**Đáp án:** Không. Với sqlite3.Connection, context manager liên quan đến commit/rollback của transaction theo quy tắc thư viện; nó **không tự close connection**. Cần conn.close() hoặc contextlib.closing ở phạm vi sở hữu.
+**Answer:** No. On `sqlite3.Connection`, the context manager handles committing/rolling back transactions per library rules; it **does not close the connection**. Call `conn.close()` or wrap with `contextlib.closing` in the owning scope.
 
-### Bài tập 14 — Async cancellation
+### Exercise 14 — Async Cancellation
 
-Một task asyncio đang chạy trong async with lock và bị cancel khi await một phép I/O. Với cơ chế hủy Python thông thường, điều gì giúp lock được release? Có trường hợp nào vẫn cần xem xét?
+An `asyncio` task inside `async with lock` gets cancelled while awaiting I/O. Under standard cancellation, what ensures the lock is released? What edge cases still need attention?
 
-**Đáp án:** Exit của async context manager được thực hiện khi task thoát khối do cancellation được lan truyền đúng cách, giúp release lock. Nhưng cleanup bất đồng bộ có thể bị lỗi/hủy lại; thao tác blocking hoặc code nuốt cancellation có thể cản task dừng; process kill không chạy cleanup. Cần deadline và chính sách shutdown/recovery.
+**Answer:** The async context manager's exit runs as propagated cancellation exits the block, releasing `lock`. Edge cases include errors/cancellations during async cleanup, blocking calls or code swallowing cancellation, and hard process kills bypassing cleanup—requiring deadlines, shutdown policies, and recovery.
 
-### Bài tập 15 — Connection pool
+### Exercise 15 — Connection Pools
 
-Pool có 8 kết nối, mỗi request mượn một connection rồi gọi API ngoài mất 5 giây mới trả connection. Có vấn đề gì? Hướng cải thiện?
+A pool has 8 connections; each request borrows one and then calls an external API taking 5 seconds before returning it. What is wrong, and how to improve it?
 
-**Đáp án:** Pool chỉ phục vụ tối đa khoảng 8 request đang giữ connection; request khác có thể phải chờ hoặc timeout dù không dùng DB trong 5 giây gọi API. Nếu nghiệp vụ cho phép, kết thúc transaction và trả connection **trước khi gọi API ngoài**, sau đó mượn lại khi cần. Nếu bắt buộc tính nhất quán liên tục, phải thiết kế workflow/transaction khác; không tự rời transaction giữa chừng.
+**Answer:** Only ~8 requests can hold connections concurrently; others stall or time out even while waiting on external APIs rather than the DB. If semantics allow, finish the DB transaction and return the connection **before calling the external API**, reborrowing later if needed. If strict continuous consistency is required, redesign the workflow rather than splitting transactions improperly.
 
-### Bài tập 16 — Quy mô và định luật Little
+### Exercise 16 — Sizing and Little's Law
 
-Một tác vụ giữ connection trong 0,1 giây trung bình; dịch vụ xử lý 200 yêu cầu/giây. Theo mô hình ổn định mỗi yêu cầu dùng một connection trong khoảng đó, số kết nối bận trung bình xấp xỉ bao nhiêu?
+Each task holds a connection for 0.1 seconds on average; the service handles 200 requests/second. Under a steady-state model where each request holds one connection for that duration, roughly how many connections are busy on average?
 
-**Đáp án:**
+**Answer:**
 
 \[
-L=\lambda W=200\times0{,}1=20.
+L=\lambda W=200\times0.1=20.
 \]
 
-Khoảng 20 kết nối bận **trung bình**. Đây không phải pool size tối ưu mặc định; cần xét burst, thời gian đuôi, lỗi, giao dịch và giới hạn DB.
+Roughly 20 busy connections **on average**. This is not an automatic optimal pool size; account for bursts, tail latency, failures, transactions, and DB caps.
 
-### Bài tập 17 — Tệp tạm sau request bị hủy
+### Exercise 17 — Temp Files After Request Cancellation
 
-Một API upload ghi tệp tạm rồi nhận cancellation. Nếu cleanup trong finally được thực hiện, vấn đề đã giải quyết triệt để chưa?
+An upload API writes a temp file and handles cancellation. If `finally` runs cleanup, is the problem completely solved?
 
-**Đáp án:** Chưa. finally giúp ở những lần hủy được runtime xử lý bình thường. Nhưng process crash/kill có thể để lại tệp tạm. Cần TTL hoặc sweeper được thiết kế an toàn, gắn ID trạng thái để tránh xóa nhầm tệp vẫn đang được dùng và chính sách đối soát nơi lưu bền vững.
+**Answer:** Not completely. `finally` handles normal runtime cancellation, whereas process crashes or hard kills still leave temp files behind. Add TTLs or safe sweepers using stable IDs/locks to avoid deleting active files, plus storage reconciliation.
 
-### Bài tập 18 — Phân biệt cleanup và commit
+### Exercise 18 — Cleanup vs. Commit
 
-Một request đã ghi transaction DB thành công, sau đó không đóng được socket gửi response. Có thể rollback chỉ bằng socket.close() không? Có được kết luận nghiệp vụ chưa xảy ra không?
+A request commits a DB transaction and then fails closing the response socket. Can `socket.close()` roll back the DB? Can we conclude the business operation did not happen?
 
-**Đáp án:** Không. Transaction đã commit theo giả định bài toán; socket.close không đảo commit. Client có thể không nhận được phản hồi và retry, do đó cần request ID/idempotency và truy vấn trạng thái. Cleanup socket và tính đúng transaction là hai trách nhiệm khác nhau.
+**Answer:** No. The transaction already committed; `socket.close()` never reverses a commit. The client may miss the response and retry, making request IDs, idempotency, and status queries essential. Socket cleanup and transaction correctness are separate duties.
 
-### Bài tập 19 — Lập kế hoạch nhiều tài nguyên
+### Exercise 19 — Planning Multiple Resources
 
-Một hàm cần acquire semaphore, mở file, mượn DB connection; sau đó có thể gặp exception ở bất kỳ bước nào. Hãy mô tả thứ tự cleanup hợp lý và cách thể hiện trong Python.
+A function acquires a semaphore permit, opens a file, and borrows a DB connection, with potential exceptions anywhere. Describe a sound cleanup order and Python structure.
 
-**Hướng giải:** Gắn cleanup cho mỗi acquire thành công ngay tại điểm cấp; dùng với semaphore, với file, context manager pool phù hợp hoặc ExitStack nếu số lượng động. Thường cleanup theo thứ tự ngược (connection, file, permit) sau khi kết thúc transaction theo chính sách. Không release connection/permit nếu acquire thất bại; không xem release là commit.
+**Solution:** Bind cleanup immediately after each acquire; use `with semaphore`, `with open(...)`, and a pool context manager (or `ExitStack` for dynamic sets). Clean up in reverse order (connection after ending transaction per policy, then file, then permit). Never release connections/permits if acquire failed; never confuse release with commit.
 
-### Bài tập 20 — Tìm nguyên nhân lỗi cạn descriptor
+### Exercise 20 — Diagnosing Descriptor Exhaustion
 
-Sau 100.000 yêu cầu, dịch vụ tăng từ 100 descriptor lên 10.000, trong khi không có nhiều request đang chạy. Những bước điều tra nào hữu ích?
+After 100,000 requests, open descriptors grew from 100 to 10,000 while few requests are currently running. What investigative steps help?
 
-**Gợi ý:** Đo descriptor theo thời gian và từng loại tài nguyên; kiểm tra nơi mở socket/file, các nhánh exception/timeout/retry/cancel, những wrapper giữ tham chiếu và các task nền không được quản lý. Thử một workload lặp có đo handle trước/sau. Không chỉ tăng giới hạn OS; xác định đó là leak hay tải thật bằng dữ liệu quan sát.
+**Hints:** Plot descriptors over time and by type; inspect socket/file open sites, exception/timeout/retry/cancel branches, wrapper references, and untracked background tasks. Run a repeatable load loop measuring handles before and after. Do not merely raise OS limits; use data to tell a leak from real load.
 
-## 26. Tổng kết
+## 26. Summary
 
-**Tệp, socket, khóa, semaphore và kết nối DB** đều là những tài nguyên có **giới hạn, vòng đời và hợp đồng sở hữu**. Một chương trình đúng không chỉ tính ra kết quả mà còn phải **thu hồi những gì đã chiếm** theo đúng quy tắc, kể cả khi xảy ra ngoại lệ, timeout, cancellation hoặc thất bại khi cấp nhiều tài nguyên.
+**Files, sockets, locks, semaphores, and DB connections** are all resources with **bounds, lifetimes, and ownership contracts**. A correct program not only computes results, it **reclaims everything acquired** properly—even across exceptions, timeouts, cancellations, and partial acquisition failures.
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-- **Mỗi acquire thành công phải có đường release tương ứng.** Gắn cleanup sát điểm acquire bằng with, finally, ExitStack, RAII, try-with-resources, defer hoặc ownership/Drop phù hợp ngôn ngữ.
-- **Phân biệt owned, borrowed và transferred.** Không đóng tài nguyên của bên gọi nếu chỉ mượn; không trả một handle đã bị đóng như thể nó vẫn đang dùng được.
-- **Xác định rõ giới hạn của cleanup.** GC không thay thế đóng kịp thời; file.close khác fsync/durability; trả connection khác commit; socket.close khác xác nhận tác vụ mạng đã được xử lý.
-- **Giữ lock và permit trong phạm vi nhỏ nhất hợp lệ.** Không release nếu chưa acquire; tránh giữ khóa khi chờ I/O chậm; phân tích deadlock, starvation và thứ tự acquire.
-- **Tôn trọng bản chất TCP là byte stream.** Một recv không đồng nghĩa một thông điệp; phải có framing, timeout/deadline và kích thước tối đa.
-- **Xử lý hủy và lỗi ở mọi bước.** Async với cancellation, retry và graceful shutdown đều cần chính sách cleanup; process kill vẫn đòi cơ chế recovery bên ngoài.
-- **Đo và đặt hạn mức.** Quan sát active handles, time-in-use, queue, lock contention và lỗi acquire; giới hạn concurrent work để tránh rò rỉ hoặc quá tải lan truyền.
-- **Kiểm thử trên đường lỗi.** Không chỉ kiểm tra giá trị trả; cần chứng minh tệp được đóng, lock được nhả, connection được trả, transaction có trạng thái đúng và tác dụng ngoài không bị phát trùng.
+- **Every successful acquire needs a matching release path.** Bind cleanup beside acquire via `with`, `finally`, `ExitStack`, RAII, `try-with-resources`, `defer`, or ownership/`Drop`.
+- **Distinguish owned, borrowed, and transferred.** Never close a caller's borrowed resource; never return an already-closed handle as if usable.
+- **Know cleanup limits.** GC does not replace prompt closing; `file.close` differs from `fsync`/durability; returning a connection differs from commit; `socket.close` does not prove remote processing.
+- **Keep lock and permit hold scopes minimal and valid.** Never release without acquiring; avoid slow I/O inside locks; analyze deadlocks, starvation, and lock order.
+- **Respect TCP as a byte stream.** One `recv` is not one message; use framing, deadlines, and size caps.
+- **Handle cancellation and errors everywhere.** Async cancellation, retries, and graceful shutdown all need cleanup policies; hard process kills still demand external recovery.
+- **Measure and enforce quotas.** Track active handles, hold times, queues, contention, and acquire errors; bound concurrency to stop leaks and cascading overload.
+- **Test failure paths.** Beyond return values, prove files close, locks unlock, connections return, transactions stay consistent, and external side effects do not duplicate.
 
-Câu hỏi thiết kế nên thành thói quen: **“Tài nguyên này ai cấp, ai sở hữu, được giữ đến lúc nào, ai giải phóng, điều gì xảy ra nếu bước tiếp theo thất bại, và làm sao chứng minh trạng thái cuối đúng?”** Trả lời rõ những câu hỏi đó là nền tảng để chương trình vận hành an toàn, ổn định và đáng tin cậy trên hệ điều hành, mạng và cơ sở dữ liệu thực tế.
+Make these design questions a habit: **"Who provisions this resource, who owns it, how long is it held, who releases it, what happens if the next step fails, and how do we prove the final state is right?"** Answering them clearly underpins safe, stable, reliable programs on real operating systems, networks, and databases.

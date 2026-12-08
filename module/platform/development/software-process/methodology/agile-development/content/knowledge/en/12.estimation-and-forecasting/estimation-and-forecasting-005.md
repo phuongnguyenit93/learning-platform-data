@@ -1,376 +1,376 @@
-# Ước lượng theo độ lớn hoặc khoảng khi chưa đủ thông tin
+# Estimating by Size or Range When Information Is Insufficient
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một **ước lượng thô về độ lớn** hoặc một **khoảng ước lượng có điều kiện** thường phù hợp hơn một con số chính xác giả khi thông tin còn thiếu.
-2. Phân biệt **độ lớn công việc (size)**, **nỗ lực (effort)**, **thời gian trôi qua (elapsed time)**, **dự báo (forecast)** và **cam kết (commitment)**.
-3. Áp dụng T-shirt sizing, ước lượng tương đối bằng story point, so sánh theo hạng mục tham chiếu và ước lượng theo kịch bản để hỗ trợ quyết định backlog.
-4. Nêu rõ giả định, rủi ro, phụ thuộc và mức độ tin cậy; nhận biết khi nào cần chia nhỏ user story hoặc thực hiện một hoạt động khám phá có giới hạn.
-5. Dùng số liệu thực tế như throughput và cycle time để cải thiện dự báo mà không biến ước lượng thành thước đo năng suất cá nhân.
+1. Explain why a **rough size estimate** or a **conditional range estimate** is usually better than a falsely precise single number when information is missing.
+2. Distinguish **size**, **effort**, **elapsed time**, **forecast**, and **commitment**.
+3. Apply T-shirt sizing, relative estimation with story points, comparison against reference items, and scenario-based estimation to support backlog decisions.
+4. Clearly state assumptions, risks, dependencies, and confidence levels; recognize when to split a user story or run a bounded discovery activity.
+5. Use empirical metrics such as throughput and cycle time to improve forecasts without turning estimates into individual productivity measures.
 
-## 1. Vấn đề: cần quyết định khi chưa biết hết chi tiết
+## 1. The Problem: Needing Decisions Before All Details Are Known
 
-Trong phát triển phần mềm Agile, đội thường cần quyết định **có nên đầu tư**, **nên ưu tiên hạng mục nào** hoặc **có thể giao gì trước một mốc quan trọng** khi yêu cầu, thiết kế hoặc phụ thuộc chưa được làm rõ hoàn toàn.
+In Agile software development, teams frequently must decide **whether to invest**, **which item to prioritize**, or **what can be delivered before a key milestone** while requirements, design, or dependencies are not yet fully clarified.
 
-Giả sử Product Owner nhận ba đề xuất cho nền tảng học trực tuyến:
+Suppose a Product Owner receives three proposals for an e-learning platform:
 
-- Hiển thị nút **“Tiếp tục học”** trên trang chủ.
-- Đồng bộ vị trí học khi người dùng chuyển qua lại giữa hai thiết bị.
-- Cho phép tải bài học để sử dụng khi không có mạng.
+- Display a **"Resume learning"** button on the homepage.
+- Sync study position when a user switches between two devices.
+- Allow downloading lessons for offline use.
 
-Nếu nhóm trả lời ngay rằng mỗi tính năng cần chính xác 6, 13 và 21 ngày mà chưa tìm hiểu dữ liệu, quyền truy cập, công nghệ hoặc bản quyền nội dung, các con số này có thể tạo **ảo tưởng chắc chắn**. Nếu nhóm từ chối mọi ước lượng cho đến khi đặc tả hoàn hảo, quyết định ưu tiên cũng bị đình trệ.
+If the team immediately answers that each feature takes exactly 6, 13, and 21 days without investigating data, permissions, technology, or content licensing, those numbers create an **illusion of certainty**. Conversely, if the team refuses all estimation until specifications are perfect, prioritization decisions stall.
 
-**Ước lượng theo độ lớn hoặc khoảng** là cách diễn đạt phù hợp với mức hiểu biết hiện có. Ví dụ:
+**Estimating by size or range** expresses understanding proportional to current knowledge. For example:
 
-> “Nút ‘Tiếp tục học’ hiện được xem là **nhỏ** nếu API tiến độ đã sẵn sàng; đồng bộ hai thiết bị là **trung bình đến lớn** vì chưa biết quy tắc xung đột; offline là **rất lớn/chưa đủ dữ liệu để ước lượng đáng tin**. Chúng ta cần một spike để xác minh ràng buộc bản quyền và lưu trữ trước khi chọn phạm vi.”
+> "The 'Resume learning' button currently looks **small** if the progress API is ready; two-device sync is **medium to large** because conflict rules are unknown; offline mode is **very large / insufficient data for a reliable estimate**. We need a spike to verify licensing and storage constraints before selecting scope."
 
-Phát biểu này không cung cấp ngày giao chính xác, nhưng **đủ giúp so sánh cơ hội và xác định điều cần học tiếp**.
+This statement provides no exact delivery date, yet **is sufficient to compare opportunities and identify what to learn next**.
 
-### Nguyên tắc cốt lõi
+### Core Principle
 
-> **Độ chính xác của câu trả lời không nên vượt quá độ chắc chắn của thông tin đầu vào.**
+> **The precision of an answer should never exceed the certainty of the input information.**
 
-Ước lượng là một công cụ hỗ trợ thảo luận và quyết định, không phải mục tiêu của Agile. Với một số loại việc lặp lại, đội còn có thể dự báo từ dữ liệu dòng công việc **mà không cần gán story point cho từng hạng mục**.
+Estimation is a tool supporting conversation and decision-making, not the goal of Agile. For some types of repetitive work, teams can also forecast from workflow data **without assigning story points to every item**.
 
-## 2. Phân biệt năm khái niệm dễ nhầm
+## 2. Distinguishing Five Easily Confused Concepts
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ | Điều không nên suy diễn |
+| Concept | Question answered | Example | What not to infer |
 | --- | --- | --- | --- |
-| **Size — độ lớn** | So với những việc khác, hạng mục này lớn hoặc phức tạp đến đâu? | Story A nhỏ hơn story B theo cách đánh giá của đội. | Size không tự động bằng số ngày. |
-| **Effort — nỗ lực** | Cần bao nhiêu công sức lao động để hoàn tất theo phạm vi đã chọn? | Ước tính 5–9 ngày công cho một lát cắt trong điều kiện đã nêu. | Ngày công không phải ngày lịch; thêm người không luôn rút ngắn tương ứng. |
-| **Duration/elapsed time — thời gian thực tế** | Từ lúc bắt đầu đến hoàn tất phải chờ bao lâu? | Việc cần 3 ngày công nhưng chờ đối tác 8 ngày, kéo dài hơn 1 tuần lịch. | Không thể suy ra chỉ từ effort. |
-| **Forecast — dự báo** | Với dữ liệu, năng lực và giả định hiện có, khi nào hoặc bao nhiêu việc có khả năng hoàn thành? | “Dự kiến 3–5 tuần nếu không xuất hiện phụ thuộc mới.” | Không phải một cam kết chắc chắn. |
-| **Commitment — cam kết** | Đội hoặc tổ chức xác nhận trách nhiệm gì, trong giới hạn nào? | “Chỉ phát hành khi test phân quyền và dữ liệu đạt tiêu chuẩn.” | Không thể tạo ra bằng cách viết một con số ước lượng lên hợp đồng. |
+| **Size** | Compared to other work, how big or complex is this item? | Story A is smaller than Story B per the team's assessment. | Size does not automatically equal a number of days. |
+| **Effort** | How much active labor is required to complete the selected scope? | Estimated 5–9 person-days for a slice under stated conditions. | Person-days are not calendar days; adding people does not always cut time proportionally. |
+| **Duration / elapsed time** | How long must we wait from start until completion? | Work takes 3 person-days yet waits 8 days on a partner, spanning more than 1 calendar week. | Cannot be derived from effort alone. |
+| **Forecast** | Given current data, capacity, and assumptions, when or how much work is likely to finish? | "Projected 3–5 weeks if no new dependencies appear." | Not a guaranteed commitment. |
+| **Commitment** | What responsibility does the team or organization confirm, within what boundaries? | "Release only when authorization and data tests meet standards." | Cannot be manufactured by writing an estimate number into a contract. |
 
-Trong Scrum, **Sprint Goal** là cam kết gắn với Sprint Backlog, chứ không đồng nghĩa “mọi Product Backlog Item được dự báo ở Sprint Planning phải hoàn tất bằng mọi giá”. Developers có thể làm rõ và thương lượng phạm vi khi học được điều mới, miễn không làm nguy hiểm Sprint Goal.
+In Scrum, the **Sprint Goal** is the commitment tied to the Sprint Backlog—not a rule that "every Product Backlog Item projected at Sprint Planning must finish at all costs." Developers can clarify and negotiate scope as new insights emerge, provided they do not endanger the Sprint Goal.
 
-### Ví dụ ngày công và ngày lịch
+### Person-Days vs. Calendar Days Example
 
-Một công việc cần **6 ngày công** theo giả định có một người đủ kỹ năng. Nhưng nếu người đó chỉ có hai ngày mỗi tuần cho dự án và phải chờ môi trường tích hợp, thời gian hoàn tất theo lịch có thể lâu hơn nhiều. Ngược lại, một số phần độc lập có thể làm song song, nhưng phối hợp và tích hợp vẫn có chi phí.
+A piece of work needs **6 person-days** assuming one sufficiently skilled person. Yet if that person only has two days per week for the project and must wait for an integration environment, calendar completion takes much longer. Conversely, independent parts can run in parallel, though coordination and integration still carry overhead.
 
-Vì vậy, trước khi nói “6 ngày”, phải hỏi **đó là sáu ngày công, sáu ngày làm việc liên tiếp hay sáu ngày lịch** và giả định về nguồn lực là gì.
+Therefore, before saying "6 days," ask **whether that means six person-days, six consecutive working days, or six calendar days**, and what resource assumptions apply.
 
-## 3. Vì sao bất định phải xuất hiện trong ước lượng?
+## 3. Why Uncertainty Must Appear in Estimates
 
-Một tính năng có thể chứa nhiều nguồn bất định, không chỉ “viết code mất bao lâu”.
+A feature can harbor many sources of uncertainty beyond "how long coding takes."
 
-| Nguồn bất định | Dấu hiệu | Tác động lên ước lượng |
+| Source of uncertainty | Signs | Impact on estimation |
 | --- | --- | --- |
-| **Nhu cầu/nghiệp vụ** | Chưa biết người dùng cần gì; tiêu chí chấp nhận còn mâu thuẫn | Phạm vi có thể đổi hoặc cần thử nghiệm trước khi làm. |
-| **Kỹ thuật** | API chưa được thử, kiến trúc lạ, hiệu năng chưa có dữ liệu | Công việc có thể cần spike và kiểm thử tích hợp. |
-| **Dữ liệu** | Migration, quyền truy cập, tình trạng dữ liệu cũ chưa rõ | Phát sinh nhiều trường hợp xử lý ngoại lệ và rủi ro sửa sai. |
-| **Phụ thuộc** | Đội khác hoặc nhà cung cấp chưa xác nhận khả năng và lịch | Lead time có thể tăng dù effort nội bộ ít. |
-| **Năng lực** | Nhân sự còn phải trực vận hành hoặc xử lý việc khẩn | Throughput dự kiến có thể khác lịch sử. |
-| **Chất lượng/tuân thủ** | Chưa rõ yêu cầu bảo mật, kiểm định, tải hoặc vận hành | Có thể cần thêm bằng chứng, quy trình phê duyệt và thời gian chờ. |
+| **Needs / business** | Unclear what users need; conflicting acceptance criteria | Scope may shift or require experiments before building. |
+| **Technical** | Untested API, unfamiliar architecture, no performance data | Work may need spikes and integration tests. |
+| **Data** | Unknown migration, access controls, or legacy data state | Triggers extra edge-case handling and rework risk. |
+| **Dependencies** | Other teams or vendors have not confirmed capacity or schedules | Lead time may grow even with low internal effort. |
+| **Capacity** | Staff also handle operations support or urgent incidents | Projected throughput may differ from history. |
+| **Quality / compliance** | Unclear security, audit, load, or operational requirements | May require extra evidence, approval gates, and wait time. |
 
-Một số bất định có thể giảm nhờ nghiên cứu; một số chỉ bộc lộ khi sản phẩm được thử trong thực tế. Mức hiểu biết thường tăng theo thời gian, nhưng **không có quy luật đảm bảo rằng khoảng ước lượng tự động thu hẹp đều đặn**. Nếu phát hiện rủi ro mới, khoảng hợp lý có thể còn rộng hơn.
+Some uncertainty shrinks through research; some only surfaces when software is tested in real conditions. Understanding generally grows over time, yet **no law guarantees estimate ranges automatically narrow steadily**. Discovering new risks can make a reasonable range even wider.
 
-### Ví dụ cùng một yêu cầu, hai mức hiểu biết
+### Example: Same Requirement, Two Levels of Knowledge
 
-**Lần đầu nghe yêu cầu:**
+**Upon first hearing the request:**
 
-> “Cho phép tải bài học ngoại tuyến” — có thể là **L/XL**, chưa rõ bản quyền, đồng bộ, dung lượng, mã hóa và thiết bị mục tiêu.
+> "Allow downloading lessons offline" — could be **L/XL**, with licensing, sync, storage, encryption, and target devices unknown.
 
-**Sau một cuộc khảo sát và spike:**
+**After discovery and a spike:**
 
-> “Chỉ tải tệp PDF được phép cho học viên còn quyền truy cập, trên ứng dụng di động hiện tại; không đồng bộ ghi chú khi offline” — có thể được chia thành vài story nhỏ hơn và mỗi story có cơ sở để ước lượng cụ thể hơn.
+> "Only allow downloading permitted PDF files for learners with active access on the current mobile app; no offline note sync" — can be split into several smaller stories, each grounded enough to estimate concretely.
 
-Khoảng ước lượng thay đổi **vì phạm vi và kiến thức đã thay đổi**, không phải vì người thực hiện “ước lượng chưa tốt” trong lần đầu.
+The estimate range changed **because scope and knowledge changed**, not because the team "estimated poorly" the first time.
 
-## 4. Chọn mức ước lượng phù hợp với quyết định
+## 4. Matching Estimation Granularity to the Decision
 
-Đừng dùng cùng một kỹ thuật cho mọi loại câu hỏi.
+Do not use the exact same technique for every kind of question.
 
-| Quyết định hiện tại | Thông tin thường đủ dùng | Ví dụ cách diễn đạt |
+| Current decision | Information usually sufficient | Example phrasing |
 | --- | --- | --- |
-| Có nên nghiên cứu cơ hội? | Phân loại nhỏ/vừa/lớn, rủi ro nổi bật, giá trị giả định | “Lớn nhưng tác động tiềm năng cao; cần xác minh nhu cầu.” |
-| Nên xếp thứ tự những Product Backlog Item nào? | Độ lớn tương đối, phụ thuộc, chi phí trì hoãn, độ tin cậy | “Hạng mục A nhỏ và có bằng chứng; B lớn, cần spike.” |
-| Có sẵn sàng bắt đầu lát cắt trong Sprint hoặc dòng việc? | User story, ví dụ, tiêu chí chấp nhận, phụ thuộc và khả năng kiểm thử | “Lát cắt đầu đủ rõ; phần đồng bộ cạnh tranh chưa sẵn sàng.” |
-| Có thể giao trước mốc nào? | Dữ liệu throughput/cycle time, phạm vi tối thiểu, năng lực, dự báo có điều kiện | “Trong điều kiện hiện tại, có vài kịch bản thời gian; sẽ cập nhật sau test API.” |
-| Có nên cam kết ngày cố định? | Phạm vi bắt buộc, quyền quyết định, dữ liệu, rủi ro, phương án dự phòng và nghĩa vụ | “Giữ ngày nhưng điều chỉnh phần tùy chọn; không bỏ tiêu chí an toàn.” |
+| Should we explore an opportunity? | Small/medium/large tier, standout risks, assumed value | "Large, yet high potential impact; needs demand validation." |
+| Which Product Backlog Items should be ordered next? | Relative size, dependencies, cost of delay, confidence | "Item A is small with evidence; B is large and needs a spike." |
+| Is a slice ready to start in a Sprint or workflow? | User story, examples, acceptance criteria, dependencies, testability | "First slice is clear enough; concurrent sync part is not ready." |
+| Can we deliver before a milestone? | Throughput/cycle time data, minimal scope, capacity, conditional forecast | "Under current conditions, several timeframe scenarios exist; will update after API test." |
+| Should we commit to a fixed date? | Mandatory scope, decision authority, data, risks, fallback plan, obligations | "Keep the date by adjusting optional scope; do not drop safety criteria." |
 
-### Quy tắc thực hành
+### Practical Rules
 
-1. **Hỏi quyết định sắp tới là gì**, trước khi chọn cách ước lượng.
-2. **Chỉ làm rõ chi tiết có thể thay đổi quyết định**: một tính năng còn xa có thể không cần chia thành 30 task.
-3. **Diễn đạt sự không chắc chắn** bằng khoảng, điều kiện hoặc nhãn “chưa đủ dữ liệu”.
-4. **Làm rõ chuyện gì cần học tiếp**, ai chịu trách nhiệm và khi nào sẽ ước lượng lại.
-5. **Dùng phản hồi thực tế** để cải thiện cách dự báo, không cố bảo vệ con số cũ.
+1. **Ask what upcoming decision is needed** before picking an estimation method.
+2. **Clarify only details that can change the decision:** a distant feature rarely needs breaking into 30 tasks.
+3. **Express uncertainty** via ranges, conditions, or an "insufficient data" label.
+4. **Clarify what must be learned next**, who owns it, and when re-estimation happens.
+5. **Use real feedback** to improve forecasting rather than defending outdated numbers.
 
-## 5. Ước lượng thô bằng T-shirt sizing
+## 5. Rough Sizing with T-Shirt Sizing
 
-**T-shirt sizing** phân loại độ lớn tương đối bằng các nhãn như **XS, S, M, L, XL**. Đây là công cụ trao đổi nhanh khi chưa cần số giờ hoặc ngày cụ thể.
+**T-shirt sizing** classifies relative size using labels like **XS, S, M, L, XL**. It is a fast discussion tool when exact hours or dates are unnecessary.
 
-### 5.1. Ví dụ bảng quy ước nội bộ
+### 5.1. Example Internal Convention Table
 
-| Nhãn | Cách hiểu minh họa | Ví dụ trong nền tảng học |
+| Label | Illustrative understanding | E-learning platform example |
 | --- | --- | --- |
-| **XS** | Thay đổi rất nhỏ, rủi ro thấp, ít thành phần bị ảnh hưởng | Sửa nhãn và thông điệp trạng thái đã có tiêu chí rõ. |
-| **S** | Một hành vi đơn giản, có thể kiểm tra trong một lát cắt nhỏ | Hiển thị liên kết tới bài gần nhất từ dữ liệu sẵn có. |
-| **M** | Cần phối hợp vài thành phần, có một số ngoại lệ cần kiểm tra | Thêm luồng lưu/đọc tiến độ với API đã được xác nhận. |
-| **L** | Có nhiều quy tắc hoặc phụ thuộc; cần chia nhỏ trước khi thực hiện | Đồng bộ giữa hai thiết bị kèm xử lý cập nhật cạnh tranh. |
-| **XL** | Phạm vi lớn hoặc chưa rõ đến mức ước lượng trực tiếp ít hữu ích | Offline cho mọi loại nội dung và mọi thiết bị. |
+| **XS** | Very small change, low risk, few components touched | Update a label and status message with clear criteria. |
+| **S** | Single simple behavior, verifiable in a small slice | Display link to most recent lesson from existing data. |
+| **M** | Coordinates several components with some edge cases to verify | Add progress save/read flow using a verified API. |
+| **L** | Multiple rules or dependencies; needs splitting before execution | Two-device sync including concurrent update handling. |
+| **XL** | Scope too big or vague for direct estimation to be useful | Offline mode for all content types and all devices. |
 
-Những mô tả này **chỉ là quy ước ví dụ của một đội**. Đội khác có sản phẩm, nền tảng và kỹ năng khác nhau sẽ có mốc tham chiếu khác. Nhãn XL thường là tín hiệu cần **chia nhỏ hoặc khám phá thêm**, không phải lời tuyên bố rằng hạng mục chắc chắn mất một số tuần cố định.
+These descriptions are **only one team's example conventions**. Teams with different products, platforms, and skills will have different benchmarks. An XL label usually signals a need to **split or explore further**, not a claim that the item takes a fixed number of weeks.
 
-### 5.2. Cách thực hiện nhanh
+### 5.2. Quick Execution Steps
 
-1. Chọn vài hạng mục mà đội đã hiểu và hoàn tất làm **mẫu tham chiếu**.
-2. Cùng đọc mục tiêu và phạm vi của hạng mục mới.
-3. Mỗi người chọn nhãn dựa trên độ lớn, tính phức tạp, kiểm thử và bất định mà đội đã thống nhất đưa vào quy ước.
-4. Nếu ý kiến khác nhau, hỏi **“Điều gì khiến bạn xem việc này lớn hơn?”**, không hỏi “Ai chọn nhãn đúng?”.
-5. Ghi giả định, rủi ro và phần còn mở; đánh dấu nhãn tạm thời nếu còn bất định lớn.
-6. Khi hạng mục đến gần thời điểm thực hiện, chia nhỏ và làm rõ; không kéo nhãn thô trực tiếp thành cam kết ngày giao.
+1. Pick a few completed, well-understood items as **reference samples**.
+2. Read the new item's goal and scope together.
+3. Each person picks a label based on the size, complexity, testing, and uncertainty the team agreed to include.
+4. When opinions differ, ask **"What makes you see this as larger?"** rather than "Who picked the right label?"
+5. Record assumptions, risks, and open items; mark the label tentative if high uncertainty remains.
+6. As the item nears execution, split and clarify it; never turn rough labels directly into delivery-date commitments.
 
-**Ví dụ:** Một developer chọn M cho đồng bộ tiến độ vì API đã có; tester chọn XL vì API chưa có cách xử lý gửi lại yêu cầu. Phần quan trọng không phải lấy trung bình thành L, mà là **phát hiện rủi ro bị bỏ sót** và quyết định thử API trước.
+**Example:** A developer picks M for progress sync because the API exists; a tester picks XL because the API lacks retry handling. What matters is not averaging to L, but **catching the missed risk** and deciding to test the API first.
 
-### Khi nào T-shirt sizing phù hợp?
+### When Does T-Shirt Sizing Fit?
 
-- So sánh nhiều ý tưởng trong một phiên roadmap hoặc backlog sơ bộ.
-- Thảo luận cơ hội khi công việc chưa chia thành story có thể bắt đầu ngay.
-- Nhận diện hạng mục lớn cần khám phá hoặc phân tách.
+- Comparing multiple ideas during a roadmap or early backlog session.
+- Discussing opportunities before work is broken into immediately actionable stories.
+- Spotting large items needing discovery or decomposition.
 
-Không phù hợp để quy định “M luôn bằng 3 ngày, L bằng 5 ngày” cho mọi trường hợp; việc đó làm mất ý nghĩa ước lượng thô và che bớt bất định.
+It does not fit rules like "M always equals 3 days, L equals 5 days"; that destroys rough sizing's purpose and hides uncertainty.
 
-## 6. Ước lượng tương đối bằng story point
+## 6. Relative Estimation with Story Points
 
-**Story point** là đơn vị tương đối do **chính đội** định nghĩa để so sánh độ lớn của các Product Backlog Item. Một số đội xem xét tổng hợp công sức, phức tạp và bất định; đội cần thống nhất cách diễn giải và dùng nhất quán.
+**Story points** are a relative unit defined by **the team itself** to compare the size of Product Backlog Items. Some teams weigh a blend of effort, complexity, and uncertainty; the team must align on interpretation and apply it consistently.
 
-Các mức thường gặp như **1, 2, 3, 5, 8, 13, 21** tạo khoảng cách tăng dần khi độ lớn tăng. Đây không phải các số giờ, ngày hoặc công thức bắt buộc. Với hạng mục quá lớn (ví dụ 13 hoặc 21 theo quy ước của đội), việc chia nhỏ thường hữu ích hơn tranh luận xem nó phải là 13 hay 21.
+Common tiers like **1, 2, 3, 5, 8, 13, 21** create increasing spacing as size grows. These are not hours, days, or mandatory formulas. For very large items (e.g., 13 or 21 in the team's convention), splitting is usually far more useful than debating 13 vs. 21.
 
-### 6.1. Dùng story tham chiếu
+### 6.1. Using Reference Stories
 
-Giả sử đội thống nhất:
+Suppose a team aligns on:
 
-- **2 điểm:** Hiển thị nhãn tiến độ từ API đã có, test đơn giản.
-- **5 điểm:** Lưu và hiển thị bài gần nhất, có vài ngoại lệ, API ổn định.
-- **8 điểm:** Thêm xử lý gửi lại yêu cầu và tình huống lỗi tích hợp.
+- **2 points:** Display progress label from an existing API, simple tests.
+- **5 points:** Save and display most recent lesson, a few edge cases, stable API.
+- **8 points:** Add request-retry handling and integration failure cases.
 
-Khi gặp hạng mục “Đồng bộ tiến độ trên hai thiết bị”, nhóm có thể so sánh:
+When encountering "Sync progress across two devices," the group can compare:
 
-> “Nó lớn hơn hạng mục 8 điểm vì phải giải quyết cập nhật cạnh tranh và kiểm thử lỗi mạng. Thay vì gán ngay 13 hay 21, chúng ta cần chia thành lát cắt và xác minh khả năng API.”
+> "It is bigger than the 8-point item because it must solve concurrent updates and test network failures. Instead of immediately slapping 13 or 21 on it, we should split slices and verify API capabilities."
 
-**Không có giá trị story point phổ quát.** Hai đội có thể cho cùng một story hai mức khác nhau mà cả hai vẫn nhất quán với thang đo riêng của họ.
+**There are no universal story-point values.** Two teams can assign the same story two different point levels while both remain consistent with their own scales.
 
-### 6.2. Planning Poker và bất đồng hữu ích
+### 6.2. Planning Poker and Productive Disagreement
 
-Một vòng Planning Poker có thể diễn ra:
+A Planning Poker round can run as follows:
 
-1. Product Owner hoặc người nắm nhu cầu trình bày story, outcome, tiêu chí chấp nhận và ràng buộc.
-2. Developers và những người thực hiện/kiểm chứng đặt câu hỏi.
-3. Các thành viên ước lượng **độc lập trước khi công khai**.
-4. Cùng xem điểm thấp và cao nhất, hỏi về giả định khác nhau.
-5. Điều chỉnh hiểu biết, chia nhỏ hoặc chọn ước lượng tạm thời nếu đủ rõ.
+1. The Product Owner or domain owner presents the story, outcome, acceptance criteria, and constraints.
+2. Developers and implementers/verifiers ask questions.
+3. Members estimate **independently before revealing**.
+4. Review lowest and highest estimates together, asking about differing assumptions.
+5. Refine shared understanding, split work, or pick a tentative estimate if clear enough.
 
-Đích đến không phải ép mọi người chọn cùng số sau nhiều vòng. **Bất đồng có thể là tín hiệu cần tìm hiểu**, nhất là khi một người biết phụ thuộc kỹ thuật hoặc ca lỗi mà người khác bỏ sót.
+The target is not forcing everyone to pick the same number after repeated rounds. **Disagreement can be a discovery signal**, especially when one person knows a technical dependency or failure case others missed.
 
-### 6.3. Những điều story point không đo
+### 6.3. What Story Points Do Not Measure
 
-- Không đo số giờ làm việc của từng cá nhân.
-- Không là cơ sở hợp lý để so sánh năng suất giữa các đội có thang đo khác nhau.
-- Không phải tiền tệ để hứa “trả thêm hai người sẽ có thêm 20 điểm”.
-- Không đo trực tiếp giá trị khách hàng.
-- Không chứng minh chất lượng hoặc tính sẵn sàng phát hành.
+- Do not measure individual working hours.
+- Are not a valid basis for comparing productivity across teams with different scales.
+- Are not currency to promise "add two people and get 20 more points."
+- Do not directly measure customer value.
+- Do not prove quality or release readiness.
 
-Nếu ước lượng story point làm tốn quá nhiều thời gian, có thể dùng **đếm hạng mục tương đối nhỏ và nhất quán**, xem throughput/cycle time hoặc một cách dự báo khác. Agile không bắt buộc phải có story point.
+If scoring story points takes too much time, teams can **count relatively small, consistent items**, look at throughput/cycle time, or use another forecasting approach. Agile does not mandate story points.
 
-## 7. Khi nào nên ước lượng bằng một khoảng?
+## 7. When Should You Estimate with a Range?
 
-Một **khoảng ước lượng** nói rằng kết quả hợp lý nằm giữa những mức khác nhau **với điều kiện được nêu rõ**, thay vì giả vờ tồn tại một điểm chắc chắn.
+A **range estimate** states that plausible outcomes lie between different bounds **under explicitly stated conditions**, rather than pretending a single certain point exists.
 
-Ví dụ:
+Example:
 
-> “Với phạm vi chỉ đồng bộ **bài học gần nhất** qua API hiện có, và nếu contract test thành công, đội dự kiến cần **5–9 ngày công**. Nếu API thiếu cơ chế xử lý phiên bản và phải bổ sung dịch vụ, khoảng có thể mở rộng đáng kể; cần kiểm tra trước khi đưa ra lịch.”
+> "With scope limited to syncing **the most recent lesson** via the existing API, and assuming contract tests pass, the team expects **5–9 person-days**. If the API lacks versioning and requires service changes, the range could widen substantially; we need to check before offering a schedule."
 
-Điểm mạnh của phát biểu này không chỉ ở “5–9”, mà còn ở **phạm vi, giả định và điều kiện thay đổi**.
+The strength of this statement lies not only in "5–9," but in its **scope, assumptions, and change triggers**.
 
-### 7.1. Ba kịch bản thay vì một số cố định
+### 7.1. Three Scenarios Instead of One Fixed Number
 
-Có thể nêu ba kịch bản:
+You can present three scenarios:
 
-| Kịch bản | Giả định minh họa | Nỗ lực ví dụ |
+| Scenario | Illustrative assumptions | Example effort |
 | --- | --- | ---: |
-| **Thuận lợi** | API đã đủ, dữ liệu sạch, không có phụ thuộc mới | 5 ngày công |
-| **Cơ sở** | Cần thêm kiểm thử và xử lý ngoại lệ đã biết | 8 ngày công |
-| **Bất lợi nhưng còn trong phạm vi dự kiến** | API phải chỉnh, có thêm ca đồng bộ lỗi và kiểm thử lại | 13 ngày công |
+| **Favorable** | API is sufficient, data is clean, no new dependencies | 5 person-days |
+| **Baseline** | Needs extra testing and handling of known edge cases | 8 person-days |
+| **Unfavorable yet within expected scope** | API needs adjustments, extra error-sync cases and retesting | 13 person-days |
 
-Những con số là **giả định của tình huống học tập**, không phải chuẩn thời gian cho sản phẩm thật. Kịch bản bất lợi cũng **không phải mức tối đa tuyệt đối**: có thể xuất hiện rủi ro ngoài mô hình khiến công việc còn lớn hơn.
+These figures are **hypothetical learning-scenario numbers**, not benchmarks for a real product. Nor is the unfavorable scenario an **absolute ceiling**: unmodeled risks can arise and push work even higher.
 
-Có đội dùng cách hỏi “lạc quan – nhiều khả năng – bi quan” hoặc ước lượng ba điểm để tư duy. Tuy nhiên, nếu chưa có dữ liệu về phân bố, **không được tự biến ba điểm thành xác suất 80% hoặc 95%**. Các công thức kiểu PERT dựa trên những giả định mô hình riêng; một “giá trị kỳ vọng” tính từ chúng không phải khoảng tin cậy được bảo đảm.
+Some teams use "optimistic – most likely – pessimistic" or three-point thinking. However, without distribution data, **never convert three points into an 80% or 95% probability**. PERT-style formulas rest on specific modeling assumptions; an "expected value" computed from them is not a guaranteed confidence interval.
 
-### 7.2. Khoảng theo ngày công, ngày lịch hay số hạng mục?
+### 7.2. Ranges in Person-Days, Calendar Days, or Item Counts?
 
-Phải ghi **đơn vị và mốc đo**:
+Always state **units and measurement milestones**:
 
-- **5–9 ngày công:** Tổng công sức dự kiến của phạm vi xác định; chưa xét đầy đủ chờ đợi và lịch.
-- **2–4 tuần lịch:** Dự báo về thời gian từ mốc bắt đầu đến khi hoàn thành, đã giả định năng lực và phụ thuộc.
-- **8–12 hạng mục tương đương:** Dự báo khối lượng công việc sau khi chia nhỏ; cần định nghĩa “hạng mục tương đương”.
+- **5–9 person-days:** Expected total effort for defined scope; does not fully account for waiting and calendars.
+- **2–4 calendar weeks:** Time forecast from start milestone to completion, assuming capacity and dependencies.
+- **8–12 equivalent items:** Work volume forecast after splitting; requires defining "equivalent item."
 
-Không thể cộng các khoảng không đồng nhất hoặc đổi story point sang giờ bằng một tỷ lệ phổ quát.
+You cannot add mismatched ranges or convert story points into hours via a universal ratio.
 
-### 7.3. Cách ghi một khoảng có thể dùng để quyết định
+### 7.3. How to Record a Decision-Ready Range
 
 ~~~text
-HẠNG MỤC: Hiển thị và mở lại bài học gần nhất từ thiết bị khác.
-MỤC ĐÍCH ƯỚC LƯỢNG: So sánh phạm vi cho đợt phát hành sắp tới.
-ĐƠN VỊ: Ngày công của đội cho lát cắt đã xác định.
-PHẠM VI: Trực tuyến, cùng tài khoản, chưa hỗ trợ offline.
-KHOẢNG THÔ: 5–9 ngày công theo các ví dụ và hệ thống hiện tại.
-ĐIỀU KIỆN: API tiến độ đã có dữ liệu cần thiết, không đổi schema lớn.
-ĐIỂM CHƯA BIẾT: Cơ chế gửi lại request và xử lý xung đột tiến độ.
-RỦI RO: Nếu API không hỗ trợ phiên bản, cần điều tra lại phạm vi.
-BƯỚC TIẾP: Contract test trước khi lập kế hoạch triển khai chi tiết.
-NGƯỜI/THỜI ĐIỂM XEM LẠI: Developers cùng Product Owner sau kết quả test.
+ITEM: Display and reopen the most recent lesson from another device.
+ESTIMATE PURPOSE: Compare scope for the upcoming release.
+UNIT: Team person-days for the defined slice.
+SCOPE: Online, same account, offline not yet supported.
+ROUGH RANGE: 5–9 person-days based on past examples and current system.
+CONDITIONS: Progress API already holds required data, no major schema change.
+UNKNOWNS: Request-retry mechanism and progress conflict resolution.
+RISK: If API lacks versioning support, scope must be re-investigated.
+NEXT STEP: Run contract test before detailed implementation planning.
+REVIEWERS / TIMING: Developers with Product Owner after test results.
 ~~~
 
-Khoảng này giúp Product Owner hiểu **điều gì có thể làm kế hoạch thay đổi**, thay vì chỉ đọc một con số rồi coi như lời hứa.
+This range helps the Product Owner see **what could shift the plan**, rather than reading a single number as a promise.
 
-## 8. Nên chia nhỏ hay tiếp tục ước lượng?
+## 8. Should You Split Further or Keep Estimating?
 
-Nếu một hạng mục có mức chênh lệch đánh giá rất lớn, khả năng cao nhóm đang nói về **những phạm vi khác nhau**.
+If an item sparks widely divergent assessments, the group is very likely talking about **different scopes**.
 
-### Ví dụ hạng mục quá rộng
+### Oversized Item Example
 
-> “Cho phép học offline cho tất cả video, PDF và bài kiểm tra trên mọi thiết bị, đồng bộ khi có mạng.”
+> "Enable offline learning for all videos, PDFs, and quizzes across all devices, syncing when online."
 
-Những phần có thể tách:
+Splittable pieces:
 
-1. Quan sát nhu cầu offline với một nhóm người dùng mạng yếu.
-2. Cho phép tải **một loại tài liệu được quyền tải** và truy cập khi offline.
-3. Quản lý quyền truy cập và hạn sử dụng của tệp đã tải.
-4. Đồng bộ trạng thái học khi có mạng trở lại theo quy tắc rõ.
-5. Mở rộng hỗ trợ loại nội dung khác sau khi đánh giá giá trị và chi phí.
+1. Observe offline demand with a low-connectivity user group.
+2. Allow downloading **one permitted document type** and accessing it offline.
+3. Manage access permissions and expiration for downloaded files.
+4. Sync learning status upon reconnecting under explicit rules.
+5. Expand to other content types after evaluating value and cost.
 
-Mỗi lát cắt cần rõ **giá trị người dùng** và **tiêu chí an toàn**. Không được tách theo kiểu “làm database trước, giao chức năng không dùng được sau” rồi coi đó là increment đã tạo giá trị. Các task kỹ thuật có thể nằm trong một story xuyên suốt.
+Each slice needs clear **user value** and **safety criteria**. Never split as "build database first, deliver unusable functionality later" and call that a value-creating increment. Technical tasks can live inside a single end-to-end story.
 
-### Tín hiệu phải chia hoặc khám phá
+### Signals to Split or Explore
 
-- Các thành viên có hiểu khác nhau về kết quả của story.
-- Hạng mục phụ thuộc một quyết định kiến trúc hoặc quy tắc nghiệp vụ chưa được xác nhận.
-- Có nhiều dòng giá trị độc lập có thể giao riêng.
-- Mức ước lượng chỉ là XL/“không biết” và sẽ được dùng để cam kết mốc gần.
-- Có thể thực hiện một phép thử nhỏ để loại bỏ rủi ro chính.
+- Members hold differing understandings of the story's outcome.
+- The item depends on an unconfirmed architectural decision or business rule.
+- Multiple independent value streams can be delivered separately.
+- The estimate is merely XL / "don't know" yet is about to be used for a near-term milestone commitment.
+- A small experiment can eliminate the main risk.
 
-### Timeboxed spike để giảm bất định
+### Timeboxed Spikes to Reduce Uncertainty
 
-Ví dụ:
+Example:
 
-| Thành phần | Nội dung minh họa |
+| Component | Illustrative content |
 | --- | --- |
-| **Câu hỏi** | API hiện tại có hỗ trợ lưu tiến độ an toàn khi hai thiết bị gửi cập nhật gần nhau không? |
-| **Phạm vi** | Thiết lập tình huống gửi lặp/cạnh tranh trên môi trường thử, không đụng dữ liệu thật. |
-| **Timebox** | Hai ngày làm việc, chỉ là giới hạn của ví dụ. |
-| **Bằng chứng** | Kết quả contract/integration test và giới hạn kỹ thuật. |
-| **Đầu ra** | Khuyến nghị cách xử lý, rủi ro còn lại, lát cắt backlog và khoảng mới nếu đủ thông tin. |
+| **Question** | Does the current API safely persist progress when two devices send updates close together? |
+| **Scope** | Simulate duplicate/concurrent sends in a test environment without touching production data. |
+| **Timebox** | Two working days, strictly an illustrative limit for the example. |
+| **Evidence** | Contract/integration test results and technical constraints. |
+| **Output** | Handling recommendation, remaining risks, backlog slices, and a new range if data suffices. |
 
-Một spike **không đảm bảo** giảm mọi bất định. Nó có thể cho thấy hạng mục lớn hơn dự kiến hoặc cần thay đổi Product Goal/phạm vi. Giá trị của spike là **tri thức đủ để quyết định tiếp**.
+A spike **does not guarantee** eliminating all uncertainty. It may reveal the item is larger than thought or require adjusting the Product Goal or scope. A spike's value is **knowledge sufficient to decide the next move**.
 
-## 9. Quy trình ước lượng cộng tác khi thông tin còn thiếu
+## 9. Collaborative Estimation Process When Information Is Missing
 
-Thay vì yêu cầu từng cá nhân gửi “bao nhiêu ngày” vào cuối một cuộc họp, nhóm có thể tổ chức một phiên ngắn:
+Instead of asking individuals for "how many days" at the end of a meeting, the team can hold a brief session:
 
-### Bước 1 — Chốt mục đích của ước lượng
+### Step 1 — Lock Down the Estimation Purpose
 
-Chỉ cần thứ tự ưu tiên sơ bộ, chọn một hạng mục để khám phá hay cần dự báo phát hành? Mục đích khác nhau dẫn đến độ chi tiết khác nhau.
+Do we just need rough priority ordering, picking an item for discovery, or a release forecast? Different purposes demand different detail levels.
 
-### Bước 2 — Thống nhất phạm vi và điều kiện chất lượng
+### Step 2 — Align on Scope and Quality Conditions
 
-Đọc user story, ví dụ, tiêu chí chấp nhận, Definition of Done liên quan và ranh giới:
+Review the user story, examples, acceptance criteria, relevant Definition of Done, and boundaries:
 
-- Có bao gồm migration dữ liệu, bảo mật hoặc xử lý lỗi mạng không?
-- Có cần test trên thiết bị mục tiêu và tích hợp hệ thống khác không?
-- Có đủ quyền truy cập môi trường và người có quyền xác nhận nghiệp vụ không?
+- Does this include data migration, security, or network error handling?
+- Does it need testing on target devices and integration with other systems?
+- Are environment access and business sign-off owners available?
 
-Một ước lượng chưa gồm kiểm thử và tích hợp không nên bị trình bày như nỗ lực cần để giao increment hoàn chỉnh.
+An estimate missing testing and integration must not be presented as the effort to deliver a complete increment.
 
-### Bước 3 — Chọn cách biểu diễn phù hợp
+### Step 3 — Pick a Fitting Representation
 
-- T-shirt size cho cơ hội hoặc hạng mục xa.
-- Relative/story points cho các hạng mục đội đã có tham chiếu.
-- Khoảng ngày công hoặc thời gian có điều kiện khi cần thảo luận nguồn lực.
-- Dữ liệu throughput/cycle time để dự báo một tập hạng mục đã tương đối chuẩn hóa.
+- T-shirt sizes for opportunities or distant items.
+- Relative/story points for items where the team has benchmarks.
+- Conditional person-day or time ranges when discussing resource allocation.
+- Throughput/cycle time data to forecast a relatively standardized batch of items.
 
-### Bước 4 — Mỗi người tự đánh giá trước
+### Step 4 — Everyone Assesses Independently First
 
-Cho những người có chuyên môn liên quan tự chọn mức thô, tránh để người có quyền lực hoặc phát biểu đầu tiên kéo cả nhóm đến một con số.
+Let relevant specialists pick rough levels privately, avoiding anchoring from senior authority or whoever speaks first.
 
-### Bước 5 — Khai thác bất đồng
+### Step 5 — Probe Disagreements
 
-Hỏi người chọn mức cao và thấp nhất:
+Ask the highest and lowest estimators:
 
-- “Bạn đang tính cả bước nào mà người khác chưa tính?”
-- “Điều kiện nào khiến việc này là S thay vì L?”
-- “Có rủi ro nào khiến ta **không thể đưa ra khoảng hữu ích** lúc này không?”
-- “Nếu chỉ làm lát cắt đầu, giá trị và mức độ lớn thay đổi thế nào?”
+- "Which step are you including that others left out?"
+- "Under what condition would this be an S instead of an L?"
+- "Is there a risk preventing us from **giving a useful range** right now?"
+- "If we only build the first slice, how do value and size change?"
 
-### Bước 6 — Ghi ước lượng cùng giả định
+### Step 6 — Record Estimate Alongside Assumptions
 
-Ví dụ: “M–L theo quy ước đội; phụ thuộc API chưa xác nhận; chưa tính offline; sẽ đánh giá lại sau contract test”.
+Example: "M–L by team convention; depends on unverified API; excludes offline; re-evaluate after contract test."
 
-### Bước 7 — Quyết định và xem lại
+### Step 7 — Decide and Revisit
 
-Product Owner quyết định thứ tự Product Backlog dựa trên giá trị, rủi ro và ý kiến kỹ thuật; Developers quyết định cách thực hiện và cung cấp dự báo phù hợp. Kết thúc bằng **lát cắt, bước học tiếp, người chịu trách nhiệm và mốc đánh giá lại**.
+The Product Owner decides Product Backlog order based on value, risk, and technical input; Developers decide how to build it and provide fitting forecasts. Close with **the slice, next learning step, owner, and review trigger**.
 
-**Tránh** dùng sự chênh lệch ước lượng để đánh giá cá nhân. Mục tiêu là phát hiện kiến thức ẩn và giảm nguy cơ ra quyết định sai.
+**Avoid** using estimation gaps to judge individuals. The aim is surfacing hidden knowledge and reducing bad decisions.
 
-## 10. Ví dụ xuyên suốt: ước lượng ba cơ hội sản phẩm
+## 10. Running Example: Estimating Three Product Opportunities
 
-Một đội đang ưu tiên các thay đổi cho nền tảng học trực tuyến. Mục tiêu là giúp học viên quay lại bài học nhanh hơn, trong khi duy trì quyền truy cập và dữ liệu chính xác.
+A team is prioritizing changes for an e-learning platform. The goal is helping learners return to lessons faster while keeping access permissions and data accurate.
 
-### 10.1. Vòng 1 — Chỉ biết nhu cầu tổng quát
+### 10.1. Round 1 — Only Broad Needs Known
 
-| Cơ hội | Độ lớn thô | Bằng chứng hiện có | Điều còn chưa biết |
+| Opportunity | Rough size | Available evidence | Remaining unknowns |
 | --- | --- | --- | --- |
-| Nút “Tiếp tục học” | S–M | Nhiều người dùng nói khó tìm bài đã học | API tiến độ hiện tại có đủ thông tin để hiển thị không? |
-| Đồng bộ hai thiết bị | L–XL | Có phản hồi về mất vị trí khi đổi thiết bị | Quy tắc xung đột, gửi lại request, dữ liệu cũ |
-| Học offline | XL/không đủ dữ liệu | Một số người dùng mạng yếu quan tâm | Tỷ lệ sử dụng thực, bản quyền, mã hóa, lưu trữ, đồng bộ |
+| "Resume learning" button | S–M | Many users report trouble finding prior lessons | Does the current progress API return enough data to display? |
+| Two-device sync | L–XL | Feedback mentions losing position when switching devices | Conflict rules, request retries, legacy data |
+| Offline learning | XL / insufficient data | Some low-bandwidth users expressed interest | Actual adoption rate, licensing, encryption, storage, sync |
 
-Đội chưa nên công bố ngày giao chính xác. Họ có thể chọn nút “Tiếp tục học” để kiểm chứng giá trị sớm và một spike nhỏ cho rủi ro đồng bộ, đồng thời nghiên cứu nhu cầu offline.
+The team should not announce exact delivery dates yet. They can select the "Resume learning" button for early value validation and run a small spike on sync risks while researching offline demand.
 
-### 10.2. Vòng 2 — Sau khi làm rõ lát cắt
+### 10.2. Round 2 — After Clarifying a Slice
 
-Giả sử kết quả trao đổi xác nhận:
+Suppose discussions confirm:
 
-- API có thể trả về bài gần nhất còn quyền truy cập.
-- Lát cắt đầu chỉ hỗ trợ **mở đúng bài**, không khẳng định đồng bộ vị trí từng giây.
-- Cần kiểm tra trường hợp tài khoản không có tiến độ hoặc khóa học bị thu hồi quyền.
-- Bản thử cần hỗ trợ điện thoại và trình duyệt thông dụng của nhóm người dùng mục tiêu.
+- The API can return the most recent lesson the learner still has permission to view.
+- The first slice only supports **opening the right lesson**, without promising second-by-second timestamp sync.
+- Cases with no progress or revoked course access must be checked.
+- The trial version must support phones and common browsers for the target group.
 
-Story được viết lại:
+Rewritten story:
 
-> **Là** học viên đã đăng nhập, **tôi muốn** mở lại bài học hợp lệ gần nhất từ trang chủ **để** tiếp tục học mà không cần tìm kiếm.
+> **As** a logged-in learner, **I want** to reopen my most recent valid lesson from the homepage **so that** I can continue studying without searching.
 
-Tiêu chí chấp nhận minh họa:
+Illustrative acceptance criteria:
 
-1. Khi có bài đã lưu và còn quyền truy cập, trang chủ hiển thị đúng bài theo quy tắc “gần nhất” đã thống nhất.
-2. Khi nhấn “Tiếp tục học”, hệ thống mở đúng bài.
-3. Khi không có tiến độ hợp lệ, không hiển thị bài học giả.
-4. Không đọc được tiến độ của tài khoản khác.
-5. Trường hợp dịch vụ lỗi được phản ánh rõ, không báo sai rằng người dùng chưa từng học.
+1. When saved progress exists with active access, the homepage displays the exact lesson per the agreed "most recent" rule.
+2. Clicking "Resume learning" opens that exact lesson.
+3. When no valid progress exists, no fake lesson is displayed.
+4. Progress from other accounts cannot be accessed.
+5. Service failures are surfaced clearly rather than falsely reporting the user never studied.
 
-Đội có thể ước lượng lại lát cắt từ S–M thành một mức tương đối cụ thể hơn hoặc một khoảng ngày công theo dữ liệu nội bộ. Độ tin cậy tăng **vì quy tắc và phụ thuộc quan trọng đã rõ**, không phải vì nhóm đã đổi phương pháp.
+The team can refine the slice from S–M to a clearer relative tier or internal person-day range. Confidence grew **because key rules and dependencies were clarified**, not because the team changed estimation methods.
 
-### 10.3. Vòng 3 — Phát hiện thay đổi kỹ thuật
+### 10.3. Round 3 — Discovering Technical Changes
 
-Giả sử test tích hợp cho thấy API đôi khi trả dữ liệu cũ khi người học gửi cập nhật liên tục. Đây là thông tin mới:
+Suppose integration tests reveal the API sometimes returns stale data when learners send rapid consecutive updates. That is new information:
 
-- Nếu chỉ cần mở bài gần nhất và có cơ chế xử lý dữ liệu cũ an toàn, story có thể vẫn giữ phạm vi nhỏ.
-- Nếu phải sửa kiến trúc lưu tiến độ để tránh mất dữ liệu, hạng mục đồng bộ là phần việc lớn hơn dự đoán.
-- Đội cần báo Product Owner sự thay đổi của **giả định**, điều chỉnh ưu tiên backlog, tiêu chí chấp nhận và dự báo phát hành.
+- If opening the most recent lesson with safe stale-data handling suffices, the story can stay small.
+- If progress-storage architecture must change to prevent data loss, the sync item becomes bigger than projected.
+- The team must inform the Product Owner about shifting **assumptions**, updating backlog order, acceptance criteria, and release forecasts.
 
-Một ước lượng mới khác cũ **không tự động chứng minh ước lượng trước sai về phương pháp**. Ước lượng đầu chỉ đúng trong những điều kiện đã ghi; điều kiện thực tế đã thay đổi.
+A revised estimate differing from the old one **does not automatically prove the initial estimate used a flawed method**. The initial estimate held under the stated conditions; actual conditions changed.
 
-## 11. Từ ước lượng hạng mục đến dự báo thời gian giao
+## 11. From Item Estimates to Delivery Time Forecasts
 
-Độ lớn tương đối và khoảng effort vẫn chưa trực tiếp trả lời “khi nào xong?”. Để dự báo, cần xét **công suất thực tế của dòng công việc**, phạm vi, phụ thuộc, lịch và các sự cố có thể xảy ra.
+Relative sizes and effort ranges still do not directly answer "when will it be done?" Forecasting requires **actual workflow capacity**, scope, dependencies, calendars, and potential incidents.
 
-### 11.1. Throughput: đếm công việc hoàn tất
+### 11.1. Throughput: Counting Completed Work
 
-Giả sử một đội có dữ liệu sáu tuần với cách đếm hạng mục tương đối nhất quán:
+Suppose a team has six weeks of data with relatively consistent item counting:
 
-| Tuần | Hạng mục hoàn tất |
+| Week | Items completed |
 | --- | ---: |
 | 1 | 3 |
 | 2 | 4 |
@@ -378,182 +378,182 @@ Giả sử một đội có dữ liệu sáu tuần với cách đếm hạng m�
 | 4 | 5 |
 | 5 | 4 |
 | 6 | 3 |
-| **Tổng** | **21** |
+| **Total** | **21** |
 
-Throughput trung bình là **21 / 6 = 3,5 hạng mục/tuần**. Nếu còn **14 hạng mục tương tự** thì:
+Average throughput is **21 / 6 = 3.5 items/week**. If **14 similar items** remain:
 
-- Theo nhịp trung bình: **14 / 3,5 = 4 tuần**.
-- Nếu chỉ đạt 2 hạng mục/tuần: **7 tuần**.
-- Nếu đạt 5 hạng mục/tuần: **2,8 tuần**.
+- At the average pace: **14 / 3.5 = 4 weeks**.
+- If achieving only 2 items/week: **7 weeks**.
+- If achieving 5 items/week: **2.8 weeks**.
 
-Đây chỉ là **ba kịch bản số học minh họa**, không phải khoảng xác suất hoặc dự báo có độ tin cậy 90%. Điều kiện quan trọng là các hạng mục còn lại đủ tương đồng với lịch sử, quy tắc Done không đổi và không có phụ thuộc lớn mới. Độ dài dự báo có thể cần thêm dự phòng hoặc phương án giảm phạm vi.
+These are only **three illustrative arithmetic scenarios**, not probability intervals or a 90%-confidence forecast. Crucial conditions are that remaining items match history closely, Done rules stay unchanged, and no major new dependencies arise. Forecasts may still need buffers or scope-trimming options.
 
-Nếu một story XL đang nằm trong 14 hạng mục, **đếm tất cả như nhau có thể gây sai lệch**. Lúc đó cần chia nhỏ, phân nhóm kích thước hoặc dùng phương pháp dự báo thích hợp hơn.
+If an XL story sits inside those 14 items, **counting all items equally distorts the result**. Split it, group by size, or choose a better-suited forecasting approach.
 
-### 11.2. Cycle time và work item age
+### 11.2. Cycle Time and Work Item Age
 
-- **Cycle time:** Thời gian từ lúc bắt đầu xử lý đến khi hoàn thành một việc theo mốc đo đã thống nhất.
-- **Work item age:** Thời gian đã trôi qua kể từ khi một việc đang làm bắt đầu; giúp thấy hạng mục có nguy cơ mắc kẹt.
-- **Lead time:** Có thể đo từ lúc yêu cầu được ghi nhận đến lúc hoàn thành; mốc bắt đầu phải được nêu rõ.
-- **WIP:** Lượng công việc đã bắt đầu nhưng chưa hoàn thành.
+- **Cycle time:** Time from starting work to completing an item per agreed measurement milestones.
+- **Work item age:** Elapsed time since an active item started; highlights items at risk of getting stuck.
+- **Lead time:** Can be measured from request intake to completion; start point must be explicitly stated.
+- **WIP:** Work items started but not yet finished.
 
-Ví dụ, một thay đổi cần 2 ngày công nhưng bị chặn 9 ngày vì chờ API; cycle time kéo dài hơn effort rất nhiều. Chỉ ước lượng “2 ngày công” rồi hứa giao sau 2 ngày là nhầm **effort** với **thời gian theo lịch**.
+For instance, a change needing 2 person-days of effort gets blocked 9 days waiting on an API; cycle time far exceeds effort. Estimating "2 person-days" and promising delivery in 2 days confuses **effort** with **calendar time**.
 
-Trong **Kanban**, quan sát phân bố cycle time, work item age và throughput giúp phát hiện nút thắt, cải thiện chính sách WIP và lập dự báo từ dữ liệu thực. Trong **Scrum**, dữ liệu này cũng có thể bổ sung cho việc lập kế hoạch Sprint hoặc release; không bị giới hạn ở một phương pháp.
+In **Kanban**, watching cycle time distributions, work item age, and throughput exposes bottlenecks, improves WIP policies, and grounds forecasts in real data. In **Scrum**, this data can also supplement Sprint or release planning; it is not restricted to a single method.
 
-### 11.3. Khi có đủ dữ liệu để dùng dự báo xác suất
+### 11.3. When Enough Data Exists for Probabilistic Forecasting
 
-Một số đội dùng phân vị cycle time hoặc mô phỏng Monte Carlo dựa trên lịch sử throughput để ước lượng khả năng hoàn thành trước một mốc. Điều này **cần dữ liệu phù hợp và giả định minh bạch**:
+Some teams use cycle time percentiles or Monte Carlo simulation from throughput history to project completion likelihood before a milestone. This **requires fitting data and transparent assumptions**:
 
-- Cách đếm và loại hạng mục còn tương đối ổn định.
-- Năng lực và chính sách dòng việc không thay đổi đến mức lịch sử mất ý nghĩa.
-- Các phụ thuộc hoặc rủi ro chưa được phản ánh trong dữ liệu được nêu riêng.
-- Mốc hoàn tất và Definition of Done được hiểu nhất quán.
+- Item counting and work types remain relatively stable.
+- Capacity and flow policies have not shifted enough to invalidate history.
+- Dependencies or risks uncaptured by historical data are called out separately.
+- Completion points and Definition of Done are applied consistently.
 
-Nếu chỉ có vài hạng mục hoặc bối cảnh thay đổi mạnh, đừng đưa ra “xác suất 95%” như một con số có cơ sở khoa học. Một **khoảng kịch bản với điều kiện rõ** có thể trung thực hơn.
+With only a handful of items or rapidly shifting context, never cite a "95% probability" as scientifically grounded. A **range of scenarios with clear conditions** is more honest.
 
-## 12. Sử dụng độ lớn và khoảng trong Scrum, Kanban, XP
+## 12. Using Size and Ranges in Scrum, Kanban, and XP
 
-| Cách tiếp cận | Cách áp dụng phù hợp | Điều cần tránh |
+| Approach | Appropriate application | What to avoid |
 | --- | --- | --- |
-| **Scrum** | Product Backlog được làm rõ dần; Developers ước lượng kích thước Product Backlog Item khi hữu ích; Sprint Planning dựa trên mục tiêu, năng lực, Done và thông tin hiện tại | Coi story point là cam kết ngày giao hoặc coi mọi việc chọn ở đầu Sprint phải hoàn thành dù phạm vi mới xuất hiện |
-| **Kanban** | Theo dõi WIP, throughput, cycle time, work item age; dự báo từ dữ liệu dòng việc và làm rõ chính sách chọn hạng mục | Cố gán story point cho mọi ticket dù dữ liệu thực tế đã đủ phục vụ dự báo |
-| **XP** | TDD, kiểm thử tự động, CI, refactor, pair programming giảm lỗi và tạo phản hồi kỹ thuật sớm, giúp thu hẹp bất định | Xem “code nhanh” là đủ mà không tính tích hợp, vận hành hoặc nhu cầu người dùng |
+| **Scrum** | Product Backlog is refined progressively; Developers size PBIs when useful; Sprint Planning relies on goal, capacity, Done, and current info | Treating story points as delivery-date commitments or forcing every Sprint-start item to finish even when new scope appears |
+| **Kanban** | Track WIP, throughput, cycle time, work item age; forecast from flow data and clarify pull policies | Forcing story points onto every ticket when empirical data already suffices for forecasting |
+| **XP** | TDD, automated testing, CI, refactoring, pair programming reduce defects and speed technical feedback, shrinking uncertainty | Assuming "fast coding" suffices without integration, operations, or user needs |
 
-Trong Scrum Guide, các Developers chịu trách nhiệm **sizing Product Backlog Items**; Product Owner có thể giúp họ hiểu giá trị và những đánh đổi. Việc dùng story point, T-shirt sizing hay giờ công là **lựa chọn thực hành**, không phải yêu cầu bắt buộc của Scrum.
+In the Scrum Guide, Developers are responsible for **sizing Product Backlog Items**; the Product Owner helps them understand value and trade-offs. Using story points, T-shirt sizing, or hours is a **practical choice**, not a Scrum mandate.
 
-### Liên hệ với bốn giá trị Agile
+### Connection to the Four Agile Values
 
-- **Cá nhân và tương tác:** Ước lượng bằng đối thoại để phát hiện giả định khác nhau, thay vì ép số từ cấp quản lý.
-- **Phần mềm hoạt động được:** Dự báo phải xét kiểm thử, tích hợp, Definition of Done và khả năng dùng được; không chỉ tính giờ code.
-- **Cộng tác với khách hàng:** Thảo luận phạm vi tối thiểu, giá trị và chi phí chậm trễ cùng người có quyền quyết định.
-- **Đáp ứng thay đổi:** Cập nhật ước lượng khi có bằng chứng mới, không che giấu lệch kế hoạch.
+- **Individuals and interactions:** Estimate via dialogue to uncover differing assumptions instead of top-down numbers.
+- **Working software:** Forecasts must include testing, integration, Definition of Done, and usability—not just coding hours.
+- **Customer collaboration:** Discuss minimal scope, value, and cost of delay with decision makers.
+- **Responding to change:** Update estimates when new evidence arrives instead of hiding plan variance.
 
-Ước lượng hữu ích khi nó giúp **ra quyết định có trách nhiệm**, còn kiểm tra increment và phản hồi sớm giúp quyết định sau tốt hơn.
+Estimation is useful when it enables **responsible decisions**, while inspecting increments and gathering early feedback improves later choices.
 
-## 13. Những sai lầm phổ biến
+## 13. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why it is dangerous | How to improve |
 | --- | --- | --- |
-| **Đưa ra một ngày chính xác dù chưa hiểu phạm vi** | Tạo ảo tưởng chắc chắn; dễ bị dùng như cam kết | Dùng nhãn độ lớn/khoảng và nêu giả định, mức bất định. |
-| **Đổi story point sang ngày theo tỷ lệ cố định** | Điểm chỉ mang nghĩa tương đối của một đội và có thể thay đổi theo cách chia việc | Dùng dữ liệu giao hàng thực, phân biệt effort và duration. |
-| **So story point giữa các đội** | Không có thang chuẩn chung; tạo động cơ tăng điểm thay vì tăng giá trị | Đo outcome, chất lượng và dòng công việc phù hợp từng đội. |
-| **Bắt đầu story XL như một hạng mục nguyên khối** | Rất nhiều rủi ro bị phát hiện muộn, khó nhận phản hồi | Chia thành lát cắt giá trị hoặc spike để giảm bất định. |
-| **Giấu rủi ro khỏi khoảng ước lượng** | Người nhận chỉ thấy số và hiểu sai điều kiện | Ghi phạm vi, phụ thuộc, điều kiện và điểm đánh giá lại. |
-| **Cộng số ngày công rồi gọi đó là ngày lịch** | Bỏ qua chờ đợi, nghỉ phép, phối hợp, review và test | Xem năng lực thực, lịch phụ thuộc và dữ liệu cycle time. |
-| **Tính mọi ticket là như nhau** | Hạng mục lớn nhỏ khác nhau làm méo throughput | Làm nhỏ, chuẩn hóa chính sách hoặc phân nhóm dự báo. |
-| **Dùng giá trị trung bình làm hạn chắc chắn** | Biến động và phần đuôi dài của phân bố bị bỏ qua | Thảo luận kịch bản, phân vị có dữ liệu và rủi ro ngoài mô hình. |
-| **Lấy điểm cao làm thước đo năng suất cá nhân** | Khuyến khích thổi điểm, chia việc hình thức, che lỗi | Sử dụng ước lượng để phối hợp, không thưởng phạt cá nhân. |
-| **Bỏ test/DoD để “giữ đúng ước lượng”** | Chuyển nợ chất lượng sang người dùng và vận hành | Điều chỉnh phạm vi hoặc thời hạn, giữ tiêu chuẩn an toàn bắt buộc. |
-| **Không cập nhật sau khi học được điều mới** | Kế hoạch dựa trên giả định đã bị bác bỏ | Thực hiện re-estimation khi dữ kiện có tác động đến quyết định. |
-| **Ước lượng mọi thứ quá chi tiết** | Tốn thời gian cho việc xa có thể đổi hoặc bị bỏ | Dùng ước lượng thô ở chân trời xa, làm rõ dần khi gần thực hiện. |
+| **Giving an exact date before understanding scope** | Creates an illusion of certainty; easily treated as a promise | Use size/range labels and state assumptions and uncertainty. |
+| **Converting story points to days at a fixed ratio** | Points hold only team-relative meaning and shift with splitting habits | Use actual delivery data; distinguish effort from duration. |
+| **Comparing story points across teams** | No shared scale; incentivizes inflating points over creating value | Measure outcomes, quality, and workflow appropriate to each team. |
+| **Starting an XL story as a single monolith** | Many risks surface late; slow feedback | Split into valuable slices or run a spike to cut uncertainty. |
+| **Hiding risks outside the estimate range** | Recipients see only numbers and misread conditions | Record scope, dependencies, conditions, and review triggers. |
+| **Summing person-days and calling them calendar days** | Ignores waits, leave, coordination, review, and testing | Inspect real capacity, dependency calendars, and cycle time data. |
+| **Treating all tickets as identical** | Mixed big and small items distort throughput | Split small, standardize policies, or group forecasts. |
+| **Using averages as guaranteed deadlines** | Ignores variance and long-tail outcomes | Discuss scenarios, data-backed percentiles, and unmodeled risks. |
+| **Using high points as an individual productivity metric** | Encourages point inflation, superficial splits, and hiding bugs | Use estimates for coordination, never individual rewards/penalties. |
+| **Skipping testing/DoD to "hit the estimate"** | Shifts quality debt onto users and operations | Adjust scope or schedule while holding mandatory safety standards. |
+| **Failing to update after learning something new** | Plans rest on disproven assumptions | Re-estimate when facts impact decisions. |
+| **Estimating everything in deep detail** | Wastes time on distant items likely to change or be dropped | Use rough estimates on far horizons; refine as execution nears. |
 
-## 14. Mẫu ngắn để ghi một ước lượng có trách nhiệm
+## 14. Brief Template for Recording a Responsible Estimate
 
-Không cần biểu mẫu dài cho mọi ticket; mẫu sau hữu ích khi đang chọn phạm vi hoặc trao đổi với bên liên quan.
+Do not use a lengthy form for every ticket; the template below helps when selecting scope or aligning with stakeholders.
 
-| Trường | Nội dung cần ghi |
+| Field | What to record |
 | --- | --- |
-| **Quyết định cần hỗ trợ** | Chọn ưu tiên, bắt đầu Sprint Item, lập dự báo release hay thương lượng phạm vi? |
-| **Hạng mục/lát cắt** | Kết quả người dùng, ranh giới, phần không bao gồm. |
-| **Đơn vị** | XS/S/M/L/XL, story point theo quy ước đội, ngày công, ngày lịch hoặc hạng mục. |
-| **Ước lượng** | Một mức thô hoặc khoảng/kịch bản có điều kiện. |
-| **Tham chiếu** | Story đã hoàn thành tương tự hoặc dữ liệu lịch sử liên quan. |
-| **Giả định quan trọng** | API, dữ liệu, năng lực, quyền truy cập, phụ thuộc. |
-| **Độ bất định** | Điều chưa biết có thể làm thay đổi kết luận. |
-| **Tiêu chuẩn hoàn thành** | Acceptance criteria, Definition of Done, kiểm thử, vận hành và nghĩa vụ liên quan. |
-| **Bước giảm bất định** | Làm rõ yêu cầu, chia nhỏ, spike, test tích hợp, phỏng vấn người dùng. |
-| **Điểm xem lại** | Sau kết quả học hỏi hoặc khi bối cảnh thay đổi. |
+| **Decision to support** | Prioritizing, pulling a Sprint item, release forecasting, or negotiating scope? |
+| **Item / slice** | User outcome, boundaries, what is excluded. |
+| **Unit** | XS/S/M/L/XL, team story points, person-days, calendar days, or items. |
+| **Estimate** | A rough tier or conditional range/scenarios. |
+| **Reference** | Similar completed stories or relevant historical data. |
+| **Key assumptions** | APIs, data, capacity, permissions, dependencies. |
+| **Uncertainty** | Unknowns that could alter the conclusion. |
+| **Completion standards** | Acceptance criteria, Definition of Done, testing, operations, and related obligations. |
+| **Uncertainty reduction step** | Clarify requirements, split, spike, integration test, user interviews. |
+| **Review point** | After learning outcomes or when context shifts. |
 
-### Một câu báo cáo tốt hơn “chắc chắn xong”
+### A Better Report Statement Than "Definitely Done"
 
-> “Với phạm vi chỉ mở bài gần nhất trên thiết bị có mạng và API hiện tại đã qua kiểm tra, đội đánh giá đây là hạng mục nhỏ đến vừa. Việc đồng bộ hai thiết bị còn chưa chắc do quy tắc xử lý xung đột chưa được xác nhận. Chúng tôi sẽ chạy contract test và chia nhỏ hạng mục trước khi đưa ra dự báo phát hành. Phần thử nghiệm phải đáp ứng tiêu chí phân quyền và Definition of Done trước khi xem là hoàn thành.”
+> "With scope limited to opening the most recent lesson on an online device and the existing API verified, the team views this as a small-to-medium item. Two-device sync remains uncertain because conflict-resolution rules are unconfirmed. We will run contract tests and split the item before issuing a release forecast. Any trial slice must meet authorization criteria and the Definition of Done before being considered complete."
 
-Thông điệp này cho thấy **điều đã biết, điều chưa biết, ảnh hưởng quyết định và hành động tiếp theo**.
+This message shows **what is known, what is unknown, decision impact, and the next action**.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài tập 1 — Chọn cách ước lượng
+### Exercise 1 — Choose an Estimation Approach
 
-Đội có ba yêu cầu:
+A team has three requests:
 
-1. “Thêm một thông điệp hướng dẫn vào trang chủ” — tiêu chí và cách triển khai đã rõ.
-2. “Đồng bộ toàn bộ tiến độ học trên hai thiết bị” — chưa có quy tắc xung đột.
-3. “Phát triển chương trình học offline cho mọi khóa” — chưa khảo sát nhu cầu, bản quyền và nền tảng.
+1. "Add a guidance banner to the homepage" — criteria and implementation are clear.
+2. "Sync full study progress across two devices" — conflict rules are missing.
+3. "Build offline learning for every course" — demand, licensing, and platforms are unresearched.
 
-**Yêu cầu:** Với mỗi việc, chọn T-shirt size, relative story point, khoảng effort hay “chưa thể ước lượng đáng tin” cho **quyết định ưu tiên ban đầu**. Giải thích, chỉ ra câu hỏi hoặc phép thử để tăng mức hiểu biết.
+**Task:** For each item, pick T-shirt size, relative story points, an effort range, or "not yet reliably estimable" for **initial prioritization**. Explain and state a question or test to deepen understanding.
 
-**Gợi ý:** Việc 1 có thể so sánh với story đã hoàn tất; việc 2 cần làm rõ và có thể ước lượng thô L; việc 3 có thể chỉ xếp XL/chưa rõ rồi tách thành cơ hội khám phá.
+**Hint:** Item 1 can be compared to completed stories; item 2 needs clarification and might take a rough L; item 3 might simply be tagged XL/unknown and split into discovery opportunities.
 
-### Bài tập 2 — Phân biệt size, effort và duration
+### Exercise 2 — Distinguish Size, Effort, and Duration
 
-Một developer nói: “Việc này cần khoảng 4 ngày công; chắc chắn thứ Năm là xong.” Nhưng developer chỉ rảnh hai ngày trong tuần này; API của đối tác chưa có lịch xác nhận.
+A developer says: "This takes about 4 person-days; it will definitely be done Thursday." Yet the developer is only available two days this week, and the partner API has no confirmed schedule.
 
-**Yêu cầu:** Chỉ ra điểm suy luận sai, lập danh sách giả định cần xác nhận và viết lại thông điệp với dự báo có điều kiện.
+**Task:** Point out the reasoning error, list assumptions needing verification, and rewrite the message as a conditional forecast.
 
-**Gợi ý:** Bốn ngày công không bằng bốn ngày lịch. Cần xem năng lực, lịch nghỉ, phụ thuộc, kiểm thử, Definition of Done và tình trạng bị chặn.
+**Hint:** Four person-days do not equal four calendar days. Account for capacity, leave, dependencies, testing, Definition of Done, and blocked states.
 
-### Bài tập 3 — Dự báo đơn giản từ throughput
+### Exercise 3 — Simple Throughput Forecast
 
-Một đội hoàn tất số hạng mục mỗi tuần: **2, 4, 3, 5, 4, 3**. Backlog còn **14 hạng mục được xem là tương tự**.
+A team completes weekly items: **2, 4, 3, 5, 4, 3**. The backlog has **14 items considered similar**.
 
-**Yêu cầu:** Tính throughput trung bình, đưa ra ba kịch bản số học với nhịp 2, nhịp trung bình và nhịp 5 việc/tuần. Nêu ít nhất bốn yếu tố có thể làm dự báo sai.
+**Task:** Compute average throughput, state three arithmetic scenarios at paces of 2, average, and 5 items/week. Name at least four factors that could make the forecast wrong.
 
-**Đáp án tham khảo:** Tổng **21 hạng mục/6 tuần = 3,5/tuần**. Các kịch bản tương ứng: **7 tuần**, **4 tuần**, **2,8 tuần**. Đây là phép tính minh họa, **không phải xác suất hoàn thành**. Phụ thuộc, thay đổi phạm vi, lỗi sản xuất, độ lớn item khác nhau, nghỉ phép và chính sách Done có thể làm thay đổi thực tế.
+**Reference answer:** Total **21 items / 6 weeks = 3.5/week**. Corresponding scenarios: **7 weeks**, **4 weeks**, **2.8 weeks**. These are illustrative calculations, **not completion probabilities**. Dependencies, scope shifts, production bugs, differing item sizes, leave, and Done policies can alter reality.
 
-### Bài tập 4 — Xây khoảng theo kịch bản
+### Exercise 4 — Build Scenario-Based Ranges
 
-Nhóm đang cân nhắc chức năng hiển thị tiến độ học. Một ý kiến cho rằng chỉ cần dùng API có sẵn; ý kiến khác lo dữ liệu cũ cần migration.
+The team is considering a learning-progress display feature. One view says existing APIs suffice; another worries legacy data needs migration.
 
-**Yêu cầu:** Viết ba kịch bản (thuận lợi, cơ sở, bất lợi), trong mỗi kịch bản nêu **giả định, phạm vi cần làm và yếu tố khiến kịch bản xảy ra**. Bạn có thể dùng số ngày công minh họa nhưng phải giải thích nguồn gốc và không gắn xác suất tùy ý.
+**Task:** Write three scenarios (favorable, baseline, unfavorable), stating **assumptions, needed scope, and triggers** for each. You may use illustrative person-days, provided you explain their origin and avoid arbitrary probabilities.
 
-**Gợi ý:** Hãy xác định một test hoặc spike giúp phân biệt kịch bản sớm nhất, rồi thống nhất khi nào đánh giá lại.
+**Hint:** Identify one test or spike that distinguishes the scenarios earliest, and agree on when to re-evaluate.
 
-### Bài tập 5 — Planning Poker có bất đồng
+### Exercise 5 — Planning Poker with Disagreement
 
-Trong một buổi ước lượng, ba người cho story “Ghi danh khóa miễn phí” các mức **3, 5 và 13 điểm**:
+In an estimation session, three people rate "Free course enrollment" at **3, 5, and 13 points**:
 
-- Người chọn 3 nghĩ chỉ thêm nút và gọi API sẵn có.
-- Người chọn 5 đã tính xác nhận ghi danh trùng.
-- Người chọn 13 biết hệ thống có nguy cơ tạo bản ghi trùng khi gửi lại request và chưa có test tích hợp.
+- The 3 voter thinks it just adds a button and calls an existing API.
+- The 5 voter included duplicate-enrollment confirmation.
+- The 13 voter knows the system risks duplicate records on request retries and lacks integration tests.
 
-**Yêu cầu:** Viết kịch bản đối thoại để tìm hiểu bất đồng. Nêu ít nhất ba tiêu chí chấp nhận cần làm rõ, và quyết định nên ước lượng lại ngay hay thực hiện thử nghiệm trước.
+**Task:** Write a dialogue exploring the disagreement. List at least three acceptance criteria to clarify, and decide whether to re-estimate immediately or run an experiment first.
 
-**Gợi ý:** Không lấy trung bình (3 + 5 + 13)/3 rồi làm tròn. Hãy xem **mọi người có đang ước lượng cùng một phạm vi** và có bỏ sót rủi ro dữ liệu không.
+**Hint:** Do not average (3 + 5 + 13)/3 and round. Check **whether everyone is estimating the same scope** and whether data risks were missed.
 
-### Bài tập 6 — Lập dự báo phục vụ một mốc cố định
+### Exercise 6 — Forecasting Around a Fixed Milestone
 
-Một trường chuẩn bị kỳ thi trực tuyến trong sáu tuần. Đội muốn thêm chức năng báo cáo mới nhưng hệ thống còn thiếu kiểm thử tải và xử lý bài nộp gửi lặp.
+A school is preparing an online exam in six weeks. The team wants to add a new reporting feature, yet the system lacks load testing and duplicate-submission handling.
 
-**Yêu cầu:** Nêu điều gì phải làm rõ ngay, có thể chia phạm vi thế nào, nên dùng dữ liệu gì để dự báo và nên báo cáo bất định với người quản lý ra sao. Phân biệt **ngày sự kiện cố định** với **phạm vi tính năng tùy chọn**.
+**Task:** State what must be clarified immediately, how scope can be split, what data to use for forecasting, and how to report uncertainty to managers. Distinguish the **fixed event date** from **optional feature scope**.
 
-**Gợi ý:** Không dùng ước lượng story point để hợp thức hóa việc bỏ test an toàn. Nên ưu tiên tính toàn vẹn bài nộp, kiểm thử tải và các mốc phê duyệt cần thiết.
+**Hint:** Never use story-point estimates to justify skipping safety tests. Prioritize submission integrity, load testing, and necessary approval gates.
 
-## 16. Checklist trước khi công bố một ước lượng
+## 16. Pre-Publication Estimate Checklist
 
-- [ ] Tôi đã nói rõ **quyết định** mà ước lượng cần hỗ trợ?
-- [ ] Phạm vi gồm gì, chưa gồm gì, và kết quả người dùng là gì?
-- [ ] Đơn vị đang là **size, story point, ngày công, ngày lịch** hay throughput?
-- [ ] Có dữ liệu/hạng mục tham chiếu và quy tắc so sánh nhất quán?
-- [ ] Những giả định về **API, dữ liệu, năng lực và phụ thuộc** đã được ghi?
-- [ ] Đã tính đến kiểm thử, tích hợp, bảo mật, vận hành, tài liệu và Definition of Done cần thiết?
-- [ ] Có bất định nào quá lớn khiến cần **chia nhỏ, spike hoặc trả lời “chưa đủ dữ liệu”**?
-- [ ] Khoảng/kịch bản có điều kiện rõ, tránh gắn xác suất không có cơ sở?
-- [ ] Có phân biệt dự báo với cam kết và nghĩa vụ bắt buộc?
-- [ ] Người có trách nhiệm ưu tiên và quyết định mốc giao đã được tham gia?
-- [ ] Có điểm xem lại sau phản hồi hoặc khi một giả định bị thay đổi?
-- [ ] Chỉ số có được dùng để cải tiến hệ thống, không so sánh hoặc thưởng phạt cá nhân?
+- [ ] Have I stated clearly **which decision** the estimate supports?
+- [ ] What is in scope, out of scope, and what is the user outcome?
+- [ ] Is the unit **size, story points, person-days, calendar days**, or throughput?
+- [ ] Are there reference items/data and consistent comparison rules?
+- [ ] Have assumptions regarding **APIs, data, capacity, and dependencies** been recorded?
+- [ ] Have testing, integration, security, operations, documentation, and Definition of Done been included?
+- [ ] Is any uncertainty big enough to require **splitting, a spike, or answering "insufficient data"**?
+- [ ] Are ranges/scenarios explicitly conditional without invented probabilities?
+- [ ] Did we distinguish forecasts from commitments and mandatory obligations?
+- [ ] Were prioritization and milestone decision owners involved?
+- [ ] Is there a review checkpoint after feedback or when an assumption breaks?
+- [ ] Are metrics used to improve the system rather than compare or punish individuals?
 
-Với việc nhỏ, có thể chỉ cần vài câu trả lời. Với công việc liên quan tiền bạc, quyền truy cập, dữ liệu hoặc mốc bên ngoài, độ rõ ràng về giả định và rủi ro đặc biệt quan trọng.
+For small work, a few sentences suffice. For work touching money, permissions, data, or external milestones, clarity on assumptions and risks is especially vital.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Khi thông tin chưa đủ, hãy dùng độ lớn tương đối hoặc khoảng có điều kiện**, không đưa ra một con số chính xác giả.
-- **Size khác effort, duration, forecast và commitment.** Story point không phải ngày và không phải thước đo năng suất giữa các đội.
-- **T-shirt sizing** giúp so sánh cơ hội sớm; **story point** hỗ trợ một số đội ước lượng tương đối theo tham chiếu; **khoảng/kịch bản** làm rõ hậu quả của bất định.
-- **Bất đồng là tín hiệu học hỏi.** Khi ước lượng chênh lệch lớn, làm rõ phạm vi, tiêu chí chấp nhận và rủi ro thay vì ép thống nhất một số.
-- **Lát cắt nhỏ và spike có giới hạn** giúp giảm bất định; mỗi Increment được giao vẫn phải đáp ứng chất lượng cần thiết.
-- **Throughput, cycle time, WIP và phản hồi thực tế** giúp cải thiện dự báo. Dữ liệu quá ít hoặc không tương đồng thì không nên ngụy tạo xác suất.
-- **Ước lượng có tuổi thọ:** khi nhu cầu, dữ liệu hay phụ thuộc đổi, hãy cập nhật dự báo và giao tiếp minh bạch với các bên liên quan.
+- **When information is scarce, use relative sizes or conditional ranges**, not a falsely precise single number.
+- **Size differs from effort, duration, forecast, and commitment.** Story points are not days and not a cross-team productivity metric.
+- **T-shirt sizing** aids early opportunity comparison; **story points** help some teams estimate relatively via benchmarks; **ranges/scenarios** clarify uncertainty's consequences.
+- **Disagreement is a learning signal.** When estimates diverge widely, clarify scope, acceptance criteria, and risks instead of forcing one number.
+- **Small slices and bounded spikes** reduce uncertainty; every delivered Increment must still meet required quality.
+- **Throughput, cycle time, WIP, and real feedback** improve forecasts. When data is sparse or non-comparable, do not fabricate probabilities.
+- **Estimates have a shelf life:** when needs, data, or dependencies shift, update forecasts and communicate transparently with stakeholders.
 
-Khi được hỏi “Bao lâu nữa xong?” mà thông tin vẫn thiếu, câu trả lời chuyên nghiệp không nhất thiết là một ngày cụ thể. Hãy trả lời: **“Với phạm vi và những điều kiện hiện biết, độ lớn/khoảng hợp lý là gì, chúng ta chưa chắc điều gì, và bước nào sẽ giúp dự báo tốt hơn?”**
+When asked "How long until it's done?" while details are still missing, a professional answer does not have to be a specific calendar date. Reply with: **"Given current scope and known conditions, what is a reasonable size or range, what are we still unsure of, and what step will make our forecast better?"**

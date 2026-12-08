@@ -1,71 +1,71 @@
-# Điểm can thiệp khi khởi tạo đối tượng và thực thi hàm tạo trong AOP
+# Join Points on Object Creation and Constructor Execution in AOP
 
-> **Mục tiêu học tập:** Phân biệt điểm can thiệp tại **nơi yêu cầu tạo đối tượng** với điểm can thiệp **khi hàm tạo được thực thi**; hiểu mối quan hệ giữa các join point này và vòng đời khởi tạo đối tượng; nhận biết phạm vi của pointcut/advice, thứ tự thực thi, xử lý ngoại lệ và các trường hợp không thể chặn bằng một cơ chế AOP nhất định.
+> **Learning objective:** Distinguish the join point at **the site requesting object creation** from the join point **when a constructor executes**; understand how these join points relate to the object initialization lifecycle; recognize pointcut/advice scope, execution order, exception handling, and cases that cannot be intercepted by a given AOP mechanism.
 
-## 1. Vì sao quá trình tạo đối tượng cũng có thể là điểm can thiệp?
+## 1. Why Can Object Creation Also Be a Join Point?
 
-Khi nói đến AOP (Aspect-Oriented Programming), người học thường hình dung advice chạy trước hoặc sau một phương thức nghiệp vụ. Tuy nhiên, việc tạo đối tượng cũng có những ranh giới thực thi đáng quan sát: chương trình yêu cầu tạo một đối tượng, một constructor được gọi, các bước khởi tạo diễn ra và đối tượng có thể được trả về cho nơi gọi.
+When talking about AOP (Aspect-Oriented Programming), learners often picture advice running before or after a business method. However, object creation also has observable execution boundaries: the program requests creation of an object, a constructor is called, initialization steps run, and the object may be returned to the caller.
 
-Ví dụ một ứng dụng muốn thu thập số lần tạo đối tượng thuộc nhóm cần theo dõi, ghi vết các lần tạo thất bại, đo chi phí khởi tạo hoặc xác minh một chính sách tại ranh giới tạo tài nguyên. Nếu cùng một quy tắc được chèn thủ công vào nhiều nơi viết `new` hoặc nhiều constructor, mã dễ bị phân tán và đan xen với nghiệp vụ. Mô hình AOP cho phép mô tả **join point** liên quan đến những hoạt động này khi cơ chế được dùng có hỗ trợ.
+For example, an application might want to collect creation counts for monitored types, trace failed creations, measure initialization cost, or verify a policy at a resource-creation boundary. If the same rule is inserted manually at every `new` site or constructor, code becomes scattered and tangled with business logic. An AOP model lets you describe **join points** associated with these activities when the mechanism in use supports them.
 
-Cần tránh kết luận rằng cứ có `new` là mọi AOP đều chặn được. Tập loại join point và vị trí advice được chạy **phụ thuộc mô hình AOP và kỹ thuật weaving**. Bài học này giải thích ngữ nghĩa chung, có ví dụ Java 17 quan sát vòng đời, và phân biệt rõ mã Java minh họa với weaving thực sự.
+Avoid concluding that wherever `new` appears, every AOP tool can intercept it. The set of join point kinds and where advice runs **depend on the AOP model and weaving technique**. This lesson explains the general semantics, includes Java 17 examples observing the lifecycle, and clearly distinguishes illustrative Java code from actual weaving.
 
-## 2. Các thuật ngữ cần tách bạch
+## 2. Terms to Keep Distinct
 
-- **Đối tượng (object):** một thể hiện của lớp có trạng thái và danh tính riêng, được cấp phát và khởi tạo theo quy tắc ngôn ngữ/runtime.
-- **Hàm tạo (constructor):** đơn vị khởi tạo gắn với việc thiết lập một thể hiện mới; trong Java, constructor không có kiểu trả về và không phải một phương thức thông thường.
-- **Class instance creation expression:** biểu thức như `new Order(...)` ở **nơi gọi**.
-- **Constructor invocation:** hành động yêu cầu chạy một constructor; trong Java còn có lời gọi chuyển tiếp `this(...)` hoặc `super(...)` bên trong constructor.
-- **Constructor execution:** quá trình thực hiện logic khởi tạo của một constructor cụ thể.
-- **Join point:** vị trí/hoạt động trong mô hình thực thi mà AOP có thể nhận diện và gắn hành vi, nếu được hỗ trợ.
-- **Pointcut:** điều kiện lựa chọn tập join point cần can thiệp.
-- **Advice:** hành vi bổ sung chạy trước, sau hoặc bao quanh join point theo mô hình tương ứng.
-- **Weaving:** cách kết hợp hành vi aspect vào chương trình hoặc luồng thực thi.
+- **Object:** an instance of a class with its own state and identity, allocated and initialized according to language/runtime rules.
+- **Constructor:** an initialization unit tied to setting up a new instance; in Java, a constructor has no return type and is not a regular method.
+- **Class instance creation expression:** an expression such as `new Order(...)` at the **call site**.
+- **Constructor invocation:** the action of requesting a constructor to run; in Java this also includes forwarding calls `this(...)` or `super(...)` inside a constructor.
+- **Constructor execution:** the process of executing the initialization logic of a specific constructor.
+- **Join point:** a location/activity in the execution model that AOP can recognize and attach behavior to, if supported.
+- **Pointcut:** a predicate selecting the set of join points to advise.
+- **Advice:** additional behavior running before, after, or around a join point according to the corresponding model.
+- **Weaving:** how aspect behavior is combined into the program or execution flow.
 
-**“Khởi tạo đối tượng”** theo nghĩa rộng có thể bao trùm nhiều bước hơn **“chạy thân constructor”**. Tùy ngôn ngữ AOP, các điểm như *constructor call*, *constructor execution* và *object initialization* có thể được coi là những loại join point khác nhau, có phạm vi và thời điểm khác nhau.
+**"Object initialization"** in the broad sense can cover more steps than **"running a constructor body"**. Depending on the AOP language, points such as *constructor call*, *constructor execution*, and *object initialization* may be treated as distinct join point kinds with different scopes and timings.
 
-## 3. Điểm can thiệp tại nơi gọi hàm tạo: constructor call
+## 3. Join Point at the Constructor Call Site: Constructor Call
 
-Xét Java:
+Consider Java:
 
 ```java
 Order order = new Order("A-100");
 ```
 
-Trong nhiều mô hình AOP, ta có thể quan tâm đến join point **constructor call**: vị trí mã yêu cầu tạo một `Order`. Đó là góc nhìn **từ phía nơi gọi**.
+In many AOP models, we can focus on the **constructor call** join point: the code site requesting creation of an `Order`. This is the perspective **from the caller side**.
 
-Một pointcut khái niệm có thể mô tả:
+A conceptual pointcut might express:
 
 ```text
-Chọn những nơi gọi constructor của Order với đối số định dạng hợp lệ.
+Select constructor call sites of Order with valid-format arguments.
 ```
 
-Nếu cơ chế hỗ trợ advice ở constructor-call join point, chính sách có thể bao quanh thao tác tạo ở một số call site nhất định:
+If the mechanism supports advice on constructor-call join points, a policy can wrap the creation operation at specific call sites:
 
 ```text
 Caller
   |
-  |  trước yêu cầu tạo
+  |  before creation request
   v
   new Order(...)
   |
-  |  sau khi biểu thức new hoàn tất bình thường
+  |  after the new expression completes normally
   v
-  Caller nhận tham chiếu Order
+  Caller receives Order reference
 ```
 
-**Những điều cần hiểu:**
+**Key points to understand:**
 
-1. **Ranh giới call site:** đây là điểm trong luồng của **bên yêu cầu tạo đối tượng**. Nó có thể dùng để đo tổng thời gian của biểu thức tạo đối tượng (tùy cách advice đo và chỗ được chèn).
-2. **Không đồng nghĩa với mọi đối tượng được cấp phát:** một pointcut dựa trên vị trí gọi cụ thể hoặc cấu trúc `new` chỉ bao phủ các call site mà nó khớp và cơ chế có thể can thiệp.
-3. **Không đồng nghĩa với thân constructor:** một biểu thức `new Child(...)` có thể kéo theo chuỗi thực thi constructor ở lớp cha và lớp con.
-4. **Kết quả thành công và thất bại khác nhau:** nếu quá trình tạo ném ngoại lệ, bên gọi **không nhận được tham chiếu mới theo nhánh hoàn tất bình thường**; advice chỉ chạy “sau khi thành công” sẽ không được chạy trong nhánh lỗi đó.
+1. **Call-site boundary:** this is a point in the flow of **the side requesting object creation**. It can be used to measure total time of the object creation expression (depending on how the advice measures and where it is inserted).
+2. **Not synonymous with every allocated object:** a pointcut based on specific call sites or `new` expressions only covers the call sites it matches and that the mechanism can intercept.
+3. **Not synonymous with a constructor body:** a `new Child(...)` expression can trigger a chain of constructor executions across superclass and subclass.
+4. **Success and failure outcomes differ:** if creation throws an exception, the caller **does not receive a new reference via the normal completion branch**; advice that runs only "after success" will not run on that error branch.
 
-Điểm quan trọng là **nơi gọi** và **nơi định nghĩa constructor** là hai vị trí khác nhau trong chương trình. Một constructor có thể được gọi từ nhiều nơi; từng call site có thể được lựa chọn theo các quy tắc khác nhau khi cơ chế AOP hỗ trợ.
+The crucial point is that **the call site** and **where the constructor is defined** are two different locations in a program. One constructor can be called from many places; each call site can be selected by different rules when the AOP mechanism supports it.
 
-## 4. Điểm can thiệp khi thực thi hàm tạo: constructor execution
+## 4. Join Point When Executing a Constructor: Constructor Execution
 
-Giả sử lớp có constructor:
+Suppose a class has a constructor:
 
 ```java
 final class Order {
@@ -77,66 +77,66 @@ final class Order {
 }
 ```
 
-Ở đây **constructor execution** nói đến điểm thực thi của constructor `Order(String)`. Đây là góc nhìn **từ phía phần tử đang được thực hiện**.
+Here **constructor execution** refers to the execution point of the `Order(String)` constructor. This is the perspective **from the element being executed**.
 
-Một pointcut có thể diễn đạt:
+A pointcut might express:
 
 ```text
-Chọn việc thực thi constructor Order(String).
+Select executions of constructor Order(String).
 ```
 
-Với những cơ chế hỗ trợ join point loại này, mọi đường tạo đi tới đúng constructor đó có thể là ứng viên, kể cả khi đến từ nhiều call site; song **mức độ bao phủ thực tế phải xác minh bằng kỹ thuật weaving**, không thể suy từ biểu thức pointcut đơn lẻ.
+With mechanisms supporting this join point kind, every creation path reaching that constructor can be a candidate, even when coming from multiple call sites; however, **actual coverage must be verified via the weaving technique**, not inferred from a pointcut expression alone.
 
-**Không tự suy rằng advice ở “trước constructor execution” chạy trước khi mọi phần của đối tượng được khởi tạo.** Trong Java, việc gọi constructor lớp cha, chạy khởi tạo trường và khối khởi tạo của lớp diễn ra theo trình tự do ngôn ngữ quy định. Một mô hình AOP có thể định nghĩa vùng constructor execution riêng so với vùng object initialization, và bị ràng buộc bởi quy tắc an toàn của JVM về tham chiếu `this` chưa khởi tạo. Thời điểm advice chính xác phải được kiểm tra theo ngữ nghĩa cơ chế được dùng.
+**Do not assume advice "before constructor execution" runs before every part of the object is initialized.** In Java, invoking the superclass constructor, running field initializers, and running instance initializer blocks happen in an order defined by the language. An AOP model may define a constructor-execution region separately from an object-initialization region, and is constrained by JVM safety rules regarding uninitialized `this` references. Exact advice timing must be checked against the semantics of the mechanism in use.
 
-## 5. So sánh các loại điểm can thiệp
+## 5. Comparing the Join Point Kinds
 
-| Góc nhìn | Constructor call | Constructor execution | Object initialization (nếu mô hình hỗ trợ riêng) |
+| Perspective | Constructor call | Constructor execution | Object initialization (if separately supported by the model) |
 |---|---|---|---|
-| Trọng tâm | **Nơi yêu cầu** tạo đối tượng | **Việc thực thi** một constructor | **Quá trình khởi tạo** một thể hiện |
-| Vị trí khái niệm | Phía caller/call site | Phía constructor đích | Ranh giới vòng đời khởi tạo được mô hình định nghĩa |
-| Ví dụ mô tả | “Chọn những chỗ gọi `new Order(...)`” | “Chọn chạy `Order(String)`” | “Chọn giai đoạn khởi tạo `Order`” |
-| Nhiều nơi tạo dùng cùng constructor | Có thể là nhiều call join point | Cùng định nghĩa constructor được thực thi nhiều lần | Liên quan từng quá trình khởi tạo thể hiện |
-| Với kế thừa / `this(...)` | Cần xác định chính xác nơi/lời gọi được mô hình xem là join point | Có thể có nhiều constructor execution trong chuỗi | Cần xác định ngữ nghĩa giai đoạn khởi tạo |
-| Kết quả sau khi thành công | Bên gọi nhận kết quả của biểu thức tạo | Constructor cụ thể kết thúc bình thường | Quá trình khởi tạo hoàn tất theo phạm vi định nghĩa |
+| Focus | **Where** object creation is requested | **Execution** of a constructor | **Initialization process** of an instance |
+| Conceptual location | Caller / call-site side | Target constructor side | Initialization lifecycle boundary defined by the model |
+| Descriptive example | "Select places calling `new Order(...)`" | "Select running `Order(String)`" | "Select the initialization phase of `Order`" |
+| Multiple creation sites using the same constructor | Can be multiple call join points | Same constructor definition executed multiple times | Relates to each instance initialization process |
+| With inheritance / `this(...)` | Must identify the exact site/call considered a join point by the model | Can have multiple constructor executions in the chain | Must determine initialization phase semantics |
+| Outcome after success | Caller receives the result of the creation expression | Specific constructor completes normally | Initialization completes within the defined scope |
 
-Cột cuối không phải một “loại join point bắt buộc” của mọi AOP. Các mô hình khác nhau có thể định nghĩa ít loại hơn hoặc tổ chức chúng theo cách khác.
+The last column is not a "mandatory join point kind" of every AOP system. Different models may define fewer kinds or organize them differently.
 
-### 5.1. Constructor call và method call không giống nhau
+### 5.1. Constructor Call and Method Call Are Not the Same
 
-Trong Java, `new Order(...)` là biểu thức tạo thể hiện và gọi constructor. `order.submit()` là lời gọi phương thức thông thường. Một công cụ chỉ có cơ chế chặn **lời gọi phương thức qua đối tượng trung gian** không đương nhiên nhìn thấy biểu thức `new`.
+In Java, `new Order(...)` is an instance creation expression that invokes a constructor. `order.submit()` is a regular method call. A tool that only has a mechanism to intercept **method calls through an intermediary object** does not automatically see `new` expressions.
 
-### 5.2. Constructor execution và method execution không giống nhau
+### 5.2. Constructor Execution and Method Execution Are Not the Same
 
-Constructor không kế thừa theo cơ chế override như phương thức instance; `new Child(...)` được ràng buộc với constructor phù hợp theo quy tắc ngôn ngữ. Vì vậy, các giải thích về dispatch động của phương thức không thể bê nguyên sang constructor execution.
+Constructors are not inherited via overriding like instance methods; `new Child(...)` is bound to a matching constructor according to language rules. Therefore, explanations of dynamic method dispatch cannot be copied directly over to constructor execution.
 
-## 6. Trình tự khởi tạo đối tượng trong Java: phải hiểu trước khi gắn advice
+## 6. Object Initialization Order in Java: Must Be Understood Before Attaching Advice
 
-Một biểu thức `new Child()` thông thường không chỉ chạy vài câu lệnh trong thân `Child()`. JVM/JLS còn điều phối việc cấp phát, giá trị mặc định, chuyển qua constructor lớp cha, các trường và khối khởi tạo, rồi mới hoàn tất.
+A typical `new Child()` expression does not merely run a few statements in `Child()`'s body. The JVM/JLS also coordinates allocation, default values, forwarding through superclass constructors, fields and initializer blocks, and only then completes.
 
-Với đối tượng Java thông thường, có thể hình dung:
+For a regular Java object, you can visualize:
 
 ```text
-Bắt đầu biểu thức tạo đối tượng (new Child(...))
+Begin object creation expression (new Child(...))
   |
-  |  đánh giá các đối số theo quy tắc ngôn ngữ
-  |  cấp phát thể hiện, trường có giá trị mặc định ban đầu
+  |  evaluate arguments per language rules
+  |  allocate instance, fields start with default values
   v
-Chạy chuỗi constructor theo kế thừa / chuyển tiếp
+Run constructor chain via inheritance / forwarding
   |
-  |  constructor cha và quá trình khởi tạo cha
-  |  khởi tạo trường/instance initializer của lớp con ở bước thích hợp
-  |  chạy thân các constructor liên quan
+  |  superclass constructor and superclass initialization
+  |  subclass field initializers / instance initializers at the appropriate step
+  |  run bodies of the involved constructors
   v
-Hoàn tất bình thường → biểu thức new trả về tham chiếu
-Hoặc ném ngoại lệ → biểu thức new không trả tham chiếu theo nhánh thành công
+Complete normally → new expression returns reference
+Or throw exception → new expression does not return reference via success branch
 ```
 
-Sơ đồ cố ý chỉ thể hiện **thứ tự tương đối**; các bước chính xác với constructor `this(...)`, `super(...)`, lớp lồng và kế thừa phải tuân theo Java Language Specification. Không nên đồng nhất “thực thi thân constructor” với toàn bộ thời gian từ đánh giá đối số đến khi tham chiếu được trả về.
+The diagram intentionally shows **relative order**; exact steps with `this(...)`, `super(...)`, nested classes, and inheritance must follow the Java Language Specification. Do not equate "executing a constructor body" with the entire span from argument evaluation until a reference is returned.
 
-### 6.1. Ví dụ Java 17 chạy được: kế thừa và chuyển tiếp constructor
+### 6.1. Runnable Java 17 Example: Inheritance and Constructor Forwarding
 
-Lưu tệp **`ConstructionOrderDemo.java`**:
+Save file **`ConstructionOrderDemo.java`**:
 
 ```java
 public class ConstructionOrderDemo {
@@ -180,14 +180,14 @@ public class ConstructionOrderDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ConstructionOrderDemo.java
 java ConstructionOrderDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Before new Child()
@@ -199,29 +199,29 @@ Child() body
 After new: 1, 2
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `main` in `Before new Child()` trước khi gọi biểu thức `new Child()`.
-- Constructor `Child()` chuyển tiếp qua `this("standard")`; `Child(String)` gọi `super()`.
-- Trường của `Base` được khởi tạo, sau đó thân `Base()` chạy.
-- Phần khởi tạo trường của `Child` diễn ra **một lần** trong chuỗi constructor hợp lệ, không lặp lại chỉ vì có `this(...)`.
-- `Child(String)` in thông báo, rồi quay về thân `Child()`.
-- Chỉ sau khi toàn bộ chuỗi hoàn tất, `main` in `After new: 1, 2`.
+- `main` prints `Before new Child()` before invoking the `new Child()` expression.
+- Constructor `Child()` forwards via `this("standard")`; `Child(String)` calls `super()`.
+- `Base`'s field is initialized, then `Base()`'s body runs.
+- `Child`'s field initialization runs **once** in a valid constructor chain, not repeatedly just because `this(...)` is present.
+- `Child(String)` prints its message, then control returns to `Child()`'s body.
+- Only after the entire chain completes does `main` print `After new: 1, 2`.
 
-**Bài học AOP:** Một biểu thức `new Child()` ở phía caller tạo ra **một lần tạo thể hiện** nhưng liên quan đến việc thực thi **nhiều constructor** (`Base()`, `Child(String)`, `Child()`) trong chuỗi khởi tạo. Nếu một chính sách dựa trên constructor execution được áp dụng ở nhiều mức, số lần advice xuất hiện có thể khác dự đoán “mỗi `new` chỉ có một constructor”.
+**AOP takeaway:** A single `new Child()` expression on the caller side produces **one instance creation** but involves executing **multiple constructors** (`Base()`, `Child(String)`, `Child()`) in the initialization chain. If a policy based on constructor execution is applied at multiple levels, the number of times advice appears can differ from the expectation that "each `new` has only one constructor".
 
-Đây là quan sát Java thuần; code không tự thực hiện weaving. Mốc advice thực tế phụ thuộc join point mà mô hình AOP định nghĩa.
+This is a pure Java observation; the code does not perform weaving itself. Actual advice points depend on the join points defined by the AOP model.
 
-## 7. Minh họa hai ranh giới: bao bên ngoài nơi gọi và quan sát bên trong constructor
+## 7. Illustrating Two Boundaries: Wrapping Outside the Call Site and Observing Inside the Constructor
 
-Để quan sát dễ hơn, ví dụ sau dùng **Java thuần**:
+To make observation easier, the following example uses **pure Java**:
 
-- Hàm `atCreationSite(...)` là một wrapper ở **bên ngoài** biểu thức `new`, mô phỏng hành vi bao quanh một vị trí gọi tạo đối tượng.
-- Những câu lệnh `[constructor] ...` được viết **bên trong** constructor để mô phỏng quan sát tại phần thân constructor.
+- `atCreationSite(...)` is a wrapper **outside** the `new` expression, simulating behavior wrapping an object-creation call site.
+- The `[constructor] ...` print statements are written **inside** the constructor to simulate observation at the constructor body.
 
-**Đây là mô hình trực quan phục vụ học tập, không phải một hệ AOP tự weaving.** Trong hệ AOP thực, một aspect có thể gắn advice bằng weaving theo loại join point được hỗ trợ.
+**This is a visual learning model, not an auto-weaving AOP system.** In a real AOP system, an aspect can attach advice by weaving according to supported join point kinds.
 
-Lưu tệp **`ConstructorBoundaryDemo.java`**:
+Save file **`ConstructorBoundaryDemo.java`**:
 
 ```java
 import java.util.function.Supplier;
@@ -271,14 +271,14 @@ public class ConstructorBoundaryDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ConstructorBoundaryDemo.java
 java ConstructorBoundaryDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 [site] before
@@ -295,33 +295,33 @@ Ticket ready: 1
 Caller caught: invalid
 ```
 
-### 7.1. Có thể rút ra điều gì?
+### 7.1. What Can Be Drawn From This?
 
-**Lần tạo thành công:** Wrapper ở nơi gọi ghi `[site] before`, constructor thực hiện phần bên trong, sau đó wrapper mới nhận kết quả và ghi `[site] success`. Hai điểm quan sát phục vụ **hai ranh giới khác nhau**.
+**Successful creation:** The call-site wrapper logs `[site] before`, the constructor executes its interior, and only then does the wrapper receive the result and log `[site] success`. The two observation points serve **two different boundaries**.
 
-**Lần tạo thất bại:** Constructor ném `IllegalArgumentException`, nhưng `finally` trong thân constructor vẫn chạy sau khi phần `try` đã bắt đầu; wrapper bắt ngoại lệ và ghi `[site] failure`. Phần `Ticket` không được trả về theo nhánh thành công.
+**Failed creation:** The constructor throws `IllegalArgumentException`, yet `finally` inside the constructor body still runs once the `try` block has been entered; the wrapper catches the exception and logs `[site] failure`. No `Ticket` is returned via the success branch.
 
-**Hợp đồng của dấu hiệu “after”:** `[constructor] exit` trong `finally` chỉ báo rằng chương trình thoát phạm vi `try` thuộc thân constructor, **không bảo đảm khởi tạo thành công**. Nếu cần thống kê số đối tượng tạo thành công, phải ghi tại nhánh thực sự hoàn tất thành công.
+**Contract of an "after" marker:** `[constructor] exit` in `finally` only reports that execution exited the `try` scope in the constructor body; it **does not guarantee successful initialization**. If you need to count successfully created objects, record it on the branch that truly completes normally.
 
-### 7.2. Giới hạn của ví dụ
+### 7.2. Limitations of the Example
 
-`atCreationSite` chỉ có tác dụng khi **nơi gọi chủ động dùng wrapper**. Nó không tự chặn mọi `new Ticket(...)` khác. Những lệnh in trong constructor là mã được viết thủ công, không thể coi là advice tự động. Đặc biệt, `try/finally` ở thân constructor **không quan sát được** lỗi xảy ra trước khi thân đó được chạy, chẳng hạn trong chuỗi gọi constructor lớp cha hoặc quá trình khởi tạo trường; vì vậy không được tuyên bố ví dụ đã đo toàn bộ vòng đời khởi tạo.
+`atCreationSite` only works when **the call site actively uses the wrapper**. It does not automatically intercept all other `new Ticket(...)` calls. The print statements inside the constructor are manually written code and cannot be treated as automatic advice. In particular, `try/finally` inside the constructor body **cannot observe** errors occurring before that body runs, such as in the superclass constructor chain or field initialization; therefore, do not claim the example measures the entire initialization lifecycle.
 
-Ví dụ có `final int id`. Nếu constructor ném ngoại lệ trước khi gán `id`, Java không yêu cầu nhánh ném đó hoàn tất khởi tạo như nhánh trả về bình thường. Nhánh thành công luôn gán giá trị cho `id` trước khi constructor kết thúc.
+The example has `final int id`. If the constructor throws an exception before assigning `id`, Java does not require that throwing branch to complete initialization as a normal return branch must. The success branch always assigns `id` before the constructor finishes.
 
-## 8. Pointcut cho khởi tạo và thực thi constructor nên mô tả gì?
+## 8. What Should a Pointcut for Initialization and Constructor Execution Describe?
 
-Khi thiết kế một pointcut liên quan đến constructor, nên trả lời các câu hỏi sau:
+When designing a constructor-related pointcut, answer these questions:
 
-1. **Loại join point:** chọn *constructor call*, *constructor execution* hay một loại *initialization* (nếu có)?
-2. **Loại đối tượng:** chọn constructor của lớp nào, lớp con nào, nhóm kiểu nào?
-3. **Chữ ký constructor:** có bao nhiêu tham số, kiểu nào, phạm vi truy cập nào?
-4. **Ngữ cảnh động:** có xét đối số thực tế hoặc caller không, và mô hình có cung cấp dữ liệu đó không?
-5. **Các đường tạo khác nhau:** đối tượng được tạo qua `new` trực tiếp, một factory, reflection hay con đường đặc biệt khác?
-6. **Thời điểm advice:** trước, sau khi thành công, sau khi lỗi, hoặc quanh điểm chọn?
-7. **Điều gì được bảo toàn:** kết quả khởi tạo, ngoại lệ, số lần tạo, trạng thái cuối cùng?
+1. **Join point kind:** select *constructor call*, *constructor execution*, or an *initialization* kind (if available)?
+2. **Object type:** constructors of which class, subclasses, or type group?
+3. **Constructor signature:** how many parameters, which types, which visibility?
+4. **Dynamic context:** inspect actual arguments or caller, and does the model supply that data?
+5. **Different creation paths:** is the object created via direct `new`, a factory, reflection, or another special path?
+6. **Advice timing:** before, after success, after failure, or around the selected point?
+7. **What is preserved:** initialization result, exceptions, creation count, final state?
 
-Ví dụ pseudocode **độc lập công cụ, không phải cú pháp Java hoặc một thư viện AOP cụ thể**:
+Tool-independent pseudocode example, **not Java syntax or a specific AOP library**:
 
 ```text
 aspect ConstructionObservability:
@@ -341,13 +341,13 @@ aspect ConstructionObservability:
         record("Order constructor failed")
 ```
 
-Tác dụng minh họa: pointcut đầu tiên chọn **nơi gọi** từ một nhóm caller; pointcut thứ hai chọn **thực thi** của một constructor. Phạm vi phủ có thể khác nhau đáng kể. Các tên `constructor-call`, `after-success`… chỉ là ngôn ngữ diễn đạt trong bài, không cam kết một công cụ nào chấp nhận đúng cú pháp đó.
+Illustrative purpose: the first pointcut selects **call sites** from a group of callers; the second selects **executions** of a constructor. Coverage can differ significantly. Names like `constructor-call`, `after-success`, etc. are just notation used in this article and do not guarantee any tool accepts that exact syntax.
 
-### 8.1. Điều kiện về chữ ký không phải điều kiện về giá trị
+### 8.1. Signature Conditions Are Not Value Conditions
 
-Constructor `Order(String code)` có chữ ký nhận `String`; điều kiện chọn “constructor nhận một `String`” có thể khớp với `new Order("A")`, `new Order("")` và `new Order(null)`. Nếu muốn chỉ chọn mã bắt đầu bằng `"VIP-"`, cần một điều kiện **động** kiểm tra giá trị, khi AOP có cung cấp ngữ cảnh tương ứng.
+Constructor `Order(String code)` has a signature taking a `String`; a selection condition "constructor taking a `String`" can match `new Order("A")`, `new Order("")`, and `new Order(null)`. If you want to select only codes starting with `"VIP-"`, you need a **dynamic** condition inspecting the value, when the AOP tool provides the corresponding context.
 
-### 8.2. Cẩn thận với overload
+### 8.2. Be Careful With Overloads
 
 ```java
 Order()
@@ -355,31 +355,31 @@ Order(String code)
 Order(String code, int quantity)
 ```
 
-Ba constructor này là những chữ ký khác nhau. Pointcut chọn `Order(String)` không tự bao phủ cả ba. Nếu một constructor gọi `this(...)` để chuyển tiếp, số lần execution join point và ngữ nghĩa của constructor call join point còn phụ thuộc đúng loại điểm mà mô hình nhận diện.
+These three constructors have different signatures. A pointcut selecting `Order(String)` does not automatically cover all three. If one constructor calls `this(...)` to forward, the number of execution join points and the semantics of constructor-call join points also depend on the exact points the model recognizes.
 
-### 8.3. Điều kiện về kiểu và kế thừa
+### 8.3. Type Conditions and Inheritance
 
-Một object được tạo bằng `new PremiumOrder(...)` có thể thực thi constructor của cả lớp cha `Order` và lớp con. Pointcut “constructor khai báo trong `Order`” và pointcut “tạo một đối tượng runtime thuộc loại `PremiumOrder`” không đồng nghĩa. Thậm chí ở những thời điểm rất sớm của quá trình khởi tạo, không được tùy tiện truy cập trạng thái của lớp con như thể đã hoàn tất.
+An object created with `new PremiumOrder(...)` can execute constructors of both superclass `Order` and the subclass. A pointcut for "constructors declared in `Order`" and a pointcut for "creating a runtime object of type `PremiumOrder`" are not equivalent. Furthermore, at very early stages of initialization, you must not arbitrarily access subclass state as if it were already complete.
 
-## 9. Phân biệt before, after-returning, after-throwing và around khi xây dựng đối tượng
+## 9. Distinguishing Before, After-Returning, After-Throwing, and Around During Object Construction
 
-Những kiểu advice phổ biến có thể mang ý nghĩa khác nhau tại join point constructor:
+Common advice kinds can carry different meanings at constructor join points:
 
-| Advice khái niệm | Điều cần phân biệt |
+| Conceptual advice | What to distinguish |
 |---|---|
-| **Before** | Xảy ra trước mốc mà mô hình gọi là join point; không mặc nhiên đứng trước mọi bước cấp phát/khởi tạo |
-| **After successful completion** | Chỉ khi phần hoạt động được bao quan sát là hoàn tất bình thường |
-| **After exceptional completion** | Khi phần hoạt động được bao kết thúc bằng ngoại lệ thuộc phạm vi được cơ chế quan sát |
-| **After/finally** | Chạy khi rời phạm vi được bao, bất kể thành công hay lỗi theo semantics của công cụ |
-| **Around** | Có thể bao việc tiếp tục thực thi ở join point; quyền thay thế/chặn/đổi kết quả phụ thuộc tính năng và ràng buộc của công cụ |
+| **Before** | Occurs before the milestone the model calls the join point; does not inherently precede every allocation/initialization step |
+| **After successful completion** | Only when the wrapped operation is observed to complete normally |
+| **After exceptional completion** | When the wrapped operation terminates with an exception within the mechanism's observable scope |
+| **After/finally** | Runs when leaving the wrapped scope, regardless of success or error per the tool's semantics |
+| **Around** | Can wrap proceeding with the join point; permission to replace/block/alter results depends on tool capabilities and constraints |
 
-**Ví dụ khác biệt:** Nếu constructor gán trường rồi kết thúc bình thường nhưng caller ném lỗi ngay sau `new`, một after-success gắn vào constructor execution vẫn có thể thành công, còn khối `try` lớn của caller có thể thất bại. Ngược lại, nếu đánh giá đối số của `new Order(computeId())` ném lỗi **trước khi constructor bắt đầu**, advice chỉ gắn vào constructor execution không có lý do gì phải chạy cho lần đó.
+**Example difference:** If the constructor assigns fields and completes normally, but the caller throws an error right after `new`, an after-success attached to constructor execution can still succeed while the caller's larger `try` block fails. Conversely, if evaluating the argument to `new Order(computeId())` throws **before the constructor starts**, advice attached only to constructor execution has no reason to run for that attempt.
 
-Điều này đặc biệt quan trọng khi đo số “lần yêu cầu tạo”, số “lần constructor bắt đầu”, số “lần hoàn tất”, và số “lần tạo thất bại”: đây là **những số đo khác nhau**.
+This is especially important when counting "creation requests", "constructor starts", "completions", and "failed creations": these are **different measurements**.
 
-## 10. Trường hợp đối số lỗi trước khi constructor được thực thi
+## 10. When Argument Evaluation Fails Before the Constructor Executes
 
-Hãy xem đoạn Java:
+Look at this Java snippet:
 
 ```java
 static String getId() {
@@ -389,32 +389,32 @@ static String getId() {
 Order item = new Order(getId());
 ```
 
-Đây là **mã minh họa rời**, không phải chương trình độc lập. Trong ngữ nghĩa Java, biểu thức đối số `getId()` được đánh giá trước khi lời thực thi constructor `Order(String)` tương ứng bắt đầu. Vì `getId()` ném ngoại lệ, thân constructor của `Order` không chạy.
+This is an **isolated illustrative snippet**, not a standalone program. Under Java semantics, the argument expression `getId()` is evaluated before execution of the corresponding `Order(String)` constructor begins. Because `getId()` throws an exception, `Order`'s constructor body does not run.
 
-Một điều kiện AOP về **constructor execution** vì thế không thể suy ra rằng có một lần thực thi constructor để advice xử lý trong trường hợp này. Với một **constructor-call join point**, việc bao gồm hay loại trừ giai đoạn đánh giá đối số còn tùy **định nghĩa chính xác của mô hình** và vị trí weaving. Cần kiểm chứng ở cấp ngữ nghĩa/công cụ, không tự giả định advice sẽ thấy mọi lỗi phát sinh từ toàn biểu thức `new`.
+An AOP condition on **constructor execution** therefore cannot infer that a constructor execution occurred for advice to handle in this case. For a **constructor-call join point**, whether the argument-evaluation phase is included or excluded depends on the **exact model definition** and weaving position. Verify at the semantics/tool level rather than assuming advice sees every error originating from the whole `new` expression.
 
-## 11. Các con đường tạo đối tượng không chỉ có một từ khóa new ở caller
+## 11. Object Creation Paths Are Not Limited to a `new` Keyword at the Caller
 
-Java hỗ trợ nhiều cách có được đối tượng. Không phải cách nào cũng hiển thị bằng `new SomeClass(...)` ngay tại mã của caller:
+Java supports multiple ways to obtain an object. Not all of them appear as `new SomeClass(...)` directly in caller code:
 
-- **Factory method:** caller gọi `OrderFactory.create(...)`; bên trong factory có thể dùng `new`, tái sử dụng thể hiện hoặc trả về một loại đối tượng khác.
-- **Reflection:** `Constructor.newInstance(...)` có thể gọi constructor thích hợp qua cơ chế phản chiếu, dù caller không viết biểu thức `new Order(...)` trực tiếp.
-- **Cloning:** đối tượng có thể được sao chép theo cơ chế clone; constructor thông thường của lớp không nhất thiết chạy theo cách như `new`.
-- **Deserialization:** trong một số cơ chế khôi phục đối tượng, không phải mọi constructor của lớp được khôi phục đều chạy theo chuỗi tạo thể hiện thông thường.
-- **Cơ chế runtime/native khác:** mô hình nhận diện join point có thể không quan sát được mọi con đường cấp phát.
+- **Factory method:** the caller invokes `OrderFactory.create(...)`; inside the factory it might use `new`, reuse an instance, or return a different subtype.
+- **Reflection:** `Constructor.newInstance(...)` can invoke the appropriate constructor reflectively even though the caller never writes `new Order(...)` directly.
+- **Cloning:** an object can be copied via cloning; the class's normal constructor does not necessarily run as in `new`.
+- **Deserialization:** in some object restoration mechanisms, not every constructor of the restored class runs along the standard instance-creation chain.
+- **Other runtime/native mechanisms:** the join point recognition model may not observe every allocation path.
 
-Do đó, hai phát biểu phải tách biệt:
+Consequently, two statements must be kept separate:
 
-1. “Tôi đã chọn **mọi vị trí mã chứa `new Order(...)`** mà công cụ nhìn thấy.”
-2. “Tôi đã chọn **mọi lần một đối tượng `Order` xuất hiện trong hệ thống**.”
+1. "I selected **every code location containing `new Order(...)`** visible to the tool."
+2. "I selected **every time an `Order` object comes into existence in the system**."
 
-Phát biểu thứ hai **rộng hơn** và không tự được suy ra từ phát biểu thứ nhất. Nếu yêu cầu là đếm mọi đối tượng thực sự được cấp phát, có thể cần công cụ instrumentation/runtime chuyên biệt hoặc điểm quản lý vòng đời tập trung khác, chứ không thể đảm bảo chỉ bằng một pointcut constructor cụ thể.
+The second statement is **broader** and does not follow automatically from the first. If the requirement is to count every actually allocated object, you may need specialized runtime/instrumentation tooling or a centralized lifecycle point, rather than relying solely on a specific constructor pointcut.
 
-## 12. Kế thừa và lời gọi this/super: vì sao số lượng join point dễ bị hiểu sai?
+## 12. Inheritance and `this`/`super` Calls: Why Join Point Counts Are Easily Misunderstood
 
-Trong Java, constructor của lớp con cần phối hợp với constructor lớp cha. Ngoài ra, một constructor có thể **chuyển tiếp** sang constructor khác của cùng lớp bằng `this(...)`.
+In Java, a subclass constructor must coordinate with a superclass constructor. Additionally, a constructor can **forward** to another constructor in the same class via `this(...)`.
 
-Ví dụ ở phần 6 có một biểu thức `new Child()` nhưng đi qua:
+The example in section 6 had a single `new Child()` expression yet went through:
 
 ```text
 new Child()
@@ -423,131 +423,131 @@ new Child()
           └── Base()
 ```
 
-Đây là mô hình quan hệ chuyển tiếp (thứ tự **thực hiện thân** sau lời gọi chuyển tiếp nhìn khác thứ tự mũi tên). Một pointcut chọn constructor execution của `Base()` có thể phù hợp tại lần tạo `Child`, dù mã nguồn caller chỉ trực tiếp yêu cầu `Child()`.
+This models the forwarding relationship (the order of **body execution** after forwarding calls looks opposite to the arrow order). A pointcut selecting constructor execution of `Base()` can match during creation of `Child`, even though caller source code only directly requested `Child()`.
 
-Nếu mục tiêu là “một sự kiện cho mỗi đối tượng `Child` khởi tạo thành công”, việc gắn cùng advice vào **mọi constructor execution** của cả chuỗi có nguy cơ đếm nhiều lần. Nếu mục tiêu là “đo riêng chi phí thực thi mỗi constructor”, quan sát từng constructor lại có ý nghĩa.
+If the goal is "one event per successfully initialized `Child` object", attaching the same advice to **every constructor execution** in the entire chain risks counting multiple times. If the goal is "measure the individual execution cost of each constructor", observing each constructor makes sense.
 
-**Thiết kế theo đại lượng cần đo**, chẳng hạn:
+**Design according to the quantity to measure**, for example:
 
-| Đại lượng | Ranh giới quan sát cần nghĩ đến |
+| Quantity | Observation boundary to consider |
 |---|---|
-| Bao nhiêu yêu cầu tạo `Child` từ một nhóm caller? | Constructor call ở các nơi gọi tương ứng |
-| Bao nhiêu lần `Child(String)` thực thi? | Constructor execution của `Child(String)` |
-| Bao nhiêu thể hiện `Child` được khởi tạo thành công? | Điểm hoàn tất khởi tạo thích hợp, cần tránh đếm chuỗi constructor nhiều lần |
-| Mất bao lâu để caller nhận một đối tượng sẵn dùng? | Ranh giới bao toàn quá trình tạo được định nghĩa rõ |
-| Chi phí một constructor cụ thể? | Ranh giới execution của constructor đó và các phần thực sự được tính vào số đo |
+| How many requests to create `Child` from a group of callers? | Constructor call at the corresponding call sites |
+| How many times does `Child(String)` execute? | Constructor execution of `Child(String)` |
+| How many `Child` instances are initialized successfully? | Appropriate initialization completion point, avoiding double-counting the constructor chain |
+| How long does it take the caller to receive a ready object? | Well-defined boundary wrapping the entire creation process |
+| Cost of a specific constructor? | Execution boundary of that constructor and the parts actually included in the measurement |
 
-## 13. Trạng thái this chưa hoàn chỉnh và rủi ro của advice khi tạo đối tượng
+## 13. Incomplete `this` State and Risks of Advice During Object Creation
 
-Việc can thiệp vào constructor nhạy cảm hơn quan sát một phương thức chạy trên đối tượng đã sẵn sàng.
+Advising a constructor is more delicate than observing a method running on an already-ready object.
 
-### 13.1. Đọc trường quá sớm
+### 13.1. Reading Fields Too Early
 
-Ngay sau cấp phát, các trường instance có giá trị mặc định; các lệnh khởi tạo trường và thân constructor chưa chắc đã chạy. `final` có thể chưa nhận giá trị được thiết lập trong constructor. Nếu advice chạy ở một mốc sớm được cơ chế cho phép và đọc `this.id` như trạng thái hoàn chỉnh, kết quả có thể sai hoặc gây lỗi.
+Right after allocation, instance fields have default values; field initializers and constructor bodies may not have run yet. `final` fields might not yet hold the values assigned in the constructor. If advice runs at an early point permitted by the mechanism and reads `this.id` as complete state, results can be wrong or cause errors.
 
-### 13.2. Để this thoát ra ngoài trong constructor
+### 13.2. Letting `this` Escape During Construction
 
-Một anti-pattern là công bố `this` từ constructor vào callback, bộ lắng nghe, tập đối tượng toàn cục hoặc luồng khác trước khi khởi tạo xong. Khi đó, mã khác có thể quan sát đối tượng ở trạng thái dở dang.
+An anti-pattern is publishing `this` from a constructor into callbacks, listeners, global collections, or another thread before initialization finishes. Other code can then observe the object in a half-built state.
 
-Aspect chạy quá sớm cũng có thể vô tình khiến `this` “thoát” ra, ví dụ đẩy tham chiếu đối tượng vào hệ thống sự kiện. Nguyên tắc: chỉ công bố thể hiện khi hợp đồng đã cho phép và vòng đời thích hợp đã hoàn tất.
+Aspect advice running too early can also inadvertently cause `this` to "escape", for instance by pushing the object reference into an event system. Principle: publish an instance only when the contract allows it and the appropriate lifecycle stage has completed.
 
-### 13.3. Gọi phương thức có thể override trong constructor
+### 13.3. Calling Overridable Methods Inside a Constructor
 
-Khi một constructor gọi phương thức instance có thể được override, việc dispatch có thể đến phương thức của lớp con ngay cả khi trạng thái lớp con chưa hoàn chỉnh. Nếu advice can thiệp vào đường gọi đó, thứ tự thực thi còn phức tạp hơn. Không dùng advice làm lý do để gọi thêm phương thức overridable trên đối tượng đang xây dựng.
+When a constructor calls an overridable instance method, dispatch can reach a subclass override even while subclass state is still incomplete. If advice intercepts that call path, execution order becomes even more complex. Do not use advice as an excuse to invoke additional overridable methods on an object under construction.
 
-### 13.4. Thay đổi kết quả construction
+### 13.4. Altering Construction Results
 
-Một around advice có thể có khả năng điều phối việc tiếp tục, thay thế hoặc bỏ qua hoạt động gốc ở một số mô hình. Nhưng constructor và đối tượng mới có các ràng buộc ngôn ngữ/runtime: không thể mặc định áp dụng mọi thao tác biến đổi vốn có ở method advice cho constructor advice.
+An around advice may have the ability to coordinate proceeding, replacing, or skipping the original operation in some models. However, constructors and new objects have language/runtime constraints: you cannot assume every transformation capability available in method advice applies to constructor advice.
 
-Phải kiểm tra kỹ: công cụ có hỗ trợ around cho loại join point này không, có cho phép thay đối tượng hay không, giá trị trả về được định nghĩa thế nào và việc gọi phần gốc nhiều lần có hợp pháp/đúng hợp đồng không. **Không phỏng đoán rằng around constructor luôn tương đương around một hàm trả về đối tượng.**
+Check carefully: does the tool support `around` on this join point kind, does it allow replacing the object, how is the return value defined, and is invoking the original part multiple times legal/contract-compliant? **Do not guess that around-constructor is always equivalent to around on a function returning an object.**
 
-## 14. Exception, tài nguyên và sự khác nhau giữa “thoát” và “tạo thành công”
+## 14. Exceptions, Resources, and the Difference Between "Exiting" and "Creating Successfully"
 
-Có ít nhất ba trường hợp cần phân biệt:
+At least three cases must be distinguished:
 
-1. **Lỗi trước khi vào constructor đích:** đánh giá đối số hoặc phần xử lý chuẩn bị có thể thất bại.
-2. **Lỗi trong chuỗi khởi tạo:** constructor cha, initializer hoặc constructor đích có thể ném ngoại lệ.
-3. **Constructor hoàn tất, caller thất bại về sau:** đối tượng có thể đã được khởi tạo nhưng quy trình nghiệp vụ lớn hơn vẫn thất bại.
+1. **Failure before entering the target constructor:** argument evaluation or preparation logic can fail.
+2. **Failure within the initialization chain:** superclass constructor, initializers, or the target constructor can throw an exception.
+3. **Constructor completes, caller fails afterward:** the object may have been initialized while the larger business process still fails.
 
-Nếu một constructor mở tài nguyên rồi ném ngoại lệ, Java không tự biến advice “after” thành thao tác giải phóng tài nguyên đúng đắn. Mã khởi tạo vẫn cần giữ các bảo đảm an toàn của chính nó, ví dụ giải phóng tài nguyên đã mở khi khởi tạo không thành công. Advice quan sát tốt phải tránh che giấu ngoại lệ gốc hoặc ném ngoại lệ log làm biến dạng nguyên nhân thất bại.
+If a constructor opens a resource and then throws an exception, Java does not automatically turn an "after" advice into proper resource cleanup. Initialization code must still uphold its own safety guarantees, such as releasing opened resources when initialization fails. Well-behaved observation advice must avoid masking the original exception or throwing logging errors that distort the root cause.
 
-**Sai lầm phổ biến:** coi bộ đếm “số lần constructor execution bắt đầu” là “số đối tượng sử dụng được”. Đếm theo mục tiêu: yêu cầu tạo, thực thi bắt đầu, khởi tạo thành công, hoặc đối tượng được công bố cho phần còn lại của hệ thống đều có ngữ nghĩa riêng.
+**Common mistake:** treating a counter of "constructor executions started" as "usable objects". Count according to intent: creation requests, executions started, successful initializations, or objects published to the rest of the system each have distinct semantics.
 
-## 15. Weaving và giới hạn khả năng can thiệp
+## 15. Weaving and Interception Scope Limitations
 
-AOP không bắt buộc có cùng một kiến trúc triển khai. Tùy mô hình:
+AOP is not required to share one implementation architecture. Depending on the model:
 
-- **Weaving ở mức nguồn/bytecode hoặc quá trình biên dịch:** có thể nhận diện những loại điểm mà cơ chế trung gian chỉ dựa trên lời gọi method không chặn được, trong phạm vi được hỗ trợ.
-- **Weaving khi nạp lớp:** có thể chỉnh mã tại giai đoạn tải lớp nếu runtime/công cụ có hỗ trợ và các lớp liên quan được xử lý đúng phạm vi.
-- **Cơ chế trung gian ở thời điểm chạy:** thường chỉ quan sát các lời gọi đi qua ranh giới trung gian đã đặt; không tự nhìn thấy mọi biểu thức `new`.
+- **Source/bytecode or compile-time weaving:** can recognize points that intermediary mechanisms based solely on method calls cannot intercept, within supported scope.
+- **Load-time weaving:** can rewrite code during class loading if the runtime/tool supports it and relevant classes are processed within the right scope.
+- **Runtime intermediary mechanisms:** typically observe only calls crossing the placed intermediary boundary; they do not automatically see every `new` expression.
 
-Các kỹ thuật có hạn chế và chi phí riêng. Trong Java, một dynamic proxy tạo bằng `java.lang.reflect.Proxy` **là proxy cho lời gọi phương thức của giao diện**; bản thân nó không tự chặn mọi lần `new` hay tự thêm advice vào thân constructor. Một factory hoặc wrapper có thể tập trung lời gọi tạo đối tượng, nhưng đó là **một ranh giới gọi có chủ đích**, không có nghĩa một pointcut constructor tự được áp dụng ở mọi nơi.
+Each technique has its own limitations and overhead. In Java, a dynamic proxy created with `java.lang.reflect.Proxy` **is a proxy for interface method calls**; by itself it does not intercept every `new` or add advice to constructor bodies. A factory or wrapper can centralize object creation calls, but that is **an intentional call boundary**, not an automatic constructor pointcut applied everywhere.
 
-**Trước khi khẳng định độ bao phủ, phải xác minh ba lớp:**
+**Before claiming coverage, verify three layers:**
 
 ```text
-Cú pháp/điều kiện pointcut
+Pointcut syntax/conditions
           ∩
-Loại join point công cụ hỗ trợ
+Join point kinds supported by the tool
           ∩
-Phạm vi mã/đường thực thi thực sự được weaving
+Code scope / execution paths actually woven
           =
-Tập join point mà advice có thể được kích hoạt
+Set of join points where advice can trigger
 ```
 
-Pointcut đúng ý tưởng nhưng loại join point không được hỗ trợ hoặc đường gọi không được weaving thì sẽ không tạo ra hành vi mong đợi.
+A conceptually right pointcut whose join point kind is unsupported or whose call path is unwoven will not produce the expected behavior.
 
-## 16. Một số tình huống nâng cao
+## 16. Some Advanced Scenarios
 
-### 16.1. Tạo đối tượng trong vòng lặp lớn
+### 16.1. Creating Objects in Tight Loops
 
-Một pointcut áp dụng vào constructor của đối tượng cực kỳ thường xuyên được tạo có thể khiến advice gây chi phí đáng kể. Chi phí này bao gồm kiểm tra điều kiện, ghi log, tạo chuỗi, đo thời gian hoặc đồng bộ dữ liệu thống kê.
+A pointcut applied to the constructor of a very frequently created object can make advice incur substantial overhead. This overhead includes condition evaluation, logging, string building, timing, or synchronizing statistics.
 
-Một chiến lược là chọn đối tượng có ý nghĩa quan sát rõ và sampling thích hợp. Nếu cần đếm chính xác tất cả lần tạo, phải kiểm chứng rằng phép đo không làm đổi hành vi hoặc làm quá tải chương trình. Không kết luận hiệu năng AOP từ một phép đo chỉ có `System.out.println`.
+One strategy is selecting clearly meaningful objects to observe and using appropriate sampling. If exact counts of all creations are required, verify that measurement neither alters behavior nor overloads the program. Do not draw AOP performance conclusions from a benchmark that only runs `System.out.println`.
 
-### 16.2. Constructor lồng nhau và tạo đối tượng gián tiếp
+### 16.2. Nested Constructors and Indirect Object Creation
 
-Constructor `Order()` có thể tự tạo một `Address()`, `LineItem()` hoặc đối tượng khác. Nếu pointcut rộng chọn mọi constructor, một yêu cầu tạo đối tượng nghiệp vụ có thể sinh nhiều sự kiện advice.
+Constructor `Order()` may itself create an `Address()`, `LineItem()`, or other objects. If a broad pointcut selects every constructor, a single business object creation request can emit multiple advice events.
 
-Hãy xác định bạn muốn thống kê **đối tượng gốc**, **tất cả thể hiện phụ thuộc**, hay **lần gọi constructor của một loại cụ thể**; tránh gộp chúng thành cùng một số liệu.
+Clarify whether you want to count **root objects**, **all dependent instances**, or **constructor calls of a specific type**; avoid mixing them into the same metric.
 
-### 16.3. Các bất biến (invariants) của đối tượng
+### 16.3. Object Invariants
 
-Một constructor có thể bảo đảm đối tượng không được công bố nếu dữ liệu không hợp lệ. Pointcut chọn constructor để log điều kiện có thể hợp lý; nhưng advice không nên làm mất hợp đồng “đối tượng chỉ tồn tại ở trạng thái hợp lệ sau khi tạo xong”.
+A constructor can ensure an object is never published if its data is invalid. A pointcut selecting a constructor to log conditions may be reasonable; however, advice must not break the contract that "an object only exists in a valid state after construction finishes".
 
-Đặc biệt với bất biến liên quan `final` fields, an toàn luồng và kiểm soát truy cập, cần tránh quan sát/thay đổi trạng thái ở mốc mà lớp chưa hoàn tất khởi tạo.
+Especially for invariants involving `final` fields, thread safety, and access control, avoid observing/modifying state at a point where the class has not finished initializing.
 
-### 16.4. Factory trả đối tượng có sẵn
+### 16.4. Factory Returning a Cached Object
 
 ```java
 Order order = factory.getOrCreate("A-100");
 ```
 
-Một lần gọi `getOrCreate` không đồng nghĩa một lần constructor được thực thi: factory có thể trả về thể hiện cache. Nếu yêu cầu là “đếm yêu cầu cấp đối tượng”, pointcut ở factory có thể hợp lý hơn. Nếu yêu cầu là “đếm lần tạo thể hiện mới”, điểm tạo thực tế mới liên quan.
+One call to `getOrCreate` does not mean one constructor execution: the factory might return a cached instance. If the requirement is "count requests to obtain an object", a pointcut on the factory may make more sense. If the requirement is "count creations of new instances", the actual creation point is what matters.
 
-### 16.5. Reflection và đường tạo đặc biệt
+### 16.5. Reflection and Special Creation Paths
 
-Một công cụ AOP có thể quan sát việc thực thi constructor được gọi qua reflection nhưng không thấy cùng call site `new` như biểu thức nguồn; hoặc có thể có giới hạn khác. Với cloning và một số deserialization, logic constructor của lớp có thể không chạy như tạo đối tượng thông thường. Vì vậy, một pointcut constructor không bao giờ được mô tả như máy đếm đối tượng tuyệt đối khi chưa kiểm tra tất cả đường tạo cần thiết.
+An AOP tool might observe constructor execution invoked via reflection yet not see the same `new` call site as a source expression; or it might have other limits. With cloning and certain deserialization mechanisms, class constructor logic may not run like regular object creation. Therefore, a constructor pointcut must never be described as an absolute object counter without verifying all relevant creation paths.
 
-## 17. Hướng dẫn chọn điểm can thiệp đúng mục tiêu
+## 17. Guide to Choosing the Right Join Point for Your Goal
 
-| Yêu cầu | Điều cần chọn/đo | Lưu ý |
+| Requirement | What to select/measure | Notes |
 |---|---|---|
-| Ghi thông tin về lần **yêu cầu** tạo `Order` từ một caller | Call site được xác định | Phụ thuộc các nơi gọi thực sự được weaving |
-| Ghi hoạt động của `Order(String)` | Constructor execution | Có thể nhận cả những đường gọi gián tiếp phù hợp |
-| Ghi một sự kiện **khởi tạo `Order` thành công** | Hoàn tất đúng vòng đời khởi tạo | Tránh đếm nhiều constructor trong một chuỗi |
-| Quan sát tham số hợp lệ | Điều kiện về giá trị đối số ở ranh giới có dữ liệu | Không nhầm kiểu tham số với giá trị; xử lý `null` |
-| Đo tổng thời gian caller nhận đối tượng | Ranh giới bao đủ biểu thức tạo cần quan sát | Cần rõ phần đánh giá đối số và khởi tạo có nằm trong phép đo không |
-| Bắt thất bại trong khởi tạo | Nhánh ngoại lệ của vùng thích hợp | Lỗi ở giai đoạn sớm có thể xảy ra trước constructor đích |
-| Quan sát mọi thể hiện được cấp phát | Cơ chế quan sát cấp phát phù hợp runtime | Constructor pointcut chưa chắc đủ vì đường tạo đặc biệt |
+| Record info about **requests** to create `Order` from a caller | Identified call site | Depends on which call sites are actually woven |
+| Record activity of `Order(String)` | Constructor execution | Can capture eligible indirect call paths |
+| Record one **successful `Order` initialization** event | Proper initialization completion | Avoid counting multiple constructors in one chain |
+| Observe valid parameters | Condition on argument values at a boundary with data | Do not confuse parameter types with values; handle `null` |
+| Measure total time for caller to receive object | Boundary wrapping enough of the creation expression | Clarify whether argument evaluation and initialization are inside the measurement |
+| Catch initialization failures | Exception branch of the appropriate region | Early errors can happen before the target constructor |
+| Observe all allocated instances | Runtime-appropriate allocation observation mechanism | Constructor pointcuts may miss special creation paths |
 
-Việc chọn loại join point nên xuất phát từ **câu hỏi cần trả lời**, không xuất phát từ tên advice có sẵn. Trước khi triển khai, diễn đạt một câu rõ ràng: “Tôi đang quan sát một **lần gọi** hay một **lần thực thi**, và như thế nào mới được tính là **thành công**?”
+Choosing a join point kind should start from **the question to answer**, not from available advice names. Before implementing, state one clear sentence: "Am I observing a **call** or an **execution**, and what counts as **success**?"
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-### Bài 1: Tính số lần thực thi constructor
+### Exercise 1: Counting Constructor Executions
 
-Xét cấu trúc:
+Consider the structure:
 
 ```java
 class Parent {
@@ -565,42 +565,42 @@ class Child extends Parent {
 }
 ```
 
-Với `new Child()`, có mấy constructor body của những lớp này được thực thi?
+With `new Child()`, how many constructor bodies of these classes are executed?
 
-**Đáp án:** ba constructor body: `Parent()`, `Child(int)`, `Child()`, theo thứ tự thực thi thân tương ứng. Đây là **một lần tạo đối tượng `Child`**, không phải ba đối tượng độc lập.
+**Answer:** three constructor bodies: `Parent()`, `Child(int)`, `Child()`, in their corresponding body-execution order. This is **one `Child` object creation**, not three independent objects.
 
-### Bài 2: Phân biệt nơi gọi và nơi thực thi
+### Exercise 2: Distinguishing Call Site and Execution Site
 
-Hai phương thức `checkout()` và `importBatch()` đều gọi `new Order("A")`. Muốn gắn hành vi **chỉ khi nơi gọi là `importBatch()`**, nên ưu tiên mô tả điểm can thiệp nào nếu mô hình AOP hỗ trợ?
+Two methods `checkout()` and `importBatch()` both call `new Order("A")`. If you want to attach behavior **only when the caller is `importBatch()`**, which join point description should be preferred if the AOP model supports it?
 
-**Đáp án:** điều kiện constructor-call kết hợp ranh giới caller/call site tương ứng. Một pointcut chỉ nói “constructor execution của `Order(String)`” chưa phân biệt được hai nơi gọi nếu không thêm điều kiện ngữ cảnh.
+**Answer:** a constructor-call condition combined with the corresponding caller/call-site boundary. A pointcut saying only "constructor execution of `Order(String)`" does not distinguish the two call sites without adding context conditions.
 
-### Bài 3: Điểm khởi tạo thất bại
+### Exercise 3: Where Initialization Fails
 
-Nếu `new Order(loadCode())` mà `loadCode()` ném ngoại lệ trước khi trả về, điều gì chắc chắn đúng?
+If `new Order(loadCode())` fails because `loadCode()` throws an exception before returning, what is guaranteed to be true?
 
-**Đáp án:** constructor `Order(String)` không được thực thi do việc đánh giá đối số thất bại; advice chỉ gắn vào constructor execution đó không thể coi đây là một lần constructor đã bắt đầu. Việc một cơ chế AOP quan sát được sự kiện call thất bại ở giai đoạn nào phải theo semantics cụ thể.
+**Answer:** the `Order(String)` constructor did not execute because argument evaluation failed; advice attached only to that constructor execution cannot treat this as a constructor having started. At which stage an AOP mechanism can observe the failed call event depends on its specific semantics.
 
-### Bài 4: Kiểm chứng phạm vi AOP
+### Exercise 4: Verifying AOP Scope
 
-Một dynamic proxy của giao diện `OrderService` chặn được `service.placeOrder()`, nhưng yêu cầu mới là bắt mọi `new Order(...)`. Có thể chỉ thêm điều kiện pointcut và đảm bảo đạt yêu cầu không?
+A dynamic proxy for the `OrderService` interface intercepts `service.placeOrder()`, yet a new requirement asks to intercept every `new Order(...)`. Can we simply add a pointcut condition and guarantee the requirement is met?
 
-**Đáp án:** không. Trước hết phải xác định cơ chế có **hỗ trợ join point constructor call/execution** không; proxy chặn method qua giao diện không tự chặn `new`. Cần chọn kỹ thuật weaving, điểm factory, hoặc cơ chế quan sát vòng đời phù hợp.
+**Answer:** no. First check whether the mechanism **supports constructor call/execution join points**; an interface method proxy does not automatically intercept `new`. You must pick an appropriate weaving technique, factory boundary, or lifecycle observation mechanism.
 
-### Bài 5: Đếm lần tạo thành công
+### Exercise 5: Counting Successful Creations
 
-Với một biểu thức `new Child()` có chuỗi `Child() → Child(String) → Parent()`, nếu advice tăng một bộ đếm ở đầu *mỗi constructor execution*, số tăng có nhất thiết bằng số đối tượng `Child` khởi tạo thành công?
+Given a `new Child()` expression with chain `Child() → Child(String) → Parent()`, if advice increments a counter at the start of *each constructor execution*, does the increment necessarily equal the number of `Child` objects initialized successfully?
 
-**Đáp án:** không. Một lần tạo có thể có nhiều constructor execution, và một trong các bước khởi tạo có thể ném ngoại lệ. Bộ đếm ở đầu execution biểu diễn số lần bắt đầu thực thi các constructor được chọn, không đồng nghĩa số thể hiện khởi tạo hoàn tất.
+**Answer:** no. One creation can have multiple constructor executions, and one of the initialization steps can throw an exception. A counter at execution start represents how many times selected constructors began executing, not how many instances completed initialization.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- **Constructor call** tập trung vào **nơi yêu cầu tạo** đối tượng; **constructor execution** tập trung vào **việc thực thi** constructor cụ thể; **object initialization** có thể là phạm vi riêng nếu mô hình hỗ trợ.
-- **Một biểu thức `new` không đồng nghĩa chỉ một constructor execution**, nhất là với `this(...)`, `super(...)` và kế thừa.
-- Thân constructor không luôn bao phủ toàn bộ quá trình tạo; lỗi có thể xảy ra khi đánh giá đối số, trong constructor cha hoặc initializer.
-- Advice “sau khi thoát” và advice “sau khi thành công” mang ý nghĩa khác nhau. Một lần bắt đầu không đồng nghĩa một đối tượng đã khởi tạo xong.
-- **Pointcut là điều kiện chọn; advice là hành vi; weaving quyết định cách kết hợp**, và khả năng hỗ trợ constructor join point khác nhau giữa các cơ chế AOP.
-- Không tự cho rằng proxy lời gọi phương thức có thể chặn `new`; không tự cho rằng mọi đối tượng đều đi qua constructor thông thường.
-- Khi can thiệp vào khởi tạo, phải bảo toàn thứ tự hợp lệ, ngoại lệ gốc, bất biến của đối tượng và tránh công bố `this` khi chưa hoàn chỉnh.
+- **Constructor call** focuses on **where object creation is requested**; **constructor execution** focuses on **executing** a specific constructor; **object initialization** can be a separate scope if the model supports it.
+- **One `new` expression does not mean only one constructor execution**, especially with `this(...)`, `super(...)`, and inheritance.
+- A constructor body does not always cover the entire creation process; errors can occur during argument evaluation, in superclass constructors, or in initializers.
+- "After exiting" advice and "after success" advice have different meanings. Starting once does not mean an object finished initializing.
+- **Pointcuts are selection rules; advice is behavior; weaving determines how it is combined**, and support for constructor join points varies across AOP mechanisms.
+- Do not assume a method-call proxy can intercept `new`; do not assume every object passes through regular constructors.
+- When advising initialization, preserve valid order, original exceptions, and object invariants, and avoid publishing `this` prematurely.
 
-Cách tư duy bền vững là xác định chính xác **đang muốn quan sát yêu cầu tạo, từng lần thực thi constructor, hay đối tượng đã hoàn tất khởi tạo**. Từ đại lượng đó mới lựa chọn join point, pointcut và lời khuyên xử lý phù hợp với cơ chế AOP cụ thể.
+A sustainable mindset is to specify exactly **whether you want to observe a creation request, each constructor execution, or an object that has completed initialization**. From that measurement goal, select the join point, pointcut, and advice handling suited to the specific AOP mechanism.

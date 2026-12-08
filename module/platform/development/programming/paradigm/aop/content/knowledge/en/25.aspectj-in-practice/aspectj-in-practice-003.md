@@ -1,18 +1,18 @@
-# Biểu thức `execution`, `call` và `within` trong pointcut AspectJ
+# `execution`, `call`, and `within` Expressions in AspectJ Pointcuts
 
-## 1. Ba câu hỏi khác nhau về một lời gọi phương thức
+## 1. Three Different Questions About a Method Call
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming, **AOP**), một **aspect** đóng gói mối quan tâm cắt ngang các thành phần; **advice** là logic được gắn tại những **join point** do **pointcut** lựa chọn. AspectJ là một cách hiện thực AOP trên Java, cung cấp ngôn ngữ pointcut với nhiều loại join point và các biểu thức chọn chúng.
+In Aspect-Oriented Programming (**AOP**), an **aspect** encapsulates a concern that cuts across components; **advice** is the logic attached at **join points** selected by a **pointcut**. AspectJ is a Java implementation of AOP, providing a pointcut language with multiple join point kinds and expressions to select them.
 
-Ba pointcut designator quan trọng:
+Three key pointcut designators:
 
-- **`execution(MethodPattern)`**: chọn **điểm thực thi** của phương thức phù hợp; hỏi “phương thức nào đang bắt đầu chạy?”.
-- **`call(MethodPattern)`**: chọn **điểm gọi** phương thức phù hợp; hỏi “ở đâu đang phát sinh lời gọi tới phương thức đó?”.
-- **`within(TypePattern)`**: lọc theo **vị trí từ vựng trong mã nguồn/kiểu khai báo** của join point; hỏi “join point nằm bên trong kiểu nào?”.
+- **`execution(MethodPattern)`**: selects the **execution point** of a matching method; asks "which method is starting to run?".
+- **`call(MethodPattern)`**: selects the **call site** of a matching method; asks "where is a call to that method originating?".
+- **`within(TypePattern)`**: filters by the **lexical location in source code/enclosing declaring type** of the join point; asks "which type is the join point located inside?".
 
-Điểm khác biệt lớn nhất là **execution tập trung vào callee**, **call tập trung vào call site**, và **within tập trung vào vị trí chứa join point**, không tự định nghĩa đây là lời gọi hay thực thi.
+The biggest distinction is that **execution focuses on the callee**, **call focuses on the call site**, and **within focuses on the enclosing location of the join point**, without by itself defining whether it is a call or an execution.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~java
 class Task {
@@ -28,104 +28,104 @@ class Client {
 }
 ~~~
 
-Với một lời gọi `task.run()` từ `Client.start()`:
+For a call `task.run()` from `Client.start()`:
 
 ~~~text
 Client.start()  -- call(Task.run()) -->  Task.run() body
         ^                                    ^
         |                                    |
     call join point                     execution join point
-    thuộc Client                        thuộc Task
+    belongs to Client                   belongs to Task
 
-within(Client): true ở call site nằm trong Client
-within(Task): true ở execution join point của Task.run
+within(Client): true at the call site inside Client
+within(Task): true at the execution join point of Task.run
 ~~~
 
-Một lời gọi thông thường có thể dẫn tới cả `call` và `execution` join point, **nếu cả hai vị trí đều nằm trong phạm vi được weaving**. Điều này không có nghĩa mỗi lời gọi nhất thiết được quan sát đủ cả hai: kiểu join point được hỗ trợ, điểm cắt, phạm vi dệt mã, lời gọi native/reflective và lộ trình dispatch ảnh hưởng tới tập điểm xuất hiện trong chương trình đang chạy.
+A normal invocation can lead to both `call` and `execution` join points, **if both locations fall within the woven scope**. This does not mean every invocation is guaranteed to observe both: supported join point kinds, pointcuts, weaving scope, native/reflective calls, and dispatch paths all affect the set of points appearing in a running program.
 
-## 2. Nền tảng cú pháp: signature pattern và type pattern
+## 2. Syntax Foundations: Signature Patterns and Type Patterns
 
-AspectJ có ngôn ngữ biểu thức riêng. Các ví dụ cú pháp dưới đây sử dụng **code-style AspectJ**, trong đó có thể khai báo `aspect` và pointcut bằng cú pháp `execution(...)`, `call(...)`, `within(...)`.
+AspectJ has its own expression language. The syntax examples below use **code-style AspectJ**, where `aspect` and pointcuts can be declared using `execution(...)`, `call(...)`, and `within(...)`.
 
-Mẫu chữ ký phương thức phổ biến:
+Common method signature patterns:
 
 ~~~aspectj
 execution(public * demo.services.OrderService.submit(..))
 call(* demo.services.OrderService.submit(..))
 ~~~
 
-Đọc mẫu trên:
+Reading the patterns above:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `public` | Ràng buộc modifier; có thể bỏ để không giới hạn theo modifier đó |
-| `*` đầu tiên | Mọi kiểu trả về |
-| `demo.services.OrderService` | Kiểu khai báo phương thức được chọn |
-| `submit` | Tên phương thức |
-| `(..)` | Bất kỳ số lượng và kiểu tham số |
-| `(String)` | Đúng một tham số `String` |
-| `(String, ..)` | Tham số đầu là `String`, theo sau có thể có thêm tham số |
-| `demo.services..*` trong type pattern | Kiểu trong package đó và các package con theo quy tắc mẫu kiểu |
-| `+` sau một type pattern | Kiểu đó và các subtype phù hợp |
+| `public` | Modifier constraint; can be omitted to avoid restricting by that modifier |
+| First `*` | Any return type |
+| `demo.services.OrderService` | Declaring type of the selected method |
+| `submit` | Method name |
+| `(..)` | Any number and types of parameters |
+| `(String)` | Exactly one `String` parameter |
+| `(String, ..)` | First parameter is `String`, optionally followed by more parameters |
+| `demo.services..*` in a type pattern | Types in that package and its subpackages per type pattern rules |
+| `+` after a type pattern | That type and matching subtypes |
 
-Một số biểu thức minh họa:
+Some illustrative expressions:
 
 ~~~aspectj
-// Mọi phương thức công khai của một lớp, mọi tham số.
+// Every public method of a class, any parameters.
 execution(public * demo.services.OrderService.*(..))
 
-// Mọi phương thức tên save trả void và nhận đúng một String.
+// Every method named save returning void and taking exactly one String.
 execution(void demo.services.OrderService.save(String))
 
-// Các lời gọi tới phương thức có tên log của một lớp.
+// Calls to methods named log on a class.
 call(* demo.telemetry.AuditLogger.log(..))
 
-// Các điểm thực thi method có kiểu khai báo thuộc vùng dịch vụ.
+// Method execution points whose declaring types belong to the services area.
 execution(* demo.services..*.*(..))
 
-// Các join point nằm từ vựng trong các kiểu thuộc vùng ứng dụng.
+// Join points lexically located inside types belonging to the application area.
 within(demo.application..*)
 ~~~
 
-**Chú ý:** `execution` và `call` yêu cầu **method pattern**; `within` yêu cầu **type pattern**. Không viết `within(* demo.Service.run(..))`, vì đây là mẫu phương thức, không phải mẫu kiểu. Ngược lại, `execution(demo.services..*)` không phải mẫu thực thi phương thức hoàn chỉnh.
+**Note:** `execution` and `call` require a **method pattern**; `within` requires a **type pattern**. Do not write `within(* demo.Service.run(..))`, as that is a method pattern, not a type pattern. Conversely, `execution(demo.services..*)` is not a complete method execution pattern.
 
-Cú pháp `*`, `..` và `+` có ý nghĩa theo vị trí. Ví dụ `..` bên trong danh sách tham số đại diện cho nhiều tham số, còn `..` trong type/package pattern liên quan phân cấp package/type. Không nên tự suy diễn chúng đều có cùng nghĩa trong mọi ngữ cảnh.
+The syntax `*`, `..`, and `+` carries position-dependent meaning. For example, `..` inside a parameter list represents multiple parameters, whereas `..` in a type/package pattern relates to package/type hierarchy. Do not assume they have the exact same meaning in every context.
 
-## 3. `execution(...)`: điểm thực thi nằm trong phương thức đích
+## 3. `execution(...)`: The Execution Point Inside the Target Method
 
-Biểu thức:
+The expression:
 
 ~~~aspectj
 pointcut selectedExecution():
     execution(void demo.WorkUnit.run(String));
 ~~~
 
-chọn method-execution join point tương ứng khi `WorkUnit.run(String)` thực thi, với điều kiện thân phương thức thích hợp đã được dệt mã theo cơ chế triển khai.
+selects the corresponding method-execution join point when `WorkUnit.run(String)` executes, provided the appropriate method body has been woven under the deployment mechanism.
 
-Dòng thời gian thông thường:
+Typical timeline:
 
 ~~~text
-caller chuẩn bị tham số
-caller gọi WorkUnit.run(...)
+caller prepares arguments
+caller invokes WorkUnit.run(...)
     [execution advice before / around entry]
-    body WorkUnit.run(...)
+    WorkUnit.run(...) body
     [execution advice after / around exit]
-caller tiếp tục
+caller continues
 ~~~
 
-`execution` phù hợp khi mục tiêu là **bao quanh hành vi của callee**. Nếu phương thức được gọi từ nhiều nơi, một execution advice ở thân phương thức có thể quan sát các lượt thực thi tương ứng mà không cần liệt kê từng caller.
+`execution` is appropriate when the goal is to **wrap the callee's behavior**. If a method is called from many places, a single execution advice on the method body can observe the corresponding executions without enumerating each caller.
 
-Ứng dụng thường gặp:
+Common uses:
 
-- Đo thời lượng thực thi thực tế của một phương thức nghiệp vụ.
-- Kiểm tra điều kiện tại ranh giới bước vào thực thi.
-- Gắn context cho một lần operation.
-- Ghi nhận ngoại lệ mà thân phương thức đẩy ra đồng bộ.
-- Đặt chính sách kỹ thuật được mô tả dựa trên vòng đời method execution.
+- Measuring the actual execution duration of a business method.
+- Checking conditions at the entry boundary of execution.
+- Attaching context for a single operation.
+- Recording exceptions thrown synchronously by the method body.
+- Enforcing technical policies described around the method execution lifecycle.
 
-Tuy nhiên, điểm “thực thi phương thức” vẫn là ranh giới **theo lời gọi đồng bộ**: nếu method chỉ trả về một future chưa hoàn tất, `execution` không tự chờ tác vụ bất đồng bộ xong.
+However, the "method execution" point is still a **synchronous-call boundary**: if a method only returns an incomplete future, `execution` does not automatically wait for the asynchronous task to finish.
 
-### 3.1. Nhiều caller, một execution pointcut
+### 3.1. Multiple Callers, One Execution Pointcut
 
 ~~~text
 CallerA -> WorkUnit.run()
@@ -136,50 +136,50 @@ Worker  -> WorkUnit.run()
          execution(WorkUnit.run)
 ~~~
 
-Một execution pointcut có thể áp dụng cho tất cả lần thực thi trong phạm vi đã weave, trong khi một call pointcut chỉ đặt ở một tập call site sẽ chỉ nhìn thấy những lời gọi thuộc tập đó.
+One execution pointcut can apply to all executions within the woven scope, whereas a call pointcut placed only on one set of call sites sees only calls from that set.
 
-### 3.2. Trả về hay ném ngoại lệ
+### 3.2. Returning vs. Throwing Exceptions
 
-Advice `before()` tại `execution` chạy ở đầu lượt thực thi. Advice `after() returning` và `after() throwing` có thể phân biệt return bình thường với throw đồng bộ theo ngữ nghĩa advice. `around()` có thể bao quanh proceed và thay đổi hành vi nếu được thiết kế như vậy.
+`before()` advice at `execution` runs at the start of an execution. `after() returning` and `after() throwing` advice can distinguish normal returns from synchronous throws according to advice semantics. `around()` can wrap `proceed` and modify behavior if designed to do so.
 
-Không được đồng nhất việc `run()` trả về một `CompletionStage` với trạng thái hoàn tất thành công của công việc được đại diện bởi stage đó.
+Do not equate `run()` returning a `CompletionStage` with the successful completion state of the work represented by that stage.
 
-### 3.3. Mẫu lớp và kế thừa
+### 3.3. Class Patterns and Inheritance
 
-Nếu kiểu thực tế dùng kế thừa hoặc interface, cần xem xét chữ ký phương thức được thực thi, kiểu khai báo và phương thức được override. Chẳng hạn một điểm cắt cho `execution(* demo.Base.work(..))` không nên bị coi là lời hứa bao phủ mọi implementation của `work` ở mọi kiểu chỉ vì các đối tượng có quan hệ subtype.
+If actual types use inheritance or interfaces, you must examine the executed method signature, declaring type, and overridden methods. For example, a pointcut for `execution(* demo.Base.work(..))` should not be treated as a promise to cover every implementation of `work` on every type just because the objects share a subtype relationship.
 
-Khi muốn match subtype, dùng type pattern phù hợp (ví dụ `Base+`) rồi **kiểm chứng trên các lớp thực tế**, đặc biệt với override, bridge method do generic và các phương thức có chữ ký gần giống.
+When you want to match subtypes, use an appropriate type pattern (e.g., `Base+`) and then **verify against real classes**, especially with overrides, generic bridge methods, and methods with similar signatures.
 
-## 4. `call(...)`: điểm gọi nằm ở phía caller
+## 4. `call(...)`: The Call Site on the Caller Side
 
-Biểu thức:
+The expression:
 
 ~~~aspectj
 pointcut selectedCall():
     call(void demo.WorkUnit.run(String));
 ~~~
 
-chọn join point xuất hiện ở **vị trí mã đang gọi** phương thức có chữ ký phù hợp. Advice của `call` có thể chạy trước khi lời gọi chuyển điều khiển sang callee.
+selects join points occurring at **the code site calling** a method with a matching signature. `call` advice can run before control transfers to the callee.
 
-Dòng thời gian:
+Timeline:
 
 ~~~text
 Caller:
-    tạo/đánh giá receiver, arguments
+    create/evaluate receiver, arguments
     [call advice before]
-    gọi target method
-        [execution advice before nếu có]
-        chạy method body
-        [execution advice after nếu có]
+    invoke target method
+        [execution advice before if present]
+        run method body
+        [execution advice after if present]
     [call advice after]
-    caller tiếp tục
+    caller continues
 ~~~
 
-Thời điểm đánh giá receiver và argument cũng là một phần semantics của ngôn ngữ Java. Không được giả định `before() : call(...)` chạy trước mọi biểu thức tạo argument; nó chạy tại call join point sau khi những giá trị cần thiết cho lời gọi đã được chuẩn bị theo trình tự đánh giá Java.
+The timing of receiver and argument evaluation is also part of Java language semantics. Do not assume `before() : call(...)` runs before every expression constructing arguments; it runs at the call join point after the values required for the call have been prepared in Java evaluation order.
 
-`call` đặc biệt hữu ích khi mục tiêu là **quan sát những người gọi cụ thể** hoặc chính thao tác đi qua một ranh giới phụ thuộc, chẳng hạn “mọi call site trong tầng nhập liệu gọi một API nguy hiểm”.
+`call` is especially useful when the goal is to **observe specific callers** or the very act of crossing a dependency boundary, such as "every call site in the input layer calling a dangerous API."
 
-Ví dụ:
+Example:
 
 ~~~aspectj
 before():
@@ -189,9 +189,9 @@ before():
 }
 ~~~
 
-Điểm cắt trên chọn các call join point đến `RemoteClient.request` mà **call site nằm trong kiểu thuộc `demo.application` hoặc các package con tương ứng**. Nó không tự chọn mọi phương thức của RemoteClient và cũng không chọn các call site nằm ở package khác.
+The pointcut above selects call join points to `RemoteClient.request` whose **call sites lie inside types belonging to `demo.application` or its subpackages**. It does not automatically select every method of RemoteClient, nor does it select call sites located in other packages.
 
-### 4.1. Cùng callee, nhiều call site
+### 4.1. Same Callee, Multiple Call Sites
 
 ~~~text
 ClientA.run() --- call site A ---+
@@ -200,118 +200,118 @@ ClientB.run() --- call site B ---+
 Internal.tick() - call site C ---+
 ~~~
 
-`call(Worker.perform)` có thể chọn các vị trí A, B, C đã được weave. Điều kiện `&& within(ClientA)` thu hẹp về vị trí A. Một execution pointcut cho Worker.perform là một **điểm loại khác** ở phần thực thi của Worker.
+`call(Worker.perform)` can select woven sites A, B, and C. Adding `&& within(ClientA)` narrows it to site A. An execution pointcut for Worker.perform is a **different kind of point** at Worker's execution.
 
-### 4.2. Phạm vi weave ở caller là then chốt
+### 4.2. Weaving Scope on the Caller Is Crucial
 
-Nếu chỉ class callee được weave, một `call` advice nằm ở code caller chưa được weave có thể không chạy. Ngược lại, `execution` advice ở callee đã được weave vẫn có thể chạy khi một caller ngoài phạm vi gọi nó.
+If only the callee class is woven, a `call` advice located in unwoven caller code may not run. Conversely, `execution` advice on a woven callee can still run when an out-of-scope caller invokes it.
 
-Điều này quan trọng với thư viện bên thứ ba, classloader riêng, mã nạp động, môi trường có nhiều artifact hoặc khi chỉ weaving một tập lớp đã định. **Không có call join point được instrument tại call site thì call advice không thể xuất hiện ở đó.**
+This matters with third-party libraries, separate classloaders, dynamically loaded code, multi-artifact environments, or when weaving only a designated set of classes. **Without an instrumented call join point at the call site, call advice cannot appear there.**
 
-### 4.3. Lời gọi reflection hoặc lối gọi gián tiếp
+### 4.3. Reflective or Indirect Calls
 
-Nếu mã gọi `java.lang.reflect.Method.invoke(...)`, call join point tại source site có thể là `Method.invoke`, không phải lời gọi viết trực tiếp như `service.work()`. Còn execution join point của `work()` đã được weave có thể vẫn quan sát lượt thực thi của method khi reflection kích hoạt nó.
+If code calls `java.lang.reflect.Method.invoke(...)`, the call join point at the source site may be `Method.invoke`, not a direct call written like `service.work()`. Meanwhile, a woven execution join point on `work()` can still observe the method execution when reflection triggers it.
 
-Đây là khác biệt loại join point, **không phải tuyên bố rằng reflection luôn né AOP**. Cần kiểm tra runtime, kiểu phương thức và cơ chế weaving được dùng.
+This is a difference in join point kind, **not a claim that reflection always evades AOP**. You must check the runtime, method kinds, and weaving mechanism in use.
 
-## 5. `within(...)`: lọc theo vị trí từ vựng, không theo runtime receiver
+## 5. `within(...)`: Filtering by Lexical Location, Not Runtime Receiver
 
-Biểu thức:
+The expression:
 
 ~~~aspectj
 within(demo.WorkUnit)
 ~~~
 
-chọn các join point **nằm trong phần mã được khai báo từ vựng bên trong kiểu `demo.WorkUnit`**, theo type pattern. Nó không có nghĩa “mọi lời gọi bất kỳ đến đối tượng WorkUnit”.
+selects join points **located lexically inside code declared in type `demo.WorkUnit`**, per the type pattern. It does not mean "any arbitrary call to a WorkUnit object."
 
-Ví dụ:
+Example:
 
 ~~~java
 class WorkUnit {
     void run() {
-        // phần thân run nằm trong WorkUnit
+        // run body is inside WorkUnit
     }
 
     void localCall() {
-        run(); // vị trí gọi này cũng nằm trong WorkUnit
+        run(); // this call site is also inside WorkUnit
     }
 }
 
 class Client {
     void invoke(WorkUnit unit) {
-        unit.run(); // vị trí gọi này nằm trong Client
+        unit.run(); // this call site is inside Client
     }
 }
 ~~~
 
-Bảng đối chiếu:
+Comparison table:
 
-| Join point | `within(WorkUnit)` | `within(Client)` | Lý do |
+| Join point | `within(WorkUnit)` | `within(Client)` | Reason |
 | --- | --- | --- | --- |
-| `execution(WorkUnit.run)` | Có | Không | Execution được khai báo trong WorkUnit |
-| `call(WorkUnit.run)` từ WorkUnit.localCall | Có | Không | Call site nằm trong WorkUnit |
-| `call(WorkUnit.run)` từ Client.invoke | Không | Có | Call site nằm trong Client |
-| `execution(Client.invoke)` | Không | Có | Execution được khai báo trong Client |
+| `execution(WorkUnit.run)` | Yes | No | Execution is declared in WorkUnit |
+| `call(WorkUnit.run)` from WorkUnit.localCall | Yes | No | Call site is inside WorkUnit |
+| `call(WorkUnit.run)` from Client.invoke | No | Yes | Call site is inside Client |
+| `execution(Client.invoke)` | No | Yes | Execution is declared in Client |
 
-**Ghi nhớ:** `within` mô tả **kiểu chứa join point**, không phải kiểu runtime của receiver hay đối tượng đang được gọi.
+**Remember:** `within` describes the **type containing the join point**, not the runtime type of the receiver or the object being invoked.
 
-Dấu hiệu rất dễ nhầm:
+A very common point of confusion:
 
 ~~~aspectj
 call(void demo.WorkUnit.run(..))
 && within(demo.Client)
 ~~~
 
-đọc đúng là “các lời gọi tới WorkUnit.run **viết trong mã của Client**”. Nó **không** có nghĩa “method WorkUnit.run được khai báo trong Client”, và cũng không chọn tất cả execution của WorkUnit.run.
+reads accurately as "calls to WorkUnit.run **written in Client's code**." It does **not** mean "method WorkUnit.run declared in Client," nor does it select all executions of WorkUnit.run.
 
-Ngược lại:
+Conversely:
 
 ~~~aspectj
 execution(void demo.WorkUnit.run(..))
 && within(demo.WorkUnit)
 ~~~
 
-thường là điều kiện phù hợp với vị trí khai báo method WorkUnit.run, nhưng `within` ở đây không làm thay đổi nó thành call pointcut. Khi chỉ cần method execution của kiểu cụ thể, chỉ dùng `execution` thường đã rõ hơn.
+usually matches the declaring location of WorkUnit.run, yet `within` here does not turn it into a call pointcut. When only method execution on a specific type is needed, using `execution` alone is usually clearer.
 
-### 5.1. `within` độc lập không chỉ chọn phương thức
+### 5.1. `within` Alone Does Not Select Only Methods
 
-Một biểu thức `within(SomeType)` tự nó giới hạn **vị trí chứa** những loại join point mà AspectJ hỗ trợ. Nó có thể match nhiều loại join point xuất hiện trong kiểu đó, chứ không chỉ `call` hoặc `execution` method. Do vậy, để tránh lời khuyên “áp dụng cho mọi thứ nằm trong lớp”, thường phối hợp:
+An expression `within(SomeType)` by itself restricts the **enclosing location** of join point kinds supported by AspectJ. It can match many kinds of join points appearing in that type, not just method `call` or `execution`. Thus, to avoid advice "applying to everything inside the class," combine it:
 
 ~~~aspectj
 execution(* demo.WorkUnit.*(..))
 && within(demo.WorkUnit)
 ~~~
 
-hoặc:
+or:
 
 ~~~aspectj
 call(* demo.RemoteApi.*(..))
 && within(demo.application..*)
 ~~~
 
-Điều kiện đầu xác định **loại và chữ ký điểm cắt**, điều kiện sau giới hạn vị trí mã chứa điểm ấy.
+The first condition identifies the **kind and signature of the pointcut**, and the second restricts the code location containing that point.
 
-### 5.2. Không nhầm `within` với `withincode`, `this`, `target`
+### 5.2. Do Not Confuse `within` with `withincode`, `this`, or `target`
 
-Các từ khóa khác trả lời câu hỏi khác:
+Other keywords answer different questions:
 
-| Pointcut designator | Chọn theo |
+| Pointcut designator | Selects by |
 | --- | --- |
-| `within(TypePattern)` | Kiểu từ vựng chứa join point |
-| `withincode(MethodPattern)` | Phần mã thuộc thân method/constructor phù hợp |
-| `this(TypeOrId)` | Đối tượng `this` ở join point theo ngữ nghĩa từng loại join point |
-| `target(TypeOrId)` | Đối tượng đích của join point theo ngữ nghĩa từng loại join point |
-| `args(TypeOrId, ..)` | Đối số tại join point |
+| `within(TypePattern)` | Lexical type enclosing the join point |
+| `withincode(MethodPattern)` | Code belonging to the body of a matching method/constructor |
+| `this(TypeOrId)` | The `this` object at the join point per each join point kind's semantics |
+| `target(TypeOrId)` | The target object of the join point per each join point kind's semantics |
+| `args(TypeOrId, ..)` | Arguments at the join point |
 | `execution(MethodPattern)` | Method execution |
 | `call(MethodPattern)` | Method call site |
 
-Ví dụ `within(Client)` không đòi receiver của cuộc gọi phải là Client; caller code có thể gọi một đối tượng WorkUnit hoặc RemoteApi. Nếu muốn ràng buộc receiver theo kiểu runtime, cần xem xét `target(...)` và loại join point, không thay bằng `within`.
+For example, `within(Client)` does not require the receiver of the call to be Client; caller code may call a WorkUnit or RemoteApi object. If you want to constrain the receiver by runtime type, consider `target(...)` and the join point kind instead of substituting `within`.
 
-## 6. Ví dụ đầy đủ: ba designator tạo kết quả khác nhau
+## 6. Complete Example: Three Designators Producing Different Results
 
-Ví dụ dưới đây có thể biên dịch với **AspectJ compiler (`ajc`)** và chạy trên Java 17 nếu môi trường đã cài một bản AspectJ hỗ trợ JDK đang dùng. Nó dùng **code-style AspectJ**; cú pháp `aspect` nằm trong file `.aj` và không thể biên dịch bằng riêng `javac`.
+The example below can be compiled with the **AspectJ compiler (`ajc`)** and run on Java 17 if the environment has an AspectJ release supporting the JDK in use. It uses **code-style AspectJ**; `aspect` syntax lives in a `.aj` file and cannot be compiled with `javac` alone.
 
-Tạo cấu trúc:
+Create the structure:
 
 ~~~text
 demo/
@@ -320,7 +320,7 @@ demo/
   TraceAspect.aj
 ~~~
 
-### 6.1. Tệp `demo/WorkUnit.java`
+### 6.1. File `demo/WorkUnit.java`
 
 ~~~java
 package demo;
@@ -336,7 +336,7 @@ public class WorkUnit {
 }
 ~~~
 
-### 6.2. Tệp `demo/Demo.java`
+### 6.2. File `demo/Demo.java`
 
 ~~~java
 package demo;
@@ -350,27 +350,27 @@ public class Demo {
 }
 ~~~
 
-### 6.3. Tệp `demo/TraceAspect.aj`
+### 6.3. File `demo/TraceAspect.aj`
 
 ~~~aspectj
 package demo;
 
 public aspect TraceAspect {
-    // Nằm tại call site trong Demo.
+    // At the call site inside Demo.
     before():
         call(void demo.WorkUnit.run(String))
         && within(demo.Demo) {
         System.out.println("CALL from Demo");
     }
 
-    // Nằm tại call site trong WorkUnit.self().
+    // At the call site inside WorkUnit.self().
     before():
         call(void demo.WorkUnit.run(String))
         && within(demo.WorkUnit) {
         System.out.println("CALL from WorkUnit");
     }
 
-    // Nằm tại method execution, dù caller là ai.
+    // At method execution, regardless of caller.
     before():
         execution(void demo.WorkUnit.run(String)) {
         System.out.println("EXEC WorkUnit.run");
@@ -378,26 +378,26 @@ public aspect TraceAspect {
 }
 ~~~
 
-Ở ví dụ này, mỗi điểm gọi `run` match **đúng một** advice `call` nhờ hai điều kiện `within` loại trừ nhau. Advice `execution` là một loại join point khác. Vì vậy thứ tự in ra không dựa vào việc phỏng đoán precedence giữa nhiều advice tại cùng một join point.
+In this example, each call site to `run` matches **exactly one** `call` advice thanks to the two mutually exclusive `within` conditions. The `execution` advice is on a different join point kind. Therefore, the print order does not depend on guessing precedence among multiple advice at the same join point.
 
-### 6.4. Biên dịch và chạy
+### 6.4. Compile and Run
 
-Điều kiện môi trường:
+Environment prerequisites:
 
-- Có JDK 17+ và `java` sẵn trong PATH.
-- Có công cụ `ajc` (AspectJ compiler) từ bản AspectJ tương thích với JDK.
-- Có `aspectjrt.jar` trên runtime classpath nếu cách cài AspectJ yêu cầu (thường nằm trong thư mục `lib` của bản phân phối AspectJ).
+- JDK 17+ and `java` available in PATH.
+- The `ajc` tool (AspectJ compiler) from an AspectJ release compatible with the JDK.
+- `aspectjrt.jar` on the runtime classpath if the AspectJ installation requires it (usually in the `lib` folder of the AspectJ distribution).
 
-Từ thư mục **cha của `demo`**, dùng lệnh sau trên môi trường Unix-like. Biến `ASPECTJ_HOME` là đường dẫn tới bản cài AspectJ thực tế trên máy, phải cấu hình trước:
+From the **parent directory of `demo`**, run the following commands on a Unix-like environment. The variable `ASPECTJ_HOME` is the path to the actual AspectJ installation on the machine and must be configured beforehand:
 
 ~~~bash
-# ASPECTJ_HOME đã trỏ tới thư mục cài AspectJ.
+# ASPECTJ_HOME already points to the AspectJ installation directory.
 mkdir -p out
 ajc -17 -d out demo/WorkUnit.java demo/Demo.java demo/TraceAspect.aj
 java -cp "out:$ASPECTJ_HOME/lib/aspectjrt.jar" demo.Demo
 ~~~
 
-Trên Windows, dấu phân cách classpath là `;` thay cho `:`; tùy cách cài, vị trí `aspectjrt.jar` có thể khác. Khi công cụ compiler không hỗ trợ cờ `-17`, cần dùng một bản AspectJ có hỗ trợ language level phù hợp; ví dụ Java trên cũng không dùng tính năng vượt quá Java 17.
+On Windows, the classpath separator is `;` instead of `:`; depending on installation, the location of `aspectjrt.jar` may vary. If the compiler tool does not support the `-17` flag, use an AspectJ release supporting the appropriate language level; the Java example above also uses no features beyond Java 17.
 
 Stdout:
 
@@ -410,66 +410,66 @@ EXEC WorkUnit.run
 BODY internal
 ~~~
 
-**Vì sao có đúng các dòng đó?**
+**Why exactly those lines?**
 
-1. `Demo.main` gọi `unit.run("external")`. Call site nằm trong kiểu Demo: `call(...) && within(Demo)` match và in `CALL from Demo`.
-2. Control vào phương thức `WorkUnit.run`: `execution(...)` match, in `EXEC WorkUnit.run`.
-3. Thân method chạy và in `BODY external`.
-4. Sau đó `Demo.main` gọi `unit.self()`; biểu thức `call(run)` không match lời gọi `self()` vì tên method khác.
-5. Bên trong `WorkUnit.self`, biểu thức `run("internal")` tạo call site nằm từ vựng trong WorkUnit: advice thứ hai in `CALL from WorkUnit`.
-6. Thân `WorkUnit.run` thực thi lần nữa và in `EXEC WorkUnit.run`, rồi `BODY internal`.
+1. `Demo.main` calls `unit.run("external")`. The call site is in type Demo: `call(...) && within(Demo)` matches and prints `CALL from Demo`.
+2. Control enters method `WorkUnit.run`: `execution(...)` matches and prints `EXEC WorkUnit.run`.
+3. The method body runs and prints `BODY external`.
+4. Next, `Demo.main` calls `unit.self()`; the `call(run)` expression does not match the `self()` call because the method name differs.
+5. Inside `WorkUnit.self`, the expression `run("internal")` creates a call site lexically inside WorkUnit: the second advice prints `CALL from WorkUnit`.
+6. The `WorkUnit.run` body executes again, printing `EXEC WorkUnit.run`, then `BODY internal`.
 
-Nếu bỏ weaving khỏi **`Demo`**, advice `call && within(Demo)` không còn cơ hội chặn call site của Demo. Nếu bỏ weaving khỏi **`WorkUnit`**, cả call site trong `self()` và execution của `run()` có thể không được instrument. Đó là lý do ví dụ biên dịch/dệt **cả ba file cùng nhau**.
+If weaving is omitted from **`Demo`**, the `call && within(Demo)` advice no longer has a chance to intercept Demo's call site. If weaving is omitted from **`WorkUnit`**, both the call site inside `self()` and the execution of `run()` may go uninstrumented. That is why the example compiles/weaves **all three files together**.
 
-### 6.5. Tại sao không dùng `javac` cho `.aj`?
+### 6.5. Why Not Use `javac` for `.aj`?
 
-`javac` hiểu Java thông thường nhưng không xử lý khai báo `aspect` và logic weaving của code-style AspectJ. `ajc` biên dịch AspectJ và Java cần thiết, thực hiện weaving theo cấu hình. Trong một dự án dùng load-time weaving, quy trình chuẩn bị và runtime khác; khi đó phải xác định đúng các lớp được load/weave và không tự sử dụng lệnh biên dịch trên như công thức cho mọi môi trường.
+`javac` understands regular Java but does not process `aspect` declarations or code-style AspectJ weaving logic. `ajc` compiles the necessary AspectJ and Java files and performs weaving as configured. In a project using load-time weaving, preparation and runtime workflows differ; in that case you must verify which classes are loaded/woven and not blindly apply the compilation command above as a universal recipe for all environments.
 
-## 7. Ma trận chọn điểm cắt: quan sát người gọi hay người được gọi?
+## 7. Pointcut Selection Matrix: Observing Caller or Callee?
 
-| Nhu cầu | Biểu thức minh họa | Lý do |
+| Need | Illustrative Expression | Reason |
 | --- | --- | --- |
-| Theo dõi mỗi lượt thực thi của `WorkUnit.run` | `execution(void demo.WorkUnit.run(String))` | Bám vào thân method đích |
-| Theo dõi những call site gọi `WorkUnit.run` | `call(void demo.WorkUnit.run(String))` | Bám vào điểm phát sinh lời gọi |
-| Chỉ theo dõi caller nằm trong `demo.ui` | `call(* demo.WorkUnit.run(..)) && within(demo.ui..*)` | Giới hạn nơi viết lời gọi |
-| Chỉ instrument code trong `demo.services` | `within(demo.services..*)` cộng điều kiện join point cụ thể | Giới hạn vị trí chứa |
-| Chọn execution của toàn bộ service được phê duyệt | `execution(* demo.services..*Service.*(..))` | Giới hạn method execution theo type/name |
-| Chọn các call site trong một method cụ thể | `call(* demo.RemoteApi.*(..)) && withincode(* demo.Client.submit(..))` | Hẹp hơn giới hạn theo cả kiểu |
-| Chọn các execution khai báo ở một kiểu nhất định | `execution(* demo.WorkUnit.*(..)) && within(demo.WorkUnit)` | Kết hợp chữ ký và vị trí chứa |
-| Truy vết lời gọi qua lớp thư viện nhưng chỉ có quyền weave caller | `call(* demo.RemoteApi.*(..))` tại call site được weave | Call-site advice không đòi instrument thân thư viện, nếu call site thuộc phạm vi |
-| Bảo vệ thao tác nhạy cảm từ nhiều entry point | Xem xét execution tại ranh giới tin cậy, kèm kiểm tra độ bao phủ | Chặn theo callee thường phù hợp hơn dựa duy nhất vào một tập caller |
+| Track every execution of `WorkUnit.run` | `execution(void demo.WorkUnit.run(String))` | Hooks onto the target method body |
+| Track call sites calling `WorkUnit.run` | `call(void demo.WorkUnit.run(String))` | Hooks onto the point issuing the call |
+| Track only callers inside `demo.ui` | `call(* demo.WorkUnit.run(..)) && within(demo.ui..*)` | Restricts where the call is written |
+| Instrument only code in `demo.services` | `within(demo.services..*)` plus specific join point condition | Restricts enclosing location |
+| Select execution of all approved services | `execution(* demo.services..*Service.*(..))` | Restricts method execution by type/name |
+| Select call sites inside one specific method | `call(* demo.RemoteApi.*(..)) && withincode(* demo.Client.submit(..))` | Narrower than restricting by entire type |
+| Select executions declared in a specific type | `execution(* demo.WorkUnit.*(..)) && within(demo.WorkUnit)` | Combines signature and enclosing location |
+| Trace calls to a library class when only allowed to weave caller | `call(* demo.RemoteApi.*(..))` at woven call sites | Call-site advice does not require instrumenting library body, if call site is in scope |
+| Protect a sensitive operation from many entry points | Consider execution at the trust boundary, with coverage checks | Intercepting at callee is usually better than relying solely on one caller set |
 
-Đây là mẫu phân tích, không phải cam kết rằng mọi expression sẽ match trong bất kỳ bản biên dịch nào. Phải kiểm tra các type/method pattern thực tế, phạm vi weaving và control flow.
+These are analysis templates, not guarantees that every expression will match in any build. You must verify actual type/method patterns, weaving scope, and control flow.
 
-## 8. Chọn giữa `call` và `execution` khi làm quan sát
+## 8. Choosing Between `call` and `execution` for Observability
 
-### 8.1. Kết quả đo có thể khác nhau
+### 8.1. Measurement Results Can Differ
 
-Giả sử method đích `calculate` nhanh nhưng caller dành thời gian xử lý tham số phức tạp trước khi gọi. Advice tại call join point và advice tại execution join point không tự động bao gồm toàn bộ thời gian chuẩn bị tham số ấy.
+Suppose target method `calculate` is fast, while the caller spends time computing complex arguments before calling. Advice at a call join point and advice at an execution join point do not automatically include all of that argument-preparation time.
 
-- **`execution`** quan sát lượt thực thi thân phương thức đích.
-- **`call`** quan sát phần hoạt động của lời gọi tại một call site đã được weave, gồm việc tiến vào/ra lời gọi theo semantics AOP.
-- Để đo **end-to-end operation** gồm xếp hàng, retry hoặc hoàn tất bất đồng bộ, cần một ranh giới khác rộng hơn, được định nghĩa theo hợp đồng.
+- **`execution`** observes execution of the target method body.
+- **`call`** observes activity around the call at a woven call site, including entering/exiting the call per AOP semantics.
+- To measure an **end-to-end operation** including queuing, retries, or asynchronous completion, a broader contract-defined boundary is needed.
 
-Một phép đo “call duration” và “execution duration” có thể khác nhau vì các lớp advice khác, dispatch/bridge, wrapper, lỗi, thread scheduling hoặc phạm vi quan sát. Không nên gán chúng cùng một tên metric.
+Measurements of "call duration" and "execution duration" can differ due to different advice layers, dispatch/bridges, wrappers, errors, thread scheduling, or observation scope. Do not assign them the same metric name.
 
-### 8.2. Người gọi có nhiều call site
+### 8.2. Callers with Many Call Sites
 
-Nếu một method được gọi từ 20 chỗ khác nhau:
+If a method is called from 20 different places:
 
-- `execution` tại callee thường giúp instrument tập trung.
-- `call` có thể giúp phân biệt những chỗ gọi, đặc biệt khi kết hợp `within` hoặc `withincode`.
-- Truy vết mọi call site làm tăng số điểm instrument và overhead; phải giới hạn theo mục tiêu.
+- `execution` at the callee usually provides centralized instrumentation.
+- `call` can help distinguish call locations, especially when combined with `within` or `withincode`.
+- Tracing every call site increases instrumentation points and overhead; keep it scoped to the goal.
 
-### 8.3. Thư viện chỉ có bytecode
+### 8.3. Bytecode-Only Libraries
 
-Có lúc người phát triển không muốn hoặc không thể weave code thư viện. Nếu một caller thuộc quyền kiểm soát được weave, `call` ở caller có thể quan sát các lần gọi từ caller đó vào API thư viện mà không cần thay đổi thân method thư viện. Nhưng các caller khác không được weave vẫn nằm ngoài.
+Sometimes developers cannot or do not want to weave library code. If a controlled caller is woven, `call` on the caller can observe calls from that caller into the library API without altering the library method body. However, other unwoven callers remain outside scope.
 
-Ngược lại, nếu thư viện là nơi chứa method execution và không được weave, `execution` advice không thể tự xuất hiện trong body của thư viện. Quyết định cần dựa trên khả năng can thiệp tại build/load-time trong môi trường thật.
+Conversely, if the library contains the method execution and is not woven, `execution` advice cannot magically appear inside the library body. Decisions must be grounded in actual build/load-time intervention capabilities in the real environment.
 
-## 9. `within` chỉ nói “mã nằm ở đâu”, không nói “ai đang chạy”
+## 9. `within` Only Says "Where the Code Is," Not "Who Is Running"
 
-Giả sử:
+Suppose:
 
 ~~~java
 class Processor {
@@ -479,36 +479,36 @@ class Processor {
 }
 ~~~
 
-Join point `call(ExternalService.send)` nằm từ vựng trong `Processor.delegate`. Do đó:
+The join point `call(ExternalService.send)` is lexically inside `Processor.delegate`. Thus:
 
 ~~~aspectj
 call(* demo.ExternalService.send(..)) && within(demo.Processor)
 ~~~
 
-có thể match call site đó. Dù receiver là `ExternalService`, `within(ExternalService)` **không** match riêng call site nằm trong Processor.
+can match that call site. Even though the receiver is `ExternalService`, `within(ExternalService)` does **not** match a call site sitting inside Processor.
 
-Ở method execution `ExternalService.send`, tình thế ngược lại: execution nằm trong kiểu khai báo method tương ứng. Dùng `within(Processor)` không biến execution của ExternalService thành join point trong Processor chỉ vì Processor là caller.
+For method execution `ExternalService.send`, the reverse holds: execution lies in the type declaring the corresponding method. Using `within(Processor)` does not turn ExternalService's execution into a join point inside Processor just because Processor is the caller.
 
-Các câu cần tự hỏi:
+Questions to ask yourself:
 
-1. Mình đang chọn **call** hay **execution**?
-2. Join point ấy nằm trong **mã của lớp nào**?
-3. Kiểu receiver/target có liên quan đến `within` không? (Thông thường không; đó là vai trò của `target` khi phù hợp.)
-4. Có call site nào khác được tạo ở kiểu/package khác không?
-5. Nếu mã bị refactor sang helper class, biểu thức `within` có thay đổi tập match không?
+1. Am I selecting **call** or **execution**?
+2. Which **class's code** does that join point live in?
+3. Does receiver/target type relate to `within`? (Usually not; that is `target`'s role when appropriate.)
+4. Are there other call sites created in other types/packages?
+5. If code is refactored into a helper class, does the `within` expression change the matched set?
 
-Điểm cuối cùng rất thực tế: chuyển một dòng gọi từ `Client` sang `Helper` có thể làm một `call && within(Client)` advice không còn chạy, ngay cả khi hành vi nghiệp vụ bên ngoài giữ nguyên.
+That last point is very practical: moving a call line from `Client` to `Helper` can stop a `call && within(Client)` advice from running, even when external business behavior stays identical.
 
-## 10. Pointcut composition bằng toán tử logic
+## 10. Pointcut Composition with Logical Operators
 
-Ba designator có thể kết hợp bằng:
+The three designators can be combined using:
 
-- `&&`: cả hai điều kiện cùng đúng ở **cùng một join point**.
-- `||`: một trong hai điều kiện đúng.
-- `!`: loại trừ điều kiện.
-- Dấu `(...)` để nhóm và kiểm soát thứ tự biểu thức.
+- `&&`: both conditions are true at the **same join point**.
+- `||`: either condition is true.
+- `!`: excludes a condition.
+- Parentheses `(...)` to group and control expression precedence.
 
-Ví dụ:
+Example:
 
 ~~~aspectj
 pointcut observedCalls():
@@ -517,7 +517,7 @@ pointcut observedCalls():
     && !within(demo.telemetry..*);
 ~~~
 
-Một biểu thức khác:
+Another expression:
 
 ~~~aspectj
 pointcut observedMethods():
@@ -525,9 +525,9 @@ pointcut observedMethods():
     && !within(demo.services.internal..*);
 ~~~
 
-Ở dạng tổng quát, `execution(...) && call(...)` thường **không chọn được một join point method bình thường**, vì method execution và method call là hai **loại join point khác nhau**. Không dùng `&&` để mang nghĩa “đầu tiên call rồi execution” trên cùng một điểm.
+In general, `execution(...) && call(...)` typically **selects no normal method join point**, because method execution and method call are two **different join point kinds**. Do not use `&&` to mean "first call and then execution" on the same point.
 
-Nếu muốn theo dõi cả hai loại, dùng `||` khi thích hợp:
+To track both kinds, use `||` when appropriate:
 
 ~~~aspectj
 pointcut bothKinds():
@@ -535,11 +535,11 @@ pointcut bothKinds():
     || execution(void demo.WorkUnit.run(String));
 ~~~
 
-Nhưng advice cho `bothKinds()` có thể kích hoạt **hai lần cho một lượt gọi được weave đầy đủ**: một tại call site, một tại execution. Nếu chỉ muốn một event “operation started”, đây có thể gây đếm trùng. Cần xác định loại điểm và đơn vị metric.
+However, advice for `bothKinds()` can fire **twice for one fully woven invocation**: once at the call site and once at execution. If you only want one "operation started" event, this can cause double counting. Define the point kind and metric unit clearly.
 
-### 10.1. Độ ưu tiên logic và tính dễ đọc
+### 10.1. Operator Precedence and Readability
 
-Với biểu thức phức tạp, nên dùng dấu ngoặc:
+For complex expressions, use parentheses:
 
 ~~~aspectj
 (
@@ -549,11 +549,11 @@ Với biểu thức phức tạp, nên dùng dấu ngoặc:
 && within(demo.clients..*)
 ~~~
 
-Dấu ngoặc giúp cho điều kiện `within` rõ ràng áp dụng cho **cả hai nhóm call**. Nếu bỏ ngoặc và hiểu sai precedence của toán tử, pointcut có thể chọn nhiều call site hơn dự kiến.
+Parentheses make it explicit that `within` applies to **both call groups**. Dropping parentheses and misunderstanding operator precedence can cause the pointcut to select more call sites than intended.
 
-### 10.2. Named pointcut
+### 10.2. Named Pointcuts
 
-Một biểu thức được sử dụng nhiều nơi nên có tên thể hiện ý nghĩa:
+An expression used in multiple places should have a meaningful name:
 
 ~~~aspectj
 pointcut businessExecution():
@@ -564,11 +564,11 @@ pointcut inboundApiCalls():
     && within(demo.application..*);
 ~~~
 
-Tên pointcut giúp review, nhưng **không thay thế thử nghiệm** xem join point nào thực sự match. Mỗi tên nên đi kèm phạm vi loại trừ và ý định đo/kiểm soát.
+Named pointcuts aid code review, yet **do not replace testing** which join points actually match. Each name should come with exclusions and a clear measurement/control intent.
 
-## 11. Mức độ rộng của pattern và rủi ro instrument quá nhiều
+## 11. Pattern Breadth and the Risk of Over-Instrumentation
 
-Các expression rất rộng như:
+Very broad expressions such as:
 
 ~~~aspectj
 execution(* *(..))
@@ -576,17 +576,17 @@ call(* *(..))
 within(demo..*)
 ~~~
 
-có thể match số lượng lớn join point. Nếu advice gọi logger, formatter hoặc metric exporter mà chính các thành phần ấy cũng match, hệ thống có thể tạo vòng đệ quy, log storm hoặc tăng mạnh overhead.
+can match huge numbers of join points. If advice invokes a logger, formatter, or metric exporter that also matches, the system can create infinite recursion, log storms, or massive overhead.
 
-Một điểm cắt tốt thường có:
+A good pointcut usually has:
 
-1. **Mẫu dương** xác định nhóm hành vi cần instrument.
-2. **Điều kiện vị trí** dùng `within` khi cần ràng buộc caller code hoặc vùng module.
-3. **Loại trừ hạ tầng** như logger, exporter, policy evaluator và code của chính aspect.
-4. **Chính sách kết quả** cho lỗi, timeout, callback và việc thay đổi control flow.
-5. **Test xác nhận tập join point được chọn**, cả dương tính lẫn âm tính.
+1. **Positive pattern** identifying the group of behaviors to instrument.
+2. **Location condition** using `within` when caller code or module boundaries must be constrained.
+3. **Infrastructure exclusions** such as loggers, exporters, policy evaluators, and the aspect's own code.
+4. **Outcome policy** for errors, timeouts, callbacks, and control-flow changes.
+5. **Tests confirming the selected join point set**, both positive and negative.
 
-Ví dụ giả mã dạng chính sách (không phải cú pháp đầy đủ):
+Policy pseudocode example (not complete syntax):
 
 ~~~text
 allowed =
@@ -596,13 +596,13 @@ allowed =
     AND NOT sensitive utilities excluded by policy
 ~~~
 
-Một khi `call` hoặc `execution` được dùng cho authorization, transaction hoặc retry, việc chọn sai tập điểm có thể gây thay đổi chức năng nghiêm trọng hơn một phép đo sai; cần review kiến trúc và lỗi/tác dụng phụ.
+Once `call` or `execution` is used for authorization, transactions, or retries, selecting the wrong set of points can cause functional bugs far worse than a bad metric; architectural review and error/side-effect analysis are required.
 
-## 12. Các tình huống nâng cao cần phân biệt
+## 12. Advanced Cases to Distinguish
 
-### 12.1. Lời gọi nội bộ trên `this`
+### 12.1. Internal Calls on `this`
 
-Với code:
+With code:
 
 ~~~java
 class A {
@@ -611,83 +611,83 @@ class A {
 }
 ~~~
 
-Lời gọi `two()` nằm trong A.one. Trong **code-style AspectJ được weave phù hợp**, `call(* A.two(..)) && within(A)` có thể match call site đó; `execution(* A.two(..))` có thể match thân A.two. Không lấy quy tắc bỏ qua self-invocation của một số cơ chế proxy để suy ra rằng AspectJ weaving luôn bỏ qua call site nội bộ.
+The call `two()` sits inside A.one. In **properly woven code-style AspectJ**, `call(* A.two(..)) && within(A)` can match that call site; `execution(* A.two(..))` can match A.two's body. Do not take the self-invocation bypass rule of some proxy mechanisms and infer that AspectJ weaving always skips internal call sites.
 
-### 12.2. Dynamic dispatch và method pattern
+### 12.2. Dynamic Dispatch and Method Patterns
 
-Với `Base b = new Child(); b.work();`, caller biết một chữ ký theo kiểu biên dịch và JVM dispatch tới implementation thực tế. `call` và `execution` có thể khác nhau về chữ ký join point được match trong tình huống kế thừa, override và bridge methods.
+With `Base b = new Child(); b.work();`, the caller knows a compile-time signature and the JVM dispatches to the actual implementation. `call` and `execution` can differ in which join point signature matches under inheritance, overrides, and bridge methods.
 
-Không nên suy ra từ runtime class của receiver rằng mọi `call(Sub.work)` đều match call site viết qua biến kiểu Base. Nếu muốn theo dõi đa hình, cần dùng type pattern đúng, xem xét `+`/binding của `target` khi phù hợp, và kiểm thử cả kiểu khai báo lẫn kiểu runtime.
+Do not deduce from the receiver's runtime class that every `call(Sub.work)` matches a call site written through a Base-typed variable. To track polymorphism, use proper type patterns, consider `+`/`target` binding where appropriate, and test both declared and runtime types.
 
-### 12.3. Constructor không phải method call thông thường
+### 12.3. Constructors Are Not Regular Method Calls
 
-`execution(...)` và `call(...)` trong bài áp dụng cho **method**. AspectJ còn có join point/pointcut riêng liên quan constructor, chẳng hạn `initialization` hoặc `preinitialization`, và mẫu constructor call `call(Type.new(..))` trong những trường hợp được hỗ trợ.
+`execution(...)` and `call(...)` in this lesson apply to **methods**. AspectJ also has constructor-related join points/pointcuts, such as `initialization` or `preinitialization`, as well as constructor call patterns `call(Type.new(..))` in supported cases.
 
-Không dùng mẫu method `execution(void Type.new(..))` để thay cho constructor execution. Nếu cần instrument vòng đời khởi tạo, hãy học và dùng cú pháp constructor cùng các giai đoạn initialization thích hợp; thứ tự và điểm thực thi khác method thường.
+Do not use a method pattern `execution(void Type.new(..))` in place of constructor execution. If you need to instrument initialization lifecycles, learn and use constructor syntax and the appropriate initialization phases; ordering and execution points differ from regular methods.
 
-### 12.4. Accessor, bridge và phương thức sinh bởi compiler
+### 12.4. Accessors, Bridges, and Compiler-Generated Methods
 
-Compiler có thể tạo bridge method cho generic hoặc những đoạn mã hỗ trợ khác. Một pointcut quá rộng có thể thấy các điểm không phải là operation nghiệp vụ như mong đợi, tùy phiên bản compiler và cách weaving. Nếu metrics cần một đơn vị “một business invocation”, hãy kiểm tra số event thực tế thay vì tự coi một method name tương đương một event.
+Compilers can generate bridge methods for generics or other helper code. An overly broad pointcut may hit points that are not expected business operations, depending on compiler version and weaving mode. If metrics require a unit of "one business invocation," verify actual event counts rather than assuming one method name equals one event.
 
-### 12.5. Kiểm soát quyền nên đặt ở ranh giới thực hiện effect
+### 12.5. Access Control Should Sit at the Effect Boundary
 
-Giả sử `call(SensitiveApi.delete)` chỉ được instrument ở UI caller, nhưng job, event consumer hoặc reflection cũng có thể kích hoạt hành vi. Tập call site UI không đủ chứng minh mọi đường đều được bảo vệ. `execution` ở phương thức dịch vụ đã weave có thể phù hợp hơn, song vẫn phải xác nhận toàn bộ đường đến effect và tránh phụ thuộc vào advice có thể bị bỏ qua.
+Suppose `call(SensitiveApi.delete)` is instrumented only at UI callers, yet jobs, event consumers, or reflection can also trigger the behavior. The set of UI call sites does not prove every path is protected. `execution` on a woven service method may be better suited, though you must still verify all paths to the effect and avoid relying on bypassable advice.
 
-Nếu tài nguyên nhạy cảm, giữ kiểm tra quyền ở ranh giới đáng tin cậy là lựa chọn kiến trúc quan trọng, ngay cả khi AOP hỗ trợ áp cùng chính sách ở nhiều điểm.
+For sensitive resources, keeping authorization checks at a trusted boundary is a key architectural choice, even when AOP helps apply the same policy across multiple points.
 
-### 12.6. Các mô hình weaving và phạm vi runtime
+### 12.6. Weaving Models and Runtime Scope
 
-AspectJ có thể được tích hợp vào quá trình build để dệt class, hoặc áp dụng load-time weaving theo cấu hình. Dù chọn cách nào, phải xác định **cả call site lẫn callee nào thực sự đã được weave**, tránh kết luận sai từ việc aspect source được biên dịch thành công.
+AspectJ can be integrated into the build to weave classes, or applied via load-time weaving as configured. Either way, you must verify **which call sites and callees were actually woven**, avoiding false conclusions from aspect sources merely compiling cleanly.
 
-Dấu hiệu phổ biến của lỗi phạm vi: `execution` có event nhưng `call` không có, hoặc chỉ một nhóm caller hiện ra. Hãy kiểm tra phạm vi dệt, classloader, loại code và call site được chọn; không sửa bằng cách tùy tiện nới pointcut trên toàn chương trình khi chưa hiểu nguyên nhân.
+Common symptoms of scope bugs: `execution` emits events while `call` does not, or only one group of callers appears. Check weaving scope, classloaders, code kinds, and selected call sites; do not fix it by blindly loosening pointcuts program-wide without understanding the root cause.
 
-## 13. Debug pointcut và xác nhận join point thực tế
+## 13. Debugging Pointcuts and Verifying Actual Join Points
 
-Khi không thấy advice chạy, kiểm tra có hệ thống:
+When advice does not appear to run, check systematically:
 
-**Bước 1 — Xác nhận kiểu join point mong muốn.** Lỗi phổ biến là muốn biết caller ở đâu nhưng viết `execution`, hoặc muốn bảo vệ method đích nhưng chỉ chọn `call` trong một package hẹp.
+**Step 1 — Verify the desired join point kind.** A common mistake is wanting to know where callers are but writing `execution`, or wanting to protect a target method while selecting only `call` in a narrow package.
 
-**Bước 2 — Xác nhận pattern.** Kiểm tra return type, modifier, tên phương thức, danh sách tham số, package và subtype pattern. Một overload khác có thể không match.
+**Step 2 — Verify the pattern.** Check return type, modifiers, method name, parameter list, package, and subtype pattern. A different overload might not match.
 
-**Bước 3 — Xác nhận `within`.** Join point nằm trong kiểu chứa mã nào? Với call, đó là vùng source của caller; với execution, là vùng khai báo/thực thi method được instrument.
+**Step 3 — Verify `within`.** Which type's code encloses the join point? For call, that is the caller's source region; for execution, it is the region declaring/executing the instrumented method.
 
-**Bước 4 — Xác nhận weaving.** Với call, caller class đã được weave chưa? Với execution, callee đã được weave chưa? Có classloader, build artifact hoặc runtime config khác biệt không?
+**Step 4 — Verify weaving.** For call, has the caller class been woven? For execution, has the callee been woven? Are there differing classloaders, build artifacts, or runtime configs?
 
-**Bước 5 — Xác nhận order.** Một advice khác có thể trả về trước khi proceed(), làm advice phía trong không chạy.
+**Step 5 — Verify ordering.** Another advice may return before `proceed()`, preventing inner advice from running.
 
-**Bước 6 — Xác nhận self-call, reflection và dispatch.** Đừng dùng suy đoán “mọi internal call đều bỏ qua aspect” hoặc “reflection luôn bypass”; hãy xem kiểu can thiệp và receiver thực tế.
+**Step 6 — Verify self-calls, reflection, and dispatch.** Do not guess "all internal calls skip aspects" or "reflection always bypasses"; inspect the actual interception kind and receiver.
 
-**Bước 7 — Thu hẹp phép thử.** Dùng ví dụ hai class và một method tương tự demo; kiểm tra một join point trước, sau đó tăng dần pattern.
+**Step 7 — Narrow the test.** Use a minimal two-class, one-method example similar to the demo; verify one join point first, then expand the pattern gradually.
 
-**Bước 8 — Kiểm chứng trường hợp bị loại trừ.** Đảm bảo advice **không** match telemetry internals và các method không thuộc chính sách; tránh chỉ test happy path.
+**Step 8 — Verify excluded cases.** Ensure advice **does not** match telemetry internals or out-of-policy methods; avoid testing only the happy path.
 
-Một cách quan sát an toàn trong môi trường thử nghiệm là dùng `thisJoinPointStaticPart` để biết thông tin tĩnh về join point được chọn, nhưng không nên log không giới hạn mọi đối số hoặc toàn bộ dữ liệu nhạy cảm.
+A safe observation technique in test environments is using `thisJoinPointStaticPart` to inspect static info about the selected join point, while avoiding unbounded logging of all arguments or sensitive data.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-**Sai lầm 1 — Coi `call` và `execution` là đồng nghĩa.** Call gắn với vị trí gọi; execution gắn với thân phương thức. Một bên có thể được weave, bên kia không.
+**Mistake 1 — Treating `call` and `execution` as synonymous.** Call attaches to the call site; execution attaches to the method body. One side may be woven while the other is not.
 
-**Sai lầm 2 — Coi `within(Type)` là “target có kiểu Type”.** Within là vị trí từ vựng chứa join point. Với receiver type dùng công cụ pointcut khác phù hợp như `target`.
+**Mistake 2 — Treating `within(Type)` as "target has type Type."** Within is the lexical location enclosing the join point. For receiver type, use an appropriate pointcut construct such as `target`.
 
-**Sai lầm 3 — Viết `call(...) && execution(...)` để “bao cả hai”.** Một join point thường không đồng thời là hai loại này. Khi cần lựa chọn union, dùng `||` và đánh giá rủi ro đếm trùng.
+**Mistake 3 — Writing `call(...) && execution(...)` to "cover both."** One join point is usually not both kinds simultaneously. To select the union, use `||` and evaluate double-counting risk.
 
-**Sai lầm 4 — Chọn method signature sai.** Phương thức trả kiểu khác, có overload khác hoặc nằm ở subtype không được type pattern bao phủ. Kiểm tra chữ ký được compiler nhìn thấy.
+**Mistake 4 — Using the wrong method signature.** The method returns a different type, has another overload, or lives on a subtype not covered by the type pattern. Check the signature seen by the compiler.
 
-**Sai lầm 5 — Đặt `within(Callee)` trên `call` và kỳ vọng bắt mọi caller.** Khi đó chỉ lấy call site **nằm trong Callee**, không phải mọi lời gọi hướng tới Callee. Nếu muốn mọi call site có thể weave, bỏ hoặc thay điều kiện `within`.
+**Mistake 5 — Putting `within(Callee)` on `call` expecting to catch every caller.** That captures only call sites **inside Callee**, not all calls toward Callee. To catch all woven call sites, remove or change the `within` condition.
 
-**Sai lầm 6 — Chỉ weave một phía nhưng kỳ vọng đủ hai event.** Nếu caller chưa được weave, call advice thiếu; nếu callee chưa được weave, execution advice thiếu. Cần quản lý phạm vi dệt mã.
+**Mistake 6 — Weaving only one side while expecting both events.** If the caller is unwoven, call advice is missing; if the callee is unwoven, execution advice is missing. Manage weaving scope explicitly.
 
-**Sai lầm 7 — Dùng pointcut quá rộng cho logger/metric.** Advice có thể tự chặn hạ tầng do nó gọi, gây đệ quy hoặc chi phí cực lớn. Loại trừ và kiểm thử.
+**Mistake 7 — Using overly broad pointcuts for loggers/metrics.** Advice can intercept the infrastructure it calls, causing recursion or huge overhead. Exclude and test.
 
-**Sai lầm 8 — Đồng nhất method return với hoàn tất tác vụ async.** Return future không phải success của future; thiết kế observer completion riêng nếu cần.
+**Mistake 8 — Equating method return with async task completion.** Returning a future is not future success; design a separate completion observer if needed.
 
-**Sai lầm 9 — Dựa trên một call pointcut để cưỡng chế mọi đường truy cập.** Caller khác, callback, job hoặc reflection có thể nằm ngoài phạm vi. Bảo vệ effect tại ranh giới tin cậy.
+**Mistake 9 — Relying on a single call pointcut to enforce all access paths.** Other callers, callbacks, jobs, or reflection may lie outside scope. Protect effects at a trusted boundary.
 
-**Sai lầm 10 — Sao chép cú pháp từ một biến thể AOP sang mô hình khác mà không kiểm tra.** Phạm vi join point và khả năng weave phụ thuộc công cụ. Ví dụ `.aj` code-style AspectJ cần `ajc`, không thể giả định mọi compiler Java hay mọi hình thức proxy đều hiểu cú pháp đó.
+**Mistake 10 — Copying syntax from one AOP variant to another without checking.** Join point scope and weaving capabilities are tool-dependent. For instance, `.aj` code-style AspectJ requires `ajc`; you cannot assume every Java compiler or proxy mechanism understands that syntax.
 
-## 15. Bài tập có đáp án
+## 15. Exercises with Answers
 
-### Câu 1. Cho hai lớp:
+### Question 1. Given two classes:
 
 ~~~java
 class A {
@@ -698,65 +698,65 @@ class B {
 }
 ~~~
 
-Ở lời gọi `b.y()`, `within(A)` kết hợp với `call(B.y)` có thể match không?
+At the call `b.y()`, can `within(A)` combined with `call(B.y)` match?
 
-**Đáp án:** Có, nếu call site nằm trong A đã được weave và chữ ký method pattern đúng. Còn `execution(B.y) && within(A)` không match execution của B.y chỉ vì A là caller.
+**Answer:** Yes, if the call site inside A has been woven and the method pattern signature is correct. Meanwhile, `execution(B.y) && within(A)` does not match B.y's execution merely because A is the caller.
 
-### Câu 2. Một phương thức `B.y()` được gọi từ A và C. Muốn chọn mọi lượt thực thi tại thân `B.y()`, điểm cắt nào tự nhiên nhất?
+### Question 2. A method `B.y()` is called from A and C. To select every execution at the body of `B.y()`, which pointcut is most natural?
 
-**Đáp án:** `execution(* B.y(..))` với type pattern và phạm vi weave phù hợp. Một `call` pointcut ở riêng A chỉ thấy call site của A.
+**Answer:** `execution(* B.y(..))` with an appropriate type pattern and weaving scope. A `call` pointcut restricted to A alone sees only A's call sites.
 
-### Câu 3. Muốn đo các lời gọi tới `RemoteClient.fetch` chỉ phát sinh từ kiểu thuộc package `app.ui`, chọn biểu thức nào?
+### Question 3. To measure calls to `RemoteClient.fetch` originating only from types in package `app.ui`, which expression should be chosen?
 
-**Đáp án:** Ví dụ `call(* RemoteClient.fetch(..)) && within(app.ui..*)` với tên kiểu đầy đủ theo dự án. `within` lọc mã caller, không lọc nơi định nghĩa `fetch`.
+**Answer:** For example `call(* RemoteClient.fetch(..)) && within(app.ui..*)` with fully qualified type names per the project. `within` filters caller code, not where `fetch` is defined.
 
-### Câu 4. Một class được weave ở method execution, nhưng caller đến từ thư viện không được weave. `execution` và `call` có thể cho kết quả gì?
+### Question 4. A class is woven at method execution, while callers come from an unwoven library. What can `execution` and `call` yield?
 
-**Đáp án:** Execution advice của callee có thể chạy; call advice tại call site thư viện chưa weave không chạy. Cần biết phạm vi weaving và các join point thực tế.
+**Answer:** The callee's execution advice can run; call advice at unwoven library call sites will not run. You must know the weaving scope and actual join points.
 
-### Câu 5. Một `call` advice chọn vị trí trong `WorkUnit.self()` nơi tự gọi `run()`. Có thể kết luận đây là bypass vì “self-call” không?
+### Question 5. A `call` advice selects the site inside `WorkUnit.self()` where `run()` is self-called. Can one conclude this is bypassed due to "self-call"?
 
-**Đáp án:** Không. Trong code-style AspectJ được weave ở call site ấy, `call` có thể match. Giới hạn self-invocation của một số cơ chế proxy không được áp đặt cho mọi dạng weaving.
+**Answer:** No. In code-style AspectJ woven at that call site, `call` can match. The self-invocation limitation of some proxy mechanisms does not apply to every form of weaving.
 
-### Câu 6. Biểu thức `call(..) || execution(..)` cùng chọn `run`. Người phát triển ghi một metric ở cả hai. Rủi ro gì?
+### Question 6. The expression `call(..) || execution(..)` both select `run`. A developer records a metric on both. What is the risk?
 
-**Đáp án:** Một lượt gọi bình thường có thể phát hai sự kiện: một cho call site và một cho execution. Metric operations_total có thể đếm trùng nếu không phân biệt loại join point.
+**Answer:** One normal call can emit two events: one for the call site and one for execution. An `operations_total` metric may double-count if join point kinds are not distinguished.
 
-### Câu 7. Có nên viết `within(demo..*)` và coi đó chỉ là “mọi phương thức trong demo”?
+### Question 7. Should one write `within(demo..*)` and treat it as only "every method in demo"?
 
-**Đáp án:** Không. `within` chọn join point theo vùng mã nằm trong kiểu phù hợp, có thể gồm nhiều loại join point. Nếu chỉ muốn method execution, thêm `execution(...)`.
+**Answer:** No. `within` selects join points by code regions inside matching types, which can include multiple join point kinds. If you want only method executions, add `execution(...)`.
 
-### Câu 8. Di chuyển câu lệnh gọi API từ `Client` sang `Helper`, còn logic nghiệp vụ tương đương. Pointcut `call(Api.send(..)) && within(Client)` có còn match không?
+### Question 8. Moving an API call statement from `Client` into `Helper`, leaving business logic equivalent. Does pointcut `call(Api.send(..)) && within(Client)` still match?
 
-**Đáp án:** Không nhất thiết; vị trí từ vựng của call site đã đổi sang Helper. Cần cập nhật điểm cắt hoặc thiết kế theo một ranh giới ít phụ thuộc vị trí source hơn.
+**Answer:** Not necessarily; the lexical location of the call site has moved to Helper. You must update the pointcut or design around a boundary less dependent on source location.
 
-## 16. Checklist review trước khi dùng trong chương trình thật
+## 16. Review Checklist Before Production Use
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Evidence Required |
 | --- | --- |
-| Muốn quan sát method được gọi hay nơi gọi? | Chọn `execution` hoặc `call` có lý do |
-| Cần lọc caller trong một module? | Dùng `call && within(CallerPattern)` nếu tương thích phạm vi weave |
-| Cần lọc code trong một kiểu? | `within(TypePattern)` dùng đúng nghĩa từ vựng |
-| Signature có đúng? | Kiểm tra return, modifier, overload, parameters, subtype |
-| Caller/callee có được weave? | Biên dịch, load-time weave và test runtime xác nhận |
-| Có call nội bộ/reflective không? | Kiểm tra đúng receiver và loại join point |
-| Có advice chồng nhau không? | Đánh giá precedence, skip/proceed và đếm trùng |
-| Có nguy cơ recursion từ telemetry? | Loại trừ hạ tầng aspect và thử failure path |
-| Có dùng để kiểm soát truy cập không? | Không có đường bypass tới sensitive effect |
-| Có future, callback hoặc Publisher không? | Phân biệt invocation return với logical completion |
-| Có retry hoặc giao dịch không? | Effect, transaction scope, idempotency được kiểm tra |
-| Có test âm tính không? | Method/call site ngoài vùng phải thực sự không match |
+| Want to observe the called method or the call site? | Reasoned choice of `execution` or `call` |
+| Need to filter callers in a module? | Use `call && within(CallerPattern)` if compatible with weaving scope |
+| Need to filter code in a type? | `within(TypePattern)` used in its proper lexical sense |
+| Is the signature exact? | Check return, modifiers, overloads, parameters, subtypes |
+| Are caller/callee woven? | Compilation, load-time weave, and runtime tests confirm |
+| Are there internal/reflective calls? | Check exact receivers and join point kinds |
+| Are there overlapping advice? | Evaluate precedence, skip/proceed, and double counting |
+| Is there recursion risk from telemetry? | Exclude aspect infrastructure and test failure paths |
+| Used for access control? | No bypass paths to sensitive effects |
+| Are there futures, callbacks, or Publishers? | Distinguish invocation return from logical completion |
+| Are there retries or transactions? | Effects, transaction scope, and idempotency verified |
+| Are there negative tests? | Methods/call sites outside scope truly do not match |
 
-## 17. Tổng kết
+## 17. Summary
 
-`execution`, `call` và `within` trả lời ba câu hỏi khác nhau:
+`execution`, `call`, and `within` answer three different questions:
 
 ~~~text
-execution(...)  -> callee nào đang thực thi?
-call(...)       -> lời gọi tới callee ấy nằm ở đâu?
-within(...)     -> join point nằm từ vựng trong kiểu nào?
+execution(...)  -> which callee is executing?
+call(...)       -> where is the call to that callee located?
+within(...)     -> in which type does the join point lexically reside?
 ~~~
 
-Dùng `execution` khi mục tiêu là ranh giới thực thi của method; dùng `call` khi mục tiêu là call site hoặc vùng phụ thuộc giữa các thành phần; dùng `within` để thu hẹp theo vị trí mã chứa một join point đã được xác định rõ loại.
+Use `execution` when the target is a method's execution boundary; use `call` when the target is the call site or dependency region between components; use `within` to narrow by the enclosing code location of a clearly identified join point kind.
 
-Khi kết hợp, viết pointcut thể hiện đúng mục tiêu, kiểm tra chữ ký và phạm vi weaving, đo đúng đơn vị call/execution, đồng thời loại trừ hạ tầng dễ gây recursion. Với chính sách có thể đổi luồng điều khiển hoặc kiểm soát quyền, phải xác nhận mọi đường thực thi và tác dụng phụ nhạy cảm được bảo vệ; tên của biểu thức điểm cắt không thay thế chứng cứ runtime.
+When combining them, write pointcuts that express the true goal, verify signatures and weaving scope, measure the right call/execution unit, and exclude infrastructure prone to recursion. For policies that can alter control flow or enforce authorization, verify that all execution paths and sensitive side effects are covered; the name of a pointcut expression does not replace runtime proof.

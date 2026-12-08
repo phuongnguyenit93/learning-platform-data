@@ -1,49 +1,49 @@
-# Đóng gói một chuỗi toán tử thành phép biến đổi tái sử dụng
+# Encapsulating an Operator Chain into a Reusable Transformation
 
-Trong một ứng dụng reactive, nhiều luồng dữ liệu thường cần áp dụng cùng một nhóm bước xử lý: chuẩn hóa dữ liệu đầu vào, kiểm tra điều kiện, ghi nhận metric, làm giàu thông tin hoặc chuyển đổi sang kiểu dữ liệu mà tầng tiếp theo cần. Nếu lặp lại toàn bộ chuỗi toán tử map, filter, flatMap và xử lý lỗi ở nhiều nơi, mã nguồn nhanh chóng khó đọc và khó giữ hành vi nhất quán.
+In a reactive application, multiple data streams often need to apply the same set of processing steps: normalizing input data, checking conditions, recording metrics, enriching information, or converting into the type required by the next layer. Repeating the entire chain of `map`, `filter`, `flatMap`, and error-handling operators in many places quickly makes the codebase hard to read and hard to keep consistent.
 
-Reactor cho phép đóng gói một chuỗi toán tử thành một phép biến đổi có thể tái sử dụng. Với Flux và Mono, phương thức transform nhận một hàm biến đổi publisher hiện tại thành publisher khác. Ta có thể đặt tên cho nhóm thao tác, kiểm thử độc lập và áp dụng nó ở nhiều pipeline. Khi cần tạo cấu hình hoặc trạng thái riêng cho từng subscriber, transformDeferred cung cấp cách áp dụng hàm biến đổi vào thời điểm đăng ký.
+Reactor allows encapsulating a chain of operators into a reusable transformation. For `Flux` and `Mono`, the `transform` method accepts a function that converts the current publisher into another publisher. You can name that group of operations, test it independently, and apply it across multiple pipelines. When per-subscriber configuration or state needs to be created, `transformDeferred` provides a way to apply the transformation function at subscription time.
 
-## 1. Ý tưởng về phép biến đổi có thể tái sử dụng
+## 1. The Idea of a Reusable Transformation
 
-Một chuỗi toán tử reactive vốn đã là một phép biến đổi từ publisher đầu vào sang publisher đầu ra. Chẳng hạn:
+A reactive operator chain is already a transformation from an input publisher to an output publisher. For example:
 
     Flux<Order> validOrders =
         orders
             .map(Order::normalize)
             .filter(Order::isValid);
 
-Hai bước map và filter nhận một Flux<Order> rồi trả về Flux<Order> mới. Ta có thể gom chúng thành một hàm:
+The two steps `map` and `filter` take a `Flux<Order>` and return a new `Flux<Order>`. We can group them into a function:
 
     Function<Flux<Order>, Flux<Order>> normalizeAndValidate =
         source -> source
             .map(Order::normalize)
             .filter(Order::isValid);
 
-Sau đó áp dụng hàm vào nguồn bằng transform:
+Then apply the function to a source using `transform`:
 
     Flux<Order> validOrders =
         orders.transform(normalizeAndValidate);
 
-Hàm này mô tả cách biến đổi luồng, không thực hiện subscription. Khi subscriber đăng ký vào kết quả, pipeline mới thực thi và các toán tử xử lý từng tín hiệu theo nhu cầu của subscriber.
+This function describes how to transform the stream without performing a subscription. When a subscriber subscribes to the result, the pipeline executes and the operators process each signal according to the subscriber's demand.
 
-Một phép biến đổi tốt thường có tên thể hiện mục đích, có đầu vào và đầu ra rõ ràng, không tự gọi subscribe và không giữ trạng thái dùng chung ngoài ý muốn. Nhờ vậy, nhóm toán tử trở thành một đơn vị có thể đọc, ghép nối và kiểm thử.
+A good transformation usually has a name that expresses its purpose, clear input and output types, does not call `subscribe` itself, and does not hold unintended shared state. That turns a group of operators into a unit that can be read, composed, and tested.
 
-## 2. transform trên Flux và Mono
+## 2. transform on Flux and Mono
 
-Về mặt khái quát, transform nhận một hàm áp dụng lên publisher:
+Conceptually, `transform` accepts a function applied to a publisher:
 
-    Publisher đầu vào
+    Input Publisher
         |
         v
-    transform(hàm biến đổi)
+    transform(transformation function)
         |
         v
-    Publisher đầu ra
+    Output Publisher
 
-Với Flux, hàm biến đổi thường nhận Flux<T> và trả về một Publisher<R> hoặc Flux<R>. Với Mono, hàm nhận Mono<T> và trả về một Publisher<R> hoặc Mono<R>. Kiểu đầu ra có thể giữ nguyên hoặc thay đổi kiểu dữ liệu.
+With `Flux`, the transformation function typically takes `Flux<T>` and returns a `Publisher<R>` or `Flux<R>`. With `Mono`, the function takes `Mono<T>` and returns a `Publisher<R>` or `Mono<R>`. The output type can stay the same or change data types.
 
-Ví dụ với Flux:
+Example with `Flux`:
 
     Function<Flux<String>, Flux<String>> normalizeNames =
         source -> source
@@ -55,9 +55,9 @@ Ví dụ với Flux:
         Flux.just(" An ", "", "Bình ")
             .transform(normalizeNames);
 
-Kết quả là hai phần tử AN và BÌNH. Nhóm bước chuẩn hóa được đặt tên một lần và có thể áp dụng cho nhiều nguồn chuỗi khác nhau.
+The result is two elements: `AN` and `BÌNH`. The normalization steps are named once and can be applied to many different string sources.
 
-Ví dụ với Mono:
+Example with `Mono`:
 
     Function<Mono<User>, Mono<User>> requireActiveUser =
         source -> source
@@ -70,13 +70,13 @@ Ví dụ với Mono:
         userRepository.findById(userId)
             .transform(requireActiveUser);
 
-Ở đây, phép biến đổi giữ kiểu Mono<User>, nhưng thêm chính sách chỉ cho phép user đang hoạt động đi tiếp. Nếu Mono rỗng hoặc user không hoạt động, downstream nhận lỗi theo chính sách đã định nghĩa.
+Here, the transformation keeps the `Mono<User>` type, while adding a policy that only active users may proceed. If the `Mono` is empty or the user is inactive, downstream receives an error according to the defined policy.
 
-## 3. Tách chuỗi toán tử thành các hàm có tên
+## 3. Splitting an Operator Chain into Named Functions
 
-Khi pipeline có nhiều trách nhiệm, có thể chia thành nhiều phép biến đổi nhỏ thay vì tạo một hàm lớn. Mỗi hàm nên thể hiện một ý nghĩa cụ thể của nghiệp vụ.
+When a pipeline has multiple responsibilities, it can be split into several smaller transformations instead of creating one large function. Each function should express a concrete business meaning.
 
-Ví dụ mô hình đơn hàng:
+Order model example:
 
     import java.math.BigDecimal;
     import java.util.Locale;
@@ -101,36 +101,36 @@ Ví dụ mô hình đơn hàng:
 
     record OrderSummary(String orderId, BigDecimal amount) {}
 
-Ta có thể định nghĩa phép chuẩn hóa và kiểm tra:
+We can define the normalization and validation transformation:
 
     Function<Flux<Order>, Flux<Order>> normalizeAndValidate =
         source -> source
             .map(Order::normalized)
             .filter(Order::isValid);
 
-Và phép chuyển đổi sang summary:
+And the summary conversion transformation:
 
     Function<Flux<Order>, Flux<OrderSummary>> toSummary =
         source -> source.map(
             order -> new OrderSummary(order.id(), order.amount())
         );
 
-Áp dụng từng phép biến đổi:
+Applying each transformation:
 
     Flux<OrderSummary> summaries =
         incomingOrders
             .transform(normalizeAndValidate)
             .transform(toSummary);
 
-Pipeline thể hiện rõ thứ tự nghiệp vụ: chuẩn hóa, loại dữ liệu không hợp lệ, rồi chuyển sang summary. Hai phép biến đổi có thể được dùng riêng ở những luồng cần cùng chính sách.
+The pipeline clearly expresses business sequence: normalize, drop invalid data, then convert to summaries. Both transformations can be reused individually in other streams requiring the same policy.
 
-Một lưu ý với ví dụ trên: record Order cần được khởi tạo với các giá trị đầu vào có thể null; phương thức normalized chuyển id và email null thành chuỗi rỗng trước khi isValid được gọi. Nếu dữ liệu có quy tắc chuẩn hóa phức tạp hơn, hãy tách phần xác thực thành một hàm thuần để dễ kiểm thử.
+One note about the example above: the `Order` record may be constructed with nullable input values; `normalized` converts `null` `id` and `email` into empty strings before `isValid` is called. If data has more complex normalization rules, extract validation into a pure function for easier testing.
 
-## 4. Ghép các phép biến đổi bằng Function
+## 4. Composing Transformations with Function
 
-Các phép biến đổi cùng kiểu có thể được ghép bằng Function.andThen hoặc Function.compose của Java. andThen áp dụng hàm thứ hai sau khi hàm thứ nhất hoàn tất; compose áp dụng hàm được truyền vào trước hàm hiện tại.
+Transformations with compatible types can be composed using Java's `Function.andThen` or `Function.compose`. `andThen` applies the second function after the first completes; `compose` applies the passed-in function before the current function.
 
-Ví dụ:
+Example:
 
     Function<Flux<Order>, Flux<Order>> normalizeAndValidate =
         source -> source
@@ -148,34 +148,34 @@ Ví dụ:
     Flux<OrderSummary> summaries =
         incomingOrders.transform(orderSummaryPipeline);
 
-Đầu ra của normalizeAndValidate là Flux<Order>, đúng với kiểu đầu vào của toSummary. Vì hai hàm tương thích về kiểu, andThen tạo ra một hàm tổng hợp.
+The output of `normalizeAndValidate` is `Flux<Order>`, matching the input type of `toSummary`. Because the two functions are type-compatible, `andThen` produces a combined function.
 
-Khi các phép biến đổi thay đổi kiểu dữ liệu, cần kiểm tra thứ tự và generic type. Không thể ghép hai Function tùy ý nếu kiểu đầu ra của hàm trước không tương thích với kiểu đầu vào của hàm sau.
+When transformations change data types, check ordering and generic types carefully. You cannot compose two arbitrary `Function`s if the output type of the first is incompatible with the input type of the second.
 
-Không nhất thiết phải tạo một Function tổng hợp cho mọi pipeline. Nếu việc ghép làm tên biến hoặc generic quá phức tạp, gọi transform theo từng bước thường dễ đọc hơn:
+You do not have to build a single combined `Function` for every pipeline. If composing makes variable names or generics overly complex, calling `transform` step by step is often easier to read:
 
     Flux<OrderSummary> summaries =
         incomingOrders
             .transform(normalizeAndValidate)
             .transform(toSummary);
 
-Hai cách có cùng mục đích; hãy chọn cách giúp người đọc thấy rõ ranh giới nghiệp vụ.
+Both approaches serve the same goal; choose whichever helps readers clearly see business boundaries.
 
-## 5. transform áp dụng hàm biến đổi khi nào?
+## 5. When Does transform Apply the Transformation Function?
 
-transform áp dụng hàm biến đổi khi pipeline được lắp ráp. Hàm nhận publisher nguồn và trả về publisher đã được bọc bởi các toán tử. Kết quả publisher vẫn lazy: các thao tác xử lý dữ liệu chỉ chạy khi có subscriber.
+`transform` applies the transformation function when the pipeline is assembled. The function receives the source publisher and returns a publisher wrapped with the operators. The resulting publisher is still lazy: data-processing operations only run when a subscriber subscribes.
 
-Sự khác nhau giữa thời điểm áp dụng hàm và thời điểm xử lý phần tử rất quan trọng:
+The difference between when the function is applied and when elements are processed is important:
 
-| Thời điểm | Điều xảy ra |
+| Phase | What Happens |
 |---|---|
-| Assembly | Hàm truyền vào transform được áp dụng để tạo cấu trúc pipeline |
-| Subscribe | Subscriber đăng ký vào publisher; nguồn bắt đầu thực thi theo demand |
-| Signal | Các toán tử xử lý onNext, onError hoặc onComplete theo thứ tự |
+| Assembly | The function passed to `transform` is applied to build the pipeline structure |
+| Subscribe | A subscriber subscribes to the publisher; the source begins executing on demand |
+| Signal | Operators process `onNext`, `onError`, or `onComplete` sequentially |
 
-Nếu hàm biến đổi tạo một đối tượng trạng thái bên ngoài các callback như AtomicLong, đối tượng đó có thể được tạo một lần lúc assembly và được giữ trong pipeline cho nhiều subscriber. Điều này có thể là chủ ý, nhưng thường không phù hợp nếu trạng thái phải độc lập cho từng subscriber.
+If the transformation function creates a stateful object outside the callbacks, such as an `AtomicLong`, that object may be created once at assembly time and retained in the pipeline across multiple subscribers. This may be intentional, but is usually inappropriate when state must be independent per subscriber.
 
-Ví dụ minh họa trạng thái được tạo khi assembly:
+Example illustrating state created at assembly time:
 
     Flux<String> numbered =
         Flux.just("A", "B")
@@ -186,13 +186,13 @@ Ví dụ minh họa trạng thái được tạo khi assembly:
                 );
             });
 
-Nếu cùng publisher numbered được subscribe nhiều lần, counter ở trên được giữ trong pipeline đã lắp ráp. Subscriber sau có thể tiếp tục số đếm từ subscriber trước. Nếu các subscriber chạy đồng thời, AtomicLong bảo đảm phép tăng nguyên tử nhưng vẫn là một bộ đếm dùng chung.
+If the same `numbered` publisher is subscribed to multiple times, the `counter` above is retained in the assembled pipeline. A later subscriber can continue counting from the previous subscriber. If subscribers run concurrently, `AtomicLong` guarantees atomic increments but remains a shared counter.
 
-## 6. transformDeferred cho cấu hình riêng từng subscriber
+## 6. transformDeferred for Per-Subscriber Configuration
 
-Khi cần tạo trạng thái mới hoặc áp dụng logic riêng mỗi lần có subscriber, dùng transformDeferred. Hàm biến đổi được gọi cho mỗi subscription, nên có thể khởi tạo tài nguyên hoặc trạng thái gắn với subscriber đó.
+When you need to create fresh state or apply separate logic each time a subscriber subscribes, use `transformDeferred`. The transformation function is called for each subscription, so it can initialize resources or state tied to that subscriber.
 
-Ví dụ:
+Example:
 
     Flux<String> numberedPerSubscriber =
         Flux.just("A", "B")
@@ -203,29 +203,29 @@ Ví dụ:
                 );
             });
 
-Mỗi lần subscribe, hàm truyền cho transformDeferred tạo một AtomicLong mới. Vì vậy, mỗi subscriber bắt đầu từ 1:
+Each time `subscribe` is called, the function passed to `transformDeferred` creates a new `AtomicLong`. Therefore, each subscriber starts from 1:
 
     numberedPerSubscriber.subscribe(System.out::println);
     numberedPerSubscriber.subscribe(System.out::println);
 
-Mỗi subscription lần lượt nhận 1:A và 2:B. Subscriber thứ hai cũng bắt đầu lại từ 1:A vì trạng thái được tạo riêng cho lần đăng ký đó.
+Each subscription receives `1:A` and `2:B` in turn. The second subscriber also starts over at `1:A` because state was created specifically for that subscription.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | transform | transformDeferred |
+| Criterion | transform | transformDeferred |
 |---|---|---|
-| Thời điểm gọi hàm biến đổi | Khi assembly | Mỗi lần subscribe |
-| Trạng thái tạo trong hàm | Được chia sẻ qua các subscription của pipeline đã lắp ráp | Mỗi subscription có trạng thái riêng |
-| Mục đích thường gặp | Đóng gói cấu trúc toán tử cố định | Tạo logic hoặc trạng thái theo subscriber |
-| Chi phí | Hàm biến đổi được áp dụng một lần | Hàm biến đổi được áp dụng lại cho mỗi subscriber |
+| When the transformation function runs | At assembly | Once per subscription |
+| State created inside the function | Shared across subscriptions of the assembled pipeline | Each subscription has its own state |
+| Common purpose | Encapsulating a fixed operator structure | Creating per-subscriber logic or state |
+| Overhead | Transformation function is applied once | Transformation function is re-applied per subscriber |
 
-Không dùng transformDeferred chỉ vì muốn pipeline lazy; cả transform và transformDeferred đều tạo publisher lazy. Chọn transformDeferred khi chính việc xây dựng nhánh pipeline cần diễn ra riêng cho từng subscription.
+Do not use `transformDeferred` merely to make a pipeline lazy; both `transform` and `transformDeferred` produce lazy publishers. Choose `transformDeferred` when building the pipeline branch itself needs to happen separately for each subscription.
 
-## 7. Tách chính sách theo Context của subscriber
+## 7. Separating Policy by Subscriber Context
 
-Trong Reactor, Context là dữ liệu gắn với subscription, thường dùng để truyền metadata như correlation ID, tenant hoặc thông tin xác thực qua pipeline mà không phải thêm tham số vào mọi phương thức.
+In Reactor, `Context` is data attached to a subscription, commonly used to propagate metadata such as correlation IDs, tenants, or authentication info through a pipeline without adding parameters to every method.
 
-Khi logic biến đổi cần đọc Context, có thể dùng transformDeferredContextual. Hàm này nhận publisher hiện tại và ContextView của subscription:
+When transformation logic needs to read `Context`, you can use `transformDeferredContextual`. This function receives the current publisher and the subscription's `ContextView`:
 
     Flux<Event> taggedEvents =
         eventSource.events()
@@ -244,18 +244,18 @@ Khi logic biến đổi cần đọc Context, có thể dùng transformDeferredC
         .contextWrite(context -> context.put("tenantId", "tenant-42"))
         .subscribe(this::handleEvent);
 
-Context được đọc khi subscription được thiết lập, vì vậy mỗi subscriber có thể cung cấp tenantId khác nhau. transformDeferredContextual hữu ích khi việc xây dựng nhánh pipeline phụ thuộc metadata của subscriber. Hãy tránh lưu ContextView vào biến toàn cục hoặc dùng nó sau khi subscription đã kết thúc.
+`Context` is read when the subscription is established, so each subscriber can supply a different `tenantId`. `transformDeferredContextual` is useful when constructing pipeline branches depends on subscriber metadata. Avoid storing `ContextView` in a global variable or using it after the subscription has ended.
 
-Không dùng Context thay cho dữ liệu nghiệp vụ cần truyền rõ ràng trong model. Context phù hợp cho metadata xuyên suốt pipeline; dữ liệu cần được kiểm tra, lưu trữ hoặc trả về vẫn nên nằm trong kiểu dữ liệu của ứng dụng.
+Do not use `Context` as a substitute for business data that should be passed explicitly in domain models. `Context` is suited for cross-cutting metadata across a pipeline; data that must be validated, persisted, or returned should stay in application data types.
 
-## 8. Xử lý lỗi bên trong phép biến đổi
+## 8. Error Handling Inside a Transformation
 
-Một phép biến đổi có thể thêm chính sách lỗi chung cho nhiều pipeline. Ví dụ, một nhóm thao tác có thể chuyển lỗi kỹ thuật sang lỗi miền nghiệp vụ:
+A transformation can add a shared error policy across multiple pipelines. For example, a group of operations can translate technical errors into domain errors:
 
     Function<Flux<Order>, Flux<Order>> mapOrderErrors =
         source -> source.onErrorMap(
             error -> new OrderProcessingException(
-                "Không thể xử lý luồng đơn hàng",
+                "Unable to process order stream",
                 error
             )
         );
@@ -265,9 +265,9 @@ Một phép biến đổi có thể thêm chính sách lỗi chung cho nhiều p
             .transform(normalizeAndValidate)
             .transform(mapOrderErrors);
 
-onErrorMap chuyển lỗi upstream thành lỗi mới và giữ nguyên nguyên nhân làm cause. Lỗi vẫn là tín hiệu terminal nếu không có toán tử phục hồi ở phía sau.
+`onErrorMap` transforms an upstream error into a new error while preserving the original exception as its cause. The error remains a terminal signal unless a recovery operator follows it.
 
-Nếu có fallback chung, có thể đóng gói onErrorResume:
+If there is a shared fallback, you can encapsulate `onErrorResume`:
 
     Function<Flux<Price>, Flux<Price>> useCachedPrices =
         source -> source.onErrorResume(
@@ -278,29 +278,29 @@ Nếu có fallback chung, có thể đóng gói onErrorResume:
     Flux<Price> prices =
         remotePrices.transform(useCachedPrices);
 
-Hãy đặt chính sách lỗi ở đúng ranh giới. Một phép biến đổi dùng chung không nên nuốt mọi lỗi bằng một giá trị mặc định nếu các pipeline có yêu cầu nghiệp vụ khác nhau. Những lỗi cần retry, fallback hoặc trả lỗi cho caller nên được phân loại rõ ràng.
+Place error policies at the right boundaries. A shared transformation should not swallow every error with a default value if different pipelines have different business requirements. Errors that require retry, fallback, or propagating failure to the caller should be clearly categorized.
 
-## 9. Không subscribe bên trong phép biến đổi
+## 9. Do Not Subscribe Inside a Transformation
 
-Hàm truyền cho transform chỉ nên xây dựng và trả về publisher mới. Không gọi subscribe bên trong hàm đó:
+The function passed to `transform` should only construct and return a new publisher. Do not call `subscribe` inside that function:
 
-    // Không nên: tạo một subscription tách khỏi pipeline bên ngoài.
+    // Avoid: creates a subscription detached from the outer pipeline.
     Function<Flux<Order>, Flux<Order>> wrong =
         source -> {
             source.subscribe(this::saveOrder);
             return source;
         };
 
-Đoạn mã trên tạo một subscription phụ ngay khi hàm biến đổi được áp dụng. Khi subscriber của publisher kết quả đăng ký, nguồn có thể chạy trong subscription riêng và lại chạy lần nữa trong subscription ngoài. Lỗi, cancellation và backpressure của pipeline bên ngoài cũng không còn quản lý được subscription phụ đó.
+The snippet above creates an extra subscription as soon as the transformation function is applied. When a subscriber subscribes to the resulting publisher, the source may run in that side subscription and run again in the outer subscription. Errors, cancellation, and backpressure of the outer pipeline also can no longer manage that side subscription.
 
-Hãy trả về publisher đã gắn toán tử:
+Return the publisher with the operators attached:
 
     Function<Flux<Order>, Flux<Order>> saveOrders =
         source -> source.doOnNext(this::saveOrder);
 
     Flux<Order> result = incomingOrders.transform(saveOrders);
 
-Trong trường hợp lưu dữ liệu bất đồng bộ, dùng flatMap để đưa publisher lưu vào cùng pipeline:
+For asynchronous persistence, use `flatMap` to bring the save publisher into the same pipeline:
 
     Function<Flux<Order>, Flux<Order>> persistOrders =
         source -> source.flatMap(
@@ -308,13 +308,13 @@ Trong trường hợp lưu dữ liệu bất đồng bộ, dùng flatMap để �
             16
         );
 
-flatMap cho phép giới hạn số thao tác lưu đồng thời ở mức 16 trong ví dụ. Lỗi và cancellation của nhánh vẫn thuộc cùng subscription được quản lý từ bên ngoài.
+`flatMap` limits the number of concurrent saves to 16 in this example. Errors and cancellation of the branch remain part of the same externally managed subscription.
 
-## 10. Kiểm thử phép biến đổi độc lập
+## 10. Testing Transformations Independently
 
-Vì phép biến đổi là một hàm nhận publisher và trả publisher, ta có thể kiểm thử nó bằng một nguồn nhỏ mà không cần dựng toàn bộ ứng dụng.
+Because a transformation is a function taking a publisher and returning a publisher, you can test it with a small source without starting the entire application.
 
-Ví dụ kiểm tra chuẩn hóa và xác thực đơn hàng:
+Example testing order normalization and validation:
 
     Order valid = new Order(
         " order-1 ",
@@ -338,71 +338,71 @@ Ví dụ kiểm tra chuẩn hóa và xác thực đơn hàng:
         )
         .verifyComplete();
 
-Bài kiểm thử xác nhận phần tử hợp lệ được chuẩn hóa và phần tử không hợp lệ bị loại bỏ. Phép biến đổi có thể được kiểm thử độc lập với các nguồn khác nhau, ví dụ Flux.just, Flux.fromIterable hoặc publisher từ client mạng.
+The test verifies that the valid element is normalized and the invalid element is dropped. The transformation can be tested independently with different sources such as `Flux.just`, `Flux.fromIterable`, or publishers from network clients.
 
-Kiểm tra transformDeferred tạo trạng thái riêng cho từng subscriber:
-
-    StepVerifier.create(numberedPerSubscriber)
-        .expectNext("1:A", "2:B")
-        .verifyComplete();
+Testing that `transformDeferred` creates separate state per subscriber:
 
     StepVerifier.create(numberedPerSubscriber)
         .expectNext("1:A", "2:B")
         .verifyComplete();
 
-Cả hai subscription đều bắt đầu từ 1. Nếu dùng transform với counter được tạo trong hàm biến đổi, subscription thứ hai sẽ tiếp tục trạng thái đã dùng ở subscription đầu tiên; kết quả đó khác với ý định của ví dụ.
+    StepVerifier.create(numberedPerSubscriber)
+        .expectNext("1:A", "2:B")
+        .verifyComplete();
 
-Có thể kiểm tra lỗi và fallback bằng expectError hoặc expectNext cùng verifyComplete tùy chính sách được đóng gói. Khi phép biến đổi dùng Context, hãy kiểm thử ít nhất hai subscription với Context khác nhau để xác nhận dữ liệu của chúng không bị trộn.
+Both subscriptions start from 1. If `transform` were used with a counter created inside the transformation function, the second subscription would continue from the state used in the first subscription; that result differs from the example's intent.
 
-## 11. Tổ chức thư viện phép biến đổi trong ứng dụng
+You can test errors and fallbacks with `expectError` or `expectNext` plus `verifyComplete` depending on the encapsulated policy. When a transformation uses `Context`, test at least two subscriptions with different `Context` values to verify their data is not mixed.
 
-Khi một dự án có nhiều pipeline, nên đặt các phép biến đổi theo miền nghiệp vụ hoặc chức năng thay vì gom tất cả vào một lớp tiện ích chung.
+## 11. Organizing a Transformation Library in an Application
 
-Ví dụ cấu trúc:
+When a project has many pipelines, place transformations by business domain or feature rather than dumping everything into a single generic utility class.
+
+Example structure:
 
     order/
       OrderTransforms.java
       OrderRepository.java
       OrderService.java
 
-OrderTransforms có thể cung cấp các hàm như normalizeAndValidate, enrichWithCustomer và mapOrderErrors. OrderService ghép chúng theo luồng nghiệp vụ; repository chỉ chịu trách nhiệm truy cập dữ liệu.
+`OrderTransforms` can provide functions such as `normalizeAndValidate`, `enrichWithCustomer`, and `mapOrderErrors`. `OrderService` composes them according to the business flow; the repository is solely responsible for data access.
 
-Một phép biến đổi nên:
+A transformation should:
 
-- Có tên diễn đạt kết quả hoặc chính sách mà nó áp dụng.
-- Giữ kiểu đầu vào và đầu ra rõ ràng.
-- Chỉ làm một nhóm trách nhiệm liên quan.
-- Không tự subscribe hoặc chặn để chờ kết quả.
-- Không giữ trạng thái mutable dùng chung trừ khi đó là chủ ý được kiểm soát.
-- Có kiểm thử cho dữ liệu hợp lệ, dữ liệu không hợp lệ và lỗi.
+- Have a name expressing the outcome or policy it applies.
+- Keep input and output types clear.
+- Perform a single cohesive set of responsibilities.
+- Never call `subscribe` itself or block waiting for results.
+- Not retain shared mutable state unless that is intentionally controlled.
+- Have tests for valid data, invalid data, and errors.
 
-Không cần đóng gói một map đơn giản chỉ dùng đúng một lần. transform hữu ích khi nhóm toán tử có ý nghĩa riêng, được tái sử dụng hoặc cần kiểm thử như một đơn vị. Nếu chia quá nhỏ, người đọc phải nhảy qua nhiều hàm để hiểu một pipeline; hãy giữ ranh giới ở mức có ích cho nghiệp vụ.
+There is no need to wrap a simple `map` used only once. `transform` is useful when a group of operators has its own meaning, is reused, or needs to be tested as a unit. Splitting too finely forces readers to jump across many functions to understand one pipeline; keep boundaries at a level that helps the business domain.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-**Cho rằng transform subscribe vào nguồn.** transform chỉ áp dụng hàm để xây dựng publisher mới. Subscription vẫn do bên sử dụng publisher kết quả quyết định.
+**Thinking `transform` subscribes to the source.** `transform` only applies a function to construct a new publisher. Subscription is still decided by whoever consumes the resulting publisher.
 
-**Cho rằng transform và transformDeferred giống nhau.** transform áp dụng hàm lúc assembly; transformDeferred áp dụng lại hàm cho mỗi subscription. Sự khác nhau thể hiện rõ khi hàm tạo trạng thái hoặc cấu hình.
+**Thinking `transform` and `transformDeferred` are identical.** `transform` applies the function at assembly time; `transformDeferred` re-applies the function for each subscription. The difference becomes apparent when the function creates state or configuration.
 
-**Dùng transformDeferred để sửa trạng thái dùng chung.** Trạng thái cần riêng từng subscriber nên được tạo bên trong hàm deferred hoặc trong nguồn defer phù hợp.
+**Using `transformDeferred` to mutate shared state.** State that must be isolated per subscriber should be created inside the deferred function or inside an appropriately deferred source.
 
-**Gọi subscribe bên trong hàm biến đổi.** Việc đó tạo subscription phụ và tách nó khỏi backpressure, lỗi và cancellation của pipeline chính.
+**Calling `subscribe` inside a transformation function.** Doing so creates a side subscription and detaches it from the main pipeline's backpressure, errors, and cancellation.
 
-**Đóng gói quá nhiều trách nhiệm vào một Function.** Một phép biến đổi khổng lồ khó tái sử dụng và kiểm thử. Chia theo chính sách nghiệp vụ, rồi ghép theo thứ tự cần thiết.
+**Packing too many responsibilities into one `Function`.** A monolithic transformation is hard to reuse and test. Split by business policy, then compose in the needed order.
 
-**Cho rằng mọi lỗi đều nên được fallback giống nhau.** Lỗi nghiệp vụ, lỗi dữ liệu và lỗi hạ tầng có ý nghĩa khác nhau. Chọn onErrorMap, onErrorResume hoặc truyền lỗi tiếp tùy hợp đồng của tầng gọi.
+**Assuming every error should fall back the same way.** Business errors, data errors, and infrastructure errors have different meanings. Choose `onErrorMap`, `onErrorResume`, or propagate the error depending on the caller's contract.
 
-## 13. Checklist trước khi tái sử dụng một phép biến đổi
+## 13. Checklist Before Reusing a Transformation
 
-Trước khi đưa một chuỗi toán tử vào thư viện dùng chung, hãy xác định:
+Before putting an operator chain into a shared library, determine:
 
-1. Phép biến đổi nhận kiểu publisher nào và trả về kiểu nào?
-2. Các bước trong hàm có cùng một trách nhiệm nghiệp vụ không?
-3. Hàm được áp dụng lúc assembly hay cần được tạo riêng theo subscriber?
-4. Có trạng thái mutable nào được giữ lại giữa các subscription không?
-5. Hàm có giữ nguyên backpressure và cancellation bằng cách trả về publisher không?
-6. Lỗi được truyền tiếp, chuyển đổi hay fallback theo chính sách nào?
-7. Có gọi subscribe hoặc thực hiện thao tác blocking bên trong hàm không?
-8. StepVerifier đã kiểm tra đầu ra, lỗi và hành vi theo từng subscription chưa?
+1. Which publisher type does the transformation accept and which type does it return?
+2. Do the steps in the function belong to the same business responsibility?
+3. Should the function be applied at assembly time or created per subscriber?
+4. Is any mutable state retained across subscriptions?
+5. Does the function preserve backpressure and cancellation by returning the publisher?
+6. What policy governs errors: forwarded, mapped, or fallen back?
+7. Are there any `subscribe` calls or blocking operations inside the function?
+8. Has `StepVerifier` verified outputs, errors, and per-subscription behavior?
 
-Khi dùng transform để đặt tên cho một chuỗi toán tử và transformDeferred cho logic cần tạo riêng theo subscription, các pipeline Mono và Flux trở nên dễ đọc, nhất quán và dễ kiểm thử. Phép biến đổi tái sử dụng vẫn giữ nguyên mô hình reactive: publisher mô tả công việc, subscriber quyết định thời điểm tiêu thụ, còn backpressure và cancellation được truyền qua cùng một chuỗi publisher.
+When using `transform` to name an operator chain and `transformDeferred` for logic that must be created per subscription, `Mono` and `Flux` pipelines become readable, consistent, and easy to test. Reusable transformations preserve the reactive model: the publisher describes the work, the subscriber decides when to consume, and backpressure and cancellation flow through the same publisher chain.

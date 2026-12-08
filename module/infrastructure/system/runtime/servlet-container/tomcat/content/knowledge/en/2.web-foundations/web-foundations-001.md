@@ -1,46 +1,46 @@
-# Từ URL trên trình duyệt đến ứng dụng Servlet
+# From Browser URL to Servlet Application
 
-Khi người dùng nhập một địa chỉ vào trình duyệt và nhấn Enter, trình duyệt phải biến địa chỉ đó thành một yêu cầu mạng, gửi yêu cầu đến máy chủ, nhận phản hồi HTTP rồi hiển thị kết quả. Với ứng dụng Java chạy trên Apache Tomcat, yêu cầu đi qua nhiều lớp: mạng và TLS, Tomcat Connector, bộ định tuyến của Catalina, web application, filter chain và cuối cùng là Servlet xử lý nghiệp vụ.
+When a user enters an address into a browser and presses Enter, the browser must turn that address into a network request, send the request to the server, receive an HTTP response, and render the result. For a Java application running on Apache Tomcat, the request passes through multiple layers: network and TLS, the Tomcat Connector, Catalina's router, the web application, the filter chain, and finally the Servlet handling business logic.
 
-Hiểu được đường đi này giúp ta trả lời những câu hỏi thường gặp khi vận hành: Vì sao trình duyệt báo không kết nối được dù ứng dụng vẫn chạy? Vì sao một URL trả về 404 trong khi WAR đã triển khai? Vì sao request vào đúng ứng dụng nhưng không đến Servlet mong đợi? Vì sao một request chậm có thể chiếm thread của Tomcat? Bài viết lần theo một request từ địa chỉ trên thanh trình duyệt đến phương thức doGet() hoặc doPost() của Servlet, rồi theo chiều ngược lại đến trình duyệt.
+Understanding this path helps answer common operational questions: Why does the browser report that it cannot connect even though the application is running? Why does a URL return 404 when the WAR is already deployed? Why does a request reach the right application but not the expected Servlet? Why can a slow request tie up a Tomcat thread? This article traces a request from the address in the browser bar to the Servlet's `doGet()` or `doPost()` method, and then back to the browser.
 
-## 1. Phân tích URL trước khi gửi request
+## 1. Parsing the URL before sending the request
 
-Một URL thông dụng có dạng:
+A typical URL looks like this:
 
 ~~~text
 https://app.example.com:8443/shop/orders/42?expand=items#details
 ~~~
 
-Các thành phần có ý nghĩa khác nhau:
+The components have different meanings:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| Scheme | https | Chọn giao thức và cách thiết lập kết nối bảo mật |
-| Host | app.example.com | Tên máy chủ cần phân giải qua DNS |
-| Port | 8443 | Cổng dịch vụ; HTTPS thường dùng 443, HTTP thường dùng 80 |
-| Path | /shop/orders/42 | Đường dẫn tài nguyên hoặc endpoint |
-| Query | expand=items | Dữ liệu bổ sung trong URL, bắt đầu sau dấu ? |
-| Fragment | details | Vị trí hoặc trạng thái phía trình duyệt, bắt đầu sau dấu # |
+| Scheme | https | Selects the protocol and how the secure connection is established |
+| Host | app.example.com | Server name to resolve via DNS |
+| Port | 8443 | Service port; HTTPS typically uses 443, HTTP typically uses 80 |
+| Path | /shop/orders/42 | Resource or endpoint path |
+| Query | expand=items | Additional data in the URL, starting after the `?` |
+| Fragment | details | Browser-side position or state, starting after the `#` |
 
-Fragment không được gửi trong HTTP request. Trình duyệt có thể dùng #details để cuộn đến một phần tử hoặc để ứng dụng JavaScript quản lý trạng thái, nhưng Tomcat và Servlet không nhận được fragment này. Phần path và query mới là phần liên quan trực tiếp đến định tuyến request phía máy chủ.
+The fragment is not sent in the HTTP request. The browser may use `#details` to scroll to an element or let a JavaScript application manage state, but Tomcat and the Servlet do not receive this fragment. The path and query are the parts directly involved in server-side request routing.
 
-URL cũng không đồng nghĩa với một đường dẫn file trên máy chủ. Ví dụ /shop/orders/42 không có nghĩa Tomcat phải tìm file orders/42 trong thư mục triển khai. Đường dẫn đó có thể được ánh xạ đến một Servlet, filter, tài nguyên tĩnh hoặc một endpoint do framework đăng ký.
+A URL is also not synonymous with a file path on the server. For example, `/shop/orders/42` does not mean Tomcat must look for a file `orders/42` in the deployment directory. That path may be mapped to a Servlet, a filter, a static resource, or an endpoint registered by a framework.
 
-## 2. Từ trình duyệt đến kết nối mạng
+## 2. From browser to network connection
 
-Trước khi gửi HTTP request, trình duyệt cần xác định máy chủ và thiết lập kết nối phù hợp.
+Before sending an HTTP request, the browser needs to locate the server and establish an appropriate connection.
 
-1. **Phân giải DNS:** Trình duyệt hoặc hệ điều hành tra cứu địa chỉ IP tương ứng với app.example.com. Kết quả có thể đến từ cache, DNS resolver của hệ điều hành hoặc DNS server.
-2. **Thiết lập kết nối:** Với HTTP/1.1 hoặc HTTP/2 chạy trên TCP, client thực hiện TCP handshake đến IP và port đích. Một số hệ thống có reverse proxy hoặc load balancer nằm giữa trình duyệt và Tomcat.
-3. **Thiết lập TLS nếu dùng HTTPS:** Client và server thương lượng phiên bản TLS, cipher suite, xác thực chứng chỉ và tạo khóa phiên. ALPN có thể được dùng để thương lượng HTTP/2 hoặc HTTP/1.1.
-4. **Gửi HTTP request:** Sau khi có kênh truyền phù hợp, trình duyệt gửi method, đường dẫn, header và có thể cả body.
+1. **DNS resolution:** The browser or operating system looks up the IP address corresponding to `app.example.com`. The result may come from cache, the operating system's DNS resolver, or a DNS server.
+2. **Connection establishment:** With HTTP/1.1 or HTTP/2 running over TCP, the client performs a TCP handshake to the target IP and port. Some systems have a reverse proxy or load balancer sitting between the browser and Tomcat.
+3. **TLS establishment when using HTTPS:** The client and server negotiate the TLS version and cipher suite, verify the certificate, and generate session keys. ALPN may be used to negotiate HTTP/2 or HTTP/1.1.
+4. **Sending the HTTP request:** Once a suitable transport channel is established, the browser sends the method, path, headers, and possibly a body.
 
-Trong môi trường production, kết nối TLS thường kết thúc ở một trong hai nơi: tại Tomcat hoặc tại reverse proxy/load balancer. Nếu proxy giải mã HTTPS rồi chuyển tiếp HTTP nội bộ đến Tomcat, Tomcat nhìn thấy kết nối nội bộ đó. Khi cần ứng dụng nhận biết scheme gốc là HTTPS, quản trị viên phải cấu hình cơ chế chuyển tiếp thông tin proxy đáng tin cậy, chẳng hạn RemoteIpValve và các header được proxy kiểm soát. Không nên tin mọi header X-Forwarded-* từ client Internet.
+In production environments, the TLS connection typically terminates in one of two places: at Tomcat or at the reverse proxy/load balancer. If the proxy decrypts HTTPS and then forwards internal HTTP to Tomcat, Tomcat sees that internal connection. When the application needs to recognize that the original scheme was HTTPS, administrators must configure a trusted proxy information forwarding mechanism, such as `RemoteIpValve` and headers controlled by the proxy. You should not trust arbitrary `X-Forwarded-*` headers from Internet clients.
 
-### HTTP/1.1 và HTTP/2 biểu diễn request khác nhau
+### HTTP/1.1 and HTTP/2 represent requests differently
 
-Với HTTP/1.1, một request thường có request line, header và body:
+With HTTP/1.1, a request typically has a request line, headers, and a body:
 
 ~~~http
 GET /shop/orders/42?expand=items HTTP/1.1
@@ -50,15 +50,15 @@ Cookie: JSESSIONID=abc123
 
 ~~~
 
-HTTP/2 không gửi request line dạng văn bản như trên. Thay vào đó, thông tin tương đương được biểu diễn bằng các pseudo-header như :method, :scheme, :authority và :path. HTTP/2 còn cho phép nhiều stream đồng thời trên một kết nối. Vì vậy, không nên suy luận rằng mỗi request luôn tương ứng với một TCP connection riêng.
+HTTP/2 does not send a text-based request line as shown above. Instead, the equivalent information is represented by pseudo-headers such as `:method`, `:scheme`, `:authority`, and `:path`. HTTP/2 also allows multiple concurrent streams over a single connection. Therefore, you should not assume that every request always corresponds to its own dedicated TCP connection.
 
-Khi có reverse proxy, request mà Tomcat nhận được có thể khác request mà trình duyệt gửi: proxy có thể kết thúc TLS, thay đổi header, thêm thông tin client gốc, nén hoặc chuyển tiếp request đến một backend khác. Khi điều tra lỗi, cần xác định rõ đang quan sát request ở phía trình duyệt, proxy hay Tomcat.
+When there is a reverse proxy, the request Tomcat receives may differ from the request the browser sent: the proxy may terminate TLS, modify headers, add original client information, compress data, or forward the request to a different backend. When investigating issues, you need to identify clearly whether you are observing the request at the browser, the proxy, or Tomcat.
 
-## 3. Tomcat tiếp nhận request qua Connector
+## 3. Tomcat receives the request via a Connector
 
-Tomcat là servlet container. Nó cung cấp môi trường thực thi Servlet, quản lý web application, ánh xạ URL, vòng đời component và giao tiếp HTTP. Tomcat không tự hiểu ý nghĩa nghiệp vụ của /orders/42; nhiệm vụ của nó là chuyển request đến đúng thành phần trong ứng dụng.
+Tomcat is a servlet container. It provides the Servlet execution environment, manages web applications, maps URLs, manages component lifecycles, and handles HTTP communication. Tomcat does not inherently understand the business meaning of `/orders/42`; its job is to route the request to the right component in the application.
 
-Trong Tomcat, **Connector** là điểm tiếp nhận kết nối từ bên ngoài. Một cấu hình đơn giản trong conf/server.xml có thể khai báo HTTP Connector như sau:
+In Tomcat, the **Connector** is the entry point for external connections. A simple configuration in `conf/server.xml` may declare an HTTP Connector like this:
 
 ~~~xml
 <Connector
@@ -68,22 +68,22 @@ Trong Tomcat, **Connector** là điểm tiếp nhận kết nối từ bên ngo�
     redirectPort="8443" />
 ~~~
 
-Đây là ví dụ minh họa cấu hình HTTP/1.1 dùng NIO; giá trị thực tế cần căn cứ phiên bản Tomcat, hạ tầng và yêu cầu vận hành. Không nên sao chép nguyên cấu hình mẫu vào production mà không đánh giá giới hạn kết nối, timeout, TLS, proxy và tải dự kiến.
+This is an illustrative example of an HTTP/1.1 configuration using NIO; actual values must be based on the Tomcat version, infrastructure, and operational requirements. Do not copy a sample configuration directly into production without evaluating connection limits, timeouts, TLS, proxies, and expected load.
 
-Một Connector gồm các thành phần phối hợp:
+A Connector consists of cooperating components:
 
-- **ProtocolHandler** điều phối việc xử lý một giao thức, chẳng hạn HTTP/1.1.
-- **Endpoint** quản lý socket và cơ chế I/O. Với NIO, Tomcat có thể dùng acceptor để nhận kết nối, poller để theo dõi sự kiện I/O và worker thread để xử lý công việc.
-- **Processor** phân tích dữ liệu giao thức, xây dựng thông tin request/response ở tầng HTTP.
-- **Coyote Adapter** nối tầng giao thức Coyote với tầng container Catalina.
+- **ProtocolHandler** coordinates the processing of a protocol, such as HTTP/1.1.
+- **Endpoint** manages sockets and the I/O mechanism. With NIO, Tomcat may use an acceptor to accept connections, a poller to monitor I/O events, and worker threads to process work.
+- **Processor** parses protocol data and constructs request/response information at the HTTP layer.
+- **Coyote Adapter** connects the Coyote protocol layer to the Catalina container layer.
 
-Tên và chi tiết triển khai nội bộ có thể thay đổi theo phiên bản hoặc loại Connector. Điều quan trọng về mặt vận hành là Connector quản lý việc nhận kết nối và chuyển dữ liệu HTTP vào container. Với NIO, không nên hình dung Tomcat bắt buộc dành một worker thread cho toàn bộ thời gian tồn tại của từng socket; việc theo dõi I/O và xử lý request được phối hợp giữa các thành phần.
+Internal names and implementation details may vary by version or Connector type. Operationally, what matters is that the Connector manages accepting connections and passing HTTP data into the container. With NIO, you should not imagine that Tomcat must dedicate one worker thread for the entire lifetime of each socket; I/O monitoring and request processing are coordinated across components.
 
-Connector còn đặt ra các giới hạn và timeout ảnh hưởng đến request, ví dụ kích thước header, số lượng header, thời gian chờ đọc dữ liệu và kích thước body ở các tầng liên quan. Khi request bị từ chối trước khi vào ứng dụng, cần kiểm tra log Connector và cấu hình giới hạn thay vì chỉ tìm lỗi trong mã Servlet.
+The Connector also enforces limits and timeouts that affect requests, such as header size, header count, read wait timeouts, and body size at the relevant layers. When a request is rejected before reaching the application, check the Connector logs and limit configurations rather than looking only for bugs in Servlet code.
 
-## 4. Catalina định tuyến qua Server, Service, Engine, Host, Context và Wrapper
+## 4. Catalina routes through Server, Service, Engine, Host, Context, and Wrapper
 
-Sau khi tầng giao thức phân tích request, Tomcat chuyển request vào Catalina để xác định web application và Servlet đích. Cấu trúc container thường được mô tả như sau:
+After the protocol layer parses the request, Tomcat hands the request to Catalina to determine the target web application and Servlet. The container hierarchy is typically described as follows:
 
 ~~~text
 Server
@@ -91,52 +91,52 @@ Server
     ├── Connector(s)
     └── Engine
         └── Host
-            └── Context (một web application)
-                └── Wrapper (một Servlet)
+            └── Context (a web application)
+                └── Wrapper (a Servlet)
 ~~~
 
-Ý nghĩa của từng lớp:
+Role of each layer:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Server | Đối tượng Tomcat cấp cao nhất, quản lý các Service |
-| Service | Kết nối một Engine với một hoặc nhiều Connector |
-| Connector | Nhận và xử lý giao thức kết nối |
-| Engine | Tiếp nhận request từ Connector và chọn virtual host |
-| Host | Đại diện một virtual host, thường gắn với hostname |
-| Context | Đại diện một web application đã triển khai |
-| Wrapper | Đại diện một Servlet cụ thể trong Context |
+| Server | Top-level Tomcat object managing Services |
+| Service | Connects an Engine to one or more Connectors |
+| Connector | Receives and processes connection protocols |
+| Engine | Receives requests from Connectors and selects the virtual host |
+| Host | Represents a virtual host, typically associated with a hostname |
+| Context | Represents a deployed web application |
+| Wrapper | Represents a specific Servlet within a Context |
 
-### Bước 1: Chọn virtual host
+### Step 1: Select the virtual host
 
-Tomcat dùng thông tin host của request để chọn Host phù hợp trong Engine. Một Engine có thể chứa nhiều Host, cho phép cùng một Tomcat phục vụ nhiều hostname. Với HTTP/1.1, hostname thường nằm trong header Host; với HTTP/2, thông tin tương đương nằm trong :authority.
+Tomcat uses the request's host information to select the matching Host within the Engine. An Engine can contain multiple Hosts, allowing a single Tomcat instance to serve multiple hostnames. In HTTP/1.1, the hostname is usually in the `Host` header; in HTTP/2, the equivalent information is in `:authority`.
 
-Nếu hostname không khớp cấu hình, request có thể đi vào Host mặc định hoặc bị xử lý theo cấu hình của Engine. Vì vậy, một ứng dụng triển khai thành công vẫn có thể không được truy cập như mong đợi nếu DNS, header Host hoặc cấu hình virtual host không đúng.
+If the hostname does not match the configuration, the request may go to the default Host or be handled according to the Engine's configuration. Therefore, a successfully deployed application may still be inaccessible as expected if DNS, the `Host` header, or the virtual host configuration is incorrect.
 
-### Bước 2: Chọn web application (Context)
+### Step 2: Select the web application (Context)
 
-Mỗi web application được Tomcat quản lý như một Context. Context thường được xác định bởi context path:
+Each web application is managed by Tomcat as a Context. A Context is typically identified by a context path:
 
-- Ứng dụng ROOT thường có context path rỗng, vì vậy URL bắt đầu ngay bằng /.
-- Ứng dụng triển khai với context path /shop nhận các URL bắt đầu bằng /shop.
-- Tên WAR thường tham gia vào việc xác định context path khi dùng quy tắc triển khai mặc định, nhưng có thể được thay đổi bằng cấu hình Context hoặc cách triển khai khác.
+- The `ROOT` application usually has an empty context path, so URLs start directly with `/`.
+- An application deployed with context path `/shop` receives URLs starting with `/shop`.
+- The WAR name usually participates in determining the context path when using default deployment rules, though it can be changed via Context configuration or other deployment methods.
 
-Giả sử ứng dụng có context path /shop, request URI /shop/orders/42 thuộc Context của ứng dụng đó. Phần /shop được dùng để chọn ứng dụng; nó không phải một phần của servlet mapping bên trong ứng dụng.
+Suppose an application has context path `/shop`; the request URI `/shop/orders/42` belongs to that application's Context. The `/shop` portion is used to select the application; it is not part of the servlet mapping inside the application.
 
-### Bước 3: Chọn Servlet (Wrapper)
+### Step 3: Select the Servlet (Wrapper)
 
-Sau khi chọn Context, Tomcat so khớp phần đường dẫn còn lại với các servlet mapping đã đăng ký trong ứng dụng. Các kiểu mapping phổ biến gồm:
+After selecting the Context, Tomcat matches the remaining path against the servlet mappings registered in the application. Common mapping types include:
 
-| Kiểu mapping | Ví dụ | Request phù hợp |
+| Mapping type | Example | Matching requests |
 |---|---|---|
-| Exact mapping | /health | Chỉ đường dẫn /health |
-| Path mapping | /orders/* | /orders, /orders/42, /orders/42/items |
-| Extension mapping | *.jsp | Các đường dẫn có phần mở rộng .jsp |
-| Default mapping | / | Các request không khớp mapping cụ thể khác |
+| Exact mapping | /health | Only the path `/health` |
+| Path mapping | /orders/* | `/orders`, `/orders/42`, `/orders/42/items` |
+| Extension mapping | *.jsp | Paths with the `.jsp` extension |
+| Default mapping | / | Requests that do not match another specific mapping |
 
-Quy tắc lựa chọn ưu tiên mapping cụ thể hơn: exact mapping được xét trước, tiếp theo là path mapping khớp dài nhất, rồi extension mapping và cuối cùng là default mapping. Đây là lý do /orders/* có thể nhận /orders/42, trong khi một mapping chính xác /health chỉ nhận đúng /health.
+Selection rules prioritize more specific mappings: exact mapping is evaluated first, followed by longest-matching path mapping, then extension mapping, and finally default mapping. This is why `/orders/*` can receive `/orders/42`, while an exact mapping `/health` only receives `/health`.
 
-Ví dụ đăng ký Servlet bằng annotation:
+Example of registering a Servlet using an annotation:
 
 ~~~java
 import jakarta.servlet.annotation.WebServlet;
@@ -158,48 +158,48 @@ public class OrderServlet extends HttpServlet {
 }
 ~~~
 
-Ví dụ dùng namespace jakarta.servlet, phù hợp với các dòng Tomcat hỗ trợ Jakarta Servlet. Tomcat 9 và các phiên bản cũ hơn dùng namespace javax.servlet; mã nguồn và thư viện phải đồng bộ với phiên bản container, không thể chỉ đổi cấu hình để trộn hai namespace.
+The example uses the `jakarta.servlet` namespace, suitable for Tomcat versions that support Jakarta Servlet. Tomcat 9 and older versions use the `javax.servlet` namespace; source code and libraries must align with the container version, and you cannot mix the two namespaces merely by changing configuration.
 
-## 5. Phân biệt contextPath, servletPath, pathInfo và requestURI
+## 5. Distinguishing contextPath, servletPath, pathInfo, and requestURI
 
-Đây là nhóm thuộc tính thường gây nhầm lẫn khi debug định tuyến. Với request:
+This is a group of properties that often causes confusion when debugging routing. For the request:
 
 ~~~text
 GET /shop/orders/42?expand=items
 ~~~
 
-và ứng dụng có context path /shop, Servlet được ánh xạ bằng /orders/*, các giá trị thường là:
+with an application whose context path is `/shop` and a Servlet mapped to `/orders/*`, the values are typically:
 
-| API | Giá trị | Giải thích |
+| API | Value | Explanation |
 |---|---|---|
-| getRequestURI() | /shop/orders/42 | Request URI trên máy chủ, không gồm query string |
-| getContextPath() | /shop | Phần đường dẫn xác định web application |
-| getServletPath() | /orders | Phần đường dẫn đã khớp servlet mapping |
-| getPathInfo() | /42 | Phần còn lại sau path mapping |
-| getQueryString() | expand=items | Query string nguyên dạng |
+| getRequestURI() | /shop/orders/42 | Request URI on the server, excluding the query string |
+| getContextPath() | /shop | Path portion identifying the web application |
+| getServletPath() | /orders | Path portion that matched the servlet mapping |
+| getPathInfo() | /42 | Remaining portion after the path mapping |
+| getQueryString() | expand=items | Raw query string |
 | getMethod() | GET | HTTP method |
 
-Giá trị cụ thể của servletPath và pathInfo phụ thuộc kiểu mapping. Với exact mapping hoặc extension mapping, pathInfo thường là null. Khi debug, nên ghi log riêng từng giá trị thay vì tự cắt chuỗi URL bằng các thao tác substring().
+The exact values of `servletPath` and `pathInfo` depend on the mapping type. With exact mapping or extension mapping, `pathInfo` is typically `null`. When debugging, log each value separately instead of slicing URL strings manually with `substring()`.
 
-## 6. Các thành phần trong ứng dụng chạy trước Servlet
+## 6. In-application components that run before the Servlet
 
-Request đã đến đúng Context và được xác định Servlet đích vẫn có thể đi qua các thành phần khác trước khi gọi Servlet.
+A request that has reached the right Context and resolved its target Servlet may still pass through other components before the Servlet is invoked.
 
-### Container Pipeline và Valve
+### Container Pipeline and Valve
 
-Tomcat có pipeline ở các cấp container như Engine, Host, Context và Wrapper. Các Valve tham gia xử lý request trong pipeline. Một số Valve phục vụ access log, xác thực, kiểm soát truy cập hoặc điều chỉnh thông tin request. Valve là cơ chế của Tomcat, khác với Filter thuộc Servlet API.
+Tomcat has pipelines at container levels such as Engine, Host, Context, and Wrapper. Valves participate in request processing within the pipeline. Some Valves handle access logging, authentication, access control, or request information adjustment. Valves are a Tomcat-specific mechanism, distinct from Filters in the Servlet API.
 
 ### Filter Chain
 
-Filter của ứng dụng có thể kiểm tra hoặc biến đổi request/response trước và sau Servlet. Các ứng dụng thường dùng filter cho:
+Application Filters can inspect or transform the request/response before and after the Servlet. Applications commonly use filters for:
 
-- xác thực và phân quyền ở mức ứng dụng;
-- ghi log correlation ID, thời gian xử lý hoặc thông tin request;
-- kiểm tra encoding, CORS hoặc header bảo mật;
-- nén, giới hạn hoặc chuẩn hóa dữ liệu;
-- chuyển hướng hoặc chặn request không hợp lệ.
+- application-level authentication and authorization;
+- logging correlation IDs, processing time, or request details;
+- checking encoding, CORS, or security headers;
+- compressing, rate-limiting, or normalizing data;
+- redirecting or blocking invalid requests.
 
-Một filter thường gọi chain.doFilter(request, response) để chuyển quyền xử lý sang filter tiếp theo hoặc Servlet. Nếu filter không gọi phương thức này, request có thể kết thúc ngay tại filter đó.
+A filter typically calls `chain.doFilter(request, response)` to pass control to the next filter or the Servlet. If the filter does not call this method, the request may terminate right at that filter.
 
 ~~~java
 public class RequestLogFilter implements jakarta.servlet.Filter {
@@ -220,22 +220,22 @@ public class RequestLogFilter implements jakarta.servlet.Filter {
 }
 ~~~
 
-Filter có thể được ánh xạ theo URL pattern hoặc servlet name và theo dispatcher type như REQUEST, FORWARD, INCLUDE, ERROR hoặc ASYNC. Thứ tự filter phải được cấu hình có chủ đích, đặc biệt khi filter xác thực, ghi log và xử lý lỗi phụ thuộc lẫn nhau.
+Filters can be mapped by URL pattern or servlet name and by dispatcher types such as `REQUEST`, `FORWARD`, `INCLUDE`, `ERROR`, or `ASYNC`. Filter ordering must be configured intentionally, especially when authentication, logging, and error-handling filters depend on one another.
 
-## 7. Servlet nhận request và thực thi theo vòng đời
+## 7. The Servlet receives the request and executes according to its lifecycle
 
-Servlet container quản lý việc tạo, khởi tạo, gọi và hủy Servlet. Một Servlet thông thường có vòng đời:
+The servlet container manages the creation, initialization, invocation, and destruction of Servlets. A typical Servlet has the following lifecycle:
 
-1. **Nạp lớp và tạo instance:** Container nạp class và tạo đối tượng Servlet khi cần hoặc khi khởi động nếu được cấu hình load-on-startup.
-2. **Khởi tạo:** Container gọi init() một lần cho instance đó, truyền ServletConfig để Servlet đọc cấu hình khởi tạo.
-3. **Phục vụ request:** Với mỗi request phù hợp, container gọi service(). HttpServlet phân phối theo HTTP method đến doGet(), doPost(), doPut(), doDelete() và các phương thức tương ứng.
-4. **Hủy:** Khi ứng dụng bị dừng, reload hoặc undeploy, container gọi destroy() để Servlet giải phóng tài nguyên.
+1. **Class loading and instantiation:** The container loads the class and creates a Servlet object on demand or at startup if `load-on-startup` is configured.
+2. **Initialization:** The container calls `init()` once for that instance, passing `ServletConfig` so the Servlet can read initialization parameters.
+3. **Serving requests:** For each matching request, the container calls `service()`. `HttpServlet` dispatches based on HTTP method to `doGet()`, `doPost()`, `doPut()`, `doDelete()`, and corresponding methods.
+4. **Destruction:** When the application is stopped, reloaded, or undeployed, the container calls `destroy()` so the Servlet can release resources.
 
-Một instance Servlet thường có thể được nhiều request thread gọi đồng thời. Vì vậy, không nên lưu dữ liệu riêng của một request trong field mutable dùng chung của Servlet.
+A single Servlet instance can typically be called concurrently by multiple request threads. Therefore, you should not store per-request data in shared mutable fields of the Servlet.
 
 ~~~java
 public class CounterServlet extends jakarta.servlet.http.HttpServlet {
-    // Sai trong ứng dụng đồng thời: mọi request cùng sửa biến này.
+    // Wrong in concurrent applications: every request modifies this variable.
     private int requestCount = 0;
 
     @Override
@@ -249,21 +249,21 @@ public class CounterServlet extends jakarta.servlet.http.HttpServlet {
 }
 ~~~
 
-Ví dụ trên minh họa trạng thái dùng chung có thể bị race condition; kết quả tăng biến không an toàn khi nhiều thread truy cập. Nếu cần bộ đếm dùng chung, phải dùng cơ chế đồng bộ phù hợp hoặc đưa trạng thái sang thành phần chuyên trách. Dữ liệu chỉ thuộc một request nên đặt trong biến local, request attribute hoặc object có vòng đời phù hợp.
+The example above illustrates shared state susceptible to race conditions; incrementing the variable is unsafe when accessed by multiple threads. If a shared counter is needed, appropriate synchronization must be used or the state must be moved to a dedicated component. Data belonging only to a single request should be placed in local variables, request attributes, or objects with an appropriate lifecycle.
 
-### Đọc dữ liệu request
+### Reading request data
 
-HttpServletRequest cung cấp thông tin method, URI, header, cookie, parameter, body, địa chỉ client và session. Cần phân biệt:
+`HttpServletRequest` provides method, URI, headers, cookies, parameters, body, client address, and session information. It is important to distinguish:
 
-- Query parameter đến từ phần query string của URL.
-- Form parameter có thể đến từ body của form theo kiểu mã hóa mà Servlet container hỗ trợ.
-- JSON hoặc payload tùy chỉnh thường được đọc từ getInputStream() hoặc getReader().
+- Query parameters come from the URL's query string.
+- Form parameters can come from the form body in an encoding format supported by the Servlet container.
+- JSON or custom payloads are typically read from `getInputStream()` or `getReader()`.
 
-Không nên đọc body một cách tùy tiện ở nhiều nơi. getReader() và getInputStream() là hai cách đọc body loại trừ nhau trong Servlet API; việc gọi getParameter() cũng có thể khiến container phân tích body của form. Nếu filter và Servlet đều cần đọc body, hãy thiết kế wrapper có khả năng cache body hoặc thống nhất một nơi chịu trách nhiệm đọc.
+Do not read the body indiscriminately in multiple places. `getReader()` and `getInputStream()` are mutually exclusive ways of reading the body in the Servlet API; calling `getParameter()` may also cause the container to parse the form body. If both a filter and a Servlet need to read the body, design a wrapper capable of caching the body or agree on a single component responsible for reading it.
 
-### Tạo response
+### Creating the response
 
-Servlet ghi status, header và body qua HttpServletResponse. Nên thiết lập status và header trước khi body được commit:
+The Servlet writes the status, headers, and body via `HttpServletResponse`. Status and headers should be set before the body is committed:
 
 ~~~java
 response.setStatus(HttpServletResponse.SC_OK);
@@ -272,31 +272,31 @@ response.setCharacterEncoding("UTF-8");
 response.getWriter().write("{\"id\":42,\"status\":\"ready\"}");
 ~~~
 
-Trong ứng dụng thực tế, nên dùng thư viện JSON thay vì tự ghép chuỗi. Cần chọn Content-Type đúng với định dạng trả về và thiết lập encoding nhất quán. Sau khi response đã commit, việc thay đổi status hoặc header có thể không còn hiệu lực.
+In real applications, use a JSON library instead of concatenating strings manually. Choose the `Content-Type` appropriate for the returned format and set the encoding consistently. Once the response is committed, changing the status or headers may no longer take effect.
 
-## 8. Session và cookie trong luồng request
+## 8. Sessions and cookies in the request flow
 
-HTTP về bản chất không lưu trạng thái giữa các request. Khi ứng dụng cần nhận biết nhiều request thuộc cùng một phiên làm việc, Servlet API cung cấp HttpSession.
+HTTP is inherently stateless between requests. When an application needs to recognize multiple requests belonging to the same user session, the Servlet API provides `HttpSession`.
 
-Khi ứng dụng tạo hoặc truy cập session, Tomcat thường dùng cookie JSESSIONID để gửi session identifier về trình duyệt. Trình duyệt gửi cookie đó ở các request tiếp theo trong phạm vi cookie có hiệu lực. Ví dụ:
+When an application creates or accesses a session, Tomcat typically uses the `JSESSIONID` cookie to send the session identifier back to the browser. The browser sends that cookie on subsequent requests within the cookie's effective scope. For example:
 
 ~~~http
 Set-Cookie: JSESSIONID=abc123; Path=/shop; HttpOnly; Secure
 ~~~
 
-Request tiếp theo có thể chứa:
+A subsequent request may contain:
 
 ~~~http
 Cookie: JSESSIONID=abc123
 ~~~
 
-Session không nhất thiết được tạo cho mọi request. request.getSession() tạo session nếu chưa có; request.getSession(false) chỉ lấy session hiện tại và trả về null nếu chưa tồn tại. Cần cân nhắc thời gian sống, dữ liệu lưu trong session, cấu hình cookie Secure, HttpOnly, SameSite và hành vi khi người dùng tắt cookie. Không đưa session ID hoặc thông tin xác thực vào URL vì URL có thể xuất hiện trong lịch sử trình duyệt, log và header referrer.
+A session is not necessarily created for every request. `request.getSession()` creates a session if one does not exist; `request.getSession(false)` only retrieves the current session and returns `null` if none exists. Consider session lifetime, data stored in the session, `Secure`, `HttpOnly`, and `SameSite` cookie attributes, and behavior when users disable cookies. Do not put session IDs or authentication credentials in URLs, as URLs can appear in browser history, logs, and referrer headers.
 
-## 9. Response quay về trình duyệt
+## 9. The response returns to the browser
 
-Sau khi Servlet và các filter hoàn tất, response đi ngược qua pipeline của Tomcat, qua tầng giao thức của Connector rồi được ghi lên kết nối mạng. Nếu có reverse proxy, proxy tiếp tục chuyển response về client.
+After the Servlet and filters finish, the response travels back through Tomcat's pipeline, through the Connector's protocol layer, and is written to the network connection. If there is a reverse proxy, the proxy forwards the response back to the client.
 
-Response HTTP thường gồm status code, header và body. Ví dụ:
+An HTTP response typically consists of a status code, headers, and a body. For example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -306,21 +306,21 @@ Content-Length: 24
 {"id":42,"status":"ready"}
 ~~~
 
-Tomcat có thể quản lý keep-alive để tái sử dụng kết nối, xử lý chunked transfer encoding với HTTP/1.1 khi phù hợp, hoặc truyền dữ liệu theo cơ chế framing của HTTP/2. Với HTTPS, dữ liệu được mã hóa qua TLS trên chặng tương ứng. Trình duyệt dựa vào status, header và body để hiển thị trang, cập nhật ứng dụng JavaScript, tải tài nguyên tiếp theo hoặc hiển thị lỗi.
+Tomcat can manage keep-alive to reuse connections, handle chunked transfer encoding with HTTP/1.1 when appropriate, or transmit data via HTTP/2 framing. With HTTPS, data is encrypted via TLS on the corresponding hop. The browser relies on the status, headers, and body to render the page, update a JavaScript application, load subsequent resources, or display an error.
 
-Response có thể được tạo bởi Servlet, filter, trang lỗi cấu hình trong ứng dụng hoặc container khi request không thể được xử lý. Vì vậy, status code là tín hiệu quan trọng nhưng chưa đủ để xác định chính xác lớp gây lỗi; cần kết hợp access log, application log, proxy log và thông tin request.
+A response can be generated by a Servlet, a filter, an error page configured in the application, or the container when a request cannot be processed. Therefore, the status code is an important signal but not enough on its own to pinpoint which layer caused an error; combine access logs, application logs, proxy logs, and request details.
 
-## 10. Theo dõi toàn bộ đường đi bằng một ví dụ
+## 10. Tracing the entire path with an example
 
-Giả sử:
+Suppose:
 
-- Hostname: app.example.com
-- Tomcat nhận HTTP tại port 8080 phía sau reverse proxy HTTPS
-- Context path của ứng dụng: /shop
-- Servlet được ánh xạ bằng /orders/*
-- Trình duyệt gửi GET /shop/orders/42?expand=items
+- Hostname: `app.example.com`
+- Tomcat receives HTTP on port 8080 behind an HTTPS reverse proxy
+- Application context path: `/shop`
+- Servlet mapped to `/orders/*`
+- Browser sends `GET /shop/orders/42?expand=items`
 
-Luồng xử lý có thể tóm tắt như sau:
+The processing flow can be summarized as follows:
 
 ~~~mermaid
 sequenceDiagram
@@ -331,23 +331,23 @@ sequenceDiagram
     participant A as Web Application
     participant S as OrderServlet
 
-    B->>B: Phân giải DNS và thiết lập HTTPS
+    B->>B: Resolve DNS and establish HTTPS
     B->>P: GET /shop/orders/42?expand=items
-    P->>C: Chuyển tiếp HTTP request
-    C->>C: Phân tích giao thức và tạo request
-    C->>E: Chuyển request vào Catalina
-    E->>E: Chọn Host và Context /shop
-    E->>A: Áp dụng pipeline và filter mapping
-    A->>S: Ánh xạ /orders/* và gọi service()/doGet()
-    S-->>A: Tạo status, header và body
-    A-->>E: Hoàn tất filter chain
-    E-->>C: Trả response
-    C-->>P: Ghi response qua kết nối nội bộ
-    P-->>B: Trả HTTPS response
-    B->>B: Đọc response và cập nhật giao diện
+    P->>C: Forward HTTP request
+    C->>C: Parse protocol and create request
+    C->>E: Pass request into Catalina
+    E->>E: Select Host and Context /shop
+    E->>A: Apply pipeline and filter mapping
+    A->>S: Match /orders/* and invoke service()/doGet()
+    S-->>A: Generate status, headers, and body
+    A-->>E: Complete filter chain
+    E-->>C: Return response
+    C-->>P: Write response over internal connection
+    P-->>B: Return HTTPS response
+    B->>B: Read response and update UI
 ~~~
 
-Trong OrderServlet, có thể quan sát các giá trị:
+Inside `OrderServlet`, the following values can be observed:
 
 ~~~java
 String uri = request.getRequestURI();       // /shop/orders/42
@@ -357,62 +357,62 @@ String path = request.getPathInfo();        // /42
 String query = request.getQueryString();    // expand=items
 ~~~
 
-Từ đó, Servlet có thể tách định danh đơn hàng 42 từ phần path info và đọc tùy chọn expand từ query parameter. Trong ứng dụng thực tế, cần kiểm tra định dạng và quyền truy cập trước khi truy vấn dữ liệu; việc URL đã ánh xạ đúng Servlet không có nghĩa người dùng được phép xem tài nguyên đó.
+From there, the Servlet can extract the order identifier `42` from `pathInfo` and read the `expand` option from the query parameter. In real applications, format and access permissions must be validated before querying data; the fact that a URL mapped to the right Servlet does not mean the user is authorized to view that resource.
 
-## 11. Định vị lỗi theo từng chặng
+## 11. Isolating errors stage by stage
 
-Khi một URL không hoạt động, hãy xác định request dừng ở lớp nào. Một số dấu hiệu thường gặp:
+When a URL does not work, determine which layer the request stopped at. Common symptoms include:
 
-| Dấu hiệu | Vị trí cần kiểm tra trước |
+| Symptom | Where to check first |
 |---|---|
-| Không phân giải được hostname | DNS, cấu hình domain, cache DNS |
-| Connection refused hoặc timeout | IP/port, firewall, proxy, Connector, tình trạng process Tomcat |
-| Lỗi chứng chỉ hoặc TLS handshake | Chứng chỉ, hostname, trust chain, cấu hình TLS và proxy |
-| 400 Bad Request | Request không hợp lệ, header hoặc body vượt giới hạn, proxy/Connector |
-| 401 hoặc 403 | Cơ chế xác thực, phân quyền, security constraint, filter hoặc Valve |
-| 404 Not Found | Host, context path, trạng thái deploy, servlet mapping hoặc tài nguyên |
-| 405 Method Not Allowed | Servlet đích không hỗ trợ HTTP method được gửi |
-| 413 Payload Too Large | Giới hạn body ở proxy, Connector hoặc ứng dụng |
-| 500 Internal Server Error | Exception trong filter, Servlet hoặc tầng nghiệp vụ |
-| 502 hoặc 503 từ proxy | Backend Tomcat không sẵn sàng, health check, timeout hoặc quá tải |
+| Cannot resolve hostname | DNS, domain configuration, DNS cache |
+| Connection refused or timeout | IP/port, firewall, proxy, Connector, Tomcat process status |
+| Certificate or TLS handshake error | Certificate, hostname, trust chain, TLS and proxy configuration |
+| 400 Bad Request | Invalid request, header or body exceeding limits, proxy/Connector |
+| 401 or 403 | Authentication mechanism, authorization, security constraint, filter, or Valve |
+| 404 Not Found | Host, context path, deployment status, servlet mapping, or resource |
+| 405 Method Not Allowed | Target Servlet does not support the HTTP method sent |
+| 413 Payload Too Large | Body size limit at proxy, Connector, or application |
+| 500 Internal Server Error | Exception in filter, Servlet, or business logic layer |
+| 502 or 503 from proxy | Tomcat backend unavailable, health check, timeout, or overload |
 
-Một trình tự kiểm tra thực tế:
+A practical inspection sequence:
 
-1. Dùng curl -v để quan sát DNS/kết nối, TLS, request và response ở phía client. Khi cần, thử trực tiếp endpoint nội bộ của proxy hoặc Tomcat trong môi trường được phép.
-2. Xác nhận request đến đúng proxy, đúng backend IP/port và đúng Connector.
-3. Kiểm tra access log để biết Tomcat có nhận request hay không, status nào được trả về và thời gian xử lý.
-4. Xác nhận hostname chọn đúng Host, context path chọn đúng Context và servlet mapping khớp đường dẫn.
-5. Kiểm tra filter, security constraint và log ứng dụng để tìm nơi request bị chặn hoặc phát sinh exception.
-6. Nếu request đến Servlet nhưng chậm, xem thời gian xử lý, thread pool, kết nối cơ sở dữ liệu, gọi dịch vụ ngoài và các thao tác I/O đồng bộ.
+1. Use `curl -v` to observe DNS/connection, TLS, request, and response from the client side. When needed, test the internal endpoint of the proxy or Tomcat directly in an authorized environment.
+2. Confirm the request reaches the right proxy, backend IP/port, and Connector.
+3. Check the access log to see whether Tomcat received the request, what status was returned, and the processing time.
+4. Confirm the hostname selects the right Host, the context path selects the right Context, and the servlet mapping matches the path.
+5. Check filters, security constraints, and application logs to find where the request was blocked or threw an exception.
+6. If the request reaches the Servlet but is slow, examine processing time, thread pool, database connections, external service calls, and synchronous I/O operations.
 
-Ví dụ kiểm tra request:
+Example request check:
 
 ~~~bash
 curl -v "https://app.example.com/shop/orders/42?expand=items"
 ~~~
 
-Khi cần kiểm tra riêng định tuyến theo hostname đến một IP đã biết, có thể dùng tùy chọn --resolve của curl trong môi trường kiểm thử:
+When you need to test hostname-based routing specifically against a known IP, you can use curl's `--resolve` option in a test environment:
 
 ~~~bash
 curl -v --resolve app.example.com:443:203.0.113.10 \
   "https://app.example.com/shop/orders/42?expand=items"
 ~~~
 
-Thao tác này giữ hostname trong URL để TLS SNI và header Host vẫn phản ánh domain cần kiểm tra, đồng thời ép kết nối đến IP chỉ định. Hãy thay địa chỉ ví dụ bằng IP thuộc môi trường bạn được phép kiểm thử.
+This keeps the hostname in the URL so that TLS SNI and the `Host` header still reflect the domain under test, while forcing the connection to the specified IP. Replace the example address with an IP in an environment you are authorized to test.
 
-## 12. Những nguyên tắc cần nhớ khi triển khai và vận hành
+## 12. Key principles for deployment and operations
 
-- **Tách biệt các lớp:** DNS, TLS, proxy, Connector, Catalina, Context, mapping và mã Servlet là các điểm kiểm tra khác nhau. Xác định đúng lớp giúp rút ngắn thời gian xử lý sự cố.
-- **Đừng coi URL path là đường dẫn file:** Servlet mapping có thể chuyển URL đến mã Java; tài nguyên tĩnh mới được phục vụ qua cơ chế resource của ứng dụng.
-- **Quản lý context path rõ ràng:** Khi đổi tên WAR hoặc cấu hình Context, URL công khai có thể thay đổi. Reverse proxy và ứng dụng cần thống nhất đường dẫn.
-- **Thiết kế Servlet an toàn với đa luồng:** Tránh lưu trạng thái request trong field dùng chung; quản lý tài nguyên và timeout có chủ đích.
-- **Tin cậy proxy một cách có kiểm soát:** Chỉ chấp nhận forwarded header từ proxy tin cậy và cấu hình Tomcat để nhận biết scheme/client gốc đúng cách.
-- **Quan sát được từng chặng:** Dùng request ID hoặc correlation ID xuyên suốt proxy, access log và application log; tránh ghi token, mật khẩu, session ID hoặc dữ liệu cá nhân nhạy cảm.
-- **Đồng bộ phiên bản API:** Dùng javax.servlet hay jakarta.servlet đúng với phiên bản Tomcat và dependency của ứng dụng.
-- **Kiểm soát giới hạn và timeout:** Cấu hình kích thước request, timeout, thread pool và giới hạn tài nguyên phù hợp với tải thật; không tăng giới hạn một cách tùy tiện để che lỗi.
+- **Separate the layers:** DNS, TLS, proxy, Connector, Catalina, Context, mapping, and Servlet code are distinct checkpoints. Pinpointing the right layer shortens troubleshooting time.
+- **Do not treat a URL path as a file path:** Servlet mappings can route URLs to Java code; static resources are served through the application's resource mechanism.
+- **Manage context paths explicitly:** Changing a WAR filename or Context configuration can change public URLs. Reverse proxies and applications must agree on paths.
+- **Design thread-safe Servlets:** Avoid storing request state in shared fields; manage resources and timeouts intentionally.
+- **Trust proxies in a controlled way:** Accept forwarded headers only from trusted proxies and configure Tomcat to recognize the original scheme/client properly.
+- **Maintain end-to-end observability:** Use a request ID or correlation ID across proxy, access log, and application logs; avoid logging tokens, passwords, session IDs, or sensitive personal data.
+- **Align API versions:** Use `javax.servlet` or `jakarta.servlet` matching the Tomcat version and application dependencies.
+- **Control limits and timeouts:** Configure request sizes, timeouts, thread pools, and resource limits according to actual load; do not arbitrarily raise limits to mask errors.
 
-## Kết luận
+## Conclusion
 
-Một request từ trình duyệt đến Servlet là một chuỗi xử lý liên tục. Trình duyệt phân giải hostname, thiết lập kết nối và gửi HTTP; Tomcat Connector nhận dữ liệu và chuyển qua Coyote vào Catalina; Engine và Host chọn ứng dụng, Context chọn web application, Wrapper cùng servlet mapping chọn Servlet; Valve và filter thực hiện các bước trung gian; Servlet xử lý request và tạo response. Response quay lại qua các lớp đó để đến trình duyệt.
+A request from a browser to a Servlet is a continuous processing pipeline. The browser resolves the hostname, establishes a connection, and sends HTTP; the Tomcat Connector receives the data and passes it through Coyote into Catalina; Engine and Host select the virtual host, Context selects the web application, and Wrapper together with servlet mapping selects the Servlet; Valves and filters perform intermediate steps; the Servlet processes the request and generates the response. The response travels back through those layers to reach the browser.
 
-Khi nắm rõ từng ranh giới, người phát triển có thể thiết kế URL và Servlet mapping chính xác, còn người vận hành có thể lần theo log và cấu hình để xác định request bị dừng ở DNS, TLS, proxy, Connector, định tuyến Context hay mã ứng dụng.
+By understanding each boundary clearly, developers can design accurate URLs and Servlet mappings, while operators can trace logs and configurations to determine whether a request stopped at DNS, TLS, proxy, Connector, Context routing, or application code.

@@ -1,63 +1,63 @@
 # Rule rollout sequencing
 
-## 1. Triển khai quy tắc cũng là một bài toán bảo mật
+## 1. Rule rollout is also a security problem
 
-**Rule rollout sequencing** là thiết kế thứ tự đưa một thay đổi quy tắc nghiệp vụ vào vận hành: chuẩn bị dữ liệu và khả năng tương thích, triển khai mã, quan sát, kích hoạt có kiểm soát, rồi mới loại bỏ phần cũ. Thứ tự này phải giữ các invariant trong cả giai đoạn nhiều phiên bản cùng tồn tại, không chỉ ở trạng thái cuối cùng.
+**Rule rollout sequencing** is designing the order in which a business rule change is brought into operation: preparing data and compatibility, deploying code, observing, activating under control, and only then removing old components. This sequence must preserve invariants throughout the entire mixed-version period, not only in the final state.
 
-Một quy tắc mới có thể đúng trong unit test nhưng vẫn tạo đường lạm dụng nếu:
+A new rule can pass unit tests yet still create an abuse path if:
 
-- Request đầu đi vào instance mới, request sau đi vào instance cũ và bỏ qua bước vừa được bổ sung.
-- Consumer cũ tiếp tục thanh toán sau khi API đã yêu cầu thêm phê duyệt.
-- Feature flag bị đọc khác nhau giữa các bước của cùng workflow.
-- Rollback làm mất metadata hoặc diễn giải sai trạng thái mà phiên bản mới đã ghi.
-- Retry dưới policy mới thực hiện lại tác dụng đã commit dưới policy cũ.
+- The first request hits a new instance, and the next request hits an old instance that skips the newly added step.
+- An old consumer continues disbursing payment after the API has begun requiring additional approval.
+- A feature flag is read inconsistently across steps of the same workflow.
+- Rollback loses metadata or misinterprets states written by the new version.
+- A retry under the new policy re-executes an effect already committed under the old policy.
 
-Các nguyên tắc như giữ state machine phía server, kiểm tra giá trị và quyền từ nguồn đáng tin cậy, kiểm soát race condition vẫn phải tồn tại trong khi rollout. [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
+Principles such as enforcing the state machine server-side, validating values and permissions from trusted sources, and controlling race conditions must continue holding throughout the rollout. [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
 
-Mục tiêu của bài là biết lập kế hoạch có điều kiện chuyển pha, phát hiện khoảng trống giữa các phiên bản và chọn cách dừng/khôi phục mà không tự mở lại hành vi nguy hiểm.
+The goal of this lesson is to learn how to build a rollout plan with phase-transition criteria, spot gaps across versions, and choose stop/recovery measures without reopening dangerous behavior.
 
-## 2. Ví dụ xuyên suốt: từ một người duyệt sang hai người duyệt
+## 2. Running example: from one approver to two approvers
 
-Giả sử một hệ thống đơn mua hàng có hai phiên bản chính sách:
+Suppose a purchase-order system has two policy versions:
 
-| Thuộc tính | `approval-v1` | `approval-v2` |
+| Attribute | `approval-v1` | `approval-v2` |
 |---|---|---|
-| Đơn dưới 100.000.000 VND | Một người duyệt | Một người duyệt |
-| Đơn từ 100.000.000 VND trở lên | Một người duyệt | Hai người duyệt khác nhau |
-| Người tạo tự duyệt | Cấm | Cấm |
-| Duyệt khác tenant hoặc thiếu quyền trên đơn | Cấm | Cấm |
-| Thanh toán trước khi đủ phê duyệt | Cấm theo policy được áp dụng | Cấm theo policy được áp dụng |
+| Orders under 100,000,000 VND | One approver | One approver |
+| Orders from 100,000,000 VND upward | One approver | Two distinct approvers |
+| Creator self-approval | Forbidden | Forbidden |
+| Cross-tenant approval or missing order permission | Forbidden | Forbidden |
+| Payment before sufficient approvals | Forbidden per applied policy | Forbidden per applied policy |
 
-Đây là ví dụ thay đổi chính sách có kế hoạch. Giả định `v1` là chính sách đang được chấp thuận, không phải một lỗ hổng đã xác định cần đóng ngay. Trường hợp sửa lỗ hổng khẩn cấp có trình tự khác ở phần sau.
+This is a planned policy change example. Assume `v1` is an accepted baseline policy, not a confirmed vulnerability requiring immediate closure. Emergency vulnerability patching has a different sequence covered later.
 
-Hệ thống đã có bảng `approval_workflow` và sổ `approval_vote`. Workflow bắt đầu khi server chấp nhận lệnh gửi duyệt cho một phiên bản nội dung đơn. Phiếu duyệt gắn với `tenant_id`, `order_id` và `content_revision`; sửa nội dung ảnh hưởng quyết định cần tạo revision mới và xử lý lại việc phê duyệt theo hợp đồng.
+The system already has an `approval_workflow` table and an `approval_vote` ledger. A workflow starts when the server accepts a submit-for-approval command for an order content revision. Approval votes bind to `tenant_id`, `order_id`, and `content_revision`; editing decision-relevant content must create a new revision and re-process approval per contract.
 
-Trong kế hoạch minh họa:
+In the illustrative plan:
 
-- Workflow đang dở được gắn rõ `approval-v1` sau khi xác minh nguồn gốc.
-- Workflow mới được chọn `v1` hoặc `v2` tại lúc gửi duyệt, rồi lưu lựa chọn đó.
-- Mỗi lệnh tiếp theo đọc policy đã gắn; không chọn lại bằng tỷ lệ rollout của request hiện tại.
-- Quyền theo tenant, trạng thái tài khoản và những chặn bảo mật đang có hiệu lực được kiểm tra theo chính sách hiện hành. Việc giữ phiên bản workflow không đóng băng mọi quyền của người dùng.
+- In-flight workflows are explicitly bound to `approval-v1` after verifying provenance.
+- New workflows are assigned `v1` or `v2` at submission time, and that choice is persisted.
+- Each subsequent command reads the bound policy; it does not re-select based on the current request's rollout percentage.
+- Tenant permissions, account status, and active security blocks are evaluated under current policy. Preserving a workflow version does not freeze all user permissions.
 
-Cho phép workflow cũ tiếp tục theo `v1` là một quyết định nghiệp vụ cần được thống nhất và ghi lại. Nếu quy tắc mới phải áp dụng ngay cho mọi đơn chưa thanh toán, kế hoạch phải bổ sung migration hoặc chặn các workflow cũ tương ứng, thay vì tự mặc định chúng được miễn.
+Allowing legacy workflows to continue under `v1` is a business decision that must be agreed upon and documented. If the new rule must apply immediately to every unpaid order, the plan must add migrations or block the corresponding old workflows rather than assuming exemption by default.
 
-## 3. Phân biệt các phiên bản trước khi lập kế hoạch
+## 3. Distinguishing versions before planning
 
-Không dùng một số phiên bản duy nhất để đại diện cho mọi thứ:
+Never use a single version number to represent everything:
 
-| Loại phiên bản | Ý nghĩa | Ví dụ |
+| Version type | Meaning | Example |
 |---|---|---|
-| Build ứng dụng | Mã đang chạy trên một instance | `B0`, `B1` |
-| Schema | Cấu trúc lưu trữ mà mã cần hiểu | Schema mở rộng có metadata policy |
-| Policy | Tập quy tắc có định danh bất biến | `approval-v1`, `approval-v2` |
-| Revision tham số | Bộ ngưỡng và cấu hình thuộc policy | `v2-r1`: ngưỡng 100 triệu VND |
-| Revision rollout | Cấu hình chọn cohort và chế độ kích hoạt | `R41`, `R42` |
-| Content revision | Phiên bản nội dung đơn mà người dùng duyệt | `order-123/content-7` |
-| Revision trạng thái | Dùng để phát hiện cập nhật cạnh tranh | Version của aggregate |
+| Application build | Code running on an instance | `B0`, `B1` |
+| Schema | Storage structure code must understand | Expanded schema with policy metadata |
+| Policy | Immutable identifier for a rule set | `approval-v1`, `approval-v2` |
+| Parameter revision | Thresholds and configuration belonging to a policy | `v2-r1`: 100M VND threshold |
+| Rollout revision | Configuration selecting cohorts and activation mode | `R41`, `R42` |
+| Content revision | Version of order content being approved | `order-123/content-7` |
+| State revision | Used to detect concurrent updates | Aggregate version |
 
-Thay đổi phần trăm canary không làm thay đổi định nghĩa `approval-v2`. Thay đổi ngưỡng từ 100 triệu sang 50 triệu phải có định danh/revision tham số mới và quy tắc áp dụng rõ ràng, không âm thầm sửa ý nghĩa dữ liệu cũ.
+Changing a canary percentage does not alter the definition of `approval-v2`. Changing a threshold from 100 million to 50 million requires a new parameter identifier/revision and clear application rules, rather than silently altering the meaning of historical data.
 
-Metadata hữu ích trên một workflow:
+Useful metadata on a workflow:
 
 ```json
 {
@@ -73,66 +73,66 @@ Metadata hữu ích trên một workflow:
 }
 ```
 
-Các giá trị này được server quyết định và lưu; client không được tự gửi `requiredApprovals = 1` để hạ yêu cầu. Registry policy cần giữ được nội dung tương ứng, không chỉ một tên đã bị dùng lại cho nhiều ý nghĩa.
+These values are determined and persisted by the server; clients must never send `requiredApprovals = 1` to weaken requirements. The policy registry must preserve the corresponding definitions, not just a reused name covering multiple meanings.
 
-## 4. Chuẩn bị khả năng tương thích trước khi kích hoạt
+## 4. Preparing compatibility before activation
 
-Một mô hình triển khai phù hợp ví dụ:
+A deployment model fitting the example:
 
-| Build | Khả năng đọc/thực thi | Chọn policy cho workflow mới |
+| Build | Read/execution capability | Policy selected for new workflows |
 |---|---|---|
-| `B0` cũ | Chỉ hiểu đầy đủ `v1` | `v1` |
-| `B1` tương thích | Hiểu và thực thi `v1`, `v2`, metadata và trạng thái mới | Ban đầu vẫn `v1`; có cơ chế kích hoạt `v2` |
-| Build dọn dẹp sau này | Có thể bỏ nhánh cũ khi đủ điều kiện | Theo policy đang vận hành |
+| Old `B0` | Fully understands only `v1` | `v1` |
+| Compatible `B1` | Understands and executes `v1`, `v2`, new metadata, and new states | Initially still `v1`; has mechanism to activate `v2` |
+| Later cleanup build | May drop old branches once criteria are met | Per active operating policy |
 
-`B1` phải thực thi đúng `v2` nếu gặp workflow đã gắn `v2`, kể cả khi cấu hình hiện tại ngừng chọn `v2` cho workflow mới. Tắt việc cấp policy mới không được biến một đơn đang chờ người duyệt thứ hai thành đơn đã đủ điều kiện.
+`B1` must enforce `v2` properly whenever encountering a workflow bound to `v2`, even if current configuration stops assigning `v2` to new workflows. Disabling issuance of the new policy must not turn an order awaiting a second approver into an eligible order.
 
-Cách chia “chuẩn bị trước, kích hoạt sau” tương tự kỹ thuật triển khai hai pha cho thay đổi tương thích: đưa khả năng hiểu dữ liệu mới tới toàn bộ thành phần trước khi bắt đầu ghi dữ liệu đó. Khả năng rollback sau kích hoạt cũng phụ thuộc phiên bản đích có hiểu dữ liệu đã tạo hay không. [AWS Builders’ Library về rollback safety](https://builder.aws.com/content/3F04j2yRAAMBuPSPs50xwXZqg01/ensuring-rollback-safety-during-deployments).
+Splitting into "prepare first, activate later" resembles two-phase deployment for compatible changes: roll out capability to understand new data across all components before writing that data. Rollback safety after activation also depends on whether the target version understands already-created data. [AWS Builders' Library on rollback safety](https://builder.aws.com/content/3F04j2yRAAMBuPSPs50xwXZqg01/ensuring-rollback-safety-during-deployments).
 
-Trình tự tổng quát của ví dụ:
+Overall sequence of the example:
 
 ```mermaid
 flowchart TD
-    A[Chốt invariant và hợp đồng áp dụng] --> B[Mở rộng schema]
-    B --> C[Triển khai B1 trên mọi đường liên quan]
-    C --> D[Backfill và xác minh dữ liệu]
-    D --> E[Shadow đánh giá v2]
-    E --> F[Canary workflow mới theo cohort ổn định]
-    F --> G[Mở rộng áp dụng v2]
-    G --> H[Theo dõi workflow cũ và khả năng khôi phục]
-    H --> I[Dọn schema và nhánh cũ khi đủ điều kiện]
+    A[Lock invariants and application contract] --> B[Expand schema]
+    B --> C[Deploy B1 across all relevant paths]
+    C --> D[Backfill and verify data]
+    D --> E[Shadow-evaluate v2]
+    E --> F[Canary new workflows by stable cohort]
+    F --> G[Expand v2 adoption]
+    G --> H[Monitor old workflows and recovery readiness]
+    H --> I[Clean up old schema and branches when eligible]
 ```
 
-Một số bước quan sát hoặc chuẩn bị có thể chạy song song, nhưng các điều kiện phụ thuộc không được bỏ qua: không tạo workflow `v2` khi còn thành phần có thể ghi hoặc xử lý nó theo cách chỉ hiểu `v1`.
+Some observation or preparation steps can run in parallel, but dependency gates must not be skipped: never create `v2` workflows while any component remains able to write or process them using `v1`-only logic.
 
-## 5. Pha chuẩn bị: tìm đủ mọi đường tác động
+## 5. Preparation phase: finding every impact path
 
-Lập danh sách những thành phần có thể thay đổi đơn, ghi phiếu duyệt, chuyển trạng thái hoặc tạo thanh toán:
+Inventory all components that can modify orders, record approval votes, transition states, or trigger payments:
 
-- API công khai, API nội bộ và API quản trị.
-- Consumer, scheduler, batch, import và tác vụ retry.
-- Worker theo region, môi trường dự phòng và phiên bản có thể được autoscaling khởi tạo lại.
-- Script vận hành có quyền cập nhật trực tiếp.
-- Consumer của event mới, tác vụ đọc dữ liệu từ replica hoặc từ snapshot.
+- Public APIs, internal APIs, and admin APIs.
+- Consumers, schedulers, batch jobs, imports, and retry tasks.
+- Regional workers, standby environments, and versions that autoscaling might re-instantiate.
+- Operational scripts with direct update access.
+- Consumers of new events, and jobs reading from replicas or snapshots.
 
-Với mỗi thành phần, ghi khả năng đọc, ghi và xử lý từng policy/trạng thái. Một reader chỉ làm báo cáo có thể có yêu cầu khác một consumer chuyển tiền; một reader lỗi cũng cần được đánh giá vì có thể khiến khâu đối soát hoặc giám sát mất dữ liệu.
+For each component, document read, write, and handling capabilities per policy/state. A reporting-only reader may have different requirements than a payout consumer; a broken reader still needs assessment because it can cause reconciliation or monitoring data loss.
 
-Chốt các hợp đồng trước rollout:
+Lock down contracts before rollout:
 
-1. Mốc nào xác định policy của workflow: tạo đơn, gửi duyệt hay thực hiện từng lệnh?
-2. Workflow cũ được tiếp tục, chuyển đổi hay tạm chặn?
-3. Phiếu duyệt cũ có đủ dữ liệu actor, tenant và revision để được công nhận không?
-4. Thay đổi giá/nội dung sau khi duyệt xử lý thế nào?
-5. Khi cấu hình không tải được, thao tác nào phải dừng?
-6. Sau khi có dữ liệu `v2`, build thấp nhất có thể khôi phục là gì?
+1. Which milestone sets a workflow's policy: order creation, approval submission, or each command?
+2. Are old workflows continued, migrated, or paused?
+3. Do legacy approval votes contain sufficient actor, tenant, and revision data to be recognized?
+4. How are price/content changes after approval handled?
+5. When configuration cannot load, which operations must stop?
+6. Once `v2` data exists, what is the lowest build safe for rollback?
 
-Không chỉ chốt “deploy xong sẽ bật flag”. Cần định nghĩa bằng chứng cho thấy các đường tác động đã sẵn sàng, người chịu trách nhiệm kiểm tra và hành động khi một điều kiện chưa đạt.
+Do not settle for "once deployed, turn on the flag". Define evidence proving impact paths are ready, accountable owners for verification, and actions when any criterion is unmet.
 
-## 6. Mở rộng schema, backfill và siết ràng buộc
+## 6. Expanding schema, backfilling, and tightening constraints
 
-Áp dụng cách mở rộng trước, thu hẹp sau. Ví dụ dưới dùng cú pháp PostgreSQL 17 và chỉ minh họa thứ tự, không phải migration có thể chạy nguyên xi cho mọi hệ thống.
+Apply expand-before-contract. The examples below use PostgreSQL 17 syntax purely to illustrate ordering, not as a verbatim migration runnable on every system.
 
-### 6.1. Thêm khả năng lưu metadata mà chưa buộc mã cũ phải ghi
+### 6.1. Adding metadata storage before forcing old code to write it
 
 ```sql
 ALTER TABLE approval_workflow
@@ -142,17 +142,17 @@ ALTER TABLE approval_workflow
     ADD COLUMN assignment_revision bigint;
 ```
 
-Ở pha này, cột có thể rỗng để `B0` còn hoạt động trong quá trình thay thế. Chưa bật việc tạo workflow `v2`. `B1` nhận diện dữ liệu legacy theo hợp đồng chuyển tiếp, ghi metadata đầy đủ cho workflow mới và không xóa các trường mới khi cập nhật dữ liệu.
+In this phase, columns are nullable so `B0` can continue operating during replacement. Do not enable creating `v2` workflows yet. `B1` recognizes legacy data per the transition contract, writes full metadata for new workflows, and does not erase new fields on updates.
 
-Giá trị mặc định `v1` không được trở thành đường hạ chính sách vĩnh viễn. Sau khi kích hoạt `v2`, một workflow thiếu metadata cần được coi là trường hợp lỗi hoặc được xử lý theo một quy trình legacy đã xác minh; không tự đoán nó thuộc `v1`.
+A default of `v1` must never become a permanent policy downgrade path. After activating `v2`, a workflow missing metadata must be treated as an error case or routed through a verified legacy procedure—never guessed as `v1`.
 
-### 6.2. Backfill sau khi đã kiểm soát các writer
+### 6.2. Backfilling after controlling writers
 
-Khi mọi writer liên quan đã là `B1` và vẫn chỉ tạo workflow `v1`, phân loại dữ liệu legacy và cập nhật theo lô. Ví dụ:
+Once all relevant writers are `B1` and still creating only `v1` workflows, classify legacy data and update in batches. Example:
 
 ```sql
--- Chỉ áp dụng cho tập legacy đã xác minh thuộc v1.
--- :from_id và :to_id là ranh giới lô do công cụ migration quản lý.
+-- Apply only to legacy rows verified as belonging to v1.
+-- :from_id and :to_id are batch bounds managed by the migration tool.
 UPDATE approval_workflow
 SET policy_id = 'approval-v1',
     policy_revision = 'v1-r1',
@@ -163,13 +163,13 @@ WHERE workflow_id >= :from_id
   AND policy_id IS NULL;
 ```
 
-Không dùng truy vấn này để quy mọi bản ghi lạ thành hợp lệ. Cần kiểm tra dữ liệu bị thiếu một phần, trạng thái không rõ nguồn gốc, phiếu duyệt thiếu actor hoặc tenant sai. Backfill metadata không được tự tạo thêm một phiếu duyệt hay phát lại một khoản thanh toán.
+Do not use this query to legitimize arbitrary anomalous rows. Inspect partially missing records, unknown-provenance states, votes lacking actors, or wrong tenants. Metadata backfills must never synthesize an approval vote or replay a payment.
 
-Công việc migration phải chạy lại được, có checkpoint, ghi số lượng đã sửa, giới hạn tải và phát hiện cập nhật cạnh tranh. Không ghi đè một workflow đã được gắn policy hợp lệ bởi đường xử lý khác.
+Migration jobs must be rerunnable, checkpointed, log updated counts, rate-limited, and detect concurrent updates. Never overwrite a workflow that another path already bound to a valid policy.
 
-### 6.3. Thêm ràng buộc khi các writer đã đáp ứng
+### 6.3. Adding constraints once writers comply
 
-Sau khi dữ liệu đã được đối soát và writer không còn tạo metadata rỗng, có thể thêm một phần ràng buộc:
+After data is reconciled and writers no longer emit null metadata, partial constraints can be added:
 
 ```sql
 ALTER TABLE approval_workflow
@@ -186,67 +186,67 @@ ALTER TABLE approval_workflow
 VALIDATE CONSTRAINT approval_policy_metadata_present;
 ```
 
-Trong PostgreSQL 17, `NOT VALID` cho `CHECK`/foreign key bỏ qua lần quét dữ liệu cũ khi thêm, nhưng vẫn áp dụng với insert/update tiếp theo; `VALIDATE CONSTRAINT` kiểm tra dữ liệu đã tồn tại. Vì vậy, không dùng `NOT VALID` với kỳ vọng writer cũ được bỏ qua constraint. Các lệnh vẫn có yêu cầu khóa và cần kế hoạch vận hành. [Tài liệu PostgreSQL 17: ALTER TABLE](https://www.postgresql.org/docs/17/sql-altertable.html).
+In PostgreSQL 17, `NOT VALID` on `CHECK`/foreign keys skips scanning existing rows when added, while still enforcing on subsequent inserts/updates; `VALIDATE CONSTRAINT` checks existing data. Therefore, do not use `NOT VALID` expecting old writers to bypass the constraint. Both commands still acquire locks and require operational planning. [PostgreSQL 17 Documentation: ALTER TABLE](https://www.postgresql.org/docs/17/sql-altertable.html).
 
-Constraint trên chỉ kiểm tra metadata hiện diện và miền giá trị tối thiểu. Nó không chứng minh đơn đủ hai người duyệt, actor khác người tạo hay ngưỡng tiền được tính đúng. Các invariant đó cần mô hình miền, giao dịch và dữ liệu phiếu duyệt phù hợp. Ràng buộc chống trùng phiếu nên xét khóa như `(tenant_id, order_id, content_revision, approver_id)` theo hợp đồng của hệ thống.
+This constraint only checks metadata presence and minimal value ranges. It does not prove two approvers signed off, that actors differ from the creator, or that amount thresholds were calculated accurately. Those invariants require proper domain models, transactions, and vote records. Uniqueness constraints against duplicate votes should consider keys such as `(tenant_id, order_id, content_revision, approver_id)` per system contract.
 
-## 7. Triển khai build tương thích trên toàn bộ phạm vi
+## 7. Deploying compatible builds across the entire scope
 
-Trong rolling update, phiên bản cũ và mới có thể cùng phục vụ. Kubernetes Deployment thay thế Pod dần dần; các tham số như `maxSurge` và `maxUnavailable` điều khiển quá trình thay thế, không chứng minh tính tương thích của quy tắc nghiệp vụ. [Tài liệu Kubernetes Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+During rolling updates, old and new versions can serve traffic simultaneously. Kubernetes Deployments replace Pods gradually; parameters like `maxSurge` and `maxUnavailable` control Pod replacement, not business rule compatibility. [Kubernetes Deployment Documentation](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-Điều kiện trước khi kích hoạt `v2` cần bao gồm:
+Pre-activation conditions for `v2` should include:
 
-- Toàn bộ API, consumer và job có thể xử lý workflow liên quan đã chạy build hiểu `v2`.
-- Không còn lệnh đang chạy ở writer cũ có thể commit một chuyển trạng thái theo `v1` sau thời điểm kích hoạt.
-- Consumer hiểu event và trạng thái mới trước khi producer bắt đầu phát chúng.
-- Template autoscaling, cấu hình khôi phục và image dự phòng không tự đưa `B0` quay lại.
-- Các đường script/import được cập nhật, chặn hoặc loại khỏi quyền ghi trong cửa sổ chuyển đổi.
+- All APIs, consumers, and jobs able to touch relevant workflows are running builds that understand `v2`.
+- No in-flight commands on old writers can commit a `v1` state transition after activation.
+- Consumers understand new events and states before producers start emitting them.
+- Autoscaling templates, recovery configs, and standby images cannot reintroduce `B0`.
+- Script/import paths are updated, blocked, or stripped of write privileges during cutover.
 
-Trạng thái “đủ replica khỏe” hoặc một dashboard có 100% API instance mới chưa bao gồm consumer bị bỏ quên. Cần đối chiếu inventory theo vai trò và khả năng, đồng thời quan sát version từ chính các tiến trình đang làm việc.
+"Healthy replicas ready" or a dashboard showing 100% new API instances overlooks forgotten consumers. Cross-check inventories by role and capability, and observe reported versions directly from running worker processes.
 
-Nếu không thể nâng mọi thành phần cùng lúc, có thể cô lập tập tài nguyên/cohort để chỉ các thành phần tương thích xử lý. Sự cô lập phải bao gồm cả API, queue routing, job và đường ghi dữ liệu. Sticky session ở load balancer đơn lẻ không tạo ra bảo đảm này.
+If all components cannot upgrade simultaneously, isolate a subset of resources/cohorts so only compatible components process them. Isolation must cover APIs, queue routing, jobs, and data write paths. Load-balancer sticky sessions alone do not provide this guarantee.
 
-Một cấu hình `minimumWriterCapability = approval-v2` chỉ có tác dụng khi đường ghi thực sự cưỡng chế nó. `B0` không biết đọc cấu hình đó thì không thể bị chặn chỉ nhờ thêm một field. Phải loại bỏ/quây phạm vi writer cũ, hoặc có rào chắn đáng tin cậy ở điểm ghi mà writer cũ không vượt qua được.
+A `minimumWriterCapability = approval-v2` setting only works if write paths actually enforce it. `B0`, which does not read that setting, cannot be blocked merely by adding a field. Remove or fence old writers, or enforce a reliable barrier at the write point that old writers cannot pass.
 
-## 8. Shadow: quan sát quyết định mới mà không tạo tác dụng phụ
+## 8. Shadow: observing new decisions without side effects
 
-Ở chế độ shadow, policy đang áp dụng vẫn quyết định hành vi thật; policy ứng viên chỉ đánh giá trên dữ kiện phù hợp và ghi kết quả quan sát. Đây là công cụ chuẩn bị cho thay đổi có kế hoạch, không phải cách cho phép một lỗ hổng đã biết tiếp tục hoạt động.
+In shadow mode, the active policy still dictates real behavior; the candidate policy only evaluates on appropriate facts and logs observation results. This is a preparation tool for planned changes, not a way to leave a known vulnerability open.
 
-Trong ví dụ, sau phiếu duyệt đầu tiên của đơn 150 triệu VND:
+In the example, after the first approval vote on a 150M VND order:
 
 ```text
-Policy thực thi v1: APPROVED
-Policy shadow v2: AWAITING_SECOND_APPROVAL
-Phân loại khác biệt: dự kiến do tăng yêu cầu phê duyệt
-Tác dụng thật: chỉ theo policy đã gắn trên workflow
+Enforcing policy v1: APPROVED
+Shadow policy v2:    AWAITING_SECOND_APPROVAL
+Discrepancy class:   expected due to increased approval requirement
+Real effect:         strictly per policy bound to workflow
 ```
 
-Không thể chỉ so sánh `allowed=true/false`. Policy mới có thể chấp nhận việc ghi một phiếu duyệt nhưng chưa cho phép hoàn tất workflow. Cần so sánh outcome, trạng thái tiếp theo, lý do và tác dụng nghiệp vụ dự kiến.
+Do not compare only `allowed=true/false`. The new policy may allow recording an approval vote while not yet permitting workflow completion. Compare outcomes, next states, reason codes, and intended business effects.
 
-Shadow an toàn cần:
+Safe shadowing requires:
 
-- Đánh giá trên snapshot bất biến hoặc bản sao phù hợp; evaluator ứng viên không sửa aggregate đang được thực thi.
-- Không gửi thanh toán, ghi phiếu duyệt thật, tiêu hao hạn mức hay phát event nghiệp vụ.
-- Ghi rõ policy thực thi, policy ứng viên, revision dữ kiện và thời điểm quan sát.
-- Phân biệt “không đánh giá được” với “ứng viên cho phép”.
-- Kiểm soát chi phí CPU/I/O và dữ liệu nhạy cảm trong bản ghi so sánh.
+- Evaluating against an immutable snapshot or proper copy; the candidate evaluator must not mutate the live aggregate.
+- Never sending payments, recording real votes, consuming limits, or emitting business events.
+- Logging enforcing policy, candidate policy, fact revisions, and observation timestamp.
+- Distinguishing "unable to evaluate" from "candidate allowed".
+- Controlling CPU/I/O overhead and sensitive data exposure in comparison logs.
 
-Ma trận phân tích:
+Analysis matrix:
 
-| Quy tắc hiện hành | Quy tắc ứng viên | Cách điều tra |
+| Current rule | Candidate rule | How to investigate |
 |---|---|---|
-| Cho hoàn tất | Yêu cầu thêm bước | Có thể là thay đổi thắt chặt đúng dự kiến |
-| Từ chối | Cho hoàn tất | Kiểm tra kỹ khả năng nới quyền hoặc mất invariant |
-| Cùng cho phép nhưng khác số tiền/đối tượng | Khác tác dụng | Có thể là lỗi tính giá, scope hoặc ánh xạ dữ kiện |
-| Đánh giá được | Lỗi/không đủ dữ kiện | Chưa đủ điều kiện kích hoạt |
+| Allows completion | Requires extra step | Likely expected tightening |
+| Denies | Allows completion | Scrutinize for unintended privilege expansion or lost invariant |
+| Both allow, different amount/target | Different effect | Possible pricing, scope, or fact-mapping bug |
+| Evaluates cleanly | Errors/missing facts | Not yet ready for activation |
 
-Một snapshot chỉ có một người duyệt không dự đoán đầy đủ khả năng người dùng thực hiện bước thứ hai. Shadow cần kết hợp kiểm thử luồng mới và canary để đánh giá tác động thực tế tới quy trình.
+A snapshot with only one approver does not fully predict users' ability to perform the second step. Combine shadowing with end-to-end flow testing and canarying to evaluate real workflow impact.
 
-## 9. Canary theo cohort ổn định và gắn policy với workflow
+## 9. Canary by stable cohort and binding policy to workflow
 
-Canary nên chọn một đơn vị phù hợp với invariant. Với quy trình nhiều người tham gia trong cùng tổ chức, tenant thường phù hợp hơn việc chọn ngẫu nhiên theo từng request. Nếu chọn mỗi request độc lập, cùng một đơn có thể bị yêu cầu hai người duyệt ở lần này nhưng chỉ một người ở lần sau.
+Canarying should choose a unit aligned with invariants. For multi-user workflows within an organization, tenant is usually better than random per-request selection. If chosen independently per request, the same order could require two approvers on one call and only one on the next.
 
-Một cấu hình minh họa, không thuộc schema của công cụ feature flag cụ thể:
+An illustrative configuration, not belonging to any specific feature flag tool schema:
 
 ```json
 {
@@ -264,223 +264,223 @@ Một cấu hình minh họa, không thuộc schema của công cụ feature fla
 }
 ```
 
-Evaluation context trong OpenFeature có thể cung cấp targeting key và thuộc tính phục vụ chọn đối tượng. Tuy nhiên, thuật toán phân nhóm, độ ổn định và cách phân phối cấu hình phụ thuộc provider/thiết kế thực tế, cần được xác minh. [Đặc tả Evaluation Context của OpenFeature](https://openfeature.dev/specification/sections/evaluation-context/).
+Evaluation context in OpenFeature can supply targeting keys and attributes for cohort selection. However, bucketing algorithms, stability, and configuration distribution depend on the actual provider/design and must be verified. [OpenFeature Evaluation Context Specification](https://openfeature.dev/specification/sections/evaluation-context/).
 
-Trong hệ thống ví dụ:
+In the example system:
 
-1. Server xác định tenant từ danh tính và quan hệ thành viên hợp lệ.
-2. Khi bắt đầu workflow, server chọn policy theo cohort được quản lý.
-3. Policy, revision tham số và revision rollout được ghi cùng workflow.
-4. Những lệnh sau chỉ dùng lựa chọn đã lưu, cộng các chặn bảo mật hiện hành có liên quan.
+1. Server resolves tenant from verified identity and valid membership.
+2. When starting a workflow, server selects policy per managed cohort.
+3. Policy, parameter revision, and rollout revision are persisted with the workflow.
+4. Subsequent commands use only the stored choice plus relevant active security blocks.
 
-Không tin `X-Canary: false`, `policyVersion: v1` hoặc tenant tùy ý do client gửi. Dữ kiện targeting cũng là một ranh giới tin cậy. Việc sửa rollout không được là quyền của người dùng đang bị kiểm soát bởi quy tắc đó.
+Never trust `X-Canary: false`, `policyVersion: v1`, or arbitrary client-sent tenants. Targeting inputs are also a trust boundary. Modifying rollout must not be a permission held by users governed by that rule.
 
-Khi tăng cohort, chỉ workflow mới bắt đầu sau thời điểm lựa chọn phù hợp mới nhận policy mới theo hợp đồng. Workflow đã gắn `v1` không tự chuyển sang `v2` chỉ vì tenant vừa được thêm vào cohort. Nếu cần chuyển workflow đang dở, đó là một migration nghiệp vụ riêng.
+When expanding the cohort, only new workflows started after selection take effect receive the new policy per contract. Workflows already bound to `v1` do not automatically flip to `v2` merely because their tenant entered the cohort. Moving in-flight workflows requires a separate business migration.
 
-Tỷ lệ canary có thể đi qua các mức nhỏ rồi mở rộng, nhưng không có một bộ phần trăm mặc định nào chứng minh an toàn. Chọn cohort có đủ loại đơn, ngưỡng tiền, nhóm người duyệt và kênh tích hợp; một cohort không phát sinh đơn giá trị cao sẽ không cung cấp bằng chứng cho bước người duyệt thứ hai.
+Canary percentages can ramp from small tiers upward, but no fixed percentage sequence proves safety. Pick cohorts containing diverse order types, monetary thresholds, approver groups, and integration channels; a cohort with no high-value orders produces zero evidence for the second-approver step.
 
-## 10. Thực hiện lệnh với một quyết định nhất quán
+## 10. Executing commands with a single consistent decision
 
-Không đọc flag nhiều lần trong cùng lệnh rồi kết hợp các kết quả có thể khác nhau. Việc gắn policy cho workflow mới và việc ghi phiếu duyệt cần có ranh giới dữ liệu rõ ràng.
+Never read a flag multiple times in one command and combine potentially differing results. Policy assignment for new workflows and recording approval votes need clear data boundaries.
 
-Mã giả cho lệnh duyệt một workflow đã tồn tại:
+Pseudocode for approving an existing workflow:
 
 ```text
 BEGIN TRANSACTION
-  xác lập actor và tenant đáng tin cậy
-  kiểm tra quyền truy cập đối tượng
-  nạp/khóa workflow đúng tenant và content revision
-  đọc policyId và policyRevision đã lưu
-  kiểm tra writer có khả năng thực thi policy đó
-  kiểm tra các chặn bảo mật hiện hành áp dụng cho thao tác
-  giải quyết idempotency trong đúng scope
-  tải dữ kiện thẩm quyền và phiếu duyệt cần thiết
-  kiểm tra trạng thái, không tự duyệt và không trùng người duyệt
-  ghi phiếu duyệt gắn với content revision
-  tính trạng thái tiếp theo theo policy đã gắn
-  nếu đủ điều kiện: ghi chuyển trạng thái và outbox tương ứng
-  lưu kết quả lệnh/idempotency trong ranh giới nhất quán
+  establish trusted actor and tenant
+  check object-level access
+  load/lock workflow matching tenant and content revision
+  read persisted policyId and policyRevision
+  verify writer is capable of executing that policy
+  check current security blocks applicable to the action
+  resolve idempotency within proper scope
+  load required authority facts and existing votes
+  verify state, no self-approval, and no duplicate approver
+  record vote bound to content revision
+  compute next state per bound policy
+  if eligible: record state transition and corresponding outbox
+  persist command result/idempotency within consistency boundary
 COMMIT
 ```
 
-Đây là mô tả các yêu cầu, không áp đặt một thứ tự giành khóa duy nhất cho mọi implementation. Khi khóa cả bản ghi idempotency, workflow và phiếu duyệt, cần chọn một thứ tự khóa thống nhất giữa các đường gọi để giảm deadlock.
+This states requirements without dictating a single locking order for every implementation. When locking idempotency records, workflows, and votes, pick a consistent lock order across callers to minimize deadlocks.
 
-Các bảo đảm quan trọng:
+Critical guarantees:
 
-- Hai request đồng thời phải được điều phối bằng version, khóa hoặc cập nhật có điều kiện phù hợp.
-- Hai người duyệt phải là hai actor khác nhau thực sự được phép duyệt, không chỉ hai request hoặc hai session.
-- Nếu một người có nhiều tài khoản, khóa phân biệt người duyệt cần theo danh tính nghiệp vụ phù hợp; hai username chưa chắc là hai người độc lập.
-- Một phiếu duyệt cho content revision cũ không được tự tính sang nội dung đã thay đổi.
-- Trạng thái hoàn tất và outbox không được commit tách rời khi hợp đồng yêu cầu tính nguyên tử.
-- Consumer thanh toán phải xác nhận đúng workflow/revision và các điều kiện bắt buộc; không chỉ tin một trường `approved=true` không có ngữ cảnh.
+- Concurrent requests must be coordinated via versions, locks, or appropriate conditional updates.
+- Two approvers must be two genuinely distinct authorized actors, not merely two requests or two sessions.
+- If one person holds multiple accounts, approver uniqueness should key on appropriate business identity; two usernames are not necessarily two independent people.
+- An approval vote for an older content revision must never carry over to modified content.
+- Completion state and outbox must never commit separately when atomicity is required by contract.
+- Payment consumers must verify the exact workflow/revision and mandatory conditions; never trust a contextless `approved=true` flag.
 
-### 10.1. Retry qua thời điểm rollout
+### 10.1. Retries across the rollout boundary
 
-Nếu lệnh đã commit dưới `v1` nhưng response bị mất, client có thể retry sau khi `v2` được kích hoạt. Bản ghi idempotency phải giúp nhận diện kết quả cũ của cùng lệnh, không tạo một tác vụ mới chỉ vì cấu hình đã đổi.
+If a command committed under `v1` but the response was lost, the client may retry after `v2` activates. The idempotency record must resolve the prior result for the same command rather than creating a new task merely because config changed.
 
-Không tự thay namespace idempotency từ `approve:v1:key` sang `approve:v2:key` khi rollout nếu việc đó làm mất khả năng nhận diện cùng một tác vụ. Fingerprint cần chứa tài nguyên, hành động và nội dung có ý nghĩa; scope cần ngăn lộ kết quả giữa tenant/actor theo hợp đồng. Quyền đọc kết quả cũ vẫn phải được kiểm tra.
+Do not change idempotency namespaces from `approve:v1:key` to `approve:v2:key` at rollout if doing so breaks recognition of the same task. Fingerprints must include resource, action, and meaningful payload; scoping must prevent cross-tenant/cross-actor result leaks per contract. Permission to read the prior result must still be checked.
 
-Nếu thay đổi nghiệp vụ đòi hỏi người dùng thực hiện một hành động mới, ví dụ người thứ hai xác nhận revision mới, hãy biểu diễn nó thành lệnh mới có danh tính rõ ràng thay vì tái diễn giải một retry cũ.
+If a business change requires a user to take a new action—such as a second person confirming a new revision—model it as a distinct command with its own identity rather than reinterpreting an old retry.
 
-### 10.2. Message cũ tới sau khi kích hoạt
+### 10.2. Old messages arriving after activation
 
-Queue có thể giữ message được phát trước rollout. Event cần mang đủ định danh workflow, revision nội dung, phiên bản hợp đồng và tham chiếu policy để consumer xử lý đúng. Không phải mọi event đều cần nhúng toàn bộ policy, nhưng nơi xử lý phải giải quyết được ý nghĩa của nó.
+Queues can hold messages emitted prior to rollout. Events must carry workflow ID, content revision, contract version, and policy reference so consumers process accurately. Not every event needs the full policy embedded, but the processor must be able to resolve its semantics.
 
-Consumer không hiểu phiên bản phải dừng/quarantine theo cơ chế có giám sát, không âm thầm coi đó là `v1` và tiếp tục thanh toán. Message bị xử lý lại cũng phải có cơ chế chống trùng; đổi build hoặc policy không đặt lại lịch sử tác dụng phụ đã thực hiện.
+Consumers that do not understand a version must halt/quarantine under monitored handling—never silently treat it as `v1` and disburse payment. Reprocessed messages also require deduplication; changing builds or policies does not reset history of already-executed side effects.
 
-## 11. Phân phối cấu hình và mốc hiệu lực
+## 11. Configuration distribution and effective cutover boundaries
 
-Feature flag thường có cache và thời gian lan truyền. Một node vừa thấy `R42` trong khi node khác còn dùng `R41` là trạng thái phải được tính đến, không phải ngoại lệ có thể bỏ qua.
+Feature flags typically involve caches and propagation latency. One node seeing `R42` while another still uses `R41` is an expected state to design for, not an ignorable edge case.
 
-Phân biệt hai hợp đồng:
+Distinguish two contracts:
 
-| Hợp đồng | Điều cần bảo đảm |
+| Contract | What must be guaranteed |
 |---|---|
-| Rollout dần cho workflow mới | Lựa chọn có thể khác giữa các thời điểm, nhưng được ghi rõ và giữ ổn định cho từng workflow |
-| Từ một mốc hiệu lực, mọi workflow mới phải dùng quy tắc mới | Cần điểm quyết định có thẩm quyền và cơ chế ngăn writer dùng revision cũ tạo workflow sau mốc đó |
+| Gradual rollout for new workflows | Selection may differ over time, but is explicitly recorded and stable per workflow |
+| From an effective cutoff, all new workflows must use the new rule | Requires an authoritative decision point and a mechanism preventing writers from creating workflows with old revisions past that cutoff |
 
-Một SDK có TTL không tự tạo ra mốc hiệu lực tuyệt đối. Nếu yêu cầu mốc chặt chẽ, có thể dùng bản ghi điều khiển ở điểm ghi có thẩm quyền, gắn revision vào transaction và tuần tự hóa thay đổi activation với các transaction gắn policy. Chẳng hạn, trong một database, writer và thao tác activation cùng tham gia giao thức khóa trên bản ghi điều khiển; thời điểm commit activation trở thành ranh giới theo thiết kế đó.
+An SDK with a TTL does not create a hard cutoff boundary. When a strict cutoff is required, you can use a control record at the authoritative write point, embed the revision in the transaction, and serialize activation changes with policy-binding transactions. For instance, in one database, writers and activation both participate in a locking protocol on the control record; activation commit time becomes the boundary under that design.
 
-Giao thức này cần được hiện thực và kiểm thử đúng isolation, thứ tự khóa và mọi đường ghi. Một replica cấu hình đọc trễ, writer không tham gia hoặc nhiều database/region độc lập có thể phá vỡ bảo đảm. Hệ thống nhiều vùng cần xác định rõ điểm điều phối hoặc cơ chế cô lập tương ứng.
+This protocol must be implemented and tested with proper isolation, lock ordering, and coverage across all write paths. A lagging read replica, an unparticipating writer, or independent multi-database/multi-region setups can break the guarantee. Multi-region systems need explicit coordination points or matching isolation mechanisms.
 
-Khi provider cấu hình hoặc registry policy lỗi:
+When the config provider or policy registry fails:
 
-- Workflow đã gắn policy dùng định nghĩa đã biết và còn được phép áp dụng theo hợp đồng; nếu không giải quyết được thì dừng thao tác nhạy cảm.
-- Workflow mới không được tự rơi về `v1` chỉ vì default flag là `false` nếu `v1` không còn được phép cấp.
-- Có thể dùng cấu hình tốt gần nhất trong thời hạn đã quy định, hoặc tạm ngừng cấp workflow mới; lựa chọn phải phù hợp mức độ nhạy cảm.
-- Revision không được hiểu cần tạo cảnh báo và đường xử lý rõ ràng.
+- Workflows with bound policies use known definitions still permitted by contract; if unresolvable, stop sensitive operations.
+- New workflows must never fall back to `v1` merely because a default flag evaluates `false` when `v1` is no longer allowed to be issued.
+- Last-known-good config may be used within a defined window, or issuing new workflows may pause; choose based on sensitivity.
+- Unrecognized revisions must raise alerts and follow an explicit handling path.
 
-Giữ phiên bản workflow khác với giữ một lỗ hổng. Nếu có một mức bảo vệ tối thiểu mới áp dụng bắt buộc, workflow cũ phải được kiểm tra với mức đó. Nếu không đáp ứng, chặn hoặc chuyển đổi có kiểm soát; không đổi nhãn policy rồi coi như đã đáp ứng.
+Preserving a workflow version is not preserving a vulnerability. If a new mandatory baseline safeguard applies, old workflows must be checked against it. If they fail, block or migrate them under control; never relabel a policy to pretend compliance.
 
-Kill switch cũng cần có ý nghĩa chính xác. `suspendSensitiveWrites` có thể tạm dừng phê duyệt/thanh toán nhưng vẫn cho phép đọc và điều tra. Một switch mang nghĩa “tắt validator mới” có thể mở lại hành vi bị cấm, nên không được coi đương nhiên là cách khôi phục an toàn.
+Kill switches also require precise semantics. `suspendSensitiveWrites` can pause approvals/payments while still permitting reads and investigations. A switch meaning "disable new validator" can reopen forbidden behavior and must never be assumed a safe recovery control.
 
-## 12. Quan sát theo policy và dùng gate có ý nghĩa
+## 12. Policy-aware observability and meaningful gates
 
-Quan sát cả độ ổn định kỹ thuật lẫn tính đúng nghiệp vụ:
+Monitor both technical stability and business correctness:
 
-| Nhóm chỉ số | Ví dụ | Điều giúp nhận ra |
+| Metric group | Examples | What it reveals |
 |---|---|---|
-| Độ phủ phiên bản | Build/capability theo API, consumer, job, region | Thành phần chưa chuẩn bị hoặc bản cũ quay lại |
-| Gắn policy | Workflow mới theo policy và rollout revision | Cohort áp dụng sai hoặc cấu hình cũ vẫn cấp workflow |
-| Chuyển trạng thái | Số workflow đang chờ người thứ hai, hoàn tất, hết hạn | Luồng mới mắc kẹt hoặc bị bỏ qua bước |
-| Invariant | Tự duyệt, khác tenant, thiếu số người duyệt, trùng tác dụng tài chính | Sự cố bảo mật logic thực tế |
-| Shadow | Khác biệt outcome theo loại quyết định | Thay đổi dự kiến và khác biệt chưa giải thích |
-| Độ ổn định | Lỗi, độ trễ, timeout khóa, xung đột version | Sức chịu tải của cơ chế mới |
-| Queue/outbox | Backlog, phiên bản không hỗ trợ, retry, duplicate | Producer/consumer lệch khả năng xử lý |
-| Chất lượng dữ liệu | Metadata thiếu, phiếu không đúng revision | Lỗi migration hoặc đường ghi bị bỏ sót |
+| Version coverage | Build/capability across APIs, consumers, jobs, regions | Unprepared components or old builds returning |
+| Policy binding | New workflows by policy and rollout revision | Wrong cohort targeting or stale config still issuing old policies |
+| State transitions | Workflows awaiting second approver, completed, expired | Stuck flows or skipped steps |
+| Invariants | Self-approval, cross-tenant, insufficient approvers, duplicate financial effects | Actual business logic security incidents |
+| Shadow | Outcome diffs by decision type | Expected changes vs. unexplained discrepancies |
+| Stability | Errors, latency, lock timeouts, version conflicts | Load capacity of new mechanism |
+| Queue/outbox | Backlog, unsupported versions, retries, duplicates | Producer/consumer capability mismatch |
+| Data quality | Missing metadata, votes mismatched on revision | Migration bugs or missed write paths |
 
-Không chỉ so tỷ lệ `403` trước và sau. Tăng số yêu cầu bị từ chối có thể là tác dụng mong muốn của chính sách mới; cũng có thể là lỗi gán tenant hoặc thiếu quyền cho người duyệt thứ hai. Cần phân loại reason code và đối chiếu mẫu nghiệp vụ hợp lệ.
+Do not merely compare `403` rates before and after. Rising rejections may be the intended effect of stricter policy, or a bug in tenant binding or second-approver permissions. Break down by reason codes and cross-check valid business samples.
 
-Ví dụ gate trước khi mở rộng cohort:
+Example gates before expanding a cohort:
 
-- Không có vi phạm invariant đã xác nhận trong tập quan sát.
-- Đã có đủ workflow thực sự đi qua các bước mới, không chỉ có request gửi duyệt.
-- Mọi khác biệt shadow quan trọng được giải thích hoặc xử lý.
-- Độ trễ, lỗi và backlog nằm trong giới hạn vận hành đã đặt cho dịch vụ.
-- Không có writer ngoài capability tối thiểu đang hoạt động trong phạm vi.
-- Dữ liệu đối soát không có workflow được đánh dấu `APPROVED` mà thiếu điều kiện của policy/revision tương ứng.
+- Zero confirmed invariant violations in the observation set.
+- Sufficient workflows actually traversed the new steps, not just submission requests.
+- All significant shadow discrepancies explained or resolved.
+- Latency, error rates, and backlogs within service operational budgets.
+- No writer below minimum required capability active in scope.
+- Reconciliation shows zero `APPROVED` workflows lacking conditions of their corresponding policy/revision.
 
-Một sự kiện khác tenant hoặc thanh toán trùng đã được xác nhận có thể là điều kiện dừng ngay, dù tỷ lệ tổng rất nhỏ. Ngược lại, “không thấy lỗi” khi chưa có lưu lượng phù hợp không phải bằng chứng đã an toàn.
+A single confirmed cross-tenant event or duplicate payout can be an immediate stop trigger regardless of low overall rate. Conversely, "no errors seen" without representative traffic is not proof of safety.
 
-Bản ghi quyết định nên có correlation ID, định danh đối tượng/revision, tham chiếu actor, policy/revision tham số, rollout revision, build, outcome và reason code. Không ghi token, cookie, payload nhạy cảm hoặc idempotency key thô nếu không cần. Tránh đưa từng `orderId`/`tenantId` vào label metric có cardinality không kiểm soát; dùng log/trace có phân quyền để điều tra chi tiết.
+Decision records should contain correlation ID, object/revision IDs, actor reference, policy/parameter revision, rollout revision, build, outcome, and reason code. Do not log tokens, cookies, sensitive payloads, or raw idempotency keys unnecessarily. Avoid placing individual `orderId`/`tenantId` values into high-cardinality metric labels; use access-controlled logs/traces for detailed investigation.
 
-Đối soát nên dựa vào dữ liệu bền vững và hiểu policy của từng workflow. Truy vấn “mọi đơn phải có hai phiếu” sẽ báo sai nếu kế hoạch hợp lệ vẫn có workflow `v1` hoặc đơn `v2` dưới ngưỡng chỉ cần một phiếu.
+Reconciliation should query persistent data and understand each workflow's policy. A query assuming "every order must have two votes" will false-alarm if valid plans still include `v1` workflows or `v2` orders below the threshold requiring only one vote.
 
-## 13. Rollback phải xét cả dữ liệu và mức bảo vệ
+## 13. Rollback must consider both data and protection levels
 
-Cần chuẩn bị ít nhất ba hành động khác nhau:
+Prepare at least three distinct actions:
 
-1. **Dừng mở rộng:** giữ cohort hiện tại và điều tra.
-2. **Dừng cấp workflow mới hoặc dừng ghi nhạy cảm:** giới hạn tác động khi chưa thể tiếp tục an toàn.
-3. **Đổi build/cấu hình sang phương án đã xác minh:** vẫn hiểu dữ liệu hiện có và giữ các điều kiện bắt buộc.
+1. **Halt expansion:** hold the current cohort and investigate.
+2. **Stop issuing new workflows or stop sensitive writes:** limit blast radius while unsafe to proceed.
+3. **Switch builds/config to a verified option:** one that still understands existing data and enforces mandatory conditions.
 
-Không gộp cả ba thành “tắt flag là xong”. Những workflow `v2` đã tồn tại tiếp tục cần bộ thực thi `v2`, trừ khi có migration nghiệp vụ được thiết kế rõ.
+Do not collapse all three into "just turn off the flag". Existing `v2` workflows still require a `v2`-capable executor unless an explicitly designed business migration runs.
 
-| Trạng thái hệ thống | Phương án cần xét | Điều không được giả định |
+| System state | Options to evaluate | What must not be assumed |
 |---|---|---|
-| Chỉ mở rộng schema, chưa có ràng buộc chặn mã cũ và chưa có dữ liệu mới | Có thể quay lại `B0` nếu đã kiểm thử tương thích | Schema thêm cột luôn vô hại với mọi ORM/serializer |
-| Metadata mới đã thành bắt buộc | Giữ build có khả năng ghi metadata, thường là `B1` hoặc bản tương thích | `B0` còn ghi được chỉ vì chưa bật `v2` |
-| Đã có workflow/trạng thái `v2` | Khôi phục về build hiểu và giữ đúng `v2`; có thể dừng cấp thêm | Bản cũ có thể bỏ qua trường lạ mà vẫn xử lý an toàn |
-| `v2` đã là yêu cầu bắt buộc | Tạm dừng hoặc dùng bản sửa tương thích đáp ứng yêu cầu | Được tự cấp lại `v1` để giảm lỗi |
-| Đã phát thanh toán hoặc tác dụng ngoài | Đối soát và quy trình sửa/hoàn tác nghiệp vụ | Rollback code hoặc database tự thu hồi tiền đã gửi |
-| Đã loại bỏ schema/nhánh cũ | Roll-forward hoặc bản rollback được kiểm thử riêng | Image cũ vẫn là đích khôi phục hợp lệ |
+| Schema expanded only; no constraints blocking old code and no new data yet | Can revert to `B0` if compatibility was tested | Adding nullable columns is always harmless to every ORM/serializer |
+| New metadata now mandatory | Keep a build capable of writing metadata, typically `B1` or compatible build | `B0` can still write simply because `v2` wasn't switched on |
+| `v2` workflows/states already exist | Restore to a build that understands and preserves `v2`; optionally stop issuing new ones | Old code can ignore unknown fields and process safely |
+| `v2` is already a mandatory requirement | Pause or deploy a compatible fix satisfying the requirement | Re-issuing `v1` is allowed just to reduce errors |
+| Payments or external effects already emitted | Reconcile and run business repair/compensation workflow | Code or DB rollback automatically claws back sent funds |
+| Old schema/branches already removed | Roll-forward or separately tested rollback build | Old image remains a valid recovery target |
 
-Một đơn 150 triệu đang có một phiếu dưới `v2` phải tiếp tục chờ, kể cả khi dừng canary. Đổi `policy_id` sang `v1`, gán `required_approvals = 1` hoặc ánh xạ `AWAITING_SECOND_APPROVAL` thành `APPROVED` chỉ để giải phóng backlog là thay đổi nghiệp vụ, có thể phá invariant.
+A 150M order with one vote under `v2` must keep waiting even if the canary stops. Changing `policy_id` to `v1`, setting `required_approvals = 1`, or mapping `AWAITING_SECOND_APPROVAL` to `APPROVED` merely to drain a backlog is a business change that can break invariants.
 
-Phương án khôi phục cần ghi rõ build đích, schema cần giữ, policy phải hỗ trợ, cách xử lý transaction đang chạy, message đã phát và dữ liệu đã commit. Sau khi thực hiện phải đối soát, không chỉ nhìn việc Pod đã chạy khỏe.
+Recovery plans must specify target build, retained schema, policies that must remain supported, handling of in-flight transactions, emitted messages, and committed data. Reconcile afterward rather than only checking Pod health.
 
-Tránh phục hồi toàn bộ database về snapshot cũ như một bước mặc định của rollback ứng dụng: có thể làm mất giao dịch hợp lệ và lệch với hệ thống ngoài. Việc sửa dữ liệu cần phạm vi, bằng chứng và quy trình phù hợp với tác động thực tế.
+Avoid restoring the entire database to an old snapshot as a default application rollback step: it can drop valid transactions and diverge from external systems. Data repairs need scope, evidence, and procedures matching real impact.
 
-## 14. Trình tự khác khi vá lỗ hổng logic đã biết
+## 14. Different sequence when patching a known logic vulnerability
 
-Canary/shadow kéo dài chỉ hợp lý khi phần chưa chuyển vẫn được phép vận hành theo quy tắc cũ. Nếu đã xác nhận kẻ tấn công có thể tự duyệt hoặc thanh toán vượt quyền, việc giữ đa số traffic ở đường cũ tiếp tục để mở lỗ hổng.
+Prolonged canary/shadow phases are only justified when the unconverted portion is allowed to keep running under the old rules. If attackers are confirmed able to self-approve or pay past authorization, leaving most traffic on the old path leaves the vulnerability open.
 
-Một trình tự xử lý khẩn cấp có thể là:
+An emergency remediation sequence may be:
 
-1. Chặn hoặc tạm dừng đúng thao tác nhạy cảm ở điểm có hiệu lực trên mọi đường liên quan.
-2. Xác định request, workflow, queue và tác dụng ngoài có thể đã bị ảnh hưởng.
-3. Đưa kiểm tra bắt buộc tới tất cả writer/consumer cần thiết; ngăn bản cũ quay lại.
-4. Xử lý workflow đang dở theo điều kiện mới: chặn, yêu cầu bổ sung bước hoặc chuyển đổi có kiểm soát.
-5. Kiểm thử đường tấn công và đường nghiệp vụ hợp lệ trước khi mở lại trong phạm vi phù hợp.
-6. Đối soát sau mở lại và tiếp tục điều tra tác động đã xảy ra.
+1. Block or pause the affected sensitive operation at an effective boundary across all relevant paths.
+2. Identify requests, workflows, queues, and external effects that may already be affected.
+3. Deploy mandatory checks to all needed writers/consumers; prevent old versions from returning.
+4. Handle in-flight workflows under the new conditions: block, require extra steps, or transition under control.
+5. Test both attack paths and valid business flows before reopening within an appropriate scope.
+6. Reconcile after reopening and continue investigating prior impact.
 
-Nếu hệ thống chưa có kill switch đáng tin cậy, có thể cần biện pháp cô lập khác như ngừng consumer hoặc giới hạn quyền ghi của thành phần liên quan theo kế hoạch vận hành. Thêm một flag mà writer cũ không đọc không tạo ra biện pháp ngăn chặn.
+If the system lacks a reliable kill switch, other containment may be required, such as stopping consumers or restricting write permissions of affected components per operations plan. Adding a flag that old writers do not read provides no containment.
 
-Mức bảo vệ bắt buộc của bản vá phải tiếp tục tồn tại nếu phải rollback một phần triển khai. Một bản build trước đó chứa đường vượt quyền không trở thành đích rollback an toàn chỉ vì ít lỗi kỹ thuật hơn.
+Mandatory protections from the patch must persist if a deployment later needs partial rollback. An earlier build containing an authorization bypass does not become a safe rollback target merely because it has fewer technical errors.
 
-## 15. Kiểm thử sự chuyển tiếp, không chỉ kiểm thử hai trạng thái cuối
+## 15. Testing transitions, not just the two end states
 
-Môi trường kiểm thử cần tái hiện việc nhiều phiên bản hoặc nhiều revision cấu hình cùng tồn tại. Hai lần kiểm thử “toàn `B0`” và “toàn `B1`” không phát hiện hết lỗi ở giữa.
+Test environments must reproduce multiple code versions or configuration revisions coexisting. Testing "all `B0`" and "all `B1`" misses bugs in between.
 
-| Tình huống | Bằng chứng cần có |
+| Scenario | Evidence needed |
 |---|---|
-| `B0` và `B1` cùng chạy trước kích hoạt | `B1` vẫn ghi theo hợp đồng chuyển tiếp, dữ liệu không bị mất trường |
-| Cố kích hoạt khi còn writer không hiểu `v2` | Gate từ chối hoặc phạm vi bị cô lập thực sự |
-| Node mới nhận cấu hình cũ | Không hạ policy của workflow đã gắn `v2` |
-| Flag đổi giữa hai bước | Workflow giữ đúng policy/revision đã ghi |
-| Request gửi tenant hoặc policy giả | Server vẫn dùng scope và nguồn quyết định đáng tin cậy |
-| Người tạo duyệt ở bất kỳ cohort nào | Luôn bị chặn theo invariant chung |
-| Hai phiếu từ cùng actor/session khác nhau | Không được tính là hai người duyệt độc lập |
-| Hai người duyệt đồng thời | Một chuyển trạng thái hoàn tất, số phiếu/outbox đúng |
-| Retry qua thời điểm đổi rollout revision | Nhận diện cùng lệnh, không phát tác dụng trùng |
-| Sửa giá hoặc content revision | Phiếu cũ không tự hợp lệ cho nội dung mới |
-| Message cũ đến muộn hoặc redelivery | Theo policy/contract đúng và chống trùng |
-| Registry hoặc provider cấu hình mất kết nối | Hành vi dừng/fallback đúng hợp đồng, không tự hạ quy tắc |
-| Backfill chạy lại hoặc lỗi giữa lô | Không ghi đè metadata hợp lệ, không tạo phiếu/tác dụng giả |
-| Outbox lỗi sau khi cập nhật trạng thái | Không commit trạng thái hoàn tất riêng lẻ |
-| Rollback khi có workflow chờ người thứ hai | Không tự hoàn tất; build đích tiếp tục hiểu workflow |
-| Autoscaling/khôi phục đưa image cũ trở lại | Không nhận được quyền xử lý ghi ngoài capability được phép |
-| Writer cũ đang có transaction trước cutover | Xử lý theo hợp đồng hiệu lực và cơ chế drain/gate đã chọn |
+| `B0` and `B1` coexisting before activation | `B1` writes per transition contract; no fields lost |
+| Attempt activation while a writer not understanding `v2` remains | Gate rejects or scope is genuinely isolated |
+| New node receives stale config | Does not downgrade policy on an already-bound `v2` workflow |
+| Flag changes between two steps | Workflow retains its persisted policy/revision |
+| Request sends fake tenant or policy | Server still uses trusted scope and decision source |
+| Creator attempts approval in any cohort | Always blocked per shared invariant |
+| Two votes from different sessions of same actor | Not counted as two independent approvers |
+| Two approvers act concurrently | One transition to completion; vote/outbox counts accurate |
+| Retry across rollout revision change | Resolves same command, emits no duplicate effect |
+| Price or content revision edited | Old votes are not carried over to new content |
+| Stale message arrives late or redelivery occurs | Processed per right policy/contract with deduplication |
+| Config provider or policy registry disconnects | Stop/fallback behavior matches contract, never downgrades rules |
+| Backfill reruns or fails mid-batch | Never overwrites valid metadata or generates fake votes/effects |
+| Outbox fails after state update | Completion state does not commit on its own |
+| Rollback while workflows await second approver | Does not auto-complete; target build continues understanding workflow |
+| Autoscaling/recovery brings old image back | Denied write privileges outside permitted capability |
+| Old writer holds transaction before cutover | Handled per effective-boundary contract and chosen drain/gate mechanism |
 
-Một phép thử hữu ích là đi qua toàn bộ chuỗi nâng cấp và khôi phục có dữ liệu thực nghiệm ở từng pha: tạo workflow `v1`, triển khai `B1`, tạo workflow `v2`, dừng cấp mới, khôi phục build đích và tiếp tục xử lý cả hai loại. Kiểm tra dữ liệu bền vững, phiếu duyệt, trạng thái, outbox và tác dụng ngoài, không chỉ HTTP status.
+A valuable test walks the entire upgrade and recovery chain with real fixture data at each phase: create `v1` workflow, deploy `B1`, create `v2` workflow, stop new issuance, restore target build, and continue processing both types. Inspect persisted data, approval votes, states, outbox, and external effects—not only HTTP status.
 
-Shadow evaluator cũng cần kiểm thử tính không gây tác dụng phụ: không sửa đối tượng, không ghi phiếu thật và không gọi bên thanh toán. Nếu dùng bản sao, phải bảo đảm các collection/entity lồng bên trong không còn dùng chung tham chiếu khả biến.
+Shadow evaluators must also be tested for absence of side effects: no object mutation, no real vote writes, and no payment calls. If cloning objects, ensure nested collections/entities no longer share mutable references.
 
-## 16. Runbook mẫu và tiêu chí kết thúc rollout
+## 16. Sample runbook and rollout completion criteria
 
-Một runbook cho ví dụ có thể đi theo các mốc sau. Các mốc là điều kiện, không phải thời lượng cố định:
+A runbook for the example may follow these milestones. Milestones are gating criteria, not fixed durations:
 
-| Mốc | Hành động | Điều kiện để chuyển tiếp |
+| Milestone | Action | Criteria to advance |
 |---|---|---|
-| M0 | Chốt quy tắc, scope, workflow cũ và phương án dừng | Có invariant, hợp đồng policy và inventory các đường tác động |
-| M1 | Mở rộng schema, triển khai `B1` với cấp mới vẫn là `v1` | Tương thích trong mixed-version đã được kiểm chứng |
-| M2 | Loại bỏ writer cũ, drain lệnh liên quan, hoàn tất backfill | Độ phủ capability đầy đủ, dữ liệu đối soát đạt yêu cầu |
-| M3 | Siết metadata cần thiết và chạy shadow | Không có khác biệt quan trọng chưa giải thích |
-| M4 | Canary workflow mới trong cohort đã chọn | Đã đi qua luồng mới thực tế, invariant và giới hạn vận hành đạt yêu cầu |
-| M5 | Mở rộng cohort, áp dụng mốc bắt buộc nếu có | Revision áp dụng đúng phạm vi và không có đường cấp policy cũ ngoài hợp đồng |
-| M6 | Theo dõi workflow cũ, queue, retry và khả năng khôi phục | Hiểu rõ dữ liệu nào vẫn cần hỗ trợ cũ và chưa thu hẹp quá sớm |
-| M7 | Dọn nhánh/schema/flag cũ theo kế hoạch riêng | Không còn dữ liệu hay đường phục hồi cần chúng, hoặc đã có cơ chế đọc lịch sử phù hợp |
+| M0 | Lock rules, scope, legacy handling, and stop plan | Invariants, policy contract, and impact-path inventory ready |
+| M1 | Expand schema, deploy `B1` still issuing `v1` | Mixed-version compatibility verified |
+| M2 | Remove old writers, drain relevant commands, complete backfill | Full capability coverage, reconciliation passes criteria |
+| M3 | Tighten required metadata and run shadow | No unexplained significant discrepancies |
+| M4 | Canary new workflows in selected cohort | Real traffic traversed new flow; invariants and operational budgets met |
+| M5 | Expand cohort, enforce hard cutoff if applicable | Revision applied in exact scope with no uncontracted `v1` issuance paths |
+| M6 | Monitor old workflows, queues, retries, and recovery readiness | Clear understanding of data still needing legacy support before tightening |
+| M7 | Clean up old branches/schema/flags under separate plan | No data or recovery paths depend on them, or historical reading mechanism exists |
 
-Trước mỗi lần chuyển pha, ghi revision cấu hình, bằng chứng gate, người chịu trách nhiệm, phương án dừng và đích khôi phục đã xác minh. Thay đổi rollout cần được kiểm soát truy cập và có lịch sử; không để quyền sửa flag trở thành quyền âm thầm bỏ qua phê duyệt.
+Before each phase transition, record configuration revision, gate evidence, accountable owner, stop plan, and verified recovery target. Rollout changes require access control and history; never let flag-edit permission become a silent approval bypass.
 
-Không xóa `v1` chỉ vì không còn tạo workflow `v1` mới. Có thể còn workflow đang dở, message bị giữ lâu, thao tác retry, dữ liệu lịch sử cần đọc và quy trình đối soát. Ngược lại, giữ khả năng đọc lịch sử `v1` không có nghĩa tiếp tục cho phép thực hiện mọi lệnh ghi theo `v1` mãi mãi.
+Do not delete `v1` merely because no new `v1` workflows are being created. In-flight workflows, long-lived queue messages, retries, historical reads, and reconciliation flows may still remain. Conversely, retaining `v1` historical read support does not mean allowing all `v1` write commands forever.
 
-Các bài tập tự thực hành:
+Practice exercises:
 
-1. Vẽ ma trận tương thích giữa API, consumer thanh toán và schema khi thêm trạng thái chờ người duyệt thứ hai.
-2. Thiết kế một mốc hiệu lực chặt cho policy mới; chỉ ra cách xử lý transaction đã bắt đầu và node còn cache cũ.
-3. Mô tả rollback sau khi đã có 20 workflow `v2` mới nhận một phiếu, trong đó một workflow có request đang retry.
-4. Chuyển ví dụ từ thay đổi có kế hoạch sang bản vá cấm tự duyệt; xác định bước nào phải chặn trước thay vì canary.
-5. Thiết kế truy vấn đối soát phân biệt đúng đơn `v1`, đơn `v2` dưới ngưỡng và đơn `v2` từ ngưỡng trở lên.
+1. Draw a compatibility matrix across APIs, payment consumers, and schema when adding an awaiting-second-approver state.
+2. Design a strict effective cutoff for the new policy; show how in-flight transactions and nodes with stale caches are handled.
+3. Describe rollback after 20 `v2` workflows have each received one vote, including one workflow with a retrying request.
+4. Adapt the example from a planned change to a patch forbidding self-approval; identify which steps must block upfront instead of canarying.
+5. Design a reconciliation query accurately distinguishing `v1` orders, `v2` orders below threshold, and `v2` orders at or above threshold.
 
-Kết thúc rollout cần chứng minh được quy tắc nào áp dụng cho từng workflow, mọi đường ghi đều hiểu và thực thi đúng quy tắc đó, và phương án dừng/khôi phục không làm mất các invariant đã cam kết.
+Completing a rollout requires proving which rule applies to every workflow, confirming all write paths understand and enforce it, and verifying that stop/recovery plans preserve committed invariants.

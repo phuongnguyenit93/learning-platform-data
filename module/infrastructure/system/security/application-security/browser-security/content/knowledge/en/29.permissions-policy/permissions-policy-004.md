@@ -1,235 +1,235 @@
-# Feature delegation
+# Feature Delegation
 
-> **Chương:** Permissions Policy  
-> **Học phần:** Application Security — Browser Security (SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY)
+> **Chapter:** Permissions Policy  
+> **Module:** Application Security — Browser Security (SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY)
 
-Một trang web có thể nhúng video, bản đồ, widget họp hoặc ứng dụng của đối tác trong iframe. Một số widget cần dùng browser feature như camera, microphone, geolocation, fullscreen hoặc clipboard. Việc tải được iframe không có nghĩa frame đó tự động được dùng mọi feature; browser cần biết trang cha có cho phép và có delegate quyền đó cho frame hay không.
+A web page may embed videos, maps, meeting widgets, or partner applications inside an iframe. Some widgets need browser features such as camera, microphone, geolocation, fullscreen, or clipboard. Being able to load an iframe does not mean that frame is automatically allowed to use every feature; the browser needs to know whether the parent page allows and delegates that permission to the frame.
 
-**Feature delegation** là quá trình một tài liệu cho phép browsing context con sử dụng một browser feature trong phạm vi đã được kiểm soát. Với iframe, quyền này thường được quyết định qua nhiều lớp: Permissions Policy trên response của trang cha, thuộc tính allow trên iframe và policy của tài liệu con. Một ancestor đã từ chối feature thì frame sâu hơn không thể tự bật lại bằng cách thêm allow.
+**Feature delegation** is the process by which a document allows a child browsing context to use a browser feature within a controlled scope. For iframes, this permission is typically determined across multiple layers: `Permissions-Policy` on the parent page's response, the `allow` attribute on the iframe, and the child document's policy. Once an ancestor has denied a feature, a deeper frame cannot re-enable it by adding a broader `allow`.
 
-Feature delegation không phải là cấp quyền thiết bị cho người dùng. Browser vẫn áp dụng secure context, permission prompt, user activation và các điều kiện riêng của API. Mục tiêu là giới hạn frame nào có thể yêu cầu feature, sau đó để browser và người dùng quyết định quyền sử dụng thực tế.
+Feature delegation is not granting device permission on behalf of the user. The browser still enforces secure contexts, permission prompts, user activation, and API-specific requirements. The goal is to limit which frames can request a feature, and then let the browser and user decide actual usage rights.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích feature delegation giữa parent document và iframe.
-2. Phân biệt Permissions Policy response header với thuộc tính allow của iframe.
-3. Cấu hình allowlist chính xác cho origin được nhúng.
-4. Mô tả cách policy được kế thừa qua iframe lồng nhau.
-5. Hiểu vai trò của từ khóa src trong iframe allow.
-6. Cấu hình iframe động trước khi tải nội dung.
-7. Phân biệt feature delegation với user permission, sandbox, CSP và SOP.
-8. Chẩn đoán trường hợp API bị chặn ở parent hoặc child frame.
-9. Thiết kế và kiểm thử luồng delegate feature an toàn.
+1. Explain feature delegation between a parent document and an iframe.
+2. Distinguish the `Permissions-Policy` response header from the iframe `allow` attribute.
+3. Configure accurate allowlists for embedded origins.
+4. Describe how policies are inherited across nested iframes.
+5. Understand the role of the `src` keyword in iframe `allow`.
+6. Configure dynamic iframes safely before loading content.
+7. Distinguish feature delegation from user permissions, `sandbox`, CSP, and SOP.
+8. Diagnose cases where an API is blocked at the parent or child frame.
+9. Design and test safe feature delegation flows.
 
-## 2. Vì sao cần delegate feature?
+## 2. Why Is Feature Delegation Needed?
 
-Giả sử ứng dụng tại app.example.com nhúng dịch vụ họp tại meet.example.net. Dịch vụ họp cần camera và microphone, nhưng ứng dụng còn nhúng quảng cáo, widget chat và dashboard từ nhiều nhà cung cấp khác. Nếu cấp quyền rộng cho mọi frame, nội dung không liên quan có thể yêu cầu sử dụng những tính năng nhạy cảm.
+Suppose an application at `app.example.com` embeds a meeting service at `meet.example.net`. The meeting service needs camera and microphone, yet the application also embeds ads, chat widgets, and dashboards from various other providers. If broad permissions are granted to every frame, unrelated content can request to use sensitive features.
 
-Feature delegation cho phép ứng dụng giới hạn quyền theo từng frame:
+Feature delegation lets the application scope permissions per frame:
 
-- Trang chính có thể dùng camera nếu sản phẩm cần.
-- Frame họp được cấp camera và microphone.
-- Widget chat chỉ được dùng các API cần thiết cho chat.
-- Frame quảng cáo không được cấp camera, microphone hoặc geolocation.
+- The main page can use the camera if the product needs it.
+- The meeting frame is granted camera and microphone.
+- The chat widget only receives APIs needed for chat.
+- The ad frame is granted neither camera, microphone, nor geolocation.
 
-Đây là cách áp dụng nguyên tắc quyền tối thiểu cho browser feature. Khi một tích hợp thay đổi nhà cung cấp hoặc origin, allowlist cũng cần được review.
+This applies the principle of least privilege to browser features. When an integration changes providers or origins, the allowlist must also be reviewed.
 
-## 3. Ba lớp quyết định quyền trong iframe
+## 3. Three Decision Layers in an iframe
 
-Với một iframe cross-origin, cần xem xét ba lớp:
+For a cross-origin iframe, three layers must be examined:
 
-| Lớp | Nơi cấu hình | Vai trò |
+| Layer | Where Configured | Role |
 | --- | --- | --- |
-| Policy của parent | HTTP response header Permissions-Policy của trang cha | Xác định parent có thể sử dụng feature và có thể cho phép origin con nào |
-| Container policy | Thuộc tính allow trên element iframe | Delegate feature cho browsing context được nhúng cụ thể |
-| Policy của child | HTTP response header Permissions-Policy của tài liệu con | Có thể tiếp tục giới hạn feature trong child và các context con do child tạo |
+| Parent policy | `Permissions-Policy` HTTP response header of the parent page | Determines whether the parent can use the feature and which child origins it can allow |
+| Container policy | `allow` attribute on the `iframe` element | Delegates features to the specific embedded browsing context |
+| Child policy | `Permissions-Policy` HTTP response header of the child document | Can further restrict features within the child and child contexts it creates |
 
-Các lớp này phối hợp với policy được kế thừa. Thuộc tính allow không thể mở lại feature mà policy của ancestor đã từ chối. Header của child cũng không thể tự nâng quyền vượt qua giới hạn đã được kế thừa từ parent.
+These layers interact with inherited policy. The `allow` attribute cannot re-open a feature that an ancestor policy denied. The child's header also cannot elevate permissions beyond the limit inherited from the parent.
 
-Ví dụ, nếu parent response đặt camera=(), việc thêm allow='camera' trên iframe không cấp lại camera. Nếu parent cho phép meet.example.net và iframe delegate camera cho origin của src, child vẫn cần đáp ứng policy riêng, secure context và user permission.
+For example, if the parent response sets `camera=()`, adding `allow='camera'` on the iframe does not re-grant camera access. If the parent allows `meet.example.net` and the iframe delegates `camera` to the origin of `src`, the child must still satisfy its own policy, secure context, and user permission.
 
-## 4. Luồng delegate từ parent tới child
+## 4. Delegation Flow from Parent to Child
 
-Ví dụ ứng dụng tại https://app.example.com nhúng https://meet.example.net:
+Example of an application at `https://app.example.com` embedding `https://meet.example.net`:
 
 ~~~http
 Permissions-Policy: camera=("https://meet.example.net"), microphone=("https://meet.example.net"), geolocation=()
 ~~~
 
-Trên iframe:
+On the iframe:
 
 ~~~html
 <iframe
   src="https://meet.example.net/room/123"
   allow="camera 'src'; microphone 'src'; fullscreen 'src'"
-  title="Phòng họp với đối tác"></iframe>
+  title="Partner meeting room"></iframe>
 ~~~
 
-Parent response cho phép origin cuộc họp sử dụng camera và microphone. Thuộc tính allow trên iframe delegate hai feature đó cho frame có origin từ src; fullscreen cũng được delegate trong ví dụ. Geolocation bị từ chối ở parent.
+The parent response allows the meeting origin to use camera and microphone. The `allow` attribute on the iframe delegates those two features to the frame whose origin comes from `src`; `fullscreen` is also delegated in the example. Geolocation is denied at the parent.
 
-Nếu parent không cần tự sử dụng camera/microphone, không cần thêm self vào allowlist. Nếu ứng dụng chính cũng cần dùng camera, có thể thêm self:
+If the parent does not need to use camera/microphone itself, there is no need to add `self` to the allowlist. If the main application also needs the camera, `self` can be added:
 
 ~~~http
 Permissions-Policy: camera=(self "https://meet.example.net"), microphone=(self "https://meet.example.net")
 ~~~
 
-Hãy dùng origin chính xác gồm scheme, host và port. http://meet.example.net, https://meet.example.net và https://meet.example.net:8443 là các origin khác nhau.
+Use exact origins consisting of scheme, host, and port. `http://meet.example.net`, `https://meet.example.net`, and `https://meet.example.net:8443` are different origins.
 
-## 5. Cú pháp header và cú pháp iframe allow khác nhau
+## 5. Header Syntax and iframe `allow` Syntax Differ
 
-Đây là nguồn gây lỗi cấu hình phổ biến. HTTP response header dùng cú pháp Permissions Policy dạng Structured Fields:
+This is a common source of misconfiguration. The HTTP response header uses Structured Fields syntax for Permissions Policy:
 
 ~~~http
 Permissions-Policy: camera=(self "https://meet.example.net"), microphone=(), fullscreen=(self)
 ~~~
 
-Thuộc tính allow của iframe dùng cú pháp riêng:
+The iframe `allow` attribute uses its own syntax:
 
 ~~~html
 <iframe
   src="https://meet.example.net/room"
   allow="camera 'src'; microphone 'none'; fullscreen 'src'"
-  title="Phòng họp"></iframe>
+  title="Meeting room"></iframe>
 ~~~
 
-| Ý nghĩa | HTTP header | iframe allow |
+| Meaning | HTTP header | iframe allow |
 | --- | --- | --- |
-| Cùng origin của tài liệu áp dụng policy | self | 'self' |
-| Origin của URL src của iframe | Không có từ khóa tương đương | 'src' |
-| Không cho phép origin nào | () | 'none' |
-| Mọi origin | * | * |
-| Origin cụ thể | "https://meet.example.net" | https://meet.example.net |
+| Same origin as document applying policy | self | 'self' |
+| Origin of the iframe's `src` URL | No equivalent keyword | 'src' |
+| Allow no origin | () | 'none' |
+| All origins | * | * |
+| Specific origin | "https://meet.example.net" | https://meet.example.net |
 
-Trong header, self là token không có dấu nháy đơn và origin được đặt trong dấu nháy kép. Trong iframe allow, các từ khóa đặc biệt như 'self', 'src' và 'none' được đặt trong dấu nháy đơn. Không sao chép nguyên cú pháp từ header sang HTML attribute.
+In the header, `self` is an unquoted token and origins are placed in double quotes. In iframe `allow`, special keywords such as `'self'`, `'src'`, and `'none'` are placed in single quotes. Do not copy syntax verbatim from the header into the HTML attribute.
 
-## 6. Từ khóa src trong iframe allow
+## 6. The `src` Keyword in iframe `allow`
 
-Từ khóa src ràng buộc allowlist với origin của URL được chỉ định trong thuộc tính src của iframe. Đây thường là lựa chọn dễ quản lý khi iframe luôn tải widget từ một origin đã biết.
+The `src` keyword binds the allowlist to the origin of the URL specified in the iframe's `src` attribute. This is usually the easiest option to manage when an iframe always loads a widget from a known origin.
 
 ~~~html
 <iframe
   src="https://meet.example.net/room"
   allow="camera 'src'; microphone 'src'"
-  title="Widget họp"></iframe>
+  title="Meeting widget"></iframe>
 ~~~
 
-Khi dùng src, không phải lặp lại origin đầy đủ trong từng directive của attribute. Tuy nhiên, response header của parent vẫn cần cho phép origin con tương ứng. src trong iframe allow không thể vượt qua allowlist của parent.
+When using `src`, you do not have to repeat the full origin in every directive of the attribute. However, the parent's response header still needs to allow the corresponding child origin. `src` in iframe `allow` cannot override the parent's allowlist.
 
-Nếu iframe có thể điều hướng hoặc redirect tới origin khác, hãy kiểm tra origin thực tế của tài liệu sau navigation và kiểm thử hành vi trong browser mục tiêu. Không để một URL do người dùng kiểm soát quyết định frame nào được nhận feature.
+If the iframe can navigate or redirect to another origin, inspect the document's actual origin after navigation and test behavior in target browsers. Do not let a user-controlled URL decide which frame receives a feature.
 
-## 7. Delegate cho origin cụ thể
+## 7. Delegating to a Specific Origin
 
-Có thể khai báo origin cụ thể trong iframe allow:
+Specific origins can be declared in iframe `allow`:
 
 ~~~html
 <iframe
   src="https://meet.example.net/room"
   allow="camera https://meet.example.net; microphone https://meet.example.net"
-  title="Widget họp"></iframe>
+  title="Meeting widget"></iframe>
 ~~~
 
-Cách này hữu ích khi cần thể hiện rõ origin được cấp quyền. Nó cũng đòi hỏi cập nhật attribute nếu origin dịch vụ thay đổi.
+This approach is useful when it is important to display the granted origin explicitly. It also requires updating the attribute if the service origin changes.
 
-Không dùng wildcard nếu chỉ có một đối tác cần quyền. Một wildcard rộng có thể khiến những frame không liên quan cũng được phép sử dụng feature, tùy policy và default allowlist của feature đó. Ưu tiên origin cụ thể, có chủ sở hữu và lý do nghiệp vụ.
+Do not use wildcards if only one partner needs permission. A broad wildcard can allow unrelated frames to use the feature as well, depending on that feature's policy and default allowlist. Prefer specific origins with clear owners and business justification.
 
-## 8. Policy của parent là giới hạn tối đa
+## 8. The Parent's Policy Is the Upper Bound
 
-Giả sử parent response gửi:
+Suppose the parent response sends:
 
 ~~~http
 Permissions-Policy: camera=(self), microphone=()
 ~~~
 
-Sau đó HTML nhúng:
+Then the HTML embeds:
 
 ~~~html
 <iframe
   src="https://meet.example.net/room"
   allow="camera 'src'; microphone 'src'"
-  title="Widget họp"></iframe>
+  title="Meeting widget"></iframe>
 ~~~
 
-Camera vẫn không được delegate cho meet.example.net vì parent header chỉ cho phép self. Microphone bị từ chối với mọi origin. Attribute allow có thể giới hạn thêm hoặc chọn frame nhận feature trong phạm vi policy của parent; nó không thể mở rộng một allowlist đã bị parent giới hạn.
+Camera is still not delegated to `meet.example.net` because the parent header only allows `self`. Microphone is denied to all origins. The `allow` attribute can further restrict or select frames receiving features within the parent policy's scope; it cannot expand an allowlist already limited by the parent.
 
-Khi cần delegate camera cho đối tác, parent phải khai báo origin đó:
+When camera needs to be delegated to a partner, the parent must declare that origin:
 
 ~~~http
 Permissions-Policy: camera=(self "https://meet.example.net"), microphone=()
 ~~~
 
-và iframe phải delegate camera:
+and the iframe must delegate camera:
 
 ~~~html
 <iframe
   src="https://meet.example.net/room"
   allow="camera 'src'"
-  title="Widget họp"></iframe>
+  title="Meeting widget"></iframe>
 ~~~
 
-## 9. Policy của child có thể tiếp tục giới hạn
+## 9. The Child's Policy Can Further Restrict
 
-Tài liệu con có thể gửi Permissions-Policy response header cho chính nó. Header đó có thể thu hẹp feature được phép sử dụng trong child và các context con mà child tạo.
+A child document can send a `Permissions-Policy` response header for itself. That header can narrow which features are allowed in the child and any child contexts the child creates.
 
-Ví dụ response của meet.example.net:
+Example response from `meet.example.net`:
 
 ~~~http
 Permissions-Policy: camera=(self), microphone=(self), geolocation=(), usb=()
 ~~~
 
-Trong trường hợp này, tài liệu cuộc họp được phép dùng camera/microphone cho chính origin của nó, còn geolocation và USB bị từ chối. Nếu child không cần delegate camera cho frame cháu, không cấp thêm trong iframe bên trong.
+In this case, the meeting document is permitted to use camera/microphone for its own origin, while geolocation and USB are denied. If the child does not need to delegate camera to grandchild frames, do not grant it on inner iframes.
 
-Header của child không thể khôi phục feature đã bị parent từ chối. Nếu parent không delegate camera, child response không thể tự bật lại camera bằng cách khai báo camera=(self).
+A child's header cannot restore a feature denied by the parent. If the parent did not delegate camera, the child response cannot re-enable camera on its own by declaring `camera=(self)`.
 
-## 10. Delegation qua iframe lồng nhau
+## 10. Delegation Across Nested iframes
 
-Một ứng dụng có thể có chuỗi parent → widget → sub-widget. Mỗi ranh giới nhúng cần được xem xét riêng:
+An application can have a chain of parent → widget → sub-widget. Each embedding boundary must be reviewed individually:
 
 ~~~text
 app.example.com
   |
-  | parent policy cho phép meet.example.net
-  | iframe allow delegate camera
+  | parent policy allows meet.example.net
+  | iframe allow delegates camera
   v
 meet.example.net
   |
-  | policy của meet cho phép camera trong context cần thiết
-  | iframe allow delegate tiếp cho media.example.org
+  | meet's policy allows camera in needed context
+  | iframe allow delegates onward to media.example.org
   v
 media.example.org
 ~~~
 
-Frame con chỉ có thể tiếp tục delegate feature nếu feature còn được phép trong policy hiệu lực của chính nó. Parent trực tiếp phải cấu hình allow trên iframe cháu, và policy của tài liệu cha trung gian phải cho phép việc delegate đó. Nếu một ancestor đã chặn feature, các frame sâu hơn không thể tự bật lại.
+A child frame can only continue delegating a feature if the feature remains allowed in its own effective policy. The immediate parent must configure `allow` on the grandchild iframe, and the intermediate parent document's policy must permit that delegation. If an ancestor has blocked the feature, deeper frames cannot re-enable it on their own.
 
-Đừng suy luận rằng cấp camera cho frame họp đồng nghĩa mọi frame mà nhà cung cấp nhúng tiếp đều được dùng camera. Kiểm thử toàn bộ cây frame, nhất là khi widget tải iframe từ domain khác.
+Do not assume that granting camera to a meeting frame means every frame the vendor subsequently embeds can also use the camera. Test the entire frame tree, especially when widgets load iframes from other domains.
 
-## 11. Default allowlist và delegation
+## 11. Default Allowlists and Delegation
 
-Mỗi Permissions Policy feature có default allowlist riêng. Tùy feature, mặc định có thể giới hạn ở self, cho phép rộng hơn hoặc từ chối. Khi không khai báo một feature, browser dùng default allowlist được định nghĩa cho feature đó.
+Each Permissions Policy feature has its own default allowlist. Depending on the feature, the default may restrict to `self`, allow more broadly, or deny. When a feature is omitted, the browser uses the default allowlist defined for that feature.
 
-Điều này ảnh hưởng tới delegation:
+This affects delegation:
 
-- Nếu default allowlist không cho cross-origin frame, chỉ thêm iframe allow có thể chưa đủ.
-- Parent header có thể cần khai báo origin đối tác cụ thể.
-- Nếu parent đã từ chối feature, iframe allow không thể mở lại.
-- Feature không được browser hỗ trợ sẽ không trở nên khả dụng chỉ vì header có tên feature đó.
+- If the default allowlist does not permit cross-origin frames, adding only iframe `allow` may not be enough.
+- The parent header may need to declare the specific partner origin.
+- If the parent already denied the feature, iframe `allow` cannot re-open it.
+- A feature unsupported by the browser will not become available merely because the header includes that feature name.
 
-Không dựa vào giả định mọi feature đều có cùng default. Hãy kiểm tra default allowlist của feature trên browser mục tiêu và khai báo rõ quyền nhạy cảm.
+Do not assume all features share the same default. Check the feature's default allowlist on target browsers and explicitly declare sensitive permissions.
 
-## 12. Feature delegation không phải user permission
+## 12. Feature Delegation Is Not User Permission
 
-Để camera hoạt động trong iframe, thường cần đồng thời:
+For the camera to work inside an iframe, it typically requires simultaneously:
 
-1. Parent policy cho phép origin của frame.
-2. iframe allow delegate camera cho frame.
-3. Policy của child không từ chối camera.
-4. Tài liệu đáp ứng secure context và điều kiện của API.
-5. Browser cho phép người dùng cấp quyền và người dùng chấp thuận.
+1. Parent policy allows the frame's origin.
+2. Iframe `allow` delegates `camera` to the frame.
+3. Child policy does not deny `camera`.
+4. Document meets secure context and API requirements.
+5. Browser allows the user to grant permission and the user accepts.
 
-Nếu một điều kiện không đạt, API có thể thất bại. Header không tự bật camera và không thay thế permission prompt. Một user permission đã được cấp trước đó cũng không thể vượt qua Permissions Policy đang chặn feature.
+If one condition is not met, the API may fail. The header does not turn on the camera automatically and does not replace the permission prompt. A previously granted user permission also cannot bypass a `Permissions-Policy` blocking the feature.
 
-Ví dụ trong child:
+Example in the child:
 
 ~~~js
 async function startCamera() {
@@ -241,16 +241,16 @@ async function startCamera() {
 
     document.querySelector('video').srcObject = stream;
   } catch (error) {
-    console.error('Không thể mở camera:', error.name);
+    console.error('Cannot open camera:', error.name);
   }
 }
 ~~~
 
-Ứng dụng cần hiển thị trạng thái phù hợp nếu feature bị chặn, thiết bị không có, người dùng từ chối hoặc browser không hỗ trợ. Không lặp prompt liên tục hoặc làm người dùng hiểu rằng policy đã cấp quyền đồng nghĩa họ đã đồng ý.
+The application should display an appropriate status if the feature is blocked, no device exists, the user denies, or the browser does not support it. Do not repeatedly prompt or mislead users into thinking policy allowance equals their consent.
 
-## 13. Ví dụ delegate geolocation cho một iframe
+## 13. Example: Delegating Geolocation to an iframe
 
-Giả sử một ứng dụng bản đồ cần vị trí người dùng trong frame maps.example.net. Parent response:
+Suppose a map application needs the user's location inside the `maps.example.net` frame. Parent response:
 
 ~~~http
 Permissions-Policy: geolocation=("https://maps.example.net"), camera=(), microphone=()
@@ -262,10 +262,10 @@ HTML:
 <iframe
   src="https://maps.example.net/nearby"
   allow="geolocation 'src'"
-  title="Bản đồ quanh bạn"></iframe>
+  title="Map around you"></iframe>
 ~~~
 
-Child gọi API geolocation sau khi người dùng chủ động chọn chức năng tìm vị trí:
+The child calls the Geolocation API after the user explicitly chooses the find-location action:
 
 ~~~js
 navigator.geolocation.getCurrentPosition(
@@ -274,11 +274,11 @@ navigator.geolocation.getCurrentPosition(
 );
 ~~~
 
-Parent chỉ delegate geolocation cho maps.example.net. Các iframe khác không nhận quyền đó qua policy này. Browser vẫn áp dụng permission của người dùng và các yêu cầu secure context.
+The parent delegates geolocation only to `maps.example.net`. Other iframes do not receive that permission via this policy. The browser still enforces user permissions and secure context requirements.
 
-## 14. Ví dụ delegate fullscreen
+## 14. Example: Delegating Fullscreen
 
-Video player hoặc công cụ trình chiếu có thể cần fullscreen:
+A video player or presentation tool might need fullscreen:
 
 ~~~http
 Permissions-Policy: fullscreen=(self "https://video.example.net")
@@ -291,13 +291,13 @@ Permissions-Policy: fullscreen=(self "https://video.example.net")
   title="Video"></iframe>
 ~~~
 
-Fullscreen thường còn phụ thuộc user activation và quy tắc API/browser. Việc delegate chỉ cho phép frame yêu cầu tính năng trong policy; nó không tự đưa nội dung vào fullscreen khi trang tải.
+Fullscreen typically also depends on user activation and API/browser rules. Delegation only lets the frame request the feature under policy; it does not automatically force content into fullscreen when the page loads.
 
-Nếu chỉ cần fullscreen cho video player, không cấp cùng quyền đó cho mọi iframe trên trang.
+If only the video player needs fullscreen, do not grant that same permission to every iframe on the page.
 
-## 15. Tạo iframe động an toàn
+## 15. Creating Dynamic iframes Safely
 
-Một số ứng dụng tạo iframe sau khi người dùng mở widget. Hãy chọn origin từ cấu hình đáng tin cậy, thiết lập allow trước khi tải nội dung và không nhận URL tùy ý từ query string hoặc form.
+Some applications create an iframe after a user opens a widget. Select origins from trusted configuration, set `allow` before loading content, and never accept arbitrary URLs from query strings or forms.
 
 ~~~js
 const widgetConfig = {
@@ -307,7 +307,7 @@ const widgetConfig = {
 };
 
 const frame = document.createElement('iframe');
-frame.title = 'Widget họp';
+frame.title = 'Meeting widget';
 frame.allow = widgetConfig.allow;
 frame.referrerPolicy = 'strict-origin-when-cross-origin';
 frame.src = new URL(widgetConfig.path, widgetConfig.origin).href;
@@ -315,63 +315,63 @@ frame.src = new URL(widgetConfig.path, widgetConfig.origin).href;
 document.querySelector('#widget-container').append(frame);
 ~~~
 
-Trong ví dụ, origin và path đến từ cấu hình do ứng dụng quản lý. Trong production, cần kiểm tra host/path bằng allowlist và không cho người dùng tự đưa một URL bất kỳ vào frame có quyền camera/microphone.
+In the example, origin and path come from application-managed configuration. In production, validate host/path against an allowlist and do not let users supply arbitrary URLs into a frame holding camera/microphone permissions.
 
-Thiết lập attribute trước khi append giúp cấu hình container policy rõ ràng trước khi frame bắt đầu tải. Nếu thay đổi src hoặc allow sau đó, hãy kiểm tra navigation mới và policy hiệu lực trong browser.
+Setting attributes before appending keeps the container policy clear before the frame begins loading. If `src` or `allow` is changed afterward, verify the new navigation and effective policy in the browser.
 
-## 16. Redirect và thay đổi origin
+## 16. Redirects and Origin Changes
 
-Feature delegation gắn với browsing context và origin của tài liệu được tải. Một iframe có thể bắt đầu từ URL được tin cậy rồi redirect sang origin khác. Không giả định origin cuối cùng vẫn là origin ban đầu.
+Feature delegation is tied to the browsing context and the origin of the loaded document. An iframe can start from a trusted URL and then redirect to another origin. Do not assume the final origin remains the initial origin.
 
-Khi frame điều hướng:
+When a frame navigates:
 
-- Browser áp dụng lại các quy tắc policy cho tài liệu mới.
-- Origin mới phải nằm trong phạm vi cho phép của parent/container policy.
-- Policy response của tài liệu mới có thể tiếp tục hạn chế feature.
-- Không gửi dữ liệu nhạy cảm cho frame chỉ vì URL khởi đầu đã được allowlist.
+- The browser re-evaluates policy rules for the new document.
+- The new origin must be within the allowed scope of parent/container policies.
+- The new document's response policy can further restrict features.
+- Do not send sensitive data to a frame simply because its initial URL was allowlisted.
 
-Hạn chế redirect không cần thiết qua origin không liên quan. Nếu nhà cung cấp dùng nhiều origin cho login, media hoặc processing, xác định rõ origin nào cần feature nào và chỉ cấp quyền ở đúng frame.
+Minimize unnecessary redirects across unrelated origins. If a vendor uses multiple origins for login, media, or processing, identify explicitly which origin needs which feature and grant permissions only on the right frame.
 
-## 17. Iframe srcdoc và about:blank
+## 17. Iframe `srcdoc` and `about:blank`
 
-Iframe dùng srcdoc hoặc about:blank có thể có quan hệ origin đặc biệt với tài liệu tạo ra nó. Không dùng các URL này như cách né allowlist hoặc để nhúng HTML không tin cậy với quyền rộng.
+Iframes using `srcdoc` or `about:blank` can have special origin relationships with the document that created them. Do not use these URLs as a way to bypass allowlists or embed untrusted HTML with broad permissions.
 
-Nếu nội dung srcdoc cần dùng feature, hãy xác định rõ origin/context và policy thực tế của frame. Với HTML không tin cậy, ưu tiên sandbox chặt và không delegate browser feature nhạy cảm. Nếu cần một widget có quyền camera hoặc geolocation, dùng origin riêng được vận hành và kiểm soát thay vì nhúng HTML tùy ý vào srcdoc.
+If `srcdoc` content needs to use a feature, identify the frame's exact origin/context and effective policy. For untrusted HTML, prefer strict sandboxing and do not delegate sensitive browser features. If a widget needs camera or geolocation permission, use a dedicated operated and controlled origin rather than embedding arbitrary HTML into `srcdoc`.
 
-## 18. Permissions Policy và iframe sandbox
+## 18. Permissions Policy and iframe `sandbox`
 
-Sandbox và feature delegation kiểm soát hai nhóm năng lực khác nhau:
+`sandbox` and feature delegation control two different sets of capabilities:
 
-| Cơ chế | Kiểm soát |
+| Mechanism | Controls |
 | --- | --- |
-| iframe sandbox | Script, form, popup, download, điều hướng top-level và origin behavior |
-| Permissions Policy/iframe allow | Browser feature như camera, microphone, geolocation, fullscreen và clipboard |
+| iframe sandbox | Scripts, forms, popups, downloads, top-level navigation, and origin behavior |
+| Permissions Policy/iframe allow | Browser features such as camera, microphone, geolocation, fullscreen, and clipboard |
 
-Ví dụ:
+Example:
 
 ~~~html
 <iframe
   src="https://widget.example.net/embed"
   sandbox="allow-scripts"
   allow="fullscreen 'src'"
-  title="Widget xem nội dung"></iframe>
+  title="Content viewer widget"></iframe>
 ~~~
 
-Frame được phép chạy script và có thể yêu cầu fullscreen theo policy, nhưng vẫn chịu các hạn chế sandbox khác. Việc allow fullscreen không tự cấp allow-scripts; việc allow-scripts cũng không tự cấp camera.
+The frame is allowed to run scripts and can request fullscreen per policy, yet remains subject to the other sandbox restrictions. Allowing fullscreen does not automatically grant `allow-scripts`; allowing `allow-scripts` also does not automatically grant camera.
 
-Không thêm allow-same-origin hoặc các sandbox token khác chỉ để khắc phục một feature bị chặn. Xác định lớp policy nào đang từ chối và chỉ thay đổi lớp đó khi có lý do rõ ràng.
+Do not add `allow-same-origin` or other sandbox tokens just to fix a blocked feature. Identify which policy layer is denying and change only that layer when there is a clear reason.
 
-## 19. Permissions Policy và CSP
+## 19. Permissions Policy and CSP
 
-CSP có các directive liên quan tới framing:
+CSP has directives related to framing:
 
-| Directive | Câu hỏi |
+| Directive | Question |
 | --- | --- |
-| frame-src | Trang cha được tải iframe từ nguồn nào? |
-| frame-ancestors | Trang hiện tại được origin nào nhúng? |
-| Permissions-Policy | Frame được phép sử dụng browser feature nào? |
+| frame-src | From which sources may the parent page load iframes? |
+| frame-ancestors | By which origins may the current page be embedded? |
+| Permissions-Policy | Which browser features may the frame use? |
 
-Ví dụ parent chỉ tải widget từ origin đối tác và delegate camera:
+Example of a parent loading only a partner widget origin and delegating camera:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; frame-src https://meet.example.net
@@ -382,174 +382,174 @@ Permissions-Policy: camera=("https://meet.example.net"), microphone=()
 <iframe
   src="https://meet.example.net/room"
   allow="camera 'src'"
-  title="Cuộc họp"></iframe>
+  title="Meeting"></iframe>
 ~~~
 
-frame-src không cấp camera; Permissions Policy không giới hạn nguồn iframe được tải. Cần dùng đúng directive cho đúng câu hỏi bảo mật.
+`frame-src` does not grant camera; Permissions Policy does not restrict which iframe sources can be loaded. Use the right directive for the right security question.
 
-## 20. Permissions Policy không thay thế SOP và CORS
+## 20. Permissions Policy Does Not Replace SOP and CORS
 
-SOP giới hạn truy cập DOM và dữ liệu giữa các origin. CORS cho phép server công bố origin nào được đọc response cross-origin. Permissions Policy quyết định một browsing context có được dùng browser feature hay không.
+SOP restricts DOM and data access between origins. CORS lets servers advertise which origins may read cross-origin responses. Permissions Policy decides whether a browsing context may use a browser feature.
 
-Một iframe cross-origin có thể được delegate camera mà vẫn không thể đọc DOM parent. Ngược lại, CORS cho phép JavaScript đọc response API không đồng nghĩa API camera được cấp cho frame đó.
+A cross-origin iframe can be delegated camera while still unable to read the parent DOM. Conversely, CORS allowing JavaScript to read an API response does not mean camera API access is granted to that frame.
 
-Không dùng Access-Control-Allow-Origin để cấp quyền camera/geolocation. Không dùng Permissions Policy để mở quyền đọc API response. Các cơ chế này giải quyết những ranh giới khác nhau.
+Do not use `Access-Control-Allow-Origin` to grant camera/geolocation permission. Do not use Permissions Policy to open API response read access. These mechanisms address different boundaries.
 
-## 21. Quản lý danh sách origin được delegate
+## 21. Managing the List of Delegated Origins
 
-Danh sách origin có quyền sử dụng feature là một phần của cấu hình bảo mật. Với mỗi origin, ghi nhận:
+The list of origins permitted to use features is part of the security configuration. For each origin, record:
 
-- Chủ sở hữu kỹ thuật và đầu mối vận hành.
-- Tính năng cần dùng và lý do nghiệp vụ.
-- Các route/frame cụ thể cần nhận feature.
-- Scheme, host và port chính xác.
-- Môi trường production, staging và test.
-- Cách xử lý redirect và subdomain.
-- Ngày review, thời hạn tích hợp và quy trình thu hồi.
+- Technical owner and operational point of contact.
+- Feature needed and business justification.
+- Specific routes/frames that should receive the feature.
+- Exact scheme, host, and port.
+- Production, staging, and test environments.
+- Handling of redirects and subdomains.
+- Review date, integration expiration, and revocation process.
 
-Không tạo allowlist từ dữ liệu người dùng hoặc phản chiếu Origin header mà không xác minh. Khi đối tác thay domain, không tự động cấp quyền cho mọi subdomain mới. Hãy review origin mới và kiểm thử trên môi trường staging.
+Do not construct allowlists from user input or reflect the `Origin` header without verification. When a partner changes domains, do not automatically grant permissions to all new subdomains. Review the new origin and test in staging.
 
-Nếu nhiều ứng dụng dùng chung cấu hình, quản lý policy tập trung nhưng vẫn cho phép từng route có quyền khác nhau. Một trang admin không nhất thiết phải delegate camera như trang họp trực tuyến.
+If multiple applications share a configuration, manage policies centrally while still allowing individual routes to have different permissions. An admin page does not necessarily need to delegate camera like an online meeting page.
 
-## 22. Kiểm tra feature delegation trong browser
+## 22. Checking Feature Delegation in the Browser
 
-Khi API trong iframe thất bại, kiểm tra theo thứ tự:
+When an API fails inside an iframe, inspect in order:
 
-1. Xác nhận URL và origin cuối cùng của iframe.
-2. Kiểm tra Permissions-Policy response header của parent.
-3. Kiểm tra attribute allow trên đúng element iframe.
-4. Kiểm tra response header Permissions-Policy của child.
-5. Kiểm tra policy và attribute của các ancestor nếu frame lồng nhau.
-6. Kiểm tra secure context, user activation và permission của browser.
-7. Xem Console để tìm thông báo feature bị chặn.
-8. Xử lý lỗi API và phân biệt policy denial với user denial hoặc thiết bị không sẵn sàng.
+1. Confirm the iframe's final URL and origin.
+2. Check the parent's `Permissions-Policy` response header.
+3. Check the `allow` attribute on the exact `iframe` element.
+4. Check the child's `Permissions-Policy` response header.
+5. Check policies and attributes of ancestors if frames are nested.
+6. Check secure context, user activation, and browser permissions.
+7. View Console for messages about blocked features.
+8. Handle API errors and distinguish policy denial from user denial or unavailable hardware.
 
-Feature detection chỉ cho biết API có tồn tại; nó không chứng minh feature được policy cho phép. Tương tự, user permission đang ở trạng thái granted không thể vượt qua policy chặn.
+Feature detection only tells you an API exists; it does not prove the feature is allowed by policy. Likewise, a user permission in the `granted` state cannot override a blocking policy.
 
-## 23. Ví dụ ma trận quyền
+## 23. Example Permission Matrix
 
-Giả sử trang cha là app.example.com và có ba frame:
+Suppose the parent page is `app.example.com` and has three frames:
 
-| Frame | Origin | Feature cần dùng | Quyết định |
+| Frame | Origin | Needed Feature | Decision |
 | --- | --- | --- | --- |
-| Ứng dụng chính | app.example.com | Geolocation | Cho phép self nếu sản phẩm cần |
-| Widget họp | meet.example.net | Camera, microphone, fullscreen | Delegate ba feature cho origin này |
-| Widget chat | chat.example.org | Không cần feature thiết bị | Từ chối camera, microphone và geolocation |
+| Main app | app.example.com | Geolocation | Allow `self` if product needs it |
+| Meeting widget | meet.example.net | Camera, microphone, fullscreen | Delegate three features to this origin |
+| Chat widget | chat.example.org | No device features needed | Deny camera, microphone, and geolocation |
 
-Header parent có thể là:
+Parent header can be:
 
 ~~~http
 Permissions-Policy: geolocation=(self), camera=("https://meet.example.net"), microphone=("https://meet.example.net"), fullscreen=("https://meet.example.net")
 ~~~
 
-Widget họp:
+Meeting widget:
 
 ~~~html
 <iframe
   src="https://meet.example.net/room"
   allow="camera 'src'; microphone 'src'; fullscreen 'src'"
-  title="Họp trực tuyến"></iframe>
+  title="Online meeting"></iframe>
 ~~~
 
-Widget chat:
+Chat widget:
 
 ~~~html
 <iframe
   src="https://chat.example.org/widget"
   allow="camera 'none'; microphone 'none'; geolocation 'none'"
-  title="Hỗ trợ khách hàng"></iframe>
+  title="Customer support"></iframe>
 ~~~
 
-Ma trận này giúp reviewer thấy rõ frame nào nhận quyền nào. Hãy giữ policy ở mức tối thiểu; không cấp feature cho frame chỉ vì nó đang được nhúng trên cùng trang.
+This matrix lets reviewers clearly see which frame receives which permissions. Keep policies minimal; do not grant a feature to a frame just because it is embedded on the same page.
 
-## 24. Thực hành kiểm chứng trong môi trường lab
+## 24. Verification Practice in a Lab Environment
 
-Chỉ sử dụng các origin lab do bạn kiểm soát, thiết bị thử nghiệm và dữ liệu giả. Không yêu cầu camera, microphone hoặc vị trí của người khác.
+Only use lab origins you control, test devices, and dummy data. Do not request someone else's camera, microphone, or location.
 
-### Bài thử A — Delegate camera cho iframe cross-origin
+### Test A — Delegate Camera to a Cross-Origin iframe
 
-1. Chạy parent trên https://app.lab.example.test và child trên https://meet.lab.example.test.
-2. Trên response parent, cấu hình camera allowlist cho origin child.
-3. Thêm allow="camera 'src'" vào iframe.
-4. Trong child, gọi getUserMedia với camera lab.
-5. Bỏ attribute allow và thử lại.
+1. Run parent on `https://app.lab.example.test` and child on `https://meet.lab.example.test`.
+2. On the parent response, configure the camera allowlist for the child origin.
+3. Add `allow="camera 'src'"` to the iframe.
+4. In the child, call `getUserMedia` with a lab camera.
+5. Remove the `allow` attribute and retry.
 
-**Kỳ vọng:** Khi parent policy và container policy cùng cho phép, browser có thể hiển thị permission prompt và API hoạt động sau khi người dùng chấp thuận. Khi thiếu một lớp policy, browser từ chối feature.
+**Expectation:** When both parent policy and container policy allow it, the browser can show a permission prompt and the API works after user acceptance. When one policy layer is missing, the browser denies the feature.
 
-### Bài thử B — Parent policy không cho phép
+### Test B — Parent Policy Disallows
 
-Đặt camera=() trên response parent nhưng giữ allow="camera 'src'" trên iframe.
+Set `camera=()` on the parent response while keeping `allow="camera 'src'"` on the iframe.
 
-**Kỳ vọng:** iframe allow không thể mở lại camera đã bị parent policy từ chối.
+**Expectation:** Iframe `allow` cannot re-enable camera once denied by parent policy.
 
-### Bài thử C — Child response policy thu hẹp quyền
+### Test C — Child Response Policy Narrows Permissions
 
-Cho parent delegate camera cho child. Sau đó đặt response child là camera=().
+Have the parent delegate camera to the child. Then set the child response to `camera=()`.
 
-**Kỳ vọng:** Child tự giới hạn camera trong tài liệu của nó; header child không thể nới quyền mà parent đã từ chối và cũng có thể thu hẹp quyền đã được delegate.
+**Expectation:** The child restricts camera within its own document; the child header cannot expand permissions denied by the parent and can also narrow delegated permissions.
 
-### Bài thử D — Nested iframe
+### Test D — Nested iframes
 
-Tạo parent → child → grandchild. Delegate feature tới child, sau đó thử delegate tiếp tới grandchild bằng allow trên iframe bên trong. Thử bỏ allow ở một tầng.
+Create parent → child → grandchild. Delegate the feature to the child, then try delegating onward to the grandchild using `allow` on the inner iframe. Try removing `allow` at one level.
 
-**Kỳ vọng:** Mỗi tầng phải có policy hiệu lực cho phép. Một ancestor chặn feature thì frame sâu hơn không thể tự bật lại.
+**Expectation:** Every level must have an allowing effective policy. Once an ancestor blocks a feature, deeper frames cannot re-enable it on their own.
 
-### Bài thử E — So sánh header và iframe allow
+### Test E — Comparing Header and iframe `allow`
 
-Thử cùng feature với các cấu hình: header parent chỉ self; header parent có origin child; iframe allow không có directive; iframe allow dùng 'src'; iframe allow dùng 'none'.
+Test the same feature with configurations: parent header `self` only; parent header with child origin; iframe `allow` without directive; iframe `allow` using `'src'`; iframe `allow` using `'none'`.
 
-**Kỳ vọng:** Phân biệt được allowlist ở response với container policy của iframe. Ghi lại Console, response header và kết quả API ở từng frame.
+**Expectation:** Distinguish response allowlists from iframe container policies. Record Console, response headers, and API results in each frame.
 
-## 25. Các lỗi delegation thường gặp
+## 25. Common Delegation Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Chỉ thêm allow trên iframe | Parent policy có thể không cho phép origin con | Thêm origin cần thiết vào response header parent |
-| Chỉ thêm origin vào header parent | Frame chưa được delegate qua container policy | Cấu hình allow trên iframe cụ thể |
-| Dùng sai cú pháp self/src | Browser không áp dụng allowlist như dự kiến | Dùng cú pháp header và attribute đúng ngữ cảnh |
-| Dùng wildcard cho mọi frame | Cấp quyền rộng hơn nhu cầu | Dùng origin cụ thể và feature tối thiểu |
-| Child header cố bật lại feature | Không vượt qua giới hạn được kế thừa | Sửa policy ở ancestor có thẩm quyền nếu nhu cầu hợp lệ |
-| Quên iframe lồng nhau | Frame cháu không nhận feature | Kiểm tra và delegate ở từng tầng |
-| Nghĩ policy cho phép là user đã đồng ý | API vẫn có thể bị user/browser từ chối | Xử lý permission prompt và API error |
-| Không kiểm tra redirect | Frame có thể tải origin khác dự kiến | Kiểm tra URL cuối và giới hạn origin |
-| Lấy URL iframe từ input người dùng | Attacker có thể chọn origin được cấp quyền | Dùng cấu hình/manifest origin đáng tin |
-| Dùng Permissions Policy thay CSP | Vẫn có thể tải frame từ nguồn không mong muốn | Dùng frame-src và frame-ancestors đúng vai trò |
-| Dùng CORS để cấp camera | CORS không điều khiển browser feature | Dùng Permissions Policy và iframe allow |
+| Adding only `allow` on iframe | Parent policy may not allow child origin | Add needed origin to parent response header |
+| Adding only origin to parent header | Frame not yet delegated via container policy | Configure `allow` on the specific iframe |
+| Using wrong `self`/`src` syntax | Browser does not apply allowlist as expected | Use header and attribute syntax appropriate to context |
+| Using wildcard for all frames | Grants broader permission than needed | Use specific origins and minimal features |
+| Child header tries to re-enable feature | Cannot override inherited restrictions | Fix policy at authoritative ancestor if legitimate need exists |
+| Forgetting nested iframes | Grandchild frame does not receive feature | Check and delegate at every level |
+| Thinking policy allowance means user consented | API can still be denied by user/browser | Handle permission prompt and API errors |
+| Not checking redirects | Frame can load an unexpected origin | Check final URL and restrict origins |
+| Taking iframe URL from user input | Attacker can choose which origin receives permission | Use trusted origin configuration/manifest |
+| Using Permissions Policy instead of CSP | Frames can still be loaded from unwanted sources | Use `frame-src` and `frame-ancestors` in their proper roles |
+| Using CORS to grant camera | CORS does not control browser features | Use Permissions Policy and iframe `allow` |
 
-## 26. Checklist review feature delegation
+## 26. Feature Delegation Review Checklist
 
-- [ ] Đã liệt kê feature cần thiết cho từng iframe.
-- [ ] Parent response header cho phép đúng origin cần delegate.
-- [ ] iframe allow chỉ cấp feature cần thiết cho frame cụ thể.
-- [ ] Dùng exact origin với scheme, host và port chính xác.
-- [ ] Hiểu rõ khác biệt cú pháp header và iframe allow.
-- [ ] Dùng src khi muốn ràng buộc với origin của URL iframe.
-- [ ] Child response policy không vô tình thu hẹp tính năng cần thiết.
-- [ ] Đã kiểm tra tất cả ancestor và nested iframe.
-- [ ] Không dựa vào wildcard hoặc origin do người dùng cung cấp.
-- [ ] Secure context, user activation và permission prompt được xử lý riêng.
-- [ ] Redirect/navigation không đưa frame sang origin ngoài dự kiến.
-- [ ] CSP frame-src giới hạn nguồn iframe được tải.
-- [ ] frame-ancestors bảo vệ trang con khỏi bị nhúng ngoài ý muốn.
-- [ ] Sandbox được cấu hình độc lập theo mức độ tin cậy.
-- [ ] Có test cho trường hợp được phép, bị chặn ở parent và bị chặn ở child.
-- [ ] Có owner và quy trình review/thu hồi origin được delegate.
+- [ ] Inventoried features needed for each iframe.
+- [ ] Parent response header allows exact origins requiring delegation.
+- [ ] Iframe `allow` grants only necessary features to the specific frame.
+- [ ] Uses exact origins with accurate scheme, host, and port.
+- [ ] Understands syntax differences between header and iframe `allow`.
+- [ ] Uses `src` when binding to the iframe URL's origin.
+- [ ] Child response policy does not inadvertently narrow needed features.
+- [ ] Checked all ancestors and nested iframes.
+- [ ] Does not rely on wildcards or user-supplied origins.
+- [ ] Secure context, user activation, and permission prompts handled separately.
+- [ ] Redirects/navigation do not take the frame to unexpected origins.
+- [ ] CSP `frame-src` restricts loadable iframe sources.
+- [ ] `frame-ancestors` protects child pages from unwanted embedding.
+- [ ] `sandbox` configured independently based on trust level.
+- [ ] Tests exist for allowed, parent-blocked, and child-blocked cases.
+- [ ] Owner and review/revocation process established for delegated origins.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. Feature delegation giải quyết vấn đề gì khi ứng dụng nhúng iframe bên thứ ba?
-2. Ba lớp policy nào quyết định feature có khả dụng trong iframe?
-3. Vì sao iframe allow không thể mở lại feature bị parent policy từ chối?
-4. Cú pháp self trong header khác src trong iframe allow như thế nào?
-5. Khi nào nên dùng origin cụ thể thay vì wildcard?
-6. Child response header có thể thu hẹp quyền được delegate ra sao?
-7. Feature delegation qua nested iframe cần kiểm tra những ranh giới nào?
-8. Vì sao policy cho phép không đồng nghĩa người dùng đã cấp permission?
-9. Permissions Policy khác CSP frame-src, frame-ancestors, sandbox, SOP và CORS như thế nào?
-10. Cần kiểm tra gì khi API hoạt động trong top-level page nhưng thất bại trong iframe?
+1. What problem does feature delegation solve when an application embeds third-party iframes?
+2. Which three policy layers determine whether a feature is available inside an iframe?
+3. Why can iframe `allow` not re-open a feature denied by parent policy?
+4. How does `self` syntax in the header differ from `src` in iframe `allow`?
+5. When should specific origins be used instead of a wildcard?
+6. How can a child response header narrow delegated permissions?
+7. Which boundaries must be checked for feature delegation across nested iframes?
+8. Why does an allowing policy not mean the user has granted permission?
+9. How does Permissions Policy differ from CSP `frame-src`, `frame-ancestors`, `sandbox`, SOP, and CORS?
+10. What should be checked when an API works in the top-level page but fails inside an iframe?
 
-## 28. Ghi nhớ
+## 28. Takeaways
 
-Feature delegation cho phép parent cấp một browser feature cho iframe cụ thể. Hãy kiểm tra policy của parent, container policy qua thuộc tính allow và policy của child. Header parent cần cho phép origin được delegate; iframe allow chọn feature cho frame; response của child có thể tiếp tục giới hạn quyền. Một ancestor đã chặn feature thì frame sâu hơn không thể tự bật lại.
+Feature delegation enables a parent to grant a browser feature to a specific iframe. Inspect the parent's policy, the container policy via the `allow` attribute, and the child's policy. The parent header needs to allow the delegated origin; iframe `allow` selects features for the frame; the child's response can further restrict permissions. Once an ancestor has blocked a feature, deeper frames cannot re-enable it on their own.
 
-Dùng origin chính xác, ưu tiên src hoặc allowlist cụ thể, kiểm tra từng tầng iframe và không cấp wildcard nếu không cần. Secure context, user activation và permission của người dùng vẫn được áp dụng. **Permissions Policy quyết định frame có đủ điều kiện yêu cầu feature hay không; browser và người dùng vẫn quyết định việc sử dụng thực tế.**
+Use exact origins, prefer `src` or specific allowlists, check every iframe level, and avoid wildcards unless necessary. Secure contexts, user activation, and user permissions still apply. **Permissions Policy determines whether a frame is eligible to request a feature; the browser and user still decide actual usage.**

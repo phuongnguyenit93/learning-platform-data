@@ -1,39 +1,39 @@
-# Lập kế hoạch tách một năng lực khỏi hệ thống cũ
+# Planning the Extraction of a Capability From a Legacy System
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định lý do kinh doanh và kỹ thuật đủ mạnh để tách một năng lực khỏi hệ thống cũ (legacy system).
-2. Khảo sát luồng nghiệp vụ, dependency, dữ liệu, transaction, traffic và ownership trước khi chọn boundary.
-3. Phân biệt tách module trong code với tách service ở runtime, data ownership và deployment.
-4. Chọn một capability có phạm vi phù hợp, có thể vận hành độc lập và có đường chuyển đổi từng bước.
-5. Thiết kế target architecture, API/event contract và anti-corruption layer để legacy và service mới cùng tồn tại.
-6. Lập kế hoạch backfill, CDC/outbox, cutover, reconciliation và xử lý dữ liệu phát sinh trong lúc migration.
-7. Triển khai strangler pattern, branch by abstraction, shadow traffic, canary và expand–migrate–contract.
-8. Xây dựng tiêu chí rollback có tính đến write đã phát sinh, event đã publish và schema đã thay đổi.
-9. Phân công ownership giữa nhóm legacy, nhóm service mới, platform, SRE, QA và product.
-10. Đo hiệu quả bằng lead time, latency, error rate, data correctness, operational load và tổng chi phí.
-11. Xác định điều kiện dừng, điều kiện tiếp tục và thời điểm loại bỏ đường xử lý cũ.
+1. Establish compelling business and technical reasons to extract a capability from a legacy system.
+2. Survey business flows, dependencies, data, transactions, traffic, and ownership before selecting boundaries.
+3. Distinguish splitting modules in code from splitting services at runtime, data ownership, and deployment.
+4. Scope an extractable capability that can operate independently with an incremental migration path.
+5. Design target architectures, API/event contracts, and anti-corruption layers so legacy and new services coexist.
+6. Plan backfills, CDC/outbox sync, cutovers, reconciliation, and handling in-flight data during migration.
+7. Apply the strangler pattern, branch by abstraction, shadow traffic, canaries, and expand–migrate–contract.
+8. Define rollback criteria accounting for new writes, emitted events, and schema changes.
+9. Assign ownership across the legacy team, new service team, platform, SRE, QA, and product.
+10. Measure outcomes via lead time, latency, error rate, data correctness, operational load, and total cost.
+11. Define stop criteria, go-ahead gates, and when to retire legacy execution paths.
 
-Tách một năng lực khỏi hệ thống cũ không phải là thao tác chuyển một thư mục source sang repository khác. Đây là một thay đổi có ảnh hưởng tới **nghiệp vụ, dữ liệu, hợp đồng tích hợp, vận hành và trách nhiệm sở hữu**. Một kế hoạch tốt làm rõ vì sao cần tách, tách phần nào, chuyển theo thứ tự nào, làm sao biết dữ liệu đúng và cách quay lại khi một giai đoạn thất bại.
+Extracting a capability from a legacy system is not moving a source folder into another repository. It changes **business workflows, data, integration contracts, operations, and ownership**. A solid plan clarifies why extraction is needed, what is extracted, in what order, how data accuracy is verified, and how to roll back safely if a stage fails.
 
-## 1. Bài toán: tách một capability khỏi legacy system
+## 1. Problem: Extracting a Capability From a Legacy System
 
-Giả sử một nền tảng bán lẻ đang chạy trên một ứng dụng Spring Boot lớn. Ứng dụng này quản lý sản phẩm, giá, đơn hàng, khách hàng, thanh toán và hỗ trợ. Các module cùng dùng một database; một số nhóm truy vấn trực tiếp bảng của nhau. Khi traffic storefront tăng, Catalog/Search làm tải database tăng và các lần phát hành thay đổi sản phẩm thường phải chờ lịch release của toàn ứng dụng.
+Suppose a retail platform runs on a large Spring Boot application managing products, pricing, orders, customers, payments, and support. Modules share a single database, and several teams query each other's tables directly. As storefront traffic grows, Catalog/Search strains the database, and product feature releases must wait for the entire application's release train.
 
-Doanh nghiệp muốn tách năng lực **Product Catalog và Search** thành một service độc lập để:
-- Xử lý lượng đọc lớn và scale riêng.
-- Tối ưu search index/cache theo workload.
-- Cho nhóm Catalog phát hành thay đổi độc lập.
-- Có ownership rõ cho product query và search behavior.
-- Giảm tải đọc lên database giao dịch của legacy app.
+The business wants to extract **Product Catalog and Search** into an independent service to:
+- Handle heavy read loads and scale independently.
+- Tune search indexes/caches for its workload.
+- Let the Catalog team release changes independently.
+- Establish clear ownership for product queries and search behavior.
+- Offload read traffic from the legacy transactional database.
 
-Nhưng Catalog data hiện nằm trong database của legacy app. Checkout vẫn cần giá và thông tin sản phẩm hợp lệ. Support có dashboard đọc product table. Một batch job cập nhật giá vào ban đêm. Nếu tạo Catalog Service rồi chuyển traffic ngay, hệ thống có thể trả dữ liệu cũ, bỏ sót cập nhật hoặc làm checkout dùng sai giá.
+However, Catalog data currently lives inside the legacy app's database. Checkout still needs valid prices and product metadata. Support has a dashboard reading product tables. A nightly batch job updates prices. Creating Catalog Service and flipping traffic immediately risks stale reads, dropped updates, or checkout using wrong prices.
 
-Bài toán cần giải là: **chuyển quyền sở hữu capability theo từng giai đoạn trong khi hệ thống hiện tại vẫn phục vụ nghiệp vụ**.
+The challenge to solve is: **transferring capability ownership incrementally while the existing system keeps serving the business**.
 
-### Sơ đồ hiện trạng
+### Current-State Diagram
 
 ~~~text
                     Storefront / Mobile
@@ -60,7 +60,7 @@ Bài toán cần giải là: **chuyển quyền sở hữu capability theo từn
                     Batch jobs / Reports
 ~~~
 
-### Sơ đồ đích dự kiến
+### Planned Target-State Diagram
 
 ~~~text
                  Storefront / Mobile
@@ -80,199 +80,199 @@ Bài toán cần giải là: **chuyển quyền sở hữu capability theo từn
        Product Events <--- Outbox / CDC
              ^
              |
-       Legacy DB (giai đoạn chuyển đổi)
+       Legacy DB (transition phase)
 ~~~
 
-Trong giai đoạn đầu, legacy app vẫn là nguồn dữ liệu chuẩn; Catalog Service xây read model từ event/CDC. Sau khi quyền ghi được chuyển an toàn, Catalog Service có thể trở thành owner của product data. Không nên mặc định phải chuyển read và write cùng lúc.
+Initially, the legacy app remains the authoritative source; Catalog Service builds a read model from events/CDC. Once write authority transfers safely, Catalog Service becomes the owner of product data. Do not assume reads and writes must migrate at the same time.
 
-## 2. Xác định lý do tách trước khi thiết kế service
+## 2. Establish the Reason to Extract Before Designing Services
 
-Một đề xuất tách cần chỉ rõ vấn đề hiện tại và kết quả mong muốn. Các lý do hợp lệ có thể gồm:
+An extraction proposal must pinpoint current pain and target outcomes. Valid drivers include:
 
-- **Release coupling:** thay đổi Catalog phải chờ phát hành toàn bộ legacy app.
-- **Scaling mismatch:** Catalog có tải đọc cao hơn nhiều so với các capability còn lại.
-- **Reliability boundary:** search/index có thể degrade mà không làm giao dịch đặt hàng dừng.
-- **Security/data ownership:** một nhóm cần kiểm soát dữ liệu hoặc quyền truy cập riêng.
-- **Technology fit:** workload tìm kiếm cần engine/index khác với database giao dịch.
-- **Team ownership:** nhóm Catalog có thể chịu trách nhiệm từ code tới production.
-- **Product velocity:** thay đổi Catalog thường xuyên và có thể đo được chi phí chờ đợi.
+- **Release coupling:** Catalog changes must wait on full legacy app releases.
+- **Scaling mismatch:** Catalog read volume vastly exceeds other capabilities.
+- **Reliability boundaries:** search/indexing should degrade without halting order placement.
+- **Security/data ownership:** a team requires isolated control over data or access permissions.
+- **Technology fit:** search workloads need an index/engine distinct from the transactional DB.
+- **Team ownership:** the Catalog team can own code through production operations.
+- **Product velocity:** Catalog changes frequently and release wait costs are measurable.
 
-Không nên tách chỉ vì:
-- Một module có nhiều class hoặc nhiều dòng code.
-- Muốn có thêm một service trong sơ đồ.
-- Một framework mới đang được ưa chuộng.
-- Tổ chức muốn mỗi nhóm có một repository nhưng chưa có ownership rõ.
-- Database đang chậm nhưng chưa xác định query, index hay capacity là nguyên nhân.
-- Muốn giải quyết code coupling bằng cách chuyển coupling thành network call.
+Do not extract merely because:
+- A module has many classes or lines of code.
+- You want another box on an architecture diagram.
+- A new framework is trendy.
+- Each team wants its own repo without clear domain ownership.
+- The database is slow, yet queries, indexes, and capacity haven't been investigated.
+- You hope to fix code coupling by turning it into network calls.
 
-### Viết problem statement
+### Writing a Problem Statement
 
-Một problem statement có thể theo mẫu:
+Sample template:
 
 ~~~text
-Hiện trạng:
-  Catalog đọc dữ liệu trực tiếp từ shared database của legacy app.
-  Traffic đọc sản phẩm tăng nhanh và gây contention với giao dịch.
+Current state:
+  Catalog reads directly from the legacy app's shared database.
+  Product read traffic is growing fast and contending with transactions.
 
-Tác động:
-  p95 product query vượt SLO vào giờ cao điểm.
-  Release Catalog thường phải chờ release legacy.
-  Tăng replica legacy làm tăng chi phí cho cả module ít tải.
+Impact:
+  p95 product queries breach SLO during peak hours.
+  Catalog releases regularly wait on legacy releases.
+  Scaling legacy replicas wastes money on low-load modules.
 
-Mục tiêu:
-  Tách product query/search thành một capability có owner và
-  runtime riêng, giữ checkout correctness và không mất cập nhật.
+Goal:
+  Extract product query/search into a capability with dedicated ownership
+  and runtime, preserving checkout correctness without lost updates.
 
-Phạm vi:
-  Product read/search trước; quyền ghi product data chuyển sau
-  khi backfill, event propagation và reconciliation đạt điều kiện.
+Scope:
+  Product reads/search first; product write ownership transfers later
+  once backfill, event propagation, and reconciliation meet exit gates.
 ~~~
 
-Problem statement giúp phân biệt mục tiêu thật với giải pháp được chọn sẵn. Nếu vấn đề chỉ là một query thiếu index, tách service có thể không phải cách giải quyết tốt nhất.
+A problem statement separates real business goals from preconceived solutions. If the bottleneck is simply a missing database index, service extraction may be the wrong remedy.
 
-## 3. Kiểm tra xem có thực sự cần tách
+## 3. Check Whether Extraction Is Truly Necessary
 
-Trước khi bắt đầu, so sánh một số lựa chọn ít tốn kém hơn:
+Before starting, evaluate lower-cost alternatives:
 
-1. Tối ưu query, index, connection pool và database capacity.
-2. Thêm cache hoặc read replica cho legacy application.
-3. Tách worker hoặc process riêng nhưng giữ chung codebase/database.
-4. Modularize Catalog trong legacy app và tạo public interface.
-5. Tạo read model/search index trong cùng ứng dụng.
-6. Tách Catalog Service thành runtime và data owner riêng.
+1. Optimize queries, indexes, connection pools, and DB capacity.
+2. Add caching or read replicas to the legacy application.
+3. Run separate worker or read-profile processes from the same codebase/DB.
+4. Modularize Catalog inside the legacy app behind a public interface.
+5. Build a read model/search index within the existing application.
+6. Extract Catalog Service as a separate runtime and data owner.
 
-Nếu một lựa chọn đơn giản hơn giải quyết được mục tiêu trong thời gian đủ dài, có thể trì hoãn service extraction. Nếu cần release autonomy, security isolation hoặc scaling độc lập thực sự, service boundary có thể đáng đầu tư.
+If a simpler option meets goals for a sufficient horizon, defer service extraction. If genuine release autonomy, security isolation, or independent scaling is required, the service boundary may be worth the investment.
 
-### Câu hỏi ra quyết định
+### Decision Questions
 
-- Bao nhiêu phần trăm traffic thuộc capability này?
-- Có số liệu chứng minh scaling hiện tại gây lãng phí hoặc ảnh hưởng SLO không?
-- Các thay đổi của capability có thường xuyên bị chặn bởi release chung không?
-- Những capability khác có cần transaction nguyên tử với nó không?
-- Ai sẽ sở hữu dữ liệu sau khi tách?
-- Những consumer nào đang đọc dữ liệu trực tiếp?
-- Team mới có thể vận hành service và on-call không?
-- TCO ba năm của migration, runtime và platform là bao nhiêu?
-- Nếu không tách, có thể đạt kết quả bằng modularization/cache/read replica không?
+- What share of total traffic belongs to this capability?
+- Do metrics prove current scaling wastes resources or breaches SLOs?
+- Are capability changes routinely blocked by shared releases?
+- Do other capabilities need atomic transactions with it?
+- Who will own the data post-extraction?
+- Which consumers currently read the data directly?
+- Can the new team operate the service and handle on-call?
+- What is the 3-year TCO covering migration, runtime, and platform?
+- Could modularization, caching, or read replicas solve it without extraction?
 
-## 4. Discovery: khảo sát hệ thống cũ trước khi thay đổi
+## 4. Discovery: Survey the Legacy System Before Changing Anything
 
-Không thiết kế target boundary chỉ từ tên module. Cần khám phá cách nghiệp vụ đang chạy thực tế, bao gồm những dependency không được ghi trong tài liệu.
+Never design target boundaries solely from module names. Discover how the business runs in production, including undocumented dependencies.
 
-### 4.1 Kiểm kê luồng nghiệp vụ
+### 4.1 Inventory Business Flows
 
-Vẽ các use case liên quan:
-- Tạo sản phẩm.
-- Cập nhật tên, mô tả, thuộc tính và trạng thái kinh doanh.
-- Thay đổi giá hoặc chương trình khuyến mãi.
-- Publish/unpublish sản phẩm.
-- Search, filter, sort và pagination.
-- Checkout đọc snapshot sản phẩm/giá.
-- Support tra cứu sản phẩm.
-- Batch import/export.
-- Đồng bộ với đối tác hoặc marketplace.
+Map relevant use cases:
+- Creating products.
+- Updating names, descriptions, attributes, and sellable statuses.
+- Updating prices or promotions.
+- Publishing/unpublishing products.
+- Search, filtering, sorting, and pagination.
+- Checkout reading product/price snapshots.
+- Support looking up products.
+- Batch imports/exports.
+- Partner or marketplace synchronization.
 
-Với mỗi use case, ghi actor, entry point, service/module được gọi, bảng được đọc/ghi, event phát sinh và lỗi có thể xảy ra.
+For each use case, record actors, entry points, called modules/services, tables read/written, emitted events, and failure modes.
 
-### 4.2 Lập dependency inventory
+### 4.2 Build a Dependency Inventory
 
-| Dependency | Câu hỏi cần trả lời | Bằng chứng |
+| Dependency | Questions to Answer | Evidence |
 | --- | --- | --- |
-| API callers | Ai gọi Catalog endpoint? | Access logs, gateway routes |
-| Direct DB readers | Ai đọc product tables? | SQL logs, code search, credentials |
-| Writers | Ai cập nhật product/price? | Repository, job, admin tool |
-| Batch jobs | Job nào import/export hoặc sửa dữ liệu? | Scheduler inventory |
-| Event consumers | Ai đọc product events? | Broker consumer groups/catalog |
-| Reports | Dashboard nào query trực tiếp? | BI lineage, query audit |
-| External systems | Marketplace/PIM/vendor nào đồng bộ? | Integration registry |
-| Cache/index | Những bản sao nào tồn tại? | Redis, search engine, CDN |
-| Data retention | Product data có policy nào? | Data inventory/policy |
-| Owners | Ai chịu trách nhiệm? | Service catalog/team mapping |
+| API callers | Who calls Catalog endpoints? | Access logs, gateway routes |
+| Direct DB readers | Who queries product tables? | SQL logs, code search, DB credentials |
+| Writers | Who mutates products/prices? | Repositories, jobs, admin tools |
+| Batch jobs | Which jobs import/export or fix data? | Scheduler inventories |
+| Event consumers | Who consumes product events? | Broker consumer groups/catalogs |
+| Reports | Which dashboards query tables directly? | BI lineage, query audits |
+| External systems | Which marketplaces/PIMs/vendors sync? | Integration registries |
+| Caches/indexes | Which derived copies exist? | Redis, search engines, CDNs |
+| Data retention | What policies apply to product data? | Data inventories/policies |
+| Owners | Who is accountable? | Service catalogs/team mappings |
 
-Đặc biệt tìm những caller không đi qua API chính thức: script, BI query, cron job, admin UI, export tool và service account dùng chung database credential.
+Pay special attention to callers bypassing official APIs: ad-hoc scripts, BI queries, cron jobs, admin UIs, export tools, and shared DB credentials.
 
-### 4.3 Đo baseline
+### 4.3 Measure a Baseline
 
-Thu thập số liệu trước migration:
-- Request rate theo endpoint/use case.
-- p50/p95/p99 latency và error rate.
-- Query latency, lock wait, connection pool và DB CPU/IO.
-- Cache hit ratio và search query distribution.
-- Tần suất release và thời gian chờ release.
-- Số consumer/writer và số thay đổi cần phối hợp.
-- Incident, MTTR và số lỗi dữ liệu.
-- Chi phí compute, database, cache và observability.
-- Số giờ vận hành/on-call cho capability.
+Capture pre-migration metrics:
+- Request rates per endpoint/use case.
+- p50/p95/p99 latencies and error rates.
+- Query latency, lock waits, connection pools, and DB CPU/IO.
+- Cache hit ratios and search query distributions.
+- Release frequency and release waiting times.
+- Counts of consumers/writers and changes requiring coordination.
+- Incidents, MTTR, and data defect counts.
+- Compute, DB, cache, and observability costs.
+- Operational/on-call hours spent on this capability.
 
-Không dùng một ngày tải thấp làm baseline cho sản phẩm có mùa vụ. Chọn cửa sổ đủ đại diện, bao gồm peak hoặc campaign nếu có.
+Never use a quiet day as a baseline for seasonal products. Choose a representative window covering peaks or campaigns.
 
-## 5. Chọn boundary của capability
+## 5. Choosing Capability Boundaries
 
-Một capability nên có business purpose và data ownership rõ. Với Catalog, có thể xác định:
+A capability needs clear business purpose and data ownership. For Catalog:
 
 **In scope**
 - Product identity.
-- Product description và attributes.
-- Category/brand relationship.
+- Product descriptions and attributes.
+- Category/brand relationships.
 - Publication status.
-- Search document và query behavior.
-- Product read API.
+- Search documents and query behavior.
+- Product read APIs.
 - Product change events.
 
-**Có thể ngoài scope**
-- Order line snapshot.
-- Giá thanh toán cuối cùng nếu Pricing là domain riêng.
-- Customer profile.
-- Inventory reservation.
-- Payment transaction.
-- Search analytics nếu thuộc Data Platform.
+**Likely out of scope**
+- Order line snapshots.
+- Final checkout pricing if Pricing is a separate domain.
+- Customer profiles.
+- Inventory reservations.
+- Payment transactions.
+- Search analytics if owned by Data Platform.
 
-### Phân biệt product data và order snapshot
+### Distinguishing Product Data From Order Snapshots
 
-Khi khách đặt hàng, Order cần lưu tên sản phẩm, SKU, đơn giá và currency tại thời điểm mua. Snapshot đó thuộc Order và không nên thay đổi khi Catalog sửa tên hoặc giá sau này.
+When a customer places an order, Order must store product name, SKU, unit price, and currency at purchase time. That snapshot belongs to Order and must never mutate if Catalog later edits the product's name or price.
 
-Catalog Service có thể cung cấp dữ liệu hiện hành; Order vẫn sở hữu snapshot giao dịch của mình. Không để Order query Catalog mỗi lần hiển thị lịch sử rồi ghi đè dữ liệu snapshot.
+Catalog Service supplies current catalog data; Order retains ownership of its transaction snapshots. Never let Order query Catalog on every historical view and overwrite snapshot details.
 
-### Dấu hiệu boundary phù hợp
+### Signs of a Good Boundary
 
-- Business rules có thể được mô tả và kiểm thử riêng.
-- Một nhóm có thể sở hữu thay đổi và vận hành.
-- Dữ liệu có thể chuyển quyền ghi.
-- Consumer có thể dùng API/event thay vì truy cập bảng nội bộ.
-- Có thể xác định consistency requirement.
-- Số lượng cross-boundary calls và transaction không quá dày.
-- Có thể định nghĩa SLO và failure behavior riêng.
+- Business rules can be specified and tested independently.
+- One team can own changes and operations.
+- Write ownership of the dataset can be transferred cleanly.
+- Consumers can use APIs/events instead of internal tables.
+- Consistency requirements can be explicitly defined.
+- Cross-boundary calls and transactions are not overly chatty.
+- Separate SLOs and failure behaviors can be defined.
 
-Nếu Catalog thường xuyên phải cập nhật đồng bộ một transaction với Order và Inventory, cần xem lại phạm vi hoặc cách phân chia invariant trước khi tách.
+If Catalog constantly needs synchronous single-transaction updates alongside Order and Inventory, re-evaluate the boundary or invariant split before extracting.
 
-## 6. Xác định target ownership và source of truth
+## 6. Defining Target Ownership and Source of Truth
 
-Trong quá trình migration, cần ghi rõ ai là nguồn chuẩn ở từng giai đoạn.
+Throughout migration, specify who holds the authoritative source at each stage:
 
-| Giai đoạn | Product write owner | Product read source | Ghi chú |
+| Stage | Product Write Owner | Product Read Source | Notes |
 | --- | --- | --- | --- |
-| Hiện trạng | Legacy app | Legacy DB | Catalog chưa tách |
-| Read model build | Legacy app | Legacy DB và service shadow | Service mới chưa phục vụ traffic |
-| Read cutover | Legacy app | Catalog Service projection | Projection có freshness SLA |
-| Write transition | Một owner được chỉ định | Catalog Service/legacy adapter | Không để hai writer độc lập |
-| Hoàn tất | Catalog Service | Catalog Service | Legacy tables/path được retire |
+| Current state | Legacy app | Legacy DB | Catalog not yet extracted |
+| Read model build | Legacy app | Legacy DB + shadow service | New service not serving live traffic |
+| Read cutover | Legacy app | Catalog Service projection | Projection meets freshness SLA |
+| Write transition | One designated owner | Catalog Service/legacy adapter | Never allow two independent writers |
+| Complete | Catalog Service | Catalog Service | Legacy tables/paths retired |
 
-**Không để hai hệ thống cùng là source of truth lâu dài.** Nếu legacy và Catalog Service đều cho phép cập nhật product mà không có quy tắc conflict, dữ liệu sẽ lệch và không biết bên nào thắng.
+**Never allow two systems to act as long-term sources of truth.** If both legacy and Catalog Service accept independent product updates without conflict resolution, data diverges with no clear winner.
 
-Cần định nghĩa:
-- Writer owner ở từng pha.
-- Ai có quyền thay đổi record.
-- Stable product ID và uniqueness.
-- Version/sequence cho event.
-- Cách xử lý update đồng thời.
-- Cách chuyển quyền ghi.
-- Cách khôi phục khi cutover thất bại.
+Define explicitly:
+- Write owner per phase.
+- Who is authorized to mutate records.
+- Stable product IDs and uniqueness rules.
+- Event versions/sequences.
+- Concurrent update handling.
+- Write-ownership handoff procedure.
+- Recovery plan if cutover fails.
 
-## 7. Thiết kế target contract trước khi tách code
+## 7. Designing Target Contracts Before Splitting Code
 
-Catalog Service cần công bố API và event contract có version.
+Catalog Service must publish versioned API and event contracts.
 
-Ví dụ API:
+Example API:
 
 ~~~http
 GET /catalog/products/{productId}
@@ -280,7 +280,7 @@ GET /catalog/products?query=keyboard&category=accessories
 GET /catalog/categories/{categoryId}
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -297,19 +297,19 @@ Response minh họa:
 }
 ~~~
 
-Contract phải làm rõ:
-- Field bắt buộc/tùy chọn và enum.
-- Pagination, sort/filter semantics.
-- Search freshness và eventual consistency.
+Contracts must specify:
+- Required/optional fields and enums.
+- Pagination, sorting, and filtering semantics.
+- Search freshness and eventual consistency.
 - Authorization/tenant visibility.
-- Error codes và retry behavior.
-- Cache headers và freshness.
-- Rate limit, timeout và SLO.
-- Product version và cách phát hiện stale data.
+- Error codes and retry behavior.
+- Cache headers and freshness.
+- Rate limits, timeouts, and SLOs.
+- Product versions and stale-data detection.
 
-### Event contract
+### Event Contracts
 
-Legacy app có thể phát ProductCreated, ProductUpdated, ProductPublished và ProductUnpublished qua outbox/CDC. Ví dụ:
+The legacy app can emit `ProductCreated`, `ProductUpdated`, `ProductPublished`, and `ProductUnpublished` via outbox/CDC. Example:
 
 ~~~json
 {
@@ -323,11 +323,11 @@ Legacy app có thể phát ProductCreated, ProductUpdated, ProductPublished và 
 }
 ~~~
 
-Payload có thể chứa snapshot cần thiết hoặc chỉ reference tùy yêu cầu consumer. Cần tránh phát dữ liệu nhạy cảm không cần thiết. Event có ID, aggregate version và semantics rõ để consumer xử lý duplicate/out-of-order.
+Payloads can carry snapshots or references depending on consumer needs, avoiding unnecessary sensitive data. Events carry IDs, aggregate versions, and clear semantics so consumers handle duplicates and out-of-order delivery.
 
-## 8. Tách một interface trước khi tách runtime
+## 8. Introduce an Interface Seam Before Splitting the Runtime
 
-Nếu legacy code truy cập trực tiếp ProductRepository từ nhiều nơi, bước đầu là tạo một interface do Catalog capability sở hữu.
+If legacy code accesses `ProductRepository` directly from many places, first introduce a capability-owned interface.
 
 ~~~text
 Before:
@@ -346,7 +346,7 @@ After:
              Legacy Catalog Module
 ~~~
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 public interface CatalogQueryPort {
@@ -355,80 +355,80 @@ public interface CatalogQueryPort {
 }
 ~~~
 
-Các caller dùng interface và DTO công bố, không dùng JPA entity hoặc repository nội bộ. Implementation ban đầu vẫn đọc legacy database. Đây là **branch by abstraction**: tạo seam trước, sau đó thay implementation.
+Callers depend on published interfaces and DTOs, not JPA entities or internal repositories. Initially, the implementation still reads the legacy database. This is **branch by abstraction**: create the seam first, then swap implementations.
 
-Khi Catalog Service sẵn sàng, có thể thêm RemoteCatalogAdapter và chuyển qua cấu hình/feature flag. Caller không cần thay toàn bộ domain logic cùng lúc, nhưng phải xử lý các semantics mới của network call như timeout, lỗi và stale response.
+Once Catalog Service is ready, add a `RemoteCatalogAdapter` and switch via configuration/feature flags. Callers keep their domain logic intact, though they must handle new network semantics like timeouts, errors, and stale responses.
 
-## 9. Strangler pattern: chuyển traffic theo lát nhỏ
+## 9. Strangler Pattern: Shifting Traffic in Thin Slices
 
-Strangler pattern cho phép chuyển từng endpoint hoặc use case từ legacy sang service mới.
+The Strangler pattern shifts one endpoint or use case at a time from legacy to the new service.
 
 ~~~text
-Giai đoạn đầu:
+Initial phase:
   Client ---> Legacy App ---> Legacy Catalog
 
-Giai đoạn chuyển:
+Transition phase:
   Client ---> Gateway/Facade
                   |                         |        --> Catalog Service
                   |
-                  +----------> Legacy App (các capability khác)
+                  +----------> Legacy App (other capabilities)
 
-Giai đoạn cuối:
+Final phase:
   Client ---> Catalog Service
          --> Legacy App (Order, Customer, Support)
 ~~~
 
-Các nguyên tắc:
-- Chuyển một use case hoặc endpoint có thể quan sát rõ.
-- Duy trì response semantics tương thích trong thời gian chuyển.
-- Không chuyển write ownership khi chưa kiểm soát dữ liệu.
-- Có feature flag hoặc routing rule để giới hạn traffic.
-- Đo kết quả trước khi tăng tỷ lệ.
-- Xóa đường cũ sau khi consumer và dữ liệu đã được đối soát.
+Principles:
+- Migrate one clearly observable use case or endpoint at a time.
+- Maintain compatible response semantics during migration.
+- Never transfer write ownership before data synchronization is proven.
+- Gate traffic exposure via feature flags or routing rules.
+- Verify metrics before ramping percentages.
+- Remove old paths only after consumers and data are reconciled.
 
-Gateway có thể route traffic, nhưng không nên trở thành nơi chứa business logic Catalog. Nếu có adapter/facade, cần owner và thời hạn loại bỏ.
+Gateways can route traffic, but should not accumulate Catalog business logic. Any adapter/facade must have an owner and a retirement deadline.
 
-## 10. Chiến lược dữ liệu: backfill, CDC và outbox
+## 10. Data Strategy: Backfill, CDC, and Outbox
 
-Đây thường là phần rủi ro nhất của extraction. Catalog Service cần có dữ liệu ban đầu và nhận mọi thay đổi xảy ra trong lúc backfill.
+This is usually the riskiest stage of extraction. Catalog Service needs initial baseline data plus every change occurring during backfill.
 
-### 10.1 Backfill snapshot
+### 10.1 Snapshot Backfill
 
-Một job đọc product records từ legacy DB và ghi vào Catalog DB/search index. Job cần:
-- Stable key.
-- Checkpoint để tiếp tục sau lỗi.
-- Batch size và rate limit.
-- Idempotent upsert.
-- Version/timestamp để chống ghi đè dữ liệu mới.
-- Metrics số record đọc/ghi/lỗi.
-- Reconciliation số lượng và checksum phù hợp.
+A job reads product records from Legacy DB and writes them into Catalog DB/search index. It needs:
+- Stable keys.
+- Checkpoints for resuming after failures.
+- Bounded batch sizes and rate limits.
+- Idempotent upserts.
+- Versions/timestamps preventing older backfill rows from overwriting newer updates.
+- Metrics for rows read/written/errored.
+- Count and checksum reconciliation.
 
-Không tải toàn bộ bảng vào memory hoặc chạy một transaction kéo dài nếu dữ liệu lớn.
+Never load entire large tables into memory or run a single massive transaction.
 
 ### 10.2 Change Data Capture (CDC)
 
-CDC đọc transaction log hoặc change stream của legacy DB để phát những thay đổi sau thời điểm snapshot. Cần xác định:
+CDC tails the legacy DB transaction log/change stream to capture changes occurring after the snapshot point. Specify:
 - Snapshot start position/LSN/binlog offset.
-- Event ordering theo aggregate.
-- Schema evolution.
-- Duplicate delivery.
-- Connector lag và retention của transaction log.
-- Xử lý delete/tombstone.
-- Khả năng replay khi consumer lỗi.
+- Per-aggregate event ordering.
+- Schema evolution handling.
+- Duplicate delivery handling.
+- Connector lag and transaction-log retention.
+- Delete/tombstone semantics.
+- Replay capability on consumer errors.
 
-Một quy trình điển hình:
-1. Chọn snapshot boundary T0 và lưu CDC offset tương ứng.
-2. Bắt đầu CDC để không mất thay đổi sau T0.
-3. Backfill dữ liệu snapshot tại T0.
-4. Replay CDC từ offset đã ghi, áp dụng version-aware upsert.
-5. Theo dõi lag cho tới khi projection gần realtime.
-6. Reconcile dữ liệu và xử lý mismatch.
+Typical sequence:
+1. Establish snapshot boundary `T0` and capture its CDC offset.
+2. Start CDC so no changes after `T0` are missed.
+3. Backfill snapshot data as of `T0`.
+4. Replay CDC from the recorded offset using version-aware upserts.
+5. Monitor lag until projection reaches near real-time.
+6. Reconcile data and resolve mismatches.
 
-Nếu không có cách liên kết snapshot với CDC offset, có thể có khoảng trống hoặc cập nhật bị áp dụng sai thứ tự.
+Without tying the snapshot to a precise CDC offset, updates can be skipped or applied out of order.
 
-### 10.3 Transactional outbox
+### 10.3 Transactional Outbox
 
-Nếu legacy application kiểm soát được write path, transactional outbox có thể ghi product update và outbox event trong cùng transaction:
+When the legacy app controls all write paths, a transactional outbox commits product updates and outbox events in one transaction:
 
 ~~~text
 Legacy transaction:
@@ -446,13 +446,13 @@ Message broker
 Catalog projection consumer
 ~~~
 
-Outbox giúp tránh tình trạng DB commit nhưng publish event thất bại. Relay vẫn có thể phát trùng nếu crash sau publish trước khi đánh dấu; consumer phải idempotent.
+Outbox eliminates the window where DB commits and broker publishing fails. Relays can still emit duplicates on crash before marking published; consumers must remain idempotent.
 
-Nếu nhiều batch/script ghi trực tiếp database và không tạo outbox, CDC có thể bao phủ những đường ghi đó tốt hơn. Cần kiểm tra khả năng và semantics của CDC connector trước khi chọn.
+If legacy batches/scripts write directly to DB tables bypassing the app, CDC captures those mutations better than app-level outbox. Verify connector capabilities and semantics before choosing.
 
-## 11. Tránh dual-write không an toàn
+## 11. Avoiding Unsafe Dual-Writes
 
-Một anti-pattern phổ biến:
+A common anti-pattern:
 
 ~~~text
 Legacy App:
@@ -460,147 +460,147 @@ Legacy App:
   2. Call Catalog API to write Catalog DB
 ~~~
 
-Nếu bước 1 thành công nhưng bước 2 timeout, hai database lệch. Retry có thể tạo duplicate hoặc ghi đè update mới. Không có transaction ACID tự động bao trùm hai DB.
+If step 1 succeeds and step 2 times out, the databases diverge. Retries can duplicate writes or overwrite newer edits. No automatic ACID transaction spans both DBs.
 
-Các lựa chọn:
-- Giữ legacy là writer duy nhất, Catalog chỉ nhận event/projection trong pha đầu.
-- Chuyển write ownership rõ ràng sang Catalog; legacy gọi API mới.
-- Dùng outbox/CDC để đồng bộ một chiều.
-- Nếu bắt buộc dual-write tạm thời, có idempotency, version, reconciliation, conflict policy và deadline kết thúc.
+Safer options:
+- Keep legacy as the sole writer while Catalog consumes events/projections initially.
+- Transfer write ownership cleanly to Catalog; legacy calls the new API.
+- Use outbox/CDC for unidirectional sync.
+- If temporary dual-write is unavoidable, enforce idempotency, versioning, reconciliation, conflict rules, and a strict sunset date.
 
-**Không để dual-write hai chiều vô thời hạn.** Đây là trạng thái chuyển tiếp có chi phí và phải có điều kiện đóng.
+**Never leave bidirectional dual-writes running indefinitely.** They are costly transitional states requiring explicit termination criteria.
 
-## 12. Cutover read traffic an toàn
+## 12. Cutting Over Read Traffic Safely
 
-Sau khi backfill và CDC chạy ổn định, có thể chuyển read traffic theo giai đoạn:
-1. Shadow read: legacy trả response, service mới đọc cùng request nhưng kết quả không trả về client.
-2. Compare: so sánh các field/record quan trọng, ghi mismatch không chứa PII không cần thiết.
-3. Canary: chuyển một tỷ lệ nhỏ traffic hoặc một nhóm tenant.
-4. Ramp-up: tăng tỷ lệ khi latency/error/data correctness đạt ngưỡng.
-5. Full read cutover: Catalog Service phục vụ query trong phạm vi.
-6. Retire old reads: ngừng truy vấn product tables từ caller cũ.
+Once backfill and CDC run stably, shift read traffic incrementally:
+1. Shadow reads: legacy serves the live response while the new service receives mirrored read requests in the background without affecting clients.
+2. Compare: diff critical fields/records, logging mismatches without unnecessary PII.
+3. Canary: route a small percentage of traffic or a pilot tenant cohort.
+4. Ramp-up: increase share as latency, errors, and data correctness pass gates.
+5. Full read cutover: Catalog Service serves queries within scope.
+6. Retire old reads: stop legacy callers from querying product tables directly.
 
-Không nên shadow write thật hoặc gọi side effect ở service mới nếu chưa có idempotency và cô lập. Shadow traffic nên chỉ thực hiện read-only hoặc dùng môi trường dữ liệu riêng.
+Never mirror live writes or trigger side effects in the new service during shadow testing unless isolated and idempotent. Shadow traffic should strictly be read-only or isolated to test data.
 
-### So sánh kết quả
+### Comparing Results
 
-Các trường cần so:
-- Product ID và SKU.
-- Publication status.
-- Category/attribute mapping.
-- Search result ordering nếu có semantics ổn định.
-- Visibility theo tenant/market.
-- Giá hoặc reference giá nếu thuộc scope.
-- Pagination/count.
+Compare:
+- Product IDs and SKUs.
+- Publication statuses.
+- Category/attribute mappings.
+- Search ordering where deterministic semantics apply.
+- Tenant/market visibility.
+- Prices or price references if in scope.
+- Pagination and counts.
 - Deleted/unpublished product behavior.
 
-Search ranking có thể khác do engine/index mới; cần định nghĩa tiêu chí tương đương theo nghiệp vụ thay vì yêu cầu byte-for-byte giống nhau khi behavior chủ ý thay đổi.
+Search ranking may intentionally differ under a new search engine; define business equivalence criteria rather than demanding byte-for-byte identity where behavior intentionally improves.
 
-## 13. Chuyển write ownership
+## 13. Transferring Write Ownership
 
-Read cutover và write cutover là hai quyết định riêng. Trước khi chuyển write:
-- Catalog Service đã nhận đủ dữ liệu và xử lý CDC.
-- Các admin UI, batch import và integration writers đã được kiểm kê.
-- Có API/command contract cho create/update/publish.
-- Authorization và audit được triển khai.
-- Version/optimistic locking hoặc conflict policy rõ.
-- Có migration/cutover window và rollback strategy.
-- Legacy code không còn là writer độc lập sau thời điểm chuyển.
+Read cutover and write cutover are separate decisions. Before transferring writes:
+- Catalog Service has complete data and healthy CDC ingestion.
+- All admin UIs, batch imports, and integration writers are inventoried.
+- Create/update/publish API/command contracts exist.
+- Authorization and auditing are implemented.
+- Versioning/optimistic locking or conflict policies are defined.
+- Cutover windows and rollback strategies are ready.
+- Legacy code can no longer act as an independent writer post-handoff.
 
-Một cách chuyển:
-1. Đóng hoặc giới hạn write trong một cửa sổ ngắn nếu nghiệp vụ cho phép.
-2. Chờ CDC lag về mức mục tiêu.
-3. Reconcile dữ liệu cuối.
-4. Chuyển writer endpoint/admin tool sang Catalog Service.
-5. Ghi nhận write owner và generation/version.
-6. Theo dõi write success, event lag và mismatch.
-7. Ngăn legacy app tiếp tục ghi bảng cũ.
-8. Mở lại luồng nghiệp vụ và kiểm tra các consumer.
+One transition sequence:
+1. Freeze or restrict writes briefly if business permits.
+2. Drain CDC lag to zero/target.
+3. Run final data reconciliation.
+4. Repoint writer endpoints/admin tools to Catalog Service.
+5. Record authoritative write owner and generation/epoch.
+6. Monitor write success, event lag, and mismatches.
+7. Revoke legacy app write privileges on old tables.
+8. Reopen business flows and verify downstream consumers.
 
-Nếu không thể dừng write, cần một protocol chuyển quyền có sequence/epoch để bảo đảm chỉ một writer hợp lệ tại một thời điểm. Không chỉ dựa vào thời gian đồng hồ hoặc một feature flag chưa được đồng bộ.
+If writes cannot be paused, use a sequence/epoch fencing protocol so only one valid writer is active at any instant—never rely solely on wall-clock timing or unsynchronized feature flags.
 
-## 14. Quản lý API consumer và direct database access
+## 14. Managing API Consumers and Direct Database Access
 
-Trước khi retire bảng cũ, cần chuyển mọi caller:
+Before retiring legacy tables, migrate every consumer:
 - Storefront/mobile.
 - Checkout/Order.
-- Support dashboard.
-- Admin portal.
-- Batch import/export.
+- Support dashboards.
+- Admin portals.
+- Batch imports/exports.
 - Reporting/BI.
-- Marketplace integration.
+- Marketplace integrations.
 - Scheduled jobs.
-- Data pipeline.
+- Data pipelines.
 
-Với consumer nội bộ, có thể phát hành client library có version hoặc cập nhật trực tiếp contract. Với consumer bên ngoài/mobile, cần support window và deprecation notice.
+Internal consumers can adopt versioned client libraries or updated contracts. External/mobile consumers need support windows and deprecation notices.
 
-Direct DB access là một trong những dependency khó phát hiện. Có thể:
-- Kiểm tra DB query logs/audit.
-- Tạo database role riêng cho từng application.
-- Theo dõi connection identity.
-- Chặn dần quyền đọc bảng cũ sau khi consumer chuyển.
-- Giữ read-only compatibility view tạm thời nếu cần.
-- Đặt owner và deadline cho mọi exception.
+Direct DB access is the hardest dependency to uncover. Actions:
+- Inspect DB query logs/audits.
+- Assign distinct database roles per application.
+- Track connection identities.
+- Progressively revoke read privileges on old tables after callers migrate.
+- Offer temporary read-only compatibility views if necessary.
+- Assign an owner and expiration date to every exception.
 
-Không drop bảng chỉ dựa trên việc code search không còn reference; batch job hoặc query BI có thể nằm ngoài repository.
+Never drop a table solely because a repo code search shows zero references; external batch jobs or BI queries may live outside the repository.
 
-## 15. Tương thích schema và API qua nhiều phiên bản
+## 15. Schema and API Compatibility Across Coexisting Versions
 
-Trong rolling deployment, legacy app và Catalog Service có thể chạy các phiên bản khác nhau. Cần expand–migrate–contract:
+During rolling deployments, old and new versions of the legacy app and Catalog Service coexist. Apply expand–migrate–contract:
 
 **Expand**
-- Thêm endpoint/event/schema mới.
-- Giữ field/route cũ.
-- Consumer có thể đọc cả hai dạng.
+- Add new endpoints/events/schemas.
+- Retain legacy fields/routes.
+- Support reading both formats where needed.
 
 **Migrate**
-- Chuyển từng caller.
-- Backfill dữ liệu.
-- Theo dõi usage và compatibility.
-- Giải quyết client/worker chậm.
+- Migrate callers incrementally.
+- Backfill data.
+- Monitor usage and compatibility.
+- Follow up on lagging clients/workers.
 
 **Contract**
-- Chỉ bỏ đường cũ khi consumer inventory và telemetry đủ bằng chứng.
-- Ngừng ghi và đọc cũ.
-- Xóa schema/table/adapter sau khi không còn rollback dependency.
+- Remove old paths only once consumer inventories and telemetry prove zero usage.
+- Stop writing/reading legacy fields.
+- Drop legacy schemas/tables/adapters only after rollback windows pass.
 
-Không đổi nghĩa một field mà giữ tên/version. Nếu semantics thay đổi, cần contract version hoặc event type mới.
+Never alter a field's meaning while keeping its name/version. Significant semantic shifts require a new contract version or event type.
 
-## 16. Định nghĩa consistency và freshness
+## 16. Defining Consistency and Freshness
 
-Catalog Service có thể phục vụ read model được cập nhật qua CDC/event. Vì vậy, cần một freshness target rõ:
-- Product update xuất hiện trong search index trong bao lâu?
-- Unpublish có cần ẩn khỏi storefront gần như tức thời không?
-- Checkout phải kiểm tra giá hiện hành ở nguồn nào?
-- Support có thể thấy dữ liệu trễ vài giây không?
-- Khi event lag vượt ngưỡng, query có fallback về legacy không?
+If Catalog Service serves a read model updated via CDC/events, define explicit freshness targets:
+- Within how many seconds must product edits appear in search?
+- Must unpublishing hide a product from the storefront nearly immediately?
+- Where must checkout confirm authoritative current prices?
+- Can support tolerate several seconds of lag?
+- When event lag exceeds thresholds, should queries fall back to legacy?
 
-Một policy minh họa:
-- Product description/search: eventual consistency trong một cửa sổ ngắn.
-- Product publication status: freshness chặt hơn vì sản phẩm bị gỡ phải ngừng bán.
-- Checkout price: xác nhận từ Pricing/authoritative source, không dùng search index stale làm giá cuối.
-- Order snapshot: giữ giá/tên tại thời điểm giao dịch.
+Illustrative policy:
+- Product descriptions/search: eventual consistency within a short window.
+- Publication status: tighter freshness so unpublished products stop selling promptly.
+- Checkout pricing: confirm from Pricing/authoritative source, never from a stale search index.
+- Order snapshots: retain price/name captured at transaction time.
 
-Fallback về legacy có thể hữu ích nhưng không được làm shared DB quá tải khi service mới down. Cần rate limit, cache và degraded behavior rõ.
+Fallback to legacy can be useful, provided it does not overload the shared DB if the new service is down. Enforce rate limits, caching, and explicit degraded behavior.
 
-## 17. Xử lý lỗi và trạng thái không rõ kết quả
+## 17. Handling Errors and Unknown Outcomes
 
-Các tình huống cần thiết kế:
-- Catalog Service down trong lúc legacy vẫn hoạt động.
-- Broker/CDC connector lag.
-- Consumer nhận event trùng.
-- Event version cũ tới sau version mới.
-- Backfill job dừng giữa batch.
-- Search index mất hoặc phải rebuild.
-- Cutover xong nhưng phát hiện mismatch.
-- Legacy app vẫn có writer chưa chuyển.
-- Catalog DB restore từ snapshot cũ.
+Scenarios to design for:
+- Catalog Service goes down while legacy stays running.
+- Broker/CDC connector lags.
+- Consumers receive duplicate events.
+- Stale event versions arrive after newer versions.
+- Backfill job aborts mid-batch.
+- Search index is lost or needs rebuilding.
+- Post-cutover reconciliation detects mismatches.
+- Legacy app still harbors an unmigrated writer.
+- Catalog DB restores from an older snapshot.
 
-Mỗi tình huống cần owner, metric, runbook và recovery procedure.
+Each scenario needs an owner, metrics, runbook, and recovery procedure.
 
-### Idempotent projection consumer
+### Idempotent Projection Consumers
 
-Consumer có thể lưu aggregateVersion và chỉ áp dụng event mới hơn:
+Consumers persist `aggregateVersion` and apply only newer events:
 
 ~~~text
 if incoming.aggregateVersion <= stored.aggregateVersion:
@@ -610,149 +610,149 @@ else:
     store incoming.aggregateVersion
 ~~~
 
-Thao tác update dữ liệu và version cần atomic trong Catalog DB. Với side effect bên ngoài DB, cần outbox/work item và idempotency riêng. Không dựa vào timestamp đồng hồ giữa các service nếu có thể dùng version/sequence do source owner cấp.
+Data and version updates must commit atomically in Catalog DB. External side effects require separate outbox/work items and idempotency. Avoid cross-service clock timestamps when source-assigned versions/sequences exist.
 
-## 18. Rollback: phải xét dữ liệu đã ghi
+## 18. Rollback: Accounting for New Writes
 
-Rollback không chỉ là đổi route về legacy. Cần xác định rollback có khả thi ở từng giai đoạn.
+Rollback is not merely flipping a routing flag back to legacy. Assess feasibility at every stage:
 
-| Giai đoạn | Rollback có thể làm gì? | Rủi ro cần xử lý |
+| Stage | What Rollback Can Do | Risks to Manage |
 | --- | --- | --- |
-| Interface refactor | Trả implementation về local adapter | Giữ behavior tương đương |
-| Backfill | Dừng job, resume sau | Không xóa dữ liệu nguồn |
-| Shadow read | Tắt shadow traffic | Không có write side effect |
-| Canary read | Route lại legacy | Kiểm tra legacy còn đủ dữ liệu/capacity |
-| Full read cutover | Route về legacy nếu source vẫn đồng bộ | Legacy có thể đã ngừng nhận update |
-| Write ownership transfer | Cần chuyển writer hoặc đồng bộ ngược | Không được mất write mới |
-| Legacy table retirement | Có thể không rollback đơn giản | Cần backup/restore và forward-fix plan |
+| Interface refactor | Switch back to local adapter | Keep behavior equivalent |
+| Backfill | Stop job, resume later | Never delete source data |
+| Shadow read | Disable shadow traffic | Zero write side effects |
+| Canary read | Route back to legacy | Verify legacy still has fresh data and capacity |
+| Full read cutover | Route back if source stayed synced | Legacy may have stopped receiving updates |
+| Write ownership transfer | Reverse writer or sync back | Must not lose new writes |
+| Legacy table retirement | Simple rollback impossible | Requires backups/restores and forward-fix plans |
 
-Trước khi chuyển write owner, phải xác định:
-- Có thể đồng bộ ngược thay đổi từ Catalog DB về legacy không?
-- Có thể replay event để dựng lại dữ liệu không?
-- Version/epoch nào đang có quyền ghi?
-- Những update nào đã được xác nhận với người dùng?
-- Khi nào phải chọn forward-fix thay vì rollback?
+Before transferring write ownership, verify:
+- Can changes written in Catalog DB sync back to legacy?
+- Can events replay to rebuild data?
+- Which version/epoch holds write authority?
+- Which user-confirmed updates have occurred?
+- When is forward-fixing safer than rolling back?
 
-Nếu service mới đã nhận write và legacy không còn đồng bộ, route về legacy có thể trả dữ liệu cũ. Đừng đưa ra một nút rollback giả tạo không bảo toàn dữ liệu.
+If the new service accepted writes and legacy is out of sync, routing back to legacy serves stale data and risks data loss. Never create a fake rollback switch that discards committed writes.
 
-## 19. SLO và observability trong thời gian migration
+## 19. SLOs and Observability During Migration
 
-Theo dõi cả service mới, legacy và hành trình end-to-end.
+Monitor the new service, legacy app, and end-to-end user journeys:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| catalog_request_rate | Lưu lượng đọc/ghi |
-| catalog_latency_p95/p99 | Độ trễ API |
-| catalog_error_rate | Lỗi theo endpoint/status |
-| cdc_lag_seconds | Độ trễ đồng bộ từ legacy |
-| projection_events_processed | Throughput consumer |
-| projection_failures_total | Lỗi apply event |
-| projection_duplicate_total | Event trùng |
-| product_reconciliation_mismatch | Record/field lệch |
-| search_index_freshness | Độ mới của search index |
-| legacy_product_reads | Caller còn đọc đường cũ |
-| legacy_product_writes | Writer chưa chuyển |
-| cutover_traffic_ratio | Tỷ lệ traffic đi service mới |
-| fallback_rate | Tỷ lệ phải quay về legacy |
-| migration_backfill_remaining | Số record chưa xử lý |
+| `catalog_request_rate` | Read/write throughput |
+| `catalog_latency_p95`/`p99` | API latency |
+| `catalog_error_rate` | Errors by endpoint/status |
+| `cdc_lag_seconds` | Sync delay from legacy |
+| `projection_events_processed` | Consumer throughput |
+| `projection_failures_total` | Event application errors |
+| `projection_duplicate_total` | Duplicate events |
+| `product_reconciliation_mismatch` | Mismatched records/fields |
+| `search_index_freshness` | Search index lag |
+| `legacy_product_reads` | Callers still hitting legacy paths |
+| `legacy_product_writes` | Unmigrated writers |
+| `cutover_traffic_ratio` | Share of traffic on new service |
+| `fallback_rate` | Rate of fallbacks to legacy |
+| `migration_backfill_remaining` | Remaining unmigrated records |
 
-Không gắn product/customer ID có cardinality cao vào metric labels. Dùng logs/traces có kiểm soát để điều tra theo correlation ID và giữ payload tối thiểu.
+Avoid high-cardinality product/customer IDs in metric labels. Use access-controlled logs/traces with correlation IDs and minimal payloads for drilldowns.
 
-### Business metrics
+### Business Metrics
 
-- Tỷ lệ search query thành công.
-- Product detail conversion.
-- Checkout price mismatch.
-- Số đơn bị ảnh hưởng bởi product visibility sai.
-- Tỷ lệ sản phẩm cập nhật xuất hiện trong index đúng hạn.
-- Số thao tác admin thất bại.
-- Customer support tickets do dữ liệu không đồng bộ.
+- Search query success rate.
+- Product detail conversion rate.
+- Checkout price mismatches.
+- Orders impacted by stale product visibility.
+- Percentage of product updates indexed within SLA.
+- Failed admin operations.
+- Support tickets caused by unsynchronized data.
 
-SLO của Catalog không thay thế SLO checkout. Nếu Catalog p95 tốt nhưng checkout sử dụng giá stale, migration vẫn thất bại về nghiệp vụ.
+Catalog's SLO does not replace Checkout's SLO. If Catalog p95 looks great while Checkout charges stale prices, the migration still failed the business.
 
-## 20. Security, privacy và data governance
+## 20. Security, Privacy, and Data Governance
 
-Tách service làm thay đổi phạm vi dữ liệu và quyền:
-- Catalog Service cần service identity và quyền đọc/ghi đúng product data.
-- Legacy app không nên giữ quyền admin rộng vô thời hạn.
-- API cần authorization theo tenant/market/role.
-- Event payload chỉ chứa trường consumer cần.
-- Secret, certificate và database credential có vòng đời riêng.
-- Audit ai tạo/sửa/publish product.
-- Logs/traces không ghi payload nhạy cảm không cần thiết.
-- Backup, retention và deletion policy phải bao phủ Catalog DB, search index, cache và event stream.
-- Quy trình incident và access review phải cập nhật.
+Extracting a service reshapes data access boundaries:
+- Catalog Service needs its own service identity and scoped read/write permissions.
+- Legacy app must not retain broad admin privileges indefinitely.
+- APIs require authorization by tenant/market/role.
+- Event payloads must carry only needed fields.
+- Secrets, certificates, and DB credentials need separate lifecycles.
+- Audit who creates, edits, or publishes products.
+- Exclude unnecessary sensitive payloads from logs/traces.
+- Backup, retention, and deletion policies must cover Catalog DB, search indexes, caches, and event streams.
+- Update incident and access-review procedures.
 
-Nếu Catalog có dữ liệu do nhà cung cấp hoặc đối tác sở hữu, cần kiểm tra license, retention và quyền phân phối trước khi replicate sang hệ thống mới.
+If Catalog includes vendor- or partner-owned data, check licensing, retention, and redistribution rights before replicating it into new stores.
 
-## 21. Build, test và deploy độc lập
+## 21. Independent Build, Test, and Deployment
 
-Service mới cần có:
-- Repository/module boundary và owner.
-- Build tool/wrapper, Java toolchain và dependency version rõ.
-- Unit/component/integration/contract tests.
-- Docker image và artifact provenance.
-- CI pipeline riêng.
-- Configuration/secrets theo môi trường.
+The new service needs:
+- Explicit repo/module boundaries and owners.
+- Defined build tools/wrappers, Java toolchains, and dependency versions.
+- Unit, component, integration, and contract tests.
+- Container images and artifact provenance.
+- Dedicated CI pipelines.
+- Environment-specific configs and secrets.
 - Health/readiness probes.
-- Resource requests/limits và autoscaling policy.
-- Deployment/rollback pipeline.
-- Dashboard, alerts, runbook và on-call.
+- Resource requests/limits and autoscaling policies.
+- Deployment and rollback pipelines.
+- Dashboards, alerts, runbooks, and on-call coverage.
 
-Legacy app cũng cần được thay đổi để:
-- Phát event/outbox hoặc CDC.
-- Dùng interface/adapter mới.
-- Ngừng truy cập trực tiếp data sau cutover.
-- Có compatibility tests trong thời gian service mới và legacy cùng tồn tại.
+The legacy app must also be updated to:
+- Emit events/outbox or support CDC.
+- Call the new interface/adapter.
+- Stop direct data access post-cutover.
+- Run compatibility tests while both systems coexist.
 
-Build độc lập không tự đảm bảo deploy độc lập. API/event contract phải tương thích qua nhiều phiên bản và thứ tự release.
+Independent builds do not guarantee independent deploys. API/event contracts must stay compatible across versions and release orders.
 
-## 22. Test plan theo từng giai đoạn
+## 22. Phased Test Plan
 
-| Giai đoạn | Kiểm thử trọng tâm |
+| Phase | Testing Focus |
 | --- | --- |
-| Discovery | Trace use case, SQL/query inventory, writer inventory |
-| Interface extraction | Unit/component tests giữ nguyên behavior |
-| Contract design | Schema validation, provider/consumer tests |
-| Backfill | Count, checksum, required fields, referential mapping |
-| CDC | Ordering, duplicate, retry, lag, delete/tombstone |
-| Shadow read | So sánh response và business fields |
-| Canary | Latency, error, freshness, business outcome |
+| Discovery | Trace use cases, SQL/query inventory, writer inventory |
+| Interface extraction | Unit/component tests preserving existing behavior |
+| Contract design | Schema validation, provider/consumer contract tests |
+| Backfill | Row counts, checksums, required fields, referential mapping |
+| CDC | Ordering, duplicates, retries, lag, deletes/tombstones |
+| Shadow read | Response and business field comparisons |
+| Canary | Latency, errors, freshness, business outcomes |
 | Write cutover | Idempotency, optimistic locking, writer exclusivity |
-| Rollback drill | Route, data sync, replay và consistency |
-| Retirement | Không còn caller/writer, migration/backup verification |
+| Rollback drill | Routing, data sync, replays, consistency |
+| Retirement | Zero legacy callers/writers, migration/backup checks |
 
-Test cả dữ liệu biên:
-- Product không có category.
-- Product bị unpublish trong lúc search.
-- Product đổi giá trong lúc checkout.
-- Duplicate ProductUpdated.
-- Event đến sai thứ tự.
-- Record bị xóa trong lúc backfill.
-- CDC lag tăng cao.
-- Search index rebuild từ event lịch sử.
-- Một consumer chưa chuyển sang API mới.
+Include edge cases:
+- Products without categories.
+- Products unpublished mid-search.
+- Price changes mid-checkout.
+- Duplicate `ProductUpdated` events.
+- Out-of-order events.
+- Records deleted during backfill.
+- High CDC lag.
+- Search index rebuild from historical events.
+- Consumers still on legacy APIs.
 
-Không dùng một fixed sleep để kết luận projection đã đồng bộ. Poll postcondition có deadline và báo rõ record/partition nào chưa đạt.
+Never rely on fixed `sleep` delays to assume projections synced. Poll explicit postconditions with deadlines and report exact failing records/partitions.
 
-## 23. Phân công trách nhiệm
+## 23. Responsibility Assignment
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Legacy team | Hiểu write paths, phát outbox/CDC, chuyển caller và retire code cũ |
-| Capability team | Thiết kế Catalog contract, data model, service, migration consumer và vận hành |
-| Platform team | CI/CD, secrets, service discovery, observability, broker và deployment templates |
-| Data/Analytics | Kiểm kê BI/ETL consumer, lineage và migration read models |
-| QA | Test plan, data comparison, contract, canary và regression |
-| SRE | SLO, capacity, rollout, alert, incident và rollback drills |
-| Product owner | Phạm vi, thứ tự use case, downtime window và business acceptance |
-| Security/Data owner | Quyền truy cập, dữ liệu, audit, retention và policy |
+| Legacy team | Map write paths, emit outbox/CDC, migrate callers, retire legacy code |
+| Capability team | Design Catalog contracts, data models, service, migration consumers, operations |
+| Platform team | CI/CD, secrets, service discovery, observability, brokers, deployment templates |
+| Data/Analytics | Inventory BI/ETL consumers, lineage, migrate downstream read models |
+| QA | Test plans, data diffs, contracts, canaries, regressions |
+| SRE | SLOs, capacity, rollouts, alerts, incidents, rollback drills |
+| Product owner | Scope, use-case priority, maintenance windows, business acceptance |
+| Security/Data owner | Access control, data classification, audits, retention, policies |
 
-Một activity cần có một owner cuối cùng. Các nhóm tham gia phải xác nhận deliverable và thời điểm; không dùng “đã thông báo” thay cho consumer readiness.
+Every activity needs one accountable owner. Confirm concrete deliverables and dates across teams—never equate "we sent a notice" with consumer readiness.
 
-## 24. Roadmap mẫu cho extraction
+## 24. Sample Extraction Roadmap
 
-Lịch sau chỉ minh họa. Mỗi giai đoạn chỉ chuyển tiếp khi exit criteria đã đạt.
+Timelines below are illustrative. Advance phases only when exit criteria pass.
 
 ~~~text
 Phase 0 — Discovery and baseline
@@ -787,167 +787,167 @@ Phase 6 — Retire legacy path
   - Update runbooks and service catalog
 ~~~
 
-Không nên đặt deadline cứng cho mọi phase trước khi biết kích thước dữ liệu, số consumer và khả năng của CDC. Hãy estimate sau discovery, thêm buffer cho partner/batch consumer và định nghĩa điều kiện dừng.
+Avoid locking hard deadlines for every phase before knowing data volumes, consumer counts, and CDC behavior. Estimate after discovery, buffer for partner/batch consumers, and set explicit stop criteria.
 
-## 25. Exit criteria cho từng phase
+## 25. Phase Exit Criteria
 
 **Discovery complete**
-- Đã xác định tất cả writer/reader quan trọng.
-- Có baseline và problem statement.
-- Có target owner, boundary và risk register.
-- Có phê duyệt scope và success metrics.
+- All major writers/readers identified.
+- Baselines and problem statement documented.
+- Target owners, boundaries, and risk register defined.
+- Scope and success metrics approved.
 
 **Interface extraction complete**
-- Caller dùng public interface.
-- Không còn dependency mới vào persistence internal.
-- Tests bảo toàn behavior hiện tại.
-- Có adapter local và remote seam.
+- Callers use public interfaces.
+- Zero new dependencies on internal persistence.
+- Tests verify preserved behavior.
+- Local and remote adapters ready behind the seam.
 
 **Backfill complete**
-- Tất cả record trong scope được xử lý.
-- Count/checksum/field reconciliation đạt ngưỡng.
-- CDC offset và lag được theo dõi.
-- Delete/update trong thời gian backfill không bị mất.
+- All in-scope records processed.
+- Count/checksum/field reconciliation meets thresholds.
+- CDC offsets and lag tracked.
+- No updates/deletes lost during backfill.
 
 **Read cutover complete**
-- Canary và full traffic đạt SLO.
-- Data freshness trong giới hạn.
-- Business mismatch ở ngưỡng chấp nhận.
-- Có fallback/rollback path đã thử.
+- Canary and full traffic meet SLOs.
+- Data freshness within targets.
+- Business mismatches within acceptable bounds.
+- Fallback/rollback paths tested.
 
 **Write transfer complete**
-- Một writer owner duy nhất.
-- Các admin/batch/integration writers đã chuyển.
-- Không còn dual-write vô kiểm soát.
-- Reconciliation và audit hoạt động.
+- Single authoritative writer owner enforced.
+- All admin/batch/integration writers migrated.
+- Zero uncontrolled dual-writes.
+- Reconciliation and auditing active.
 
 **Legacy retirement complete**
-- Không còn reader/writer hợp lệ dùng đường cũ.
-- Consumer inventory được xác nhận.
-- Backup/restore và rollback dependencies được xử lý.
-- Code, role và schema cũ được retire có kiểm soát.
+- Zero authorized readers/writers on legacy paths.
+- Consumer inventory verified.
+- Backup/restore and rollback dependencies addressed.
+- Legacy code, roles, and schemas retired cleanly.
 
-## 26. Rủi ro thường gặp và cách giảm thiểu
+## 26. Common Risks and Mitigations
 
-| Rủi ro | Hậu quả | Giảm thiểu |
+| Risk | Consequence | Mitigation |
 | --- | --- | --- |
-| Bỏ sót direct DB reader | Caller lỗi sau khi drop table | Query audit, role inventory, deprecation |
-| Snapshot/CDC gap | Mất cập nhật | Gắn snapshot boundary với CDC offset |
-| Event duplicate | Projection hoặc side effect lặp | Idempotency và aggregate version |
-| Event out-of-order | Dữ liệu cũ ghi đè mới | Version-aware consumer |
-| Dual-write lệch | Hai source of truth | Một writer owner, outbox/CDC |
-| Cutover quá sớm | Search/read trả dữ liệu stale | Shadow, canary, freshness gate |
-| Legacy không còn dữ liệu mới | Rollback trả stale result | Data sync/forward-fix plan |
-| Consumer ẩn | Lỗi BI/batch/partner | Inventory và telemetry |
-| DB overload khi backfill | Ảnh hưởng giao dịch | Batch, rate limit, off-peak |
-| Search ranking khác | UX/analytics thay đổi | Golden dataset và acceptance criteria |
-| Team mới chưa vận hành được | Incident kéo dài | Runbook, on-call readiness |
-| Scope phình to | Migration kéo dài | Giữ capability scope nhỏ, change control |
+| Missed direct DB reader | Caller breaks after table drop | Query audits, role inventories, deprecation |
+| Snapshot/CDC gap | Lost updates | Anchor snapshot boundary to CDC offset |
+| Duplicate events | Repeated projections or side effects | Idempotency and aggregate versions |
+| Out-of-order events | Old data overwrites newer state | Version-aware consumers |
+| Divergent dual-writes | Two conflicting sources of truth | Single writer owner, outbox/CDC |
+| Premature cutover | Search/reads return stale data | Shadow runs, canaries, freshness gates |
+| Legacy lacks new writes | Rollback serves stale data | Data sync / forward-fix plans |
+| Hidden consumers | Broken BI/batch/partner flows | Consumer inventories and telemetry |
+| Backfill DB overload | Hurts live transactions | Batching, rate limits, off-peak scheduling |
+| Altered search ranking | Unexpected UX/analytics shifts | Golden datasets and acceptance criteria |
+| New team lacks ops readiness | Prolonged incidents | Runbooks, on-call readiness |
+| Scope creep | Endless migration | Keep capability scope tight, change control |
 
-## 27. TCO và lợi ích cần đo
+## 27. TCO and Benefits to Measure
 
-Extraction có chi phí:
-- Phân tích domain và dependency.
-- Build service mới và data store.
-- Backfill, CDC/outbox, broker và schema registry.
-- API client, contract tests và migration consumer.
-- CI/CD, image registry, secrets và security.
-- Logs, metrics, traces, dashboards và alert.
-- On-call, runbook, incident và backup/restore.
-- Dual-run, support legacy và cleanup.
+Extraction incurs costs:
+- Domain and dependency analysis.
+- Building the new service and data store.
+- Backfills, CDC/outbox, brokers, and schema registries.
+- API clients, contract tests, and consumer migrations.
+- CI/CD, image registries, secrets, and security.
+- Logs, metrics, traces, dashboards, and alerts.
+- On-call, runbooks, incidents, and backups/restores.
+- Dual-run operations, legacy maintenance, and cleanup.
 
-Lợi ích có thể gồm:
-- Giảm release wait của Catalog.
-- Scale search/read mà không nhân bản toàn legacy app.
-- Giảm DB contention và cải thiện p95.
-- Ownership rõ hơn.
-- Giảm blast radius cho search/index failure.
-- Tăng tốc thay đổi và thử nghiệm.
+Potential benefits:
+- Shorter Catalog release wait times.
+- Scaling search/reads without replicating the entire legacy app.
+- Lower DB contention and better p95 latency.
+- Clearer ownership.
+- Smaller blast radius for search/index outages.
+- Faster iteration and experimentation.
 
-Đo trước/sau:
-- p95/p99 product query và checkout.
+Measure before vs. after:
+- Product query and checkout p95/p99.
 - DB CPU/IO/connection contention.
-- Cost per product query hoặc successful checkout.
-- Deployment lead time và coordinated release ratio.
-- Error rate, incident count và MTTR.
-- CDC lag, reconciliation mismatch và fallback rate.
-- On-call hours và maintenance effort.
+- Cost per product query or completed checkout.
+- Deployment lead time and coordinated release ratio.
+- Error rates, incident counts, and MTTR.
+- CDC lag, reconciliation mismatches, and fallback rates.
+- On-call hours and maintenance effort.
 
-Không coi số ngày elapsed được rút ngắn là số ngày công tiết kiệm. Chỉ quy đổi thành tiền khi có tác động business hoặc labor được chứng minh.
+Do not equate reduced elapsed calendar days directly with engineering hours saved. Translate into financial savings only where labor or business outcomes are demonstrably impacted.
 
-## 28. Checklist trước khi bắt đầu extraction
+## 28. Pre-Extraction Checklist
 
-- [ ] Problem statement nêu rõ tác động hiện tại và mục tiêu đo được.
-- [ ] Đã xem xét tối ưu legacy/module/cache/read replica như phương án thay thế.
-- [ ] Capability boundary dựa trên business rules và ownership.
-- [ ] Đã kiểm kê API callers, direct DB readers/writers, batch, BI và partner.
-- [ ] Có traffic, latency, error, cost và release baseline.
-- [ ] Có data inventory, source of truth và stable identifiers.
-- [ ] Có target architecture và contract version.
-- [ ] Có consistency/freshness policy.
-- [ ] Có snapshot/backfill/CDC/outbox strategy.
-- [ ] Có idempotency, versioning, retry và reconciliation.
-- [ ] Có plan chuyển read và write ownership riêng.
-- [ ] Có canary, shadow comparison và cutover gates.
-- [ ] Có rollback/forward-fix plan tính đến write mới.
-- [ ] Có CI/CD, security, SLO, capacity, on-call và runbook.
-- [ ] Có owner cho từng phase và consumer migration.
-- [ ] Có TCO, success criteria và stop criteria.
-- [ ] Có kế hoạch retire old path và quyền truy cập cũ.
+- [ ] Problem statement captures current impact and measurable goals.
+- [ ] Legacy tuning, modularization, caching, and read replicas evaluated as alternatives.
+- [ ] Capability boundaries align with business rules and ownership.
+- [ ] API callers, direct DB readers/writers, batches, BI, and partners inventoried.
+- [ ] Traffic, latency, error, cost, and release baselines captured.
+- [ ] Data inventory, source of truth, and stable identifiers established.
+- [ ] Target architecture and versioned contracts defined.
+- [ ] Consistency and freshness policies defined.
+- [ ] Snapshot/backfill/CDC/outbox strategy defined.
+- [ ] Idempotency, versioning, retries, and reconciliation designed.
+- [ ] Separate cutover plans for read and write ownership.
+- [ ] Canaries, shadow comparisons, and cutover gates ready.
+- [ ] Rollback/forward-fix plans account for new writes.
+- [ ] CI/CD, security, SLOs, capacity, on-call, and runbooks ready.
+- [ ] Owners assigned for every phase and consumer migration.
+- [ ] TCO, success criteria, and stop criteria documented.
+- [ ] Plan to retire legacy paths and revoke old permissions.
 
-## 29. Bài tập thực hành
+## 29. Practical Exercise
 
-Một legacy Spring Boot application đang quản lý sản phẩm, đơn hàng, khách hàng và thanh toán trong cùng database. Product search chiếm phần lớn read traffic. Storefront, Checkout, Support dashboard, batch import và BI report đều đọc product data; một số caller truy cập trực tiếp bảng. Nhóm muốn tách Product Catalog thành Catalog Service có database và search index riêng.
+A legacy Spring Boot application manages products, orders, customers, and payments in one shared database. Product search drives most read traffic. Storefront, Checkout, Support dashboard, batch imports, and BI reports all read product data, with several callers hitting tables directly. The team wants to extract Product Catalog into a standalone Catalog Service with its own database and search index.
 
-Hãy lập một kế hoạch extraction gồm:
+Draft an extraction plan covering:
 
-1. Problem statement và lý do tách; nêu ít nhất hai phương án ít thay đổi hơn để so sánh.
-2. Sơ đồ hiện trạng và target architecture qua từng giai đoạn.
-3. Bounded context, in-scope/out-of-scope và owner.
-4. Inventory của API callers, direct DB readers/writers, batch, BI và external systems.
-5. Data model và source-of-truth matrix trước, trong và sau cutover.
-6. OpenAPI/event contract cho ProductCreated, ProductUpdated và ProductUnpublished.
-7. Cách tạo interface trong legacy app trước khi thay implementation bằng remote adapter.
-8. Snapshot + CDC/outbox backfill strategy, offset boundary và version-aware consumer.
-9. Shadow read, canary, reconciliation và tiêu chí tăng traffic.
-10. Quy trình chuyển write ownership, ngăn dual-write và xử lý update đồng thời.
-11. Kịch bản rollback khi Catalog Service đã nhận write.
-12. SLO, metrics, alerts, security và on-call readiness.
-13. Roadmap có owner, deliverable, exit criteria và risk register.
-14. TCO và success metrics để quyết định có tiếp tục extraction hay dừng.
+1. Problem statement and justification; compare against at least two lower-change alternatives.
+2. Current-state and phased target-architecture diagrams.
+3. Bounded context, in-scope/out-of-scope boundaries, and ownership.
+4. Inventory of API callers, direct DB readers/writers, batch jobs, BI, and external systems.
+5. Data model and source-of-truth matrix before, during, and after cutover.
+6. OpenAPI/event contracts for `ProductCreated`, `ProductUpdated`, and `ProductUnpublished`.
+7. Creating an interface seam inside the legacy app before swapping in a remote adapter.
+8. Snapshot + CDC/outbox backfill strategy, offset boundaries, and version-aware consumers.
+9. Shadow reads, canaries, reconciliation, and traffic ramp gates.
+10. Write-ownership handoff procedure, preventing dual-writes, and concurrent edit handling.
+11. Rollback scenarios once Catalog Service has already accepted writes.
+12. SLOs, metrics, alerts, security, and on-call readiness.
+13. Roadmap with owners, deliverables, exit criteria, and a risk register.
+14. TCO and success metrics to decide whether to continue or halt extraction.
 
-### Tình huống sự cố để phân tích
+### Incident Scenario to Analyze
 
-Trong lúc canary 20% traffic:
-- CDC lag tăng lên 90 giây.
-- Một batch import vẫn ghi trực tiếp legacy DB.
-- Search index hiển thị một số sản phẩm đã unpublish.
-- Catalog Service p95 tốt hơn legacy 35%, nhưng checkout phát hiện một số giá hiển thị đã cũ.
-- Legacy team muốn rollback traffic về monolith.
+During a 20% canary rollout:
+- CDC lag climbs to 90 seconds.
+- A batch import is still writing directly to the legacy DB.
+- The search index displays several unpublished products.
+- Catalog Service p95 is 35% faster than legacy, yet checkout detects stale displayed prices.
+- The legacy team wants to roll traffic back to the monolith.
 
-Hãy giải thích:
-- Có nên rollback ngay không? Điều kiện nào quyết định?
-- Làm sao xác định batch import có phải nguồn update bị bỏ sót?
-- Có thể dùng Catalog search result làm giá cuối cùng trong checkout không?
-- Cần sửa event/CDC, freshness gate hoặc source of truth ra sao?
-- Làm thế nào bảo đảm rollback không làm mất update đã phát sinh?
-- Ai chịu trách nhiệm quyết định và thông báo cho product/business?
+Explain:
+- Should you roll back immediately? Which conditions decide?
+- How do you determine whether the batch import caused missed updates?
+- Can Catalog search results be used as final checkout prices?
+- How should events/CDC, freshness gates, or source-of-truth rules be fixed?
+- How do you ensure rolling back loses no recent updates?
+- Who holds authority to decide and communicate with product/business?
 
-### Tiêu chí tự đánh giá
+### Self-Assessment Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Lý do tách | Baseline và problem statement |
-| Boundary | Capability scope, owner, data ownership |
-| Discovery | Caller/writer/dependency inventory |
-| Data correctness | Snapshot/CDC/version/reconciliation |
-| Compatibility | API/event contracts và consumer plan |
-| Migration | Phases, canary, cutover và rollback |
-| Operations | SLO, metrics, security, on-call |
-| Economics | TCO, benefits và stop criteria |
+| Extraction rationale | Baselines and problem statement |
+| Boundaries | Capability scope, owners, data ownership |
+| Discovery | Caller/writer/dependency inventories |
+| Data correctness | Snapshots/CDC/versions/reconciliation |
+| Compatibility | API/event contracts and consumer migration plans |
+| Migration | Phases, canaries, cutovers, and rollbacks |
+| Operations | SLOs, metrics, security, on-call |
+| Economics | TCO, benefits, and stop criteria |
 
-## Kết luận
+## Conclusion
 
-Tách một năng lực khỏi hệ thống cũ là một quá trình chuyển đổi ownership và luồng dữ liệu, không chỉ là tạo thêm một ứng dụng. Bắt đầu bằng problem statement, baseline và discovery; chọn capability có boundary đủ rõ; tạo interface và contract; xây service mới; backfill và đồng bộ dữ liệu; chuyển read rồi write theo các gate; cuối cùng mới retire đường cũ.
+Extracting a capability from a legacy system is an incremental transfer of ownership and data flow, not just standing up another app. Start with a problem statement, baseline, and discovery; choose a clean capability boundary; introduce interfaces and contracts; build the new service; backfill and synchronize data; cut over reads and writes through explicit gates; and only then retire the legacy path.
 
-Một extraction an toàn luôn biết ai là source of truth ở từng giai đoạn, cách xử lý event trùng/sai thứ tự, cách đối soát dữ liệu và điều gì xảy ra khi rollback. Thành công được đo bằng kết quả nghiệp vụ, SLO, release autonomy và TCO. Nếu những chỉ số đó không cải thiện, cần xem lại boundary hoặc dừng mở rộng thay vì tiếp tục tách chỉ vì kế hoạch ban đầu đã được phê duyệt.
+A safe extraction always clarifies who owns the source of truth at every phase, how duplicate and out-of-order events are handled, how data is reconciled, and what happens on rollback. Success is measured by business outcomes, SLOs, release autonomy, and TCO. If those indicators fail to improve, revisit boundaries or halt expansion rather than continuing an extraction simply because an initial plan was approved.

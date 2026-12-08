@@ -1,35 +1,35 @@
-# Xử lý lỗi mạng, proxy hoặc JDK khi Maven Wrapper khởi động
+# Troubleshooting Network, Proxy, or JDK Errors During Maven Wrapper Startup
 
-Maven Wrapper (`mvnw` trên Linux/macOS, `mvnw.cmd` trên Windows) giúp dự án chạy bằng **phiên bản Maven được ghim cho dự án**, kể cả khi người dùng chưa cài Maven toàn cục. Lần đầu chạy, Wrapper có thể cần tải công cụ bootstrap và bản phân phối Maven qua mạng, giải nén vào cache, rồi mới khởi động Maven bằng Java. Vì vậy, nhiều lỗi “Wrapper không chạy” xảy ra **trước khi Maven xử lý `pom.xml` và phụ thuộc của dự án**.
+Maven Wrapper (`mvnw` on Linux/macOS, `mvnw.cmd` on Windows) lets a project run with **a pinned Maven version for the project**, even when users have not installed Maven globally. On the first run, the Wrapper may need to download bootstrap tooling and the Maven distribution over the network, extract them to cache, and only then launch Maven using Java. Consequently, many "Wrapper won't run" errors happen **before Maven ever processes `pom.xml` or project dependencies**.
 
-Bài này hướng dẫn tách đúng giai đoạn lỗi, kiểm tra kết nối mạng/proxy/TLS, chọn JDK tương thích, xử lý cache và xác minh kết quả trên Windows, Linux, macOS hoặc môi trường CI. Các lệnh dưới đây thực hiện ở **thư mục gốc dự án**, nơi có `mvnw` và `.mvn/wrapper/maven-wrapper.properties`.
+This article guides you through isolating the failing stage, checking network/proxy/TLS connectivity, selecting a compatible JDK, handling cache issues, and verifying results on Windows, Linux, macOS, or CI environments. The commands below run from the **project root directory**, where `mvnw` and `.mvn/wrapper/maven-wrapper.properties` live.
 
-## 1. Wrapper khởi động theo những giai đoạn nào?
+## 1. What Stages Does the Wrapper Go Through on Startup?
 
-1. **Chạy script:** shell hoặc Windows thực thi `./mvnw` hay `.\mvnw.cmd`. Script phải tồn tại, có quyền chạy và tìm được công cụ tải file/Java cần dùng.
-2. **Bootstrap Wrapper:** tùy kiểu Wrapper, các script dùng `curl`, `wget`, PowerShell hoặc Java; có kiểu cần tải `maven-wrapper.jar`, có kiểu không dùng JAR này.
-3. **Tải bản phân phối Maven:** Wrapper đọc `distributionUrl` trong `.mvn/wrapper/maven-wrapper.properties`, tìm bản Maven được ghim trong cache và tải ZIP nếu chưa có.
-4. **Giải nén và chạy Maven:** Maven distribution được giải nén (thông thường vào `~/.m2/wrapper/dists`) và Maven khởi chạy bằng Java của môi trường.
-5. **Maven thực hiện goal:** Maven mới giải quyết plugin/dependency từ repository theo POM, settings, mirror, proxy... rồi thực thi build.
+1. **Script execution:** the shell or Windows runs `./mvnw` or `.\mvnw.cmd`. The script must exist, have execute permissions, and locate required download/Java utilities.
+2. **Wrapper bootstrap:** depending on the Wrapper type, scripts use `curl`, `wget`, PowerShell, or Java; some types download `maven-wrapper.jar`, while others do not use this JAR.
+3. **Downloading the Maven distribution:** the Wrapper reads `distributionUrl` in `.mvn/wrapper/maven-wrapper.properties`, checks cache for the pinned Maven version, and downloads the ZIP if absent.
+4. **Extracting and launching Maven:** the Maven distribution is extracted (usually into `~/.m2/wrapper/dists`) and Maven starts using the environment's Java.
+5. **Maven executing goals:** only now does Maven resolve plugins/dependencies from repositories per POM, settings, mirrors, proxies, etc., and execute the build.
 
-Điểm quan trọng: **proxy dùng để tải ZIP của Maven có thể khác proxy mà Maven dùng để tải dependency sau khi đã chạy**. Không nên bắt đầu bằng cách sửa `settings.xml` nếu lỗi xảy ra ngay lúc script tải Maven.
+Key point: **the proxy used to download the Maven ZIP may differ from the proxy Maven uses to download dependencies once started**. Do not start by editing `settings.xml` if the failure happens while the script is downloading Maven itself.
 
-| Dấu hiệu trong log | Giai đoạn cần kiểm tra đầu tiên | Nguyên nhân điển hình |
+| Log indicator | Stage to check first | Typical cause |
 | --- | --- | --- |
-| `./mvnw: Permission denied` | Script | Thiếu quyền executable trên Unix |
-| `curl: (6) Could not resolve host` | Tải file | DNS, hostname sai, proxy |
-| `Connection timed out` | Tải file | Firewall, proxy, đường truyền hoặc đích không phản hồi |
-| HTTP `407 Proxy Authentication Required` | Tải qua proxy | Proxy cần xác thực |
-| HTTP `401`, `403` hoặc `404` | URL/tải file | Thiếu quyền hoặc đường dẫn phân phối không đúng |
-| `PKIX path building failed` / `SSLHandshakeException` | HTTPS bằng Java | JDK không tin chứng chỉ hoặc lỗi thương lượng TLS |
-| `curl: (60) SSL certificate problem` | HTTPS bằng curl | Kho CA của curl/hệ điều hành không tin chứng chỉ |
-| `JAVA_HOME is not defined correctly` | Java/Maven runtime | Biến trỏ sai thư mục JDK |
-| `UnsupportedClassVersionError` | Nạp class Java | Java runtime quá cũ so với bytecode đang chạy |
-| `ZipException`/giải nén lỗi | Maven distribution/cache | ZIP tải dở, hỏng hoặc không đủ dung lượng |
+| `./mvnw: Permission denied` | Script | Missing executable bit on Unix |
+| `curl: (6) Could not resolve host` | File download | DNS, mistyped hostname, proxy |
+| `Connection timed out` | File download | Firewall, proxy, routing, or unresponsive target |
+| HTTP `407 Proxy Authentication Required` | Download via proxy | Proxy requires authentication |
+| HTTP `401`, `403`, or `404` | URL/file download | Missing permissions or incorrect distribution path |
+| `PKIX path building failed` / `SSLHandshakeException` | HTTPS via Java | JDK does not trust certificate or TLS negotiation error |
+| `curl: (60) SSL certificate problem` | HTTPS via curl | curl/OS CA bundle does not trust certificate |
+| `JAVA_HOME is not defined correctly` | Java/Maven runtime | Variable points to the wrong JDK directory |
+| `UnsupportedClassVersionError` | Loading Java classes | Java runtime is too old for the executed bytecode |
+| `ZipException` / extraction failure | Maven distribution/cache | Partial/corrupt ZIP download or insufficient disk space |
 
-## 2. Xác định bản Maven và loại Wrapper của dự án
+## 2. Identifying the Project's Maven Version and Wrapper Type
 
-Cấu trúc tối thiểu thường có dạng:
+Minimal structure typically looks like:
 
 ```text
 project/
@@ -41,15 +41,15 @@ project/
 └── pom.xml
 ```
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```properties
 distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip
 ```
 
-Đây là URL ví dụ đến bản Maven đã xác định, **không có nghĩa mọi dự án phải dùng 3.9.9**. Cần giữ bản Maven mà dự án yêu cầu; nếu nguồn tải là repository nội bộ, dùng URL đã được tổ chức phê duyệt. `distributionUrl` trỏ đến **Maven distribution ZIP**, không phải một dependency hay plugin đơn lẻ.
+This is an example URL to a specific Maven version, **not a requirement that every project use 3.9.9**. Keep the Maven version required by your project; if the download source is an internal repository, use the URL approved by your organization. `distributionUrl` points to a **Maven distribution ZIP**, not an individual dependency or plugin.
 
-Kiểm tra file và nội dung trên Linux/macOS:
+Inspect files and contents on Linux/macOS:
 
 ```bash
 pwd
@@ -57,7 +57,7 @@ ls -la mvnw .mvn/wrapper
 cat .mvn/wrapper/maven-wrapper.properties
 ```
 
-Trên Windows PowerShell:
+In Windows PowerShell:
 
 ```powershell
 Get-Location
@@ -66,16 +66,16 @@ Get-ChildItem .mvn/wrapper
 Get-Content .mvn/wrapper/maven-wrapper.properties
 ```
 
-Các loại Wrapper được Apache Maven hỗ trợ:
+Wrapper types supported by Apache Maven:
 
-- **`only-script`:** script tải Maven trực tiếp qua `curl`/`wget` (Unix) hoặc PowerShell (Windows), không dùng `maven-wrapper.jar`. Đây là mặc định ở các phiên bản Wrapper hiện đại.
-- **`script`:** script có thể tải và chạy `maven-wrapper.jar` trước khi lấy Maven.
-- **`bin`:** JAR bootstrap đã có sẵn tại `.mvn/wrapper/maven-wrapper.jar`.
-- **`source`:** có thể biên dịch `MavenWrapperDownloader.java` để tải JAR khi cần, đòi hỏi công cụ `javac` phù hợp.
+- **`only-script`:** script downloads Maven directly via `curl`/`wget` (Unix) or PowerShell (Windows), without `maven-wrapper.jar`. This is the default in modern Wrapper versions.
+- **`script`:** script may download and run `maven-wrapper.jar` before fetching Maven.
+- **`bin`:** bootstrap JAR is already included at `.mvn/wrapper/maven-wrapper.jar`.
+- **`source`:** may compile `MavenWrapperDownloader.java` to download the JAR when needed, requiring an appropriate `javac` tool.
 
-**Không thấy `maven-wrapper.jar` chưa chắc là lỗi.** Với `only-script`, việc không có JAR là chủ ý. Hãy đọc script và xác định loại/phiên bản Wrapper thay vì tự tải JAR từ nguồn không rõ. Nếu dự án dùng `script` hay `bin` mà thông báo `Could not find or load main class org.apache.maven.wrapper.MavenWrapperMain`, lúc đó mới kiểm tra JAR và đường dẫn classpath tương ứng.
+**Not seeing `maven-wrapper.jar` is not necessarily an error.** With `only-script`, omitting the JAR is intentional. Read the script and identify the Wrapper type/version instead of downloading a JAR from an unknown source. If a project uses `script` or `bin` and reports `Could not find or load main class org.apache.maven.wrapper.MavenWrapperMain`, then inspect the JAR and classpath.
 
-## 3. Thu thập thông tin ban đầu mà không thay đổi cấu hình
+## 3. Gathering Initial Diagnostics Without Changing Configuration
 
 ### Linux/macOS
 
@@ -89,16 +89,16 @@ command -v wget
 MVNW_VERBOSE=true ./mvnw --version
 ```
 
-`java -version` thường in ra stderr; riêng điều này không có nghĩa lệnh bị lỗi. Một trong `curl` hoặc `wget` không có sẵn vẫn có thể đủ đối với `only-script`. `MVNW_VERBOSE=true` yêu cầu Wrapper in thêm thông tin chẩn đoán nếu bản Wrapper hỗ trợ.
+`java -version` typically prints to stderr; by itself this does not indicate command failure. Having only one of `curl` or `wget` available can still suffice for `only-script`. `MVNW_VERBOSE=true` asks the Wrapper to print extra diagnostic details if supported by that Wrapper version.
 
-Nếu gặp `Permission denied` và file thuộc repository đã tin cậy:
+If you encounter `Permission denied` and the file belongs to a trusted repository:
 
 ```bash
 chmod +x mvnw
 ./mvnw --version
 ```
 
-Nên bảo toàn executable bit trong Git để máy Unix/CI chạy thống nhất. Nếu báo `/bin/sh^M: bad interpreter` hoặc `$'\r': command not found`, kiểm tra script có bị đổi line ending sang CRLF; trên Unix cần LF.
+Preserve the executable bit in Git so Unix machines/CI run consistently. If you see `/bin/sh^M: bad interpreter` or `$'\r': command not found`, check whether the script was converted to CRLF line endings; Unix requires LF.
 
 ### Windows PowerShell
 
@@ -111,53 +111,53 @@ $env:MVNW_VERBOSE = "true"
 .\mvnw.cmd --version
 ```
 
-PowerShell dùng `.\mvnw.cmd` cho script hiện tại. Nếu `java -version` đúng nhưng Maven Wrapper vẫn dùng Java khác, cần kiểm tra `JAVA_HOME` vì script có thể ưu tiên JDK từ biến này. Đừng chỉ dùng `mvn --version`: lệnh đó gọi Maven cài toàn cục; phiên bản và kết quả có thể khác `mvnw` của dự án.
+PowerShell uses `.\mvnw.cmd` for the current script. If `java -version` looks right yet Maven Wrapper still picks a different Java, check `JAVA_HOME` because the script may prioritize the JDK from that variable. Do not rely solely on `mvn --version`: that invokes globally installed Maven, whose version and output can differ from the project's `mvnw`.
 
-Khi chia sẻ log, che URL có token, proxy credentials và đường dẫn bí mật. Chỉ cần giữ phần mã lỗi, tên giai đoạn, HTTP status và bản Java/Maven phục vụ chẩn đoán.
+When sharing logs, redact URLs containing tokens, proxy credentials, and sensitive paths. Keep only error codes, stage names, HTTP statuses, and Java/Maven versions needed for diagnosis.
 
-## 4. Xử lý DNS, timeout, HTTP và URL phân phối sai
+## 4. Resolving DNS, Timeout, HTTP, and Wrong Distribution URL Issues
 
-Trước khi sửa một file cấu hình, đối chiếu `distributionUrl` thực tế:
+Before editing a configuration file, verify the actual `distributionUrl`:
 
-1. Domain/hostname có đúng chính tả, phân giải được trong mạng đang dùng không?
-2. URL có dẫn đến file ZIP còn tồn tại và đúng phiên bản của dự án không?
-3. Máy/CI có được phép kết nối HTTPS ra ngoài, hay bắt buộc đi qua proxy hoặc mirror nội bộ?
-4. Có HTTP redirect sang domain khác bị firewall chặn không?
-5. Có lỗi tải dở, dung lượng đĩa hoặc quyền ghi cache không?
+1. Is the domain/hostname spelled correctly and resolvable in the current network?
+2. Does the URL point to an existing ZIP file matching the project's Maven version?
+3. Is the machine/CI allowed outbound HTTPS connections, or must traffic go through a proxy or internal mirror?
+4. Is there an HTTP redirect to another domain blocked by a firewall?
+5. Are there partial downloads, disk-space limits, or cache write-permission errors?
 
-Có thể kiểm tra một URL Maven công khai mẫu bằng công cụ gần với downloader thật:
+You can test a sample public Maven URL with a tool close to the actual downloader:
 
 ```bash
-# Linux/macOS: -L theo redirect; -I gửi HEAD
+# Linux/macOS: -L follows redirects; -I sends HEAD
 curl -I -L --connect-timeout 10 "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip"
 ```
 
 ```powershell
-# PowerShell: gọi curl.exe để tránh nhầm alias
+# PowerShell: call curl.exe to avoid PowerShell alias confusion
 curl.exe -I -L --connect-timeout 10 "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip"
 ```
 
-Thay URL mẫu bằng `distributionUrl` thật khi kiểm tra dự án. Không phải máy chủ nào cũng hỗ trợ HTTP `HEAD`: nếu nhận 405, cần kiểm tra bằng yêu cầu GET hoặc công cụ được tổ chức phê duyệt. Kết quả curl thành công cũng **chưa chứng minh Java/PowerShell downloader có cùng proxy/truststore**.
+Substitute the real `distributionUrl` when checking your project. Not every server supports HTTP `HEAD`: if you receive 405, test with a GET request or an organization-approved tool. A successful `curl` result still **does not prove the Java/PowerShell downloader shares the same proxy/truststore**.
 
-Hướng xử lý theo từng mã lỗi:
+Handling per error code:
 
-- **DNS không phân giải được:** sửa hostname/URL nếu sai, kiểm tra VPN, DNS hoặc cấu hình proxy. Không liên quan phiên bản dependency trong `pom.xml`.
-- **Timeout/connection refused:** kiểm tra firewall, route, proxy host/port và chính sách outbound của CI; nếu bắt buộc đi qua proxy thì kết nối trực tiếp sẽ thất bại.
-- **407:** proxy cần xác thực; xử lý bằng phương thức cấp quyền chính thức thay vì đặt mật khẩu thẳng trên command line.
-- **401/403:** máy chủ đích từ chối yêu cầu; kiểm tra tài khoản, quyền truy cập, token và path; tránh retry liên tục.
-- **404:** distribution không có tại URL; xác minh phiên bản, tên file ZIP và repository.
-- **Lỗi giải nén:** kiểm tra quyền ghi, dung lượng và checksum; xem mục cache bên dưới.
+- **DNS resolution failure:** fix the hostname/URL if mistyped; check VPN, DNS, or proxy configuration. Unrelated to dependency versions in `pom.xml`.
+- **Timeout / connection refused:** check firewall, routing, proxy host/port, and CI outbound policies; if a proxy is mandatory, direct connections will fail.
+- **407:** proxy requires authentication; handle via authorized credential mechanisms rather than placing plaintext passwords on the command line.
+- **401/403:** target server rejects the request; verify account, access rights, token, and path; avoid tight retry loops.
+- **404:** distribution missing at URL; verify version, ZIP filename, and repository.
+- **Extraction failure:** check write permissions, disk space, and checksum; see the cache section below.
 
-Không nên đổi HTTPS thành HTTP, tắt xác minh chứng chỉ hoặc tải file từ website không đáng tin để “chữa nhanh” lỗi mạng.
+Do not switch HTTPS to HTTP, disable certificate verification, or download files from untrusted sites as a "quick fix" for network issues.
 
-## 5. Cấu hình proxy đúng với công cụ tải
+## 5. Configuring Proxy to Match the Download Tool
 
-### 5.1. Wrapper dạng script dùng curl/wget
+### 5.1. Script-based Wrapper using curl/wget
 
-Trong nhiều môi trường, `curl` hoặc `wget` nhận proxy từ biến môi trường. Ví dụ với địa chỉ proxy **minh họa**:
+In many environments, `curl` or `wget` reads proxy settings from environment variables. Example using an **illustrative** proxy address:
 
 ```bash
-# Linux/macOS, trong shell hiện tại
+# Linux/macOS, in the current shell
 export HTTPS_PROXY=http://proxy.example.org:8080
 export HTTP_PROXY=http://proxy.example.org:8080
 MVNW_VERBOSE=true ./mvnw --version
@@ -172,19 +172,19 @@ $env:MVNW_VERBOSE = "true"
 .\mvnw.cmd --version
 ```
 
-Đây là ví dụ khi proxy đã được quản trị xác nhận. **Biến proxy không được mọi downloader dùng như nhau:** `curl`, `wget`, PowerShell và Java có cơ chế cấu hình khác nhau; trên Windows, script PowerShell có thể chịu ảnh hưởng cấu hình proxy hệ thống. Hãy xác nhận công cụ nào thực sự thực hiện download rồi thử lại ngay bằng công cụ đó.
+This example applies once the proxy has been confirmed by administrators. **Proxy variables are not honored identically by every downloader:** `curl`, `wget`, PowerShell, and Java have separate configuration mechanisms; on Windows, PowerShell scripts may be governed by system proxy settings. Confirm which tool actually performs the download and re-test directly with that tool.
 
-Trong mạng doanh nghiệp, có thể dùng **Maven repository manager** nội bộ và đặt `distributionUrl` đến file Maven ZIP tương ứng. Một số phiên bản Maven Wrapper còn hỗ trợ `MVNW_REPOURL` để điều hướng truy cập đến repository manager; cần đối chiếu hướng dẫn và behavior đúng phiên bản Wrapper. Không giả định mirror khai báo trong Maven `settings.xml` luôn được trình tải `curl`/PowerShell của bước bootstrap sử dụng.
+On enterprise networks, you can use an internal **Maven repository manager** and point `distributionUrl` to the corresponding Maven ZIP file. Some Maven Wrapper versions also support `MVNW_REPOURL` to redirect requests to a repository manager; verify the guide and behavior for your exact Wrapper version. Do not assume mirrors declared in Maven's `settings.xml` are automatically used by the `curl`/PowerShell downloader during bootstrap.
 
-### 5.2. Downloader chạy bằng Java
+### 5.2. Java-based downloader
 
-Nếu stack trace của lỗi tải có `java.net` hoặc `javax.net.ssl`, Java có các system properties:
+If the download error stack trace mentions `java.net` or `javax.net.ssl`, Java supports these system properties:
 
-- `https.proxyHost`, `https.proxyPort` cho HTTPS;
-- `http.proxyHost`, `http.proxyPort` cho HTTP;
-- `http.nonProxyHosts` cho host không qua proxy, cũng được Java HTTPS dùng.
+- `https.proxyHost`, `https.proxyPort` for HTTPS;
+- `http.proxyHost`, `http.proxyPort` for HTTP;
+- `http.nonProxyHosts` for hosts bypassing the proxy, also respected by Java HTTPS.
 
-Ví dụ cấu hình **cho các tiến trình JVM** trong shell hiện tại:
+Example configuring **JVM processes** in the current shell:
 
 ```bash
 export JAVA_TOOL_OPTIONS="-Dhttps.proxyHost=proxy.example.org -Dhttps.proxyPort=8080"
@@ -196,11 +196,11 @@ $env:JAVA_TOOL_OPTIONS = "-Dhttps.proxyHost=proxy.example.org -Dhttps.proxyPort=
 .\mvnw.cmd --version
 ```
 
-`JAVA_TOOL_OPTIONS` có thể ảnh hưởng tới nhiều JVM khởi chạy trong session; xác nhận và gỡ biến khi kết thúc chẩn đoán. Những thuộc tính này **không làm curl/wget/PowerShell tự chuyển qua proxy Java**. Nếu proxy cần NTLM, Kerberos, PAC hoặc xác thực đặc biệt, yêu cầu hướng dẫn từ quản trị mạng; chỉ khai báo host/port có thể chưa đủ.
+`JAVA_TOOL_OPTIONS` affects every JVM launched in the session; verify and unset it once diagnosis is complete. These properties **do not make curl/wget/PowerShell route through the Java proxy**. If the proxy requires NTLM, Kerberos, PAC, or specialized authentication, consult network administrators; setting host/port alone may not be enough.
 
-### 5.3. Khi Maven đã khởi động: proxy trong settings.xml
+### 5.3. Once Maven has started: proxy in settings.xml
 
-Nếu `./mvnw --version` chạy thành công nhưng build thất bại khi tải dependency/plugin, Maven thường dùng cấu hình trong `~/.m2/settings.xml` của người dùng (Windows: trong thư mục `.m2` thuộc user). Ví dụ XML về proxy:
+If `./mvnw --version` succeeds yet builds fail when downloading dependencies/plugins, Maven typically uses configuration in the user's `~/.m2/settings.xml` (Windows: in the user's `.m2` directory). Example XML proxy configuration:
 
 ```xml
 <settings>
@@ -217,59 +217,59 @@ Nếu `./mvnw --version` chạy thành công nhưng build thất bại khi tải
 </settings>
 ```
 
-`nonProxyHosts` phân tách bởi dấu `|`; có thể dùng wildcard. Tài khoản/mật khẩu proxy nếu cần phải được lưu theo cơ chế được tổ chức cho phép, với quyền truy cập thích hợp, **không commit secrets** vào Git.
+`nonProxyHosts` uses `|` as separator and supports wildcards. Proxy usernames/passwords, if required, must be stored via organization-approved mechanisms with proper file permissions—**never commit secrets** to Git.
 
-**Phân biệt:** `settings.xml` phục vụ Maven Resolver, plugin và dependency sau bootstrap. Nó không tự động bảo đảm proxy của script tải Maven distribution hoạt động, đặc biệt với Wrapper `only-script`. Khi sự cố xảy ra trước khi có output phiên bản Maven, hãy quay lại mục 5.1/5.2.
+**Distinction:** `settings.xml` serves Maven Resolver, plugins, and dependencies after bootstrap. It does not automatically make the Maven distribution download script's proxy work, especially for `only-script` Wrappers. When failures happen before Maven prints version output, return to Sections 5.1/5.2.
 
-## 6. TLS, SSLHandshakeException và chứng chỉ doanh nghiệp
+## 6. TLS, SSLHandshakeException, and Enterprise Certificates
 
-Môi trường công ty có thể sử dụng proxy kiểm tra TLS, cấp lại chứng chỉ với **CA nội bộ**. Trình duyệt có thể tin CA này, còn Java JDK hoặc curl trên cùng máy chưa chắc tin. Vì vậy “trình duyệt mở được URL” không đủ để kết luận việc tải Maven từ Wrapper sẽ thành công.
+Corporate environments may use TLS-inspecting proxies that re-sign certificates with an **internal CA**. A browser may trust this CA while the Java JDK or `curl` on the same machine does not. Thus, "the browser opens the URL" is not enough to assume the Wrapper's Maven download will succeed.
 
-### 6.1. Java báo PKIX hoặc SSLHandshakeException
+### 6.1. Java reports PKIX or SSLHandshakeException
 
-Khi gặp `PKIX path building failed`, `SSLHandshakeException` hoặc `unable to find valid certification path`, thực hiện:
+When encountering `PKIX path building failed`, `SSLHandshakeException`, or `unable to find valid certification path`:
 
-1. Xác định downloader tạo lỗi là Java Wrapper hay Maven runtime đã chạy.
-2. Kiểm tra `JAVA_HOME` và `java -version` để biết **JDK nào** đang dùng truststore; máy có nhiều JDK có thể có CA khác nhau.
-3. Đối chiếu chứng chỉ máy chủ, tên hostname, thời gian hệ thống và việc proxy có thực hiện TLS inspection.
-4. Lấy CA root/intermediate **đã được quản trị xác nhận**, rồi cấu hình hệ thống/JDK truststore hoặc truststore riêng theo chính sách tổ chức.
-5. Chạy lại `mvnw --version`; nếu phần này thành công nhưng build vẫn lỗi TLS, chẩn đoán repository khác ở giai đoạn Maven.
+1. Identify whether the failing downloader is the Java Wrapper or the already-started Maven runtime.
+2. Check `JAVA_HOME` and `java -version` to see **which JDK** supplies the truststore; machines with multiple JDKs can have different CA stores.
+3. Inspect the server certificate, hostname, system clock, and whether a proxy performs TLS inspection.
+4. Obtain the **administrator-verified** root/intermediate CA and configure the OS/JDK truststore or a custom truststore per organizational policy.
+5. Re-run `mvnw --version`; if this succeeds yet builds still fail TLS, diagnose the other repository at the Maven stage.
 
-Java hỗ trợ các thuộc tính `javax.net.ssl.trustStore` và `javax.net.ssl.trustStoreType`. Ví dụ cú pháp với **truststore hợp lệ đã được cung cấp**:
+Java supports `javax.net.ssl.trustStore` and `javax.net.ssl.trustStoreType`. Syntax example with a **valid, pre-provided truststore**:
 
 ```bash
 export JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=/opt/corp/certs/truststore.p12 -Djavax.net.ssl.trustStoreType=PKCS12"
 ./mvnw --version
 ```
 
-Đường dẫn chỉ minh họa: file phải có thật, chứa chuỗi CA đáng tin cậy và được mở khóa đúng nếu đặt mật khẩu. Khi dùng truststore riêng, đừng vô tình loại bỏ những CA công cộng cần thiết. Không nhập chứng chỉ từ nguồn không xác minh.
+The path is illustrative only: the file must exist, contain the trusted CA chain, and be unlocked properly if password-protected. When using a custom truststore, avoid inadvertently dropping needed public CAs. Never import certificates from unverified sources.
 
-### 6.2. Curl/PowerShell báo certificate verify failed
+### 6.2. Curl/PowerShell reports certificate verify failed
 
-Lỗi `curl: (60) SSL certificate problem` hoặc thông báo certificate verify của công cụ OS thường cần xử lý ở **kho tin cậy của downloader đó**. Chỉnh Java truststore không mặc nhiên sửa được curl. Làm theo hướng dẫn quản trị CA của tổ chức, tránh:
+`curl: (60) SSL certificate problem` or OS certificate verification errors usually must be addressed in **that downloader's trust store**. Modifying the Java truststore does not fix `curl` by default. Follow your organization's CA administration instructions, avoiding:
 
-- `curl -k`/`--insecure`;
-- tắt SSL validation hoặc bỏ qua kiểm tra checksum;
-- chuyển URL phân phối sang `http://` để né TLS.
+- `curl -k` / `--insecure`;
+- disabling SSL validation or skipping checksum verification;
+- changing distribution URLs to `http://` to bypass TLS.
 
-## 7. Java và JDK: chọn đúng runtime cho Maven
+## 7. Java and JDK: Choosing the Right Runtime for Maven
 
-Maven Wrapper tải **Maven distribution**, nhưng không mặc nhiên cài đúng JDK cho môi trường. Phân biệt:
+Maven Wrapper downloads the **Maven distribution**, yet does not automatically install the right JDK for the environment. Distinguish:
 
-- **Java để chạy Maven Core**: JDK thực thi lệnh Maven; các phiên bản Maven có yêu cầu Java tối thiểu.
-- **Java để bootstrap Wrapper**: kiểu `source` có thể cần `javac`, kiểu chạy JAR cần runtime tương thích với bytecode của JAR.
-- **Java để biên dịch ứng dụng**: phụ thuộc `maven.compiler.release` hoặc Maven Toolchains; không nhất thiết trùng Java runtime của Maven.
+- **Java to run Maven Core**: the JDK executing the Maven command; Maven versions have minimum Java requirements.
+- **Java to bootstrap the Wrapper**: `source` may need `javac`, and JAR-based types need a runtime compatible with the JAR's bytecode.
+- **Java to compile the application**: depends on `maven.compiler.release` or Maven Toolchains; does not necessarily match Maven's runtime Java.
 
-Ví dụ mốc tương thích:
+Compatibility reference points:
 
-| Maven/Wrapper | Yêu cầu cần biết |
+| Maven / Wrapper | Requirement to know |
 | --- | --- |
-| Maven 3.9.x | Chạy với JDK 8 trở lên |
-| Maven 4.x | Chạy với JDK 17 trở lên |
-| Wrapper `source` | Có `javac` để biên dịch helper khi cần |
-| Dự án đặt `maven.compiler.release=17` | Cần JDK/toolchain có compiler Java 17; đây không phải phiên bản Maven |
+| Maven 3.9.x | Runs with JDK 8 or higher |
+| Maven 4.x | Runs with JDK 17 or higher |
+| Wrapper `source` | Requires `javac` to compile the helper when needed |
+| Project sets `maven.compiler.release=17` | Needs a JDK/toolchain with a Java 17 compiler; this is not a Maven version |
 
-Nếu gặp `JAVA_HOME is not defined correctly`, `java: command not found` hoặc `UnsupportedClassVersionError`, xác minh **Java mà script thật sự dùng**. Ví dụ cấu hình tạm trên Linux/macOS:
+If you hit `JAVA_HOME is not defined correctly`, `java: command not found`, or `UnsupportedClassVersionError`, verify **the Java actually used by the script**. Temporary setup example on Linux/macOS:
 
 ```bash
 export JAVA_HOME=/opt/jdk-17
@@ -279,7 +279,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 ./mvnw --version
 ```
 
-Ví dụ Windows PowerShell:
+Windows PowerShell example:
 
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Java\jdk-17"
@@ -289,64 +289,64 @@ $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 .\mvnw.cmd --version
 ```
 
-Hai đường dẫn JDK trong ví dụ là **giả định**, phải thay bằng nơi JDK thực sự được cài. `JAVA_HOME` trỏ đến **thư mục gốc JDK**, không trỏ vào `bin` hoặc file `java`. Trên Windows, không lưu dấu ngoặc kép thành một phần của giá trị biến.
+Both JDK paths in the examples are **hypothetical** and must be replaced with where your JDK is actually installed. `JAVA_HOME` points to the **JDK root directory**, not `bin` or the `java` binary. On Windows, do not include quotation marks as part of the variable's stored value.
 
-`UnsupportedClassVersionError` nghĩa là Java runtime không đọc được class biên dịch cho release mới hơn. Ví dụ **major version 61 = Java 17**; **major version 52 = Java 8**. Xem class nào bị từ chối: đó có thể là bootstrap Wrapper, Maven Core, plugin hoặc chương trình ứng dụng. Không tự động sửa `maven.compiler.release` chỉ vì thấy lỗi này ở giai đoạn Maven chưa khởi động.
+`UnsupportedClassVersionError` means the Java runtime cannot read classes compiled for a newer release. For example, **major version 61 = Java 17**; **major version 52 = Java 8**. Check which class was rejected: it could belong to the Wrapper bootstrap, Maven Core, a plugin, or the application itself. Do not blindly change `maven.compiler.release` simply because you see this error before Maven starts.
 
-Trong CI, đặt lệnh `java -version` **trước** `./mvnw --version` để phát hiện runner đang dùng JDK khác máy phát triển. Khi chạy Maven 4, runner tối thiểu phải cung cấp JDK 17; nâng Maven distribution mà không nâng image Java sẽ gây lỗi startup.
+In CI, run `java -version` **before** `./mvnw --version` to spot runners using a different JDK than developer machines. When running Maven 4, the runner must provide at least JDK 17; upgrading the Maven distribution without upgrading the Java image causes startup failures.
 
-## 8. Cache, file ZIP lỗi và checksum
+## 8. Cache, Corrupted ZIP Files, and Checksums
 
-Maven Wrapper thường lưu distribution dưới `~/.m2/wrapper/dists`, hoặc đường dẫn do `MAVEN_USER_HOME` ảnh hưởng. Thư mục này **khác** cache dependencies `~/.m2/repository`.
+Maven Wrapper usually stores distributions under `~/.m2/wrapper/dists`, or a path governed by `MAVEN_USER_HOME`. This directory is **separate** from the dependency cache `~/.m2/repository`.
 
-Nếu lỗi giải nén, file ZIP rỗng/hỏng hoặc download bị ngắt:
+If extraction fails, the ZIP file is empty/corrupted, or a download is interrupted:
 
-1. Xác định đúng version và URL Maven distribution dự án yêu cầu.
-2. Kiểm tra ổ đĩa, quyền ghi thư mục cache, trạng thái tải đủ file.
-3. Đối chiếu checksum SHA-256 từ nguồn đáng tin nếu dự án đã khai báo.
-4. Khi đã chứng minh bản cache của **một version** bị hỏng, chỉ làm sạch phần cache đúng version đó theo quy định hệ thống và tải lại từ URL tin cậy; không xóa toàn bộ `~/.m2`.
-5. Với CI không có internet, cấp sẵn distribution đã xác minh trong cache hoặc dùng kho nội bộ phục vụ Maven ZIP.
+1. Confirm the exact Maven distribution version and URL required by the project.
+2. Check disk space, cache directory write permissions, and whether the file downloaded completely.
+3. Verify the SHA-256 checksum from a trusted source if declared by the project.
+4. Once you have proven the cached copy of **one specific version** is corrupted, clear only that specific version's cache entry per system rules and re-download from a trusted URL; do not wipe all of `~/.m2`.
+5. For internet-restricted CI, pre-populate the verified distribution in cache or serve the Maven ZIP from an internal repository.
 
-Maven Wrapper hỗ trợ `distributionSha256Sum` cho Maven distribution; các loại có Wrapper JAR có thể dùng `wrapperSha256Sum`. Đây phải là giá trị SHA-256 thật, không được tự bịa hoặc vô hiệu hóa để bỏ qua lỗi.
+Maven Wrapper supports `distributionSha256Sum` for the Maven distribution; types with a Wrapper JAR can use `wrapperSha256Sum`. These must be real SHA-256 values, never fabricated or disabled to bypass errors.
 
-Lưu ý về chế độ offline: `mvn -o`/`--offline` chỉ ảnh hưởng Maven khi giải quyết artifacts **sau khi Maven khởi động**; nó không tự tạo ra Maven distribution còn thiếu cho Wrapper. Cache CI của `wrapper/dists` có thể giảm download lặp lại, nhưng cần bảo vệ tính toàn vẹn của cache.
+Note on offline mode: `mvn -o`/`--offline` only affects Maven when resolving artifacts **after Maven starts**; it cannot create a missing Maven distribution for the Wrapper. CI caching of `wrapper/dists` reduces repeated downloads, though cache integrity must be safeguarded.
 
-## 9. Hai ví dụ chẩn đoán theo giai đoạn
+## 9. Two Stage-by-Stage Diagnostic Examples
 
-### Ví dụ A — trình duyệt truy cập được URL, Wrapper vẫn báo PKIX
+### Example A — browser opens URL, Wrapper still reports PKIX
 
-- **Hiện tượng:** `.\mvnw.cmd --version` thất bại với `SSLHandshakeException`; trình duyệt mở URL bình thường.
-- **Suy luận:** downloader dùng kho chứng chỉ khác trình duyệt, hoặc Java bị cấu hình proxy/truststore không đúng.
-- **Thao tác:** kiểm tra loại Wrapper, log, `JAVA_HOME`/`java -version` và certificate chain qua proxy.
-- **Giải quyết:** thêm CA doanh nghiệp **đã được xác thực** vào truststore phù hợp hoặc chuyển sang URL nội bộ được quản lý; chạy lại `.\mvnw.cmd --version`.
-- **Không áp dụng:** bỏ qua SSL, giảm độ bảo mật hoặc sửa dependencies trong POM.
+- **Symptom:** `.\mvnw.cmd --version` fails with `SSLHandshakeException`; the browser opens the URL normally.
+- **Deduction:** the downloader uses a different certificate store than the browser, or Java has incorrect proxy/truststore settings.
+- **Action:** inspect Wrapper type, logs, `JAVA_HOME`/`java -version`, and the certificate chain through the proxy.
+- **Resolution:** add the **verified** enterprise CA to the appropriate truststore or switch to a managed internal URL; re-run `.\mvnw.cmd --version`.
+- **Do not apply:** disabling SSL, lowering security, or editing POM dependencies.
 
-### Ví dụ B — máy cá nhân thành công, CI dùng Java quá cũ
+### Example B — local machine succeeds, CI uses too old a Java version
 
-- **Hiện tượng:** `./mvnw --version` trên máy cá nhân được, runner CI báo `UnsupportedClassVersionError` sau khi dự án ghim Maven 4.
-- **Suy luận:** runner có thể đang chạy JDK 8/11, còn Maven 4 cần JDK 17 trở lên.
-- **Thao tác:** in `java -version` và `JAVA_HOME` trước khi chạy Wrapper, kiểm tra `distributionUrl`.
-- **Giải quyết:** chọn JDK/runtime tương thích trong runner; xác minh lại `./mvnw --version` rồi mới `./mvnw verify`.
-- **Không áp dụng:** chỉ thay `maven.compiler.release` (đây là Java target khi compile).
+- **Symptom:** `./mvnw --version` works locally, while the CI runner reports `UnsupportedClassVersionError` after the project pins Maven 4.
+- **Deduction:** the runner may be on JDK 8/11, whereas Maven 4 requires JDK 17 or higher.
+- **Action:** print `java -version` and `JAVA_HOME` before running the Wrapper, and inspect `distributionUrl`.
+- **Resolution:** select a compatible JDK/runtime on the runner; re-verify `./mvnw --version` before running `./mvnw verify`.
+- **Do not apply:** changing only `maven.compiler.release` (that is the compilation Java target).
 
-## 10. Checklist xác nhận lỗi đã được xử lý
+## 10. Checklist to Confirm the Issue Is Resolved
 
-Tiến hành theo thứ tự để không nhầm giai đoạn:
+Proceed in order so stages are not confused:
 
-1. **Script:** `mvnw`/`mvnw.cmd` và `.mvn/wrapper/maven-wrapper.properties` tồn tại; shell và quyền thực thi phù hợp.
-2. **Java:** `java -version`, `javac -version` khi cần, `JAVA_HOME`, `PATH` khớp yêu cầu của Maven runtime.
-3. **Download:** `distributionUrl` hợp lệ; công cụ tải có DNS, mạng, proxy và CA tin cậy; không dùng SSL insecure.
-4. **Cache:** distribution đầy đủ, có quyền giải nén, checksum đúng nếu đã ghim.
-5. **Wrapper:** `./mvnw --version` trên Unix hoặc `.\mvnw.cmd --version` trên Windows in được phiên bản Maven và Java thực sự đang chạy.
-6. **Build:** sau đó mới chạy `./mvnw -B verify` (Windows: `.\mvnw.cmd -B verify`) để kiểm tra plugin, dependency và repository.
+1. **Scripts:** `mvnw`/`mvnw.cmd` and `.mvn/wrapper/maven-wrapper.properties` exist; shell and execute permissions are right.
+2. **Java:** `java -version`, `javac -version` when needed, `JAVA_HOME`, and `PATH` meet Maven runtime requirements.
+3. **Download:** `distributionUrl` is valid; the download tool has working DNS, network, proxy, and trusted CAs; no insecure SSL flags used.
+4. **Cache:** distribution is complete, extractable with proper permissions, and matches pinned checksums if configured.
+5. **Wrapper:** `./mvnw --version` on Unix or `.\mvnw.cmd --version` on Windows prints the actual Maven and Java versions running.
+6. **Build:** only then run `./mvnw -B verify` (Windows: `.\mvnw.cmd -B verify`) to check plugins, dependencies, and repositories.
 
-Nếu bước 5 thành công nhưng bước 6 báo `Could not resolve dependencies` hay `PluginResolutionException`, lúc này xem `settings.xml`, mirror, credentials, cache Maven và repository. Lỗi này thuộc **sau bootstrap**, cần xử lý khác với lỗi Wrapper tải Maven.
+If step 5 succeeds while step 6 reports `Could not resolve dependencies` or `PluginResolutionException`, examine `settings.xml`, mirrors, credentials, Maven cache, and repositories. That error is **post-bootstrap** and must be handled separately from Wrapper Maven download failures.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Apache Maven Wrapper — loại Wrapper, tải distribution, biến môi trường, checksum](https://maven.apache.org/tools/wrapper/)
-- [Apache Maven — proxy trong settings.xml](https://maven.apache.org/guides/mini/guide-proxies.html)
-- [Apache Maven — hướng dẫn cài đặt và yêu cầu JDK](https://maven.apache.org/install.html)
-- [Apache Maven — chuyển sang Maven 4](https://maven.apache.org/guides/mini/guide-migration-to-mvn4.html)
+- [Apache Maven Wrapper — Wrapper types, downloading distribution, environment variables, checksums](https://maven.apache.org/tools/wrapper/)
+- [Apache Maven — proxy in settings.xml](https://maven.apache.org/guides/mini/guide-proxies.html)
+- [Apache Maven — installation guide and JDK requirements](https://maven.apache.org/install.html)
+- [Apache Maven — migrating to Maven 4](https://maven.apache.org/guides/mini/guide-migration-to-mvn4.html)
 - [Oracle Java — Networking Properties](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/doc-files/net-properties.html)
 - [Oracle Java — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-secure-socket-extension-jsse-reference-guide.html)

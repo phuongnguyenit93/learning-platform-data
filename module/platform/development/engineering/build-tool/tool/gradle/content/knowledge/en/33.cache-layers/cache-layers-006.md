@@ -1,55 +1,55 @@
-# Dùng Provider, ValueSource và Build Service đúng mục đích trong Gradle
+# Using Provider, ValueSource, and Build Service for Their Intended Purposes in Gradle
 
-Trong một build Gradle lớn, các giá trị dùng để cấu hình nhiệm vụ có thể đến từ `gradle.properties`, biến môi trường, file cấu hình, output của một task khác, kết quả lệnh hệ thống hoặc dịch vụ dùng chung như HTTP client/database connection. Nếu đọc tất cả ngay trong `build.gradle.kts` bằng `System.getenv(...)`, `file(...).readText()` và `project.tasks.getByName(...)`, bạn dễ tạo build chậm, không thể tái sử dụng Configuration Cache, bỏ sót task dependencies hoặc đưa state không an toàn vào task outputs.
+In a large Gradle build, values used to configure work can come from `gradle.properties`, environment variables, configuration files, outputs of another task, system command results, or shared services such as HTTP clients/database connections. Reading everything eagerly inside `build.gradle.kts` with `System.getenv(...)`, `file(...).readText()`, and `project.tasks.getByName(...)` easily creates slow builds, breaks Configuration Cache reuse, drops task dependencies, or introduces unsafe state into task outputs.
 
-Gradle cung cấp ba công cụ liên quan nhưng **không thay thế cho nhau**:
+Gradle provides three related tools that **do not substitute for one another**:
 
-- **`Provider<T>` và `Property<T>`**: mô hình **giá trị được tính/cấu hình theo nhu cầu**, có thể nối output task này với input task khác và tránh đọc giá trị sớm.
-- **`ValueSource<T, P>`**: mô hình **nguồn thông tin bên ngoài** với quy tắc fingerprint dành cho Configuration Cache; thích hợp khi built-in providers không đủ, đặc biệt khi giá trị ngoại sinh cần quyết định **build configuration**.
-- **`BuildService<P>`**: đối tượng **chia sẻ tài nguyên/trạng thái trong một Gradle build**, có vòng đời do Gradle quản lý và có thể giới hạn số task dùng đồng thời; không phải kho lưu output giữa các build invocations.
+- **`Provider<T>` and `Property<T>`**: model **values computed/configured on demand**, capable of wiring one task's output to another task's input while avoiding eager reads.
+- **`ValueSource<T, P>`**: models an **external information source** with fingerprinting rules for Configuration Cache; suited when built-in providers are insufficient, especially when external values must drive **build configuration**.
+- **`BuildService<P>`**: an object **sharing resources/state within a single Gradle build**, with a Gradle-managed lifecycle and optional concurrency limits across tasks; not an output store across build invocations.
 
-Bài thuộc phần **Các lớp cache** của *Build Tool Gradle* và tập trung đúng mục tiêu **“Dùng Provider, ValueSource và Build Service đúng mục đích”**. Bạn sẽ biết chúng ảnh hưởng tới Configuration Cache, Build Cache, up-to-date checks như thế nào; hiểu lý do không dùng `get()` bừa bãi; viết một ví dụ **Gradle Kotlin DSL + Java 17 hoàn chỉnh** với cả ba loại API; thực hành đổi Gradle property, biến môi trường, xem cache hit/miss và task logs; học cách thiết kế service concurrency, tránh đưa dữ liệu không ổn định vào cache, kiểm thử và chẩn đoán lỗi.
+This lesson belongs to **Cache layers** in *Build Tool Gradle* and focuses on **"Using Provider, ValueSource, and Build Service for their intended purposes."** You will learn how they affect Configuration Cache, Build Cache, and up-to-date checks; understand why `get()` should not be called indiscriminately; write a **complete Gradle Kotlin DSL + Java 17 example** using all three APIs; experiment with changing Gradle properties and environment variables while observing cache hits/misses and task logs; design service concurrency; avoid leaking unstable data into caches; and test and diagnose errors.
 
-## 1. Bản đồ “các lớp cache” trước khi chọn API
+## 1. Map of "cache layers" before choosing an API
 
-Gradle có nhiều cơ chế tránh làm lại công việc:
+Gradle has multiple mechanisms to avoid redoing work:
 
-| Cơ chế | Cache cái gì? | Tín hiệu thực tế | API trong bài liên quan |
+| Mechanism | What does it cache? | Real-world signal | Related APIs in this lesson |
 | --- | --- | --- | --- |
-| **Configuration Cache** | Kết quả configuration phase: task graph, configured task state và dependency information | `Configuration cache entry stored/reused` hoặc lý do invalidation | `Provider` lazy wiring, `ValueSource` config-input tracking, `BuildService` references/parameters |
-| **Build Cache** | Outputs của tasks/artifact transforms được phép cache | Task `FROM-CACHE` | `@Input`, `@OutputFile`, `@CacheableTask`, provider task outputs |
-| **Up-to-date checks** | Local task input/output fingerprints từ lần build trước | Task `UP-TO-DATE` | Declared task inputs/outputs và dependency provenance |
-| **Incremental task action** | Thay vì xử lý toàn bộ inputs, task chỉ xử lý phần thay đổi | Task có thể vẫn `EXECUTED` | `InputChanges` và incremental annotations |
-| **Dependency resolution cache** | Metadata/artifacts hoặc kết quả dependency resolution theo quy tắc Gradle | Download/resolve được reuse | `Configuration`, repository/dependency metadata, không phải BuildService |
+| **Configuration Cache** | Configuration phase result: task graph, configured task state, and dependency info | `Configuration cache entry stored/reused` or invalidation reason | `Provider` lazy wiring, `ValueSource` config-input tracking, `BuildService` references/parameters |
+| **Build Cache** | Outputs of cache-eligible tasks/artifact transforms | Task `FROM-CACHE` | `@Input`, `@OutputFile`, `@CacheableTask`, task output providers |
+| **Up-to-date checks** | Local task input/output fingerprints from the previous build | Task `UP-TO-DATE` | Declared task inputs/outputs and dependency provenance |
+| **Incremental task action** | Processes only changed parts instead of all inputs | Task may still be `EXECUTED` | `InputChanges` and incremental annotations |
+| **Dependency resolution cache** | Metadata/artifacts or dependency resolution results per Gradle rules | Downloads/resolution reused | `Configuration`, repository/dependency metadata, not `BuildService` |
 
-**Provider không phải một cache mới. ValueSource không phải remote Build Cache. BuildService không giữ một Java object “sống mãi” sau khi Gradle invocation kết thúc.**
+**A Provider is not a new cache. A ValueSource is not a remote Build Cache. A BuildService does not keep a Java object "alive forever" after a Gradle invocation finishes.**
 
-Chúng chủ yếu giúp Gradle **có đúng thông tin để các cache sẵn có hoạt động an toàn**. Dùng đúng API có thể làm Configuration Cache hit, nhưng không đảm bảo mọi task sẽ `UP-TO-DATE` hoặc `FROM-CACHE`.
+They primarily help Gradle **obtain the right information so existing caches work safely**. Using the right API can yield Configuration Cache hits, yet does not guarantee every task will be `UP-TO-DATE` or `FROM-CACHE`.
 
-Theo tài liệu Gradle 9.x, Configuration Cache vẫn là cơ chế riêng với Build Cache: cấu hình có thể được reuse trong khi task action vẫn chạy vì input đổi, hoặc task outputs có thể được phục hồi từ Build Cache sau khi configuration không được reuse.
+Per Gradle 9.x documentation, Configuration Cache remains separate from Build Cache: configuration can be reused while a task action still runs because an input changed, or task outputs can be restored from Build Cache after configuration was not reused.
 
-## 2. Quy tắc lựa chọn trong 10 giây
+## 2. The 10-second selection rule
 
-| Câu hỏi | Dùng gì? | Vì sao? |
+| Question | What to use? | Why? |
 | --- | --- | --- |
-| “Đọc `-Precipient=Team` và truyền cho task” | `providers.gradleProperty("recipient")` + task `Property<String>` | Gradle đã có built-in provider, không cần code ValueSource |
-| “Đọc một env var” | `providers.environmentVariable("CI")` | Có API built-in, không cần `System.getenv` trong script |
-| “Đọc nội dung file cấu hình dạng text” | `providers.fileContents(...).asText` | Giá trị có source semantics và có thể nối lazy vào task |
-| “Dùng output file của task A cho task B” | `TaskProvider.flatMap { it.outputFile }` | Giữ **task dependency provenance** |
-| “Quyết định task set theo một kết quả CLI/phân tích env phức tạp” | Custom `ValueSource`, có thể `get()` ở configuration khi thực sự cần | Gradle theo dõi giá trị nguồn bên ngoài để quyết định Configuration Cache reuse |
-| “Nhiều tasks chia sẻ một connection/client/cache trong cùng build” | `BuildService` | Một service được Gradle quản lý, có giới hạn concurrency và lifecycle |
-| “Chỉ một task chạy với license server tại một thời điểm” | `BuildService` + `maxParallelUsages.set(1)` | Gradle scheduler giới hạn **các tasks đã khai báo dùng service** |
-| “Cache file generated và chia sẻ giữa CI machines” | `@CacheableTask` + Build Cache; input/output declarations chính xác | BuildService state không phải output cache |
-| “Muốn phát hiện mọi task completion khi Configuration Cache bật” | Build Service + `BuildEventsListenerRegistry.onTaskCompletion` | Build listeners cấu hình truyền thống có thể không chạy lại trên cache hit |
+| "Read `-Precipient=Team` and pass to a task" | `providers.gradleProperty("recipient")` + task `Property<String>` | Gradle already has a built-in provider; no `ValueSource` code needed |
+| "Read an env var" | `providers.environmentVariable("CI")` | Built-in API exists; no need for `System.getenv` in scripts |
+| "Read text configuration file content" | `providers.fileContents(...).asText` | Value has source semantics and wires lazily into tasks |
+| "Feed task A's output file to task B" | `TaskProvider.flatMap { it.outputFile }` | Preserves **task dependency provenance** |
+| "Decide task set from a CLI result/complex env parsing" | Custom `ValueSource`, calling `get()` during configuration when truly needed | Gradle tracks the external source value to decide Configuration Cache reuse |
+| "Share a connection/client/cache across tasks in one build" | `BuildService` | Gradle-managed service with concurrency caps and lifecycle |
+| "Run only one task against a license server at a time" | `BuildService` + `maxParallelUsages.set(1)` | Gradle scheduler caps **tasks declared as using the service** |
+| "Cache generated files and share across CI machines" | `@CacheableTask` + Build Cache; accurate input/output declarations | `BuildService` state is not an output cache |
+| "Observe every task completion with Configuration Cache on" | Build Service + `BuildEventsListenerRegistry.onTaskCompletion` | Traditional configuration build listeners may not re-run on cache hits |
 
-## 3. Provider và Property: đọc theo nhu cầu, không đọc càng sớm càng tốt
+## 3. Provider and Property: read on demand, not as early as possible
 
-Gradle dùng hai giao diện:
+Gradle uses two interfaces:
 
-- `Provider<T>`: đại diện giá trị **chỉ đọc**; có thể query `get()`/`orNull`/`isPresent`, transform bằng `map`, nối provider bằng `flatMap`, dùng fallback `orElse`.
-- `Property<T>`: **cấu hình được**; kế thừa `Provider<T>`, có `set(value)` và `set(provider)` hoặc `convention(value/provider)`.
+- `Provider<T>`: represents a **read-only** value; can be queried via `get()`/`orNull`/`isPresent`, transformed via `map`, chained via `flatMap`, or defaulted via `orElse`.
+- `Property<T>`: **configurable**; extends `Provider<T>`, adding `set(value)`, `set(provider)`, and `convention(value/provider)`.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 val recipient: Provider<String> =
@@ -59,9 +59,9 @@ val message: Provider<String> =
     recipient.map { name -> "Hello, " + name + "!" }
 ~~~
 
-**Đây là mảnh Kotlin DSL**, dùng được trong Gradle project, không tự tạo task/output nếu đứng một mình. `recipient` mô tả nơi lấy giá trị; `message` là một provider khác được tính dựa trên giá trị đó.
+**This is a Kotlin DSL snippet**, usable inside a Gradle project, creating no task/output on its own. `recipient` describes where the value comes from; `message` is another provider derived from it.
 
-`Property` thường xuất hiện trong một custom task:
+`Property` typically appears inside a custom task:
 
 ~~~kotlin
 abstract class PrintMessage : DefaultTask() {
@@ -83,33 +83,33 @@ tasks.register<PrintMessage>("printMessage") {
 }
 ~~~
 
-Mảnh trên cần các imports `DefaultTask`, `Property`, `Input` và `TaskAction` hoặc Kotlin DSL default imports tương ứng. Đây là cách kết nối provider **vào task input property**. Khi action thực thi, `message.get()` là điều bình thường vì đó là thời điểm task sử dụng input đã khai báo.
+This snippet needs imports for `DefaultTask`, `Property`, `Input`, and `TaskAction` (or corresponding Kotlin DSL default imports). This is how a provider is wired **to a task input property**. Inside the executing action, `message.get()` is normal because that is when the task consumes its declared input.
 
-### `set` và `convention` khác nhau
+### `set` vs. `convention`
 
 ~~~kotlin
 message.convention("Hello, World!")
 message.set(providers.gradleProperty("message"))
 ~~~
 
-- `convention` đặt giá trị mặc định, thường cho phép cấu hình override.
-- `set` chỉ định explicit value/provider, ghi đè default convention.
-- `finalizeValue()` chốt giá trị ngay, `finalizeValueOnRead()` chốt ở lần đọc đầu, `disallowChanges()` ngăn thay đổi tiếp theo theo API contract.
+- `convention` sets a default value, typically overridable by later configuration.
+- `set` specifies an explicit value/provider, overriding the default convention.
+- `finalizeValue()` locks the value immediately, `finalizeValueOnRead()` locks on first read, and `disallowChanges()` prevents subsequent modifications per the API contract.
 
-**Không gọi `finalizeValue()` sớm chỉ vì muốn build “ổn định”**: nó có thể ép provider tính giá trị trước khi một plugin khác cấu hình xong. Dùng finalization khi đã hiểu ownership/lifecycle của property.
+**Do not call `finalizeValue()` early just to make a build "stable"**: it can force the provider to evaluate before another plugin finishes configuring it. Use finalization only when you understand property ownership and lifecycle.
 
-## 4. `map`, `flatMap`, `zip` và `orElse`
+## 4. `map`, `flatMap`, `zip`, and `orElse`
 
-| Method | Input/output | Tình huống thường dùng |
+| Method | Input/output | Common scenario |
 | --- | --- | --- |
-| `map { transform }` | `Provider<A> -> Provider<B>` | Chuyển tên/version thành chuỗi, đổi text thành số |
-| `flatMap { providerB }` | `Provider<A> -> Provider<B>` khi transform trả **Provider** | Lấy property output từ TaskProvider hoặc một model provider |
-| `zip(other) { a, b -> ... }` | Kết hợp hai providers | Tạo một string/config phụ thuộc hai nguồn |
-| `orElse(value/provider)` | Provider có fallback nếu không có value | Mặc định an toàn cho optional Gradle/env property |
-| `get()` | Buộc lấy giá trị hiện tại | Task action hoặc quyết định cấu hình thật sự cần |
-| `orNull`/`isPresent` | Kiểm tra absence | Chỉ khi cần phân nhánh; đọc ở config phase vẫn có thể tạo config input |
+| `map { transform }` | `Provider<A> -> Provider<B>` | Format name/version strings, parse text to numbers |
+| `flatMap { providerB }` | `Provider<A> -> Provider<B>` when transform returns a **Provider** | Extract output property from a `TaskProvider` or model provider |
+| `zip(other) { a, b -> ... }` | Combines two providers | Build a string/config depending on two sources |
+| `orElse(value/provider)` | Provider with fallback when absent | Safe defaults for optional Gradle/env properties |
+| `get()` | Forces retrieval of current value | Inside task actions or truly needed configuration decisions |
+| `orNull`/`isPresent` | Checks absence | Only when branching is needed; reading at config time can still create a config input |
 
-Ví dụ `map`:
+`map` example:
 
 ~~~kotlin
 val rawVersion = providers.gradleProperty("libVersion")
@@ -118,10 +118,10 @@ val rawVersion = providers.gradleProperty("libVersion")
 val majorVersion = rawVersion.map { it.substringBefore(".") }
 ~~~
 
-`flatMap` phù hợp với task outputs:
+`flatMap` fits task outputs:
 
 ~~~kotlin
-// Project đã có Java plugin và task jar.
+// Project already has Java plugin and jar task.
 val builtJar = tasks.named<Jar>("jar")
 
 tasks.register<Copy>("copyJar") {
@@ -130,9 +130,9 @@ tasks.register<Copy>("copyJar") {
 }
 ~~~
 
-`archiveFile` là `RegularFileProperty` của `Jar` task. Việc nối Provider giữ thông tin **task nào tạo file**, nên Gradle có thể suy ra task dependency. Nếu chuyển quá sớm thành `archiveFile.get().asFile` hoặc tự viết string path `build/libs/foo.jar`, bạn có thể mất provenance.
+`archiveFile` is the `RegularFileProperty` of the `Jar` task. Wiring the `Provider` preserves **which task produces the file**, allowing Gradle to infer the task dependency. Unwrapping too early to `archiveFile.get().asFile` or hardcoding `"build/libs/foo.jar"` can lose provenance.
 
-`zip` kết hợp hai providers; cú pháp mô hình:
+`zip` combines two providers; model syntax:
 
 ~~~kotlin
 val first = providers.gradleProperty("first").orElse("Ada")
@@ -141,11 +141,11 @@ val last = providers.gradleProperty("last").orElse("Lovelace")
 val fullName = first.zip(last) { f, l -> f + " " + l }
 ~~~
 
-Điểm quan trọng là **mô tả chuỗi tính toán** thay vì đọc cả hai rồi tạo một String ngay trong configuration phase.
+The key idea is **describing the computation chain** instead of reading both and constructing a `String` eagerly during configuration.
 
-## 5. Sai lầm phổ biến: gọi `get()` trong configuration phase vô điều kiện
+## 5. Common mistake: unconditionally calling `get()` in the configuration phase
 
-Mảnh **không nên lạm dụng**:
+Snippet to **avoid overusing**:
 
 ~~~kotlin
 val endpoint = providers.environmentVariable("API_ENDPOINT")
@@ -153,13 +153,13 @@ val endpoint = providers.environmentVariable("API_ENDPOINT")
     .get()
 
 tasks.register("someTask") {
-    // Giá trị đã bị đọc sớm và đóng thành String.
+    // Value was already read eagerly and frozen into a String.
 }
 ~~~
 
-Đọc env var tại configuration time khiến nó có thể trở thành **Configuration Cache input**. Nếu đổi endpoint, Gradle có thể phải **reconfigure** dù chỉ một task cần giá trị khi chạy. Tệ hơn, một phép tính nặng đọc file/process/network tại configuration time làm mọi invocation chậm, kể cả lúc chạy task không cần nguồn đó.
+Reading an env var at configuration time turns it into a **Configuration Cache input**. Changing `endpoint` forces Gradle to **reconfigure** even if only one task needs the value at runtime. Worse, an expensive file/process/network read at configuration time slows down every invocation, even when running tasks that do not need that source.
 
-Hướng tốt hơn:
+Better approach:
 
 ~~~kotlin
 abstract class UseEndpoint : DefaultTask() {
@@ -180,19 +180,19 @@ tasks.register<UseEndpoint>("useEndpoint") {
 }
 ~~~
 
-Đây là **mảnh task type**; muốn chạy độc lập cần imports tương ứng và project setup. Provider được truyền vào task input; với Configuration Cache, Gradle có thể giữ calculation và đánh giá khi task cần thay vì reconfigure toàn build mỗi khi giá trị đổi.
+This is a **task type snippet**; running standalone requires the corresponding imports and project setup. The provider is passed into the task input; with Configuration Cache, Gradle can preserve the computation and evaluate it when the task needs it rather than reconfiguring the whole build whenever the value changes.
 
-**Ngoại lệ có chủ đích:** nếu giá trị env **quyết định bạn phải register những tasks nào, apply plugin nào, chọn dependency repositories nào**, thì cần biết nó trong configuration phase. Khi đó `get()` có thể hợp lý, nhưng phải theo dõi giá trị ấy bằng API Gradle và tránh phép tính quá nặng.
+**Intentional exception:** if an env var **determines which tasks are registered, which plugins are applied, or which dependency repositories are selected**, you must know it during configuration. Calling `get()` can then be justified, provided you track the value with Gradle APIs and avoid overly expensive computations.
 
-### “Provider = không bao giờ tính trong configuration phase” là sai
+### "Provider = never evaluated during configuration" is false
 
-Configuration Cache có thể **serialize provider by value hoặc by computation** theo source và usage. Một provider có thể bị đọc khi Gradle lưu task graph vào Configuration Cache. Hãy hiểu Provider là **mô hình deferred value & dependency**, không hứa mọi computation đều trì hoãn đến đúng `@TaskAction`.
+Configuration Cache may **serialize a provider by value or by computation** depending on its source and usage. A provider can still be read when Gradle stores the task graph into Configuration Cache. Treat `Provider` as a **model for deferred values & dependencies**, not a promise that all computation is delayed strictly until `@TaskAction`.
 
-Nguồn: [Gradle Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html), [Provider API](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/Provider.html).
+Sources: [Gradle Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html), [Provider API](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/Provider.html).
 
-## 6. Dùng built-in providers trước khi tự viết ValueSource
+## 6. Use built-in providers before writing a custom ValueSource
 
-Gradle đã có các APIs theo nguồn dữ liệu:
+Gradle already provides APIs by data source:
 
 ~~~kotlin
 val name = providers.gradleProperty("recipient")
@@ -209,37 +209,37 @@ val configText = providers.fileContents(
 ).asText
 ~~~
 
-Bốn đoạn là **mảnh minh họa**, chưa có `config/channel.txt` nếu bạn không tự tạo; không ép `configText.get()` khi file chưa tồn tại.
+These four snippets are **illustrative fragments**; `config/channel.txt` does not exist unless created, and do not force `configText.get()` if the file is missing.
 
-Những nguồn phổ biến:
+Common sources:
 
-| API | Đọc gì? | Ghi chú |
+| API | What does it read? | Notes |
 | --- | --- | --- |
-| `providers.gradleProperty("x")` | Gradle project property `-Px=...` hoặc sources khác Gradle quản lý | Ưu tiên khi biến là tùy chọn build policy |
-| `providers.environmentVariable("X")` | Một env variable | Không cần gọi `System.getenv` trong buildscript |
-| `providers.environmentVariablesPrefixedBy("CI_")` | Map env vars theo prefix | Hữu ích khi danh sách keys thay đổi |
-| `providers.systemProperty("x")` | Java system property `-Dx=...` | Khác Gradle project property |
-| `providers.systemPropertiesPrefixedBy("foo.")` | Map system properties theo prefix | Theo dõi additions/removals phù hợp prefix |
-| `providers.fileContents(file).asText` | Nội dung text file | Có thể dùng `map` để parse |
-| `providers.exec { ... }` | Output của một command (khi phù hợp) | Cân nhắc chi phí, output/exit semantics và Configuration Cache |
-| `providers.of(MyValueSource::class) { ... }` | Nguồn custom | Dùng khi nguồn/normalization phức tạp hơn built-in providers |
+| `providers.gradleProperty("x")` | Gradle project property `-Px=...` or other Gradle-managed sources | Prefer when the variable is an optional build policy |
+| `providers.environmentVariable("X")` | A single env variable | Eliminates calling `System.getenv` in buildscripts |
+| `providers.environmentVariablesPrefixedBy("CI_")` | Map of env vars matching prefix | Useful when key names vary |
+| `providers.systemProperty("x")` | Java system property `-Dx=...` | Distinct from Gradle project property |
+| `providers.systemPropertiesPrefixedBy("foo.")` | Map of system properties matching prefix | Tracks additions/removals matching prefix |
+| `providers.fileContents(file).asText` | Text file content | Can chain `.map` to parse |
+| `providers.exec { ... }` | Output of a command (when appropriate) | Weigh cost, output/exit semantics, and Configuration Cache |
+| `providers.of(MyValueSource::class) { ... }` | Custom source | Use when source/normalization is more complex than built-in providers |
 
-**Không tạo custom ValueSource cho mọi `-Pfoo`**. Điều đó thêm API class và làm khó bảo trì. Bắt đầu bằng built-in Provider và task properties.
+**Do not create a custom `ValueSource` for every `-Pfoo`**. That adds extra API classes and maintenance overhead. Start with built-in Providers and task properties.
 
-### `providers.exec` và `ExecOperations`
+### `providers.exec` vs. `ExecOperations`
 
-Khi một task cần thực thi command để tạo output, dùng **task action** với injected `ExecOperations` hoặc Gradle-supported task type, khai báo inputs/outputs để task caching đúng. `providers.exec` hoặc ValueSource dùng `ExecOperations` phù hợp khi cần một giá trị của command làm **configuration input**, chẳng hạn kiểm tra Git revision/version. Không chạy shell tùy ý ở mọi configuration chỉ vì dễ viết một dòng `ProcessBuilder`.
+When a task needs to run a command to generate outputs, use a **task action** with injected `ExecOperations` or a Gradle-supported task type, declaring inputs/outputs so task caching works properly. `providers.exec` or a `ValueSource` using `ExecOperations` is suited when you need a command's value as a **configuration input**, such as checking a Git revision/version. Never launch arbitrary shell commands during every configuration merely because a `ProcessBuilder` one-liner seems convenient.
 
-## 7. ValueSource giải quyết bài toán nào?
+## 7. What problem does ValueSource solve?
 
-Một `ValueSource<T, P>` là abstraction cho dữ liệu đến từ bên ngoài Gradle model. Nó được dùng khi bạn cần:
+A `ValueSource<T, P>` is an abstraction for data originating outside the Gradle model. It is used when you need to:
 
-- Đọc/chuẩn hóa nhiều env/system properties theo quy tắc phức tạp.
-- Gọi một CLI nhanh lấy version/commit ID phục vụ quyết định cấu hình.
-- Parse file dạng custom format mà `providers.fileContents(...).asText.map(...)` chưa thích hợp.
-- Làm **Configuration Cache theo dõi giá trị đã xử lý**, không nhất thiết tất cả raw inputs của computation.
+- Read/normalize multiple env/system properties under custom rules.
+- Invoke a fast CLI tool to retrieve a version/commit ID driving configuration decisions.
+- Parse a custom-format file where `providers.fileContents(...).asText.map(...)` is awkward.
+- Have **Configuration Cache track the processed value**, rather than necessarily every raw input to the computation.
 
-Gradle coi giá trị **trả về từ `obtain()`** là phần tử quan trọng:
+Gradle treats the value **returned from `obtain()`** as the key element:
 
 ~~~text
 External state
@@ -259,13 +259,13 @@ Config Cache input         Provider can be wired
 (recompute on builds)      to task input lazily
 ~~~
 
-Khi một ValueSource được query ở **configuration phase**, Gradle kiểm tra **giá trị kết quả** trong lần build sau: `obtain()` được gọi lại để xác nhận Configuration Cache entry còn hợp lệ. Nếu kết quả giống, entry có thể reuse dù raw external state đã thay đổi; nếu khác, entry invalidated. Đó là **điểm khác** so với một số built-in environment/file providers dùng trực tiếp khi configuration.
+When a `ValueSource` is queried in the **configuration phase**, Gradle checks the **resulting value** on subsequent builds: `obtain()` is called again to verify whether the Configuration Cache entry remains valid. If the result matches, the entry can be reused even if raw external state changed; if it differs, the entry is invalidated. This **differs** from certain built-in environment/file providers used directly at configuration time.
 
-**Giữ `obtain()` nhanh, deterministic và không có side effects.** Nó có thể chạy lại mỗi invocation để kiểm tra config cache, kể cả invocation không cần thực thi task action. Nếu mỗi `obtain()` gọi một dịch vụ mạng chậm, bạn có thể làm mất phần lớn lợi ích Configuration Cache.
+**Keep `obtain()` fast, deterministic, and side-effect-free.** It may re-run on every invocation to validate the config cache, even invocations that do not run the task action. If `obtain()` calls a slow network service every time, you forfeit most Configuration Cache gains.
 
-Nguồn: [Configuration Cache Requirements — Value Sources](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html#config_cache:requirements:external_processes).
+Source: [Configuration Cache Requirements — Value Sources](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html#config_cache:requirements:external_processes).
 
-## 8. Khung khai báo ValueSource đúng
+## 8. Proper ValueSource declaration template
 
 Kotlin DSL:
 
@@ -289,38 +289,38 @@ abstract class NormalizedChannelSource :
 }
 ~~~
 
-Đây là **một class hoàn chỉnh**, có thể đặt trong Gradle Kotlin DSL script nếu project dùng Gradle version phù hợp. `ValueSourceParameters.None` được dùng vì không cần parameters từ Gradle model; source chủ động đọc một env var theo quy tắc normalization.
+This is a **complete class**, usable inside a Gradle Kotlin DSL script on a compatible Gradle version. `ValueSourceParameters.None` is used because no parameters from the Gradle model are needed; the source actively reads and normalizes an env var.
 
-Đăng ký Provider:
+Registering the Provider:
 
 ~~~kotlin
 val channelProvider =
     providers.of(NormalizedChannelSource::class) {}
 ~~~
 
-Đọc giá trị:
+Reading the value:
 
 ~~~kotlin
 val selectedChannel = channelProvider.get()
 ~~~
 
-Khi `get()` xuất hiện trong buildscript configuration phase, Gradle theo dõi **giá trị normalization**. Ví dụ:
+When `get()` runs during buildscript configuration, Gradle tracks the **normalized value**. For example:
 
-| Raw `DEMO_CHANNEL` | `obtain()` trả | Ý nghĩa với Configuration Cache |
+| Raw `DEMO_CHANNEL` | `obtain()` returns | Meaning for Configuration Cache |
 | --- | --- | --- |
-| Không đặt | `development` | Thiết lập ban đầu |
-| `dev` | `development` | Raw đổi nhưng normalized value không đổi |
-| `prod` | `production` | Normalized value đổi ⇒ configuration cần tính lại |
-| `production` | `production` | Có thể reuse sau `prod` nếu các config inputs khác không đổi |
-| `PROD` | `production` | Normalize chữ hoa/thường |
+| Unset | `development` | Initial baseline |
+| `dev` | `development` | Raw changed, yet normalized value unchanged |
+| `prod` | `production` | Normalized value changed => configuration must recompute |
+| `production` | `production` | Can reuse after `prod` if other config inputs are unchanged |
+| `PROD` | `production` | Case normalized |
 
-**Đừng lấy kết luận “ValueSource đọc env trực tiếp là Configuration Cache unsafe”**. Gradle tài liệu hóa việc đọc `System.getenv` **bên trong `obtain()`**: raw env access không được track riêng theo cơ chế automatic detection; returned value mới là config input khi source được query ở configuration time.
+**Do not conclude "a ValueSource reading env directly is Configuration Cache unsafe."** Gradle explicitly documents calling `System.getenv` **inside `obtain()`**: raw env accesses are not tracked individually by automatic detection; the returned value serves as the config input when the source is queried at configuration time.
 
-Tuy nhiên điều này chỉ an toàn khi **returned value thật sự phản ánh mọi thay đổi external state có thể làm config khác**. Nếu `obtain()` trả constant trong khi build policy ngầm thay đổi theo external state, cache reuse có thể sai.
+However, this is only safe when **the returned value genuinely reflects every external state change that could alter configuration**. If `obtain()` returns a constant while build policy silently changes with external state, cache reuse becomes wrong.
 
-## 9. ValueSource có parameters: nhận cấu hình từ Gradle một cách managed
+## 9. Parameterized ValueSource: receiving Gradle configuration in a managed way
 
-Khi phải parametrise nguồn:
+When the source needs parameters:
 
 ~~~kotlin
 import org.gradle.api.provider.Property
@@ -347,33 +347,33 @@ val sourceProvider = providers.of(EnvValueSource::class) {
 }
 ~~~
 
-**Đây là mảnh đầy đủ về cách khai báo ValueSource** nhưng không tạo task; nếu chỉ đọc một env var thì `providers.environmentVariable("DEMO_CHANNEL")` đơn giản hơn nhiều. Hãy dùng pattern tham số khi nguồn phức tạp hoặc cần reusable implementation.
+**This is a complete snippet showing how to declare a parameterized ValueSource**, though it creates no task; if you only read one env var, `providers.environmentVariable("DEMO_CHANNEL")` is far simpler. Use the parameterized pattern when the source logic is complex or needs a reusable implementation.
 
-Các điểm API:
+API points:
 
-- Tham số thường là managed `Property<T>`, `RegularFileProperty`, collections hoặc nested model phù hợp.
-- Parameters được Gradle isolate/snapshot trước khi `obtain()` xử lý; không tự viết một mutable singleton rồi cho ValueSource giữ reference.
-- **Không tự implement `getParameters()`**; Gradle tạo implementation.
-- `obtain()` trả giá trị nên effectively immutable, serializable/ổn định theo requirements.
-- Có thể khai báo `ValueSourceParameters.None` khi không cần parameters.
-- Theo Gradle docs, Gradle synchronized calls tới `obtain()` của cùng ValueSource instance; không phải lời hứa rằng mọi global external system đều thread-safe.
-- Với process invocation có thể inject `ExecOperations` vào ValueSource implementation theo Gradle-supported service injection; không inject tùy ý mọi Gradle services vào ValueSource parameters.
+- Parameters are typically managed `Property<T>`, `RegularFileProperty`, collections, or appropriate nested models.
+- Parameters are isolated/snapshotted by Gradle before `obtain()` runs; never pass a reference to a mutable singleton into a `ValueSource`.
+- **Never implement `getParameters()` manually**; Gradle generates the implementation.
+- Values returned by `obtain()` should be effectively immutable and serializable/stable per requirements.
+- Specify `ValueSourceParameters.None` when no parameters are needed.
+- Per Gradle docs, Gradle synchronizes calls to `obtain()` on the same `ValueSource` instance; that does not promise every external global system is thread-safe.
+- For process execution, `ExecOperations` can be injected into a `ValueSource` implementation via Gradle-supported service injection; do not arbitrarily inject arbitrary Gradle services into `ValueSource` parameters.
 
-### Vì sao không dùng ValueSource để làm một “Task trá hình”?
+### Why not use ValueSource as a "disguised Task"?
 
-ValueSource không có model task inputs/outputs và task outcome semantics như `DefaultTask`/`@OutputFile`. Nó thích hợp tính **một giá trị** để build biết cấu hình ra sao, không thích hợp để build một ZIP/JAR/large generated source tree. Những outputs đó phải là **tasks** có inputs/outputs; sau đó Provider chuyển chúng tới consumer.
+`ValueSource` has no task input/output model or task outcome semantics like `DefaultTask`/`@OutputFile`. It is suited for computing **a value** guiding build configuration, not for building a ZIP/JAR/large generated source tree. Those outputs belong to **tasks** with inputs/outputs; `Provider` then delivers them to consumers.
 
-## 10. Build Service dùng để làm gì?
+## 10. What is a Build Service used for?
 
-Một `BuildService<P>` chứa trạng thái hoặc tài nguyên dùng chung trong **một Gradle build invocation**:
+A `BuildService<P>` holds state or resources shared within **a single Gradle build invocation**:
 
-- Một network client/session được dùng lại giữa các tasks.
-- Một database/test server cần start và stop có lifecycle rõ.
-- Bộ đếm hoặc in-memory cache của dữ liệu **không làm thay đổi task output nếu chưa mô hình hóa input**.
-- Shared concurrency quota để giới hạn tasks truy cập một API có quota/licensing.
-- Một listener tương thích Configuration Cache để nhận task completion events.
+- A network client/session reused across tasks.
+- A database/test server that needs clean start and stop lifecycles.
+- A counter or in-memory cache of data **that does not alter task outputs without modeled inputs**.
+- A shared concurrency quota limiting tasks hitting a rate-limited/licensed API.
+- A Configuration Cache-compatible listener receiving task completion events.
 
-Gradle đăng ký service qua:
+Gradle registers the service via:
 
 ~~~kotlin
 val serviceProvider =
@@ -385,13 +385,13 @@ val serviceProvider =
     }
 ~~~
 
-**Mảnh này cần class `MySharedService` đã khai báo**. `registerIfAbsent` thường **chỉ đăng ký**, không tạo service instance ngay. Service được tạo khi task dùng. Nếu không task nào dùng, service có thể không được tạo.
+**This snippet requires `MySharedService` to be declared.** `registerIfAbsent` normally **only registers** the service without instantiating it immediately. The service is created when a task uses it. If no task uses it, the service may never be instantiated.
 
-`maxParallelUsages.set(1)` giới hạn **số tasks đăng ký dùng service được Gradle chạy đồng thời**. Nó không sắp thứ tự task theo tên, không thay `dependsOn`, không chặn các process bên ngoài Gradle và không tự đảm bảo thread safety nếu trong một task có nhiều threads cùng gọi client.
+`maxParallelUsages.set(1)` limits **how many tasks declared as using the service Gradle schedules concurrently**. It does not order tasks by name, does not replace `dependsOn`, does not block processes outside Gradle, and does not guarantee thread safety if a single task spawns multiple threads calling the client simultaneously.
 
-## 11. BuildService lifecycle và phạm vi
+## 11. BuildService lifecycle and scope
 
-Mô hình:
+Model:
 
 ~~~text
 Gradle build start
@@ -414,41 +414,41 @@ AutoCloseable.close() when instance discarded
 End of invocation
 ~~~
 
-**Service instance không phải persistent cache data.** Khi bật Configuration Cache:
+**A service instance is not persistent cache data.** With Configuration Cache enabled:
 
-- Gradle **serialize BuildService parameters**, không serialize live service instance như một object để resume vào lần build sau.
-- Service có thể được **recreated** ở execution time hoặc lần chạy cache hit.
-- Theo Gradle docs, một service được lấy ở configuration time còn có thể bị destroy/recreate trong cùng invocation, vì thế tránh dùng service instance identity hoặc counter state làm dữ liệu cấu hình cố định.
-- Gradle có trường hợp đặc biệt cho `OperationCompletionListener` được đăng ký với build events listener API.
-- `AutoCloseable.close()` là cách release resource; không giả định close xảy ra ngay đúng lúc task cuối cùng kết thúc.
+- Gradle **serializes `BuildService` parameters**, not the live service instance itself for resumption on a later build.
+- The service can be **recreated** at execution time or on a cache hit run.
+- Per Gradle docs, a service obtained during configuration time can even be destroyed/recreated within the same invocation, so avoid relying on service instance identity or counter state as fixed configuration data.
+- Gradle makes a special case for `OperationCompletionListener` registered via the build events listener API.
+- `AutoCloseable.close()` releases resources; do not assume `close()` executes immediately at the exact instant the last task finishes.
 
-BuildService **scoped theo build, không phải machine-wide/global service**. Các Gradle invocations khác nhau, composite included builds hoặc CI jobs không thể mặc nhiên dùng một Java service instance làm lock chung. Nếu nhiều builds cùng truy cập một repository/database/file, cần lock/transaction/lease ở cấp external system hoặc orchestrator.
+`BuildService` is **scoped to a build, not machine-wide/global**. Separate Gradle invocations, composite included builds, or CI jobs cannot share one Java service instance as a mutual lock. If multiple builds hit a shared repository/database/file, use locking/transactions/leases at the external system or orchestrator level.
 
-## 12. Hai cách cho Task dùng BuildService
+## 12. Two ways for a Task to use a BuildService
 
-### Cách A — `@ServiceReference`, Gradle tự kết nối
+### Approach A — `@ServiceReference`, wired automatically by Gradle
 
-Khai báo trong custom task class:
+Declare in the custom task class:
 
 ~~~kotlin
 @get:ServiceReference("consoleAudit")
 abstract val auditService: Property<ConsoleAuditService>
 ~~~
 
-Gradle tìm service phù hợp bằng **type**, và tên `consoleAudit` khi annotation chỉ định. Không cần tự set provider hoặc gọi `usesService` trên từng task khi matching rõ ràng. Điều này cũng giúp Gradle nhận biết task uses service để áp dụng `maxParallelUsages`.
+Gradle locates the matching service by **type** and the name `consoleAudit` when specified on the annotation. You do not need to manually set the provider or call `usesService` on each task when matching is unambiguous. This also informs Gradle that the task uses the service so `maxParallelUsages` applies.
 
-**Không đánh dấu cùng một service property bằng `@Input`**: BuildService instance **không** phải portable task input value. Service annotations được Gradle hỗ trợ cho task là `@ServiceReference` hoặc `@Internal` theo hướng dẫn chính thức.
+**Do not annotate a service property with `@Input`**: a `BuildService` instance is **not** a portable task input value. Supported annotations for task services are `@ServiceReference` or `@Internal` per official guidance.
 
-### Cách B — `@Internal`, nối provider và `usesService`
+### Approach B — `@Internal`, wiring the provider and `usesService`
 
-Trong task class:
+In the task class:
 
 ~~~kotlin
 @get:Internal
 abstract val auditService: Property<ConsoleAuditService>
 ~~~
 
-Khi đăng ký task:
+When registering the task:
 
 ~~~kotlin
 tasks.register<AuditTask>("auditOne") {
@@ -457,32 +457,32 @@ tasks.register<AuditTask>("auditOne") {
 }
 ~~~
 
-Cần **cả hai** khi dùng `@Internal`:
+**Both** are required when using `@Internal`:
 
-1. `auditService.set(serviceProvider)` để task nhận được instance lúc execute.
-2. `usesService(serviceProvider)` để Gradle scheduler biết task dùng service và thực thi concurrency quota.
+1. `auditService.set(serviceProvider)` so the task receives the instance at execution time.
+2. `usesService(serviceProvider)` so the Gradle scheduler knows the task uses the service and enforces concurrency quotas.
 
-Nếu quên `usesService`, task vẫn có thể gọi service provider, nhưng `maxParallelUsages` **không đảm bảo được áp dụng đúng cho task đó**. Nếu có nhiều services cùng type, `@ServiceReference` không tên có thể ambiguous; chỉ định tên rõ hoặc set provider tường minh.
+If you forget `usesService`, the task can still resolve the service provider, yet `maxParallelUsages` is **not guaranteed to apply to that task**. If multiple services share the same type, an unnamed `@ServiceReference` can be ambiguous; specify the name or set the provider explicitly.
 
-Nguồn: [Gradle Shared Build Services](https://docs.gradle.org/current/userguide/build_services.html).
+Source: [Gradle Shared Build Services](https://docs.gradle.org/current/userguide/build_services.html).
 
-## 13. Ví dụ hoàn chỉnh: Provider + ValueSource + BuildService + Java 17
+## 13. Complete example: Provider + ValueSource + BuildService + Java 17
 
-Ví dụ này tạo một Gradle `application` nhỏ, có **hai luồng độc lập**:
+This example creates a small Gradle `application` with **two independent flows**:
 
-1. **Build data flow**: Gradle project property `recipient` được đọc qua built-in Provider; `DEMO_CHANNEL` được chuẩn hóa qua custom ValueSource. Hai giá trị trở thành `@Input` của task cacheable tạo `greeting.txt`; `processResources` nhận output qua TaskProvider; Java 17 đọc resource từ classpath.
-2. **Shared resource flow**: hai task audit dùng BuildService tên `consoleAudit` để ghi console logs; service có `maxParallelUsages=1`. Các audit tasks không cần tạo artifact persistent nên không được gắn output/cache giả.
+1. **Build data flow**: Gradle project property `recipient` is read via a built-in Provider; `DEMO_CHANNEL` is normalized via a custom `ValueSource`. Both become `@Input`s of a cacheable task producing `greeting.txt`; `processResources` consumes the output via `TaskProvider`; Java 17 reads the resource from the classpath.
+2. **Shared resource flow**: two audit tasks share a `BuildService` named `consoleAudit` to print console logs; the service has `maxParallelUsages=1`. Audit tasks produce no persistent artifacts so they are not given fake outputs/caching.
 
-Từ đó bạn có thể đo khác biệt: **Configuration Cache** lưu cấu hình/ValueSource result, **Build Cache/up-to-date** tối ưu generated file, **BuildService** chia sẻ runtime state/concurrency khi tasks thực thi.
+This lets you measure the difference: **Configuration Cache** stores configuration/`ValueSource` results, **Build Cache/up-to-date** optimizes generated files, and **BuildService** shares runtime state/concurrency during task execution.
 
-### 13.1. Yêu cầu
+### 13.1. Requirements
 
-- Gradle Wrapper **9.x** hoặc phiên bản tương thích với các API `ServiceReference`, `ValueSource`, Kotlin DSL, Configuration Cache.
-- JDK 17 toolchain có sẵn hoặc được provisioning đúng cách theo Gradle setup.
-- Không cần third-party libraries, Maven Central hay credentials.
-- CLI/shell: ví dụ Bash cho Linux/macOS, PowerShell cho Windows.
+- Gradle Wrapper **9.x** or a version compatible with `ServiceReference`, `ValueSource`, Kotlin DSL, and Configuration Cache APIs.
+- JDK 17 toolchain available or properly provisioned per Gradle setup.
+- No third-party libraries, Maven Central, or credentials required.
+- CLI/shell: Bash examples for Linux/macOS, PowerShell for Windows.
 
-### 13.2. Cây thư mục
+### 13.2. Directory tree
 
 ~~~text
 provider-service-demo/
@@ -494,15 +494,15 @@ provider-service-demo/
 └── src/main/java/demo/app/Main.java
 ~~~
 
-Gradle Wrapper phải là wrapper files hợp lệ được tạo bằng Gradle installation phù hợp. Không sao chép/viết tay `gradle-wrapper.jar`.
+The Gradle Wrapper must consist of valid wrapper files generated by an appropriate Gradle installation. Never copy or hand-craft `gradle-wrapper.jar`.
 
-### 13.3. `settings.gradle.kts` — đầy đủ
+### 13.3. `settings.gradle.kts` — complete
 
 ~~~kotlin
 rootProject.name = "provider-service-demo"
 ~~~
 
-### 13.4. `build.gradle.kts` — toàn bộ file
+### 13.4. `build.gradle.kts` — complete file
 
 ~~~kotlin
 import org.gradle.api.DefaultTask
@@ -523,11 +523,11 @@ plugins {
     application
 }
 
-// A. Provider: task inputs có nguồn lazy từ Gradle property.
+// A. Provider: task inputs lazily sourced from a Gradle property.
 val recipientProvider =
     providers.gradleProperty("recipient").orElse("Gradle")
 
-// B. ValueSource: normalized external state dùng khi configuration.
+// B. ValueSource: normalized external state used at configuration time.
 abstract class DemoChannelSource :
     ValueSource<String, ValueSourceParameters.None> {
 
@@ -546,11 +546,11 @@ abstract class DemoChannelSource :
 val channelProvider =
     providers.of(DemoChannelSource::class) {}
 
-// Có chủ đích: config cần biết channel để cấu hình task.
-// ValueSource result trở thành Configuration Cache input.
+// Intentional: configuration needs the channel to configure the task.
+// The ValueSource result becomes a Configuration Cache input.
 val chosenChannel = channelProvider.get()
 
-// C. Output-producing task: cacheable chỉ vì outputs deterministic.
+// C. Output-producing task: cacheable only because outputs are deterministic.
 @CacheableTask
 abstract class GenerateGreeting : DefaultTask() {
 
@@ -587,13 +587,13 @@ val generateGreeting =
         )
     }
 
-// ProcessResources consumes formal output of GenerateGreeting.
+// ProcessResources consumes the formal output of GenerateGreeting.
 // Gradle preserves the implicit task dependency.
 tasks.named<ProcessResources>("processResources") {
     from(generateGreeting)
 }
 
-// D. BuildService: một tài nguyên in log shared trong build.
+// D. BuildService: a shared logging resource within the build.
 abstract class ConsoleAuditService :
     BuildService<BuildServiceParameters.None>,
     AutoCloseable {
@@ -603,7 +603,7 @@ abstract class ConsoleAuditService :
     }
 
     override fun close() {
-        // Không có external resource cần giải phóng trong demo.
+        // No external resources to release in this demo.
     }
 }
 
@@ -640,7 +640,7 @@ tasks.register("auditBoth") {
     dependsOn("auditOne", "auditTwo")
 }
 
-// E. Java 17 application uses generated classpath resource.
+// E. Java 17 application uses the generated classpath resource.
 java {
     toolchain {
         languageVersion.set(JavaLanguageVersion.of(17))
@@ -652,20 +652,20 @@ application {
 }
 ~~~
 
-Đây là **file Gradle Kotlin DSL đầy đủ**, không cần thêm build-logic hoặc third-party plugins. Các comments A–E chỉ giải thích luồng dữ liệu, không tham gia runtime.
+This is a **complete Gradle Kotlin DSL file**, needing no extra `build-logic` or third-party plugins. Comments A–E simply document the data flow and do not affect runtime.
 
-**Một số quyết định cố ý:**
+**Some intentional decisions:**
 
-- `recipientProvider` được **truyền** vào `@Input Property`, không gọi `get()` tại configuration time. Task outcome phụ thuộc `recipient`.
-- `DemoChannelSource` được query `get()` **có chủ đích trong configuration**. Điều này cho phép bạn nhìn thấy behavior của ValueSource/Configuration Cache khi env thay đổi. Với project chỉ cần channel tại task execution, có thể nối trực tiếp `channel.set(channelProvider)` để hạn chế reconfiguration.
-- `GenerateGreeting` có một output file riêng. Action chỉ ghi file này, dựa trên hai `@Input` và UTF-8; `@CacheableTask` có semantics hợp lý.
-- `processResources.from(generateGreeting)` giữ quan hệ task producer và không ghi chồng output root của generator.
-- `ConsoleAuditService` **không** được đánh dấu làm input của `GenerateGreeting`; nó không ảnh hưởng bytes của generated resource.
-- `AuditTask` chỉ in log, không có `@OutputFile` hoặc `@CacheableTask`. Đây là **side-effect task** và có thể chạy mỗi khi được yêu cầu; đừng gắn fake output để ép `UP-TO-DATE`.
-- `@ServiceReference("consoleAudit")` cho Gradle tự inject service và nhận biết task uses service.
-- `maxParallelUsages=1` áp dụng cho tasks dùng cùng service; thứ tự auditOne/auditTwo **không được đảm bảo** nếu không có ordering rule riêng.
+- `recipientProvider` is **passed** into `@Input Property`, without calling `get()` at configuration time. Task outcome depends on `recipient`.
+- `DemoChannelSource` is **intentionally queried with `get()` during configuration**. This lets you observe `ValueSource`/Configuration Cache behavior when env changes. In a project needing `channel` only at task execution, you can wire `channel.set(channelProvider)` directly to minimize reconfiguration.
+- `GenerateGreeting` has its own output file. The action writes only that file, based strictly on the two `@Input`s and UTF-8; `@CacheableTask` is semantically valid.
+- `processResources.from(generateGreeting)` preserves the producer task relationship and does not overwrite the generator's output root.
+- `ConsoleAuditService` is **not** marked as an input of `GenerateGreeting`; it does not affect bytes of the generated resource.
+- `AuditTask` only prints logs, with no `@OutputFile` or `@CacheableTask`. It is a **side-effect task** and can run whenever requested; never attach fake outputs to force `UP-TO-DATE`.
+- `@ServiceReference("consoleAudit")` lets Gradle auto-inject the service and track that the task uses it.
+- `maxParallelUsages=1` applies to tasks sharing the service; execution order of `auditOne`/`auditTwo` is **not guaranteed** without separate ordering rules.
 
-### 13.5. `src/main/java/demo/app/Main.java` — đầy đủ
+### 13.5. `src/main/java/demo/app/Main.java` — complete
 
 ~~~java
 package demo.app;
@@ -698,11 +698,11 @@ public final class Main {
 }
 ~~~
 
-Java 17 dùng JDK APIs có sẵn; không phụ thuộc external libraries. Khi Gradle `processResources` copy generated `greeting.txt` vào `build/resources/main`, Application plugin `run` sẽ thấy file qua runtimeClasspath.
+Java 17 uses standard JDK APIs with no external library dependencies. When Gradle `processResources` copies the generated `greeting.txt` into `build/resources/main`, the Application plugin's `run` task sees the file on `runtimeClasspath`.
 
-### 13.6. Lần đầu chạy Java app
+### 13.6. First run of the Java app
 
-Tại project root:
+At the project root:
 
 ~~~bash
 ./gradlew clean run --configuration-cache --console=plain
@@ -714,13 +714,13 @@ PowerShell:
 .\gradlew.bat clean run --configuration-cache --console=plain
 ~~~
 
-**Stdout chính xác do `Main.main` in** (khi `DEMO_CHANNEL` chưa đặt và không có `-Precipient`):
+**Exact stdout printed by `Main.main`** (when `DEMO_CHANNEL` is unset and no `-Precipient` is passed):
 
 ~~~text
 Hello, Gradle! [channel=development]
 ~~~
 
-Gradle có thể in thêm task/status lines; đừng coi toàn bộ terminal chỉ có một dòng. Những task quan trọng:
+Gradle may print extra task/status lines; do not expect the entire terminal output to be a single line. Key tasks:
 
 ~~~text
 :generateGreeting   -> build/generated/greeting/greeting.txt
@@ -728,32 +728,32 @@ Gradle có thể in thêm task/status lines; đừng coi toàn bộ terminal ch�
 :run                -> Java reads classpath resource
 ~~~
 
-`generateGreeting` tạo output với content:
+`generateGreeting` creates the output with content:
 
 ~~~text
 Hello, Gradle! [channel=development]
 ~~~
 
-`processResources` nhận output file qua `TaskProvider`, nên Gradle biết generator phải chạy khi resource cần được tạo.
+`processResources` consumes the output file via `TaskProvider`, so Gradle knows the generator must run whenever the resource is needed.
 
-Configuration Cache **lần đầu** có thể ghi `Configuration cache entry stored` khi build logic tương thích và entry chưa tồn tại. Đây là **dạng status kỳ vọng**, không phải chuỗi Java stdout.
+On the **first run**, Configuration Cache may print `Configuration cache entry stored` when build logic is compatible and no entry existed yet. This is an **expected status line**, not part of Java stdout.
 
-### 13.7. Chạy lại không đổi
+### 13.7. Re-running unchanged
 
 ~~~bash
 ./gradlew run --configuration-cache --console=plain
 ~~~
 
-Khi không có file/script/system thay đổi và requested task set phù hợp:
+When no files/scripts/system state changed and the requested task set matches:
 
-- Configuration Cache có thể được **reused**; với ValueSource đã query ở config phase, Gradle vẫn có thể gọi `obtain()` để kiểm tra normalized channel.
-- `generateGreeting` thường `UP-TO-DATE`.
-- `processResources` thường `UP-TO-DATE`.
-- `run` thực thi Java application như lệnh yêu cầu; không cần nó `UP-TO-DATE` để chứng minh cache đã hoạt động.
+- Configuration Cache can be **reused**; because `ValueSource` was queried at config time, Gradle may still call `obtain()` to verify the normalized channel.
+- `generateGreeting` is usually `UP-TO-DATE`.
+- `processResources` is usually `UP-TO-DATE`.
+- `run` executes the Java application as requested; it does not need to be `UP-TO-DATE` to prove caching worked.
 
-**Không dùng `clean` giữa hai lần đo up-to-date** vì `clean` xóa outputs. Nếu cache bật sẵn ở môi trường, một task có thể `FROM-CACHE`; hãy phân biệt điều đó với local up-to-date.
+**Do not run `clean` between two up-to-date measurements** because `clean` deletes outputs. If Build Cache is pre-enabled in the environment, a task may report `FROM-CACHE`; distinguish that from local up-to-date.
 
-### 13.8. Đổi `-Precipient`: Provider ảnh hưởng task input
+### 13.8. Changing `-Precipient`: Provider affects task input
 
 ~~~bash
 ./gradlew run -Precipient=Team --configuration-cache --console=plain
@@ -765,17 +765,17 @@ Stdout:
 Hello, Team! [channel=development]
 ~~~
 
-`recipientProvider` là một **task input provider**. Khi `-Precipient` đổi, generator input fingerprint thay đổi; output phải cập nhật. Một Gradle phiên bản/cấu hình tương thích có thể reuse Configuration Cache vì provider được kết nối lazy với task, thay vì code gọi `recipientProvider.get()` để tính task graph lúc configuration.
+`recipientProvider` is a **task input provider**. When `-Precipient` changes, the generator's input fingerprint changes; the output must update. A compatible Gradle version/configuration can reuse Configuration Cache because the provider is lazily wired into the task rather than calling `recipientProvider.get()` to build the task graph during configuration.
 
-Chạy lại đúng input:
+Re-run with the same input:
 
 ~~~bash
 ./gradlew run -Precipient=Team --configuration-cache --console=plain
 ~~~
 
-Generator thường `UP-TO-DATE`.
+The generator is usually `UP-TO-DATE`.
 
-### 13.9. Đổi `DEMO_CHANNEL`: ValueSource config input
+### 13.9. Changing `DEMO_CHANNEL`: ValueSource config input
 
 Linux/macOS Bash:
 
@@ -791,19 +791,19 @@ $env:DEMO_CHANNEL = "prod"
 .\gradlew.bat run -Precipient=Team --configuration-cache --console=plain
 ~~~
 
-Stdout Java:
+Java stdout:
 
 ~~~text
 Hello, Team! [channel=production]
 ~~~
 
-Trong ví dụ, `DemoChannelSource.obtain()` trả `production`, khác `development` ở entry cũ. Vì `channelProvider.get()` đã được gọi **trong configuration phase**, Gradle phải tính lại configuration nếu config cache entry hiện tại ghi nhận giá trị cũ. Gradle không được reuse task graph mang `development` một cách mù quáng.
+In the example, `DemoChannelSource.obtain()` returns `production`, differing from `development` in the previous entry. Because `channelProvider.get()` was called **during the configuration phase**, Gradle must recompute configuration when the existing config cache entry recorded the old value. Gradle must not blindly reuse a task graph carrying `development`.
 
-Giữ env `prod` và chạy lại: có thể reuse Configuration Cache.
+Keep env `prod` and re-run: Configuration Cache can reuse.
 
-Đổi env từ `prod` sang `production`: ValueSource **vẫn trả `production`**. Theo behavior được tài liệu hóa, raw env thay đổi nhưng returned value không đổi, nên Configuration Cache có thể tiếp tục reuse nếu những inputs khác không đổi.
+Change env from `prod` to `production`: `ValueSource` **still returns `production`**. Per documented behavior, the raw env changed while the returned value did not, so Configuration Cache can continue reusing if other inputs are unchanged.
 
-### 13.10. Quay về development
+### 13.10. Returning to development
 
 Linux/macOS:
 
@@ -825,17 +825,17 @@ Stdout:
 Hello, Team! [channel=development]
 ~~~
 
-Điều cần nhớ: `DEMO_CHANNEL` được đọc bên trong **ValueSource.obtain()`, không đọc trực tiếp từ task action. Task chỉ nhận `@Input channel`, nên output bytes vẫn có fingerprint đúng.
+Remember: `DEMO_CHANNEL` is read inside **`ValueSource.obtain()`**, not directly inside the task action. The task receives only `@Input channel`, so output bytes still have an accurate fingerprint.
 
-Sau bài tập PowerShell, nếu muốn xóa giá trị chỉ trong shell session:
+After the PowerShell exercise, if you want to remove the variable from the current shell session only:
 
 ~~~powershell
 Remove-Item Env:\DEMO_CHANNEL
 ~~~
 
-Lưu ý một số CLI/IDE/daemon environments có policies hoặc caches riêng; với bài tập, hãy dựa vào **giá trị được task in và Configuration Cache report** thay vì chỉ suy từ lệnh shell.
+Note that some CLI/IDE/daemon environments have their own policies or caches; in exercises, rely on **values printed by the task and the Configuration Cache report** rather than guessing solely from shell commands.
 
-### 13.11. Chạy BuildService audit tasks
+### 13.11. Running BuildService audit tasks
 
 ~~~bash
 ./gradlew auditBoth --configuration-cache \
@@ -848,30 +848,30 @@ PowerShell:
 .\gradlew.bat auditBoth --configuration-cache --parallel --max-workers=4 --console=plain
 ~~~
 
-Hai dòng stdout do `ConsoleAuditService.record()` in sẽ là:
+The two stdout lines printed by `ConsoleAuditService.record()` will be:
 
 ~~~text
 Audit service: one
 Audit service: two
 ~~~
 
-**Hai dòng trên là tập các nội dung kỳ vọng, không cam kết thứ tự.** Gradle scheduler có thể chọn task `auditTwo` trước `auditOne`. Trong cùng build instance, service được đăng ký một lần theo tên `consoleAudit`; Gradle giới hạn **một task sử dụng nó đồng thời** theo `maxParallelUsages.set(1)`.
+**These two lines represent the expected set of contents, not a guaranteed order.** The Gradle scheduler may pick `auditTwo` before `auditOne`. Within the same build instance, the service is registered once under `consoleAudit`; Gradle limits **concurrent access to one task at a time** per `maxParallelUsages.set(1)`.
 
-Vì action chỉ `println` rất nhanh, log không đủ để đo concurrency limit trực quan. Muốn benchmark, thêm instrument/timing có kiểm soát vào riêng một môi trường test, không lấy thứ tự console làm bằng chứng của mutual exclusion.
+Because the actions just execute a fast `println`, logs alone do not visually prove the concurrency cap. To benchmark, add controlled instrumentation/timing in a separate test environment instead of treating console ordering as proof of mutual exclusion.
 
-Chạy lại `auditBoth`: audit tasks vẫn có thể thực thi vì **không có declared outputs** để up-to-date/cache. Configuration Cache vẫn có thể reuse task graph khi thích hợp. Điều đó **không phải cache failure**.
+Re-run `auditBoth`: the audit tasks still execute because they have **no declared outputs** for up-to-date/caching. Configuration Cache can still reuse the task graph when appropriate. This is **not a cache failure**.
 
-### 13.12. Chạy audit riêng không làm Java app chạy
+### 13.12. Running audit alone does not run the Java app
 
 ~~~bash
 ./gradlew auditOne --console=plain
 ~~~
 
-Chỉ task auditOne (và dependencies nếu có) được yêu cầu, không có `:run`, `:processResources` hay JavaCompile chỉ vì chúng cùng build. BuildService chỉ được tạo khi có task dùng service thực sự. **Service không phải một global listener tự động khiến mọi task chạy.**
+Only task `auditOne` (and any dependencies) are requested—not `:run`, `:processResources`, or `JavaCompile` just because they share the same build. `BuildService` is instantiated only when a task actually uses the service. **A service is not a global listener that automatically triggers every task.**
 
-## 14. Bài thử riêng: khi nào nên nối ValueSource lazily?
+## 14. Separate experiment: when should ValueSource be wired lazily?
 
-Trong ví dụ, ta viết:
+In the example, we wrote:
 
 ~~~kotlin
 val channelProvider = providers.of(DemoChannelSource::class) {}
@@ -882,7 +882,7 @@ tasks.register<GenerateGreeting>("generateGreeting") {
 }
 ~~~
 
-Đó là **thiết kế cố ý để minh họa ValueSource dùng làm Configuration Cache input**. Nhưng nếu channel không ảnh hưởng việc chọn plugin/task/repository mà chỉ ảnh hưởng bytes output của generator, có thể đơn giản hóa:
+That was an **intentional design to demonstrate `ValueSource` acting as a Configuration Cache input**. However, if `channel` does not affect plugin/task/repository selection and only affects the generator's output bytes, you can simplify:
 
 ~~~kotlin
 val channelProvider = providers.of(DemoChannelSource::class) {}
@@ -892,47 +892,47 @@ tasks.register<GenerateGreeting>("generateGreeting") {
 }
 ~~~
 
-**Đây là phương án thay thế fragment tương ứng** trong demo, không được paste thêm một registration trùng tên bên cạnh registration cũ. Với variant này, Gradle có thể giữ Configuration Cache reusable khi normalized channel đổi, vì task sẽ resolve input provider lúc cần và task fingerprint vẫn phát hiện value mới. Trên những Gradle versions cụ thể, provider chains có thể được compute/serialize theo policy; hãy kiểm chứng bằng `--configuration-cache` logs chứ không khẳng định mọi biến thể đều tuyệt đối lazy.
+**This is an alternative replacement for that fragment** in the demo; do not paste a duplicate registration alongside the old one. With this variant, Gradle can keep Configuration Cache reusable when the normalized channel changes, since the task resolves the input provider when needed and the task fingerprint still detects the new value. On specific Gradle versions, provider chains may be computed/serialized per policy; verify with `--configuration-cache` logs rather than assuming every variant is strictly lazy.
 
-### Quy tắc chọn
+### Selection rules
 
-- Cần value để **quyết định build configuration**: dùng ValueSource và query ở configuration time có chủ đích; chấp nhận cache invalidation khi returned value đổi.
-- Chỉ cần value làm **task input**: nối Provider trực tiếp tới task property, không `get()` sớm.
-- Nguồn chỉ một env/project property: ưu tiên built-in provider, không custom ValueSource.
-- Nguồn là **shared resource** như DB/network client: dùng BuildService, không biến client object thành Provider<String> hoặc một ValueSource result.
+- Need a value to **decide build configuration**: use `ValueSource` and query intentionally at configuration time; accept cache invalidation when the returned value changes.
+- Need a value only as a **task input**: wire the `Provider` directly to a task property; do not call `get()` early.
+- Source is just a single env/project property: prefer built-in providers over a custom `ValueSource`.
+- Source is a **shared resource** like a DB/network client: use `BuildService`; never turn a client object into `Provider<String>` or a `ValueSource` result.
 
-## 15. BuildService không phải một `@Input`
+## 15. BuildService is not an `@Input`
 
-Trong demo:
+In the demo:
 
 ~~~kotlin
 @get:ServiceReference("consoleAudit")
 abstract val auditService: Property<ConsoleAuditService>
 ~~~
 
-Task action gọi service để **in log**. Không thể coi `ConsoleAuditService` là một immutable value có thể fingerprint. Gradle docs nêu task properties chứa service phải dùng `@ServiceReference` hoặc `@Internal`, không dùng `@Input`.
+The task action calls the service to **print logs**. `ConsoleAuditService` cannot be treated as an immutable value to fingerprint. Gradle docs state that task properties holding services must use `@ServiceReference` or `@Internal`, never `@Input`.
 
-Nếu một task tạo output phụ thuộc vào remote database data lấy qua service, output **không deterministic từ client identity**. Bạn cần mô hình hóa **data version/snapshot/hash** của response thành input, hoặc thiết kế task không cacheable và không dựa vào stale up-to-date outputs.
+If a task generates outputs depending on remote database data fetched via a service, the output is **not deterministic from the client's identity**. You must model the response's **data version/snapshot/hash** as an input, or design the task as non-cacheable without relying on stale up-to-date outputs.
 
-Ví dụ chống mẫu:
+Anti-pattern example:
 
 ~~~kotlin
-// Mảnh anti-pattern:
+// Anti-pattern snippet:
 // @get:Input
 // abstract val databaseClient: Property<MyDatabaseService>
 ~~~
 
-Không dùng `@Input` cho service object. Một connection không thể là cache key phản ánh nội dung DB.
+Never use `@Input` on a service object. A connection cannot serve as a cache key reflecting DB contents.
 
-### Đừng dùng shared mutable counter để tạo file cacheable
+### Do not use a shared mutable counter to generate cacheable files
 
-Nếu một service tăng counter mỗi lần task chạy, file output chứa counter sẽ tùy scheduling và service lifetime. `@CacheableTask` không thể biến counter đó thành deterministic input. Khi build rerun hoặc cache restore, service có thể bị recreate với counter reset.
+If a service increments a counter on every task run, an output file containing that counter depends on scheduling and service lifetime. `@CacheableTask` cannot make that counter a deterministic input. When a build re-runs or restores from cache, the service can be recreated with a reset counter.
 
-Chỉ dùng service state làm output khi đã thiết kế một **deterministic, reproducible mapping từ declared inputs** hoặc intentionally disable caching/up-to-date cho side-effect task tương ứng. In log audit trong demo không gây lỗi dữ liệu đầu ra Java.
+Use service state in outputs only when you have a **deterministic, reproducible mapping from declared inputs**, or intentionally disable caching/up-to-date for the corresponding side-effect task. Printing audit logs in the demo does not corrupt Java output data.
 
-## 16. `maxParallelUsages` không phải `dependsOn` và không phải distributed lock
+## 16. `maxParallelUsages` is neither `dependsOn` nor a distributed lock
 
-Giả sử ba tasks A/B/C cùng dùng một server chỉ cho phép tối đa hai sessions:
+Suppose three tasks A/B/C share a server allowing at most two concurrent sessions:
 
 ~~~kotlin
 val service = gradle.sharedServices.registerIfAbsent(
@@ -943,19 +943,19 @@ val service = gradle.sharedServices.registerIfAbsent(
 }
 ~~~
 
-Đây là **mảnh cấu hình**, chưa có class `LimitedClientService`, cho thấy cơ chế scheduler: tối đa hai tasks **đã khai báo sử dụng** `limitedClient` cùng lúc.
+This is a **configuration snippet** without the `LimitedClientService` class, illustrating the scheduler rule: at most two tasks **declared as using `limitedClient`** run concurrently.
 
-Ba hiểu lầm:
+Three misconceptions:
 
-1. **Task dependency:** A/B/C không tự phụ thuộc nhau. Giới hạn concurrency không tạo quan hệ đầu ra/đầu vào; nếu B cần A tạo file, vẫn phải có `Provider`/`dependsOn`.
-2. **Global quota:** ba Gradle invocations/CI jobs khác nhau có thể mỗi invocation đăng ký service riêng. Nếu external API chỉ cho phép hai clients trên toàn cluster, cần quota/lease/lock bên ngoài Gradle.
-3. **Thread safety:** một task duy nhất có thể dùng Worker API/multiple threads. Service implementation vẫn phải xử lý shared mutable state an toàn; limit task count không chứng minh từng method thread-safe.
+1. **Task dependency:** A/B/C do not depend on one another. Concurrency limits create no input/output ordering; if B needs a file created by A, you still need `Provider`/`dependsOn`.
+2. **Global quota:** three separate Gradle invocations/CI jobs each register their own service instance. If an external API allows only two clients cluster-wide, enforce quotas/leases/locks outside Gradle.
+3. **Thread safety:** a single task might use the Worker API or multiple threads. The service implementation must still synchronize shared mutable state safely; capping task concurrency does not make individual methods thread-safe.
 
-Đừng dùng `maxParallelUsages=1` làm workaround vĩnh viễn cho overlapping task outputs. Đúng hơn là tách output ownership và producer/consumer graph; service quota dùng cho **external resource concurrency**.
+Never use `maxParallelUsages=1` as a permanent workaround for overlapping task outputs. Instead, separate output ownership and producer/consumer graphs; reserve service quotas for **external resource concurrency**.
 
-## 17. BuildService Parameters và cleanup
+## 17. BuildService Parameters and cleanup
 
-Một service thực tế có cấu hình managed:
+A practical service has managed configuration:
 
 ~~~kotlin
 abstract class ApiClientService :
@@ -985,25 +985,25 @@ val client = gradle.sharedServices.registerIfAbsent(
 }
 ~~~
 
-**Đây là mảnh cấu hình service**, chưa có task dùng nó và URL `example.invalid` chỉ là ví dụ không trỏ đến API hoạt động. Nó minh họa:
+**This is a service configuration snippet** with no consumer task yet, and `example.invalid` is purely an example not pointing to a live API. It demonstrates:
 
-- Parameters là managed interface extending `BuildServiceParameters`.
-- Provider có thể nối vào parameter để tránh đọc property quá sớm.
-- Service có `AutoCloseable` cho cleanup.
-- Task consumers cần `@ServiceReference` hoặc `@Internal + usesService` như phần 12.
-- Endpoint/config parameters được lưu trong Configuration Cache; **không đưa secret token plaintext vào parameters/console** nếu không kiểm soát bảo mật dữ liệu cache và Gradle logs.
+- `Parameters` is a managed interface extending `BuildServiceParameters`.
+- A `Provider` can be wired into a parameter to avoid reading properties too early.
+- The service implements `AutoCloseable` for cleanup.
+- Task consumers need `@ServiceReference` or `@Internal + usesService` as in section 12.
+- Endpoint/config parameters are stored in Configuration Cache; **never place plaintext secret tokens into parameters/console** without strict security controls over cache data and Gradle logs.
 
-Khi dùng HTTP client thật, thường cần initialize lazily khi first request, và `close()` giải phóng connection pool. Không mở network socket ngay trong configuration phase bằng `client.get()` khi không cần.
+With a real HTTP client, initialize lazily on the first request and release the connection pool in `close()`. Never open network sockets eagerly during the configuration phase via `client.get()` unnecessarily.
 
-### Vòng đời trên Configuration Cache hit
+### Lifecycle on a Configuration Cache hit
 
-Gradle serializes service **parameters**, không phải các live client sockets. Trên cache hit, provider/registration có thể được khôi phục, **service instance được tạo mới khi cần**. Đây là lý do không dùng BuildService như object để lưu “số lần build trước”.
+Gradle serializes service **parameters**, not live client sockets. On a cache hit, the provider/registration is restored, and **the service instance is created fresh when needed**. That is why `BuildService` must never be used to store "previous build counts."
 
-## 18. Task dùng `@Internal`: đừng quên `usesService`
+## 18. Tasks using `@Internal`: do not forget `usesService`
 
-Nếu không dùng `@ServiceReference`, một custom task có thể được nối tường minh.
+Without `@ServiceReference`, a custom task can be wired explicitly.
 
-Mảnh dựa trên `ConsoleAuditService` của demo:
+Snippet building on the demo's `ConsoleAuditService`:
 
 ~~~kotlin
 abstract class ExplicitAuditTask : DefaultTask() {
@@ -1034,19 +1034,19 @@ tasks.register<ExplicitAuditTask>("explicitAuditOne") {
 }
 ~~~
 
-Đây là **mảnh bổ sung**, cần import `org.gradle.api.tasks.Internal` và class `ConsoleAuditService` sẵn có. Không đặt trùng tên task với demo. Với `@Internal`, `usesService(serviceProvider)` bắt buộc để Gradle biết task dùng service và áp dụng concurrency limit.
+This is a **supplementary snippet** requiring `import org.gradle.api.tasks.Internal` and the existing `ConsoleAuditService` class. Avoid duplicating demo task names. With `@Internal`, `usesService(serviceProvider)` is mandatory so Gradle knows the task uses the service and enforces the concurrency limit.
 
-**Đừng đánh dấu auditService `@Input`** chỉ để validation hết warning. Service reference không đại diện input data.
+**Never mark `auditService` as `@Input`** merely to silence validation warnings. A service reference does not represent input data.
 
-## 19. ValueSource và BuildService không được dùng để vòng vo vượt cache tracking
+## 19. ValueSource and BuildService must not be used to bypass cache tracking
 
-Một vấn đề tinh tế: theo tài liệu Configuration Cache hiện tại, không nên đưa `Provider<BuildService>` hoặc provider dẫn xuất của nó vào một `ValueSourceParameters` rồi **query ValueSource đó ở configuration time** và giả định Gradle tự fingerprint service state.
+A subtle issue: per current Configuration Cache documentation, do not pass a `Provider<BuildService>` or a provider derived from it into `ValueSourceParameters`, then **query that `ValueSource` at configuration time** assuming Gradle will fingerprint service state automatically.
 
-Ví dụ chống mẫu:
+Anti-pattern example:
 
 ~~~kotlin
-// Chỉ minh họa tình huống giới hạn API;
-// không phải runnable file, các class thuộc project thật.
+// Illustrates an API limitation only;
+// not a runnable file, classes belong to a real project.
 val client = gradle.sharedServices.registerIfAbsent(
     "client",
     MyClientService::class
@@ -1058,46 +1058,46 @@ val source = providers.of(MyValueSource::class) {
     }
 }
 
-// value.get() ở configuration có thể không được
-// Configuration Cache hỗ trợ theo cách mong đợi.
+// value.get() during configuration may not be supported
+// by Configuration Cache as expected.
 ~~~
 
-**Không lấy BuildService instance làm nguồn quyết định Configuration Cache invalidation**. Service tồn tại theo vòng đời task invocation, không phải một tracked external state fingerprint. Nếu cần quyết định cấu hình theo API version, hãy dùng ValueSource trực tiếp đọc **một giá trị bất biến/định nghĩa được** (và chấp nhận chi phí query), hoặc built-in providers/Gradle properties.
+**Never use a `BuildService` instance as the source of Configuration Cache invalidation decisions.** A service lives per task invocation, not as a tracked external state fingerprint. If configuration must depend on an API version, use a `ValueSource` reading **a definable/immutable value** directly (accepting the query cost), or built-in providers/Gradle properties.
 
-Gradle có workaround cụ thể khi kết hợp service/ValueSource providers, nhưng nó có giới hạn về transient values; chỉ sử dụng khi đã đọc docs và kiểm thử cả cache miss/hit. Không dùng workaround như policy chung cho mọi build.
+Gradle offers specific workarounds when combining service/`ValueSource` providers, yet they carry caveats around transient values; use them only after reading the docs and testing both cache misses and hits. Never adopt workarounds as a universal build policy.
 
-Nguồn: [Configuration Cache Requirements — Build Services](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html), [Configuration Cache Status](https://docs.gradle.org/current/userguide/configuration_cache_status.html).
+Sources: [Configuration Cache Requirements — Build Services](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html), [Configuration Cache Status](https://docs.gradle.org/current/userguide/configuration_cache_status.html).
 
-## 20. Provider và dữ liệu bí mật: tránh eager capture
+## 20. Providers and sensitive data: avoid eager capture
 
-Credential là trường hợp cần tách **giá trị dùng khi task chạy** khỏi **configuration của toàn build**.
+Credentials require separating **values used when a task runs** from **whole-build configuration**.
 
-Không nên:
+Avoid:
 
 ~~~kotlin
-// Chống mẫu:
+// Anti-pattern:
 val password = System.getenv("REPO_PASSWORD")
 println("Password: " + password)
 ~~~
 
-Đây là lỗi bảo mật độc lập với cache; log/Git/CI console không phải nơi lưu secrets.
+This is a security flaw independent of caching; logs/Git/CI consoles are not places for secrets.
 
-Ưu tiên typed providers:
+Prefer typed providers:
 
 ~~~kotlin
 val repoPassword =
     providers.environmentVariable("REPO_PASSWORD")
 ~~~
 
-và nối vào task/plugin credentials APIs được thiết kế cho secret management. Đừng `get()` sớm hoặc giữ secrets trong String fields/closures của task nếu không bắt buộc.
+and wire them into task/plugin credentials APIs designed for secret management. Never call `get()` eagerly or retain secrets in task `String` fields/closures unless strictly unavoidable.
 
-**Configuration Cache có thể serialize task state**, bao gồm những values reachable từ scheduled task. Gradle mã hóa dữ liệu cache trên disk, nhưng không nên coi cache encryption là lý do để đưa secrets vào log hoặc chia sẻ cả cache directory/key. Build Cache cũng có thể lưu output file chứa secret nếu task tạo sai artifact và bật caching.
+**Configuration Cache can serialize task state**, including values reachable from scheduled tasks. Gradle encrypts cache data on disk, yet cache encryption is no excuse for printing secrets into logs or sharing the cache directory/keys. Build Cache can also store output files containing secrets if a task produces unsafe artifacts with caching enabled.
 
-Với tasks upload/publish/deploy, thường không coi operation đó là cacheable output task; secret dùng để authenticate không đồng nghĩa mọi bytes được tạo ra đều phụ thuộc mật khẩu. Tách **auth context** và **deterministic artifact contents**.
+For upload/publish/deploy tasks, generally avoid treating the operation as a cacheable output task; authenticating credentials do not mean generated bytes depend on the password. Separate **auth context** from **deterministic artifact contents**.
 
-## 21. Không nên dùng `providers.provider { ... }` để lách Input Tracking
+## 21. Do not use `providers.provider { ... }` to bypass Input Tracking
 
-Gradle cung cấp:
+Gradle provides:
 
 ~~~kotlin
 val x = providers.provider {
@@ -1105,9 +1105,9 @@ val x = providers.provider {
 }
 ~~~
 
-Đây là một generic provider factory. Tuy tiện, các lazy closures có thể **capture Project/Script object**, đọc dữ liệu ngoài Gradle chưa được track hoặc bị Configuration Cache không serialize được.
+This is a generic provider factory. While convenient, lazy closures can **capture `Project`/Script objects**, read untracked external data, or fail Configuration Cache serialization.
 
-Chống mẫu:
+Anti-pattern:
 
 ~~~kotlin
 val configValue = providers.provider {
@@ -1115,9 +1115,9 @@ val configValue = providers.provider {
 }
 ~~~
 
-Vấn đề: closure gắn với `project`/buildscript state; nếu được đưa vào cached task graph, Gradle có thể báo unsupported references, hoặc input reading semantics không đúng.
+Problem: the closure binds to `project`/buildscript state; when included in a cached task graph, Gradle can report unsupported references or wrong input-reading semantics.
 
-Đúng hơn với file text:
+Better for text files:
 
 ~~~kotlin
 val configText = providers.fileContents(
@@ -1125,13 +1125,13 @@ val configText = providers.fileContents(
 ).asText
 ~~~
 
-và nối `configText` vào `@Input Property<String>` hoặc sử dụng nó trong ValueSource nếu cần parse phức tạp ảnh hưởng configuration.
+and wire `configText` into `@Input Property<String>`, or use it inside a `ValueSource` if complex parsing affects configuration.
 
-**Generic provider { } không sai hoàn toàn**, nhưng ưu tiên built-in sources và managed properties trước. Khi dùng closure custom, chỉ capture immutable/serializable state phù hợp và hiểu nó được tính/fingerprint thế nào.
+**Generic `provider { }` is not strictly wrong**, yet built-in sources and managed properties come first. When using a custom closure, capture only appropriate immutable/serializable state and understand how it is evaluated/fingerprinted.
 
-## 22. Lỗi điển hình: Project API trong task action
+## 22. Classic mistake: Project API inside a task action
 
-Chống mẫu:
+Anti-pattern:
 
 ~~~kotlin
 tasks.register("badTask") {
@@ -1143,9 +1143,9 @@ tasks.register("badTask") {
 }
 ~~~
 
-Đoạn này có thể vi phạm Configuration Cache vì task action truy cập `Project` model (và không khai báo inputs/outputs đúng), gây lỗi tương thích hoặc task output không được track.
+This violates Configuration Cache because the task action accesses the `Project` model (and fails to declare inputs/outputs properly), causing compatibility errors or untracked task outputs.
 
-Sửa theo hướng task class:
+Fix using a task class:
 
 ~~~kotlin
 abstract class GoodTask : DefaultTask() {
@@ -1173,11 +1173,11 @@ tasks.register<GoodTask>("goodTask") {
 }
 ~~~
 
-**Đây là mảnh** cần imports `Property`/`RegularFileProperty`/annotations, đã được minh họa đầy đủ trong demo. Task action chỉ đọc task properties và ghi declared output; thuận với Configuration Cache/Build Cache hơn code đọc `project` trong action.
+**This snippet requires** `Property`/`RegularFileProperty`/annotation imports, already shown fully in the demo. The task action reads only task properties and writes the declared output, aligning with Configuration Cache and Build Cache far better than accessing `project` in the action.
 
-## 23. “ValueSource chạy mỗi build” có thể gây chậm như thế nào?
+## 23. How can "ValueSource running every build" cause slowdowns?
 
-Khi `ValueSource` được query trong configuration:
+When a `ValueSource` is queried during configuration:
 
 ~~~text
 Build 1:
@@ -1197,21 +1197,21 @@ Build 3:
   store entry with v2
 ~~~
 
-Nếu `obtain()` gọi `git rev-parse HEAD` nhanh, chi phí thường chấp nhận được khi thật sự cần commit ID để quyết định version/task set. Nếu gọi một API chậm trong vài giây thì **mỗi build** vẫn có network overhead để check cache entry — đúng là dùng Configuration Cache nhưng không đạt hiệu quả mong muốn.
+If `obtain()` runs a quick `git rev-parse HEAD`, the cost is usually acceptable when a commit ID is genuinely needed to decide version/task set. Calling a slow API taking several seconds imposes **network overhead on every single build** just to validate the cache entry — technically using Configuration Cache, yet failing to deliver the expected speedup.
 
-Tốt hơn khi:
+Better alternatives:
 
-- Chuyển external data thành **CI/Gradle property** và wire Provider.
-- Cố định input bằng commit ID/file hash đã biết.
-- Làm network operation trong một task có input/output contract rõ.
-- Dùng BuildService cho client reuse ở execution time khi nhiều tasks cùng gọi API.
-- Chỉ query ValueSource trong configuration khi thật sự cần value để cấu hình.
+- Move external data into a **CI/Gradle property** and wire a `Provider`.
+- Pin inputs using a known commit ID/file hash.
+- Perform network operations inside a task with an explicit input/output contract.
+- Use a `BuildService` for client reuse at execution time when multiple tasks call the API.
+- Query `ValueSource` during configuration only when configuration truly needs the value.
 
-Đừng che network failure bằng cách ValueSource âm thầm trả default làm release version sai. Với release logic, source value phải được validate/fail rõ khi không thể xác định version.
+Never mask network failures by having `ValueSource` silently return a default that produces a wrong release version. For release logic, source values must be validated and fail explicitly when versions cannot be determined.
 
-## 24. BuildService và Build Events Listener
+## 24. BuildService and Build Events Listener
 
-Một số legacy build logic đăng ký callback kiểu:
+Some legacy build logic registers callbacks like:
 
 ~~~kotlin
 gradle.taskGraph.whenReady {
@@ -1219,22 +1219,22 @@ gradle.taskGraph.whenReady {
 }
 ~~~
 
-hoặc `BuildListener`/`TaskExecutionListener`, kỳ vọng chúng chạy ở mọi Gradle invocation. **Configuration Cache hit có thể bỏ qua configuration phase**, nên callbacks đăng ký lúc configuration không được gọi lại theo cách bạn mong đợi; nhiều listener APIs cũng không tương thích Configuration Cache.
+or `BuildListener`/`TaskExecutionListener`, expecting them to run on every Gradle invocation. **A Configuration Cache hit can skip the configuration phase**, so callbacks registered during configuration are not re-invoked as expected; many listener APIs are also incompatible with Configuration Cache.
 
-Cách chính thức để nghe task completion khi bật Configuration Cache là:
+The official way to listen for task completions with Configuration Cache enabled is:
 
-1. Build Service implementation implements `OperationCompletionListener`.
-2. Đăng ký nó bằng `gradle.sharedServices.registerIfAbsent(...)`.
-3. Gọi `BuildEventsListenerRegistry.onTaskCompletion(serviceProvider)` từ plugin có injected registry.
-4. Xử lý `TaskFinishEvent`, không gọi `Project` model từ callback sai lifecycle.
+1. Have a `BuildService` implementation implement `OperationCompletionListener`.
+2. Register it via `gradle.sharedServices.registerIfAbsent(...)`.
+3. Call `BuildEventsListenerRegistry.onTaskCompletion(serviceProvider)` from a plugin with an injected registry.
+4. Handle `TaskFinishEvent` without accessing the `Project` model from the out-of-lifecycle callback.
 
-Đây là **kiến trúc mở rộng**, không nằm trong demo nhỏ và cần một plugin/project build class để inject `BuildEventsListenerRegistry`. Nó thích hợp cho metrics/loggers/CI reports khi cần quan sát execution events, **không thay thế task dependencies hoặc producer output wiring**.
+This is an **extended architecture**, outside the small demo, requiring a plugin/project build class to inject `BuildEventsListenerRegistry`. It suits metrics/loggers/CI reporting when observing execution events, **never replacing task dependencies or producer output wiring**.
 
-Nguồn: [Gradle Shared Build Services](https://docs.gradle.org/current/userguide/build_services.html), [Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html).
+Sources: [Gradle Shared Build Services](https://docs.gradle.org/current/userguide/build_services.html), [Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html).
 
-## 25. Provider-backed task outputs và implicit dependency
+## 25. Provider-backed task outputs and implicit dependencies
 
-Giả sử một task tạo manifest:
+Suppose a task generates a manifest:
 
 ~~~kotlin
 abstract class GenerateManifest : DefaultTask() {
@@ -1263,21 +1263,21 @@ tasks.register<Copy>("packageManifest") {
 }
 ~~~
 
-Đây là **mảnh task wiring** cần imports, nhưng đủ logic minh họa: `manifestTask.flatMap { it.outputFile }` giữ Provider và task provenance. Gradle có thể tự đưa `generateManifest` vào task graph khi `packageManifest` cần input.
+This is a **task wiring snippet** needing imports, yet sufficient to show the logic: `manifestTask.flatMap { it.outputFile }` retains both the `Provider` and task provenance. Gradle automatically pulls `generateManifest` into the task graph whenever `packageManifest` needs its input.
 
-Một đường dẫn raw tương đương text:
+An equivalent raw path text:
 
 ~~~kotlin
 from(file("build/generated/manifest.txt"))
 ~~~
 
-không chứa task dependency metadata. Nếu `packageManifest` không khai báo phụ thuộc producer, Gradle có thể báo implicit dependency validation problem hoặc lấy file cũ. Dùng Provider thay vì hard-coded file path.
+carries no task dependency metadata. If `packageManifest` does not declare a dependency on the producer, Gradle may report an implicit-dependency validation error or read a stale file. Use `Provider` instead of hardcoded file paths.
 
-**Provider không tự tạo task dependency khi nguồn Provider chỉ là một constant path vô danh.** Chỉ những providers/task outputs có provenance phù hợp mới giúp Gradle suy ra producer. Đây là giới hạn quan trọng; “dùng Provider là tự động dependsOn” cũng là một phát biểu sai.
+**A Provider does not automatically create a task dependency when its source is just an anonymous constant path.** Only task output providers with valid provenance let Gradle infer the producer. That is an important boundary; claiming "using `Provider` always creates `dependsOn`" is also inaccurate.
 
-## 26. Cấu hình inputs/outputs để Build Cache đúng
+## 26. Configuring inputs/outputs for accurate Build Cache
 
-Một custom task cần:
+A custom task needs:
 
 ~~~kotlin
 @CacheableTask
@@ -1297,22 +1297,22 @@ abstract class DeterministicTask : DefaultTask() {
 }
 ~~~
 
-Đoạn là **mảnh class** cần imports và task registration. `@CacheableTask` là **cam kết** rằng output phụ thuộc đầy đủ declared inputs và implementation.
+This is a **class snippet** needing imports and task registration. `@CacheableTask` is a **promise** that outputs depend exclusively on declared inputs and implementation.
 
-Nếu action đọc:
+If the action reads:
 - System time.
-- Random number.
-- Network response.
-- Environment variable không khai báo.
-- Mutable BuildService counter.
-- File bên ngoài task inputs.
-- Hostname/JDK/locale ảnh hưởng output nhưng không mô hình hóa.
+- Random numbers.
+- Network responses.
+- Undeclared environment variables.
+- A mutable `BuildService` counter.
+- Files outside task inputs.
+- Unmodeled hostnames/JDKs/locales affecting outputs.
 
-thì task có thể trả sai `UP-TO-DATE` hoặc `FROM-CACHE`. Sửa bằng cách declare nguồn dưới dạng task input (nếu nguồn ổn định) hoặc không cache task nếu về bản chất là side effect.
+then the task can wrongly report `UP-TO-DATE` or `FROM-CACHE`. Fix by declaring the source as a task input (if stable) or not caching the task if it is inherently a side effect.
 
-**Không đánh đồng:** ValueSource có thể fingerprint **cấu hình**, nhưng nếu task output sử dụng một data source khác mà không có `@Input`, Build Cache vẫn sai. Một ValueSource được query khi configuration **không thay thế** task input declarations.
+**Do not equate them:** a `ValueSource` can fingerprint **configuration**, yet if a task output uses another data source without `@Input`, Build Cache is still broken. Querying a `ValueSource` at configuration time **does not replace** task input declarations.
 
-## 27. Cách kiểm tra từng loại cache
+## 27. How to test each cache type
 
 ### 27.1. Configuration Cache
 
@@ -1321,7 +1321,7 @@ thì task có thể trả sai `UP-TO-DATE` hoặc `FROM-CACHE`. Sửa bằng cá
 ./gradlew help --configuration-cache
 ~~~
 
-Với một build tương thích, lần đầu có thể `Configuration cache entry stored`, lần hai `Reusing configuration cache` nếu inputs không đổi. Nếu một ValueSource được query ở configuration của task set đó, nó có thể được gọi để xác minh source value.
+For a compatible build, the first run reports `Configuration cache entry stored`, and the second reports `Reusing configuration cache` when inputs are unchanged. If a `ValueSource` is queried during configuration of that task set, it can still be invoked to verify the source value.
 
 ### 27.2. Up-to-date checks
 
@@ -1330,7 +1330,7 @@ Với một build tương thích, lần đầu có thể `Configuration cache en
 ./gradlew generateGreeting --no-build-cache --console=plain
 ~~~
 
-Với cùng `recipient`/channel và output còn nguyên, generator thường `UP-TO-DATE`. `--no-build-cache` tách kiểm tra local reuse khỏi Build Cache restore.
+With the same `recipient`/channel and intact outputs, the generator is usually `UP-TO-DATE`. `--no-build-cache` isolates local up-to-date checks from Build Cache restoration.
 
 ### 27.3. Build Cache
 
@@ -1338,7 +1338,7 @@ Với cùng `recipient`/channel và output còn nguyên, generator thường `UP
 ./gradlew generateGreeting --build-cache --console=plain
 ~~~
 
-Task có `@CacheableTask` có thể ghi/đọc Build Cache nếu caching policy cho phép. **Không khẳng định một invocation chắc chắn hiện `FROM-CACHE`**: nếu local output đã up-to-date, Gradle không cần restore; nếu chưa có entry, task sẽ execute và tạo cache entry khi phù hợp.
+A task with `@CacheableTask` can read/write Build Cache if caching policy allows. **Never guarantee an invocation will print `FROM-CACHE`**: if local outputs are already up-to-date, Gradle does not need to restore; if no entry exists yet, the task executes and stores one if applicable.
 
 ### 27.4. BuildService
 
@@ -1347,86 +1347,86 @@ Task có `@CacheableTask` có thể ghi/đọc Build Cache nếu caching policy 
     --configuration-cache --console=plain
 ~~~
 
-Service có thể được Gradle khởi tạo và dùng bởi các task audit, nhưng không có persistent file output. Việc audit tasks chạy lại là **expected side effect behavior**, không phải Build Cache miss cần sửa.
+Gradle instantiates the service and supplies it to the audit tasks, which have no persistent file outputs. The audit tasks re-running is **expected side-effect behavior**, not a Build Cache miss to fix.
 
-### 27.5. Chẩn đoán
+### 27.5. Diagnostics
 
 ~~~bash
 ./gradlew run --configuration-cache --info --console=plain
 ~~~
 
-Kiểm tra lý do Configuration Cache invalidation và task up-to-date/caching decisions. Chia sẻ logs cần lọc secrets; không bật verbose/debug để lộ token hoặc internal URLs.
+Inspect Configuration Cache invalidation reasons and task up-to-date/caching decisions. Scrub secrets before sharing logs; never leave verbose/debug flags on where tokens or internal URLs could leak.
 
-## 28. Những lỗi phổ biến và cách xử lý
+## 28. Common errors and fixes
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Task input đổi nhưng Configuration Cache bị invalidated toàn build | `get()` ở configuration time | Wire Provider vào task property nếu config không cần value |
-| Env đổi mà task output không đổi | Task thiếu `@Input` hoặc đã capture constant sai | Nối env Provider/ValueSource vào declared task input |
-| `ValueSource.obtain()` chạy mọi invocation | ValueSource queried at configuration, Gradle cần kiểm tra cache fingerprint | Giữ obtain() nhanh; chỉ query khi config thực sự cần |
-| Config cache reuse dù raw env đổi | Normalized ValueSource result không đổi | Đúng khi config behavior chỉ phụ thuộc normalized result |
-| Config cache reuse nhưng business result sai | ValueSource returned value không phản ánh hidden input | Sửa normalization/tracking contract |
-| Build Cache trả output sai | Task cacheable dùng input không khai báo | Declare mọi input/determinism hoặc tắt caching |
-| Task luôn executed | Không có declared outputs/side-effect task | Nếu tạo file, thêm `@OutputFile`; nếu chỉ audit, bình thường |
-| `Provider.get()` fails for absent value | Không có property/env và không có fallback | Dùng `orElse`, validate required input hoặc `orNull` đúng chỗ |
-| Raw `project.file(...)` trong task action gây CC problem | Task action truy cập Project model | Dùng typed properties và injected services |
-| File consumer thiếu producer dependency | Dùng raw output path | `TaskProvider.flatMap { it.outputFile }` |
-| BuildService counter resets giữa builds | Service instance có lifecycle per build | Không dùng làm persistent cache; lưu state qua external store nếu cần |
-| `maxParallelUsages=1` không ngăn hai CI jobs | Limit chỉ áp dụng trong Gradle build | Lock/lease quota ở external system |
-| `maxParallelUsages` không hoạt động với `@Internal` property | Quên `usesService(provider)` | Gọi `usesService` và set service Provider |
-| `@ServiceReference` không được inject | Service name/type mismatch | So registry name, annotation name, service class |
-| Nhiều services cùng type gây ambiguity | Annotation không ghi service name | Chỉ định tên hoặc nối provider tường minh |
-| `BuildService` bị tạo hai lần khi CC | Lấy service trong config phase và lifecycle CC recreate | Tránh `get()` tại config, không dựa instance identity |
-| `@Input` trên service property không supported | Service object không là task input | Dùng `@ServiceReference` hoặc `@Internal` |
-| Plugin metrics listener không hoạt động trên cache hit | Callback đăng ký ở configuration không chạy lại | `BuildEventsListenerRegistry.onTaskCompletion` + service |
-| ValueSource phụ thuộc BuildService tại config time | Một giới hạn CC được Gradle tài liệu hóa | Tách external source khỏi service hoặc xem workaround có giới hạn |
-| Build chậm do provider/ValueSource gọi network | Eager query hoặc expensive `obtain()` | Chuyển network work vào task, cache data có chủ đích |
-| `providers.fileContents(...).asText` lỗi missing file | File thực sự không tồn tại | Tạo file, dùng conditional provider đúng semantics |
-| Input file path thay đổi và cache misses | Normalization/path sensitivity không phù hợp | Dùng `@InputFile` + `@PathSensitive` đúng |
-| Gradle task output chồng lấn | Nhiều tasks ghi cùng directory | Tách output roots, aggregation task |
-| Service connection không đóng | Không implement `AutoCloseable` hoặc lifecycle ngoài Gradle | Thiết kế close/release rõ |
-| Plugin classloader/provider không serialize | Captured Project/Gradle/Script in task closure | Dùng isolated task type/managed properties |
+| Task input changes yet Configuration Cache invalidates whole build | Calling `get()` at configuration time | Wire `Provider` into task property if config does not need value |
+| Env changes yet task output does not update | Task missing `@Input` or wrongly captured constant | Wire env `Provider`/`ValueSource` into declared task input |
+| `ValueSource.obtain()` runs every invocation | `ValueSource` queried at configuration; Gradle verifies cache fingerprint | Keep `obtain()` fast; query only when config truly needs it |
+| Config cache reuses despite raw env change | Normalized `ValueSource` result unchanged | Valid when config behavior depends solely on normalized result |
+| Config cache reuses yet business result is wrong | `ValueSource` return value missed a hidden input | Fix normalization/tracking contract |
+| Build Cache returns wrong output | Cacheable task uses undeclared input | Declare all inputs/ensure determinism or disable caching |
+| Task always executes | Missing declared outputs / side-effect task | If creating files, add `@OutputFile`; if audit-only, normal |
+| `Provider.get()` fails for absent value | Property/env missing with no fallback | Use `orElse`, validate required inputs, or use `orNull` properly |
+| Raw `project.file(...)` in task action causes CC problem | Task action accesses `Project` model | Use typed properties and injected services |
+| File consumer misses producer dependency | Used raw output path | `TaskProvider.flatMap { it.outputFile }` |
+| `BuildService` counter resets between builds | Service instance lifecycle is per build | Never use as persistent cache; store state externally if needed |
+| `maxParallelUsages=1` does not block two CI jobs | Limit applies only within one Gradle build | Enforce locks/leases/quotas in external system |
+| `maxParallelUsages` ignored with `@Internal` property | Forgot `usesService(provider)` | Call `usesService` and set service `Provider` |
+| `@ServiceReference` not injected | Service name/type mismatch | Match registry name, annotation name, and service class |
+| Multiple services of same type cause ambiguity | Annotation omitted service name | Specify name or wire provider explicitly |
+| `BuildService` created twice with CC | Obtained service during config phase and CC lifecycle recreated it | Avoid `get()` at config; never rely on instance identity |
+| `@Input` on service property unsupported | Service object is not a task input | Use `@ServiceReference` or `@Internal` |
+| Plugin metrics listener stops working on cache hit | Callback registered at configuration did not re-run | `BuildEventsListenerRegistry.onTaskCompletion` + service |
+| `ValueSource` depends on `BuildService` at config time | Documented CC limitation | Separate external sources from services or check limited workarounds |
+| Slow build due to provider/`ValueSource` network calls | Eager query or expensive `obtain()` | Move network work into a task and cache data intentionally |
+| `providers.fileContents(...).asText` fails on missing file | File genuinely absent | Create file or use conditional provider matching semantics |
+| Input file path changes cause cache misses | Wrong normalization/path sensitivity | Use `@InputFile` + matching `@PathSensitive` |
+| Overlapping Gradle task outputs | Multiple tasks write to same directory | Separate output roots or use an aggregation task |
+| Service connection never closes | Missing `AutoCloseable` or unmanaged external lifecycle | Implement clean `close()`/release logic |
+| Plugin classloader/provider fails to serialize | Captured `Project`/`Gradle`/Script in task closure | Use isolated task types/managed properties |
 
-## 29. Quy trình đưa một thay đổi vào build logic
+## 29. Workflow for introducing a change to build logic
 
-1. **Xác định dữ liệu**: là một giá trị, một external source hay một stateful shared resource?
-2. **Chọn API thấp nhất đủ dùng**: built-in Provider trước, custom ValueSource khi cần, BuildService chỉ khi thật sự chia sẻ state/resource.
-3. **Xác định lifecycle**: giá trị cần lúc configuration hay execution?
-4. **Giữ task inputs typed**: `Property<T>`/`RegularFileProperty` và annotations.
-5. **Giữ output provenance**: task output Provider đưa vào task consumer.
-6. **Chỉ dùng `@CacheableTask` khi deterministic**; không cache deployment/audit side effects.
-7. **Tạo service bằng `registerIfAbsent`**, không `new` thủ công rồi giữ global singleton.
-8. **Kết nối service đúng**: `@ServiceReference` hoặc `@Internal + usesService`.
-9. **Giới hạn concurrency khi resource yêu cầu**, không dùng service để che overlapping file outputs.
-10. **Không dùng service instance làm persisted state**; biết rằng CC có thể recreate instance.
-11. **Chạy clean/no-change/changed-input tests**.
-12. **Chạy `--configuration-cache` hai lần**, quan sát reuse và errors.
-13. **Thay external state đã normalization**, kiểm tra invalidation có đúng không.
-14. **Chạy audit/tasks với concurrency**, xác minh quyền truy cập shared resource.
-15. **Thử Build Cache ở workspace sạch** khi task thực sự cacheable.
-16. **Ghi tests bằng Gradle TestKit** cho regression nếu logic nằm trong custom Gradle plugin.
+1. **Classify the data**: is it a value, an external source, or a stateful shared resource?
+2. **Choose the simplest sufficient API**: built-in `Provider` first, custom `ValueSource` when needed, `BuildService` only when genuinely sharing state/resources.
+3. **Determine lifecycle**: is the value needed at configuration time or execution time?
+4. **Keep task inputs typed**: `Property<T>`/`RegularFileProperty` and annotations.
+5. **Preserve output provenance**: pass task output `Provider`s into consumer tasks.
+6. **Use `@CacheableTask` only when deterministic**; never cache deployment/audit side effects.
+7. **Create services via `registerIfAbsent`**, never manually `new` into global singletons.
+8. **Wire services properly**: `@ServiceReference` or `@Internal + usesService`.
+9. **Cap concurrency when resources demand it**, never to mask overlapping file outputs.
+10. **Never use a service instance as persisted state**; remember CC can recreate instances.
+11. **Run clean / unchanged / changed-input tests**.
+12. **Run `--configuration-cache` twice**, inspecting reuse and errors.
+13. **Change external state behind normalization**, verifying invalidation behaves as intended.
+14. **Run audit/resource tasks concurrently**, verifying shared resource access.
+15. **Test Build Cache in a clean workspace** when the task is truly cacheable.
+16. **Write Gradle TestKit regression tests** if logic lives in a custom Gradle plugin.
 
-## 30. Bài tập thực hành
+## 30. Practice exercises
 
-### Bài A — Provider với fallback
+### Exercise A — Provider with fallback
 
-Tại demo, dùng:
+In the demo, run:
 
 ~~~bash
 ./gradlew run -Precipient=Alice --configuration-cache
 ~~~
 
-Kỳ vọng Java stdout khi không có `DEMO_CHANNEL`:
+Expected Java stdout when `DEMO_CHANNEL` is unset:
 
 ~~~text
 Hello, Alice! [channel=development]
 ~~~
 
-Thử bỏ `-Precipient` rồi chạy lại. Giải thích tại sao fallback `orElse("Gradle")` được dùng và vì sao generator cần declared `@Input recipient`.
+Try omitting `-Precipient` and re-running. Explain why the fallback `orElse("Gradle")` takes effect and why the generator needs declared `@Input recipient`.
 
-### Bài B — ValueSource normalization
+### Exercise B — ValueSource normalization
 
-Thử ba môi trường:
+Test three environments:
 
 ~~~bash
 DEMO_CHANNEL=dev ./gradlew run --configuration-cache
@@ -1434,143 +1434,143 @@ DEMO_CHANNEL=prod ./gradlew run --configuration-cache
 DEMO_CHANNEL=production ./gradlew run --configuration-cache
 ~~~
 
-Mô tả cache entry có thể reuse/invalidate dựa trên **normalized return value**, không chỉ raw env. So sánh behavior của `providers.environmentVariable("DEMO_CHANNEL")` dùng trực tiếp ở configuration time (raw value được track khác).
+Describe how cache entries can be reused or invalidated based on the **normalized return value** rather than solely the raw env var. Compare this with using `providers.environmentVariable("DEMO_CHANNEL")` directly at configuration time (where raw values are tracked differently).
 
-### Bài C — Eager vs lazy
+### Exercise C — Eager vs. lazy
 
-Chuyển:
+Replace:
 
 ~~~kotlin
 val chosenChannel = channelProvider.get()
 channel.set(chosenChannel)
 ~~~
 
-thành:
+with:
 
 ~~~kotlin
 channel.set(channelProvider)
 ~~~
 
-trong đúng task registration. Chạy lại hai lần có `--configuration-cache`. Nêu lý do khi value chỉ là task input, cấu hình không cần biết nó để tạo task graph. Không paste hai dòng vào hai chỗ để tạo duplicate task registration.
+inside the same task registration. Re-run twice with `--configuration-cache`. Explain why when a value is purely a task input, configuration does not need to know it to construct the task graph. Do not paste both blocks into two places creating duplicate task registrations.
 
-### Bài D — BuildService dùng sai
+### Exercise D — Misusing BuildService
 
-Bỏ `usesService(provider)` ở một `@Internal`-based service consumer; giải thích vì sao scheduler không thể đảm bảo quota. Giữ `@ServiceReference`-based task của demo không cần explicit `usesService`.
+Remove `usesService(provider)` from an `@Internal`-based service consumer; explain why the scheduler can no longer enforce the quota. Keep the demo's `@ServiceReference`-based task free of explicit `usesService`.
 
-### Bài E — Build Cache khác Configuration Cache
+### Exercise E — Build Cache vs. Configuration Cache
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew clean run --configuration-cache --build-cache
 ./gradlew run --configuration-cache --build-cache
 ~~~
 
-Đọc riêng **Configuration Cache entry status** và **GenerateGreeting task outcome**. Vì sao Configuration Cache hit không đồng nghĩa `:run` up-to-date? Vì sao cacheable generator có thể `UP-TO-DATE` mà không `FROM-CACHE`?
+Inspect **Configuration Cache entry status** and **`GenerateGreeting` task outcome** separately. Why does a Configuration Cache hit not mean `:run` is up-to-date? Why can a cacheable generator be `UP-TO-DATE` without showing `FROM-CACHE`?
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-check questions
 
-**Câu 1.** Provider khác Property thế nào?
+**Question 1.** How does `Provider` differ from `Property`?
 
-**Đáp:** `Provider<T>` là giá trị chỉ đọc có thể truy vấn; `Property<T>` kế thừa Provider và cho phép set/convention một value hoặc provider.
+**Answer:** `Provider<T>` is a queryable read-only value; `Property<T>` extends `Provider` and lets you `set`/`convention` a value or provider.
 
-**Câu 2.** Khi nào `map`, khi nào `flatMap`?
+**Question 2.** When to use `map`, and when `flatMap`?
 
-**Đáp:** `map` khi function trả giá trị; `flatMap` khi function trả Provider để không tạo nested Provider và giữ dependency chain.
+**Answer:** Use `map` when the transform returns a plain value; use `flatMap` when the transform returns a `Provider`, avoiding nested Providers and preserving dependency chains.
 
-**Câu 3.** `providers.gradleProperty("x")` có cần custom ValueSource không?
+**Question 3.** Does `providers.gradleProperty("x")` need a custom `ValueSource`?
 
-**Đáp:** Không. Đây là built-in Provider; dùng trực tiếp trừ khi có computation external phức tạp.
+**Answer:** No. It is a built-in Provider; use it directly unless complex external computation is needed.
 
-**Câu 4.** Một ValueSource đọc `System.getenv` trong `obtain()` và được query khi configuration. Cái gì được theo dõi cho Config Cache?
+**Question 4.** A `ValueSource` calls `System.getenv` inside `obtain()` and is queried at configuration time. What is tracked for Config Cache?
 
-**Đáp:** **Returned value** của ValueSource, không nhất thiết từng raw getenv call bên trong.
+**Answer:** The **returned value** of the `ValueSource`, not necessarily every raw `getenv` call inside it.
 
-**Câu 5.** Tại sao ValueSource.obtain() cần nhanh?
+**Question 5.** Why must `ValueSource.obtain()` be fast?
 
-**Đáp:** Khi ValueSource là config input, Gradle có thể gọi lại mỗi build để xác minh entry; operation chậm làm cache hit vẫn chậm.
+**Answer:** When a `ValueSource` is a config input, Gradle may re-invoke it on every build to validate the entry; a slow operation makes even cache hits slow.
 
-**Câu 6.** BuildService có sống qua hai invocation `./gradlew` không?
+**Question 6.** Does a `BuildService` survive across two `./gradlew` invocations?
 
-**Đáp:** Không nên giả định. Service scoped theo Gradle build và instance được tạo/recreated theo lifecycle, kể cả khi Configuration Cache được reuse.
+**Answer:** Do not assume so. A service is scoped to a single Gradle build and instances are created/recreated per lifecycle, including when Configuration Cache is reused.
 
-**Câu 7.** `maxParallelUsages=1` có tương đương một distributed mutex không?
+**Question 7.** Is `maxParallelUsages=1` equivalent to a distributed mutex?
 
-**Đáp:** Không. Nó giới hạn tasks trong scheduler đã đăng ký dùng service, không khóa nhiều CI jobs/invocations.
+**Answer:** No. It caps tasks registered as using the service within one scheduler, not across multiple CI jobs/invocations.
 
-**Câu 8.** Vì sao `@ServiceReference("consoleAudit")` có lợi?
+**Question 8.** Why is `@ServiceReference("consoleAudit")` advantageous?
 
-**Đáp:** Gradle tự kết nối service theo tên/type, biết task dùng nó và áp dụng concurrency cap mà không cần set provider/`usesService` thủ công.
+**Answer:** Gradle automatically binds the service by name/type, knows the task uses it, and enforces the concurrency cap without manual provider setting or `usesService`.
 
-**Câu 9.** Task có `@Internal Property<BuildService>` cần gì nữa?
+**Question 9.** What else does a task with `@Internal Property<BuildService>` need?
 
-**Đáp:** Set service provider vào property và `usesService(serviceProvider)` để Gradle áp dụng usage/concurrency.
+**Answer:** Set the service provider on the property and call `usesService(serviceProvider)` so Gradle enforces usage/concurrency.
 
-**Câu 10.** Nếu BuildService counter quyết định nội dung output, task cacheable có an toàn không?
+**Question 10.** If a `BuildService` counter determines output content, is a cacheable task safe?
 
-**Đáp:** Không, nếu counter không được mô hình hóa thành deterministic input; cache/up-to-date có thể sai.
+**Answer:** No, unless modeled into deterministic inputs; caching/up-to-date checks can produce wrong results.
 
-**Câu 11.** Tại sao provider của task output giúp suy ra task dependency?
+**Question 11.** Why does a task output `Provider` let Gradle infer task dependencies?
 
-**Đáp:** Task output Provider có provenance: Gradle biết producer task; raw string path thì không.
+**Answer:** A task output `Provider` carries provenance: Gradle knows the producer task, whereas a raw string path does not.
 
-**Câu 12.** Có thể đọc Provider.get() khi configuration không?
+**Question 12.** Is calling `Provider.get()` at configuration time ever valid?
 
-**Đáp:** Có khi configuration quyết định task graph/plugin/repository và cần giá trị; cần chấp nhận config input và dùng Gradle-managed source API. Không gọi get sớm khi chỉ task action cần giá trị.
+**Answer:** Yes, when configuration needs the value to decide the task graph, plugins, or repositories; accept it as a config input and use Gradle-managed source APIs. Never call `get` early when only the task action needs the value.
 
-**Câu 13.** Configuration Cache hit có bảo đảm `GenerateGreeting` FROM-CACHE không?
+**Question 13.** Does a Configuration Cache hit guarantee `GenerateGreeting` will be `FROM-CACHE`?
 
-**Đáp:** Không. Cache config và cache outputs khác nhau. Generator có thể UP-TO-DATE/FROM-CACHE/EXECUTED tùy inputs/outputs/caching.
+**Answer:** No. Caching configuration and caching outputs are separate. The generator may be `UP-TO-DATE`, `FROM-CACHE`, or `EXECUTED` depending on inputs/outputs/caching.
 
-**Câu 14.** Có nên đưa password vào `@Input` cho mọi remote publishing task?
+**Question 14.** Should passwords be put into `@Input` for every remote publishing task?
 
-**Đáp:** Không máy móc. Secret management, task output semantics và khả năng lưu thông tin nhạy cảm trong Configuration/Build Cache phải được xem xét riêng.
+**Answer:** Not mechanically. Secret management, task output semantics, and potential storage of sensitive info in Configuration/Build Cache must be evaluated separately.
 
-**Câu 15.** ValueSource và BuildService loại nào phù hợp kiểm tra một Git commit hash phục vụ configuration?
+**Question 15.** Between `ValueSource` and `BuildService`, which fits checking a Git commit hash for configuration?
 
-**Đáp:** ValueSource hoặc built-in provider for process output. BuildService dành cho resource/client shared giữa tasks, không phải fingerprint configuration từ một long-lived instance.
+**Answer:** `ValueSource` or a built-in provider for process output. `BuildService` is for resources/clients shared across tasks, not fingerprinting configuration from a long-lived instance.
 
-**Câu 16.** Vì sao audit tasks trong demo vẫn chạy khi Configuration Cache reused?
+**Question 16.** Why do the demo's audit tasks still run when Configuration Cache is reused?
 
-**Đáp:** Vì audit là side effect console không có persistent output contract để up-to-date/cache, còn Configuration Cache chỉ tránh cấu hình lại build.
+**Answer:** Because auditing is a console side effect with no persistent output contract for up-to-date/caching, while Configuration Cache only avoids reconfiguring the build.
 
-## 32. Checklist trước khi đưa lên CI
+## 32. Pre-CI checklist
 
-- [ ] Đã phân biệt Provider/Property, ValueSource và BuildService theo trách nhiệm.
-- [ ] Không dùng ValueSource cho một Gradle property đơn giản đã có built-in provider.
-- [ ] Không `get()` sớm với provider chỉ phục vụ task input.
-- [ ] Provider transformations dùng `map`/`flatMap`/`zip`/`orElse` đúng semantics.
-- [ ] Task outputs được nối bằng Provider có producer provenance.
-- [ ] Task khai báo `@Input`/`@OutputFile`/`@OutputDirectory` đủ.
-- [ ] ValueSource trả immutable/serializable value và không có side effects.
-- [ ] ValueSource queried at configuration được giữ nhanh, cho phép CC recomputation.
-- [ ] ValueSource returned value phản ánh đúng external state ảnh hưởng build configuration.
-- [ ] Không lấy BuildService instance làm config fingerprint hoặc persisted cache.
-- [ ] Service parameters được truyền qua managed properties, không bằng global mutable singleton.
-- [ ] Task dùng `@ServiceReference` hoặc `@Internal + usesService` đúng.
-- [ ] `maxParallelUsages` được set theo resource quota và có tests.
-- [ ] Không coi service quota là distributed lock hoặc dependency graph.
-- [ ] Shared service instance có cleanup khi cần, không giữ socket sau build.
-- [ ] Không dùng shared counter/network response ẩn để quyết định cacheable output.
-- [ ] Không để credentials/secrets rò rỉ qua logs, outputs hoặc cache.
-- [ ] Không chạm Project/Gradle model trong task action trái CC requirements.
-- [ ] Configuration Cache được test trên cả miss/hit và khi external values thay đổi.
-- [ ] Build Cache/up-to-date được test độc lập với Configuration Cache.
-- [ ] Không dựa vào thứ tự audit logs để suy ra task ordering.
-- [ ] Custom Gradle plugins/tasks có TestKit regression tests.
-- [ ] Dùng Gradle Wrapper và JDK/toolchain phù hợp project, tránh “works only on my machine”.
+- [ ] Distinguished responsibilities of `Provider`/`Property`, `ValueSource`, and `BuildService`.
+- [ ] No custom `ValueSource` for simple Gradle properties already covered by built-in providers.
+- [ ] No eager `get()` on providers serving only as task inputs.
+- [ ] Provider transformations use `map`/`flatMap`/`zip`/`orElse` with accurate semantics.
+- [ ] Task outputs wired via `Provider` preserving producer provenance.
+- [ ] Tasks declare complete `@Input`/`@OutputFile`/`@OutputDirectory`.
+- [ ] `ValueSource` returns immutable/serializable values with zero side effects.
+- [ ] `ValueSource` queried at configuration time kept fast to allow CC re-evaluation.
+- [ ] `ValueSource` return values accurately reflect external state affecting build configuration.
+- [ ] `BuildService` instances never used as config fingerprints or persistent caches.
+- [ ] Service parameters passed via managed properties, not global mutable singletons.
+- [ ] Tasks use `@ServiceReference` or `@Internal + usesService` properly.
+- [ ] `maxParallelUsages` configured to match resource quotas and tested.
+- [ ] Service quotas never treated as distributed locks or dependency graphs.
+- [ ] Shared service instances clean up properly without leaking sockets after builds.
+- [ ] No hidden shared counters or network responses driving cacheable outputs.
+- [ ] No credentials/secrets leaked via logs, outputs, or caches.
+- [ ] No `Project`/Gradle model access in task actions violating CC requirements.
+- [ ] Configuration Cache tested on both misses/hits and external value changes.
+- [ ] Build Cache/up-to-date tested independently of Configuration Cache.
+- [ ] Never relying on audit log order to infer task execution order.
+- [ ] Custom Gradle plugins/tasks covered by TestKit regression tests.
+- [ ] Gradle Wrapper and project-matched JDK/toolchains used to avoid "works only on my machine."
 
-## 33. Tài liệu Gradle chính thức
+## 33. Official Gradle documentation
 
-- [Gradle — Configuring Tasks Lazily](https://docs.gradle.org/current/userguide/lazy_configuration.html): Provider/Property, `map`/`flatMap`, lazy task outputs và inferred task dependencies.
-- [Gradle — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): chaining providers, managed properties, fallback.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): cấu hình được cache, build lifecycle, serialization, security, khác Build Cache.
-- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): ValueSource, environment/files/process values, BuildService caveats, Project/Gradle references không an toàn trong task actions.
-- [Gradle — Debugging Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache_debugging.html): invalidation reasons và cách chuyển eager env access thành lazy provider.
-- [Gradle — Using Shared Build Services](https://docs.gradle.org/current/userguide/build_services.html): `BuildService`, `ServiceReference`, `Internal` + `usesService`, `maxParallelUsages`, `AutoCloseable` và lifecycle.
-- [Gradle — ValueSource API](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.api.provider/-value-source/index.html): generic parameters, `obtain()` và config-cache input semantics.
-- [Gradle — Provider API](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/Provider.html): deferred value, transformations, Configuration Cache representation.
-- [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): `@Input`/`@OutputFile`, local up-to-date và tracking.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): task output caching và `@CacheableTask`.
-- [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): task input/output ownership và lazy design.
-- [Gradle — TestKit](https://docs.gradle.org/current/userguide/test_kit.html): functional tests cho custom Gradle plugins/tasks.
+- [Gradle — Configuring Tasks Lazily](https://docs.gradle.org/current/userguide/lazy_configuration.html): `Provider`/`Property`, `map`/`flatMap`, lazy task outputs, and inferred task dependencies.
+- [Gradle — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): chaining providers, managed properties, and fallbacks.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): cached configuration, build lifecycle, serialization, security, and differences from Build Cache.
+- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): `ValueSource`, environment/file/process values, `BuildService` caveats, unsafe `Project`/Gradle references in task actions.
+- [Gradle — Debugging Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache_debugging.html): invalidation reasons and converting eager env access into lazy providers.
+- [Gradle — Using Shared Build Services](https://docs.gradle.org/current/userguide/build_services.html): `BuildService`, `ServiceReference`, `Internal` + `usesService`, `maxParallelUsages`, `AutoCloseable`, and lifecycle.
+- [Gradle — ValueSource API](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.api.provider/-value-source/index.html): generic parameters, `obtain()`, and config-cache input semantics.
+- [Gradle — Provider API](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/Provider.html): deferred values, transformations, and Configuration Cache representation.
+- [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): `@Input`/`@OutputFile`, local up-to-date, and tracking.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): task output caching and `@CacheableTask`.
+- [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): task input/output ownership and lazy design.
+- [Gradle — TestKit](https://docs.gradle.org/current/userguide/test_kit.html): functional tests for custom Gradle plugins/tasks.

@@ -1,47 +1,47 @@
-# Vai trò của dịch vụ ứng dụng trong một ca sử dụng
+# Role of the Application Service in a Use Case
 
-## Mục tiêu
+## Objectives
 
-Trong kiến trúc MVC, Controller tiếp nhận request và View trình bày kết quả. Model chứa trạng thái và quy tắc nghiệp vụ. Khi một thao tác cần phối hợp nhiều bước như tải dữ liệu, kiểm tra quyền, gọi hành vi domain, lưu thay đổi và tạo kết quả trả về, ứng dụng cần một nơi điều phối rõ ràng. Nơi đó thường được gọi là dịch vụ ứng dụng (Application Service).
+In the MVC architecture, the Controller receives requests and the View presents results. The Model holds state and business rules. When an operation needs to coordinate multiple steps such as loading data, checking permissions, invoking domain behavior, persisting changes, and producing a return result, the application needs a clear place for orchestration. That place is commonly called an Application Service.
 
-Dịch vụ ứng dụng biểu diễn một ca sử dụng mà hệ thống cung cấp cho người dùng hoặc hệ thống khác. Nó kết nối ranh giới giao tiếp với Model/domain và các cổng hạ tầng như repository, nhưng không thay thế quy tắc nghiệp vụ của domain. Một dịch vụ ứng dụng tốt làm rõ luồng công việc, ranh giới transaction và kết quả của thao tác.
+An Application Service represents a use case that the system provides to users or other systems. It connects the communication boundary with the Model/domain and infrastructure ports such as repositories, without replacing the business rules of the domain. A good Application Service makes the workflow, transaction boundaries, and operation outcome explicit.
 
-Bài học này giải thích vai trò của Application Service trong MVC, cách tổ chức một use case, cách phối hợp domain và persistence, cách xử lý transaction, quyền truy cập, lỗi và tác dụng phụ, cùng chiến lược kiểm thử. Ví dụ sử dụng Java và Spring để minh họa.
+This lesson explains the role of the Application Service in MVC, how to organize a use case, how to coordinate the domain and persistence, how to handle transactions, access control, errors, and side effects, along with testing strategies. Examples use Java and Spring for illustration.
 
-Sau khi học, người học có thể:
+After completing this lesson, learners can:
 
-- Giải thích use case và vai trò của Application Service.
-- Phân biệt Application Service với Controller, Domain Service và Repository.
-- Thiết kế command, query và kết quả của một ca sử dụng.
-- Điều phối việc tải dữ liệu, kiểm tra quyền, gọi domain và lưu thay đổi.
-- Xác định ranh giới transaction và cách xử lý tác dụng phụ.
-- Ánh xạ lỗi ứng dụng sang phản hồi MVC hoặc API.
-- Kiểm thử ca sử dụng độc lập với web và cơ sở dữ liệu.
+- Explain what a use case is and the role of an Application Service.
+- Distinguish an Application Service from a Controller, Domain Service, and Repository.
+- Design commands, queries, and results for a use case.
+- Coordinate loading data, checking permissions, invoking the domain, and saving changes.
+- Define transaction boundaries and how to handle side effects.
+- Map application errors to MVC or API responses.
+- Test a use case independently of the web layer and database.
 
-## 1. Use case là đơn vị hành vi mà ứng dụng cung cấp
+## 1. A Use Case Is the Unit of Behavior Provided by the Application
 
-Một ứng dụng không chỉ là tập hợp màn hình hoặc bảng dữ liệu. Nó cung cấp các hành động có ý nghĩa đối với người dùng: tạo đơn hàng, đăng ký khóa học, duyệt yêu cầu, thanh toán, cập nhật hồ sơ hoặc hủy đặt chỗ.
+An application is not merely a collection of screens or data tables. It provides meaningful actions for users: placing an order, registering for a course, approving a request, making a payment, updating a profile, or cancelling a reservation.
 
-Mỗi hành động như vậy là một ca sử dụng (use case). Use case mô tả mục tiêu mà một actor muốn đạt được và cách ứng dụng phối hợp các bước để hoàn thành mục tiêu đó.
+Each such action is a use case. A use case describes a goal that an actor wants to achieve and how the application coordinates steps to accomplish that goal.
 
-Ví dụ, ca sử dụng “Đăng ký khóa học” có thể gồm:
+For example, the "Register for Course" use case might include:
 
-1. Nhận yêu cầu đăng ký và danh tính người học.
-2. Tải khóa học và hồ sơ người học.
-3. Kiểm tra người học có quyền đăng ký trong ngữ cảnh hiện tại.
-4. Yêu cầu domain kiểm tra điều kiện đăng ký.
-5. Tạo đăng ký và cập nhật trạng thái liên quan.
-6. Lưu các thay đổi trong một transaction.
-7. Trả kết quả đăng ký cho Controller.
-8. Phát thông tin cần thiết cho các tác vụ tiếp theo sau khi dữ liệu đã được lưu thành công.
+1. Receiving the registration request and the learner's identity.
+2. Loading the course and the learner's profile.
+3. Checking whether the learner has permission to register in the current context.
+4. Asking the domain to validate registration conditions.
+5. Creating the registration and updating related state.
+6. Persisting the changes within a single transaction.
+7. Returning the registration result to the Controller.
+8. Emitting necessary information for follow-up tasks after the data has been successfully committed.
 
-Controller không nên tự viết toàn bộ các bước này. Nếu một endpoint chứa logic tải nhiều repository, kiểm tra trạng thái, thay đổi entity và lưu dữ liệu, nó đang gánh trách nhiệm của use case.
+The Controller should not implement all of these steps on its own. If an endpoint contains logic to load multiple repositories, inspect state, mutate entities, and save data, it is taking on the responsibility of a use case.
 
-Application Service cung cấp một điểm gọi có tên rõ ràng như RegisterForCourse. Controller gọi phương thức đó để thực hiện mục tiêu của người dùng.
+An Application Service provides a clearly named entry point such as `RegisterForCourse`. The Controller invokes that method to fulfill the user's goal.
 
-## 2. Application Service đứng ở đâu trong kiến trúc MVC?
+## 2. Where Does the Application Service Sit in the MVC Architecture?
 
-MVC phân chia trách nhiệm tiếp nhận tương tác, quản lý Model và trình bày View. Trong ứng dụng thực tế, một lớp ứng dụng thường nằm giữa Controller và domain để điều phối ca sử dụng.
+MVC separates the responsibilities of handling interaction, managing the Model, and presenting the View. In a real-world application, an application layer typically sits between the Controller and the domain to coordinate use cases.
 
     Browser / API Client
             |
@@ -53,13 +53,13 @@ MVC phân chia trách nhiệm tiếp nhận tương tác, quản lý Model và t
             v
       Application Service
             |
-            | điều phối use case
+            | orchestrates use case
             +--------------------+
             |                    |
             v                    v
        Domain Model         Repository Port
             |                    |
-            | hành vi             | lưu / tải
+            | behavior           | save / load
             v                    v
        Domain Result       Persistence Adapter
             |                    |
@@ -76,23 +76,23 @@ MVC phân chia trách nhiệm tiếp nhận tương tác, quản lý Model và t
                       v
                 HTML / JSON
 
-Các thành phần có trách nhiệm khác nhau:
+Each component has distinct responsibilities:
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary Responsibility |
 |---|---|
-| Controller | Nhận HTTP request, binding đầu vào, phối hợp bảo mật ở ranh giới và tạo response |
-| Application Service | Điều phối một use case, xác định trình tự gọi, ranh giới transaction và kết quả |
-| Domain Model | Bảo vệ bất biến và thực hiện hành vi nghiệp vụ |
-| Domain Service | Thực hiện quy tắc nghiệp vụ không tự nhiên thuộc về một entity/value object cụ thể |
-| Repository | Cung cấp cách tải và lưu aggregate hoặc dữ liệu theo hợp đồng |
-| Persistence Adapter | Triển khai repository bằng ORM, SQL hoặc hệ thống lưu trữ cụ thể |
-| View / API Serializer | Biến dữ liệu trình bày thành HTML, JSON hoặc representation khác |
+| Controller | Receive HTTP requests, bind input, coordinate security at the boundary, and build responses |
+| Application Service | Orchestrate a use case, determine call sequence, transaction boundaries, and outcomes |
+| Domain Model | Protect invariants and execute business behavior |
+| Domain Service | Execute business rules that do not naturally belong to a specific entity or value object |
+| Repository | Provide a contract to load and save aggregates or data |
+| Persistence Adapter | Implement the repository using an ORM, SQL, or a specific storage system |
+| View / API Serializer | Transform presentation data into HTML, JSON, or another representation |
 
-Application Service thuộc application layer. Nó biết use case cần phối hợp những gì, nhưng không nên phụ thuộc vào chi tiết giao thức HTTP, template engine hoặc câu SQL cụ thể.
+The Application Service belongs to the application layer. It knows what the use case needs to coordinate, but should not depend on HTTP protocol details, a template engine, or specific SQL statements.
 
-### Controller gọi use case thay vì điều phối toàn bộ quy trình
+### The Controller Invokes the Use Case Instead of Orchestrating the Whole Flow
 
-Một Controller có thể ngắn như sau:
+A Controller can be as concise as the following:
 
     @PostMapping("/courses/{courseId}/registrations")
     public String register(
@@ -107,131 +107,131 @@ Một Controller có thể ngắn như sau:
                                 courseId));
 
         redirectAttributes.addFlashAttribute(
-                "message", "Đăng ký thành công");
+                "message", "Registration successful");
 
         return "redirect:/registrations/" + result.registrationId();
     }
 
-Controller lấy ID từ route và danh tính từ security context. Nó chuyển chúng thành command, gọi use case rồi chọn redirect. Nó không tự kiểm tra chỗ trống, thay đổi trạng thái khóa học hoặc ghi repository.
+The Controller extracts the ID from the route and the identity from the security context. It turns them into a command, invokes the use case, and chooses the redirect. It does not check seat availability itself, mutate course state, or write to repositories.
 
-Với API JSON, một Controller khác có thể gọi cùng use case và chuyển kết quả thành response DTO. Như vậy, một hành vi ứng dụng có thể phục vụ nhiều giao diện mà không nhân đôi quy tắc.
+For a JSON API, another Controller can invoke the same use case and map the result into a response DTO. Thus, a single application behavior can serve multiple interfaces without duplicating rules.
 
-## 3. Trách nhiệm của Application Service
+## 3. Responsibilities of an Application Service
 
-Application Service không phải nơi chứa mọi logic. Nó có một tập trách nhiệm tương đối cụ thể.
+An Application Service is not a dumping ground for all logic. It has a fairly specific set of responsibilities.
 
-### Điều phối các bước của use case
+### Orchestrating Use Case Steps
 
-Nó xác định trình tự cần thiết: tải dữ liệu, kiểm tra điều kiện ở cấp ứng dụng, gọi hành vi domain, lưu thay đổi và trả kết quả.
+It determines the required sequence: loading data, checking application-level conditions, invoking domain behavior, persisting changes, and returning a result.
 
-Ví dụ, để tạo đơn hàng, Application Service có thể tải khách hàng, tải các sản phẩm được yêu cầu, gọi domain tạo đơn, lưu đơn và ghi nhận event cần phát sau transaction. Việc tính giá cuối cùng hoặc kiểm tra bất biến của đơn vẫn thuộc domain hoặc thành phần chuyên trách.
+For example, to place an order, an Application Service might load the customer, load the requested products, invoke the domain to create the order, save the order, and record an event to publish after the transaction. Calculating the final price or enforcing order invariants still belongs to the domain or a dedicated component.
 
-### Xác định ranh giới transaction
+### Defining Transaction Boundaries
 
-Một use case thường cần nhiều thao tác persistence được commit cùng nhau. Application Service là nơi tự nhiên để đặt ranh giới transaction, vì nó biết toàn bộ thao tác nào thuộc cùng một mục tiêu nghiệp vụ.
+A use case often requires multiple persistence operations to be committed together. The Application Service is the natural place to define the transaction boundary, because it knows the complete set of operations that belong to the same business goal.
 
-Ví dụ, tạo đăng ký có thể cần lưu Registration và cập nhật số chỗ đã giữ. Nếu hai thay đổi phải cùng thành công hoặc cùng thất bại, chúng cần nằm trong cùng transaction hoặc một cơ chế nhất quán được thiết kế rõ ràng.
+For instance, creating a registration may require saving a `Registration` and updating the reserved seat count. If both changes must succeed or fail together, they must be in the same transaction or an explicitly designed consistency mechanism.
 
-### Điều phối các cổng hạ tầng
+### Coordinating Infrastructure Ports
 
-Application Service có thể gọi repository, cổng thanh toán, cổng gửi thông báo hoặc cổng đọc dữ liệu. Nó nên phụ thuộc vào interface/hợp đồng mà ứng dụng định nghĩa, để phần triển khai cụ thể có thể thay đổi.
+An Application Service may call repositories, payment gateways, notification ports, or data read ports. It should depend on interfaces/contracts defined by the application so that concrete implementations can change.
 
-### Xác định ngữ cảnh người thực hiện và quyền use case
+### Determining Actor Context and Use Case Permissions
 
-Use case thường cần biết ai đang thực hiện hành động. Controller nên lấy danh tính từ principal đã xác thực và truyền actor ID hoặc một context phù hợp. Application Service có thể phối hợp kiểm tra quyền trên tài nguyên hoặc gọi một policy service.
+A use case often needs to know who is performing the action. The Controller should obtain the identity from the authenticated principal and pass an actor ID or an appropriate context. The Application Service can coordinate permission checks on resources or call a policy service.
 
-Không lấy danh tính hoặc vai trò từ một trường request do client tự khai báo rồi tin tưởng giá trị đó.
+Do not take identity or roles from a client-supplied request field and trust that value.
 
-### Trả kết quả có cấu trúc
+### Returning Structured Results
 
-Use case nên trả một kết quả đủ để lớp giao tiếp quyết định phản hồi. Kết quả có thể chứa ID tài nguyên mới, trạng thái hoặc dữ liệu cần cho bước tiếp theo. Không nên trả trực tiếp đối tượng HTTP ResponseEntity từ Application Service vì điều đó làm application layer phụ thuộc Spring MVC.
+A use case should return a result sufficient for the delivery layer to decide on the response. The result may contain the new resource ID, status, or data needed for the next step. Do not return an HTTP `ResponseEntity` directly from an Application Service because that couples the application layer to Spring MVC.
 
-## 4. Những việc Application Service không nên sở hữu
+## 4. What an Application Service Should Not Own
 
-Ranh giới rõ ràng giúp use case dễ thay đổi và kiểm thử.
+Clear boundaries make use cases easier to change and test.
 
-| Việc | Nơi phù hợp hơn |
+| Task | More Suitable Place |
 |---|---|
-| Kiểm tra một đơn hàng có được chuyển trạng thái hay không | Domain Model |
-| Tính quy tắc giá, giảm giá hoặc giới hạn nghiệp vụ | Domain Model / Domain Service |
-| Chuyển chuỗi path thành UUID | Web binding / Controller boundary |
-| Chọn template HTML hoặc status HTTP | Controller / presentation layer |
-| Viết SQL và quản lý mapping ORM | Persistence Adapter |
-| Tạo nội dung email theo mẫu giao diện | Notification Adapter hoặc presentation của thông báo |
-| Quyết định một giao dịch phải commit hay rollback | Application Service và transaction infrastructure |
+| Checking whether an order can transition to a new state | Domain Model |
+| Calculating pricing, discount rules, or business limits | Domain Model / Domain Service |
+| Converting a path string to a UUID | Web binding / Controller boundary |
+| Choosing an HTML template or HTTP status | Controller / presentation layer |
+| Writing SQL and managing ORM mappings | Persistence Adapter |
+| Rendering email content from a UI template | Notification Adapter or notification presentation |
+| Deciding whether a transaction must commit or rollback | Application Service and transaction infrastructure |
 
-Application Service có thể gọi domain để hỏi hoặc yêu cầu thực hiện hành vi, nhưng không nên sao chép quy tắc domain thành một loạt câu if. Nếu quy tắc bị lặp trong nhiều use case, nó sẽ dễ lệch nhau khi chính sách thay đổi.
+An Application Service may query the domain or request it to perform behavior, but should not duplicate domain rules as a chain of `if` statements. If rules are duplicated across multiple use cases, they will easily drift when policies change.
 
-### Application Service và Domain Service
+### Application Service and Domain Service
 
-Tên hai lớp có thể giống nhau nhưng mục đích khác nhau.
+Their names may sound similar, but their purposes differ.
 
-**Application Service** điều phối use case. Nó biết một hành động cần tải aggregate nào, gọi phương thức nào, lưu gì và trả kết quả gì.
+**Application Service** orchestrates a use case. It knows which aggregate an action needs to load, which methods to invoke, what to persist, and what result to return.
 
-**Domain Service** diễn đạt một quy tắc nghiệp vụ không phù hợp tự nhiên với một entity hoặc value object. Nó làm việc với khái niệm domain và không nên điều khiển HTTP hay transaction ứng dụng.
+**Domain Service** expresses a business rule that does not naturally fit an entity or value object. It operates on domain concepts and should not control HTTP or application transactions.
 
-Ví dụ, RegisterForCourse có thể là Application Service. Một RegistrationPolicy có thể là Domain Service nếu quyết định đủ điều kiện đăng ký cần phối hợp nhiều khái niệm domain.
+For example, `RegisterForCourse` can be an Application Service. A `RegistrationPolicy` can be a Domain Service if deciding registration eligibility requires coordinating multiple domain concepts.
 
-### Application Service và Repository
+### Application Service and Repository
 
-Repository cung cấp khả năng tải/lưu aggregate hoặc truy vấn theo hợp đồng. Nó không quyết định use case hoàn chỉnh. Application Service gọi repository theo trình tự cần thiết, còn repository không nên biết Controller hoặc View.
+A Repository provides the ability to load/save aggregates or query according to a contract. It does not decide the complete use case. The Application Service calls the repository in the required sequence, while the repository should not know about Controllers or Views.
 
-### Không biến Application Service thành God Service
+### Do Not Turn an Application Service into a God Service
 
-Một lớp có hàng chục phương thức không liên quan như RegisterCourse, SendInvoice, UpdateProfile, ExportReport và CancelSubscription thường đang gom nhiều use case. Có thể tổ chức theo hành vi hoặc nhóm nghiệp vụ, ví dụ RegistrationService, ProfileService và BillingService.
+A class with dozens of unrelated methods such as `RegisterCourse`, `SendInvoice`, `UpdateProfile`, `ExportReport`, and `CancelSubscription` is usually bundling too many use cases together. You can organize them by action or business capability, such as `RegistrationService`, `ProfileService`, and `BillingService`.
 
-Không cần tạo một service class cho mỗi dòng CRUD nếu nó chỉ chuyển tiếp vô nghĩa. Hãy tạo abstraction khi nó thể hiện một hành vi ứng dụng, điều phối thực sự hoặc ranh giới có giá trị.
+There is no need to create a service class for every CRUD line if it only performs meaningless pass-through forwarding. Create an abstraction when it represents an application behavior, real orchestration, or a valuable boundary.
 
-## 5. Thiết kế command, query và kết quả use case
+## 5. Designing Commands, Queries, and Use Case Results
 
-Command biểu diễn yêu cầu thay đổi trạng thái. Query biểu diễn yêu cầu đọc dữ liệu. Tách hai loại giúp ý định và quyền tác động trở nên rõ ràng.
+A Command represents a request to change state. A Query represents a request to read data. Separating the two clarifies intent and side-effect permissions.
 
 ### Command
 
-Một command nên chứa những dữ liệu cần thiết để thực hiện use case:
+A command should contain the data needed to execute the use case:
 
     public record RegisterForCourseCommand(
             UUID actorId,
             UUID courseId) {
     }
 
-actorId đại diện người đã được xác thực ở ranh giới giao tiếp. courseId là tài nguyên được yêu cầu. Không đưa toàn bộ HTTP request, session hoặc servlet object vào command.
+`actorId` represents the user authenticated at the communication boundary. `courseId` is the requested resource. Do not pass the entire HTTP request, session, or servlet objects into a command.
 
-Command không nên mang các trường mà client không được phép quyết định, chẳng hạn registrationStatus, createdAt hoặc approvedBy.
+A command should not carry fields that the client is not allowed to decide, such as `registrationStatus`, `createdAt`, or `approvedBy`.
 
-### Kết quả
+### Result
 
-Một use case có thể trả result object:
+A use case can return a result object:
 
     public record RegisterForCourseResult(
             UUID registrationId,
             RegistrationStatus status) {
     }
 
-Kết quả không nhất thiết là toàn bộ entity. Nó chỉ cần cung cấp thông tin mà caller cần để hoàn thành phản hồi hoặc luồng điều khiển tiếp theo.
+The result does not have to be the entire entity. It only needs to provide the information the caller needs to complete the response or next control flow.
 
-Nếu thao tác không cần trả dữ liệu, có thể dùng kiểu void hoặc một kết quả đơn giản. Nếu có nhiều kết quả nghiệp vụ dự kiến, có thể biểu diễn bằng kiểu kết quả rõ ràng hoặc exception theo quy ước của ứng dụng.
+If the operation does not need to return data, `void` or a simple result type can be used. If there are multiple expected business outcomes, they can be represented using an explicit result type or exceptions according to application convention.
 
 ### Query
 
-Query có thể được biểu diễn bằng một record riêng:
+A query can be represented by a separate record:
 
     public record GetCourseDetailsQuery(UUID courseId) {
     }
 
-Application Service hoặc query handler gọi một query port và trả một projection/read model. Với thao tác đọc phức tạp, có thể dùng query service riêng để tối ưu truy vấn mà không cần tải toàn bộ aggregate.
+An Application Service or query handler calls a query port and returns a projection/read model. For complex read operations, a dedicated query service can be used to optimize queries without loading the full aggregate.
 
-### Command và Query không phải HTTP DTO
+### Commands and Queries Are Not HTTP DTOs
 
-Một request DTO mô tả hợp đồng mà client gửi. Command/query mô tả yêu cầu nội bộ của application layer. Hai loại có thể giống nhau ở ứng dụng nhỏ, nhưng không bắt buộc phải trùng nhau.
+A request DTO describes the contract sent by the client. A command/query describes the internal request of the application layer. The two may look similar in small applications, but they do not have to be identical.
 
-Ví dụ, request API có thể nhận courseCode dạng chuỗi, Controller parse thành UUID rồi tạo command. Command không cần biết client gửi JSON hay form HTML.
+For example, an API request might accept a string `courseCode`, which the Controller parses into a UUID before creating a command. The command does not need to know whether the client sent JSON or an HTML form.
 
-## 6. Ví dụ Java: use case đăng ký khóa học
+## 6. Java Example: Course Registration Use Case
 
-Ví dụ sau cho thấy Application Service phối hợp repository, domain model và transaction. Các interface là hợp đồng minh họa; implementation thực tế phụ thuộc hệ thống.
+The following example shows an Application Service coordinating repositories, a domain model, and a transaction. Interfaces are illustrative contracts; actual implementations depend on the system.
 
-### Domain model
+### Domain Model
 
     public final class Course {
         private final UUID id;
@@ -267,11 +267,11 @@ Ví dụ sau cho thấy Application Service phối hợp repository, domain mode
         }
     }
 
-Course bảo vệ các điều kiện của chính nó. Bên gọi không thể tăng registeredCount tùy ý; nó phải yêu cầu hành vi registerOne(). Domain model là nơi duy trì bất biến rằng không được đăng ký khi đã đóng hoặc hết chỗ.
+`Course` protects its own conditions. Callers cannot increment `registeredCount` arbitrarily; they must invoke the `registerOne()` behavior. The domain model is where invariants—such as disallowing registration when closed or full—are maintained.
 
-Trong ứng dụng thật, cần xem xét concurrency khi nhiều request đăng ký cùng lúc. Một phép kiểm tra trong bộ nhớ không đủ bảo vệ sức chứa nếu nhiều transaction cùng đọc một số chỗ còn lại và cùng cập nhật. Phần transaction và concurrency sẽ được bàn ở mục sau.
+In a real application, concurrency must be considered when multiple registration requests arrive simultaneously. An in-memory check is not enough to protect capacity if concurrent transactions read the same remaining seats and update together. Transactions and concurrency will be discussed in later sections.
 
-### Repository port
+### Repository Port
 
     public interface CourseRepository {
         Optional<Course> findById(UUID courseId);
@@ -286,9 +286,9 @@ Trong ứng dụng thật, cần xem xét concurrency khi nhiều request đăng
         void save(Registration registration);
     }
 
-Repository interface thể hiện nhu cầu của application/domain. Implementation có thể dùng JPA, JDBC hoặc dịch vụ lưu trữ khác.
+Repository interfaces express the needs of the application/domain. Implementations can use JPA, JDBC, or another storage service.
 
-### Command và result
+### Command and Result
 
     public record RegisterForCourseCommand(
             UUID actorId,
@@ -352,19 +352,19 @@ Repository interface thể hiện nhu cầu của application/domain. Implementa
         }
     }
 
-Đoạn code minh họa cách phân chia trách nhiệm:
+The code illustrates the separation of responsibilities:
 
-- Application Service xác định trình tự thực hiện use case.
-- Access policy kiểm tra quyền trong ngữ cảnh nghiệp vụ.
-- Repository tải dữ liệu cần thiết.
-- Course thực thi bất biến sức chứa và trạng thái mở đăng ký.
-- Registration tạo đối tượng đăng ký hợp lệ.
-- Transaction bao trùm các thay đổi cần commit cùng nhau.
-- Result trả ID và trạng thái cho Controller.
+- The Application Service determines the execution sequence of the use case.
+- The access policy checks permissions in the business context.
+- Repositories load the required data.
+- `Course` enforces capacity and open-registration invariants.
+- `Registration` creates a valid registration object.
+- The transaction wraps the changes that need to commit together.
+- The result returns the ID and status to the Controller.
 
-Ví dụ giả định các repository và domain object tham gia cùng persistence context hoặc được lưu trong cùng transaction manager. Nếu dữ liệu nằm ở nhiều hệ thống độc lập, một transaction cơ sở dữ liệu không thể tự bảo đảm tính nguyên tử xuyên các hệ thống đó; cần thiết kế quy trình phân tán phù hợp.
+This example assumes the repositories and domain objects participate in the same persistence context or are saved within the same transaction manager. If data resides across independent systems, a single database transaction cannot guarantee atomicity across those systems; an appropriate distributed workflow must be designed.
 
-### Controller gọi use case
+### Controller Invoking the Use Case
 
     @PostMapping("/courses/{courseId}/registrations")
     public ResponseEntity<RegistrationResponse> register(
@@ -385,84 +385,84 @@ Ví dụ giả định các repository và domain object tham gia cùng persiste
                 .body(response);
     }
 
-Controller nhận dữ liệu từ HTTP, lấy actor ID từ principal, gọi use case và ánh xạ result thành response DTO. Application Service không cần biết response được trả bằng JSON, HTML hay một client khác.
+The Controller receives data from HTTP, extracts the actor ID from the principal, invokes the use case, and maps the result to a response DTO. The Application Service does not need to know whether the response is returned as JSON, HTML, or to another client.
 
-## 7. Ranh giới transaction thuộc về ca sử dụng
+## 7. Transaction Boundaries Belong to the Use Case
 
-Transaction xác định nhóm thao tác lưu trữ phải được commit hoặc rollback cùng nhau. Ranh giới này thường trùng với một use case hoặc một đơn vị công việc ứng dụng.
+A transaction defines the group of storage operations that must commit or roll back together. This boundary usually coincides with a use case or an application unit of work.
 
-Ví dụ, khi đăng ký khóa học, việc tạo Registration và cập nhật số lượng chỗ đã dùng có thể cần cùng thành công. Nếu chỉ một thao tác được lưu, dữ liệu có thể không nhất quán.
+For example, when registering for a course, creating the `Registration` and updating the used seat count may need to succeed together. If only one operation is persisted, data can become inconsistent.
 
-Với Spring, có thể đặt @Transactional trên phương thức Application Service:
+With Spring, `@Transactional` can be placed on the Application Service method:
 
     @Transactional
     public RegisterForCourseResult execute(
             RegisterForCourseCommand command) {
-        // tải aggregate, gọi domain, lưu thay đổi
+        // load aggregates, invoke domain, persist changes
     }
 
-Điều này giúp Controller không phải quản lý transaction. Controller chỉ gọi use case; application layer quyết định phạm vi công việc.
+This frees the Controller from managing transactions. The Controller only invokes the use case; the application layer decides the scope of work.
 
-### Chọn phạm vi transaction
+### Choosing the Transaction Scope
 
-Transaction nên bao trùm các thao tác persistence cần nhất quán. Transaction quá nhỏ có thể để lại trạng thái dở dang; transaction quá lớn có thể giữ khóa lâu, làm giảm thông lượng và tăng khả năng xung đột.
+A transaction should cover the persistence operations that require consistency. A transaction that is too small can leave partial state; a transaction that is too large holds locks longer, reduces throughput, and increases contention.
 
-Tránh giữ transaction mở trong khi:
+Avoid keeping a transaction open while:
 
-- Chờ người dùng nhập dữ liệu.
-- Gửi email qua mạng.
-- Gọi một API bên ngoài có thời gian phản hồi khó dự đoán.
-- Chờ một tác vụ nền hoàn tất.
-- Trả response và chờ client xử lý.
+- Waiting for user input.
+- Sending an email over the network.
+- Calling an external API with unpredictable response times.
+- Waiting for a background task to complete.
+- Returning a response and waiting for the client to process it.
 
-Hãy hoàn thành phần cập nhật dữ liệu cần thiết trong transaction, sau đó xử lý tác dụng phụ theo cơ chế phù hợp.
+Complete the necessary data updates within the transaction, then handle side effects using an appropriate mechanism.
 
-### Rollback và exception
+### Rollback and Exceptions
 
-Trong Spring, quy tắc rollback mặc định của @Transactional thường rollback với unchecked exception và Error; checked exception không tự động rollback nếu không cấu hình. Nếu use case dùng checked exception để biểu diễn lỗi cần rollback, cần khai báo rollbackFor hoặc chọn kiểu exception phù hợp.
+In Spring, the default rollback rules for `@Transactional` roll back on unchecked exceptions and `Error`; checked exceptions do not automatically trigger rollback unless configured. If a use case uses a checked exception to represent an error that requires rollback, declare `rollbackFor` or choose an appropriate exception type.
 
-Không bắt exception rồi nuốt nó bên trong transaction nếu thao tác đã thất bại. Khi exception bị xử lý và phương thức kết thúc bình thường, transaction có thể commit nếu không được đánh dấu rollback-only. Hãy định nghĩa rõ lỗi nào làm rollback và lỗi nào là kết quả nghiệp vụ dự kiến.
+Do not catch and swallow an exception inside a transaction if the operation has failed. When an exception is handled and the method finishes normally, the transaction may commit unless marked rollback-only. Clearly define which errors trigger a rollback and which are expected business outcomes.
 
-### Transaction không thay thế bất biến
+### Transactions Do Not Replace Invariants
 
-Ràng buộc database như unique constraint, foreign key và check constraint vẫn quan trọng. Domain model bảo vệ quy tắc ở cấp đối tượng; transaction bảo đảm nhóm thay đổi có tính nguyên tử; database constraint bảo vệ dữ liệu ngay cả khi có nhiều tiến trình cùng truy cập.
+Database constraints such as unique constraints, foreign keys, and check constraints remain important. The domain model protects rules at the object level; transactions guarantee atomicity for a group of changes; database constraints protect data even when multiple processes access it concurrently.
 
-## 8. Xử lý cạnh tranh và tính nhất quán
+## 8. Handling Concurrency and Consistency
 
-Nhiều request có thể thực hiện cùng một use case đồng thời. Ví dụ, chỉ còn một chỗ trong khóa học nhưng hai người học cùng đăng ký gần như cùng lúc.
+Multiple requests can execute the same use case concurrently. For instance, only one seat remains in a course while two learners attempt to register at nearly the same time.
 
-Nếu hai transaction cùng đọc registeredCount = 9 với capacity = 10, cả hai có thể thấy còn chỗ và cùng tăng lên 10 hoặc ghi đè lẫn nhau tùy cách lưu. Quy tắc trong một entity được tải riêng không tự giải quyết race condition.
+If two transactions both read `registeredCount = 9` with `capacity = 10`, both may see an available seat and increment to 10 or overwrite each other depending on how saves are performed. Checking a rule in a separately loaded entity does not by itself resolve race conditions.
 
-Một số cơ chế thường dùng:
+Common mechanisms include:
 
-- Optimistic locking với version column để phát hiện cập nhật xung đột.
-- Pessimistic locking khi cần khóa bản ghi trong lúc xử lý.
-- Atomic update hoặc câu lệnh có điều kiện ở database.
-- Unique constraint để ngăn đăng ký trùng.
-- Retry có giới hạn khi xung đột có thể giải quyết bằng thử lại.
+- Optimistic locking with a version column to detect conflicting updates.
+- Pessimistic locking when records must be locked during processing.
+- Atomic updates or conditional statements at the database level.
+- Unique constraints to prevent duplicate registrations.
+- Bounded retries when conflicts can be resolved by retrying.
 
-Ví dụ entity JPA có thể dùng:
+For example, a JPA entity can use:
 
     @Version
     private long version;
 
-Nếu hai transaction cập nhật cùng một phiên bản, một transaction có thể thất bại với optimistic locking exception. Application Service hoặc tầng xử lý lỗi có thể ánh xạ xung đột thành kết quả phù hợp, hoặc retry nếu thao tác an toàn và chính sách cho phép.
+If two transactions update the same version, one transaction can fail with an optimistic locking exception. The Application Service or error-handling layer can map the conflict to an appropriate outcome, or retry if the operation is safe and policy allows.
 
-Không nên tự động retry mọi use case. Nếu lệnh có tác dụng phụ bên ngoài hoặc không idempotent, retry có thể tạo kết quả trùng lặp. Cần hiểu transaction đã commit đến đâu và thiết kế idempotency phù hợp.
+Do not automatically retry every use case. If an operation has external side effects or is not idempotent, retrying can produce duplicate outcomes. Understand how far the transaction has committed and design idempotency accordingly.
 
-## 9. Điều phối tác dụng phụ: email, message và sự kiện
+## 9. Coordinating Side Effects: Email, Messages, and Events
 
-Một use case có thể cần gửi email xác nhận, phát event hoặc gọi hệ thống khác. Đây là các tác dụng phụ (side effects), và thời điểm thực hiện rất quan trọng.
+A use case may need to send a confirmation email, publish an event, or call another system. These are side effects, and their timing is critical.
 
-### Không gửi email trước khi dữ liệu commit
+### Do Not Send Email Before Data Commits
 
-Nếu email được gửi trong khi transaction vẫn có thể rollback, người nhận có thể nhận xác nhận cho một đăng ký chưa được lưu. Gọi dịch vụ bên ngoài trong transaction cũng kéo dài thời gian giữ kết nối và khóa.
+If an email is sent while the transaction can still roll back, the recipient may receive confirmation for a registration that was never saved. Calling external services inside a transaction also prolongs connection and lock hold times.
 
-Một cách đơn giản là thực hiện sau khi transaction commit thông qua callback hoặc event listener phù hợp. Tuy nhiên, callback trong bộ nhớ có thể mất event nếu tiến trình dừng ngay sau commit nhưng trước khi gửi.
+A simple approach is to execute side effects after transaction commit via an appropriate callback or event listener. However, in-memory callbacks can lose events if the process crashes right after commit but before sending.
 
 ### Transactional Outbox
 
-Khi cần độ tin cậy cao, có thể ghi một bản ghi outbox trong cùng transaction với thay đổi nghiệp vụ. Một worker đọc outbox rồi gửi message đến broker hoặc adapter bên ngoài.
+When high reliability is required, an outbox record can be written in the same transaction as the business change. A worker reads the outbox and sends messages to the broker or external adapter.
 
     Application Service
           |
@@ -486,68 +486,68 @@ Khi cần độ tin cậy cao, có thể ghi một bản ghi outbox trong cùng 
           v               v
       Email Adapter   Analytics
 
-Vì business data và outbox record được lưu cùng transaction, ứng dụng không tạo trạng thái “đã đăng ký nhưng không có event cần phát” chỉ vì process dừng giữa hai thao tác. Worker có thể gửi lại nếu gặp lỗi.
+Because business data and the outbox record are saved in the same transaction, the application will not end up in a state of "registered without an event to publish" just because the process stopped between the two operations. The worker can retry if an error occurs.
 
-Outbox thường cung cấp giao nhận ít nhất một lần, nên consumer cần xử lý message trùng một cách idempotent. Cần theo dõi retry, dead-letter hoặc trạng thái lỗi để không làm mất thông báo âm thầm.
+An outbox typically provides at-least-once delivery, so consumers must process duplicate messages idempotently. Retries, dead-letter queues, or failure states must be monitored so notifications are not silently dropped.
 
-### Domain event và integration event
+### Domain Events and Integration Events
 
-Domain event diễn đạt một điều có ý nghĩa trong miền, ví dụ RegistrationCompleted. Integration event là hợp đồng được công bố để hệ thống khác nhận. Hai loại có thể liên quan nhưng không nhất thiết giống nhau: integration event thường cần schema ổn định, versioning và tránh lộ cấu trúc domain nội bộ.
+A domain event expresses something meaningful within the domain, such as `RegistrationCompleted`. An integration event is a published contract for other systems to consume. The two may be related but do not have to be identical: integration events typically require stable schemas, versioning, and avoiding exposure of internal domain structures.
 
-Application Service có thể thu thập domain event sau khi hành vi domain chạy, rồi chuyển chúng sang cơ chế phát sự kiện. Domain model không cần biết broker hoặc email provider cụ thể.
+An Application Service can collect domain events after domain behavior executes and forward them to the event-publishing mechanism. The domain model does not need to know about a specific broker or email provider.
 
-## 10. Idempotency cho các thao tác có thể gửi lại
+## 10. Idempotency for Retryable Operations
 
-HTTP client có thể gửi lại request do timeout, mất kết nối hoặc người dùng nhấn nút nhiều lần. Một use case tạo dữ liệu như thanh toán hoặc đăng ký cần xem xét việc xử lý lặp.
+HTTP clients may resend requests due to timeouts, dropped connections, or users clicking a button multiple times. A data-creating use case such as payment or registration must consider duplicate handling.
 
-Idempotency có nghĩa thực hiện cùng một yêu cầu nhiều lần vẫn tạo ra hiệu ứng nghiệp vụ tương đương với một lần, theo hợp đồng đã định nghĩa.
+Idempotency means executing the same request multiple times produces the same business effect as executing it once, according to the defined contract.
 
-Một số cách thực hiện:
+Some implementation approaches:
 
-- Client gửi idempotency key cho một thao tác tạo hoặc thanh toán.
-- Server lưu key cùng kết quả xử lý trong một phạm vi người dùng/use case.
-- Unique constraint ngăn tạo hai bản ghi trùng theo khóa nghiệp vụ.
-- Khi nhận lại key đã xử lý, server trả lại kết quả đã lưu thay vì tạo tác dụng phụ lần nữa.
+- The client sends an idempotency key for a creation or payment operation.
+- The server stores the key along with the processing outcome within a user/use-case scope.
+- Unique constraints prevent creating two duplicate records for the same business key.
+- When receiving a key that has already been processed, the server returns the stored result instead of producing side effects again.
 
-Không phải mọi thao tác đều cần idempotency key. PUT và DELETE có semantics idempotent theo HTTP, nhưng implementation vẫn cần bảo đảm hành vi phù hợp. POST thường không mặc nhiên idempotent, nên các thao tác quan trọng cần hợp đồng rõ về retry và duplicate request.
+Not every operation requires an idempotency key. `PUT` and `DELETE` have idempotent semantics in HTTP, though the implementation still needs to ensure appropriate behavior. `POST` is typically not idempotent by default, so critical operations need an explicit contract for retries and duplicate requests.
 
-## 11. Xử lý lỗi ở application layer và ánh xạ ở Controller
+## 11. Error Handling in the Application Layer and Mapping in the Controller
 
-Application Service nên diễn đạt lỗi của use case bằng exception hoặc result có ý nghĩa trong ứng dụng, không trả status HTTP trực tiếp.
+An Application Service should express use case errors using meaningful application exceptions or results, rather than returning HTTP status codes directly.
 
-Ví dụ các lỗi có thể gồm:
+Example errors may include:
 
-- CourseNotFoundException: khóa học không tồn tại.
-- RegistrationClosedException: đợt đăng ký đã đóng.
-- CourseFullException: không còn chỗ.
-- DuplicateRegistrationException: người học đã đăng ký.
-- AccessDeniedException hoặc một lỗi quyền chuyên biệt: actor không được phép thực hiện thao tác.
+- `CourseNotFoundException`: the course does not exist.
+- `RegistrationClosedException`: the registration period is closed.
+- `CourseFullException`: no seats remain.
+- `DuplicateRegistrationException`: the learner is already registered.
+- `AccessDeniedException` or a dedicated authorization error: the actor is not permitted to perform the operation.
 
-Controller hoặc exception advice ánh xạ chúng sang representation phù hợp:
+The Controller or exception advice maps them to appropriate representations:
 
-| Lỗi ứng dụng | API thường trả | Giao diện HTML có thể xử lý |
+| Application Error | Typical API Response | HTML UI Handling |
 |---|---|---|
-| Không tìm thấy khóa học | 404 Not Found | Trang 404 hoặc thông báo không tìm thấy |
-| Đăng ký đã đóng | 409 Conflict hoặc mã lỗi theo hợp đồng | Hiển thị lý do và trạng thái khóa học |
-| Hết chỗ | 409 Conflict | Thông báo khóa học đã đủ người |
-| Đăng ký trùng | 409 Conflict hoặc trả kết quả hiện có theo chính sách | Điều hướng đến đăng ký hiện tại |
-| Không đủ quyền | 403 Forbidden hoặc 404 theo chính sách tiết lộ | Trang không có quyền hoặc trang đăng nhập |
+| Course not found | 404 Not Found | 404 page or not-found message |
+| Registration closed | 409 Conflict or error code per contract | Display reason and course status |
+| Course full | 409 Conflict | Inform that the course is full |
+| Duplicate registration | 409 Conflict or return existing result per policy | Redirect to existing registration |
+| Insufficient permissions | 403 Forbidden or 404 per disclosure policy | Access denied page or login page |
 
-Lỗi validation cấu trúc thường được xử lý tại ranh giới request trước khi use case được gọi. Lỗi nghiệp vụ chỉ xuất hiện sau khi application/domain kiểm tra trạng thái thực tế.
+Structural validation errors are usually handled at the request boundary before the use case is invoked. Business errors arise only after the application/domain checks actual state.
 
-Không đưa stack trace, câu SQL hoặc thông tin nội bộ vào response. Có thể ghi log với correlation ID để hỗ trợ điều tra.
+Do not include stack traces, SQL statements, or internal details in responses. You can log them with a correlation ID to assist investigation.
 
-### Result type hay exception?
+### Result Type or Exception?
 
-Nếu một kết quả là nhánh bình thường của use case, chẳng hạn “đã đăng ký trước đó” và API muốn trả lại đăng ký hiện có, có thể biểu diễn bằng result type. Nếu thao tác vi phạm điều kiện khiến mục tiêu không thể hoàn thành, exception chuyên biệt cũng có thể phù hợp.
+If an outcome is a normal branch of the use case—such as "already registered previously" and the API wants to return the existing registration—it can be represented by a result type. If the operation violates a precondition making it impossible to complete the goal, a dedicated exception may also be appropriate.
 
-Hãy chọn một quy ước nhất quán. Tránh dùng exception cho mọi nhánh điều khiển thông thường nếu result object làm ý định rõ ràng hơn; cũng tránh tạo một cấu trúc Result quá phức tạp cho một use case đơn giản.
+Choose a consistent convention. Avoid using exceptions for every normal control-flow branch if a result object makes intent clearer; also avoid building an overly complex `Result` structure for a simple use case.
 
-## 12. Read use case và query service
+## 12. Read Use Cases and Query Services
 
-Không phải mọi use case đều thay đổi dữ liệu. Các thao tác đọc như xem chi tiết đơn hàng, tìm kiếm khóa học hoặc xem lịch sử đăng ký cũng có thể được tổ chức thành query service.
+Not every use case mutates data. Read operations such as viewing order details, searching courses, or viewing registration history can also be organized as query services.
 
-Ví dụ:
+For example:
 
     public record GetRegistrationDetailsQuery(
             UUID actorId,
@@ -586,25 +586,25 @@ Ví dụ:
         }
     }
 
-Query service có thể trả projection được tối ưu cho màn hình hoặc API. Nó không nhất thiết phải tải aggregate đầy đủ nếu chỉ cần một số trường để hiển thị.
+A query service can return a projection optimized for a screen or API. It does not necessarily have to load the full aggregate if only a few fields are needed for display.
 
 ### Command–Query Responsibility Segregation (CQRS)
 
-Một số hệ thống tách mô hình ghi và mô hình đọc rõ ràng hơn. Đây là hướng tiếp cận CQRS: command model xử lý thay đổi trạng thái, query model tối ưu cho việc đọc. CQRS không bắt buộc với mọi ứng dụng MVC và không đồng nghĩa phải dùng hai database hoặc message broker.
+Some systems separate the write model and read model more explicitly. This is the CQRS approach: the command model handles state changes, while the query model is optimized for reads. CQRS is not mandatory for every MVC application and does not imply using two databases or a message broker.
 
-Ở ứng dụng nhỏ, cùng một domain model và database có thể phục vụ cả đọc và ghi. Hãy chỉ tách mô hình khi nhu cầu truy vấn, hiệu năng hoặc mức độ phức tạp thực sự yêu cầu.
+In small applications, the same domain model and database can serve both reads and writes. Only separate the models when query requirements, performance, or complexity genuinely demand it.
 
-## 13. Application Service trong MVC và API
+## 13. Application Services in MVC and APIs
 
-Một ca sử dụng có thể được gọi từ nhiều adapter:
+A use case can be invoked from multiple adapters:
 
-- Controller server-side nhận form HTML.
-- REST Controller nhận JSON.
-- Consumer nhận message từ broker.
-- Tác vụ nền chạy theo lịch.
-- CLI hoặc công cụ quản trị nội bộ.
+- Server-side Controllers receiving HTML forms.
+- REST Controllers receiving JSON.
+- Consumers receiving messages from a broker.
+- Scheduled background jobs.
+- CLIs or internal admin tools.
 
-Tất cả có thể gọi cùng Application Service nếu semantics của use case giống nhau. Mỗi adapter chịu trách nhiệm chuyển dữ liệu đầu vào thành command và ánh xạ result thành hình thức phản hồi riêng.
+All of them can invoke the same Application Service if the use case semantics are the same. Each adapter is responsible for converting input data into a command and mapping the result into its own response format.
 
     HTML Form Controller ----\
                               \
@@ -612,17 +612,17 @@ Tất cả có thể gọi cùng Application Service nếu semantics của use c
                               /
     Message Consumer --------/
 
-Use case không nên biết caller là trình duyệt, mobile app hay message consumer. Điều này giúp tái sử dụng hành vi ứng dụng mà không kéo phụ thuộc giao thức vào application layer.
+The use case should not know whether the caller is a browser, mobile app, or message consumer. This allows application behavior to be reused without pulling protocol dependencies into the application layer.
 
-Tuy nhiên, không nên ép mọi adapter dùng cùng DTO. Form object, request JSON và message schema có thể có cấu trúc, versioning và quy tắc tương thích khác nhau. Hãy chuyển chúng thành command nội bộ rõ ràng.
+However, do not force every adapter to use the same DTO. Form objects, JSON requests, and message schemas may have different structures, versioning, and compatibility rules. Translate them into explicit internal commands.
 
-## 14. Kiểm thử Application Service
+## 14. Testing Application Services
 
-Vì Application Service không nên phụ thuộc HTTP hoặc template, có thể kiểm thử use case mà không cần khởi động web server.
+Because an Application Service should not depend on HTTP or templates, use cases can be tested without starting a web server.
 
-### Unit test với fake hoặc mock port
+### Unit Testing with Fake or Mock Ports
 
-Có thể dùng fake repository trong bộ nhớ hoặc mock để kiểm tra trình tự và kết quả. Ví dụ:
+In-memory fake repositories or mocks can be used to verify the sequence and outcome. For example:
 
     @Test
     void registersStudentWhenCourseHasCapacity() {
@@ -653,85 +653,85 @@ Có thể dùng fake repository trong bộ nhớ hoặc mock để kiểm tra tr
                 studentId));
     }
 
-Đây là ví dụ minh họa; fake repository và policy cần được triển khai trong test. Test tập trung vào kết quả use case, không cần kiểm tra HTTP status hoặc nội dung HTML.
+This is an illustrative example; fake repositories and policies need to be implemented in tests. The test focuses on the use case outcome without needing to check HTTP statuses or HTML content.
 
-### Các trường hợp cần kiểm thử
+### Cases to Test
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Khóa học tồn tại và còn chỗ | Đăng ký được tạo và trạng thái được cập nhật |
-| Khóa học không tồn tại | Trả lỗi không tìm thấy; không lưu đăng ký |
-| Đăng ký đã đóng | Domain từ chối; không có thay đổi |
-| Khóa học đã đầy | Domain từ chối; số chỗ không vượt capacity |
-| Người học đã đăng ký | Không tạo bản ghi trùng |
-| Actor không có quyền | Use case từ chối trước khi thay đổi dữ liệu |
-| Lỗi khi lưu | Transaction rollback theo cấu hình |
-| Request lặp với cùng idempotency key | Không tạo hiệu ứng nghiệp vụ trùng |
-| Lỗi khi phát thông báo | Dữ liệu đã commit và outbox/retry xử lý theo chính sách |
+| Course exists and has seats | Registration is created and state is updated |
+| Course does not exist | Not-found error is raised; no registration is saved |
+| Registration is closed | Domain rejects; no changes are made |
+| Course is full | Domain rejects; seat count does not exceed capacity |
+| Learner already registered | No duplicate record is created |
+| Actor lacks permission | Use case rejects before mutating data |
+| Save failure | Transaction rolls back as configured |
+| Repeated request with same idempotency key | No duplicate business effect is produced |
+| Notification failure | Data is committed and outbox/retry handles per policy |
 
-### Integration test
+### Integration Testing
 
-Unit test không chứng minh transaction, ORM mapping, unique constraint hoặc locking hoạt động như dự kiến. Có thể bổ sung integration test với database phù hợp để kiểm tra:
+Unit tests do not prove that transactions, ORM mappings, unique constraints, or locking behave as expected. Integration tests with an appropriate database can be added to verify:
 
-- Transaction commit và rollback.
+- Transaction commit and rollback.
 - Optimistic/pessimistic locking.
-- Unique constraint chống đăng ký trùng.
-- Outbox record được ghi cùng dữ liệu nghiệp vụ.
-- Query projection trả dữ liệu đúng.
-- Cấu hình Spring transaction manager thực tế.
+- Unique constraints preventing duplicate registrations.
+- Outbox records written alongside business data.
+- Query projections returning accurate data.
+- Actual Spring transaction manager configuration.
 
-### Controller test
+### Controller Testing
 
-Controller test xác nhận HTTP contract: request được bind đúng, use case được gọi, status/redirect/body phù hợp. Không cần lặp lại toàn bộ quy tắc nghiệp vụ trong Controller test.
+Controller tests verify the HTTP contract: requests are bound properly, the use case is invoked, and status/redirect/body are appropriate. There is no need to repeat all business rules in Controller tests.
 
-Tách lớp kiểm thử giúp khi một test thất bại, nhóm phát triển xác định được vấn đề nằm ở use case, adapter web hay persistence.
+Separating test layers helps the team pinpoint whether a failure lies in the use case, web adapter, or persistence layer.
 
-## 15. Dấu hiệu Application Service đang được thiết kế sai
+## 15. Signs an Application Service Is Poorly Designed
 
-Hãy xem xét refactor khi:
+Consider refactoring when:
 
-- Controller trực tiếp gọi nhiều repository và tự phối hợp transaction.
-- Application Service chứa phép tính và quy tắc nghiệp vụ đáng lẽ thuộc domain.
-- Domain model chỉ có getter/setter còn mọi quyết định nằm trong service.
-- Một service duy nhất chứa các use case không liên quan.
-- Application Service trả ResponseEntity, tên template hoặc kiểu HTTP.
-- Use case nhận HttpServletRequest, HttpSession hoặc đối tượng framework web.
-- Transaction kéo dài qua lời gọi mạng hoặc thao tác chờ lâu.
-- Email được gửi trước khi dữ liệu commit.
-- Một thao tác quan trọng có thể bị thực hiện lặp mà không có chính sách idempotency.
-- Unit test cần khởi động database và web server cho mọi trường hợp.
+- The Controller directly calls multiple repositories and coordinates transactions itself.
+- The Application Service contains calculations and business rules that belong in the domain.
+- The domain model only has getters/setters while all decisions live in the service.
+- A single service contains unrelated use cases.
+- The Application Service returns `ResponseEntity`, template names, or HTTP types.
+- The use case accepts `HttpServletRequest`, `HttpSession`, or web framework objects.
+- Transactions stay open across network calls or long-waiting operations.
+- Emails are sent before data commits.
+- A critical operation can be executed repeatedly without an idempotency policy.
+- Unit tests require starting a database and web server for every scenario.
 
-Một quy trình refactor:
+A refactoring workflow:
 
-1. Ghi lại mục tiêu và các bước của use case.
-2. Tách dữ liệu đầu vào thành command/query.
-3. Chuyển quy tắc nghiệp vụ về entity, value object hoặc domain service.
-4. Định nghĩa repository/gateway port theo nhu cầu của use case.
-5. Đặt transaction quanh phần thay đổi dữ liệu cần nhất quán.
-6. Chuyển tác dụng phụ sang cơ chế sau commit hoặc outbox nếu cần độ tin cậy.
-7. Trả result nội bộ, để Controller ánh xạ thành HTTP hoặc View.
-8. Viết unit test cho use case và integration test cho transaction/persistence.
+1. Document the goal and steps of the use case.
+2. Extract input data into commands/queries.
+3. Move business rules back into entities, value objects, or domain services.
+4. Define repository/gateway ports according to the needs of the use case.
+5. Place transactions around data modifications that require consistency.
+6. Move side effects to post-commit mechanisms or an outbox when reliability is needed.
+7. Return internal results and let the Controller map them to HTTP or a View.
+8. Write unit tests for the use case and integration tests for transactions/persistence.
 
-Không đánh giá Application Service chỉ bằng số dòng hoặc số dependency. Hãy xem nó có diễn đạt được một mục tiêu ứng dụng rõ ràng và điều phối các bước đúng ranh giới hay không.
+Do not judge an Application Service solely by line count or dependency count. Evaluate whether it expresses a clear application goal and coordinates steps within the right boundaries.
 
-## 16. Checklist khi thiết kế một Application Service
+## 16. Checklist When Designing an Application Service
 
-Trước khi hoàn tất một use case, hãy kiểm tra:
+Before completing a use case, verify:
 
-- Tên lớp/phương thức diễn đạt một hành động ứng dụng cụ thể.
-- Input command/query chỉ chứa dữ liệu cần thiết.
-- Actor identity lấy từ ngữ cảnh đã xác thực.
-- Quy tắc nghiệp vụ được thực thi bởi domain model hoặc domain service.
-- Repository được gọi qua hợp đồng phù hợp.
-- Transaction bao trùm đúng các thay đổi cần nguyên tử.
-- Tác dụng phụ không làm transaction kéo dài hoặc gửi thông báo trước commit.
-- Có chính sách concurrency và idempotency phù hợp với rủi ro thao tác.
-- Lỗi ứng dụng không phụ thuộc status HTTP.
-- Result không phụ thuộc View template hoặc response framework.
-- Có unit test cho use case và integration test cho các hành vi persistence quan trọng.
+- Class/method names express a specific application action.
+- Input commands/queries contain only necessary data.
+- Actor identity is obtained from an authenticated context.
+- Business rules are enforced by the domain model or domain service.
+- Repositories are invoked through appropriate contracts.
+- Transactions wrap the exact changes that require atomicity.
+- Side effects do not prolong transactions or send notifications before commit.
+- Concurrency and idempotency policies match the operation's risk.
+- Application errors do not depend on HTTP status codes.
+- Results do not depend on View templates or response frameworks.
+- Unit tests cover the use case and integration tests cover critical persistence behaviors.
 
-## Kết luận
+## Conclusion
 
-Application Service điều phối một ca sử dụng: nó nhận command hoặc query, tải dữ liệu cần thiết, phối hợp quyền truy cập, gọi hành vi domain, quản lý ranh giới transaction và trả kết quả cho caller. Trong MVC, Controller chuyển request thành lời gọi use case; View hoặc API adapter chuyển kết quả thành representation phù hợp.
+An Application Service orchestrates a use case: it accepts a command or query, loads required data, coordinates access control, invokes domain behavior, manages transaction boundaries, and returns a result to the caller. In MVC, the Controller translates requests into use case calls; the View or API adapter transforms results into appropriate representations.
 
-Application Service không thay thế Domain Model, Repository hay Controller. Nó kết nối các thành phần đó theo một trình tự có ý nghĩa. Khi ranh giới được giữ rõ, quy tắc nghiệp vụ có một nơi sở hữu, transaction có phạm vi dễ hiểu, tác dụng phụ được kiểm soát và use case có thể kiểm thử độc lập với giao diện web.
+An Application Service does not replace the Domain Model, Repository, or Controller. It connects those components in a meaningful sequence. When boundaries are kept clear, business rules have an owner, transactions have understandable scopes, side effects are controlled, and use cases can be tested independently of the web interface.

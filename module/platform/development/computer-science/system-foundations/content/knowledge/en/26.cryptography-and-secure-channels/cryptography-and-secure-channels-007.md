@@ -1,96 +1,96 @@
-# Nguồn ngẫu nhiên mật mã và hậu quả của việc tái sử dụng nonce
+# Cryptographic Randomness Sources and Consequences of Nonce Reuse
 
-## 1. Vì sao hệ thống mật mã cần ngẫu nhiên tốt?
+## 1. Why Do Cryptographic Systems Need Good Randomness?
 
-Mật mã hiện đại dựa vào những giá trị mà kẻ tấn công không thể đoán trước hoặc kiểm soát. Khóa bí mật cần đủ khó đoán; nonce và IV phải đáp ứng yêu cầu riêng của từng chế độ mã hóa; token phiên, challenge xác thực và salt cũng cần được tạo theo mục đích cụ thể.
+Modern cryptography relies on values that attackers cannot predict or control. Secret keys must be sufficiently unpredictable; nonces and IVs must satisfy the specific requirements of each encryption mode; session tokens, authentication challenges, and salts also need purpose-specific generation.
 
-Một chương trình có thể chạy đúng về mặt cú pháp nhưng vẫn mất an toàn nếu tạo khóa từ timestamp, dùng bộ sinh số giả ngẫu nhiên thông thường hoặc tái sử dụng nonce dưới cùng một khóa. Những lỗi này thường không làm ứng dụng dừng ngay. Chúng có thể khiến dữ liệu bị lộ hoặc cho phép kẻ tấn công giả mạo thông điệp mà hệ thống vẫn chấp nhận.
+A program may run without syntax errors yet still be insecure if it derives keys from timestamps, uses an ordinary pseudo-random number generator, or reuses a nonce under the same key. These bugs rarely crash the application immediately. Instead, they can leak data or allow attackers to forge messages that the system still accepts.
 
-Hai khái niệm cần phân biệt:
+Two concepts must be distinguished:
 
-- **Nguồn ngẫu nhiên mật mã** cung cấp đầu vào khó dự đoán cho bộ sinh số ngẫu nhiên an toàn.
-- **Nonce (number used once)** là giá trị được dùng trong một lần mã hóa hoặc một giao thức. Với nhiều chế độ AEAD, nonce không cần bí mật nhưng phải duy nhất dưới cùng một khóa.
+- **Cryptographic randomness sources** supply unpredictable inputs to secure random number generators.
+- **Nonce (number used once)** is a value used in a single encryption or protocol run. For many AEAD modes, a nonce need not be secret yet must be unique under the same key.
 
-Chủ đề thuộc chương Mật mã và kênh an toàn của Computer Science System Foundations. Nó kết nối entropy, CSPRNG, quản lý khóa, mã hóa có xác thực và thiết kế giao thức để giải thích vì sao chất lượng ngẫu nhiên và tính duy nhất của nonce là điều kiện an toàn ở cấp hệ thống.
+This topic belongs to the Cryptography and Secure Channels chapter of Computer Science System Foundations. It connects entropy, CSPRNGs, key management, authenticated encryption, and protocol design to explain why randomness quality and nonce uniqueness are system-level security prerequisites.
 
-## 2. Ngẫu nhiên thật, entropy và khả năng dự đoán
+## 2. True Randomness, Entropy, and Predictability
 
-Một nguồn vật lý có thể tạo ra biến thiên khó dự đoán từ các hiện tượng như nhiễu điện tử, jitter thời gian, sự kiện phần cứng hoặc hoạt động của thiết bị. Hệ điều hành thu thập nhiều nguồn như vậy, đánh giá và trộn chúng vào trạng thái ngẫu nhiên nội bộ.
+Physical sources can generate unpredictable variation from phenomena such as electronic noise, timing jitter, hardware events, or device activity. The operating system collects many such sources, evaluates them, and mixes them into its internal random state.
 
-**Entropy** trong ngữ cảnh này mô tả mức độ bất định của một giá trị đối với người quan sát. Không thể kết luận một chuỗi có entropy cao chỉ vì nó trông lộn xộn hoặc có nhiều ký tự khác nhau. Nếu kẻ tấn công biết thuật toán và trạng thái khởi tạo, chuỗi có vẻ ngẫu nhiên vẫn có thể dự đoán được.
+**Entropy** in this context describes a value's uncertainty to an observer. You cannot conclude a string has high entropy merely because it looks scrambled or contains varied characters. If an attacker knows the algorithm and initial state, an apparently random sequence can still be predictable.
 
-### 2.1. Entropy không giống độ dài
+### 2.1. Entropy Is Not Length
 
-Một chuỗi 256 bit không tự động chứa 256 bit entropy. Ví dụ:
+A 256-bit string does not automatically contain 256 bits of entropy. For example:
 
-- Timestamp được biểu diễn bằng 256 bit vẫn chỉ có số khả năng nhỏ nếu thời điểm tạo nằm trong một khoảng hẹp.
-- PID, số thứ tự request hoặc địa chỉ MAC có thể có độ dài lớn nhưng phần lớn giá trị có thể đoán được.
-- Một giá trị lấy từ CSPRNG đã được khởi tạo tốt có thể khó dự đoán dù người dùng không quan sát thấy nguồn vật lý trực tiếp.
+- A timestamp encoded in 256 bits still has only a small set of possibilities if creation time falls in a narrow window.
+- A PID, request sequence number, or MAC address can be long yet mostly predictable.
+- A value drawn from a properly initialized CSPRNG can be unpredictable even when the user does not directly observe a physical source.
 
-Độ dài biểu diễn, số lượng giá trị có thể có và entropy thực tế là các khái niệm khác nhau.
+Representation length, number of possible values, and actual entropy are distinct concepts.
 
-### 2.2. Nguồn entropy ở cấp hệ điều hành
+### 2.2. OS-Level Entropy Sources
 
-Hệ điều hành có thể thu thập biến thiên từ nhiều nguồn phần cứng và sự kiện hệ thống, sau đó trộn chúng để tạo trạng thái nội bộ. Cách triển khai, nguồn đầu vào và chính sách khởi tạo khác nhau giữa hệ điều hành và phiên bản.
+Operating systems collect variation from multiple hardware sources and system events, mixing them into internal state. Implementations, input sources, and initialization policies vary across OSes and versions.
 
-Ứng dụng thông thường không nên tự đo jitter, đọc cảm biến hoặc tự xây dựng entropy pool. Việc đánh giá entropy nguồn thô và bảo vệ trạng thái sinh số là trách nhiệm phức tạp của hệ điều hành hoặc thư viện mật mã đã được kiểm chứng.
+Ordinary applications should never measure jitter themselves, read raw sensors, or build custom entropy pools. Evaluating raw source entropy and protecting generator state is a complex responsibility best left to the OS or vetted cryptographic libraries.
 
-### 2.3. Salt không phải nonce
+### 2.3. Salts Are Not Nonces
 
-Salt thường được dùng với password hashing hoặc password-based key derivation. Salt giúp cùng một mật khẩu tạo ra kết quả khác nhau giữa các bản ghi và làm giảm hiệu quả của bảng tra cứu dựng sẵn. Salt thường công khai, được lưu cùng hash và nên được tạo ngẫu nhiên với độ dài phù hợp.
+Salts are commonly used with password hashing or password-based key derivation. Salts ensure the same password produces different outputs across records and reduce the usefulness of precomputed lookup tables. Salts are generally public, stored alongside hashes, and randomly generated at appropriate length.
 
-Salt không phải khóa, không phải nonce của AES-GCM và không thay thế CSPRNG. Yêu cầu của salt phụ thuộc thuật toán dẫn xuất khóa; không áp dụng máy móc quy tắc nonce duy nhất của AEAD cho salt.
+A salt is not a key, not an AES-GCM nonce, and not a substitute for a CSPRNG. Salt requirements depend on the key derivation algorithm; do not mechanically apply AEAD's unique-nonce rule to salts.
 
-## 3. PRNG, CSPRNG và DRBG
+## 3. PRNG, CSPRNG, and DRBG
 
-### 3.1. PRNG thông thường
+### 3.1. Ordinary PRNGs
 
-Pseudo-Random Number Generator (PRNG) tạo chuỗi số bằng thuật toán xác định từ trạng thái ban đầu (seed). Cùng thuật toán và cùng seed sẽ tạo cùng chuỗi.
+A Pseudo-Random Number Generator (PRNG) produces a sequence of numbers deterministically from an initial state (seed). The same algorithm and seed always produce the same sequence.
 
-PRNG thông thường hữu ích cho mô phỏng, trò chơi, kiểm thử và thuật toán cần khả năng tái lập. Nhưng nếu seed có thể đoán hoặc trạng thái bị lộ, kẻ tấn công có thể dự đoán các giá trị tiếp theo.
+Ordinary PRNGs are useful for simulations, games, testing, and algorithms requiring reproducibility. However, if the seed is guessable or internal state leaks, an attacker can predict subsequent values.
 
-Các hàm như `rand()` trong C hoặc `Math.random()` trong JavaScript không được thiết kế để tạo khóa, token xác thực hoặc nonce cần bảo vệ trước đối thủ. Không dùng chúng cho mục đích mật mã.
+Functions like `rand()` in C or `Math.random()` in JavaScript are not designed to generate keys, authentication tokens, or nonces needing protection against an adversary. Never use them for cryptographic purposes.
 
 ### 3.2. CSPRNG
 
-Cryptographically Secure Pseudo-Random Number Generator (CSPRNG) là bộ sinh giả ngẫu nhiên được thiết kế để chống dự đoán và chống khôi phục trạng thái trong các mô hình tấn công phù hợp.
+A Cryptographically Secure Pseudo-Random Number Generator (CSPRNG) is a pseudo-random generator designed to resist prediction and state recovery under appropriate attack models.
 
-Một CSPRNG tốt thường có các đặc tính:
+A good CSPRNG generally provides:
 
-- Khó dự đoán đầu ra tiếp theo dù kẻ tấn công biết các đầu ra trước đó.
-- Khó khôi phục trạng thái nội bộ từ một lượng đầu ra quan sát được.
-- Có cơ chế khởi tạo và bổ sung entropy.
-- Có thể làm mới trạng thái sau các sự kiện như fork hoặc khôi phục snapshot theo thiết kế nền tảng.
+- Resistance against predicting future outputs even if an attacker observes prior outputs.
+- Resistance against recovering internal state from observed outputs.
+- Mechanisms for seeding and reseeding entropy.
+- State refresh handling across events like `fork` or snapshot restore per platform design.
 
-CSPRNG vẫn là bộ sinh xác định sau khi được khởi tạo. Tính an toàn đến từ thuật toán, bí mật trạng thái, chất lượng seed và cách hệ điều hành quản lý vòng đời trạng thái.
+A CSPRNG remains deterministic once seeded. Security comes from the algorithm, state secrecy, seed quality, and how the OS manages state lifecycle.
 
 ### 3.3. DRBG
 
-Deterministic Random Bit Generator (DRBG) là thuật ngữ thường dùng trong tiêu chuẩn mật mã cho bộ sinh bit xác định có trạng thái. DRBG được khởi tạo từ entropy và nonce/seed material theo đặc tả, sau đó sinh bit bằng thuật toán mật mã.
+Deterministic Random Bit Generator (DRBG) is the term commonly used in cryptographic standards for a stateful deterministic bit generator. A DRBG is initialized from entropy and nonce/seed material per specification, then generates bits via a cryptographic algorithm.
 
-Một số họ DRBG tiêu chuẩn dùng hash hoặc block cipher. CSPRNG là cách gọi rộng về khả năng an toàn trước dự đoán; DRBG mô tả cấu trúc bộ sinh xác định theo các tiêu chuẩn cụ thể. Trong thực tế, ứng dụng nên dùng API của hệ điều hành hoặc thư viện mật mã tin cậy thay vì tự hiện thực DRBG.
+Several standard DRBG families use hashes or block ciphers. CSPRNG is the broad term describing resistance to prediction; DRBG describes deterministic generator constructions under specific standards. In practice, applications should call OS APIs or trusted cryptographic libraries rather than implementing a DRBG themselves.
 
-### 3.4. Vì sao không tự viết bộ sinh số?
+### 3.4. Why Not Write Your Own Generator?
 
-Tự viết PRNG/CSPRNG dễ mắc lỗi:
+Rolling your own PRNG/CSPRNG is error-prone:
 
-- Seed có ít entropy hoặc có thể đoán.
-- Trạng thái nội bộ bị chia sẻ giữa tiến trình hoặc luồng không đúng cách.
-- Trạng thái lặp lại sau fork, snapshot hoặc clone máy ảo.
-- Không có cơ chế reseed phù hợp.
-- Thuật toán không có phân tích mật mã độc lập.
+- Seeds with low entropy or predictability.
+- Internal state improperly shared across processes or threads.
+- Repeated state after fork, snapshot, or VM cloning.
+- Missing proper reseed mechanisms.
+- Algorithms lacking independent cryptanalysis.
 
-Một bộ sinh chạy nhanh và tạo chuỗi có vẻ phân bố đều chưa đủ để trở thành CSPRNG.
+Running fast and producing seemingly uniform output does not make a generator a CSPRNG.
 
-## 4. Dùng API ngẫu nhiên an toàn của hệ điều hành
+## 4. Using Safe OS Randomness APIs
 
-Ứng dụng nên gọi API CSPRNG đã được hệ điều hành cung cấp. Những API này che giấu chi tiết thu thập entropy và quản lý trạng thái.
+Applications should call CSPRNG APIs provided by the operating system. These APIs abstract away entropy collection and state management details.
 
-### 4.1. Linux: getrandom và /dev/urandom
+### 4.1. Linux: getrandom and /dev/urandom
 
-Trên Linux, `getrandom()` là API lấy byte từ random subsystem của kernel. Ứng dụng cần xử lý khả năng lời gọi bị gián đoạn hoặc trả về ít byte hơn yêu cầu.
+On Linux, `getrandom()` is the API for obtaining bytes from the kernel's random subsystem. Applications must handle the possibility of interrupted calls or returning fewer bytes than requested.
 
-Ví dụ C tối giản:
+Minimal C example:
 
 ~~~c
 #define _GNU_SOURCE
@@ -124,107 +124,107 @@ int main(void) {
         perror("getrandom");
         return 1;
     }
-    /* Chuyển key_material trực tiếp cho thư viện mật mã phù hợp. */
+    /* Pass key_material directly to an appropriate cryptographic library. */
     return 0;
 }
 ~~~
 
-Ví dụ minh họa cách lấy đủ byte và xử lý EINTR; chương trình thật cần dùng kiểu khóa đúng với thuật toán, xử lý lỗi theo chính sách và tránh ghi bí mật ra log.
+This example illustrates fetching all requested bytes and handling `EINTR`; real programs must use algorithm-appropriate key types, handle errors per policy, and avoid logging secrets.
 
-`/dev/urandom` cũng là giao diện phổ biến trên Linux. Trên hệ thống hiện đại sau khi random subsystem được khởi tạo, nó là nguồn phù hợp cho phần lớn ứng dụng. Không nên tự thay thế bằng cách đọc trực tiếp các sự kiện thiết bị hoặc ghép timestamp.
+`/dev/urandom` is also a common interface on Linux. On modern systems after the random subsystem is initialized, it is an appropriate source for most applications. Never replace it by reading raw device events directly or combining timestamps.
 
 ### 4.2. Windows
 
-Trên Windows, ứng dụng có thể dùng `BCryptGenRandom()` với cờ `BCRYPT_USE_SYSTEM_PREFERRED_RNG` để lấy dữ liệu từ bộ sinh ngẫu nhiên của hệ thống.
+On Windows, applications can call `BCryptGenRandom()` with the `BCRYPT_USE_SYSTEM_PREFERRED_RNG` flag to draw bytes from the system random generator.
 
-### 4.3. API ở ngôn ngữ và runtime
+### 4.3. Language and Runtime APIs
 
-Một số API cấp cao:
+Common high-level APIs:
 
-| Môi trường | API phù hợp |
+| Environment | Appropriate API |
 |---|---|
 | Python | `secrets.token_bytes()` |
 | Java | `SecureRandom` |
 | Node.js | `crypto.randomBytes()` |
-| Trình duyệt | `crypto.getRandomValues()` |
-| C trên BSD/macOS | `arc4random_buf()` |
+| Browser | `crypto.getRandomValues()` |
+| C on BSD/macOS | `arc4random_buf()` |
 | Windows native | `BCryptGenRandom()` |
 
-Tên API và bảo đảm cụ thể tùy phiên bản runtime. Hãy dùng API được tài liệu nền tảng khuyến nghị cho dữ liệu mật mã.
+Exact API names and guarantees depend on runtime version. Use the API recommended by platform documentation for cryptographic data.
 
-### 4.4. /dev/random và /dev/urandom
+### 4.4. /dev/random and /dev/urandom
 
-Tên gọi lịch sử có thể gây hiểu nhầm. Trên Linux hiện đại, cách hai thiết bị này xử lý khi pool chưa khởi tạo và khi đã khởi tạo khác với các hệ thống Unix khác; hành vi cũng thay đổi theo kernel. Với ứng dụng mới, ưu tiên API chính thức như `getrandom()` hoặc thư viện hệ điều hành thay vì tự chọn thiết bị dựa trên suy đoán về tên.
+Historical names can be misleading. On modern Linux, how these two devices behave before and after pool initialization differs from other Unix systems; behavior also changes across kernel versions. For new applications, prefer official APIs like `getrandom()` or OS library wrappers instead of choosing a device based on assumptions about its name.
 
-## 5. Nonce, IV và khóa: ba vai trò khác nhau
+## 5. Nonces, IVs, and Keys: Three Distinct Roles
 
-**Khóa (key)** là bí mật quyết định phép biến đổi mật mã. Khóa cần được sinh, lưu trữ, phân phối, luân chuyển và thu hồi an toàn.
+A **key** is the secret governing the cryptographic transformation. Keys must be generated, stored, distributed, rotated, and revoked securely.
 
-**Nonce** là giá trị dùng một lần trong một phạm vi được thuật toán xác định. Nonce thường được gửi cùng ciphertext và không cần bí mật. Yêu cầu quan trọng là không tái sử dụng cùng nonce dưới cùng khóa nếu chế độ mã hóa yêu cầu duy nhất.
+A **nonce** is a value used once within a scope defined by the algorithm. Nonces are typically transmitted with ciphertext and need not be secret. The critical requirement is never reusing the same nonce under the same key if the encryption mode requires uniqueness.
 
-**Initialization Vector (IV)** là đầu vào khởi tạo cho một chế độ mã hóa. Một số tài liệu dùng IV và nonce gần như đồng nghĩa; một số chế độ có yêu cầu riêng về tính ngẫu nhiên hoặc khó dự đoán.
+An **Initialization Vector (IV)** is an initialization input for an encryption mode. Some documentation treats IV and nonce nearly synonymously; some modes impose specific randomness or unpredictability requirements.
 
-Không nên suy rộng rằng mọi IV đều có cùng quy tắc:
+Do not generalize that every IV obeys identical rules:
 
-- AES-GCM yêu cầu nonce không lặp dưới cùng một khóa.
-- AES-CTR cần counter block không lặp dưới cùng khóa để không lặp keystream.
-- CBC yêu cầu IV khó dự đoán đối với một số cách dùng bảo mật, đồng thời phải kết hợp xác thực riêng.
-- Các chế độ SIV được thiết kế để giảm rủi ro khi nonce bị lặp hoặc bị bỏ qua theo cách sử dụng được đặc tả, nhưng vẫn cần tuân thủ API.
+- AES-GCM requires non-repeating nonces under the same key.
+- AES-CTR needs non-repeating counter blocks under the same key to avoid repeating keystreams.
+- CBC requires unpredictable IVs for typical security models and must be paired with separate authentication.
+- SIV modes are designed to mitigate risks if nonces repeat or are omitted per specification, yet still require following API rules.
 
-### 5.1. Nonce không nhất thiết phải ngẫu nhiên
+### 5.1. Nonces Do Not Necessarily Have to Be Random
 
-Nonce có thể được tạo từ bộ đếm duy nhất, sequence number hoặc cấu trúc kết hợp định danh nút và bộ đếm. Với yêu cầu duy nhất, một bộ đếm được quản lý đúng cách có thể dễ kiểm chứng hơn việc lấy số ngẫu nhiên rồi hy vọng không va chạm.
+A nonce can be formed from a unique counter, sequence number, or structure combining node ID and counter. For uniqueness requirements, a properly managed counter can be easier to verify than picking random numbers and hoping collisions do not occur.
 
-Nonce ngẫu nhiên từ CSPRNG cũng được dùng rộng rãi. Khi đó, thiết kế phải tính xác suất va chạm và giới hạn số lần mã hóa dưới một khóa.
+Random nonces from a CSPRNG are also widely used. In that case, the design must account for collision probability and limit encryptions per key.
 
-### 5.2. Unique khác unpredictable
+### 5.2. Unique vs. Unpredictable
 
-Hai thuộc tính cần tách biệt:
+Two properties must be kept distinct:
 
-- **Unique**: không có hai lần mã hóa nào dùng cùng nonce dưới cùng khóa trong phạm vi cần bảo vệ.
-- **Unpredictable**: đối thủ không thể đoán nonce trước khi nó được sử dụng.
+- **Unique:** no two encryptions use the same nonce under the same key within the protected scope.
+- **Unpredictable:** an adversary cannot predict the nonce before it is used.
 
-AES-GCM và ChaCha20-Poly1305 yêu cầu nonce duy nhất theo khóa; nonce không nhất thiết phải bí mật hoặc khó đoán. CBC có yêu cầu IV khó dự đoán trong mô hình sử dụng thông thường. Luôn đọc yêu cầu của đúng thuật toán và chế độ.
+AES-GCM and ChaCha20-Poly1305 require per-key unique nonces; nonces do not have to be secret or unpredictable. CBC requires unpredictable IVs under normal usage models. Always read the exact requirements of your algorithm and mode.
 
-## 6. Nonce trong các chế độ mã hóa phổ biến
+## 6. Nonces in Common Encryption Modes
 
-| Chế độ | Đầu vào thường dùng | Yêu cầu cốt lõi cần nhớ |
+| Mode | Typical Input | Core Requirement to Remember |
 |---|---|---|
-| AES-GCM | Nonce thường 96 bit | Không tái sử dụng nonce dưới cùng khóa |
-| ChaCha20-Poly1305 | Nonce 96 bit theo RFC 8439 | Không tái sử dụng nonce dưới cùng khóa |
-| AES-CTR | Counter/nonce block | Không lặp counter block dưới cùng khóa |
-| AES-CBC | IV có độ dài block | IV cần khó dự đoán; phải có xác thực riêng |
-| AES-SIV | Nonce tùy chọn theo biến thể/API | Misuse-resistant theo đặc tả; không bỏ qua quy tắc API |
-| AES-GCM-SIV | Nonce 96 bit | Misuse-resistant hơn GCM thường khi nonce lặp; vẫn theo giới hạn của RFC/API |
-| XChaCha20-Poly1305 | Nonce 192 bit | Thiết kế nonce dài giúp dùng nonce ngẫu nhiên thuận tiện; vẫn tuân thủ giới hạn và API |
+| AES-GCM | Typically 96-bit nonce | Never reuse nonce under the same key |
+| ChaCha20-Poly1305 | 96-bit nonce per RFC 8439 | Never reuse nonce under the same key |
+| AES-CTR | Counter/nonce block | Never repeat counter block under the same key |
+| AES-CBC | Block-length IV | IV must be unpredictable; must have separate authentication |
+| AES-SIV | Optional nonce per variant/API | Misuse-resistant per specification; do not ignore API rules |
+| AES-GCM-SIV | 96-bit nonce | More misuse-resistant than standard GCM on nonce reuse; still obey RFC/API limits |
+| XChaCha20-Poly1305 | 192-bit nonce | Long nonce makes random nonces convenient; still obey limits and API |
 
-Độ dài nonce và cách tạo phụ thuộc biến thể cụ thể. Không lấy độ dài của một chế độ áp dụng cho chế độ khác.
+Nonce length and construction depend on the specific variant. Never apply one mode's length requirements to another mode.
 
-## 7. Vì sao tái sử dụng nonce nguy hiểm?
+## 7. Why Is Nonce Reuse Dangerous?
 
-Nhiều chế độ mã hóa tạo keystream hoặc trạng thái xác thực phụ thuộc vào khóa và nonce. Nếu nhiều lần mã hóa dùng lại cùng cặp khóa-nonce, một số giá trị nội bộ sẽ lặp lại. Điều này có thể làm lộ quan hệ giữa plaintext hoặc phá vỡ khả năng xác thực.
+Many encryption modes generate keystreams or authentication state depending on both key and nonce. If multiple encryptions reuse the same key-nonce pair, internal values repeat. This can expose relationships between plaintexts or break authentication.
 
-Tái sử dụng nonce thường không giống việc đoán được khóa trực tiếp. Kẻ tấn công có thể khai thác cấu trúc lặp để khôi phục thông tin hoặc tạo thông điệp giả dù khóa vẫn chưa bị lộ.
+Nonce reuse is usually not identical to guessing the key directly. An attacker can exploit repeated structure to recover information or forge messages even while the key itself remains uncompromised.
 
-### 7.1. Quy tắc cốt lõi
+### 7.1. Core Rule
 
-Với một thuật toán yêu cầu nonce duy nhất:
+For an algorithm requiring unique nonces:
 
 ~~~text
-Không được có:
+Must never have:
     Encrypt(key, nonce, plaintext_A)
     Encrypt(key, nonce, plaintext_B)
 
-với cùng key và nonce trong hai lần mã hóa mới. Quy tắc này vẫn áp dụng nếu hai plaintext tình cờ giống nhau; chỉ retransmit nguyên ciphertext đã tạo trước đó mới giữ nguyên lần mã hóa cũ.
+with the same key and nonce across two fresh encryptions. This rule still applies even if both plaintexts happen to be identical; only retransmitting the exact previously generated ciphertext preserves the old encryption.
 ~~~
 
-Nếu cần gửi lại một packet đã mã hóa, giao thức có thể truyền lại đúng ciphertext đã tạo trước đó. Không được lấy cùng nonce rồi mã hóa một plaintext mới.
+If an encrypted packet must be resent, the protocol may retransmit the exact previously produced ciphertext. Never take the same nonce and encrypt a new plaintext.
 
-## 8. Hậu quả với CTR và keystream reuse
+## 8. Consequences for CTR and Keystream Reuse
 
-AES-CTR tạo keystream bằng cách mã hóa các counter block dưới khóa, rồi XOR keystream với plaintext. Nếu hai thông điệp dùng cùng khóa và cùng nonce/counter sequence, chúng có thể dùng lại cùng keystream.
+AES-CTR generates keystream by encrypting counter blocks under the key, then XORing the keystream with plaintext. If two messages share the same key and the same nonce/counter sequence, they reuse the same keystream.
 
-Gọi hai plaintext là P1, P2; ciphertext tương ứng là C1, C2; keystream chung là S:
+Let the two plaintexts be `P1, P2`, corresponding ciphertexts be `C1, C2`, and shared keystream be `S`:
 
 \[
 C_1 = P_1 \oplus S
@@ -233,216 +233,216 @@ C_1 = P_1 \oplus S
 C_2 = P_2 \oplus S
 \]
 
-XOR hai ciphertext:
+XORing the two ciphertexts:
 
 \[
 C_1 \oplus C_2 = P_1 \oplus P_2
 \]
 
-Keystream bị triệt tiêu. Kẻ tấn công thu được XOR của hai plaintext. Nếu biết một plaintext hoặc đoán được một phần, có thể suy ra phần tương ứng của plaintext còn lại.
+The keystream cancels out. An attacker obtains the XOR of the two plaintexts. Knowing one plaintext or guessing part of it allows deducing the corresponding part of the other plaintext.
 
-### 8.1. Ví dụ trực giác
+### 8.1. Intuitive Example
 
-Giả sử một giao thức mã hóa hai thông điệp văn bản có cấu trúc quen thuộc bằng cùng keystream. Kẻ tấn công biết một thông điệp bắt đầu bằng header cố định hoặc đoán được một cụm từ. XOR của ciphertext giúp kiểm tra giả thuyết và suy ra byte của thông điệp kia.
+Suppose a protocol encrypts two structured text messages using the same keystream. The attacker knows one message starts with a fixed header or guesses a phrase. XORing the ciphertexts lets them test hypotheses and recover bytes of the other message.
 
-Điều này được gọi là two-time pad khi keystream được dùng hai lần. CTR không phải one-time pad, nhưng việc tái sử dụng counter/nonce tạo ra cùng kiểu lộ XOR nghiêm trọng.
+This is known as a two-time pad when a keystream is used twice. CTR is not a one-time pad, yet reusing counters/nonces causes the exact same severe XOR leakage.
 
-### 8.2. Xác thực không tự xuất hiện trong CTR
+### 8.2. Authentication Does Not Appear Automatically in CTR
 
-CTR chỉ mã hóa, không tự cung cấp integrity hoặc authenticity. Ứng dụng phải dùng một cơ chế xác thực được thiết kế đúng, chẳng hạn AEAD hoặc Encrypt-then-MAC với khóa và quy tắc riêng. Thêm MAC không sửa được việc lặp keystream đối với tính bí mật.
+CTR only encrypts; it provides no integrity or authenticity on its own. Applications must use a properly designed authentication mechanism such as AEAD or Encrypt-then-MAC with separate keys and rules. Adding a MAC does not fix keystream repetition regarding confidentiality.
 
-## 9. Hậu quả với AES-GCM
+## 9. Consequences for AES-GCM
 
-AES-GCM là chế độ AEAD: vừa mã hóa vừa tạo authentication tag để kiểm tra ciphertext và associated data. Với nonce 96 bit phổ biến, GCM tạo counter mode cho mã hóa và dùng GHASH để tính xác thực.
+AES-GCM is an AEAD mode: it both encrypts and creates an authentication tag covering ciphertext and associated data. With the common 96-bit nonce, GCM runs counter mode for encryption and GHASH for authentication.
 
-Tái sử dụng nonce với cùng khóa làm lặp lại trạng thái khởi tạo quan trọng:
+Reusing a nonce with the same key repeats critical initial state:
 
-- Keystream cho phần plaintext có thể lặp, khiến XOR hai ciphertext tiết lộ XOR hai plaintext như CTR.
-- Các phương trình GHASH dùng cùng khóa hash và nonce tạo quan hệ có thể khai thác để suy ra thông tin xác thực.
-- Kẻ tấn công có thể xây dựng tag giả cho thông điệp mới trong các điều kiện khai thác phù hợp.
+- The plaintext keystream repeats, causing XOR of two ciphertexts to leak XOR of two plaintexts just as in CTR.
+- GHASH equations sharing the same hash key and nonce create exploitable relationships revealing authentication information.
+- An attacker can construct forged tags for new messages under suitable exploitation conditions.
 
-Do đó, nonce reuse trong GCM phá hoại cả confidentiality lẫn authenticity. Đây là lỗi nghiêm trọng, ngay cả khi nonce chỉ bị lặp một vài lần.
+Thus, nonce reuse in GCM destroys both confidentiality and authenticity. This is a critical failure even if a nonce repeats only a few times.
 
-### 9.1. Vì sao tag giả mạo có thể xảy ra?
+### 9.1. Why Can Tag Forgery Happen?
 
-Tag GCM kết hợp giá trị mã hóa từ khóa với kết quả GHASH trên ciphertext và associated data. Khi nonce lặp, thành phần mask của tag liên quan đến nonce cũng lặp. Các quan hệ giữa tag của nhiều thông điệp có thể làm lộ phương trình về khóa hash GHASH.
+A GCM tag combines a key-encrypted value with the GHASH output over ciphertext and associated data. When a nonce repeats, the nonce-dependent tag mask repeats. Relationships across tags of multiple messages can expose polynomial equations involving the GHASH authentication key.
 
-Khi có đủ dữ liệu và điều kiện phù hợp, kẻ tấn công có thể khai thác quan hệ này để tạo tag hợp lệ cho dữ liệu bị sửa đổi. Chi tiết khai thác phụ thuộc độ dài thông điệp, tag, dữ liệu quan sát và cấu hình; không nên xem nonce reuse là một lỗi chỉ làm lộ một phần plaintext.
+With sufficient data and suitable conditions, an attacker can exploit these relationships to forge valid tags for modified data. Exploitation details depend on message lengths, tag lengths, observed data, and configuration; never treat nonce reuse as a minor bug that merely leaks partial plaintext.
 
-### 9.2. Không được tiếp tục dùng khóa sau khi phát hiện nonce reuse
+### 9.2. Never Continue Using a Key After Detecting Nonce Reuse
 
-Nếu phát hiện một cặp khóa-nonce đã được dùng trong nhiều lần mã hóa:
+If a key-nonce pair is discovered to have been used across multiple encryptions:
 
-1. Dừng mã hóa mới bằng khóa đó trong phạm vi bị ảnh hưởng.
-2. Đánh giá dữ liệu và thông điệp có thể đã bị lộ hoặc giả mạo.
-3. Xoay khóa theo quy trình quản lý khóa.
-4. Kiểm tra nguyên nhân làm bộ đếm hoặc trạng thái nonce bị lặp.
-5. Sửa cơ chế cấp nonce và bổ sung giám sát để tránh tái diễn.
+1. Halt new encryptions using that key in the affected scope.
+2. Assess which data and messages may have been exposed or forged.
+3. Rotate keys following key-management procedures.
+4. Investigate the root cause that caused counters or nonce state to repeat.
+5. Fix nonce allocation and add monitoring to prevent recurrence.
 
-Xoay khóa không thể thu hồi ciphertext đã bị lộ trước đó, nhưng ngăn tiếp tục sử dụng trạng thái không an toàn.
+Rotating keys cannot retroactively restore confidentiality to previously leaked ciphertexts, yet it stops further use of compromised state.
 
-## 10. Hậu quả với ChaCha20-Poly1305
+## 10. Consequences for ChaCha20-Poly1305
 
-ChaCha20-Poly1305 là một AEAD phổ biến. ChaCha20 tạo keystream để mã hóa; Poly1305 tạo authentication tag. Trong biến thể được mô tả ở RFC 8439, nonce có độ dài 96 bit và phải duy nhất dưới cùng một khóa.
+ChaCha20-Poly1305 is another widely used AEAD. ChaCha20 generates the encryption keystream; Poly1305 produces the authentication tag. In the RFC 8439 variant, the nonce is 96 bits long and must be unique per key.
 
-Nếu nonce bị lặp dưới cùng khóa:
+If a nonce repeats under the same key:
 
-- ChaCha20 tạo lại keystream tương ứng.
-- XOR hai ciphertext có thể tiết lộ XOR hai plaintext.
-- Poly1305 one-time key được tạo từ ChaCha20 cũng bị lặp.
-- Tái sử dụng one-time key phá vỡ giả định xác thực của Poly1305 và có thể cho phép giả mạo tag.
+- ChaCha20 regenerates the identical keystream.
+- XORing two ciphertexts exposes the XOR of two plaintexts.
+- The Poly1305 one-time key derived from ChaCha20 also repeats.
+- Reusing the one-time key breaks Poly1305's authentication assumptions and can enable tag forgery.
 
-Vì vậy, nonce reuse ảnh hưởng cả bí mật và tính xác thực, tương tự bài học quan trọng của GCM. Không nên cho rằng đổi từ AES-GCM sang ChaCha20-Poly1305 sẽ loại bỏ lỗi quản lý nonce.
+Hence, nonce reuse impacts both confidentiality and authenticity, mirroring the critical lesson of GCM. Do not assume switching from AES-GCM to ChaCha20-Poly1305 eliminates nonce management bugs.
 
-### 10.1. Nonce dài hơn không sửa được trạng thái lặp
+### 10.1. Longer Nonces Do Not Fix Reset State
 
-XChaCha20-Poly1305 dùng nonce 192 bit, thuận tiện cho việc tạo nonce ngẫu nhiên từ CSPRNG với xác suất va chạm rất thấp trong phạm vi sử dụng phù hợp. Tuy vậy, một chương trình cố định nonce hoặc khôi phục lại cùng trạng thái ngẫu nhiên vẫn có thể lặp giá trị. Độ dài lớn giảm xác suất va chạm ngẫu nhiên; nó không thay thế quy tắc sử dụng đúng.
+XChaCha20-Poly1305 uses a 192-bit nonce, making random nonce generation from a CSPRNG convenient with extremely low collision probability within appropriate usage bounds. However, a program that hardcodes nonces or restores identical RNG state will still repeat values. Longer size lowers accidental collision probability; it does not replace proper usage rules.
 
-## 11. Nonce ngẫu nhiên và xác suất va chạm
+## 11. Random Nonces and Collision Probability
 
-Nếu tạo nonce ngẫu nhiên độc lập, đồng đều từ không gian có \(n\) bit, xác suất có ít nhất một cặp trùng sau \(q\) lần tạo gần đúng theo birthday bound:
+If nonces are drawn independently and uniformly from an \(n\)-bit space, the probability of at least one colliding pair after \(q\) generations approximates the birthday bound:
 
 \[
 P(\text{collision}) \approx \frac{q(q-1)}{2^{n+1}}
 \]
 
-Công thức là xấp xỉ khi xác suất còn nhỏ. Với nonce 96 bit:
+This formula holds as an approximation while probability remains small. For 96-bit nonces:
 
-| Số lần tạo nonce dưới cùng khóa | Xác suất va chạm xấp xỉ |
+| Nonces Generated Under Same Key | Approximate Collision Probability |
 |---:|---:|
 | \(2^{16}\) | \(2^{-65}\) |
 | \(2^{24}\) | \(2^{-49}\) |
 | \(2^{32}\) | \(2^{-33}\) |
 
-Xác suất tăng theo bình phương số lần tạo. Khi số lượng thông điệp tăng gấp đôi, xác suất va chạm xấp xỉ tăng gấp bốn lần.
+Probability grows quadratically with the number of generations. Doubling message count roughly quadruples collision probability.
 
-### 11.1. Xác suất nhỏ không phải bảo đảm duy nhất
+### 11.1. Small Probability Is Not a Uniqueness Guarantee
 
-Nonce ngẫu nhiên từ CSPRNG cung cấp tính duy nhất theo xác suất, không phải bảo đảm tuyệt đối. Với một hệ thống có số lượng thông điệp lớn hoặc nhiều máy cùng dùng một khóa, cần:
+Random nonces from a CSPRNG provide probabilistic uniqueness, not an absolute guarantee. For high-volume systems or multiple machines sharing one key, you must:
 
-- Tính số lần mã hóa tối đa theo từng khóa.
-- Tuân thủ giới hạn của chuẩn, giao thức và thư viện đang dùng.
-- Tính xác suất va chạm trên tổng tất cả máy, tiến trình và vùng triển khai dùng chung khóa.
-- Xem xét nonce dạng counter hoặc cấu trúc có thể chứng minh duy nhất.
+- Count maximum encryptions per key.
+- Respect limits set by standards, protocols, and libraries in use.
+- Compute collision probability across the total across all machines, processes, and regions sharing the key.
+- Consider counter-based nonces or provably unique constructions.
 
-Không tự chọn giới hạn số lần mã hóa chỉ từ công thức birthday bound. Một chế độ như GCM còn có các giới hạn an toàn liên quan đến tổng dữ liệu, số block và xác suất giả mạo tag.
+Never derive encryption count limits solely from the birthday bound formula. Modes like GCM also carry security bounds tied to total data encrypted, block counts, and tag forgery probabilities.
 
-### 11.2. Cùng khóa nghĩa là cùng phạm vi duy nhất
+### 11.2. Same Key Means Shared Uniqueness Scope
 
-Nếu nhiều máy hoặc dịch vụ cùng dùng một khóa, việc mỗi máy tự tạo nonce duy nhất cục bộ chưa đủ. Hai máy có thể vô tình sinh cùng nonce. Quy tắc duy nhất phải được áp dụng trên toàn bộ phạm vi chia sẻ khóa.
+If multiple machines or services share one key, having each machine generate locally unique nonces is insufficient. Two machines can inadvertently produce the same nonce. Uniqueness must hold across the entire key-sharing scope.
 
-Một cách thiết kế là cấp khóa riêng cho từng node hoặc từng phiên, có domain separation rõ ràng. Khi mỗi node có khóa độc lập, bộ đếm nonce có thể bắt đầu lại cho khóa mới theo quy tắc của thuật toán.
+One design pattern assigns separate keys per node or session with explicit domain separation. When each node holds an independent key, nonce counters can start fresh for the new key per algorithm rules.
 
-## 12. Thiết kế nonce bằng counter
+## 12. Counter-Based Nonce Design
 
-Với giao thức có khả năng duy trì trạng thái, counter tăng đơn điệu là một cách tạo nonce có thể kiểm chứng:
+For protocols capable of maintaining state, a monotonically increasing counter is a verifiable way to generate nonces:
 
 ~~~text
 nonce = fixed_prefix || counter
 
-Mỗi lần mã hóa dưới cùng khóa:
-    lấy counter kế tiếp một cách atomic
-    bảo đảm giá trị đã được dành riêng bền vững
-    mã hóa bằng nonce mới
+For each encryption under the same key:
+    atomically obtain next counter
+    ensure value is durably reserved
+    encrypt using new nonce
 ~~~
 
-Ví dụ cấu trúc 96 bit:
+Example 96-bit layout:
 
 ~~~text
-32 bit định danh node || 64 bit counter
+32-bit node identifier || 64-bit counter
 ~~~
 
-Ví dụ chỉ hợp lệ khi:
+This example is valid only when:
 
-- Node ID duy nhất trên toàn bộ các node chia sẻ cùng khóa.
-- Counter không lặp, không tràn và không bị rollback khi khởi động lại.
-- Cấp phát counter an toàn khi nhiều thread mã hóa đồng thời.
-- Khóa mới được quản lý như một phạm vi nonce mới; không tái sử dụng cùng khóa với counter đã quay về giá trị cũ.
+- Node ID is unique across all nodes sharing the same key.
+- Counter never repeats, wraps, or rolls back on restart.
+- Counter allocation is safe when multiple threads encrypt concurrently.
+- A new key establishes a fresh nonce scope; never reuse the same key once counters revert to old values.
 
-Không bắt buộc mọi ứng dụng dùng cấu trúc 32/64 bit này. Độ dài từng phần phải phù hợp số node, tốc độ thông điệp, vòng đời khóa và định dạng nonce của thuật toán.
+Not every application must use this 32/64-bit split. Field widths must suit node count, message rate, key lifetime, and the algorithm's nonce format.
 
-### 12.1. Counter phải bền vững qua restart
+### 12.1. Counters Must Persist Across Restarts
 
-Nếu tiến trình lưu counter trong RAM rồi bị crash, sau khi khởi động lại nó có thể bắt đầu lại từ 0 và lặp nonce. Để tránh:
+If a process keeps its counter in RAM and crashes, upon restart it may reset to 0 and repeat nonces. To prevent this:
 
-1. Lưu high-water mark hoặc cấp phát một dải counter vào storage bền vững.
-2. Đảm bảo cập nhật được commit trước khi dùng giá trị đã cấp phát để mã hóa và phát ciphertext.
-3. Khi restart, bỏ qua mọi giá trị chưa chắc chắn và tiếp tục từ vùng đã được dành riêng an toàn.
-4. Không khôi phục snapshot cũ cùng khóa và counter cũ nếu có khả năng nonce đã được dùng sau snapshot.
+1. Persist a high-water mark or allocate counter ranges in durable storage.
+2. Ensure updates are committed before using allocated values to encrypt and emit ciphertext.
+3. On restart, skip any uncertain values and resume from a safely reserved region.
+4. Never restore an old snapshot with the same key and old counter if nonces might have been used after the snapshot.
 
-Một cách thực tế là cấp phát theo block: dịch vụ xin trước một dải counter và ghi nhận ranh giới trên storage bền vững. Nếu crash, phần counter chưa dùng có thể bị bỏ qua; bỏ qua nonce không gây hại, còn tái sử dụng mới là lỗi.
+A practical approach is block allocation: the service pre-allocates a range of counters and durably records the boundary. If a crash happens, unused counters in that range are skipped; skipping nonces is harmless, whereas reusing them is fatal.
 
-### 12.2. Atomicity khi có nhiều thread
+### 12.2. Atomicity Across Multiple Threads
 
-Hai thread không được đọc cùng một giá trị counter rồi cùng dùng nó. Cần thao tác tăng nguyên tử hoặc dịch vụ cấp phát tập trung. Tuy nhiên, atomic increment trong RAM chỉ bảo đảm không trùng giữa các thread đang sống; nó không giải quyết crash, restart hoặc rollback.
+Two threads must never read the same counter value and both use it. Use atomic increments or a centralized allocator. However, in-RAM atomic increment only prevents collisions among live threads; it does not solve crashes, restarts, or rollbacks.
 
-## 13. Nonce trong hệ phân tán
+## 13. Nonces in Distributed Systems
 
-Khi nhiều instance cùng mã hóa dưới một khóa, nonce phải duy nhất trên toàn bộ hệ thống. Một bộ đếm cục bộ trên từng instance sẽ trùng nếu tất cả bắt đầu từ cùng giá trị.
+When multiple instances encrypt under one key, nonces must be unique system-wide. Per-instance local counters starting from the same value will collide.
 
-Một số chiến lược:
+Common strategies:
 
-### 13.1. Node prefix kết hợp counter
+### 13.1. Node Prefix Plus Counter
 
-Mỗi node được cấp một định danh không trùng; nonce gồm node prefix và counter cục bộ. Cần bảo đảm node ID không bị cấp trùng, kể cả khi autoscaling, restore hoặc tái tạo instance.
+Each node receives a non-overlapping identifier; the nonce combines node prefix and local counter. Ensure node IDs are never duplicated, including during autoscaling, restores, or instance recreation.
 
-### 13.2. Cấp phát dải counter tập trung
+### 13.2. Centralized Counter Range Allocation
 
-Một dịch vụ điều phối cấp các dải không chồng lấn cho từng instance. Instance ghi nhận dải được cấp trước khi sử dụng. Khi instance khởi động lại, nó xin dải mới hoặc tiếp tục từ trạng thái bền vững đã được xác minh.
+A coordinator service issues disjoint ranges to each instance. Instances durably record their assigned range before use. Upon restart, an instance requests a new range or resumes from verified durable state.
 
-### 13.3. Khóa riêng theo node hoặc phiên
+### 13.3. Per-Node or Per-Session Keys
 
-Mỗi node hoặc phiên có khóa con riêng được dẫn xuất từ khóa gốc bằng KDF có domain separation và context định danh. Khi khóa con độc lập, nonce có thể duy nhất trong phạm vi khóa con thay vì phải điều phối một counter toàn cục.
+Each node or session derives its own subkey from a root key using a KDF with domain separation and identity context. When subkeys are independent, nonces only need to be unique within each subkey instead of coordinating a global counter.
 
-Thiết kế này cần quản lý vòng đời khóa, context dẫn xuất và việc không tái sử dụng cùng khóa con. Không đưa trực tiếp định danh công khai vào một phép XOR tự chế để tạo khóa.
+This design requires managing key lifecycles, derivation contexts, and never reusing subkeys. Never feed public identifiers directly into a homemade XOR to construct keys.
 
-### 13.4. Random nonce trên nhiều node
+### 13.4. Random Nonces Across Multiple Nodes
 
-Nếu tất cả node dùng cùng khóa và cùng không gian nonce ngẫu nhiên, xác suất va chạm phải tính trên tổng số nonce của tất cả node. Nếu mỗi node dùng khóa độc lập, phạm vi tính collision được tách theo từng khóa.
+If all nodes share one key and one random nonce space, collision probability must be summed across every nonce generated by all nodes. If each node uses an independent key, collision scope separates per key.
 
-## 14. Các tình huống dễ làm nonce bị lặp
+## 14. Scenarios Prone to Nonce Repetition
 
-### 14.1. Fork tiến trình
+### 14.1. Process Forking
 
-Sau `fork()`, tiến trình con nhận bản sao bộ nhớ của tiến trình cha. Nếu ứng dụng dùng một DRBG ở user space và trạng thái bị sao chép nguyên vẹn, cha và con có thể sinh cùng chuỗi đầu ra.
+After `fork()`, the child process inherits a copy of the parent's memory. If the application uses a user-space DRBG and its state is copied verbatim, parent and child can emit identical output sequences.
 
-Thư viện mật mã tốt thường có cơ chế xử lý fork hoặc yêu cầu khởi tạo lại trạng thái. Ứng dụng không nên tự sao chép trạng thái PRNG để dùng cho nhiều tiến trình. Ưu tiên API CSPRNG của hệ điều hành hoặc thư viện đã xử lý fork đúng cách.
+Good cryptographic libraries detect forks or require state reinitialization. Applications must never copy PRNG state across processes. Prefer OS CSPRNG APIs or fork-aware libraries.
 
-### 14.2. Snapshot và clone máy ảo
+### 14.2. VM Snapshots and Cloning
 
-Snapshot có thể lưu cả trạng thái bộ nhớ và trạng thái runtime. Nếu clone nhiều máy từ cùng snapshot, các instance có thể bắt đầu với trạng thái sinh số hoặc counter giống nhau.
+Snapshots capture both memory and runtime state. Cloning multiple VMs from one snapshot can start instances with identical RNG or counter state.
 
-Hệ thống triển khai VM cần bảo đảm nguồn ngẫu nhiên được làm mới sau restore/clone và nonce prefix hoặc khóa không bị sao chép theo cách gây trùng. Việc chỉ dùng timestamp khởi động hoặc MAC address làm prefix không phải giải pháp tổng quát.
+VM deployment systems must refresh randomness sources after restore/clone and ensure nonce prefixes or keys are never duplicated in colliding ways. Simply using boot timestamps or MAC addresses as prefixes is not a general solution.
 
-### 14.3. Rollback cơ sở dữ liệu
+### 14.3. Database Rollbacks
 
-Một giao dịch rollback hoặc restore bản sao lưu có thể đưa counter về giá trị cũ trong khi ciphertext đã phát ra trước đó vẫn tồn tại ở nơi khác. Khi đó, cùng khóa có thể dùng lại nonce.
+A transaction rollback or backup restore can revert a counter to an older value while previously emitted ciphertexts still exist elsewhere. The same key may then reuse nonces.
 
-Counter cần được quản lý bằng trạng thái có tính đơn điệu hoặc cấp phát dải mà rollback ứng dụng không thể làm lùi. Có thể dùng key epoch mới sau restore nếu không thể chứng minh trạng thái nonce cũ được bảo toàn.
+Counters must be backed by monotonic state or range allocations immune to application rollbacks. Use a new key epoch after a restore if prior nonce state cannot be proven intact.
 
-### 14.4. Counter tràn
+### 14.4. Counter Wraparound
 
-Khi counter đạt giá trị tối đa, không được quay vòng về 0 dưới cùng khóa. Phải dừng mã hóa bằng khóa hiện tại và chuyển sang khóa mới theo quy trình an toàn.
+When a counter reaches its maximum value, never wrap around to 0 under the same key. Stop encrypting with the current key and rotate to a new key safely.
 
-### 14.5. Retry và gửi lại
+### 14.5. Retries and Resends
 
-Nếu request bị timeout, ứng dụng có thể thử lại. Không được tái mã hóa plaintext mới với nonce cũ. Nếu cần retransmit đúng thông điệp đã tạo, lưu và gửi lại nguyên ciphertext cùng nonce tương ứng; nếu tạo một lần mã hóa mới, cấp nonce mới.
+If a request times out, an application may retry. Never re-encrypt new plaintext with the old nonce. If retransmitting the exact generated message, save and resend the original ciphertext with its matching nonce; if creating a fresh encryption, allocate a fresh nonce.
 
-## 15. Ví dụ dùng AEAD an toàn
+## 15. Example of Safe AEAD Usage
 
-Một API AEAD thường nhận khóa, nonce, plaintext và associated data (AAD), sau đó trả ciphertext kèm authentication tag. Nonce thường được lưu hoặc truyền cùng ciphertext để phía nhận có thể giải mã.
+An AEAD API typically accepts key, nonce, plaintext, and associated data (AAD), returning ciphertext plus authentication tag. The nonce is usually stored or transmitted with ciphertext so the recipient can decrypt.
 
-Ví dụ Python với thư viện cryptography:
+Python example using the `cryptography` library:
 
 ~~~python
 import os
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-# Khóa cần được tạo và quản lý bằng cơ chế an toàn.
+# Keys must be generated and managed via secure mechanisms.
 key = AESGCM.generate_key(bit_length=256)
 aead = AESGCM(key)
 
-# Nonce 96 bit lấy từ nguồn ngẫu nhiên của hệ điều hành.
+# 96-bit nonce drawn from the OS randomness source.
 nonce = os.urandom(12)
 plaintext = b"secret record"
 associated_data = b"record-type:v1"
@@ -453,13 +453,13 @@ ciphertext_and_tag = aead.encrypt(
     associated_data,
 )
 
-# Lưu nonce cùng ciphertext; nonce không cần giữ bí mật.
+# Store nonce alongside ciphertext; nonce need not be kept secret.
 stored_record = nonce + ciphertext_and_tag
 ~~~
 
-Ví dụ minh họa cách gọi API, không phải bộ quản lý khóa hoặc quota hoàn chỉnh cho hệ thống production. Khi dùng nonce ngẫu nhiên 96 bit, ứng dụng vẫn phải giới hạn số lần mã hóa theo từng khóa và tính xác suất va chạm trên mọi instance dùng chung khóa.
+This example illustrates API usage, not a complete key manager or quota enforcer for production. When using 96-bit random nonces, applications must still cap encryptions per key and account for collision probability across all instances sharing a key.
 
-Phía giải mã tách nonce khỏi record và gọi API xác thực:
+The decryption side extracts the nonce from the record and calls the verify-and-decrypt API:
 
 ~~~python
 nonce = stored_record[:12]
@@ -472,189 +472,189 @@ plaintext = aead.decrypt(
 )
 ~~~
 
-Nếu ciphertext, tag, nonce hoặc AAD không khớp, API phải báo lỗi xác thực. Ứng dụng không được sử dụng plaintext một phần hoặc bỏ qua lỗi tag.
+If ciphertext, tag, nonce, or AAD mismatches, the API must raise an authentication error. Applications must never use partial plaintext or ignore tag failures.
 
-### 15.1. Lưu nonce cạnh ciphertext
+### 15.1. Storing Nonces Alongside Ciphertext
 
-Nonce không phải bí mật nên có thể lưu cạnh ciphertext. Record có thể có cấu trúc:
+Nonces are not secret and can be stored next to ciphertext. A record may have the structure:
 
 ~~~text
 version || key_id || nonce || ciphertext || tag
 ~~~
 
-`key_id` giúp chọn đúng khóa trong kho khóa. `version` giúp diễn giải định dạng. Metadata quan trọng như version, key ID hoặc loại record có thể được đưa vào AAD để phát hiện sửa đổi. Không nên tin metadata trước khi xác thực nếu nó ảnh hưởng đến cách diễn giải dữ liệu.
+`key_id` helps select the right key from the keystore. `version` helps parse the format. Critical metadata such as version, key ID, or record type can be placed into AAD to detect tampering. Never trust metadata before authentication if it affects how data is interpreted.
 
-## 16. Nonce không tự chống replay
+## 16. Nonces Do Not Prevent Replay on Their Own
 
-Tính duy nhất của nonce phía gửi và chống phát lại (replay protection) là hai yêu cầu khác nhau.
+Sender-side nonce uniqueness and replay protection are two separate requirements.
 
-- Nonce uniqueness ngăn một khóa mã hóa nhiều plaintext khác nhau bằng cùng nonce.
-- Replay protection ngăn kẻ tấn công gửi lại một ciphertext hợp lệ đã được ghi nhận trước đó để lặp lại tác động.
+- Nonce uniqueness prevents one key from encrypting different plaintexts with the same nonce.
+- Replay protection prevents an attacker from resending a previously recorded valid ciphertext to repeat an effect.
 
-Một ciphertext AEAD cũ vẫn có thể xác thực thành công nếu được gửi lại nguyên vẹn. Receiver cần thêm trạng thái giao thức, chẳng hạn sequence number, counter nhận, cửa sổ replay hoặc cache các message ID đã xử lý.
+An old AEAD ciphertext will still pass authentication if replayed verbatim. Receivers need additional protocol state, such as sequence numbers, receive counters, replay windows, or caches of processed message IDs.
 
-### 16.1. Sequence number và replay window
+### 16.1. Sequence Numbers and Replay Windows
 
-Trong giao thức truyền thông, sender có thể gắn sequence number vào AAD hoặc plaintext đã được bảo vệ. Receiver xác thực message trước khi cập nhật trạng thái replay, rồi từ chối sequence number đã xử lý hoặc nằm ngoài cửa sổ cho phép.
+In a communication protocol, the sender can embed a sequence number inside AAD or protected plaintext. The receiver authenticates the message before updating replay state, then rejects already-processed sequence numbers or numbers outside the allowed window.
 
-Không cập nhật bộ đếm nhận chỉ dựa trên header chưa xác thực; nếu không, kẻ tấn công có thể gửi số thứ tự giả để làm receiver bỏ qua message hợp lệ.
+Never advance receive counters based solely on unauthenticated headers; otherwise, an attacker can send forged sequence numbers to cause the receiver to drop valid messages.
 
-### 16.2. Không dùng nonce làm bí mật xác thực
+### 16.2. Never Use Nonces as Authentication Secrets
 
-Nonce thường công khai. Một nonce duy nhất không chứng minh ai đã gửi message và không thay thế tag AEAD, MAC, chữ ký số hoặc xác thực peer.
+Nonces are usually public. A unique nonce does not prove who sent a message and does not replace AEAD tags, MACs, digital signatures, or peer authentication.
 
-## 17. Quản lý khóa và vòng đời nonce
+## 17. Key Management and Nonce Lifecycle
 
-Nonce luôn gắn với một khóa cụ thể. Khi khóa thay đổi, phạm vi duy nhất của nonce được tính lại theo khóa mới; tuy nhiên, không được để key rotation tạo ra sự mơ hồ giữa các thế hệ khóa.
+A nonce is always scoped to a specific key. When the key changes, the nonce uniqueness scope resets for the new key; however, key rotation must never introduce ambiguity between key generations.
 
-Một record nên có định danh khóa hoặc key epoch để phía nhận chọn đúng khóa. Hệ thống cần xác định:
+Records should carry a key identifier or key epoch so the receiver picks the right key. Systems must specify:
 
-- Khóa nào đang được dùng để mã hóa mới.
-- Khóa cũ còn được giữ để giải mã dữ liệu lịch sử trong bao lâu.
-- Nonce counter nào thuộc về từng key epoch.
-- Khi nào dừng mã hóa bằng khóa sắp hết quota.
-- Cách thu hồi hoặc vô hiệu hóa khóa bị nghi lộ.
+- Which key is currently used for new encryptions.
+- How long old keys are retained for decrypting historical data.
+- Which nonce counters belong to each key epoch.
+- When to stop encrypting with a key nearing its usage quota.
+- How to revoke or disable keys suspected of compromise.
 
-### 17.1. Không reset counter khi vẫn dùng lại khóa
+### 17.1. Never Reset Counters While Reusing a Key
 
-Nếu khóa cũ được khôi phục từ backup nhưng counter đã reset, hệ thống có thể tái sử dụng nonce. Vì vậy, counter và key epoch cần được sao lưu/khôi phục nhất quán hoặc dùng khóa mới sau một lần restore không thể chứng minh trạng thái nonce.
+If an old key is restored from backup while counters reset, the system can reuse nonces. Therefore, counters and key epochs must be backed up/restored consistently, or a new key must be deployed after any restore where prior nonce state cannot be proven.
 
-### 17.2. Tách khóa theo hướng và mục đích
+### 17.2. Separating Keys by Direction and Purpose
 
-Giao thức hai chiều nên dùng khóa dẫn xuất riêng cho chiều gửi và chiều nhận, hoặc context riêng cho mỗi hướng. Cách này giảm nguy cơ hai phía dùng cùng cặp khóa-nonce khi cả hai đều bắt đầu sequence number từ cùng giá trị.
+Bidirectional protocols should derive separate keys for send and receive directions, or distinct contexts per direction. This prevents both sides from using the same key-nonce pair when both start sequence numbers from the same initial value.
 
-Khi dẫn xuất khóa con, dùng KDF được chuẩn hóa với label/context riêng. Không tự chế phép nối, XOR hoặc hash tùy tiện để tạo khóa con.
+When deriving subkeys, use a standardized KDF with distinct labels/contexts. Never invent ad-hoc concatenation, XOR, or hashing to construct subkeys.
 
-### 17.3. TLS 1.3 làm gì?
+### 17.3. What Does TLS 1.3 Do?
 
-TLS 1.3 dẫn xuất traffic key và IV riêng cho từng chiều truyền. Với các bộ mã hóa AEAD, nonce của record được hình thành bằng cách XOR IV tĩnh với sequence number được đệm về độ dài IV theo quy tắc của giao thức.
+TLS 1.3 derives separate traffic keys and IVs for each transmission direction. For AEAD cipher suites, the record nonce is formed by XORing the static IV with the sequence number padded to the IV length per protocol rules.
 
-Sequence number tăng theo từng record trong phạm vi traffic key. Khi đổi traffic secret/key, trạng thái sequence number được quản lý theo epoch mới. Thiết kế này minh họa cách giao thức dùng nonce có cấu trúc thay vì chọn nonce ngẫu nhiên độc lập cho mỗi record.
+The sequence number increments per record within a traffic key's lifetime. When traffic secrets/keys update, sequence state resets for the new epoch. This illustrates how protocols use structured nonces instead of picking independent random nonces per record.
 
-Ứng dụng dùng TLS không tự quản lý nonce của TLS record; thư viện TLS chịu trách nhiệm. Nhưng nếu ứng dụng mã hóa payload riêng bên trong TLS, ứng dụng vẫn phải quản lý nonce của lớp mã hóa riêng đó.
+Applications using TLS do not manage TLS record nonces themselves; the TLS library handles them. However, if an application encrypts payloads separately inside TLS, it still must manage nonces for its own encryption layer.
 
-## 18. Chế độ misuse-resistant và giới hạn của chúng
+## 18. Misuse-Resistant Modes and Their Limits
 
-Một số chế độ AEAD được thiết kế để giảm hậu quả khi nonce bị lặp hoặc bị sử dụng sai:
+Certain AEAD modes are designed to reduce damage if nonces repeat or are misused:
 
-- **AES-SIV** theo RFC 5297.
-- **AES-GCM-SIV** theo RFC 8452.
+- **AES-SIV** per RFC 5297.
+- **AES-GCM-SIV** per RFC 8452.
 
-Các chế độ này được gọi là nonce-misuse-resistant trong mô hình và giới hạn của đặc tả. Chúng có thể giảm thiệt hại so với GCM thông thường khi nonce bị lặp.
+These modes are termed nonce-misuse-resistant within the models and bounds of their specifications. They can limit damage compared to standard GCM when nonces repeat.
 
-Tuy nhiên:
+However:
 
-- Misuse-resistant không có nghĩa nonce có thể bỏ qua trong mọi API.
-- Lặp nonce có thể làm lộ việc hai lần mã hóa dùng cùng plaintext và AAD trong các chế độ xác định hoặc có tính chất tương tự.
-- Hiệu năng, độ dài nonce, giới hạn thông điệp và hỗ trợ thư viện khác nhau.
-- Chúng không thay thế quản lý khóa, xác thực peer hoặc replay protection.
+- Misuse-resistant does not mean nonces can be ignored across all APIs.
+- Repeated nonces can still reveal whether two encryptions shared the same plaintext and AAD in deterministic or similar constructions.
+- Performance, nonce length, message limits, and library support vary.
+- They do not replace key management, peer authentication, or replay protection.
 
-Nếu hệ thống có nguy cơ rollback trạng thái nonce, hãy cân nhắc chế độ misuse-resistant đã được thư viện tin cậy hỗ trợ như một lớp giảm thiểu, đồng thời vẫn sửa nguyên nhân tạo ra nonce lặp.
+If a system risks nonce state rollback, consider a vetted library's misuse-resistant mode as a mitigation layer while still fixing the root cause of nonce repetition.
 
-## 19. Kiểm thử và giám sát việc cấp nonce
+## 19. Testing and Monitoring Nonce Allocation
 
-Kiểm thử không thể chứng minh tuyệt đối rằng nonce sẽ không bao giờ trùng trong mọi lần chạy, nhưng có thể phát hiện nhiều lỗi triển khai.
+Testing cannot mathematically prove nonces will never collide in every run, yet it catches many implementation flaws.
 
-### 19.1. Kiểm thử theo tình huống
+### 19.1. Scenario Testing
 
-- Sinh nhiều nonce đồng thời từ nhiều thread và kiểm tra trùng trong tập mẫu.
-- Khởi động lại tiến trình rồi xác minh counter không lùi.
-- Thử hai instance cùng khóa để xác minh prefix/counter không chồng lấn.
-- Kiểm tra fork và clone VM có làm lặp trạng thái không.
-- Mô phỏng rollback database hoặc restore backup.
-- Kiểm tra counter gần tràn và bảo đảm hệ thống dừng hoặc đổi khóa trước khi quay vòng.
-- Kiểm tra retry không mã hóa plaintext mới bằng nonce đã dùng.
-- Xác minh record giải mã từ chối tag sai và AAD sai.
+- Generate many nonces concurrently across threads and check for duplicates in the sample.
+- Restart processes and verify counters do not step backward.
+- Run two instances sharing a key and verify prefixes/counters never overlap.
+- Test whether process forks and VM clones duplicate RNG state.
+- Simulate database rollbacks or backup restores.
+- Test counters near overflow to ensure systems halt or rotate keys before wrapping.
+- Verify retries do not encrypt new plaintext with previously used nonces.
+- Verify decryption rejects invalid tags and mismatched AAD.
 
-### 19.2. Ghi log mà không làm lộ bí mật
+### 19.2. Logging Without Leaking Secrets
 
-Có thể ghi nhận:
+Safe fields to log:
 
-- Key ID hoặc key epoch.
-- Node ID đã được cấp.
-- Counter range hoặc high-water mark.
-- Số lần mã hóa theo khóa.
-- Sự kiện cấp phát dải nonce thất bại hoặc counter sắp hết.
+- Key ID or key epoch.
+- Assigned node ID.
+- Counter range or high-water mark.
+- Encryption count per key.
+- Nonce range allocation failures or counter exhaustion warnings.
 
-Không ghi khóa bí mật, seed CSPRNG hoặc trạng thái nội bộ của DRBG. Log nonce công khai có thể hữu ích cho điều tra, nhưng cần cân nhắc dữ liệu nhạy cảm và chính sách log của hệ thống.
+Never log secret keys, CSPRNG seeds, or internal DRBG state. Logging public nonces can assist investigations, though sensitive data and system logging policies should be considered.
 
-### 19.3. Phát hiện nonce reuse
+### 19.3. Detecting Nonce Reuse
 
-Nếu hệ thống dùng counter, có thể kiểm tra tính đơn điệu và phát hiện dải cấp phát bị chồng lấn. Nếu dùng nonce ngẫu nhiên, có thể ghi nhận hoặc kiểm tra collision trong phạm vi quan sát được, nhưng không nên lưu toàn bộ nonce vô hạn trong một bảng không giới hạn.
+If using counters, check monotonicity and detect overlapping range allocations. If using random nonces, collision detection within an observed window can be applied, though never store all nonces indefinitely in an unbounded table.
 
-Một chỉ báo nonce trùng là sự kiện bảo mật nghiêm trọng. Không chỉ cảnh báo rồi tiếp tục mã hóa; cần khóa phạm vi bị ảnh hưởng và kích hoạt quy trình ứng phó.
+A duplicate nonce indicator is a critical security event. Never merely log a warning and continue encrypting; lock the affected scope and trigger incident response.
 
-## 20. Quy trình ứng phó khi phát hiện nonce reuse
+## 20. Incident Response Workflow on Detecting Nonce Reuse
 
-Khi phát hiện cùng một cặp khóa-nonce đã được dùng cho nhiều plaintext khác nhau:
+When the same key-nonce pair is found to have been used for multiple distinct plaintexts:
 
-1. **Ngăn phát sinh thêm**: tạm dừng mã hóa mới bằng khóa và phạm vi nonce bị ảnh hưởng.
-2. **Khoanh vùng**: xác định key ID, thời gian, instance, số lượng record và dữ liệu đã phát ra.
-3. **Bảo toàn bằng chứng**: lưu log cấp phát, ciphertext và metadata cần điều tra; không ghi thêm bí mật vào log.
-4. **Đánh giá ảnh hưởng**: với GCM hoặc ChaCha20-Poly1305, xem xét cả nguy cơ lộ plaintext và giả mạo tag; với CTR, xem xét lộ XOR plaintext và khả năng suy ra dữ liệu.
-5. **Xoay khóa**: tạo khóa mới bằng cơ chế an toàn, cập nhật key epoch và ngừng dùng khóa cũ cho mã hóa mới.
-6. **Khôi phục tính duy nhất**: sửa counter, prefix, trạng thái bền vững hoặc quy trình clone/restore.
-7. **Kiểm tra dữ liệu**: xác định có cần tái mã hóa, thu hồi record hoặc thông báo cho bên nhận hay không.
-8. **Xác minh**: chạy kiểm thử restart, concurrency và nhiều node trước khi bật lại luồng mã hóa.
+1. **Contain further exposure:** pause new encryptions under the affected key and nonce scope.
+2. **Scope the incident:** identify key ID, timeframe, instances, record counts, and emitted data.
+3. **Preserve evidence:** retain allocation logs, ciphertexts, and metadata needed for investigation; do not log additional secrets.
+4. **Assess impact:** for GCM or ChaCha20-Poly1305, evaluate both plaintext exposure and tag forgery risk; for CTR, evaluate XOR plaintext exposure and data inference.
+5. **Rotate keys:** generate a new key securely, advance key epoch, and retire the old key from new encryptions.
+6. **Restore uniqueness:** fix counters, prefixes, durable state, or clone/restore procedures.
+7. **Inspect affected data:** decide whether re-encryption, record revocation, or recipient notification is required.
+8. **Verify:** run restart, concurrency, and multi-node tests before re-enabling encryption flows.
 
-Không có cách “đổi nonce” để làm ciphertext đã phát ra trước đó trở nên bí mật trở lại. Nếu dữ liệu đã bị lộ qua keystream reuse, xoay khóa chỉ bảo vệ các lần mã hóa tương lai.
+There is no way to “change a nonce” retroactively to restore confidentiality to already-emitted ciphertexts. If data leaked via keystream reuse, key rotation only protects future encryptions.
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng PRNG thông thường cho khóa | Giá trị có thể dự đoán | Dùng API CSPRNG hoặc key generation của thư viện |
-| Dùng timestamp/PID làm seed | Không gian đoán nhỏ và trạng thái dễ suy ra | Không tự tạo seed; dùng nguồn hệ điều hành |
-| Dùng nonce cố định với AES-GCM | Lặp keystream và phá xác thực | Cấp nonce duy nhất dưới mỗi khóa |
-| Dùng counter chỉ lưu trong RAM | Restart có thể lặp nonce | Lưu high-water mark hoặc cấp dải bền vững |
-| Mỗi node tự đếm từ 0 nhưng dùng chung khóa | Hai node có thể dùng cùng nonce | Node prefix duy nhất, cấp dải tập trung hoặc khóa riêng |
-| Khôi phục snapshot cùng khóa và counter cũ | Có thể tái sử dụng nonce đã phát | Làm mới khóa/epoch hoặc bảo đảm trạng thái đơn điệu |
-| Tái mã hóa plaintext mới khi retry bằng nonce cũ | Tái sử dụng cặp khóa-nonce | Dùng nonce mới hoặc gửi lại ciphertext cũ nguyên vẹn |
-| Nghĩ nonce là bí mật | Thiết kế giao thức sai và không thêm được xác thực | Xem nonce là metadata công khai; dùng tag/MAC để xác thực |
-| Nghĩ AEAD tự chống replay | Message hợp lệ cũ có thể bị phát lại | Dùng sequence number và replay window |
-| Nghĩ nonce dài tự bảo đảm uniqueness | Trạng thái bị reset vẫn có thể lặp | Quản lý trạng thái và giới hạn theo khóa |
+| Using ordinary PRNG for keys | Predictable values | Use CSPRNG or library key generation APIs |
+| Seeding with timestamp/PID | Small search space and guessable state | Never seed manually; use OS sources |
+| Using fixed nonce with AES-GCM | Repeats keystream and breaks authentication | Allocate unique nonces per key |
+| Storing counter only in RAM | Restarts can repeat nonces | Persist high-water marks or allocate ranges durably |
+| Every node counts from 0 with shared key | Two nodes can pick the same nonce | Unique node prefix, centralized range allocator, or separate keys |
+| Restoring snapshot with old key and counter | Can reuse already-emitted nonces | Refresh key/epoch or enforce monotonic state |
+| Re-encrypting new plaintext on retry with old nonce | Reuses key-nonce pair | Use a fresh nonce or resend exact old ciphertext |
+| Assuming nonces are secret | Flawed protocol design missing authentication | Treat nonces as public metadata; use tag/MAC for authentication |
+| Assuming AEAD prevents replay | Old valid messages can be replayed | Use sequence numbers and replay windows |
+| Assuming long nonces guarantee uniqueness | State resets can still repeat values | Manage state and per-key limits |
 
-## 22. Quy trình thiết kế an toàn
+## 22. Safe Design Checklist
 
-Khi thêm mã hóa vào một ứng dụng hoặc giao thức, hãy trả lời:
+When adding encryption to an application or protocol, answer:
 
-1. Thuật toán và chế độ AEAD cụ thể là gì?
-2. Nonce dài bao nhiêu và yêu cầu là unique hay unpredictable?
-3. Nonce được tạo bằng CSPRNG hay counter?
-4. Phạm vi khóa gồm một process, một node hay toàn bộ cluster?
-5. Trạng thái nonce có bền vững qua restart, fork, snapshot và restore không?
-6. Nhiều thread có thể lấy nonce đồng thời không?
-7. Counter có thể tràn hoặc bị rollback không?
-8. Số lần mã hóa và tổng dữ liệu mỗi khóa có nằm trong giới hạn tiêu chuẩn không?
-9. Retry gửi lại ciphertext cũ hay tạo lần mã hóa mới?
-10. Receiver có replay protection riêng không?
-11. Key ID và key epoch được lưu cùng record thế nào?
-12. Có cơ chế phát hiện và ứng phó nonce reuse không?
+1. What is the exact algorithm and AEAD mode?
+2. How long is the nonce, and is the requirement unique or unpredictable?
+3. Is the nonce generated by CSPRNG or counter?
+4. Is the key scope one process, one node, or an entire cluster?
+5. Does nonce state persist across restarts, forks, snapshots, and restores?
+6. Can multiple threads fetch nonces concurrently?
+7. Can counters overflow or roll back?
+8. Are encryption counts and total data per key within standard limits?
+9. Do retries resend old ciphertext or perform a fresh encryption?
+10. Does the receiver have dedicated replay protection?
+11. How are key ID and key epoch stored alongside records?
+12. Are there mechanisms to detect and respond to nonce reuse?
 
-Nếu không thể chứng minh cách cấp nonce là duy nhất trong phạm vi khóa, hãy thay đổi thiết kế trước khi đưa hệ thống vào production. Với hệ thống có thể rollback trạng thái hoặc chạy nhiều node, đây là yêu cầu kiến trúc chứ không chỉ là chi tiết của một hàm mã hóa.
+If nonce uniqueness within a key's scope cannot be proven, change the design before shipping to production. For systems subject to state rollbacks or multi-node execution, this is an architectural requirement, not merely a detail inside one encryption function.
 
-## 23. Tự kiểm tra
+## 23. Self-Check
 
-1. Vì sao chuỗi dài 256 bit không nhất thiết có 256 bit entropy?
-2. PRNG thông thường khác CSPRNG như thế nào?
-3. DRBG được khởi tạo và sinh bit theo mô hình nào?
-4. Vì sao nên dùng API ngẫu nhiên của hệ điều hành?
-5. Nonce và IV có luôn cùng một yêu cầu không?
-6. Unique khác unpredictable ở điểm nào?
-7. Vì sao tái sử dụng nonce trong CTR làm lộ XOR hai plaintext?
-8. Vì sao nonce reuse trong AES-GCM ảnh hưởng cả bí mật và xác thực?
-9. ChaCha20-Poly1305 bị ảnh hưởng như thế nào khi nonce lặp?
-10. Xác suất collision của nonce ngẫu nhiên tăng ra sao theo số lần tạo?
-11. Vì sao counter cần được lưu bền vững trước khi phát ciphertext?
-12. Vì sao nhiều node dùng chung khóa cần phối hợp nonce?
-13. Fork và VM snapshot có thể làm lặp trạng thái sinh số ra sao?
-14. Nonce uniqueness khác replay protection như thế nào?
-15. TLS 1.3 tạo nonce record theo nguyên tắc nào?
-16. Chế độ misuse-resistant giảm rủi ro nào và không giải quyết vấn đề nào?
-17. Cần làm gì khi phát hiện nonce reuse dưới khóa đang hoạt động?
+1. Why does a 256-bit string not necessarily have 256 bits of entropy?
+2. How does an ordinary PRNG differ from a CSPRNG?
+3. How is a DRBG initialized and how does it generate bits?
+4. Why should OS randomness APIs be used?
+5. Do nonces and IVs always share the exact same requirements?
+6. How does unique differ from unpredictable?
+7. Why does reusing a nonce in CTR leak the XOR of two plaintexts?
+8. Why does nonce reuse in AES-GCM affect both confidentiality and authentication?
+9. How is ChaCha20-Poly1305 affected when a nonce repeats?
+10. How does random nonce collision probability scale with generation count?
+11. Why must counters be durably persisted before emitting ciphertext?
+12. Why must multiple nodes sharing a key coordinate nonces?
+13. How can process forks and VM snapshots duplicate RNG state?
+14. How does nonce uniqueness differ from replay protection?
+15. What principle does TLS 1.3 use to form record nonces?
+16. Which risks do misuse-resistant modes reduce, and which problems do they not solve?
+17. What steps should be taken when nonce reuse is detected under an active key?
 
-**Gợi ý trả lời:** Độ dài biểu diễn không phải entropy; PRNG thông thường có thể dự đoán từ seed còn CSPRNG chống dự đoán theo mô hình thiết kế; DRBG sinh bit xác định từ trạng thái được khởi tạo bằng entropy; API hệ điều hành quản lý pool và trạng thái phức tạp; IV và nonce phụ thuộc chế độ; unique là không lặp còn unpredictable là khó đoán; CTR lặp keystream làm XOR ciphertext bằng XOR plaintext; GCM lặp keystream và tạo quan hệ GHASH có thể phá tag; ChaCha20 lặp keystream và Poly1305 one-time key; birthday bound tăng xấp xỉ theo bình phương q; counter phải bền vững để restart không lùi; cluster cần phạm vi duy nhất toàn cục hoặc khóa tách biệt; fork/snapshot sao chép trạng thái; replay protection từ chối message hợp lệ đã nhận trước đó; TLS 1.3 kết hợp static IV với sequence number theo traffic key; misuse-resistant giảm hậu quả nonce lặp nhưng không thay thế quản lý khóa và replay protection; dừng mã hóa bằng khóa bị ảnh hưởng, điều tra, xoay khóa và sửa cấp phát nonce.
+**Answer hints:** Representation length is not entropy; ordinary PRNGs can be predicted from their seed whereas CSPRNGs resist prediction per design model; DRBGs generate bits deterministically from entropy-seeded state; OS APIs handle complex pools and state lifecycle; IV and nonce requirements depend on the mode; unique means non-repeating whereas unpredictable means hard to guess; CTR repeats keystream making ciphertext XOR equal plaintext XOR; GCM repeats keystream and leaks GHASH relationships enabling tag forgery; ChaCha20 repeats keystream and Poly1305 one-time keys; birthday bound scales roughly with the square of `q`; counters must be durable so restarts do not roll back; clusters need global uniqueness scope or separate keys; fork/snapshot copies memory state; replay protection rejects previously accepted valid messages; TLS 1.3 XORs static IV with per-traffic-key sequence numbers; misuse-resistant modes mitigate repeated nonces yet do not replace key management and replay protection; halt encryption under the affected key, investigate, rotate keys, and fix nonce allocation.
 
-## 24. Kết luận
+## 24. Conclusion
 
-Nguồn ngẫu nhiên mật mã cung cấp đầu vào khó dự đoán cho khóa, token và các giá trị giao thức; ứng dụng nên dùng CSPRNG của hệ điều hành hoặc thư viện tin cậy thay vì PRNG thông thường hay seed tự chế. Nonce không nhất thiết bí mật hoặc ngẫu nhiên, nhưng với AES-GCM, ChaCha20-Poly1305 và CTR, nó phải không lặp dưới cùng khóa. Tái sử dụng nonce có thể làm lộ XOR plaintext và phá xác thực, đặc biệt nghiêm trọng với AEAD. Hệ thống nhiều thread, nhiều node, fork, snapshot và rollback cần quản lý nonce như trạng thái bền vững thuộc về một key epoch. Thiết kế tốt kết hợp API ngẫu nhiên an toàn, counter hoặc chiến lược nonce có thể kiểm chứng, giới hạn sử dụng khóa, replay protection và quy trình ứng phó khi phát hiện trùng nonce.
+Cryptographic randomness sources supply unpredictable inputs for keys, tokens, and protocol values; applications should use OS or trusted library CSPRNGs rather than ordinary PRNGs or homemade seeds. Nonces need not be secret or random, yet for AES-GCM, ChaCha20-Poly1305, and CTR they must never repeat under the same key. Nonce reuse can leak plaintext XORs and break authentication, which is especially catastrophic for AEAD. Multi-threaded systems, clusters, forks, snapshots, and rollbacks must manage nonces as durable state tied to a key epoch. Sound design combines safe randomness APIs, verifiable counters or nonce strategies, per-key usage limits, replay protection, and an incident response workflow if duplicate nonces are ever detected.

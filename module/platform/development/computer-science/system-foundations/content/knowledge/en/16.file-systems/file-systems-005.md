@@ -1,59 +1,59 @@
-# Tạo, mở, đọc, ghi, đổi tên, xóa và đóng tệp
+# Creating, Opening, Reading, Writing, Renaming, Deleting, and Closing Files
 
-Hầu hết chương trình đều cần làm việc với dữ liệu nằm ngoài bộ nhớ RAM: đọc cấu hình, lưu kết quả, ghi log, tải tài liệu hoặc cập nhật trạng thái. Hệ điều hành cung cấp các thao tác để tạo, mở, đọc, ghi, đổi tên, xóa và đóng tệp. Những thao tác này có vẻ đơn giản, nhưng mỗi thao tác liên quan tới đường dẫn, quyền truy cập, trạng thái kernel, bộ đệm và độ bền dữ liệu.
+Most programs need to work with data outside RAM: reading configurations, saving results, writing logs, loading documents, or updating state. The operating system provides operations to create, open, read, write, rename, delete, and close files. These operations appear simple, yet each involves paths, access permissions, kernel state, buffers, and data durability.
 
-Trên hệ thống Unix-like, chương trình thường dùng các system call như open, read, write, rename, unlink và close. Thư viện C cung cấp lớp tiện ích cao hơn như fopen, fread, fwrite và fclose. Hai lớp có liên hệ nhưng có cách quản lý bộ đệm và lỗi khác nhau.
+On Unix-like systems, programs typically use system calls such as `open`, `read`, `write`, `rename`, `unlink`, and `close`. The C library provides a higher-level convenience layer such as `fopen`, `fread`, `fwrite`, and `fclose`. The two layers are related but manage buffering and errors differently.
 
-Bài này thuộc chương **Hệ thống tệp** trong lộ trình nền tảng hệ thống máy tính. Người học sẽ theo dõi vòng đời của một tệp, lựa chọn cờ mở phù hợp, xử lý đọc/ghi từng phần, đổi tên và xóa đúng ngữ nghĩa, phân biệt close với ghi bền vững, rồi áp dụng quy trình cập nhật tệp an toàn trong chương trình C.
+This lesson belongs to the **File Systems** chapter in the computer system foundations track. Learners will follow the lifecycle of a file, choose appropriate open flags, handle partial reads/writes, rename and delete with proper semantics, distinguish `close` from durable writes, and apply safe file-update workflows in C programs.
 
-## 1. Đường dẫn, thư mục và đối tượng tệp
+## 1. Paths, directories, and file objects
 
-Một **đường dẫn (path)** xác định vị trí một mục trong cây thư mục. Đường dẫn có thể là:
+A **path** identifies the location of an entry in the directory tree. A path can be:
 
-- **Tuyệt đối:** bắt đầu từ thư mục gốc, ví dụ /var/log/app.log.
-- **Tương đối:** được diễn giải từ thư mục làm việc hiện tại, ví dụ data/report.txt.
+- **Absolute:** starting from the root directory, e.g., `/var/log/app.log`.
+- **Relative:** interpreted from the current working directory, e.g., `data/report.txt`.
 
-Thư mục chứa các mục tên (directory entries) ánh xạ tên sang đối tượng tệp trong hệ thống tệp. Trên nhiều hệ thống Unix, đối tượng tệp thông thường được mô tả bằng inode hoặc cấu trúc tương đương. Inode lưu metadata như loại tệp, quyền, chủ sở hữu, kích thước, timestamp và tham chiếu tới các khối dữ liệu.
+Directories contain name entries (directory entries) mapping names to file objects in the file system. On many Unix systems, regular file objects are described by inodes or equivalent structures. An inode stores metadata such as file type, permissions, owner, size, timestamps, and references to data blocks.
 
-Tên tệp và đối tượng tệp là hai khái niệm khác nhau. Một đối tượng có thể có nhiều hard link (nhiều tên thư mục cùng tham chiếu inode). Đường dẫn cũng có thể đi qua symbolic link, là một mục chứa đường dẫn khác.
+Filename and file object are two distinct concepts. An object can have multiple hard links (multiple directory names referencing the same inode). A path can also pass through a symbolic link, which is an entry containing another path.
 
 ~~~mermaid
 flowchart TD
-    PATH["Đường dẫn: /home/user/report.txt"] --> DIR["Directory entry: report.txt"]
-    DIR --> INODE["Inode / metadata của tệp"]
-    INODE --> DATA["Các khối dữ liệu"]
-    FD["File descriptor của tiến trình"] --> OFD["Open file description"]
+    PATH["Path: /home/user/report.txt"] --> DIR["Directory entry: report.txt"]
+    DIR --> INODE["Inode / file metadata"]
+    INODE --> DATA["Data blocks"]
+    FD["Process file descriptor"] --> OFD["Open file description"]
     OFD --> INODE
 ~~~
 
-Sơ đồ thể hiện quan hệ khái niệm. File descriptor là tham chiếu mà tiến trình dùng sau khi mở; directory entry là tên trong thư mục; inode đại diện cho đối tượng tệp trong hệ thống tệp.
+The diagram illustrates the conceptual relationship. A file descriptor is the reference a process uses after opening; a directory entry is the name in a directory; an inode represents the file object in the file system.
 
-## 2. Vòng đời cơ bản của một tệp
+## 2. Basic lifecycle of a file
 
-Một quy trình thường gặp:
+A common workflow:
 
-1. Chọn đường dẫn và kiểm tra thư mục cha.
-2. Tạo tệp mới hoặc mở tệp đã tồn tại.
-3. Đọc hoặc ghi dữ liệu.
-4. Nếu cần, đổi tên hoặc di chuyển mục thư mục.
-5. Đóng file descriptor.
-6. Khi không còn cần tên tệp, xóa directory entry bằng unlink.
+1. Choose a path and check the parent directory.
+2. Create a new file or open an existing file.
+3. Read or write data.
+4. If needed, rename or move the directory entry.
+5. Close the file descriptor.
+6. When the filename is no longer needed, delete the directory entry with `unlink`.
 
 ~~~mermaid
 flowchart LR
-    CREATE["Tạo / mở"] --> ACCESS["Đọc / ghi"]
-    ACCESS --> RENAME["Đổi tên nếu cần"]
-    RENAME --> CLOSE["Đóng FD"]
-    CLOSE --> DELETE["Xóa tên bằng unlink khi cần"]
+    CREATE["Create / open"] --> ACCESS["Read / write"]
+    ACCESS --> RENAME["Rename if needed"]
+    RENAME --> CLOSE["Close FD"]
+    CLOSE --> DELETE["Delete name with unlink when needed"]
 ~~~
 
-Không phải mọi chương trình đều thực hiện đủ các bước theo thứ tự này. Ví dụ, chương trình có thể mở tệp chỉ để đọc rồi đóng; có thể xóa tên tệp trong khi vẫn giữ FD đang mở; hoặc tạo tệp tạm, ghi xong rồi rename để công bố kết quả.
+Not every program performs all steps in this order. For example, a program can open a file read-only and close it; delete the filename while keeping the FD open; or create a temporary file, finish writing, and then rename it to publish the result.
 
-## 3. Tạo và mở tệp bằng open()
+## 3. Creating and opening files with open()
 
-Trong POSIX, open() mở một đường dẫn và trả về file descriptor (FD). Nếu thất bại, hàm trả về -1 và đặt errno để mô tả lỗi.
+In POSIX, `open()` opens a path and returns a file descriptor (FD). On failure, it returns `-1` and sets `errno` to describe the error.
 
-Ví dụ mở tệp chỉ để đọc:
+Example opening a file read-only:
 
 ~~~c
 #include <fcntl.h>
@@ -67,7 +67,7 @@ int main(void) {
         return 1;
     }
 
-    /* Đọc dữ liệu qua fd */
+    /* Read data via fd */
 
     if (close(fd) == -1) {
         perror("close");
@@ -77,38 +77,38 @@ int main(void) {
 }
 ~~~
 
-open không đọc toàn bộ tệp vào RAM. Nó tạo trạng thái mở trong kernel và trả FD để chương trình thực hiện các thao tác tiếp theo.
+`open` does not read the entire file into RAM. It creates open state in the kernel and returns an FD so the program can perform subsequent operations.
 
-### Các access mode
+### Access modes
 
-Ba chế độ truy cập cơ bản:
+Three basic access modes:
 
-| Cờ | Ý nghĩa |
+| Flag | Meaning |
 |---|---|
-| O_RDONLY | Chỉ đọc |
-| O_WRONLY | Chỉ ghi |
-| O_RDWR | Đọc và ghi |
+| `O_RDONLY` | Read-only |
+| `O_WRONLY` | Write-only |
+| `O_RDWR` | Read and write |
 
-Chỉ chọn một access mode. Không ghép O_RDONLY với O_WRONLY để tạo chế độ đọc/ghi; hãy dùng O_RDWR.
+Choose only one access mode. Do not combine `O_RDONLY` with `O_WRONLY` to create a read/write mode; use `O_RDWR`.
 
-### Các cờ tạo và xử lý tệp
+### File creation and handling flags
 
-| Cờ | Ý nghĩa |
+| Flag | Meaning |
 |---|---|
-| O_CREAT | Tạo tệp nếu chưa tồn tại |
-| O_EXCL | Khi đi cùng O_CREAT, thất bại nếu tên đã tồn tại |
-| O_TRUNC | Cắt tệp về kích thước 0 khi mở để ghi phù hợp |
-| O_APPEND | Mỗi thao tác ghi đặt vị trí ở cuối tệp theo ngữ nghĩa append |
-| O_CLOEXEC | Đặt close-on-exec cho FD ngay lúc tạo |
-| O_SYNC | Yêu cầu hoàn tất ghi đồng bộ theo định nghĩa nền tảng |
-| O_DSYNC | Yêu cầu đồng bộ dữ liệu và metadata cần thiết để đọc lại dữ liệu đó |
-| O_NONBLOCK | Chế độ không chặn với các loại tài nguyên hỗ trợ |
+| `O_CREAT` | Create the file if it does not exist |
+| `O_EXCL` | When paired with `O_CREAT`, fail if the name already exists |
+| `O_TRUNC` | Truncate the file to size 0 when opened appropriately for writing |
+| `O_APPEND` | Each write operation positions at the end of the file under append semantics |
+| `O_CLOEXEC` | Set close-on-exec for the FD upon creation |
+| `O_SYNC` | Request synchronous write completion per platform definition |
+| `O_DSYNC` | Request synchronizing data and metadata needed to read that data back |
+| `O_NONBLOCK` | Non-blocking mode for supported resource types |
 
-O_TRUNC cần được dùng thận trọng. Mở một tệp quan trọng với O_WRONLY | O_TRUNC có thể xóa toàn bộ nội dung cũ ngay khi open thành công.
+`O_TRUNC` must be used cautiously. Opening an important file with `O_WRONLY | O_TRUNC` can erase all old contents as soon as `open` succeeds.
 
-## 4. Tạo tệp mới và quyền truy cập
+## 4. Creating new files and access permissions
 
-Khi dùng O_CREAT, open nhận thêm tham số mode để chỉ định quyền ban đầu:
+When using `O_CREAT`, `open` takes an additional `mode` argument to specify initial permissions:
 
 ~~~c
 int fd = open("new-file.txt",
@@ -116,27 +116,27 @@ int fd = open("new-file.txt",
               0644);
 ~~~
 
-0644 thường tương ứng:
+`0644` typically corresponds to:
 
-- Chủ sở hữu: đọc và ghi.
-- Nhóm: đọc.
-- Người dùng khác: đọc.
+- Owner: read and write.
+- Group: read.
+- Other users: read.
 
-Quyền thực tế còn chịu ảnh hưởng của **umask** của tiến trình. Có thể hình dung:
+Actual permissions are also affected by the process's **umask**. You can picture it as:
 
 \[
-\text{mode thực tế}=\text{mode yêu cầu}\;\&\;\sim\text{umask}.
+\text{actual mode}=\text{requested mode}\;\&\;\sim\text{umask}.
 \]
 
-Ví dụ mode yêu cầu là 0666 và umask là 0022 thì quyền tạo thường thành 0644. Không nên giả định mọi máy có cùng umask; có thể xem bằng lệnh umask trong shell.
+For example, if the requested mode is `0666` and `umask` is `0022`, the created permissions usually become `0644`. Do not assume every machine has the same umask; you can view it with the `umask` command in the shell.
 
-Khi ghép O_CREAT với O_EXCL, kernel kiểm tra và tạo tên mới theo cách tránh race kiểu “kiểm tra chưa tồn tại rồi mới tạo”. Nếu tệp đã tồn tại, open thất bại với EEXIST. Đây là mẫu phù hợp khi chương trình cần tạo một tên mới mà không ghi đè tệp hiện hữu.
+When combining `O_CREAT` with `O_EXCL`, the kernel checks and creates the new name in a way that avoids a "check nonexistent then create" race. If the file already exists, `open` fails with `EEXIST`. This is the appropriate pattern when a program needs to create a new name without overwriting an existing file.
 
-Nếu chỉ dùng O_CREAT mà không có O_EXCL, open có thể mở tệp đã tồn tại. Mode chỉ được dùng khi tạo mới, không tự thay đổi quyền của tệp đã có.
+If you use `O_CREAT` without `O_EXCL`, `open` can open an already-existing file. The `mode` is only used when creating a new file; it does not automatically change the permissions of an existing file.
 
-## 5. Đọc tệp bằng read()
+## 5. Reading files with read()
 
-read() nhận FD, địa chỉ bộ đệm và số byte tối đa cần đọc:
+`read()` takes an FD, a buffer address, and the maximum number of bytes to read:
 
 ~~~c
 char buffer[4096];
@@ -147,19 +147,19 @@ if (n == -1) {
 } else if (n == 0) {
     /* End of file (EOF) */
 } else {
-    /* Có n byte dữ liệu trong buffer */
+    /* There are n bytes of data in buffer */
 }
 ~~~
 
-Giá trị trả về:
+Return values:
 
-- Số dương: số byte thực tế đã đọc.
-- 0: đã tới EOF đối với tệp thông thường hoặc phía ghi của pipe/socket đã đóng theo ngữ nghĩa tương ứng.
-- -1: lỗi; xem errno.
+- Positive number: actual number of bytes read.
+- `0`: reached EOF for a regular file, or the write side of a pipe/socket was closed under the corresponding semantics.
+- `-1`: error; check `errno`.
 
-read chỉ cam kết đọc **tối đa** số byte yêu cầu. Nó có thể trả ít hơn vì gần EOF, dữ liệu pipe/socket hiện có ít, tín hiệu hoặc đặc tính của thiết bị. Chương trình cần lặp cho tới khi đủ dữ liệu, gặp EOF hoặc gặp lỗi.
+`read` only commits to reading **at most** the requested number of bytes. It may return fewer because of being near EOF, little data currently available in a pipe/socket, signals, or device characteristics. Programs need to loop until enough data is read, EOF is reached, or an error occurs.
 
-### Đọc toàn bộ tệp theo từng khối
+### Reading an entire file in chunks
 
 ~~~c
 char buffer[4096];
@@ -176,15 +176,15 @@ for (;;) {
         break;
     }
 
-    /* Xử lý đúng n byte, không giả định buffer kết thúc bằng NUL */
+    /* Process exactly n bytes; do not assume buffer is NUL-terminated */
 }
 ~~~
 
-Đoạn mã dùng errno và EINTR nên cần include errno.h. Dữ liệu đọc từ tệp có thể là văn bản hoặc nhị phân; không được dùng strlen hoặc các hàm chuỗi nếu dữ liệu không được bảo đảm kết thúc bằng byte NUL.
+The snippet uses `errno` and `EINTR`, so `errno.h` must be included. Data read from a file can be text or binary; do not use `strlen` or string functions unless the data is guaranteed to end with a NUL byte.
 
-## 6. Ghi tệp bằng write()
+## 6. Writing files with write()
 
-write() ghi tối đa số byte được yêu cầu từ bộ đệm:
+`write()` writes up to the requested number of bytes from a buffer:
 
 ~~~c
 const char message[] = "Hello, file system\n";
@@ -192,13 +192,13 @@ ssize_t n = write(fd, message, sizeof(message) - 1);
 if (n == -1) {
     perror("write");
 } else if ((size_t)n < sizeof(message) - 1) {
-    /* Partial write: còn dữ liệu chưa ghi */
+    /* Partial write: unwritten data remains */
 }
 ~~~
 
-write có thể ghi ít byte hơn số yêu cầu. Điều này có thể xảy ra với pipe, socket, tín hiệu, giới hạn tài nguyên hoặc thiết bị. Chương trình cần lặp lại để ghi phần còn lại.
+`write` can write fewer bytes than requested. This can happen with pipes, sockets, signals, resource limits, or devices. Programs need to loop to write the remaining data.
 
-### Hàm write_all()
+### The write_all() function
 
 ~~~c
 #include <errno.h>
@@ -227,13 +227,13 @@ int write_all(int fd, const void *buffer, size_t length) {
 }
 ~~~
 
-Hàm xử lý partial write và thử lại khi lời gọi bị ngắt bởi tín hiệu trước khi ghi được byte nào. Nếu write đã ghi một phần rồi bị ngắt, nó thường trả số byte đã ghi; vòng lặp cập nhật con trỏ và tiếp tục phần còn lại.
+The function handles partial writes and retries when the call is interrupted by a signal before any bytes are written. If `write` has written part of the data before being interrupted, it normally returns the number of bytes written; the loop updates the pointer and continues with the rest.
 
-## 7. Vị trí đọc/ghi, lseek() và O_APPEND
+## 7. Read/write position, lseek(), and O_APPEND
 
-Với tệp thông thường, open file description giữ **file offset** — vị trí byte của thao tác đọc hoặc ghi tiếp theo. Sau read hoặc write thành công, offset thường tăng theo số byte thực tế đã xử lý.
+For regular files, the open file description holds the **file offset**—the byte position of the next read or write operation. After a successful `read` or `write`, the offset typically advances by the number of bytes actually processed.
 
-lseek() thay đổi offset:
+`lseek()` changes the offset:
 
 ~~~c
 off_t position = lseek(fd, 0, SEEK_SET);
@@ -242,19 +242,19 @@ if (position == (off_t)-1) {
 }
 ~~~
 
-Các mốc:
+Reference points:
 
-- SEEK_SET: tính từ đầu tệp.
-- SEEK_CUR: tính từ vị trí hiện tại.
-- SEEK_END: tính từ cuối tệp.
+- `SEEK_SET`: from the start of the file.
+- `SEEK_CUR`: from the current position.
+- `SEEK_END`: from the end of the file.
 
-Nếu nhiều FD chia sẻ cùng open file description, chúng dùng chung offset. Pipe và socket không hỗ trợ seek thông thường; lseek có thể thất bại với ESPIPE.
+If multiple FDs share the same open file description, they share the offset. Pipes and sockets do not support normal seeking; `lseek` may fail with `ESPIPE`.
 
-O_APPEND yêu cầu mỗi thao tác ghi đặt vị trí ghi ở cuối tệp theo ngữ nghĩa append. Điều này hữu ích cho log, nhưng không biến một chuỗi nhiều lần write thành một bản ghi nguyên tử. Nếu nhiều tiến trình cùng ghi, cần thiết kế kích thước và số lần write, dùng khóa hoặc một writer chuyên trách khi cần tránh nội dung xen kẽ.
+`O_APPEND` requires each write operation to place the write position at the end of the file under append semantics. This is useful for logs, though it does not turn a sequence of multiple `write` calls into a single atomic record. If multiple processes write concurrently, you need to design write sizes and counts, use locking, or use a dedicated writer when interleaving must be avoided.
 
-## 8. Đóng tệp bằng close()
+## 8. Closing files with close()
 
-close(fd) giải phóng file descriptor trong bảng FD của tiến trình. Khi không còn tham chiếu nào tới open file description, kernel có thể giải phóng trạng thái mở tương ứng.
+`close(fd)` releases the file descriptor in the process's FD table. When no references remain to the open file description, the kernel can release the corresponding open state.
 
 ~~~c
 if (close(fd) == -1) {
@@ -262,17 +262,17 @@ if (close(fd) == -1) {
 }
 ~~~
 
-Đóng FD đúng lúc giúp tránh rò rỉ tài nguyên. Mỗi lần open thành công nên có một đường đi bảo đảm close, kể cả khi một thao tác đọc/ghi giữa chừng thất bại.
+Closing FDs promptly helps avoid resource leaks. Every successful `open` should have a code path guaranteeing `close`, even if an intermediate read/write operation fails.
 
-Tuy nhiên, **close không đồng nghĩa dữ liệu đã bền vững trên thiết bị lưu trữ**. Với tệp thông thường, write có thể chỉ cập nhật page cache; kernel có thể ghi dữ liệu xuống thiết bị sau đó. Nếu ứng dụng cần yêu cầu đồng bộ dữ liệu, cần xem fsync hoặc fdatasync.
+However, **`close` does not mean the data is durable on the storage device**. For regular files, `write` may only update the page cache; the kernel can write data down to the device later. If an application needs to request data synchronization, look at `fsync` or `fdatasync`.
 
-Một số lỗi ghi trễ có thể chỉ được báo khi fsync hoặc close. Vì vậy, nếu dữ liệu quan trọng, không nên bỏ qua giá trị trả về của các thao tác này.
+Some delayed write errors may only be reported on `fsync` or `close`. Therefore, if data matters, do not ignore the return values of these operations.
 
-Trên Linux, khi close trả EINTR, FD thường đã được giải phóng; không lặp lại close một cách mù quáng vì số FD có thể đã được tái sử dụng. Hành vi chi tiết có khác biệt giữa các hệ Unix-like; chương trình đa nền tảng cần theo tài liệu của hệ đích.
+On Linux, when `close` returns `EINTR`, the FD has usually already been released; do not blindly retry `close` because the FD number may already have been reused. Exact behavior varies across Unix-like systems; cross-platform programs should follow the documentation of the target system.
 
-## 9. Đổi tên hoặc di chuyển tệp bằng rename()
+## 9. Renaming or moving files with rename()
 
-rename(oldpath, newpath) thay đổi tên hoặc vị trí directory entry:
+`rename(oldpath, newpath)` changes the name or location of a directory entry:
 
 ~~~c
 if (rename("draft.txt", "final.txt") == -1) {
@@ -280,21 +280,21 @@ if (rename("draft.txt", "final.txt") == -1) {
 }
 ~~~
 
-Nếu hai đường dẫn nằm trên cùng hệ thống tệp, rename thường là thao tác nguyên tử đối với việc quan sát namespace: tiến trình khác thấy tên cũ hoặc tên mới theo trạng thái trước/sau, không thấy một giai đoạn tệp bị sao chép từng phần. Điều này rất hữu ích khi công bố một tệp đã ghi hoàn chỉnh.
+If both paths reside on the same file system, `rename` is usually an atomic operation with respect to namespace observation: other processes see either the old name or the new name in its before/after state, never an intermediate partially copied stage. This is very useful when publishing a completely written file.
 
-Các điểm cần lưu ý:
+Points to note:
 
-- Nếu đích là một tệp thường đã tồn tại, rename có thể thay thế directory entry đích theo quy tắc của hệ thống.
-- Nếu nguồn và đích nằm trên hai filesystem khác nhau, rename thường thất bại với EXDEV.
-- Quyền trên thư mục cha và các điều kiện loại tệp có thể khiến rename thất bại.
-- Rename symbolic link di chuyển mục liên kết; nó không tự đổi tên mục tiêu mà link trỏ tới.
-- Rename nguyên tử về namespace không tự bảo đảm thay đổi đã được ghi bền vững sau mất điện.
+- If the target is an existing regular file, `rename` can replace the target directory entry according to system rules.
+- If the source and target reside on two different file systems, `rename` typically fails with `EXDEV`.
+- Permissions on parent directories and file-type conditions can cause `rename` to fail.
+- Renaming a symbolic link moves the link entry; it does not rename the target that the link points to.
+- Namespace-atomic `rename` does not by itself guarantee the change is persisted across a power loss.
 
-Không nên dùng quy trình “xóa đích trước rồi rename nguồn” nếu cần cập nhật nguyên tử: giữa hai thao tác, tên đích có thể không tồn tại. Hãy dùng rename trực tiếp khi ngữ nghĩa thay thế là phù hợp.
+Do not use a "delete target first, then rename source" workflow if an atomic update is needed: between the two operations, the target name may not exist. Use `rename` directly when replacement semantics are appropriate.
 
-## 10. Xóa tên tệp bằng unlink()
+## 10. Deleting filenames with unlink()
 
-unlink(path) loại bỏ một directory entry:
+`unlink(path)` removes a directory entry:
 
 ~~~c
 if (unlink("old-report.txt") == -1) {
@@ -302,59 +302,59 @@ if (unlink("old-report.txt") == -1) {
 }
 ~~~
 
-Với tệp thường, unlink xóa một tên tham chiếu tới inode. Nếu inode không còn hard link nào và không còn tiến trình giữ tệp mở, hệ thống tệp có thể thu hồi dữ liệu và metadata tương ứng.
+For a regular file, `unlink` removes one name referencing the inode. If the inode has no remaining hard links and no processes keep the file open, the file system can reclaim the corresponding data and metadata.
 
-Nếu một tiến trình vẫn giữ FD mở, nó có thể tiếp tục đọc/ghi qua FD đó sau khi tên tệp bị unlink. Tệp không còn truy cập được bằng tên đã xóa, nhưng đối tượng dữ liệu vẫn tồn tại cho tới khi tham chiếu mở cuối cùng được đóng và các điều kiện thu hồi khác được đáp ứng.
+If a process still holds an open FD, it can continue reading/writing through that FD after the filename has been unlinked. The file is no longer accessible by the deleted name, yet the data object continues to exist until the last open reference is closed and other reclamation conditions are met.
 
 ~~~mermaid
 flowchart TD
     NAME["Directory entry: data.log"] --> INODE["Inode"]
-    FD["FD đang mở"] --> OFD["Open file description"]
+    FD["Open FD"] --> OFD["Open file description"]
     OFD --> INODE
-    UNLINK["unlink(data.log)"] --> REMOVE["Xóa directory entry"]
-    REMOVE -.->|"FD vẫn còn mở"| INODE
-    INODE --> FREE["Thu hồi khi không còn link và tham chiếu mở"]
+    UNLINK["unlink(data.log)"] --> REMOVE["Remove directory entry"]
+    REMOVE -.->|"FD still open"| INODE
+    INODE --> FREE["Reclaim when no links and no open references remain"]
 ~~~
 
-unlink không phải công cụ xóa an toàn tuyệt đối. Trên filesystem có journal, copy-on-write, snapshot, SSD hoặc backup, dữ liệu cũ có thể còn trong các bản sao hoặc vùng vật lý khác. Muốn bảo vệ dữ liệu nhạy cảm cần thiết kế mã hóa và quản lý khóa phù hợp, không dựa vào unlink để bảo đảm ghi đè vật lý.
+`unlink` is not an absolute secure-deletion tool. On file systems with journals, copy-on-write, snapshots, SSDs, or backups, old data can remain in other copies or physical regions. To protect sensitive data, design proper encryption and key management rather than relying on `unlink` to guarantee physical overwriting.
 
-Để xóa thư mục rỗng, dùng rmdir(). unlink thông thường không xóa thư mục. Việc xóa cây thư mục đòi hỏi duyệt từng mục và xử lý symlink cẩn thận; không nên đi theo symlink ngoài phạm vi dự kiến.
+To delete an empty directory, use `rmdir()`. Regular `unlink` does not delete directories. Deleting a directory tree requires traversing each entry and handling symlinks carefully; do not follow symlinks outside the intended scope.
 
-## 11. Tạo tệp tạm và cập nhật tệp an toàn
+## 11. Creating temporary files and updating files safely
 
-Một lỗi phổ biến là ghi đè trực tiếp tệp cấu hình hoặc dữ liệu đang được ứng dụng khác đọc. Nếu tiến trình bị dừng giữa lúc ghi, tệp có thể chỉ còn một phần nội dung mới.
+A common mistake is directly overwriting a configuration or data file while another application is reading it. If the process stops mid-write, the file may contain only part of the new content.
 
-Một mẫu cập nhật thường dùng:
+A commonly used update pattern:
 
-1. Tạo tệp tạm mới trong cùng thư mục với tệp đích.
-2. Ghi toàn bộ nội dung mới vào tệp tạm.
-3. Gọi fsync nếu cần yêu cầu dữ liệu tệp được đẩy tới thiết bị lưu trữ.
-4. Đóng tệp tạm và kiểm tra lỗi.
-5. Dùng rename để thay tên đích bằng tệp mới.
-6. Nếu cần độ bền của thay đổi tên qua sự cố, fsync thư mục cha.
+1. Create a new temporary file in the same directory as the target file.
+2. Write all the new content to the temporary file.
+3. Call `fsync` if you need to request flushing the file's data to the storage device.
+4. Close the temporary file and check for errors.
+5. Use `rename` to replace the target name with the new file.
+6. If durability of the name change across crashes is needed, `fsync` the parent directory.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
-    participant Tmp as Tệp tạm
-    participant FS as Hệ thống tệp
-    App->>FS: open temp với O_CREAT | O_EXCL
+    participant App as Application
+    participant Tmp as Temp file
+    participant FS as File system
+    App->>FS: open temp with O_CREAT | O_EXCL
     FS-->>App: FD
-    App->>Tmp: write toàn bộ nội dung mới
+    App->>Tmp: write all new content
     App->>FS: fsync(temp FD)
     App->>FS: close(temp FD)
     App->>FS: rename(temp, target)
-    FS-->>App: Tên target trỏ tới nội dung mới
-    App->>FS: fsync(parent directory) nếu cần durability
+    FS-->>App: Target name points to new content
+    App->>FS: fsync(parent directory) if durability needed
 ~~~
 
-Tệp tạm nên nằm trên cùng filesystem với đích để rename không gặp EXDEV. O_CREAT | O_EXCL giúp tránh vô tình mở và ghi đè một tên tạm đã tồn tại. Trong ứng dụng thực tế, dùng mkstemp hoặc API tạo tệp tạm an toàn để sinh tên duy nhất; không tự tạo tên dựa trên thời gian mà không kiểm tra race.
+The temporary file should be on the same file system as the target so `rename` does not hit `EXDEV`. `O_CREAT | O_EXCL` helps avoid accidentally opening and overwriting an existing temporary name. In real applications, use `mkstemp` or safe temporary file creation APIs to generate unique names; do not invent time-based names without checking for races.
 
-Rename cho tính nguyên tử của thay đổi tên trong namespace, nhưng độ bền sau sự cố là vấn đề riêng. Nếu yêu cầu chịu được crash hoặc mất điện, thứ tự fsync tệp, rename và fsync thư mục cần tuân theo tài liệu filesystem/hệ điều hành.
+`rename` provides atomicity of the name change in the namespace, but crash durability is a separate matter. If surviving crashes or power loss is required, the ordering of `fsync` on the file, `rename`, and `fsync` on the directory must follow the file system and operating system documentation.
 
-## 12. Thư viện C stdio: fopen(), fread(), fwrite(), fclose()
+## 12. C stdio library: fopen(), fread(), fwrite(), fclose()
 
-Thư viện C cung cấp API mức cao hơn POSIX FD. fopen() trả về FILE pointer thay vì số FD:
+The C library provides a higher-level API than POSIX FDs. `fopen()` returns a `FILE` pointer instead of an FD number:
 
 ~~~c
 FILE *fp = fopen("notes.txt", "r");
@@ -374,83 +374,83 @@ if (fclose(fp) == EOF) {
 }
 ~~~
 
-Một số mode fopen thường dùng:
+Some commonly used `fopen` modes:
 
-| Mode | Ý nghĩa |
+| Mode | Meaning |
 |---|---|
-| r | Mở tệp có sẵn để đọc |
-| w | Mở để ghi; tạo mới hoặc cắt tệp cũ |
-| a | Mở để ghi ở cuối; tạo nếu chưa có |
-| r+ | Mở tệp có sẵn để đọc và ghi |
-| w+ | Đọc/ghi; tạo mới hoặc cắt tệp cũ |
-| a+ | Đọc và ghi; thao tác ghi ở cuối tệp |
+| `r` | Open an existing file for reading |
+| `w` | Open for writing; create new or truncate old file |
+| `a` | Open for writing at the end; create if nonexistent |
+| `r+` | Open an existing file for reading and writing |
+| `w+` | Read/write; create new or truncate old file |
+| `a+` | Read and write; write operations at the end of the file |
 
-fread và fwrite làm việc theo số phần tử, không nhất thiết theo byte nếu size lớn hơn 1. Với dữ liệu nhị phân, thường dùng size bằng 1 để nhận số byte.
+`fread` and `fwrite` operate in item counts, not necessarily bytes if `size` is greater than 1. For binary data, `size` of 1 is commonly used to get byte counts.
 
-### Buffering trong stdio
+### Buffering in stdio
 
-FILE stream thường có bộ đệm ở user space:
+A `FILE` stream usually has user-space buffering:
 
-- **Fully buffered:** dữ liệu ghi được giữ trong buffer cho tới khi buffer đầy hoặc được flush.
-- **Line buffered:** thường flush khi gặp newline trên một số stream như terminal.
-- **Unbuffered:** dữ liệu được chuyển xuống lớp thấp hơn ngay theo cơ chế thư viện.
+- **Fully buffered:** written data is kept in the buffer until the buffer is full or flushed.
+- **Line buffered:** usually flushes on encountering a newline on certain streams such as a terminal.
+- **Unbuffered:** data is passed down to the lower layer immediately according to library mechanics.
 
-fflush(fp) đẩy dữ liệu trong buffer của thư viện C xuống lớp I/O bên dưới, nhưng không tự bảo đảm dữ liệu đã bền vững trên thiết bị. Nếu cần đồng bộ với thiết bị, cần flush stream rồi dùng fsync(fileno(fp)) khi phù hợp. fclose cũng flush và đóng stream; cần kiểm tra giá trị trả về vì lỗi có thể xuất hiện ở bước này.
+`fflush(fp)` pushes data from the C library's buffer to the underlying I/O layer, but it does not by itself guarantee the data is durable on the device. If device synchronization is needed, flush the stream and then use `fsync(fileno(fp))` where appropriate. `fclose` also flushes and closes the stream; check its return value because errors can appear at this step.
 
-Không trộn lẫn thao tác stdio và read/write trực tiếp trên cùng một tệp mà không đồng bộ đúng cách. Hai lớp có bộ đệm và trạng thái vị trí riêng; trộn chúng có thể dẫn tới thứ tự dữ liệu hoặc offset không như dự kiến.
+Do not mix stdio operations and direct `read`/`write` on the same file without proper synchronization. The two layers have separate buffers and position state; mixing them can result in unexpected data ordering or offsets.
 
-## 13. Phân biệt close, fflush, fsync và fdatasync
+## 13. Distinguishing close, fflush, fsync, and fdatasync
 
-| Thao tác | Tác dụng chính | Bảo đảm điều gì? |
+| Operation | Main effect | What does it guarantee? |
 |---|---|---|
-| fflush(FILE *) | Đẩy buffer user-space của stdio xuống lớp I/O | Không bảo đảm dữ liệu đã xuống thiết bị |
-| close(fd) | Đóng FD, giải phóng tham chiếu của tiến trình | Không mặc nhiên bảo đảm dữ liệu bền vững |
-| fsync(fd) | Yêu cầu đồng bộ dữ liệu và metadata cần thiết của tệp | Yêu cầu kernel đẩy thay đổi xuống storage theo hợp đồng hệ thống |
-| fdatasync(fd) | Đồng bộ dữ liệu và metadata cần thiết để truy xuất dữ liệu | Có thể tránh đồng bộ metadata không cần cho việc đọc lại dữ liệu |
+| `fflush(FILE *)` | Pushes stdio user-space buffer to the I/O layer | Does not guarantee data has reached the device |
+| `close(fd)` | Closes the FD, releasing the process's reference | Does not implicitly guarantee data durability |
+| `fsync(fd)` | Requests synchronizing file data and required metadata | Requests the kernel to push changes to storage per system contract |
+| `fdatasync(fd)` | Synchronizes data and metadata required to retrieve that data | May avoid synchronizing metadata unnecessary for reading the data back |
 
-fsync không phải cam kết tuyệt đối trước mọi lỗi phần cứng, firmware hoặc thiết bị báo sai trạng thái. Độ bền thực tế còn phụ thuộc filesystem, driver, thiết bị lưu trữ và write cache của thiết bị.
+`fsync` is not an absolute guarantee against all hardware, firmware, or misreporting device failures. Actual durability also depends on the file system, driver, storage device, and the device's write cache.
 
-Khi tạo hoặc đổi tên tệp, fsync trên FD của tệp không nhất thiết làm directory entry bền vững. Nếu cần đảm bảo tên mới còn tồn tại sau crash, ứng dụng thường cần fsync cả thư mục cha sau rename trên hệ thống hỗ trợ.
+When creating or renaming a file, calling `fsync` on the file's FD does not necessarily make the directory entry durable. If you need to ensure the new name still exists after a crash, the application typically also needs to `fsync` the parent directory after `rename` on systems that support it.
 
-## 14. Quyền truy cập và lỗi thường gặp
+## 14. Access permissions and common errors
 
-Các lỗi phổ biến khi thao tác tệp:
+Common errors when performing file operations:
 
-| errno | Tình huống thường gặp | Hướng kiểm tra |
+| `errno` | Common situation | How to check |
 |---|---|---|
-| ENOENT | Đường dẫn hoặc thành phần thư mục không tồn tại | Kiểm tra path và working directory |
-| EEXIST | Tạo với O_CREAT \| O_EXCL nhưng tên đã có | Dùng tên mới hoặc xử lý file hiện hữu |
-| EACCES / EPERM | Thiếu quyền hoặc bị chính sách bảo vệ từ chối | Kiểm tra quyền file, thư mục cha và user |
-| EISDIR | Thao tác ghi không phù hợp với thư mục | Kiểm tra loại đối tượng |
-| ENOTDIR | Thành phần trung gian của path không phải thư mục | Kiểm tra từng thành phần path |
-| ENOSPC | Hết dung lượng hoặc inode | Kiểm tra filesystem và quota |
-| EDQUOT | Vượt quota người dùng/nhóm | Kiểm tra quota |
-| EMFILE | Tiến trình đã dùng hết FD được phép | Kiểm tra rò rỉ FD và giới hạn |
-| ENFILE | Hệ thống hết mục file mở | Kiểm tra tải và cấu hình hệ thống |
-| EROFS | Filesystem chỉ đọc | Kiểm tra trạng thái mount |
-| EXDEV | rename giữa hai filesystem | Dùng copy có kiểm tra rồi thay thế trong filesystem đích |
-| EIO | Lỗi I/O từ tầng dưới | Kiểm tra thiết bị, kernel log và dữ liệu |
+| `ENOENT` | Path or directory component does not exist | Check path and working directory |
+| `EEXIST` | Created with `O_CREAT \| O_EXCL` but name already exists | Use a new name or handle existing file |
+| `EACCES` / `EPERM` | Missing permissions or denied by protection policy | Check file permissions, parent directories, and user |
+| `EISDIR` | Write operation inappropriate for a directory | Check object type |
+| `ENOTDIR` | Intermediate path component is not a directory | Check each path component |
+| `ENOSPC` | Out of disk space or inodes | Check file system and quota |
+| `EDQUOT` | User/group quota exceeded | Check quota |
+| `EMFILE` | Process has used all allowed FDs | Check for FD leaks and limits |
+| `ENFILE` | System out of open file entries | Check system load and configuration |
+| `EROFS` | Read-only file system | Check mount status |
+| `EXDEV` | `rename` between two file systems | Use verified copy and replace on target file system |
+| `EIO` | I/O error from lower layer | Check device, kernel logs, and data |
 
-errno mô tả lỗi của lần gọi gần nhất khi hàm trả giá trị lỗi. Hãy đọc errno trước khi gọi hàm khác có thể thay đổi nó. perror giúp in thông báo dễ đọc; strerror có thể chuyển mã errno thành chuỗi.
+`errno` describes the error of the most recent call when a function returns an error value. Read `errno` before calling another function that might modify it. `perror` prints a readable message; `strerror` converts an `errno` code into a string.
 
-## 15. Bảo vệ đường dẫn và tránh race condition
+## 15. Protecting paths and avoiding race conditions
 
-Không nên giả định đường dẫn đầu vào luôn đáng tin cậy. Nếu chương trình chạy với quyền cao và mở path do người dùng cung cấp, kẻ tấn công có thể thay đổi symbolic link hoặc directory entry giữa bước kiểm tra và bước open.
+You should not assume input paths are always trustworthy. If a program runs with elevated privileges and opens a user-supplied path, an attacker can swap a symbolic link or directory entry between the check step and the `open` step.
 
-Một số nguyên tắc:
+Some principles:
 
-- Tránh mẫu kiểm tra access() rồi mới open(); trạng thái path có thể đổi giữa hai lời gọi.
-- Khi cần tạo tệp mới không ghi đè, dùng O_CREAT | O_EXCL.
-- Đặt O_CLOEXEC ngay khi tạo FD để tránh rò rỉ qua exec.
-- Dùng thư mục riêng có quyền phù hợp cho tệp tạm.
-- Với chương trình xử lý path không tin cậy, cân nhắc openat() tương đối với directory FD đã tin cậy và các cờ như O_NOFOLLOW theo nền tảng.
-- Kiểm tra loại tệp bằng fstat() trên FD đã mở nếu quyết định bảo mật phụ thuộc đối tượng thực sự được mở.
+- Avoid the pattern of checking with `access()` and then calling `open()`; the path state can change between the two calls.
+- When you need to create a new file without overwriting, use `O_CREAT | O_EXCL`.
+- Set `O_CLOEXEC` immediately when creating an FD to avoid leaking across `exec`.
+- Use a private directory with appropriate permissions for temporary files.
+- For programs handling untrusted paths, consider `openat()` relative to a trusted directory FD and flags such as `O_NOFOLLOW` depending on the platform.
+- Check the file type with `fstat()` on the already-open FD if security decisions depend on the object actually opened.
 
-O_NOFOLLOW trên Linux/POSIX thường chỉ tác động tới thành phần cuối của đường dẫn; nó không tự giải quyết mọi trường hợp symlink trong các thư mục cha. Linux có openat2 với các resolve flags mạnh hơn, nhưng đây là API đặc thù Linux và không có trên mọi hệ Unix-like.
+`O_NOFOLLOW` on Linux/POSIX usually affects only the final component of the path; it does not by itself resolve all symlink cases in parent directories. Linux has `openat2` with stronger resolve flags, but that is a Linux-specific API and is not available on every Unix-like system.
 
-## 16. Thực hành bằng lệnh shell
+## 16. Practice with shell commands
 
-Trong một thư mục lab riêng, có thể quan sát các thao tác tương đương ở mức shell:
+In a separate lab directory, you can observe the equivalent operations at the shell level:
 
 ~~~bash
 mkdir -p file-lab
@@ -466,27 +466,27 @@ rm renamed.txt
 rm sample.txt
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Dấu > tạo hoặc cắt tệp trước khi ghi.
-- Dấu >> mở theo kiểu append.
-- cat đọc và in nội dung.
-- cp tạo bản sao tệp.
-- mv đổi tên hoặc di chuyển mục thư mục; khi khác filesystem, công cụ có thể phải copy rồi xóa thay vì một rename nguyên tử.
-- rm xóa tên tệp bằng thao tác tương đương unlink đối với tệp thường.
+- `>` creates or truncates the file before writing.
+- `>>` opens in append mode.
+- `cat` reads and prints contents.
+- `cp` creates a copy of a file.
+- `mv` renames or moves a directory entry; across different file systems, the tool may have to copy and delete instead of an atomic rename.
+- `rm` deletes a filename via an operation equivalent to `unlink` for regular files.
 
-Chỉ chạy lệnh xóa trong thư mục lab do bạn tạo. Không thay path ví dụ bằng thư mục dữ liệu quan trọng nếu chưa kiểm tra kỹ.
+Only run delete commands inside a lab directory you created. Do not replace example paths with important data directories without checking carefully.
 
-## 17. Ví dụ C tích hợp: tạo, ghi, đọc, đổi tên và xóa
+## 17. Integrated C example: create, write, read, rename, and delete
 
-Chương trình sau thực hiện toàn bộ vòng đời trong một thư mục làm việc:
+The following program executes the entire lifecycle within a working directory:
 
-1. Tạo tệp tạm bằng O_CREAT | O_EXCL để không ghi đè tệp cùng tên.
-2. Ghi toàn bộ nội dung, xử lý partial write và EINTR.
-3. Gọi fsync trước khi đóng tệp.
-4. Mở lại và đọc dữ liệu theo từng khối.
-5. Đổi tên tệp bằng rename.
-6. Xóa tên mới bằng unlink.
+1. Create a temporary file with `O_CREAT | O_EXCL` so it does not overwrite a file with the same name.
+2. Write the entire content, handling partial writes and `EINTR`.
+3. Call `fsync` before closing the file.
+4. Reopen and read data in chunks.
+5. Rename the file using `rename`.
+6. Delete the new name using `unlink`.
 
 ~~~c
 #define _POSIX_C_SOURCE 200809L
@@ -612,60 +612,60 @@ cleanup:
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 gcc -Wall -Wextra -std=c11 lifecycle.c -o lifecycle
 ./lifecycle
 ~~~
 
-Chương trình dùng tên tạm và tên đích gắn với PID để giảm nguy cơ đụng tên trong thư mục lab. Tệp được tạo với mode 0600, tức chỉ chủ sở hữu có quyền đọc/ghi trước khi xét umask. Chương trình gọi fsync cho dữ liệu tệp; ví dụ không gọi fsync thư mục cha nên không minh họa đầy đủ bảo đảm tên tệp tồn tại sau mất điện. Sau khi chạy thành công, tên tệp đã được rename rồi unlink.
+The program uses temporary and target names tied to the PID to reduce collision risk in the lab directory. The file is created with mode `0600`, meaning only the owner has read/write permission before applying `umask`. The program calls `fsync` for the file data; the example does not call `fsync` on the parent directory and therefore does not fully illustrate guaranteeing the filename persists after power loss. After running successfully, the filename has been renamed and then unlinked.
 
-rename có thể thay thế tệp thường đã tồn tại tại final_name. Hãy chạy ví dụ trong thư mục lab riêng; nếu cần giữ một tệp đích hiện có, hãy chọn tên đích khác hoặc dùng cơ chế rename không thay thế phù hợp với hệ điều hành.
+`rename` can replace an existing regular file at `final_name`. Run the example in a separate lab directory; if you need to preserve an existing target file, choose another target name or use a non-replacing rename mechanism appropriate for your operating system.
 
-## 18. Bài lab và câu hỏi phân tích
+## 18. Lab exercises and analysis questions
 
-Thực hiện trong thư mục riêng:
+Perform in a separate directory:
 
-1. Tạo một tệp văn bản và ghi ba dòng.
-2. Mở tệp chỉ đọc, đọc theo buffer 8 byte và in số byte mỗi lần read trả về.
-3. Mở tệp với O_WRONLY | O_APPEND và thêm một dòng.
-4. Mở lại tệp với O_WRONLY | O_TRUNC và quan sát nội dung cũ bị xóa. Chỉ thực hiện trên tệp lab.
-5. Tạo một tệp mới với O_CREAT | O_EXCL; thử tạo lại cùng tên và quan sát EEXIST.
-6. Đổi tên tệp rồi xóa tên bằng unlink.
-7. Mở một tệp, unlink tên của nó trong khi FD còn mở, sau đó tiếp tục đọc qua FD và cuối cùng close.
-8. So sánh fflush, fclose và fsync bằng cách đọc tài liệu API và xác định mỗi thao tác đảm nhiệm lớp nào.
+1. Create a text file and write three lines.
+2. Open the file read-only, read using an 8-byte buffer, and print the number of bytes each `read` returns.
+3. Open the file with `O_WRONLY | O_APPEND` and append a line.
+4. Reopen the file with `O_WRONLY | O_TRUNC` and observe the old content being erased. Perform this only on a lab file.
+5. Create a new file with `O_CREAT | O_EXCL`; try creating the same name again and observe `EEXIST`.
+6. Rename the file and then delete the name with `unlink`.
+7. Open a file, unlink its name while the FD is still open, then continue reading through the FD, and finally `close`.
+8. Compare `fflush`, `fclose`, and `fsync` by reading the API documentation and identifying which layer each operation handles.
 
-Trả lời:
+Answer:
 
-1. Vì sao read có thể trả ít byte hơn số byte yêu cầu mà không phải lỗi?
-2. Vì sao phải lặp write để xử lý partial write?
-3. O_CREAT khác O_EXCL như thế nào? Vì sao thường kết hợp hai cờ khi tạo tên mới?
-4. Điều gì xảy ra khi mở tệp hiện hữu với O_TRUNC?
-5. rename cùng filesystem khác copy rồi xóa ở điểm nào?
-6. Vì sao một tệp đã unlink vẫn có thể được đọc qua FD đang mở?
-7. close có bảo đảm dữ liệu đã nằm trên thiết bị lưu trữ không?
-8. Khi cập nhật cấu hình quan trọng, vì sao nên ghi tệp tạm rồi rename?
-9. Tại sao fsync tệp và fsync thư mục có mục đích khác nhau?
-10. Vì sao không nên dùng access() rồi mới open() để kiểm tra quyền trên path không tin cậy?
+1. Why can `read` return fewer bytes than requested without being an error?
+2. Why must `write` be looped to handle partial writes?
+3. How does `O_CREAT` differ from `O_EXCL`? Why are the two flags often combined when creating a new name?
+4. What happens when opening an existing file with `O_TRUNC`?
+5. How does `rename` within the same file system differ from copy-then-delete?
+6. Why can an unlinked file still be read through an open FD?
+7. Does `close` guarantee data is already on the storage device?
+8. When updating an important configuration, why should you write a temporary file and then `rename`?
+9. Why do `fsync` on a file and `fsync` on a directory serve different purposes?
+10. Why should you not use `access()` followed by `open()` to check permissions on an untrusted path?
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common misconceptions
 
-1. **Cho rằng open đọc toàn bộ tệp:** open chỉ thiết lập trạng thái mở và trả FD.
-2. **Cho rằng read luôn trả đủ byte:** read trả tối đa số byte yêu cầu; cần xử lý partial read và EOF.
-3. **Cho rằng write luôn ghi đủ:** write có thể trả số byte nhỏ hơn yêu cầu.
-4. **Cho rằng O_CREAT luôn tạo tệp mới:** nếu tên đã tồn tại, open có thể mở tệp đó trừ khi dùng O_EXCL.
-5. **Cho rằng O_TRUNC chỉ xóa khi gọi write:** tệp có thể bị cắt ngay khi open thành công với cờ phù hợp.
-6. **Cho rằng rename luôn copy dữ liệu:** rename cùng filesystem thường đổi directory entry; khác filesystem có thể thất bại với EXDEV.
-7. **Cho rằng unlink lập tức xóa dữ liệu vật lý:** unlink xóa tên; dữ liệu được thu hồi khi không còn link và tham chiếu mở, theo cơ chế filesystem.
-8. **Cho rằng close tương đương fsync:** close giải phóng FD, không mặc nhiên đồng bộ dữ liệu xuống thiết bị.
-9. **Cho rằng fflush bảo đảm durability:** fflush chỉ đẩy buffer stdio xuống lớp I/O bên dưới.
-10. **Cho rằng xóa tệp đồng nghĩa xóa an toàn:** journal, snapshot, copy-on-write và SSD có thể giữ bản sao dữ liệu.
-11. **Cho rằng kiểm tra path trước open là đủ an toàn:** path có thể bị thay đổi giữa hai thao tác.
-12. **Cho rằng mọi FD đều seek được:** pipe và socket là luồng, không hỗ trợ lseek thông thường.
+1. **Assuming `open` reads the whole file:** `open` only sets up open state and returns an FD.
+2. **Assuming `read` always returns all requested bytes:** `read` returns at most the requested count; partial reads and EOF must be handled.
+3. **Assuming `write` always writes everything:** `write` can return fewer bytes than requested.
+4. **Assuming `O_CREAT` always creates a new file:** if the name already exists, `open` can open that file unless `O_EXCL` is used.
+5. **Assuming `O_TRUNC` only erases when calling `write`:** the file can be truncated as soon as `open` succeeds with the appropriate flags.
+6. **Assuming `rename` always copies data:** `rename` on the same file system usually updates directory entries; across file systems it may fail with `EXDEV`.
+7. **Assuming `unlink` immediately erases physical data:** `unlink` removes the name; data is reclaimed when no links and open references remain, depending on file system mechanisms.
+8. **Assuming `close` is equivalent to `fsync`:** `close` releases the FD; it does not implicitly sync data to the device.
+9. **Assuming `fflush` guarantees durability:** `fflush` only pushes the stdio buffer down to the underlying I/O layer.
+10. **Assuming deleting a file means secure erasure:** journals, snapshots, copy-on-write, and SSDs can retain copies of the data.
+11. **Assuming checking a path before `open` is safe enough:** the path can be altered between the two operations.
+12. **Assuming every FD is seekable:** pipes and sockets are streams and do not support normal `lseek`.
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-Tạo và mở tệp bằng open với access mode và cờ phù hợp; O_CREAT tạo khi chưa có, O_EXCL ngăn ghi đè tên đã tồn tại, O_TRUNC cắt nội dung cũ và O_APPEND ghi ở cuối. read và write xử lý số byte thực tế, vì vậy chương trình phải xử lý partial I/O, EINTR và EOF. close giải phóng FD nhưng không tự bảo đảm dữ liệu bền vững.
+Create and open files using `open` with the appropriate access mode and flags; `O_CREAT` creates when absent, `O_EXCL` prevents overwriting an existing name, `O_TRUNC` clears old content, and `O_APPEND` writes at the end. `read` and `write` handle actual byte counts, so programs must handle partial I/O, `EINTR`, and EOF. `close` releases the FD but does not itself guarantee durable data.
 
-rename thay đổi directory entry và thường nguyên tử trong cùng filesystem; unlink loại bỏ tên nhưng đối tượng tệp có thể tiếp tục tồn tại khi còn FD mở hoặc hard link khác. fopen/fread/fwrite/fclose cung cấp lớp stdio có bộ đệm; fflush, close và fsync có vai trò khác nhau. Với dữ liệu quan trọng, hãy tạo tệp tạm, ghi đủ, đồng bộ khi cần rồi rename để công bố nội dung mới. **Hiểu rõ khác biệt giữa tên tệp, đối tượng tệp, FD, bộ đệm và độ bền dữ liệu giúp chương trình thao tác tệp đúng đắn và an toàn hơn.**
+`rename` changes directory entries and is usually atomic within the same file system; `unlink` removes a name, though the file object can continue existing while open FDs or other hard links remain. `fopen`/`fread`/`fwrite`/`fclose` provide a buffered stdio layer; `fflush`, `close`, and `fsync` serve different roles. For critical data, create a temporary file, write completely, synchronize when needed, and then `rename` to publish the new content. **Clearly understanding the differences among filename, file object, FD, buffers, and durability helps programs manipulate files correctly and safely.**

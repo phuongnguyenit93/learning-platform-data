@@ -1,53 +1,53 @@
-# Cải tiến từng luồng thay vì tổ chức lại toàn bộ mã một lần
+# Improving Flow by Flow Instead of Reorganizing the Entire Codebase at Once
 
-Khi một ứng dụng MVC trở nên khó bảo trì, phản ứng thường gặp là muốn tổ chức lại toàn bộ mã: đổi cấu trúc package, thay Controller, tách Model, thay repository và viết lại View trong cùng một đợt. Cách làm này tạo ra một thay đổi lớn với nhiều giả định chưa được kiểm chứng. Trong thời gian dài, nhóm phải duy trì cả thiết kế cũ lẫn thiết kế mới; đến khi tích hợp, những khác biệt về hành vi, dữ liệu và hợp đồng HTTP mới xuất hiện.
+When an MVC application becomes hard to maintain, a common reaction is to want to reorganize the entire codebase: change package structures, replace Controllers, split Models, swap repositories, and rewrite Views in one batch. This approach creates a massive change built on many unverified assumptions. For a long period, the team must maintain both the old design and the new design; only upon integration do differences in behavior, data, and HTTP contracts surface.
 
-Một hướng an toàn hơn là cải tiến theo từng luồng người dùng (user flow hoặc vertical slice). Chọn một thao tác có ranh giới rõ, lần theo nó từ request qua Controller, application service, Model và persistence đến View/response; sau đó cải thiện các trách nhiệm bên trong luồng đó, kiểm tra hành vi và đưa thay đổi vào sử dụng. Khi một luồng đã ổn định, nhóm có thể dùng kinh nghiệm và cấu trúc đã chứng minh để cải tiến luồng tiếp theo.
+A safer direction is to improve user flow by user flow (or vertical slice). Pick one operation with clear boundaries, trace it from request through Controller, application service, Model, and persistence to View/response; then improve responsibilities along that flow, verify behavior, and ship the change. Once one flow is stable, the team can apply the proven experience and structure to improve the next flow.
 
-Với Model–View–Controller, cách tiếp cận này giúp làm rõ dần nơi tiếp nhận tương tác, nơi thực thi nghiệp vụ và nơi trình bày kết quả. Nó cũng giảm rủi ro phải thay đổi đồng thời mọi màn hình, route, biểu mẫu và client đang sử dụng. Mục tiêu của mỗi bước là tạo ra một cải thiện có thể quan sát, kiểm thử và phát hành độc lập.
+With Model–View–Controller, this approach gradually clarifies where interactions are received, where business logic executes, and where results are presented. It also reduces the risk of simultaneously changing every screen, route, form, and client currently in use. The goal of each step is to deliver an improvement that can be observed, tested, and released independently.
 
-## 1. Vì sao không nên tổ chức lại toàn bộ mã trong một lần?
+## 1. Why Should You Not Reorganize the Entire Codebase at Once?
 
-Một đợt tái cấu trúc lớn thường thay đổi nhiều thứ cùng lúc:
+A large reorganization typically changes many things simultaneously:
 
-- Cấu trúc package và dependency giữa các module.
-- Cách Controller nhận request và ánh xạ dữ liệu.
-- Vị trí đặt quy tắc nghiệp vụ và transaction.
-- Hợp đồng giữa service, repository và Model.
-- Cấu trúc View Model, DTO và template.
-- Cách xử lý lỗi, bảo mật và logging.
-- Cách triển khai database hoặc API.
+- Package structures and inter-module dependencies.
+- How Controllers receive requests and map data.
+- Where business rules and transactions live.
+- Contracts between services, repositories, and Models.
+- View Model, DTO, and template structures.
+- Error handling, security, and logging.
+- Database or API implementations.
 
-Mỗi thay đổi riêng lẻ có thể hợp lý, nhưng khi tất cả được thực hiện cùng lúc, rất khó xác định thay đổi nào gây ra lỗi. Test thất bại có thể đến từ mapping, transaction, route, template hoặc schema. Nếu chưa có test bao phủ hành vi cũ, nhóm còn khó biết liệu phiên bản mới có giữ nguyên những hành vi mà người dùng đang phụ thuộc hay không.
+Each individual change may make sense, yet when all happen at once, it is very hard to determine which change caused a bug. Failing tests could stem from mapping, transactions, routes, templates, or schema. Without tests covering legacy behavior, the team also struggles to know whether the new version preserves behaviors users rely on.
 
-### 1.1. Rủi ro của big-bang refactor
+### 1.1. Risks of a Big-Bang Refactor
 
-| Rủi ro | Hệ quả | Vì sao khó xử lý khi thay đổi toàn bộ |
+| Risk | Consequence | Why Hard to Handle When Changing Everything |
 |---|---|---|
-| Phạm vi không kiểm soát | Công việc kéo dài và khó dự báo | Nhiều tầng cùng thay đổi, phát sinh phụ thuộc chưa biết |
-| Hồi quy hành vi | Form, route hoặc quy tắc cũ hoạt động khác | Không có điểm so sánh theo từng luồng |
-| Tích hợp muộn | Xung đột giữa các nhánh và module | Nhiều thay đổi độc lập tích tụ trước khi ghép |
-| Hai hệ thống song song | Phải sửa lỗi và vận hành cả cũ lẫn mới | Chuyển đổi chưa hoàn tất nhưng kiến trúc cũ đã bị sửa dở |
-| Migration dữ liệu phức tạp | Không thể rollback đơn giản | Code mới có thể phụ thuộc schema mới trong khi code cũ vẫn chạy |
-| Khó xác định lợi ích | Không biết phần nào cải thiện hiệu năng hoặc bảo trì | Nhiều yếu tố thay đổi trong cùng một lần đo |
+| Uncontrolled scope | Work drags on and becomes unpredictable | Multiple layers change together, uncovering unknown dependencies |
+| Behavioral regressions | Old forms, routes, or rules work differently | No baseline comparison per flow |
+| Late integration | Conflicts across branches and modules | Many independent changes accumulate before merging |
+| Two parallel systems | Having to fix bugs and operate both old and new | Transition is incomplete while legacy architecture is half-edited |
+| Complex data migration | Cannot roll back simply | New code may rely on new schema while old code still runs |
+| Hard to measure benefit | Cannot tell which part improved performance or maintainability | Many factors changed in a single measurement |
 
-Không phải mọi thay đổi lớn đều sai. Một hệ thống nhỏ, chưa có người dùng hoặc chưa có dữ liệu thật có thể được tổ chức lại nhanh. Nhưng với ứng dụng đang vận hành, có route, client, dữ liệu và quy trình nghiệp vụ đang được sử dụng, cải tiến theo lát cắt thường giảm phạm vi rủi ro và tạo phản hồi sớm hơn.
+Not every large change is wrong. A small system without users or real data can be reorganized quickly. Yet for a live application with active routes, clients, data, and business processes, slice-by-slice improvement reduces blast radius and yields earlier feedback.
 
-### 1.2. Refactor theo luồng là gì?
+### 1.2. What Is Flow-by-Flow Refactoring?
 
-Một luồng là một mục tiêu người dùng có thể mô tả bằng hành động và kết quả, ví dụ:
+A flow is a user goal describable by an action and outcome, for example:
 
-- Xem danh sách đơn hàng.
-- Tạo đơn hàng từ biểu mẫu.
-- Hủy đơn hàng đang chờ xử lý.
-- Cập nhật địa chỉ giao hàng.
-- Tra cứu lịch sử thanh toán.
+- Viewing the order list.
+- Creating an order from a form.
+- Cancelling a pending order.
+- Updating a shipping address.
+- Looking up payment history.
 
-Một luồng có thể đi qua nhiều lớp nhưng chỉ thay đổi một phần có liên quan của hệ thống. Ví dụ, cải tiến luồng hủy đơn có thể cần Controller, application service, Model, repository và một View thông báo. Không cần tổ chức lại toàn bộ module khách hàng, sản phẩm và thanh toán nếu chúng không nằm trong luồng đó.
+A flow can span multiple layers while only touching a relevant slice of the system. For example, improving the order cancellation flow may touch a Controller, application service, Model, repository, and a notification View. There is no need to reorganize the entire customer, product, and payment modules if they are outside that flow.
 
 ```mermaid
 flowchart TD
-    U[Người dùng: Hủy đơn hàng] --> R[HTTP route]
+    U[User: Cancel order] --> R[HTTP route]
     R --> C[OrderController]
     C --> A[Application Service]
     A --> D[Order Model / Policy]
@@ -55,52 +55,52 @@ flowchart TD
     P --> DB[(Database)]
     A --> O[Operation Result]
     O --> V[View Model / API DTO]
-    V --> H[HTML hoặc JSON response]
+    V --> H[HTML or JSON response]
     H --> U
 ```
 
-Luồng được cải tiến xuyên qua các lớp cần thiết, nhưng phạm vi vẫn là một hành vi người dùng. Đây là điểm khác với việc chỉ đổi tên package hoặc di chuyển mọi Controller cùng lúc.
+The flow is improved across the necessary layers, yet the scope remains one user behavior. This differs from merely renaming packages or moving all Controllers at once.
 
-## 2. Bắt đầu từ hành vi đang tồn tại
+## 2. Starting from Existing Behavior
 
-Trước khi thay đổi cấu trúc, cần hiểu luồng hiện tại và xác định hành vi phải được giữ. Trong hệ thống cũ, hành vi thực tế có thể khác tài liệu hoặc khác ý định ban đầu. Những quy tắc chưa được viết thành test vẫn có thể đang được người dùng, client hoặc quy trình vận hành phụ thuộc.
+Before changing structure, understand the current flow and identify behaviors that must be preserved. In legacy systems, actual behavior may differ from documentation or original intent. Rules not captured in tests may still be depended upon by users, clients, or operational processes.
 
-### 2.1. Lập bản đồ một luồng
+### 2.1. Mapping a Flow
 
-Ghi lại các thành phần mà request đi qua:
+Record the components a request passes through:
 
-| Điểm trong luồng | Câu hỏi cần trả lời | Ví dụ |
+| Point in Flow | Question to Answer | Example |
 |---|---|---|
-| Route / request | URL, method, input và client nào sử dụng? | `POST /orders/{id}/cancel` |
-| Controller | Binding, validation và authorization diễn ra ở đâu? | `OrderController.cancel()` |
-| Service | Có bước điều phối nào và transaction bắt đầu ở đâu? | `CancelOrderService` |
-| Model | Invariant và chuyển trạng thái được bảo vệ ở đâu? | Đơn đã giao không thể hủy |
-| Repository | Những dữ liệu nào được đọc/ghi? | Cập nhật đơn và giải phóng tồn kho |
-| Side effect | Có email, event hoặc lời gọi ngoài không? | Phát `OrderCancelled` sau commit |
-| View / response | Thành công và lỗi được hiển thị ra sao? | Redirect, flash message hoặc JSON |
-| Observability | Có thể tìm log, metric và trace của thao tác không? | Request ID và error code |
+| Route / request | Which URL, method, input, and clients use it? | `POST /orders/{id}/cancel` |
+| Controller | Where do binding, validation, and authorization happen? | `OrderController.cancel()` |
+| Service | What orchestration steps exist and where do transactions begin? | `CancelOrderService` |
+| Model | Where are invariants and state transitions protected? | Delivered order cannot be cancelled |
+| Repository | Which data is read/written? | Update order and release inventory |
+| Side effect | Are there emails, events, or external calls? | Emit `OrderCancelled` after commit |
+| View / response | How are success and errors displayed? | Redirect, flash message, or JSON |
+| Observability | Can logs, metrics, and traces for the operation be found? | Request ID and error code |
 
-Sơ đồ này giúp xác định phạm vi thật. Một thao tác tưởng như chỉ liên quan đến Controller có thể đang cập nhật nhiều bảng, gửi email hoặc được gọi từ API khác.
+This map reveals the true scope. An operation appearing to touch only a Controller may be updating multiple tables, sending emails, or being invoked from another API.
 
-### 2.2. Ghi lại hành vi quan sát được
+### 2.2. Recording Observable Behavior
 
-Hành vi cần ghi nhận có thể gồm:
+Behaviors to record may include:
 
-- Status code, redirect URL và response header.
-- Tên View, thông báo và field error.
-- Cấu trúc JSON, mã lỗi và trường dữ liệu công khai.
-- Quy tắc nghiệp vụ khi dữ liệu ở các trạng thái khác nhau.
-- Thay đổi database sau thành công và sau thất bại.
-- Quyền của các vai trò người dùng.
-- Side effect như email, message hoặc audit event.
+- Status codes, redirect URLs, and response headers.
+- View names, notices, and field errors.
+- JSON structure, error codes, and public data fields.
+- Business rules when data is in various states.
+- Database changes after success and after failure.
+- Permissions for different user roles.
+- Side effects such as emails, messages, or audit events.
 
-Không cần mô tả mọi chi tiết triển khai. Chỉ ghi những điều có thể ảnh hưởng đến client, dữ liệu hoặc quy trình vận hành.
+Do not document every implementation detail. Only record what can affect clients, data, or operational workflows.
 
-### 2.3. Characterization test cho mã cũ
+### 2.3. Characterization Tests for Legacy Code
 
-Khi chưa hiểu đầy đủ hành vi, có thể viết characterization test (test ghi nhận hành vi hiện tại). Test này không khẳng định hành vi cũ là thiết kế tốt; nó tạo một mốc so sánh trước khi refactor.
+When behavior is not yet fully understood, write characterization tests (tests recording current behavior). These tests do not assert that legacy implementation is good design; they establish a comparison point before refactoring.
 
-Ví dụ với Controller HTML:
+Example with an HTML Controller:
 
 ```java
 @WebMvcTest(OrderController.class)
@@ -122,44 +122,44 @@ class CancelOrderCharacterizationTest {
 }
 ```
 
-Ví dụ chỉ minh họa một hợp đồng cũ: POST thành công sẽ redirect đến trang chi tiết và gọi service. Test thực tế cần xử lý CSRF/authentication nếu Spring Security được bật, đồng thời dùng đúng chữ ký service hiện tại.
+The example only illustrates a legacy contract: a successful POST redirects to the detail page and calls the service. Real tests must handle CSRF/authentication if Spring Security is enabled and match the current service signature.
 
-Với hành vi persistence hoặc transaction, cần integration test với database kiểm thử. Mock repository không chứng minh rollback hoặc constraint hoạt động thật.
+For persistence or transaction behavior, integration tests with a test database are required. Mocking repositories does not prove rollbacks or constraints actually work.
 
-## 3. Chọn luồng đầu tiên có phạm vi phù hợp
+## 3. Choosing a First Flow with the Right Scope
 
-Không nhất thiết chọn luồng lớn nhất hoặc nổi bật nhất. Luồng đầu tiên nên đủ quan trọng để chứng minh giá trị, nhưng đủ hẹp để nhóm hiểu và kiểm soát được.
+You do not need to pick the largest or most prominent flow. The first flow should be important enough to prove value, yet narrow enough for the team to understand and control.
 
-### 3.1. Tiêu chí lựa chọn
+### 3.1. Selection Criteria
 
-| Tiêu chí | Nên ưu tiên | Cần thận trọng |
+| Criterion | Prefer | Be Cautious With |
 |---|---|---|
-| Phạm vi | Một mục tiêu người dùng, ít phụ thuộc chéo | Một quy trình xuyên nhiều bounded context |
-| Tần suất | Có đủ request để đo và nhận phản hồi | Hầu như không được sử dụng, khó đánh giá |
-| Rủi ro nghiệp vụ | Có thể kiểm thử rõ và giới hạn ảnh hưởng | Tác động tài chính/pháp lý lớn, chưa có test và audit |
-| Dependency | Có ranh giới repository/service tương đối rõ | Gắn chặt với nhiều module và side effect |
-| Khả năng phát hành | Có thể bật theo route, vai trò hoặc feature flag | Chỉ có thể chuyển tất cả client cùng lúc |
-| Khả năng rollback | Có thể quay lại code cũ mà không mất dữ liệu | Schema hoặc event mới không tương thích với code cũ |
+| Scope | One user goal, few cross-dependencies | A process spanning multiple bounded contexts |
+| Frequency | Enough requests to measure and get feedback | Rarely used, hard to evaluate |
+| Business risk | Clearly testable with bounded impact | Major financial/legal impact lacking tests and audit |
+| Dependencies | Relatively clear repository/service boundaries | Tightly coupled to many modules and side effects |
+| Releasability | Can toggle by route, role, or feature flag | Must switch all clients simultaneously |
+| Rollbackability | Can revert to old code without data loss | New schema or events incompatible with old code |
 
-Ví dụ, cải tiến trang danh sách đơn hàng thường ít rủi ro hơn luồng thanh toán. Nó có thể giúp nhóm thử nghiệm View Model, query projection, phân trang và template mà không thay đổi nhiều quy tắc ghi dữ liệu.
+For example, improving the order list page is usually less risky than the payment flow. It lets the team try out View Models, query projections, pagination, and templates without altering many write rules.
 
-### 3.2. Xác định tiêu chí thành công trước khi làm
+### 3.2. Defining Success Criteria Before Starting
 
-Một cải tiến nên có kết quả mong đợi cụ thể, chẳng hạn:
+An improvement should have concrete expected outcomes, such as:
 
-- Controller không còn chứa quy tắc chuyển trạng thái.
-- Một application service sở hữu transaction của use case.
-- View nhận một View Model có cấu trúc rõ.
-- API response không còn serialize entity ORM trực tiếp.
-- Số truy vấn của trang danh sách giảm từ N+1 xuống số lượng xác định.
-- Có test chứng minh quyền và invariant ở server.
-- Thời gian p95 hoặc tỷ lệ lỗi không xấu đi sau phát hành.
+- Controller no longer contains state-transition rules.
+- An application service owns the use case transaction.
+- View receives a clearly structured View Model.
+- API responses no longer serialize ORM entities directly.
+- Query count on the list page drops from N+1 to a bounded number.
+- Tests prove server-side permissions and invariants.
+- p95 latency or error rate does not degrade after release.
 
-Tránh mục tiêu mơ hồ như “làm code sạch hơn” nếu không chỉ ra dấu hiệu có thể review hoặc đo lường.
+Avoid vague goals like "make code cleaner" without naming reviewable or measurable indicators.
 
-## 4. Thiết kế lát cắt đích trước khi di chuyển mã
+## 4. Designing the Target Slice Before Moving Code
 
-Trước khi sửa, hãy phác thảo luồng sau cải tiến. Với MVC, một cấu trúc thường gặp là:
+Before editing, sketch the improved flow. For MVC, a common structure is:
 
 ```mermaid
 flowchart TD
@@ -171,37 +171,37 @@ flowchart TD
     I --> DB[(Database)]
     A --> R[Use Case Result]
     R --> M[View Model / Response DTO Mapper]
-    M --> V[HTML View hoặc JSON response]
+    M --> V[HTML View or JSON response]
 ```
 
-Không phải mọi dự án cần đủ các lớp hoặc interface trên. Mục đích của sơ đồ là chỉ ra ai sở hữu trách nhiệm và nơi dependency đi qua, không phải tạo thêm lớp chỉ để khớp một sơ đồ.
+Not every project needs all the classes or interfaces above. The diagram's purpose is to show who owns responsibilities and where dependencies point, not to create extra classes merely to match a diagram.
 
-### 4.1. Giữ hợp đồng ở ranh giới
+### 4.1. Preserving Contracts at Boundaries
 
-Trước khi thay đổi implementation, xác định hợp đồng phải giữ:
+Before changing implementations, identify contracts to preserve:
 
-- Route và HTTP method.
-- Request fields và validation behavior.
+- Routes and HTTP methods.
+- Request fields and validation behavior.
 - Authentication/authorization.
-- Status code, redirect, response body và header.
-- View name, thông báo và nội dung quan trọng.
-- Transaction outcome và side effect.
+- Status codes, redirects, response bodies, and headers.
+- View names, notices, and key contents.
+- Transaction outcomes and side effects.
 
-Nếu cần thay đổi hợp đồng, hãy tách nó thành một thay đổi sản phẩm có chủ đích, có versioning hoặc kế hoạch tương thích. Không để refactor âm thầm làm client hiện tại hỏng.
+If a contract must change, separate it into an intentional product change with versioning or a compatibility plan. Do not let a refactor silently break existing clients.
 
-### 4.2. Đặt ranh giới transaction theo use case
+### 4.2. Placing Transaction Boundaries Around Use Cases
 
-Nếu luồng cần cập nhật nhiều bản ghi có liên quan, application service nên điều phối chúng trong một transaction. Repository tham gia transaction hiện tại. Không tách transaction thành nhiều lần commit độc lập chỉ vì đang di chuyển code giữa các lớp.
+If the flow must update multiple related records, the application service should coordinate them within one transaction. Repositories participate in the current transaction. Do not split a transaction into multiple independent commits merely because code is being moved between classes.
 
-Side effect bên ngoài database như email hoặc message broker cần được xử lý riêng. Nếu sự kiện phải được phát bền vững sau commit, có thể dùng Transactional Outbox. Không giả định rollback database có thể hoàn tác email hoặc HTTP request đã gửi.
+Side effects outside the database, such as emails or message brokers, must be handled separately. If an event must be emitted reliably after commit, a Transactional Outbox can be used. Never assume database rollback can undo already-sent emails or HTTP requests.
 
-### 4.3. Không tạo abstraction khi chưa có nhu cầu
+### 4.3. Do Not Create Abstractions Before There Is a Need
 
-Một luồng có thể chỉ cần một service và một mapper. Không bắt buộc tạo interface cho mọi class, adapter cho mọi phương thức hoặc module mới cho từng bảng. Chỉ thêm abstraction khi nó bảo vệ một ranh giới có ý nghĩa, cho phép thay thế dependency hoặc làm hợp đồng dễ kiểm thử hơn.
+A flow may need only one service and one mapper. Do not force creating an interface for every class, an adapter for every method, or a new module per table. Add abstractions only when they protect a meaningful boundary, enable swapping dependencies, or make contracts easier to test.
 
-## 5. Cải tiến từng bước bằng ví dụ luồng hủy đơn
+## 5. Improving Step by Step Using an Order Cancellation Flow Example
 
-Giả sử Controller cũ đang thực hiện mọi việc:
+Suppose the legacy Controller does everything:
 
 ```java
 @Controller
@@ -221,7 +221,7 @@ public class OrderController {
             throw new AccessDeniedException("Forbidden");
         }
         if (!"PENDING".equals(order.getStatus())) {
-            redirect.addFlashAttribute("error", "Không thể hủy đơn.");
+            redirect.addFlashAttribute("error", "Cannot cancel order.");
             return "redirect:/orders/" + id;
         }
 
@@ -230,27 +230,27 @@ public class OrderController {
         orders.save(order);
         emailSender.sendCancellation(order);
 
-        redirect.addFlashAttribute("notice", "Đã hủy đơn hàng.");
+        redirect.addFlashAttribute("notice", "Order cancelled.");
         return "redirect:/orders/" + id;
     }
 }
 ```
 
-Đoạn code minh họa một Controller có nhiều trách nhiệm: truy vấn, authorization, kiểm tra trạng thái, cập nhật Model, giải phóng tồn kho, gửi email và điều hướng. Nó còn có nguy cơ transaction không rõ ràng. Nếu email gửi thành công nhưng ghi database thất bại, hệ thống có thể gửi thông báo không đúng với trạng thái đã commit.
+This snippet illustrates a Controller with too many responsibilities: querying, authorization, status checking, updating the Model, releasing inventory, sending emails, and navigation. It also has unclear transaction risk: if sending the email succeeds while writing to the database fails, the system may send a notification inconsistent with committed state.
 
-### 5.1. Bước 1: ghi nhận hành vi hiện tại
+### 5.1. Step 1: Record Current Behavior
 
-Tạo test cho các trường hợp:
+Create tests for the cases:
 
-- Chủ sở hữu hủy đơn đang chờ: trạng thái chuyển sang hủy và redirect.
-- Người dùng khác yêu cầu hủy: bị từ chối.
-- Đơn đã giao: không được hủy.
-- Repository hoặc persistence lỗi: không được để lại thay đổi một phần.
-- Email hoặc event chỉ được phát theo chính sách sau khi nghiệp vụ hoàn tất.
+- Owner cancels a pending order: status becomes cancelled and redirects.
+- Another user requests cancellation: rejected.
+- Delivered order: cannot be cancelled.
+- Repository or persistence error: leaves no partial updates.
+- Email or event is emitted only per policy after business completion.
 
-Nếu code cũ có hành vi chưa rõ, hãy xác minh với hợp đồng hiện tại và người sở hữu nghiệp vụ trước khi thay đổi semantics.
+If the legacy code has unclear behavior, verify with the current contract and business owner before altering semantics.
 
-### 5.2. Bước 2: chuyển điều phối sang application service
+### 5.2. Step 2: Move Orchestration to an Application Service
 
 ```java
 @Service
@@ -279,9 +279,9 @@ public class CancelOrderService {
 }
 ```
 
-Đây là ví dụ định hướng. `Actor` cần được tạo từ danh tính đã xác thực ở ranh giới ứng dụng; `ensureCanBeCancelledBy()` và `cancel()` là hành vi Model; các repository phải tham gia cùng transaction manager. Nếu giải phóng tồn kho cập nhật dữ liệu trong cùng database, thao tác đó cần cùng transaction. Nếu gọi dịch vụ tồn kho bên ngoài, cần thiết kế quy trình phân tán thay vì giả định `@Transactional` bao trùm dịch vụ đó.
+This is a directional example. `Actor` must be built from the authenticated identity at the application boundary; `ensureCanBeCancelledBy()` and `cancel()` are Model behaviors; repositories must participate in the same transaction manager. If releasing inventory updates data in the same database, it belongs in the same transaction. If calling an external inventory service, design a distributed workflow instead of assuming `@Transactional` covers that service.
 
-### 5.3. Bước 3: làm Controller mỏng
+### 5.3. Step 3: Make the Controller Thin
 
 ```java
 @Controller
@@ -299,37 +299,37 @@ public class OrderController {
                          RedirectAttributes redirect) {
         Actor actor = Actor.from(principal);
         cancelOrder.execute(id, actor);
-        redirect.addFlashAttribute("notice", "Đã hủy đơn hàng.");
+        redirect.addFlashAttribute("notice", "Order cancelled.");
         return "redirect:/orders/" + id;
     }
 }
 ```
 
-Controller còn giữ trách nhiệm HTTP: đọc path variable, lấy principal, tạo context phù hợp và quyết định redirect. Nó không trực tiếp cập nhật entity hoặc giải phóng tồn kho.
+The Controller retains HTTP responsibilities: reading path variables, obtaining the principal, constructing appropriate context, and deciding redirects. It does not directly update entities or release inventory.
 
-### 5.4. Bước 4: xử lý side effect theo chính sách
+### 5.4. Step 4: Handle Side Effects According to Policy
 
-Không nên gửi email trước khi transaction commit. Với thông báo cần giao nhận bền vững, service có thể ghi outbox event trong cùng transaction; publisher gửi email hoặc message sau đó. Nếu dùng callback after-commit, cần hiểu callback trong bộ nhớ có thể mất khi tiến trình dừng sau commit.
+Do not send emails before the transaction commits. For notifications requiring durable delivery, the service can write an outbox event in the same transaction; a publisher sends emails or messages afterward. If using after-commit callbacks, understand that in-memory callbacks can be lost if the process crashes after commit.
 
-### 5.5. Bước 5: giữ nguyên hợp đồng HTTP
+### 5.5. Step 5: Preserve the HTTP Contract
 
-Sau khi tách service, route vẫn là `POST /orders/{id}/cancel`, thành công vẫn redirect đến trang chi tiết và lỗi vẫn được ánh xạ theo chính sách hiện tại. Refactor nội bộ không nên làm thay đổi URL hoặc thông báo ngoài ý muốn.
+After extracting the service, the route remains `POST /orders/{id}/cancel`, success still redirects to the detail page, and errors still map per current policy. Internal refactoring should not unintentionally alter URLs or messages.
 
-### 5.6. Bước 6: xác minh bằng test
+### 5.6. Step 6: Verify with Tests
 
-- Unit test Model xác minh đơn đã giao không thể hủy.
-- Unit/application test xác minh service điều phối đúng và kiểm tra quyền.
-- Integration test xác minh transaction rollback nếu giải phóng tồn kho hoặc lưu đơn thất bại.
-- MVC slice test xác minh route, redirect và error mapping.
-- E2E test cho luồng quan trọng nếu cần xác minh trải nghiệm trình duyệt.
+- Model unit tests verify delivered orders cannot be cancelled.
+- Unit/application tests verify the service orchestrates properly and checks permissions.
+- Integration tests verify transactions roll back if releasing inventory or saving the order fails.
+- MVC slice tests verify routes, redirects, and error mapping.
+- E2E tests for critical flows if browser experience needs verification.
 
-## 6. Chiến lược chuyển đổi không làm gián đoạn client
+## 6. Transition Strategies Without Disrupting Clients
 
-Khi một luồng có nhiều caller, không phải lúc nào cũng có thể đổi tất cả cùng lúc. Có thể dùng các kỹ thuật chuyển đổi từng bước.
+When a flow has multiple callers, switching all of them at once is not always possible. Incremental transition techniques can help.
 
 ### 6.1. Branch by Abstraction
 
-Branch by Abstraction tạo một interface hoặc seam ổn định trước, sau đó chuyển dần implementation phía sau seam. Caller tiếp tục dùng cùng hợp đồng trong lúc implementation được thay thế.
+Branch by Abstraction introduces a stable interface or seam first, then gradually switches implementations behind the seam. Callers continue using the same contract while implementations are swapped.
 
 ```mermaid
 flowchart TD
@@ -338,20 +338,20 @@ flowchart TD
     P -. switch after verification .-> N[New application service]
 ```
 
-Trình tự thường gặp:
+Typical sequence:
 
-1. Tạo abstraction đúng tại điểm thay đổi cần cô lập.
-2. Chuyển implementation cũ vào adapter tương thích.
-3. Viết test hợp đồng cho abstraction.
-4. Xây implementation mới và chạy cùng test.
-5. Chuyển caller sang implementation mới bằng cấu hình hoặc một thay đổi nhỏ.
-6. Theo dõi hành vi, sau đó xóa implementation cũ khi không còn caller.
+1. Create an abstraction right at the change point to isolate.
+2. Wrap the legacy implementation in a compatible adapter.
+3. Write contract tests for the abstraction.
+4. Build the new implementation and run the same tests.
+5. Switch callers to the new implementation via configuration or a small change.
+6. Monitor behavior, then delete the old implementation once no callers remain.
 
-Không tạo abstraction chỉ để có thêm interface. Seam cần bảo vệ một điểm biến động thực tế, ví dụ cách tính phí, cách truy cập hệ thống cũ hoặc một use case đang được nhiều adapter sử dụng.
+Do not create abstractions just to add interfaces. Seams should protect real points of variation, such as fee calculations, legacy system access, or a use case shared by multiple adapters.
 
-### 6.2. Strangler Fig theo route hoặc feature
+### 6.2. Strangler Fig by Route or Feature
 
-Khi một phần chức năng được thay thế dần, có thể định tuyến một nhóm route hoặc feature sang implementation mới, trong khi phần còn lại vẫn chạy trên đường cũ.
+When part of a feature is replaced gradually, a group of routes or features can be routed to the new implementation while the rest still runs on the legacy path.
 
 ```mermaid
 flowchart TD
@@ -362,253 +362,253 @@ flowchart TD
     N --> DB
 ```
 
-Phải bảo đảm hai luồng hiểu cùng hợp đồng dữ liệu và không ghi đè nhau. Nếu cùng truy cập database, schema và transaction cần tương thích trong thời gian chuyển đổi. Khi feature mới ổn định, có thể chuyển thêm route và cuối cùng loại bỏ đường cũ.
+Ensure both flows understand the same data contract and do not overwrite one another. When sharing a database, schema and transactions must stay compatible during transition. Once the new feature stabilizes, additional routes can be migrated and the legacy path eventually removed.
 
-### 6.3. Feature flag và canary
+### 6.3. Feature Flags and Canaries
 
-Feature flag có thể bật implementation mới cho một nhóm người dùng, tenant hoặc tỷ lệ traffic nhỏ. Canary release giúp quan sát lỗi và latency trước khi mở rộng.
+Feature flags can enable the new implementation for a group of users, tenants, or a small traffic percentage. Canary releases allow observing errors and latency before widening rollout.
 
-Flag cần có:
+A flag needs:
 
-- Chủ sở hữu và mục đích rõ.
-- Điều kiện bật/tắt xác định.
-- Metric để đánh giá kết quả.
-- Cách quay lại implementation cũ.
-- Thời hạn hoặc điều kiện xóa flag.
+- A clear owner and purpose.
+- Defined enable/disable conditions.
+- Metrics to evaluate outcomes.
+- A way to revert to the legacy implementation.
+- An expiration time or removal condition.
 
-Không để flag chuyển đổi tồn tại vô thời hạn. Hai nhánh code làm tăng số đường cần test và có thể tạo hành vi không đồng nhất giữa người dùng.
+Do not leave transition flags around indefinitely. Two code branches increase test matrices and can create inconsistent behavior across users.
 
-### 6.4. Shadow read và so sánh kết quả
+### 6.4. Shadow Reads and Result Comparison
 
-Với một query có thể chạy an toàn hai implementation, có thể gửi cùng input đến đường mới ở chế độ shadow và so sánh kết quả, nhưng chỉ trả kết quả của đường đang phục vụ chính. Cách này hữu ích để phát hiện sai khác khi chuyển query hoặc mapping.
+For queries where running both implementations is safe, the same input can be sent to the new path in shadow mode to compare results while returning only the primary serving path's result. This helps detect discrepancies when migrating queries or mappings.
 
-Không thực hiện shadow write tùy tiện. Chạy cùng command hai lần có thể tạo giao dịch, gửi email hoặc phát event trùng. Nếu cần kiểm tra write path, dùng môi trường dữ liệu thử nghiệm, mô phỏng có kiểm soát hoặc cơ chế idempotent được thiết kế rõ.
+Do not perform shadow writes casually. Executing the same command twice can create duplicate orders, send duplicate emails, or emit duplicate events. To verify write paths, use test data environments, controlled simulations, or explicitly designed idempotent mechanisms.
 
-## 7. Thay đổi database theo hướng tương thích ngược
+## 7. Changing the Database in a Backward-Compatible Way
 
-Refactor code thường kéo theo thay đổi schema. Nếu code cũ và mới có thể cùng chạy trong một khoảng thời gian, migration database phải hỗ trợ cả hai.
+Code refactoring often entails schema changes. If old and new code may run concurrently for a period, database migrations must support both.
 
-Một chiến lược thường dùng là expand-and-contract:
+A commonly used strategy is expand-and-contract:
 
-1. **Expand:** thêm cột/bảng hoặc cấu trúc mới theo cách code cũ vẫn hoạt động.
-2. Triển khai code có thể đọc dữ liệu cũ và mới, hoặc ghi theo hợp đồng tương thích.
-3. Backfill dữ liệu cũ sang cấu trúc mới bằng job có thể theo dõi và chạy lại an toàn.
-4. Chuyển read path sang cấu trúc mới và xác minh dữ liệu.
-5. Chuyển write path khi mọi caller đã tương thích.
-6. **Contract:** chỉ xóa cột/bảng cũ sau khi chắc chắn không còn code hoặc báo cáo nào sử dụng.
+1. **Expand:** add new columns/tables or structures in a way that old code keeps working.
+2. Deploy code capable of reading old and new data, or writing under compatible contracts.
+3. Backfill old data to the new structure via an observable, safely re-runnable job.
+4. Switch the read path to the new structure and verify data.
+5. Switch the write path once all callers are compatible.
+6. **Contract:** drop old columns/tables only after confirming no code or reports still use them.
 
 ```mermaid
 flowchart LR
-    A[Schema cũ] --> B[Expand: thêm schema mới]
-    B --> C[Code tương thích cả hai]
-    C --> D[Backfill và kiểm tra parity]
-    D --> E[Chuyển read/write path]
-    E --> F[Contract: xóa schema cũ]
+    A[Legacy schema] --> B[Expand: add new schema]
+    B --> C[Code compatible with both]
+    C --> D[Backfill and verify parity]
+    D --> E[Switch read/write paths]
+    E --> F[Contract: drop legacy schema]
 ```
 
-Không nên thêm cột mới, đổi tên cột cũ và triển khai code chỉ hiểu schema mới trong cùng một lần nếu deployment có thể chạy song song nhiều phiên bản. Nếu migration không thể rollback, cần kế hoạch roll-forward và phục hồi dữ liệu rõ ràng.
+Do not add a new column, rename an old column, and deploy code that only understands the new schema in a single step if deployments can run multiple versions concurrently. If a migration cannot be rolled back, define a clear roll-forward and data-recovery plan.
 
-### 7.1. Tránh dual-write không kiểm soát
+### 7.1. Avoid Uncontrolled Dual-Writes
 
-Ghi cùng một dữ liệu vào hai bảng hoặc hai hệ thống trong cùng request có thể tạo trạng thái lệch nếu một lần ghi thành công và lần còn lại thất bại. Database transaction chỉ giúp khi cả hai thao tác thuộc cùng transaction manager và cùng tài nguyên hỗ trợ.
+Writing the same data to two tables or two systems in one request can cause data drift if one write succeeds and the other fails. Database transactions only help when both operations belong to the same transaction manager and supporting resources.
 
-Nếu cần đồng bộ sang hệ thống khác, hãy dùng outbox/event, quy trình idempotent và đối soát. Ghi log hai lần không thay thế một cơ chế nhất quán.
+When syncing to another system, use outbox/events, idempotent workflows, and reconciliation. Logging twice is no substitute for a consistency mechanism.
 
-### 7.2. Backfill phải có thể chạy lại
+### 7.2. Backfills Must Be Re-Runnable
 
-Job backfill cần:
+Backfill jobs should:
 
-- Xử lý theo batch và giới hạn tải lên hệ thống.
-- Có checkpoint hoặc cách tiếp tục sau lỗi.
-- Không tạo bản ghi trùng khi chạy lại.
-- Ghi nhận số bản ghi thành công, bỏ qua và lỗi.
-- Có cách so sánh dữ liệu nguồn/đích.
-- Có kế hoạch xử lý bản ghi thay đổi trong lúc backfill.
+- Process in batches and throttle system load.
+- Have checkpoints or a way to resume after failures.
+- Not create duplicate records when re-run.
+- Log counts of succeeded, skipped, and failed records.
+- Provide a way to compare source/target data.
+- Have a plan for handling records modified during the backfill.
 
-Không xóa dữ liệu cũ chỉ vì job đã chạy hết. Cần xác minh parity và caller đã chuyển sang đường mới.
+Do not delete legacy data merely because the job finished. Verify parity and confirm callers have migrated to the new path.
 
-## 8. Bảo toàn hợp đồng HTML, API và bảo mật
+## 8. Preserving HTML, API, and Security Contracts
 
-Một luồng MVC có thể được sử dụng bởi browser, SPA hoặc client khác. Refactor cần giữ các hợp đồng liên quan:
+An MVC flow may be consumed by browsers, SPAs, or other clients. Refactoring must preserve relevant contracts:
 
-- Route, HTTP method và media type.
-- Form field, request DTO và validation.
-- View name, redirect, flash message và thông báo quan trọng.
-- API field, status code, error code và pagination.
-- Authentication, authorization và CSRF.
-- Output escaping và chính sách cache.
+- Routes, HTTP methods, and media types.
+- Form fields, request DTOs, and validation.
+- View names, redirects, flash messages, and key notices.
+- API fields, status codes, error codes, and pagination.
+- Authentication, authorization, and CSRF.
+- Output escaping and caching policies.
 
-Nếu muốn thay đổi hợp đồng, hãy version hoặc triển khai tương thích theo kế hoạch riêng. Không dựa vào việc “chỉ sửa backend” để giả định client không bị ảnh hưởng.
+If a contract needs to change, version it or roll out compatibility per a separate plan. Never assume "we only edited the backend" means clients are unaffected.
 
-### 8.1. Giữ authorization ở server
+### 8.1. Keep Authorization on the Server
 
-Khi di chuyển logic từ Controller sang service, không được vô tình bỏ kiểm tra quyền. Cần xác định kiểm tra nào thuộc web security, kiểm tra nào là quyền nghiệp vụ trên tài nguyên. Mọi adapter gọi cùng use case phải áp dụng chính sách tương đương.
+When moving logic from Controllers to services, do not accidentally drop permission checks. Identify which checks belong to web security and which are business permissions on resources. Every adapter invoking the same use case must enforce equivalent policies.
 
-### 8.2. Giữ validation ở đúng tầng
+### 8.2. Keep Validation at the Right Layer
 
-Validation cấu trúc request có thể ở Controller boundary. Invariant và quy tắc nghiệp vụ cần được bảo vệ trong Model/application service. Không loại bỏ kiểm tra cũ trước khi xác định nó đang bảo vệ điều kiện gì và kiểm tra mới đã thay thế đúng chưa.
+Request structural validation can sit at the Controller boundary. Invariants and business rules must be protected in Models/application services. Do not remove legacy checks before determining what condition they guard and confirming the new check replaces them accurately.
 
-### 8.3. Giữ xử lý lỗi tương thích
+### 8.3. Keep Error Handling Compatible
 
-Khi chuyển exception handling, kiểm tra lại status, View, response body và thông báo. Một lỗi nghiệp vụ có thể được trình bày thành field error trong HTML nhưng thành `409 Conflict` trong API. Cùng một error code nội bộ có thể được ánh xạ sang nhiều representation khác nhau.
+When migrating exception handling, re-check statuses, Views, response bodies, and messages. A business error may be rendered as a field error in HTML yet become `409 Conflict` in an API. The same internal error code can be mapped to different representations.
 
-## 9. Giảm rủi ro bằng kiểm thử theo từng bước
+## 9. Reducing Risk with Incremental Testing
 
-Không cần chờ đến cuối đợt refactor mới chạy test. Mỗi thay đổi nhỏ cần có bằng chứng phù hợp.
+You do not need to wait until the end of a refactor to run tests. Every small change should have appropriate evidence.
 
-| Thời điểm | Kiểm tra | Mục đích |
+| Timing | Check | Purpose |
 |---|---|---|
-| Trước refactor | Characterization test | Ghi lại hành vi hiện tại |
-| Khi tách Model/service | Unit test | Xác minh invariant và điều phối |
-| Khi thay Controller | MVC slice test | Giữ route, binding, status và View contract |
-| Khi đổi template/View Model | Template integration test | Xác minh nội dung HTML và trạng thái lỗi |
-| Khi đổi repository/schema | Database integration test | Kiểm tra query, constraint, transaction và migration |
-| Trước mở rộng traffic | Contract/E2E test | Xác minh client và luồng quan trọng |
-| Sau phát hành | Smoke test và monitoring | Xác nhận hành vi thực tế |
+| Before refactoring | Characterization tests | Record current behavior |
+| When splitting Model/service | Unit tests | Verify invariants and orchestration |
+| When replacing Controller | MVC slice tests | Preserve routes, binding, status, and View contracts |
+| When changing templates/View Model | Template integration tests | Verify HTML content and error states |
+| When changing repository/schema | Database integration tests | Verify queries, constraints, transactions, and migrations |
+| Before widening traffic | Contract/E2E tests | Verify clients and critical flows |
+| After release | Smoke tests and monitoring | Confirm real-world behavior |
 
-### 9.1. Test phải độc lập với cấu trúc nội bộ
+### 9.1. Tests Should Be Independent of Internal Structure
 
-Test nên mô tả hành vi của luồng thay vì buộc code phải có một số lượng class hoặc tên method cụ thể. Nếu refactor đổi tên service nhưng hợp đồng không đổi, test không nên thất bại chỉ vì tên lớp đã đổi.
+Tests should describe flow behavior rather than forcing code to have a specific number of classes or method names. If a refactor renames a service while the contract stays unchanged, tests should not fail solely because a class name changed.
 
-### 9.2. Dùng test thật cho transaction và database
+### 9.2. Use Real Tests for Transactions and Databases
 
-Mock repository phù hợp để kiểm tra điều phối, nhưng không chứng minh rollback, locking hoặc constraint. Với thay đổi persistence, dùng database kiểm thử cùng loại hoặc môi trường tương đương production.
+Mocking repositories suits testing orchestration, but does not prove rollbacks, locking, or constraints. For persistence changes, use the same type of test database or an environment equivalent to production.
 
-### 9.3. Kiểm thử hai đường trong thời gian chuyển đổi
+### 9.3. Test Both Paths During Transition
 
-Nếu feature flag hoặc routing cho phép cả đường cũ và mới cùng tồn tại, test cần xác minh:
+If a feature flag or routing allows both legacy and new paths to coexist, tests must verify:
 
-- Mỗi nhánh trả cùng hợp đồng với cùng input.
-- Không tạo side effect kép.
-- Cả hai nhánh tôn trọng quyền và invariant.
-- Tắt flag thực sự quay về đường cũ.
-- Sau khi xóa đường cũ, test không còn phụ thuộc vào implementation đã loại bỏ.
+- Both branches return the same contract for the same input.
+- No duplicate side effects are created.
+- Both branches respect permissions and invariants.
+- Turning off the flag genuinely reverts to the legacy path.
+- After removing the legacy path, tests no longer depend on removed implementations.
 
-## 10. Đo lường trước và sau khi cải tiến
+## 10. Measuring Before and After Improvement
 
-Refactor thường hướng đến bảo trì, nhưng có thể ảnh hưởng hiệu năng, lỗi và vận hành. Cần có baseline trước khi chuyển traffic.
+Refactoring usually targets maintainability, yet can affect performance, errors, and operations. Establish a baseline before shifting traffic.
 
-Các chỉ số có thể theo dõi:
+Metrics to track:
 
-- Request rate và error rate theo route template.
-- p50, p95, p99 latency.
-- Số query và thời gian database.
-- Tỷ lệ rollback, deadlock, optimistic lock conflict.
-- Tỷ lệ lỗi validation và lỗi nghiệp vụ.
-- Kích thước HTML/JSON response.
-- Số lần retry và lỗi dependency.
-- Tỷ lệ thành công của use case theo outcome.
+- Request rate and error rate by route template.
+- p50, p95, and p99 latency.
+- Query count and database time.
+- Rollback, deadlock, and optimistic lock conflict rates.
+- Validation error and business error rates.
+- HTML/JSON response sizes.
+- Retry counts and dependency error rates.
+- Use case success rates by outcome.
 
-Không dùng user ID, order ID hoặc trace ID làm metric label vì cardinality cao. Dùng trace/log có cấu trúc để điều tra một request cụ thể; metric để so sánh xu hướng trước và sau.
+Do not use user ID, order ID, or trace ID as metric labels due to high cardinality. Use structured traces/logs to investigate individual requests; use metrics to compare before-and-after trends.
 
-### 10.1. Đặt ngưỡng dừng hoặc rollback
+### 10.1. Setting Stop or Rollback Thresholds
 
-Trước khi bật implementation mới, xác định tín hiệu nào buộc dừng rollout, ví dụ:
+Before enabling the new implementation, define which signals force halting the rollout, for example:
 
-- Error rate vượt ngưỡng đã thống nhất.
-- p95 latency tăng đáng kể trong thời gian đủ dài.
-- Tỷ lệ kết quả nghiệp vụ bất thường tăng.
-- Có sai khác dữ liệu hoặc side effect trùng.
-- Tỷ lệ rollback/timeout tăng.
+- Error rate exceeds the agreed threshold.
+- p95 latency rises significantly for a sustained period.
+- Abnormal business outcome rates increase.
+- Data discrepancies or duplicate side effects appear.
+- Rollback/timeout rates rise.
 
-Ngưỡng phải dựa trên SLO và baseline của hệ thống, không chọn một con số tùy ý sau khi đã xảy ra sự cố.
+Thresholds must be grounded in system SLOs and baselines, not chosen arbitrarily after an incident occurs.
 
-### 10.2. Rollback code và rollback dữ liệu là hai việc khác nhau
+### 10.2. Code Rollback and Data Rollback Are Two Different Things
 
-Feature flag có thể chuyển traffic về code cũ, nhưng không tự đảo ngược schema migration hoặc dữ liệu đã được ghi theo định dạng mới. Trước khi phát hành, hãy xác định:
+A feature flag can route traffic back to old code, but it does not automatically revert schema migrations or data written in a new format. Before releasing, determine:
 
-- Code cũ có đọc được schema mới không?
-- Code mới có đọc được dữ liệu do code cũ ghi không?
-- Có migration không thể đảo ngược không?
-- Cần backup, backfill ngược hoặc roll-forward không?
-- Side effect đã phát ra có thể được bù trừ không?
+- Can old code read the new schema?
+- Can new code read data written by old code?
+- Are there irreversible migrations?
+- Are backups, reverse backfills, or roll-forward plans needed?
+- Can already-emitted side effects be compensated?
 
-Với dữ liệu đã được commit, thường cần một thao tác nghiệp vụ bù trừ hoặc kế hoạch roll-forward thay vì cố khôi phục bằng cách đổi code về phiên bản cũ.
+For committed data, a compensating business operation or a roll-forward plan is usually needed instead of attempting recovery by reverting code to an older version.
 
-## 11. Tổ chức công việc thành các thay đổi nhỏ
+## 11. Organizing Work into Small Changes
 
-Một kế hoạch cải tiến luồng có thể chia thành các pull request nhỏ:
+A flow-improvement plan can be split into small pull requests:
 
-| Thay đổi | Kết quả review được |
+| Change | Reviewable Outcome |
 |---|---|
-| PR 1: thêm characterization tests | Hành vi hiện tại được ghi nhận |
-| PR 2: tạo command/result hoặc View Model | Hợp đồng nội bộ rõ hơn, chưa đổi hành vi |
-| PR 3: tách application service | Use case có ranh giới riêng và test được |
-| PR 4: chuyển Controller sang gọi service | Controller mỏng hơn, HTTP contract giữ nguyên |
-| PR 5: tách persistence hoặc query projection nếu cần | Truy vấn và ghi dữ liệu có trách nhiệm rõ |
-| PR 6: xử lý side effect và observability | Có thể theo dõi kết quả và lỗi |
-| PR 7: bật theo nhóm traffic và dọn đường cũ | Luồng mới được xác minh, implementation cũ được loại bỏ |
+| PR 1: add characterization tests | Current behavior recorded |
+| PR 2: create command/result or View Model | Clearer internal contracts, behavior unchanged |
+| PR 3: extract application service | Use case has its own boundary and is testable |
+| PR 4: switch Controller to call service | Thinner Controller, HTTP contract preserved |
+| PR 5: separate persistence or query projections if needed | Queries and writes have clear responsibilities |
+| PR 6: handle side effects and observability | Outcomes and errors are observable |
+| PR 7: roll out by traffic segment and clean up legacy path | New flow verified, legacy implementation removed |
 
-Không phải luồng nào cũng cần bảy PR. Có thể gộp các bước nhỏ khi chúng đơn giản và có test rõ, nhưng tránh một PR vừa đổi kiến trúc, đổi schema, đổi UI và thay đổi nghiệp vụ mà không có điểm kiểm soát.
+Not every flow needs seven PRs. Small steps can be combined when simple and well-tested, but avoid a single PR changing architecture, schema, UI, and business logic without checkpoints.
 
-### 11.1. Giữ thay đổi dễ review
+### 11.1. Keeping Changes Easy to Review
 
-Mỗi PR nên có:
+Each PR should include:
 
-- Vấn đề cụ thể và luồng người dùng liên quan.
-- Hành vi trước/sau.
-- Những hợp đồng được giữ hoặc thay đổi.
-- Test được bổ sung và kết quả chạy.
-- Rủi ro migration hoặc rollout nếu có.
-- Cách quan sát và quay lại nếu có sự cố.
+- The specific problem and related user flow.
+- Before/after behavior.
+- Contracts preserved or changed.
+- Added tests and test results.
+- Migration or rollout risks, if any.
+- How to monitor and revert if issues arise.
 
-Tránh trộn format toàn bộ repository hoặc đổi tên hàng trăm file trong cùng PR nếu không cần cho luồng đang cải tiến. Những thay đổi nhiễu làm reviewer khó nhận ra logic thực sự đã đổi.
+Avoid mixing repository-wide reformatting or renaming hundreds of files in the same PR unless needed for the flow being improved. Noisy changes make it hard for reviewers to spot actual logic changes.
 
-## 12. Những sai lầm thường gặp khi cải tiến theo từng luồng
+## 12. Common Mistakes When Improving Flow by Flow
 
-**Chọn luồng quá lớn.** Một quy trình xuyên nhiều module làm mất lợi ích của lát cắt nhỏ. Hãy bắt đầu từ một mục tiêu người dùng có ranh giới và dependency có thể kiểm soát.
+**Choosing too large a flow.** A process spanning many modules defeats the benefit of a small slice. Start with a user goal whose boundaries and dependencies are manageable.
 
-**Chỉ di chuyển file mà không thay đổi trách nhiệm.** Đưa method từ Controller sang một class `Helper` không làm kiến trúc tốt hơn nếu logic vẫn trộn lẫn. Hãy xác định ai sở hữu quy tắc và transaction.
+**Moving files without changing responsibilities.** Moving methods from a Controller into a `Helper` class does not improve architecture if logic remains mixed. Clarify who owns rules and transactions.
 
-**Refactor đồng thời với thay đổi nghiệp vụ.** Khi test thất bại, khó biết lỗi đến từ thay đổi hành vi hay cấu trúc. Nếu có thể, tách hai thay đổi; nếu bắt buộc kết hợp, mô tả rõ và kiểm thử riêng từng yêu cầu.
+**Refactoring concurrently with business changes.** When tests fail, it is hard to tell whether failures come from behavior changes or structural changes. Separate the two when possible; if combining is unavoidable, document clearly and test each requirement separately.
 
-**Không ghi nhận hành vi cũ.** Nhóm có thể vô tình bỏ mất validation, redirect hoặc quyền đang được sử dụng. Hãy thêm characterization test và xác minh hợp đồng trước khi di chuyển.
+**Failing to record legacy behavior.** The team can accidentally drop active validations, redirects, or permissions. Add characterization tests and verify contracts before moving code.
 
-**Tạo abstraction quá sớm.** Interface và adapter không có mục đích rõ làm tăng số lớp và khó lần theo luồng. Tạo seam tại điểm biến động thật.
+**Creating abstractions prematurely.** Interfaces and adapters without clear purpose increase class count and obscure flow tracing. Create seams at real points of variation.
 
-**Giữ hai implementation quá lâu.** Hai đường xử lý làm tăng test matrix và nguy cơ lệch hành vi. Đặt điều kiện và thời hạn loại bỏ đường cũ.
+**Keeping two implementations too long.** Two processing paths enlarge the test matrix and risk behavioral drift. Set conditions and deadlines for removing the legacy path.
 
-**Dual-write không có cơ chế đối soát.** Hai hệ thống có thể lệch dữ liệu khi một lần ghi thất bại. Dùng outbox, idempotency và reconciliation khi cần đồng bộ.
+**Dual-writing without reconciliation.** Two systems can drift out of sync when one write fails. Use outbox, idempotency, and reconciliation when syncing is needed.
 
-**Dùng shadow write trên dữ liệu thật.** Lệnh có thể tạo đơn, gửi email hoặc trừ tiền hai lần. Chỉ shadow các thao tác đọc an toàn hoặc dùng môi trường/dữ liệu kiểm thử.
+**Using shadow writes on real data.** Commands can duplicate orders, emails, or charges. Only shadow safe read operations, or use test environments/data.
 
-**Tin rằng feature flag giải quyết rollback dữ liệu.** Flag chỉ đổi đường code được chọn; schema và side effect đã commit vẫn tồn tại. Thiết kế migration tương thích và kế hoạch phục hồi riêng.
+**Believing feature flags solve data rollbacks.** Flags only switch code execution paths; committed schema changes and side effects remain. Design compatible migrations and separate recovery plans.
 
-**Chỉ đo hiệu năng sau khi rollout toàn bộ.** Khi không có baseline, khó biết cải tiến có làm latency hoặc error rate xấu đi không. Đo trước và rollout theo bước.
+**Measuring performance only after full rollout.** Without a baseline, it is hard to tell whether improvements hurt latency or error rates. Measure beforehand and roll out incrementally.
 
-**Xóa code cũ quá sớm.** Có thể còn route, job, client hoặc message consumer gọi implementation cũ. Kiểm tra caller và traffic trước khi xóa.
+**Deleting legacy code too early.** Routes, jobs, clients, or message consumers may still call the legacy implementation. Check callers and traffic before deleting.
 
-## 13. Checklist cải tiến một luồng MVC
+## 13. Checklist for Improving an MVC Flow
 
-Trước khi bắt đầu:
+Before starting:
 
-1. Luồng người dùng nào đang có vấn đề và vì sao cần cải tiến?
-2. Route, client và caller nào đang sử dụng luồng?
-3. Controller, service, Model, repository, View và side effect nào tham gia?
-4. Hành vi hiện tại nào phải giữ?
-5. Có characterization test và baseline metrics chưa?
-6. Tiêu chí thành công có thể kiểm tra hoặc đo được không?
+1. Which user flow has problems and why does it need improvement?
+2. Which routes, clients, and callers use this flow?
+3. Which Controllers, services, Models, repositories, Views, and side effects participate?
+4. Which existing behaviors must be preserved?
+5. Are characterization tests and baseline metrics in place?
+6. Are success criteria testable or measurable?
 
-Trong khi thực hiện:
+During execution:
 
-7. Ranh giới mới có làm rõ trách nhiệm thay vì chỉ di chuyển file không?
-8. Application service có sở hữu transaction và điều phối use case phù hợp không?
-9. Model có giữ invariant và quy tắc nghiệp vụ không?
-10. Controller/Presenter có giữ đúng vai trò adapter không?
-11. DTO, View Model và entity có được tách theo mục đích không?
-12. Hợp đồng HTML/API, validation, error và authorization có được giữ không?
-13. Side effect và migration dữ liệu có tương thích với đường cũ không?
+7. Do new boundaries clarify responsibilities rather than merely moving files?
+8. Does the application service own transactions and use case orchestration properly?
+9. Does the Model hold invariants and business rules?
+10. Do Controllers/Presenters stay in their adapter roles?
+11. Are DTOs, View Models, and entities separated by purpose?
+12. Are HTML/API contracts, validation, error handling, and authorization preserved?
+13. Are side effects and data migrations compatible with the legacy path?
 
-Trước khi phát hành và dọn đường cũ:
+Before releasing and cleaning up the legacy path:
 
-14. Unit, MVC slice, integration và E2E test phù hợp đã chạy chưa?
-15. Có cách bật theo nhóm traffic hoặc feature flag khi cần không?
-16. Có metric, log và trace để so sánh kết quả không?
-17. Ngưỡng dừng rollout và kế hoạch phục hồi đã rõ chưa?
-18. Có xác minh không còn caller trước khi xóa implementation cũ không?
-19. Feature flag và adapter chuyển tiếp có điều kiện loại bỏ không?
-20. Tài liệu vận hành và ownership đã được cập nhật chưa?
+14. Have appropriate unit, MVC slice, integration, and E2E tests passed?
+15. Is there a way to enable by traffic segment or feature flag if needed?
+16. Are metrics, logs, and traces available to compare outcomes?
+17. Are rollout stop thresholds and recovery plans clear?
+18. Has it been verified that no callers remain before deleting the legacy implementation?
+19. Do feature flags and transition adapters have removal conditions?
+20. Have operational documentation and ownership been updated?
 
-## Kết luận
+## Conclusion
 
-Cải tiến từng luồng giúp giảm phạm vi rủi ro vì mỗi lần thay đổi có một hành vi người dùng cụ thể, hợp đồng rõ và kết quả có thể kiểm chứng. Hãy bắt đầu bằng việc lập bản đồ request, ghi nhận hành vi hiện tại và chọn một luồng có phạm vi phù hợp. Sau đó xác định ranh giới đích, tách trách nhiệm Controller, application service, Model, repository và View theo nhu cầu thực tế; giữ tương thích route, dữ liệu, quyền và side effect; rồi kiểm thử và đo trước khi mở rộng. Branch by Abstraction, Strangler Fig, feature flag và expand-and-contract có thể hỗ trợ chuyển đổi khi cần, nhưng phải đi cùng kế hoạch loại bỏ đường cũ và xử lý dữ liệu. Khi một lát cắt đã ổn định, áp dụng bài học cho luồng tiếp theo. Cách làm này tạo ra tiến bộ liên tục mà không buộc toàn bộ ứng dụng phải chờ một lần tái tổ chức lớn mới nhận được giá trị.
+Improving flow by flow reduces blast radius because each change targets a specific user behavior with clear contracts and verifiable outcomes. Start by mapping requests, recording current behavior, and choosing a flow with an appropriate scope. Then define target boundaries, separate Controller, application service, Model, repository, and View responsibilities according to real needs; maintain route, data, permission, and side-effect compatibility; and test and measure before expanding. Branch by Abstraction, Strangler Fig, feature flags, and expand-and-contract can support transitions when needed, provided they are paired with plans for removing legacy paths and handling data. Once one slice stabilizes, apply lessons learned to the next flow. This yields steady progress without forcing the entire application to wait for a massive reorganization to gain value.

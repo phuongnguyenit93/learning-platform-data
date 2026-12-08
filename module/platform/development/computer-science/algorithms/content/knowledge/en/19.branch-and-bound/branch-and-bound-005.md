@@ -1,151 +1,151 @@
-# Cập nhật lời giải tốt nhất và điều kiện loại nhánh
+# Updating the Best Solution and Pruning Conditions
 
-Trong **nhánh và cận (branch and bound)**, ta tổ chức các phương án thành một cây tìm kiếm. Mỗi nút ứng với một **lời giải bộ phận**; mỗi cạnh tương ứng một quyết định. Ta không cần duyệt tất cả nhánh nếu có thể chứng minh rằng một nhánh **không thể tạo ra lời giải tốt hơn** đáp án tốt nhất đã biết. Để làm được như vậy, có hai khái niệm phải giữ rõ ràng:
+In **branch and bound**, we organize candidate plans into a search tree. Each node corresponds to a **partial solution**; each edge corresponds to a decision. We do not need to traverse every branch if we can prove that a branch **cannot yield a solution better than** the best answer known so far. To do this, two concepts must be kept crystal clear:
 
-- **Incumbent (lời giải tốt nhất hiện có):** một lời giải **đã hoàn chỉnh và hợp lệ**, cùng giá trị mục tiêu của nó.
-- **Bound (cận cho nhánh):** một ước lượng **có chứng minh** rằng mọi lời giải hoàn chỉnh có thể đạt từ nhánh đó đều không vượt qua một giới hạn nhất định.
+- **Incumbent (current best solution):** a solution that is **complete and valid**, together with its objective value.
+- **Bound (branch bound):** an estimate **with proof** that every complete solution reachable from that branch does not go beyond a certain limit.
 
-Đối với bài **tối thiểu hóa**, ta cần một **cận dưới (lower bound)** của chi phí mọi phương án có thể hoàn tất một nút. Nếu cận dưới đã lớn hơn hoặc bằng chi phí incumbent, nhánh không thể cải thiện đáp án. Đối với bài **tối đa hóa**, lập luận đối ngẫu dùng **cận trên (upper bound)**.
+For **minimization** problems, we need a **lower bound** on the cost of any completion of a node. If the lower bound is already greater than or equal to the incumbent's cost, the branch cannot improve the answer. For **maximization** problems, the dual reasoning uses an **upper bound**.
 
-Bài học thuộc nhóm **Nhánh và cận** của Computer Science Algorithms. Trọng tâm là **“Cập nhật lời giải tốt nhất và điều kiện loại nhánh”**: khi nào cập nhật, khi nào được cắt, vì sao việc cắt là an toàn, cách xử lý nhiều nghiệm hòa, giá trị âm, trạng thái chưa có incumbent, và cách kiểm chứng một thuật toán nhánh-cận bằng vét cạn. Ví dụ xuyên suốt là **phân công n người cho n công việc với tổng chi phí nhỏ nhất**, có mã Java 17+ độc lập và kiểm thử.
+This lesson belongs to the **Branch and Bound** section of Computer Science Algorithms. It focuses on **"Updating the best solution and pruning conditions"**: when to update, when pruning is allowed, why pruning is safe, how to handle tied solutions, negative values, no-incumbent state, and how to verify a branch-and-bound algorithm against brute force. The running example is **assigning n workers to n jobs with minimum total cost**, with standalone Java 17+ code and tests.
 
-## 1. Định nghĩa bài toán phân công
+## 1. Assignment Problem Definition
 
-Có n nhân viên, n công việc, và một ma trận chi phí costs kích thước n×n. Phần tử costs[i][j] là chi phí khi giao **công việc j** cho **nhân viên i**.
+There are n workers, n jobs, and an n×n cost matrix `costs`. Entry `costs[i][j]` is the cost of assigning **job j** to **worker i**.
 
-Ta cần một hoán vị các công việc p[0],p[1],...,p[n−1] sao cho:
-
-~~~text
-Mỗi nhân viên i nhận đúng một công việc p[i].
-Mỗi công việc được giao cho đúng một nhân viên.
-Tổng chi phí = sum_{i=0..n-1} costs[i][p[i]].
-Mục tiêu: làm tổng chi phí NHỎ NHẤT.
-~~~
-
-Không được gán cùng một công việc cho hai nhân viên. Bài học cho phép chi phí **âm, bằng 0 hoặc dương**; do đó mọi phép cắt dựa trên giả thiết “chi phí tích lũy chỉ tăng” đều cần được xem xét lại.
-
-Một cách giải trực tiếp là duyệt toàn bộ n! hoán vị công việc, tính tổng chi phí và lấy phương án nhỏ nhất. Cách này là oracle đáng tin cho n nhỏ, nhưng số hoán vị tăng rất nhanh.
-
-Phạm vi ví dụ: ma trận vuông, không có công việc bị cấm, mỗi nhân viên có thể nhận bất kỳ công việc chưa dùng. Đây là mô hình thuận tiện để chứng minh cận; nếu thêm việc cấm, khả năng không có lịch hợp lệ hoặc những ràng buộc phụ, ta phải điều chỉnh cả cách tạo incumbent và cách tính bound.
-
-**Quy ước n=0:** có đúng một cách phân công rỗng, tổng chi phí bằng 0 và danh sách công việc rỗng. Chương trình dùng quy ước này để hành xử nhất quán ở trường hợp biên.
-
-## 2. Mỗi nút của cây tìm kiếm lưu những gì?
-
-Ta giao việc theo thứ tự nhân viên i=0,1,...,n−1. Một nút có các dữ liệu:
+We seek a permutation of jobs `p[0],p[1],...,p[n−1]` such that:
 
 ~~~text
-worker       = nhân viên tiếp theo cần được giao công việc
-used[j]      = công việc j đã được giao cho một nhân viên trước đó?
-chosen[i]    = công việc được chọn cho nhân viên i đã xử lý
-soFar        = tổng costs[i][chosen[i]] với 0 <= i < worker
-
-incumbent    = tổng chi phí của phương án hoàn chỉnh tốt nhất đã biết
-bestJobs     = hoán vị công việc của incumbent
+Each worker i receives exactly one job p[i].
+Each job is assigned to exactly one worker.
+Total cost = sum_{i=0..n-1} costs[i][p[i]].
+Goal: MINIMIZE total cost.
 ~~~
 
-**Bất biến:** ở đầu lời gọi tại mức worker, đúng worker công việc đã được chọn, chúng phân biệt, chosen[0..worker−1] chứa lựa chọn hợp lệ và soFar bằng đúng tổng chi phí của phần đó.
+The same job must not be assigned to two workers. This lesson allows **negative, zero, or positive** costs; hence any pruning based on assuming "accumulated cost only increases" must be re-examined.
 
-Một nhánh tại mức worker thử một công việc j chưa dùng, đánh dấu used[j], lưu chosen[worker]=j, rồi gọi đệ quy với worker+1 và soFar+costs[worker][j]. Khi quay về, hoàn tác used[j] để các nhánh anh em được thử trên cùng trạng thái ban đầu.
+A direct approach enumerates all `n!` job permutations, computes total cost, and picks the minimum. This is a reliable oracle for small n, though permutation count grows very fast.
 
-Nếu worker=n, mọi nhân viên đã được giao đủ, các công việc không trùng nên ta có một **nghiệm hoàn chỉnh hợp lệ**. Đây là thời điểm tự nhiên để so với incumbent và cập nhật nếu tốt hơn.
+Example scope: square matrix, no forbidden jobs, every worker can take any unused job. This is a convenient model for proving bounds; if forbidden assignments, possible infeasibility, or extra constraints are added, both incumbent construction and bound computation must be adapted.
 
-## 3. Incumbent không phải là một dự đoán bất kỳ
+**Convention n=0:** there is exactly one empty assignment, total cost 0 and an empty job list. The program follows this convention for consistent boundary behavior.
 
-Incumbent phải là **giá trị mục tiêu của một nghiệm hoàn chỉnh khả thi**. Nếu chỉ lưu một con số do ước lượng ra, ta không thể dùng nó làm ngưỡng cắt an toàn.
+## 2. What Does Each Search Tree Node Store?
 
-Ví dụ bài minimization có nghiệm tốt nhất thật sự bằng 13, nhưng ta tùy ý đặt incumbent=5 mà không có phương án nào chi phí 5: điều kiện cắt LB≥5 có thể loại toàn bộ các nhánh chứa nghiệm tối ưu 13. Thuật toán sẽ tuyên bố sai rằng không có cách tốt hơn 5 dù 5 chưa từng đạt được.
+We assign jobs in worker order `i=0,1,...,n−1`. A node holds:
 
-Có hai phương án khởi tạo hợp lệ:
+~~~text
+worker       = next worker to be assigned a job
+used[j]      = has job j already been assigned to an earlier worker?
+chosen[i]    = job selected for already-processed worker i
+soFar        = sum of costs[i][chosen[i]] for 0 <= i < worker
 
-1. **Chưa có nghiệm:** incumbent=+vô cùng (hoặc một trạng thái Boolean “chưa tìm thấy”), rồi bắt buộc tìm ít nhất một lá hợp lệ trước khi cắt theo incumbent hữu hạn.
-2. **Có nghiệm khả thi ban đầu:** xây nhanh một hoán vị hợp lệ bằng heuristic hoặc giải pháp đơn giản; lấy đúng chi phí của hoán vị đó làm incumbent.
+incumbent    = total cost of the best complete plan known so far
+bestJobs     = job permutation of the incumbent
+~~~
 
-Chương trình Java dùng **greedy khả thi**: xử lý các nhân viên theo thứ tự, mỗi người nhận công việc còn trống có chi phí nhỏ nhất. Vì có đúng n công việc và không có việc bị cấm, greedy luôn xây được một hoán vị hoàn chỉnh. **Greedy không được khẳng định là tối ưu**; nó chỉ cung cấp một upper bound ban đầu cho giá trị tối ưu của bài minimization.
+**Invariant:** at the start of a call at level `worker`, exactly `worker` jobs have been selected, they are distinct, `chosen[0..worker−1]` holds valid choices, and `soFar` equals the exact sum of costs of that prefix.
 
-Điểm phân biệt: **incumbent** là upper bound của giá trị tối ưu minimization vì nó là chi phí của một nghiệm có thật; còn **lower bound của nút** là cận dưới mà bất kỳ nghiệm hoàn tất nút đó đều không thể thấp hơn.
+A branch at level `worker` tries an unused job j, marks `used[j]`, sets `chosen[worker]=j`, and recurses with `worker+1` and `soFar+costs[worker][j]`. Upon returning, it unmarks `used[j]` so sibling branches are tried on the same initial state.
 
-## 4. Quy tắc cập nhật lời giải tốt nhất
+When `worker=n`, every worker has been assigned, jobs are non-overlapping, and we have a **valid complete solution**. This is the natural moment to compare against the incumbent and update if better.
 
-Tại lá hợp lệ, giả sử có chi phí total:
+## 3. The Incumbent Is Not an Arbitrary Guess
+
+The incumbent must be the **objective value of a feasible complete solution**. Storing only an estimated number does not provide a safe pruning threshold.
+
+For example, a minimization problem has true best cost 13, yet you arbitrarily set `incumbent=5` without any plan costing 5: the pruning rule `LB≥5` could discard every branch containing the optimal solution 13. The algorithm would falsely declare nothing beats 5 even though 5 was never achieved.
+
+There are two valid initialization options:
+
+1. **No solution yet:** `incumbent=+infinity` (or a Boolean "not found yet" state), requiring at least one valid leaf before pruning against a finite incumbent.
+2. **Initial feasible solution:** quickly build a valid permutation via a heuristic or simple baseline; take that exact permutation's cost as the incumbent.
+
+The Java program uses **feasible greedy**: process workers in order, giving each the lowest-cost still-available job. Because there are exactly n jobs and no forbidden pairs, greedy always builds a complete permutation. **Greedy is not claimed to be optimal**; it only supplies an initial upper bound on the minimization problem's optimal value.
+
+Key distinction: **incumbent** is an upper bound on the minimization optimum because it is the cost of a real solution; **a node's lower bound** is a lower limit below which no completion of that node can go.
+
+## 4. Rule for Updating the Best Solution
+
+At a valid leaf, suppose the cost is `total`:
 
 ~~~text
 if total < incumbent:
     incumbent = total
-    bestJobs = bản sao của chosen[0..n-1]
+    bestJobs = copy of chosen[0..n-1]
 ~~~
 
-Điều kiện **nhỏ hơn nghiêm ngặt** có ý nghĩa:
+The **strictly less than** condition means:
 
-- Nếu total nhỏ hơn: ta đã tìm được nghiệm hoàn chỉnh tốt hơn, nên cập nhật cả chi phí và phương án.
-- Nếu total bằng: với mục tiêu **chỉ cần một nghiệm tối ưu**, có thể giữ phương án cũ.
-- Nếu total lớn hơn: giữ nguyên incumbent.
+- If `total` is smaller: we found a better complete solution, so update both cost and plan.
+- If `total` is equal: when the goal requires **only one optimal solution**, we can keep the old plan.
+- If `total` is larger: keep the incumbent unchanged.
 
-**Không được chỉ cập nhật số chi phí mà quên sao chép phương án.** chosen là mảng đang được ghi đè khi quay lui; nếu bestJobs chỉ tham chiếu cùng mảng, kết quả cuối có thể là một hoán vị khác với chi phí đã lưu.
+**Never update only the cost while forgetting to copy the plan.** `chosen` is mutated during backtracking; if `bestJobs` merely aliases the same array, the final output can hold a permutation mismatching the saved cost.
 
-**Không cập nhật incumbent từ chi phí của một nhánh chưa hoàn tất**. Khi còn nhân viên chưa giao, tổng soFar không phải giá trị mục tiêu của nghiệm hợp lệ. Đặc biệt khi có chi phí âm, nghiệm hoàn chỉnh có thể thấp hơn soFar; nhưng kể cả khi mọi chi phí không âm, một lời giải bộ phận vẫn chưa phải cách phân công đủ n nhân viên.
+**Do not update the incumbent from an incomplete branch's cost.** While unassigned workers remain, `soFar` is not the objective value of a valid solution. Especially with negative costs, a complete solution can be lower than `soFar`; even when all costs are non-negative, a partial solution is still not an assignment of all n workers.
 
-Trong mã, incumbentUpdates đếm **số lần có nghiệm hoàn chỉnh tốt hơn sau khi greedy đã khởi tạo**. Việc đặt nghiệm greedy ban đầu không được tính là một lần cải tiến trong thống kê đó.
+In the code, `incumbentUpdates` counts **how many times a better complete solution is found after greedy initialization**. Setting the initial greedy solution is not counted as an improvement in that statistic.
 
-## 5. Cận dưới đơn giản bằng tổng chi phí rẻ nhất còn lại
+## 5. Simple Lower Bound via Sum of Cheapest Remaining Costs
 
-Giả sử đã giao công việc cho các nhân viên 0..worker−1, với tổng chi phí soFar. Gọi U là tập công việc **chưa dùng**.
+Suppose jobs have been assigned to workers `0..worker−1` with total cost `soFar`. Let U be the set of **unused** jobs.
 
-Với mỗi nhân viên i từ worker đến n−1, đặt:
+For each worker i from `worker` to `n−1`, define:
 
 ~~~text
-rowMinimum(i,U) = min_{j thuộc U} costs[i][j].
+rowMinimum(i,U) = min_{j in U} costs[i][j].
 ~~~
 
-Sau đó tính cận dưới:
+Then compute the lower bound:
 
 ~~~text
 LB(state) = soFar + sum_{i=worker..n-1} rowMinimum(i,U).
 ~~~
 
-Tại sao đây là **cận dưới hợp lệ**? Trong bất cứ cách hoàn tất nào, mỗi nhân viên i chưa được giao phải nhận **một công việc nào đó thuộc U**, do đó chi phí thật của người đó không thể nhỏ hơn rowMinimum(i,U). Cộng các bất đẳng thức cho mọi nhân viên còn lại, rồi cộng soFar, cho:
+Why is this a **valid lower bound**? In any valid completion, every unassigned worker i must receive **some job in U**, so that worker's true cost cannot be less than `rowMinimum(i,U)`. Summing these inequalities over all remaining workers and adding `soFar` gives:
 
 ~~~text
-LB(state) <= chi phí của MỌI cách hoàn tất state.
+LB(state) <= cost of EVERY completion of state.
 ~~~
 
-Công thức này **tạm cho phép nhiều nhân viên chọn cùng một công việc rẻ nhất** khi cộng các row minimum. Điều đó có thể làm LB thấp hơn chi phí của mọi hoán vị hợp lệ. Nhưng LB thấp hơn là **lạc quan**, vẫn an toàn cho việc cắt trong minimization; nó chỉ khiến thuật toán cắt được ít hơn.
+This formula **temporarily allows multiple workers to pick the same cheapest job** when summing row minimums. That can make LB lower than the cost of every valid permutation. Yet a lower LB is **optimistic**, still safe for pruning in minimization; it only causes the algorithm to prune less.
 
-Cận dưới **không cần là một phương án thực hiện được**. Ngược lại, incumbent phải đến từ một phương án thực hiện được. Đừng nhầm hai khái niệm này.
+A lower bound **does not need to be a feasible plan**. Conversely, the incumbent must come from a feasible plan. Never confuse these two concepts.
 
-## 6. Điều kiện cắt cho bài minimization
+## 6. Pruning Condition for Minimization
 
-Khi incumbent là chi phí của một nghiệm khả thi và LB là cận dưới hợp lệ của nhánh:
+When `incumbent` is the cost of a feasible solution and LB is a valid lower bound of the branch:
 
 ~~~text
-Nếu chỉ cần giá trị tối ưu hoặc một phương án tối ưu bất kỳ:
+If only the optimal value or any single optimal plan is needed:
 
     if LB(state) >= incumbent:
-        return   // nhánh không thể cải thiện incumbent
+        return   // branch cannot improve incumbent
 ~~~
 
-Chứng minh bằng một chuỗi bất đẳng thức. Với bất cứ nghiệm hoàn chỉnh X nào mở rộng state:
+Proven by a chain of inequalities. For any complete solution X extending `state`:
 
 ~~~text
 cost(X) >= LB(state) >= incumbent.
 ~~~
 
-Vậy X không có chi phí **nhỏ hơn** incumbent. Bỏ toàn bộ nhánh không thể làm mất nghiệm cải thiện lời giải tốt nhất.
+Thus X cannot cost **strictly less than** `incumbent`. Skipping the entire branch cannot lose a solution improving the best known answer.
 
-Điều kiện **LB >= incumbent** là đúng ngay cả khi chi phí có số âm, **nếu LB đã được chứng minh đúng**. Không cần giả định cost tăng theo độ sâu. Mọi thông tin về âm/dương đã được xét trong rowMinimum.
+The condition **`LB >= incumbent`** holds even when costs include negative numbers, **provided LB is proven valid**. No assumption that cost increases with depth is needed. All sign information is already accounted for in `rowMinimum`.
 
-Nếu LB < incumbent, ta **chưa thể kết luận có nghiệm tốt hơn**: cận chỉ nói nhánh còn khả năng. Thuật toán vẫn phải đi sâu hoặc dùng một cận chặt hơn. Đây là chiều phân biệt giữa “chưa đủ cơ sở cắt” và “chắc chắn sẽ có cải thiện”.
+If `LB < incumbent`, we **cannot conclude a better solution exists**: the bound only says the branch still has potential. The algorithm must still descend or compute a tighter bound. This distinguishes "insufficient evidence to prune" from "guaranteed improvement."
 
-## 7. Tại sao dấu bằng phụ thuộc mục tiêu đầu ra?
+## 7. Why Does Equality Depend on the Output Goal?
 
-Quy tắc cắt LB≥incumbent đúng cho hai yêu cầu:
+The pruning rule `LB≥incumbent` is valid for two requirements:
 
-- Chỉ cần **giá trị mục tiêu nhỏ nhất**.
-- Cần **một nghiệm tối ưu bất kỳ**.
+- Only the **minimum objective value** is needed.
+- **Any one optimal solution** is needed.
 
-Nếu yêu cầu **đếm mọi nghiệm tối ưu**, **liệt kê tất cả nghiệm tối ưu** hoặc chọn nghiệm tối ưu theo một quy tắc phụ như **thứ tự từ điển nhỏ nhất**, cắt tại dấu bằng có thể bỏ những phương án hòa mà đề yêu cầu giữ lại.
+If the requirement is **counting all optimal solutions**, **listing every optimal solution**, or picking an optimal solution by a secondary rule like **lexicographically smallest**, pruning on equality can drop tied plans that must be preserved.
 
-Ví dụ ma trận 3×3 toàn số 0:
+Example: 3×3 all-zero matrix:
 
 ~~~text
 [0, 0, 0]
@@ -153,91 +153,91 @@ Ví dụ ma trận 3×3 toàn số 0:
 [0, 0, 0]
 ~~~
 
-Mọi một trong 3! = 6 hoán vị đều có tổng chi phí 0. Greedy tạo ngay một nghiệm chi phí incumbent=0; LB ở gốc cũng bằng 0. Nếu dùng LB≥incumbent, thuật toán có thể **cắt ngay gốc**, trả một nghiệm tối ưu đúng nhưng **không thể đếm đủ 6 nghiệm tối ưu**.
+Every one of the `3! = 6` permutations has total cost 0. Greedy immediately builds a solution with `incumbent=0`; LB at the root is also 0. Using `LB≥incumbent`, the algorithm can **prune right at the root**, returning one valid optimal solution yet **failing to count all 6 optimal solutions**.
 
-Muốn giữ các nghiệm hòa, một lựa chọn là chỉ cắt khi **LB > incumbent** và xử lý đúng việc ghi nhận/đếm các lá có cost=incumbent. Với yêu cầu quy tắc hòa khác, còn phải thiết kế logic so sánh thứ tự phương án và thời điểm cho phép loại nhánh.
+To keep tied solutions, one option is pruning only when **`LB > incumbent`** and properly recording/counting leaves with `cost=incumbent`. Other tie-breaking rules also require designing solution ordering logic and deciding when branches may be discarded.
 
-**Tóm lại:** điều kiện cắt không chỉ phụ thuộc vào **min/max**; nó còn phụ thuộc vào việc đề muốn **một nghiệm, tất cả nghiệm, số nghiệm hay nghiệm theo thứ tự phụ**.
+**In short:** the pruning condition does not depend only on **min/max**; it also depends on whether the problem asks for **one solution, all solutions, the count of solutions, or a solution under a secondary order**.
 
-## 8. Ví dụ 4×4: greedy, lower bound và nghiệm tối ưu
+## 8. 4×4 Example: Greedy, Lower Bound, and Optimal Solution
 
-Xét ma trận chi phí:
+Consider the cost matrix:
 
-| Nhân viên / Công việc | 0 | 1 | 2 | 3 |
+| Worker / Job | 0 | 1 | 2 | 3 |
 | --- | ---: | ---: | ---: | ---: |
 | 0 | 9 | 2 | 7 | 8 |
 | 1 | 6 | 4 | 3 | 7 |
 | 2 | 5 | 8 | 1 | 8 |
 | 3 | 7 | 6 | 9 | 4 |
 
-Greedy chọn việc rẻ nhất còn trống theo từng hàng:
+Greedy picks the cheapest remaining job row by row:
 
 ~~~text
-Nhân viên 0 -> việc 1, chi phí 2.
-Nhân viên 1 -> việc 2, chi phí 3.
-Nhân viên 2 -> việc 0, chi phí 5.
-Nhân viên 3 -> việc 3, chi phí 4.
+Worker 0 -> job 1, cost 2.
+Worker 1 -> job 2, cost 3.
+Worker 2 -> job 0, cost 5.
+Worker 3 -> job 3, cost 4.
 
 Greedy cost = 2+3+5+4 = 14.
-Đây là incumbent ban đầu, KHÔNG phải lời giải tối ưu chắc chắn.
+This is the initial incumbent, NOT guaranteed to be optimal.
 ~~~
 
-Tại gốc, chưa công việc nào được sử dụng. Row minimum của từng hàng lần lượt là 2,3,1,4:
+At the root, no jobs are used yet. Row minimums for each row are `2,3,1,4`:
 
 ~~~text
 LB(root) = 2+3+1+4 = 10.
 ~~~
 
-LB=10 < incumbent=14, nên **không được cắt gốc**. Cũng không được tuyên bố đã tìm được nghiệm có chi phí 10: các row minimum của hàng 0 và hàng 1 có thể không tạo cùng một hoán vị hợp lệ khi ghép các lựa chọn.
+`LB=10 < incumbent=14`, so **do not prune the root**. Nor can we claim a solution of cost 10 exists: the row minimums of rows 0 and 1 may not form a valid permutation when combined.
 
-Khi duyệt các công việc theo chỉ số tăng dần, thuật toán tìm được phương án:
+Exploring jobs in ascending index order, the algorithm finds:
 
 ~~~text
 jobOfWorker = [1, 0, 2, 3]
 
-Chi phí:
-  nhân viên 0 -> việc 1: 2
-  nhân viên 1 -> việc 0: 6
-  nhân viên 2 -> việc 2: 1
-  nhân viên 3 -> việc 3: 4
-Tổng = 13.
+Costs:
+  worker 0 -> job 1: 2
+  worker 1 -> job 0: 6
+  worker 2 -> job 2: 1
+  worker 3 -> job 3: 4
+Total = 13.
 ~~~
 
-Vì 13<14, incumbent được cập nhật thành **13**, cùng bản sao của hoán vị [1,0,2,3]. Bản vét cạn xác nhận 13 là nhỏ nhất của tất cả 4! = 24 phương án hoàn chỉnh.
+Since `13<14`, the incumbent updates to **13**, along with a copy of permutation `[1,0,2,3]`. Brute force confirms 13 is the minimum over all `4! = 24` complete plans.
 
-## 9. Lần theo cách cắt và cập nhật trong ví dụ
+## 9. Tracing Pruning and Updates in the Example
 
-Ở gốc có incumbent=14.
+At the root, `incumbent=14`.
 
-**Thử giao việc 0 cho nhân viên 0:** soFar=9, còn các công việc {1,2,3}. Các row minimum cho nhân viên 1,2,3 lần lượt là 3,1,4; do đó LB=9+3+1+4=17≥14. Cắt ngay nhánh này, không cần thử ba hàng tiếp theo.
+**Try assigning job 0 to worker 0:** `soFar=9`, remaining jobs `{1,2,3}`. Row minimums for workers `1,2,3` are `3,1,4` respectively; hence `LB=9+3+1+4=17≥14`. Prune this branch immediately, without trying the next three rows.
 
-**Thử giao việc 1 cho nhân viên 0:** soFar=2, còn {0,2,3}; các row minimum của hàng 1,2,3 là 3,1,4. LB=10<14, nên phải thử tiếp.
+**Try assigning job 1 to worker 0:** `soFar=2`, remaining `{0,2,3}`; row minimums for rows `1,2,3` are `3,1,4`. `LB=10<14`, so continue searching.
 
-**Tiếp tục giao việc 0 cho nhân viên 1:** soFar=2+6=8, còn {2,3}. Hàng 2 rẻ nhất ở việc 2 với chi phí 1, hàng 3 rẻ nhất ở việc 3 với chi phí 4. LB=8+1+4=13<14, nên tiếp tục đi sâu.
+**Next assign job 0 to worker 1:** `soFar=2+6=8`, remaining `{2,3}`. Row 2 is cheapest at job 2 with cost 1, row 3 is cheapest at job 3 with cost 4. `LB=8+1+4=13<14`, so keep descending.
 
-**Giao việc 2 cho nhân viên 2 và việc 3 cho nhân viên 3:** đi tới lá tổng 13, cập nhật incumbent từ 14 xuống 13. Từ thời điểm đó, mọi nhánh còn lại có LB≥13 đều bị cắt. Điều này tăng khả năng cắt nhánh so với khi best vẫn là 14.
+**Assign job 2 to worker 2 and job 3 to worker 3:** reaches a leaf of sum 13, updating incumbent from 14 down to 13. From then on, every remaining branch with `LB≥13` is pruned. This increases pruning compared to when `best` was still 14.
 
-Trong chương trình, mỗi lần gọi đệ quy tính một visitedNode. Ở ví dụ 4×4:
+In the program, each recursive call counts as one `visitedNode`. On the 4×4 example:
 
-| Chỉ số | Duyệt mọi hoán vị | Dùng bound + incumbent |
+| Metric | All permutations | Bound + incumbent |
 | --- | ---: | ---: |
-| Số nút đệ quy đã thăm | 65 | 11 |
-| Số nút bị loại theo LB | 0 | 6 |
-| Chi phí nhỏ nhất | 13 | 13 |
-| Số lần incumbent được cải thiện sau greedy | Không sử dụng greedy | 1 |
+| Recursive nodes visited | 65 | 11 |
+| Nodes pruned by LB | 0 | 6 |
+| Minimum cost | 13 | 13 |
+| Incumbent improvements after greedy | Greedy not used | 1 |
 
-Chương trình không đếm các ứng viên chưa được thử vì cha đã bị cắt là “prunedNodes” riêng. Mỗi nút bị cắt được tính một lần khi thuật toán đi vào nút và phát hiện LB≥best.
+The program does not separately count untried candidates skipped because their parent was pruned as "prunedNodes". Each pruned node is counted once when the algorithm enters it and detects `LB≥best`.
 
-## 10. Phản ví dụ quan trọng khi chi phí âm
+## 10. Important Counterexample When Negative Costs Exist
 
-Một lỗi phổ biến là viết:
+A common mistake is writing:
 
 ~~~text
 if soFar >= incumbent:
     return
 ~~~
 
-Điều này **không an toàn nếu chi phí chưa chọn có thể âm**. Xét ma trận:
+This is **unsafe if unselected costs can be negative**. Consider the matrix:
 
 ~~~text
 costs = [
@@ -246,70 +246,70 @@ costs = [
 ]
 ~~~
 
-Greedy chọn cho nhân viên 0 việc 0 với chi phí 8, rồi nhân viên 1 việc 1 với chi phí 1, cho incumbent ban đầu **9**.
+Greedy gives worker 0 job 0 for cost 8, then worker 1 job 1 for cost 1, giving initial incumbent **9**.
 
-Nhánh tốt hơn chọn **việc 1 cho nhân viên 0**, có soFar=10. Lúc này **10≥9**, nên một thuật toán cắt theo soFar sẽ loại nhánh. Nhưng công việc còn lại cho nhân viên 1 là việc 0 với chi phí −15:
+The better branch selects **job 1 for worker 0**, having `soFar=10`. Here **`10≥9`**, so an algorithm pruning by `soFar` would discard the branch. Yet the remaining job for worker 1 is job 0 with cost `−15`:
 
 ~~~text
-Tổng chi phí cuối = 10 + (-15) = -5.
--5 < 9, nên đây mới là nghiệm tốt hơn.
+Final total cost = 10 + (-15) = -5.
+-5 < 9, so this is the better solution.
 ~~~
 
-Cận theo hàng của nhánh đó tính đúng:
+The row-based bound of that branch computes accurately:
 
 ~~~text
-LB = soFar + min chi phí còn lại
+LB = soFar + min remaining cost
    = 10 + (-15)
    = -5 < incumbent 9.
 ~~~
 
-Vì vậy **không cắt**, đi tới lá và cập nhật incumbent=−5.
+Thus it **does not prune**, reaches the leaf, and updates `incumbent=−5`.
 
-Nếu toàn bộ chi phí chưa xét được bảo đảm **không âm**, thì soFar thực sự là cận dưới của tổng cuối và có thể dùng làm bound (dù yếu). Nhưng không được âm thầm dùng điều kiện này cho dữ liệu có chi phí âm, chiết khấu, hoàn tiền hoặc điểm thưởng.
+If all unexplored costs are guaranteed **non-negative**, then `soFar` is indeed a lower bound on the final sum and can serve as a bound (though weak). Never silently apply this condition to data with negative costs, discounts, rebates, or bonuses.
 
-## 11. Chứng minh bound theo hàng là an toàn
+## 11. Proving the Row-Based Bound Is Safe
 
-Tại một nút, gọi R là tập nhân viên chưa xử lý và U là tập công việc chưa dùng. Với mỗi i thuộc R, định nghĩa m_i là chi phí nhỏ nhất của nhân viên i trên tập U.
+At a node, let R be the set of unassigned workers and U be the set of unused jobs. For each `i in R`, define `m_i` as worker i's minimum cost over U.
 
-Xét một cách hoàn tất hợp lệ bất kỳ p:
+Consider any valid completion p:
 
-- Mỗi nhân viên i trong R được giao một công việc p[i] thuộc U.
-- Vì m_i là giá trị nhỏ nhất trên U, ta có m_i≤costs[i][p[i]].
-- Cộng các bất đẳng thức cho mọi i thuộc R, rồi thêm soFar, cho LB≤cost(p).
+- Each worker i in R is assigned a job `p[i]` in U.
+- Since `m_i` is the minimum over U, we have `m_i≤costs[i][p[i]]`.
+- Summing these inequalities over all `i in R`, and adding `soFar`, gives `LB≤cost(p)`.
 
-Vậy LB không lớn hơn **bất cứ** chi phí hoàn tất hợp lệ nào. Mọi nghiệm tốt hơn incumbent phải có tổng <incumbent, kéo theo LB<incumbent. Do đó nếu LB≥incumbent thì nhánh không thể chứa nghiệm cải thiện.
+Thus LB is no larger than **any** valid completion cost. Any solution better than `incumbent` must sum to `<incumbent`, implying `LB<incumbent`. Therefore if `LB≥incumbent`, the branch cannot contain an improving solution.
 
-**Chứng minh không phụ thuộc dấu của chi phí.** Nó chỉ dùng tính chất “giá trị nhỏ nhất không lớn hơn giá trị của một phần tử thuộc tập”. Cũng không bắt buộc các rowMinimum ở các hàng phải chọn công việc phân biệt, bởi bound chỉ cần **lạc quan**, không cần là một hoán vị thực hiện được.
+**The proof does not depend on cost signs.** It uses only the property "a minimum is no greater than any element of the set." Nor are row minimums required to pick distinct jobs, because a bound only needs to be **optimistic**, not a realizable permutation.
 
-Khi không còn nhân viên chưa xét, tổng phần cận còn lại bằng 0. Mã kiểm tra lá **trước khi tính bound**, vì ở lá ta có nghiệm hoàn chỉnh để so sánh trực tiếp với incumbent.
+When no unassigned workers remain, the remaining bound sum is 0. The code checks for a leaf **before computing the bound**, because at a leaf we already have a complete solution to compare directly against the incumbent.
 
-## 12. Chứng minh thuật toán trả lời giải tối ưu
+## 12. Proving the Algorithm Returns an Optimal Solution
 
-Ta cần hai tầng đúng đắn.
+Two layers of correctness are required.
 
-**Tầng 1 — Các lá được ghi nhận là hợp lệ:** tìm kiếm gán mỗi nhân viên một công việc chưa dùng. used[j] được đánh dấu khi chọn và hoàn tác sau nhánh. Khi worker=n, có n công việc khác nhau được chọn trong tập n công việc, nên ta có một hoán vị hợp lệ. Giá trị soFar đúng tổng chi phí nhờ bất biến cộng từng chi phí.
+**Layer 1 — Recorded leaves are valid:** the search assigns each worker an unused job. `used[j]` is marked on selection and unmarked after the branch. At `worker=n`, n distinct jobs have been selected from the set of n jobs, forming a valid permutation. `soFar` matches exact total cost by the incremental sum invariant.
 
-**Tầng 2 — Không bỏ một nghiệm cải thiện:** bất cứ nút nào bị cắt đều thỏa LB≥incumbent tại thời điểm cắt. Từ chứng minh ở mục trước, mọi nghiệm hoàn tất nút đều có tổng ≥incumbent lúc đó. Incumbent chỉ **giảm** khi tìm nghiệm hoàn chỉnh tốt hơn, nên một nghiệm ở nhánh đã cắt không thể tốt hơn chi phí tốt nhất đã được giữ lại về cuối.
+**Layer 2 — No improving solution is dropped:** any pruned node satisfied `LB≥incumbent` at pruning time. By the previous proof, all completions of that node have total `≥incumbent` at that time. Since `incumbent` only **decreases** when better complete solutions are found, a solution in a pruned branch cannot beat the best cost retained at the end.
 
-Nếu ban đầu đã có một phương án khả thi (greedy), thuật toán luôn có nghiệm hợp lệ để trả ngay cả khi **gốc bị cắt**. Nếu có một phương án toàn cục tốt hơn incumbent cuối cùng, nhánh dẫn tới nó không thể bị cắt bởi một cận đúng; do đó tìm kiếm phải chạm lá hoặc đã tìm được một nghiệm không kém. Mâu thuẫn. Vì vậy kết quả cuối là tối ưu.
+If a feasible plan already exists initially (greedy), the algorithm always has a valid solution to return even if **the root is pruned**. If a global plan existed strictly better than the final incumbent, the branch leading to it could not have been pruned by a valid bound; hence the search must have reached its leaf or already found a solution no worse. Contradiction. Therefore the final result is optimal.
 
-**Lưu ý quan trọng:** khi có nhiều nghiệm tối ưu, thuật toán chỉ bảo đảm **một** trong số đó theo hợp đồng hiện tại; không khẳng định thứ tự từ điển nhỏ nhất hay đếm đủ mọi phương án bằng nhau.
+**Important note:** when multiple optimal solutions exist, the algorithm guarantees **one** of them under the current contract; it does not promise lexicographically smallest order or counting all tied plans.
 
-## 13. Bất biến của quay lui và việc hoàn tác
+## 13. Backtracking Invariants and Undoing
 
-Ở một nút với tham số worker:
+At a node with parameter `worker`:
 
 ~~~text
-used[j] = true nếu và chỉ nếu công việc j đã xuất hiện trong
+used[j] = true if and only if job j appears in
           chosen[0..worker-1].
 
-Tất cả chosen[0..worker-1] khác nhau.
-soFar = tổng chi phí của đúng worker cặp đã chọn.
-bestJobs chứa một hoán vị đã hoàn chỉnh.
-incumbent là chi phí đúng của bestJobs.
+All chosen[0..worker-1] are distinct.
+soFar = sum of costs of the exact worker chosen pairs.
+bestJobs holds a complete permutation.
+incumbent is the exact cost of bestJobs.
 ~~~
 
-Khi chọn job:
+When choosing `job`:
 
 ~~~text
 used[job] = true
@@ -318,124 +318,124 @@ dfs(worker+1, soFar+costs[worker][job])
 used[job] = false
 ~~~
 
-Mã không cần xóa chosen[worker] sau nhánh, vì chỉ tiền tố chosen[0..worker−1] mới có nghĩa ở trạng thái cha. Tuy nhiên **used[job] phải được hoàn tác**, nếu không các nhánh anh em sẽ gặp những công việc bị khóa giả và có thể mất nghiệm.
+The code does not need to clear `chosen[worker]` after the branch, because only the prefix `chosen[0..worker−1]` matters in the parent state. However, **`used[job]` must be undone**, otherwise sibling branches encounter falsely locked jobs and can miss solutions.
 
-Khi tìm được incumbent mới, bestJobs=current.clone(). Nếu không clone, những lần ghi chosen tiếp theo có thể làm kết quả trả về không còn khớp chi phí đã lưu. Record Solution trong mã còn copy mảng đầu ra để bên gọi không sửa trực tiếp mảng đã lưu bên trong record.
+When a new incumbent is found, `bestJobs=current.clone()`. Without cloning, later writes to `chosen` can make the returned plan mismatch the saved cost. Record `Solution` in the code also copies the output array at construction and accessor read so callers cannot mutate the stored solution inside the record.
 
-Chú ý **cập nhật incumbent** là trạng thái **toàn cục của quá trình tìm kiếm**, không được hoàn tác khi quay về nhánh cha. Chỉ các dấu lựa chọn của **nhánh hiện tại** mới cần undo. Hoàn tác cả incumbent sẽ làm thuật toán quên lời giải tốt nhất đã tìm được và giảm khả năng cắt.
+Note that **updating the incumbent** is **global search state**, and must never be undone when returning to a parent branch. Only choice markers of the **current branch** need undoing. Undoing the incumbent would make the algorithm forget the best solution found and weaken pruning.
 
-## 14. Khởi tạo greedy và ảnh hưởng lên hiệu quả tìm kiếm
+## 14. Greedy Initialization and Impact on Search Efficiency
 
-Việc có một incumbent tốt ngay từ đầu thường giúp cắt được nhiều nhánh. Với minimization:
+Having a good incumbent early often prunes many branches. For minimization:
 
-- Incumbent càng **nhỏ** (nhưng vẫn là chi phí của một nghiệm hợp lệ), điều kiện LB≥incumbent càng dễ xảy ra.
-- Incumbent quá lớn vẫn đúng, nhưng khó cắt nhánh.
-- Incumbent nhỏ hơn giá trị tối ưu mà **không tương ứng nghiệm hợp lệ** thì sai nghiêm trọng.
+- The **smaller** the incumbent (while still the cost of a valid solution), the more easily `LB≥incumbent` triggers.
+- An overly large incumbent is still correct, yet prunes poorly.
+- An incumbent smaller than the optimal value **without a corresponding valid solution** is fatally wrong.
 
-Greedy theo từng hàng cho một cách nhanh để có nghiệm, với O(n²) thời gian và O(n) bộ nhớ cho used và danh sách công việc, nhưng **không bảo đảm kết quả gần tối ưu trong mọi ma trận**.
+Row-by-row greedy offers a fast way to get a solution, in `O(n²)` time and `O(n)` memory for `used` and the job list, though it **does not guarantee near-optimal results on every matrix**.
 
-Một heuristic khác có thể cho phương án ban đầu tốt hơn; tuy nhiên chi phí xây dựng heuristic cũng là chi phí thuật toán. Trong bài thực hành, trước tiên hãy dùng cách khởi tạo đơn giản, chắc chắn hợp lệ, rồi đánh giá đo lường lợi ích của heuristic mạnh hơn trên nhiều đầu vào.
+Another heuristic may yield a better initial plan; however, the cost of running the heuristic is part of algorithm cost. In practice, start with a simple, guaranteed-valid initialization, then benchmark the benefit of stronger heuristics across diverse inputs.
 
-Đừng nhầm **tính hợp lệ của incumbent** với **tính an toàn của lower bound**. Hai điều này phải được chứng minh độc lập. Có incumbent rất tốt không giúp sửa một bound sai; một bound rất chặt không giúp sửa một incumbent không có nghiệm chứng thực.
+Do not confuse **incumbent validity** with **lower bound safety**. Both must be proved independently. Having a very good incumbent cannot fix an invalid bound; having a very tight bound cannot fix an incumbent lacking a verifying solution.
 
-## 15. Đặc điểm cận: yếu, chặt và chi phí tính
+## 15. Bound Characteristics: Weak, Tight, and Computation Cost
 
-Một cận tốt cần **an toàn** trước tiên, sau đó mới xét độ chặt và tốc độ tính.
+A good bound must be **safe** first, then consider tightness and computation speed.
 
-| Cách đánh giá phần còn lại | An toàn? | Độ chặt | Chi phí |
+| How remainder is evaluated | Safe? | Tightness | Cost |
 | --- | --- | --- | --- |
-| Chỉ dùng soFar | Chỉ luôn an toàn nếu tổng chi phí còn lại không âm | Thường yếu | O(1) |
-| soFar + tổng row minimum trên công việc chưa dùng | Có, cả khi chi phí âm | Trung bình; có thể dùng cùng một job nhiều lần | O(n²) mỗi nút với cách quét thẳng |
-| Giải chính xác bài phân công còn lại | Có | Cận chặt nhất; bằng tối ưu phần còn lại | Có thể đắt hơn, tùy thuật toán sử dụng |
-| Một giá trị “ước lượng” không có chứng minh | Không đảm bảo | Không có ý nghĩa chứng minh | Không nên dùng để cắt |
+| Only `soFar` | Safe only if remaining cost sum is non-negative | Often weak | `O(1)` |
+| `soFar` + sum of row minimums over unused jobs | Yes, even with negative costs | Medium; may reuse the same job | `O(n²)` per node with straight scan |
+| Solve remaining assignment exactly | Yes | Tightest; equals remainder optimum | Can be much costlier, depending on solver |
+| An unproven "estimate" value | Not guaranteed | Meaningless for proof | Should not be used to prune |
 
-Cận qua row minimum đôi khi yếu vì các nhân viên đều muốn cùng một công việc rẻ nhất. Cộng tất cả chi phí rẻ nhất **bỏ qua xung đột trùng việc**, nên có thể thấp xa chi phí hoàn tất thực sự.
+The row-minimum bound can be weak when every worker prefers the same cheap job. Summing all cheapest costs **ignores job conflicts**, so it can sit far below actual completion cost.
 
-Có thể xây cận mạnh hơn bằng **bài toán gán thư giãn** hoặc thêm ràng buộc đã chứng minh, nhưng chi phí tính bound tăng. Một cận mạnh mà tính O(n³) ở mỗi nút đôi khi chậm hơn cận O(n²) đơn giản nếu chỉ loại được thêm rất ít nút.
+Stronger bounds can be built using a **relaxed assignment problem** or additional proven constraints, at higher bound computation cost. A tight `O(n³)` bound per node can sometimes run slower than a simple `O(n²)` bound if it eliminates very few extra nodes.
 
-Không nên thay bound đúng bằng một heuristic “trông gần nghiệm” rồi dùng nó cho phép cắt; heuristic giúp **ưu tiên duyệt** hoặc **tạo incumbent**, còn cận dùng để loại nhánh phải có lập luận toán học.
+Never replace a valid bound with a heuristic that "looks close to the solution" for pruning; heuristics help **prioritize traversal** or **build incumbents**, whereas bounds used to discard branches must have a mathematical argument.
 
-## 16. Thứ tự duyệt nhánh tác động thế nào đến incumbent?
+## 16. How Does Branch Visit Order Affect the Incumbent?
 
-Trong bài phân công, nếu thử những công việc có chi phí nhỏ sớm, thuật toán có thể gặp một nghiệm tốt hơn trước, giảm incumbent sớm hơn và cắt thêm nhiều nhánh phía sau.
+In the assignment problem, trying low-cost jobs early lets the algorithm encounter a better solution sooner, lowering the incumbent earlier and pruning more later branches.
 
-Tuy nhiên, **thứ tự thử không phải điều kiện đúng đắn** của branch-and-bound nếu bound và logic cập nhật đã đúng. Chương trình ví dụ duyệt công việc theo thứ tự chỉ số tăng dần để kết quả tái hiện được. Greedy dùng công việc rẻ nhất chưa dùng để khởi tạo incumbent, nhưng DFS không áp đặt cách duyệt đó.
+However, **trial order is not a correctness requirement** of branch-and-bound if bounds and update logic are already right. The example program iterates jobs in ascending index order for reproducible output. Greedy uses the cheapest unused job to seed the incumbent, while DFS does not enforce that order.
 
-Một cách nâng cấp là sắp xếp các ứng viên tại mỗi nút theo một **ước tính chi phí đầy đủ**, ví dụ cận của nút con; sau đó thử nhánh lạc quan nhất trước. Muốn làm vậy cần cộng thêm chi phí tạo/sắp ứng viên vào độ phức tạp.
+One enhancement is sorting candidates at each node by a **full cost estimate**, such as child node bound, and trying the most optimistic branch first. Doing so adds candidate generation/sorting cost to complexity.
 
-Đối với một phép tìm kiếm **chỉ cần một lời giải tối ưu**, việc tìm incumbent tốt sớm có thể tạo thay đổi lớn về số nút. Nhưng với bài **liệt kê mọi nghiệm tối ưu**, ta không được cắt nhánh hòa và có thể phải đi qua nhiều phương án dù đã biết giá trị tối ưu từ rất sớm.
+For a search **needing only one optimal solution**, finding a good incumbent early can make a big difference in node counts. Yet for **listing all optimal solutions**, tied branches cannot be pruned and many plans may still be visited even if the optimal value is found very early.
 
-## 17. Tối thiểu hóa và tối đa hóa: hai bất đẳng thức đối ngẫu
+## 17. Minimization vs. Maximization: Two Dual Inequalities
 
-Cần ghi bảng so sánh rõ để tránh đảo chiều cắt:
+Keep a clear comparison table to avoid flipping pruning direction:
 
-| Mục tiêu | Incumbent là gì? | Cận nhánh cần có | Cập nhật tại nghiệm tốt hơn | Cắt nếu chỉ cần một nghiệm tối ưu |
+| Objective | What is the Incumbent? | Branch bound needed | Update on better solution | Prune if only one optimal solution is needed |
 | --- | --- | --- | --- | --- |
-| **Minimize** | Chi phí một nghiệm khả thi, upper bound của optimum | LB ≤ mọi chi phí hoàn tất | candidate < incumbent | LB ≥ incumbent |
-| **Maximize** | Lợi ích một nghiệm khả thi, lower bound của optimum | UB ≥ mọi lợi ích hoàn tất | candidate > incumbent | UB ≤ incumbent |
+| **Minimize** | Cost of a feasible solution, upper bound on optimum | `LB ≤` all completion costs | `candidate < incumbent` | `LB ≥ incumbent` |
+| **Maximize** | Profit of a feasible solution, lower bound on optimum | `UB ≥` all completion profits | `candidate > incumbent` | `UB ≤ incumbent` |
 
-Với maximization, nếu mọi nghiệm hoàn tất từ nhánh có value≤UB và UB≤incumbent, nhánh đó không thể cải thiện. Cách kiểm tra đổi dấu **nhất quán với hàm mục tiêu**, không phải cứ gặp chữ “bound” là viết ≥.
+For maximization, if every completion from the branch has `value≤UB` and `UB≤incumbent`, that branch cannot improve. Comparison signs flip **consistently with the objective**, rather than always writing `≥` whenever seeing the word "bound."
 
-Ví dụ bài knapsack tối đa lợi ích: một phương án chọn vật hợp lệ tạo incumbent profit; một upper bound lạc quan cho phần còn lại có thể được xây bằng cách cho phép **lấy phân số vật** sau khi đã cố định các lựa chọn nhị phân. Vì bài thư giãn cho nhiều quyền chọn hơn, giá trị tối ưu thư giãn không nhỏ hơn lợi ích của mọi nghiệm 0/1 hoàn tất, nên có thể dùng làm UB. Nhưng phải tính ràng buộc sức chứa và lợi ích đúng; một tổng profit đoán bừa không đủ.
+Example profit-maximizing knapsack: a valid item selection produces the incumbent profit; an optimistic upper bound for the remainder can be built by allowing **fractional items** after fixing binary choices. Since the relaxed problem allows more options, the relaxed optimum is at least the profit of any complete 0/1 solution, so it serves as UB. Still, capacity and profit constraints must be computed properly; a random profit sum is insufficient.
 
-Nếu bài toán có giá trị hòa và cần **mọi nghiệm tối ưu**, việc cắt tại UB=incumbent cũng cần được xét lại, tương tự dấu bằng của minimization.
+If ties exist and **all optimal solutions** are needed, pruning at `UB=incumbent` also needs revisiting, just like equality in minimization.
 
-## 18. Trạng thái chưa có nghiệm, không khả thi và giá trị vô cực
+## 18. No-Solution-Yet State, Infeasibility, and Infinity Values
 
-Nếu chưa có lời giải khả thi nào, chưa thể dùng một **incumbent hữu hạn** để cắt như thể nó đã là lời giải. Có thể biểu diễn “chưa có nghiệm” bằng một cờ riêng hoặc một sentinel cẩn thận như Long.MAX_VALUE trong bài minimization, và chỉ báo kết quả sau khi đã tìm được một lá hợp lệ.
+If no feasible solution exists yet, you cannot use a **finite incumbent** to prune as if it were already a solution. "No solution yet" can be represented by a separate flag or careful sentinel like `Long.MAX_VALUE` in minimization, reporting results only after a valid leaf is found.
 
-Trong bài phân công của mã, **mọi phần tử ma trận đều cho phép gán**, nên greedy luôn tạo một hoán vị khả thi. Vì vậy không có trạng thái gốc “vô nghiệm” ngoại trừ đầu vào ngoài hợp đồng.
+In the code's assignment problem, **every matrix entry allows assignment**, so greedy always builds a feasible permutation. Thus there is no "infeasible" root state except out-of-contract inputs.
 
-Nếu bài toán có **công việc bị cấm** hoặc các ràng buộc cặp người–việc:
+If the problem has **forbidden jobs** or worker–job constraints:
 
-- Greedy theo từng hàng có thể bị kẹt dù một phân công hợp lệ khác tồn tại.
-- Một hàng còn lại không có công việc khả dụng có thể chứng minh nhánh vô nghiệm.
-- Nếu mỗi hàng còn một việc khả dụng nhưng nhiều hàng buộc cùng một việc, vẫn có thể vô nghiệm; có thể cần kiểm tra matching hay một cận mạnh hơn.
-- Không được dùng Integer.MAX_VALUE làm chi phí “cấm” rồi cộng như số bình thường mà không xác định rõ xử lý vô cực và overflow.
-- Nếu không tìm thấy bất cứ nghiệm đầy đủ nào, API phải báo trạng thái **infeasible** thay vì trả một chi phí giả.
+- Row-by-row greedy can get stuck even when a valid assignment exists.
+- A remaining row with no available jobs proves the branch infeasible.
+- Even if every row has an available job, if multiple rows are forced onto the same job, it can still be infeasible; matching checks or a stronger bound may be needed.
+- Never use `Integer.MAX_VALUE` as a "forbidden" cost and add it as an ordinary number without defining infinity handling and overflow protection.
+- If no complete solution is found at all, the API must report **infeasible** instead of returning a bogus cost.
 
-Đây là lý do bài học tách rõ **hợp đồng đầu vào**: mã chỉ xử lý mọi gán đều hợp lệ, không tự khẳng định giải được các phiên bản có gán bị cấm.
+This is why the lesson explicitly specifies the **input contract**: the code only handles all-assignments-allowed inputs, and does not claim to solve variants with forbidden assignments.
 
-## 19. Những trường hợp có chi phí âm và dấu bằng
+## 19. Negative Costs and Equality Cases
 
-Chi phí âm là một bài kiểm tra rất hữu ích vì nó phát hiện những phép cắt được suy luận sai từ tính tăng của tổng tích lũy. Bản cận row minimum vẫn đúng vì giá trị nhỏ nhất có thể âm. Tổng bound có thể âm hơn nhiều soFar và cũng có thể thấp hơn tổng tối ưu của nhánh, nhưng không gây bỏ sót.
+Negative costs make a great test case because they expose pruning rules wrongly deduced from monotonicity of accumulated sums. The row-minimum bound remains valid because minimums can be negative. Total bound can be much more negative than `soFar` and lower than the branch's optimal sum, without missing any solution.
 
-**Dấu bằng của bound** là một vấn đề khác: một nhánh có LB=incumbent có thể chứa **một nghiệm hòa tối ưu**. Khi chỉ cần một nghiệm, cắt được; khi cần đếm/khôi phục tất cả phương án hòa hoặc chọn theo quy tắc phụ, cần giữ lại hoặc bổ sung chứng minh mạnh hơn.
+**Bound equality** is a separate issue: a branch with `LB=incumbent` can contain **a tied optimal solution**. When only one solution is needed, pruning is allowed; when counting/recovering all tied plans or breaking ties by a secondary rule, you must keep them or add a stronger proof.
 
-Mảng có nhiều giá trị bằng nhau không làm mất tính hợp lệ của phân công, vì công việc được phân biệt bằng **chỉ số**. Hai hoán vị khác nhau có thể có cùng chi phí và đều là nghiệm tối ưu.
+Matrices with many equal entries do not break assignment validity, because jobs are distinguished by **index**. Two distinct permutations can share the same cost and both be optimal.
 
-**Trường hợp n=0:** tổng chi phí 0, hoán vị rỗng. Greedy đã là nghiệm khả thi và DFS vào thẳng lá; không cần tính cận trên tập hàng rỗng.
+**`n=0` case:** total cost 0, empty permutation. Greedy is already a feasible solution and DFS goes straight to a leaf; no bound over an empty row set is needed.
 
-## 20. Kiểm thử không chỉ so chi phí mà còn kiểm tra hoán vị
+## 20. Testing Not Only Cost, but Also the Permutation
 
-Một chương trình branch-and-bound có thể báo đúng chi phí tối ưu nhưng trả về **danh sách công việc sai** nếu quên clone bestJobs, quên hoàn tác used hoặc khôi phục lựa chọn sai.
+A branch-and-bound program can report the right optimal cost yet return a **wrong job list** if it forgets to clone `bestJobs`, forgets to undo `used`, or restores choices wrongly.
 
-Vì vậy bộ kiểm thử Java thực hiện đồng thời:
+Therefore the Java test suite checks all of the following together:
 
-1. Kiểm tra số phần tử của jobOfWorker đúng bằng n.
-2. Kiểm tra từng chỉ số nằm trong [0,n−1] và không có hai nhân viên nhận trùng công việc.
-3. Tính lại tổng chi phí từ ma trận và hoán vị đã trả, so chính xác với cost công bố.
-4. Đối chiếu chi phí tối ưu branch-and-bound với **vét cạn tất cả hoán vị**, không dùng chính bound làm oracle.
-5. Kiểm tra bản có cắt không thăm nhiều nút hơn bản vét cạn trong cùng cây tìm kiếm tuần tự.
-6. Kiểm tra ma trận đầu vào không bị thay đổi.
+1. Verify `jobOfWorker` length equals n.
+2. Verify every index lies in `[0,n−1]` and no two workers share a job.
+3. Recompute total cost from the matrix and returned permutation, checking exact equality with the reported cost.
+4. Compare branch-and-bound optimal cost against **brute force over all permutations**, never using the bound itself as an oracle.
+5. Verify the bounded version does not visit more nodes than brute force in the same sequential search tree.
+6. Verify the input matrix is never mutated.
 
-Như vậy kiểm thử xác nhận cả **đúng giá trị mục tiêu** và **tính hợp lệ của nghiệm chứng minh cho giá trị đó**. Khi có nhiều nghiệm hòa, không buộc hai thuật toán trả cùng hoán vị vì chỉ cần **một** nghiệm tối ưu bất kỳ.
+Thus testing confirms both the **correct objective value** and **validity of the witness proving that value**. When multiple tied optima exist, the two algorithms are not forced to return the same permutation since only **any one** optimal solution is required.
 
-## 21. Java 17+ hoàn chỉnh: cập nhật incumbent và cắt nhánh theo LB
+## 21. Complete Java 17+: Updating Incumbent and Pruning by LB
 
-Chương trình bên dưới cài đặt:
+The program below implements:
 
-- **exhaustive:** DFS tất cả n! hoán vị, chỉ đánh giá tại lá; là oracle tham chiếu.
-- **branchAndBound:** tạo incumbent bằng greedy khả thi, tại mỗi nút tính LB bằng chi phí đã có cộng row minimum trên công việc còn lại; cắt khi LB≥incumbent.
-- **Search:** giữ current, used, bestJobs, incumbent và thống kê, bảo đảm cập nhật bestJobs chỉ từ nghiệm hoàn chỉnh tốt hơn.
-- **checkSolution:** xác nhận nghiệm trả về là một hoán vị và chi phí khớp.
-- **verify:** sinh nhiều ma trận nhỏ, so với vét cạn và kiểm tra biên.
+- **exhaustive:** DFS over all `n!` permutations, evaluating only at leaves; serves as reference oracle.
+- **branchAndBound:** creates incumbent via feasible greedy; at each node computes LB as cost so far plus row minimums over remaining jobs; prunes when `LB≥incumbent`.
+- **Search:** manages `current`, `used`, `bestJobs`, `incumbent`, and stats, ensuring `bestJobs` updates only from better complete solutions.
+- **checkSolution:** confirms returned solution is a permutation with matching cost.
+- **verify:** generates many small matrices, compares with brute force, and tests boundaries.
 
-Đầu vào là ma trận int[][] vuông, có thể chứa số âm/dương/0, với n≤9 để giới hạn kích thước bộ trình diễn. Tổng tối đa của 9 chi phí int theo một hoán vị vẫn nằm trong **long**; chương trình dùng long cho soFar, incumbent và lower bound. Không phải mọi thuật toán branch-and-bound đều có thể dùng long mà không lo overflow; khi mở rộng số việc, kiểu chi phí hoặc công thức bound, phải đánh giá miền biểu diễn lại.
+Inputs are square `int[][]` matrices, possibly containing negative/positive/zero entries, with `n≤9` to bound demo size. The max sum of 9 `int` costs along a permutation still fits in **`long`**; the program uses `long` for `soFar`, `incumbent`, and lower bound. Not every branch-and-bound algorithm can use `long` without overflow risk; when scaling job count, cost types, or bound formulas, re-evaluate numeric ranges.
 
-Record Solution có bản sao phòng vệ của mảng jobOfWorker khi xây record và khi đọc accessor, tránh để bên gọi làm thay đổi nghiệm đã được lưu. Mã không sửa ma trận đầu vào.
+Record `Solution` makes defensive copies of `jobOfWorker` at construction and accessor calls, preventing callers from mutating the stored solution inside the record. The code does not modify the input matrix.
 
-Lưu toàn bộ mã vào **IncumbentPruningAssignment.java**:
+Save the complete code in **`IncumbentPruningAssignment.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -731,14 +731,14 @@ public final class IncumbentPruningAssignment {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac IncumbentPruningAssignment.java
 java IncumbentPruningAssignment
 ~~~
 
-Stdout chính xác đã được thực thi:
+Exact executed stdout:
 
 ~~~text
 Assignment optimal cost = 13
@@ -755,133 +755,133 @@ Verified 360 seeded larger matrices: PASS
 Boundary, negative-cost and long checks: PASS
 ~~~
 
-Từ output: với ma trận 4×4, hai phương pháp cho cùng chi phí 13; việc cắt theo bound giảm số nút 65 xuống 11. Với chi phí âm, greedy ban đầu 9, nhưng thuật toán tìm được nghiệm tốt hơn −5. Mảng 3×3 toàn 0 có kết quả 0 và một phương án tối ưu được giữ lại; chương trình **không** khẳng định đếm đủ sáu phương án hòa.
+From the output: on the 4×4 matrix, both methods give cost 13; bound pruning drops node count from 65 to 11. With negative costs, initial greedy is 9, yet the algorithm finds the better solution `−5`. The 3×3 all-zero matrix yields 0 and keeps one optimal plan; the program **does not** claim to count all six tied plans.
 
-## 22. Bộ kiểm thử đầy đủ của chương trình
+## 22. Complete Test Suite of the Program
 
-Đầu tiên, chương trình sinh **mọi ma trận vuông** kích thước n=0,1,2,3 với mỗi phần tử thuộc {-2,0,3}. Số ca:
+First, the program generates **every square matrix** of size `n=0,1,2,3` with each entry in `{-2,0,3}`. Case count:
 
 ~~~text
-n=0: 3^(0*0) = 1 ma trận rỗng.
-n=1: 3^(1*1) = 3 ma trận.
-n=2: 3^(2*2) = 81 ma trận.
-n=3: 3^(3*3) = 19683 ma trận.
+n=0: 3^(0*0) = 1 empty matrix.
+n=1: 3^(1*1) = 3 matrices.
+n=2: 3^(2*2) = 81 matrices.
+n=3: 3^(3*3) = 19683 matrices.
 
-Tổng = 1+3+81+19683 = 19768.
+Total = 1+3+81+19683 = 19768.
 ~~~
 
-Mỗi ma trận được giải bằng **full permutation enumeration** và **branch-and-bound**, so chi phí, kiểm tra hoán vị, đối chiếu tổng, và bảo đảm không làm biến đổi input. Bộ dữ liệu bao gồm chi phí âm, cột/hàng hòa giá trị và cả ma trận rỗng.
+Each matrix is solved by **full permutation enumeration** and **branch-and-bound**, comparing costs, verifying permutations, checking sums, and ensuring the input is never mutated. This suite covers negative costs, tied rows/columns, and the empty matrix.
 
-Tiếp theo, chương trình dùng Random với seed cố định **1.234.567**, sinh 120 ma trận cho mỗi n=4,5,6; các giá trị nguyên từ −8 tới 9. Có **360** ca bổ sung, tất cả đều đối chiếu với oracle vét cạn.
+Next, the program uses `Random` with fixed seed **1,234,567**, generating 120 matrices for each `n=4,5,6`; integer entries range from `−8` to `9`. There are **360** additional cases, all checked against the brute-force oracle.
 
-Các ca biên riêng:
+Specific boundary cases:
 
-- 3×3 toàn số 0: nhiều phương án hòa nhưng chỉ cần một nghiệm có cost=0.
-- Ma trận [[8,10],[-15,1]]: xác minh trường hợp partial cost có thể lớn hơn incumbent nhưng nghiệm cuối tốt hơn nhờ chi phí âm.
-- Ma trận 2×2 toàn Integer.MAX_VALUE: chi phí tối ưu là 2×Integer.MAX_VALUE, vượt int nhưng vẫn trong long.
-- Ma trận không vuông bị từ chối bằng IllegalArgumentException.
-- Ma trận 0×0 có cost=0 và danh sách công việc rỗng.
+- 3×3 all zeros: multiple tied plans yet only one solution with `cost=0` is needed.
+- Matrix `[[8,10],[-15,1]]`: verifies the case where partial cost exceeds incumbent yet final cost is better thanks to negative cost.
+- 2×2 all `Integer.MAX_VALUE`: optimal cost is `2×Integer.MAX_VALUE`, exceeding `int` yet fitting in `long`.
+- Non-square matrix is rejected with `IllegalArgumentException`.
+- 0×0 matrix has `cost=0` and empty job list.
 
-**Phạm vi kiểm thử:** 19.768 ma trận vét cạn nhỏ và 360 ma trận seeded không thay thế một chứng minh tổng quát; điều kiện cắt được bảo đảm nhờ bất đẳng thức LB≤cost của mọi nghiệm hoàn tất, không nhờ “đã pass nhiều test”.
+**Testing scope:** 19,768 small exhaustive matrices and 360 seeded matrices do not replace a general proof; the pruning condition is guaranteed by the inequality `LB≤cost` of every completion, not by "passing many tests."
 
-## 23. Độ phức tạp của hai cách tìm kiếm
+## 23. Complexity of Both Search Approaches
 
-Với n nhân viên và n công việc:
+With n workers and n jobs:
 
-**Bản exhaustive:** có n! lá hoán vị. Số tiền tố ở mức r là P(n,r)=n!/(n−r)!, nên tổng số nút:
+**Exhaustive version:** has `n!` permutation leaves. The number of prefixes at level r is `P(n,r)=n!/(n−r)!`, so total nodes:
 
 ~~~text
 N(n) = sum_{r=0..n} P(n,r).
 ~~~
 
-Tổng này là Θ(n!) với n≥1. Tại mỗi nút chưa hoàn tất, code quét tối đa n công việc để tìm ứng viên chưa dùng. Vì vậy một cận tổng thời gian đơn giản là **O(n·n!)**, và bộ nhớ phụ O(n) cho used, current, bestJobs và stack đệ quy.
+This sum is `Θ(n!)` for `n≥1`. At each incomplete node, the code scans up to n jobs for unused candidates. Thus a simple total time bound is **O(n·n!)**, and auxiliary memory is `O(n)` for `used`, `current`, `bestJobs`, and recursion stack.
 
-**Bản branch-and-bound:** cùng cây ứng viên về mặt lý thuyết, nhưng có thể bỏ nhiều nhánh. Bản cận theo hàng dùng hai vòng: mỗi hàng chưa giao quét các công việc chưa dùng, chi phí tối đa **O(n²) mỗi nút**. Vì vậy một cận trên an toàn cho thời gian xấu nhất là **O(n²·n!)** của hiện thực đơn giản này, cộng khởi tạo greedy O(n²). Bộ nhớ phụ vẫn O(n) cho quá trình tìm kiếm và O(n²) cho ma trận đầu vào đã có.
+**Branch-and-bound version:** theoretically the same candidate tree, yet can skip many branches. The row-based bound uses two loops: each unassigned row scans unused jobs, costing up to **O(n²)** per node. Hence a safe worst-case time bound is **O(n²·n!)** for this simple implementation, plus `O(n²)` greedy initialization. Auxiliary memory remains `O(n)` for search state and `O(n²)` for the existing input matrix.
 
-Cận O(n²·n!) không nói bản có cắt luôn chậm hơn: số nút thực tế có thể giảm rất mạnh, như 65 xuống 11 ở ví dụ. Nhưng cũng không có bảo đảm chung rằng pruning biến thời gian giai thừa thành đa thức.
+The `O(n²·n!)` bound does not mean the bounded version is always slower: actual node count can drop dramatically, such as 65 down to 11 in the example. Still, there is no general guarantee that pruning turns factorial time into polynomial time.
 
-Có thể cải tiến chi phí đánh giá bound bằng cách duy trì cấu trúc thông minh hơn, cập nhật cận gia tăng, hoặc dùng bound khác; tuy nhiên phải chứng minh đúng và đo hiệu quả. Số nút ít không đủ để xác định tốc độ nếu mỗi nút phải tốn quá nhiều công sức tính cận.
+Bound evaluation cost can be improved by maintaining smarter structures, updating bounds incrementally, or using other bounds; however, correctness must be proved and speedups measured. Fewer nodes alone do not determine speed if each node spends too much effort computing the bound.
 
-## 24. Phân biệt số nút, lá, nhánh bị loại và cập nhật
+## 24. Distinguishing Nodes, Leaves, Pruned Branches, and Updates
 
-Trong code, các số thống kê có định nghĩa tường minh:
+In the code, statistical counters have explicit definitions:
 
-| Thống kê | Tăng khi nào? | Ý nghĩa |
+| Statistic | Incremented when? | Meaning |
 | --- | --- | --- |
-| visitedNodes | Mỗi lần vào hàm DFS, gồm cả lá và nút bị cắt | Số trạng thái đã khám phá |
-| completeLeaves | Khi worker=n và có một phân công đầy đủ | Số nghiệm đầy đủ thực sự tới được |
-| prunedNodes | Một nút chưa hoàn tất có LB≥incumbent | Số nút đã vào nhưng không mở rộng con |
-| incumbentUpdates | Tìm một lá có cost thấp hơn incumbent hiện tại | Số lần cải thiện sau khởi tạo |
-| incumbent cost | Không phải bộ đếm; thay khi có nghiệm tốt hơn | Chi phí tốt nhất đã có bằng một nghiệm thật |
+| `visitedNodes` | Each entry to DFS, including leaves and pruned nodes | Number of states explored |
+| `completeLeaves` | When `worker=n` and a full assignment exists | Number of complete solutions actually reached |
+| `prunedNodes` | An incomplete node has `LB≥incumbent` | Number of nodes entered yet not expanded |
+| `incumbentUpdates` | A leaf has lower cost than current incumbent | Number of improvements after initialization |
+| `incumbent` cost | Not a counter; replaced when a better solution is found | Best cost backed by a real solution |
 
-**Nhánh bị cắt** không nhất thiết tương ứng đúng một lá bị bỏ. Cắt một nút ở mức r có thể bỏ hẳn nhiều hoán vị về sau. Vì vậy không được lấy số prunedNodes rồi trừ khỏi n! để suy ra số lá đã khám phá.
+A **pruned branch** does not necessarily correspond to just one skipped leaf. Pruning a node at level r skips whole subtrees of permutations beneath it. Therefore you cannot subtract `prunedNodes` from `n!` to deduce explored leaves.
 
-Tương tự, số lần incumbent cập nhật **không phải** số nghiệm hợp lệ đã tìm được; có thể đi tới nhiều lá nhưng chỉ một vài lá cải thiện best. Khi greedy đã tối ưu, số lần cập nhật có thể bằng 0, dù thuật toán vẫn trả kết quả đúng.
+Similarly, `incumbentUpdates` is **not** the number of valid solutions found; search may visit many leaves with only a few improving `best`. When greedy is already optimal, updates can be 0 even though the algorithm returns the right answer.
 
-Khi báo hiệu năng, luôn ghi rõ đang đo **nút đệ quy**, **ứng viên được xét**, **lá**, **thời gian thực tế** hay **số lần tính bound**. Các đại lượng có liên hệ nhưng không hoán đổi trực tiếp cho nhau.
+When reporting performance, always state whether you measure **recursive nodes**, **candidates checked**, **leaves**, **wall-clock time**, or **bound evaluations**. These quantities are related yet not directly interchangeable.
 
-## 25. Những lỗi thường gặp khi cài đặt nhánh và cận
+## 25. Common Mistakes When Implementing Branch and Bound
 
-1. **Đặt best bằng một số chưa có nghiệm hợp lệ.** Một “ước lượng đẹp” không phải incumbent và có thể làm mất nghiệm.
-2. **Cập nhật best bằng partial cost.** Trạng thái chưa hoàn chỉnh không phải một nghiệm phân công đủ n người.
-3. **Đảo dấu trong minimization.** Cần lower bound và cắt khi LB≥best, không dùng upper bound như thể là lower bound.
-4. **Đảo dấu trong maximization.** Cần upper bound và cắt khi UB≤best.
-5. **Coi soFar là lower bound khi còn chi phí âm.** Phản ví dụ [[8,10],[-15,1]] loại nhầm nghiệm tối ưu −5.
-6. **Dùng phép cắt ở dấu bằng khi cần đếm mọi nghiệm tối ưu.** Những nhánh hòa có thể bị mất.
-7. **Tính row minimum trên cả công việc đã dùng.** Cận có thể vẫn lạc quan và an toàn, nhưng yếu không cần thiết; nếu lẫn cách tính lại tạo giá trị lớn hơn tối ưu thì có thể sai.
-8. **Bỏ một hàng hoặc cộng trùng hàng trong bound.** Phải cộng đúng mỗi nhân viên chưa xử lý một lần và đúng soFar của tiền tố đã xử lý.
-9. **Dùng một heuristic làm bound mà không chứng minh.** Giá trị dự đoán cao hơn optimum phần còn lại có thể cắt mất nghiệm tốt hơn.
-10. **Dùng same-job row minima như một hoán vị khả thi.** Tổng minima có thể dùng một công việc nhiều lần, nên không phải incumbent.
-11. **Quên hoàn tác used[job].** Những nhánh sau bị khóa công việc giả và có thể trả sai.
-12. **Không clone phương án tốt nhất.** Mảng current tiếp tục bị thay trong DFS.
-13. **Hoàn tác luôn incumbent sau mỗi nhánh.** Làm mất lời giải tốt đã tìm thấy và khiến cắt yếu hoặc sai.
-14. **Kiểm tra bound tại lá trước khi cập nhật mà không có logic phù hợp.** Có thể bỏ mất cơ hội ghi nhận nghiệm hoàn chỉnh trong một triển khai chưa có incumbent.
-15. **Không xét input không khả thi.** Với các cạnh gán bị cấm, greedy có thể không tìm được hoán vị dù một phương án khác tồn tại.
-16. **Cộng chi phí bằng int.** Tổng n giá trị int có thể vượt int; sử dụng long hoặc kiểu số phù hợp.
-17. **Giả định pruning là đa thức.** Trường hợp xấu vẫn có thể cần khảo sát cây lớn.
-18. **Không đếm chi phí tính bound.** Cận mạnh nhưng đắt có thể không nhanh hơn cách khác.
-19. **So khớp chính xác hoán vị khi có nhiều nghiệm tối ưu.** Hai thuật toán có thể trả hai hoán vị khác nhau cùng cost tối ưu.
-20. **Không kiểm tra tổng từ nghiệm trả về.** Một bestCost đúng nhưng bestJobs không hợp lệ vẫn là lỗi.
+1. **Setting `best` to a number without a valid solution.** A "nice estimate" is not an incumbent and can lose solutions.
+2. **Updating `best` with partial cost.** An incomplete state is not an assignment of all n people.
+3. **Flipping signs in minimization.** Requires a lower bound and pruning when `LB≥best`; never treat an upper bound as a lower bound.
+4. **Flipping signs in maximization.** Requires an upper bound and pruning when `UB≤best`.
+5. **Treating `soFar` as a lower bound when negative costs remain.** Counterexample `[[8,10],[-15,1]]` wrongly discards optimal `−5`.
+6. **Pruning on equality when all optimal solutions must be counted.** Tied branches can be lost.
+7. **Computing row minimums over already-used jobs too.** The bound may stay optimistic and safe, yet needlessly weak; if miscalculated to exceed the optimum, it breaks correctness.
+8. **Skipping a row or double-counting a row in the bound.** Must include each unassigned worker once plus exact `soFar` of the processed prefix.
+9. **Using an unproven heuristic as a bound.** A predicted value higher than the remainder's optimum can prune away better solutions.
+10. **Treating same-job row minimums as a feasible permutation.** Sum of minimums can reuse a job multiple times, so it is not an incumbent.
+11. **Forgetting to undo `used[job]`.** Subsequent branches face falsely locked jobs and can return wrong results.
+12. **Not cloning the best plan.** `current` keeps mutating during DFS.
+13. **Also undoing the incumbent after each branch.** Loses the best solution found and weakens or breaks pruning.
+14. **Checking the bound at leaves before updating without proper logic.** Can miss recording a complete solution in a no-incumbent-yet implementation.
+15. **Ignoring infeasible inputs.** With forbidden assignments, greedy may fail to find a permutation even though another plan exists.
+16. **Summing costs in `int`.** Sum of n `int` values can overflow `int`; use `long` or an appropriate numeric type.
+17. **Assuming pruning is polynomial.** Worst cases may still examine a huge tree.
+18. **Ignoring bound computation cost.** An expensive tight bound may not beat alternatives.
+19. **Exact-matching permutations when multiple optima exist.** Two algorithms may return different permutations with the same optimal cost.
+20. **Not verifying cost sums from the returned plan.** A right `bestCost` with an invalid `bestJobs` is still a bug.
 
-## 26. Quy trình thiết kế một thuật toán branch-and-bound mới
+## 26. Process for Designing a New Branch-and-Bound Algorithm
 
-Trước khi triển khai một bài tối ưu bằng nhánh và cận:
+Before implementing an optimization problem with branch and bound:
 
-1. **Đặc tả đầy đủ** mục tiêu min/max, ràng buộc, miền dữ liệu và yêu cầu đầu ra (một nghiệm hay tất cả nghiệm tối ưu).
-2. **Định nghĩa state** và các quyết định đã cố định; phải biết phần còn lại có những lựa chọn gì.
-3. **Viết bất biến quay lui** để đảm bảo mọi lời giải bộ phận luôn nhất quán.
-4. **Có cách nhận biết nghiệm hoàn chỉnh**, kiểm tra tính khả thi của nó và tính giá trị mục tiêu chính xác.
-5. **Khởi tạo incumbent bằng nghiệm thật**, hoặc biểu diễn rõ chưa có nghiệm.
-6. **Xây bound đúng chiều:** min cần LB; max cần UB.
-7. **Chứng minh bound là lạc quan:** mọi nghiệm hoàn tất đều không tốt hơn bound theo chiều tương ứng.
-8. **Chốt phép so sánh cắt**, đặc biệt với trường hợp hòa và yêu cầu đếm/tie-break.
-9. **Đặt thời điểm cập nhật**, lưu bản sao phương án, không để ghi đè bởi nhánh sau.
-10. **Hoàn tác biến cục bộ**, không hoàn tác best toàn cục.
-11. **Kiểm soát số học**, nhất là giá trị âm và số cực trị.
-12. **Tạo bản vét cạn làm oracle nhỏ**, so cả chi phí lẫn tính hợp lệ của phương án.
-13. **Đo hiệu quả** bằng số node, thời gian và công sức tính cận trên dữ liệu đặc trưng.
-14. **Cải thiện heuristic/bound nếu cần**, nhưng giữ nguyên chứng minh an toàn.
+1. **Fully specify** min/max objective, constraints, data domain, and output requirements (one vs. all optimal solutions).
+2. **Define state** and fixed decisions; know what choices remain.
+3. **Write backtracking invariants** ensuring every partial solution stays consistent.
+4. **Provide a way to recognize complete solutions**, check feasibility, and compute exact objective value.
+5. **Initialize the incumbent from a real solution**, or explicitly represent no-solution-yet.
+6. **Build the bound in the right direction:** min needs LB; max needs UB.
+7. **Prove the bound is optimistic:** no completion is better than the bound in the respective direction.
+8. **Lock down the pruning comparison**, especially for ties and counting/tie-break requirements.
+9. **Place updates carefully**, saving a copy of the plan so later branches never overwrite it.
+10. **Undo local variables**, never undoing the global `best`.
+11. **Control arithmetic**, especially negative numbers and extreme values.
+12. **Create a brute-force oracle on small cases**, checking both cost and plan validity.
+13. **Measure efficiency** via node counts, runtime, and bound computation effort on characteristic inputs.
+14. **Improve heuristics/bounds if needed**, while preserving the safety proof.
 
-Một cách kiểm tra nhanh một điều kiện cắt: thử giả sử có một **nghiệm tốt hơn** nằm trong nhánh đang định bỏ. Nếu từ định nghĩa bound không thể suy ra mâu thuẫn với LB≥best (hoặc UB≤best), điều kiện đó chưa đủ cơ sở để loại nhánh.
+A quick sanity check for a pruning condition: temporarily assume a **better solution** lies inside the branch you plan to discard. If the bound definition does not contradict `LB≥best` (or `UB≤best`), that condition lacks sufficient basis to discard the branch.
 
-## 27. Bài tập tự luyện
+## 27. Practice Exercises
 
-**Bài 1 — Duyệt tay ma trận 4×4:** dùng ma trận ở mục 8, tính greedy ban đầu và LB tại gốc, rồi tính LB sau khi thử công việc 0,1,2,3 cho nhân viên đầu tiên. Đánh dấu những nhánh cắt ngay. Giải thích vì sao nghiệm [1,0,2,3] có cost=13.
+**Exercise 1 — Hand-trace 4×4 matrix:** using the matrix in Section 8, compute initial greedy and root LB, then compute LB after trying jobs `0,1,2,3` for the first worker. Mark branches pruned immediately. Explain why `[1,0,2,3]` has `cost=13`.
 
-**Bài 2 — Chi phí âm:** với ma trận [[8,10],[-15,1]], tính hai hoán vị và chỉ rõ tại sao kiểm tra soFar≥best bỏ sai nghiệm −5. Tính bound sau khi giao việc 1 cho nhân viên 0.
+**Exercise 2 — Negative costs:** with matrix `[[8,10],[-15,1]]`, compute both permutations and show why checking `soFar≥best` wrongly skips `−5`. Compute the bound after assigning job 1 to worker 0.
 
-**Bài 3 — Nghiệm hòa:** với ma trận 3×3 toàn 0, giải thích vì sao có 6 nghiệm tối ưu. Sửa điều kiện cắt và cách cập nhật để **đếm số nghiệm tối ưu**, rồi so với 6.
+**Exercise 3 — Tied solutions:** with a 3×3 all-zero matrix, explain why there are 6 optimal solutions. Modify the pruning condition and update logic to **count optimal solutions**, then verify against 6.
 
-**Bài 4 — Truy vết và clone:** cố tình thay bestJobs=current bằng gán tham chiếu, chạy tìm kiếm thêm nhiều nhánh, kiểm tra tổng chi phí của hoán vị trả về. Sửa bằng clone và giải thích chu kỳ sống của mảng current.
+**Exercise 4 — Reconstruction and cloning:** intentionally replace `bestJobs=current.clone()` with reference assignment, run search across more branches, and check the cost sum of the returned permutation. Fix with `clone` and explain the lifecycle of `current`.
 
-**Bài 5 — Maximize:** đổi ma trận chi phí thành ma trận lợi ích. Xây một UB đơn giản bằng tổng lợi ích **lớn nhất** mỗi hàng trên công việc chưa dùng; chứng minh UB không nhỏ hơn mọi cách hoàn tất, rồi viết điều kiện cắt phù hợp.
+**Exercise 5 — Maximize:** change the cost matrix into a profit matrix. Construct a simple UB by summing the **largest** profit per row over unused jobs; prove UB is no less than any completion, then write the matching pruning condition.
 
-**Bài 6 — Ràng buộc gán bị cấm:** thêm một ma trận allowed[i][j]. Hãy đề xuất cách tìm nghiệm khả thi ban đầu không giả định greedy luôn thành công, cách phát hiện một nhánh vô nghiệm và cách giữ bound an toàn khi thiếu công việc khả dụng.
+**Exercise 6 — Forbidden assignments:** add an `allowed[i][j]` matrix. Propose how to find an initial feasible solution without assuming greedy always succeeds, how to detect an infeasible branch, and how to keep bounds safe when available jobs run out.
 
-**Bài 7 — Chất lượng bound:** trên một ma trận mà mọi hàng cùng thích một cột giá rất rẻ, giải thích vì sao tổng row minimum quá lạc quan. Tìm một cách đặt thêm ràng buộc hợp lệ để làm bound chặt hơn.
+**Exercise 7 — Bound quality:** on a matrix where every row favors one very cheap column, explain why the sum-of-row-minimums bound is overly optimistic. Find a way to add valid constraints to tighten the bound.
 
-**Bài 8 — Hiệu năng:** đo thời gian và số nút của exhaustive vs branchAndBound trên các ma trận ngẫu nhiên có seed cố định, và trên ma trận nhiều số bằng nhau. Phân biệt trường hợp số nút giảm mạnh và trường hợp tính bound tốn nhiều công.
+**Exercise 8 — Performance:** measure runtime and node counts of `exhaustive` vs. `branchAndBound` on fixed-seed random matrices and matrices with many equal numbers. Distinguish cases where node count drops sharply from cases where bound evaluation takes heavy work.
 
-**Tự kiểm tra:** một cận dưới của nhánh có cần là chi phí của một phương án khả thi không? Có thể cắt tại LB=best khi cần đếm tất cả nghiệm tối ưu không? Tại sao best chỉ được cập nhật từ nghiệm đầy đủ? Điều gì phải hoàn tác khi lùi khỏi một nhánh và điều gì phải giữ lại?
+**Self-check:** must a branch lower bound be the cost of a feasible plan? Can we prune at `LB=best` when needing to count all optimal solutions? Why is `best` updated only from complete solutions? What must be undone when backtracking from a branch and what must be kept?
 
-**Kết luận:** chìa khóa của nhánh và cận không phải là “cắt càng nhiều càng tốt”, mà là biết **một lời giải tốt nhất có thật** và một **cận được chứng minh đúng**. Với minimization, chỉ được bỏ nhánh khi LB≥incumbent nếu mục tiêu là giá trị hoặc một nghiệm tối ưu; với maximization, dùng UB≤incumbent. Cập nhật best tại nghiệm hoàn chỉnh, lưu bản sao quyết định, xử lý dấu bằng theo yêu cầu đầu ra và kiểm chứng với vét cạn sẽ giúp kỹ thuật tối ưu có độ tin cậy cao ngay cả khi chi phí âm hoặc nhiều phương án hòa.
+**Conclusion:** the key to branch and bound is not "prune as much as possible," but knowing **a real best solution** and a **proven bound**. For minimization, a branch may only be discarded when `LB≥incumbent` if the goal is optimal value or one optimal solution; for maximization, use `UB≤incumbent`. Updating `best` at complete solutions, saving a copy of decisions, handling equality per output requirements, and verifying against brute force make optimization highly reliable even with negative costs or tied plans.

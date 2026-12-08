@@ -1,98 +1,98 @@
-# Lỗi từ vựng
+# Lexical Errors
 
-## 1. Lỗi từ vựng trong DSL là gì?
+## 1. What is a lexical error in a DSL?
 
-Trong một ngôn ngữ chuyên biệt miền (*Domain-Specific Language — DSL*), lexer (*lexical analyzer*) đọc văn bản nguồn và chia chuỗi ký tự thành các token như keyword, identifier, literal, operator và dấu phân cách. **Lỗi từ vựng (*lexical error*)** xảy ra khi lexer không thể diễn giải một phần đầu vào theo bất kỳ quy tắc token hợp lệ nào của ngôn ngữ hoặc phát hiện một cấu trúc token bị viết sai.
+In a Domain-Specific Language (*DSL*), the lexer (*lexical analyzer*) reads the source text and splits the character stream into tokens such as keywords, identifiers, literals, operators, and delimiters. A **lexical error** occurs when the lexer cannot interpret a portion of the input according to any valid token rule of the language or detects a malformed token construct.
 
-Ví dụ, DSL quy định chuỗi phải được đóng bằng dấu nháy kép:
+For example, suppose a DSL specifies that strings must be closed with double quotes:
 
 ~~~text
 message = "Hello
 ~~~
 
-Lexer đã nhận dấu mở chuỗi nhưng đến cuối dòng hoặc cuối file vẫn không tìm thấy dấu đóng hợp lệ. Đây là lỗi từ vựng vì chuỗi không tạo thành một string token hoàn chỉnh theo lexical specification.
+The lexer saw the opening quote but reached the end of the line or the end of the file without finding a valid closing quote. This is a lexical error because the string does not form a complete string token according to the lexical specification.
 
-Một ví dụ khác:
+Another example:
 
 ~~~text
 total = 10 @ 5
 ~~~
 
-Nếu ký tự @ không được định nghĩa là token trong DSL, lexer không thể phân loại nó và phải phát lexical diagnostic.
+If the `@` character is not defined as a token in the DSL, the lexer cannot classify it and must emit a lexical diagnostic.
 
-Lỗi từ vựng khác với lỗi cú pháp và lỗi ngữ nghĩa:
+Lexical errors differ from syntax errors and semantic errors:
 
-| Giai đoạn | Câu hỏi | Ví dụ lỗi |
+| Phase | Question | Error example |
 |---|---|---|
-| Lexing | Các ký tự có tạo thành token hợp lệ không? | String chưa đóng, ký tự không hợp lệ |
-| Parsing | Các token có tạo thành cấu trúc grammar hợp lệ không? | Thiếu dấu ngoặc, sai thứ tự từ khóa |
-| Semantic analysis | Cấu trúc hợp lệ có ý nghĩa trong context không? | Identifier chưa khai báo, sai kiểu |
-| Runtime | Thực thi có hoàn tất theo quy tắc không? | Chia cho 0, timeout, dịch vụ ngoài bị lỗi |
+| Lexing | Do the characters form valid tokens? | Unterminated string, invalid character |
+| Parsing | Do the tokens form a valid grammar structure? | Missing parenthesis, wrong keyword order |
+| Semantic analysis | Does the valid structure make sense in context? | Undeclared identifier, type mismatch |
+| Runtime | Does execution complete according to the rules? | Division by zero, timeout, external service failure |
 
-Ví dụ customer.age + có thể gồm những token hợp lệ nhưng thiếu toán hạng phía sau, nên đó thường là lỗi cú pháp. Ngược lại, customer.age @ 5 có thể chứa ký tự không có token tương ứng, nên lỗi xuất hiện ở lexer.
+For example, `customer.age +` may consist of valid tokens but is missing a trailing operand, so that is usually a syntax error. Conversely, `customer.age @ 5` may contain a character with no corresponding token, so the error occurs in the lexer.
 
-Việc phân loại đúng giúp công cụ đưa ra thông báo phù hợp và tránh yêu cầu người dùng sửa sai lớp.
+Proper classification helps tools produce appropriate messages and prevents asking the user to fix the wrong layer.
 
-## 2. Vì sao cần xử lý lỗi từ vựng rõ ràng?
+## 2. Why should lexical errors be handled explicitly?
 
-Lỗi từ vựng thường là lỗi đầu tiên xuất hiện trong pipeline DSL. Nếu lexer không mô tả rõ lỗi và không có chiến lược phục hồi phù hợp, parser có thể nhận một token stream sai lệch, tạo ra nhiều lỗi dây chuyền hoặc dừng quá sớm.
+Lexical errors are often the first errors to appear in a DSL pipeline. If the lexer does not describe errors clearly and lacks a suitable recovery strategy, the parser may receive a distorted token stream, producing many cascading errors or stopping too early.
 
-Một cơ chế xử lý tốt cần:
+A good handling mechanism needs to:
 
-- Xác định chính xác vị trí ký tự gây lỗi hoặc vùng token không hoàn chỉnh.
-- Nêu nguyên nhân bằng thuật ngữ mà người viết DSL hiểu.
-- Phân biệt lỗi thật với cảnh báo hoặc cú pháp chưa hoàn chỉnh khi đang gõ.
-- Quy định lexer dừng hay tiếp tục sau lỗi.
-- Cung cấp token lỗi hoặc thông tin phục hồi để parser có thể tiếp tục khi phù hợp.
-- Giữ source location để editor đánh dấu đúng đoạn văn bản.
-- Tránh làm lộ nội dung nhạy cảm trong diagnostics hoặc log.
-- Bảo đảm lexer không treo hoặc tiêu thụ tài nguyên bất thường với input lỗi.
+- Pinpoint the exact character location causing the error or the incomplete token span.
+- State the cause in terminology understood by the DSL author.
+- Distinguish real errors from warnings or incomplete syntax while typing.
+- Specify whether the lexer stops or continues after an error.
+- Provide an error token or recovery information so the parser can continue when appropriate.
+- Preserve source locations so the editor highlights the correct text span.
+- Avoid exposing sensitive content in diagnostics or logs.
+- Ensure the lexer does not hang or consume excessive resources on malformed input.
 
-Trong môi trường CLI hoặc compiler, lexer có thể dừng khi gặp lỗi nghiêm trọng. Trong editor, việc tiếp tục phân tích phần còn lại thường hữu ích hơn vì người dùng cần thấy nhiều lỗi cùng lúc và vẫn sử dụng được code completion.
+In a CLI or compiler environment, the lexer may stop on severe errors. In an editor, continuing to analyze the remainder is often more useful because users need to see multiple errors at once and still use code completion.
 
-## 3. Các nhóm lỗi từ vựng thường gặp
+## 3. Common categories of lexical errors
 
-### 3.1. Ký tự không hợp lệ
+### 3.1. Invalid character
 
-Lỗi này xảy ra khi một ký tự không bắt đầu được bất kỳ token nào tại vị trí hiện tại.
+This error occurs when a character cannot start any token at the current position.
 
-Ví dụ, nếu DSL không hỗ trợ ký hiệu @:
+For example, if the DSL does not support the `@` symbol:
 
 ~~~text
 discount = price @ rate
 ~~~
 
-Lexer có thể phát:
+The lexer may emit:
 
 ~~~text
 LEX-CHAR-001: Unexpected character '@'
 ~~~
 
-Cần phân biệt ký tự không hợp lệ với ký tự hợp lệ nhưng nằm sai vị trí. Ví dụ dấu đóng ngoặc có thể là token hợp lệ, nhưng nếu không có dấu mở tương ứng thì parser mới là thành phần phát hiện lỗi cấu trúc.
+An invalid character should be distinguished from a valid character in the wrong position. For instance, a closing parenthesis may be a valid token, yet if there is no matching opening parenthesis, the parser is responsible for detecting the structural error.
 
-### 3.2. String literal chưa đóng
+### 3.2. Unterminated string literal
 
-Một string chưa đóng xảy ra khi lexer gặp dấu mở chuỗi nhưng không tìm thấy dấu đóng theo quy tắc.
+An unterminated string occurs when the lexer encounters an opening quote but does not find a closing quote according to the rules.
 
 ~~~text
 title = "Monthly report
 ~~~
 
-Các trường hợp cần xem xét:
+Cases to consider:
 
-- Hết dòng trước khi đóng chuỗi, nếu DSL cấm newline trong string.
-- Hết file trước khi đóng chuỗi.
-- Dấu nháy đóng bị escape nên không kết thúc string.
-- String nhiều dòng chưa kết thúc.
-- Dấu phân cách mở và đóng không khớp.
+- Reaching end of line before closing the string, if the DSL forbids newlines in strings.
+- Reaching end of file before closing the string.
+- The closing quote is escaped and thus does not terminate the string.
+- An unterminated multiline string.
+- Mismatched opening and closing delimiters.
 
-Diagnostic nên chỉ vị trí bắt đầu string hoặc vị trí cuối cùng lexer còn có thể chờ ký tự đóng.
+The diagnostic should point to the start of the string or the last position where the lexer could still expect the closing character.
 
-### 3.3. Escape sequence không hợp lệ
+### 3.3. Invalid escape sequence
 
-Nếu DSL hỗ trợ escape trong string, lexer hoặc bước giải mã literal cần kiểm tra các chuỗi escape được phép.
+If the DSL supports escapes inside strings, the lexer or literal-decoding step needs to validate allowed escape sequences.
 
-Ví dụ hợp lệ tùy DSL:
+Valid examples depending on the DSL:
 
 ~~~text
 "line one\nline two"
@@ -100,39 +100,39 @@ Ví dụ hợp lệ tùy DSL:
 "folder\\file"
 ~~~
 
-Ví dụ sai nếu DSL chỉ cho phép các escape newline, tab, quote và backslash:
+Invalid example if the DSL only allows newline, tab, quote, and backslash escapes:
 
 ~~~text
 message = "Hello\q"
 ~~~
 
-Lexer cần xác định escape không hợp lệ có làm token lỗi hay phát string token kèm diagnostic. Không nên âm thầm bỏ dấu backslash hoặc tự diễn giải thành ký tự khác vì điều đó có thể thay đổi dữ liệu người dùng.
+The lexer needs to decide whether an invalid escape produces an error token or emits a string token accompanied by a diagnostic. It should not silently strip the backslash or interpret it as another character because that can alter user data.
 
-### 3.4. Comment chưa đóng
+### 3.4. Unterminated comment
 
-Với comment nhiều dòng:
+For multiline comments:
 
 ~~~text
 /*
   temporary rule
 ~~~
 
-nếu không có dấu đóng trước EOF, lexer cần phát lỗi comment chưa kết thúc.
+if there is no closing delimiter before EOF, the lexer needs to emit an unterminated comment error.
 
-Một DSL cần xác định comment có được lồng nhau không. Nếu không hỗ trợ nesting, chuỗi mở comment xuất hiện bên trong comment không tạo thêm mức lồng. Nếu có hỗ trợ, lexer cần theo dõi độ sâu comment và giới hạn độ sâu để tránh input độc hại gây tiêu thụ tài nguyên quá mức.
+A DSL must specify whether comments can be nested. If nesting is not supported, a comment-opening sequence inside a comment does not add a nesting level. If nesting is supported, the lexer must track comment depth and enforce a depth limit to prevent malicious input from consuming excessive resources.
 
-### 3.5. Number literal sai định dạng
+### 3.5. Malformed number literal
 
-Một literal số có thể sai do:
+A number literal may be malformed due to:
 
-- Có nhiều dấu thập phân.
-- Thiếu chữ số ở một phía của dấu thập phân theo grammar.
-- Exponent không có chữ số.
-- Dấu phân cách chữ số đặt sai vị trí.
-- Hậu tố đơn vị không được hỗ trợ.
-- Ký tự chữ xuất hiện liền sau số mà không có quy tắc phân tách.
+- Multiple decimal points.
+- Missing digits on one side of the decimal point according to the grammar.
+- An exponent with no digits.
+- Misplaced digit separators.
+- Unsupported unit suffix.
+- Alphabetic characters immediately following a number without a separation rule.
 
-Ví dụ:
+Examples:
 
 ~~~text
 1.2.3
@@ -140,86 +140,86 @@ Ví dụ:
 12__000
 ~~~
 
-Cần xác định ranh giới giữa lỗi từ vựng và lỗi chuyển đổi giá trị. Chuỗi số rất lớn có thể khớp grammar số nguyên nhưng vượt miền của kiểu số đích. Lexer có thể tạo NUMBER token hợp lệ, còn bước chuyển literal sang giá trị hoặc type checking phát lỗi overflow. Tài liệu nên nêu rõ giai đoạn chịu trách nhiệm.
+The boundary between lexical errors and value-conversion errors must be defined. A very large digit sequence may match the integer grammar yet exceed the range of the target numeric type. The lexer can produce a valid NUMBER token, while literal conversion or type checking emits an overflow error. The documentation should state which phase is responsible.
 
-### 3.6. Identifier không hợp lệ
+### 3.6. Invalid identifier
 
-Nếu identifier chỉ được bắt đầu bằng chữ cái hoặc dấu gạch dưới, tên sau có thể không hợp lệ:
+If identifiers may only start with a letter or underscore, the following name may be invalid:
 
 ~~~text
 2customer = "An"
 ~~~
 
-Tuy nhiên, lexer có thể phát NUMBER 2 rồi IDENTIFIER customer; việc hai token xuất hiện liền nhau không nhất thiết là lexical error. Parser có thể báo lỗi vì cấu trúc khai báo không mong đợi hai token đó.
+However, the lexer might emit NUMBER `2` followed by IDENTIFIER `customer`; two adjacent tokens are not necessarily a lexical error. The parser can report an error because the declaration construct does not expect those two tokens.
 
-Đặc tả cần phân biệt:
-- Ký tự không được phép xuất hiện trong identifier.
-- Identifier bắt đầu bằng ký tự không được phép.
-- Một chuỗi bị tách thành nhiều token hợp lệ nhưng không phù hợp grammar.
-- Tên hợp lệ về từ vựng nhưng trùng keyword hoặc không được phép trong context.
+The specification should distinguish:
+- Characters disallowed inside an identifier.
+- Identifiers starting with a disallowed character.
+- A sequence split into multiple valid tokens that do not fit the grammar.
+- A lexically valid name that collides with a keyword or is disallowed in context.
 
-### 3.7. Ký tự Unicode hoặc encoding không hợp lệ
+### 3.7. Invalid Unicode characters or encoding
 
-Nguồn DSL có thể chứa ký tự Unicode không hợp lệ do lỗi giải mã, ký tự điều khiển bị cấm hoặc ký tự không thuộc tập identifier được hỗ trợ.
+DSL source may contain invalid Unicode characters due to decoding errors, forbidden control characters, or characters outside the supported identifier set.
 
-Cần phân biệt lỗi decoding ở bước đọc file với lỗi lexical trên chuỗi ký tự đã giải mã. Nếu byte sequence không hợp lệ theo UTF-8, lexer chưa thể nhận được ký tự Unicode tương ứng.
+Decoding errors while reading the file must be distinguished from lexical errors on the decoded character stream. If a byte sequence is invalid UTF-8, the lexer cannot yet receive a corresponding Unicode character.
 
-Nếu DSL hỗ trợ Unicode identifiers, cần quy định tập ký tự bắt đầu và tiếp tục, normalization và cách xử lý ký tự đồng hình. Không nên tự động loại bỏ ký tự lạ vì điều đó có thể khiến chương trình được hiểu khác với văn bản người dùng nhập.
+If the DSL supports Unicode identifiers, the start and continuation character sets, normalization, and homoglyph handling must be specified. Unrecognized characters should not be silently stripped, as that can cause the program to be interpreted differently from the text the user entered.
 
-### 3.8. Token không hoàn chỉnh khi người dùng đang gõ
+### 3.8. Incomplete tokens while the user is typing
 
-Trong editor, người dùng thường tạm thời để lại văn bản chưa hoàn chỉnh:
+In an editor, users often temporarily leave incomplete text:
 
 ~~~text
 message = "
 count = 1e
 ~~~
 
-Đây có thể là trạng thái đang nhập thay vì lỗi cần hiển thị nổi bật. Lexer phục vụ editor có thể phát trạng thái incomplete token hoặc diagnostic có severity thấp, rồi cập nhật khi người dùng nhập tiếp.
+This may represent an in-progress typing state rather than an error requiring prominent display. An editor-oriented lexer can emit an incomplete-token state or a low-severity diagnostic, then update as the user continues typing.
 
-Cần phân biệt chế độ phân tích file hoàn chỉnh với chế độ phân tích văn bản đang chỉnh sửa.
+Complete-file analysis mode should be distinguished from editing-in-progress analysis mode.
 
-## 4. Xác định ranh giới lỗi: lexer, parser hay semantic analyzer?
+## 4. Determining the error boundary: lexer, parser, or semantic analyzer?
 
-Một lỗi có thể trông giống lỗi từ vựng nhưng thuộc giai đoạn khác. Hãy xét các ví dụ:
+An error can look like a lexical error while belonging to another phase. Consider these examples:
 
-| Đầu vào | Phân loại thường gặp | Lý do |
+| Input | Common classification | Reason |
 |---|---|---|
-| value = 10 @ 2 | Lexical | @ không có token hợp lệ |
-| value = "open | Lexical | String không được đóng |
-| value = 10 + | Syntax | Các token hợp lệ nhưng thiếu toán hạng |
-| ) | Syntax | Dấu đóng là token hợp lệ nhưng không có cấu trúc tương ứng |
-| unknown = 1 | Semantic, tùy quy tắc khai báo | Tên có thể hợp lệ nhưng chưa được khai báo |
-| age + "old" | Type/semantic | Token và grammar có thể hợp lệ nhưng kiểu không tương thích |
-| Số nguyên vượt miền kiểu | Literal conversion hoặc semantic | Pattern số hợp lệ nhưng giá trị có thể vượt miền kiểu |
+| `value = 10 @ 2` | Lexical | `@` has no valid token |
+| `value = "open` | Lexical | String is unterminated |
+| `value = 10 +` | Syntax | Tokens are valid, but an operand is missing |
+| `)` | Syntax | Closing parenthesis is a valid token, but has no matching construct |
+| `unknown = 1` | Semantic, depending on declaration rules | Name may be valid but undeclared |
+| `age + "old"` | Type/semantic | Tokens and grammar may be valid, but types are incompatible |
+| Integer exceeding type range | Literal conversion or semantic | Numeric pattern is valid, but value may exceed type bounds |
 
-Không phải mọi DSL đều phân chia các giai đoạn giống nhau. Điều quan trọng là đặc tả và implementation thống nhất về nơi phát hiện, loại diagnostic và khả năng phục hồi.
+Not every DSL divides phases identically. What matters is that the specification and implementation agree on where detection happens, the diagnostic kind, and recovery behavior.
 
-### 4.1. Nguyên tắc phân loại
+### 4.1. Classification principles
 
-- Nếu không thể tạo token theo lexical specification, lexer phát lỗi từ vựng.
-- Nếu các token hợp lệ nhưng không khớp grammar, parser phát lỗi cú pháp.
-- Nếu cấu trúc hợp lệ nhưng tham chiếu, kiểu hoặc ràng buộc không hợp lệ, semantic/model validator phát lỗi tương ứng.
-- Nếu hành vi chỉ thất bại khi thực thi, runtime phát runtime error.
+- If no token can be formed under the lexical specification, the lexer emits a lexical error.
+- If the tokens are valid but do not match the grammar, the parser emits a syntax error.
+- If the structure is valid but references, types, or constraints are invalid, the semantic/model validator emits the corresponding error.
+- If behavior only fails during execution, the runtime emits a runtime error.
 
-### 4.2. Tránh báo lỗi dây chuyền
+### 4.2. Avoiding cascading errors
 
-Một lỗi từ vựng có thể làm parser nhìn thấy chuỗi token thiếu hoặc sai. Ví dụ string chưa đóng có thể khiến mọi ký tự phía sau bị xem là nội dung string. Lexer nên phát lỗi chính tại vị trí bắt đầu string hoặc nơi phát hiện thiếu dấu đóng; parser không nên tạo hàng chục lỗi phụ gây nhiễu.
+A lexical error can cause the parser to see a missing or corrupted token stream. For example, an unterminated string can cause all subsequent characters to be treated as string contents. The lexer should emit the primary error at the string start or where the missing closing delimiter is detected; the parser should not generate dozens of noisy secondary errors.
 
-Một diagnostic có thể đánh dấu là lỗi gốc (*primary error*), còn những lỗi phát sinh do phục hồi có thể được giảm severity hoặc ẩn nếu chúng không giúp người dùng sửa lỗi.
+A diagnostic can be marked as a *primary error*, while errors produced during recovery can have reduced severity or be suppressed if they do not help the user fix the error.
 
-## 5. Quy trình phát hiện lỗi từ vựng
+## 5. Lexical error detection workflow
 
-Lexer có thể kiểm tra lỗi ngay trong lúc quét token. Một quy trình khái quát:
+The lexer can check for errors while scanning tokens. A general workflow:
 
-1. Xác định trạng thái lexical hiện tại.
-2. Kiểm tra ký tự đầu vào có thể bắt đầu token nào.
-3. Thử nhận diện token theo quy tắc longest match và ưu tiên.
-4. Nếu nhận diện được, tiêu thụ ký tự và tạo token.
-5. Nếu nhận diện không được, xác định lỗi cụ thể thay vì chỉ trả một lỗi chung.
-6. Ghi source span và diagnostic.
-7. Áp dụng chiến lược phục hồi đã định nghĩa.
-8. Tiếp tục đến EOF hoặc dừng theo chính sách.
+1. Determine the current lexical state.
+2. Check which tokens the input character can start.
+3. Attempt token recognition using longest-match and priority rules.
+4. If recognized, consume characters and produce the token.
+5. If not recognized, identify the specific error instead of returning only a generic error.
+6. Record the source span and diagnostic.
+7. Apply the defined recovery strategy.
+8. Continue to EOF or stop according to policy.
 
 Pseudocode:
 
@@ -246,49 +246,49 @@ function scanNextToken():
     return ERROR_TOKEN(badChar, startLocation)
 ~~~
 
-Đây là pseudocode minh họa. Lexer thực tế cần tránh lặp vô hạn: khi không nhận diện được token, nó phải tiêu thụ ít nhất một đơn vị đầu vào hoặc kết thúc. Nếu không, cùng ký tự lỗi có thể bị xử lý lặp lại mãi.
+This is illustrative pseudocode. A real lexer must avoid infinite loops: when no token is recognized, it must consume at least one unit of input or terminate. Otherwise, the same erroneous character could be processed repeatedly forever.
 
-## 6. Vị trí nguồn và source span
+## 6. Source location and source span
 
-Thông báo lỗi chỉ hữu ích khi chỉ đúng đoạn văn bản.
+An error message is only useful when it points to the right text segment.
 
-### 6.1. Start và end offset
+### 6.1. Start and end offsets
 
-Mỗi token và diagnostic nên có offset bắt đầu và kết thúc. Quy ước có thể dùng khoảng nửa mở [start, end): start được tính, end không được tính. Cách này giúp độ dài vùng là end trừ start và thuận tiện cho thao tác chọn văn bản.
+Each token and diagnostic should have start and end offsets. A common convention uses a half-open interval `[start, end)`: `start` is inclusive, `end` is exclusive. This makes the span length equal to `end - start` and convenient for text-selection operations.
 
-Ví dụ:
+Example:
 
 ~~~text
 total = 10 @ 2
            ^
-           lỗi tại ký tự @
+           error at character @
 ~~~
 
-Nếu offset của @ là 11, vùng lỗi có thể là [11, 12).
+If the offset of `@` is 11, the error span can be `[11, 12)`.
 
-### 6.2. Dòng và cột
+### 6.2. Line and column
 
-Editor thường hiển thị vị trí theo dòng và cột. Lexer cần xử lý đúng:
+Editors usually display positions by line and column. The lexer must properly handle:
 - LF.
 - CRLF.
-- CR nếu được hỗ trợ.
+- CR if supported.
 - Tab.
-- Ký tự Unicode ngoài BMP.
-- Ký tự kết hợp dấu.
+- Unicode characters outside the BMP.
+- Combining diacritical marks.
 
-Cột có thể được tính theo byte, UTF-16 code unit, Unicode code point hoặc tab-expanded display column. Các hệ thống tích hợp editor phải thống nhất đơn vị hoặc chuyển đổi chính xác.
+Columns may be counted by bytes, UTF-16 code units, Unicode code points, or tab-expanded display columns. Systems integrating with an editor must agree on the unit or convert accurately.
 
-### 6.3. Vị trí lỗi khi token chưa hoàn chỉnh
+### 6.3. Error location for incomplete tokens
 
-Với string chưa đóng, có thể đánh dấu từ dấu mở đến EOF hoặc đến cuối dòng theo quy tắc DSL. Với escape sai, nên đánh dấu chính escape sequence. Với ký tự không hợp lệ đơn lẻ, đánh dấu đúng ký tự đó.
+For an unterminated string, the span can cover from the opening quote to EOF or to the end of the line per the DSL rules. For an invalid escape, the span should highlight the escape sequence itself. For a single invalid character, highlight that exact character.
 
-Không nên chỉ báo dòng 1 cột 1 cho mọi lỗi. Source span chính xác giúp người dùng sửa nhanh và hỗ trợ code action.
+Do not report line 1, column 1 for every error. Accurate source spans help users fix issues quickly and enable code actions.
 
-## 7. Thiết kế diagnostic cho lỗi từ vựng
+## 7. Designing diagnostics for lexical errors
 
-Một diagnostic nên có cấu trúc ổn định thay vì chỉ là chuỗi thông báo.
+A diagnostic should have a stable structure rather than being just a message string.
 
-Ví dụ mô hình:
+Example model:
 
 ~~~text
 Diagnostic {
@@ -305,46 +305,46 @@ Diagnostic {
 }
 ~~~
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Code | Mã lỗi ổn định để tài liệu, test và công cụ tham chiếu |
-| Severity | Error, warning, info hoặc hint |
-| Message | Giải thích ngắn gọn nguyên nhân |
-| Source | File hoặc tài liệu phát sinh lỗi |
-| Range | Vị trí bắt đầu và kết thúc |
-| Related information | Vị trí liên quan, ví dụ dấu mở string |
-| Suggested fix | Gợi ý sửa an toàn nếu có |
-| Phase | Lexing, parsing hoặc giai đoạn khác |
-| Recovery data | Thông tin nội bộ cho parser/editor nếu cần |
+| Code | Stable error code for docs, tests, and tooling references |
+| Severity | Error, warning, info, or hint |
+| Message | Concise explanation of the cause |
+| Source | File or document where the error occurred |
+| Range | Start and end positions |
+| Related information | Related locations, such as the string opening quote |
+| Suggested fix | Safe fix suggestion if available |
+| Phase | Lexing, parsing, or another phase |
+| Recovery data | Internal information for parser/editor if needed |
 
-### 7.1. Mã lỗi ổn định
+### 7.1. Stable error codes
 
-Một dự án có thể dùng bảng mã:
+A project can use a code table:
 
-| Mã | Ý nghĩa |
+| Code | Meaning |
 |---|---|
-| LEX-CHAR-001 | Ký tự không hợp lệ |
-| LEX-STRING-001 | String chưa đóng |
-| LEX-ESCAPE-001 | Escape sequence không hợp lệ |
-| LEX-COMMENT-001 | Comment nhiều dòng chưa đóng |
-| LEX-NUMBER-001 | Number literal sai định dạng |
-| LEX-IDENT-001 | Identifier không hợp lệ |
-| LEX-UNICODE-001 | Ký tự Unicode không được phép |
-| LEX-LIMIT-001 | Token vượt giới hạn được hỗ trợ |
+| LEX-CHAR-001 | Invalid character |
+| LEX-STRING-001 | Unterminated string |
+| LEX-ESCAPE-001 | Invalid escape sequence |
+| LEX-COMMENT-001 | Unterminated multiline comment |
+| LEX-NUMBER-001 | Malformed number literal |
+| LEX-IDENT-001 | Invalid identifier |
+| LEX-UNICODE-001 | Disallowed Unicode character |
+| LEX-LIMIT-001 | Token exceeds supported limit |
 
-Mã là ví dụ minh họa; dự án cần quản lý danh mục mã để không tái sử dụng cùng mã cho các ý nghĩa khác nhau.
+These codes are illustrative examples; the project must manage its code catalog so the same code is not reused for different meanings.
 
-### 7.2. Message hữu ích
+### 7.2. Helpful messages
 
-Thông báo tốt nên nêu:
-- Điều gì sai.
-- Sai ở đâu.
-- Vì sao bị từ chối.
-- Cách sửa có khả năng đúng.
+A good message should state:
+- What is wrong.
+- Where it is wrong.
+- Why it was rejected.
+- A likely fix.
 
-Ví dụ:
+Example:
 
 ~~~text
 rules.dsl:4:12: error LEX-ESCAPE-001
@@ -352,45 +352,45 @@ Unsupported escape sequence "\q".
 Use one of the supported escapes: \n, \t, \", or \\.
 ~~~
 
-Thông báo chỉ nên liệt kê các escape thực sự được DSL hỗ trợ. Không nên đưa gợi ý phỏng đoán nếu chưa đủ thông tin.
+The message should list only escapes actually supported by the DSL. It should not make speculative suggestions when there is insufficient information.
 
-### 7.3. Ngôn ngữ và tính ổn định của message
+### 7.3. Language and message stability
 
-Mã lỗi có thể ổn định xuyên phiên bản, còn message có thể được bản địa hóa hoặc điều chỉnh. Test tự động nên ưu tiên kiểm tra mã, severity và range; tránh phụ thuộc toàn bộ vào câu chữ nếu thông điệp có thể được dịch.
+Error codes can remain stable across versions, while messages can be localized or refined. Automated tests should prefer checking code, severity, and range, avoiding full reliance on exact wording if messages may be translated.
 
-## 8. Chiến lược phục hồi sau lỗi
+## 8. Error recovery strategies
 
-Phục hồi (*error recovery*) quyết định lexer làm gì sau khi phát hiện lỗi. Mục tiêu là giúp các bước sau tiếp tục phân tích đủ để đưa ra thông tin hữu ích mà không giả vờ rằng input đã hợp lệ.
+*Error recovery* determines what the lexer does after detecting an error. The goal is to let subsequent steps continue analyzing enough to provide useful information without pretending the input is valid.
 
-### 8.1. Dừng ngay
+### 8.1. Stop immediately
 
-Lexer dừng tại lỗi đầu tiên và trả về diagnostics. Cách này đơn giản, phù hợp với compiler hoặc pipeline không cần tiếp tục khi source đã sai.
+The lexer stops at the first error and returns diagnostics. This is simple and suitable for compilers or pipelines that should not continue when source is invalid.
 
-Ưu điểm:
-- Dễ kiểm soát.
-- Không tạo token giả.
-- Tránh lỗi phụ từ token stream sai lệch.
+Pros:
+- Easy to control.
+- Does not generate spurious tokens.
+- Avoids secondary errors from a distorted token stream.
 
-Hạn chế:
-- Người dùng phải sửa từng lỗi theo nhiều lượt.
-- Editor khó cung cấp nhiều diagnostics cùng lúc.
+Cons:
+- Users must fix errors one by one across multiple passes.
+- Editors struggle to provide multiple diagnostics at once.
 
-### 8.2. Bỏ qua ký tự lỗi
+### 8.2. Skip the erroneous character
 
-Lexer phát diagnostic rồi tiêu thụ ký tự gây lỗi để tiếp tục.
+The lexer emits a diagnostic and consumes the offending character to continue.
 
-Ví dụ:
+Example:
 
 ~~~text
 total = 10 @ 2
 next = 5
 ~~~
 
-Lexer có thể bỏ qua @ rồi tiếp tục quét 2 và dòng tiếp theo. Cách này giúp phát hiện lỗi khác phía sau, nhưng token stream đã phục hồi có thể không phản ánh chính xác ý định ban đầu.
+The lexer can skip `@` and continue scanning `2` and the next line. This helps detect subsequent errors, though the recovered token stream may not accurately reflect the original intent.
 
-### 8.3. Phát ERROR token
+### 8.3. Emit an ERROR token
 
-Lexer có thể tạo token đặc biệt ERROR chứa lexeme và source span:
+The lexer can produce a special `ERROR` token containing the lexeme and source span:
 
 ~~~text
 IDENTIFIER("total")
@@ -400,115 +400,115 @@ ERROR("@")
 NUMBER("2")
 ~~~
 
-Parser có thể nhận biết token lỗi và tiếp tục theo chiến lược của nó. Cách này giữ vị trí lỗi trong token stream và tránh làm parser nhầm ký tự đó là một token hợp lệ.
+The parser can recognize the error token and continue according to its strategy. This preserves the error position in the token stream and prevents the parser from mistaking that character for a valid token.
 
-### 8.4. Đồng bộ tại ranh giới
+### 8.4. Synchronize at boundaries
 
-Với một số lỗi, lexer có thể bỏ qua input đến một ranh giới phù hợp:
-- Cuối dòng.
-- Dấu chấm phẩy.
-- Dấu đóng block.
-- Ký hiệu kết thúc string hoặc comment.
-- Token bắt đầu construct mới.
+For certain errors, the lexer can skip input up to a suitable boundary:
+- End of line.
+- Semicolon.
+- Block closing delimiter.
+- String or comment terminator.
+- Token starting a new construct.
 
-Không có một ranh giới chung cho mọi lỗi. Ví dụ, với string chưa đóng, nếu DSL cấm newline trong string, có thể đồng bộ tại newline. Nếu string nhiều dòng được phép, newline không phải điểm đồng bộ an toàn.
+There is no single boundary for all errors. For example, with an unterminated string, if the DSL forbids newlines in strings, synchronization at newline is possible. If multiline strings are allowed, newline is not a safe synchronization point.
 
-### 8.5. Phục hồi theo lexical mode
+### 8.5. Recovery by lexical mode
 
-Khi lỗi xảy ra bên trong string hoặc comment, lexer cần biết cách thoát mode:
-- String chưa đóng: có thể kết thúc tại newline hoặc EOF.
-- Comment chưa đóng: có thể giữ mode đến EOF rồi phát một diagnostic.
-- Interpolation lỗi: có thể tìm dấu đóng interpolation nếu quy tắc cho phép.
-- Escape lỗi: tiêu thụ escape sai như một đơn vị và tiếp tục bên trong string.
+When an error occurs inside a string or comment, the lexer needs to know how to exit the mode:
+- Unterminated string: can terminate at newline or EOF.
+- Unterminated comment: can remain in comment mode until EOF and emit a single diagnostic.
+- Invalid interpolation: can search for the interpolation closing delimiter if rules allow.
+- Invalid escape: consume the invalid escape as one unit and continue inside the string.
 
-Phục hồi phải nhất quán với grammar và không làm mất quá nhiều phần source hợp lệ.
+Recovery must be consistent with the grammar and not discard too much valid source.
 
-## 9. Lỗi từ vựng trong editor và trong compiler
+## 9. Lexical errors in editors vs. compilers
 
-### 9.1. Chế độ compiler hoặc CLI
+### 9.1. Compiler or CLI mode
 
-Trong compiler, đầu vào thường được xem là tài liệu hoàn chỉnh. Lexer có thể:
-- Phát diagnostics.
-- Tiếp tục để thu thập nhiều lỗi nếu recovery an toàn.
-- Trả trạng thái thất bại để ngăn compile hoặc execution.
-- Không cho chạy chương trình nếu lexical errors chưa được giải quyết.
+In a compiler, input is usually treated as a complete document. The lexer can:
+- Emit diagnostics.
+- Continue to collect multiple errors if recovery is safe.
+- Return a failure status to prevent compilation or execution.
+- Disallow running the program while lexical errors remain unresolved.
 
-### 9.2. Chế độ editor
+### 9.2. Editor mode
 
-Editor thường phân tích source đang nhập dở. Các trạng thái sau có thể là tạm thời:
-- Dấu mở string chưa có dấu đóng.
-- Identifier đang được gõ.
-- Số mới có phần exponent chưa hoàn chỉnh.
-- Comment đang mở.
-- Dấu ngoặc chưa cân bằng.
+Editors frequently analyze source being typed mid-edit. The following states may be temporary:
+- Opening string quote without closing quote yet.
+- Identifier currently being typed.
+- Number with an incomplete exponent.
+- Open comment.
+- Unbalanced parentheses or braces.
 
-Lexer/editor integration có thể đánh dấu diagnostic là provisional hoặc giảm severity cho đến khi người dùng hoàn tất token. Tuy nhiên, khi lưu hoặc compile, quy tắc của tài liệu hoàn chỉnh vẫn phải được áp dụng.
+Lexer/editor integration can mark diagnostics as provisional or lower severity until the user finishes the token. However, when saving or compiling, complete-document rules must still apply.
 
 ### 9.3. Incremental lexing
 
-Khi người dùng sửa một vùng, lexer incremental chỉ cần quét lại phần bị ảnh hưởng và tiếp tục cho đến khi trạng thái lexical ổn định. Một thay đổi nhỏ có thể ảnh hưởng nhiều ký tự sau đó: thêm dấu mở string ở đầu dòng có thể khiến phần còn lại của file được xem là string.
+When a user edits a region, an incremental lexer only needs to re-scan the affected area and continue until the lexical state stabilizes. A small edit can affect many later characters: adding an opening quote at the start of a line can cause the rest of the file to be treated as a string.
 
-Vì vậy, cache token cần gắn với trạng thái đầu vào và trạng thái đầu ra tại các điểm kiểm tra. Nếu trạng thái thay đổi, phải vô hiệu hóa vùng token phụ thuộc, không chỉ thay token nằm đúng vị trí con trỏ.
+Therefore, token caches must attach input and output states at checkpoints. If the state changes, dependent token regions must be invalidated, not just the token directly under the cursor.
 
-## 10. Unicode và các lỗi hiển thị khó nhận biết
+## 10. Unicode and hard-to-spot display errors
 
-### 10.1. Ký tự đồng hình
+### 10.1. Homoglyphs
 
-Hai ký tự từ bảng chữ cái khác nhau có thể trông giống nhau. Ví dụ chữ Latin a và ký tự tương tự trong bảng chữ cái khác có thể được nhìn gần như giống nhau nhưng có code point khác.
+Two characters from different scripts can look identical. For example, Latin `a` and a similar character in another alphabet may appear nearly indistinguishable while having different code points.
 
-Nếu DSL cho phép Unicode identifier, lexer và công cụ nên cân nhắc cảnh báo ký tự đồng hình trong tên quan trọng. Không nên tự động gộp mọi ký tự giống hình dạng vì có thể làm thay đổi tên hợp lệ của người dùng.
+If the DSL allows Unicode identifiers, the lexer and tooling should consider warning on homoglyphs in important names. They should not automatically merge visually similar characters because doing so could alter valid user names.
 
 ### 10.2. Normalization
 
-Một chữ có dấu có thể được biểu diễn bằng một code point dựng sẵn hoặc một chuỗi gồm chữ cái và dấu kết hợp. Nếu DSL so sánh tên theo chuỗi thô, hai cách viết có thể khác nhau dù hiển thị tương tự.
+An accented letter can be represented by a precomposed code point or by a base letter plus combining mark. If the DSL compares names as raw strings, the two spellings may differ even though they display identically.
 
-Chính sách normalization như NFC cần được áp dụng nhất quán ở khai báo và tham chiếu. Lexer nên giữ lexeme gốc để hiển thị và source mapping; bước chuẩn hóa để so sánh cần tuân theo đặc tả ngôn ngữ.
+A normalization policy such as NFC should be applied consistently at declarations and references. The lexer should retain the original lexeme for display and source mapping; normalization for comparison must follow the language specification.
 
-### 10.3. Ký tự điều khiển và ký tự vô hình
+### 10.3. Control characters and invisible characters
 
-Một số ký tự không hiển thị hoặc điều khiển hướng văn bản có thể làm source khó review. DSL có thể từ chối chúng trong identifier hoặc phát warning. Diagnostic cần hiển thị cách nhận diện an toàn, chẳng hạn tên Unicode và code point, thay vì chỉ in một ký tự vô hình.
+Some non-printing characters or bidirectional text controls can make source hard to review. The DSL can reject them in identifiers or emit warnings. Diagnostics should display them in an identifiable way, such as Unicode name and code point, rather than printing an invisible character.
 
-### 10.4. Byte sequence không hợp lệ
+### 10.4. Invalid byte sequences
 
-Lỗi UTF-8 hoặc encoding khác thường được phát hiện ở bước đọc/giải mã source, trước lexer. Hệ thống nên phân biệt:
-- File không giải mã được.
-- Source đã giải mã nhưng chứa code point bị DSL cấm.
-- Code point hợp lệ nhưng không được phép trong loại token đang quét.
+UTF-8 or other encoding errors are typically detected during source reading/decoding, prior to the lexer. The system should distinguish:
+- File cannot be decoded.
+- Decoded source contains a code point forbidden by the DSL.
+- Valid code point disallowed in the token kind being scanned.
 
-Sự phân biệt này giúp thông báo lỗi phản ánh đúng nguyên nhân.
+This distinction ensures error messages reflect the true cause.
 
-## 11. Bảo mật và độ bền trước input lỗi
+## 11. Security and resilience against malformed input
 
-Lexer thường xử lý input do người dùng cung cấp. Vì vậy, lexical error handling cũng là một phần của độ an toàn hệ thống.
+Lexers often process user-supplied input. Therefore, lexical error handling is also part of system safety.
 
-Các điểm cần chú ý:
+Key considerations:
 
-- Giới hạn độ dài token, string, comment và identifier.
-- Giới hạn độ sâu của mode stack hoặc interpolation.
-- Tránh regex có backtracking bùng nổ.
-- Bảo đảm mọi nhánh lỗi đều tiêu thụ input hoặc kết thúc.
-- Không tạo vòng lặp vô hạn khi token pattern không khớp.
-- Không ghi toàn bộ source có thể chứa mật khẩu hoặc dữ liệu cá nhân vào log.
-- Giới hạn số diagnostics để input lỗi không tạo hàng triệu thông báo.
-- Tránh xây dựng message bằng cách nối trực tiếp dữ liệu không tin cậy mà không escape.
-- Xử lý đúng ký tự điều khiển và Unicode khó hiển thị.
-- Không tiếp tục thực thi chương trình khi lexical errors làm thay đổi cách diễn giải source.
+- Limit token, string, comment, and identifier lengths.
+- Limit nesting depth of mode stacks or interpolation.
+- Avoid regexes with catastrophic backtracking.
+- Ensure every error branch consumes input or terminates.
+- Never enter infinite loops when a token pattern fails to match.
+- Do not log full source that may contain passwords or personal data.
+- Limit the number of diagnostics so malformed input cannot generate millions of messages.
+- Avoid building messages by directly concatenating untrusted data without escaping.
+- Handle control characters and hard-to-display Unicode properly.
+- Do not proceed with program execution when lexical errors alter source interpretation.
 
 ### 11.1. Regex denial of service
 
-Một regex token pattern được viết thiếu cẩn thận có thể backtrack nhiều lần trên input đặc biệt. Khi lexer nhận source từ người dùng, một chuỗi được thiết kế để làm regex chạy rất lâu có thể gây từ chối dịch vụ.
+A carelessly written regex token pattern can backtrack many times on crafted input. When a lexer accepts user source, a string designed to make the regex run excessively long can cause denial of service.
 
-Có thể giảm rủi ro bằng cách dùng automaton tuyến tính, tránh nested quantifiers nguy hiểm, giới hạn độ dài input và đo hiệu năng với trường hợp xấu.
+Risk can be mitigated by using linear automata, avoiding dangerous nested quantifiers, bounding input length, and benchmarking worst-case inputs.
 
 ### 11.2. Diagnostic flooding
 
-Một ký tự lỗi có thể khiến lexer phát một diagnostic cho từng ký tự tiếp theo. Nên có giới hạn số lỗi, nhóm các lỗi liên tiếp hoặc dừng khi không còn khả năng phục hồi đáng tin cậy.
+A single bad character can cause the lexer to emit a diagnostic for every subsequent character. There should be an error cap, grouping of consecutive errors, or termination when reliable recovery is no longer possible.
 
-Giới hạn diagnostics không được âm thầm biến source thành hợp lệ. Kết quả vẫn phải mang trạng thái thất bại và chỉ rõ rằng số lỗi hiển thị đã bị giới hạn.
+Capping diagnostics must not silently turn source into valid input. The result must still carry a failed status and indicate that the displayed error count was truncated.
 
-## 12. Ví dụ xử lý lỗi trong lexer viết tay
+## 12. Error handling examples in a hand-written lexer
 
-Một lexer viết tay có thể dùng token lỗi và diagnostic:
+A hand-written lexer can use error tokens and diagnostics:
 
 ~~~java
 Token scanUnexpectedCharacter() {
@@ -532,9 +532,9 @@ Token scanUnexpectedCharacter() {
 }
 ~~~
 
-Hàm printable nên biểu diễn an toàn các ký tự không in được. Nếu ký tự có thể chứa dữ liệu nhạy cảm hoặc điều khiển terminal, không nên in nguyên văn mà cần escape.
+The `printable` function should safely represent non-printable characters. If the character could contain sensitive data or terminal control codes, it should be escaped rather than printed verbatim.
 
-Với string chưa đóng:
+For an unterminated string:
 
 ~~~java
 Token scanString() {
@@ -562,13 +562,13 @@ Token scanString() {
 }
 ~~~
 
-Đây là mã minh họa. Một triển khai thực tế cần xác định newline có được phép trong string hay không, xử lý CRLF, Unicode, escape, source span và chính sách phục hồi. Nếu string nhiều dòng được phép, điều kiện newline trong vòng lặp phải thay đổi.
+This is illustrative code. A real implementation must determine whether newlines are allowed in strings, handle CRLF, Unicode, escapes, source spans, and recovery policy. If multiline strings are permitted, the newline condition in the loop must change.
 
-## 13. Kiểm thử lỗi từ vựng
+## 13. Testing lexical errors
 
-Lexer cần có test riêng cho từng loại lỗi, cả vị trí và hành vi sau lỗi.
+The lexer needs dedicated tests for each error category, covering both location and post-error behavior.
 
-### 13.1. Kiểm thử ký tự không hợp lệ
+### 13.1. Testing invalid characters
 
 Input:
 
@@ -577,13 +577,13 @@ value = 10 @ 2
 next = 3
 ~~~
 
-Kết quả mong đợi:
-- Một diagnostic LEX-CHAR-001 tại ký tự @.
-- Token lỗi hoặc hành vi bỏ qua theo recovery policy.
-- Lexer tiếp tục đến dòng tiếp theo nếu chế độ recovery được bật.
-- Không phát lại cùng lỗi vô hạn.
+Expected result:
+- One `LEX-CHAR-001` diagnostic at character `@`.
+- Error token or skip behavior per recovery policy.
+- Lexer continues to the next line if recovery mode is enabled.
+- Does not emit the same error infinitely.
 
-### 13.2. Kiểm thử string chưa đóng
+### 13.2. Testing unterminated strings
 
 Input:
 
@@ -592,12 +592,12 @@ message = "unfinished
 next = 10
 ~~~
 
-Kết quả mong đợi phụ thuộc quy tắc string:
-- Nếu string không được qua dòng, lỗi tại dấu mở hoặc cuối dòng.
-- Nếu string nhiều dòng được phép, lỗi chỉ phát khi đến EOF mà chưa có dấu đóng.
-- Lexer phải khôi phục mode đúng theo chính sách.
+Expected result depends on string rules:
+- If strings cannot cross lines, error at opening quote or end of line.
+- If multiline strings are allowed, error only emitted when EOF is reached without a closing quote.
+- Lexer must restore mode properly according to policy.
 
-### 13.3. Kiểm thử escape
+### 13.3. Testing escapes
 
 Input:
 
@@ -605,28 +605,28 @@ Input:
 message = "bad\qescape"
 ~~~
 
-Kết quả mong đợi:
-- Diagnostic LEX-ESCAPE-001.
-- Range trỏ vào escape \q.
-- Các ký tự còn lại được xử lý theo quy tắc recovery đã công bố.
+Expected result:
+- Diagnostic `LEX-ESCAPE-001`.
+- Range pointing to the `\q` escape.
+- Remaining characters processed under the documented recovery rules.
 
-### 13.4. Kiểm thử number literal
+### 13.4. Testing number literals
 
-Các trường hợp nên có:
+Cases to include:
 
-| Input | Kết quả kỳ vọng |
+| Input | Expected result |
 |---|---|
-| 42 | Số nguyên hợp lệ |
-| 12.5 | Số thập phân hợp lệ nếu grammar hỗ trợ |
-| 1.2.3 | Lỗi định dạng hoặc token sequence dẫn đến syntax error theo lexical rule |
-| 4e+ | Exponent sai định dạng nếu exponent được hỗ trợ |
-| 1_000 | Hợp lệ nếu dấu phân cách số được cho phép |
-| 1__000 | Lỗi nếu không cho phép dấu phân cách liền nhau |
-| Số vượt miền kiểu | Literal conversion/type diagnostic nếu lexical pattern vẫn hợp lệ |
+| `42` | Valid integer |
+| `12.5` | Valid decimal if supported by grammar |
+| `1.2.3` | Malformed number error or token sequence leading to syntax error per lexical rule |
+| `4e+` | Malformed exponent if exponents are supported |
+| `1_000` | Valid if digit separators are allowed |
+| `1__000` | Error if consecutive separators are disallowed |
+| Out-of-range number | Literal conversion/type diagnostic if lexical pattern is still valid |
 
-Test cần phân biệt tokenization với việc chuyển lexeme thành giá trị có thể biểu diễn.
+Tests must distinguish tokenization from converting the lexeme into a representable value.
 
-### 13.5. Kiểm thử comment chưa đóng
+### 13.5. Testing unterminated comments
 
 Input:
 
@@ -635,72 +635,71 @@ Input:
 still in comment
 ~~~
 
-Kết quả mong đợi:
-- Diagnostic LEX-COMMENT-001 tại comment mở hoặc EOF.
-- Không phát token nội dung comment như code.
-- Lexer kết thúc hoặc phục hồi theo chính sách.
+Expected result:
+- Diagnostic `LEX-COMMENT-001` at comment open or EOF.
+- Do not emit comment contents as code tokens.
+- Lexer terminates or recovers per policy.
 
-### 13.6. Kiểm thử vị trí nguồn
+### 13.6. Testing source locations
 
-Dùng source có:
-- Nhiều dòng.
-- CRLF và LF.
-- Tab.
-- Ký tự tiếng Việt.
-- Ký tự ngoài BMP.
-- Dấu kết hợp Unicode.
+Use source containing:
+- Multiple lines.
+- CRLF and LF.
+- Tabs.
+- Vietnamese characters.
+- Non-BMP characters.
+- Unicode combining marks.
 
-Xác nhận offset, line, column và range tương thích với editor. Không chỉ kiểm tra message; vị trí sai có thể khiến người dùng sửa nhầm ký tự.
+Verify offsets, lines, columns, and ranges are compatible with the editor. Do not check only the message; wrong locations can cause users to edit the wrong character.
 
-### 13.7. Fuzz testing và property-based testing
+### 13.7. Fuzz testing and property-based testing
 
-Sinh input ngẫu nhiên gồm ký tự hợp lệ, ký tự lạ, dấu nháy, backslash, comment marker và Unicode. Các thuộc tính hữu ích:
+Generate random input mixing valid characters, unusual characters, quotes, backslashes, comment markers, and Unicode. Useful properties:
 
-- Lexer không crash.
-- Lexer không lặp vô hạn.
-- Cursor luôn tiến hoặc lexer kết thúc.
-- Mọi token có source span hợp lệ.
-- Số diagnostics không vượt giới hạn cấu hình.
-- EOF được phát đúng một lần nếu API quy định như vậy.
-- Chạy cùng input và cấu hình cho kết quả token/diagnostic xác định.
+- Lexer does not crash.
+- Lexer does not enter infinite loops.
+- Cursor always advances or the lexer terminates.
+- Every token has a valid source span.
+- Diagnostic count does not exceed configured limit.
+- EOF is emitted exactly once if required by the API.
+- Running with the same input and configuration yields deterministic tokens/diagnostics.
 
-## 14. Ví dụ bảng mã lỗi từ vựng
+## 14. Example lexical error code table
 
-Một dự án có thể duy trì bảng tham chiếu:
+A project can maintain a reference table:
 
-| Code | Tên lỗi | Nguyên nhân | Gợi ý |
+| Code | Error name | Cause | Suggestion |
 |---|---|---|---|
-| LEX-CHAR-001 | Unexpected character | Ký tự không có token tương ứng | Xóa hoặc thay bằng ký hiệu được hỗ trợ |
-| LEX-STRING-001 | Unterminated string | Thiếu dấu đóng chuỗi | Thêm dấu nháy đóng |
-| LEX-ESCAPE-001 | Invalid escape | Escape không thuộc tập cho phép | Dùng escape hợp lệ |
-| LEX-COMMENT-001 | Unterminated comment | Thiếu ký hiệu kết thúc comment | Đóng comment |
-| LEX-NUMBER-001 | Malformed number | Literal không khớp grammar số | Sửa dấu thập phân hoặc exponent |
-| LEX-IDENT-001 | Invalid identifier character | Ký tự không được phép trong identifier | Đổi tên hoặc dùng quoted identifier |
-| LEX-UNICODE-001 | Unsupported Unicode character | Code point bị cấm | Dùng ký tự được hỗ trợ |
-| LEX-LIMIT-001 | Token too long | Vượt giới hạn token | Rút ngắn token |
+| LEX-CHAR-001 | Unexpected character | Character has no matching token | Remove or replace with a supported symbol |
+| LEX-STRING-001 | Unterminated string | Missing closing quote | Add closing quote |
+| LEX-ESCAPE-001 | Invalid escape | Escape not in allowed set | Use a valid escape |
+| LEX-COMMENT-001 | Unterminated comment | Missing comment terminator | Close the comment |
+| LEX-NUMBER-001 | Malformed number | Literal does not match numeric grammar | Fix decimal point or exponent |
+| LEX-IDENT-001 | Invalid identifier character | Disallowed character in identifier | Rename or use a quoted identifier |
+| LEX-UNICODE-001 | Unsupported Unicode character | Forbidden code point | Use a supported character |
+| LEX-LIMIT-001 | Token too long | Token exceeds limit | Shorten the token |
 
-Mã và tên lỗi phải được quản lý tập trung để tài liệu, implementation, editor và test dùng cùng một định danh.
+Codes and error names must be centrally managed so documentation, implementation, editor, and tests use the same identifiers.
 
-## 15. Quy trình xử lý lỗi từ vựng
+## 15. Lexical error handling workflow
 
-Một quy trình có thể triển khai theo các bước:
+A workflow can be implemented in the following steps:
 
-1. **Định nghĩa lexical specification:** ghi rõ token hợp lệ, ký tự được phép, escape và lexical modes.
-2. **Lập danh mục lỗi:** phân loại ký tự lạ, literal sai, token chưa đóng, Unicode và giới hạn.
-3. **Xác định source coordinate:** chọn đơn vị offset và quy tắc line/column.
-4. **Thiết kế diagnostic:** mã lỗi, severity, message, range và related information.
-5. **Chọn recovery policy:** dừng, bỏ qua, ERROR token hoặc đồng bộ theo ranh giới.
-6. **Tách lỗi decoding khỏi lỗi lexing:** báo đúng giai đoạn phát hiện.
-7. **Tích hợp parser/editor:** xác định cách token lỗi được truyền và cách diagnostics được cập nhật.
-8. **Giới hạn tài nguyên:** độ dài token, nesting, regex và số diagnostics.
-9. **Viết test:** từng nhóm lỗi, vị trí, recovery, input lớn và fuzz cases.
-10. **Giữ hành vi ổn định:** quản lý mã lỗi và thông báo khi grammar hoặc lexical rules thay đổi.
+1. **Define the lexical specification:** document valid tokens, allowed characters, escapes, and lexical modes.
+2. **Catalog errors:** categorize unexpected characters, malformed literals, unterminated tokens, Unicode, and limits.
+3. **Define source coordinates:** choose offset units and line/column rules.
+4. **Design diagnostics:** error code, severity, message, range, and related information.
+5. **Choose recovery policy:** stop, skip, ERROR token, or boundary synchronization.
+6. **Separate decoding errors from lexing errors:** report at the actual phase of detection.
+7. **Integrate parser/editor:** define how error tokens are passed and how diagnostics are updated.
+8. **Enforce resource limits:** token length, nesting, regex complexity, and diagnostic count.
+9. **Write tests:** each error category, positions, recovery, large inputs, and fuzz cases.
+10. **Maintain stable behavior:** govern error codes and messages as grammar or lexical rules evolve.
 
-Khi thay đổi lexical specification, cần xem xét tài liệu DSL đã lưu. Một ký tự trước đây bị từ chối nhưng nay trở thành token hợp lệ có thể làm thay đổi cách parser hiểu source cũ.
+When changing the lexical specification, existing saved DSL documents must be considered. A character previously rejected that becomes a valid token can alter how the parser interprets old source.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Lỗi từ vựng xảy ra khi lexer không thể tạo token hợp lệ từ một phần văn bản nguồn, chẳng hạn ký tự lạ, string hoặc comment chưa đóng, escape sai, number literal không đúng định dạng hay ký tự Unicode bị cấm. Cần phân biệt các lỗi này với lỗi cú pháp, ngữ nghĩa và runtime để chẩn đoán đúng nguyên nhân.
+Lexical errors occur when the lexer cannot form valid tokens from part of the source text, such as unexpected characters, unterminated strings or comments, invalid escapes, malformed number literals, or forbidden Unicode characters. These errors must be distinguished from syntax, semantic, and runtime errors to diagnose the true cause.
 
-Một lexer đáng tin cậy cung cấp diagnostics có mã và source range rõ ràng, xử lý lỗi theo recovery policy nhất quán, bảo vệ parser khỏi token stream gây hiểu nhầm và giới hạn tài nguyên với input bất thường. Khi các trường hợp lỗi được tài liệu hóa và kiểm thử độc lập, người viết DSL có thể sửa lỗi nhanh hơn, còn editor, compiler và runtime có hành vi dự đoán được.
-
+A reliable lexer provides diagnostics with clear codes and source ranges, handles errors under a consistent recovery policy, shields the parser from misleading token streams, and bounds resources on abnormal input. When error cases are documented and tested independently, DSL authors can fix errors faster, while editors, compilers, and runtimes exhibit predictable behavior.

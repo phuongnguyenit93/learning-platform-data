@@ -1,63 +1,63 @@
-# Wildcard origin trong CORS: phạm vi, giới hạn và cách dùng an toàn
+# Wildcard Origin in CORS: Scope, Limitations, and Safe Usage
 
-## 1. Wildcard origin giải quyết bài toán gì?
+## 1. What Problem Does a Wildcard Origin Solve?
 
-Một ứng dụng web tại `https://app.example.com` có thể cần đọc dữ liệu từ API ở origin khác, ví dụ `https://api.example.net`. Theo Same-Origin Policy (SOP), JavaScript không mặc nhiên được đọc response cross-origin. **Cross-Origin Resource Sharing (CORS)** cho phép máy chủ khai báo origin nào được trình duyệt cấp quyền đọc response.
+A web application at `https://app.example.com` may need to read data from an API at another origin, such as `https://api.example.net`. Under the Same-Origin Policy (SOP), JavaScript is not permitted by default to read cross-origin responses. **Cross-Origin Resource Sharing (CORS)** allows the server to declare which origins the browser may grant permission to read a response.
 
-Với tài nguyên công khai, máy chủ có thể trả:
+For public resources, the server can return:
 
 ```http
 Access-Control-Allow-Origin: *
 ```
 
-Dấu `*` được gọi là **wildcard origin**: mọi origin đều có thể đọc response bằng cơ chế CORS trong điều kiện request không sử dụng chế độ credentials. Đây là lựa chọn phù hợp cho dữ liệu thực sự công khai, chẳng hạn ảnh, font, metadata hoặc API chỉ đọc không gắn với phiên đăng nhập.
+The `*` token is called a **wildcard origin**: any origin can read the response using CORS provided the request does not use credentials mode. This is an appropriate choice for truly public data, such as images, fonts, metadata, or read-only APIs not tied to a login session.
 
-Nhưng wildcard có giới hạn quan trọng: nếu JavaScript thực hiện request với **credentials mode `include`**, browser sẽ từ chối response có `Access-Control-Allow-Origin: *`. Máy chủ phải trả một origin cụ thể được cho phép và khai báo `Access-Control-Allow-Credentials: true`. Không thể ghép wildcard với credentialed CORS để vừa mở cho mọi origin vừa cho phép đọc dữ liệu phiên đăng nhập.
+However, the wildcard has an important limitation: if JavaScript makes a request with **credentials mode `include`**, the browser rejects a response containing `Access-Control-Allow-Origin: *`. The server must return a specific allowed origin and declare `Access-Control-Allow-Credentials: true`. You cannot combine a wildcard with credentialed CORS to simultaneously open access to every origin and allow reading login-session data.
 
-Trong module `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`, chủ đề này kết nối trực tiếp SOP, CORS, cookie và các ranh giới tin cậy của ứng dụng web. Mục tiêu không chỉ là làm cho lỗi CORS biến mất, mà là chọn đúng chính sách theo mức độ công khai của dữ liệu và kiểm chứng hành vi thực tế của browser.
+In the `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` module, this topic connects directly to SOP, CORS, cookies, and web application trust boundaries. The goal is not merely to make CORS errors disappear, but to choose the right policy for the data's level of publicity and verify actual browser behavior.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích chính xác ý nghĩa của `Access-Control-Allow-Origin: *`.
-2. Phân biệt request không credentials với credentialed CORS request, kể cả khi cookie thực tế không được gửi.
-3. Nhận diện giới hạn của wildcard ở `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers` và `Access-Control-Expose-Headers`.
-4. Thiết kế allowlist origin cụ thể cho API cần cookie hoặc dữ liệu người dùng.
-5. Xử lý preflight, cache và `Vary: Origin` đúng cách.
-6. Chứng minh CORS không thay thế xác thực, phân quyền hoặc CSRF protection.
+1. Explain accurately what `Access-Control-Allow-Origin: *` means.
+2. Distinguish non-credentialed requests from credentialed CORS requests, even when no cookie is actually sent.
+3. Identify the limitations of wildcards in `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, and `Access-Control-Expose-Headers`.
+4. Design a specific origin allowlist for APIs that require cookies or user data.
+5. Handle preflight, caching, and `Vary: Origin` properly.
+6. Demonstrate that CORS does not replace authentication, authorization, or CSRF protection.
 
-## 2. CORS hoạt động ở đâu trong luồng request?
+## 2. Where Does CORS Operate in the Request Flow?
 
-Khi trang A gọi API B, browser kiểm tra chính sách CORS để quyết định JavaScript của A có được đọc response từ B hay không. Server B là nơi gửi các response headers thể hiện quyền cho phép.
+When page A calls API B, the browser checks the CORS policy to decide whether A's JavaScript may read the response from B. Server B is where the response headers expressing permission are sent.
 
 ```mermaid
 sequenceDiagram
-    participant JS as JavaScript tại app.example.com
-    participant Browser as Trình duyệt
+    participant JS as JavaScript at app.example.com
+    participant Browser as Browser
     participant API as api.example.net
-    JS->>Browser: fetch(URL cross-origin)
-    Browser->>API: HTTP request (tùy loại request)
+    JS->>Browser: fetch(cross-origin URL)
+    Browser->>API: HTTP request (depending on request type)
     API-->>Browser: Response + Access-Control-Allow-Origin
-    Browser->>Browser: Kiểm tra CORS
-    alt Response thỏa CORS
-        Browser-->>JS: Cho phép đọc response
-    else Response không thỏa CORS
-        Browser-->>JS: Chặn quyền đọc, fetch reject
+    Browser->>Browser: Check CORS
+    alt Response satisfies CORS
+        Browser-->>JS: Allow reading response
+    else Response fails CORS
+        Browser-->>JS: Block read access, fetch rejects
     end
 ```
 
-Điểm cần phân biệt:
+Key distinctions:
 
-- **Request có được gửi không?** Phụ thuộc loại request, preflight, CSP, mixed content, chính sách browser và các điều kiện khác.
-- **JavaScript có đọc được response không?** Phụ thuộc CORS response headers và chế độ credentials.
-- **Server có thực hiện hành động không?** Phụ thuộc xử lý request, xác thực, phân quyền, CSRF và logic nghiệp vụ phía server.
+- **Is the request sent?** Depends on request type, preflight, CSP, mixed content, browser policies, and other conditions.
+- **Can JavaScript read the response?** Depends on CORS response headers and credentials mode.
+- **Does the server perform the action?** Depends on request handling, authentication, authorization, CSRF, and server-side business logic.
 
-CORS chủ yếu điều khiển **quyền đọc response của JavaScript trong browser**. Nó không phải tường lửa chặn mọi HTTP request và không phải cơ chế xác thực API.
+CORS primarily controls **JavaScript's read access to the response in the browser**. It is not a firewall blocking every HTTP request and not an API authentication mechanism.
 
-## 3. Wildcard `Access-Control-Allow-Origin: *` có nghĩa gì?
+## 3. What Does Wildcard `Access-Control-Allow-Origin: *` Mean?
 
-Với request CORS không dùng credentials, server có thể trả:
+For a CORS request without credentials, the server can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -67,70 +67,70 @@ Access-Control-Allow-Origin: *
 {"status":"ok","catalogVersion":"2026.11"}
 ```
 
-JavaScript từ nhiều origin khác nhau có thể đọc response này nếu các điều kiện CORS khác được đáp ứng. Server không cần biết trước danh sách website tiêu thụ dữ liệu.
+JavaScript from many different origins can read this response if the other CORS conditions are satisfied. The server does not need to know the list of consuming websites in advance.
 
-### 3.1. Ví dụ phía client
+### 3.1. Client-Side Example
 
 ```js
 const response = await fetch("https://api.example.net/public/catalog");
 
 if (!response.ok) {
-  throw new Error("Không tải được catalog");
+  throw new Error("Failed to load catalog");
 }
 
 const catalog = await response.json();
 console.log(catalog);
 ```
 
-Mặc định, Fetch dùng credentials mode `same-origin`. Với request cross-origin như ví dụ trên, cookie, HTTP authentication và các credentials liên quan không được gửi theo chế độ mặc định đó. Nếu API trả `Access-Control-Allow-Origin: *`, browser có thể cho JavaScript đọc response.
+By default, Fetch uses credentials mode `same-origin`. For a cross-origin request like the example above, cookies, HTTP authentication, and related credentials are not sent under that default mode. If the API returns `Access-Control-Allow-Origin: *`, the browser can allow JavaScript to read the response.
 
-### 3.2. Wildcard không phải danh sách mọi subdomain
+### 3.2. Wildcard Is Not a List of Every Subdomain
 
-Giá trị hợp lệ của `Access-Control-Allow-Origin` về cơ bản là:
+Valid values for `Access-Control-Allow-Origin` are fundamentally:
 
-- `*`: wildcard cho request không credentials.
-- Một serialized origin cụ thể, ví dụ `https://app.example.com`.
-- `null`: giá trị đặc biệt biểu diễn opaque origin trong một số ngữ cảnh; cần cân nhắc rủi ro, không dùng như wildcard.
+- `*`: wildcard for requests without credentials.
+- A specific serialized origin, for example `https://app.example.com`.
+- `null`: a special value representing an opaque origin in certain contexts; risks must be considered, and it must not be used as a wildcard.
 
-Các dạng sau **không phải wildcard pattern được CORS hỗ trợ**:
+The following forms are **not wildcard patterns supported by CORS**:
 
 ```http
 Access-Control-Allow-Origin: https://*.example.com
 Access-Control-Allow-Origin: https://app.example.com, https://admin.example.com
 ```
 
-Không được liệt kê nhiều origin trong cùng một giá trị header. Nếu cần hỗ trợ nhiều frontend, server phải kiểm tra `Origin` của request với allowlist và trả về **một origin cụ thể** đã được chấp nhận.
+You cannot list multiple origins in a single header value. If multiple frontends must be supported, the server must check the request's `Origin` against an allowlist and return **one specific accepted origin**.
 
-### 3.3. Khi nào wildcard là lựa chọn phù hợp?
+### 3.3. When Is Wildcard an Appropriate Choice?
 
-Wildcard có thể phù hợp khi:
+A wildcard can be appropriate when:
 
-- Dữ liệu công khai, không phụ thuộc danh tính người dùng.
-- Response không cần được đọc trong một request có credentials mode `include`.
-- API không tiết lộ dữ liệu riêng tư theo cookie hoặc HTTP authentication.
-- Mọi hành động ghi dữ liệu vẫn được bảo vệ độc lập ở server.
+- The data is public and does not depend on user identity.
+- The response does not need to be read in a request with credentials mode `include`.
+- The API does not expose private data based on cookies or HTTP authentication.
+- All data-modifying actions remain independently protected on the server.
 
-Ví dụ phù hợp thường là catalog công khai, dữ liệu tham chiếu, file font hoặc asset dùng chung. “Có thể đọc công khai” phải là quyết định sản phẩm và bảo mật rõ ràng, không phải cách sửa nhanh lỗi CORS.
+Suitable examples typically include public catalogs, reference data, font files, or shared assets. "Publicly readable" must be an explicit product and security decision, not a quick fix for a CORS error.
 
-## 4. Vì sao wildcard không dùng được với credentials?
+## 4. Why Can't Wildcard Be Used with Credentials?
 
-### 4.1. Credentials gồm những gì?
+### 4.1. What Do Credentials Include?
 
-Trong ngữ cảnh Fetch/CORS, credentials có thể gồm:
+In the Fetch/CORS context, credentials can include:
 
-- Cookie phù hợp với URL và ngữ cảnh request.
+- Cookies matching the request URL and context.
 - HTTP authentication entries.
-- TLS client certificates theo cơ chế browser.
+- TLS client certificates per browser mechanisms.
 
-Fetch có ba chế độ credentials:
+Fetch has three credentials modes:
 
-| Giá trị | Hành vi khái quát |
+| Value | General Behavior |
 | --- | --- |
-| `omit` | Không gửi credentials và không sử dụng credentials trong response |
-| `same-origin` | Chỉ dùng credentials với request same-origin; đây là mặc định của Fetch |
-| `include` | Cho phép dùng credentials cả trong request cross-origin, tùy các chính sách cookie và browser |
+| `omit` | Does not send credentials and does not use credentials in the response |
+| `same-origin` | Only uses credentials for same-origin requests; this is Fetch's default |
+| `include` | Allows using credentials even in cross-origin requests, subject to cookie and browser policies |
 
-Ví dụ yêu cầu gửi cookie cross-origin:
+Example requesting cross-origin cookie transmission:
 
 ```js
 const response = await fetch("https://api.example.net/me", {
@@ -138,26 +138,26 @@ const response = await fetch("https://api.example.net/me", {
 });
 ```
 
-Nếu API trả:
+If the API returns:
 
 ```http
 Access-Control-Allow-Origin: *
 Access-Control-Allow-Credentials: true
 ```
 
-browser sẽ **không cho JavaScript đọc response** vì request có credentials mode `include` nhưng `Access-Control-Allow-Origin` là wildcard. `Access-Control-Allow-Credentials: true` không làm wildcard trở nên hợp lệ.
+the browser will **not allow JavaScript to read the response** because the request has credentials mode `include` while `Access-Control-Allow-Origin` is a wildcard. `Access-Control-Allow-Credentials: true` does not make the wildcard valid.
 
-### 4.2. Lỗi vẫn xảy ra dù cookie thực tế không được gửi
+### 4.2. The Error Still Occurs Even If No Cookie Is Actually Sent
 
-Một chi tiết dễ nhầm: quyết định CORS dựa trên **credentials mode của request**, không chỉ dựa trên việc browser cuối cùng có đính kèm một cookie hay không.
+An easily misunderstood detail: the CORS decision is based on the **request's credentials mode**, not solely on whether the browser ultimately attaches a cookie.
 
-Ví dụ, client gọi `fetch(..., { credentials: "include" })`, nhưng cookie bị loại do `SameSite`, `Secure`, phạm vi domain/path hoặc third-party cookie policy. Request vẫn dùng credentials mode `include`; response wildcard vẫn không đáp ứng quy tắc credentialed CORS.
+For example, the client calls `fetch(..., { credentials: "include" })`, but the cookie is excluded due to `SameSite`, `Secure`, domain/path scope, or third-party cookie policy. The request still uses credentials mode `include`; a wildcard response still fails the credentialed CORS rule.
 
-Vì vậy, không nên suy luận “Network không có Cookie thì wildcard sẽ hợp lệ”. Hãy kiểm tra cả cấu hình Fetch/XHR lẫn response headers.
+Therefore, do not assume "no Cookie in Network means wildcard will be valid." Check both the Fetch/XHR configuration and the response headers.
 
-### 4.3. Cấu hình đúng cho credentialed CORS
+### 4.3. Proper Configuration for Credentialed CORS
 
-Nếu chỉ frontend tin cậy được phép đọc dữ liệu người dùng, API trả origin cụ thể:
+If only a trusted frontend is allowed to read user data, the API returns the specific origin:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -165,7 +165,7 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Phía client:
+Client side:
 
 ```js
 const response = await fetch("https://api.example.net/me", {
@@ -173,91 +173,91 @@ const response = await fetch("https://api.example.net/me", {
 });
 ```
 
-Ba điều kiện cần nhớ:
+Three conditions to remember:
 
-1. `Access-Control-Allow-Origin` phải khớp origin cụ thể được cho phép, không phải `*`.
-2. `Access-Control-Allow-Credentials` phải có giá trị chính xác là `true` khi cần đọc credentialed response.
-3. Cookie vẫn phải vượt qua `SameSite`, `Secure`, domain/path, thời hạn và chính sách quyền riêng tư của browser.
+1. `Access-Control-Allow-Origin` must match the specific allowed origin, not `*`.
+2. `Access-Control-Allow-Credentials` must have the exact value `true` when reading a credentialed response is needed.
+3. The cookie must still pass `SameSite`, `Secure`, domain/path, expiration, and the browser's privacy policies.
 
-Header `Access-Control-Allow-Credentials: true` không có nghĩa browser tự động gửi cookie; nó chỉ cho phép browser chấp nhận response CORS trong trường hợp request dùng credentials và các điều kiện còn lại hợp lệ.
+The `Access-Control-Allow-Credentials: true` header does not mean the browser automatically sends cookies; it only allows the browser to accept the CORS response when the request uses credentials and the remaining conditions are valid.
 
-### 4.4. XMLHttpRequest cũng có quy tắc tương tự
+### 4.4. XMLHttpRequest Follows the Same Rules
 
 ```js
 const xhr = new XMLHttpRequest();
 xhr.open("GET", "https://api.example.net/me");
 xhr.withCredentials = true;
 xhr.onload = () => console.log(xhr.responseText);
-xhr.onerror = () => console.error("CORS hoặc lỗi mạng");
+xhr.onerror = () => console.error("CORS or network error");
 xhr.send();
 ```
 
-Khi `withCredentials = true` cho request cross-origin, server cần trả origin cụ thể cùng `Access-Control-Allow-Credentials: true`. Không dùng wildcard để cấp quyền đọc response có credentials.
+When `withCredentials = true` for a cross-origin request, the server must return a specific origin along with `Access-Control-Allow-Credentials: true`. Do not use a wildcard to grant read access to responses with credentials.
 
-## 5. Wildcard ở các CORS headers khác
+## 5. Wildcards in Other CORS Headers
 
-Ngoài `Access-Control-Allow-Origin`, CORS còn có các response headers cho method, request headers và response headers được phép expose. Dấu `*` ở các header này có quy tắc riêng; không nên áp dụng suy luận của ACAO một cách máy móc.
+Besides `Access-Control-Allow-Origin`, CORS has response headers for methods, request headers, and exposed response headers. The `*` token in these headers has its own rules; do not mechanically apply ACAO reasoning to them.
 
 ### 5.1. Access-Control-Allow-Methods
 
-`Access-Control-Allow-Methods` cho biết các HTTP method được phép trong preflight response:
+`Access-Control-Allow-Methods` indicates which HTTP methods are allowed in a preflight response:
 
 ```http
 Access-Control-Allow-Methods: GET, POST, PATCH
 ```
 
-Trong request không credentials, wildcard `*` có thể đại diện cho các method theo quy tắc CORS. Với request credentials mode `include`, wildcard không còn mang ý nghĩa “mọi method”; phải khai báo các method cụ thể:
+In a non-credentialed request, the wildcard `*` can represent methods according to CORS rules. For requests with credentials mode `include`, the wildcard no longer means "any method"; specific methods must be declared:
 
 ```http
 Access-Control-Allow-Methods: GET, POST, PATCH
 ```
 
-Hãy khai báo đúng method mà API thực sự hỗ trợ. CORS cho phép browser gửi request theo chính sách, nhưng server vẫn phải từ chối method hoặc hành động không hợp lệ.
+Declare only the methods the API actually supports. CORS allows the browser to send requests according to policy, but the server must still reject invalid methods or actions.
 
 ### 5.2. Access-Control-Allow-Headers
 
-`Access-Control-Allow-Headers` cho biết request headers nào được chấp nhận sau preflight:
+`Access-Control-Allow-Headers` indicates which request headers are accepted after preflight:
 
 ```http
 Access-Control-Allow-Headers: Content-Type, X-CSRF-Token
 ```
 
-Wildcard `*` có thể đại diện cho các request headers trong request không credentials, nhưng có ngoại lệ đáng chú ý: **`Authorization` là CORS non-wildcard request-header name** và phải được liệt kê rõ ràng. Với request credentials mode `include`, hãy liệt kê cụ thể tất cả header cần thiết.
+The wildcard `*` can represent request headers in a non-credentialed request, with a notable exception: **`Authorization` is a CORS non-wildcard request-header name** and must be listed explicitly. For requests with credentials mode `include`, list all required headers explicitly.
 
 ```http
 Access-Control-Allow-Headers: Content-Type, Authorization, X-CSRF-Token
 ```
 
-Không mở mọi custom header chỉ để tránh cấu hình. Header được phép có thể làm tăng khả năng một frontend gửi các request nhạy cảm; server phải xác minh dữ liệu và quyền thực hiện.
+Do not open every custom header just to avoid configuration. Allowed headers can increase the likelihood of a frontend sending sensitive requests; the server must verify the data and execution permissions.
 
 ### 5.3. Access-Control-Expose-Headers
 
-Browser chỉ cho JavaScript đọc một tập response headers CORS-safelisted mặc định. Nếu cần đọc header tùy chỉnh, server khai báo:
+The browser only lets JavaScript read a default set of CORS-safelisted response headers. If reading custom headers is needed, the server declares:
 
 ```http
 Access-Control-Expose-Headers: X-Request-Id, Content-Disposition
 ```
 
-Trong request không credentials, `*` có thể đại diện cho các response headers theo quy tắc CORS. Trong credentialed response, `*` được xem như tên header có nghĩa đen, không phải wildcard; hãy liệt kê rõ:
+In a non-credentialed request, `*` can represent response headers per CORS rules. In a credentialed response, `*` is treated as a literal header name rather than a wildcard; list them explicitly:
 
 ```http
 Access-Control-Expose-Headers: X-Request-Id, Content-Disposition
 ```
 
-### 5.4. Bảng tổng hợp ý nghĩa wildcard
+### 5.4. Summary Table of Wildcard Semantics
 
-| Header | Request không dùng credentials | Credentials mode `include` |
+| Header | Non-credentialed Request | Credentials Mode `include` |
 | --- | --- | --- |
-| `Access-Control-Allow-Origin: *` | Cho phép mọi origin đọc response nếu các điều kiện CORS khác đạt | **Không hợp lệ**; phải trả origin cụ thể |
-| `Access-Control-Allow-Methods: *` | Wildcard method theo quy tắc CORS | Được hiểu như giá trị method có nghĩa đen; liệt kê method cụ thể |
-| `Access-Control-Allow-Headers: *` | Wildcard header theo quy tắc CORS, trừ `Authorization` cần khai báo rõ | Được hiểu như tên header có nghĩa đen; liệt kê header cụ thể |
-| `Access-Control-Expose-Headers: *` | Wildcard response headers theo quy tắc CORS | Được hiểu như tên header có nghĩa đen; liệt kê header cụ thể |
+| `Access-Control-Allow-Origin: *` | Allows any origin to read response if other CORS conditions pass | **Invalid**; must return specific origin |
+| `Access-Control-Allow-Methods: *` | Method wildcard per CORS rules | Interpreted as literal method value; list specific methods |
+| `Access-Control-Allow-Headers: *` | Header wildcard per CORS rules, except `Authorization` must be declared explicitly | Interpreted as literal header name; list specific headers |
+| `Access-Control-Expose-Headers: *` | Response headers wildcard per CORS rules | Interpreted as literal header name; list specific headers |
 
-Khi triển khai API có credentials, lựa chọn ít gây nhầm lẫn nhất là **không dùng wildcard cho các danh sách method/header/expose** mà khai báo rõ những giá trị cần thiết.
+When implementing an API with credentials, the least error-prone choice is **not to use wildcards for method/header/expose lists** and instead declare the required values explicitly.
 
-## 6. Wildcard origin không hỗ trợ mẫu subdomain
+## 6. Wildcard Origin Does Not Support Subdomain Patterns
 
-Nhiều đội phát triển muốn cho phép mọi subdomain:
+Many development teams want to allow all subdomains:
 
 ```text
 https://app.example.com
@@ -265,15 +265,15 @@ https://admin.example.com
 https://preview.example.com
 ```
 
-Một cấu hình như sau không có nghĩa wildcard subdomain:
+A configuration like the following does not mean a subdomain wildcard:
 
 ```http
 Access-Control-Allow-Origin: https://*.example.com
 ```
 
-Browser không diễn giải dấu `*` bên trong origin như một pattern. Nếu cần cho phép một tập origin, server phải kiểm tra origin gửi đến theo allowlist và phản hồi bằng **một origin chính xác**.
+Browsers do not interpret `*` inside an origin as a pattern. If a set of origins must be allowed, the server must validate the incoming origin against an allowlist and respond with **one exact origin**.
 
-### 6.1. Allowlist origin tĩnh
+### 6.1. Static Origin Allowlist
 
 ```js
 const allowedOrigins = new Set([
@@ -288,35 +288,35 @@ function getAllowedOrigin(requestOrigin) {
 }
 ```
 
-So sánh chính xác chuỗi origin đã serialize. Không dùng:
+Compare exact serialized origin strings. Do not use:
 
 ```js
-// Sai: attacker.example.com có thể chứa chuỗi example.com.
+// Wrong: attacker.example.com can contain the string example.com.
 if (requestOrigin.includes("example.com")) {
   allow();
 }
 
-// Cũng nguy hiểm nếu cho mọi subdomain dù không cùng mức tin cậy.
+// Also dangerous if allowing every subdomain regardless of trust level.
 if (requestOrigin.endsWith(".example.com")) {
   allow();
 }
 ```
 
-Nếu thật sự cần cho phép subdomain động, phải xác định rõ ranh giới DNS, giao thức, port và quyền quản lý subdomain; tránh cho phép subdomain preview, user-generated hoặc bên thứ ba chưa được tin cậy. Cùng site không đồng nghĩa cùng mức tin cậy.
+If dynamic subdomains are genuinely needed, clearly define DNS, protocol, port, and subdomain ownership boundaries; avoid allowing preview, user-generated, or untrusted third-party subdomains. Being same-site does not mean having the same trust level.
 
-### 6.2. Không phản chiếu Origin một cách mù quáng
+### 6.2. Do Not Blindly Reflect Origin
 
-Một lỗi phổ biến là lấy header `Origin` của request rồi phản hồi lại nguyên văn:
+A common mistake is taking the request's `Origin` header and echoing it back verbatim:
 
 ```js
-// KHÔNG AN TOÀN: mọi origin đều được phản chiếu.
+// UNSAFE: every origin is reflected.
 res.setHeader("Access-Control-Allow-Origin", req.headers.origin);
 res.setHeader("Access-Control-Allow-Credentials", "true");
 ```
 
-Nếu browser gửi request có credentials từ website của kẻ tấn công, phản hồi trên có thể cấp cho website đó quyền đọc dữ liệu cá nhân. Kẻ tấn công không cần đoán trước origin của nạn nhân; server đã tự cho phép origin gửi request.
+If the browser sends a credentialed request from an attacker's website, that response can grant that website permission to read personal data. The attacker does not need to guess the victim's origin; the server automatically allows whichever origin sent the request.
 
-Cách đúng là **kiểm tra allowlist trước khi phản chiếu**:
+The right way is to **check the allowlist before reflecting**:
 
 ```js
 const allowedOrigins = new Set([
@@ -335,41 +335,41 @@ function applyCors(req, res) {
 }
 ```
 
-Đoạn code là minh họa cho logic allowlist. Trong ứng dụng thật, cần đảm bảo `Vary` được **nối thêm** vào giá trị hiện có thay vì ghi đè các giá trị `Vary` khác; đồng thời áp dụng header cho response thành công và response lỗi cần frontend đọc được.
+This snippet illustrates allowlist logic. In a real application, ensure `Vary` is **appended** to existing values rather than overwriting other `Vary` values; also apply headers to both success responses and error responses that the frontend needs to read.
 
-## 7. Origin `null`: không phải cách mở quyền an toàn
+## 7. `null` Origin: Not a Safe Way to Grant Access
 
-Một số ngữ cảnh browser có thể gửi:
+Some browser contexts can send:
 
 ```http
 Origin: null
 ```
 
-Ví dụ có thể liên quan đến opaque origin như tài liệu sandbox thiếu `allow-same-origin`, tài liệu `data:` hoặc một số ngữ cảnh file. Nếu server trả:
+Examples can involve opaque origins such as a sandboxed document missing `allow-same-origin`, a `data:` document, or certain file contexts. If the server returns:
 
 ```http
 Access-Control-Allow-Origin: null
 Access-Control-Allow-Credentials: true
 ```
 
-thì một số tài liệu opaque origin có thể được cấp quyền đọc credentialed response nếu các điều kiện khác thỏa. Không nên cho phép `null` chỉ vì thấy lỗi CORS trong iframe hoặc môi trường local.
+then certain opaque-origin documents could be granted permission to read credentialed responses if other conditions pass. Do not allow `null` simply because a CORS error appeared in an iframe or local environment.
 
-**Nguyên tắc:** từ chối `Origin: null` trừ khi có một yêu cầu nghiệp vụ cụ thể, threat model rõ và cơ chế kiểm soát bổ sung. Với dữ liệu người dùng hoặc API phiên đăng nhập, không đưa `null` vào allowlist theo mặc định.
+**Principle:** reject `Origin: null` unless there is a specific business requirement, a clear threat model, and additional controls. For user data or login-session APIs, never include `null` in the allowlist by default.
 
-## 8. Preflight và wildcard
+## 8. Preflight and Wildcard
 
-### 8.1. Khi nào browser gửi preflight?
+### 8.1. When Does the Browser Send a Preflight?
 
-Một số request cross-origin được gửi trực tiếp mà không cần preflight nếu đáp ứng điều kiện CORS-safelisted. Ví dụ một số request `GET`, `HEAD`, `POST` với tập header và content type giới hạn.
+Some cross-origin requests are sent directly without preflight if they meet CORS-safelisted conditions—for instance, certain `GET`, `HEAD`, `POST` requests with a restricted set of headers and content types.
 
-Request thường cần preflight khi sử dụng:
+A request typically requires a preflight when using:
 
-- Method không thuộc nhóm safelisted, ví dụ `PATCH`, `PUT`, `DELETE`.
-- Header tùy chỉnh như `X-CSRF-Token`.
-- `Content-Type: application/json` (không phải safelisted content type).
-- Các điều kiện request khác khiến nó không còn là CORS-safelisted request.
+- A non-safelisted method, such as `PATCH`, `PUT`, `DELETE`.
+- Custom headers like `X-CSRF-Token`.
+- `Content-Type: application/json` (not a safelisted content type).
+- Other request conditions that disqualify it from being a CORS-safelisted request.
 
-Ví dụ:
+Example:
 
 ```js
 fetch("https://api.example.net/profile", {
@@ -383,11 +383,11 @@ fetch("https://api.example.net/profile", {
 });
 ```
 
-Browser sẽ gửi preflight `OPTIONS` trước request chính nếu cần.
+The browser will send an `OPTIONS` preflight before the main request if needed.
 
-### 8.2. Ví dụ preflight với credentials
+### 8.2. Example Preflight with Credentials
 
-Request preflight thường có dạng:
+A preflight request typically looks like:
 
 ```http
 OPTIONS /profile HTTP/1.1
@@ -397,7 +397,7 @@ Access-Control-Request-Method: PATCH
 Access-Control-Request-Headers: content-type, x-csrf-token
 ```
 
-Preflight không mang credentials của request chính. Server có thể trả:
+The preflight does not carry the main request's credentials. The server can return:
 
 ```http
 HTTP/1.1 204 No Content
@@ -409,13 +409,13 @@ Access-Control-Max-Age: 600
 Vary: Origin
 ```
 
-Browser chỉ tiếp tục gửi request chính nếu preflight đáp ứng chính sách. Khi request chính dùng credentials, response chính cũng phải trả origin cụ thể và `Access-Control-Allow-Credentials: true` để JavaScript đọc được response.
+The browser only proceeds to send the main request if the preflight satisfies the policy. When the main request uses credentials, the main response must also return the specific origin and `Access-Control-Allow-Credentials: true` so JavaScript can read the response.
 
-Máy chủ thường cần xử lý OPTIONS preflight **trước middleware yêu cầu session đăng nhập**, vì preflight không mang cookie phiên của request chính. Điều này không có nghĩa endpoint dữ liệu được mở công khai: request chính vẫn phải xác thực, phân quyền và kiểm tra CSRF như bình thường.
+The server usually needs to handle OPTIONS preflight **before middleware requiring a login session**, because preflight does not carry the main request's session cookie. This does not mean the data endpoint is publicly open: the main request must still perform authentication, authorization, and CSRF checks as usual.
 
-### 8.3. Wildcard trong preflight
+### 8.3. Wildcards in Preflight
 
-Với request không credentials, browser có thể áp dụng wildcard cho các trường phù hợp:
+For non-credentialed requests, the browser may apply wildcards for the appropriate fields:
 
 ```http
 Access-Control-Allow-Origin: *
@@ -423,35 +423,35 @@ Access-Control-Allow-Methods: *
 Access-Control-Allow-Headers: *
 ```
 
-Nhưng `Authorization` vẫn cần khai báo cụ thể trong `Access-Control-Allow-Headers`. Khi request dùng credentials mode `include`, không dựa vào wildcard cho origin, method hoặc headers; trả origin và các giá trị cụ thể.
+However, `Authorization` still must be declared explicitly in `Access-Control-Allow-Headers`. When a request uses credentials mode `include`, do not rely on wildcards for origin, methods, or headers; return the specific origin and values.
 
-## 9. Cache, Vary và nguy cơ rò response giữa các origin
+## 9. Cache, Vary, and the Risk of Leaking Responses Between Origins
 
-Nếu server luôn trả cùng một header:
+If a server always returns the same header:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
 ```
 
-thì response không thay đổi theo header `Origin`, thường không cần `Vary: Origin` chỉ vì CORS.
+then the response does not vary with the `Origin` header, and `Vary: Origin` is usually not needed solely for CORS.
 
-Ngược lại, nếu server chọn origin được phép từ allowlist và phản hồi lại origin đó, response **thay đổi theo request header `Origin`**. Khi có cache trung gian, cần:
+Conversely, if the server selects an allowed origin from an allowlist and echoes that origin back, the response **varies by the `Origin` request header**. When an intermediate cache is present, it needs:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
 Vary: Origin
 ```
 
-Nếu thiếu `Vary: Origin`, cache/CDN có thể lưu response đã được gắn ACAO cho một origin rồi phục vụ response đó cho request từ origin khác. Hành vi cache không nhất thiết làm browser chấp nhận một origin trái phép, nhưng có thể tạo lỗi quyền đọc, rò rỉ response hoặc phá vỡ giả định phân tách cache tùy thiết kế.
+If `Vary: Origin` is missing, a cache/CDN may store a response with ACAO set for one origin and serve it to a request from another origin. Cache behavior does not necessarily make a browser accept an unauthorized origin, but it can cause read-permission errors, response leakage, or break cache isolation assumptions depending on the design.
 
-Khi response preflight được cache ở tầng HTTP, nếu các header trả lời thay đổi theo `Origin`, `Access-Control-Request-Method` hoặc `Access-Control-Request-Headers`, cần cấu hình cache key/`Vary` tương ứng. `Access-Control-Max-Age` điều khiển thời gian browser giữ kết quả preflight trong CORS-preflight cache; browser có thể áp giới hạn riêng.
+When preflight responses are cached at the HTTP layer, if the response headers vary by `Origin`, `Access-Control-Request-Method`, or `Access-Control-Request-Headers`, configure the cache key/`Vary` accordingly. `Access-Control-Max-Age` controls how long the browser keeps the preflight result in its CORS-preflight cache; browsers may enforce their own upper limits.
 
-**Không nhầm hai loại cache:**
+**Do not confuse the two cache types:**
 
-- `Access-Control-Max-Age`: cache quyết định preflight trong browser.
-- HTTP cache/CDN: cache response theo cache key và các header `Vary`.
+- `Access-Control-Max-Age`: caches the preflight decision in the browser.
+- HTTP cache/CDN: caches responses by cache key and `Vary` headers.
 
-### 9.1. Ví dụ middleware dynamic allowlist và preflight
+### 9.1. Dynamic Allowlist and Preflight Middleware Example
 
 ```js
 const allowedOrigins = new Set([
@@ -483,7 +483,7 @@ function corsMiddleware(req, res, next) {
   const allowed = typeof origin === "string" &&
     allowedOrigins.has(origin);
 
-  // Chỉ thêm CORS headers cho origin được duyệt.
+  // Only add CORS headers for approved origins.
   if (allowed) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Credentials", "true");
@@ -534,82 +534,82 @@ function corsMiddleware(req, res, next) {
 }
 ```
 
-Đây là ví dụ minh họa logic, không phải middleware hoàn chỉnh dùng trực tiếp cho mọi framework. Trong ứng dụng thật:
+This is an example illustrating logic, not a complete production-ready middleware for every framework. In a real application:
 
-- Gắn middleware trước route để response lỗi 401/403/404 cũng có CORS headers khi origin hợp lệ và frontend cần đọc lỗi.
-- Không bỏ qua xác thực, phân quyền hoặc CSRF ở route thực hiện hành động.
-- Nếu header `Vary` đã có nhiều giá trị, phải giữ nguyên các giá trị đó khi bổ sung `Origin`.
-- Xác minh method/header được yêu cầu; không phản hồi allowlist quá rộng chỉ vì preflight đến.
-- Kiểm tra cách framework xử lý OPTIONS, header lặp và cache.
+- Attach the middleware before routes so 401/403/404 error responses also include CORS headers when the origin is valid and the frontend needs to read errors.
+- Do not bypass authentication, authorization, or CSRF checks on routes that perform actions.
+- If the `Vary` header already has multiple values, preserve them when adding `Origin`.
+- Validate the requested method/headers; do not return an overly broad allowlist simply because a preflight arrived.
+- Check how your framework handles OPTIONS, duplicate headers, and caching.
 
-## 10. CORS không phải authentication, authorization hay CSRF protection
+## 10. CORS Is Not Authentication, Authorization, or CSRF Protection
 
-Đây là ranh giới quan trọng nhất của bài.
+This is the most important boundary of the lesson.
 
-### 10.1. CORS chỉ có ý nghĩa trong browser
+### 10.1. CORS Only Applies Inside the Browser
 
-Một chương trình ngoài browser có thể gửi request HTTP và tự đọc response:
+A program outside a browser can send an HTTP request and read the response directly:
 
 ```bash
 curl -i https://api.example.net/private/profile \
   -H "Origin: https://attacker.test"
 ```
 
-`curl` không thực thi SOP/CORS như browser. Server vẫn nhận request và trả response cho client. Header `Origin` do HTTP client gửi không phải chứng minh danh tính; client không phải browser có thể giả mạo header này.
+`curl` does not enforce SOP/CORS like a browser. The server still receives the request and returns a response to the client. The `Origin` header sent by an HTTP client is not proof of identity; non-browser clients can spoof this header.
 
-Vì vậy, **CORS không bảo vệ API khỏi curl, script server-side, ứng dụng di động hoặc HTTP client khác**. API phải có xác thực và phân quyền độc lập.
+Therefore, **CORS does not protect an API from curl, server-side scripts, mobile apps, or other HTTP clients**. APIs must have independent authentication and authorization.
 
-### 10.2. CORS không ngăn request đơn giản được gửi
+### 10.2. CORS Does Not Prevent Simple Requests from Being Sent
 
-Một form trên website khác có thể gửi request cross-origin theo các dạng được browser cho phép mà không cần đọc response. Nếu endpoint dùng cookie phiên và thực hiện thay đổi trạng thái, request vẫn có thể tác động đến tài khoản người dùng nếu server thiếu CSRF protection.
+A form on another website can send cross-origin requests in forms allowed by the browser without needing to read the response. If an endpoint relies on session cookies and performs state changes, the request can still affect the user's account if the server lacks CSRF protection.
 
-Ví dụ nguy cơ:
+Risk scenario:
 
-1. Người dùng đăng nhập vào `https://bank.example`.
-2. Người dùng mở `https://attacker.test`.
-3. Trang lạ gửi form POST tới endpoint ngân hàng.
-4. Browser quyết định cookie có được gửi theo SameSite và các chính sách khác.
-5. Nếu server chỉ dựa vào cookie mà không xác minh CSRF token/nguồn request, hành động có thể được thực hiện.
+1. The user logs into `https://bank.example`.
+2. The user visits `https://attacker.test`.
+3. The malicious page submits a form POST to the bank endpoint.
+4. The browser decides whether cookies are sent according to SameSite and other policies.
+5. If the server relies solely on cookies without verifying a CSRF token/request source, the action can be executed.
 
-Việc JavaScript của trang lạ không đọc được response ngân hàng **không hoàn tác hành động đã xảy ra**.
+The fact that the malicious page's JavaScript cannot read the bank's response **does not undo the action that already occurred**.
 
-### 10.3. Những lớp bảo vệ cần phối hợp
+### 10.3. Layers of Protection That Must Work Together
 
-| Cơ chế | Trách nhiệm |
+| Mechanism | Responsibility |
 | --- | --- |
-| CORS allowlist | Giới hạn origin nào được browser cho phép đọc response |
-| Authentication | Xác định người dùng hoặc client là ai |
-| Authorization | Kiểm tra chủ thể có quyền thực hiện hành động trên tài nguyên |
-| CSRF token | Xác minh ý định hợp lệ đối với thao tác dựa trên credentials tự động gửi |
-| `SameSite` cookie | Hạn chế cookie trong một số ngữ cảnh cross-site |
-| Origin / Fetch Metadata validation | Hỗ trợ server nhận diện ngữ cảnh request browser |
-| Input validation | Kiểm tra dữ liệu đầu vào theo quy tắc nghiệp vụ |
+| CORS allowlist | Restricts which origins the browser allows to read responses |
+| Authentication | Identifies who the user or client is |
+| Authorization | Checks whether the principal has permission to act on the resource |
+| CSRF token | Verifies valid intent for operations relying on automatically sent credentials |
+| `SameSite` cookie | Restricts cookies in certain cross-site contexts |
+| Origin / Fetch Metadata validation | Helps the server identify browser request context |
+| Input validation | Validates input data against business rules |
 
-Đặc biệt, không dùng CORS thay cho CSRF token chỉ vì API chỉ cho phép frontend chính thức đọc response. Cũng không xem `Origin` allowlist là xác thực cho các request không phải browser.
+In particular, never substitute CORS for a CSRF token just because the API only allows the official frontend to read responses. Likewise, never treat an `Origin` allowlist as authentication for non-browser requests.
 
-## 11. Các lỗi cấu hình wildcard thường gặp
+## 11. Common Wildcard Configuration Mistakes
 
-| Cấu hình/lỗi | Hậu quả | Cách sửa |
+| Configuration / Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `ACAO: *` cùng request credentials mode `include` | Browser chặn quyền đọc response | Trả origin cụ thể và `ACAC: true` |
-| Phản chiếu mọi giá trị `Origin` | Website bất kỳ có thể được cấp quyền đọc dữ liệu phiên nếu các điều kiện khác thỏa | Kiểm tra allowlist chính xác trước khi phản chiếu |
-| `ACAO: https://*.example.com` | Browser không hiểu wildcard subdomain pattern | Dynamic allowlist và phản hồi một origin cụ thể |
-| Trả nhiều origin trong một ACAO | Response CORS không hợp lệ | Chỉ trả một origin hoặc `*` khi phù hợp |
-| Cho phép `Origin: null` tùy tiện | Opaque-origin document có thể được cấp quyền đọc response | Từ chối mặc định; chỉ mở khi có threat model rõ |
-| Dùng `Access-Control-Allow-Headers: *` nhưng cần `Authorization` | Preflight có thể thất bại | Liệt kê `Authorization` rõ ràng |
-| Dùng wildcard methods/headers/expose trong credentialed request | Wildcard không có ý nghĩa wildcard ở các header đó | Khai báo giá trị cụ thể |
-| Dynamic ACAO nhưng thiếu `Vary: Origin` | Cache có thể phục vụ response sai biến thể | Bổ sung `Vary: Origin` và cấu hình cache key |
-| Chỉ thêm CORS headers cho response 200 | Frontend không đọc được lỗi 401/403/500 | Áp dụng chính sách nhất quán cho response phù hợp |
-| Bỏ auth middleware cho mọi OPTIONS và nghĩ API đã an toàn | Request chính vẫn có thể tới route nhạy cảm | Chỉ xử lý preflight riêng; xác thực request thực |
-| Cho rằng CORS ngăn CSRF | Form/simple request vẫn có thể gửi | Token CSRF và kiểm tra server-side |
+| `ACAO: *` with request credentials mode `include` | Browser blocks response read access | Return specific origin and `ACAC: true` |
+| Reflecting any `Origin` value | Any website can be granted read access to session data if other conditions hold | Check exact allowlist before reflecting |
+| `ACAO: https://*.example.com` | Browser does not understand subdomain wildcard patterns | Use a dynamic allowlist and return one specific origin |
+| Returning multiple origins in one ACAO | Invalid CORS response | Return only one origin, or `*` when appropriate |
+| Allowing `Origin: null` indiscriminately | Opaque-origin documents may be granted read access to responses | Reject by default; only enable with a clear threat model |
+| Using `Access-Control-Allow-Headers: *` when `Authorization` is needed | Preflight may fail | List `Authorization` explicitly |
+| Using wildcard methods/headers/expose in credentialed requests | Wildcard does not act as a wildcard in those headers | Declare specific values |
+| Dynamic ACAO missing `Vary: Origin` | Cache may serve the wrong variant response | Add `Vary: Origin` and configure cache keys |
+| Adding CORS headers only to 200 responses | Frontend cannot read 401/403/500 errors | Apply policy consistently to applicable responses |
+| Skipping auth middleware for all OPTIONS and assuming the API is safe | Main requests can still reach sensitive routes | Handle preflight separately; authenticate actual requests |
+| Assuming CORS prevents CSRF | Forms/simple requests can still be sent | Use CSRF tokens and server-side checks |
 
-## 12. Thực hành: so sánh wildcard và credentialed CORS
+## 12. Hands-On: Comparing Wildcard and Credentialed CORS
 
-Tạo hai origin local bằng Node.js: frontend ở `http://localhost:3000`, API ở `http://localhost:4000`. Dùng dữ liệu giả, không dùng tài khoản hoặc cookie thật.
+Create two local origins with Node.js: frontend at `http://localhost:3000`, API at `http://localhost:4000`. Use dummy data, never real accounts or real cookies.
 
-### 12.1. API với hai endpoint
+### 12.1. API with Two Endpoints
 
-Tạo file `cors-wildcard-lab.js` trong thư mục thử nghiệm:
+Create `cors-wildcard-lab.js` in a test directory:
 
 ```js
 const http = require("node:http");
@@ -676,10 +676,10 @@ http.createServer((_req, res) => {
 <meta charset="utf-8">
 <title>CORS wildcard lab</title>
 <h1>CORS wildcard lab</h1>
-<button id="public">Đọc public wildcard</button>
-<button id="private">Đọc private exact origin</button>
-<button id="bad">Thử private với wildcard</button>
-<button id="patch">Thử preflight PATCH</button>
+<button id="public">Read public wildcard</button>
+<button id="private">Read private exact origin</button>
+<button id="bad">Test private with wildcard</button>
+<button id="patch">Test preflight PATCH</button>
 <pre id="result"></pre>
 <script>
 const result = document.querySelector("#result");
@@ -722,53 +722,53 @@ document.querySelector("#patch").onclick = () =>
 });
 ```
 
-Chạy:
+Run:
 
 ```bash
 node cors-wildcard-lab.js
 ```
 
-Mở `http://localhost:3000`, bật DevTools → Network và Console. Endpoint `/public` dùng wildcard và không yêu cầu credentials; endpoint `/private` trả origin cụ thể cùng `Access-Control-Allow-Credentials: true`; endpoint `/update` minh họa preflight.
+Open `http://localhost:3000`, open DevTools → Network and Console. The `/public` endpoint uses a wildcard and requires no credentials; `/private` returns a specific origin with `Access-Control-Allow-Credentials: true`; `/update` demonstrates preflight.
 
-**Lưu ý về nút “wildcard + include”:** để thấy lỗi chính xác, hãy đổi tạm response `/private` thành `Access-Control-Allow-Origin: *` trong server, giữ client `credentials: "include"`, rồi tải lại trang. Browser sẽ chặn response. Sau phép thử, khôi phục origin cụ thể. Không cần có cookie thực tế trong request để quy tắc credential mode được áp dụng.
+**Note on the "wildcard + include" button:** to observe the exact error, temporarily change the `/private` response in the server to `Access-Control-Allow-Origin: *`, keep `credentials: "include"` on the client, and reload the page. The browser will block the response. After the test, restore the specific origin. No actual cookie is needed in the request for the credential mode rule to apply.
 
-### 12.2. Ma trận kết quả kỳ vọng
+### 12.2. Expected Result Matrix
 
-| Phép thử | Request/response | Kết quả JavaScript |
+| Test | Request/response | JavaScript Result |
 | --- | --- | --- |
-| `GET /public`, mặc định | ACAO `*`, không credentials | Đọc JSON thành công |
-| `GET /private`, `credentials: include`, ACAO cụ thể + ACAC true | CORS credentialed hợp lệ | Đọc JSON thành công |
-| `GET /private`, `credentials: include`, ACAO `*` | Sai quy tắc credentialed CORS | `fetch` reject, response không đọc được |
-| `PATCH /update` với JSON và custom header | OPTIONS preflight trước, sau đó PATCH nếu preflight hợp lệ | Đọc JSON nếu response chính cũng có CORS headers phù hợp |
-| `PATCH /update` khi bỏ header cho phép `X-CSRF-Token` khỏi preflight response | Preflight không đạt | Browser không gửi request PATCH chính |
+| `GET /public`, default | ACAO `*`, no credentials | Reads JSON successfully |
+| `GET /private`, `credentials: include`, specific ACAO + ACAC true | Valid credentialed CORS | Reads JSON successfully |
+| `GET /private`, `credentials: include`, ACAO `*` | Violates credentialed CORS rule | `fetch` rejects, response unreadable |
+| `PATCH /update` with JSON and custom header | OPTIONS preflight first, then PATCH if preflight valid | Reads JSON if main response also has matching CORS headers |
+| `PATCH /update` when removing allowed header `X-CSRF-Token` from preflight response | Preflight fails | Browser does not send the main PATCH request |
 
-Đừng chỉ nhìn status 200 trong Network. Hãy xác định request nào đã được gửi, response nào browser nhận, và JavaScript có được phép đọc response hay không.
+Do not just look at status 200 in Network. Determine which requests were sent, which responses the browser received, and whether JavaScript was allowed to read the response.
 
-## 13. Checklist thiết kế CORS với wildcard
+## 13. Wildcard CORS Design Checklist
 
-Trước khi bật wildcard:
+Before enabling a wildcard:
 
-- [ ] Dữ liệu có thực sự công khai cho mọi website không?
-- [ ] API có phụ thuộc cookie, HTTP authentication hoặc TLS client certificate không?
-- [ ] Client có dùng `credentials: "include"` hoặc `withCredentials = true` không?
-- [ ] Endpoint có thực hiện thay đổi trạng thái không?
-- [ ] API có xác thực và phân quyền độc lập không?
-- [ ] Có request custom method/header cần preflight không?
-- [ ] Có cần expose response headers tùy chỉnh không?
-- [ ] Có cache/CDN và response thay đổi theo `Origin` không?
-- [ ] Có origin `null`, subdomain preview hoặc subdomain do bên thứ ba quản lý không?
-- [ ] Response lỗi và redirect có được kiểm thử không?
+- [ ] Is the data truly public to every website?
+- [ ] Does the API rely on cookies, HTTP authentication, or TLS client certificates?
+- [ ] Does the client use `credentials: "include"` or `withCredentials = true`?
+- [ ] Does the endpoint perform state changes?
+- [ ] Does the API have independent authentication and authorization?
+- [ ] Are there custom methods/headers requiring preflight?
+- [ ] Do custom response headers need to be exposed?
+- [ ] Is there a cache/CDN and does the response vary by `Origin`?
+- [ ] Are there `null` origins, preview subdomains, or third-party-managed subdomains?
+- [ ] Have error responses and redirects been tested?
 
-Quy tắc lựa chọn:
+Selection rules:
 
-| Nhu cầu | Cấu hình gợi ý |
+| Requirement | Recommended Configuration |
 | --- | --- |
-| Dữ liệu công khai, không credentials | `Access-Control-Allow-Origin: *` |
-| API dùng cookie phiên, chỉ frontend được duyệt | Origin cụ thể từ allowlist + `Access-Control-Allow-Credentials: true` |
-| Nhiều frontend tin cậy | Allowlist chính xác; trả một origin tương ứng mỗi response; `Vary: Origin` |
-| Tất cả subdomain | Không dùng pattern `https://*.example.com`; xác định danh sách/điều kiện tin cậy rõ ràng |
-| Opaque origin / `Origin: null` | Từ chối mặc định trừ khi có nhu cầu đặc biệt được đánh giá |
+| Public data, no credentials | `Access-Control-Allow-Origin: *` |
+| API using session cookies, only approved frontends | Specific origin from allowlist + `Access-Control-Allow-Credentials: true` |
+| Multiple trusted frontends | Exact allowlist; return one matching origin per response; `Vary: Origin` |
+| All subdomains | Do not use `https://*.example.com` pattern; define clear trust list/conditions |
+| Opaque origin / `Origin: null` | Reject by default unless a specific evaluated need exists |
 
-### Ghi nhớ
+### Key Takeaways
 
-**`Access-Control-Allow-Origin: *` chỉ phù hợp để cho mọi origin đọc response CORS không dùng credentials.** Khi request có credentials mode `include`, server phải trả một origin cụ thể được cho phép và `Access-Control-Allow-Credentials: true`. Wildcard ở method, request headers và exposed headers cũng có quy tắc riêng; với credentialed request nên khai báo rõ. Dynamic origin phải dựa trên allowlist và cache phải phản ánh `Origin` bằng `Vary` phù hợp. CORS vẫn chỉ là quyền đọc response trong browser: xác thực, phân quyền và CSRF luôn là trách nhiệm riêng của server.
+**`Access-Control-Allow-Origin: *` is only suitable for allowing any origin to read non-credentialed CORS responses.** When a request has credentials mode `include`, the server must return a specific allowed origin and `Access-Control-Allow-Credentials: true`. Wildcards in methods, request headers, and exposed headers also have their own rules; for credentialed requests, declare them explicitly. Dynamic origins must rely on an allowlist, and caches must reflect `Origin` using appropriate `Vary` headers. CORS remains solely about response read access in the browser: authentication, authorization, and CSRF are always the server's separate responsibilities.

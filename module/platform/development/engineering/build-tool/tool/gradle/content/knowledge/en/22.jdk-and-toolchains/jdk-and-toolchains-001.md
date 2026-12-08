@@ -1,130 +1,130 @@
-# Phân biệt JVM chạy Gradle, Java compiler và JVM chạy kiểm thử
+# Distinguishing the JVM Running Gradle, the Java Compiler, and the Test JVM
 
-## 1. Vì sao cùng một dự án lại xuất hiện nhiều phiên bản Java?
+## 1. Why Does the Same Project Use Multiple Java Versions?
 
-Khi một Gradle project dùng Java 17, người mới thường nghĩ chạy `java -version` ra 17 là mọi bước đều dùng JDK 17. Thực tế, một build có thể đồng thời sử dụng:
+When a Gradle project uses Java 17, beginners often assume that running `java -version` and seeing 17 means every step uses JDK 17. In reality, a single build can simultaneously use:
 
-1. **JVM khởi động Gradle client** — JVM của tiến trình gọi Wrapper/CLI.
-2. **JVM thực thi Gradle build/Daemon** — nơi Gradle cấu hình project, chạy build logic và nhiều task actions.
-3. **JDK chứa Java compiler (`javac`)** — JDK do `JavaCompile` chọn để biên dịch source.
-4. **JVM chạy kiểm thử** — một hoặc nhiều **test worker processes** do task `Test` fork riêng.
-5. Trong trường hợp có `JavaExec`/`application.run`, còn có **application JVM** độc lập.
+1. **The JVM launching the Gradle client** — the JVM of the process invoking the Wrapper/CLI.
+2. **The JVM executing the Gradle build/Daemon** — where Gradle configures the project, runs build logic, and executes many task actions.
+3. **The JDK containing the Java compiler (`javac`)** — the JDK selected by `JavaCompile` to compile sources.
+4. **The JVM running tests** — one or more **test worker processes** separately forked by the `Test` task.
+5. In the case of `JavaExec`/`application.run`, there is also an independent **application JVM**.
 
-Đề bài tập trung vào ba vai trò chính: **build JVM, compiler JDK và test JVM**. Tuy nhiên cần nhận ra Gradle client và Gradle Daemon **cũng có thể khác JVM**; nếu bỏ qua điều này, việc debug `JAVA_HOME`/IDE rất dễ sai.
+This lesson focuses on the three main roles: **build JVM, compiler JDK, and test JVM**. However, it is important to recognize that the Gradle client and Gradle Daemon **can also use different JVMs**; ignoring this makes debugging `JAVA_HOME`/IDE issues very error-prone.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-- Xác định chính xác JVM nào chịu trách nhiệm chạy Gradle, Java compiler và test worker.
-- Phân biệt `JAVA_HOME`, `org.gradle.java.home`, **Daemon JVM criteria**, Java toolchains, `sourceCompatibility`, `targetCompatibility` và `options.release`.
-- Cấu hình **Java 17 compiler**, **test JVM 17 hoặc 21**, và Gradle Daemon có thể chạy trên một JDK khác khi phiên bản Gradle hỗ trợ.
-- Chạy demo Java 17 + JUnit Jupiter và đọc được dấu hiệu chứng minh mỗi môi trường đang dùng phiên bản nào.
-- Chẩn đoán các lỗi `UnsupportedClassVersionError`, `invalid source release`, `No matching toolchains found`, test worker launch failure và IDE/CI khác local.
-- Thiết lập CI tái lập mà không phụ thuộc vào `java`/`javac` ngẫu nhiên trên `PATH`.
+- Identify exactly which JVM is responsible for running Gradle, the Java compiler, and the test worker.
+- Distinguish `JAVA_HOME`, `org.gradle.java.home`, **Daemon JVM criteria**, Java toolchains, `sourceCompatibility`, `targetCompatibility`, and `options.release`.
+- Configure a **Java 17 compiler**, a **Java 17 or 21 test JVM**, and a Gradle Daemon that can run on a different JDK when supported by the Gradle version.
+- Run a Java 17 + JUnit Jupiter demo and read the signals proving which version each environment is using.
+- Diagnose `UnsupportedClassVersionError`, `invalid source release`, `No matching toolchains found`, test worker launch failures, and IDE/CI discrepancies compared to local runs.
+- Set up reproducible CI without relying on whatever `java`/`javac` happens to be on `PATH`.
 
-**Thông điệp cốt lõi:** số phiên bản được dùng để **chạy Gradle**, **biên dịch mã** và **thực thi kiểm thử** là ba quyết định khác nhau. Một cấu hình không tự thay thế hai cấu hình còn lại.
+**Core takeaway:** the version numbers used to **run Gradle**, **compile code**, and **execute tests** are three separate decisions. Configuring one does not automatically replace the other two.
 
-## 2. Sơ đồ các JVM trong một lần build
+## 2. Diagram of JVMs in a Build
 
 ```text
 Terminal / CI / IDE
        |
        |  ./gradlew test
        v
-Gradle Client JVM  (do JAVA_HOME, PATH hoặc IDE khởi động)
+Gradle Client JVM  (launched by JAVA_HOME, PATH, or IDE)
        |
-       |  yêu cầu build; kết nối daemon tương thích
+       |  build request; connects to a compatible daemon
        v
-Gradle Build / Daemon JVM  (chạy settings, build scripts, plugins)
+Gradle Build / Daemon JVM  (runs settings, build scripts, plugins)
        |
        +---- JavaCompile task ------> JDK Compiler (javac)
        |                               Java toolchain / javaCompiler
-       |                               tạo .class, .jar ...
+       |                               produces .class, .jar ...
        |
        +---- Test task ------------> Forked Test JVM #1
        |                               JavaLauncher / javaLauncher
-       |                               chạy JUnit + code cần kiểm thử
-       |                            -> Test JVM #2 (nếu parallel forks)
+       |                               runs JUnit + code under test
+       |                            -> Test JVM #2 (if parallel forks)
        |
        +---- JavaExec / run -------> Forked Application JVM
-                                       javaLauncher riêng nếu cấu hình
+                                       separate javaLauncher if configured
 ```
 
-**Lưu ý về quy trình:** Gradle có thể sử dụng **Java Compiler API** hoặc compiler worker bên trong một process được quản lý, chứ không nhất thiết chạy một tiến trình `javac` ngoài riêng cho mỗi lần compile. Từ “compiler JDK” nói đến **bộ công cụ/phiên bản compiler được chọn**, không hứa rằng luôn có một `javac.exe` process độc lập.
+**Process note:** Gradle may use the **Java Compiler API** or a compiler worker inside a managed process, rather than necessarily spawning a separate external `javac` process for every compilation. The term “compiler JDK” refers to the **selected compiler toolset/version**, not a promise that there is always a standalone `javac.exe` process.
 
-Test workers thì khác: theo Gradle, task `Test` chạy test trong **JVM forked riêng với build process**, có thể dùng memory, system properties, module args và Java version khác Gradle Daemon.
+Test workers are different: according to Gradle, the `Test` task runs tests in a **forked JVM separate from the build process**, which can use different memory, system properties, module args, and Java version from the Gradle Daemon.
 
-### 2.1. Bảng đối chiếu nhanh
+### 2.1. Quick Comparison Table
 
-| Vai trò | Mục đích | Cách chọn điển hình | Kiểm tra |
+| Role | Purpose | Typical selection mechanism | How to verify |
 | --- | --- | --- | --- |
-| Gradle Client JVM | Chạy CLI/Wrapper client | `JAVA_HOME`, `java` trên `PATH`, IDE launcher | `./gradlew --version` với thông tin launcher nếu phiên bản hỗ trợ |
-| Gradle Build/Daemon JVM | Chạy Gradle, settings, plugins, task build logic | Daemon JVM criteria; `org.gradle.java.home`; mặc định kế thừa môi trường/Tooling API | `./gradlew --version`; in `System.getProperty("java.home")` từ task build |
-| Java compiler JDK | Biên dịch `.java` thành `.class` | `java.toolchain` hoặc `JavaCompile.javaCompiler` | `javaCompiler.get().metadata`, `--info`, `javaToolchains` |
-| Test worker JVM | Chạy JUnit/TestNG/tests | `Test.javaLauncher`, mặc định theo project toolchain | In `Runtime.version().feature()` bên trong test; logs task `Test` |
-| `JavaExec`/`run` JVM | Chạy chương trình Java | `JavaExec.javaLauncher`, toolchain/application plugin | In Java version ngay trong `main` |
+| Gradle Client JVM | Runs the CLI/Wrapper client | `JAVA_HOME`, `java` on `PATH`, IDE launcher | `./gradlew --version` with launcher info if the version supports it |
+| Gradle Build/Daemon JVM | Runs Gradle, settings, plugins, task build logic | Daemon JVM criteria; `org.gradle.java.home`; defaults to inheriting environment/Tooling API | `./gradlew --version`; print `System.getProperty("java.home")` from a build task |
+| Java compiler JDK | Compiles `.java` into `.class` | `java.toolchain` or `JavaCompile.javaCompiler` | `javaCompiler.get().metadata`, `--info`, `javaToolchains` |
+| Test worker JVM | Runs JUnit/TestNG/tests | `Test.javaLauncher`, defaults to the project toolchain | Print `Runtime.version().feature()` inside the test; `Test` task logs |
+| `JavaExec`/`run` JVM | Runs a Java program | `JavaExec.javaLauncher`, toolchain/application plugin | Print the Java version directly inside `main` |
 
-**Không đánh đồng:** `java -version` trong terminal chỉ là JVM của lệnh `java` được shell tìm thấy. Nó **không phải bằng chứng** Gradle Daemon, `JavaCompile` hoặc `Test` cũng dùng cùng JDK.
+**Do not conflate:** `java -version` in a terminal only shows the JVM of the `java` command found by the shell. It is **not proof** that the Gradle Daemon, `JavaCompile`, or `Test` uses the same JDK.
 
-## 3. JVM chạy Gradle: Client và Daemon có thể khác nhau
+## 3. The JVM Running Gradle: Client and Daemon Can Differ
 
 ### 3.1. Client JVM
 
-Khi bạn chạy:
+When you run:
 
 ```bash
 ./gradlew --version
 ```
 
-script Wrapper cần một Java runtime để khởi động Gradle client. Trong shell thông thường, `JAVA_HOME` có thể hướng Wrapper tới một JDK; nếu không có, executable `java` trên `PATH` có thể được dùng. IDE thường gọi Gradle thông qua Tooling API và có cài đặt **Gradle JVM** riêng.
+the Wrapper script needs a Java runtime to start the Gradle client. In a normal shell, `JAVA_HOME` can point the Wrapper to a JDK; if it is unset, the `java` executable on `PATH` may be used. IDEs usually invoke Gradle through the Tooling API and have their own **Gradle JVM** setting.
 
-Một số phiên bản Gradle mới hiển thị tách biệt **Launcher JVM** và **Daemon JVM** trong `--version`. Những bản Gradle cũ có thể chỉ in một dòng JVM; khi đó cần xem thêm daemon logs hoặc một task in system properties **trong build process**.
+Some newer Gradle versions display **Launcher JVM** and **Daemon JVM** separately in `--version`. Older Gradle versions may print only a single JVM line; in that case, check the daemon logs or a task that prints system properties **inside the build process**.
 
 ### 3.2. Build/Daemon JVM
 
-Gradle Daemon là process JVM thường sống lâu giữa các lần build. Nó:
+The Gradle Daemon is a JVM process that typically stays alive between builds. It:
 
-- Đọc settings và build scripts, thực thi plugin logic.
-- Cấu hình tasks/graph và nhiều task actions.
-- Dùng JVM runtime/library APIs mà phiên bản **Gradle Wrapper hiện tại** hỗ trợ.
-- Có thể phục vụ nhiều lần build nếu Gradle version/JVM settings tương thích.
+- Reads settings and build scripts, and executes plugin logic.
+- Configures tasks/the task graph and many task actions.
+- Uses JVM runtime/library APIs supported by the **current Gradle Wrapper** version.
+- Can serve multiple builds if the Gradle version/JVM settings are compatible.
 
-Vì vậy **JVM chạy Gradle phải nằm trong compatibility matrix của phiên bản Gradle**, không phải phiên bản bất kỳ mà code ứng dụng đang nhắm tới.
+Therefore, **the JVM running Gradle must fall within the compatibility matrix of the Gradle version**, not just whatever version the application code targets.
 
-Ví dụ theo tài liệu Gradle 9.9, runtime chạy Gradle cần Java **17–27**; nhưng bản Gradle khác có phạm vi khác. Gradle 8.x/7.x không có cùng compatibility matrix. **Luôn tra tài liệu theo phiên bản Wrapper thực tế** và không lấy khoảng này làm quy tắc vĩnh viễn.
+For example, according to Gradle 9.9 documentation, the runtime for running Gradle requires Java **17–27**; however, other Gradle versions have different ranges. Gradle 8.x/7.x do not share the same compatibility matrix. **Always check the documentation for the actual Wrapper version** and do not treat this range as a permanent rule.
 
-### 3.3. Ai ưu tiên khi chọn Daemon JVM?
+### 3.3. What Takes Precedence When Selecting the Daemon JVM?
 
-Với Gradle hiện đại, có ba hướng phổ biến:
+With modern Gradle, there are three common paths:
 
-1. **Daemon JVM criteria** trong `gradle/gradle-daemon-jvm.properties`, cấu hình qua task `updateDaemonJvm`. Nếu đã có, **ưu tiên cao hơn** `JAVA_HOME` và `org.gradle.java.home`.
-2. `org.gradle.java.home` trong `gradle.properties` hoặc cấu hình environment/IDE tương ứng, yêu cầu một Java home cụ thể cho daemon.
-3. Nếu không có lựa chọn khác, Gradle thường dùng JVM khởi động Client hoặc Daemon tương thích từ môi trường hiện hành.
+1. **Daemon JVM criteria** in `gradle/gradle-daemon-jvm.properties`, configured via the `updateDaemonJvm` task. When present, it has **higher priority** than `JAVA_HOME` and `org.gradle.java.home`.
+2. `org.gradle.java.home` in `gradle.properties` or the corresponding environment/IDE configuration, requesting a specific Java home for the daemon.
+3. If no other option is specified, Gradle typically uses the JVM that launched the Client or a compatible Daemon from the current environment.
 
-Ví dụ **chỉ để hiểu cú pháp**, không copy path tùy tiện vào một repository đa hệ điều hành:
+Example **only to understand the syntax**, do not copy arbitrary paths into a multi-OS repository:
 
 ```properties
 org.gradle.java.home=/opt/jdks/jdk-17
 ```
 
-Property này **chọn Daemon JVM**, không bắt buộc `JavaCompile` dùng JDK ấy nếu build đã khai báo toolchain khác. Và đường dẫn `/opt/jdks/jdk-17` chỉ hợp lệ khi máy đó thực sự có JDK tại vị trí tương ứng.
+This property **selects the Daemon JVM**; it does not force `JavaCompile` to use that JDK if the build declares a different toolchain. And the path `/opt/jdks/jdk-17` is only valid when that machine actually has a JDK at that location.
 
-### 3.4. Daemon JVM criteria
+### 3.4. Daemon JVM Criteria
 
-Gradle hỗ trợ yêu cầu version cho Daemon thông qua:
+Gradle supports specifying a version requirement for the Daemon via:
 
 ```bash
 ./gradlew updateDaemonJvm --jvm-version=17
 ```
 
-Lệnh này tạo/cập nhật file `gradle/gradle-daemon-jvm.properties`. Nhóm phát triển có thể commit file đó để Daemon JVM được xác định theo criteria thay vì phụ thuộc từng laptop. Tùy phiên bản Gradle, khi task tạo download URLs cho nhiều nền tảng có thể cần **toolchain download repositories/resolver** đã cấu hình; JDK phù hợp cũng có thể cần được cài sẵn.
+This command creates/updates the `gradle/gradle-daemon-jvm.properties` file. The development team can commit that file so the Daemon JVM is determined by criteria rather than depending on each laptop. Depending on the Gradle version, when the task generates download URLs for multiple platforms, configured **toolchain download repositories/resolvers** may be required; a matching JDK may also need to be pre-installed.
 
-**Khác với `java.toolchain`:** Daemon JVM criteria kiểm soát **JVM chạy Gradle**, không đồng nghĩa project Java source được compile bằng JDK đó. Một build có thể pin **Gradle Daemon Java 17**, biên dịch bằng **Java compiler 21** và chạy test JVM 17/21 nếu Wrapper/plugins hỗ trợ. Tương tự Daemon Java 21 vẫn có thể compile bằng toolchain 17.
+**Different from `java.toolchain`:** Daemon JVM criteria control **the JVM running Gradle**, which does not mean project Java sources are compiled with that JDK. A build can pin the **Gradle Daemon to Java 17**, compile with **Java compiler 21**, and run tests on JVM 17/21 if the Wrapper/plugins support it. Likewise, a Java 21 Daemon can still compile using toolchain 17.
 
-**Lưu ý về bảo mật:** Daemon chạy build plugins/scripts; chỉ chạy các plugin/build scripts có nguồn đáng tin. Giữ Gradle Wrapper, daemon criteria và các toolchains trong phạm vi compatibility được hỗ trợ.
+**Security note:** The Daemon executes build plugins/scripts; only run plugins/build scripts from trusted sources. Keep the Gradle Wrapper, daemon criteria, and toolchains within supported compatibility ranges.
 
-## 4. Java compiler: `java.toolchain` không phải `JAVA_HOME`
+## 4. Java Compiler: `java.toolchain` Is Not `JAVA_HOME`
 
-Java plugin cung cấp Java toolchains để chọn **JDK dùng cho compile, test, javadoc**. Trong `build.gradle.kts`:
+The Java plugin provides Java toolchains to select **the JDK used for compiling, testing, and javadoc**. In `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -138,38 +138,38 @@ java {
 }
 ```
 
-Sau đó task `compileJava` thường sử dụng **compiler của toolchain Java 17**; `compileTestJava` cũng nhận default toolchain này. Các task `Test` và `Javadoc` mặc định được Java plugin gắn với toolchain nếu không cấu hình override.
+Then the `compileJava` task typically uses **the Java 17 toolchain compiler**; `compileTestJava` also inherits this default toolchain. The `Test` and `Javadoc` tasks are bound to the toolchain by default by the Java plugin unless overridden.
 
-**Điều không xảy ra:**
+**What does NOT happen:**
 
-- Block `java.toolchain` **không chuyển JVM đang chạy Gradle Daemon sang Java 17**.
-- Nó không sửa `JAVA_HOME` hay `PATH` của shell.
-- Nó không bắt buộc Gradle cài toolchain từ network nếu chưa có **toolchain download repository/resolver**.
-- Nó không biến code Java 21 thành code Java 17 tương thích nếu dùng những API/language features không hỗ trợ.
+- The `java.toolchain` block **does not switch the JVM running the Gradle Daemon to Java 17**.
+- It does not modify the shell's `JAVA_HOME` or `PATH`.
+- It does not force Gradle to install a toolchain from the network if no **toolchain download repository/resolver** is configured.
+- It does not make Java 21 code compatible with Java 17 if unsupported APIs/language features are used.
 
-### 4.1. Toolchain được Gradle tìm ở đâu?
+### 4.1. Where Does Gradle Find Toolchains?
 
-Gradle có cơ chế **tự phát hiện** JDK/JRE từ những vị trí phổ biến: `JAVA_HOME`, nơi cài OS, SDKMAN!, IDE và các công cụ quản lý JDK được hỗ trợ. Bạn cũng có thể khai báo thêm:
+Gradle has an **auto-detection** mechanism for JDKs/JREs from common locations: `JAVA_HOME`, OS install locations, SDKMAN!, IDEs, and supported JDK managers. You can also declare additional sources:
 
 ```properties
 org.gradle.java.installations.fromEnv=JDK17,JDK21
 ```
 
-Đây là một cấu hình trong `gradle.properties`. Các biến môi trường `JDK17` và `JDK21` **phải trỏ đến installation directories có thật** trên máy/CI; nếu không Gradle có thể cảnh báo và bỏ qua. Cũng có `org.gradle.java.installations.paths` để nêu paths cụ thể, nhưng không nên hardcode paths máy cá nhân trong repository dùng nhiều OS.
+This is a setting in `gradle.properties`. The environment variables `JDK17` and `JDK21` **must point to real installation directories** on the machine/CI; otherwise, Gradle may warn and ignore them. There is also `org.gradle.java.installations.paths` to specify explicit paths, though personal machine paths should not be hardcoded in a multi-OS repository.
 
-Liệt kê những toolchains Gradle phát hiện:
+List the toolchains Gradle detects:
 
 ```bash
 ./gradlew -q javaToolchains
 ```
 
-Report này cho biết **những installations có sẵn**, Java version/vendor/location và khả năng đáp ứng compiler/launcher. **Nó không tự chứng minh** một task cụ thể đã chọn toolchain nào; phải kiểm tra `JavaCompile.javaCompiler` hoặc `Test.javaLauncher` của chính task đó.
+This report shows **available installations**, Java version/vendor/location, and whether they can provide a compiler/launcher. **It does not prove on its own** which toolchain a specific task selected; you must inspect `JavaCompile.javaCompiler` or `Test.javaLauncher` for that task.
 
-Nếu cần một JDK chưa có, Gradle có thể tự provision **chỉ khi toolchain download repositories đã được thiết lập** (thường thông qua resolver plugin). Từ Gradle 8 trở lên, không nên giả định có “download mọi JDK tự động” chỉ từ `languageVersion`. Nếu không có resolver hoặc JDK phù hợp, Gradle thường báo **No matching toolchains found**.
+If a required JDK is missing, Gradle can auto-provision it **only when toolchain download repositories are configured** (usually via a resolver plugin). From Gradle 8 onward, do not assume “automatic download of any JDK” happens solely from `languageVersion`. Without a resolver or a matching JDK, Gradle typically reports **No matching toolchains found**.
 
-### 4.2. Toolchain specification có nhiều tiêu chí
+### 4.2. Toolchain Specifications Have Multiple Criteria
 
-Ngoài version:
+Beyond version:
 
 ```kotlin
 java {
@@ -180,19 +180,19 @@ java {
 }
 ```
 
-Đây là **lựa chọn có chủ đích**, chỉ dùng nếu dự án cần vendor cụ thể và JDK đó sẵn có/có thể provision. Chỉ định vendor có thể giảm sự khác nhau giữa developer và CI nhưng cũng khiến build fail ở máy không có vendor ấy. Không thể chỉ yêu cầu vendor mà bỏ `languageVersion` trong một toolchain specification có ràng buộc (Gradle hiện đại sẽ coi spec thiếu version là không hợp lệ).
+This is an **intentional choice**, only to be used if the project needs a specific vendor and that JDK is available/provisionable. Specifying a vendor can reduce differences between developers and CI, but it will also cause builds to fail on machines lacking that vendor. You cannot request only a vendor while omitting `languageVersion` in a constrained toolchain specification (modern Gradle treats a spec missing a version as invalid).
 
-Java toolchain còn có thể phân biệt JVM implementation, ví dụ HotSpot/OpenJ9; tuy nhiên đa số Java application không cần khóa chi tiết như vậy.
+Java toolchains can also distinguish JVM implementations, such as HotSpot/OpenJ9; however, most Java applications do not need to lock down that detail.
 
-## 5. `--release` khác compiler version và source/target compatibility
+## 5. `--release` Differs from Compiler Version and Source/Target Compatibility
 
-Ba câu hỏi khác nhau:
+Three different questions:
 
-1. **JDK compiler nào được dùng?** → `java.toolchain`/`javaCompiler`.
-2. **Source code được phép dùng cú pháp Java nào?** → `--release` hoặc `sourceCompatibility`.
-3. **Bytecode có thể chạy trên JVM phiên bản nào và được phép gọi Java API nào?** → `--release` là lựa chọn chặt nhất khi cross-compiling.
+1. **Which compiler JDK is used?** → `java.toolchain`/`javaCompiler`.
+2. **Which Java syntax is the source code allowed to use?** → `--release` or `sourceCompatibility`.
+3. **Which JVM version can the bytecode run on, and which Java APIs may it call?** → `--release` is the strictest choice when cross-compiling.
 
-Ví dụ sử dụng JDK 21 để build code vẫn phải chạy Java 17:
+Example using JDK 21 to build code that still needs to run on Java 17:
 
 ```kotlin
 java {
@@ -206,9 +206,9 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-**Kết quả mong muốn:** Gradle chọn compiler của JDK 21; `javac --release 17` giới hạn cú pháp, bytecode và **public JDK APIs** về Java 17. Điều này cho phép compile code Java 17-compatible trên máy có compiler mới hơn. Cần chạy runtime tests trên **JVM 17 thật** để bảo đảm ứng dụng và dependency graph tương thích.
+**Expected outcome:** Gradle selects the JDK 21 compiler; `javac --release 17` restricts syntax, bytecode, and **public JDK APIs** to Java 17. This allows compiling Java 17-compatible code on a machine with a newer compiler. Real runtime tests on a **true JVM 17** are still required to ensure the application and dependency graph are compatible.
 
-Nếu chỉ đặt:
+If you only set:
 
 ```kotlin
 java {
@@ -217,31 +217,31 @@ java {
 }
 ```
 
-thì compiler có thể vẫn là JDK 21 nếu đó là compiler được chọn; việc sinh bytecode target 17 **không tự chặn mọi tham chiếu API chỉ tồn tại trên Java 21**. Vì thế `options.release.set(17)` là cách hạn chế Java standard APIs đáng tin hơn.
+the compiler may still be JDK 21 if that is the selected compiler; generating target 17 bytecode **does not automatically block every reference to APIs that only exist in Java 21**. Therefore, `options.release.set(17)` is a much more reliable way to restrict Java standard APIs.
 
-**Giới hạn của `--release`:** nó kiểm soát **JDK APIs và source/bytecode compatibility**, không bảo đảm mọi third-party library trên compile classpath chạy được với Java 17; library riêng vẫn có thể được biên dịch bằng Java 21. Cần kiểm soát dependency variants/JVM attributes và thử runtime tests thật.
+**Limitation of `--release`:** it controls **JDK APIs and source/bytecode compatibility**, not whether every third-party library on the compile classpath runs on Java 17; a separate library could still have been compiled with Java 21. You must control dependency variants/JVM attributes and run real runtime tests.
 
-### 5.1. Bảng class-file major version
+### 5.1. Class-File Major Version Table
 
-| Java target | Major version của `.class` |
+| Java target | `.class` major version |
 | --- | ---: |
 | Java 8 | 52 |
 | Java 11 | 55 |
 | Java 17 | 61 |
 | Java 21 | 65 |
 
-Khi JVM 17 cố tải class file major 65, thường xuất hiện:
+When JVM 17 tries to load a major 65 class file, you typically see:
 
 ```text
 java.lang.UnsupportedClassVersionError:
 ... has been compiled by a more recent version of the Java Runtime
 ```
 
-JDK compiler mà Gradle chạy là 21 không có nghĩa artifact đã compile phải có major 65: nếu `--release 17`, bytecode thường có **major 61**. Muốn kiểm tra file đã build, dùng `javap -verbose` như ở phần kiểm chứng.
+Having Gradle run with JDK compiler 21 does not mean the compiled artifact must have major 65: with `--release 17`, the bytecode typically has **major 61**. To inspect a built file, use `javap -verbose` as shown in the verification section.
 
-## 6. JVM chạy kiểm thử: luôn xem `Test.javaLauncher`
+## 6. Test JVM: Always Check `Test.javaLauncher`
 
-Task `Test` của Java plugin không chạy JUnit trực tiếp trong JVM của Gradle Daemon. Nó **fork** process Java riêng. Theo mặc định, Java plugin kết nối launcher với **project toolchain**. Nhưng bạn có thể override cho từng task:
+The Java plugin's `Test` task does not run JUnit directly inside the Gradle Daemon JVM. It **forks** a separate Java process. By default, the Java plugin wires the launcher to the **project toolchain**. However, you can override it per task:
 
 ```kotlin
 tasks.named<Test>("test") {
@@ -251,23 +251,23 @@ tasks.named<Test>("test") {
 }
 ```
 
-Đây là **đoạn cấu hình thay thế**, chỉ hoạt động khi có task `test`, Java toolchain service và runtime Java 21 khả dụng. Khi code được compile bằng Java 17, chạy test trên Java 21 thường khả thi, nhưng điều đó **không chứng minh** sản phẩm sẽ chạy trên Java 17 trong production.
+This is an **alternative configuration snippet** that only works when the `test` task, Java toolchain service, and a Java 21 runtime are available. When code is compiled with Java 17, running tests on Java 21 is generally possible, but that **does not prove** the product will run on Java 17 in production.
 
-**Quan trọng:** test classes cũng cần được biên dịch. Java plugin mặc định compile `src/test/java` với toolchain Java của project. Test worker Java 21 có thể chạy test bytecode Java 17; ngược lại, test JVM Java 17 **không thể** chạy test classes được compile cho Java 21.
+**Important:** test classes also need to be compiled. The Java plugin defaults to compiling `src/test/java` with the project's Java toolchain. A Java 21 test worker can run Java 17 test bytecode; conversely, a Java 17 test JVM **cannot** run test classes compiled for Java 21.
 
-### 6.1. Những thứ chỉ áp dụng cho test worker
+### 6.1. Settings That Apply Only to the Test Worker
 
-`Test` có các cấu hình như:
+`Test` has settings such as:
 
-- `javaLauncher`: dùng Java executable từ JDK nào.
-- `maxHeapSize` / `minHeapSize`: heap của test process, **không thay** `org.gradle.jvmargs` của daemon.
-- `jvmArgs(...)`: JVM flags của test worker (ví dụ `--add-opens` khi cần).
-- `systemProperty("key", "value")`: truyền system property **vào test JVM**, không nhất thiết vào Gradle Daemon.
-- `maxParallelForks`: số test worker processes có thể chạy đồng thời.
-- `forkEvery`: số test classes tối đa trên một worker trước khi tạo process khác.
-- `testLogging.showStandardStreams`: cho phép xem `System.out` từ test trong Gradle console.
+- `javaLauncher`: which JDK's Java executable to use.
+- `maxHeapSize` / `minHeapSize`: heap for the test process; **does not change** the daemon's `org.gradle.jvmargs`.
+- `jvmArgs(...)`: JVM flags for the test worker (e.g., `--add-opens` when needed).
+- `systemProperty("key", "value")`: passes a system property **into the test JVM**, not necessarily into the Gradle Daemon.
+- `maxParallelForks`: number of test worker processes that can run concurrently.
+- `forkEvery`: maximum number of test classes per worker before spawning another process.
+- `testLogging.showStandardStreams`: allows seeing `System.out` from tests in the Gradle console.
 
-Cấu hình:
+Configuration:
 
 ```kotlin
 tasks.named<Test>("test") {
@@ -280,25 +280,25 @@ tasks.named<Test>("test") {
 }
 ```
 
-Đây là **đoạn riêng**, không dán trùng block nếu đã định nghĩa `test` ở demo phần 7; hãy hợp nhất các tùy chọn trong một block. Khi chạy song song nhiều tests, thiết kế test data/database/files để tránh race. JVM arguments tác động tới test worker, không phải code compiler hoặc client CLI.
+This is a **standalone snippet**; do not paste a duplicate block if `test` is already defined in the section 7 demo—merge the options into a single block. When running multiple tests in parallel, design test data/databases/files to avoid race conditions. JVM arguments affect the test worker, not the compiler or the CLI client.
 
-### 6.2. Vì sao `System.getProperty("java.version")` đôi khi gây hiểu nhầm?
+### 6.2. Why Can `System.getProperty("java.version")` Sometimes Be Misleading?
 
-Nếu một unit test in:
+If a unit test prints:
 
 ```java
 System.out.println(System.getProperty("java.version"));
 ```
 
-nó báo version của **JVM thực sự đang thực thi test**, không báo compiler JDK, không báo launcher CLI, cũng không báo `Gradle Daemon JVM`. Đặt một dòng tương tự bên trong task `doLast` sẽ báo **build JVM**; cùng API nhưng chạy ở process khác nên giá trị có thể khác.
+it reports the version of **the JVM actually executing the test**, not the compiler JDK, not the CLI launcher, and not the `Gradle Daemon JVM`. Placing a similar line inside a task's `doLast` reports the **build JVM**; the same API runs in a different process, so the value can differ.
 
-## 7. Demo độc lập: compile bằng JDK 17, kiểm thử trên JDK 17 hoặc 21
+## 7. Standalone Demo: Compile with JDK 17, Test on JDK 17 or 21
 
-Đây là ví dụ **Gradle Kotlin DSL + Java 17 + JUnit Jupiter**, có thể kiểm tra cả **JVM thực thi build**, **compiler JDK**, **test worker JVM**. Cấu hình mặc định chỉ cần JDK 17; nếu muốn thử khác phiên bản, cài thêm JDK 21 hoặc cấu hình toolchain provisioning.
+This is a **Gradle Kotlin DSL + Java 17 + JUnit Jupiter** example capable of verifying the **build JVM**, **compiler JDK**, and **test worker JVM**. The default configuration only requires JDK 17; if you want to try another version, install JDK 21 or configure toolchain provisioning.
 
-Yêu cầu: Gradle Wrapper tương thích với JDK dùng chạy Gradle và Java 17, Maven Central truy cập được lần đầu để resolve JUnit, và Gradle Java plugin. Không cần thêm Gradle plugin ngoài core Java plugin.
+Requirements: a Gradle Wrapper compatible with the JDK running Gradle and Java 17, access to Maven Central on the first run to resolve JUnit, and the Gradle Java plugin. No extra Gradle plugins beyond the core Java plugin are needed.
 
-### 7.1. Cấu trúc
+### 7.1. Structure
 
 ```text
 java-jvm-lab/
@@ -315,7 +315,7 @@ java-jvm-lab/
     └── test/java/example/GreetingTest.java
 ```
 
-Dùng Wrapper đã commit trong repository. Khi tạo thư mục mới hoàn toàn, có thể cần Gradle cài tạm để chạy `gradle wrapper` lần đầu; sau đó dùng `./gradlew`/`.\gradlew.bat` để version ổn định.
+Use the Wrapper committed in the repository. When creating a brand-new directory, you may need a temporarily installed Gradle to run `gradle wrapper` once; thereafter, use `./gradlew`/`.\gradlew.bat` to keep the version consistent.
 
 `settings.gradle.kts`:
 
@@ -323,7 +323,7 @@ Dùng Wrapper đã commit trong repository. Khi tạo thư mục mới hoàn to�
 rootProject.name = "java-jvm-lab"
 ```
 
-### 7.2. Toàn bộ `build.gradle.kts`
+### 7.2. Complete `build.gradle.kts`
 
 ```kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -338,7 +338,7 @@ repositories {
 }
 
 java {
-    // JDK dùng compile, mặc định cũng dùng cho test.
+    // JDK used for compiling; also used by default for tests.
     toolchain {
         languageVersion.set(JavaLanguageVersion.of(17))
     }
@@ -349,12 +349,12 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
-// Giới hạn cú pháp, bytecode và Java APIs tới Java 17.
+// Restrict syntax, bytecode, and Java APIs to Java 17.
 tasks.withType<JavaCompile>().configureEach {
     options.release.set(17)
 }
 
-// Dùng -PtestJavaVersion=21 để đổi riêng test worker sang JDK 21.
+// Use -PtestJavaVersion=21 to switch only the test worker to JDK 21.
 val testJavaVersion = providers.gradleProperty("testJavaVersion")
     .map { it.toInt() }
     .orElse(17)
@@ -368,7 +368,7 @@ tasks.named<Test>("test") {
         )
     })
 
-    // Test sẽ tự xác nhận nó thực sự chạy bằng JDK được yêu cầu.
+    // The test verifies itself that it actually runs on the requested JDK.
     systemProperty("expected.test.java", testJavaVersion.get().toString())
 
     testLogging {
@@ -377,7 +377,7 @@ tasks.named<Test>("test") {
     }
 }
 
-// Chạy ở JVM thực sự thực thi Gradle build/task action.
+// Runs in the JVM actually executing the Gradle build/task action.
 tasks.register("reportBuildJvm") {
     group = "verification"
     doLast {
@@ -386,8 +386,8 @@ tasks.register("reportBuildJvm") {
     }
 }
 
-// In compiler đã được chọn. Vì đây là task action, nếu task
-// UP-TO-DATE thì thông tin doFirst này không xuất hiện.
+// Prints the selected compiler. Because this is a task action, if the task
+// is UP-TO-DATE, this doFirst output will not appear.
 tasks.named<JavaCompile>("compileJava") {
     doFirst {
         val jdk = javaCompiler.get().metadata
@@ -397,18 +397,18 @@ tasks.named<JavaCompile>("compileJava") {
 }
 ```
 
-**Giải thích từng nhóm:**
+**Explanation of each group:**
 
-1. `java.toolchain=17` chọn compiler JDK 17 và default launcher Java 17 cho Java-plugin test task.
-2. `options.release=17` giới hạn Java language/API/bytecode; dùng cả hai để rõ JDK **được chọn** và **mức Java được phép tạo output**.
-3. `testJavaVersion` là Gradle property tùy chọn, mặc định 17. Nó **không đổi compiler toolchain**.
-4. `Test.javaLauncher` dùng provider từ `javaToolchains.launcherFor`, không hardcode `C:/Program Files/Java/.../java.exe`.
-5. `systemProperty("expected.test.java", ...)` đi vào **test JVM**. Test đọc nó để tự đối chiếu runtime version.
-6. `reportBuildJvm` chỉ in phiên bản của **JVM đang chạy task action**, không khẳng định đây là compiler/test worker.
-7. `compileJava.doFirst` cho biết compiler metadata. Khi `compileJava` đã `UP-TO-DATE`, code `doFirst` không chạy; dùng `--rerun-tasks` hoặc sửa source nếu cần quan sát.
-8. JUnit Jupiter là **external test library**; `mavenCentral()` giải quyết test dependencies, không liên quan tới lựa chọn JDK hoặc Gradle Wrapper.
+1. `java.toolchain=17` selects the JDK 17 compiler and the default Java 17 launcher for Java-plugin test tasks.
+2. `options.release=17` constrains the Java language/API/bytecode; using both makes the **selected JDK** and the **allowed output Java level** explicit.
+3. `testJavaVersion` is an optional Gradle property, defaulting to 17. It **does not change the compiler toolchain**.
+4. `Test.javaLauncher` uses a provider from `javaToolchains.launcherFor` instead of hardcoding `C:/Program Files/Java/.../java.exe`.
+5. `systemProperty("expected.test.java", ...)` goes into the **test JVM**. The test reads it to verify its own runtime version.
+6. `reportBuildJvm` prints only the version of **the JVM running the task action**, without claiming it is the compiler/test worker.
+7. `compileJava.doFirst` reveals compiler metadata. When `compileJava` is already `UP-TO-DATE`, `doFirst` does not execute; use `--rerun-tasks` or modify sources if you need to observe it.
+8. JUnit Jupiter is an **external test library**; `mavenCentral()` resolves test dependencies and has nothing to do with JDK selection or the Gradle Wrapper.
 
-**Vì sao không gọi `java -version` trong `build.gradle.kts`?** Shell executable có thể khác Java compiler service do Gradle chọn; chạy external command ngay trong configuration làm build khó tái lập, giảm khả năng configuration cache và che giấu toolchain selection.
+**Why not run `java -version` inside `build.gradle.kts`?** The shell executable can differ from the Java compiler service chosen by Gradle; running external commands during configuration hurts build reproducibility, breaks configuration cache friendliness, and obscures toolchain selection.
 
 ### 7.3. `src/main/java/example/Greeting.java`
 
@@ -427,7 +427,7 @@ public final class Greeting {
 }
 ```
 
-Code dùng Java standard library, không cần external dependency. `Locale.ROOT` làm phép chuyển chữ hoa không phụ thuộc locale máy người chạy.
+The code uses only the Java standard library, requiring no external dependencies. `Locale.ROOT` ensures uppercasing does not depend on the runner machine's locale.
 
 ### 7.4. `src/test/java/example/GreetingTest.java`
 
@@ -454,9 +454,9 @@ class GreetingTest {
 }
 ```
 
-Hàm `Runtime.version().feature()` chạy bên trong **test worker** và trả Java major version (17, 21...). `assertEquals` làm task fail nếu worker không dùng version cấu hình. Như vậy bài demo không chỉ in thông tin mà còn **kiểm tra được tính đúng đắn**.
+`Runtime.version().feature()` runs inside the **test worker** and returns the Java major version (17, 21, etc.). `assertEquals` fails the task if the worker is not using the configured version. Thus, the demo not only prints information but also **verifies correctness**.
 
-### 7.5. Chạy trên Linux/macOS
+### 7.5. Running on Linux/macOS
 
 ```bash
 ./gradlew --version
@@ -465,33 +465,33 @@ Hàm `Runtime.version().feature()` chạy bên trong **test worker** và trả J
 ./gradlew --rerun-tasks compileJava test
 ```
 
-Nếu build process chạy JDK 17, `reportBuildJvm` có một dòng:
+If the build process runs on JDK 17, `reportBuildJvm` prints a line:
 
 ```text
 GRADLE_BUILD_JVM_MAJOR=17
 ```
 
-Dòng `GRADLE_BUILD_JAVA_HOME=...` là path thực tế của máy, nên không có output cố định cho mọi môi trường.
+The `GRADLE_BUILD_JAVA_HOME=...` line is an actual machine path, so there is no fixed output across environments.
 
-Trong lần `compileJava` thực thi, action in:
+When `compileJava` executes, the action prints:
 
 ```text
 COMPILER_JDK_MAJOR=17
 ```
 
-Đường `COMPILER_INSTALLATION=...` cũng khác theo máy và vendor.
+The `COMPILER_INSTALLATION=...` path also varies by machine and vendor.
 
-Test worker in:
+The test worker prints:
 
 ```text
 TEST_JVM_MAJOR=17
 ```
 
-Dòng này thường xuất hiện bên trong vùng `STANDARD_OUT` của test trong console vì `showStandardStreams = true`; **không phải toàn bộ log của Gradle chỉ có đúng ba dòng**. Với JUnit test pass, Gradle có thể hiển thị tên test method và `BUILD SUCCESSFUL`. Các phiên bản Gradle/console modes khác nhau có thể format log khác nhau.
+This line usually appears inside the test's `STANDARD_OUT` section in the console because `showStandardStreams = true`; **the entire Gradle log is not just those three lines**. When JUnit tests pass, Gradle may display the test method name and `BUILD SUCCESSFUL`. Different Gradle versions/console modes may format logs differently.
 
-**Khi build JVM khác Java 17:** nếu Gradle Daemon chạy trên Java 21, dòng đầu sẽ là `GRADLE_BUILD_JVM_MAJOR=21`, trong khi compiler vẫn in 17 và test worker mặc định vẫn in 17. Đây là minh chứng trực tiếp ba vai trò không đồng nhất.
+**When the build JVM is not Java 17:** if the Gradle Daemon runs on Java 21, the first line will be `GRADLE_BUILD_JVM_MAJOR=21`, while the compiler still prints 17 and the default test worker still prints 17. This is direct proof that the three roles are independent.
 
-### 7.6. Chạy trên Windows PowerShell
+### 7.6. Running on Windows PowerShell
 
 ```powershell
 .\gradlew.bat --version
@@ -500,11 +500,11 @@ Dòng này thường xuất hiện bên trong vùng `STANDARD_OUT` của test tr
 .\gradlew.bat --rerun-tasks compileJava test
 ```
 
-Các giá trị major kỳ vọng trong cấu hình mặc định vẫn là compiler 17 và test JVM 17, miễn là Gradle tìm được Java 17 toolchain. Đường `JAVA_HOME` và `COMPILER_INSTALLATION` có thể dùng dấu `\` trên Windows; không dùng slash/path cố định để khẳng định tính đúng.
+The expected major values under the default configuration remain compiler 17 and test JVM 17, provided Gradle finds a Java 17 toolchain. `JAVA_HOME` and `COMPILER_INSTALLATION` may use `\` on Windows; do not assert correctness based on fixed slashes/paths.
 
-### 7.7. Cố ý đổi **chỉ test JVM** sang Java 21
+### 7.7. Intentionally Switching **Only the Test JVM** to Java 21
 
-Nếu `javaToolchains` đã hiển thị JDK/JRE 21 tương thích, chạy:
+If `javaToolchains` already lists a compatible JDK/JRE 21, run:
 
 ```bash
 ./gradlew --rerun-tasks test -PtestJavaVersion=21
@@ -516,52 +516,52 @@ PowerShell:
 .\gradlew.bat --rerun-tasks test -PtestJavaVersion=21
 ```
 
-Khi toolchain Java 21 có sẵn, test worker in:
+When a Java 21 toolchain is available, the test worker prints:
 
 ```text
 TEST_JVM_MAJOR=21
 ```
 
-**Những thứ không thay đổi:**
+**What does NOT change:**
 
-- `compileJava`/`compileTestJava` vẫn dùng **Java 17 compiler** theo project toolchain.
-- `options.release=17` vẫn yêu cầu bytecode/API Java 17.
-- Gradle Daemon JVM không tự chuyển sang Java 21 chỉ vì `-PtestJavaVersion=21`.
-- Project dependencies và JUnit versions không tự thay đổi.
-- Test runner có thể có hành vi khác giữa Java 17 và 21 vì reflection, modules, VM flags, native libs hoặc third-party dependencies.
+- `compileJava`/`compileTestJava` still use the **Java 17 compiler** per the project toolchain.
+- `options.release=17` still targets Java 17 bytecode/APIs.
+- The Gradle Daemon JVM does not automatically switch to Java 21 just because `-PtestJavaVersion=21` was passed.
+- Project dependencies and JUnit versions do not change automatically.
+- The test runner may behave differently between Java 17 and 21 due to reflection, modules, VM flags, native libs, or third-party dependencies.
 
-Nếu chỉ có JDK 17 và chưa có configured toolchain resolver, lệnh sẽ fail kiểu **No matching toolchains found for requested specification: Java 21**. Đó là **lỗi môi trường/toolchain availability**, không phải bằng chứng `Test.javaLauncher` vô tác dụng.
+If only JDK 17 is present and no toolchain resolver is configured, the command will fail with an error like **No matching toolchains found for requested specification: Java 21**. That is an **environment/toolchain availability error**, not proof that `Test.javaLauncher` has no effect.
 
-### 7.8. Kiểm chứng compiler và bytecode
+### 7.8. Verifying the Compiler and Bytecode
 
-Sau một lần compile thành công:
+After a successful compilation:
 
 ```bash
 javap -verbose build/classes/java/main/example/Greeting.class
 ```
 
-Tìm dòng:
+Look for the line:
 
 ```text
 major version: 61
 ```
 
-Vì `--release 17`, bytecode Java 17 có major version 61. Nếu chạy `javap` qua PATH của một JDK quá cũ, tool có thể không hiểu class format mới; nên dùng `javap` của JDK 17+.
+Because of `--release 17`, Java 17 bytecode has major version 61. If `javap` is invoked from the PATH of an overly old JDK, the tool may not understand the newer class format; use `javap` from JDK 17+.
 
-PowerShell có thể lọc dòng:
+PowerShell can filter the line:
 
 ```powershell
 javap -verbose build\classes\java\main\example\Greeting.class |
     Select-String "major version"
 ```
 
-Đây là một **lệnh PowerShell nhiều dòng có dấu pipe**, không phải ký hiệu nối lệnh Bash. Nếu muốn đơn giản hơn, viết cùng một dòng.
+This is a **multiline PowerShell command with a pipe**, not a Bash command separator. If you prefer something simpler, write it on a single line.
 
-**Điểm quan trọng:** major 61 chỉ chứng minh class file tương thích về **định dạng bytecode** với Java 17; test chạy JVM 17 thật vẫn cần để phát hiện thiếu classes, native dependencies, reflection flags hoặc lỗi logic.
+**Key point:** major 61 only proves the class file is compatible in **bytecode format** with Java 17; running tests on a real Java 17 JVM is still needed to catch missing classes, native dependencies, reflection flags, or logic bugs.
 
-## 8. Groovy DSL tương đương
+## 8. Groovy DSL Equivalent
 
-Nếu project dùng `build.gradle` thay cho `build.gradle.kts`:
+If the project uses `build.gradle` instead of `build.gradle.kts`:
 
 ```groovy
 plugins {
@@ -586,13 +586,13 @@ tasks.named('test', Test) {
 }
 ```
 
-Đoạn này **minh họa riêng cách đặt toolchain/launcher**, không phải một `build.gradle` đầy đủ: nếu muốn chạy JUnit phải khai báo `repositories`, JUnit dependencies và test sources như demo; nếu chưa có JDK 21 thì chỉnh test launcher về 17.
+This snippet **specifically illustrates how to set the toolchain/launcher**, not a complete `build.gradle`: to run JUnit, you must declare `repositories`, JUnit dependencies, and test sources as in the demo; if JDK 21 is not installed, set the test launcher back to 17.
 
-**Cả hai DSL có cùng mô hình:** Java toolchain cho compiler/default tasks, `JavaCompile.options.release` cho Java API/bytecode target, `Test.javaLauncher` override JVM thực thi test. Đừng dùng đồng thời hai file `build.gradle` và `build.gradle.kts` trong cùng một project chỉ để đặt cấu hình hai lần.
+**Both DSLs share the same model:** Java toolchain for the compiler/default tasks, `JavaCompile.options.release` for the Java API/bytecode target, and `Test.javaLauncher` to override the test execution JVM. Do not keep both `build.gradle` and `build.gradle.kts` in the same project just to configure things twice.
 
-## 9. Biên dịch Java 21 nhưng kiểm thử trên Java 17: khi nào không thể?
+## 9. Compiling with Java 21 but Testing on Java 17: When Is It Impossible?
 
-Giả sử project có:
+Suppose a project has:
 
 ```kotlin
 java {
@@ -602,9 +602,9 @@ java {
 }
 ```
 
-và không có `options.release.set(17)`. Khi compile, compiler Java 21 mặc định có thể sinh bytecode major 65 hoặc dùng API chỉ có Java 21. Nếu cố chạy test worker Java 17, JVM 17 **không thể load class major 65**; có thể thấy `UnsupportedClassVersionError` trước khi test method được gọi.
+and no `options.release.set(17)`. When compiling, the Java 21 compiler defaults to producing major 65 bytecode or using APIs exclusive to Java 21. If you try to run a Java 17 test worker, JVM 17 **cannot load major 65 classes**; you may see `UnsupportedClassVersionError` before any test method is invoked.
 
-Một phương án hợp lệ cho **cross-compilation** khi toolchain JDK 21 được cấu hình:
+A valid setup for **cross-compilation** when a JDK 21 toolchain is configured:
 
 ```kotlin
 java {
@@ -624,16 +624,16 @@ tasks.named<Test>("test") {
 }
 ```
 
-Đây là **một đoạn thay thế cấu hình build**, không dán chồng lên block demo phần 7. Compiler chạy JDK 21 nhưng sinh code mục tiêu Java 17, test JVM chạy Java 17 để kiểm chứng thực tế. Chỉ thực hiện khi đã cài/resolve cả JDK 17 và JDK 21.
+This is a **replacement build configuration snippet**; do not paste it on top of the section 7 demo block. The compiler runs JDK 21 but emits Java 17 target code, and the test JVM runs Java 17 for real verification. Only use this when both JDK 17 and JDK 21 are installed/resolvable.
 
-**Không giả định `--release` sửa được third-party dependencies:** nếu test classpath chứa một library đã compile bằng Java 21, test JVM 17 vẫn có thể fail vì chính library đó. Dependency variant metadata của Gradle và kiểm thử runtime phải bao phủ toàn bộ graph.
+**Do not assume `--release` fixes third-party dependencies:** if the test classpath contains a library compiled with Java 21, the Java 17 test JVM can still fail because of that library. Gradle dependency variant metadata and runtime tests must cover the entire graph.
 
-## 10. JVM của `JavaExec`/`application.run` cũng độc lập
+## 10. The `JavaExec`/`application.run` JVM Is Also Independent
 
-Task `Test` không đồng nghĩa `run`. Một Java application thông thường có task `JavaExec` khác để chạy `main`. Bạn có thể đặt launcher riêng:
+The `Test` task is not the same as `run`. A Java application typically has a separate `JavaExec` task to run `main`. You can set its launcher independently:
 
 ```kotlin
-// Đoạn dành cho project áp dụng plugin application.
+// Snippet for projects applying the application plugin.
 tasks.named<JavaExec>("run") {
     javaLauncher.set(javaToolchains.launcherFor {
         languageVersion.set(JavaLanguageVersion.of(17))
@@ -641,13 +641,13 @@ tasks.named<JavaExec>("run") {
 }
 ```
 
-Project cần có application plugin + `mainClass` đã cấu hình để task `run` hoạt động. JavaExec task này dùng Java 17 launcher, không bắt test worker hay Gradle Daemon đổi theo.
+The project needs the `application` plugin + `mainClass` configured for the `run` task to work. This `JavaExec` task uses the Java 17 launcher without forcing the test worker or Gradle Daemon to change along with it.
 
-**Lưu ý khi debug integration test:** nếu test code tự chạy `java` bằng `ProcessBuilder("java", ...)` mà không nối tới toolchain, child process đó có thể lại dùng PATH của test worker/environment. Điều này khác với `Test.javaLauncher` do Gradle lựa chọn. Hãy cấu hình executable path từ `JavaToolchainService.launcherFor` khi task hỗ trợ Provider, thay vì dựa vào shell path ngầm định.
+**Note when debugging integration tests:** if test code spawns `java` itself via `ProcessBuilder("java", ...)` without wiring it to a toolchain, that child process may fall back to the test worker/environment PATH. That differs from the `Test.javaLauncher` selected by Gradle. Configure the executable path from `JavaToolchainService.launcherFor` when the task supports a Provider, instead of relying on an implicit shell path.
 
-## 11. `JAVA_HOME`, `PATH` và IDE: cách chúng gây sai lệch
+## 11. `JAVA_HOME`, `PATH`, and IDEs: How They Cause Mismatches
 
-### 11.1. `JAVA_HOME` không nhất thiết bằng `java` trên PATH
+### 11.1. `JAVA_HOME` Does Not Necessarily Equal `java` on PATH
 
 Linux/macOS:
 
@@ -667,28 +667,28 @@ javac -version
 .\gradlew.bat --version
 ```
 
-Ba thông tin có thể khác: `java`/`javac` được tìm theo `PATH`, trong khi Wrapper có thể ưu tiên `JAVA_HOME` để khởi động client. Gradle Daemon lại có thể được pin bằng criteria/property riêng. Còn `JavaCompile` và `Test` theo explicit toolchain. Vì vậy **một lệnh `java -version` không xác nhận được cả build**.
+Three different values can appear: `java`/`javac` are resolved via `PATH`, whereas the Wrapper may prefer `JAVA_HOME` to start the client. The Gradle Daemon may in turn be pinned by criteria/properties. Meanwhile, `JavaCompile` and `Test` follow the explicit toolchain. Therefore, **a single `java -version` command cannot verify the entire build**.
 
-### 11.2. IDE Gradle JVM khác Project SDK
+### 11.2. IDE Gradle JVM Differs from Project SDK
 
-Trong IntelliJ IDEA, `Project SDK`, `Language level`, `Gradle JVM` và cấu hình **Run/Debug** là các cài đặt không nhất thiết giống nhau. IDE có thể gọi Gradle bằng JVM 21 nhưng source được compile bằng Gradle toolchain 17. Một cấu hình Run/Debug của IDE có thể chọn JVM khác task `Test` của Gradle.
+In IntelliJ IDEA, `Project SDK`, `Language level`, `Gradle JVM`, and **Run/Debug** configurations do not necessarily match. The IDE can invoke Gradle with JVM 21 while sources are compiled with Gradle toolchain 17. An IDE Run/Debug configuration can choose a different JVM from Gradle's `Test` task.
 
-Để so local/CI:
+To compare local vs. CI:
 
-1. Xem **Gradle JVM** trong IDE settings.
-2. Chạy `./gradlew --version` trong terminal cùng project.
-3. Đọc `reportBuildJvm` để xác định build process JVM.
-4. Xem `javaToolchains` và compiler metadata/task output.
-5. Xác nhận đang chạy tests qua **Gradle Test task** hay IDE-native test runner.
-6. So sánh JVM của JUnit thực tế bằng test in `Runtime.version().feature()`.
+1. Check **Gradle JVM** in IDE settings.
+2. Run `./gradlew --version` in a terminal in the same project.
+3. Read `reportBuildJvm` to identify the build process JVM.
+4. Check `javaToolchains` and compiler metadata/task output.
+5. Confirm whether tests are running through the **Gradle Test task** or the IDE-native test runner.
+6. Compare the actual JUnit JVM via a test printing `Runtime.version().feature()`.
 
-Trong Eclipse/Buildship, ý tưởng tương tự: IDE's Gradle JDK có thể khác JRE/JDK dùng chạy code theo run configuration.
+In Eclipse/Buildship, the idea is similar: the IDE's Gradle JDK can differ from the JRE/JDK used by a run configuration to execute code.
 
-### 11.3. Daemon reuse và `--stop`
+### 11.3. Daemon Reuse and `--stop`
 
-Gradle có thể tái sử dụng daemon đã tồn tại nếu JVM/Gradle version và flags tương thích. Đổi `JAVA_HOME` sau một build không bắt daemon đang chạy tự biến thành JDK khác; Gradle sẽ chọn daemon phù hợp hoặc khởi động một daemon mới theo criteria.
+Gradle can reuse an existing daemon if the JVM/Gradle version and flags are compatible. Changing `JAVA_HOME` after a build does not turn a running daemon into a different JDK; Gradle selects a matching daemon or starts a new one according to criteria.
 
-Khi điều tra daemon bị kẹt sau thay đổi môi trường:
+When investigating a stale daemon after environment changes:
 
 ```bash
 ./gradlew --status
@@ -696,23 +696,23 @@ Khi điều tra daemon bị kẹt sau thay đổi môi trường:
 ./gradlew --version
 ```
 
-`--stop` dừng các daemon do phiên bản Gradle tương ứng quản lý; **không sửa** toolchain selection, `options.release` hay test launcher. Không dùng nó như cách chữa mặc định mọi lỗi compilation/test.
+`--stop` halts daemons managed by that Gradle version; it **does not fix** toolchain selection, `options.release`, or test launchers. Do not use it as a blanket fix for every compilation/test error.
 
-## 12. Multi-project: mỗi module và task có thể cần JVM khác
+## 12. Multi-Project Builds: Each Module and Task Can Need a Different JVM
 
-Một build gồm `:legacy-api`, `:server` và `:integration-tests` có thể có yêu cầu khác nhau:
+A build containing `:legacy-api`, `:server`, and `:integration-tests` can have different requirements:
 
-| Project/task | Build JVM | Compiler | Test JVM | Mục đích |
+| Project/task | Build JVM | Compiler | Test JVM | Purpose |
 | --- | --- | --- | --- | --- |
-| `:legacy-api:compileJava` | JVM Gradle chung | JDK 17, `--release 11` | Không áp dụng | Thư viện còn hỗ trợ Java 11 |
-| `:server:compileJava` | JVM Gradle chung | JDK 21, `--release 21` | Không áp dụng | Ứng dụng yêu cầu Java 21 |
-| `:legacy-api:test` | JVM Gradle chung | Test bytecode theo target | JVM 11 hoặc 17 | Kiểm tra compatibility |
-| `:server:test` | JVM Gradle chung | Test bytecode theo target | JVM 21 | Chạy code Java 21 |
-| `:integration-tests:test` | JVM Gradle chung | Theo test sources | JVM 21 | Môi trường tích hợp |
+| `:legacy-api:compileJava` | Shared Gradle JVM | JDK 17, `--release 11` | Not applicable | Library still supporting Java 11 |
+| `:server:compileJava` | Shared Gradle JVM | JDK 21, `--release 21` | Not applicable | Application requiring Java 21 |
+| `:legacy-api:test` | Shared Gradle JVM | Test bytecode per target | JVM 11 or 17 | Compatibility verification |
+| `:server:test` | Shared Gradle JVM | Test bytecode per target | JVM 21 | Running Java 21 code |
+| `:integration-tests:test` | Shared Gradle JVM | Per test sources | JVM 21 | Integration environment |
 
-Đây là **bảng thiết kế**, không phải kết quả chạy của demo. JVM Gradle được dùng chung cho configuration/build logic của từng project trong cùng build, còn mỗi project hoặc task có thể chọn toolchain khác nhau.
+This is a **design table**, not output from running the demo. The Gradle JVM is shared for configuring/running build logic across projects in the same build, while each project or task can choose a different toolchain.
 
-Cần khai báo ở đúng scope thay vì ép mọi subproject:
+Declare settings in the proper scope instead of forcing all subprojects:
 
 ```kotlin
 // :legacy-api/build.gradle.kts
@@ -728,238 +728,238 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Ở ví dụ này JDK 17 compiler có thể cross-compile code Java 11 bằng `--release 11`. Nếu test thực sự phải chạy trên Java 11, phải cấu hình `Test.javaLauncher=11` và bảo đảm **test dependencies** cũng hỗ trợ Java 11. Không coi bytecode major 55 là đủ bằng chứng ứng dụng chạy đúng trên JRE 11.
+In this example, the JDK 17 compiler can cross-compile Java 11 code using `--release 11`. If tests genuinely must run on Java 11, configure `Test.javaLauncher=11` and ensure **test dependencies** also support Java 11. Do not treat major 55 bytecode as sufficient proof that the application runs properly on JRE 11.
 
-**Toolchains không tự động xử lý mọi plugin compiler:** Kotlin/Android/Scala/Groovy có các plugin và task riêng; xem tài liệu phiên bản của từng plugin để biết có tích hợp toolchain và JVM target semantics thế nào. Bài này tập trung Java plugin và `JavaCompile`/`Test`.
+**Toolchains do not automatically handle every compiler plugin:** Kotlin/Android/Scala/Groovy have their own plugins and tasks; check each plugin's version documentation to see how toolchain integration and JVM target semantics work. This lesson focuses on the Java plugin and `JavaCompile`/`Test`.
 
-## 13. Khi thiếu toolchain, Gradle có tự tải JDK không?
+## 13. When a Toolchain Is Missing, Does Gradle Automatically Download a JDK?
 
-**Không phải lúc nào cũng có.** Gradle:
+**Not always.** Gradle:
 
-1. Xem toolchain specification về languageVersion/vendor/implementation.
-2. Tìm installations đã được auto-detect và custom paths.
-3. Chọn một installation phù hợp theo precedence rules.
-4. Nếu không thấy, có thể tải JDK **nếu đã cấu hình toolchain download repositories/resolver**.
-5. Nếu không có match và không có download resolver, báo lỗi; không tự suy ra rằng `JAVA_HOME` có JDK version mong muốn.
+1. Examines the toolchain specification for languageVersion/vendor/implementation.
+2. Searches auto-detected installations and custom paths.
+3. Selects a matching installation according to precedence rules.
+4. If none is found, it can download a JDK **only if toolchain download repositories/resolvers are configured**.
+5. If there is no match and no download resolver, it reports an error; it does not assume `JAVA_HOME` holds the desired JDK version.
 
-Từ Gradle 8.x, các build thường dùng **toolchain resolver plugins** ở settings, ví dụ công cụ Foojay resolver được Gradle tài liệu hóa. Cấu hình cụ thể phụ thuộc phiên bản plugin/Gradle Wrapper; tránh copy một version plugin resolver không tương thích.
+Since Gradle 8.x, builds commonly use **toolchain resolver plugins** in settings, such as the Foojay resolver documented by Gradle. Exact configuration depends on the plugin/Gradle Wrapper version; avoid copying an incompatible resolver plugin version.
 
-Đoạn mẫu **chỉ để hiểu vị trí cấu hình**, cần chọn plugin và version thật theo tài liệu của môi trường:
+Sample snippet **only to show placement**; choose the actual plugin and version according to your environment's documentation:
 
 ```kotlin
-// settings.gradle.kts, đặt bên cạnh pluginManagement nếu có.
+// settings.gradle.kts, placed alongside pluginManagement if present.
 plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
 ```
 
-Plugin ID trên là plugin Foojay resolver được Gradle sử dụng trong hướng dẫn; **version trong đoạn minh họa là giá trị cần đối chiếu với Plugin Portal/Gradle compatibility**, không phải khuyến nghị dùng máy móc. Trong dự án cần reproducibility và security, tốt nhất chọn version đã được tổ chức chấp thuận và kiểm tra JDK download source.
+The plugin ID above is the Foojay resolver plugin used in Gradle guides; **the version in the illustrative snippet must be checked against the Plugin Portal/Gradle compatibility**, not adopted blindly. In projects requiring reproducibility and security, prefer an organization-approved version and audit the JDK download source.
 
-Nếu CI không cho tải JDK, hãy cài sẵn đúng JDK versions và dùng `javaToolchains` để xác nhận detection. Ví dụ cài JDK 17 và JDK 21 rồi đặt `org.gradle.java.installations.fromEnv=JDK17,JDK21` khi không auto-detect được.
+If CI forbids downloading JDKs, pre-install the required JDK versions and use `javaToolchains` to confirm detection. For instance, install JDK 17 and JDK 21 and set `org.gradle.java.installations.fromEnv=JDK17,JDK21` when auto-detection does not pick them up.
 
-## 14. Các lỗi điển hình và cách xác định JVM sai
+## 14. Common Errors and How to Identify the Wrong JVM
 
 ### 14.1. `UnsupportedClassVersionError`
 
-Triệu chứng:
+Symptom:
 
 ```text
 java.lang.UnsupportedClassVersionError: ...
 class file version 65.0, this runtime only recognizes up to 61.0
 ```
 
-Diễn giải: một class đã compile cho Java 21 (major 65) đang được load vào Java 17 JVM (chỉ hỗ trợ đến major 61). Xác định **process nào đang load class**:
+Interpretation: a class compiled for Java 21 (major 65) is being loaded into a Java 17 JVM (which only supports up to major 61). Identify **which process is loading the class**:
 
-- Xảy ra trong Gradle startup/plugin ⇒ có thể **Build JVM** quá cũ so với Gradle/plugin.
-- Xảy ra trong `Test` ⇒ **Test worker JVM** quá cũ so với class test/application/dependency.
-- Xảy ra khi `run` ⇒ **Application JVM** quá cũ.
+- Occurs during Gradle startup/plugin loading ⇒ the **Build JVM** may be too old for Gradle/the plugin.
+- Occurs in `Test` ⇒ the **Test worker JVM** is too old for the test/application/dependency class.
+- Occurs during `run` ⇒ the **Application JVM** is too old.
 
-Giải pháp không phải luôn đổi `java.toolchain`: nếu test worker cần Java 21, sửa `Test.javaLauncher`; nếu artifact phải hỗ trợ Java 17, compile lại bằng `--release 17`, bảo đảm mọi dependency tương thích và kiểm thử trên Java 17.
+The fix is not always changing `java.toolchain`: if the test worker needs Java 21, adjust `Test.javaLauncher`; if the artifact must support Java 17, recompile with `--release 17`, ensure all dependencies are compatible, and test on Java 17.
 
-### 14.2. `invalid source release: 21` hoặc `release version 21 not supported`
+### 14.2. `invalid source release: 21` or `release version 21 not supported`
 
-Task đang dùng compiler quá cũ để hiểu Java 21 hoặc cấu hình `--release` không phù hợp compiler JDK. Kiểm tra `JavaCompile.javaCompiler` và `options.release`. Một compiler Java 17 **không thể** phát sinh bytecode Java 21 bằng cách đặt `targetCompatibility=21`. Cần compiler Java 21 tương ứng, đồng thời kiểm tra Wrapper/plugin compatibility.
+The task is using a compiler too old to understand Java 21, or `--release` is incompatible with the compiler JDK. Inspect `JavaCompile.javaCompiler` and `options.release`. A Java 17 compiler **cannot** emit Java 21 bytecode just by setting `targetCompatibility=21`. You need a corresponding Java 21 compiler while checking Wrapper/plugin compatibility.
 
 ### 14.3. `No matching toolchains found`
 
-Gradle không tìm thấy JDK/JRE thỏa specification hoặc không có download resolver. Chạy `./gradlew -q javaToolchains`, kiểm tra vendor/version/installation path và settings toolchain resolver. **Không tự kết luận Gradle Daemon phải nâng JDK**; một daemon Java 17 vẫn có thể yêu cầu compiler Java 21.
+Gradle cannot find a JDK/JRE satisfying the specification, or no download resolver is configured. Run `./gradlew -q javaToolchains`, and check vendor/version/installation paths and settings toolchain resolvers. **Do not jump to upgrading the Gradle Daemon JDK**; a Java 17 daemon can still request a Java 21 compiler.
 
-### 14.4. Test worker process không khởi động
+### 14.4. Test Worker Process Fails to Start
 
-Các nguyên nhân khác nhau:
+Various causes:
 
-- `Test.javaLauncher` trỏ runtime không tồn tại/incompatible.
-- Test JVM args không hợp lệ, ví dụ `--add-opens` sai hoặc flags không hỗ trợ ở Java target.
-- Heap size quá lớn hoặc worker vượt tài nguyên.
-- Test framework/launcher thiếu trên `testRuntimeClasspath`.
-- Runtime không tương thích test class bytecode.
+- `Test.javaLauncher` points to a non-existent/incompatible runtime.
+- Invalid Test JVM args, such as wrong `--add-opens` or flags unsupported on the target Java version.
+- Heap size too large or worker exceeding resources.
+- Missing test framework/launcher on `testRuntimeClasspath`.
+- Runtime incompatible with test class bytecode.
 
-Kiểm tra `--info` hoặc `--stacktrace`, test results và JavaLauncher metadata. Không nhầm lỗi Java executable với JUnit assertion failure — hai lỗi ở hai thời điểm khác nhau.
+Check `--info` or `--stacktrace`, test results, and JavaLauncher metadata. Do not confuse a Java executable launch error with a JUnit assertion failure — they happen at two different stages.
 
-### 14.5. `No tests found` hoặc task `NO-SOURCE`
+### 14.5. `No tests found` or `NO-SOURCE` Task
 
-Nếu `src/test/java` trống/sai path, hoặc `Test` không được cấu hình đúng source set/framework, task có thể skip hoặc không tìm được test. Đó **không phải** bằng chứng đã chạy test bằng JDK đúng. Trong demo, assertion và `TEST_JVM_MAJOR` chỉ xuất hiện khi test thật chạy.
+If `src/test/java` is empty/at the wrong path, or `Test` lacks proper source set/framework configuration, the task may skip or find no tests. That is **not** proof that tests ran on the right JDK. In the demo, the assertion and `TEST_JVM_MAJOR` appear only when the test actually runs.
 
-### 14.6. CI và IDE cho kết quả khác nhau
+### 14.6. CI and IDE Produce Different Results
 
-Nguyên nhân có thể gồm: Gradle Daemon JVM settings, toolchain availability/vendor, plugin version, Gradle Wrapper, IDE-native test runner, `JAVA_HOME`, `PATH` và JDKs được CI cung cấp. Cách sửa là **ghim toolchain và Runner requirements bằng build configuration**, rồi kiểm thử trên runner sạch, không chỉ đổi một biến môi trường và hy vọng mọi task thay đổi theo.
+Causes can include: Gradle Daemon JVM settings, toolchain availability/vendor, plugin version, Gradle Wrapper, IDE-native test runner, `JAVA_HOME`, `PATH`, and CI-provided JDKs. The fix is to **pin toolchains and runner requirements in build configuration**, then test on a clean runner rather than changing one environment variable and hoping every task follows.
 
-## 15. Quy trình chẩn đoán từng bước
+## 15. Step-by-Step Diagnostic Workflow
 
-**Bước 1 — xác định Gradle Wrapper version.**
+**Step 1 — identify the Gradle Wrapper version.**
 
 ```bash
 ./gradlew --version
 ```
 
-Đối chiếu Gradle/Java compatibility matrix; nếu Wrapper không chạy được trên JDK đang dùng, phải khắc phục Gradle runtime trước khi nói đến compiler/test.
+Check the Gradle/Java compatibility matrix; if the Wrapper cannot run on the current JDK, fix the Gradle runtime before investigating the compiler/tests.
 
-**Bước 2 — xác định JVM thực thi build.**
+**Step 2 — identify the JVM executing the build.**
 
 ```bash
 ./gradlew -q reportBuildJvm
 ```
 
-Trong demo, task này in `GRADLE_BUILD_JVM_MAJOR` và `GRADLE_BUILD_JAVA_HOME`; đó là bằng chứng trực tiếp tại **task action process**, không phải `java -version` của shell.
+In the demo, this task prints `GRADLE_BUILD_JVM_MAJOR` and `GRADLE_BUILD_JAVA_HOME`; that is direct evidence from the **task action process**, not the shell's `java -version`.
 
-**Bước 3 — liệt kê JDKs Gradle có thể chọn.**
+**Step 3 — list JDKs Gradle can choose from.**
 
 ```bash
 ./gradlew -q javaToolchains
 ```
 
-Đọc Java version, vendor, installation path, valid/invalid status. Nếu yêu cầu Java 21 mà chỉ có Java 17, cần cài/provision 21.
+Read Java version, vendor, installation path, and valid/invalid status. If Java 21 is requested but only Java 17 is present, install/provision 21.
 
-**Bước 4 — xem compiler thực tế.**
+**Step 4 — inspect the actual compiler.**
 
 ```bash
 ./gradlew --rerun-tasks compileJava --info
 ```
 
-Trong demo, dòng `COMPILER_JDK_MAJOR=17` từ compiler metadata xuất hiện khi task thực thi. `--info` có thể bổ sung thông tin compiler/toolchain, nhưng format log không cố định giữa các Gradle versions.
+In the demo, `COMPILER_JDK_MAJOR=17` from compiler metadata appears when the task executes. `--info` can add compiler/toolchain details, though log formats vary across Gradle versions.
 
-**Bước 5 — xem test worker thật.**
+**Step 5 — inspect the actual test worker.**
 
 ```bash
 ./gradlew --rerun-tasks test
 ```
 
-Trong demo, `TEST_JVM_MAJOR=17` đi kèm JUnit assertion. Nếu muốn thử Java 21:
+In the demo, `TEST_JVM_MAJOR=17` accompanies the JUnit assertion. To try Java 21:
 
 ```bash
 ./gradlew --rerun-tasks test -PtestJavaVersion=21
 ```
 
-Nếu test không chạy, phải xử lý task `NO-SOURCE`/JUnit configuration trước khi coi việc chọn JVM đã được xác minh.
+If tests do not run, resolve `NO-SOURCE`/JUnit configuration issues before considering JVM selection verified.
 
-**Bước 6 — kiểm tra class-file version và Java APIs.**
+**Step 6 — verify class-file version and Java APIs.**
 
 ```bash
 javap -verbose build/classes/java/main/example/Greeting.class
 ```
 
-Tìm `major version: 61` cho `--release 17`. Chạy test trên Java target nhỏ nhất mà sản phẩm hỗ trợ, vì bytecode version đúng chưa đủ xác minh runtime compatibility.
+Look for `major version: 61` for `--release 17`. Run tests on the lowest Java target supported by the product, because a valid bytecode version alone does not prove runtime compatibility.
 
-**Bước 7 — kiểm tra IDE/CI.** So sánh Gradle JVM, Wrapper, toolchains, test tasks, `JAVA_HOME` và Java installations. Tách lỗi **Gradle runtime**, **compiler**, **test worker**, **classpath/dependency** thành các nhóm riêng.
+**Step 7 — check IDE/CI.** Compare Gradle JVM, Wrapper, toolchains, test tasks, `JAVA_HOME`, and Java installations. Separate **Gradle runtime**, **compiler**, **test worker**, and **classpath/dependency** errors into distinct buckets.
 
-**Bước 8 — bảo vệ khả năng tái lập.** Commit Wrapper, `build.gradle.kts`, Daemon JVM criteria nếu dùng; ghi rõ toolchain JDK versions/vendor, có CI matrix cho target runtimes và test failures. Không hardcode absolute paths hay dựa vào IDE GUI để cứu CLI build.
+**Step 8 — protect reproducibility.** Commit the Wrapper, `build.gradle.kts`, and Daemon JVM criteria if used; document toolchain JDK versions/vendors, maintain a CI matrix for target runtimes, and check test failures. Never hardcode absolute paths or rely on IDE GUI settings to rescue CLI builds.
 
-## 16. Bảng troubleshooting nhanh
+## 16. Quick Troubleshooting Table
 
-| Hiện tượng | Vai trò thường cần kiểm tra | Cách sửa đúng hướng |
+| Symptom | Role to check first | Right direction to fix |
 | --- | --- | --- |
-| Gradle không khởi động trên JDK vừa cài | Client/Daemon JVM so với Gradle Wrapper support | Dùng JVM được Wrapper hỗ trợ hoặc nâng Wrapper |
-| `./gradlew --version` báo Java 21 nhưng `compileJava` dùng 17 | Daemon vs compiler | Đây có thể là **đúng** nếu `java.toolchain=17` |
-| `java -version` báo 21, test in 17 | Shell vs `Test.javaLauncher` | Đây có thể là **đúng** nếu test launcher 17 |
-| `javaToolchains` thấy JDK 21 nhưng compile vẫn 17 | Availability khác selection | Đọc `JavaCompile.javaCompiler` và toolchain spec |
-| `UnsupportedClassVersionError` khi test | Test runtime cũ hơn class bytecode/dependency | Cấu hình launcher tương thích hoặc rebuild target đúng |
-| Compiler báo `invalid source release: 21` | Compiler JDK không hỗ trợ Java 21 | Chọn compiler JDK 21 đúng |
-| `options.release=17` nhưng test JVM=21 | Compile target vs runtime | Có thể hợp lệ; vẫn cần test Java 17 nếu support 17 |
-| `sourceCompatibility=17` nhưng lỗi Java 21 API trên Java 17 | Source/target không kiểm soát API đầy đủ | Dùng `--release 17`, kiểm thử runtime 17 |
-| `No matching toolchains found` | Toolchain installation/resolver | Cài JDK đúng/version/vendor hoặc cấu hình resolver |
-| Test bị `UP-TO-DATE`, không in JVM | Gradle task actions không chạy | Dùng `--rerun-tasks test` hoặc thay đổi input hợp lệ |
-| Test task `NO-SOURCE` | Không có test classes/source set | Tạo test đúng `src/test/java` và framework |
-| Test heap/flags khác kỳ vọng | Test worker config | `maxHeapSize`/`jvmArgs` trên `Test`, không chỉnh `org.gradle.jvmargs` |
-| Gradle daemon OOM | Build JVM config | Xem `org.gradle.jvmargs`; không phải `Test.maxHeapSize` |
-| `:app:run` dùng Java khác test | JavaExec vs Test launcher | Khai báo `JavaExec.javaLauncher` riêng |
-| IDE chạy khác CLI | Gradle JVM/IDE runner vs toolchains | So settings, Gradle Test runner, Wrapper và test Java |
-| Chạy Java 17 class trên Java 21 được nhưng không ngược lại | JVM bytecode backward compatibility | Compile target đúng và test trên runtime tối thiểu |
-| CI chạy test bằng JDK khác laptop | Different installations/daemon criteria | Pin versions/toolchains, xem `javaToolchains`, chạy matrix |
-| JDK vendor khác nhau gây lỗi native/crypto | Toolchain vendor/runtime differences | Cân nhắc vendor criteria và CI coverage |
+| Gradle fails to start on a newly installed JDK | Client/Daemon JVM vs. Gradle Wrapper support | Use a JVM supported by the Wrapper or upgrade the Wrapper |
+| `./gradlew --version` reports Java 21 but `compileJava` uses 17 | Daemon vs. compiler | This can be **correct** if `java.toolchain=17` |
+| `java -version` reports 21, tests print 17 | Shell vs. `Test.javaLauncher` | This can be **correct** if the test launcher is 17 |
+| `javaToolchains` lists JDK 21 but compile still uses 17 | Availability vs. selection | Inspect `JavaCompile.javaCompiler` and the toolchain spec |
+| `UnsupportedClassVersionError` during tests | Test runtime older than class bytecode/dependency | Configure a compatible launcher or rebuild with the right target |
+| Compiler reports `invalid source release: 21` | Compiler JDK does not support Java 21 | Select a valid Java 21 compiler |
+| `options.release=17` but test JVM=21 | Compile target vs. runtime | Can be valid; still test on Java 17 if 17 is supported |
+| `sourceCompatibility=17` but Java 21 API fails on Java 17 | Source/target do not fully restrict APIs | Use `--release 17` and test on runtime 17 |
+| `No matching toolchains found` | Toolchain installation/resolver | Install the right JDK version/vendor or configure a resolver |
+| Tests are `UP-TO-DATE`, not printing JVM | Gradle task actions did not run | Use `--rerun-tasks test` or change a valid input |
+| Test task `NO-SOURCE` | Missing test classes/source set | Place tests properly in `src/test/java` with framework setup |
+| Test heap/flags differ from expectations | Test worker config | Set `maxHeapSize`/`jvmArgs` on `Test`, not `org.gradle.jvmargs` |
+| Gradle daemon OOM | Build JVM config | Check `org.gradle.jvmargs`; not `Test.maxHeapSize` |
+| `:app:run` uses a different Java from tests | JavaExec vs. Test launcher | Declare `JavaExec.javaLauncher` separately |
+| IDE behaves differently from CLI | Gradle JVM/IDE runner vs. toolchains | Compare settings, Gradle Test runner, Wrapper, and test Java |
+| Java 17 classes run on Java 21 but not vice versa | JVM bytecode backward compatibility | Compile to the right target and test on the minimum runtime |
+| CI runs tests on a different JDK than laptop | Different installations/daemon criteria | Pin versions/toolchains, inspect `javaToolchains`, run a matrix |
+| Different JDK vendors cause native/crypto bugs | Toolchain vendor/runtime differences | Consider vendor criteria and CI coverage |
 
-## 17. Một mẫu chiến lược CI có thể kiểm chứng
+## 17. A Verifiable CI Strategy Pattern
 
-Đối với thư viện hứa hỗ trợ Java 17 nhưng nhóm phát triển chạy Gradle bằng JDK 21:
+For a library promising Java 17 support while the development team runs Gradle on JDK 21:
 
-- **Gradle Daemon JVM:** JDK nằm trong Gradle Wrapper compatibility matrix (có thể 21), được chỉ định qua Daemon criteria hoặc CI.
-- **Compiler:** JDK 17 hoặc JDK mới hơn kết hợp `--release 17` để bảo đảm class target.
-- **Unit tests tối thiểu:** chạy trên **JVM 17 thật** để phát hiện API/bytecode incompatibility.
-- **Runtime matrix:** chạy thêm cùng test suite trên Java 21 để phát hiện sự khác biệt hành vi.
-- **Toolchain provisioning:** cài sẵn JDK 17/21 trên CI hoặc cấu hình resolver với nguồn JDK tin cậy.
-- **Dependencies:** đảm bảo JUnit launcher/testRuntimeClasspath và third-party libraries phù hợp các runtime.
-- **Build reproducibility:** dùng Wrapper, versions cố định, kiểm soát plugin compatibility và Gradle dependency verification khi cần.
+- **Gradle Daemon JVM:** a JDK within the Gradle Wrapper compatibility matrix (can be 21), specified via Daemon criteria or CI.
+- **Compiler:** JDK 17 or a newer JDK combined with `--release 17` to guarantee the class target.
+- **Minimum unit tests:** run on a **real JVM 17** to catch API/bytecode incompatibilities.
+- **Runtime matrix:** additionally run the same test suite on Java 21 to catch behavioral differences.
+- **Toolchain provisioning:** pre-install JDK 17/21 on CI or configure a resolver with a trusted JDK source.
+- **Dependencies:** ensure the JUnit launcher/`testRuntimeClasspath` and third-party libraries match the target runtimes.
+- **Build reproducibility:** use the Wrapper, pinned versions, plugin compatibility checks, and Gradle dependency verification when needed.
 
-Lệnh thử trên runner có đủ JDK:
+Test commands on a runner with all required JDKs:
 
 ```bash
 ./gradlew --rerun-tasks test -PtestJavaVersion=17
 ./gradlew --rerun-tasks test -PtestJavaVersion=21
 ```
 
-Hai invocation sẽ chạy cùng test code ở hai JVM target, không tự tạo một task/cấu hình JUnit khác. Trên CI dùng **hai jobs/matrix entries** nếu muốn lưu kết quả độc lập và tránh cache/task output bị nhầm.
+Both invocations run the same test code on two target JVMs without creating a separate task or JUnit configuration. On CI, use **two separate jobs/matrix entries** if you want independent results and want to avoid cache/task output confusion.
 
-**Đừng chỉ chạy test trên JVM mới nhất:** một Java 17 library có thể chạy tốt trên Java 21 dù chứa API không tồn tại trên Java 17, nếu compiler/target không giới hạn đúng. Test trên **runtime tối thiểu được hỗ trợ** là một tiêu chí nghiệm thu riêng.
+**Do not test only on the newest JVM:** a Java 17 library can pass cleanly on Java 21 even while calling an API absent from Java 17 if the compiler/target was not properly constrained. Testing on the **minimum supported runtime** is a separate acceptance criterion.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. **Đã đặt `JAVA_HOME` sang Java 21, `java.toolchain=17`: `compileJava` dùng compiler nào?** Thường JDK 17 nếu Gradle tìm được matching toolchain; `JAVA_HOME` có thể ảnh hưởng client/build JVM nhưng không override toolchain đã khai báo.
-2. **`java -version` trong terminal ra 17, test in 21: có mâu thuẫn không?** Không. Test worker dùng `Test.javaLauncher` có thể chọn Java 21.
-3. **Gradle Daemon chạy Java 17 có thể compile bằng Java 21 không?** Có, nếu Gradle Wrapper/toolchain support và compiler Java 21 được cung cấp.
-4. **`sourceCompatibility=17` có bảo đảm không dùng Java 21 APIs không?** Không. `options.release=17` bảo vệ standard JDK API compatibility tốt hơn.
-5. **`--release 17` có tự tải JDK 17 không?** Không. Nó điều chỉnh compiler được chọn; compiler có thể là JDK mới hơn.
-6. **Test có chạy trong Daemon không?** Test tasks thông thường fork worker JVM riêng, không chạy JUnit trực tiếp trong Gradle Daemon.
-7. **`javaToolchains` list JDK 21 có nghĩa `Test` đã dùng 21?** Không. Phải xem `Test.javaLauncher` hoặc in version trong test.
-8. **Có thể dùng `Test.maxHeapSize` để tăng heap Gradle Daemon không?** Không. Daemon dùng `org.gradle.jvmargs`/settings riêng.
-9. **Nếu `compileJava` có outcome `UP-TO-DATE` mà không in compiler version, compiler JDK bị mất?** Không. Task action bị skip; dùng `--rerun-tasks` để quan sát.
-10. **JDK 21 compiler + `--release 17` + test JVM 17 là mô hình hợp lệ không?** Có, khi tất cả source/dependencies/Gradle/toolchain supports tương thích.
-11. **Nếu máy chỉ có JDK 17 nhưng task yêu cầu test JVM 21, Gradle sẽ tải chắc chắn không?** Không. Cần toolchain download repositories/resolver hoặc cài JDK 21 sẵn.
-12. **Vì sao daemon criteria có thể khiến `JAVA_HOME` không quyết định build JVM?** Vì Gradle ưu tiên Daemon JVM criteria khi file cấu hình có hiệu lực.
+1. **With `JAVA_HOME` set to Java 21 and `java.toolchain=17`, which compiler does `compileJava` use?** Typically JDK 17 if Gradle finds a matching toolchain; `JAVA_HOME` may affect the client/build JVM, but it does not override a declared toolchain.
+2. **`java -version` in the terminal prints 17, tests print 21: is that a contradiction?** No. The test worker uses `Test.javaLauncher`, which can select Java 21.
+3. **Can a Gradle Daemon running Java 17 compile using Java 21?** Yes, if the Gradle Wrapper/toolchain supports it and a Java 21 compiler is available.
+4. **Does `sourceCompatibility=17` guarantee no Java 21 APIs are used?** No. `options.release=17` protects standard JDK API compatibility much better.
+5. **Does `--release 17` automatically download JDK 17?** No. It configures the selected compiler; that compiler can be a newer JDK.
+6. **Do tests run inside the Daemon?** Standard `Test` tasks fork a separate worker JVM rather than running JUnit directly inside the Gradle Daemon.
+7. **Does `javaToolchains` listing JDK 21 mean `Test` is already using 21?** No. You must inspect `Test.javaLauncher` or print the version inside the test.
+8. **Can `Test.maxHeapSize` increase the Gradle Daemon heap?** No. The Daemon uses `org.gradle.jvmargs`/its own settings.
+9. **If `compileJava` has outcome `UP-TO-DATE` and doesn't print the compiler version, is the compiler JDK missing?** No. The task action was skipped; use `--rerun-tasks` to observe it.
+10. **Is JDK 21 compiler + `--release 17` + Java 17 test JVM a valid model?** Yes, when all sources/dependencies/Gradle/toolchain support are compatible.
+11. **If a machine only has JDK 17 but a task requests test JVM 21, will Gradle definitely download it?** No. Configured toolchain download repositories/resolvers or a pre-installed JDK 21 are required.
+12. **Why might daemon criteria prevent `JAVA_HOME` from deciding the build JVM?** Because Gradle gives Daemon JVM criteria higher precedence when the configuration file is active.
 
-## 19. Checklist trước khi đưa vào CI
+## 19. Pre-CI Checklist
 
-- [ ] Dùng Gradle Wrapper đã pin, tra đúng Java compatibility matrix của Wrapper đó.
-- [ ] Xác định JVM của client/Gradle Daemon, compiler và test worker **riêng**.
-- [ ] Không lấy `java -version`/`javac -version` trên shell làm bằng chứng cho Gradle task selection.
-- [ ] Khai báo `java.toolchain.languageVersion` cho Java compilation.
-- [ ] Khi phải hỗ trợ Java thấp hơn compiler JDK, dùng `JavaCompile.options.release` và test trên target runtime thật.
-- [ ] Cấu hình `Test.javaLauncher` có chủ đích nếu test JVM khác compiler/default.
-- [ ] Kiểm tra `./gradlew -q javaToolchains` và toolchain availability trên CI.
-- [ ] Nếu dùng auto-provisioning, có resolver/repos được quản trị và JDK được phép tải.
-- [ ] Biết `org.gradle.java.home`, Daemon JVM criteria, `JAVA_HOME`, IDE Gradle JVM ưu tiên theo cách nào.
-- [ ] Có JUnit/TestNG engine/launcher và đúng `src/test/java`; task không bị `NO-SOURCE`.
-- [ ] Test output/assertion xác nhận Java major version thực dùng.
-- [ ] Kiểm tra bytecode major bằng `javap -verbose` khi cần.
-- [ ] Với `JavaExec`/application runner, chọn launcher riêng; không tự coi giống `Test`.
-- [ ] CI chạy test trên runtime nhỏ nhất được support và thêm runtime khác khi cần.
-- [ ] Không thay JVM version để che lỗi dependency, API, plugin hoặc class-file incompatibility.
+- [ ] Use a pinned Gradle Wrapper and check its exact Java compatibility matrix.
+- [ ] Identify the client/Gradle Daemon JVM, compiler, and test worker **separately**.
+- [ ] Do not treat shell `java -version`/`javac -version` as proof of Gradle task selection.
+- [ ] Declare `java.toolchain.languageVersion` for Java compilation.
+- [ ] When supporting a Java version lower than the compiler JDK, use `JavaCompile.options.release` and test on the real target runtime.
+- [ ] Explicitly configure `Test.javaLauncher` if the test JVM differs from the compiler/default.
+- [ ] Check `./gradlew -q javaToolchains` and toolchain availability on CI.
+- [ ] If using auto-provisioning, ensure managed resolvers/repos and permitted JDK downloads.
+- [ ] Know the precedence among `org.gradle.java.home`, Daemon JVM criteria, `JAVA_HOME`, and the IDE Gradle JVM.
+- [ ] Ensure JUnit/TestNG engine/launcher and proper `src/test/java` so the task does not become `NO-SOURCE`.
+- [ ] Have test output/assertions confirm the actual Java major version used.
+- [ ] Inspect bytecode major version via `javap -verbose` when needed.
+- [ ] For `JavaExec`/application runners, configure the launcher separately; do not assume it matches `Test`.
+- [ ] Have CI run tests on the lowest supported runtime and additional runtimes as needed.
+- [ ] Do not change JVM versions to mask dependency, API, plugin, or class-file incompatibility bugs.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-- **JVM chạy Gradle** điều khiển Gradle/Plugin/build logic; có client và daemon, không nhất thiết là một installation.
-- **Java compiler** được chọn bởi Java toolchain/`JavaCompile.javaCompiler`; không bắt buộc giống Daemon JVM.
-- **JVM chạy kiểm thử** được chọn bởi `Test.javaLauncher` và fork độc lập; có thể khác cả compiler lẫn Daemon.
-- **`--release`** chọn Java language/API/bytecode target, **không** chọn JDK compiler hoặc test JVM.
-- **`sourceCompatibility`/`targetCompatibility`** không thay thế `--release` khi cần chặn newer JDK APIs.
-- **`JAVA_HOME`** là môi trường/launch default, không override explicit toolchains hoặc Daemon JVM criteria.
-- **`javaToolchains` liệt kê JDKs; task metadata và test output mới xác nhận JDK thực sự được dùng**.
-- **Chạy test trên Java phiên bản thấp nhất được hỗ trợ** để phát hiện vấn đề runtime, bất kể môi trường build đang chạy trên JDK nào.
+- **The JVM running Gradle** drives Gradle/Plugins/build logic; there are client and daemon processes, not necessarily the same installation.
+- **The Java compiler** is chosen by the Java toolchain/`JavaCompile.javaCompiler`; it does not have to match the Daemon JVM.
+- **The test JVM** is chosen by `Test.javaLauncher` and forks independently; it can differ from both the compiler and the Daemon.
+- **`--release`** selects the Java language/API/bytecode target; it does **not** select the compiler JDK or the test JVM.
+- **`sourceCompatibility`/`targetCompatibility`** do not replace `--release` when newer JDK APIs must be blocked.
+- **`JAVA_HOME`** is an environment/launch default; it does not override explicit toolchains or Daemon JVM criteria.
+- **`javaToolchains` lists JDKs; task metadata and test output confirm which JDK is actually used**.
+- **Run tests on the lowest supported Java version** to catch runtime issues regardless of which JDK the build environment runs on.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): project/toolchain configuration, `JavaCompile.javaCompiler`, `Test.javaLauncher`, `--release`, detection và provisioning.
-- [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): Client JVM, Daemon JVM, `org.gradle.java.home` và Daemon JVM criteria.
-- [Gradle — Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): Java versions dùng chạy Gradle so với Java toolchain support theo phiên bản Gradle.
-- [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): test worker JVM riêng, JUnit Jupiter, `Test` task options.
+- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): project/toolchain configuration, `JavaCompile.javaCompiler`, `Test.javaLauncher`, `--release`, detection, and provisioning.
+- [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): Client JVM, Daemon JVM, `org.gradle.java.home`, and Daemon JVM criteria.
+- [Gradle — Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): Java versions for running Gradle vs. Java toolchain support by Gradle version.
+- [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): separate test worker JVM, JUnit Jupiter, `Test` task options.
 - [Gradle — Building Java Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): toolchains, `--release`, source/target compatibility.
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): JavaCompile, Test, source sets và tasks.
-- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `tasks.named` và `configureEach` lazy.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): JavaCompile, Test, source sets, and tasks.
+- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): lazy `tasks.named` and `configureEach`.

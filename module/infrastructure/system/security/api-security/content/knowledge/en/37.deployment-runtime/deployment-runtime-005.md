@@ -1,78 +1,78 @@
-# Autoscaling không bỏ qua quota
+# Autoscaling Does Not Bypass Quota
 
-Autoscaling giúp dịch vụ tăng hoặc giảm số instance theo tải. Khi traffic tăng, hệ thống có thể tạo thêm pod, VM hoặc worker để tăng năng lực xử lý. Nhưng số instance tăng không có nghĩa quota của tenant, API key, database, message broker hay nhà cung cấp bên ngoài cũng tăng theo.
+Autoscaling allows a service to increase or decrease the number of instances based on load. When traffic spikes, the system can spin up additional pods, VMs, or workers to expand processing capacity. However, increasing the number of instances does not mean quotas for tenants, API keys, databases, message brokers, or external providers increase along with them.
 
-Một lỗi thiết kế phổ biến là đặt bộ đếm quota riêng trong từng process. Nếu mỗi pod cho phép một client gửi 100 request/phút, một deployment có 5 pod có thể vô tình cho phép khoảng 500 request/phút khi traffic được phân phối đều. Scale-out đã làm tăng giới hạn thực tế mà không có quyết định cấp quota. Ở chiều ngược lại, nếu nhiều pod cùng gọi một API bên thứ ba có giới hạn 100 request/giây cho toàn bộ tài khoản, tăng worker có thể làm vượt quota provider, nhận 429 hàng loạt và khuếch đại retry.
+A common design mistake is placing quota counters inside each individual process. If each pod allows a client to send 100 requests/minute, a deployment with 5 pods can inadvertently allow roughly 500 requests/minute when traffic is distributed evenly. Scaling out effectively raises the limit without any decision to grant extra quota. Conversely, if multiple pods call a third-party API capped at 100 requests/second across the whole account, adding workers can exceed the provider quota, trigger widespread `429` responses, and amplify retries.
 
-**Quota phải được xác định theo phạm vi nghiệp vụ và tài nguyên cần bảo vệ, độc lập với số replica.** Autoscaling thay đổi capacity của hệ thống; quota quyết định actor/tenant/service được tiêu thụ bao nhiêu tài nguyên. Hai cơ chế phải phối hợp để hệ thống tăng năng lực mà vẫn giữ giới hạn, công bằng, chi phí và chính sách bảo mật.
+**Quotas must be defined by business scope and the protected resource, independent of replica count.** Autoscaling changes system capacity; quotas govern how much resource an actor/tenant/service is allowed to consume. Both mechanisms must coordinate so the system scales capacity while preserving limits, fairness, costs, and security policies.
 
-## 1. Phân biệt capacity, rate limit, quota và concurrency
+## 1. Distinguishing Capacity, Rate Limit, Quota, and Concurrency
 
-Các khái niệm liên quan nhưng không thể thay thế nhau:
+These concepts are related but cannot substitute for one another:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Capacity | Hệ thống có thể xử lý bao nhiêu tải ở thời điểm hiện tại? | Một pod xử lý ổn định 300 request/giây |
-| Autoscaling | Khi nào và tăng/giảm bao nhiêu instance? | HPA tăng từ 3 lên 8 pod khi CPU cao |
-| Rate limit | Tốc độ request được phép trong một cửa sổ hoặc theo token bucket là bao nhiêu? | Một tenant tối đa 60 request/giây |
-| Usage quota | Tổng lượng sử dụng trong kỳ là bao nhiêu? | 100.000 report/tháng |
-| Concurrency limit | Có bao nhiêu tác vụ đồng thời được chạy? | Tối đa 20 export đang xử lý |
-| Resource budget | Một thao tác được phép tiêu tốn bao nhiêu tài nguyên? | Tối đa 500 MB hoặc 30 giây xử lý |
-| Provider quota | Dịch vụ bên ngoài cho phép tiêu thụ bao nhiêu? | Tài khoản gửi email tối đa 50 message/giây |
+| Capacity | How much load can the system handle right now? | One pod steadily handles 300 requests/second |
+| Autoscaling | When and by how many instances should we scale up/down? | HPA scales from 3 to 8 pods when CPU is high |
+| Rate limit | What request rate is permitted within a window or token bucket? | One tenant capped at 60 requests/second |
+| Usage quota | What is the total allowed consumption over a period? | 100,000 reports/month |
+| Concurrency limit | How many simultaneous tasks may run? | At most 20 exports processing concurrently |
+| Resource budget | How much resource may a single operation consume? | Up to 500 MB or 30 seconds of processing |
+| Provider quota | How much consumption does an external service permit? | Email sending account capped at 50 messages/second |
 
-Autoscaling chỉ điều chỉnh capacity. Nó không tự tăng plan của tenant, quota API key, giới hạn database, quota cloud account hay giới hạn của nhà cung cấp.
+Autoscaling adjusts capacity only. It does not automatically upgrade a tenant's plan, API key quota, database limits, cloud account quotas, or provider limits.
 
-Một endpoint có thể cần đồng thời nhiều kiểm soát: rate limit theo user, usage quota theo tenant, concurrency limit theo loại job và global limit theo provider. Nếu chỉ có một con số request/giây, hệ thống có thể vẫn bị lạm dụng bằng các request rất tốn tài nguyên.
+A single endpoint may require multiple controls simultaneously: a per-user rate limit, a per-tenant usage quota, a concurrency limit per job type, and a global limit per provider. Relying on a single requests/second number leaves the system vulnerable to abuse via resource-intensive requests.
 
-## 2. Vì sao quota per-instance bị nhân lên khi scale-out?
+## 2. Why Per-Instance Quotas Multiply on Scale-Out
 
-Giả sử mỗi instance giữ một bộ đếm độc lập:
+Suppose each instance maintains an independent counter:
 
 ~~~text
-Limit mỗi pod: 100 request/phút
-Số pod hiện tại: 2
-Tổng mức có thể được chấp nhận: khoảng 200 request/phút
+Limit per pod: 100 requests/minute
+Current pod count: 2
+Total requests potentially accepted: ~200 requests/minute
 
-Scale-out lên 6 pod:
-Tổng mức có thể được chấp nhận: khoảng 600 request/phút
+Scale-out to 6 pods:
+Total requests potentially accepted: ~600 requests/minute
 ~~~
 
-Nếu load balancer phân phối request giữa các pod, cùng một caller có thể chạm nhiều bộ đếm khác nhau. Sticky session không giải quyết triệt để vì pod có thể thay đổi, client có thể mở nhiều connection và autoscaler có thể tạo replica mới.
+If a load balancer distributes requests across pods, the same caller can hit different counters. Sticky sessions do not fully solve this because pods can change, clients can open multiple connections, and the autoscaler can create new replicas.
 
-Với quota theo kỳ, vấn đề còn rõ hơn:
+For periodic quotas, the problem is even clearer:
 
 ~~~text
-Mỗi pod cho phép 1.000 tác vụ/ngày
-3 pod có thể chấp nhận khoảng 3.000 tác vụ/ngày
-8 pod có thể chấp nhận khoảng 8.000 tác vụ/ngày
+Each pod allows 1,000 tasks/day
+3 pods can accept ~3,000 tasks/day
+8 pods can accept ~8,000 tasks/day
 ~~~
 
-Giới hạn được cấu hình là 1.000 nhưng giới hạn thực tế phụ thuộc số pod. Đây là quota không ổn định và có thể bị lợi dụng bằng cách tăng traffic để kích hoạt scale-out.
+The configured limit is 1,000, yet the effective limit depends on pod count. This makes the quota unstable and exploitable by driving up traffic to trigger scale-out.
 
-Local limiter vẫn hữu ích cho bảo vệ từng process khỏi burst hoặc quá tải cục bộ. Tuy nhiên, nó chỉ nên là một lớp bảo vệ bổ sung. Quota cần áp dụng cho toàn bộ tenant/client/service phải có state dùng chung hoặc cơ chế phân bổ budget có kiểm soát.
+Local limiters remain useful for protecting individual processes from bursts or local overload. However, they should serve only as a supplementary protection layer. Quotas enforced across an entire tenant/client/service must use shared state or controlled budget allocation.
 
-## 3. Xác định quota theo đúng phạm vi
+## 3. Scoping Quotas Correctly
 
-Trước khi triển khai, hãy xác định ai hoặc tài nguyên nào đang bị giới hạn:
+Before implementing, determine who or what resource is being limited:
 
-| Phạm vi | Key định danh gợi ý | Mục đích |
+| Scope | Suggested identifier key | Purpose |
 |---|---|---|
-| Global service | service + environment + operation | Bảo vệ tổng capacity và downstream |
-| Tenant | tenant ID đã xác minh + operation | Giữ công bằng giữa khách hàng |
-| User | subject đã xác thực + operation | Ngăn một user chiếm hết quota tenant |
-| API client/key | client ID hoặc key reference | Giới hạn tích hợp cụ thể |
-| Endpoint | route template + method | Bảo vệ endpoint nhạy cảm/tốn tài nguyên |
-| Resource/object | tenant + object + action | Giới hạn thao tác trên một tài nguyên |
-| Provider credential | provider account/key reference | Không vượt quota nhà cung cấp |
-| Queue/worker pool | queue + job type | Giới hạn backlog và số job đang chạy |
+| Global service | service + environment + operation | Protect overall capacity and downstreams |
+| Tenant | verified tenant ID + operation | Maintain fairness across customers |
+| User | authenticated subject + operation | Prevent one user from exhausting tenant quota |
+| API client/key | client ID or key reference | Constrain specific integrations |
+| Endpoint | route template + method | Protect sensitive or expensive endpoints |
+| Resource/object | tenant + object + action | Limit operations on a single resource |
+| Provider credential | provider account/key reference | Stay within third-party provider quotas |
+| Queue/worker pool | queue + job type | Bound backlog and running jobs |
 
-Không dùng raw API key hoặc access token làm Redis key, metric label hay log field. Dùng principal ID/client ID đã xác minh hoặc fingerprint có kiểm soát. Tenant ID phải đến từ tenant context server-side, không lấy trực tiếp từ header/body rồi tin tưởng.
+Never use raw API keys or access tokens as Redis keys, metric labels, or log fields. Use verified principal IDs/client IDs or controlled fingerprints. Tenant IDs must come from server-side tenant context, never trusted directly from request headers/bodies.
 
-Một request có thể cần nhiều bucket cùng lúc: user bucket, tenant bucket, endpoint bucket và global provider bucket. Chỉ cho phép request nếu tất cả bucket bắt buộc đều còn budget. Việc consume nhiều bucket cần được thực hiện nguyên tử hoặc có cơ chế reservation/compensation để tránh trừ một bucket nhưng không trừ bucket còn lại.
+A single request may require checking multiple buckets at once: user bucket, tenant bucket, endpoint bucket, and global provider bucket. Allow the request only if all mandatory buckets have sufficient budget. Consuming multiple buckets must be atomic or use reservation/compensation to avoid deducting from one bucket without deducting from the rest.
 
-## 4. Rate limit toàn hệ thống phải độc lập với số pod
+## 4. System-Wide Rate Limits Must Be Independent of Pod Count
 
-Một cách triển khai phổ biến là dùng bộ đếm phân tán hoặc quota service dùng chung:
+A common implementation uses distributed counters or a shared quota service:
 
 ~~~mermaid
 flowchart TD
@@ -87,23 +87,23 @@ flowchart TD
     L --> S[(Shared atomic quota state)]
 ~~~
 
-Khi pod tăng từ 2 lên 10, tất cả vẫn tham chiếu cùng quota state. Mỗi request tiêu thụ budget theo tenant/client/global key đã xác định. Số replica không làm thay đổi quota đã cấp.
+When pods scale from 2 to 10, all pods continue referencing the same quota state. Every request consumes budget against the resolved tenant/client/global key. Replica count does not alter granted quotas.
 
-Các lựa chọn thường gặp:
+Common implementation options:
 
-- Redis hoặc datastore hỗ trợ atomic operation/script.
-- Dedicated rate-limit/quota service.
-- API gateway có global/distributed rate-limit backend.
-- Distributed lease/token allocation với budget được chia trước cho từng instance.
-- Database transaction cho quota dài hạn hoặc usage cần đối soát.
+- Redis or datastores supporting atomic operations/scripts.
+- Dedicated rate-limit/quota services.
+- API gateways with global/distributed rate-limit backends.
+- Distributed lease/token allocation with budgets pre-partitioned to instances.
+- Database transactions for long-term quotas or reconcilable usage.
 
-Chọn giải pháp theo yêu cầu latency, throughput, consistency, availability và độ chính xác. Local memory counter đơn giản và nhanh nhưng không đủ làm nguồn sự thật cho quota toàn hệ thống khi có nhiều replica.
+Choose based on latency, throughput, consistency, availability, and accuracy requirements. Local in-memory counters are simple and fast, but insufficient as the source of truth for system-wide quotas across multiple replicas.
 
-## 5. Distributed limiter và thao tác atomic
+## 5. Distributed Limiters and Atomic Operations
 
-Nếu nhiều pod cùng đọc rồi ghi một counter theo kiểu read-modify-write, chúng có thể cùng thấy còn budget và cùng chấp nhận request vượt giới hạn. Việc kiểm tra và tiêu thụ quota cần atomic.
+If multiple pods read and then write a counter using read-modify-write, they can simultaneously observe remaining budget and accept requests past the limit. Checking and consuming quota must be atomic.
 
-Ví dụ logic token bucket:
+Token bucket logic example:
 
 ~~~text
 atomic consume(key, now, cost):
@@ -119,31 +119,31 @@ atomic consume(key, now, cost):
     return ALLOW
 ~~~
 
-Trong Redis, có thể thực hiện toàn bộ logic trong Lua script hoặc primitive atomic phù hợp. Không tách thành nhiều lệnh GET rồi SET nếu các request có thể chạy đồng thời. Key cần TTL phù hợp để state không tồn tại vô hạn; TTL không được làm mất quota đang còn hiệu lực.
+In Redis, the entire logic can execute inside a Lua script or appropriate atomic primitives. Never split into separate `GET` and `SET` commands when requests run concurrently. Keys need appropriate TTLs so state does not persist indefinitely; TTLs must not discard active remaining quotas prematurely.
 
-Với nhiều bucket, hãy kiểm tra và consume theo một transaction/script nguyên tử nếu tất cả state nằm trong cùng hệ thống hỗ trợ. Nếu bucket nằm ở nhiều hệ thống, cần reservation có ID, timeout và compensation; tránh báo ALLOW trước khi các giới hạn bắt buộc đã được giữ thành công.
+Across multiple buckets, check and consume in a single atomic transaction/script if all state lives in the same supporting store. If buckets span separate systems, use reservations with IDs, timeouts, and compensation; never return `ALLOW` before mandatory limits have been reserved.
 
-Đồng hồ giữa node có thể lệch. Ưu tiên dùng thời gian do quota store quyết định hoặc thiết kế thuật toán chịu được clock skew; không để clock lùi làm token được refill quá mức.
+Clocks across nodes can drift. Prefer timestamps determined by the quota store or algorithms resilient to clock skew; never allow backward clock jumps to over-refill tokens.
 
-## 6. Chọn thuật toán theo loại quota
+## 6. Choosing Algorithms by Quota Type
 
-| Thuật toán | Hành vi | Phù hợp |
+| Algorithm | Behavior | Best fit |
 |---|---|---|
-| Fixed window | Đếm số request trong cửa sổ cố định | Quota đơn giản theo phút/giờ/ngày; có thể burst ở ranh giới cửa sổ |
-| Sliding log | Lưu timestamp từng request trong cửa sổ trượt | Chính xác cao nhưng tốn storage/operation |
-| Sliding window counter | Kết hợp cửa sổ hiện tại và trước đó | Xấp xỉ mượt hơn với chi phí vừa phải |
-| Token bucket | Có burst capacity và refill đều | API rate limit phổ biến |
-| Leaky bucket | Xử lý theo tốc độ thoát ổn định | Làm mượt tải tới dependency |
-| Semaphore/concurrency counter | Giới hạn tác vụ đang chạy | Export, report, payment hoặc provider call |
-| Usage ledger | Tích lũy usage trong kỳ và đối soát | Quota tháng, credit, số job hoặc dung lượng |
+| Fixed window | Counts requests inside fixed intervals | Simple per-minute/hour/day quotas; can burst at window boundaries |
+| Sliding log | Stores timestamps of each request in a sliding window | High accuracy but higher storage/operation cost |
+| Sliding window counter | Combines current and previous windows | Smoother approximation with moderate cost |
+| Token bucket | Supports burst capacity and steady refill | Common API rate limiting |
+| Leaky bucket | Processes at a steady drain rate | Smoothing load to downstream dependencies |
+| Semaphore/concurrency counter | Bounds actively running tasks | Exports, reports, payments, or provider calls |
+| Usage ledger | Accumulates periodic usage and reconciles | Monthly quotas, credits, job counts, or storage capacity |
 
-Không dùng token bucket cho mọi loại quota. Một quota 100.000 tác vụ/tháng cần usage ledger theo kỳ; một giới hạn 10 export đang chạy cần semaphore; provider 50 request/giây có thể cần token bucket hoặc leaky bucket ở egress.
+Do not use token buckets for every quota type. A quota of 100,000 tasks/month requires a periodic usage ledger; a limit of 10 concurrent exports requires a semaphore; a provider limit of 50 requests/second may need a token bucket or leaky bucket at egress.
 
-## 7. Kết hợp per-tenant, per-user và global quota
+## 7. Combining Per-Tenant, Per-User, and Global Quotas
 
-Tenant quota bảo vệ công bằng giữa khách hàng, nhưng một user hoặc API key trong tenant có thể chiếm toàn bộ budget. Ngược lại, chỉ giới hạn theo user có thể để nhiều user cùng tenant cộng lại vượt mức plan.
+Tenant quotas protect fairness among customers, yet a single user or API key within a tenant could consume the entire budget. Conversely, per-user limits alone allow multiple users in the same tenant to collectively exceed the plan limit.
 
-Một policy ví dụ:
+Example policy:
 
 ~~~text
 POST /reports
@@ -155,76 +155,76 @@ POST /reports
   provider export concurrency: 30
 ~~~
 
-Request chỉ được nhận nếu các giới hạn bắt buộc còn budget. Các giá trị trên chỉ minh họa; cần đo tải và thỏa thuận plan thực tế.
+A request is accepted only if all mandatory limits have remaining budget. Values above are illustrative; calibrate against load tests and actual plan agreements.
 
-Để tránh một tenant dùng hết global capacity, có thể dùng fair scheduling, per-tenant reservation, weighted fair queueing hoặc giới hạn đồng thời theo tenant. Global quota vẫn cần giữ trần để bảo vệ dịch vụ, nhưng không nên để một tenant tiêu thụ toàn bộ chỉ vì request của họ đến trước.
+To prevent one tenant from exhausting global capacity, use fair scheduling, per-tenant reservations, weighted fair queueing, or per-tenant concurrency caps. Global quotas must still maintain a ceiling to protect the service, without letting one tenant consume everything solely by arriving first.
 
-## 8. Autoscaling có thể khuếch đại tải xuống downstream
+## 8. Autoscaling Can Amplify Downstream Load
 
-Scale-out làm tăng số consumer có thể gọi database, payment provider, email API, search service hoặc một API nội bộ. Nếu mỗi pod có pool/worker riêng, tổng concurrency sẽ tăng theo replica.
+Scaling out increases the number of consumers calling databases, payment providers, email APIs, search services, or internal APIs. If each pod maintains its own pools/workers, total concurrency scales with replicas.
 
-Ví dụ:
+Example:
 
 ~~~text
-Mỗi pod có 20 worker gọi provider
-Số pod: 3
-Tổng concurrency: tối đa 60
+Each pod has 20 workers calling provider
+Pod count: 3
+Total concurrency: up to 60
 
-Scale-out lên 10 pod
-Tổng concurrency: tối đa 200
+Scale-out to 10 pods
+Total concurrency: up to 200
 
-Provider chỉ cho phép 50 request đồng thời
+Provider only permits 50 concurrent requests
 ~~~
 
-Hệ thống có thể tự làm quá tải dependency dù CPU ứng dụng đã được giải phóng. Khi provider trả 429/503, retry không kiểm soát có thể tạo retry storm.
+The system can overload its own dependency even though application CPU has been relieved. When the provider returns `429`/`503`, uncontrolled retries can trigger a retry storm.
 
-Đặt giới hạn tại egress/downstream boundary:
+Enforce limits at the egress/downstream boundary:
 
-- Global request rate theo provider account/credential.
-- Global concurrency theo provider hoặc endpoint.
-- Per-tenant sub-limit nếu một tenant có thể gây tải provider.
-- Timeout, circuit breaker và retry có backoff/jitter.
-- Retry budget để retry không chiếm phần lớn traffic.
-- Queue để làm mượt tải và điều phối fairness.
+- Global request rate per provider account/credential.
+- Global concurrency per provider or endpoint.
+- Per-tenant sub-limits if one tenant can drive provider load.
+- Timeouts, circuit breakers, and retries with backoff/jitter.
+- Retry budgets so retries never dominate total traffic.
+- Queues to smooth bursts and enforce fairness.
 
-Không đặt quota provider riêng theo pod nếu nhà cung cấp tính quota trên toàn account. Các replica phải phối hợp qua shared limiter hoặc lease budget được phân bổ rõ ràng.
+Do not set provider quotas per pod if the vendor enforces quotas at the account level. Replicas must coordinate via a shared limiter or explicitly allocated budget leases.
 
-## 9. Quota cho worker và message queue
+## 9. Quotas for Workers and Message Queues
 
-Autoscaling worker theo queue depth có thể khiến hàng trăm consumer được tạo cùng lúc. Nếu mỗi worker tự gọi downstream mà không có global cap, backlog giảm nhanh nhưng database/provider có thể bị quá tải.
+Autoscaling workers by queue depth can spin up hundreds of consumers simultaneously. If each worker calls downstreams without a global cap, the backlog drains quickly while databases or providers get overwhelmed.
 
-Một mô hình an toàn:
+A safer pattern:
 
-1. API validate và ghi nhận job theo tenant quota.
-2. Queue lưu job có tenant, job type, cost estimate và idempotency reference.
-3. Scheduler chọn job theo fair queue/weighted policy.
-4. Worker chỉ nhận job khi còn global và per-tenant concurrency slot.
-5. Trước khi gọi provider, worker tiêu thụ downstream rate budget.
-6. Nếu quota provider hết, job được trì hoãn với backoff thay vì retry liên tục.
-7. Khi hoàn tất/hủy, concurrency slot được giải phóng.
+1. The API validates and records jobs against the tenant quota.
+2. The queue stores jobs with tenant, job type, cost estimate, and idempotency reference.
+3. The scheduler selects jobs via fair queueing/weighted policies.
+4. Workers pull jobs only while global and per-tenant concurrency slots remain available.
+5. Before calling a provider, the worker consumes downstream rate budget.
+6. If provider quota is exhausted, the job is deferred with backoff instead of tight retries.
+7. Upon completion/cancellation, concurrency slots are released.
 
-Không chỉ giới hạn số message trong queue. Một queue có 10.000 job nhỏ và một queue có 10.000 job tạo báo cáo nặng có cost khác nhau. Có thể dùng weighted cost, job class, estimated duration hoặc resource budget.
+Do not limit solely by message count in a queue. A queue of 10,000 tiny jobs and a queue of 10,000 heavy report jobs carry vastly different costs. Use weighted costs, job classes, estimated durations, or resource budgets.
 
-Nếu worker crash khi đang giữ semaphore, lease cần TTL/heartbeat để slot được thu hồi. Nếu TTL quá ngắn, một job đang chạy lâu có thể bị cấp slot trùng; nếu quá dài, slot bị kẹt sau crash. Chọn lease theo timeout, heartbeat và fencing token phù hợp.
+If a worker crashes while holding a semaphore, leases need TTLs/heartbeats so slots can be reclaimed. If the TTL is too short, a long-running job may get its slot re-allocated; if too long, slots stay stuck after crashes. Choose leases with appropriate timeouts, heartbeats, and fencing tokens.
 
-## 10. Usage quota dài hạn và reservation
+## 10. Long-Term Usage Quotas and Reservations
 
-Quota theo tháng hoặc theo kỳ thường không thể quản lý chỉ bằng rate limiter. Ví dụ tenant được tạo 10.000 report/tháng hoặc lưu 500 GB.
+Monthly or periodic quotas typically cannot be managed with rate limiters alone. For example, a tenant may create 10,000 reports/month or store 500 GB.
 
-Một usage ledger có thể ghi:
+A usage ledger can track:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Tenant/plan | Chủ thể và gói quota |
-| Meter | Loại usage: report, storage, export, API credits |
-| Period | Kỳ tính quota và timezone/rule reset |
-| Limit | Mức được cấp |
-| Consumed | Lượng đã hoàn tất |
-| Reserved | Lượng đang giữ cho job chưa hoàn tất |
-| Adjustment | Điều chỉnh/hoàn trả có audit |
-| Version | Phiên bản policy/quota |
+| Tenant/plan | Subject and quota tier |
+| Meter | Usage type: reports, storage, exports, API credits |
+| Period | Quota window and timezone/reset rules |
+| Limit | Granted allowance |
+| Consumed | Completed usage |
+| Reserved | Held allowance for in-flight jobs |
+| Adjustment | Audited adjustments/refunds |
+| Version | Policy/quota version |
 
-Khi tạo job tốn tài nguyên, có thể reserve budget trước:
+When starting a resource-intensive job, reserve budget upfront:
 
 ~~~text
 reserve(tenant, meter, estimatedCost, idempotencyKey)
@@ -239,45 +239,45 @@ on cancel/failure:
   release(reservationId)
 ~~~
 
-Reservation ngăn nhiều request đồng thời cùng nhìn thấy usage còn đủ rồi vượt quota khi commit. Reservation phải idempotent, có trạng thái và expiry; không được release hai lần hoặc settle nhiều lần. Nếu actual cost lớn hơn estimate, cần policy cho phần vượt.
+Reservations prevent concurrent requests from simultaneously seeing enough remaining usage and exceeding the quota upon commit. Reservations must be idempotent, stateful, and expiring; they must never be released twice or settled multiple times. Define a policy for overages when actual cost exceeds the estimate.
 
-Định nghĩa rõ quota tính theo lúc nhận request, lúc job hoàn tất hay theo actual resource consumed. Với công việc kéo dài, cần xử lý thay đổi plan, reset kỳ và job chạy qua thời điểm reset.
+Clarify whether quota is counted at request acceptance, job completion, or actual resource consumed. For long-running tasks, handle plan changes, period resets, and jobs spanning reset boundaries.
 
-## 11. Không để autoscaling tạo đường vòng quota
+## 11. Preventing Autoscaling from Creating Quota Bypasses
 
-Một số anti-pattern:
+Common anti-patterns:
 
-| Anti-pattern | Vì sao sai | Cách xử lý |
+| Anti-pattern | Why it fails | Remediation |
 |---|---|---|
-| Counter trong memory mỗi pod | Tổng quota tăng theo replica | Shared atomic state hoặc lease budget |
-| Chia quota cố định theo số pod hiện tại | Scale-out/in làm đổi tổng hoặc bỏ phí quota | Cấp lease có tổng budget được kiểm soát và thu hồi |
-| Reset counter khi pod restart | Restart/rollout xóa usage | State bền vững ngoài process |
-| Sticky session để giữ quota | Có thể đổi pod, mở connection hoặc bypass qua node khác | Identity-based shared limiter |
-| HPA maxReplicas được coi là quota | Chỉ giới hạn số pod, không giới hạn tenant usage | Application quota độc lập |
-| Kubernetes ResourceQuota được coi là API quota | Giới hạn tài nguyên namespace, không giới hạn request của tenant | Tách infrastructure quota và business quota |
-| Một limit cho mọi endpoint | Request rẻ và đắt tiêu thụ như nhau | Weighted cost/endpoint policy |
-| Retry khi provider trả 429 không giới hạn | Khuếch đại tải và kéo dài outage | Backoff, Retry-After, retry budget và shared limiter |
+| Per-pod in-memory counters | Total quota scales with replicas | Shared atomic state or budget leases |
+| Static quota divided by current pod count | Scale-out/in changes totals or wastes quota | Issue leases with controlled total budgets and reclamation |
+| Resetting counters on pod restart | Restarts/rollouts wipe usage | Durable state external to the process |
+| Sticky sessions to hold quota | Pods change, clients open connections, or bypass via other nodes | Identity-based shared limiters |
+| Treating HPA `maxReplicas` as quota | Bounds pod count only, not tenant usage | Independent application quotas |
+| Treating Kubernetes `ResourceQuota` as API quota | Bounds namespace resources, not tenant requests | Separate infrastructure quotas from business quotas |
+| One flat limit for all endpoints | Cheap and expensive requests consume equally | Weighted costs/per-endpoint policies |
+| Unbounded retries on provider `429` | Amplifies load and prolongs outages | Backoff, `Retry-After`, retry budgets, and shared limiters |
 
-Local limiter có thể bảo vệ CPU/connection của từng pod, nhưng không được xem là nguồn quota toàn cục. Nếu dùng local prefilter, global limiter vẫn phải quyết định quota cuối cùng.
+Local limiters can protect individual pod CPU/connections, but must never serve as the global quota authority. If local pre-filtering is used, the global limiter must still make the final quota decision.
 
-## 12. Kubernetes HPA không quản lý business quota
+## 12. Kubernetes HPA Does Not Manage Business Quotas
 
-Horizontal Pod Autoscaler điều chỉnh số replica dựa trên metric như CPU, memory hoặc custom/external metric. HPA không biết tenant nào đã dùng bao nhiêu API call, gói khách hàng có bao nhiêu credit hay provider account còn bao nhiêu request.
+The Horizontal Pod Autoscaler adjusts replica counts based on metrics such as CPU, memory, or custom/external metrics. HPA has no knowledge of how many API calls a tenant has made, how many credits remain on a customer plan, or how much quota remains on a provider account.
 
-Các khái niệm Kubernetes cần tách biệt:
+Distinguish Kubernetes mechanisms clearly:
 
-| Cơ chế | Giới hạn/điều chỉnh | Không thay thế |
+| Mechanism | Limits/adjusts | Does not replace |
 |---|---|---|
-| HPA | Số replica theo metric | Tenant/API-key quota |
-| Resource requests/limits | CPU/memory mỗi container | Giới hạn usage nghiệp vụ |
-| ResourceQuota | Tổng tài nguyên/object trong namespace | Rate limit API |
-| LimitRange | Default/min/max resource request/limit cho object | Quota của user/tenant |
-| PodDisruptionBudget | Số pod tối thiểu khả dụng khi voluntary disruption | Concurrency hoặc request quota |
-| NetworkPolicy | Luồng mạng được phép | Quota và authorization ở API |
+| HPA | Replica count based on metrics | Tenant/API-key quotas |
+| Resource requests/limits | CPU/memory per container | Business usage limits |
+| ResourceQuota | Total resources/objects in a namespace | API rate limiting |
+| LimitRange | Default/min/max resource requests/limits for objects | User/tenant quotas |
+| PodDisruptionBudget | Minimum available pods during voluntary disruptions | Concurrency or request quotas |
+| NetworkPolicy | Permitted network flows | API quotas and authorization |
 
-Ví dụ, namespace ResourceQuota có thể ngăn một team tạo quá nhiều CPU/memory request. Nhưng một tenant gọi API 1 triệu lần vẫn cần được application/gateway limiter xử lý.
+For instance, a namespace `ResourceQuota` prevents a team from requesting excessive CPU/memory. Yet a tenant making 1 million API calls still requires application/gateway limiters.
 
-## 13. Ví dụ HPA có giới hạn scale
+## 13. Example HPA with Scale Limits
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -319,13 +319,13 @@ spec:
           periodSeconds: 60
 ~~~
 
-Đây là ví dụ minh họa cho HPA autoscaling/v2. maxReplicas và behavior giới hạn tốc độ/mức thay đổi replica theo policy, nhưng không phải tenant quota và không đảm bảo downstream chịu được tải. Cần cấu hình resource request để CPU utilization có ý nghĩa; nếu dùng custom metric, phải có adapter/metrics pipeline phù hợp.
+This is an illustrative `autoscaling/v2` HPA example. `maxReplicas` and `behavior` cap the rate and ceiling of replica changes per policy, but they are not tenant quotas and do not guarantee downstreams can absorb the load. Resource requests must be configured for CPU utilization to be meaningful; if using custom metrics, an appropriate adapter/metrics pipeline is required.
 
-Giá trị min/max và scale policy phải dựa trên capacity test, ngân sách và giới hạn dependency. HPA có thể không scale đúng nếu metric thiếu hoặc scheduler không còn capacity; quota phải hoạt động độc lập trong các tình huống đó.
+`min`/`max` values and scaling policies must be derived from capacity tests, budgets, and dependency limits. HPA may fail to scale if metrics are missing or the scheduler runs out of cluster capacity; quotas must operate independently under those conditions.
 
-## 14. Kubernetes ResourceQuota và LimitRange cho capacity
+## 14. Kubernetes ResourceQuota and LimitRange for Capacity
 
-Ví dụ ResourceQuota:
+`ResourceQuota` example:
 
 ~~~yaml
 apiVersion: v1
@@ -342,7 +342,7 @@ spec:
     pods: "50"
 ~~~
 
-Ví dụ LimitRange:
+`LimitRange` example:
 
 ~~~yaml
 apiVersion: v1
@@ -364,37 +364,37 @@ spec:
         memory: 4Gi
 ~~~
 
-Các cấu hình này giới hạn tài nguyên Kubernetes trong namespace. Chúng giúp tránh autoscaler tạo quá nhiều pod hoặc pod khai báo tài nguyên quá lớn, nhưng không thay thế limiter ở API, service hoặc provider egress.
+These configurations cap Kubernetes resource consumption within a namespace. They prevent autoscalers from creating too many pods or pods from declaring oversized resource requests, but they do not replace limiters at the API, service, or provider egress layers.
 
-Khi HPA muốn tăng replica vượt ResourceQuota hoặc cluster capacity, pod có thể ở trạng thái Pending. Hãy giám sát unschedulable pod, quota usage và scaling events; đừng dựa vào việc cluster từ chối pod như một cơ chế bảo vệ API quota.
+When HPA attempts to scale replicas past `ResourceQuota` or cluster capacity, pods can remain in `Pending` state. Monitor unschedulable pods, quota usage, and scaling events; never rely on the cluster rejecting pods as an API quota protection mechanism.
 
-## 15. Connection pool và giới hạn database khi scale
+## 15. Connection Pools and Database Limits Under Scaling
 
-Mỗi pod thường có connection pool riêng. Nếu pool size cố định, tổng connection tối đa tăng theo số pod:
+Each pod typically maintains its own connection pool. With a fixed pool size, total maximum connections grow with pod count:
 
 ~~~text
-Tổng connection tối đa
-  = số pod tối đa × pool size mỗi pod
-    + connection của worker/admin/migration
+Total max connections
+  = max pods × pool size per pod
+    + worker/admin/migration connections
 ~~~
 
-Ví dụ 12 pod × 20 connection = 240 connection, chưa tính background worker và công cụ vận hành. Nếu database chỉ cho phép 200 connection, autoscaling có thể làm database từ chối connection dù mỗi pod vẫn khỏe.
+For example, 12 pods × 20 connections = 240 connections, excluding background workers and operational tools. If the database allows only 200 connections, autoscaling can cause the database to reject connections even while individual pods look healthy.
 
-Hãy đặt pool budget theo maxReplicas và reserve cho:
+Size pool budgets against `maxReplicas` and reserve headroom for:
 
-- Migration, monitoring và backup.
+- Migrations, monitoring, and backups.
 - Admin/incident response.
-- Background worker và scheduled job.
-- Replica/read pool nếu dùng database cluster.
-- Connection của service khác cùng database.
+- Background workers and scheduled jobs.
+- Replica/read pools if using a database cluster.
+- Connections from other services sharing the database.
 
-Có thể dùng connection pooler/proxy, giới hạn pool mỗi pod, bulkhead và admission control. Không tăng pool size chỉ vì số pod tăng. Đối với query tốn tài nguyên, cần giới hạn concurrency và statement timeout; quota request/giây không bảo đảm database không bị quá tải.
+Use a connection pooler/proxy, cap per-pod pool sizes, and apply bulkheads and admission control. Never increase pool sizes merely because pod counts increase. For heavy queries, bound concurrency and statement timeouts; requests/second quotas alone do not ensure the database will not overload.
 
-## 16. Global concurrency và provider quota
+## 16. Global Concurrency and Provider Quotas
 
-Rate limit và concurrency limit bảo vệ hai khía cạnh khác nhau. Provider có thể cho phép 100 request/giây nhưng chỉ chịu 20 request đồng thời; request kéo dài 10 giây có thể vượt concurrency dù rate không cao.
+Rate limits and concurrency limits protect two different dimensions. A provider might allow 100 requests/second but only tolerate 20 concurrent requests; requests taking 10 seconds can exhaust concurrency even at low request rates.
 
-Một egress controller có thể áp dụng:
+An egress controller can enforce:
 
 ~~~text
 Provider account: mail-service-prod
@@ -405,100 +405,100 @@ Provider account: mail-service-prod
   retry: max 2 attempts with exponential backoff + jitter
 ~~~
 
-Mỗi worker phải xin slot/concurrency lease và rate token từ shared limiter trước khi gọi provider. Slot được giải phóng khi request kết thúc hoặc lease được thu hồi theo heartbeat. Khi provider trả 429 và có Retry-After, tôn trọng thời điểm retry; không để từng pod tự retry ngay lập tức.
+Each worker must acquire a concurrency slot/lease and rate token from the shared limiter before calling the provider. Slots are released upon request completion or reclaimed via heartbeat expiry. When a provider returns `429` with `Retry-After`, respect the retry window; never let individual pods retry immediately.
 
-Provider quota thường gắn với account, project, region, endpoint hoặc credential. Hãy đọc quota contract và phân loại đúng scope. Một API key khác nhau có thể vẫn dùng chung account quota; chia key không nhất thiết tăng giới hạn thực tế.
+Provider quotas typically bind to an account, project, region, endpoint, or credential. Read the quota contract and classify scope accurately. Different API keys may still share the same account quota; splitting keys does not necessarily increase the real limit.
 
-## 17. Quota theo cost thay vì chỉ đếm request
+## 17. Cost-Based Quotas Instead of Simple Request Counting
 
-Một request GET metadata có thể rẻ hơn một request tạo báo cáo, export file hoặc gọi nhiều downstream service. Đếm mọi request như nhau khiến quota không phản ánh chi phí.
+A metadata `GET` request is far cheaper than generating a report, exporting a file, or fanning out across multiple downstream services. Counting every request equally prevents quotas from reflecting actual cost.
 
-Có thể gán cost weight:
+Assign cost weights:
 
-| Operation | Cost minh họa |
+| Operation | Illustrative cost |
 |---|---:|
-| GET summary | 1 |
-| GET detail với quan hệ | 2 |
-| Search trên tập dữ liệu lớn | 5 |
-| Tạo report nền | 10 |
-| Export nhiều bản ghi | 20 |
+| `GET` summary | 1 |
+| `GET` detail with relations | 2 |
+| Search over large dataset | 5 |
+| Generate background report | 10 |
+| Export many records | 20 |
 
-Limiter consume token theo cost thay vì số request. Cost nên dựa trên độ phức tạp thực tế, số record, kích thước, fan-out và tài nguyên dùng. Với cost chỉ biết sau khi chạy, dùng estimate/reservation rồi settle theo actual usage.
+Limiters consume tokens according to cost rather than raw request counts. Cost should reflect actual complexity, record counts, payload sizes, fan-out, and resource consumption. When exact cost is known only after execution, estimate/reserve first and settle against actual usage.
 
-Không để client tự gửi cost weight. Server xác định cost theo route, plan, request shape đã validate và resource estimate.
+Never allow clients to supply their own cost weight. The server determines cost from the validated route, plan, request shape, and resource estimates.
 
-## 18. Scale-to-zero và quota state
+## 18. Scale-to-Zero and Quota State
 
-Khi dịch vụ scale-to-zero hoặc pod bị thay thế, local memory state biến mất. Nếu quota counter nằm trong process, client có thể nhận lại budget sau cold start hoặc rollout.
+When a service scales to zero or pods are replaced, local in-memory state disappears. If quota counters live inside processes, clients can regain their budgets after cold starts or rollouts.
 
-Quota state cần tồn tại ngoài vòng đời pod:
+Quota state must outlive pod lifecycles:
 
-- Redis/shared datastore với persistence và replication phù hợp.
-- Database usage ledger cho quota dài hạn.
-- Dedicated service có state durable.
-- Lease/token allocation có expiry và tổng budget được quản lý.
+- Redis/shared datastores with appropriate persistence and replication.
+- Database usage ledgers for long-term quotas.
+- Dedicated services with durable state.
+- Expiring lease/token allocations with centrally managed total budgets.
 
-Không reset quota theo startup time của pod. Reset theo kỳ phải dựa vào period boundary đã định nghĩa, timezone và idempotent scheduler. Nếu nhiều pod cùng chạy reset job, cần distributed lock/transaction hoặc thao tác idempotent.
+Never reset quotas based on pod startup time. Periodic resets must follow defined period boundaries, timezones, and idempotent schedulers. If multiple pods run reset jobs, use distributed locks/transactions or idempotent operations.
 
-Với quota ngày/tháng, lưu kỳ rõ ràng (ví dụ UTC calendar period hoặc billing period của tenant). Không suy ra reset từ local clock của pod.
+For daily/monthly quotas, store the explicit period (such as UTC calendar periods or tenant billing periods). Never derive resets from a pod's local clock.
 
-## 19. Autoscaling và cost-based denial of service
+## 19. Autoscaling and Cost-Based Denial of Service
 
-Autoscaling có thể biến request độc hại thành chi phí trực tiếp:
+Autoscaling can convert malicious requests directly into infrastructure cost:
 
-- Attacker gửi request tốn CPU để kích hoạt scale-out.
-- Tạo nhiều job nền làm queue backlog tăng.
-- Kích hoạt nhiều pod, connection và log volume.
-- Gọi dependency trả phí hoặc tiêu thụ provider quota.
-- Tạo burst khiến cluster phải tải image, warm cache và mở connection.
+- Attackers send CPU-intensive requests to trigger scale-out.
+- Flooding background jobs inflates queue backlogs.
+- Triggering extra pods, connections, and log volumes.
+- Calling paid dependencies or exhausting provider quotas.
+- Creating bursts that force the cluster to pull images, warm caches, and open connections.
 
-Rate limit là một lớp; cần thêm:
+Rate limits are one layer; additionally enforce:
 
-- MaxReplicas, scale-up rate và budget theo namespace/service.
-- Per-tenant request/job/compute quota.
-- Endpoint cost limit và concurrency cap.
-- Queue admission control và backlog cap.
-- Circuit breaker và downstream global quota.
-- Alert khi replica, cost, queue depth hoặc provider usage tăng bất thường.
-- Authentication sớm trước các thao tác đắt tiền; giới hạn pre-auth endpoint riêng.
+- `maxReplicas`, scale-up rates, and namespace/service budgets.
+- Per-tenant request/job/compute quotas.
+- Endpoint cost limits and concurrency caps.
+- Queue admission control and backlog caps.
+- Circuit breakers and global downstream quotas.
+- Alerts on anomalous spikes in replicas, cost, queue depth, or provider usage.
+- Early authentication before expensive operations; separately limit pre-auth endpoints.
 
-Không dựa vào autoscaler để tự xử lý abuse. Autoscaler phản ứng với tải, không phân biệt traffic hợp lệ với attacker. Nếu không có admission control, hệ thống có thể tự mở rộng để phục vụ traffic gây hại.
+Never rely on the autoscaler to absorb abuse on its own. Autoscalers react to load and do not distinguish legitimate traffic from attackers. Without admission control, the system can auto-expand to serve abusive traffic.
 
-## 20. Fail-open hay fail-closed khi quota store gặp sự cố?
+## 20. Fail-Open or Fail-Closed When the Quota Store Fails?
 
-Nếu Redis/quota service không truy cập được, hệ thống cần policy rõ cho từng loại thao tác:
+If Redis or the quota service becomes unreachable, the system needs an explicit policy per operation class:
 
-| Trường hợp | Hành vi có thể phù hợp |
+| Case | Potentially appropriate behavior |
 |---|---|
-| Public read ít rủi ro, có global capacity guard | Có thể dùng local emergency limit đã định nghĩa |
-| Tạo job tốn tài nguyên/chi phí | Fail closed hoặc queue admission hạn chế |
-| Thanh toán, chuyển tiền, usage billing | Không chấp nhận nếu không thể bảo đảm idempotency/quota policy cần thiết |
-| Authentication/pre-auth endpoint | Dùng giới hạn fallback chặt và bảo vệ chống abuse |
-| Provider egress | Dừng hoặc giảm tốc khi không xác định được global budget |
+| Low-risk public reads with global capacity guards | May use a defined local emergency limit |
+| Creating resource/cost-intensive jobs | Fail closed or restrict queue admission |
+| Payments, transfers, usage billing | Reject if required idempotency/quota policies cannot be guaranteed |
+| Authentication/pre-auth endpoints | Enforce strict fallback limits and abuse protections |
+| Provider egress | Halt or throttle down when global budget cannot be determined |
 
-Fail-open có thể giữ availability nhưng mở đường vượt quota. Fail-closed bảo vệ quota nhưng có thể giảm availability. Không dùng một lựa chọn cho mọi endpoint; phân loại theo tác động bảo mật, chi phí và khả năng chấp nhận rủi ro.
+Fail-open preserves availability but risks quota bypasses. Fail-closed protects quotas but can reduce availability. Do not apply a single choice across all endpoints; classify by security impact, cost, and risk tolerance.
 
-Nếu dùng local fallback, tổng budget fallback phải có trần độc lập với số pod hoặc được chia lease trước. Nếu mỗi pod tự mở một fallback limit khi Redis lỗi, sự cố quota store lại làm quota tổng tăng theo replica.
+If using local fallbacks, the total fallback budget must have a cap independent of pod count or use pre-allocated leases. If each pod opens its own independent fallback limit when Redis fails, a quota-store outage causes total allowed quota to scale with replicas again.
 
-## 21. Tránh double charge khi retry và scale
+## 21. Preventing Double Charging During Retries and Scaling
 
-Request có thể được gửi lại do timeout, gateway retry, client retry hoặc worker redelivery. Nếu mỗi lần thử đều trừ quota, usage có thể bị tính nhiều lần dù chỉ một nghiệp vụ được tạo.
+Requests can be re-sent due to timeouts, gateway retries, client retries, or worker redeliveries. If every attempt deducts quota, usage can be charged multiple times even though only one business operation occurred.
 
-Thiết kế nên:
+Design to:
 
-- Dùng idempotency key theo principal/tenant và operation.
-- Gắn reservation ID/usage event ID duy nhất.
-- Tách request attempt count khỏi completed business usage.
-- Không consume lại quota khi replay cùng idempotency key và cùng request fingerprint.
-- Với retry nội bộ, giữ cùng operation ID và retry budget.
-- Ghi audit cho adjustment/refund thay vì sửa counter không dấu vết.
-- Consumer deduplicate message/job theo ID.
+- Use idempotency keys scoped by principal/tenant and operation.
+- Attach unique reservation IDs/usage event IDs.
+- Separate request attempt counts from completed business usage.
+- Avoid re-consuming quota on replays with the same idempotency key and request fingerprint.
+- For internal retries, preserve the same operation ID and retry budget.
+- Audit adjustments/refunds instead of mutating counters without a trail.
+- Deduplicate messages/jobs by ID in consumers.
 
-Định nghĩa rõ điều gì được tính quota: request được nhận, job được tạo, job hoàn tất hay actual resource consumed. Nếu quota là billing meter, cần usage ledger có thể đối soát; counter rate limit ngắn hạn không đủ làm bằng chứng tính phí.
+Clearly define what counts toward quota: request received, job created, job completed, or actual resource consumed. If a quota acts as a billing meter, maintain a reconcilable usage ledger; short-lived rate-limit counters are insufficient as billing proof.
 
-## 22. Triển khai trong Spring/API gateway
+## 22. Implementation in Spring / API Gateway
 
-Một request flow nên resolve identity trước khi chọn quota key:
+A request flow should resolve identity before selecting quota keys:
 
 ~~~java
 public RateLimitDecision checkRequest(
@@ -517,11 +517,11 @@ public RateLimitDecision checkRequest(
 }
 ~~~
 
-Ví dụ này là pseudocode; QuotaBucket và consumeAtomically là abstraction cần triển khai bằng shared atomic store hoặc quota service. Không dùng header X-Tenant-ID thô để tạo tenant bucket. TenantContext phải được tạo sau authentication và membership check.
+This example is pseudocode; `QuotaBucket` and `consumeAtomically` are abstractions to be backed by a shared atomic store or quota service. Never build tenant buckets from a raw `X-Tenant-ID` header. `TenantContext` must be derived after authentication and membership verification.
 
-Ở Spring, có thể đặt limiter tại gateway/filter/interceptor để từ chối sớm, nhưng service vẫn cần kiểm soát cho các luồng nội bộ không đi qua gateway. Business usage quota nên được kiểm tra ở application service/transaction boundary để gắn với thao tác nghiệp vụ.
+In Spring, limiters can sit at the gateway/filter/interceptor to reject early, while services still enforce controls for internal paths bypassing the gateway. Business usage quotas should be checked at the application service/transaction boundary tied to the business operation.
 
-Response khi vượt rate limit có thể là:
+A rate-limit exceeded response can look like:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -535,84 +535,84 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Không tiết lộ quota nội bộ hoặc key của tenant khác. Nếu API công bố quota còn lại, chỉ trả thông tin thuộc principal hiện tại và bảo đảm semantics rõ ràng. Với quota đã hết trong kỳ billing, có thể dùng error code riêng như QUOTA_EXCEEDED thay vì mô tả nhầm là rate limit ngắn hạn.
+Do not expose internal quotas or keys of other tenants. If the API advertises remaining quota, return only information belonging to the current principal with clear semantics. For exhausted billing-period quotas, use a distinct error code such as `QUOTA_EXCEEDED` rather than misreporting it as a short-term rate limit.
 
-## 23. Metrics và alert cho autoscaling cùng quota
+## 23. Metrics and Alerts for Autoscaling Alongside Quotas
 
-Theo dõi cả trạng thái scale và quota:
+Monitor both scaling state and quota enforcement:
 
 **Autoscaling/capacity**
 
-- Replica desired/current/ready/pending.
-- Scale-up/down event và thời gian từ trigger tới pod ready.
-- CPU, memory, request concurrency và saturation.
-- Pod restart, OOM, unschedulable và rollout overlap.
+- Desired/current/ready/pending replicas.
+- Scale-up/down events and time from trigger to pod ready.
+- CPU, memory, request concurrency, and saturation.
+- Pod restarts, OOMs, unschedulable pods, and rollout overlaps.
 
 **Quota/rate limiting**
 
-- ALLOW/DENY theo bucket scope, route và reason code.
-- Usage/limit/reserved theo tenant và meter.
-- Số lần quota store timeout/error và local fallback.
-- Reservation hết hạn, duplicate consume và adjustment.
-- Top tenant theo usage/cost nhưng tránh lộ raw ID trong dashboard chung.
+- `ALLOW`/`DENY` by bucket scope, route, and reason code.
+- Usage/limit/reserved per tenant and meter.
+- Quota store timeouts/errors and local fallback activations.
+- Expired reservations, duplicate consumes, and adjustments.
+- Top tenants by usage/cost while avoiding leaking raw IDs on shared dashboards.
 
 **Downstream**
 
-- Provider 429/5xx, Retry-After và retry count.
-- Active concurrency, queue wait và circuit breaker state.
-- Database connection usage, pool wait và rejected connection.
-- Queue depth, oldest message age và worker throughput.
+- Provider `429`/`5xx`, `Retry-After`, and retry counts.
+- Active concurrency, queue wait times, and circuit breaker states.
+- Database connection usage, pool wait times, and rejected connections.
+- Queue depth, oldest message age, and worker throughput.
 
-Alert khi scale-out tăng nhanh đồng thời provider 429, database connection saturation hoặc quota-store error tăng. Alert khi một tenant tạo nhiều job tốn tài nguyên hoặc usage tăng bất thường dù request rate không cao.
+Alert when rapid scale-out coincides with rising provider `429`s, database connection saturation, or quota-store errors. Alert when a single tenant spawns excessive resource-heavy jobs or anomalous usage despite low request rates.
 
-Không dùng raw user ID/API key làm metric label cardinality cao. Dùng label giới hạn như service, route template, operation, bucket type, decision và reason; chi tiết định danh để trong audit/log có quyền truy cập.
+Avoid high-cardinality metric labels using raw user IDs or API keys. Use bounded labels like service, route template, operation, bucket type, decision, and reason; store detailed identifiers in access-controlled audit logs.
 
-## 24. Kiểm thử quota khi autoscaling
+## 24. Testing Quotas Under Autoscaling
 
-Test đơn pod không đủ chứng minh quota đúng trong môi trường nhiều replica. Cần kiểm tra scale, race condition, restart và dependency:
+Single-pod tests do not prove quotas hold across multiple replicas. Test scaling, race conditions, restarts, and dependencies:
 
-| Nhóm test | Kịch bản | Kết quả mong đợi |
+| Test group | Scenario | Expected outcome |
 |---|---|---|
-| Replica multiplication | Gửi cùng tenant qua nhiều pod | Tổng usage không vượt global/tenant quota |
-| Scale-out | Tăng từ 2 lên nhiều replica trong lúc traffic cao | Quota không thay đổi theo số pod |
-| Scale-in | Pod bị terminate khi đang giữ lease | Budget được giải phóng/thu hồi đúng, không cấp trùng |
-| Restart | Restart pod sau khi đã consume quota | Usage vẫn được giữ |
-| Concurrent race | Nhiều request consume bucket cùng lúc | Atomic limit không bị vượt ngoài burst policy |
-| Multi-bucket | Tenant/user/global bucket cùng áp dụng | Không có partial consume gây sai usage |
-| Redis outage | Shared limiter unavailable | Fallback theo policy, không nhân quota theo pod |
-| Provider quota | Worker scale-out và gọi provider | Egress rate/concurrency vẫn nằm trong quota |
-| Queue backlog | Tăng job backlog đột biến | Worker scale có trần và scheduler giữ fairness |
-| DB connections | Tăng replica tới maxReplicas | Tổng pool không vượt budget database |
-| Idempotency | Retry cùng request/message | Không double charge hoặc tạo job trùng |
-| Period reset | Nhiều pod chạy qua thời điểm reset | Quota reset đúng một lần theo period |
-| Tenant fairness | Một tenant tạo burst lớn | Tenant khác vẫn có phần capacity theo policy |
-| Cost abuse | Request/job có cost cao | Cost budget và concurrency được áp dụng |
-| HPA limit | HPA chạm maxReplicas hoặc cluster quota | API quota vẫn hoạt động độc lập |
-| Metrics/alert | Scale và provider throttle cùng tăng | Dashboard/alert chỉ ra quan hệ giữa hai hiện tượng |
+| Replica multiplication | Send requests for one tenant across multiple pods | Total usage does not exceed global/tenant quota |
+| Scale-out | Scale from 2 to many replicas under high traffic | Quota does not change with pod count |
+| Scale-in | Terminate a pod while it holds a lease | Budget is released/reclaimed cleanly with no double allocation |
+| Restart | Restart pods after consuming quota | Usage persists |
+| Concurrent race | Multiple requests consume the same bucket simultaneously | Atomic limit is respected within burst policy |
+| Multi-bucket | Tenant/user/global buckets applied together | No partial consumes corrupting usage |
+| Redis outage | Shared limiter unavailable | Policy-compliant fallback; quota does not multiply per pod |
+| Provider quota | Workers scale out and call provider | Egress rate/concurrency stays within quota |
+| Queue backlog | Sudden spike in job backlog | Worker scaling is capped and scheduler maintains fairness |
+| DB connections | Scale replicas up to `maxReplicas` | Total pools stay within database budget |
+| Idempotency | Retry identical requests/messages | No double charge or duplicate jobs |
+| Period reset | Multiple pods running across reset boundary | Quota resets exactly once per period |
+| Tenant fairness | One tenant creates a massive burst | Other tenants retain policy-allocated capacity |
+| Cost abuse | High-cost requests/jobs | Cost budgets and concurrency caps enforced |
+| HPA limit | HPA hits `maxReplicas` or cluster quota | API quotas keep operating independently |
+| Metrics/alerts | Scaling and provider throttling rise together | Dashboards/alerts surface the correlation |
 
-Nên chạy load test với nhiều client/tenant, nhiều pod và shared quota backend thật hoặc test environment tương đương. Kiểm tra cả p95/p99 latency của limiter vì một global service quá chậm có thể trở thành bottleneck mới.
+Run load tests with multiple clients/tenants, multiple pods, and a real shared quota backend or equivalent test environment. Also check p95/p99 latency of the limiter itself, as an overly slow global service can become a new bottleneck.
 
-## 25. Checklist autoscaling không bỏ qua quota
+## 25. Checklist: Autoscaling Without Bypassing Quotas
 
-- [ ] Phân biệt capacity, rate limit, usage quota, concurrency và provider quota.
-- [ ] Xác định quota scope: global, tenant, user, client, endpoint, resource và provider.
-- [ ] Không dùng in-memory counter per pod làm nguồn quota toàn hệ thống.
-- [ ] Shared limiter thực hiện consume atomically và chịu được concurrent requests.
-- [ ] Nhiều bucket được kiểm tra/consume nhất quán; reservation có timeout và compensation.
-- [ ] Quota state tồn tại ngoài vòng đời pod và không reset khi restart/scale-to-zero.
-- [ ] Autoscaling không làm tăng quota tenant/client hoặc provider.
-- [ ] Có global egress rate/concurrency limit cho dependency và provider account.
-- [ ] Worker autoscaling có queue admission, fairness, concurrency cap và retry budget.
-- [ ] Database connection pool được tính theo maxReplicas và reserve vận hành.
-- [ ] HPA maxReplicas/scale behavior và Kubernetes ResourceQuota được cấu hình theo capacity/cost.
-- [ ] Không nhầm HPA, ResourceQuota hoặc LimitRange với business quota.
-- [ ] Có cost-based limit cho endpoint/job tốn tài nguyên.
-- [ ] Có policy fail-open/fail-closed và emergency fallback không nhân theo số pod.
-- [ ] Idempotency/reservation ngăn double charge khi retry hoặc redelivery.
-- [ ] Metrics liên kết replica, quota denial, provider 429, DB saturation và queue backlog.
-- [ ] Test nhiều replica, scale-out/in, restart, race, backend outage và provider throttle.
-- [ ] Exception hoặc quota override có owner, scope, thời hạn và audit.
+- [ ] Capacity, rate limits, usage quotas, concurrency, and provider quotas are clearly separated.
+- [ ] Quota scopes are defined: global, tenant, user, client, endpoint, resource, and provider.
+- [ ] In-memory per-pod counters are never used as the system-wide quota source.
+- [ ] Shared limiters consume atomically and withstand concurrent requests.
+- [ ] Multiple buckets are checked/consumed consistently; reservations have timeouts and compensation.
+- [ ] Quota state outlives pods and does not reset on restart or scale-to-zero.
+- [ ] Autoscaling does not increase tenant/client or provider quotas.
+- [ ] Global egress rate/concurrency limits protect dependencies and provider accounts.
+- [ ] Worker autoscaling enforces queue admission, fairness, concurrency caps, and retry budgets.
+- [ ] Database connection pools are sized against `maxReplicas` plus operational headroom.
+- [ ] HPA `maxReplicas`/scaling behavior and Kubernetes `ResourceQuota` align with capacity/cost.
+- [ ] HPA, `ResourceQuota`, and `LimitRange` are never confused with business quotas.
+- [ ] Cost-based limits apply to resource-intensive endpoints/jobs.
+- [ ] Fail-open/fail-closed policies and emergency fallbacks do not multiply by pod count.
+- [ ] Idempotency/reservations prevent double charging on retries or redeliveries.
+- [ ] Metrics correlate replicas, quota denials, provider `429`s, DB saturation, and queue backlogs.
+- [ ] Tests cover multiple replicas, scale-out/in, restarts, races, backend outages, and provider throttling.
+- [ ] Exceptions or quota overrides have owners, scopes, expirations, and audits.
 
-## Kết luận
+## Conclusion
 
-Autoscaling tăng số instance để đáp ứng tải, nhưng không cấp thêm quota cho tenant, user, API key, database hoặc provider. Quota toàn hệ thống phải dựa trên identity và resource scope đã xác minh, được tiêu thụ bằng shared atomic state, usage ledger hoặc lease có tổng budget kiểm soát. Đồng thời, scale-out phải tính đến downstream rate/concurrency, queue worker, database connection pool và chi phí vận hành. HPA và Kubernetes ResourceQuota giới hạn capacity hạ tầng; application quota vẫn phải hoạt động độc lập. Khi kiểm thử nhiều replica, restart, retry và backend outage, hệ thống có thể mở rộng mà không tạo đường vòng quota hoặc biến autoscaling thành bộ khuếch đại tấn công từ chối dịch vụ.
+Autoscaling adds instances to meet load, but it does not grant extra quota to tenants, users, API keys, databases, or providers. System-wide quotas must rely on verified identities and resource scopes, consumed via shared atomic state, usage ledgers, or centrally budgeted leases. At the same time, scale-out designs must account for downstream rates/concurrency, queue workers, database connection pools, and operational costs. HPA and Kubernetes `ResourceQuota` constrain infrastructure capacity; application quotas must continue operating independently. By testing across multiple replicas, restarts, retries, and backend outages, systems can scale without opening quota bypasses or turning autoscaling into a denial-of-service amplifier.

@@ -1,42 +1,42 @@
-# Thêm Filter, Listener và Valve theo vòng đời
+# Adding Filters, Listeners, and Valves by Lifecycle
 
-**Embedded Tomcat (Tomcat nhúng)** cho phép ứng dụng Java tự đóng gói, khởi tạo và điều khiển Servlet container ngay trong tiến trình của mình. Với Spring Boot, điều này thường được thể hiện qua executable JAR dùng `TomcatServletWebServerFactory`; với Java thuần, có thể tạo `org.apache.catalina.startup.Tomcat` và cấu hình các thành phần bằng API của Tomcat. Cả hai mô hình đều có thể bổ sung những hành vi chạy quanh HTTP request hoặc quanh vòng đời ứng dụng: **Servlet Filter**, **Servlet Listener** và **Tomcat Valve**.
+**Embedded Tomcat** lets a Java application package, initialize, and control the Servlet container directly inside its own process. With Spring Boot, this is commonly expressed as an executable JAR using `TomcatServletWebServerFactory`; with plain Java, you can instantiate `org.apache.catalina.startup.Tomcat` and configure components through Tomcat's API. Both models can attach behavior around HTTP requests or around the application lifecycle: **Servlet Filters**, **Servlet Listeners**, and **Tomcat Valves**.
 
-Ba cơ chế này **không thay thế cho nhau**. Filter thuộc Jakarta Servlet API và nằm trong chuỗi lọc của một web application; Listener nhận sự kiện vòng đời của ServletContext, request, session và các thuộc tính; Valve là thành phần **riêng của Tomcat**, có thể gắn vào pipeline của Engine, Host, Context hoặc Wrapper để tham gia xử lý ở cấp container. Khi dùng Tomcat nhúng, người phát triển có nhiều quyền cấu hình hơn, nhưng cũng phải quản lý đúng thứ tự đăng ký, phạm vi tài nguyên, bất đồng bộ, shutdown và sự khác biệt giữa embedded JAR với WAR chạy trên Tomcat độc lập.
+These three mechanisms are **not interchangeable**. A Filter belongs to the Jakarta Servlet API and sits in a web application's filter chain; a Listener receives lifecycle events for `ServletContext`, requests, sessions, and attributes; a Valve is a **Tomcat-specific** component attachable to the pipeline of an Engine, Host, Context, or Wrapper to participate in container-level processing. When embedding Tomcat, developers gain more control over configuration, yet must also manage registration order, resource scope, asynchronicity, shutdown, and differences between an embedded JAR and a WAR running on standalone Tomcat.
 
-Bài học hướng tới việc **tích hợp đúng theo vòng đời**: cấu hình trước khi web server khởi động, theo dõi thứ tự đi qua pipeline, không can thiệp sai security chain, không rò rỉ thread/classloader khi ứng dụng dừng và biết kiểm thử thành phần thật trong một Tomcat instance. Ví dụ dùng **Spring Boot 3.x, Tomcat 10.1 và Jakarta Servlet**; những tên API, thuộc tính, cơ chế auto-registration và defaults có thể khác ở Spring Boot/Tomcat khác phiên bản. Với Tomcat 9, namespace Servlet chính là `javax.servlet`; từ Tomcat 10 trở đi, ví dụ dùng `jakarta.servlet`.
+This lesson focuses on **proper lifecycle integration**: configuring before the web server starts, tracing pipeline execution order, avoiding interference with the security chain, preventing thread/classloader leaks on shutdown, and testing real components in a real Tomcat instance. Examples target **Spring Boot 3.x, Tomcat 10.1, and Jakarta Servlet**; API names, properties, auto-registration, and defaults may vary in other Spring Boot/Tomcat versions. On Tomcat 9, the primary Servlet namespace is `javax.servlet`; from Tomcat 10 onward, examples use `jakarta.servlet`.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò khác nhau của Filter, Listener, Valve trong Tomcat.
-2. Mô tả pipeline Engine → Host → Context → Wrapper → ApplicationFilterChain → Servlet.
-3. Hiểu khi nào một thành phần được khởi tạo, xử lý request và hủy.
-4. Đăng ký Filter và Listener bằng Jakarta Servlet API, Spring Boot registration beans hoặc annotation scanning.
-5. Dùng `WebServerFactoryCustomizer<TomcatServletWebServerFactory>` để thêm Context Valve.
-6. Lựa chọn phạm vi Engine/Host/Context và tránh áp dụng quy tắc bảo mật ngoài ý muốn.
-7. Kiểm soát order, URL mapping, dispatcher types và `asyncSupported` cho Filter.
-8. Phân biệt lifecycle của Spring ApplicationContext, ServletContext và Tomcat container.
-9. Xử lý resource cleanup, async/error dispatch, redeploy và shutdown mà không rò rỉ tài nguyên.
-10. Kiểm thử end-to-end trên embedded Tomcat thật, bao gồm logging, metrics và tình huống lỗi.
+1. Explain the distinct roles of Filter, Listener, and Valve in Tomcat.
+2. Describe the Engine → Host → Context → Wrapper → `ApplicationFilterChain` → Servlet pipeline.
+3. Understand when a component is initialized, processes requests, and is destroyed.
+4. Register Filters and Listeners using Jakarta Servlet APIs, Spring Boot registration beans, or annotation scanning.
+5. Use `WebServerFactoryCustomizer<TomcatServletWebServerFactory>` to add Context Valves.
+6. Choose between Engine/Host/Context scopes and avoid unintended security rule exposure.
+7. Control order, URL mappings, dispatcher types, and `asyncSupported` on Filters.
+8. Distinguish the lifecycles of Spring `ApplicationContext`, `ServletContext`, and the Tomcat container.
+9. Handle resource cleanup, async/error dispatches, redeploys, and shutdown without resource leaks.
+10. Write end-to-end tests against a real embedded Tomcat instance, including logging, metrics, and failure cases.
 
-## 2. Tại sao phải phân biệt ba cơ chế?
+## 2. Why Distinguish All Three Mechanisms?
 
-Một request có thể cần correlation ID, yêu cầu ghi access log và cần một tác vụ lúc khởi động ứng dụng. Ba nhu cầu đó có thể tương ứng với ba cơ chế khác nhau:
+A single request might need a correlation ID, access logging, and a startup task. Those three needs correspond to three distinct mechanisms:
 
-| Nhu cầu | Cơ chế thường phù hợp | Lý do |
+| Need | Typically appropriate mechanism | Reason |
 |---|---|---|
-| Thêm header cho request/response, validate input hoặc authorization ở webapp | Servlet Filter | Tham gia `FilterChain` với request/response Servlet |
-| Ghi nhận ServletContext khởi tạo/hủy, session tạo/hết hạn | Servlet Listener | Theo dõi sự kiện container, không bao quanh từng request |
-| Gắn logic vào Tomcat pipeline ở Context/Host/Engine | Tomcat Valve | Nhìn xử lý ở mức container, đặc thù Tomcat |
-| Đo HTTP access log chuẩn của container | Built-in `AccessLogValve` | Đã có cơ chế log request ở Tomcat |
-| Quản lý lifecycle của Spring bean/service | `@PostConstruct`, `@PreDestroy`, `SmartLifecycle` | Sở hữu bởi Spring, không nhất thiết là ServletContext |
-| Xử lý business logic | Controller/Servlet/Service | Không nên nhồi logic nghiệp vụ vào Valve |
+| Add request/response headers, validate input, or webapp authorization | Servlet Filter | Participates in `FilterChain` with Servlet request/response |
+| Observe `ServletContext` init/destroy or session creation/expiry | Servlet Listener | Reacts to container events rather than wrapping every request |
+| Inject logic into Tomcat's Context/Host/Engine pipeline | Tomcat Valve | Sees container-level processing specific to Tomcat |
+| Record standard container HTTP access logs | Built-in `AccessLogValve` | Tomcat already provides request logging machinery |
+| Manage Spring bean/service lifecycle | `@PostConstruct`, `@PreDestroy`, `SmartLifecycle` | Owned by Spring, not necessarily `ServletContext` |
+| Execute business logic | Controller/Servlet/Service | Never stuff business logic inside a Valve |
 
-**Không đưa mọi thứ vào Valve chỉ vì ứng dụng nhúng Tomcat.** Nếu yêu cầu có thể được giải quyết bằng API Servlet chuẩn, Filter/Listener thường portable hơn, dễ test hơn và ít phụ thuộc implementation Tomcat.
+**Do not put everything into a Valve merely because the app embeds Tomcat.** If a requirement can be solved with standard Servlet APIs, Filters/Listeners are more portable, easier to test, and less coupled to Tomcat internals.
 
-## 3. Sơ đồ vị trí trong Tomcat pipeline
+## 3. Pipeline Placement Diagram
 
 ```mermaid
 flowchart TB
@@ -49,64 +49,64 @@ flowchart TB
     FILTERS["ApplicationFilterChain<br/>Filter A → Filter B"]
     SERVLET["Servlet / Spring DispatcherServlet"]
     CLIENT --> CONNECTOR --> ENGINE --> HOST --> CONTEXT --> WRAPPER --> FILTERS --> SERVLET
-    SERVLET -. "Response đi ngược pipeline" .-> CLIENT
+    SERVLET -. "Response returns back up pipeline" .-> CLIENT
 ```
 
-Đây là sơ đồ khái niệm; Tomcat còn có Mapper, các basic valves, protocol processors và error handling theo từng phiên bản. Những điểm chính:
+This is a conceptual diagram; Tomcat also includes the Mapper, basic valves, protocol processors, and version-specific error handling. Key points:
 
-- **Valve:** tham gia pipeline Tomcat; các thành phần Engine, Host, Context, Wrapper có pipeline và basic Valve riêng.
-- **Filter:** thuộc một `ServletContext` và được container đưa vào chain theo mapping/dispatcher.
-- **Servlet/DispatcherServlet:** nơi xử lý HTTP ở cấp ứng dụng.
-- **Listener:** không nằm trên đường tuần tự “mỗi request phải đi qua” như Filter/Valve; listener được gọi khi có **sự kiện** vòng đời hoặc thuộc tính.
-- **Connector:** chịu giao thức và I/O; Filter hoặc Valve không phải cách thay thế `connectionTimeout`, TLS config hoặc NIO connector tuning.
+- **Valve:** participates in a Tomcat pipeline; Engine, Host, Context, and Wrapper each have their own pipeline and basic Valve.
+- **Filter:** belongs to a `ServletContext` and is inserted into the chain based on mappings/dispatcher types.
+- **Servlet/DispatcherServlet:** handles HTTP at the application level.
+- **Listener:** does not sit sequentially on "every request passes through" like Filters/Valves; listeners are invoked on lifecycle or attribute **events**.
+- **Connector:** handles protocol and I/O; Filters and Valves do not replace `connectionTimeout`, TLS config, or NIO connector tuning.
 
-Đừng suy rằng thứ tự mọi Valve bên trong pipeline đồng nhất qua các level. Chọn **level và vị trí gắn** theo mục tiêu, kiểm tra hành vi trên đúng bản Tomcat.
+Do not assume Valve ordering inside pipelines is uniform across all levels. Pick the **level and attachment point** intentionally and verify behavior on your exact Tomcat version.
 
-## 4. Embedded Tomcat khác WAR trên external Tomcat
+## 4. Embedded Tomcat vs. WAR on External Tomcat
 
-| Hạng mục | Embedded Tomcat trong JAR | WAR trên Tomcat độc lập |
+| Item | Embedded Tomcat in JAR | WAR on standalone Tomcat |
 |---|---|---|
-| Ai tạo đối tượng Tomcat/Connector? | Ứng dụng hoặc Spring Boot | Administrator/service container |
-| Cách thêm Servlet Filter | Registration bean, `ServletContextInitializer`, annotation | Descriptor, annotation, framework, Servlet API |
-| Cách thêm Servlet Listener | Registration bean, initializer, annotation | Descriptor/annotation hoặc container-supported registration |
-| Cách thêm Tomcat Valve | Embedded factory/programmatic Context pipeline | Container `server.xml`/Context XML hoặc API Tomcat theo quyền sở hữu |
-| Phạm vi cấu hình | Trong tiến trình web server do ứng dụng tạo | Container có thể host nhiều WAR |
-| Classpath/lifecycle | Các thư viện server đi kèm executable artifact | Container và webapp có classloader/lifecycle riêng |
-| `server.tomcat.*` của Spring Boot | Áp dụng theo Boot embedded server support | Không tự thay Connector của Tomcat ngoài |
+| Who creates Tomcat/Connector objects? | Application or Spring Boot | Administrator/service container |
+| How Servlet Filters are added | Registration bean, `ServletContextInitializer`, annotations | Descriptor, annotations, framework, Servlet API |
+| How Servlet Listeners are added | Registration bean, initializer, annotations | Descriptor/annotations or container-supported registration |
+| How Tomcat Valves are added | Embedded factory/programmatic Context pipeline | Container `server.xml`/Context XML or Tomcat API per ownership |
+| Configuration scope | Inside web server process created by the app | Container may host multiple WARs |
+| Classpath/lifecycle | Server libraries travel with executable artifact | Container and webapp have separate classloaders/lifecycles |
+| Spring Boot `server.tomcat.*` | Applies via Boot embedded server support | Does not automatically alter an external Tomcat's Connectors |
 
-Trong một WAR, khai báo `@WebFilter` có thể là giải pháp hợp lệ dù Spring Boot embedded factory không tồn tại. Nhưng bean tùy biến `TomcatServletWebServerFactory` **chỉ tác động khi Boot thực sự tạo embedded server**, không mặc định thay đổi Tomcat service đang chứa WAR.
+In a WAR, `@WebFilter` may be a valid solution even without a Spring Boot embedded factory. Conversely, a `TomcatServletWebServerFactory` customizer bean **only takes effect when Boot actually creates the embedded server**—it does not automatically modify an external Tomcat service hosting a WAR.
 
-## 5. Phân biệt vòng đời container, Context và request
+## 5. Distinguishing Container, Context, and Request Lifecycles
 
-Một embedded Tomcat instance đi qua nhiều lớp vòng đời:
+An embedded Tomcat instance passes through multiple lifecycle layers:
 
 ```mermaid
 flowchart TD
-    CONFIG["1. Tạo và cấu hình Tomcat/Factory"]
-    CONTEXT["2. Tạo Context, đăng ký Filter/Listener/Valve"]
-    START["3. Khởi động Tomcat lifecycle và ServletContext"]
-    INIT["4. Listener contextInitialized,<br/>Filter.init, Servlet.init theo lifecycle"]
-    REQ["5. HTTP requests và dispatcher lifecycle"]
-    STOP["6. Ngừng nhận requests / stop"]
+    CONFIG["1. Create and configure Tomcat/Factory"]
+    CONTEXT["2. Create Context, register Filter/Listener/Valve"]
+    START["3. Start Tomcat lifecycle and ServletContext"]
+    INIT["4. Listener contextInitialized,<br/>Filter.init, Servlet.init per lifecycle"]
+    REQ["5. HTTP requests and dispatcher lifecycle"]
+    STOP["6. Stop accepting requests / stop"]
     DESTROY["7. Filter.destroy, Servlet.destroy,<br/>contextDestroyed, Valve stop"]
-    RELEASE["8. Giải phóng executor, pool, sockets, references"]
+    RELEASE["8. Release executors, pools, sockets, references"]
     CONFIG --> CONTEXT --> START --> INIT --> REQ --> STOP --> DESTROY --> RELEASE
 ```
 
-Sơ đồ biểu thị **thứ tự tổng quan**, không phải một danh sách callback tuần tự tuyệt đối cho mọi plugin. Cần phân biệt:
+The diagram shows a **general order**, not an absolute sequential callback list for every plugin. Distinguish carefully:
 
-- ServletContextListener nhận `contextInitialized()` khi Context được khởi tạo và `contextDestroyed()` khi Context dừng.
-- Filter nhận `init(FilterConfig)` trước khi được sử dụng và `destroy()` khi rời service.
-- Servlet có `init()` và `destroy()`, có thể init eager/lazy theo cấu hình.
-- Valve gắn với lifecycle Tomcat component/pipeline; Tomcat có thể gọi lifecycle callbacks của Valve ở thời điểm riêng so với Servlet.
-- Request/Session listeners chỉ nhận các sự kiện có liên quan, không chỉ khởi động/dừng.
-- Khi embedded server và Spring context shutdown, việc dọn bean, executor và Servlet components còn phụ thuộc ownership/lifecycle tích hợp.
+- `ServletContextListener` receives `contextInitialized()` when the Context initializes and `contextDestroyed()` when the Context stops.
+- `Filter` receives `init(FilterConfig)` before use and `destroy()` when taken out of service.
+- `Servlet` has `init()` and `destroy()`, initialized eagerly or lazily depending on configuration.
+- `Valve` follows Tomcat component/pipeline lifecycle; Tomcat may invoke Valve lifecycle callbacks at different points from Servlets.
+- Request/Session listeners receive only their respective events, not solely startup/shutdown.
+- When the embedded server and Spring context shut down, cleanup of beans, executors, and Servlet components also depends on lifecycle integration ownership.
 
-Không sử dụng ServletContextListener thay cho toàn bộ shutdown management của Spring bean có connection pool hoặc background tasks.
+Do not use `ServletContextListener` as a substitute for full shutdown management of Spring beans holding connection pools or background tasks.
 
-## 6. Servlet Filter là gì?
+## 6. What Is a Servlet Filter?
 
-`jakarta.servlet.Filter` là thành phần chuẩn trong Servlet API. Ba phương thức chính:
+`jakarta.servlet.Filter` is a standard Servlet API component. Three primary methods:
 
 ```java
 public interface Filter {
@@ -122,18 +122,18 @@ public interface Filter {
 }
 ```
 
-Khi request khớp mapping và dispatcher type, container gọi `doFilter()`. Trong method đó, filter có thể:
+When a request matches the mapping and dispatcher type, the container calls `doFilter()`. Inside that method, the filter can:
 
-1. Kiểm tra request, gắn attributes hoặc wrap request/response.
-2. Trả lỗi sớm và không gọi `chain.doFilter()`.
-3. Gọi `chain.doFilter()` để chuyển tới filter kế tiếp hoặc Servlet.
-4. Sau khi chain trả về, làm cleanup/logging phù hợp.
+1. Inspect the request, set attributes, or wrap request/response.
+2. Return an error early without calling `chain.doFilter()`.
+3. Call `chain.doFilter()` to pass control to the next filter or Servlet.
+4. Perform appropriate cleanup/logging after the chain returns.
 
-Điều kiện quan trọng là **gọi chain đúng cách**. Quên `chain.doFilter()` khiến request không tới Servlet; gọi hai lần có thể gây side effects, response đã commit hoặc hành vi ngoài mong muốn.
+The critical requirement is **invoking the chain properly**. Forgetting `chain.doFilter()` prevents the request from reaching the Servlet; calling it twice can cause side effects, already-committed response errors, or unintended behavior.
 
-## 7. Code Filter: request correlation ID có phạm vi an toàn
+## 7. Filter Code: Safe-Scoped Request Correlation ID
 
-Ví dụ Filter tạo request ID phía server, không echo nguyên giá trị header người dùng đưa vào:
+Example Filter generating a server-side request ID rather than blindly echoing user-supplied headers:
 
 ```java
 package com.example.web;
@@ -178,20 +178,20 @@ public final class RequestIdFilter implements Filter {
         try {
             chain.doFilter(request, response);
         } finally {
-            // Dọn ThreadLocal/MDC ở đây nếu Filter có gán.
-            // Không xóa attribute nếu một async dispatch còn cần nó.
+            // Clear ThreadLocal/MDC here if the Filter sets them.
+            // Do not delete the attribute if an async dispatch still needs it.
         }
     }
 }
 ```
 
-Vì Filter ở ví dụ không giữ mutable instance state theo request nên có thể được dùng lại qua nhiều threads. Trong production, correlation ID từ reverse proxy có thể được tiếp nhận **chỉ khi proxy đáng tin đã kiểm tra định dạng, chiều dài và chính sách thay thế**. Không dùng request ID làm token quyền, tên file hoặc metric tag có cardinality lớn.
+Because this Filter holds no per-request mutable instance state, it can be safely reused across threads. In production, a correlation ID from a reverse proxy may be accepted **only if a trusted proxy validates its format, length, and replacement policy**. Never use a request ID as an auth token, filename, or high-cardinality metric tag.
 
-Nếu tích hợp MDC, phải đặt/xóa trong `try/finally` và chủ động propagation cho async executor/callback; Filter chạy ở request thread không làm MDC tự có trong mọi task khác.
+If integrating MDC, set/clear it in `try/finally` and explicitly propagate context to async executors/callbacks; a Filter running on a request thread does not automatically populate MDC on other threads.
 
-## 8. Đăng ký Filter trong Spring Boot embedded Tomcat
+## 8. Registering a Filter in Spring Boot Embedded Tomcat
 
-Cách rõ ràng trong Spring Boot 3.x là đăng ký thông qua `FilterRegistrationBean`:
+The explicit approach in Spring Boot 3.x is registering via `FilterRegistrationBean`:
 
 ```java
 package com.example.config;
@@ -227,19 +227,19 @@ public class ServletFilterConfig {
 }
 ```
 
-Trong mẫu này:
+In this pattern:
 
-- `setFilter()` chỉ rõ instance đăng ký.
-- `addUrlPatterns("/api/*")` giới hạn đường xử lý.
-- `DispatcherType.REQUEST` có nghĩa filter chạy ở request dispatch ban đầu; một redispatch ASYNC/ERROR có mapping riêng.
-- `setAsyncSupported(true)` cho phép filter nằm trên đường xử lý cần Servlet async, nhưng **không tự biến Filter thành asynchronous filter**.
-- `setOrder()` điều chỉnh thứ tự registration trong cơ chế Spring Boot; với các registrations khác, mapping và container order vẫn phải được test.
+- `setFilter()` specifies the registered instance.
+- `addUrlPatterns("/api/*")` limits the matched paths.
+- `DispatcherType.REQUEST` means the filter runs on initial request dispatches; `ASYNC`/`ERROR` redispatches have their own mappings.
+- `setAsyncSupported(true)` allows the filter to sit in a path requiring async Servlet support, yet **does not make the Filter asynchronous itself**.
+- `setOrder()` adjusts registration order within Spring Boot; relative ordering against other registrations, mappings, and container filters must still be tested.
 
-**Không gắn thêm `@Component` vào chính `RequestIdFilter` nếu registration này đã cung cấp instance**, tránh accidental auto-registration/double execution do có hai đường đăng ký.
+**Do not also annotate `RequestIdFilter` itself with `@Component` when this registration already provides an instance**, avoiding accidental auto-registration/double execution from two registration paths.
 
-## 9. @WebFilter và @ServletComponentScan
+## 9. @WebFilter and @ServletComponentScan
 
-Một lựa chọn khác là annotation Servlet:
+Another option is the Servlet annotation:
 
 ```java
 package com.example.web;
@@ -273,9 +273,9 @@ public final class AnnotatedRequestIdFilter
 }
 ```
 
-Đây là một phương án thay thế dùng lại logic `RequestIdFilter` ở phần trước bằng delegation. Không đăng ký đồng thời class này và RegistrationBean cho cùng mục đích, nếu không dễ tạo hai Filter thực thi cùng logic.
+This is an alternative that reuses the `RequestIdFilter` logic above via delegation. Do not register both this class and the `RegistrationBean` for the same purpose, or you risk creating two Filters executing the same logic.
 
-Với embedded Spring Boot, có thể cần `@ServletComponentScan` để scan các thành phần `@WebFilter`, `@WebServlet`, `@WebListener` trong package được cấu hình:
+With embedded Spring Boot, `@ServletComponentScan` may be needed to scan `@WebFilter`, `@WebServlet`, and `@WebListener` components in configured packages:
 
 ```java
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -291,13 +291,13 @@ public class ShopApplication {
 }
 ```
 
-Khi WAR chạy trên external Tomcat, Servlet container có cơ chế annotation scanning riêng và `@ServletComponentScan` của embedded Boot không thay thế mọi quy tắc deploy.
+When a WAR runs on external Tomcat, the Servlet container uses its own annotation scanning mechanism and embedded Boot's `@ServletComponentScan` does not replace container deployment rules.
 
-**Chỉ chọn một cơ chế đăng ký chính cho cùng Filter.** Annotation scanning, Spring bean auto-registration, RegistrationBean và `web.xml` có thể chồng lấp khiến filter chạy hai lần hoặc thứ tự ngoài mong muốn.
+**Choose only one primary registration mechanism per Filter.** Annotation scanning, Spring bean auto-registration, `RegistrationBean`, and `web.xml` can overlap and cause a filter to run twice or in an unexpected order.
 
-## 10. Đăng ký Filter bằng ServletContextInitializer
+## 10. Registering a Filter with ServletContextInitializer
 
-Spring Boot có hook `ServletContextInitializer` để đăng ký trực tiếp qua Servlet API trong giai đoạn container startup:
+Spring Boot provides the `ServletContextInitializer` hook to register directly via the Servlet API during container startup:
 
 ```java
 import jakarta.servlet.DispatcherType;
@@ -333,22 +333,22 @@ class DynamicServletConfig {
 }
 ```
 
-Dòng `false` nghĩa là mapping được thêm theo tham số `isMatchAfter=false` của Servlet API, ảnh hưởng vị trí tương đối so với mappings đã tồn tại. Không xem nó là một **order number** chung cho mọi Filter. Phải kiểm tra thứ tự chain thật.
+The `false` argument passes `isMatchAfter=false` to the Servlet API, affecting relative placement compared to existing mappings. Do not treat it as a global **order number** across all Filters. Verify the actual chain ordering.
 
-Đây là **một cách thay thế** `FilterRegistrationBean`, không phải cấu hình nên bật đồng thời cho cùng `RequestIdFilter`. Đăng ký dynamic phải diễn ra ở thời điểm ServletContext cho phép; sau khi Context đã khởi tạo, một số lệnh dynamic registration có thể ném `IllegalStateException`.
+This is **an alternative** to `FilterRegistrationBean`, not a configuration to enable simultaneously for the same `RequestIdFilter`. Dynamic registration must occur while `ServletContext` permits it; after the Context is initialized, dynamic registration calls can throw `IllegalStateException`.
 
-## 11. Thứ tự Filter được quyết định bởi những gì?
+## 11. What Determines Filter Order?
 
-Có nhiều lớp chi phối Filter execution:
+Multiple layers govern Filter execution:
 
-- Registration order khi dùng Spring Boot `FilterRegistrationBean.setOrder()`.
-- URL patterns và servlet-name mappings.
-- Dispatcher types mà Filter được đăng ký.
-- Servlet specification và thứ tự filter mappings trong deployment descriptor.
-- Spring Security có filter chain nội bộ riêng bên trong một Servlet Filter đăng ký với container.
-- Framework khác có thể tự thêm Filters như tracing, encoding, metrics hoặc error handling.
+- Registration order when using Spring Boot `FilterRegistrationBean.setOrder()`.
+- URL patterns and servlet-name mappings.
+- Dispatcher types for which the Filter is registered.
+- The Servlet specification and filter mapping order in deployment descriptors.
+- Spring Security maintaining its own internal filter chain inside a single Servlet Filter registered with the container.
+- Other frameworks automatically adding Filters for tracing, encoding, metrics, or error handling.
 
-Trong một request đi qua A rồi B, khi gọi `chain.doFilter()` theo kiểu nested:
+When a request passes through A then B, calling `chain.doFilter()` nests execution:
 
 ```text
 Filter A: before
@@ -358,23 +358,23 @@ Filter A: before
 Filter A: after
 ```
 
-Do đó, nếu ghi elapsed time ở phần `finally`, một Filter ở ngoài đo cả công việc của Filter phía trong; một Filter nằm bên trong có thể không thấy thời gian của filter ngoài.
+Consequently, if recording elapsed time in `finally`, an outer Filter measures the work of inner Filters as well; an inner Filter cannot see time spent in outer filters.
 
-Không tin tuyệt đối vào một con số `setOrder()` nếu có security filters hoặc mappings từ web.xml; dùng integration test xác minh chain được gọi và scope chính xác.
+Never rely blindly on a single `setOrder()` number when security filters or `web.xml` mappings exist; use integration tests to verify exact invocation order and scope.
 
 ## 12. DispatcherType: REQUEST, FORWARD, INCLUDE, ERROR, ASYNC
 
-Jakarta Servlet có các dispatcher types chính:
+Jakarta Servlet defines five primary dispatcher types:
 
-| Type | Khi nào xuất hiện | Điểm cần chú ý |
+| Type | When it occurs | Key note |
 |---|---|---|
-| `REQUEST` | Request do client gửi vào ứng dụng | Mapping phổ biến nhất |
-| `FORWARD` | RequestDispatcher chuyển request sang resource khác | Filter chỉ chạy nếu được map kiểu FORWARD |
-| `INCLUDE` | Resource khác được include vào response | Không xử lý như request client mới |
-| `ERROR` | Container dispatch tới error page/resource | Có thể chạy sau exception/response failure |
-| `ASYNC` | AsyncContext dispatch trở lại Servlet pipeline | Có thể chạy lại Filter được map ASYNC |
+| `REQUEST` | Client-initiated incoming request | Most common mapping |
+| `FORWARD` | `RequestDispatcher` forwards request to another resource | Filter runs only if mapped to `FORWARD` |
+| `INCLUDE` | Another resource is included into the response | Not handled as a new client request |
+| `ERROR` | Container dispatches to an error page/resource | May run after an exception/response failure |
+| `ASYNC` | `AsyncContext` dispatches back into Servlet pipeline | May re-invoke Filters mapped to `ASYNC` |
 
-Ví dụ đăng ký rõ hai loại dispatch:
+Example explicitly registering two dispatch types:
 
 ```java
 registration.setDispatcherTypes(
@@ -384,15 +384,15 @@ registration.setDispatcherTypes(
 );
 ```
 
-Không bật mọi dispatcher type để “ghi thêm log” nếu chưa hiểu tác động. Nếu Filter không idempotent, chạy lại trong `ERROR` hoặc `ASYNC` có thể tạo duplicate audit events, gắn hai correlation IDs, ghi response header sau khi đã commit hoặc tăng metrics sai.
+Do not enable all dispatcher types just to "get more logs" without understanding the consequences. If a Filter is not idempotent, re-running on `ERROR` or `ASYNC` can create duplicate audit events, assign two correlation IDs, write headers onto an already-committed response, or skew metrics.
 
-Nếu cần một hành động **đúng một lần cho logical request**, hãy thiết kế guard bằng request attribute và phân biệt dispatch lifecycle; chỉ `REQUEST` mapping không bảo đảm Filter quan sát toàn bộ kết quả bất đồng bộ.
+If an action must happen **exactly once per logical request**, guard it with a request attribute and distinguish dispatch lifecycles; mapping only `REQUEST` does not guarantee a Filter observes the full asynchronous outcome.
 
-## 13. AsyncSupported và Servlet async lifecycle
+## 13. AsyncSupported and Servlet Async Lifecycle
 
-Với Servlet dùng `request.startAsync()`, các Servlet và Filters liên quan đến request phải hỗ trợ async theo quy tắc Servlet container. Nếu một Filter trên đường đi không khai báo async support, việc `startAsync()` có thể thất bại với `IllegalStateException` hoặc request không thể chuyển sang async như dự tính.
+For Servlets calling `request.startAsync()`, all Servlets and Filters along the request path must support async per Servlet container rules. If any Filter along the path lacks async support, `startAsync()` can fail with `IllegalStateException` or prevent switching to async as expected.
 
-Đối chiếu cấu hình:
+Compare these two settings:
 
 ```java
 registration.setAsyncSupported(true);
@@ -400,18 +400,18 @@ registration.setDispatcherTypes(
     jakarta.servlet.DispatcherType.REQUEST);
 ```
 
-Hai cài đặt **khác vai trò**:
+The two settings have **different roles**:
 
-- `setAsyncSupported(true)`: Filter có thể tham gia request cho phép async.
-- `DispatcherType.ASYNC`: có cho Filter chạy lại trên async redispatch hay không.
+- `setAsyncSupported(true)`: allows the Filter to sit on a path capable of async requests.
+- `DispatcherType.ASYNC`: controls whether the Filter executes again on async redispatches.
 
-Một lời gọi `chain.doFilter()` trả về sau khi Servlet gọi `startAsync()` **không có nghĩa response đã hoàn tất**. Filter đo latency bằng `System.nanoTime()` quanh chain chỉ đo thời gian dispatch hiện tại, không nhất thiết toàn bộ end-to-end async request.
+Returning from `chain.doFilter()` after a Servlet calls `startAsync()` **does not mean the response is finished**. A Filter measuring latency with `System.nanoTime()` around the chain measures only the current dispatch, not necessarily the full end-to-end async request.
 
-Muốn đo completion thật, cần quan sát `AsyncListener.onComplete/onTimeout/onError` hoặc instrumentation được thiết kế cho async, và xử lý race/duplicate callbacks đúng cách.
+To measure true completion, observe `AsyncListener.onComplete/onTimeout/onError` or use async-aware instrumentation, handling races and duplicate callbacks carefully.
 
-## 14. Ví dụ AsyncListener đo kết thúc logic request
+## 14. AsyncListener Example for Measuring Logical Request Completion
 
-Ví dụ khái niệm gắn listener sau khi dispatch bắt đầu async:
+Conceptual example attaching a listener once the dispatch turns async:
 
 ```java
 import jakarta.servlet.AsyncEvent;
@@ -433,29 +433,29 @@ public final class CompletionListener implements AsyncListener {
     public void onComplete(AsyncEvent event) {
         long ms = TimeUnit.NANOSECONDS.toMillis(
             System.nanoTime() - startedAtNanos);
-        // Gửi Timer metric có tag cardinality thấp.
+        // Emit Timer metric with low-cardinality tags.
     }
 
     @Override
     public void onTimeout(AsyncEvent event) {
-        // Đếm timeout; không tự ghi response đã committed.
+        // Increment timeout counter; avoid writing to an already committed response.
     }
 
     @Override
     public void onError(AsyncEvent event) {
-        // Ghi nhận error; tránh log raw request data.
+        // Record error; avoid logging raw request data.
     }
 
     @Override
     public void onStartAsync(AsyncEvent event) {
-        // Khi bắt đầu chu kỳ async mới, có thể phải
-        // đăng ký listener lại theo lifecycle quy định.
+        // When a new async cycle starts, listener may need to be
+        // re-registered per lifecycle contract.
         event.getAsyncContext().addListener(this);
     }
 }
 ```
 
-Ví dụ gắn sau khi chuỗi Servlet trả về và request còn async:
+Example attaching after the Servlet chain returns while the request is async:
 
 ```java
 long startedAt = System.nanoTime();
@@ -467,34 +467,34 @@ try {
         request.getAsyncContext()
             .addListener(new CompletionListener(startedAt));
     } else {
-        // Đồng bộ: đo thời gian từ startedAt tới đây.
+        // Synchronous: measure elapsed time from startedAt to here.
     }
 }
 ```
 
-**Cảnh báo:** đây là minh họa kỹ thuật, không phải instrumentation hoàn chỉnh. Async request có thể complete ngay trong khoảng giữa `isAsyncStarted()` và `addListener()`, hoặc có dispatch vòng mới. Đo latency đáng tin cậy cần chiến lược đăng ký listener và đồng bộ trạng thái được kiểm thử, hoặc dùng metrics/tracing framework hỗ trợ Servlet async.
+**Warning:** this is a technical illustration, not complete production instrumentation. An async request can complete right between `isAsyncStarted()` and `addListener()`, or start a new dispatch cycle. Reliable latency measurement requires a tested listener registration and state synchronization strategy, or a metrics/tracing framework supporting Servlet async.
 
-Không sử dụng callback Listener để giữ `HttpServletRequest` hoặc byte buffer lớn vượt thời gian request; chính instrumentation cũng có thể gây memory leak.
+Never use Listener callbacks to retain `HttpServletRequest` or large byte buffers past request lifetime; instrumentation itself can cause memory leaks.
 
-## 15. Filter và Spring Security: tránh can thiệp sai thứ tự
+## 15. Filters and Spring Security: Avoid Disrupting the Order
 
-Trong Spring Security Servlet stack, `DelegatingFilterProxy` đưa request vào `FilterChainProxy` và những security filters nội bộ. Tên Filter và order trong container không đồng nghĩa trực tiếp với order bên trong `SecurityFilterChain` của Spring Security.
+In the Spring Security Servlet stack, `DelegatingFilterProxy` routes requests into `FilterChainProxy` and internal security filters. Container Filter names and orders do not directly equate to ordering inside Spring Security's `SecurityFilterChain`.
 
-Các nguy cơ:
+Risks:
 
-- Một custom Filter chặn request **trước** security chain rồi tin vào principal chưa được xác thực.
-- Dùng `FilterRegistrationBean` cho một `OncePerRequestFilter` đã được Spring Security thêm vào `SecurityFilterChain`, dẫn đến chạy hai lần.
-- Đọc request body mà không wrap stream an toàn, khiến authentication filter sau đó không đọc được.
-- Tự xử lý Authorization header bằng logging hoặc transformation làm lộ token.
-- Thay đổi order khiến CORS/CSRF/security filters không còn semantics mong đợi.
+- A custom Filter intercepts requests **before** the security chain and trusts an unauthenticated principal.
+- Using `FilterRegistrationBean` for a `OncePerRequestFilter` already registered inside `SecurityFilterChain`, causing it to execute twice.
+- Reading the request body without safe wrapping, leaving subsequent authentication filters unable to read it.
+- Logging or transforming the `Authorization` header and leaking tokens.
+- Changing order so CORS/CSRF/security filters lose expected semantics.
 
-Với logic authentication/authorization, thường nên tích hợp vào **Spring SecurityFilterChain** theo đúng extension point của framework. Với correlation, logging hoặc content policy chung, xác định rõ Filter đang nằm trước hay sau security chain, và mục đích có cần principal hay không.
+For authentication/authorization logic, usually integrate directly into **`SecurityFilterChain`** at the proper framework extension point. For correlation, logging, or general content policies, explicitly verify whether the Filter runs before or after the security chain, and whether it needs the authenticated principal.
 
-Không “giải quyết” lỗi 401/403 bằng cách bỏ security Filter khỏi chain.
+Never "fix" 401/403 errors by removing a security Filter from the chain.
 
-## 16. Khi Filter không nên tự đọc request body
+## 16. When a Filter Should Not Read the Request Body Itself
 
-Một Filter có thể muốn log JSON body:
+A Filter might attempt to log JSON bodies:
 
 ```java
 String body = request.getReader()
@@ -502,39 +502,39 @@ String body = request.getReader()
     .collect(java.util.stream.Collectors.joining());
 ```
 
-Đây là **anti-pattern** nếu thực hiện không có wrapper/limit:
+This is an **anti-pattern** without strict wrappers and limits:
 
-- Servlet/request body stream thường chỉ đọc một lần; Controller có thể nhận body rỗng.
-- Body lớn có thể bị giữ vào String/byte[] gây heap pressure.
-- File upload multipart có thể chứa dữ liệu rất lớn hoặc nhạy cảm.
-- Đọc blocking trong Filter kéo dài worker thread.
-- Log body làm lộ credentials, PII, payment details.
-- Với async/error dispatch, logging có thể lặp hoặc chạm vào stream đã đọc.
+- Servlet/request body streams are typically single-read; the Controller may receive an empty body.
+- Large bodies held in Strings/byte[] cause heap pressure.
+- Multipart file uploads can contain huge or sensitive data.
+- Blocking reads inside a Filter tie up worker threads.
+- Logging bodies leaks credentials, PII, and payment details.
+- With async/error dispatches, logging may repeat or touch an already-consumed stream.
 
-Nếu cần request-body logging, hãy dùng thư viện/wrapper có kiểm soát kích thước, redaction, lifecycle và chính sách loại trừ multipart/auth payload. Phần lớn trường hợp production chỉ cần method, route template, status, duration và correlation ID.
+If request-body logging is required, use a wrapper/library with size caps, redaction, lifecycle awareness, and exclusion policies for multipart/auth payloads. Most production cases only need method, route template, status, duration, and correlation ID.
 
-## 17. Servlet Listener: quan sát sự kiện, không bọc request
+## 17. Servlet Listeners: Observing Events, Not Wrapping Requests
 
-Jakarta Servlet định nghĩa nhiều loại Listener:
+Jakarta Servlet defines several Listener types:
 
-| Listener | Sự kiện nhận được | Ứng dụng |
+| Listener | Events received | Typical use |
 |---|---|---|
-| `ServletContextListener` | Context initialized/destroyed | Khởi tạo/dọn state gắn với một webapp |
-| `ServletContextAttributeListener` | Context attributes được thêm/xóa/thay | Theo dõi biến động context attributes |
-| `ServletRequestListener` | Request initialized/destroyed | Ghi nhận lifecycle của request |
-| `ServletRequestAttributeListener` | Request attributes thêm/xóa/thay | Audit/debug có giới hạn |
+| `ServletContextListener` | Context initialized/destroyed | Initialize/clean state tied to one webapp |
+| `ServletContextAttributeListener` | Context attributes added/removed/replaced | Track context attribute changes |
+| `ServletRequestListener` | Request initialized/destroyed | Record request lifecycle |
+| `ServletRequestAttributeListener` | Request attributes added/removed/replaced | Bounded audit/debug |
 | `HttpSessionListener` | Session created/destroyed | Session lifecycle metrics |
 | `HttpSessionAttributeListener` | Session attribute changes | Diagnostics/lifecycle |
-| `HttpSessionIdListener` | Session ID changed | Theo dõi rotation ID (không log raw ID) |
-| `HttpSessionActivationListener` | Passivation/activation của session state | Phục hồi state dẫn xuất khi container hỗ trợ |
+| `HttpSessionIdListener` | Session ID changed | Track ID rotation (do not log raw IDs) |
+| `HttpSessionActivationListener` | Passivation/activation of session state | Restore derived state when container supports it |
 
-Không giả định Listener được gọi đúng một lần trong **toàn cluster**. Một `ServletContextListener` được khởi tạo trên mỗi instance/Context; `HttpSessionListener` có thể nhận sự kiện phụ thuộc cơ chế Manager/replication.
+Do not assume a Listener is invoked once across an **entire cluster**. A `ServletContextListener` runs per instance/Context; `HttpSessionListener` receives events depending on the Session Manager/replication setup.
 
-Listener không cung cấp một FilterChain và không được dùng để tự trả HTTP 403 trong mỗi request.
+Listeners provide no `FilterChain` and must not be used to return HTTP 403 per request.
 
-## 18. ServletContextListener: khởi tạo và hủy Context
+## 18. ServletContextListener: Initializing and Destroying a Context
 
-Ví dụ Listener chỉ ghi nhận thời điểm khởi động của một webapp:
+Example Listener simply recording a webapp's startup timestamp:
 
 ```java
 package com.example.web;
@@ -566,13 +566,13 @@ public final class StartupInfoListener
 }
 ```
 
-Listener chạy theo **vòng đời của một ServletContext**; nếu ứng dụng redeploy, Context mới nhận callback mới. Nó **không** đại diện cho JVM/Tomcat-wide startup của tất cả webapps.
+The Listener follows **one `ServletContext`'s lifecycle**; if the app redeploys, the new Context receives fresh callbacks. It does **not** represent JVM-wide or Tomcat-wide startup across all webapps.
 
-Không làm thao tác khởi tạo mạng/DB không có timeout trong `contextInitialized()`, vì startup của Context có thể bị giữ vô hạn, làm readiness không ổn định. Nếu công việc cần chạy một lần duy nhất trong cluster, phải có distributed lock/leader election/job scheduler thay vì cho mỗi node Listener tự thực hiện.
+Never perform unbounded network/DB initialization inside `contextInitialized()`, as Context startup can hang indefinitely and destabilize readiness. If work must run once cluster-wide, use a distributed lock/leader election/job scheduler rather than running it in every node's Listener.
 
-## 19. Đăng ký ServletContextListener qua Spring Boot
+## 19. Registering ServletContextListener via Spring Boot
 
-Spring Boot hỗ trợ `ServletListenerRegistrationBean`:
+Spring Boot provides `ServletListenerRegistrationBean`:
 
 ```java
 package com.example.config;
@@ -595,15 +595,15 @@ public class ServletListenerConfig {
 }
 ```
 
-Với Listener được cung cấp theo cách này, Boot đăng ký nó với ServletContext trong quá trình khởi động embedded web server.
+When provided this way, Boot registers the Listener with `ServletContext` during embedded web server startup.
 
-Các lựa chọn khác là `@WebListener` + scanning hoặc `ServletContextInitializer` gọi `servletContext.addListener(...)` khi container cho phép. **Đừng sử dụng nhiều đường đăng ký cho cùng logic**: cùng event có thể bị xử lý lặp.
+Alternatives include `@WebListener` + scanning or `ServletContextInitializer` calling `servletContext.addListener(...)` when permitted. **Do not use multiple registration paths for the same logic**: the same event may be handled twice.
 
-Nếu cần truy cập Spring-managed dependencies trong Listener, dùng mô hình đăng ký/khởi tạo tương thích với Spring bean lifecycle. Không tự `new` một instance rồi giả định `@Autowired` sẽ hoạt động giống một Spring-managed bean.
+If the Listener needs Spring-managed dependencies, use a registration/instantiation pattern compatible with Spring bean lifecycles. Do not `new` an instance and assume `@Autowired` will inject into it like a Spring-managed bean.
 
-## 20. @WebListener và Servlet component scanning
+## 20. @WebListener and Servlet Component Scanning
 
-Listener theo annotation Servlet:
+Servlet-annotated Listener:
 
 ```java
 package com.example.web;
@@ -630,15 +630,15 @@ public class AppServletListener
 }
 ```
 
-Nếu dùng `@ServletComponentScan` trong embedded Spring Boot, các thành phần Servlet annotation cần nằm trong phạm vi scan. Nếu dùng external Tomcat, việc nhận annotation chịu quy tắc deployment/metadata của container.
+When using `@ServletComponentScan` in embedded Spring Boot, annotated Servlet components must reside within scanned packages. On external Tomcat, annotation detection follows container deployment/metadata rules.
 
-Hãy chọn **một Listener implementation và một registration path** cho cùng trách nhiệm. Ví dụ `StartupInfoListener` phần trước và `AppServletListener` phần này là hai ví dụ độc lập, không bắt buộc dùng cả hai trong dự án.
+Pick **one Listener implementation and one registration path** for a given responsibility. `StartupInfoListener` above and `AppServletListener` here are two independent examples—do not feel forced to include both in one project.
 
-## 21. RequestListener và SessionListener có những giới hạn gì?
+## 21. Limitations of RequestListener and SessionListener
 
-`ServletRequestListener` nhận lifecycle khi request vào/ra phạm vi xử lý của web application; không bảo đảm mỗi callback tương ứng một HTTP exchange ở mức Connector. `HttpSessionListener` nhận sự kiện khi session được tạo/hủy theo Session Manager.
+`ServletRequestListener` tracks when a request enters/leaves the web application processing scope; it does not guarantee every callback maps 1:1 to a Connector HTTP exchange. `HttpSessionListener` receives events when sessions are created/destroyed per the Session Manager.
 
-Ví dụ thống kê session trong **một Context**, không dùng session ID làm label:
+Example counting sessions in **one Context**, without using session IDs as labels:
 
 ```java
 import jakarta.servlet.annotation.WebListener;
@@ -670,53 +670,53 @@ public class SessionCounterListener
 }
 ```
 
-Ví dụ chỉ có ý nghĩa minh họa trong một JVM/webapp: restart, redeploy, session replication và listener registration có thể khiến bộ đếm không bằng số session hoạt động thực tế. Để monitoring production, ưu tiên **Session Manager metrics/JMX** hoặc metric được thiết kế rõ phạm vi.
+This example is illustrative only within a single JVM/webapp: restarts, redeploys, session replication, and listener registration can make this counter diverge from true active sessions. For production monitoring, prefer **Session Manager metrics/JMX** or explicitly scoped metrics.
 
-Không dùng SessionListener để làm I/O rất chậm, gọi thanh toán hoặc xóa dữ liệu của tenant khác chỉ vì nhận `sessionDestroyed`.
+Never use `SessionListener` to perform very slow I/O, trigger billing calls, or delete another tenant's data simply upon receiving `sessionDestroyed`.
 
-## 22. Order và lifecycle của nhiều Listener
+## 22. Order and Lifecycle of Multiple Listeners
 
-Nếu ứng dụng có nhiều `ServletContextListener`, thứ tự callback `contextInitialized` và `contextDestroyed` phụ thuộc thứ tự khai báo/đăng ký theo Servlet container specification và cơ chế registration liên quan. Với những listener đã được container xác lập theo descriptor, quá trình hủy thường tuân thủ thứ tự đảo ngược so với khởi tạo.
+With multiple `ServletContextListener`s, `contextInitialized` and `contextDestroyed` callback order depends on declaration/registration order per the Servlet container specification and registration mechanism. For descriptor-defined listeners, destruction generally proceeds in reverse order of initialization.
 
-Không xây dựng logic khởi tạo bí mật chỉ dựa vào thứ tự giữa:
+Never build hidden initialization logic relying on ordering across:
 
-- `@WebListener` được scan.
-- `ServletListenerRegistrationBean`.
-- Listener trong `web.xml`.
-- Listener do framework/library tự thêm.
-- Spring `@PostConstruct`, `ApplicationReadyEvent` hoặc `SmartLifecycle`.
+- Scanned `@WebListener`s.
+- `ServletListenerRegistrationBean`s.
+- Listeners in `web.xml`.
+- Framework/library-added Listeners.
+- Spring `@PostConstruct`, `ApplicationReadyEvent`, or `SmartLifecycle`.
 
-Nếu component B cần A sẵn sàng, hãy biểu đạt **dependency rõ ràng** trong Spring bean graph, khởi tạo có kiểm tra trạng thái và cleanup đối xứng. Không ép thứ tự callback không được đảm bảo qua nhiều version bằng sleep hoặc Thread.yield.
+If component B requires A to be ready, express **explicit dependencies** in the Spring bean graph, initialize with status checks, and clean up symmetrically. Never force undocumented callback orders across versions using `sleep` or `Thread.yield`.
 
-## 23. Spring ApplicationContext không đồng nhất ServletContext
+## 23. Spring ApplicationContext Is Not Identical to ServletContext
 
-Trong Spring Boot embedded:
+In embedded Spring Boot:
 
-- **Spring ApplicationContext** quản lý beans, dependency injection, lifecycle events và application configuration.
-- **ServletContext** thuộc Servlet container, quản lý Servlet, Filter, Listener, Context attributes.
-- **Tomcat Server/Context/Connector** có lifecycle nội bộ Tomcat riêng.
-- **WebServerFactoryCustomizer** tác động đến cấu hình server **trước khi được tạo/khởi động** theo cơ chế Boot.
+- **Spring `ApplicationContext`** manages beans, dependency injection, lifecycle events, and application configuration.
+- **`ServletContext`** belongs to the Servlet container, managing Servlets, Filters, Listeners, and Context attributes.
+- **Tomcat Server/Context/Connector** has Tomcat's internal lifecycle.
+- **`WebServerFactoryCustomizer`** modifies server configuration **before creation/startup** per Boot's mechanism.
 
-Ví dụ:
+Example:
 
 ```text
 SpringApplication.run()
-  └─ Tạo / refresh Spring ApplicationContext
-       ├─ Tạo auto-config và WebServerFactoryCustomizer
-       ├─ Khởi tạo embedded Tomcat/ServletContext theo lifecycle Boot
-       ├─ Đăng ký Servlet/Filter/Listener
-       └─ Bắt đầu nhận request khi web server sẵn sàng
+  └─ Create / refresh Spring ApplicationContext
+       ├─ Apply auto-config and WebServerFactoryCustomizer
+       ├─ Initialize embedded Tomcat/ServletContext per Boot lifecycle
+       ├─ Register Servlets/Filters/Listeners
+       └─ Start accepting requests once web server is ready
 ```
 
-Hình trên là sơ đồ logic, không phải thứ tự từng event chính xác của mọi version Spring Boot. `ApplicationReadyEvent` khác thời điểm `ServletContextListener.contextInitialized`; cấu hình Tomcat sau khi server đã bind/started không phải lúc nào cũng có tác dụng.
+This is a logical diagram, not the exact event sequence of every Spring Boot version. `ApplicationReadyEvent` occurs at a different time than `ServletContextListener.contextInitialized`; modifying Tomcat after the server has bound/started may not take effect.
 
-Nếu mục tiêu là “chạy sau khi Spring đã sẵn sàng”, cân nhắc `ApplicationReadyEvent`. Nếu mục tiêu là “dọn bean”, cân nhắc `@PreDestroy`/`DisposableBean`/`SmartLifecycle`. Nếu mục tiêu là “Context được container tạo/hủy”, ServletContextListener phù hợp hơn.
+If your goal is "run after Spring is ready", consider `ApplicationReadyEvent`. If your goal is "clean up beans", consider `@PreDestroy`/`DisposableBean`/`SmartLifecycle`. If your goal is "Context created/destroyed by the container", `ServletContextListener` is more appropriate.
 
-## 24. Tomcat Valve là gì?
+## 24. What Is a Tomcat Valve?
 
-Tomcat `Valve` thuộc API nội bộ/container của Tomcat (`org.apache.catalina.Valve`), thường được triển khai qua `org.apache.catalina.valves.ValveBase`. Nó tham gia pipeline của Engine, Host, Context hoặc Wrapper.
+A Tomcat `Valve` belongs to Tomcat's internal/container API (`org.apache.catalina.Valve`), commonly implemented via `org.apache.catalina.valves.ValveBase`. It participates in the pipeline of an Engine, Host, Context, or Wrapper.
 
-Một Valve có thể thực hiện công việc trước/sau next Valve:
+A Valve can perform work before/after the next Valve:
 
 ```java
 @Override
@@ -725,24 +725,24 @@ public void invoke(Request request, Response response)
     try {
         getNext().invoke(request, response);
     } finally {
-        // Đo hoặc log theo scope của pipeline dispatch.
+        // Measure or log within the pipeline dispatch scope.
     }
 }
 ```
 
-Khác với Filter:
+Unlike a Filter:
 
-- Valve nhận **Tomcat-specific Request/Response** chứ không phải chỉ Servlet API interfaces.
-- Valve có thể được đặt ở level container rộng hơn một webapp.
-- Valve có lifecycle Tomcat (start/stop), container reference và JMX tùy implementation.
-- Việc phụ thuộc trực tiếp Tomcat API làm code ít portable sang Jetty/Undertow.
-- Valve đứng ở lớp khác với Spring Security/Servlet Filters; không dùng Valve để bypass chúng.
+- A Valve receives **Tomcat-specific Request/Response** objects, not purely Servlet API interfaces.
+- A Valve can be installed at container levels broader than a single webapp.
+- A Valve has Tomcat lifecycle (`start`/`stop`), container references, and optional JMX depending on implementation.
+- Depending directly on Tomcat APIs makes code less portable to Jetty/Undertow.
+- Valves sit at a different layer than Spring Security/Servlet Filters; never use a Valve to bypass them.
 
-Tomcat đã có các Valve triển khai sẵn như `AccessLogValve`, `RemoteIpValve` và `ErrorReportValve`. Với nhu cầu phổ biến, ưu tiên built-in Valve được cấu hình đúng trước khi tự viết.
+Tomcat includes built-in Valves such as `AccessLogValve`, `RemoteIpValve`, and `ErrorReportValve`. For common needs, prefer properly configured built-in Valves over writing custom ones.
 
-## 25. Ví dụ custom Valve: theo dõi dispatch chậm
+## 25. Custom Valve Example: Tracking Slow Dispatches
 
-Một Context Valve tối giản dùng logging của Tomcat, tránh ghi raw URL/query/cookie:
+A minimal Context Valve using Tomcat logging while avoiding raw URL/query/cookie logging:
 
 ```java
 package com.example.tomcat;
@@ -794,13 +794,13 @@ public final class SlowDispatchValve extends ValveBase {
 }
 ```
 
-**Phạm vi đo là lần dispatch qua Valve**, không nhất thiết toàn bộ thời gian async request/WebSocket connection. Ví dụ không tự có high-cardinality tags hay full request path, giảm rủi ro log PII. Trong production nên dùng metrics/AccessLogValve chuẩn thay cho custom Valve nếu phù hợp.
+**Measurement scope is the single dispatch through the Valve**, not necessarily the total duration of an async request or WebSocket connection. The example avoids high-cardinality tags or full request paths, lowering PII logging risks. In production, use standard metrics/`AccessLogValve` instead of custom Valves where appropriate.
 
-`ValveBase` và các constructors/callbacks là API Tomcat, có thể thay đổi theo version. Phải biên dịch cùng những dependencies do Spring Boot/Tomcat version đang quản lý, và kiểm thử trên runtime thật.
+`ValveBase` and its constructors/callbacks are Tomcat APIs subject to change across versions. Compile against the exact dependencies managed by your Spring Boot/Tomcat version and test on the real runtime.
 
-## 26. Thêm Context Valve qua WebServerFactoryCustomizer
+## 26. Adding a Context Valve via WebServerFactoryCustomizer
 
-Với Spring Boot embedded Tomcat, dùng customizer:
+With Spring Boot embedded Tomcat, use a customizer:
 
 ```java
 package com.example.config;
@@ -822,69 +822,69 @@ public final class EmbeddedTomcatCustomizer
 }
 ```
 
-Khi Boot tạo embedded Tomcat Context, Valve được thêm vào pipeline của Context do factory quản lý.
+When Boot creates the embedded Tomcat Context, the Valve is added to the pipeline of the Context managed by the factory.
 
-Điểm quan trọng:
+Important points:
 
-1. Customizer phải được Spring scan/đăng ký **trước** khi web server được tạo.
-2. Tác dụng chỉ với **embedded Tomcat** do `TomcatServletWebServerFactory` tạo.
-3. `addContextValves` gắn ở **Context level**, không tự áp dụng cho mọi Engine/Host.
-4. Nếu thay `TomcatServletWebServerFactory` bằng factory khác, customizer type có thể không còn phù hợp.
-5. Mỗi web server instance cần có lifecycle và Valve instance phù hợp; tránh dùng static shared Valve không an toàn.
-6. Đừng tạo một `@Bean TomcatServletWebServerFactory` mới chỉ để thêm Valve nếu customizer đã đáp ứng, vì việc thay factory có thể vô tình bỏ config Boot khác.
+1. The customizer must be scanned/registered by Spring **before** the web server is created.
+2. Applies only to **embedded Tomcat** created by `TomcatServletWebServerFactory`.
+3. `addContextValves` attaches at the **Context level**; it does not automatically apply to all Engines/Hosts.
+4. Switching away from `TomcatServletWebServerFactory` makes this customizer type inapplicable.
+5. Each web server instance needs its own lifecycle and Valve instance; avoid unsafe static shared Valves.
+6. Do not declare a new `@Bean TomcatServletWebServerFactory` solely to add a Valve when a customizer suffices, because replacing the factory can accidentally drop other Boot configurations.
 
-Tomcat-specific customizers là **coupling có chủ ý**: cần đánh giá khi nâng Spring Boot/Tomcat hoặc chuyển servlet engine.
+Tomcat-specific customizers represent **intentional coupling**: evaluate them when upgrading Spring Boot/Tomcat or switching servlet engines.
 
-## 27. Nếu cần Valve ở Engine hoặc Host thì sao?
+## 27. What If You Need a Valve at Engine or Host Level?
 
-Tomcat có pipeline tại nhiều mức:
+Tomcat supports pipelines at multiple levels:
 
-| Level | Phạm vi logic | Rủi ro khi chọn sai |
+| Level | Logical scope | Risk of choosing wrong |
 |---|---|---|
-| Engine | Nhiều Host/Context trong Engine | Một Valve ảnh hưởng rộng, kể cả webapps không liên quan |
-| Host | Các Context trên virtual host | Có thể ghi hoặc tác động nhiều WAR |
-| Context | Một web application | Phù hợp custom instrumentation riêng của ứng dụng |
-| Wrapper | Một Servlet | Hẹp hơn, nhưng cần API/config phù hợp |
+| Engine | Multiple Hosts/Contexts inside Engine | One Valve affects broadly, including unrelated webapps |
+| Host | Contexts on a virtual host | May log or impact multiple WARs |
+| Context | One web application | Suitable for app-specific custom instrumentation |
+| Wrapper | One Servlet | Narrower, but requires matching API/config |
 
-Trong embedded Spring Boot thông thường, `addContextValves` là điểm mở rộng dễ kiểm soát hơn cho một ứng dụng. Với yêu cầu Engine/Host, phải dùng **extension point hỗ trợ bởi bản Spring Boot/Tomcat đó**, ví dụ custom context/server factory lifecycle hooks hoặc Tomcat API khi tự bootstrap. Không tự suy rằng factory nào cũng có `addEngineValves` hoặc `addHostValves` với cùng tên/phạm vi.
+In typical embedded Spring Boot, `addContextValves` is the most controllable extension point for a single application. For Engine/Host needs, use **extension points supported by that exact Spring Boot/Tomcat version**, such as custom context/server factory lifecycle hooks or direct Tomcat APIs during manual bootstrapping. Do not assume every factory has `addEngineValves` or `addHostValves` with identical names/scopes.
 
-Trong external Tomcat, container administrator thường chịu trách nhiệm đặt Valves ở Engine/Host/Context trong XML và quản trị quyền. Đừng để WAR tự thêm Valve toàn server nếu điều đó phá vỡ isolation của các tenant/ứng dụng khác.
+In external Tomcat, container administrators usually own placing Engine/Host/Context Valves in XML and managing permissions. Never let a WAR install a server-wide Valve if that breaks tenant/application isolation.
 
-## 28. Valve lifecycle khác Filter lifecycle
+## 28. Valve Lifecycle Differs from Filter Lifecycle
 
-Filter gắn với một webapp và nhận:
+A Filter attaches to a webapp and receives:
 
 ```text
 Filter.init()
-  → doFilter(...) nhiều lần, nhiều thread
+  → doFilter(...) many times, across threads
   → Filter.destroy()
 ```
 
-Valve chịu **Tomcat lifecycle component**:
+A Valve follows **Tomcat component lifecycle**:
 
 ```text
-Tomcat pipeline/Container được cấu hình
-  → Valve được gắn vào pipeline
-  → Lifecycle start theo implementation
-  → invoke(...) nhiều lần, nhiều thread
-  → Lifecycle stop và release resources
+Tomcat pipeline/Container configured
+  → Valve attached to pipeline
+  → Lifecycle start per implementation
+  → invoke(...) many times, across threads
+  → Lifecycle stop and release resources
 ```
 
-Nếu custom Valve mở thread pool, TCP connection hay log appender, nó cần dọn tài nguyên trong **lifecycle phù hợp của Tomcat**, không trông chờ ServletContextListener luôn nhìn thấy/đóng nó. Tuy vậy, tránh override lifecycle callbacks khi chưa cần; việc tùy biến `startInternal()`/`stopInternal()` và gọi super phải theo contract của `ValveBase` ở version đang dùng.
+If a custom Valve opens a thread pool, TCP connection, or log appender, it must clean them up during the **appropriate Tomcat lifecycle**, rather than expecting `ServletContextListener` to see or close it. Even so, avoid overriding lifecycle callbacks unnecessarily; customizing `startInternal()`/`stopInternal()` and calling `super` must conform strictly to `ValveBase`'s contract in your version.
 
-Không giữ mutable request state trong field của Valve/Filter dùng chung, ví dụ:
+Never store mutable per-request state in fields on shared Valves/Filters, such as:
 
 ```java
-// KHÔNG AN TOÀN: instance Valve dùng chung nhiều request.
+// UNSAFE: Valve instance is shared across concurrent requests.
 private String currentUser;
 private long requestStartedAt;
 ```
 
-Các trường như vậy bị ghi đè bởi concurrent requests. Dùng biến local trong `invoke()`, request attributes hoặc metric structures thread-safe.
+Such fields get overwritten by concurrent requests. Use local variables inside `invoke()`, request attributes, or thread-safe metric structures.
 
-## 29. Custom Valve vs AccessLogValve: khi nào không cần viết mới?
+## 29. Custom Valve vs. AccessLogValve: When Not to Write a New One
 
-Tomcat cung cấp `AccessLogValve` để ghi HTTP access logs với status, bytes và duration theo pattern. Trong embedded Spring Boot, có thể dùng tính năng access logging của Boot cho embedded Tomcat khi phiên bản hỗ trợ:
+Tomcat ships `AccessLogValve` to write HTTP access logs with status, bytes, and duration per pattern. In embedded Spring Boot, you can use Boot's access logging support for embedded Tomcat when supported by your version:
 
 ```properties
 server.tomcat.accesslog.enabled=true
@@ -894,31 +894,31 @@ server.tomcat.accesslog.suffix=.log
 server.tomcat.accesslog.pattern=%h %t "%r" %s %b %D
 ```
 
-Trong môi trường có reverse proxy, `%h` có thể là IP proxy thay vì client thật nếu RemoteIpValve/trusted proxies không được cấu hình đúng. `%r` có thể chứa query string nhạy cảm; kiểm tra data classification trước khi bật pattern.
+Behind a reverse proxy, `%h` may record the proxy IP instead of the real client IP unless `RemoteIpValve`/trusted proxies are configured properly. `%r` can include sensitive query strings; check data classification before enabling that pattern.
 
-Nếu nhu cầu chỉ là “ghi request latency và HTTP status”, built-in access log có thể đủ và dễ vận hành hơn một custom Valve. Nếu cần metrics RED/p95, cân nhắc Micrometer/Actuator instrumentation. Một Valve tự viết phù hợp khi thực sự cần điểm mở rộng **container pipeline** không có giải pháp chuẩn.
+If the goal is simply "log request latency and HTTP status", built-in access logs are often sufficient and easier to operate than a custom Valve. If RED/p95 metrics are needed, consider Micrometer/Actuator instrumentation. A custom Valve makes sense only when you genuinely need a **container pipeline** hook with no standard solution.
 
-Không bật cùng một access log từ built-in, custom Valve và Filter rồi ingest tất cả như ba request khác nhau mà không nhận diện duplicates.
+Do not enable the same access log via built-in config, a custom Valve, and a Filter simultaneously and ingest all three as distinct requests without deduplication.
 
-## 30. RemoteIpValve, proxy trust và thứ tự pipeline
+## 30. RemoteIpValve, Proxy Trust, and Pipeline Order
 
-Sau load balancer/proxy, Tomcat có thể thấy địa chỉ peer là địa chỉ proxy. `RemoteIpValve` có thể xử lý forwarded headers theo danh sách proxy đáng tin để xác định client IP/scheme.
+Behind a load balancer/proxy, Tomcat may observe the peer address as the proxy's address. `RemoteIpValve` can process forwarded headers against a trusted proxy list to determine client IP/scheme.
 
-Đây là nơi cần phân biệt:
+Key distinctions:
 
-- Client tự gửi `X-Forwarded-For` không phải bằng chứng đáng tin.
-- Reverse proxy phải sanitize/replace các forwarded headers theo policy.
-- Tomcat phải biết **internal/trusted proxies** trước khi sử dụng forwarded values.
-- URL generation, access logging, security checks phụ thuộc thứ tự xử lý.
-- Filter ở app layer có thể thấy thông tin request đã qua Valve/Connector processing theo cấu hình thực tế.
+- Client-supplied `X-Forwarded-For` is not trusted evidence.
+- The reverse proxy must sanitize/replace forwarded headers per policy.
+- Tomcat must know **internal/trusted proxies** before honoring forwarded values.
+- URL generation, access logging, and security checks depend on processing order.
+- App-layer Filters see request metadata after Valve/Connector processing per actual config.
 
-Không tạo custom Valve “lấy IP thật” bằng cách chọn phần tử đầu tiên của mọi `X-Forwarded-For` một cách mù quáng. Nếu Internet client có thể giả header, audit/security controls sẽ tin nhầm nguồn.
+Never build a custom Valve to "extract real IP" by blindly taking the first element of any `X-Forwarded-For`. If Internet clients can spoof headers, audit and security controls will trust forged sources.
 
-Cấu hình cụ thể `RemoteIpValve` và properties Boot như `server.forward-headers-strategy` cần xác minh theo version/topology. Không thay đổi cả hai cơ chế forwarded handling mà không kiểm tra tránh double rewriting.
+Specific `RemoteIpValve` configuration and Boot properties such as `server.forward-headers-strategy` must be verified against version/topology. Never enable both forwarded-header mechanisms without checking for double rewriting.
 
-## 31. Ví dụ embedded Tomcat thuần không dùng Spring Boot
+## 31. Plain Embedded Tomcat Example Without Spring Boot
 
-Với ứng dụng nhỏ tự bootstrap `org.apache.catalina.startup.Tomcat`, có thể cấu hình Context trực tiếp:
+For a small application bootstrapping `org.apache.catalina.startup.Tomcat` directly, you can configure the Context directly:
 
 ```java
 import org.apache.catalina.Context;
@@ -935,7 +935,7 @@ public final class PlainEmbeddedTomcat {
         tomcat.setBaseDir("./tomcat-work");
         tomcat.setPort(8080);
 
-        // Bảo đảm Connector mặc định tồn tại trước khi start.
+        // Ensure default Connector exists before start.
         tomcat.getConnector();
 
         Context context = tomcat.addContext(
@@ -957,7 +957,7 @@ public final class PlainEmbeddedTomcat {
         mapping.setDispatcher("REQUEST");
         context.addFilterMap(mapping);
 
-        // Listener phải có thể được Context ClassLoader nạp.
+        // Listener must be loadable by the Context ClassLoader.
         context.addApplicationListener(
             StartupInfoListener.class.getName());
 
@@ -975,29 +975,29 @@ public final class PlainEmbeddedTomcat {
 }
 ```
 
-Đây là **bộ khung minh họa**, không phải project build hoàn chỉnh: `HelloServlet` phải là một Servlet thực sự; `RequestIdFilter`, `StartupInfoListener`, `SlowDispatchValve` được định nghĩa trong các phần trước; cần thêm dependencies và runtime classpath đúng version. Quyền filesystem, Context docBase, classloader và lifecycle listeners phải được xác minh trên môi trường thật.
+This is an **illustrative skeleton**, not a complete buildable project: `HelloServlet` must be a real Servlet; `RequestIdFilter`, `StartupInfoListener`, and `SlowDispatchValve` were defined in earlier sections; matching-version dependencies and runtime classpath must be added. Filesystem permissions, Context `docBase`, classloaders, and lifecycle listeners must be verified in a real environment.
 
-Ưu điểm của plain embedding là kiểm soát cấu hình trực tiếp. Nhược điểm là phải tự lo nhiều nhiệm vụ Spring Boot thường hỗ trợ: configuration, dependency injection, graceful shutdown, server lifecycle integration, observability, health checks và packaging.
+The upside of plain embedding is direct configuration control. The downside is having to build many features Spring Boot normally provides: configuration, dependency injection, graceful shutdown, server lifecycle integration, observability, health checks, and packaging.
 
-## 32. Classloader: đặt Filter, Listener, Valve ở đâu?
+## 32. Classloaders: Where Do Filters, Listeners, and Valves Live?
 
-Với executable JAR Spring Boot embedded, Tomcat libraries và application code thường cùng tồn tại trong classpath cấu trúc Boot launcher theo implementation. Khi WAR chạy trên external Tomcat, container/server libraries và webapp `WEB-INF/lib`/`WEB-INF/classes` thuộc những phạm vi loader riêng.
+With a Spring Boot embedded executable JAR, Tomcat libraries and application code usually coexist within the Boot launcher's classpath structure per implementation. When a WAR runs on external Tomcat, container/server libraries and webapp `WEB-INF/lib`/`WEB-INF/classes` belong to distinct loader scopes.
 
-Quy tắc:
+Rules:
 
-- Servlet Filter/Listener riêng của WAR thường thuộc **web application code**.
-- Custom Valve được thêm bằng Boot customizer vào embedded Tomcat có thể được đóng gói cùng application artifact, với dependencies Tomcat được Boot quản lý.
-- Valve gắn ở **container-wide Engine/Host trên external Tomcat** phải được nạp ở phạm vi classloader mà container có thể nhìn thấy; WAR không tự cung cấp class cho Common loader.
-- Không copy bừa `spring-boot-starter-web` hoặc toàn bộ application JAR vào `CATALINA_HOME/lib` chỉ để container thấy Valve.
-- Khi redeploy WAR, các references từ container/common threads tới class của WAR cũ có thể gây classloader leak.
+- A WAR's own Servlet Filters/Listeners normally belong in **web application code**.
+- A custom Valve added via a Boot customizer in embedded Tomcat can be packaged with the application artifact against Boot-managed Tomcat dependencies.
+- A Valve attached to **container-wide Engine/Host on external Tomcat** must be loaded by a classloader visible to the container; a WAR cannot provide classes directly to the Common loader.
+- Never copy `spring-boot-starter-web` or the whole application JAR into `CATALINA_HOME/lib` just so the container sees a Valve.
+- Across WAR redeploys, references from container/common threads to old WAR classes can cause classloader leaks.
 
-Đây là một lý do để **tránh đưa code phụ thuộc application-specific beans vào Valve toàn container**. Tách logic container-level nhỏ và ổn định khỏi trạng thái của từng WAR.
+This is a key reason to **avoid putting application-specific bean dependencies inside a container-wide Valve**. Keep container-level logic small, stable, and decoupled from per-WAR state.
 
-## 33. Multi-thread safety và request-scoped state
+## 33. Multi-Thread Safety and Request-Scoped State
 
-Cả Filter và Valve thường được một container instance gọi đồng thời bởi nhiều request threads. Listener cũng có thể nhận callback concurrent cho events tương ứng.
+Both Filters and Valves are invoked concurrently across many request threads by a single container instance. Listeners can also receive concurrent callbacks for corresponding events.
 
-Cấu hình nguy hiểm:
+Dangerous setup:
 
 ```java
 public class BrokenFilter implements jakarta.servlet.Filter {
@@ -1014,72 +1014,72 @@ public class BrokenFilter implements jakarta.servlet.Filter {
 }
 ```
 
-Hai request đồng thời có thể ghi đè cùng `currentRequestId`. Biện pháp:
+Two concurrent requests can overwrite the same `currentRequestId`. Remedies:
 
-- Dùng **local variables** trong `doFilter()`/`invoke()`.
-- Dùng `request.setAttribute()` cho dữ liệu gắn request, với kiểm soát async dispatcher.
-- Nếu dùng MDC/ThreadLocal, xóa trong `finally` và propagate đúng khi bất đồng bộ.
-- Dùng `AtomicLong`/Micrometer counters cho số đo được chia sẻ; không dùng field thường thiếu đồng bộ.
-- Không lưu `Connection`, `HttpSession`, file upload hoặc request body dài hạn trong instance Filter/Valve.
+- Use **local variables** inside `doFilter()`/`invoke()`.
+- Use `request.setAttribute()` for request-bound data, accounting for async dispatches.
+- When using MDC/`ThreadLocal`, remove them in `finally` and propagate properly across async boundaries.
+- Use `AtomicLong`/Micrometer counters for shared metrics; never use unsynchronized plain fields.
+- Never hold `Connection`, `HttpSession`, file uploads, or request bodies long-term on a Filter/Valve instance.
 
-Không giả định `@Component` scope singleton đồng nghĩa Servlet request chỉ chạy một lần tại một thời điểm.
+Do not assume `@Component` singleton scope means Servlet requests run one at a time.
 
-## 34. Quản lý tài nguyên ở init/destroy: đúng owner, đúng scope
+## 34. Resource Management in init/destroy: Right Owner, Right Scope
 
-Một Filter hoặc Listener có thể cần tài nguyên bổ trợ như in-memory cache, background scheduler hoặc metrics registry. Cần biết **ai tạo và ai đóng**.
+A Filter or Listener may need auxiliary resources such as an in-memory cache, background scheduler, or metrics registry. Know clearly **who creates and who closes** them.
 
-| Tài nguyên | Chủ sở hữu nên rõ | Dọn ở đâu? |
+| Resource | Clear owner | Where to clean up? |
 |---|---|---|
-| JDBC `DataSource` do Spring quản lý | Spring bean/factory | Spring bean destroy lifecycle |
-| JNDI DataSource do Tomcat quản lý | Tomcat Context/container | Container shutdown/resource lifecycle |
-| Một `Filter` tự tạo executor | Filter | `destroy()` có timeout/shutdown hợp lý |
-| Listener chỉ lưu `Instant` ở ServletContext | ServletContext | `contextDestroyed()` |
-| Valve tự mở resource | Valve/container owner | Tomcat lifecycle stop/cleanup |
-| Micrometer `MeterRegistry` của Boot | Spring | Spring-managed lifecycle |
-| ThreadLocal request ID | Request processing scope | `finally { remove(); }` |
+| Spring-managed JDBC `DataSource` | Spring bean/factory | Spring bean destroy lifecycle |
+| Tomcat-managed JNDI `DataSource` | Tomcat Context/container | Container shutdown/resource lifecycle |
+| Executor created by a `Filter` | Filter | `destroy()` with bounded timeout/shutdown |
+| Listener storing only `Instant` in `ServletContext` | `ServletContext` | `contextDestroyed()` |
+| Resource opened by a Valve | Valve/container owner | Tomcat lifecycle stop/cleanup |
+| Boot's Micrometer `MeterRegistry` | Spring | Spring-managed lifecycle |
+| `ThreadLocal` request ID | Request processing scope | `finally { remove(); }` |
 
-Nếu `Filter.destroy()` đóng một DataSource đang được chia sẻ bởi Controller, request còn đang xử lý có thể lỗi và pool bị đóng sớm. Ngược lại, nếu Filter tạo thread riêng và không dừng nó, classloader/application có thể không được giải phóng sau redeploy.
+If `Filter.destroy()` closes a `DataSource` shared by Controllers, in-flight requests can fail and the pool closes prematurely. Conversely, if a Filter spawns its own thread and never stops it, the classloader/application may fail to unload after redeploy.
 
-Trong embedded JAR, toàn tiến trình thường dừng cùng app, nhưng **không vì thế được bỏ qua cleanup**: graceful shutdown, integration tests, devtools reload và nhiều ApplicationContexts trong một JVM vẫn làm leak hiện ra.
+In an embedded JAR, the entire process usually exits with the app, yet **cleanup must still never be skipped**: graceful shutdown, integration tests, devtools reloads, and multiple `ApplicationContext`s in one JVM will still expose leaks.
 
-## 35. Graceful shutdown và tình huống đang có request
+## 35. Graceful Shutdown and In-Flight Requests
 
-Khi Tomcat nhận tín hiệu dừng:
+When Tomcat receives a stop signal:
 
-1. Platform/gateway nên ngừng route request mới tới node (readiness/draining).
-2. Tomcat bắt đầu quy trình shutdown theo cơ chế embedded server và phiên bản.
-3. Requests đang xử lý có thời gian hoàn tất theo graceful shutdown policy.
-4. Các Servlet/Filter/Listener/Valve và Spring beans được hủy theo lifecycle ownership.
-5. Connections, background tasks và buffers được giải phóng.
+1. The platform/gateway should stop routing new requests to the node (readiness/draining).
+2. Tomcat begins its shutdown procedure per embedded server implementation and version.
+3. In-flight requests are given time to complete under the graceful shutdown policy.
+4. Servlets/Filters/Listeners/Valves and Spring beans are destroyed per lifecycle ownership.
+5. Connections, background tasks, and buffers are released.
 
-Nhưng **không có một thứ tự callback tuyệt đối cho mọi object của Spring, Servlet và Tomcat**. Nếu ứng dụng cần xử lý các tác vụ dài, phải có timeout, cancellation, idempotency, durable queue hoặc cơ chế resume. Một `contextDestroyed()` không thể cứu được mọi giao dịch chưa commit khi JVM bị kill.
+However, **there is no absolute callback order guaranteed across every Spring, Servlet, and Tomcat object**. For long-running tasks, design timeouts, cancellation, idempotency, durable queues, or resume mechanisms. A `contextDestroyed()` method cannot rescue uncommitted transactions when the JVM is killed.
 
-Với Spring Boot embedded trên version hỗ trợ, có thể sử dụng các thuộc tính như:
+With Spring Boot embedded on supported versions, properties like these can be used:
 
 ```properties
 server.shutdown=graceful
 spring.lifecycle.timeout-per-shutdown-phase=30s
 ```
 
-Các thuộc tính này phải được kiểm chứng trên Spring Boot/Tomcat version cụ thể. Chúng không thay thế readiness trên load balancer, downstream deadlines, timeout cho task và signal handling của Docker/Kubernetes/systemd.
+These properties must be verified on your exact Spring Boot/Tomcat version. They do not replace load balancer readiness, downstream deadlines, task timeouts, or signal handling in Docker/Kubernetes/systemd.
 
-## 36. Filter, Listener, Valve khi ứng dụng có WebSocket
+## 36. Filters, Listeners, and Valves with WebSockets
 
-WebSocket bắt đầu bằng HTTP handshake/Upgrade, nhưng sau khi upgrade thành công, **khung tin WebSocket không đi qua Servlet FilterChain như một HTTP request mới**.
+WebSockets start with an HTTP handshake/Upgrade, yet after upgrading succeeds, **WebSocket message frames do not pass through the Servlet `FilterChain` like new HTTP requests**.
 
-Hệ quả:
+Consequences:
 
-- Filter có thể tham gia handshake request theo mapping, nhưng không được gọi cho từng message.
-- Valve có thể thấy một phần pipeline HTTP liên quan upgrade, không tự instrument mọi WebSocket message.
-- Session/WebSocket lifecycle theo `jakarta.websocket` cần instrumentation và timeout riêng.
-- Một Filter logging response duration tại cuối `doFilter()` không phản ánh thời lượng toàn WebSocket connection.
-- Phân quyền message-level không được suy từ việc handshake Filter đã kiểm tra một lần nếu quyền có thể thay đổi trong thời gian connection sống.
+- A Filter can participate in the handshake request per mapping, but is not invoked per message.
+- A Valve can observe the HTTP upgrade pipeline, not instrument every WebSocket message automatically.
+- WebSocket session lifecycles under `jakarta.websocket` need their own instrumentation and timeouts.
+- A Filter logging response duration at the end of `doFilter()` does not reflect total WebSocket connection duration.
+- Message-level authorization cannot be inferred from a one-time handshake Filter check if permissions can change while the connection stays open.
 
-Khi cần metrics connection count, message rate, backpressure và close codes, dùng WebSocket endpoint/server container instrumentation phù hợp, không lặp Filter cho mỗi frame.
+For connection counts, message rates, backpressure, and close codes, use WebSocket endpoint/server container instrumentation rather than expecting Filters per frame.
 
-## 37. Error handling: đừng ghi response hai lần
+## 37. Error Handling: Avoid Writing Responses Twice
 
-Một Filter có thể chặn request:
+A Filter can block a request:
 
 ```java
 if (!allowed) {
@@ -1090,28 +1090,28 @@ if (!allowed) {
 chain.doFilter(request, response);
 ```
 
-Tuy nhiên:
+However:
 
-- Nếu response đã commit, `sendError()` có thể không còn hợp lệ.
-- ERROR dispatch có thể chạy Filter khác/Filter này nếu mapping bao gồm `ERROR`.
-- Một Listener/Valve không nên tự “sửa” response body ở giai đoạn không còn an toàn.
-- Controller có `@ControllerAdvice` hoặc container error page có thể tiếp tục quy trình lỗi riêng.
-- Nếu Filter wrap response và chưa flush, cần đặc biệt chú ý async/errors.
+- If the response is already committed, `sendError()` may no longer be valid.
+- An `ERROR` dispatch can run another Filter or this same Filter if mapped to `ERROR`.
+- A Listener/Valve should not attempt to "patch" the response body at an unsafe stage.
+- Controllers with `@ControllerAdvice` or container error pages may run their own error flow.
+- If a Filter wraps the response without flushing, async/error paths need extra care.
 
-Ghi log nên đặt ở các điểm có thể biết status cuối, hoặc dùng access log/metrics được thiết kế cho Servlet async. Không ghi password, raw auth headers, session ID, request body hoặc stack trace chứa PII vào log chung.
+Log where final status is known, or use access logs/metrics built for Servlet async. Never log passwords, raw auth headers, session IDs, request bodies, or stack traces containing PII into general logs.
 
-## 38. Kiểm thử: MockMvc không đủ để kiểm chứng Valve thật
+## 38. Testing: MockMvc Is Not Enough to Verify a Real Valve
 
-Có thể unit-test Filter bằng mocks của `ServletRequest`, `ServletResponse` và `FilterChain`. Nhưng với những hành vi như:
+You can unit-test a Filter with mocked `ServletRequest`, `ServletResponse`, and `FilterChain`. Yet behaviors like:
 
 - `TomcatServletWebServerFactory.addContextValves()`.
-- Tomcat MBeans và Connector-specific processing.
-- Actual `AsyncContext` redispatch.
-- ERROR dispatch từ container.
-- Listener startup/shutdown theo ServletContext.
-- Servlet annotation scanning và actual Filter mapping order.
+- Tomcat MBeans and Connector-specific processing.
+- Actual `AsyncContext` redispatches.
+- Container-driven `ERROR` dispatches.
+- `ServletContext` Listener startup/shutdown.
+- Servlet annotation scanning and actual Filter mapping order.
 
-cần chạy một **embedded Tomcat thật** trong integration test. Trong Spring Boot, một lựa chọn là:
+require running a **real embedded Tomcat** in integration tests. In Spring Boot, one option is:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1145,183 +1145,183 @@ class RequestIdIntegrationTest {
 }
 ```
 
-Đoạn test giả định `/api/status` là route đã tồn tại và project có test dependencies phù hợp. Nó xác minh được Filter trên đường request thật; kiểm thử order/lifecycle/async và Valve cần thêm assertions, log capture hoặc metrics có khả năng quan sát.
+This test assumes `/api/status` exists and the project has matching test dependencies. It verifies the Filter on a real request path; testing order/lifecycle/async and Valves requires additional assertions, log capture, or observable metrics.
 
-**Không dùng `@SpringBootTest(webEnvironment=MOCK)` hoặc chỉ `@WebMvcTest` để chứng minh Tomcat Valve đã được cài trong pipeline thật**.
+**Do not use `@SpringBootTest(webEnvironment=MOCK)` or `@WebMvcTest` alone to claim a Tomcat Valve is installed in the real pipeline**.
 
-## 39. Test matrix cho thứ tự và dispatcher
+## 39. Test Matrix for Order and Dispatchers
 
-| Kịch bản | Điều cần kiểm tra |
+| Scenario | What to verify |
 |---|---|
-| HTTP GET bình thường | Filter chạy đúng một lần theo REQUEST mapping |
-| Filter chặn request | Servlet không được gọi; response status đúng |
-| Hai Filters | before/after order theo chain thực tế |
-| Servlet throw exception | ERROR dispatch và handling không ghi đôi |
-| Async Servlet | Không có `IllegalStateException` do asyncSupported |
-| AsyncContext.dispatch | Filter ASYNC chạy lại khi được mapping; không duplicate metrics ngoài ý muốn |
-| Client disconnect | Không log storm, không giữ request buffers |
-| Context startup | ServletContextListener khởi tạo và state sẵn sàng |
-| Context shutdown/redeploy | Listener/Filter cleanup; executor không còn thread leak |
-| Custom Context Valve | `invoke()` xuất hiện trên request thật |
-| WebSocket Upgrade | Không kỳ vọng Filter chạy cho mỗi WebSocket frame |
-| 2 Tomcat instances | Không có static singleton cross-JVM; callbacks theo node |
-| Proxy forwarded headers | Client IP/scheme chỉ được tin qua trusted proxies |
-| Security integration | Correlation Filter không bypass Spring Security |
-| WAR trên external Tomcat | Boot embedded customizer không được coi là container configuration |
+| Normal HTTP GET | Filter runs exactly once per `REQUEST` mapping |
+| Filter blocks request | Servlet is not invoked; expected response status |
+| Two Filters | `before`/`after` ordering matches actual chain |
+| Servlet throws exception | `ERROR` dispatch and handling do not write twice |
+| Async Servlet | No `IllegalStateException` from `asyncSupported` |
+| `AsyncContext.dispatch` | `ASYNC`-mapped Filter re-runs; no unintended duplicate metrics |
+| Client disconnect | No log storm, no retained request buffers |
+| Context startup | `ServletContextListener` initializes and state is ready |
+| Context shutdown/redeploy | Listener/Filter cleanup; no leaked executor threads |
+| Custom Context Valve | `invoke()` runs on real requests |
+| WebSocket Upgrade | Do not expect Filter execution per WebSocket frame |
+| 2 Tomcat instances | No cross-JVM static singletons; per-node callbacks |
+| Proxy forwarded headers | Client IP/scheme trusted only from trusted proxies |
+| Security integration | Correlation Filter does not bypass Spring Security |
+| WAR on external Tomcat | Boot embedded customizer not mistaken for container config |
 
-Nên viết một endpoint test có thể hiển thị trạng thái không nhạy cảm hoặc đếm sự kiện bằng counters, thay vì log toàn bộ request data để xác minh.
+Prefer a test endpoint exposing non-sensitive state or incrementing counters over logging full request payloads to verify execution.
 
-## 40. Troubleshooting khi Filter không chạy hoặc chạy hai lần
+## 40. Troubleshooting When a Filter Does Not Run or Runs Twice
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | Check |
 |---|---|---|
-| Filter không chạy | Sai URL pattern, không scan, bean không đăng ký | RegistrationBean, Context path, routes |
-| Filter chạy hai lần | Đồng thời `@Component`, `@WebFilter` hoặc RegistrationBean | Kiểm tra tất cả registration paths |
-| Filter chạy trong ERROR dispatch ngoài dự tính | Mapping dispatcher includes ERROR | `DispatcherType` và error page |
-| Async request ném IllegalStateException | Filter/Servlet không asyncSupported | Mapping và flags của tất cả components |
-| MDC không có trong async callback | ThreadLocal không tự chuyển thread | Context propagation, cleanup |
-| Controller không đọc được body | Filter đã consume request stream | Wrapper/ContentCaching policy |
-| Order sai so với security | Servlet filter order khác SecurityFilterChain order | Inspect live filter chain |
-| Header không xuất hiện | Route không match, response committed, proxy strip | Test direct Tomcat và qua proxy |
-| Filter init lỗi lúc startup | Dependency chưa sẵn, `init()` ném exception | Startup logs/lifecycle |
-| Sau redeploy heap tăng | Executor/ThreadLocal/Appender leak | Thread dump, classloader, cleanup |
-| Filter chạy trên health/metrics không mong muốn | Mapped toàn `/*` | Restrict URL patterns/dispatcher |
-| Có nhiều request IDs | Proxy và Filter đều tạo không thống nhất | Trust/sanitization strategy |
+| Filter does not run | Wrong URL pattern, not scanned, bean unregistered | `RegistrationBean`, Context path, routes |
+| Filter runs twice | Simultaneous `@Component`, `@WebFilter`, or `RegistrationBean` | Check all registration paths |
+| Filter runs unexpectedly on `ERROR` dispatch | Dispatcher mapping includes `ERROR` | `DispatcherType` and error pages |
+| Async request throws `IllegalStateException` | Filter/Servlet lacks `asyncSupported` | Mappings and flags on all components |
+| MDC missing in async callback | `ThreadLocal` does not cross threads automatically | Context propagation, cleanup |
+| Controller cannot read body | Filter already consumed request stream | Wrapper/`ContentCaching` policy |
+| Order wrong relative to security | Servlet filter order vs. `SecurityFilterChain` order | Inspect live filter chain |
+| Header missing | Unmatched route, committed response, proxy stripped it | Test direct Tomcat vs. through proxy |
+| Filter init fails on startup | Unready dependency, `init()` throws exception | Startup logs/lifecycle |
+| Heap grows after redeploy | Executor/`ThreadLocal`/Appender leak | Thread dump, classloader, cleanup |
+| Filter runs on health/metrics unexpectedly | Mapped to `/*` | Restrict URL patterns/dispatchers |
+| Multiple request IDs present | Both proxy and Filter generate inconsistently | Trust/sanitization strategy |
 
-Đầu tiên xác định request đã đi vào **đúng Context** chưa, sau đó kiểm tra active filter mappings và dispatcher type. Đừng sửa cùng lúc mọi RegistrationBean và `web.xml` khi chưa có evidence.
+First verify the request reached **the right Context**, then inspect active filter mappings and dispatcher types. Never edit every `RegistrationBean` and `web.xml` simultaneously without evidence.
 
-## 41. Troubleshooting khi Listener hoặc Valve không chạy
+## 41. Troubleshooting When a Listener or Valve Does Not Run
 
-| Triệu chứng | Giả thuyết | Xác minh |
+| Symptom | Hypothesis | Verification |
 |---|---|---|
-| `contextInitialized()` không chạy | Listener không đăng ký/scanning sai | Boot registration, annotation scope, startup logs |
-| Listener chạy hai lần | Annotation + registration bean | Chỉ dùng một path |
-| Listener init quá sớm | Spring bean chưa sẵn ở thời điểm callback | Sửa lifecycle/DI ownership |
-| Listener chạy mỗi lần deploy | Đúng bản chất ServletContext lifecycle | Không nhầm one-time cluster setup |
-| Không thấy `contextDestroyed()` khi kill -9 | JVM bị kill không graceful | OS events, shutdown policy |
-| Valve custom không chạy | App không dùng embedded Tomcat hoặc factory customizer không được gọi | Web server type, context pipeline |
-| Valve chạy ở sai app | Gắn Engine/Host thay vì Context | Container pipeline location |
-| Valve log duration sai async | Đo dispatch thay vì logical request completion | AsyncListener/access log |
-| `ClassNotFoundException` cho custom Valve | JAR/classloader mismatch | WAR vs embedded, Common loader |
-| Tomcat version upgrade lỗi compile | Internal Tomcat API thay đổi | Dependency BOM, release notes |
-| Proxy IP không đúng | RemoteIpValve/trusted-proxy policy không phù hợp | Header sanitation and valve config |
+| `contextInitialized()` does not run | Listener unregistered/wrong scan scope | Boot registration, annotation scope, startup logs |
+| Listener runs twice | Annotation + registration bean | Use only one path |
+| Listener initializes too early | Spring beans not ready at callback time | Fix lifecycle/DI ownership |
+| Listener runs on every deploy | Expected `ServletContext` lifecycle behavior | Do not mistake for one-time cluster setup |
+| `contextDestroyed()` missing on `kill -9` | Non-graceful JVM kill | OS events, shutdown policy |
+| Custom Valve does not run | App does not use embedded Tomcat or factory customizer not called | Web server type, context pipeline |
+| Valve runs on wrong app | Attached to Engine/Host instead of Context | Container pipeline location |
+| Valve logs wrong async duration | Measures dispatch rather than logical completion | `AsyncListener`/access log |
+| `ClassNotFoundException` for custom Valve | JAR/classloader mismatch | WAR vs. embedded, Common loader |
+| Tomcat version upgrade fails compile | Internal Tomcat API changed | Dependency BOM, release notes |
+| Wrong proxy IP | Misconfigured `RemoteIpValve`/trusted-proxy policy | Header sanitation and valve config |
 
-Đừng cố nạp Valve của WAR vào Common loader bằng cách copy toàn bộ WAR JARs sang Tomcat `lib`. Phải quyết định đúng ownership và deployment model.
+Never try forcing a WAR's Valve into the Common loader by copying all WAR JARs into Tomcat `lib`. Establish proper ownership and deployment models instead.
 
-## 42. Monitoring lifecycle và tác động hiệu năng
+## 42. Lifecycle Monitoring and Performance Impact
 
-Một số metrics có ích:
+Useful metrics:
 
-- Số HTTP requests theo status/method/route template.
-- p95/p99 latency và số request đang xử lý.
-- Filter rejections và errors theo loại có cardinality thấp.
-- Số async timeouts, completion/errors và task queue backlog.
-- Tomcat current/busy threads, connections và request errors.
-- Số ServletContext starts/stops và startup failure count.
-- Session creations/expirations, active sessions khi dùng Listener/Manager.
-- Valve slow dispatch count và duration distribution (nếu thực sự cần).
-- JVM heap, classloader count, threads sau redeploy.
+- HTTP request counts by status/method/route template.
+- p95/p99 latency and active in-flight requests.
+- Filter rejections and errors by low-cardinality error types.
+- Async timeouts, completions/errors, and task queue backlogs.
+- Tomcat current/busy threads, connections, and request errors.
+- `ServletContext` start/stop counts and startup failure counts.
+- Session creations/expirations and active sessions when using Listeners/Managers.
+- Valve slow dispatch counts and duration distributions (if genuinely needed).
+- JVM heap, classloader counts, and threads after redeploys.
 
-Dùng `Micrometer/Actuator` hoặc metrics framework phù hợp khi Spring Boot đã hỗ trợ. Không tạo một Counter cho mỗi request ID, user ID, raw URI hay session ID.
+Use `Micrometer/Actuator` or an appropriate metrics framework when Spring Boot supports it. Never create a Counter per request ID, user ID, raw URI, or session ID.
 
-Nếu custom Valve/Filter log mỗi request ở mức INFO, ở 1.000 req/s có thể tạo lượng log lớn, tốn CPU/IO và làm hỏng chính mục tiêu monitoring. Prefer sampling/aggregated metrics hoặc AccessLogValve theo chính sách retention.
+If a custom Valve/Filter logs every request at INFO level, at 1,000 req/s it can generate massive log volume, consume CPU/IO, and defeat monitoring goals. Prefer sampling/aggregated metrics or `AccessLogValve` with retention policies.
 
-## 43. Bảo mật khi thêm extension vào embedded Tomcat
+## 43. Security When Adding Extensions to Embedded Tomcat
 
-Các điểm cần kiểm soát:
+Controls to enforce:
 
-1. **Least privilege:** code custom Valve có thể chạy ở tầng container; chỉ cấp quyền cho artifact đáng tin.
-2. **Input trust:** request headers, path và query string là dữ liệu không tin cậy.
-3. **Proxy trust:** không chấp nhận forwarded client IP/scheme từ mọi nguồn tùy ý.
-4. **Secrets:** không log Authorization, Cookie, JSESSIONID, password, JDBC credentials.
-5. **Error handling:** không trả stack trace hoặc container internals ra response công khai.
-6. **Security order:** không tắt/bypass Spring Security FilterChain vì custom Filter.
-7. **Authentication/authorization:** phải dựa trên cơ chế bảo mật chuẩn, không chỉ một Valve tự thêm header.
-8. **Thread safety:** tránh shared mutable fields trong Valve/Filter.
-9. **Classloader isolation:** không giữ objects của webapp cũ ở container/common static singleton sau redeploy.
-10. **Resource budgets:** giới hạn thời gian I/O và queue của extension code, tránh chặn Tomcat worker.
-11. **Dependency hygiene:** pin version qua Spring Boot BOM và cập nhật CVEs.
-12. **Deployment consistency:** không áp dụng cấu hình ở một node rồi bỏ sót các nodes khác.
-13. **WebSocket/async:** bảo vệ các giao thức và dispatches đúng điểm mở rộng.
-14. **Audit:** ghi nhận ai thay đổi registration/order và lý do, thử lại trong staging.
+1. **Least privilege:** custom Valve code can execute at the container layer; trust only verified artifacts.
+2. **Input trust:** request headers, paths, and query strings are untrusted data.
+3. **Proxy trust:** never accept forwarded client IP/scheme from arbitrary sources.
+4. **Secrets:** never log `Authorization`, `Cookie`, `JSESSIONID`, passwords, or JDBC credentials.
+5. **Error handling:** never return stack traces or container internals in public responses.
+6. **Security order:** never disable/bypass Spring Security `FilterChain` via custom Filters.
+7. **Authentication/authorization:** rely on standard security mechanisms, not just a Valve injecting a header.
+8. **Thread safety:** avoid shared mutable fields in Valves/Filters.
+9. **Classloader isolation:** never retain old webapp objects in container/common static singletons after redeploy.
+10. **Resource budgets:** bound I/O times and queues in extension code to avoid stalling Tomcat workers.
+11. **Dependency hygiene:** pin versions via Spring Boot BOM and patch CVEs.
+12. **Deployment consistency:** never apply configs to one node while omitting others.
+13. **WebSocket/async:** protect all protocols and dispatches at the proper extension points.
+14. **Audit:** record who modified registration/order and why, and re-test in staging.
 
-Extension code nằm trên hot path của mọi request cần được review và benchmark cẩn thận; một logging Filter blocking gọi HTTP bên ngoài có thể tự tạo cascading failure.
+Extension code on the hot path of every request must be carefully reviewed and benchmarked; a blocking logging Filter calling an external HTTP endpoint can trigger a cascading failure by itself.
 
-## 44. Bài thực hành: Filter + Listener + Valve trên Spring Boot embedded
+## 44. Hands-On Exercise: Filter + Listener + Valve on Embedded Spring Boot
 
-**Mục tiêu:** tạo một executable Spring Boot web service có ba điểm mở rộng, xác minh request path và shutdown mà không trùng đăng ký.
+**Goal:** build an executable Spring Boot web service with all three extension points, verifying the request path and shutdown without duplicate registrations.
 
-### Giai đoạn A: khởi tạo
+### Phase A: Initialization
 
-1. Tạo một Spring Boot 3.x application dùng `spring-boot-starter-web` và embedded Tomcat.
-2. Định nghĩa route `GET /api/status` trả HTTP 200 và một trạng thái ngắn.
-3. Thêm `RequestIdFilter` và đăng ký **chỉ bằng** `FilterRegistrationBean` ở `/api/*`.
-4. Thêm `StartupInfoListener` và đăng ký **chỉ bằng** `ServletListenerRegistrationBean`.
-5. Thêm `SlowDispatchValve` qua `WebServerFactoryCustomizer<TomcatServletWebServerFactory>`.
-6. Đảm bảo không tạo bản sao annotation/filter bean nào khác tự động đăng ký cùng chức năng.
+1. Create a Spring Boot 3.x application using `spring-boot-starter-web` and embedded Tomcat.
+2. Define route `GET /api/status` returning HTTP 200 and a short status payload.
+3. Add `RequestIdFilter` and register it **only via** `FilterRegistrationBean` at `/api/*`.
+4. Add `StartupInfoListener` and register it **only via** `ServletListenerRegistrationBean`.
+5. Add `SlowDispatchValve` via `WebServerFactoryCustomizer<TomcatServletWebServerFactory>`.
+6. Ensure no duplicate annotations or auto-registered filter beans perform the same function.
 
-### Giai đoạn B: quan sát
+### Phase B: Observation
 
-7. Khởi động bằng executable JAR, xác minh log Context initialized và Connector lắng nghe đúng port.
-8. Gọi `GET /api/status`, kiểm tra `X-Request-ID` là ID server tạo.
-9. Thử gọi một URL không khớp `/api/*` để thấy Filter mapping khác nhau.
-10. Giả lập xử lý chậm trong **staging** để Valve báo slow dispatch.
-11. Tạo endpoint lỗi 500 có kiểm soát và quan sát ERROR dispatch; không cho Filter viết response hai lần.
-12. Nếu có Servlet async, test `DispatcherType.ASYNC` và `asyncSupported`.
-13. Kiểm tra Tomcat access log hoặc Micrometer metrics để phân biệt dispatch timing với full HTTP response duration.
+7. Start from the executable JAR, verifying the Context initialized log and Connector listening on the right port.
+8. Call `GET /api/status` and verify `X-Request-ID` is server-generated.
+9. Call a URL not matching `/api/*` to observe distinct Filter mapping.
+10. Simulate slow processing in **staging** so the Valve logs a slow dispatch.
+11. Create a controlled 500 error endpoint and observe `ERROR` dispatch; ensure the Filter does not write the response twice.
+12. If an async Servlet is present, test `DispatcherType.ASYNC` and `asyncSupported`.
+13. Inspect Tomcat access logs or Micrometer metrics to distinguish dispatch timing from full HTTP response duration.
 
-### Giai đoạn C: lifecycle và cleanup
+### Phase C: Lifecycle and Cleanup
 
-14. Dừng ứng dụng bằng cơ chế shutdown bình thường; xác minh Context destroyed và không còn background threads do extension tạo.
-15. Restart ứng dụng, kiểm tra Filter/Listener/Valve chỉ được đăng ký đúng số lần mỗi Context lifecycle.
-16. Chạy integration test với `RANDOM_PORT` thay vì chỉ MockMvc.
-17. Nếu thay Spring Boot version, kiểm tra lại compile/runtime của Tomcat-specific Valve API.
-18. So sánh với một WAR thử trên external Tomcat để chứng minh factory customizer của embedded không can thiệp server ngoài.
+14. Stop the application normally; verify Context destroyed and no leftover background threads created by extensions.
+15. Restart the app and verify Filter/Listener/Valve register only the expected number of times per Context lifecycle.
+16. Run an integration test with `RANDOM_PORT` instead of MockMvc alone.
+17. When changing Spring Boot versions, re-verify compilation/runtime of the Tomcat-specific Valve API.
+18. Compare against a test WAR on external Tomcat to verify the embedded factory customizer does not affect external servers.
 
-### Kết quả cần ghi nhận
+### Outcomes to Record
 
-- Filter chạy đúng mapping và không duplicate.
-- Listener chạy theo vòng đời Context, không được nhầm là job một lần toàn cluster.
-- Valve xuất hiện ở Context pipeline và chỉ đo thời gian dispatch phù hợp.
-- Async/error dispatch không tạo response/metrics trùng.
-- Không phát sinh leaked executor, thread, pool hoặc classloader references sau stop.
-- Security chain, proxy trust và endpoint exposure vẫn được giữ nguyên.
+- Filter executes for matching routes without duplication.
+- Listener follows Context lifecycle and is not mistaken for a cluster-wide one-time job.
+- Valve executes in the Context pipeline and measures dispatch timing accurately.
+- Async/error dispatches do not produce duplicate responses/metrics.
+- No leaked executors, threads, pools, or classloader references remain after stop.
+- Security chain, proxy trust, and endpoint exposure policies remain intact.
 
-Tất cả thao tác đo tải, tạo lỗi và restart nên thực hiện trên staging có quyền phù hợp, không gây ảnh hưởng production.
+All load tests, fault injections, and restarts should happen in an authorized staging environment without impacting production.
 
-## 45. Checklist production: Filter, Listener, Valve theo vòng đời
+## 45. Production Checklist: Filters, Listeners, and Valves by Lifecycle
 
-- [ ] Đã phân biệt rõ mục tiêu thuộc Filter, Listener, Valve hay Spring bean lifecycle.
-- [ ] Nếu có thể, ưu tiên Jakarta Servlet Filter/Listener chuẩn thay vì custom Tomcat Valve.
-- [ ] Đã xác định ứng dụng chạy embedded JAR hay WAR trong external Tomcat.
-- [ ] `TomcatServletWebServerFactory` customizer chỉ áp dụng cho embedded server.
-- [ ] Valve được gắn đúng Context/Host/Engine scope, không ảnh hưởng webapp khác ngoài ý muốn.
-- [ ] Chỉ có **một registration path** cho mỗi Filter/Listener để tránh chạy đôi.
-- [ ] Các mapping URL, dispatcher types và thứ tự Filter đã được kiểm thử thật.
-- [ ] `asyncSupported` phù hợp với Servlet async path, không nhầm với ASYNC dispatcher mapping.
-- [ ] Error/FORWARD/INCLUDE/ASYNC redispatch được xử lý idempotent khi cần.
-- [ ] Filter gọi `chain.doFilter()` đúng một lần hoặc trả lỗi có chủ ý.
-- [ ] Không đọc request body và ghi token/PII không giới hạn trong Filter.
-- [ ] Logic auth/authorization tích hợp với Spring Security đúng chain/order.
-- [ ] Listener không giữ Context startup bằng I/O vô hạn hoặc tác vụ cluster-wide.
-- [ ] ContextListener và Spring bean lifecycle có owner và cleanup rõ ràng.
-- [ ] Filter/Valve không giữ mutable request state trong instance fields.
-- [ ] ThreadLocal/MDC cleanup và propagation async đã được kiểm chứng.
-- [ ] Servlet async completion/timeout được đo đúng lifecycle, không chỉ dispatch.
-- [ ] WebSocket message-level metrics/security được xử lý ở WebSocket layer phù hợp.
-- [ ] Built-in AccessLogValve/RemoteIpValve được ưu tiên nếu đáp ứng nhu cầu.
-- [ ] Forwarded headers chỉ đáng tin khi đến từ proxy đã được xác thực/sanitize.
-- [ ] Custom Valve không mở rộng quyền chạy mã không đáng tin trong container.
-- [ ] Dependencies Tomcat/Jakarta được pin theo runtime version, không trộn namespace `javax.servlet`/`jakarta.servlet`.
-- [ ] Có monitoring p95/5xx, filter errors, Tomcat threads, listeners và lifecycle shutdown.
-- [ ] Có giới hạn log volume; không tạo high-cardinality metric labels.
-- [ ] Không dùng ContextListener để thực hiện side effects nghiệp vụ không idempotent trên mọi node.
-- [ ] Shutdown/drain có timeout, dọn executor/connection đúng owner.
-- [ ] Redeploy/restart không làm duplicate listeners, threads hoặc memory leak.
-- [ ] Integration tests chạy Tomcat thật, không chỉ MockMvc.
-- [ ] Có kiểm thử lỗi startup, error dispatch, async dispatch và proxy topology.
-- [ ] Có canary/rollback cho thay đổi Filter order và Valve pipeline.
-- [ ] Tất cả nodes của cluster chạy extension config tương thích.
-- [ ] Thay đổi Tomcat version được kiểm tra lại các API nội bộ của Valve.
+- [ ] Clearly distinguished whether the requirement belongs to a Filter, Listener, Valve, or Spring bean lifecycle.
+- [ ] Preferred standard Jakarta Servlet Filters/Listeners over custom Tomcat Valves where possible.
+- [ ] Identified whether the app runs as an embedded JAR or a WAR inside external Tomcat.
+- [ ] `TomcatServletWebServerFactory` customizer applied only to embedded servers.
+- [ ] Valves attached at the proper Context/Host/Engine scope without affecting unrelated webapps.
+- [ ] **Single registration path** per Filter/Listener to prevent double execution.
+- [ ] URL mappings, dispatcher types, and Filter ordering tested end-to-end.
+- [ ] `asyncSupported` matches async Servlet paths, not confused with `ASYNC` dispatcher mapping.
+- [ ] `ERROR`/`FORWARD`/`INCLUDE`/`ASYNC` redispatches handled idempotently when applicable.
+- [ ] Filters call `chain.doFilter()` exactly once or intentionally short-circuit with an error.
+- [ ] No unbounded request body reading or logging of tokens/PII inside Filters.
+- [ ] Auth/authorization integrated properly with Spring Security chain/order.
+- [ ] Listeners do not block Context startup with unbounded I/O or cluster-wide tasks.
+- [ ] `ContextListener` and Spring bean lifecycles have clear ownership and cleanup.
+- [ ] Filters/Valves hold no mutable per-request state in instance fields.
+- [ ] `ThreadLocal`/MDC cleanup and async propagation verified.
+- [ ] Servlet async completion/timeout measured by full lifecycle rather than single dispatch.
+- [ ] WebSocket message-level metrics/security handled at the WebSocket layer.
+- [ ] Built-in `AccessLogValve`/`RemoteIpValve` preferred when they meet needs.
+- [ ] Forwarded headers trusted only from authenticated/sanitized proxies.
+- [ ] Custom Valves do not broaden untrusted code execution privileges inside the container.
+- [ ] Tomcat/Jakarta dependencies pinned to runtime version without mixing `javax.servlet`/`jakarta.servlet`.
+- [ ] Monitoring covers p95/5xx, filter errors, Tomcat threads, listeners, and lifecycle shutdown.
+- [ ] Log volume bounded; no high-cardinality metric labels.
+- [ ] `ContextListener` not used for non-idempotent business side effects across every node.
+- [ ] Shutdown/drain enforces timeouts and cleans executors/connections per owner.
+- [ ] Redeploys/restarts do not duplicate listeners, leak threads, or leak memory.
+- [ ] Integration tests run real Tomcat, not MockMvc alone.
+- [ ] Startup failures, error dispatches, async dispatches, and proxy topologies tested.
+- [ ] Canary/rollback plans exist for Filter order and Valve pipeline changes.
+- [ ] All cluster nodes run compatible extension configurations.
+- [ ] Tomcat version upgrades re-verify internal Valve APIs.
 
-**Filter đi theo chuỗi xử lý HTTP của một web application, Listener đi theo các sự kiện vòng đời ServletContext/request/session, còn Valve đi theo pipeline riêng của Tomcat.** Khi dùng Tomcat nhúng, Spring Boot cung cấp các điểm đăng ký như `FilterRegistrationBean`, `ServletListenerRegistrationBean` và `WebServerFactoryCustomizer<TomcatServletWebServerFactory>`; Java embedding thuần dùng API Context/FilterDef/FilterMap/Valve. Dùng đúng điểm mở rộng, khai báo trước khi Context khởi động, kiểm soát order/async/security, dọn tài nguyên theo owner và kiểm thử trong embedded Tomcat thật là những điều kiện để mở rộng servlet container an toàn trong production.
+**Filters follow a web application's HTTP processing chain, Listeners react to `ServletContext`/request/session lifecycle events, and Valves follow Tomcat's internal pipeline.** With embedded Tomcat, Spring Boot provides registration points such as `FilterRegistrationBean`, `ServletListenerRegistrationBean`, and `WebServerFactoryCustomizer<TomcatServletWebServerFactory>`; pure Java embedding uses `Context`/`FilterDef`/`FilterMap`/`Valve` APIs. Choosing the right extension point, registering before Context startup, controlling order/async/security, cleaning up resources per owner, and testing on real embedded Tomcat are the foundations for safely extending the servlet container in production.

@@ -1,14 +1,14 @@
-# Multipart upload, tệp tạm và giới hạn kích thước
+# Multipart Upload, Temporary Files, and Size Limits
 
-HTTP multipart upload cho phép client gửi nhiều phần dữ liệu trong một request, thường gồm các trường form và một hoặc nhiều file. Trong ứng dụng Java chạy trên Tomcat, Servlet container phân tích `multipart/form-data`, áp dụng giới hạn của servlet và có thể ghi nội dung file vào vùng lưu trữ tạm trước khi ứng dụng xử lý.
+HTTP multipart upload allows clients to transmit multiple data parts in a single request, typically combining form fields with one or more files. In Java applications running on Tomcat, the Servlet container parses `multipart/form-data`, enforces servlet-level limits, and may spool file contents to temporary disk storage before the application reads them.
 
-Để upload an toàn trong production, cần cấu hình giới hạn ở nhiều tầng: reverse proxy hoặc API gateway, Tomcat Connector, Servlet multipart configuration và framework ứng dụng. Cũng cần quản lý thư mục tạm, quyền truy cập, dung lượng đĩa, thời gian lưu, tên file, nội dung file và cách xử lý khi upload bị hủy hoặc vượt giới hạn.
+For safe production uploads, limits must be configured across multiple layers: reverse proxy or API gateway, Tomcat Connector, Servlet multipart configuration, and application framework. You also need to manage temporary directories, file permissions, disk space, retention times, filenames, file contents, and failure handling when uploads abort or exceed limits.
 
-## 1. Multipart upload hoạt động như thế nào?
+## 1. How Does Multipart Upload Work?
 
-Trình duyệt hoặc HTTP client thường gửi file bằng phương thức `POST` với content type `multipart/form-data`. Body được chia thành nhiều part; mỗi part có boundary phân cách và header riêng. Một part có thể là trường văn bản, một part khác có thể chứa nội dung file.
+Browsers or HTTP clients typically send files via `POST` with content type `multipart/form-data`. The body is divided into multiple parts, each separated by a boundary and carrying its own headers. One part may hold a text field while another holds file bytes.
 
-Ví dụ request khái quát:
+Conceptual request example:
 
 ```http
 POST /documents HTTP/1.1
@@ -27,37 +27,37 @@ Content-Type: application/pdf
 ------UploadBoundary7MA4YWxk--
 ```
 
-Boundary giúp parser nhận diện điểm bắt đầu và kết thúc từng part. Mỗi part có thể mang `Content-Disposition`, tên trường, tên file và content type. Các giá trị do client gửi đều là dữ liệu không đáng tin cậy: filename có thể giả mạo, content type có thể sai và nội dung thực tế có thể không phải định dạng được khai báo.
+The boundary lets the parser locate the start and end of every part. Each part can carry `Content-Disposition`, field name, filename, and content type. Client-supplied values are untrusted: filenames can be spoofed, content types can be wrong, and actual content may not match the declared format.
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
 ```mermaid
 flowchart TD
-    A[Client gửi multipart/form-data] --> B[Proxy / Gateway kiểm tra request]
-    B --> C[Tomcat Connector nhận HTTP body]
+    A[Client sends multipart/form-data] --> B[Proxy / Gateway validates request]
+    B --> C[Tomcat Connector receives HTTP body]
     C --> D[Servlet multipart parser]
-    D --> E{Part vượt giới hạn?}
-    E -->|Có| F[Từ chối request / báo lỗi]
-    E -->|Không| G[Part được giữ trong memory hoặc file tạm]
-    G --> H[Ứng dụng đọc và xác thực nội dung]
-    H --> I[Chuyển file tới storage chính thức]
-    I --> J[Cleanup file tạm và kết thúc request]
+    D --> E{Part exceeds limit?}
+    E -->|Yes| F[Reject request / return error]
+    E -->|No| G[Part held in memory or temp file]
+    G --> H[Application reads and validates content]
+    H --> I[Move file to permanent storage]
+    I --> J[Clean up temp file and finish request]
 ```
 
-Multipart parsing có thể diễn ra khi ứng dụng gọi `getParts()`/`getPart()` hoặc khi framework truy cập dữ liệu multipart. Tùy cấu hình, một phần dữ liệu được giữ trong bộ nhớ và phần khác được ghi vào file tạm. Vì vậy, việc nhận request không có nghĩa file đã được lưu an toàn vào nơi lưu trữ chính thức.
+Multipart parsing may occur when the application calls `getParts()`/`getPart()` or when a framework accesses multipart data. Depending on configuration, some data remains in memory while larger parts spool to temporary files. Therefore, receiving a request does not mean the file has been safely persisted in permanent storage.
 
-## 2. Cấu hình multipart ở Servlet API
+## 2. Multipart Configuration in the Servlet API
 
-Servlet API cung cấp `@MultipartConfig` hoặc phần tử `<multipart-config>` trong `web.xml` để cấu hình multipart cho servlet. Bốn thuộc tính quan trọng:
+The Servlet API provides `@MultipartConfig` or `<multipart-config>` in `web.xml` to configure multipart handling for a servlet. Four core attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `location` | Thư mục dùng để lưu file tạm khi container cần ghi part ra đĩa |
-| `maxFileSize` | Kích thước tối đa của một file part, tính bằng byte |
-| `maxRequestSize` | Kích thước tối đa của toàn bộ multipart request, tính bằng byte |
-| `fileSizeThreshold` | Ngưỡng kích thước part trước khi container chuyển từ bộ nhớ sang vùng lưu tạm, tính bằng byte |
+| `location` | Directory used for temporary files when the container spools parts to disk |
+| `maxFileSize` | Maximum size of a single file part in bytes |
+| `maxRequestSize` | Maximum size of the entire multipart request in bytes |
+| `fileSizeThreshold` | Part size threshold in bytes before the container spills from memory to temporary disk storage |
 
-Ví dụ dùng annotation:
+Annotation example:
 
 ```java
 import jakarta.servlet.annotation.MultipartConfig;
@@ -72,22 +72,22 @@ import jakarta.servlet.http.HttpServlet;
     maxRequestSize = 25L * 1024 * 1024
 )
 public class DocumentUploadServlet extends HttpServlet {
-    // Xử lý multipart request
+    // Handle multipart request
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Một file tối đa 20 MiB.
-- Tổng request multipart tối đa 25 MiB, bao gồm các part và overhead của multipart.
-- Part nhỏ hơn ngưỡng 1 MiB có thể được giữ trong bộ nhớ; part lớn hơn ngưỡng được ghi vào vùng tạm theo cơ chế container.
-- File tạm được đặt trong thư mục chỉ định nếu container cần lưu ra đĩa.
+- A single file may be up to 20 MiB.
+- Total multipart request size may be up to 25 MiB, including all parts and multipart overhead.
+- Parts smaller than 1 MiB may remain in memory; larger parts spill to temporary storage per container mechanism.
+- Temporary files are written inside the specified directory when spilled to disk.
 
-Các giá trị trên chỉ minh họa. Cần tính đến nhiều file trong cùng request, trường metadata, boundary và header. Nếu cho phép 3 file mỗi file 20 MiB, `maxRequestSize` phải đủ lớn cho tổng kích thước hợp lệ cộng overhead; không thể đặt tổng request 25 MiB rồi mong nhận đủ 3 file 20 MiB.
+These numbers are illustrative. Account for multiple files in one request, metadata fields, boundaries, and headers. If allowing 3 files of 20 MiB each, `maxRequestSize` must accommodate the combined file sizes plus overhead; you cannot set a 25 MiB total request limit and expect three 20 MiB files to succeed.
 
-### 2.1. Cấu hình trong `web.xml`
+### 2.1. Configuration in `web.xml`
 
-Nếu không dùng annotation, có thể khai báo multipart config trong deployment descriptor:
+Without annotations, configure multipart settings in the deployment descriptor:
 
 ```xml
 <servlet>
@@ -107,11 +107,11 @@ Nếu không dùng annotation, có thể khai báo multipart config trong deploy
 </servlet-mapping>
 ```
 
-Chỉ định multipart config cho servlet có trách nhiệm xử lý multipart. Việc cấu hình ở servlet khác không tự động áp dụng cho mọi endpoint trong ứng dụng. Nếu dùng annotation và `web.xml`, hãy xác định nguồn cấu hình đang có hiệu lực và tránh tạo hai cấu hình mâu thuẫn.
+Attach multipart configuration to the servlet responsible for handling multipart requests. Configuring a different servlet does not automatically enable multipart across other endpoints. If mixing annotations and `web.xml`, determine which source takes precedence and avoid conflicting definitions.
 
-## 3. Đọc part bằng Servlet API
+## 3. Reading Parts with the Servlet API
 
-Sau khi servlet được cấu hình multipart, ứng dụng có thể đọc các part bằng `getPart()` hoặc `getParts()`.
+Once a servlet has multipart enabled, it reads parts via `getPart()` or `getParts()`.
 
 ```java
 import jakarta.servlet.ServletException;
@@ -146,60 +146,60 @@ public class DocumentUploadServlet extends HttpServlet {
 }
 ```
 
-`Part.getSubmittedFileName()` trả về tên file client khai báo. Không dùng trực tiếp tên đó để tạo đường dẫn lưu trữ vì có thể chứa path traversal, ký tự điều khiển, tên trùng hoặc ký tự đặc biệt. Hãy tạo storage key do server kiểm soát và lưu tên gốc như metadata đã được làm sạch nếu nghiệp vụ cần hiển thị.
+`Part.getSubmittedFileName()` returns the filename declared by the client. Never use it directly to construct a filesystem path, as it can contain path traversal sequences, control characters, collisions, or special characters. Generate a server-controlled storage key and keep the sanitized original filename as display metadata if needed.
 
-`Part.write()` có thể ghi nội dung part ra file, nhưng cần hiểu đường dẫn đích và hành vi của container khi part đang nằm trong vùng tạm. Khi cần kiểm soát rõ ràng, có thể đọc stream và chuyển tới storage đã được thiết kế, đồng thời xử lý lỗi và cleanup.
+`Part.write()` can persist a part to disk, though you must understand target path resolution and container behavior when the part already sits in temporary storage. For tighter control, stream bytes to your designed storage layer while handling errors and cleanup.
 
-## 4. Vùng lưu trữ tạm và `fileSizeThreshold`
+## 4. Temporary Storage and `fileSizeThreshold`
 
-Multipart parser cần một nơi giữ nội dung part trong quá trình request được xử lý. Tùy `fileSizeThreshold`, part có thể ở trong memory hoặc được ghi ra file tạm.
+The multipart parser needs somewhere to hold part data during request processing. Depending on `fileSizeThreshold`, parts stay in memory or write to temporary files.
 
-- `fileSizeThreshold = 0`: container có thể ghi part ra disk ngay thay vì giữ nội dung part trong memory.
-- Ngưỡng lớn hơn 0: part nhỏ có thể được giữ trong memory cho tới ngưỡng; part lớn hơn được lưu tạm trên disk.
-- `location`: xác định thư mục tạm khi container ghi part ra file. Nếu không chỉ định, container dùng vị trí tạm do Servlet container cung cấp.
+- `fileSizeThreshold = 0`: the container may write parts directly to disk rather than buffering them in memory.
+- Positive threshold: small parts stay in memory up to the threshold; larger parts spill to temporary disk storage.
+- `location`: sets the temp directory when the container writes parts to files. If omitted, the container uses its configured temporary directory.
 
-Không nên giả định file tạm luôn nằm ở một đường dẫn cố định như `CATALINA_BASE/temp`. Vị trí thực tế phụ thuộc `location`, cấu hình Context và cách container cung cấp temporary directory. Hãy cấu hình rõ thư mục cho ứng dụng cần kiểm soát dung lượng và quyền truy cập, rồi xác minh trên đúng phiên bản Tomcat.
+Do not assume temporary files always live at a fixed path like `CATALINA_BASE/temp`. Actual paths depend on `location`, Context configuration, and how the container provides its temp directory. Configure an explicit path when you need strict disk quota and permission control, and verify behavior on your Tomcat version.
 
-### 4.1. Chọn thư mục tạm
+### 4.1. Choosing a Temporary Directory
 
-Thư mục tạm nên:
+The temporary directory should:
 
-- Nằm trên filesystem có quota hoặc giới hạn dung lượng phù hợp.
-- Chỉ cho tài khoản chạy Tomcat đọc/ghi, hạn chế quyền của user khác.
-- Không được expose trực tiếp qua static web resource hoặc reverse proxy.
-- Có đủ dung lượng cho nhiều upload đồng thời và file tạm chưa cleanup.
-- Có chính sách giám sát disk usage và dọn dẹp file mồ côi sau crash.
-- Được đặt ngoài thư mục deploy artifact để tránh bị đóng gói hoặc phục vụ nhầm.
+- Reside on a filesystem with appropriate quotas or capacity caps.
+- Allow read/write only for the Tomcat service account, restricting other users.
+- Never be exposed via static web resources or reverse proxies.
+- Have enough headroom for concurrent uploads and uncollected temp files.
+- Be covered by disk usage monitoring and orphan-file cleanup jobs after crashes.
+- Sit outside deployment artifact directories to avoid accidental packaging or exposure.
 
-Ví dụ chuẩn bị thư mục trên Linux:
+Example directory setup on Linux:
 
 ```bash
 sudo install -d -o tomcat -g tomcat -m 0700 /var/lib/myapp/upload-tmp
 ```
 
-Lệnh minh họa giả định service chạy dưới user/group `tomcat`. Hãy dùng đúng tài khoản và quyền filesystem của môi trường thực tế. Trên Windows, ACL của thư mục cần giới hạn quyền cho tài khoản Windows Service đang chạy Tomcat.
+This assumes the service runs under user/group `tomcat`. Use the actual service account and filesystem permissions of your environment. On Windows, restrict directory ACLs to the Windows Service account running Tomcat.
 
-### 4.2. Ước lượng dung lượng tạm
+### 4.2. Estimating Temporary Disk Space
 
-Dung lượng cần thiết phụ thuộc số upload đồng thời, kích thước request, thời gian xử lý và việc ứng dụng có sao chép file tạm sang vùng khác hay không.
+Required capacity depends on concurrent uploads, request sizes, processing durations, and whether the application copies temp files to secondary staging areas.
 
-Một ước lượng đơn giản:
+A simple estimate:
 
 \[
 Disk_{temp} \approx ConcurrentUploads \times AvgTempBytes
 \]
 
-Ví dụ 20 upload đồng thời, mỗi upload tạo trung bình 15 MiB file tạm:
+For example, 20 concurrent uploads averaging 15 MiB of temporary data each:
 
 \[
 20 \times 15\ MiB = 300\ MiB
 \]
 
-Đây mới là dung lượng cho phần dữ liệu tạm trung bình. Cần thêm headroom cho burst, file lớn, upload bị treo, request bị hủy và file mồ côi sau sự cố. Nếu ứng dụng đồng thời giữ bản copy trong vùng quarantine hoặc staging, tính cả các bản sao đó.
+This covers only average in-flight temp data. Add headroom for traffic bursts, max-sized uploads, stalled transfers, aborted requests, and orphan files left after failures. If the application also retains copies in quarantine or staging storage, account for those copies too.
 
-## 5. Giới hạn kích thước ở nhiều tầng
+## 5. Size Limits Across Multiple Layers
 
-Một upload đi qua nhiều thành phần, mỗi thành phần có giới hạn riêng. Request chỉ thành công khi không vi phạm bất kỳ giới hạn bắt buộc nào.
+An upload passes through several components, each enforcing its own limits. A request succeeds only if it stays within every enforced limit.
 
 ```mermaid
 flowchart LR
@@ -211,25 +211,25 @@ flowchart LR
     APP --> STORAGE[Storage quota]
 ```
 
-| Tầng | Ví dụ giới hạn | Vai trò |
+| Layer | Example limits | Role |
 |---|---|---|
-| Client | Giới hạn form hoặc SDK | Hạn chế dữ liệu trước khi gửi, nhưng không phải ranh giới bảo mật |
-| Reverse proxy / ingress | Nginx `client_max_body_size`, gateway body limit | Chặn request lớn trước khi tới Tomcat |
-| Tomcat Connector | `maxPostSize`, `maxSwallowSize`, giới hạn số parameter/part tùy phiên bản | Kiểm soát việc parse parameter và xử lý body khi request bị từ chối |
-| Servlet multipart | `maxFileSize`, `maxRequestSize`, `fileSizeThreshold` | Giới hạn file part, tổng multipart request và ngưỡng lưu tạm |
-| Framework | Ví dụ Spring Boot `spring.servlet.multipart.*` | Cấu hình multipart resolver/Servlet registration cho ứng dụng |
-| Application | Loại file, quota người dùng, tenant và nghiệp vụ | Kiểm tra nội dung và quyền upload |
-| Storage | Quota bucket, filesystem hoặc object store | Giới hạn dung lượng lưu trữ chính thức |
+| Client | Form or SDK limits | Rejects oversized files before upload, though not a security boundary |
+| Reverse proxy / ingress | Nginx `client_max_body_size`, gateway body limit | Blocks oversized requests before reaching Tomcat |
+| Tomcat Connector | `maxPostSize`, `maxSwallowSize`, version-specific parameter/part limits | Controls parameter parsing and body swallowing on rejected requests |
+| Servlet multipart | `maxFileSize`, `maxRequestSize`, `fileSizeThreshold` | Caps single file part, total multipart request, and spill threshold |
+| Framework | e.g., Spring Boot `spring.servlet.multipart.*` | Configures application multipart resolver / Servlet registration |
+| Application | Allowed file types, user/tenant quotas, business rules | Validates file contents and upload authorization |
+| Storage | Bucket, filesystem, or object store quotas | Caps permanent storage consumption |
 
-Không nên chỉ cấu hình một tầng. Nếu proxy cho phép 100 MiB nhưng Servlet chỉ nhận 20 MiB, proxy có thể đã buffer một request lớn trước khi Tomcat từ chối. Ngược lại, nếu proxy giới hạn 10 MiB nhưng ứng dụng cho phép 20 MiB, client vẫn bị proxy chặn trước.
+Never configure only a single layer. If the proxy allows 100 MiB while the Servlet allows 20 MiB, the proxy may buffer a huge payload before Tomcat rejects it. Conversely, if the proxy caps at 10 MiB while the application expects 20 MiB, the proxy blocks legitimate uploads early.
 
-## 6. Hiểu đúng `maxPostSize` của Tomcat
+## 6. Understanding Tomcat's `maxPostSize`
 
-`maxPostSize` là thuộc tính Connector liên quan đến lượng dữ liệu POST được Tomcat parse thành request parameters trong các trường hợp như `application/x-www-form-urlencoded` và `multipart/form-data`. Nó không phải giới hạn tổng quát cho mọi byte của mọi HTTP request body.
+`maxPostSize` is a Connector attribute controlling how much POST data Tomcat parses into request parameters for cases like `application/x-www-form-urlencoded` and `multipart/form-data`. It is not a universal limit on every byte of every HTTP request body.
 
-Điểm này thường gây nhầm lẫn: đặt `maxPostSize="52428800"` không thay thế cho `maxFileSize` và `maxRequestSize` của Servlet multipart config. Các giới hạn Servlet vẫn cần được cấu hình theo yêu cầu upload.
+This is a frequent point of confusion: setting `maxPostSize="52428800"` does not replace `maxFileSize` and `maxRequestSize` in Servlet multipart configuration. Servlet-level limits still must be configured for upload requirements.
 
-Ví dụ Connector:
+Connector example:
 
 ```xml
 <Connector port="8080"
@@ -238,15 +238,15 @@ Ví dụ Connector:
            maxSwallowSize="2097152" />
 ```
 
-Các con số chỉ minh họa và cần kiểm tra theo phiên bản. Không đặt `maxPostSize` thành giá trị rất lớn hoặc không giới hạn mà không đánh giá nguy cơ request chứa quá nhiều parameter/part và chi phí parse.
+Values are illustrative and must be verified per version. Never set `maxPostSize` to huge or unlimited values without evaluating the risk of requests carrying excessive parameters/parts and parsing overhead.
 
-`maxSwallowSize` là giới hạn lượng body Tomcat sẽ đọc bỏ (swallow) sau khi Tomcat quyết định từ chối request hoặc không tiếp tục xử lý body. Tham số này không phải giới hạn kích thước upload được chấp nhận. Nếu body còn lại lớn hơn mức Tomcat sẵn sàng swallow, kết nối có thể bị đóng hoặc client có thể không nhận được response lỗi theo cách mong muốn. Cần cân nhắc trải nghiệm client, keep-alive và bảo vệ tài nguyên khi chọn giá trị.
+`maxSwallowSize` bounds how many body bytes Tomcat reads and discards (swallows) after deciding to reject a request or stop reading its body. It does not configure the accepted upload size. If remaining body bytes exceed what Tomcat is willing to swallow, the connection may close and the client may miss the error response. Weigh client experience, keep-alive behavior, and resource protection when sizing this value.
 
-Một số phiên bản Tomcat có thêm giới hạn số part và kích thước header của part, ví dụ `maxPartCount` và `maxPartHeaderSize`. Các giới hạn này giúp giảm nguy cơ request multipart có số lượng part quá lớn hoặc header bất thường. Tên thuộc tính, mặc định và phiên bản hỗ trợ thay đổi theo release; kiểm tra tài liệu Connector đúng phiên bản trước khi cấu hình.
+Some Tomcat versions add limits on part counts and part header sizes, such as `maxPartCount` and `maxPartHeaderSize`. These protect against multipart requests with thousands of parts or oversized part headers. Check your exact Tomcat release documentation for attribute names, defaults, and availability.
 
-## 7. Giới hạn multipart trong Spring Boot
+## 7. Multipart Limits in Spring Boot
 
-Với Spring Boot dùng embedded Tomcat và `spring-boot-starter-web`, có thể cấu hình multipart qua `application.yml`:
+In Spring Boot using embedded Tomcat and `spring-boot-starter-web`, multipart can be configured in `application.yml`:
 
 ```yaml
 spring:
@@ -259,17 +259,17 @@ spring:
       file-size-threshold: 1MB
 ```
 
-Các thuộc tính thường dùng:
+Common properties:
 
-- `enabled`: bật hoặc tắt hỗ trợ multipart tự động.
-- `location`: thư mục tạm cho multipart.
-- `max-file-size`: giới hạn kích thước một file.
-- `max-request-size`: giới hạn tổng multipart request.
-- `file-size-threshold`: ngưỡng trước khi part được ghi ra disk.
+- `enabled`: enables or disables automatic multipart support.
+- `location`: temporary directory for multipart files.
+- `max-file-size`: maximum size of one uploaded file.
+- `max-request-size`: maximum size of the entire multipart request.
+- `file-size-threshold`: threshold before parts spill to disk.
 
-Spring Boot ánh xạ cấu hình này vào Servlet multipart configuration và cơ chế xử lý multipart của Spring. Tên property và giá trị mặc định có thể khác theo phiên bản; hãy kiểm tra metadata/documentation của đúng Spring Boot release. Nếu ứng dụng tự đăng ký `MultipartConfigElement`, `MultipartResolver` hoặc cấu hình servlet tùy biến, cần xác định cấu hình nào thực sự được áp dụng.
+Spring Boot maps these properties onto Servlet multipart configuration and Spring's multipart handling. Property names and defaults can vary across releases; check metadata/documentation for your Spring Boot version. If your application registers custom `MultipartConfigElement`, `MultipartResolver`, or servlet registrations, verify which settings actually take effect.
 
-Ví dụ controller:
+Controller example:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -297,11 +297,11 @@ public class DocumentController {
 }
 ```
 
-`MultipartFile` là abstraction của Spring. Không nên giả định `getBytes()` luôn phù hợp với file lớn vì nó có thể tạo thêm một mảng byte trong heap. Với file lớn, ưu tiên stream hoặc chuyển file tới storage theo cơ chế phù hợp để tránh nhân đôi bộ nhớ.
+`MultipartFile` is Spring's abstraction. Avoid calling `getBytes()` on large files because it allocates an entire byte array on the heap. For large uploads, stream the input or transfer directly to controlled storage to avoid duplicating memory.
 
-## 8. Giới hạn ở reverse proxy và gateway
+## 8. Limits at Reverse Proxies and Gateways
 
-Proxy thường là tầng đầu tiên có thể từ chối body lớn. Ví dụ Nginx:
+Proxies are often the first tier to reject oversized bodies. Nginx example:
 
 ```nginx
 server {
@@ -313,27 +313,27 @@ server {
 }
 ```
 
-Nếu request vượt `client_max_body_size`, Nginx thường trả HTTP 413 trước khi request đến Tomcat. Một số proxy có thể buffer body vào thư mục tạm trước khi chuyển tiếp; do đó phải quản lý cả dung lượng temp của proxy và temp của Tomcat.
+If a request exceeds `client_max_body_size`, Nginx normally returns HTTP 413 before forwarding to Tomcat. Some proxies buffer request bodies to their own temp directories before proxying; therefore, manage temp disk space for both the proxy and Tomcat.
 
-Khi dùng ingress hoặc API gateway, giới hạn body có thể được cấu hình qua policy, annotation hoặc route configuration. Không có một tên property chung cho mọi sản phẩm; cần kiểm tra đúng gateway đang chạy.
+When using an ingress controller or API gateway, body limits are set via policies, annotations, or route configs. Property names vary by product; check documentation for your gateway.
 
-Nếu proxy buffer request, việc Tomcat từ chối multipart không có nghĩa proxy chưa tiêu tốn disk hoặc network. Nếu proxy stream request trực tiếp, backpressure và cách xử lý client disconnect có thể khác. Hãy kiểm thử với file lớn và upload bị hủy để xác nhận hành vi thực tế.
+If a proxy buffers requests, Tomcat rejecting a multipart request does not mean the proxy avoided spending disk or network bandwidth. If the proxy streams requests directly, backpressure and client-disconnect behavior differ. Test with large payloads and aborted uploads to verify real behavior.
 
-## 9. Xử lý lỗi vượt giới hạn
+## 9. Handling Limit-Exceeded Errors
 
-Khi file hoặc request vượt giới hạn, lỗi có thể xuất hiện ở proxy, Connector, Servlet container hoặc framework. Tùy tầng và thời điểm phát hiện, client có thể nhận HTTP 413, 400 hoặc response lỗi do ứng dụng ánh xạ; một số trường hợp kết nối bị đóng trước khi response hoàn chỉnh.
+When a file or request exceeds limits, failures can arise at the proxy, Connector, Servlet container, or framework. Depending on layer and timing, the client may see HTTP 413, 400, or an application-mapped error response; in some cases, the connection closes before a complete response is sent.
 
-Trong ứng dụng Servlet, việc gọi `getPart()` hoặc `getParts()` có thể ném exception nếu multipart request vượt giới hạn. Trong Spring, có thể gặp `MaxUploadSizeExceededException` hoặc exception liên quan đến multipart parsing. Không nên phụ thuộc vào một exception duy nhất cho mọi phiên bản và mọi tầng.
+In Servlet applications, calling `getPart()` or `getParts()` can throw an exception when multipart limits are exceeded. In Spring, you may encounter `MaxUploadSizeExceededException` or multipart parsing exceptions. Do not couple logic to a single exception class across all layers and versions.
 
-Ứng dụng nên ánh xạ lỗi theo cách nhất quán:
+Handle errors consistently:
 
-- Trả thông báo rõ rằng file hoặc request vượt giới hạn cho phép.
-- Không trả stack trace, đường dẫn tạm hoặc thông tin filesystem cho client.
-- Ghi log kích thước, endpoint, correlation ID và tầng phát hiện lỗi; tránh log nội dung file hoặc dữ liệu nhạy cảm.
-- Không ghi nhận upload thành công nếu file chưa được chuyển tới storage chính thức và xác minh hoàn tất.
-- Dọn file tạm nếu ứng dụng đã tạo tài nguyên trước khi lỗi xảy ra.
+- Return a clear message stating the file or request exceeded allowed limits.
+- Never expose stack traces, temp directory paths, or filesystem details to clients.
+- Log payload size, endpoint, correlation ID, and rejecting layer; avoid logging file contents or sensitive data.
+- Never mark an upload complete before the file is safely transferred to permanent storage and verified.
+- Clean up temporary resources if the application created any before failing.
 
-Ví dụ xử lý trong Spring:
+Spring error handler example:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -354,158 +354,158 @@ public class UploadExceptionHandler {
 }
 ```
 
-Exception cụ thể có thể khác khi lỗi phát sinh trước khi Spring nhận được request. Cần kiểm thử response qua toàn bộ đường đi client → proxy → Tomcat → application.
+A different exception or status may occur if rejection happens before Spring receives the request. Test responses end-to-end across client → proxy → Tomcat → application.
 
-## 10. An toàn khi xử lý tên file và nội dung
+## 10. Securing Filenames and File Contents
 
-Upload file là đầu vào không đáng tin cậy. Giới hạn kích thước chỉ bảo vệ một phần tài nguyên, không chứng minh file an toàn.
+Uploaded files are untrusted input. Size limits protect only against resource exhaustion; they do not make a file safe.
 
-Các nguyên tắc cần áp dụng:
+Apply these security practices:
 
-1. Không dùng tên file client gửi làm tên đường dẫn lưu trực tiếp.
-2. Tạo storage key ngẫu nhiên hoặc định danh do server quản lý.
-3. Chuẩn hóa và kiểm tra tên hiển thị; loại bỏ path separator, ký tự điều khiển và tên đặc biệt.
-4. Không tin `Content-Type` do client gửi; kiểm tra chữ ký định dạng (magic bytes) hoặc parse bằng thư viện phù hợp.
-5. Giới hạn extension và loại nội dung theo nghiệp vụ, nhưng không dựa riêng vào extension.
-6. Lưu file ngoài web root, không cho phép thực thi trực tiếp.
-7. Quét malware hoặc xử lý quarantine theo yêu cầu bảo mật.
-8. Áp dụng quota theo user/tenant và giới hạn số upload đồng thời.
-9. Bảo vệ endpoint bằng authentication, authorization, CSRF policy phù hợp và rate limit.
-10. Không mở file vừa upload cho người dùng khác trước khi hoàn tất validation và scanning.
+1. Never use the client-supplied filename as a direct storage path.
+2. Generate a random or server-managed storage key.
+3. Sanitize and validate any display filename; strip path separators, control characters, and special names.
+4. Never trust client-supplied `Content-Type`; verify magic bytes or parse with a safe format-specific library.
+5. Restrict extensions and content types per business rules, without relying solely on extensions.
+6. Store uploaded files outside the web root and prevent direct execution.
+7. Scan for malware or quarantine uploads per security requirements.
+8. Enforce per-user/tenant quotas and cap concurrent uploads.
+9. Protect upload endpoints with authentication, authorization, CSRF protection, and rate limiting.
+10. Never expose newly uploaded files to other users before validation and scanning complete.
 
-Nếu ứng dụng cho phép archive như ZIP, cần chống zip bomb, path traversal bên trong archive, số lượng entry quá lớn và tổng kích thước sau giải nén vượt giới hạn. Giới hạn upload ban đầu không ngăn được file nén nhỏ tạo ra lượng dữ liệu giải nén rất lớn.
+If accepting archive formats such as ZIP, defend against zip bombs, archive path traversal, excessive entry counts, and decompressed sizes exceeding limits. Upload size caps alone do not stop a small compressed archive from expanding into massive output.
 
-## 11. Chuyển file từ vùng tạm sang storage chính thức
+## 11. Promoting Files from Temporary Storage to Permanent Storage
 
-File tạm chỉ phục vụ giai đoạn nhận và parse request. Sau khi xác thực nội dung, ứng dụng nên chuyển file tới storage chính thức như filesystem riêng, object storage hoặc dịch vụ quản lý tài liệu.
+Temporary files exist only for request ingestion and parsing. After content validation, move the file to permanent storage such as a dedicated filesystem, object store, or document service.
 
-Một quy trình có thể gồm:
+A typical pipeline:
 
-1. Nhận multipart part và xác nhận kích thước thực tế.
-2. Sinh storage key do server quản lý.
-3. Ghi vào vùng quarantine hoặc staging không public.
-4. Kiểm tra định dạng, checksum, malware và quyền nghiệp vụ.
-5. Chuyển hoặc promote sang vùng chính thức.
-6. Ghi metadata vào database theo transaction phù hợp.
-7. Xóa file tạm và dọn bản staging khi thành công hoặc thất bại.
+1. Receive the multipart part and verify actual size.
+2. Generate a server-controlled storage key.
+3. Write to a non-public quarantine or staging area.
+4. Validate file format, checksum, malware scan, and business permissions.
+5. Move or promote to permanent storage.
+6. Persist metadata to the database in an appropriate transaction.
+7. Delete temp files and clean up staging artifacts on success or failure.
 
-Không nên ghi metadata trạng thái “AVAILABLE” trước khi object đã được lưu hoàn chỉnh. Nếu storage và database không cùng một transaction, cần thiết kế trạng thái trung gian, retry hoặc reconciliation để xử lý trường hợp một bên thành công còn bên kia thất bại.
+Never mark database metadata as `AVAILABLE` before the object is durably stored. If storage and database updates span separate systems, use intermediate states, retries, or reconciliation jobs to handle partial failures.
 
-Đối với object storage, có thể cân nhắc upload trực tiếp bằng signed URL nếu kiến trúc cho phép. Cách này giảm tải băng thông và disk tạm trên Tomcat, nhưng cần giới hạn kích thước, content type, thời hạn URL, quyền ghi và xác minh object sau upload.
+For object storage, consider direct uploads via pre-signed URLs when the architecture permits. This offloads bandwidth and temp disk from Tomcat, though you must still constrain size, content type, URL expiration, write permissions, and post-upload verification.
 
-## 12. Cleanup và vòng đời file tạm
+## 12. Cleanup and Temporary File Lifecycle
 
-Servlet container quản lý các file tạm tạo ra trong quá trình multipart parsing và có trách nhiệm dọn dẹp theo vòng đời request/part. Ứng dụng không nên giả định file tạm sẽ tồn tại sau khi request hoàn tất hoặc sau khi gọi cleanup.
+The Servlet container manages temporary files created during multipart parsing and cleans them up per the request/part lifecycle. Applications must never assume temporary files outlive the request or explicit cleanup.
 
-Các lưu ý:
+Guidelines:
 
-- Nếu dùng `Part.getInputStream()`, đóng stream sau khi đọc.
-- Nếu dùng `Part.write()`, kiểm tra đường dẫn và semantics của container; không coi file tạm là storage bền vững.
-- Với Spring `MultipartFile`, không giữ tham chiếu hoặc đường dẫn tạm để xử lý sau request nếu framework/container có thể cleanup khi request kết thúc.
-- Nếu cần xử lý nền, hãy chuyển file sang storage bền vững trước, sau đó gửi storage key cho worker.
-- Có job dọn file mồ côi ở vùng staging/quarantine với tiêu chí tuổi, trạng thái và quyền rõ ràng.
-- Không xóa đệ quy thư mục temp của Tomcat khi instance đang chạy.
+- When using `Part.getInputStream()`, close the stream promptly after reading.
+- When using `Part.write()`, verify target path semantics; never treat temp storage as durable storage.
+- With Spring `MultipartFile`, do not retain temp file references or paths for post-request background jobs if the container/framework deletes temp files when the request ends.
+- For asynchronous background processing, copy the file to durable storage first, then pass the storage key to the worker.
+- Run scheduled cleanup for orphan files in staging/quarantine using clear age, state, and ownership rules.
+- Never recursively wipe Tomcat's temp directory while the instance is running.
 
-Nếu tiến trình bị kill, máy mất điện hoặc filesystem lỗi, file tạm có thể không được dọn như đường đi bình thường. Cần giám sát dung lượng và có quy trình dọn orphan file an toàn, tránh xóa file đang được request khác sử dụng.
+If the JVM is killed, power fails, or a filesystem errors out, normal cleanup can be skipped. Monitor disk usage and run safe orphan-cleanup jobs that avoid deleting files still used by active requests.
 
-## 13. Upload lớn và xử lý streaming
+## 13. Large Uploads and Streaming
 
-Với file lớn, tránh đọc toàn bộ nội dung vào heap bằng `getBytes()` hoặc copy nhiều lần giữa các mảng byte. Dùng stream hoặc cơ chế upload trực tiếp tới storage để giảm áp lực heap.
+For large files, avoid loading the entire payload onto the heap via `getBytes()` or repeatedly copying byte arrays. Use streaming or direct-to-storage uploads to reduce heap pressure.
 
-Tuy nhiên, streaming ở controller không có nghĩa toàn bộ đường đi đều streaming. Multipart parser có thể đã buffer hoặc ghi part ra file tạm trước khi controller nhận được `MultipartFile`/`Part`. Proxy cũng có thể buffer request. Hãy kiểm tra behavior của từng tầng.
+However, streaming in a controller does not guarantee the entire pipeline streams without buffering. The multipart parser may buffer or spool parts to temp files before the controller sees `MultipartFile`/`Part`, and proxies may also buffer requests. Verify behavior at every tier.
 
-Với upload rất lớn hoặc kéo dài:
+For very large or long-running uploads:
 
-- Đặt request timeout và idle timeout phù hợp.
-- Có thể dùng chunked/resumable upload với upload ID và checksum từng chunk.
-- Lưu trạng thái upload ngoài JVM để có thể tiếp tục sau restart.
-- Giới hạn tổng dung lượng, số chunk, thời gian sống upload session và số upload đồng thời.
-- Chỉ ghép chunk sau khi xác minh thứ tự, checksum và quyền sở hữu upload ID.
-- Thiết kế xử lý client disconnect và cleanup các chunk chưa hoàn tất.
+- Configure appropriate request and idle timeouts.
+- Consider chunked/resumable uploads with an upload ID and per-chunk checksums.
+- Persist upload state outside the JVM so uploads survive restarts.
+- Limit total size, chunk counts, upload session TTLs, and concurrent uploads.
+- Assemble chunks only after verifying sequence order, checksums, and ownership of the upload ID.
+- Handle client disconnects and clean up abandoned chunks.
 
-## 14. Tính toán và lựa chọn giới hạn
+## 14. Calculating and Selecting Limits
 
-Giới hạn cần được chọn từ yêu cầu nghiệp vụ và ngân sách tài nguyên. Một ví dụ thiết kế:
+Base limits on business requirements and resource budgets. Example design:
 
-| Yêu cầu | Giá trị minh họa |
+| Requirement | Illustrative value |
 |---|---:|
-| Kích thước tối đa một file | 20 MiB |
-| Số file tối đa trong một request | 3 |
-| Tổng request tối đa | 65 MiB |
-| Threshold lưu tạm | 1 MiB |
-| Số upload đồng thời mục tiêu | 10 |
-| Dung lượng temp tối thiểu theo file tối đa | khoảng 650 MiB cộng headroom |
+| Max single file size | 20 MiB |
+| Max files per request | 3 |
+| Max total request size | 65 MiB |
+| Temp spill threshold | 1 MiB |
+| Target concurrent uploads | 10 |
+| Minimum temp disk for max-sized uploads | ~650 MiB plus headroom |
 
-Tổng request 65 MiB cho phép khoảng 60 MiB dữ liệu file cộng phần metadata và multipart overhead. Dung lượng temp ước tính giả định mỗi request đồng thời có thể đạt giới hạn; cần thêm headroom cho file staging, upload chậm và cleanup trễ.
+A 65 MiB total request limit leaves room for ~60 MiB of files plus metadata and multipart overhead. The temp disk estimate assumes all concurrent uploads hit the limit simultaneously; add headroom for staging copies, slow uploads, and delayed cleanup.
 
-Các giới hạn phải tương thích:
+Limits across tiers must align:
 
 \[
 ProxyLimit \ge ServletMaxRequestSize
 \]
 
-Điều này thường giúp tầng ứng dụng nhận được request hợp lệ theo chính sách đã thiết kế, nhưng proxy vẫn nên có giới hạn riêng để bảo vệ hạ tầng. Connector `maxPostSize` phải đủ cho cách Tomcat parse form/multipart parameters theo phiên bản và nhu cầu, song không được dùng thay cho Servlet max request size. Storage quota phải đủ cho dữ liệu được giữ sau upload và thời gian lưu theo nghiệp vụ.
+This ensures valid requests reach the application per policy while the proxy still protects infrastructure with its own cap. Connector `maxPostSize` must accommodate Tomcat's parameter parsing needs for your version, without acting as a substitute for Servlet `maxRequestSize`. Storage quotas must cover retained uploads over your business retention window.
 
-Không nên đặt mọi giới hạn thành “unlimited”. Một request multipart có thể chứa hàng nghìn part nhỏ, header lớn hoặc file lớn gây tiêu tốn CPU, memory, disk và thời gian xử lý ngay cả khi không vượt một giới hạn đơn lẻ.
+Never set every limit to "unlimited". A multipart request can pack thousands of tiny parts, huge part headers, or massive payloads that exhaust CPU, memory, disk, or threads without tripping a single unconfigured threshold.
 
-## 15. Giám sát và xử lý sự cố upload
+## 15. Monitoring and Troubleshooting Uploads
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Upload request count | Số request upload theo endpoint và tenant |
-| Upload bytes | Lượng dữ liệu nhận theo thời gian |
-| Rejected upload count | Số request bị từ chối do vượt giới hạn hoặc validation |
-| Upload duration | Thời gian nhận, parse, scan và chuyển storage |
-| Temp directory usage | Dung lượng và inode đang sử dụng |
-| Temp file age/count | File tạm tồn tại lâu hoặc tăng bất thường |
-| Storage failure rate | Lỗi ghi object/filesystem/database metadata |
-| Concurrent uploads | Số upload đồng thời và áp lực lên thread/disk/network |
+| Upload request count | Number of upload requests by endpoint and tenant |
+| Upload bytes | Total uploaded bytes over time |
+| Rejected upload count | Requests rejected due to limits or validation failures |
+| Upload duration | Time spent receiving, parsing, scanning, and storing |
+| Temp directory usage | Disk bytes and inode utilization |
+| Temp file age/count | Aged temp files or abnormal file accumulation |
+| Storage failure rate | Failures writing to object store, filesystem, or metadata DB |
+| Concurrent uploads | Active uploads and pressure on threads/disk/network |
 
-Không ghi filename, token, nội dung file hoặc thông tin cá nhân nhạy cảm vào metric label. Dùng correlation ID để liên kết log giữa proxy, Tomcat và ứng dụng.
+Never put filenames, tokens, file contents, or personal data in metric labels. Use correlation IDs to link logs across proxy, Tomcat, and application.
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Client nhận HTTP 413 trước khi vào ứng dụng | Proxy/gateway body limit | Kiểm tra access/error log của proxy và route policy |
-| Upload bị từ chối khi gọi `getPart()` | `maxFileSize`, `maxRequestSize` hoặc giới hạn Tomcat multipart | Kiểm tra Servlet multipart config và Connector |
-| Disk temp đầy | Upload đồng thời cao, file lớn, cleanup trễ hoặc orphan file | Kiểm tra `location`, quota, file age và process đang sử dụng |
-| Heap tăng mạnh khi upload | Threshold cao, dùng `getBytes()`, copy file nhiều lần | Kiểm tra heap, multipart parser và cách đọc stream |
-| File tạm mất sau khi request kết thúc | Ứng dụng giữ đường dẫn tạm để xử lý nền | Chuyển file sang storage bền vững trước khi kết thúc request |
-| Request lỗi sau khi proxy buffer hoàn tất | Proxy đã nhận body nhưng Tomcat/Servlet từ chối | Đối chiếu giới hạn và log của từng tầng |
-| Upload thành công nhưng file không có trong storage | Ghi metadata trước, lỗi khi chuyển object hoặc cleanup sai | Kiểm tra trạng thái giao dịch, storage key và retry/reconciliation |
-| Upload bị treo lâu | Client gửi chậm, proxy timeout, disk I/O hoặc scan chậm | Kiểm tra request duration, network, temp disk và scanner |
+| Client receives HTTP 413 before app runs | Proxy/gateway body limit | Inspect proxy access/error logs and route policy |
+| Upload fails when calling `getPart()` | `maxFileSize`, `maxRequestSize`, or Tomcat multipart limits | Check Servlet multipart config and Connector |
+| Temp disk fills up | High upload concurrency, large files, delayed cleanup, or orphan files | Check `location`, quotas, file ages, and open handles |
+| Heap spikes during upload | High threshold, `getBytes()`, multiple byte copies | Inspect heap, multipart parser, and stream handling |
+| Temp file missing after request completes | Application passed temp path to background worker | Move file to durable storage before ending the request |
+| Request fails after proxy finishes buffering | Proxy accepted body but Tomcat/Servlet rejected it | Compare limits and logs across every tier |
+| Upload succeeds yet file missing from storage | Metadata written early, storage move failed, or wrong cleanup | Check transaction states, storage keys, and reconciliation |
+| Uploads hang for long periods | Slow clients, proxy timeouts, slow disk I/O, or slow virus scan | Inspect request durations, network, temp disk, and scanner |
 
-## 16. Checklist production
+## 16. Production Checklist
 
-- Xác định kích thước tối đa của một file, tổng request và số part.
-- Cấu hình Servlet multipart (`maxFileSize`, `maxRequestSize`, `fileSizeThreshold`, `location`) phù hợp.
-- Cấu hình proxy/gateway body limit và timeout tương thích.
-- Hiểu đúng `maxPostSize` và `maxSwallowSize`; không dùng chúng thay Servlet multipart limit.
-- Kiểm tra các giới hạn part/header được hỗ trợ trong phiên bản Tomcat đang chạy.
-- Đặt temp directory trên filesystem có quota, quyền tối thiểu và monitoring.
-- Không lưu file upload trực tiếp dưới web root.
-- Không tin filename, content type hoặc extension từ client.
-- Dùng storage key do server sinh, validate nội dung và quarantine/scanning khi cần.
-- Không dùng `getBytes()` cho file lớn nếu có thể stream.
-- Chuyển file sang storage bền vững trước khi xử lý nền hoặc kết thúc request.
-- Dọn file tạm và orphan file bằng quy trình an toàn.
-- Kiểm thử upload đúng giới hạn, vượt giới hạn, nhiều file, client disconnect và disk full.
-- Theo dõi dung lượng temp, upload duration, reject rate và lỗi storage.
+- Define maximum single-file size, total request size, and part counts.
+- Configure Servlet multipart settings (`maxFileSize`, `maxRequestSize`, `fileSizeThreshold`, `location`).
+- Align reverse proxy/gateway body limits and timeouts.
+- Understand `maxPostSize` and `maxSwallowSize`; never treat them as Servlet multipart limits.
+- Verify part/header limits supported by your running Tomcat version.
+- Place the temp directory on a quota-controlled filesystem with least-privilege permissions and monitoring.
+- Never store uploaded files inside the web root.
+- Never trust client-supplied filenames, content types, or extensions.
+- Generate server-side storage keys, validate file contents, and quarantine/scan as required.
+- Stream large files instead of calling `getBytes()`.
+- Move files to permanent storage before background processing or request completion.
+- Clean up temp files and orphan files safely.
+- Test uploads at the limit, over the limit, multi-file uploads, client disconnects, and disk-full failures.
+- Monitor temp disk usage, upload durations, rejection rates, and storage errors.
 
-## 17. Tự kiểm tra kiến thức
+## 17. Knowledge Check
 
-1. Multipart request được chia thành các part như thế nào và mỗi part có thể chứa dữ liệu gì?
-2. Phân biệt `maxFileSize`, `maxRequestSize` và `fileSizeThreshold`.
-3. Vì sao `maxPostSize` không thay thế cho Servlet multipart limits?
-4. `maxSwallowSize` điều khiển hành vi nào khi Tomcat từ chối request?
-5. Vì sao không nên lưu `getSubmittedFileName()` trực tiếp thành đường dẫn trên filesystem?
-6. Nếu upload được xử lý nền sau khi HTTP request kết thúc, cần làm gì với file tạm?
-7. Một request có ba file, mỗi file 20 MiB. Vì sao `maxRequestSize` phải lớn hơn 20 MiB?
-8. Những tầng nào cần kiểm tra khi client nhận HTTP 413?
-9. Vì sao streaming trong controller chưa chắc có nghĩa proxy và multipart parser không buffer file?
-10. Thiết kế cleanup cho file tạm còn sót sau khi Tomcat bị kill đột ngột.
+1. How is a multipart request split into parts, and what data can each part carry?
+2. Distinguish `maxFileSize`, `maxRequestSize`, and `fileSizeThreshold`.
+3. Why does `maxPostSize` not replace Servlet multipart limits?
+4. What behavior does `maxSwallowSize` control when Tomcat rejects a request?
+5. Why should `getSubmittedFileName()` never be used directly as a filesystem storage path?
+6. If an upload is processed asynchronously after the HTTP request finishes, what must happen to the temporary file?
+7. A request carries three files of 20 MiB each. Why must `maxRequestSize` be larger than 20 MiB?
+8. Which layers should be checked when a client receives HTTP 413?
+9. Why does streaming inside a controller not guarantee the proxy and multipart parser are not buffering the file?
+10. Design a safe cleanup strategy for temp files left behind if Tomcat is killed unexpectedly.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Multipart upload đi qua proxy, Tomcat Connector, Servlet multipart parser và logic ứng dụng. `maxFileSize`, `maxRequestSize` và `fileSizeThreshold` điều khiển cách Servlet xử lý file và request; `location` xác định vùng lưu tạm. Các giới hạn của proxy, Connector và storage có vai trò riêng, vì vậy cần cấu hình nhất quán và hiểu đúng ý nghĩa của `maxPostSize` cùng `maxSwallowSize`. Trong production, hãy bảo vệ temp directory, kiểm tra nội dung và tên file, chuyển dữ liệu sang storage bền vững trước khi xử lý nền, cleanup mọi tài nguyên và giám sát dung lượng để upload lớn không làm cạn heap hoặc filesystem của Tomcat.
+Multipart uploads flow through the proxy, Tomcat Connector, Servlet multipart parser, and application code. `maxFileSize`, `maxRequestSize`, and `fileSizeThreshold` govern how the Servlet processes files and requests, while `location` defines temporary storage. Proxy, Connector, and storage limits each protect distinct layers, so configure them consistently and understand the exact roles of `maxPostSize` and `maxSwallowSize`. In production, secure temp directories, validate filenames and contents, move data to permanent storage before background work, clean up all resources, and monitor disk usage so large uploads never exhaust Tomcat's heap or filesystem.

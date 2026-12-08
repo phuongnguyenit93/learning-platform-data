@@ -1,33 +1,33 @@
-# Lỗi và phục hồi
+# Errors and Recovery
 
-## Xử lý ngay hoặc trì hoãn lỗi khi phối hợp nhiều nguồn
+## Failing Fast or Delaying Errors When Coordinating Multiple Sources
 
-Một pipeline reactive thường phối hợp dữ liệu từ nhiều nguồn: gọi nhiều dịch vụ, đọc nhiều phân vùng, xử lý một danh sách sự kiện hoặc thực hiện nhiều tác vụ độc lập cùng lúc. Khi một nguồn phát lỗi, ứng dụng cần quyết định điều gì xảy ra với những nguồn còn lại. Pipeline nên dừng ngay để báo lỗi, hay tiếp tục thu thập các kết quả có thể nhận được rồi mới báo lỗi?
+A reactive pipeline often coordinates data from multiple sources: calling several services, reading multiple partitions, processing a list of events, or executing multiple independent tasks concurrently. When one source emits an error, the application must decide what happens to the remaining sources. Should the pipeline stop immediately to report the failure, or continue collecting whatever results are available before reporting the error?
 
-Project Reactor hỗ trợ cả hai cách. Các toán tử như **merge** và **flatMap** thường xử lý lỗi ngay (fail-fast): một lỗi được truyền xuống downstream và các nhánh còn hoạt động bị hủy. Những biến thể như **mergeDelayError** và **flatMapDelayError** trì hoãn việc truyền lỗi đến khi các nguồn hoặc nhánh liên quan kết thúc. Với các tác vụ chỉ quan tâm tín hiệu hoàn tất, **Mono.when** và **Mono.whenDelayError** cung cấp lựa chọn tương ứng.
+Project Reactor supports both approaches. Operators such as **merge** and **flatMap** normally fail fast: an error propagates downstream and active branches are cancelled. Variants like **mergeDelayError** and **flatMapDelayError** defer error propagation until related sources or branches finish. For tasks where only completion signals matter, **Mono.when** and **Mono.whenDelayError** provide the corresponding choices.
 
-Trì hoãn lỗi không có nghĩa là phục hồi thành công. Nó thay đổi thời điểm lỗi được chuyển đến subscriber để các nhánh khác có cơ hội hoàn tất. Subscriber cuối cùng vẫn nhận lỗi nếu có nguồn thất bại và không có bước phục hồi phía sau.
+Delaying errors does not mean recovering successfully. It changes when the error is delivered to the subscriber so other branches have a chance to finish. The final subscriber still receives an error if any source failed and no recovery step follows.
 
-### 1. Bài toán khi phối hợp nhiều nguồn
+### 1. The Problem When Coordinating Multiple Sources
 
-Giả sử một màn hình tổng hợp trạng thái đơn hàng từ ba dịch vụ độc lập:
+Suppose a screen aggregates order status from three independent services:
 
-- Dịch vụ thanh toán trả về trạng thái giao dịch.
-- Dịch vụ vận chuyển trả về trạng thái giao hàng.
-- Dịch vụ kho trả về tình trạng chuẩn bị hàng.
+- The payment service returns transaction status.
+- The shipping service returns delivery status.
+- The inventory service returns stock preparation status.
 
-Nếu dịch vụ thanh toán gặp lỗi ngay lập tức, có hai chính sách có thể chọn:
+If the payment service fails immediately, two policies are possible:
 
-1. **Fail-fast:** dừng pipeline, hủy các yêu cầu còn lại và báo lỗi ngay khi nhận được lỗi đầu tiên.
-2. **Delay error:** tiếp tục nhận kết quả từ các nguồn còn lại; khi tất cả nguồn đã kết thúc, mới chuyển lỗi xuống downstream.
+1. **Fail-fast:** stop the pipeline, cancel remaining requests, and report the error as soon as the first failure arrives.
+2. **Delay error:** keep receiving results from remaining sources; once all sources finish, forward the error downstream.
 
-Fail-fast phù hợp khi kết quả tổng hợp không còn hữu ích nếu thiếu một nguồn, hoặc cần giải phóng tài nguyên nhanh. Delay error phù hợp khi các kết quả thành phần vẫn có giá trị chẩn đoán hoặc cần thu thập đầy đủ trước khi quyết định bước tiếp theo.
+Fail-fast fits when an aggregated result becomes useless if one source is missing, or when resources must be freed quickly. Delay error fits when partial component results still carry diagnostic value or all responses should be gathered before deciding the next step.
 
-Hai chính sách không thay thế yêu cầu thiết kế nghiệp vụ. Nếu màn hình có thể hiển thị trạng thái một phần, có thể chuyển lỗi riêng của từng nguồn thành một kết quả trạng thái lỗi thay vì để cả pipeline thất bại. Nếu kết quả phải đầy đủ và nhất quán, trì hoãn lỗi có thể giúp thu thập đủ phản hồi trước khi báo thất bại.
+Neither policy replaces business-level design requirements. If the screen can display partial status, turn each source's individual error into a failure-status value instead of failing the entire pipeline. If the result must be complete and consistent, delaying errors can help gather full responses before reporting failure.
 
-### 2. Xử lý lỗi ngay với merge
+### 2. Fail-Fast Error Handling with `merge`
 
-**Flux.merge** hợp nhất tín hiệu từ nhiều Publisher và mặc định truyền lỗi ngay khi một nguồn phát **onError**. Các nguồn còn hoạt động bị hủy khi lỗi được truyền xuống downstream.
+**Flux.merge** combines signals from multiple Publishers and by default propagates errors immediately when any source emits **onError**. Remaining active sources are cancelled when the error propagates downstream.
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -40,13 +40,13 @@ Flux<DashboardEvent> dashboard =
     );
 ~~~
 
-Nếu **paymentClient.events()** phát lỗi, **dashboard** kết thúc bằng lỗi. Reactor hủy các subscription của các nguồn còn lại theo ngữ nghĩa fail-fast. Điều này giúp pipeline không tiếp tục tiêu thụ dữ liệu mà downstream đã không còn nhận.
+If **paymentClient.events()** emits an error, **dashboard** terminates with an error. Reactor cancels subscriptions to the remaining sources under fail-fast semantics. This prevents the pipeline from continuing to consume data downstream can no longer receive.
 
-Hủy subscription không phải là rollback. Nếu một dịch vụ khác đã hoàn tất thao tác ghi dữ liệu hoặc gửi thông báo trước khi lỗi được truyền đến, side effect đó vẫn có thể đã xảy ra. Cancellation chỉ yêu cầu các nguồn còn hoạt động ngừng tiếp tục phát; nó không thể tự đảo ngược công việc đã hoàn thành ở hệ thống bên ngoài.
+Cancelling a subscription is not a rollback. If another service already finished writing data or sending a notification before the error propagated, that side effect may still have occurred. Cancellation only asks active sources to stop emitting further; it cannot undo already-completed work in external systems.
 
-### 3. Trì hoãn lỗi với mergeDelayError
+### 3. Delaying Errors with `mergeDelayError`
 
-**Flux.mergeDelayError** vẫn hợp nhất các nguồn, nhưng hoãn việc phát lỗi cho downstream cho đến khi các nguồn liên quan đã kết thúc. Trong thời gian đó, phần tử từ những nguồn còn hoạt động vẫn có thể được phát:
+**Flux.mergeDelayError** still merges the sources, but defers emitting the error downstream until related sources have finished. Meanwhile, elements from still-active sources can continue to be emitted:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -60,24 +60,24 @@ Flux<DashboardEvent> dashboard =
     );
 ~~~
 
-Tham số **32** là prefetch được dùng trong cơ chế hợp nhất. Khi một nguồn lỗi, Reactor ghi nhận lỗi và tiếp tục xử lý những nguồn còn lại. Sau khi tất cả nguồn kết thúc, downstream nhận lỗi. Nếu chỉ có một nguồn lỗi, lỗi đó được chuyển xuống; nếu nhiều nguồn lỗi, Reactor có thể tổng hợp các lỗi thành một lỗi tổng hợp.
+The parameter **32** is the prefetch used in the merge mechanism. When a source fails, Reactor records the error and keeps processing remaining sources. After all sources finish, downstream receives the error. If only one source failed, that error is forwarded; if multiple sources failed, Reactor can combine them into a composite error.
 
-Điều này có nghĩa subscriber có thể nhận một số phần tử từ các nguồn khác sau khi lỗi đầu tiên đã xảy ra upstream. Tuy nhiên, pipeline vẫn kết thúc bằng lỗi sau khi các nguồn hoàn tất. Nếu downstream chỉ cần kết quả thành công, nó sẽ không nhận được tín hiệu **onComplete** trong trường hợp có lỗi chưa được phục hồi.
+This means the subscriber can receive items from other sources after the first upstream failure occurred. Still, the pipeline terminates with an error once all sources finish. If downstream only expects a successful outcome, it will not receive **onComplete** when an unrecovered error occurred.
 
-### 4. Khi nào delay error có ích?
+### 4. When Is Delay Error Useful?
 
-Delay error hữu ích khi cần cho các nguồn độc lập có cơ hội hoàn thành:
+Delay error is useful when independent sources should be given a chance to complete:
 
-- Thu thập nhiều kết quả kiểm tra trước khi tạo báo cáo lỗi.
-- Gửi nhiều lệnh ghi độc lập và chờ tất cả hoàn tất để biết tác vụ nào thất bại.
-- Hợp nhất các luồng sự kiện mà một nguồn lỗi không nên làm mất ngay những dữ liệu cuối cùng từ nguồn khác.
-- Thực hiện nhiều bước dọn dẹp hoặc tác vụ kết thúc mà cần ghi nhận lỗi từ nhiều nhánh.
+- Gathering multiple validation/check results before generating a failure report.
+- Sending multiple independent write commands and waiting for all to finish to know which tasks failed.
+- Merging event streams where one source failing should not immediately drop final data from another source.
+- Running multiple cleanup or finalization tasks where failures from multiple branches should be recorded.
 
-Không nên trì hoãn lỗi nếu các nhánh còn lại tiêu thụ tài nguyên lớn, kết quả của chúng không còn giá trị hoặc hệ thống cần dừng càng sớm càng tốt. Cũng cần tránh delay error trên một nguồn không có giới hạn thời gian và có thể không bao giờ kết thúc; khi đó lỗi đã ghi nhận có thể không bao giờ được chuyển đến downstream.
+Do not delay errors if remaining branches consume heavy resources, their results become worthless, or the system must halt as early as possible. Also avoid delay error on unbounded sources that may never finish; otherwise recorded errors may never reach downstream.
 
-### 5. flatMap và flatMapDelayError
+### 5. `flatMap` and `flatMapDelayError`
 
-Khi mỗi phần tử nguồn tạo ra một Publisher con, **flatMap** mặc định áp dụng chính sách fail-fast. Nếu một Publisher con lỗi, pipeline có thể hủy các nhánh con còn lại và truyền lỗi xuống:
+When each source item produces an inner Publisher, **flatMap** defaults to fail-fast. If one inner Publisher errors, the pipeline can cancel remaining inner branches and propagate the error:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -88,7 +88,7 @@ Flux<OrderDetails> details =
     );
 ~~~
 
-Nếu muốn các Publisher con đang hoạt động tiếp tục trước khi báo lỗi, dùng **flatMapDelayError**:
+To let active inner Publishers finish before reporting errors, use **flatMapDelayError**:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -101,20 +101,20 @@ Flux<OrderDetails> details =
     );
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **8** là concurrency tối đa của các Publisher con được đăng ký đồng thời.
-- **16** là prefetch được dùng cho mỗi Publisher con.
+- **8** is the maximum concurrency of concurrently subscribed inner Publishers.
+- **16** is the prefetch used for each inner Publisher.
 
-Nếu một yêu cầu tra cứu lỗi, toán tử ghi nhận lỗi và vẫn cho các nhánh đang hoạt động khác phát kết quả. Lỗi được chuyển xuống sau khi các nhánh liên quan hoàn tất. Concurrency và prefetch vẫn cần được giới hạn theo khả năng của dịch vụ ngoài và ngân sách bộ nhớ.
+If one lookup fails, the operator records the error and lets other active branches emit results. The error is forwarded after related branches finish. Concurrency and prefetch still need bounds matching external service capacity and memory budgets.
 
-Delay error không bảo đảm mọi phần tử nguồn sẽ được xử lý trong mọi tình huống. Nếu nguồn ngoài cũng lỗi, nó không thể phát thêm phần tử để tạo nhánh mới. Toán tử trì hoãn lỗi của các nhánh con không biến một nguồn đầu vào đã kết thúc do lỗi thành nguồn tiếp tục phát dữ liệu.
+Delay error does not guarantee every source element will be processed in all cases. If the outer source itself fails, it cannot emit further elements to spawn new branches. An operator that delays inner branch errors does not turn an error-terminated outer input source into a continuing stream.
 
-### 6. Xử lý lỗi ở từng nhánh trước khi hợp nhất
+### 6. Handling Errors Per Branch Before Merging
 
-Fail-fast hoặc delay error là chính sách ở cấp phối hợp. Một lựa chọn khác là xử lý lỗi ngay trong Publisher con để lỗi của một nguồn được chuyển thành kết quả nghiệp vụ, rồi các nhánh còn lại tiếp tục như bình thường.
+Fail-fast and delay error are coordination-level policies. Another option is handling errors right inside the inner Publisher so one source's failure becomes a business result, letting other branches finish normally.
 
-Ví dụ, nếu không tìm thấy chi tiết của một đơn hàng thì có thể bỏ qua đơn đó:
+For example, if an order's details are not found, you can skip that order:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -126,7 +126,7 @@ Flux<OrderDetails> details =
             .onErrorResume(
                 OrderNotFoundException.class,
                 error -> {
-                    log.info("Bỏ qua đơn hàng không tồn tại: {}", id);
+                    log.info("Skipping missing order: {}", id);
                     return Mono.empty();
                 }
             ),
@@ -134,9 +134,9 @@ Flux<OrderDetails> details =
     );
 ~~~
 
-Lỗi **OrderNotFoundException** được xử lý bên trong nhánh của đơn hàng tương ứng. Nhánh đó hoàn tất rỗng; các nhánh khác tiếp tục. Nếu lỗi thuộc loại khác, nó vẫn truyền ra ngoài và có thể khiến **flatMap** kết thúc theo chính sách fail-fast mặc định.
+**OrderNotFoundException** is handled inside that order's branch. That branch completes empty; other branches continue. Errors of other types still escape outward and can cause **flatMap** to terminate under its default fail-fast policy.
 
-Nếu muốn giữ thông tin thất bại thay vì bỏ qua, hãy chuyển mỗi nhánh thành một kiểu kết quả biểu diễn cả thành công và lỗi:
+If you want to preserve failure details rather than skipping, map each branch into a result type representing both success and failure:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -159,13 +159,13 @@ Flux<LookupResult> results =
     );
 ~~~
 
-Ở đây, lỗi được chuyển thành dữ liệu. Luồng ngoài có thể hoàn tất bình thường sau khi mọi nhánh kết thúc, nhưng consumer vẫn biết đơn hàng nào thất bại. Cách này khác với delay error: lỗi không còn là terminal signal của toàn bộ pipeline, vì nó đã được chuyển thành một phần tử kết quả.
+Here, errors are converted into data. The outer stream can complete normally after all branches finish, while the consumer still knows which orders failed. This differs from delay error: the error is no longer a terminal signal for the entire pipeline, because it has been turned into a result element.
 
-Chỉ chuyển lỗi thành dữ liệu khi kiểu kết quả thể hiện rõ trạng thái thất bại và consumer có chính sách xử lý. Nếu âm thầm dùng **onErrorResume** để trả về danh sách rỗng, lỗi nghiêm trọng có thể bị che khuất và ứng dụng báo thành công dù dữ liệu không đầy đủ.
+Only convert errors into data when the result type explicitly models failure and the consumer has a policy to handle it. Silently using **onErrorResume** to return an empty list can hide critical failures and make the application report success despite incomplete data.
 
-### 7. Phối hợp các tác vụ chỉ cần hoàn tất với whenDelayError
+### 7. Coordinating Completion-Only Tasks with `whenDelayError`
 
-Đôi khi các Publisher không phát giá trị cần hợp nhất; ứng dụng chỉ cần biết tất cả tác vụ đã hoàn tất hay có tác vụ nào thất bại. **Mono.when** kết hợp các Publisher theo kiểu này và mặc định truyền lỗi ngay. **Mono.whenDelayError** trì hoãn lỗi đến khi các Publisher đã kết thúc:
+Sometimes Publishers emit no values to merge; the application only needs to know whether all tasks finished or any failed. **Mono.when** combines Publishers this way and fails fast by default. **Mono.whenDelayError** delays errors until all Publishers finish:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -178,9 +178,9 @@ Mono<Void> completion =
     );
 ~~~
 
-Các tác vụ được đăng ký để chạy cùng nhau. Nếu ghi audit thất bại, Reactor vẫn chờ các tác vụ gửi thông báo và ghi metric kết thúc. Sau đó, **completion** mới phát completion hoặc lỗi tổng hợp nếu có lỗi.
+Tasks are subscribed to run together. If audit writing fails, Reactor still waits for notification sending and metrics recording to finish. Afterward, **completion** emits completion or a composite error if failures occurred.
 
-So sánh với **Mono.when**:
+Compare with **Mono.when**:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -198,15 +198,15 @@ Mono<Void> waitForAll =
     );
 ~~~
 
-**when** phù hợp khi một lỗi khiến các tác vụ còn lại không cần tiếp tục. **whenDelayError** phù hợp khi muốn chờ các tác vụ độc lập kết thúc để thu thập kết quả lỗi đầy đủ hơn. Cả hai đều không tạo một giao dịch phân tán và không rollback side effect đã hoàn thành.
+**when** fits when one failure renders remaining tasks unnecessary. **whenDelayError** fits when you want independent tasks to finish so more complete error details can be gathered. Neither creates a distributed transaction or rolls back already-completed side effects.
 
-### 8. Nhiều lỗi được báo cáo như thế nào?
+### 8. How Are Multiple Errors Reported?
 
-Nếu nhiều nguồn cùng lỗi trong một phép phối hợp delay error, Reactor có thể gói các lỗi thành một lỗi tổng hợp. Vì vậy, không nên giả định downstream luôn nhận đúng một exception gốc hoặc chỉ cần kiểm tra một message.
+When multiple sources fail in a delay-error coordination, Reactor can package them into a composite exception. Therefore, never assume downstream always receives a single original exception or only needs to check one message.
 
-Ở tầng ứng dụng, nên ghi log lỗi tại nhánh có đủ ngữ cảnh như ID đơn hàng, tên dịch vụ hoặc correlation ID. Lỗi tổng hợp ở downstream cho biết phép phối hợp thất bại; log tại từng nhánh giúp xác định nguồn nào đã gây ra lỗi.
+At the application level, log errors inside the branch that holds full context such as order ID, service name, or correlation ID. The composite error downstream shows that coordination failed; per-branch logs identify which source caused which failure.
 
-Ví dụ:
+Example:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -214,15 +214,15 @@ import reactor.core.publisher.Flux;
 Flux<Result> results =
     Flux.mergeDelayError(16, sourceA, sourceB)
         .doOnError(error ->
-            log.error("Các nguồn phối hợp đã kết thúc với lỗi", error)
+            log.error("Coordinated sources terminated with error", error)
         );
 ~~~
 
-Nếu cần phân tích từng lỗi thành phần, hãy dùng tiện ích xử lý exception của Reactor phù hợp với phiên bản thư viện đang dùng để tách các lỗi đã tổng hợp. Tránh phụ thuộc vào cách định dạng message của lỗi tổng hợp; cấu trúc exception và danh sách lỗi thành phần mới là dữ liệu cần kiểm tra.
+If you need to inspect individual constituent failures, use Reactor's exception utilities appropriate for your library version to unwrap aggregated errors. Avoid relying on formatted message strings of composite errors; inspect the exception structure and list of constituent exceptions instead.
 
-### 9. Retry ở trong nhánh hay sau phép hợp nhất?
+### 9. Retry Inside a Branch or After Merging?
 
-Vị trí đặt retry thay đổi phạm vi thực thi lại:
+Retry placement changes the re-execution scope:
 
 ~~~java
 import java.time.Duration;
@@ -238,9 +238,9 @@ Flux<OrderDetails> retryEachOrder =
     );
 ~~~
 
-Trong ví dụ này, mỗi Publisher con tự thử lại tối đa hai lần theo chính sách backoff. Lỗi chỉ thoát khỏi nhánh nếu các lần thử đều thất bại. Các nhánh khác vẫn được xử lý theo chính sách của **flatMap**.
+In this example, each inner Publisher retries up to twice under a backoff policy. An error escapes the branch only if all attempts fail. Other branches continue under **flatMap**'s policy.
 
-Nếu đặt retry sau phép hợp nhất:
+If retry is placed after the merge:
 
 ~~~java
 Flux<OrderDetails> retryWholePipeline =
@@ -248,15 +248,15 @@ Flux<OrderDetails> retryWholePipeline =
         .retryWhen(Retry.backoff(2, Duration.ofMillis(100)));
 ~~~
 
-Khi lỗi thoát khỏi **flatMap**, retry downstream có thể đăng ký lại toàn bộ pipeline upstream. Những yêu cầu đã thành công trước đó có thể được thực hiện lại. Điều này có thể lặp truy vấn, ghi dữ liệu hoặc side effect của các nhánh đã hoàn tất.
+When an error escapes **flatMap**, downstream retry can resubscribe to the entire upstream pipeline. Requests that already succeeded earlier may execute again. This can repeat queries, data writes, or side effects from already-completed branches.
 
-Hãy đặt retry ở phạm vi nhỏ nhất có thể phục hồi độc lập. Với thao tác ghi hoặc gửi yêu cầu có tác dụng phụ, cần bảo đảm tính idempotent hoặc dùng khóa idempotency ổn định. Retry không phải là cơ chế rollback và cũng không thay thế việc xử lý lỗi cuối cùng.
+Place retry at the smallest scope capable of recovering independently. For writes or side-effecting calls, guarantee idempotency or use stable idempotency keys. Retry is neither a rollback mechanism nor a substitute for final error handling.
 
-### 10. Delay error và nguồn không bao giờ kết thúc
+### 10. Delay Error and Never-Ending Sources
 
-Một rủi ro của chính sách trì hoãn lỗi là lỗi chỉ được chuyển xuống khi các nguồn liên quan kết thúc. Nếu một nguồn là **Flux.never()**, hoặc một kết nối sự kiện có thể mở vô thời hạn, lỗi từ nguồn khác có thể bị giữ lại mãi.
+A risk of delaying errors is that errors are only emitted downstream once related sources finish. If one source is **Flux.never()**, or an event connection that stays open indefinitely, errors from other sources may be held back forever.
 
-Ví dụ:
+Example:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -269,7 +269,7 @@ Flux<Integer> combined =
     );
 ~~~
 
-Nguồn thứ nhất lỗi ngay, nhưng nguồn thứ hai không phát tín hiệu kết thúc. Vì vậy, downstream không nhận được lỗi tổng hợp trong thời gian hữu hạn. Trong ứng dụng thực tế, hãy đặt timeout hoặc chính sách đóng nguồn cho các nhánh có thời gian sống không xác định.
+The first source fails immediately, yet the second never emits a terminal signal. Consequently, downstream never receives the aggregated error within finite time. In real applications, place timeouts or shutdown policies on branches with unbounded lifetimes.
 
 ~~~java
 import java.time.Duration;
@@ -281,19 +281,19 @@ Flux<Event> boundedSource =
         .timeout(Duration.ofSeconds(30));
 ~~~
 
-Timeout biến việc không có tín hiệu trong thời gian quy định thành lỗi. Khi dùng cùng delay error, timeout giúp nguồn cuối cùng cũng kết thúc, để lỗi được chuyển xuống. Cần chọn timeout phù hợp với đặc tính nguồn; một luồng sự kiện bình thường có thể im lặng lâu mà không phải là lỗi.
+Timeout turns prolonged silence into an error. Used alongside delay error, timeout ensures the source eventually terminates so recorded errors propagate downstream. Pick timeouts suited to source characteristics; a normal event stream may legitimately stay silent for long intervals without failing.
 
-### 11. Backpressure và cancellation vẫn có hiệu lực
+### 11. Backpressure and Cancellation Remain Active
 
-Delay error không vô hiệu hóa backpressure. Downstream vẫn điều khiển demand; các toán tử phối hợp vẫn quản lý prefetch và hàng đợi theo cấu hình. Nếu downstream chậm, dữ liệu từ các nhánh còn hoạt động có thể phải chờ trong các vùng đệm. Vì vậy, giới hạn concurrency và prefetch vẫn quan trọng.
+Delay error does not disable backpressure. Downstream still controls demand; coordinating operators still manage configured prefetch and queues. If downstream is slow, data from active branches may wait in internal buffers. Thus, bounding concurrency and prefetch remains important.
 
-Cancellation từ downstream cũng vẫn có ý nghĩa. Nếu subscriber không còn cần kết quả và hủy subscription, các nguồn còn hoạt động sẽ nhận yêu cầu hủy theo cấu trúc pipeline. Delay error không buộc Reactor phải tiếp tục tiêu thụ tất cả dữ liệu sau khi subscriber đã hủy.
+Downstream cancellation also still applies. If the subscriber no longer needs results and cancels the subscription, active sources receive cancel requests per pipeline structure. Delay error does not force Reactor to keep consuming all data after the subscriber cancelled.
 
-Với nguồn ngoài không hỗ trợ cancellation đúng cách, adapter cần có chính sách dừng, đóng listener hoặc giải phóng kết nối. Hãy gắn cleanup với vòng đời subscription để tránh giữ tài nguyên sau khi pipeline kết thúc hoặc bị hủy.
+For external sources lacking proper cancellation support, adapters must enforce policies to stop work, close listeners, or release connections. Tie cleanup to subscription lifecycle so resources are not held after pipeline completion or cancellation.
 
-### 12. Kiểm thử fail-fast và delay error bằng StepVerifier
+### 12. Testing Fail-Fast and Delay Error with `StepVerifier`
 
-Kiểm thử nên xác nhận cả phần tử được phát và thời điểm lỗi được chuyển đến downstream. Ví dụ fail-fast:
+Tests should verify both emitted elements and when the error reaches downstream. Fail-fast example:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -313,9 +313,9 @@ StepVerifier.create(failFast)
     .verify();
 ~~~
 
-Với **merge**, lỗi được chuyển xuống ngay; Publisher không bao giờ kết thúc còn lại không giữ pipeline chờ vô hạn.
+With **merge**, the error propagates immediately; the remaining never-ending Publisher does not keep the pipeline waiting forever.
 
-Kiểm thử delay error:
+Testing delay error:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -336,9 +336,9 @@ StepVerifier.create(delayedError)
     .verify();
 ~~~
 
-Nguồn thứ nhất lỗi, nhưng nguồn thứ hai vẫn phát 10 và 20. Sau khi cả hai nguồn kết thúc, StepVerifier nhận lỗi đã được trì hoãn. Kiểm thử này làm rõ rằng delay error vẫn kết thúc bằng lỗi dù các phần tử từ nhánh khác đã được chuyển xuống.
+The first source fails, yet the second still emits `10` and `20`. Once both sources terminate, `StepVerifier` receives the delayed error. This test clarifies that delay error still terminates with an error even though elements from other branches were delivered.
 
-Có thể kiểm tra **flatMapDelayError** tương tự:
+You can test **flatMapDelayError** similarly:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -361,26 +361,26 @@ StepVerifier.create(delayedInnerError)
     .verify();
 ~~~
 
-Hai nhánh thành công phát kết quả, nhánh thứ hai lỗi, và lỗi chỉ được truyền sau khi các nhánh liên quan hoàn tất. Không nên kiểm tra thứ tự hai phần tử nếu pipeline có xử lý đồng thời và thứ tự không phải một phần hợp đồng.
+Two successful branches emit results, the second branch fails, and the error propagates only after related branches finish. Do not assert strict ordering between two elements if the pipeline runs concurrently and order is not part of the contract.
 
-### 13. Chọn chính sách lỗi theo yêu cầu nghiệp vụ
+### 13. Choosing an Error Policy by Business Requirement
 
-| Yêu cầu | Cách tiếp cận phù hợp |
+| Requirement | Suitable Approach |
 | --- | --- |
-| Dừng ngay khi một nguồn thất bại | **merge**, **flatMap**, **Mono.when** |
-| Chờ các nguồn kết thúc rồi mới báo lỗi | **mergeDelayError**, **flatMapDelayError**, **Mono.whenDelayError** |
-| Một nhánh lỗi nhưng các nhánh khác vẫn hoàn tất bình thường | Phục hồi trong Publisher con bằng **onErrorResume** hoặc chuyển lỗi thành kiểu kết quả |
-| Thử lại riêng nguồn có thể phục hồi | Đặt **retryWhen** bên trong nhánh |
-| Chờ nguồn có thể im lặng vô thời hạn | Dùng **timeout** hoặc chính sách đóng nguồn trước khi trì hoãn lỗi |
-| Thu thập nhiều lỗi thành phần | Dùng delay error và ghi log ngữ cảnh tại từng nhánh |
+| Stop immediately when any source fails | **merge**, **flatMap**, **Mono.when** |
+| Wait for sources to finish before reporting error | **mergeDelayError**, **flatMapDelayError**, **Mono.whenDelayError** |
+| One branch fails while others complete normally | Recover inside inner Publisher with **onErrorResume** or map error to result type |
+| Retry only recoverable sources | Place **retryWhen** inside the branch |
+| Wait on a source that may stay silent indefinitely | Apply **timeout** or source-closing policy before delaying errors |
+| Collect multiple constituent errors | Use delay error and log context inside each branch |
 
-Trước khi chọn toán tử, hãy xác định:
+Before picking an operator, determine:
 
-- Kết quả của một nguồn lỗi có làm toàn bộ kết quả mất ý nghĩa không?
-- Các nguồn còn lại có tạo ra dữ liệu hữu ích sau khi một nguồn thất bại không?
-- Có cần ghi nhận tất cả lỗi thành phần hay chỉ cần lỗi đầu tiên?
-- Các nguồn có giới hạn thời gian và hỗ trợ cancellation không?
-- Retry có thể lặp side effect hoặc toàn bộ pipeline không?
-- Có thể chuyển lỗi riêng thành một kết quả nghiệp vụ thay vì làm thất bại toàn bộ luồng không?
+- Does one source failing invalidate the whole combined result?
+- Do remaining sources still produce useful data after one source fails?
+- Do you need to capture all constituent errors or only the first error?
+- Do sources have time limits and cancellation support?
+- Could retries repeat side effects or the whole pipeline?
+- Can an individual failure be converted into a business outcome instead of failing the entire stream?
 
-Trong module REACTIVE_PROGRAMMING, phối hợp nhiều Publisher không chỉ là chọn cách hợp nhất dữ liệu. Chính sách lỗi quyết định nguồn nào tiếp tục chạy, subscriber nhận những phần tử nào trước terminal signal và tài nguyên được giải phóng khi nào. Dùng fail-fast khi cần dừng nhanh; dùng delay error khi cần chờ các nguồn độc lập hoàn tất; và phục hồi tại từng nhánh khi nghiệp vụ có thể biểu diễn thất bại như một kết quả riêng. Những lựa chọn rõ ràng này giúp pipeline **Mono**/**Flux** có hành vi dự đoán được khi nhiều nguồn hoạt động bất đồng bộ.
+In the `REACTIVE_PROGRAMMING` module, coordinating multiple Publishers is more than choosing how to combine data. Error policy decides which sources keep running, which elements the subscriber receives before the terminal signal, and when resources are released. Use fail-fast when quick termination is needed; use delay error when independent sources must finish; and recover per branch when business rules can represent failure as an individual result. These explicit choices keep asynchronous **Mono**/**Flux** pipelines predictable when coordinating multiple sources.

@@ -1,10 +1,10 @@
-# Load balancing phía client và cập nhật danh sách instance với Spring Cloud Alibaba
+# Client-Side Load Balancing and Instance List Updates with Spring Cloud Alibaba
 
-> **Chương:** Microservices với Spring Cloud Alibaba
+> **Chapter:** Microservices with Spring Cloud Alibaba
 > **Module:** `CLOUD_PROVIDERS_ALIBABA`
-> **Bối cảnh:** Xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản/RAM, VPC, ECS, OSS, cơ sở dữ liệu đến ACK, serverless và tích hợp sự kiện; đồng thời thực hành mở rộng an toàn, giám sát và kiểm soát chi phí.
+> **Context:** Build and operate applications on Alibaba Cloud, from accounts/RAM, VPC, ECS, OSS, and databases to ACK, serverless, and event integration, while practicing safe scaling, monitoring, and cost control.
 
-Một nền tảng học tập có `enrollment-service`, `course-service` và `progress-service` chạy Spring Boot trên Alibaba Cloud ACK/ECS. `enrollment-service` cần gọi `course-service` để xác minh khóa học trước khi ghi RDS. Có thể có ba bản chạy `course-service` ở các Pod IP/port khác nhau:
+A learning platform runs `enrollment-service`, `course-service`, and `progress-service` on Spring Boot over Alibaba Cloud ACK/ECS. `enrollment-service` must call `course-service` to verify a course before writing to RDS. Three running instances of `course-service` may sit at different Pod IPs/ports:
 
 ```text
 course-service
@@ -13,48 +13,48 @@ course-service
   10.20.3.13:8080  (instance C)
 ```
 
-Nếu hardcode `http://10.20.1.11:8080`, việc Pod A bị thay thế khi rolling deployment sẽ gây timeout. Nếu mỗi request hỏi registry rồi chọn địa chỉ ngẫu nhiên, latency và tải lên registry có thể tăng. Nếu client cache instance list quá lâu, Pod đã stop có thể vẫn bị gọi dù Nacos đã biết nó không còn tồn tại. Nếu chọn theo weight nhưng bộ cân bằng tải chỉ hiểu round-robin, một instance cấu hình weight 10 vẫn không nhận nhiều traffic hơn instance weight 1.
+If you hardcode `http://10.20.1.11:8080`, replacing Pod A during a rolling deployment causes timeouts. If every request queries the registry and picks an address randomly, latency and registry load can climb. If the client caches the instance list too long, a stopped Pod may still get called even after Nacos knows it is gone. If you configure weights yet the load balancer only speaks round-robin, an instance set to weight 10 still receives no more traffic than an instance at weight 1.
 
-**Câu hỏi chính:** Làm sao client tự chọn một instance khỏe, đồng thời cập nhật đúng danh sách khi có scale-out, scale-in, rolling deployment, health change, metadata/weight change hoặc registry tạm mất kết nối?
+**Core question:** How does a client pick a healthy instance on its own while accurately refreshing the list across scale-out, scale-in, rolling deployments, health changes, metadata/weight updates, or transient registry disconnects?
 
-Bài này giải thích toàn bộ chuỗi **Nacos registration → subscription/push → Nacos SDK local view → Spring DiscoveryClient/ServiceInstanceListSupplier → Spring Cloud LoadBalancer → RestClient/RestTemplate/WebClient/OpenFeign → HTTP connection pool → downstream**. Tài liệu cũng phân biệt client-side load balancing với ALB/Ingress, chiến lược weight/cluster, cache freshness, retry và giới hạn tính nhất quán trên môi trường phân tán.
+This lesson explains the full chain: **Nacos registration → subscription/push → Nacos SDK local view → Spring DiscoveryClient/ServiceInstanceListSupplier → Spring Cloud LoadBalancer → RestClient/RestTemplate/WebClient/OpenFeign → HTTP connection pool → downstream**. It also contrasts client-side load balancing with ALB/Ingress, weighted/cluster strategies, cache freshness, retries, and consistency limits in distributed environments.
 
-**Thời điểm đối chiếu: 29/11/2026.** Spring Cloud Alibaba (SCA) 2025.x có hai dòng chính: `2025.0.x` cho Spring Boot 3.5/Spring Cloud 2025.0 và `2025.1.x` cho Spring Boot 4/Spring Cloud 2025.1. Nacos 3.x, Microservices Engine (MSE) managed Nacos và Spring Cloud LoadBalancer có chi tiết phụ thuộc client/server/SDK version. Những IP, ngưỡng, thời gian và giá trị cấu hình trong lab là **ví dụ**, không phải SLA của Alibaba Cloud.
+**Reference date: 2026-11-29.** Spring Cloud Alibaba (SCA) 2025.x has two main lines: `2025.0.x` for Spring Boot 3.5/Spring Cloud 2025.0 and `2025.1.x` for Spring Boot 4/Spring Cloud 2025.1. Nacos 3.x, Microservices Engine (MSE) managed Nacos, and Spring Cloud LoadBalancer details depend on client/server/SDK versions. All IPs, thresholds, durations, and config values in labs are **examples**, not Alibaba Cloud SLAs.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **client-side load balancing**, **server-side load balancing**, service discovery và gateway routing.
-2. Mô tả các thành phần `ServiceRegistry`, `DiscoveryClient`, `ServiceInstanceListSupplier`, `ReactorLoadBalancer` và client HTTP.
-3. Nêu các trường Nacos service identity `namespace/group/service/cluster` và instance `ip/port/healthy/enabled/weight/ephemeral/metadata`.
-4. Giải thích lifecycle đăng ký, health, hủy đăng ký, timeout và subscription **push + local cache + resync**.
-5. Phân biệt Nacos SDK local view với **Spring Cloud LoadBalancer cache** và hệ quả **double caching**.
-6. Chọn round-robin, random, weighted, zone-preference và hint/rule theo business requirements.
-7. Xây service provider/consumer Spring Boot với Nacos Discovery và `@LoadBalanced` client.
-8. Dùng tên dịch vụ logic `http://course-service` thay vì hardcode instance IP/port.
-9. Xác minh traffic redistribution khi tăng/giảm replica, thay weight/metadata hoặc disable instance.
-10. Thiết kế readiness, graceful shutdown và drain trước khi stop Pod để tránh gọi instance không còn khả dụng.
-11. Xử lý zero healthy instances, stale registry view, retry, 503, timeout, non-idempotent POST và registry outage.
-12. Thiết kế placement multi-AZ/cluster, VPC connectivity và discovery isolation bằng namespace/group.
-13. Thiết kế telemetry cho instance-count divergence, load distribution, 5xx, p95, retry và cache age.
-14. Đánh giá khi nào nên dùng ACK Service/ALB thay vì tự động đăng ký từng Pod lên Nacos.
-15. Thực hành lab với update instance list, weight, scale-in/scale-out, cache và failover, có ma trận kiểm thử và cleanup.
+1. Distinguish **client-side load balancing**, **server-side load balancing**, service discovery, and gateway routing.
+2. Describe the roles of `ServiceRegistry`, `DiscoveryClient`, `ServiceInstanceListSupplier`, `ReactorLoadBalancer`, and HTTP clients.
+3. Identify Nacos service identity fields `namespace/group/service/cluster` and instance attributes `ip/port/healthy/enabled/weight/ephemeral/metadata`.
+4. Explain the registration, health, deregistration, expiration, and **push + local cache + resync** subscription lifecycle.
+5. Distinguish the Nacos SDK local view from **Spring Cloud LoadBalancer cache** and the implications of **double caching**.
+6. Choose round-robin, random, weighted, zone-preference, and hint/rule strategies per business requirements.
+7. Build Spring Boot provider/consumer services with Nacos Discovery and a `@LoadBalanced` client.
+8. Use the logical service name `http://course-service` instead of hardcoding instance IP/ports.
+9. Verify traffic redistribution when scaling replicas, changing weights/metadata, or disabling instances.
+10. Design readiness, graceful shutdown, and draining before Pod termination to avoid calling unavailable instances.
+11. Handle zero healthy instances, stale registry views, retries, 503s, timeouts, non-idempotent POSTs, and registry outages.
+12. Design multi-AZ/cluster placement, VPC connectivity, and discovery isolation via namespaces/groups.
+13. Design telemetry for instance-count divergence, load distribution, 5xx, p95, retries, and cache age.
+14. Evaluate when to use ACK Service/ALB instead of registering every Pod in Nacos.
+15. Complete labs covering instance list updates, weights, scale-in/scale-out, caching, and failover with a test matrix and cleanup.
 
-## 2. Client-side load balancing khác server-side load balancing
+## 2. Client-Side Load Balancing vs. Server-Side Load Balancing
 
-### 2.1. Hai mô hình
+### 2.1. Two Models
 
-| Tiêu chí | Client-side | Server-side |
+| Criterion | Client-side | Server-side |
 |---|---|---|
-| Ai chọn backend? | Mỗi service consumer tự chọn một instance | ALB/Ingress/Proxy chọn backend |
-| Client gọi gì? | `http://course-service` được resolve thành `ip:port` bằng Discovery + LoadBalancer | Gọi một VIP/DNS/proxy endpoint ổn định |
-| Danh sách endpoint nằm ở đâu? | Trong SDK/DiscoveryClient/caching của consumer | Ở load balancer/controller/proxy |
-| Cập nhật thành viên | Nacos subscription/push/poll/cache | EndpointSlice/target group/health checks của proxy |
-| Tài nguyên data path | Consumer → provider trực tiếp khi network cho phép | Consumer → proxy → provider |
-| Lợi thế | Ít proxy hops, chọn theo metadata/zone, topology-aware | Quản lý tập trung, không cần SDK đặc thù ở caller |
-| Rủi ro | Mỗi client giữ stale cache, khác biệt SDK, retry storm | Proxy hop/chi phí và điểm cần vận hành |
-| Ví dụ Alibaba Cloud | SCA Nacos Discovery + Spring Cloud LoadBalancer | ALB, ACK Ingress/Service, Cloud-native API Gateway |
+| Who picks the backend? | Each service consumer picks an instance itself | ALB/Ingress/Proxy picks the backend |
+| What does the client call? | `http://course-service` resolved to `ip:port` via Discovery + LoadBalancer | Calls a stable VIP/DNS/proxy endpoint |
+| Where does the endpoint list live? | Inside the consumer's SDK/DiscoveryClient/cache | Inside the load balancer/controller/proxy |
+| Membership updates | Nacos subscription/push/poll/cache | EndpointSlice/target group/proxy health checks |
+| Data-path hops | Consumer → provider directly when network allows | Consumer → proxy → provider |
+| Strengths | Fewer proxy hops, metadata/zone selection, topology-aware | Centralized control, no specialized SDK in callers |
+| Risks | Stale caches per client, SDK divergence, retry storms | Proxy hop/cost and an operational choke point |
+| Alibaba Cloud example | SCA Nacos Discovery + Spring Cloud LoadBalancer | ALB, ACK Ingress/Service, Cloud-native API Gateway |
 
 ```mermaid
 flowchart TB
@@ -72,11 +72,11 @@ flowchart TB
     end
 ```
 
-**Cả hai đều có thể tồn tại đồng thời**, nhưng phải hiểu có bao nhiêu tầng đang chọn instance. Ví dụ: caller dùng Spring Cloud LoadBalancer chọn một Nacos service **đăng ký IP của ALB**, sau đó ALB lại chọn Pod; cách này có thêm một hop/độ trễ và không còn tương đương chọn Pod trực tiếp. Không tự thiết kế “cân bằng tải hai lần” nếu không có mục tiêu rõ.
+**Both can coexist**, yet you must track how many layers are selecting instances. For example, if a caller uses Spring Cloud LoadBalancer to pick a Nacos service **registering an ALB IP**, and the ALB then selects a Pod, you add an extra hop/latency and lose direct Pod selection. Never design "double load balancing" without an explicit purpose.
 
-### 2.2. Tại sao cần service discovery?
+### 2.2. Why Is Service Discovery Needed?
 
-Trong hệ có autoscaling, địa chỉ của Pod/ECS thay đổi. Registry cung cấp ánh xạ:
+In autoscaling systems, Pod/ECS addresses change constantly. The registry provides the mapping:
 
 ```text
 logicalServiceId = course-service
@@ -89,31 +89,31 @@ instances = [
 ]
 ```
 
-Consumer chỉ cần service ID. Nacos không thực thi HTTP proxy giữa hai ứng dụng: consumer tự chọn instance qua framework, sau đó **HTTP client trực tiếp mở kết nối** đến địa chỉ được chọn. Vì vậy VPC/SG/network policy vẫn phải cho phép **consumer Pod/ECS → provider IP:port**; registry truy cập được chưa đủ.
+The consumer only needs the service ID. Nacos does not act as an HTTP proxy between the two apps: the consumer picks an instance through the framework, then the **HTTP client opens a connection directly** to the chosen address. Therefore VPC/SGs/network policies must still permit **consumer Pod/ECS → provider IP:port**; reaching the registry alone is not enough.
 
-### 2.3. Khi nào chọn mô hình nào?
+### 2.3. When to Choose Which Model?
 
-- **Microservices Spring Cloud Alibaba trên ECS/ACK, muốn routing theo zone/metadata/instance weight:** cân nhắc Nacos + client LB.
-- **Ứng dụng đa ngôn ngữ không tích hợp Nacos SDK, muốn endpoint ổn định:** dùng ALB/Ingress hoặc Kubernetes Service.
-- **Public ingress internet:** ưu tiên ALB/Cloud-native API Gateway + WAF/TLS/Auth; không publish Nacos runtime instance IP public cho client bên ngoài.
-- **Service-to-service trong ACK đã có Kubernetes Service DNS và EndpointSlice:** có thể dùng `http://course-service.namespace.svc.cluster.local` và K8s Service LB, không nhất thiết dùng Nacos.
-- **Môi trường hỗn hợp ECS và ACK:** Nacos có thể làm registry chung nếu các IP/port công bố đều routable và bảo mật đúng.
-- **Cross-region:** không giả định một Nacos namespace hoặc weight giải quyết routing cross-region/DR; cần network, latency, traffic steering, data consistency và failover policy cụ thể.
+- **Spring Cloud Alibaba microservices on ECS/ACK needing zone/metadata/instance-weight routing:** consider Nacos + client LB.
+- **Polyglot apps without Nacos SDK integration needing a stable endpoint:** use ALB/Ingress or Kubernetes Service.
+- **Public Internet ingress:** prefer ALB/Cloud-native API Gateway + WAF/TLS/Auth; never publish Nacos runtime instance IPs publicly to external clients.
+- **Service-to-service inside ACK already using Kubernetes Service DNS and EndpointSlices:** `http://course-service.namespace.svc.cluster.local` and K8s Service LB may suffice without Nacos.
+- **Mixed ECS and ACK environments:** Nacos serves well as a shared registry if all advertised IPs/ports are routable and properly secured.
+- **Cross-region:** never assume a Nacos namespace or weight solves cross-region routing/DR; explicit networking, latency, traffic steering, data consistency, and failover policies are required.
 
-## 3. Tập trung đúng trách nhiệm của từng thành phần
+## 3. Keeping Each Component's Responsibility Clear
 
-| Thành phần | Vai trò | Không tự làm gì? |
+| Component | Role | What It Does Not Do Automatically |
 |---|---|---|
-| **Nacos Server / MSE Nacos** | Lưu registry view, nhận registration/heartbeat, push thay đổi | Không proxy từng HTTP request tới provider |
-| **Nacos client SDK** | Subscribe/query service, duy trì local service view/cache, reconnect | Không tự bảo đảm mọi HTTP request idempotent |
-| **SCA Nacos Discovery** | Kết nối Nacos với Spring `ServiceRegistry/DiscoveryClient` | Không thay mọi thuật toán LoadBalancer |
-| **Spring Cloud LoadBalancer** | Lấy instance list, lọc/chọn instance theo supplier/strategy | Không thay business retries/transactions |
-| **RestTemplate/RestClient/WebClient** | Thực hiện HTTP tới URI đã chọn | Không tự làm service discovery nếu thiếu @LoadBalanced integration |
-| **OpenFeign** | Declarative HTTP client theo service ID, có thể dùng Spring Cloud LoadBalancer | Không tự có đủ LB nếu thiếu starter/dependency |
-| **CloudMonitor/SLS/Actuator** | Quan sát list/latency/errors | Không thay readiness hoặc health policies |
-| **Sentinel/circuit breaker** | Giới hạn, cô lập, degrade khi upstream lỗi | Không đảm bảo đăng ký/hủy đăng ký instance chính xác |
+| **Nacos Server / MSE Nacos** | Stores registry view, handles registrations/heartbeats, pushes updates | Does not proxy individual HTTP requests to providers |
+| **Nacos client SDK** | Subscribes/queries services, maintains local service view/cache, reconnects | Does not make HTTP requests idempotent automatically |
+| **SCA Nacos Discovery** | Bridges Nacos with Spring `ServiceRegistry/DiscoveryClient` | Does not replace all LoadBalancer algorithms |
+| **Spring Cloud LoadBalancer** | Fetches instance list, filters/selects instances per supplier/strategy | Does not replace business retries/transactions |
+| **RestTemplate/RestClient/WebClient** | Executes HTTP calls to the selected URI | Does not perform service discovery without `@LoadBalanced` integration |
+| **OpenFeign** | Declarative HTTP client by service ID; can use Spring Cloud LoadBalancer | Does not automatically include LB if starter/dependency is missing |
+| **CloudMonitor/SLS/Actuator** | Observes lists/latency/errors | Does not replace readiness or health policies |
+| **Sentinel/circuit breaker** | Limits, isolates, and degrades when upstream fails | Does not guarantee accurate instance registration/deregistration |
 
-### 3.1. Chuỗi chọn instance
+### 3.1. Instance Selection Chain
 
 ```mermaid
 sequenceDiagram
@@ -137,31 +137,31 @@ sequenceDiagram
     P-->>E: Response
 ```
 
-**Giản lược có chủ đích:** khi Spring LB cache còn hạn, `ServiceInstanceListSupplier` có thể dùng cached list thay vì gọi `DiscoveryClient` mỗi request. Khi Nacos client cache đã cập nhật từ push, LB cache **có thể vẫn chứa snapshot cũ**; độ trễ update nhìn từ ứng dụng không chỉ bằng Nacos push latency.
+**Intentional simplification:** while the Spring LB cache is valid, `ServiceInstanceListSupplier` can serve the cached list instead of querying `DiscoveryClient` on every request. Once the Nacos client cache updates from a push, the LB cache **may still hold the old snapshot**; update lag seen by the app exceeds Nacos push latency alone.
 
-## 4. Phiên bản SCA/Spring Boot/Spring Cloud và cách chọn baseline
+## 4. SCA/Spring Boot/Spring Cloud Versions and Baseline Selection
 
-### 4.1. Ma trận tương thích được công bố
+### 4.1. Published Compatibility Matrix
 
-| Dòng SCA | Spring Boot | Spring Cloud | Client Nacos theo release notes |
+| SCA Line | Spring Boot | Spring Cloud | Nacos Client per Release Notes |
 |---|---|---|---|
-| `2025.0.x` | `3.5.x` | `2025.0.x` | Nacos 3.0.x theo BOM/release |
-| `2025.1.x` | `4.0.x` | `2025.1.x` | Nacos 3.1.x theo BOM/release |
-| `2023.0.x` (cũ) | `3.2–3.3` tùy patch | `2023.0.x` | Xem release notes của patch cụ thể |
+| `2025.0.x` | `3.5.x` | `2025.0.x` | Nacos 3.0.x per BOM/release |
+| `2025.1.x` | `4.0.x` | `2025.1.x` | Nacos 3.1.x per BOM/release |
+| `2023.0.x` (older) | `3.2–3.3` per patch | `2023.0.x` | Check specific patch release notes |
 
-Theo [SCA release notes 2025.x](https://sca.aliyun.com/en/docs/2025.x/overview/version-explain/), `2025.0.0.0` ghép Spring Cloud `2025.0.0`/Boot `3.5.0`; `2025.1.0.0` ghép Cloud `2025.1.0`/Boot `4.0.0`. **Không chọn Spring Boot 3.5 và SCA 2025.1 chỉ vì cùng “2025”.** Trong production lấy **BOM theo release train** và kiểm support matrix, CVE, Jakarta/Jackson/client API.
+Per [SCA release notes 2025.x](https://sca.aliyun.com/en/docs/2025.x/overview/version-explain/), `2025.0.0.0` pairs with Spring Cloud `2025.0.0`/Boot `3.5.0`; `2025.1.0.0` pairs with Cloud `2025.1.0`/Boot `4.0.0`. **Never mix Spring Boot 3.5 with SCA 2025.1 just because both say "2025."** In production, select **BOMs by release train** and check support matrices, CVEs, and Jakarta/Jackson/client APIs.
 
-### 4.2. Breaking changes có thể làm sai service discovery
+### 4.2. Breaking Changes That Can Break Service Discovery
 
-- Từ **SCA 2025.1.x**, Nacos module bỏ hỗ trợ **Spring Cloud Bootstrap**: không dùng `bootstrap.yml/bootstrap.properties` để cấu hình Nacos; dùng `application.yml` và `spring.config.import` cho Nacos Config nếu cần.
-- Từ **SCA 2025.0.x**, khi dùng `public` namespace/empty namespace ID, nên chạy **Nacos Server 3.x** theo yêu cầu compatibility của SCA docs.
-- Từ **SCA 2025.0.x**, Nacos Config/Discovery **HealthIndicator mặc định disabled**; nếu bật phải hiểu tác động với Kubernetes liveness.
-- Thuộc tính `spring.cloud.loadbalancer.ribbon.enabled=false` vẫn có trong một số ví dụ legacy, nhưng **không cần lấy Netflix Ribbon làm nền tảng cho ứng dụng mới**; dùng Spring Cloud LoadBalancer.
-- Những trang MSE Nacos có ví dụ Spring Boot `2.1.4.RELEASE`/Spring Cloud Greenwich chỉ phản ánh **hướng dẫn cũ**; không copy nguyên Maven dependencies cho hệ mới 2026.
+- Starting in **SCA 2025.1.x**, the Nacos module dropped **Spring Cloud Bootstrap** support: do not use `bootstrap.yml`/`bootstrap.properties` to configure Nacos; use `application.yml` and `spring.config.import` for Nacos Config if needed.
+- Starting in **SCA 2025.0.x**, when using the `public` namespace or an empty namespace ID, run **Nacos Server 3.x** per SCA docs compatibility requirements.
+- Starting in **SCA 2025.0.x**, Nacos Config/Discovery **HealthIndicators are disabled by default**; if enabling them, understand their impact on Kubernetes liveness.
+- `spring.cloud.loadbalancer.ribbon.enabled=false` still appears in some legacy examples, yet **never build new apps on Netflix Ribbon**; use Spring Cloud LoadBalancer.
+- MSE Nacos doc pages showing Spring Boot `2.1.4.RELEASE`/Spring Cloud Greenwich reflect **legacy instructions**; never copy those Maven dependencies into a new 2026 system.
 
-### 4.3. Maven dependencies minh họa: dòng Boot 3.5/SCA 2025.0
+### 4.3. Illustrative Maven Dependencies: Boot 3.5/SCA 2025.0 Line
 
-Ví dụ Maven `pom.xml` **rút gọn** — sử dụng BOM, không ghim version riêng cho Nacos starter:
+Abbreviated Maven `pom.xml` example — uses BOMs without pinning individual versions on the Nacos starter:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -225,13 +225,13 @@ Ví dụ Maven `pom.xml` **rút gọn** — sử dụng BOM, không ghim version
 </project>
 ```
 
-**Mục đích:** minh họa version alignment và hai dependencies cần thiết. Khi chạy thật, kiểm artifact/BOM có trong repository, patch security được phép, dependencies của provider/consumer và môi trường Nacos. Ví dụ không yêu cầu tạo project ngoài hai file được giao.
+**Purpose:** illustrates version alignment and the two required dependencies. When running for real, check artifact/BOM availability in your repository, approved security patches, provider/consumer dependencies, and Nacos environment. This example does not require creating extra projects outside assigned files.
 
-## 5. Nacos naming model: namespace, group, service, cluster, instance
+## 5. Nacos Naming Model: Namespace, Group, Service, Cluster, Instance
 
-### 5.1. Service identity không chỉ là một chuỗi name
+### 5.1. Service Identity Is Not Just a Name String
 
-Một Nacos service thường được xác định bởi:
+A Nacos service is typically identified by:
 
 ```text
 namespaceId + groupName + serviceName
@@ -239,69 +239,69 @@ namespaceId + groupName + serviceName
       clusterName + IP + port + healthy + enabled + weight + metadata + ephemeral
 ```
 
-| Trường | Ý nghĩa | Ví dụ lab |
+| Field | Meaning | Lab Example |
 |---|---|---|
-| `namespace` | Cô lập môi trường/tenant registry | `prod-namespace-id` |
-| `group` | Nhóm service thuộc cùng namespace | `LMS_GROUP` |
-| `serviceName` | Tên logic để consumer truy cập | `course-service` |
-| `clusterName` | Nhóm instance theo vùng/AZ/đơn vị triển khai | `az-a` |
-| `ip/port` | Endpoint kết nối thực tế | `10.20.1.11:8080` |
-| `healthy` | Registry coi instance còn khỏe theo logic health | `true` |
-| `enabled` | Cho phép được discover/chọn | `true` |
-| `weight` | Gợi ý phân phối tải tương đối | `3.0` |
+| `namespace` | Isolates environments/tenants in the registry | `prod-namespace-id` |
+| `group` | Groups services within the same namespace | `LMS_GROUP` |
+| `serviceName` | Logical name consumers invoke | `course-service` |
+| `clusterName` | Groups instances by zone/AZ/deployment unit | `az-a` |
+| `ip/port` | Actual reachable endpoint | `10.20.1.11:8080` |
+| `healthy` | Registry considers instance healthy per health logic | `true` |
+| `enabled` | Eligible to be discovered/selected | `true` |
+| `weight` | Relative load distribution hint | `3.0` |
 | `metadata` | Version, zone, environment, capabilities | `version=v2` |
-| `ephemeral` | Instance tạm gắn với client/heartbeat | `true` |
+| `ephemeral` | Temporary instance tied to client/heartbeat | `true` |
 
-**Namespace/group không tự tạo VPN/network isolation hoặc security permission:** nếu applications có network/credentials sai, registry vẫn có thể bị truy cập chéo. Cần Nacos authentication/authorization, MSE VPC access, RAM/secret controls.
+**Namespace/group do not automatically create VPN/network isolation or security permissions:** if apps hold wrong network paths or credentials, the registry can still be cross-accessed. Enforce Nacos authentication/authorization, MSE VPC access, and RAM/secret controls.
 
-### 5.2. Cluster trong Nacos không tự là Availability Zone của Alibaba Cloud
+### 5.2. Nacos Cluster Is Not Automatically an Alibaba Cloud Availability Zone
 
-`clusterName=az-a` là **nhãn logic**. Nacos không kiểm instance thực tế có nằm ở Alibaba Cloud AZ-A không. Nếu khai báo sai hoặc Pods được scheduler chuyển AZ, locality decisions có thể sai. Phải nhất quán metadata/ACK node labels/VPC/instance placement và test real traffic.
+`clusterName=az-a` is a **logical label**. Nacos does not verify that the instance physically runs in Alibaba Cloud AZ-A. If misconfigured or if Pods are rescheduled to another AZ, locality decisions become inaccurate. Keep metadata, ACK node labels, VPCs, and instance placement consistent and test with real traffic.
 
-### 5.3. Ephemeral vs persistent
+### 5.3. Ephemeral vs. Persistent
 
-Theo [Nacos service registry overview](https://nacos.io/en/docs/latest/manual/user/naming/overview/):
+Per [Nacos service registry overview](https://nacos.io/en/docs/latest/manual/user/naming/overview/):
 
-- **Ephemeral:** phù hợp bản chạy ứng dụng động (ECS process, Pod). Trạng thái dựa vào client runtime/gRPC connection hoặc heartbeat; disconnect/timeout có thể làm instance bị xóa, rồi re-register khi kết nối trở lại.
-- **Persistent:** phù hợp cấu hình quản trị/health checks theo CP/persistent path, khác lifecycle của Pod ephemeral.
-- **Không trộn ephemeral/persistent dưới cùng một service identity** trên Nacos 3.x theo ràng buộc service type; cần thiết kế registry/service trước.
-- Khi restart/scale, ứng dụng phải có thông tin IP/port chính xác; sửa “mất instance” bằng cách đăng ký permanent thủ công thường chỉ che nguyên nhân network/SDK.
+- **Ephemeral:** suited for dynamic app instances (ECS processes, Pods). State depends on runtime client/gRPC connections or heartbeats; disconnects/timeouts remove the instance, and reconnecting re-registers it.
+- **Persistent:** suited for administrative/health-checked CP/persistent registration, distinct from ephemeral Pod lifecycles.
+- **Never mix ephemeral and persistent under the same service identity** on Nacos 3.x per service-type constraints; design the registry/service up front.
+- On restarts/scaling, apps must publish valid IPs/ports; "fixing" missing instances by registering permanent entries manually only masks network/SDK bugs.
 
-### 5.4. Healthy, enabled và weight không đồng nghĩa
+### 5.4. Healthy, Enabled, and Weight Are Not Synonymous
 
-- `healthy=false`: Nacos đánh giá không khỏe; phần lớn runtime discovery/selection sẽ bỏ qua, **trừ các cơ chế protection đặc biệt**.
-- `enabled=false`: bị loại khỏi danh sách khả dụng cho consumers theo semantics Nacos; dùng để drain.
-- `weight=0`: trong các client selection hỗ trợ, thường không route traffic; **phải xác minh thuật toán ở client**.
-- `weight=10` vs `weight=1`: Nacos **lưu/đẩy metadata**, nhưng không ép HTTP traffic phân phối 10:1 nếu client đang dùng round-robin.
-- `metadata.version=v2`: chỉ gợi ý; nếu không có filter/hint/gray policy, request của v1 consumer có thể vẫn rơi vào v2 provider.
+- `healthy=false`: Nacos flags the instance unhealthy; most runtime discovery/selection skips it, **except under special protection modes**.
+- `enabled=false`: excluded from consumer-eligible lists per Nacos semantics; useful for draining.
+- `weight=0`: in client selectors that honor weights, typically receives zero traffic; **verify the client algorithm**.
+- `weight=10` vs. `weight=1`: Nacos **stores/pushes metadata**, yet does not force a 10:1 HTTP traffic split if the client runs round-robin.
+- `metadata.version=v2`: a hint only; without a filter/hint/gray policy, a v1 consumer's request can still hit a v2 provider.
 
-**Cảnh báo Protection Threshold:** khi healthy ratio thấp dưới ngưỡng protection, Nacos có thể trả một danh sách rộng hơn và đánh dấu unhealthy như healthy trong protected view để tránh service-list rỗng. Cơ chế ưu tiên availability này **không làm instance bị lỗi thực sự khỏe lại**. Phải quan sát origin of health state khi lỗi lan rộng.
+**Protection Threshold Warning:** when the healthy ratio drops below the protection threshold, Nacos may return a broader list marking unhealthy instances as healthy inside the protected view to avoid empty lists. This availability-first safeguard **does not make broken instances healthy again**. Monitor the true origin of health states during cascading failures.
 
-Nguồn: [Nacos Health, Weight, and Metadata](https://nacos.io/en/docs/latest/manual/user/naming/health-and-metadata/).
+Source: [Nacos Health, Weight, and Metadata](https://nacos.io/en/docs/latest/manual/user/naming/health-and-metadata/).
 
-## 6. Vòng đời đăng ký/hủy đăng ký và cập nhật địa chỉ
+## 6. Registration/Deregistration Lifecycle and Address Updates
 
-### 6.1. Khi provider start
+### 6.1. When a Provider Starts
 
-1. Spring Boot web server bind port và sẵn sàng chạy startup lifecycle.
-2. Nacos SCA auto-registration dùng `ServiceRegistry/Registration`; tài liệu SCA mô tả event `WebServerInitializedEvent` để thực hiện registration.
-3. SDK gửi service identity/IP/port/cluster/weight/metadata/ephemeral tới Nacos.
-4. Nacos lưu runtime instance state và phát sự kiện service changed tới subscribers.
-5. Consumer nhận push, cập nhật local view, sau đó Spring LoadBalancer có thể thấy danh sách mới tùy cache.
-6. Request mới được chọn instance theo rule và mở TCP/HTTP connection tới provider.
+1. Spring Boot web server binds its port and completes startup lifecycle phases.
+2. Nacos SCA auto-registration uses `ServiceRegistry/Registration`; SCA docs describe using `WebServerInitializedEvent` to trigger registration.
+3. The SDK sends service identity/IP/port/cluster/weight/metadata/ephemeral to Nacos.
+4. Nacos stores the runtime instance state and emits a service-changed event to subscribers.
+5. Consumers receive the push, update local views, and Spring LoadBalancer sees the new list depending on cache state.
+6. Subsequent requests pick an instance per rules and open TCP/HTTP connections to the provider.
 
-**Registration không chắc bằng readiness:** web port mở nhưng database connection/migration/cache warm-up chưa sẵn sàng thì provider có thể nhận request lỗi. Hãy điều khiển registration/readiness/lifecycle cho phù hợp, không chỉ dựa vào “process started”.
+**Registration does not guarantee readiness:** if the web port opens before DB connections/migrations/cache warm-up finish, the provider can serve errors. Align registration/readiness/lifecycle hooks properly rather than relying solely on "process started."
 
-### 6.2. Khi provider stop
+### 6.2. When a Provider Stops
 
-1. Stop nhận **new requests** và chuyển trạng thái drain/disable/`weight=0` (theo policy và SCA integration).
-2. Đợi Nacos push và client caches có thời gian chuyển sang instance còn sống; không giả định mọi subscriber đổi tức thì.
-3. Đợi in-flight requests hoàn tất trong deadline; không chấp nhận mới vô hạn.
-4. Deregister Nacos/đóng SDK, stop container gracefully.
-5. Nếu process crash, Nacos ephemeral cleanup dựa connection/heartbeat timeout; stale callers có thể tiếp tục lỗi trong một cửa sổ.
-6. Kiểm rolling deployment không làm số healthy endpoints giảm về 0.
+1. Stop accepting **new requests** and transition to draining/disabled/`weight=0` (per policy and SCA integration).
+2. Allow time for Nacos pushes and client caches to shift away to live instances; never assume all subscribers switch instantaneously.
+3. Wait for in-flight requests to finish within a bounded deadline; stop accepting new work indefinitely.
+4. Deregister from Nacos/close SDK and stop the container gracefully.
+5. On a process crash, Nacos ephemeral cleanup relies on connection/heartbeat timeouts; stale callers may fail during that window.
+6. Ensure rolling deployments never drop healthy endpoints to zero.
 
-### 6.3. Chuỗi thời gian một thay đổi
+### 6.3. Timeline of an Update
 
 ```mermaid
 sequenceDiagram
@@ -313,47 +313,47 @@ sequenceDiagram
     P->>N: register B / change enabled=false
     N-->>SDK: service change PUSH
     SDK->>SDK: replace local ServiceInfo view
-    Note over SDK,LB: LB cache có thể còn snapshot cũ đến TTL
+    Note over SDK,LB: LB cache may hold old snapshot until TTL
     C->>LB: next service call
     LB-->>C: select from current LB view
     C->>P: call selected host:port (may be stale)
-    Note over C,P: Timeouts/retry/graceful drain vẫn cần thiết
+    Note over C,P: Timeouts/retry/graceful drain still needed
 ```
 
-**Một lần Nacos push không hủy connection đang thực thi**, không buộc HTTP pool đóng mọi keep-alive socket và không hoàn tác side effect đã gửi tới provider cũ. Instance-list freshness chỉ giải quyết việc **chọn endpoint cho request tiếp theo** theo khả năng của client framework.
+**A Nacos push does not abort in-flight connections**, close idle HTTP keep-alive sockets, or undo side effects already sent to the old provider. Instance-list freshness only governs **endpoint selection for future requests** within client framework limits.
 
-## 7. Subscription push, local cache và hồi phục khi bỏ lỡ thay đổi
+## 7. Subscription Push, Local Cache, and Recovering Missed Updates
 
-### 7.1. Query khác subscribe
+### 7.1. Query vs. Subscribe
 
-- **Query:** hỏi registry snapshot ở thời điểm gọi; không tự nhận thay đổi trong tương lai.
-- **Subscribe:** đăng ký quan tâm một service; Nacos gửi service view hiện tại và tiếp tục **push** khi instance online/offline/health/weight/metadata thay đổi.
-- SDK duy trì view ở memory/cache; listener được thông báo theo diff.
-- Push là **best-effort trong vòng đời connection**; nếu disconnect, reconnect cần redo subscriptions và re-query để phục hồi state.
-- HTTP OpenAPI query không tương đương long-lived SDK subscription; muốn cập nhật chủ động hãy dùng SDK hỗ trợ.
+- **Query:** fetches a point-in-time registry snapshot; receives no future updates.
+- **Subscribe:** expresses interest in a service; Nacos returns the current service view and **pushes** updates whenever instances go online/offline or change health/weight/metadata.
+- The SDK maintains the view in memory/cache and notifies listeners on diffs.
+- Push is **best-effort over the connection lifecycle**; on disconnects, reconnecting must redo subscriptions and re-query to restore state.
+- An HTTP OpenAPI query is not equivalent to a long-lived SDK subscription; use the supported SDK for reactive updates.
 
-Nguồn: [Nacos Subscription, Push, and Operations](https://nacos.io/en/docs/latest/manual/user/naming/subscription-and-ops/) và [Nacos SDK Runtime Guide](https://www.nacos.io/en/docs/next/manual/user/sdk/runtime-guide/).
+Sources: [Nacos Subscription, Push, and Operations](https://nacos.io/en/docs/latest/manual/user/naming/subscription-and-ops/) and [Nacos SDK Runtime Guide](https://www.nacos.io/en/docs/next/manual/user/sdk/runtime-guide/).
 
-### 7.2. Local cache không là nguồn chân lý
+### 7.2. Local Cache Is Not the Source of Truth
 
-Khi Nacos tạm unavailable:
-- SDK có thể dùng **last known view** hoặc failover cache để tăng availability tùy cấu hình/version.
-- Nếu view đã cũ, Pod chết có thể vẫn được chọn; phải có timeouts/ bounded retries/ circuit breakers.
-- Nếu view trống thật, phải **fail fast** có kiểm soát; giữ mãi snapshot cũ có thể che hết downtime và gọi vô tận tới endpoints hỏng.
-- Một tính năng Nacos **push-empty protection** có thể tránh thay list có ích bằng thông điệp rỗng bất thường; nhưng cần phân biệt registry outage với service thực sự scale-to-zero.
-- Sau reconnect, Nacos SDK phải khôi phục đăng ký và subscriptions; quan sát resubscribe/re-query thay vì restart mọi services ngay.
+When Nacos is temporarily unavailable:
+- The SDK can fall back to the **last known view** or failover cache to preserve availability depending on config/version.
+- If the view is stale, dead Pods may still get selected; enforce timeouts, bounded retries, and circuit breakers.
+- If the list is genuinely empty, **fail fast** cleanly; keeping an old snapshot forever can hide real downtime and hammer dead endpoints endlessly.
+- Nacos **push-empty protection** prevents overwriting a useful list with an anomalous empty update, yet you must distinguish a registry outage from an intentional scale-to-zero.
+- Upon reconnecting, the Nacos SDK restores registrations and subscriptions; monitor resubscribe/re-query recovery rather than immediately restarting every service.
 
-### 7.3. Nacos Watch property không phải cùng nghĩa với Nacos native push
+### 7.3. Nacos Watch Property Differs from Native Nacos Push
 
-SCA documentation liệt kê `spring.cloud.nacos.discovery.watch.enabled=false` làm mặc định cho **Spring-side watch**; Nacos SDK có subscription/reconnect mechanism riêng. Không khẳng định “bật watch mới có push” hoặc “tắt watch nghĩa là danh sách không bao giờ đổi” mà không kiểm implementation/version. Trong lab phải quan sát **SDK ServiceInfo change**, `DiscoveryClient.getInstances()` và LB behavior, không suy duy nhất từ tên property.
+SCA docs list `spring.cloud.nacos.discovery.watch.enabled=false` as default for **Spring-side watching**; the Nacos SDK manages its own native subscription/reconnect mechanism. Never claim "enabling watch is required for push" or "disabling watch freezes the instance list" without checking the implementation/version. In labs, observe **SDK `ServiceInfo` changes**, `DiscoveryClient.getInstances()`, and LB behavior—never infer from property names alone.
 
-### 7.4. Failure-tolerance configuration
+### 7.4. Failure-Tolerance Configuration
 
-SCA 2025.x có thuộc tính `spring.cloud.nacos.discovery.failure-tolerance-enabled` trong advanced configuration guide. Khi bật, discovery failure có thể trả **last available list**, giảm full outage khi Nacos jitter. Đây là **trade-off consistency vs availability**, không mặc định nên bật mọi production workload. Kiểm docs đúng patch/version, stale endpoints rate, circuit breaker và maximum acceptable staleness.
+SCA 2025.x documents `spring.cloud.nacos.discovery.failure-tolerance-enabled` in the advanced configuration guide. When enabled, discovery failures may return the **last available list**, reducing outages during Nacos jitters. This is a **consistency vs. availability trade-off**, not something to turn on blindly for every production workload. Check exact patch/version docs, stale-endpoint rates, circuit breakers, and maximum acceptable staleness.
 
-## 8. Spring Cloud LoadBalancer: các lớp dữ liệu và chính sách chọn
+## 8. Spring Cloud LoadBalancer: Data Layers and Selection Policies
 
-### 8.1. Đường đi trong Spring Cloud Commons
+### 8.1. Path Inside Spring Cloud Commons
 
 ```mermaid
 flowchart TD
@@ -368,48 +368,48 @@ flowchart TD
     SEL --> HOST["HTTP client to selected ip:port"]
 ```
 
-**Thứ tự các supplier wrappers rất quan trọng.** Spring Cloud docs khuyên đặt `CachingServiceInstanceListSupplier` hoặc `HealthCheckServiceInstanceListSupplier` **ngay sau supplier lấy instances từ registry**, trước request-specific filters; nếu bọc thứ tự ngược, cached list có thể lưu kết quả đã filter theo request A rồi áp sai cho request B.
+**Supplier wrapper order matters.** Spring Cloud docs advise placing `CachingServiceInstanceListSupplier` or `HealthCheckServiceInstanceListSupplier` **immediately after the discovery supplier**, before request-specific filters; wrapping in reverse order can cache a list filtered for Request A and wrongly serve it to Request B.
 
-### 8.2. Round-robin mặc định
+### 8.2. Default Round-Robin
 
-Spring Cloud LoadBalancer dùng `RoundRobinLoadBalancer` làm thuật toán mặc định cho các framework integrations thích hợp:
+Spring Cloud LoadBalancer uses `RoundRobinLoadBalancer` as its default algorithm in standard integrations:
 
 ```text
 List = [A, B, C]
 Calls 1..9: A, B, C, A, B, C, A, B, C
 ```
 
-Điều này chỉ là **mô phỏng danh sách không đổi và một client duy nhất**. Trong production:
-- Nhiều consumer Pods có round-robin counters **độc lập**, không tạo global round robin.
-- Nếu A chậm hơn B, mỗi instance có thể nhận cùng request count nhưng load CPU khác nhau.
-- Request lifetime/cache changes/retries làm thống kê không đều trong cửa sổ ngắn.
-- Nacos service cluster labels/zone filters có thể thay tập ứng viên.
+This assumes **a static list and a single client**. In production:
+- Multiple consumer Pods maintain **independent** round-robin counters, not a global round robin.
+- If A is slower than B, each instance may get equal request counts yet unequal CPU load.
+- Request lifetimes, cache updates, and retries skew distributions over short windows.
+- Nacos cluster labels/zone filters can narrow candidate pools.
 
-### 8.3. Random và weighted
+### 8.3. Random and Weighted
 
-- **Random:** chọn ngẫu nhiên trong danh sách eligible; đơn giản, đủ cho nhiều use cases, distribution ổn định hơn khi số requests lớn.
-- **Weighted:** xác suất tương đối của instance `i` gần `weight_i / Σweights` nếu thuật toán hỗ trợ và view không đổi.
-- **Zone preference:** ưu tiên local AZ/cluster metadata, nhưng có failover policy rõ khi local thiếu instance.
-- **Hint/metadata:** chọn version/capabilities/tenant partition; phải có fallback/deny nếu không tìm thấy eligible instance.
+- **Random:** picks uniformly from eligible instances; simple, effective for many workloads, and converges smoothly at high request volumes.
+- **Weighted:** relative selection probability for instance `i` approaches `weight_i / Σweights` when supported by the algorithm on a steady view.
+- **Zone preference:** favors local AZ/cluster metadata with explicit failover when local instances are absent.
+- **Hint/metadata:** selects by version/capability/tenant partition; must define fallback or rejection when no eligible instance matches.
 
-Ví dụ instance A weight 3 và B weight 1; trong 10.000 requests độc lập, kỳ vọng xấp xỉ 75% A/25% B, **không phải chính xác mỗi 4 requests là 3:1**. Nếu client vẫn dùng default round-robin, có thể thấy 50:50 dù Nacos hiển thị weight 3 và 1.
+For example, with instance A weight 3 and B weight 1, across 10,000 independent requests you expect roughly 75% A / 25% B—**not strictly 3:1 in every 4 requests**. If the client still uses default round-robin, you may see 50:50 even while Nacos displays weights 3 and 1.
 
-## 9. Weighted Nacos load balancing: vì sao chỉnh weight chưa có hiệu lực?
+## 9. Weighted Nacos Load Balancing: Why Weight Edits Take No Effect
 
-### 9.1. Hai chỗ cần kiểm
+### 9.1. Two Places to Check
 
-Alibaba Cloud MSE có hướng dẫn **11/03/2026** về weight chỉnh trên Nacos nhưng traffic vẫn đều:
+Alibaba Cloud MSE published guidance (**2026-03-11**) on why editing Nacos weights leaves traffic split evenly:
 
-1. **Nacos lưu/đẩy weight** là metadata registry.
-2. **Client-side framework quyết định có đọc và áp weight hay không.**
-3. Trong SCA default setup, nonzero weights có thể vẫn được xử lý như equal traffic; weight 0 thường loại instance.
-4. Để dùng Nacos-aware weighted load balancer, bật `spring.cloud.loadbalancer.nacos.enabled=true` theo hướng dẫn MSE.
-5. Nếu dùng Spring Cloud LoadBalancer thuần, có `spring.cloud.loadbalancer.configurations=weighted` hoặc supplier `withWeighted()`; phải bảo đảm weight xuất hiện đúng **metadata key** được framework dùng.
-6. Kiểm có custom `@LoadBalancerClient` bean/rule khác ghi đè hay không.
+1. **Nacos stores/pushes weight** as registry metadata.
+2. **The client-side framework decides whether to read and honor weight.**
+3. In the default SCA setup, nonzero weights may still receive equal traffic; weight `0` usually excludes the instance.
+4. To activate the Nacos-aware weighted load balancer, enable `spring.cloud.loadbalancer.nacos.enabled=true` per MSE guidance.
+5. If using pure Spring Cloud LoadBalancer, `spring.cloud.loadbalancer.configurations=weighted` or `withWeighted()` supplier reads weights, provided weight sits under the **expected metadata key**.
+6. Check whether any custom `@LoadBalancerClient` bean/rule overrides it.
 
-Nguồn: [MSE — Instance weight changes not taking effect (2026)](https://www.alibabacloud.com/help/en/mse/support/what-do-i-do-if-the-modified-weight-of-an-application-instance-does-not-take-effect-on-an-mse-nacos-instance), [Spring Cloud LoadBalancer — Weighted selection](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
+Sources: [MSE — Instance weight changes not taking effect (2026)](https://www.alibabacloud.com/help/en/mse/support/what-do-i-do-if-the-modified-weight-of-an-application-instance-does-not-take-effect-on-an-mse-nacos-instance), [Spring Cloud LoadBalancer — Weighted selection](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
 
-### 9.2. Cấu hình Nacos-aware (lab)
+### 9.2. Nacos-Aware Configuration (Lab)
 
 ```yaml
 spring:
@@ -419,13 +419,13 @@ spring:
         enabled: true
 ```
 
-Đừng bật đồng thời nhiều custom strategies mà không xác định **thứ tự ưu tiên của autoconfiguration**. Nếu nhà cung cấp ứng dụng đã có `@LoadBalancerClient` custom, property trên có thể không được áp dụng như mong đợi.
+Never enable multiple custom strategies together without verifying **auto-configuration precedence**. If an app already defines a custom `@LoadBalancerClient`, the property above might not take effect as expected.
 
-### 9.3. Weighted ServiceInstanceListSupplier (Spring Cloud thuần)
+### 9.3. Weighted `ServiceInstanceListSupplier` (Pure Spring Cloud)
 
 ```java
-// Mẫu Spring Cloud LoadBalancer docs; KHÔNG đặt config class trong
-// component-scan của @SpringBootApplication trừ khi hiểu child context.
+// Spring Cloud LoadBalancer docs sample; DO NOT place config class under
+// @SpringBootApplication component-scan unless child contexts are understood.
 public class WeightedInstanceSupplierConfig {
     @Bean
     ServiceInstanceListSupplier supplier(ConfigurableApplicationContext context) {
@@ -437,71 +437,71 @@ public class WeightedInstanceSupplierConfig {
     }
 }
 
-// Cấu hình áp vào riêng client course-service:
+// Apply specifically to the course-service client:
 // @LoadBalancerClient(name = "course-service",
 //                     configuration = WeightedInstanceSupplierConfig.class)
 ```
 
-Vì LB uses child contexts per service ID, custom class nên ở package không bị scan toàn cục hoặc không gắn `@Configuration` tùy cách khai báo. Nếu dùng cả SCA Nacos-aware rule và supplier weighted riêng, cần test để chắc chỉ **một lựa chọn chiến lược** chi phối một client.
+Because LB creates child contexts per service ID, keep custom config classes out of global component scans or omit `@Configuration` depending on registration style. If combining SCA Nacos-aware rules and custom weighted suppliers, test to confirm only **one** strategy governs the client.
 
-### 9.4. Canary bằng weight
+### 9.4. Weight-Based Canary
 
-Thử:
-1. A=9, B=1 để ước lượng 90/10 nếu weighted enabled.
-2. Quan sát số request đủ lớn, cùng latency/health/zone, phân biệt HTTP requests và kết nối keep-alive.
-3. Nếu B error p95 tăng, hạ B weight về 0 hoặc disable theo runbook; đồng thời monitor list propagation.
-4. Tránh canary 100% production traffic khi chưa xác minh Nacos watch/cache behavior và fault response.
-5. Weight không bảo đảm request có điều kiện theo user/version; nếu cần sticky cohort 10% users, dùng consistent hashing/hint/routing policy có cohort ID và audit, không chỉ random weight.
+Try:
+1. A=9, B=1 to approximate 90/10 when weighted LB is enabled.
+2. Observe enough requests alongside latency/health/zones, distinguishing HTTP requests from keep-alive connections.
+3. If B's error rate/p95 climbs, drop B weight to 0 or disable per runbook while tracking list propagation.
+4. Avoid 100% production canary traffic before verifying Nacos watch/cache behavior and fault responses.
+5. Weights do not isolate traffic by user/version; if a 10% sticky user cohort is needed, use consistent hashing/hints/routing policies with cohort IDs and audits—not random weights alone.
 
-## 10. Bộ lọc instance và routing theo locality
+## 10. Instance Filters and Locality-Aware Routing
 
-### 10.1. Zone preference
+### 10.1. Zone Preference
 
-Một hệ deploy ở hai Availability Zones:
+A deployment spanning two Availability Zones:
 
 ```text
 Nacos course-service:
   A1, A2 -> az-a
   B1, B2 -> az-b
 
-Consumer enrollment-service ở az-a:
-  ưu tiên A1/A2 để giảm cross-AZ latency
-  failover sang B1/B2 nếu az-a không có instance khỏe
+Consumer enrollment-service in az-a:
+  prefer A1/A2 to lower cross-AZ latency
+  fail over to B1/B2 if az-a has no healthy instances
 ```
 
-Ưu tiên local chỉ an toàn khi:
-- Đủ capacity local AZ.
-- Có failover sang AZ khác nếu service policy cho phép.
-- Nacos cluster/metadata đáng tin từ scheduler/infra thay vì label viết tay sai.
-- Thực đo chi phí cross-AZ, p95, error rates và RPO/RTO liên vùng.
-- Không giả định traffic sẽ chuyển **tức thì** ngay khi mất toàn AZ: registry/SDK/cache/network timeout đều có thời gian.
+Local preference is safe only when:
+- Local AZ capacity is sufficient.
+- Cross-AZ failover is enabled where service policy permits.
+- Nacos cluster/metadata comes reliably from infra/schedulers rather than error-prone hand-typed labels.
+- Cross-AZ costs, p95, error rates, and inter-zone RPO/RTO are measured.
+- You do not assume traffic shifts **instantly** when an entire AZ drops: registry/SDK/cache/network timeouts all take time.
 
-### 10.2. Hints và version-aware routing
+### 10.2. Hints and Version-Aware Routing
 
 ```text
 Request: x-release-cohort=pilot-v2 (trusted/app-assigned)
 Eligible:
   metadata.version=v2 AND healthy=true AND enabled=true
 Fallback:
-  route to v1 only if API/schema compatibility approved,
+  route to v1 only if API/schema compatibility is approved,
   otherwise controlled failure (do not silently mix incompatible versions).
 ```
 
-Spring Cloud LoadBalancer có `HintBasedServiceInstanceListSupplier` và các custom metadata filters; cách lấy hint từ headers phải có trust boundary. Không dùng header `X-Release=production-admin` do internet client tự gửi để vượt tenant isolation.
+Spring Cloud LoadBalancer offers `HintBasedServiceInstanceListSupplier` and custom metadata filters; extracting hints from headers requires a trust boundary. Never trust an Internet-client-supplied `X-Release=production-admin` header to bypass tenant isolation.
 
-### 10.3. Lựa chọn cùng instance (sticky) có giới hạn
+### 10.3. Limitations of Same-Instance (Sticky) Selection
 
-Spring Cloud có request-based sticky session supplier ở một số clients, dựa cookie instanceId. Nhưng:
-- Pod bị delete, sticky ID cũ không còn hợp lệ; phải chọn instance mới.
-- Session state nên nằm trong Redis/Tair/RDS hoặc stateless JWT, không phụ thuộc một Pod.
-- Sticky không bảo đảm instance cũ còn reachable trong rolling updates.
-- Nếu hệ cần sticky cho WebSocket/gRPC streams, phải thiết kế connection draining và reconnection, không dùng policy HTTP GET một cách máy móc.
+Spring Cloud offers a request-based sticky session supplier for certain clients using an `instanceId` cookie. However:
+- Once a Pod is deleted, the old sticky ID is invalid and a new instance must be chosen.
+- Session state belongs in Redis/Tair/RDS or stateless JWTs, not inside a single Pod.
+- Stickiness cannot keep a removed instance reachable during rolling updates.
+- If WebSocket/gRPC streams require stickiness, design connection draining and reconnection rather than copying HTTP GET policies mechanically.
 
-## 11. Hai lớp cache: Nacos SDK và Spring Cloud LoadBalancer
+## 11. Two Caching Layers: Nacos SDK and Spring Cloud LoadBalancer
 
-### 11.1. Timeline cập nhật không atomic
+### 11.1. Non-Atomic Update Timeline
 
-Nacos SDK nhận push và thay local `ServiceInfo`. Spring LoadBalancer có thể cache `ServiceInstanceListSupplier` riêng qua Caffeine/default cache. Vì vậy "SDK đã nhận push" **không có nghĩa** LB chọn list mới ngay.
+The Nacos SDK receives pushes and swaps its local `ServiceInfo`. Spring LoadBalancer may separately cache `ServiceInstanceListSupplier` via Caffeine or the default cache. Therefore, "SDK received the push" **does not mean** LB picks from the new list immediately.
 
 ```mermaid
 flowchart LR
@@ -513,9 +513,9 @@ flowchart LR
     SEL --> HTTP["Request to ip:port"]
 ```
 
-Giả sử A rời registry ở `t=0`, SDK biết ở `t=0.1s`, nhưng LB còn giữ A/B/C đến `t=30s`. A vẫn **có thể** được chọn trong cửa sổ cache cũ. Đây chỉ là ví dụ để hiểu stale list, **không phải SLA** Nacos.
+Suppose A leaves the registry at `t=0`, the SDK learns at `t=0.1s`, yet LB caches `[A, B, C]` until `t=30s`. A **can still** be picked inside that stale cache window. This is an illustration of stale lists, **not a Nacos SLA**.
 
-Theo [Spring Cloud Commons LoadBalancer docs](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html), cache mặc định có **TTL 35 giây** và initial capacity **256** ở phiên bản tài liệu tham chiếu; `spring.cloud.loadbalancer.cache.enabled=false` cho phép tắt lớp LB cache.
+Per [Spring Cloud Commons LoadBalancer docs](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html), the default cache uses a **35-second TTL** and initial capacity of **256** in the referenced release; `spring.cloud.loadbalancer.cache.enabled=false` disables the LB cache layer.
 
 ```yaml
 spring:
@@ -527,16 +527,16 @@ spring:
         capacity: 256
 ```
 
-### 11.2. Tắt LB cache không đồng nghĩa query Nacos Server mỗi request
+### 11.2. Disabling LB Cache Does Not Query Nacos Server Every Request
 
-Nacos SDK đã có local subscribed view. Trong một POC, thử `cache.enabled=false` để giảm double caching; nhưng vẫn phải đo CPU, memory, number of requests, list update latency và ảnh hưởng đến supplier chain. Không giảm TTL quá thấp ở production mà không benchmark.
+The Nacos SDK already maintains a local subscribed view. In a POC, test `cache.enabled=false` to eliminate double caching, while measuring CPU, memory, call counts, list update latency, and effects on the supplier chain. Never shrink TTL excessively in production without benchmarking.
 
-### 11.3. Supplier ordering quan trọng
+### 11.3. Supplier Ordering Matters
 
-Khi có filter theo zone/hint/tenant, tránh cache **danh sách đã lọc theo request A** rồi trả cho B. Spring khuyên đặt `CachingServiceInstanceListSupplier` hoặc `HealthCheckServiceInstanceListSupplier` ngay sau discovery supplier và trước request-based filters.
+When filtering by zone/hint/tenant, avoid caching a **list already filtered for Request A** and returning it to B. Spring advises placing `CachingServiceInstanceListSupplier` or `HealthCheckServiceInstanceListSupplier` directly after the discovery supplier and before request-based filters.
 
 ```java
-// Custom supplier chỉ áp cho client cụ thể.
+// Custom supplier applied only to a specific client.
 @Bean
 ServiceInstanceListSupplier supplier(ConfigurableApplicationContext context) {
     return ServiceInstanceListSupplier.builder()
@@ -547,17 +547,17 @@ ServiceInstanceListSupplier supplier(ConfigurableApplicationContext context) {
 }
 ```
 
-`HealthCheckServiceInstanceListSupplier` có replay cache của riêng nó; không cộng nhiều caches/health wrappers tùy tiện.
+`HealthCheckServiceInstanceListSupplier` maintains its own replay cache; do not stack multiple cache/health wrappers arbitrarily.
 
-| Lựa chọn | Lợi thế | Rủi ro |
+| Option | Advantage | Risk |
 |---|---|---|
-| LB cache TTL 35s | Ít churn, chi phí thấp | Stale endpoints có thể tồn tại lâu |
-| TTL 5–10s | Hội tụ nhanh hơn | Tăng overhead |
-| Tắt LB cache, dùng SDK view | Có thể quan sát Nacos push nhanh hơn | Cần thử performance/filter semantics |
-| HealthCheck supplier | Chủ động loại endpoint lỗi | Extra probes/cache và false positives |
-| Last-known-view fallback | Service tiếp tục được gọi khi registry down | Gọi dead IP và che scale-to-zero |
+| LB cache TTL 35s | Low churn, low CPU cost | Stale endpoints can linger longer |
+| TTL 5–10s | Faster convergence | Slightly higher overhead |
+| LB cache off, use SDK view | Observes Nacos pushes faster | Must verify performance/filter semantics |
+| HealthCheck supplier | Proactively drops failing endpoints | Extra probes/caching and false positives |
+| Last-known-view fallback | Calls continue during registry outages | Hits dead IPs and hides scale-to-zero |
 
-## 12. Cấu hình Nacos Discovery cho provider/consumer
+## 12. Nacos Discovery Configuration for Provider/Consumer
 
 ### 12.1. Provider `course-service`
 
@@ -590,11 +590,11 @@ management:
         include: health,info
 ```
 
-- `spring.application.name` là tên logic, `namespace` là **namespace ID**, `group` phải khớp consumer.
-- `cluster-name=az-a` chỉ là nhãn, **không được tự kiểm chứng** là AZ-A thật.
-- Public/empty namespace ở SCA 2025.0.x cần Nacos Server 3.x theo hướng dẫn compatibility.
-- Localhost `127.0.0.1:8848` chỉ dành lab; production dùng private MSE endpoint và credentials an toàn.
-- `register-enabled=false` chỉ dùng với ứng dụng không cần tự đăng ký làm provider; đừng bật trên `course-service`.
+- `spring.application.name` is the logical name, `namespace` is the **namespace ID**, and `group` must match the consumer.
+- `cluster-name=az-a` is only a label, **not automatically verified** as real AZ-A.
+- Public/empty namespace in SCA 2025.0.x requires Nacos Server 3.x per compatibility guidance.
+- Localhost `127.0.0.1:8848` is for labs only; production uses private MSE endpoints and secure credentials.
+- `register-enabled=false` is only for apps that do not expose provider endpoints; never set it on `course-service`.
 
 ### 12.2. Consumer `enrollment-service`
 
@@ -622,12 +622,12 @@ spring:
           enabled: true
 ```
 
-`spring.cloud.loadbalancer.nacos.enabled=true` kích hoạt Nacos-aware load balancing theo docs Alibaba MSE, hữu ích cho weight. Nếu có custom `@LoadBalancerClient`, cần kiểm auto configuration precedence; không mặc định mọi property đều tác dụng. Với SCA 2025.1.x, `bootstrap.yml` không còn được dùng cho Nacos; `application.yml`/`spring.config.import` phù hợp hơn. **Service discovery** và **Nacos Config data import** là hai chức năng khác nhau.
+`spring.cloud.loadbalancer.nacos.enabled=true` activates Nacos-aware load balancing per Alibaba MSE docs, useful for weights. If a custom `@LoadBalancerClient` exists, verify auto-configuration precedence; never assume every property applies silently. With SCA 2025.1.x, `bootstrap.yml` is no longer supported for Nacos; use `application.yml`/`spring.config.import`. **Service discovery** and **Nacos Config data import** are separate capabilities.
 
-## 13. Provider Spring Boot: endpoint thể hiện instanceId
+## 13. Provider Spring Boot: Endpoint Exposing `instanceId`
 
 ```java
-// Demo Boot 3.x; lược bỏ package/imports.
+// Boot 3.x demo; package/imports omitted.
 @SpringBootApplication
 public class CourseServiceApplication {
     public static void main(String[] args) {
@@ -651,11 +651,11 @@ class CourseController {
 }
 ```
 
-Chạy ba instances có cùng `spring.application.name=course-service`, nhưng khác `SERVER_PORT` và `INSTANCE_ID` (ví dụ A:18081, B:18082, C:18083). `servedBy` chỉ để **quan sát lab**, không xuất topology nội bộ cho internet client production. Đây là ví dụ class cấu trúc, cần imports/build wrapper đúng.
+Run three instances with the same `spring.application.name=course-service`, differing in `SERVER_PORT` and `INSTANCE_ID` (e.g., A:18081, B:18082, C:18083). `servedBy` is purely for **lab observation**; never expose internal topology to public production Internet clients. This is a structural class snippet requiring proper imports and build wrappers.
 
-## 14. Consumer @LoadBalanced RestTemplate
+## 14. Consumer `@LoadBalanced` `RestTemplate`
 
-### 14.1. Bean có interceptor load balancing
+### 14.1. Bean with Load-Balancing Interceptor
 
 ```java
 @Configuration
@@ -671,7 +671,7 @@ class ClientConfig {
 }
 ```
 
-### 14.2. Gọi bằng tên service
+### 14.2. Calling by Service Name
 
 ```java
 @RestController
@@ -693,13 +693,13 @@ class EnrollmentLabController {
 }
 ```
 
-`course-service` trong URL được LoadBalancer resolve thành instance IP/port trước khi HTTP đi ra. `new RestTemplate()` không kèm `@LoadBalanced` thường xử lý host này như DNS bình thường và không tìm Nacos. Khi có nhiều RestTemplate beans, dùng `@Qualifier` để tránh nhầm. Ví dụ này chỉ minh họa **GET idempotent**, không biến POST thanh toán thành retryable.
+`course-service` in the URL is resolved by LoadBalancer to an instance IP/port before the HTTP call leaves. `new RestTemplate()` without `@LoadBalanced` treats that host as regular DNS and skips Nacos. When multiple `RestTemplate` beans exist, use `@Qualifier` to avoid ambiguity. This example illustrates **idempotent GET** only—never make payment POSTs blindly retryable.
 
-**Khi eligible list rỗng:** tùy HTTP integration có thể trả 503 hoặc exception; ứng dụng nên map thành response có kiểm soát, ghi service ID và reason. Trước khi retry, kiểm tên service, namespace/group, enabled/healthy, Nacos SDK và network.
+**When the eligible list is empty:** depending on the HTTP integration, a 503 or exception is thrown; map it to a controlled response logging the service ID and reason. Before retrying, verify service name, namespace/group, enabled/healthy flags, Nacos SDK, and networking.
 
-## 15. RestClient, WebClient và OpenFeign
+## 15. `RestClient`, `WebClient`, and `OpenFeign`
 
-### 15.1. Spring RestClient (blocking)
+### 15.1. Spring `RestClient` (Blocking)
 
 ```java
 @Configuration
@@ -729,9 +729,9 @@ class CourseRestClient {
 }
 ```
 
-Cần Spring Cloud version có RestClient integration, đảm bảo bean/builder được apply LoadBalancer interceptor và cấu hình timeouts/TLS/connection pool theo release.
+Requires a Spring Cloud version with `RestClient` integration; ensure the LoadBalancer interceptor applies to the bean/builder and configure timeouts/TLS/connection pools per release.
 
-### 15.2. WebClient (reactive)
+### 15.2. `WebClient` (Reactive)
 
 ```java
 @Configuration
@@ -761,9 +761,9 @@ class ReactiveCourseClient {
 }
 ```
 
-Cần Spring WebFlux và Reactor; không `block()` trên event loop. Reactive retry/circuit/backpressure phải có deadline và kiểm idempotency.
+Requires Spring WebFlux and Reactor; never call `block()` on the event loop. Reactive retries/circuits/backpressure must enforce deadlines and verify idempotency.
 
-### 15.3. OpenFeign
+### 15.3. `OpenFeign`
 
 ```java
 @FeignClient(name = "course-service")
@@ -773,24 +773,24 @@ interface CourseFeignClient {
 }
 ```
 
-Cần `spring-cloud-starter-openfeign` và `@EnableFeignClients`; **Spring Cloud LoadBalancer dependency là optional**, phải thêm `spring-cloud-starter-loadbalancer` nếu thiếu. OpenFeign dùng `FeignBlockingLoadBalancerClient` khi integrated. Nếu gắn `url=https://static-host`, client có thể bỏ qua discovery. Feign `Retryer` không đồng nghĩa policy retry của Spring Cloud LoadBalancer/resilience layer; đừng bật retry lặp trên nhiều lớp.
+Requires `spring-cloud-starter-openfeign` and `@EnableFeignClients`; **the Spring Cloud LoadBalancer dependency is optional**, so add `spring-cloud-starter-loadbalancer` if missing. OpenFeign uses `FeignBlockingLoadBalancerClient` when integrated. Specifying `url=https://static-host` bypasses discovery. Feign's `Retryer` is separate from Spring Cloud LoadBalancer/resilience retry policies; avoid stacking retries across layers.
 
-Nguồn: [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html), [Spring Cloud OpenFeign](https://docs.spring.io/spring-cloud-openfeign/reference/spring-cloud-openfeign.html).
+Sources: [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html), [Spring Cloud OpenFeign](https://docs.spring.io/spring-cloud-openfeign/reference/spring-cloud-openfeign.html).
 
-## 16. Health: Nacos health khác readiness, liveness và client health checks
+## 16. Health: Nacos Health Differs from Readiness, Liveness, and Client Health Checks
 
-| Loại | Ai đo | Hạn chế |
+| Type | Who Measures It | Limitation |
 |---|---|---|
-| Nacos `healthy` | Heartbeat/gRPC/registry checker | Không xác nhận mọi business SQL thành công |
-| Nacos `enabled` | Operator/management policy | Không tự đổi K8s readiness |
-| ACK/K8s readiness | kubelet / EndpointSlice | Không tự bảo đảm Nacos đã loại Pod |
-| ACK/K8s liveness | kubelet | Registry outage **không nhất thiết** là lý do restart |
-| LB HealthCheck supplier | Consumer probe HTTP | Tạo extra probes, cache riêng và false positives |
-| Business p95/5xx | App tracing/SLO | Có thể xấu dù health endpoint 200 |
+| Nacos `healthy` | Heartbeat/gRPC/registry checker | Does not verify business SQL succeeds |
+| Nacos `enabled` | Operator/management policy | Does not automatically flip K8s readiness |
+| ACK/K8s readiness | kubelet / EndpointSlice | Does not guarantee Nacos has removed the Pod |
+| ACK/K8s liveness | kubelet | A registry outage is **not necessarily** a reason to restart |
+| LB HealthCheck supplier | Consumer HTTP probes | Adds probe traffic, separate cache, and false positives |
+| Business p95/5xx | App tracing/SLOs | Can degrade even while health endpoint returns 200 |
 
-### 16.1. SCA Nacos HealthIndicator
+### 16.1. SCA Nacos `HealthIndicator`
 
-SCA từ 2025.0.x **disable Nacos Config/Discovery HealthIndicator mặc định**. Có thể bật để quan sát riêng:
+Since 2025.0.x, SCA **disables Nacos Config/Discovery HealthIndicators by default**. You can enable them for separate observation:
 
 ```yaml
 spring:
@@ -801,25 +801,25 @@ spring:
           enabled: true
 ```
 
-**Cảnh báo chính thức:** không dùng `/actuator/health` gộp Nacos health thành **Kubernetes liveness probe**. Network jitter đến Nacos có thể làm hàng loạt Pods restart dù app còn phục vụ từ cache, gây cascading failure. Liveness nên là `/actuator/health/liveness`, readiness `/actuator/health/readiness`; giám sát connectivity tới Nacos riêng.
+**Official warning:** never wire `/actuator/health` including Nacos health into a **Kubernetes liveness probe**. Network jitter to Nacos can mass-restart Pods even while the app continues serving from cache, triggering a cascading failure. Liveness should point to `/actuator/health/liveness`, readiness to `/actuator/health/readiness`; monitor Nacos connectivity separately.
 
-### 16.2. HealthCheckServiceInstanceListSupplier
+### 16.2. `HealthCheckServiceInstanceListSupplier`
 
-Spring LoadBalancer có health-check supplier, mặc định probe `/actuator/health` khi không cấu hình path. Hữu ích với static discovery; với Nacos đã cung cấp healthy state, thường **không bắt buộc** và có thể làm tăng network/load. `spring.cloud.loadbalancer.health-check.refetch-instances` có thể kích hoạt delegate refetch nếu list không tự cập nhật; phải kiểm version và số probes. Health supplier có replay cache, tránh đặt thêm caching sai thứ tự.
+Spring LoadBalancer includes a health-check supplier that probes `/actuator/health` by default if no path is configured. Useful for static discovery; with Nacos already providing health states, it is usually **unnecessary** and adds network/probe load. `spring.cloud.loadbalancer.health-check.refetch-instances` can trigger delegate refetching if the list does not auto-refresh; check version behavior and probe volume. The health supplier uses its own replay cache—avoid misordering extra caching layers.
 
-### 16.3. Vì sao registry healthy nhưng HTTP 5xx?
+### 16.3. Why Might Registry Show Healthy Yet HTTP Returns 5xx?
 
-- Provider đăng ký trước khi DB migration/readiness hoàn thành.
-- Pod đang terminate/GC pause nhưng heartbeat chưa timeout.
-- Nacos protection threshold trả cả instances thực chất đang lỗi.
-- LB cache/HTTP keep-alive còn chọn endpoint cũ.
-- RDS connection pool cạn trong nghiệp vụ, nhưng health URL vẫn 200.
+- Provider registered before DB migrations/readiness completed.
+- Pod is terminating/in a GC pause before heartbeat expires.
+- Nacos protection threshold returned actually broken instances.
+- LB cache/HTTP keep-alive kept picking a stale endpoint.
+- RDS connection pool exhausted during business calls while the health URL still returns 200.
 
-**Cách phòng ngừa:** readiness + drain/deregister + cache phù hợp + timeout/circuit breaker + business telemetry. Đừng suy “healthy=true” đồng nghĩa không có 5xx.
+**Prevention:** readiness + drain/deregistration + tuned cache + timeouts/circuit breakers + business telemetry. Never assume `healthy=true` means zero 5xx.
 
-## 17. Rolling deployment trên ACK: ngừng nhận traffic trước khi Pod biến mất
+## 17. Rolling Deployment on ACK: Stop Accepting Traffic Before the Pod Vanishes
 
-### 17.1. Trình tự hợp lý
+### 17.1. Proper Sequence
 
 ```mermaid
 sequenceDiagram
@@ -838,9 +838,9 @@ sequenceDiagram
     K->>P: Terminate within grace period
 ```
 
-Đây là **mô hình mục tiêu**, không phải thứ tự atomic được Kubernetes/Nacos đảm bảo. `preStop`, SIGTERM, EndpointSlice update, SDK deregister và cache convergence có thể interleave. **Không stop process trước khi clients có cơ hội bỏ endpoint** nếu muốn giảm connection reset; cũng không giữ Pod vô hạn.
+This is a **target model**, not an atomic order guaranteed by Kubernetes/Nacos. `preStop`, SIGTERM, EndpointSlice updates, SDK deregistration, and cache convergence can interleave. **Do not kill the process before clients have a chance to drop the endpoint** if you want fewer connection resets; neither should Pods hang forever.
 
-### 17.2. Spring Boot graceful shutdown
+### 17.2. Spring Boot Graceful Shutdown
 
 ```yaml
 server:
@@ -851,9 +851,9 @@ spring:
     timeout-per-shutdown-phase: 30s
 ```
 
-Khi nhận SIGTERM, Boot cố hoàn thành in-flight HTTP requests và dừng nhận mới theo embedded server. Đảm bảo thời hạn `terminationGracePeriodSeconds` đủ cho preStop/drain, response deadlines, cleanup và shutdown. Ngay cả graceful shutdown cũng **không bảo đảm mọi SDK consumer đã refetch** và không giải quyết side effects của request vừa COMMIT nhưng response bị mất.
+Upon receiving SIGTERM, Boot stops accepting new requests and allows in-flight HTTP requests to finish within the embedded server's limits. Ensure `terminationGracePeriodSeconds` exceeds `preStop`/drain, response deadlines, cleanup, and shutdown time. Even graceful shutdown **does not guarantee every consumer SDK has refetched**, nor does it resolve side effects when a request commits just as the response drops.
 
-### 17.3. Deployment ACK lab phác thảo
+### 17.3. Draft Lab ACK Deployment
 
 ```yaml
 apiVersion: apps/v1
@@ -903,76 +903,76 @@ spec:
             periodSeconds: 10
 ```
 
-**Chỉ là manifest minh họa**: image/ConfigMap/RAM/Secrets/SG/namespace/ports chưa được tạo. Nếu app quản lý health trên port riêng hoặc dùng mTLS/sidecar, sửa probes cho đúng. Một Deployment có readiness probe **không tự đặt Nacos `enabled=false`**, phải kiểm SCA lifecycle, graceful deregistration và cache latency.
+**Illustrative manifest only:** image, ConfigMap, RAM, Secrets, SG, namespace, and ports are not provisioned. If the app serves health on a dedicated management port or uses mTLS/sidecars, adjust probes accordingly. A Deployment with a readiness probe **does not automatically set Nacos `enabled=false`**; check SCA lifecycle, graceful deregistration, and cache latency.
 
-### 17.4. Drain dựa vào bằng chứng
+### 17.4. Evidence-Based Draining
 
-Trước khi stop old Pod, đo:
-- Thời điểm K8s readiness false.
-- Thời điểm Nacos service list không còn old Pod.
-- Thời điểm từng consumer SDK nhận service changed.
-- Thời điểm Spring LB view cuối cùng không còn old Pod.
-- Số calls tới old Pod sau cutoff.
-- P99 request duration và thời gian drain.
-- Retry/duplicate effects trong rolling update.
+Before stopping old Pods, measure:
+- Timestamp when K8s readiness turns false.
+- Timestamp when Nacos service list drops the old Pod.
+- Timestamp when each consumer SDK receives the service change.
+- Timestamp when Spring LB's final view drops the old Pod.
+- Count of calls hitting the old Pod after cutoff.
+- P99 request duration and drain time.
+- Retries/duplicate side effects during the rolling update.
 
-Một `preStop: sleep 15` có thể là biện pháp hỗ trợ **trong đúng cấu hình đã đo**, không là guarantee. Nếu cần strict drain, dùng endpoint/drain state, kiểm LB cache TTL và connection-level graceful handling, tránh cho sleep che lỗi logic.
+A `preStop: sleep 15` can help **within a measured configuration**, yet is not a guarantee. For strict draining, combine endpoint/drain state, LB cache TTL tuning, and connection-level graceful handling instead of hiding logic bugs behind sleeps.
 
-### 17.5. Scale-to-zero
+### 17.5. Scale-to-Zero
 
-Nếu service scale về 0, Nacos có thể trở thành empty; consumers phải có policy rõ (HTTP 503, fallback/circuit) thay vì giữ stale list mãi. Nacos push-empty protection hoặc discovery fail-tolerance có thể khiến last-known endpoints vẫn tồn tại: **scale-to-zero là tình huống phải kiểm riêng**, không mặc định hoạt động như K8s Service không còn endpoints.
+When a service scales to 0, Nacos can become empty; consumers need explicit policies (HTTP 503, fallback/circuit) instead of holding a stale list forever. Nacos push-empty protection or discovery fail-tolerance can keep last-known endpoints around: **test scale-to-zero explicitly** rather than assuming it behaves like a K8s Service with zero endpoints.
 
-## 18. Registry outage, cache stale và sự đánh đổi availability–consistency
+## 18. Registry Outages, Stale Caches, and the Availability–Consistency Trade-off
 
-### 18.1. Ma trận failure
+### 18.1. Failure Matrix
 
-| Sự cố | Tình huống consumer nhìn thấy | Cần xử lý |
+| Incident | What the Consumer Sees | Action Required |
 |---|---|---|
-| Nacos unavailable, provider vẫn chạy | Last known view có thể còn dùng được | Serve có quan sát staleness, timeout bounded |
-| Nacos unavailable rồi Pod A chết | Cache có A dù A unreachable | Circuit, retry an toàn, fail fast |
-| Consumer mới boot khi registry down | Không có valid list | Init/retry có budget; không hardcode IP prod |
-| Nacos push bị miss | SDK list stale | Reconnect/requery/resubscribe/SDK logs |
-| Nacos split hoặc partial synchronization | Các clients nhìn list khác nhau | Eventual consistency, divergence monitoring |
-| Registry trả empty bất thường | Một số clients vẫn giữ last view | Phân biệt protection/fallback với no-service thật |
-| Registry trả empty do scale-to-zero | No eligible instances là đúng | 503/circuit, không gọi dead IP vô hạn |
-| Wrong namespace/group | Service có trên console nhưng consumer không thấy | Kiểm full identity và auth |
-| Weight đổi, traffic vẫn đều | Client rule không áp weight hoặc cache chưa refresh | Bật Nacos-aware rule, verify requests |
-| Health protection threshold active | View có unhealthy endpoints | Alert health ratio, don't assume truly healthy |
+| Nacos unavailable, providers still running | Last known view may still work | Serve while monitoring staleness, bounded timeouts |
+| Nacos unavailable then Pod A dies | Cache holds A even though A is unreachable | Circuit breaker, safe retries, fail fast |
+| New consumer boots while registry is down | No valid list available | Init/retry budget; never hardcode prod IPs |
+| Nacos push missed | SDK list becomes stale | Reconnect/requery/resubscribe/SDK logs |
+| Nacos split or partial sync | Clients see differing lists | Eventual consistency, divergence monitoring |
+| Registry returns anomalous empty list | Some clients keep last view | Distinguish protection/fallback from true zero-service |
+| Registry returns empty due to scale-to-zero | Zero eligible instances is accurate | 503/circuit, do not keep calling dead IPs |
+| Wrong namespace/group | Service visible in console, invisible to consumer | Verify full identity and auth |
+| Weight edited, traffic stays even | Client rule ignores weight or cache unrefreshed | Enable Nacos-aware rule, verify requests |
+| Health protection threshold active | View includes unhealthy endpoints | Alert on health ratio; do not assume truly healthy |
 
-### 18.2. Last-known-view fallback có hợp lý?
+### 18.2. Is Last-Known-View Fallback Appropriate?
 
-Cho **GET course catalogue** (read-only, có cache) tiếp tục gọi endpoint cũ trong registry outage có thể giúp availability. Cho **payment state transition** đòi correctness/ordering cao, gọi Pod đang đổi schema hoặc đã chết có thể tệ hơn trả 503.
+For **GET course catalogue** (read-only, cacheable), continuing to call cached endpoints during a registry outage boosts availability. For **payment state transitions** demanding strict ordering/correctness, hitting a Pod mid-schema-change or dead can be worse than returning 503.
 
-Quyết định theo:
-1. Maximum tolerated stale age và cách đo.
-2. Backward-compatible deployment contract.
-3. Client timeout/circuit breaker/retry budget.
-4. Operation idempotency, transaction invariants.
-5. Nacos SDK reconnect/resubscribe policy.
-6. RPO/RTO/business SLO từng route.
-7. Cách nhận biết registry outage vs intentional service deletion.
+Decide based on:
+1. Maximum tolerated stale age and how to measure it.
+2. Backward-compatible deployment contracts.
+3. Client timeouts/circuit breakers/retry budgets.
+4. Operation idempotency and transaction invariants.
+5. Nacos SDK reconnect/resubscribe policies.
+6. Per-route RPO/RTO/business SLOs.
+7. Distinguishing a registry outage from intentional service removal.
 
-### 18.3. Không tạo cascading restart
+### 18.3. Avoid Cascading Restarts
 
-Khi registry down nhưng app còn phục vụ từ cached list, **Kubernetes liveness không nên fail chỉ vì Nacos connectivity**. Nếu toàn bộ ACK Pods đồng loạt restart do health indicator DOWN, hệ thống sẽ mất local cache/in-flight transactions và tăng startup load lên Nacos đang lỗi. Đây là lý do docs SCA 2025.x cảnh báo rõ khi bật Nacos HealthIndicator.
+When the registry goes down while apps continue serving from cached lists, **Kubernetes liveness must not fail just because Nacos connectivity dropped**. If all ACK Pods restart together because a health indicator turned DOWN, the system loses local caches and in-flight work while hammering the struggling Nacos cluster on boot. That is why SCA 2025.x docs explicitly warn against wiring Nacos HealthIndicator into liveness.
 
-## 19. Retry, timeout, circuit breaker và idempotency
+## 19. Retries, Timeouts, Circuit Breakers, and Idempotency
 
-### 19.1. Retry một GET khác retry một POST
+### 19.1. Retrying a GET Differs from Retrying a POST
 
 ```text
-GET /v1/courses/42 qua A
-A mất kết nối trước response
-Retry trên B có thể an toàn nếu GET không có side effect
+GET /v1/courses/42 via A
+A drops connection before responding
+Retrying on B can be safe if GET has no side effects
 
-POST /v1/enrollments qua A
-A COMMIT enrollment rồi response timeout
-Retry trên B có thể tạo enrollment lần hai nếu thiếu idempotency key
+POST /v1/enrollments via A
+A COMMITs enrollment then response times out
+Retrying on B can create a duplicate enrollment without an idempotency key
 ```
 
-Load balancing chỉ chọn endpoint; nó **không chứng minh request trước chưa được xử lý**. Khi outcome unknown, phải dùng business request ID/idempotency table hoặc query source of truth.
+Load balancing only picks an endpoint; it **does not prove the previous attempt was never processed**. When the outcome is unknown, use a business request ID/idempotency table or query the source of truth.
 
-### 19.2. Cấu hình Spring LB retry có chủ đích
+### 19.2. Intentional Spring LB Retry Configuration
 
 ```yaml
 spring:
@@ -980,7 +980,7 @@ spring:
     loadbalancer:
       retry:
         enabled: false
-        # Sau khi có bằng chứng operation an toàn và bounded:
+        # Only after proving operations are safe and bounded:
         # max-retries-on-next-service-instance: 1
         # max-retries-on-same-service-instance: 0
         # retry-on-all-operations: false
@@ -988,12 +988,12 @@ spring:
         #   enabled: true
 ```
 
-Ở đây **cố tình disable** retry trong lab để thấy lỗi gốc; không khẳng định Spring Cloud mọi version có default false. Khi bật, kiểm framework HTTP/Feign/WebClient integration, retryable exceptions/status codes, TTL discovery và policy ứng dụng.
+Here retry is **intentionally disabled** in the lab to expose root failures; do not assume every Spring Cloud version defaults to false. When enabling, verify HTTP/Feign/WebClient integration, retryable exceptions/status codes, discovery TTLs, and app policies.
 
-### 19.3. End-to-end deadline
+### 19.3. End-to-End Deadlines
 
 ```text
-HTTP request budget = 1,500 ms (ví dụ)
+HTTP request budget = 1,500 ms (example)
 connect timeout     =   200 ms
 read timeout        =   700 ms
 backoff/jitter      = bounded
@@ -1001,112 +1001,112 @@ retry on next       = at most 1 for verified idempotent operations
 total attempt time  <= original request budget
 ```
 
-Nếu mỗi tầng gateway + Feign + LB + resilience đều retry 2 lần, một request có thể sinh nhiều downstream attempts và phá p95/cost. Dùng một retry budget tổng, circuit breaker, bulkhead, và giới hạn connection pool.
+If gateway, Feign, LB, and resilience layers each retry twice, one request multiplies downstream attempts and wrecks p95/costs. Enforce one total retry budget, circuit breakers, bulkheads, and connection pool caps.
 
-### 19.4. Circuit breaker không xoá instance trong registry
+### 19.4. Circuit Breakers Do Not Remove Instances from the Registry
 
-Sentinel/Resilience4j có thể mở circuit khi một dependency lỗi, nhưng Nacos vẫn có thể hiển thị `healthy=true`. Tương tự, Nacos list mới không có nghĩa circuit tự đóng tức thì. Theo dõi riêng:
+Sentinel/Resilience4j can open a circuit when a dependency fails while Nacos still shows `healthy=true`. Similarly, a fresh Nacos list does not automatically close an open circuit immediately. Monitor separately:
 - Registry eligibility.
 - LB selected instance.
-- HTTP connection/circuit result.
+- HTTP connection/circuit outcome.
 - Business response/transaction status.
-- Retry count và retry-to-other-instance rate.
+- Retry counts and retry-to-next-instance rates.
 
-### 19.5. Idempotency khi failover
+### 19.5. Idempotency During Failover
 
-Một consumer gửi POST có thể nhảy sang instance mới sau timeout; phía provider cần unique business key + requestId, xử lý transactionally, không chỉ cache memory dedupe theo instance. Instance A và B phải chia sẻ RDS ledger hoặc backend authoritative khác để cùng nhận ra duplicate.
+A consumer sending a POST may fail over to a new instance after a timeout; the provider needs a unique business key + `requestId` enforced transactionally—not an in-memory per-instance dedupe cache. Instances A and B must share an RDS ledger or other authoritative backend to recognize duplicates consistently.
 
-## 20. Nacos 3.x gRPC và network trên Alibaba Cloud
+## 20. Nacos 3.x gRPC and Networking on Alibaba Cloud
 
-### 20.1. Nacos client cần nhiều hơn một TCP port
+### 20.1. Nacos Clients Require More Than One TCP Port
 
 ```mermaid
 flowchart LR
-    C["enrollment-service ECS/ACK"] -->|"HTTP API/login: thường 8848"| H["Nacos HTTP"]
-    C -->|"Client gRPC: thường 9848"| G["Nacos gRPC"]
-    C -->|"Provider HTTP: ví dụ 8080"| P["course-service Pod/ECS"]
+    C["enrollment-service ECS/ACK"] -->|"HTTP API/login: typically 8848"| H["Nacos HTTP"]
+    C -->|"Client gRPC: typically 9848"| G["Nacos gRPC"]
+    C -->|"Provider HTTP: e.g., 8080"| P["course-service Pod/ECS"]
     H --- G
 ```
 
-Theo [Nacos 3.x deployment docs](https://nacos.io/en/docs/latest/manual/admin/deployment/deployment-overview/) khi dùng default main port 8848:
+Per [Nacos 3.x deployment docs](https://nacos.io/en/docs/latest/manual/admin/deployment/deployment-overview/) using default main port 8848:
 
-| Port | Vai trò | Ai nên được truy cập |
+| Port | Role | Who Should Have Access |
 |---|---|---|
 | `8848` | Nacos HTTP OpenAPI/admin/selected auth flows | Internal clients/tools |
-| `9848` | **Client gRPC** (+1000 từ main port) | Nacos SDK clients |
+| `9848` | **Client gRPC** (+1000 from main port) | Nacos SDK clients |
 | `9849` | Server-to-server gRPC | Registry servers only |
 | `7848` | JRaft/server consensus | Registry servers only |
 | `8080` | Nacos 3.x Console | Management network only |
 
-**MSE managed endpoint có thể khác port/topology mặc định**; đọc console/SG requirements. Nếu đặt Nginx/VIP phía trước Nacos, client gRPC port cần **TCP forwarding**, không HTTP reverse proxy thông thường. Đừng mở Nacos ports ra public internet vì một ví dụ localhost hoạt động.
+**MSE managed endpoints may differ from default ports/topologies**; verify console/SG requirements. When placing Nginx/VIP in front of Nacos, the client gRPC port needs **TCP forwarding**, not standard HTTP reverse proxying. Never open Nacos ports to the public Internet just because a localhost snippet worked.
 
-### 20.2. “curl 8848 trả 200” vẫn chưa đủ
+### 20.2. "`curl 8848` Returns 200" Is Still Insufficient
 
-HTTP API có thể hoạt động trong khi gRPC port bị block, khiến SDK không subscribe/push/reconnect được. Cần kiểm kết nối cả registry HTTP và **client gRPC**, xác thực/ACL, VPC/SG/network policies, rồi kiểm **consumer→provider IP/port**. Nacos list có 10.20.1.11:8080 không giúp nếu source ECS không có route đến Pod IP đó.
+The HTTP API can respond while the gRPC port is blocked, preventing the SDK from subscribing/receiving pushes/reconnecting. Test both registry HTTP and **client gRPC** connectivity, auth/ACLs, VPC/SG/network policies, and **consumer→provider IP/port**. Seeing `10.20.1.11:8080` in Nacos helps nothing if the source ECS lacks a route to that Pod IP.
 
-### 20.3. MSE Nacos managed vs self-hosted
+### 20.3. Managed MSE Nacos vs. Self-Hosted
 
-| Tiêu chí | MSE managed | Nacos tự vận hành |
+| Criterion | Managed MSE | Self-operated Nacos |
 |---|---|---|
-| Provision/upgrade/quorum | Theo Edition/SLA của Alibaba Cloud | Đội SRE tự quản lý |
-| Nacos SDK semantics | Vẫn là Nacos client/registry | Như managed nếu cùng version/config |
-| IAM/network | RAM cho cloud resources + registry auth/VPC | Tự triển khai auth/TLS/SG/console |
+| Provision/upgrade/quorum | Per Alibaba Cloud edition/SLA | SRE team manages everything |
+| Nacos SDK semantics | Still Nacos client/registry | Same if identical version/config |
+| IAM/networking | RAM for cloud resources + registry auth/VPC | Self-implemented auth/TLS/SG/console |
 | Cost | MSE SKU/instance/traffic/ops | ECS/ACK/storage/registry DB/operations |
-| Failure handling | Caller vẫn cần cache/timeout/CB | Caller vẫn cần |
-| Phù hợp | Production muốn giảm vận hành Nacos | Lab hoặc đặc thù self-managed |
+| Failure handling | Caller still needs cache/timeouts/CB | Caller still needs them |
+| Best fit | Production aiming to reduce Nacos ops | Labs or specialized self-managed needs |
 
-Các trang MSE Spring Cloud example cũ đôi khi vẫn minh họa Spring Boot 2.x/Greenwich; **không dùng versions đó cho app mới 2026**. Lấy SCA BOM tương thích dòng Boot hiện tại.
+Older MSE Spring Cloud example pages still occasionally show Spring Boot 2.x/Greenwich; **never use those versions for new 2026 apps**. Take the SCA BOM aligned with your current Boot line.
 
-## 21. ACK Kubernetes Service, MSE Nacos và hybrid ECS/ACK
+## 21. ACK Kubernetes Service, MSE Nacos, and Hybrid ECS/ACK
 
-### 21.1. Hai service discovery sources
+### 21.1. Two Service Discovery Sources
 
-| Tình huống | Discovery phù hợp |
+| Scenario | Suitable Discovery |
 |---|---|
-| Chỉ có ACK, mọi caller cùng cluster | Kubernetes Service DNS/EndpointSlice có thể đủ |
-| Spring Cloud Alibaba microservices trải ECS + ACK | Nacos là registry đa runtime thuận tiện |
-| Public client từ internet | Cloud-native API Gateway/ALB, không Nacos SDK |
-| Multi-language services có K8s SDK khác nhau | Service DNS/proxy hoặc mesh thay vì ép tất cả dùng Nacos |
-| App cần version/weight/metadata routing ở client | Nacos + Spring LB theo policy rõ |
-| Service mesh sidecar đã làm LB | Tránh hai thuật toán LB độc lập không kiểm soát |
+| ACK only, all callers in same cluster | Kubernetes Service DNS/EndpointSlices may suffice |
+| Spring Cloud Alibaba microservices across ECS + ACK | Nacos acts as a convenient cross-runtime registry |
+| Public clients from the Internet | Cloud-native API Gateway/ALB, not Nacos SDK |
+| Polyglot services with diverse K8s SDKs | Service DNS/proxy or mesh rather than forcing Nacos everywhere |
+| Apps needing client-side version/weight/metadata routing | Nacos + Spring LB with explicit policies |
+| Service mesh sidecar already performs LB | Avoid two uncoordinated LB algorithms |
 
-### 21.2. IP registration trong ACK
+### 21.2. IP Registration in ACK
 
-Nacos thường đăng ký Pod IP/port; phải bảo đảm:
-- Consumer ECS/ACK có network route tới IP này (CNI/VPC overlay khác có thể không routable).
-- Không đăng ký `127.0.0.1` hoặc NodeIP sai từ container.
-- Nếu Pod có dual-stack IPv4/IPv6, kiểm thuật toán lựa chọn IP. SCA 2025 Nacos docs có `spring.cloud.nacos.discovery.ip-type` cho IPv4-only/IPv6-only.
-- Nếu dùng Kubernetes Service VIP làm Nacos instance address, client LB không còn chọn Pod riêng từng địa chỉ; phải xem thiết kế có thật sự cần hai LB layers.
-- NetworkPolicy/SG cho phép port HTTP thực, khác với port Nacos registration.
+Nacos typically registers `Pod IP:port`; verify:
+- Consumer ECS/ACK has network routes to this IP (some CNI/VPC overlays are not externally routable).
+- Never register `127.0.0.1` or a wrong NodeIP from inside a container.
+- If Pods have dual-stack IPv4/IPv6, verify IP selection logic. SCA 2025 Nacos docs provide `spring.cloud.nacos.discovery.ip-type` for IPv4-only/IPv6-only.
+- If using a Kubernetes Service VIP as the Nacos instance address, client LB loses per-Pod selection; question whether two LB layers are truly wanted.
+- NetworkPolicy/SG permits the actual HTTP port, separate from the Nacos registration port.
 
-### 21.3. Tránh double discovery và double health checks
+### 21.3. Avoid Double Discovery and Double Health Checks
 
-Ví dụ một request:
+Example request:
 
 ```text
-Spring LB chọn Nacos instance B
+Spring LB picks Nacos instance B
   ↓
-B là Kubernetes Service ClusterIP
+B is a Kubernetes Service ClusterIP
   ↓
-kube-proxy/Service chọn Pod C
+kube-proxy/Service picks Pod C
 ```
 
-Trong cấu hình này, weight của "Nacos instance B" không tương đương weight tới Pod C; dashboard theo `servedBy` phải đo instance thực. Nếu muốn phân phối trực tiếp theo Nacos Pod metadata, phải register endpoints Pod thật và đảm bảo routability.
+In this setup, the weight of "Nacos instance B" does not translate to weight on Pod C; `servedBy` dashboards must inspect the actual Pod. To distribute directly by Nacos Pod metadata, register real Pod endpoints and ensure network routability.
 
-### 21.4. Multi-AZ và network cost
+### 21.4. Multi-AZ and Network Costs
 
-Ưu tiên same-zone có thể giảm latency/cross-AZ traffic, nhưng **không cô lập availability**. Cần:
-- Anti-affinity/topology spread để có replicas ở nhiều AZ thực tế.
-- Đặt Nacos `clusterName`/metadata khớp vị trí.
-- Fall back zone khác có policy và budget.
-- Load tests trong lúc tắt một zone.
-- Tính network cross-zone, extra replicas, MSE/ACK/ALB/OSS/RDS traffic và SLO.
+Same-zone preference lowers latency and cross-AZ traffic, yet **does not isolate availability by itself**. Ensure:
+- Anti-affinity/topology spread distributes replicas across actual AZs.
+- Set Nacos `clusterName`/metadata to match real placement.
+- Cross-zone fallback has an explicit policy and budget.
+- Load-test while taking one zone offline.
+- Account for cross-zone network traffic, extra replicas, MSE/ACK/ALB/OSS/RDS traffic, and SLOs.
 
-## 22. Thiết kế metadata, weight và gray release an toàn
+## 22. Designing Safe Metadata, Weights, and Gray Releases
 
-### 22.1. Metadata contract
+### 22.1. Metadata Contract
 
-Một instance có thể đăng ký:
+An instance may register:
 
 ```json
 {
@@ -1124,60 +1124,60 @@ Một instance có thể đăng ký:
 }
 ```
 
-**Đây là bản ghi ví dụ**, không phải toàn bộ response của Nacos API. Khi thay weight hoặc metadata qua console/Admin API, Nacos operational metadata có thể **ưu tiên hơn** metadata đăng ký từ SDK và có retention theo policy; không suy rằng pod restart sẽ tự xóa override đã đặt trước đó.
+**Sample record only**, not the complete Nacos API response. When editing weight or metadata via Console/Admin API, Nacos operational metadata may **take precedence** over SDK-registered metadata and persist per policy; never assume restarting a Pod automatically wipes prior manual overrides.
 
-### 22.2. Version-aware routing không chỉ weight
+### 22.2. Version-Aware Routing Is Not Just Weights
 
-Nếu v2 thay response schema không tương thích v1, route 10% request ngẫu nhiên vào v2 có thể làm một số caller fail. Thay vào đó:
-- Pin cohort/headers tin cậy theo version compatibility.
-- Tách serviceName hoặc route theo contract nếu cần.
-- Kiểm schema backward/forward compatibility.
-- Kiểm fallback khi không còn instance v2.
-- Một consumer mới phải được xác định có được gọi provider cũ không.
-- Không dùng user-supplied `X-Version: admin` làm trusted routing hint.
+If v2 changes response schemas incompatibly from v1, routing 10% of random requests to v2 will break callers. Instead:
+- Pin trusted cohorts/headers per version compatibility.
+- Split `serviceName` or route by contract if needed.
+- Verify backward/forward schema compatibility.
+- Define fallback behavior when zero v2 instances remain.
+- Specify whether newer consumers are allowed to call older providers.
+- Never trust client-supplied `X-Version: admin` headers as routing hints.
 
-### 22.3. Đổi weight nhưng traffic không đổi
+### 22.3. Weight Edited Yet Traffic Does Not Shift
 
 Checklist:
-1. Kiểm Nacos console instance đúng namespace/group/service/cluster.
-2. Kiểm weight mới trong SDK discovery view.
-3. Kiểm Nacos-aware LB `spring.cloud.loadbalancer.nacos.enabled=true` và custom LB override.
-4. Kiểm Spring LB cache TTL hoặc supplier dùng metadata đúng.
-5. Kiểm tất cả eligible instances có `enabled=true` và `healthy=true`.
-6. Kiểm zone preference/sticky/hints đang làm tập candidates khác.
-7. Đếm **requests được phục vụ** theo instance trong nhiều giây/phút, không nhìn một vài mẫu.
-8. Quan sát p95/error/CPU: "weight=10" không phải 10 lần throughput nếu downstream nghẽn.
+1. Verify exact namespace/group/service/cluster in the Nacos console.
+2. Verify updated weight appears in the consumer SDK discovery view.
+3. Verify Nacos-aware LB `spring.cloud.loadbalancer.nacos.enabled=true` and check for custom LB overrides.
+4. Check Spring LB cache TTL or confirm the supplier reads metadata properly.
+5. Confirm all eligible instances have `enabled=true` and `healthy=true`.
+6. Check whether zone preference/sticky/hint filters narrow candidates.
+7. Count **served requests** per instance over seconds/minutes, not tiny samples.
+8. Watch p95/errors/CPU: `weight=10` will not yield 10x throughput if downstream is bottlenecked.
 
-Nguồn: [Alibaba MSE — Instance weight changes not taking effect](https://www.alibabacloud.com/help/en/mse/support/what-do-i-do-if-the-modified-weight-of-an-application-instance-does-not-take-effect-on-an-mse-nacos-instance).
+Source: [Alibaba MSE — Instance weight changes not taking effect](https://www.alibabacloud.com/help/en/mse/support/what-do-i-do-if-the-modified-weight-of-an-application-instance-does-not-take-effect-on-an-mse-nacos-instance).
 
-## 23. Observability: nhìn cả registry view và traffic thực tế
+## 23. Observability: Watching Both the Registry View and Real Traffic
 
-### 23.1. Metrics cốt lõi
+### 23.1. Core Metrics
 
-| Metric (tên ví dụ) | Ý nghĩa | Alert |
+| Metric (illustrative name) | Meaning | Alert |
 |---|---|---|
-| `nacos_connected_clients` | Số SDK clients connected | Bất thường giảm |
-| `nacos_service_instance_count` | Tổng registered instances | Đột ngột zero |
-| `nacos_service_healthy_count` | Instances registry cho là healthy | Healthy ratio thấp |
-| `nacos_push_latency_ms` | Từ thay đổi đến SDK nhận | High P95 |
-| `sdk_instance_count` | Consumer-local view size | Divergence với Nacos |
-| `lb_instance_count` | Số eligible trong LB supplier | Cache stale |
-| `lb_selected_total` | Request count theo instance/AZ | Skew/weight mismatch |
-| `lb_no_server_available_total` | Không có eligible endpoint | Discovery outage |
-| `downstream_http_p95` | Latency tới provider | Tail latency tăng |
+| `nacos_connected_clients` | Connected SDK client count | Abnormal drop |
+| `nacos_service_instance_count` | Total registered instances | Sudden zero |
+| `nacos_service_healthy_count` | Registry-healthy instances | Low healthy ratio |
+| `nacos_push_latency_ms` | Delay from change to SDK receipt | High P95 |
+| `sdk_instance_count` | Consumer-local view size | Divergence from Nacos |
+| `lb_instance_count` | Eligible instances in LB supplier | Stale cache |
+| `lb_selected_total` | Requests selected per instance/AZ | Skew/weight mismatch |
+| `lb_no_server_available_total` | No eligible endpoint found | Discovery outage |
+| `downstream_http_p95` | Latency to provider | Tail latency rising |
 | `downstream_5xx/reset_timeout` | Provider/network errors | Crash/stale/list errors |
 | `retry_attempts_total` | Retry multiplier | Retry storm |
 | `circuit_breaker_open` | Dependency health | Availability issues |
 | `registry_reconnect_total` | Nacos SDK reconnect events | Connection instability |
-| `http_pool_pending` | Pool saturation | Too many concurrent calls |
-| `termination_stale_calls_total` | Calls tới terminating instance | Drain/cache problem |
+| `http_pool_pending` | Connection pool saturation | Too many concurrent calls |
+| `termination_stale_calls_total` | Calls hitting terminating instances | Drain/cache issue |
 | `mse_registry_cost` | MSE running costs | Budget trends |
 
-**Đây là tên metrics gợi ý**, không phải tất cả đều là CloudMonitor built-in counters. Có metric do Spring Micrometer/OTel SDK cung cấp, metric do app tự export hoặc Nacos/MSE cung cấp. Cần mapping thực trong stack.
+**These are suggested metric names**, not all built-in CloudMonitor counters. Some come from Spring Micrometer/OTel SDKs, custom app exports, or Nacos/MSE. Map them explicitly to your stack.
 
 ### 23.2. Spring LoadBalancer Micrometer
 
-Spring Cloud LoadBalancer có `spring.cloud.loadbalancer.stats.micrometer.enabled`; để dùng cần Micrometer dependencies và metrics registry, kiểm version/auto-config. Hạn chế tag theo full URL path chứa user IDs (high-cardinality, PII); dùng route templates/service ID/zone.
+Spring Cloud LoadBalancer offers `spring.cloud.loadbalancer.stats.micrometer.enabled`; using it requires Micrometer dependencies and a metrics registry—verify version/auto-config. Avoid tagging with raw URLs holding user IDs (high cardinality, PII); use route templates/service IDs/zones.
 
 ```yaml
 spring:
@@ -1188,7 +1188,7 @@ spring:
           enabled: true
 ```
 
-### 23.3. Tính freshness của instance list
+### 23.3. Measuring Instance-List Freshness
 
 ```text
 RegistryChangeAt = time when Nacos observes new list
@@ -1201,19 +1201,19 @@ LB cache convergence = LbObservedAt - SdkObservedAt
 Stale-call window = LastOldCallAt - RegistryChangeAt
 ```
 
-Dùng synchronized clocks/log correlation; không giả định latency âm do đồng hồ các Pods lệch là cải thiện thật. Với Nacos SDK push phải đo cache/status changes từ nơi có thể instrument, không chỉ đếm HTTP 200.
+Use synchronized clocks/log correlation; never mistake negative latencies caused by Pod clock skew for real speedups. Measure Nacos SDK push/cache/status transitions directly where instrumentable, not just HTTP 200 counts.
 
-### 23.4. Logging/tracing an toàn
+### 23.4. Safe Logging and Tracing
 
-- Dùng trace IDs nối enrollment consumer đến selected course-service instance.
-- Log service ID, instance ID/zone dưới quyền, duration/error reason và retry attempt.
-- Không log Nacos username/password/AccessKey/SecretKey/JWT RDS credentials.
-- Tránh Prometheus label mọi request ID hoặc Pod IP raw trong hệ hàng triệu requests.
-- SLS/Managed Service for OpenTelemetry có phí theo usage/retention; chặn log toàn bộ payload chứa dữ liệu học viên.
+- Propagate trace IDs connecting the enrollment consumer to the chosen `course-service` instance.
+- Log service ID, authorized instance ID/zone, duration/error reason, and retry attempt.
+- Never log Nacos usernames/passwords/AccessKeys/SecretKeys/JWTs/RDS credentials.
+- Avoid Prometheus labels for every request ID or raw Pod IP in multi-million-request systems.
+- SLS/Managed Service for OpenTelemetry bills by usage/retention; block logging full payloads containing learner PII.
 
-## 24. SLO về service discovery và failure budget
+## 24. Service Discovery SLOs and Failure Budgets
 
-Ví dụ cho course service (đều là **giả định lab**):
+Example for `course-service` (all **hypothetical lab assumptions**):
 
 ```text
 Success rate of GET /v1/courses/{id}:          >= 99.9%
@@ -1226,11 +1226,11 @@ Circuit-breaker open duration:                 observable
 Provider rolling update:                      no prolonged 5xx spike
 ```
 
-**Không có số nào là Nacos/MSE SLA.** Phải đo từng lớp, bao gồm cache TTL, client network, traffic volume, sample size, autoscaling và backpressure. Một workload cần strict no-stale-call 0 ms có thể không phù hợp với **eventual service discovery**; hãy dùng proxy/drain contracts/stronger orchestration phù hợp thay vì mong Nacos push giải quyết atomicity.
+**None of these numbers are Nacos/MSE SLAs.** Measure every layer, factoring in cache TTLs, client networking, traffic volumes, sample sizes, autoscaling, and backpressure. Workloads requiring strict zero-stale-call (0 ms) guarantees may not fit **eventual service discovery**; use proxies, drain contracts, or stronger orchestration instead of expecting Nacos push to provide atomicity.
 
-## 25. Capacity và chi phí khi client-side load balancing
+## 25. Capacity and Cost of Client-Side Load Balancing
 
-### 25.1. TCO model
+### 25.1. TCO Model
 
 ```text
 Monthly total cost =
@@ -1244,66 +1244,66 @@ Monthly total cost =
   + extra capacity for rolling updates and failover
 ```
 
-### 25.2. Cache TTL ảnh hưởng chi phí gián tiếp
+### 25.2. Cache TTL Indirectly Affects Cost
 
-Một cache TTL thấp có thể làm client CPU/filter/supplier activity tăng; TTL quá dài có thể làm stale calls/timeouts/retries tăng. Nếu Nacos SDK local cache đã đủ, tắt LB cache có thể tối ưu convergence, nhưng phải benchmark và đo resource usage. **Không tối ưu chỉ bằng số Nacos server requests/s**, vì user-facing 5xx/p99 và lỗi during drain là chi phí nghiệp vụ quan trọng.
+Too low a cache TTL increases client CPU/filter/supplier churn; too long a TTL increases stale calls, timeouts, and retries. If the Nacos SDK local cache suffices, disabling LB cache can speed up convergence, provided you benchmark resource consumption. **Never optimize solely for Nacos server requests/s**, because user-facing 5xx/p99 and drain failures carry major business costs.
 
-### 25.3. Ví dụ sizing giả định
+### 25.3. Hypothetical Sizing Example
 
-Giả sử có 20 consumer Pods, mỗi Pod gọi 100 requests/s tới `course-service` (tổng 2.000 rps). Có 5 provider Pods, giả sử phân bố đều:
+Suppose 20 consumer Pods each send 100 requests/s to `course-service` (2,000 rps total), distributed evenly across 5 provider Pods:
 
 ```text
 Average per provider = 2,000 / 5 = 400 rps.
 
-Nếu 2 providers trong một AZ bị loại:
+If 2 providers in one AZ are lost:
 Remaining providers = 3
 Average per remaining provider = 2,000 / 3 ≈ 667 rps.
 
-Nếu mỗi provider đã gần giới hạn 500 rps:
-Failover gây overload, dù LoadBalancer chọn đúng eligible list.
+If each provider is capped near 500 rps:
+Failover causes overload, even though LoadBalancer picked the right eligible list.
 ```
 
-**Con số minh họa, không phải benchmark.** Để chịu AZ failure, cần overprovisioning/elastic scaling, circuit/backpressure và có thể limit load. Đúng instance list không có nghĩa đủ capacity.
+**Illustrative figures, not a benchmark.** Surviving an AZ failure requires overprovisioning/elastic scaling, circuit breaking/backpressure, and possibly load shedding. An accurate instance list alone does not guarantee capacity.
 
-### 25.4. Bảng quyết định MSE vs K8s-only vs ALB
+### 25.4. Decision Table: MSE vs. K8s-Only vs. ALB
 
-| Phương án | Ưu | Nhược |
+| Option | Pros | Cons |
 |---|---|---|
-| Kubernetes Service native | Đơn giản cho ACK-only, DNS/EndpointSlice managed | Không tự có Nacos metadata/weighted routing của Spring |
-| MSE Nacos + Spring client LB | Dynamic discovery qua ECS/ACK, weight/metadata/SDK | Client cache/SDK operations, MSE billing và network |
-| ALB/Cloud-native Gateway | Proxy L7 tập trung, access policy/metrics | Proxy hop, target management/cost |
-| Service mesh | Centralized policy/service routing/observability | Sidecar/control-plane complexity, cần tránh double LB |
-| Self-host Nacos | Full control/version, lab dễ thử | SRE patch/quorum/HA/security/TCO |
+| Native Kubernetes Service | Simple for ACK-only, managed DNS/EndpointSlice | Lacks Spring Nacos metadata/weighted routing |
+| MSE Nacos + Spring client LB | Dynamic discovery across ECS/ACK, weight/metadata/SDK | Client cache/SDK ops, MSE billing and network setup |
+| ALB/Cloud-native Gateway | Centralized L7 proxy, access policies/metrics | Proxy hop, target management/cost |
+| Service mesh | Centralized policies/routing/observability | Sidecar/control-plane complexity; avoid double LB |
+| Self-hosted Nacos | Full version/config control, easy local labs | SRE patching/quorum/HA/security/TCO |
 
-Chọn theo số runtimes, yêu cầu routing, SLA, team vận hành và TCO. Một dự án ACK chỉ có vài services có thể dùng Kubernetes Service thay vì thêm MSE Nacos nếu không cần Spring-specific discovery.
+Choose by runtime diversity, routing needs, SLAs, operational maturity, and TCO. An ACK-only project with a handful of services can stick to Kubernetes Service instead of adding MSE Nacos if Spring-specific discovery isn't required.
 
-## 26. Lab A — Service discovery và round-robin với ba providers
+## 26. Lab A — Service Discovery and Round-Robin with Three Providers
 
-**Mục tiêu:** xác nhận logical hostname được resolve bằng Nacos và một consumer có thể gọi nhiều provider instances mà không biết IP/port từng instance.
+**Objective:** confirm a logical hostname resolves via Nacos and one consumer invokes multiple provider instances without knowing each instance's IP/port.
 
-### 26.1. Điều kiện
+### 26.1. Prerequisites
 
-- Nacos 3.x lab hoặc MSE Nacos managed instance **được phê duyệt**; đúng Region/VPC/permissions, ngân sách và kế hoạch cleanup.
-- Java 21, Maven, code demo provider/consumer trong mục 13–15 được đặt trong **project lab riêng** (không phải tự sinh thêm file của module hiện tại).
-- Ba provider processes cùng `spring.application.name=course-service` nhưng port khác nhau; một consumer `enrollment-service`.
-- Với Windows PowerShell, mỗi command startup chạy **trong terminal riêng**; với Linux/macOS dùng cách đặt env của shell tương ứng.
-- Namespace/group/credentials được cấp đúng; không mở Nacos console/SDK ra internet.
-- VPC/SG cho consumer connect được Nacos HTTP+gRPC và provider HTTP endpoint.
+- Approved Nacos 3.x lab or managed MSE Nacos instance; proper Region/VPC/permissions, budget, and cleanup plan.
+- Java 21, Maven, and provider/consumer demo code from Sections 13–15 placed in a **separate lab project** (do not generate extra files inside this lesson module).
+- Three provider processes sharing `spring.application.name=course-service` on distinct ports; one consumer `enrollment-service`.
+- On Windows PowerShell, run each startup command **in its own terminal**; on Linux/macOS, use standard shell env syntax.
+- Valid namespace/group/credentials; never expose Nacos console/SDK to the Internet.
+- VPC/SG allows consumer access to Nacos HTTP+gRPC and provider HTTP endpoints.
 
-### 26.2. Quy trình
+### 26.2. Procedure
 
-1. Tạo/đăng nhập Nacos 3.x lab, xác định namespace ID, group `LMS_GROUP`, các client endpoints.
-2. Chuẩn bị dependencies theo `pom.xml` mục 4: Nacos Discovery + Spring Cloud LoadBalancer + Web/Actuator.
-3. Chạy provider instance A: `SERVER_PORT=18081`, `INSTANCE_ID=course-A`.
-4. Chạy provider B: `SERVER_PORT=18082`, `INSTANCE_ID=course-B`.
-5. Chạy provider C: `SERVER_PORT=18083`, `INSTANCE_ID=course-C`.
-6. Kiểm trong Nacos UI có ba instances với `enabled=true`, `healthy=true` và đúng group/cluster, đúng IP/port.
-7. Chạy consumer `SERVER_PORT=18090` với tên `enrollment-service`.
-8. Gọi `GET http://localhost:18090/lab/course/42` nhiều lần và ghi trường `servedBy`.
-9. Nếu đang dùng Nacos-aware weighted selector và cả ba weights bằng 1, traffic nên **xấp xỉ đều** sau đủ mẫu; không yêu cầu 3 requests đầu đúng A/B/C, vì mỗi process có state và caches.
-10. Ghi instance IDs, số requests, errors, p95, Nacos SDK connection state và LB cache config để làm baseline.
+1. Launch/log into the Nacos 3.x lab; note the namespace ID, group `LMS_GROUP`, and client endpoints.
+2. Prepare dependencies per Section 4 `pom.xml`: Nacos Discovery + Spring Cloud LoadBalancer + Web/Actuator.
+3. Start provider A: `SERVER_PORT=18081`, `INSTANCE_ID=course-A`.
+4. Start provider B: `SERVER_PORT=18082`, `INSTANCE_ID=course-B`.
+5. Start provider C: `SERVER_PORT=18083`, `INSTANCE_ID=course-C`.
+6. Confirm in the Nacos UI that all three instances show `enabled=true`, `healthy=true`, and the expected group/cluster and IP/port.
+7. Start consumer `SERVER_PORT=18090` named `enrollment-service`.
+8. Call `GET http://localhost:18090/lab/course/42` repeatedly and record the `servedBy` field.
+9. If using the Nacos-aware weighted selector with all three weights equal to 1, traffic should be **roughly even** over enough samples; do not demand the first 3 calls hit A/B/C strictly in order, since each process maintains its own state/caches.
+10. Record instance IDs, request counts, errors, p95, Nacos SDK connection state, and LB cache config as a baseline.
 
-**PowerShell minh họa** (chạy trong các terminal khác nhau, khi đã có hai ứng dụng lab):
+**PowerShell example** (run in separate terminals once both lab apps exist):
 
 ```powershell
 # Terminal A: provider
@@ -1313,294 +1313,294 @@ $env:INSTANCE_ID = "course-A"
 $env:SERVER_PORT = "18081"
 mvn spring-boot:run
 
-# Terminal B: thay INSTANCE_ID=course-B, SERVER_PORT=18082 rồi run.
-# Terminal C: thay INSTANCE_ID=course-C, SERVER_PORT=18083 rồi run.
-# Terminal D: consumer, SERVER_PORT=18090 rồi run ở project consumer.
+# Terminal B: set INSTANCE_ID=course-B, SERVER_PORT=18082 and run.
+# Terminal C: set INSTANCE_ID=course-C, SERVER_PORT=18083 and run.
+# Terminal D: consumer, set SERVER_PORT=18090 and run in consumer project.
 ```
 
 ```powershell
-# Chỉ gọi consumer lab đã xác minh.
+# Call only the verified lab consumer.
 1..30 | ForEach-Object {
   curl.exe -s http://127.0.0.1:18090/lab/course/42
 }
 ```
 
-Lưu ý: nếu dùng MSE private endpoint, bản local máy cá nhân có thể **không truy cập VPC** được. Hãy dùng ECS/ACK lab có network đúng, không mở public Nacos vì tiện.
+Note: when using an MSE private endpoint, a personal laptop cannot **reach the VPC directly**. Use an ECS/ACK lab with proper networking rather than opening public Nacos for convenience.
 
-### 26.3. Kết quả kỳ vọng
+### 26.3. Expected Results
 
-- Các provider xuất hiện trong Nacos với đúng service identity.
-- Consumer không hardcode các port 18081/18082/18083 trong URL.
-- Response có `servedBy` thuộc tập {course-A, course-B, course-C}, và một số requests được phân phối sang nhiều instances.
-- Khi xóa một provider khỏi lab, sau thời gian hội tụ, response không còn instance đã xóa.
-- Nếu Spring Cloud LoadBalancer dependency thiếu, logical URL có thể lỗi DNS/no loadbalancer; bổ sung dependency rồi test lại.
+- Providers appear in Nacos with the exact service identity.
+- Consumer does not hardcode ports 18081/18082/18083 in URLs.
+- Responses contain `servedBy` from `{course-A, course-B, course-C}`, distributed across multiple instances.
+- After removing one provider from the lab, once converged, responses stop returning the removed instance.
+- If the Spring Cloud LoadBalancer dependency is omitted, logical URLs fail with DNS/no-loadbalancer errors; restore the dependency and re-test.
 
-## 27. Lab B — Scale-out, scale-in và thời gian cập nhật instance list
+## 27. Lab B — Scale-Out, Scale-In, and Instance List Update Timing
 
-**Mục tiêu:** chứng minh registry list, SDK local view và LB selected candidates thay đổi **không cùng thời điểm**; lượng stale traffic phải đo.
+**Objective:** prove that registry list, SDK local view, and LB candidate selection update **asynchronously**, and measure the stale-traffic window.
 
 ### 27.1. Setup
 
-Bắt đầu với A/B running, C chưa chạy. Giữ 10–20 requests/s **chỉ trên localhost/lab** để ghi `servedBy`, timestamp và HTTP status. Không stress MSE shared instance hay API production.
+Start with A/B running and C stopped. Maintain 10–20 requests/s **against localhost/lab only** to record `servedBy`, timestamps, and HTTP statuses. Never stress shared MSE instances or production APIs.
 
-### 27.2. Scale-out
+### 27.2. Scale-Out
 
-1. Ghi t0 và số instances trước khi chạy C: expected 2.
-2. Khởi động C, chờ Nacos đăng ký và nhận healthy.
-3. Ghi t1 khi **Nacos UI** thấy instance C.
-4. Ghi t2 khi SDK subscription/listener có C (nếu instrument được).
-5. Ghi t3 khi LB chọn C lần đầu trong sample requests.
-6. Tính `t2-t1` và `t3-t1` theo synchronized clocks; nếu chưa instrument SDK, đánh dấu “chưa đo”, không bịa độ trễ.
-7. Kiểm C có kết nối đúng VPC/port nếu Nacos thấy C nhưng HTTP tới C timeout.
-8. Kiểm `weight`, `enabled`, zone/hints nếu C không nhận traffic.
-9. Ghi kết quả và lặp tối thiểu vài lần trong lab.
+1. Record `t0` and instance count before starting C: expect 2.
+2. Start C and wait for Nacos registration and healthy status.
+3. Record `t1` when **Nacos UI** displays instance C.
+4. Record `t2` when SDK subscription/listener sees C (if instrumented).
+5. Record `t3` when LB first selects C in sample requests.
+6. Compute `t2-t1` and `t3-t1` on synchronized clocks; if SDK is uninstrumented, mark "not measured"—never invent latencies.
+7. Check C's VPC/port connectivity if Nacos shows C yet HTTP calls to C time out.
+8. Check `weight`, `enabled`, and zones/hints if C receives zero traffic.
+9. Document results and repeat a few trials in the lab.
 
-### 27.3. Scale-in
+### 27.3. Scale-In
 
-1. Đặt C thành `enabled=false` qua Nacos console (nếu quyền/edition cho phép), hoặc dừng C gracefully.
-2. Ghi t4 khi registry list loại C khỏi eligible view.
-3. Theo dõi request tiếp tục được chọn C sau t4.
-4. Ghi t5 là thời điểm không còn stale calls tới C (với traffic đủ mẫu); lưu LB cache TTL.
-5. Chạy lại với `spring.cloud.loadbalancer.cache.enabled=false` hoặc TTL 5–10 giây (chỉ một biến mỗi lần).
-6. So sánh stale-call window, p95 HTTP, CPU/calls to discovery; không mặc định TTL ngắn hơn luôn tốt hơn.
-7. Nếu một Pod crash không deregister ngay, đo độ trễ Nacos ephemeral cleanup và service view update riêng.
-8. Khôi phục baseline A/B/C, kiểm không còn overrides vận hành.
+1. Set C to `enabled=false` in the Nacos console (if permitted by role/edition), or stop C gracefully.
+2. Record `t4` when the registry removes C from the eligible view.
+3. Track requests still routed to C after `t4`.
+4. Record `t5` when stale calls to C stop (given adequate sample rate); note the LB cache TTL.
+5. Re-run with `spring.cloud.loadbalancer.cache.enabled=false` or TTL 5–10s (changing one variable at a time).
+6. Compare stale-call windows, HTTP p95, and CPU/discovery call overhead; never assume shorter TTLs are always better.
+7. If a Pod crashes without deregistering cleanly, measure Nacos ephemeral cleanup delay and service view updates separately.
+8. Restore baseline A/B/C and verify no leftover operational overrides remain.
 
-**Phân biệt:** Nacos UI còn instance nhưng `enabled=false` có thể không được trả trong eligible runtime view; UI instance count không nhất thiết bằng **số endpoints được LB chọn**.
+**Distinction:** Nacos UI still displays an instance with `enabled=false` even though it is excluded from eligible runtime views; UI instance count does not equal **LB-selectable endpoints**.
 
-## 28. Lab C — Weight, cluster và chiến lược chọn instance
+## 28. Lab C — Weight, Cluster, and Instance Selection Strategies
 
-**Mục tiêu:** đổi weight có tác dụng đúng khi client có Nacos-aware weighted routing, đồng thời không nhầm weight với CPU/availability.
+**Objective:** verify weight edits take effect when the client uses Nacos-aware weighted routing, while avoiding confusing weights with CPU/availability.
 
-### 28.1. A/B weight 3:1
+### 28.1. A/B Weight 3:1
 
-1. Hai instances `course-service` A/B cùng cluster, cùng health/enable, trọng số A=3, B=1.
-2. Bật `spring.cloud.loadbalancer.nacos.enabled=true` tại consumer; tạm tắt sticky/zone filters đặc biệt.
-3. Gửi một tập requests GET giả đủ lớn (ví dụ 2.000+ requests trong giới hạn lab/owner cho phép).
-4. Tính tỷ lệ từ `servedBy`; mục tiêu xác nhận **xu hướng 75/25**, không yêu cầu chính xác 75.00%.
-5. Tắt Nacos-aware rule/đổi về round-robin default, lặp lại; có thể gần 50/50 dù Nacos vẫn có weight.
-6. Khôi phục weight A=B=1; kiểm không còn override sau lab.
+1. Two `course-service` instances A/B in the same cluster, both healthy/enabled, weights A=3, B=1.
+2. Enable `spring.cloud.loadbalancer.nacos.enabled=true` on the consumer; temporarily disable sticky/special zone filters.
+3. Send a large enough batch of synthetic GET requests (e.g., 2,000+ requests within lab/owner limits).
+4. Compute ratios from `servedBy`; confirm a **75/25 trend**, not necessarily exact 75.00%.
+5. Disable the Nacos-aware rule/revert to default round-robin and repeat; distribution may return near 50/50 despite Nacos weights.
+6. Restore A=B=1 weights and confirm zero leftover overrides after the lab.
 
 ### 28.2. Weight 0
 
-1. Cho B `weight=0` trong lab; kiểm caller không chọn B nếu selector loại zero weight.
-2. Đọc Nacos SDK list có còn B nhưng weight=0 hay không.
-3. Quan sát LB selected count và errors, không chỉ UI.
-4. Nếu B vẫn nhận traffic, kiểm custom LoadBalancer strategy, Caffeine cache TTL, other consumers/clients, direct URLs và Kubernetes Service layer.
-5. Chỉ dùng console/Admin API của service lab; không chỉnh trọng số production ngoài change window.
+1. Set B `weight=0` in the lab; confirm callers skip B when the selector excludes zero weights.
+2. Inspect the Nacos SDK list to see if B remains listed with `weight=0`.
+3. Monitor LB selected counts and errors, not just UI state.
+4. If B still gets traffic, inspect custom LoadBalancer strategies, Caffeine cache TTL, other consumers/clients, direct URLs, and Kubernetes Service layers.
+5. Use console/Admin APIs only on lab services; never tweak production weights outside change windows.
 
-### 28.3. Cluster locality
+### 28.3. Cluster Locality
 
-1. A1/A2 đăng ký `clusterName=az-a`, B1/B2 `clusterName=az-b`.
-2. Consumer gắn cluster `az-a` và Nacos-aware LB, đo tỷ lệ chọn local cluster.
-3. Tắt A1/A2 bằng lab controls, kiểm B1/B2 có được chọn theo fallback policy không.
-4. Nếu có zone filter hard-only làm empty list, trả 503 có chủ đích; không giả định mọi thuật toán tự fallback.
-5. Kiểm network AZ thật; clusterName sai/được gán thủ công có thể khiến caller đi cross-AZ trái ý định.
+1. Register A1/A2 with `clusterName=az-a` and B1/B2 with `clusterName=az-b`.
+2. Set consumer cluster `az-a` with Nacos-aware LB and measure local-cluster selection ratio.
+3. Stop A1/A2 via lab controls and verify whether B1/B2 take traffic per fallback policy.
+4. If a strict zone-only filter leaves an empty list, return an intentional 503; never assume every algorithm fails over automatically.
+5. Verify actual AZ networking; wrong/manually entered `clusterName` values can route traffic cross-AZ unintentionally.
 
-**Canary release v2:** nếu có v2 không backward-compatible, trọng số ngẫu nhiên không đủ; thiết kế version/gray routing theo contract và cohort đáng tin.
+**Canary release v2:** if v2 breaks backward compatibility, random weights are insufficient; design version/gray routing by contract and trusted cohorts.
 
-## 29. Lab D — Nacos lỗi, gRPC bị chặn và stale-cache behavior
+## 29. Lab D — Nacos Outage, Blocked gRPC, and Stale-Cache Behavior
 
-**Mục tiêu:** hiểu cách SDK local cache và Spring LB cache phản ứng khi registry mất kết nối **mà providers vẫn khỏe**, và khi stale endpoints xuất hiện.
+**Objective:** understand how SDK local caches and Spring LB caches behave when registry connectivity drops **while providers stay healthy**, and when stale endpoints arise.
 
-### 29.1. Điều kiện an toàn
+### 29.1. Safety Conditions
 
-Chỉ làm trên **Nacos lab độc lập** hoặc instance được owner phê duyệt cho chaos tests; không dừng shared MSE registry production. Nếu không được phép, thiết kế test plan/simulation mà không thay đổi cloud resources.
+Execute only on an **isolated lab Nacos** or an owner-approved chaos test instance; never stop a shared production MSE registry. Without permissions, write the test plan/simulation without altering cloud resources.
 
-### 29.2. Các bước
+### 29.2. Steps
 
-1. Khi registry hoạt động, consumer/three providers chạy và đã subscribe service.
-2. Kiểm GET success, SDK list đủ ba instances.
-3. Giả lập registry connection loss **trên client lab** (network policy/isolated proxy), giữ providers vẫn running.
-4. Quan sát client còn gọi được A/B/C bao lâu, source của cached view và error rates.
-5. Restart một provider trong lúc registry unreachable; đo xem client có tiếp tục chọn **stale IP** không.
-6. Kiểm bounded timeout/circuit breaker, không retry không giới hạn.
-7. Khôi phục registry client connectivity, đo resubscribe/re-registration và list convergence.
-8. Thử tình huống chỉ HTTP port 8848 accessible còn gRPC client 9848 blocked trong network lab, ghi kết quả SDK (không chỉ `curl`).
-9. So enabled vs disabled `failure-tolerance-enabled` **chỉ nếu property có trong patch version** và policy cho phép.
-10. Kiểm logs không chứa Nacos credentials, và liveness của app không bị nối với registry DOWN.
-11. Khôi phục connectivity, cleanup network rules; xác minh mọi client lại thấy đúng danh sách.
-12. Lưu timeline/causes/evidence cho báo cáo lab.
+1. With the registry up, consumer and three providers run and subscribe to the service.
+2. Confirm GETs succeed and the SDK list holds all three instances.
+3. Simulate registry connection loss **on the lab client** (network policy/isolated proxy) while keeping providers running.
+4. Observe how long the client keeps calling A/B/C, the source of the cached view, and error rates.
+5. Restart one provider while the registry is unreachable; measure whether the client keeps picking the **stale IP**.
+6. Verify bounded timeouts/circuit breakers prevent infinite retries.
+7. Restore registry connectivity and measure resubscribe/re-registration and list convergence.
+8. Test blocking client gRPC 9848 while HTTP 8848 stays open in the network lab; record SDK behavior (not just `curl`).
+9. Compare `failure-tolerance-enabled` on vs. off **only if the property exists in your patch version** and policy permits.
+10. Verify logs contain zero Nacos credentials and app liveness is decoupled from registry DOWN.
+11. Restore connectivity, clean up network rules, and confirm all clients see the exact list again.
+12. Archive timeline/causes/evidence for the lab report.
 
-### 29.3. Bài học
+### 29.3. Lessons
 
-- **Nacos SDK local view** có thể cho phép graceful degraded service khi registry lỗi.
-- **Spring LB cache** có thể làm tăng stale period ngay cả sau SDK đã reconnect.
-- **Heartbeat/connection cleanup** của Nacos có eventual delay, không là strong consensus cho business transactions.
-- Registry available không đủ: consumer có thể thiếu route tới provider IP.
-- Registry outage không hợp lý để restart hàng loạt Pods bằng K8s liveness probe.
+- **Nacos SDK local view** enables graceful degraded operation during registry hiccups.
+- **Spring LB cache** can extend the stale window even after the SDK reconnects.
+- **Heartbeat/connection cleanup** in Nacos has eventual delay, not strong consensus for business transactions.
+- Registry availability is insufficient: consumers still need network routes to provider IPs.
+- Registry outages should never trigger mass Pod restarts via K8s liveness probes.
 
-## 30. Lab E — ACK rolling deployment và graceful drain
+## 30. Lab E — ACK Rolling Deployment and Graceful Draining
 
-**Mục tiêu:** không chỉ “3 Pods Ready” mà còn đo số requests gửi tới Pod đang terminate.
+**Objective:** go beyond "3 Pods Ready" by counting requests hitting a terminating Pod.
 
-### 30.1. Chuẩn bị
+### 30.1. Preparation
 
-- ACK namespace **lab riêng**, Deployment manifest mục 17 được sửa image/ConfigMap/credentials đúng; MSE Nacos sandbox.
-- Service Pod log `instanceId`, request ID, startedAt, response status.
-- Consumer workload liên tục gọi GET vô hại với traffic rate nhỏ được duyệt.
-- `terminationGracePeriodSeconds` và Spring graceful shutdown configured.
-- Monitoring biết tách liveness, readiness và Nacos connectivity.
+- Dedicated **lab ACK namespace**, Section 17 Deployment manifest updated with real image/ConfigMap/credentials, and MSE Nacos sandbox.
+- Service Pods log `instanceId`, request ID, `startedAt`, and response status.
+- Consumer workload sends continuous benign GET requests at an approved low rate.
+- `terminationGracePeriodSeconds` and Spring graceful shutdown configured.
+- Monitoring separates liveness, readiness, and Nacos connectivity.
 
-### 30.2. Bài thực hành
+### 30.2. Exercise
 
-1. Triển khai 3 replicas course-service v1, xác minh Nacos registration và readiness UP.
-2. Ghi baseline Nacos list/consumer LB view/latency/retries.
-3. Triển khai v2 với rolling strategy `maxUnavailable:0` và `maxSurge:1` (lab).
-4. Ghi thời điểm v2 Pod Ready, Nacos mới register, traffic chuyển sang v2.
-5. Ghi thời điểm v1 Pod nhận SIGTERM, readiness false, deregister.
-6. Đếm mọi request rơi vào v1 đã terminate hoặc trả connection reset.
-7. Nếu có stale calls, kiểm SDK push, LB TTL, HTTP pool keepalive và drain grace.
-8. Lặp lại khi `spring.cloud.loadbalancer.cache.enabled=false` trong lab (đổi một biến).
-9. Test v2 fail readiness, verify rollout không xóa tất cả v1 healthy instances.
-10. Khôi phục v1 hoặc rollout tiếp sau khi p95/5xx và business correctness pass; xóa workload/namespace lab theo owner.
+1. Deploy 3 replicas of `course-service` v1; verify Nacos registration and readiness UP.
+2. Record baseline Nacos list, consumer LB view, latency, and retries.
+3. Deploy v2 using rolling strategy `maxUnavailable:0` and `maxSurge:1` (lab).
+4. Record timestamps when v2 Pods turn Ready, register in Nacos, and receive traffic.
+5. Record timestamps when v1 Pods receive SIGTERM, flip readiness false, and deregister.
+6. Count every request hitting a terminating v1 Pod or receiving connection resets.
+7. If stale calls appear, inspect SDK push, LB TTL, HTTP pool keepalive, and drain grace periods.
+8. Repeat with `spring.cloud.loadbalancer.cache.enabled=false` in the lab (changing one variable).
+9. Test a v2 failing readiness and confirm rollout preserves healthy v1 instances.
+10. Restore v1 or proceed once p95/5xx and business correctness pass; clean up lab workloads/namespaces per owner.
 
-### 30.3. Tiêu chí đạt
+### 30.3. Passing Criteria
 
-- Không có request nào làm rò rỉ dữ liệu hoặc tạo side effects lặp vì retry.
-- Thời gian update list được ghi bằng số đo có timestamp rõ.
-- HTTP 5xx/timeout được giải thích/giới hạn trong policy đã phê duyệt.
-- Probe không gây Pod restart cascade khi registry connection jitter.
-- Có rollback path và capacity/headroom khi cùng tồn tại v1/v2.
+- Zero requests leak data or cause duplicate side effects from retries.
+- List propagation timings are documented with clear timestamps.
+- HTTP 5xx/timeouts are explained and bounded within approved policy.
+- Probes never trigger Pod restart cascades during registry jitter.
+- Rollback path and v1/v2 overlap headroom exist.
 
-## 31. Lab F — Spring client timeout/retry và zero-instance
+## 31. Lab F — Spring Client Timeout/Retry and Zero-Instance Handling
 
-**Mục tiêu:** giải thích lỗi caller mà không tăng retry vô kiểm soát.
+**Objective:** handle caller failures cleanly without uncontrolled retry amplification.
 
-1. Khởi chạy A/B healthy, consumer retry **disabled**.
-2. Dừng A đột ngột (chỉ trên lab), kiểm behavior của các requests còn chọn A từ cache.
-3. Bật retry **chỉ cho GET idempotent** và giới hạn một lần trên next instance; đo error vs total downstream attempts.
-4. Nếu Spring HTTP client đã retry ở layer khác, tắt một layer để không nhân retry attempts.
-5. Tạo endpoint demo `POST /lab/idempotent-operation` có request ID/durable dedupe giả và intentionally timeout after commit.
-6. Xác minh retry POST không tạo hai business side effects; nếu không có dedupe, **không bật retry**.
-7. Tắt/deregister toàn bộ A/B → no eligible instance, response có kiểm soát `503` hoặc client exception mapping.
-8. Không fallback vào IP của deleted Pod từ file cấu hình hardcoded.
-9. Khởi động lại A, đo discovery/health/first successful call latency.
-10. Kiểm metrics/alerts, cleanup client-side retry config về baseline lab.
+1. Start A/B healthy with consumer retries **disabled**.
+2. Abruptly kill A (lab only) and inspect requests still routed to A from cache.
+3. Enable retries **for idempotent GETs only**, capped at one retry on the next instance; compare error rate vs. total downstream attempts.
+4. If the Spring HTTP client retries in another layer, disable one layer to avoid multiplying attempts.
+5. Create a demo `POST /lab/idempotent-operation` with a request ID/simulated durable dedupe that intentionally times out after commit.
+6. Confirm retrying the POST creates zero duplicate business side effects; without dedupe, **never enable retries**.
+7. Stop/deregister both A and B → zero eligible instances, returning a controlled `503` or mapped client exception.
+8. Never fall back to a deleted Pod IP hardcoded in a config file.
+9. Restart A and measure discovery/health/first-successful-call latency.
+10. Verify metrics/alerts and reset client-side retry config to lab baseline.
 
-## 32. Troubleshooting: xác định lớp gây lỗi
+## 32. Troubleshooting: Pinpointing the Failing Layer
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | How to Investigate |
 |---|---|---|
-| `No instances available` nhưng Nacos UI có service | Sai namespace/group/serviceName | So exact service identity |
-| Provider không đăng ký | `register-enabled=false`, wrong endpoint, auth | Startup registration logs, connection |
-| Provider đăng ký sai port | `server.port`/`discovery.port` override | Nacos instance ip/port và app bind |
-| Provider đăng ký `127.0.0.1` | Container NIC/IP detection sai | CNI PodIP vs NodeIP, discovery.ip |
-| Provider visible nhưng consumer HTTP timeout | Không route được Pod IP/SG/NetworkPolicy | Test consumer→provider address:port |
-| Consumer chỉ curl 8848 được, Nacos SDK không update | gRPC 9848 blocked/misproxied | Test gRPC connection and Nacos client logs |
-| Nacos push có đến nhưng LB vẫn chọn Pod cũ | LB cache TTL stale | Compare SDK view vs LB supplier |
-| Nacos registry trả list mới nhưng consumer không thấy | SDK reconnect/subscription missing | Trace subscribe/requery/redo |
-| `watch.enabled=false` bị hiểu là Nacos push disabled | Nhầm Spring watch và Nacos SDK subscription | Test actual SDK listener/List |
-| `healthy=true` nhưng requests 5xx | Readiness/DB outage/protection threshold | App business health, K8s probes |
-| `enabled=false` nhưng traffic còn tới instance | LB cache/keep-alive/concurrent inflight | LastOldCallAt, cache TTL, drain |
-| Weight 9:1 nhưng traffic 50:50 | Nacos-aware weighted rule chưa bật | `nacos.enabled`, custom LB |
-| Weight=0 mà vẫn thấy requests | Stale LB cache/other route/ALB layer | Per-client instance selection traces |
-| Nacos cluster=az-a mà request đi az-b | Label sai, fallback hoặc mixed zones | Cluster metadata and AZ placement |
-| Nacos protectThreshold active | Trả cả unhealthy in protected view | Health ratio and configured policy |
-| LB all consumers chọn cùng A | Hot key/sticky/list order/custom strategy | Selected instance distribution |
-| Feign báo UnknownHost course-service | Thiếu Spring Cloud LoadBalancer hoặc static URL | Dependency and client type |
-| RestTemplate `new RestTemplate()` không discover | Không có `@LoadBalanced` bean | Use registered bean/qualifier |
-| Spring Boot 4 + SCA 2025.0 | Version train không khớp | BOM version matrix |
-| SCA 2025.1 không load `bootstrap.yml` | Bootstrap removed | Use application.yml/config.import |
+| `No instances available` yet Nacos UI shows service | Wrong namespace/group/serviceName | Compare exact service identity |
+| Provider never registers | `register-enabled=false`, wrong endpoint, auth | Startup registration logs, connectivity |
+| Provider registers wrong port | `server.port`/`discovery.port` override | Nacos instance `ip/port` vs. app bind |
+| Provider registers `127.0.0.1` | Wrong container NIC/IP detection | CNI PodIP vs. NodeIP, `discovery.ip` |
+| Provider visible yet consumer HTTP times out | Unroutable Pod IP/SG/NetworkPolicy | Test `consumer→provider address:port` |
+| Consumer can `curl 8848`, Nacos SDK never updates | gRPC 9848 blocked/misproxied | Test gRPC connection and Nacos client logs |
+| Nacos push arrives yet LB picks old Pod | Stale LB cache TTL | Compare SDK view vs. LB supplier |
+| Nacos registry returns new list yet consumer misses it | Missing SDK reconnect/subscription | Trace subscribe/requery/redo |
+| `watch.enabled=false` misread as Nacos push off | Confusing Spring watch with Nacos SDK subscription | Test actual SDK listener/List |
+| `healthy=true` yet requests return 5xx | Readiness/DB outage/protection threshold | App business health, K8s probes |
+| `enabled=false` yet traffic still hits instance | LB cache/keep-alive/in-flight work | `LastOldCallAt`, cache TTL, drain |
+| Weight 9:1 yet traffic stays 50:50 | Nacos-aware weighted rule not enabled | `nacos.enabled`, custom LB |
+| `weight=0` yet still gets requests | Stale LB cache/other routes/ALB layer | Per-client instance selection traces |
+| Nacos `cluster=az-a` yet calls hit `az-b` | Wrong label, fallback, or mixed zones | Cluster metadata and AZ placement |
+| Nacos `protectThreshold` active | Protected view includes unhealthy instances | Health ratio and configured policy |
+| All LB consumers hit only instance A | Hot key/sticky/list order/custom strategy | Selected instance distribution |
+| Feign throws `UnknownHost course-service` | Missing Spring Cloud LoadBalancer or static URL | Dependencies and client type |
+| `new RestTemplate()` skips discovery | Not a `@LoadBalanced` bean | Inject registered bean/qualifier |
+| Spring Boot 4 + SCA 2025.0 | Mismatched version train | BOM version matrix |
+| SCA 2025.1 ignores `bootstrap.yml` | Bootstrap removed | Use `application.yml`/`config.import` |
 | SCA 2025.0 public namespace, Nacos 2.x | Compatibility requirement | Nacos Server 3.x |
-| Nacos HealthIndicator DOWN khiến Pods restart | Gắn composite health vào liveness | Split probes and dependency metrics |
-| Too many health probes | Extra LB HealthCheckSupplier/short interval | Disable duplicate health checks |
-| LB caching disabled làm CPU tăng | Supplier/filter overhead | Profile query count, memory, CPU |
-| Không có 5xx nhưng p95 tăng | Cross-AZ hop/slow Pod/retries | Per-instance p95 and network |
-| POST enrollment được tạo hai lần | Retry after commit without dedupe | Idempotency DB ledger |
-| Registry outage làm mọi calls fail | No local view / failover policy | Startup cache and SDK state |
-| Scale-to-zero nhưng client gọi stale IP | Last-known-view/protection/caches | Explicit empty-list and cache policy |
-| ACK rollout gây connection resets | No drain/cache not converged | SIGTERM readiness, TTL, grace |
-| MSE Nacos console hiện sai metadata sau restart | Operational metadata override | Admin/SDK metadata priority |
-| Nacos auth AccessDenied | RAM vs Nacos registry credentials | Correct identities/ACL |
-| Cross-account VPC không connect | No CEN/peering/SG route | Network plan before SDK config |
-| Metrics mất hoặc dữ liệu chứa PII | Actuator/SLS config | Monitoring auth + redaction |
+| Nacos HealthIndicator DOWN restarts Pods | Composite health wired to liveness | Split probes and dependency metrics |
+| Too many health probes | Extra LB `HealthCheckSupplier`/short interval | Disable duplicate health checks |
+| Disabling LB caching spikes CPU | Supplier/filter overhead | Profile query count, memory, CPU |
+| Zero 5xx yet p95 rises | Cross-AZ hops/slow Pod/retries | Per-instance p95 and network paths |
+| Duplicate POST enrollment created | Retry after commit without dedupe | Idempotency DB ledger |
+| Registry outage breaks all calls | Missing local view/failover policy | Startup cache and SDK state |
+| Scale-to-zero yet client hits stale IP | Last-known-view/protection/caches | Explicit empty-list and cache policy |
+| ACK rollout causes connection resets | No drain/unconverged cache | SIGTERM readiness, TTL, grace |
+| MSE Nacos console shows wrong metadata after restart | Operational metadata override | Admin/SDK metadata precedence |
+| Nacos auth `AccessDenied` | RAM vs. Nacos registry credentials | Correct identities/ACLs |
+| Cross-account VPC fails to connect | Missing CEN/peering/SG routes | Network design before SDK config |
+| Missing metrics or PII in logs | Actuator/SLS config | Monitoring auth + redaction |
 
-### 32.1. Runbook điều tra 12 bước
+### 32.1. 12-Step Investigation Runbook
 
-1. Ghi request ID, caller, downstream service ID, error/p95 và thời điểm.
-2. Xác nhận runtime SCA/Spring Cloud/Boot/Nacos client/server/SDK versions.
-3. Kiểm Nacos namespace ID/group/serviceName/clusterName đúng ở cả hai phía.
-4. So Nacos UI **eligible instance view** với `DiscoveryClient.getInstances()` của consumer.
-5. So SDK view với Spring LB supplier output (có cache hoặc không).
-6. Kiểm `enabled/healthy/weight/metadata`, protection threshold và operational overrides.
-7. Kiểm network client→Nacos HTTP/gRPC và client→provider IP/port.
-8. Kiểm chọn thuật toán: round-robin, weighted, zone filter, hints, sticky.
-9. Kiểm cache TTL/double caching, subscription push/reconnect/last-known.
-10. Kiểm pod readiness/liveness/SIGTERM/graceful termination timeline.
-11. Kiểm retries/timeouts/circuit breaker và business side effects.
-12. Thử sửa trong lab/canary một biến mỗi lần, lưu before/after metrics và rollback.
+1. Record request ID, caller, downstream service ID, error/p95, and timestamp.
+2. Confirm runtime SCA/Spring Cloud/Boot/Nacos client/server/SDK versions.
+3. Verify Nacos namespace ID/group/serviceName/clusterName match on both sides.
+4. Compare Nacos UI **eligible instance view** with consumer's `DiscoveryClient.getInstances()`.
+5. Compare SDK view with Spring LB supplier output (cached or uncached).
+6. Check `enabled/healthy/weight/metadata`, protection threshold, and operational overrides.
+7. Verify client→Nacos HTTP/gRPC and client→provider IP/port reachability.
+8. Inspect active selection algorithm: round-robin, weighted, zone filter, hints, sticky.
+9. Check cache TTL/double caching and subscription push/reconnect/last-known settings.
+10. Check Pod readiness/liveness/SIGTERM/graceful termination timeline.
+11. Check retries/timeouts/circuit breakers and business side effects.
+12. Test fixes in lab/canary changing one variable at a time, recording before/after metrics and rollback.
 
-**Không sửa nhanh bằng cách hardcode dead IP, disable auth hoặc restart tất cả Pods** khi chưa biết lỗi ở registry, SDK, LB cache, network hay backend.
+**Never hotfix by hardcoding a dead IP, disabling auth, or restarting all Pods** before knowing whether the fault sits in the registry, SDK, LB cache, network, or backend.
 
-## 33. Ma trận 56 ca kiểm thử
+## 33. 56-Case Test Matrix
 
-| Test | Kịch bản | Kết quả kỳ vọng |
+| Test | Scenario | Expected Result |
 |---|---|---|
-| T1 | Một provider và một consumer | Consumer gọi được bằng logical service ID |
-| T2 | Hai providers cùng service name | Consumer chọn nhiều instances |
-| T3 | Dùng `new RestTemplate()` không `@LoadBalanced` | Không tự resolve Nacos service name |
-| T4 | Dùng `@LoadBalanced RestTemplate` | Được chọn instance theo LB |
-| T5 | RestClient.Builder được annotate đúng | Gọi service ID qua LB |
-| T6 | WebClient.Builder được annotate đúng | Reactive client chọn instance |
-| T7 | OpenFeign thiếu LB starter | Không giả định discovery/LB tự có |
-| T8 | Feign có static `url` | Có thể bypass discovery |
-| T9 | Wrong `spring.application.name` | Consumer không tìm đúng service |
+| T1 | One provider and one consumer | Consumer calls via logical service ID |
+| T2 | Two providers with same service name | Consumer distributes across multiple instances |
+| T3 | Plain `new RestTemplate()` without `@LoadBalanced` | Does not resolve Nacos service name |
+| T4 | `@LoadBalanced RestTemplate` | Instance chosen via LB |
+| T5 | Properly annotated `RestClient.Builder` | Calls service ID via LB |
+| T6 | Properly annotated `WebClient.Builder` | Reactive client selects instance |
+| T7 | OpenFeign missing LB starter | Do not assume discovery/LB works automatically |
+| T8 | Feign with static `url` | May bypass discovery |
+| T9 | Wrong `spring.application.name` | Consumer fails to find right service |
 | T10 | Wrong Nacos namespace ID | Missing eligible instances |
-| T11 | Wrong groupName | Service list khác/rỗng |
-| T12 | Wrong cluster label | Sai routing locality/fallback |
-| T13 | Nacos `enabled=false` | Instance không nên được chọn sau convergence |
-| T14 | Nacos `healthy=false` | Loại khỏi eligible view trừ protection special |
-| T15 | Nacos protectThreshold active | Có thể trả wider unhealthy view |
-| T16 | Weight A=3 B=1, round-robin default | Gần equal traffic, không tự 75/25 |
-| T17 | Weight A=3 B=1, Nacos-aware weighted | Xu hướng 75/25 sau đủ mẫu |
-| T18 | Weight B=0 | Không chọn B khi selector hỗ trợ và cache hội tụ |
-| T19 | Weight thay qua MSE console | Có push metadata, LB behavior tùy strategy |
-| T20 | Operational metadata override tồn tại | Runtime registration metadata có thể bị override |
-| T21 | Scale từ 2 lên 3 providers | Nacos, SDK, LB view lần lượt cập nhật |
-| T22 | Scale từ 3 xuống 2 providers | Không chọn instance đã xóa sau bounded convergence |
-| T23 | Provider crash không deregister cleanly | Eventual cleanup, có stale window |
-| T24 | Nacos gRPC port 9848 blocked | SDK push/reconnect không hoạt động dù HTTP 8848 reachable |
+| T11 | Wrong `groupName` | Different/empty service list |
+| T12 | Wrong cluster label | Broken locality routing/fallback |
+| T13 | Nacos `enabled=false` | Instance excluded after convergence |
+| T14 | Nacos `healthy=false` | Excluded from eligible view unless protection triggers |
+| T15 | Nacos `protectThreshold` active | May return broader unhealthy view |
+| T16 | Weight A=3 B=1, default round-robin | Nearly equal traffic, not 75/25 automatically |
+| T17 | Weight A=3 B=1, Nacos-aware weighted | Converges toward 75/25 with enough samples |
+| T18 | Weight B=0 | B excluded once selector honors weight and cache converges |
+| T19 | Weight edited via MSE console | Metadata pushed; LB split depends on strategy |
+| T20 | Operational metadata override exists | Runtime registration metadata may be overridden |
+| T21 | Scale from 2 to 3 providers | Nacos, SDK, and LB views update sequentially |
+| T22 | Scale from 3 to 2 providers | Removed instance stops receiving calls after bounded convergence |
+| T23 | Provider crashes without clean deregistration | Eventual cleanup with a stale window |
+| T24 | Nacos gRPC port 9848 blocked | SDK push/reconnect fails despite HTTP 8848 reachable |
 | T25 | Nacos HTTP API port blocked | Auth/selected OpenAPI requests fail |
-| T26 | Consumer → PodIP blocked | Registry list đúng nhưng business HTTP timeout |
-| T27 | Nacos SDK reconnect | Re-register/subscribe redo theo SDK behavior |
-| T28 | Nacos lost push | Re-query/resync/failure-tolerance cần test |
-| T29 | LB cache TTL 35s | Stale endpoints tồn tại tới cache convergence |
-| T30 | LB cache TTL 5–10s | So freshness và overhead trước/sau |
-| T31 | LB cache disabled, Nacos local cache on | Có thể update nhanh hơn, không cần registry request mỗi call |
-| T32 | Cache after request-specific filter | Fail design: cross-request wrong candidates |
-| T33 | HealthCheck supplier + cache wrappers sai | Duplicate health/cache confusion |
-| T34 | Nacos `watch.enabled=false` | Không suy SDK native push bị tắt |
-| T35 | Discovery HealthIndicator mặc định disabled SCA 2025 | Không tự DOWN liveness khi Nacos jitter |
-| T36 | Nacos health indicator bật + liveness composite | Có thể restart cascade; fail design |
-| T37 | K8s readiness false nhưng Nacos còn enabled | Discovery layer cần drain riêng |
-| T38 | SIGTERM + graceful shutdown | In-flight bounded, giảm resets |
-| T39 | PodIP đổi sau rollout | Registry/SDK/LB hội tụ sang IP mới |
-| T40 | Scale-to-zero | Controlled no-server result, không stale forever |
-| T41 | Nacos down nhưng providers healthy | Local cache có thể tiếp tục serving |
-| T42 | Nacos down rồi provider crash | Timeout/circuit, không retry vô hạn |
-| T43 | Consumer mới startup khi registry down | Có startup/fail-fast policy |
+| T26 | Consumer → PodIP blocked | Registry list accurate yet business HTTP times out |
+| T27 | Nacos SDK reconnect | Re-registers/resubscribes per SDK redo behavior |
+| T28 | Lost Nacos push | Re-query/resync/failure-tolerance must be tested |
+| T29 | LB cache TTL 35s | Stale endpoints persist until cache convergence |
+| T30 | LB cache TTL 5–10s | Compare freshness vs. overhead before/after |
+| T31 | LB cache disabled, Nacos local cache on | Updates faster without querying registry every call |
+| T32 | Cache placed after request-specific filter | Design failure: wrong cross-request candidates |
+| T33 | HealthCheck supplier + cache wrappers misordered | Duplicate health checks/cache confusion |
+| T34 | Nacos `watch.enabled=false` | Does not imply native SDK push is disabled |
+| T35 | Discovery HealthIndicator off by default in SCA 2025 | Liveness does not flip DOWN on Nacos jitter |
+| T36 | Nacos health indicator on + composite liveness | Can trigger restart cascade; design failure |
+| T37 | K8s readiness false while Nacos still enabled | Discovery layer requires separate draining |
+| T38 | SIGTERM + graceful shutdown | In-flight requests bounded, fewer resets |
+| T39 | PodIP changes after rollout | Registry/SDK/LB converge to new IP |
+| T40 | Scale-to-zero | Controlled no-server response, not stale forever |
+| T41 | Nacos down while providers healthy | Local cache can keep serving |
+| T42 | Nacos down then provider crashes | Timeouts/circuit trips, no infinite retries |
+| T43 | New consumer starts while registry down | Startup/fail-fast policy applies |
 | T44 | Two regions/AZ groups | Local preference + cross-zone fallback |
-| T45 | Bad cluster metadata | Cần đối chiếu actual placement |
-| T46 | Request hint do client tự gửi không trusted | Không dùng hint để vượt privilege |
-| T47 | Sticky session tới Pod deleted | Chọn replacement/fail, không giữ dead IP |
-| T48 | GET idempotent retry to next instance | Có bounded retry, observability |
-| T49 | POST commit rồi timeout/retry | Dedupe business request ID |
-| T50 | Gateway/Feign/LB cùng retry | Tránh retry multiplier |
-| T51 | High-QPS traffic với hot instance | Per-instance p95/skew/CPU alert |
-| T52 | Multi-AZ provider failure | Remaining instances đủ headroom/circuit |
-| T53 | MSE registry credentials leaked in logs | Fail security, rotate/redact |
-| T54 | Nacos group wrong but auth passes | Service discovery vẫn không thấy |
-| T55 | ACK-only app dùng K8s Service thay Nacos | Có thể phù hợp, giảm duplicate layers |
-| T56 | Eventual discovery cần strict zero-stale guarantee | Không đáp ứng mặc định; thiết kế drain/proxy khác |
+| T45 | Bad cluster metadata | Must reconcile against real placement |
+| T46 | Untrusted client-supplied request hint | Never use hints to escalate privileges |
+| T47 | Sticky session to deleted Pod | Picks replacement/fails cleanly without holding dead IP |
+| T48 | Idempotent GET retried on next instance | Bounded retries with observability |
+| T49 | POST commits then times out/retries | Business request ID deduplication |
+| T50 | Gateway/Feign/LB all retrying | Prevent retry multiplication |
+| T51 | High-QPS traffic hitting hot instance | Per-instance p95/skew/CPU alerts |
+| T52 | Multi-AZ provider failure | Remaining instances have headroom/circuit protection |
+| T53 | MSE registry credentials leaked in logs | Security failure; rotate and redact |
+| T54 | Wrong Nacos group despite valid auth | Discovery still sees zero instances |
+| T55 | ACK-only app uses K8s Service instead of Nacos | Suitable simplification eliminating duplicate layers |
+| T56 | Eventual discovery needing zero-stale guarantee | Cannot satisfy by default; use alternate drain/proxy design |
 
-**Các ca làm crash Nacos, disable instance, chaos network, scale-to-zero hoặc tạo tải lớn chỉ chạy ở môi trường lab được ủy quyền và có rollback.** Không thao tác lên registry/ACK production chỉ để trình diễn.
+**Cases involving crashing Nacos, disabling instances, network chaos, scale-to-zero, or heavy load must run only in authorized lab environments with rollbacks.** Never tamper with production registries/ACK solely for demonstrations.
 
-## 34. Case study: hệ thống học trực tuyến đa AZ trên Alibaba Cloud
+## 34. Case Study: Multi-AZ Online Learning System on Alibaba Cloud
 
-**Bối cảnh giả định:** `enrollment-service` có 12 pods ở ACK; `course-service` có 9 pods tại 3 AZ; `progress-service` có 6 pods. MSE Nacos managed làm registry chung cho ACK và một số ECS. Ngày thường có 1.500 course queries/s, peak 7.000/s, p95 yêu cầu dưới 200 ms. Một AZ có thể mất đột ngột; rolling deploy mỗi ngày; version v2 ra mắt cho 5% người dùng.
+**Hypothetical context:** `enrollment-service` runs 12 Pods on ACK; `course-service` runs 9 Pods across 3 AZs; `progress-service` runs 6 Pods. Managed MSE Nacos serves as the shared registry for ACK and some ECS hosts. Normal traffic is 1,500 course queries/s, peaking at 7,000/s with a <200 ms p95 requirement. An entire AZ can drop abruptly; rolling deploys happen daily; v2 rolls out to 5% of users.
 
-### 34.1. Phương án kiến trúc
+### 34.1. Architectural Option
 
 ```mermaid
 flowchart TB
@@ -1618,35 +1618,35 @@ flowchart TB
     EN --> OBS["SLS/CloudMonitor/OTel"]
 ```
 
-### 34.2. Ba lựa chọn
+### 34.2. Three Options
 
-| Lựa chọn | Điểm mạnh | Điểm phải thử |
+| Option | Strengths | What Must Be Tested |
 |---|---|---|
-| Nacos + Spring LB round-robin | Đơn giản, ít custom strategies | AZ locality, hot instances, stale cache |
-| Nacos + zone preference/weight | Tối ưu locality và canary | Metadata correctness, weight strategy, fallback |
-| ACK Kubernetes Service + mesh/ALB | Tập trung routing, không SDK per app | Extra proxy hop, integration với ECS, TCO |
+| Nacos + Spring LB round-robin | Simple, few custom strategies | AZ locality, hot instances, stale caches |
+| Nacos + zone preference/weights | Optimizes locality and canarying | Metadata accuracy, weight strategy, fallback |
+| ACK Kubernetes Service + mesh/ALB | Centralized routing, no per-app SDK | Extra proxy hop, ECS integration, TCO |
 
-**Không có một phương án thắng tuyệt đối.** Với ACK-only, K8s Service có thể đủ; với ECS+ACK và cần Nacos metadata/weighted route, client LB có giá trị. Nếu service mesh đã chọn endpoints, phải tránh client LB “chọn trước” một virtual endpoint khiến weight/zone policy không còn như mong muốn.
+**No single option wins unconditionally.** For ACK-only, K8s Service may suffice; for ECS+ACK needing Nacos metadata/weighted routing, client LB adds value. If a service mesh already selects endpoints, prevent client LB from "pre-selecting" a virtual endpoint and breaking weight/zone policies.
 
-### 34.3. Yêu cầu nộp
+### 34.3. Submission Requirements
 
-1. Vẽ request path và phân biệt ALB ingress với Spring client-side LB.
-2. Chọn SCA/Boot/Cloud version train tương thích.
-3. Mô tả Nacos namespace/group/service/cluster và instance metadata contract.
-4. Thiết kế registration/readiness/drain với ACK rolling updates.
-5. Chọn TTL/caching policy và đặt SLO instance-list convergence.
-6. Mô tả subscription push/reconnect trong registry outage.
-7. Thử weight 3:1 và đánh giá expected distribution vs actual metrics.
-8. Thiết kế locality/failover giữa ba AZ, kiểm capacity khi mất một AZ.
-9. Chọn idempotency/retry policy riêng GET và POST.
-10. Thiết kế VPC network port path tới MSE Nacos + PodIP.
-11. So sánh chi phí MSE Nacos, ACK Service/ALB, mesh và cross-AZ traffic.
-12. Lập test suite T1–T56 theo ít nhất ba failure modes.
-13. Xác định dashboard/alert: registry list, SDK list, LB selected, HTTP p95, 5xx, retry.
-14. Lập rollback khi v2 release không tương thích.
-15. Giải thích vì sao health indicator của registry không nên là liveness của Pod.
+1. Diagram the request path distinguishing ALB ingress from Spring client-side LB.
+2. Select a compatible SCA/Boot/Cloud version train.
+3. Define Nacos namespace/group/service/cluster and instance metadata contracts.
+4. Design registration/readiness/draining across ACK rolling updates.
+5. Choose TTL/caching policies and define instance-list convergence SLOs.
+6. Describe subscription push/reconnect behavior during registry outages.
+7. Test weight 3:1 and compare expected distribution vs. measured metrics.
+8. Design three-AZ locality/failover and verify capacity when one AZ drops.
+9. Define separate idempotency/retry policies for GET and POST.
+10. Design VPC network port paths to MSE Nacos + Pod IPs.
+11. Compare costs across MSE Nacos, ACK Service/ALB, mesh, and cross-AZ traffic.
+12. Build a test suite covering T1–T56 across at least three failure modes.
+13. Define dashboards/alerts: registry list, SDK list, LB selection, HTTP p95, 5xx, retries.
+14. Plan rollback when v2 introduces incompatibilities.
+15. Explain why registry health indicators must not drive Pod liveness.
 
-### 34.4. Mẫu Architecture Decision Record
+### 34.4. Architecture Decision Record Template
 
 ```text
 Decision ID / Review date:
@@ -1671,68 +1671,68 @@ POC metrics and negative tests:
 Runbook/rollback/owner/next review:
 ```
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-Check Questions
 
-1. **Client-side LB là gì?** Consumer tự chọn provider instance từ discovered list.
-2. **Server-side LB là gì?** Proxy/ALB/Ingress chọn target.
-3. **Nacos tự proxy HTTP request giữa microservices?** Không.
-4. **Spring Cloud Alibaba Discovery làm gì?** Tích hợp Nacos với Spring `DiscoveryClient/ServiceRegistry`.
-5. **Spring LB lấy candidates bằng gì?** `ServiceInstanceListSupplier`.
-6. **Mặc định Spring LB thường chọn bằng gì?** RoundRobinLoadBalancer.
-7. **Nacos namespace và group giống Pod namespace?** Không nhất thiết; phải map và cấu hình rõ.
-8. **ClusterName trong Nacos tự là Alibaba AZ?** Không, là nhãn logical.
-9. **Ephemeral phù hợp Pod động?** Thường có.
-10. **Ephemeral có thể tồn tại mãi sau khi gRPC client disconnect?** Không, sẽ cleanup/re-register theo lifecycle.
-11. **healthy=true bảo đảm HTTP business request 200?** Không.
-12. **enabled=false có làm readiness false?** Không tự động.
-13. **weight=3 và weight=1 bảo đảm 75/25 trong 4 requests?** Không, xác suất thống kê và algorithm.
-14. **Đổi weight trong Nacos có tự đổi traffic mọi client không?** Không.
-15. **Cấu hình Nacos-aware LB trọng số?** `spring.cloud.loadbalancer.nacos.enabled=true` theo MSE guide.
-16. **Nacos SDK push có thể miss khi disconnect?** Có, cần resubscribe/resync.
-17. **Query OpenAPI một lần tương đương subscribe dài hạn?** Không.
-18. **LB cache TTL mặc định Spring docs là bao nhiêu?** 35 giây theo docs tham chiếu.
-19. **Nacos SDK đã cập nhật thì LB cache chắc lập tức đổi?** Không.
-20. **Tắt LB cache có bắt buộc query Nacos server mỗi call không?** Không, SDK có local view.
-21. **Nacos Watch disabled đồng nghĩa SDK không push?** Không thể suy như vậy.
-22. **Protection threshold bảo đảm mọi instance returned thật khỏe?** Không.
-23. **SCA 2025.1 hỗ trợ bootstrap.yml cho Nacos không?** Không.
-24. **SCA 2025.0.x thường đi với Boot nào?** 3.5.x.
-25. **SCA 2025.1.x thường đi với Boot nào?** 4.0.x.
-26. **Nacos 3.x main port 8848 và gRPC client port nào?** Mặc định 9848.
-27. **curl 8848 được có bảo đảm gRPC subscription chạy?** Không.
-28. **MSE managed registry có thay client timeout/retry?** Không.
-29. **ACK readiness tự deregister Nacos đúng tức thì?** Không mặc định.
-30. **Vì sao không gắn Nacos connectivity vào liveness?** Registry jitter gây Pod restart cascade.
-31. **Graceful shutdown có bảo đảm không stale call?** Không, cache/connection vẫn có window.
-32. **Một request POST COMMIT rồi timeout có an toàn retry?** Chỉ khi idempotency bảo vệ.
-33. **Spring OpenFeign có luôn kèm LoadBalancer dependency?** Không, thường là optional.
-34. **Nacos thấy PodIP nhưng consumer không route được, lỗi ở đâu?** VPC/CNI/SG/network policy.
-35. **Đặt metadata version=v2 có tự route tất cả v2 consumers đúng v2?** Không, cần filter/strategy.
-36. **Nếu all instances=0 thì sao?** Controlled 503/fallback, không gọi dead IP vô hạn.
-37. **Một client cache local có thể phân phối khác client khác?** Có, eventual consistency.
-38. **Nếu service mesh đã load balance, có cần Nacos client LB?** Tùy thiết kế; tránh double selection không kiểm soát.
-39. **SLO service discovery phải đo gì?** Registry change → SDK → LB → last stale call.
-40. **Có thể khẳng định Nacos push luôn dưới 1ms từ ví dụ?** Không, phải đo.
+1. **What is client-side LB?** Consumer picks a provider instance itself from a discovered list.
+2. **What is server-side LB?** A proxy/ALB/Ingress selects the target.
+3. **Does Nacos proxy HTTP requests between microservices?** No.
+4. **What does Spring Cloud Alibaba Discovery do?** Integrates Nacos with Spring `DiscoveryClient`/`ServiceRegistry`.
+5. **What does Spring LB use to fetch candidates?** `ServiceInstanceListSupplier`.
+6. **What does Spring LB pick by default?** `RoundRobinLoadBalancer`.
+7. **Are Nacos namespaces and groups the same as Pod namespaces?** Not necessarily; map and configure explicitly.
+8. **Is `clusterName` in Nacos automatically an Alibaba AZ?** No, it is a logical label.
+9. **Are ephemeral instances suited for dynamic Pods?** Usually yes.
+10. **Do ephemeral instances linger forever after a gRPC client disconnects?** No, they are cleaned up/re-registered per lifecycle.
+11. **Does `healthy=true` guarantee HTTP business requests return 200?** No.
+12. **Does `enabled=false` flip readiness to false?** Not automatically.
+13. **Do `weight=3` and `weight=1` guarantee 75/25 across 4 requests?** No; it depends on statistical probability and the algorithm.
+14. **Does changing weight in Nacos automatically shift traffic across all clients?** No.
+15. **How do you configure Nacos-aware weighted LB?** `spring.cloud.loadbalancer.nacos.enabled=true` per the MSE guide.
+16. **Can Nacos SDK pushes be missed during disconnects?** Yes, requiring resubscription/resync.
+17. **Is a one-time OpenAPI query equivalent to a long-lived subscription?** No.
+18. **What is the default LB cache TTL in Spring docs?** 35 seconds per referenced docs.
+19. **Once Nacos SDK updates, does LB cache switch instantly?** No.
+20. **Does disabling LB cache query the Nacos server on every call?** No, the SDK keeps a local view.
+21. **Does disabling Nacos Watch mean the SDK stops receiving pushes?** You cannot conclude that.
+22. **Does the protection threshold guarantee all returned instances are healthy?** No.
+23. **Does SCA 2025.1 support `bootstrap.yml` for Nacos?** No.
+24. **Which Boot version pairs with SCA 2025.0.x?** 3.5.x.
+25. **Which Boot version pairs with SCA 2025.1.x?** 4.0.x.
+26. **When Nacos 3.x main port is 8848, what is the client gRPC port?** 9848 by default.
+27. **Does `curl 8848` succeeding guarantee gRPC subscriptions work?** No.
+28. **Does managed MSE registry replace client timeouts/retries?** No.
+29. **Does ACK readiness automatically deregister Nacos instantaneously?** Not by default.
+30. **Why avoid wiring Nacos connectivity into liveness?** Registry jitter triggers Pod restart cascades.
+31. **Does graceful shutdown guarantee zero stale calls?** No, cache/connection windows still exist.
+32. **Is a POST that committed before timing out safe to retry?** Only when protected by idempotency.
+33. **Does Spring OpenFeign always bundle the LoadBalancer dependency?** No, it is normally optional.
+34. **Nacos shows PodIP yet consumers cannot route to it—where is the fault?** VPC/CNI/SG/network policies.
+35. **Does setting `version=v2` metadata automatically route v2 consumers to v2?** No, filters/strategies are needed.
+36. **What should happen when eligible instances = 0?** Controlled 503/fallback; never call dead IPs endlessly.
+37. **Can one client's local cache produce different distribution from another client's?** Yes, eventual consistency.
+38. **If a service mesh already load-balances, is Nacos client LB needed?** Depends on design; avoid uncontrolled double selection.
+39. **What should service discovery SLOs measure?** Registry change → SDK → LB → last stale call.
+40. **Can you assert Nacos push is always under 1 ms from an example?** No, it must be measured.
 
-## 36. Tài liệu chính thức và nguồn đối chiếu (29/11/2026)
+## 36. Official Documentation and Reference Sources (2026-11-29)
 
-Các nguồn sau được dùng để kiểm tra **version alignment, registration lifecycle, local service view, LoadBalancer cache/selection, Alibaba MSE và network requirements**. Khi triển khai, chọn tài liệu đúng **Spring Cloud train / SCA patch / Nacos client+server / MSE Edition / Region** đang dùng.
+The following sources were used to verify **version alignment, registration lifecycles, local service views, LoadBalancer caching/selection, Alibaba MSE, and network requirements**. When deploying, match docs to your exact **Spring Cloud train / SCA patch / Nacos client+server / MSE Edition / Region**.
 
-1. [Spring Cloud Alibaba 2025.x Release Notes](https://sca.aliyun.com/en/docs/2025.x/overview/version-explain/): Boot 3.5/Cloud 2025.0 vs Boot 4/Cloud 2025.1.
+1. [Spring Cloud Alibaba 2025.x Release Notes](https://sca.aliyun.com/en/docs/2025.x/overview/version-explain/): Boot 3.5/Cloud 2025.0 vs. Boot 4/Cloud 2025.1.
 2. [SCA 2025.x Nacos Quick Start](https://sca.aliyun.com/en/docs/2025.x/user-guide/nacos/quick-start/): Nacos Discovery starter, client-side LB dependency, configuration.
 3. [SCA 2025.x Nacos Advanced Guide](https://sca.aliyun.com/en/docs/2025.x/user-guide/nacos/advanced-guide/): registration, cluster, weight, namespace, watch, health indicator.
 4. [SCA GitHub Releases](https://github.com/alibaba/spring-cloud-alibaba/releases): release train/compatibility changes, Nacos SDK updates.
-5. [Nacos Service Discovery Overview](https://nacos.io/en/docs/latest/manual/user/naming/overview/): naming model and ephemeral vs persistent service types.
+5. [Nacos Service Discovery Overview](https://nacos.io/en/docs/latest/manual/user/naming/overview/): naming model and ephemeral vs. persistent service types.
 6. [Nacos Instance Lifecycle](https://www.nacos.io/en/docs/next/manual/user/naming/instance-lifecycle/): registration, deregistration, heartbeat/gRPC cleanup.
 7. [Nacos Health, Weight, Metadata](https://nacos.io/en/docs/latest/manual/user/naming/health-and-metadata/): enabled/healthy/weight/protection threshold, operational override.
-8. [Nacos Subscription, Push, and Operations](https://nacos.io/en/docs/latest/manual/user/naming/subscription-and-ops/): query vs subscribe, push/best-effort/retry.
-9. [Nacos SDK Runtime Guide](https://www.nacos.io/en/docs/next/manual/user/sdk/runtime-guide/): local ServiceInfo view, reconnect/resubscribe, failover.
+8. [Nacos Subscription, Push, and Operations](https://nacos.io/en/docs/latest/manual/user/naming/subscription-and-ops/): query vs. subscribe, push/best-effort/retry.
+9. [Nacos SDK Runtime Guide](https://www.nacos.io/en/docs/next/manual/user/sdk/runtime-guide/): local `ServiceInfo` view, reconnect/resubscribe, failover.
 10. [Nacos Deployment Overview](https://nacos.io/en/docs/latest/manual/admin/deployment/deployment-overview/): default ports 8848/9848/9849, gRPC TCP forwarding.
 11. [Nacos Deployment Best Practices](https://nacos.io/en/docs/v3.2/manual/admin/deployment/deployment-best-practices/): private network and safe registry administration.
 12. [Spring Cloud Commons LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html): supplier chain, caching TTL, round-robin/random/weighted, health checks, metrics.
-13. [Spring Cloud OpenFeign](https://docs.spring.io/spring-cloud-openfeign/reference/spring-cloud-openfeign.html): FeignBlockingLoadBalancerClient, optional LB dependency, retry behavior.
-14. [Spring Cloud OpenFeign Config Properties](https://docs.spring.io/spring-cloud-openfeign/reference/configprops.html): retry properties, hint, Micrometer.
-15. [MSE Nacos registry managed](https://www.alibabacloud.com/help/en/mse/user-guide/create-an-instance): Nacos vs ZooKeeper, editions, region setup.
+13. [Spring Cloud OpenFeign](https://docs.spring.io/spring-cloud-openfeign/reference/spring-cloud-openfeign.html): `FeignBlockingLoadBalancerClient`, optional LB dependency, retry behavior.
+14. [Spring Cloud OpenFeign Config Properties](https://docs.spring.io/spring-cloud-openfeign/reference/configprops.html): retry properties, hints, Micrometer.
+15. [MSE Nacos registry managed](https://www.alibabacloud.com/help/en/mse/user-guide/create-an-instance): Nacos vs. ZooKeeper, editions, region setup.
 16. [MSE connect Spring Cloud applications to Nacos (06/2026)](https://www.alibabacloud.com/help/en/mse/use-cases/create-a-service-registry-on-mse-for-spring-cloud-applications): network and sample service registration.
 17. [MSE Instance Weight Not Taking Effect (03/2026)](https://www.alibabacloud.com/help/en/mse/support/what-do-i-do-if-the-modified-weight-of-an-application-instance-does-not-take-effect-on-an-mse-nacos-instance): Nacos-aware weighted selector property.
 18. [MSE Manage Nacos Service Instances](https://www.alibabacloud.com/help/en/mse/user-guide/manage-a-service): instance weights, online/offline, UI management.
@@ -1741,4 +1741,4 @@ Các nguồn sau được dùng để kiểm tra **version alignment, registrati
 21. [Spring Boot Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html): embedded web server shutdown and phase timeout.
 22. [Alibaba Cloud Pricing](https://www.alibabacloud.com/pricing): MSE/ACK/ECS/SLS/traffic costs by Region and SKU.
 
-**Kết luận:** Load balancing phía client chỉ hoạt động tin cậy khi **service registration chính xác**, **Nacos push/SDK resync**, **ServiceInstanceListSupplier/LB cache** và **thuật toán chọn instance** nhất quán với nhu cầu. Spring Cloud Alibaba + MSE Nacos giúp discovery động cho microservices trên ECS/ACK, nhưng **weight trong Nacos không tự điều khiển traffic**, **healthy không đồng nghĩa readiness**, **SDK push không xóa HTTP requests đã in-flight**, và **stale cache vẫn có thể gây lỗi khi rolling deploy**. Thiết kế production phải kết hợp **graceful drain, bounded retries/idempotency, private network, telemetry theo từng lớp và dự toán capacity/TCO** — không chỉ thêm annotation `@LoadBalanced`.
+**Conclusion:** Client-side load balancing only works reliably when **service registration is accurate**, **Nacos pushes/SDK resync**, **`ServiceInstanceListSupplier`/LB cache**, and the **instance selection algorithm** align with requirements. Spring Cloud Alibaba + MSE Nacos provide dynamic discovery for microservices on ECS/ACK, yet **Nacos weights do not steer traffic on their own**, **healthy does not mean readiness**, **SDK pushes do not cancel in-flight HTTP requests**, and **stale caches can still cause errors during rolling deploys**. Production designs must combine **graceful draining, bounded retries/idempotency, private networking, layered telemetry, and capacity/TCO planning**—not merely adding `@LoadBalanced`.

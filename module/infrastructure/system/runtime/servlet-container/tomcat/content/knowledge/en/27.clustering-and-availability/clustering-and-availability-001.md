@@ -1,49 +1,49 @@
-# Scale up, scale out và giới hạn một instance
+# Scale Up, Scale Out, and Single-Instance Limits
 
-Apache Tomcat có thể chạy một ứng dụng Java web dưới dạng **một JVM trên một máy chủ**, nhiều JVM trên cùng máy hoặc nhiều instance ở các máy/container khác nhau. Khi lưu lượng tăng, hai cách mở rộng thường gặp là **scale up (vertical scaling)**: cấp thêm tài nguyên cho instance hiện tại; và **scale out (horizontal scaling)**: thêm instance để chia tải. Cả hai có thể cải thiện thông lượng, nhưng không tự động bảo đảm tính sẵn sàng cao.
+Apache Tomcat can run a Java web application as **a single JVM on one host**, multiple JVMs on the same machine, or multiple instances across different machines/containers. As traffic grows, two common scaling approaches are **scale up (vertical scaling)**: allocating more resources to the existing instance; and **scale out (horizontal scaling)**: adding instances to distribute load. Both can improve throughput, but neither automatically guarantees high availability.
 
-Một Tomcat instance dù được cấp nhiều CPU/RAM đến đâu vẫn có thể bị giới hạn bởi **JVM, Connector, Executor, GC, file descriptors, database pool, network**, hoặc một dependency chung. Ngược lại, một cụm có 10 Tomcat nodes không thể xử lý an toàn 10 lần số giao dịch nếu tất cả cùng dùng một database đang chạm ngưỡng I/O hoặc lock contention. Nếu ứng dụng giữ `HttpSession` trong bộ nhớ node, việc thêm load balancer còn có thể gây mất đăng nhập khi request chuyển node.
+No matter how much CPU/RAM a Tomcat instance is given, it can still be constrained by **the JVM, Connector, Executor, GC, file descriptors, database pool, network**, or a shared dependency. Conversely, a cluster of 10 Tomcat nodes cannot safely handle 10 times the transaction volume if all of them share a database hitting its I/O or lock contention limit. If the application stores `HttpSession` in node memory, adding a load balancer can even cause login loss when requests move between nodes.
 
-Trong chương **Cụm và tính sẵn sàng** của mô-đun học kiến trúc/vận hành Tomcat, bài này tập trung vào **scale up, scale out và giới hạn một instance**. Mục tiêu không phải gắn nhãn một mô hình “tốt nhất”, mà là xác định **nút nghẽn thực sự**, thiết kế mức chịu lỗi và chọn cấu hình có thể đo, thử tải, triển khai và rollback an toàn.
+In the **Clustering and Availability** chapter of the Tomcat architecture/operations learning module, this lesson focuses on **scale up, scale out, and single-instance limits**. The goal is not to label one model as "best", but to identify **the actual bottleneck**, design fault tolerance, and choose a configuration that can be measured, load-tested, deployed, and rolled back safely.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt vertical scaling, horizontal scaling, availability và fault tolerance.
-2. Xác định các giới hạn thực tế của một Tomcat JVM: CPU, heap, native memory, threads, connections, buffers, FD và downstream.
-3. Hiểu vì sao `maxThreads` và `maxConnections` không tương đương số request đang xử lý.
-4. Ước lượng khả năng phục vụ của một node bằng throughput, latency, resource utilization và Little's Law.
-5. Tính năng lực cụm trong kịch bản **N-1**, rollout, zone outage và nghẽn tài nguyên dùng chung.
-6. Thiết kế load balancer, health/readiness, routing, retry và graceful draining.
-7. Lựa chọn cách quản lý session khi scale out: stateless, sticky sessions, replication hoặc external session store.
-8. Nhận diện giới hạn đặc thù của WebSocket, HTTP/2, long-polling và background jobs.
-9. Đánh giá autoscaling mà không làm database hoặc dịch vụ downstream quá tải.
-10. Lập kế hoạch load test, failure test, canary, monitoring và runbook production.
+1. Distinguish between vertical scaling, horizontal scaling, availability, and fault tolerance.
+2. Identify the practical limits of a single Tomcat JVM: CPU, heap, native memory, threads, connections, buffers, FDs, and downstream dependencies.
+3. Understand why `maxThreads` and `maxConnections` do not equate to the number of requests currently being processed.
+4. Estimate a node's serving capacity using throughput, latency, resource utilization, and Little's Law.
+5. Calculate cluster capacity in **N-1** scenarios, rollouts, zone outages, and shared resource bottlenecks.
+6. Design load balancers, health/readiness checks, routing, retries, and graceful draining.
+7. Choose a session management strategy when scaling out: stateless, sticky sessions, replication, or an external session store.
+8. Recognize the specific limits of WebSocket, HTTP/2, long-polling, and background jobs.
+9. Evaluate autoscaling without overloading the database or downstream services.
+10. Plan load tests, failure tests, canary rollouts, monitoring, and production runbooks.
 
-## 2. Scale up, scale out và high availability không đồng nghĩa
+## 2. Scale Up, Scale Out, and High Availability Are Not Synonymous
 
-| Khái niệm | Hành động | Tác dụng chính | Không tự giải quyết |
+| Concept | Action | Primary Effect | Does Not Automatically Solve |
 |---|---|---|---|
-| **Scale up** | Thêm CPU/RAM/IOPS hoặc nâng VM cho instance | Tăng năng lực trên một tiến trình/máy | Single point of failure, lỗi release |
-| **Scale out** | Thêm Tomcat instances/nodes | Chia tải, có thể tăng throughput và redundancy | DB bottleneck, shared state, retry storm |
-| **High availability (HA)** | Loại bỏ/giảm single point of failure, chuyển tải khi lỗi | Giảm thời gian gián đoạn | Không bảo đảm throughput vô hạn |
-| **Fault tolerance** | Hệ thống vẫn phục vụ khi một thành phần hỏng theo kịch bản thiết kế | Chịu lỗi trong failure domain xác định | Không loại trừ lỗi đồng thời/correlated failure |
-| **Disaster recovery (DR)** | Khôi phục sau sự cố vùng/site lớn | Giảm RTO/RPO của thảm họa | Không thay thế HA thường ngày |
+| **Scale up** | Add CPU/RAM/IOPS or upgrade the VM for an instance | Increases capacity on a single process/machine | Single point of failure, release bugs |
+| **Scale out** | Add Tomcat instances/nodes | Distributes load; can increase throughput and redundancy | DB bottlenecks, shared state, retry storms |
+| **High availability (HA)** | Eliminate/reduce single points of failure; shift load on failure | Reduces downtime | Does not guarantee unlimited throughput |
+| **Fault tolerance** | The system continues serving when a component fails according to the designed scenario | Survives faults within a defined failure domain | Does not eliminate simultaneous/correlated failures |
+| **Disaster recovery (DR)** | Recover after a major region/site outage | Reduces disaster RTO/RPO | Does not replace day-to-day HA |
 
-Một máy Tomcat 64 vCPU có thể nhanh hơn máy 8 vCPU ở workload phù hợp nhưng vẫn là **một điểm lỗi**. Hai JVM đặt trên cùng host có thể cho phép một JVM restart khi JVM kia còn chạy, nhưng **không chịu được host hoặc node power failure**. Hai node khác host nhưng cùng zone, cùng database, cùng storage hoặc cùng ingress có thể vẫn có những điểm lỗi chung.
+A 64-vCPU Tomcat machine can be faster than an 8-vCPU machine for suitable workloads, yet it remains **a single point of failure**. Two JVMs placed on the same host may allow one JVM to restart while the other keeps running, but **cannot survive a host or node power failure**. Two nodes on separate hosts but in the same zone, sharing the same database, storage, or ingress, may still share common points of failure.
 
-HA phải được định nghĩa bằng **failure model và SLO cụ thể**, không chỉ dựa trên số JVM.
+HA must be defined by a **specific failure model and SLO**, not merely by the number of JVMs.
 
-## 3. Sơ đồ một instance và cụm nhiều instance
+## 3. Single-Instance and Multi-Instance Cluster Diagrams
 
 ```mermaid
 flowchart TB
-  subgraph Single["Scale up: một Tomcat JVM"]
-    U1[Clients] --> T1[Tomcat instance lớn]
+  subgraph Single["Scale up: a single Tomcat JVM"]
+    U1[Clients] --> T1[Large Tomcat instance]
     T1 --> DB1[(Database)]
   end
-  subgraph Cluster["Scale out: nhiều Tomcat JVM"]
+  subgraph Cluster["Scale out: multiple Tomcat JVMs"]
     U2[Clients] --> LB[Reverse proxy / Load balancer]
     LB --> A[Tomcat A]
     LB --> B[Tomcat B]
@@ -54,86 +54,86 @@ flowchart TB
   end
 ```
 
-Cụm bên phải có thêm các điều kiện:
+The cluster on the right introduces additional requirements:
 
-- Load balancer phải biết instance nào **sẵn sàng nhận request**.
-- Ứng dụng phải xử lý state/session khi request đi sang instance khác.
-- Nhiều instance đồng thời mở JDBC connections, gây tải lên database.
-- Logging, metrics, secrets, cấu hình, certificate và release phải nhất quán.
-- Khi một node lỗi, hai node còn lại cần đủ capacity để nhận lưu lượng còn lại.
-- Một database hoặc reverse proxy đơn độc vẫn có thể là single point of failure.
+- The load balancer must know which instance is **ready to receive requests**.
+- The application must handle state/session when requests move to another instance.
+- Multiple instances simultaneously open JDBC connections, increasing load on the database.
+- Logging, metrics, secrets, configuration, certificates, and releases must remain consistent.
+- When one node fails, the remaining two nodes need enough capacity to absorb the remaining traffic.
+- A standalone database or reverse proxy can still be a single point of failure.
 
-Scale out chỉ thực sự hiệu quả khi **mỗi node có thể xử lý một phần công việc tương đối độc lập** và dependencies không bị bão hòa.
+Scale out is only truly effective when **each node can process a relatively independent slice of work** and dependencies are not saturated.
 
-## 4. Một Tomcat instance thực sự là gì?
+## 4. What Is a Tomcat Instance Really?
 
-Trong vận hành, “một Tomcat instance” thường là **một JVM Tomcat với cấu hình CATALINA_BASE**, các Service/Connector/Engine/Host/Context và tập ứng dụng của nó. Có thể triển khai:
+In operations, "a Tomcat instance" is usually **a Tomcat JVM with a `CATALINA_BASE` configuration**, its Service/Connector/Engine/Host/Context hierarchy, and its set of applications. It can be deployed as:
 
-- Một Tomcat JVM cho một WAR.
-- Một Tomcat JVM chạy nhiều WAR/Context.
-- Nhiều Tomcat JVM trên cùng host vật lý/VM với cổng và `CATALINA_BASE` riêng.
-- Một JVM Tomcat trong mỗi container/pod.
-- Tomcat nhúng trong ứng dụng Java, thường có lifecycle do framework quản lý.
+- One Tomcat JVM for one WAR.
+- One Tomcat JVM running multiple WARs/Contexts.
+- Multiple Tomcat JVMs on the same physical host/VM with separate ports and `CATALINA_BASE` directories.
+- One Tomcat JVM per container/pod.
+- Embedded Tomcat inside a Java application, typically with its lifecycle managed by a framework.
 
-Mỗi JVM có các nguồn tài nguyên của riêng mình: heap, GC, classloaders, TCP listeners, worker pools và những DataSource được cấu hình per process/Context.
+Each JVM has its own resources: heap, GC, classloaders, TCP listeners, worker pools, and DataSources configured per process/Context.
 
-**Hai WAR trong cùng một JVM không phải hai Tomcat instances độc lập.** Nếu tiến trình bị `OutOfMemoryError` nghiêm trọng hoặc JVM crash, cả hai WAR có thể mất availability.
+**Two WARs inside the same JVM are not two independent Tomcat instances.** If the process suffers a severe `OutOfMemoryError` or JVM crash, both WARs can lose availability.
 
-## 5. Scale up: tăng sức mạnh một instance
+## 5. Scale Up: Increasing the Power of a Single Instance
 
-Các hướng vertical scaling có thể gồm:
+Vertical scaling approaches can include:
 
-1. Cấp thêm CPU/vCPU hoặc nâng CPU quota/container requests và limits.
-2. Cấp thêm RAM và điều chỉnh `-Xmx`/heap ergonomics sau khi lập ngân sách native.
-3. Tăng network throughput hoặc cải thiện storage latency nếu workload phụ thuộc I/O.
-4. Tối ưu JVM GC/JDK, Servlet logic, SQL, serialization và caching.
-5. Điều chỉnh Tomcat Connector/Executor và số JDBC connections **dựa trên số liệu**.
-6. Chuyển workload background nặng ra worker process nếu tranh tài nguyên với HTTP requests.
+1. Allocating more CPU/vCPU or raising CPU quotas/container requests and limits.
+2. Allocating more RAM and adjusting `-Xmx`/heap ergonomics after budgeting native memory.
+3. Increasing network throughput or improving storage latency if the workload is I/O-dependent.
+4. Optimizing JVM GC/JDK, Servlet logic, SQL, serialization, and caching.
+5. Tuning the Tomcat Connector/Executor and JDBC connection count **based on metrics**.
+6. Offloading heavy background workloads to a worker process if they compete with HTTP requests for resources.
 
-Ưu điểm: ít thành phần phân tán hơn; không phải ngay lập tức xử lý cross-node session và load balancing. Có thể phù hợp ở hệ thống nhỏ, có database mạnh và yêu cầu availability chưa cao.
+Advantages: fewer distributed components; no immediate need to handle cross-node sessions and load balancing. It can fit small systems with a strong database and modest availability requirements.
 
-Hạn chế: giới hạn phần cứng/VM, bước nhảy chi phí, GC/native memory footprint lớn, thời gian restart/heap warm-up, khó chuyển tải khi máy lỗi, và **một điểm hỏng cho cả traffic**.
+Limitations: hardware/VM ceilings, cost step-ups, large GC/native memory footprints, restart/heap warm-up time, difficulty shifting load when a machine fails, and **a single point of failure for all traffic**.
 
-**Tăng `-Xmx` không đồng nghĩa tăng throughput** nếu thực tế đang chờ database. Tăng vCPU cũng không giúp nếu một lock hoặc synchronized bottleneck làm code chỉ chạy hiệu quả trên một core.
+**Increasing `-Xmx` does not mean increasing throughput** if the real bottleneck is waiting on the database. Adding vCPUs also does not help if a lock or synchronized bottleneck restricts the code to running effectively on a single core.
 
-## 6. Scale out: thêm instance độc lập sau load balancer
+## 6. Scale Out: Adding Independent Instances Behind a Load Balancer
 
-Trong horizontal scaling, mỗi node nhận một phần request. Điều kiện cần là ứng dụng **có thể chạy song song**:
+In horizontal scaling, each node receives a share of requests. The prerequisite is that the application **can run in parallel**:
 
-- Không phụ thuộc file local hoặc static mutable state chỉ tồn tại trên một JVM.
-- Có chiến lược HttpSession và authentication phù hợp.
-- Các thao tác ghi vào DB có transaction/idempotency đúng.
-- Các task định kỳ có cơ chế tránh chạy trùng ngoài ý muốn.
-- Files upload được đưa vào shared object storage hoặc hệ thống có thiết kế nhất quán.
-- Cache invalidation, routing và version rollout đã được tính đến.
-- Readiness/health check phản ánh đúng khả năng node phục vụ.
+- Does not rely on local files or static mutable state existing only on one JVM.
+- Has an appropriate `HttpSession` and authentication strategy.
+- Database write operations have proper transaction/idempotency semantics.
+- Scheduled tasks have mechanisms to prevent unintended duplicate execution.
+- Uploaded files are placed into shared object storage or a consistently designed storage system.
+- Cache invalidation, routing, and version rollouts are accounted for.
+- Readiness/health checks accurately reflect the node's ability to serve.
 
-Ví dụ một request tạo đơn hàng được gửi tới Tomcat A, request đọc đơn được gửi tới B. Nếu dữ liệu đã được commit vào shared DB và B đọc qua DB nhất quán, hai request có thể hoạt động bình thường. Nhưng nếu A giữ đơn vừa tạo trong **in-memory map** mà không ghi vào shared store, B không nhìn thấy nó.
+For example, an order creation request goes to Tomcat A, and an order read request goes to B. If the data has been committed to a shared DB and B reads consistently from the DB, both requests can work normally. However, if A keeps the newly created order in an **in-memory map** without writing to a shared store, B cannot see it.
 
-Khả năng scale out bắt đầu từ **kiến trúc trạng thái**, không phải chỉ thêm pod count.
+The ability to scale out starts with **state architecture**, not merely increasing the pod count.
 
-## 7. Các giới hạn tài nguyên của một Tomcat instance
+## 7. Resource Limits of a Single Tomcat Instance
 
-| Tài nguyên | Cách bộc lộ nút nghẽn | Nguồn quan sát |
+| Resource | How the Bottleneck Manifests | Observation Source |
 |---|---|---|
-| CPU | Saturation, throttling, p99 tăng | OS/cgroup CPU, profiling/JFR |
+| CPU | Saturation, throttling, rising p99 | OS/cgroup CPU, profiling/JFR |
 | Java heap | GC pressure, heap OOM, retained objects | JMX Memory, GC logs/JFR |
-| Metaspace | Class metadata tăng, lỗi `Metaspace` | MemoryPool, classloading, NMT |
-| Direct/native memory | RSS tăng dù heap ổn, direct OOM | BufferPoolMXBean, NMT, RSS |
-| Platform threads | Nhiều thread waiting/runnable, stack cost | ThreadPool/Executor JMX, thread dump |
-| TCP connections | Connector đạt ngưỡng, socket/FD pressure | Connector/JMX, OS, proxy |
-| Listen backlog | TCP connect latency/refused khi accept chậm | OS listen queue, proxy logs |
+| Metaspace | Growing class metadata, `Metaspace` errors | MemoryPool, classloading, NMT |
+| Direct/native memory | RSS grows even when heap is stable, direct OOM | BufferPoolMXBean, NMT, RSS |
+| Platform threads | Many threads waiting/runnable, stack cost | ThreadPool/Executor JMX, thread dump |
+| TCP connections | Connector reaches threshold, socket/FD pressure | Connector/JMX, OS, proxy |
+| Listen backlog | TCP connect latency/refused when accept is slow | OS listen queue, proxy logs |
 | File descriptors | `Too many open files` | Process FD metrics, OS |
-| Network | Throughput thấp, retransmit/timeout | Interface/host/proxy metrics |
+| Network | Low throughput, retransmits/timeouts | Interface/host/proxy metrics |
 | JDBC pool | Borrow wait, active=max | Pool metrics, DB telemetry |
-| Database/downstream | SQL locks, quota, remote service latency | Tracing, database/API metrics |
-| Application state | Session/cache/queue không được giới hạn | Heap, application metrics |
+| Database/downstream | SQL locks, quotas, remote service latency | Tracing, database/API metrics |
+| Application state | Unbounded session/cache/queue | Heap, application metrics |
 
-Một instance có thể chạm **bất kỳ** giới hạn nào trước tiên. “Máy còn 70% RAM” không chứng minh Tomcat còn capacity nếu database pool đã hết connections.
+An instance can hit **any** limit first. "The machine still has 70% free RAM" does not prove Tomcat has remaining capacity if the database pool has run out of connections.
 
-## 8. `maxThreads` không phải số lượng người dùng đồng thời
+## 8. `maxThreads` Is Not the Number of Concurrent Users
 
-Một Tomcat NIO HTTP Connector có thể cấu hình:
+A Tomcat NIO HTTP Connector can be configured as:
 
 ```xml
 <Connector port="8080"
@@ -144,20 +144,20 @@ Một Tomcat NIO HTTP Connector có thể cấu hình:
            acceptCount="100" />
 ```
 
-Các thuộc tính có phạm vi khác nhau:
+These attributes have different scopes:
 
-- `maxThreads`: giới hạn worker thread phục vụ công việc khi dùng pool thread nội bộ tương ứng.
-- `minSpareThreads`: số worker dự phòng theo chính sách quản lý pool.
-- `maxConnections`: số connection Connector quản lý/cho phép theo semantics của implementation.
-- `acceptCount`: tham số backlog đưa cho hệ điều hành cho kết nối chờ được accept, không phải queue HTTP requests.
+- `maxThreads`: the worker thread limit serving work when using the corresponding internal thread pool.
+- `minSpareThreads`: the number of spare workers per the pool management policy.
+- `maxConnections`: the number of connections the Connector manages/allows according to the implementation's semantics.
+- `acceptCount`: the backlog parameter passed to the operating system for connections waiting to be accepted, not an HTTP request queue.
 
-**160 threads ≠ 160 users ≠ 160 sockets.** Một user có nhiều tabs/connections, một connection keep-alive có thể idle, HTTP/2 multiplexes nhiều streams, WebSocket giữ connection dài hạn và Servlet async có thể giải phóng worker trong lúc request chưa xong.
+**160 threads ≠ 160 users ≠ 160 sockets.** A single user may open multiple tabs/connections, a keep-alive connection can sit idle, HTTP/2 multiplexes multiple streams, WebSocket holds long-lived connections, and Servlet async can release a worker while the request is not yet finished.
 
-Đừng dùng bốn thông số này như một công thức linear scaling. Cần đo busy threads, in-flight requests, connection count, queue wait và loại giao thức thực tế.
+Do not treat these four parameters as a linear scaling formula. You must measure busy threads, in-flight requests, connection count, queue wait, and the actual protocol mix.
 
-## 9. Shared Executor thay đổi nơi đặt giới hạn worker
+## 9. Shared Executor Changes Where Worker Limits Are Set
 
-Tomcat có thể dùng một `Executor` chung cho nhiều Connector:
+Tomcat can use a shared `Executor` across multiple Connectors:
 
 ```xml
 <Service name="Catalina">
@@ -173,211 +173,211 @@ Tomcat có thể dùng một `Executor` chung cho nhiều Connector:
                maxConnections="3000"
                acceptCount="100" />
 
-    <!-- Engine, Host và các thành phần Service thật cần được giữ nguyên. -->
+    <!-- Engine, Host, and the actual Service components must be preserved. -->
 </Service>
 ```
 
-Khi Connector chỉ định `executor`, giới hạn worker hiệu dụng thường do Executor quyết định, không phải `maxThreads` đặt riêng trên Connector. Nếu hai Connector cùng tham chiếu `httpWorkers`, chúng chia sẻ worker và queue; không có “160 workers cho mỗi Connector”.
+When a Connector specifies `executor`, the effective worker limit is usually determined by the Executor, not by a separate `maxThreads` placed on the Connector. If two Connectors both reference `httpWorkers`, they share the workers and queue; there are not "160 workers per Connector."
 
-Lưu ý `maxQueueSize` chỉ áp dụng nếu Executor implementation/phiên bản Tomcat hỗ trợ thuộc tính đó. Khi queue đầy, phản ứng thực có thể là từ chối task/connection, timeout hoặc lỗi theo implementation — không được giả định mọi overload trả HTTP 503.
+Note that `maxQueueSize` only applies if the Executor implementation/Tomcat version supports that attribute. When the queue is full, the actual response may be task/connection rejection, timeout, or an implementation-specific error — never assume every overload returns HTTP 503.
 
-Với Executor virtual threads hỗ trợ ở một số Tomcat/JDK, mô hình concurrency khác platform thread pool; phải đánh giá workload riêng và không mặc định mọi thuộc tính đều tương đương.
+With virtual thread Executors supported on certain Tomcat/JDK combinations, the concurrency model differs from a platform thread pool; the workload must be evaluated separately, and you should not assume all attributes behave identically.
 
-## 10. Giới hạn file descriptors và socket buffers
+## 10. File Descriptor and Socket Buffer Limits
 
-Tomcat thường sử dụng một hoặc nhiều file descriptors cho socket, file và tài nguyên OS. Trên Linux, `ulimit -n` và per-process/per-container limits có thể chặn số socket thực dùng được.
+Tomcat typically uses one or more file descriptors for sockets, files, and OS resources. On Linux, `ulimit -n` and per-process/per-container limits can cap the actual number of usable sockets.
 
-Ví dụ kiểm tra một tiến trình được quản trị:
+Example check for a managed process:
 
 ```bash
-# Chỉ chạy trên host/container được phép.
+# Run only on an authorized host/container.
 ulimit -n
 cat /proc/12345/limits
 ls /proc/12345/fd | wc -l
 ```
 
-`12345` chỉ là PID minh họa, không phải PID chắc chắn của Tomcat. Nếu tiến trình ở container, PID host và PID namespace có thể khác.
+`12345` is only an illustrative PID, not Tomcat's guaranteed PID. If the process runs inside a container, the host PID and PID namespace may differ.
 
-Một kết nối mạng còn có kernel socket buffers, JVM request objects và đôi khi TLS/direct buffers. Tăng `maxConnections` lên 50.000 mà không dự trù FD, heap/native memory, keep-alive timeout và load balancer behavior có thể gây lỗi trước khi đạt mức đó.
+A network connection also consumes kernel socket buffers, JVM request objects, and sometimes TLS/direct buffers. Raising `maxConnections` to 50,000 without budgeting FDs, heap/native memory, keep-alive timeouts, and load balancer behavior can trigger failures before reaching that level.
 
-**Số connection không phải request throughput.** Một WebSocket mở lâu có thể ít dùng CPU nhưng vẫn chiếm connection slot và memory.
+**Connection count is not request throughput.** A long-lived open WebSocket may use little CPU while still occupying a connection slot and memory.
 
-## 11. CPU quota, GC và heap: mở rộng lên trên không vô hạn
+## 11. CPU Quota, GC, and Heap: Scaling Up Is Not Infinite
 
-Trong container/Kubernetes, Tomcat có thể thấy giới hạn CPU/RAM theo cgroup/JDK support. Một instance chỉ được 2 vCPU không đạt hiệu năng của máy 16 cores chỉ bằng cách cấu hình 400 worker threads.
+In containers/Kubernetes, Tomcat sees CPU/RAM limits according to cgroup/JDK support. An instance given only 2 vCPUs will not achieve the performance of a 16-core machine merely by configuring 400 worker threads.
 
-Khi tăng CPU/heap:
+When increasing CPU/heap:
 
-- Kiểm tra CPU throttling, runnable threads, GC CPU và context-switch cost.
-- Đo heap after GC, allocation rate, p95/p99 GC pause thay vì chỉ heap used.
-- Dành headroom cho Metaspace, direct memory, thread stacks và native allocators; `-Xmx` không giới hạn tổng RSS.
-- Tăng heap có thể giảm GC frequency nhưng cũng có thể thay đổi pause behavior và thời gian restart/warm-up.
-- Với CPU-bound workload, số request chạy song song hữu ích có giới hạn theo cores, contention và độ hiệu quả của code.
-- Với I/O-bound workload, concurrency cao hơn có thể hữu ích cho tới khi database/downstream bão hòa.
+- Check CPU throttling, runnable threads, GC CPU, and context-switch cost.
+- Measure heap after GC, allocation rate, and p95/p99 GC pauses rather than just heap used.
+- Leave headroom for Metaspace, direct memory, thread stacks, and native allocators; `-Xmx` does not cap total RSS.
+- Increasing heap can reduce GC frequency, but can also alter pause behavior and restart/warm-up time.
+- For CPU-bound workloads, useful parallel requests are limited by cores, contention, and code efficiency.
+- For I/O-bound workloads, higher concurrency can help until the database/downstream saturates.
 
-Không có “max heap” hay “max thread” tối ưu cho mọi WAR. Mốc cần tìm là **throughput bền vững dưới SLO**, không phải ngưỡng mà JVM vừa kịp tránh crash trong một phép đo ngắn.
+There is no optimal "max heap" or "max thread" setting for every WAR. The target to find is **sustainable throughput under the SLO**, not the threshold where the JVM barely avoids crashing during a short test.
 
-## 12. Connection pool là giới hạn toàn cụm dễ bỏ sót
+## 12. The Connection Pool Is an Easily Overlooked Cluster-Wide Limit
 
-Giả sử mỗi Tomcat node dùng JNDI `javax.sql.DataSource` với pool tối đa 20 physical connections, ứng dụng có 6 nodes:
+Suppose each Tomcat node uses a JNDI `javax.sql.DataSource` with a pool maximum of 20 physical connections, and the application has 6 nodes:
 
 ```text
 Total potential JDBC connections = 6 nodes × 20 = 120.
 ```
 
-Nếu database chỉ cho phép 100 connections và còn cần slots cho migrations, monitoring, admin hoặc dịch vụ khác, cụm có thể **chạm giới hạn DB trước khi Tomcat thiếu CPU**.
+If the database only allows 100 connections and still needs slots for migrations, monitoring, admin tasks, or other services, the cluster can **hit the DB limit before Tomcat runs out of CPU**.
 
-Ngoài ra, rolling/parallel deployment có thể tạm tạo **hai pool theo hai WAR versions trên mỗi node**, làm tổng số kết nối tiềm năng tăng thêm.
+Additionally, rolling/parallel deployments can temporarily create **two pools for two WAR versions on each node**, pushing the total potential connections even higher.
 
-Một số giới hạn phải theo dõi:
+Limits that must be tracked:
 
 - Pool size **per Context/per JVM**.
-- Số nodes đang thực sự chạy, bao gồm canary và old/new instances.
-- Database `max_connections` và các session dự phòng.
-- Thời gian transaction giữ connection.
-- Pending waiters và acquisition latency.
-- SQL lock/contention/IOPS/CPU trên database.
+- Number of nodes actually running, including canary and old/new instances.
+- Database `max_connections` and reserved sessions.
+- How long transactions hold connections.
+- Pending waiters and acquisition latency.
+- SQL locks/contention/IOPS/CPU on the database.
 
-Scale out nên đi kèm **capacity planning của downstream**, không chỉ chỉnh HPA max replicas.
+Scale out should go hand in hand with **downstream capacity planning**, not just adjusting HPA max replicas.
 
-## 13. Ước lượng concurrency bằng Little's Law
+## 13. Estimating Concurrency with Little's Law
 
-Một quan hệ hữu ích trong hệ thống tương đối ổn định:
+A useful relationship in a relatively stable system:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số request trung bình trong phạm vi hệ thống được đo.
-- \(\lambda\): throughput hoàn tất (requests/giây).
-- \(W\): thời gian trung bình một request ở trong phạm vi đó (giây).
+- \(L\): average number of requests inside the measured system boundary.
+- \(\lambda\): completed throughput (requests/second).
+- \(W\): average time a request spends inside that boundary (seconds).
 
-Ví dụ một instance hoàn tất 300 requests/s và mỗi request giữ worker trung bình 0,12 giây:
+For example, if an instance completes 300 requests/s and each request holds a worker for an average of 0.12 seconds:
 
 \[
 L \approx 300 \times 0{,}12 = 36
 \]
 
-Khoảng **36 workers đang bận trung bình** trong workload giả định này. Tuy nhiên:
+That is roughly **36 busy workers on average** in this hypothetical workload. However:
 
-1. Nếu `W` là end-to-end latency gồm proxy queue hoặc Servlet async wait, phép tính không trực tiếp cho busy threads.
-2. Tail latency, bursts và lock waits làm concurrency peak cao hơn trung bình.
-3. Offered rate có thể lớn hơn completed throughput khi hệ thống overload.
-4. Mỗi endpoint có CPU/DB cost khác nhau; một giá trị trung bình cần đi cùng traffic mix.
-5. Không dùng kết quả 36 để kết luận chắc chắn `maxThreads=36` là tối ưu.
+1. If `W` is end-to-end latency including proxy queueing or Servlet async wait, the calculation does not directly yield busy threads.
+2. Tail latency, bursts, and lock waits push peak concurrency higher than the average.
+3. Offered rate can exceed completed throughput when the system is overloaded.
+4. Each endpoint has a different CPU/DB cost; an average value must be paired with the traffic mix.
+5. Do not use the result of 36 to conclude with certainty that `maxThreads=36` is optimal.
 
-Đây là cách kiểm tra giả định ban đầu; load test mới cho biết mức tải ổn định dưới SLO.
+This is a way to sanity-check initial assumptions; only a load test reveals the stable load level under the SLO.
 
-## 14. Định nghĩa capacity theo SLO, không chỉ RPS
+## 14. Defining Capacity by SLO, Not Just RPS
 
-Một báo cáo “Tomcat chịu 2.000 RPS” không đủ nếu chưa biết:
+A report stating "Tomcat handles 2,000 RPS" is insufficient without knowing:
 
-- Request mix GET cache hit, POST giao dịch, báo cáo chậm và payload size.
-- p50/p95/p99 latency được đo ở client, proxy hay Servlet.
-- Error budget và loại lỗi: 4xx dự kiến, 5xx, timeout, connection reset.
-- CPU, heap/GC, JDBC wait, database lock và downstream usage.
-- Trạng thái warm-up/caches/JIT của JVM.
-- Thời gian chạy đủ lâu để queue/GC đạt trạng thái ổn định.
-- Hành vi khi một node bị rút khỏi cluster hoặc failover.
+- The request mix of cache-hit GETs, transactional POSTs, slow reports, and payload sizes.
+- Whether p50/p95/p99 latency was measured at the client, proxy, or Servlet.
+- Error budget and error types: expected 4xx, 5xx, timeouts, connection resets.
+- CPU, heap/GC, JDBC wait, database locks, and downstream usage.
+- The warm-up/caches/JIT state of the JVM.
+- Test duration long enough for queues/GC to reach steady state.
+- Behavior when a node is removed from the cluster or fails over.
 
-Ví dụ định nghĩa có thể kiểm chứng:
+Example of a verifiable definition:
 
 ```text
 Traffic mix: 70% reads, 25% writes, 5% reports
 Target completed throughput per node: 300 req/s
 SLO: p95 <= 250 ms, p99 <= 800 ms
-5xx + timeout errors: dưới ngưỡng thỏa thuận
-Sustained: 30 phút, sau warm-up
-Database và proxy chưa vượt resource budgets
+5xx + timeout errors: below the agreed threshold
+Sustained: 30 minutes, after warm-up
+Database and proxy have not exceeded resource budgets
 ```
 
-Đây chỉ là **kịch bản minh họa**. Một test chỉ gọi `/health` hoặc trả static JSON không chứng minh capacity của endpoint thực hiện SQL transaction.
+This is only an **illustrative scenario**. A test that only calls `/health` or returns static JSON does not prove the capacity of an endpoint executing SQL transactions.
 
-## 15. Nút nghẽn và điểm gãy throughput
+## 15. Bottlenecks and Throughput Knee Points
 
-Trong load test, tăng offered load từng bậc và quan sát:
+During a load test, increase offered load in steps and observe:
 
 ```mermaid
 flowchart TD
-  A[Tăng offered RPS] --> B[Đo completed RPS, p95/p99 và lỗi]
-  B --> C{Throughput tăng và SLO đạt?}
-  C -->|Có| D[Giữ bậc tải rồi thử mức tiếp]
-  C -->|Không| E[Knee point / Bottleneck]
+  A[Increase offered RPS] --> B[Measure completed RPS, p95/p99, and errors]
+  B --> C{Throughput increases and SLO met?}
+  C -->|Yes| D[Hold load step, then try next level]
+  C -->|No| E[Knee point / Bottleneck]
   E --> F[CPU/GC, Threads, JDBC, DB, Proxy, Network]
-  F --> G[Tối ưu hoặc đặt giới hạn an toàn]
+  F --> G[Optimize or set safe limits]
 ```
 
-“Knee point” là vùng mà tăng tải đầu vào chỉ làm latency/queue/error tăng nhưng throughput hoàn tất không còn tăng tương ứng. Vượt vùng này, hệ thống có thể tích lũy các request không còn hữu ích và bị retry storm.
+The "knee point" is the region where increasing input load only drives up latency/queueing/errors while completed throughput stops rising proportionally. Beyond this region, the system can accumulate requests that are no longer useful and suffer a retry storm.
 
-Một instance có thể hoạt động bền vững ở 300 RPS nhưng **không** ở 600 RPS dù heap vẫn còn nhiều. Đó là lý do giới hạn một instance phải được đo với **nút nghẽn thật**, không chỉ bằng `maxThreads` hay `-Xmx`.
+An instance may run sustainably at 300 RPS but **not** at 600 RPS even if plenty of heap remains. That is why single-instance limits must be measured against **real bottlenecks**, not just `maxThreads` or `-Xmx`.
 
-## 16. Scale up hay scale out: tiêu chí chọn lựa
+## 16. Scale Up or Scale Out: Selection Criteria
 
-| Tiêu chí | Scale up | Scale out |
+| Criterion | Scale Up | Scale Out |
 |---|---|---|
-| Thêm capacity nhanh khi code stateful | Ít thay đổi ứng dụng hơn | Cần chiến lược session/shared state |
-| Chống một JVM/node crash | Không nếu chỉ một instance | Có thể, nếu health/routing/failure domains đúng |
-| Tăng CPU cho CPU-bound workload | Tốt đến giới hạn parallelism thực | Tốt với request độc lập, nếu DB còn capacity |
-| Database shared bottleneck | Không tự chữa | Không tự chữa, đôi khi làm nặng hơn |
-| Chi phí vận hành | Ít instance hơn | Thêm deployment, LB, logging, metrics, autoscaler |
-| Giới hạn phần cứng/VM | Có ceiling | Có thể mở rộng theo node availability |
-| Hành vi GC và heap | Một heap lớn hơn | Nhiều heap nhỏ; overhead cơ bản nhân theo số JVM |
-| Rolling deployment | Có thể gián đoạn nếu chỉ một node | Dễ hơn khi có spare capacity và draining |
-| Failure domain | Tập trung | Có thể phân tán host/zone |
-| Local filesystem / in-memory state | Dễ trong một instance | Phải giải quyết nhất quán hoặc externalize |
+| Adding capacity quickly when code is stateful | Fewer application changes | Requires session/shared state strategy |
+| Surviving a single JVM/node crash | No, if single instance | Possible, if health/routing/failure domains are right |
+| Adding CPU for CPU-bound workloads | Good up to real parallelism limits | Good for independent requests, if DB has capacity |
+| Shared database bottleneck | Does not fix it by itself | Does not fix it; sometimes worsens it |
+| Operational overhead | Fewer instances | Adds deployment, LB, logging, metrics, autoscaler |
+| Hardware/VM limits | Has a ceiling | Can expand based on node availability |
+| GC and heap behavior | One larger heap | Multiple smaller heaps; baseline overhead multiplies per JVM |
+| Rolling deployment | Can cause downtime if single node | Easier with spare capacity and draining |
+| Failure domain | Concentrated | Can be spread across hosts/zones |
+| Local filesystem / in-memory state | Easy on one instance | Must solve consistency or externalize |
 
-Một lựa chọn phổ biến là **scale up đến mức hiệu quả/kinh tế** cho từng node rồi **scale out** để đạt HA và thêm throughput, nhưng đó không phải quy luật tuyệt đối. Thử tải và chi phí thực tế mới quyết định.
+A common choice is to **scale up to an efficient/economical point** per node and then **scale out** for HA and additional throughput, though that is not an absolute rule. Actual load tests and costs should decide.
 
-## 17. Hiệu quả scale out không phải luôn tuyến tính
+## 17. Scale-Out Efficiency Is Not Always Linear
 
-Mô hình lý tưởng:
-
-```text
-Capacity lý tưởng = nodes × capacity mỗi node.
-```
-
-Nhưng thực tế:
-
-- Load balancer không chia tải hoàn toàn đều.
-- Sticky sessions có thể giữ “hot users” trên một node.
-- Mỗi node mở thêm JDBC connections, gây DB contention.
-- Shared cache/messaging/session store có thể thành bottleneck.
-- TLS/HTTP2/WebSocket connection distribution khác per-request distribution.
-- JVM warm-up, deployment mix và tài nguyên hạ tầng không đồng nhất.
-- Metrics/logging agents và GC tạo overhead riêng trên mỗi node.
-
-Thử tải ở 1, 2, 3, 4 nodes với **cùng traffic mix** và so completed throughput + p95/p99. Nếu 2 nodes chỉ cải thiện 20% throughput, đừng thêm 10 nodes trước khi biết bottleneck ở đâu.
-
-## 18. Năng lực cụm khi một node mất: N-1
-
-Giả sử mỗi Tomcat node đã được đo xử lý **300 RPS bền vững** với SLO thỏa mãn, và cluster gồm 5 nodes. Công suất danh nghĩa lý tưởng là:
+Ideal model:
 
 ```text
-5 nodes × 300 RPS = 1.500 RPS.
+Ideal capacity = nodes × capacity per node.
 ```
 
-Nếu một node bị mất/rút khi deploy, còn 4 nodes:
+In reality:
+
+- Load balancers do not distribute load completely evenly.
+- Sticky sessions can pin "hot users" onto a single node.
+- Each node opens additional JDBC connections, causing DB contention.
+- A shared cache/messaging/session store can become a bottleneck.
+- TLS/HTTP2/WebSocket connection distribution differs from per-request distribution.
+- JVM warm-up, deployment mix, and underlying infrastructure resources vary.
+- Metrics/logging agents and GC incur per-node overhead.
+
+Load-test at 1, 2, 3, and 4 nodes with **the same traffic mix** and compare completed throughput plus p95/p99. If 2 nodes only improve throughput by 20%, do not add 10 nodes before identifying where the bottleneck lies.
+
+## 18. Cluster Capacity When One Node Is Lost: N-1
+
+Suppose each Tomcat node has been measured at **300 sustainable RPS** within SLO, and the cluster has 5 nodes. Ideal nominal capacity is:
 
 ```text
-N-1 capacity = (5 - 1) × 300 = 1.200 RPS.
+5 nodes × 300 RPS = 1,500 RPS.
 ```
 
-Với peak demand mục tiêu 900 RPS, năng lực còn lại trong mô hình đơn giản:
+If one node is lost or drained during a deploy, leaving 4 nodes:
 
 ```text
-Headroom trong N-1 capacity = 1.200 - 900 = 300 RPS,
-tương đương 25% của N-1 capacity.
+N-1 capacity = (5 - 1) × 300 = 1,200 RPS.
 ```
 
-**Những phép tính này chỉ đúng nếu 300 RPS/node còn đạt được sau failover**, backend DB/proxy còn sức xử lý, tải được cân bằng hợp lý và session/connection routing không làm thay đổi profile.
+With a target peak demand of 900 RPS, remaining capacity in the simple model is:
 
-Với một workload thực sự cần chịu mất cả **availability zone**, hãy tính theo số nodes và capacity mất trong **zone lớn nhất**, không chỉ trừ một node.
+```text
+Headroom in N-1 capacity = 1,200 - 900 = 300 RPS,
+equivalent to 25% of N-1 capacity.
+```
 
-## 19. Tính cả dependency chung trong N-1
+**These calculations only hold if 300 RPS/node remains achievable after failover**, the backend DB/proxy still has processing headroom, load is reasonably balanced, and session/connection routing does not change the profile.
 
-Công suất cụm không chỉ là tổng capacity của Tomcat:
+For a workload that genuinely needs to survive the loss of an entire **availability zone**, calculate based on losing the nodes and capacity in the **largest zone**, not just subtracting a single node.
+
+## 19. Accounting for Shared Dependencies in N-1
+
+Cluster capacity is not just the sum of Tomcat capacities:
 
 ```text
 Effective sustainable throughput <= minimum of:
@@ -389,65 +389,65 @@ Effective sustainable throughput <= minimum of:
   (other shared bottlenecks).
 ```
 
-Ví dụ 5 Tomcat nodes có thể đạt 1.500 RPS danh nghĩa, nhưng database chỉ xử lý bền vững 800 transactions/s và mỗi request yêu cầu một DB transaction. Khi đó **không thể cam kết 900 RPS** chỉ dựa vào Tomcat nodes. Cần tối ưu SQL/cache, tăng DB capacity hoặc giảm số giao dịch trên request.
+For example, 5 Tomcat nodes may achieve 1,500 nominal RPS, but the database can only sustain 800 transactions/s and every request requires one DB transaction. In that case, **you cannot commit to 900 RPS** based solely on Tomcat nodes. You must optimize SQL/caching, scale DB capacity, or reduce transactions per request.
 
-Nếu 20% requests gọi một bên thứ ba có quota 100 RPS, riêng quota này cũng có thể giới hạn throughput theo traffic mix. Giải pháp cần đo **mọi dependency chung**.
+If 20% of requests call a third-party service with a 100 RPS quota, that quota alone can also cap throughput depending on the traffic mix. The solution requires measuring **every shared dependency**.
 
-## 20. High availability là chuyện phân tán failure domains
+## 20. High Availability Is About Distributing Failure Domains
 
-Hai Tomcat JVM trên cùng VM có thể giảm ảnh hưởng một JVM restart, nhưng không bảo vệ khỏi:
+Two Tomcat JVMs on the same VM can reduce the impact of a single JVM restart, but do not protect against:
 
-- VM/host mất nguồn hoặc kernel panic.
-- Cùng ổ đĩa/log volume bị đầy.
-- Node network outage.
-- Toàn availability zone lỗi.
-- Shared database/storage/secret manager/LB gặp sự cố.
-- Cùng cấu hình sai được rollout toàn cluster.
-- Một schema migration không tương thích với nhiều WAR versions.
+- VM/host power loss or kernel panic.
+- The shared disk/log volume filling up.
+- A node network outage.
+- An entire availability zone failure.
+- An outage in the shared database, storage, secret manager, or LB.
+- A misconfiguration rolled out across the entire cluster.
+- A schema migration incompatible with multiple WAR versions.
 
-Các nguyên tắc:
+Principles:
 
-1. Chạy các replicas trên **nhiều host** và, khi yêu cầu, nhiều zones.
-2. Dùng anti-affinity/topology spread để tránh dồn pods cùng một node.
-3. Thiết kế load balancer/ingress và database HA không phụ thuộc một instance.
-4. Có capacity để mất một node hoặc một zone theo SLO.
-5. Tránh đồng loạt deploy/restart mọi node.
-6. Giới hạn blast radius bằng canary và version compatibility.
+1. Run replicas across **multiple hosts** and, when required, multiple zones.
+2. Use anti-affinity/topology spread to avoid packing pods onto a single node.
+3. Design HA for the load balancer/ingress and database without relying on a single instance.
+4. Maintain capacity to lose a node or a zone within SLO.
+5. Avoid deploying or restarting all nodes simultaneously.
+6. Limit blast radius with canaries and version compatibility.
 
-“Có 3 replicas” là điểm khởi đầu, không phải chứng nhận availability.
+"Having 3 replicas" is a starting point, not an availability certification.
 
-## 21. Reverse proxy/load balancer là bộ điều phối traffic
+## 21. The Reverse Proxy/Load Balancer as the Traffic Coordinator
 
-Một sơ đồ điển hình:
+A typical diagram:
 
 ```mermaid
 flowchart LR
     U[Client HTTPS] --> LB[Load balancer / reverse proxy]
-    LB --> T1[Tomcat A HTTP private]
-    LB --> T2[Tomcat B HTTP private]
-    LB --> T3[Tomcat C HTTP private]
+    LB --> T1[Tomcat A private HTTP]
+    LB --> T2[Tomcat B private HTTP]
+    LB --> T3[Tomcat C private HTTP]
     T1 --> D[(Database)]
     T2 --> D
     T3 --> D
-    T1 --> S[(Session/cache store nếu có)]
+    T1 --> S[(Session/cache store if any)]
     T2 --> S
     T3 --> S
 ```
 
-Load balancer chịu trách nhiệm:
+The load balancer is responsible for:
 
-- Chọn backend theo thuật toán/routing.
-- Phát hiện backend unavailable và ngừng gửi request mới.
-- Chuyển tải sang node còn khỏe.
-- Quản lý upstream connections, timeout, retry và TLS forwarding.
-- Hỗ trợ maintenance/draining theo khả năng cụ thể.
-- Thu metrics theo từng backend và sự kiện chuyển trạng thái.
+- Selecting a backend according to the algorithm/routing rules.
+- Detecting unavailable backends and stopping new requests to them.
+- Shifting load to remaining healthy nodes.
+- Managing upstream connections, timeouts, retries, and TLS forwarding.
+- Supporting maintenance/draining according to its specific capabilities.
+- Collecting per-backend metrics and state-transition events.
 
-Khi TLS kết thúc tại proxy, Tomcat backend có thể thấy HTTP. Phải cho Tomcat hiểu đúng **scheme/host/port công khai** qua trusted proxy metadata (ví dụ `RemoteIpValve` nếu cấu hình phù hợp), không tin header do client tự khai báo.
+When TLS terminates at the proxy, backend Tomcat instances may see HTTP. Tomcat must be configured to understand the true **public scheme/host/port** via trusted proxy metadata (e.g., `RemoteIpValve` if appropriately configured), rather than trusting client-supplied headers.
 
-## 22. Nginx upstream minh họa cho ba Tomcat nodes
+## 22. Illustrative Nginx Upstream for Three Tomcat Nodes
 
-Một cấu hình **mẫu staging** với backend riêng tư:
+A **staging sample** configuration with private backends:
 
 ```nginx
 upstream tomcat_app {
@@ -483,49 +483,49 @@ server {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `least_conn` cân nhắc số kết nối upstream đang hoạt động, không tự hiểu CPU/DB workload của mỗi request.
-- `max_fails`/`fail_timeout` trong Nginx open-source là cơ chế **passive failure handling** theo loại lỗi/config, **không phải active readiness probe** có thể kiểm tra mọi điều kiện nghiệp vụ.
-- `keepalive` duy trì các upstream connections nhàn rỗi theo cơ chế Nginx, không đặt tổng quota business requests.
-- Header proxy được đặt theo public vhost đã kiểm chứng; nhiều lớp proxy/CDN cần thiết kế trusted header chain thay vì tin `X-Forwarded-For` từ client.
-- `proxy_read_timeout` không bảo đảm toàn bộ request kết thúc trước 30 giây trong mọi điều kiện; cần hiểu semantics timeout theo proxy.
+- `least_conn` considers the number of active upstream connections; it does not automatically know the CPU/DB workload of each request.
+- `max_fails`/`fail_timeout` in open-source Nginx is a **passive failure handling** mechanism based on error types/config, **not an active readiness probe** that can inspect arbitrary business conditions.
+- `keepalive` maintains idle upstream connections per Nginx's pooling mechanism; it does not set a total quota on business requests.
+- Proxy headers are set according to a verified public vhost; multi-layer proxy/CDN setups require designing a trusted header chain rather than trusting `X-Forwarded-For` from clients.
+- `proxy_read_timeout` does not guarantee an entire request finishes within 30 seconds under all conditions; you must understand proxy timeout semantics.
 
-Không đưa cấu hình lab này vào production mà chưa có health/readiness, certificate rotation, network ACL, overload handling và runbook. Nginx/vhost này không tự cấu hình WebSocket upgrade, sticky sessions hoặc active health checks.
+Do not deploy this lab configuration to production without health/readiness checks, certificate rotation, network ACLs, overload handling, and runbooks. This Nginx/vhost snippet does not automatically configure WebSocket upgrades, sticky sessions, or active health checks.
 
-## 23. Khi load balancer không chia tải đều
+## 23. When the Load Balancer Does Not Distribute Load Evenly
 
-Với một cụm có sticky sessions, long-lived WebSockets hoặc HTTP/2 connections:
+In a cluster with sticky sessions, long-lived WebSockets, or HTTP/2 connections:
 
-- Một node có thể giữ nhiều kết nối cũ trong khi node mới ít kết nối.
-- Least-connections không nhất thiết cân bằng CPU khi workloads khác nhau.
-- Round-robin không tính một report request nặng bằng 100 request nhẹ.
-- Sticky cookie/IP hashing có thể khiến node chứa nhiều “heavy users”.
-- Autoscaler tạo node mới nhưng traffic hiện hữu không chuyển sang nó.
-- Một proxy upstream pool có thể giữ kết nối lâu tới node cũ ngay khi muốn drain.
+- An older node may hold many existing connections while a new node has few.
+- Least-connections does not necessarily balance CPU when workloads vary.
+- Round-robin does not treat one heavy report request as equivalent to 100 lightweight requests.
+- Sticky cookies/IP hashing can leave one node holding many "heavy users."
+- An autoscaler creates a new node, yet existing traffic does not shift to it.
+- A proxy upstream pool may hold long-lived connections to an old node even when you want to drain it.
 
-Hãy đo **per-node** completed RPS, in-flight requests, busy threads, GC, JDBC active/wait và p99. Không suy cụm “cân bằng” chỉ vì replica count giống nhau.
+Measure **per-node** completed RPS, in-flight requests, busy threads, GC, JDBC active/wait, and p99. Do not assume a cluster is "balanced" just because the replica count looks right.
 
-Nếu workload rất không đồng đều, tách endpoint nặng hoặc dùng load-aware routing/queueing phù hợp có thể hiệu quả hơn thêm replicas ngẫu nhiên.
+If workloads are highly uneven, isolating heavy endpoints or using appropriate load-aware routing/queueing can be more effective than blindly adding replicas.
 
-## 24. Health, liveness và readiness khác nhau
+## 24. Health, Liveness, and Readiness Are Different
 
-| Tín hiệu | Câu hỏi | Hành động hệ thống thường gắn với nó |
+| Signal | Question | Typical System Action Attached |
 |---|---|---|
-| **Liveness** | JVM/app còn hoạt động hay bị kẹt không thể tự hồi phục? | Restart process/container khi thật sự cần |
-| **Readiness** | Node **hiện** có nên nhận request mới không? | Thêm/bỏ khỏi pool nhận traffic |
-| **Startup probe** | Ứng dụng đang khởi động/warm-up hợp lệ không? | Trì hoãn liveness/readiness checks thích hợp |
-| **Business dependency health** | DB/cache/downstream có khả dụng không? | Alert/degrade; cân nhắc ảnh hưởng đến readiness |
+| **Liveness** | Is the JVM/app still functioning or stuck in an unrecoverable state? | Restart process/container when truly necessary |
+| **Readiness** | Should the node receive new requests **right now**? | Add/remove from the traffic-receiving pool |
+| **Startup probe** | Is the application still performing valid startup/warm-up? | Delay liveness/readiness checks appropriately |
+| **Business dependency health** | Are DB/cache/downstream services available? | Alert/degrade; consider impact on readiness |
 
-Một endpoint luôn trả 200 chỉ chứng minh container trả được response; nó có thể không biết migrations chưa xong, cache chưa warm-up hay pool đang shutdown.
+An endpoint that always returns 200 only proves the container can send a response; it may be unaware that migrations are unfinished, caches are cold, or the pool is shutting down.
 
-Ngược lại, dùng **liveness** kiểm tra đồng bộ database quá sâu có thể tạo **restart storm**: DB chung lỗi, tất cả Tomcat pods cùng bị đánh “dead” và restart lặp lại. Readiness có thể phụ thuộc vào critical resources, nhưng phải thiết kế để tránh thổi phồng sự cố khi dependency chung down.
+Conversely, using **liveness** to synchronously perform deep database checks can trigger a **restart storm**: if the shared DB fails, every Tomcat pod is marked "dead" and restarts repeatedly. Readiness may depend on critical resources, but must be designed to avoid amplifying an outage when a shared dependency goes down.
 
-Bảo vệ health endpoints khỏi lộ dữ liệu và thao tác nhạy cảm; health check nên nhẹ và có timeout rõ.
+Protect health endpoints from leaking data or exposing sensitive actions; health checks should be lightweight and have clear timeouts.
 
-## 25. Ví dụ readiness Servlet nhẹ có lifecycle state
+## 25. Example Lightweight Readiness Servlet with Lifecycle State
 
-Một ứng dụng Jakarta Servlet có thể lưu readiness state trong `ServletContext`; endpoint không cần thực hiện SQL query mỗi lần được probe:
+A Jakarta Servlet application can store readiness state in `ServletContext`; the endpoint does not need to run a SQL query on every probe:
 
 ```java
 import jakarta.servlet.annotation.WebListener;
@@ -536,7 +536,7 @@ import jakarta.servlet.ServletContextListener;
 public class LifecycleReadiness implements ServletContextListener {
     @Override
     public void contextInitialized(ServletContextEvent event) {
-        // Ứng dụng phải bảo đảm init/config hợp lệ trước khi set ready.
+        // The application must ensure init/config are valid before setting ready.
         event.getServletContext().setAttribute("app.ready", Boolean.TRUE);
     }
 
@@ -572,265 +572,265 @@ public class ReadinessServlet extends HttpServlet {
 }
 ```
 
-Đây chỉ là **khung minh họa**: `contextInitialized` không bảo đảm JIT/cache/DB warm-up đã hoàn tất. Trong ứng dụng thực, readiness phải được chuyển sang true **sau** các điều kiện startup quan trọng; khi drain phải chuyển false **trước** shutdown. Nếu application sở hữu readiness state bất đồng bộ, dùng một thread-safe state holder thay vì chỉ một Boolean set lúc listener callback.
+This is only an **illustrative skeleton**: `contextInitialized` does not guarantee JIT/cache/DB warm-up has finished. In a real application, readiness must be flipped to true **after** critical startup conditions complete; during draining, it must be flipped to false **before** shutdown. If the application manages readiness state asynchronously, use a thread-safe state holder rather than just a Boolean set during listener callbacks.
 
-Với Tomcat 9/Java EE, namespace Servlet thường là `javax.servlet.*`; không dùng `jakarta.servlet.*` nếu deployment/runtime không tương thích.
+For Tomcat 9/Java EE, the Servlet namespace is typically `javax.servlet.*`; do not use `jakarta.servlet.*` if the deployment/runtime is incompatible.
 
-## 26. Tại sao cần graceful drain trước khi dừng Tomcat?
+## 26. Why Graceful Drain Is Needed Before Stopping Tomcat
 
-Giả sử một node đang có:
+Suppose a node currently has:
 
 ```text
 120 HTTP requests in-flight
 300 HTTP keep-alive connections
-50 WebSocket connections đang mở
-Một số transaction database chưa hoàn tất
+50 open WebSocket connections
+Several unfinished database transactions
 ```
 
-Nếu kill JVM ngay, các request đang chạy có thể bị reset, transaction có thể không trả được response, và WebSocket bị đóng bất thường. Client có thể retry; với POST không idempotent, retry đôi khi tạo **double write** hoặc kết quả không rõ ràng.
+If you kill the JVM immediately, running requests may be reset, transactions may fail to return responses, and WebSockets close abnormally. Clients may retry; for non-idempotent POSTs, retries can sometimes cause **double writes** or ambiguous outcomes.
 
-Một trình tự **graceful draining** điển hình:
+A typical **graceful draining** sequence:
 
-1. Đặt node ở trạng thái **not ready/maintenance** tại nguồn mà load balancer tin.
-2. Ngừng gửi **request mới** tới node, sau thời gian propagation phù hợp.
-3. Cho các HTTP requests đang chạy hoàn tất trong **deadline hữu hạn**.
-4. Hạn chế/đóng keep-alive và WebSocket connections có chính sách reconnect.
-5. Dừng background jobs và ngừng nhận công việc mới, bảo toàn transaction semantics.
-6. Đóng JDBC pools, timers, executors và Webapp resources đúng owner.
-7. Dừng Tomcat process theo cơ chế graceful stop đã được kiểm chứng.
-8. Theo dõi in-flight, errors và node removal; nếu quá deadline, xử lý force termination theo runbook.
+1. Place the node in a **not ready/maintenance** state at the source the load balancer trusts.
+2. Stop sending **new requests** to the node after an appropriate propagation delay.
+3. Let in-flight HTTP requests finish within a **bounded deadline**.
+4. Limit/close keep-alive and WebSocket connections with a reconnect policy.
+5. Stop background jobs and stop accepting new work while preserving transaction semantics.
+6. Close JDBC pools, timers, executors, and Webapp resources by their proper owners.
+7. Stop the Tomcat process using a verified graceful stop mechanism.
+8. Monitor in-flight work, errors, and node removal; if the deadline is exceeded, perform forced termination according to the runbook.
 
-Không có một cấu hình `SIGTERM` hoặc `shutdown` bảo đảm mọi connection sẽ luôn hoàn tất. Hành vi phụ thuộc service manager, Tomcat version, embedded framework, timeout, WebSocket/app lifecycle và LB.
+No single `SIGTERM` or `shutdown` setting guarantees every connection will always finish. Actual behavior depends on the service manager, Tomcat version, embedded framework, timeouts, WebSocket/app lifecycle, and LB.
 
-## 27. Readiness false chưa có nghĩa connection cũ đã biến mất
+## 27. Readiness False Does Not Mean Old Connections Have Disappeared
 
-Một load balancer có thể **ngừng cấp request mới** sau khi node not ready, nhưng:
+A load balancer may **stop routing new requests** once a node becomes not ready, yet:
 
-- Client hoặc proxy vẫn còn established keep-alive sockets.
-- HTTP/2 connection có thể còn active streams.
-- WebSocket không tự chuyển sang node khác.
-- Requests đã được gửi tới backend có thể tiếp tục chạy.
-- Một service mesh/Ingress cần thời gian cập nhật endpoint routing.
-- Trong Kubernetes, termination grace period và `preStop` hooks có sequencing riêng.
+- Clients or proxies may still hold established keep-alive sockets.
+- HTTP/2 connections may still have active streams.
+- WebSockets do not automatically migrate to another node.
+- Requests already dispatched to the backend may continue running.
+- A service mesh/Ingress needs time to propagate endpoint routing updates.
+- In Kubernetes, termination grace period and `preStop` hooks have their own sequencing.
 
-Cần đo **active requests**, **open connections**, **WebSocket sessions**, **JDBC active transactions** và thời gian drain thực tế trước khi chọn termination grace period.
+Measure **active requests**, **open connections**, **WebSocket sessions**, **JDBC active transactions**, and actual drain duration before choosing a termination grace period.
 
-Đối với long-lived WebSocket, không thể luôn chờ hàng giờ. Thường phải có application protocol để thông báo server sắp đóng, đóng kết nối có kiểm soát và client reconnect với backoff.
+For long-lived WebSockets, waiting for hours is rarely practical. You typically need an application-level protocol to notify clients of an impending shutdown, close connections cleanly, and have clients reconnect with backoff.
 
-## 28. Stateless application là đường scale out đơn giản nhất
+## 28. Stateless Applications Are the Simplest Path to Scale Out
 
-Một ứng dụng càng ít giữ trạng thái cục bộ quan trọng, càng dễ phân tán request. **Stateless ở tầng web** thường có nghĩa:
+The less critical local state an application retains, the easier it is to distribute requests. **Stateless at the web tier** generally means:
 
-- Request có thể xử lý trên bất kỳ Tomcat node khỏe nào.
-- Dữ liệu nghiệp vụ được lưu ở database/shared store, không chỉ trong map static.
-- Authentication/session state có thể xác minh/đọc ở node khác.
-- File upload/download không phụ thuộc local temporary path của một node.
-- Background jobs được điều phối tách với HTTP request handling.
-- Cache local được coi là **cache có thể mất/evict**, không phải source of truth.
+- Requests can be processed on any healthy Tomcat node.
+- Business data is stored in a database/shared store, not solely in a static map.
+- Authentication/session state can be verified/read on other nodes.
+- File uploads/downloads do not rely on a single node's local temporary path.
+- Background jobs are coordinated separately from HTTP request handling.
+- Local caches are treated as **expendable/evictable caches**, not the source of truth.
 
-Không có nghĩa “ứng dụng không được dùng cache” hoặc “không được có JVM state”. Cache có thể dùng với TTL/invalidations và chấp nhận eventual consistency phù hợp. Điều quan trọng là **mất một node không đồng nghĩa mất dữ liệu duy nhất**.
+This does not mean "the application cannot use caches" or "cannot hold any JVM state." Caches can be used with TTL/invalidations and appropriate eventual consistency. What matters is that **losing a node does not mean losing unique data**.
 
-## 29. Sticky sessions: lợi ích và giới hạn
+## 29. Sticky Sessions: Benefits and Limitations
 
-Sticky session/session affinity khiến load balancer có xu hướng chuyển các requests cùng session về một Tomcat node.
+Sticky sessions / session affinity make the load balancer tend to route requests belonging to the same session back to the same Tomcat node.
 
-Ưu điểm:
+Advantages:
 
-- Giảm khả năng request tới node không có local `HttpSession` state.
-- Có thể giảm chi phí session replication hoặc remote session fetch.
-- Hữu ích khi chuyển đổi dần một ứng dụng stateful sang cluster.
+- Reduces the chance of requests hitting a node without local `HttpSession` state.
+- Can reduce session replication or remote session fetch overhead.
+- Useful when gradually migrating a stateful application to a cluster.
 
-Hạn chế:
+Limitations:
 
-- Node crash làm mất local session nếu không có cơ chế failover/persistence/replication.
-- Tải phân bổ không đều nếu có session nặng.
-- Scale-in/drain khó hơn với session sống lâu.
-- Sticky cookie/IP hash có thể bị ảnh hưởng bởi proxy, NAT hoặc session routing.
-- Auth/session state cục bộ vẫn là rủi ro ở các node restart/upgrade.
-- Sticky affinity không đảm bảo cùng node cho mọi WebSocket reconnection.
+- A node crash loses local sessions unless failover/persistence/replication exists.
+- Uneven load distribution when heavy sessions exist.
+- Harder scale-in/draining with long-lived sessions.
+- Sticky cookies/IP hashing can be disrupted by proxies, NAT, or session routing.
+- Local auth/session state remains a risk during node restarts/upgrades.
+- Sticky affinity does not guarantee the same node for every WebSocket reconnection.
 
-**Sticky session không phải session replication** và không nên được coi là đảm bảo HA cho state. Nó là chính sách routing, không phải cơ chế lưu dữ liệu bền vững.
+**Sticky sessions are not session replication** and should not be treated as an HA guarantee for state. They are a routing policy, not a durable storage mechanism.
 
-## 30. Tomcat session replication và Cluster Manager
+## 30. Tomcat Session Replication and Cluster Managers
 
-Tomcat có cơ chế cluster/session replication trong các cấu hình thích hợp. Các thành phần như `SimpleTcpCluster`, `DeltaManager` hoặc `BackupManager` thường được nhắc đến khi thiết kế sao chép `HttpSession` giữa nodes.
+Tomcat provides cluster/session replication mechanisms in suitable configurations. Components such as `SimpleTcpCluster`, `DeltaManager`, or `BackupManager` are commonly referenced when designing `HttpSession` replication across nodes.
 
-Khái niệm:
+Concepts:
 
-- **`DeltaManager`** có thể chuyển thay đổi session tới các cluster members theo cơ chế triển khai; chi phí sao chép tăng theo số members/session changes.
-- **`BackupManager`** có mô hình lưu một bản sao trên node backup theo thiết kế implementation, giảm một số kiểu overhead nhưng có trade-off failover/membership.
-- Ứng dụng có thể cần khai báo `<distributable/>` và bảo đảm session attributes có thể serializable/replicable theo yêu cầu.
-- Cluster membership, transport, mạng nội bộ, trust boundary và tương thích Tomcat versions cần được thiết kế/kiểm thử cẩn thận.
+- **`DeltaManager`** can propagate session changes to cluster members according to its implementation; replication cost grows with the number of members/session changes.
+- **`BackupManager`** models storing one backup copy on a backup node per its implementation design, reducing certain types of overhead while introducing failover/membership trade-offs.
+- The application may need `<distributable/>` declared and ensure session attributes are serializable/replicable as required.
+- Cluster membership, transport, internal networking, trust boundaries, and Tomcat version compatibility must be carefully designed and tested.
 
-Đây **không** phải tính năng bật tự động chỉ bằng cách chạy hai Tomcat nodes sau LB. Không copy một `<Cluster>` XML rời rạc vào production mà chưa hiểu version-specific configuration, network/multicast/unicast, session mutation semantics và security.
+This is **not** a feature enabled automatically just by running two Tomcat nodes behind an LB. Never copy a fragmented `<Cluster>` XML snippet into production without understanding version-specific configuration, network/multicast/unicast behavior, session mutation semantics, and security.
 
-## 31. Session replication khác session persistence
+## 31. Session Replication vs. Session Persistence
 
-| Cơ chế | Tác dụng | Giới hạn |
+| Mechanism | Effect | Limitations |
 |---|---|---|
-| Sticky affinity | Route cùng session về một node | Node chết có thể mất local session |
-| Session replication | Sao chép session state giữa nodes | Network/CPU/memory cost, consistency và failover rules |
-| Local session persistence | Lưu/khôi phục session theo Manager và lifecycle nhất định | Không tự tạo shared session store cho mọi node |
-| External session store | Session ở Redis/DB/hệ phân tán qua framework/adapter | Thêm dependency, latency, expiry/consistency |
-| Stateless token/auth | Giảm nhu cầu server-side session cho một số flow | Revocation, token lifecycle và security trade-offs |
+| Sticky affinity | Routes the same session to one node | Node death can lose local sessions |
+| Session replication | Copies session state across nodes | Network/CPU/memory cost, consistency and failover rules |
+| Local session persistence | Saves/restores sessions per specific Manager and lifecycle | Does not automatically create a shared session store across nodes |
+| External session store | Sessions in Redis/DB/distributed system via framework/adapter | Adds dependency, latency, expiry/consistency concerns |
+| Stateless token/auth | Reduces need for server-side sessions for some flows | Revocation, token lifecycle, and security trade-offs |
 
-**Không mặc định Tomcat core tự có Redis session manager**. Nếu dùng Redis hoặc một store khác, phải kiểm tra framework/session adapter cụ thể, serialization format, TTL, bảo mật, cluster topology và failover behavior.
+**Do not assume Tomcat core natively includes a Redis session manager.** If using Redis or another store, check the specific framework/session adapter, serialization format, TTL, security, cluster topology, and failover behavior.
 
-Session chứa object không serializable, tham chiếu file/socket/JDBC Connection hoặc large object graph là rủi ro cho replication và heap. Một session nhỏ, rõ format và dễ invalidate thường vận hành tốt hơn.
+Sessions containing non-serializable objects, references to files/sockets/JDBC Connections, or large object graphs pose risks to replication and heap. Small, well-defined, easily invalidated sessions generally operate much better.
 
-## 32. Nên lưu gì trong HttpSession khi có cluster?
+## 32. What Should Be Stored in `HttpSession` in a Cluster?
 
-Các nguyên tắc:
+Principles:
 
-1. Chỉ lưu dữ liệu cần thiết, nhỏ và serializable khi cơ chế replication yêu cầu.
-2. Không lưu `Connection`, `ResultSet`, file handles, threads, sockets hoặc executor.
-3. Không lưu toàn bộ object graph ORM lớn nếu chỉ cần user ID/authorization state.
-4. Khi set field bên trong một mutable object, xác minh replication manager có nhận ra thay đổi hay không; không giả định mọi deep mutation được phát hiện.
-5. Có TTL/idle timeout và quy trình invalidate logout.
-6. Kiểm tra class compatibility khi rolling deploy hai WAR versions.
-7. Tránh lưu secret không cần thiết trong session dump/replication.
-8. Theo dõi bytes/session, active sessions, replication latency và lỗi deserialize.
-9. Thử kill node chứa session giữa một flow đăng nhập quan trọng trên staging.
+1. Store only necessary, small, and serializable data when required by the replication mechanism.
+2. Never store `Connection`, `ResultSet`, file handles, threads, sockets, or executors.
+3. Do not store entire large ORM object graphs when only a user ID/authorization state is needed.
+4. When mutating a field inside a mutable object, verify whether the replication manager detects the change; do not assume all deep mutations are detected.
+5. Enforce TTL/idle timeouts and a logout invalidation flow.
+6. Check class compatibility when rolling-deploying two WAR versions.
+7. Avoid storing unnecessary secrets in session dumps/replication.
+8. Monitor bytes/session, active sessions, replication latency, and deserialization errors.
+9. Test killing the node holding a session mid-way through a critical login flow on staging.
 
-Một chiến lược stateless có thể giảm coupling, nhưng không loại trừ CSRF state, OAuth callback state hoặc các nhu cầu session thực. Thiết kế theo threat model và nghiệp vụ.
+A stateless strategy can reduce coupling, but does not eliminate CSRF state, OAuth callback state, or genuine session needs. Design according to your threat model and business logic.
 
-## 33. Parallel deployment và tính tương thích state
+## 33. Parallel Deployment and State Compatibility
 
-Tomcat hỗ trợ triển khai nhiều phiên bản cùng context path theo convention phù hợp, ví dụ `orders##v1.war` và `orders##v2.war`. Hai phiên bản có thể tạm cùng tồn tại.
+Tomcat supports deploying multiple versions under the same context path using the appropriate naming convention, e.g., `orders##v1.war` and `orders##v2.war`. Two versions can temporarily coexist.
 
-Điều cần tính:
+Considerations:
 
-- Mỗi version có thể có Webapp ClassLoader, Manager, DataSource/pool và background tasks riêng.
-- Tổng heap, Metaspace, JDBC connections và request capacity có thể tăng trong rollout.
-- Session có thể bị gắn với version; client cũ chưa chắc chuyển sang version mới tự động.
-- Một session serialized từ v1 có thể không tương thích class schema của v2.
-- Database migrations phải tương thích giai đoạn **old + new** cùng chạy.
-- Cần biết khi nào old version được rút và Context/resources được dọn.
+- Each version may have its own Webapp ClassLoader, Manager, DataSource/pool, and background tasks.
+- Total heap, Metaspace, JDBC connections, and request capacity can rise during the rollout.
+- Sessions may remain pinned to a version; older clients do not necessarily switch automatically to the new version.
+- A session serialized by v1 might not be compatible with v2's class schema.
+- Database migrations must stay compatible while **old + new** run concurrently.
+- Know when the old version is undeployed and its Context/resources are cleaned up.
 
-Không chỉ đo memory/connection pool ở trạng thái sau khi rollout hoàn tất; phải kiểm tra **đỉnh tài nguyên trong quá trình đổi phiên bản**.
+Do not measure memory/connection pools only after the rollout completes; inspect **peak resource usage during the version transition**.
 
-## 34. WebSocket và long-lived connections khi scale out
+## 34. WebSocket and Long-Lived Connections When Scaling Out
 
-Một kết nối WebSocket gắn với **một TCP connection tới một Tomcat node cụ thể**. Khi node bị rút hoặc lỗi:
+A WebSocket connection is bound to **a single TCP connection to a specific Tomcat node**. When a node is drained or fails:
 
-- Kết nối hiện hữu không thể “dịch chuyển” sống sang node khác.
-- Client cần reconnect và reauthenticate theo cơ chế ứng dụng.
-- Application-level subscriptions, cursor/offset hoặc state phải được khôi phục.
-- Broadcast tới nhiều nodes cần shared pub/sub hoặc broker nếu message phải đến toàn bộ clients.
-- Backpressure và outbound queues phải giới hạn theo từng node/session.
-- Load balancer cần hỗ trợ WebSocket upgrade/proxy timeout/connection draining theo topology.
+- Existing connections cannot "live-migrate" to another node.
+- Clients must reconnect and reauthenticate via application-level mechanisms.
+- Application-level subscriptions, cursors/offsets, or state must be restored.
+- Broadcasting across multiple nodes requires a shared pub/sub or broker if messages must reach all clients.
+- Backpressure and outbound queues must be bounded per node/session.
+- The load balancer must support WebSocket upgrades, proxy timeouts, and connection draining for the topology.
 
-`HttpSession` replication **không tự sao chép một WebSocket connection đang mở**. Với SSE hoặc long-polling cũng cần xử lý reconnect/Last-Event-ID/offset và trạng thái nghiệp vụ tương ứng.
+`HttpSession` replication **does not copy an open WebSocket connection**. For SSE or long-polling, you also need to handle reconnect/`Last-Event-ID`/offsets and the associated business state.
 
-Nếu một node nhận nhiều long-lived connections, capacity theo RPS có thể vẫn tốt nhưng memory/socket/FD đã gần giới hạn; autoscaling theo CPU đơn thuần có thể không nhận ra.
+If a node holds many long-lived connections, RPS capacity may look fine while memory/sockets/FDs are near exhaustion; CPU-only autoscaling may miss this completely.
 
-## 35. File upload, local disk và background jobs
+## 35. File Uploads, Local Disk, and Background Jobs
 
-Scale out dễ làm lộ những giả định single-node:
+Scaling out quickly exposes single-node assumptions:
 
-**File tạm:** nếu upload xong lưu `/tmp/uploads/a.pdf` ở Tomcat A, request download đến B không đọc được file đó. Giải pháp thường là object storage/shared filesystem với quyền và lifecycle rõ, hoặc một protocol upload/download tách node.
+**Temporary files:** if an upload is saved to `/tmp/uploads/a.pdf` on Tomcat A, a download request hitting B cannot read that file. Typical solutions use object storage/shared filesystems with clear permissions and lifecycles, or a node-independent upload/download protocol.
 
-**Scheduled jobs:** `@Scheduled`, Quartz local hoặc Timer chạy trong mỗi WAR có thể **nhân đôi việc xử lý** khi thêm nodes. Cần leader election, distributed lock, durable queue hoặc chạy worker riêng, tùy tính chất job và giao dịch.
+**Scheduled jobs:** `@Scheduled`, local Quartz, or Timers inside each WAR can **duplicate work** as nodes are added. Depending on the job and transaction semantics, use leader election, distributed locks, a durable queue, or a dedicated worker process.
 
-**Cache local:** cache trên node A có thể stale so với B. Dùng TTL, invalidation, cache versioning hoặc shared cache theo yêu cầu nhất quán.
+**Local cache:** caches on node A can go stale relative to B. Use TTLs, invalidation, cache versioning, or a shared cache per consistency requirements.
 
-**Logs:** file log trên local disk không tự xuất hiện ở node khác. Cần centralized logging/tracing với instance ID và request correlation.
+**Logs:** log files on local disk do not automatically appear on other nodes. Use centralized logging/tracing with instance IDs and request correlation.
 
-Một hệ thống scale out tốt phải đưa những tài nguyên **không nên phụ thuộc vào một JVM** ra khỏi vòng đời node.
+A well-scaled-out system moves resources **that should not depend on a single JVM** out of the node lifecycle.
 
-## 36. Idempotency và retry trong cụm
+## 36. Idempotency and Retries in a Cluster
 
-Một failure phổ biến:
+A common failure:
 
-1. Client gửi POST tạo đơn đến Tomcat A.
-2. A ghi thành công vào DB.
-3. A chết hoặc proxy timeout trước khi response đến client.
-4. Client/LB retry POST sang Tomcat B.
-5. Nếu logic không idempotent, B tạo đơn thứ hai.
+1. Client sends a POST to create an order to Tomcat A.
+2. A writes successfully to the DB.
+3. A crashes or the proxy times out before the response reaches the client.
+4. Client/LB retries the POST to Tomcat B.
+5. If the logic is not idempotent, B creates a second order.
 
-HA không có nghĩa “retry càng nhiều càng an toàn”. Đối với operations có side effects:
+HA does not mean "more retries are always safer." For operations with side effects:
 
-- Dùng idempotency key hoặc business unique constraints.
-- Phân biệt lỗi connect-before-send với timeout sau khi request đã được gửi.
-- Giới hạn retry attempts và exponential backoff + jitter.
-- Chỉ retry tự động khi method/operation được thiết kế an toàn.
-- Đặt transaction boundaries rõ, đặc biệt khi tương tác database/message broker.
-- Có logic đối soát khi client không biết giao dịch đã commit hay chưa.
+- Use idempotency keys or business unique constraints.
+- Distinguish connect-before-send failures from timeouts after the request has been transmitted.
+- Limit retry attempts and use exponential backoff + jitter.
+- Automatically retry only when the method/operation is designed to be safe.
+- Define clear transaction boundaries, especially when interacting with databases/message brokers.
+- Provide reconciliation logic when the client does not know whether the transaction committed.
 
-Cần kiểm thử kịch bản kill node **sau commit nhưng trước HTTP response** ở staging có data giả; đây là bài test nghiệp vụ quan trọng hơn một health-check switch đơn thuần.
+Test killing a node **after commit but before the HTTP response** in staging with synthetic data; this is a more critical business test than a simple health-check toggle.
 
-## 37. Autoscaling: tăng replicas theo tải có ích
+## 37. Autoscaling: Adding Replicas Based on Load
 
-Horizontal Pod Autoscaler hoặc cơ chế tương tự có thể tăng/giảm số Tomcat instances dựa trên CPU, memory hoặc custom metrics.
+Horizontal Pod Autoscalers or similar mechanisms can scale Tomcat instances up or down based on CPU, memory, or custom metrics.
 
-Những tín hiệu có thể hữu ích:
+Potentially useful signals:
 
-| Metric | Phù hợp khi | Điều còn thiếu |
+| Metric | Suitable When | What It Misses |
 |---|---|---|
-| CPU utilization | Workload CPU-bound hoặc CPU phản ánh tải | Không thấy DB wait bottleneck |
-| In-flight requests per pod | Request handling capacity có thể đo | Phải xem latency, protocol mix |
-| Busy worker ratio | Servlet sync workload | Shared Executor/virtual thread semantics |
-| Request queue/pending | Có hàng đợi hữu hạn và metric tin cậy | Queue tăng có thể báo overload đã diễn ra |
-| Response latency p95/p99 | Liên quan trực tiếp SLO | Có độ trễ/lag, phải tránh scale noise |
-| WebSocket active connections | Long-lived connection workload | Không phản ánh message rate hay CPU |
-| JDBC borrow wait | DB/pool saturation | Scale out đôi khi làm DB tệ hơn |
+| CPU utilization | Workload is CPU-bound or CPU reflects load | Blind to DB wait bottlenecks |
+| In-flight requests per pod | Measurable request handling capacity | Must account for latency and protocol mix |
+| Busy worker ratio | Synchronous Servlet workloads | Shared Executor/virtual thread semantics |
+| Request queue/pending | Finite queue with reliable metrics | Growing queue may mean overload is already underway |
+| Response latency p95/p99 | Directly tied to SLO | Has lag; must avoid scaling on noise |
+| WebSocket active connections | Long-lived connection workloads | Does not reflect message rate or CPU |
+| JDBC borrow wait | DB/pool saturation | Scaling out can sometimes make the DB worse |
 
-Autoscaling hiệu quả cần **startup/warm-up delay**, min/max replicas, scale-down stabilization, termination draining và cấu hình database budget. Không để HPA đẩy số pods tăng đến mức **tổng JDBC pool maxima vượt `max_connections`**.
+Effective autoscaling requires **startup/warm-up delays**, min/max replicas, scale-down stabilization, termination draining, and database budget awareness. Do not let HPA push pod counts so high that **total JDBC pool maxima exceed `max_connections`**.
 
-## 38. Scale out không chữa được database bottleneck
+## 38. Scale Out Cannot Cure a Database Bottleneck
 
-Giả sử database xử lý an toàn khoảng 500 transaction/s, còn Tomcat nhận 900 requests/s và mỗi request cần một transaction. Nếu thêm 3 nodes:
+Suppose the database safely handles about 500 transactions/s, while Tomcat receives 900 requests/s and each request needs one transaction. Adding 3 more nodes:
 
-- Tomcat có thể nhận request nhanh hơn.
-- JDBC pool aggregate size tăng.
-- Database vẫn xử lý tối đa ở giới hạn đã đo, hoặc chậm hơn do contention.
-- Requests chờ DB nhiều hơn; p99 tăng, proxy timeout.
-- Retry làm offered load lên nữa và hệ thống có thể sụp.
+- Allows Tomcat to accept requests faster.
+- Increases aggregate JDBC pool size.
+- Leaves the database capped at its measured ceiling, or slows it down due to contention.
+- Causes more requests to wait on the DB; p99 spikes and proxies time out.
+- Triggers retries that raise offered load further, potentially collapsing the system.
 
-Khả năng khắc phục có thể là:
+Possible remedies:
 
-1. Cải thiện index/query plans và rút ngắn transaction.
-2. Bỏ thao tác I/O ngoài DB khỏi transaction khi có thể.
-3. Cache các reads phù hợp và kiểm soát invalidation.
-4. Tách read/write workload hoặc phân vùng dữ liệu khi kiến trúc cho phép.
-5. Dùng admission control/bulkheads thay vì unlimited concurrency.
-6. Nâng database capacity/IOPS theo số liệu.
-7. Điều chỉnh JDBC pool tổng cluster và borrow timeout.
+1. Improve indexes/query plans and shorten transactions.
+2. Move non-DB I/O out of database transactions whenever possible.
+3. Cache suitable reads and manage invalidation.
+4. Separate read/write workloads or partition data where architecture allows.
+5. Apply admission control/bulkheads instead of unlimited concurrency.
+6. Scale database capacity/IOPS based on measurements.
+7. Tune cluster-wide JDBC pool totals and borrow timeouts.
 
-Thử scale-out chỉ có ý nghĩa khi **bottleneck mà replicas giải quyết được** là thật.
+Attempting scale-out only makes sense when the bottleneck is **one that replicas can actually relieve**.
 
-## 39. CPU-bound và I/O-bound ảnh hưởng hiệu quả scale như thế nào?
+## 39. How CPU-Bound vs. I/O-Bound Workloads Affect Scaling
 
-**CPU-bound:** phần lớn thời gian CPU hoạt động, throughput mỗi node có thể tăng khi cấp thêm cores hoặc chia request sang nhiều nodes. Tuy nhiên, locks/shared state/GC vẫn có thể giới hạn parallelism.
+**CPU-bound:** most time is spent in active CPU execution; per-node throughput can grow by adding cores or splitting requests across more nodes. However, locks, shared state, and GC can still limit parallelism.
 
-**I/O-bound:** nhiều worker đồng thời có thể che độ trễ network nếu downstream còn headroom. Khi DB/pool hoặc remote API chạm quota, thêm workers/nodes chỉ tạo thêm người chờ.
+**I/O-bound:** more concurrent workers can hide network latency as long as downstream services have headroom. Once the DB/pool or remote API hits its quota, adding workers/nodes merely adds waiters.
 
-**Mixed workload:** ví dụ 70% GET cache hit và 30% POST ghi DB, tổng throughput có thể tăng theo CPU cho reads nhưng writes vẫn bị giới hạn bởi database.
+**Mixed workload:** for example, 70% cache-hit GETs and 30% DB-writing POSTs—overall throughput may scale with CPU for reads while writes remain capped by the database.
 
-Tách metrics theo route/business operation và theo tài nguyên sử dụng để biết nên scale cái gì. Một chỉ số CPU trung bình toàn cluster có thể che một nhóm endpoint p99 rất tệ.
+Break down metrics by route/business operation and resource usage to know what to scale. A cluster-wide average CPU figure can hide terrible p99 latency on a subset of endpoints.
 
-## 40. Kế hoạch load test một instance trước khi scale out
+## 40. Load-Testing a Single Instance Before Scaling Out
 
-Thử tải trên staging với traffic mix gần production:
+Run load tests on staging with a traffic mix close to production:
 
-1. **Baseline:** một Tomcat node, số CPU/RAM, Connector/Executor, JDBC pool và DB được ghi rõ.
-2. **Warm-up:** JIT, caches, class loading, connection pool và query plans ở trạng thái ổn định.
-3. **Ramp:** tăng offered load theo các bậc với request mix thực tế.
-4. **Steady state:** giữ đủ lâu để thấy GC/queue/SQL contention.
-5. **Burst:** kiểm tra peak ngắn theo mô hình traffic.
-6. **Soak:** chạy lâu hơn ở mức dưới SLO để phát hiện leak, queue growth, FD creep.
-7. **Failure:** làm chậm downstream **trên môi trường được phép**, kiểm tra timeout/admission control.
-8. **Recovery:** giảm tải và xác nhận p99/queue/memory hồi phục.
-9. **Repeat:** thử CPU, heap, threads hoặc pool size khác **mỗi lần một thay đổi**.
+1. **Baseline:** document single-node CPU/RAM, Connector/Executor, JDBC pool, and DB configuration.
+2. **Warm-up:** bring JIT, caches, class loading, connection pools, and query plans to steady state.
+3. **Ramp:** step up offered load using a realistic request mix.
+4. **Steady state:** hold long enough to observe GC/queueing/SQL contention.
+5. **Burst:** validate short spikes matching traffic patterns.
+6. **Soak:** run longer below SLO to catch leaks, queue growth, and FD creep.
+7. **Failure:** slow down downstream **in an authorized environment** to verify timeouts/admission control.
+8. **Recovery:** reduce load and confirm p99/queues/memory recover.
+9. **Repeat:** vary CPU, heap, threads, or pool sizes **one change at a time**.
 10. **Report:** completed throughput, p95/p99, errors, CPU, heap, GC, busy threads, JDBC latency.
 
-Không coi request từ load generator là “được phục vụ” nếu chỉ được gửi mà chưa hoàn thành. Phải đo **offered và completed** riêng.
+Do not treat requests sent by a load generator as "served" unless they completed. Measure **offered and completed** separately.
 
-## 41. Load test hai, ba, năm nodes và đo scaling efficiency
+## 41. Load-Testing Two, Three, and Five Nodes and Measuring Scaling Efficiency
 
-Khi đã xác định throughput bền vững của một node dưới SLO, lặp lại test với nhiều nodes và cùng database/backends.
+Once a single node's sustainable throughput within SLO is established, repeat the test with multiple nodes sharing the same database/backends.
 
-Một số chỉ tiêu:
+Key metrics:
 
 ```text
 Ideal speedup at N nodes = N
@@ -838,7 +838,7 @@ Measured speedup = throughput_N / throughput_1
 Scaling efficiency = measured speedup / N
 ```
 
-Ví dụ:
+Example:
 
 ```text
 1 node: 300 completed RPS
@@ -847,30 +847,30 @@ Measured speedup = 780/300 = 2.6
 Efficiency = 2.6/3 ≈ 86.7%
 ```
 
-**86,7% không tự động là tốt hay xấu**: phải kiểm tra SLO, DB CPU, cache contention và không chỉ throughput. Nếu với 5 nodes chỉ tăng lên 800 RPS, khả năng dependency chung đã gần bão hòa.
+**86.7% is not automatically good or bad**: check SLO compliance, DB CPU, and cache contention rather than throughput alone. If 5 nodes only push throughput to 800 RPS, a shared dependency is likely nearing saturation.
 
-Test còn phải đo **N-1** sau khi mất một node tại peak, và cân đối headroom khi rolling deployment.
+Tests must also validate **N-1** after losing a node at peak load, and account for headroom during rolling deployments.
 
-## 42. Kịch bản failure test/chaos có kiểm soát
+## 42. Controlled Failure/Chaos Test Scenarios
 
-Trên một cụm staging hoặc canary được phép:
+In an authorized staging or canary cluster:
 
-1. Xác minh tất cả Tomcat nodes healthy và có metrics per-node.
-2. Tạo traffic mix hợp lệ, dưới ngưỡng an toàn đã đo.
-3. Rút một node khỏi LB bằng cơ chế maintenance/readiness.
-4. Quan sát latency/error của requests mới và requests đang xử lý trên node bị rút.
-5. Kiểm tra node còn lại tăng lưu lượng mà **không vượt SLO**.
-6. Ngừng một Tomcat process theo kịch bản **graceful stop**, ghi số request hoàn tất/failed.
-7. Thử crash một node **chỉ trên staging**, xác nhận LB phát hiện, retry policy và session behavior.
-8. Kiểm thử reconnect WebSocket nếu ứng dụng sử dụng.
-9. Đánh giá callback login, cart/session, file upload và POST idempotency.
-10. Đưa node trở lại, quan sát warm-up, rebalancing và không tạo connection storm.
+1. Verify all Tomcat nodes are healthy and reporting per-node metrics.
+2. Generate a valid traffic mix below the measured safe threshold.
+3. Drain one node from the LB using maintenance/readiness controls.
+4. Observe latency/errors for both new requests and in-flight requests on the drained node.
+5. Verify remaining nodes absorb the extra traffic **without breaching SLO**.
+6. Stop a Tomcat process via **graceful stop**, recording completed vs. failed requests.
+7. Crash one node **on staging only**; verify LB detection, retry policy, and session behavior.
+8. Test WebSocket reconnection if used by the application.
+9. Evaluate login callbacks, cart/session, file uploads, and POST idempotency.
+10. Bring the node back, observing warm-up, rebalancing, and absence of a connection storm.
 
-Không thực hiện kill/delay trên production hoặc database dùng chung nếu chưa có quyền, cửa sổ, ngưỡng dừng và kế hoạch khôi phục phù hợp.
+Never run kills or artificial delays on production or shared databases without proper authorization, windows, abort thresholds, and recovery plans.
 
-## 43. Ví dụ Kubernetes: resources và probes
+## 43. Kubernetes Example: Resources and Probes
 
-Nếu chạy Tomcat trong Kubernetes, mẫu Deployment **rút gọn** dưới đây chỉ minh họa ý tưởng, cần thay image/namespace/health endpoints và policy bảo mật:
+When running Tomcat on Kubernetes, the **abbreviated** Deployment sample below illustrates the concept—replace image, namespace, health endpoints, and security policies for real use:
 
 ```yaml
 apiVersion: apps/v1
@@ -925,20 +925,20 @@ spec:
             failureThreshold: 30
 ```
 
-Giải thích:
+Explanation:
 
-- `replicas=3` là mục tiêu ban đầu, không bảo đảm pods nằm trên ba failure domains; cần topology spread/anti-affinity nếu yêu cầu.
-- `maxSurge=1` có thể tạm có thêm một pod, kéo theo một JDBC pool mới; tính DB capacity.
-- `maxUnavailable=0` giới hạn số pod unavailable trong rolling update theo strategy, không bảo đảm zero failed requests nếu drain/health sai.
-- Memory limit phải lớn hơn JVM heap cap cộng các vùng native; `-Xmx` không nên bằng trọn 1536 MiB.
-- Probe paths phải tồn tại thật và có semantics đúng; ví dụ giả định ứng dụng expose endpoints dưới Context `/orders`.
-- `terminationGracePeriodSeconds=60` không tự làm Tomcat drain đủ 60 giây; lifecycle/startup/shutdown và ingress propagation phải được kiểm tra.
+- `replicas=3` is an initial target and does not guarantee pods sit on three failure domains; use topology spread/anti-affinity if required.
+- `maxSurge=1` can temporarily create an extra pod, bringing an extra JDBC pool; factor this into DB capacity.
+- `maxUnavailable=0` limits unavailable pods during rolling updates per strategy, but does not guarantee zero failed requests if draining/health checks are misconfigured.
+- Memory limits must exceed the JVM heap cap plus native regions; `-Xmx` must not equal the full 1536 MiB.
+- Probe paths must actually exist with proper semantics; this example assumes the app exposes endpoints under Context `/orders`.
+- `terminationGracePeriodSeconds=60` does not automatically make Tomcat drain for 60 seconds; startup/shutdown lifecycles and ingress propagation must be verified.
 
-Kubernetes có thể scale và reschedule pods, nhưng **vòng đời state, JDBC, WebSocket và DB transaction** vẫn cần thiết kế trong ứng dụng.
+Kubernetes can scale and reschedule pods, but **state lifecycles, JDBC, WebSocket, and DB transactions** still must be designed in the application.
 
-## 44. Bổ sung PodDisruptionBudget và topology spread
+## 44. Adding PodDisruptionBudget and Topology Spread
 
-Khi cần tránh quá nhiều pods bị rút cùng lúc trong maintenance, có thể cân nhắc **PodDisruptionBudget**:
+To prevent too many pods from being evicted simultaneously during maintenance, consider a **PodDisruptionBudget**:
 
 ```yaml
 apiVersion: policy/v1
@@ -952,43 +952,43 @@ spec:
       app: orders-tomcat
 ```
 
-PDB chủ yếu ảnh hưởng tới **voluntary disruptions qua cơ chế eviction được hỗ trợ**; không chống node crash, toàn zone outage hoặc mọi cách xóa/rollout. `minAvailable: 2` chỉ có ý nghĩa khi biết workload cần ít nhất hai pods và capacity của chúng đáp ứng SLO.
+A PDB primarily governs **voluntary disruptions via supported eviction mechanisms**; it does not prevent node crashes, full zone outages, or all deletion/rollout operations. `minAvailable: 2` only makes sense when you know the workload needs at least two pods and their capacity satisfies the SLO.
 
-Để tránh cả ba pods chạy trên cùng node, cần dùng **topologySpreadConstraints**, anti-affinity hoặc scheduler policy phù hợp. Phải kiểm tra node pools/zones thực sự đủ capacity, nếu không constraints chặt quá có thể làm pods không được schedule.
+To avoid scheduling all three pods on the same node, use **`topologySpreadConstraints`**, anti-affinity, or appropriate scheduler policies. Verify that node pools/zones actually have enough capacity; overly strict constraints can leave pods unschedulable.
 
-Không coi PDB là thay thế cho load balancer health, readiness hoặc N-1 capacity.
+Do not treat a PDB as a substitute for load balancer health checks, readiness, or N-1 capacity.
 
-## 45. Một HPA có thể làm hại hệ thống nếu dùng sai metric
+## 45. An HPA Can Harm the System If Driven by the Wrong Metric
 
-Ví dụ tình huống:
+Example scenario:
 
-- Tomcat request p99 tăng do DB lock.
-- JVM CPU mỗi pod chỉ 25% vì workers đang chờ DB.
-- Autoscaler theo CPU **không scale**, dù người dùng gặp timeout.
+- Tomcat request p99 rises due to DB locks.
+- JVM CPU per pod is only 25% because workers are waiting on the DB.
+- A CPU-based autoscaler **does not scale**, even though users are timing out.
 
-Nếu autoscaler theo HTTP in-flight tăng replicas:
+If an autoscaler based on HTTP in-flight requests scales up replicas:
 
-- Thêm Tomcat nodes và JDBC pools.
-- Database nhận thêm cạnh tranh, lock chờ nặng hơn.
-- Retry tạo thêm traffic, gây sụp dây chuyền.
+- More Tomcat nodes and JDBC pools are added.
+- The database experiences even more contention and heavier lock waits.
+- Retries amplify traffic, causing a cascading collapse.
 
-Vì vậy:
+Therefore:
 
-1. Xác định bottleneck có thể giải quyết bằng replicas không.
-2. Đặt min/max pods và scale-up/down policies có giới hạn.
-3. Theo dõi aggregate DB connection budget theo số replicas tối đa.
-4. Dùng application SLO, queue lengths và DB wait như **tín hiệu chẩn đoán**, không chỉ một trigger mù.
-5. Có admission control để bảo vệ node trong khi autoscaler chưa kịp tạo capacity.
-6. Đo startup/readiness delay của pods mới trước khi coi là thêm capacity.
-7. Thiết kế graceful scale-in với session/long-lived connections.
+1. Determine whether the bottleneck can actually be relieved by adding replicas.
+2. Configure bounded min/max pods and controlled scale-up/down policies.
+3. Track aggregate DB connection budgets at the maximum replica count.
+4. Use application SLOs, queue lengths, and DB waits as **diagnostic signals**, not just a blind trigger.
+5. Implement admission control to protect nodes before the autoscaler finishes adding capacity.
+6. Measure startup/readiness delays of new pods before counting them as usable capacity.
+7. Design graceful scale-in for sessions and long-lived connections.
 
-Autoscaling là công cụ thích nghi tải **trong một vùng năng lực đã biết**, không phải biện pháp chữa mọi nút nghẽn.
+Autoscaling is a tool for adapting to load **within a known capacity envelope**, not a cure for every bottleneck.
 
-## 46. Quan sát per-node và toàn cụm
+## 46. Per-Node and Cluster-Wide Observability
 
-Những metric nên thu đồng thời:
+Metrics to collect simultaneously:
 
-| Nhóm | Per-node / per-Context | Cluster / shared resources |
+| Group | Per-Node / Per-Context | Cluster / Shared Resources |
 |---|---|---|
 | HTTP | Completed RPS, 4xx/5xx, p95/p99 | Offered/completed RPS, overall SLO |
 | Threads | Busy/max, Executor queue | Saturation distribution |
@@ -996,193 +996,192 @@ Những metric nên thu đồng thời:
 | JVM | Heap after GC, GC pause, RSS, native | Restarts/OOM by node |
 | Sessions | ActiveSessions/Manager, session bytes | Failover/session continuity |
 | JDBC | Active/idle/pending, borrow p99 | Aggregate possible DB connections |
-| Database | Errors và query latency của app | DB CPU/IOPS/locks/max_connections |
+| Database | App query errors and latency | DB CPU/IOPS/locks/max_connections |
 | Routing | Ready/not-ready, per-node backend errors | Healthy backend count, drain events |
 | Deployment | WAR version, warm-up status | Old/new versions, rollout progress |
 | Availability | Liveness/readiness/status | Error budget, N-1 capacity/headroom |
 
-Các JMX MBeans hữu ích: `Catalina:type=ThreadPool,*`, `Catalina:type=Executor,*`, `Catalina:type=GlobalRequestProcessor,*`, `Catalina:type=Manager,*` và JVM Memory/GC. Khi dùng shared Executor, phải theo dõi **đúng Executor**, không giả định tất cả worker nằm dưới Connector MBean.
+Useful JMX MBeans: `Catalina:type=ThreadPool,*`, `Catalina:type=Executor,*`, `Catalina:type=GlobalRequestProcessor,*`, `Catalina:type=Manager,*`, and JVM Memory/GC. When using a shared Executor, monitor **the Executor itself** rather than assuming all workers appear under the Connector MBean.
 
-Không scrape metrics qua một LB chọn backend ngẫu nhiên: time series sẽ trộn các JVM, counter reset và tình trạng node khác nhau. Thu từng instance rồi tổng hợp tại backend giám sát.
+Do not scrape metrics through a load balancer that picks backends randomly: time series will mix different JVMs, counter resets, and node states. Scrape each instance individually and aggregate in the monitoring backend.
 
-## 47. Alert phải phản ánh HA và capacity thật
+## 47. Alerts Should Reflect Real HA and Capacity
 
-Một số tín hiệu:
+Signals to alert on:
 
-- **Healthy/ready backends dưới số lượng N-1 kế hoạch** trong khoảng thời gian đáng kể.
-- Còn healthy nodes nhưng tải per-node tăng vượt mức bền vững.
-- p95/p99 latency hoặc error budget burn tăng theo cụm.
-- Tomcat busy workers và Executor queue tăng đồng thời.
-- JDBC pool active=max và waiters/borrow p99 tăng.
-- DB max_connections, CPU, locks hoặc replica lag vượt giới hạn.
-- CrashLoop/OOMKilled/restart bất thường.
-- WebSocket reconnect rate tăng sau node removal.
-- Session lookup failures hoặc logout bất thường sau rebalancing.
-- Rollout kéo dài do pods mới không ready hoặc thiếu scheduling capacity.
+- **Healthy/ready backends below the planned N-1 count** for a significant duration.
+- Remaining healthy nodes seeing per-node load rise past sustainable levels.
+- Cluster-wide p95/p99 latency or error budget burn increasing.
+- Tomcat busy workers and Executor queue growing together.
+- JDBC pool `active=max` with rising waiters/borrow p99.
+- DB `max_connections`, CPU, locks, or replica lag crossing thresholds.
+- Abnormal CrashLoop/OOMKilled/restart events.
+- Spiking WebSocket reconnect rates after node removal.
+- Session lookup failures or abnormal logouts after rebalancing.
+- Prolonged rollouts caused by new pods failing readiness or lacking scheduling capacity.
 
-Không chỉ alert “replicas < desired”: đôi khi desired có đủ nhưng ba pods vẫn cùng failure domain, hoặc DB shared đã bão hòa. SLO hữu ích nhất nằm ở **trải nghiệm request và khả năng chịu lỗi**, kết hợp metrics tài nguyên.
+Do not alert only on `replicas < desired`: sometimes desired replicas are running, yet three pods sit in the same failure domain or the shared DB is saturated. The most actionable SLOs combine **request experience and fault tolerance** with resource metrics.
 
-## 48. Bảng troubleshooting scale up/scale out
+## 48. Scale Up / Scale Out Troubleshooting Table
 
-| Triệu chứng | Nút nghẽn/thiếu sót có thể | Kiểm tra |
+| Symptom | Possible Bottleneck / Gap | What to Check |
 |---|---|---|
-| Tăng CPU một node nhưng RPS không tăng | DB lock, network, serialized bottleneck | CPU profile, SQL wait, p99 |
-| Tăng `maxThreads` nhưng request chậm hơn | Nhiều workers chờ DB, contention | Busy threads, JDBC wait, DB locks |
-| Thêm Tomcat nodes nhưng tổng RPS đứng yên | Database/cache/downstream shared bottleneck | Aggregate DB/query/connection telemetry |
-| Node mới ready nhưng hầu như không có traffic | Sticky sessions, WS/connection reuse | LB routing, active connections |
-| Người dùng logout ngẫu nhiên sau scale-out | Session local không được replicate/share | LB affinity, Manager, session storage |
-| WebSocket đứt khi rolling deploy | Kết nối gắn node bị rút, thiếu reconnect | Connection drain, client reconnect policy |
-| Pod OOM sau scale up heap | Không đủ native memory trong cgroup | RSS, Metaspace, direct, thread stacks |
-| DB báo too many connections sau scale-out | Tổng JDBC pool maxima tăng | Pods/versions × pool max |
-| Node rút nhưng vẫn nhận request | Readiness propagation/drain/keepalive | Ingress routes, logs, in-flight |
-| PDB có nhưng zone lỗi vẫn mất app | PDB không ngăn involuntary disruption | Failure domain, multi-zone placement |
-| Scale-out tạo duplicate jobs | Scheduler chạy trên mọi replica | Job leader/lock/queue, app logs |
-| 503/504 khi burst dù node CPU thấp | Proxy backlog, Executor queue, DB wait | Offered/completed, timeout chain |
-| Node A quá tải, B rảnh | Sticky/hot sessions, uneven placement | Per-node p99, CPU, connection count |
-| HPA tăng pods nhưng latency tăng | Bottleneck ở shared DB, scale storm | DB locks/connections, autoscaling history |
-| Rollout tạo lỗi ở chỉ một version | Schema/session incompatibility | Build ID, database migrations, session format |
+| CPU added to one node, RPS unchanged | DB lock, network, serialized bottleneck | CPU profile, SQL wait, p99 |
+| `maxThreads` raised, requests get slower | More workers waiting on DB, contention | Busy threads, JDBC wait, DB locks |
+| Tomcat nodes added, total RPS flat | Shared DB/cache/downstream bottleneck | Aggregate DB/query/connection telemetry |
+| New node ready, almost zero traffic | Sticky sessions, WS/connection reuse | LB routing, active connections |
+| Users randomly logged out after scale-out | Local session not replicated/shared | LB affinity, Manager, session storage |
+| WebSockets drop during rolling deploy | Connections pinned to drained node, no reconnect | Connection draining, client reconnect policy |
+| Pod OOM after scaling up heap | Insufficient native memory inside cgroup | RSS, Metaspace, direct, thread stacks |
+| DB reports too many connections after scale-out | Aggregate JDBC pool max increased | Pods/versions × pool max |
+| Node drained yet still receives requests | Readiness propagation/drain/keep-alive | Ingress routes, logs, in-flight requests |
+| PDB configured, zone outage still kills app | PDB does not block involuntary disruptions | Failure domains, multi-zone placement |
+| Scale-out causes duplicate jobs | Scheduler running on every replica | Job leader/lock/queue, app logs |
+| 503/504 during bursts despite low node CPU | Proxy backlog, Executor queue, DB wait | Offered/completed, timeout chain |
+| Node A overloaded, B idle | Sticky/hot sessions, uneven placement | Per-node p99, CPU, connection count |
+| HPA scales up pods, latency worsens | Shared DB bottleneck, scale storm | DB locks/connections, autoscaling history |
+| Rollout errors on only one version | Schema/session incompatibility | Build ID, database migrations, session format |
 
-Điều tra từ **client → proxy → Tomcat → JVM → JDBC/DB → downstream** theo cùng request correlation ID và thời gian. Không thay nhiều thông số/kiến trúc cùng lúc khi chưa xác định nguyên nhân.
+Investigate end-to-end from **client → proxy → Tomcat → JVM → JDBC/DB → downstream** using matching request correlation IDs and timestamps. Avoid changing multiple parameters or architectural pieces at once before finding the root cause.
 
-## 49. Bài lab 1: scale up một Tomcat instance
+## 49. Lab 1: Scaling Up a Single Tomcat Instance
 
-Thực hiện trên staging riêng, không tác động dịch vụ thật:
+Perform on an isolated staging environment without affecting live services:
 
-1. Chuẩn bị Tomcat + WAR test có một GET CPU-light và một endpoint đọc DB test.
-2. Thu baseline 1 node với CPU/RAM, `-Xmx`, `maxThreads`, JDBC pool max.
-3. Warm-up và tăng tải có kiểm soát, ghi completed RPS, p95/p99, errors, CPU, heap/GC, DB wait.
-4. Đặt traffic mix cố định rồi tăng vCPU hoặc CPU quota **một bước**.
-5. Chạy lại test, kiểm tra CPU-bound endpoint có tăng throughput thật không.
-6. Thử tăng heap nếu có bằng chứng GC pressure; không tăng chỉ vì RAM còn trống.
-7. Thử worker limit khi biết downstream còn capacity.
-8. Tính hiệu quả throughput/chi phí và điểm mà tăng tài nguyên không giúp thêm.
-9. Kiểm tra failover: một node vẫn là single point of failure.
-10. Ghi bảng so sánh và hoàn nguyên cấu hình lab.
+1. Prepare Tomcat + a test WAR containing a CPU-light GET endpoint and a test DB-read endpoint.
+2. Capture a 1-node baseline recording CPU/RAM, `-Xmx`, `maxThreads`, and JDBC pool max.
+3. Warm up and ramp load cleanly; record completed RPS, p95/p99, errors, CPU, heap/GC, and DB wait.
+4. Hold the traffic mix constant and increase vCPU or CPU quota by **one step**.
+5. Re-run the test and check whether the CPU-bound endpoint genuinely increases throughput.
+6. Test increasing heap only if GC pressure is evident; do not increase just because RAM is free.
+7. Test adjusting worker limits when downstream capacity is known to be available.
+8. Evaluate throughput/cost efficiency and the point where extra resources stop helping.
+9. Verify failover: a single node remains a single point of failure.
+10. Document the comparison table and revert lab configuration changes.
 
-**Không** áp kết quả benchmark `/health` cho nghiệp vụ có transaction nặng.
+**Never** apply `/health` benchmark results to heavy transactional business workflows.
 
-## 50. Bài lab 2: scale out và đo hiệu quả cụm
+## 50. Lab 2: Scaling Out and Measuring Cluster Efficiency
 
-1. Dựng một load balancer staging và 1 Tomcat node với cùng WAR/config.
-2. Đo completed throughput dưới SLO ở traffic mix đã định.
-3. Thêm node thứ hai ở host/container khác, kiểm tra readiness và backend routing.
-4. Lặp lại test với 2, 3 nodes, giữ cùng DB và cấu hình node.
-5. Tính scaling efficiency = throughput_N / (N × throughput_1).
-6. Đo DB CPU/IOPS/locks, aggregate pool connections và session behavior.
-7. So per-node RPS/latency để phát hiện phân bố không đều.
-8. Kiểm tra GC/memory overhead nhân theo số JVM.
-9. Thử rút một node ở mức tải dưới N-1 capacity và quan sát SLO.
-10. Kết luận giới hạn hiện tại nằm ở Tomcat hay dependency chung.
+1. Set up a staging load balancer and 1 Tomcat node with the same WAR/config.
+2. Measure completed throughput within SLO under the defined traffic mix.
+3. Add a second node on a separate host/container; verify readiness and backend routing.
+4. Repeat the test with 2 and 3 nodes, keeping the same DB and node config.
+5. Calculate scaling efficiency = `throughput_N / (N × throughput_1)`.
+6. Measure DB CPU/IOPS/locks, aggregate pool connections, and session behavior.
+7. Compare per-node RPS/latency to detect uneven distribution.
+8. Observe GC/memory overhead multiplied across JVMs.
+9. Try draining one node under load below N-1 capacity and monitor SLO compliance.
+10. Conclude whether the current limit lies in Tomcat or a shared dependency.
 
-Khi test, tránh dùng synthetic endpoint chỉ trả 200 mà không chạm DB nếu nghiệp vụ thực sự phụ thuộc DB.
+During testing, avoid using a synthetic endpoint that just returns 200 without touching the DB if production workflows depend on the DB.
 
-## 51. Bài lab 3: session affinity và node failure
+## 51. Lab 3: Session Affinity and Node Failure
 
-1. Tạo WAR staging dùng `HttpSession` lưu một counter thử nghiệm nhỏ.
-2. Đặt hai Tomcat nodes sau LB **không bật sticky** và chưa bật replication.
-3. Gửi nhiều request từ cùng browser, quan sát counter có thể khác nhau giữa nodes.
-4. Bật sticky routing, kiểm tra counter ổn hơn khi các request tới cùng node.
-5. Dừng node giữ session, quan sát session continuity/failure.
-6. Thử một cơ chế đã thiết kế: Tomcat session replication hoặc external session adapter.
-7. Kiểm tra các session attributes có serialization/compatibility đúng.
-8. Lặp lại failover, kiểm tra login/cart/callback flow theo application contract.
-9. Thử parallel WAR versions để phát hiện session schema incompatibility.
-10. Dọn resources và lập bảng ưu/nhược của từng chiến lược.
+1. Build a staging WAR using `HttpSession` to store a small test counter.
+2. Place two Tomcat nodes behind an LB **without sticky sessions** and without replication.
+3. Send multiple requests from the same browser and observe the counter diverging across nodes.
+4. Enable sticky routing and verify the counter stays consistent as requests hit the same node.
+5. Stop the node holding the session and observe session continuity/failure.
+6. Enable a designed mechanism: Tomcat session replication or an external session adapter.
+7. Verify session attributes serialize/deserialize properly for compatibility.
+8. Repeat failover, verifying login/cart/callback flows against the application contract.
+9. Test parallel WAR versions to uncover session schema incompatibilities.
+10. Clean up resources and summarize the pros/cons of each strategy.
 
-Sticky sessions giúp routing ổn định nhưng **không tự làm session bền vững sau node crash**.
+Sticky sessions stabilize routing, but **do not make sessions durable across a node crash**.
 
-## 52. Bài lab 4: draining và graceful rollout
+## 52. Lab 4: Draining and Graceful Rollout
 
-1. Dựng 3 Tomcat nodes staging, có readiness endpoint thật.
-2. Tạo request sync ngắn, request chậm có kiểm soát và WebSocket test clients nếu có.
-3. Ghi active connections, in-flight requests, errors, build ID từng node.
-4. Đặt một node `not ready`/maintenance, đợi LB ngừng phân phối request mới.
-5. Theo dõi requests đã vào node và thời gian chúng kết thúc.
-6. Cho client WebSocket nhận tín hiệu maintenance/reconnect nếu protocol hỗ trợ.
-7. Gửi stop signal theo lifecycle app, chờ graceful window hữu hạn.
-8. Xác nhận 2 nodes còn lại giữ p95/p99 và error dưới SLO.
-9. Đưa node mới vào và xem warm-up/rebalancing.
-10. Thử rollback nếu node mới không ready, bảo đảm no duplicate background jobs.
+1. Set up 3 staging Tomcat nodes with a real readiness endpoint.
+2. Generate short sync requests, controlled slow requests, and WebSocket test clients if applicable.
+3. Record active connections, in-flight requests, errors, and build ID per node.
+4. Mark one node `not ready`/maintenance and wait for the LB to stop sending new requests.
+5. Monitor requests already on the node and how long they take to finish.
+6. Have WebSocket clients receive a maintenance/reconnect signal if the protocol supports it.
+7. Send the stop signal per the app lifecycle and wait for a bounded graceful window.
+8. Confirm the remaining 2 nodes keep p95/p99 and errors within SLO.
+9. Bring the new node online and observe warm-up/rebalancing.
+10. Practice rolling back if the new node fails readiness, ensuring no duplicate background jobs occur.
 
-Nếu thử crash không graceful, chỉ làm trên staging được cho phép với dữ liệu giả và quy trình khôi phục.
+If testing ungraceful crashes, run them only in authorized staging with synthetic data and recovery procedures in place.
 
-## 53. Runbook triển khai scale-out production
+## 53. Production Scale-Out Deployment Runbook
 
-1. **Inventory:** Tomcat/JDK/proxy versions, Connector/Executor, WARs, JDBC pools, session strategy, backend dependencies.
-2. **Capacity baseline:** đo một node và cả cụm: completed RPS, p95/p99, errors, CPU, heap, memory/FD và DB.
-3. **Failure model:** chọn N-1, multi-zone hoặc kịch bản cần chịu; ghi SLO/RTO/RPO liên quan.
-4. **Architectural readiness:** externalize state/files/jobs khi cần, idempotency và compatible database schema.
-5. **LB controls:** health/readiness, timeout, retry budget, trusted proxy headers, backend routing.
-6. **Connection budget:** tính tổng JDBC max ở trạng thái replicas tối đa và old/new rollout.
-7. **Staging:** load test 1→N, session failover, WebSocket reconnect, graceful drain, DB slowness.
-8. **Canary rollout:** thêm một node/version, xác nhận health và SLO trước khi mở rộng.
-9. **Scale-out:** thêm nodes từng bước, theo dõi shared resources và saturation.
-10. **Graceful scale-in:** rút traffic, chờ drain, cleanup JDBC/schedulers/Context rồi stop.
-11. **Observability:** per-node JMX, app/proxy metrics, tracing, logs và DB telemetry.
-12. **Rollback:** giữ cấu hình/artefact trước, version compatibility và cách đưa node cũ trở lại.
-13. **Post-change review:** cập nhật capacity model, failure runbook và min replicas theo số liệu thực.
+1. **Inventory:** Tomcat/JDK/proxy versions, Connector/Executor settings, WARs, JDBC pools, session strategy, backend dependencies.
+2. **Capacity baseline:** measure one node and the cluster: completed RPS, p95/p99, errors, CPU, heap, memory/FD, and DB.
+3. **Failure model:** choose N-1, multi-zone, or target scenarios; document associated SLO/RTO/RPO.
+4. **Architectural readiness:** externalize state/files/jobs where needed, ensure idempotency and compatible database schemas.
+5. **LB controls:** health/readiness, timeouts, retry budgets, trusted proxy headers, backend routing.
+6. **Connection budget:** calculate total max JDBC connections at max replicas and during old/new rollouts.
+7. **Staging:** 1→N load tests, session failover, WebSocket reconnects, graceful draining, DB slowness injection.
+8. **Canary rollout:** add one node/version, validate health and SLOs before expanding.
+9. **Scale-out:** add nodes incrementally while monitoring shared resources and saturation.
+10. **Graceful scale-in:** drain traffic, wait for completion, clean up JDBC/schedulers/Context, then stop.
+11. **Observability:** per-node JMX, app/proxy metrics, tracing, logs, and DB telemetry.
+12. **Rollback:** retain previous config/artifacts, verify version compatibility, and know how to restore old nodes.
+13. **Post-change review:** update capacity models, failure runbooks, and min replicas from observed numbers.
 
-Không coi việc chỉnh `replicas` hoặc `maxThreads` là đã hoàn thành HA khi chưa test node failure và ứng dụng stateful.
+Never consider adjusting `replicas` or `maxThreads` as "completing HA" without testing node failures and stateful application flows.
 
-## 54. Checklist production
+## 54. Production Checklist
 
-- [ ] Đã xác định instance = JVM/Context theo kiến trúc thực, không nhầm WAR với node.
-- [ ] Có mục tiêu throughput, latency/error SLO và failure model rõ ràng.
-- [ ] Đã đo giới hạn từng node: CPU, heap/native, GC, threads, FD, connections, DB wait.
-- [ ] `maxThreads`/Executor/`maxConnections`/`acceptCount` phù hợp với protocol mix và load test.
-- [ ] Scale up dựa trên bottleneck; không tăng heap/threads theo cảm tính.
-- [ ] Scale out dựa trên tính độc lập của requests/state và downstream headroom.
-- [ ] Có load balancer/proxy HA, healthy backend detection và readiness đúng nghĩa.
-- [ ] Đã test N-1 hoặc mất failure domain theo SLO, có capacity dự phòng.
-- [ ] Tính aggregate JDBC pool max ở cả trạng thái rollout/parallel deployment.
-- [ ] Session strategy được chọn rõ: stateless, sticky, replication hoặc external store.
-- [ ] Không tin sticky session bảo vệ state khi node crash.
-- [ ] Session attributes nhỏ/serializable/compatible nếu dùng replication.
-- [ ] WebSocket/SSE/long-poll clients có reconnect/resubscribe/backoff.
-- [ ] Files, scheduled jobs, cache và logs không phụ thuộc duy nhất một node.
-- [ ] POST side effects có idempotency/reconciliation khi proxy/client retry.
-- [ ] Có health/liveness/readiness/startup probe đúng semantics, không tạo restart storm.
-- [ ] Có graceful drain trước scale-in/redeploy và termination deadline đo thực.
-- [ ] CPU/replica autoscaling có max budget tương thích database và shared services.
-- [ ] Có per-node metrics/trace, không scrape JMX qua LB ngẫu nhiên.
-- [ ] Đã chạy load/burst/soak/failover tests trên staging và có ngưỡng dừng.
-- [ ] Có anti-affinity/topology spread hoặc phân tán fault domains nếu SLA yêu cầu.
-- [ ] Có canary, rollback và database/session schema tương thích old/new WAR versions.
-- [ ] Không công bố capacity cluster bằng phép nhân node count mà không đo shared bottleneck.
+- [ ] Defined instance = JVM/Context per actual architecture, without confusing a WAR with a node.
+- [ ] Clear throughput targets, latency/error SLOs, and failure model documented.
+- [ ] Single-node limits measured: CPU, heap/native, GC, threads, FDs, connections, DB wait.
+- [ ] `maxThreads`/Executor/`maxConnections`/`acceptCount` tuned to protocol mix and load tests.
+- [ ] Scale up guided by bottlenecks; heap/threads not increased on guesswork.
+- [ ] Scale out backed by request/state independence and downstream headroom.
+- [ ] HA load balancer/proxy in place with healthy backend detection and true readiness.
+- [ ] N-1 or failure-domain loss tested within SLO with spare capacity available.
+- [ ] Aggregate JDBC pool max calculated across rollouts/parallel deployments.
+- [ ] Session strategy explicitly chosen: stateless, sticky, replication, or external store.
+- [ ] Sticky sessions not relied upon to preserve state across node crashes.
+- [ ] Session attributes kept small/serializable/compatible if using replication.
+- [ ] WebSocket/SSE/long-poll clients implement reconnect/resubscribe/backoff.
+- [ ] Files, scheduled jobs, caches, and logs do not depend solely on one node.
+- [ ] POST side effects protected by idempotency/reconciliation against proxy/client retries.
+- [ ] Health/liveness/readiness/startup probes have proper semantics without causing restart storms.
+- [ ] Graceful drain precedes scale-in/redeploy with a measured termination deadline.
+- [ ] CPU/replica autoscaling enforces max budgets compatible with the database and shared services.
+- [ ] Per-node metrics/traces collected directly rather than scraping JMX randomly through an LB.
+- [ ] Load/burst/soak/failover tests executed on staging with defined abort thresholds.
+- [ ] Anti-affinity/topology spread or fault-domain distribution configured where SLA requires.
+- [ ] Canary, rollback, and database/session schema compatibility across old/new WARs verified.
+- [ ] Cluster capacity never claimed by multiplying node count without measuring shared bottlenecks.
 
-## 55. Câu hỏi tự kiểm tra
+## 55. Self-Check Questions
 
-1. Scale up và scale out khác nhau về thao tác, chi phí vận hành và failure domain như thế nào?
-2. Vì sao một Tomcat instance rất lớn vẫn không đạt high availability?
-3. Hai Tomcat JVM trên một VM có chịu được host failure không?
-4. Những tài nguyên nào thường giới hạn một Tomcat instance trước khi hết heap?
-5. `maxThreads`, `maxConnections` và `acceptCount` thuộc những giới hạn khác nhau nào?
-6. Với shared Executor, vì sao không thể coi maxThreads của mỗi Connector là worker capacity riêng?
-7. HTTP keep-alive, HTTP/2 và WebSocket làm số connections khác số requests như thế nào?
-8. Nếu một node xử lý 300 RPS bền vững, 5 nodes có N-1 capacity lý tưởng bao nhiêu?
-9. Vì sao N-1 capacity lý tưởng có thể không đạt được khi database bão hòa?
-10. Nếu hai WAR versions cùng chạy, tổng JDBC connections và Metaspace thay đổi ra sao?
-11. Readiness, liveness và startup probe nên trả lời những câu hỏi khác nhau nào?
-12. Vì sao liveness phụ thuộc hoàn toàn vào DB có thể tạo restart storm?
-13. Đặt node not ready có đồng nghĩa toàn bộ keep-alive/WS connections biến mất không?
-14. Vì sao sticky session không đủ để giữ login khi node chứa session bị crash?
-15. Tomcat `DeltaManager`/`BackupManager` giải quyết loại state nào và có hạn chế gì?
-16. Vì sao WebSocket session không được chuyển sống sang node khác bằng HTTP session replication?
-17. Những giả định local filesystem/background scheduler nào khiến app khó scale out?
-18. Một POST đã commit nhưng response mất phải được xử lý retry như thế nào?
-19. Vì sao HPA tăng replicas có thể làm DB chậm hơn?
-20. Khi nào nên scale up trước, khi nào scale out trước?
-21. Làm sao đo scaling efficiency thay vì chỉ nhân RPS một node với node count?
-22. Khi một availability zone lỗi, N-1 tính theo node có đủ không?
-23. Kịch bản load/failure test nào cần được hoàn thành trước khi gọi cụm là HA?
-24. Những metric nào giúp biết load balancer chia tải không đều giữa các nodes?
-25. Tại sao một PodDisruptionBudget không ngăn mọi dạng node/zone failure?
+1. How do scale up and scale out differ in execution, operational cost, and failure domains?
+2. Why does a very large Tomcat instance still fail to achieve high availability?
+3. Can two Tomcat JVMs on a single VM survive a host failure?
+4. Which resources commonly constrain a Tomcat instance before it runs out of heap?
+5. What distinct limits do `maxThreads`, `maxConnections`, and `acceptCount` govern?
+6. With a shared Executor, why can't each Connector's `maxThreads` be treated as independent worker capacity?
+7. How do HTTP keep-alive, HTTP/2, and WebSocket make connection counts differ from request counts?
+8. If one node sustains 300 RPS, what is the ideal N-1 capacity of 5 nodes?
+9. Why can ideal N-1 capacity become unachievable when the database saturates?
+10. When two WAR versions run concurrently, how do total JDBC connections and Metaspace change?
+11. What different questions should readiness, liveness, and startup probes answer?
+12. Why can a liveness probe that strictly depends on the DB cause a restart storm?
+13. Does marking a node not ready mean all keep-alive/WS connections immediately disappear?
+14. Why are sticky sessions insufficient to preserve logins when the session-holding node crashes?
+15. What type of state do Tomcat `DeltaManager`/`BackupManager` handle, and what are their limitations?
+16. Why cannot an open WebSocket session be live-migrated to another node via HTTP session replication?
+17. Which local filesystem/background scheduler assumptions make an application hard to scale out?
+18. How must retries be handled when a POST commits to the DB but the response is lost?
+19. Why can an HPA adding replicas actually slow down the database?
+20. When should you scale up first, and when should you scale out first?
+21. How do you measure scaling efficiency instead of multiplying single-node RPS by node count?
+22. When an availability zone fails, is node-level N-1 calculation enough?
+23. Which load/failure test scenarios must pass before calling a cluster HA?
+24. Which metrics reveal that a load balancer is distributing load unevenly across nodes?
+25. Why does a PodDisruptionBudget not prevent all forms of node/zone failure?
 
-## 56. Kết luận
+## 56. Conclusion
 
-**Scale up** giúp tăng năng lực của một Tomcat JVM trong giới hạn CPU, RAM, GC, threads, connections, FD và dependencies; **scale out** phân phối workload sang nhiều instances và có thể cải thiện availability khi node bị lỗi. Nhưng **nhiều Tomcat nodes không tự tạo một hệ thống highly available**: load balancer, database, session state, file storage, background jobs, retry semantics và failure domains phải được thiết kế đồng bộ.
+**Scale up** increases the capacity of a single Tomcat JVM within CPU, RAM, GC, thread, connection, FD, and dependency limits; **scale out** distributes workloads across multiple instances and can improve availability when a node fails. However, **multiple Tomcat nodes do not automatically produce a highly available system**: the load balancer, database, session state, file storage, background jobs, retry semantics, and failure domains must all be designed coherently.
 
-Hướng đi thực tế là **đo capacity một node với traffic mix thật**, tìm bottleneck, xây **N-1 capacity và headroom** ở toàn chuỗi, quản lý state để request có thể đi đến node khỏe khác, rồi thử failure/drain/rolling deployment trước production. Sticky sessions, session replication, external session store và stateless design có trade-offs khác nhau; WebSocket và các kết nối lâu sống cần cơ chế reconnect riêng. Autoscaling phải tôn trọng giới hạn database và startup/drain latency thay vì chỉ tăng replica count.
+The practical path is to **measure single-node capacity with a realistic traffic mix**, locate bottlenecks, build **N-1 capacity and headroom** across the entire chain, manage state so requests can land on any healthy node, and test failures, draining, and rolling deployments before production. Sticky sessions, session replication, external session stores, and stateless designs each carry distinct trade-offs; WebSockets and long-lived connections require dedicated reconnect mechanisms. Autoscaling must respect database limits and startup/drain latencies rather than blindly increasing replica counts.
 
-Mục tiêu cuối là một cụm Tomcat **đáp ứng SLO cả khi tải tăng và khi một thành phần được bảo trì hoặc hỏng**, đồng thời có telemetry, runbook và khả năng rollback rõ ràng — không chỉ một cụm “có nhiều server”.
-
+The ultimate goal is a Tomcat cluster that **meets its SLOs both under rising load and when a component undergoes maintenance or fails**, backed by clear telemetry, runbooks, and rollback capability — not merely a cluster that "has many servers."

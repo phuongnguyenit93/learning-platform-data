@@ -1,20 +1,20 @@
-# Theo dõi kết nối, luồng bận và hàng đợi
+# Tracking Connections, Busy Threads, and Queues
 
-## 1. Mục tiêu: nhận biết Tomcat đang nghẽn ở đâu
+## 1. Goal: identifying where Tomcat is bottlenecked
 
-Apache Tomcat là servlet container cho ứng dụng web Java. Một instance nhận TCP connections, phân tích HTTP request, cấp worker threads để chạy Servlet/Filter và kết nối tới database, cache hoặc remote API. Khi người dùng gặp timeout, bottleneck có thể nằm ở **reverse proxy, kernel TCP backlog, Connector, Executor hoặc tài nguyên phụ thuộc**.
+Apache Tomcat is a servlet container for Java web applications. An instance accepts TCP connections, parses HTTP requests, assigns worker threads to run Servlets/Filters, and connects to databases, caches, or remote APIs. When users experience timeouts, the bottleneck may sit at the **reverse proxy, kernel TCP backlog, Connector, Executor, or a downstream dependency**.
 
-Chương **Giám sát** tập trung vào ba loại tín hiệu:
+The **Monitoring** chapter focuses on three signal categories:
 
-1. **Kết nối:** số socket đang mở, keep-alive nhàn rỗi, kết nối mới, các giới hạn và lỗi accept.
-2. **Luồng bận:** số worker threads đang thực thi tác vụ so với giới hạn hiệu dụng; lý do các thread không trả về pool.
-3. **Hàng đợi:** request hoặc kết nối đang chờ ở đâu, chờ bao lâu và có bị timeout trước khi tới Servlet không.
+1. **Connections:** open sockets, idle keep-alives, new connections, limits, and accept errors.
+2. **Busy threads:** worker threads actively executing tasks relative to the effective limit; reasons threads are not returning to the pool.
+3. **Queues:** where requests or connections are waiting, how long they wait, and whether they time out before reaching a Servlet.
 
-Không có một metric “Tomcat queue” duy nhất đại diện cho toàn bộ đường đi. Việc tăng `maxThreads` sẽ không chữa một TCP backlog đầy, và tăng `acceptCount` sẽ không làm database xử lý nhanh hơn.
+There is no single “Tomcat queue” metric representing the entire path. Increasing `maxThreads` will not fix a full TCP backlog, and increasing `acceptCount` will not make the database process faster.
 
-Mục tiêu thực hành: xác định phạm vi đo, đọc các MBean/JMX và thông tin OS, thiết kế dashboard cùng runbook, kiểm thử trên staging và chọn hướng tối ưu phù hợp với nguyên nhân.
+Practical goals: define measurement boundaries, read MBeans/JMX and OS information, design dashboards with runbooks, test in staging, and choose optimizations matching the root cause.
 
-## 2. Sơ đồ đường đi của HTTP request
+## 2. HTTP request path diagram
 
 ~~~text
 Browser / API client
@@ -52,20 +52,20 @@ Servlet / Filter / Framework
 Response via proxy to client
 ~~~
 
-| Lớp chờ | Thành phần sở hữu | Dấu hiệu thường thấy |
+| Waiting layer | Owning component | Common symptoms |
 |---|---|---|
-| Proxy/upstream | Reverse proxy hoặc LB | Upstream wait, connect timeout, 502/503/504 |
-| TCP backlog | OS/kernel | Recv-Q trên LISTEN, ListenDrops/Overflows |
-| Connection admission | Tomcat Connector | Open connections so với maxConnections |
-| Executor | Worker pool | Busy/max threads, pending tasks nếu có |
-| Servlet/DB/API | Application/dependency | Traces, query wait, timeout, BLOCKED threads |
-| Client | Browser/SDK | End-to-end latency, retry, TCP connect time |
+| Proxy/upstream | Reverse proxy or LB | Upstream wait, connect timeout, 502/503/504 |
+| TCP backlog | OS/kernel | Recv-Q on LISTEN, ListenDrops/Overflows |
+| Connection admission | Tomcat Connector | Open connections relative to maxConnections |
+| Executor | Worker pool | Busy/max threads, pending tasks if available |
+| Servlet/DB/API | Application/dependency | Traces, query wait, timeouts, BLOCKED threads |
+| Client | Browser/SDK | End-to-end latency, retries, TCP connect time |
 
-Một request bị proxy từ chối có thể **không xuất hiện** trong Tomcat requestCount. Ngược lại, một request tới Tomcat nhưng chưa được worker xử lý có thể không xuất hiện trong bộ đo thời gian xử lý Servlet. Vì vậy luôn đối chiếu dữ liệu ở nhiều tầng.
+A request rejected by the proxy may **never appear** in Tomcat `requestCount`. Conversely, a request that reaches Tomcat without yet being processed by a worker may not appear in Servlet processing-time measurements. Always correlate data across multiple layers.
 
-## 3. TCP connection không đồng nghĩa HTTP request
+## 3. A TCP connection is not an HTTP request
 
-HTTP/1.1 keep-alive cho phép nhiều request dùng một socket:
+HTTP/1.1 keep-alive allows multiple requests to share one socket:
 
 ~~~text
 TCP connection #42
@@ -75,22 +75,22 @@ TCP connection #42
   idle keep-alive
 ~~~
 
-Socket vẫn mở khi không có Servlet logic đang chạy. Trên NIO, worker thread không nhất thiết bị giữ bận trong toàn bộ thời gian socket idle.
+The socket stays open when no Servlet logic is running. Under NIO, a worker thread is not necessarily held busy throughout the entire idle socket duration.
 
-Phân biệt:
+Distinguish:
 
-- **Open/active connections:** socket do Connector duy trì.
-- **Keep-alive idle:** socket đợi request tiếp theo.
-- **Busy worker threads:** threads đang thực thi tác vụ theo Executor.
-- **In-flight requests:** HTTP requests chưa hoàn tất; async request có thể chưa chiếm worker liên tục.
-- **Throughput/RPS:** request/giây ở điểm đo.
-- **Latency:** độ trễ từ mốc bắt đầu đến mốc kết thúc của cùng một tầng.
+- **Open/active connections:** sockets maintained by the Connector.
+- **Keep-alive idle:** sockets waiting for the next request.
+- **Busy worker threads:** threads actively executing tasks according to the Executor.
+- **In-flight requests:** HTTP requests not yet finished; async requests may not occupy a worker continuously.
+- **Throughput/RPS:** requests/second at the measurement point.
+- **Latency:** delay from start timestamp to end timestamp at the same layer.
 
-Ví dụ 4.000 connections, 3.500 keep-alive idle và 70 busy workers có thể hoàn toàn bình thường. Đây là dữ liệu minh họa; không suy ra chính xác số idle chỉ bằng phép trừ trong hệ thống có WebSocket, HTTP/2 và Servlet async.
+For example, 4,000 connections, 3,500 idle keep-alives, and 70 busy workers can be completely normal. These are illustrative numbers; do not compute exact idle counts by simple subtraction in systems with WebSockets, HTTP/2, and async Servlets.
 
-## 4. Acceptor, poller, worker trong Tomcat NIO
+## 4. Acceptor, poller, and worker in Tomcat NIO
 
-Với `org.apache.coyote.http11.Http11NioProtocol`, luồng khái niệm:
+With `org.apache.coyote.http11.Http11NioProtocol`, the conceptual flow is:
 
 ~~~text
 TCP listen socket
@@ -112,25 +112,25 @@ TCP listen socket
  socket idle or closed
 ~~~
 
-- **Acceptor:** nhận TCP connection từ kernel khi được phép.
-- **Poller:** theo dõi sự kiện đọc/ghi mà không cần gắn một worker với mỗi socket idle.
-- **Executor/worker:** thực thi các tác vụ cần CPU hoặc chờ synchronous I/O.
-- **Keep-alive:** socket có thể quay lại poller sau một request.
+- **Acceptor:** accepts TCP connections from the kernel when permitted.
+- **Poller:** monitors read/write events without pinning one worker to each idle socket.
+- **Executor/worker:** executes tasks requiring CPU or waiting on synchronous I/O.
+- **Keep-alive:** the socket can return to the poller after a request completes.
 
-Sơ đồ là mô hình học tập, không phải mô tả đúng tuyệt đối mọi phiên bản, NIO2, TLS backend, WebSocket hoặc virtual thread Executor. Khi điều tra phải xác định Connector và Executor **đang chạy**.
+This diagram is a learning model, not an exact description of every version, NIO2, TLS backend, WebSocket, or virtual thread Executor. When investigating, identify the Connector and Executor **actually running**.
 
-## 5. Ba tham số quan trọng của Connector
+## 5. Three key Connector parameters
 
-| Thuộc tính | Phạm vi | Không phải |
+| Attribute | Scope | Not to be confused with |
 |---|---|---|
-| `maxConnections` | Số connection Connector có thể chấp nhận/quản lý theo implementation | Số worker threads |
-| `maxThreads` | Giới hạn worker khi Connector sử dụng pool nội bộ | Số TCP sockets |
-| `acceptCount` | Backlog yêu cầu cho TCP listening socket | Số task Java chờ thread |
-| `minSpareThreads` | Worker dự phòng theo chính sách pool | Request queue |
-| `connectionTimeout` | Thời gian chờ I/O theo logic protocol handler | End-to-end SLA |
-| `keepAliveTimeout` | Chờ request tiếp theo trên connection keep-alive | Thời gian chạy Servlet |
+| `maxConnections` | Connections the Connector can accept/manage per implementation | Number of worker threads |
+| `maxThreads` | Worker limit when the Connector uses its internal pool | Number of TCP sockets |
+| `acceptCount` | Requested backlog for the TCP listening socket | Number of Java tasks waiting for a thread |
+| `minSpareThreads` | Spare workers per pool policy | Request queue |
+| `connectionTimeout` | I/O wait timeout per protocol handler logic | End-to-end SLA |
+| `keepAliveTimeout` | Wait for next request on a keep-alive connection | Servlet execution time |
 
-Ví dụ Connector thử nghiệm:
+Experimental Connector example:
 
 ~~~xml
 <Connector port="8080"
@@ -143,28 +143,28 @@ Ví dụ Connector thử nghiệm:
            keepAliveTimeout="15000" />
 ~~~
 
-**Không lấy đây là cấu hình production mặc định.** Mức tối ưu phụ thuộc số replica, CPU, memory, FD limit, JDBC pool, client protocol và SLO. Giá trị mặc định/semantics chi tiết cũng có thể đổi theo nhánh Tomcat hoặc protocol implementation.
+**Do not treat this as a default production configuration.** Optimal values depend on replica count, CPU, memory, FD limits, JDBC pool, client protocol, and SLOs. Defaults and detailed semantics can also change across Tomcat branches or protocol implementations.
 
-Nếu Connector dùng một `<Executor>` được đặt tên, `maxThreads` trực tiếp trên Connector có thể không còn là giới hạn worker hiệu dụng.
+If a Connector references a named `<Executor>`, `maxThreads` directly on the Connector may no longer be the effective worker limit.
 
-## 6. Đọc maxConnections đúng cách
+## 6. Reading maxConnections properly
 
-`maxConnections` không có nghĩa có thể chạy từng ấy request Java đồng thời. Kết nối có thể nhàn rỗi, là WebSocket, HTTP/2 multiplex hoặc còn đang xử lý TLS/HTTP.
+`maxConnections` does not mean that many Java requests can run concurrently. Connections can be idle, WebSocket, multiplexed HTTP/2, or still handling TLS/HTTP.
 
-Khi giới hạn connections đạt ngưỡng, Tomcat có thể không nhận thêm socket ngay, khiến kết nối mới chờ ở backlog hoặc bị lỗi theo hành vi OS/Tomcat. Trong một số tình huống request trên keep-alive socket đã mở vẫn có thể tiếp tục được xử lý.
+When the connection limit is reached, Tomcat may stop accepting additional sockets immediately, leaving new connections waiting in the backlog or failing according to OS/Tomcat behavior. In some situations, requests on already-open keep-alive sockets can continue to be processed.
 
-Những chi phí đi kèm:
+Associated costs:
 
-- Một socket tiêu thụ file descriptor, buffer kernel và trạng thái ứng dụng.
-- TLS thêm bộ đệm và trạng thái mã hóa.
-- WebSocket giữ kết nối lâu dù không dùng worker liên tục.
-- Proxy giữ upstream connections cho reuse, nên số client socket có thể khác số Tomcat socket.
+- Each socket consumes a file descriptor, kernel buffers, and application state.
+- TLS adds encryption state and buffers.
+- WebSockets hold connections long-term even without holding a worker continuously.
+- Proxies maintain upstream connection pools for reuse, so client socket counts may differ from Tomcat socket counts.
 
-Khi connection count gần giới hạn nhưng busy threads thấp, trước tiên kiểm tra keep-alive timeout, số WebSocket sessions, HTTP/2, FD/memory và số kết nối upstream từ proxy; **không vội tăng maxThreads**.
+When connection count nears the limit while busy threads remain low, first inspect keep-alive timeouts, WebSocket session counts, HTTP/2, FD/memory, and upstream proxy connection counts; **do not rush to raise `maxThreads`**.
 
-## 7. Worker busy, worker current và worker maximum
+## 7. Busy workers, current workers, and maximum workers
 
-Ba đại lượng khác nhau:
+Three distinct quantities:
 
 ~~~text
 currentThreadsBusy = 180
@@ -172,22 +172,22 @@ currentThreadCount = 200
 effectiveMaxThreads = 200
 ~~~
 
-Trong ví dụ, gần 90% worker capacity đang được dùng nếu các số liệu thuộc **cùng pool**. Điều đó chưa đủ để kết luận nguyên nhân.
+In this example, roughly 90% of worker capacity is in use if the numbers belong to the **same pool**. That alone is insufficient to conclude the cause.
 
-Cần đặt cạnh:
+Place alongside:
 
-- RPS và p95/p99 latency.
-- CPU usage/throttling và GC pauses.
+- RPS and p95/p99 latency.
+- CPU usage/throttling and GC pauses.
 - JDBC pool active/idle/waiters.
 - Remote API timeouts.
-- Thread states như RUNNABLE, WAITING, BLOCKED.
-- Executor queue depth nếu implementation expose.
+- Thread states such as `RUNNABLE`, `WAITING`, `BLOCKED`.
+- Executor queue depth if exposed by the implementation.
 
-Worker bận có thể đang chờ database, không phải tiêu thụ CPU. Tăng worker từ 200 lên 400 khi DB pool chỉ cho 20 connections có thể làm nhiều request bị kẹt lâu hơn.
+Busy workers may be waiting on the database rather than burning CPU. Raising workers from 200 to 400 when the DB pool only allows 20 connections can leave more requests stuck longer.
 
-## 8. Khi dùng named Executor
+## 8. When using a named Executor
 
-Tomcat hỗ trợ khai báo `<Executor>` cho Connector sử dụng:
+Tomcat supports declaring an `<Executor>` for Connectors to share:
 
 ~~~xml
 <Service name="Catalina">
@@ -203,23 +203,23 @@ Tomcat hỗ trợ khai báo `<Executor>` cho Connector sử dụng:
                maxConnections="5000"
                acceptCount="200" />
 
-    <!-- Engine và Host ở đây -->
+    <!-- Engine and Host here -->
 </Service>
 ~~~
 
-Đây là cấu hình minh họa của loại Executor có các thuộc tính nêu trên, **không phải server.xml hoàn chỉnh**.
+This is an illustrative snippet for an Executor type supporting those attributes, **not a complete `server.xml`**.
 
-Kiểm tra:
+Verify:
 
-1. Connector dùng pool nội bộ hay Executor tên `appWorkers`?
-2. Executor đó có dùng chung cho HTTP và HTTPS Connector khác?
-3. MBean nào chứa busy/current/max worker thực tế?
-4. Có queue công việc không và queue có giới hạn không?
-5. Nếu queue đầy, request bị từ chối theo cơ chế nào?
+1. Does the Connector use an internal pool or the `appWorkers` Executor?
+2. Is that Executor shared across HTTP and HTTPS Connectors?
+3. Which MBean holds actual busy/current/max worker counts?
+4. Is there a task queue, and is the queue bounded?
+5. If the queue fills, how are requests rejected?
 
-Các tham số như `maxQueueSize` không áp dụng cho mọi Executor. Không thể lấy busy workers từ một pool chia cho maxThreads của pool khác rồi coi là utilization chính xác.
+Parameters like `maxQueueSize` do not apply to every Executor. You cannot divide busy workers from one pool by `maxThreads` from another pool and treat it as accurate utilization.
 
-## 9. Kernel accept backlog khác Executor queue
+## 9. Kernel accept backlog differs from Executor queue
 
 ~~~text
 Incoming TCP connections
@@ -232,23 +232,23 @@ Incoming TCP connections
           |
    Tomcat connection
           |
-    Dispatch work
+     Dispatch work
           |
-    Executor task queue  <-- nếu implementation sử dụng
+    Executor task queue  <-- if used by implementation
           |
       Worker thread
 ~~~
 
-- `acceptCount` liên quan kích thước backlog yêu cầu khi listen, bị OS giới hạn theo policy như `net.core.somaxconn` trên Linux.
-- SYN backlog và accept queue là hai cơ chế kernel cần phân biệt.
-- Executor task queue chứa tác vụ chờ worker, không chứa TCP handshake.
-- Proxy có thể có một hàng đợi upstream khác ở bên ngoài JVM.
+- `acceptCount` relates to the requested listen backlog size, capped by OS policy such as `net.core.somaxconn` on Linux.
+- The SYN backlog and accept queue are two distinct kernel mechanisms.
+- The Executor task queue holds tasks waiting for a worker, not TCP handshakes.
+- The proxy may have a separate upstream queue outside the JVM.
 
-Đừng ghi biểu đồ “Tomcat queue = 200” chỉ vì `acceptCount=200`. Giá trị này không đo số HTTP requests đang chờ trong Java.
+Do not label a chart “Tomcat queue = 200” simply because `acceptCount=200`. That value does not measure HTTP requests waiting inside Java.
 
-## 10. Executor queue và tác động tới độ trễ
+## 10. Executor queue and impact on latency
 
-Khi tất cả workers đang bận, một loại Executor có thể giữ các task chờ:
+When all workers are busy, certain Executors can hold waiting tasks:
 
 ~~~text
 HTTP task ready
@@ -267,37 +267,37 @@ execute       v
            execute
 ~~~
 
-Các hệ quả:
+Consequences:
 
-- Queue tăng trước khi HTTP 503 hoặc timeout tăng rõ.
-- Thời gian chờ queue có thể không được tính trong latency đo từ Controller.
-- Task tồn đọng có thể tiêu tốn heap và giữ reference tới request.
-- Client/proxy có thể đã timeout trước khi task được xử lý.
-- Queue vô hạn không làm tăng năng lực phục vụ bền vững.
+- Queue depth rises before HTTP 503s or timeouts spike noticeably.
+- Queue wait time may not be included in latency measured inside Controllers.
+- Backlogged tasks consume heap and hold references to requests.
+- Clients/proxies may have already timed out before the task runs.
+- Unbounded queues do not increase sustainable serving capacity.
 
-Queue depth có được xuất qua JMX hay không phụ thuộc Executor/phiên bản. Nếu không có metric, phải ghi “không có dữ liệu” và dùng proxy latency, busy threads, tracing hoặc instrumentation bổ sung; không tự điền số 0.
+Whether queue depth is exposed via JMX depends on the Executor/version. If no metric exists, document “no data available” and rely on proxy latency, busy threads, tracing, or additional instrumentation; do not fill in 0.
 
-## 11. Proxy queue: lỗi có thể xảy ra trước Servlet
+## 11. Proxy queue: failures can occur before the Servlet
 
 ~~~text
 Client -> Reverse proxy -> upstream queue -> Tomcat
 ~~~
 
-Một HTTP 502/503/504 có thể do proxy phát ra:
+An HTTP 502/503/504 can be generated by the proxy:
 
-| HTTP status | Khả năng cần điều tra |
+| HTTP status | Likely area to investigate |
 |---|---|
-| 502 | Backend reset/connection failure hoặc response không hợp lệ |
-| 503 | Không có backend, proxy bị giới hạn hoặc service unavailable |
+| 502 | Backend reset/connection failure or invalid response |
+| 503 | No backend available, proxy limit reached, or service unavailable |
 | 504 | Upstream timeout |
 
-Không thể quy mọi 503 cho Tomcat worker pool. Theo dõi edge RPS, pending requests, upstream connections, retries, connect/response time cùng Tomcat requestCount. Khi edge RPS vẫn cao nhưng Tomcat requestCount/s giảm, request có thể đang chờ hoặc bị loại bỏ tại proxy/network.
+You cannot blame every 503 on the Tomcat worker pool. Track edge RPS, pending requests, upstream connections, retries, and connect/response times alongside Tomcat `requestCount`. When edge RPS stays high while Tomcat `requestCount/s` drops, requests may be queued or dropped at the proxy/network.
 
-**Chỉ số ở mỗi tầng phải được xác minh trên implementation thực đang chạy.**
+**Metrics at every layer must be verified against the actual running implementation.**
 
-## 12. HTTP keep-alive: nhiều connections nhưng không nhiều workers
+## 12. HTTP keep-alive: many connections yet few workers
 
-HTTP/1.1 keep-alive cho phép nhiều HTTP requests dùng lại một TCP connection:
+HTTP/1.1 keep-alive lets multiple HTTP requests reuse one TCP connection:
 
 ~~~text
 Socket #1:
@@ -307,18 +307,18 @@ Socket #1:
   idle keep-alive
 ~~~
 
-Trong thời gian idle, socket không cần chiếm worker thread liên tục trong mô hình NIO. Vì vậy:
+While idle, a socket does not continuously occupy a worker thread under the NIO model. Therefore:
 
-- Open connections cao có thể bình thường trong hệ thống nhiều client giữ socket.
-- Hạ `keepAliveTimeout` có thể giải phóng sockets nhanh hơn, nhưng làm tăng TCP/TLS handshake và connection churn.
-- Tăng keep-alive timeout giảm reconnect nhưng giữ FD/memory cho các client không hoạt động.
-- Proxy có thể có pool keep-alive ở chặng proxy–Tomcat khác hẳn số kết nối client–proxy.
+- High open connections can be normal when many clients keep sockets open.
+- Lowering `keepAliveTimeout` frees sockets faster, but increases TCP/TLS handshakes and connection churn.
+- Raising keep-alive timeout reduces reconnects, but retains FDs/memory for inactive clients.
+- Proxies can maintain upstream keep-alive pools on the proxy–Tomcat leg that differ significantly from client–proxy connection counts.
 
-Theo dõi open connections, idle age/keep-alive nếu có, new connection rate, CPU/TLS overhead và FD. Không thay timeout chỉ dựa vào một biểu đồ connection count.
+Monitor open connections, idle age/keep-alive if available, new connection rate, CPU/TLS overhead, and FDs. Do not change timeouts based solely on a single connection-count chart.
 
-## 13. HTTP/2 làm tỷ lệ request/connection thay đổi
+## 13. HTTP/2 changes the request-to-connection ratio
 
-HTTP/2 multiplex nhiều streams trên một connection:
+HTTP/2 multiplexes multiple streams over a single connection:
 
 ~~~text
 One TCP/TLS connection
@@ -328,81 +328,81 @@ One TCP/TLS connection
   |- stream 7: GET /d
 ~~~
 
-Số connections có thể thấp trong khi nhiều requests vẫn đồng thời thực thi, nên:
+Connection counts can stay low while many requests execute concurrently, so:
 
-- Connection count thấp **không có nghĩa** ứng dụng ít bận.
-- Busy workers và request latency vẫn có thể cao.
-- Giới hạn concurrent streams và flow control là các ràng buộc bổ sung.
-- Proxy có thể nói HTTP/2 với browser và HTTP/1.1 với Tomcat; backend không nhìn thấy client HTTP/2 connection count.
+- Low connection count **does not mean** the application is lightly loaded.
+- Busy workers and request latency can still be high.
+- Concurrent stream limits and flow control become additional constraints.
+- The proxy may speak HTTP/2 to browsers and HTTP/1.1 to Tomcat; the backend does not see client HTTP/2 connection counts.
 
-Khi rollout đổi protocol/ALPN, cần ghi nhận phiên bản và kiến trúc TLS termination trước khi so sánh connection count ở hai giai đoạn. Nếu HTTP/2 làm connection count giảm và RPS tăng, đây có thể là kết quả đúng của multiplexing.
+During a protocol/ALPN rollout, record the version and TLS termination architecture before comparing connection counts across periods. If HTTP/2 causes connection counts to fall while RPS rises, that may be the expected result of multiplexing.
 
-## 14. WebSocket, SSE và Servlet async
+## 14. WebSocket, SSE, and async Servlets
 
-Các kết nối sống lâu hoặc async làm việc đếm busy threads trở nên tinh tế:
+Long-lived or asynchronous connections make counting busy threads subtle:
 
-| Workload | TCP connection vẫn mở? | Worker giữ bận liên tục? |
+| Workload | TCP connection stays open? | Worker held busy continuously? |
 |---|---|---|
-| Servlet đồng bộ đang chạy | Thường có | Thường có |
-| HTTP keep-alive nhàn rỗi | Có | Không cần |
-| WebSocket idle | Có | Không cần |
-| SSE/long polling | Có | Không nhất thiết |
-| Servlet `AsyncContext` đang chờ | Có thể | Không nhất thiết |
-| HTTP/2 nhiều streams | Một TCP connection | Có thể có nhiều tasks |
+| Synchronous Servlet executing | Usually yes | Usually yes |
+| Idle HTTP keep-alive | Yes | Not needed |
+| Idle WebSocket | Yes | Not needed |
+| SSE/long polling | Yes | Not necessarily |
+| Waiting Servlet `AsyncContext` | Possibly | Not necessarily |
+| Multiplexed HTTP/2 streams | One TCP connection | May spawn multiple tasks |
 
-Khi kết nối tăng nhưng busy thấp, kiểm tra số WebSocket clients, connection duration, idle timeout/heartbeat, async requests và giới hạn file descriptors. Đừng kết luận thiếu threads.
+When connections rise while busy threads remain low, check WebSocket client count, connection duration, idle timeouts/heartbeats, async requests, and file descriptor limits. Do not jump to concluding there is a thread shortage.
 
-Trong các hệ thống WebSocket, thêm metric về active sessions, close codes, reconnects và outbound buffer/backpressure. Chỉ số socket tổng không mô tả đầy đủ trải nghiệm real-time.
+In WebSocket systems, add metrics for active sessions, close codes, reconnects, and outbound buffers/backpressure. Aggregate socket counts alone do not describe real-time experience.
 
-## 15. JMX MBeans để đo Connector và workers
+## 15. JMX MBeans for measuring Connectors and workers
 
-Tomcat có các MBean hỗ trợ giám sát request processing, thread pool và một số thành phần khác. ObjectName thay đổi theo Connector, Engine/Service, phiên bản và Executor.
+Tomcat provides MBeans for monitoring request processing, thread pools, and other components. ObjectNames vary by Connector, Engine/Service, version, and Executor.
 
-| Nhóm MBean | Ví dụ ObjectName | Dữ liệu hữu ích |
+| MBean group | Example ObjectName | Useful data |
 |---|---|---|
-| ThreadPool | `Catalina:type=ThreadPool,name="http-nio-8080"` | `currentThreadsBusy`, `currentThreadCount` và giới hạn thread khi có |
+| ThreadPool | `Catalina:type=ThreadPool,name="http-nio-8080"` | `currentThreadsBusy`, `currentThreadCount`, and thread limits when present |
 | GlobalRequestProcessor | `Catalina:type=GlobalRequestProcessor,name="http-nio-8080"` | `requestCount`, `errorCount`, `processingTime`, `bytesReceived`, `bytesSent` |
-| Executor | `Catalina:type=Executor,name=appWorkers` (tùy cấu hình) | Threads/active/queue nếu implementation xuất |
-| Manager | MBean Session Manager | Active sessions, created/expired tùy Manager |
-| RequestProcessor | Các request processor tương ứng | Chi tiết request phục vụ điều tra |
+| Executor | `Catalina:type=Executor,name=appWorkers` (config-dependent) | Threads/active/queue if exposed by implementation |
+| Manager | Session Manager MBean | Active sessions, created/expired depending on Manager |
+| RequestProcessor | Individual request processors | Per-request details for investigation |
 
-Không mặc định mọi thuộc tính sẽ có trên mọi bản Tomcat. Nếu Connector dùng HTTPS, AJP, NIO2 hoặc Executor khác, tên và khả năng expose metric có thể thay đổi.
+Do not assume every attribute exists on every Tomcat build. If a Connector uses HTTPS, AJP, NIO2, or a custom Executor, names and exposed metrics can differ.
 
-Quy trình vận hành đúng: **liệt kê MBean trên instance đang chạy**, xác nhận thuộc tính, đơn vị, phạm vi (mỗi Connector hay shared pool), rồi mới tạo metric mapping/dashboard. Không thiết kế một metric quan trọng bằng cách đoán tên từ blog.
+Proper operational procedure: **list MBeans on the running instance**, confirm attributes, units, and scope (per Connector vs. shared pool), and only then build metric mappings and dashboards. Do not design a critical metric by guessing names from a blog post.
 
-## 16. Diễn giải busy/current/max threads
+## 16. Interpreting busy/current/max threads
 
-Ví dụ tại ba thời điểm:
+Example across three timestamps:
 
-| Thời gian | Busy | Current | Effective max | Diễn giải |
+| Time | Busy | Current | Effective max | Interpretation |
 |---|---:|---:|---:|---|
-| 10:00 | 25 | 75 | 200 | Nhiều worker còn rảnh |
-| 10:05 | 120 | 170 | 200 | Tải tăng |
-| 10:10 | 195 | 200 | 200 | Có khả năng worker saturation kéo dài |
+| 10:00 | 25 | 75 | 200 | Plenty of idle worker capacity |
+| 10:05 | 120 | 170 | 200 | Load increasing |
+| 10:10 | 195 | 200 | 200 | Likely sustained worker saturation |
 
-Một tỷ lệ thường được dùng:
+A commonly used ratio:
 
 ~~~text
 worker utilization ≈ busyThreads / effectiveMaxThreads
 ~~~
 
-Nhưng phải có busy và max của **cùng một pool**. Nếu Executor `appWorkers` phục vụ cả HTTP và HTTPS, mẫu số phải là giới hạn của Executor đó; không lấy `maxThreads` của Connector không còn hiệu lực.
+Both busy and max must come from the **same pool**. If `appWorkers` Executor serves both HTTP and HTTPS, the denominator must be that Executor's limit; do not use an overridden Connector `maxThreads`.
 
-Busy threads cao chưa phải bằng chứng CPU-bound. Threads có thể bận vì chờ JDBC pool, database query, HTTP client timeout, lock hoặc GC pause. Cần đối chiếu CPU, latency p95/p99, RPS, errors và dependency waits.
+High busy threads alone do not prove CPU-bound work. Threads may be busy waiting on JDBC pools, database queries, HTTP client timeouts, locks, or GC pauses. Correlate CPU, p95/p99 latency, RPS, errors, and dependency waits.
 
-Với virtual thread Executor ở các phiên bản hỗ trợ, số lượng/sự bận của platform threads có semantics khác pool cố định; không áp công thức truyền thống mà không kiểm tra implementation.
+With virtual thread Executors on supported versions, platform thread counts/busyness have different semantics from fixed pools; do not apply traditional formulas without checking the implementation.
 
-## 17. GlobalRequestProcessor và throughput
+## 17. GlobalRequestProcessor and throughput
 
-Những số liệu thường hữu ích:
+Commonly useful figures:
 
-- `requestCount`: tổng requests được Tomcat Connector đếm.
-- `errorCount`: errors theo định nghĩa processor; không nhất thiết tương đương mọi HTTP 4xx/5xx tại proxy.
-- `processingTime`: thời gian xử lý tích lũy theo đơn vị/semantics của MBean.
-- `bytesReceived` và `bytesSent`: số byte đọc/ghi theo phạm vi processor.
-- `maxTime` hoặc dữ liệu tương tự: thời gian xử lý lớn nhất được ghi nhận.
+- `requestCount`: total requests counted by the Tomcat Connector.
+- `errorCount`: errors as defined by the processor; not necessarily identical to all HTTP 4xx/5xx at the proxy.
+- `processingTime`: cumulative processing time in the MBean's unit/semantics.
+- `bytesReceived` and `bytesSent`: bytes read/written within the processor's scope.
+- `maxTime` or similar data: maximum processing time recorded.
 
-Nếu counter được lấy tại cùng Connector và cùng khoảng:
+If counters are sampled on the same Connector over the same interval:
 
 ~~~text
 Tomcat RPS = delta(requestCount) / delta(seconds)
@@ -411,13 +411,13 @@ Tomcat error ratio =
   delta(errorCount) / delta(requestCount)
 ~~~
 
-Phải xử lý reset khi Tomcat restart. Dùng các hàm `rate`, `increase` hoặc tương đương trong hệ thống time-series khi có counter reset. Đừng lấy chênh lệch số tích lũy thô qua một lần restart rồi tạo RPS âm.
+Resets on Tomcat restarts must be handled. Use `rate`, `increase`, or equivalent functions in your time-series system when counter resets occur. Never subtract raw cumulative numbers across a restart and produce negative RPS.
 
-Khi Tomcat requestCount/s giảm trong lúc client requests vẫn tăng, có thể request đang chờ/bị từ chối ở proxy, TCP hoặc phía trước điểm đo Tomcat.
+When Tomcat `requestCount/s` drops while client requests keep rising, requests may be queued or rejected at the proxy, TCP layer, or upstream of Tomcat's measurement point.
 
-## 18. Thời gian xử lý trung bình và p95/p99
+## 18. Average processing time vs. p95/p99
 
-Nếu đã xác nhận `processingTime` được xuất bằng milliseconds:
+Once you have confirmed `processingTime` is exported in milliseconds:
 
 ~~~text
 delta(processingTime) = 30,000 ms
@@ -426,48 +426,48 @@ delta(requestCount) = 100 requests
 Average processing time ≈ 300 ms/request
 ~~~
 
-Đây chỉ là ví dụ với giả định hai counter tương ứng và cùng phạm vi. **Trung bình không thay thế p95/p99**: một số request cực chậm có thể bị che bởi nhiều request nhanh.
+This is only an example assuming both counters match and share the same scope. **Mean does not replace p95/p99**: a few very slow requests can be hidden by many fast ones.
 
-Muốn biết tail latency, dùng histogram/tracing hoặc dữ liệu request duration có khả năng tính quantiles. Nhớ tách:
+To observe tail latency, use histograms/tracing or per-request duration data capable of computing quantiles. Remember to separate:
 
 - Client end-to-end latency.
 - Proxy upstream connect/wait/response time.
 - Tomcat/Servlet processing time.
 - Database/query/remote API latency.
 
-Một Servlet trả trong 20 ms không có nghĩa client đã đợi 20 ms nếu request từng bị queue 2 giây tại proxy.
+A Servlet returning in 20 ms does not mean the client waited 20 ms if the request sat in a proxy queue for 2 seconds.
 
-## 19. Little's Law và capacity planning
+## 19. Little's Law and capacity planning
 
-Trong hệ thống tương đối ổn định:
+In a relatively stable system:
 
 \[
 L \approx \lambda W
 \]
 
-Ở đây `L` là số công việc hiện diện trung bình, `λ` là throughput/giây và `W` là thời gian trung bình công việc nằm trong **cùng hệ thống đang xét**.
+Here `L` is the average number of items in the system, `λ` is throughput/second, and `W` is the average time work spends inside the **exact same system boundary**.
 
-Ví dụ 100 request/giây, thời gian ở trong phạm vi đo khoảng 0,2 giây thì số request hiện diện trung bình xấp xỉ 20.
+For example, at 100 requests/second with an average time inside the measured scope of 0.2 seconds, average concurrency is approximately 20.
 
-Không lấy kết quả này để mặc định `maxThreads=20`. Còn burst traffic, p99, thời gian queue, worker blocking, CPU và headroom. Nếu W đo từ client nhưng L chỉ đo busy Tomcat workers, hai đại lượng không cùng phạm vi nên không thể áp dụng trực tiếp.
+Do not take this result and default `maxThreads=20`. You must account for traffic bursts, p99, queue waits, worker blocking, CPU, and headroom. If `W` is measured from the client while `L` only measures busy Tomcat workers, the two quantities do not share a boundary and cannot be combined directly.
 
-Khi throughput đã chững mà latency/queue tăng, hệ thống có thể đã tới giới hạn năng lực. Tăng queue không tạo thêm throughput bền vững.
+When throughput plateaus while latency/queues climb, the system may have reached its capacity limit. Increasing queue sizes will not create sustainable throughput.
 
-## 20. Quan sát TCP listen backlog với ss
+## 20. Observing the TCP listen backlog with ss
 
-Trên Linux, dùng lệnh chỉ đọc trong host/network namespace phù hợp:
+On Linux, run read-only commands in the appropriate host/network namespace:
 
 ~~~bash
 ss -ltnp
 ss -ltnp '( sport = :8080 )'
 ~~~
 
-Với socket LISTEN trên Linux, `ss -ltn` thường hiển thị:
+For `LISTEN` sockets on Linux, `ss -ltn` typically displays:
 
-- **Recv-Q**: số connections đang chờ ứng dụng accept tại thời điểm quan sát.
-- **Send-Q**: kích thước listen backlog hiệu dụng.
+- **Recv-Q**: number of connections waiting for the application to accept at the moment of inspection.
+- **Send-Q**: effective listen backlog size.
 
-Ví dụ giả lập:
+Simulated example:
 
 ~~~text
 State  Recv-Q Send-Q Local Address:Port
@@ -475,19 +475,19 @@ LISTEN     0    200 10.20.10.5:8080
 LISTEN   180    200 10.20.10.6:8080
 ~~~
 
-Dòng thứ hai cho thấy accept queue gần giới hạn **ở thời điểm lấy mẫu**. Nó không phải Java Executor queue. Nếu xảy ra ngắn trong vài mili giây, một lần lấy mẫu có thể bỏ sót.
+The second line shows the accept queue near its limit **at sample time**. It is not the Java Executor queue. If saturation happens briefly for a few milliseconds, a single manual sample can miss it.
 
-Thử quan sát Linux counters:
+Try inspecting Linux counters:
 
 ~~~bash
 nstat -az | grep -E 'ListenOverflows|ListenDrops'
 ~~~
 
-Các counter này có thể là tổng từ lúc kernel hoạt động; xem **tốc độ tăng**, tương quan với client connect errors và proxy log. Nếu thấy backlog đầy và drops tăng, kiểm tra acceptor, maxConnections, kernel backlog, FD và GC/process stall.
+These counters can be totals since kernel boot; check **rate of increase** and correlate with client connect errors and proxy logs. If the backlog fills and drops rise, check the acceptor, `maxConnections`, kernel backlog, FDs, and GC/process stalls.
 
-## 21. Trạng thái TCP và file descriptors
+## 21. TCP states and file descriptors
 
-Một số lệnh đọc-only:
+Read-only commands:
 
 ~~~bash
 ss -ant
@@ -495,59 +495,59 @@ ss -s
 ss -ant state established '( sport = :8080 )'
 ~~~
 
-| TCP state | Giải thích khái quát |
+| TCP state | High-level explanation |
 |---|---|
-| LISTEN | Socket server chờ TCP connection |
-| ESTABLISHED | TCP connection đã được thiết lập |
-| SYN-RECV | Giai đoạn bắt tay TCP |
-| CLOSE-WAIT | Peer đã gửi FIN; phía local chưa đóng xong |
-| FIN-WAIT-* | Đang trong quá trình đóng |
-| TIME-WAIT | TCP giữ trạng thái sau đóng theo protocol |
+| LISTEN | Server socket waiting for TCP connections |
+| ESTABLISHED | TCP connection established |
+| SYN-RECV | TCP handshake in progress |
+| CLOSE-WAIT | Peer sent FIN; local side has not finished closing |
+| FIN-WAIT-* | Closing in progress |
+| TIME-WAIT | TCP holds state after close per protocol |
 
-Không có trạng thái nào tự chứng minh Servlet worker đang bận. `TIME-WAIT` cao có thể do connection churn; `CLOSE-WAIT` tăng kéo dài có thể gợi ý lỗi cleanup nhưng cần đối chiếu process.
+No single state automatically proves Servlet workers are busy. High `TIME-WAIT` can result from connection churn; persistently rising `CLOSE-WAIT` suggests cleanup bugs but must be correlated with the process.
 
-Theo dõi FD count, giới hạn service (`ulimit -n` trên Linux tùy cách khởi động), socket memory và kernel buffer. Nếu FD limit thấp hơn nhiều so với `maxConnections`, process có thể gặp `Too many open files` trước khi chạm ngưỡng Connector.
+Track FD counts, service limits (`ulimit -n` on Linux depending on launch method), socket memory, and kernel buffers. If the FD limit is much lower than `maxConnections`, the process can hit `Too many open files` before reaching the Connector threshold.
 
-Cũng cần kiểm tra cả IPv4 và IPv6, vì một listener wildcard IPv6 có thể không được đếm đúng khi chỉ lọc địa chỉ IPv4.
+Check both IPv4 and IPv6, because a wildcard IPv6 listener might be missed if you only filter IPv4 addresses.
 
-## 22. Reverse proxy TLS termination tạo hai tập sockets
+## 22. Reverse proxy TLS termination creates two socket sets
 
 ~~~text
 Browser -- HTTPS:443 --> Proxy -- HTTP:8080 --> Tomcat
 ~~~
 
-Ở đây:
+Here:
 
-- Browser–proxy có TLS connections do edge sở hữu.
-- Proxy–Tomcat có upstream connection pooling và keep-alive riêng.
-- 2.000 client connections có thể dùng một tập upstream sockets ít hơn nhiều.
-- `connectionCount` của Tomcat không phải số người dùng hay browser tabs.
+- Browser–proxy has TLS connections owned by the edge.
+- Proxy–Tomcat has separate upstream connection pooling and keep-alive.
+- 2,000 client connections may use far fewer upstream sockets.
+- Tomcat's `connectionCount` is neither the number of users nor browser tabs.
 
-Nếu reverse proxy nói HTTP/2 với browser nhưng HTTP/1.1 với backend, Connector Tomcat không thể dùng client-side HTTP/2 streams để giải thích số socket backend.
+If the reverse proxy speaks HTTP/2 to browsers but HTTP/1.1 to the backend, Tomcat's Connector cannot explain backend socket counts using client-side HTTP/2 streams.
 
-Khi phân tích request timeout, đặt upstream queue/connect time của proxy cạnh worker/connection metrics của Tomcat. Nếu proxy chặn request, Tomcat counters có thể không thay đổi.
+When analyzing request timeouts, place proxy upstream queue/connect times next to Tomcat worker/connection metrics. If the proxy blocks requests, Tomcat counters may not move at all.
 
-## 23. OS/JVM và resource limits là lớp thứ tư
+## 23. OS/JVM and resource limits as the fourth layer
 
-Ngoài Connector và Executor, cần theo dõi:
+Beyond the Connector and Executor, track:
 
-- CPU usage và CPU throttling khi chạy trong cgroup/container.
-- Heap usage, allocation rate, GC pause.
-- RSS/memory limit, OOM kill/restarts.
-- File descriptors và socket buffers.
-- Thread stack memory và native memory.
-- Network packet drops hoặc DNS issues.
-- JDBC/HTTP client connection pools ở outbound side.
+- CPU usage and CPU throttling when running under cgroups/containers.
+- Heap usage, allocation rate, GC pauses.
+- RSS/memory limits, OOM kills/restarts.
+- File descriptors and socket buffers.
+- Thread stack memory and native memory.
+- Network packet drops or DNS issues.
+- Outbound JDBC/HTTP client connection pools.
 
-Nếu 200 workers tranh CPU trong Pod có CPU limit rất nhỏ, tăng maxThreads lên 400 có thể chỉ tăng context switching. Ngược lại, CPU thấp không chứng minh khỏe nếu workers đang chờ database hoặc lock.
+If 200 workers contend for CPU inside a Pod with a tiny CPU limit, increasing `maxThreads` to 400 may just increase context switching. Conversely, low CPU does not prove health if workers are blocked waiting on the database or locks.
 
-Thông tin OS cần được thu thập tại **đúng host/Pod/network namespace**. Đếm sockets từ host mà không xác định Pod có thể gộp nhiều Tomcat instances và gây kết luận sai.
+OS metrics must be collected in the **exact host/Pod/network namespace**. Counting sockets from the host without scoping by Pod can merge multiple Tomcat instances and mislead analysis.
 
-## 24. JMX/exporter: bảo mật và tên metric
+## 24. JMX/exporter: security and metric names
 
-Một JMX exporter có thể chuyển MBean attributes thành time-series. Metric names không phải mặc định giống nhau trên mọi hệ thống: chúng phụ thuộc rule, exporter và phiên bản.
+A JMX exporter can convert MBean attributes into time series. Metric names are not identical across systems by default: they depend on rules, the exporter, and versions.
 
-Ví dụ tên **tự chuẩn hóa**, không khẳng định có sẵn:
+Example **self-standardized** names, not guaranteed to exist out of the box:
 
 ~~~text
 tomcat_connector_busy_threads{node="a",connector="http-nio-8080"} 185
@@ -555,7 +555,7 @@ tomcat_connector_max_threads{node="a",connector="http-nio-8080"} 200
 tomcat_connector_open_connections{node="a",connector="http-nio-8080"} 3400
 ~~~
 
-Nếu đã định nghĩa các tên này, PromQL minh họa:
+If these names are defined, illustrative PromQL:
 
 ~~~promql
 tomcat_connector_busy_threads
@@ -563,7 +563,7 @@ tomcat_connector_busy_threads
 clamp_min(tomcat_connector_max_threads, 1)
 ~~~
 
-Với request counter được chuẩn hóa:
+With a normalized request counter:
 
 ~~~promql
 sum by (service, connector) (
@@ -571,85 +571,85 @@ sum by (service, connector) (
 )
 ~~~
 
-Không dùng `rate` cho gauge busy threads. Nếu thiếu metric, cần cảnh báo scrape fail/missing series, không quy đổi thành 0.
+Do not use `rate` on the busy threads gauge. If metrics are missing, alert on scrape failure/missing series rather than turning missing data into 0.
 
-JMX có thể cung cấp MBean operation quản trị, nên **không expose remote JMX public**. Ưu tiên exporter cục bộ, kênh mạng bảo vệ, TLS/auth nếu cần, và không cấp credential Tomcat Manager có quyền deploy cho collector.
+JMX can expose administrative MBean operations, so **do not expose remote JMX publicly**. Prefer local exporters, protected network paths, TLS/auth if needed, and never give collectors Tomcat Manager credentials with deploy privileges.
 
-## 25. Số liệu dạng queue phải ghi rõ nguồn
+## 25. Queue metrics must specify their source
 
-Một dashboard không nên chỉ có nhãn `queue=12`. Hãy ghi cụ thể:
+A dashboard should not simply have a label `queue=12`. Specify clearly:
 
-| Metric/khái niệm | Nguồn | Cách đọc |
+| Metric/concept | Source | How to read |
 |---|---|---|
-| Kernel listen queue | `ss` hoặc OS exporter | Connections đang chờ accept |
-| Executor pending tasks | MBean/instrumentation nếu có | Java tasks đang chờ worker |
-| Proxy upstream pending | Proxy/LB | Request hoặc connection chờ upstream |
-| JDBC pool waiters | DataSource/JDBC exporter | Java threads đang chờ DB connection |
-| Remote client pool pending | HTTP client metrics | Work chờ connection ra ngoài |
+| Kernel listen queue | `ss` or OS exporter | Connections waiting to be accepted |
+| Executor pending tasks | MBean/instrumentation if available | Java tasks waiting for a worker |
+| Proxy upstream pending | Proxy/LB | Requests or connections waiting upstream |
+| JDBC pool waiters | DataSource/JDBC exporter | Java threads waiting for a DB connection |
+| Remote client pool pending | HTTP client metrics | Work waiting for an outbound connection |
 
-Một con số queue thấp ở Tomcat không có nghĩa không có nghẽn, vì công việc có thể đang xếp hàng ở proxy hoặc database pool. Và một số queue không được expose mặc định; nếu thiếu metric, cần mô tả khoảng trống đo lường.
+A low queue number inside Tomcat does not mean there is no bottleneck, because work may be queuing at the proxy or database pool. Also, some queues are not exposed by default; when a metric is missing, document the measurement gap.
 
-**Đo đúng hàng đợi là tiền đề để tối ưu đúng tầng.**
+**Measuring the right queue is a prerequisite for tuning the right layer.**
 
-## 26. Thiết kế dashboard từ trải nghiệm người dùng xuống tài nguyên
+## 26. Designing dashboards from user experience down to resources
 
-Một dashboard hữu ích cho mỗi Connector nên có các hàng:
+A useful dashboard per Connector should include these rows:
 
-| Nhóm | Biểu đồ | Câu hỏi |
+| Group | Charts | Question |
 |---|---|---|
-| Traffic | Edge RPS, Tomcat RPS, bytes in/out | Có request bị giữ trước backend không? |
-| Latency | End-to-end p50/p95/p99, upstream time, app duration | Độ trễ phát sinh ở tầng nào? |
-| Threads | Busy/current/effective max | Worker pool có bão hòa không? |
-| Connections | Open, maxConnections, new connection rate | Có quá nhiều idle sockets hoặc chạm giới hạn? |
-| Queues | Proxy pending, OS Listen-Q, Executor pending nếu có | Workload đang chờ ở đâu? |
-| JVM | CPU, throttling, heap, GC, FD | Có giới hạn tài nguyên khác không? |
-| Dependencies | JDBC pool wait, DB query latency, remote API | Vì sao worker chờ? |
-| Availability | Readiness, restarts, proxy 502/503/504 | Có ảnh hưởng thực sự đến dịch vụ? |
+| Traffic | Edge RPS, Tomcat RPS, bytes in/out | Are requests being held back before the backend? |
+| Latency | End-to-end p50/p95/p99, upstream time, app duration | Which layer introduces the delay? |
+| Threads | Busy/current/effective max | Is the worker pool saturated? |
+| Connections | Open, maxConnections, new connection rate | Are there too many idle sockets or limits hit? |
+| Queues | Proxy pending, OS Listen-Q, Executor pending if available | Where is workload queuing? |
+| JVM | CPU, throttling, heap, GC, FD | Are other resource limits hit? |
+| Dependencies | JDBC pool wait, DB query latency, remote API | Why are workers waiting? |
+| Availability | Readiness, restarts, proxy 502/503/504 | Is there real service impact? |
 
-Nên có **per-node** và **cluster aggregate**. Một node bị bão hòa có thể bị che khi xem trung bình cả cluster. Mỗi metric cần label có cardinality hợp lý như `service`, `environment`, `node`, `connector` và `deployment_version`.
+Include both **per-node** and **cluster aggregate** views. One saturated node can be masked by a cluster-wide average. Each metric needs reasonable-cardinality labels like `service`, `environment`, `node`, `connector`, and `deployment_version`.
 
-Không dùng session ID, user ID, URL chứa mã khách hàng hoặc request ID làm label metric. Chúng tạo số chuỗi thời gian rất lớn và có thể làm lộ dữ liệu.
+Do not use session IDs, user IDs, URLs containing customer IDs, or request IDs as metric labels. They create massive numbers of time series and can leak data.
 
-## 27. Đọc biểu đồ cùng giới hạn đang có hiệu lực
+## 27. Reading charts alongside effective limits
 
-Đường “busy threads=180” thiếu ý nghĩa nếu không có max:
+A line showing “busy threads=180” means little without the max:
 
 ~~~text
 Node A: busy 180, effective max 200 -> 90%
 Node B: busy 180, effective max 400 -> 45%
 ~~~
 
-Hai node xử lý khác nhau dù số busy bằng nhau. Do đó:
+The two nodes are operating differently despite identical busy counts. Therefore:
 
-- Thu thập cấu hình thực hoặc metadata đáng tin cậy cho giới hạn pool.
-- Khi dùng Executor, lấy max ở Executor chứ không đoán từ Connector.
-- Khi canary có version mới/giới hạn khác, tách theo node/version.
-- Khi metric max bị thiếu, hiển thị unknown thay vì mặc định một giá trị.
-- Xem thread count, busy và CPU cùng nhau để phân biệt bận xử lý với pool đang giữ sẵn nhiều threads.
+- Collect actual configuration or reliable metadata for pool limits.
+- When using an Executor, take max from the Executor rather than guessing from the Connector.
+- When a canary runs a new version or different limits, split by node/version.
+- When the max metric is missing, display unknown instead of a hardcoded default.
+- View thread count, busy count, and CPU together to distinguish active processing from a pool holding idle threads.
 
-Với connections cũng cần đối chiếu `maxConnections`, FD limit và proxy pool limit. Nếu HTTP/2 hoặc WebSocket thay đổi workload, đường connection count không còn so sánh trực tiếp với giai đoạn chỉ có HTTP/1.1.
+For connections, also compare against `maxConnections`, FD limits, and proxy pool limits. If HTTP/2 or WebSockets change the workload, connection counts are no longer directly comparable to an HTTP/1.1-only period.
 
-## 28. Alerting dựa trên triệu chứng và nguyên nhân
+## 28. Alerting based on symptoms and causes
 
-Một chiến lược cảnh báo cần tránh việc mọi spike đều trở thành incident:
+An alerting strategy must prevent every spike from becoming an incident:
 
-| Mức | Điều kiện ví dụ | Hành động |
+| Level | Example condition | Action |
 |---|---|---|
-| Theo dõi | Busy/max > 75% kéo dài, latency vẫn đạt SLO | Đánh giá capacity |
-| Cảnh báo | Busy/max > 90% trong 5 phút **và** p95 tăng | Điều tra queue/dependency |
-| Khẩn cấp | Client timeouts, proxy errors tăng và backend không theo kịp | Kích hoạt incident runbook |
-| Tài nguyên | FD gần limit, kernel listen drops tăng | Điều tra socket/OS |
-| Mất quan sát | Exporter scrape failed hoặc metric quan trọng biến mất | Sửa telemetry pipeline |
+| Watch | Busy/max > 75% sustained, latency still within SLO | Evaluate capacity |
+| Warning | Busy/max > 90% for 5 minutes **and** p95 rises | Investigate queues/dependencies |
+| Critical | Client timeouts, proxy errors rise, and backend falls behind | Trigger incident runbook |
+| Resource | FDs near limit, kernel listen drops rising | Investigate sockets/OS |
+| Loss of visibility | Exporter scrape failed or critical metric disappeared | Fix telemetry pipeline |
 
-Ngưỡng 75%, 90% và 5 phút chỉ là **ví dụ**, không phải SLO chuẩn. Cần chọn theo baseline, khả năng autoscale, p99 và thời gian phục hồi của hệ thống.
+Thresholds like 75%, 90%, and 5 minutes are **examples**, not universal SLOs. Choose based on baseline, autoscaling capability, p99, and system recovery time.
 
-Không alert nặng chỉ vì connection utilization cao ở một dịch vụ WebSocket có hàng nghìn socket idle theo thiết kế. Hãy kiểm tra connect errors, file descriptors, memory, active sessions và request latency.
+Do not page heavily solely because connection utilization is high on a WebSocket service designed to hold thousands of idle sockets. Check connect errors, file descriptors, memory, active sessions, and request latency.
 
-Nên nhóm alert theo nguyên nhân chung; nếu database outage làm 20 Tomcat node cùng busy cao, cần một incident chung thay vì 20 cuộc gọi không có thêm thông tin.
+Group alerts by shared cause; if a database outage drives busy threads high across 20 Tomcat nodes, fire one shared incident instead of 20 redundant pages.
 
-## 29. Worker saturation do CPU và do blocking I/O
+## 29. Worker saturation due to CPU vs. blocking I/O
 
-Hai trạng thái có thể cùng hiện 190/200 workers busy:
+Two states can both show 190/200 busy workers:
 
 **CPU-bound workload**
 
@@ -660,7 +660,7 @@ JDBC wait    : low
 p99 latency  : high
 ~~~
 
-Có thể do JSON encoding, compression, regex, tính toán, GC hoặc thuật toán không hiệu quả. Tăng maxThreads khi CPU đã bão hòa có thể làm context switching tăng và throughput giảm.
+May be caused by JSON encoding, compression, regex, heavy computation, GC, or inefficient algorithms. Increasing `maxThreads` when CPU is already saturated can worsen context switching and drop throughput.
 
 **Blocking I/O workload**
 
@@ -671,204 +671,204 @@ JDBC wait    : high
 p99 latency  : high
 ~~~
 
-Có thể do database query chậm, transaction locks, remote API timeouts hoặc không mượn được JDBC connection. Tăng worker chỉ đẩy thêm công việc tới tầng phụ thuộc và kéo dài queue.
+May be caused by slow database queries, transaction locks, remote API timeouts, or inability to borrow a JDBC connection. Adding workers just pushes more work onto the dependency and lengthens queues.
 
-Phải xem thread states, JDBC pool metrics, query latency, lock contention, CPU, heap/GC cùng một timeline. Không kết luận dựa vào một ảnh chụp busy threads.
+Inspect thread states, JDBC pool metrics, query latency, lock contention, CPU, and heap/GC on the same timeline. Do not conclude from a single busy-threads snapshot.
 
-## 30. Thread dump và Java Flight Recorder
+## 30. Thread dumps and Java Flight Recorder
 
-Trong môi trường được phép quản trị:
+In an authorized administrative environment:
 
 ~~~bash
 jcmd <PID> Thread.print
 ~~~
 
-`<PID>` là placeholder, không được chạy nguyên xi. Có thể sử dụng JFR hoặc `jstack` tương ứng JDK/permission.
+`<PID>` is a placeholder; do not run it literally. You can use JFR or `jstack` depending on JDK and permissions.
 
-Các dấu hiệu:
+Indicators:
 
-- Nhiều worker RUNNABLE trong cùng CPU-heavy method.
-- Nhiều worker WAITING/TIMED_WAITING ở chỗ borrow JDBC connection.
-- Nhiều worker BLOCKED trên một application lock/monitor.
-- Nhiều worker chờ network read từ remote service.
-- Workers rảnh nhưng client connect timeout: xem proxy, listen backlog, maxConnections hoặc network.
-- GC pause kéo dài trùng thời điểm request timeout.
+- Many `RUNNABLE` workers inside the same CPU-heavy method.
+- Many `WAITING`/`TIMED_WAITING` workers borrowing JDBC connections.
+- Many workers `BLOCKED` on an application lock/monitor.
+- Many workers waiting on network reads from a remote service.
+- Workers idle while clients get connect timeouts: inspect proxy, listen backlog, `maxConnections`, or network.
+- Long GC pauses coinciding with request timeouts.
 
-Tên thread như `http-nio-8080-exec-*` là gợi ý, không thay thế việc đọc stack. Nếu dùng named Executor, tên thread có thể khác.
+Thread names like `http-nio-8080-exec-*` are hints, not substitutes for reading stacks. With a named Executor, thread names may differ.
 
-Thread dump và JFR có thể chứa tên lớp, địa chỉ endpoint, query hoặc dữ liệu nhạy cảm. Chỉ thu thập có kiểm soát, lưu ở vùng bảo vệ, tránh dump dày đặc gây quá tải và không chia sẻ raw diagnostic artifact công khai.
+Thread dumps and JFR recordings can contain class names, endpoint addresses, queries, or sensitive data. Collect only in a controlled way, store in protected locations, avoid excessive dumps that cause overload, and never share raw diagnostic artifacts publicly.
 
-## 31. CPU throttling, GC và memory làm méo số liệu
+## 31. CPU throttling, GC, and memory skew metrics
 
-Trong Kubernetes/container cần quan sát thêm:
+In Kubernetes/containers, also observe:
 
-- CPU usage **và** throttling khi có CPU limit.
-- JVM heap/GC pause và allocation rate.
-- Container RSS/memory limit, OOM kill và restart count.
-- Native memory cho thread stacks, TLS buffers và socket resources.
-- FD limit, socket buffer và network drops.
-- Node-specific issues như DNS hoặc disk I/O.
+- CPU usage **and** throttling when CPU limits are set.
+- JVM heap/GC pauses and allocation rate.
+- Container RSS/memory limit, OOM kills, and restart counts.
+- Native memory for thread stacks, TLS buffers, and socket resources.
+- FD limits, socket buffers, and network drops.
+- Node-specific issues such as DNS or disk I/O.
 
-Ví dụ một Pod bị giới hạn 1 CPU đang chạy CPU-bound workload; tăng worker từ 200 lên 400 không làm CPU capacity tăng hai lần. Với database-bound workload, tăng CPU limit cũng không chữa được JDBC pool wait.
+For example, a Pod limited to 1 CPU running a CPU-bound workload will not double CPU capacity by raising workers from 200 to 400. For a database-bound workload, raising CPU limits will not cure JDBC pool waits either.
 
-Đo theo từng Pod/instance thay vì chỉ lấy CPU average toàn cluster; một node cấu hình lệch hoặc gặp GC pressure có thể gây tail latency dù average cluster vẫn đẹp.
+Measure per Pod/instance rather than only cluster-average CPU; one misconfigured node or one node under GC pressure can drive tail latency even when the cluster average looks good.
 
-## 32. Runbook chẩn đoán theo tín hiệu
+## 32. Signal-based diagnostic runbook
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước tiếp theo |
+| Symptom | Possible cause | Next step |
 |---|---|---|
-| Busy cao, CPU cao, RPS chững | CPU-bound code hoặc throttling | CPU/JFR, GC, cgroup limits |
-| Busy cao, CPU thấp, JDBC wait cao | DB pool/query/lock | Pool active/waiters, DB latency |
-| Connections cao, busy thấp | Keep-alive, WebSocket, async, HTTP/2 | Idle age, protocol distribution, FD |
-| Listen-Q gần đầy, drops tăng | Kernel accept backlog/connection admission | maxConnections, acceptor, OS limits |
-| Executor pending tăng | Worker bị chậm hoặc thiếu capacity | Thread dump, dependency waits |
-| Proxy 504 tăng, Tomcat RPS không tăng | Upstream queue/network/proxy timeout | Proxy logs/metrics và backend health |
-| CLOSE-WAIT tăng | Socket cleanup không đầy đủ | App network code/lifecycle |
-| FD count tăng không giảm | Socket/file leak hoặc giữ connection lâu | FD breakdown, GC, keep-alive |
-| Một node lỗi, các node khác ổn | Config drift, GC, network, pool leak | Per-node dashboard và version |
-| Cả cluster cùng lỗi | Shared dependency hoặc edge | DB/Redis/IAM/proxy/network |
+| High busy, high CPU, flat RPS | CPU-bound code or throttling | CPU/JFR, GC, cgroup limits |
+| High busy, low CPU, high JDBC wait | DB pool/query/lock | Pool active/waiters, DB latency |
+| High connections, low busy | Keep-alive, WebSocket, async, HTTP/2 | Idle age, protocol distribution, FD |
+| Listen-Q near full, drops rising | Kernel accept backlog/connection admission | `maxConnections`, acceptor, OS limits |
+| Executor pending rising | Slow workers or insufficient capacity | Thread dumps, dependency waits |
+| Proxy 504 rising, Tomcat RPS flat | Upstream queue/network/proxy timeout | Proxy logs/metrics and backend health |
+| `CLOSE-WAIT` rising | Incomplete socket cleanup | App network code/lifecycle |
+| FD count rising without dropping | Socket/file leak or long-held connections | FD breakdown, GC, keep-alive |
+| One node failing, others fine | Config drift, GC, network, pool leak | Per-node dashboard and version |
+| Whole cluster failing | Shared dependency or edge | DB/Redis/IAM/proxy/network |
 
-Đi theo thứ tự **client → proxy → TCP/Connector → Executor → Servlet → dependency**. Không tăng các giới hạn Tomcat khi request thực tế chưa đi đến Tomcat.
+Follow the order **client → proxy → TCP/Connector → Executor → Servlet → dependency**. Do not raise Tomcat limits when requests are not even reaching Tomcat.
 
-## 33. Tăng tham số nào, trong điều kiện nào?
+## 33. Which parameter to raise, and under what conditions?
 
-**Nếu maxConnections gần đầy:** xác nhận socket nào giữ tài nguyên lâu, có nhiều idle keep-alive/WS hay không, FD/memory đủ không, proxy reuse thế nào. Sau đó mới tăng maxConnections hoặc điều chỉnh connection lifetime.
+**If `maxConnections` is near full:** verify which sockets hold resources longest, whether there are many idle keep-alive/WS connections, whether FD/memory suffice, and how proxy reuse behaves. Only then increase `maxConnections` or adjust connection lifetimes.
 
-**Nếu worker busy gần max và CPU còn khả năng:** trước tiên tìm lý do worker bận. Nếu bottleneck là thread concurrency thật và downstream đủ sức chịu tải, mới cân nhắc tăng effective maxThreads theo canary.
+**If busy workers are near max and CPU has headroom:** first find why workers are busy. If the bottleneck is genuine thread concurrency and downstream can handle the load, consider increasing effective `maxThreads` via canary.
 
-**Nếu Executor queue tăng:** ưu tiên giảm thời gian phục vụ, hạn chế retry storms, đưa giới hạn queue/admission hợp lý và tối ưu dependency. Queue vô hạn không tạo thêm throughput.
+**If Executor queue is growing:** prioritize reducing service time, curbing retry storms, enforcing sensible queue/admission bounds, and optimizing dependencies. Unbounded queues do not create throughput.
 
-**Nếu accept backlog đầy:** kiểm tra OS listen queue, ListenDrops, maxConnections, acceptor stall, burst traffic và proxy connection pooling; tăng acceptCount chỉ có tác dụng trong điều kiện kernel/Connector hỗ trợ và không giải quyết worker hoặc DB yếu.
+**If the accept backlog is full:** check OS listen queues, `ListenDrops`, `maxConnections`, acceptor stalls, burst traffic, and proxy connection pooling; increasing `acceptCount` only helps within kernel/Connector support and will not fix slow workers or a slow DB.
 
-**Nếu JDBC pool wait cao:** tối ưu truy vấn/transaction, sizing pool theo tổng cluster, dùng timeout và giới hạn concurrency; không tăng maxThreads ngay.
+**If JDBC pool wait is high:** optimize queries/transactions, size the pool across the cluster, apply timeouts, and bound concurrency; do not jump straight to increasing `maxThreads`.
 
-Tất cả thay đổi cần đo trước/sau về throughput, p95/p99, errors, memory và downstream load, đồng thời có rollback.
+All changes must be measured before/after for throughput, p95/p99, errors, memory, and downstream load, with a rollback plan ready.
 
-## 34. Readiness, autoscale và tránh tự gây outage
+## 34. Readiness, autoscaling, and avoiding self-inflicted outages
 
-Một instance có thể vẫn liveness OK nhưng readiness NOT_READY nếu không thể nhận request mới theo hợp đồng ứng dụng. Nhưng không nên làm liveness phụ thuộc trực tiếp vào database nếu outage tạm thời khiến orchestrator restart tất cả Tomcat.
+An instance can still pass liveness while failing readiness if it cannot accept new requests under the application contract. However, do not make liveness depend directly on the database if a temporary outage would cause the orchestrator to restart every Tomcat instance.
 
-Khi autoscaling:
+When autoscaling:
 
-1. CPU-based autoscaling có thể bỏ sót workload chủ yếu chờ I/O.
-2. RPS/latency/queue metrics có thể hữu ích nếu được đo chính xác.
-3. Scale Tomcat làm tăng tổng số JDBC pools, có thể vượt DB max connections.
-4. Replica mới cần bootstrap/health READY trước khi nhận traffic.
-5. Scale-in cần drain HTTP requests, session/WebSocket theo policy.
-6. Khi dependency chung đang quá tải, thêm replica và retry có thể làm tình trạng tệ hơn.
+1. CPU-based autoscaling can miss I/O-bound workloads.
+2. RPS/latency/queue metrics can help if measured accurately.
+3. Scaling Tomcat out increases total JDBC pool connections, potentially exceeding DB `max_connections`.
+4. New replicas need bootstrap/health `READY` before receiving traffic.
+5. Scale-in must drain HTTP requests and sessions/WebSockets per policy.
+6. When a shared dependency is overloaded, adding replicas and retries can worsen the outage.
 
-Không dùng một `busyThreads > 90%` ngắn ngủi để tự động loại mọi node ra khỏi load balancer. Cần tách overload kéo dài, GC pause ngắn và shared dependency outage, đồng thời bảo vệ khả năng phục hồi của cluster.
+Do not use a brief `busyThreads > 90%` spike to automatically pull every node out of the load balancer. Separate sustained overload, brief GC pauses, and shared dependency outages while protecting cluster recovery capacity.
 
-## 35. Bài thực hành: đo tải trên staging
+## 35. Lab exercise: load measurement on staging
 
-**Mục tiêu:** hiểu vì sao socket count, busy workers và queue không tăng giống nhau. Chỉ thực hiện trên hệ thống thuộc quyền quản trị và có giới hạn tải.
+**Goal:** understand why socket counts, busy workers, and queues do not scale identically. Only run on systems you are authorized to administer and within load limits.
 
-### Chuẩn bị
+### Preparation
 
-1. Dùng Tomcat NIO với ứng dụng test có endpoint nhẹ và endpoint I/O chậm có giới hạn.
-2. Ghi lại Connector, Executor và `maxConnections`/`maxThreads`/`acceptCount` đang có hiệu lực.
-3. Thu thập JMX ThreadPool/GlobalRequestProcessor, proxy logs, OS listen queue, FD, CPU, GC.
-4. Nếu có JDBC, giám sát borrow wait và query latency.
-5. Chọn mức tải tối đa cho staging, thời gian mỗi lượt và nút dừng an toàn.
+1. Run NIO Tomcat with a test app having a lightweight endpoint and a bounded slow-I/O endpoint.
+2. Record effective Connector, Executor, and `maxConnections`/`maxThreads`/`acceptCount`.
+3. Collect JMX ThreadPool/GlobalRequestProcessor, proxy logs, OS listen queue, FD, CPU, and GC.
+4. If using JDBC, monitor borrow wait and query latency.
+5. Choose maximum staging load, duration per run, and a safe stop switch.
 
-### Thử nghiệm A: endpoint nhẹ
+### Experiment A: lightweight endpoint
 
-Tăng concurrency theo từng nấc. Quan sát RPS, p95/p99, busy/max, CPU, connection count và errors. Xác định điểm throughput bắt đầu chững.
+Step up concurrency gradually. Observe RPS, p95/p99, busy/max, CPU, connection count, and errors. Identify where throughput begins to plateau.
 
-### Thử nghiệm B: dependency chậm
+### Experiment B: slow dependency
 
-Trong lab, mô phỏng một remote API hoặc database chậm nhưng có timeout hữu hạn. Busy workers có thể tăng dù CPU thấp; queue và p99 tăng sau đó. Không gây tải cố ý lên database production.
+In the lab, simulate a slow remote API or database with finite timeouts. Busy workers may climb even while CPU stays low; queues and p99 climb afterward. Never intentionally stress a production database.
 
-### Thử nghiệm C: keep-alive/WebSocket idle
+### Experiment C: idle keep-alive/WebSocket
 
-Giữ nhiều socket nhàn rỗi với số lượng được phép; so sánh connection count với busy threads và FD. Thử thay keepAliveTimeout trong lab để thấy trade-off giữa socket reuse và connection churn.
+Hold an authorized number of idle sockets; compare connection counts with busy threads and FDs. Experiment with changing `keepAliveTimeout` in the lab to observe the trade-off between socket reuse and connection churn.
 
-### Thử nghiệm D: proxy queue
+### Experiment D: proxy queue
 
-Giới hạn backend concurrency của proxy thử nghiệm hoặc mô phỏng node ít capacity. So sánh client timeout, proxy pending, Tomcat RPS và kernel listen queue. Không flood mạng hoặc quét cổng ngoài phạm vi được phép.
+Limit backend concurrency on a test proxy or simulate a low-capacity node. Compare client timeouts, proxy pending, Tomcat RPS, and kernel listen queue. Do not flood networks or scan ports outside authorized scope.
 
-Bảng ghi chép:
+Recording table:
 
-| Giai đoạn | RPS | p95/p99 | Busy/max | Open conn | Queue/Listen-Q | Error |
+| Phase | RPS | p95/p99 | Busy/max | Open conn | Queue/Listen-Q | Error |
 |---|---|---|---|---|---|---|
-| Baseline | Đo | Đo | Đo | Đo | Đo | Đo |
-| Medium | Đo | Đo | Đo | Đo | Đo | Đo |
-| High | Đo | Đo | Đo | Đo | Đo | Đo |
-| Recovery | Đo | Đo | Đo | Đo | Đo | Đo |
+| Baseline | Measure | Measure | Measure | Measure | Measure | Measure |
+| Medium | Measure | Measure | Measure | Measure | Measure | Measure |
+| High | Measure | Measure | Measure | Measure | Measure | Measure |
+| Recovery | Measure | Measure | Measure | Measure | Measure | Measure |
 
-Không lấy kết quả load test `/health` làm khả năng chịu tải của endpoint SQL nghiệp vụ. Health thường nhẹ hơn nhiều.
+Do not treat `/health` load-test numbers as the capacity of business SQL endpoints. Health endpoints are typically far lighter.
 
-## 36. Timeline một incident điển hình
+## 36. Timeline of a typical incident
 
 ~~~text
 10:00  Edge RPS 1000, busy 70/200, p95 120 ms
-10:05  Database query latency tăng
-10:06  JDBC borrow wait tăng, busy 190/200
-10:07  p95 tăng 1.5 giây, proxy pending tăng
-10:08  Client timeout và proxy 504 tăng
-10:10  Tomcat requestCount/s giảm
-10:12  Database phục hồi, backlog giảm dần
+10:05  Database query latency increases
+10:06  JDBC borrow wait increases, busy 190/200
+10:07  p95 increases to 1.5 seconds, proxy pending increases
+10:08  Client timeouts and proxy 504s increase
+10:10  Tomcat requestCount/s drops
+10:12  Database recovers, backlog gradually drains
 ~~~
 
-Dữ liệu giả này cho thấy Tomcat RPS giảm lúc 10:10 **không có nghĩa** client gửi ít request. Các request có thể chờ hoặc bị từ chối trước backend.
+This simulated data shows that Tomcat RPS dropping at 10:10 **does not mean** clients stopped sending requests. Requests may be queuing or rejected ahead of the backend.
 
-Tăng maxThreads từ 200 lên 400 có thể làm nhiều request hơn tranh database đang chậm. Hướng giải quyết nên tập trung query/DB/pool, giới hạn retry và admission trước, rồi đánh giá worker capacity sau.
+Increasing `maxThreads` from 200 to 400 could send even more requests contending on the slow database. Focus remediation on queries/DB/pools, limiting retries, and admission first, then evaluate worker capacity afterward.
 
-Khi điều tra cần xem deployment timeline, proxy logs, Tomcat metrics, JVM/GC, database và upstream API như một chuỗi sự kiện có mốc thời gian.
+During investigation, inspect the deployment timeline, proxy logs, Tomcat metrics, JVM/GC, database, and upstream APIs as a single time-aligned event sequence.
 
-## 37. Những hiểu lầm cần tránh
+## 37. Misconceptions to avoid
 
-**“10.000 connections cần 10.000 workers.”** Không đúng với NIO/keep-alive/WebSocket/HTTP2.
+**“10,000 connections require 10,000 workers.”** False with NIO/keep-alive/WebSocket/HTTP2.
 
-**“acceptCount là số HTTP requests chờ trong Java.”** Sai; đó là listen backlog được yêu cầu tại kernel.
+**“acceptCount is the number of HTTP requests waiting in Java.”** False; it is the requested listen backlog in the kernel.
 
-**“currentThreadCount bằng currentThreadsBusy.”** Sai; pool có thể giữ nhiều idle threads.
+**“currentThreadCount equals currentThreadsBusy.”** False; a pool can retain many idle threads.
 
-**“Connector maxThreads luôn là giới hạn hiệu dụng.”** Không chắc nếu có shared Executor hoặc thread model khác.
+**“Connector maxThreads is always the effective limit.”** Not necessarily if a shared Executor or different thread model is used.
 
-**“CPU thấp nghĩa là server khỏe.”** Sai khi threads bị block bởi DB, API hoặc lock.
+**“Low CPU means the server is healthy.”** False when threads are blocked on DB, APIs, or locks.
 
-**“RPS Tomcat giảm tức là người dùng ít gửi request.”** Không chắc; proxy/network có thể đang giữ request.
+**“Tomcat RPS dropped so users stopped sending requests.”** Not necessarily; proxies/networks may be queuing requests.
 
-**“Tăng queue size giúp tăng throughput.”** Không; queue dài tăng latency và memory, throughput phụ thuộc service capacity.
+**“Increasing queue size increases throughput.”** No; longer queues raise latency and memory usage, while throughput depends on service capacity.
 
-**“Mọi Tomcat đều có JMX queueSize.”** Sai; metric phụ thuộc Connector/Executor/version.
+**“Every Tomcat exposes JMX queueSize.”** False; metrics depend on Connector/Executor/version.
 
-**“Chỉ cần mở JMX public để monitor.”** Không; JMX có thể cấp quyền quản trị và phải được bảo vệ.
+**“Just expose JMX publicly to monitor.”** No; JMX can grant administrative privileges and must be protected.
 
-## 38. Checklist giám sát production
+## 38. Production monitoring checklist
 
-**Kiến trúc và cấu hình**
+**Architecture and configuration**
 
-- Biết đúng Tomcat/Java version, Connector protocol và loại Executor đang dùng.
-- Xác nhận effective maxThreads, maxConnections và acceptCount.
-- Phân biệt HTTP/1.1, HTTP/2, WebSocket, Servlet async và keep-alive.
-- Biết TLS termination point và reverse proxy connection pooling.
-- Tính limits theo từng instance và tổng cluster, kể cả rolling update.
+- Know exact Tomcat/Java versions, Connector protocol, and Executor type in use.
+- Confirm effective `maxThreads`, `maxConnections`, and `acceptCount`.
+- Distinguish HTTP/1.1, HTTP/2, WebSocket, Servlet async, and keep-alive traffic.
+- Know the TLS termination point and reverse proxy connection pooling.
+- Calculate limits per instance and across the cluster, including during rolling updates.
 
-**Thu thập**
+**Collection**
 
-- JMX ThreadPool/Executor: busy/current/max và queue nếu có.
-- GlobalRequestProcessor: requestCount, errorCount, processingTime, bytes.
-- Proxy: edge/upstream RPS, pending, connect/response latency và 502/503/504.
+- JMX ThreadPool/Executor: busy/current/max and queue if available.
+- GlobalRequestProcessor: `requestCount`, `errorCount`, `processingTime`, bytes.
+- Proxy: edge/upstream RPS, pending, connect/response latency, and 502/503/504.
 - OS: listen backlog, ListenDrops/Overflows, TCP states, FD limits.
-- JVM: CPU/throttling, heap, GC pause, RSS và process restart.
-- Dependency: JDBC wait/active, SQL/remote API latency, DB locks.
-- Xác minh tên metric, đơn vị, gauge/counter và reset/missing semantics.
+- JVM: CPU/throttling, heap, GC pauses, RSS, and process restarts.
+- Dependencies: JDBC wait/active, SQL/remote API latency, DB locks.
+- Verify metric names, units, gauge/counter types, and reset/missing semantics.
 
-**Vận hành**
+**Operations**
 
-- Có dashboard per-node và cluster aggregate, đặt giới hạn cạnh giá trị đo.
-- Alert theo user impact, latency/error và saturation kéo dài.
-- Không biến metric missing thành 0.
-- Có runbook cho accept backlog, Executor queue, thread blocking và DB pool.
-- Dùng JFR/thread dump có quyền và bảo vệ dữ liệu.
-- Load test trên staging theo ngân sách cho phép.
-- Canary và đo trước/sau khi thay Connector/Executor; chuẩn bị rollback.
-- Không công khai Tomcat Manager, JMX hoặc metrics endpoint nhạy cảm.
+- Maintain per-node and cluster aggregate dashboards, plotting limits beside measured values.
+- Alert on user impact, latency/errors, and sustained saturation.
+- Do not turn missing metrics into 0.
+- Maintain runbooks for accept backlog, Executor queue, thread blocking, and DB pool exhaustion.
+- Collect JFR/thread dumps only with authorization and protect the data.
+- Load test in staging within approved budgets.
+- Canary and measure before/after changing Connector/Executor settings; prepare rollbacks.
+- Never expose Tomcat Manager, JMX, or sensitive metrics endpoints publicly.
 
-## 39. Kết luận
+## 39. Conclusion
 
-Giám sát Apache Tomcat hiệu quả đòi hỏi tách rõ **kết nối TCP đang mở**, **worker threads đang bận** và **các hàng đợi nằm ở những tầng khác nhau**. `maxConnections`, `maxThreads` và `acceptCount` là ba ranh giới khác nhau; hiểu sai chúng có thể khiến một thay đổi cấu hình chuyển nghẽn sang tầng tiếp theo thay vì cải thiện hệ thống.
+Effective Apache Tomcat monitoring requires clearly separating **open TCP connections**, **busy worker threads**, and **queues sitting at different layers**. `maxConnections`, `maxThreads`, and `acceptCount` are three distinct boundaries; misunderstanding them can cause a configuration tweak to merely shift a bottleneck to the next layer instead of improving the system.
 
-Một dashboard đáng tin cậy phối hợp JMX ThreadPool/Executor và GlobalRequestProcessor với proxy metrics, kernel backlog, JVM CPU/GC, JDBC pool và latency từ client. Khi incident xảy ra, hãy hỏi “request đang chờ ở đâu?” trước khi hỏi “nên tăng tham số nào?”. **Mục tiêu của giám sát không chỉ là biết Tomcat gần giới hạn, mà là giải thích được nguyên nhân và lựa chọn biện pháp cải thiện throughput, tail latency và độ ổn định của ứng dụng Java trong production.**
+A reliable dashboard pairs JMX ThreadPool/Executor and GlobalRequestProcessor metrics with proxy metrics, kernel backlogs, JVM CPU/GC, JDBC pools, and client-side latency. When an incident happens, ask “where are requests waiting?” before asking “which parameter should we raise?”. **The goal of monitoring is not just knowing Tomcat is near a limit, but explaining why and choosing changes that genuinely improve throughput, tail latency, and stability of Java applications in production.**

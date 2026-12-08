@@ -1,39 +1,39 @@
-# Lưu trữ dài hạn và quy trình hủy dữ liệu theo chính sách
+# Long-Term Retention and Policy-Driven Data Deletion
 
-## 1. Vì sao “đã xóa khỏi ứng dụng” không có nghĩa dữ liệu đã hết tồn tại?
+## 1. Why “Deleted from the Application” Does Not Mean Data Is Gone
 
-Một nền tảng thương mại điện tử trên **Alibaba Cloud** có ứng dụng Spring Boot trên ECS/ACK, đơn hàng ở **ApsaraDB RDS**, file chứng từ ở **Object Storage Service (OSS)**, nhật ký xử lý tại **Simple Log Service (SLS)**, dữ liệu phân tích ở **MaxCompute/Hologres**, lịch sử sự kiện ở **Tablestore**, các pipeline chạy bằng **DataWorks** và bản sao lưu trong **Cloud Backup**. Một khách hàng yêu cầu xóa dữ liệu đã hết mục đích sử dụng. API ứng dụng xóa record khỏi RDS rồi trả `200 OK`; tuy nhiên:
+An e-commerce platform on **Alibaba Cloud** runs Spring Boot on ECS/ACK, orders in **ApsaraDB RDS**, invoice files in **Object Storage Service (OSS)**, logs in **Simple Log Service (SLS)**, analytics in **MaxCompute/Hologres**, event histories in **Tablestore**, pipelines in **DataWorks**, and backups in **Cloud Backup**. A customer requests deletion of data whose purpose has ended. The app API deletes the RDS row and returns `200 OK`; yet:
 
-- Object ảnh/chứng từ còn trong **OSS**, có thể tồn tại ở **previous versions** dù key hiện tại trả `404`.
-- File lưu trữ dài hạn đã được chuyển thành **Archive/Cold Archive**, và một số phiên bản đang được bảo vệ bằng **WORM retention**.
-- Hàng đã xóa trong RDS vẫn có thể xuất hiện trong **backup/PITR**, read replicas, CDC exports, audit logs hoặc data warehouse.
-- Bảng tổng hợp MaxCompute chứa dữ liệu đã được **denormalize**, Tablestore giữ events, Hologres phục vụ dashboard và Tair có cache.
-- **OSS cross-region replication (CRR)**, file sao lưu ngoại vi và dữ liệu trong vùng DR có chính sách xóa riêng.
-- Lệnh xóa một đối tượng hoặc bảng có thể chạy **bất đồng bộ**; bằng chứng cần phân biệt API accepted, dữ liệu không thể đọc, các phiên bản đã biến mất và bản sao lưu hết hạn.
+- Document/image objects remain in **OSS**, potentially inside **previous versions** even when the current key returns `404`.
+- Long-term files have transitioned to **Archive/Cold Archive**, and some versions sit locked under **WORM retention**.
+- Rows deleted from RDS still survive inside **backups/PITR**, read replicas, CDC exports, audit logs, or data warehouses.
+- MaxCompute summary tables hold **denormalized** copies, Tablestore keeps events, Hologres serves dashboards, and Tair caches profiles.
+- **OSS cross-region replication (CRR)**, off-site backups, and DR regions enforce separate deletion rules.
+- Object or table deletions execute **asynchronously**; evidence must distinguish API acceptance, unreadable state, purged versions, and expired backups.
 
-Ngược lại, một doanh nghiệp có **nghĩa vụ lưu giữ chứng từ** có thể vi phạm quy định nếu tự động xóa dữ liệu ngay sau khi user yêu cầu, trong lúc vẫn còn **legal hold, yêu cầu bảo toàn chứng cứ hoặc lịch lưu trữ bắt buộc**.
+Conversely, an enterprise carrying **mandatory record-keeping duties** can break regulations if it blindly wipes records immediately upon a user request while a **legal hold, evidence preservation mandate, or statutory retention schedule** still applies.
 
-Vì vậy **quản trị vòng đời dữ liệu** phải đồng thời giải quyết: *được giữ bao lâu, giữ ở đâu, ai truy cập, khi nào được xóa, ai phê duyệt, phải xóa những bản sao nào và chứng minh kết quả ra sao*.
+Therefore **data lifecycle governance** must answer simultaneously: *how long is it kept, where does it live, who accesses it, when can it be deleted, who approves, which copies must vanish, and how do we prove it?*
 
-Đây là bài của chương **Quản trị và di chuyển dữ liệu** trong module **CLOUD_PROVIDERS_ALIBABA**: học triển khai và vận hành hệ thống Alibaba Cloud từ tài khoản/RAM/VPC/ECS/OSS/RDS đến container, serverless, tích hợp sự kiện, quan sát an ninh và chi phí. Chủ đề này kết nối trực tiếp **lưu trữ dài hạn, di chuyển hot-to-cold, phục hồi và hủy dữ liệu theo chính sách**.
+This lesson belongs to the **Data Governance and Migration** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, covering building and operating Alibaba Cloud systems from accounts/RAM/VPC/ECS/OSS/RDS to containers, serverless, event integration, security observability, and cost. It ties together **long-term archival, hot-to-cold tiering, recovery, and policy-driven erasure**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **retention, archival, expiration, deletion, purge, cryptographic erasure, legal hold, backup expiry**.
-2. Tạo **data inventory** và **retention schedule** theo loại dữ liệu, mục đích, chủ sở hữu, Region, điều kiện xóa và chứng cứ.
-3. Thiết kế **OSS lifecycle rules** cho Standard → IA/Archive/Cold Archive/Deep Cold Archive → expiration, hiểu minimum billable duration, restore cost/RTO.
-4. Hiểu **OSS versioning**, delete markers, noncurrent versions, cross-region replication và cách chúng ảnh hưởng đến xác nhận xóa.
-5. Phân biệt **BucketWorm**, **ObjectWorm**, quyền xóa RAM và quy trình legal hold; không cố vượt qua retention lock.
-6. Phân tích vòng đời dữ liệu của **RDS backups/PITR**, **Cloud Backup vaults**, **MaxCompute lifecycle**, **Tablestore TTL** và các dữ liệu dẫn xuất.
-7. Thiết kế **end-to-end erasure workflow** có case ID, approval, hold check, discovery, execution, verification và evidence.
-8. Đặt lịch xóa/hủy an toàn mà không làm mất dữ liệu đang còn nghĩa vụ lưu giữ.
-9. Xây dựng kiểm thử sandbox, runbook, audit và **FinOps** cho lưu trữ dài hạn.
+1. Distinguish **retention, archival, expiration, deletion, purge, cryptographic erasure, legal hold, and backup expiry**.
+2. Build a **data inventory** and **retention schedule** specifying data class, purpose, owner, Region, deletion triggers, and proof.
+3. Design **OSS lifecycle rules** from Standard → IA/Archive/Cold Archive/Deep Cold Archive → expiration, accounting for minimum billable duration and restore cost/RTO.
+4. Understand **OSS versioning**, delete markers, noncurrent versions, cross-region replication, and how they impact deletion verification.
+5. Distinguish **BucketWorm**, **ObjectWorm**, RAM delete permissions, and legal hold procedures—never attempting to bypass retention locks.
+6. Analyze data lifecycles across **RDS backups/PITR**, **Cloud Backup vaults**, **MaxCompute lifecycles**, **Tablestore TTL**, and derived datasets.
+7. Architect an **end-to-end erasure workflow** featuring case IDs, approvals, hold gates, discovery, execution, verification, and evidence.
+8. Schedule safe deletion/purges without destroying data still subject to retention obligations.
+9. Design sandbox tests, runbooks, audits, and **FinOps** for long-term storage.
 
-**Phạm vi và giới hạn:** mọi số ngày trong ví dụ như 30/90/365/2.555 ngày đều **giả định để học**, không phải thời hạn pháp lý chung hay lời khuyên pháp lý cho một quốc gia/ngành cụ thể. Luật bảo vệ dữ liệu, lưu trữ hồ sơ, chứng từ kế toán, chứng cứ và quyền xóa thay đổi theo nơi hoạt động; **legal/privacy/compliance owner phải phê duyệt retention schedule**. Không thực hiện xóa dữ liệu thật, khóa KMS hay sửa WORM production chỉ để thực hành bài này.
+**Scope and boundaries:** day counts in examples such as 30/90/365/2,555 days are **illustrative for learning**, never universal legal mandates or legal advice for any jurisdiction/industry. Privacy, accounting retention, evidence preservation, and erasure rights vary by operating territory; **legal/privacy/compliance owners must approve every retention schedule**. Never delete real data, schedule real KMS key deletions, or alter production WORM locks solely for practice.
 
-## 2. Từ ngày tạo đến ngày hủy: vòng đời một tập dữ liệu
+## 2. From Creation to Destruction: A Dataset’s Lifecycle
 
 ~~~mermaid
 flowchart LR
@@ -48,65 +48,65 @@ flowchart LR
     VERIFY --> EVID["Record evidence + close case"]
 ~~~
 
-*Sơ đồ logic, không phải một OSS lifecycle rule duy nhất.* Hệ thống giao dịch, bản sao lưu, object storage và data warehouse có **điều kiện xóa, cách phục hồi và độ trễ riêng**.
+*Logical diagram, not a single OSS lifecycle rule.* Transactional DBs, backups, object storage, and data warehouses follow **distinct deletion mechanics, recovery semantics, and latencies**.
 
-| Thuật ngữ | Ý nghĩa | Điểm hay nhầm |
+| Term | Meaning | Common Misconception |
 | --- | --- | --- |
-| **Data retention** | Nghĩa vụ/chính sách giữ dữ liệu trong một khoảng thời gian | Không đồng nghĩa dữ liệu luôn ở storage class đắt nhất |
-| **Archival** | Chuyển sang trạng thái lưu trữ ít truy cập, tối ưu chi phí | Không phải xóa và không thay nghĩa vụ backup |
-| **Expiration** | Dữ liệu đạt điều kiện hết hạn theo policy | Chưa chắc đã bị hủy vật lý ngay lập tức |
-| **Logical delete / soft delete** | Ẩn hoặc đánh dấu record/object không còn sử dụng | Có thể khôi phục; không bằng purge |
-| **Delete marker** | Trong OSS versioning, một phiên bản đánh dấu key hiện tại đã bị xóa | Các noncurrent versions có thể vẫn tồn tại |
-| **Purge** | Xóa các phiên bản/bản sao trong phạm vi được phép theo hệ thống | Cần chứng cứ và có thể không hoàn tất tức thì |
-| **Cryptographic erasure** | Làm mất khả năng giải mã thông qua hủy khóa được quản lý | Không đồng nghĩa mọi bản mã ở nơi khác đã bị xóa |
-| **Legal hold** | Lệnh/quy trình bảo toàn dữ liệu, tạm dừng xóa theo yêu cầu hợp pháp | Không phải một bucket tag đơn giản thay quyền pháp lý |
-| **WORM** | Write Once, Read Many: chống sửa/xóa trong thời hạn đã khóa | Có thể cố ý xung đột yêu cầu xóa sớm |
-| **Data subject erasure** | Xử lý yêu cầu xóa dữ liệu cá nhân theo căn cứ pháp lý áp dụng | Phải xét ngoại lệ/bảo lưu và dữ liệu dẫn xuất |
-| **Backup expiry** | Bản backup hết thời gian giữ và bị dịch vụ dọn theo policy | Không phải delete ngay khi production row bị xóa |
-| **Evidence of deletion** | Log/status/manifest đối soát cho một case | `200 OK` của một API chưa đủ chứng minh toàn bộ |
+| **Data retention** | Obligation/policy keeping data for a defined period | Does not require keeping data on the costliest hot tier |
+| **Archival** | Moving cold data to low-access storage to optimize cost | Neither deletion nor a substitute for backups |
+| **Expiration** | Data meets policy conditions to expire | Bytes may not be physically purged instantaneously |
+| **Logical delete / soft delete** | Hides or flags records/objects inactive | Recoverable; does not equal a purge |
+| **Delete marker** | In OSS versioning, a marker making the current key return deleted | Noncurrent versions still remain |
+| **Purge** | Removing permitted versions/copies per system mechanics | Requires proof and may run asynchronously |
+| **Cryptographic erasure** | Destroying managed decryption keys to render ciphertext unreadable | Does not erase copies encrypted elsewhere |
+| **Legal hold** | Legal/governance directive halting deletion | Not just a bucket tag overriding legal authority |
+| **WORM** | Write Once, Read Many: blocks modification/deletion until lock expires | Intentionally conflicts with early deletion requests |
+| **Data subject erasure** | Fulfilling personal data deletion requests under applicable law | Must weigh statutory exceptions and derived copies |
+| **Backup expiry** | Backups aging out and purged by service policy | Does not happen immediately when a live DB row is deleted |
+| **Evidence of deletion** | Reconciled logs/statuses/manifests for a case | A single API `200 OK` does not prove full erasure |
 
-### 2.1. Ba loại “đã xóa” cần ghi trong báo cáo
+### 2.1. Three Types of “Deleted” to Report Explicitly
 
-**Loại A – Không còn ở đường truy cập nghiệp vụ:** API trả “not found”, query business không thấy; cache đã invalidated.
+**Category A – Absent from live business paths:** APIs return “not found,” business queries exclude it, caches are invalidated.
 
-**Loại B – Phiên bản/dữ liệu quản lý trực tiếp đã được purge:** OSS versions, warehouse rows/partitions, database tables và bản copy trực tiếp đã được xử lý theo target list.
+**Category B – Directly managed versions/copies purged:** OSS versions, warehouse rows/partitions, DB tables, and direct copies processed across the target manifest.
 
-**Loại C – Bản sao lưu/khả năng phục hồi đã hết hạn:** backups, snapshots, replicas, DR archives được xử lý hoặc đang chờ hết vòng retention theo service policy. Với nguồn immutable, báo cáo **pending until scheduled expiration** chứ không tự tuyên bố hoàn tất.
+**Category C – Backups/recovery snapshots expired:** backups, snapshots, replicas, and DR archives expired or awaiting scheduled service retention expiry. For immutable sources, report **pending until scheduled expiration** rather than claiming instant completion.
 
-Một workflow erasure tốt lưu **trạng thái theo từng lớp**, không dùng một cờ `isDeleted=true` cho mọi hệ thống.
+A sound erasure workflow records **per-layer state**, never collapsing everything into a single `isDeleted=true` flag.
 
-## 3. Thiết kế retention policy từ dữ liệu, không từ loại storage
+## 3. Design Retention Policies Around Data, Not Storage Tiers
 
-Trước khi chọn OSS Archive/Deep Cold, hãy trả lời:
+Before picking OSS Archive/Deep Cold, answer:
 
-- Dữ liệu là **gì** (hóa đơn, hồ sơ người dùng, raw clickstream, backup, event telemetry, audit logs)?
-- Ai là **data owner**, bên liên quan pháp lý và **system-of-record**?
-- Mục đích thu thập còn tồn tại hay đã kết thúc?
-- Nghĩa vụ lưu giữ tối thiểu/tối đa, theo **khu vực và loại dữ liệu**, có ngoại lệ?
-- Điều kiện **start clock**: ngày tạo, ngày giao dịch kết thúc, ngày hợp đồng kết thúc, thời điểm nhận yêu cầu xóa?
-- Có thể nén/ẩn danh/tổng hợp hay phải giữ nguyên bản gốc?
-- Khả năng truy xuất cần gì: realtime, vài phút, 1–12 giờ hay 12–48 giờ?
-- RPO/RTO, backup/DR và yêu cầu chứng cứ là gì?
-- Chứng cứ phải giữ bao lâu **sau khi dữ liệu gốc được xóa**?
+- **What** is the data (invoices, user profiles, raw clickstreams, backups, telemetry, audit logs)?
+- Who is the **data owner**, legal stakeholder, and **system of record**?
+- Is the collection purpose still active or finished?
+- What minimum/maximum retention duties apply by **region and data class**, including exceptions?
+- What **starts the clock**: creation date, order completion, contract end, or erasure request receipt?
+- Can data be aggregated/anonymized, or must raw originals stay intact?
+- What retrieval SLA is needed: real-time, minutes, 1–12 hours, or 12–48 hours?
+- What are RPO/RTO, backup/DR, and evidentiary needs?
+- How long must **deletion evidence** survive **after underlying data is erased**?
 
-### 3.1. Retention schedule minh họa
+### 3.1. Illustrative Retention Schedule
 
-| Data class | System of record & copies | Trigger bắt đầu tính | Hot/warm/archive (giả định) | Điều kiện xóa |
+| Data Class | System of Record & Copies | Clock Start Trigger | Hot/Warm/Archive (Hypothetical) | Deletion Trigger |
 | --- | --- | --- | --- | --- |
-| `order_records` | RDS primary/replica, MaxCompute marts, OSS exports, backups | Đơn hàng hoàn tất/hợp đồng kết thúc | RDS active, OSS archive khi ít truy cập | Hết thời hạn theo policy **và** không có hold |
-| `customer_profile` | RDS, Tair cache, search index, analytics | Tài khoản đóng hoặc yêu cầu hợp lệ | Active đến khi mục đích kết thúc | Erasure workflow theo căn cứ pháp lý/ngoại lệ |
-| `telemetry_raw` | Tablestore, OSS raw, DataWorks output | Event timestamp/ingestion timestamp | 30 ngày hot, 90 ngày warm, archive nếu cần | TTL/partition expiry theo policy |
-| `application_logs` | SLS, OSS export, backup | Event/ingestion date | Query window ngắn, archive có kiểm soát | Log retention, trừ security/legal hold |
-| `financial_evidence` | OSS WORM archive và registry | Ngày ký hoặc sự kiện pháp lý | Archive/Cold theo retrieval SLA | **Không xóa** trước retention lock hết và approval |
-| `database_backup` | RDS backup/PITR, Cloud Backup | Thời điểm tạo backup chain | Theo backup policy/RPO | Hết hạn chain, xác nhận restore còn đáp ứng RPO |
-| `deletion_evidence` | Audit system/SLS/OSS proof ledger | Case closed date | Ít truy cập; giữ tối thiểu cần thiết | Theo policy chứng cứ riêng, không lộ PII gốc |
+| `order_records` | Primary/replica RDS, MaxCompute marts, OSS exports, backups | Order finalized / contract ended | Active RDS; OSS archive when cold | Retention expired **and** zero holds |
+| `customer_profile` | RDS, Tair cache, search indexes, analytics | Account closure or valid request | Active until purpose ends | Erasure workflow subject to legal exceptions |
+| `telemetry_raw` | Tablestore, raw OSS, DataWorks outputs | Event/ingestion timestamp | 30d hot, 90d warm, archive if needed | TTL / partition expiry per policy |
+| `application_logs` | SLS, OSS exports, backups | Event/ingestion date | Short query window, controlled archive | Log retention unless security/legal hold |
+| `financial_evidence` | OSS WORM archive and registry | Signing date or legal event | Archive/Cold per retrieval SLA | **Never delete** before lock expiry and approval |
+| `database_backup` | RDS backup/PITR, Cloud Backup | Backup chain creation time | Per backup/RPO policy | Chain expiry once RPO remains satisfied |
+| `deletion_evidence` | Audit system / SLS / OSS proof ledger | Case closed date | Infrequent access; minimal fields | Separate evidence retention policy, zero raw PII |
 
-**Bảng này là ví dụ kiến trúc; không quy định số ngày bắt buộc.** Dùng một `policy_id` có version để tránh hai ứng dụng diễn giải cùng data class theo hai thời hạn khác nhau.
+**Architectural example only—numbers are non-binding.** Version every rule with a `policy_id` so two services never apply conflicting lifetimes to the same data class.
 
-### 3.2. Thông tin tối thiểu trong một retention policy record
+### 3.2. Minimum Fields in a Retention Policy Record
 
 ~~~yaml
-# Ví dụ cấu trúc policy của doanh nghiệp, KHÔNG phải định dạng API Alibaba.
+# Internal enterprise policy example; NOT an Alibaba API schema.
 policy_id: retention.orders.v3
 classification: confidential
 data_owner: commerce-data-owner
@@ -128,11 +128,11 @@ verification:
 evidence_retention_policy: deletion-evidence.v2
 ~~~
 
-Những trường này thuộc **policy registry nội bộ**; không được copy vào OSS Console như lifecycle configuration. Giá trị `365` chỉ để giảng giải logic. Lưu mọi thay đổi policy với **effective date, người duyệt, lý do, dữ liệu bị ảnh hưởng và rollback**.
+These belong in an **internal policy registry**; never paste this YAML into the OSS Console as a lifecycle configuration. `365` is purely pedagogical. Track every policy edit with **effective date, approver, rationale, impacted datasets, and rollback**.
 
-## 4. Data inventory: tìm đủ mọi bản sao mới có thể hủy đúng
+## 4. Data Inventory: Discovering Every Copy Before Deleting
 
-Một yêu cầu xóa theo `customer_id` có thể phải xử lý:
+A deletion request for `customer_id` may span:
 
 ~~~mermaid
 flowchart TB
@@ -146,73 +146,73 @@ flowchart TB
     ID --> AUDIT["Security/audit evidence: separate retention"]
 ~~~
 
-**Một system-of-record không phải toàn bộ data footprint.** Định kỳ xây data map qua **DataWorks Data Map/metadata/lineage**, OSS object tags/prefixes, RDS schemas, IAM/resource inventory, logs và data contracts; auto-lineage có thể thiếu API exports, dynamic SQL và shadow backups.
+**One system-of-record is never the whole footprint.** Periodically refresh data maps via **DataWorks Data Map/metadata/lineage**, OSS tags/prefixes, RDS schemas, IAM/resource inventories, logs, and data contracts—remember automated lineage misses ad-hoc API exports, dynamic SQL, and shadow backups.
 
-### 4.1. Mẫu inventory cho một dataset
+### 4.1. Sample Dataset Inventory Record
 
-| Trường | Ví dụ cần ghi |
+| Field | Example Entry |
 | --- | --- |
-| Dataset ID / owner | `orders.events.v2`, commerce-data |
+| Dataset ID / owner | `orders.events.v2`, `commerce-data` |
 | Classification | Confidential / personal / regulated |
 | Primary source | RDS MySQL project/instance/table |
-| Downstream | MaxCompute `dwd_orders`, Hologres dashboard, OSS export |
+| Downstream | MaxCompute `dwd_orders`, Hologres dashboard, OSS exports |
 | Auxiliary copies | Tair cache, read replicas, snapshots, DR OSS |
-| Matching identifier | Internal opaque ID; mapping được giữ bảo mật |
+| Matching identifier | Internal opaque ID (mapping stored securely) |
 | Retention policy version | `retention.orders.v3` |
 | Legal hold state | None / Pending review / Active + case ID |
 | Residency / transfer | Region, destinations, vendor contracts |
-| Archive/backup owner | Platform/DBA/Backup team |
+| Archive/backup owner | Platform / DBA / Backup team |
 | Deletion mechanism | Row delete, object-version purge, partition cleanup, backup expiry |
-| Verification method | Readback/probe + versions list + job proof |
+| Verification method | Readback/probe + version list + job proof |
 
-Đừng đặt `customer_email` hoặc số giấy tờ tùy thân thành OSS key hay **metric label** để dễ tìm; dùng opaque identifiers và lookup được cấp quyền.
+Never put `customer_email` or national IDs inside OSS object keys or **metric labels** for searchability; use opaque IDs with access-controlled lookups.
 
-### 4.2. Inventory phải bao gồm dữ liệu sinh ra ngoài pipeline chính
+### 4.2. Inventory Must Capture Off-Pipeline Copies
 
-Debug dumps, export tạm trên ECS, ZIP archive do analyst tải về, notebook outputs, DataWorks staging files, external BI extracts và file chuyển qua đối tác có thể không xuất hiện trong lineage tự động. Vì thế cần **asset ownership, export approval và chính sách đối tác**; không kết luận xóa đầy đủ chỉ bằng một SQL query trên RDS.
+Debug dumps, temporary ECS exports, analyst ZIP downloads, notebook outputs, DataWorks staging files, external BI extracts, and partner transfers rarely show up in automated lineage. Enforce **asset ownership, export approvals, and partner contracts**—never certify complete deletion from one RDS SQL `DELETE`.
 
-## 5. Chọn retention clock và tính mốc hết hạn
+## 5. Selecting the Retention Clock and Expiration Anchor
 
-**Thời điểm bắt đầu tính** khác nhau theo nghiệp vụ và tính năng cloud:
+**Clock start triggers** differ across business domains and cloud features:
 
-| Dữ liệu/cơ chế | Clock thường dùng | Điều cần kiểm |
+| Data / Mechanism | Typical Clock | What to Verify |
 | --- | --- | --- |
-| Đơn hàng/hợp đồng | Ngày trạng thái hoàn tất/kết thúc | Ngày phát sinh nghĩa vụ bảo lưu |
-| Hồ sơ người dùng | Khi hết mục đích hoặc yêu cầu xóa đủ điều kiện | Hạn xử lý pháp lý, exceptions |
-| OSS object lifecycle | Tuổi theo **last modified time** hoặc date/rule đặc thù | Không đồng nghĩa business event date |
-| OSS noncurrent version | Tuổi kể từ khi version trở thành **noncurrent** | Khác thời điểm upload đầu tiên |
-| OSS BucketWorm | **Last modification time + retention period** theo docs | Không xóa trước `retain until` |
-| MaxCompute table lifecycle | **LastModifiedTime** của table/partition | Backfill/update làm refresh clock |
-| Tablestore Wide Column TTL | **Attribute version timestamp** | Không mặc định theo business event timestamp |
-| RDS/Cloud Backup retention | Ngày/chu kỳ backup và backup chain dependencies | Khi nào có thể purge phụ thuộc service policy |
+| Orders / contracts | Completion/termination timestamp | When statutory retention begins |
+| User profiles | Purpose end or verified erasure request | Legal turnaround limits and exceptions |
+| OSS object lifecycle | Age since **last modified time** or specific date rules | Differs from business event dates |
+| OSS noncurrent version | Age since becoming **noncurrent** | Differs from original upload timestamp |
+| OSS BucketWorm | **Last modification time + retention period** per docs | Blocked before `retain until` |
+| MaxCompute table lifecycle | Table/partition **`LastModifiedTime`** | Backfills/overwrites reset the clock |
+| Tablestore Wide Column TTL | **Attribute version timestamp** | Does not auto-match business event timestamps |
+| RDS/Cloud Backup retention | Backup age/cycle and chain dependencies | Actual purge waits on dependent backup chains |
 
-### 5.1. Ví dụ rủi ro sai clock
+### 5.1. Clock-Skew Risk Example
 
-Giả sử một đơn hàng tạo năm 2024, kết thúc hợp đồng năm 2026, nhưng dữ liệu được **import sang OSS năm 2027**. Một rule “xóa sau 365 ngày kể từ last modified” của OSS sẽ tính từ upload/copy năm 2027, không từ thời điểm kết thúc hợp đồng năm 2026. Nếu cần retention theo **business event**, dùng **expiry metadata/catalog, tag/prefix hoặc quy trình batch có kiểm soát** theo khả năng sản phẩm, và kiểm tra điều kiện xóa. Không coi tuổi object là đại diện mặc định cho tuổi nghiệp vụ.
+Suppose an order occurred in 2024 and the contract ended in 2026, yet records were **imported into OSS in 2027**. An OSS rule stating “expire 365 days after last modified” counts from the 2027 upload, not the 2026 contract end. When retention depends on **business event dates**, manage expiration via **metadata/catalogs, tags/prefixes, or controlled batch governance** and verify eligibility explicitly rather than relying blindly on object age.
 
-### 5.2. Timezone và ngày biên
+### 5.2. Timezones and Boundary Dates
 
-Dùng thời gian **UTC có offset** để ghi mốc chính sách và timestamps, thể hiện business timezone rõ ràng trong dashboard. OSS lifecycle chạy theo lịch của dịch vụ, không phải cron chính xác đến từng giây; MaxCompute reclaims theo quét định kỳ. Nếu deadline tuân thủ đo theo ngày luật định, cần thiết kế **buffer/monitoring** và xác nhận behavior từ docs hoặc hợp đồng dịch vụ, không tự hứa tự động xóa đúng 00:00:00.
+Store policy anchors and timestamps in **explicit UTC**, displaying local timezones cleanly in dashboards. OSS lifecycles run on service schedules rather than second-accurate crons; MaxCompute reclaims during periodic scans. Where statutory deadlines are measured strictly by calendar dates, build **buffers and monitoring** matching service docs/SLAs—never promise exact 00:00:00 physical deletion.
 
-## 6. OSS storage classes: lưu lâu hơn không có nghĩa rẻ hơn trong mọi trường hợp
+## 6. OSS Storage Classes: Longer Retention Is Not Always Cheaper on Every Tier
 
-**Object Storage Service (OSS)** có các lớp **Standard, Infrequent Access (IA), Archive, Cold Archive và Deep Cold Archive**. Mỗi lớp có **storage price, minimum billable object size, minimum storage duration, retrieval latency/fees và hỗ trợ Region/redundancy** khác nhau.
+**Object Storage Service (OSS)** provides **Standard, Infrequent Access (IA), Archive, Cold Archive, and Deep Cold Archive**, differing in **storage rates, minimum billable object sizes, minimum storage durations, retrieval latency/fees, and Region/redundancy support**.
 
-Theo tài liệu Alibaba Cloud **Storage classes** cập nhật tháng 09/2026:
+Per Alibaba Cloud **Storage classes** docs updated September 2026:
 
-| Storage class | Tần suất truy cập điển hình | Minimum storage duration để tính phí | Khả năng truy xuất |
+| Storage Class | Typical Access Pattern | Minimum Billable Storage Duration | Retrieval Behavior |
 | --- | --- | --- | --- |
-| **Standard** | Nhiều lần/tháng | Không có | Đọc trực tiếp, độ trễ thấp |
-| **Infrequent Access (IA)** | Ít hơn 1 lần/tháng | **30 ngày** | Đọc trực tiếp, có retrieval fees theo giá |
-| **Archive** | Ít hơn 1 lần/90 ngày | **60 ngày** | Hỗ trợ direct access hoặc restore tùy tính năng/chế độ |
-| **Cold Archive** | Hiếm, có thể ít hơn 1 lần/năm | **180 ngày** | Phải **restore trước khi đọc**; thông thường 1–12 giờ |
-| **Deep Cold Archive** | Gần như không đọc | **180 ngày** | Phải restore; có mức retrieval khoảng **12/48 giờ** |
+| **Standard** | Multiple times/month | None | Direct low-latency read |
+| **Infrequent Access (IA)** | Less than once/month | **30 days** | Direct read; retrieval fees apply |
+| **Archive** | Less than once/90 days | **60 days** | Direct access or restore depending on feature/mode |
+| **Cold Archive** | Rare, < once/year | **180 days** | Must **restore before reading**; typically 1–12 hours |
+| **Deep Cold Archive** | Almost never read | **180 days** | Must restore; retrieval options around **12/48 hours** |
 
-**Cần phân biệt minimum billable duration và retention policy.** Đối tượng ở Deep Cold Archive **không tự bắt buộc phải lưu 180 ngày vì luật**; nếu xóa/chuyển sớm hơn, có thể phải trả **early deletion charge** theo thời gian tối thiểu. Ngược lại, lưu 7 năm ở Standard hoàn toàn có thể phù hợp tính năng nhưng không tối ưu chi phí.
+**Distinguish minimum billable duration from legal retention.** Objects in Deep Cold Archive **are not legally forced to stay 180 days**; deleting or transitioning earlier simply triggers **early deletion charges** for the remaining minimum period. Conversely, storing 7-year archives on Standard works technically yet wastes budget.
 
-### 6.1. RTO có thể quan trọng hơn giá lưu trữ
+### 6.1. RTO Can Outweigh Storage Price
 
-Nếu dữ liệu đang được kiểm toán cần lấy trong vòng **4 giờ**, Deep Cold Archive có thể không đáp ứng retrieval SLA. Xếp storage class phải xét:
+If audited records must be produced within **4 hours**, Deep Cold Archive violates retrieval SLAs. Choose storage classes by total cost and SLA:
 
 \[
 \text{Total Cost of Ownership} =
@@ -221,19 +221,19 @@ Nếu dữ liệu đang được kiểm toán cần lấy trong vòng **4 giờ*
 \text{Operational overhead}.
 \]
 
-**Ví dụ giả định:** hai hồ sơ đều giữ 7 năm. Hồ sơ A bị truy xuất 2 lần/tuần nên IA/Archive có thể phát sinh phí retrieval lớn; hồ sơ B chỉ đọc lúc tranh chấp hiếm gặp nên Deep Cold Archive có thể kinh tế hơn nếu RTO cho phép.
+**Hypothetical example:** two 7-year records. Record A is retrieved twice weekly—IA/Archive retrieval fees skyrocket; Record B is read only during rare disputes—Deep Cold Archive wins if RTO permits.
 
-### 6.2. Object nhỏ và số lần gọi API
+### 6.2. Small Objects and API Call Overhead
 
-IA/Archive/Cold có **minimum billable object size** theo loại lớp/tùy chọn (tài liệu nhiều lớp ghi **64 KB**). Lưu hàng tỷ object log **vài trăm byte** thành từng object riêng có thể tốn phí nhiều hơn gộp batch files đã có manifest/index. Khi gộp:
+IA/Archive/Cold enforce **minimum billable object sizes** depending on class/option (docs cite **64 KB** across several classes). Storing billions of **hundred-byte** log objects individually costs far more than batching files with an index manifest. When batching:
 
-- Giữ metadata để truy xuất và **xóa chọn lọc** record theo policy; một record bị yêu cầu xóa không thể chỉ xóa riêng bytes nằm giữa file không có kiến trúc rewrite.
-- Tách tập dữ liệu theo **retention class** và **legal hold state** để tránh cả một object lớn bị giữ chỉ vì một row cần bảo lưu.
-- Ghi checksum/manifest và kiểm restore end-to-end, không chỉ xác nhận upload thành công.
+- Maintain metadata to locate and **selectively purge** records per policy; deleting a single record inside a packed object requires a controlled rewrite pipeline.
+- Partition batches by **retention class** and **legal hold state** so one held row never locks an entire multi-tenant archive.
+- Verify checksums/manifests and end-to-end restores rather than trusting upload `200 OK` alone.
 
-## 7. OSS Lifecycle: tự động chuyển lớp và xóa theo điều kiện
+## 7. OSS Lifecycle: Automated Tiering and Conditional Expiration
 
-**Lifecycle rule** là metadata cấp bucket, với scope có thể dùng **Prefix, Tag, ObjectSize** theo feature và một hoặc nhiều actions như **Transition** hoặc **Expiration**. Tài liệu OSS cập nhật **21/10/2026** nêu cấu hình có thể mất **tới 24 giờ để được nạp**, và chạy theo lịch định kỳ của hệ thống, không phải cron realtime.
+A **lifecycle rule** is bucket-level metadata scoped by **Prefix, Tag, or ObjectSize** (as supported) executing **Transition** or **Expiration** actions. OSS docs updated **2026-10-21** note rule updates can take **up to 24 hours to take effect** and run asynchronously on system schedules, not real-time crons.
 
 ~~~mermaid
 flowchart LR
@@ -245,24 +245,24 @@ flowchart LR
     EX -->|No| HOLD["Retained / protected"]
 ~~~
 
-**Con số 30/90/365 chỉ minh họa.** Điều kiện transition, đặc biệt từ/đến Archive/Cold Archive, phải theo **allowed transition paths** và minimum durations của product. Không định nghĩa các rule xung đột rồi đoán engine sẽ “đi theo thứ tự” như code.
+**30/90/365 are illustrative numbers.** Transitions—especially into/out of Archive/Cold Archive—must obey **allowed transition paths** and minimum storage durations. Never write overlapping rules assuming sequential code-like execution.
 
-### 7.1. Phạm vi rule
+### 7.1. Rule Scopes
 
-| Bộ lọc | Ví dụ | Rủi ro |
+| Filter | Example | Risk |
 | --- | --- | --- |
-| **Prefix** | `logs/app-a/` | Một prefix sai như `logs/` có thể ảnh hưởng mọi app |
-| **Tag** | `retention-class=short` | Tags phải được gắn đầy đủ và đáng tin |
-| **Object size** | Chỉ object lớn hơn ngưỡng theo hỗ trợ | Không bao gồm tất cả records như dự tính |
-| **Last-modified age** | Move ở 30 ngày, expire ở 365 ngày | Không trùng business event date |
-| **Noncurrent-version age** | Delete old versions sau N ngày noncurrent | Không tính từ current object date |
+| **Prefix** | `logs/app-a/` | Overbroad prefix like `logs/` sweeps in all apps |
+| **Tag** | `retention-class=short` | Requires consistent, trustworthy tagging |
+| **Object size** | Objects above supported threshold | Smaller objects silently skipped |
+| **Last-modified age** | Transition at 30d, expire at 365d | Diverges from business event dates |
+| **Noncurrent-version age** | Delete old versions N days after becoming noncurrent | Counts from replacement/delete, not original upload |
 
-OSS lifecycle **không hỗ trợ wildcard/suffix/regular expression** trong prefix filter. `logs/*.csv` không có nghĩa match mọi CSV dưới `logs/`; thực tế chỉ match prefix literal theo cấu hình.
+OSS lifecycle prefix filters **do not support wildcards, suffixes, or regexes**. `logs/*.csv` does not match all CSVs under `logs/`—it matches the literal prefix string configured.
 
-### 7.2. Mẫu thiết kế rule do đội vận hành xét duyệt
+### 7.2. Operator-Reviewed Rule Design Example
 
 ~~~yaml
-# PSEUDOCODE mô tả desired state, KHÔNG phải OSS API payload.
+# PSEUDOCODE describing desired state; NOT an OSS API payload.
 rule_id: archive-observability-logs-v2
 bucket: app-logs-sandbox
 enabled: true
@@ -289,27 +289,27 @@ guardrails:
   bucket_versioning_state: explicit
 ~~~
 
-**Tài liệu này không đưa một lệnh thực thi để xóa dữ liệu**. Trước khi chuyển biểu diễn trên thành cấu hình OSS, kiểm versioning, WORM, tag/prefix scope, overlaps, pending multipart uploads và danh sách objects thực tế bằng công cụ/SDK của phiên bản đang dùng.
+**This guide provides no live deletion commands.** Before translating desired state into OSS configs, inspect versioning, WORM locks, tag/prefix scopes, overlaps, pending multipart uploads, and live object listings using your version’s SDK/CLI.
 
-### 7.3. Rule overlap và hành vi ưu tiên
+### 7.3. Rule Overlaps and Priority Behavior
 
-Nếu một rule cho phép **Transition** và một rule khác **Expiration** cùng áp dụng vào object khi đến hạn, OSS có quy tắc priority; tài liệu nêu **deletion có thể ưu tiên transition** trong một số trường hợp. Thiết kế rule nên có scope **không chồng lấn ngoài ý muốn**, policy lint trước deploy và thử với objects giả trong sandbox.
+When one rule triggers **Transition** and another triggers **Expiration** concurrently, OSS applies priority rules—docs note **deletion can take precedence over transition** in specific cases. Design **non-overlapping scopes**, lint policies pre-deploy, and test with synthetic objects in sandboxes.
 
-### 7.4. Không dùng lifecycle như hệ thống phản hồi yêu cầu xóa tức thì
+### 7.4. Never Treat Lifecycle Rules as Immediate Erasure Fulfillment
 
-Lifecycle chạy **bất đồng bộ**, phù hợp bulk archival/expiration theo tuổi object. Một privacy erasure request đòi xử lý một user cụ thể có thể cần **work item + identifier lookup + explicit deletion workflow**, không thể chỉ tag object rồi hứa xóa đúng phút ngay lập tức.
+Lifecycles execute **asynchronously** for bulk age-based tiering/expiry. User privacy erasure requests need **tracked work items, identifier discovery, and explicit deletion workflows**—never tag an object and promise immediate deletion within minutes.
 
-## 8. OSS versioning: delete marker không phải permanent deletion
+## 8. OSS Versioning: A Delete Marker Is Not Permanent Deletion
 
-Bucket OSS có ba trạng thái versioning: **Disabled, Enabled, Suspended**. Khi đã bật versioning, bạn có thể **suspend** nhưng không trở về trạng thái **Disabled** như trước.
+OSS buckets have three versioning states: **Disabled, Enabled, Suspended**. Once enabled, you can **suspend** versioning, yet never revert to **Disabled**.
 
-| Versioning | Overwrite | Xóa key không chỉ định version ID |
+| Versioning | Overwrite Behavior | Deleting Key Without `versionId` |
 | --- | --- | --- |
-| **Disabled** | Thay object hiện tại; không giữ version cũ qua cơ chế versioning | Xóa object hiện tại theo semantics không-versioned |
-| **Enabled** | Tạo version mới, giữ versions cũ | Tạo **delete marker**; noncurrent versions vẫn tồn tại |
-| **Suspended** | Có semantics `null version` riêng và versions lịch sử còn được giữ | Có thể tạo/ghi đè delete marker có null version ID |
+| **Disabled** | Overwrites current object; no version history | Deletes current object directly |
+| **Enabled** | Creates new version, retains older versions | Inserts a **delete marker**; noncurrent versions remain |
+| **Suspended** | Distinct `null` version semantics; historical versions stay | Inserts/overwrites a delete marker with `null` version ID |
 
-Ví dụ:
+Example:
 
 ~~~text
 Bucket versioning=Enabled
@@ -327,110 +327,110 @@ GET invoices/2026/001.pdf → 404
 GET with authorized versionId may still fetch old version.
 ~~~
 
-**Vì vậy `HEAD 404` không chứng minh đã purge.** Phải có kiểm kê **ListObjectVersions**, xác định versions/delete markers và xử lý theo quyền/retention. Khi xóa **một noncurrent version cụ thể** với `versionId` trong môi trường được phép, hành động có thể **không đảo ngược được**.
+**Therefore `HEAD 404` never proves purge.** Enumerate **`ListObjectVersions`**, inspect all versions and delete markers, and purge per permissions/retention. Deleting a **specific noncurrent `versionId`** where permitted can be **irreversible**.
 
-### 8.1. Current expiration và noncurrent expiration
+### 8.1. Current Expiration vs. Noncurrent Expiration
 
-Trong bucket versioning enabled, lifecycle **current expiration** thường tạo **delete marker**, đẩy current object thành noncurrent; không phải permanent deletion của bytes. **NoncurrentVersionExpiration** mới là cơ chế lifecycle để hủy các phiên bản cũ theo tuổi noncurrent, nếu không bị WORM giữ.
+In versioning-enabled buckets, lifecycle **current expiration** inserts a **delete marker**, pushing the current object to noncurrent—it does not purge bytes. **`NoncurrentVersionExpiration`** actually purges older versions after their noncurrent age, unless blocked by WORM.
 
-Để xây chính sách hủy đầy đủ:
+A complete purge policy needs:
 
-1. Có **current expiration** theo retention clock phù hợp.
-2. Có **previous/noncurrent expiration** với số ngày hợp lệ.
-3. Có quy định xử lý **expired delete markers** theo behavior của OSS, không xóa marker trước khi hiểu versions còn lại.
-4. Xem mọi phiên bản được bảo vệ bởi WORM; lifecycle không có quyền vượt retention.
-5. Đối chiếu object **tại destination replicas**, không chỉ source.
+1. **Current expiration** aligned with the retention clock.
+2. **Previous/noncurrent expiration** with appropriate days.
+3. Rules for **expired delete markers** per OSS behavior—never strip delete markers blindly while older versions remain.
+4. Respect for WORM protections; lifecycles cannot override locks.
+5. Verification across **destination replicas**, not only the source.
 
-### 8.2. Vô tình “khôi phục” dữ liệu khi xóa marker
+### 8.2. Accidentally “Resurrecting” Data by Deleting Markers
 
-Nếu phiên bản hiện tại là **delete marker** nhưng versions cũ vẫn ở dưới, **xóa marker** bằng version ID có thể khiến previous version trở thành current và làm object **hiển thị lại**. Điều này là rủi ro privacy/security đặc biệt nghiêm trọng. Runbook không được coi delete-marker cleanup là bước xóa chung cho mọi object.
+If the current version is a **delete marker** shielding older versions underneath, **deleting that marker by `versionId`** promotes the latest previous version back to current, **exposing old data again**. That is a severe privacy/security hazard. Runbooks must never treat delete-marker cleanup as generic housekeeping.
 
-### 8.3. Inventory storage versions trong chi phí
+### 8.3. Counting Storage Versions in Cost Models
 
-Mỗi object version có thể bị tính phí lưu trữ. Một file CSV 1 GB cập nhật hằng ngày trong bucket versioning enabled có thể tích lũy nhiều GB storage nếu không có noncurrent lifecycle; chi phí và risk surface tăng theo số versions.
+Every retained version incurs storage charges. Overwriting a 1 GB CSV daily in a versioning-enabled bucket without noncurrent expiration accumulates gigabytes rapidly, inflating both bills and exposure surface.
 
-## 9. WORM và khả năng hủy: phải có thứ tự chính sách
+## 9. WORM and Deletability: Enforce Policy Ordering
 
-OSS hỗ trợ **retention policy theo mô hình Write Once, Read Many** để bảo vệ hồ sơ không bị sửa/xóa trong thời hạn quy định.
+OSS provides **Write Once, Read Many (WORM) retention policies** protecting records from alteration or deletion during a locked window.
 
-### 9.1. BucketWorm – retention cấp bucket
+### 9.1. `BucketWorm` – Bucket-Level Retention
 
-Theo tài liệu cập nhật **08/10/2026**:
+Per documentation updated **2026-10-08**:
 
-- **BucketWorm** bảo vệ đối tượng trong bucket khỏi sửa/xóa trong retention period, kể cả bucket owner.
-- Tạo policy có cửa sổ trạng thái **InProgress 24 giờ** để xác nhận/lock. **Đã lock thì không rút ngắn/xóa policy**; có thể kéo dài theo điều kiện.
-- Policy có thể dùng **lifecycle transition để hạ storage class** trong khi dữ liệu vẫn immutable.
-- OSS versioning có thể bật hoặc tắt, **không được ở trạng thái suspended khi tạo policy** theo prerequisites; sau khi lock, thay đổi versioning state bị hạn chế.
-- Lifecycle **không được xóa protected object versions** khi retention còn hiệu lực; có thể nhận `409 FileImmutable` khi cố xóa/sửa.
-- **BucketWorm và ObjectWorm không thể cùng được bật trong cùng bucket**.
+- **`BucketWorm`** blocks modifying or deleting objects during the retention period, even by the bucket owner.
+- Creating a policy opens a **24-hour `InProgress` window** to confirm/lock. **Once locked, retention cannot be shortened or deleted** (only extended conditionally).
+- Policies can pair with **lifecycle transitions to lower storage classes** while keeping bytes immutable.
+- Bucket versioning may be Enabled or Disabled, yet **cannot be Suspended when creating a policy** per prerequisites; once locked, toggling versioning is restricted.
+- Lifecycles **cannot delete WORM-protected object versions** while active; deletion/overwrite attempts fail with `409 FileImmutable`.
+- **`BucketWorm` and `ObjectWorm` cannot be enabled on the same bucket**.
 
-### 9.2. ObjectWorm – retention theo object/version
+### 9.2. `ObjectWorm` – Object/Version-Level Retention
 
-Alibaba Cloud giới thiệu **ObjectWorm** cho cấp đối tượng, được tài liệu cập nhật 21/09/2026 mô tả **invitation-only** và hỗ trợ có điều kiện theo Region/feature availability. Có thể cấu hình thời hạn giữ riêng cho object/version thay vì áp đồng nhất toàn bucket. Hiện tài liệu mô tả **compliance mode**: protected object không thể bị xóa hoặc ghi đè, kể cả tài khoản root, trước retain-until.
+Alibaba Cloud provides **`ObjectWorm`** for per-object/version locks, documented (2026-09-21) as **invitation-only** with regional/feature restrictions. It lets objects/versions carry individual retention dates rather than one bucket-wide duration. Current docs describe **compliance mode**: protected objects cannot be deleted or overwritten—even by root—before `retain-until`.
 
-**Không giả định mọi OSS Region/account đã có ObjectWorm.** Khi cần retention khác nhau theo record mà chỉ có BucketWorm, có thể phải **tách buckets theo retention class** hoặc thiết kế placement riêng; không tìm cách bypass WORM.
+**Never assume every OSS Region/account has `ObjectWorm`.** When records require differing lifetimes and only `BucketWorm` is available, **split buckets by retention class** or separate storage domains—never attempt to bypass WORM.
 
-### 9.3. So sánh
+### 9.3. Comparison
 
-| Yêu cầu | OSS Lifecycle | Versioning | BucketWorm/ObjectWorm |
+| Requirement | OSS Lifecycle | Versioning | `BucketWorm` / `ObjectWorm` |
 | --- | --- | --- | --- |
-| Chuyển Standard → Archive | Có | Có thể kết hợp | Có thể chuyển khi retention cho phép |
-| Tự hết hạn/xóa object | Có theo rule | Phụ thuộc versions | **Bị chặn trước retain-until** |
-| Phục hồi object ghi đè/xóa nhầm | Không phải chức năng chính | Có thể qua previous version | Bảo vệ bất biến, không thay backup |
-| Bảo vệ chống admin xóa sớm | Không | Không bảo đảm | Có, khi WORM đã lock theo mode |
-| Retention mỗi object khác nhau | Theo filter/tag/rule scope | Theo version lifecycle rules | ObjectWorm nếu được hỗ trợ; BucketWorm chung |
-| Quy trình erasure sớm | Theo policy kỹ thuật | Cần purge versions | Có thể **không khả thi hợp lệ** trước hạn |
+| Transition Standard → Archive | Yes | Combinable | Allowed when retention permits |
+| Auto-expire / delete objects | Yes per rules | Depends on versions | **Blocked prior to `retain-until`** |
+| Recover overwritten/deleted objects | Not its primary purpose | Yes via previous versions | Immutability protection; not a backup |
+| Block early admin deletion | No | No guarantee | Yes once locked per mode |
+| Per-object retention periods | By filter/tag/rule scope | By version lifecycle rules | `ObjectWorm` if eligible; bucket-wide on `BucketWorm` |
+| Early erasure workflow | Per technical policy | Must purge versions | May be **legally/technically blocked** until expiry |
 
-### 9.4. Legal hold và WORM không đồng nhất
+### 9.4. Legal Hold vs. WORM
 
-**Legal hold** là quyết định pháp lý/quản trị: yêu cầu giữ dữ liệu để điều tra hoặc tuân thủ, có thể phát sinh **sau** khi dữ liệu đã có lịch xóa. WORM là cơ chế kỹ thuật không cho xóa/sửa trong thời hạn. Không dùng tag `legal_hold=false` do một service ghi là đủ để “gỡ” nghĩa vụ. Quy trình cần có **legal case registry**, authorization riêng và approval trước mọi thao tác hủy.
+A **legal hold** is a legal/governance directive suspending deletion for litigation or audits, often arising **after** scheduled expiry was set. WORM is the technical enforcement mechanism blocking deletion. Never let an application flag like `legal_hold=false` silently lift legal holds; maintain an audited **legal case registry**, dedicated authorization, and approvals before any purge.
 
-### 9.5. Trường hợp conflict không được “lách”
+### 9.5. Never “Work Around” Conflicts
 
-Khách hàng yêu cầu erasure hôm nay, object đang trong **locked WORM retention 7 năm**. Hệ thống không được cố tắt versioning, sửa clock, rotate key hoặc chuyển bucket để vượt retention. Phải:
+Suppose a customer requests erasure today while their invoice sits inside a **7-year locked WORM policy**. Systems must never try disabling versioning, spoofing clocks, deleting KMS keys, or migrating buckets to evade retention. Instead:
 
-1. Kiểm **căn cứ pháp lý/ngoại lệ và điều kiện giữ** với đội pháp chế.
-2. Giới hạn truy cập/tách dữ liệu khỏi serving nếu được phép.
-3. Ghi case **DEFERRED_RETENTION_LOCK** và `retain_until` do policy xác định.
-4. Theo dõi đến thời điểm hợp lệ, thực hiện deletion workflow được phê duyệt.
-5. Cung cấp phản hồi đúng thẩm quyền theo nghĩa vụ áp dụng, không hứa purge trước khi cơ chế cho phép.
+1. Verify **statutory exceptions and retention mandates** with Legal.
+2. Restrict serving/application visibility where permitted.
+3. Record case status **`DEFERRED_RETENTION_LOCK`** and policy-driven `retain_until`.
+4. Track until expiry, then execute the approved deletion workflow.
+5. Respond accurately within legal boundaries without promising impossible early purges.
 
-## 10. OSS replication, backup và bản sao nằm ở Region khác
+## 10. OSS Replication, Backups, and Cross-Region Copies
 
-**Same-Region Replication (SRR)** hoặc **Cross-Region Replication (CRR)** có thể tạo một object copy ở destination bucket. Data residency, ownership, access policy và encryption keys của destination phải được đưa vào data map. Không suy rằng đã xóa source thì mọi destination sẽ mất dữ liệu đúng cùng lúc.
+**Same-Region Replication (SRR)** or **Cross-Region Replication (CRR)** replicates objects into destination buckets. Include destination data residency, ownership, access policies, and encryption keys in your data map. Never assume deleting from the source removes destination replicas synchronously.
 
-### 10.1. Hành vi xóa phụ thuộc replication policy và versioning
+### 10.1. Deletion Replication Depends on Rules and Versioning
 
-Tài liệu OSS **Data replication FAQ** mô tả việc replicate deletion phụ thuộc:
+OSS **Data replication FAQ** notes deletion propagation depends on:
 
-- Source bucket bật **versioning** hay không.
-- Rule có replicate **additions/modifications** hay cả **deletions**.
-- Lệnh delete có chỉ định **versionId** hay không.
-- Destination có **WORM retention** hay policy chặn xóa không.
-- Trạng thái replication đang đồng bộ hay có **lag/error**.
+- Whether the source bucket has **versioning** enabled.
+- Whether the rule replicates **additions/modifications only** or **deletions** too.
+- Whether the delete specified a **`versionId`**.
+- Whether the destination enforces **WORM retention** or delete blocks.
+- Whether replication is caught up or facing **lag/errors**.
 
-| Tình huống | Điều phải kiểm chứng |
+| Scenario | What Must Be Verified |
 | --- | --- |
-| Unversioned source, chỉ replicate add/update | Xóa source **không nhất thiết** xóa destination |
-| Unversioned source, replicate deletions | Hành vi xóa destination theo rule; cần verify |
-| Versioned source, delete key không có versionId | Có thể replicate **delete marker** nhưng old versions còn |
-| Destination còn WORM lock | Deletion bị giữ, không được vượt retention |
-| Replication bị lag/tạm ngừng | Copy destination có thể tồn tại lâu hơn source |
-| Partner export ngoài tài khoản | Không được OSS replication policy quản lý |
+| Unversioned source, replicate adds/updates only | Deleting source **does not delete** destination |
+| Unversioned source, replicate deletions | Destination deletes per rule; verify via readback |
+| Versioned source, delete key without `versionId` | May replicate **delete marker** leaving old versions intact |
+| Destination holds active WORM lock | Deletion blocked; respect retention |
+| Replication lagging/paused | Destination copy outlives source |
+| External partner exports | Outside OSS replication control completely |
 
-**Erasure checklist phải liệt kê source và từng destination riêng.** Một rule copy object có thể không đồng bộ các thao tác xóa version theo đúng kỳ vọng; đọc docs theo cấu hình bucket đang có. Đo việc xóa từ destination listing/metadata và evidence của cùng `case_id`.
+**Erasure checklists must verify source and every destination independently.** Replication rules copying objects may not mirror version deletions as assumed; inspect live bucket docs/configs and verify destination listings under the same `case_id`.
 
-### 10.2. Không nhầm CRR với backup
+### 10.2. Never Confuse CRR with Backup
 
-Replication thường sao chép **thay đổi**: nếu nguồn bị hỏng, mã hóa độc hại hoặc xóa nhầm, sự cố có thể lan sang bản sao theo policy. Backup cần **point-in-time history/immutability/restore drill** và retention độc lập để đáp ứng RPO/RTO. Ngược lại, backup có thể kéo dài thời gian tồn tại của dữ liệu đã xóa theo yêu cầu; vì vậy lifecycle backup phải nằm trong retention schedule.
+Replication mirrors **mutations**: corruption, ransomware encryption, or accidental deletes can propagate per rule. Backups require **point-in-time history, immutability, restore drills**, and independent retention to satisfy RPO/RTO. Conversely, backups extend how long deleted data lingers—so include backup lifecycles in retention schedules.
 
-### 10.3. Audit log cho CRR
+### 10.3. CRR Auditing
 
-Theo dõi các chỉ dấu: replication enabled/disabled, rule filters, destination Region, completion status, backlog, KMS/permission errors, lifecycle tại destination và WORM restrictions. Việc tạo replica không nên được ghi là **data deletion**; dữ liệu tăng số bản sao phải được phản ánh vào inventory, residency review và phí transfer/storage.
+Track replication status, rule filters, target Regions, completion lag, KMS/permission errors, target lifecycles, and WORM constraints. Creating a replica is never **data deletion**—update inventories, residency reviews, and transfer/storage budgets accordingly.
 
-## 11. RDS: row deletion, snapshots, PITR và backup sau khi xóa instance
+## 11. RDS: Row Deletion, Snapshots, PITR, and Post-Release Backups
 
-**ApsaraDB RDS for MySQL/PostgreSQL** có dữ liệu hoạt động, read replicas, backup sets, logs dùng cho **Point-in-Time Recovery (PITR)** và có thể có cross-region backup. Khi một hàng bị xóa bằng SQL:
+**ApsaraDB RDS for MySQL/PostgreSQL** holds live tables, read replicas, backup sets, **Point-in-Time Recovery (PITR)** logs, and potential cross-region backups. Deleting a row via SQL:
 
 ~~~text
 DELETE FROM customer_profiles WHERE customer_id = ?;
@@ -442,80 +442,80 @@ COMMIT;
   ↓ downstream CDC, OSS exports, analytics require their own handling
 ~~~
 
-Lệnh là **minh họa dùng placeholder**; không chạy trên dữ liệu thật. SQL `DELETE` chỉ tác động các hàng khớp điều kiện trong một database và phải phù hợp FK, transactions, auditing và retention exceptions. Không có một `DELETE FROM` tự động đi xuyên mọi hệ thống dữ liệu Alibaba.
+This SQL is **illustrative with placeholders**—never run blindly on live data. `DELETE` removes matching rows in one database subject to FKs, transactions, audits, and retention exceptions. No single `DELETE FROM` sweeps across every Alibaba Cloud service.
 
-### 11.1. Backup retention của RDS MySQL
+### 11.1. RDS MySQL Backup Retention
 
-Theo tài liệu RDS MySQL **Full backup** cập nhật 2026:
+Per 2026 RDS MySQL **Full backup** docs:
 
-- Automatic full backups thường được bật sẵn, có minimum frequency/retention phụ thuộc engine, edition và disk type.
-- **Log backups** phục vụ PITR; retention của log có liên hệ với full backup retention.
-- Tăng retention có thể tăng backup storage fees; rút retention không đồng nghĩa bytes biến mất ngay nếu backup chain còn phụ thuộc.
-- Khả năng giữ backup lâu dài và tải backup về OSS/local cần tính phí, quyền và **bản sao mới** sinh ra.
+- Automatic full backups are typically enabled with minimum frequencies/retentions tied to engine, edition, and disk type.
+- **Log backups** power PITR; log retention ties closely to full backup retention.
+- Extending retention increases backup storage fees; shortening retention may not free bytes immediately while backup chains remain dependent.
+- Long-term backup retention or downloading backups to OSS/local creates **new billable copies** needing access governance.
 
-Không tự tắt backup để xóa sớm dữ liệu rồi làm hệ thống mất khả năng phục hồi. Thay vào đó định nghĩa **backup exception** trong erasure policy và đảm bảo backup bị cô lập/không dùng để phục vụ thông thường trong thời gian còn phải giữ.
+Never disable backups to expedite data erasure and leave production unrecoverable. Define a **backup exception** in erasure policies and keep backups isolated/non-serving until they expire naturally.
 
-### 11.2. Backup vẫn tồn tại sau khi release instance
+### 11.2. Backups Survive Instance Release
 
-Theo tài liệu **RDS MySQL Backup retention for released instances** cập nhật **28/10/2026**, một số **cloud-disk RDS MySQL instances** mua từ 01/02/2024 có default **Latest**: bản sao lưu cuối được giữ sau release, miễn phí 7 ngày đầu rồi tính phí. Có lựa chọn **Latest, All, Do Not Retain** với điều kiện sản phẩm.
+Per **RDS MySQL Backup retention for released instances** updated **2026-10-28**, qualifying **cloud-disk RDS MySQL instances** purchased since 2024-02-01 default to **`Latest`**: the final backup is retained post-release (first 7 days free, then billed). Options include **`Latest`, `All`, `Do Not Retain`** per product rules.
 
-**Hệ quả quản trị:** `Release instance` **không đủ chứng minh** dữ liệu và backup đã hết. Phải kiểm **Backups for Deleted Instances**, cross-region backups, downloaded backup files và policies đang áp dụng. Đổi thành **Do Not Retain** là thao tác phá hủy backup không thể phục hồi; cần owner/legal/DR approval, không làm chỉ để hết bill.
+**Governance impact:** `Release instance` **does not prove backups or data vanished**. Audit **Backups for Deleted Instances**, cross-region backups, downloaded files, and retention policies. Switching to **`Do Not Retain`** irreversibly destroys backups—require owner/legal/DR approval rather than flipping it solely to save money.
 
-### 11.3. Khi backup còn chứa dữ liệu đã xóa
+### 11.3. When Backups Still Hold Deleted Rows
 
-Một trường hợp hợp lý là production row đã bị xóa, nhưng backup point-in-time cũ còn chứa dữ liệu đó đến khi retention hết hạn. Quy trình nên:
+It is normal for active DB rows to be purged while older point-in-time backups retain them until expiration. Handle cleanly:
 
-1. Ngăn ứng dụng production truy cập bản ghi đã bị xóa (kể cả cache/search index).
-2. Ghi rằng **backup có thể chứa dữ liệu lịch sử** tới `backup_expiry_expected`.
-3. Giới hạn backup restore permissions, encryption và auditing; chỉ dùng backup để phục hồi khi được phê duyệt.
-4. Khi **restore backup**, bắt buộc có **deletion replay ledger/tombstone registry** để loại bỏ dữ liệu đã xóa hợp lệ trước khi đưa hệ thống trở lại phục vụ.
-5. Khi backup hết hạn/chain được xóa bởi dịch vụ, đối soát theo backup policy và trạng thái hiển thị; không tuyên bố physical overwrite proof không có nguồn.
+1. Prevent live apps from surfacing deleted records (including caches/search indexes).
+2. Document **backups hold historical data** until `backup_expiry_expected`.
+3. Restrict backup restore permissions, enforce encryption/auditing, and permit restores strictly under change approval.
+4. On any **backup restore**, enforce a mandatory **deletion replay ledger / tombstone registry** re-applying lawful deletions before opening traffic.
+5. When backups age out per service policy, verify via policy/console status rather than fabricating physical overwrite claims.
 
-**Backup không cần được sửa tay để xóa một row** nếu dịch vụ không hỗ trợ chỉnh sửa granular; phải có policy giải thích thời gian lưu giữ, security controls và exception theo luật áp dụng.
+**Backups do not require surgical row editing** when the service lacks granular backup mutation; document retention windows, security isolation, and legal exceptions clearly.
 
-### 11.4. Tránh “rút backup retention về 1 ngày” trên production
+### 11.4. Avoid “Dropping Production Backup Retention to 1 Day”
 
-Rút retention có thể loại bỏ khả năng PITR cần thiết và vi phạm RPO, nghĩa vụ chứng cứ hoặc chống ransomware. Khi có xung đột giữa yêu cầu privacy và backup retention, cần **legal/privacy + DBA/SRE** quyết định chính sách, không để một API erasure tự thay cấu hình backup chung cho toàn database.
+Slashing backup retention cripples PITR, violates RPO, breaks evidence rules, and weakens ransomware recovery. Resolve conflicts between privacy deletion and backup retention jointly across **Legal/Privacy + DBA/SRE**—never let an erasure API alter global DB backup retention.
 
-## 12. Cloud Backup vaults, immutable backups và backup chains
+## 12. Cloud Backup Vaults, Immutable Backups, and Backup Chains
 
-**Cloud Backup** có backup vaults lưu dữ liệu của nhiều workload như ECS/file systems/databases (tùy plan). Vòng đời của một vault **không giống** OSS object lifecycle:
+**Cloud Backup** stores protected copies across workloads (ECS, file systems, databases) in vaults whose lifecycles **differ from** OSS lifecycles:
 
-| Thành phần | Điều khiển chính | Lưu ý |
+| Component | Primary Control | Caveat |
 | --- | --- | --- |
-| Backup plan | Lịch sao lưu và policy retention | Mọi protected source có thể có plan riêng |
-| Backup vault | Tập backup sets và access controls | Vault có thể có immutable feature |
-| Archive plan | Chuyển/sao lưu dữ liệu tới kho archive | Retention có thể được cố định khi tạo |
-| Backup chain | Full + incremental/log backups phụ thuộc | Không được xóa một bản gốc làm hỏng các restore points khác |
-| Immutable backup | WORM-like protection trong thời gian retention | Không thể xóa/sửa trước hạn theo cấu hình |
-| Restore workflow | Rehydrate/restore dữ liệu | Cần erasure replay trước production cutover |
+| Backup plan | Schedule and retention policy | Each protected source can carry distinct plans |
+| Backup vault | Backup sets and access controls | Vaults may enforce immutability |
+| Archive plan | Moves/copies backups to archive tiers | Retention may lock upon creation |
+| Backup chain | Dependent full + incremental/log sets | Cannot delete base backups without breaking restore points |
+| Immutable backup | WORM-like lock during retention | Cannot be deleted/edited early even by admins |
+| Restore workflow | Rehydrates/restores data | Needs deletion replay pre-cutover |
 
-Tài liệu **Manage backup vaults** và **Immutable backup** của Alibaba Cloud nêu khi bật immutable backup cho vault hỗ trợ, **không thể tắt lại**, và backup vẫn không bị xóa/sửa trong retention dù tài khoản có quyền. Một số database backup vault giữ **cả backup chain** đến khi phần phụ thuộc cuối hết hạn, làm storage chưa giảm ngay ở mốc kỳ vọng của riêng một file.
+Alibaba Cloud’s **Manage backup vaults** and **Immutable backup** docs state once immutable backup is enabled on an eligible vault, **it cannot be turned off**, blocking early modification/deletion regardless of account privileges. Some DB backup vaults retain an **entire backup chain** until the final dependent point expires, delaying storage drops.
 
-### 12.1. Khi nào được xóa một backup vault?
+### 12.1. When Can a Backup Vault Be Deleted?
 
-Chỉ sau khi:
+Only after:
 
-- Không còn **retention requirement/legal hold** trên các backup sets.
-- Recovery objectives đã được chuyển sang kho khác và restore drill xác nhận.
-- Các backup chains không còn cần cho PITR.
-- Chủ dữ liệu, platform/DR và security phê duyệt.
-- Đã đo cost và hậu quả của thao tác không thể đảo ngược.
+- Zero **retention duties or legal holds** cover any backup sets inside.
+- Recovery objectives moved cleanly elsewhere with verified restore drills.
+- Backup chains are no longer needed for PITR.
+- Data owners, platform/DR, and security approve.
+- Costs and irreversible blast radius are confirmed.
 
-Không tự xem xóa vault là bước phụ của việc xóa một user record; **blast radius** có thể ảnh hưởng hàng nghìn khách hàng và toàn bộ hệ thống.
+Never treat vault deletion as a side step of erasing one user record; its **blast radius** spans thousands of customers and entire systems.
 
-## 13. MaxCompute: lifecycle theo LastModifiedTime, không theo ngày trong partition
+## 13. MaxCompute: Lifecycle Follows `LastModifiedTime`, Not Partition Date
 
-**MaxCompute** có thuộc tính **LIFECYCLE** ở cấp bảng, dùng để reclaim table/partition sau thời gian không được thay đổi. Theo tài liệu **MaxCompute Lifecycle** cập nhật tháng 09/2026:
+**MaxCompute** supports table-level **`LIFECYCLE`** to reclaim inactive tables/partitions. Per **MaxCompute Lifecycle** docs updated September 2026:
 
-- **Non-partitioned table:** hết lifecycle sau khi `LastModifiedTime` quá hạn có thể bị reclaim cả bảng.
-- **Partitioned table:** lifecycle áp dụng **riêng theo LastModifiedTime của mỗi partition**, nhưng cấu hình **ở cấp table**, không cấp từng partition.
-- Không tự reclaim nếu không cấu hình lifecycle; engine quét định kỳ và deletion có thể không xảy ra ngay đúng phút hết hạn.
-- **Việc backfill/upsert/overwrite partition sẽ cập nhật LastModifiedTime**, có thể kéo dài retention theo lifecycle kỹ thuật.
-- Task scheduling dependency trong DataWorks **không ngăn MaxCompute reclaim** khi partition hết lifecycle.
+- **Non-partitioned table:** reclaimed once `LastModifiedTime` exceeds lifecycle.
+- **Partitioned table:** lifecycle evaluates **each partition’s `LastModifiedTime` independently**, yet the setting lives **at the table level**, not per partition.
+- Without `LIFECYCLE`, tables do not auto-reclaim; periodic scans mean expiry isn't exact to the minute.
+- **Backfills, upserts, and partition overwrites reset `LastModifiedTime`**, unintentionally extending retention.
+- DataWorks scheduling dependencies **do not stop MaxCompute from reclaiming** expired partitions.
 
 ~~~sql
--- MẪU DDL trên MaxCompute sandbox; không chạy nếu chưa có change approval.
+-- SANDBOX MaxCompute DDL example; never run without change approval.
 CREATE TABLE IF NOT EXISTS ods_events_retention_lab (
     event_id STRING,
     event_type STRING
@@ -524,90 +524,90 @@ PARTITIONED BY (ds STRING)
 LIFECYCLE 90;
 ~~~
 
-Với ví dụ trên, `LIFECYCLE 90` nghĩa là **90 ngày kể từ lần sửa cuối của mỗi partition**, **không nhất thiết** xóa dữ liệu có business date cũ hơn 90 ngày. Nếu job backfill ghi lại `ds=20240101` hôm nay, clock của partition đó có thể được reset.
+Here `LIFECYCLE 90` means **90 days since each partition’s last modification**, **not** deleting data whose business date exceeds 90 days. Backfilling `ds=20240101` today resets that partition’s clock.
 
-### 13.1. Đừng đồng nhất `ds` với LastModifiedTime
+### 13.1. Never Equate `ds` with `LastModifiedTime`
 
-| Partition | Ngày dữ liệu | Ngày sửa cuối | Chính sách “giữ 90 ngày từ sự kiện” | Lifecycle 90 theo LastModifiedTime |
+| Partition | Business Data Date | Last Modified Date | Policy: “Keep 90 Days from Event” | `LIFECYCLE 90` by `LastModifiedTime` |
 | --- | --- | --- | --- | --- |
-| `ds=20260101` | 01/01/2026 | 01/01/2026 | Hết hạn khoảng tháng 4/2026 | Có thể reclaim sau 90 ngày idle |
-| `ds=20260101` | 01/01/2026 | 01/11/2026 do backfill | Hết hạn theo business data từ lâu | Có thể được giữ thêm 90 ngày kể từ 01/11 |
+| `ds=20260101` | 2026-01-01 | 2026-01-01 | Expires around April 2026 | Reclaimed after 90 idle days |
+| `ds=20260101` | 2026-01-01 | 2026-11-01 (backfill) | Business data long expired | Retained another 90 days from Nov 1 |
 
-Nếu policy yêu cầu **hard retention based on event date**, cần **data governance job dùng business partition + hold registry** và evidence, hoặc thiết kế table partitioning/data contracts phù hợp. Không chỉ cấu hình `LIFECYCLE` rồi tuyên bố đáp ứng thời hạn pháp lý.
+If policies require **hard retention anchored on event date**, build **governance jobs filtering by business partitions + hold registries** with audit proof, or design time-partitioned tables/data contracts accordingly—never set `LIFECYCLE` alone and declare legal compliance.
 
-### 13.2. DataWorks Data Map và ownership
+### 13.2. DataWorks Data Map and Ownership
 
-**DataWorks Data Map** giúp catalog metadata/lineage, hỗ trợ tìm downstream uses của MaxCompute/Hologres/Tablestore theo các connector/edition. Nhưng lineage không tự xóa dữ liệu; nó là **đầu vào discovery**, không phải một erasure engine. Khi xóa partition, cần xem DataWorks DAG/backfill có thể **tạo lại** partition đó ngay ngày hôm sau không.
+**DataWorks Data Map** catalogs metadata/lineage across MaxCompute/Hologres/Tablestore per connector/edition. Yet lineage is **discovery input, not an erasure engine**. Before dropping partitions, verify DataWorks DAGs/backfills won't **re-populate** that partition tomorrow.
 
-### 13.3. MaxCompute recycle/recovery windows
+### 13.3. MaxCompute Recycle/Recovery Windows
 
-Tài liệu **Manage table lifecycle** nêu dữ liệu reclaim có thể nằm trong **recycle bin** một thời gian mặc định trước khi xóa vĩnh viễn (tài liệu hiện nêu một ngày trong điều kiện mô tả). Hãy ghi rõ giai đoạn **logical reclaimed → recovery available → permanently expired**, không tuyên bố `DROP PARTITION` tức thì làm sạch mọi bản sao nội bộ.
+**Manage table lifecycle** docs note reclaimed data can sit in a **recycle bin** for a default recovery period before permanent purge (docs cite one day in standard scenarios). Log **logical reclaimed → recovery available → permanently expired**, never claiming `DROP PARTITION` instantaneously destroys internal copies.
 
-## 14. Tablestore TTL và maxVersions: hết hạn không phải đồng hồ xóa tức thì
+## 14. Tablestore TTL and `maxVersions`: Expiration Is Not Instant Physical Purge
 
-Trong **Tablestore Wide Column**, TTL là thuộc tính của bảng; dữ liệu version trong mỗi **attribute column** có timestamp phiên bản (millisecond từ epoch), và **TTL được tính dựa trên version timestamp**.
+In **Tablestore Wide Column**, TTL is a table attribute; every **attribute column version** carries a millisecond epoch timestamp, and **TTL counts from that version timestamp**.
 
-Theo tài liệu **Data versions and TTL** cập nhật tháng 05/2026:
+Per **Data versions and TTL** docs updated May 2026:
 
-- `TTL = -1` nghĩa là giữ vô thời hạn, khác với thiếu policy ở mức nghiệp vụ.
-- TTL có đơn vị **giây**, giá trị hợp lệ thường **>= 86.400 giây** (một ngày) hoặc `-1`.
-- Dữ liệu hết TTL có thể trở thành **không đọc được**, rồi được hệ thống **xóa bất đồng bộ**; không phải bằng chứng physical purge tức thì.
-- `maxVersions` quản lý số versions còn giữ mỗi attribute; giảm giá trị có thể làm versions cũ unreadable trong khi hệ thống đang xóa bất đồng bộ.
-- **Secondary/search indexes có điều kiện TTL/maxVersions riêng**; phải kiểm index lifecycle để tránh dữ liệu dẫn xuất còn tồn tại hoặc job fail.
+- `TTL = -1` retains data indefinitely (distinct from lacking a business retention policy).
+- TTL uses **seconds**, typically **`>= 86,400` seconds** (1 day) or `-1`.
+- Expired data turns **unreadable**, then is **deleted asynchronously** by GC—expiry is not instant physical erasure proof.
+- `maxVersions` caps retained versions per attribute; lowering it renders older versions unreadable while async deletion catches up.
+- **Secondary/search indexes carry separate TTL/`maxVersions` behaviors**; verify index lifecycles so derived copies don't linger or fail writes.
 
-### 14.1. Example policy logic
+### 14.1. Example Policy Logic
 
 ~~~text
 Wide Column table: telemetry_raw
-  TTL = 30 * 86400 seconds  (ví dụ kỹ thuật)
+  TTL = 30 * 86400 seconds  (technical example)
   maxVersions = 1
   data owner-approved retention = 30 business days
 
-Nguy cơ:
-  row được ghi hôm nay với custom version timestamp 60 ngày trước
-  → version có thể đã quá TTL ngay lúc ghi;
-  phải kiểm max version offset và thời điểm gán version.
+Risk:
+  a row written today with a custom version timestamp 60 days in the past
+  → version is already past TTL upon write;
+  check max version offset and version-timestamp assignment rules.
 ~~~
 
-Nếu nguồn gửi **event timestamp do thiết bị tự khai báo**, cần kiểm clock skew; không cho client tự ý backdate version để bypass retention/integrity policy. Khi business event retention khác với TTL version timestamp, xử lý bằng time buckets/bảng/exports riêng và chính sách cleanup kiểm soát.
+When clients send **device-reported event timestamps**, guard against clock skew and block clients from backdating versions to bypass retention/integrity rules. When business retention differs from version-timestamp TTL, isolate via time-bucketed tables/exports and controlled cleanup jobs.
 
-### 14.2. Local indexes, GSI và Search Index
+### 14.2. Local Indexes, GSI, and Search Indexes
 
-Không lấy việc `GetRow` trả null làm bằng chứng tất cả indexes đã hết bản ghi. Với Global Secondary Index/Search Index, cập nhật dữ liệu có thể bất đồng bộ. Erasure workflow phải **kiểm index status/refresh**, retention settings và mọi output vật lý theo service APIs.
+A null `GetRow` does not prove all indexes are empty. Global Secondary Indexes and Search Indexes update asynchronously. Erasure workflows must **inspect index status/refresh state**, retention rules, and physical outputs via service APIs.
 
-## 15. SLS, NAS, ECS và các bản sao ít được chú ý
+## 15. SLS, NAS, ECS, and Easily Overlooked Copies
 
 ### 15.1. Simple Log Service (SLS)
 
-**SLS Logstore** có chính sách lưu giữ theo số ngày hoặc permanent retention/tiered storage theo cấu hình. Tài liệu **How do I delete logs?** cập nhật 16/06/2026 nêu SLS **không hỗ trợ xóa trực tiếp từng log record**; log bị xóa tự động sau khi quá Logstore retention period. Thay đổi retention của cả Logstore có thể tác động **toàn bộ tenant/service logs** và có tính phá hủy.
+**SLS Logstores** enforce day-based retention or permanent/tiered storage. **How do I delete logs?** (updated 2026-06-16) explicitly states SLS **does not support deleting individual log records directly**; logs expire automatically once past the Logstore retention period. Changing a Logstore’s retention impacts **all tenants/services in that Logstore** destructively.
 
-**Thiết kế đúng từ đầu:**
+**Clean design upfront:**
 
-- Không đưa PII, passwords, tokens, signed URLs vào logs.
-- Chia **Logstores theo data class và retention schedule** khi cần khác hạn.
-- Dùng redaction/masking trước ingest.
-- Nếu cần xóa một customer cụ thể, kiểm quy trình legal/privacy và giới hạn hệ thống; không rút retention của toàn Logstore một cách vội vàng.
-- Nếu logs đã export sang OSS/MaxCompute, xử lý copies đó riêng.
+- Keep PII, passwords, tokens, and signed URLs out of logs.
+- Split **Logstores by data class and retention schedule** when lifetimes differ.
+- Redact/mask before ingestion.
+- When individual erasure arises, align with legal/privacy teams within system limits—never slash retention across a shared Logstore impulsively.
+- Handle logs already exported to OSS/MaxCompute separately.
 
 ### 15.2. File Storage NAS
 
-NAS phục vụ shared filesystem cho ECS/ACK/FC; xóa file, snapshot và backup là các lớp riêng. Với NAS có lifecycle/archival features ở edition được hỗ trợ, cần kiểm điều kiện mount/retrieve/billing trước khi di chuyển file. Một inode bị xóa ở mount path không tự chứng minh **Cloud Backup hoặc OSS archive copy** đã bị hủy.
+NAS provides shared filesystems for ECS/ACK/FC; file deletion, snapshots, and backups are distinct layers. On NAS editions supporting lifecycle/archival tiers, verify mount, retrieval, and billing rules beforehand. Unlinking an inode in a mounted directory never deletes **Cloud Backup or OSS archive copies**.
 
-### 15.3. ECS system/data disks và snapshots
+### 15.3. ECS System/Data Disks and Snapshots
 
-Disk cleanup trong VM như `rm` hoặc `DELETE` ở application database không xóa ECS snapshots đã được tạo. Khi thay disk/instance, cần có **snapshot retention**, backup ownership, cloud disk encryption, IAM controls và asset release checklist. Không hướng dẫn secure erase bằng cách ghi đè hàng loạt blocks trên managed cloud storage vì có thể không có ngữ nghĩa như disk vật lý và gây hại tài nguyên.
+Running `rm` inside a VM or `DELETE` inside a guest DB leaves existing **ECS snapshots** untouched. When replacing disks/instances, enforce **snapshot retention**, backup ownership, disk encryption, IAM controls, and asset release checklists. Never advise block-overwriting “secure erase” tools on virtualized cloud storage, which lack physical block semantics and waste IOPS.
 
-### 15.4. Tair/Redis và caches
+### 15.4. Tair/Redis and Caches
 
-TTL trên cache chỉ quyết định thời hạn key còn được phục vụ; không thay data retention ở system-of-record. Khi xóa customer record, phải invalidated các cache/search/CDN copies có thể phục vụ thông tin, đồng thời kiểm backing snapshots/persistence nếu loại cache được cấu hình backup.
+Cache TTL controls serving freshness only—never system-of-record retention. On customer deletion, invalidate caches, search indexes, and CDN edge copies, and check persistence/snapshots if backups are enabled on the cache.
 
-### 15.5. DataWorks staging và ETL exports
+### 15.5. DataWorks Staging and ETL Exports
 
-DataWorks tasks có thể xuất data tạm vào OSS, MaxCompute temp tables, Hologres staging, log output hoặc external export. Retention policy phải bao gồm cả **intermediate artifacts** và job replay outputs. Không cho backfill job tái tạo dữ liệu đã bị xóa từ một snapshot nguồn cũ.
+DataWorks jobs spill intermediate files into OSS, MaxCompute temp tables, Hologres staging, job logs, and external exports. Retention policies must sweep **intermediate artifacts** and replay outputs—never let backfill jobs resurrect deleted users from stale snapshots.
 
-## 16. Quy trình xử lý yêu cầu xóa dữ liệu: từ yêu cầu đến bằng chứng
+## 16. Processing Data Deletion Requests: From Intake to Proof
 
-Một hệ thống hủy dữ liệu production nên có **quy trình kiểm soát**, không chỉ gọi API `DeleteObject`/SQL `DELETE`.
+Production data deletion requires a **governed workflow**, not bare `DeleteObject` or `DELETE` calls.
 
 ~~~mermaid
 flowchart TB
@@ -624,20 +624,20 @@ flowchart TB
     HOLD --> EVID
 ~~~
 
-### 16.1. Tám giai đoạn
+### 16.1. Eight Stages
 
-| Giai đoạn | Đầu ra | Nguyên tắc |
+| Stage | Output | Principle |
 | --- | --- | --- |
-| **1. Intake** | Case ID, identity verification, requested scope | Không xóa theo một email chưa xác minh |
-| **2. Classification** | Policy/version và data categories | Tách dữ liệu được xóa và dữ liệu phải giữ |
-| **3. Discovery** | Manifest các storage locations và dependencies | Không bỏ qua previous versions, CRR, snapshots |
-| **4. Hold/eligibility** | Quyết định `eligible`, `blocked`, `pending` theo hệ thống | Legal/privacy owner phê duyệt |
-| **5. Approval** | Change ticket, reviewers, planned window | Phân quyền người phê duyệt và người thực thi |
-| **6. Execution** | Per-target request ID, status và timestamp | Idempotent, retry bounded, không xóa rộng |
-| **7. Verification** | Query/list assertions, count, backup expiry plan | Phân biệt logical vs physical/backup |
-| **8. Closeout** | Evidence ledger và trạng thái cuối | Có thể **partially deferred**, không giả Completed |
+| **1. Intake** | Case ID, identity verification, requested scope | Never delete from an unverified email |
+| **2. Classification** | Policy/version and data categories | Separate erasable data from mandatory-retention records |
+| **3. Discovery** | Manifest of storage locations and dependencies | Never overlook previous versions, CRR, or snapshots |
+| **4. Hold/eligibility** | Per-system verdict: `eligible`, `blocked`, `pending` | Legal/privacy owner signs off |
+| **5. Approval** | Change ticket, reviewers, execution window | Separate approver from executor |
+| **6. Execution** | Per-target request ID, status, timestamp | Idempotent, bounded retries, tightly scoped |
+| **7. Verification** | Query/list readbacks, counts, backup expiry schedule | Distinguish logical vs. physical/backup state |
+| **8. Closeout** | Evidence ledger and final state | Report **partially deferred** honestly—never fake Completed |
 
-### 16.2. Trạng thái case rõ ràng
+### 16.2. Explicit Case States
 
 ~~~text
 RECEIVED
@@ -651,39 +651,39 @@ RECEIVED
       ↳ DEFERRED_LEGAL_HOLD
       ↳ DEFERRED_WORM_RETENTION
       ↳ PARTIAL_FAILURE_RETRYABLE
-  → VERIFIED_COMPLETE (nếu mọi điều kiện đã đạt)
-  → CLOSED_WITH_DOCUMENTED_EXCEPTIONS (nếu pháp chế cho phép)
+  → VERIFIED_COMPLETE (when all conditions are met)
+  → CLOSED_WITH_DOCUMENTED_EXCEPTIONS (if legally permitted)
 ~~~
 
-**`CLOSED_WITH_DOCUMENTED_EXCEPTIONS` không tương đương “đã xóa mọi bản sao”**; báo cáo phải hiển thị dữ liệu loại nào còn giữ, lý do và thời điểm giải quyết tiếp theo.
+**`CLOSED_WITH_DOCUMENTED_EXCEPTIONS` does not mean “all copies wiped”**; reports must clearly detail what remains, why, and when it resolves.
 
-## 17. Xung đột giữa yêu cầu xóa và nghĩa vụ lưu giữ: decision table
+## 17. Conflicts Between Deletion Requests and Retention Duties: Decision Table
 
-| Tình huống | Có xóa ngay không? | Phản ứng |
+| Scenario | Delete Immediately? | Action |
 | --- | --- | --- |
-| Record hết retention, không hold, không dependency | Có thể sau approval | Xóa có phạm vi, verify |
-| Customer request hợp lệ nhưng hóa đơn phải giữ theo luật | Chưa chắc | Tách data không cần giữ, hạn chế truy cập dữ liệu còn bảo lưu |
-| Active litigation/incident legal hold | Không trong scope hold | Freeze, log case, chờ quyết định hợp lệ |
-| BucketWorm đã lock còn hạn | OSS chặn xóa | Ghi pending và retain-until, không bypass |
-| Backup chứa dữ liệu cũ, vẫn trong backup retention | Không thể tùy ý chỉnh backup granular | Cô lập, ghi expiry, restore replay |
-| SLS Logstore chứa nhiều users, không có per-record deletion | Không tùy ý rút retention toàn Logstore | Chặn ingest nhạy cảm, xử lý theo policy/limitations |
-| Data đã đưa cho đối tác thứ ba | Cần phối hợp | Gửi downstream deletion notice theo hợp đồng, lấy acknowledgement |
-| Dữ liệu thực sự đã được ẩn danh không thể tái định danh | Cần xác minh định nghĩa và rủi ro | Có thể xử lý như tập aggregate theo policy được duyệt |
-| Không xác minh được người yêu cầu | Không | Verify identity, chống unauthorized data destruction |
+| Retention expired, zero holds, zero dependencies | Yes after approval | Scoped delete + verify |
+| Valid customer request yet invoices legally retained | Not all records | Separate non-retained data; lock down access to retained invoices |
+| Active litigation/incident legal hold | Not inside hold scope | Freeze, log case, await formal release |
+| Active locked `BucketWorm` | Blocked by OSS | Log pending + `retain-until`; never bypass |
+| Backups still inside retention hold old row | No surgical backup edits | Isolate, track expiry, enforce restore replay |
+| Multi-user SLS Logstore lacks per-record delete | Never slash global Logstore TTL | Prevent sensitive ingest; manage per policy/limits |
+| Data shared with third-party partner | Coordinate externally | Issue contractual deletion notice and capture acknowledgement |
+| Truly anonymized aggregates | Verify definition and residual risk | May retain as approved aggregate data |
+| Requester identity unverified | No | Verify identity to block unauthorized destruction |
 
-Không tự viện dẫn cụ thể một điều luật để khẳng định mọi loại dữ liệu **phải giữ bảy năm** hoặc **phải xóa trong 24 giờ**; quyết định tùy nơi hoạt động, tính chất hồ sơ và yêu cầu pháp lý. Data retention register phải được pháp chế cập nhật khi luật đổi.
+Never invent universal rules like “everything stays 7 years” or “delete within 24 hours”; obligations depend on jurisdiction, record class, and statutes. Legal must maintain the retention register as laws evolve.
 
-### 17.1. Data minimization là giải pháp trước khi tranh luận về xóa
+### 17.1. Data Minimization Beats Arguing Over Deletion Later
 
-Với báo cáo doanh thu, có thể không cần lưu `customer_name`, số điện thoại và địa chỉ. Loại bỏ PII **trước khi** đồng bộ vào DWS/ADS giúp giảm số hệ thống phải xóa về sau. Tokenization/aggregation cần đánh giá **rủi ro tái định danh**; hash không salt của email chưa chắc là ẩn danh.
+Revenue reports rarely need `customer_name`, phone numbers, and street addresses. Stripping PII **before** syncing to DWS/ADS shrinks the erasure footprint dramatically. Assess **re-identification risk** on tokenization/aggregation—unsalted email hashes rarely qualify as anonymous.
 
-### 17.2. Legal hold có scope theo record chứ không nên cả tổ chức
+### 17.2. Scope Legal Holds per Record, Not Org-Wide
 
-Nếu vụ kiện chỉ liên quan 20 chứng từ, phải giữ đúng tập chứng từ được định danh; không đặt toàn bộ bucket chung vào WORM vô thời hạn trừ khi nghĩa vụ bắt buộc. **Bucket layout theo retention domain** giúp tránh áp retention lock quá rộng lên dữ liệu đáng lẽ đã hết hạn.
+If litigation covers 20 invoices, hold those exact 20 records—never lock an entire shared bucket under indefinite WORM unless required. **Organize buckets by retention domain** so locks never freeze unrelated expiring data.
 
-## 18. Deletion manifest: xác định chính xác cái gì sẽ bị ảnh hưởng
+## 18. Deletion Manifest: Defining Exact Impact
 
-Tạo manifest có **case ID, target IDs, policy version, data subject IDs ở dạng mã hóa/opaque, environment, Region và expected verification method**. Ví dụ:
+Generate manifests specifying **case ID, target IDs, policy version, opaque subject IDs, environment, Region, and expected verification methods**. Example:
 
 ~~~json
 {
@@ -726,46 +726,46 @@ Tạo manifest có **case ID, target IDs, policy version, data subject IDs ở d
 }
 ~~~
 
-**Đây là ví dụ manifest riêng của công ty, không phải OSS/RDS API.** `approved: false` và `dryRun: true` ngăn nhầm dữ liệu minh họa thành lệnh thực thi. `expectedRows` không đủ để cho phép xóa: phải xác minh **matching business key + tenant ownership + legal hold**.
+**Internal company manifest example, not an OSS/RDS API.** `approved: false` and `dryRun: true` prevent treating samples as live execution commands. `expectedRows` alone never authorizes deletion—verify **matching business key + tenant ownership + zero legal holds**.
 
-### 18.1. Bản ghi từng target
+### 18.1. Per-Target Audit Fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `case_id` | Liên kết mọi hành động cùng yêu cầu |
-| `target_id` | Định danh không trùng của một hệ thống/bản sao |
+| `case_id` | Links all actions under one request |
+| `target_id` | Unique identifier of one system/copy |
 | `resource_arn/name` | OSS bucket, RDS instance, MaxCompute table, backup vault |
-| `policy_version` | Quyết định retention tại thời điểm xử lý |
-| `hold_state` | Active/none/unknown |
-| `expected_impact` | Rows/objects/versions/partitions dự kiến |
-| `executor_identity` | RAM role/service identity thực hiện |
+| `policy_version` | Governing retention rule at execution |
+| `hold_state` | Active / none / unknown |
+| `expected_impact` | Forecast rows/objects/versions/partitions |
+| `executor_identity` | Executing RAM role/service identity |
 | `request_id` | Cloud API request ID, job ID |
-| `started_at/completed_at` | Thời gian UTC |
+| `started_at/completed_at` | UTC timestamps |
 | `verification` | Query/list/consistency/backup expiry evidence |
-| `outcome` | Deleted/pending/blocked/failed và lý do |
+| `outcome` | Deleted/pending/blocked/failed with rationale |
 
-Ghi **IDs tối thiểu** vào evidence; không chép nguyên object content, SQL payload hoặc dữ liệu PII gốc vào ticket/logs.
+Log **minimal IDs**—never copy object contents, SQL literals, or raw PII into tickets/logs.
 
-## 19. Cơ chế duyệt hai lớp trước thao tác hủy
+## 19. Dual-Layer Approval Before Destruction
 
 **Separation of duties**:
 
-- **Request validator:** xác minh yêu cầu và phạm vi đúng data subject.
-- **Data owner:** xác nhận dữ liệu có thể xóa mà không phá ràng buộc nghiệp vụ.
-- **Legal/privacy owner:** kiểm retention, legal hold và ngoại lệ.
-- **Platform executor:** chạy approved manifest bằng IAM role giới hạn.
-- **Independent verifier:** kiểm kết quả theo read-only evidence.
-- **Auditor:** xem evidence/số liệu nhưng không có quyền xóa.
+- **Request validator:** confirms requester identity and data-subject scope.
+- **Data owner:** confirms deletion will not break business integrity.
+- **Legal/privacy owner:** checks retention duties, legal holds, and exceptions.
+- **Platform executor:** runs the approved manifest under a tightly scoped IAM role.
+- **Independent verifier:** validates outcomes via read-only evidence.
+- **Auditor:** inspects evidence/metrics without deletion privileges.
 
-### 19.1. Không cấp quyền hủy toàn hệ thống cho pipeline thông thường
+### 19.1. Never Grant Fleet-Wide Deletion to Routine Pipelines
 
-Một FC job chỉ được xóa object của prefix `tmp/approved-sandbox/` không cần `oss:DeleteObjectVersion` trên toàn bucket production. Với RDS, một app role bình thường không nên có quyền `DROP DATABASE`; với backup/KMS, **delete vault/key** là hành động khác hẳn xóa một row. Dùng custom RAM policies scoped resource, SCP/Control Policy và approvals theo mô hình tổ chức.
+An FC job purging `tmp/approved-sandbox/` does not need `oss:DeleteObjectVersion` on all production buckets. Normal RDS app roles never need `DROP DATABASE`; deleting a backup vault or KMS key is fundamentally different from deleting one customer row. Enforce resource-scoped custom RAM policies, SCPs/Control Policies, and approval tiers.
 
-### 19.2. Retention/hold gate ở đầu và sát lúc thực thi
+### 19.2. Check Holds Both at Planning and Right Before Execution
 
-Vì legal hold có thể được bật sau khi case được review, kiểm `hold_state` **hai lần**: lúc lập kế hoạch và ngay trước khi thực thi. Nếu policy thay đổi, manifest phải được **revalidated/reapproved**; không chạy một manifest cũ đã nằm trong queue nhiều tuần.
+Legal holds can arrive after review. Check `hold_state` **twice**: during planning and immediately before execution. If policy changed in between, **revalidate and re-approve** the manifest—never execute stale queued manifests weeks later.
 
-## 20. Một deletion orchestrator có idempotency và bounded retries
+## 20. Idempotent Deletion Orchestrator with Bounded Retries
 
 ~~~mermaid
 sequenceDiagram
@@ -789,7 +789,7 @@ sequenceDiagram
     ORCH-->>REQ: Complete/Partial/Pending retention
 ~~~
 
-### 20.1. Pseudocode an toàn, không gọi cloud API
+### 20.1. Safe Pseudocode (No Live Cloud Calls)
 
 ~~~text
 function planAndMaybeExecute(case):
@@ -805,7 +805,7 @@ function planAndMaybeExecute(case):
 
     persistImmutablePlan(manifest)
     if case.dryRun:
-        return manifest // Không xóa gì.
+        return manifest // Deletes nothing.
 
     assert manifest.dualApprovalValidAtExecutionTime
     for target in manifest:
@@ -820,82 +820,82 @@ function planAndMaybeExecute(case):
     return summarizeRealOutcomesWithoutClaimingUnsupportedPurge()
 ~~~
 
-**Điểm thiết kế:** các handler phải coi “record đã không tồn tại” là trạng thái có thể **idempotent success** nếu target đúng và đã xác minh; không retry `AccessDenied`, legal hold/WORM `FileImmutable` hoặc sai account như transient timeout. Có **dead-letter/exception queue** cho partial failures; không gắn `case=COMPLETED` nếu còn pending bản sao cần xóa.
+**Design points:** handlers treat “already absent” as **idempotent success** once target scope is verified; never retry `AccessDenied`, WORM `FileImmutable`, or wrong-account errors as transient timeouts. Route partial failures to a **dead-letter/exception queue**, and never set `case=COMPLETED` while pending copies remain.
 
-### 20.2. Không dùng một global retry queue vô hạn
+### 20.2. Avoid Unbounded Global Retry Queues
 
-Khi OSS/RDS có sự cố, hàng nghìn erasure requests có thể cùng retry. Giới hạn concurrency theo service/Region, exponential backoff với jitter, retry budget và deadline; gửi alert khi quá hạn xử lý. Những thao tác xóa theo bucket/prefix cần **dry-run count threshold** và approval mới khi impact vượt dự toán.
+During OSS/RDS outages, thousands of queued erasures retrying together can cause storms. Cap concurrency per service/Region, enforce jittered exponential backoff, retry budgets, and deadlines, and alert on SLA breaches. Prefix/bucket deletions require **dry-run count caps** triggering fresh approval if real impact exceeds estimates.
 
-## 21. Verification: kiểm đúng trạng thái, không dựa vào một response
+## 21. Verification: Inspect True State Rather Than One API Response
 
-| Tầng | Cách kiểm | Giới hạn |
+| Layer | Verification Method | Limitation |
 | --- | --- | --- |
-| RDS active row | Query theo exact opaque ID, kiểm primary + read replica lag | Backup có thể còn chứa row |
-| Tair cache | Lookup key/refresh path, bảo đảm invalidation | Cache backup/persistence có retention riêng |
-| OSS unversioned | HEAD/GET/List với permissions hợp lệ | Cần xét CRR/exports |
-| OSS versioned | ListObjectVersions, current+previous+markers | WORM/lag; GET 404 không đủ |
-| OSS CRR destination | Listing/metadata tại từng destination bucket | Replication policy và lag |
-| MaxCompute/Hologres | Row count/partition checksum, downstream view | Materialized data có thể regenerate |
-| Tablestore | GetRow + index consistency after delay | TTL async, index lag |
-| SLS | Logstore retention policy/status | Không chứng minh từng log đã xóa ngay |
-| Backup | Retention schedule + vault/backup sets + audit | Service có thể giữ chain đến hết hạn |
-| External export | Vendor acknowledgement + contractual evidence | Không có quyền kiểm kỹ thuật trực tiếp |
+| RDS active row | Query exact opaque ID across primary + check replica lag | Backups still hold row |
+| Tair cache | Key lookup / refresh path confirming invalidation | Persistence/backups carry separate retention |
+| OSS unversioned | Authorized `HEAD`/`GET`/`List` | Must still check CRR/exports |
+| OSS versioned | `ListObjectVersions` (current + previous + markers) | WORM/lag; `GET 404` is insufficient |
+| OSS CRR destination | Listing/metadata in every target bucket | Replication rules and lag |
+| MaxCompute/Hologres | Row count / partition checksums, downstream views | Materialized outputs can regenerate |
+| Tablestore | `GetRow` + index checks after delay | Async TTL, index lag |
+| SLS | Logstore retention policy/status | Cannot prove individual record purged immediately |
+| Backups | Retention schedule + vault/backup sets + audits | Chains stay intact until final point expires |
+| External exports | Vendor acknowledgements + contractual proof | Lack direct technical query access |
 
-### 21.1. Verification phải kiểm điều kiện đủ
+### 21.1. Verification Must Prove Sufficiency
 
-Một OSS versioned object:
+On a versioned OSS object:
 
 ~~~text
-HEAD key → 404                    (chỉ kiểm đường current)
-ListObjectVersions(key) → v001    (vẫn còn data)
+HEAD key → 404                    (checks current view only)
+ListObjectVersions(key) → v001    (data still exists)
 Erasure case status → PARTIAL / PENDING
 
-Sau khi đủ điều kiện hợp lệ và xử lý versions:
+After meeting valid prerequisites and purging versions:
 ListObjectVersions(key) → no retained data versions
-Kiểm destination/backup scope → theo từng nơi
+Check destination/backup scope → per location
 Erasure case status → verified based on recorded scope
 ~~~
 
-**Không nói “zero copies anywhere”** nếu cloud provider không cung cấp chứng cứ về mọi bản sao nội bộ, backup snapshots hoặc các bản xuất bên ngoài. Báo cáo dùng ngôn ngữ có giới hạn: “đã xác minh không còn object versions trong các buckets được liệt kê”, “backup dự kiến hết hạn ngày X”, “vendor đang chờ xác nhận”.
+**Never claim “zero copies anywhere”** when cloud providers do not expose every internal physical block, backup snapshot, or external partner copy. Use accurate bounded statements: “verified zero object versions remain in listed buckets,” “backups scheduled to expire on date X,” “awaiting vendor confirmation.”
 
-### 21.2. Evidence ledger cần chống sửa nhưng không chứa nội dung gốc
+### 21.2. Tamper-Resistant Evidence Ledger Free of Raw Data
 
-Log các sự kiện: request received, identity checked, policy decision, legal hold check, approval, scoped execution, provider request ID, verification query, pending cases và closeout. Evidence có thể dùng OSS WORM/SLS theo policy riêng, nhưng phải **không tái tạo dữ liệu cá nhân** trong evidence.
+Log events: request received, identity verified, policy decision, legal hold checks, approvals, scoped execution, provider request IDs, readback results, pending items, and closeout. Store evidence under OSS WORM/SLS per policy while ensuring **zero personal data is reproduced** inside evidence records.
 
-## 22. KMS và cryptographic erasure: có ích nhưng không thay deletion workflow
+## 22. KMS and Cryptographic Erasure: Useful Yet Never Replaces Deletion Workflows
 
-**Key Management Service (KMS)** giúp quản lý khóa bảo vệ dữ liệu OSS/RDS/backup theo cấu hình encryption. Một phương án đôi khi được nhắc tới là **cryptographic erasure**: phá hủy **khóa dùng để giải mã** khiến bản mã tương ứng không còn đọc được.
+**Key Management Service (KMS)** manages encryption keys for OSS/RDS/backups. One frequently cited pattern is **cryptographic erasure**: destroying the **decryption key** so ciphertext becomes unreadable.
 
-**Đây là biện pháp rủi ro rất cao nếu dùng sai phạm vi.** Một customer-managed key có thể mã hóa **hàng triệu object, nhiều database/snapshots và cả audit evidence**. Xóa key không chỉ ảnh hưởng một khách hàng mà có thể làm **mọi dữ liệu dùng key đó không thể khôi phục**, kể cả dữ liệu còn phải giữ.
+**This carries extreme blast-radius risk if misapplied.** One customer-managed key (CMK) often encrypts **millions of objects, multiple databases/snapshots, and audit evidence**. Deleting that key renders **all dependent data unrecoverable**, including mandatory retained records.
 
-### 22.1. Cách KMS deletion hoạt động
+### 22.1. How KMS Key Deletion Works
 
-Theo tài liệu Alibaba Cloud KMS 2026:
+Per 2026 Alibaba Cloud KMS docs:
 
-- Khóa customer-managed không bị xóa **ngay lập tức**; phải đặt **scheduled deletion** với **waiting period** (tài liệu nêu 7–366 ngày).
-- Khi ở trạng thái **Pending Deletion**, key không dùng bình thường cho encrypt/decrypt/data-key generation.
-- Trước khi kỳ chờ kết thúc, có thể **cancel deletion**; sau khi key bị xóa cuối cùng thì **không phục hồi** bằng KMS.
-- **Service-managed keys** có lifecycle do Alibaba Cloud quản lý, không phải đối tượng người dùng xóa thủ công như CMK.
+- Customer-managed keys are **not deleted instantly**; you schedule deletion with a **waiting period** (docs note 7–366 days).
+- While **`Pending Deletion`**, the key cannot run normal encrypt/decrypt/data-key operations.
+- Before the waiting period expires, you can **cancel deletion**; once finalized, KMS deletion is **irreversible**.
+- **Service-managed keys** follow provider-managed lifecycles and cannot be manually deleted like CMKs.
 
-### 22.2. Bảng quyết định
+### 22.2. Decision Matrix
 
-| Tình huống | Có nên xóa key? | Giải thích |
+| Scenario | Delete the Key? | Rationale |
 | --- | --- | --- |
-| Xóa một customer khỏi shared OSS bucket dùng chung CMK | **Không** | Key còn mã hóa dữ liệu người khác |
-| Kết thúc toàn bộ một vault/tập archive riêng, không còn nghĩa vụ giữ | Chỉ sau security/DR/legal approval | Kiểm toàn bộ encrypted assets, backups và replica |
-| Key vẫn mã hóa retained audit logs/WORM objects | **Không** | Có nguy cơ phá nghĩa vụ lưu giữ và khả năng truy xuất |
-| Rotating credentials/keys theo security policy | Thường cần rotation, không phải deletion | Các ciphertext cũ vẫn cần giải mã |
-| Data object đã được purge có evidence, key còn dùng ở nơi khác | Giữ key theo policy hiện hành | Không xóa để “chứng minh thêm” |
+| Erasing one customer from a shared CMK-encrypted OSS bucket | **No** | Key protects other customers’ data |
+| Retiring an entire isolated vault/archive with zero remaining retention duties | Only after Security/DR/Legal approval | Audit all encrypted assets, backups, and replicas first |
+| Key still encrypts retained audit logs / WORM objects | **No** | Breaks statutory retention and retrievability |
+| Routine security key rotation | Rotate, do not delete | Old ciphertexts still need decryption |
+| Objects already purged with proof while key serves other workloads | Keep key per policy | Never delete keys just “for extra proof” |
 
-**Không dùng crypto-erasure để vượt qua WORM/legal hold**. Nếu khóa bị xóa khiến protected record không thể đọc được trước khi hết retention, vẫn có thể vi phạm nghĩa vụ bảo toàn. Cần lập **key dependency inventory** trước khi schedule deletion.
+**Never use crypto-erasure to evade WORM or legal holds.** Rendering held records unreadable before expiry still violates preservation duties. Build a **key dependency inventory** before ever scheduling deletion.
 
-### 22.3. Envelope encryption và data-key isolation
+### 22.3. Envelope Encryption and Data-Key Isolation
 
-Khi thiết kế mới, có thể dùng envelope encryption theo **dataset/tenant** với data keys được kiểm soát và cô lập, giảm blast radius nếu sau này cần cryptographic erasure. Nhưng cơ chế này cần đánh giá ứng dụng, KMS quotas, key rotation, DR, backup key material và yêu cầu audit; **không** tự coi per-tenant key là một tính năng có sẵn mặc định ở mọi Alibaba-managed service.
+For greenfield designs, envelope encryption scoped per **dataset/tenant** with isolated data keys shrinks blast radius if cryptographic erasure is later needed. Still evaluate app complexity, KMS quotas, rotation, DR, backup key material, and audits—never assume per-tenant keys work out of the box across every managed service.
 
-## 23. Tự động hóa retention: policy-as-code nhưng phải có guardrails
+## 23. Automating Retention: Policy-as-Code with Guardrails
 
-Đối với OSS lifecycle, MaxCompute lifecycle và các lịch lưu giữ khác, nên quản lý bằng IaC hoặc deployment pipeline đã được phê duyệt thay vì thao tác tay không có audit.
+Manage OSS lifecycles, MaxCompute lifecycles, and retention schedules via approved IaC or CI/CD pipelines rather than untracked Console edits.
 
 ~~~mermaid
 flowchart LR
@@ -908,71 +908,71 @@ flowchart LR
     MON --> REG
 ~~~
 
-### 23.1. Những validation rules cần có
+### 23.1. Required Validation Rules
 
-| Check | Điều kiện không đạt |
+| Check | Failure Condition |
 | --- | --- |
-| `policy_id/version` | Policy không có owner/version hoặc change ticket |
-| Prefix scope | Một rule mới mở rộng từ `logs/app-a/` thành `logs/` mà chưa approval |
-| Age trigger | Lấy last modified thay business date mà không được phê duyệt |
-| Min billable duration | Chuyển/xóa object sớm gây early deletion fees ngoài dự toán |
-| WORM compliance | Desired expiration sớm hơn `retain_until` |
-| Versioning | Current expiration có nhưng không có noncurrent lifecycle khi policy yêu cầu purge |
-| CRR replication | Chỉ source có rule, destination bị bỏ qua |
-| Data residency | Chuyển archive/replica sang Region trái policy |
-| Backup/PITR | Rút retention dưới RPO/retention floor |
-| Existing object impact | Số objects/bytes affected vượt ngưỡng an toàn |
-| Negative testing | Quy tắc vô tình match protected/legal-hold objects |
-| Rollback ability | Cấu hình không thể đảo ngược (locked WORM, key delete) không có review đặc biệt |
+| `policy_id`/`version` | Policy lacks owner, version, or change ticket |
+| Prefix scope | New rule widens `logs/app-a/` to `logs/` without approval |
+| Age trigger | Uses last-modified instead of business date without approval |
+| Min billable duration | Early transition/expiry creates unbudgeted early-deletion charges |
+| WORM compliance | Desired expiration precedes `retain_until` |
+| Versioning | Current expiration lacks noncurrent lifecycle when purges are mandated |
+| CRR replication | Source configured while destination lacks matching policy |
+| Data residency | Archive/replica crosses into forbidden Regions |
+| Backup/PITR | Shortens retention below RPO/retention floor |
+| Existing object impact | Impacted object/byte counts breach safety cap |
+| Negative testing | Rule accidentally matches held/protected objects |
+| Rollback ability | Irreversible actions (WORM lock, key delete) lack special review |
 
-### 23.2. Không giả định mọi policy có thể rollback
+### 23.2. Never Assume Every Policy Change Can Roll Back
 
-- **OSS Lifecycle** có thể sửa rule cho tương lai, nhưng các object/versions **đã xóa vĩnh viễn** không tự phục hồi khi hoàn tác rule.
-- **MaxCompute Lifecycle** đổi giá trị không làm tự phục hồi partitions đã reclaimed sau khi recovery window hết.
-- **BucketWorm locked** không thể rút ngắn theo cơ chế bảo vệ.
-- **KMS key đã bị xóa sau waiting period** không thể lấy lại.
-- **SLS retention rút ngắn** có thể làm log bị xóa không đảo ngược.
+- **OSS Lifecycle:** edits apply forward, yet **permanently deleted objects/versions** never return by reverting the rule.
+- **MaxCompute Lifecycle:** raising values does not restore reclaimed partitions past recovery windows.
+- **Locked `BucketWorm`:** cannot be shortened once locked.
+- **Deleted KMS keys post-waiting period:** permanently unrecoverable.
+- **Shortened SLS retention:** purged logs cannot be recovered.
 
-Do đó policy-as-code cần **pre-deploy simulation + approvals**, không chỉ Git revert khi sự cố đã xảy ra.
+Policy-as-code therefore requires **pre-deploy simulation and approvals**, not merely `git revert` after an incident.
 
-## 24. Monitoring và audit cho lưu trữ dài hạn
+## 24. Monitoring and Auditing Long-Term Retention
 
-| Tầng | Metric/event | Tại sao cần |
+| Layer | Metric / Event | Why Needed |
 | --- | --- | --- |
-| OSS lifecycle | Rule enabled/version, object count/bytes theo storage class, transition/expiration job | Đảm bảo rule thật sự áp dụng |
-| OSS versioning | Number of previous versions/delete markers, previous-version bytes | Tránh chi phí/lỗ hổng erasure |
-| OSS WORM | Retained objects, retain-until dates, `FileImmutable` errors | Không bỏ sót hold |
-| OSS CRR/SRR | Replication status/lag/failures, destination data class | Đảm bảo copies/retention chính xác |
-| RDS backups | Backup age, PITR window, backup after-release policy, snapshot storage | Duy trì RPO và không giữ ngoài kế hoạch |
-| Cloud Backup | Vault retention, immutable status, restore points, backup chain size | Giám sát kho chống xóa |
-| MaxCompute | Table/partition lifecycle, LastModifiedTime, reclaim events | Backfill có thể kéo dài thời hạn |
-| Tablestore | TTL/maxVersions/index status/storage usage | Dữ liệu cũ và index có thể còn |
-| SLS | Logstore retention days, permanent storage flags, exports | Ngăn PII tồn tại quá hạn |
-| Workflow | Erasure cases open/pending/failed, approval age, retries, target coverage | Theo dõi SLA xử lý |
-| Security | RAM policy changes, KMS schedule deletion, WORM config changes | Phát hiện thao tác rủi ro |
-| Billing | IA/Archive/Cold storage, retrieval, noncurrent bytes, snapshots | FinOps retention |
+| OSS lifecycle | Rule status/version, objects/bytes per storage class, transition/expiry jobs | Confirm rules actually execute |
+| OSS versioning | Previous version / delete marker counts, noncurrent bytes | Prevent cost runaway and erasure gaps |
+| OSS WORM | Retained object counts, `retain-until` dates, `FileImmutable` errors | Track holds cleanly |
+| OSS CRR/SRR | Replication status/lag/failures, target storage class | Keep replicas and lifetimes aligned |
+| RDS backups | Backup age, PITR window, post-release policy, snapshot storage | Protect RPO and avoid orphaned backups |
+| Cloud Backup | Vault retention, immutability, restore points, backup chain sizes | Monitor immutable vaults |
+| MaxCompute | Table/partition lifecycles, `LastModifiedTime`, reclaim events | Spot backfills resetting retention clocks |
+| Tablestore | TTL/`maxVersions`/index status/storage usage | Catch lingering stale/index data |
+| SLS | Logstore retention days, permanent flags, exports | Prevent PII outliving policy |
+| Workflow | Open/pending/failed erasure cases, approval age, retries, coverage | Track SLA compliance |
+| Security | RAM policy edits, KMS scheduled deletions, WORM config edits | Detect risky changes |
+| Billing | IA/Archive/Cold storage, retrievals, noncurrent bytes, snapshots | FinOps oversight |
 
-**ActionTrail** có thể ghi các sự kiện quản trị như thay policy, xóa resource, lifecycle reclamation của MaxCompute theo nguồn tương ứng. **SLS/CloudMonitor** dùng thu thập logs/metrics; đừng giả định mọi object deletion lifecycle tạo một event riêng cho từng file ở đúng định dạng cho audit. Thiết kế **evidence từ cloud API readback, policy states và event logs có thể xác minh**.
+**ActionTrail** records control-plane events like policy edits, resource deletions, and MaxCompute lifecycle reclaims where supported. **SLS/CloudMonitor** gather logs/metrics—never assume lifecycle expiration emits a per-file audit event in your preferred format. Build **verifiable evidence from cloud API readbacks, policy snapshots, and event logs**.
 
-### 24.1. Cảnh báo cần ưu tiên
+### 24.1. High-Priority Alerts
 
-- OSS prefix mới có lifecycle delete rule **ngắn hơn retention floor**.
-- Bucket versioning bật nhưng **noncurrent versions tăng nhanh** mà không có expiration policy.
-- Một storage class archive bị **restore hàng loạt** hoặc egress bill tăng.
-- Có legal hold nhưng deletion attempt vẫn xảy ra; `409 FileImmutable` tăng.
-- RDS/Cloud Backup policies bị rút ngắn hoặc vault immutable bị bật ngoài change ticket.
-- KMS key vào **Pending Deletion** khi vẫn có dependent resources.
-- Erasure cases **quá SLA**, `PARTIAL_FAILURE` hoặc `PENDING_BACKUP_EXPIRY` quá mốc expected.
-- MaxCompute old partitions bị refresh `LastModifiedTime` do backfill, phá lịch retention.
-- Một Region DR không nhận policy revision như primary.
+- New OSS prefix rule sets deletion **shorter than the retention floor**.
+- Versioning enabled while **noncurrent versions climb rapidly** without an expiration policy.
+- Sudden **bulk archive restores** or egress fee spikes.
+- Deletion attempts hitting active legal holds (`409 FileImmutable` spikes).
+- RDS/Cloud Backup retentions shortened or vault immutability toggled outside change tickets.
+- KMS key entering **`Pending Deletion`** while active resources depend on it.
+- Erasure cases **breaching SLA**, `PARTIAL_FAILURE`, or `PENDING_BACKUP_EXPIRY` overdue.
+- Old MaxCompute partitions refreshing `LastModifiedTime` due to backfills, breaking schedules.
+- DR Region falling out of sync with primary policy revisions.
 
-### 24.2. Audit evidence không phải bản sao dữ liệu gốc
+### 24.2. Audit Evidence Must Not Copy Original Data
 
-Không lưu nguyên hồ sơ khách hàng hoặc backup data trong deletion ticket để “làm bằng chứng”. Một **manifest hash**, `resource_id`, object version IDs đã được mask/chuyển opaque, counts, Cloud API request IDs, timestamps, executor/approver IDs và readback status có thể đủ để audit theo policy. Việc giữ cả payload gốc trong evidence sẽ tạo ra **một bản sao mới phải xóa**.
+Never attach full customer records or backup rows to deletion tickets “as proof.” A **manifest hash**, `resource_id`, masked/opaque object version IDs, counts, Cloud API request IDs, UTC timestamps, executor/approver IDs, and readback outcomes satisfy audits cleanly. Embedding raw payloads creates **a brand-new PII copy you must later erase**.
 
-## 25. FinOps: tối ưu tổng chi phí vòng đời
+## 25. FinOps: Optimizing Total Lifecycle Cost
 
-Các yếu tố:
+Cost drivers:
 
 ~~~text
 Total data lifecycle cost ≈
@@ -988,86 +988,86 @@ Total data lifecycle cost ≈
   + cost of failed restoration or retention violations
 ~~~
 
-**Giá và mức phí theo Region, storage class, redundancy, loại operations và account hiện hành; không hardcode đơn giá cũ vào policy.** Dùng Billing/Cost Management để tính giá trước triển khai.
+**Rates vary by Region, storage class, redundancy, operation type, and account—never hardcode stale unit prices into policies.** Use Billing/Cost Management for current estimates.
 
-### 25.1. Ví dụ dữ liệu 100 TB cần lưu 5 năm
+### 25.1. Example: 100 TB Retained for 5 Years
 
-Giả định data tạo đều, mỗi tháng thêm **2 TB** và đa số object chỉ còn được đọc sau 90 ngày. Một mô hình:
+Assume steady growth adding **2 TB/month** where most objects are rarely read after 90 days:
 
-| Tuổi dữ liệu | Storage class thử nghiệm | Lý do |
+| Data Age | Candidate Storage Class | Rationale |
 | --- | --- | --- |
-| Ngày 0–30 | Standard | Có khả năng sửa/đọc nhiều |
-| Ngày 31–90 | IA | Truy cập ít hơn; đọc trực tiếp |
-| Ngày 91–365 | Archive | Ít truy cập, retrieval SLA phù hợp |
-| Sau ngày 365 tới retention expiry | Cold/Deep Cold nếu được hỗ trợ | Giảm storage cost nếu RTO cho phép |
-| Hết retention, không hold | Approved expiration/purge | Phân biệt current/previous versions |
+| Days 0–30 | Standard | High likelihood of edits/reads |
+| Days 31–90 | IA | Lower access; direct reads still fast |
+| Days 91–365 | Archive | Infrequent access within retrieval SLA |
+| Day 365 to retention expiry | Cold/Deep Cold if supported | Lowers storage spend if RTO permits |
+| Expired, zero holds | Approved expiration/purge | Clean up both current and previous versions |
 
-**Đây là phân lớp để đánh giá, không phải bảo đảm mọi transition path đều được OSS chấp nhận**. Phải kiểm allowed lifecycle transitions và minimum storage duration. Nếu archive còn bị truy xuất nhiều, retrieval charges có thể làm mô hình đắt hơn giữ IA.
+**This tiering is an evaluation starting point**, not a guarantee every transition path is supported. Verify allowed lifecycle transitions and minimum durations; if archives get restored frequently, retrieval fees can exceed keeping data in IA.
 
-### 25.2. Tính phí khi xóa sớm
+### 25.2. Early Deletion Charges
 
-Một object bị chuyển vào Cold Archive (minimum 180 ngày) rồi xóa sau 10 ngày có thể phát sinh phí cho **khoảng thời gian lưu tối thiểu còn thiếu**, dù object không còn. Không thiết kế retention 30 ngày nhưng chuyển sang Cold Archive vào ngày 20 rồi xóa ngày 30 chỉ vì đơn giá storage/GB thấp.
+Moving an object into Cold Archive (180-day minimum) and deleting it 10 days later bills for the **remaining unused minimum storage period**. Never design a 30-day retention policy that tiers into Cold Archive on day 20 and deletes on day 30 just because per-GB storage rates look cheap.
 
-### 25.3. Versioning nhân storage
+### 25.3. Versioning Multiplies Storage
 
-Ví dụ object report 100 MB được ghi đè 30 lần trong một bucket bật versioning; nếu các versions chưa bị lifecycle xóa, storage có thể gần **3 GB** trước compression/other overhead. Phải đưa **previous-version bytes** vào cost dashboard và retention register, không chỉ current object bytes.
+Overwriting a 100 MB report 30 times in a versioning-enabled bucket without noncurrent lifecycle expiration leaves nearly **3 GB** (pre-compression/overhead). Include **previous-version bytes** on FinOps dashboards and retention registers, not just current object bytes.
 
-### 25.4. Backups “miễn phí trong vài ngày” cũng cần chủ sở hữu
+### 25.4. “Free for a Few Days” Backups Still Need Owners
 
-Một RDS đã release nhưng backup retention vẫn `Latest` có thể bắt đầu tính phí sau kỳ miễn phí theo tài liệu. FinOps không được tự chuyển thành `Do Not Retain` để cắt chi phí khi chưa có DR/legal approval. Tạo alert **retained backups of released instances** và gắn owner.
+Released RDS instances left on `Latest` backup retention begin billing once the free window closes per docs. FinOps must never flip to `Do Not Retain` unilaterally without DR/legal approval. Alert on **retained backups of released instances** and assign owners.
 
-## 26. Đánh giá rủi ro: giữ quá lâu và xóa quá sớm đều có hại
+## 26. Risk Assessment: Keeping Too Long vs. Deleting Too Early Both Hurt
 
-| Rủi ro | Giữ quá lâu | Xóa quá sớm |
+| Risk | Keeping Too Long | Deleting Too Early |
 | --- | --- | --- |
-| Privacy/security | Nhiều PII copies, blast radius lớn | Có thể ngăn đáp ứng yêu cầu xác minh/điều tra |
-| Compliance | Vi phạm data minimization/retention ceiling | Vi phạm lưu giữ bắt buộc/legal hold |
-| Operational | Càng nhiều backup/index/export cần bảo vệ | Mất khả năng restore/PITR, mất dữ liệu cần thiết |
-| Cost | Storage/versions/CRR/logs tăng | Early deletion charges, phải phục hồi từ nguồn khác |
-| Analytics | Dữ liệu lịch sử cũ tăng rủi ro truy cập trái phép | KPI bị sai/thiếu baseline |
-| Audit | Evidence không nhất quán vì copies phân tán | Không còn bằng chứng truy vết sự cố |
+| Privacy/security | Proliferating PII copies, huge blast radius | Blocks verification/investigation duties |
+| Compliance | Violates data minimization / retention ceilings | Violates statutory retention / legal holds |
+| Operational | More backups/indexes/exports to secure | Destroys PITR/restore ability and needed data |
+| Cost | Inflated storage/versions/CRR/logs | Early deletion fees and costly external recovery |
+| Analytics | Stale data heightens unauthorized-access risk | Skewed KPIs / missing baselines |
+| Audit | Fragmented inconsistent copies | Missing incident forensic trails |
 
-Biện pháp cân bằng là **classification-based retention**, **policy-versioned decision**, legal hold gate, data minimization, restore testing và **destructive operation approvals**. Tốc độ xóa không nên là KPI duy nhất nếu nó khiến hệ thống vi phạm nghĩa vụ lưu giữ hoặc không thể khôi phục.
+Balance both sides using **classification-driven retention**, **versioned policy decisions**, legal hold gates, data minimization, restore drills, and **approvals for destructive actions**. Deletion speed must never be the sole KPI if it compromises compliance or recoverability.
 
-## 27. Lab 1: tạo retention register và data map cho một cửa hàng
+## 27. Lab 1: Building a Retention Register and Data Map for a Storefront
 
-**Mục tiêu:** lập kế hoạch lưu giữ và hủy dữ liệu với dữ liệu giả, không cần tài khoản cloud và không chạy thao tác xóa.
+**Objective:** draft a retention and erasure plan using synthetic specifications—no cloud account or live deletions required.
 
-### 27.1. Tập dữ liệu giả
+### 27.1. Synthetic Dataset
 
-Một shop có:
+A storefront holds:
 
-- 100.000 orders ở RDS, với 20.000 file invoice PDF trong OSS.
-- 5 triệu clickstream events ở Tablestore, nhân sang MaxCompute cho báo cáo.
-- SLS logs có request path, internal user ID (không chứa raw credential).
-- Backup RDS hằng ngày, một Cloud Backup vault và CRR của OSS tài liệu.
-- 2.000 tài khoản đã đóng; 40 tài khoản có tranh chấp đang legal hold.
+- 100,000 orders in RDS plus 20,000 invoice PDFs in OSS.
+- 5 million clickstream events in Tablestore copied to MaxCompute for reporting.
+- SLS logs holding request paths and internal user IDs (zero raw credentials).
+- Daily RDS backups, one Cloud Backup vault, and CRR on OSS documents.
+- 2,000 closed accounts; 40 accounts in active disputes under legal hold.
 
-### 27.2. Bài tập
+### 27.2. Tasks
 
-1. Điền bảng **data inventory** cho bốn data classes (`order_records`, `user_profiles`, `clickstream_raw`, `audit_logs`).
-2. Xác định **system of record**, downstream copies, data owner, Region và versioning/backup.
-3. Đề xuất retention clock cho mỗi class (event time, order finalized, contract end, log ingestion time).
-4. Tách các hồ sơ có legal hold thành **deferred**, không xóa dù đã hết hạn.
-5. Vẽ **deletion propagation DAG** từ RDS customer → OSS documents → MaxCompute/Hologres marts → cache → backups → external copies.
-6. Ghi mốc `earliest_eligible_delete_at` và policy version ở timezone UTC, với thời hạn **giả định**.
+1. Complete a **data inventory** across four classes (`order_records`, `user_profiles`, `clickstream_raw`, `audit_logs`).
+2. Identify **system of record**, downstream copies, data owner, Region, and versioning/backups.
+3. Propose retention clocks per class (event time, order finalized, contract end, log ingestion).
+4. Isolate disputed accounts as **deferred**, blocking deletion even past expiry.
+5. Draw the **deletion propagation DAG** from RDS customer → OSS documents → MaxCompute/Hologres marts → cache → backups → external copies.
+6. Record `earliest_eligible_delete_at` and policy versions in UTC using **hypothetical** retention windows.
 
-### 27.3. Mẫu kết quả
+### 27.3. Sample Output
 
-| Dataset | Trigger | Retention do nhóm giả định | Hold? | Phương thức |
+| Dataset | Trigger | Hypothetical Retention | Hold? | Mechanism |
 | --- | --- | ---: | --- | --- |
-| User profile không còn mục đích | Yêu cầu erasure đã xác minh | Theo legal decision | No | App/RDS + downstream + backup tracking |
-| Invoice có nghĩa vụ lưu giữ | Order finalized | Theo legal register | Yes nếu tranh chấp | Archive/WORM, deferred purge |
-| Raw clickstream | Event ingested | 90 ngày | No | Tablestore TTL + MaxCompute lifecycle/verification |
-| SLS access logs | Log ingestion | 30 ngày | Theo security case | Logstore retention, không per-record delete |
+| User profile past purpose | Verified erasure request | Per legal decision | No | App/RDS + downstream + backup tracking |
+| Retained invoices | Order finalized | Per legal register | Yes if disputed | Archive/WORM, deferred purge |
+| Raw clickstream | Event ingested | 90 days | No | Tablestore TTL + MaxCompute lifecycle/verification |
+| SLS access logs | Log ingestion | 30 days | Per security case | Logstore retention; no per-record delete |
 
-**Tiêu chí đạt:** không áp một thời hạn như nhau cho mọi dataset; không có trường hợp tự hủy WORM/backups vì đã thấy user record bị xóa.
+**Pass criteria:** never assign one uniform retention window to every dataset; never schedule destroying WORM locks or backups merely because a user row was deleted.
 
-## 28. Lab 2: thiết kế OSS lifecycle bằng dry-run
+## 28. Lab 2: Designing OSS Lifecycles via Dry-Run
 
-**Điều kiện:** một **OSS bucket sandbox riêng** chỉ có dữ liệu giả, tài khoản đủ quyền đọc cấu hình và metadata; không dùng bucket production chung hoặc policy WORM đã lock. Mục tiêu chính là **đọc và preview**, không yêu cầu tạo destructive lifecycle rule thật.
+**Prerequisites:** an **isolated OSS sandbox bucket** holding strictly synthetic data, read-only permissions to inspect configs/metadata; never touch shared production buckets or locked WORM policies. Focus on **reading and previewing**, never creating destructive live rules.
 
-### 28.1. Object layout
+### 28.1. Object Layout
 
 ~~~text
 sandbox-bucket/
@@ -1078,34 +1078,34 @@ sandbox-bucket/
   lab-retention/tmp/import-01.csv
 ~~~
 
-Trên bảng tính, thêm các thuộc tính: `storageClass`, `lastModifiedUtc`, `policyId`, `retainUntil`, `wormState`, `versioning`, `replicationDestination` và `sizeBytes`.
+In a spreadsheet, add columns: `storageClass`, `lastModifiedUtc`, `policyId`, `retainUntil`, `wormState`, `versioning`, `replicationDestination`, and `sizeBytes`.
 
-### 28.2. Các bước
+### 28.2. Steps
 
-1. Trong OSS Console, chọn **đúng bucket sandbox**, xem Storage Class, Versioning, Lifecycle và Retention Policy status hiện tại.
-2. Xác định **chỉ prefix `lab-retention/logs/`** áp dụng policy chuyển IA sau 30 ngày, Archive sau 90 ngày và expiration sau 365 ngày (giả định).
-3. **Không áp** rule đó cho prefix `invoices/` hoặc `hold/`; ghi lý do.
-4. Với mỗi object giả, tính `lastModified + 30/90/365 days`; so thời gian thực hiện lifecycle định kỳ.
-5. Nếu bucket versioning Enabled, mô phỏng **current expiration → delete marker** và previous versions chờ NoncurrentVersionExpiration.
-6. Nếu bucket có CRR, thêm một dòng kiểm destination bucket để không tuyên bố erasure chỉ từ source.
-7. Review minimum storage duration và early deletion fees của storage class dự kiến.
-8. Xuất **preview manifest** các objects bị tác động với `approved=false`, `dryRun=true`; không gửi API xóa.
+1. In the OSS Console, open the **exact sandbox bucket** and inspect current Storage Class, Versioning, Lifecycle, and Retention Policy states.
+2. Scope a policy **strictly to prefix `lab-retention/logs/`** transitioning to IA at 30d, Archive at 90d, and expiring at 365d (hypothetical).
+3. **Exclude** `invoices/` and `hold/`, documenting why.
+4. For each synthetic object, compute `lastModified + 30/90/365 days` against asynchronous lifecycle scheduling.
+5. If versioning is Enabled, trace **current expiration → delete marker** while previous versions await `NoncurrentVersionExpiration`.
+6. If CRR is enabled, add a destination-bucket verification step so erasure isn't claimed from the source alone.
+7. Review minimum storage durations and early-deletion charges for target storage classes.
+8. Output a **preview manifest** of impacted objects with `approved=false`, `dryRun=true`—send zero delete API calls.
 
-### 28.3. Các câu hỏi bắt buộc
+### 28.3. Mandatory Questions
 
-- Vì sao `lab-retention/logs/*.json` không phải filter wildcard đúng như bạn nghĩ?
-- Nếu `app-01.json` được overwrite sau 200 ngày, mốc current lifecycle tính lại ra sao?
-- Nếu BucketWorm lock đến 2030 nhưng expiration vào 2027, điều gì xảy ra?
-- Tại sao `GET 404` ở versioned bucket không chứng minh previous versions đã mất?
-- Nếu object chỉ ở Cold Archive 10 ngày rồi bị xóa, có loại phí nào cần tính?
+- Why does `lab-retention/logs/*.json` fail to work as a wildcard filter as you might expect?
+- If `app-01.json` is overwritten after 200 days, how does its current lifecycle clock reset?
+- If `BucketWorm` locks until 2030 while lifecycle expiration hits in 2027, what happens?
+- Why does `GET 404` on a versioned bucket fail to prove previous versions are gone?
+- If an object spent 10 days in Cold Archive before deletion, what fee applies?
 
-**Lab có thể hoàn thành chỉ bằng lập manifest/dry-run**. Nếu muốn thử transitions thực, phải dùng bucket mới có budget, phiên bản API phù hợp và được chủ tài khoản đồng ý; không thử lock WORM vì hành động không thể đảo ngược trong thời hạn.
+**The lab completes cleanly as a manifest/dry-run.** Testing real transitions requires a dedicated budgeted bucket, proper API versions, and account-owner consent—never lock WORM in labs since locked periods are irreversible.
 
-## 29. Lab 3: mô phỏng quyết định retention với Java thuần
+## 29. Lab 3: Modeling Retention Decisions in Plain Java
 
-**Mục tiêu:** viết logic policy eligibility **không có side effects**, không gọi Alibaba Cloud API, để thấy hold và retention là điều kiện cần trước khi xuất manifest.
+**Objective:** write **side-effect-free** eligibility logic without calling Alibaba Cloud APIs, proving holds and retention gates run before emitting manifests.
 
-Mã Java 17:
+Java 17 code:
 
 ~~~java
 import java.time.Duration;
@@ -1140,25 +1140,25 @@ public final class RetentionDecision {
 }
 ~~~
 
-**Điểm cần hiểu:** `eligible=true` chỉ có nghĩa **qua một phép kiểm thời gian/hold đơn giản**, **chưa** là lệnh xóa được phép. Production còn phải kiểm legal jurisdiction, WORM, cloud copy inventory, prior approvals, identity, business dependencies và policy version. Code trên dùng `Duration.ofDays` theo 24 giờ; nếu policy nói “7 năm tính theo lịch”, phải dùng **calendar years** và quy tắc xử lý leap day theo pháp chế, không thay bằng `7*365`.
+**Key insight:** `eligible=true` means **passing one simple time/hold gate**, **not** authorization to delete. Production checks must still verify jurisdiction, WORM locks, cloud copy inventories, dual approvals, identities, business dependencies, and policy versions. `Duration.ofDays` uses fixed 24-hour days; if policy mandates “7 calendar years,” use **calendar-year** arithmetic and legal leap-day rules rather than `7 * 365`.
 
-### 29.1. Bộ test kỳ vọng
+### 29.1. Expected Test Cases
 
-| Case | Retention start | Days | `now` | Legal hold | Verdict |
+| Case | Retention Start | Days | `now` | Legal Hold | Verdict |
 | --- | --- | ---: | --- | --- | --- |
 | A | 2026-01-01 UTC | 30 | 2026-01-15 UTC | No | Not expired |
 | B | 2026-01-01 UTC | 30 | 2026-02-01 UTC | No | Eligible for review |
 | C | 2026-01-01 UTC | 30 | 2026-05-01 UTC | Yes | Legal hold blocks |
-| D | 2026-01-01 UTC | 0 | 2026-01-01 UTC | No | Eligible; vẫn phải approval |
+| D | 2026-01-01 UTC | 0 | 2026-01-01 UTC | No | Eligible; still requires approval |
 | E | 2026-01-01 UTC | -1 | Any | No | Reject invalid policy |
 
-**Cảnh báo:** một WORM retention period vẫn có thể dài hơn phép tính policy ở Java; đó là một gate bổ sung bắt buộc, không phải bug để “bypass”.
+**Warning:** WORM retention periods can outlast Java’s policy deadline; treat WORM as a mandatory downstream gate, never a bug to bypass.
 
-## 30. Lab 4: RDS và backup retention – thực hành bằng hồ sơ giả
+## 30. Lab 4: RDS and Backup Retention – Synthetic Paper Drill
 
-**Mục tiêu:** chứng minh SQL delete không tự xóa dữ liệu trong backup/PITR; lab này dùng **bảng mô phỏng**, không yêu cầu xóa RDS instance hay backup thật.
+**Objective:** prove SQL deletion leaves backups/PITR intact using a **simulated timeline**—do not delete real RDS instances or backups.
 
-### 30.1. Dữ liệu
+### 30.1. Dataset
 
 ~~~text
 RDS MySQL sandbox:
@@ -1173,21 +1173,21 @@ Results:
   Restore of 2026-10-01 backup → row can reappear
 ~~~
 
-### 30.2. Bài tập
+### 30.2. Exercises
 
-1. Lập bảng `production deleted`/`read replicas applied`/`backup retained`/`backup expired`.
-2. Phân biệt trường hợp **same-day restore** và **restore từ trước 10/10**; tình huống nào cần deletion replay?
-3. Giải thích vì sao không được đổi backup retention xuống 0 chỉ để xóa `demo-17`.
-4. Nếu RDS instance được release, kiểm hướng dẫn **Backups for Deleted Instances** và chính sách Latest/All/Do Not Retain theo disk type/version.
-5. Thiết kế test **restored sandbox quarantine → apply deletion ledger → verify row absent → permit serving**.
+1. Build a table tracking `production deleted` / `read replicas applied` / `backup retained` / `backup expired`.
+2. Contrast a **same-day restore** vs. **restoring from pre-10/10**; when is deletion replay required?
+3. Explain why setting backup retention to 0 just to erase `demo-17` is forbidden.
+4. When releasing an RDS instance, inspect **Backups for Deleted Instances** and `Latest`/`All`/`Do Not Retain` per disk type/version.
+5. Design the test flow: **restored sandbox quarantine → apply deletion ledger → verify row absent → permit serving**.
 
-**Tiêu chí đạt:** diễn đạt rõ đã xóa active row, backup chứa data cho tới expiry và **chưa tuyên bố xóa vật lý toàn bộ**.
+**Pass criteria:** clearly separates active row deletion from backup retention until expiry without falsely claiming full physical destruction.
 
-## 31. Lab 5: kiểm MaxCompute lifecycle và business-date policy
+## 31. Lab 5: MaxCompute Lifecycle vs. Business-Date Policy
 
-**Mục tiêu:** thấy `LIFECYCLE N` dựa vào `LastModifiedTime`, không tự dựa vào partition `ds`.
+**Objective:** prove `LIFECYCLE N` keys off `LastModifiedTime`, not partition `ds`.
 
-### 31.1. Mô hình
+### 31.1. Model
 
 ~~~text
 Table: events_ods, LIFECYCLE 90
@@ -1196,222 +1196,222 @@ Partition A: ds=20260101
   event date:     2026-01-01
   last modified:  2026-01-02
 
-Partition B: ds=20260101 (sau backfill)
+Partition B: ds=20260101 (after backfill)
   event date:     2026-01-01
   last modified:  2026-10-20
 
 Rule: reclaim after 90 days of no modification.
 ~~~
 
-Mặc dù A/B cùng `ds`, partition B có thể bị kéo dài vòng đời sau backfill. Người học phải giải thích vì sao **policy yêu cầu xóa event quá 90 ngày theo business date** không thể chỉ dựa vào `LastModifiedTime lifecycle`.
+Despite sharing `ds`, Partition B’s lifetime extends due to backfilling. Explain why a **policy deleting events >90 days past business date** cannot rely on `LastModifiedTime` lifecycles alone.
 
-### 31.2. Bài tập thiết kế
+### 31.2. Design Tasks
 
-1. Tính thời điểm mỗi partition **đủ điều kiện** reclaim theo LastModifiedTime.
-2. Đề xuất **DataWorks governance job** chọn partition theo `ds`, kiểm hold/legal approval, lập manifest trước khi xóa.
-3. Xem DataWorks downstream jobs/backfill có thể ghi lại partition sau xóa không; cần thiết kế deletion ledger.
-4. Nếu MaxCompute lifecycle reclaim, cần đối chiếu event trong ActionTrail/metadata theo khả năng và ghi đúng **recovery window**.
+1. Calculate when each partition becomes **eligible** for reclaim under `LastModifiedTime`.
+2. Propose a **DataWorks governance job** selecting partitions by `ds`, checking legal holds/approvals, and logging a manifest pre-deletion.
+3. Assess whether downstream DataWorks backfills could recreate dropped partitions, requiring a deletion ledger.
+4. Track MaxCompute lifecycle reclaim events via ActionTrail/metadata as available, noting the **recovery window**.
 
-**Lưu ý:** không dùng `DROP TABLE`/`DROP PARTITION` trên môi trường sản xuất chỉ để thực hành.
+**Note:** never execute `DROP TABLE`/`DROP PARTITION` in production for practice.
 
-## 32. Lab 6: diễn tập một yêu cầu erasure end-to-end
+## 32. Lab 6: End-to-End Erasure Request Drill
 
-**Mục tiêu:** tạo evidence trail có thể audit với dữ liệu **hoàn toàn giả**, không cần thực thi cloud delete.
+**Objective:** produce an auditable evidence trail using **strictly synthetic data**, without running live cloud deletions.
 
-### 32.1. Bối cảnh
+### 32.1. Context
 
-User `opaque-user-42` đã xác minh danh tính và đủ điều kiện xóa hồ sơ marketing; nhưng **hóa đơn thanh toán của họ đang có retention bắt buộc**, và RDS backup còn lưu theo chính sách 30 ngày.
+User `opaque-user-42` passed identity verification and is eligible for marketing-profile erasure; however, **their payment invoices carry mandatory retention**, and RDS backups stay within a 30-day recovery window.
 
-### 32.2. Các bước
+### 32.2. Steps
 
-1. Tạo case ID, identity verification status và data categories.
-2. Discovery từ data map: RDS profile, OSS avatars, OSS invoices, Tair cached profile, MaxCompute marketing mart, RDS backup và SLS audit logs.
-3. Gắn retention/hold decision theo từng target: marketing/profile đủ điều kiện; invoice **DEFERRED_LEGAL_RETENTION**; backup **PENDING_BACKUP_EXPIRY**.
-4. Tạo dry-run manifest, trình data owner và privacy owner duyệt.
-5. Mô phỏng các handlers trên **dữ liệu giả**; với OSS versioned object, **liệt kê toàn bộ versions**, không chỉ key HEAD.
-6. Ghi readback sau execution cho RDS active, Tair, MaxCompute, OSS current/previous và CRR destination.
-7. Đặt reminder/automation nội bộ của workflow cho backup expiry và invoice retention date; không tự xóa trước approval mới.
-8. Lập evidence record: approvals, policy version, request IDs giả, verification outcomes, pending dates.
-9. Sinh báo cáo cho người yêu cầu theo nội dung pháp chế phê duyệt, tránh lộ thông tin hệ thống không cần thiết.
+1. Generate case ID, identity verification status, and data categories.
+2. Discover copies from the data map: RDS profile, OSS avatars, OSS invoices, Tair cached profile, MaxCompute marketing mart, RDS backups, and SLS audit logs.
+3. Assign per-target retention/hold verdicts: profile/marketing eligible; invoices **`DEFERRED_LEGAL_RETENTION`**; backups **`PENDING_BACKUP_EXPIRY`**.
+4. Build a dry-run manifest and route to Data Owner and Privacy Owner for approval.
+5. Simulate handlers on **synthetic data**; for versioned OSS objects, **enumerate all versions**, not just `HEAD`.
+6. Record readbacks post-execution across active RDS, Tair, MaxCompute, OSS current/previous versions, and CRR destinations.
+7. Schedule internal workflow reminders for backup expiry and invoice retention end—never auto-delete without fresh approval.
+8. Assemble the evidence record: approvals, policy version, synthetic request IDs, verification outcomes, and pending dates.
+9. Draft the requester notification per legal-approved wording without leaking internal infrastructure details.
 
-### 32.3. Kết quả kiểm tra
+### 32.3. Verification Table
 
-| Target | Outcome | Phát biểu có thể kiểm chứng |
+| Target | Outcome | Auditable Statement |
 | --- | --- | --- |
-| RDS active profile | Verified absent | Không còn trong bảng chính theo exact key |
-| Tair cache | Invalidated | API không phục vụ cached profile cũ |
-| OSS avatar current/versions | Verified after enumeration | Không còn versions trong bucket được kiểm |
-| OSS invoice WORM | Deferred | Retain-until và policy ID đã ghi |
-| MaxCompute marketing mart | Rebuilt/redacted | Query không còn subject |
-| RDS backup | Pending expiry | Không dùng cho serving, restore phải replay deletion |
-| SLS audit | Retained per policy | Không log PII thô, theo Logstore retention |
-| Case tổng thể | Closed with documented exceptions hoặc pending | **Không** tuyên bố all copies destroyed |
+| RDS active profile | Verified absent | Absent from primary table by exact key |
+| Tair cache | Invalidated | API no longer serves cached profile |
+| OSS avatar current/versions | Verified after enumeration | Zero versions remain in checked buckets |
+| OSS invoice WORM | Deferred | `retain-until` and policy ID recorded |
+| MaxCompute marketing mart | Rebuilt/redacted | Queries return zero rows for subject |
+| RDS backups | Pending expiry | Non-serving; restores must replay deletion ledger |
+| SLS audits | Retained per policy | Contains zero raw PII; follows Logstore retention |
+| Overall case | Closed with documented exceptions or pending | **Never** claims all copies destroyed |
 
-**Bài lab thành công khi phát hiện được những gì chưa thể xóa**, không phải khi tất cả trạng thái đều xanh.
+**The lab succeeds by surfacing what cannot yet be deleted**, not by forcing every row green.
 
-## 33. Ma trận nghiệm thu chính sách lưu trữ và hủy dữ liệu
+## 33. Retention and Deletion Acceptance Matrix
 
-| ID | Kiểm thử | Kết quả mong đợi |
+| ID | Test Case | Expected Outcome |
 | --- | --- | --- |
-| R01 | Dataset chưa có owner/policy version | Bị chặn khi lên kế hoạch xóa |
-| R02 | Retention tính từ order finalized nhưng OSS object mới upload | Không dùng last modified thay business date |
-| R03 | OSS prefix `logs/app-a/` được áp rule | Không match `logs/app-b/` |
-| R04 | Rule prefix có dấu wildcard | Bị review vì OSS prefix filter không dùng wildcard |
-| R05 | Dữ liệu 20 ngày cần giữ 365 ngày | Không expiration sớm |
-| R06 | Dữ liệu hết 365 ngày nhưng active legal hold | Deferred, không xóa |
-| R07 | BucketWorm đã lock | Không thể shorten retention/delete protected versions |
-| R08 | ObjectWorm chưa có tại Region | Không chọn feature khi chưa xác nhận |
-| R09 | BucketWorm và ObjectWorm cùng bucket | Bị phát hiện mutual exclusivity |
-| R10 | Versioning Enabled, DeleteObject không có version ID | Current trở thành delete marker, old versions còn |
-| R11 | GET key trả 404 nhưng ListObjectVersions còn old version | Không tuyên bố purge |
-| R12 | Xóa một delete marker khi old versions còn | Có nguy cơ lộ lại object cũ, ngăn thao tác vô ý |
-| R13 | Current lifecycle chỉ tạo marker | Noncurrent expiration được kiểm riêng |
-| R14 | CRR destination tồn tại nhưng source đã xóa | Chưa hoàn tất đến khi destination verified |
-| R15 | Destination WORM đang có hiệu lực | Deletion deferred theo policy |
-| R16 | IA object xóa trước 30 ngày | Early-deletion/min-duration charge được tính |
-| R17 | Cold object cần lấy trong 2 giờ | RTO được kiểm, không chọn class theo giá đơn thuần |
-| R18 | RDS row đã xóa nhưng snapshot trước đó còn | Mark pending backup expiry, restore replay |
-| R19 | RDS released nhưng backup policy Latest | Kiểm Backups for Deleted Instances và billing |
-| R20 | Cloud Backup immutable vault còn hạn | Không tự xóa vault/backup |
-| R21 | Backup chain nhiều incremental sets | Không xóa một file làm mất restore points |
-| R22 | MaxCompute `ds` cũ được backfill hôm nay | LastModifiedTime đổi, lifecycle không giống event date |
-| R23 | MaxCompute reclaim partition theo lifecycle | Record event/recovery window, downstream impact |
-| R24 | Tablestore TTL hết hạn nhưng GC async | Phân biệt unreadable với physical delete |
-| R25 | Tablestore GSI/Search index chưa đồng bộ | Verify index/derived copies riêng |
-| R26 | SLS Logstore có nhiều subjects | Không đổi retention của cả logstore để xóa một record tùy tiện |
-| R27 | DataWorks export OSS tmp có chứa subject | Được ghi trong inventory và xử lý |
-| R28 | Tair cache chưa invalidated | Case không đủ xác minh phục vụ ứng dụng |
-| R29 | External vendor chưa xác nhận | Status `PENDING_VENDOR_ACK` |
-| R30 | User chưa xác minh danh tính | Không cho phép data deletion |
-| R31 | Hold phát sinh sau khi plan đã được duyệt | Recheck ngay trước execution, tạm dừng |
-| R32 | Deletion job retry sau timeout | Không duplicate destructive actions ngoài manifest |
-| R33 | Actual match count vượt dự toán nhiều lần | Automatic block và approval mới |
-| R34 | SQL DELETE tác động cả tenant do sai predicate | Guardrails ngăn delete theo prefix/tenant rộng |
-| R35 | KMS CMK đang mã hóa nhiều datasets | Không schedule key deletion để xử lý một subject |
-| R36 | Khóa KMS bị Pending Deletion ngoài change | Alert và điều tra dependencies |
-| R37 | Backup restored từ trước erasure | Apply deletion ledger trước khi serving |
-| R38 | WORM protected audit evidence có PII gốc | Bị phát hiện data minimization violation |
-| R39 | Dữ liệu đích không còn nhưng evidence thiếu | Case `VERIFICATION_PENDING`, không tự đóng |
-| R40 | Retention rule chỉnh rồi Git revert | Không khẳng định bytes đã purge được phục hồi |
+| R01 | Dataset lacks owner or policy version | Blocked at deletion planning |
+| R02 | Retention counts from order finalized yet OSS object uploaded later | Last-modified never replaces business date |
+| R03 | Rule targets OSS prefix `logs/app-a/` | Does not match `logs/app-b/` |
+| R04 | Rule prefix includes wildcard | Flagged in review since OSS prefix filters lack wildcards |
+| R05 | 20-day-old data requiring 365-day retention | No premature expiration |
+| R06 | 365-day-old data under active legal hold | Deferred; not deleted |
+| R07 | Locked `BucketWorm` | Cannot shorten retention or delete protected versions |
+| R08 | `ObjectWorm` unavailable in Region | Blocked from selection unless confirmed |
+| R09 | Both `BucketWorm` and `ObjectWorm` configured on one bucket | Caught as mutually exclusive |
+| R10 | Versioning Enabled, `DeleteObject` omits `versionId` | Current becomes delete marker; old versions survive |
+| R11 | `GET` returns 404 yet `ListObjectVersions` shows old versions | Purge not claimed |
+| R12 | Deleting a delete marker while old versions remain | Prevented due to data-resurrection risk |
+| R13 | Current lifecycle inserts marker only | Noncurrent expiration verified separately |
+| R14 | Source deleted while CRR destination still holds object | Incomplete until destination verified |
+| R15 | Active WORM on destination | Deletion deferred per policy |
+| R16 | IA object deleted before 30 days | Minimum-duration / early-deletion charge accounted |
+| R17 | Cold object needed within 2 hours | RTO fails; storage tier picked on RTO, not just GB rate |
+| R18 | RDS row deleted while earlier snapshot persists | Marked pending backup expiry + restore replay |
+| R19 | RDS released with `Latest` backup policy | Audited under Backups for Deleted Instances and billing |
+| R20 | Cloud Backup immutable vault active | Never attempts deleting vault/backups early |
+| R21 | Backup chain with dependent incremental sets | Avoids deleting base backup breaking restore points |
+| R22 | Old MaxCompute `ds` backfilled today | `LastModifiedTime` shifted; diverges from event date |
+| R23 | MaxCompute partition reclaimed by lifecycle | Reclaim event, recovery window, and downstream impact logged |
+| R24 | Tablestore TTL expired before async GC | Distinguishes unreadable from physically purged |
+| R25 | Tablestore GSI/Search index lagging | Indexes/derived copies verified independently |
+| R26 | Multi-subject SLS Logstore | Never shortens global Logstore TTL for one subject |
+| R27 | DataWorks temporary OSS exports hold subject | Inventoried and cleaned up |
+| R28 | Uninvalidated Tair cache | Case fails application-serving verification |
+| R29 | External vendor hasn’t confirmed | Status remains `PENDING_VENDOR_ACK` |
+| R30 | Unverified requester identity | Data deletion blocked |
+| R31 | Legal hold arrives after plan approval | Caught by pre-execution recheck and paused |
+| R32 | Deletion job retries after timeout | Zero duplicate/out-of-scope deletions beyond manifest |
+| R33 | Actual match count far exceeds estimate | Auto-blocked pending fresh approval |
+| R34 | Mis-scoped SQL `DELETE` threatens entire tenant | Guardrails block broad prefix/tenant deletes |
+| R35 | Shared KMS CMK encrypts multiple datasets | Blocks scheduling key deletion for one subject |
+| R36 | KMS key enters `Pending Deletion` outside change control | Alert triggered and dependencies audited |
+| R37 | Backup restored from pre-erasure point | Deletion ledger replayed before serving |
+| R38 | WORM audit evidence embeds raw PII | Caught as data-minimization violation |
+| R39 | Target empty yet verification evidence missing | Remains `VERIFICATION_PENDING`; never auto-closed |
+| R40 | Retention rule edited then Git-reverted | Never claims reverted config restores purged bytes |
 
-**Bằng chứng nghiệm thu:** có policy version, case ID, approval IDs, timestamp UTC, target resources/Regions, WORM/hold state, API/job request IDs, version inventory, backup schedule, actual verification outcome, pending reasons, billing impact và danh sách exceptions. Không chỉ dựa vào `status=SUCCESS` của một orchestration job.
+**Acceptance evidence:** policy version, case ID, approval IDs, UTC timestamps, target resources/Regions, WORM/hold states, API/job request IDs, version listings, backup schedules, actual verification outcomes, pending reasons, billing impact, and exception lists—never just `status=SUCCESS` on an orchestrator job.
 
-## 34. Troubleshooting: nhận diện đúng lỗi của lifecycle và erasure
+## 34. Troubleshooting: Diagnosing Lifecycle and Erasure Failures
 
-| Triệu chứng | Nguyên nhân có thể | Điều tra |
+| Symptom | Possible Cause | Investigation |
 | --- | --- | --- |
-| OSS object chưa chuyển IA dù đã đủ ngày | Lifecycle rule chưa load, scope tag/prefix sai, transition path không hợp lệ | Rule status, last modified, tags, docs lifecycle |
-| OSS object không biến mất đúng 00:00 | Lifecycle là asynchronous | Kiểm lịch thực thi và policy effective date |
-| OSS `403 AccessDenied` khi liệt kê versions | RAM thiếu quyền đối với versions/listing | IAM scope, resource ARN, executor role |
-| OSS `409 FileImmutable` | WORM retention chưa hết | Policy ID, retain-until, legal hold |
-| `HEAD 404` nhưng storage vẫn tính phí | Delete marker và historical versions còn | ListObjectVersions, noncurrent bytes |
-| Dữ liệu destination CRR vẫn còn | Deletion replication rule/lag/WORM khác source | Destination inventory, CRR policy |
-| IA/Cold bill chưa giảm sau xóa | Minimum duration/early deletion charge, versions | Billing details, class transition date |
-| Object không đọc được sau transition | Cold/Deep Cold cần restore | Retrieval class/RTO/restore state |
-| RDS row bị xóa nhưng sau restore xuất hiện lại | Snapshot trước deletion còn | Restore quarantine, deletion replay ledger |
-| RDS đã release nhưng vẫn tính phí backup | Backup retention Latest/All sau release | Deleted Instance Backups, policy và owner |
-| Cloud Backup vault không thể xóa | Immutable retention/backup chain còn hiệu lực | Vault type/policy/chain |
-| MaxCompute `ds` cũ không bị reclaim | Partition vừa bị backfill, LastModifiedTime mới | Partition metadata, DataWorks jobs |
-| Tablestore data không đọc được nhưng bytes còn báo storage | TTL expired trước async GC | TTL/version config, async reclaim metrics |
-| SLS logs không xóa theo customer ID | SLS không có per-record delete | Logstore retention, privacy review |
-| Deletion API success nhưng customer vẫn thấy data | Tair cache, read replica, index, BI extract | End-to-end read paths và lineage |
-| Deletion workflow stuck | Hold review, approvals, backend retry, wrong Region | Case state, manifest, queue/dead-letter |
-| Erasure target count khác estimate | Discovery thiếu versions/exports, filter quá rộng | Stop execution, re-review scope |
-| KMS decryption lỗi sau key schedule | CMK Pending Deletion | Key association, owner approval, urgent security review |
-| Audit không xác minh được | Evidence chỉ có log text, thiếu request IDs/versions | Append evidence ledger và independent readback |
+| OSS object hasn’t moved to IA after due days | Lifecycle rule not loaded yet, wrong tag/prefix scope, invalid transition path | Rule status, `lastModified`, tags, lifecycle docs |
+| OSS object didn’t vanish right at 00:00 | Lifecycle is asynchronous | Check service execution schedule and effective dates |
+| OSS `403 AccessDenied` listing versions | RAM lacks version-listing permissions | IAM scope, resource ARN, executor role |
+| OSS `409 FileImmutable` | WORM retention still active | Policy ID, `retain-until`, legal holds |
+| `HEAD 404` yet storage still bills | Delete markers and historical versions remain | `ListObjectVersions`, noncurrent bytes |
+| CRR destination still holds data | Differing deletion replication rules, lag, or target WORM | Destination inventory, CRR policy |
+| IA/Cold bill didn’t drop after deletion | Minimum-duration / early-deletion fees or leftover versions | Billing details, class transition dates |
+| Object unreadable post-transition | Cold/Deep Cold requires restore first | Retrieval class, RTO, restore status |
+| Deleted RDS row reappears post-restore | Snapshot predates deletion | Restore quarantine + deletion replay ledger |
+| Released RDS still bills for backups | `Latest`/`All` post-release backup retention | Deleted Instance Backups, policy, owner |
+| Cloud Backup vault refuses deletion | Immutable retention or active backup chain | Vault type, policy, chain dependencies |
+| Old MaxCompute `ds` not reclaimed | Partition recently backfilled, updating `LastModifiedTime` | Partition metadata, DataWorks jobs |
+| Tablestore rows unreadable yet storage bytes stay | TTL expired awaiting async GC | TTL/version config, async reclaim metrics |
+| SLS logs won’t delete by customer ID | SLS lacks per-record delete | Logstore retention, privacy review |
+| Deletion API succeeded yet app still shows data | Tair cache, read replica, index, BI extract | End-to-end read paths and lineage |
+| Deletion workflow stuck | Hold review, pending approvals, retries, wrong Region | Case state, manifest, dead-letter queue |
+| Actual target count mismatches estimate | Discovery missed versions/exports or filter too broad | Halt execution, re-verify scope |
+| KMS decryption fails post-key-schedule | CMK in `Pending Deletion` | Key associations, owner approval, urgent security review |
+| Audit trail unverifiable | Logs hold text only without request IDs/versions | Append evidence ledger and run independent readback |
 
-### 34.1. Runbook khi thấy dữ liệu “đã xóa” xuất hiện lại
+### 34.1. Runbook When “Deleted” Data Reappears
 
-1. Xác nhận **đường truy cập**: API app, RDS replica, Tair, OSS previous version, Hologres/MaxCompute, BI cache hay hệ thống đối tác?
-2. Thu `case_id`, identifier nội bộ, thời gian xuất hiện, request trace và môi trường, nhưng **không in dữ liệu cá nhân gốc vào ticket**.
-3. Giới hạn access/serving của bản sao đang lộ (theo policy, không phá chứng cứ).
-4. Xem deletion manifest: target có trong danh sách hay chưa, trạng thái từng bước, phiên bản/Region nào thiếu.
-5. Kiểm **backup restore/backfill/CDC replay** đã tái tạo record từ nguồn cũ không.
-6. Kiểm **OSS delete marker** và previous versions, CRR destination; không tự xóa marker nếu có nguy cơ khôi phục old version.
-7. Kiểm legal hold/WORM: nếu đang bảo lưu hợp lệ, để trạng thái deferred và điều chỉnh exposure theo quyết định legal.
-8. Nếu đủ điều kiện xóa, chạy **đúng approved target handler**, có bounded retry và readback; không đổi global retention rules của bucket hoặc database.
-9. Kiểm các đường phục vụ, audit outcome và cập nhật data map/deletion replay ledger.
-10. Nếu sự cố làm lộ PII, kích hoạt **security/privacy incident procedure** theo policy và nghĩa vụ thông báo áp dụng.
+1. Identify the **exact exposure path**: app API, RDS replica, Tair, old OSS version, Hologres/MaxCompute, BI cache, or partner system?
+2. Log `case_id`, internal opaque ID, timestamp, trace ID, and environment—**never paste raw personal data into tickets**.
+3. Restrict serving/access on the exposed copy per policy without destroying forensic evidence.
+4. Inspect the deletion manifest: was that target included, what status did each step reach, and which version/Region was missed?
+5. Check whether **backup restores, backfills, or CDC replays** resurrected the record from an older source.
+6. Inspect **OSS delete markers**, previous versions, and CRR targets—never strip markers blindly if old versions could resurface.
+7. Check legal holds/WORM: if legally held, set deferred status and lock down serving per Legal’s ruling.
+8. If eligible for deletion, execute the **approved per-target handler** with bounded retries and readbacks—never tweak global bucket/DB retention rules.
+9. Re-verify all read paths, log outcomes, and update the data map / deletion replay ledger.
+10. If PII leaked, trigger the **security/privacy incident procedure** under policy and statutory notice rules.
 
-### 34.2. Runbook khi policy lỡ áp dụng xóa quá rộng
+### 34.2. Runbook When a Policy Accidentally Deletes Too Broadly
 
-**Không áp thêm thao tác destructive để “sửa”**. Dừng pipeline/lifecycle rule tương ứng theo thẩm quyền nếu có thể; cô lập tác vụ, thu config snapshots, ChangeTrail/ActionTrail events, list affected objects/versions và đánh giá restore sources còn hợp lệ. Nếu object/partition đã bị purge và không có backup hợp lệ, có thể **không thể khôi phục**. Không hứa data recovery khi chưa được provider xác nhận. Báo data owner/legal/SRE và đánh giá cả data loss lẫn ảnh hưởng tuân thủ.
+**Never execute further destructive actions trying to “fix” it.** Halt the offending pipeline/lifecycle rule if authorized; isolate jobs; capture config snapshots, ActionTrail events, and affected object/version lists; and evaluate valid restore sources. Once objects/partitions are permanently purged without valid backups, **recovery may be impossible**—never promise recovery without provider confirmation. Escalate to Data Owner, Legal, and SRE to assess both data loss and compliance fallout.
 
-### 34.3. Runbook khi WORM chặn xóa
+### 34.3. Runbook When WORM Blocks Deletion
 
-`409 FileImmutable` có thể là **đúng chức năng bảo vệ**, không phải lỗi cấu hình cần tắt. Xác nhận BucketWorm/ObjectWorm, `retain_until`, legal basis, policy version và data class. Cập nhật case deferred, hạn chế serving khi hợp lệ, đặt lịch review sau retention, và không thử rotate/delete KMS key hoặc dùng account root để vượt qua.
+`409 FileImmutable` often means **protection is working as designed**, not a bug to disable. Verify `BucketWorm`/`ObjectWorm`, `retain_until`, legal basis, policy version, and data class. Mark the case deferred, restrict serving where permitted, schedule post-retention review, and never try deleting KMS keys or using root to circumvent locks.
 
-## 35. Operational metrics và SLO cho hủy dữ liệu
+## 35. Operational Metrics and SLOs for Data Deletion
 
-| KPI | Định nghĩa | Điều không được hiểu sai |
+| KPI | Definition | Misinterpretation to Avoid |
 | --- | --- | --- |
-| Eligible-case time-to-complete | Thời gian từ approval đến xác minh đủ các active/derived targets | Không tính deferred WORM như lỗi kỹ thuật |
-| Cases overdue | Yêu cầu vượt hạn xử lý pháp lý/SLA theo policy | Phải tách blocked/awaiting vendor |
-| Inventory coverage | Tỷ lệ datasets có owner/policy/locations đầy đủ | Auto lineage không bằng 100% discovery |
-| Verified-target fraction | Số targets verified / targets eligible | Không phải toàn bộ cloud physical copies |
-| Backup expiry backlog | Số cases chờ backup chain retention hết hạn | Không xóa backup trái RPO để làm đẹp KPI |
-| WORM conflict rate | Yêu cầu erasure liên quan objects immutable | Dùng để cải thiện bucket segmentation |
-| Restore replay success | Tỷ lệ restore drills áp ledger và không phục hồi dữ liệu đã xóa | Cần test, không chỉ viết runbook |
-| Policy drift | Resource retention config lệch approved version | Cần audit/alert |
-| Archived data restore p95 | Thời gian trả dữ liệu từ Cold/Deep Cold | Ảnh hưởng legal discovery RTO |
-| Lifecycle cost per TB-month | Tổng storage/versions/retrieval/operations | Không chỉ giá Standard/Deep Cold |
+| Eligible-case time-to-complete | Approval to verified completion across eligible active/derived targets | Never count deferred WORM as technical failure |
+| Overdue cases | Requests breaching statutory/policy SLA | Separate legal blocks / awaiting-vendor delays |
+| Inventory coverage | Share of datasets with complete owner/policy/location records | Auto-lineage ≠ 100% discovery |
+| Verified-target fraction | Verified targets / eligible targets | Does not imply all physical cloud replicas |
+| Backup expiry backlog | Cases awaiting backup-chain expiry | Never drop backups breaching RPO just to improve KPIs |
+| WORM conflict rate | Erasure requests hitting immutable objects | Use to guide better bucket segmentation |
+| Restore replay success | Restore drills applying deletion ledger with zero resurrection | Must be tested, not merely documented |
+| Policy drift | Resources diverging from approved retention configs | Needs alerting/auditing |
+| Archived data restore p95 | Retrieval time from Cold/Deep Cold | Drives legal discovery RTO |
+| Lifecycle cost per TB-month | Total storage/versions/retrieval/operations | Not just Standard/Deep Cold GB price |
 
-**Mục tiêu định lượng** do legal, privacy, security và platform owner xác định dựa trên luật/nghĩa vụ hợp đồng. Không đặt “100% xóa mọi byte trong 1 giờ” khi dịch vụ có WORM, backups hay lifecycle asynchronous không cho phép.
+**Quantitative targets** belong to Legal, Privacy, Security, and platform owners per statutes and contracts. Never set “100% physical byte purge in 1 hour” when WORM, backups, and asynchronous lifecycles make that impossible.
 
-## 36. Case study: nền tảng bán lẻ giữ chứng từ 7 năm và xóa dữ liệu marketing
+## 36. Case Study: Retail Platform Retaining Invoices 7 Years and Erasing Marketing Data
 
-**Bối cảnh giả định:** công ty bán hàng có ba mục đích lưu trữ khác nhau:
+**Hypothetical scenario:** a retail enterprise balances three retention goals:
 
-1. **Hồ sơ tài chính/hóa đơn** phải giữ nhiều năm theo retention register đã được legal review.
-2. **Dữ liệu marketing và hành vi** chỉ cần giữ trong thời gian mục đích còn hiệu lực và theo chính sách đã duyệt.
-3. **Backup vận hành** phải đáp ứng RPO/RTO, nhưng không được dùng như kho lưu trữ kinh doanh vĩnh viễn.
+1. **Financial/invoice records** retained for years per a legal-reviewed retention register.
+2. **Marketing and behavioral data** kept solely while purpose remains valid under approved policy.
+3. **Operational backups** satisfying RPO/RTO without becoming permanent business archives.
 
-Tài nguyên:
+Assets:
 
-| Dữ liệu | Nguồn và bản sao | Nhu cầu truy xuất |
+| Data | Source & Copies | Access Pattern |
 | --- | --- | --- |
-| Orders/transactions | RDS MySQL primary, replicas, backup/PITR | Transactional, restore |
-| Invoice PDFs | OSS chứng từ bucket, CRR destination | Rare audit/legal discovery |
-| Customer profile/avatar | RDS + OSS versioned objects + Tair cache | App active, personalized service |
+| Orders/transactions | RDS MySQL primary, replicas, backups/PITR | Transactional, recovery |
+| Invoice PDFs | OSS evidence bucket, CRR destination | Rare audit / legal discovery |
+| Customer profiles/avatars | RDS + versioned OSS + Tair cache | Active app personalization |
 | Clickstream/campaign events | Tablestore + MaxCompute/Hologres | Analytics, short/medium retention |
-| Security/audit logs | SLS + một số OSS archive logs | Tra cứu incident, có policy riêng |
-| Disaster recovery | RDS/OSS/Cloud Backup snapshots | Restore theo RPO/RTO |
+| Security/audit logs | SLS + select OSS archive logs | Incident forensics, dedicated policy |
+| Disaster recovery | RDS/OSS/Cloud Backup snapshots | RPO/RTO restoration |
 
-### 36.1. Thiết kế storage tiers
+### 36.1. Storage Tier Design
 
-Đối với **invoice PDFs**:
+For **invoice PDFs**:
 
 ~~~text
 Invoice finalized
-   → OSS bucket theo retention domain, encryption, access policy
-   → WORM retention đúng thời hạn được legal xác nhận
-   → Lifecycle transition qua IA/Archive/Cold theo retrieval SLA
-   → Khi không còn hold và retain-until đã qua:
+   → OSS bucket by retention domain, encrypted, access-controlled
+   → WORM retention locked to legally confirmed period
+   → Lifecycle tiering through IA/Archive/Cold per retrieval SLA
+   → Once hold-free and past retain-until:
        approved purge / version-aware cleanup / CRR verification
-   → Deletion evidence retained theo policy riêng
+   → Deletion evidence retained per dedicated policy
 ~~~
 
-Với invoice, WORM **giữ bytes bất biến** trong thời gian bắt buộc; lifecycle chỉ thay storage class nếu được hỗ trợ và không phá retention. Không cho ứng dụng trực tiếp đặt ngày retain-until theo input HTTP hoặc tự gỡ giữ bằng root credentials.
+For invoices, WORM **locks bytes immutably** through the mandatory period; lifecycles adjust storage classes only where supported without breaking retention. Never let apps set `retain-until` directly from untrusted HTTP input or try overriding locks with root credentials.
 
-Đối với **marketing clickstream**:
+For **marketing clickstreams**:
 
 ~~~text
 Event ingest → Tablestore raw with controlled TTL
              → DataWorks → MaxCompute DWD/DWS (lifecycle + policy clock)
-             → Analytics aggregate without unnecessary PII
+             → Analytics aggregates stripped of unneeded PII
              → Approved delete after policy expiry
 ~~~
 
-Nếu nguồn Tablestore giữ 90 ngày nhưng MaxCompute DWD được backfill và giữ 365 ngày, data inventory phải ghi rõ; không mặc định xóa Tablestore làm dữ liệu đã biến mất khỏi analytics.
+If Tablestore keeps 90 days while MaxCompute DWD backfills and retains 365 days, record that clearly in the data inventory—never assume Tablestore TTL clears analytics.
 
-### 36.2. Erasure request với customer ID
+### 36.2. Erasure Request by Customer ID
 
-Khách hàng `opaque-user-42` đóng tài khoản. Legal decision:
+Customer `opaque-user-42` closes their account. Legal decision:
 
-- **Profile/avatar/marketing identifiers** đủ điều kiện xóa.
-- **Invoice/order evidence** có retention obligation, phải giữ và hạn chế sử dụng.
-- **Security incident logs** giữ riêng nếu có nghĩa vụ bảo lưu.
-- **Backup snapshots** trong kỳ khôi phục 30 ngày, phải có deletion replay khi restore.
+- **Profile/avatar/marketing IDs** are eligible for deletion.
+- **Invoices/order evidence** carry mandatory retention and must stay locked down.
+- **Security incident logs** stay intact where preservation rules apply.
+- **Backup snapshots** within a 30-day recovery window require deletion replay upon restore.
 
 Workflow:
 
@@ -1430,238 +1430,238 @@ flowchart TB
     P --> REPORT
 ~~~
 
-### 36.3. Các quyết định dễ sai
+### 36.3. Common Wrong Calls
 
-| Quyết định | Sai | Đúng |
+| Decision | Wrong | Right |
 | --- | --- | --- |
-| Xóa account khỏi RDS | Tuyên bố mọi dữ liệu đã biến mất | Xử lý copies/derived data và backups |
-| Hủy invoice | Cố bypass BucketWorm vì có erasure request | Giữ trong thời hạn hợp lệ, hạn chế truy cập |
-| Xóa avatar OSS | `DeleteObject` một lần rồi đóng case | List tất cả versions/CRR destination |
-| Xóa analytics | Drop toàn bộ bảng DWS chứa dữ liệu nhiều users | Rebuild/redact affected data theo approval |
-| Giảm SLS retention | Rút toàn Logstore vì một user | Tách dữ liệu, giảm ingest PII, xử lý theo policy |
-| Giảm backup | Bỏ PITR 30 ngày để “xóa ngay” | Theo retention/DR policy, restore replay |
-| Xóa KMS key | Schedule deletion CMK chung | Không dùng crypto-erasure khi key shared |
-| Lưu evidence | Copy nguyên PII vào ticket | Manifest/evidence tối thiểu, đủ audit |
+| Delete account from RDS | Claim all user data vanished | Handle derived copies and backups too |
+| Destroy invoice | Try bypassing `BucketWorm` for erasure request | Retain during statutory window; restrict access |
+| Delete OSS avatar | Single `DeleteObject` then close case | Enumerate all versions and CRR targets |
+| Purge analytics | Drop entire multi-user DWS table | Rebuild/redact affected partitions with approval |
+| Cut SLS retention | Shrink shared Logstore TTL for one user | Segregate data, stop PII ingest, manage per policy |
+| Cut backups | Drop 30-day PITR just to “purge immediately” | Follow retention/DR policy + restore replay |
+| Delete KMS key | Schedule deletion on shared CMK | Never crypto-erase shared keys |
+| Archive evidence | Paste raw PII into tickets | Store minimal auditable manifests/evidence |
 
-### 36.4. Nghiệm thu
+### 36.4. Acceptance Gate
 
-Một case không được tuyên bố `VERIFIED_COMPLETE` nếu:
+Never mark a case `VERIFIED_COMPLETE` if:
 
-- OSS previous versions hoặc CRR destination còn ngoài retention exception.
-- MaxCompute/Hologres query hoặc Tair vẫn trả dữ liệu đã đủ điều kiện xóa.
-- Deletion replay ledger chưa được liên kết với runbook restore.
-- Evidence không có approvals/policy version/request IDs/verification results.
-- Đang còn WORM/legal hold/backup pending mà không được ghi ngoại lệ.
+- OSS previous versions or CRR targets remain outside documented retention exceptions.
+- MaxCompute/Hologres queries or Tair still return erasable user data.
+- The deletion replay ledger isn't wired into restore runbooks.
+- Evidence lacks approvals, policy versions, request IDs, or readback outcomes.
+- Active WORM/legal holds/pending backups go undocumented as exceptions.
 
-Ngược lại, có thể báo **“đã xóa dữ liệu active thuộc scope đủ điều kiện, các records bắt buộc lưu giữ còn bị hạn chế truy cập cho tới ngày X”**, nếu pháp chế phê duyệt nội dung báo cáo.
+Instead, report **“active in-scope data erased; mandatory retained records access-restricted until date X”**, using legal-approved phrasing.
 
-### 36.5. Kế hoạch phục hồi sau thảm họa
+### 36.5. Disaster Recovery Plan
 
-Giả sử 20 ngày sau erasure, RDS primary gặp sự cố và nhóm DBA restore snapshot 25 ngày trước. Snapshot có thể chứa hồ sơ đã xóa. Vì vậy phục hồi phải:
+Suppose 20 days post-erasure, primary RDS fails and DBAs restore a 25-day-old snapshot containing erased profiles. Recovery must:
 
-1. Restore vào **quarantine network/environment**.
-2. Reconcile các deletion ledger entries tính từ snapshot timestamp đến hiện tại.
-3. Thực thi các replay deletions được phê duyệt, đảm bảo business data retention exceptions.
-4. Kiểm RDS active rows, cache rebuild, CDC replay, MaxCompute/Hologres publication path.
-5. Chỉ công bố endpoint sau khi kiểm dữ liệu/privacy/QA và owner approval.
+1. Restore into a **quarantined network/environment**.
+2. Reconcile deletion ledger entries from the snapshot timestamp up to present.
+3. Replay approved deletions while honoring business-data retention exceptions.
+4. Validate active RDS rows, cache rebuilds, CDC replays, and MaxCompute/Hologres outputs.
+5. Open live endpoints only after data, privacy, QA, and owner sign-offs.
 
-**Đây là một phần của RTO thực tế.** Không bỏ bước privacy replay chỉ để rút ngắn phục hồi vài phút.
+**This is part of realistic RTO.** Never skip privacy replay just to shave minutes off recovery.
 
-## 37. Checklist production: thiết kế, triển khai và audit
+## 37. Production Checklist: Design, Implementation, and Audit
 
-### 37.1. Policy và ownership
+### 37.1. Policy and Ownership
 
-- [ ] Có retention register được data owner, legal/privacy và security phê duyệt.
-- [ ] Mọi dataset có **policy ID/version**, data class, Region, retention start event, expiry semantics và owner.
-- [ ] Có tối thiểu các trạng thái **active**, **archived**, **blocked/held**, **eligible**, **purging**, **verified**, **backup pending**.
-- [ ] Có review định kỳ khi luật/hợp đồng/dịch vụ thay đổi; không copy thời hạn pháp lý chung từ bài học.
-- [ ] Legal hold registry có owner/scope/expiry/approval và không cho app thường tự tắt.
-- [ ] Data inventory bao phủ system-of-record, replica, backup, warehouse, logs, cache, export và vendors.
+- [ ] Retention register approved by Data Owner, Legal/Privacy, and Security.
+- [ ] Every dataset tracks **`policy_id`/version**, data class, Region, start trigger, expiry semantics, and owner.
+- [ ] Lifecycle states track at least **active, archived, blocked/held, eligible, purging, verified, backup pending**.
+- [ ] Periodic reviews triggered on law/contract/service updates—never hardcode sample durations from guides.
+- [ ] Legal hold registry tracks owner/scope/expiry/approvals and blocks app-level overrides.
+- [ ] Data inventory covers systems of record, replicas, backups, warehouses, logs, caches, exports, and vendors.
 
-### 37.2. OSS và object storage
+### 37.2. OSS and Object Storage
 
-- [ ] Storage class phù hợp **RTO, retrieval fees, minimum billable duration**, không chỉ giá/GB.
-- [ ] Lifecycle prefix/tag/size scopes đã dry-run và chống overlap ngoài ý muốn.
-- [ ] Đã xác định rõ **last modified clock vs business event clock**.
-- [ ] Với versioned buckets, có current/noncurrent expiration policies và version enumeration.
-- [ ] Có cảnh báo delete marker cleanup có thể làm old versions xuất hiện lại.
-- [ ] BucketWorm/ObjectWorm được chọn đúng điều kiện Region/edition và mutual exclusivity.
-- [ ] Locked retention không bị yêu cầu hủy trước retain-until; exceptions được theo dõi.
-- [ ] CRR/SRR destinations có policy, data residency, owner, versions và verification riêng.
-- [ ] KMS key ownership, encryption scope và dependencies đã được kiểm.
+- [ ] Storage classes balance **RTO, retrieval fees, and minimum billable durations**, not just GB rates.
+- [ ] Lifecycle prefix/tag/size scopes dry-run tested and free of unintended overlaps.
+- [ ] **Last-modified clock vs. business-event clock** explicitly distinguished.
+- [ ] Versioned buckets define current/noncurrent expirations and full version enumeration.
+- [ ] Runbooks warn against careless delete-marker deletion resurrecting prior versions.
+- [ ] `BucketWorm`/`ObjectWorm` selected per Region/edition support and mutual exclusivity.
+- [ ] Locked retention never faces early deletion attempts; exceptions tracked cleanly.
+- [ ] CRR/SRR destinations enforce explicit policies, residency, owners, versions, and verification.
+- [ ] KMS key ownership, encryption scopes, and dependencies audited.
 
-### 37.3. RDS, backups và data platforms
+### 37.3. RDS, Backups, and Data Platforms
 
-- [ ] RDS backup/PITR đáp ứng RPO/RTO và retention register.
-- [ ] Chính sách **backup after release** đã được kiểm trên từng RDS MySQL instance/disk type.
-- [ ] Cloud Backup immutable/vault/chain retention đã được ghi trong inventory.
-- [ ] Restore drills bao gồm **deletion replay** và privacy verification.
-- [ ] MaxCompute lifecycle và business-date retention được đối soát, kể cả partition vừa backfill.
-- [ ] Tablestore TTL/maxVersions/secondary-search indexes được kiểm cho data class.
-- [ ] SLS Logstore retention không vượt/thiếu policy và không ingest secrets/PII không cần thiết.
-- [ ] DataWorks/Hologres/staging exports có policy xóa riêng.
-- [ ] ECS/NAS snapshots, local exports và đối tác đã được nhận diện.
+- [ ] RDS backups/PITR align with RPO/RTO and retention register.
+- [ ] **Post-release backup** policies checked per RDS MySQL instance and disk type.
+- [ ] Cloud Backup immutable vaults and backup-chain lifetimes inventoried.
+- [ ] Restore drills incorporate **deletion replay** and privacy verification.
+- [ ] MaxCompute lifecycles reconciled against business-date policies, accounting for backfills.
+- [ ] Tablestore TTL/`maxVersions`/secondary-search indexes verified per data class.
+- [ ] SLS Logstore retention matches policy without ingesting unneeded secrets/PII.
+- [ ] DataWorks/Hologres/staging exports carry explicit deletion policies.
+- [ ] ECS/NAS snapshots, local exports, and vendor copies accounted for.
 
-### 37.4. Execution, verification và governance
+### 37.4. Execution, Verification, and Governance
 
-- [ ] Intake có xác minh chủ thể/căn cứ, không cho user giả yêu cầu xóa người khác.
-- [ ] Legal hold và eligibility được kiểm **lúc planning và lúc executing**.
-- [ ] Có dual approvals, scoped IAM role, dry-run manifest, count threshold và change ticket.
-- [ ] Có per-system idempotent handlers, bounded retries và dead-letter queue.
-- [ ] Có independent verification trên current/previous versions, replicas và consumers.
-- [ ] Evidence ledger chứa tối thiểu request IDs/case ID/policy ID/timestamps/outcomes, không chép raw PII.
-- [ ] Case trạng thái deferred/pending được giám sát, không đóng nhầm.
-- [ ] Có monitoring/alert policy drift, overdue cases, unexpected key deletion và lifecycle failures.
-- [ ] Có FinOps dashboard cho versions, storage classes, retrieval/restore, backups và CRR.
-- [ ] Disaster recovery/restoration không đưa dữ liệu đã xóa trở lại phục vụ.
+- [ ] Intake verifies subject identity and basis, blocking forged deletion requests.
+- [ ] Legal holds and eligibility checked at **both planning and execution**.
+- [ ] Dual approvals, scoped IAM roles, dry-run manifests, row caps, and change tickets enforced.
+- [ ] Per-system handlers are idempotent with bounded retries and dead-letter queues.
+- [ ] Independent readbacks verify current/previous versions, replicas, and downstream consumers.
+- [ ] Evidence ledger logs minimal request IDs, case IDs, policy IDs, timestamps, and outcomes—zero raw PII.
+- [ ] Deferred/pending cases actively tracked rather than closed prematurely.
+- [ ] Alerts monitor policy drift, overdue cases, unexpected key deletions, and lifecycle errors.
+- [ ] FinOps dashboards track versions, tiers, retrievals/restores, backups, and CRR.
+- [ ] DR/restore workflows never re-expose previously erased data.
 
-## 38. Những sai lầm thường gặp
+## 38. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý đúng |
+| Mistake | Consequence | Proper Fix |
 | --- | --- | --- |
-| “Đã xóa trên API tức là mọi data mất” | Backup/index/CRR còn | Discovery + per-target verification |
-| “Archive là delete” | Dữ liệu vẫn tồn tại | Tách lưu giữ và hủy |
-| “Deep Cold luôn rẻ nhất” | Retrieval/minimum-duration fees cao | Tính TCO + RTO |
-| “Lifecycle xóa đúng 00:00:00” | Async execution | Buffer/monitoring và deadline semantics |
-| “OSS lifecycle dựa vào invoice finalized date” | Thường tính theo object metadata | Business-date policy nếu cần |
-| “Prefix `*.json` là wildcard” | Rule không match như mong đợi | Dùng literal prefix/tag |
-| “Versioning = data đã xóa hoàn toàn” | Noncurrent versions còn | Enumerate + expire prior versions |
-| “HEAD 404 chứng minh purge” | Delete marker che versions | ListObjectVersions |
-| “Xóa marker là dọn dẹp an toàn” | Previous version có thể hiện lại | Kiểm version order trước |
-| “Bật CRR thì delete luôn đồng bộ” | Rule/versioning/WORM khác nhau | Verify destination |
-| “Bật WORM thì không cần backup” | Chống xóa không thay restore/PITR | Kết hợp backup/DR |
-| “Có quyền root thì xóa được WORM” | Locked retention không cho phép | Tôn trọng retain-until |
-| “ObjectWorm có mọi Region/account” | Feature invitation-only/hỗ trợ có điều kiện | Kiểm docs/Console/support |
-| “Legal hold là một tag do app bật/tắt” | Không phản ánh thẩm quyền pháp lý | Legal hold registry/approval |
-| “Một request xóa một user nên có thể rút SLS retention toàn Logstore” | Mất evidence của người khác | Chính sách logstore và privacy review |
-| “RDS DELETE sẽ xóa cả backups” | PITR có thể khôi phục row cũ | Backup expiry + restore replay |
-| “RDS release là không còn backup bill” | Retained Latest/All còn | Kiểm deleted-instance backups |
-| “Cloud Backup có thể xóa mọi vault tùy lúc” | WORM/backup chain chặn | Check retention/chain và owner |
-| “MaxCompute `LIFECYCLE 90` là 90 ngày từ `ds`” | Backfill làm reset clock | Phân biệt LastModifiedTime |
-| “Tablestore TTL lập tức xóa vật lý” | Async deletion | Report unreadable vs purged |
-| “Cache hết TTL nghĩa data được xóa trên tất cả hệ thống” | Source/backup/analytics còn | Xóa theo data map |
-| “Xóa KMS key chung để quên một user” | Làm hỏng dữ liệu người khác | Per-target scoped deletion |
-| “Git revert cứu object đã purge” | Permanent operations không rollback | Preflight/approval/backup |
-| “Bản audit phải chứa nguyên record để chứng minh” | Sinh thêm bản sao PII | Evidence tối thiểu có xác minh |
-| “Rerun DataWorks chỉ phục hồi data cần thiết” | Có thể tái tạo record đã xóa | Apply deletion ledger/reconcile |
+| “Deleted on API means all data is gone” | Backups, indexes, and CRR survive | Discovery + per-target verification |
+| “Archiving equals deleting” | Data still resides intact | Separate archival from destruction |
+| “Deep Cold is always cheapest” | High retrieval and early-deletion fees | Model TCO + RTO |
+| “Lifecycles delete right at 00:00:00” | Asynchronous execution | Use buffers, monitoring, clear deadlines |
+| “OSS lifecycle tracks invoice finalized date” | Counts from object metadata | Build business-date governance if required |
+| “Prefix `*.json` acts as a wildcard” | Rule fails to match expected objects | Use literal prefixes/tags |
+| “Versioning = complete deletion” | Noncurrent versions survive | Enumerate + expire prior versions |
+| “`HEAD 404` proves purge” | Delete marker hides versions | Call `ListObjectVersions` |
+| “Deleting markers is harmless cleanup” | Resurrects prior versions | Inspect version history first |
+| “Enabling CRR always syncs deletes” | Rules, versioning, and WORM differ | Verify destination directly |
+| “WORM removes need for backups” | Immutability does not replace PITR/restore | Pair WORM with backups/DR |
+| “Root credentials can delete WORM” | Locked retention blocks everyone | Respect `retain-until` |
+| “`ObjectWorm` exists in every Region/account” | Invitation-only / conditional feature | Check docs, Console, support |
+| “Legal hold is just an app-toggled tag” | Lacks legal governance authority | Maintain formal legal hold registry/approvals |
+| “One user erasure justifies cutting SLS Logstore TTL” | Destroys evidence for all other users | Isolate Logstores and review privacy rules |
+| “RDS `DELETE` wipes backups too” | PITR restores deleted rows | Track backup expiry + restore replay |
+| “Releasing RDS stops all backup bills” | `Latest`/`All` retained backups still bill | Audit Deleted Instance Backups |
+| “Cloud Backup lets admins delete any vault anytime” | Immutability and backup chains block | Verify retention, chains, and owners |
+| “MaxCompute `LIFECYCLE 90` means 90 days from `ds`” | Backfills reset clock | Distinguish `LastModifiedTime` |
+| “Tablestore TTL physically deletes immediately” | Async GC deletion | Report unreadable vs. purged |
+| “Cache TTL expiry erases system data” | Sources, backups, and analytics remain | Delete across full data map |
+| “Deleting a shared KMS CMK forgets one user” | Destroys everyone else’s encrypted data | Run scoped per-target deletions |
+| “`git revert` recovers purged objects” | Permanent deletes cannot revert | Enforce preflight, approvals, backups |
+| “Audit proof must store the raw deleted record” | Creates a brand-new PII copy | Store minimal verifiable evidence |
+| “Re-running DataWorks only restores needed data” | Backfills resurrect erased records | Apply deletion ledger / reconcile |
 
-## 39. Câu hỏi tự kiểm tra
+## 39. Self-Check Questions
 
-**1. Retention và archival khác nhau thế nào?** Retention là chính sách/nghĩa vụ giữ trong một thời hạn; archival chỉ chuyển dữ liệu sang mô hình lưu trữ ít truy cập hơn.
+**1. How do retention and archival differ?** Retention is the policy/duty to keep data for a period; archival merely moves cold data to cheaper storage tiers.
 
-**2. Xóa một object ở OSS bucket bật versioning và nhận HTTP success có chứng minh purge không?** Không; xóa key không có versionId thường tạo delete marker, các versions cũ vẫn còn.
+**2. Does deleting an object in a versioning-enabled OSS bucket with HTTP 200 prove purge?** No; deleting without `versionId` inserts a delete marker while prior versions stay intact.
 
-**3. `HEAD 404` có đủ xác nhận erasure đối với OSS versioned object không?** Không. Phải kiểm các noncurrent versions, delete markers, CRR destinations và bảo lưu.
+**3. Is `HEAD 404` sufficient proof of erasure for a versioned OSS object?** No. Check noncurrent versions, delete markers, CRR targets, and retention locks.
 
-**4. Vì sao xóa delete marker có thể làm lộ lại file cũ?** Previous version còn lại có thể trở thành current và được truy xuất bằng key thông thường.
+**4. Why can deleting a delete marker re-expose an old file?** The underlying previous version becomes current again and becomes readable via normal key requests.
 
-**5. OSS lifecycle có chạy chính xác vào phút object đạt 90 ngày không?** Không; service nạp và chạy rule bất đồng bộ theo lịch.
+**5. Do OSS lifecycles fire at the exact minute an object hits 90 days?** No; OSS loads and runs lifecycle rules asynchronously on schedules.
 
-**6. Storage classes nào cần restore trước khi đọc?** Cold Archive và Deep Cold Archive trong mô hình phổ biến; Archive có khả năng truy cập/restore tùy class/feature.
+**6. Which storage classes require restore before reading?** Cold Archive and Deep Cold Archive commonly require restore; Archive offers direct access or restore modes depending on features.
 
-**7. Minimum billable duration của IA/Archive/Cold khác retention pháp lý thế nào?** Một bên là **điều kiện tính phí**, một bên là **nghĩa vụ/retention policy**.
+**7. How does IA/Archive/Cold minimum billable duration differ from legal retention?** One is a **billing rule**; the other is a **policy/legal duty**.
 
-**8. Có thể xóa BucketWorm policy đã locked trước khi hết hạn không?** Không theo tính năng bảo vệ; không được tìm cách bypass.
+**8. Can a locked `BucketWorm` policy be deleted early?** No, by design; never try bypassing it.
 
-**9. BucketWorm và ObjectWorm có cùng bật trong một bucket được không?** Không. ObjectWorm còn có điều kiện invitation-only/Region theo docs 2026.
+**9. Can `BucketWorm` and `ObjectWorm` be enabled together on one bucket?** No. `ObjectWorm` also carries invitation-only/Region constraints in 2026 docs.
 
-**10. Legal hold và WORM có giống nhau không?** Không. Legal hold là quyết định pháp lý/quản trị; WORM là enforcement kỹ thuật.
+**10. Are legal hold and WORM the same thing?** No. Legal hold is a legal/governance decision; WORM is technical immutability enforcement.
 
-**11. Nếu object đã đến hạn lifecycle nhưng WORM vẫn còn hiệu lực, kết quả nào được kỳ vọng?** Deletion bị chặn/deferred cho tới khi hết thời hạn bảo vệ hợp lệ.
+**11. When an object hits lifecycle expiry while WORM remains active, what happens?** Deletion is blocked/deferred until the valid lock expires.
 
-**12. Cross-region replication có bảo đảm xóa source thì destination cũng xóa không?** Không mặc định; phụ thuộc replication policy, versioning, delete marker và WORM.
+**12. Does cross-region replication guarantee source deletions delete destination copies?** Not automatically; behavior depends on replication rules, versioning, delete markers, and WORM.
 
-**13. Vì sao xóa RDS row không đồng nghĩa xóa backup?** Backup/PITR chứa snapshots/logs lịch sử và có retention độc lập.
+**13. Why doesn’t deleting an RDS row erase backups?** Backups/PITR store historical snapshots/logs under independent retention schedules.
 
-**14. Khi restore backup từ trước ngày erasure, cần làm gì?** Restore trong môi trường cách ly và replay deletion ledger trước khi đưa trở lại serving.
+**14. When restoring a backup predating an erasure case, what must you do?** Restore in an isolated quarantine and replay the deletion ledger before opening traffic.
 
-**15. RDS instance released còn backup và tính phí không?** Có thể. Với một số MySQL cloud-disk instances policy after-release mặc định Latest, cần kiểm Backups for Deleted Instances.
+**15. Can a released RDS instance still hold backups and incur fees?** Yes. Certain cloud-disk RDS MySQL instances default to `Latest` post-release retention; check Backups for Deleted Instances.
 
-**16. Cloud Backup immutable vault có thể bị xóa ngay bởi admin không?** Không khi retention/immutability đang có hiệu lực theo feature.
+**16. Can an admin delete a Cloud Backup immutable vault immediately?** No, while retention/immutability locks remain active.
 
-**17. MaxCompute `LIFECYCLE 90` nghĩa là giữ dữ liệu từ event `ds` 90 ngày phải không?** Không; dựa vào `LastModifiedTime` của table/partition, và backfill có thể cập nhật clock.
+**17. Does MaxCompute `LIFECYCLE 90` keep data 90 days past event date `ds`?** No; it tracks `LastModifiedTime` per table/partition, which backfills reset.
 
-**18. Tablestore TTL dựa vào timestamp nào?** Timestamp phiên bản của thuộc tính, không nhất thiết business event date.
+**18. Which timestamp governs Tablestore TTL?** The attribute’s version timestamp, not automatically the business event date.
 
-**19. Tablestore TTL hết hạn có đồng nghĩa bytes đã bị xóa vật lý cùng lúc không?** Không; expired data trở nên unreadable và được cleanup bất đồng bộ.
+**19. Does Tablestore TTL expiration mean physical bytes vanished instantly?** No; expired rows turn unreadable and await async background GC.
 
-**20. SLS có hỗ trợ xóa trực tiếp một log record bất kỳ không?** Tài liệu 2026 nêu không; logs hết hạn theo Logstore retention.
+**20. Does SLS let you delete individual log records directly?** 2026 docs state no; logs expire by Logstore retention.
 
-**21. Vì sao không nên dùng KMS key deletion để xóa dữ liệu một user trong shared bucket?** Vì key có thể còn bảo vệ dữ liệu của nhiều users và services; deletion gây mất giải mã hàng loạt.
+**21. Why avoid deleting a shared KMS CMK to erase one user’s data in a shared bucket?** It breaks decryption across all other users and workloads sharing that key.
 
-**22. Khi nào được coi case hoàn tất?** Khi mọi target **eligible** đã được xác minh và các pending/legal exceptions được xử lý/ghi minh bạch theo định nghĩa closeout được phê duyệt.
+**22. When is an erasure case legitimately complete?** When every **eligible** target passes verification and all pending/legal exceptions are transparently tracked under approved closeout definitions.
 
-**23. Tại sao retention clock phải được định nghĩa theo nghiệp vụ?** Các service như OSS/MaxCompute tính từ last modified, có thể lệch ngày hợp đồng/sự kiện.
+**23. Why define retention clocks from business events?** Services like OSS and MaxCompute track `last modified`, which diverges from contract/event dates.
 
-**24. Điều gì xảy ra nếu OSS lifecycle rule xóa object sau 10 ngày nhưng object vừa chuyển Cold Archive?** Có thể chịu early deletion fees vì minimum storage duration, và còn phải xét WORM.
+**24. What happens if an OSS lifecycle deletes an object 10 days after it moved to Cold Archive?** Early-deletion fees apply for the unmet minimum storage period, subject also to WORM checks.
 
-**25. Có thể xem ActionTrail event “deletion accepted” là chứng cứ đã hủy mọi physical copies không?** Không; phải đọc lại target/copies và báo giới hạn chứng cứ.
+**25. Is an ActionTrail “deletion accepted” event proof all physical copies vanished?** No; perform per-target readbacks and disclose evidence boundaries.
 
-**26. Vì sao legal hold cần được kiểm lại ngay trước xóa?** Vì hold hoặc policy có thể thay đổi trong lúc manifest đang chờ phê duyệt.
+**26. Why recheck legal holds immediately before executing deletion?** Holds or policies may update while a manifest awaits approval.
 
-**27. Deletion manifest có những trường nào?** Case ID, policy version, resource scope, owner, legal hold, expected impact, approvals, action/verification và trạng thái.
+**27. What belongs in a deletion manifest?** Case ID, policy version, resource scope, owner, legal holds, expected impact, approvals, handlers/verification, and statuses.
 
-**28. Dual approval giúp gì?** Tách người xác nhận tính hợp lệ/phạm vi với người thực thi hành động phá hủy, giảm rủi ro sai hoặc lạm dụng.
+**28. How does dual approval help?** Separates eligibility/scope validation from destructive execution, cutting human error and abuse risk.
 
-**29. Vì sao một deletion job cần idempotency?** Timeouts/retries có thể chạy lại; không được biến retries thành xóa thêm dữ liệu ngoài scope hoặc đóng case sai.
+**29. Why must deletion jobs be idempotent?** Timeouts and retries re-run jobs; retries must never widen scope or misreport completion.
 
-**30. Tại sao backup retention và erasure cần được lập kế hoạch chung?** Retention để phục hồi có thể giữ thông tin cũ, nhưng privacy deletion yêu cầu không tái xuất hiện dữ liệu khi restore.
+**30. Why plan backup retention and privacy erasure together?** Backups preserve recovery history, yet privacy mandates preventing restored records from resurfacing live.
 
-**31. Dữ liệu đã mất khỏi system-of-record nhưng Hologres vẫn phục vụ là lỗi gì?** Thiếu downstream erasure/mart rebuild/cache invalidation trong data inventory.
+**31. Data vanished from the system of record yet Hologres still serves it—what broke?** Missing downstream erasure, mart rebuild, or cache invalidation in the inventory.
 
-**32. Khi nào có thể dùng OSS WORM evidence ledger?** Khi cần chống sửa audit record và đã thiết kế retention/PII tối thiểu; tránh biến ledger thành kho dữ liệu gốc mới.
+**32. When is an OSS WORM evidence ledger appropriate?** When tamper-resistant audit logs are needed with minimal non-PII metadata, never turning the ledger into a new PII store.
 
-**33. Chọn Cold hay Deep Cold nên dựa vào đâu?** TCO, số lần retrieval, retrieval time/RTO, size, min duration, Region/support và nghĩa vụ pháp lý.
+**33. What drives choosing Cold vs. Deep Cold Archive?** TCO, retrieval frequency, retrieval RTO, object sizes, minimum durations, Region support, and legal rules.
 
-**34. Vì sao không nên gộp mọi records khác retention class trong một object lớn?** Một record cần giữ hoặc xóa riêng có thể bắt phải giữ/xóa/viết lại toàn object, làm phức tạp compliance.
+**34. Why avoid packing records from mixed retention classes into one huge object?** One held or deleted record forces retaining, purging, or rewriting the entire bundle.
 
-**35. Cần làm gì nếu `FileImmutable` xuất hiện?** Kiểm WORM/retain-until và legal hold; hoãn hoặc xử lý theo phê duyệt, không bypass.
+**35. What should you do on encountering `FileImmutable`?** Inspect WORM/`retain-until` and legal holds; defer or follow approved procedures without bypassing.
 
-**36. Khi một erasure case còn backup pending, status phù hợp là gì?** `PENDING_BACKUP_EXPIRY` hoặc closeout với exceptions được mô tả rõ, không tuyên bố all copies destroyed.
+**36. If backups still hold data for a pending erasure case, what is the proper status?** `PENDING_BACKUP_EXPIRY` or closed with explicit exceptions—never claim all copies destroyed.
 
-**37. Một policy-as-code có thể bị đảo bằng Git revert sau khi lifecycle đã xóa bytes không?** Không; revert cấu hình không khôi phục dữ liệu đã purge.
+**37. Can `git revert` on policy-as-code restore objects already purged by a lifecycle rule?** No; reverting configuration never recovers purged bytes.
 
-**38. Khi việc lưu trữ dài hạn gây phí bất thường, nên xem gì trước?** Previous versions, storage class transitions, early deletion/retrieval, backups retained after instance release, replication copies và abandoned exports.
+**38. When long-term storage bills spike unexpectedly, what do you check first?** Previous versions, storage class transitions, early deletions/retrievals, retained backups of released instances, replication copies, and abandoned exports.
 
-**39. Ai phải phê duyệt retention duration?** Data owner và legal/privacy/compliance owner theo quy trình; đội kỹ thuật chỉ hiện thực và xác minh chính sách.
+**39. Who must approve retention durations?** Data Owners and Legal/Privacy/Compliance owners per governance; engineers implement and verify rules.
 
-**40. Một báo cáo “đã xóa” đúng có gì?** Scope, các hệ thống đã kiểm, kết quả per-target, approved exceptions, backup expiry, thời gian, request IDs và giới hạn xác minh.
+**40. What belongs in an accurate “erasure complete” report?** Scope, checked systems, per-target outcomes, approved exceptions, backup expiry dates, timestamps, request IDs, and verification boundaries.
 
-## 40. Tài liệu Alibaba Cloud chính thức
+## 40. Official Alibaba Cloud Documentation
 
-Các liên kết bên dưới được đối chiếu với tài liệu Alibaba Cloud cập nhật trong **năm 2026**. Những ngày giữ mẫu trong bài là dữ liệu giả. Trước khi thao tác trên production, kiểm **Region, product edition, API version, data residency, WORM state, billing method, IAM permissions** và yêu cầu pháp lý hiện hành:
+The links below align with Alibaba Cloud documentation updated in **2026**. Sample retention days in this lesson are synthetic. Before production execution, verify **Region, product edition, API version, data residency, WORM state, billing model, IAM permissions**, and applicable laws:
 
-1. [OSS – Storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/overview-53) – Standard/IA/Archive/Cold/Deep Cold, minimum billable duration, restore/retrieval.
-2. [OSS – Lifecycle overview](https://www.alibabacloud.com/help/en/oss/user-guide/overview-54/) – scope, actions, rule loading và asynchronous scheduling; cập nhật 21/10/2026.
-3. [OSS – Lifecycle based on last modified time](https://www.alibabacloud.com/help/en/oss/user-guide/lifecycle-rules-based-on-the-last-modified-time) – prefix, tag, overlapping rules, noncurrent expiration.
+1. [OSS – Storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/overview-53) – Standard/IA/Archive/Cold/Deep Cold, minimum billable durations, restore/retrieval.
+2. [OSS – Lifecycle overview](https://www.alibabacloud.com/help/en/oss/user-guide/overview-54/) – scope, actions, rule loading, and asynchronous scheduling; updated 2026-10-21.
+3. [OSS – Lifecycle based on last modified time](https://www.alibabacloud.com/help/en/oss/user-guide/lifecycle-rules-based-on-the-last-modified-time) – prefixes, tags, overlapping rules, noncurrent expiration.
 4. [OSS – Lifecycle configuration elements](https://www.alibabacloud.com/help/en/oss/user-guide/configuration-elements) – XML/API fields, transitions/expiration/versioning.
-5. [OSS – Lifecycle and object version management](https://www.alibabacloud.com/help/en/oss/user-guide/configure-lifecycle-rules-to-manage-object-versions) – current expiration và noncurrent version cleanup.
-6. [OSS – Manage objects in a versioned bucket](https://www.alibabacloud.com/help/en/oss/user-guide/manage-objects-in-a-versioning-enabled-bucket) – delete by version ID, permanent deletion và restore.
-7. [OSS – Delete marker](https://www.alibabacloud.com/help/en/oss/user-guide/delete-marker) – tại sao marker tạo 404 và xóa marker có thể hồi sinh previous version.
-8. [OSS – Versioning overview](https://www.alibabacloud.com/help/en/oss/user-guide/overview-78/) – Disabled/Enabled/Suspended và phí mỗi version.
-9. [OSS – BucketWorm retention policy](https://www.alibabacloud.com/help/en/oss/user-guide/oss-retention-policies) – lock, retain-until và immutable data; cập nhật 08/10/2026.
-10. [OSS – ObjectWorm retention policy](https://www.alibabacloud.com/help/en/oss/user-guide/object-level-retention-policy-object-worm) – retention theo object, invitation-only/Region restrictions; cập nhật 21/09/2026.
-11. [OSS – Replication troubleshooting](https://www.alibabacloud.com/help/en/oss/user-guide/data-replication-troubleshooting) – deletion propagation phụ thuộc versioning/policy/WORM.
-12. [OSS – Data protection overview](https://www.alibabacloud.com/help/en/oss/user-guide/data-protection-overview) – versioning, replication và backup-like features.
-13. [RDS MySQL – Full backups and log backups](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/full-backup) – backup retention, PITR và period settings.
-14. [RDS MySQL – Backups of released instances](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-backup-retention-policies-for-released-instances) – Latest/All/Do Not Retain, billing; cập nhật 28/10/2026.
-15. [RDS MySQL – Release and unsubscribe](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/release-or-unsubscribe-from-an-instance) – recycle bin, backup after release và data retention.
-16. [RDS MySQL – Long-term backup retention](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/retain-the-backup-files-of-an-apsaradb-rds-for-mysql-instance-for-a-long-period-of-time) – các phương án giữ backup lâu dài.
-17. [Cloud Backup – Manage backup vaults](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/manage-storage-vaults) – vault policies, retention, backup chain và immutability.
-18. [Cloud Backup – Immutable backup](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/immutable-backup) – WORM vault/retention và hành vi không thể tắt.
-19. [MaxCompute – Lifecycle](https://www.alibabacloud.com/help/en/maxcompute/user-guide/lifecycle) – LastModifiedTime của table/partition, asynchronous reclaim.
-20. [MaxCompute – Manage lifecycle](https://www.alibabacloud.com/help/en/maxcompute/lifecycle-management-operations) – lifecycle table-level, reclaim và recycle window.
-21. [Tablestore – Data versions and TTL](https://www.alibabacloud.com/help/en/tablestore/table-store-service/data-versions-and-ttl) – attribute version timestamp, TTL, async deletion.
+5. [OSS – Lifecycle and object version management](https://www.alibabacloud.com/help/en/oss/user-guide/configure-lifecycle-rules-to-manage-object-versions) – current expiration and noncurrent version cleanup.
+6. [OSS – Manage objects in a versioned bucket](https://www.alibabacloud.com/help/en/oss/user-guide/manage-objects-in-a-versioning-enabled-bucket) – deleting by version ID, permanent deletion, and restore.
+7. [OSS – Delete marker](https://www.alibabacloud.com/help/en/oss/user-guide/delete-marker) – why markers return 404 and how deleting markers resurrects previous versions.
+8. [OSS – Versioning overview](https://www.alibabacloud.com/help/en/oss/user-guide/overview-78/) – Disabled/Enabled/Suspended and per-version billing.
+9. [OSS – `BucketWorm` retention policy](https://www.alibabacloud.com/help/en/oss/user-guide/oss-retention-policies) – locks, `retain-until`, and immutable data; updated 2026-10-08.
+10. [OSS – `ObjectWorm` retention policy](https://www.alibabacloud.com/help/en/oss/user-guide/object-level-retention-policy-object-worm) – per-object retention, invitation-only/Region constraints; updated 2026-09-21.
+11. [OSS – Replication troubleshooting](https://www.alibabacloud.com/help/en/oss/user-guide/data-replication-troubleshooting) – deletion propagation dependent on versioning/policies/WORM.
+12. [OSS – Data protection overview](https://www.alibabacloud.com/help/en/oss/user-guide/data-protection-overview) – versioning, replication, and backup-like features.
+13. [RDS MySQL – Full backups and log backups](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/full-backup) – backup retention, PITR, and period settings.
+14. [RDS MySQL – Backups of released instances](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-backup-retention-policies-for-released-instances) – `Latest`/`All`/`Do Not Retain`, billing; updated 2026-10-28.
+15. [RDS MySQL – Release and unsubscribe](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/release-or-unsubscribe-from-an-instance) – recycle bin, post-release backups, and data retention.
+16. [RDS MySQL – Long-term backup retention](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/retain-the-backup-files-of-an-apsaradb-rds-for-mysql-instance-for-a-long-period-of-time) – long-term backup options.
+17. [Cloud Backup – Manage backup vaults](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/manage-storage-vaults) – vault policies, retention, backup chains, and immutability.
+18. [Cloud Backup – Immutable backup](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/immutable-backup) – WORM vaults/retention and irreversible lock behavior.
+19. [MaxCompute – Lifecycle](https://www.alibabacloud.com/help/en/maxcompute/user-guide/lifecycle) – table/partition `LastModifiedTime` and asynchronous reclaim.
+20. [MaxCompute – Manage lifecycle](https://www.alibabacloud.com/help/en/maxcompute/lifecycle-management-operations) – table-level lifecycle, reclaim, and recycle window.
+21. [Tablestore – Data versions and TTL](https://www.alibabacloud.com/help/en/tablestore/table-store-service/data-versions-and-ttl) – attribute version timestamps, TTL, async deletion.
 22. [Tablestore – TableOptions](https://www.alibabacloud.com/help/en/tablestore/developer-reference/tableoptions) – `time_to_live`, `max_versions`, version offset.
-23. [SLS – How to delete logs](https://www.alibabacloud.com/help/en/sls/how-do-i-delete-logs) – retention-based deletion và giới hạn per-log deletion.
-24. [SLS – Manage Logstores](https://www.alibabacloud.com/help/en/sls/manage-a-logstore) – Logstore retention days/permanent storage.
-25. [DataWorks – Data Map Overview](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-map/) – metadata, lineage, ownership và edition limitations.
-26. [KMS – Manage keys](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/manage-keys-2) – deletion protection, scheduled deletion, key dependency risk.
-27. [KMS – Key management FAQs](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/key-management-faq) – key deletion waiting period và service-managed keys.
-28. [OSS – Bucket overview](https://www.alibabacloud.com/help/en/oss/user-guide/oss-bucket-overview) – storage classes, redundancy và storage constraints.
+23. [SLS – How to delete logs](https://www.alibabacloud.com/help/en/sls/how-do-i-delete-logs) – retention-based deletion and limits on per-log deletion.
+24. [SLS – Manage Logstores](https://www.alibabacloud.com/help/en/sls/manage-a-logstore) – Logstore retention days and permanent storage.
+25. [DataWorks – Data Map Overview](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-map/) – metadata, lineage, ownership, and edition limits.
+26. [KMS – Manage keys](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/manage-keys-2) – deletion protection, scheduled deletion, key dependency risks.
+27. [KMS – Key management FAQs](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/key-management-faq) – key deletion waiting periods and service-managed keys.
+28. [OSS – Bucket overview](https://www.alibabacloud.com/help/en/oss/user-guide/oss-bucket-overview) – storage classes, redundancy, and constraints.
 
-### Kết luận
+### Conclusion
 
-**Lưu trữ dài hạn và hủy dữ liệu theo chính sách không phải hai nút “Archive” và “Delete”.** Đó là một quy trình có thể audit xuyên **OSS versions, WORM, CRR, RDS/PITR, Cloud Backup, MaxCompute, Tablestore, SLS, cache, ETL exports và bản sao bên thứ ba**. Hãy bắt đầu từ **data inventory và retention clock**, chọn storage class theo **RTO/TCO**, khóa dữ liệu khi có nghĩa vụ giữ, rồi thực hiện erasure bằng **hold gate → dual approval → scoped dry-run → idempotent execution → independent verification → evidence**.
+**Long-term retention and policy-driven data deletion are not two buttons labeled “Archive” and “Delete.”** They form an auditable pipeline spanning **OSS versions, WORM, CRR, RDS/PITR, Cloud Backup, MaxCompute, Tablestore, SLS, caches, ETL exports, and third-party copies**. Begin with a **data inventory and business-aligned retention clock**, pick storage classes by **RTO/TCO**, lock records carrying preservation obligations, and execute erasure via **hold gate → dual approval → scoped dry-run → idempotent execution → independent verification → evidence**.
 
-Một kiến trúc đúng không chỉ xóa được dữ liệu đã hết nghĩa vụ, mà còn **không xóa sớm dữ liệu phải giữ**, **không làm mất khả năng phục hồi**, **không tái tạo dữ liệu đã xóa từ backup** và **không tuyên bố hoàn tất vượt quá bằng chứng thực tế**.
+A sound architecture not only purges data past its mandate, but also **never deletes held data early**, **never destroys recoverability**, **never resurrects erased data from backups**, and **never claims completion beyond observed proof**.

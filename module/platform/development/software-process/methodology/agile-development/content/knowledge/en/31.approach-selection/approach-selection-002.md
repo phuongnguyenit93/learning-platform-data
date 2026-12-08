@@ -1,1707 +1,1707 @@
-# Đánh giá tần suất gián đoạn, loại công việc và khả năng bàn giao để lựa chọn cách tiếp cận Agile
+# Assessing Interruption Frequency, Work Types, and Handoff Capability to Select an Agile Approach
 
-> **Ý tưởng cốt lõi:** Không nên chọn Scrum, Kanban hay cách kết hợp chỉ vì đội khác đang áp dụng hoặc vì công cụ có sẵn một mẫu bảng. Trước khi quyết định, hãy xem **công việc thực sự đi vào đội như thế nào**, **bao lâu có việc phải chen ngang**, **mức bất định và thời hạn của từng loại việc**, và **công việc có thể chuyển giữa người/nhóm mà không mất kiến thức, quyền quyết định và chất lượng hay không**. Những quan sát đó giúp lựa chọn nhịp lập kế hoạch, chính sách kéo việc, cơ chế xử lý khẩn cấp và thực hành kỹ thuật phù hợp.
+> **Core idea:** Do not choose Scrum, Kanban, or a hybrid approach just because another team uses it or because your tool comes with a board template. Before deciding, examine **how work actually enters the team**, **how often work must cut in**, **the uncertainty and deadlines of each work type**, and **whether work can be transferred between people/teams without losing knowledge, decision authority, and quality**. Those observations help select the right planning cadence, pull policies, urgent-handling mechanisms, and engineering practices.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **gián đoạn thật**, thay đổi ưu tiên có kiểm soát, công việc khẩn cấp theo chính sách và nhu cầu hỗ trợ bình thường.
-2. Thu thập dữ liệu về **tần suất, thời điểm, mức tác động, độ dài và tính lặp lại** của gián đoạn, thay vì chỉ đếm tin nhắn hoặc số ticket được đánh nhãn gấp.
-3. Phân loại công việc theo **nguồn nhu cầu, khả năng dự đoán, mức khẩn, độ bất định, rủi ro, kích thước và yêu cầu chuyên môn**, không đánh đồng mọi Product Backlog Item.
-4. Đánh giá **khả năng bàn giao** qua sự rõ ràng của mục tiêu, trạng thái, bằng chứng kiểm tra, tri thức cần có, quyền truy cập, mức ghép cặp và phụ thuộc bên ngoài.
-5. Hiểu khi nào một nhịp có Sprint Goal, Product Backlog và Increment của **Scrum** hữu ích, khi nào quản lý **dòng công việc bằng Kanban** hữu ích, và khi nào các thực hành **XP** giúp giảm chi phí chuyển đổi.
-6. Đề xuất **cách kết hợp có chủ đích** mà không gọi một bảng Kanban là Scrum, không gọi mọi cuộc họp thành Scrum Event và không bỏ Definition of Done để chạy theo yêu cầu khẩn.
-7. Phân bổ năng lực dựa trên **dữ liệu quá khứ và mức bất định**, giữ chính sách cho việc khẩn và kiểm soát WIP mà không hứa tỷ lệ “buffer chuẩn” áp dụng cho mọi đội.
-8. Dùng **WIP, throughput, cycle time, work item age, SLE và các tín hiệu chất lượng/outcome** để kiểm tra liệu lựa chọn cách làm có hiệu quả.
-9. Thiết kế một thử nghiệm cải tiến nhỏ, có giả thuyết, thời gian xem lại và tiêu chí giữ–sửa–dừng.
-10. Phân tích case study nhóm phát triển nền tảng học trực tuyến phải vừa giao chức năng mới, vừa xử lý sự cố, hỗ trợ và phụ thuộc đối tác.
+1. Distinguish **real interruptions**, controlled reprioritization, policy-defined urgent work, and routine support demand.
+2. Collect data on **frequency, timing, impact level, duration, and repeatability** of interruptions, rather than merely counting chat messages or tickets labeled urgent.
+3. Classify work by **demand source, predictability, urgency, uncertainty, risk, size, and skill requirements**, without treating every Product Backlog Item as identical.
+4. Assess **handoff capability** through clarity of goal, status, verification evidence, required knowledge, access permissions, coupling level, and external dependencies.
+5. Understand when a cadence with a Sprint Goal, Product Backlog, and Increment in **Scrum** is useful, when managing **workflow with Kanban** is useful, and when **XP** practices reduce switching costs.
+6. Propose **intentional combinations** without calling a Kanban board Scrum, calling every meeting a Scrum Event, or dropping the Definition of Done to chase urgent requests.
+7. Allocate capacity based on **historical data and uncertainty**, maintaining policies for urgent work and WIP control without promising a universal "standard buffer" percentage for every team.
+8. Use **WIP, throughput, cycle time, work item age, SLE, and quality/outcome signals** to check whether the chosen way of working is effective.
+9. Design a small improvement experiment with a hypothesis, review timeframe, and keep–adjust–stop criteria.
+10. Analyze a case study of an online learning platform team that must simultaneously deliver new features, handle incidents, support requests, and partner dependencies.
 
-## 2. Tình huống mở đầu: một đội có ba dòng nhu cầu khác nhau
+## 2. Opening Scenario: One Team with Three Different Demand Streams
 
-Một đội phát triển nền tảng học trực tuyến có các nhiệm vụ:
+An online learning platform team has the following responsibilities:
 
-- Xây luồng **lưu và tiếp tục bài học**, cần khám phá quy tắc, chia lát cắt và kiểm tra giá trị người dùng.
-- Xử lý các **lỗi sản xuất**: đôi khi có sự cố mất tiến độ cần phản ứng ngay; đôi khi chỉ là lỗi hiển thị ít ảnh hưởng.
-- Hỗ trợ **đối tác định danh SSO**: yêu cầu cấu hình đến không đều, nhiều việc phải chờ xác nhận bên ngoài.
+- Building the **save and resume lesson** flow, which requires rule discovery, slicing, and user value validation.
+- Handling **production bugs**: sometimes there is a progress-loss incident requiring immediate response; sometimes it is only a minor display bug with low impact.
+- Supporting an **SSO identity partner**: configuration requests arrive unevenly, and many tasks must wait for external confirmation.
 
-Đội từng lập Sprint hai tuần. Có Sprint thực hiện đúng kế hoạch, có Sprint bị ngắt quãng bởi sự cố và hàng loạt câu hỏi hỗ trợ. Sau đó một thành viên đề nghị:
+The team previously ran two-week Sprints. Some Sprints went according to plan; others were disrupted by incidents and waves of support questions. Afterward, one member proposed:
 
-> “Chúng ta nên bỏ Scrum, chuyển hết sang Kanban, vì Sprint không phù hợp với đội có nhiều việc phát sinh.”
+> "We should drop Scrum and switch completely to Kanban, because Sprints don't fit a team with so much unplanned work."
 
-Một người khác phản đối:
+Another person objected:
 
-> “Cần giữ Scrum vì không có Sprint thì mọi người sẽ chỉ chạy theo ticket hỗ trợ mà không giao tính năng mới.”
+> "We need to keep Scrum, because without Sprints everyone will just chase support tickets and stop delivering new features."
 
-Cả hai nhìn thấy một phần vấn đề, nhưng **chưa đủ dữ kiện để chọn**. Có thể việc ngắt quãng thực sự cao và khó dự đoán; cũng có thể nhóm chỉ thiếu chính sách phân loại sự cố, Product Goal chưa rõ hoặc có nhiều yêu cầu không khẩn được đánh nhãn “khẩn”. Có thể làm luồng hỗ trợ với WIP và chính sách riêng **ngay trong Scrum Team**, hoặc dùng mô hình luồng công việc liên tục mà vẫn duy trì định hướng sản phẩm.
+Both see part of the problem, but **there is not yet enough evidence to choose**. Disruption may genuinely be high and unpredictable; or the team may simply lack an incident triage policy, a clear Product Goal, or have many non-urgent requests labeled "urgent." It is possible to run a support flow with its own WIP and policies **right inside the Scrum Team**, or use a continuous-flow model while maintaining product direction.
 
-Nhóm cần đánh giá ba trục:
+The team needs to assess three axes:
 
-| Trục đánh giá | Câu hỏi | Rủi ro nếu không nhìn |
+| Assessment Axis | Question | Risk If Ignored |
 |---|---|---|
-| **Tần suất và tác động gián đoạn** | Bao nhiêu yêu cầu không thể chờ? Chúng lấy mất bao nhiêu năng lực và làm dở bao nhiêu công việc? | Sprint liên tục vỡ kế hoạch hoặc mọi ticket bị gắn nhãn khẩn |
-| **Loại công việc** | Feature, discovery, bug, incident, support, vận hành, tuân thủ hay phụ thuộc đối tác? Mỗi loại có độ bất định và thời hạn nào? | Một chính sách áp cho mọi việc, không bảo vệ rủi ro và giá trị |
-| **Khả năng bàn giao** | Người khác có thể tiếp tục từ trạng thái, tài liệu, test và quyền sẵn có không? | Nhiều việc mở nhưng kẹt ở một cá nhân, một múi giờ hoặc một bộ phận |
+| **Interruption frequency and impact** | How many requests cannot wait? How much capacity do they consume and how much work do they leave unfinished? | Sprints repeatedly break plans or every ticket gets labeled urgent |
+| **Work type** | Feature, discovery, bug, incident, support, operations, compliance, or partner dependency? What uncertainty and deadline does each have? | One policy applied to all work fails to protect risk and value |
+| **Handoff capability** | Can another person continue from existing state, docs, tests, and permissions? | Many items open yet stuck on one individual, one time zone, or one department |
 
-**Lựa chọn cách làm là giả thuyết vận hành cần được kiểm chứng**, không phải cuộc bỏ phiếu “Scrum hay Kanban tốt hơn”.
+**Choosing a way of working is an operational hypothesis to test**, not a popularity vote on "whether Scrum or Kanban is better."
 
-## 3. Ba trục đánh giá phải được nhìn cùng nhau
+## 3. All Three Assessment Axes Must Be Viewed Together
 
-### 3.1. Vì sao không thể chỉ nhìn số việc khẩn?
+### 3.1. Why Can't You Only Look at the Number of Urgent Items?
 
-Hai đội đều nhận mười ticket không có trong kế hoạch mỗi tuần:
+Two teams both receive ten unplanned tickets per week:
 
-- **Đội A:** chín ticket là câu hỏi nhỏ, có tài liệu và người tiếp nhận rõ; một ticket thật sự là sự cố ưu tiên cao. Chúng chiếm ít năng lực và có thể xử lý theo lô nhỏ.
-- **Đội B:** sáu ticket là gián đoạn bảo mật/sự cố cần điều tra nhiều giờ, liên quan cùng các chuyên gia đang xây feature; việc chuyển đổi ngữ cảnh làm kéo dài mọi PBI.
+- **Team A:** nine tickets are small questions with clear documentation and designated handlers; one ticket is truly a high-priority incident. They consume little capacity and can be handled in small batches.
+- **Team B:** six tickets are security/incident disruptions requiring hours of investigation involving the same specialists building features; context switching stretches out every PBI.
 
-Nếu chỉ đếm “mười ticket”, hai đội trông giống nhau. Nhưng **tác động tới Sprint Goal, khả năng lập kế hoạch và lưu lượng hoàn tất** rất khác.
+If you only count "ten tickets," the two teams look alike. Yet the **impact on Sprint Goal, plannability, and completion flow** is very different.
 
-Tương tự, một đội có nhiều việc liên tục nhưng **handoff tốt** có thể vận hành theo luồng rõ; một đội ít sự cố nhưng mọi quyết định phải chờ một chuyên gia duy nhất vẫn có hàng đợi dài.
+Similarly, a team with continuous incoming work and **strong handoffs** can operate with a clear flow; a team with few incidents where every decision waits on a single specialist still accumulates long queues.
 
-### 3.2. Ma trận ước lượng bằng định tính trước khi có dữ liệu
+### 3.2. Qualitative Estimation Matrix Before Gathering Data
 
-| Trục | Tình trạng có lợi cho lập kế hoạch theo mục tiêu ngắn hạn | Tình trạng cần quản lý luồng/gián đoạn chặt hơn |
+| Axis | Conditions Favorable for Short-Term Goal Planning | Conditions Requiring Tighter Flow/Interruption Management |
 |---|---|---|
-| **Nhu cầu đến** | Có phần lớn việc được làm rõ và có thể chủ động chọn | Nhiều việc phát sinh ngẫu nhiên, hạn xử lý khác nhau |
-| **Độ khẩn** | Phần lớn có thể đợi điểm ưu tiên kế tiếp | Nhiều trường hợp tác động người dùng nếu chờ |
-| **Độ bất định** | Có thể chia lát cắt, làm rõ trong Sprint | Điều tra sự cố, discovery hoặc dependency khó dự báo |
-| **Độ dài việc** | Nhiều hạng mục đủ nhỏ để tạo Increment thường xuyên | Một số việc kéo dài, không rõ điểm kết thúc |
-| **Bàn giao** | Có trạng thái, test, hợp đồng và tri thức chia sẻ | Phụ thuộc cá nhân, quyền đặc biệt hoặc kiến thức ngầm |
-| **Chất lượng phản hồi** | CI/test/DoD cung cấp bằng chứng đáng tin | Kiểm tra muộn, cần nhiều lần hỏi lại |
-| **Phụ thuộc** | Nhóm có thể tự chủ phần lớn vòng làm việc | Chờ đối tác, nhóm khác, lịch đánh giá ngoài |
+| **Incoming demand** | Most work can be clarified and proactively selected | Many random arrivals with varying deadlines |
+| **Urgency** | Most items can wait until the next prioritization point | Many cases harm users if delayed |
+| **Uncertainty** | Can be sliced and clarified within a Sprint | Incident investigation, discovery, or hard-to-forecast dependencies |
+| **Work duration** | Many items are small enough to create Increments regularly | Some items drag on without a clear endpoint |
+| **Handoffs** | Clear state, tests, contracts, and shared knowledge | Individual dependency, special permissions, or tacit knowledge |
+| **Feedback quality** | CI/tests/DoD provide reliable evidence | Late checks, requiring multiple rounds of follow-up questions |
+| **Dependencies** | Team owns most of the work loop autonomously | Waiting on partners, other teams, or external review schedules |
 
-Đây là **khung quan sát**, không phải bộ điểm tuyệt đối. Nhóm có thể ở cả hai cột với những loại việc khác nhau.
+This is an **observation framework**, not an absolute scoring rubric. A team may sit in both columns for different types of work.
 
-### 3.3. Sơ đồ quyết định theo thực nghiệm
+### 3.3. Empirical Decision Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Quan sát 2–6 tuần hoặc chu kỳ phù hợp"] --> B["Phân loại nhu cầu, gián đoạn, phụ thuộc"]
-    B --> C["Đo tác động lên flow, chất lượng, Sprint Goal"]
-    C --> D["Đánh giá khả năng bàn giao / tự chủ"]
-    D --> E{"Công việc có thể gom thành mục tiêu ngắn hạn?"}
-    E -->|"Phần lớn có"| S["Cân nhắc Scrum với Sprint Goal và chính sách việc khẩn"]
-    E -->|"Ít hoặc nhu cầu biến động mạnh"| K["Cân nhắc quản lý dòng bằng Kanban và chính sách rõ"]
-    E -->|"Có nhiều loại nhu cầu"| H["Thiết kế luồng/nhịp phối hợp có chủ đích"]
-    S --> X["Bổ sung thực hành XP và kiểm soát WIP khi phù hợp"]
+    A["Observe for 2–6 weeks or an appropriate cycle"] --> B["Classify demand, interruptions, dependencies"]
+    B --> C["Measure impact on flow, quality, Sprint Goal"]
+    C --> D["Assess handoff / autonomy capability"]
+    D --> E{"Can work be grouped into short-term goals?"}
+    E -->|"Mostly yes"| S["Consider Scrum with Sprint Goal and urgent-work policy"]
+    E -->|"Few or highly volatile demand"| K["Consider managing flow with Kanban and explicit policies"]
+    E -->|"Multiple demand types"| H["Design intentional coordination of flows/cadences"]
+    S --> X["Add XP practices and WIP control where appropriate"]
     K --> X
     H --> X
-    X --> F["Thử trong khoảng xác định, đo kết quả"]
-    F --> G{"Flow, chất lượng và giá trị tốt hơn?"}
-    G -->|"Chưa rõ hoặc không"| B
-    G -->|"Có với guardrails đạt"| I["Giữ cách làm, cải tiến tiếp"]
+    X --> F["Experiment for a defined period, measure results"]
+    F --> G{"Are flow, quality, and value better?"}
+    G -->|"Unclear or no"| B
+    G -->|"Yes with guardrails met"| I["Keep approach, continue improving"]
 ~~~
 
-Sơ đồ không có nghĩa một hình thức phải được chọn một lần và giữ mãi. **Scrum có thể dùng thực hành Kanban**, và **XP là tập thực hành kỹ thuật có thể bổ trợ nhiều cách điều phối**.
+The diagram does not mean one form must be chosen once and kept forever. **Scrum can use Kanban practices**, and **XP is a set of engineering practices that can complement many coordination approaches**.
 
-## 4. “Gián đoạn” là gì và điều gì không phải gián đoạn?
+## 4. What Is an "Interruption" and What Is Not?
 
-### 4.1. Định nghĩa làm việc
+### 4.1. Working Definition
 
-Trong bài này, **gián đoạn công việc** là sự kiện hoặc yêu cầu khiến người/nhóm phải **dừng, đổi hướng, ưu tiên lại hoặc bỏ dở công việc đang thực hiện** ngoài nhịp đã dự kiến; nó có thể phát sinh từ khách hàng, sự cố, phụ thuộc, công cụ hoặc quyết định tổ chức.
+In this lesson, a **work interruption** is an event or request that forces a person/team to **stop, redirect, reprioritize, or abandon work in progress** outside the planned cadence; it may originate from customers, incidents, dependencies, tooling, or organizational decisions.
 
-Nhưng không nên đếm mọi việc mới tới như một gián đoạn. Ví dụ:
+However, do not count every new arriving item as an interruption. For example:
 
-| Tình huống | Có nhất thiết là gián đoạn? | Điều cần xem |
+| Situation | Necessarily an Interruption? | What to Check |
 |---|---|---|
-| Một PBI đã có thứ tự trong Product Backlog được kéo vào đúng lúc có năng lực | **Không** | Đây là dòng làm việc bình thường |
-| Người dùng hỏi cách dùng chức năng qua kênh hỗ trợ đã phân công | **Không nhất thiết** | Có yêu cầu chuyển người đang xây feature sang xử lý không? |
-| Production bị mất dữ liệu, đội phải dừng việc khác để ứng cứu | **Có, thường là gián đoạn khẩn** | Mức tác động, quyền quyết định và chính sách ứng cứu |
-| Thêm acceptance example được làm rõ khi xây PBI | **Không nhất thiết** | Đây có thể là học hỏi và điều chỉnh phạm vi bình thường |
-| Stakeholder yêu cầu “gấp” nhưng chưa nêu tác động/hạn hợp lệ | **Chưa thể kết luận** | Cần triage, không tự nâng ưu tiên |
-| CI đỏ và làm chặn merge | **Có thể là blocker của công việc hiện tại** | Sửa lỗi trong luồng hay cần chuyển nguồn lực từ việc khác? |
-| Một người chuyển giữa ba PR đang làm vì liên tục bị nhắn | **Có tác động ngữ cảnh** | Có công việc mới thực sự khẩn hay chính sách WIP/giao tiếp kém? |
-| Nghĩa vụ mới có thời hạn được xác nhận | **Có thể yêu cầu tái ưu tiên** | Hạn áp dụng, rủi ro, phụ thuộc, thẩm quyền |
+| An ordered PBI in the Product Backlog is pulled when capacity opens | **No** | This is normal workflow |
+| A user asks how to use a feature via an assigned support channel | **Not necessarily** | Does it require pulling a Developer off feature work? |
+| Production suffers data loss and the team must stop other work to respond | **Yes, usually an urgent interruption** | Impact level, decision rights, and incident response policy |
+| An extra acceptance example is clarified while building a PBI | **Not necessarily** | This may be normal learning and scope refinement |
+| A stakeholder asks for "urgent" without stating valid impact/deadline | **Inconclusive** | Needs triage; do not auto-escalate priority |
+| CI turns red and blocks merge | **May be a blocker on current work** | Fix within the flow or shift resources from other work? |
+| Someone switches between three open PRs due to constant messages | **Has context-switching impact** | Is there genuinely urgent new work or poor WIP/communication policy? |
+| A new deadline-bound obligation is confirmed | **May require reprioritization** | Effective deadline, risk, dependencies, authority |
 
-Tách bạch **demand đến** với **gián đoạn gây tái phân bổ** giúp dữ liệu đáng tin hơn.
+Separating **incoming demand** from **disruptions causing reallocation** makes data far more reliable.
 
-### 4.2. Năm đặc trưng cần ghi cho một gián đoạn
+### 4.2. Five Attributes to Record for an Interruption
 
-1. **Nguồn:** incident, khách hàng, stakeholder, vận hành, đối tác, kỹ thuật hay nghĩa vụ đã xác nhận.
-2. **Thời điểm:** khi nào xuất hiện và khi nào buộc phải hành động; có lặp theo lịch không?
-3. **Mức khẩn và hậu quả chờ:** nếu chờ tới điểm sắp thứ tự tiếp theo thì hậu quả nào xảy ra?
-4. **Nỗ lực và thời gian chuyển ngữ cảnh:** người nào cần đổi việc, kéo dài bao lâu, có phải quay lại công việc ban đầu không?
-5. **Tác động tới mục tiêu và chất lượng:** Sprint Goal, Product Goal, DoD, SLA/SLE, thời gian chờ và người dùng bị ảnh hưởng ra sao?
+1. **Source:** incident, customer, stakeholder, operations, partner, engineering, or confirmed obligation.
+2. **Timing:** when it appeared and when action was required; does it recur on a schedule?
+3. **Urgency and cost of waiting:** if it waits until the next ordering point, what consequence occurs?
+4. **Effort and context-switching time:** who had to switch work, for how long, and did they have to resume the original work?
+5. **Impact on goals and quality:** how are Sprint Goal, Product Goal, DoD, SLA/SLE, wait time, and affected users impacted?
 
-Không nên gán một nhãn **P1/P2/P3 chung** cho mọi đội nếu tổ chức chưa định nghĩa. Mức ưu tiên cần có **tiêu chí dựa trên tác động, tính khẩn và người có thẩm quyền phân loại**.
+Do not apply a generic **P1/P2/P3 label** across all teams unless defined by the organization. Priority levels need **criteria based on impact, urgency, and designated triage authority**.
 
-### 4.3. Tần suất không đồng nghĩa mức thiệt hại
+### 4.3. Frequency Does Not Equal Damage
 
-Ba câu hỏi khác nhau:
+Three different questions:
 
-- **Frequency:** trong một khoảng có bao nhiêu lần công việc bị đổi hướng?
-- **Load:** tổng năng lực bị tiêu hao cho nhu cầu phát sinh là bao nhiêu?
-- **Disruption cost:** bao nhiêu công việc phải dừng, chờ, làm lại hoặc chịu rủi ro chất lượng?
+- **Frequency:** how many times in a period did work get redirected?
+- **Load:** how much total capacity was consumed by unplanned demand?
+- **Disruption cost:** how much work had to stop, wait, be reworked, or suffer quality risk?
 
-Ví dụ dữ liệu **giả định** trong một tuần:
+Example of **hypothetical** data in one week:
 
-| Loại phát sinh | Số lần | Tổng công sức trực tiếp | Tác động phụ |
+| Unplanned Type | Count | Total Direct Effort | Side Impact |
 |---|---:|---:|---|
-| Hỏi cách cấu hình tài khoản | 12 | 3 giờ | Hỗ trợ viên xử lý theo ca, ít ảnh hưởng Developers |
-| Lỗi nội dung bài học | 4 | 6 giờ | Có thể xếp thứ tự theo ảnh hưởng |
-| Sự cố mất tiến độ nghiêm trọng | 1 | 16 giờ | Nhiều người dừng việc, kiểm tra lại rollout |
-| Chờ đối tác SSO xác nhận | 3 | 1 giờ trao đổi trực tiếp | Một PBI nằm chờ ba ngày làm việc |
+| Account configuration questions | 12 | 3 hours | Handled by shift support, little impact on Developers |
+| Lesson content bugs | 4 | 6 hours | Can be ordered by impact |
+| Severe progress-loss incident | 1 | 16 hours | Multiple people stop work, re-verify rollout |
+| Waiting for SSO partner confirmation | 3 | 1 hour of direct communication | One PBI sits waiting for three working days |
 
-Nếu chỉ đếm số lần, **cấu hình tài khoản** có vẻ đáng lo nhất. Nhưng **sự cố mất tiến độ** tác động lớn hơn nhiều tới năng lực, người dùng và kế hoạch. **Chờ đối tác** tiêu ít giờ làm trực tiếp nhưng có thể làm **work item age** tăng mạnh.
+If you only count occurrences, **account configuration** looks most alarming. Yet the **progress-loss incident** hits capacity, users, and plans far harder. **Waiting on a partner** takes very few direct working hours but can sharply inflate **work item age**.
 
-### 4.4. Gián đoạn tốt và gián đoạn có thể phòng ngừa
+### 4.4. Good Interruptions vs. Preventable Interruptions
 
-Không phải mọi gián đoạn đều xấu:
+Not all interruptions are bad:
 
-- Người dùng báo mất dữ liệu thật: **phản hồi quan trọng cần phản ứng**.
-- Kiểm thử tự động phát hiện lỗi an toàn: gián đoạn cần thiết để giữ chất lượng.
-- Một thay đổi thị trường làm Product Goal cần kiểm tra lại: có thể là cơ hội học hỏi.
+- A user reports real data loss: **critical feedback requiring response**.
+- Automated tests catch a safety bug: necessary interruption to protect quality.
+- A market shift forces re-examining the Product Goal: potentially a learning opportunity.
 
-Những gián đoạn có thể giảm:
+Interruptions that can be reduced:
 
-- Câu hỏi lặp lại vì thiếu tài liệu.
-- Lỗi integration do hợp đồng API không thống nhất.
-- Build đỏ do test flaky dùng chung dữ liệu.
-- Người không có trách nhiệm điều phối bị nhắn “gấp” cho vấn đề không khẩn.
-- Một PR lớn phải hỏi lại nhiều lượt do thiếu bối cảnh.
+- Repeated questions caused by missing documentation.
+- Integration bugs from inconsistent API contracts.
+- Red builds due to flaky tests sharing state.
+- People without coordination responsibility being pinged "urgently" for non-urgent issues.
+- A large PR requiring multiple rounds of clarification due to missing context.
 
-Mục tiêu **không phải đưa số gián đoạn về 0**, mà là bảo vệ người dùng và giá trị sản phẩm trong khi giảm chi phí chuyển ngữ cảnh không cần thiết.
+The goal is **not to drive interruptions to zero**, but to protect users and product value while reducing unnecessary context-switching costs.
 
-## 5. Thu thập dữ liệu gián đoạn đúng cách
+## 5. Collecting Interruption Data Properly
 
-### 5.1. Cửa sổ quan sát phải đủ phản ánh dòng công việc
+### 5.1. The Observation Window Must Adequately Reflect the Workflow
 
-Có thể bắt đầu bằng **vài tuần hoặc một số Sprint gần đây** rồi xem có đại diện không. Nếu đội chịu sự cố mùa vụ, có các đợt phát hành lớn hoặc lịch hỗ trợ hàng tháng, cần chọn khoảng quan sát rộng hơn hoặc phân nhóm theo giai đoạn.
+You can start with **a few recent weeks or Sprints** and verify whether they are representative. If the team experiences seasonal incidents, major releases, or monthly support cycles, choose a wider window or segment by phase.
 
-**Không có số tuần chuẩn.** Mục đích là hiểu *nhu cầu đến và ảnh hưởng thật*, không phải thu số liệu dài nhất có thể.
+**There is no standard number of weeks.** The purpose is to understand *incoming demand and real impact*, not to collect the longest possible dataset.
 
-Một log tối giản:
+A minimal log:
 
-| Trường | Cách ghi |
+| Field | How to Record |
 |---|---|
-| Thời điểm đến | Ngày/giờ và múi giờ hoặc timestamp nhất quán |
-| Loại yêu cầu | Incident, support, defect, policy, dependency… |
-| Mức tác động | Người dùng, dữ liệu, hệ thống hoặc nghĩa vụ liên quan |
-| Tính khẩn | Có cần dừng việc khác? Dựa trên tiêu chí nào? |
-| Thời điểm nhận xử lý | Khi nào bắt đầu, không đồng nhất thời điểm đến |
-| Người/nhóm tham gia | Theo vai trò hoặc nhóm; tránh bảng chấm công cá nhân |
-| Kết quả | Đã khắc phục, đang chờ, điều tra, chuyển tiếp |
-| Nỗ lực và tác động | Ước lượng đủ dùng, PBI bị gián đoạn hoặc chờ |
-| Bằng chứng/nguồn | Ticket/incident/CI/log được phép, không chứa dữ liệu bí mật |
+| Arrival time | Date/time and time zone or consistent timestamp |
+| Request type | Incident, support, defect, policy, dependency… |
+| Impact level | Users, data, system, or obligations involved |
+| Urgency | Does other work need to stop? Based on what criteria? |
+| Pickup time | When work started, not conflated with arrival time |
+| People/group involved | By role or group; avoid individual timesheet surveillance |
+| Outcome | Resolved, waiting, investigating, escalated |
+| Effort and impact | Good-enough estimate, PBIs disrupted or waiting |
+| Evidence/source | Permitted ticket/incident/CI/log link, without confidential data |
 
-**Không tạo hồ sơ giám sát từng cá nhân.** Số liệu ở cấp hệ thống đủ để cải tiến luồng công việc; nếu có thông tin nhạy cảm cần bảo vệ theo chính sách.
+**Do not build individual surveillance profiles.** System-level data is enough to improve workflow; protect sensitive information according to policy.
 
-### 5.2. Ví dụ tính tỷ lệ công việc phát sinh
+### 5.2. Example of Calculating Unplanned Work Ratio
 
-Trong bốn tuần **giả định**, một đội bắt đầu 40 work items, gồm:
+In four **hypothetical** weeks, a team starts 40 work items, consisting of:
 
-- 25 items được lựa chọn từ kế hoạch/sắp thứ tự trước.
-- 15 items đến sau và được kéo vào làm sớm hơn dự kiến.
+- 25 items selected from prior planning/ordering.
+- 15 items that arrived later and were pulled in earlier than planned.
 
-Tỷ lệ theo **số item bắt đầu**:
+Ratio by **started item count**:
 
 \[
-\text{Tỷ lệ item phát sinh}=\frac{15}{40}=37{,}5\%.
+\text{Unplanned item ratio}=\frac{15}{40}=37.5\%.
 \]
 
-Nhưng nếu 15 items chỉ tốn 20 giờ trong khi các items còn lại chiếm 180 giờ, tỷ lệ **công sức trực tiếp** dành cho phát sinh là:
+However, if those 15 items took only 20 hours while the remaining items took 180 hours, the ratio of **direct effort** spent on unplanned work is:
 
 \[
-\text{Tỷ lệ công sức phát sinh}=\frac{20}{20+180}=10\%.
+\text{Unplanned effort ratio}=\frac{20}{20+180}=10\%.
 \]
 
-Hai tỷ lệ **khác nhau vì mẫu số khác nhau**. Cả hai chưa đo **thời gian mất do chuyển ngữ cảnh, hàng chờ, gián đoạn người khác hoặc chất lượng bị ảnh hưởng**.
+The two ratios **differ because the denominators differ**. Neither captures **time lost to context switching, queues, disrupting others, or degraded quality**.
 
-Không nên chọn một tỷ lệ duy nhất rồi tuyên bố “trên 30% phải dùng Kanban”. Những ngưỡng như vậy **không phải quy tắc của Scrum Guide hay Kanban Guide**.
+Do not pick a single ratio and declare "above 30% must use Kanban." Such thresholds are **not rules of the Scrum Guide or Kanban Guide**.
 
-### 5.3. Đo trong các thời điểm khác nhau
+### 5.3. Measuring Across Different Dimensions
 
-| Câu hỏi | Phép quan sát phù hợp |
+| Question | Appropriate Observation |
 |---|---|
-| Yêu cầu đến có ngẫu nhiên không? | Số arrivals theo ngày/tuần và loại |
-| Có tập trung quanh release không? | Lịch sử incidents theo giai đoạn phát hành |
-| Khi bị chen ngang, việc cũ nằm chờ bao lâu? | Work item age, blocker duration |
-| Nhu cầu hỗ trợ có thể phân tuyến không? | Tỷ lệ giải quyết ở tuyến tiếp nhận so với phải kéo Developers |
-| Mức khẩn có được áp đúng không? | Mẫu incident hậu kiểm theo chính sách |
-| Có làm hỏng Sprint Goal không? | Số Sprint Goal đạt/chưa đạt và nguyên nhân, không chỉ completion points |
-| Bằng chứng chất lượng có suy giảm? | DoD, CI, lỗi hồi quy/sự cố sau release |
+| Do requests arrive randomly? | Arrivals per day/week and by type |
+| Do they cluster around releases? | Incident history by release phase |
+| When cut in on, how long does old work sit waiting? | Work item age, blocker duration |
+| Can support demand be routed? | Resolution rate at intake tier vs. pulling Developers |
+| Is urgency applied accurately? | Post-review sample of incidents against policy |
+| Does it break the Sprint Goal? | Sprint Goals achieved/missed and why, not just completion points |
+| Is quality evidence declining? | DoD, CI, post-release regressions/incidents |
 
-**Một Sprint không đạt Goal chưa chứng minh Scrum không phù hợp.** Cần xem lý do: sự cố thật, mục tiêu quá lớn, phụ thuộc, thay đổi ưu tiên, nợ kỹ thuật hay cách phối hợp.
+**A missed Sprint Goal alone does not prove Scrum is unsuitable.** Look at the cause: real incidents, oversized goal, dependencies, priority shifts, technical debt, or coordination.
 
-### 5.4. Cách đọc phân phối thay vì chỉ xem trung bình
+### 5.4. Reading Distributions Instead of Only Averages
 
-Một đội có thể gặp không sự cố trong ba tuần rồi gặp bốn sự cố lớn trong tuần thứ tư. “Trung bình một sự cố/tuần” che mất **mức dao động**.
+A team might have zero incidents for three weeks and four major incidents in week four. "An average of one incident/week" hides **volatility**.
 
-Nên xem:
+Examine:
 
-- Số yêu cầu/tuần theo loại.
-- Độ lớn và độ dài từng trường hợp.
-- Những tuần cực đoan, không chỉ trung bình.
-- Thời gian chờ và các item đã mở lâu.
-- Khoảng tin cậy của dữ liệu hoặc giới hạn mẫu nhỏ nếu cần.
+- Requests/week by type.
+- Size and duration of each case.
+- Extreme weeks, not only the average.
+- Wait times and long-open items.
+- Data confidence intervals or small-sample limits where needed.
 
-Mục đích không phải xây mô hình thống kê phức tạp, mà là tránh **lập kế hoạch quá chắc** từ một số trung bình không đại diện.
+The aim is not to build complex statistical models, but to avoid **over-confident planning** from an unrepresentative mean.
 
-## 6. Phân loại công việc trước khi chọn cách vận hành
+## 6. Classifying Work Before Choosing an Operating Model
 
-### 6.1. Không nên ép mọi công việc thành một loại user story
+### 6.1. Do Not Force Every Piece of Work into One User Story Type
 
-Một đội phát triển phần mềm có thể nhận nhiều loại nhu cầu:
+A software team may receive many types of demand:
 
-| Loại công việc | Ví dụ | Đặc điểm cần xem | Cách tiếp cận hữu ích |
+| Work Type | Example | Characteristics to Inspect | Useful Approach |
 |---|---|---|---|
-| **Feature delivery** | Lưu tiến độ người học | Có Product Goal, giá trị tăng dần, cần AC và DoD | Chia lát cắt, Sprint Goal hoặc flow liên tục phù hợp |
-| **Product discovery** | Kiểm chứng vì sao người học bỏ dở | Bất định cao, đầu ra có thể là bằng chứng chứ chưa là chức năng | Timebox nghiên cứu, giả thuyết và tiêu chí học được |
-| **Defect thông thường** | Sai căn lề trên thiết bị cụ thể | Có thể đánh giá tác động và xếp thứ tự | Cùng backlog/flow, không mặc định khẩn |
-| **Incident production** | Mất tiến độ đã xác minh | Có thể khẩn cấp, cần ứng cứu và hồi phục | Chính sách triage/incident và giới hạn công việc chen ngang |
-| **Operational request** | Cấp cấu hình hợp lệ cho đối tác | Có thể lặp, cần quyền và thông tin đầu vào | Workflow rõ, tự động hóa việc lặp khi an toàn |
-| **Technical improvement** | Giảm flaky tests hoặc refactor cơ chế lưu | Giá trị giảm rủi ro và chi phí thay đổi | Kết nối với DoD và khả năng giao Increment |
-| **Compliance/security** | Kiểm soát quyền truy cập tiến độ | Có nghĩa vụ/rủi ro; quyền quyết định và bằng chứng | Làm rõ nguồn, kiểm tra sớm và xử lý ngoại lệ đúng thẩm quyền |
-| **External dependency** | Chờ nhà cung cấp SSO xác nhận contract | Nhiều thời gian chờ, ít thời gian code | Hiển thị blocker, hợp đồng bàn giao và điểm escalation |
-| **Learning/spike** | Thử API mới để đánh giá khả thi | Chưa biết giải pháp, cần giới hạn đầu tư | Timebox, tiêu chí kết thúc và decision log |
-| **Maintenance** | Nâng phiên bản thư viện theo kế hoạch | Khả năng dự báo khác nhau, có risk/regression | Sắp thứ tự, kiểm tra tương thích và evidence |
+| **Feature delivery** | Save learner progress | Has Product Goal, incremental value, needs AC and DoD | Small vertical slices, Sprint Goal or appropriate continuous flow |
+| **Product discovery** | Verify why learners drop off | High uncertainty; output may be evidence rather than a feature | Timeboxed research, hypotheses, and learning criteria |
+| **Routine defect** | Misalignment on a specific device | Can assess impact and order | Same backlog/flow; not urgent by default |
+| **Production incident** | Verified progress loss | May be urgent; needs response and recovery | Triage/incident policy and limits on cut-in work |
+| **Operational request** | Grant valid config for a partner | Repeatable; needs permissions and input data | Clear workflow, automate repeatable parts when safe |
+| **Technical improvement** | Reduce flaky tests or refactor save logic | Reduces risk and cost of change | Tie to DoD and ability to deliver Increments |
+| **Compliance/security** | Control progress access permissions | Obligation/risk; decision rights and evidence | Clarify source, verify early, handle exceptions via authority |
+| **External dependency** | Wait on SSO provider contract confirmation | High wait time, low coding time | Expose blockers, handoff contracts, and escalation points |
+| **Learning/spike** | Test new API to assess feasibility | Solution unknown; limit investment | Timebox, stop criteria, and decision log |
+| **Maintenance** | Planned library version upgrade | Varying predictability; has risk/regression | Order, test compatibility, and record evidence |
 
-Một PBI có thể thuộc **nhiều đặc điểm**: nâng cấp thư viện có thể phát sinh nghĩa vụ bảo mật; user story mới có thể phải nghiên cứu trước. Bảng là **lăng kính phân tích**, không phải taxonomy có tính pháp lý hoặc yêu cầu của Scrum.
+One PBI may carry **multiple traits**: a library upgrade can trigger security obligations; a new user story may require prior research. The table is an **analytical lens**, not a legal taxonomy or Scrum mandate.
 
-### 6.2. Sáu thuộc tính cần ghi cho loại việc
+### 6.2. Six Attributes to Record per Work Type
 
-1. **Mục đích:** tạo outcome, giảm rủi ro, vận hành, phục hồi hay học giả thuyết?
-2. **Độ rõ:** đã có acceptance criteria hoặc điều kiện kết thúc đáng tin chưa?
-3. **Khả năng dự đoán:** arrival và nỗ lực thường ổn định hay dao động mạnh?
-4. **Tính khẩn:** nếu chờ tới nhịp lập kế hoạch kế tiếp, hậu quả ra sao?
-5. **Mức phụ thuộc và bàn giao:** cần ai, quyền gì, bao nhiêu bối cảnh?
-6. **Độ nhạy chất lượng:** có ảnh hưởng dữ liệu, bảo mật, trải nghiệm và nghĩa vụ không?
+1. **Purpose:** create outcome, reduce risk, operate, recover, or test a hypothesis?
+2. **Clarity:** are there reliable acceptance criteria or finish conditions yet?
+3. **Predictability:** are arrivals and effort fairly steady or highly volatile?
+4. **Urgency:** if it waits until the next planning cadence, what is the consequence?
+5. **Dependencies and handoffs:** who is needed, what permissions, how much context?
+6. **Quality sensitivity:** does it affect data, security, experience, or obligations?
 
-Một lỗi bảo mật được xác minh có thể cần ưu tiên ngay dù rất khó dự đoán; một việc “cập nhật mô tả” có thể làm trong luồng thông thường. **Độ khó không tự đồng nghĩa khẩn cấp.**
+A verified security bug may need immediate priority even if hard to predict; a "update description" task can run in normal flow. **Difficulty does not automatically equal urgency.**
 
-### 6.3. Discovery không nhất thiết có kết quả là code
+### 6.3. Discovery Does Not Necessarily Output Code
 
-Giả sử Product Owner hỏi: “Tại sao nhiều người bắt đầu học nhưng không hoàn thành?”
+Suppose the Product Owner asks: "Why do many learners start studying but not finish?"
 
-Một PBI khám phá có thể có kết quả:
+A discovery PBI might output:
 
-- Định nghĩa cohort và nguồn dữ liệu đủ tin cậy.
-- Quan sát/phỏng vấn một số người học theo cách phù hợp.
-- Phân biệt các giả thuyết: độ khó bài, lưu tiến độ, nhắc học, kỳ vọng sai.
-- Đề xuất **một thử nghiệm sản phẩm nhỏ** và cách kiểm tra outcome.
+- Definition of cohort and sufficiently trustworthy data sources.
+- Observation/interviews with several learners in an appropriate manner.
+- Distinguishing hypotheses: lesson difficulty, progress saving, study reminders, mismatched expectations.
+- Proposal for **a small product experiment** and how to check outcomes.
 
-Nếu người học thật sự cần sửa dữ liệu đang bị mất, đội phải ứng cứu chất lượng theo chính sách; **discovery không được dùng để trì hoãn bảo vệ người dùng**.
+If learners actually need a fix for data currently being lost, the team must address quality per policy; **discovery must not be used to delay protecting users**.
 
-Với việc khám phá, không nên đếm “không có code” là thất bại, nhưng cần **hạn mức đầu tư, kết luận và quyết định tiếp** để không biến discovery thành hoạt động vô hạn.
+For discovery work, do not treat "no code" as failure, yet set **investment caps, conclusions, and next decisions** so discovery does not turn into endless activity.
 
-### 6.4. Công việc định kỳ và công việc ngẫu nhiên khác nhau
+### 6.4. Scheduled Work vs. Random Work Differ
 
-Hai yêu cầu đều liên quan vận hành:
+Two requests both relate to operations:
 
-- **Gia hạn cấu hình định kỳ:** có thể dự đoán theo lịch và chuẩn bị trước.
-- **API đối tác đột ngột từ chối tất cả request:** khó dự đoán và có thể thành incident.
+- **Periodic configuration renewal:** predictable by schedule and preparable in advance.
+- **Partner API suddenly rejects all requests:** unpredictable and can become an incident.
 
-Vì vậy không nên gọi tất cả vận hành là “không thể lên kế hoạch”. Một phần có thể đưa vào backlog theo thời điểm, tự động hóa hoặc chuẩn hóa để giảm biến động.
+Therefore, do not label all operations "unplannable." Part of it can enter the backlog by schedule, be automated, or standardized to reduce variability.
 
-### 6.5. Rủi ro khi dùng một kênh duy nhất cho mọi loại việc
+### 6.5. Risks of Using a Single Undifferentiated Channel for All Work
 
-Nếu mọi thứ vào một backlog không có chính sách:
+If everything enters one backlog without policies:
 
-- Incident thực sự có thể bị chôn dưới các feature requests.
-- Feature có giá trị dài hạn bị bỏ vì những ticket “gấp” không rõ tác động.
-- Spike nghiên cứu bị đánh giá bằng số tính năng giao.
-- Công việc tuân thủ bị đẩy tới cuối vì không có giao diện mới.
-- Việc phụ thuộc đối tác bị che là “Developer làm chậm”.
+- Real incidents may be buried under feature requests.
+- High-long-term-value features get dropped for "urgent" tickets of unclear impact.
+- Research spikes get judged by number of features shipped.
+- Compliance work gets pushed to the end because it adds no new UI.
+- Partner-blocked work gets disguised as "Developers are slow."
 
-Có thể dùng **một board với loại việc và chính sách rõ**, hoặc các luồng khác nhau có **cơ chế phối hợp**. Chia công cụ không nhất thiết đồng nghĩa chia sản phẩm thành các đội tách biệt.
+You can use **one board with explicit work types and policies**, or separate streams with **coordination mechanisms**. Separating tools does not require splitting one product into isolated teams.
 
-## 7. Khả năng bàn giao: trục thường bị đánh giá thấp
+## 7. Handoff Capability: An Often Underestimated Axis
 
-### 7.1. Bàn giao là chuyển khả năng hành động, không chỉ chuyển ticket
+### 7.1. A Handoff Transfers Ability to Act, Not Just a Ticket
 
-Một handoff tốt trả lời:
+A good handoff answers:
 
-> “Người nhận có đủ **mục tiêu, quyết định, quyền, trạng thái thật, bằng chứng, tri thức và điều kiện kết thúc** để tiếp tục an toàn mà không phải điều tra lại toàn bộ không?”
+> "Does the recipient have sufficient **goal, decisions, permissions, true state, evidence, knowledge, and finish criteria** to continue safely without reinvestigating everything?"
 
-Nếu một ticket ghi “làm tiếp phần còn lại” nhưng không có link hợp đồng API, test và blocker, việc chuyển trạng thái trên bảng chỉ tạo **ảo giác công việc đang trôi**.
+If a ticket says "finish the rest" with no links to the API contract, tests, and blockers, moving statuses on a board only creates **an illusion of moving work**.
 
-**Bàn giao tốt không bắt buộc chuyển qua càng nhiều người càng tốt.** Với một quyết định phức tạp, giữ người có bối cảnh xuyên suốt hoặc pairing có thể giảm chi phí hơn chuyển qua nhiều vai trò.
+**Good handoffs do not require passing through as many people as possible.** For complex decisions, keeping someone with end-to-end context or pairing can cost less than passing across multiple roles.
 
-### 7.2. Sáu chiều đánh giá bàn giao
+### 7.2. Six Dimensions for Assessing Handoffs
 
-| Chiều | Câu hỏi | Ví dụ rủi ro |
+| Dimension | Question | Risk Example |
 |---|---|---|
-| **Mục tiêu và phạm vi** | Người nhận hiểu kết quả cần tạo và điều cố ý không làm? | Tự thêm phạm vi hoặc bỏ rủi ro quan trọng |
-| **Tri thức và quyết định** | Có acceptance examples, spec, ADR, người có thẩm quyền? | Hai nơi dùng hai định nghĩa “Đã lưu” |
-| **Trạng thái và bằng chứng** | Test nào đã chạy; PBI đã đạt DoD chưa; CI gắn build nào? | Nhầm PR approved với Increment Done |
-| **Quyền và tài nguyên** | Có môi trường, dữ liệu thử, cấp quyền hợp lệ? | Người nhận chờ tài khoản quản trị cả ngày |
-| **Phụ thuộc và đầu mối** | Chờ ai, tại sao, mốc phản hồi nào? | Ticket đi vòng giữa UI–API–đối tác |
-| **Khả năng chia nhỏ và đảo ngược** | Có thể giao lát cắt có giá trị và kiểm tra độc lập? | Phải thay toàn hệ thống mới xác minh được |
+| **Goal and scope** | Does the recipient understand the outcome to build and what is intentionally out of scope? | Adding unrequested scope or skipping key risks |
+| **Knowledge and decisions** | Are acceptance examples, specs, ADRs, and decision authorities present? | Two places using two definitions of "Saved" |
+| **Status and evidence** | Which tests ran; does the PBI meet DoD; which CI build is linked? | Confusing PR approved with Increment Done |
+| **Permissions and resources** | Are environments, test data, and valid permissions available? | Recipient waits all day for an admin account |
+| **Dependencies and contacts** | Waiting on whom, why, and what response milestone? | Ticket bounces between UI–API–partner |
+| **Sliceability and reversibility** | Can a valuable slice be delivered and verified independently? | Entire system must change before anything can be verified |
 
-**Không đánh giá bàn giao chỉ bằng chất lượng tài liệu.** Một trang wiki hoàn chỉnh không bù được thiếu quyền test hoặc sự phụ thuộc vào người duy nhất có thể quyết định nghiệp vụ.
+**Do not evaluate handoffs solely by document quality.** A polished wiki page cannot compensate for missing test permissions or depending on the only person authorized to make a business decision.
 
-### 7.3. Thang đánh giá bàn giao minh họa
+### 7.3. Illustrative Handoff Assessment Scale
 
-| Mức | Mô tả quan sát | Cách làm phù hợp |
+| Level | Observed Description | Appropriate Action |
 |---|---|---|
-| **0 — Chưa thể bàn giao an toàn** | Thiếu quyền, phạm vi, quyết định hay bằng chứng thiết yếu | Không chuyển như Done; giải quyết blocker trước |
-| **1 — Phụ thuộc người gốc** | Có ticket nhưng người nhận phải gọi lại để hiểu phần lớn ngữ cảnh | Pairing, bổ sung ví dụ và nguồn quyết định |
-| **2 — Bàn giao có hỗ trợ** | Có mô tả/bằng chứng nhưng còn câu hỏi cần người gốc | Timebox trao đổi, handoff có checklist |
-| **3 — Bàn giao độc lập tương đối** | Người nhận có thể tiếp tục phần rõ với quyền và test thích hợp | Pull theo năng lực, cập nhật blocker và kết quả |
-| **4 — Công việc lặp được chuẩn hóa** | Đầu vào/điều kiện hoàn tất rõ; công cụ kiểm chứng tin cậy | Tự phục vụ/tự động hóa hợp lý và giám sát ngoại lệ |
+| **0 — Cannot hand off safely** | Missing essential permissions, scope, decisions, or evidence | Do not pass as Done; resolve blockers first |
+| **1 — Dependent on original owner** | Ticket exists but recipient must call back to understand most context | Pairing, add examples and decision sources |
+| **2 — Assisted handoff** | Descriptions/evidence exist, but questions remain for original owner | Timeboxed sync, checklist-backed handoff |
+| **3 — Relatively independent handoff** | Recipient can continue well-defined work with proper permissions and tests | Pull by capacity, update blockers and results |
+| **4 — Standardized repeatable work** | Clear inputs/finish criteria; reliable verification tools | Appropriate self-service/automation and exception monitoring |
 
-Đây là **thang thực hành tự thiết kế**, không phải thang chính thức của Scrum hay Kanban. Không dùng để **chấm điểm nhân viên**; dùng nhận diện phần công việc cần bớt phụ thuộc.
+This is a **self-designed practical scale**, not an official Scrum or Kanban scale. Do not use it to **grade employees**; use it to identify work that needs fewer dependencies.
 
-### 7.4. Ví dụ: cùng một thay đổi API, hai cách bàn giao
+### 7.4. Example: Same API Change, Two Ways to Hand Off
 
-**Bàn giao yếu:**
+**Weak handoff:**
 
-> “API lưu tiến độ xong, frontend làm tiếp nhé.”
+> "Save progress API is done, frontend please continue."
 
-**Bàn giao đủ điều kiện hành động:**
+**Actionable handoff:**
 
 ~~~yaml
-# Thẻ bàn giao minh họa, không phải một chuẩn bắt buộc.
-pbi: "LEARN-42 — Tiếp tục bài học"
-purpose: "Người học nhận trạng thái lưu đáng tin"
-current_state: "Backend đã merge, PBI chưa đạt DoD"
+# Illustrative handoff card, not a mandatory standard.
+pbi: "LEARN-42 — Resume lesson"
+purpose: "Learners receive reliable save status"
+current_state: "Backend merged, PBI does not yet meet DoD"
 source_of_truth:
   acceptance_criteria: "AC-07"
   api_contract: "progress-api-v2"
   decision: "ADR-012"
 verified:
-  - "Unit tests cho CONFIRMED, FAILED, UNKNOWN"
-  - "Contract checks ở build được gắn link"
+  - "Unit tests for CONFIRMED, FAILED, UNKNOWN"
+  - "Contract checks in linked build"
 not_yet_verified:
-  - "Integration test với database trên môi trường thử"
-  - "Frontend xử lý UNKNOWN đúng ngữ nghĩa"
-blocker: "Môi trường integration chưa khả dụng"
-handoff_to: "Người nhận đã xác nhận có quyền và năng lực phù hợp"
+  - "Integration test with database on staging environment"
+  - "Frontend handling UNKNOWN semantics accurately"
+blocker: "Integration environment currently unavailable"
+handoff_to: "Recipient confirmed to have appropriate permissions and capacity"
 next_steps:
-  - "Kiểm tra kết quả integration khi môi trường khôi phục"
-  - "Tạo lát cắt UI và test trạng thái UNKNOWN"
-quality: "Không được chuyển Done trước khi đạt Definition of Done"
+  - "Check integration results once environment is restored"
+  - "Build UI slice and test UNKNOWN state"
+quality: "Do not move to Done before meeting Definition of Done"
 ~~~
 
-Không cần tạo file YAML riêng trong công việc thật; có thể đặt thông tin này vào **ticket/PR hiện có**. Quan trọng là người nhận thấy **điều đã biết, điều chưa biết và bước tiếp an toàn**.
+There is no need to create a separate YAML file in real work; this information fits inside **existing tickets/PRs**. What matters is that the recipient sees **what is known, what is unknown, and the safe next step**.
 
-### 7.5. Khả năng bàn giao và quy mô lô công việc
+### 7.5. Handoff Capability and Batch Size
 
-Một PBI dài ba tuần, thay đổi mười service và chưa tích hợp thường khó bàn giao hơn ba lát cắt nhỏ có giao diện hợp đồng, test và tiêu chí rõ.
+A three-week PBI touching ten services without integration is usually harder to hand off than three small slices with clear contract interfaces, tests, and criteria.
 
-Tuy nhiên, **không cắt nhỏ giả tạo** thành nhiều ticket “sửa tên hàm” không tạo giá trị hoặc không kiểm chứng độc lập. Mục tiêu là **lát cắt dọc đủ nhỏ và có thể Done**, không tăng số lượng thẻ.
+However, **do not artificially slice** into dozens of "rename function" tickets that deliver no value and cannot be verified independently. The goal is **vertical slices small enough to reach Done**, not inflating card count.
 
-### 7.6. Chi phí bàn giao có thể lớn hơn chi phí viết tài liệu
+### 7.6. Handoff Cost Can Exceed Documentation Cost
 
-Một handoff có thể làm mất:
+A handoff can cost:
 
-- Thời gian người nhận tái dựng vấn đề.
-- Thời gian người giao trả lời thêm sau khi đã chuyển việc.
-- Cơ hội phát hiện lỗi sớm nếu bối cảnh bị chia nhỏ.
-- Thời gian chờ quyền truy cập hoặc chuyên gia.
-- Rủi ro phải làm lại vì hai bên hiểu khác.
+- Time for the recipient to reconstruct the problem.
+- Time for the sender to answer follow-up questions after handing off.
+- Missed chances to catch bugs early when context is fragmented.
+- Wait time for permissions or specialists.
+- Rework risk from divergent interpretations.
 
-Trong dữ liệu điều hành, **thời gian trực tiếp viết handoff** không phải toàn bộ chi phí; cần xem cả **work item age, rework và chất lượng**.
+In operational data, **direct time writing handoff notes** is not the full cost; also examine **work item age, rework, and quality**.
 
-### 7.7. Phân tán múi giờ khác với thiếu khả năng bàn giao
+### 7.7. Time-Zone Distribution Differs from Lack of Handoff Capability
 
-Một đội có thành viên ở hai khu vực khác nhau vẫn có thể làm tốt nếu:
+A team spread across two regions can still perform well if:
 
-- Hợp đồng API và decisions có nguồn hiện hành.
-- PR nhỏ, có test và mô tả rủi ro.
-- Trách nhiệm review và mốc phản hồi theo giờ làm rõ ràng.
-- Công việc chưa đạt DoD không bị bàn giao như Done.
+- API contracts and decisions have current sources of truth.
+- PRs are small, tested, and describe risks.
+- Review ownership and working-hour response expectations are clear.
+- Work not meeting DoD is never handed off as Done.
 
-Ngược lại, đội ngồi cùng phòng vẫn có thể bị tắc nếu mọi thứ chỉ nằm trong đầu một cá nhân. **Vị trí địa lý là một yếu tố, không phải lời giải thích duy nhất cho handoff kém.**
+Conversely, a co-located team can still stall if everything lives in one person's head. **Geography is one factor, not the sole explanation for poor handoffs.**
 
-## 8. Dựng bản đồ luồng công việc và điểm chờ
+## 8. Mapping Workflow and Wait Points
 
-### 8.1. Bảng trạng thái phải mô tả công việc thật
+### 8.1. Status Columns Must Describe Real Work
 
-Ví dụ Definition of Workflow của một đội:
+Example Definition of Workflow for a team:
 
 ~~~text
 Ready
-  Có mục tiêu, loại việc, tiêu chí chấp nhận/điều kiện hoàn tất.
+  Has goal, work type, acceptance criteria / finish conditions.
 In Progress
-  Đang tạo thay đổi hoặc điều tra, tính vào WIP.
+  Actively creating changes or investigating; counts toward WIP.
 Review / Verify
-  Đang chờ hoặc thực hiện review/test; vẫn tính WIP.
+  Waiting for or undergoing review/testing; still counts toward WIP.
 Blocked
-  Có trở ngại rõ, vẫn là việc đang mở; không xóa khỏi WIP.
+  Has explicit impediment; still open work; do not remove from WIP.
 Done
-  Đạt Definition of Done / tiêu chuẩn kết thúc được áp dụng.
+  Meets applied Definition of Done / finish standard.
 ~~~
 
-Đội có thể định nghĩa workflow khác; các trạng thái cần **chính sách chuyển rõ và dữ liệu đáng tin**. Nếu một ticket support chỉ cần cung cấp thông tin, tiêu chuẩn hoàn tất sẽ khác một Increment phần mềm, nhưng phải xác định rõ loại công việc đang được đo.
+A team may define a different workflow; states need **clear transition policies and trustworthy data**. If a support ticket only requires providing information, its completion criteria differ from a software Increment, yet the work type being measured must still be clearly defined.
 
-### 8.2. Visualize các dòng phụ thuộc
+### 8.2. Visualizing Dependency Flows
 
 ~~~mermaid
 flowchart LR
-    A["Nhu cầu mới"] --> T{"Phân loại và mức tác động"}
-    T -->|"Incident"| I["Ứng cứu theo chính sách"]
-    T -->|"Feature / khám phá"| P["Product Backlog và mục tiêu"]
-    T -->|"Support / vận hành"| S["Luồng dịch vụ"]
-    T -->|"Dependency"| X["Chờ bên ngoài có chủ sở hữu"]
-    P --> R["Thực hiện / kiểm chứng"]
+    A["New demand"] --> T{"Triage type and impact"}
+    T -->|"Incident"| I["Respond per policy"]
+    T -->|"Feature / discovery"| P["Product Backlog and goals"]
+    T -->|"Support / ops"| S["Service flow"]
+    T -->|"Dependency"| X["External wait with owner"]
+    P --> R["Execute / verify"]
     S --> R
     X --> R
     I --> R
-    R --> Q{"Điều kiện Done đạt?"}
-    Q -->|"Chưa"| B["Blocked / sửa / kiểm tra tiếp"]
+    R --> Q{"Done criteria met?"}
+    Q -->|"Not yet"| B["Blocked / fix / keep checking"]
     B --> R
-    Q -->|"Đạt"| D["Hoàn tất / Increment / kết quả dịch vụ"]
+    Q -->|"Met"| D["Completed / Increment / service outcome"]
 ~~~
 
-**Cần phân biệt tác phẩm có giá trị người dùng với ticket dịch vụ** khi tổng hợp throughput; trộn chúng thành một số đếm duy nhất dễ gây ảo giác dự báo.
+**Distinguish user-value work from service tickets** when aggregating throughput; mixing them into one count creates forecasting illusions.
 
-### 8.3. Dòng công việc bị chặn khác dòng công việc đang chủ động phát triển
+### 8.3. Blocked Work Differs from Actively Developed Work
 
-Một item chờ chuyên gia xác nhận hai ngày có thể **không dùng nhiều giờ code** nhưng vẫn kéo dài thời gian đến giá trị. Nếu nhóm chỉ hỏi “ai đang làm việc?” thay vì “điều gì đang chờ?”, blocker sẽ bị che.
+An item waiting two days for specialist confirmation may **take few coding hours** yet still extend time to value. If the team only asks "who is busy?" rather than "what is waiting?", blockers stay hidden.
 
-Nên hiển thị:
+Display:
 
-- **Lý do chờ**: decision, environment, review, external service, dữ liệu.
-- **Thời điểm bắt đầu chờ**.
-- **Người/đầu mối có thể xử lý theo thẩm quyền**.
-- **Điều kiện để mở chặn**.
-- **Tác động tới Sprint Goal hoặc người dùng**.
+- **Wait reason:** decision, environment, review, external service, data.
+- **Time waiting started.**
+- **Person/contact authorized to resolve it.**
+- **Condition to unblock.**
+- **Impact on Sprint Goal or users.**
 
-Không tự động mở thêm năm PBI khi một việc bị chặn; điều đó có thể tăng **WIP và tải chuyển ngữ cảnh** mà không giải quyết điểm nghẽn.
+Do not automatically start five new PBIs whenever one item is blocked; that can raise **WIP and context-switching load** without resolving the bottleneck.
 
-### 8.4. Những dữ liệu Kanban cần định nghĩa thống nhất
+### 8.4. Kanban Metrics That Require Consistent Definitions
 
-| Phép đo | Định nghĩa | Câu hỏi giúp trả lời |
+| Metric | Definition | Question It Helps Answer |
 |---|---|---|
-| **WIP** | Work items đã bắt đầu nhưng chưa hoàn tất theo workflow | Có quá nhiều việc dở và chờ không? |
-| **Throughput** | Số work items hoàn thành trong một khoảng | Luồng giao có ổn định không, theo từng loại việc? |
-| **Cycle time** | Thời gian từ mốc bắt đầu tới kết thúc của việc đã Done | Việc hoàn tất thường mất bao lâu? |
-| **Work item age** | Thời gian một việc đang mở đã tồn tại từ khi bắt đầu | Việc nào đang già, có cần can thiệp không? |
-| **SLE** | Service Level Expectation: kỳ vọng dựa trên lịch sử về thời gian một item hoàn thành, thường có phần trăm xác suất đi kèm | Item hiện tại có đang vượt kỳ vọng flow không? |
+| **WIP** | Work items started but not yet finished in the workflow | Is there too much unfinished and waiting work? |
+| **Throughput** | Number of work items completed in a period | Is delivery flow steady, per work type? |
+| **Cycle time** | Elapsed time from start to finish of Done items | How long does completed work typically take? |
+| **Work item age** | Elapsed time an open item has spent since starting | Which items are aging and need intervention? |
+| **SLE** | Service Level Expectation: history-based expectation for item completion time, usually with an associated percentile | Is the current item exceeding flow expectations? |
 
-SLE là **kỳ vọng có tính xác suất**, không tự động là **SLA hợp đồng** hoặc cam kết chắc chắn cho từng ticket.
+An SLE is a **probabilistic expectation**, not automatically a **contractual SLA** or guaranteed promise for every ticket.
 
-Ví dụ một đội có thể dùng:
+Example a team might use:
 
-> “Theo lịch sử loại công việc A, khoảng **85%** items đã hoàn thành trong **8 ngày làm việc hoặc ít hơn**.”
+> "Based on historical data for work type A, roughly **85%** of items completed within **8 working days or less**."
 
-Đây là **ví dụ minh họa**, không phải ngưỡng chuẩn; cần định nghĩa loại item, mốc tính, dữ liệu lịch sử và khả năng đại diện. Không nên suy ra việc mới chắc chắn xong sau tám ngày.
+This is an **illustrative example**, not a universal benchmark; item type, measurement points, historical window, and representativeness must be defined. Do not infer that every new item will definitely finish in eight days.
 
-### 8.5. Dòng công việc liên tục có thể giữ định hướng dài hạn
+### 8.5. Continuous Flow Can Maintain Long-Term Direction
 
-Một đội dùng Kanban không nhất thiết chỉ “chọn ticket tiếp theo có thời gian chờ lâu nhất”. Họ vẫn cần:
+A team using Kanban does not merely "pick the ticket that waited longest." They still need:
 
-- **Mục tiêu sản phẩm hoặc dịch vụ** rõ.
-- Quy tắc ưu tiên giữa feature, support và rủi ro.
-- Nhịp đánh giá nhu cầu và kết quả sản phẩm.
-- Chính sách cho incident/urgent.
-- Thực hành kỹ thuật để giữ chất lượng.
+- A clear **product or service goal**.
+- Ordering rules across features, support, and risks.
+- Cadences to evaluate product demand and outcomes.
+- Policies for incidents/urgent work.
+- Engineering practices to protect quality.
 
-**Không có Sprint không đồng nghĩa không có kế hoạch.** Ngược lại, có Sprint không đồng nghĩa nhu cầu đã đủ dự đoán để lập kế hoạch có chất lượng.
+**No Sprint does not mean no planning.** Conversely, having Sprints does not mean demand is predictable enough for high-quality planning.
 
-## 9. Ma trận lựa chọn theo tần suất gián đoạn, loại việc và bàn giao
+## 9. Selection Matrix by Interruption Frequency, Work Type, and Handoffs
 
-### 9.1. Tình huống điển hình và giả thuyết phù hợp
+### 9.1. Typical Scenarios and Candidate Hypotheses
 
-| Bối cảnh | Điểm nổi bật | Phương án nên cân nhắc | Điều cần cảnh giác |
+| Context | Key Characteristics | Approach to Consider | What to Watch Out For |
 |---|---|---|---|
-| Phát triển sản phẩm có mục tiêu rõ, phần lớn việc lựa chọn chủ động | Sprint Goal khả thi, ít chen ngang thật | **Scrum** với PBI nhỏ, DoD và feedback | Dồn kiểm thử cuối Sprint hoặc Sprint Goal quá cứng |
-| Dòng support/ops liên tục, arrivals khó dự đoán | Nhiều loại yêu cầu, thời điểm nhận không đều | **Kanban** với policies, WIP và SLE theo loại | Chạy theo mọi ticket, không đánh giá giá trị và rủi ro |
-| Cùng đội có feature và incidents thỉnh thoảng | Có Product Goal nhưng cần xử lý sự cố | **Scrum + thực hành Kanban** và triage minh bạch | Dùng lane “khẩn” để chen tất cả yêu cầu |
-| Nhiều yêu cầu nhỏ lặp được, handoff tốt | Khả năng chuẩn hóa cao | **Flow/pull + automation** khi hợp lệ | Bỏ kiểm soát chất lượng khi tự động hóa |
-| Công việc nghiên cứu bất định cao | Chưa thể cam kết giải pháp nhưng có thể giới hạn thời gian học | **Discovery timebox** nối kết quả vào backlog/flow | Gọi “nghiên cứu” để không bao giờ kết luận |
-| Nhiều incident nặng, handoff thấp | Vừa biến động vừa phụ thuộc tri thức một người | **Ổn định ứng cứu, chia tri thức, test, review** trước khi tranh luận nhãn framework | Chỉ đổi Scrum sang Kanban nhưng sự cố và nút cổ chai không đổi |
-| Phụ thuộc đối tác/kiểm soát ngoài nhóm | Công việc chủ yếu là chờ quyết định | **Hiển thị flow, handoff/evidence, escalation**, cùng Product Goal | Chấm điểm Developer theo thời gian chờ bên ngoài |
-| Công việc có rủi ro cao và bắt buộc review độc lập | Handoff cần bằng chứng, quyền và chuẩn | **Kiểm soát theo rủi ro tích hợp workflow** | Cắt approval bắt buộc để tăng throughput |
+| Product development with clear goal, mostly proactive work selection | Viable Sprint Goal, few true cut-ins | **Scrum** with small PBIs, DoD, and feedback | Pushing testing to Sprint end or rigid Sprint Goals |
+| Continuous support/ops stream, unpredictable arrivals | Diverse requests, uneven arrival timing | **Kanban** with explicit policies, WIP, and per-type SLE | Chasing every ticket without evaluating value and risk |
+| One team with features and occasional incidents | Has Product Goal yet must handle incidents | **Scrum + Kanban practices** and transparent triage | Using an "urgent" lane to push all requests through |
+| Many small repeatable requests, strong handoffs | High standardization potential | **Flow/pull + automation** where valid | Dropping quality controls during automation |
+| High-uncertainty research work | Cannot commit to a solution yet, can cap learning time | **Discovery timebox** feeding results into backlog/flow | Calling work "research" so it never concludes |
+| Frequent severe incidents, weak handoffs | Both volatile and reliant on one person's knowledge | **Stabilize response, share knowledge, tests, reviews** before debating framework labels | Switching from Scrum to Kanban while incidents and bottlenecks stay unchanged |
+| External partner/control dependencies | Work mostly consists of waiting for decisions | **Visualize flow, handoff/evidence, escalation**, alongside Product Goal | Grading Developers by external wait time |
+| High-risk work requiring independent review | Handoffs need evidence, permissions, and standards | **Risk-based controls integrated into workflow** | Cutting mandatory approvals to raise throughput |
 
-Ma trận đưa ra **giả thuyết để thử**, không phải luật xác định một khuôn khổ từ vài ô tick.
+The matrix offers **hypotheses to test**, not rules deriving a framework from a few checkboxes.
 
-### 9.2. Một phương án lựa chọn phải nêu cả điều không phù hợp
+### 9.2. A Chosen Option Must Also State What Is Out of Scope
 
-Ví dụ:
+Example:
 
-> “Đội giữ Sprint Goal cho luồng học, nhưng dùng chính sách triage và WIP rõ cho incidents. Chúng ta **không** mở thêm một đội on-call 24/7 khi chưa có nhu cầu/nguồn lực chính thức. Chúng ta **không** tính mọi ticket support vào velocity của feature. Chúng ta sẽ xem lại sau ba Sprint dựa trên kết quả và tải công việc.”
+> "The team keeps a Sprint Goal for the learning flow, while applying clear triage and WIP policies for incidents. We will **not** spin up a separate 24/7 on-call team without formal need/resources. We will **not** count routine support tickets toward feature velocity. We will review after three Sprints based on outcomes and workload."
 
-Nói rõ **giới hạn và đánh đổi** giúp nhóm không vô thức trượt sang mô hình khác.
+Stating **limits and trade-offs** prevents the team from unconsciously drifting into another model.
 
-### 9.3. Tránh nhầm Scrum, Kanban và XP
+### 9.3. Avoid Confusing Scrum, Kanban, and XP
 
-- **Scrum:** khuôn khổ với accountabilities, events, artifacts và commitments; có Sprint Goal, Product Goal, Increment/DoD.
-- **Kanban:** phương pháp quản lý **dòng công việc**, định nghĩa và trực quan hóa workflow, kiểm soát WIP, đo flow và cải tiến policies.
-- **XP (Extreme Programming):** tập giá trị/nguyên tắc/thực hành kỹ thuật như TDD, CI, pair programming, refactoring và small releases để giao phần mềm an toàn hơn.
+- **Scrum:** framework with accountabilities, events, artifacts, and commitments; includes Sprint Goal, Product Goal, Increment/DoD.
+- **Kanban:** method for managing **workflow**, defining and visualizing workflow, controlling WIP, measuring flow, and improving policies.
+- **XP (Extreme Programming):** set of values/principles/engineering practices such as TDD, CI, pair programming, refactoring, and small releases to deliver software more safely.
 
-Chúng giải quyết **những lớp câu hỏi khác nhau**. Một Scrum Team có thể áp dụng chiến lược Kanban nhằm tối ưu flow, và dùng XP để giảm rủi ro kỹ thuật. Không nên trình bày “Scrum = họp”, “Kanban = bảng”, “XP = chỉ viết test”.
+They address **different layers of questions**. A Scrum Team can apply Kanban strategy to optimize flow and use XP to reduce technical risk. Never reduce them to "Scrum = meetings," "Kanban = board," "XP = just writing tests."
 
-## 10. Khi nào Scrum hữu ích và thích ứng thế nào với gián đoạn?
+## 10. When Is Scrum Useful and How Does It Adapt to Interruptions?
 
-### 10.1. Mục tiêu Sprint tạo giá trị gì?
+### 10.1. What Value Does a Sprint Goal Create?
 
-Trong Scrum, Sprint tạo nhịp **kiểm tra và thích ứng** với thời gian cố định, tối đa một tháng. **Sprint Goal** tạo mục đích chung; **Sprint Backlog** gồm Sprint Goal, các Product Backlog Items được chọn và kế hoạch thực hiện; **Increment** phải đáp ứng Definition of Done (DoD).
+In Scrum, a Sprint creates a fixed-length cadence for **inspection and adaptation**, of one month or less. The **Sprint Goal** creates shared purpose; the **Sprint Backlog** comprises the Sprint Goal, selected Product Backlog Items, and an actionable plan; the **Increment** must meet the Definition of Done (DoD).
 
-Scrum có lợi khi:
+Scrum is beneficial when:
 
-- Đội có **mục tiêu sản phẩm** tương đối rõ trong khoảng ngắn.
-- Có thể chọn **một tập PBI phù hợp năng lực** để tiến tới Sprint Goal.
-- Cần thời điểm đều đặn để xem Increment và phản hồi với stakeholders.
-- Nhóm có đủ quyền, tri thức và phối hợp để **tạo Increment có thể sử dụng**.
-- Nhu cầu phát sinh có thể **phân loại** và xử lý mà không biến mọi ngày thành một thay đổi Sprint Goal.
+- The team has a relatively clear **product goal** over the short term.
+- It can select **a set of PBIs fitting capacity** toward a Sprint Goal.
+- Regular moments are needed to inspect the Increment and gather stakeholder feedback.
+- The team has sufficient authority, knowledge, and collaboration to **create a usable Increment**.
+- Unplanned demand can be **triaged** and handled without turning every day into a Sprint Goal change.
 
-**Sprint Goal không phải danh sách tất cả ticket nhất thiết phải xong**; nó là mục tiêu hướng công việc, cho phép thích ứng phạm vi khi hiểu biết tăng.
+**A Sprint Goal is not a checklist of every ticket that must finish**; it is a guiding objective allowing scope adaptation as learning grows.
 
-### 10.2. Scrum không hứa “không được chen ngang”
+### 10.2. Scrum Does Not Promise "Zero Cut-Ins"
 
-Theo Scrum Guide 2020, trong Sprint:
+According to the 2020 Scrum Guide, during a Sprint:
 
-- **Không thay đổi nào được gây nguy hại Sprint Goal**.
-- **Chất lượng không được giảm**.
-- Product Backlog được làm rõ khi cần.
-- Phạm vi có thể được làm rõ và thương lượng với Product Owner khi đội học thêm.
+- **No changes are made that would endanger the Sprint Goal**.
+- **Quality does not decrease**.
+- The Product Backlog is refined as needed.
+- Scope may be clarified and renegotiated with the Product Owner as more is learned.
 
-Điều này khác với quan niệm “đã vào Sprint thì tuyệt đối cấm công việc mới”. Khi xuất hiện **sự cố nghiêm trọng**, đội phải hành động theo rủi ro và chính sách; đồng thời minh bạch tác động tới Sprint Goal và điều chỉnh kế hoạch với Product Owner.
+This differs from the misconception "once in a Sprint, new work is strictly forbidden." When a **severe incident** occurs, the team must act according to risk and policy, while transparently communicating the impact on the Sprint Goal and adjusting the plan with the Product Owner.
 
-Chỉ **Product Owner** có thẩm quyền hủy Sprint nếu Sprint Goal trở nên lỗi thời; việc này khác với thay đổi Sprint Backlog bình thường hoặc xử lý sự cố.
+Only the **Product Owner** has the authority to cancel a Sprint if the Sprint Goal becomes obsolete; this differs from normal Sprint Backlog adaptation or incident response.
 
-### 10.3. Thiết kế một luồng sự cố trong Scrum Team
+### 10.3. Designing an Incident Stream Within a Scrum Team
 
-Đội có thể đặt chính sách:
+The team can establish policies:
 
-| Tín hiệu | Phản ứng minh họa | Ảnh hưởng tới kế hoạch |
+| Signal | Illustrative Response | Plan Impact |
 |---|---|---|
-| Lỗi hiển thị ít tác động | Ghi backlog, Product Owner sắp thứ tự | Không tự chen vào Sprint |
-| Lỗi ảnh hưởng một phân khúc nhưng có cách giảm tác động | Triage mức rủi ro, quyết định thời điểm xử lý | Có thể đàm phán điều chỉnh Sprint Backlog |
-| Người học đang mất tiến độ diện rộng | Ứng cứu theo policy, phân công người có trách nhiệm | Minh bạch, ưu tiên bảo vệ người dùng, đánh giá Sprint Goal |
-| Yêu cầu cấu hình SSO bình thường | Luồng support hoặc PBI theo thứ tự | Tránh kéo Developers rời Sprint nếu không cần |
-| CI đỏ làm chặn Increment hiện tại | Xử lý chất lượng trong luồng làm việc | Không báo Done khi DoD chưa đạt |
+| Low-impact display bug | Log in backlog, Product Owner orders it | Does not cut into the Sprint automatically |
+| Bug affecting one segment with a workaround | Triage risk level, decide when to handle | May negotiate Sprint Backlog adjustment |
+| Learners losing progress widely | Respond per policy, assign accountable responder | Transparent, prioritize protecting users, assess Sprint Goal |
+| Routine SSO configuration request | Support stream or ordered PBI | Avoid pulling Developers out of Sprint unnecessarily |
+| Red CI blocking current Increment | Handle quality within workflow | Do not report Done while DoD is unmet |
 
-Một chính sách triage tốt giảm **việc giả khẩn**, không ngăn xử lý khẩn thật.
+A good triage policy reduces **fake emergencies**, without blocking real urgent response.
 
-### 10.4. Cân nhắc năng lực và kế hoạch Sprint
+### 10.4. Capacity Considerations and Sprint Planning
 
-Khi sự cố lặp nhưng vẫn chiếm tỷ lệ năng lực hạn chế:
+When incidents recur yet consume a bounded share of capacity:
 
-- Dùng dữ liệu lịch sử để **không lập kế hoạch feature chiếm toàn bộ năng lực danh nghĩa**.
-- Xem người trực hỗ trợ có thể tham gia những PBI dễ dừng, ít phụ thuộc hay không.
-- Chọn Sprint Goal có thể đạt dù có mức bất định đã quan sát.
-- Dùng PBI nhỏ và WIP thấp để việc ngắt quãng không để lại nhiều nhánh dở.
-- Theo dõi khả năng đạt Goal và tác động lên chất lượng.
+- Use historical data to **avoid planning features up to 100% of nominal capacity**.
+- Check whether support rotation staff can work on easily pausable, low-dependency PBIs.
+- Choose a Sprint Goal achievable despite observed uncertainty.
+- Keep PBIs small and WIP low so interruptions do not leave many half-done branches.
+- Track Goal achievement and impact on quality.
 
-**Không có quy tắc Scrum bắt buộc “dành 20% thời gian cho support”.** Mọi tỷ lệ chỉ là giả thuyết dựa trên dữ liệu và phải được điều chỉnh.
+**There is no Scrum rule requiring "20% time reserved for support."** Any percentage is only a data-informed hypothesis that must be adjusted.
 
-### 10.5. Scrum khi nào không còn đem lại đủ lợi ích?
+### 10.5. When Does Scrum Stop Providing Enough Benefit?
 
-Nếu nhiều Sprint liên tiếp chỉ có một chuỗi sự cố và việc khẩn khó dự đoán, Sprint Goal liên tục bị vô hiệu hóa dù nhóm đã triage, chia lát cắt và cải thiện kỹ thuật, đội nên **xem lại cách tổ chức dòng nhu cầu**.
+If multiple consecutive Sprints consist solely of unpredictable incidents and urgent tasks, and the Sprint Goal is repeatedly invalidated despite triage, slicing, and engineering improvements, the team should **re-examine how demand flows are organized**.
 
-Nhưng cần phân tích:
+Still, analyze carefully:
 
-- Sự cố có thuộc **một sản phẩm và cùng nguồn rủi ro** cần khắc phục?
-- Phân tuyến hỗ trợ có đang kéo sai người?
-- Product Owner có thể ưu tiên giảm nguồn gốc incident thay vì luôn phát hành feature mới?
-- Có cần tách hoặc xoay **năng lực ứng cứu** theo chính sách hợp lệ?
-- Nhóm có cần **Kanban flow** cho loại việc này mà vẫn giữ Product Goal?
+- Do incidents belong to **one product and the same root risk** needing remediation?
+- Is support routing pulling the wrong people?
+- Can the Product Owner prioritize eliminating incident root causes instead of always shipping new features?
+- Should **response capacity** be separated or rotated under valid policy?
+- Does the team need **Kanban flow** for this work type while keeping a Product Goal?
 
-Không chuyển phương pháp chỉ để tránh phải sửa một vấn đề chất lượng lặp lại.
+Do not switch methods merely to avoid fixing a recurring quality problem.
 
-## 11. Khi nào Kanban hữu ích và cần chính sách gì?
+## 11. When Is Kanban Useful and What Policies Are Needed?
 
-### 11.1. Kanban không đơn thuần là bảng ba cột
+### 11.1. Kanban Is Not Just a Three-Column Board
 
-Kanban giúp xác định, trực quan hóa và quản lý **Definition of Workflow**, kiểm soát WIP và đo flow để cải tiến.
+Kanban helps define, visualize, and manage a **Definition of Workflow**, control WIP, and measure flow for improvement.
 
-Một workflow có thể mô tả:
+A workflow can describe:
 
-- **Work item types** và khi nào từng loại được nhận.
-- **Điểm bắt đầu và kết thúc** work item.
-- **Các trạng thái** hoạt động, review, blocker và Done.
-- **Cách kiểm soát WIP** (giới hạn, policy).
-- **Chính sách rõ** cho cách kéo, ưu tiên, giải quyết blocker và ngoại lệ.
-- **Service Level Expectation (SLE)** phù hợp với dữ liệu.
+- **Work item types** and when each type is accepted.
+- **Start and finish points** for work items.
+- **States** for active work, review, blocked, and Done.
+- **WIP control** (limits, policies).
+- **Explicit policies** for pulling, ordering, resolving blockers, and exceptions.
+- **Service Level Expectation (SLE)** grounded in data.
 
-Một bảng có nhiều màu nhưng không có tiêu chí chuyển cột, không biết Done là gì, không có giới hạn WIP hay số đo sẽ khó giúp đội học từ dòng công việc.
+A colorful board lacking column-exit criteria, a clear meaning of Done, WIP limits, or metrics will barely help the team learn from workflow.
 
-### 11.2. Flow hữu ích khi yêu cầu đến không đều
+### 11.2. Flow Helps When Requests Arrive Unevenly
 
-Một nhóm xử lý support và incidents có thể không gom nhu cầu thành gói hai tuần ổn định. Với Kanban, họ có thể:
+A team handling support and incidents may not be able to batch demand into stable two-week packages. With Kanban, they can:
 
-- Nhận diện nhu cầu liên tục và **kéo khi có năng lực**.
-- Xếp hạng theo **tác động, khẩn cấp và chính sách dịch vụ**.
-- Tập trung **hoàn thành** trước khi bắt đầu quá nhiều việc.
-- Xem item nào **đã mở quá lâu** để giúp tháo blocker.
-- Dự báo bằng dữ liệu lịch sử thay vì ép toàn bộ việc vào một Sprint.
+- Recognize continuous demand and **pull when capacity is available**.
+- Rank by **impact, urgency, and service policy**.
+- Focus on **finishing** before starting too much work.
+- Spot items **open too long** to help clear blockers.
+- Forecast using historical data instead of cramming everything into a Sprint.
 
-**Dòng liên tục không phải làm bất cứ việc mới tới ngay lập tức.** Chính sách triage và WIP bảo vệ năng lực hữu hạn.
+**Continuous flow does not mean working on every new item immediately.** Triage and WIP policies protect finite capacity.
 
-### 11.3. WIP limit làm giảm chi phí chuyển ngữ cảnh như thế nào?
+### 11.3. How WIP Limits Reduce Context-Switching Costs
 
-Giả sử nhóm có ba Developers đang xử lý tám PBI, đồng thời PR review và test đang chờ.
+Suppose three Developers are juggling eight PBIs while PR reviews and tests sit waiting.
 
-Thay vì bắt đầu thêm ba việc, họ có thể thử:
+Instead of starting three more items, they can try:
 
-1. Giới hạn việc đang thực hiện theo workflow và năng lực.
-2. Khi đạt giới hạn, ưu tiên **hỗ trợ review, kiểm thử hoặc tháo blocker**.
-3. Không tự xóa ticket blocked khỏi WIP để lấy chỗ.
-4. Xem lại throughput, work item age và DoD trong giai đoạn thử.
+1. Limiting work in progress by workflow and capacity.
+2. When at the limit, prioritizing **helping with reviews, testing, or unblocking**.
+3. Never removing blocked tickets from WIP to free slots.
+4. Reviewing throughput, work item age, and DoD during the trial.
 
-WIP limit **không phải “mỗi người phải có đúng một ticket”**. Đôi khi pairing hoặc xử lý song song có ích; mức limit được chọn và điều chỉnh bằng quan sát thực tế.
+A WIP limit is **not "one ticket per person."** Pairing or parallel work is sometimes helpful; limits are chosen and adjusted through real observation.
 
-### 11.4. Nhịp Kanban và quyết định ưu tiên
+### 11.4. Kanban Cadences and Prioritization Decisions
 
-Không cần Sprint để có các điểm xem xét:
+You do not need Sprints to hold review points:
 
-| Loại xem xét | Câu hỏi | Người cần tham gia |
+| Review Type | Question | Who Should Join |
 |---|---|---|
-| **Triage nhu cầu** | Đây là khẩn thật hay yêu cầu chuẩn? | Đầu mối chịu trách nhiệm theo chính sách |
-| **Replenishment** | Khi có năng lực, nên kéo item nào theo Product Goal/rủi ro? | Người chịu trách nhiệm ưu tiên và đội thực hiện |
-| **Flow review** | Work item age, WIP và blocker nào đang nguy hiểm? | Người quản lý workflow và người có thể tháo trở ngại |
-| **Service delivery review** | Dự báo/SLE, chất lượng dịch vụ và phản hồi có phù hợp? | Nhóm cung cấp dịch vụ và stakeholders phù hợp |
-| **Improvement review** | Thử chính sách mới có giúp flow tốt hơn? | Nhóm thực hiện và người có quyền thay đổi policy |
+| **Demand triage** | Is this truly urgent or a standard request? | Designated triage lead per policy |
+| **Replenishment** | When capacity opens, which item should be pulled per Product Goal/risk? | Prioritization owner and delivery team |
+| **Flow review** | Which work item age, WIP, and blockers are at risk? | Workflow owner and people able to remove impediments |
+| **Service delivery review** | Are forecasts/SLE, service quality, and feedback aligned? | Service delivery team and relevant stakeholders |
+| **Improvement review** | Did testing the new policy improve flow? | Execution team and people authorized to change policies |
 
-Các tên/nhịp có thể khác nhau; đừng tự coi đây là **Scrum Events** hoặc quy tắc bắt buộc cho mọi ứng dụng Kanban.
+Names and cadences may vary; do not treat these as **Scrum Events** or mandatory rules for every Kanban implementation.
 
-### 11.5. Cẩn trọng với SLE và cam kết thời hạn
+### 11.5. Be Careful with SLEs and Deadline Commitments
 
-SLE từ dữ liệu lịch sử ví dụ:
+Example historical SLE:
 
-> “Với những PBI sửa lỗi loại B đã Done trong giai đoạn quan sát, 85% có cycle time không quá sáu ngày làm việc.”
+> "For type B defect PBIs completed during the observation period, 85% had a cycle time of six working days or less."
 
-Đây là **kỳ vọng**, không phải chứng nhận mọi PBI tới sẽ xong trong sáu ngày. Phải xem:
+This is an **expectation**, not a guarantee that every incoming PBI will finish in six days. Check:
 
-- Loại việc có tương đồng không?
-- Giai đoạn lịch sử có phản ánh năng lực hiện tại không?
-- Nhu cầu có đổi cấu trúc?
-- Có incident bất thường hoặc phụ thuộc mới?
-- Sự kiện “Done” có thực sự theo DoD không?
+- Are work types similar?
+- Does the historical window reflect current capacity?
+- Has demand composition changed?
+- Are there unusual incidents or new dependencies?
+- Did "Done" truly follow DoD?
 
-Khi một nghĩa vụ có hạn hợp đồng thật, SLE **không thay thế** lịch trình, trách nhiệm hoặc biện pháp giảm rủi ro đã cam kết.
+When an obligation has a real contractual deadline, an SLE **does not replace** committed schedules, accountability, or risk mitigations.
 
-### 11.6. Cạm bẫy của Kanban khi thiếu định hướng sản phẩm
+### 11.6. Kanban Pitfalls When Product Direction Is Missing
 
-Nếu mọi người chỉ tối ưu throughput:
+If everyone optimizes only for throughput:
 
-- Có thể chọn việc nhỏ, ít giá trị để tăng số ticket Done.
-- Việc khó nhưng quan trọng cho Product Goal bị bỏ lại.
-- Công việc cải thiện nguyên nhân incident không được ưu tiên.
-- Mọi giờ bị chiếm bởi support dễ làm nhưng không tăng outcome.
+- Small, low-value tasks get picked to inflate Done ticket counts.
+- Hard items critical to the Product Goal get neglected.
+- Work fixing root causes of incidents is not prioritized.
+- Every hour is consumed by easy support tickets that do not improve outcomes.
 
-Do đó cần **nguyên tắc ưu tiên giá trị và rủi ro**, đối chiếu cùng flow; không dùng throughput làm thước đo duy nhất.
+Therefore, **value and risk prioritization principles** must run alongside flow; never use throughput as the sole measure.
 
-## 12. XP: giảm chi phí gián đoạn và bàn giao ở tầng kỹ thuật
+## 12. XP: Reducing Interruption and Handoff Costs at the Engineering Layer
 
-### 12.1. Chọn framework điều phối không đủ khi code khó đổi
+### 12.1. Coordination Frameworks Are Not Enough When Code Is Hard to Change
 
-Nếu mỗi thay đổi nhỏ gây hồi quy vì không có test, mỗi PR đợi một người duy nhất, hoặc integration diễn ra cuối tháng, đội sẽ bị tắc dù dùng Scrum hay Kanban.
+If every small change causes regressions due to missing tests, every PR waits on one person, or integration happens at month-end, the team will stall under either Scrum or Kanban.
 
-**Extreme Programming (XP)** hỗ trợ thay đổi và phản hồi kỹ thuật:
+**Extreme Programming (XP)** supports technical change and fast feedback:
 
-| Thực hành | Giúp khi có gián đoạn | Giúp khi cần bàn giao |
+| Practice | Helps with Interruptions | Helps with Handoffs |
 |---|---|---|
-| **TDD** | Có kiểm tra quy tắc nhỏ để sửa an toàn | Test diễn đạt hành vi người nhận có thể chạy |
-| **Continuous Integration** | Phát hiện sớm xung đột khi đổi việc/merge | Build/test gắn phiên bản, tạo bằng chứng chung |
-| **Pair programming** | Hai người cùng giải quyết lỗi khó, giảm phụ thuộc một người | Chia tri thức khi chuyển việc |
-| **Refactoring** | Code ít rối hơn khi phải sửa liên tục | Người mới hiểu/sửa thuận lợi hơn |
-| **Simple design** | Tránh thiết kế lớn trước khi có phản hồi | Ranh giới thay đổi nhỏ và dễ giải thích |
-| **Small releases** | Giảm phạm vi rủi ro khi cần rollback | Kết quả từng lát cắt rõ ràng |
-| **Collective code ownership** | Người khác có thể hỗ trợ đúng năng lực | Giảm silo, vẫn cần chuẩn chất lượng |
-| **Sustainable pace** | Tránh vòng lặp quá tải → lỗi → sự cố → quá tải | Bàn giao không biến thành trực 24/7 |
+| **TDD** | Small-rule checks allow safe edits | Tests express behavior recipients can run |
+| **Continuous Integration** | Catches conflicts early when switching/merging | Versioned builds/tests create shared evidence |
+| **Pair programming** | Two people tackle hard bugs, reducing single-person dependency | Transfers knowledge during work transitions |
+| **Refactoring** | Code stays cleaner under frequent edits | Easier for newcomers to understand and modify |
+| **Simple design** | Avoids heavy design before feedback | Change boundaries stay small and explainable |
+| **Small releases** | Limits blast radius if rollback is needed | Clear outcomes per slice |
+| **Collective code ownership** | Others can step in per capacity | Reduces silos while keeping quality standards |
+| **Sustainable pace** | Prevents overload → bugs → incidents → overload loop | Handoffs do not turn into 24/7 firefighting |
 
-**XP không tự phân loại incident hoặc quyết định thứ tự Product Backlog.** Nó là phần quan trọng của lời giải khi chi phí đổi việc và chất lượng kỹ thuật đang làm luồng công việc bất ổn.
+**XP does not triage incidents or order the Product Backlog by itself.** It is a crucial part of the solution when switching costs and technical quality destabilize workflow.
 
-### 12.2. Test giúp thay đổi kế hoạch nhưng có giới hạn
+### 12.2. Tests Enable Plan Changes but Have Limits
 
-Ví dụ TDD cho một quy tắc nhỏ:
+Example TDD for a small rule:
 
 ~~~java
-// Ví dụ Java độc lập minh họa điều kiện nghiệp vụ.
-// Không thay thế kiểm tra bảo mật/DB/API thực tế.
+// Standalone Java example illustrating business conditions.
+// Does not replace real security/DB/API verification.
 enum SaveResult { CONFIRMED, FAILED, UNKNOWN }
 
 final class SaveStatus {
     static String message(SaveResult result) {
         return switch (result) {
-            case CONFIRMED -> "Đã lưu";
-            case FAILED -> "Không thể lưu";
-            case UNKNOWN -> "Chưa xác định được kết quả lưu";
+            case CONFIRMED -> "Saved";
+            case FAILED -> "Unable to save";
+            case UNKNOWN -> "Save result not yet confirmed";
         };
     }
 }
 ~~~
 
-Các kiểm tra nên bảo đảm **UNKNOWN không báo “Đã lưu”**. Tuy vậy unit tests cho hàm này **không chứng minh dữ liệu thật đã được lưu hoặc quyền truy cập API là đúng**. Cần chọn contract/integration/E2E theo rủi ro.
+Checks should ensure **UNKNOWN never reports "Saved."** Even so, unit tests for this function **do not prove real data was persisted or API permissions are right**. Choose contract/integration/E2E tests according to risk.
 
-### 12.3. Pairing không có nghĩa mọi công việc phải làm hai người
+### 12.3. Pairing Does Not Mean Every Task Requires Two People
 
-Pairing có thể đặc biệt có ích khi:
+Pairing can be especially valuable when:
 
-- Sự cố liên quan vùng code chỉ một người hiểu.
-- Cần review quyết định thiết kế có nhiều ngoại lệ.
-- Thành viên mới cần học ranh giới sản phẩm.
-- Handoff giữa các nhóm gây hiểu sai lặp lại.
+- An incident touches code only one person understands.
+- A design decision with many exceptions needs review.
+- A new member needs to learn product boundaries.
+- Cross-team handoffs cause repeated misunderstandings.
 
-Nên giới hạn thời gian, nêu mục tiêu và để lại **test/PR/decision log** sau phiên. Không kéo mọi người vào cùng cuộc gọi kéo dài để thay cho việc làm rõ công việc.
+Timebox sessions, state the goal, and leave behind **tests/PRs/decision logs**. Do not pull everyone onto long calls as a substitute for clarifying work.
 
-### 12.4. Refactoring và chất lượng phòng ngừa gián đoạn tương lai
+### 12.4. Refactoring and Quality Prevent Future Interruptions
 
-Nếu cùng một service thường tạo sự cố:
+If the same service repeatedly generates incidents:
 
-1. Khắc phục tác động hiện tại theo mức khẩn.
-2. Hậu kiểm xem nguyên nhân và cơ chế phát hiện.
-3. Đưa cải tiến chất lượng có giá trị vào backlog.
-4. Chia thành lát cắt, giữ hệ thống hoạt động.
-5. Kiểm tra sự cố tái diễn, cycle time và khả năng thay đổi.
+1. Mitigate current impact according to urgency.
+2. Run a post-incident review on root cause and detection.
+3. Add valuable quality improvements to the backlog.
+4. Slice changes while keeping the system running.
+5. Check incident recurrence, cycle time, and changeability.
 
-Chỉ làm “sửa tạm” liên tục mà không có năng lực cho **nguyên nhân gốc** có thể khiến tần suất gián đoạn mãi cao; ngược lại, đòi viết lại toàn hệ thống trước khi xử lý nguy cơ đang gây hại cũng không phù hợp.
+Only applying "quick patches" repeatedly without capacity for **root causes** keeps interruption frequency permanently high; conversely, demanding a full rewrite before addressing active harm is also inappropriate.
 
-## 13. Các cách phối hợp: tránh chọn một nhãn thay cho thiết kế
+## 13. Hybrid Approaches: Avoid Picking a Label Instead of Designing
 
-### 13.1. Scrum kết hợp thực hành Kanban
+### 13.1. Scrum Combined with Kanban Practices
 
-Một Scrum Team có thể:
+A Scrum Team can:
 
-- Giữ **Product Goal, Sprint Goal, Sprint Review và Retrospective**.
-- Dùng **board phản ánh workflow thật**, không chỉ To Do/In Progress/Done.
-- Giới hạn WIP khi thích hợp để hoàn thành PBI sớm.
-- Quan sát throughput, cycle time, work item age và blockers trong Sprint.
-- Có chính sách triage incident rõ, phản ứng theo rủi ro.
-- Dùng XP để test/integrate thường xuyên.
+- Keep **Product Goal, Sprint Goal, Sprint Review, and Retrospective**.
+- Use a **board reflecting real workflow**, not just To Do/In Progress/Done.
+- Limit WIP where helpful to finish PBIs early.
+- Monitor throughput, cycle time, work item age, and blockers within Sprints.
+- Maintain clear incident triage policies and respond by risk.
+- Use XP to test and integrate frequently.
 
-Điều này **không yêu cầu bỏ Scrum**, nhưng đội phải giữ accountabilities và commitments; không biến Sprint thành “chạy ticket liên tục nhưng cuối Sprint báo cáo cho quản lý”.
+This **does not require dropping Scrum**, yet the team must preserve accountabilities and commitments rather than turning Sprints into "run continuous tickets and report to management at Sprint end."
 
-### 13.2. Luồng Kanban cho support, nhịp Scrum cho sản phẩm: cần ranh giới rõ
+### 13.2. Kanban Flow for Support, Scrum Cadence for Product: Needs Clear Boundaries
 
-Một tổ chức có thể chọn:
+An organization may choose:
 
-- Đội sản phẩm tập trung Increment và outcome người dùng.
-- Đầu mối dịch vụ tiếp nhận, triage và xử lý support theo workflow.
-- Incident nghiêm trọng có cơ chế kéo chuyên gia sản phẩm khi thực sự cần.
-- Work items vượt quyền giải quyết được **bàn giao có bối cảnh**, không biến thành ping-pong.
+- Product team focuses on Increments and user outcomes.
+- Service desk receives, triages, and handles support along a workflow.
+- Severe incidents have a mechanism to pull product specialists when truly needed.
+- Work items exceeding tier authority are **handed off with context**, not bounced like ping-pong.
 
-Rủi ro:
+Risks:
 
-- Silo support không chia sẻ nguyên nhân hệ thống với đội sản phẩm.
-- Product Developers mất hiểu biết trực tiếp về lỗi người dùng.
-- Các PBI sửa nguyên nhân gốc không được ai ưu tiên.
-- Handoff tăng và thời gian chờ kéo dài.
+- Support silo stops sharing systemic root causes with the product team.
+- Product Developers lose direct touch with user pain points.
+- Root-cause-fix PBIs never get prioritized.
+- Handoffs increase and wait times grow.
 
-Vì vậy, nếu tách luồng hoặc năng lực, phải có **cơ chế học hỏi và trách nhiệm đầu-cuối**, không chỉ chuyển ticket sang nhóm khác.
+Therefore, if splitting streams or capacity, establish **learning loops and end-to-end accountability**, not just ticket forwarding.
 
-### 13.3. Một đội, nhiều loại service: coi chừng WIP ẩn
+### 13.3. One Team, Multiple Service Types: Watch for Hidden WIP
 
-Nhóm có thể dùng **lanes theo loại việc** với policies khác nhau, nhưng tổng năng lực của thành viên vẫn là một:
+A team can use **lanes by work type** with distinct policies, while total member capacity remains one pool:
 
-| Luồng | Chính sách minh họa | Rủi ro |
+| Lane | Illustrative Policy | Risk |
 |---|---|---|
-| Feature | PBI nhỏ, ưu tiên mục tiêu và DoD | Feature bị ngắt liên tục nếu lane khẩn không giới hạn |
-| Standard support | Triage, tự phục vụ hoặc pull theo năng lực | Ticket nhỏ chiếm hết thời gian nếu không phân tuyến |
-| Incident | Chính sách mức độ tác động, ứng cứu theo quyền | Bất kỳ yêu cầu nào cũng được gắn incident để vượt hàng |
-| Discovery | Timebox, tiêu chí học và quyết định tiếp | Nghiên cứu không có mốc kết thúc |
-| Compliance | Nguồn yêu cầu và evidence được xác nhận | Việc review thành nút cổ chai cuối dòng |
+| Feature | Small PBIs, goal-focused, DoD | Features constantly interrupted if urgent lane is uncapped |
+| Standard support | Triage, self-service, or pull by capacity | Small tickets consume all time if unrouted |
+| Incident | Severity policy, authorized response | Every request gets labeled incident to jump the queue |
+| Discovery | Timebox, learning criteria, next decision | Research has no endpoint |
+| Compliance | Verified source and evidence | Review becomes a bottleneck at the end of flow |
 
-**Năm lanes không tạo ra năm đội.** Nếu tổng WIP vượt khả năng xử lý, việc dở vẫn tăng. Cần xem **toàn flow và năng lực thực tế**.
+**Five lanes do not create five teams.** If total WIP exceeds handling capacity, unfinished work still grows. Monitor **overall flow and real capacity**.
 
-### 13.4. “Scrumban” là nhãn thực hành, không phải một chuẩn duy nhất
+### 13.4. "Scrumban" Is a Practice Label, Not a Single Standard
 
-Trong cộng đồng, nhiều cách kết hợp Scrum và Kanban được gọi là **Scrumban**, nhưng cách áp dụng khác nhau. Không nên giả định cứ có cột “Expedite” và họp hằng ngày là tuân thủ một quy trình chuẩn chung.
+In practice, many combinations of Scrum and Kanban are called **Scrumban**, yet implementations vary widely. Do not assume having an "Expedite" column and a daily meeting means following one universal standard process.
 
-Khi mô tả phương án, tốt hơn nên nói rõ:
+When describing an approach, clearly specify:
 
-- Có/không có Sprint và Sprint Goal?
-- Ai chịu trách nhiệm **thứ tự công việc**?
-- WIP được giới hạn thế nào?
-- Ai triage sự cố và ưu tiên thay đổi?
-- Công việc Done nghĩa là gì?
-- Nhịp kiểm tra outcome và điều chỉnh workflow ra sao?
+- Are there Sprints and a Sprint Goal?
+- Who is accountable for **work ordering**?
+- How is WIP limited?
+- Who triages incidents and orders changes?
+- What does Done mean?
+- What is the cadence for checking outcomes and adjusting workflow?
 
-**Tên phương pháp không thay thế thiết kế operating policies.**
+**A method name never replaces designing operating policies.**
 
-### 13.5. Khi nào phải thay đổi cấu trúc tổ chức thay vì bảng?
+### 13.5. When Must Organizational Structure Change Rather Than the Board?
 
-Nếu tất cả việc đi qua một chuyên gia hiếm, một môi trường tích hợp duy nhất hoặc một nhóm phê duyệt không đủ năng lực, đổi từ Sprint board sang Kanban board không làm nút cổ chai biến mất.
+If all work passes through one scarce specialist, one shared integration environment, or one understaffed approval group, switching from a Sprint board to a Kanban board will not make the bottleneck disappear.
 
-Cần cân nhắc:
+Consider:
 
-- Xây năng lực review/pairing và giảm kiến thức chỉ một người.
-- Thỏa thuận SLA/phản hồi và hợp đồng bàn giao với nhóm phụ thuộc.
-- Tự động hóa kiểm tra thường lặp và giảm test flaky.
-- Đàm phán quyền truy cập và môi trường theo chính sách.
-- Điều chỉnh phạm vi Product Goal, năng lực hoặc trách nhiệm dịch vụ.
+- Building review/pairing capability and reducing single-person knowledge.
+- Agreeing on response SLAs and handoff contracts with dependent teams.
+- Automating repetitive checks and fixing flaky tests.
+- Negotiating environment and access permissions per policy.
+- Adjusting Product Goal scope, capacity, or service responsibilities.
 
-Scrum Master có thể hỗ trợ tháo gỡ trở ngại tổ chức trong Scrum; những quyết định nguồn lực/chính sách vẫn cần **người có thẩm quyền**.
+The Scrum Master can help remove organizational impediments in Scrum; resource and policy decisions still require **authorized decision-makers**.
 
-## 14. Phân bổ năng lực khi nhu cầu không dự báo chắc chắn
+## 14. Capacity Allocation When Demand Cannot Be Forecast with Certainty
 
-### 14.1. Capacity khác throughput và khác commitment
+### 14.1. Capacity Differs from Throughput and from Commitment
 
-- **Capacity:** năng lực thời gian/con người thực tế có thể dành cho công việc trong một kỳ, sau nghỉ, hỗ trợ và ràng buộc.
-- **Throughput:** số work items được hoàn thành trong một khoảng theo workflow đã định.
-- **Forecast:** dự báo về lượng việc có thể hoàn thành hoặc thời gian, với mức bất định.
-- **Commitment trong Scrum:** Product Goal, Sprint Goal và DoD gắn artifacts; **không đồng nghĩa cam kết cố định mọi ticket được ước lượng**.
+- **Capacity:** actual time/people capacity available for work in a period after leave, support, and constraints.
+- **Throughput:** number of work items completed in a period along a defined workflow.
+- **Forecast:** prediction of how much work can finish or when, with uncertainty.
+- **Commitment in Scrum:** Product Goal, Sprint Goal, and DoD tied to artifacts; **not synonymous with a rigid promise on every estimated ticket**.
 
-Không dùng một con số velocity hoặc story points như **số giờ tuyệt đối**. Các đội có cách phân loại và kích thước việc khác nhau.
+Do not treat velocity or story points as **absolute hours**. Teams differ in work classification and sizing.
 
-### 14.2. Ví dụ tính năng lực với dữ liệu giả định
+### 14.2. Capacity Calculation Example with Hypothetical Data
 
-Giả sử trong hai tuần, cả đội có **240 giờ công việc có thể phân bổ** sau khi trừ nghỉ và nghĩa vụ cố định. Quan sát bốn giai đoạn gần nhất:
+Suppose over two weeks a team has **240 allocatable working hours** after subtracting leave and fixed obligations. Observing four recent cycles:
 
-| Giai đoạn | Nỗ lực ứng cứu/hỗ trợ trực tiếp | Tỷ lệ trên 240 giờ giả định |
+| Cycle | Direct Reactive/Support Effort | Share of Hypothetical 240 Hours |
 |---|---:|---:|
-| A | 18 giờ | 7,5% |
-| B | 42 giờ | 17,5% |
-| C | 28 giờ | ≈ 11,7% |
-| D | 64 giờ | ≈ 26,7% |
+| A | 18 hours | 7.5% |
+| B | 42 hours | 17.5% |
+| C | 28 hours | ≈ 11.7% |
+| D | 64 hours | ≈ 26.7% |
 
-Trung bình công sức phát sinh trực tiếp:
+Mean direct reactive effort:
 
 \[
-\frac{18+42+28+64}{4} = 38\text{ giờ/chu kỳ}.
+\frac{18+42+28+64}{4} = 38\text{ hours/cycle}.
 \]
 
-Nếu giả sử năng lực danh nghĩa tương đương và mọi số liệu hợp lệ, 38/240 ≈ **15,8%**. Nhưng giai đoạn D cần tới 64 giờ, nên **lập kế hoạch tất cả 202 giờ còn lại như một cam kết chắc chắn** có thể là ảo tưởng.
+Assuming equivalent nominal capacity and valid data, 38/240 ≈ **15.8%**. Yet cycle D required 64 hours, so **planning all remaining 202 hours as a guaranteed commitment** would be illusory.
 
-Con số 38 giờ chỉ là **thông tin lịch sử, không phải định mức buffer đúng cho tương lai**. Cần xem tính mùa vụ, chính sách ứng cứu, ảnh hưởng chuyển ngữ cảnh và chất lượng.
+The 38-hour figure is only **historical information, not the "right" buffer quota for the future**. Account for seasonality, response policies, context-switching drag, and quality.
 
-### 14.3. Cách lập phương án thay vì một con số chắc chắn
+### 14.3. Planning with Scenarios Instead of a Single Certain Number
 
-Có thể dựng ba tình huống:
+Three scenarios can be modeled:
 
-| Tình huống | Nhu cầu phát sinh giả định | Phương án đối với kế hoạch |
+| Scenario | Hypothetical Unplanned Demand | Plan Approach |
 |---|---|---|
-| **Nhẹ** | Ít sự cố, support nằm trong tuyến riêng | Tiếp tục PBI theo thứ tự, giữ DoD |
-| **Thường gặp** | Gần mức lịch sử hợp lý | Sprint Goal/flow capacity có dự phòng và WIP vừa phải |
-| **Nặng** | Incident lớn tiêu nhiều năng lực | Triage, ứng cứu, điều chỉnh phạm vi và minh bạch dự báo |
+| **Light** | Few incidents; support contained in its own tier | Continue ordered PBIs, keep DoD |
+| **Typical** | Near reasonable historical range | Sprint Goal / flow capacity with reserve and moderate WIP |
+| **Heavy** | Major incidents consume large capacity | Triage, respond, adjust scope, and communicate forecast transparently |
 
-Đừng hiểu “dự phòng” là **thời gian không có giá trị**. Khi không xuất hiện incident, đội có thể kéo việc đã ưu tiên, test, cải tiến môi trường hoặc discovery phù hợp.
+Do not view "reserve" as **idle wasted time**. When no incident occurs, the team pulls prioritized work, tests, environment improvements, or appropriate discovery.
 
-### 14.4. Cơ chế xoay vòng hỗ trợ
+### 14.4. Support Rotation Mechanism
 
-Một số đội thử **support rotation**:
+Some teams trial a **support rotation**:
 
-- Một người hoặc nhóm nhỏ nhận support thường lệ theo lịch.
-- Có tiêu chí rõ để kéo thêm chuyên gia khi rủi ro vượt khả năng.
-- Người đang trực chọn những việc có **khả năng dừng/bàn giao** phù hợp.
-- Có tài liệu/runbook và quyền kiểm tra đủ.
-- Trách nhiệm on-call ngoài giờ được thiết lập theo quy định riêng, không tự động áp cho cả đội.
-- Hậu kiểm sự cố chuyển thành backlog giảm rủi ro.
+- One person or small group handles routine support on schedule.
+- Clear criteria exist to pull extra specialists when risk exceeds capacity.
+- The on-rotation person picks work with appropriate **pause/handoff capability**.
+- Sufficient runbooks/docs and verification permissions exist.
+- After-hours on-call duties are governed by separate policy, not imposed automatically on the whole team.
+- Post-incident reviews turn into risk-reduction backlog items.
 
-Thử nghiệm này có thể giúp bảo vệ thời gian tập trung, nhưng cũng có rủi ro **chuyên gia trực bị cô lập hoặc không đủ năng lực ứng cứu**. Cần theo dõi tải và chất lượng.
+This experiment can protect focus time, yet carries the risk of **isolating the rotation person or lacking response skill**. Monitor load and quality.
 
-### 14.5. Không tự tạo “lịch sử đẹp” bằng loại bỏ sự cố khỏi dữ liệu
+### 14.5. Do Not Create "Pretty History" by Stripping Incidents from Data
 
-Nếu chỉ đo feature throughput và loại tất cả giờ incident, đội có thể dự báo quá lạc quan. Ngược lại, nếu gộp ticket support nhỏ với PBI phức tạp vào một số throughput, cũng khó dự báo feature.
+If you only measure feature throughput and strip out all incident hours, forecasts turn overly optimistic. Conversely, mixing tiny support tickets with complex PBIs into one throughput count makes forecasting features hard.
 
-Nên công bố **loại việc, điểm bắt đầu/kết thúc, mức tương đồng và ngoại lệ**; dùng số liệu để học, không để ép năng suất cá nhân.
+Publish **work types, start/finish points, homogeneity, and exclusions**; use metrics to learn, not to pressure individual productivity.
 
-## 15. Chính sách phân loại khẩn và thứ tự dịch vụ
+## 15. Urgent Classification Policies and Service Ordering
 
-### 15.1. “Ưu tiên cao” khác “phải chen ngang ngay”
+### 15.1. "High Priority" Differs from "Must Cut In Now"
 
-Một Product Backlog Item quan trọng cho Product Goal có thể **ưu tiên cao nhưng không cần dừng công việc đang thực hiện trong giờ này**. Một incident ít xảy ra có thể cần hành động ngay vì đang gây mất dữ liệu.
+A Product Backlog Item vital to the Product Goal may be **high priority without needing to halt active work this hour**. A rare incident may require immediate action because it is actively losing data.
 
-Trước khi chen ngang, hỏi:
+Before cutting in, ask:
 
-- Người dùng/hoạt động nào đang bị ảnh hưởng, có bằng chứng nào?
-- Nếu chờ nhịp ưu tiên kế tiếp, hậu quả có thể xảy ra?
-- Có biện pháp **giảm tác động** mà không phải kéo toàn đội không?
-- Ai có thẩm quyền xác nhận mức độ sự cố hoặc nghĩa vụ?
-- Hành động hiện tại làm dở những PBI nào và tác động Sprint Goal?
-- Có yêu cầu giữ chất lượng, bảo mật, dữ liệu hay thông báo khẩn nào?
+- Which users/operations are impacted, with what evidence?
+- If it waits until the next ordering cadence, what harm could occur?
+- Is there a **mitigation** that avoids pulling the whole team?
+- Who holds authority to confirm incident severity or obligation?
+- Which in-progress PBIs are interrupted and what is the impact on the Sprint Goal?
+- Are there quality, security, data, or urgent notification rules?
 
-**Cao về giá trị** và **khẩn về thời gian** là hai chiều khác nhau. Đừng dùng chữ “khẩn” để vượt Product Owner hoặc chính sách workflow.
+**High value** and **time urgency** are two separate dimensions. Never use the word "urgent" to bypass the Product Owner or workflow policy.
 
-### 15.2. Các lớp dịch vụ thường được thảo luận trong Kanban
+### 15.2. Service Classes Commonly Discussed in Kanban
 
-Trong thực hành cộng đồng Kanban, đôi khi dùng các **classes of service** như:
+In Kanban community practice, **classes of service** are sometimes used, such as:
 
-| Lớp minh họa | Khi phù hợp | Chính sách cần thiết |
+| Illustrative Class | When Appropriate | Necessary Policy |
 |---|---|---|
-| **Expedite** | Có tác hại đáng kể khi chờ và cần xử lý sớm hơn luồng thường | Ai được gắn nhãn, điều kiện vào/ra, giới hạn năng lực và hậu kiểm |
-| **Fixed Date** | Có ngày ràng buộc được xác nhận | Xác minh ngày, việc cần đạt, tiến độ, rủi ro trễ |
-| **Standard** | Việc thông thường theo giá trị/rủi ro | Pull theo thứ tự và WIP |
-| **Intangible** | Việc giảm nợ kỹ thuật hoặc rủi ro dài hạn dễ bị trì hoãn | Chính sách dành năng lực dựa trên tác động, không để quên mãi |
+| **Expedite** | Significant cost of delay; must be handled ahead of standard flow | Who can tag, entry/exit criteria, capacity cap, post-review |
+| **Fixed Date** | Confirmed binding date | Verify date, required deliverable, progress, delay risk |
+| **Standard** | Regular work ordered by value/risk | Pull by order and WIP |
+| **Intangible** | Tech-debt or long-term risk reduction prone to postponement | Capacity allocation policy based on impact so it is not forgotten |
 
-**Đây không phải bộ bốn lớp bắt buộc của Kanban Guide.** Nhóm có thể thiết kế lớp khác hoặc không dùng nhãn này; điều quan trọng là **chính sách rõ, được kiểm tra và điều chỉnh**.
+**These four classes are not mandatory in the Kanban Guide.** Teams can design different classes or skip labels; what matters is **explicit, inspected, and adapted policies**.
 
-### 15.3. Hạn chế lạm dụng expedite
+### 15.3. Curb Abuse of Expedite
 
-Nếu mọi ticket được gắn **Expedite**, nhãn mất ý nghĩa và các hạng mục quan trọng khác bị dừng vô hạn.
+If every ticket gets tagged **Expedite**, the label loses meaning and other important items stall indefinitely.
 
-Một chính sách minh họa:
+An illustrative policy:
 
-1. Chỉ gắn Expedite khi có **tiêu chí tác động và thời gian** được xác minh.
-2. Có **người có thẩm quyền phân loại/triage** được nêu rõ.
-3. Hiển thị work items bị tạm ngưng và chi phí cơ hội.
-4. Đội không hạ **Definition of Done, các quality gates hay kiểm soát bắt buộc**.
-5. Hậu kiểm khi sự cố kết thúc; tìm cách giảm nguyên nhân tái diễn.
-6. Xem lượng việc expedite và tác động lên các luồng khác trong review.
+1. Tag Expedite only when **impact and time criteria** are verified.
+2. Specify **authorized triage role(s)**.
+3. Make paused work items and opportunity cost visible.
+4. Never lower **Definition of Done, quality gates, or mandatory controls**.
+5. Conduct a post-incident review after resolution; address root causes of recurrence.
+6. Review expedite volume and impact on other streams during reviews.
 
-Không nên đặt “mỗi Sprint chỉ được đúng một incident thật” nếu thực tế có sự cố nghiêm trọng hơn. Có thể **giới hạn WIP luồng khẩn theo năng lực**, nhưng sự cố nhiều hơn khả năng ứng cứu cần **escalation và biện pháp tổ chức**, không phải bỏ qua tác hại.
+Do not set a rigid cap like "only one real incident per Sprint" if a worse outage occurs. You may **limit expedite WIP by capacity**, while incidents exceeding response capacity require **escalation and organizational action**, not ignoring harm.
 
-### 15.4. Phân biệt incident và yêu cầu sản phẩm
+### 15.4. Distinguishing Incidents from Product Requests
 
-Ví dụ:
+Examples:
 
-| Phát sinh | Triage hợp lý | Điều cần nhớ |
+| Arrival | Reasonable Triage | Remember |
 |---|---|---|
-| Người học mất tiến độ đã xác minh và còn xảy ra | Incident theo chính sách; bảo vệ người dùng và khắc phục | Không chờ thống kê hoàn hảo mới giảm tác hại |
-| Một người đề nghị thêm gamification | Ý tưởng sản phẩm, phân tích nhu cầu trước khi ưu tiên | Yêu cầu của một người không tự thành việc khẩn |
-| Đối tác SSO báo sẽ đổi API theo lịch đã xác nhận | Công việc phụ thuộc/fixed-date nếu phù hợp hợp đồng | Chuẩn bị sớm, theo dõi hợp đồng và kiểm chứng |
-| Một test flaky gây merge bị chặn thường xuyên | Vấn đề chất lượng kỹ thuật | Có thể ưu tiên cải tiến để giảm gián đoạn lặp |
-| Yêu cầu chứng minh quyền truy cập với hạn thật | Ràng buộc đã xác nhận, cần kiểm soát/evidence | Không chấm điểm như tính năng trang trí |
-| Khách hàng muốn “sửa trước 15:00” nhưng không nêu tác động | Cần làm rõ và thương lượng | Hạn mong muốn không tự là nghĩa vụ bắt buộc |
+| Learners have verified, ongoing progress loss | Incident per policy; protect users and remediate | Do not wait for perfect statistics before stopping harm |
+| Someone suggests adding gamification | Product idea; assess demand before prioritizing | One person's request does not automatically become urgent |
+| SSO partner announces a confirmed scheduled API change | Dependency / fixed-date work if contractually aligned | Prepare early, track contract, and verify |
+| A flaky test repeatedly blocks merges | Engineering quality issue | Can prioritize fixing to stop recurring disruptions |
+| Requirement to prove access control with a real deadline | Confirmed constraint needing controls/evidence | Do not score it like a cosmetic feature |
+| Customer wants it "fixed by 15:00" without stating impact | Clarify and negotiate | A wished-for deadline is not automatically a binding obligation |
 
-### 15.5. Không để chính sách triage tách khỏi Product Goal
+### 15.5. Keep Triage Policies Connected to the Product Goal
 
-Sau khi xử lý incident, đội cần hỏi:
+After resolving an incident, ask:
 
-> “Điều kiện nào khiến sự cố lặp lại? Việc sửa nguyên nhân có nên được đưa lên trước các feature mới để bảo vệ Product Goal không?”
+> "What conditions allowed this incident to recur? Should fixing the root cause be prioritized ahead of new features to protect the Product Goal?"
 
-Nếu chỉ xử lý ticket từng lần, nhóm có thể dùng hết năng lực cho những sự cố có thể phòng ngừa. **Dữ liệu incident là đầu vào quản lý Product Backlog**, không chỉ báo cáo vận hành.
+If you only close tickets one by one, the team can burn all capacity on preventable outages. **Incident data is an input to Product Backlog management**, not merely an operations report.
 
-## 16. Giảm chi phí bàn giao giữa vai trò, nhóm và đối tác
+## 16. Reducing Handoff Costs Across Roles, Teams, and Partners
 
-### 16.1. Bốn mẫu bàn giao thường gặp
+### 16.1. Four Common Handoff Patterns
 
-| Mẫu | Bối cảnh | Rủi ro | Điều chỉnh |
+| Pattern | Context | Risk | Adjustment |
 |---|---|---|---|
-| **Developer → Reviewer** | PR cần kiểm tra | PR lớn/thiếu test, review đợi qua múi giờ | PR nhỏ, mô tả why/risk, kiểm tra đủ trước review |
-| **Product → Developers** | Làm rõ yêu cầu nghiệp vụ | Giả định chưa được chốt, ví dụ thiếu | Acceptance examples, Product Goal, câu hỏi mở |
-| **Support → Engineering** | Ticket người dùng vượt khả năng hỗ trợ | Thiếu bước tái hiện, không có tác động/phiên bản | Mẫu triage, log an toàn, ảnh hưởng, mức khẩn |
-| **Team → Đối tác/chuyên gia** | API contract hoặc phê duyệt | Không rõ người quyết định, thời gian chờ và nguồn hợp đồng | Handoff có scope, evidence, mốc, escalation |
+| **Developer → Reviewer** | PR needs inspection | Huge PR/missing tests, reviews stall across time zones | Small PRs, describe why/risk, complete checks before review |
+| **Product → Developers** | Clarifying business rules | Unresolved assumptions, missing examples | Acceptance examples, Product Goal, open questions |
+| **Support → Engineering** | User ticket exceeds tier-1 capability | Missing repro steps, impact, or version | Triage template, safe logs, impact, urgency |
+| **Team → Partner/specialist** | API contract or approval | Unclear decision-maker, wait time, and contract source | Handoff with scope, evidence, milestones, escalation |
 
-**Không phải mọi bàn giao đều tránh được**. Vấn đề là làm sao **thông tin và khả năng hành động** không thất lạc ở điểm chuyển.
+**Not all handoffs can be eliminated.** The challenge is ensuring **information and ability to act** are not lost at transfer points.
 
-### 16.2. Mẫu handoff cho công việc bị chặn
+### 16.2. Handoff Template for Blocked Work
 
 ~~~text
 PBI / INCIDENT:
-Mục tiêu sản phẩm hoặc dịch vụ:
-Loại công việc / mức tác động:
-Kết quả cần xác nhận từ bên nhận:
-Phạm vi và điều ngoài phạm vi:
-Trạng thái thật / phần đã làm:
-Điều đã được kiểm chứng (link test, build, log được phép):
-Điều chưa biết hoặc giả định:
-Blocker và thời điểm bắt đầu chờ:
-Tác động khi chờ:
-Đầu mối và thẩm quyền quyết định:
-Thời điểm mong muốn phản hồi, có múi giờ / lý do:
-Phương án có thể làm an toàn trong khi chờ:
-Điều kiện kết thúc / DoD:
+Product or service goal:
+Work type / impact level:
+Outcome/confirmation needed from recipient:
+In scope and out of scope:
+True state / work completed so far:
+What is verified (links to permitted tests, builds, logs):
+Unknowns or assumptions:
+Blocker and timestamp when waiting began:
+Impact of waiting:
+Contact and decision authority:
+Target response time with time zone / rationale:
+Safe parallel work possible while waiting:
+Finish conditions / DoD:
 ~~~
 
-Mẫu có thể đặt trong ticket hoặc PR; **không cần sinh thêm file chỉ để chứng minh có handoff**.
+The template can live inside the ticket or PR; **do not generate extra files just to prove a handoff occurred**.
 
-### 16.3. Vận hành tuyến đầu và chuyển cấp
+### 16.3. Frontline Tiers and Escalation
 
-Một đội có thể thiết kế **cấp tiếp nhận**:
+A team can design **intake tiers**:
 
-- Những câu hỏi đã có hướng dẫn có thể được hỗ trợ viên xử lý mà không kéo Developers.
-- Ticket khó được chuyển kèm **ngữ cảnh và bằng chứng**, không chỉ “khách báo lỗi”.
-- Incidents theo mức tác động được đưa tới đầu mối ứng cứu đúng.
-- Các trường hợp lặp lại dẫn tới **cải tiến tài liệu, công cụ tự phục vụ hoặc sản phẩm**, không chỉ tăng nhân lực tiếp nhận.
+- Documented questions can be resolved by support staff without pulling Developers.
+- Complex tickets escalate with **context and evidence**, not just "customer reported a bug."
+- Incidents route by impact level to the right responders.
+- Recurring issues trigger **documentation, self-service tooling, or product fixes**, not just hiring more support staff.
 
-Tách tuyến tiếp nhận không có nghĩa **ngăn Developers tiếp xúc phản hồi người dùng**; cần vẫn có đường học hỏi từ hỗ trợ tới Product Backlog và Sprint Review/flow review.
+Separating frontline intake must not **cut Developers off from user feedback**; maintain learning paths from support into the Product Backlog and Sprint Review / flow reviews.
 
-### 16.4. Bàn giao theo múi giờ
+### 16.4. Handoffs Across Time Zones
 
-Trong nhóm phân tán:
+In distributed teams:
 
-- Ghi **ngày/giờ/múi giờ cụ thể**, không chỉ “chiều mai”.
-- Phân biệt phản hồi bình thường với cơ chế on-call đã được phân công.
-- Ghi **phần chưa chạy kiểm tra** rõ hơn “xong rồi”.
-- Không coi người vắng cuộc họp là đã đồng ý.
-- Có nguồn hợp đồng/spec/decision log hiện hành.
-- Luân phiên lịch trao đổi đồng bộ khi các vùng phải chia sẻ gánh nặng.
+- Specify **explicit date/time/time zone**, never just "tomorrow afternoon."
+- Distinguish normal response times from formal on-call duties.
+- State **untested parts** explicitly rather than saying "done."
+- Do not treat meeting absentees as having agreed.
+- Keep current contracts/specs/decision logs in one accessible source.
+- Rotate synchronous meeting schedules when regions share the burden.
 
-Không nên áp dụng **follow-the-sun** máy móc cho nghiên cứu sâu chưa rõ vấn đề, vì chuyển qua nhiều người có thể tốn nhiều thời gian khôi phục ngữ cảnh hơn thời gian tiết kiệm.
+Avoid applying **follow-the-sun** mechanically to deep, poorly understood investigations, because passing across multiple people can consume more time rebuilding context than it saves.
 
-### 16.5. Giao tiếp đồng bộ và bất đồng bộ theo mức mơ hồ
+### 16.5. Synchronous vs. Asynchronous Communication by Ambiguity
 
-| Tình huống | Hình thức gợi ý |
+| Situation | Suggested Mode |
 |---|---|
-| Review PR nhỏ đã có test/rủi ro rõ | Async trong PR |
-| Chốt quy tắc API có ba ngoại lệ chưa hiểu thống nhất | Sync ngắn có chuẩn bị, sau đó ghi quyết định |
-| Yêu cầu đối tác xác nhận trường hợp OAuth/SSO | Async có ví dụ và mốc phản hồi; sync khi tranh luận kéo dài |
-| Sự cố đang gây hại nghiêm trọng | Incident coordination theo chính sách |
-| Cập nhật trạng thái routine | Board/ticket, không cần họp status riêng |
-| Thảo luận why một lỗi chỉ tái hiện trên máy một người | Pairing/debug đồng bộ nếu có ích |
+| Reviewing a small PR with clear tests and risks | Async in PR |
+| Finalizing an API rule with three poorly understood exceptions | Brief prepared sync call, then log decision |
+| Asking partner to confirm an OAuth/SSO case | Async with examples and response milestone; sync if back-and-forth drags |
+| Active high-harm outage | Incident coordination per policy |
+| Routine status updates | Board/ticket; no separate status meeting needed |
+| Debugging why a bug reproduces on only one machine | Synchronous pairing/debugging if helpful |
 
-**Async-first không đồng nghĩa không bao giờ họp**. Đồng bộ có giá trị khi giảm nhiều lượt hiểu sai; bất đồng bộ có giá trị khi vấn đề đã đủ rõ và cần bảo vệ thời gian tập trung.
+**Async-first does not mean never meeting.** Sync adds value when preventing multiple rounds of misunderstanding; async adds value when the topic is clear and focus time should be protected.
 
-### 16.6. Quyền truy cập và kiểm soát cũng quyết định khả năng bàn giao
+### 16.6. Access Permissions and Controls Also Determine Handoff Capability
 
-Một ticket có tài liệu đầy đủ vẫn không thể tiếp tục nếu người nhận:
+A fully documented ticket still cannot advance if the recipient:
 
-- Không có quyền chạy integration tests.
-- Không được xem log theo chính sách.
-- Không có môi trường an toàn để tái hiện.
-- Cần approval bảo mật/tuân thủ từ người có thẩm quyền khác.
+- Lacks permission to run integration tests.
+- Is not permitted by policy to view logs.
+- Has no safe environment to reproduce the issue.
+- Needs security/compliance approval from another authority.
 
-Không nên “giải quyết” bằng cách gửi credentials hoặc dữ liệu người học qua kênh cá nhân. Phải **xử lý quyền và phụ thuộc hợp lệ**, minh bạch thời gian chờ trong workflow.
+Never "solve" this by sending credentials or learner data over private chat. **Resolve permissions and dependencies legitimately**, making wait times visible in the workflow.
 
-### 16.7. Khi nào không nên bàn giao?
+### 16.7. When Should You Not Hand Off?
 
-Một số việc có **chi phí chia bối cảnh quá cao**:
+Some tasks carry **too high a context-splitting cost**:
 
-- Điều tra race condition chưa có bước tái hiện rõ.
-- Thiết kế kiến trúc đang có nhiều đánh đổi chưa thống nhất.
-- Một sự cố nghiêm trọng cần người điều phối duy trì mạch quyết định.
-- Phân tích nghiệp vụ nhiều ngoại lệ chưa có nguồn tham chiếu.
+- Investigating a race condition without clear reproduction steps.
+- Architectural design with unsettled trade-offs.
+- A major incident needing one coordinator to maintain decision continuity.
+- Complex business analysis with many exceptions and no reference source yet.
 
-Có thể để người đang hiểu sâu **tiếp tục sở hữu mạch điều tra**, đồng thời ghép cặp để chia sẻ tri thức, cập nhật log và từng bước làm việc **bàn giao được trong tương lai**. Không nên dùng một mệnh lệnh “phải chuyển việc mỗi ngày” để tạo flow đẹp trên board.
+Keep the person who deeply understands it **owning the investigation thread**, while pairing to spread knowledge, updating logs, and gradually making the work **handoff-ready in the future**. Never enforce a "must hand off work every day" mandate just to make the board look busy.
 
-## 17. Case study: đội học trực tuyến có Sprint liên tục bị gián đoạn
+## 17. Case Study: An Online Learning Team with Repeatedly Disrupted Sprints
 
-### 17.1. Bối cảnh và mục tiêu
+### 17.1. Context and Goal
 
-Scrum Team phụ trách nền tảng học có **Product Goal**:
+A Scrum Team owning the learning platform has a **Product Goal**:
 
-> “Người học mới có thể bắt đầu, lưu và tiếp tục bài đầu đáng tin, tăng khả năng hoàn thành học tập trong bảy ngày.”
+> "New learners can reliably start, save, and resume their first lesson, increasing seven-day learning completion."
 
-Đội gồm Product Owner, Scrum Master và Developers có chuyên môn UI, backend, kiểm thử/vận hành. Nhu cầu thực tế gồm ba dòng:
+The team includes a Product Owner, Scrum Master, and Developers across UI, backend, and testing/ops. Real demand consists of three streams:
 
-1. **Feature delivery:** cải thiện lưu tiến độ, thiết kế trải nghiệm tiếp tục bài và đo completion.
-2. **Reactive work:** lỗi sản xuất, câu hỏi hỗ trợ, CI bị chặn và thay đổi cấu hình cần xử lý.
-3. **External work:** tích hợp SSO với đối tác, cần phê duyệt hợp đồng API và quyền truy cập môi trường thử.
+1. **Feature delivery:** improving progress saving, designing resume-lesson experience, and measuring completion.
+2. **Reactive work:** production bugs, support questions, blocked CI, and configuration changes.
+3. **External work:** partner SSO integration requiring API contract approval and staging permissions.
 
-Trước đây đội sử dụng Sprint hai tuần; mỗi lần có incident, nhiều người phải dừng feature. Một số PBI chuyển sang Sprint sau vì còn chờ review và tích hợp.
+Previously the team ran two-week Sprints; each incident forced multiple people off features. Several PBIs carried over to the next Sprint waiting on review and integration.
 
-### 17.2. Dữ liệu ban đầu: bốn chu kỳ minh họa
+### 17.2. Initial Data: Four Illustrative Cycles
 
-**Tất cả dữ liệu trong case study là giả định để thực hành.** “Chu kỳ” ở đây tương đương một khoảng hai tuần; các PBI được đếm theo cùng định nghĩa minh họa.
+**All numbers in this case study are hypothetical for practice.** Here a "cycle" corresponds to a two-week interval; PBIs are counted under the same illustrative definition.
 
-| Chỉ báo | Chu kỳ 1 | Chu kỳ 2 | Chu kỳ 3 | Chu kỳ 4 |
+| Indicator | Cycle 1 | Cycle 2 | Cycle 3 | Cycle 4 |
 |---|---:|---:|---:|---:|
-| Năng lực có thể phân bổ của đội | 240 giờ | 240 giờ | 240 giờ | 240 giờ |
-| Nỗ lực reactive/support trực tiếp | 18 giờ | 42 giờ | 28 giờ | 64 giờ |
-| Incidents cần điều tra kéo Developers khỏi feature | 0 | 2 | 1 | 3 |
-| Feature PBI bắt đầu | 8 | 9 | 7 | 10 |
-| Feature PBI đạt DoD | 6 | 6 | 6 | 4 |
-| Feature PBI còn mở cuối chu kỳ | 2 | 3 | 1 | 6 |
-| PBI bị chặn bởi đối tác/CI lâu hơn hai ngày | 1 | 2 | 2 | 4 |
-| Sprint Goal đạt theo đánh giá của team | Có | Có, đổi phạm vi | Có | Không |
+| Allocatable team capacity | 240 hours | 240 hours | 240 hours | 240 hours |
+| Direct reactive/support effort | 18 hours | 42 hours | 28 hours | 64 hours |
+| Incidents pulling Developers off features | 0 | 2 | 1 | 3 |
+| Feature PBIs started | 8 | 9 | 7 | 10 |
+| Feature PBIs meeting DoD | 6 | 6 | 6 | 4 |
+| Feature PBIs still open at cycle end | 2 | 3 | 1 | 6 |
+| PBIs blocked by partner/CI > 2 days | 1 | 2 | 2 | 4 |
+| Sprint Goal met per team assessment | Yes | Yes, scope adjusted | Yes | No |
 
-**Không suy ra từ bảng:**
+**Do not infer from the table that:**
 
-- Ba incident trong chu kỳ 4 là nguyên nhân duy nhất của Sprint Goal không đạt.
-- Nỗ lực reactive bằng tất cả chi phí gián đoạn; chưa đo đủ chuyển ngữ cảnh và hàng chờ.
-- Feature PBI có cùng kích thước, rủi ro hay độ phức tạp.
-- Số Done giảm luôn có nghĩa Developers làm việc kém.
-- Việc giữ Scrum chắc chắn không phù hợp chỉ sau bốn chu kỳ.
+- The three incidents in cycle 4 were the sole cause of missing the Sprint Goal.
+- Reactive effort equals total disruption cost; context switching and queues are not fully captured.
+- Feature PBIs have identical size, risk, or complexity.
+- Lower Done count always means Developers worked poorly.
+- Keeping Scrum is definitely wrong after just four cycles.
 
-### 17.3. Phân tích tần suất và tải gián đoạn
+### 17.3. Analyzing Interruption Frequency and Load
 
-Nhu cầu reactive không đều: 18, 42, 28, 64 giờ trong các chu kỳ; trung bình **38 giờ** trên năng lực giả định **240 giờ**, tức khoảng **15,8%** năng lực trực tiếp.
+Reactive demand varies: 18, 42, 28, 64 hours across cycles; average **38 hours** out of a hypothetical **240 hours**, or about **15.8%** of direct capacity.
 
-Nhưng mức tối đa quan sát là **64/240 ≈ 26,7%**, chưa kể thời gian quay lại feature, kiểm tra hồi quy và chờ quyền hỗ trợ.
+However, the observed peak is **64/240 ≈ 26.7%**, excluding time to return to features, regression checks, and waiting on support permissions.
 
-Đội nhận ra:
+The team noticed:
 
-- Một số support requests **có thể giải quyết ở tuyến đầu**.
-- Một số incidents thật sự đòi hỏi cả UI/API cùng điều tra, không thể chờ Sprint sau.
-- Vài việc được gọi “urgent” thực chất chỉ là yêu cầu tính năng mong muốn.
-- Một lỗi CI lặp lại do dữ liệu test chung thường khiến Developers đổi việc giữa chừng.
+- Some support requests **could be resolved at tier 1**.
+- Some real incidents require UI and API together and cannot wait until next Sprint.
+- Several "urgent" items were actually desired feature requests.
+- A recurring CI failure caused by shared test data frequently forced Developers to switch tasks mid-stream.
 
-**Giả thuyết ban đầu:** nếu triage có chính sách và giảm lỗi kiểm thử lặp, đội có thể bảo vệ Sprint Goal tốt hơn **mà chưa cần bỏ nhịp Scrum**.
+**Initial hypothesis:** with policy-based triage and fewer recurring test failures, the team can better protect the Sprint Goal **without yet abandoning the Scrum cadence**.
 
-### 17.4. Phân loại và tác động theo từng luồng
+### 17.4. Classification and Impact by Stream
 
-| Nhóm nhu cầu | Nguồn | Mức dự báo | Tính khẩn | Bàn giao | Rủi ro chính |
+| Demand Group | Source | Predictability | Urgency | Handoff | Main Risk |
 |---|---|---|---|---|---|
-| Luồng lưu tiến độ mới | Product Goal, phản hồi người học | Trung bình; có thể chia PBI | Thường không khẩn tức thì | Trung bình nếu có API contract/AC | Giá trị, DoD, regression |
-| Lỗi mất tiến độ đã xác minh | Production incident | Thấp; đột xuất | Cao theo tác động | Thấp ở giai đoạn điều tra đầu | Mất dữ liệu, người dùng bị hại |
-| Yêu cầu đổi màu/nút | Stakeholder feedback | Thường có thể chờ | Thấp nếu không có nghĩa vụ đặc biệt | Cao | Lãng phí nếu chen ngang |
-| Cấp cấu hình SSO định kỳ | Đối tác/vận hành | Tương đối có lịch | Theo hạn thật | Cao sau khi chuẩn hóa | Quyền và thay đổi cấu hình |
-| Hợp đồng API SSO thay đột ngột | Đối tác | Thấp | Tùy ảnh hưởng/hợp đồng | Thấp nếu quyết định chưa rõ | Service break, chờ phê duyệt |
-| Sửa test flaky tích hợp | Nội bộ | Có thể lên kế hoạch cải tiến | Có thể khẩn nếu mainline chặn | Trung bình | Bằng chứng chất lượng không đáng tin |
-| Phỏng vấn học viên bỏ dở | Product discovery | Chủ động tổ chức | Thường không chen ngang | Trung bình qua research notes | Diễn giải sai vấn đề người dùng |
+| New progress-save flow | Product Goal, learner feedback | Medium; sliceable into PBIs | Usually not immediately urgent | Medium if API contract/AC exist | Value, DoD, regression |
+| Verified progress-loss bug | Production incident | Low; sudden | High by impact | Low in early investigation | Data loss, user harm |
+| Button/color change request | Stakeholder feedback | Usually can wait | Low unless special obligation | High | Waste if cutting in |
+| Periodic SSO config | Partner/operations | Fairly scheduled | Per real deadline | High once standardized | Permissions and config changes |
+| Sudden SSO API contract change | Partner | Low | Depends on impact/contract | Low if decision unclear | Service break, awaiting approval |
+| Fix flaky integration test | Internal | Plannable improvement | Urgent if mainline blocked | Medium | Unreliable quality evidence |
+| Drop-off learner interviews | Product discovery | Proactively scheduled | Usually does not cut in | Medium via research notes | Misinterpreting user problem |
 
-Như vậy một chính sách chung “mọi việc xếp vào Sprint và theo thứ tự” có thể không phù hợp cho incident; ngược lại “mọi yêu cầu vào flow theo thứ tự tới trước” có thể không giữ được **Product Goal**.
+Thus, a blanket policy "put everything into a Sprint in order" may fail incidents; conversely, "put every request into a FIFO flow" may fail to protect the **Product Goal**.
 
-### 17.5. Đánh giá khả năng bàn giao thực tế
+### 17.5. Assessing Real Handoff Capability
 
-Nhóm thử xem năm tình huống:
+The team examined five situations:
 
-| Việc | Quan sát bàn giao | Mức minh họa theo thang 0–4 | Ưu tiên cải thiện |
-|---|---|---:|---|
-| Cấu hình SSO đã có runbook/permission chuẩn | Người trực tiếp nhận xử lý độc lập | 4 | Giữ và tự động hóa phần lặp an toàn |
-| Feature lưu tiến độ có AC và contract nhưng test phụ thuộc môi trường | Có thể tiếp tục phần rõ, còn blocker | 2 | Cải thiện môi trường và test |
-| Incident mất tiến độ đang điều tra | Mới có log, chưa rõ nguyên nhân, cần người giữ bối cảnh | 1 | Điều phối incident, pairing, ghi timeline |
-| Yêu cầu stakeholder đổi UI | Mô tả dễ chuyển nhưng chưa rõ giá trị | 2 | Làm rõ outcome, không coi bàn giao tốt là ưu tiên cao |
-| Thay hợp đồng SSO chưa được xác nhận | Không có quyền quyết định hoặc spec hiện hành | 0 | Escalation, hợp đồng và thẩm quyền trước |
-
-**Quan sát quan trọng:** bàn giao kỹ thuật tốt **không chứng minh công việc đáng ưu tiên**; bàn giao kém cũng **không có nghĩa cứ thuê thêm người là giải quyết được**. Cần tách vấn đề giá trị, rủi ro và điều kiện thực hiện.
-
-### 17.6. Ba nút cổ chai ẩn
-
-**Nút cổ chai A — Triage không rõ:** support và Product Owner có thể gửi yêu cầu thẳng cho mọi Developer. Người đang làm feature bị gián đoạn ngay cả khi yêu cầu không khẩn.
-
-**Nút cổ chai B — Quyết định SSO phụ thuộc bên ngoài:** một ticket chuyển cột In Progress khi team gửi email, rồi nằm đó nhiều ngày. Dòng công việc không phân biệt **thời gian chờ** với **thời gian thực hiện**.
-
-**Nút cổ chai C — Chất lượng tích hợp:** CI có test flaky, thiếu contract tests theo rủi ro. Một PR nhỏ có thể kéo thêm vài người điều tra khi kết quả test không tin được.
-
-Đổi phương pháp sẽ không tự giải quyết cả ba. Cần **chính sách triage, handoff và kỹ thuật** bên cạnh nhịp điều phối.
-
-## 18. Chọn phương án và thiết kế thử nghiệm hai Sprint
-
-### 18.1. So sánh các lựa chọn thật
-
-Product Owner, Scrum Master và Developers cân nhắc:
-
-| Phương án | Lợi thế kỳ vọng | Rủi ro/đánh đổi | Điều kiện trước khi thử |
+| Work Item | Handoff Observation | Illustrative 0–4 Score | Improvement Priority |
 |---|---|---|---|
-| **A. Giữ nguyên Scrum và cách làm cũ** | Ít chi phí thay đổi, mọi người quen sự kiện | Triage không rõ và WIP/test flaky tiếp tục | Chỉ hợp lý nếu dữ liệu cho thấy vấn đề tạm thời |
-| **B. Chuyển toàn đội sang Kanban** | Nhận luồng nhu cầu liên tục, xem WIP/chờ và SLE rõ | Có thể mất Sprint Goal như điểm tập trung nếu không thay bằng cơ chế ưu tiên outcome | Thiết kế Product Goal, policies và nhịp đánh giá mới |
-| **C. Giữ Scrum, bổ sung Kanban flow/policies và XP** | Giữ nhịp sản phẩm; bảo vệ incident bằng triage và cải thiện kiểm thử | Cần năng lực cho cải tiến, làm rõ trách nhiệm | WIP, định nghĩa khẩn, handoff và test có người thực hiện |
-| **D. Chia năng lực support thường lệ và feature** | Bảo vệ thời gian tập trung, xử lý ticket lặp | Rủi ro silo, mất phản hồi người dùng, tăng bàn giao | Runbook, escalation, phối hợp và tránh thiếu người ứng cứu |
+| SSO config with standard runbook/permissions | On-call handler works independently | 4 | Keep and safely automate repeatable parts |
+| Progress-save feature with AC and contract, env-dependent tests | Clear parts can proceed, blocker remains | 2 | Improve environment and tests |
+| Progress-loss incident under investigation | Logs only, root cause unknown, needs context owner | 1 | Coordinate incident, pair, log timeline |
+| Stakeholder UI change request | Easy to pass description, unclear value | 2 | Clarify outcome; good handoff ≠ high priority |
+| Unconfirmed SSO contract change | No decision rights or current spec | 0 | Escalate, fix contract and authority first |
 
-Không nên mặc định C là “phương án tốt nhất mọi nơi”. Trong case study **giả định**, C là **thử nghiệm ít xáo trộn nhưng giải quyết trực tiếp những nguyên nhân đã quan sát**, có thể kết hợp một phần D sau khi xác minh khả năng bàn giao.
+**Key observation:** strong technical handoff capability **does not prove work deserves priority**; poor handoffs **cannot be solved simply by hiring more people**. Separate value, risk, and execution readiness.
 
-### 18.2. Tuyên bố quyết định có thể kiểm chứng
+### 17.6. Three Hidden Bottlenecks
 
-> “Trong hai Sprint tới, giữ Product Goal và Sprint Goal có giá trị; dùng chính sách phân loại incident/standard rõ, ưu tiên hoàn tất PBI trước khi mở thêm; thử support rotation trong giờ làm; bổ sung contract/integration checks cho luồng lưu tiến độ và mẫu handoff SSO. Chúng ta sẽ đo phần việc bị gián đoạn, thời gian chờ, chất lượng và Sprint Goal. Sau hai Sprint sẽ quyết định giữ, điều chỉnh hoặc thử mô hình flow liên tục rộng hơn.”
+**Bottleneck A — Unclear triage:** support and the Product Owner could ping any Developer directly. Feature Developers were interrupted even for non-urgent requests.
 
-Đó là **một giả thuyết vận hành**, không tuyên bố “đã chọn Scrum trọn đời”.
+**Bottleneck B — External SSO decisions:** a ticket moved to In Progress when the team sent an email, then sat there for days. Workflow failed to distinguish **wait time** from **active work time**.
 
-### 18.3. Working agreements cho giai đoạn thử
+**Bottleneck C — Integration quality:** CI had flaky tests and lacked risk-based contract tests. One small PR pulled several people into debugging unreliable test results.
 
-1. **Nguồn công việc:** tất cả yêu cầu có ticket đủ mô tả; incidents dùng kênh ứng cứu đúng chính sách.
-2. **Triage:** người chịu trách nhiệm phân loại theo tác động/khẩn; Product Owner quản lý thứ tự backlog sản phẩm.
-3. **Sprint Goal:** giữ mục tiêu ngắn hạn rõ; khi phát sinh sự cố, Developers minh bạch và thương lượng phạm vi với Product Owner.
-4. **WIP:** thử giới hạn số PBI đang mở theo năng lực thật; blocker vẫn hiển thị trong WIP.
-5. **Handoff:** ticket SSO có contract version, môi trường, điều cần đối tác xác nhận và mốc phản hồi.
-6. **CI:** test flaky được phân loại và sửa; không rerun cho tới khi xanh rồi coi là đã khắc phục.
-7. **DoD:** mọi PBI feature chỉ Done khi đáp ứng tiêu chuẩn chất lượng chung.
-8. **Review:** Retrospective kiểm tra số liệu và trải nghiệm, không xếp hạng cá nhân.
+Switching frameworks alone will not fix all three. You need **triage, handoff, and engineering policies** alongside coordination cadence.
 
-### 18.4. Phân chia việc khẩn và việc có thể chờ
+## 18. Selecting an Option and Designing a Two-Sprint Experiment
 
-| Tín hiệu | Trong thử nghiệm xử lý thế nào? |
+### 18.1. Comparing Real Options
+
+The Product Owner, Scrum Master, and Developers weigh:
+
+| Option | Expected Benefit | Risks / Trade-offs | Prerequisites Before Trying |
+|---|---|---|---|
+| **A. Keep Scrum and old habits** | Low change cost, familiar events | Unclear triage, WIP, and flaky tests persist | Only reasonable if data shows temporary blip |
+| **B. Switch entire team to Kanban** | Handles continuous demand, exposes WIP/wait and SLE | May lose Sprint Goal focus if not replaced by outcome ordering | Design Product Goal, policies, and new review cadence |
+| **C. Keep Scrum, add Kanban flow/policies and XP** | Preserves product cadence; protects incidents via triage and improves tests | Needs improvement capacity and clear responsibilities | WIP, urgent criteria, handoff template, test ownership |
+| **D. Split routine support and feature capacity** | Protects focus time, handles repeatable tickets | Risk of silos, losing user feedback, more handoffs | Runbooks, escalation, coordination, enough incident responders |
+
+Do not treat C as "the universal best option everywhere." In this **hypothetical** case study, C is the **least disruptive experiment that directly targets observed causes**, potentially combined with part of D once handoffs are verified.
+
+### 18.2. Testable Decision Statement
+
+> "For the next two Sprints, keep a valuable Product Goal and Sprint Goal; apply clear incident/standard triage policies, prioritizing finishing PBIs before opening more; trial a business-hours support rotation; add contract/integration checks for the progress-save flow and an SSO handoff template. We will measure interrupted work, wait times, quality, and Sprint Goal attainment. After two Sprints we will decide whether to keep, adjust, or test a broader continuous-flow model."
+
+This is an **operational hypothesis**, not declaring "we chose Scrum for life."
+
+### 18.3. Working Agreements for the Trial Period
+
+1. **Work intake:** every request has a properly described ticket; incidents use the policy-defined response channel.
+2. **Triage:** designated lead classifies by impact/urgency; Product Owner owns product backlog ordering.
+3. **Sprint Goal:** keep short-term goal clear; when incidents arise, Developers keep impact transparent and negotiate scope with the Product Owner.
+4. **WIP:** trial limiting open PBIs per real capacity; blockers remain visible inside WIP.
+5. **Handoffs:** SSO tickets include contract version, environment, partner confirmation needed, and response milestone.
+6. **CI:** flaky tests are triaged and fixed; do not rerun until green and call it resolved.
+7. **DoD:** feature PBIs reach Done only when meeting shared quality standards.
+8. **Review:** Retrospective examines metrics and experience without ranking individuals.
+
+### 18.4. Separating Urgent Work from Deferrable Work
+
+| Signal | How Handled in the Experiment |
 |---|---|
-| Người học đang mất tiến độ do lỗi được xác minh | Ứng cứu, giảm tác động, ghi chi phí cơ hội và hậu kiểm |
-| Khách hàng muốn đổi màu nút | Thu phản hồi, PO xem backlog theo giá trị và bằng chứng |
-| CI đỏ do code làm sai kiểm soát bắt buộc | Giữ chất lượng, sửa/test lại trước Done |
-| Hỗ trợ cấu hình SSO có runbook rõ | Tuyến tiếp nhận/rotation xử lý theo quyền |
-| Quyết định contract SSO chưa rõ | Blocked, handoff có cấu trúc, escalation đúng thẩm quyền |
-| Chưa biết vì sao completion không tăng | Discovery timebox, không tự cam kết giải pháp lớn |
+| Learners losing progress due to verified bug | Respond, mitigate, log opportunity cost and post-review |
+| Customer wants button color changed | Capture feedback; PO orders backlog by value and evidence |
+| Red CI because code broke a mandatory check | Preserve quality; fix and retest before Done |
+| Routine SSO config with clear runbook | Intake tier / rotation handles within permissions |
+| Unclear SSO contract decision | Mark Blocked, structured handoff, escalate to authority |
+| Unclear why completion is not rising | Timeboxed discovery; do not commit to large solutions yet |
 
-**Không cố dồn mọi yêu cầu vào Sprint Goal.** Incident ứng cứu có logic ưu tiên riêng, nhưng vẫn cần liên hệ tác động tới mục tiêu và sản phẩm.
+**Do not cram every request into the Sprint Goal.** Incident response follows its own urgency logic, yet still connects to product goals and impact.
 
-### 18.5. Giảm WIP và tích hợp sớm
+### 18.5. Reducing WIP and Integrating Early
 
-Nhóm nhận ra nhiều PBI bị dở vì:
+The team noticed many PBIs stalled because:
 
-- Người UI đợi API spec.
-- Reviewer đợi PR quá lớn.
-- Integration test chạy muộn.
-- Developer chuyển qua support nhưng không có handoff.
+- UI waited for API specs.
+- Reviewers waited on oversized PRs.
+- Integration tests ran late.
+- Developers switched to support without handoffs.
 
-Biện pháp:
+Countermeasures:
 
-1. Chia PBI thành lát dọc có thể kiểm chứng.
-2. Cập nhật acceptance examples/contract trước khi UI và API triển khai song song.
-3. Pairing ở phần khó và chia tri thức thay vì một người duy nhất sửa được.
-4. Viết test từ nhỏ tới tích hợp phù hợp rủi ro.
-5. Ưu tiên hoàn tất PBI đang chờ review/test trước khi mở việc mới.
+1. Split PBIs into verifiable vertical slices.
+2. Update acceptance examples/contracts before parallel UI and API work.
+3. Pair on hard areas and share knowledge instead of single-person ownership.
+4. Write tests from unit to integration aligned with risk.
+5. Prioritize finishing PBIs waiting in review/testing before starting new work.
 
-Không đặt mục tiêu “giảm số ticket In Progress” bằng cách **đẩy thẻ sang Done khi DoD chưa đạt**; điều đó chỉ làm dashboard đẹp.
+Never chase "lower In Progress ticket count" by **pushing cards to Done before DoD is met**; that only polishes the dashboard.
 
-### 18.6. Kết quả sau thử nghiệm: dữ liệu minh họa, chưa chứng minh nhân quả
+### 18.6. Post-Experiment Results: Illustrative Data, Not Proof of Causality
 
-Giả sử có hai chu kỳ tiếp theo:
+Suppose two subsequent cycles show:
 
-| Chỉ báo | Trước thử nghiệm: chu kỳ 4 | Sau: chu kỳ 5 | Sau: chu kỳ 6 |
+| Indicator | Pre-Trial: Cycle 4 | Post: Cycle 5 | Post: Cycle 6 |
 |---|---:|---:|---:|
-| Nỗ lực reactive trực tiếp | 64 giờ | 38 giờ | 40 giờ |
-| Feature PBI bắt đầu | 10 | 7 | 8 |
-| Feature PBI đạt DoD | 4 | 6 | 7 |
-| Feature PBI còn mở cuối kỳ | 6 | 1 | 1 |
-| Incidents thực sự cần ứng cứu | 3 | 1 | 2 |
-| PBI chờ đối tác/CI hơn hai ngày | 4 | 2 | 1 |
-| Sprint Goal đạt | Không | Có | Có |
-| Người học gặp lỗi lưu tiến độ sau release | Chưa đủ dữ liệu | Chưa đủ dữ liệu | Chưa đủ dữ liệu |
+| Direct reactive effort | 64 hours | 38 hours | 40 hours |
+| Feature PBIs started | 10 | 7 | 8 |
+| Feature PBIs meeting DoD | 4 | 6 | 7 |
+| Feature PBIs still open at end | 6 | 1 | 1 |
+| Real incidents requiring response | 3 | 1 | 2 |
+| PBIs waiting > 2 days on partner/CI | 4 | 2 | 1 |
+| Sprint Goal met | No | Yes | Yes |
+| Learners hitting progress-save bugs post-release | Insufficient data | Insufficient data | Insufficient data |
 
-**Các số hoàn toàn giả định**, không phải kết quả có thật và **không đủ chứng minh** các chính sách gây ra mọi cải thiện. Incidents có thể tự giảm vì vận may hoặc seasonality, scope PBI có thể khác, và chưa biết outcome sản phẩm.
+**All numbers are completely fabricated**, not real results, and **insufficient to prove** the policies caused every improvement. Incidents may have dropped due to luck or seasonality, PBI scope may differ, and product outcomes remain unknown.
 
-Kết luận thận trọng có thể là:
+A cautious conclusion might be:
 
-> “Nhóm có dấu hiệu giảm việc mở dở và chờ kéo dài. Chưa đủ dữ liệu về giá trị người dùng hoặc độ ổn định lâu dài. Tiếp tục giữ những chính sách có ích, đo thêm chất lượng và quan sát nhu cầu phát sinh trong các giai đoạn biến động.”
+> "The team shows signs of fewer unfinished items and shorter long waits. There is not yet enough data on user value or long-term stability. Keep helpful policies, add quality measurements, and observe incoming demand across volatile periods."
 
-### 18.7. Khi nào nên đổi phương án?
+### 18.7. When Should You Change Course?
 
-**Giữ hoặc mở rộng thử nghiệm** nếu:
+**Keep or expand the experiment** if:
 
-- Team vẫn tạo Increment đạt DoD và tiến gần Product Goal.
-- Incidents được xử lý đúng mức rủi ro.
-- Work item age và thời gian chờ có xu hướng giảm ở cùng loại việc.
-- Nhịp làm bền vững hơn, không tăng overtime hoặc lỗi production.
+- The team creates DoD-compliant Increments and advances toward the Product Goal.
+- Incidents are handled appropriately to risk.
+- Work item age and wait times trend down for similar work types.
+- Pace is more sustainable without increased overtime or production bugs.
 
-**Điều chỉnh hoặc thay mô hình** nếu:
+**Adjust or change the model** if:
 
-- Sprint Goal liên tục trở nên không khả thi vì nhu cầu ngẫu nhiên thật, ngay cả khi triage và giảm lỗi.
-- Một luồng support có loại việc rõ, đủ handoff, có thể vận hành tốt hơn theo flow riêng.
-- Nhiều việc bị chặn vì phụ thuộc ngoài quyền nhóm, cần thay điều phối/nguồn lực chứ không chỉ bảng.
-- Các chính sách mới tăng chi phí họp và phê duyệt nhưng không giảm rủi ro.
+- Sprint Goals repeatedly become unviable due to genuinely random demand despite triage and bug reduction.
+- A support stream has clear work types and sufficient handoffs to operate better under its own flow.
+- Many items block on dependencies outside team authority, requiring coordination/resourcing changes rather than just board tweaks.
+- New policies add meeting and approval overhead without reducing risk.
 
-**Không bao giờ dùng việc bỏ DoD hoặc bỏ ghi incident làm điều kiện chứng minh mô hình mới thành công.**
+**Never drop DoD or omit logging incidents to claim a new model succeeded.**
 
-## 19. Các ràng buộc bổ sung có thể thay đổi quyết định
+## 19. Additional Constraints That Can Change the Decision
 
-### 19.1. Mức độ an toàn và kiểm soát của sản phẩm
+### 19.1. Product Safety and Control Requirements
 
-Một đội xây chức năng liên quan tiền, dữ liệu nhạy cảm, quyền truy cập hoặc hệ thống trọng yếu cần:
+A team building features involving money, sensitive data, access control, or critical systems needs:
 
-- Yêu cầu và kiểm soát đã xác nhận.
-- Kiểm thử và bằng chứng đúng phạm vi.
-- Quyền đánh giá/phê duyệt theo chính sách.
-- Trình tự ứng cứu và khôi phục.
-- Handoff có đủ ngữ cảnh và quyền.
+- Confirmed requirements and controls.
+- Scoped testing and evidence.
+- Policy-defined review/approval rights.
+- Response and recovery procedures.
+- Handoffs with full context and permissions.
 
-Điều này **không đồng nghĩa bắt buộc dùng Scrum hoặc Kanban**. Nó ảnh hưởng cách thiết kế **workflow, DoD, release và gián đoạn** trong phương án được chọn.
+This **does not dictate Scrum or Kanban**. It shapes how **workflow, DoD, releases, and interruptions** are designed within whichever option is chosen.
 
-### 19.2. Cửa sổ thời gian cố định nhưng phạm vi có thể điều chỉnh
+### 19.2. Fixed Time Windows Where Scope Can Adjust
 
-Một sự kiện công khai hoặc nghĩa vụ hợp đồng có ngày đã xác nhận không tự có nghĩa tất cả feature đều phải giao đúng ngày.
+A public event or contractual obligation with a confirmed date does not automatically mean every feature must ship on that day.
 
-Nhóm cần phân biệt:
+The team must distinguish:
 
-- **Hạn ràng buộc thật** và bên có thẩm quyền.
-- **Phạm vi tối thiểu** bắt buộc.
-- Phần có thể giảm/đổi để giữ chất lượng.
-- Rủi ro và phụ thuộc ảnh hưởng dự báo.
-- Thời điểm cần quyết định nếu có dấu hiệu không thể đạt.
+- **Real binding deadlines** and their authorities.
+- **Minimum required scope**.
+- Parts that can be reduced/changed to protect quality.
+- Risks and dependencies affecting forecasts.
+- Decision points if indicators show targets cannot be met.
 
-Một Sprint có thể giúp kiểm tra Increment thường xuyên; Kanban có thể giúp nhìn flow và dự báo. **Không phương pháp nào biến bất định thành bảo đảm ngày chắc chắn**.
+Sprints help inspect Increments regularly; Kanban helps expose flow and forecasting. **No method turns uncertainty into a guaranteed fixed date.**
 
-### 19.3. Cấu trúc nhóm và mức tự chủ
+### 19.3. Team Structure and Autonomy Level
 
-Nếu công việc cần đi qua năm bộ phận có quyền riêng:
+If work must pass through five departments with separate authorities:
 
-- Bàn giao có hợp đồng, tiêu chí và bằng chứng đủ chưa?
-- Phụ thuộc có thể được **giảm trong kiến trúc và thiết kế nhóm** không?
-- Thời gian chờ ai có thể cải thiện?
-- Có cùng mục tiêu sản phẩm hay đang tối ưu từng bộ phận?
-- Có cần một người điều phối ra quyết định xuyên nhóm theo thẩm quyền?
+- Do handoffs have sufficient contracts, criteria, and evidence?
+- Can dependencies be **reduced through architecture and team design**?
+- Who can improve wait times?
+- Is there a shared product goal or local department optimization?
+- Is an authorized cross-team decision coordinator needed?
 
-Một Scrum Team được kỳ vọng **cross-functional và self-managing** trong phạm vi sản phẩm. Nếu tổ chức không tạo điều kiện để nhóm tạo Increment, chỉ đổi tên họp không giải quyết được trở ngại.
+A Scrum Team is expected to be **cross-functional and self-managing** within product boundaries. If the organization does not enable the team to create Increments, renaming meetings solves nothing.
 
-### 19.4. Công việc từ xa và múi giờ
+### 19.4. Remote Work and Time Zones
 
-Khi người thực hiện/reviewer ở nhiều múi giờ:
+When implementers/reviewers span time zones:
 
-- Viết handoff có quyết định, test, rủi ro, blocker và bước tiếp.
-- Dùng async cho việc rõ; sync ngắn cho vấn đề mơ hồ.
-- Định nghĩa thời gian phản hồi theo **giờ làm việc thực tế**, không ép tất cả online.
-- Xem work item age tại các điểm review xuyên vùng.
-- Có quy trình on-call hợp lệ cho sự cố cần người trực.
+- Write handoffs with decisions, tests, risks, blockers, and next steps.
+- Use async for clear tasks; short sync calls for ambiguous problems.
+- Define response times in **real working hours**, rather than forcing everyone online.
+- Monitor work item age at cross-zone review points.
+- Maintain legitimate on-call procedures for urgent outages.
 
-Không áp hệ thống “follow-the-sun” nếu **chi phí chuyển giao vượt lợi ích** hoặc đe dọa quyền riêng tư và chất lượng.
+Do not force "follow-the-sun" if **handoff costs exceed benefits** or threaten privacy and quality.
 
-### 19.5. Công cụ và dữ liệu đo không đủ tin cậy
+### 19.5. Untrustworthy Tools and Metrics Data
 
-Nếu board có nhiều ticket Done nhưng CI đang đỏ và thực tế còn lỗi:
+If the board shows many Done tickets while CI is red and production still breaks:
 
-1. Chuẩn hóa **định nghĩa Done và trạng thái workflow**.
-2. Xác nhận mốc bắt đầu/kết thúc để đo flow.
-3. Phân loại work items thay vì gộp feature/support/incident.
-4. Kiểm tra logging/telemetry và quyền dữ liệu.
-5. Sau đó mới dùng số liệu so sánh phương pháp.
+1. Standardize **Done definitions and workflow states**.
+2. Confirm start/finish milestones for measuring flow.
+3. Separate work item types instead of mixing features/support/incidents.
+4. Verify logging/telemetry and data permissions.
+5. Only then use data to compare methods.
 
-**Một bảng đẹp không thay chất lượng, cũng không phải bằng chứng sản phẩm tạo giá trị.**
+**A neat board neither replaces quality nor proves the product delivers value.**
 
-## 20. Đo xem cách tiếp cận đã chọn có thực sự phù hợp
+## 20. Measuring Whether the Chosen Approach Actually Works
 
-### 20.1. Đặt giả thuyết vận hành trước khi đổi quy trình
+### 20.1. State an Operational Hypothesis Before Changing Process
 
-Đừng chỉ tuyên bố:
+Do not simply state:
 
-> “Chúng ta chuyển sang Kanban để nhanh hơn.”
+> "We are switching to Kanban to go faster."
 
-Hãy nêu:
+State instead:
 
-> “Vì nhu cầu support đến không đều và nhiều PBI chờ review, nếu dùng chính sách triage rõ và giới hạn WIP, chúng ta kỳ vọng **work item age ở bước review giảm, công việc gần Done hoàn tất đều hơn và sự cố được xử lý đúng mức**, trong khi lỗi production và tải làm thêm giờ không tăng.”
+> "Because support demand arrives unevenly and many PBIs wait in review, if we apply clear triage policies and limit WIP, we expect **work item age in review to fall, near-Done work to finish more steadily, and incidents to be handled appropriately**, without increasing production bugs or overtime."
 
-Giả thuyết này có thể **bị phản bác**, giúp retro không trở thành cuộc họp chỉ xác nhận lựa chọn của người đề xuất.
+This hypothesis is **falsifiable**, preventing retrospectives from becoming rubber-stamp sessions validating the proposer's choice.
 
-### 20.2. Bộ tín hiệu nên cân bằng
+### 20.2. Keep Signals Balanced
 
-| Nhóm | Tín hiệu | Điều cần tìm | Không suy luận |
+| Group | Signal | What to Look For | What Not to Infer |
 |---|---|---|---|
-| **Nhu cầu đến** | Arrivals theo loại, số incident có xác minh | Tính biến động và áp lực thực tế | Nhiều ticket nghĩa là đội làm kém |
-| **Gián đoạn** | Số lần chuyển việc, giờ reactive trực tiếp, việc bị dừng | Chi phí tác động tới kế hoạch | Một tỷ lệ chung xác định framework |
-| **Dòng công việc** | WIP, work item age, cycle time, throughput | Việc nào già, chờ nhiều và khó hoàn tất | Throughput tăng luôn là giá trị tăng |
-| **Chất lượng** | DoD, CI reliability, lỗi hồi quy, sự cố | Có giảm lỗi phát hiện muộn không? | CI xanh bằng chứng hết mọi rủi ro |
-| **Kết quả sản phẩm** | Tỷ lệ học tiếp/hoàn thành, phản hồi người dùng | Đội có tiến gần Product Goal không? | Một chỉ số trước–sau chứng minh nhân quả |
-| **Bàn giao** | Số lần hỏi lại, blocker do thiếu context/quyền | Người nhận có thể hành động an toàn không? | Tài liệu nhiều hơn luôn tốt hơn |
-| **Nhịp bền vững** | Overtime, mức gián đoạn, cảm nhận tải | Có bền vững qua nhiều chu kỳ không? | Mọi người ít phàn nàn nghĩa là an toàn |
-| **Phụ thuộc** | Thời gian chờ đối tác/chuyên gia, số PBI bị chặn | Hợp đồng bàn giao và escalation có hiệu quả không? | Mọi ngày chờ là lỗi người đang giữ ticket |
+| **Incoming demand** | Arrivals by type, verified incident count | Real volatility and pressure | Many tickets means the team works poorly |
+| **Interruptions** | Context switches, direct reactive hours, stopped work | Impact cost on plans | One universal percentage dictates the framework |
+| **Workflow** | WIP, work item age, cycle time, throughput | Which items age, wait, and stall | Higher throughput always equals more value |
+| **Quality** | DoD, CI reliability, regressions, incidents | Are late-stage bugs decreasing? | Green CI proves zero remaining risk |
+| **Product outcomes** | Study continuation/completion rate, user feedback | Is the team advancing toward the Product Goal? | One before–after number proves causality |
+| **Handoffs** | Clarification rounds, blockers from missing context/access | Can recipients act safely? | More documentation is always better |
+| **Sustainable pace** | Overtime, disruption level, perceived workload | Is it sustainable across cycles? | Few complaints means everything is safe |
+| **Dependencies** | Partner/specialist wait times, blocked PBIs | Are handoff contracts and escalations effective? | Every wait day is the ticket assignee's fault |
 
-Số liệu cần đi cùng **mẫu số, định nghĩa và bối cảnh**. So sánh hai giai đoạn có loại việc khác nhau mà không ghi phạm vi dễ tạo kết luận sai.
+Metrics must carry **denominators, definitions, and context**. Comparing two periods with different work mixes without recording scope easily produces false conclusions.
 
-### 20.3. Một bảng quyết định đủ nhỏ
+### 20.3. A Compact Decision Card
 
 ~~~yaml
-# Decision card minh họa; không phải tiêu chuẩn bắt buộc.
+# Illustrative decision card; not a mandatory standard.
 decision_id: FLOW-APPROACH-02
-product_goal: "Người học lưu và tiếp tục bài đáng tin"
+product_goal: "Learners save and resume lessons reliably"
 observations:
-  - "Nỗ lực reactive dao động mạnh giữa các chu kỳ"
-  - "Nhiều PBI chờ CI/review và phụ thuộc SSO"
-  - "Support thường lệ có thể phân tuyến"
+  - "Reactive effort fluctuates sharply between cycles"
+  - "Many PBIs wait on CI/review and SSO dependencies"
+  - "Routine support can be routed"
 uncertainties:
-  - "Chưa đo đầy đủ chi phí chuyển ngữ cảnh"
-  - "Chưa đủ dữ liệu outcome sau phát hành"
+  - "Context-switching cost not yet fully measured"
+  - "Insufficient post-release outcome data"
 options:
-  - "Giữ Scrum và thay đổi policies"
-  - "Chuyển sang flow Kanban toàn đội"
-  - "Tách support theo trách nhiệm với handoff rõ"
-decision_to_try: "Giữ Scrum, áp WIP/triage và XP trong hai Sprint"
+  - "Keep Scrum and change policies"
+  - "Switch entire team to Kanban flow"
+  - "Separate support by responsibility with clear handoffs"
+decision_to_try: "Keep Scrum; apply WIP/triage and XP for two Sprints"
 owner_context:
   product_priority: "Product Owner"
   delivery_and_quality: "Developers"
   scrum_effectiveness: "Scrum Master"
-  incidents: "Theo chính sách tổ chức"
+  incidents: "Per organizational policy"
 signals:
-  - "Work item age tại review/integration"
-  - "Incidents, reactive load và Sprint Goal"
-  - "DoD, lỗi production và overtime"
+  - "Work item age at review/integration"
+  - "Incidents, reactive load, and Sprint Goal"
+  - "DoD, production bugs, and overtime"
 guardrails:
-  - "Không hạ chất lượng để tăng throughput"
-  - "Không coi mọi yêu cầu stakeholder là incident"
-review_point: "Retrospective sau hai Sprint và đánh giá tiếp nếu chưa đại diện"
-decision_options: ["Giữ", "Điều chỉnh", "Dừng"]
+  - "Do not lower quality to raise throughput"
+  - "Do not treat every stakeholder request as an incident"
+review_point: "Retrospective after two Sprints and extend evaluation if unrepresentative"
+decision_options: ["Keep", "Adjust", "Stop"]
 ~~~
 
-Trên thực tế có thể ghi trong decision log/tài liệu nhóm; không cần tạo thêm công cụ chỉ để lưu thẻ.
+In practice this can live in a team decision log or doc; no extra tool is needed just to store cards.
 
-### 20.4. Tín hiệu nào có thể khiến nhóm đổi quyết định lần nữa?
+### 20.4. What Signals Should Prompt Reconsidering the Decision?
 
-| Bằng chứng mới | Khả năng thích ứng |
+| New Evidence | Potential Adaptation |
 |---|---|
-| Hầu hết “interrupts” là câu hỏi thường, tuyến đầu giải quyết được | Cải tiến phân tuyến, giữ nhịp sản phẩm nếu có ích |
-| Incidents thật liên tục chiếm phần lớn năng lực dù đã sửa nguyên nhân lặp | Xem lại cách tổ chức phản ứng và nhịp flow |
-| Work item age tăng ở chờ approval ngoài tổ chức | Giải quyết thẩm quyền/handoff, không chỉ đổi board |
-| Feature Done đều nhưng outcome người dùng không cải thiện | Xem lại giả thuyết sản phẩm, không chỉ tối ưu throughput |
-| Thử support rotation làm người trực quá tải và chất lượng giảm | Điều chỉnh rotation, tài liệu, năng lực hoặc cơ chế chuyên gia |
-| XP tests giúp giảm regression nhưng thời gian review vẫn dài | Tối ưu PR size, phân quyền review và hợp đồng bàn giao |
-| Công việc đã có thể chuẩn hóa và tự phục vụ | Tự động hóa phần lặp với kiểm soát thích hợp |
+| Most "interrupts" are routine questions resolvable at tier 1 | Improve routing; keep product cadence if helpful |
+| Real incidents consume most capacity despite fixing recurring causes | Re-examine response structure and flow cadence |
+| Work item age grows waiting on external organizational approvals | Fix authority/handoffs, not just the board |
+| Features hit Done steadily yet user outcomes do not improve | Re-examine product hypotheses, not just throughput |
+| Support rotation overloads the on-duty person and hurts quality | Adjust rotation, docs, capacity, or specialist support |
+| XP tests reduce regressions yet review waits remain long | Reduce PR size, expand review permissions, tighten handoff contracts |
+| Work becomes standardizable and self-serviceable | Automate repeatable parts with proper controls |
 
-Thích ứng dựa trên bằng chứng là **điều kiện thành công của Agile**, không phải biểu hiện đội “không có quy trình”.
+Adapting based on evidence is **a condition for Agile success**, not a sign the team "has no process."
 
-### 20.5. Đừng biến số liệu thành mục tiêu tự thân
+### 20.5. Do Not Turn Metrics into Ends in Themselves
 
-Một nhóm có thể “cải thiện” throughput bằng cách chia một PBI thành mười ticket cực nhỏ và gọi từng cái Done, trong khi người học vẫn không lưu được tiến độ.
+A team can "improve" throughput by splitting one PBI into ten tiny tickets and marking each Done, while learners still cannot save progress.
 
-Một nhóm có thể “giảm incident” bằng cách đổi nhãn ticket thành defect hoặc không ghi nhận.
+A team can "reduce incidents" by relabeling tickets as defects or failing to log them.
 
-Một nhóm có thể “giảm work item age” bằng cách đóng ticket chưa đạt chất lượng rồi mở ticket khác.
+A team can "cut work item age" by closing unfinished tickets and opening new ones.
 
-Vì vậy cần **Definition of Done, workflow minh bạch, chất lượng và outcome** đi cùng flow metrics. Đừng xếp hạng cá nhân bằng số ticket hoặc story points.
+That is why **Definition of Done, transparent workflow, quality, and outcomes** must accompany flow metrics. Never rank individuals by ticket count or story points.
 
-## 21. Những ngộ nhận khi lựa chọn Scrum, Kanban và cách kết hợp
+## 21. Misconceptions About Choosing Scrum, Kanban, and Hybrids
 
-| Ngộ nhận / phản mẫu | Vì sao sai hoặc thiếu? | Cách điều chỉnh |
+| Misconception / Anti-Pattern | Why Wrong or Incomplete? | Corrective Action |
 |---|---|---|
-| “Nhiều ticket phát sinh nghĩa là phải bỏ Scrum.” | Chưa biết cái nào thực sự khẩn và tải thực tế | Triage và đo tác động trước |
-| “Có Sprint là không được xử lý sự cố giữa Sprint.” | Scrum bảo vệ Sprint Goal nhưng không cấm ứng cứu cần thiết | Xử lý rủi ro, minh bạch và thích ứng đúng trách nhiệm |
-| “Kanban không cần mục tiêu hoặc ưu tiên.” | Dòng công việc vẫn phải gắn giá trị và policy | Quản lý flow cùng Product Goal/dịch vụ |
-| “Chỉ cần tạo bảng To Do–Doing–Done là dùng Kanban.” | Thiếu Definition of Workflow, WIP, flow metrics và policies | Làm rõ trạng thái, điểm bắt đầu/Done, kiểm soát WIP |
-| “Scrum là họp nhiều, Kanban là không họp.” | Nhầm cấu trúc events với cách cộng tác | Chọn hoạt động kiểm tra/thích ứng theo mục đích |
-| “XP chỉ là viết thêm unit tests.” | XP gồm nhiều thực hành kỹ thuật và giá trị | Kết hợp TDD, CI, refactoring, pairing khi có ích |
-| “Scrumban là một khuôn khổ có danh sách nghi thức cố định.” | Cách kết hợp khác nhau, nhãn không xác định chính sách | Mô tả rõ operating model thực tế |
-| “Nhiều interrupts thì đặt buffer 20% là xong.” | Lịch sử biến động, chi phí phụ và tác động khác nhau | Dự báo nhiều tình huống và xem lại |
-| “Một tỷ lệ trên 30% mặc định cần Kanban.” | Không có ngưỡng chính thức phổ quát | Xem loại việc, mức bất định, handoff và outcome |
-| “Incident và yêu cầu stakeholder đều là việc khẩn.” | Khác mức tác động và hậu quả chờ | Có triage, bằng chứng và quyền phân loại |
-| “Đánh nhãn Expedite là công việc tự hoàn tất nhanh hơn.” | Tổng năng lực và WIP không đổi | Giới hạn ngoại lệ và minh bạch chi phí cơ hội |
-| “Có WIP limit thì không được xử lý sự cố thật.” | WIP limit không thay quy trình an toàn | Chính sách xử lý khẩn và escalation |
-| “Item bị Blocked có thể bỏ khỏi WIP.” | Che lượng việc dở và điểm nghẽn | Hiển thị và quản lý blocker rõ |
-| “Work item age lớn nghĩa là người giữ ticket kém.” | Chờ phụ thuộc, quyền, review hoặc môi trường | Phân tích luồng và điều kiện làm việc |
-| “Throughput nhiều ticket hơn chứng minh giá trị cao hơn.” | Kích thước và loại ticket có thể đổi | Đo outcome, chất lượng và flow cùng nhau |
-| “Velocity giữa hai đội so sánh trực tiếp được.” | Thang ước lượng và loại việc khác nhau | Dùng dữ liệu của chính workflow với định nghĩa rõ |
-| “Phải chia support thành đội riêng để không làm phiền Developers.” | Có thể tạo silo và mất vòng phản hồi sản phẩm | Đánh giá khả năng bàn giao và chi phí phối hợp |
-| “Handoff tốt chỉ cần ghi thật nhiều tài liệu.” | Thiếu quyền, test, người quyết định vẫn tắc | Đảm bảo khả năng tiếp tục an toàn |
-| “Follow-the-sun luôn giảm cycle time.” | Tái dựng bối cảnh có thể lâu hơn khoảng chờ | Chuyển giao những việc có ranh giới rõ |
-| “Một chuyên gia duy nhất giúp quyết định nhanh.” | Có thể tạo single point of failure và hàng đợi | Pairing, review rotation và chia kiến thức |
-| “Không cần đo blocker vì chỉ tính giờ code.” | Thời gian chờ kéo dài thời gian tới giá trị | Đo work item age và dependency |
-| “CI xanh nghĩa là Done.” | Test có giới hạn; còn yêu cầu DoD khác | Dùng DoD và evidence theo rủi ro |
-| “Muốn phản ứng nhanh thì bỏ test hoặc approval bắt buộc.” | Tăng nguy cơ làm hại người dùng | Chia lát cắt, tự động hóa đúng phần, giữ chất lượng |
-| “Sprint Goal là cam kết hoàn thành mọi ticket trong Sprint.” | Goal là mục tiêu, không phải checklist tuyệt đối | Dùng Goal làm trọng tâm và linh hoạt phạm vi |
-| “Kanban SLE là lời hứa mọi việc xong đúng ngày.” | SLE là kỳ vọng xác suất theo dữ liệu | Nêu phạm vi, xác suất, bất định và SLA thật nếu có |
-| “Cứ phát sinh sự cố thì quay lại kế hoạch cũ sau đó.” | Không học nguyên nhân gốc | Hậu kiểm và ưu tiên giảm rủi ro tái diễn |
-| “Chọn mô hình tốt nhất một lần rồi giữ cố định.” | Nhu cầu, sản phẩm và đội thay đổi | Thử, đo, giữ–sửa–dừng |
-| “Thêm công cụ sẽ sửa việc bị chặn.” | Thiếu quyền/thẩm quyền và chất lượng không tự hết | Làm rõ policy, handoff và năng lực |
-| “Tối ưu từng đội là tối ưu toàn hệ thống.” | Handoff và phụ thuộc có thể tăng lead time | Xem dòng giá trị đầu-cuối |
-| “Người làm việc nhanh nhất nên xử lý mọi việc khẩn.” | Tạo phụ thuộc cá nhân và rủi ro quá tải | Chính sách ứng cứu, pairing và năng lực bền vững |
+| "Lots of unplanned tickets means drop Scrum." | Unknown which are truly urgent or real load | Triage and measure impact first |
+| "Having Sprints means incidents cannot be handled mid-Sprint." | Scrum protects the Sprint Goal without forbidding urgent response | Handle risk, be transparent, adapt responsibly |
+| "Kanban needs no goals or prioritization." | Workflow must still tie to value and policies | Manage flow alongside Product/service goals |
+| "Creating a To Do–Doing–Done board means using Kanban." | Lacks Definition of Workflow, WIP, flow metrics, and policies | Clarify states, start/Done, control WIP |
+| "Scrum means many meetings; Kanban means zero meetings." | Confuses event structure with collaboration | Choose inspect/adapt activities for purpose |
+| "XP is just writing more unit tests." | XP spans multiple engineering practices and values | Combine TDD, CI, refactoring, pairing where helpful |
+| "Scrumban is a framework with a fixed ceremony checklist." | Combinations vary; the label defines no policies | Explicitly describe the real operating model |
+| "Lots of interrupts? Just add a 20% buffer." | History varies; hidden switching costs and impacts differ | Forecast multiple scenarios and review |
+| "Above 30% automatically requires Kanban." | No universal official threshold exists | Weigh work type, uncertainty, handoffs, outcomes |
+| "Incidents and stakeholder requests are both urgent." | Different impacts and costs of waiting | Apply triage, evidence, and classification authority |
+| "Tagging Expedite makes work finish faster." | Total capacity and WIP do not change | Cap exceptions and expose opportunity cost |
+| "WIP limits forbid handling real outages." | WIP limits do not override safety procedures | Define urgent handling and escalation policies |
+| "Blocked items can be excluded from WIP." | Hides unfinished work and bottlenecks | Keep blockers visible and managed explicitly |
+| "High work item age means the assignee is weak." | Often waiting on dependencies, access, review, or envs | Analyze flow and working conditions |
+| "Higher ticket throughput proves higher value." | Ticket size and type may have shifted | Measure outcomes, quality, and flow together |
+| "Velocity can compare two teams directly." | Estimation scales, work mix, and DoD differ | Use a workflow's own history with clear definitions |
+| "Support must be split off so Developers aren't bothered." | Can create silos and lose product feedback loops | Assess handoff capability and coordination cost |
+| "Good handoffs just mean writing lots of docs." | Missing permissions, tests, or decision-makers still stall | Ensure safe ability to continue |
+| "Follow-the-sun always reduces cycle time." | Rebuilding context can exceed wait time saved | Hand off work with crisp boundaries |
+| "One single specialist speeds up decisions." | Creates single points of failure and queues | Pair, rotate reviews, and share knowledge |
+| "No need to measure blockers; only count coding hours." | Wait times extend time to value | Measure work item age and dependencies |
+| "Green CI equals Done." | Tests have limits; other DoD criteria remain | Enforce DoD and risk-based evidence |
+| "To react fast, skip tests or mandatory approvals." | Increases risk of harming users | Slice smaller, automate safely, preserve quality |
+| "Sprint Goal means committing to every ticket in the Sprint." | A goal guides work, not an absolute checklist | Focus on the Goal and keep scope adaptable |
+| "Kanban SLE promises every item finishes on time." | SLE is a probabilistic data-backed expectation | State scope, percentile, uncertainty, and real SLAs if any |
+| "After an incident, just resume the old plan." | Fails to address root causes | Run post-reviews and prioritize recurrence prevention |
+| "Pick the best model once and lock it forever." | Demand, product, and team evolve | Experiment, measure, keep–adjust–stop |
+| "Buying a new tool will fix blocked work." | Missing authority and quality will not vanish | Clarify policies, handoffs, and capabilities |
+| "Optimizing each team optimizes the whole system." | Handoffs and dependencies can lengthen lead time | View the end-to-end value stream |
+| "The fastest person should handle every urgent item." | Builds individual dependency and burnout risk | Use response policies, pairing, and sustainable capacity |
 
-## 22. Checklist lựa chọn cách tiếp cận
+## 22. Approach-Selection Checklist
 
-### 22.1. Quan sát nhu cầu
+### 22.1. Observing Demand
 
-1. **Product Goal/dịch vụ:** đội đang tối ưu kết quả nào cho ai?
-2. **Nguồn nhu cầu:** feature, discovery, support, incident, compliance, dependency?
-3. **Tần suất:** bao nhiêu yêu cầu mỗi tuần/chu kỳ theo từng loại?
-4. **Mức dao động:** có những tuần cao bất thường hoặc mùa vụ không?
-5. **Tải thực:** công sức trực tiếp và chi phí chuyển ngữ cảnh là gì?
-6. **Tác động:** công việc nào thực sự gây hại nếu chờ?
-7. **Chính sách khẩn:** ai phân loại, theo tiêu chí nào?
-8. **Giả khẩn:** yêu cầu nào có thể đi qua Product Backlog bình thường?
-9. **Năng lực:** có tính nghỉ phép, review, ứng cứu và chất lượng không?
+1. **Product/service goal:** what outcome is the team optimizing for whom?
+2. **Demand sources:** features, discovery, support, incidents, compliance, dependencies?
+3. **Frequency:** how many requests per week/cycle by type?
+4. **Volatility:** are there unusually heavy weeks or seasonal spikes?
+5. **Real load:** what are direct effort and context-switching costs?
+6. **Impact:** which work genuinely causes harm if delayed?
+7. **Urgency policy:** who classifies, under what criteria?
+8. **Fake emergencies:** which requests belong in the normal Product Backlog?
+9. **Capacity:** are leave, reviews, incident response, and quality accounted for?
 
-### 22.2. Đặc trưng công việc
+### 22.2. Work Characteristics
 
-10. **Giá trị:** PBI có liên hệ outcome và Product Goal không?
-11. **Bất định:** điều gì cần khám phá trước khi xây?
-12. **Kích thước:** có lát cắt nhỏ, có thể Done và kiểm chứng?
-13. **Phụ thuộc:** cần đối tác, chuyên gia, môi trường hay approval?
-14. **Rủi ro:** dữ liệu, bảo mật, quyền, vận hành, người dùng?
-15. **Tính lặp:** việc nào có thể dùng runbook/tự động hóa?
-16. **Thời hạn:** hạn nào thật, nguồn nào xác nhận?
-17. **Definition of Done:** chuẩn chất lượng được áp dụng nhất quán?
+10. **Value:** do PBIs connect to outcomes and the Product Goal?
+11. **Uncertainty:** what needs discovery before building?
+12. **Size:** are there small slices that can reach Done and be verified?
+13. **Dependencies:** partners, specialists, environments, or approvals required?
+14. **Risks:** data, security, permissions, operations, users?
+15. **Repeatability:** which work fits runbooks or automation?
+16. **Deadlines:** which dates are real, confirmed by whom?
+17. **Definition of Done:** is the quality standard applied consistently?
 
-### 22.3. Khả năng bàn giao
+### 22.3. Handoff Capability
 
-18. **Mục tiêu/phạm vi:** người khác đọc ticket có hiểu cần tạo gì?
-19. **Quyết định:** acceptance criteria, contract, ADR có nguồn hiện hành?
-20. **Evidence:** test/build/log và trạng thái kiểm tra đã rõ?
-21. **Quyền:** người nhận có môi trường, quyền và dữ liệu thử hợp lệ?
-22. **Đầu mối:** ai xác nhận nghiệp vụ và ai xử lý blocker?
-23. **Tài liệu vừa đủ:** không tạo bản sao rải rác, không thiếu ngữ cảnh?
-24. **Giờ làm:** các múi giờ/handoff có cơ chế phản hồi công bằng?
-25. **Kiến thức tập trung:** có phụ thuộc một người cần pairing/chia tri thức?
+18. **Goal/scope:** can someone else read the ticket and know what to build?
+19. **Decisions:** do acceptance criteria, contracts, and ADRs have a current source?
+20. **Evidence:** are tests/builds/logs and check statuses clear?
+21. **Permissions:** does the recipient have valid environments, access, and test data?
+22. **Contacts:** who confirms business rules and who unblocks?
+23. **Just-enough docs:** neither scattered duplicates nor missing context?
+24. **Working hours:** do time zones/handoffs have fair response mechanisms?
+25. **Concentrated knowledge:** is single-person dependency mitigated via pairing/sharing?
 
-### 22.4. Thiết kế và đánh giá phương án
+### 22.4. Designing and Evaluating Options
 
-26. **Nhịp:** Sprint Goal có tạo giá trị không, hay flow liên tục phù hợp hơn?
-27. **WIP:** chính sách kéo việc và hạn chế việc dở có rõ?
-28. **Triage:** incident/standard/fixed-date có tiêu chí và quyền?
-29. **Kỹ thuật:** TDD/CI/contract tests/refactoring có giảm rủi ro thay đổi?
-30. **Chất lượng:** không hạ DoD hoặc kiểm soát bắt buộc?
-31. **Dự báo:** có trình bày bất định và nhiều tình huống năng lực?
-32. **Số liệu:** WIP, cycle time, age, throughput, quality/outcome có cùng định nghĩa?
-33. **Bền vững:** overtime, on-call và tải review có được xem?
-34. **Thử nghiệm:** có mô tả lựa chọn, phạm vi, người phối hợp, guardrails?
-35. **Xem lại:** khi nào đánh giá giữ–sửa–dừng theo bằng chứng?
+26. **Cadence:** does a Sprint Goal create value, or does continuous flow fit better?
+27. **WIP:** are pull policies and unfinished-work limits clear?
+28. **Triage:** do incident/standard/fixed-date items have criteria and authority?
+29. **Engineering:** do TDD/CI/contract tests/refactoring reduce change risk?
+30. **Quality:** are DoD and mandatory controls protected?
+31. **Forecasting:** are uncertainty and capacity scenarios communicated?
+32. **Metrics:** do WIP, cycle time, age, throughput, and quality/outcome share definitions?
+33. **Sustainability:** are overtime, on-call, and review loads monitored?
+34. **Experiment:** are option, scope, collaborators, and guardrails stated?
+35. **Review:** when will keep–adjust–stop be evaluated from evidence?
 
-Checklist **không phải 35 bước bắt buộc trong mọi quyết định**. Tập trung vào những câu hỏi có khả năng thay đổi lựa chọn và mức rủi ro của đội.
+The checklist **is not 35 mandatory steps for every decision**. Focus on questions likely to shift the team's choice and risk level.
 
-## 23. Bài tập vận dụng
+## 23. Practice Exercises
 
-### Bài tập 1 — Phân biệt gián đoạn thật và công việc mới bình thường
+### Exercise 1 — Distinguish Real Interruptions from Normal New Work
 
-Một Scrum Team nhận sáu tình huống trong hai ngày:
+A Scrum Team receives six situations over two days:
 
-1. Người học không đăng nhập được, lỗi đang ảnh hưởng đa số người dùng.
-2. Stakeholder muốn đổi màu nút “Tiếp tục”.
-3. CI đỏ khi merge một PR đang triển khai.
-4. Đối tác hỏi cách gọi endpoint có tài liệu hướng dẫn đầy đủ.
-5. Một lỗ hổng kiểm soát quyền dữ liệu được xác minh.
-6. Product Owner bổ sung một acceptance example sau khi nhóm phát hiện trường hợp timeout chưa rõ.
+1. Learners cannot log in; the bug currently affects most users.
+2. A stakeholder wants to change the "Continue" button color.
+3. CI turns red while merging an active PR.
+4. A partner asks how to call a well-documented endpoint.
+5. A data-access control vulnerability is verified.
+6. The Product Owner adds an acceptance example after the team uncovers an unclear timeout case.
 
-**Yêu cầu:**
+**Tasks:**
 
-- Với mỗi tình huống, xác định **nhu cầu mới, blocker của việc hiện tại hay gián đoạn cần tái ưu tiên**.
-- Nêu dữ kiện còn cần để quyết định mức khẩn.
-- Đề xuất **đường tiếp nhận**: backlog, support, CI/debug hay incident process.
-- Giải thích vì sao không nên coi yêu cầu số 2 có mức khẩn ngang số 5.
-- Nêu tác động có thể có tới Sprint Goal và DoD.
+- For each situation, identify whether it is **new demand, a blocker on current work, or an interruption requiring reprioritization**.
+- List missing facts needed to decide urgency.
+- Propose the **intake path**: backlog, support, CI/debug, or incident process.
+- Explain why request #2 must not receive the same urgency as #5.
+- Note potential impacts on Sprint Goal and DoD.
 
-**Gợi ý:** tình huống số 6 có thể là làm rõ phạm vi bình thường khi học thêm; số 1 và 5 cần đánh giá bảo vệ người dùng theo rủi ro.
+**Hint:** #6 may be normal scope clarification during learning; #1 and #5 require risk-based user protection assessment.
 
-### Bài tập 2 — Tính tần suất và tải gián đoạn
+### Exercise 2 — Calculate Interruption Frequency and Load
 
-Trong một chu kỳ, đội ghi nhận:
+In one cycle, a team records:
 
-| Loại | Số items | Công sức trực tiếp |
+| Type | Item Count | Direct Effort |
 |---|---:|---:|
-| Feature đã chủ động chọn | 12 | 168 giờ |
-| Support thường lệ | 9 | 12 giờ |
-| Incident nghiêm trọng | 1 | 24 giờ |
-| Thay đổi hợp đồng đối tác ngoài kế hoạch | 2 | 36 giờ |
+| Proactively selected features | 12 | 168 hours |
+| Routine support | 9 | 12 hours |
+| Severe incident | 1 | 24 hours |
+| Unplanned partner contract changes | 2 | 36 hours |
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tính tổng items và tổng giờ.
-2. Nếu coi support, incident và thay đổi đối tác là phát sinh, tính **tỷ lệ items** phát sinh.
-3. Tính **tỷ lệ công sức trực tiếp** phát sinh.
-4. Giải thích hai tỷ lệ khác nhau và **điều gì còn thiếu** về chuyển ngữ cảnh.
-5. Nêu vì sao không thể chọn Scrum/Kanban chỉ từ một tỷ lệ.
+1. Compute total items and total hours.
+2. Treating support, incidents, and partner changes as unplanned, compute the **unplanned item ratio**.
+3. Compute the **unplanned direct-effort ratio**.
+4. Explain why the two ratios differ and **what is missing** regarding context switching.
+5. Explain why Scrum vs. Kanban cannot be chosen from a single ratio alone.
 
-**Gợi ý kiểm tra:** tổng 24 items và 240 giờ; 12/24 = **50% items** phát sinh; (12+24+36)/240 = **30% giờ** trực tiếp. Phân loại “phát sinh” là giả định của bài; với dữ liệu thật cần định nghĩa rõ.
+**Check hint:** total 24 items and 240 hours; 12/24 = **50% unplanned items**; (12+24+36)/240 = **30% direct hours**. Classifying these as "unplanned" is an exercise assumption; real data requires clear definitions.
 
-### Bài tập 3 — Phân loại công việc và thiết kế chính sách
+### Exercise 3 — Work Type Classification and Policy Design
 
-Nhóm nhận:
+A team receives:
 
-- Một user story phát triển tính năng học tiếp.
-- Một spike thử tính khả thi của thuật toán gợi ý.
-- Một yêu cầu cấp quyền có quy trình xác nhận.
-- Một lỗi UI ít tác động.
-- Một lỗi mất dữ liệu đang tiếp diễn.
-- Một nâng cấp dependency có hạn chính sách đã được xác nhận.
+- A user story developing a resume-learning feature.
+- A spike testing feasibility of a recommendation algorithm.
+- An access-provisioning request with an approval workflow.
+- A low-impact UI bug.
+- An ongoing data-loss bug.
+- A dependency upgrade with a confirmed policy deadline.
 
-**Yêu cầu:** lập bảng có các cột **mục tiêu, khả năng dự đoán, tính khẩn, rủi ro, cách kiểm chứng, khả năng bàn giao và cách ưu tiên**. Nêu loại việc nào nên được timebox, loại nào có thể pull theo workflow, loại nào cần ứng cứu.
+**Tasks:** build a table with columns for **goal, predictability, urgency, risk, verification method, handoff capability, and prioritization method**. State which items should be timeboxed, which pulled through workflow, and which require immediate incident response.
 
-### Bài tập 4 — Chấm độ bàn giao bằng bằng chứng
+### Exercise 4 — Score Handoff Capability with Evidence
 
-Ba PBI:
+Three PBIs:
 
-- **A:** Có acceptance criteria, API contract, test xanh, người nhận có quyền truy cập và bước tiếp rõ.
-- **B:** Một Developer nói “tôi hiểu hết”, code nằm trên nhánh riêng, không có test, thiếu người review.
-- **C:** Có tài liệu đầy đủ nhưng cần quyền truy cập môi trường do đối tác kiểm soát; chưa biết ngày cấp.
+- **A:** Has acceptance criteria, API contract, green tests, recipient access permissions, and clear next steps.
+- **B:** One Developer says "I understand it all"; code sits on a private branch, no tests, no reviewer.
+- **C:** Full documentation exists, but requires environment access controlled by a partner; grant date unknown.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Đánh giá từng PBI theo thang minh họa 0–4 và nêu lý do.
-2. Chỉ ra **điều cần làm** để nâng khả năng bàn giao.
-3. Phân biệt “tài liệu đủ” với “có thể tiếp tục”.
-4. Nếu B đang liên quan incident nghiêm trọng, có nên bàn giao cho người chưa hiểu chỉ để giảm work item age không?
-5. Nêu một cách pairing giúp giảm rủi ro tập trung tri thức.
+1. Rate each PBI on the illustrative 0–4 scale and explain why.
+2. Identify **what must be done** to improve handoff readiness.
+3. Distinguish "good documentation" from "ability to continue."
+4. If B involves a critical incident, should it be handed off to someone unfamiliar with it just to lower work item age?
+5. Describe one way pairing helps reduce knowledge-concentration risk.
 
-### Bài tập 5 — Lựa chọn Scrum, Kanban hoặc phối hợp
+### Exercise 5 — Choosing Scrum, Kanban, or a Hybrid
 
-Xét ba đội:
+Consider three teams:
 
-**Đội A:** phát triển tính năng mới, có Product Goal rõ; mỗi Sprint có thể tạo Increment; incidents thật ít.
+**Team A:** builds new features with a clear Product Goal; can create an Increment every Sprint; real incidents are rare.
 
-**Đội B:** vận hành một dịch vụ có nhiều yêu cầu đến ngẫu nhiên, mức tác động khác nhau; công việc nhỏ lặp lại nhiều và có thể chuẩn hóa.
+**Team B:** operates a service receiving many random requests of varying impact; much work is small, repeatable, and standardizable.
 
-**Đội C:** làm sản phẩm mới nhưng cũng hỗ trợ ứng dụng cũ; những tuần có incident lớn phải dừng feature; API có một chuyên gia duy nhất hiểu.
+**Team C:** builds new product features while supporting a legacy app; major incident weeks halt features; only one specialist understands the API.
 
-**Yêu cầu:**
+**Tasks:**
 
-- Với mỗi đội, đề xuất **ít nhất hai phương án khả thi**.
-- Chọn một phương án **để thử trước**, không gọi là câu trả lời tuyệt đối.
-- Nêu rủi ro lớn nhất nếu chọn sai.
-- Đề xuất chính sách triage và một cải tiến bàn giao.
-- Xác định ba tín hiệu sẽ xem lại sau vài chu kỳ.
+- Propose **at least two viable options** for each team.
+- Pick one option **to trial first**, without claiming it is the absolute answer.
+- State the biggest risk of choosing wrong.
+- Propose a triage policy and one handoff improvement.
+- Identify three signals to review after several cycles.
 
-**Gợi ý:** riêng đội C, sửa điểm phụ thuộc một chuyên gia có thể quan trọng hơn việc đổi tên phương pháp.
+**Hint:** for Team C, fixing the single-specialist bottleneck may matter more than renaming the methodology.
 
-### Bài tập 6 — Sự cố xuất hiện giữa Sprint
+### Exercise 6 — An Incident Arrives Mid-Sprint
 
-Sprint Goal là “Người học lưu và mở lại tiến độ đáng tin”. Ngày thứ sáu, production xuất hiện lỗi làm mất tiến độ của một nhóm người học. Cùng lúc, một stakeholder yêu cầu nâng cấp toàn bộ giao diện trang chủ trong Sprint này.
+The Sprint Goal is "Learners save and reopen progress reliably." On day six, production hits a bug causing progress loss for a group of learners. At the same time, a stakeholder demands redesigning the entire homepage UI within this Sprint.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Phân loại mức khẩn của hai việc theo **tác động và bằng chứng**.
-2. Trình bày vai trò Product Owner, Developers và Scrum Master.
-3. Giải thích cách điều chỉnh **Sprint Backlog/phạm vi** mà vẫn bảo vệ Sprint Goal khi có thể.
-4. Nêu những điều không được bỏ qua trong DoD.
-5. Khi nào mới cân nhắc hủy Sprint và ai có thẩm quyền?
-6. Đề xuất một hành động retro để giảm nguy cơ lỗi tương tự.
+1. Classify urgency of both items by **impact and evidence**.
+2. Describe roles of the Product Owner, Developers, and Scrum Master.
+3. Explain how to adjust the **Sprint Backlog/scope** while protecting the Sprint Goal where possible.
+4. List DoD elements that must not be skipped.
+5. When is Sprint cancellation considered and who holds authority?
+6. Propose one retrospective action to reduce recurrence risk.
 
-### Bài tập 7 — Thiết kế Definition of Workflow bằng Kanban
+### Exercise 7 — Designing a Kanban Definition of Workflow
 
-Một đội support có các trạng thái “Mới”, “Đang làm”, “Chờ đối tác”, “Review” và “Xong”. Ticket thường bị chuyển sang “Chờ đối tác” nhưng không có người hỗ trợ hoặc mốc xem lại.
+A support team has statuses "New," "In Progress," "Waiting on Partner," "Review," and "Done." Tickets frequently move to "Waiting on Partner" with no owner or review date.
 
-Điền mẫu:
+Fill in the template:
 
 ~~~text
-Mục tiêu dịch vụ:
-Loại work items:
-Điểm bắt đầu:
-Điểm Done:
-Các trạng thái và chính sách chuyển:
-WIP limit muốn thử và lý do:
-Cách thể hiện Blocked và người hỗ trợ:
-Chính sách Expedite nếu thực sự cần:
-Cách lấy SLE từ lịch sử, với loại việc và xác suất:
-Tín hiệu cycle time / work item age / throughput:
-Kiểm tra chất lượng trước khi Done:
-Mốc xem lại và điều kiện điều chỉnh:
+Service goal:
+Work item types:
+Start point:
+Done point:
+States and transition policies:
+Trial WIP limits and rationale:
+How Blocked is shown and supported:
+Expedite policy if genuinely needed:
+How SLE is derived from history (work type and percentile):
+Cycle time / work item age / throughput signals:
+Quality checks before Done:
+Review milestone and adjustment criteria:
 ~~~
 
-**Gợi ý:** không loại các ticket Blocked khỏi WIP chỉ để bảng trông ít việc.
+**Hint:** do not exclude Blocked tickets from WIP just to make the board look lighter.
 
-### Bài tập 8 — Dự báo năng lực có biến động
+### Exercise 8 — Capacity Forecasting Under Volatility
 
-Đội có năng lực hai tuần là **240 giờ**; trong bốn chu kỳ vừa rồi công việc reactive trực tiếp chiếm **18, 42, 28, 64 giờ**.
+A team has a two-week capacity of **240 hours**; over the past four cycles direct reactive work took **18, 42, 28, and 64 hours**.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tính trung bình, nhỏ nhất, lớn nhất.
-2. Tính tỷ lệ trung bình trên 240 giờ.
-3. Đề xuất cách lập Sprint Planning hoặc kế hoạch flow mà **không hứa một con số chắc chắn**.
-4. Nêu hai yếu tố khiến lịch sử không đại diện cho tương lai.
-5. Đề xuất cách theo dõi overtime và chất lượng để bảo vệ nhịp bền vững.
+1. Compute the mean, minimum, and maximum.
+2. Compute the mean as a percentage of 240 hours.
+3. Propose how to run Sprint Planning or flow planning **without promising one guaranteed number**.
+4. Name two factors that could make historical data unrepresentative of the future.
+5. Propose how to monitor overtime and quality to protect sustainable pace.
 
-**Gợi ý:** trung bình 38 giờ ≈ 15,8%; nhỏ nhất 18, lớn nhất 64. Không biến mức trung bình thành “buffer đúng” cho mọi Sprint.
+**Hint:** mean 38 hours ≈ 15.8%; min 18, max 64. Do not turn the mean into a "fixed right buffer" for every Sprint.
 
-### Bài tập 9 — Handoff đối tác xuyên múi giờ
+### Exercise 9 — Cross-Time-Zone Partner Handoff
 
-Frontend Việt Nam chờ một xác nhận từ đối tác SSO ở châu Âu. Ticket chỉ ghi “waiting SSO”; developer vẫn mở ba PBI khác. Một tuần sau, đối tác trả lời nhưng lại hỏi về contract version và môi trường.
+Frontend in Vietnam awaits confirmation from an SSO partner in Europe. The ticket only says "waiting SSO"; the Developer opens three other PBIs. A week later, the partner replies asking for the contract version and environment.
 
-**Yêu cầu:**
+**Tasks:**
 
-- Viết handoff có **câu hỏi cụ thể, version, scope, evidence, mốc và thẩm quyền**.
-- Thiết kế cách hiển thị work item age và trạng thái Blocked.
-- Đề xuất một hoạt động đồng bộ có mục tiêu khi email hỏi–đáp kéo dài.
-- Nêu cách giảm WIP trong khi chờ.
-- Giải thích vì sao không nên chấm điểm developer dựa trên một tuần chờ đối tác.
+- Write a handoff containing **specific questions, version, scope, evidence, milestones, and authority**.
+- Design how to display work item age and Blocked status.
+- Propose a targeted synchronous activity when email Q&A drags on.
+- State how to reduce WIP while waiting.
+- Explain why the Developer should not be graded on a one-week partner wait.
 
-### Bài tập 10 — Phân loại classes of service
+### Exercise 10 — Classifying Classes of Service
 
-Một nhóm đề xuất bốn lớp Expedite, Fixed Date, Standard, Intangible. Người quản lý muốn gắn **mọi yêu cầu khách hàng lớn** vào Expedite.
+A team proposes four classes: Expedite, Fixed Date, Standard, Intangible. A manager wants to tag **every major customer request** as Expedite.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết định nghĩa vào lớp Expedite có thể kiểm chứng.
-2. Phân biệt **giá trị cao** và **khẩn cấp thật**.
-3. Nêu một ví dụ Fixed Date có nguồn hạn được xác nhận.
-4. Đề xuất giới hạn thực hành và cách xử lý khi incidents vượt khả năng ứng cứu.
-5. Nêu lý do bộ bốn lớp trên là **một lựa chọn thực hành**, không phải cấu trúc bắt buộc của Kanban.
+1. Write a verifiable entry definition for Expedite.
+2. Distinguish **high value** from **true urgency**.
+3. Give an example of Fixed Date with a confirmed deadline source.
+4. Propose practical limits and how to act when incidents exceed response capacity.
+5. Explain why these four classes are **a practical option**, not a mandatory Kanban structure.
 
-### Bài tập 11 — Tập trung vào người dùng, không chỉ throughput
+### Exercise 11 — Focusing on Users, Not Just Throughput
 
-Sau khi chuyển sang flow liên tục, đội hoàn thành nhiều support tickets hơn nhưng tỷ lệ người học quay lại bài không tăng. Đồng thời, lỗi lưu tiến độ tiếp tục lặp lại.
+After switching to continuous flow, a team closes more support tickets, yet the rate of learners returning to lessons does not rise. Meanwhile, progress-saving bugs keep recurring.
 
-**Yêu cầu:**
+**Tasks:**
 
-- Phân biệt **output, flow và outcome**.
-- Nêu những quyết định ưu tiên có thể cần thay đổi.
-- Đề xuất một PBI giảm nguyên nhân sự cố.
-- Nêu hai điều kiện chất lượng cần kiểm chứng.
-- Thiết kế cách xem lại giá trị với Product Owner/stakeholders.
+- Distinguish **output, flow, and outcome**.
+- Identify prioritization decisions that may need to change.
+- Propose one PBI addressing incident root cause.
+- List two quality conditions requiring verification.
+- Design how to review value with the Product Owner/stakeholders.
 
-### Bài tập 12 — Thiết kế thử nghiệm lựa chọn phương pháp cho đội của bạn
+### Exercise 12 — Designing an Approach-Selection Experiment for Your Team
 
-Chọn một đội hoặc giả định một dịch vụ phần mềm. Hoàn thành:
+Pick a real team or hypothesize a software service. Complete:
 
 ~~~text
-Product Goal hoặc mục tiêu dịch vụ:
-Loại công việc và tỷ trọng, cách lấy dữ liệu:
-Tần suất arrivals / incidents theo loại:
-Tác động gián đoạn lên năng lực và chất lượng:
-Mẫu biến động (mùa vụ, release, phụ thuộc):
-Thời gian chờ và blockers:
-Khả năng bàn giao, thang đánh giá và bằng chứng:
-Các lựa chọn Scrum / Kanban / phối hợp:
-Phương án thử đầu tiên và lý do:
-Những thực hành XP hoặc cải thiện kỹ thuật cần thiết:
+Product Goal or service goal:
+Work types and mix, how data is gathered:
+Frequency of arrivals / incidents by type:
+Interruption impact on capacity and quality:
+Volatility patterns (seasonality, releases, dependencies):
+Wait times and blockers:
+Handoff capability, rating scale, and evidence:
+Scrum / Kanban / hybrid options:
+First option to trial and why:
+Needed XP practices or technical improvements:
 Triage / WIP / handoff policies:
-Phân bổ năng lực và cách diễn đạt bất định:
-Người chịu trách nhiệm ưu tiên và quyết định khẩn:
-Tín hiệu flow, quality, Product Goal:
-Guardrails về DoD, bảo mật và sustainable pace:
-Khoảng thử và mốc xem lại:
-Điều kiện giữ / điều chỉnh / dừng:
+Capacity allocation and how uncertainty is expressed:
+Accountable owner for priority and urgent decisions:
+Flow, quality, and Product Goal signals:
+Guardrails for DoD, security, and sustainable pace:
+Trial window and review point:
+Keep / adjust / stop criteria:
 ~~~
 
-**Tự đánh giá:** bạn có giải thích **vì sao công việc của đội đòi hỏi nhịp đó**, hay chỉ nêu tên framework? Có chỉ rõ cách **kiểm chứng lựa chọn và đổi ý khi bằng chứng mới xuất hiện** hay không?
+**Self-check:** did you explain **why the team's work requires that cadence**, or only name a framework? Did you specify how to **test the choice and change course when new evidence emerges**?
 
-## 24. Tổng kết
+## 24. Summary
 
-Đánh giá tần suất gián đoạn, loại công việc và khả năng bàn giao là bước quan trọng trong **lựa chọn cách tiếp cận Agile**, vì nó làm rõ **thực tế công việc** trước khi áp khuôn khổ:
+Assessing interruption frequency, work types, and handoff capability is a key step in **Agile approach selection**, because it clarifies **work reality** before imposing a framework:
 
-1. **Không đếm gián đoạn máy móc:** phân biệt arrivals, số lần phải đổi việc, tải trực tiếp, chuyển ngữ cảnh, thời gian chờ và mức tác động người dùng.
-2. **Không đồng nhất loại việc:** feature, discovery, incident, support, technical improvement, compliance và external dependency khác nhau về mục tiêu, độ khẩn, khả năng dự báo và kiểm chứng.
-3. **Đánh giá bàn giao như khả năng hành động:** cần mục tiêu, phạm vi, quyết định, test/evidence, quyền, blocker và bước tiếp; không chỉ một ticket có người được gán.
-4. **Scrum hữu ích khi nhịp Sprint Goal và Increment giúp tạo giá trị**, nhưng vẫn phải ứng cứu incident thật, thích ứng phạm vi và giữ Definition of Done.
-5. **Kanban hữu ích khi cần quản lý dòng nhu cầu và thời gian chờ**, với Definition of Workflow, WIP, throughput, cycle time, work item age, SLE và chính sách triage rõ.
-6. **XP giúp thay đổi an toàn và giảm chi phí bàn giao:** TDD, CI, pairing, refactoring, small releases và sustainable pace hỗ trợ Scrum hoặc Kanban.
-7. **Cách kết hợp phải có thiết kế cụ thể:** mô tả ai ưu tiên, khi nào pull việc, chính sách khẩn, handoff và chất lượng; nhãn “Scrumban” không thay cho quy tắc.
-8. **Dự báo theo bằng chứng và bất định:** không có tỷ lệ buffer hay ngưỡng gián đoạn phổ quát; dùng lịch sử, kịch bản và chất lượng để chọn mức năng lực hợp lý.
-9. **Đo cả flow, chất lượng và outcome:** throughput hoặc velocity đẹp không có ý nghĩa nếu người học tiếp tục mất tiến độ, PBI chưa đạt DoD hoặc đội phải làm thêm giờ thường xuyên.
-10. **Xem lựa chọn phương pháp là giả thuyết có thể kiểm chứng:** thử thay đổi nhỏ, công bố đánh đổi, theo dõi guardrails và **giữ–điều chỉnh–dừng** dựa trên phản hồi.
+1. **Do not count interruptions mechanically:** distinguish arrivals, work switches, direct load, context switching, wait times, and user impact.
+2. **Do not treat all work types identically:** features, discovery, incidents, support, technical improvements, compliance, and external dependencies differ in goal, urgency, predictability, and verification.
+3. **Evaluate handoffs as ability to act:** requires goals, scope, decisions, tests/evidence, permissions, blockers, and next steps—not merely an assigned ticket.
+4. **Scrum is useful when a Sprint Goal and Increment cadence create value**, while still responding to real incidents, adapting scope, and upholding the Definition of Done.
+5. **Kanban is useful when managing continuous demand and wait times**, with clear Definition of Workflow, WIP, throughput, cycle time, work item age, SLE, and triage policies.
+6. **XP enables safe change and lowers handoff costs:** TDD, CI, pairing, refactoring, small releases, and sustainable pace support either Scrum or Kanban.
+7. **Hybrids require concrete design:** specify who orders work, when items are pulled, urgent policies, handoffs, and quality; the label "Scrumban" does not replace rules.
+8. **Forecast using evidence and uncertainty:** there is no universal buffer ratio or interruption threshold; use history, scenarios, and quality to pick sensible capacity levels.
+9. **Measure flow, quality, and outcomes together:** pretty throughput or velocity means nothing if learners keep losing progress, PBIs miss DoD, or the team works habitual overtime.
+10. **Treat approach selection as a testable hypothesis:** try small changes, publish trade-offs, monitor guardrails, and **keep–adjust–stop** based on feedback.
 
-> **Câu hỏi ghi nhớ:** “Đội đang bị ngắt quãng vì **nhu cầu thật sự cần ứng cứu**, vì **cách sắp thứ tự và giới hạn WIP chưa rõ**, hay vì **công việc khó bàn giao và chất lượng kỹ thuật yếu**? Điều gì sẽ thay đổi nếu ta chỉnh chính sách, kỹ thuật và nhịp phối hợp — và sẽ đo bằng chứng nào?”
+> **Question to remember:** "Is the team interrupted by **genuinely urgent demand**, by **unclear ordering and WIP limits**, or by **hard-to-hand-off work and weak engineering quality**? What would change if we tuned policies, engineering, and coordination cadence—and what evidence will we measure?"
 
-### Tài liệu tham khảo
+### References
 
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Sprint Goal, Product Goal, Increment, Definition of Done, trách nhiệm và điều kiện thích ứng trong Sprint.
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [12 Principles](https://agilemanifesto.org/principles.html) — ưu tiên cộng tác, phần mềm chạy được, phản hồi sớm, sự xuất sắc kỹ thuật và nhịp bền vững.
-- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, throughput, cycle time, work item age và Service Level Expectation.
-- [Scrum.org — Kanban Guide for Scrum Teams](https://www.scrum.org/resources/kanban-guide-scrum-teams) — tham khảo cách sử dụng thực hành Kanban để hỗ trợ Scrum.
-- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — TDD, pair programming, continuous integration và các thực hành kỹ thuật bổ trợ.
-- [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — tích hợp liên tục để phát hiện sai khác sớm.
-- [Martin Fowler — Feature Toggles](https://martinfowler.com/articles/feature-toggles.html) — tách triển khai và mở tính năng khi cần giảm rủi ro.
-- [DORA](https://dora.dev/) — tham khảo các phép đo và nghiên cứu về hiệu quả giao phần mềm, cân nhắc bối cảnh trước khi dùng số liệu so sánh.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Sprint Goal, Product Goal, Increment, Definition of Done, accountabilities, and adaptation rules within a Sprint.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [12 Principles](https://agilemanifesto.org/principles.html) — prioritizing collaboration, working software, early feedback, technical excellence, and sustainable pace.
+- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, throughput, cycle time, work item age, and Service Level Expectation.
+- [Scrum.org — Kanban Guide for Scrum Teams](https://www.scrum.org/resources/kanban-guide-scrum-teams) — guidance on using Kanban practices to support Scrum.
+- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — TDD, pair programming, continuous integration, and complementary engineering practices.
+- [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — frequent integration to catch mismatches early.
+- [Martin Fowler — Feature Toggles](https://martinfowler.com/articles/feature-toggles.html) — separating deployment from feature release to reduce risk.
+- [DORA](https://dora.dev/) — metrics and research on software delivery performance, considering context before comparing numbers.

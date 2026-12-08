@@ -1,18 +1,18 @@
-# Đóng gói WAR với `WEB-INF/classes`, `WEB-INF/lib` và `web.xml` khi cần trong Apache Ant
+# Packaging a WAR with `WEB-INF/classes`, `WEB-INF/lib`, and `web.xml` When Needed in Apache Ant
 
-Ứng dụng web Java thường được phân phối dưới dạng file WAR (Web Application Archive). WAR là một archive có cấu trúc chuẩn để servlet container như Tomcat triển khai ứng dụng. Apache Ant cung cấp task `war` để đóng gói file tĩnh, class đã biên dịch, thư viện runtime và deployment descriptor vào đúng vị trí.
+Java web applications are commonly distributed as WAR (Web Application Archive) files. A WAR is a standardized archive structure for servlet containers such as Tomcat to deploy an application. Apache Ant provides the `war` task to package static files, compiled classes, runtime libraries, and deployment descriptors into the proper locations.
 
-Ba vị trí quan trọng trong WAR là:
+Three key locations inside a WAR are:
 
-- `WEB-INF/classes/`: class Java của ứng dụng và các resource nằm trên classpath.
-- `WEB-INF/lib/`: các thư viện JAR mà ứng dụng cần lúc chạy và container không cung cấp sẵn.
-- `WEB-INF/web.xml`: deployment descriptor nếu ứng dụng hoặc môi trường triển khai cần file này.
+- `WEB-INF/classes/`: Java classes of the application and resources on the classpath.
+- `WEB-INF/lib/`: JAR libraries required by the application at runtime and not provided by the container.
+- `WEB-INF/web.xml`: the deployment descriptor if required by the application or deployment environment.
 
-Task `war` chịu trách nhiệm tạo archive và ánh xạ các nhóm đầu vào vào cấu trúc WAR. Nó không biên dịch Java source, không tự phân biệt dependency nào do servlet container cung cấp và cũng không kiểm tra ứng dụng có chạy đúng trên container hay không. Các bước compile, copy resource và lựa chọn thư viện cần được tổ chức rõ ràng trong buildfile.
+The `war` task is responsible for creating the archive and mapping input groups into the WAR layout. It does not compile Java sources, automatically distinguish container-provided dependencies, or verify whether the application runs properly on a container. Compilation, resource copying, and library selection must be organized explicitly in the buildfile.
 
-## 1. Cấu trúc chuẩn của một WAR
+## 1. Standard Structure of a WAR
 
-Một WAR điển hình có cấu trúc như sau:
+A typical WAR has the following structure:
 
 ```text
 inventory-web.war
@@ -30,19 +30,19 @@ inventory-web.war
         └── jackson-databind-2.17.1.jar
 ```
 
-| Đường dẫn trong WAR | Nội dung |
+| Path in WAR | Contents |
 |---|---|
-| `/` | Trang HTML, CSS, JavaScript, ảnh và nội dung web công khai |
-| `/WEB-INF/web.xml` | Deployment descriptor của ứng dụng web, nếu có |
-| `/WEB-INF/classes/` | Class đã biên dịch và resource trên classpath |
-| `/WEB-INF/lib/` | JAR dependency runtime của ứng dụng |
-| `/META-INF/` | Metadata archive, chẳng hạn manifest hoặc metadata khác khi cần |
+| `/` | HTML pages, CSS, JavaScript, images, and public web contents |
+| `/WEB-INF/web.xml` | Web application deployment descriptor, if present |
+| `/WEB-INF/classes/` | Compiled classes and resources on the classpath |
+| `/WEB-INF/lib/` | Runtime JAR dependencies of the application |
+| `/META-INF/` | Archive metadata, such as the manifest or other metadata when needed |
 
-Nội dung dưới `WEB-INF` không được servlet container phục vụ trực tiếp như tài nguyên web công khai. Container dùng `WEB-INF/classes` và `WEB-INF/lib` để thiết lập classloader cho ứng dụng. Các file như `index.html`, `assets/app.css` nằm ngoài `WEB-INF` và có thể được truy cập qua URL theo cấu hình ứng dụng.
+Contents under `WEB-INF` are not served directly by the servlet container as public web resources. The container uses `WEB-INF/classes` and `WEB-INF/lib` to set up the application's classloader. Files like `index.html` and `assets/app.css` sit outside `WEB-INF` and can be accessed via URLs according to application configuration.
 
-## 2. Chuẩn bị source và thư mục build
+## 2. Preparing Source and Build Directories
 
-Nên tách mã nguồn Java, resource, nội dung web và thư viện theo mục đích. Ví dụ:
+Separate Java sources, resources, web contents, and libraries by purpose. Example:
 
 ```text
 project/
@@ -59,17 +59,17 @@ project/
 │           └── WEB-INF/
 │               └── web.xml
 ├── lib/
-│   ├── runtime/              # JAR ứng dụng cần khi chạy
-│   └── provided/             # API do container cung cấp lúc chạy
+│   ├── runtime/              # JARs needed by the application at runtime
+│   └── provided/             # APIs provided by the container at runtime
 │       └── servlet-api.jar
 └── build/
     ├── classes/
     └── dist/
 ```
 
-Các thư mục `src/` và `lib/` là đầu vào do dự án quản lý. `build/` là nơi chứa đầu ra sinh tự động và có thể xóa rồi tạo lại.
+The `src/` and `lib/` directories are project-managed inputs. `build/` holds auto-generated outputs and can be deleted and recreated.
 
-Đặt đường dẫn vào property ở đầu buildfile:
+Assign paths to properties at the top of the buildfile:
 
 ```xml
 <property name="src.java.dir" location="src/main/java"/>
@@ -85,11 +85,11 @@ Các thư mục `src/` và `lib/` là đầu vào do dự án quản lý. `build
 <property name="servlet.api.jar" location="lib/provided/servlet-api.jar"/>
 ```
 
-Property giúp compile và đóng gói cùng sử dụng một đường dẫn. Khi thay đổi tên artifact hoặc cấu trúc thư mục, chỉ cần cập nhật cấu hình tại một nơi.
+Properties allow compilation and packaging to share the same paths. When changing artifact names or directory layouts, you only need to update configuration in one place.
 
-## 3. Biên dịch Java vào `WEB-INF/classes`
+## 3. Compiling Java into `WEB-INF/classes`
 
-Ant task `javac` ghi file `.class` vào `destdir`. Ta thường biên dịch vào một thư mục build riêng, sau đó task `war` đưa nội dung thư mục đó vào `WEB-INF/classes`.
+Ant's `javac` task writes `.class` files into `destdir`. Typically, you compile into a separate build directory, and the `war` task places that directory's contents into `WEB-INF/classes`.
 
 ```xml
 <path id="compile.classpath">
@@ -112,9 +112,9 @@ Ant task `javac` ghi file `.class` vào `destdir`. Ta thường biên dịch và
 </target>
 ```
 
-Khi đóng gói, phần tử nested `<classes>` sẽ lấy nội dung từ `${classes.dir}` và đặt dưới `WEB-INF/classes/`. Ví dụ class `com.example.web.InventoryServlet` được lưu tại `build/classes/com/example/web/InventoryServlet.class` sẽ xuất hiện trong WAR tại `WEB-INF/classes/com/example/web/InventoryServlet.class`.
+During packaging, the nested `<classes>` element takes contents from `${classes.dir}` and places them under `WEB-INF/classes/`. For example, `com.example.web.InventoryServlet` stored at `build/classes/com/example/web/InventoryServlet.class` appears in the WAR at `WEB-INF/classes/com/example/web/InventoryServlet.class`.
 
-`javac` chỉ xử lý source Java. File `.properties`, XML hoặc JSON trong `src/main/resources` cần được copy vào cùng thư mục classes để ứng dụng có thể đọc chúng qua classpath:
+`javac` processes only Java sources. `.properties`, XML, or JSON files in `src/main/resources` must be copied into the same classes directory so the application can read them via the classpath:
 
 ```xml
 <target name="copy-resources" depends="init">
@@ -124,11 +124,11 @@ Khi đóng gói, phần tử nested `<classes>` sẽ lấy nội dung từ `${cl
 </target>
 ```
 
-Ví dụ `src/main/resources/config/app.properties` sẽ được đặt ở `WEB-INF/classes/config/app.properties`. Khi dùng `ClassLoader.getResource("config/app.properties")`, ứng dụng có thể tìm thấy file này.
+For example, `src/main/resources/config/app.properties` is placed at `WEB-INF/classes/config/app.properties`. Using `ClassLoader.getResource("config/app.properties")`, the application can locate this file.
 
-## 4. Đưa thư viện vào `WEB-INF/lib`
+## 4. Putting Libraries into `WEB-INF/lib`
 
-Nested element `<lib>` của task `war` đưa các JAR vào `WEB-INF/lib`. Thư mục nguồn nên chỉ chứa dependency cần có khi ứng dụng chạy:
+The nested `<lib>` element of the `war` task places JARs into `WEB-INF/lib`. The source directory should contain only dependencies required when the application runs:
 
 ```xml
 <war destfile="${war.file}">
@@ -136,28 +136,28 @@ Nested element `<lib>` của task `war` đưa các JAR vào `WEB-INF/lib`. Thư 
 </war>
 ```
 
-Ví dụ, `lib/runtime/commons-lang3-3.14.0.jar` sẽ được đặt ở `WEB-INF/lib/commons-lang3-3.14.0.jar`.
+For example, `lib/runtime/commons-lang3-3.14.0.jar` is placed at `WEB-INF/lib/commons-lang3-3.14.0.jar`.
 
-### Phân biệt dependency runtime và provided
+### Distinguishing Runtime and Provided Dependencies
 
-Không phải mọi JAR có trên compile classpath đều phải được đóng gói vào WAR. Một servlet container cung cấp các API nền tảng của môi trường web. Với ứng dụng dùng Servlet API, JAR `servlet-api` thường cần để biên dịch source nhưng không nên đặt trong `WEB-INF/lib`, vì container đã cung cấp implementation/API tương ứng.
+Not every JAR on the compile classpath should be packaged into the WAR. A servlet container supplies foundational web-environment APIs. For applications using the Servlet API, the `servlet-api` JAR is usually needed to compile sources but should not be placed in `WEB-INF/lib`, because the container already supplies the corresponding implementation/API.
 
-| Loại dependency | Compile classpath | `WEB-INF/lib` |
+| Dependency Type | Compile Classpath | `WEB-INF/lib` |
 |---|---:|---:|
-| Thư viện ứng dụng cần lúc chạy, ví dụ thư viện JSON | Có | Có |
-| Servlet API do container cung cấp | Có | Không |
-| Thư viện chỉ dùng cho test | Chỉ test compile/runtime | Không |
-| Công cụ build như Ant task JAR | Không cần cho ứng dụng | Không |
+| Libraries needed by the application at runtime, e.g., JSON library | Yes | Yes |
+| Container-provided Servlet API | Yes | No |
+| Test-only libraries | Test compile/runtime only | No |
+| Build tools such as Ant task JARs | Not needed for application | No |
 
-Vì vậy, hãy giữ thư viện container-provided trong một thư mục riêng như `lib/provided` và chỉ đưa `lib/runtime` vào nested `<lib>`. Nếu dùng một thư mục chung chứa tất cả JAR rồi đóng gói toàn bộ, WAR có thể chứa `servlet-api.jar` hoặc các thư viện không cần thiết, dẫn đến xung đột classloader.
+Therefore, keep container-provided libraries in a separate directory such as `lib/provided` and include only `lib/runtime` in nested `<lib>`. Using a single directory for all JARs and packaging everything can place `servlet-api.jar` or unnecessary libraries inside the WAR, causing classloader conflicts.
 
-Với ứng dụng Java EE/Jakarta EE, còn có các API khác do container cung cấp như JSP, JPA, WebSocket hoặc CDI tùy nền tảng. Hãy xác định dependency nào thuộc môi trường triển khai và không đóng gói lại các API đó nếu container đã cung cấp.
+For Java EE/Jakarta EE applications, there are also other container-provided APIs such as JSP, JPA, WebSocket, or CDI depending on the platform. Identify which dependencies belong to the deployment environment and avoid repackaging APIs already supplied by the container.
 
-## 5. Tạo `web.xml` khi cần
+## 5. Creating `web.xml` When Needed
 
-`web.xml` là deployment descriptor đặt tại `WEB-INF/web.xml`. Nó có thể khai báo servlet, servlet mapping, filter, listener, session configuration, welcome file, security constraint và các metadata triển khai khác.
+`web.xml` is the deployment descriptor placed at `WEB-INF/web.xml`. It can declare servlets, servlet mappings, filters, listeners, session configurations, welcome files, security constraints, and other deployment metadata.
 
-Ví dụ `src/main/webapp/WEB-INF/web.xml` cho ứng dụng Servlet 4.0:
+Example `src/main/webapp/WEB-INF/web.xml` for a Servlet 4.0 application:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -186,30 +186,30 @@ Ví dụ `src/main/webapp/WEB-INF/web.xml` cho ứng dụng Servlet 4.0:
 </web-app>
 ```
 
-Khai báo trên ánh xạ URL `/inventory` đến servlet `com.example.web.InventoryServlet`. `display-name` là tên mô tả ứng dụng; `welcome-file-list` chỉ định trang mặc định khi truy cập context root.
+The declaration above maps the URL `/inventory` to the servlet `com.example.web.InventoryServlet`. `display-name` is the descriptive application name; `welcome-file-list` specifies the default page when accessing the context root.
 
-Để đưa file descriptor vào WAR, dùng thuộc tính `webxml` của task `war`:
+To include the descriptor file in the WAR, use the `webxml` attribute of the `war` task:
 
 ```xml
 <war destfile="${war.file}"
      webxml="${webapp.dir}/WEB-INF/web.xml">
-    <!-- Các phần tử nguồn khác -->
+    <!-- Other source elements -->
 </war>
 ```
 
-Ant đặt file được chỉ định tại `WEB-INF/web.xml` trong archive. Khi đã dùng thuộc tính `webxml`, tránh copy cùng file lần nữa qua một FileSet hoặc nested `<webinf>` để không tạo entry trùng.
+Ant places the specified file at `WEB-INF/web.xml` inside the archive. Once you use the `webxml` attribute, avoid copying the same file again via a FileSet or nested `<webinf>` to prevent duplicate entries.
 
-### Khi nào có thể không cần `web.xml`?
+### When Can `web.xml` Be Omitted?
 
-Với Servlet 3.0 trở lên, ứng dụng có thể khai báo servlet, filter và listener bằng annotation hoặc cơ chế cấu hình khác mà không cần deployment descriptor. Nhiều framework hiện đại cũng tự đăng ký thành phần khi khởi động. Trong trường hợp đó, task `war` có thể bỏ thuộc tính `webxml` và đóng gói các thành phần còn lại.
+With Servlet 3.0 and later, applications can declare servlets, filters, and listeners via annotations or other configuration mechanisms without needing a deployment descriptor. Many modern frameworks also register components automatically at startup. In such cases, the `war` task can omit the `webxml` attribute and package the remaining components.
 
-`web.xml` vẫn hữu ích khi cần cấu hình tập trung, khai báo bảo mật, welcome file, error page, session timeout hoặc kiểm soát thứ tự/metadata triển khai. Khả năng bỏ descriptor phụ thuộc phiên bản Servlet/Jakarta Servlet và container đích. Nếu ứng dụng hoặc quy trình triển khai yêu cầu descriptor, hãy cung cấp file rõ ràng.
+`web.xml` remains useful when centralized configuration, security declarations, welcome files, error pages, session timeouts, or deployment ordering/metadata control are needed. Whether the descriptor can be omitted depends on the Servlet/Jakarta Servlet version and the target container. If the application or deployment process requires a descriptor, provide the file explicitly.
 
-**Lưu ý tương thích API:** Servlet 4.0 dùng namespace và package `javax.servlet` (ví dụ Tomcat 9). Jakarta Servlet 5.0 trở lên dùng namespace Jakarta và package `jakarta.servlet` (ví dụ Tomcat 10+). Không biên dịch ứng dụng với `javax.servlet-api` rồi triển khai trên container chỉ hỗ trợ `jakarta.servlet`, hoặc ngược lại. Hãy chọn phiên bản descriptor, API JAR và container theo cùng một nền tảng.
+**API Compatibility Note:** Servlet 4.0 uses the `javax.servlet` namespace and package (e.g., Tomcat 9). Jakarta Servlet 5.0 and later use the Jakarta namespace and `jakarta.servlet` package (e.g., Tomcat 10+). Do not compile an application against `javax.servlet-api` and deploy it on a container supporting only `jakarta.servlet`, or vice versa. Match descriptor version, API JAR, and container to the same platform.
 
-## 6. Đưa nội dung web tĩnh và cấu hình WEB-INF vào WAR
+## 6. Putting Static Web Content and `WEB-INF` Config into the WAR
 
-Các file web tĩnh như `index.html`, CSS, JavaScript và ảnh thường nằm trực tiếp ở gốc WAR. Có thể dùng FileSet ở cấp task `war`:
+Static web files such as `index.html`, CSS, JavaScript, and images normally reside directly at the root of the WAR. You can use a FileSet at the `war` task level:
 
 ```xml
 <war destfile="${war.file}"
@@ -218,53 +218,53 @@ Các file web tĩnh như `index.html`, CSS, JavaScript và ảnh thường nằm
 </war>
 ```
 
-Pattern `WEB-INF/**` loại toàn bộ nội dung dưới `WEB-INF` khỏi FileSet gốc. Nhờ vậy file tĩnh được đưa vào đúng vị trí, còn các thành phần bên trong `WEB-INF` được đưa vào bằng phần tử chuyên biệt.
+The `WEB-INF/**` pattern excludes everything under `WEB-INF` from the root FileSet. As a result, static files go to their right places, while components inside `WEB-INF` are added via specialized elements.
 
-Nested `<webinf>` đưa các file cấu hình khác vào thư mục `WEB-INF`. Ví dụ:
+Nested `<webinf>` places additional configuration files into the `WEB-INF` directory. Example:
 
 ```xml
 <webinf dir="${webapp.dir}/WEB-INF"
         excludes="web.xml,classes/**,lib/**"/>
 ```
 
-Các file như `jboss-web.xml`, `beans.xml`, tag library descriptor hoặc cấu hình container có thể được đưa vào qua `webinf` khi ứng dụng cần. `web.xml` đã được xử lý bởi thuộc tính `webxml`, còn `classes` và `lib` được tạo từ các thư mục build/runtime riêng, nên loại chúng khỏi nguồn webinf để tránh entry trùng.
+Files such as `jboss-web.xml`, `beans.xml`, tag library descriptors, or container configurations can be included via `webinf` when needed by the application. Since `web.xml` is handled by the `webxml` attribute, and `classes` and `lib` come from separate build/runtime directories, exclude them from the `webinf` source to avoid duplicate entries.
 
-Không nên copy nguyên thư mục `src/main/webapp/WEB-INF` vào WAR rồi đồng thời dùng `classes`, `lib` và `webxml` cho cùng các nội dung đó. Hãy quyết định rõ nhóm nào được task `war` tạo và nhóm nào lấy từ webapp source.
+Do not copy the entire `src/main/webapp/WEB-INF` directory into the WAR while simultaneously using `classes`, `lib`, and `webxml` for those same contents. Clearly decide which groups are supplied by `war` task elements and which come from webapp sources.
 
-## 7. Vai trò của các nested element trong task `war`
+## 7. Role of Nested Elements in the `war` Task
 
-Task `war` mở rộng khả năng đóng gói của task archive và cung cấp các nested element phù hợp với cấu trúc web application:
+The `war` task extends archive packaging capabilities and provides nested elements matching the web application structure:
 
-| Nested element | Vị trí trong WAR | Nội dung |
+| Nested element | Location in WAR | Contents |
 |---|---|---|
-| `fileset` | Gốc WAR theo đường dẫn tương đối | HTML, CSS, JS, ảnh hoặc file web tĩnh |
-| `classes` | `WEB-INF/classes/` | Class và resource của ứng dụng |
-| `lib` | `WEB-INF/lib/` | JAR runtime |
-| `webinf` | `WEB-INF/` | File cấu hình bổ sung của web application |
-| `metainf` | `META-INF/` | Metadata archive |
-| `manifest` | `META-INF/MANIFEST.MF` | Manifest của archive |
+| `fileset` | WAR root by relative path | HTML, CSS, JS, images, or static web files |
+| `classes` | `WEB-INF/classes/` | Application classes and resources |
+| `lib` | `WEB-INF/lib/` | Runtime JARs |
+| `webinf` | `WEB-INF/` | Additional web application configuration files |
+| `metainf` | `META-INF/` | Archive metadata |
+| `manifest` | `META-INF/MANIFEST.MF` | Archive manifest |
 
-Có thể hình dung task `war` ánh xạ nguồn theo cấu trúc:
+You can visualize how the `war` task maps sources into the structure:
 
 ```mermaid
 flowchart TD
-    A["Ant task war"] --> B["fileset"]
+    A["Ant war task"] --> B["fileset"]
     A --> C["classes"]
     A --> D["lib"]
     A --> E["webinf / webxml"]
     A --> F["metainf / manifest"]
-    B --> G["Gốc WAR: HTML, CSS, JS"]
+    B --> G["WAR Root: HTML, CSS, JS"]
     C --> H["WEB-INF/classes"]
     D --> I["WEB-INF/lib"]
     E --> J["WEB-INF"]
     F --> K["META-INF"]
 ```
 
-Các nested element giúp tránh phải tự tạo cây thư mục WAR thủ công. Nếu dùng FileSet thông thường để copy class hoặc JAR, phải tự đảm bảo đường dẫn đích; `classes` và `lib` đã thể hiện đúng ý định đóng gói.
+Nested elements avoid manually building the WAR directory tree. Using regular FileSets to copy classes or JARs would require ensuring destination paths yourself; `classes` and `lib` express packaging intent directly.
 
-## 8. Ví dụ buildfile hoàn chỉnh
+## 8. Complete Buildfile Example
 
-Giả sử ứng dụng dùng Servlet 4.0 và triển khai trên container tương thích như Tomcat 9. Thư mục `lib/provided/servlet-api.jar` chứa Servlet API dùng khi compile; `lib/runtime` chứa các JAR cần đóng gói vào WAR.
+Suppose the application uses Servlet 4.0 and deploys on a compatible container such as Tomcat 9. `lib/provided/servlet-api.jar` contains the Servlet API used at compile time; `lib/runtime` holds the JARs to package into the WAR.
 
 Buildfile `build.xml`:
 
@@ -317,18 +317,18 @@ Buildfile `build.xml`:
         <war destfile="${war.file}"
              webxml="${webapp.dir}/WEB-INF/web.xml">
 
-            <!-- Nội dung web công khai ở gốc WAR. -->
+            <!-- Public web content at WAR root. -->
             <fileset dir="${webapp.dir}"
                      excludes="WEB-INF/**"/>
 
-            <!-- Class và resource được đặt dưới WEB-INF/classes. -->
+            <!-- Classes and resources placed under WEB-INF/classes. -->
             <classes dir="${classes.dir}"/>
 
-            <!-- Chỉ đóng gói dependency runtime. -->
+            <!-- Package only runtime dependencies. -->
             <lib dir="${runtime.lib.dir}"
                  includes="**/*.jar"/>
 
-            <!-- Cấu hình WEB-INF khác ngoài web.xml/classes/lib. -->
+            <!-- Other WEB-INF configs besides web.xml/classes/lib. -->
             <webinf dir="${webapp.dir}/WEB-INF"
                     excludes="web.xml,classes/**,lib/**"/>
 
@@ -338,21 +338,21 @@ Buildfile `build.xml`:
 </project>
 ```
 
-Khi chạy `ant war`, Ant:
+When running `ant war`, Ant:
 
-1. Tạo thư mục build và dist.
-2. Biên dịch Java source vào `build/classes` với Servlet API và runtime dependency trên compile classpath.
-3. Copy resource vào cùng `build/classes`.
-4. Tạo WAR với nội dung web tĩnh ở gốc.
-5. Đưa class và resource vào `WEB-INF/classes`.
-6. Đưa JAR trong `lib/runtime` vào `WEB-INF/lib`.
-7. Đưa descriptor được chỉ định vào `WEB-INF/web.xml` và copy các file WEB-INF bổ sung.
+1. Creates the `build` and `dist` directories.
+2. Compiles Java sources into `build/classes` with the Servlet API and runtime dependencies on the compile classpath.
+3. Copies resources into `build/classes`.
+4. Builds the WAR with static web contents at the root.
+5. Places classes and resources into `WEB-INF/classes`.
+6. Places JARs from `lib/runtime` into `WEB-INF/lib`.
+7. Places the specified descriptor at `WEB-INF/web.xml` and copies additional `WEB-INF` files.
 
-File `servlet-api.jar` chỉ được dùng khi biên dịch. Vì nested `<lib>` chỉ lấy `${runtime.lib.dir}`, API do container cung cấp không bị đóng gói vào WAR.
+`servlet-api.jar` is used only during compilation. Because nested `<lib>` includes only `${runtime.lib.dir}`, container-provided APIs are not packaged into the WAR.
 
-## 9. Đóng gói WAR không có `web.xml`
+## 9. Packaging a WAR Without `web.xml`
 
-Nếu ứng dụng dùng Servlet 3.0+ annotation hoặc framework tự cấu hình và không cần deployment descriptor, có thể bỏ thuộc tính `webxml`:
+If the application uses Servlet 3.0+ annotations or auto-configuring frameworks and does not require a deployment descriptor, omit the `webxml` attribute:
 
 ```xml
 <war destfile="${war.file}">
@@ -364,19 +364,19 @@ Nếu ứng dụng dùng Servlet 3.0+ annotation hoặc framework tự cấu hì
 </war>
 ```
 
-Trong trường hợp này, archive không có `WEB-INF/web.xml`. Container sẽ dựa vào annotation, framework hoặc metadata khác theo phiên bản nền tảng web mà nó hỗ trợ. Nếu ứng dụng cần `web.xml` để khai báo mapping, security constraint hoặc cấu hình đặc thù, không dùng cấu hình này.
+In this case, the archive has no `WEB-INF/web.xml`. The container relies on annotations, frameworks, or other metadata supported by its web platform version. If the application needs `web.xml` to declare mappings, security constraints, or custom configurations, do not use this configuration.
 
-Không tạo một `web.xml` rỗng chỉ để làm cho WAR có vẻ đầy đủ. Descriptor nên phản ánh cấu hình triển khai thực sự. Ngược lại, nếu quy định của dự án hoặc container yêu cầu file descriptor, hãy truyền đường dẫn bằng thuộc tính `webxml` và bảo đảm file tồn tại.
+Do not create an empty `web.xml` just to make the WAR look complete. The descriptor should reflect actual deployment configuration. Conversely, if project standards or the container require a descriptor file, pass its path via the `webxml` attribute and ensure the file exists.
 
-## 10. Kiểm tra nội dung WAR
+## 10. Inspecting WAR Contents
 
-WAR là archive ZIP. Có thể xem nội dung bằng lệnh JDK:
+A WAR is a ZIP archive. You can inspect its contents using the JDK command:
 
 ```bash
 jar tf build/dist/inventory-web.war
 ```
 
-Kết quả cần có các đường dẫn như:
+The output should contain paths such as:
 
 ```text
 index.html
@@ -387,94 +387,93 @@ WEB-INF/classes/config/app.properties
 WEB-INF/lib/commons-lang3-3.14.0.jar
 ```
 
-Kiểm tra các điểm sau:
+Verify the following points:
 
-- File tĩnh xuất hiện ở gốc WAR theo đường dẫn mong muốn.
-- Class nằm trong `WEB-INF/classes` với đúng cấu trúc package.
-- Resource production nằm trong `WEB-INF/classes` và có thể được tìm qua classloader.
-- Dependency runtime xuất hiện trong `WEB-INF/lib`.
-- Servlet API và thư viện container-provided không xuất hiện trong `WEB-INF/lib`.
-- `web.xml` có mặt khi được cấu hình; nếu ứng dụng không cần descriptor thì không có entry này.
-- Không có bản sao class/JAR ở gốc WAR hoặc entry trùng do cùng nguồn được đưa vào nhiều nested element.
+- Static files appear at the WAR root at expected paths.
+- Classes reside in `WEB-INF/classes` with the proper package hierarchy.
+- Production resources reside in `WEB-INF/classes` and are discoverable via classloader.
+- Runtime dependencies appear in `WEB-INF/lib`.
+- Servlet API and container-provided libraries do not appear in `WEB-INF/lib`.
+- `web.xml` is present when configured; absent when the application does not require a descriptor.
+- No duplicate classes/JARs exist at the WAR root or duplicate entries from adding the same source across multiple nested elements.
 
-Kiểm tra archive chỉ xác nhận cấu trúc và thành phần được đóng gói. Nó không thay thế việc triển khai WAR lên đúng servlet container để kiểm tra startup, mapping, dependency và hành vi HTTP.
+Inspecting the archive only verifies packaged structure and components. It does not replace deploying the WAR onto the target servlet container to verify startup, mappings, dependencies, and HTTP behavior.
 
-## 11. Triển khai và tương thích container
+## 11. Deployment and Container Compatibility
 
-WAR được triển khai vào servlet container. Container giải nén hoặc đọc archive, thiết lập classloader, nạp các JAR trong `WEB-INF/lib`, nạp class trong `WEB-INF/classes`, rồi khởi tạo ứng dụng web theo metadata và annotation.
+A WAR is deployed into a servlet container. The container unpacks or reads the archive, sets up a classloader, loads JARs in `WEB-INF/lib`, loads classes in `WEB-INF/classes`, and initializes the web application based on metadata and annotations.
 
-Ví dụ, nếu triển khai `inventory-web.war` vào Tomcat với context mặc định, ứng dụng thường được truy cập theo context path tương ứng với tên WAR, chẳng hạn `/inventory-web`. Servlet mapping `/inventory` trong `web.xml` sẽ tạo endpoint `/inventory-web/inventory`.
+For example, deploying `inventory-web.war` to Tomcat with default context settings typically exposes the application at a context path matching the WAR filename, such as `/inventory-web`. A servlet mapping `/inventory` in `web.xml` creates the endpoint `/inventory-web/inventory`.
 
-Khi chọn container, cần căn chỉnh ba yếu tố:
+When selecting a container, align three factors:
 
-1. **Servlet/Jakarta Servlet API:** phiên bản mà source compile và runtime yêu cầu.
-2. **Namespace Java:** `javax.servlet.*` cho nền tảng Java EE/Servlet cũ, `jakarta.servlet.*` cho Jakarta EE/Jakarta Servlet mới.
-3. **Descriptor:** namespace và `version` trong `web.xml` phải tương thích với container đích.
+1. **Servlet/Jakarta Servlet API:** the version required by compilation and runtime.
+2. **Java namespace:** `javax.servlet.*` for legacy Java EE/Servlet platforms, `jakarta.servlet.*` for newer Jakarta EE/Jakarta Servlet.
+3. **Descriptor:** namespace and `version` in `web.xml` must match the target container.
 
-Tomcat 9 thuộc dòng Servlet 4.0 dùng `javax.servlet`; Tomcat 10 trở lên chuyển sang `jakarta.servlet`. Chỉ thay namespace trong `web.xml` không đủ để chuyển ứng dụng: source import, dependency API và các thư viện/framework cũng phải tương thích.
+Tomcat 9 belongs to the Servlet 4.0 line using `javax.servlet`; Tomcat 10 and above switched to `jakarta.servlet`. Changing only the namespace in `web.xml` is not enough to migrate an application: source imports, API dependencies, and libraries/frameworks must also be compatible.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| WAR không có class ứng dụng | Chưa biên dịch hoặc thiếu nested `<classes>` | Kiểm tra target compile và `classes dir` |
-| WAR có class nhưng servlet không khởi tạo | Thiếu dependency runtime hoặc API/container không tương thích | Kiểm tra `WEB-INF/lib`, servlet namespace và container version |
-| Resource không tìm thấy khi chạy | Resource chưa được copy vào classes output | Copy `src/main/resources` vào `${classes.dir}` trước khi đóng gói |
-| JAR dependency không nằm trong WAR | Nested `<lib>` trỏ sai thư mục hoặc include pattern không khớp | Kiểm tra `runtime.lib.dir` và pattern `**/*.jar` |
-| WAR chứa `servlet-api.jar` | Đóng gói cả compile/provided library | Tách `lib/provided` và chỉ đóng gói runtime dependency |
-| Có hai file `WEB-INF/web.xml` hoặc entry trùng | Dùng `webxml` và đồng thời copy descriptor qua FileSet/webinf | Exclude `WEB-INF/**` khỏi fileset gốc và loại `web.xml` khỏi webinf |
-| Trang tĩnh trả 404 | File nằm sai vị trí hoặc bị exclude khỏi WAR | Kiểm tra fileset gốc và `jar tf` |
-| Container báo descriptor không hợp lệ | Namespace/version trong `web.xml` không phù hợp | Dùng schema/version đúng với Servlet/Jakarta Servlet container |
-| Ứng dụng lỗi `ClassNotFoundException` | Thiếu JAR runtime hoặc dependency bắc cầu | Đưa dependency cần thiết vào `lib/runtime` |
-| Lỗi `NoSuchMethodError` hoặc `LinkageError` | WAR chứa nhiều phiên bản thư viện hoặc API xung đột với container | Loại JAR trùng, kiểm tra dependency tree và thư viện container-provided |
-| WAR cũ vẫn còn class đã xóa | Build incremental giữ lại file trong thư mục classes | Chạy `clean` trước khi đóng gói release hoặc dọn output có kiểm soát |
+| WAR has no application classes | Compilation not run or missing nested `<classes>` | Check compile target and `classes dir` |
+| WAR has classes but servlet fails to initialize | Missing runtime dependency or incompatible API/container | Check `WEB-INF/lib`, servlet namespace, and container version |
+| Resource not found at runtime | Resources not copied into classes output | Copy `src/main/resources` into `${classes.dir}` before packaging |
+| JAR dependencies missing from WAR | Nested `<lib>` points to wrong directory or non-matching include pattern | Check `runtime.lib.dir` and `**/*.jar` pattern |
+| WAR contains `servlet-api.jar` | Packaged compile/provided libraries as well | Separate `lib/provided` and package only runtime dependencies |
+| Two `WEB-INF/web.xml` files or duplicate entries | Used `webxml` while also copying descriptor via FileSet/`webinf` | Exclude `WEB-INF/**` from root fileset and `web.xml` from `webinf` |
+| Static page returns 404 | File placed in wrong path or excluded from WAR | Check root fileset and `jar tf` |
+| Container reports invalid descriptor | Namespace/version in `web.xml` is incompatible | Use schema/version matching the Servlet/Jakarta Servlet container |
+| Application throws `ClassNotFoundException` | Missing runtime JAR or transitive dependency | Add required dependencies to `lib/runtime` |
+| `NoSuchMethodError` or `LinkageError` | WAR contains multiple library versions or API conflicting with container | Remove duplicate JARs, inspect dependency tree, and check container-provided libraries |
+| Old WAR retains deleted classes | Incremental build left files in classes directory | Run `clean` before release packaging or clean output intentionally |
 
-## 13. Quy tắc tổ chức buildfile
+## 13. Buildfile Organization Rules
 
-- Dùng `war` để đóng gói, `javac` để biên dịch và `copy` để đưa resource vào output.
-- Đưa class và resource ứng dụng vào một thư mục output rồi ánh xạ bằng `<classes>`.
-- Đưa dependency runtime vào `<lib>` để chúng nằm trong `WEB-INF/lib`.
-- Giữ Servlet API và các API do container cung cấp trong compile classpath nhưng ngoài WAR.
-- Dùng `webxml` khi ứng dụng cần `WEB-INF/web.xml`; nếu không cần, bỏ thuộc tính này theo khả năng của nền tảng đích.
-- Loại `WEB-INF/**` khỏi FileSet gốc nếu đang dùng `webxml`, `classes`, `lib` và `webinf` riêng.
-- Dùng `<webinf>` cho cấu hình bổ sung, tránh copy lại `web.xml`, `classes` hoặc `lib` đã được xử lý riêng.
-- Căn chỉnh phiên bản Servlet/Jakarta Servlet API, namespace source và container triển khai.
-- Kiểm tra archive bằng `jar tf` và triển khai thử trên container đích.
-- Giữ thư mục WAR output riêng với class output và test output để không đóng gói nhầm file.
+- Use `war` for packaging, `javac` for compilation, and `copy` to place resources into output.
+- Place application classes and resources in one output directory and map it with `<classes>`.
+- Pass runtime dependencies to `<lib>` so they land in `WEB-INF/lib`.
+- Keep the Servlet API and container-provided APIs on the compile classpath but outside the WAR.
+- Use `webxml` when the application requires `WEB-INF/web.xml`; if not needed, omit this attribute as supported by the target platform.
+- Exclude `WEB-INF/**` from the root FileSet when using `webxml`, `classes`, `lib`, and `webinf` separately.
+- Use `<webinf>` for extra configs while avoiding re-copying `web.xml`, `classes`, or `lib` handled separately.
+- Align Servlet/Jakarta Servlet API version, source namespace, and deployment container.
+- Inspect the archive with `jar tf` and test deployment on the target container.
+- Keep the WAR output directory separate from class and test outputs so wrong files are not packaged.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Bài 1.** Class `com.example.web.InventoryServlet.class` được biên dịch vào `build/classes`. Muốn đưa class vào WAR ở đúng vị trí, dùng nested element nào?
+**Exercise 1.** The class `com.example.web.InventoryServlet.class` is compiled into `build/classes`. Which nested element places the class at the proper location inside the WAR?
 
-**Đáp án:**
+**Answer:**
 
 ```xml
 <classes dir="build/classes"/>
 ```
 
-Task `war` sẽ đặt class dưới `WEB-INF/classes/com/example/web/InventoryServlet.class`.
+The `war` task will place the class under `WEB-INF/classes/com/example/web/InventoryServlet.class`.
 
-**Bài 2.** Dependency `commons-lang3.jar` cần lúc chạy ứng dụng. Nó nên nằm ở đâu trong WAR?
+**Exercise 2.** The dependency `commons-lang3.jar` is needed by the application at runtime. Where should it reside inside the WAR?
 
-**Đáp án:** Trong `WEB-INF/lib/commons-lang3.jar`, được đưa vào qua nested `<lib>`.
+**Answer:** In `WEB-INF/lib/commons-lang3.jar`, added via nested `<lib>`.
 
-**Bài 3.** Vì sao `servlet-api.jar` thường không được đóng gói vào `WEB-INF/lib`?
+**Exercise 3.** Why is `servlet-api.jar` typically excluded from `WEB-INF/lib`?
 
-**Đáp án:** Servlet container cung cấp Servlet API. WAR chỉ cần API đó trên compile classpath; đóng gói lại có thể gây xung đột classloader hoặc phiên bản.
+**Answer:** The servlet container supplies the Servlet API. The WAR only needs that API on the compile classpath; packaging it again can cause classloader or version conflicts.
 
-**Bài 4.** Khi đã dùng `webxml="${webapp.dir}/WEB-INF/web.xml"`, cần lưu ý gì nếu cũng dùng `<webinf>`?
+**Exercise 4.** Once `webxml="${webapp.dir}/WEB-INF/web.xml"` is used, what must you watch out for if also using `<webinf>`?
 
-**Đáp án:** Loại `web.xml` khỏi nested `<webinf>` và loại `WEB-INF/**` khỏi FileSet gốc để không đưa cùng descriptor vào archive nhiều lần.
+**Answer:** Exclude `web.xml` from nested `<webinf>` and exclude `WEB-INF/**` from the root FileSet so the same descriptor is not placed into the archive multiple times.
 
-**Bài 5.** Ứng dụng Servlet 4.0 dùng `javax.servlet` có thể triển khai trực tiếp trên Tomcat 10 không?
+**Exercise 5.** Can a Servlet 4.0 application using `javax.servlet` be deployed directly on Tomcat 10?
 
-**Đáp án:** Không thể giả định tương thích. Tomcat 10 dùng Jakarta Servlet với package `jakarta.servlet`; ứng dụng cần được chuyển đổi source/dependency/framework sang namespace Jakarta hoặc chạy trên container hỗ trợ `javax.servlet` như Tomcat 9.
+**Answer:** Compatibility cannot be assumed. Tomcat 10 uses Jakarta Servlet with the `jakarta.servlet` package; the application must migrate sources, dependencies, and frameworks to the Jakarta namespace or run on a container supporting `javax.servlet` such as Tomcat 9.
 
-**Bài 6.** Một ứng dụng Servlet 3.0+ dùng annotation và không cần descriptor có thể đóng gói WAR không có `web.xml` không?
+**Exercise 6.** Can a Servlet 3.0+ application using annotations and requiring no descriptor package a WAR without `web.xml`?
 
-**Đáp án:** Có, nếu container và ứng dụng hỗ trợ cấu hình annotation và không có yêu cầu triển khai nào bắt buộc descriptor. Khi đó bỏ thuộc tính `webxml` khỏi task `war`.
+**Answer:** Yes, if the container and application support annotation configuration and no deployment requirement mandates a descriptor. In that case, omit the `webxml` attribute from the `war` task.
 
-## Kết luận
+## Conclusion
 
-Task `war` của Apache Ant ánh xạ từng nhóm đầu vào vào cấu trúc Web Application Archive: `classes` tạo `WEB-INF/classes`, `lib` tạo `WEB-INF/lib`, `webxml` đưa deployment descriptor vào `WEB-INF/web.xml`, còn FileSet và `webinf` bổ sung nội dung web và cấu hình. Khi tách rõ dependency runtime với API do container cung cấp, copy resource vào class output và chọn `web.xml` theo yêu cầu nền tảng, WAR sẽ có cấu trúc dễ triển khai và ít gặp xung đột thư viện.
-
+Apache Ant's `war` task maps each input group into the Web Application Archive layout: `classes` populates `WEB-INF/classes`, `lib` populates `WEB-INF/lib`, `webxml` places the deployment descriptor at `WEB-INF/web.xml`, and FileSet and `webinf` supply web content and extra configuration. By separating runtime dependencies from container-provided APIs, copying resources into class output, and choosing `web.xml` based on platform requirements, the resulting WAR is cleanly structured for deployment with minimal library conflicts.

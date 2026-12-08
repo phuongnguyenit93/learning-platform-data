@@ -1,75 +1,75 @@
-# Chẩn đoán Tomcat không dừng được do tác vụ nền hoặc tài nguyên chưa đóng
+# Diagnosing Tomcat Failing to Stop Due to Background Tasks or Unclosed Resources
 
-## 1. Mục tiêu và phạm vi
+## 1. Scope and Objectives
 
-Một ứng dụng Java trên **Apache Tomcat** có thể phục vụ request bình thường nhưng không dừng gọn khi redeploy WAR, dừng một web application hoặc tắt cả tiến trình Tomcat. Lệnh stop đã chạy, connector có thể đã ngừng nhận request, nhưng JVM vẫn còn sống; hoặc quá trình dừng bị treo trong callback hủy ứng dụng, khi chờ executor hay khi đóng một kết nối bên ngoài. Những nguyên nhân thường gặp gồm thread nền do ứng dụng tự tạo, tác vụ định kỳ không có cơ chế hủy, request bất đồng bộ chưa hoàn tất, pool kết nối chưa đóng, tài nguyên I/O bị giữ và tham chiếu toàn cục giữ lại classloader của webapp.
+A Java application running on **Apache Tomcat** may serve requests normally yet fail to stop cleanly during a WAR redeploy, web application stop, or full Tomcat process shutdown. The stop command runs and connectors may stop accepting requests, yet the JVM stays alive; or shutdown hangs inside an application destroy callback, waiting on an executor or closing an external connection. Common culprits include application-created background threads, periodic tasks without cancellation logic, incomplete asynchronous requests, unclosed connection pools, held I/O resources, and global references pinning the webapp classloader.
 
-Bài học này thuộc chương **Chẩn đoán sự cố** trong module `RUNTIME_SERVLET_CONTAINER_TOMCAT`. Trọng tâm là phân biệt trạng thái dừng của web application với trạng thái thoát của JVM, tìm đúng tác vụ hoặc tài nguyên sở hữu, rồi sửa vòng đời để Tomcat có thể dừng và khởi động lại an toàn.
+This lesson belongs to the **Troubleshooting** chapter in the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module. It focuses on separating web application shutdown from JVM exit, identifying the task or resource owner, and fixing lifecycle management so Tomcat can stop and restart safely.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Phân biệt dừng một context, dừng Tomcat và thoát JVM.
-- Nhận diện thread không được quản lý, executor không shutdown và callback lifecycle bị chặn.
-- Thu thập thread dump, log Catalina và chỉ số runtime để tìm nguyên nhân.
-- Quản lý vòng đời executor, scheduler, JDBC, HTTP client, socket, stream, ThreadLocal và tài nguyên dùng chung.
-- Xử lý async Servlet và WebSocket khi ứng dụng đang dừng.
-- Thiết kế graceful shutdown, drain request, timeout hữu hạn và bài kiểm thử redeploy lặp lại.
+- Distinguish stopping a context, stopping Tomcat, and exiting the JVM.
+- Identify unmanaged threads, un-shutdown executors, and blocked lifecycle callbacks.
+- Collect thread dumps, Catalina logs, and runtime metrics to pinpoint the root cause.
+- Manage lifecycles for executors, schedulers, JDBC, HTTP clients, sockets, streams, `ThreadLocal`, and shared resources.
+- Handle async Servlets and WebSockets cleanly during application shutdown.
+- Design graceful shutdown, request draining, finite timeouts, and repeated redeploy tests.
 
-Ví dụ dùng Tomcat 10.1, Jakarta Servlet và Java 17 trở lên. Tên log, thuộc tính cấu hình và chi tiết triển khai có thể khác theo phiên bản Tomcat, JVM, framework và cách chạy service/container. Luôn đối chiếu với phiên bản đang vận hành.
+Examples use Tomcat 10.1, Jakarta Servlet, and Java 17+. Log filenames, configuration attributes, and implementation details can vary across Tomcat versions, JVMs, frameworks, and service/container runners. Always check against your running version.
 
-## 2. Phân biệt ba trạng thái dừng
+## 2. Distinguishing Three Stop States
 
-Trước khi tìm nguyên nhân, cần xác định chính xác điều gì chưa hoàn tất:
+Before hunting for the root cause, establish precisely what has not completed:
 
-| Trạng thái | Điều gì được dừng? | Dấu hiệu hoàn tất |
+| State | What is stopped? | Completion signal |
 |---|---|---|
-| Dừng một web application/context | Servlet, filter, listener, session và tài nguyên thuộc webapp | Context chuyển sang trạng thái stopped/undeployed; ứng dụng có thể được deploy lại |
-| Dừng Tomcat Server | Các context, service, connector, executor và thành phần container | Lifecycle của Tomcat hoàn tất; server không còn nhận request |
-| Thoát JVM | Toàn bộ tiến trình Java | PID/process kết thúc; hệ điều hành thu hồi tài nguyên của tiến trình |
+| Stopping a web application/context | Servlets, filters, listeners, sessions, and webapp resources | Context transitions to stopped/undeployed; app can be redeployed |
+| Stopping Tomcat Server | Contexts, services, connectors, executors, and container components | Tomcat lifecycle completes; server no longer accepts requests |
+| Exiting the JVM | Entire Java process | PID/process terminates; OS reclaims process resources |
 
-Ba trạng thái có liên quan nhưng không đồng nhất. Ví dụ, Tomcat có thể dừng connector và undeploy context thành công, nhưng một thread không-daemon do ứng dụng tự tạo vẫn chạy. Thread đó có thể giữ classloader của webapp và giữ JVM sống sau khi Tomcat đã dừng phần lớn thành phần container.
+These three states are related but distinct. For example, Tomcat may stop its connectors and undeploy the context cleanly while an application-created non-daemon thread keeps running. That thread can pin the webapp classloader and keep the JVM alive long after container components have shut down.
 
-Ngược lại, nếu callback `ServletContextListener.contextDestroyed()` đang chờ một thao tác mạng vô hạn, quá trình dừng context có thể chưa hoàn tất. Một file descriptor hoặc JDBC connection bị quên đóng không nhất thiết tự giữ JVM sống; nhưng tác vụ đang chờ trên tài nguyên đó, pool không được shutdown hoặc mã cleanup bị chặn có thể làm quá trình dừng kéo dài.
+Conversely, if `ServletContextListener.contextDestroyed()` blocks indefinitely on a network call, context shutdown itself may never finish. A forgotten file descriptor or JDBC connection does not necessarily keep the JVM alive on its own; however, tasks waiting on that resource, un-shutdown pools, or blocked cleanup code can stall shutdown indefinitely.
 
 ```mermaid
 flowchart TD
-    A["Nhận lệnh dừng"] --> B["Ngừng nhận traffic mới / drain"]
-    B --> C["Tomcat dừng context"]
-    C --> D["Callback destroy và cleanup ứng dụng"]
-    D --> E["Dừng connector, service và container"]
-    E --> F["JVM thoát"]
-    D --> G{"Có tác vụ hoặc cleanup bị treo?"}
-    G -- "Có" --> H["Thread dump + log + xác định owner"]
-    H --> I["Hủy tác vụ / đóng tài nguyên có timeout"]
+    A["Receive stop command"] --> B["Stop accepting new traffic / drain"]
+    B --> C["Tomcat stops contexts"]
+    C --> D["Destroy callbacks and app cleanup"]
+    D --> E["Stop connectors, services, and container"]
+    E --> F["JVM exits"]
+    D --> G{"Task or cleanup hanging?"}
+    G -- "Yes" --> H["Thread dumps + logs + identify owner"]
+    H --> I["Cancel task / close resource with timeout"]
     I --> D
-    G -- "Không" --> E
+    G -- "No" --> E
 ```
 
-Nếu log cho thấy context và connector đã dừng nhưng process vẫn còn, tập trung tìm thread nền, shutdown hook hoặc thành phần ngoài Tomcat còn sống. Nếu log dừng giữa callback destroy hoặc component stop, tìm thao tác đang chặn lifecycle trước khi điều tra các thread còn lại.
+If logs show contexts and connectors stopped while the process remains alive, hunt for background threads, shutdown hooks, or non-Tomcat components still running. If logs stall mid-destroy callback or component stop, investigate whatever is blocking that lifecycle step before chasing remaining threads.
 
-## 3. Dấu hiệu thường gặp
+## 3. Common Symptoms
 
-### 3.1. Tomcat đã dừng nhưng process Java vẫn tồn tại
+### 3.1. Tomcat Stopped, Yet the Java Process Remains Alive
 
-- Script stop trả về hoặc log báo các context/connector đã dừng, nhưng PID Java vẫn còn.
-- Thread dump vẫn có thread do ứng dụng đặt tên như `inventory-scheduler`, `report-worker-1`, `Timer-0` hoặc `pool-4-thread-1`.
-- JVM chỉ thoát sau khi thread nền hoàn thành, hoặc sau khi quản trị viên buộc dừng process.
-- Redeploy nhiều lần làm tăng số thread cùng tên hoặc giữ lại classloader cũ.
+- The stop script returns or logs report contexts/connectors stopped, yet the Java PID stays running.
+- Thread dumps still contain application-named threads such as `inventory-scheduler`, `report-worker-1`, `Timer-0`, or `pool-4-thread-1`.
+- The JVM exits only after the background thread finishes, or after an administrator force-kills the process.
+- Repeated redeploys multiply threads with identical names or keep old classloaders pinned.
 
-Đây là dấu hiệu điển hình của thread hoặc executor không được quản lý theo vòng đời webapp. Tuy nhiên, cần đọc stack trace để phân biệt thread đang làm việc, đang chờ queue, chờ socket hay đang kẹt trong native I/O.
+This is the classic signature of threads or executors not managed alongside the webapp lifecycle. Still, inspect stack traces to distinguish threads actively doing work from threads waiting on queues, sockets, or native I/O.
 
-### 3.2. Lệnh dừng bị treo trong lúc context đang hủy
+### 3.2. Stop Command Hangs During Context Destruction
 
-- Log có thông báo bắt đầu stop/undeploy nhưng không có thông báo hoàn tất.
-- Thread thực hiện lifecycle đang chờ `awaitTermination()`, `join()`, JDBC, HTTP request, khóa hoặc file I/O.
-- Callback `contextDestroyed`, `@PreDestroy`, `Servlet.destroy` hoặc hook của framework chạy lâu.
-- Một tác vụ nền giữ lock mà cleanup cần lấy, tạo deadlock.
+- Logs record stop/undeploy starting but never print completion.
+- The lifecycle thread blocks in `awaitTermination()`, `join()`, JDBC, an HTTP call, a lock, or file I/O.
+- `contextDestroyed`, `@PreDestroy`, `Servlet.destroy`, or framework shutdown hooks run excessively long.
+- A background task holds a lock that cleanup needs to acquire, causing a deadlock.
 
-Không nên tăng timeout vô hạn để che tình trạng này. Cleanup phải có deadline, có log tiến độ và có hành vi khi không thể đóng sạch.
+Never raise shutdown timeouts indefinitely to mask this behavior. Cleanup must enforce deadlines, log progress, and define behavior when a resource refuses to close cleanly.
 
-### 3.3. Log cảnh báo thread/classloader hoặc driver
+### 3.3. Thread/Classloader or Driver Warnings in Logs
 
-Tomcat có thể ghi cảnh báo tương tự:
+Tomcat may emit warnings such as:
 
 ```text
 The web application [...] appears to have started a thread named [...]
@@ -79,17 +79,17 @@ The web application [...] registered the JDBC driver [...]
 but failed to unregister it when the web application was stopped.
 ```
 
-Thông điệp chính xác tùy phiên bản. Các cảnh báo này thường cho biết webapp để lại thread hoặc đăng ký JDBC driver sau khi context dừng. Chúng là bằng chứng quan trọng về nguy cơ rò rỉ classloader khi redeploy, nhưng không phải mọi cảnh báo đều chứng minh đây là nguyên nhân duy nhất khiến JVM không thoát.
+Exact wording varies by version. These warnings indicate that the webapp left behind threads or JDBC driver registrations after the context stopped. They are strong evidence of a classloader leak risk on redeploy, though not every warning is necessarily the sole reason the JVM fails to exit.
 
-Một số cảnh báo khác có thể nhắc tới `ThreadLocal` chưa được xóa, MBean chưa unregister hoặc tài nguyên toàn cục. Hãy đọc toàn bộ log quanh thời điểm stop để xác định context nào và resource nào được nhắc tới.
+Other warnings may mention unremoved `ThreadLocal` values, unregistered MBeans, or global resources. Read the entire log window around stop time to see which context and resources are cited.
 
-## 4. Tìm thread hoặc thao tác đang giữ quá trình dừng
+## 4. Finding the Thread or Operation Holding Up Shutdown
 
-### 4.1. Lấy nhiều thread dump
+### 4.1. Capturing Multiple Thread Dumps
 
-Thread dump là ảnh chụp stack của các thread tại một thời điểm. Nên lấy ít nhất hai hoặc ba bản cách nhau khoảng 5–10 giây để xem thread có tiến triển hay luôn kẹt ở cùng vị trí.
+A thread dump is a point-in-time snapshot of all thread stacks. Take at least two or three snapshots spaced 5–10 seconds apart to see whether threads make progress or stay stuck at the exact same call site.
 
-Trên Linux:
+On Linux:
 
 ```bash
 jcmd <PID> Thread.print -l > thread-dump-1.txt
@@ -97,7 +97,7 @@ sleep 10
 jcmd <PID> Thread.print -l > thread-dump-2.txt
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 jcmd.exe <PID> Thread.print -l | Out-File -Encoding utf8 thread-dump-1.txt
@@ -105,48 +105,48 @@ Start-Sleep -Seconds 10
 jcmd.exe <PID> Thread.print -l | Out-File -Encoding utf8 thread-dump-2.txt
 ```
 
-Thay `<PID>` bằng PID của JVM Tomcat. Chạy lệnh dưới cùng tài khoản hoặc quyền cho phép attach JVM và dùng bộ công cụ `jcmd` tương thích với Java đang chạy. Nếu không attach được, kiểm tra quyền hệ điều hành, phiên bản JDK/JRE và cách tiến trình được khởi chạy. `jstack -l <PID>` là lựa chọn khác trong môi trường có công cụ phù hợp.
+Replace `<PID>` with the Tomcat JVM PID. Run under the same account or sufficient permissions to attach to the JVM, using a `jcmd` matching the running Java version. If attach fails, check OS permissions, JDK/JRE version, and process launch method. `jstack -l <PID>` is an alternative where available.
 
-### 4.2. Tìm các thread đáng nghi
+### 4.2. Spotting Suspect Threads
 
-| Tên hoặc stack thường gặp | Ý nghĩa cần xác minh |
+| Common name or stack | What to verify |
 |---|---|
-| `inventory-scheduler`, `report-worker-*` | Thread do ứng dụng hoặc thư viện tạo; tìm nơi khởi tạo và cơ chế dừng |
-| `pool-N-thread-N` | Thread từ ExecutorService; xác định executor sở hữu và queue/task đang chạy |
-| `Timer-N` | Có thể là `java.util.Timer` chưa `cancel()` |
-| `ForkJoinPool.commonPool-worker-*` | Tác vụ dùng common pool; tìm CompletableFuture hoặc thư viện gửi việc không đồng bộ |
-| `http-nio-8080-exec-*` | Worker thread của Tomcat; xác định request nào còn chạy hoặc đang chờ |
-| Thread chờ `SocketInputStream.read` hoặc client HTTP | Có thể đang chờ mạng; kiểm tra connect/read timeout và hủy request |
-| Thread chờ `CountDownLatch.await`, `Future.get` hoặc `join` | Mã đang đợi tác vụ khác; kiểm tra deadlock hoặc tác vụ không hoàn tất |
-| Thread ở trạng thái `BLOCKED` | Đang đợi monitor; dùng phần monitor/lock trong dump để tìm thread giữ khóa |
+| `inventory-scheduler`, `report-worker-*` | Thread created by app or library; locate creation site and shutdown mechanism |
+| `pool-N-thread-N` | Thread from `ExecutorService`; identify owning executor and queued/running tasks |
+| `Timer-N` | Likely `java.util.Timer` without `cancel()` |
+| `ForkJoinPool.commonPool-worker-*` | Task using the common pool; check `CompletableFuture` or libraries submitting async work |
+| `http-nio-8080-exec-*` | Tomcat worker thread; check which request is still running or blocked |
+| Thread waiting in `SocketInputStream.read` or HTTP client | Likely waiting on network; check connect/read timeouts and cancellation |
+| Thread waiting in `CountDownLatch.await`, `Future.get`, or `join` | Code waiting on another task; check for deadlocks or incomplete work |
+| Thread in `BLOCKED` state | Waiting on a monitor; inspect lock/monitor section of dump to find lock holder |
 
-Tên thread chỉ là gợi ý. Thread `http-nio-8080-exec-*` ở trạng thái chờ khi server đang chạy có thể hoàn toàn bình thường; một pool idle không tự chứng minh rò rỉ. Hãy xem stack, trạng thái, owner và thời điểm dump.
+Thread names are only hints. `http-nio-8080-exec-*` threads waiting while the server runs can be completely normal; an idle pool does not prove a leak. Always inspect stacks, states, owners, and dump timestamps.
 
-### 4.3. Đọc stack và đối chiếu log
+### 4.3. Reading Stacks and Correlating Logs
 
-Tìm các điểm sau trong từng dump:
+Look for these details in each dump:
 
-- Thread đang ở method nào của ứng dụng hoặc thư viện; stack có nằm trong callback destroy không?
-- Thread chờ network, database, filesystem, queue hay lock?
-- Có thread khác giữ monitor mà cleanup đang chờ không?
-- Thread có biến mất giữa các dump hay vẫn tồn tại ở cùng stack?
-- Có nhiều thread được tạo sau mỗi lần deploy/redeploy không?
+- Which application or library method the thread is executing; is the stack inside a destroy callback?
+- Whether the thread is waiting on network, database, filesystem, queue, or lock.
+- Whether another thread holds a monitor that cleanup is waiting to enter.
+- Whether the thread disappears between dumps or stays pinned on the same stack.
+- Whether duplicate threads accumulate after each deploy/redeploy.
 
-Ghép thời điểm dump với Catalina log, application log, log của connection pool và load balancer. Nếu thread đang chạy một truy vấn SQL, cần biết query có timeout hay không; nếu đang chờ HTTP client, kiểm tra deadline và cơ chế cancel. Đừng kết luận chỉ dựa vào trạng thái `WAITING` hoặc `TIMED_WAITING`.
+Match dump timestamps against Catalina logs, application logs, connection pool logs, and load balancer logs. If a thread is mid-SQL query, check whether query timeouts exist; if waiting on an HTTP client, inspect deadlines and cancellation hooks. Never draw conclusions from `WAITING` or `TIMED_WAITING` status alone.
 
-### 4.4. Xác định thread thuộc webapp nào
+### 4.4. Identifying Which Webapp Owns a Thread
 
-Ghi tên thread khi tạo, tên executor và component sở hữu. Tomcat có thể cảnh báo thread thuộc web application khi dừng context; thread dump cơ bản không luôn hiển thị đầy đủ context classloader. Khi cần, bổ sung log tên ứng dụng, classloader identity và vòng đời component tại thời điểm tạo/dừng.
+Assign recognizable names when creating threads, executors, and owning components. Tomcat can warn about threads tied to a web application when stopping its context; basic thread dumps do not always show the context classloader clearly. When needed, log the application name, classloader identity, and component lifecycle at creation and teardown.
 
-Thread được tạo bởi webapp thường có context classloader trỏ về classloader của ứng dụng. Nếu thread sống sau undeploy, nó có thể giữ classloader cũ cùng static cache, class và object của ứng dụng. Deploy lại nhiều lần sẽ tạo nhiều classloader và tăng heap sử dụng dù số request không tăng.
+Threads spawned by a webapp typically inherit the app's context classloader. If a thread survives undeploy, it can pin the old classloader along with static caches, classes, and objects. Repeated redeploys then accumulate multiple classloaders and push up memory usage even without traffic growth.
 
-## 5. Nguyên nhân 1: thread nền hoặc ExecutorService không được shutdown
+## 5. Cause 1: Background Threads or `ExecutorService` Not Shut Down
 
-### 5.1. Vì sao thread tự tạo gây vấn đề?
+### 5.1. Why Custom Threads Cause Trouble
 
-Một thread Java mặc định là **non-daemon** nếu không được cấu hình khác. Khi thread đó còn chạy, JVM không thể thoát tự nhiên. Tác vụ có thể là scheduler gửi báo cáo, worker xử lý queue, vòng lặp polling, consumer message hoặc thread được thư viện tạo ngầm.
+Java threads default to **non-daemon** unless configured otherwise. As long as one non-daemon thread runs, the JVM cannot exit naturally. That work could be a reporting scheduler, queue worker, polling loop, message consumer, or library-spawned background thread.
 
-Đoạn code dưới đây là ví dụ có lỗi:
+The snippet below illustrates a faulty implementation:
 
 ```java
 public class BadWorker {
@@ -159,18 +159,18 @@ public class BadWorker {
     }
 
     private void pollAndProcess() {
-        // Đọc queue hoặc gọi hệ thống bên ngoài.
+        // Read a queue or call an external system.
     }
 }
 ```
 
-Thread không có cờ dừng, không xử lý interrupt và không có nơi lưu reference để hủy. Khi webapp undeploy, Tomcat không thể biết cách kết thúc logic nghiệp vụ này một cách an toàn.
+This thread has no stop flag, ignores interrupts, and keeps no reference for cancellation. When the webapp undeploys, Tomcat has no way to terminate this business loop safely.
 
-Không khắc phục bằng cách chỉ gọi `thread.setDaemon(true)`. Daemon thread không giữ JVM sống, nhưng vẫn có thể giữ classloader, socket, file hoặc thực hiện ghi dữ liệu dang dở khi JVM thoát. Cần quản lý vòng đời và đóng tài nguyên đúng cách.
+Do not fix this merely by calling `thread.setDaemon(true)`. A daemon thread stops blocking JVM exit, yet it can still pin the classloader, hold sockets or files open, or leave partial writes behind when the JVM terminates. Manage its lifecycle properly and close resources explicitly.
 
-### 5.2. Quản lý scheduler trong ServletContextListener
+### 5.2. Managing a Scheduler in `ServletContextListener`
 
-Một ứng dụng có thể tạo scheduler trong `contextInitialized` và dừng nó trong `contextDestroyed`. Ví dụ sau dùng timeout hữu hạn và thread name có thể nhận diện:
+An application can create a scheduler in `contextInitialized` and stop it in `contextDestroyed`. The example below uses finite timeouts and a recognizable thread name:
 
 ```java
 package example;
@@ -211,8 +211,8 @@ public class BackgroundTaskLifecycle implements ServletContextListener {
     }
 
     private void runMaintenance() {
-        // Thực hiện một lượt công việc có giới hạn thời gian.
-        // Các thao tác mạng/DB phải có timeout riêng.
+        // Perform one bounded unit of work.
+        // Network/DB operations must enforce their own timeouts.
     }
 
     @Override
@@ -242,44 +242,44 @@ public class BackgroundTaskLifecycle implements ServletContextListener {
 }
 ```
 
-Đây là mẫu minh họa cho **tài nguyên do webapp sở hữu**. Trong ứng dụng thật, cần đảm bảo task không thể chạy lại sau khi bắt đầu shutdown, thao tác bên trong có timeout và có thể phản hồi interrupt. Nếu task đang gọi một API không có timeout hoặc đang giữ lock vô hạn, `shutdownNow()` chỉ gửi interrupt; nó không đảm bảo thread chấm dứt.
+This illustrates a pattern for **webapp-owned resources**. In production code, ensure tasks cannot reschedule after shutdown begins, and ensure internal operations enforce timeouts and respond to interrupts. If a task blocks on an un-timed API or holds an indefinite lock, `shutdownNow()` only sends an interrupt; it does not guarantee the thread exits.
 
-Không nuốt `InterruptedException`. Khi bắt exception để cleanup, hãy dừng công việc phù hợp và khôi phục cờ interrupt bằng `Thread.currentThread().interrupt()` nếu không tiếp tục ném exception.
+Never swallow `InterruptedException`. When catching it during cleanup, halt work appropriately and restore the interrupt flag via `Thread.currentThread().interrupt()` unless rethrowing.
 
-### 5.3. Quy tắc shutdown cho ExecutorService
+### 5.3. `ExecutorService` Shutdown Pattern
 
-Chu trình thông dụng:
+Standard shutdown sequence:
 
-1. Ngừng nhận task mới bằng `shutdown()`.
-2. Chờ task đang chạy hoàn thành trong một khoảng hữu hạn bằng `awaitTermination(timeout, unit)`.
-3. Nếu hết hạn, gọi `shutdownNow()` để yêu cầu hủy bằng interrupt.
-4. Chờ thêm một khoảng hữu hạn; nếu vẫn còn task, ghi log owner và trạng thái để điều tra.
+1. Stop accepting new tasks via `shutdown()`.
+2. Wait a finite period for running tasks via `awaitTermination(timeout, unit)`.
+3. On timeout, call `shutdownNow()` to request cancellation via interrupt.
+4. Wait another finite period; if tasks remain alive, log owner and state for investigation.
 
-`shutdownNow()` không cưỡng chế dừng thread. Task phải hợp tác bằng cách kiểm tra interrupt, sử dụng API có timeout và đóng tài nguyên trong `finally`. Tránh chờ vô hạn bằng `awaitTermination` không có deadline hoặc `Future.get()` không timeout trong callback destroy.
+`shutdownNow()` does not forcibly kill threads. Tasks must cooperate by checking interrupts, using timed APIs, and closing resources in `finally`. Avoid unbounded `awaitTermination` calls or untimed `Future.get()` inside destroy callbacks.
 
-Nếu dùng `CompletableFuture`, nên truyền executor thuộc quyền sở hữu của ứng dụng thay vì vô tình gửi công việc dài hạn vào `ForkJoinPool.commonPool()`. Không shutdown common pool vì đây là pool dùng chung trong JVM. Hãy lưu các future cần quản lý, hủy công việc phù hợp và bảo đảm task có thể kết thúc.
+With `CompletableFuture`, supply an application-owned executor rather than accidentally offloading long-running work onto `ForkJoinPool.commonPool()`. Never shut down the common pool, as it is shared across the JVM. Track managed futures, cancel work appropriately, and ensure tasks can terminate.
 
-Với `java.util.Timer`, gọi `cancel()` và cân nhắc `purge()` để loại bỏ task đã hủy khỏi queue. Với scheduler/framework, dùng lifecycle API chính thức của thư viện thay vì tạo thread phụ bên ngoài vòng đời quản lý.
+For `java.util.Timer`, call `cancel()` and consider `purge()` to clear canceled tasks from the queue. For framework schedulers, use the framework's official lifecycle APIs instead of spawning detached threads outside managed lifecycles.
 
-## 6. Nguyên nhân 2: tài nguyên I/O, JDBC và client pool chưa đóng
+## 6. Cause 2: Unclosed I/O, JDBC, and Client Pools
 
-### 6.1. Tài nguyên cần được đóng
+### 6.1. Resources That Must Be Closed
 
-| Tài nguyên | Vấn đề nếu không đóng | Cách quản lý |
+| Resource | Failure mode if left open | Management approach |
 |---|---|---|
-| File/InputStream/OutputStream | Giữ file handle, buffer hoặc khóa file | try-with-resources, close trong mọi nhánh |
-| Socket/HTTP response body | Giữ kết nối và thread chờ I/O | Đặt connect/read/call timeout, đóng response/client |
-| JDBC Connection/Statement/ResultSet | Giữ connection pool, transaction hoặc cursor | try-with-resources, rollback khi lỗi |
-| Executor/queue/consumer | Worker vẫn chạy hoặc chờ vô hạn | Ngừng nhận việc, drain/cancel, shutdown |
-| JMS/Kafka/message client | Consumer tiếp tục poll hoặc callback | Dừng consumer và close client theo API |
-| Metrics/tracing/logging SDK | Thread exporter hoặc buffer chưa flush | Gọi close/shutdown với deadline |
-| MBean/driver đăng ký toàn cục | Giữ classloader hoặc object sau undeploy | Unregister đúng tài nguyên do ứng dụng đăng ký |
+| Files / `InputStream` / `OutputStream` | Holds file handles, buffers, or file locks | `try-with-resources`, close on all branches |
+| Sockets / HTTP response bodies | Keeps connections and I/O threads open | Set connect/read/call timeouts, close responses/clients |
+| JDBC `Connection` / `Statement` / `ResultSet` | Exhausts pool, holds transactions or cursors | `try-with-resources`, roll back on errors |
+| Executors / queues / consumers | Workers keep running or blocking indefinitely | Stop intake, drain/cancel, shut down |
+| JMS / Kafka / message clients | Consumers keep polling or firing callbacks | Stop consumers and close clients per API |
+| Metrics / tracing / logging SDKs | Exporter threads or unflushed buffers remain | Call close/shutdown with a deadline |
+| Globally registered MBeans / drivers | Pins classloader or objects after undeploy | Unregister exact resources registered by the app |
 
-Một file handle đơn lẻ thường không giữ JVM sống, nhưng có thể chặn việc xóa/đổi file hoặc làm cạn giới hạn hệ điều hành. Một connection chưa đóng có thể khiến pool cạn, làm callback shutdown chờ mãi để lấy connection khác. Phải xác định quan hệ giữa resource và thread đang chờ.
+A single unclosed file handle rarely keeps the JVM alive, yet it can block file deletion/replacement or exhaust OS file-descriptor limits. An unclosed database connection can exhaust the pool, leaving shutdown cleanup waiting forever for another connection. Map the dependency between held resources and waiting threads.
 
-### 6.2. Dùng try-with-resources cho JDBC và stream
+### 6.2. Using `try-with-resources` for JDBC and Streams
 
-Ví dụ:
+Example:
 
 ```java
 String sql = "SELECT id, name FROM product WHERE active = ?";
@@ -296,19 +296,19 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-`try-with-resources` bảo đảm close được gọi khi block kết thúc bình thường hoặc có exception. Nếu thao tác DB chạy lâu, vẫn cần query timeout hoặc timeout của pool phù hợp. Đóng connection chỉ xảy ra sau khi code thoát khỏi block; một vòng lặp xử lý không có giới hạn vẫn có thể giữ connection quá lâu.
+`try-with-resources` guarantees `close()` runs whether the block exits normally or via exception. If a DB operation runs slow, you still need query and pool timeouts. Connections close only after leaving the block; an unbounded processing loop can still hold a connection too long.
 
-### 6.3. Phân biệt tài nguyên container-managed và application-managed
+### 6.3. Distinguishing Container-Managed vs. Application-Managed Resources
 
-Nếu ứng dụng lấy `DataSource` từ Tomcat JNDI, pool có thể do **container quản lý**. Webapp phải đóng `Connection`, `Statement` và `ResultSet` đã mượn; không tự ý đóng toàn bộ `DataSource` hoặc deregister driver dùng chung của container.
+If an application looks up a `DataSource` from Tomcat JNDI, the pool may be **container-managed**. The webapp must close borrowed `Connection`, `Statement`, and `ResultSet` objects; it must not close the shared `DataSource` itself or deregister container-owned drivers.
 
-Nếu ứng dụng tự tạo HikariCP hoặc pool khác, chính ứng dụng sở hữu pool đó và cần gọi API shutdown/close trong lifecycle của nó. Xác định rõ ai tạo, ai cấu hình và ai chịu trách nhiệm đóng trước khi thêm cleanup. Đóng nhầm tài nguyên dùng chung có thể làm hỏng ứng dụng khác.
+If the application instantiates HikariCP or another pool directly, the application owns that pool and must call its shutdown/close API during its lifecycle. Establish clearly who creates, configures, and closes each resource before adding teardown code—closing a shared resource can break neighboring applications.
 
-## 7. Nguyên nhân 3: HTTP client, socket hoặc thao tác bên ngoài không có timeout
+## 7. Cause 3: HTTP Clients, Sockets, or External Calls Without Timeouts
 
-Một callback dừng có thể chờ API ngoài, database, DNS, message broker hoặc filesystem. Nếu request không có timeout, task có thể chờ lâu hơn thời gian dừng mà hệ thống cho phép.
+A shutdown callback may wait on an external API, database, DNS lookup, message broker, or filesystem. Without timeouts, a single call can block longer than the system's shutdown budget.
 
-Ví dụ về chính sách timeout cho một HTTP call:
+Example timeout policy for an HTTP call:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -325,19 +325,19 @@ HttpResponse<String> response = client.send(
     request, HttpResponse.BodyHandlers.ofString());
 ```
 
-Ví dụ dùng `java.net.http.HttpClient`; cần import các lớp `java.net.http`, `java.net.URI` và `java.time.Duration`. `connectTimeout` giới hạn thời gian thiết lập kết nối; `HttpRequest.timeout` giới hạn thời gian của request. Một timeout không thay thế timeout ở mọi tầng: DNS, proxy, TLS, response body streaming và các client thư viện khác có thể có cấu hình riêng.
+This uses `java.net.http.HttpClient` and requires importing classes from `java.net.http`, `java.net.URI`, and `java.time.Duration`. `connectTimeout` caps connection setup; `HttpRequest.timeout` caps total request duration. One timeout does not cover every layer: DNS, proxies, TLS, streaming bodies, and third-party client libraries may have separate timeout settings.
 
-Với Java 17, `HttpClient` chưa có API `close()`; cần quản lý request/future đang chạy, hủy công việc phù hợp và đọc/đóng response body theo cách dùng. API quản lý vòng đời `close()/shutdown()` của `HttpClient` được bổ sung ở các Java release mới hơn (ví dụ Java 21). Vì vậy, khi đóng client pool hoặc SDK, luôn dùng API tương ứng với phiên bản thư viện/JDK thực tế thay vì giả định mọi client đều có cùng phương thức close.
+In Java 17, `HttpClient` lacks a `close()` API; track in-flight requests/futures, cancel active work appropriately, and consume/close response bodies per usage pattern. Lifecycle methods `close()/shutdown()` for `HttpClient` arrived in newer Java releases (such as Java 21). Therefore, when closing client pools or SDKs, consult the API for your actual library and JDK version rather than assuming uniform close methods.
 
-Nếu một task nền bị hủy, cần gọi API cancel/close tương ứng và kiểm tra kết quả. Không để callback destroy chờ một network call vô thời hạn. Với socket tự quản lý, đóng socket để giải phóng thread đang block read; xử lý exception đóng kết nối như một nhánh shutdown dự kiến.
+When canceling a background task, invoke the corresponding cancel/close API and verify the outcome. Never let destroy callbacks wait indefinitely on network calls. For app-managed sockets, closing the socket unblocks threads stuck in reads; treat socket-close exceptions as an expected branch during shutdown.
 
-## 8. Nguyên nhân 4: Async Servlet, WebSocket và tác vụ request chưa kết thúc
+## 8. Cause 4: Unfinished Async Servlets, WebSockets, and Request Tasks
 
-### 8.1. Async Servlet phải có đường kết thúc
+### 8.1. Async Servlets Must Have a Completion Path
 
-Khi Servlet gọi `request.startAsync()`, request chuyển sang chế độ bất đồng bộ. Ứng dụng chịu trách nhiệm hoàn tất bằng `AsyncContext.complete()` hoặc xử lý timeout/error theo thiết kế. Nếu task nền không hoàn tất, không gọi complete hoặc không phản hồi timeout, request có thể tồn tại lâu và giữ trạng thái/tài nguyên.
+When a Servlet invokes `request.startAsync()`, the request enters asynchronous mode. The application becomes responsible for completing it via `AsyncContext.complete()` or handling timeouts/errors as designed. If background work stalls, never calls `complete()`, or ignores timeouts, requests linger and retain state and resources.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ```java
 AsyncContext async = request.startAsync();
@@ -354,35 +354,35 @@ executor.execute(() -> {
         try {
             async.complete();
         } catch (IllegalStateException alreadyCompleted) {
-            // Timeout/error path có thể đã hoàn tất request.
+            // Timeout/error path may have already completed the request.
         }
     }
 });
 ```
 
-Đây là cấu trúc minh họa, cần đồng bộ quyền ghi response và xử lý race giữa task, timeout, disconnect và callback. Trong code thực tế, dùng `AsyncListener` để xử lý `onTimeout`, `onError` và `onComplete`; đảm bảo complete đúng một lần, hủy task khi phù hợp và không ghi response sau khi request đã hoàn tất.
+This snippet is illustrative; production code must synchronize response writing and resolve races between background tasks, timeouts, client disconnects, and callbacks. Use an `AsyncListener` to handle `onTimeout`, `onError`, and `onComplete`; ensure `complete()` runs exactly once, cancel background tasks when appropriate, and never write to the response after completion.
 
-Executor phục vụ async request cũng phải có lifecycle và giới hạn queue. Không tạo một thread mới cho mỗi request mà không có giới hạn.
+The executor backing async requests must also enforce lifecycle management and queue bounds. Never spawn an unbounded new thread per async request.
 
-### 8.2. WebSocket và kết nối lâu dài
+### 8.2. WebSockets and Long-Lived Connections
 
-WebSocket session có thể tồn tại lâu sau khi request handshake ban đầu đã xong. Khi context dừng, ứng dụng nên:
+WebSocket sessions persist long after the initial HTTP handshake finishes. When stopping a context, the application should:
 
-- Ngừng nhận session hoặc message mới theo cơ chế của ứng dụng.
-- Theo dõi các session đang mở và gửi close có lý do phù hợp.
-- Dừng heartbeat, scheduler và listener do ứng dụng tạo.
-- Chờ callback close trong giới hạn thời gian; ghi log session không đóng được.
-- Giải phóng buffer, queue và reference tới session sau khi hoàn tất.
+- Stop accepting new sessions or messages per application rules.
+- Track open sessions and send close frames with an appropriate close reason.
+- Stop application-created heartbeats, schedulers, and listeners.
+- Wait a bounded time for close callbacks; log any sessions that fail to close cleanly.
+- Release buffers, queues, and session references afterward.
 
-Không giữ session trong static collection vô thời hạn. Nếu có nhiều node, cần phân biệt session thuộc node nào và không dùng một node khác để đóng tài nguyên cục bộ.
+Never retain sessions indefinitely in static collections. In multi-node setups, track which node owns each session and never attempt to close local resources from another node.
 
-## 9. Nguyên nhân 5: ThreadLocal, classloader, JDBC driver và tài nguyên toàn cục
+## 9. Cause 5: `ThreadLocal`, Classloaders, JDBC Drivers, and Global Resources
 
-### 9.1. Xóa ThreadLocal sau mỗi request/task
+### 9.1. Clearing `ThreadLocal` After Every Request or Task
 
-Thread pool tái sử dụng worker thread. Nếu request lưu thông tin user, tenant hoặc correlation ID vào `ThreadLocal` mà không xóa, request tiếp theo có thể nhìn thấy dữ liệu cũ; đồng thời value có thể giữ object của webapp sau redeploy.
+Thread pools reuse worker threads. If a request stores user, tenant, or correlation data in a `ThreadLocal` without clearing it, subsequent requests may read stale data, and the stored value can pin webapp objects across redeploys.
 
-Mẫu an toàn:
+Safe pattern:
 
 ```java
 private static final ThreadLocal<String> REQUEST_ID = new ThreadLocal<>();
@@ -397,192 +397,192 @@ public void handle(String requestId) {
 }
 ```
 
-Áp dụng tương tự cho MDC của logging framework, security context, transaction context và tenant context. Cleanup phải ở `finally` để chạy cả khi exception xảy ra.
+Apply the same discipline to logging MDCs, security contexts, transaction contexts, and tenant contexts. Always clean up inside `finally` so it executes even when exceptions occur.
 
-### 9.2. Classloader leak do thread và static reference
+### 9.2. Classloader Leaks from Threads and Static References
 
-Mỗi webapp thường có classloader riêng. Nếu một thread tồn tại lâu và giữ context classloader của webapp, hoặc một thư viện toàn cục giữ object/class của webapp, classloader cũ có thể không được garbage collector thu hồi sau redeploy.
+Each webapp typically uses its own classloader. If a long-lived thread retains the webapp's context classloader, or a global library holds a webapp object or class, garbage collection cannot reclaim the old classloader after redeploy.
 
-Các nguồn thường gặp:
+Common sources include:
 
-- Thread hoặc executor tạo từ webapp chưa dừng.
-- `ThreadLocal` trên thread thuộc pool dùng chung chưa remove.
-- Static registry/cache/listener lưu object của webapp.
-- JDBC driver do webapp đăng ký nhưng không deregister đúng ownership.
-- MBean, RMI target, logging appender hoặc callback toàn cục chưa unregister.
-- Shutdown hook đăng ký theo từng lần deploy và giữ classloader.
+- Unstopped threads or executors started by the webapp.
+- Uncleared `ThreadLocal` values on shared pool threads.
+- Static registries, caches, or listeners holding webapp objects.
+- JDBC drivers registered by the webapp and never deregistered by their owner.
+- Unregistered MBeans, RMI targets, logging appenders, or global callbacks.
+- Shutdown hooks registered on every deploy pinning old classloaders.
 
-Tomcat có cơ chế phát hiện/cảnh báo và một số biện pháp giảm tác động của memory leak theo phiên bản. Không dựa vào cơ chế cưỡng chế của container để thay cho cleanup của ứng dụng. Không dùng `Thread.stop()` hoặc cấu hình ép dừng thread như giải pháp thường lệ: dừng thread giữa transaction/critical section có thể làm dữ liệu và trạng thái ứng dụng hỏng.
+Tomcat provides leak detection warnings and certain mitigation helpers depending on version. Never rely on container-forced cleanup instead of proper application teardown. Do not use `Thread.stop()` or forced thread-killing configs as routine fixes: killing a thread inside a transaction or critical section can corrupt data and application state.
 
-### 9.3. JDBC driver và MBean
+### 9.3. JDBC Drivers and MBeans
 
-Nếu webapp tự đăng ký driver, cần gỡ đăng ký đúng driver do chính webapp tạo và đúng thời điểm context dừng. Không lặp qua `DriverManager.getDrivers()` rồi deregister tất cả driver nhìn thấy: một số driver có thể thuộc container hoặc ứng dụng khác.
+If a webapp registers a JDBC driver itself, deregister only the driver created by that webapp when the context stops. Do not iterate `DriverManager.getDrivers()` and deregister every visible driver: some may belong to the container or neighboring apps.
 
-Tương tự, MBean do webapp đăng ký cần unregister bằng ObjectName tương ứng trong cleanup. Nếu registry toàn cục giữ object của webapp, classloader cũ có thể không giải phóng được. Ghi log khi đăng ký và gỡ đăng ký để có thể đối chiếu.
+Similarly, unregister webapp-registered MBeans by their `ObjectName` during cleanup. If a global registry holds webapp objects, the old classloader remains pinned. Log registrations and unregistrations for auditability.
 
-### 9.4. Cẩn trọng với shutdown hook
+### 9.4. Caution with Shutdown Hooks
 
-`Runtime.addShutdownHook()` gắn hook với **JVM shutdown**, không phải vòng đời undeploy của từng web application. Redeploy một WAR không làm JVM thoát, vì vậy hook đó không thay thế `ServletContextListener.contextDestroyed()`. Đăng ký hook mỗi lần deploy có thể tạo nhiều hook giữ tham chiếu tới classloader cũ.
+`Runtime.addShutdownHook()` binds hooks to **JVM shutdown**, not per-webapp undeploy lifecycles. Redeploying a single WAR does not stop the JVM, so shutdown hooks do not replace `ServletContextListener.contextDestroyed()`. Registering a hook on every deploy creates duplicate hooks pinning old classloaders.
 
-Chỉ đăng ký JVM shutdown hook khi thật sự sở hữu vòng đời tiến trình và có thiết kế quản lý duy nhất. Với tài nguyên của webapp, dùng lifecycle của Servlet/framework/container. Không gọi `System.exit()` từ code webapp để ép kết thúc; điều đó có thể dừng toàn bộ Tomcat và các ứng dụng khác trên cùng JVM.
+Register JVM shutdown hooks only when you truly own the process lifecycle and enforce single registration. For webapp resources, use Servlet, framework, or container lifecycles. Never call `System.exit()` from webapp code to force termination; that brings down the entire Tomcat instance and every other application sharing that JVM.
 
-## 10. Trình tự graceful shutdown cho ứng dụng và Tomcat
+## 10. Graceful Shutdown Sequence for Applications and Tomcat
 
-Một quy trình shutdown tốt cần giới hạn thời gian ở từng bước và có khả năng quan sát:
+A reliable shutdown sequence sets time budgets on every step and remains observable:
 
-1. **Drain traffic:** đánh dấu instance không còn ready, gỡ khỏi load balancer hoặc service discovery; chờ request đang chạy theo deadline.
-2. **Ngừng công việc mới:** tạm dừng scheduler, consumer, polling loop và nhận message mới.
-3. **Hoàn tất hoặc hủy task:** chờ công việc đang chạy trong thời gian hữu hạn; sau deadline yêu cầu interrupt/cancel.
-4. **Đóng tài nguyên do ứng dụng sở hữu:** HTTP client, pool tự tạo, message client, stream, socket, MBean và registry.
-5. **Để container dừng context và connector:** xác nhận callback lifecycle đã kết thúc, connector không còn phục vụ request.
-6. **Xác nhận JVM thoát:** nếu PID vẫn tồn tại, lấy thread dump và tìm thành phần còn sống thay vì lập tức kill process.
+1. **Drain traffic:** mark the instance unready, remove it from the load balancer or service discovery, and wait for in-flight requests within a deadline.
+2. **Stop new work:** pause schedulers, consumers, polling loops, and incoming message intake.
+3. **Finish or cancel tasks:** wait a finite time for active tasks; once the deadline expires, trigger interrupts/cancellations.
+4. **Close app-owned resources:** HTTP clients, self-managed pools, message clients, streams, sockets, MBeans, and registries.
+5. **Let the container stop contexts and connectors:** verify lifecycle callbacks finished and connectors stopped serving.
+6. **Confirm JVM exit:** if the PID stays alive, take thread dumps to locate remaining owners rather than immediately killing the process.
 
-Thứ tự chi tiết giữa connector, context và service do Tomcat quản lý theo lifecycle của container. Bước drain ở load balancer là phần vận hành bên ngoài Tomcat; callback ứng dụng cần sẵn sàng xử lý request/task còn tồn tại trong lúc stop.
+Detailed stop ordering across connectors, contexts, and services is managed by Tomcat's container lifecycle. Load balancer draining is an external operational step; application callbacks must handle remaining in-flight tasks during stop.
 
-### 10.1. Dừng Tomcat bằng script hoặc service manager
+### 10.1. Stopping Tomcat via Script or Service Manager
 
-Với bản cài đặt Tomcat tiêu chuẩn trên Unix-like:
+Standard Tomcat installations on Unix-like systems:
 
 ```bash
 $CATALINA_HOME/bin/catalina.sh stop
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 & "$env:CATALINA_HOME\bin\shutdown.bat"
 ```
 
-Script shutdown tiêu chuẩn thường gửi lệnh qua shutdown port cấu hình trong `<Server>` của `server.xml`. Nếu shutdown port bị tắt (ví dụ cấu hình `port="-1"`), cơ chế gọi script qua port có thể không hoạt động; khi đó cần dùng phương thức quản lý tiến trình/service phù hợp. Đừng mở shutdown port ra mạng công cộng; bảo vệ nó theo cấu hình và topology triển khai.
+Standard shutdown scripts typically send a command to the shutdown port configured on `<Server>` in `server.xml`. If the shutdown port is disabled (e.g., `port="-1"`), port-based stop scripts will not work; use the appropriate process or service manager instead. Never expose the shutdown port to public networks; protect it per deployment topology.
 
-Nếu Tomcat chạy dưới systemd, Windows Service, Kubernetes hoặc Docker, dừng qua đúng service manager và kiểm tra cách truyền tín hiệu tới JVM. Với Docker, ưu tiên entrypoint truyền signal đúng tới tiến trình Java (exec form) và đặt grace period đủ cho drain/cleanup. Nếu shell wrapper không forward signal, JVM có thể không nhận được tín hiệu dừng đúng lúc.
+When running Tomcat under systemd, Windows Service, Kubernetes, or Docker, stop through the service manager and verify signal delivery to the JVM. In Docker, use an entrypoint that forwards signals directly to the Java process (exec form) and configure a grace period sufficient for drain and cleanup. If a shell wrapper swallows signals, the JVM may never receive the stop signal on time.
 
-**Không mặc định dùng kill -9 hoặc force kill.** Đây là biện pháp cuối khi đã đánh giá rủi ro và chấp nhận mất cleanup; nó bỏ qua callback, không flush dữ liệu và có thể để lại trạng thái cần phục hồi ở hệ thống ngoài.
+**Never default to `kill -9` or force kill.** Force killing is a last resort after assessing risk and accepting skipped cleanup; it bypasses callbacks, skips buffer flushes, and can leave inconsistent state in external systems.
 
-### 10.2. Grace period phải lớn hơn deadline cleanup
+### 10.2. Grace Periods Must Exceed Cleanup Deadlines
 
-Nếu load balancer chờ 20 giây nhưng ứng dụng cần 45 giây để drain, request sẽ bị cắt trước khi cleanup xong. Ngược lại, cho mỗi callback chờ 10 phút sẽ làm deployment/rolling update kéo dài và có thể vượt deadline của orchestrator.
+If a load balancer waits 20 seconds while the application needs 45 seconds to drain, requests get severed mid-cleanup. Conversely, allowing a 10-minute callback wait stretches deployments and can exceed orchestrator deadlines.
 
-Đặt ngân sách nhất quán cho:
+Design a consistent time budget covering:
 
-- Thời gian drain request đang chạy.
-- Timeout của tác vụ nền và network call.
-- Thời gian chờ executor.
-- Thời gian đóng client pool/SDK.
-- Grace period của service manager/orchestrator.
+- In-flight request drain duration.
+- Background task and network call timeouts.
+- Executor shutdown wait duration.
+- Client pool and SDK close duration.
+- Service manager / orchestrator grace period.
 
-Các timeout phải có quan hệ hợp lý và được thử nghiệm trong điều kiện tải thực tế. Không đặt một con số chung cho mọi ứng dụng.
+Timeout layers must align mathematically and be verified under realistic load. Avoid reusing one generic timeout across every application.
 
-## 11. Những cấu hình và thực hành không nên dùng để che lỗi
+## 11. Configurations and Shortcuts That Hide Rather Than Fix
 
-| Cách làm | Vì sao không giải quyết gốc rễ | Cách đúng |
+| Practice | Why it fails to fix root cause | Proper approach |
 |---|---|---|
-| Chuyển mọi thread thành daemon | JVM có thể thoát nhưng tác vụ/resource vẫn rò rỉ hoặc bị cắt giữa chừng | Dừng thread theo lifecycle, có deadline |
-| Tăng shutdown timeout vô hạn | Deployment bị treo lâu hơn, không tìm được task lỗi | Timeout hữu hạn, dump và log owner |
-| Gọi `Thread.stop()` | Có thể dừng giữa vùng cập nhật dữ liệu/lock | Interrupt hợp tác, API cancel và đóng resource |
-| Gọi `System.exit()` từ WAR | Dừng cả JVM và ứng dụng khác | Để Tomcat/service manager quản lý process |
-| Đăng ký shutdown hook mỗi lần deploy | Hook thuộc JVM, giữ classloader và không chạy khi chỉ undeploy | Dùng Servlet/framework lifecycle |
-| Shutdown pool dùng chung | Có thể làm hỏng component/ứng dụng khác | Xác định ownership trước khi close |
-| Nuốt interrupt | Task không phản hồi yêu cầu dừng | Dừng xử lý và giữ lại cờ interrupt |
-| Dùng `awaitTermination()` vô hạn | Callback destroy có thể không bao giờ trả về | Deadline, shutdownNow và chẩn đoán task còn sống |
-| Chỉ xóa log cảnh báo | Che dấu hiệu, thread/resource vẫn tồn tại | Sửa nơi tạo thread/đăng ký resource |
+| Making all threads daemon | JVM may exit, yet tasks/resources leak or get severed mid-work | Stop threads via lifecycle with finite deadlines |
+| Raising shutdown timeout endlessly | Deployments hang longer without identifying stuck tasks | Finite timeouts, dumps, and owner logging |
+| Calling `Thread.stop()` | Terminates mid-update or inside critical locks | Cooperative interrupts, cancel APIs, resource close |
+| Calling `System.exit()` from a WAR | Kills the entire JVM and neighboring apps | Let Tomcat/service manager manage process exit |
+| Adding shutdown hooks on every deploy | Hooks bind to JVM, pin classloaders, miss undeploys | Use Servlet/framework lifecycles |
+| Shutting down shared pools | Breaks other components or applications | Verify ownership before closing |
+| Swallowing interrupts | Tasks ignore stop signals | Halt work and restore the interrupt flag |
+| Unbounded `awaitTermination()` | Destroy callback may hang forever | Finite wait, `shutdownNow()`, diagnose survivors |
+| Suppressing warning logs | Hides symptoms while threads/resources still leak | Fix where threads or registrations are created |
 
-## 12. Kiểm thử và xác minh sau khi sửa
+## 12. Testing and Verifying After Remediation
 
-Không chỉ kiểm tra một lần Tomcat đã thoát. Cần xác nhận dừng context, redeploy và khởi động lại lặp lại mà không tích lũy thread, file descriptor hoặc classloader.
+Do not test only a single Tomcat exit. Verify repeated context stops, redeploys, and restarts without accumulating threads, file descriptors, or classloaders.
 
-### 12.1. Ma trận kiểm thử
+### 12.1. Test Matrix
 
-| Mã | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| S01 | Dừng ứng dụng khi không có request | Context dừng trong deadline; không còn thread do app sở hữu |
-| S02 | Dừng khi scheduler đang chạy task | Task hoàn tất hoặc nhận interrupt; scheduler kết thúc có log |
-| S03 | Dừng khi task đang chờ HTTP/DB | Timeout/cancel hoạt động; callback destroy không chờ vô hạn |
-| S04 | Dừng khi có request async | Timeout/error/complete được xử lý; không giữ request vô hạn |
-| S05 | Dừng khi WebSocket đang mở | Session được đóng theo chính sách; heartbeat và worker dừng |
-| S06 | Redeploy WAR nhiều lần | Số thread, classloader và resource không tăng dần |
-| S07 | Dừng Tomcat cả server | Connector/context dừng và JVM thoát trong grace period |
-| S08 | Dừng khi backend ngoài không phản hồi | Cleanup tuân thủ timeout; log nêu rõ thành phần không đóng được |
+| S01 | Stop app while idle | Context stops within deadline; zero app-owned threads remain |
+| S02 | Stop while scheduler runs a task | Task finishes or honors interrupt; scheduler exits with log |
+| S03 | Stop while task waits on HTTP/DB | Timeout/cancel fires; destroy callback does not hang indefinitely |
+| S04 | Stop with active async requests | Timeout/error/complete paths execute; requests do not linger |
+| S05 | Stop with open WebSockets | Sessions close per policy; heartbeats and workers terminate |
+| S06 | Repeated WAR redeploys | Thread, classloader, and resource counts stay flat |
+| S07 | Full Tomcat server stop | Connectors/contexts stop and JVM exits within grace period |
+| S08 | Stop when external backend is unresponsive | Cleanup honors deadlines; logs identify any unclosed component |
 
-### 12.2. So sánh trước và sau
+### 12.2. Before-and-After Comparison
 
-Ghi lại ở baseline và sau mỗi lần dừng/redeploy:
+Record at baseline and after each stop/redeploy cycle:
 
-- Số thread toàn JVM và số thread theo prefix tên do ứng dụng tạo.
-- Số request đang xử lý, async request, session WebSocket còn mở.
-- Kích thước queue và số task active trong executor.
-- Số connection JDBC/HTTP và trạng thái pool.
-- File descriptor/handle đang mở và dung lượng tệp tạm nếu có.
-- Heap/classloader sau nhiều lần redeploy; nếu cần, lấy heap dump và phân tích retained path.
-- Thời gian từ khi bắt đầu stop đến khi context dừng và PID kết thúc.
+- Total JVM threads and threads matching app-created name prefixes.
+- Active requests, async requests, and open WebSocket sessions.
+- Executor queue depth and active task counts.
+- JDBC/HTTP connection counts and pool states.
+- Open file descriptors/handles and temp directory sizes if applicable.
+- Heap/classloaders across repeated redeploys; take heap dumps and inspect retained paths if needed.
+- Elapsed time from stop initiation to context stopped and PID exit.
 
-Một số thread nền của JVM/Tomcat có thể tồn tại khi server chạy bình thường. Đánh giá dựa trên baseline, ownership và hành vi sau stop, không đòi hỏi số thread toàn JVM về 0 trước khi process thoát.
+Some background JVM/Tomcat threads exist normally while the server runs. Evaluate against baseline, ownership, and post-stop behavior rather than expecting total JVM threads to hit zero before process exit.
 
-### 12.3. Kịch bản redeploy lặp
+### 12.3. Repeated Redeploy Drill
 
-1. Khởi động Tomcat và ghi lại thread count, pool metrics và PID.
-2. Deploy ứng dụng; xác nhận scheduler/consumer chỉ được tạo một lần.
-3. Gửi request và tạo một số tác vụ nền có thể quan sát.
-4. Undeploy/redeploy theo quy trình; ghi log lifecycle và chụp thread dump nếu còn thread cũ.
-5. Lặp lại ít nhất vài lần trong môi trường kiểm thử; so sánh thread name, classloader và số lượng resource.
-6. Dừng cả Tomcat; xác nhận process kết thúc trước deadline vận hành.
+1. Start Tomcat and record thread counts, pool metrics, and PID.
+2. Deploy the application; confirm schedulers/consumers initialize exactly once.
+3. Send requests and trigger observable background tasks.
+4. Undeploy/redeploy per procedure; capture lifecycle logs and take thread dumps if old threads persist.
+5. Repeat several cycles in a test environment; compare thread names, classloaders, and resource counts.
+6. Stop Tomcat entirely; verify PID exits within the operational deadline.
 
-Nếu sau mỗi lần deploy lại xuất hiện thêm một `inventory-scheduler`, hãy tìm component khởi tạo trùng hoặc cleanup không chạy. Nếu chỉ còn một thread nhưng JVM vẫn sống, dùng stack dump để xác định nó đang chờ điều gì.
+If each deployment spawns another `inventory-scheduler`, look for duplicate initialization or skipped cleanup. If a single lingering thread keeps the JVM alive, inspect stack dumps to see what it is waiting on.
 
-## 13. Bảng khoanh vùng nhanh
+## 13. Quick Isolation Table
 
-| Triệu chứng | Nguyên nhân ưu tiên | Bằng chứng cần lấy | Hướng xử lý |
+| Symptom | Primary suspect | Evidence to gather | Remediation direction |
 |---|---|---|---|
-| Context stopped nhưng PID còn | Thread non-daemon ngoài container | Thread dump, tên thread, stack | Quản lý executor/thread theo lifecycle |
-| Stop đứng ở destroy callback | Cleanup chờ vô hạn hoặc deadlock | Stack callback, lock owner, timeout | Đặt deadline, hủy task, bỏ chờ vô hạn |
-| Cảnh báo thread sau undeploy | Worker/scheduler chưa dừng | Catalina log và thread dump | Stop scheduler, interrupt và chờ hữu hạn |
-| Cảnh báo JDBC driver | Driver đăng ký bởi webapp chưa gỡ | Log driver, ownership classloader | Deregister đúng driver do app sở hữu |
-| Thread count tăng mỗi redeploy | Thread/classloader leak | Nhiều thread cùng tên, heap/classloader | Dừng thread, clear ThreadLocal/static registry |
-| Chờ JDBC/HTTP khi stop | Query hoặc network call không timeout | Stack, pool metrics, client log | Query/connect/read/call timeout và cancel |
-| Async request không kết thúc | Thiếu complete hoặc timeout handler | Async metrics, request trace | Hoàn tất/hủy đúng lifecycle |
-| JVM chỉ thoát sau thời gian dài | Task định kỳ, shutdown hook hoặc pool còn sống | Thread dump nhiều thời điểm | Tìm owner và giới hạn thời gian cleanup |
-| Shutdown script không tác dụng | Shutdown port tắt/sai hoặc service signal sai | server.xml, service log, PID | Dùng đúng cơ chế stop và signal |
+| Context stopped, PID stays alive | Non-daemon thread outside container | Thread dumps, thread names, stacks | Manage threads/executors via lifecycle |
+| Stop hangs in destroy callback | Unbounded cleanup wait or deadlock | Callback stack, lock owner, timeouts | Set deadlines, cancel tasks, remove unbounded waits |
+| Thread warnings after undeploy | Unstopped worker/scheduler | Catalina logs and thread dumps | Stop scheduler, interrupt, wait finitely |
+| JDBC driver warnings | App-registered driver left registered | Driver logs, classloader ownership | Deregister only app-owned drivers |
+| Thread count climbs per redeploy | Thread/classloader leak | Duplicate thread names, heap/classloaders | Stop threads, clear `ThreadLocal`/static registries |
+| Stop waits on JDBC/HTTP | Query or network call lacking timeout | Stacks, pool metrics, client logs | Set query/connect/read/call timeouts and cancel |
+| Async requests never finish | Missing `complete()` or timeout handler | Async metrics, request traces | Complete/cancel properly in lifecycle |
+| JVM exits only after long delay | Periodic task, shutdown hook, or pool alive | Multi-snapshot thread dumps | Identify owner and bound cleanup time |
+| Shutdown script has no effect | Shutdown port disabled/wrong or bad service signal | `server.xml`, service logs, PID | Use proper stop mechanism and signal |
 
-## 14. Bài thực hành
+## 14. Hands-On Exercise
 
-**Bối cảnh:** Tomcat 10.1 chạy WAR `inventory.war`. Ứng dụng có scheduler chạy mỗi phút để kiểm tra dữ liệu và một pool dùng cho công việc nền.
+**Setup:** Tomcat 10.1 running `inventory.war`. The app runs a scheduler every minute to check data plus a pool for background work.
 
-Thực hiện trong môi trường lab:
+Run in a lab environment:
 
-1. Tạo một scheduler có tên thread `inventory-scheduler` và cố ý để thiếu cleanup. Deploy ứng dụng, sau đó undeploy; quan sát cảnh báo Tomcat và thread còn sống.
-2. Lấy hai thread dump cách nhau 10 giây. Tìm thread scheduler, đọc stack và xác định code tạo thread.
-3. Thêm `ServletContextListener` quản lý scheduler theo mẫu ở phần 5.2; task phải phản hồi interrupt và thao tác bên ngoài có timeout.
-4. Deploy lại, chạy task rồi undeploy. Xác nhận thread kết thúc trong deadline và log có thông báo cleanup.
-5. Tạo thêm một task chờ HTTP với timeout rõ ràng; kiểm thử khi endpoint ngoài không phản hồi và xác minh callback destroy vẫn kết thúc.
-6. Lặp redeploy vài lần, so sánh số thread, executor queue và tài nguyên với baseline.
-7. Dừng toàn bộ Tomcat qua script/service manager; xác nhận PID kết thúc và không phải force kill.
+1. Create a scheduler named `inventory-scheduler` and intentionally omit cleanup. Deploy the app, then undeploy it; observe Tomcat warnings and surviving threads.
+2. Capture two thread dumps 10 seconds apart. Locate the scheduler thread, read its stack, and trace the creating code.
+3. Add a `ServletContextListener` managing the scheduler following Section 5.2; ensure tasks honor interrupts and external calls enforce timeouts.
+4. Redeploy, let the task run, then undeploy. Confirm the thread terminates within deadline and cleanup messages appear in logs.
+5. Add a task making a timed HTTP call; test when the external endpoint is unresponsive and verify the destroy callback still finishes.
+6. Repeat redeploys several times and compare thread counts, executor queues, and resources against baseline.
+7. Stop Tomcat via script/service manager; confirm the PID exits cleanly without force kill.
 
-Mẫu biên bản:
+Report template:
 
-| Trường | Giá trị cần ghi |
+| Field | Value to record |
 |---|---|
-| Tomcat / Java | Phiên bản và cách chạy |
-| Artifact | Tên WAR, build ID |
-| Thao tác | Stop context, redeploy hay stop server |
-| Thread nghi vấn | Tên, state, stack và owner |
-| Tài nguyên | Executor, JDBC, HTTP, socket, MBean hoặc ThreadLocal |
-| Cleanup | API được gọi, deadline và kết quả |
-| Thời gian dừng | Từ lúc bắt đầu đến context stopped/PID exit |
-| Kết quả | PASS/FAIL kèm log và dump làm bằng chứng |
+| Tomcat / Java | Version and launch mode |
+| Artifact | WAR name, build ID |
+| Operation | Context stop, redeploy, or server stop |
+| Suspect thread | Name, state, stack, and owner |
+| Resources | Executor, JDBC, HTTP, sockets, MBeans, or `ThreadLocal` |
+| Cleanup | APIs called, deadlines, and outcomes |
+| Stop duration | From start of stop to context stopped/PID exit |
+| Result | PASS/FAIL with logs and dumps as evidence |
 
-Không đánh dấu PASS chỉ vì lệnh stop trả về mã thành công. Phải xác nhận context và process đạt đúng trạng thái mong muốn.
+Never mark PASS merely because the stop command exited 0. Confirm the context and process actually reached the expected states.
 
-## 15. Tiêu chí hoàn thành
+## 15. Completion Criteria
 
-Một sự cố Tomcat không dừng được được xem là đã xử lý khi:
+A Tomcat hang-on-stop incident is considered resolved when:
 
-- Xác định rõ đang bị kẹt ở dừng context, dừng server hay thoát JVM.
-- Tìm được thread, callback hoặc resource owner gây chậm bằng log và thread dump.
-- Mọi thread/executor do ứng dụng sở hữu có điểm khởi tạo và điểm dừng rõ ràng.
-- Tác vụ nền phản hồi interrupt/cancel; các lần chờ và thao tác I/O đều có deadline phù hợp.
-- JDBC, HTTP client, stream, socket, async request, WebSocket, ThreadLocal và registry được cleanup theo ownership.
-- Redeploy lặp không làm tăng dần thread, classloader hoặc resource.
-- Graceful shutdown hoàn tất trong ngân sách vận hành và không cần cưỡng chế dừng ở tình huống bình thường.
-- Có log, thread dump, metric và biên bản để người khác tái hiện và xác minh.
+- You know clearly whether it stalled at context stop, server stop, or JVM exit.
+- Logs and thread dumps identify the exact thread, callback, or resource owner causing the delay.
+- Every app-owned thread/executor has a clear initialization point and teardown point.
+- Background tasks respond to interrupts/cancellations, and all waits and I/O enforce deadlines.
+- JDBC, HTTP clients, streams, sockets, async requests, WebSockets, `ThreadLocal`, and registries are cleaned up by their owners.
+- Repeated redeploys do not steadily increase threads, classloaders, or resources.
+- Graceful shutdown finishes within the operational budget without routine force kills.
+- Logs, thread dumps, metrics, and a report allow others to reproduce and verify the fix.
 
-Khi chẩn đoán, hãy đi từ **trạng thái lifecycle → thread/callback còn sống → tài nguyên mà nó đang chờ → component sở hữu → cách hủy có deadline**. Cách tiếp cận này giúp sửa đúng vòng đời của ứng dụng, tránh để cảnh báo thread hoặc lệnh stop treo lặp lại sau mỗi lần triển khai.
+When troubleshooting, follow the chain **lifecycle state → surviving thread/callback → waited resource → owning component → bounded cancellation**. Addressing the application lifecycle directly prevents recurring thread warnings and stalled deployments after releases.

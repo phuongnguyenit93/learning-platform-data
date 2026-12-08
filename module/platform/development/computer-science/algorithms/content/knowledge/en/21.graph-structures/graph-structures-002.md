@@ -1,32 +1,32 @@
-# Sắp xếp tô-pô bằng thứ tự kết thúc DFS
+# Topological Sorting via DFS Finish Order
 
-**Sắp xếp tô-pô (topological sorting)** là cách sắp xếp các đỉnh của một **đồ thị có hướng không có chu trình** (*Directed Acyclic Graph – DAG*) sao cho mọi cạnh `u→v` đều đi **từ đỉnh xuất hiện trước tới đỉnh xuất hiện sau** trong thứ tự. Kỹ thuật này rất quan trọng khi những công việc, mô-đun, môn học, bước biên dịch hoặc trạng thái quy hoạch động có **quan hệ phụ thuộc trước–sau**.
+**Topological sorting** is a way of ordering the vertices of a **Directed Acyclic Graph (DAG)** so that every edge `u→v` goes **from an earlier vertex to a later vertex** in the ordering. This technique is essential whenever tasks, modules, courses, compilation steps, or dynamic programming states have **before–after dependency relationships**.
 
-Một phương pháp cổ điển để tạo thứ tự tô-pô là **DFS và thứ tự kết thúc**:
+A classic approach to producing a topological ordering uses **DFS and finish order**:
 
-> Chạy DFS qua **mọi đỉnh**; mỗi lần DFS xử lý xong toàn bộ các đỉnh đi tiếp từ `u`, đưa `u` vào danh sách **theo thứ tự kết thúc**. Nếu đồ thị không có chu trình, **đảo ngược danh sách đó** sẽ cho một thứ tự tô-pô hợp lệ.
+> Run DFS across **all vertices**; once DFS finishes processing all vertices reachable from `u`, append `u` to a list **in finish order**. If the graph has no cycles, **reversing that list** yields a valid topological ordering.
 
-Điều kiện “nếu không có chu trình” là cốt lõi: **đảo thứ tự kết thúc của DFS trên đồ thị có chu trình không biến nó thành DAG**. Bộ giải đúng phải nhận diện chu trình, báo không có thứ tự tô-pô, và không trả một danh sách sai dưới nhãn “kết quả”.
+The condition "if it has no cycles" is critical: **reversing the DFS finish order of a cyclic graph does not turn it into a DAG**. A correct solver must detect cycles, report that no topological ordering exists, and never return an invalid list labeled as a "result."
 
-Bài học thuộc nhóm **Cấu trúc đồ thị**. Ta sẽ làm rõ thời điểm **phát hiện/kết thúc** của DFS, cách chứng minh mọi cạnh đi đúng hướng, ba màu **WHITE/GRAY/BLACK** để phát hiện chu trình, DFS lặp bằng **stack frame** tránh tràn ngăn xếp Java, cách xử lý các đỉnh cô lập hoặc nhiều nhánh rời nhau, so sánh với **Kahn**, và chương trình Java 17+ có kiểm chứng độc lập trên **4.166 đồ thị có hướng** kích thước nhỏ.
+This lesson belongs to **Graph Structures**. We will clarify DFS **discovery/finish** times, how to prove every edge goes in the right direction, the three colors **WHITE/GRAY/BLACK** for cycle detection, iterative DFS using a **stack frame** to avoid Java call stack overflow, handling isolated vertices or disconnected branches, comparisons with **Kahn's algorithm**, and a Java 17+ program independently verified across **4,166 small directed graphs**.
 
-## 1. Định nghĩa toán học của thứ tự tô-pô
+## 1. Mathematical Definition of a Topological Ordering
 
-Cho đồ thị có hướng `G=(V,E)`, trong đó `V={0,1,...,n−1}` và một cạnh `(u,v)∈E` có nghĩa `u→v`. Một **thứ tự tô-pô** là một **hoán vị** `order[0..n−1]` của tất cả `n` đỉnh thỏa:
+Given a directed graph `G=(V,E)`, where `V={0,1,...,n−1}` and an edge `(u,v)∈E` means `u→v`, a **topological ordering** is a **permutation** `order[0..n−1]` of all `n` vertices satisfying:
 
 ```text
-Với mọi cạnh u -> v:
+For every edge u -> v:
     position[u] < position[v]
 ```
 
-Trong đó `position[x]` là vị trí của đỉnh `x` trong mảng `order`.
+where `position[x]` is the index of vertex `x` in the `order` array.
 
-Hai yêu cầu bắt buộc:
+Two mandatory requirements:
 
-1. **Có đủ tất cả đỉnh, mỗi đỉnh đúng một lần.** Một danh sách thiếu đỉnh cô lập chưa phải thứ tự tô-pô của toàn đồ thị.
-2. **Mỗi cạnh đi từ trái sang phải** trong danh sách. Chỉ kiểm tra danh sách là hoán vị vẫn chưa đủ.
+1. **All vertices are present, each exactly once.** A list missing an isolated vertex is not a topological ordering of the entire graph.
+2. **Every edge points from left to right** in the list. Checking that the list is merely a permutation is not enough.
 
-Ví dụ:
+Example:
 
 ```text
 0 -> 2
@@ -37,47 +37,47 @@ Ví dụ:
 3 -> 5
 4 -> 6
 5 -> 6
-7 là đỉnh cô lập
+7 is an isolated vertex
 ```
 
-Cả hai thứ tự dưới đây đều hợp lệ:
+Both orderings below are valid:
 
 ```text
 [0, 1, 2, 3, 4, 5, 6, 7]
 [7, 1, 4, 0, 3, 2, 5, 6]
 ```
 
-Trong cả hai, mọi đầu `u` của một cạnh `u→v` xuất hiện trước `v`. Đỉnh `7` không có ràng buộc với ai, nên có thể đứng ở nhiều vị trí khác nhau.
+In both, the tail `u` of every edge `u→v` appears before `v`. Vertex `7` has no constraints with any other vertex, so it can stand in many different positions.
 
-**Thứ tự tô-pô có thể không duy nhất.** Nếu đề chỉ yêu cầu “một thứ tự hợp lệ”, không nên đòi code phải khớp một thứ tự mẫu duy nhất. Nếu đề yêu cầu **thứ tự nhỏ nhất theo từ điển**, DFS đảo finish order thông thường **không đảm bảo** điều đó; có thể dùng phiên bản Kahn với **min-priority queue**.
+**A topological ordering need not be unique.** If a problem only asks for "a valid ordering," do not require code to match a single sample ordering. If a problem asks for the **lexicographically smallest ordering**, standard DFS reverse finish order **does not guarantee** that; Kahn's algorithm with a **min-priority queue** can be used instead.
 
-### Cách hiểu bằng quan hệ phụ thuộc
+### Dependency Interpretation
 
-Nếu `u→v` nghĩa là “phải hoàn thành `u` trước khi bắt đầu `v`”, thứ tự tô-pô là lịch trình thực hiện tuần tự tôn trọng mọi phụ thuộc. Các ứng dụng:
+If `u→v` means "`u` must be completed before `v` can start," a topological ordering is a sequential execution schedule honoring all dependencies. Applications include:
 
-- Chọn thứ tự học môn khi môn A là điều kiện tiên quyết của môn B.
-- Biên dịch các mô-đun phần mềm theo dependency graph.
-- Lên lịch các công việc có ràng buộc trước–sau.
-- Duyệt trạng thái DAG trong quy hoạch động.
-- Tính đường đi dài nhất/ngắn nhất trên DAG theo thứ tự tô-pô thích hợp.
+- Choosing a course order when course A is a prerequisite for course B.
+- Compiling software modules according to a dependency graph.
+- Scheduling jobs with precedence constraints.
+- Traversing DAG states in dynamic programming.
+- Computing longest/shortest paths on a DAG in an appropriate topological order.
 
-Đồ thị ở đây là **có hướng**. Không tự bỏ hướng cạnh: nếu bỏ hướng, thông tin bắt buộc “trước–sau” sẽ biến mất.
+Graphs here are **directed**. Do not drop edge directions: dropping directions erases the mandatory "before–after" ordering information.
 
-## 2. Khi nào tồn tại thứ tự tô-pô? Chính xác là DAG
+## 2. When Does a Topological Ordering Exist? Exactly When the Graph Is a DAG
 
-Một định lý cơ bản:
+A fundamental theorem:
 
-> **Một đồ thị có hướng hữu hạn có thứ tự tô-pô nếu và chỉ nếu nó không có chu trình có hướng.**
+> **A finite directed graph has a topological ordering if and only if it contains no directed cycles.**
 
-### Nếu có chu trình thì không thể sắp xếp
+### If a Cycle Exists, No Ordering Is Possible
 
-Giả sử có chu trình:
+Suppose there is a cycle:
 
 ```text
 a -> b -> c -> a
 ```
 
-Một thứ tự tô-pô sẽ buộc:
+A topological ordering would force:
 
 ```text
 position[a] < position[b]
@@ -85,70 +85,70 @@ position[b] < position[c]
 position[c] < position[a]
 ```
 
-Suy ra `position[a]<position[a]`, mâu thuẫn. Chu trình dài hơn cũng tương tự. Một **self-loop `u→u`** đã là chu trình dài 1 và đòi `position[u]<position[u]`, cũng bất khả thi.
+This implies `position[a]<position[a]`, a contradiction. Longer cycles fail the same way. Even a **self-loop `u→u`** is a cycle of length 1 requiring `position[u]<position[u]`, which is impossible.
 
-### Nếu không có chu trình thì có thể sắp xếp
+### If No Cycle Exists, an Ordering Can Always Be Constructed
 
-Trong mọi DAG không rỗng, luôn tồn tại ít nhất một đỉnh **không có cạnh đi vào** (*indegree* bằng 0). Nếu mọi đỉnh đều có cạnh đi vào, bắt đầu từ một đỉnh bất kỳ rồi liên tục đi theo cạnh đi vào, vì hữu hạn đỉnh sẽ có đỉnh lặp, tạo chu trình, trái giả thiết.
+In any non-empty DAG, there is always at least one vertex with **no incoming edges** (*indegree* equal to 0). If every vertex had an incoming edge, starting at any vertex and repeatedly stepping backward along an incoming edge would eventually repeat a vertex since the vertex set is finite, forming a cycle and contradicting the assumption.
 
-Ta có thể lấy đỉnh indegree 0 ra đầu thứ tự, bỏ đỉnh/các cạnh ra và lặp lại. Đây là ý tưởng của **Kahn**. DFS đảo thứ tự kết thúc cho một chứng minh khác, trình bày ở mục 5.
+We can take an indegree-0 vertex as the start of the ordering, remove that vertex and its outgoing edges, and repeat. This is the idea behind **Kahn's algorithm**. DFS reverse finish order provides a different proof, presented in Section 5.
 
-### Bài toán phát hiện chu trình khác với “cố sắp xếp”
+### Cycle Detection Differs from "Trying to Sort Anyway"
 
-Không trả thứ tự tô-pô khi đồ thị có chu trình; kể cả một danh sách trông đủ `n` đỉnh cũng không thể đáp ứng mọi cạnh. Một API rõ ràng có thể trả:
+Never return a topological ordering when the graph contains a cycle; even a list containing all `n` vertices cannot satisfy every edge. A clear API can return:
 
 ```text
-DAG: order = một hoán vị hợp lệ của tất cả đỉnh
-Cyclic: order = [] và cycle = ví dụ chu trình có hướng
+DAG:    order = a valid permutation of all vertices
+Cyclic: order = [] and cycle = an example directed cycle
 ```
 
-Với đồ thị rỗng `n=0`, tồn tại một hoán vị rỗng, nên đồ thị rỗng là **DAG**, và thứ tự tô-pô hợp lệ là `[]`. Vì vậy **chỉ dùng order rỗng để suy đoán có chu trình là sai** khi `n=0`; nên trả cả cờ `isDAG` hoặc so độ dài order với `n`.
+For the empty graph `n=0`, an empty permutation exists, so the empty graph is a **DAG** and its valid topological ordering is `[]`. Therefore **checking only whether `order` is empty to infer a cycle is wrong** when `n=0`; return an explicit `isDAG` flag or compare the order length against `n`.
 
-## 3. DFS có hai thời điểm: phát hiện và kết thúc
+## 3. DFS Has Two Timestamps: Discovery and Finish
 
-Trong **Depth-First Search (DFS)**, một đỉnh `u` trải qua ba trạng thái:
+In **Depth-First Search (DFS)**, a vertex `u` passes through three states:
 
-1. **WHITE (0):** chưa được phát hiện.
-2. **GRAY (1):** đã vào DFS của `u` nhưng **chưa kết thúc**; `u` còn nằm trên ngăn xếp đường đi DFS hiện hành.
-3. **BLACK (2):** toàn bộ cạnh kề của `u` đã được xét và mọi lời gọi DFS con từ `u` đã kết thúc.
+1. **WHITE (0):** not yet discovered.
+2. **GRAY (1):** entered DFS of `u` but **not yet finished**; `u` is currently on the active DFS path stack.
+3. **BLACK (2):** all outgoing edges of `u` have been examined and all recursive child DFS calls from `u` have finished.
 
-Nếu gắn thời gian tăng dần, ta có:
+If we assign an incrementing timestamp, we have:
 
 ```text
-discover[u] = thời điểm chuyển WHITE -> GRAY
-finish[u]   = thời điểm chuyển GRAY -> BLACK
+discover[u] = time of WHITE -> GRAY transition
+finish[u]   = time of GRAY -> BLACK transition
 
 discover[u] < finish[u]
 ```
 
-**Thứ tự phát hiện** khác **thứ tự kết thúc**. Sắp xếp topo bằng DFS phải lấy **đảo ngược thứ tự kết thúc**, không phải chỉ lấy thứ tự các đỉnh được phát hiện lần đầu.
+**Discovery order** differs from **finish order**. Topological sorting via DFS must take the **reverse of the finish order**, not merely the order in which vertices were first discovered.
 
-### Ví dụ đường dài
+### Path Example
 
 ```text
 A -> B -> C
 ```
 
-DFS bắt đầu ở A:
+DFS starting at A:
 
 ```text
-Phát hiện:  A, B, C
-Kết thúc:  C, B, A
-Đảo finish: A, B, C
+Discover:       A, B, C
+Finish:         C, B, A
+Reverse finish: A, B, C
 ```
 
-Nếu khi **vừa phát hiện** một đỉnh đã đưa nó vào kết quả rồi đảo lại, ta sẽ nhận `C,B,A`, sai toàn bộ phụ thuộc. Phải thêm đỉnh vào danh sách **sau** khi xử lý hết các cạnh outgoing của nó.
+If a vertex were added to the list **upon discovery** and then reversed, we would get `C,B,A`, violating every dependency. A vertex must be appended **after** all of its outgoing edges have been processed.
 
-### Postorder và reverse postorder
+### Postorder and Reverse Postorder
 
-- **Postorder/finish order:** đỉnh được ghi vào danh sách tại thời điểm kết thúc DFS.
-- **Reverse postorder:** đảo thứ tự danh sách postorder, tương đương sắp đỉnh theo **thời gian kết thúc giảm dần**.
+- **Postorder / finish order:** vertices are recorded in the list at DFS finish time.
+- **Reverse postorder:** reversing the postorder list, equivalent to sorting vertices in **descending order of finish time**.
 
-Trong DAG, reverse postorder là một thứ tự tô-pô hợp lệ. Khi các cạnh có hướng tạo nhiều nhánh và nhiều gốc DFS, kết quả vẫn đúng nếu chạy DFS phủ **toàn bộ tập đỉnh**.
+In a DAG, reverse postorder is a valid topological ordering. Even when directed edges create multiple branches and multiple DFS roots, the result remains valid provided DFS covers **the entire vertex set**.
 
-## 4. Mẫu thuật toán DFS topo đệ quy
+## 4. Recursive DFS Topological Sort Pattern
 
-Giả sử đồ thị đã được biết là DAG, khuôn đơn giản:
+Assuming the graph is already known to be a DAG, the basic template is:
 
 ```text
 visited[0..n-1] = false
@@ -159,7 +159,7 @@ dfs(u):
     for v in adj[u]:
         if not visited[v]:
             dfs(v)
-    finishOrder.add(u)     // SAU khi xử lý xong mọi hàng xóm
+    finishOrder.add(u)     // AFTER processing all neighbors
 
 for root = 0..n-1:
     if not visited[root]:
@@ -168,13 +168,13 @@ for root = 0..n-1:
 topologicalOrder = reverse(finishOrder)
 ```
 
-**Điều kiện:** Khuôn trên chỉ tự nó tạo thứ tự tô-pô đáng tin khi **đã có bảo đảm DAG từ input hoặc từ một bước kiểm tra khác**. Để vừa tìm thứ tự vừa phát hiện chu trình, thay `visited` đơn giản bằng **ba màu** (mục 6).
+**Condition:** The template above produces a reliable topological ordering on its own only when **DAG status is guaranteed by the input or another check**. To both find an ordering and detect cycles, replace the simple `visited` flag with **three colors** (Section 6).
 
-### Vì sao có vòng lặp ngoài qua mọi đỉnh?
+### Why Is There an Outer Loop Over All Vertices?
 
-Một lần `dfs(0)` chỉ đi theo các cạnh có hướng xuất phát từ 0. Nó không thể tự đi tới các đỉnh không reachable từ 0, kể cả những đỉnh có cạnh đi **vào** 0, các nhánh độc lập hoặc đỉnh cô lập.
+A single `dfs(0)` only follows directed edges starting from 0. It cannot reach vertices unreachable from 0, including vertices with edges pointing **into** 0, independent branches, or isolated vertices.
 
-Nếu đề yêu cầu sắp toàn bộ đồ thị, phải:
+If the problem asks to order the entire graph, we must run:
 
 ```text
 for root = 0..n-1:
@@ -182,77 +182,77 @@ for root = 0..n-1:
         DFS(root)
 ```
 
-Khi bắt đầu từ một đỉnh chưa thăm, DFS tạo **một cây mới trong rừng DFS**. Không nên đồng nhất các cây trong **rừng DFS có hướng** với thành phần liên thông yếu/mạnh; mục tiêu ở đây là **bao phủ toàn bộ đỉnh** và xây thứ tự kết thúc, không phải phân nhóm liên thông.
+Starting from an unvisited vertex creates **a new tree in the DFS forest**. Do not conflate trees in a **directed DFS forest** with weakly or strongly connected components; the goal here is to **cover all vertices** and build the finish order, not to partition connectivity groups.
 
-### Cần khởi tạo gì trước khi DFS?
+### What Must Be Initialized Before DFS?
 
-- `color[v]=WHITE` cho tất cả đỉnh.
-- `parent[v]=-1` nếu muốn dựng lại một chu trình.
-- `finishOrder=[]` rỗng.
-- `clock=0` nếu ghi thời điểm phát hiện và kết thúc.
-- `stack=[]` trước mỗi DFS từ gốc mới; hoặc bảo đảm stack cũ đã rỗng.
+- `color[v]=WHITE` for all vertices.
+- `parent[v]=-1` if reconstructing a cycle witness.
+- `finishOrder=[]` empty.
+- `clock=0` if recording discovery and finish timestamps.
+- `stack=[]` before each DFS from a new root, or ensure the previous stack is empty.
 
-**Không reset màu trong từng lượt root**: nếu làm vậy, một đỉnh có thể được khám phá nhiều lần, finish order chứa lặp, và độ phức tạp không còn `O(V+E)`.
+**Do not reset colors between root iterations:** doing so would allow a vertex to be explored multiple times, introduce duplicates into `finishOrder`, and break `O(V+E)` complexity.
 
-## 5. Chứng minh đảo thứ tự kết thúc là topo trong DAG
+## 5. Proof That Reverse Finish Order Is Topological in a DAG
 
-Điều cần chứng minh: với **mọi cạnh `u→v` trong DAG**, `finish[u]>finish[v]`. Nếu đúng, xếp các đỉnh theo thời điểm kết thúc giảm dần sẽ đặt `u` trước `v`.
+We need to prove: for **every edge `u→v` in a DAG**, `finish[u]>finish[v]`. If this holds, sorting vertices by descending finish time places `u` before `v`.
 
-Xét lúc DFS đang kiểm tra cạnh `u→v`, có ba trường hợp cho `v`:
+Consider the moment DFS inspects edge `u→v`. There are three cases for `v`:
 
-**Trường hợp 1 — `v` còn WHITE.**
+**Case 1 — `v` is still WHITE.**
 
-DFS đi sâu vào `v`, khám phá và kết thúc toàn bộ nhánh con của `v` **trước khi** kết thúc `u`. Vì vậy:
-
-```text
-finish[v] < finish[u]
-```
-
-**Trường hợp 2 — `v` đã BLACK.**
-
-`v` đã kết thúc trước khi cạnh từ `u` được xem xét, trong khi `u` còn GRAY và chưa kết thúc. Do đó:
+DFS enters `v`, explores and finishes the entire subtree of `v` **before** finishing `u`. Therefore:
 
 ```text
 finish[v] < finish[u]
 ```
 
-**Trường hợp 3 — `v` đang GRAY.**
+**Case 2 — `v` is already BLACK.**
 
-`v` đang nằm trên đường đi DFS hiện tại từ một tổ tiên tới `u`. Cạnh `u→v` tạo thành **chu trình có hướng**: đường trên cây DFS từ `v` xuống `u`, rồi cạnh `u→v`. Trường hợp này **không thể xảy ra trong DAG**.
+`v` finished before the edge from `u` was examined, while `u` is still GRAY and unfinished. Hence:
 
-Vậy, nếu đồ thị là DAG, với mọi cạnh `u→v` ta đều có:
+```text
+finish[v] < finish[u]
+```
+
+**Case 3 — `v` is currently GRAY.**
+
+`v` is currently on the active DFS path from an ancestor to `u`. Edge `u→v` forms a **directed cycle**: the DFS tree path from `v` down to `u`, followed by edge `u→v`. This case **cannot occur in a DAG**.
+
+Thus, if the graph is a DAG, for every edge `u→v` we have:
 
 ```text
 finish[u] > finish[v]
 ```
 
-Sắp theo finish giảm dần cho `position[u]<position[v]`. Đồng thời mỗi đỉnh được kết thúc đúng một lần, nên danh sách là hoán vị đủ `n` đỉnh. Suy ra đó là **thứ tự tô-pô**.
+Sorting by descending finish time gives `position[u]<position[v]`. Moreover, each vertex finishes exactly once, so the list is a permutation of all `n` vertices. Therefore it is a **topological ordering**.
 
-**Đây là chứng minh cho toàn đồ thị**, không chỉ một cây DFS. Nếu `u` và `v` thuộc các cây DFS khác nhau, với một cạnh `u→v`, khi cạnh được xét thì `v` không thể GRAY nếu DAG. Nó hoặc đã BLACK hoặc sẽ được thăm từ `u`, do đó quan hệ finish vẫn đúng.
+**This proof holds for the entire graph**, not just a single DFS tree. Even if `u` and `v` belong to different DFS trees, for an edge `u→v` in a DAG, `v` cannot be GRAY when the edge is examined. It is either already BLACK or will be visited from `u`, so the finish-time inequality still holds.
 
-### Liên hệ với phân loại cạnh DFS
+### Connection to DFS Edge Classification
 
-Trong đồ thị có hướng, các cạnh có thể thuộc:
+In a directed graph, edges fall into:
 
-- **Tree edge:** tới đỉnh WHITE, trở thành cạnh cây DFS.
-- **Back edge:** tới đỉnh GRAY, chứng minh tồn tại chu trình có hướng.
-- **Forward edge / cross edge:** tới đỉnh BLACK; tuy khác quan hệ tổ tiên, đều không cản trở thứ tự topo trong DAG.
+- **Tree edge:** to a WHITE vertex, becoming a DFS tree edge.
+- **Back edge:** to a GRAY vertex, proving a directed cycle exists.
+- **Forward edge / cross edge:** to a BLACK vertex; though their ancestor relationships differ, neither breaks topological ordering in a DAG.
 
-Đừng suy ra “có cạnh tới một đỉnh đã thăm nghĩa là có chu trình”. Chỉ cạnh tới đỉnh **đang GRAY**, tức đang ở trên đường DFS hiện hành, mới là chứng cứ tức thì cho chu trình.
+Do not conclude "an edge to a visited vertex means a cycle." Only an edge to a **currently GRAY** vertex—one on the active DFS path—is immediate proof of a cycle.
 
-## 6. Phát hiện chu trình bằng ba màu và dựng một chu trình cụ thể
+## 6. Three-Color Cycle Detection and Constructing a Concrete Cycle
 
-Giả sử DFS đang xét cạnh `u→v`.
+Suppose DFS is examining edge `u→v`.
 
-| Màu của `v` | Xử lý | Ý nghĩa |
+| Color of `v` | Action | Meaning |
 | --- | --- | --- |
-| WHITE | Đánh dấu GRAY và DFS(v) | Đây là lần đầu phát hiện v |
-| GRAY | Báo **chu trình có hướng** | Cạnh quay về một tổ tiên đang hoạt động |
-| BLACK | Bỏ qua cho DFS (không cần mở lại) | v đã được xử lý xong |
+| WHITE | Mark GRAY and DFS(v) | First discovery of v |
+| GRAY | Report **directed cycle** | Edge back to an active ancestor |
+| BLACK | Ignore in DFS (do not reopen) | v has already finished processing |
 
-Trong cách cài đặt này, **GRAY là trạng thái của ngăn xếp đệ quy / frame đang hoạt động**, không có nghĩa “đã từng được thăm” chung chung.
+In this implementation, **GRAY represents being on the active recursion stack / frame stack**, not merely "visited at some point."
 
-### Ví dụ chu trình
+### Cycle Example
 
 ```text
 0 -> 1 -> 2 -> 0
@@ -261,73 +261,73 @@ Trong cách cài đặt này, **GRAY là trạng thái của ngăn xếp đệ q
           3
 ```
 
-Khi đang DFS ở 2 và gặp cạnh `2→0`, đỉnh 0 còn GRAY. Đường cha trong cây DFS là:
+When DFS is at 2 and sees edge `2→0`, vertex 0 is still GRAY. The parent chain in the DFS tree is:
 
 ```text
 0 -> 1 -> 2
 ```
 
-Thêm cạnh `2→0` sẽ khép thành chu trình:
+Adding edge `2→0` closes the cycle:
 
 ```text
 [0,1,2,0]
 ```
 
-Có thể dựng witness như sau:
+The witness can be constructed as follows:
 
-1. Bắt đầu từ `u=2`.
-2. Đi ngược `parent[2]=1`, `parent[1]=0` đến `v=0`.
-3. Đảo chuỗi ngược thành `[0,1,2]`.
-4. Thêm `0` cuối cùng để biểu diễn cạnh `2→0`.
+1. Start from `u=2`.
+2. Follow `parent[2]=1`, `parent[1]=0` back to `v=0`.
+3. Reverse the backward sequence to `[0,1,2]`.
+4. Append `0` at the end to represent edge `2→0`.
 
-Mọi cặp đỉnh liên tiếp trong witness đều phải có cạnh **đúng hướng**. Hai đầu giống nhau vì biểu diễn một đường đi khép kín.
+Every consecutive pair of vertices in the witness must have an edge in the **correct direction**. Both endpoints match because it represents a closed walk.
 
-### Self-loop và cạnh song song
+### Self-Loops and Parallel Edges
 
-- Với self-loop `u→u`, tại lúc duyệt `u` nó còn GRAY; có chu trình `[u,u]`. Một đồ thị chỉ có một self-loop **không có topo**.
-- Hai bản sao của một cạnh `u→v` **không tự tạo chu trình**; nếu `v` đã BLACK, cả hai có thể được bỏ qua. Nếu `v` là WHITE ở bản sao đầu, DFS đi vào v rồi quay về; bản sao kế thường gặp v BLACK.
-- Nếu có cả `u→v` và `v→u`, đó là chu trình hai đỉnh `[u,v,u]`.
+- For a self-loop `u→u`, while exploring `u` it is still GRAY; the cycle is `[u,u]`. A graph with even a single self-loop **has no topological ordering**.
+- Two copies of an edge `u→v` **do not create a cycle**; if `v` is BLACK, both can be ignored. If `v` is WHITE on the first copy, DFS explores `v` and returns; the second copy simply sees `v` as BLACK.
+- If both `u→v` and `v→u` exist, that is a two-vertex cycle `[u,v,u]`.
 
-**Không thể áp nguyên quy tắc “cạnh tới GRAY = chu trình” cho đồ thị vô hướng** mà không xét cạnh ngược về cha: cạnh vô hướng được lưu hai chiều, nên đỉnh con sẽ thấy cha đang GRAY dù đó chỉ là một cạnh cây. Bài này chuyên về **đồ thị có hướng**.
+**Do not apply the raw "edge to GRAY = cycle" rule directly to undirected graphs** without ignoring the edge back to the immediate parent: an undirected edge is stored in both directions, so a child sees its parent as GRAY even on a normal tree edge. This lesson focuses strictly on **directed graphs**.
 
-### Điều gì nên trả khi có chu trình?
+### What Should Be Returned When a Cycle Exists?
 
-Trả rõ:
+Return explicitly:
 
 ```text
 dag = false
 order = []
-cycle = một witness đóng, ví dụ [0,1,2,0]
+cycle = a closed witness, e.g. [0,1,2,0]
 ```
 
-Thứ tự kết thúc tại thời điểm phát hiện chu trình có thể **chưa đầy đủ**. Không được lấy phần đã finish, đảo lại rồi gán nhãn topo. Trong chương trình Java, khi phát hiện chu trình, danh sách topo và finish order trong kết quả được đặt **rỗng** có chủ ý; mảng thời gian chỉ là trace chưa hoàn tất và không được diễn giải thành một thứ tự topo.
+The finish order at the moment a cycle is detected may be **incomplete**. Never take the finished portion, reverse it, and label it as a topological order. In the Java program, when a cycle is found, the `order` and `finishOrder` lists in the result are intentionally set **empty**; the timestamp arrays are only an incomplete trace and must not be interpreted as a topological ordering.
 
-## 7. DFS lặp với stack frame: tránh tràn call stack Java
+## 7. Iterative DFS with Stack Frames: Avoiding Java Call Stack Overflow
 
-DFS đệ quy ngắn gọn nhưng trên đồ thị hình đường đi rất dài (ví dụ vài trăm nghìn đỉnh), số lần lồng hàm có thể khiến Java ném `StackOverflowError`.
+Recursive DFS is concise, but on a very long path graph (e.g., several hundred thousand vertices), call nesting depth can cause Java to throw `StackOverflowError`.
 
-Ta có thể mô phỏng quá trình vào/ra hàm bằng **ngăn xếp frame** trên heap. Mỗi frame lưu:
+We can simulate function entry/exit using an explicit **frame stack** on the heap. Each frame stores:
 
 ```text
-vertex       // Đỉnh đang nằm trên stack DFS
-nextNeighbor // Chỉ số hàng xóm tiếp theo chưa kiểm tra
+vertex       // Vertex currently on the DFS stack
+nextNeighbor // Index of the next unexamined neighbor
 ```
 
-Cách vận hành:
+Execution flow:
 
 ```text
 for root = 0..n-1:
-    nếu root BLACK: bỏ qua
-    nếu root WHITE:
+    if root is BLACK: skip
+    if root is WHITE:
         color[root] = GRAY
         discover[root] = ++clock
         stack.push(Frame(root,0))
 
-        while stack còn frame:
+        while stack has frames:
             frame = stack.peek()
             u = frame.vertex
 
-            nếu frame.nextNeighbor == adj[u].size:
+            if frame.nextNeighbor == adj[u].size:
                 color[u] = BLACK
                 finish[u] = ++clock
                 finishOrder.add(u)
@@ -337,44 +337,44 @@ for root = 0..n-1:
             v = adj[u][frame.nextNeighbor]
             frame.nextNeighbor++
 
-            nếu color[v] == WHITE:
+            if color[v] == WHITE:
                 parent[v] = u
                 color[v] = GRAY
                 discover[v] = ++clock
                 stack.push(Frame(v,0))
 
-            ngược lại nếu color[v] == GRAY:
-                phát hiện chu trình và trả kết quả thất bại
+            else if color[v] == GRAY:
+                detect cycle and return failure result
 
-sau mọi root:
+after all roots:
     topo = reverse(finishOrder)
 ```
 
-**Vì sao phải lưu `nextNeighbor`?** Khi đi sâu vào đỉnh con, frame cha phải “tạm dừng” đúng tại vị trí hàng xóm kế tiếp. Khi con hoàn thành, thuật toán tiếp tục xét phần còn lại của danh sách kề của cha. Chỉ khi tất cả hàng xóm đã được xét, frame cha mới kết thúc và được thêm vào finish order.
+**Why must `nextNeighbor` be stored?** When descending into a child vertex, the parent frame must "pause" at the exact next neighbor index. Once the child finishes, the algorithm resumes examining the rest of the parent's adjacency list. Only after all neighbors have been examined does the parent frame finish and get appended to `finishOrder`.
 
-### Một kiểu stack chỉ chứa đỉnh có thể gây lỗi finish order
+### A Vertex-Only Stack Can Break Finish Order
 
-Nếu dùng:
+If you use:
 
 ```text
-pop u từ stack
+pop u from stack
 finishOrder.add(u)
-push các neighbor vào stack
+push neighbors onto stack
 ```
 
-thì `u` đang được ghi “kết thúc” **trước khi các đỉnh con hoàn thành**. Đó không phải postorder của DFS; đảo thứ tự có thể vi phạm cạnh. Cần dùng **frame với vị trí hàng xóm** hoặc kỹ thuật **sự kiện vào/ra (enter/exit events)** có bảo đảm màu và finish đúng.
+then `u` is recorded as "finished" **before its child vertices complete**. That is not DFS postorder; reversing it can violate edges. You must use **frames with a neighbor index** or an **enter/exit event** technique that properly preserves colors and finish order.
 
-### Khi nào đánh màu?
+### When Should Colors Be Assigned?
 
-- Vừa phát hiện đỉnh → `WHITE→GRAY`, ngay trước khi push frame.
-- Khi frame đã xét hết hàng xóm → `GRAY→BLACK`, ngay trước khi pop và ghi finish.
-- Đừng chuyển thẳng WHITE→BLACK ở thời điểm push: khi gặp một cạnh trở lại đường đi hiện hành, sẽ không còn thông tin GRAY để phát hiện chu trình.
+- Upon discovery → `WHITE→GRAY`, right before pushing the frame.
+- When the frame finishes all neighbors → `GRAY→BLACK`, right before popping and recording finish.
+- Do not transition directly WHITE→BLACK at push time: when encountering an edge back to the active path, GRAY information would be missing to detect the cycle.
 
-Mỗi đỉnh được push frame đúng một lần, và mỗi mục cạnh được xét đúng một lần. Vì vậy cấu trúc này vẫn có thời gian `O(n+m)` cho DFS khi đã có adjacency list.
+Each vertex has its frame pushed once, and each adjacency entry is examined once. Thus this structure preserves `O(n+m)` time for DFS given an adjacency list.
 
-## 8. Vết tính chi tiết trên DAG có nhánh và đỉnh cô lập
+## 8. Detailed Trace on a DAG with Branches and an Isolated Vertex
 
-Xét lại đồ thị 8 đỉnh:
+Revisit the 8-vertex graph:
 
 ```text
 0 -> 2, 0 -> 3
@@ -384,54 +384,54 @@ Xét lại đồ thị 8 đỉnh:
 4 -> 6
 5 -> 6
 
-Đỉnh 7 không có cạnh.
+Vertex 7 has no edges.
 ```
 
-Chương trình còn thêm **một bản sao của `2→5`** để kiểm tra cạnh song song; việc đó không thay đổi DAG.
+The program also adds **a duplicate copy of `2→5`** to test parallel edges; that does not change the DAG.
 
-Quy ước:
+Conventions:
 
-- Duyệt root theo thứ tự `0,1,...,7`.
-- Danh sách kề của mỗi đỉnh **được sort tăng dần**.
-- Chỉ số thời gian bắt đầu ở `0`; tăng một lần khi phát hiện và một lần khi kết thúc.
+- Iterate roots in order `0,1,...,7`.
+- Each vertex's adjacency list **is sorted in ascending order**.
+- The timestamp counter starts at `0`; increments once on discovery and once on finish.
 
-### Diễn biến DFS
+### DFS Execution Trace
 
-Bắt đầu `root=0`:
+Starting `root=0`:
 
 ```text
 0 -> 2 -> 5 -> 6
-                   finish 6, rồi 5, rồi 2
+                   finish 6, then 5, then 2
 
-quay lại 0 -> 3
-                 3 thấy 5 đã BLACK, nên không mở lại
-                 finish 3, rồi finish 0
+back to 0 -> 3
+                 3 sees 5 is BLACK, so does not reopen
+                 finish 3, then finish 0
 ```
 
-Tiếp tục vòng root: `1` còn WHITE.
+Continuing the root loop: `1` is still WHITE.
 
 ```text
-1 -> 3 đã BLACK, bỏ qua
-1 -> 4 -> 6 đã BLACK, finish 4, rồi finish 1
+1 -> 3 is BLACK, skip
+1 -> 4 -> 6 is BLACK, finish 4, then finish 1
 ```
 
-Cuối cùng `root=7` còn WHITE, là đỉnh cô lập nên phát hiện và kết thúc ngay.
+Finally `root=7` is still WHITE; as an isolated vertex, it is discovered and immediately finishes.
 
-**Thứ tự kết thúc (postorder):**
+**Finish order (postorder):**
 
 ```text
 [6, 5, 2, 3, 0, 4, 1, 7]
 ```
 
-**Đảo ngược (reverse postorder = thứ tự tô-pô):**
+**Reversed (reverse postorder = topological ordering):**
 
 ```text
 [7, 1, 4, 0, 3, 2, 5, 6]
 ```
 
-Mảng thời điểm phát hiện/kết thúc:
+Discovery/finish time table:
 
-| Đỉnh | `discover[v]` | `finish[v]` |
+| Vertex | `discover[v]` | `finish[v]` |
 | ---: | ---: | ---: |
 | 0 | 1 | 10 |
 | 1 | 11 | 14 |
@@ -442,80 +442,80 @@ Mảng thời điểm phát hiện/kết thúc:
 | 6 | 4 | 5 |
 | 7 | 15 | 16 |
 
-Ví dụ `0→2`: `finish[0]=10>finish[2]=7`, nên 0 đứng trước 2 trong thứ tự giảm finish. Tương tự, `3→5`: `9>6`; `5→6`: `6>5`. Mọi cạnh đều có quan hệ finish giảm như vậy.
+For example, `0→2`: `finish[0]=10>finish[2]=7`, so 0 precedes 2 in descending finish order. Similarly, `3→5`: `9>6`; `5→6`: `6>5`. Every edge satisfies this decreasing finish-time relation.
 
-Đỉnh 7 được thêm vào cuối finish order, vì nó là gốc cuối cùng theo vòng quét; sau đảo, nó đứng **đầu topo**. Điều này vẫn đúng: 7 không có phụ thuộc với bất kỳ đỉnh nào nên có thể đặt ở đầu hoặc cuối.
+Vertex 7 is appended last to `finishOrder` because it is the last root in the outer scan; after reversal, it stands **at the start of the topological ordering**. This is valid: 7 has no dependencies on any vertex, so it can be placed at either the beginning or the end.
 
-### Thứ tự Kahn của cùng DAG có thể khác
+### Kahn's Ordering on the Same DAG Can Differ
 
-Nếu dùng Kahn với **hàng đợi ưu tiên nhỏ nhất** cho các đỉnh có indegree 0, một kết quả là:
+Using Kahn's algorithm with a **min-priority queue** for indegree-0 vertices produces:
 
 ```text
 [0, 1, 2, 3, 4, 5, 6, 7]
 ```
 
-Cả hai thứ tự đều hợp lệ. Việc hai thuật toán in khác nhau **không chứng minh một trong hai sai**. Muốn so kết quả, hãy kiểm tra điều kiện **`position[u]<position[v]` cho mọi cạnh** chứ không so mảng từng phần tử.
+Both orderings are valid. The fact that the two algorithms print different outputs **does not prove either is wrong**. To compare outputs, verify **`position[u]<position[v]` for every edge** rather than comparing arrays element-by-element.
 
-## 9. So sánh DFS finish order và thuật toán Kahn
+## 9. Comparing DFS Finish Order and Kahn's Algorithm
 
-Hai cách giải cùng bài toán nhưng nhìn từ hai hướng:
+Two ways to solve the same problem from opposite directions:
 
-| Khía cạnh | DFS đảo finish order | Kahn indegree |
+| Aspect | DFS reverse finish order | Kahn indegree |
 | --- | --- | --- |
-| Ý tưởng | Hoàn tất những đỉnh phụ thuộc đi tiếp trước, rồi đảo danh sách | Đưa đỉnh chưa có phụ thuộc đi vào ra trước |
-| Dữ liệu phụ | Color 0/1/2, stack DFS, finish order | Indegree, queue hoặc priority queue |
-| Phát hiện chu trình | Cạnh tới đỉnh GRAY | Không lấy đủ `n` đỉnh ra khỏi queue |
-| Một thứ tự xác định? | Nếu cố định thứ tự root và adjacency | Nếu cố định chính sách chọn indegree 0 |
-| Đường chứng minh topo | Với mọi `u→v`, `finish[u]>finish[v]` | Khi lấy u, mọi cạnh đi vào u đã được gỡ |
-| Thời gian cơ bản | `O(n+m)` | `O(n+m)` với queue thông thường |
-| Thời gian khi muốn nhỏ nhất từ điển | DFS thường không trực tiếp đảm bảo | `O((n+m)log n)` với min-priority queue |
-| Vết lỗi khi có chu trình | Có thể trả **witness** bằng parent | Có thể kết luận còn đỉnh chưa được lấy ra |
+| Core idea | Complete downstream dependent vertices first, then reverse list | Output vertices with no remaining incoming dependencies first |
+| Auxiliary data | Color 0/1/2, DFS stack, finish order | Indegree, queue or priority queue |
+| Cycle detection | Edge to a GRAY vertex | Fewer than `n` vertices dequeued |
+| Deterministic order? | If root and adjacency order are fixed | If indegree-0 tie-breaking policy is fixed |
+| Correctness argument | For every `u→v`, `finish[u]>finish[v]` | When dequeuing u, all incoming edges to u have been removed |
+| Base runtime | `O(n+m)` | `O(n+m)` with regular queue |
+| Runtime for lexicographically smallest | Standard DFS does not directly guarantee it | `O((n+m)log n)` with min-priority queue |
+| Diagnostic on cycle | Can return a **witness** via parent pointers | Can report remaining un-dequeued vertices |
 
-**Kahn đơn giản:**
+**Simple Kahn's algorithm:**
 
 ```text
-indegree[v] = số cạnh đi vào v
-queue = mọi đỉnh có indegree 0
+indegree[v] = number of edges entering v
+queue = all vertices with indegree 0
 
-while queue không rỗng:
-    lấy một đỉnh u
-    ghi u vào order
-    với mọi cạnh u -> v:
+while queue is not empty:
+    dequeue a vertex u
+    append u to order
+    for each edge u -> v:
         indegree[v]--
-        nếu indegree[v] trở thành 0: đưa v vào queue
+        if indegree[v] becomes 0: enqueue v
 
-nếu order.size == n:
-    order là thứ tự topo
-ngược lại:
-    đồ thị có chu trình
+if order.size == n:
+    order is a topological order
+else:
+    graph has a cycle
 ```
 
-Trong **đa đồ thị có cạnh song song**, indegree phải **đếm từng cạnh thực sự lưu** và lúc xử lý `u` phải **giảm tương ứng từng cạnh**. Nếu khởi tạo indegree có tính cạnh trùng nhưng bước giảm tự ý khử trùng, một đỉnh có thể không bao giờ đạt 0 dù DAG hợp lệ.
+In a **multigraph with parallel edges**, indegree must **count every stored edge**, and processing `u` must **decrement once per stored edge**. If initialization counts duplicate edges while decrementing silently deduplicates them, a vertex may never reach 0 even in a valid DAG.
 
-### Khi nào chọn cách nào?
+### When to Choose Which?
 
-- **DFS finish order:** thuận tiện khi đang cần DFS khác, muốn hiểu chính xác quan hệ sau/trước của cạnh, hoặc muốn dựng một chu trình bằng parent.
-- **Kahn với queue:** mô hình rõ “làm việc nào đủ điều kiện trước”; dễ ứng dụng vào scheduling.
-- **Kahn với priority queue:** phù hợp khi đề cần thứ tự tô-pô **nhỏ nhất theo từ điển**. Nhiều đáp án tô-pô khác nhau đều hợp lệ nếu đề không quy định thứ tự.
-- **Cần phát hiện SCC:** không nên gọi DFS topo trên đồ thị có chu trình và tiếp tục; hãy phân rã SCC bằng Tarjan/Kosaraju nếu bài toán yêu cầu nén đồ thị thành DAG.
+- **DFS finish order:** convenient when already running DFS for another task, wanting exact edge before/after finish invariants, or needing to reconstruct a cycle via parent pointers.
+- **Kahn with queue:** clearly models "do what has all prerequisites satisfied first"; easy to apply to scheduling.
+- **Kahn with priority queue:** suitable when the problem requires the **lexicographically smallest** topological ordering. Many distinct topological orderings are valid if no tie-break is specified.
+- **Need SCCs:** do not call topological DFS on a cyclic graph and expect a vertex ordering; decompose into SCCs with Tarjan/Kosaraju if the problem requires condensing the graph into a DAG.
 
-## 10. Java 17+ — DFS ba màu, stack frame, chu trình và kiểm thử
+## 10. Java 17+ — Three-Color DFS, Stack Frames, Cycles, and Verification
 
-Chương trình **TopoDFSFinishDemo.java** được thiết kế để đọc được như một dự án nhỏ độc lập:
+The program **TopoDFSFinishDemo.java** is designed to read as a self-contained mini-project:
 
-1. `fromEdges` nhận số đỉnh và danh sách **cạnh có hướng**; xác thực đầu mút và tạo danh sách kề **đã sort** để stdout xác định. Hỗ trợ self-loop và cạnh song song.
-2. `topologicalByDFS` dùng **DFS lặp bằng frame**, phát hiện chu trình ngay khi gặp cạnh tới GRAY; trên DAG trả thứ tự topo, finish order và mảng thời gian.
-3. `kahnMin` là một cách tính độc lập sử dụng **indegree và min-priority queue**.
-4. `validTopological` kiểm tra một danh sách là hoán vị đầy đủ và mọi cạnh `u→v` thỏa `position[u]<position[v]`.
-5. `validCycleWitness` kiểm tra đường chu trình trả về thực sự đi theo các cạnh có hướng.
-6. `existsTopologicalByPermutations` là **oracle brute force** cho input cực nhỏ: thử các hoán vị đỉnh và dùng `validTopological` để biết có tồn tại thứ tự hay không; không dùng DFS/Kahn để suy đoán đáp án.
-7. `verifyAllSmallDigraphs` thử **mọi đồ thị có hướng đơn không có self-loop với `n=0..4`**, đối chiếu ba góc nhìn: DFS, Kahn, brute force, đồng thời xác minh mọi cạnh đều có finish time đúng trong DAG.
+1. `fromEdges` takes a vertex count and **directed edge** list; validates endpoints and builds **sorted** adjacency lists for deterministic stdout. Supports self-loops and parallel edges.
+2. `topologicalByDFS` uses **iterative frame-based DFS**, detecting cycles immediately upon encountering a GRAY vertex; on a DAG it returns the topological order, finish order, and timestamp arrays.
+3. `kahnMin` is an independent solver using **indegree and a min-priority queue**.
+4. `validTopological` checks that a list is a full permutation and every edge `u→v` satisfies `position[u]<position[v]`.
+5. `validCycleWitness` verifies that the returned cycle walk genuinely follows directed edges.
+6. `existsTopologicalByPermutations` is a **brute-force oracle** for tiny inputs: tries vertex permutations and uses `validTopological` to determine whether an ordering exists, without relying on DFS or Kahn.
+7. `verifyAllSmallDigraphs` tests **every simple directed graph without self-loops for `n=0..4`**, cross-checking three perspectives: DFS, Kahn, and brute force, while verifying every edge has valid finish times in every DAG.
 
-**Với đồ thị có chu trình**, dữ liệu topo và finish order được trả **rỗng**, có một witness chu trình. Các mảng thời gian có thể chỉ chứa thông tin đang tính dở và **không được dùng** như thứ tự kết thúc hoàn chỉnh.
+**For cyclic graphs**, topological order and finish order are returned **empty**, accompanied by a cycle witness. The timestamp arrays may hold partially computed values and **must not be used** as a complete finish order.
 
-### Mã nguồn đầy đủ
+### Full Source Code
 
-Lưu thành **TopoDFSFinishDemo.java**:
+Save as **TopoDFSFinishDemo.java**:
 
 ```java
 import java.util.ArrayDeque;
@@ -539,7 +539,7 @@ public class TopoDFSFinishDemo {
 
     record Counts(int graphs, int dags, int cyclic) {}
 
-    // DFS frame giữ vị trí neighbor tiếp theo chưa xét.
+    // DFS frame tracking the next unexamined neighbor index.
     static final class Frame {
         final int vertex;
         int nextIndex;
@@ -549,7 +549,7 @@ public class TopoDFSFinishDemo {
         }
     }
 
-    // Chỉ đồ thị có hướng. Không thay đổi mảng edges của caller.
+    // Directed graph only. Does not modify caller's edges array.
     static Graph fromEdges(int n, int[][] edges) {
         if (n < 0 || edges == null) {
             throw new IllegalArgumentException("bad n or edges");
@@ -570,7 +570,7 @@ public class TopoDFSFinishDemo {
             out.get(u).add(v);
         }
 
-        // Sort trên các danh sách MỚI, không sửa edges.
+        // Sort on NEW lists without mutating edges.
         for (int u = 0; u < n; u++) {
             Collections.sort(out.get(u));
             out.set(u, List.copyOf(out.get(u)));
@@ -606,7 +606,7 @@ public class TopoDFSFinishDemo {
                 List<Integer> neighbors = g.out().get(u);
 
                 if (current.nextIndex == neighbors.size()) {
-                    // FINISH chỉ khi mọi cạnh outgoing đã xét.
+                    // FINISH only after all outgoing edges are examined.
                     color[u] = 2;
                     finish[u] = ++clock;
                     finished.add(u);
@@ -622,8 +622,8 @@ public class TopoDFSFinishDemo {
                     discover[v] = ++clock;
                     stack.push(new Frame(v));
                 } else if (color[v] == 1) {
-                    // Back edge u->v, trong đó v là tổ tiên
-                    // đang GRAY trên stack: dựng v..u..v.
+                    // Back edge u->v where v is an ancestor
+                    // still GRAY on the stack: build v..u..v.
                     List<Integer> backward = new ArrayList<>();
                     int x = u;
                     backward.add(x);
@@ -639,13 +639,13 @@ public class TopoDFSFinishDemo {
                     Collections.reverse(backward);
                     backward.add(v);
 
-                    // Với chu trình, không cung cấp topo/finish
-                    // order chưa hoàn thiện như một kết quả.
+                    // On cycle, do not return an incomplete
+                    // topo/finish order as a result.
                     return new Result(
                         false, List.of(), List.of(),
                         List.copyOf(backward), discover, finish);
                 }
-                // color[v]==2: đã BLACK, không mở lại.
+                // color[v]==2: already BLACK, do not reopen.
             }
         }
 
@@ -656,7 +656,7 @@ public class TopoDFSFinishDemo {
             List.of(), discover, finish);
     }
 
-    // Kiểm tra tính hợp lệ, KHÔNG so với một order mẫu.
+    // Check validity, NOT against a single sample order.
     static boolean validTopological(Graph g, List<Integer> order) {
         if (order == null || order.size() != g.n()) {
             return false;
@@ -682,14 +682,14 @@ public class TopoDFSFinishDemo {
         return true;
     }
 
-    // Kahn + min-priority queue. Một nghiệm khác có thể
-    // hợp lệ và khác reverse finish order của DFS.
+    // Kahn + min-priority queue. Another valid solution may
+    // differ from DFS reverse finish order.
     static List<Integer> kahnMin(Graph g) {
         int n = g.n();
         int[] indegree = new int[n];
         for (int u = 0; u < n; u++) {
             for (int v : g.out().get(u)) {
-                indegree[v]++;      // Đếm cả cạnh song song.
+                indegree[v]++;      // Count parallel edges as well.
             }
         }
 
@@ -715,8 +715,8 @@ public class TopoDFSFinishDemo {
             ? List.copyOf(order) : List.of();
     }
 
-    // Kiểm tra witness của một chu trình có hướng đơn.
-    // Self-loop được biểu diễn bằng [u,u].
+    // Verify witness of a simple directed cycle.
+    // Self-loop is represented as [u,u].
     static boolean validCycleWitness(Graph g, List<Integer> cycle) {
         if (cycle == null || cycle.size() < 2
                 || !cycle.get(0).equals(
@@ -736,7 +736,7 @@ public class TopoDFSFinishDemo {
         return true;
     }
 
-    // Oracle độc lập: duyệt hoán vị, chỉ dành cho n<=4.
+    // Independent oracle: try all permutations, only for n<=4.
     static boolean existsTopologicalByPermutations(Graph g) {
         int[] permutation = new int[g.n()];
         boolean[] used = new boolean[g.n()];
@@ -769,7 +769,7 @@ public class TopoDFSFinishDemo {
         return false;
     }
 
-    // Thử n<=4: DFS vs Kahn vs brute-force hoán vị.
+    // Exhaustive n<=4: DFS vs Kahn vs brute-force permutations.
     static void verifySmallGraph(Graph g) {
         Result dfs = topologicalByDFS(g);
         List<Integer> kahn = kahnMin(g);
@@ -787,7 +787,7 @@ public class TopoDFSFinishDemo {
                 throw new AssertionError("bad topological order");
             }
 
-            // Tính chất trung tâm: mọi cạnh u->v có f[u]>f[v].
+            // Core property: every edge u->v has f[u]>f[v].
             for (int u = 0; u < g.n(); u++) {
                 for (int v : g.out().get(u)) {
                     if (dfs.finish()[u] <= dfs.finish()[v]) {
@@ -888,16 +888,16 @@ public class TopoDFSFinishDemo {
 }
 ```
 
-### Biên dịch và chạy
+### Compiling and Running
 
-Dùng **JDK 17 trở lên** và lưu đúng tên file public class:
+Use **JDK 17 or later** and save under the exact public class filename:
 
 ```bash
 javac -encoding UTF-8 TopoDFSFinishDemo.java
 java TopoDFSFinishDemo
 ```
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ```text
 Sample finish order: [6, 5, 2, 3, 0, 4, 1, 7]
@@ -913,204 +913,204 @@ Empty DAG: true
 Exhaustive directed graphs n<=4: 4166 OK (573 DAG, 3593 cyclic)
 ```
 
-### Phân tích từng thành phần của chương trình
+### Component Breakdown of the Program
 
-**`Graph/fromEdges`:** Mọi cạnh `(u,v)` được thêm **chỉ theo chiều `u→v`**. Không tự thêm cạnh ngược như đồ thị vô hướng. Hàm tạo adjacency list mới và sort bản đó; không sửa `edges[][]` của caller. Cạnh trùng có thể lặp trong adjacency nhưng không làm sai DFS/Kahn.
+**`Graph/fromEdges`:** Every edge `(u,v)` is added **only in the direction `u→v`**. It never automatically adds a reverse edge as in undirected graphs. The function creates new adjacency lists and sorts them without modifying the caller's `edges[][]`. Duplicate edges may appear in the adjacency list without breaking DFS/Kahn.
 
-**`Result`:** Khi `dag=true`, `order` là topo, `finishOrder` là thứ tự kết thúc DFS, `discover[]/finish[]` là vết thời gian hoàn chỉnh. Khi `dag=false`, chỉ `cycle` là kết quả ý nghĩa; hai danh sách order/finishOrder rỗng theo hợp đồng để tránh dùng nhầm bản không hoàn chỉnh. Mảng thời gian có thể chứa các ô chưa tính, không nên diễn giải nếu phát hiện chu trình.
+**`Result`:** When `dag=true`, `order` is the topological order, `finishOrder` is the DFS finish order, and `discover[]/finish[]` are the complete timestamp traces. When `dag=false`, only `cycle` is a meaningful result; both `order` and `finishOrder` are empty by contract to prevent misusing an incomplete ordering. Timestamp arrays may contain uncomputed entries and must not be interpreted when a cycle is detected.
 
-**`Frame`:** Mỗi frame chứa đỉnh và chỉ số cạnh outgoing kế tiếp. Nó mô phỏng **trạng thái lời gọi DFS đệ quy**, cho phép xác định chính xác lúc một đỉnh kết thúc.
+**`Frame`:** Each frame holds a vertex and its next outgoing edge index. It simulates **recursive DFS call state**, enabling exact detection of when a vertex finishes.
 
-**`topologicalByDFS`:** Đỉnh WHITE trở thành GRAY trước khi push; khi xét xong adjacency trở thành BLACK và được thêm vào `finished`. Bắt gặp cạnh tới GRAY → dựng một chu trình bằng `parent[]`; không giả tạo topo từ đồ thị có chu trình.
+**`topologicalByDFS`:** WHITE vertices turn GRAY before pushing; once their adjacency list finishes, they turn BLACK and are appended to `finished`. Encountering an edge to a GRAY vertex triggers cycle reconstruction via `parent[]`; no fake topological order is produced for cyclic graphs.
 
-**`validTopological`:** Chỉ cần xây mảng `position[]` rồi kiểm tra mỗi cạnh `u→v`. Bản thân cách kiểm tra **không phụ thuộc** thứ tự DFS, nên giúp phát hiện lỗi code sinh topo.
+**`validTopological`:** Simply constructs `position[]` and checks every edge `u→v`. The checker **does not depend on DFS order**, making it effective for catching bugs in topological order generation.
 
-**`kahnMin`:** Dùng **indegree và priority queue**, khác hoàn toàn DFS finish time. Có nhiều thứ tự hợp lệ; chọn đỉnh có ID nhỏ nhất trong các đỉnh hiện indegree 0 cho thứ tự topo **nhỏ nhất theo từ điển**. Chi phí hàng đợi ưu tiên là thêm `log n` vào các thao tác đưa/lấy đỉnh.
+**`kahnMin`:** Uses **indegree and a priority queue**, completely distinct from DFS finish times. Multiple valid orderings exist; picking the smallest vertex ID among those with indegree 0 yields the **lexicographically smallest** topological ordering. The priority queue adds a `log n` factor to vertex insertion/extraction operations.
 
-**`validCycleWitness`:** Kiểm tra witness có ít nhất hai phần tử, khép về điểm đầu, mỗi cạnh đi đúng hướng, và không lặp đỉnh giữa đường (trừ việc lặp đầu ở cuối). Self-loop `[u,u]` được chấp nhận.
+**`validCycleWitness`:** Checks that the witness has at least two entries, closes back to its starting vertex, follows valid directed edges at each step, and does not repeat intermediate vertices (aside from the repeated start/end vertex). Self-loops `[u,u]` are accepted.
 
-**`existsTopologicalByPermutations`:** Thử mọi hoán vị trong bài cực nhỏ; một hoán vị được chấp nhận nếu mọi cạnh đi trái sang phải. Vì không dựa trên DFS hay Kahn, đây là **oracle độc lập về sự tồn tại topo**, dù thời gian tăng theo `n!`.
+**`existsTopologicalByPermutations`:** Tests every permutation on tiny inputs; a permutation is accepted if all edges go from left to right. Because it relies on neither DFS nor Kahn, it serves as an **independent oracle for topological-order existence**, though its runtime grows as `n!`.
 
-**`verifyAllSmallDigraphs`:** Với `n` đỉnh không xét self-loop, có `n(n−1)` cặp đỉnh có hướng khác nhau có thể làm cạnh. Mỗi cạnh được chọn hoặc không, nên có `2^{n(n−1)}` đồ thị. Từ `n=0..4`:
+**`verifyAllSmallDigraphs`:** With `n` vertices and no self-loops, there are `n(n−1)` distinct ordered vertex pairs eligible as edges. Each edge can be included or omitted, giving `2^{n(n−1)}` graphs. For `n=0..4`:
 
 ```text
-n=0 : 1 đồ thị
-n=1 : 1 đồ thị
-n=2 : 4 đồ thị
-n=3 : 64 đồ thị
-n=4 : 4096 đồ thị
-Tổng: 4166 đồ thị
+n=0 : 1 graph
+n=1 : 1 graph
+n=2 : 4 graphs
+n=3 : 64 graphs
+n=4 : 4096 graphs
+Total: 4166 graphs
 
 DAG: 573
-Có chu trình: 3593
+Cyclic: 3593
 ```
 
-Mỗi đồ thị được kiểm tra đồng thời bởi ba cách. Với DAG, còn kiểm tra **`finish[u]>finish[v]` trên mọi cạnh**. Với đồ thị có chu trình, kiểm tra witness thật sự tạo thành chu trình có hướng. Những trường hợp **self-loop và cạnh song song** được kiểm tra trong ví dụ riêng, vì tập exhaustive nói trên chỉ chứa các cạnh giữa **hai đỉnh khác nhau**, và không có cạnh trùng.
+Every graph is cross-checked by all three methods. For DAGs, **`finish[u]>finish[v]` is also checked on every edge**. For cyclic graphs, the witness is verified to be a genuine directed cycle. **Self-loops and parallel edges** are tested in dedicated examples, because the exhaustive set above only includes edges between **two distinct vertices** with no duplicate edges.
 
-### Độ tin cậy và giới hạn kiểm thử
+### Testing Reliability and Limitations
 
-Bộ test exhaustive 4.166 đồ thị nhỏ giúp bắt lỗi dấu so sánh finish, thiếu vòng ngoài, cập nhật màu sai, nhận nhầm cạnh tới BLACK là chu trình và sai đường parent của witness. Tuy nhiên:
+The exhaustive 4,166-graph suite catches finish-comparison sign errors, missing outer loops, incorrect color transitions, misclassifying edges to BLACK vertices as cycles, and broken witness parent chains. However:
 
-- Không thể suy ra hiệu năng thực tế trên đồ thị có hàng triệu đỉnh từ test n≤4.
-- Mã Java được thiết kế theo giới hạn tài nguyên đầu vào; không có cơ chế đọc từ stdin cho đồ thị khổng lồ.
-- Tính đúng tổng quát đến từ chứng minh ở mục 5–6, còn kiểm thử xác nhận triển khai trên miền hữu hạn.
-- Nếu bài yêu cầu topological order có tie-break riêng hoặc cần in kết quả bằng nhãn string, phải điều chỉnh chính sách chọn/sắp đỉnh mà không phá điều kiện topo.
+- Real-world performance on graphs with millions of vertices cannot be inferred from `n≤4` tests.
+- The Java code is sized for in-memory sample inputs; it includes no stdin parser for massive graphs.
+- General correctness comes from the proofs in Sections 5–6, while testing confirms the implementation over a finite domain.
+- If a problem requires a specific tie-breaking rule or string labels, the vertex selection/sorting policy must be adjusted without breaking the topological condition.
 
-## 11. Độ phức tạp và cách tối ưu bộ nhớ
+## 11. Complexity and Memory Optimization
 
-Với `n=|V|`, `m=|E|` là số cạnh có hướng được lưu:
+Let `n=|V|` and `m=|E|` be the number of stored directed edges:
 
-**DFS topo cơ bản (đã có adjacency list):**
+**Basic DFS topological sort (given an adjacency list):**
 
-- Khởi tạo màu, parent, thời gian: `O(n)`.
-- Mỗi đỉnh được phát hiện và kết thúc đúng một lần: `O(n)`.
-- Mỗi cạnh outgoing được xét đúng một lần: `O(m)`.
-- Đảo finish order: `O(n)`.
-- **Tổng `O(n+m)` thời gian**, **`O(n)` bộ nhớ phụ** cho màu/parent/stack/finish order và mảng thời gian, không tính adjacency list.
+- Initializing colors, parents, and timestamps: `O(n)`.
+- Discovering and finishing each vertex once: `O(n)`.
+- Examining each outgoing edge once: `O(m)`.
+- Reversing `finishOrder`: `O(n)`.
+- **Total `O(n+m)` time**, **`O(n)` auxiliary memory** for color/parent/stack/finishOrder and timestamp arrays, excluding the adjacency list itself.
 
-**Xây và sort danh sách kề để output xác định:**
+**Building and sorting adjacency lists for deterministic output:**
 
 ```text
-O(n+m) để tạo danh sách,
-O(sum_v degreeOut(v) * log(max(1,degreeOut(v)))) để sort
+O(n+m) to build the lists,
+O(sum_v degreeOut(v) * log(max(1,degreeOut(v)))) to sort
 ```
 
-Vì vậy chương trình mẫu có thêm overhead sắp adjacency; bước sort **không bắt buộc** cho tính đúng của topo, chỉ để output ổn định.
+Thus the sample program incurs extra overhead for sorting adjacency lists; sorting is **not required** for topological-sort correctness, only for deterministic output.
 
 **Kahn:**
 
-- Với queue FIFO: `O(n+m)` thời gian và `O(n)` bộ nhớ phụ.
-- Với **min-priority queue**: thường `O(n+m+nlog n)` hoặc cận dễ dùng **`O((n+m)log n)`** khi đếm các thao tác ưu tiên theo số đỉnh; số lần push/remove đỉnh là `O(n)`, mỗi cạnh vẫn được xét đúng một lần. Việc duyệt cạnh và cập nhật indegree là `O(m)`, còn priority queue tổng `O(nlog n)`. Kahn với min-heap cho topo nhỏ nhất theo từ điển, không nhất thiết nhanh hơn DFS.
+- With a FIFO queue: `O(n+m)` time and `O(n)` auxiliary memory.
+- With a **min-priority queue**: typically `O(n+m+nlog n)`, or the convenient upper bound **`O((n+m)log n)`** when bounding priority operations by vertex count; vertex insertions/removals total `O(n)`, while each edge is still examined once. Edge traversal and indegree updates take `O(m)`, and priority queue operations total `O(nlog n)`. Min-heap Kahn gives the lexicographically smallest topological order, though it is not necessarily faster than DFS.
 
-**Oracle hoán vị:**
+**Permutation oracle:**
 
 ```text
-Tối đa n! hoán vị × O(n+m) để kiểm một hoán vị
+Up to n! permutations × O(n+m) to check one permutation
 ```
 
-Do vậy brute force chỉ nên dùng để kiểm thử **n rất nhỏ**, không phải thuật toán giải bài thực tế khi n lớn.
+Hence brute force should only be used to verify **very small `n`**, never as a production algorithm for large `n`.
 
-### Độ sâu stack
+### Stack Depth
 
-DFS đệ quy có thể sâu tới `n` trên đường đi dài `0→1→...→n−1` và gây `StackOverflowError` trong JVM. Phiên bản frame stack trên heap cũng dùng **`O(n)` bộ nhớ** nhưng không tiêu thụ call stack Java tỷ lệ với chiều sâu đồ thị.
+Recursive DFS can reach depth `n` on a long path `0→1→...→n−1` and trigger `StackOverflowError` in the JVM. The heap-based frame stack version still uses **`O(n)` memory** without consuming Java call stack frames proportional to graph depth.
 
-Tuy nhiên, dùng `ArrayDeque<Frame>` vẫn tạo object Frame; nếu `n,m` cực lớn và RAM chặt, có thể tối ưu bằng hai mảng nguyên `stackVertex[]` và `stackNextNeighbor[]` hoặc cấu trúc CSR. Cần giữ nguyên semantics “kết thúc sau khi xét hết adjacency” khi tối ưu bộ nhớ.
+However, `ArrayDeque<Frame>` still allocates `Frame` objects; if `n,m` are huge and RAM is tight, you can optimize using two primitive arrays `stackVertex[]` and `stackNextNeighbor[]` or a CSR structure. Be sure to preserve the semantics of "finishing only after exhausting the adjacency list" when optimizing memory.
 
-## 12. Bẫy thường gặp và cách tự kiểm tra
+## 12. Common Traps and Self-Verification Tips
 
-**1. Nhầm thứ tự vào DFS với thứ tự kết thúc.** Cần ghi đỉnh khi **thoát DFS**, sau đó đảo. Ghi lúc phát hiện rồi đảo không đúng.
+**1. Confusing DFS discovery order with finish order.** Vertices must be recorded upon **exiting DFS**, then reversed. Recording at discovery and reversing is incorrect.
 
-**2. Không đảo finish order.** Thứ tự kết thúc thường đặt đỉnh bị phụ thuộc ở trước; topo cần thứ tự **ngược lại**.
+**2. Forgetting to reverse finish order.** Finish order typically places dependent vertices earlier; topological order needs the **reverse**.
 
-**3. Chạy duy nhất `dfs(0)`.** Đồ thị có thể có nhiều nhánh độc lập hoặc đỉnh cô lập. Duyệt vòng ngoài qua mọi `0..n−1`.
+**3. Running only `dfs(0)`.** The graph may have multiple independent branches or isolated vertices. Loop externally over all `0..n−1`.
 
-**4. Chỉ dùng `visited[]` rồi không kiểm tra chu trình.** Đảo finish order chỉ hợp lệ với DAG. Muốn phát hiện chu trình trong cùng lượt DFS, cần ba màu hoặc bộ trạng thái active stack tương đương.
+**4. Using only `visited[]` without cycle checking.** Reversing finish order is valid only on a DAG. To detect cycles in the same DFS pass, use three colors or an equivalent active-stack state.
 
-**5. Gọi mọi cạnh tới visited là chu trình.** Một cạnh tới đỉnh BLACK trong đồ thị có hướng có thể là forward/cross edge hoàn toàn bình thường. Chỉ cạnh tới **GRAY** mới cho back edge gây chu trình.
+**5. Treating every edge to a visited vertex as a cycle.** An edge to a BLACK vertex in a directed graph can be a perfectly normal forward or cross edge. Only an edge to a **GRAY** vertex indicates a cycle-forming back edge.
 
-**6. Đánh BLACK ngay khi push DFS frame.** Cần giữ GRAY tới khi xử lý hết hàng xóm; nếu không sẽ bỏ lỡ chu trình.
+**6. Marking BLACK immediately upon pushing a DFS frame.** A vertex must remain GRAY until all its neighbors are processed; otherwise cycles will be missed.
 
-**7. Dùng stack các đỉnh nhưng kết thúc ngay khi pop.** Lúc đó các con có thể chưa xử lý xong. Dùng frame chỉ số hàng xóm hoặc sự kiện exit đúng nghĩa.
+**7. Using a vertex stack that finishes immediately on pop.** Child vertices may not have finished yet. Use neighbor-index frames or proper enter/exit events.
 
-**8. Trả topo khi đồ thị chứa self-loop.** Cạnh `u→u` là chu trình; witness `[u,u]` đủ để bác bỏ topo.
+**8. Returning a topological order when the graph contains a self-loop.** Edge `u→u` is a cycle; witness `[u,u]` suffices to rule out a topological ordering.
 
-**9. Tưởng hai cạnh song song tạo chu trình.** Hai bản sao `u→v` không tạo đường từ v về u; vẫn DAG nếu không có đường quay lại.
+**9. Thinking parallel edges create a cycle.** Two copies of `u→v` do not create a path from v back to u; the graph remains a DAG if no return path exists.
 
-**10. Xây đồ thị có hướng thành vô hướng.** Tự thêm cạnh `v→u` sẽ tạo chu trình 2 đỉnh giả từ bất kỳ cạnh `u→v`, làm kết quả sai.
+**10. Building a directed graph as undirected.** Automatically adding `v→u` creates a fake 2-vertex cycle from every edge `u→v`, breaking results.
 
-**11. Quên gán/reset state trước một lần giải đồ thị mới.** Không tái sử dụng màu/time từ input trước nếu chưa reset; trong code mẫu mỗi lời gọi topo tạo mảng mới.
+**11. Forgetting to initialize/reset state before solving a new graph.** Never reuse color/timestamp arrays from a previous input without resetting; in the sample code, each call allocates fresh arrays.
 
-**12. Kiểm thử bằng so mảng kết quả với một ví dụ duy nhất.** DAG có thể có nhiều topo hợp lệ. Hãy xây `position[]` và kiểm tra **mọi cạnh**; chỉ so đúng chuỗi nếu đề yêu cầu tie-break đó.
+**12. Testing by comparing output arrays against a single example.** A DAG can have many valid topological orderings. Build `position[]` and verify **every edge**; match a specific sequence only when a specific tie-break is required.
 
-**13. Tưởng DFS đảo finish luôn ra topo nhỏ nhất từ điển.** Kết quả phụ thuộc thứ tự root và adjacency. Nếu đề yêu cầu nhỏ nhất từ điển, dùng min-priority queue của Kahn hoặc chứng minh chiến lược khác.
+**13. Assuming DFS reverse finish order is always lexicographically smallest.** Output depends on root and adjacency list order. If lexicographically smallest is required, use Kahn's min-priority queue or prove another strategy.
 
-**14. Nhầm finish time với discover time.** Với cạnh `u→v` trong DAG, cần `finish[u]>finish[v]`, không nhất thiết `discover[u]<discover[v]` trên mọi cạnh do có cross edge.
+**14. Confusing finish time with discovery time.** For edge `u→v` in a DAG, `finish[u]>finish[v]` holds, whereas `discover[u]<discover[v]` does not necessarily hold on every edge due to cross edges.
 
-**15. Không xác thực đầu mút cạnh.** Với `n=4`, chỉ số đỉnh hợp lệ là 0..3. Cạnh chứa 4 phải bị báo lỗi trước khi truy cập mảng.
+**15. Failing to validate edge endpoints.** With `n=4`, valid vertex indices are 0..3. An edge containing 4 must be rejected before array access.
 
-**16. Không phân biệt `n=0` với cyclic.** Đồ thị rỗng có topo rỗng hợp lệ. Dùng cờ DAG hoặc so độ dài order với n.
+**16. Failing to distinguish `n=0` from cyclic.** An empty graph has a valid empty topological ordering. Use a DAG flag or compare order length with `n`.
 
-**17. Truy vết chu trình sai chiều.** Chuỗi parent đi từ u ngược về v cần đảo rồi mới thêm v cuối; nếu không các cặp liên tiếp có thể không phải cạnh có hướng thực tế.
+**17. Tracing a cycle witness in the wrong direction.** The parent chain walked backward from u to v must be reversed before appending v at the end; otherwise consecutive pairs may not be actual directed edges.
 
-**18. Không tính cạnh song song đúng trong Kahn.** Tăng indegree cho mỗi cạnh lưu thì phải giảm cho mỗi cạnh lưu khi xử lý u.
+**18. Mishandling parallel edges in Kahn.** If indegree is incremented for every stored edge, it must be decremented for every stored edge when processing `u`.
 
-**19. Áp logic màu directed cho đồ thị vô hướng mà quên cạnh về cha.** Trong đồ thị vô hướng lưu cạnh hai chiều, gặp cha GRAY là bình thường; không phải topo bài này.
+**19. Applying directed color logic to undirected graphs while forgetting the parent edge.** In an undirected graph stored bidirectionally, seeing a GRAY parent is normal; that is not the topological sort problem covered here.
 
-**20. Đưa finish order chưa đầy đủ ra như topo khi vừa phát hiện cycle.** Phải báo thất bại và không tuyên bố có thứ tự hợp lệ.
+**20. Outputting an incomplete finish order as a topological order when a cycle is detected.** You must report failure and never claim a valid ordering exists.
 
-## 13. Ứng dụng và biến thể cần lưu ý
+## 13. Applications and Variants to Watch
 
-### Lập lịch môn học hoặc công việc
+### Course or Task Scheduling
 
-Đồ thị dependency `u→v` biểu diễn `u` phải trước `v`. Nếu có một chu trình phụ thuộc, lịch trình không thể thực hiện tuần tự thỏa mọi ràng buộc. Một hệ thống thực tế nên hiển thị **witness chu trình** để người nhập dữ liệu biết những ràng buộc nào cần sửa.
+A dependency graph `u→v` represents that `u` must precede `v`. If a dependency cycle exists, no sequential schedule can satisfy all constraints. A practical system should display a **cycle witness** so users know which constraints need fixing.
 
-### Quy hoạch động trên DAG
+### Dynamic Programming on a DAG
 
-Giả sử có trạng thái `dp[v]` phụ thuộc các đỉnh `u` có cạnh `u→v`. Khi đã có một topo order, duyệt `v` **theo order** bảo đảm mọi predecessor đã được tính trước (nếu công thức chuyển đúng theo cạnh). Đây là cơ sở của bài đường ngắn nhất/dài nhất trên DAG.
+Suppose state `dp[v]` depends on vertices `u` with edges `u→v`. Once a topological ordering is found, iterating `v` **in topological order** ensures all predecessors are computed beforehand (if transitions follow edge direction). This is the basis for longest/shortest paths on DAGs.
 
-Không nhất thiết dùng topo order đảo ngược cho mọi bài: nếu công thức `dp[u]` phụ thuộc các **successor `v`** qua cạnh `u→v`, có thể cần duyệt **reverse topo order**. Thứ tự phải theo **quan hệ phụ thuộc thực tế của trạng thái**, không theo tên thuật toán.
+Not every problem uses forward topological order: if `dp[u]` depends on **successors `v`** via edges `u→v`, you may need to iterate in **reverse topological order**. The iteration order must match the **actual state dependency direction**, not the algorithm's name.
 
-### Xác định sự tồn tại hay một thứ tự cụ thể
+### Checking Existence vs. Specific Orderings
 
-- Chỉ muốn biết có topo không: kiểm tra có chu trình (DFS ba màu hoặc Kahn có lấy đủ n đỉnh).
-- Muốn một topo: trả DFS reverse finish hoặc Kahn.
-- Muốn nhỏ nhất từ điển: Kahn min-heap.
-- Muốn liệt kê **tất cả** topo: đó là bài toán khó hơn rất nhiều; cần quay lui chọn các đỉnh indegree 0 ở mỗi bước, và số kết quả có thể tăng giai thừa, ví dụ đồ thị không cạnh có `n!` topo.
+- Only need to know if a topological order exists: check for cycles (three-color DFS or whether Kahn dequeues all `n` vertices).
+- Need any topological order: return DFS reverse finish order or Kahn.
+- Need lexicographically smallest: min-heap Kahn.
+- Need to enumerate **all** topological orderings: a much harder problem requiring backtracking over indegree-0 vertices at each step; the output count can grow factorially (an edgeless graph has `n!` topological orderings).
 
-### Duy nhất hay không duy nhất
+### Uniqueness vs. Non-Uniqueness
 
-Nếu trong quá trình Kahn có **nhiều hơn một đỉnh indegree 0** sẵn sàng ở một bước, ta có thể chọn một trong nhiều đỉnh, chứng tỏ có hơn một thứ tự tô-pô. Nếu **mọi bước chỉ có đúng một lựa chọn**, topo là duy nhất. Phát biểu này dựa trên quá trình loại đỉnh trong DAG, không phải trên cách DFS tình cờ trả một thứ tự ổn định.
+If at some step Kahn has **more than one indegree-0 vertex** ready, multiple choices exist, proving more than one topological ordering exists. If **every step has exactly one choice**, the topological ordering is unique. This criterion relies on peeling vertices in a DAG, not on DFS happening to return a deterministic list.
 
-### Tô-pô sau khi nén SCC
+### Topological Sorting After SCC Condensation
 
-Nếu đồ thị có chu trình, chưa có topo trên **từng đỉnh**. Nhưng có thể tìm các **strongly connected components – SCC** bằng Tarjan/Kosaraju, rồi co mỗi SCC thành một siêu đỉnh. **Đồ thị ngưng tụ (condensation graph)** giữa các SCC luôn là DAG, nên có thể sắp topo các **nhóm SCC**, không phải các đỉnh ban đầu như thể chu trình đã biến mất.
+If a graph contains cycles, no topological ordering exists over **individual vertices**. However, you can find **strongly connected components (SCCs)** with Tarjan/Kosaraju and contract each SCC into a super-vertex. The **condensation graph** among SCCs is always a DAG, allowing you to topologically sort the **SCC groups**—not the original vertices as if cycles had vanished.
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-**Bài 1 — Kiểm tra topo bằng vị trí.** Với DAG ở mục 8, xây mảng `position[]` của `[7,1,4,0,3,2,5,6]` và xác minh mọi cạnh `u→v` có `position[u]<position[v]`.
+**Exercise 1 — Position-based topological verification.** For the DAG in Section 8, build `position[]` for `[7,1,4,0,3,2,5,6]` and verify `position[u]<position[v]` for every edge `u→v`.
 
-**Bài 2 — Trace DFS.** Với `0→1, 0→2, 1→3, 2→3`, quét root tăng và adjacency tăng. Ghi lần lượt thời điểm vào/ra DFS, finish order và reverse finish order. Giải thích vì sao không thể chỉ đảo discovery order.
+**Exercise 2 — DFS trace.** For `0→1, 0→2, 1→3, 2→3`, scan roots and adjacency lists in ascending order. Record discovery/finish times, finish order, and reverse finish order. Explain why reversing discovery order fails.
 
-**Bài 3 — Đỉnh cô lập.** Với `n=5`, chỉ có cạnh `0→2,1→3`, hãy tìm một topo order đầy đủ có cả đỉnh 4. Nếu gọi một lần `dfs(0)`, thiếu những đỉnh nào?
+**Exercise 3 — Isolated vertices.** With `n=5` and only edges `0→2, 1→3`, find a full topological ordering including vertex 4. If only `dfs(0)` is called, which vertices are missing?
 
-**Bài 4 — Cycle witness.** Với cạnh `0→1,1→2,2→0`, mô phỏng ba màu và parent. Khi DFS ở 2 thấy 0 GRAY, dựng witness `[0,1,2,0]`.
+**Exercise 4 — Cycle witness.** For edges `0→1, 1→2, 2→0`, trace the three colors and parent pointers. When DFS at 2 sees 0 is GRAY, construct the witness `[0,1,2,0]`.
 
-**Bài 5 — Self-loop.** Tại sao graph chỉ có cạnh `(3,3)` đã vô topo, dù mọi đỉnh khác độc lập? Chu trình có thể in như thế nào?
+**Exercise 5 — Self-loop.** Why does a graph with only edge `(3,3)` already have no topological ordering, even if all other vertices are independent? How should the cycle be printed?
 
-**Bài 6 — Cạnh song song.** Với `n=3`, các cạnh `0→1` hai lần và `1→2` một lần, hãy chạy DFS topo và Kahn. Vì sao Kahn phải giảm indegree[1] đúng hai lần khi xử lý 0?
+**Exercise 6 — Parallel edges.** With `n=3`, edges `0→1` twice and `1→2` once, run DFS topological sort and Kahn. Why must Kahn decrement `indegree[1]` twice when processing 0?
 
-**Bài 7 — Hai topo khác nhau.** Cho hai đỉnh độc lập, không có cạnh. Liệt kê mọi topo. Giải thích vì sao việc DFS trả `[1,0]` còn Kahn min-heap trả `[0,1]` không tạo mâu thuẫn.
+**Exercise 7 — Two valid orderings.** Given two independent vertices with no edges, list all topological orderings. Explain why DFS returning `[1,0]` and min-heap Kahn returning `[0,1]` is not a contradiction.
 
-**Bài 8 — DAG versus cyclic.** Dùng phép kiểm “mỗi cạnh u→v có finish[u]>finish[v]” trong một DAG, rồi chỉ ra tại sao với chu trình sẽ tồn tại cạnh vi phạm quan hệ nếu vẫn cố dùng finish order chưa đảm bảo.
+**Exercise 8 — DAG versus cyclic.** Apply the check "every edge u→v has finish[u]>finish[v]" on a DAG, then show why on a cyclic graph at least one edge violates this relation if you force an unverified finish order.
 
-**Bài 9 — DFS lặp.** Cài lại DFS topo dùng hai loại sự kiện `ENTER` và `EXIT` trên stack thay vì frame vị trí hàng xóm. Bảo đảm một đỉnh được ghi finish **chỉ sau khi** các cạnh outgoing được xử lý và vẫn phát hiện cycle qua màu GRAY.
+**Exercise 9 — Iterative DFS.** Reimplement DFS topological sort using two stack event types `ENTER` and `EXIT` instead of a neighbor-index frame. Ensure a vertex is recorded as finished **only after** its outgoing edges are processed while still detecting cycles via GRAY.
 
-**Bài 10 — Kahn và thứ tự từ điển.** Viết Kahn bằng queue thường rồi bằng `PriorityQueue<Integer>`. So sánh output và độ phức tạp; chứng minh min-heap chọn topo nhỏ nhất theo từ điển.
+**Exercise 10 — Kahn and lexicographical order.** Write Kahn with a standard queue and with `PriorityQueue<Integer>`. Compare outputs and complexities; prove that the min-heap selects the lexicographically smallest topological order.
 
-**Bài 11 — Kiểm tra trên mọi đồ thị nhỏ.** Sinh tất cả đồ thị có hướng đơn n=4 không có self-loop (`2^{12}=4096` đồ thị). Dùng brute force mọi hoán vị để kiểm tra tồn tại topo, so với DFS ba màu.
+**Exercise 11 — Exhaustive small-graph verification.** Generate all simple directed graphs with `n=4` and no self-loops (`2^{12}=4096` graphs). Use brute-force permutations to test topological-order existence and compare against three-color DFS.
 
-**Bài 12 — Đồ thị trọng số.** Nếu cạnh `u→v` có trọng số `w(u,v)` và graph là DAG, hãy dùng topo order để tính đường dài nhất từ một nguồn. Vì sao thứ tự theo cạnh là điều kiện để DP có giá trị predecessor đúng?
+**Exercise 12 — Weighted DAG.** If edge `u→v` has weight `w(u,v)` and the graph is a DAG, use topological order to compute the longest path from a source. Why is edge-respecting order required for DP to have valid predecessor values?
 
-**Bài 13 — Chu trình trong dependency.** Tạo danh sách môn học `A→B, B→C, C→A`. Viết cách hiển thị witness dễ hiểu cho người dùng; sau khi bỏ một ràng buộc làm graph thành DAG, chạy lại topo.
+**Exercise 13 — Dependency cycle.** Create courses `A→B, B→C, C→A`. Write user-friendly cycle witness formatting; after removing one constraint to make it a DAG, run topological sort again.
 
-**Bài 14 — SCC.** Trên graph có chu trình, tìm SCC rồi nén thành DAG. Vì sao topo của DAG nén chỉ thứ tự **các nhóm**, không khẳng định mọi đỉnh của một SCC có thể được sắp theo tất cả cạnh nội bộ?
+**Exercise 14 — SCC.** On a cyclic graph, find SCCs and condense into a DAG. Why does the topological order of the condensation DAG only order **the groups**, rather than claiming vertices within an SCC can be ordered respecting all internal edges?
 
-## 15. Checklist trước khi nộp lời giải
+## 15. Pre-Submission Checklist
 
-1. **Đã xác định hướng cạnh?** `u→v` có nghĩa u trước v, không được tự đảo/hợp nhất hướng.
-2. **Đầu vào được xác thực?** `n≥0` và mọi cạnh có đỉnh thuộc 0..n−1?
-3. **Đã duyệt toàn bộ n đỉnh?** Kể cả đỉnh cô lập và các nhánh không reachable từ root đầu?
-4. **Màu được khởi tạo đúng?** 0/1/2 nhất quán với WHITE/GRAY/BLACK?
-5. **Lúc ghi finish đúng?** Chỉ sau khi xử lý toàn bộ neighbor của đỉnh?
-6. **Có phát hiện back edge?** Cạnh tới GRAY trong directed DFS báo một chu trình?
-7. **Không nhầm cạnh tới BLACK?** Đỉnh đã kết thúc không cần duyệt lại và không tự chứng minh cycle.
-8. **Kết quả khi cyclic?** Báo không có topo, không xuất finish order chưa hoàn chỉnh như kết quả hợp lệ?
-9. **Thứ tự topo đúng?** Đảo finish order và xác minh `position[u]<position[v]` cho mọi cạnh?
-10. **Thứ tự kết quả có bắt buộc cụ thể không?** Nếu đề chỉ cần một topo, không yêu cầu trùng mẫu; nếu nhỏ nhất từ điển, dùng min-heap Kahn.
-11. **Có phụ thuộc vào thứ tự adjacency?** Sort nếu cần output xác định, nhưng đừng tính sort là phần bắt buộc của `O(V+E)` DFS cơ bản.
-12. **Có nguy cơ StackOverflowError?** Với đường đi rất dài, cân nhắc DFS lặp bằng frame hoặc enter/exit events đúng nghĩa.
-13. **Đã thử edge cases?** `n=0`, `n=1`, không cạnh, cạnh song song, self-loop, vòng 2 đỉnh, DAG nhiều nhánh, chu trình nằm ở thành phần khác?
-14. **Tài nguyên và độ phức tạp đúng?** DFS `O(n+m)` sau khi có adjacency list, `O(n)` phụ; Kahn min-heap có thêm `O(nlog n)`.
-15. **Có oracle kiểm thử?** Với graph nhỏ, brute force hoán vị + validTopological, Kahn indegree và witness cycle có đủ để phát hiện lỗi không?
+1. **Confirmed edge direction?** `u→v` means `u` before `v`, never reversed or merged bidirectionally.
+2. **Input validated?** `n≥0` and all edge endpoints within `0..n−1`?
+3. **All `n` vertices covered?** Including isolated vertices and branches unreachable from the first root?
+4. **Colors initialized properly?** 0/1/2 consistent with WHITE/GRAY/BLACK?
+5. **Recorded finish at the right time?** Only after all neighbors of the vertex are processed?
+6. **Back edges detected?** An edge to GRAY in directed DFS reports a cycle?
+7. **Edges to BLACK not misclassified?** Finished vertices need no reopening and do not prove a cycle.
+8. **Handled cyclic output properly?** Report no topological order, never return an incomplete finish order as a valid result?
+9. **Topological order verified?** Reverse finish order and check `position[u]<position[v]` for every edge?
+10. **Specific tie-break required?** If any topological order suffices, do not force matching a single sample; if lexicographically smallest is required, use min-heap Kahn.
+11. **Adjacency order dependency understood?** Sort if deterministic output is needed, without counting sorting as part of basic `O(V+E)` DFS.
+12. **Risk of `StackOverflowError`?** For very long paths, consider iterative DFS with frames or proper enter/exit events.
+13. **Edge cases tested?** `n=0`, `n=1`, no edges, parallel edges, self-loop, 2-vertex cycle, multi-branch DAG, cycle in a separate component?
+14. **Complexity and memory accurate?** DFS is `O(n+m)` given an adjacency list with `O(n)` auxiliary memory; min-heap Kahn adds `O(nlog n)`.
+15. **Test oracle available?** On small graphs, are permutation brute force + `validTopological`, Kahn indegree, and cycle witness verification sufficient to catch bugs?
 
-**Tiêu chí hoàn thành:** Bạn có thể chứng minh DAG có thứ tự tô-pô, chạy DFS ba màu phủ tất cả đỉnh, ghi **thời điểm kết thúc** và đảo **postorder** đúng chỗ, phát hiện chu trình qua cạnh tới GRAY, viết DFS lặp có frame và phục dựng một cycle witness, phân biệt kết quả có thể không duy nhất và kiểm chứng Java 17+ bằng thuật toán độc lập.
+**Completion criteria:** You can prove that every DAG has a topological ordering, run three-color DFS across all vertices, record **finish times** and reverse **postorder** accurately, detect cycles via edges to GRAY, write frame-based iterative DFS and reconstruct a cycle witness, recognize that valid orderings may not be unique, and verify Java 17+ implementations against an independent algorithm.

@@ -1,83 +1,83 @@
-# DNS, TCP, TLS và HTTP trong một kết nối web
+# DNS, TCP, TLS, and HTTP in a Web Connection
 
-Khi người dùng mở một địa chỉ như `https://app.example.com/orders?id=42`, trình duyệt phải tìm ra máy chủ đang phục vụ tên miền, thiết lập đường truyền đến máy chủ, xác thực đầu bên kia, tạo kênh truyền được bảo vệ rồi mới gửi yêu cầu HTTP. Ở phía máy chủ, nếu ứng dụng chạy trên Apache Tomcat, yêu cầu đi qua connector và chuỗi xử lý của servlet container trước khi tới servlet hoặc controller của ứng dụng.
+When a user opens an address like `https://app.example.com/orders?id=42`, the browser must find the server serving the domain name, establish a communication path to the server, verify the remote peer, create a protected channel, and only then send the HTTP request. On the server side, if the application runs on Apache Tomcat, the request passes through the connector and the servlet container's processing chain before reaching the application's servlet or controller.
 
-DNS, TCP, TLS và HTTP giải quyết bốn vấn đề khác nhau:
+DNS, TCP, TLS, and HTTP solve four different problems:
 
-| Thành phần | Câu hỏi nó trả lời | Vai trò chính |
+| Component | Question it answers | Primary role |
 |---|---|---|
-| DNS | Tên `app.example.com` trỏ tới địa chỉ nào? | Phân giải tên miền thành địa chỉ IP và thông tin liên quan |
-| TCP | Hai đầu có thể trao đổi một luồng byte tin cậy không? | Thiết lập kết nối, truyền dữ liệu có thứ tự và xử lý mất gói |
-| TLS | Làm sao biết đang kết nối đúng máy chủ và bảo vệ dữ liệu trên đường truyền? | Xác thực, mã hóa và bảo đảm tính toàn vẹn |
-| HTTP | Client muốn máy chủ làm gì và máy chủ trả lời ra sao? | Quy định request, response, header, body và mã trạng thái |
+| DNS | What address does `app.example.com` point to? | Resolves domain names into IP addresses and related records |
+| TCP | Can the two endpoints exchange a reliable byte stream? | Establishes connections, delivers ordered data, and handles packet loss |
+| TLS | How do we know we are connecting to the right server and protecting data in transit? | Authentication, encryption, and integrity protection |
+| HTTP | What does the client want the server to do and how does the server reply? | Defines requests, responses, headers, body, and status codes |
 
-Các thành phần này thường được xếp thành nhiều lớp. DNS thường chạy trước kết nối tới máy chủ; TCP tạo đường truyền; TLS bảo vệ đường truyền; HTTP mang nội dung trao đổi bên trong TLS. Đây là mô hình phổ biến của HTTPS qua HTTP/1.1 hoặc HTTP/2. HTTP/3 là trường hợp khác: nó chạy trên QUIC qua UDP, còn QUIC tích hợp TLS 1.3 và chức năng truyền tin cậy.
+These components are typically stacked in layers. DNS usually runs before connecting to the server; TCP creates the transport path; TLS protects that path; HTTP carries the application exchange inside TLS. This is the common model for HTTPS over HTTP/1.1 or HTTP/2. HTTP/3 is a different case: it runs over QUIC on top of UDP, and QUIC integrates TLS 1.3 and reliable transport functionality.
 
-## 1. Theo dấu một lần truy cập HTTPS
+## 1. Tracing an HTTPS access
 
-Giả sử người dùng nhập URL sau:
+Suppose a user enters the following URL:
 
 ```text
 https://app.example.com:443/orders?id=42
 ```
 
-Trình duyệt đọc được các thành phần:
+The browser parses the components:
 
-- `https` là scheme, cho biết HTTP được bảo vệ bằng TLS.
-- `app.example.com` là hostname cần phân giải.
-- `443` là cổng đích; đây là cổng mặc định của HTTPS nên thường được lược khỏi URL.
-- `/orders` là đường dẫn tài nguyên.
-- `id=42` là query string gửi thêm dữ liệu định danh đơn hàng.
+- `https` is the scheme, indicating HTTP protected by TLS.
+- `app.example.com` is the hostname to resolve.
+- `443` is the destination port; this is the default port for HTTPS, so it is usually omitted from the URL.
+- `/orders` is the resource path.
+- `id=42` is the query string sending additional order identification data.
 
-Một lượt truy cập mới, chưa có kết nối dùng lại, có thể diễn ra theo trình tự sau:
+A fresh visit, with no existing connection to reuse, may proceed in the following sequence:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant B as Trình duyệt
+    participant B as Browser
     participant D as DNS resolver
-    participant S as Máy chủ hoặc reverse proxy
+    participant S as Server or reverse proxy
     participant T as Tomcat
-    participant A as Ứng dụng Java
+    participant A as Java Application
 
-    B->>D: Hỏi địa chỉ của app.example.com
-    D-->>B: Trả về địa chỉ IP (A/AAAA)
-    B->>S: TCP SYN tới IP:443
+    B->>D: Query address for app.example.com
+    D-->>B: Return IP address (A/AAAA)
+    B->>S: TCP SYN to IP:443
     S-->>B: TCP SYN-ACK
     B->>S: TCP ACK
-    Note over B,S: Kết nối TCP đã được thiết lập
+    Note over B,S: TCP connection established
     B->>S: TLS ClientHello (SNI, ALPN, key share)
-    S-->>B: TLS ServerHello, chứng thư và Finished
+    S-->>B: TLS ServerHello, certificate, and Finished
     B->>S: TLS Finished
-    Note over B,S: Hai bên có khóa phiên và kênh TLS
+    Note over B,S: Both sides have session keys and TLS channel
     B->>S: HTTP GET /orders?id=42
-    S->>T: Chuyển tiếp yêu cầu nếu có proxy
-    T->>A: Filter và servlet/controller xử lý
-    A-->>T: Kết quả ứng dụng
-    T-->>S: HTTP response nếu có proxy
-    S-->>B: HTTP response qua TLS
+    S->>T: Forward request if proxy is present
+    T->>A: Filter and servlet/controller processing
+    A-->>T: Application result
+    T-->>S: HTTP response if proxy is present
+    S-->>B: HTTP response over TLS
 ```
 
-Sơ đồ mô tả một luồng đơn giản. Trong thực tế, trình duyệt có thể lấy kết quả DNS từ cache, tái sử dụng kết nối TCP/TLS đang mở, kết nối tới CDN hoặc load balancer, hoặc dùng HTTP/3. Nếu TLS kết thúc tại reverse proxy, Tomcat có thể nhận HTTP nội bộ hoặc một kết nối HTTPS thứ hai. Vì vậy, một lần người dùng mở trang không nhất thiết tạo đúng một truy vấn DNS, một kết nối TCP và một phiên TLS mới.
+The diagram illustrates a simplified flow. In practice, the browser may pull DNS results from cache, reuse an open TCP/TLS connection, connect to a CDN or load balancer, or use HTTP/3. If TLS terminates at a reverse proxy, Tomcat may receive internal HTTP or a second HTTPS connection. Therefore, a user opening a page does not necessarily trigger exactly one DNS query, one TCP connection, and one new TLS session.
 
-## 2. DNS: tìm địa chỉ của máy chủ
+## 2. DNS: finding the server's address
 
-Con người dễ nhớ `app.example.com` hơn một địa chỉ IP. Máy tính cần địa chỉ IP để gửi gói tin đến đích. DNS (Domain Name System) cung cấp cơ chế phân giải tên miền thành các bản ghi như IPv4, IPv6 hoặc bí danh.
+Humans remember `app.example.com` more easily than an IP address. Computers need an IP address to send packets to the destination. DNS (Domain Name System) provides the mechanism to resolve domain names into records such as IPv4, IPv6, or aliases.
 
-### 2.1. Đường đi của một truy vấn DNS
+### 2.1. Path of a DNS query
 
-Thông thường, hệ điều hành có stub resolver gửi câu hỏi tới recursive resolver do mạng, nhà cung cấp dịch vụ hoặc người dùng cấu hình. Recursive resolver tìm câu trả lời từ cache; nếu chưa có, nó có thể lần lượt hỏi các máy chủ DNS root, máy chủ TLD (chẳng hạn `.com`) và máy chủ authoritative của `example.com`.
+Typically, the operating system has a stub resolver that sends questions to a recursive resolver configured by the network, ISP, or user. The recursive resolver looks for an answer in its cache; if none is found, it may successively query the root DNS servers, TLD servers (such as `.com`), and the authoritative servers for `example.com`.
 
-Máy chủ authoritative trả lời bản ghi có thẩm quyền cho vùng DNS đó. Resolver lưu câu trả lời theo TTL rồi trả kết quả cho client. Các truy vấn thực tế có thể được rút ngắn nhờ cache ở trình duyệt, hệ điều hành, router hoặc recursive resolver.
+The authoritative server returns the authoritative record for that DNS zone. The resolver caches the answer according to its TTL and returns the result to the client. Actual queries may be shortened by caches in the browser, operating system, router, or recursive resolver.
 
 ```text
-Trình duyệt / hệ điều hành
+Browser / Operating System
           |
           v
     Stub resolver
           |
           v
-  Recursive resolver ---- cache còn hạn? ---- Có ----> Trả lời
+  Recursive resolver ---- cache still valid? ---- Yes ----> Reply
           |
           +----> Root DNS
           |         |
@@ -86,44 +86,44 @@ Trình duyệt / hệ điều hành
           +----> Authoritative DNS (example.com)
                     |
                     v
-             Bản ghi A / AAAA / CNAME
+             A / AAAA / CNAME record
                     |
                     v
-             Trả địa chỉ cho client
+             Return address to client
 ```
 
-Các loại bản ghi thường gặp:
+Common record types:
 
-| Bản ghi | Ý nghĩa | Ví dụ minh họa |
+| Record | Meaning | Illustrative example |
 |---|---|---|
-| `A` | Ánh xạ hostname tới địa chỉ IPv4 | `app.example.com -> 203.0.113.10` |
-| `AAAA` | Ánh xạ hostname tới địa chỉ IPv6 | `app.example.com -> 2001:db8::10` |
-| `CNAME` | Bí danh trỏ tới hostname khác | `www.example.com -> app.example.com` |
-| `MX` | Máy chủ nhận email cho một miền | `example.com -> mail.example.com` |
-| `NS` | Máy chủ DNS có thẩm quyền cho một vùng | `example.com -> ns1.example.net` |
-| `TXT` | Dữ liệu văn bản, thường dùng cho xác minh và chính sách email | SPF, DKIM hoặc giá trị xác minh miền |
+| `A` | Maps a hostname to an IPv4 address | `app.example.com -> 203.0.113.10` |
+| `AAAA` | Maps a hostname to an IPv6 address | `app.example.com -> 2001:db8::10` |
+| `CNAME` | Alias pointing to another hostname | `www.example.com -> app.example.com` |
+| `MX` | Mail server receiving email for a domain | `example.com -> mail.example.com` |
+| `NS` | Authoritative DNS server for a zone | `example.com -> ns1.example.net` |
+| `TXT` | Text data, commonly used for verification and email policies | SPF, DKIM, or domain verification values |
 
-Trình duyệt thường quan tâm tới A và AAAA khi cần mở kết nối. Một hostname có thể có nhiều địa chỉ để phục vụ cân bằng tải, dự phòng hoặc định tuyến theo vị trí. DNS không quyết định HTTP sẽ dùng đường dẫn nào và cũng không tự chọn cổng TCP của ứng dụng; cổng thường đến từ scheme và URL.
+Browsers typically care about `A` and `AAAA` when opening a connection. A hostname can have multiple addresses for load balancing, failover, or geographic routing. DNS does not decide which path HTTP will use, nor does it choose the application's TCP port; the port usually comes from the scheme and URL.
 
-### 2.2. TTL và cache
+### 2.2. TTL and caching
 
-TTL (Time To Live) cho biết một câu trả lời DNS có thể được cache trong bao lâu. TTL dài giúp giảm số lần truy vấn và độ trễ phân giải, nhưng thay đổi địa chỉ IP có thể mất thời gian mới lan tới các cache. TTL ngắn giúp thay đổi có hiệu lực nhanh hơn, đổi lại tạo nhiều truy vấn DNS hơn.
+TTL (Time To Live) specifies how long a DNS answer may be cached. A long TTL reduces query volume and resolution latency, but IP address changes can take time to propagate across caches. A short TTL makes changes take effect faster, at the cost of generating more DNS queries.
 
-DNS cache cũng giải thích vì sao hai lần mở cùng một trang có thể khác nhau: lần đầu phải phân giải tên miền; lần sau trình duyệt hoặc hệ điều hành có thể dùng kết quả còn hạn. Cache hết hạn không đồng nghĩa máy chủ web đã ngừng hoạt động; nó chỉ có nghĩa client cần hỏi lại DNS.
+DNS caching also explains why two visits to the same page can behave differently: the first visit must resolve the domain name; subsequent visits may use a non-expired cached result in the browser or OS. Cache expiration does not mean the web server has stopped running; it simply means the client needs to query DNS again.
 
-### 2.3. DNS dùng giao thức nào?
+### 2.3. Which protocol does DNS use?
 
-DNS truyền thống thường dùng UDP cổng 53 cho truy vấn thông thường. TCP cổng 53 cũng được dùng, ví dụ khi phản hồi bị cắt ngắn hoặc trong một số hoạt động truyền vùng. DNS over TLS (DoT) và DNS over HTTPS (DoH) bảo vệ truy vấn DNS trên đường tới resolver. DoH có thể dùng cổng HTTPS thông thường, nhưng nội dung DNS vẫn là một giao thức riêng bên trong HTTP.
+Traditional DNS typically uses UDP port 53 for standard queries. TCP port 53 is also used, for example when a response is truncated or during certain zone transfer operations. DNS over TLS (DoT) and DNS over HTTPS (DoH) protect DNS queries on the path to the resolver. DoH can use the standard HTTPS port, but the DNS payload remains a separate protocol carried inside HTTP.
 
-DNS phân giải hostname thành địa chỉ. Nó chưa chứng minh máy chủ đó là máy chủ hợp lệ của website; việc xác thực hostname và chứng thư diễn ra trong TLS.
+DNS resolves a hostname to an address. It does not prove that the server is the legitimate server for the website; hostname and certificate verification take place in TLS.
 
-## 3. TCP: tạo luồng truyền dữ liệu tin cậy
+## 3. TCP: creating a reliable data stream
 
-Sau khi có địa chỉ IP, trình duyệt cần kết nối tới địa chỉ và cổng của dịch vụ, ví dụ `203.0.113.10:443`. Với HTTPS chạy trên HTTP/1.1 hoặc HTTP/2, TCP thường là giao thức vận chuyển bên dưới TLS.
+Once it has an IP address, the browser must connect to the service's address and port, such as `203.0.113.10:443`. With HTTPS running over HTTP/1.1 or HTTP/2, TCP is typically the transport protocol underneath TLS.
 
-### 3.1. Bắt tay ba bước
+### 3.1. Three-way handshake
 
-TCP thiết lập kết nối bằng three-way handshake:
+TCP establishes a connection using a three-way handshake:
 
 ```text
 Client                                  Server
@@ -132,86 +132,86 @@ Client                                  Server
   | <------- SYN + ACK ----------------- |
   | -------- ACK -----------------------> |
   |                                       |
-  |        Kết nối TCP đã sẵn sàng        |
+  |        TCP connection ready           |
 ```
 
-1. Client gửi `SYN` để yêu cầu mở kết nối và trao đổi số thứ tự ban đầu.
-2. Server trả `SYN-ACK`, xác nhận yêu cầu và gửi số thứ tự của phía server.
-3. Client gửi `ACK` để xác nhận. Hai bên có thể bắt đầu truyền dữ liệu.
+1. The client sends `SYN` to request opening a connection and exchange an initial sequence number.
+2. The server replies with `SYN-ACK`, acknowledging the request and sending the server's sequence number.
+3. The client sends `ACK` to confirm. Both sides can now begin transmitting data.
 
-Ba bước này giúp hai đầu đồng bộ trạng thái kết nối và số thứ tự byte. Nó không phải là một lần trao đổi HTTP; ở thời điểm này, TCP mới cung cấp kênh vận chuyển.
+These three steps synchronize connection state and byte sequence numbers between both endpoints. This is not an HTTP exchange; at this point, TCP has only provided the transport channel.
 
-### 3.2. TCP bảo đảm điều gì?
+### 3.2. What does TCP guarantee?
 
-TCP cung cấp luồng byte hai chiều, tin cậy và có thứ tự. Các cơ chế chính gồm:
+TCP provides a bidirectional, reliable, and ordered byte stream. Its main mechanisms include:
 
-- **Đánh số thứ tự và xác nhận:** bên nhận xác nhận dữ liệu đã nhận để bên gửi biết phần nào đã tới đích.
-- **Truyền lại:** dữ liệu bị mất hoặc không được xác nhận có thể được gửi lại.
-- **Kiểm soát luồng:** điều chỉnh lượng dữ liệu gửi theo khả năng tiếp nhận của bên nhận.
-- **Kiểm soát tắc nghẽn:** điều chỉnh tốc độ gửi theo tình trạng mạng để tránh làm mạng quá tải.
-- **Phân đoạn và ghép luồng:** chia dữ liệu thành các segment khi truyền và ghép lại thành luồng byte ở đầu nhận.
+- **Sequencing and acknowledgment:** the receiver acknowledges received data so the sender knows which portions have arrived.
+- **Retransmission:** lost or unacknowledged data can be re-sent.
+- **Flow control:** adjusts the amount of data sent according to the receiver's capacity to accept it.
+- **Congestion control:** adjusts sending rate based on network conditions to avoid overloading the network.
+- **Segmentation and reassembly:** splits data into segments during transmission and reassembles them into a byte stream on the receiving side.
 
-TCP không hiểu ranh giới của một HTTP request. Nếu ứng dụng ghi hai lần vào socket, phía nhận có thể đọc dữ liệu thành nhiều lần hoặc gộp trong một lần đọc. Lớp HTTP phải tự phân tích cú pháp để xác định request, header và body.
+TCP has no awareness of HTTP request boundaries. If an application writes twice to a socket, the receiving side may read the data across multiple reads or merged into a single read. The HTTP layer must parse the syntax itself to identify requests, headers, and bodies.
 
-### 3.3. Giữ kết nối để tái sử dụng
+### 3.3. Keeping connections open for reuse
 
-Thiết lập TCP có độ trễ. Nếu trình duyệt phải mở một kết nối mới cho từng ảnh, CSS, JavaScript và API, chi phí bắt tay sẽ tăng. HTTP/1.1 hỗ trợ kết nối persistent (thường gọi là keep-alive), cho phép nhiều request/response lần lượt đi qua cùng một kết nối TCP. HTTP/2 còn cho phép nhiều stream HTTP đồng thời trên một kết nối TCP.
+Establishing TCP incurs latency. If the browser had to open a new connection for every image, CSS file, JavaScript file, and API call, handshake overhead would increase. HTTP/1.1 supports persistent connections (often called keep-alive), allowing multiple requests and responses to travel sequentially over the same TCP connection. HTTP/2 goes further by allowing multiple concurrent HTTP streams over a single TCP connection.
 
-Keep-alive của TCP/HTTP không giống session đăng nhập của ứng dụng. Một kết nối có thể được đóng trong khi người dùng vẫn đăng nhập; ngược lại, một kết nối được giữ mở có thể phục vụ nhiều request của nhiều thao tác khác nhau.
+TCP/HTTP keep-alive is not the same as an application login session. A connection can be closed while the user remains logged in; conversely, an open connection can serve many requests across different operations.
 
-## 4. TLS: xác thực và bảo vệ dữ liệu
+## 4. TLS: authentication and data protection
 
-TLS (Transport Layer Security) thường nằm giữa HTTP và TCP trong HTTPS truyền thống. TLS giải quyết ba yêu cầu:
+TLS (Transport Layer Security) typically sits between HTTP and TCP in traditional HTTPS. TLS addresses three requirements:
 
-1. **Bí mật:** người quan sát trên đường truyền không đọc được nội dung HTTP đã mã hóa.
-2. **Toàn vẹn:** dữ liệu bị sửa đổi trái phép có thể được phát hiện.
-3. **Xác thực:** client kiểm tra chứng thư để xác nhận đang kết nối với hostname dự kiến; tùy hệ thống, server cũng có thể yêu cầu chứng thư client.
+1. **Confidentiality:** observers on the wire cannot read the encrypted HTTP content.
+2. **Integrity:** unauthorized tampering with data can be detected.
+3. **Authentication:** the client verifies the certificate to confirm it is connecting to the expected hostname; depending on the system, the server may also require a client certificate.
 
-TLS không thay thế DNS hoặc TCP. DNS giúp tìm địa chỉ, TCP cung cấp luồng byte, còn TLS tạo một kênh bảo mật trên luồng đó.
+TLS does not replace DNS or TCP. DNS helps find the address, TCP provides the byte stream, and TLS creates a secure channel over that stream.
 
-### 4.1. Bắt tay TLS 1.3 ở mức khái quát
+### 4.1. TLS 1.3 handshake at a high level
 
-Với một kết nối TLS 1.3 mới, trình tự phổ biến được giản lược như sau:
+For a new TLS 1.3 connection, the typical sequence simplified is as follows:
 
-1. **ClientHello:** client gửi phiên bản TLS hỗ trợ, nhóm thuật toán, key share và các extension. `server_name` (SNI) thường cho biết hostname client muốn truy cập; `ALPN` cho biết các giao thức ứng dụng client hỗ trợ, chẳng hạn `h2` hoặc `http/1.1`.
-2. **ServerHello:** server chọn tham số phù hợp và gửi key share của mình. Hai bên có thể tính ra bí mật dùng để dẫn xuất khóa phiên.
-3. **Chứng thư và bằng chứng sở hữu khóa:** server gửi certificate chain và thông điệp xác minh chữ ký trong handshake. Client kiểm tra chuỗi chứng thư, hostname, thời hạn và các điều kiện tin cậy.
-4. **Finished:** hai bên xác nhận các thông điệp bắt tay. Khi hoàn tất, dữ liệu ứng dụng được bảo vệ bằng các khóa phiên đã dẫn xuất.
+1. **ClientHello:** the client sends supported TLS versions, cipher suites, key share, and extensions. `server_name` (SNI) typically indicates the hostname the client wants to access; `ALPN` indicates the application protocols the client supports, such as `h2` or `http/1.1`.
+2. **ServerHello:** the server selects matching parameters and sends its key share. Both sides can now compute the secret used to derive session keys.
+3. **Certificate and proof of key possession:** the server sends the certificate chain and a signature verification message within the handshake. The client checks the certificate chain, hostname, validity period, and trust conditions.
+4. **Finished:** both sides verify the handshake messages. Once complete, application data is protected with the derived session keys.
 
-TLS 1.3 thường hoàn tất bắt tay đầy đủ trong một vòng khứ hồi mạng sau khi TCP đã kết nối. TLS 1.2 có trình tự và số vòng trao đổi khác. Khi kết nối lại, TLS session resumption có thể giảm chi phí bắt tay; TLS 1.3 còn định nghĩa 0-RTT cho dữ liệu sớm trong một số trường hợp. Dữ liệu 0-RTT có rủi ro bị phát lại, vì vậy chỉ nên dùng cho thao tác phù hợp và có khả năng chống replay.
+TLS 1.3 typically completes a full handshake in one network round trip after TCP has connected. TLS 1.2 has a different sequence and number of round trips. When reconnecting, TLS session resumption can reduce handshake overhead; TLS 1.3 also defines 0-RTT for early data in certain cases. 0-RTT data carries replay risk, so it should only be used for suitable operations with replay protection.
 
-### 4.2. Trình duyệt kiểm tra chứng thư như thế nào?
+### 4.2. How does the browser verify a certificate?
 
-Chứng thư máy chủ thường được một CA (Certificate Authority) ký. Trình duyệt hoặc hệ điều hành kiểm tra chuỗi từ chứng thư máy chủ tới một CA gốc được tin cậy. Việc kiểm tra còn bao gồm:
+Server certificates are typically signed by a CA (Certificate Authority). The browser or operating system verifies the chain from the server certificate up to a trusted root CA. Verification also includes:
 
-- Hostname trong URL phải khớp với tên trong Subject Alternative Name (SAN) của chứng thư.
-- Chứng thư còn hiệu lực theo thời gian hiện tại.
-- Chữ ký và chuỗi CA hợp lệ, thuật toán được chấp nhận.
-- Các chính sách bổ sung của trình duyệt hoặc môi trường doanh nghiệp, nếu có.
+- The hostname in the URL must match a name in the certificate's Subject Alternative Name (SAN).
+- The certificate must be valid at the current time.
+- The signatures and CA chain must be valid, using acceptable algorithms.
+- Any additional browser or enterprise policy checks, if applicable.
 
-Một chứng thư hợp lệ cho `api.example.com` không tự động hợp lệ cho `admin.example.com`, trừ khi SAN bao gồm tên đó hoặc một wildcard phù hợp. Chứng thư hết hạn, hostname không khớp hoặc thiếu CA trung gian đều có thể khiến trình duyệt từ chối kết nối.
+A certificate valid for `api.example.com` is not automatically valid for `admin.example.com`, unless the SAN includes that name or a matching wildcard. An expired certificate, hostname mismatch, or missing intermediate CA can all cause the browser to reject the connection.
 
-### 4.3. SNI và ALPN
+### 4.3. SNI and ALPN
 
-Một địa chỉ IP có thể phục vụ nhiều website HTTPS. SNI cho phép client gửi hostname mong muốn ngay trong ClientHello để server chọn cấu hình TLS và chứng thư phù hợp. ALPN cho phép hai bên thống nhất giao thức ứng dụng sau TLS, ví dụ HTTP/2 (`h2`) hoặc HTTP/1.1.
+A single IP address can serve multiple HTTPS websites. SNI allows the client to send the desired hostname right in the `ClientHello` so the server can choose the matching TLS configuration and certificate. ALPN allows both sides to agree on the application protocol after TLS, such as HTTP/2 (`h2`) or HTTP/1.1.
 
-SNI và ALPN là extension của TLS, không phải header HTTP. Chúng được trao đổi trước khi HTTP request được gửi. Trong một số cấu hình mới có Encrypted ClientHello (ECH), thông tin ClientHello nhạy cảm như hostname có thể được che giấu tốt hơn; khả năng hỗ trợ phụ thuộc client, DNS và server.
+SNI and ALPN are TLS extensions, not HTTP headers. They are exchanged before the HTTP request is sent. In some newer configurations with Encrypted ClientHello (ECH), sensitive ClientHello details such as the hostname can be better concealed; support depends on the client, DNS, and server.
 
-### 4.4. TLS kết thúc ở đâu?
+### 4.4. Where does TLS terminate?
 
-Nếu Tomcat trực tiếp nhận HTTPS, connector của Tomcat tiếp nhận kết nối TCP và thực hiện TLS handshake. Nếu hệ thống đặt reverse proxy hoặc load balancer phía trước, TLS thường kết thúc tại proxy:
+If Tomcat receives HTTPS directly, Tomcat's connector accepts the TCP connection and performs the TLS handshake. If the system places a reverse proxy or load balancer in front, TLS usually terminates at the proxy:
 
 ```text
-Trình duyệt -- HTTPS/TLS --> Reverse proxy -- HTTP hoặc HTTPS --> Tomcat
+Browser -- HTTPS/TLS --> Reverse proxy -- HTTP or HTTPS --> Tomcat
 ```
 
-Ở mô hình này, proxy chịu trách nhiệm chứng thư công khai và mã hóa chặng từ client đến proxy. Nếu chặng proxy tới Tomcat dùng HTTP, dữ liệu trên mạng nội bộ không được TLS bảo vệ; cần đánh giá ranh giới mạng và yêu cầu bảo mật. Nếu dùng HTTPS nội bộ, hai chặng có hai phiên TLS độc lập.
+In this model, the proxy is responsible for the public certificate and encryption on the leg from client to proxy. If the leg from proxy to Tomcat uses HTTP, traffic on the internal network is not protected by TLS; network boundaries and security requirements must be evaluated. If internal HTTPS is used, the two legs have two independent TLS sessions.
 
-## 5. HTTP: gửi yêu cầu và nhận phản hồi
+## 5. HTTP: sending requests and receiving responses
 
-Khi TCP và TLS sẵn sàng, trình duyệt gửi HTTP request. HTTP định nghĩa cách mô tả tài nguyên, phương thức, metadata, nội dung và kết quả xử lý.
+Once TCP and TLS are ready, the browser sends the HTTP request. HTTP defines how resources, methods, metadata, content, and processing outcomes are described.
 
-### 5.1. Một request HTTP/1.1 minh họa
+### 5.1. An illustrative HTTP/1.1 request
 
 ```http
 GET /orders?id=42 HTTP/1.1
@@ -222,18 +222,18 @@ Cookie: JSESSIONID=abc123
 Authorization: Bearer <access-token>
 ```
 
-Request gồm:
+A request consists of:
 
-- **Method:** `GET`, `POST`, `PUT`, `PATCH`, `DELETE` và các phương thức khác mô tả ý định của client.
-- **Request target:** đường dẫn và query string xác định tài nguyên hoặc thao tác.
-- **Header:** metadata như host, loại nội dung mong muốn, cookie, thông tin xác thực và cache.
-- **Body:** dữ liệu gửi lên, thường gặp ở `POST`, `PUT` hoặc `PATCH`; ví dụ JSON hoặc multipart form.
+- **Method:** `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and other methods describing the client's intent.
+- **Request target:** path and query string identifying the resource or operation.
+- **Headers:** metadata such as host, desired content type, cookies, authentication credentials, and caching directives.
+- **Body:** data sent to the server, commonly found in `POST`, `PUT`, or `PATCH`; for example JSON or multipart form data.
 
-Với HTTP/2, dữ liệu không được gửi dưới dạng dòng văn bản như ví dụ HTTP/1.1. HTTP/2 dùng frame và stream; các pseudo-header như `:method`, `:scheme`, `:authority`, `:path` biểu diễn thông tin tương ứng.
+With HTTP/2, data is not sent as text lines like in the HTTP/1.1 example. HTTP/2 uses frames and streams; pseudo-headers such as `:method`, `:scheme`, `:authority`, and `:path` represent the corresponding information.
 
-### 5.2. Response và mã trạng thái
+### 5.2. Responses and status codes
 
-Máy chủ trả response gồm status code, header và có thể có body:
+The server returns a response containing a status code, headers, and optionally a body:
 
 ```http
 HTTP/1.1 200 OK
@@ -243,49 +243,49 @@ Cache-Control: no-store
 {"id":42,"status":"PAID"}
 ```
 
-Một số nhóm mã trạng thái:
+Status code groups:
 
-| Nhóm | Ý nghĩa | Ví dụ |
+| Group | Meaning | Examples |
 |---|---|---|
-| `1xx` | Thông tin trong quá trình xử lý | `100 Continue` |
-| `2xx` | Yêu cầu thành công | `200 OK`, `201 Created`, `204 No Content` |
-| `3xx` | Chuyển hướng hoặc dùng cache | `301 Moved Permanently`, `302 Found`, `304 Not Modified` |
-| `4xx` | Vấn đề từ request hoặc quyền của client | `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found` |
-| `5xx` | Lỗi khi server hoặc thành phần upstream xử lý | `500 Internal Server Error`, `502 Bad Gateway`, `503 Service Unavailable`, `504 Gateway Timeout` |
+| `1xx` | Informational while processing | `100 Continue` |
+| `2xx` | Request succeeded | `200 OK`, `201 Created`, `204 No Content` |
+| `3xx` | Redirection or cache usage | `301 Moved Permanently`, `302 Found`, `304 Not Modified` |
+| `4xx` | Issue with the request or client permissions | `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found` |
+| `5xx` | Error when the server or an upstream component processes the request | `500 Internal Server Error`, `502 Bad Gateway`, `503 Service Unavailable`, `504 Gateway Timeout` |
 
-HTTP là giao thức không lưu trạng thái ứng dụng giữa các request theo mặc định. Cookie, token hoặc session giúp ứng dụng liên kết nhiều request với cùng người dùng. Ví dụ, Tomcat có thể tạo `HttpSession` và gửi mã định danh trong cookie `JSESSIONID`. Trình duyệt gửi lại cookie ở request tiếp theo để ứng dụng tra cứu session tương ứng.
+HTTP does not retain application state between requests by default. Cookies, tokens, or sessions help applications associate multiple requests with the same user. For example, Tomcat can create an `HttpSession` and send its identifier in the `JSESSIONID` cookie. The browser sends the cookie back on subsequent requests so the application can look up the corresponding session.
 
-### 5.3. HTTP/1.1, HTTP/2 và HTTP/3
+### 5.3. HTTP/1.1, HTTP/2, and HTTP/3
 
-| Phiên bản | Giao thức vận chuyển thường dùng | Đặc điểm chính |
+| Version | Typical transport protocol | Key characteristics |
 |---|---|---|
-| HTTP/1.1 | TCP; HTTPS thường thêm TLS | Request/response dạng văn bản; keep-alive; một kết nối không xử lý nhiều response song song theo cách multiplexing của HTTP/2 |
-| HTTP/2 | TCP + TLS trong triển khai trình duyệt phổ biến | Frame nhị phân, multiplex nhiều stream trên một kết nối, nén header HPACK |
-| HTTP/3 | QUIC trên UDP, tích hợp TLS 1.3 | Multiplex stream ở tầng QUIC, giảm ảnh hưởng head-of-line blocking giữa các stream khi mất gói ở tầng truyền tải |
+| HTTP/1.1 | TCP; HTTPS typically adds TLS | Text-based request/response; keep-alive; one connection does not process multiple responses concurrently via HTTP/2-style multiplexing |
+| HTTP/2 | TCP + TLS in common browser deployments | Binary frames, multiplexes multiple streams on one connection, HPACK header compression |
+| HTTP/3 | QUIC over UDP, integrated TLS 1.3 | Multiplexes streams at the QUIC layer, reducing head-of-line blocking impact across streams when packets are lost at the transport layer |
 
-HTTP/2 multiplexing nhiều stream nhưng vẫn chia sẻ một luồng TCP. Khi một TCP segment bị mất, TCP phải khôi phục thứ tự byte trước khi chuyển phần dữ liệu tiếp theo lên trên; điều này có thể làm chậm các stream cùng kết nối. HTTP/3 dùng QUIC với luồng độc lập hơn ở tầng vận chuyển, nên mất dữ liệu của một stream ít gây chặn các stream khác. Vì HTTP/3 chạy trên QUIC/UDP, không nên mô tả mọi kết nối HTTPS đều bắt buộc có TCP handshake.
+HTTP/2 multiplexes multiple streams, yet still shares a single TCP stream. When a TCP segment is lost, TCP must restore byte ordering before passing subsequent data upward; this can stall other streams on the same connection. HTTP/3 uses QUIC with more independent streams at the transport layer, so data loss on one stream is less likely to block other streams. Because HTTP/3 runs over QUIC/UDP, you should not describe every HTTPS connection as necessarily having a TCP handshake.
 
-## 6. Yêu cầu đi vào Apache Tomcat như thế nào?
+## 6. How does a request enter Apache Tomcat?
 
-Apache Tomcat là servlet container. Nó tiếp nhận kết nối theo cấu hình connector, chuyển byte HTTP thành đối tượng request/response và điều phối yêu cầu tới ứng dụng web đã triển khai. Tomcat không chịu trách nhiệm phân giải DNS cho trình duyệt; DNS thường diễn ra ở phía client hoặc resolver. Tomcat cũng không nhất thiết là điểm kết thúc TLS nếu hệ thống có reverse proxy.
+Apache Tomcat is a servlet container. It accepts connections according to its connector configuration, converts HTTP bytes into request/response objects, and dispatches the request to a deployed web application. Tomcat is not responsible for DNS resolution for the browser; DNS usually takes place on the client or resolver side. Tomcat is also not necessarily the TLS termination point if the system has a reverse proxy.
 
-### 6.1. Connector và đường đi trong container
+### 6.1. Connector and path inside the container
 
-Khi Tomcat trực tiếp nhận HTTP/1.1, connector lắng nghe trên một cổng TCP, chẳng hạn `8080`. Với HTTPS, connector được cấu hình TLS, chẳng hạn cổng `8443`. Sau khi nhận và phân tích request, Tomcat chuyển xử lý vào phần Catalina. Ở mức khái quát, đường đi gồm:
+When Tomcat receives HTTP/1.1 directly, a connector listens on a TCP port, such as `8080`. With HTTPS, the connector is configured for TLS, such as port `8443`. After receiving and parsing the request, Tomcat hands processing to Catalina. At a high level, the path includes:
 
-1. **Connector:** tiếp nhận kết nối, xử lý giao thức và chuyển dữ liệu thành request/response nội bộ. Với HTTPS trực tiếp, connector còn thực hiện TLS.
-2. **Engine:** điểm vào của bộ máy xử lý Catalina.
-3. **Host:** chọn virtual host dựa trên tên máy chủ hoặc cấu hình mặc định.
-4. **Context:** chọn ứng dụng web tương ứng, thường gắn với một context path.
-5. **Pipeline và Valve:** thực hiện các xử lý ở mức container theo cấu hình.
-6. **Filter chain:** chạy các servlet filter của ứng dụng, ví dụ xác thực, logging hoặc CORS.
-7. **Servlet/controller:** xử lý request, gọi service và truy cập các thành phần nghiệp vụ.
+1. **Connector:** accepts connections, handles the protocol, and converts data into internal request/response objects. With direct HTTPS, the connector also performs TLS.
+2. **Engine:** entry point of the Catalina processing engine.
+3. **Host:** selects the virtual host based on hostname or default configuration.
+4. **Context:** selects the corresponding web application, typically associated with a context path.
+5. **Pipeline and Valve:** executes container-level processing as configured.
+6. **Filter chain:** runs the application's servlet filters, such as authentication, logging, or CORS.
+7. **Servlet/controller:** processes the request, invokes services, and accesses business components.
 
-Tên lớp và thứ tự chi tiết có thể thay đổi theo cấu hình hoặc framework tích hợp, nhưng mô hình này giúp xác định vị trí cần kiểm tra khi request đã tới Tomcat.
+Exact class names and detailed ordering can vary depending on configuration or integrated frameworks, but this model helps identify where to inspect once a request has reached Tomcat.
 
-### 6.2. Cấu hình HTTPS trực tiếp trên Tomcat
+### 6.2. Direct HTTPS configuration on Tomcat
 
-Ví dụ sau minh họa connector HTTPS. Đường dẫn keystore, loại chứng thư và mật khẩu phải được điều chỉnh theo môi trường thực tế:
+The following example illustrates an HTTPS connector. Keystore path, certificate type, and password must be adjusted to the actual environment:
 
 ```xml
 <Connector
@@ -304,21 +304,21 @@ Ví dụ sau minh họa connector HTTPS. Đường dẫn keystore, loại chứn
 </Connector>
 ```
 
-Ý nghĩa các thuộc tính đáng chú ý:
+Meaning of notable attributes:
 
-- `port`: cổng TCP mà connector lắng nghe.
-- `protocol`: implementation của connector; ví dụ NIO là lựa chọn phổ biến.
-- `SSLEnabled`: bật xử lý TLS cho connector.
-- `scheme` và `secure`: giúp request phản ánh đúng rằng client sử dụng HTTPS.
-- `SSLHostConfig`: nhóm cấu hình TLS cho một host.
-- `Certificate`: chỉ định chứng thư và private key được lưu trong keystore.
-- `protocols`: giới hạn phiên bản TLS được cho phép theo chính sách triển khai.
+- `port`: TCP port the connector listens on.
+- `protocol`: connector implementation; NIO is a common choice.
+- `SSLEnabled`: enables TLS processing for the connector.
+- `scheme` and `secure`: ensure the request accurately reflects that the client used HTTPS.
+- `SSLHostConfig`: groups TLS configuration for a host.
+- `Certificate`: specifies the certificate and private key stored in the keystore.
+- `protocols`: restricts allowed TLS versions according to deployment policy.
 
-Đây là cấu hình minh họa, cần đối chiếu với phiên bản Tomcat đang dùng và tài liệu cấu hình tương ứng. Không đưa mật khẩu keystore thật vào Git hoặc file cấu hình chia sẻ; hãy cấp bí mật bằng cơ chế quản lý secret của môi trường triển khai. Private key cần được bảo vệ quyền truy cập chặt chẽ.
+This is an illustrative configuration and should be verified against the Tomcat version in use and its corresponding documentation. Do not commit real keystore passwords to Git or shared configuration files; provide secrets using your deployment environment's secret management mechanism. Private keys must be protected with strict access permissions.
 
-### 6.3. Tomcat ở sau reverse proxy
+### 6.3. Tomcat behind a reverse proxy
 
-Trong production, proxy hoặc load balancer thường đứng trước Tomcat để xử lý chứng thư công khai, cân bằng tải, giới hạn kết nối, nén hoặc định tuyến:
+In production, a proxy or load balancer typically sits in front of Tomcat to handle public certificates, load balancing, connection limits, compression, or routing:
 
 ```text
 Internet
@@ -327,7 +327,7 @@ Internet
    v
 Reverse proxy / Load balancer
    |
-   | HTTP :8080 hoặc HTTPS :8443 trong mạng nội bộ
+   | HTTP :8080 or HTTPS :8443 on internal network
    v
 Tomcat Connector
    |
@@ -335,13 +335,13 @@ Tomcat Connector
 Web application
 ```
 
-Proxy có thể gửi thông tin gốc của request qua các header như `Forwarded` hoặc `X-Forwarded-Proto`, `X-Forwarded-For`. Ứng dụng và Tomcat chỉ nên tin các header này khi request đến từ proxy đáng tin cậy đã cấu hình. Nếu chấp nhận header do client bên ngoài tự gửi, thông tin IP hoặc scheme có thể bị giả mạo. Cấu hình nhận diện proxy đúng cũng giúp ứng dụng tạo redirect HTTPS và ghi log địa chỉ client chính xác.
+The proxy can pass original request details through headers such as `Forwarded` or `X-Forwarded-Proto` and `X-Forwarded-For`. The application and Tomcat should trust these headers only when the request comes from a configured trusted proxy. Accepting headers sent directly by external clients allows IP addresses or schemes to be spoofed. Proper proxy-awareness configuration also helps the application generate HTTPS redirects and log client addresses accurately.
 
-## 7. Quan sát và kiểm tra từng lớp
+## 7. Observing and testing each layer
 
-Khi website không truy cập được, hãy xác định lớp đầu tiên bị lỗi. Không nên bắt đầu bằng việc sửa servlet nếu request chưa phân giải được DNS hoặc chưa tạo được kết nối TCP.
+When a website is unreachable, identify the first layer that fails. Do not start by editing a servlet if the request has not resolved DNS or established a TCP connection.
 
-### 7.1. Kiểm tra DNS
+### 7.1. Checking DNS
 
 ```bash
 dig app.example.com A
@@ -349,96 +349,96 @@ dig app.example.com AAAA
 nslookup app.example.com
 ```
 
-Kiểm tra câu trả lời, TTL và resolver đang được sử dụng. Nếu kết quả khác nhau giữa các mạng, hãy kiểm tra cache, split-horizon DNS, cấu hình VPN hoặc DNS của doanh nghiệp.
+Check the returned answer, TTL, and which resolver is being used. If results differ across networks, check caches, split-horizon DNS, VPN settings, or corporate DNS.
 
-### 7.2. Kiểm tra TCP và TLS
+### 7.2. Checking TCP and TLS
 
 ```bash
-# Kiểm tra cổng TCP có thể kết nối hay không
+# Check whether a TCP connection can be made to the port
 nc -vz app.example.com 443
 
-# Xem quá trình bắt tay TLS, chứng thư và ALPN
+# Inspect the TLS handshake, certificate, and ALPN
 openssl s_client -connect app.example.com:443 \
   -servername app.example.com \
   -alpn h2
 ```
 
-`nc` chỉ giúp kiểm tra khả năng mở kết nối TCP tới cổng. `openssl s_client` cho phép quan sát chứng thư server, kết quả xác minh và giao thức được chọn qua ALPN. Khi chạy trong môi trường production, cần lưu ý rằng việc kết nối bằng IP mà không gửi SNI có thể khiến server trả về chứng thư mặc định của một virtual host khác.
+`nc` only checks the ability to open a TCP connection to the port. `openssl s_client` lets you inspect the server certificate, verification result, and protocol selected via ALPN. When running in production environments, note that connecting by IP without sending SNI may cause the server to return the default certificate of a different virtual host.
 
-### 7.3. Kiểm tra HTTP
+### 7.3. Checking HTTP
 
 ```bash
-# Xem chi tiết request/response và dùng HTTP/1.1
+# Inspect request/response details using HTTP/1.1
 curl -v --http1.1 https://app.example.com/orders?id=42
 
-# Yêu cầu HTTP/2 nếu curl và server hỗ trợ
+# Request HTTP/2 if supported by curl and the server
 curl -v --http2 https://app.example.com/orders?id=42
 
-# Bỏ qua DNS để kiểm tra một IP cụ thể nhưng vẫn giữ hostname/SNI
+# Bypass DNS to test a specific IP while keeping hostname/SNI
 curl -v --resolve app.example.com:443:203.0.113.10 \
   https://app.example.com/orders?id=42
 ```
 
-`curl -v` hiển thị quá trình phân giải, kết nối, TLS và header HTTP ở mức đủ để định vị nhiều lỗi. `--resolve` hữu ích khi cần thử một IP cụ thể mà vẫn giữ hostname trong URL, nhờ đó SNI và kiểm tra hostname của chứng thư tiếp tục dùng `app.example.com`.
+`curl -v` displays resolution, connection, TLS, and HTTP headers in enough detail to isolate many issues. `--resolve` is useful when testing a specific IP while keeping the hostname in the URL, ensuring SNI and certificate hostname verification continue to use `app.example.com`.
 
-### 7.4. Đối chiếu với log Tomcat
+### 7.4. Correlating with Tomcat logs
 
-Nếu DNS, TCP, TLS và HTTP đều thành công nhưng ứng dụng trả lỗi, kiểm tra access log, log của Tomcat và log ứng dụng theo cùng thời điểm, request path hoặc correlation ID. Access log giúp xác nhận request đã tới Tomcat và ghi lại status, thời gian xử lý, byte trả về. Log ứng dụng giúp xác định lỗi ở filter, servlet/controller, service hoặc phụ thuộc bên ngoài.
+If DNS, TCP, TLS, and HTTP all succeed but the application returns an error, inspect the access log, Tomcat logs, and application logs matching the timestamp, request path, or correlation ID. The access log confirms whether the request reached Tomcat and records the status, processing time, and bytes returned. Application logs help pinpoint errors in filters, servlets/controllers, services, or external dependencies.
 
-Khi cần điều tra sâu TLS hoặc JVM, có thể bật logging chẩn đoán trong một khoảng thời gian ngắn theo hướng dẫn của phiên bản đang chạy. Các log này có thể rất lớn và chứa thông tin nhạy cảm; cần giới hạn thời gian, quyền truy cập và dữ liệu được ghi.
+When deep TLS or JVM investigation is required, diagnostic logging can be enabled briefly following the instructions for your running version. These logs can be very large and contain sensitive data; restrict their duration, access permissions, and logged contents.
 
-## 8. Phân biệt các lỗi thường gặp
+## 8. Distinguishing common errors
 
-| Triệu chứng | Lớp cần kiểm tra trước | Ví dụ nguyên nhân |
+| Symptom | Layer to check first | Example causes |
 |---|---|---|
-| `NXDOMAIN` | DNS | Tên miền không tồn tại hoặc truy vấn sai vùng |
-| `SERVFAIL` | DNS | Resolver không lấy được câu trả lời hợp lệ từ authoritative server |
-| `Connection timed out` | TCP / mạng | Firewall chặn, route lỗi, máy chủ không phản hồi hoặc cổng bị lọc |
-| `Connection refused` | TCP / dịch vụ | Máy đích tới được nhưng không có tiến trình lắng nghe ở cổng đó hoặc firewall chủ động từ chối |
-| Chứng thư hết hạn hoặc hostname không khớp | TLS | Chứng thư cũ, SAN sai, cấu hình SNI/virtual host không đúng |
-| `protocol_version` hoặc lỗi cipher | TLS | Hai bên không có phiên bản hoặc bộ thuật toán chung theo chính sách cấu hình |
-| `301` / `302` lặp lại | HTTP / proxy | Redirect giữa HTTP và HTTPS hoặc cấu hình forwarded scheme sai |
-| `401` / `403` | HTTP / bảo mật ứng dụng | Thiếu thông tin xác thực hoặc không đủ quyền |
-| `404` | HTTP / định tuyến ứng dụng | Sai context path, route hoặc tài nguyên không tồn tại |
-| `500` | Ứng dụng / Tomcat | Exception trong filter, servlet, controller hoặc tầng nghiệp vụ |
-| `502` / `503` / `504` | Proxy / upstream | Tomcat không sẵn sàng, quá tải hoặc proxy không nhận được phản hồi đúng hạn |
+| `NXDOMAIN` | DNS | Domain does not exist or querying the wrong zone |
+| `SERVFAIL` | DNS | Resolver could not obtain a valid answer from the authoritative server |
+| `Connection timed out` | TCP / network | Firewall blocking, routing error, unresponsive server, or filtered port |
+| `Connection refused` | TCP / service | Destination host is reachable, but no process is listening on that port or firewall actively rejects |
+| Expired certificate or hostname mismatch | TLS | Stale certificate, wrong SAN, incorrect SNI/virtual host configuration |
+| `protocol_version` or cipher error | TLS | Both sides lack a common version or cipher suite under configured policy |
+| Repeated `301` / `302` | HTTP / proxy | Redirect loop between HTTP and HTTPS or misconfigured forwarded scheme |
+| `401` / `403` | HTTP / application security | Missing authentication credentials or insufficient permissions |
+| `404` | HTTP / application routing | Wrong context path, route, or nonexistent resource |
+| `500` | Application / Tomcat | Exception in filter, servlet, controller, or business layer |
+| `502` / `503` / `504` | Proxy / upstream | Tomcat unavailable, overloaded, or proxy did not receive a timely response |
 
-Một mã lỗi có thể được tạo bởi nhiều thành phần. Ví dụ `502` thường do proxy báo lỗi upstream, nhưng nguyên nhân gốc có thể là connector Tomcat không lắng nghe, kết nối nội bộ bị từ chối hoặc ứng dụng không phản hồi. Hãy dùng log của proxy và Tomcat cùng timestamp để tìm điểm đứt.
+An error code can originate from multiple components. For instance, `502` is usually reported by a proxy as an upstream error, yet the root cause might be a Tomcat connector not listening, an internal connection refused, or an unresponsive application. Use proxy and Tomcat logs with matching timestamps to find the breaking point.
 
-## 9. Tác động tới độ trễ và hiệu năng
+## 9. Impact on latency and performance
 
-Thời gian tải trang là tổng của nhiều giai đoạn: phân giải DNS, thiết lập kết nối, bắt tay TLS, thời gian xử lý HTTP ở server và thời gian truyền response. Một trang có nhiều hostname bên ngoài có thể phát sinh thêm nhiều lần phân giải và kết nối.
+Page load time is the sum of several stages: DNS resolution, connection establishment, TLS handshake, HTTP processing time on the server, and response transfer time. A page referencing multiple external hostnames can trigger additional resolutions and connections.
 
-Các cách giảm chi phí phổ biến gồm:
+Common ways to reduce overhead include:
 
-- **Cache DNS hợp lý:** giảm truy vấn lặp, đồng thời đặt TTL phù hợp với chiến lược thay đổi IP.
-- **Tái sử dụng kết nối:** keep-alive và connection pooling tránh lặp lại TCP/TLS handshake cho từng request.
-- **TLS session resumption:** giảm chi phí bắt tay khi client kết nối lại, nếu cấu hình và chính sách bảo mật cho phép.
-- **HTTP/2 hoặc HTTP/3:** multiplex nhiều request trên ít kết nối hơn; cần kiểm tra hỗ trợ thực tế từ client, proxy và server.
-- **Đặt proxy/CDN phù hợp:** đưa điểm kết nối gần người dùng hơn, cache nội dung tĩnh và giảm tải cho Tomcat.
-- **Theo dõi thời gian theo từng lớp:** phân biệt DNS time, connect time, TLS time, time to first byte và thời gian tải toàn bộ response.
+- **Appropriate DNS caching:** reduces repeated lookups while setting TTLs aligned with IP rotation strategies.
+- **Connection reuse:** keep-alive and connection pooling avoid repeating TCP/TLS handshakes for each request.
+- **TLS session resumption:** reduces handshake cost when clients reconnect, if permitted by configuration and security policy.
+- **HTTP/2 or HTTP/3:** multiplexes multiple requests over fewer connections; verify actual support across client, proxy, and server.
+- **Appropriate proxy/CDN placement:** brings connection endpoints closer to users, caches static content, and offloads Tomcat.
+- **Per-layer timing observation:** distinguish DNS time, connect time, TLS time, time to first byte, and full response transfer time.
 
-Tăng số lượng thread Tomcat không khắc phục được lỗi DNS, handshake TLS hoặc nghẽn mạng. Ngược lại, tăng timeout ở mọi tầng có thể khiến kết nối lỗi chiếm tài nguyên lâu hơn. Cần xác định lớp gây chậm và quan sát số liệu tương ứng trước khi thay đổi cấu hình.
+Increasing Tomcat's thread count will not fix DNS failures, TLS handshake issues, or network congestion. Conversely, raising timeouts across all layers can keep failing connections holding resources longer. Identify the slow layer and inspect the corresponding metrics before changing configuration.
 
-## 10. Quy trình chẩn đoán theo thứ tự
+## 10. Sequential diagnostic procedure
 
-Khi một URL HTTPS không hoạt động, có thể đi theo chuỗi kiểm tra sau:
+When an HTTPS URL does not work, you can follow this check sequence:
 
-1. **Xác minh URL:** hostname, scheme, port và path có đúng không?
-2. **Xác minh DNS:** hostname có trả về địa chỉ IP phù hợp không? Có khác biệt giữa các resolver hoặc mạng không?
-3. **Xác minh TCP:** client có mở được kết nối tới IP và port đích không?
-4. **Xác minh TLS:** server có trả đúng chứng thư cho hostname không? Phiên bản TLS và ALPN có được thương lượng thành công không?
-5. **Xác minh HTTP:** request có được gửi, status code và header response là gì?
-6. **Xác minh đường vào Tomcat:** request có xuất hiện trong access log không? Connector, context path và filter chain có hoạt động không?
-7. **Xác minh ứng dụng:** servlet/controller, service, cơ sở dữ liệu và các dịch vụ phụ thuộc có xử lý thành công không?
+1. **Verify the URL:** are hostname, scheme, port, and path correct?
+2. **Verify DNS:** does the hostname return the expected IP address? Are there discrepancies between resolvers or networks?
+3. **Verify TCP:** can the client open a connection to the target IP and port?
+4. **Verify TLS:** does the server return the right certificate for the hostname? Are the TLS version and ALPN negotiated successfully?
+5. **Verify HTTP:** is the request sent, and what are the status code and response headers?
+6. **Verify entry into Tomcat:** does the request appear in the access log? Are the connector, context path, and filter chain working?
+7. **Verify the application:** are the servlet/controller, services, database, and dependent services succeeding?
 
-Thứ tự này giúp khoanh vùng theo ranh giới giao thức. Nếu `curl` chưa hoàn thành TLS handshake thì việc sửa controller thường không giải quyết được vấn đề. Nếu Tomcat access log đã ghi nhận request với status `500`, DNS và kết nối mạng nhiều khả năng đã hoàn thành; lúc đó cần tập trung vào log của container và ứng dụng.
+This order isolates problems along protocol boundaries. If `curl` cannot complete the TLS handshake, editing a controller usually will not solve the issue. If Tomcat's access log already records the request with status `500`, DNS and network connectivity have most likely succeeded; focus on container and application logs.
 
-## 11. Những điểm cần nhớ
+## 11. Key takeaways
 
-- DNS tìm địa chỉ cho hostname; kết quả có thể được cache và có thể chứa nhiều IP.
-- TCP thiết lập luồng byte tin cậy cho HTTP/1.1 và HTTP/2; bắt tay TCP không phải là bắt tay HTTP.
-- TLS xác thực server và bảo vệ dữ liệu; chứng thư phải khớp hostname và chuỗi tin cậy.
-- HTTP định nghĩa request/response. HTTP/1.1 và HTTP/2 thường chạy trên TCP; HTTP/3 chạy trên QUIC/UDP và tích hợp TLS 1.3.
-- Tomcat nhận request qua connector rồi chuyển vào pipeline của servlet container. TLS có thể kết thúc tại Tomcat hoặc reverse proxy.
-- Khi xử lý sự cố, kiểm tra lần lượt DNS, TCP, TLS, HTTP, connector Tomcat và mã ứng dụng để tìm đúng lớp gây lỗi.
+- DNS locates the address for a hostname; results may be cached and may contain multiple IPs.
+- TCP establishes a reliable byte stream for HTTP/1.1 and HTTP/2; a TCP handshake is not an HTTP handshake.
+- TLS authenticates the server and protects data; certificates must match the hostname and trust chain.
+- HTTP defines requests/responses. HTTP/1.1 and HTTP/2 typically run over TCP; HTTP/3 runs over QUIC/UDP and integrates TLS 1.3.
+- Tomcat receives requests through a connector and passes them into the servlet container pipeline. TLS may terminate at Tomcat or at a reverse proxy.
+- When troubleshooting, check DNS, TCP, TLS, HTTP, the Tomcat connector, and application code in order to locate the failing layer.

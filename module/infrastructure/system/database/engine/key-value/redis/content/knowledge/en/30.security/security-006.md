@@ -1,46 +1,46 @@
-# Quản lý mật khẩu, chứng thư và luân chuyển bí mật
+# Password, Certificate, and Secret Rotation Management
 
-Redis thường nằm giữa ứng dụng và dữ liệu truy cập rất thường xuyên: session, cache, hàng đợi, bộ đếm, Sorted Set xếp hạng và Streams sự kiện. Khi Redis dùng để hỗ trợ các nghiệp vụ đó, **mật khẩu, chứng thư TLS và các bí mật hạ tầng** không được xem là một dòng cấu hình cố định rồi để yên nhiều năm. Bí mật có thể rò rỉ qua file cấu hình, image container, log, hệ thống CI/CD, tài khoản quản trị dùng chung hoặc máy tính lập trình viên; chứng thư có thể hết hạn đúng thời điểm Sentinel chuyển primary; và việc đổi một mật khẩu trên primary nhưng quên replica có thể khiến replication dừng.
+Redis often sits between applications and heavily accessed data: sessions, caches, queues, counters, Sorted Set rankings, and event Streams. When Redis supports those workloads, **passwords, TLS certificates, and infrastructure secrets** must never be treated as static one-time config lines left untouched for years. Secrets can leak through config files, container images, logs, CI/CD systems, shared admin accounts, or developer laptops; certificates can expire right as Sentinel promotes a primary; and rotating a password on the primary while forgetting a replica can halt replication.
 
-Bài học thuộc chương **Bảo mật** của mô-đun `DATABASE_ENGINE_KEY_VALUE_REDIS`: hiểu Redis là cơ sở dữ liệu khóa–giá trị với String, Hash, Set, Sorted Set, Streams, TTL và persistence, được triển khai cùng Java client, replication, Sentinel/Cluster và hệ thống giám sát. Trọng tâm bài này là **quản lý vòng đời** của các thông tin xác thực, không chỉ cú pháp `AUTH`. Ta sẽ thiết kế chính sách từ tạo, cấp phát, sử dụng, kiểm toán, xoay vòng, thu hồi cho đến phục hồi khi thay đổi thất bại.
+This lesson belongs to the **Security** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module: understanding Redis as a key-value database with String, Hash, Set, Sorted Set, Streams, TTL, and persistence, deployed alongside Java clients, replication, Sentinel/Cluster, and monitoring. The focus here is **lifecycle management** of authentication material, not just `AUTH` syntax. We will design policies spanning creation, provisioning, usage, auditing, rotation, revocation, and recovery when changes fail.
 
-> **Phạm vi kỹ thuật:** ví dụ chủ yếu dựa trên Redis Open Source hiện đại với ACL (Redis 6+), TLS được biên dịch/hỗ trợ từ Redis 6, Sentinel ACL từ Redis 6.2 và khả năng TLS của từng bản build. Redis Cloud/Redis Software/managed service có thể dùng API quản trị riêng, không cho phép mọi `ACL SETUSER` hoặc `CONFIG SET` như Redis OSS. Các tên `NEW_SECRET`/`OLD_SECRET` trong mã bên dưới chỉ là **ký hiệu**, tuyệt đối không phải mật khẩu để sử dụng ngoài môi trường học.
+> **Technical scope:** examples primarily target modern Redis Open Source with ACLs (Redis 6+), TLS compiled/supported since Redis 6, Sentinel ACL since Redis 6.2, and per-build TLS capabilities. Redis Cloud/Redis Software/managed services may use separate management APIs, disallowing many `ACL SETUSER` or `CONFIG SET` commands available in Redis OSS. Names like `NEW_SECRET`/`OLD_SECRET` below are **placeholders**, never passwords for use outside a learning environment.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau khi học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt mật khẩu của ứng dụng, ACL user, replication, Sentinel, Redis Cluster, TLS private key và CA trust.
-2. Thiết kế danh tính riêng cho từng dịch vụ theo nguyên tắc **least privilege**, không dùng chung tài khoản `default` có toàn quyền.
-3. Hiểu cơ chế `AUTH username password`, `ACL SETUSER`, `ACL GETUSER`, `ACL LIST`, `ACL DRYRUN`, `ACL LOG` và cách bảo vệ đầu ra chứa dữ liệu nhạy cảm.
-4. Hiểu cú pháp ACL `>password`, `<password`, `#SHA256`, `!SHA256`, `resetpass` và chế độ nhiều mật khẩu cùng tồn tại.
-5. Lập kế hoạch **add → distribute → switch → verify → revoke** nhằm xoay credential không gián đoạn.
-6. Phân biệt secret rotation bằng **hai password trên một user** và **versioned user** với quyền tương đương.
-7. Cấu hình TLS server, trust CA, mutual TLS (mTLS), xác minh SAN/hostname và TLS cho replication/Cluster/Sentinel.
-8. Thiết kế vòng đời chứng chỉ với thời hạn, cảnh báo, thời gian overlap và CA rollover.
-9. Hiểu các rủi ro khi cấu hình chỉ một Redis primary, bỏ sót replica hoặc Sentinel đang có thể thành primary.
-10. Cấu hình Java/Jedis hoặc Lettuce lấy secret từ nguồn quản lý phù hợp, thay connection pool sau rotation và test connection mới.
-11. Nhận diện `NOAUTH`, `WRONGPASS`, `NOPERM`, TLS handshake failure và lỗi quyền sau failover.
-12. Viết runbook thay secret, xử lý sự cố rò rỉ và kiểm thử rotation trên môi trường cô lập.
+1. Distinguish application passwords, ACL users, replication, Sentinel, Redis Cluster, TLS private keys, and CA trust.
+2. Design dedicated per-service identities following **least privilege**, without sharing a full-privilege `default` account.
+3. Understand `AUTH username password`, `ACL SETUSER`, `ACL GETUSER`, `ACL LIST`, `ACL DRYRUN`, `ACL LOG`, and how to protect sensitive outputs.
+4. Understand ACL syntax `>password`, `<password`, `#SHA256`, `!SHA256`, `resetpass`, and multiple coexisting passwords.
+5. Plan **add → distribute → switch → verify → revoke** for zero-downtime credential rotation.
+6. Distinguish secret rotation via **two passwords on one user** vs. **versioned users** with equivalent permissions.
+7. Configure TLS server, CA trust, mutual TLS (mTLS), SAN/hostname verification, and TLS for replication/Cluster/Sentinel.
+8. Design certificate lifecycles with validity periods, alerts, overlap windows, and CA rollovers.
+9. Recognize the risks of updating only one Redis primary while overlooking replicas or Sentinels eligible for promotion.
+10. Configure Java/Jedis or Lettuce to load secrets from managed stores, replace connection pools post-rotation, and test new connections.
+11. Identify `NOAUTH`, `WRONGPASS`, `NOPERM`, TLS handshake failures, and post-failover privilege errors.
+12. Write runbooks for secret rotation, leak response, and isolated rotation testing.
 
-## 2. Threat model: bí mật nào cần bảo vệ?
+## 2. Threat model: which secrets must be protected?
 
-Không phải mọi “password Redis” đều có cùng quyền hoặc tác động khi bị lộ.
+Not every "Redis password" shares the same privileges or impact upon exposure.
 
-| Thành phần | Dùng để làm gì? | Nơi sử dụng | Rủi ro khi lộ |
+| Component | Purpose | Where used | Risk if exposed |
 | --- | --- | --- | --- |
-| **Ứng dụng Redis ACL user** | Đọc/ghi key của dịch vụ | Java service → Redis data node | Truy cập hoặc sửa dữ liệu trong phạm vi ACL |
-| **Admin ACL user** | Quản lý users, cấu hình, failover | Operator/automation → Redis | Chiếm quyền server, chỉnh chính sách bảo mật |
-| **Replication credential** | Replica xác thực vào primary | Replica → Primary | Lạm dụng protocol replication, lộ dữ liệu |
-| **Sentinel monitor credential** | Sentinel giám sát và điều phối data nodes | Sentinel → Redis primary/replica | Điều phối topology, chiếm quyền control plane |
-| **Sentinel mesh credential** | Sentinel nói chuyện với Sentinel khác | Sentinel ↔ Sentinel | Giả mạo hoặc thao túng control plane |
-| **Sentinel discovery credential** | Ứng dụng tìm primary | Java → Sentinel | Đọc metadata, có thể gây rối nếu quyền quá rộng |
-| **TLS private key** | Chứng minh danh tính endpoint TLS | Redis/Sentinel/client | Giả mạo endpoint nếu kẻ tấn công còn có chứng chỉ/chuỗi tin cậy phù hợp |
-| **CA private key** | Ký chứng chỉ được các peer tin | Hệ thống PKI, không đặt trong Redis | Cấp chứng chỉ giả mạo hàng loạt |
-| **CA trust bundle** | Tin các CA phát hành | Redis/Sentinel/Java | Nếu bị sửa, có thể chấp nhận CA độc hại |
-| **Secret manager token/identity** | Lấy bí mật từ kho quản lý | Workload/operator | Lộ nhiều secret ngoài phạm vi một Redis |
+| **Application Redis ACL user** | Read/write service keys | Java service → Redis data node | Reading or altering data within ACL scope |
+| **Admin ACL user** | Manage users, config, failover | Operator/automation → Redis | Server takeover, altering security policy |
+| **Replication credential** | Replica authenticates to primary | Replica → Primary | Abusing replication protocol, data leakage |
+| **Sentinel monitor credential** | Sentinel monitors and coordinates data nodes | Sentinel → Redis primary/replica | Topology manipulation, control-plane takeover |
+| **Sentinel mesh credential** | Sentinel talks to peer Sentinels | Sentinel ↔ Sentinel | Spoofing or tampering with control plane |
+| **Sentinel discovery credential** | App discovers primary | Java → Sentinel | Metadata reads; disruption if over-privileged |
+| **TLS private key** | Proves TLS endpoint identity | Redis/Sentinel/client | Endpoint impersonation if paired with cert/trust chain |
+| **CA private key** | Signs peer-trusted certificates | PKI system, never placed in Redis | Mass issuance of fraudulent certificates |
+| **CA trust bundle** | Trusts issuing CAs | Redis/Sentinel/Java | If tampered, may accept malicious CAs |
+| **Secret manager token/identity** | Fetches secrets from vault | Workload/operator | Exposes secrets beyond a single Redis |
 
-### 2.1. Phân tách data plane và control plane
+### 2.1. Separating data plane and control plane
 
 ```mermaid
 flowchart TB
@@ -51,144 +51,144 @@ flowchart TB
     S1 -->|"Monitor user + TLS"| P
     S1 -->|"Monitor user + TLS"| R
     S1 <-->|"Mesh user + TLS"| S2["Sentinel S2"]
-    V["Secret manager / PKI"] -.->|"Cấp secret/cert qua identity được phép"| J
-    V -.->|"Cấp secret/cert"| S1
-    V -.->|"Cấp secret/cert"| P
+    V["Secret manager / PKI"] -.->|"Delivers secret/cert via authorized identity"| J
+    V -.->|"Delivers secret/cert"| S1
+    V -.->|"Delivers secret/cert"| P
 ```
 
-**Data plane** xử lý `GET`, `SET`, `HSET`, `XADD`...; **control plane** thực hiện discovery, replica sync, Sentinel failover và cấu hình. Nếu chỉ bảo vệ mật khẩu Java nhưng để Redis admin/Sentinel mở cho toàn mạng, hệ thống vẫn có điểm yếu nghiêm trọng.
+The **data plane** processes `GET`, `SET`, `HSET`, `XADD`...; the **control plane** handles discovery, replica sync, Sentinel failover, and configuration. Protecting only the Java password while leaving Redis admin/Sentinel open to the network still leaves a severe vulnerability.
 
-### 2.2. Các đường rò rỉ phổ biến
+### 2.2. Common leak paths
 
-- Password hardcode trong Java source, `application.yml`, test fixture hoặc Git history.
-- Truyền password qua HTTP/plaintext Redis connection thay vì TLS.
-- Truyền password trực tiếp trong shell argument rồi để lộ qua history/process listing.
-- File `redis.conf`, `sentinel.conf`, ACL file hoặc backup quá rộng quyền đọc.
-- Biến môi trường bị in vào crash dump, debug endpoint hoặc support bundle.
-- Kubernetes Secret YAML bị đưa vào repository; **base64 không phải encryption**.
-- Chứng chỉ private key bị đưa vào container image hoặc shared filesystem không bảo vệ.
-- CI/CD logs, command traces, APM metadata hoặc `CLIENT LIST`/application logs chứa thông tin kết nối.
-- Tài khoản `default` với `nopass +@all ~* &*` vẫn bật sau khi triển khai ACL.
-- Token của secret manager cấp cho workload quá rộng: có quyền đọc bí mật của mọi service.
+- Passwords hardcoded in Java source, `application.yml`, test fixtures, or Git history.
+- Transmitting passwords over HTTP/plaintext Redis connections instead of TLS.
+- Passing passwords directly in shell arguments and exposing them via history/process lists.
+- Overly broad read permissions on `redis.conf`, `sentinel.conf`, ACL files, or backups.
+- Environment variables printed into crash dumps, debug endpoints, or support bundles.
+- Kubernetes Secret YAML committed to repositories; **base64 is not encryption**.
+- Certificate private keys baked into container images or unprotected shared filesystems.
+- CI/CD logs, command traces, APM metadata, or `CLIENT LIST`/application logs containing connection strings.
+- `default` account with `nopass +@all ~* &*` still enabled after deploying ACLs.
+- Overly broad secret-manager tokens granted to workloads: permitted to read secrets of unrelated services.
 
-Một chính sách hữu ích phải hạn chế cả **khả năng lấy được secret** lẫn **những gì secret cho phép làm**.
+A sound policy must restrict both **how secrets can be obtained** and **what each secret permits**.
 
-## 3. Redis AUTH và ACL từ Redis 6
+## 3. Redis AUTH and ACLs since Redis 6
 
-Redis ACL có thể tạo user theo tên, cấp quyền theo lệnh, key pattern và Pub/Sub channel pattern. Ứng dụng xác thực bằng:
+Redis ACL creates named users with permissions by command, key pattern, and Pub/Sub channel pattern. Applications authenticate via:
 
 ```redis
 AUTH app_orders <APP_ORDERS_SECRET>
 ```
 
-Trong RESP3, client có thể dùng `HELLO 3 AUTH username password` khi hỗ trợ. Phần lớn Redis Java client có tùy chọn username/password trong cấu hình kết nối; **không cần tự gửi chuỗi `AUTH` cho mỗi thao tác `GET`**.
+In RESP3, clients can use `HELLO 3 AUTH username password` where supported. Most Redis Java clients provide username/password options in connection configs; **you do not need to send raw `AUTH` for every `GET`**.
 
-### 3.1. Nguyên tắc cấp quyền tối thiểu
+### 3.1. Principle of least privilege
 
-Một service chỉ cần đọc/ghi key `orders:*`, không nên được cấp:
+A service that only reads/writes `orders:*` keys must not receive:
 
 ```text
 user app_orders on nopass ~* &* +@all
 ```
 
-Thay vào đó, mô hình ACL (minh họa, tạo trong Redis test bằng kết nối quản trị):
+Instead, an ACL model (illustrative, created in test Redis via an admin connection):
 
 ```redis
 ACL SETUSER app_orders reset on >APP_ORDERS_SECRET ~orders:* resetchannels -@all +get +set +del +expire
 ```
 
-Giải thích:
+Explanation:
 
-- `reset` xóa toàn bộ quy tắc cũ rồi xây lại — **rủi ro nếu đang sửa user production có connection sống**.
-- `on` bật user; `>...` thêm password để server lưu dưới dạng SHA-256 hash.
-- `~orders:*` chỉ cho phép key khớp namespace, **không phải lọc dữ liệu theo trường JSON**.
-- `resetchannels` không cho user dùng Pub/Sub channels.
-- `-@all` chặn mọi command ban đầu; `+get +set +del +expire` cho đúng những lệnh được duyệt.
+- `reset` clears all previous rules before rebuilding — **risky if modifying a production user with live connections**.
+- `on` enables the user; `>...` adds a password stored server-side as a SHA-256 hash.
+- `~orders:*` allows only matching keys, **not JSON field-level filtering**.
+- `resetchannels` disallows Pub/Sub channels for the user.
+- `-@all` blocks all commands initially; `+get +set +del +expire` grants strictly approved commands.
 
-Nếu chỉ cần read-only:
+If read-only suffices:
 
 ```redis
 ACL SETUSER app_orders_ro reset on >READ_ONLY_SECRET ~orders:* resetchannels -@all +get +mget +exists +ttl
 ```
 
-Đây là mẫu đơn giản; lệnh `MGET` có thể liên quan nhiều key nên phải kiểm tra **tất cả keys** trong namespace, cũng như cùng-slot constraint của Redis Cluster. Lệnh thực tế cần cấp cho một thư viện Java còn phụ thuộc client handshake, health check, transaction/pipeline và phiên bản.
+This is a simple pattern; `MGET` can touch multiple keys, requiring verification of **all keys** in the namespace plus Redis Cluster same-slot constraints. Actual commands required by a Java library also depend on client handshakes, health checks, transactions/pipelines, and version.
 
-### 3.2. Cẩn thận với dấu `>` và `<` ở shell
+### 3.2. Watch out for `>` and `<` in shells
 
-Trong cửa sổ **redis-cli tương tác**, quy tắc ACL `>PASSWORD` là một argument. Nếu sao chép trực tiếp:
+Inside an **interactive `redis-cli`** session, ACL rule `>PASSWORD` is a single argument. Copying directly:
 
 ```bash
 redis-cli ACL SETUSER app_orders >APP_ORDERS_SECRET
 ```
 
-vào shell, ký tự `>` có thể bị shell hiểu thành **chuyển hướng output**, không gửi đúng password rule cho Redis. Không dùng cách này. Hãy sử dụng một cơ chế quản trị hỗ trợ truyền argument an toàn và che secret, tránh để secret xuất hiện trong shell history hoặc danh sách process.
+into a shell causes `>` to be interpreted as **shell output redirection**, failing to send the password rule properly. Never do this. Use an admin mechanism that passes arguments safely and masks secrets, avoiding exposing secrets in shell history or process lists.
 
-### 3.3. Không dùng cùng user cho toàn bộ vai trò
+### 3.3. Never share one user across all roles
 
-Tách các user theo mục đích, ví dụ:
+Split users by purpose, for example:
 
-| Redis ACL user | Nơi dùng | Quyền |
+| Redis ACL user | Where used | Permissions |
 | --- | --- | --- |
-| `app_orders` | Java orders service | `~orders:*` và commands cần thiết |
-| `app_cache_read` | Query service | Chỉ read keys `~cache:*` |
-| `redis_replica` | Replica | `+psync +replconf +ping` theo phiên bản/config |
-| `redis_sentinel_monitor` | Sentinels | Lệnh monitor/failover tối thiểu, channel hello |
-| `redis_ops_admin` | Quản trị được kiểm soát | Lệnh ACL/CONFIG cần thiết; giới hạn người dùng và mạng |
+| `app_orders` | Java orders service | `~orders:*` and needed commands |
+| `app_cache_read` | Query service | Read-only keys `~cache:*` |
+| `redis_replica` | Replicas | `+psync +replconf +ping` per version/config |
+| `redis_sentinel_monitor` | Sentinels | Minimal monitor/failover commands, hello channel |
+| `redis_ops_admin` | Controlled administration | Needed ACL/CONFIG commands; restricted users and network |
 
-**Người vận hành không nên dùng credential app** để chạy `ACL SETUSER`, và application không nên được cấp `+config`, `+acl`, `+debug`, `+module` chỉ vì tiện khi debugging.
+**Operators must not use app credentials** to run `ACL SETUSER`, and applications must never receive `+config`, `+acl`, `+debug`, or `+module` merely for debugging convenience.
 
-## 4. Hiểu các quy tắc mật khẩu của ACL
+## 4. Understanding ACL password rules
 
-Redis cho phép một user có **nhiều password cùng hợp lệ**, tạo cơ chế rất hữu ích cho rotation. Cần hiểu chính xác cú pháp trước khi dùng.
+Redis allows one user to hold **multiple valid passwords simultaneously**, providing a very useful rotation mechanism. Understand the exact syntax before using it.
 
-| Quy tắc | Tác dụng |
+| Rule | Effect |
 | --- | --- |
-| `>plaintext` | Thêm plaintext password vào danh sách password hợp lệ; Redis lưu hash của nó |
-| `<plaintext` | Loại một plaintext password khỏi danh sách hợp lệ |
-| `#SHA256_HEX` | Thêm hash SHA-256 đã tính sẵn |
-| `!SHA256_HEX` | Loại hash SHA-256 tương ứng |
-| `resetpass` | Xóa tất cả passwords, bỏ trạng thái `nopass` |
-| `nopass` | Cho user đăng nhập không cần password: **nguy hiểm với dữ liệu nhạy cảm** |
-| `on`/`off` | Bật/tắt user để đăng nhập; tắt user không nhất thiết ngắt connection đã xác thực |
-| `reset` | Reset toàn bộ quyền, patterns, password và trạng thái; **không phải chỉ đổi password** |
+| `>plaintext` | Adds a plaintext password to the valid password list; Redis stores its hash |
+| `<plaintext` | Removes a plaintext password from the valid password list |
+| `#SHA256_HEX` | Adds a precomputed SHA-256 hash |
+| `!SHA256_HEX` | Removes the matching SHA-256 hash |
+| `resetpass` | Deletes all passwords and removes `nopass` status |
+| `nopass` | Allows login without password: **dangerous with sensitive data** |
+| `on`/`off` | Enables/disables login for the user; turning off does not automatically kill authenticated connections |
+| `reset` | Resets all permissions, patterns, passwords, and state; **not just password change** |
 
-### 4.1. Redis lưu hash nhưng mật khẩu vẫn là shared secret
+### 4.1. Redis stores hashes, yet passwords remain shared secrets
 
-Khi thêm bằng `>plaintext`, Redis lưu hash SHA-256 và có thể hiển thị hash trong `ACL GETUSER`/`ACL LIST`. **Không nhầm “server không lưu plaintext” với “không cần bảo vệ kết nối AUTH”**. Bất kỳ client nào biết plaintext vẫn có thể đăng nhập nếu user còn quyền.
+When added via `>plaintext`, Redis stores a SHA-256 hash and may display it in `ACL GETUSER`/`ACL LIST`. **Never confuse "server does not store plaintext" with "no need to protect `AUTH` connections."** Any client knowing the plaintext can still log in while the user holds rights.
 
-Hash SHA-256 mà Redis dùng ở đây là verifier cho secret có độ entropy cao, **không phải password hashing chậm dành cho mật khẩu con người**. Do đó cần dùng **random token đủ dài**, không dùng mật khẩu ngắn dễ đoán chỉ vì “Redis đã hash rồi”.
+The SHA-256 hash Redis uses here acts as a verifier for high-entropy secrets, **not slow password hashing designed for human passwords**. Always use **sufficiently long random tokens**, never short guessable passwords just because "Redis hashes them."
 
-### 4.2. ACL SETUSER là lệnh bổ sung quy tắc
+### 4.2. ACL SETUSER appends rules
 
-Giả sử user đã có quyền `+get` và pattern `~orders:*`; lệnh:
+Suppose a user already has `+get` and pattern `~orders:*`; the command:
 
 ```redis
 ACL SETUSER app_orders >NEW_SECRET
 ```
 
-chỉ **thêm password**, không xóa password cũ và không reset command/key patterns. Điều này cho phép chuyển dần client sang secret mới.
+only **adds a password** without removing the old password or resetting command/key patterns. This allows gradual client cutover to the new secret.
 
-Nếu dùng:
+Using:
 
 ```redis
 ACL SETUSER app_orders resetpass >NEW_SECRET
 ```
 
-password cũ bị hủy **ngay lập tức**, không có khoảng overlap; các client mới/reconnect bằng secret cũ sẽ không đăng nhập được. Đó là thao tác phù hợp ở **thu hồi khẩn cấp sau compromise** hoặc cuối rollout đã được duyệt, **không phải bước đầu tiên** của zero-downtime rotation.
+destroys the old password **immediately** with zero overlap; new/reconnecting clients using the old secret will fail login. That fits **emergency revocation post-compromise** or the end of an approved rollout, **never step one** of a zero-downtime rotation.
 
-### 4.3. User off không tự “kick” toàn bộ client
+### 4.3. Setting a user off does not automatically kick all clients
 
-Theo Redis, `ACL SETUSER some_user off` khiến đăng nhập mới thất bại, nhưng **các connections đã xác thực trước đó có thể tiếp tục hoạt động**. `ACL DELUSER` ngắt các connections đã xác thực với user bị xóa; người vận hành cũng có thể dùng `CLIENT KILL USER user` với đánh giá tác động.
+In Redis, `ACL SETUSER some_user off` causes new logins to fail, while **previously authenticated connections can keep running**. `ACL DELUSER` disconnects authenticated connections of the deleted user; operators can also use `CLIENT KILL USER user` after evaluating impact.
 
-Vì vậy không thể khẳng định “đổi password xong là mọi kết nối dùng secret cũ đều mất quyền ngay”. Nếu đang xử lý rò rỉ, phải có kế hoạch **thu hồi credential** *và* **đóng những connections không còn đáng tin**, đồng thời khôi phục ứng dụng hợp lệ.
+Thus, never claim "changing the password immediately cuts off all connections using the old secret." During leak response, plan both **credential revocation** *and* **closing untrusted connections**, while restoring legitimate applications.
 
-### 4.4. Redis 6/7/8 và managed service
+### 4.4. Redis 6/7/8 and managed services
 
-Trên Redis OSS có thể dùng các quy tắc nêu trên. Một số dịch vụ Redis managed giới hạn subcommands và cách quản lý user/password; ví dụ Redis Software có API/UI riêng, không cho phép `ACL SETUSER` qua data endpoint theo cùng cơ chế OSS. Hãy kiểm tra chính xác **sản phẩm Redis nào và phiên bản nào** trước khi áp runbook.
+The rules above apply on Redis OSS. Some managed Redis services restrict subcommands and user/password management; for example, Redis Software has its own API/UI and disallows `ACL SETUSER` via data endpoints in the same OSS manner. Verify the exact **Redis product and version** before applying any runbook.
 
-## 5. Thiết kế vòng đời của một secret
+## 5. Designing a secret's lifecycle
 
-Một secret không phải chỉ có hai trạng thái “đã tạo” và “đã thay”. Hãy quản lý như một đối tượng có vòng đời:
+A secret has more than two states ("created" and "changed"). Manage it as a lifecycle object:
 
 ```mermaid
 flowchart LR
@@ -202,108 +202,108 @@ flowchart LR
     H --> D
 ```
 
-### 5.1. Generate: cần entropy và nguồn ngẫu nhiên an toàn
+### 5.1. Generate: require high entropy and a secure random source
 
-Một Redis application secret nên là **chuỗi ngẫu nhiên sinh từ CSPRNG**, đủ dài để chống đoán qua mạng hoặc rò rỉ hash. Redis OSS cung cấp:
+A Redis application secret should be a **random string generated from a CSPRNG**, long enough to resist online guessing or offline analysis if hashes leak. Redis OSS provides:
 
 ```redis
 ACL GENPASS 256
 ```
 
-Lệnh tạo password ngẫu nhiên với entropy được yêu cầu (mặc định 256 bit nếu không truyền số). Output là **secret**, không phải số liệu vô hại; nếu chạy ở phiên quản trị, không copy vào tickets/log công khai. Có thể dùng secret manager/KMS hoặc nguồn CSPRNG đã được tổ chức phê duyệt thay vì sinh từ Redis.
+This generates a random password with requested entropy (default 256 bits if omitted). Its output is a **real secret**, not harmless numbers; if run in an admin session, never paste it into public tickets/logs. An organization-approved secret manager/KMS or CSPRNG can also generate secrets instead of Redis.
 
-**Không sinh** bằng timestamp, hostname, email người dùng, số random yếu, hoặc lấy lại password từ một test environment để dùng production.
+**Never generate** secrets from timestamps, hostnames, user emails, weak PRNGs, or reuse passwords from test environments in production.
 
-### 5.2. Store: phân quyền theo workload identity
+### 5.2. Store: restrict access by workload identity
 
-Một secret record nên có metadata:
+A secret record should include metadata:
 
-| Trường | Ví dụ minh họa |
+| Field | Illustrative example |
 | --- | --- |
 | Secret ID | `/prod/orders/redis/app-credential` |
-| Owner | Team Orders + SRE |
-| Scope | Redis Cluster production, keys `orders:*` |
+| Owner | Orders Team + SRE |
+| Scope | Production Redis Cluster, keys `orders:*` |
 | Consumer | Java orders application |
 | Rotation version | `v17` |
-| Creation time | Thời điểm phát hành đã kiểm toán |
-| Expiration policy | Theo tiêu chuẩn tổ chức và lịch sự kiện |
-| Rollback version | Version cũ chỉ được giữ trong overlap được kiểm soát |
-| Review | Người phê duyệt và bằng chứng kiểm tra quyền |
+| Creation time | Audited issuance timestamp |
+| Expiration policy | Per org standard and event schedule |
+| Rollback version | Old version kept only during controlled overlap |
+| Review | Approver and privilege verification evidence |
 
-Secret manager có thể là Vault, một cloud secrets service hoặc nền tảng nội bộ tương đương. Quan trọng không phải tên sản phẩm mà là **identity + policy + audit + versioning + rotation**.
+The secret manager may be Vault, a cloud secrets service, or an internal equivalent. What matters is not the product name, but **identity + policy + audit + versioning + rotation**.
 
-### 5.3. Distribute: tránh copy secret qua nhiều kênh
+### 5.3. Distribute: avoid copying secrets across many channels
 
-Cấp secret cho workload bằng một cơ chế giới hạn theo identity, chẳng hạn:
+Deliver secrets to workloads via identity-scoped mechanisms, such as:
 
-- Process có workload identity được phép lấy đúng một nhóm secret.
-- Kubernetes ServiceAccount và workload identity, với RBAC/secret store integration.
-- File mount chỉ đọc có quyền hạn phù hợp cho service account.
-- Java runtime lấy secret qua plugin/provider được kiểm soát.
+- Processes with workload identity authorized to fetch an exact secret subset.
+- Kubernetes ServiceAccount and workload identity with RBAC/secret-store integration.
+- Read-only mounted files scoped to the service account.
+- Java runtime loading secrets via a controlled plugin/provider.
 
-Không gửi plaintext vào group chat, email không được bảo vệ, ticket công khai hoặc build artifact. Nếu bắt buộc dùng environment variables, phải hiểu environment có thể lộ qua debug tooling, process introspection hoặc log của môi trường chạy.
+Never send plaintext in group chats, unprotected emails, public tickets, or build artifacts. If environment variables must be used, remember they can leak via debug tooling, process introspection, or runtime logs.
 
-### 5.4. Use: bảo vệ cả lúc secret đang dùng
+### 5.4. Use: protect secrets while in use
 
-- Chỉ kết nối Redis/Sentinel qua mạng tin cậy, ưu tiên TLS.
-- Không log connection URI có username/password.
-- Giới hạn debug dumps, heap dumps, support bundles và quyền truy cập vào `/proc`.
-- Không đưa secret vào metric labels hoặc traces.
-- Không cho mọi component trong một pod đọc file secret nếu không cần.
-- Mỗi microservice dùng account khác; không dùng một redis-admin password cho toàn bộ app.
+- Connect to Redis/Sentinel only over trusted networks, preferring TLS.
+- Never log connection URIs containing usernames/passwords.
+- Restrict debug dumps, heap dumps, support bundles, and `/proc` access.
+- Never place secrets in metric labels or traces.
+- Do not let unrelated components in a pod read the secret file.
+- Every microservice uses its own account; never share a `redis-admin` password across all apps.
 
-### 5.5. Revoke: thu hồi tại mọi nơi và dọn dấu vết
+### 5.5. Revoke: revoke everywhere and clean up traces
 
-Một rotation hoàn tất khi:
+A rotation is complete only when:
 
-1. Redis/server không còn chấp nhận **credential cũ** cho đăng nhập mới.
-2. Những connection cũ không còn đáng tin đã được xử lý theo chính sách.
-3. Secret manager version cũ bị thu hồi/vô hiệu hóa phù hợp.
-4. Deployment và CI/CD không còn tham chiếu secret cũ.
-5. Kịch bản restart, reconnect, failover đều dùng version mới.
-6. Có bằng chứng audit về thay đổi, xác minh và người phê duyệt.
+1. Redis/servers no longer accept the **old credential** for new logins.
+2. Untrusted old connections have been handled per policy.
+3. Old secret manager versions are revoked/disabled appropriately.
+4. Deployments and CI/CD no longer reference the old secret.
+5. Restart, reconnect, and failover scenarios all use the new version.
+6. Audit evidence records changes, verification, and approvers.
 
-Nếu password cũ vẫn có thể dùng từ một replica khác, rotation **chưa hoàn tất** dù client đã chạy được với password mới trên primary.
+If the old password still works against another replica, rotation is **incomplete** even if clients connect to the primary with the new password.
 
-## 6. Luân chuyển mật khẩu không gián đoạn: hai password trên một ACL user
+## 6. Zero-downtime password rotation: two passwords on one ACL user
 
-Đây là mô hình cơ bản khi Redis OSS hỗ trợ nhiều password trên một user và bạn không muốn đổi username đang dùng trong Java.
+This is the baseline pattern when Redis OSS supports multiple passwords per user and you prefer not changing the username used in Java.
 
-### 6.1. Tình huống
+### 6.1. Scenario
 
-Ứng dụng `orders-service` đăng nhập Redis bằng:
+The `orders-service` application logs into Redis with:
 
 ```text
 username = app_orders
 password = OLD_SECRET
 ```
 
-Mục tiêu: mọi instance chuyển sang `NEW_SECRET` **mà không đóng băng mọi request đồng thời**.
+Goal: transition all instances to `NEW_SECRET` **without freezing all requests simultaneously**.
 
-### 6.2. Bước 0 — Tiền điều kiện
+### 6.2. Step 0 — Preconditions
 
-- Có user quản trị riêng và đường truy cập khẩn cấp hợp lệ.
-- Biết rõ các Redis **primary + replicas + nodes có thể promote**.
-- Biết cách ACL được lưu bền: `aclfile`, inline `user` configuration, management API hoặc managed service.
-- Secret mới đã được tạo trong kho quản lý, không hardcode.
-- Có metrics để kiểm tra auth errors, timeouts, Redis clients và business requests.
-- Có cơ chế triển khai lại Java/reinitialize connection pool.
+- Dedicated admin user and verified emergency access path.
+- Complete inventory of Redis **primaries + replicas + promotable nodes**.
+- Knowledge of how ACLs persist: `aclfile`, inline `user` config, management API, or managed service.
+- New secret generated in secret manager, never hardcoded.
+- Metrics covering auth errors, timeouts, Redis clients, and business requests.
+- Mechanism to redeploy Java or reinitialize connection pools.
 
-### 6.3. Bước 1 — Thêm mật khẩu mới trước khi bỏ mật khẩu cũ
+### 6.3. Step 1 — Add the new password before removing the old one
 
-Trong **redis-cli tương tác tại môi trường thử nghiệm** hoặc qua API quản trị truyền arguments an toàn:
+In an **interactive `redis-cli` in a test environment** or via an admin API passing arguments safely:
 
 ```redis
 ACL SETUSER app_orders >NEW_SECRET
 ```
 
-Vì `ACL SETUSER` cộng dồn rule, cả `OLD_SECRET` và `NEW_SECRET` đang hợp lệ nếu cả hai đã có trên user. Không thay đổi pattern/key commands ở bước này.
+Because `ACL SETUSER` accumulates rules, both `OLD_SECRET` and `NEW_SECRET` become valid when both are present on the user. Do not alter command/key patterns in this step.
 
-**Redis Cluster:** ACL là cấu hình của từng Redis process; phải provision thay đổi cho **tất cả node mà app có thể kết nối**, không tự suy rằng tạo user trên một primary sẽ đồng bộ sang các node khác. **Sentinel:** khi replica có thể thành primary, cũng phải có user và password mới trên replica trước khi client chuyển.
+**Redis Cluster:** ACLs live per Redis process; provision changes to **every node the app may dial**, never assuming creating a user on one primary syncs to others. **Sentinel:** since replicas can become primary, add the new user and password on replicas too before switching clients.
 
-### 6.4. Bước 2 — Thử đăng nhập mới, không chỉ dùng connection đang mở
+### 6.4. Step 2 — Test new logins, not just already-open connections
 
-Tạo **connection mới** từ một client thử nghiệm đã có TLS/CA/username và secret mới:
+Open a **new connection** from a test client configured with TLS/CA/username and the new secret:
 
 ```bash
 redis-cli --tls \
@@ -312,160 +312,160 @@ redis-cli --tls \
   -h redis-primary.internal -p 6379 PING
 ```
 
-Nhập secret mới tại prompt an toàn. Nếu server yêu cầu mTLS, bổ sung `--cert` và `--key` hợp lệ. Xác minh một lệnh **được phép** trên namespace test, đồng thời thử một lệnh **bị cấm** để phát hiện cấp quyền quá rộng.
+Enter the new secret at the secure prompt. If the server requires mTLS, add valid `--cert` and `--key`. Verify an **allowed** command on a test namespace, and test a **denied** command to catch over-granted privileges.
 
-Một `PING` qua connection đang sống từ trước **không chứng minh credential mới có thể AUTH**, vì session cũ đã được xác thực.
+A `PING` over a pre-existing live connection **does not prove the new credential can `AUTH`**, because that session was already authenticated.
 
-### 6.5. Bước 3 — Chuyển ứng dụng sang secret version mới
+### 6.5. Step 3 — Switch the application to the new secret version
 
-- Secret manager đánh dấu version mới là bản active cho workload.
-- Cập nhật deployment/secret mount hoặc tạo client config mới.
-- Recreate/reconnect **các connections trong pool** để chúng AUTH bằng password mới.
-- Canary rollout, rồi tăng tỷ lệ instance; theo dõi Redis error `WRONGPASS`/`NOPERM`, app P99 và failed requests.
-- Test reconnect sau network drop, failover và restart container.
+- Secret manager marks the new version active for the workload.
+- Update deployment/secret mounts or reload client configs.
+- Recreate/reconnect **pool connections** so they `AUTH` with the new password.
+- Canary roll out, then expand instance share; monitor Redis `WRONGPASS`/`NOPERM`, app P99, and failed requests.
+- Test reconnects after network drops, failover, and container restarts.
 
-Không mặc định **một connection pool đang hoạt động sẽ tự cập nhật mật khẩu** chỉ vì môi trường hoặc file mount đã thay đổi.
+Never assume a **running connection pool automatically picks up a new password** just because an environment variable or mounted file changed.
 
-### 6.6. Bước 4 — Xác nhận không còn consumer cần password cũ
+### 6.6. Step 4 — Confirm no consumers still need the old password
 
-Thời gian overlap nên có giới hạn và quan sát được. Đừng chỉ kiểm tra application deployment hiện tại; cần xét:
+Keep the overlap window bounded and observable. Do not inspect only the main app deployment; check:
 
-- Worker nền, cron jobs, Lambda/serverless instances.
-- Client đọc từ replicas.
-- Các site dự phòng đang idle.
-- Công cụ vận hành và test canary.
-- Dịch vụ không hoạt động thường xuyên nhưng sẽ reconnect khi có sự cố.
+- Background workers, cron jobs, Lambda/serverless instances.
+- Clients reading from replicas.
+- Idle standby sites.
+- Operational tooling and canary tests.
+- Infrequently active services that reconnect during incidents.
 
-Nếu chưa chắc có thể thu hồi, tạo danh sách consumer còn dùng credential cũ và làm chủ tác động trước khi rút.
+If uncertain whether revocation is safe, build an inventory of remaining consumers using the old credential and own the impact before revoking.
 
-### 6.7. Bước 5 — Loại credential cũ
+### 6.7. Step 5 — Remove the old credential
 
-Trong môi trường quản trị đã được phép, Redis ACL cung cấp:
+In an authorized admin environment, Redis ACL provides:
 
 ```redis
 ACL SETUSER app_orders <OLD_SECRET
 ```
 
-Cú pháp `<...` xóa password plaintext tương ứng. Lưu ý: **đây là quy tắc ACL**, không phải toán tử so sánh hoặc shell redirect; thực hiện qua client/API truyền argument đúng.
+Syntax `<...` deletes the matching plaintext password. Note: **this is an ACL rule**, not a comparison operator or shell redirect; send it via a client/API passing arguments properly.
 
-Thay vì truyền lại plaintext của secret cũ, người quản trị có thể dùng `!<SHA256_HEX>` để xóa hash đã biết theo quy trình được phê duyệt. Không xuất hash vào ticket không bảo vệ: nó là vật liệu xác minh credential và cần được xử lý cẩn thận.
+Instead of re-transmitting the old secret's plaintext, admins can use `!<SHA256_HEX>` to remove the known hash per approved workflows. Never paste hashes into unprotected tickets: they are credential verification material requiring careful handling.
 
-Sau bước này, connection **mới** dùng `OLD_SECRET` phải bị từ chối. Tuy nhiên **connection cũ đã xác thực trước đó có thể tiếp tục hoạt động**; nếu rủi ro an ninh cao, cần kế hoạch ngắt/restart các connection chưa đáng tin.
+After this step, **new** connections using `OLD_SECRET` are rejected. However, **previously authenticated connections may stay active**; if security risk is high, plan to sever/restart untrusted connections.
 
-### 6.8. Bước 6 — Lưu bền và xác minh
+### 6.8. Step 6 — Persist and verify
 
-Đọc:
+Inspect:
 
 ```redis
 ACL GETUSER app_orders
 ACL LOG 10
 ```
 
-Kiểm tra hash list/password count và user permissions, **không trích xuất toàn bộ hash list ra log công khai**. Thực hiện cơ chế save ACL phù hợp (`ACL SAVE` với external `aclfile`, hoặc quản lý lại cấu hình theo nguồn triển khai).
+Check hash list/password count and user permissions, **never dumping full hash lists into public logs**. Run the appropriate ACL save mechanism (`ACL SAVE` for external `aclfile`, or re-sync config management per deployment source).
 
-Test trên **mọi Redis node** và sau các trường hợp failover/restart. Cuối cùng đóng incident/change record với timestamp, scope, kết quả kiểm thử, mật khẩu cũ đã được thu hồi và thời điểm hết hiệu lực.
+Test across **all Redis nodes** and across failover/restart cases. Finally close the incident/change record with timestamp, scope, test results, old password revocation, and expiration time.
 
-### 6.9. Có cần kill connections ngay sau bước 5?
+### 6.9. Should connections be killed immediately after Step 5?
 
-Nếu mục tiêu chỉ là **rotation định kỳ** và các client đáng tin đã được chuyển, có thể quản lý vòng đời connection cũ theo rollout/pool restart. Nếu mục tiêu là **response to compromise**, connection đã xác thực bằng secret cũ có thể là attacker session; việc chỉ xóa password chưa đủ. Trong trường hợp đó cân nhắc ngắt connections theo user, IP, client name hoặc process, nhưng hiểu **`CLIENT KILL USER app_orders` sẽ ngắt cả client mới đang dùng cùng username**. Cần phối hợp rollback và business SLA.
+If the goal is **routine rotation** and trusted clients have switched, old connections can cycle out naturally via rollout/pool restarts. If the goal is **response to compromise**, connections authenticated with the old secret may belong to an attacker; removing the password alone is insufficient. In that case, consider killing connections by user, IP, client name, or process, noting **`CLIENT KILL USER app_orders` also disconnects new clients using the same username**. Coordinate rollback and business SLAs.
 
-## 7. Luân chuyển bằng versioned users: thay cả username
+## 7. Rotating with versioned users: changing the username as well
 
-Khi cần **thu hồi toàn bộ connections của user cũ** mà ít ảnh hưởng user mới, một chiến lược tốt là tạo account version mới:
+When you need to **revoke all connections of the old user** with minimal disruption to the new user, a solid strategy is creating a new versioned account:
 
 ```text
 app_orders_v17  -> OLD_SECRET
 app_orders_v18  -> NEW_SECRET
 ```
 
-### 7.1. Tạo user mới với cùng quyền đã được duyệt
+### 7.1. Create the new user with matching approved permissions
 
 ```redis
 ACL SETUSER app_orders_v18 reset on >NEW_SECRET ~orders:* resetchannels -@all +get +set +del +expire
 ```
 
-Không dùng `+@all` chỉ để tránh việc đối chiếu quyền. Cần so sánh ACL cũ và policy mới bằng danh sách command/namespace được duyệt, kiểm thử đọc/ghi key thật trong **môi trường test**, rồi deploy v18.
+Never grant `+@all` just to skip permission matching. Compare old ACLs and new policies against the approved command/namespace list, test real reads/writes in a **test environment**, then deploy `v18`.
 
-### 7.2. Chuyển dần
+### 7.2. Gradual transition
 
-1. Cấp v18 trên toàn topology.
-2. Verify login mới qua TLS, key restrictions và client reconnect.
-3. Triển khai Java v18 theo canary/rolling update.
-4. Theo dõi v17 consumers và xác minh không còn client cần v17.
-5. Thu hồi user v17.
+1. Provision `v18` across the full topology.
+2. Verify fresh logins over TLS, key restrictions, and client reconnects.
+3. Roll out Java `v18` via canary/rolling updates.
+4. Monitor `v17` consumers and confirm zero clients still need `v17`.
+5. Revoke `v17`.
 
-Trong Redis OSS:
+In Redis OSS:
 
 ```redis
 ACL SETUSER app_orders_v17 off
 ```
 
-sẽ chặn AUTH mới nhưng **không tự ngắt tất cả connections cũ**. Khi đủ điều kiện và có quyền:
+blocks new `AUTH` logins yet **does not automatically close all old connections**. When ready and authorized:
 
 ```redis
 ACL DELUSER app_orders_v17
 ```
 
-Theo hành vi Redis, xóa user khiến connections đang xác thực với user đó bị ngắt. Đây là thay đổi gây tác động, nên thực hiện sau khi đã xác minh v18 hoàn chỉnh.
+Per Redis behavior, deleting a user disconnects connections authenticated as that user. This is an impactful action, so perform it only after `v18` is fully verified.
 
-### 7.3. So sánh hai chiến lược
+### 7.3. Comparing the two strategies
 
-| Tiêu chí | Một user, hai password overlap | Versioned users |
+| Criterion | One user, two overlapping passwords | Versioned users |
 | --- | --- | --- |
-| Username client phải đổi | Không | Có |
-| Rollout nhiều phiên bản app | Dễ | Dễ nếu client config linh hoạt |
-| Phân biệt connection v17/v18 qua ACL user | Khó | Rõ ràng |
-| Thu hồi connection của bản cũ | Có thể tác động cả user mới | Có thể ngắt riêng user cũ |
-| Đổi quyền cùng lúc | Không nên | Có thể tạo quyền mới đã review |
-| Tương thích managed Redis | Phụ thuộc hỗ trợ nhiều password | Phụ thuộc API tạo/xóa users |
-| Rủi ro | Còn session cũ với cùng username | Config/user sprawl nếu quên dọn |
+| Client username must change | No | Yes |
+| Multi-version app rollout | Easy | Easy if client config is flexible |
+| Distinguish v17/v18 connections via ACL user | Hard | Clear |
+| Revoke old version's connections | May impact new users too | Can sever old user independently |
+| Update permissions simultaneously | Not recommended | Can build newly reviewed permissions |
+| Managed Redis compatibility | Depends on multi-password support | Depends on user creation/deletion API |
+| Risk | Old sessions remain under same username | Config/user sprawl if cleanup forgotten |
 
-**Quyết định:** nếu mục tiêu rotation định kỳ, ít thay đổi app, multiple-password mode có thể phù hợp. Nếu cần phân tách audit và thu hồi mạnh, versioned user thường dễ kiểm soát hơn. Cả hai vẫn đòi hỏi **server-side provision trước khi client-side switch**.
+**Decision:** for routine rotation with minimal app changes, multi-password mode works well. When strong audit separation and decisive connection revocation are needed, versioned users are easier to control. Both require **server-side provisioning before client-side switching**.
 
-## 8. ACL persistence và nhất quán sau restart
+## 8. ACL persistence and consistency across restarts
 
-Một lỗi khó phát hiện là Redis nhận `ACL SETUSER` thành công, nhưng sau restart cấu hình quay lại trạng thái cũ. Vì ACL user có thể được khai báo trong file cấu hình hoặc trong **external ACL file**, cần xác định đâu là **source of truth**.
+A subtle bug occurs when Redis accepts `ACL SETUSER`, yet reverts to the old state upon restart. Because ACL users can live in the config file or an **external ACL file**, identify the **source of truth**.
 
 ### 8.1. External ACL file
 
-Ví dụ:
+Example:
 
 ```conf
 aclfile /secure/redis/users.acl
 ```
 
-Trong mode có `aclfile`, sau khi cập nhật bằng `ACL SETUSER` và kiểm chứng, dùng quy trình `ACL SAVE` để lưu quyền hiện hành xuống ACL file khi được phép. `ACL LOAD` tải nội dung file, nhưng cần hiểu **nó có thể thay thế trạng thái ACL đang chạy**; không dùng để thử tùy tiện trên production.
+In `aclfile` mode, after updating via `ACL SETUSER` and verifying, run `ACL SAVE` to persist current rules to the ACL file when authorized. `ACL LOAD` reloads the file's contents, **potentially overwriting live ACL state**; never run it casually on production.
 
 ```redis
 ACL SAVE
 ```
 
-Không cho ứng dụng bình thường có quyền `ACL SAVE` hoặc `ACL LOAD`. File chứa user definitions và password hashes cần quyền đọc/ghi theo least privilege và backup hợp lệ.
+Never grant normal applications `ACL SAVE` or `ACL LOAD`. Files storing user definitions and password hashes need least-privilege read/write permissions and proper backups.
 
-### 8.2. User rules inline trong redis.conf
+### 8.2. Inline user rules in redis.conf
 
-Một số deployment dùng `user` directives trong `redis.conf` hoặc công cụ quản lý cấu hình. Cơ chế lưu bền phụ thuộc startup config và chính sách `CONFIG REWRITE` của bản Redis. **Không coi `ACL SAVE` là phương án chung khi không có aclfile**, và không sửa file cấu hình bằng cách không kiểm soát rồi ghi đè runtime changes.
+Some deployments store `user` directives in `redis.conf` or configuration management tools. Persistence depends on startup config and your Redis version's `CONFIG REWRITE` policy. **Do not treat `ACL SAVE` as universal when no `aclfile` exists**, and avoid uncontrolled manual config edits that overwrite runtime changes.
 
-Nếu hệ thống dùng IaC/GitOps, sau rotation:
+If using IaC/GitOps, after rotation:
 
-- Cập nhật nguồn config hoặc secret reference được quản lý, **không commit plaintext**.
-- Kiểm tra restart một replica/canary node có giữ user đúng.
-- Sau failover kiểm tra client vẫn đăng nhập được vào primary mới.
-- Giữ audit trail giữa version secret manager và trạng thái ACL đang chạy.
+- Update managed config or secret references—**never commit plaintext**.
+- Restart a replica/canary node to verify users persist.
+- After failover, confirm clients still authenticate to the new primary.
+- Keep an audit trail linking secret manager versions to running ACL state.
 
-### 8.3. Không mặc định ACL được nhân bản qua Redis replication
+### 8.3. Never assume ACLs replicate via Redis replication
 
-Replication truyền dữ liệu/commands cần thiết cho dataset, **không phải cơ chế triển khai user/secret đồng nhất toàn bộ Redis topology**. Hãy provision ACL trên từng node theo công cụ quản lý, và kiểm tra từng candidate primary.
+Replication streams dataset data/commands, **not a mechanism to deploy uniform users/secrets across the entire Redis topology**. Provision ACLs per node via management tooling and verify each candidate primary.
 
-Một vòng rotation chỉ đổi ACL trên P nhưng quên R có thể trông khỏe cho tới lúc R được promote và ứng dụng đột nhiên nhận `WRONGPASS` hoặc `NOPERM`.
+A rotation changing ACLs on P while forgetting R can appear healthy until R is promoted and apps suddenly fail with `WRONGPASS` or `NOPERM`.
 
-## 9. TLS: chứng thư máy chủ, private key và CA trust
+## 9. TLS: server certificates, private keys, and CA trust
 
-Redis hỗ trợ TLS từ Redis 6 khi bản build hỗ trợ. TLS giúp mã hóa và xác thực các kết nối Redis client/data, replication, Cluster bus và Sentinel tùy cấu hình.
+Redis supports TLS since Redis 6 when compiled with TLS support. TLS encrypts and authenticates Redis client/data connections, replication, Cluster bus, and Sentinel per configuration.
 
-### 9.1. Cấu hình TLS server
+### 9.1. TLS server configuration
 
-Một Redis data node test có thể được cấu hình:
+A test Redis data node can be configured as:
 
 ```conf
 port 0
@@ -476,116 +476,116 @@ tls-ca-cert-file /secure/redis/tls/trusted-ca-bundle.crt
 tls-auth-clients yes
 ```
 
-| Chỉ thị | Ý nghĩa |
+| Directive | Meaning |
 | --- | --- |
-| `port 0` | Tắt listener plaintext |
-| `tls-port 6379` | Mở listener TLS trên cổng được chọn |
-| `tls-cert-file` | Certificate của server |
-| `tls-key-file` | Private key tương ứng certificate |
-| `tls-ca-cert-file` | CA bundle dùng xác minh peer |
-| `tls-auth-clients yes` | Yêu cầu xác thực chứng chỉ client (mTLS) |
+| `port 0` | Disables plaintext listener |
+| `tls-port 6379` | Opens TLS listener on chosen port |
+| `tls-cert-file` | Server's certificate |
+| `tls-key-file` | Private key matching certificate |
+| `tls-ca-cert-file` | CA bundle for verifying peers |
+| `tls-auth-clients yes` | Requires client certificate authentication (mTLS) |
 
-Khi cấu hình `port 6379` **và** `tls-port 6380` cùng hoạt động, Redis vẫn có listener **plaintext** trên 6379. Việc “TLS đã bật” không có nghĩa tất cả traffic đều đi qua TLS. Nếu mục tiêu là TLS-only, phải kiểm tra listener, firewall và route thực tế.
+When both `port 6379` **and** `tls-port 6380` are active, Redis still exposes a **plaintext** listener on 6379. "TLS is enabled" does not mean all traffic uses TLS. If TLS-only is the goal, verify actual listeners, firewalls, and routes.
 
-### 9.2. CA không phải server certificate
+### 9.2. CA is not a server certificate
 
-Một hệ PKI gồm:
+A PKI comprises:
 
 ```text
-CA certificate + CA private key  -> ký leaf certificates
-Redis server certificate + private key -> Redis chứng minh danh tính
-Java client certificate + private key -> Java chứng minh danh tính khi mTLS
-CA trust bundle -> Java/Redis xác minh peer
+CA certificate + CA private key  -> signs leaf certificates
+Redis server certificate + private key -> Redis proves identity
+Java client certificate + private key -> Java proves identity under mTLS
+CA trust bundle -> Java/Redis verifies peers
 ```
 
-**CA private key tuyệt đối không cần nằm trên Redis server hoặc Java pod** để xử lý yêu cầu bình thường. Nó phải được giữ trong hệ thống PKI/HSM được bảo vệ, với quyền ký được kiểm soát và kiểm toán.
+**The CA private key must never sit on Redis servers or Java pods** for normal request handling. Keep it inside a protected PKI/HSM with tightly controlled, audited signing rights.
 
 ### 9.3. SAN/hostname verification
 
-Giả sử Java kết nối `redis-primary.internal`. Certificate của Redis phải có SAN thích hợp, ví dụ:
+Suppose Java connects to `redis-primary.internal`. Redis's certificate must carry an appropriate SAN, e.g.:
 
 ```text
 subjectAltName = DNS:redis-primary.internal
 ```
 
-Nếu Sentinel sau failover trả `10.20.0.12` nhưng certificate của promoted replica chỉ có `DNS:redis-replica-2.internal`, client kiểm tra identity đúng sẽ từ chối handshake khi dùng IP không có IP SAN tương ứng.
+If Sentinel returns `10.20.0.12` after failover while the promoted replica's certificate lists only `DNS:redis-replica-2.internal`, a client properly validating identity rejects the handshake when connecting by IP without a matching IP SAN.
 
-Giải pháp:
+Solutions:
 
-- Cấp certificate có SAN phù hợp cho các tên/địa chỉ thực được client sử dụng.
-- Thiết kế Redis/Sentinel announce hostname và DNS ổn định khi client hỗ trợ.
-- Kiểm thử **primary mới sau failover**.
+- Issue certificates with SANs matching actual names/addresses clients use.
+- Configure Redis/Sentinel to announce stable hostnames and DNS where supported by clients.
+- Test the **new primary after failover**.
 
-Không “sửa” bằng cách tắt kiểm tra hostname hoặc dùng trust-all certificate verifier trên production.
+Never "fix" this by disabling hostname checks or installing trust-all certificate verifiers in production.
 
-### 9.4. mTLS và Redis ACL là hai tầng riêng
+### 9.4. mTLS and Redis ACL are two separate layers
 
-Khi `tls-auth-clients yes`, Redis mặc định yêu cầu certificate client được CA tin cậy xác thực. Sau TLS handshake, ứng dụng **vẫn phải AUTH Redis** theo chính sách ACL.
+With `tls-auth-clients yes`, Redis defaults to requiring a client certificate verified by a trusted CA. After the TLS handshake, the application **must still `AUTH` to Redis** per ACL policy.
 
-| TLS | Redis ACL | Kết quả |
+| TLS | Redis ACL | Outcome |
 | --- | --- | --- |
-| Không xác minh được certificate | Chưa tới ACL | TLS handshake lỗi |
-| TLS thành công | Sai username/password | `WRONGPASS` hoặc `NOAUTH` |
-| TLS thành công | Auth đúng nhưng thiếu quyền `GET`/key | `NOPERM` |
-| TLS thành công | User và lệnh/key được cấp | Thao tác được xử lý theo điều kiện server |
+| Certificate verification fails | Never reaches ACL | TLS handshake error |
+| TLS succeeds | Wrong username/password | `WRONGPASS` or `NOAUTH` |
+| TLS succeeds | Auth valid yet lacks `GET`/key right | `NOPERM` |
+| TLS succeeds | User and command/key granted | Operation processed per server state |
 
-`tls-auth-clients no` bỏ yêu cầu client certificate, **không vô hiệu hóa ACL**. Chỉ dùng khi tổ chức chấp nhận một kịch bản TLS server-auth-only và vẫn có cơ chế authentication/network policy phù hợp.
+`tls-auth-clients no` removes the client certificate requirement; **it does not disable ACL**. Use it only when your organization accepts server-auth-only TLS backed by appropriate authentication/network policies.
 
-## 10. Quy trình cấp và lưu giữ chứng thư an toàn
+## 10. Secure certificate issuance and storage workflow
 
-Certificate rotation có thể fail vì lỗi PKI nhiều hơn lỗi Redis. Một certificate đúng phải có:
+Certificate rotations fail more often due to PKI mistakes than Redis bugs. A valid certificate requires:
 
-- **SAN** phù hợp hostname/IP dùng thực tế.
-- **Thời hạn hiệu lực**: không hết hạn, không bắt đầu trong tương lai do lệch đồng hồ.
-- **Chữ ký và chuỗi intermediate CA** hợp lệ.
-- **Key Usage / Extended Key Usage (EKU)** phù hợp server/client TLS.
-- **Private key** khớp certificate và có thuật toán/kích cỡ khóa phù hợp chuẩn tổ chức.
-- **Trust bundle** trên peer chứa CA phù hợp.
-- Quy trình tự động cấp lại và cảnh báo trước expiry.
+- **SAN** matching the actual DNS/IP used.
+- **Validity window**: neither expired nor starting in the future due to clock skew.
+- Valid **signature and intermediate CA chain**.
+- **Key Usage / Extended Key Usage (EKU)** matching server/client TLS roles.
+- **Private key** matching the certificate with org-approved algorithm/key size.
+- **Trust bundle** on peers containing the matching CA.
+- Automated re-issuance and pre-expiry alerting.
 
-### 10.1. Đề xuất cấu trúc file
+### 10.1. Recommended file layout
 
 ```text
 /secure/redis/tls/
-  server.crt            # public cert + chain cần thiết
-  server.key            # private key - chỉ Redis service account đọc
+  server.crt            # public cert + required chain
+  server.key            # private key - readable only by Redis service account
   trusted-ca-bundle.crt # public CA certificates
 ```
 
-File `server.key` nên được quản lý bằng secret volume/mount với quyền tối thiểu, chẳng hạn Unix permission `0600` cho user chạy Redis khi phù hợp. File config chứa credential như `redis.conf`/`sentinel.conf` hoặc `users.acl` cũng không được world-readable.
+`server.key` should be delivered via secret volume/mount with minimal permissions, such as Unix mode `0600` owned by the Redis user where applicable. Config files holding credentials like `redis.conf`/`sentinel.conf` or `users.acl` must never be world-readable either.
 
-**Không đưa private key vào image Docker, Git repository, artifact CI, backup không mã hóa hoặc support bundle**. Khi volume dùng Kubernetes Secret, phải bảo vệ quyền RBAC, encryption at rest, namespace isolation và quyền mount; base64 encoding tự nó không bảo vệ nội dung.
+**Never place private keys in Docker images, Git repos, CI artifacts, unencrypted backups, or support bundles.** When mounting Kubernetes Secrets, protect RBAC, encryption at rest, namespace isolation, and mount permissions; base64 encoding alone provides zero secrecy.
 
-### 10.2. Không tự tạo CA tự ký cho production chỉ vì tiện
+### 10.2. Never self-sign production CAs just for convenience
 
-Trong lab, một CA tự ký có thể giúp học TLS. Với production, phải có:
+In a lab, a self-signed CA helps teach TLS. Production requires:
 
-- PKI được quản lý bởi tổ chức/provider.
-- Quy trình duyệt phát hành/thu hồi certificate.
-- CA trust distribution và log audit.
-- Sự phân tách quyền cấp cert và quyền truy cập workload.
-- Kế hoạch cứu hộ khi CA bị compromise.
+- Organization- or provider-managed PKI.
+- Approved cert issuance/revocation processes.
+- CA trust distribution and audit logs.
+- Separation between cert-issuing rights and workload access rights.
+- Recovery plan if a CA is compromised.
 
-Không dùng một certificate và private key chung cho **tất cả** Redis nodes/Java services nếu điều đó vi phạm nguyên tắc danh tính riêng; sự cố lộ key của một node không nên bắt mọi node chịu cùng rủi ro.
+Never share one cert and private key across **all** Redis nodes/Java services if that violates distinct-identity principles; one node's key compromise should not force equal exposure on all others.
 
-### 10.3. Certificate của server và certificate của client
+### 10.3. Server certificates vs. client certificates
 
-Trong mTLS:
+In mTLS:
 
-- Redis server cần certificate để client xác thực danh tính server.
-- Java/replica/Sentinel có thể cần certificate client được server tin tưởng.
-- Tên DNS/SAN được kiểm tra ở vai trò **server** theo endpoint được truy cập.
-- Việc dùng cùng keypair cho cả server và client tùy chính sách EKU/PKI; không tự mặc định mọi certificate có thể dùng hai chiều.
+- Redis servers need certificates so clients verify server identity.
+- Java/replicas/Sentinels may need client certificates trusted by servers.
+- DNS/SAN is verified in the **server** role against the dialed endpoint.
+- Reusing one keypair for both server and client depends on EKU/PKI policies; never assume any cert works bidirectionally.
 
-Ví dụ Redis replica kết nối primary qua TLS cần `tls-replication yes` và bộ certificate/CA phù hợp khi primary yêu cầu mTLS. Nếu chỉ cấp cert cho primary mà quên replica, việc rotate TLS có thể làm replication ngừng.
+For example, a Redis replica connecting to a primary over TLS needs `tls-replication yes` and matching cert/CA if the primary enforces mTLS. Rotating certs on the primary while forgetting the replica can break replication.
 
-## 11. TLS cho replication, Sentinel và Redis Cluster
+## 11. TLS for replication, Sentinel, and Redis Cluster
 
-Ứng dụng không phải peer duy nhất. TLS phải được cấu hình theo từng đường truyền.
+Applications are not the only peers. Configure TLS across every transport path.
 
 ### 11.1. Replication
 
-Trong cấu hình replica:
+In replica configuration:
 
 ```conf
 replicaof redis-primary.internal 6379
@@ -594,21 +594,21 @@ masterauth <REPLICA_SECRET>
 tls-replication yes
 ```
 
-`tls-replication yes` giúp replica dùng TLS cho outbound replication connection; vẫn cần certificate/trust phù hợp nếu Redis data node có mTLS. `masteruser`/`masterauth` là **Redis ACL credential của replication**, không phải TLS private key.
+`tls-replication yes` makes the replica use TLS for outbound replication links; matching certs/trust are still needed if the primary uses mTLS. `masteruser`/`masterauth` are **replication Redis ACL credentials**, not TLS private keys.
 
 ### 11.2. Redis Cluster
 
-Với Redis Cluster dùng TLS, cấu hình cần xét:
+For TLS-enabled Redis Cluster, configure:
 
 ```conf
 tls-cluster yes
 ```
 
-`tls-cluster yes` áp TLS cho Cluster bus và các kết nối cross-node phù hợp. Ngoài data port, Cluster còn có **bus port**, địa chỉ announce và routing cần kiểm tra. Một Cluster có Java → Redis TLS nhưng bus inter-node plaintext hoặc không kết nối được do sai CA/cert sẽ không đáp ứng mục tiêu bảo vệ đồng bộ.
+`tls-cluster yes` applies TLS to the Cluster bus and corresponding cross-node connections. Beyond the data port, Cluster uses a **bus port**, announce addresses, and routing that must be verified. A Cluster with Java → Redis TLS yet a plaintext or broken inter-node bus fails uniform protection goals.
 
 ### 11.3. Sentinel
 
-Sentinel thừa hưởng nhiều tham số TLS/network của Redis. Trong TLS deployment, cấu hình cần bao gồm:
+Sentinel inherits many Redis TLS/network parameters. In TLS deployments, configuration typically includes:
 
 ```conf
 port 0
@@ -620,93 +620,93 @@ tls-auth-clients yes
 tls-replication yes
 ```
 
-Trong tài liệu Redis, `tls-replication` còn quyết định Sentinel sử dụng TLS khi kết nối tới Redis monitored nodes và khi giao tiếp với Sentinel peers. Cần kiểm tra khả năng phiên bản, tên host được công bố và TLS identity của cả ba nhóm endpoint.
+Per Redis docs, `tls-replication` also determines whether Sentinel uses TLS when connecting to monitored Redis nodes and peer Sentinels. Verify version capabilities, announced hostnames, and TLS identities across all three endpoint groups.
 
-### 11.4. Ma trận phải PASS trước khi thay cert
+### 11.4. Matrix that must PASS before swapping certs
 
-| Kết nối | Username/secret | TLS identity phải khớp |
+| Connection | Username/secret | TLS identity that must match |
 | --- | --- | --- |
-| Java → Redis primary | App data ACL user | Primary hiện tại, và node có thể promote |
-| Java → Sentinel | Sentinel discovery user | Từng Sentinel endpoint client có thể hỏi |
-| Sentinel → Redis | Monitor ACL user | Redis primary + replica |
-| Sentinel ↔ Sentinel | Mesh ACL user | Mọi Sentinel peer |
-| Replica → Primary | Replication ACL user | Primary hiện tại và sau failover |
-| Cluster node ↔ Cluster node | Cluster bus/network trust | Mọi node giao tiếp trong cluster |
+| Java → Redis primary | App data ACL user | Current primary, and promotable nodes |
+| Java → Sentinel | Sentinel discovery user | Every Sentinel endpoint the client may query |
+| Sentinel → Redis | Monitor ACL user | Redis primary + replicas |
+| Sentinel ↔ Sentinel | Mesh ACL user | All Sentinel peers |
+| Replica → Primary | Replication ACL user | Current primary and post-failover |
+| Cluster node ↔ Cluster node | Cluster bus/network trust | All communicating nodes in cluster |
 
-Đổi cert của một node không thể được xem là xong chỉ vì `redis-cli PING` từ máy vận hành thành công; cần kiểm thử **mọi luồng đúng vai trò**.
+Rotating a node's cert is never complete just because `redis-cli PING` works from an admin laptop; test **all role-specific flows**.
 
-## 12. Luân chuyển chứng thư cùng CA: thay leaf certificate
+## 12. Rotating certificates under the same CA: replacing leaf certificates
 
-Trường hợp đơn giản nhất: CA không đổi, chỉ gia hạn leaf certificate/private key của một Redis/Sentinel endpoint.
+Simplest case: the CA stays the same, only renewing a Redis/Sentinel endpoint's leaf certificate/private key.
 
-### 12.1. Chuẩn bị
+### 12.1. Preparation
 
-1. Sinh **private key mới** trong hệ thống PKI được phép; không gửi private key qua email.
-2. Cấp certificate mới có SAN phù hợp tên DNS/IP hiện tại, thời hạn và EKU.
-3. Phân phối certificate, chain và key mới tới secret volume/file protected.
-4. Kiểm tra Redis server/client có thể sử dụng thuật toán/key/certificate đó.
-5. Ghi lại ngày expiry certificate cũ/mới và rollback plan.
+1. Generate a **new private key** inside an authorized PKI system; never email private keys.
+2. Issue a new cert with matching current DNS/IP SANs, validity, and EKU.
+3. Distribute cert, chain, and new key to protected secret volumes/files.
+4. Verify the Redis server/client supports that algorithm/key/cert.
+5. Record old/new expiry dates and the rollback plan.
 
-### 12.2. Triển khai theo pha
+### 12.2. Phased rollout
 
 ```mermaid
 flowchart LR
     A["Issue new leaf cert"] --> B["Install new file/cert version"]
-    B --> C["Reload / rolling restart theo phiên bản"]
+    B --> C["Reload / rolling restart per version"]
     C --> D["Test new TLS connections"]
     D --> E["Test app and replication"]
     E --> F["Canary failover / validate peer roles"]
     F --> G["Revoke old leaf when safe"]
 ```
 
-Hành vi **reload certificate tại runtime** phụ thuộc Redis version, cơ chế vận hành và configuration provider. Có deployment cần rolling restart; một số tùy chọn TLS có thể cập nhật bằng cách quản trị được hỗ trợ. **Không mặc định ghi đè file certificate sẽ khiến mọi connection đang sống tự đổi cert ngay**. Luôn đọc hướng dẫn phiên bản/server manager và đo bằng **new TLS handshake** sau thay đổi.
+**Runtime certificate reload** behavior depends on Redis version, operational setup, and config provider. Some deployments need rolling restarts; some TLS settings update via supported admin methods. **Never assume overwriting a cert file immediately updates live connections.** Check your version/manager docs and measure with a **new TLS handshake** post-change.
 
-### 12.3. Chú ý connection reuse
+### 12.3. Beware connection reuse
 
-TLS đã bắt tay thành công trên một connection cũ không chứng minh leaf certificate mới đang được server trình bày. Để kiểm tra rotation:
+A TLS handshake that succeeded on an old connection does not prove the server presents the new leaf cert. To verify rotation:
 
-- Mở connection **mới** tới endpoint thực.
-- Bật hostname verification và CA trust.
-- Xác nhận certificate mới có serial/fingerprint và expiry mong đợi.
-- Thử Redis AUTH/ACL với user đúng.
-- Thử traffic và failover path tương ứng.
+- Open a **new** connection to the actual endpoint.
+- Enable hostname verification and CA trust.
+- Confirm the new cert's serial/fingerprint and expected expiry.
+- Test Redis `AUTH`/ACL with the proper user.
+- Test traffic and failover paths.
 
-Không cần log private key hoặc plaintext password để chứng minh rotation thành công.
+Never log private keys or plaintext passwords to prove rotation worked.
 
-## 13. Luân chuyển CA: khó hơn thay leaf certificate
+## 13. Rotating a CA: harder than replacing leaf certificates
 
-**CA rotation** ảnh hưởng cả **bên cấp certificate** lẫn **bên tin certificate**. Nếu thay CA trên server trước khi Java/replicas/Sentinels tin CA mới, các connection mới có thể đồng loạt handshake failure.
+**CA rotation** impacts both **certificate issuers** and **certificate verifiers**. Changing the server's CA before Java/replicas/Sentinels trust the new CA causes new connections to fail handshakes en masse.
 
-### 13.1. Quy trình hai CA chồng lấn
+### 13.1. Dual-CA overlap workflow
 
 ```text
-T0: Peers trust CA_OLD; leaf certs được ký bởi CA_OLD.
-T1: Phân phối trust bundle {CA_OLD, CA_NEW} tới mọi peer.
-T2: Xác minh các peer vẫn kết nối bình thường với cert cũ.
-T3: Cấp leaf cert mới ký bởi CA_NEW.
-T4: Rotate leaf cert từng node, mở connection mới kiểm tra.
-T5: Sau khi không còn endpoint dùng CA_OLD,
-    rút CA_OLD khỏi trust bundles theo kế hoạch.
-T6: Kiểm tra lại sau restart/failover và kết thúc overlap.
+T0: Peers trust CA_OLD; leaf certs are signed by CA_OLD.
+T1: Distribute trust bundle {CA_OLD, CA_NEW} to all peers.
+T2: Verify peers still connect cleanly with old certs.
+T3: Issue new leaf certs signed by CA_NEW.
+T4: Rotate leaf certs node by node, verifying with new connections.
+T5: Once no endpoints use CA_OLD,
+    remove CA_OLD from trust bundles per plan.
+T6: Re-test after restart/failover and conclude overlap.
 ```
 
-### 13.2. Tại sao phải trust CA mới trước?
+### 13.2. Why trust the new CA first?
 
-CA trust là danh sách các nguồn mà client công nhận. Nếu server chuyển sang certificate ký bởi CA mới nhưng client vẫn chỉ tin CA cũ, TLS handshake từ client tới server sẽ thất bại **trước khi Redis nhận `AUTH`**. Chẩn đoán lúc đó cần nhìn TLS, không tăng quyền Redis ACL.
+CA trust defines which issuers a client recognizes. If the server switches to a cert signed by the new CA while clients trust only the old CA, client TLS handshakes to the server fail **before Redis ever receives `AUTH`**. Diagnose TLS then, rather than broadening Redis ACLs.
 
-### 13.3. CA compromise là trường hợp khác rotation định kỳ
+### 13.3. CA compromise differs from scheduled rotation
 
-Nếu **CA private key bị xâm phạm**, tiếp tục tin CA cũ có thể là rủi ro nghiêm trọng. Quy trình emergency rollover có thể cần rút trust sớm hơn, cấp lại cert hàng loạt và chấp nhận tác động SLA có kiểm soát.
+If a **CA private key is compromised**, continuing to trust the old CA poses severe risk. Emergency rollover may require revoking trust earlier, bulk-reissuing certs, and accepting a controlled SLA impact.
 
-Không cố đảm bảo zero-downtime bằng cách duy trì trust cho một CA bị compromise vô thời hạn. Quyết định thuộc incident commander/security owner, dựa trên phạm vi xâm nhập và rủi ro.
+Never chase zero downtime by leaving a compromised CA trusted indefinitely. Decisions rest with the incident commander/security owner based on breach scope and risk.
 
-### 13.4. Certificate pinning và rollover
+### 13.4. Certificate pinning and rollovers
 
-Ứng dụng dùng certificate/public-key pinning cứng sẽ khó đổi leaf cert hoặc CA hơn. Nếu tổ chức chọn pinning, phải thiết kế **backup pins, thời gian overlap và cơ chế rotate**. Với nhiều dịch vụ nội bộ, quản lý truststore CA/hostname validation có thể vận hành bền vững hơn việc hardcode fingerprint của một leaf cert trong Java.
+Apps using rigid certificate/public-key pinning face harder leaf or CA swaps. If pinning is chosen, design **backup pins, overlap windows, and rotation hooks**. For many internal services, managing CA truststores/hostname validation is more sustainable than hardcoding a single leaf cert fingerprint in Java.
 
-## 14. Xác minh TLS bằng redis-cli và công cụ PKI
+## 14. Verifying TLS with redis-cli and PKI tools
 
-Trong **môi trường test hoặc production được cấp quyền**, dùng CLI với CA trust và user password được cung cấp tại prompt:
+In an **authorized test or production environment**, use CLI with CA trust and password prompted interactively:
 
 ```bash
 redis-cli --tls \
@@ -717,94 +717,94 @@ redis-cli --tls \
   -h redis-primary.internal -p 6379 PING
 ```
 
-Ví dụ sử dụng mTLS; nếu chính sách server không yêu cầu client certificate, hai flag `--cert` và `--key` có thể không cần. `--askpass` giúp tránh password trong argument hiển thị trực tiếp.
+Example uses mTLS; if server policy does not require client certs, `--cert` and `--key` can be omitted. `--askpass` keeps passwords out of visible arguments.
 
-Để kiểm tra SAN, expiry và chain certificate được cấp phát, nhóm PKI có thể sử dụng `openssl x509`/`openssl verify` theo quy trình riêng. Không cần in private key. Để kiểm tra server thực sự trình bày certificate mới, phải thực hiện handshake tới endpoint DNS/port thực, không chỉ đọc file mới đặt trên disk.
+To check SAN, expiry, and chain of issued certs, PKI teams can run `openssl x509`/`openssl verify` separately without printing private keys. To verify the server actually serves the new cert, perform a handshake against the real DNS/port endpoint—not just reading the file on disk.
 
-### 14.1. Sự khác biệt quan trọng khi gặp lỗi
+### 14.1. Key distinctions when errors occur
 
-| Dấu hiệu | Lỗi ở lớp nào? | Hướng kiểm tra |
+| Symptom | Which layer failed? | What to check |
 | --- | --- | --- |
 | `certificate verify failed` | TLS CA/chain | Trust bundle, chain, expiry |
 | `hostname mismatch` | TLS identity | SAN, DNS, Sentinel announce, IP |
 | `handshake failure` | TLS version/cipher/mTLS | Client cert/key, EKU, server TLS settings |
-| `NOAUTH` | Redis application auth | Có gửi username/password chưa |
-| `WRONGPASS` | ACL auth | Sai secret/user hoặc user off |
-| `NOPERM` | ACL authorization | Key/command/channel permission |
-| `READONLY` sau promote | Routing/role | Sentinel/Cluster discovery, endpoint mới |
-| `NOREPLICAS` | Replication health gate | Minimum replicas/ACK lag, không phải password đơn thuần |
+| `NOAUTH` | Redis application auth | Whether username/password were sent |
+| `WRONGPASS` | ACL auth | Wrong secret/user or user off |
+| `NOPERM` | ACL authorization | Key/command/channel permissions |
+| `READONLY` post-promotion | Routing/role | Sentinel/Cluster discovery, new endpoint |
+| `NOREPLICAS` | Replication health gate | Minimum replicas/ACK lag, not just a password issue |
 
-Một lỗi TLS **không nên được sửa bằng cách tắt ACL**, và một lỗi `NOPERM` **không nên được sửa bằng cách bỏ TLS verification**.
+A TLS error **should never be fixed by disabling ACL**, and a `NOPERM` error **should never be fixed by skipping TLS verification**.
 
-## 15. Rotation replication credential: primary và replica đổi vai trò
+## 15. Rotating replication credentials: primaries and replicas swap roles
 
-Một replica kết nối primary bằng:
+A replica connects to its primary with:
 
 ```conf
 masteruser redis_replica
 masterauth <REPLICA_SECRET>
 ```
 
-Redis primary cần có ACL user tương ứng (ví dụ quyền `+psync +replconf +ping` tùy tính năng, cấu hình và Redis version). **Đừng dùng app data password làm replication password**, vì replica là một danh tính hệ thống riêng.
+The Redis primary needs a matching ACL user (e.g., `+psync +replconf +ping` depending on features, config, and Redis version). **Never use an app data password as the replication password**, as replicas represent a dedicated system identity.
 
-### 15.1. Vấn đề của cấu hình nhiều node
+### 15.1. Multi-node configuration challenge
 
 ```text
-Primary P (hiện tại)
-  ├── Replica R1 (có thể được promote)
-  └── Replica R2 (có thể được promote)
+Primary P (current)
+  ├── Replica R1 (eligible for promotion)
+  └── Replica R2 (eligible for promotion)
 ```
 
-Nếu chỉ thay password trên P:
+If you change the password only on P:
 
-- R1/R2 vẫn dùng `masterauth` cũ khi reconnect.
-- Sau restart/network failure, replication link có thể bị `WRONGPASS`.
-- Nếu R1 được promote, các replica khác có thể không xác thực được với R1 nếu ACL user/secret khác nhau.
+- R1/R2 still use old `masterauth` on reconnect.
+- After restart/network glitch, replication links fail with `WRONGPASS`.
+- If R1 is promoted, other replicas cannot authenticate to R1 if ACL users/secrets diverge.
 
-Vì vậy phải provision policy trên **tất cả node có thể đóng vai primary**, cả hiện tại và tương lai.
+Provision policies on **all nodes capable of acting as primary**, both current and prospective.
 
-### 15.2. Quy trình xoay an toàn
+### 15.2. Safe rotation workflow
 
-1. Tạo secret mới trong secret manager với scope replication.
-2. Trên mọi Redis data node, **thêm secret mới** vào ACL user replication, giữ secret cũ trong overlap.
-3. Chuyển cấu hình `masterauth` (và `masteruser` nếu dùng versioned user) của các replica theo từng node.
-4. Làm mới kết nối replication theo cơ chế được hỗ trợ và change plan; test **full sync/partial sync**.
-5. Kiểm tra `INFO replication` ở primary và từng replica.
-6. Khi toàn bộ replica/ứng viên primary dùng secret mới, thu hồi secret cũ trên tất cả node.
-7. Test failover trong môi trường staging hoặc canary được phép.
+1. Create a new secret in the secret manager scoped to replication.
+2. On all Redis data nodes, **add the new secret** to the replication ACL user, keeping the old secret during overlap.
+3. Update `masterauth` (and `masteruser` if using versioned users) on replicas node by node.
+4. Refresh replication links per supported method and change plan; test **full sync/partial sync**.
+5. Inspect `INFO replication` on primary and every replica.
+6. Once all replicas/candidate primaries use the new secret, revoke the old secret across all nodes.
+7. Run a failover test in staging or an authorized canary.
 
-**Không cần chủ động phá replication link trên production chỉ để chứng minh password mới**; có thể xác minh trước trên new connection test/staging rồi đổi từng replica theo runbook.
+**Never intentionally break production replication links just to prove a new password works**; verify first on a new test/staging connection, then update replicas one by one per runbook.
 
-### 15.3. Trạng thái cần quan sát
+### 15.3. State to observe
 
 ```redis
 INFO replication
 ROLE
 ```
 
-Trên primary xem replica state, offset, `lag`; trên replica xem `master_link_status`, `master_last_io_seconds_ago`, `master_sync_in_progress`. Một connection đã nối từ trước có thể che dấu secret cũ vẫn đang chạy; hãy test **new authentication** và recovery path, không chỉ metrics tại thời điểm yên tĩnh.
+On the primary, check replica state, offset, and `lag`; on replicas, check `master_link_status`, `master_last_io_seconds_ago`, and `master_sync_in_progress`. An existing connection can mask an old secret still in config; test **fresh authentication** and recovery paths, not just steady-state metrics.
 
-## 16. Rotation Sentinel: ba tài khoản khác nhau
+## 16. Rotating Sentinel: three distinct accounts
 
-Với Redis Sentinel, một thay đổi password có thể đi qua **ba tập credential**:
+With Redis Sentinel, a password change can touch **three credential sets**:
 
-| Credential | Nằm ở đâu? | Dùng để |
+| Credential | Where configured? | Purpose |
 | --- | --- | --- |
-| `sentinel auth-user mymaster ...` + `sentinel auth-pass mymaster ...` | Config Sentinel | Sentinel đăng nhập Redis primary/replicas |
-| `sentinel sentinel-user ...` + `sentinel sentinel-pass ...` | Config Sentinel | Sentinel đăng nhập Sentinel peers |
-| Redis ACL user discovery trên port Sentinel | ACL của Sentinel instance | Java/client hỏi master address |
+| `sentinel auth-user mymaster ...` + `sentinel auth-pass mymaster ...` | Sentinel config | Sentinel logs into Redis primary/replicas |
+| `sentinel sentinel-user ...` + `sentinel sentinel-pass ...` | Sentinel config | Sentinel logs into peer Sentinels |
+| Redis ACL discovery user on Sentinel port | Sentinel instance ACL | Java/clients query master address |
 
-Chúng khác `masteruser`/`masterauth` của replica.
+These differ from replica `masteruser`/`masterauth`.
 
-### 16.1. Sentinel monitor user trên data nodes
+### 16.1. Sentinel monitor user on data nodes
 
-Theo ví dụ quyền tối thiểu từ tài liệu Redis Sentinel, có thể cấp trên **tất cả Redis data nodes được giám sát**:
+Following the least-privilege example in Redis Sentinel docs, grant across **all monitored Redis data nodes**:
 
 ```redis
 ACL SETUSER redis_sentinel_monitor on >MONITOR_SECRET resetchannels &__sentinel__:hello +multi +slaveof +ping +exec +subscribe +config|rewrite +role +publish +info +client|setname +client|kill +script|kill
 ```
 
-Trong `sentinel.conf`:
+In `sentinel.conf`:
 
 ```conf
 sentinel monitor mymaster redis-primary.internal 6379 2
@@ -812,87 +812,87 @@ sentinel auth-user mymaster redis_sentinel_monitor
 sentinel auth-pass mymaster <MONITOR_SECRET>
 ```
 
-`mymaster` là tên master group được Sentinel giám sát. Secret này **không phải mật khẩu cho ứng dụng kết nối port Sentinel 26379**.
+`mymaster` is the monitored master group name. This secret **is not the password for apps connecting to Sentinel port 26379**.
 
-Khi rotation:
+During rotation:
 
-1. Thêm monitor secret mới trên **mọi primary/replica**.
-2. Chuyển `sentinel auth-pass` trên từng Sentinel theo pha.
-3. Theo dõi giám sát P/R, Pub/Sub discovery, thay đổi trạng thái Sentinel.
-4. Test full failover/reconnect hợp lệ.
-5. Thu hồi monitor secret cũ trên tất cả data nodes.
+1. Add the new monitor secret on **all primaries/replicas**.
+2. Update `sentinel auth-pass` on each Sentinel in phases.
+3. Monitor P/R supervision, Pub/Sub discovery, and Sentinel state changes.
+4. Test valid full failover/reconnect.
+5. Revoke the old monitor secret across all data nodes.
 
-Nếu Sentinel S1 dùng secret mới nhưng S2/S3 chưa được chuyển, rút password cũ quá sớm có thể làm những Sentinel còn lại không theo dõi được Redis.
+If Sentinel S1 uses the new secret while S2/S3 have not switched, removing the old password prematurely stops remaining Sentinels from monitoring Redis.
 
-### 16.2. Bảo vệ channel __sentinel__:hello
+### 16.2. Protecting the `__sentinel__:hello` channel
 
-Sentinel sử dụng Redis Pub/Sub channel `__sentinel__:hello` để các Sentinel khám phá nhau. Tài liệu Redis cảnh báo HELLO payload không có xác thực độc lập và được các Sentinel tin cậy. Do đó:
+Sentinels use Redis Pub/Sub channel `__sentinel__:hello` to discover each other. Redis docs warn `HELLO` payloads lack independent authentication and are trusted by Sentinels. Therefore:
 
-- Monitor user chỉ được `&__sentinel__:hello` cho channel này.
-- **Mọi user không phải Sentinel** trên Redis data nodes phải **không có quyền publish/subscribe** channel đó, bao gồm legacy `default`.
-- Không cấp `allchannels`/`&*` cho app user trên node do Sentinel quản lý.
-- Rà soát channel ACL trước/sau rotation và rollout app user mới.
+- The monitor user receives only `&__sentinel__:hello` for this channel.
+- **Every non-Sentinel user** on monitored Redis data nodes must have **no publish/subscribe rights** on this channel, including legacy `default`.
+- Never grant `allchannels`/`&*` to app users on Sentinel-managed nodes.
+- Audit channel ACLs before/after rotation and new app-user rollouts.
 
-Nếu một app có quyền publish channel nội bộ này, chỉ xoay mật khẩu app chưa giải quyết root cause: **ACL channel permission vẫn quá rộng**.
+If an app can publish to this internal channel, rotating the app password alone fails to fix the root cause: **channel ACLs remain too broad**.
 
-### 16.3. Sentinel mesh user trên chính Sentinel instances
+### 16.3. Sentinel mesh user on Sentinel instances themselves
 
-Sentinel endpoints có ACL riêng (Redis 6.2+). Một user admin mesh có thể được tạo theo pattern Redis tài liệu:
+Sentinel endpoints maintain separate ACLs (Redis 6.2+). A mesh admin user can follow the Redis docs pattern:
 
 ```redis
 ACL SETUSER sentinel_mesh_admin on >MESH_SECRET allchannels +@all
 ```
 
-Sau khi đã thử user mới đầy đủ, các Sentinel dùng:
+Once the new user is thoroughly verified, Sentinels set:
 
 ```conf
 sentinel sentinel-user sentinel_mesh_admin
 sentinel sentinel-pass <MESH_SECRET>
 ```
 
-Quyền `+@all` ở đây dành cho **inter-Sentinel coordination user trên endpoint Sentinel** và là một đặc quyền rất nhạy cảm, không được đưa vào Java app discovery user hay Redis monitor user.
+`+@all` here applies strictly to the **inter-Sentinel coordination user on Sentinel endpoints**—a highly sensitive privilege never shared with Java discovery users or Redis monitor users.
 
-Sau khi toàn mesh đã dùng credential mới, rà soát quyền `default` và thu hồi user/password mesh cũ theo kế hoạch. Redis Sentinel password-only legacy có `requirepass` dùng cho inbound client và kết nối tới peers; **không trộn tùy tiện password-only mode và ACL mode** trong một nhóm Sentinel.
+Once the full mesh uses the new credential, audit `default` privileges and revoke old mesh users/passwords per plan. Legacy password-only Sentinel uses `requirepass` for inbound clients and peer connections; **never arbitrarily mix password-only mode and ACL mode** within a Sentinel group.
 
-### 16.4. Sentinel discovery user cho ứng dụng
+### 16.4. Sentinel discovery user for applications
 
-Một client Java thông thường chỉ cần lệnh khám phá:
+A typical Java client needs only the discovery command:
 
 ```redis
 SENTINEL get-master-addr-by-name mymaster
 ```
 
-User discovery trên Sentinel nên có command ACL tối thiểu, ví dụ `+sentinel|get-master-addr-by-name +ping` cộng những command thực tế Jedis/Lettuce dùng để handshake/refresh. Không cấp `+sentinel|failover`, `+config` hoặc `+acl` cho app.
+The Sentinel discovery user needs minimal command ACLs, e.g., `+sentinel|get-master-addr-by-name +ping` plus whatever handshake/refresh commands Jedis/Lettuce actually invoke. Never grant `+sentinel|failover`, `+config`, or `+acl` to apps.
 
-Khi xoay discovery credential, **Java thay Sentinel connection config**, không thay Redis data password nếu không có nhu cầu. Phải test ứng dụng vừa **tìm primary** vừa **đăng nhập vào primary**, vì đó là hai connections khác nhau.
+When rotating the discovery credential, **Java updates its Sentinel connection config**, not the Redis data password unless also needed. Test that the app can both **discover the primary** and **authenticate to the primary**, as those are two separate connections.
 
-## 17. Redis Cluster: bí mật phải nhất quán trên tất cả node liên quan
+## 17. Redis Cluster: secrets must stay consistent across all involved nodes
 
-Redis Cluster có thể gồm nhiều primary và replica; client có thể gặp redirect `MOVED`/`ASK` hoặc primary mới sau failover. Khi đổi Redis ACL user:
+Redis Cluster may span multiple primaries and replicas; clients encounter `MOVED`/`ASK` redirects or new primaries after failover. When updating a Redis ACL user:
 
-- Cấp user/password mới trên **mọi primary** mà client có thể truy cập.
-- Cấp trên **mọi replica có thể promote** thành primary.
-- Với client read-from-replica, cũng phải cấp quyền phù hợp trên replica hiện tại.
-- Cấu hình TLS identity, hostname, CA trust và `tls-cluster yes` nhất quán.
-- Đo kết quả reconnect/redirect sau reshard hoặc failover.
+- Provision the new user/password on **all primaries** clients may hit.
+- Provision on **all replicas promotable** to primary.
+- For read-from-replica clients, provision matching rights on current replicas as well.
+- Maintain consistent TLS identity, hostname, CA trust, and `tls-cluster yes`.
+- Measure reconnect/redirect behavior post-reshard or failover.
 
-### 17.1. Không giả định một ACL SETUSER lan toàn Cluster
+### 17.1. Never assume one ACL SETUSER propagates Cluster-wide
 
-Một lệnh `ACL SETUSER` tới primary P1 không tự biến thành chính sách ACL trên P2/P3. Redis Cluster không phải một secret manager phân phối account. Công cụ triển khai phải duy trì **đúng user/permissions/password trên từng process** theo chính sách.
+Running `ACL SETUSER` on primary P1 does not push ACL policy to P2/P3. Redis Cluster is not a distributed account-secret manager. Deployment tooling must enforce **identical users/permissions/passwords on each process** per policy.
 
-### 17.2. Đổi secret lúc cluster đang reshard
+### 17.2. Rotating secrets while a cluster is resharding
 
-Trong reshard, nhiều client có thể kết nối tới node mới. Nếu P1 đã nhận credential mới nhưng P2 chưa, request theo hash slot khác có thể thành công/thất bại không đều.
+During resharding, clients connect to newly owning nodes. If P1 has the new credential while P2 does not, requests across hash slots succeed/fail unevenly.
 
-Thứ tự ưu tiên là **server-side add trên tất cả node**, verify new auth ở mọi node, sau đó mới **client-side switch**, cuối cùng **server-side revoke cũ**. Không đổi quyền và di chuyển hàng loạt hash slots cùng một lúc nếu không có kế hoạch điều phối và rollback rõ.
+Follow **server-side add across all nodes**, verify new auth everywhere, then **client-side switch**, and finally **server-side old-secret revocation**. Avoid altering credentials and migrating massive hash-slot ranges concurrently without tight coordination and rollback.
 
-### 17.3. Khác với Cluster bus trust
+### 17.3. Distinct from Cluster bus trust
 
-Redis app password là cho ACL authentication trên data connection. Cluster bus được bảo vệ bằng `tls-cluster yes` và PKI/network tương ứng; không dùng app password để “mã hóa Cluster bus”. Sau CA rotation phải test both app → data và inter-node links.
+Redis app passwords handle ACL authentication on data connections. The Cluster bus is secured via `tls-cluster yes` and matching PKI/networking; never think app passwords "encrypt the Cluster bus." After CA rotation, test both app → data and inter-node links.
 
-## 18. Java Jedis: lấy secret lúc tạo connection
+## 18. Java Jedis: loading secrets at connection creation
 
-Java client nên dùng username/password được cấp từ secret provider hợp lệ, tránh embed vào source. Ví dụ Jedis hỗ trợ cấu hình:
+Java clients should fetch usernames/passwords from a valid secret provider rather than embedding them in source. Example Jedis configuration:
 
 ```java
 import redis.clients.jedis.DefaultJedisClientConfig;
@@ -915,8 +915,8 @@ public final class RedisSecureClientExample {
         String host = requiredEnv("REDIS_HOST");
         int port = Integer.parseInt(requiredEnv("REDIS_PORT"));
 
-        // Demo environment variables; production nen dung secret provider
-        // va TLS truststore/keystore da duoc cau hinh day du.
+        // Demo environment variables; production should use a secret provider
+        // and fully configured TLS truststore/keystore.
         JedisClientConfig config =
             DefaultJedisClientConfig.builder()
                 .user(requiredEnv("REDIS_USERNAME"))
@@ -925,7 +925,7 @@ public final class RedisSecureClientExample {
                 .build();
 
         try (Jedis jedis = new Jedis(new HostAndPort(host, port), config)) {
-            // Test mot lenh it quyen thay vi su dung admin user.
+            // Test a least-privilege command instead of using an admin user.
             String value = jedis.get("orders:health");
             System.out.println("Redis health key exists: " + (value != null));
         }
@@ -933,33 +933,33 @@ public final class RedisSecureClientExample {
 }
 ```
 
-Ví dụ dùng API thông dụng của Jedis hiện đại; kiểm tra đúng version trong project. `ssl(true)` kích hoạt kết nối TLS, **không tự đảm bảo** JVM đã có CA truststore, mTLS client certificate/keystore hay hostname verification theo PKI của tổ chức. Một bản Jedis mới có thể dùng API `SslOptions` thay cho cấu hình SSL legacy.
+Example uses modern Jedis APIs; verify your project's exact version. `ssl(true)` enables TLS, yet **does not automatically ensure** the JVM has an internal CA truststore, mTLS client cert/keystore, or org-compliant hostname verification. Newer Jedis versions may use `SslOptions` instead of legacy SSL flags.
 
-### 18.1. Secret trong environment chỉ là một cơ chế giao secret
+### 18.1. Environment secrets are only one delivery mechanism
 
-Mật khẩu đọc từ `System.getenv` không bị hardcode trong source, nhưng có thể bị lộ qua:
+Passwords read via `System.getenv` are not hardcoded in source, yet can still leak through:
 
-- Dump environment hoặc diagnostic scripts.
-- Debug sessions và container admin access.
-- Monitoring/exception handlers in sai biến môi trường.
-- Quản lý sai quyền `kubectl describe`, manifest hoặc CI environment.
+- Environment dumps or diagnostic scripts.
+- Debug sessions and container admin access.
+- Misconfigured monitoring/exception handlers printing env vars.
+- Overly permissive `kubectl describe`, manifests, or CI environments.
 
-Nếu ứng dụng dùng Vault/cloud secret manager, cần workload identity để lấy **đúng secret ID** và chế độ cache/reload an toàn. Không để Java log secret chỉ vì muốn biết config đang có version nào; log **secret version ID** thay cho plaintext.
+If using Vault/cloud secret managers, use workload identity to fetch the **exact secret ID** with secure caching/reloading. Never let Java log a secret just to identify its active config version; log **secret version ID** instead of plaintext.
 
-### 18.2. Không “rotate secret” bằng cách đổi biến nhưng giữ pool cũ
+### 18.2. Never "rotate a secret" by updating a variable while keeping the old pool
 
-Một Redis connection đã xác thực thường giữ auth state. Khi secret version đổi:
+Authenticated Redis connections hold auth state. When a secret version changes:
 
-1. Secret provider báo version mới.
-2. Tạo **client config/pool mới** với username/password mới.
-3. Mở **connection mới** và kiểm tra TLS, AUTH, một lệnh read/write được phép.
-4. Chuyển traffic mới sang pool mới qua canary.
-5. Đợi in-flight requests từ pool cũ kết thúc theo timeout.
-6. Close old pool và kiểm tra không có connection cũ tồn tại ngoài thời gian overlap.
+1. Secret provider signals the new version.
+2. Build a **new client config/pool** with the new username/password.
+3. Open a **new connection** and test TLS, `AUTH`, and a permitted read/write command.
+4. Shift new traffic to the new pool via canary.
+5. Let in-flight requests on the old pool drain within timeout.
+6. Close the old pool and confirm zero old connections linger beyond overlap.
 
-Trong trường hợp gặp lỗi, rollback pool/client config có kiểm soát khi **server vẫn chấp nhận credential cũ**. Nếu server đã revoke secret cũ, việc rollback client sang password cũ không thể hoạt động.
+On failure, roll back pool/client config cleanly while **the server still accepts the old credential**. Once the server revokes the old secret, client rollback to the old password cannot succeed.
 
-### 18.3. Pseudocode rotation của connection pool
+### 18.3. Connection pool rotation pseudocode
 
 ```text
 onNewSecretVersion(newVersion):
@@ -979,11 +979,11 @@ onNewSecretVersion(newVersion):
         keepUsingCurrentPoolIfPolicyAllows()
 ```
 
-Đây là **pseudocode thiết kế**, không phải một SDK Java cụ thể. Phần `verifyTLSCertificateAndHostname` cần được TLS layer thực hiện khi handshake; không phải gọi một lệnh Redis để “kiểm tra hostname”. Nếu service có các operation không idempotent, phải để in-flight operation kết thúc/đối soát, tránh tự retry `INCR`/`XADD` gây trùng.
+This is **design pseudocode**, not a specific Java SDK. `verifyTLSCertificateAndHostname` belongs in the TLS handshake layer, not a Redis command checking hostnames. For non-idempotent operations, let in-flight calls settle/reconcile rather than retrying `INCR`/`XADD` and causing duplicates.
 
 ### 18.4. Sentinel-aware Java client
 
-Với Sentinel, application có thể cần:
+With Sentinel, an application may need:
 
 ```text
 redisDataUser + redisDataPassword
@@ -993,50 +993,50 @@ masterGroup = mymaster
 sentinelEndpoints = s1, s2, s3
 ```
 
-Jedis có các API Sentinel-aware với khả năng khai báo client config cho Redis data và config riêng cho Sentinel. Lettuce/Spring Data Redis cũng hỗ trợ những khái niệm tương tự theo version. Không gán sentinel discovery password vào Redis data connections hoặc dùng Redis admin password cho discovery.
+Jedis provides Sentinel-aware APIs accepting separate client configs for Redis data and Sentinel. Lettuce/Spring Data Redis support equivalent concepts depending on version. Never feed the Sentinel discovery password to Redis data connections or the Redis admin password to discovery.
 
-### 18.5. Khi Java reconnect sau failover
+### 18.5. When Java reconnects after failover
 
-Hệ thống chỉ được xem là chuyển secret thành công nếu:
+Secret migration is successful only when:
 
-- Lấy được primary mới từ Sentinel/Cluster.
-- DNS/port và certificate SAN của primary mới được xác minh.
-- Credential mới có user/permissions đúng trên node mới.
-- Java connection pool kết nối lại không phải dùng một password đã revoke.
-- Các request timeout trong failover được xử lý bằng idempotency hoặc đối soát.
+- The new primary is discovered from Sentinel/Cluster.
+- DNS/port and certificate SAN of the new primary pass verification.
+- The new credential exists with matching user/permissions on the new node.
+- Java connection pools reconnect without falling back to a revoked password.
+- Requests timing out during failover are handled via idempotency or reconciliation.
 
-Một test `PING` trên P1 ban đầu chưa đủ để đảm bảo ứng dụng làm việc sau khi R1 được promote.
+A single `PING` on initial P1 is insufficient to guarantee the app works after R1 is promoted.
 
-## 19. Spring Boot/Lettuce và chính sách tự động reload
+## 19. Spring Boot/Lettuce and auto-reload policies
 
-Trong Spring Data Redis, Redis connection factory/pool có thể được tạo từ cấu hình khi application khởi động. Việc cập nhật Kubernetes Secret hoặc secret manager record **không có nghĩa bean/pool đang tồn tại sẽ tự tạo connection mới**.
+In Spring Data Redis, connection factories/pools are typically instantiated from config at app startup. Updating a Kubernetes Secret or secret manager record **does not automatically make existing beans/pools open fresh connections**.
 
-Một chiến lược triển khai đáng tin:
+A reliable deployment strategy:
 
-1. Đưa **secret version reference** vào deployment config.
-2. Khởi động canary với version mới; Redis đã được provision cho user/password mới.
-3. Chạy readiness probe không có side effect, gồm TLS+AUTH+read test.
-4. Dần chuyển traffic tới canary rồi rollout toàn bộ instances.
-5. Đảm bảo pool cũ được đóng theo lifecycle và không còn retries với secret cũ.
-6. Sau overlap, revoke secret cũ trên toàn topology.
+1. Embed the **secret version reference** into deployment config.
+2. Start a canary with the new version after Redis is provisioned with the new user/password.
+3. Run a side-effect-free readiness probe covering TLS+`AUTH`+read test.
+4. Gradually shift traffic to the canary and roll out remaining instances.
+5. Ensure old pools close per lifecycle with zero retries using old secrets.
+6. After overlap, revoke the old secret across the entire topology.
 
-### 19.1. Đừng giả định tên thuộc tính Spring cố định giữa các version
+### 19.1. Do not assume Spring property names stay fixed across versions
 
-Các property Redis/Sentinel SSL, username/password có thể khác nhau theo Spring Boot/Spring Data Redis phiên bản và provider. Phải xem tài liệu thư viện cụ thể và test binding config; không sao chép “mẫu YAML chung” khi dùng managed Redis mà chưa kiểm tra semantics.
+Redis/Sentinel SSL and username/password properties vary across Spring Boot/Spring Data Redis versions and providers. Check exact library docs and test config binding; never copy generic YAML templates onto managed Redis without verifying semantics.
 
-### 19.2. TLS truststore và client keystore
+### 19.2. TLS truststore and client keystore
 
-- **Truststore** chứa CA tin cậy (hoặc trust roots được runtime/PKI cho phép).
-- **Keystore/client keypair** có thể cần cho mTLS.
-- Không để application Java “trust all certificates”.
-- Khi CA rollover, rollout trust của **CA cũ và mới** trước khi server chuyển leaf cert sang CA mới.
-- Test SSL handshake của **connection mới**, không dựa trên pooled connection cũ.
+- **Truststore** holds trusted CAs (or runtime/PKI-approved trust roots).
+- **Keystore/client keypair** may be needed for mTLS.
+- Never configure Java apps to "trust all certificates."
+- During CA rollover, roll out trust for **both old and new CAs** before servers switch leaf certs to the new CA.
+- Test SSL handshakes on **new connections**, not pre-pooled connections.
 
-Nếu dùng Redis Cluster, certificate phải hợp lệ với những địa chỉ host mà client sẽ nhận sau `MOVED`/`ASK`, không chỉ endpoint bootstrap.
+In Redis Cluster, certificates must match host addresses received after `MOVED`/`ASK`, not just the bootstrap endpoint.
 
-## 20. Secret rotation và đặc tính của application write
+## 20. Secret rotation and application write characteristics
 
-Rotation không phải chỉ là việc đọc được từ Redis. Một số lệnh có tác dụng phụ:
+Rotation affects more than reads. Some commands have side effects:
 
 ```redis
 INCR billing:counter
@@ -1044,29 +1044,29 @@ XADD audit:stream * operation refund id 124
 LPUSH queue:jobs job-124
 ```
 
-Nếu network bị ngắt giữa lệnh và response trong lúc pool đổi credentials, client có thể **không biết lệnh đã được thực thi hay chưa**. Tự gửi lại toàn bộ lệnh có thể làm tăng bộ đếm hai lần hoặc tạo thêm event/job.
+If a network drop occurs between command and reply while pools swap credentials, the client may **not know whether the command ran**. Blindly resending can double-increment counters or create duplicate events/jobs.
 
-### 20.1. Thiết kế ứng dụng có operation ID
+### 20.1. Designing applications with operation IDs
 
-Với nghiệp vụ quan trọng:
+For critical workflows:
 
-- Có business operation ID/idempotency key.
-- Redis write thông qua Lua/Function được thiết kế để phát hiện thao tác lặp nếu phù hợp.
-- Có persistent ledger/outbox ở nguồn sự thật khi yêu cầu durability cao.
-- Retry phân biệt lỗi **authentication rejected trước thực thi** và lỗi **transport timeout có outcome không xác định**.
-- Tách quá trình drain old pool khỏi việc hủy các request in-flight.
+- Include a business operation ID/idempotency key.
+- Execute Redis writes via Lua/Functions designed to detect duplicate operations where appropriate.
+- Maintain a persistent ledger/outbox in the source of truth when durability is critical.
+- Distinguish **authentication rejected pre-execution** from **transport timeouts with unknown outcomes** in retry logic.
+- Separate draining the old pool from aborting in-flight requests.
 
-### 20.2. Khi nào rollback gây rủi ro?
+### 20.2. When does rollback become risky?
 
-Nếu secret mới được triển khai xong và password cũ đã revoke, rollback deployment về binary cũ **không kèm config secret mới** có thể khiến mọi instance không kết nối được Redis. Vì thế rollback phải độc lập với code version hoặc quản lý credential compatibility cho những bản ứng dụng có thể chạy.
+Once a new secret is live and the old password is revoked, rolling back a deployment to an older binary **without the new secret config** can break Redis connectivity for every instance. Keep rollback independent of code version or maintain credential compatibility for runnable app releases.
 
-### 20.3. Hạn chế thời gian chồng lấn
+### 20.3. Limit overlap duration
 
-Overlap kéo dài giúp tránh downtime nhưng cũng giữ **hai credential có thể bị lợi dụng**. Do đó định nghĩa cửa sổ thời gian cố định, cảnh báo khi hết hạn mà old credential còn active, và có cơ chế exception/rollback phải được phê duyệt.
+Extended overlap avoids downtime yet leaves **two valid credentials exposed to abuse**. Define a strict window, alert if an old credential remains active past expiry, and require approval for exceptions/rollbacks.
 
-## 21. Kiểm toán ACL và quyền sau mỗi lần thay secret
+## 21. Auditing ACLs and privileges after every secret change
 
-Thay một secret chỉ đúng khi **tài khoản mới vẫn có quyền tối thiểu**. Các phép kiểm tra sau dành cho operator dùng Redis test hoặc môi trường có quyền giám sát phù hợp.
+Rotating a secret is only sound if the **new account preserves least privilege**. The following checks apply for operators in test Redis or authorized monitoring environments.
 
 ### 21.1. ACL GETUSER, ACL LIST, ACL WHOAMI
 
@@ -1076,15 +1076,15 @@ ACL WHOAMI
 ACL LIST
 ```
 
-- `ACL GETUSER` liệt kê cấu hình của một user: trạng thái, password hashes, commands, key/channel patterns.
-- `ACL WHOAMI` xác định account đã xác thực của connection hiện tại.
-- `ACL LIST` liệt kê ACL rules của server; output có thể chứa hash verifier, role topology và các user names.
+- `ACL GETUSER` lists a user's settings: status, password hashes, commands, key/channel patterns.
+- `ACL WHOAMI` shows the authenticated account of the current connection.
+- `ACL LIST` dumps server ACL rules; output can expose hash verifiers, role topology, and usernames.
 
-Các lệnh introspection cần được bảo vệ; đừng gửi nguyên output cho ứng dụng hoặc đẩy vào log không có quyền. Hash không phải plaintext password, nhưng là dữ liệu security-sensitive và có thể bị dùng để đánh giá chính sách mật khẩu.
+Protect introspection commands; never expose raw output to apps or unprivileged logs. Hashes are not plaintext passwords, yet remain security-sensitive data usable to evaluate password policies.
 
 ### 21.2. ACL DRYRUN (Redis 7+)
 
-Redis 7.0+ có:
+Redis 7.0+ offers:
 
 ```redis
 ACL DRYRUN app_orders GET orders:123
@@ -1093,16 +1093,16 @@ ACL DRYRUN app_orders GET billing:secret
 ACL DRYRUN app_orders CONFIG SET maxmemory 1000000
 ```
 
-`ACL DRYRUN` mô phỏng quyết định cấp quyền, **không thực thi side effect của lệnh được kiểm tra**. Trong ví dụ policy `~orders:* +get +set +del +expire`:
+`ACL DRYRUN` simulates authorization decisions **without executing the tested command's side effects**. Under policy `~orders:* +get +set +del +expire`:
 
-| Mô phỏng | Kỳ vọng |
+| Simulation | Expected |
 | --- | --- |
 | `GET orders:123` | Allowed |
 | `SET orders:123 updated` | Allowed |
-| `GET billing:secret` | Denied do key pattern |
-| `CONFIG SET ...` | Denied do command permission |
+| `GET billing:secret` | Denied by key pattern |
+| `CONFIG SET ...` | Denied by command permission |
 
-Đây là cách kiểm thử quyền **an toàn hơn** việc cố gửi một lệnh quản trị có side effect bằng user bị nghi cấp quyền quá rộng. Tuy nhiên `ACL DRYRUN` chỉ kiểm tra quyền, **không chứng minh thao tác dữ liệu thành công về mặt nghiệp vụ** và có thể không khả dụng trên Redis cũ.
+This is a **far safer** way to test privileges than issuing a destructive admin command from an account suspected of excess rights. However, `ACL DRYRUN` only checks permissions; it **does not prove business-level data operations succeed** and may not exist on older Redis versions.
 
 ### 21.3. ACL LOG
 
@@ -1110,28 +1110,28 @@ ACL DRYRUN app_orders CONFIG SET maxmemory 1000000
 ACL LOG 10
 ```
 
-`ACL LOG` hỗ trợ điều tra các lỗi authentication/authorization, ví dụ user có quyền kết nối nhưng bị `NOPERM` vì command hoặc key pattern không được phép. Khi đang rotation:
+`ACL LOG` aids investigating auth/authorization errors, such as a user connecting yet hitting `NOPERM` on a disallowed command or key pattern. During rotation:
 
-- `WRONGPASS` tăng có thể cho thấy instance chưa nhận secret mới hoặc một consumer vẫn dùng secret cũ.
-- `NOPERM` tăng có thể cho thấy v18 user có quyền ít hơn requirement thực tế.
-- Thiếu log ACL nhưng TLS handshake fail có thể do lỗi xảy ra **trước Redis AUTH**.
-- Một vài lỗi bị ghi trong ứng dụng nhưng chưa được điều tra thì rotation chưa đủ bằng chứng thành công.
+- Rising `WRONGPASS` can indicate an instance missed the new secret or a consumer still uses the old secret.
+- Rising `NOPERM` can indicate a `v18` user received fewer rights than required.
+- Empty `ACL LOG` alongside TLS handshake failures points to errors happening **before Redis AUTH**.
+- Uninvestigated app errors mean rotation lacks sufficient evidence of success.
 
-`ACL LOG RESET` làm mất dữ liệu điều tra gần đây, không dùng chỉ để bảng dashboard trông “đẹp”. Không tự khởi tạo testing bằng cách gửi một loạt password sai ở production gây cảnh báo.
+`ACL LOG RESET` wipes recent investigative data; never run it just to make dashboards look "clean." Never test production by intentionally firing batches of bad passwords that trigger alerts.
 
-### 21.4. Kiểm tra default user
+### 21.4. Checking the default user
 
-Các triển khai Redis lâu đời có thể để:
+Long-lived Redis deployments may still hold:
 
 ```text
 user default on nopass ~* &* +@all
 ```
 
-Nếu mạng Redis bị lộ, account này nguy hiểm. Sau khi application, replica và Sentinel đã chuyển sang account riêng, quản trị viên có thể tắt hoặc hạn chế `default` theo policy. **Không tắt `default` trước khi có đường admin recovery và biết chắc các system clients không còn phụ thuộc nó**.
+If Redis networking is exposed, that account is hazardous. Once apps, replicas, and Sentinels migrate to dedicated accounts, admins can disable or restrict `default` per policy. **Never disable `default` before verifying an admin recovery path and confirming system clients no longer depend on it.**
 
-### 21.5. Kiểm tra config drift
+### 21.5. Checking config drift
 
-Cần đối chiếu ít nhất:
+Compare at minimum:
 
 ```text
 Desired state (IaC / secret manager)
@@ -1143,48 +1143,48 @@ Stored ACL file / config, service restart state
 Application/Sentinel/replica secret references
 ```
 
-Sai khác giữa desired state và runtime là nguyên nhân rất thường gặp của việc “rotation pass hôm nay, restart ngày mai lại fail”.
+Divergence between desired state and runtime is a top cause of "rotation passed today, restart failed tomorrow."
 
-## 22. Giám sát secret và chứng chỉ liên tục
+## 22. Continuous monitoring of secrets and certificates
 
-Nhiều sự cố xảy ra **không phải khi đang đổi secret**, mà vài tuần sau khi các node idle reconnect bằng credential cũ. Hệ thống giám sát cần hiểu “credential adoption” và “TLS validity”.
+Many outages happen **not during rotation**, but weeks later when idle nodes reconnect with stale credentials. Monitoring must track both "credential adoption" and "TLS validity."
 
-### 22.1. Những tín hiệu nên có
+### 22.1. Recommended signals
 
-| Nhóm | Tín hiệu | Cảnh báo có ý nghĩa |
+| Category | Signal | Meaningful alert |
 | --- | --- | --- |
-| Redis ACL | `WRONGPASS`, `NOAUTH`, `NOPERM` rate | Lỗi auth tăng sau deploy hoặc rotation |
-| Redis connections | Connected clients, disconnect/reconnect | Làn sóng reconnect bất thường |
-| Replica | `master_link_status`, replication offsets/lag | Replica không kết nối sau đổi `masterauth` |
-| Sentinel | Quorum/peer count, monitor state, failover events | Sentinel mất quyền sau đổi monitor/mesh user |
-| Cluster | Node link/down, redirections, handshake | Node khác chưa nhận ACL/cert |
-| Java | Connection failures, pool borrow wait, TLS errors | Client config/truststore chưa đồng bộ |
-| PKI | Days-to-expiry, CA expiry, certificate fingerprint/serial | Cảnh báo gia hạn theo thời hạn |
-| Secret manager | Version age, consumer access, audit events | Secret cũ còn được đọc sau thời gian overlap |
-| Deployment | Instances trên version mới/cũ | Còn pod/cron worker dùng credential trước |
+| Redis ACL | `WRONGPASS`, `NOAUTH`, `NOPERM` rate | Auth errors rising after deploy or rotation |
+| Redis connections | Connected clients, disconnects/reconnects | Abnormal reconnect waves |
+| Replicas | `master_link_status`, replication offsets/lag | Replica disconnected after `masterauth` change |
+| Sentinel | Quorum/peer count, monitor state, failover events | Sentinel lost access after monitor/mesh user change |
+| Cluster | Node link/down, redirects, handshakes | Peer node missing ACL/cert |
+| Java | Connection failures, pool borrow wait, TLS errors | Out-of-sync client config/truststore |
+| PKI | Days-to-expiry, CA expiry, cert fingerprint/serial | Scheduled renewal warnings |
+| Secret manager | Version age, consumer reads, audit events | Old secret still read past overlap window |
+| Deployment | Instances on new/old versions | Straggler pods/cron workers using old creds |
 
-### 22.2. Cảnh báo expiry
+### 22.2. Expiry alerts
 
-Ví dụ một chính sách **minh họa**, không phải Redis defaults:
+An **illustrative** policy example, not Redis defaults:
 
 ```text
-T-30 ngay:  cảnh báo certificate sắp đến kỳ gia hạn
-T-14 ngày:  yêu cầu xác nhận certificate mới đã cấp
-T-7 ngày:   escalation nếu chưa rollout thành công
-T-0 ngày:   incident vì certificate hết hạn hoặc bị revoke
+T-30 days:  alert certificate approaching renewal
+T-14 days:  require confirmation new certificate issued
+T-7 days:   escalate if rollout not yet complete
+T-0 days:   incident due to expired or revoked certificate
 ```
 
-Khoảng thời gian nên được điều chỉnh theo năng lực cấp chứng chỉ, lead time, maintenance windows và SLA. Với CA trust rollover, cần nhiều thời gian hơn leaf certificate renewal.
+Lead times should match cert issuance speed, lead times, maintenance windows, and SLAs. CA trust rollovers need more buffer than leaf certificate renewals.
 
-### 22.3. Tính cả nodes chưa hoạt động
+### 22.3. Include inactive/standby nodes
 
-Nếu chỉ giám sát Redis primary đang live, một replica backup hoặc Sentinel thứ ba có thể giữ certificate hết hạn mà không bị phát hiện cho tới khi failover xảy ra.
+Monitoring only the live Redis primary leaves a backup replica or third Sentinel holding an expired certificate undetected until failover strikes.
 
-Lập danh sách **toàn bộ endpoints có thể trở thành active**, kiểm tra certificate trên **new connection** tới từng node và so SAN với hostname được client dùng.
+Inventory **all endpoints capable of becoming active**, verify certificates via **new connections** to each node, and match SANs against client-used hostnames.
 
-### 22.4. Không để metrics làm lộ secret
+### 22.4. Never let metrics expose secrets
 
-Nên log:
+Log:
 
 ```text
 redis_user=app_orders_v18
@@ -1194,7 +1194,7 @@ tls_days_to_expiry=...
 auth_success=true
 ```
 
-Không log:
+Never log:
 
 ```text
 redis_password=<actual secret>
@@ -1202,103 +1202,103 @@ tls_private_key=<actual private key>
 redis_uri=rediss://user:password@host:6379
 ```
 
-Ngay cả URL không có password vẫn có thể chứa hostname/topology nhạy cảm; cần giới hạn quyền xem logs và metrics theo chính sách.
+Even passwordless URLs may reveal sensitive hostnames/topologies; restrict access to logs and metrics per policy.
 
-## 23. Runbook khi phát hiện lộ mật khẩu Redis
+## 23. Runbook when a Redis password leak is discovered
 
-Tình huống: token của `app_orders` bị lộ trong log CI/CD hoặc Git repository. Đây là **security incident**, không chỉ là yêu cầu rotation định kỳ.
+Scenario: `app_orders`'s token leaked in CI/CD logs or a Git repository. This is a **security incident**, not merely a routine rotation request.
 
-### Bước 1 — Khoanh vùng
+### Step 1 — Containment
 
-- Xác định secret nào, user nào, scope key/command/channel nào.
-- Liệt kê node mà credential hợp lệ, bao gồm replicas/standby/Cluster primaries.
-- Xác định khoảng thời gian có thể bị lộ và nơi secret được sao chép.
-- Tạm thời hạn chế network access của nguồn bị nghi xâm nhập khi có thể.
+- Identify which secret, user, and key/command/channel scope leaked.
+- List all nodes accepting that credential, including replicas/standbys/Cluster primaries.
+- Determine the exposure window and where the secret was copied.
+- Temporarily restrict network access from suspected sources where possible.
 
-### Bước 2 — Phát hành credential thay thế
+### Step 2 — Issue replacement credentials
 
-- Sinh secret mới từ CSPRNG/secret manager.
-- Nếu cần ngắt mọi session cũ, ưu tiên **versioned user** riêng để phân biệt new vs compromised connections.
-- Cấp user/secret mới trên mọi node cần thiết.
-- Kiểm tra login TLS và ACL quyền tối thiểu.
+- Generate a new secret via CSPRNG/secret manager.
+- If all old sessions must be cut, prefer a dedicated **versioned user** to distinguish new vs. compromised connections.
+- Provision the new user/secret across all required nodes.
+- Verify TLS login and least-privilege ACL.
 
-### Bước 3 — Chuyển consumer hợp lệ
+### Step 3 — Migrate legitimate consumers
 
 - Canary/rolling redeploy Java clients.
-- Recreate connection pools với new auth.
-- Test lệnh đúng namespace và các trường hợp sau failover.
-- Theo dõi authentication errors và business request outcomes.
+- Recreate connection pools with the new auth.
+- Test commands in the proper namespace and post-failover cases.
+- Monitor auth errors and business request outcomes.
 
-### Bước 4 — Thu hồi kịp thời
+### Step 4 — Prompt revocation
 
-- Thu hồi password/user cũ theo mức độ nghiêm trọng.
-- Khi cần, ngắt connections còn authenticated với compromised user theo change plan; hiểu `CLIENT KILL USER` và `ACL DELUSER` gây tác động thực sự.
-- Kiểm tra Sentinel/replication connections nếu secret bị lộ thuộc control plane.
-- Nếu có nguy cơ bị dùng để leo thang quyền, cân nhắc cô lập và điều tra hosts tương ứng.
+- Revoke the old password/user per severity.
+- If needed, sever connections still authenticated as the compromised user per change plan; recognize `CLIENT KILL USER` and `ACL DELUSER` cause real disruption.
+- Check Sentinel/replication connections if the leaked secret belonged to the control plane.
+- If privilege escalation is suspected, consider isolating and investigating affected hosts.
 
-### Bước 5 — Điều tra và dọn nguồn rò rỉ
+### Step 5 — Investigate and clean leak sources
 
-- Thu thập các sự kiện ACL/auth/TLS, logs và network evidence có quyền.
-- Tìm giao dịch bất thường, keyspace thay đổi, command quản trị hoặc backup bị truy cập.
-- Xóa secret khỏi nguồn code/log nếu có thể, nhưng **không nhầm xóa khỏi Git HEAD là secret đã được vô hiệu**: Git history, fork, caches và artifact cũ có thể vẫn chứa nó.
-- Kiểm tra các bản sao credential trong secret manager, CI/CD, laptops, images và tickets.
+- Gather authorized ACL/auth/TLS events, logs, and network evidence.
+- Look for anomalous transactions, keyspace mutations, admin commands, or backup access.
+- Remove the secret from code/logs where possible, yet **never mistake removing from Git HEAD for revoking the secret**: Git history, forks, caches, and old artifacts still hold it.
+- Audit copies in secret managers, CI/CD, laptops, images, and tickets.
 
-### Bước 6 — Kết thúc và phòng ngừa
+### Step 6 — Closure and prevention
 
-- Xác minh old credential không còn AUTH được trên mọi node.
-- Xác minh all new clients, Sentinel, replication và Cluster hoạt động.
-- Duy trì monitoring theo phạm vi incident.
-- Review ACL đã cấp; giảm quyền thừa để hạn chế thiệt hại lần sau.
-- Hoàn thành postmortem với nguyên nhân rò rỉ, hành động khắc phục và owner.
+- Confirm the old credential can no longer `AUTH` on any node.
+- Confirm all new clients, Sentinel, replication, and Cluster work.
+- Maintain incident-scoped monitoring.
+- Review granted ACLs; trim excess privileges to limit future impact.
+- Complete a postmortem covering leak cause, remediations, and owners.
 
-**Nếu secret bị lộ thuộc admin/Sentinel monitor hoặc CA private key**, mức ảnh hưởng lớn hơn account ứng dụng. Cần quy trình khẩn cấp liên quan security/incident response; không chờ hết lịch rotation thông thường mới thu hồi.
+**If the leaked secret belonged to an admin, Sentinel monitor, or CA private key**, impact exceeds an app account. Trigger emergency security/incident response rather than waiting for routine rotation schedules.
 
-## 24. Runbook khi bị khóa truy cập vì đổi sai secret
+## 24. Runbook when locked out due to a botched secret change
 
-Tình huống: operator tắt `default` hoặc `resetpass` account admin trong khi chưa xác minh user admin mới, khiến không còn kết nối quản trị hợp lệ.
+Scenario: an operator disabled `default` or ran `resetpass` on the admin account before verifying the new admin user, leaving zero valid admin connections.
 
-### 24.1. Nguyên tắc phục hồi
+### 24.1. Recovery principles
 
-1. Không thử ngẫu nhiên mật khẩu/`AUTH` vô hạn gây thêm auth logs và nguy cơ khóa theo policy.
-2. Xác định Redis OSS/managed service, node scope, ACL file và nguồn cấu hình.
-3. Dùng **đường quản trị khẩn cấp được tổ chức phê duyệt**; không đưa secret khôi phục vào chat/ticket công khai.
-4. Với OSS tự quản lý, có thể cần thao tác có kiểm soát trên config/ACL file và rolling restart theo runbook; hiểu rủi ro data loss/downtime và persistence.
-5. Với managed Redis, dùng control plane/API của provider và quyền admin đã được cấp, không giả định có thể SSH vào node.
-6. Trước khi cho production traffic trở lại, test authentication mới, ACL least privilege và replication/Sentinel/Cluster paths.
+1. Do not brute-force random passwords/`AUTH` indefinitely, flooding auth logs and risking policy lockouts.
+2. Identify Redis OSS/managed service, node scope, ACL file, and config source.
+3. Use the **organization-approved emergency admin path**; never paste recovery secrets into public chats/tickets.
+4. On self-managed OSS, controlled edits to config/ACL files and rolling restarts per runbook may be needed; understand data loss/downtime and persistence risks.
+5. On managed Redis, use the provider's control plane/API and granted admin rights rather than assuming SSH node access.
+6. Before resuming production traffic, test new auth, least-privilege ACLs, and replication/Sentinel/Cluster paths.
 
-### 24.2. Vì sao không cố “mở lại default nopass” như phương án thông thường?
+### 24.2. Why not simply "re-enable default nopass" as a standard fix?
 
-Đưa user `default` về `nopass +@all` sẽ mở một đường admin không cần mật khẩu; nếu Redis có thể bị truy cập qua mạng không đủ bảo vệ, sự cố bảo mật còn nghiêm trọng hơn. Chỉ dùng cơ chế emergency access có giới hạn, kiểm toán và thời gian tồn tại ngắn theo chính sách tổ chức.
+Setting `default` back to `nopass +@all` opens an unauthenticated admin path; if Redis sits on an insufficiently isolated network, the resulting security breach can be far worse. Use only limited, audited, short-lived emergency access per organizational policy.
 
-### 24.3. Khôi phục password nhưng không khôi phục quyền
+### 24.3. Restoring passwords without restoring privileges
 
-Một user có thể AUTH thành công nhưng vẫn `NOPERM` khi thiếu command. Hãy kiểm tra **cả hai**:
+A user can pass `AUTH` yet still hit `NOPERM` if commands are missing. Check **both**:
 
 ```redis
 ACL GETUSER app_orders
 ACL DRYRUN app_orders GET orders:123
 ```
 
-Không cấp `+@all` chỉ để biến `NOPERM` thành `OK` khi chưa xác định lệnh/key thực sự cần.
+Never grant `+@all` just to turn `NOPERM` into `OK` without confirming exact commands/keys needed.
 
-### 24.4. Rollback có điểm dừng
+### 24.4. Rollback cutoff point
 
-Một quy trình thay secret nên định nghĩa:
+A secret-change procedure must define:
 
-- Thời điểm nào còn cho phép rollback client sang old credential.
-- Khi nào old credential đã revoke và rollback bằng password cũ **không còn hợp lệ**.
-- Khi nào cần lựa chọn recover-forward (cấp lại secret mới) thay vì rollback.
-- Ai có quyền phê duyệt thao tác làm gián đoạn connections hoặc failover.
+- Until when rolling clients back to the old credential is allowed.
+- When the old credential is revoked, making old-password rollback **no longer valid**.
+- When to choose recover-forward (re-issuing a new secret) instead of rollback.
+- Who holds authority to approve connection-disrupting or failover actions.
 
-Không chỉ có “quay về file YAML cũ” như một phương án rollback, vì trạng thái **Redis runtime**, secret manager và client pools có thể đã lệch khỏi file đó.
+Do not rely solely on "reverting the old YAML file" as rollback, because **Redis runtime state**, secret managers, and client pools may have already diverged.
 
-## 25. Bộ kiểm thử rotation có kiểm soát
+## 25. Controlled rotation test suite
 
-Bộ kiểm thử này dành cho **Redis OSS test cô lập**, có ACL/TLS và ba node primary/replica/standby giả lập. Không chạy thao tác xóa user, thay cert hoặc cưỡng bức failover trên production nếu chưa có kế hoạch đã duyệt.
+This test suite is for an **isolated test Redis OSS** with ACL/TLS and three simulated primary/replica/standby nodes. Never run user deletions, cert swaps, or forced failovers in production without an approved plan.
 
-### Case A — Tạo user có quyền tối thiểu
+### Case A — Creating a least-privilege user
 
-Tạo user test `app_orders_v18` và thử:
+Create test user `app_orders_v18` and test:
 
 ```redis
 ACL DRYRUN app_orders_v18 GET orders:123
@@ -1307,113 +1307,113 @@ ACL DRYRUN app_orders_v18 GET billing:secret
 ACL DRYRUN app_orders_v18 CONFIG SET maxmemory 1000000
 ```
 
-**Kỳ vọng:** hai lệnh đúng namespace được phép, hai lệnh còn lại bị từ chối. Đây là dry-run quyền, không thay đổi dữ liệu thực tế.
+**Expected:** the two in-namespace commands are allowed; the remaining two are denied. This is a permission dry-run causing no real data changes.
 
-### Case B — Add new password trước khi revoke old
+### Case B — Adding new password before revoking old
 
-1. User `app_orders` đang có secret A.
-2. Thêm secret B bằng `ACL SETUSER app_orders >NEW_SECRET`.
-3. Tạo connection mới với secret A và connection mới với secret B.
+1. User `app_orders` currently holds secret A.
+2. Add secret B via `ACL SETUSER app_orders >NEW_SECRET`.
+3. Open a new connection with secret A and a new connection with secret B.
 
-**Kỳ vọng:** cả hai hợp lệ trong thời gian overlap; quyền của user không bị thay đổi.
+**Expected:** both succeed during overlap; user permissions remain unchanged.
 
-### Case C — Revoke secret A
+### Case C — Revoking secret A
 
-Trong test, loại A bằng `ACL SETUSER app_orders <OLD_SECRET`. Tạo **connection mới** bằng A và bằng B.
+In test, remove A via `ACL SETUSER app_orders <OLD_SECRET`. Open **new connections** with A and with B.
 
-**Kỳ vọng:** A bị từ chối khi AUTH mới; B vẫn hợp lệ. Connection A **đã xác thực từ trước** có thể vẫn tồn tại; test này phải phân biệt điều đó.
+**Expected:** A is rejected on new `AUTH`; B still works. **Previously authenticated** connections using A may still remain; the test must distinguish that behavior.
 
 ### Case D — Versioned user isolation
 
-Tạo `app_orders_v19` với secret mới; chuyển test client sang v19, sau đó `ACL DELUSER app_orders_v18`.
+Create `app_orders_v19` with a new secret; switch test clients to `v19`, then run `ACL DELUSER app_orders_v18`.
 
-**Kỳ vọng:** connections của v18 bị ngắt; v19 không bị ảnh hưởng trực tiếp. Nếu policy cần, đo số request đang in-flight tại thời điểm ngắt.
+**Expected:** `v18` connections disconnect; `v19` stays unaffected directly. Measure in-flight requests at disconnect time if required by policy.
 
-### Case E — Lưu ACL rồi restart test node
+### Case E — Persisting ACLs across test node restart
 
-Trong test có external `aclfile`:
+In a test with an external `aclfile`:
 
-1. Cập nhật ACL.
-2. Gọi `ACL SAVE` bằng admin.
-3. Thực hiện restart test instance theo cơ chế kiểm soát.
-4. Xác minh user mới AUTH thành công, user cũ không còn hợp lệ.
+1. Update ACL.
+2. Run `ACL SAVE` as admin.
+3. Restart the test instance cleanly.
+4. Verify the new user authenticates and the old user fails.
 
-**Kỳ vọng:** không bị quay lại cấu hình trước rotation. Nếu không có `aclfile`, kiểm tra phương thức persistence đúng với deployment thay vì cố gọi `ACL SAVE`.
+**Expected:** does not revert to pre-rotation config. Without an `aclfile`, verify your deployment's persistence mechanism instead of forcing `ACL SAVE`.
 
 ### Case F — TLS certificate renewal
 
-1. Cấp leaf cert mới có SAN và CA hợp lệ.
-2. Đổi cert trên Redis test theo cơ chế version hỗ trợ.
-3. Kết nối TLS **mới** với hostname đúng, auth và đọc key test.
+1. Issue a new leaf cert with valid SAN and CA.
+2. Swap the cert on test Redis via the version-supported method.
+3. Open a **new** TLS connection with right hostname, `AUTH`, and read a test key.
 
-**Kỳ vọng:** certificate mới được trình bày; CA, hostname và Redis AUTH đều pass.
+**Expected:** new cert is presented; CA, hostname, and Redis `AUTH` all pass.
 
 ### Case G — CA rollover
 
-1. Trust bundle của test client chứa CA cũ + CA mới.
-2. Đổi leaf cert của Redis sang cert ký bởi CA mới.
-3. Test connection mới; sau đó thu hồi CA cũ trên test client.
+1. Test client trust bundle holds old CA + new CA.
+2. Swap Redis leaf cert to one signed by new CA.
+3. Test a new connection; then remove old CA from test client.
 
-**Kỳ vọng:** connection liên tục hoạt động đúng khi đi qua mỗi pha; rollback trước khi rút trust cũ đã được kiểm tra.
+**Expected:** connections succeed continuously across each phase; rollback before dropping old trust is tested.
 
-### Case H — mTLS thiếu client certificate
+### Case H — mTLS missing client certificate
 
-Nếu `tls-auth-clients yes`:
+When `tls-auth-clients yes`:
 
-- Test client không có client certificate bị từ chối tại TLS handshake.
-- Client có certificate/key hợp lệ và credential Redis đúng được kiểm tra tiếp ở ACL.
+- Test client lacking a client cert fails at TLS handshake.
+- Client with valid cert/key and right Redis credentials proceeds to ACL checks.
 
-**Kỳ vọng:** hai lớp TLS client authentication và Redis ACL độc lập.
+**Expected:** TLS client auth and Redis ACL act as independent layers.
 
 ### Case I — Sentinel monitor rotation
 
-Trong môi trường ba Sentinel và hai Redis data nodes:
+In a three-Sentinel, two-data-node test setup:
 
-- Cấp monitor secret mới trên P/R trước.
-- Chuyển từng Sentinel sang auth-pass mới.
-- Xác minh monitor state và quorum.
-- Thu hồi old monitor secret sau khi cả ba Sentinel đã chuyển.
+- Provision new monitor secret on P/R first.
+- Switch each Sentinel to the new `auth-pass`.
+- Verify monitor state and quorum.
+- Revoke old monitor secret once all three Sentinels switched.
 
-**Kỳ vọng:** Sentinel vẫn phát hiện primary/replicas, client discovery chạy và failover test được phép.
+**Expected:** Sentinels still discover primary/replicas, client discovery works, and failover tests pass.
 
-### Case J — Replica auth sau failover
+### Case J — Replica auth after failover
 
-Trong test, dùng credential replication mới và promote R1 theo cơ chế quản lý. R2 phải xác thực với primary mới.
+In test, use new replication credentials and promote R1 via managed controls. R2 must authenticate to the new primary.
 
-**Kỳ vọng:** replication link lên, offset tiếp tục tăng, ứng dụng dùng app credential mới kết nối tới R1 được.
+**Expected:** replication link comes up, offsets advance, and apps connect to R1 with the new app credential.
 
 ### Case K — Cluster ACL consistency
 
-Tạo v2 user trên mọi primary/replica test. Đọc key ở nhiều slot qua cluster-aware client, thực hiện redirect/failover canary.
+Create `v2` user on all test primaries/replicas. Read keys across multiple slots via a cluster-aware client and run a canary redirect/failover.
 
-**Kỳ vọng:** không có shard nào bị `WRONGPASS`/`NOPERM` do chưa nhận user mới.
+**Expected:** no shard returns `WRONGPASS`/`NOPERM` due to missing the new user.
 
-### Case L — Java pool và credential refresh
+### Case L — Java pool and credential refresh
 
-Đổi secret provider sang v2, tạo pool mới, verify connection mới, đổi traffic, drain old pool, revoke v1.
+Switch secret provider to `v2`, build new pool, verify new connection, shift traffic, drain old pool, revoke `v1`.
 
-**Kỳ vọng:** business operations vẫn đạt SLO, không tăng timeout sai lệch và không có connection nào phải AUTH bằng v1 sau thời gian overlap.
+**Expected:** business operations stay within SLO, no false timeout spikes, and zero connections need `v1` post-overlap.
 
-### 25.1. Ma trận ghi nhận
+### 25.1. Recording matrix
 
 | Case | Server ACL | New TLS handshake | Client AUTH | Failover/reconnect | PASS/FAIL |
 | --- | --- | --- | --- | --- | --- |
-| A/B/C: ACL/password | Đúng quyền, đúng overlap | Theo policy | A/B theo kỳ vọng | Connection mới | Ghi sau test |
-| D: versioned user | V19 đúng, V18 bị xóa | Theo policy | V19 pass | V18 bị ngắt | Ghi sau test |
-| E: ACL persistence | Sau restart giữ config | Theo policy | New pass | Restart pass | Ghi sau test |
-| F/G/H: cert/CA/mTLS | Không đổi | Cert, CA, SAN đúng | Auth đúng sau TLS | Reconnect pass | Ghi sau test |
-| I/J: Sentinel/replication | Monitor/replica đúng | Mọi peer links pass | AUTH đủ | Failover pass | Ghi sau test |
-| K/L: Cluster/Java | Mọi shard/role đúng | Node mới pass | New version pass | Pool rotation pass | Ghi sau test |
+| A/B/C: ACL/password | Right privileges, right overlap | Per policy | A/B as expected | New connections | Record after test |
+| D: versioned user | V19 right, V18 deleted | Per policy | V19 pass | V18 disconnected | Record after test |
+| E: ACL persistence | Config survives restart | Per policy | New pass | Restart pass | Record after test |
+| F/G/H: cert/CA/mTLS | Unchanged | Right cert, CA, SAN | Auth works post-TLS | Reconnect pass | Record after test |
+| I/J: Sentinel/replication | Monitor/replica right | All peer links pass | Full AUTH | Failover pass | Record after test |
+| K/L: Cluster/Java | All shards/roles right | New node passes | New version passes | Pool rotation pass | Record after test |
 
-Đây là **kỳ vọng**, không phải kết quả chạy thực tế. Không đánh dấu PASS chỉ vì đã đọc hướng dẫn; phải có bằng chứng từ môi trường test khi thực hiện.
+These are **expectations**, not live test results. Never mark PASS simply from reading the guide; collect test-environment evidence during execution.
 
-## 26. Các quyết định thiết kế cần đánh đổi
+## 26. Design decisions requiring trade-offs
 
-Một chương trình bảo mật tốt không chỉ yêu cầu “rotate mỗi X ngày”, mà phải giải thích từng lựa chọn ảnh hưởng thế nào tới độ tin cậy.
+A strong security program does not merely mandate "rotate every X days"; it explains how each choice affects reliability.
 
-### 26.1. Một account cho nhiều microservices?
+### 26.1. One account across multiple microservices?
 
-Giả sử có ba dịch vụ:
+Suppose three services exist:
 
 ```text
 orders-service     -> orders:*
@@ -1421,15 +1421,15 @@ inventory-service  -> inventory:*
 analytics-service  -> analytics:*
 ```
 
-Nếu cả ba dùng `default` hoặc `app_shared` có quyền `+@all ~*`, leak từ analytics có thể cho phép sửa tồn kho/đơn hàng. Phương án tốt hơn là ba ACL users có command/key patterns độc lập. Điều này làm tăng công việc cấp phát/rotation, nhưng **giảm blast radius** và giúp audit.
+If all three use `default` or `app_shared` with `+@all ~*`, a leak in analytics lets someone alter inventory or orders. A better option is three ACL users with independent command/key patterns. That adds provisioning/rotation work, yet **shrinks blast radius** and improves auditing.
 
-### 26.2. Có cần một user riêng cho staging và production?
+### 26.2. Separate users for staging and production?
 
-**Có.** Dùng cùng password giữa staging và production làm rò rỉ từ môi trường thử nghiệm ít được bảo vệ lan tới production. Nên có secret record, ACL user, PKI identities và policy riêng theo environment, kể cả khi mã Java và tên namespace giống nhau.
+**Yes.** Reusing passwords between staging and production lets leaks from less-hardened test environments reach production. Maintain distinct secret records, ACL users, PKI identities, and policies per environment, even when Java code and namespaces match.
 
-### 26.3. Dùng expiration tự động cho credential?
+### 26.3. Rely on automatic secret expiration?
 
-Secret manager có thể có lease/TTL, nhưng Redis ACL user không tự biết rằng một version của secret manager đã hết hạn nếu chưa được server-side revoke hoặc provider quản lý tương ứng. Vì vậy cần quy trình đồng bộ:
+A secret manager may enforce leases/TTLs, yet a Redis ACL user does not know a secret-manager version expired unless revoked server-side or managed by a provider integration. Keep processes synchronized:
 
 ```text
 Secret manager marks old version retired
@@ -1439,274 +1439,274 @@ Redis ACL removes old password/user
 Java/replica/Sentinel clients stop using old version
 ```
 
-Chỉ thay metadata ở secret store mà không thu hồi password trên Redis không ngăn attacker tiếp tục `AUTH` bằng password cũ.
+Updating secret-store metadata without revoking the password in Redis does not stop an attacker from continuing to `AUTH` with the old password.
 
-### 26.4. Rotation đồng thời hay rolling?
+### 26.4. Simultaneous vs. rolling rotation?
 
-- **Rolling** phù hợp với app clients, replica và nhiều Redis nodes: có canary và quan sát.
-- **Đồng thời** có thể cần trong tình huống compromise nghiêm trọng khi old secret phải bị vô hiệu rất nhanh, nhưng có thể tạo gián đoạn.
-- **CA trust rollover** thường cần rolling theo thứ tự trust-add → leaf-rotate → trust-remove.
+- **Rolling** suits app clients, replicas, and multi-node Redis: supports canaries and observation.
+- **Simultaneous** may be needed in severe compromises when the old secret must die fast, accepting potential disruption.
+- **CA trust rollover** generally needs rolling order: trust-add → leaf-rotate → trust-remove.
 
-Không chọn thời gian triển khai chỉ vì muốn script ngắn. Phải ưu tiên giới hạn rủi ro theo dữ liệu và thời gian khôi phục được phép.
+Never pick rollout timing just to keep a script short. Prioritize data-risk bounds and acceptable recovery times.
 
-### 26.5. Password rotation khác encryption key rotation
+### 26.5. Password rotation differs from encryption key rotation
 
-Redis `AUTH` password là **credential kiểm soát truy cập Redis**. Nó không phải khóa mã hóa để tự động giải mã/encrypt toàn bộ dataset, AOF hay RDB.
+A Redis `AUTH` password is a **Redis access-control credential**. It is not an encryption key that automatically encrypts/decrypts the entire dataset, AOF, or RDB.
 
-Nếu dữ liệu lưu trên disk được bảo vệ bằng **disk encryption/KMS key**, việc xoay Redis ACL password **không xoay khóa disk**. Nếu application tự encrypt field trong Redis, khóa application-level encryption phải có quy trình key versioning/decrypt compatibility/re-encryption riêng.
+If data on disk is protected by **disk encryption/KMS keys**, rotating the Redis ACL password **does not rotate disk keys**. If the application encrypts fields before Redis, application-level encryption keys require separate key versioning/decrypt compatibility/re-encryption workflows.
 
-### 26.6. TLS private key compromised khác certificate expired
+### 26.6. Compromised TLS private key vs. expired certificate
 
-| Sự kiện | Cách xử lý ưu tiên |
+| Event | Preferred response |
 | --- | --- |
-| Leaf certificate sắp hết hạn, key không bị lộ | Renew leaf theo lịch, test new handshake |
-| Leaf private key bị lộ | Cấp keypair mới, revoke cert cũ, điều tra, chuyển nhanh |
-| CA trust bundle hết hạn | Lập kế hoạch CA renewal/trust rollover |
-| CA private key bị lộ | Incident PKI quy mô rộng, đánh giá thu hồi trust khẩn cấp |
-| Redis app password bị lộ | Rotate/revoke ACL và connections; audit truy cập |
-| Sentinel monitor password bị lộ | Xoay trên tất cả data nodes và Sentinel configs, kiểm tra topology |
+| Leaf certificate nearing expiry, key uncompromised | Renew leaf on schedule, test new handshake |
+| Leaf private key exposed | Issue new keypair, revoke old cert, investigate, switch quickly |
+| CA trust bundle nearing expiry | Plan CA renewal/trust rollover |
+| CA private key exposed | Broad PKI incident, assess emergency trust revocation |
+| Redis app password leaked | Rotate/revoke ACL and connections; audit access |
+| Sentinel monitor password leaked | Rotate on all data nodes and Sentinel configs, verify topology |
 
-Chọn cùng một playbook cho mọi trường hợp sẽ bỏ sót rủi ro khác nhau.
+Using one playbook for every event overlooks distinct risks.
 
-## 27. Bài tập thực hành và câu hỏi kiểm tra
+## 27. Practice exercises and check questions
 
-### Bài 1 — Vai trò của TLS và ACL
+### Exercise 1 — Roles of TLS and ACL
 
-Client đã kết nối TLS thành công với Redis nhưng `SET orders:1 paid` nhận `NOPERM`. Có nên tắt TLS verification?
+A client connects to Redis over TLS cleanly, yet `SET orders:1 paid` gets `NOPERM`. Should you disable TLS verification?
 
-**Đáp án:** Không. TLS đã hoạt động; lỗi là Redis ACL command/key permission. Kiểm tra user, `ACL GETUSER` và `ACL DRYRUN`.
+**Answer:** No. TLS already succeeded; the error is Redis ACL command/key permission. Check user, `ACL GETUSER`, and `ACL DRYRUN`.
 
-### Bài 2 — Password mới và cũ
+### Exercise 2 — New and old passwords
 
-`ACL SETUSER app_orders >NEW_SECRET` có tự xóa `OLD_SECRET` không?
+Does `ACL SETUSER app_orders >NEW_SECRET` automatically delete `OLD_SECRET`?
 
-**Đáp án:** Không. `ACL SETUSER` cộng dồn password rules, cho phép cả hai hợp lệ trong overlap.
+**Answer:** No. `ACL SETUSER` appends password rules, leaving both valid during overlap.
 
-### Bài 3 — Thu hồi old password
+### Exercise 3 — Revoking the old password
 
-Lệnh theo quy tắc Redis ACL nào loại password `OLD_SECRET` mà không xóa toàn bộ quyền user?
+Which Redis ACL rule removes `OLD_SECRET` without clearing all user privileges?
 
-**Đáp án:** `ACL SETUSER app_orders <OLD_SECRET`, gửi đúng dưới dạng argument qua client quản trị an toàn.
+**Answer:** `ACL SETUSER app_orders <OLD_SECRET`, passed cleanly as an argument via a secure admin client.
 
-### Bài 4 — resetpass
+### Exercise 4 — resetpass
 
-Điều gì xảy ra nếu ngay đầu rollout chạy `ACL SETUSER app_orders resetpass >NEW_SECRET`?
+What happens if at the start of rollout you run `ACL SETUSER app_orders resetpass >NEW_SECRET`?
 
-**Đáp án:** Old password bị xóa ngay. Các connection mới/reconnect vẫn dùng old password thất bại; chưa có khoảng overlap.
+**Answer:** The old password is wiped immediately. New/reconnecting connections still using the old password fail; there is zero overlap window.
 
-### Bài 5 — Existing connections
+### Exercise 5 — Existing connections
 
-Đã loại password cũ nhưng một connection xác thực từ trước vẫn chạy `GET`. Có phải Redis bỏ qua ACL?
+The old password was removed, yet a previously authenticated connection still runs `GET`. Is Redis ignoring ACLs?
 
-**Đáp án:** Không. Việc loại password chủ yếu ảnh hưởng authentication mới; session đã xác thực có thể vẫn hoạt động. Muốn ngắt connection bị nghi compromise cần kế hoạch riêng.
+**Answer:** No. Removing a password affects new authentications; already-authenticated sessions may stay active. Killing suspected compromised connections requires a separate step.
 
-### Bài 6 — Versioned users
+### Exercise 6 — Versioned users
 
-Lợi ích của `app_orders_v19` so với việc giữ cùng `app_orders` và thay password?
+What advantage does `app_orders_v19` offer over keeping `app_orders` and swapping passwords?
 
-**Đáp án:** Dễ phân biệt và ngắt riêng toàn bộ connections của user cũ mà không trực tiếp ngắt user mới; đổi username cần client rollout.
+**Answer:** Easy to distinguish and sever all old-user connections independently without disconnecting new-user connections; changing usernames requires client rollout.
 
-### Bài 7 — disable vs delete
+### Exercise 7 — disable vs. delete
 
-`ACL SETUSER old_user off` và `ACL DELUSER old_user` có cùng tác động tới connections đã đăng nhập không?
+Do `ACL SETUSER old_user off` and `ACL DELUSER old_user` have identical effects on logged-in connections?
 
-**Đáp án:** Không. User off ngăn login mới nhưng connections trước đó có thể tiếp tục; xóa user ngắt connections xác thực với user đó.
+**Answer:** No. Setting a user `off` blocks new logins while prior connections can persist; deleting a user disconnects sessions authenticated as that user.
 
-### Bài 8 — ACL DRYRUN
+### Exercise 8 — ACL DRYRUN
 
-Redis 7+ dùng lệnh nào kiểm tra user có được phép `SET billing:secret abc` mà **không thực thi SET**?
+In Redis 7+, which command checks whether a user may run `SET billing:secret abc` **without executing `SET`**?
 
-**Đáp án:** `ACL DRYRUN app_orders SET billing:secret abc`, thực hiện từ account được phép quản trị ACL.
+**Answer:** `ACL DRYRUN app_orders SET billing:secret abc`, run from an account authorized for ACL management.
 
-### Bài 9 — Password hashing
+### Exercise 9 — Password hashing
 
-Redis lưu ACL password dạng SHA-256. Có thể dùng password dễ đoán như `123456` vì “đã hash” không?
+Redis stores ACL passwords as SHA-256. Can you use a guessable password like `123456` because it's "already hashed"?
 
-**Đáp án:** Không. Password là shared secret, hash nhanh không bảo vệ secret yếu khỏi đoán/offline analysis khi verifier bị lộ. Dùng CSPRNG và token dài.
+**Answer:** No. Passwords are shared secrets; fast hashes do not protect weak secrets from guessing/offline analysis if verifiers leak. Use a CSPRNG and long tokens.
 
-### Bài 10 — Source of truth
+### Exercise 10 — Source of truth
 
-`ACL SETUSER` trả `OK`, nhưng sau restart account mới biến mất. Hướng điều tra?
+`ACL SETUSER` returned `OK`, yet after restart the new account vanished. Where do you investigate?
 
-**Đáp án:** Kiểm tra `aclfile`/`ACL SAVE` hoặc cấu hình/IaC/provider control plane đã lưu đúng chưa; không coi runtime ACL tự tồn tại vĩnh viễn.
+**Answer:** Check whether `aclfile`/`ACL SAVE` or config/IaC/provider control plane persisted properly; never assume runtime ACLs persist automatically.
 
-### Bài 11 — Replica
+### Exercise 11 — Replicas
 
-P có replication user/password mới nhưng R vẫn giữ `masterauth` cũ. Khi network reconnect có thể xảy ra gì?
+P has the new replication user/password, yet R still keeps the old `masterauth`. What happens on network reconnect?
 
-**Đáp án:** Replication authentication thất bại; cần rotate trên cả server-side ACL lẫn replica-side credential theo thứ tự add trước, switch sau.
+**Answer:** Replication authentication fails; rotate both server-side ACL and replica-side credentials in add-first, switch-second order.
 
-### Bài 12 — Sentinel
+### Exercise 12 — Sentinel
 
-`sentinel auth-pass mymaster ...` và `sentinel sentinel-pass ...` có cùng ý nghĩa không?
+Do `sentinel auth-pass mymaster ...` and `sentinel sentinel-pass ...` mean the same thing?
 
-**Đáp án:** Không. `auth-pass` dùng Sentinel → Redis data nodes; `sentinel-pass` dùng inter-Sentinel trong ACL mode.
+**Answer:** No. `auth-pass` is for Sentinel → Redis data nodes; `sentinel-pass` is for inter-Sentinel in ACL mode.
 
-### Bài 13 — HELLO channel
+### Exercise 13 — HELLO channel
 
-Vì sao user app không được phép publish `__sentinel__:hello`?
+Why must app users not be allowed to publish to `__sentinel__:hello`?
 
-**Đáp án:** Channel mang thông tin discovery Sentinel được peers tin cậy, có thể bị lạm dụng nếu application user được publish quá rộng.
+**Answer:** The channel carries Sentinel discovery data trusted by peers and can be abused if app users hold broad publish permissions.
 
-### Bài 14 — TLS listener
+### Exercise 14 — TLS listener
 
-Redis có `port 6379` và `tls-port 6380`. Có thể nói mọi traffic đều TLS không?
+Redis has `port 6379` and `tls-port 6380`. Can you claim all traffic uses TLS?
 
-**Đáp án:** Không. Port 6379 vẫn là plaintext nếu không bị tắt; cần đánh giá `port 0` và network policy.
+**Answer:** No. Port 6379 remains plaintext unless disabled; evaluate `port 0` and network policies.
 
-### Bài 15 — mTLS
+### Exercise 15 — mTLS
 
-Redis bật `tls-auth-clients yes`, client có Redis password đúng nhưng thiếu certificate client. Lệnh `AUTH` có thể chạy không?
+Redis enables `tls-auth-clients yes`; a client has the right Redis password yet lacks a client certificate. Can `AUTH` run?
 
-**Đáp án:** Không nếu handshake bị từ chối; TLS client certificate được kiểm tra trước Redis AUTH.
+**Answer:** No if the handshake is rejected; TLS client certificates are verified before Redis `AUTH`.
 
-### Bài 16 — CA rollover
+### Exercise 16 — CA rollover
 
-Tại sao phải rollout trust bundle chứa CA cũ + mới trước khi Redis bắt đầu dùng certificate mới ký bởi CA mới?
+Why must a trust bundle holding old + new CAs be rolled out before Redis starts presenting certs signed by the new CA?
 
-**Đáp án:** Nếu client chưa tin CA mới, nó sẽ từ chối TLS handshake ngay khi server đổi certificate.
+**Answer:** Clients not yet trusting the new CA will reject TLS handshakes as soon as the server switches certificates.
 
-### Bài 17 — SAN sau failover
+### Exercise 17 — SAN after failover
 
-Jedis kết nối primary cũ bằng `redis-p1.internal`, Sentinel promote R1 và trả `10.20.0.12`; R1 cert chỉ có `DNS:redis-r1.internal`. Vấn đề?
+Jedis connected to the old primary via `redis-p1.internal`; Sentinel promotes R1 and returns `10.20.0.12`; R1's cert only lists `DNS:redis-r1.internal`. What is the issue?
 
-**Đáp án:** Có thể hostname/IP SAN mismatch. Sửa endpoint announce/DNS hoặc cert SAN, không tắt identity verification.
+**Answer:** Potential hostname/IP SAN mismatch. Fix endpoint announcements/DNS or cert SAN; never disable identity verification.
 
-### Bài 18 — Java connection pool
+### Exercise 18 — Java connection pool
 
-Kubernetes Secret đã đổi nhưng Java pool vẫn sử dụng connections tạo bằng old password. Đã rotate xong chưa?
+A Kubernetes Secret updated, yet the Java pool keeps using connections built with the old password. Is rotation finished?
 
-**Đáp án:** Chưa. Phải đảm bảo new pool/connections AUTH bằng credential mới, drain pool cũ, revoke old server-side và test reconnect.
+**Answer:** Not yet. Ensure new pools/connections `AUTH` with the new credential, drain old pools, revoke server-side old secrets, and test reconnects.
 
-### Bài 19 — Cloud managed Redis
+### Exercise 19 — Cloud managed Redis
 
-Hệ thống Redis Cloud/Software không cho `ACL SETUSER`. Có nên thử thêm `CONFIG SET` để bypass?
+Redis Cloud/Software disallows `ACL SETUSER`. Should you try `CONFIG SET` to bypass it?
 
-**Đáp án:** Không. Dùng API/UI/RBAC của provider, quyền quản trị đã cấp và quy trình rotation chính thức.
+**Answer:** No. Use the provider's API/UI/RBAC, granted admin rights, and official rotation processes.
 
-### Bài 20 — Lộ secret trong Git
+### Exercise 20 — Secret leaked in Git
 
-Xóa dòng password khỏi commit mới đã đủ làm secret an toàn chưa?
+Is deleting the password line in a new commit enough to secure the secret?
 
-**Đáp án:** Không. Git history, forks, caches và artifacts có thể giữ secret cũ; phải revoke/rotate và điều tra.
+**Answer:** No. Git history, forks, caches, and artifacts retain the old secret; revoke/rotate and investigate.
 
-### Bài 21 — Audit
+### Exercise 21 — Auditing
 
-Client gặp `WRONGPASS` sau rollout, nhưng `ACL LOG` không ghi gì và TLS handshake cũng thất bại. Nên bắt đầu ở đâu?
+A client hits `WRONGPASS` post-rollout, yet `ACL LOG` is empty and TLS handshakes also fail. Where should you start?
 
-**Đáp án:** Kiểm tra TLS handshake/CA/SAN/client certificates trước, vì lỗi có thể xảy ra trước Redis AUTH/ACL. Không coi một thông điệp client chung là bằng chứng nguyên nhân ACL.
+**Answer:** Check TLS handshakes/CA/SAN/client certificates first, since failures can occur before Redis `AUTH`/ACL. Never treat a generic client error as proof of an ACL cause.
 
-### Bài 22 — Khóa nhầm admin
+### Exercise 22 — Accidental admin lockout
 
-Operator muốn chạy `ACL SETUSER default off` trước khi test admin user mới. Có hợp lý không?
+An operator wants to run `ACL SETUSER default off` before testing the new admin user. Is that wise?
 
-**Đáp án:** Không. Cần xác minh đường admin recovery và login mới trước để tránh tự khóa truy cập.
+**Answer:** No. Verify admin recovery and new login first to avoid locking out access.
 
-### Bài 23 — Key rotation
+### Exercise 23 — Key rotation
 
-Xoay Redis ACL password có thay luôn khóa mã hóa dữ liệu trên disk/RDB/AOF không?
+Does rotating a Redis ACL password also rotate encryption keys for disk/RDB/AOF?
 
-**Đáp án:** Không. ACL credential và encryption keys là hai hệ riêng; disk/app encryption rotation cần quy trình riêng.
+**Answer:** No. ACL credentials and encryption keys are separate systems; disk/app encryption rotation needs its own workflow.
 
-### Bài 24 — Cluster
+### Exercise 24 — Cluster
 
-Client dùng secret mới vào P1 được nhưng vào P2 báo `WRONGPASS`. Khả năng cao?
+A client connects to P1 with the new secret yet gets `WRONGPASS` on P2. Most likely cause?
 
-**Đáp án:** ACL/secret chưa được provision đồng nhất trên P2 hoặc role candidate; cần triển khai và kiểm chứng theo toàn topology.
+**Answer:** ACL/secret was not provisioned consistently on P2 or candidate roles; deploy and verify across the entire topology.
 
-### Bài 25 — Giới hạn quyền
+### Exercise 25 — Privilege bounds
 
-Một ứng dụng chỉ `GET orders:*` nhưng user được cấp `+@all ~* &*`. Có đạt least privilege không?
+An app only runs `GET orders:*`, yet its user has `+@all ~* &*`. Does this meet least privilege?
 
-**Đáp án:** Không. Cần giới hạn commands, key pattern và channel access phù hợp.
+**Answer:** No. Restrict commands, key patterns, and channel access appropriately.
 
-## 28. Các lỗi triển khai và ngộ nhận thường gặp
+## 28. Common implementation mistakes and misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Mật khẩu Redis chỉ cần khai báo một lần” | Phải quản lý toàn lifecycle và có rotation/audit |
-| “Có TLS thì không cần AUTH/ACL” | TLS identity/transport khác authorization commands/keys |
-| “Có ACL thì traffic không thể bị nghe lén” | Redis AUTH trên plaintext vẫn có nguy cơ; cần TLS |
-| “Một mật khẩu admin dùng chung giúp dễ support” | Tăng blast radius; tách identities và least privilege |
-| “`ACL SETUSER >new` luôn thay password cũ” | Thêm password, old vẫn hợp lệ tới khi revoke |
-| “`resetpass` là bước add trong zero-downtime rotation” | Nó revoke tất cả passwords hiện có ngay |
-| “`off` ngắt mọi client cũ” | Connections đã xác thực có thể tiếp tục |
-| “Thu hồi password là chắc chắn attacker đã mất kết nối” | Cần xét old authenticated sessions và network containment |
-| “Hash SHA-256 trong ACL có nghĩa password yếu vẫn an toàn” | Cần CSPRNG/entropy cao; hash là verifier |
-| “`ACL SAVE` dùng được khi không có aclfile” | ACL SAVE áp dụng khi Redis có external ACL file |
-| “ACL trên primary tự copy tới mọi Cluster node” | Phải provision từng process theo deployment |
-| “TLS cert server mới có nghĩa Java pool đã đổi TLS connection” | Phải kiểm tra handshake của **connection mới** |
-| “Dùng cùng CA private key trong Redis container để tiện” | CA signing key phải ở PKI/HSM, không cần trên Redis node |
-| “`tls-port` bật thì không còn plaintext” | `port` không bằng 0 vẫn có listener không TLS |
-| “Bật mTLS sẽ thay Redis user permissions” | mTLS và ACL độc lập |
-| “Có đúng CA thì không cần kiểm tra SAN” | Hostname/IP identity vẫn phải khớp |
-| “Đổi leaf cert và đổi CA trust theo bất kỳ thứ tự nào” | Phải trust CA mới trước khi chuyển leaf cert |
-| “Kubernetes Secret base64 là được mã hóa” | Base64 là encoding, cần RBAC/encryption/network controls |
-| “Thay Secret volume thì Jedis pool tự AUTH lại” | Pool có thể giữ connection cũ; phải thiết kế reload |
-| “Redis Sentinel discovery password cũng là Redis data password” | Hai connections và ACL domains khác nhau |
-| “Chỉ test primary hiện tại là đủ” | Phải test candidate primary, replica, Sentinel/Cluster redirects |
-| “Rotation pass vì PING của connection cũ thành công” | Phải test **new auth/new TLS handshake** |
-| “Xóa secret khỏi Git HEAD là đã thu hồi” | Cần rotate/revoke và xử lý lịch sử/artifacts |
-| “Mọi lỗi reconnect là sai password” | Có thể TLS/CA/SAN, network, role, replication hoặc ACL quyền |
-| “Rollback binary là rollback credential” | Runtime Redis, secret store và client pools có thể đã thay đổi |
+| "Redis passwords only need configuring once." | Manage the full lifecycle with rotation and auditing |
+| "With TLS, AUTH/ACL is unnecessary." | TLS identity/transport differs from command/key authorization |
+| "With ACL, traffic cannot be sniffed." | Redis `AUTH` on plaintext stays exposed; use TLS |
+| "One shared admin password simplifies support." | Widens blast radius; separate identities and apply least privilege |
+| "`ACL SETUSER >new` always replaces old password." | Appends password; old remains valid until revoked |
+| "`resetpass` is the add step in zero-downtime rotation." | It revokes all existing passwords immediately |
+| "`off` disconnects all old clients." | Already-authenticated connections may stay active |
+| "Revoking the password ensures attackers lost access." | Must address old authenticated sessions and network containment |
+| "SHA-256 in ACL means weak passwords are safe." | Need CSPRNG/high entropy; hashes are verifiers |
+| "`ACL SAVE` works without an aclfile." | `ACL SAVE` applies when Redis uses an external ACL file |
+| "Primary ACLs auto-copy to all Cluster nodes." | Must provision each process per deployment |
+| "New server TLS cert means Java pool swapped TLS." | Verify handshake on **new connections** |
+| "Keeping CA private key in Redis container is convenient." | CA signing key belongs in PKI/HSM, never on Redis nodes |
+| "Enabling `tls-port` removes plaintext." | Non-zero `port` leaves a non-TLS listener open |
+| "Enabling mTLS replaces Redis user permissions." | mTLS and ACL are independent |
+| "Right CA means SAN checks aren't needed." | Hostname/IP identity must still match |
+| "Swap leaf certs and CA trust in any order." | Trust the new CA before switching leaf certs |
+| "Base64 Kubernetes Secrets are encrypted." | Base64 is encoding; enforce RBAC/encryption/network controls |
+| "Updating Secret volume makes Jedis pool re-AUTH." | Pools hold old connections; design explicit reloads |
+| "Sentinel discovery password equals Redis data password." | Two distinct connections and ACL domains |
+| "Testing only current primary is enough." | Test candidate primaries, replicas, and Sentinel/Cluster redirects |
+| "Rotation passed because old connection PING worked." | Test **new auth/new TLS handshakes** |
+| "Deleting secret from Git HEAD revokes it." | Rotate/revoke and handle history/artifacts |
+| "Every reconnect error is a wrong password." | Could be TLS/CA/SAN, network, role, replication, or ACL permissions |
+| "Rolling back binary rolls back credentials." | Redis runtime, secret store, and client pools may have moved on |
 
-## 29. Checklist triển khai production
+## 29. Production deployment checklist
 
-- [ ] Đã kiểm kê mọi Redis primary, replica, Sentinel, Cluster node, Java clients, automation và endpoints dự phòng.
-- [ ] Đã xác định Redis OSS/managed version và khả năng ACL/TLS của bản triển khai.
-- [ ] Có sơ đồ **data plane vs control plane** và các danh tính/secret riêng.
-- [ ] Không dùng account `default nopass +@all` làm đường truy cập công khai.
-- [ ] User application chỉ có commands, key patterns và channel permissions được duyệt.
-- [ ] Tài khoản Redis admin tách application, có đường quản trị khẩn cấp và audit.
-- [ ] Mỗi environment/service có secret độc lập, không dùng chung staging/production.
-- [ ] Secret được sinh bằng CSPRNG và lưu ở secret manager với quyền tối thiểu.
-- [ ] Mọi secret có owner, scope, version, thời điểm tạo, lịch review và mục tiêu rotation.
-- [ ] Không có plaintext password/private key trong Git, CI logs, container images, URL hoặc ticket.
-- [ ] Redis/Sentinel config và ACL file được bảo vệ quyền đọc/ghi và lưu bền đúng cơ chế.
-- [ ] Có cơ chế nhiều password overlap hoặc versioned users được hỗ trợ.
-- [ ] Server-side **add** trên mọi node diễn ra trước client-side **switch**.
-- [ ] Có kiểm thử AUTH mới bằng **connection mới**, không chỉ connection tồn tại từ trước.
-- [ ] Có canary/rolling deployment để đổi Jedis/Lettuce pool và drain connections cũ.
-- [ ] Đã xác định thời gian overlap, rollback point, owner phê duyệt và SLA.
-- [ ] Old credential bị revoke trên **tất cả** primary/replica/candidate nodes sau chuyển đổi.
-- [ ] Nếu rò rỉ secret, có biện pháp ngắt những connections cũ không đáng tin.
-- [ ] `ACL GETUSER`/`ACL DRYRUN`/`ACL LOG` được dùng theo quyền kiểm toán hợp lệ.
-- [ ] ACL persistence được kiểm tra sau restart, không chỉ runtime `OK`.
-- [ ] Replica `masteruser/masterauth` đã đồng bộ với user/secret trên mọi potential primary.
-- [ ] Sentinel monitor, mesh và discovery users/passwords được quản lý **riêng**.
-- [ ] User application không được publish `__sentinel__:hello` trên data nodes được Sentinel giám sát.
-- [ ] TLS được bật ở data ports và các đường replication/Cluster bus/Sentinel theo chính sách.
-- [ ] Nếu TLS-only, đã xác nhận `port 0` hoặc listener plaintext bị chặn đúng cách.
-- [ ] Certificate SAN/EKU/validity/chain đúng với DNS/IP mà client thực sự truy cập.
-- [ ] Nếu dùng mTLS, peer có client cert/key phù hợp và CA trust đúng.
-- [ ] CA private key không nằm trên Redis/Sentinel/Java nodes.
-- [ ] CA rollover có bước tin cả CA cũ/mới trước khi đổi leaf certificates.
-- [ ] Leaf certificates mới được kiểm tra bằng **TLS handshake mới**, gồm sau failover.
-- [ ] Đã kiểm tra các DNS/announce endpoints của Sentinel và Cluster sau promote/redirect.
-- [ ] Có monitoring certificate expiry cho cả nodes idle/standby.
-- [ ] Đã kiểm thử ACL, TLS, replication, Sentinel quorum và Cluster reconnect trên môi trường cô lập.
-- [ ] Có cảnh báo auth failures, ACL denies, TLS failures, secret version drift và stale consumers.
-- [ ] Java retry xử lý timeout không rõ kết quả bằng idempotency/đối soát, không lặp mù.
-- [ ] Có runbook compromise, lockout, rollback và recover-forward.
-- [ ] Sau rotation đã thu hồi old secret manager version, dọn deployment references và lưu audit evidence.
+- [ ] Inventoried all Redis primaries, replicas, Sentinels, Cluster nodes, Java clients, automation, and standby endpoints.
+- [ ] Identified Redis OSS/managed version and deployment ACL/TLS capabilities.
+- [ ] Mapped **data plane vs. control plane** with separate identities/secrets.
+- [ ] Disabled/avoided `default nopass +@all` as a public/general access path.
+- [ ] Application users hold only approved commands, key patterns, and channel permissions.
+- [ ] Redis admin accounts separated from apps, with emergency recovery and auditing.
+- [ ] Every environment/service has independent secrets, never shared between staging and production.
+- [ ] Secrets generated via CSPRNG and stored in a least-privilege secret manager.
+- [ ] Every secret records owner, scope, version, creation time, review schedule, and rotation target.
+- [ ] No plaintext passwords/private keys in Git, CI logs, container images, URLs, or tickets.
+- [ ] Redis/Sentinel configs and ACL files protected by strict read/write permissions and properly persisted.
+- [ ] Supported multi-password overlap or versioned-user mechanism established.
+- [ ] Server-side **add** across all nodes happens before client-side **switch**.
+- [ ] New `AUTH` tested via **new connections**, not pre-existing connections.
+- [ ] Canary/rolling deployment swaps Jedis/Lettuce pools and drains old connections.
+- [ ] Overlap window, rollback cutoff, approving owner, and SLA defined.
+- [ ] Old credentials revoked across **all** primary/replica/candidate nodes post-cutover.
+- [ ] On leaks, procedures exist to sever untrusted existing connections.
+- [ ] `ACL GETUSER`/`ACL DRYRUN`/`ACL LOG` used with valid audit privileges.
+- [ ] ACL persistence tested across restarts, not just runtime `OK`.
+- [ ] Replica `masteruser`/`masterauth` synced with users/secrets on all potential primaries.
+- [ ] Sentinel monitor, mesh, and discovery users/passwords managed **separately**.
+- [ ] Application users cannot publish to `__sentinel__:hello` on Sentinel-monitored data nodes.
+- [ ] TLS enabled on data ports and replication/Cluster bus/Sentinel paths per policy.
+- [ ] If TLS-only, verified `port 0` or plaintext listeners properly blocked.
+- [ ] Certificate SAN/EKU/validity/chain match DNS/IP clients actually dial.
+- [ ] Under mTLS, peers carry valid client certs/keys and CA trust.
+- [ ] CA private key is absent from Redis/Sentinel/Java nodes.
+- [ ] CA rollover trusts both old and new CAs before swapping leaf certs.
+- [ ] New leaf certs verified with **new TLS handshakes**, including post-failover.
+- [ ] Verified Sentinel and Cluster DNS/announce endpoints after promote/redirect.
+- [ ] Certificate expiry monitoring covers idle/standby nodes too.
+- [ ] Tested ACL, TLS, replication, Sentinel quorum, and Cluster reconnect in isolation.
+- [ ] Alerts configured for auth failures, ACL denies, TLS failures, secret version drift, and stale consumers.
+- [ ] Java retries handle uncertain-outcome timeouts via idempotency/reconciliation, never blind repeats.
+- [ ] Runbooks exist for compromise, lockout, rollback, and recover-forward.
+- [ ] Post-rotation: retired old secret manager versions, cleaned deployment refs, and archived audit evidence.
 
-**Ghi nhớ:** Redis security không kết thúc ở `AUTH` hay `tls-port`. Một chiến lược đáng tin đòi hỏi **identities tách biệt, ACL tối thiểu, bí mật được quản lý theo version, TLS peer verification, thứ tự rotation an toàn, đồng bộ qua replica/Sentinel/Cluster và Java reconnect thực sự bằng credential mới**. Đối với password, triển khai **add → switch → verify → revoke**; đối với CA, triển khai **trust-new → rotate-leaf → verify → untrust-old**. Khi có compromise phải xét cả sessions đã xác thực và phạm vi các node, không chỉ xóa một dòng password khỏi file.
+**Key takeaways:** Redis security does not stop at `AUTH` or `tls-port`. A trustworthy strategy demands **separated identities, minimal ACLs, versioned secret management, TLS peer verification, safe rotation ordering, sync across replicas/Sentinel/Cluster, and genuine Java reconnects using new credentials**. For passwords, execute **add → switch → verify → revoke**; for CAs, execute **trust-new → rotate-leaf → verify → untrust-old**. During compromises, address authenticated sessions and node-wide scope, not just deleting a password line from a file.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — ACL: quản lý user, passwords, keys/channels và persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/)
-- [Redis — ACL SETUSER: các rule >, <, #, !, resetpass và user on/off](https://redis.io/docs/latest/commands/acl-setuser/)
-- [Redis — ACL GENPASS: sinh bí mật ngẫu nhiên](https://redis.io/docs/latest/commands/acl-genpass/)
-- [Redis — ACL DRYRUN: kiểm tra quyền không có side effect](https://redis.io/docs/latest/commands/acl-dryrun/)
-- [Redis — ACL GETUSER: quan sát cấu hình người dùng](https://redis.io/docs/latest/commands/acl-getuser/)
-- [Redis — ACL LOG: audit authorization/authentication failures](https://redis.io/docs/latest/commands/acl-log/)
-- [Redis — ACL SAVE: lưu ACL nếu dùng external aclfile](https://redis.io/docs/latest/commands/acl-save/)
-- [Redis — CLIENT KILL USER: ngắt connections của user](https://redis.io/docs/latest/commands/client-kill/)
-- [Redis — Security: auth, network isolation và ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/)
-- [Redis — TLS encryption: certificate, CA, mTLS, replication, Cluster, Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/security/encryption/)
-- [Redis — Sentinel: ACL monitor, inter-Sentinel, HELLO channel và auth](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/)
-- [Redis — Replication: thông tin masterauth và link trạng thái](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/)
+- [Redis — ACL: managing users, passwords, keys/channels, and persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/)
+- [Redis — ACL SETUSER: >, <, #, !, resetpass, and user on/off rules](https://redis.io/docs/latest/commands/acl-setuser/)
+- [Redis — ACL GENPASS: generating random secrets](https://redis.io/docs/latest/commands/acl-genpass/)
+- [Redis — ACL DRYRUN: testing privileges without side effects](https://redis.io/docs/latest/commands/acl-dryrun/)
+- [Redis — ACL GETUSER: inspecting user configs](https://redis.io/docs/latest/commands/acl-getuser/)
+- [Redis — ACL LOG: auditing authorization/authentication failures](https://redis.io/docs/latest/commands/acl-log/)
+- [Redis — ACL SAVE: saving ACLs when using external aclfile](https://redis.io/docs/latest/commands/acl-save/)
+- [Redis — CLIENT KILL USER: disconnecting user connections](https://redis.io/docs/latest/commands/client-kill/)
+- [Redis — Security: auth, network isolation, and ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/)
+- [Redis — TLS encryption: certificates, CA, mTLS, replication, Cluster, Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/security/encryption/)
+- [Redis — Sentinel: monitor ACL, inter-Sentinel, HELLO channel, and auth](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/)
+- [Redis — Replication: masterauth details and link status](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/)
 - [Redis — Redis Cluster specification: node topology/failover](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
-- [Redis — redis-cli: TLS và xác thực](https://redis.io/docs/latest/develop/tools/cli/)
+- [Redis — redis-cli: TLS and authentication](https://redis.io/docs/latest/develop/tools/cli/)
 - [Redis — Jedis client: connection, authentication, TLS](https://redis.io/docs/latest/develop/clients/jedis/connect/)
-- [Redis — Redis Software ACL: khác biệt so với Redis Open Source](https://redis.io/docs/latest/operate/rs/security/access-control/redis-acl-overview/)
+- [Redis — Redis Software ACL: differences from Redis Open Source](https://redis.io/docs/latest/operate/rs/security/access-control/redis-acl-overview/)

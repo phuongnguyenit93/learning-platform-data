@@ -1,220 +1,220 @@
-# Cân bằng tải, độ hạt công việc và chi phí lập lịch
+# Load Balancing, Task Granularity, and Scheduling Overhead
 
-Khi chia một chương trình thành nhiều công việc để chạy trên nhiều lõi CPU, số lượng worker lớn không tự động làm chương trình nhanh hơn. Nếu một worker nhận quá nhiều việc, các worker khác có thể rảnh trong khi worker đó vẫn bận. Nếu công việc được chia quá nhỏ, hệ thống lại tốn nhiều thời gian tạo task, đưa task vào hàng đợi, đánh thức worker và đồng bộ kết quả. Nếu chia quá lớn, khả năng phân phối lại công việc giảm và tải dễ mất cân bằng.
+When splitting a program into tasks across multiple CPU cores, more workers do not automatically mean a faster program. If one worker gets too much work, others sit idle while it stays busy. If work is split too finely, the system wastes time creating tasks, enqueuing them, waking workers, and synchronizing results. If split too coarsely, redistribution flexibility drops and load easily becomes unbalanced.
 
-Ba yếu tố cần thiết kế cùng nhau là:
+Three factors must be designed together:
 
-- **Cân bằng tải (load balancing):** phân phối công việc sao cho các đơn vị xử lý có lượng việc và thời gian chờ hợp lý.
-- **Độ hạt công việc (task granularity):** kích thước của mỗi phần việc được giao cho một worker.
-- **Chi phí lập lịch (scheduling overhead):** thời gian và tài nguyên dùng để tạo, xếp hàng, phân phối, đồng bộ và hoàn tất công việc.
+- **Load balancing:** distributing work so execution units have reasonable workloads and wait times.
+- **Task granularity:** the size of each piece of work assigned to a worker.
+- **Scheduling overhead:** the time and resources spent creating, queuing, dispatching, synchronizing, and completing tasks.
 
-Mục tiêu không phải làm cho mọi worker có số lượng task bằng nhau bằng mọi giá. Mục tiêu là giảm thời gian hoàn thành toàn bộ workload, giữ worker hữu ích, hạn chế chi phí quản lý và bảo toàn tính đúng đắn của chương trình.
+The goal is not to force every worker to execute the exact same number of tasks at all costs. The goal is to minimize total workload completion time, keep workers doing useful work, curb management overhead, and preserve program correctness.
 
-Bài học này xây dựng mô hình chi phí, so sánh lập lịch tĩnh và động, phân tích chunk size, work stealing và task graph, rồi áp dụng vào vòng lặp song song, xử lý ảnh và dịch vụ nhiều yêu cầu. Người học cũng sẽ biết cách đo imbalance, overhead, throughput và latency để chọn chiến lược phù hợp với workload.
+This lesson builds a cost model, compares static and dynamic scheduling, analyzes chunk sizing, work stealing, and task graphs, and applies them to parallel loops, image processing, and multi-request servers. Learners will also learn how to measure imbalance, overhead, throughput, and latency to choose a strategy fitting the workload.
 
-## 1. Vì sao cần cân bằng tải?
+## 1. Why Is Load Balancing Needed?
 
-Giả sử một chương trình có 100 công việc độc lập và 4 worker. Nếu mỗi công việc mất đúng 10 ms, phân phối 25 việc cho mỗi worker có vẻ hợp lý. Mỗi worker cần khoảng 250 ms và cả chương trình hoàn thành sau khoảng thời gian đó, chưa tính chi phí quản lý.
+Suppose a program has 100 independent jobs and 4 workers. If every job takes exactly 10 ms, assigning 25 jobs per worker looks reasonable. Each worker needs roughly 250 ms and the program finishes around then, excluding management overhead.
 
-Nhưng nếu thời gian mỗi công việc khác nhau, phân phối đều số lượng chưa chắc phân phối đều thời gian:
+However, if job durations vary, equal task counts do not mean equal execution times:
 
-| Worker | Số công việc | Thời gian mỗi việc | Tổng thời gian làm việc |
+| Worker | Job Count | Time per Job | Total Work Time |
 |---|---:|---:|---:|
 | A | 25 | 2 ms | 50 ms |
 | B | 25 | 3 ms | 75 ms |
 | C | 25 | 4 ms | 100 ms |
 | D | 25 | 12 ms | 300 ms |
 
-Ba worker có thể hoàn tất sớm và phải chờ D. Thời gian toàn bộ workload bị quyết định bởi worker chậm nhất cùng các chi phí liên quan. Đây là **load imbalance**.
+Three workers finish early and wait for D. Total workload time is governed by the slowest worker plus related overheads. This is **load imbalance**.
 
-Nếu công việc có thời gian không đồng nhất, hệ thống có thể phân phối theo từng task hoặc theo chunk để worker rảnh nhận thêm việc. Nhưng việc lấy task từ hàng đợi cũng tốn thời gian; nếu mỗi task chỉ mất vài micro giây mà mỗi lần lập lịch tốn gần bằng thời gian đó, lợi ích song song sẽ biến mất.
+When job durations vary, the system can dispatch individual tasks or chunks so idle workers pick up more work. Yet pulling tasks from a queue takes time too; if each task takes only a few microseconds and scheduling takes nearly as long, parallel speedup disappears.
 
-### 1.1. Makespan và thời gian nhàn rỗi
+### 1.1. Makespan and Idle Time
 
-**Makespan** là khoảng thời gian từ lúc bắt đầu đến khi công việc cuối cùng hoàn tất. Với P worker, gọi Wᵢ là tổng thời gian tính toán thực tế của worker i, makespan tối thiểu bị chi phối bởi worker có tổng tải lớn nhất:
+**Makespan** is the elapsed time from start until the last piece of work finishes. With P workers, let Wᵢ be the actual computation time of worker i; minimum makespan is bounded below by the worker with the heaviest load:
 
 \[
 T_{\text{work}} \geq \max_{1 \leq i \leq P} W_i
 \]
 
-Nếu tổng lượng công việc là W, giới hạn lý tưởng khi chia đều là W/P. Nhưng phân phối thực tế thường không đạt chính xác giới hạn này do:
+If total work is W, the ideal bound under equal division is W/P. Real distributions rarely hit this bound exactly because:
 
-- Thời gian mỗi task khác nhau.
-- Task phụ thuộc nhau và không thể chạy sớm.
-- Worker phải chờ dữ liệu hoặc tài nguyên.
-- Có chi phí tạo và phân phối task.
-- Có tranh chấp bộ nhớ, cache, khóa hoặc băng thông.
+- Task durations vary.
+- Dependencies prevent tasks from starting early.
+- Workers wait for data or resources.
+- Task creation and dispatch incur overhead.
+- Contention occurs over memory, caches, locks, or bandwidth.
 
-Một worker kết thúc sớm không nhất thiết là lỗi; điều đáng quan tâm là nó còn có thể nhận việc hữu ích hay không, và chi phí để lấy việc mới có nhỏ hơn lợi ích không.
+One worker finishing early is not necessarily a bug; what matters is whether useful work remains and whether the cost of fetching new work is smaller than the gain.
 
-### 1.2. Hai dạng mất cân bằng thường gặp
+### 1.2. Two Common Forms of Imbalance
 
-- **Mất cân bằng do phân phối:** một số worker được giao nhiều việc hoặc việc nặng hơn ngay từ đầu.
-- **Mất cân bằng do tiến triển:** thời gian chạy thay đổi theo dữ liệu, cache, I/O hoặc sự kiện; các worker ban đầu cân bằng nhưng sau đó lệch nhau.
+- **Assignment imbalance:** some workers are given more work or heavier tasks from the start.
+- **Runtime/progress imbalance:** execution time shifts due to data, caches, I/O, or events; workers start balanced but diverge later.
 
-Ví dụ xử lý ảnh: mỗi worker xử lý một số hàng ảnh. Nếu vùng ảnh có mật độ vật thể khác nhau, một số hàng cần nhiều bước phân tích hơn. Ví dụ server: mỗi request có thể cần một truy vấn nhanh hoặc một pipeline xử lý lâu. Chia số lượng request đều không bảo đảm thời gian xử lý đều.
+Image processing example: each worker processes a group of image rows. If object density varies across regions, some rows require more analysis steps. Server example: each request may trigger a fast cache hit or a slow processing pipeline. Equal request counts do not guarantee equal processing times.
 
-## 2. Mô hình chi phí của chương trình song song
+## 2. Cost Model of a Parallel Program
 
-Để hiểu hiệu năng, cần phân biệt thời gian tính toán hữu ích với thời gian quản lý song song.
+To understand performance, separate useful computation time from parallel management time.
 
-Một mô hình đơn giản:
+A simple model:
 
 \[
 T_P \approx \frac{W}{P} + T_{\text{imbalance}} +
 T_{\text{schedule}} + T_{\text{sync}} + T_{\text{communication}}
 \]
 
-Trong đó:
+Where:
 
-- W: tổng lượng công việc tính toán tuần tự.
-- P: số worker hoặc đơn vị xử lý có thể chạy đồng thời.
-- T_imbalance: thời gian bị kéo dài do tải không đều.
-- T_schedule: chi phí tạo, lấy và phân phối task.
-- T_sync: chi phí khóa, barrier, atomic hoặc chờ điều kiện.
-- T_communication: chi phí trao đổi dữ liệu và di chuyển dữ liệu.
+- W: total sequential computation work.
+- P: number of workers or execution units able to run concurrently.
+- T_imbalance: extra time caused by uneven loads.
+- T_schedule: cost to create, fetch, and dispatch tasks.
+- T_sync: cost of locks, barriers, atomics, or waiting on conditions.
+- T_communication: cost of data exchange and data movement.
 
-Đây là mô hình khái niệm để suy luận, không phải công thức dự báo chính xác cho mọi máy. Các thành phần có thể chồng lấn: một worker chờ dữ liệu có thể đồng thời chịu ảnh hưởng của scheduling hoặc contention.
+This is a conceptual reasoning model, not an exact predictive formula for every machine. Components can overlap: a worker waiting on data may simultaneously experience scheduling or contention delays.
 
-### 2.1. Speedup và efficiency
+### 2.1. Speedup and Efficiency
 
-Speedup đo mức tăng tốc so với chạy tuần tự:
+Speedup measures improvement over sequential execution:
 
 \[
 S(P) = \frac{T_1}{T_P}
 \]
 
-Efficiency đo mức sử dụng hiệu quả số worker:
+Efficiency measures how effectively workers are utilized:
 
 \[
 E(P) = \frac{S(P)}{P}
 \]
 
-Ví dụ, nếu chương trình chạy một worker mất 8 giây, chạy 4 worker mất 3 giây:
+For instance, if 1 worker takes 8 seconds and 4 workers take 3 seconds:
 
-- Speedup = 8/3 ≈ 2,67.
-- Efficiency = 2,67/4 ≈ 0,67, tức khoảng 67%.
+- Speedup = 8/3 ≈ 2.67.
+- Efficiency = 2.67/4 ≈ 0.67, or about 67%.
 
-Phần hiệu năng không đạt mức lý tưởng có thể đến từ phần tuần tự, imbalance, scheduling overhead, đồng bộ hoặc giới hạn bộ nhớ. Không thể kết luận nguyên nhân chỉ từ hai con số speedup và efficiency; cần đo sâu hơn.
+The shortfall from ideal can come from sequential sections, imbalance, scheduling overhead, synchronization, or memory limits. You cannot pinpoint the cause from speedup and efficiency alone; deeper profiling is needed.
 
-### 2.2. Amdahl và phần công việc không thể song song
+### 2.2. Amdahl and Non-Parallelizable Work
 
-Nếu tỷ lệ f của workload bắt buộc tuần tự, speedup lý tưởng bị giới hạn:
+If a fraction f of the workload is strictly sequential, ideal speedup is bounded by:
 
 \[
 S(P) \leq \frac{1}{f + \frac{1-f}{P}}
 \]
 
-Scheduling overhead và load imbalance làm thời gian thực tế lớn hơn giới hạn lý tưởng này. Vì vậy, thêm worker không sửa được phần tuần tự, và cũng không nhất thiết sửa được công việc bị phân phối lệch.
+Scheduling overhead and load imbalance push actual time above this ideal bound. Adding workers cannot fix sequential work, nor does it automatically fix unevenly distributed work.
 
-## 3. Độ hạt công việc (task granularity)
+## 3. Task Granularity
 
-**Độ hạt** mô tả kích thước công việc mà scheduler giao cho một worker trong một lần. Có thể hình dung:
+**Granularity** describes the size of work a scheduler assigns to a worker at one time:
 
-- **Hạt thô (coarse-grained):** mỗi task làm nhiều công việc, thời gian tương đối dài.
-- **Hạt mịn (fine-grained):** mỗi task làm ít việc, thời gian ngắn.
+- **Coarse-grained:** each task performs substantial work and runs relatively long.
+- **Fine-grained:** each task performs little work and finishes quickly.
 
-Ví dụ, xử lý một triệu phần tử:
+Example processing one million elements:
 
-- Hạt thô: chia thành 4 đoạn, mỗi worker xử lý 250.000 phần tử.
-- Hạt mịn: chia thành 10.000 chunk, mỗi chunk 100 phần tử.
+- Coarse-grained: split into 4 segments; each worker handles 250,000 elements.
+- Fine-grained: split into 10,000 chunks of 100 elements each.
 
-Hạt thô giảm số lần lập lịch nhưng có thể làm mất cân bằng nếu thời gian mỗi đoạn khác nhau. Hạt mịn giúp phân phối linh hoạt hơn nhưng làm tăng số lần lấy task, cập nhật hàng đợi, đồng bộ và quản lý metadata.
+Coarse granularity reduces scheduling operations but risks imbalance if segment durations differ. Fine granularity improves distribution flexibility but increases task fetches, queue updates, synchronization, and metadata management.
 
-### 3.1. Vì sao task quá nhỏ gây chậm?
+### 3.1. Why Do Overly Small Tasks Slow Programs Down?
 
-Giả sử một task cần 5 micro giây tính toán nhưng mất 2 micro giây để tạo và phân phối. Gần 29% tổng thời gian task đã dùng cho quản lý:
+Suppose a task takes 5 microseconds to compute and 2 microseconds to create and dispatch. Nearly 29% of total task time goes to management:
 
 \[
-\frac{2}{5+2} \approx 0,286
+\frac{2}{5+2} \approx 0{,}286
 \]
 
-Nếu task chỉ cần 1 micro giây tính toán, cùng overhead 2 micro giây sẽ chiếm 2/3 tổng thời gian. Khi đó, tăng số task có thể làm chương trình chậm hơn.
+If computation is only 1 microsecond, the same 2-microsecond overhead takes 2/3 of total time. Increasing task count then slows the program down.
 
-Task quá nhỏ còn có thể gây:
+Overly small tasks can also cause:
 
-- Tăng số lần khóa hàng đợi hoặc thao tác atomic.
-- Tăng số lượng đối tượng và bộ nhớ metadata.
-- Tăng context switch hoặc wake-up nếu scheduler dùng worker thread.
-- Làm cache locality kém do dữ liệu bị chia nhỏ hoặc di chuyển giữa worker.
-- Tăng chi phí gom kết quả.
+- More queue lock acquisitions or atomic operations.
+- More task objects and metadata memory usage.
+- More context switches or wakeups when using worker threads.
+- Poorer cache locality as data fragments or migrates across workers.
+- Higher result-aggregation cost.
 
-### 3.2. Vì sao task quá lớn cũng gây chậm?
+### 3.2. Why Do Overly Large Tasks Also Slow Programs Down?
 
-Task quá lớn có thể:
+Overly large tasks can:
 
-- Giữ một worker bận lâu trong khi worker khác đã hết việc.
-- Làm chậm thời điểm có thể phân phối lại công việc.
-- Tăng độ trễ của một request trong hệ thống chia sẻ worker.
-- Giảm khả năng hủy, ưu tiên hoặc điều chỉnh tải.
-- Tăng bộ nhớ tạm cần giữ cho mỗi task.
+- Keep one worker busy long after others finish.
+- Delay opportunities to redistribute remaining work.
+- Increase single-request latency in shared-worker systems.
+- Reduce responsiveness for cancellation, prioritization, or load shedding.
+- Increase temporary memory held per task.
 
-Độ hạt phù hợp phụ thuộc thời gian xử lý, mức biến thiên, chi phí scheduler, số worker, dữ liệu và yêu cầu latency.
+Appropriate granularity depends on processing time, variance, scheduler cost, worker count, data layout, and latency targets.
 
-## 4. Chunk và kích thước chunk
+## 4. Chunks and Chunk Size
 
-Trong nhiều hệ thống, scheduler không phân phối từng phần tử riêng lẻ mà phân phối một **chunk** gồm nhiều phần tử hoặc task nhỏ.
+Many systems avoid dispatching individual elements and instead dispatch a **chunk** of multiple elements or micro-tasks.
 
-Nếu có N phần tử và chunk size là C, số chunk xấp xỉ:
+With N elements and chunk size C, the approximate number of chunks is:
 
 \[
 K = \left\lceil \frac{N}{C} \right\rceil
 \]
 
-Chunk lớn:
+Large chunks:
 
-- Ít lần lấy việc và overhead thấp.
-- Tăng locality khi phần tử liên tiếp nằm gần nhau trong bộ nhớ.
-- Nhưng dễ mất cân bằng khi thời gian từng phần tử khác nhau.
+- Fewer fetches and lower overhead.
+- Better locality when consecutive elements sit adjacent in memory.
+- Higher imbalance risk if per-element duration varies.
 
-Chunk nhỏ:
+Small chunks:
 
-- Nhiều cơ hội phân phối lại.
-- Giảm phần việc còn lại của worker chậm ở cuối.
-- Nhưng tăng overhead lập lịch và có thể làm locality kém.
+- More redistribution opportunities.
+- Shrinks the tail work left on slow workers at the end.
+- Increases scheduling overhead and can hurt locality.
 
-Một quy tắc khởi đầu thường dùng là tạo nhiều chunk hơn số worker để có cơ hội cân bằng, nhưng không quá nhiều đến mức scheduler trở thành nút thắt. Đây chỉ là điểm bắt đầu để benchmark, không phải hằng số tối ưu.
+A common starting heuristic is creating more chunks than workers to allow balancing, without creating so many that the scheduler bottlenecks. This is only a starting point for benchmarking, not a universal optimum.
 
-### 4.1. Ví dụ chunk size
+### 4.1. Chunk Size Example
 
-Giả sử có 1.000.000 phần tử và 8 worker:
+Suppose there are 1,000,000 elements and 8 workers:
 
-| Chunk size | Số chunk gần đúng | Đặc điểm |
+| Chunk Size | Approx. Chunks | Characteristics |
 |---:|---:|---|
-| 125.000 | 8 | Mỗi worker nhận một chunk; overhead thấp nhưng khó cân bằng lại |
-| 25.000 | 40 | Có nhiều cơ hội lấy chunk mới |
-| 1.000 | 1.000 | Linh hoạt hơn, nhưng nhiều lần lập lịch hơn |
-| 10 | 100.000 | Rất nhiều chunk; nguy cơ overhead chiếm ưu thế |
+| 125,000 | 8 | One chunk per worker; low overhead, hard to rebalance |
+| 25,000 | 40 | Multiple opportunities to grab new chunks |
+| 1,000 | 1,000 | More flexible, noticeably more scheduling calls |
+| 10 | 100,000 | Huge chunk count; overhead risks dominating |
 
-Nếu mỗi phần tử có thời gian xử lý tương đương, chunk lớn thường hợp lý. Nếu thời gian xử lý lệch mạnh, chunk nhỏ hơn hoặc scheduling động có thể cải thiện makespan.
+If per-element time is uniform, large chunks make sense. If durations skew heavily, smaller chunks or dynamic scheduling can improve makespan.
 
-## 5. Lập lịch tĩnh (static scheduling)
+## 5. Static Scheduling
 
-Với **static scheduling**, công việc được chia và gán cho worker trước hoặc ở đầu vòng lặp. Mỗi worker thường biết phần việc của mình mà không cần liên tục lấy task từ một hàng đợi chung.
+With **static scheduling**, work is partitioned and assigned to workers upfront or at loop entry. Each worker knows its share without repeatedly pulling from a shared queue.
 
-Ví dụ chia 16 phần tử cho 4 worker:
+Example splitting 16 elements across 4 workers:
 
     Worker 0: 0 1 2 3
     Worker 1: 4 5 6 7
     Worker 2: 8 9 10 11
     Worker 3: 12 13 14 15
 
-Ưu điểm:
+Advantages:
 
-- Chi phí lập lịch thấp.
-- Phân phối dễ dự đoán.
-- Có thể giữ locality tốt nếu mỗi worker xử lý vùng dữ liệu liên tiếp.
-- Phù hợp khi mỗi phần tử có chi phí gần tương đương.
+- Low scheduling overhead.
+- Predictable assignment.
+- Preserves good locality when each worker handles contiguous memory.
+- Well suited when elements have nearly equal cost.
 
-Hạn chế:
+Limitations:
 
-- Khó thích ứng nếu thời gian từng phần tử thay đổi.
-- Worker xong sớm có thể phải chờ worker chậm nhất.
-- Dữ liệu phân phối không đều có thể gây imbalance lớn.
+- Adapts poorly if per-element runtime varies.
+- Workers finishing early may wait on the slowest worker.
+- Skewed data can cause severe imbalance.
 
-### 5.1. Static theo block và static theo vòng
+### 5.1. Static Block vs. Static Cyclic
 
-Có thể chia theo block liên tiếp hoặc phân phối vòng:
+Work can be split into contiguous blocks or assigned round-robin:
 
     Block:
       W0: 0 1 2 3
@@ -228,198 +228,198 @@ Có thể chia theo block liên tiếp hoặc phân phối vòng:
       W2: 2 6 10 14
       W3: 3 7 11 15
 
-Block scheduling thường có locality tốt khi các phần tử kề nhau truy cập vùng nhớ gần nhau. Cyclic scheduling có thể phân tán các phần tử nặng đều hơn nếu chi phí có tính chu kỳ theo chỉ số, nhưng có thể làm giảm locality.
+Block scheduling generally has strong locality when adjacent elements touch nearby memory. Cyclic scheduling spreads heavy elements more evenly if cost follows a periodic pattern by index, though it can reduce spatial locality.
 
-## 6. Lập lịch động (dynamic scheduling)
+## 6. Dynamic Scheduling
 
-Với **dynamic scheduling**, worker lấy công việc từ hàng đợi khi sẵn sàng. Worker hoàn tất sớm có thể nhận thêm việc thay vì ngồi chờ worker khác.
+With **dynamic scheduling**, workers pull tasks from a queue when ready. Workers finishing early keep taking work instead of idling.
 
-Mô hình:
+Model:
 
-    Hàng đợi task: [T1][T2][T3][T4][T5]...
-                    |   |   |   |
-                    v   v   v   v
-                   W0  W1  W2  W3
+    Task queue: [T1][T2][T3][T4][T5]...
+                  |   |   |   |
+                  v   v   v   v
+                 W0  W1  W2  W3
 
-Ưu điểm:
+Advantages:
 
-- Thích ứng tốt hơn khi thời gian task không đồng đều.
-- Worker rảnh có thể tiếp tục xử lý.
-- Giảm thời gian nhàn rỗi do phân phối ban đầu không chính xác.
+- Adapts better to uneven task durations.
+- Idle workers stay productive.
+- Reduces idle time from inaccurate initial estimates.
 
-Hạn chế:
+Limitations:
 
-- Mỗi lần lấy task có chi phí.
-- Hàng đợi chung có thể bị tranh chấp.
-- Thứ tự thực thi khó dự đoán.
-- Có thể giảm locality nếu worker liên tục nhận dữ liệu ở nhiều vùng khác nhau.
+- Each task fetch has overhead.
+- Shared queues can suffer contention.
+- Execution order is unpredictable.
+- Locality can suffer as workers pull data from scattered regions.
 
-Dynamic scheduling thường phù hợp khi thời gian xử lý từng phần tử biến thiên hoặc không thể dự đoán trước. Nếu task rất nhỏ, cần gom thành chunk để giảm số lần truy cập hàng đợi.
+Dynamic scheduling fits when per-element cost varies or cannot be predicted upfront. When tasks are tiny, group them into chunks to cut queue accesses.
 
-## 7. Guided scheduling và các chính sách kết hợp
+## 7. Guided Scheduling and Hybrid Policies
 
-**Guided scheduling** thường bắt đầu bằng chunk lớn rồi giảm dần kích thước chunk khi số công việc còn lại giảm. Mục tiêu là giảm overhead ở đầu vòng lặp nhưng vẫn giữ khả năng cân bằng ở giai đoạn cuối.
+**Guided scheduling** typically starts with large chunks and shrinks chunk size as remaining work decreases. The aim is low overhead early in the loop while preserving balance toward the end.
 
-Một cách hình dung:
+Visualizing the progression:
 
-    Đầu vòng lặp:   [chunk lớn] [chunk lớn] [chunk lớn]
-    Giữa vòng lặp:  [chunk vừa] [chunk vừa] [chunk vừa]
-    Cuối vòng lặp:  [chunk nhỏ] [chunk nhỏ] ...
+    Loop start:   [large chunk] [large chunk] [large chunk]
+    Loop middle:  [med chunk] [med chunk] [med chunk]
+    Loop end:     [small] [small] ...
 
-Kích thước chunk chính xác phụ thuộc implementation và tham số tối thiểu. Guided scheduling không phải luôn nhanh hơn dynamic; cần benchmark với workload thực tế.
+Exact chunk sizing depends on implementation and minimum chunk parameters. Guided scheduling is not always faster than dynamic; benchmark on real workloads.
 
-Một số hệ thống còn hỗ trợ:
+Systems may also support:
 
-- **Work queue:** mọi worker lấy task từ một hàng đợi chung.
-- **Per-worker queue:** mỗi worker có hàng đợi riêng để giảm tranh chấp.
-- **Work stealing:** worker hết việc lấy task từ hàng đợi của worker khác.
-- **Priority scheduling:** task có độ ưu tiên cao được chọn trước.
-- **Affinity-aware scheduling:** ưu tiên chạy task gần dữ liệu hoặc trên CPU đã từng chạy task đó.
+- **Work queue:** all workers pull from one shared queue.
+- **Per-worker queue:** each worker keeps its own queue to cut contention.
+- **Work stealing:** idle workers pull tasks from another worker's queue.
+- **Priority scheduling:** higher-priority tasks run first.
+- **Affinity-aware scheduling:** prefers running tasks near their data or on the CPU that previously ran them.
 
-Các chính sách có thể kết hợp. Ví dụ, hệ thống dùng hàng đợi riêng, work stealing khi worker cạn việc và affinity để giữ locality.
+Policies can combine: for instance, per-worker queues, work stealing when empty, and affinity hints to preserve locality.
 
-## 8. Work stealing
+## 8. Work Stealing
 
-**Work stealing** là chiến lược trong đó mỗi worker thường có hàng đợi task riêng. Worker lấy task từ hàng đợi của mình; khi hết việc, nó tìm và lấy một task từ worker khác.
+**Work stealing** is a strategy where each worker typically owns a private task queue. A worker pulls from its own queue; when out of work, it searches and takes a task from another worker.
 
-Mô hình:
+Model:
 
     Queue W0: [A][B][C]       Queue W1: [D]
            |                       |
            v                       v
           W0                      W1
                                    |
-                                   | hết việc
+                                   | out of work
                                    v
-                            steal một task từ W0
+                            steal a task from W0
 
-Work stealing có thể giảm tranh chấp trên một hàng đợi toàn cục và thích ứng với workload có thời gian task khác nhau. Nó thường xuất hiện trong runtime task, fork-join framework và bộ lập lịch song song.
+Work stealing reduces contention on a single global queue and adapts to irregular task durations. It is widely used in task runtimes, fork-join frameworks, and parallel schedulers.
 
-### 8.1. Vì sao steal từ đầu hoặc cuối hàng đợi?
+### 8.1. Why Steal From the Opposite End of a Queue?
 
-Một thiết kế thường dùng là worker sở hữu deque (double-ended queue):
+A common design uses a deque (double-ended queue) per worker:
 
-- Worker chủ lấy task từ một đầu theo thứ tự thuận tiện cho locality.
-- Worker khác steal từ đầu còn lại.
+- The owner pushes and pops from one end in a locality-friendly order.
+- Thieves steal from the opposite end.
 
-Việc này giảm xung đột khi worker chủ và thief thao tác đồng thời, nhưng chi tiết phụ thuộc thuật toán và cấu trúc dữ liệu. Không phải mọi runtime đều dùng cùng hướng lấy task.
+This reduces conflicts when owner and thief operate concurrently, though exact mechanics depend on the algorithm and data structure. Not every runtime uses the same push/pop ends.
 
-### 8.2. Giới hạn của work stealing
+### 8.2. Limits of Work Stealing
 
-Work stealing không loại bỏ mọi chi phí:
+Work stealing is not zero-cost:
 
-- Tìm worker có việc và lấy task tốn thời gian.
-- Nhiều thief có thể tranh cùng một queue.
-- Task bị chuyển sang worker khác có thể làm dữ liệu lạnh cache.
-- Task có phụ thuộc chưa sẵn sàng không thể được thực thi ngay.
-- Với workload rất nhỏ, chi phí steal có thể lớn hơn phần tính toán còn lại.
+- Searching for busy workers and stealing takes time.
+- Multiple thieves can contend on the same victim queue.
+- Migrating a task to another worker can cause cold-cache misses.
+- Tasks with unmet dependencies cannot run immediately.
+- For tiny workloads, steal overhead can exceed remaining computation.
 
-Vì vậy, work stealing thường kết hợp task granularity đủ lớn và cơ chế giữ affinity khi có lợi.
+Consequently, work stealing is usually paired with adequate task granularity and affinity hints where beneficial.
 
-## 9. Task graph và critical path
+## 9. Task Graphs and Critical Path
 
-Không phải mọi task đều độc lập. Một số task chỉ có thể bắt đầu khi các task tiền nhiệm hoàn tất. Có thể biểu diễn chương trình thành **task graph**:
+Not all tasks are independent. Some cannot start until predecessors finish. Programs can be represented as a **task graph**:
 
     A -----> C -----> E
       \       ^
        \     /
         -> B
 
-Trong sơ đồ, C cần A và B hoàn tất trước khi chạy; E cần C. Những cạnh thể hiện quan hệ phụ thuộc.
+In this diagram, C requires A and B to finish first; E requires C. Edges represent dependencies.
 
-**Critical path** là đường phụ thuộc dài nhất tính theo tổng thời gian task. Dù có nhiều worker, thời gian hoàn thành không thể nhỏ hơn độ dài critical path:
+The **critical path** is the longest dependency chain by total task duration. Regardless of worker count, completion time cannot be shorter than the critical path length:
 
 \[
 T_P \geq T_{\text{critical path}}
 \]
 
-Nếu một task nằm trên critical path bị chậm, toàn bộ chương trình có thể bị kéo dài. Cân bằng số lượng task giữa các worker không giải quyết được giới hạn do phụ thuộc tuần tự này.
+If a task on the critical path slows down, the entire program lengthens. Balancing task counts across workers cannot overcome this sequential dependency limit.
 
-### 9.1. Ví dụ pipeline
+### 9.1. Pipeline Example
 
-Một pipeline xử lý dữ liệu có thể gồm:
+A data processing pipeline may consist of:
 
-1. Đọc dữ liệu.
-2. Giải mã.
-3. Biến đổi.
-4. Nén.
-5. Ghi kết quả.
+1. Read data.
+2. Decode.
+3. Transform.
+4. Compress.
+5. Write output.
 
-Các phần tử khác nhau có thể đi qua các giai đoạn đồng thời. Tuy nhiên, trong một phần tử, giai đoạn nén có thể phải chờ biến đổi hoàn tất. Nếu một giai đoạn chậm hơn nhiều, nó trở thành bottleneck và tạo hàng đợi ở phía trước.
+Different items pass through stages concurrently. Within one item, however, compression must wait for transformation to finish. If one stage is much slower, it becomes the bottleneck and builds a queue upstream.
 
-### 9.2. Granularity trong task graph
+### 9.2. Granularity in Task Graphs
 
-Task quá lớn có thể làm giảm số nhánh song song sẵn có. Task quá nhỏ làm tăng số node, cạnh, metadata và chi phí quản lý graph. Cần chọn mức chia để:
+Overly large tasks limit available parallel branches. Overly small tasks inflate node counts, edges, metadata, and graph management cost. Choose granularity to:
 
-- Có đủ task sẵn sàng cho các worker.
-- Không tạo quá nhiều task rỗng hoặc task rất ngắn.
-- Giữ được phụ thuộc cần thiết mà không thêm barrier thừa.
-- Giữ dữ liệu gần worker sẽ sử dụng nó.
+- Keep enough ready tasks for available workers.
+- Avoid excessive empty or ultra-short tasks.
+- Preserve required dependencies without adding unnecessary barriers.
+- Keep data close to the worker consuming it.
 
-## 10. Scheduling overhead đến từ đâu?
+## 10. Where Does Scheduling Overhead Come From?
 
-Scheduling overhead là phần công việc quản lý để đưa task đến nơi thực thi và thu kết quả. Nó có thể gồm:
+Scheduling overhead is the management work required to get tasks to execution and collect results. It can include:
 
-- Tạo đối tượng task, closure hoặc future.
-- Đưa task vào hàng đợi và lấy task ra.
-- Đồng bộ queue bằng mutex hoặc atomic.
-- Đánh thức worker đang ngủ.
-- Context switch giữa các luồng.
-- Theo dõi trạng thái task, dependency và cancellation.
-- Thu gom bộ nhớ hoặc giải phóng tài nguyên sau task.
-- Trao đổi dữ liệu và chuyển task giữa các CPU.
+- Allocating task objects, closures, or futures.
+- Enqueuing and dequeuing tasks.
+- Synchronizing queues with mutexes or atomics.
+- Waking sleeping workers.
+- Context switching between threads.
+- Tracking task state, dependencies, and cancellation.
+- Reclaiming memory or releasing resources post-task.
+- Transferring data and migrating tasks between CPUs.
 
-### 10.1. Chi phí cố định và chi phí theo task
+### 10.1. Fixed Cost vs. Per-Task Cost
 
-Một mô hình gần đúng cho N task:
+An approximate model for N tasks:
 
 \[
 T_{\text{overhead}} \approx T_{\text{startup}} +
 N \cdot t_{\text{schedule}} + T_{\text{sync}}
 \]
 
-Trong đó t_schedule là chi phí trung bình để tạo/đưa/lấy một task. Đây chỉ là mô hình ước lượng; chi phí thực tế có thể phụ thuộc contention, kích thước queue và trạng thái worker.
+Where t_schedule is the average cost to create, enqueue, and dequeue one task. This is only an approximation; actual cost varies with contention, queue size, and worker state.
 
-Nếu mỗi task có thời gian tính toán t_work, tỷ lệ overhead xấp xỉ:
+If each task takes t_work computation time, the overhead ratio is roughly:
 
 \[
 R = \frac{t_{\text{schedule}}}
 {t_{\text{work}} + t_{\text{schedule}}}
 \]
 
-Khi t_work nhỏ, R tăng. Gom nhiều đơn vị công việc thành một chunk có thể giảm số lần lập lịch.
+When t_work is small, R rises. Batching multiple work units into one chunk reduces scheduling frequency.
 
-### 10.2. Worker startup và thread pool
+### 10.2. Worker Startup and Thread Pools
 
-Tạo thread/process mới cho từng task có thể tốn chi phí cấp phát stack, khởi tạo runtime và đăng ký với hệ điều hành. **Thread pool** giữ sẵn một nhóm worker để tái sử dụng:
+Spawning a new thread or process per task incurs stack allocation, runtime initialization, and OS registration costs. A **thread pool** keeps a reusable worker group ready:
 
-- Producer tạo task và đưa vào queue.
-- Worker đang rảnh lấy task.
-- Worker chạy task rồi quay lại queue.
+- Producers submit tasks to a queue.
+- Idle workers pull tasks.
+- Workers run tasks and return to the queue.
 
-Thread pool giảm chi phí tạo/hủy luồng liên tục, nhưng pool có kích thước hữu hạn. Nếu task chặn lâu hoặc pool quá nhỏ, queue có thể tăng và latency tăng. Nếu pool quá lớn, oversubscription và contention có thể làm giảm throughput.
+Thread pools cut repeated thread creation/teardown costs, yet have finite capacity. If tasks block for long periods or the pool is too small, queues grow and latency climbs. If the pool is too large, oversubscription and contention hurt throughput.
 
-### 10.3. Barrier và đồng bộ toàn cục
+### 10.3. Barriers and Global Synchronization
 
-Barrier buộc các worker chờ cho đến khi mọi worker trong nhóm đến cùng một điểm. Barrier hữu ích khi thuật toán có các pha rõ ràng, nhưng một worker chậm có thể khiến tất cả worker khác đứng chờ.
+Barriers force workers to wait until all members reach the same point. Barriers fit phased algorithms cleanly, yet one slow worker stalls everyone else.
 
-Nếu vòng lặp có nhiều barrier nhỏ, chi phí chờ và đồng bộ có thể đáng kể. Khi có thể, thiết kế task dependency hoặc pipeline có thể giảm đồng bộ toàn cục, nhưng phải giữ đúng quan hệ dữ liệu.
+If a loop has many small barriers, waiting and synchronization costs become significant. Where possible, task dependencies or pipelines can reduce global synchronization while preserving data dependencies.
 
-## 11. Locality, cache và NUMA
+## 11. Locality, Caches, and NUMA
 
-Phân phối công việc chỉ dựa trên số task có thể bỏ qua vị trí dữ liệu. CPU thường truy cập nhanh hơn khi dữ liệu còn trong cache gần lõi. Nếu task liên tục chuyển giữa worker hoặc đọc dữ liệu ở vùng nhớ xa, hiệu năng có thể giảm dù tải nhìn bề ngoài cân bằng.
+Distributing work solely by task count ignores data placement. CPUs run much faster when data resides in nearby caches. If tasks bounce across workers or read remote memory, performance can drop even when task counts look balanced.
 
-### 11.1. Cache locality
+### 11.1. Cache Locality
 
-Nếu các phần tử liên tiếp nằm trong cùng cache line, một worker xử lý một block liên tiếp có thể tận dụng cache tốt. Static block scheduling thường có lợi thế này.
+When consecutive elements share cache lines, a worker handling a contiguous block gets good cache utilization. Static block scheduling naturally enjoys this advantage.
 
-Ngược lại, cyclic scheduling hoặc dynamic scheduling với chunk quá nhỏ có thể khiến nhiều worker chạm vào các vùng dữ liệu xen kẽ, làm tăng cache miss hoặc cache-line bouncing.
+Conversely, cyclic scheduling or tiny dynamic chunks can cause multiple workers to touch interleaved regions, increasing cache misses and cache-line bouncing.
 
-### 11.2. False sharing
+### 11.2. False Sharing
 
-**False sharing** xảy ra khi các worker cập nhật các biến khác nhau nhưng các biến nằm trên cùng cache line. CPU phải phối hợp quyền sở hữu cache line giữa các lõi, làm giảm hiệu năng dù chương trình không có race logic trên cùng biến.
+**False sharing** occurs when workers update distinct variables located on the same cache line. The CPU must transfer cache-line ownership between cores, hurting performance even though no logical race exists on the same variable.
 
-Ví dụ:
+Example:
 
 ~~~c
 struct Counters {
@@ -428,26 +428,26 @@ struct Counters {
 };
 ~~~
 
-Nếu worker A liên tục cập nhật count_a và worker B cập nhật count_b, hai biến có thể nằm cùng cache line. Padding hoặc bố trí dữ liệu theo cache line có thể giảm false sharing, nhưng cần đo trước vì padding tăng dung lượng bộ nhớ và phụ thuộc kiến trúc.
+If worker A continually updates count_a and worker B updates count_b, both variables may share a cache line. Padding or aligning data to cache-line boundaries reduces false sharing, though measure first since padding increases memory usage and depends on architecture.
 
-False sharing là vấn đề hiệu năng; nó không giống data race. Hai luồng vẫn có thể cập nhật hai biến riêng biệt một cách đúng đắn nhưng chậm do cache coherence.
+False sharing is a performance issue, not a data race. Two threads still update separate variables correctly, just slowly due to cache coherence traffic.
 
 ### 11.3. NUMA
 
-Trên hệ thống NUMA (Non-Uniform Memory Access), thời gian truy cập RAM phụ thuộc vị trí bộ nhớ so với CPU socket hoặc node. Một worker chạy trên node này nhưng liên tục truy cập dữ liệu nằm ở node khác có thể chịu độ trễ và băng thông kém hơn.
+On NUMA (Non-Uniform Memory Access) systems, RAM access time depends on memory location relative to the CPU socket or node. A worker running on one node while repeatedly reading memory on another suffers higher latency and lower bandwidth.
 
-Các chiến lược:
+Strategies:
 
-- First-touch: khởi tạo dữ liệu trên node mà worker dự kiến sử dụng.
-- CPU affinity: giữ worker gần CPU hoặc node chứa dữ liệu.
-- Chia partition theo NUMA node.
-- Hạn chế di chuyển task nếu dữ liệu lớn và locality quan trọng.
+- First-touch: initialize data on the node whose worker will use it.
+- CPU affinity: keep workers pinned near the CPU or node holding their data.
+- Partition by NUMA node.
+- Limit task migration when datasets are large and locality matters.
 
-Affinity quá cứng có thể làm mất cơ hội cân bằng tải khi một node bận hơn. Cần cân bằng giữa locality và khả năng di chuyển công việc.
+Overly rigid affinity can prevent load balancing when one node is overloaded. Balance locality against work mobility.
 
-## 12. Ví dụ vòng lặp song song với OpenMP
+## 12. Parallel Loop Example with OpenMP
 
-OpenMP cung cấp các chính sách scheduling cho vòng lặp song song. Ví dụ:
+OpenMP offers scheduling policies for parallel loops. Example:
 
 ~~~c
 #include <omp.h>
@@ -467,11 +467,11 @@ int main(void) {
 }
 ~~~
 
-reduction tạo cách kết hợp kết quả cục bộ của các worker để tránh nhiều luồng cập nhật trực tiếp cùng biến sum mà không đồng bộ. schedule(static) phân phối iteration theo cách tĩnh.
+reduction specifies how per-worker local values are combined without unsynchronized concurrent writes to sum. schedule(static) assigns iterations statically.
 
-### 12.1. Static, dynamic và guided
+### 12.1. Static, Dynamic, and Guided
 
-Có thể thay phần schedule:
+You can swap the schedule clause:
 
 ~~~c
 #pragma omp parallel for schedule(static)
@@ -490,35 +490,35 @@ for (int i = 0; i < n; ++i) {
 }
 ~~~
 
-- static: chia iteration trước; có thể chỉ định chunk size nếu muốn.
-- dynamic: worker lấy chunk tiếp theo khi hoàn thành chunk hiện tại; số 64 là chunk size tối thiểu theo dạng khai báo này.
-- guided: chunk thường bắt đầu lớn và giảm dần, không nhỏ hơn chunk size tối thiểu đã chỉ định (ngoại trừ chunk cuối).
+- static: assigns iterations upfront; an optional chunk size may be specified.
+- dynamic: workers pull the next chunk after finishing the current one; 64 specifies the chunk size here.
+- guided: chunks typically start large and shrink, never going below the specified minimum chunk size (except possibly the final chunk).
 
-Chi tiết phân phối chính xác phụ thuộc OpenMP implementation và dạng schedule. Khi không chỉ định chunk, implementation áp dụng quy tắc mặc định của OpenMP.
+Exact distribution details depend on the OpenMP implementation and schedule variant. When no chunk size is given, the implementation applies OpenMP defaults.
 
-### 12.2. Chọn schedule theo workload
+### 12.2. Choosing a Schedule by Workload
 
-| Đặc điểm workload | Chính sách thường đáng thử | Lý do |
+| Workload Characteristics | Policy Worth Trying | Rationale |
 |---|---|---|
-| Mỗi iteration có chi phí gần như nhau | static | Overhead thấp và locality tốt |
-| Chi phí biến thiên mạnh, khó dự đoán | dynamic | Worker rảnh lấy thêm chunk |
-| Muốn giảm overhead đầu vòng lặp nhưng cân bằng ở cuối | guided | Chunk lớn trước, nhỏ dần sau |
-| Dữ liệu có locality theo block | static theo block | Giữ vùng dữ liệu gần worker |
-| Chi phí biến thiên theo mẫu tuần hoàn | static cyclic hoặc dynamic | Cần đo theo cách dữ liệu phân bố |
+| Uniform iteration cost | static | Low overhead and strong locality |
+| Highly variable, unpredictable cost | dynamic | Idle workers pull more chunks |
+| Reduce early overhead, balance at the tail | guided | Large chunks first, smaller later |
+| Block-level data locality | static (blocked) | Keeps data regions near workers |
+| Periodic cost variation | static cyclic or dynamic | Measure based on data distribution |
 
-Không nên chọn dynamic chỉ vì muốn cân bằng tải. Nếu static đã cân bằng tốt và có locality tốt hơn, dynamic có thể làm chậm chương trình.
+Do not pick dynamic solely out of habit for load balancing. If static already balances well with better locality, dynamic can make the program slower.
 
-## 13. Ví dụ thread pool và hàng đợi task
+## 13. Thread Pool and Task Queue Example
 
-Một thread pool thường gồm:
+A thread pool typically includes:
 
-- Một hàng đợi chứa task đang chờ.
-- Một nhóm worker thread.
-- Cơ chế đồng bộ để worker lấy task an toàn.
-- Cơ chế báo kết quả, exception hoặc trạng thái hoàn tất.
-- Chính sách giới hạn số task đang chờ.
+- A queue holding pending tasks.
+- A group of worker threads.
+- Synchronization so workers dequeue tasks safely.
+- Result, exception, or completion reporting.
+- A policy bounding pending tasks.
 
-Mô hình:
+Model:
 
     Producer
        |
@@ -534,167 +534,167 @@ Mô hình:
       +-------+-------+
               |
               v
-       Kết quả / completion
+       Result / completion
 
-### 13.1. Hàng đợi không giới hạn có thể gây vấn đề
+### 13.1. Unbounded Queues Can Cause Problems
 
-Nếu producer tạo task nhanh hơn tốc độ worker hoàn tất, hàng đợi tăng liên tục. Hệ quả:
+If producers enqueue tasks faster than workers complete them, the queue grows continuously. Consequences:
 
-- Bộ nhớ dùng cho task và dữ liệu đính kèm tăng.
-- Thời gian chờ trước khi task bắt đầu tăng.
-- Latency của request tăng dù worker vẫn bận.
-- Khi quá tải, hệ thống có thể hết bộ nhớ hoặc mất khả năng phản hồi.
+- Memory consumed by queued tasks and attached payloads climbs.
+- Queue wait time before execution starts grows.
+- Request latency rises even though workers stay busy.
+- Under overload, the system can exhaust memory or become unresponsive.
 
-**Bounded queue** giới hạn số task chờ. Khi hàng đợi đầy, producer phải chờ, giảm tốc độ, từ chối công việc hoặc áp dụng chính sách backpressure.
+**Bounded queues** cap pending tasks. When full, producers must block, slow down, reject work, or apply backpressure.
 
-### 13.2. Chọn số worker
+### 13.2. Choosing Worker Count
 
-Với workload CPU-bound, số worker ban đầu thường được thử quanh số logical processors có thể sử dụng. Nhưng đây chỉ là mốc thử nghiệm:
+For CPU-bound workloads, initial worker counts are often tested around the number of available logical processors. Yet this is only an experimental baseline:
 
-- SMT không tương đương thêm một lõi vật lý.
-- Runtime có thể có giới hạn song song riêng.
-- Tiến trình có thể bị giới hạn CPU bởi container hoặc cgroup.
-- Một số worker có thể chờ memory bandwidth hoặc khóa.
-- Các tác vụ nền của hệ thống cũng dùng CPU.
+- SMT is not equivalent to adding a full physical core.
+- Runtimes may impose their own concurrency limits.
+- Processes may face CPU quotas from containers or cgroups.
+- Workers may stall on memory bandwidth or locks.
+- Background system tasks also consume CPU.
 
-Với workload I/O-bound, có thể cần nhiều worker hơn số logical processors vì nhiều worker ở trạng thái chờ. Tuy nhiên, tăng worker quá mức có thể làm tăng số kết nối đồng thời, áp lực bộ nhớ và contention ở backend.
+For I/O-bound workloads, more workers than logical processors may be needed since many sit waiting. However, excessive workers increase concurrent connections, memory pressure, and backend contention.
 
-### 13.3. Tránh pool starvation
+### 13.3. Avoiding Pool Starvation
 
-Pool starvation xảy ra khi mọi worker bị chiếm bởi task đang chờ một công việc khác cũng cần chạy trên cùng pool. Ví dụ, mỗi worker submit một task con rồi chặn chờ task con hoàn tất; nếu không còn worker rảnh để chạy task con, hệ thống có thể bị kẹt.
+Pool starvation occurs when all workers are occupied by tasks waiting for other tasks that also need the same pool to run. For example, every worker submits a subtask and blocks waiting for it; with no free workers left to run subtasks, the system deadlocks.
 
-Giải pháp có thể gồm:
+Solutions include:
 
-- Tránh chặn worker khi đợi task con trong cùng pool.
-- Dùng async continuation hoặc cơ chế giúp worker thực thi task khác trong lúc chờ.
-- Tách pool theo loại công việc nếu có lý do và giới hạn rõ ràng.
-- Dùng structured concurrency hoặc task runtime có hỗ trợ dependency phù hợp.
+- Avoid blocking workers waiting on subtasks in the same pool.
+- Use async continuations or allow waiting workers to execute other tasks.
+- Separate pools by task type when justified and clearly bounded.
+- Use structured concurrency or task runtimes with dependency-aware scheduling.
 
-Tách nhiều pool không tự động tốt hơn: nó có thể gây phân mảnh tài nguyên và làm một pool rảnh trong khi pool khác quá tải.
+Splitting into many pools is not automatically better: it can fragment resources and leave one pool idle while another overloads.
 
-## 14. Độ hạt trong các mô hình xử lý thực tế
+## 14. Granularity in Real-World Processing Patterns
 
-### 14.1. Xử lý ảnh
+### 14.1. Image Processing
 
-Một ảnh 8.000 × 8.000 pixel có thể được chia thành tile:
+An 8,000 × 8,000 pixel image can be divided into tiles:
 
-- Tile lớn: ít task, locality tốt, nhưng vùng có nhiều chi phí xử lý có thể làm worker chậm.
-- Tile nhỏ: nhiều cơ hội phân phối, cân bằng tốt hơn nếu độ phức tạp thay đổi theo vùng, nhưng tăng overhead và có thể tạo nhiều biên tile.
+- Large tiles: fewer tasks, strong locality, but heavy regions can slow individual workers.
+- Small tiles: more distribution opportunities, better balance across varying complexity, but more overhead and tile boundaries.
 
-Nếu bộ lọc cần đọc pixel lân cận, tile cần vùng halo/overlap để worker có đủ dữ liệu ở biên. Khi ghép kết quả, phải bảo đảm không ghi chồng sai vùng.
+If filters read neighboring pixels, tiles need halo/overlap regions so workers have border data. When merging outputs, avoid overwriting overlapping regions incorrectly.
 
-### 14.2. Xử lý tập dữ liệu
+### 14.2. Dataset Processing
 
-Với một mảng số lớn, chia block liên tiếp giúp tận dụng cache và prefetcher. Nếu mỗi phần tử có chi phí tính toán gần nhau, static block thường là điểm bắt đầu tốt.
+For large numeric arrays, contiguous blocks leverage caches and prefetchers. If per-element compute cost is uniform, static blocks are a solid starting point.
 
-Nếu một số phần tử kích hoạt nhánh tính toán nặng, dynamic chunking có thể giảm imbalance. Tuy nhiên, chunk quá nhỏ làm worker đọc dữ liệu rải rác và giảm locality.
+If certain elements trigger heavy branches, dynamic chunking reduces imbalance. However, overly small chunks scatter reads and hurt locality.
 
-### 14.3. Máy chủ xử lý request
+### 14.3. Request-Handling Servers
 
-Request không đồng nhất: request đọc cache có thể hoàn tất nhanh, request gọi dịch vụ ngoài có thể chờ lâu, request báo cáo có thể cần nhiều CPU và bộ nhớ.
+Requests are heterogeneous: cache reads finish quickly, external service calls wait long, report generation demands heavy CPU and RAM.
 
-Một server có thể dùng:
+A server might use:
 
-- Event loop để quản lý socket và I/O.
-- Thread pool cho tác vụ blocking hoặc CPU-bound.
-- Queue giới hạn để kiểm soát số công việc chờ.
-- Priority hoặc deadline cho loại request quan trọng.
-- Rate limit và admission control để từ chối tải vượt khả năng.
+- An event loop for sockets and I/O.
+- A thread pool for blocking or CPU-bound work.
+- Bounded queues to cap pending work.
+- Priorities or deadlines for critical request classes.
+- Rate limiting and admission control to shed overload.
 
-Nếu tất cả request được đưa vào cùng một FIFO queue, request dài ở đầu hàng có thể làm request ngắn chờ lâu (head-of-line blocking). Có thể dùng queue theo loại công việc, mức ưu tiên hoặc deadline, nhưng phải tránh starvation của nhóm ưu tiên thấp.
+If all requests share a single FIFO queue, a long request at the head stalls short requests behind it (head-of-line blocking). Separate queues by work class, priority, or deadline help, provided low-priority groups are protected from starvation.
 
-## 15. Priority, deadline và công bằng
+## 15. Priority, Deadlines, and Fairness
 
-Không phải mọi task đều có mức quan trọng giống nhau. Scheduler có thể xét:
+Not all tasks share equal importance. Schedulers may consider:
 
-- Priority: mức ưu tiên tương đối.
-- Deadline: thời điểm task cần hoàn tất.
-- Fairness: cơ hội nhận CPU hoặc worker giữa các task/tenant.
-- Age: thời gian task đã chờ.
-- Cost estimate: thời gian hoặc tài nguyên dự kiến.
+- Priority: relative importance.
+- Deadline: when a task should finish.
+- Fairness: share of CPU or worker time across tasks/tenants.
+- Age: how long a task has waited.
+- Cost estimate: expected time or resource usage.
 
-### 15.1. Priority inversion và starvation
+### 15.1. Priority Inversion and Starvation
 
-Nếu task ưu tiên thấp giữ khóa cần bởi task ưu tiên cao, task cao có thể phải chờ. Đây là một dạng priority inversion. Nếu scheduler liên tục chọn task ưu tiên cao, task ưu tiên thấp có thể bị starvation.
+If a low-priority task holds a lock needed by a high-priority task, the high-priority task must wait. This is priority inversion. Conversely, if a scheduler endlessly picks high-priority tasks, low-priority tasks suffer starvation.
 
-Các chính sách giảm rủi ro:
+Mitigation policies:
 
-- Aging: tăng ưu tiên dần theo thời gian chờ.
-- Giới hạn thời gian chiếm worker.
-- Dùng priority inheritance ở nơi phù hợp với mutex và scheduler hỗ trợ.
-- Đặt quota cho từng nhóm hoặc tenant.
-- Tránh để task giữ khóa trong lúc chờ I/O dài.
+- Aging: gradually raise priority as wait time grows.
+- Capping worker occupancy time.
+- Priority inheritance where supported by mutexes and schedulers.
+- Per-group or per-tenant quotas.
+- Avoiding holding locks across long I/O waits.
 
-### 15.2. Deadline scheduling
+### 15.2. Deadline Scheduling
 
-Với task có deadline, scheduler có thể ưu tiên task có deadline gần. Nhưng deadline gần không phải lúc nào cũng đồng nghĩa task đó có thể hoàn tất kịp; cần ước lượng chi phí và kiểm soát admission.
+For tasks with deadlines, schedulers may prioritize earliest-deadline work. Yet an imminent deadline does not guarantee completion in time; cost estimation and admission control are required.
 
-Trong hệ thống thời gian thực, việc chứng minh deadline cần mô hình thời gian thực và giới hạn worst-case execution time (WCET). Scheduler ưu tiên theo deadline đơn thuần không bảo đảm mọi deadline đều được đáp ứng khi hệ thống bị quá tải.
+In real-time systems, proving deadline compliance requires real-time modeling and worst-case execution time (WCET) bounds. Deadline-priority scheduling alone cannot meet all deadlines under overload.
 
-## 16. Backpressure và admission control
+## 16. Backpressure and Admission Control
 
-Khi tốc độ đến của công việc lớn hơn tốc độ xử lý trong thời gian đủ dài, queue tăng. Không có chiến lược lập lịch nào có thể làm hệ thống xử lý vô hạn tải vượt công suất.
+When arrival rate exceeds processing rate for long enough, queues grow. No scheduling policy can process unbounded overload beyond capacity.
 
-**Backpressure** làm chậm hoặc giới hạn producer để không đẩy thêm công việc vào một hệ thống đã quá tải. **Admission control** quyết định có nhận task mới hay từ chối ngay.
+**Backpressure** slows or limits producers so they do not push more work into an overloaded system. **Admission control** decides whether to accept or immediately reject new tasks.
 
-Một số chính sách:
+Common policies:
 
-- Giới hạn số task đang chờ.
-- Giới hạn số task đang chạy.
-- Từ chối request với mã quá tải hoặc retry-after.
-- Giảm chất lượng xử lý khi tải cao nếu nghiệp vụ cho phép.
-- Giới hạn concurrency theo tenant hoặc loại tác vụ.
-- Dùng timeout và deadline để bỏ công việc không còn giá trị.
+- Cap queued task counts.
+- Cap active task counts.
+- Reject requests with overload codes or retry-after headers.
+- Degrade processing quality under heavy load if business rules permit.
+- Limit concurrency per tenant or task class.
+- Use timeouts and deadlines to drop expired work.
 
-Queue dài có thể làm throughput trông cao trong thời gian ngắn nhưng latency tăng mạnh. Giới hạn queue giúp giữ thời gian chờ có thể kiểm soát và tránh cạn bộ nhớ.
+Long queues can make throughput look high briefly while latency spikes. Bounding queues keeps wait times controllable and prevents memory exhaustion.
 
-## 17. Đo lường load balancing và scheduling
+## 17. Measuring Load Balancing and Scheduling
 
-Không thể chọn granularity chỉ bằng cảm giác. Cần đo cả thời gian tính toán và chi phí quản lý.
+Granularity cannot be chosen by guesswork. Measure both computation time and management cost.
 
-### 17.1. Các chỉ số quan trọng
+### 17.1. Key Metrics
 
-- **Makespan:** thời gian từ khi bắt đầu đến khi task cuối cùng hoàn tất.
-- **Throughput:** số công việc hoàn tất trên một đơn vị thời gian.
-- **Latency:** thời gian từ khi nhận task đến khi hoàn tất; nên xem p50, p95 và p99.
-- **Queue wait:** thời gian task nằm trong queue trước khi chạy.
-- **Execution time:** thời gian worker thực sự chạy task.
-- **Worker utilization:** tỷ lệ thời gian worker có việc hữu ích.
-- **Scheduling overhead:** thời gian tạo, phân phối và quản lý task.
-- **Imbalance:** độ lệch thời gian làm việc giữa worker.
-- **Memory bandwidth/cache misses:** giúp nhận diện bottleneck bộ nhớ và locality.
+- **Makespan:** time from start until the final task finishes.
+- **Throughput:** tasks completed per unit time.
+- **Latency:** time from task arrival to completion; inspect p50, p95, and p99.
+- **Queue wait:** time a task spends waiting in a queue before running.
+- **Execution time:** time workers spend actually running tasks.
+- **Worker utilization:** fraction of time workers perform useful work.
+- **Scheduling overhead:** time creating, dispatching, and managing tasks.
+- **Imbalance:** variance in work times across workers.
+- **Memory bandwidth/cache misses:** helps spot memory and locality bottlenecks.
 
-### 17.2. Đo imbalance
+### 17.2. Measuring Imbalance
 
-Nếu Wᵢ là thời gian worker i thực hiện công việc hữu ích, một chỉ số đơn giản là:
+If Wᵢ is the time worker i spends on useful work, a simple metric is:
 
 \[
 I = \frac{\max_i W_i}{\frac{1}{P}\sum_i W_i}
 \]
 
-I gần 1 cho thấy tổng thời gian hữu ích giữa worker khá đều. I lớn hơn 1 nhiều cho thấy có worker chịu tải cao hơn mức trung bình.
+I close to 1 indicates useful work time is fairly even across workers. I much greater than 1 shows at least one worker bears far more load than average.
 
-Chỉ số này không phản ánh đầy đủ thời gian chờ, overhead hoặc critical path. Nên ghi thêm thời gian worker idle và thời gian task chờ queue.
+This metric does not capture wait time, overhead, or critical paths on its own. Record worker idle time and queue wait time alongside it.
 
-### 17.3. Benchmark có kiểm soát
+### 17.3. Controlled Benchmarking
 
-Một quy trình đo:
+A measurement workflow:
 
-1. Chọn workload đại diện và cố định dữ liệu đầu vào.
-2. Chạy phiên bản tuần tự để lấy baseline.
-3. Đo static scheduling với vài chunk size.
-4. Đo dynamic và guided với cùng số worker.
-5. Thay đổi số worker quanh số CPU logic khả dụng.
-6. Lặp nhiều lần, có warm-up và ghi phân vị latency.
-7. Kiểm tra kết quả tính toán giống nhau giữa các cấu hình.
-8. Ghi CPU utilization, context switch, cache miss hoặc memory bandwidth nếu công cụ hỗ trợ.
-9. Thử lại với dữ liệu có độ biến thiên khác nhau.
+1. Choose a representative workload and fix input data.
+2. Run a sequential version as a baseline.
+3. Measure static scheduling across several chunk sizes.
+4. Measure dynamic and guided with the same worker count.
+5. Vary worker count around available logical CPUs.
+6. Repeat multiple runs with warm-up and record latency percentiles.
+7. Verify output equivalence across all configurations.
+8. Record CPU utilization, context switches, cache misses, or memory bandwidth where tools allow.
+9. Retest with inputs of varying skew.
 
-Không so sánh hai cấu hình khi một cấu hình chạy trên dữ liệu cache nóng và cấu hình kia chạy cache lạnh, hoặc khi tải nền thay đổi lớn. Nên báo cáo cả điều kiện máy, runtime, compiler và số worker.
+Never compare a warm-cache run against a cold-cache run, or runs under shifting background load. Report hardware, runtime, compiler, and worker counts.
 
-## 18. Ví dụ benchmark đơn giản với Python
+## 18. Simple Python Benchmark Example
 
-Đoạn mã dưới đây minh họa cách đo ảnh hưởng của chunk size khi các chunk được gửi vào hàng đợi của ProcessPoolExecutor. Worker rảnh sẽ lấy task tiếp theo từ pool; đây là cách phân phối theo hàng đợi ở mức ứng dụng, không phải phép so sánh đầy đủ mọi chính sách static/dynamic của một runtime song song. Ví dụ dùng nhiều tiến trình vì các bản CPython có GIL thường không chạy song song bytecode CPU-bound bằng nhiều thread.
+The code below shows how to measure chunk-size effects when chunks are queued onto a ProcessPoolExecutor. Free workers pull the next task from the pool; this demonstrates application-level queue dispatch rather than a complete comparison of a parallel runtime's static/dynamic policies. Multiple processes are used because standard CPython builds with the GIL cannot run CPU-bound bytecode in parallel across threads.
 
 ~~~python
 from concurrent.futures import ProcessPoolExecutor
@@ -735,43 +735,43 @@ if __name__ == "__main__":
         )
 ~~~
 
-Ví dụ này có một số giới hạn:
+This example has several limitations:
 
-- Mỗi chunk có chi phí tính toán gần như tương đương, nên static partition có thể đã đủ tốt.
-- ProcessPoolExecutor có chi phí serialize, truyền tham số, IPC và khởi tạo worker.
-- Pool được tạo lại trong mỗi lượt đo nên thời gian bao gồm startup; nếu muốn đo riêng thời gian task, cần giữ pool sống qua nhiều lượt.
-- Kết quả phụ thuộc CPU, hệ điều hành, Python runtime và trạng thái máy.
-- Đây không phải benchmark chuẩn để kết luận chunk size tối ưu cho mọi workload.
+- Every chunk has nearly identical compute cost, so static partitioning may already suffice.
+- ProcessPoolExecutor incurs serialization, argument passing, IPC, and worker startup costs.
+- The pool is recreated per iteration so timings include startup; to measure task time alone, keep the pool alive across trials.
+- Results depend on CPU, OS, Python runtime, and machine load.
+- This is not a universal benchmark for concluding optimal chunk sizes across all workloads.
 
-Để mô phỏng workload không đồng đều, có thể thay work_range bằng hàm có lượng tính toán phụ thuộc vào start hoặc dữ liệu. Khi đó, so sánh cách phân phối chunk và độ lệch thời gian giữa worker sẽ có ý nghĩa hơn.
+To simulate skewed workloads, replace work_range with a function whose computation depends on start or input values. Comparing chunk distributions and per-worker timing skew then becomes much more informative.
 
-## 19. Quy trình chọn granularity trong thực tế
+## 19. Practical Workflow for Selecting Granularity
 
-Một cách tiếp cận thực dụng:
+A pragmatic approach:
 
-1. **Đo baseline:** xác định thời gian tuần tự và phần công việc có thể song song.
-2. **Chọn đơn vị dữ liệu tự nhiên:** ví dụ block mảng, tile ảnh, request batch hoặc node trong task graph.
-3. **Bắt đầu với static:** nếu chi phí công việc tương đối đồng đều, dùng static để có overhead thấp.
-4. **Đo thời gian mỗi worker:** nếu có imbalance rõ, thử chunk nhỏ hơn hoặc dynamic/guided.
-5. **Theo dõi overhead:** nếu số task tăng nhưng throughput giảm, tăng chunk size hoặc gom task.
-6. **Kiểm tra locality:** quan sát cache miss, NUMA và thời gian truy cập bộ nhớ.
-7. **Điều chỉnh số worker:** tránh oversubscription và tính đến giới hạn CPU của môi trường triển khai.
-8. **Đặt giới hạn queue:** nếu workload đến liên tục, dùng backpressure và admission control.
-9. **Xác minh tính đúng đắn:** kiểm tra race, thứ tự kết quả, dependency và lỗi khi hủy task.
-10. **Đo lại dưới tải đại diện:** không chọn cấu hình chỉ dựa trên microbenchmark.
+1. **Measure baseline:** establish sequential runtime and parallelizable share.
+2. **Pick a natural data unit:** such as array blocks, image tiles, request batches, or task-graph nodes.
+3. **Start with static:** when work cost is fairly uniform, use static for low overhead.
+4. **Measure per-worker time:** if clear imbalance appears, try smaller chunks or dynamic/guided.
+5. **Watch overhead:** if task counts climb while throughput drops, increase chunk size or batch tasks.
+6. **Check locality:** inspect cache misses, NUMA, and memory access times.
+7. **Tune worker count:** avoid oversubscription and respect deployment CPU limits.
+8. **Bound queues:** for continuous arrivals, apply backpressure and admission control.
+9. **Verify correctness:** check races, result ordering, dependencies, and cancellation handling.
+10. **Re-measure under representative load:** never tune solely from microbenchmarks.
 
-Mục tiêu là tìm điểm cân bằng giữa khả năng phân phối, overhead, locality và độ trễ của toàn hệ thống.
+The goal is finding a balance among distributability, overhead, locality, and overall system latency.
 
-## 20. Task scheduler và CPU scheduler là hai tầng khác nhau
+## 20. Task Schedulers and OS CPU Schedulers Are Two Distinct Layers
 
-Trong một ứng dụng song song, thường có hai tầng lập lịch:
+A parallel application typically involves two scheduling layers:
 
-1. **Task scheduler của runtime hoặc framework** quyết định task nào được giao cho worker nào.
-2. **CPU scheduler của hệ điều hành** quyết định software thread/worker thread nào được chạy trên logical processor nào.
+1. **The runtime/framework task scheduler** decides which task runs on which worker.
+2. **The OS CPU scheduler** decides which software/worker thread runs on which logical processor.
 
-Mô hình:
+Model:
 
-    Các task của ứng dụng
+    Application tasks
           |
           v
     Task scheduler / runtime
@@ -785,135 +785,135 @@ Mô hình:
           v
     Logical processors / CPU cores
 
-Task scheduler có thể cân bằng task giữa worker, nhưng không kiểm soát hoàn toàn CPU scheduler. Nếu máy đang chạy nhiều tiến trình khác, worker thread có thể phải chờ CPU dù task queue còn việc.
+The task scheduler can balance tasks across workers, yet does not fully control the OS CPU scheduler. If other processes are active on the host, worker threads may wait for CPU even when the task queue has work.
 
-Ngược lại, CPU scheduler của hệ điều hành có thể phân phối công bằng thời gian CPU giữa các thread nhưng không hiểu ý nghĩa nghiệp vụ của từng task. Nó không biết task A là một tile ảnh nặng hay task B là một request có deadline, trừ khi ứng dụng cung cấp thông tin qua cơ chế ưu tiên hoặc chính sách nền tảng.
+Conversely, the OS CPU scheduler fairly allocates CPU time across threads without understanding business semantics of tasks. It does not know task A is a heavy image tile or task B has an urgent deadline unless the application supplies hints via priorities or platform policies.
 
-Vì vậy, khi đo thấy worker chậm, cần xác định nguyên nhân thuộc tầng nào:
+Therefore, when workers appear slow, diagnose which layer is responsible:
 
-- Task queue không có việc để giao.
-- Task scheduler bị contention.
-- Worker đang chờ khóa hoặc dữ liệu.
-- Worker thread runnable nhưng OS chưa cấp CPU.
-- CPU đang bị giới hạn bởi quota hoặc affinity.
-- CPU có việc nhưng bị giới hạn bởi memory bandwidth hoặc cache miss.
+- The task queue has no ready work.
+- The task scheduler has queue contention.
+- Workers are blocked on locks or data.
+- Worker threads are runnable but not scheduled by the OS.
+- CPUs are capped by quotas or affinity masks.
+- CPUs are active but bottlenecked by memory bandwidth or cache misses.
 
-## 21. Work-conserving và fairness
+## 21. Work-Conserving and Fairness
 
-Một scheduler được gọi là **work-conserving** nếu có worker đủ điều kiện chạy và còn task sẵn sàng thì scheduler cố gắng không để worker đó rảnh. Đây là mục tiêu hữu ích để giảm idle time, nhưng có thể xung đột với locality hoặc fairness.
+A scheduler is **work-conserving** if it tries never to leave an eligible worker idle while ready tasks exist. This helps minimize idle time, though it can conflict with locality or fairness.
 
-Ví dụ, worker W0 đang gần dữ liệu của task T. Nếu W1 rảnh và lấy T ngay, hệ thống giảm thời gian idle nhưng có thể phải di chuyển dữ liệu qua cache hoặc NUMA node. Nếu giữ T cho W0, locality tốt hơn nhưng W1 phải chờ.
+For example, worker W0 sits near task T's data. If W1 goes idle and takes T right away, idle time drops, but data may have to cross caches or NUMA nodes. Holding T for W0 preserves locality at the cost of W1 waiting.
 
-**Fairness** là cách phân chia cơ hội sử dụng tài nguyên. Một scheduler có thể tối ưu makespan của toàn workload nhưng khiến một task hoặc tenant chờ lâu. Ngược lại, ưu tiên fairness có thể làm tổng thời gian hoàn thành tăng.
+**Fairness** governs how resource opportunities are shared. A scheduler optimizing total makespan might starve a specific task or tenant. Conversely, prioritizing fairness can lengthen overall completion time.
 
-Thiết kế hệ thống thường cần xác định rõ mục tiêu:
+System design should clarify priorities:
 
-- Tối đa hóa throughput tổng.
-- Giảm p99 latency.
-- Đảm bảo mỗi tenant nhận một phần tài nguyên công bằng.
-- Đáp ứng deadline.
-- Giữ locality và giảm di chuyển dữ liệu.
+- Maximize total throughput.
+- Minimize p99 latency.
+- Ensure fair resource shares per tenant.
+- Meet deadlines.
+- Preserve locality and limit data movement.
 
-Không có một chính sách duy nhất tối ưu đồng thời mọi mục tiêu.
+No single policy optimizes all goals simultaneously.
 
-## 22. Tính xác định và thứ tự hoàn tất
+## 22. Determinism and Completion Order
 
-Khi dùng dynamic scheduling hoặc work stealing, thứ tự task bắt đầu và hoàn tất có thể thay đổi giữa các lần chạy. Nếu chương trình giả định task luôn hoàn tất theo thứ tự đầu vào, kết quả có thể sai.
+When using dynamic scheduling or work stealing, the order in which tasks start and finish can vary across runs. If a program assumes tasks always complete in submission order, results may break.
 
-Ví dụ, task A và B cùng cập nhật một cấu trúc dùng chung. Nếu không có đồng bộ hoặc thiết kế phân vùng dữ liệu, thứ tự xen kẽ có thể làm kết quả khác nhau. Dù từng task độc lập về mặt dữ liệu, kết quả thu về từ worker vẫn có thể đến theo thứ tự khác với thứ tự submit.
+For example, tasks A and B update a shared structure. Without synchronization or partitioned data, interleaving can alter results. Even when tasks are data-independent, results returned from workers can arrive out of submission order.
 
-Các cách quản lý:
+Ways to manage this:
 
-- Gắn sequence number hoặc chỉ số đầu vào vào kết quả.
-- Gom kết quả theo index thay vì thứ tự completion.
-- Dùng reduction với phép kết hợp phù hợp.
-- Thiết kế task độc lập và tránh cập nhật trạng thái chung nếu có thể.
-- Đồng bộ đúng khi nhiều task cùng sửa dữ liệu.
+- Attach sequence numbers or input indices to results.
+- Collect results by index rather than completion order.
+- Use reductions with appropriate associative operators.
+- Keep tasks independent and avoid mutating shared state where possible.
+- Synchronize properly when multiple tasks modify shared data.
 
-Đối với phép cộng số thực, thứ tự cộng có thể ảnh hưởng kết quả do sai số làm tròn. Parallel reduction có thể cho kết quả hơi khác chạy tuần tự dù không có race condition. Nếu cần tính tái lập nghiêm ngặt, phải chọn thuật toán reduction xác định và quy tắc số học phù hợp.
+For floating-point addition, summation order can change results due to rounding error. Parallel reductions can yield slightly different values from sequential runs even without race conditions. When strict reproducibility is required, use deterministic reduction algorithms and appropriate numerical rules.
 
-## 23. Thực hành: tìm chunk size phù hợp
+## 23. Lab: Finding a Suitable Chunk Size
 
-Thực hiện bài thực hành trên một workload có thể chia thành nhiều phần độc lập, chẳng hạn xử lý mảng, lọc ảnh hoặc tính tổng các đoạn dữ liệu.
+Run this exercise on a workload divisible into independent parts, such as array processing, image filtering, or segment summation.
 
-### Phần A — Tạo baseline
+### Part A — Establish Baseline
 
-1. Viết phiên bản tuần tự.
-2. Ghi thời gian chạy, kết quả và kích thước dữ liệu.
-3. Lặp nhiều lần và lấy median, p95 nếu phép đo đủ dài.
-4. Giữ nguyên đầu vào cho các cấu hình sau.
+1. Write a sequential version.
+2. Record runtime, output, and data size.
+3. Repeat multiple times and take the median, plus p95 if runs are long enough.
+4. Keep inputs identical across subsequent configurations.
 
-### Phần B — Chia block tĩnh
+### Part B — Static Block Partitioning
 
-1. Chia dữ liệu thành P block bằng nhau cho P worker.
-2. Đo thời gian từng worker.
-3. Tính makespan và chỉ số imbalance.
-4. Kiểm tra locality và kết quả cuối.
+1. Divide data into P equal blocks for P workers.
+2. Measure per-worker execution times.
+3. Compute makespan and the imbalance index.
+4. Verify locality and final output.
 
-### Phần C — Thử chunk nhỏ hơn
+### Part C — Try Smaller Chunks
 
-1. Chia dữ liệu thành nhiều chunk hơn số worker.
-2. Dùng dynamic queue hoặc scheduler hỗ trợ dynamic.
-3. Đo thời gian queue wait, execution và overhead.
-4. Tăng/giảm chunk size theo từng bước.
-5. Tìm điểm mà giảm imbalance còn đáng giá so với overhead tăng thêm.
+1. Split data into more chunks than workers.
+2. Use a dynamic queue or dynamic scheduler.
+3. Measure queue wait, execution, and overhead times.
+4. Step chunk size up and down.
+5. Find the point where imbalance reduction still justifies added overhead.
 
-### Phần D — Thử workload không đồng đều
+### Part D — Try a Skewed Workload
 
-1. Tạo dữ liệu khiến một số phần tử cần nhiều tính toán hơn.
-2. So sánh static, dynamic và guided.
-3. Quan sát worker nào hoàn tất sớm và worker nào trở thành critical tail.
-4. Thử work stealing nếu runtime hỗ trợ.
-5. Kiểm tra xem dynamic có làm giảm locality hoặc tăng cache miss không.
+1. Generate data where certain elements require heavier computation.
+2. Compare static, dynamic, and guided.
+3. Observe which workers finish early and which form the critical tail.
+4. Test work stealing if the runtime supports it.
+5. Check whether dynamic scheduling hurts locality or increases cache misses.
 
-### Phần E — Thử số worker
+### Part E — Vary Worker Count
 
-1. Chạy với 1, 2, 4, 8 worker hoặc các mức phù hợp với máy.
-2. Ghi speedup và efficiency.
-3. Kiểm tra CPU quota nếu chạy trong container.
-4. Xem liệu throughput có ngừng tăng khi số worker tăng.
-5. Giải thích nguyên nhân dựa trên overhead, memory bandwidth, đồng bộ hoặc phần tuần tự.
+1. Run with 1, 2, 4, 8 workers or counts suited to your machine.
+2. Record speedup and efficiency.
+3. Check CPU quotas if running inside a container.
+4. Observe whether throughput plateaus as workers increase.
+5. Explain causes using overhead, memory bandwidth, synchronization, or sequential sections.
 
-### Kết quả cần nộp
+### Deliverables
 
-- Mã nguồn phiên bản tuần tự và song song.
-- Bảng kết quả theo số worker và chunk size.
-- Thời gian từng worker hoặc biểu đồ worker utilization.
-- Phân tích imbalance và scheduling overhead.
-- Lựa chọn chính sách lập lịch và giải thích trade-off.
-- Kiểm tra chứng minh kết quả tính toán đúng.
+- Sequential and parallel source code.
+- Results table across worker counts and chunk sizes.
+- Per-worker times or worker utilization chart.
+- Analysis of imbalance and scheduling overhead.
+- Chosen scheduling policy and explanation of trade-offs.
+- Verification proving output correctness.
 
-## 24. Những nhầm lẫn thường gặp
+## 24. Common Misconceptions
 
-- **Chia đều số lượng task không đồng nghĩa cân bằng thời gian.** Task có chi phí khác nhau có thể khiến worker lệch tải.
-- **Dynamic scheduling không miễn phí.** Lấy task từ queue, đồng bộ và di chuyển dữ liệu đều có overhead.
-- **Task càng nhỏ không phải lúc nào càng tốt.** Task quá nhỏ làm scheduler chiếm tỷ lệ thời gian lớn.
-- **Task càng lớn không phải lúc nào càng tốt.** Task lớn làm giảm khả năng phân phối lại và tăng critical tail.
-- **Tăng số worker không bảo đảm tăng throughput.** Có thể bị giới hạn bởi phần tuần tự, memory bandwidth, khóa hoặc quota.
-- **Work stealing không loại bỏ mọi imbalance.** Task phụ thuộc, task dài không thể chia và locality vẫn giới hạn khả năng cân bằng.
-- **Static scheduling không phải lúc nào kém linh hoạt.** Với workload đều, static thường giảm overhead và giữ locality tốt.
-- **Một hàng đợi không giới hạn không bảo đảm hệ thống ổn định.** Queue có thể tăng vô hạn khi tải đến vượt công suất.
-- **Task scheduler và CPU scheduler không phải một.** Runtime phân phối task cho worker; OS phân phối worker thread lên CPU.
-- **Worker utilization cao không đồng nghĩa hiệu năng tốt.** Worker có thể bận spin, chờ khóa hoặc xử lý công việc không hữu ích.
-- **Throughput cao không bảo đảm latency thấp.** Queue dài có thể tăng throughput tạm thời nhưng làm p95/p99 xấu đi.
-- **Thứ tự hoàn tất task không nhất thiết giống thứ tự submit.** Cần thiết kế cách gom kết quả và xử lý dữ liệu chung.
+- **Equal task counts mean balanced execution times.** Varying task durations can leave workers unevenly loaded.
+- **Dynamic scheduling is free.** Dequeuing, synchronization, and data movement all add overhead.
+- **Smaller tasks are always better.** Overly small tasks let scheduler overhead dominate runtime.
+- **Larger tasks are always better.** Large tasks restrict redistribution and lengthen the critical tail.
+- **Adding workers guarantees higher throughput.** Sequential fractions, memory bandwidth, locks, or quotas can cap scaling.
+- **Work stealing eliminates all imbalance.** Dependent tasks, indivisible long tasks, and locality still limit balance.
+- **Static scheduling is always inflexible.** On uniform workloads, static cuts overhead and preserves strong locality.
+- **An unbounded queue keeps the system stable.** Queues grow without bound whenever arrival rate exceeds capacity.
+- **Task schedulers and CPU schedulers are the same.** Runtimes dispatch tasks to workers; the OS schedules worker threads onto CPUs.
+- **High worker utilization means good performance.** Workers may be spinning, waiting on locks, or doing redundant work.
+- **High throughput guarantees low latency.** Deep queues can boost temporary throughput while wrecking p95/p99 latency.
+- **Task completion order matches submission order.** Result collection and shared data handling must account for out-of-order completion.
 
-## 25. Tự kiểm tra
+## 25. Self-Check
 
-1. Load imbalance ảnh hưởng makespan như thế nào?
-2. Vì sao chia đều số task có thể vẫn tạo mất cân bằng?
-3. Task granularity là gì? Task quá nhỏ và quá lớn có nhược điểm nào?
-4. Chunk size ảnh hưởng số lần lập lịch và locality như thế nào?
-5. Static, dynamic và guided scheduling khác nhau ở cách phân phối việc nào?
-6. Work stealing hoạt động ra sao và vì sao runtime dùng hàng đợi riêng cho worker?
-7. Task graph và critical path giới hạn speedup như thế nào?
-8. Scheduling overhead gồm những chi phí nào?
-9. Thread pool giúp giảm chi phí gì và có thể gặp pool starvation ra sao?
-10. False sharing khác data race như thế nào?
-11. NUMA locality ảnh hưởng việc phân phối task ra sao?
-12. Vì sao task scheduler và CPU scheduler cần được phân tích ở hai tầng?
-13. Bounded queue và backpressure giúp hệ thống tránh quá tải như thế nào?
-14. Vì sao phải đo queue wait, p95/p99 latency và worker idle bên cạnh throughput?
-15. Khi nào static scheduling phù hợp hơn dynamic scheduling?
+1. How does load imbalance affect makespan?
+2. Why can equal task counts still cause imbalance?
+3. What is task granularity? What are the drawbacks of tasks being too small or too large?
+4. How does chunk size affect scheduling frequency and locality?
+5. How do static, dynamic, and guided scheduling differ in distributing work?
+6. How does work stealing operate, and why do runtimes use per-worker queues?
+7. How do task graphs and critical paths limit speedup?
+8. What costs make up scheduling overhead?
+9. What costs do thread pools save, and how can pool starvation happen?
+10. How does false sharing differ from a data race?
+11. How does NUMA locality affect task distribution?
+12. Why should task schedulers and CPU schedulers be analyzed as two layers?
+13. How do bounded queues and backpressure protect systems from overload?
+14. Why must queue wait, p95/p99 latency, and worker idle time be measured alongside throughput?
+15. When is static scheduling better suited than dynamic scheduling?
 
-Khi hoàn thành bài học và thực hành, người học có thể giải thích mối quan hệ giữa tải, độ hạt và chi phí lập lịch; lựa chọn static, dynamic, guided hoặc work stealing; nhận diện giới hạn do dependency, locality và NUMA; đồng thời đo và điều chỉnh số worker, chunk size và queue policy dựa trên workload thực tế.
+After completing this lesson and lab, learners can explain the relationship among load balance, granularity, and scheduling overhead; choose among static, dynamic, guided, or work stealing; spot bottlenecks from dependencies, locality, and NUMA; and measure and tune worker counts, chunk sizes, and queue policies based on actual workloads.

@@ -1,14 +1,14 @@
-# Phân biệt dependency cache, build cache và configuration cache trong Gradle
+# Distinguishing the dependency cache, build cache, and configuration cache in Gradle
 
-## 1. Mục tiêu: hiểu đúng ba câu hỏi mà Gradle cache giải quyết
+## 1. Goal: understanding the three questions that Gradle caches answer
 
-Khi build một dự án Java bằng Gradle, từ “cache” có thể chỉ **ba cơ chế khác nhau**. Chúng có thể cùng hoạt động trong một lần chạy nhưng lưu **các loại dữ liệu khác nhau**, có điều kiện hit/miss khác nhau và không được “sửa” bằng cùng một câu lệnh.
+When building a Java project with Gradle, the word "cache" can refer to **three different mechanisms**. They can all operate in a single run, yet they store **different kinds of data**, have different hit/miss conditions, and are not "fixed" by the same command.
 
-- **Dependency cache:** “Các metadata và artifact JAR mà build cần lấy từ repositories đã tải/resolve ở lần trước chưa?” Nó giảm download và network round trips khi giải quyết phụ thuộc.
-- **Build cache:** “Với cùng inputs, Gradle đã từng tạo **task outputs** này ở một build nào trước đây chưa?” Nó có thể **khôi phục kết quả** thay vì chạy lại task tốn thời gian.
-- **Configuration cache:** “Với cùng task request và các configuration inputs tương ứng, Gradle có thể dùng lại **task graph cùng cấu hình** đã tính toán ở lần build trước không?” Nó giảm chi phí **configuration phase**.
+- **Dependency cache:** "Have the metadata and JAR artifacts that the build needs from repositories already been downloaded/resolved in a previous run?" It reduces downloads and network round trips during dependency resolution.
+- **Build cache:** "Given the same inputs, has Gradle previously produced these **task outputs** in any earlier build?" It can **restore the result** instead of re-running an expensive task.
+- **Configuration cache:** "Given the same task request and corresponding configuration inputs, can Gradle reuse the **configured task graph** computed in the previous build?" It reduces the cost of the **configuration phase**.
 
-Ba lớp giải quyết ba loại công việc khác nhau:
+The three layers solve three different kinds of work:
 
 ```text
 1. Resolve dependencies       -> Dependency cache (metadata/artifacts)
@@ -16,37 +16,37 @@ Ba lớp giải quyết ba loại công việc khác nhau:
 3. Execute/cache task outputs -> Up-to-date checks + Build cache
 ```
 
-Sơ đồ trên là **mô hình học tập**; trong build thật dependency resolution có thể xảy ra trong configuration hoặc execution tùy API, và configuration cache có thể lưu cả resolved dependency state. Không coi ba bước là một thứ tự cứng tuyệt đối cho mọi Gradle build.
+The diagram above is a **learning model**; in a real build, dependency resolution may happen during configuration or execution depending on the API, and the configuration cache may also store resolved dependency state. Do not treat the three steps as a strict absolute order for every Gradle build.
 
-**Bài học này thuộc Build Tool Gradle → Các lớp cache**. Bạn sẽ biết cách dùng ba cache, nhận diện hit/miss từ log, hiểu `UP-TO-DATE` khác `FROM-CACHE`, thiết lập build cache local/remote, phân tích `--offline` và `--refresh-dependencies`, cũng như thử một lab Java 17+ với Groovy DSL và custom `@CacheableTask`.
+**This lesson belongs to Build Tool Gradle -> Cache Layers.** You will learn how to use the three caches, recognize hits/misses from logs, understand how `UP-TO-DATE` differs from `FROM-CACHE`, configure a local/remote build cache, analyze `--offline` and `--refresh-dependencies`, and try a Java 17+ lab with Groovy DSL and a custom `@CacheableTask`.
 
-## 2. Bảng so sánh trong một phút
+## 2. One-minute comparison table
 
-| Tiêu chí | Dependency cache | Build cache | Configuration cache |
+| Criterion | Dependency cache | Build cache | Configuration cache |
 | --- | --- | --- | --- |
-| Lưu gì? | Metadata module/version, artifact files và kết quả resolution để tái dùng khi cần. | **Task/artifact transform outputs** được tính từ inputs và implementation. | **Configured task graph/state**, task dependencies, task properties và resolved configurations. |
-| Trả lời câu hỏi | “Tôi có cần tải lại thư viện?” | “Tôi có cần chạy lại công việc này?” | “Tôi có cần cấu hình lại build?” |
-| Đơn vị chính | Module coordinates, repository identity, metadata/artifacts. | Task output cache key (implementation, inputs, outputs...). | Cache entry cho **task requests** và các configuration inputs. |
-| Bật mặc định? | **Có**, Gradle tự cache dependencies. | **Chưa bật mặc định** trong tài liệu Gradle 9.9; bật bằng flag/property. | **Chưa bật mặc định** trong tài liệu Gradle 9.9; bật bằng flag/property. |
-| Bật nhanh | Không cần flag riêng. | `--build-cache`. | `--configuration-cache`. |
-| Bật thường xuyên | Cấu hình TTL/repository policy khi cần. | `org.gradle.caching=true`. | `org.gradle.configuration-cache=true`. |
-| Vị trí phổ biến | `$GRADLE_USER_HOME/caches/modules-2/`. | Local build cache trong `$GRADLE_USER_HOME/caches/` hoặc custom directory; có thể thêm **remote build cache**. | `<root-build>/.gradle/configuration-cache/`. |
-| Có thể chia sẻ giữa agents? | Có thể dùng cơ chế dependency cache được cấp phát/copy an toàn; cần chú ý locking/repository provenance. | **Có**, qua remote build cache được cấu hình. | **Không chia sẻ giữa máy** theo tài liệu hiện tại; thường là state cục bộ của build. |
-| Biểu hiện | Bớt HTTP/download; `--offline` resolve được khi artifact đã có. | `FROM-CACHE` trên task cacheable. | Log dạng “configuration cache entry stored/reused”; configuration phase có thể được bỏ qua. |
-| Khi nguồn Java đổi | Không nhất thiết tải lại thư viện. | Relevant task cache key/input thay đổi → execute hoặc cache hit với output phù hợp. | Có thể vẫn reuse configuration nếu source file chỉ là **task input**, không phải config input. |
-| Khi build.gradle đổi | Dependency graph có thể đổi cần resolve. | Build logic/task implementation hoặc task inputs có thể đổi key. | Thường invalidated do configuration input đổi. |
+| What does it store? | Module/version metadata, artifact files, and resolution results for reuse when needed. | **Task/artifact transform outputs** computed from inputs and implementation. | **Configured task graph/state**, task dependencies, task properties, and resolved configurations. |
+| Question answered | "Do I need to download libraries again?" | "Do I need to run this work again?" | "Do I need to configure the build again?" |
+| Primary unit | Module coordinates, repository identity, metadata/artifacts. | Task output cache key (implementation, inputs, outputs...). | Cache entry for **task requests** and configuration inputs. |
+| Enabled by default? | **Yes**, Gradle caches dependencies automatically. | **Not enabled by default** in Gradle 9.9 documentation; enabled via flag/property. | **Not enabled by default** in Gradle 9.9 documentation; enabled via flag/property. |
+| Quick enable | No separate flag needed. | `--build-cache`. | `--configuration-cache`. |
+| Persistent enable | Configure TTL/repository policy when needed. | `org.gradle.caching=true`. | `org.gradle.configuration-cache=true`. |
+| Common location | `$GRADLE_USER_HOME/caches/modules-2/`. | Local build cache in `$GRADLE_USER_HOME/caches/` or a custom directory; a **remote build cache** can be added. | `<root-build>/.gradle/configuration-cache/`. |
+| Shareable across agents? | A safely provisioned/copied dependency cache mechanism can be used; pay attention to locking/repository provenance. | **Yes**, via a configured remote build cache. | **Not shared across machines** per current documentation; usually build-local state. |
+| Observable sign | Fewer HTTP requests/downloads; `--offline` resolves when artifacts are already present. | `FROM-CACHE` on a cacheable task. | Log messages like "configuration cache entry stored/reused"; the configuration phase can be skipped. |
+| When Java source changes | Not necessarily re-downloading libraries. | Relevant task cache key/input changes -> executes or hits cache with matching output. | Can still reuse configuration if source files are only **task inputs**, not config inputs. |
+| When build.gradle changes | The dependency graph may change and require resolution. | Build logic/task implementation or task inputs may change the key. | Usually invalidated because a configuration input changed. |
 
-**Chốt phân biệt:** file `commons-lang3-3.17.0.jar` trong dependency cache **không phải** output `CacheDemo.class` của `compileJava`. Tương tự, cache entry của task `compileJava` không thể thay cho việc Gradle biết **task nào** phải chạy và task đã cấu hình thế nào.
+**Key distinction:** the file `commons-lang3-3.17.0.jar` in the dependency cache is **not** the output `CacheDemo.class` of `compileJava`. Likewise, a cache entry for the `compileJava` task cannot replace Gradle knowing **which tasks** must run and how tasks are configured.
 
-## 3. Gradle build lifecycle và cache nằm ở giai đoạn nào?
+## 3. Gradle build lifecycle and where caches sit
 
-Gradle chia lifecycle thành **initialization → configuration → execution**.
+Gradle divides the lifecycle into **initialization -> configuration -> execution**.
 
-1. **Initialization:** đọc settings, tạo project hierarchy và xử lý settings plugins/build boundaries.
-2. **Configuration:** đánh giá build scripts/plugins, cấu hình tasks và task graph. Trong quá trình này hoặc khi Gradle cần artifact classpath, dependency resolution có thể diễn ra.
-3. **Execution:** kiểm tra task inputs/outputs, bỏ qua tasks không cần thiết, tải output từ build cache nếu phù hợp hoặc chạy actions thực.
+1. **Initialization:** reads settings, builds the project hierarchy, and processes settings plugins/build boundaries.
+2. **Configuration:** evaluates build scripts/plugins, configures tasks and the task graph. During this phase or when Gradle needs an artifact classpath, dependency resolution can occur.
+3. **Execution:** checks task inputs/outputs, skips unnecessary tasks, loads outputs from the build cache if applicable, or runs actual actions.
 
-Đường xử lý khái quát:
+High-level execution path:
 
 ```text
 Start Gradle invocation
@@ -77,25 +77,25 @@ For each relevant task:
 Build result
 ```
 
-Đây là flow giản lược: Gradle có thêm validation, incremental execution, artifact transforms, work avoidance và parallel execution. **Dependency cache không tự là một nhánh “FROM-CACHE”**: dependency download có thể được tránh dù task `compileJava` vẫn chạy thật.
+This is a simplified flow: Gradle also performs validation, incremental execution, artifact transforms, work avoidance, and parallel execution. **The dependency cache is not itself a "FROM-CACHE" branch**: dependency downloads can be avoided even when the `compileJava` task actually executes.
 
-### 3.1. Cache hit không có nghĩa “toàn bộ build không làm gì”
+### 3.1. A cache hit does not mean "the entire build does nothing"
 
-Ví dụ cùng lúc có thể xảy ra:
+For example, all of the following can happen at the same time:
 
-- Configuration cache **REUSED**: Gradle không phải evaluate lại `build.gradle` theo cách thông thường.
-- Dependency cache **HIT**: external JAR đã có; không cần download lại.
-- `:compileJava UP-TO-DATE`: bytecode tồn tại trong workspace và các inputs/outputs không đổi.
-- `:test FROM-CACHE`: output của một task cacheable khác được khôi phục.
-- `:run` vẫn **EXECUTES**: ứng dụng cần chạy để in stdout.
+- Configuration cache **REUSED**: Gradle does not need to re-evaluate `build.gradle` in the normal way.
+- Dependency cache **HIT**: external JARs are already present; no re-download is needed.
+- `:compileJava UP-TO-DATE`: bytecode exists in the workspace and inputs/outputs have not changed.
+- `:test FROM-CACHE`: the output of another cacheable task is restored.
+- `:run` still **EXECUTES**: the application needs to run to print stdout.
 
-Vì thế câu “Gradle cache rồi, tại sao vẫn có task chạy?” không đủ để chẩn đoán. Cần nêu đúng **lớp cache, task, input và outcome**.
+Therefore, asking "Gradle cached it, why did a task still run?" is not enough for diagnosis. You must state the exact **cache layer, task, input, and outcome**.
 
-## 4. Dependency cache — cache thư viện và kết quả resolution
+## 4. Dependency cache — caching libraries and resolution results
 
-### 4.1. Bên trong dependency cache có gì?
+### 4.1. What is inside the dependency cache?
 
-Khi một dự án khai báo:
+When a project declares:
 
 ```groovy
 repositories {
@@ -107,9 +107,9 @@ dependencies {
 }
 ```
 
-Gradle cần xác định module `org.apache.commons:commons-lang3:3.17.0`, metadata (POM/Gradle module metadata nếu có), graph dependencies/variants và artifact thích hợp. Cache lưu thông tin để lần sau không phải lặp lại mọi network request và download.
+Gradle needs to identify the module `org.apache.commons:commons-lang3:3.17.0`, its metadata (POM/Gradle module metadata if available), dependency/variant graph, and appropriate artifact. The cache stores this information so subsequent runs do not repeat every network request and download.
 
-Vị trí thường là:
+The typical location is:
 
 ```text
 ~/.gradle/caches/modules-2/
@@ -122,31 +122,31 @@ Vị trí thường là:
         ...
 ```
 
-Cấu trúc nội bộ, tên thư mục metadata/hash và vị trí chính xác có thể đổi theo Gradle release. Không hardcode `files-2.1` path vào build script hoặc Java application; để Gradle resolve dependency rồi cung cấp classpath.
+The internal structure, metadata/hash directory names, and exact locations may change across Gradle releases. Do not hardcode the `files-2.1` path into a build script or Java application; let Gradle resolve the dependency and provide the classpath.
 
-**Gradle User Home** mặc định là `~/.gradle` trên Unix và thư mục `.gradle` trong user profile trên Windows, trừ khi có `GRADLE_USER_HOME` hoặc `-g`/thiết lập tương ứng. **Đừng nhầm Gradle User Home với root project `.gradle/`**: hai nơi phục vụ mục đích khác.
+**Gradle User Home** defaults to `~/.gradle` on Unix and the `.gradle` directory in the user profile on Windows, unless `GRADLE_USER_HOME`, `-g`, or a corresponding setting is used. **Do not confuse Gradle User Home with the root project's `.gradle/`**: the two locations serve different purposes.
 
-### 4.2. Cache có metadata và artifacts — không phải chỉ một tập JAR
+### 4.2. The cache holds metadata and artifacts — not just a set of JARs
 
-Gradle có thể đã tải POM/module metadata và dựng graph, nhưng chưa cần JAR bytecode cho task hiện tại. Ví dụ:
+Gradle may have downloaded POM/module metadata and built the graph without needing the JAR bytecode yet for the current task. For example:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Lệnh này giúp thấy dependency graph, **không bảo đảm tất cả binary artifacts đã được tải**. Ngược lại, `compileJava` cần compiler classpath và thường khiến JAR liên quan được resolve/tải. Khi làm bài thực hành `--offline`, hãy **warm** một task thật dùng artifact đó.
+This command lets you inspect the dependency graph; it **does not guarantee that all binary artifacts have been downloaded**. Conversely, `compileJava` needs the compiler classpath and typically causes the relevant JARs to be resolved/downloaded. When doing the `--offline` lab, **warm** a real task that uses that artifact.
 
-### 4.3. Thư viện version cố định vs version động
+### 4.3. Fixed-version libraries vs. dynamic versions
 
-Có ba trường hợp:
+There are three cases:
 
-| Khai báo | Đặc điểm |
+| Declaration | Characteristics |
 | --- | --- |
-| `implementation 'org.apache.commons:commons-lang3:3.17.0'` | Version cố định. Gradle tái dùng cache nếu dữ liệu phù hợp và không cần revalidation. |
-| `implementation 'com.example:library:2.+'` | **Dynamic version**: Gradle cần biết version nào hiện match `2.+`, thường cache kết quả chọn version với TTL. |
-| `implementation 'com.example:library:1.0-SNAPSHOT'` | **Changing module**: metadata/artifact có thể đổi dù coordinate không đổi, cần recheck theo TTL/changing status. |
+| `implementation 'org.apache.commons:commons-lang3:3.17.0'` | Fixed version. Gradle reuses the cache if the data matches and revalidation is not needed. |
+| `implementation 'com.example:library:2.+'` | **Dynamic version**: Gradle needs to know which version currently matches `2.+`, typically caching the version selection result with a TTL. |
+| `implementation 'com.example:library:1.0-SNAPSHOT'` | **Changing module**: metadata/artifacts can change even though coordinates do not, requiring rechecks according to TTL/changing status. |
 
-Mặc định Gradle cache **dynamic version selection** và **changing modules** trong khoảng **24 giờ** theo tài liệu dependency caching hiện hành. Có thể điều chỉnh độc lập trong **Groovy DSL**:
+By default, Gradle caches **dynamic version selection** and **changing modules** for about **24 hours** according to current dependency caching documentation. This can be adjusted independently in **Groovy DSL**:
 
 ```groovy
 configurations.configureEach {
@@ -155,9 +155,9 @@ configurations.configureEach {
 }
 ```
 
-Đây là **cấu hình tùy chọn**, không có trong lab baseline. Hãy chọn TTL theo yêu cầu và repository policy; TTL quá ngắn khiến builds liên tục check remote, TTL quá dài dễ giữ snapshot/version selection cũ.
+This is an **optional configuration**, not included in the baseline lab. Choose the TTL based on requirements and repository policy; too short a TTL causes builds to constantly check the remote, while too long a TTL risks keeping stale snapshots/version selections.
 
-Để tự khai báo một module “được publish lại cùng version” là changing:
+To explicitly declare a module that is "republished under the same version" as changing:
 
 ```groovy
 dependencies {
@@ -167,71 +167,71 @@ dependencies {
 }
 ```
 
-Đây là **fragment minh họa** dùng module giả `com.example:custom-lib`, không chạy riêng được nếu kho không có artifact đó. Với release libraries, nên tránh republish cùng coordinate, sử dụng immutable versions và dependency locking/verification khi cần reproducibility.
+This is an **illustrative fragment** using a hypothetical module `com.example:custom-lib`; it cannot run on its own if the repository does not contain that artifact. For release libraries, avoid republishing under the same coordinates, and use immutable versions along with dependency locking/verification when reproducibility is required.
 
-### 4.4. Repository identity và nguồn tải
+### 4.4. Repository identity and download provenance
 
-Gradle ghi nhận artifact cùng repository/metadata provenance: các repositories có thể phục vụ bytes khác nhau cho cùng group:name:version. Cache không phải một danh sách file được dùng tùy tiện giữa mọi repository.
+Gradle records artifacts together with repository/metadata provenance: different repositories can serve different bytes for the same `group:name:version`. The cache is not an arbitrary file list shared indiscriminately across all repositories.
 
-Các hệ quả:
+Consequences:
 
-- Nếu đổi `mavenCentral()` sang private repository hoặc thứ tự/filter repositories, Gradle có thể cần query lại và không dùng artifact cached từ nguồn khác theo cách bạn kỳ vọng.
-- Một private artifact đã cache trên máy A không có nghĩa máy B, dùng repository policy khác, sẽ resolve được trong `--offline`.
-- Đừng copy một thư mục JAR từ dependency cache rồi cho consumer tự tham chiếu bằng absolute path; việc đó bỏ qua metadata/variant/security policy và dễ hỏng khi Gradle dọn cache.
-- Với CI, dùng artifact repository proxy/mirror được kiểm soát, dependency locking/verification và cache policy rõ ràng.
+- If you switch from `mavenCentral()` to a private repository or change repository order/filters, Gradle may need to re-query and may not use cached artifacts from another source in the way you expect.
+- A private artifact cached on machine A does not mean machine B, using a different repository policy, can resolve it in `--offline`.
+- Do not copy a JAR directory out of the dependency cache and have consumers reference it by absolute path; doing so bypasses metadata/variant/security policies and easily breaks when Gradle cleans the cache.
+- For CI, use controlled artifact repository proxies/mirrors, dependency locking/verification, and explicit cache policies.
 
-### 4.5. Lệnh --offline: dùng cache hiện có, không tự tạo artifacts
+### 4.5. The --offline flag: use existing cache, do not fabricate artifacts
 
 ```bash
 ./gradlew compileJava --offline --console=plain
 ```
 
-`--offline` yêu cầu Gradle dependency resolution **không truy cập remote repositories** mà dựa vào những gì đã cache. Nó hữu ích khi ngắt mạng hoặc muốn phát hiện dependencies chưa được chuẩn bị.
+`--offline` instructs Gradle dependency resolution **not to access remote repositories** and instead rely on what is already cached. It is useful when disconnected from the network or when you want to detect unprepared dependencies.
 
-Nếu thiếu artifact/metadata cần thiết, build **fail**, dù source Java không đổi. Điều đó **không chứng minh build cache hay configuration cache bị hỏng**.
+If required artifacts/metadata are missing, the build **fails**, even if the Java source has not changed. That **does not prove the build cache or configuration cache is broken**.
 
-**Giới hạn quan trọng:** nếu Gradle Wrapper distribution chưa có, chính Wrapper có thể cần tải Gradle trước khi `--offline` được Gradle xử lý. Một custom Gradle task tự gọi HTTP cũng không nhất thiết bị chặn chỉ bởi `--offline`; flag này không phải firewall cho mọi process.
+**Important limitation:** if the Gradle Wrapper distribution is not yet present, the Wrapper itself may need to download Gradle before `--offline` is processed by Gradle. A custom Gradle task that makes HTTP calls on its own is also not necessarily blocked solely by `--offline`; this flag is not a firewall for every process.
 
-### 4.6. Lệnh --refresh-dependencies: refresh resolution, không xóa mọi cache
+### 4.6. The --refresh-dependencies flag: refresh resolution, do not delete all caches
 
 ```bash
 ./gradlew compileJava --refresh-dependencies --console=plain
 ```
 
-Gradle recheck metadata/artifacts qua repositories và recompute dynamic/changing selections phù hợp. Nó **không bắt buộc tải lại mọi bytes**: có thể dùng HTTP HEAD/checksum hoặc cache content nếu server cho biết artifact không đổi.
+Gradle rechecks metadata/artifacts against repositories and recomputes dynamic/changing selections as appropriate. It **does not force re-downloading all bytes**: it can use HTTP HEAD/checksums or cached content if the server indicates the artifact has not changed.
 
-**Không đồng nhất**:
+**Do not equate**:
 
-- `--refresh-dependencies` ≠ `clean`.
-- `--refresh-dependencies` ≠ xóa `$GRADLE_USER_HOME/caches`.
-- `--refresh-dependencies` ≠ `--rerun-tasks`.
-- `--refresh-dependencies` không có nghĩa build cache/task outputs hoặc configuration cache đều bị xóa.
+- `--refresh-dependencies` != `clean`.
+- `--refresh-dependencies` != deleting `$GRADLE_USER_HOME/caches`.
+- `--refresh-dependencies` != `--rerun-tasks`.
+- `--refresh-dependencies` does not mean the build cache/task outputs or configuration cache are deleted.
 
-Nếu mục tiêu là quan sát **chính dependency resolution** khi configuration cache đã bật, bạn có thể chạy tách bạch:
+If your goal is to observe **dependency resolution itself** when the configuration cache is enabled, you can run it in isolation:
 
 ```bash
 ./gradlew compileJava --no-configuration-cache --refresh-dependencies --console=plain
 ```
 
-Cú pháp này cô lập thí nghiệm khỏi việc reuse configured task graph; nó **không mặc định cần thiết trong mọi dự án**. Khi build thực có configuration cache, Gradle có thể lưu resolved dependency state và thay đổi cách/điểm thực hiện resolution; hãy đọc logs đúng chế độ.
+This syntax isolates the experiment from reusing a configured task graph; it is **not required by default in every project**. In a real build with the configuration cache, Gradle can store resolved dependency state and change how/when resolution runs; read the logs for the right mode.
 
-### 4.7. Dependency cache và bảo mật
+### 4.7. Dependency cache and security
 
-Dependency cache là **bộ nhớ hiệu năng**, không phải bộ chứng nhận artifact đáng tin. Để giảm rủi ro supply-chain:
+The dependency cache is a **performance cache**, not a trust certificate for artifacts. To reduce supply-chain risk:
 
-- Dùng HTTPS repositories được quản trị; hạn chế repositories thừa, tránh HTTP fallback.
-- Pin release versions, hạn chế dynamic versions/changing modules trong CI phát hành.
-- Áp dụng **dependency verification** (checksums/signatures theo policy), dependency locking và repository content filters khi phù hợp.
-- Không sửa binary cached JAR bằng tay hoặc tắt verification chỉ để “cache hit”.
-- Không xóa toàn bộ Gradle User Home khi chỉ một dependency thiếu; xác định coordinate, repository, credentials và lỗi network trước.
+- Use managed HTTPS repositories; limit unnecessary repositories and avoid HTTP fallbacks.
+- Pin release versions, and limit dynamic versions/changing modules in release CI.
+- Apply **dependency verification** (checksums/signatures per policy), dependency locking, and repository content filters where appropriate.
+- Never manually modify cached JAR binaries or disable verification just to get a "cache hit."
+- Do not delete the entire Gradle User Home when only a single dependency is missing; identify the coordinate, repository, credentials, and network error first.
 
-## 5. Build cache — cache task outputs, không phải thư viện
+## 5. Build cache — caching task outputs, not libraries
 
-### 5.1. Khi nào task output được tái sử dụng?
+### 5.1. When are task outputs reused?
 
-Gradle có thể biết một task đã từng nhận **cùng inputs và cùng implementation**, và output của task cacheable đã được lưu. Khi output workspace không còn, Gradle lấy bản lưu từ build cache thay vì chạy lại công việc.
+Gradle can determine that a task previously received the **same inputs and the same implementation**, and that the cacheable task's outputs were stored. When the workspace outputs are no longer present, Gradle fetches the stored copy from the build cache instead of re-running the work.
 
-Ví dụ với `compileJava`:
+Example with `compileJava`:
 
 ```text
 src/main/java/example/CacheDemo.java
@@ -243,57 +243,57 @@ src/main/java/example/CacheDemo.java
     build/classes/java/main/example/CacheDemo.class
 ```
 
-Dependency JAR như Commons Lang là **input classpath** cho compilation. Bytecode `CacheDemo.class` là **task output**. Build cache giúp tái sử dụng bytecode đầu ra nếu cache key khớp; nó không thay Maven Central hoặc dependency resolution.
+Dependency JARs such as Commons Lang are **input classpath** for compilation. Bytecode `CacheDemo.class` is the **task output**. The build cache lets Gradle reuse output bytecode if the cache key matches; it does not replace Maven Central or dependency resolution.
 
-### 5.2. Bật build cache
+### 5.2. Enabling the build cache
 
-Chỉ cho một invocation:
+For a single invocation only:
 
 ```bash
 ./gradlew compileJava --build-cache --console=plain
 ```
 
-Hoặc trong `gradle.properties` của project/user:
+Or in the project/user `gradle.properties`:
 
 ```properties
 org.gradle.caching=true
 ```
 
-Tắt cho một invocation:
+Disable for a single invocation:
 
 ```bash
 ./gradlew compileJava --no-build-cache --console=plain
 ```
 
-**Theo tài liệu Gradle 9.9**, build cache **chưa bật mặc định**. Việc local build cache directory đã được cấu hình mặc định **không đồng nghĩa chế độ task output caching đang bật**. Build cache có thể được bật qua CLI hoặc property mà không cần thiết lập remote server.
+**Per Gradle 9.9 documentation**, the build cache is **not enabled by default**. Having a local build cache directory configured by default **does not mean task output caching mode is enabled**. The build cache can be enabled via CLI or property without setting up a remote server.
 
-### 5.3. Cache key gồm những thông tin nào?
+### 5.3. What information makes up a cache key?
 
-Một cacheable task có cache key chịu ảnh hưởng từ:
+A cacheable task has a cache key influenced by:
 
-- Implementation/task action classpath, bao gồm code plugin/build logic liên quan.
-- Names/values của **declared task input properties**.
-- Input files, normalized paths và file contents theo annotations.
-- Names của declared output properties và các yếu tố cần thiết để outputs có thể được tái sử dụng an toàn.
-- Những yếu tố trong Gradle input snapshotting/caching rules.
+- Implementation/task action classpath, including relevant plugin/build logic code.
+- Names/values of **declared task input properties**.
+- Input files, normalized paths, and file contents according to annotations.
+- Names of declared output properties and factors required so outputs can be reused safely.
+- Factors in Gradle input snapshotting/caching rules.
 
-**Không** nghĩ đơn giản rằng cache key chỉ là hash của Java source. Đổi compiler/toolchain, options, plugin implementation, relevant classpath hoặc generated inputs có thể tạo key khác. Task path không phải input trực tiếp vào cache key theo thiết kế, giúp outputs có thể được chia sẻ giữa tasks phù hợp, nhưng cacheability/relocatability và normalization mới quyết định kết quả thực.
+**Do not** naively assume the cache key is just a hash of the Java source. Changing the compiler/toolchain, options, plugin implementation, relevant classpath, or generated inputs can produce a different key. By design, the task path is not a direct input to the cache key, allowing outputs to be shared across matching tasks, though cacheability/relocatability and normalization determine the actual result.
 
-Để tái sử dụng output an toàn, task phải:
+To reuse outputs safely, a task must:
 
-1. Tạo outputs **deterministic** từ declared inputs.
-2. Khai báo đủ inputs (`@Input`, `@InputFiles`, `@Classpath`...) và outputs (`@OutputFile`, `@OutputDirectory`...).
-3. Không có hidden inputs như current time/random/environment không được mô hình hóa.
-4. Không tạo side effects quan trọng ngoài outputs đã khai báo.
-5. Cho phép Gradle xác định task thực sự **cacheable**.
+1. Produce **deterministic** outputs from declared inputs.
+2. Declare all inputs (`@Input`, `@InputFiles`, `@Classpath`...) and outputs (`@OutputFile`, `@OutputDirectory`...).
+3. Have no unmodeled hidden inputs such as current time/random/environment.
+4. Produce no significant side effects outside declared outputs.
+5. Allow Gradle to determine that the task is genuinely **cacheable**.
 
-### 5.4. @CacheableTask và built-in tasks
+### 5.4. @CacheableTask and built-in tasks
 
-**Không phải mọi task đều cacheable.** Một custom task type thường phải opt in bằng `@CacheableTask` và khai báo inputs/outputs phù hợp. Gradle có các built-in tasks hỗ trợ cache như `JavaCompile`, `Test`, `Javadoc`, `ValidatePlugins` và một số artifact transforms.
+**Not every task is cacheable.** A custom task type usually must opt in with `@CacheableTask` and declare appropriate inputs/outputs. Gradle includes built-in cache-supporting tasks such as `JavaCompile`, `Test`, `Javadoc`, `ValidatePlugins`, and certain artifact transforms.
 
-Ngược lại, `Copy`/`Jar` thường không nên cache như task tiêu tốn tính toán lớn: việc copy/repack có thể nhanh, và không có nghĩa mọi task loại đó mặc định đọc/ghi build cache.
+Conversely, `Copy`/`Jar` generally should not be cached like expensive computational tasks: copying/repacking can be fast, and not every task of those types reads/writes the build cache by default.
 
-Một task chỉ ghi console như:
+A task that only writes to the console, such as:
 
 ```groovy
 tasks.register('sayHi') {
@@ -303,37 +303,37 @@ tasks.register('sayHi') {
 }
 ```
 
-không có file output được khai báo. **Không nên** giả định `--build-cache` làm task này được cache hay có `FROM-CACHE`.
+has no declared output files. **Do not** assume `--build-cache` makes this task cacheable or produces `FROM-CACHE`.
 
-### 5.5. UP-TO-DATE khác FROM-CACHE
+### 5.5. UP-TO-DATE vs. FROM-CACHE
 
-Đây là điểm người học phải phân biệt:
+This is a distinction learners must master:
 
-| Gradle outcome | Ý nghĩa |
+| Gradle outcome | Meaning |
 | --- | --- |
-| `SUCCESS` (hoặc task không có label) | Task actions đã thực thi thành công. |
-| `UP-TO-DATE` | Workspace hiện có outputs và snapshot inputs/outputs khớp; **không cần thực thi lại**. |
-| `FROM-CACHE` | Task outputs được **khôi phục từ build cache** với matching cache key. |
-| `NO-SOURCE` | Task có loại source processing nhưng không có source cần xử lý. |
-| `SKIPPED` | Task skip do enabled/onlyIf/skip reason. |
-| `FAILED` | Task execution không thành công. |
+| `SUCCESS` (or task with no label) | Task actions executed successfully. |
+| `UP-TO-DATE` | The workspace already has outputs and the input/output snapshots match; **no re-execution needed**. |
+| `FROM-CACHE` | Task outputs were **restored from the build cache** with a matching cache key. |
+| `NO-SOURCE` | A source-processing task has no sources to process. |
+| `SKIPPED` | Task was skipped due to enabled/`onlyIf`/skip reason. |
+| `FAILED` | Task execution failed. |
 
-`UP-TO-DATE` **không chứng minh** build cache đang bật: Gradle kiểm tra up-to-date ngay cả khi `--no-build-cache`. `FROM-CACHE` **không có nghĩa** Gradle vừa lấy Maven dependency từ Internet; đó là một task-output restoration.
+`UP-TO-DATE` **does not prove** the build cache is enabled: Gradle performs up-to-date checks even with `--no-build-cache`. `FROM-CACHE` **does not mean** Gradle just fetched a Maven dependency from the Internet; it is a task-output restoration.
 
-Nếu workspace đã có output và được xem là up-to-date, Gradle thường **không cần hỏi build cache** cho task đó. Muốn minh họa `FROM-CACHE` cần loại bỏ local output (như `clean`) mà vẫn **giữ build cache**.
+If the workspace already has outputs and is considered up-to-date, Gradle usually **does not need to consult the build cache** for that task. To demonstrate `FROM-CACHE`, you need to remove local outputs (such as via `clean`) while **preserving the build cache**.
 
-### 5.6. Local vs remote build cache
+### 5.6. Local vs. remote build cache
 
-Build cache có:
+The build cache has:
 
-- **Local cache:** trên máy hiện tại (mặc định nằm trong Gradle User Home). Một Gradle invocation có thể lấy output của build trước cùng máy, kể cả sau `clean`.
-- **Remote cache:** HTTP/cache service nội bộ hoặc backend tương thích, có thể chia sẻ cacheable outputs giữa dev/CI machines. Tổ chức thường cho CI **push**, dev **pull only** để hạn chế artifacts không tin cậy.
+- **Local cache:** on the current machine (located by default in Gradle User Home). A Gradle invocation can retrieve outputs from an earlier build on the same machine, even after `clean`.
+- **Remote cache:** an internal HTTP/cache service or compatible backend that can share cacheable outputs across dev/CI machines. Organizations typically allow CI to **push** and developers to **pull only** to limit untrusted artifacts.
 
-Khi cả hai cache hoạt động, Gradle ưu tiên tìm local rồi remote; nếu load từ remote, bản đó có thể được lưu local cho lần sau. **Remote cache chỉ hoạt động khi được cấu hình**, không xuất hiện chỉ vì bật `--build-cache`.
+When both caches are active, Gradle checks local first and then remote; if loaded from remote, that entry can be saved locally for next time. **A remote cache only works when configured**; it does not appear merely from enabling `--build-cache`.
 
-### 5.7. Cấu hình local/remote cache bằng settings.gradle
+### 5.7. Configuring local/remote cache in settings.gradle
 
-Ví dụ **local-only**:
+**Local-only** example:
 
 ```groovy
 buildCache {
@@ -344,9 +344,9 @@ buildCache {
 }
 ```
 
-Đây là fragment trong `settings.gradle`, dùng khi muốn kiểm soát local cache. Vẫn cần `--build-cache` hoặc `org.gradle.caching=true` để Gradle thật sự bật task output caching.
+This is a fragment in `settings.gradle`, used when you want control over the local cache. You still need `--build-cache` or `org.gradle.caching=true` for Gradle to actually enable task output caching.
 
-Ví dụ **remote-only-as-addition** (host minh họa, cần endpoint hợp lệ mới dùng được):
+**Remote-only-as-addition** example (illustrative host; requires a valid endpoint to work):
 
 ```groovy
 buildCache {
@@ -361,50 +361,50 @@ buildCache {
 }
 ```
 
-Fragment này **thay thế** fragment local-only nếu cần remote, không dán cả hai. `https://cache.example.org/cache/` là URL minh họa, **không phải server đang tồn tại được bảo đảm**. Nếu cache riêng yêu cầu authentication, lấy credentials qua Gradle Provider/secrets; không viết plaintext token vào Git. Không tắt certificate validation hoặc dùng HTTP không an toàn để “làm cho cache hoạt động”.
+This fragment **replaces** the local-only fragment if a remote cache is needed; do not paste both. `https://cache.example.org/cache/` is an illustrative URL, **not a guaranteed live server**. If a private cache requires authentication, obtain credentials through Gradle Providers/secrets; do not write plaintext tokens into Git. Do not disable certificate validation or use insecure HTTP just to "make the cache work."
 
-**Phân biệt quyền đọc/ghi**: `enabled` điều khiển liệu cache backend được dùng để đọc; `push` điều khiển có ghi outputs lên backend hay không. Remote cache theo chính sách doanh nghiệp thường `push = false` trên developer machines.
+**Distinguishing read/write permissions**: `enabled` controls whether the cache backend is used for reading; `push` controls whether outputs are written to the backend. Enterprise remote cache policies typically set `push = false` on developer machines.
 
-## 6. Configuration cache — cache cấu hình và task graph
+## 6. Configuration cache — caching configuration and the task graph
 
-### 6.1. Build config có thể rất tốn kém
+### 6.1. Build configuration can be very expensive
 
-Mỗi khi chạy `./gradlew test`, Gradle thường đọc settings/build scripts, load plugins, cấu hình projects/tasks, tạo task graph và có thể resolve một phần dependencies. Với hàng trăm modules/convention plugins, phần này có thể tốn nhiều thời gian ngay cả khi mọi task đều `UP-TO-DATE`.
+Every time `./gradlew test` runs, Gradle normally reads settings/build scripts, loads plugins, configures projects/tasks, builds the task graph, and may resolve part of the dependencies. With hundreds of modules/convention plugins, this phase can take significant time even when all tasks are `UP-TO-DATE`.
 
-**Configuration cache** lưu **configured task graph và state** để lần sau có cùng task requests/configuration inputs thì Gradle có thể **bỏ qua configuration phase** và restore task graph trực tiếp.
+**Configuration cache** stores the **configured task graph and state** so that on subsequent runs with the same task requests/configuration inputs, Gradle can **skip the configuration phase** and restore the task graph directly.
 
-Cách bật cho một lần:
+Enable for a single run:
 
 ```bash
 ./gradlew help --configuration-cache --console=plain
 ```
 
-Cách bật lâu dài trong `gradle.properties`:
+Enable persistently in `gradle.properties`:
 
 ```properties
 org.gradle.configuration-cache=true
 ```
 
-Tắt cho invocation cần debug:
+Disable for an invocation when debugging:
 
 ```bash
 ./gradlew help --no-configuration-cache --console=plain
 ```
 
-Theo tài liệu Gradle **9.9**, configuration cache chưa bật mặc định; nó được định hướng trở thành mặc định ở Gradle 10. Khi dùng một bản Gradle khác trong tương lai, cần kiểm tra chính tài liệu của bản đó.
+Per Gradle **9.9** documentation, the configuration cache is not yet enabled by default; it is targeted to become the default in Gradle 10. When using a different future Gradle version, check that version's own documentation.
 
-### 6.2. Configuration cache lưu gì?
+### 6.2. What does the configuration cache store?
 
-Một cache entry bao gồm:
+A cache entry includes:
 
-- Tập tasks được chọn và quan hệ task dependencies.
+- The set of selected tasks and task dependency relationships.
 - Task configuration state (inputs, outputs, properties/serialized state).
-- Các resolved configurations, artifact metadata và classpath state phù hợp cần cho graph đó.
-- Thông tin về **configuration inputs** để kiểm tra entry còn dùng lại được không.
+- Relevant resolved configurations, artifact metadata, and classpath state needed for that graph.
+- Information about **configuration inputs** to check whether the entry is still reusable.
 
-Nó **không lưu toàn bộ results của compile/test tasks để thay build cache**, cũng không chứa một bản sao thư viện Maven Central như dependency cache.
+It **does not store all compile/test task results to replace the build cache**, nor does it contain a copy of Maven Central libraries like the dependency cache.
 
-**Vị trí** thông thường:
+Typical **location**:
 
 ```text
 <root-build>/
@@ -413,56 +413,56 @@ Nó **không lưu toàn bộ results của compile/test tasks để thay build c
         ...
 ```
 
-Đây là **project-local state**, không phải directory `$GRADLE_USER_HOME/caches/modules-2` hay remote build cache. Configuration cache hiện không được chia sẻ đơn giản giữa developers/CI machines như HTTP remote build cache. Một số cơ chế phục hồi cache trong CI có thể hỗ trợ đưa state trở lại máy phù hợp theo tài liệu riêng, nhưng không suy ra nó là network service theo giao thức build cache.
+This is **project-local state**, not the `$GRADLE_USER_HOME/caches/modules-2` directory or a remote build cache. The configuration cache is currently not shared across developers/CI machines as simply as an HTTP remote build cache. Some cache restoration mechanisms in CI may help bring the state back to an appropriate machine per separate documentation, but do not assume it is a network service following the build cache protocol.
 
 ### 6.3. Miss/store/reuse
 
-Chạy cùng task request hai lần:
+Run the same task request twice:
 
 ```bash
 ./gradlew help --configuration-cache --console=plain
 ./gradlew help --configuration-cache --console=plain
 ```
 
-Trong điều kiện settings/plugins/environment không đổi và build tương thích:
+Assuming unchanged settings/plugins/environment and a compatible build:
 
-- Lần đầu là **miss**, Gradle cấu hình build rồi **store** cache entry.
-- Lần sau là **hit**, Gradle **reuse** entry, configuration phase được bỏ qua.
+- The first run is a **miss**: Gradle configures the build and then **stores** the cache entry.
+- The next run is a **hit**: Gradle **reuses** the entry, skipping the configuration phase.
 
-Các log thường có thông điệp dạng “Configuration cache entry stored” hoặc “Configuration cache entry reused”; câu chữ có thể thay đổi theo Gradle version, warning mode và console settings. Đừng nhầm message này với outcome `FROM-CACHE` ở task.
+Logs usually contain messages like "Configuration cache entry stored" or "Configuration cache entry reused"; the exact wording can vary by Gradle version, warning mode, and console settings. Do not confuse this message with a task-level `FROM-CACHE` outcome.
 
-### 6.4. Khi nào configuration cache invalidated?
+### 6.4. When is the configuration cache invalidated?
 
-Cache entry cần được cấu hình lại nếu **configuration inputs** mà Gradle theo dõi thay đổi, chẳng hạn:
+The cache entry must be reconfigured if **configuration inputs** tracked by Gradle change, such as:
 
-- `settings.gradle`, `build.gradle`, applied scripts hoặc build logic/plugin classpath đổi.
-- Relevant Gradle properties, system properties và environment variables được đọc lúc cấu hình thay đổi.
-- Files external được đọc ở configuration phase (và được Gradle track) thay đổi.
-- Task request hoặc build configuration parameters ảnh hưởng graph khác.
-- Một số Gradle/CI/environment changes khiến cache key/state không còn tương thích.
+- `settings.gradle`, `build.gradle`, applied scripts, or build logic/plugin classpath changes.
+- Relevant Gradle properties, system properties, and environment variables read during configuration change.
+- External files read during the configuration phase (and tracked by Gradle) change.
+- A different task request or build configuration parameters affecting the graph.
+- Certain Gradle/CI/environment changes that make the cache key/state incompatible.
 
-**Không phải cứ thay một `.java` source file là configuration cache phải invalidated**. Nếu Java source chỉ là `@InputFiles` cho `compileJava`, Gradle có thể reuse configuration cache rồi riêng compileJava bị out-of-date.
+**Modifying a `.java` source file does not automatically invalidate the configuration cache.** If Java sources are only `@InputFiles` for `compileJava`, Gradle can reuse the configuration cache while only `compileJava` becomes out-of-date.
 
-**Tại sao phải cẩn thận với configuration inputs?** Nếu plugin đọc network/process một cách không track được trong configuration phase, Gradle có thể reuse stale state. Với build logic hiện đại, dùng `ProviderFactory`, `ValueSource` hoặc file content providers phù hợp thay vì đọc dữ liệu động tùy tiện.
+**Why be careful with configuration inputs?** If a plugin reads the network/processes in an untracked way during the configuration phase, Gradle may reuse stale state. With modern build logic, use `ProviderFactory`, `ValueSource`, or appropriate file content providers instead of reading dynamic data arbitrarily.
 
-### 6.5. Configuration cache và dependency resolution giao nhau thế nào?
+### 6.5. How the configuration cache and dependency resolution intersect
 
-Gradle hiện có thể cache **resolved dependency state** như một phần configuration entry. Khi hit, resolved configurations/files/metadata được khôi phục thay vì resolve lại graph. Điều này **không biến configuration cache thành dependency cache**: JAR bytes vẫn được quản lý theo dependency artifact cache, và Gradle vẫn phải bảo đảm cache entry/configuration inputs phù hợp.
+Gradle can now cache **resolved dependency state** as part of a configuration entry. On a hit, resolved configurations/files/metadata are restored instead of re-resolving the graph. This **does not turn the configuration cache into the dependency cache**: JAR bytes are still managed by the dependency artifact cache, and Gradle must still ensure the cache entry/configuration inputs are valid.
 
-Một ví dụ dễ nhầm:
+An easily misunderstood example:
 
-- Lần đầu cấu hình `compileJava` và resolve Commons Lang.
-- Lần sau configuration cache hit: không phải đánh giá lại toàn bộ dependencies như một graph mới.
-- Nếu bạn muốn chủ động kiểm tra Maven repository sau thay đổi dependency graph hoặc TTL, dùng chế độ tường minh thích hợp và đọc log resolution; đừng suy đoán chỉ từ chữ “reused”.
+- On the first run, `compileJava` is configured and resolves Commons Lang.
+- On the next run, the configuration cache hits: Gradle does not have to re-evaluate all dependencies as a brand-new graph.
+- If you want to actively check a Maven repository after a dependency graph or TTL change, use the appropriate explicit mode and read resolution logs; do not guess solely from the word "reused."
 
-### 6.6. Yêu cầu compatibility đối với build logic
+### 6.6. Compatibility requirements for build logic
 
-Configuration cache đặt các ràng buộc rõ lên task implementations:
+The configuration cache imposes clear constraints on task implementations:
 
-**Sai về mô hình:**
+**Wrong in the model:**
 
 ```groovy
-// PHẢN VÍ DỤ: task action truy cập Project object.
+// ANTI-PATTERN: task action accesses the Project object.
 tasks.register('badTask') {
     doLast {
         println project.version
@@ -470,7 +470,7 @@ tasks.register('badTask') {
 }
 ```
 
-Trong task action, `project.version` truy cập live Gradle Project model và có thể gây configuration cache problem. Cách tốt hơn là chốt value immutable tại configuration và dùng managed task inputs:
+Inside the task action, `project.version` accesses the live Gradle Project model and can cause a configuration cache problem. A better approach is to capture an immutable value at configuration time and use managed task inputs:
 
 ```groovy
 def releaseVersion = version.toString()
@@ -482,29 +482,29 @@ tasks.register('showVersion') {
 }
 ```
 
-**Đoạn này chỉ minh họa tránh đọc Project lúc execution**; trong plugin production nên định nghĩa typed `@Input Property<String>` như custom task lab bên dưới. Không giữ `Project`, `Gradle`, `Settings`, `Configuration` hoặc live JVM types trong task state. Không dựa vào deprecated `gradle.taskGraph.afterTask` / `buildFinished` listener chạy sau configuration: trên configuration cache hit, các callbacks cấu hình không được đăng ký lại theo cách cũ.
+**This snippet only illustrates avoiding reading `Project` at execution time**; in a production plugin, define a typed `@Input Property<String>` like the custom task lab below. Do not hold `Project`, `Gradle`, `Settings`, `Configuration`, or live JVM types in task state. Do not rely on deprecated `gradle.taskGraph.afterTask` / `buildFinished` listeners running after configuration: on a configuration cache hit, configuration callbacks are not re-registered in the old way.
 
-**Không “sửa” các incompatibilities bằng cách luôn dùng `--configuration-cache-problems=warn`**. Cờ warn chỉ là diagnostic aid, có thể che lỗi cần sửa và không bảo đảm build success; default thường fail khi có problems.
+**Do not "fix" incompatibilities by always using `--configuration-cache-problems=warn`.** The warn flag is only a diagnostic aid, can hide bugs that need fixing, and does not guarantee build success; the default usually fails when problems exist.
 
-### 6.7. Cache state có thể chứa dữ liệu nhạy cảm
+### 6.7. Cache state can contain sensitive data
 
-Configuration cache serialize task state, có thể bao gồm cấu hình có credentials nếu build logic xử lý sai. Gradle có cơ chế encryption cho state, nhưng vẫn cần kiểm soát access, local disk cleanup và secret handling; đừng đưa tokens/plaintext passwords vào log hoặc cacheable outputs và chia sẻ nguyên directory một cách tùy tiện.
+The configuration cache serializes task state, which can include configuration with credentials if build logic handles them improperly. Gradle has an encryption mechanism for state, but you still need access control, local disk cleanup, and proper secret handling; do not put tokens/plaintext passwords into logs or cacheable outputs or share the entire directory indiscriminately.
 
-**Khác với remote build cache:** configuration state là dữ liệu nội bộ nhạy cảm gắn với build/Gradle environment. Không copy nguyên `.gradle/configuration-cache` qua máy khác rồi mong tương thích hoặc an toàn như remote task-output cache.
+**Unlike a remote build cache:** configuration state is sensitive internal data tied to the build/Gradle environment. Do not copy `.gradle/configuration-cache` directly to another machine expecting it to be compatible or safe like a remote task-output cache.
 
-## 7. Lab runnable Java 17+: quan sát cả ba cache trong cùng project
+## 7. Runnable Java 17+ lab: observing all three caches in the same project
 
-Lab có **một Java application thật** phụ thuộc Apache Commons Lang để thử **dependency cache**, một `JavaCompile` task để thử **build cache**, và một custom `@CacheableTask` viết text file để dễ đọc output/cache key. `--configuration-cache` sẽ cho thấy configured graph được reuse mà task có thể vẫn execute hoặc `UP-TO-DATE`.
+The lab has **a real Java application** depending on Apache Commons Lang to test the **dependency cache**, a `JavaCompile` task to test the **build cache**, and a custom `@CacheableTask` writing a text file for easy inspection of output/cache keys. `--configuration-cache` will show the configured graph being reused while tasks may still execute or be `UP-TO-DATE`.
 
-### 7.1. Công cụ và cấu trúc thư mục
+### 7.1. Tools and directory structure
 
-Chuẩn bị:
+Prerequisites:
 
-- JDK **17+** và Gradle Wrapper tương thích.
-- Internet hoặc local cache đã chứa `org.apache.commons:commons-lang3:3.17.0` cho lần đầu resolve.
-- Shell Linux/macOS hoặc Windows PowerShell.
+- JDK **17+** and a compatible Gradle Wrapper.
+- Internet access or a local cache already containing `org.apache.commons:commons-lang3:3.17.0` for initial resolution.
+- Linux/macOS shell or Windows PowerShell.
 
-Cây file:
+Directory tree:
 
 ```text
 cache-layers-lab/
@@ -519,7 +519,7 @@ cache-layers-lab/
 └── src/main/java/example/CacheDemo.java
 ```
 
-Gradle Wrapper phải được tạo bằng `gradle wrapper` hoặc `gradle init` khi đã có Gradle phù hợp; file `build.gradle` không tự tạo wrappers. Một lần wrapper bootstrap có thể tải Gradle distribution nên điều kiện network lần đầu độc lập với dependency caching của build.
+The Gradle Wrapper must be generated with `gradle wrapper` or `gradle init` using a compatible Gradle installation; `build.gradle` does not create wrappers by itself. A wrapper bootstrap may download the Gradle distribution, so initial network conditions are independent of the build's dependency caching.
 
 ### 7.2. File settings.gradle
 
@@ -527,9 +527,9 @@ Gradle Wrapper phải được tạo bằng `gradle wrapper` hoặc `gradle init
 rootProject.name = 'cache-layers-lab'
 ```
 
-### 7.3. File build.gradle hoàn chỉnh (Groovy DSL)
+### 7.3. Complete build.gradle file (Groovy DSL)
 
-File này **có import ở đầu**, được phép trước Gradle `plugins { }` block. Phần `WriteGreeting` là một **custom task type viết bằng Groovy trong build script**, không cần `buildSrc` hay plugin build khác.
+This file **has imports at the top**, which is allowed before the Gradle `plugins { }` block. `WriteGreeting` is a **custom task type written in Groovy inside the build script**, requiring no `buildSrc` or separate plugin build.
 
 ```groovy
 import java.nio.charset.StandardCharsets
@@ -595,21 +595,21 @@ tasks.register('writeGreeting', WriteGreeting) {
 }
 ```
 
-**Giải thích nhóm cấu hình:**
+**Explanation of configuration blocks:**
 
-1. `application` áp Java plugin, cung cấp `compileJava`, `run`, `jar`, `build`, `clean`.
-2. `repositories.mavenCentral()` và `implementation` khiến Gradle phải resolve Apache Commons Lang; đây là chất liệu quan sát **dependency cache**.
-3. `application.mainClass` dùng cho `run`; Java application code ở dưới sử dụng `StringUtils.capitalize` từ dependency thật.
-4. `options.release = 17` xác định Java API/bytecode target; cần JDK compiler hỗ trợ `--release 17`.
-5. `WriteGreeting` được đánh dấu **`@CacheableTask`** để task type cho phép cache outputs, khác `Task.doLast` ad-hoc không khai báo output.
-6. `@Input Property<String> recipient` bảo Gradle text `recipient` là input có thể thay đổi và phải ảnh hưởng cache key.
-7. `@OutputFile RegularFileProperty destination` định nghĩa đúng file output; `Files.createDirectories` chỉ tạo parent của declared output.
-8. `@TaskAction` viết **UTF-8 file** có nội dung dựa hoàn toàn trên recipient input; không phụ thuộc current timestamp, random hoặc network.
-9. `providers.gradleProperty('greetingName').orElse('Gradle')` là provider lazy. Task sẽ dùng `Gradle` nếu không truyền property, hoặc dùng `Team` khi invocation có `-PgreetingName=Team`.
-10. `layout.buildDirectory.file(...)` khai báo output thông qua ProjectLayout tại configuration, rồi trong action chỉ đọc managed property của task. Mô hình này thân thiện hơn với Configuration Cache.
-11. Không cấu hình `org.gradle.caching=true` hoặc `org.gradle.configuration-cache=true` ở baseline: chúng ta bật bằng flags riêng để dễ quan sát từng lớp.
+1. `application` applies the Java plugin, providing `compileJava`, `run`, `jar`, `build`, and `clean`.
+2. `repositories.mavenCentral()` and `implementation` force Gradle to resolve Apache Commons Lang; this provides the material to observe the **dependency cache**.
+3. `application.mainClass` is used by `run`; the Java application code below uses `StringUtils.capitalize` from the real dependency.
+4. `options.release = 17` specifies the Java API/bytecode target; requires a JDK compiler supporting `--release 17`.
+5. `WriteGreeting` is annotated with **`@CacheableTask`** so the task type allows caching outputs, unlike an ad-hoc `Task.doLast` without declared outputs.
+6. `@Input Property<String> recipient` tells Gradle that the `recipient` text is a changeable input that must affect the cache key.
+7. `@OutputFile RegularFileProperty destination` defines the exact output file; `Files.createDirectories` only creates the parent of the declared output.
+8. `@TaskAction` writes a **UTF-8 file** whose content depends strictly on the `recipient` input; it does not depend on current timestamps, randomness, or the network.
+9. `providers.gradleProperty('greetingName').orElse('Gradle')` is a lazy provider. The task uses `Gradle` if no property is passed, or `Team` when the invocation includes `-PgreetingName=Team`.
+10. `layout.buildDirectory.file(...)` declares the output via `ProjectLayout` at configuration time, and then inside the action only reads the task's managed property. This model is friendlier to the Configuration Cache.
+11. Neither `org.gradle.caching=true` nor `org.gradle.configuration-cache=true` is configured in the baseline: we enable them with separate flags to observe each layer clearly.
 
-**Đừng tự chép class `WriteGreeting` vào một file `.java`**: đó là Groovy custom task class nằm trong `build.gradle`. Phần **Java 17 source hoàn chỉnh** nằm ở file tiếp theo.
+**Do not copy the `WriteGreeting` class into a `.java` file**: it is a Groovy custom task class inside `build.gradle`. The **complete Java 17 source** is in the next file.
 
 ### 7.4. File src/main/java/example/CacheDemo.java
 
@@ -630,12 +630,12 @@ public final class CacheDemo {
 }
 ```
 
-`StringUtils.capitalize("hello")` trả `Hello`. Kết quả của ứng dụng **không phụ thuộc vào task `writeGreeting`**. Hai phần minh họa các cache riêng:
+`StringUtils.capitalize("hello")` returns `Hello`. The application's result **does not depend on the `writeGreeting` task**. The two parts demonstrate separate caches:
 
-- `compileJava`/`run` cần Commons Lang.
-- `writeGreeting` chỉ cần Gradle + Java runtime của Gradle, không cần Commons Lang để thực thi text generator, dù Gradle có thể vẫn cấu hình Java project.
+- `compileJava`/`run` need Commons Lang.
+- `writeGreeting` only needs Gradle + Gradle's Java runtime, not Commons Lang to run the text generator, even though Gradle may still configure the Java project.
 
-### 7.5. Build/run lần đầu
+### 7.5. First build/run
 
 Linux/macOS:
 
@@ -649,77 +649,77 @@ Windows PowerShell:
 .\gradlew.bat clean run --args="Team" --console=plain
 ```
 
-**Stdout do Java application in:**
+**Stdout printed by the Java application:**
 
 ```text
 Hello, Team!
 ```
 
-Đây là kết quả **của Java main method**, không phải full Gradle transcript. Gradle cũng in task logs và success/failure tùy version. Lần đầu, nếu Maven Central chưa có trong cache, Gradle có thể tải metadata/JAR; sau đó dùng lại dependency artifacts theo cơ chế dependency cache.
+This is the output **of the Java main method**, not the full Gradle transcript. Gradle also prints task logs and success/failure depending on the version. On the first run, if Maven Central is not yet in the cache, Gradle may download metadata/JARs; afterward it reuses dependency artifacts via the dependency cache mechanism.
 
-Không ép người đọc tin task `:compileJava` chắc chắn hiển thị `FROM-CACHE` ở lần chạy đầu: chưa có cache output tương ứng thì Gradle phải compile.
+Do not expect the `:compileJava` task to definitely show `FROM-CACHE` on the first run: without a matching cached output yet, Gradle must compile.
 
-## 8. Thí nghiệm A — Dependency cache với --offline và --refresh-dependencies
+## 8. Experiment A — Dependency cache with --offline and --refresh-dependencies
 
-### 8.1. Warm dependency thật
+### 8.1. Warming a real dependency
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew clean compileJava --console=plain
 ```
 
-Vì source import `org.apache.commons.lang3.StringUtils`, compile classpath phải có binary Commons Lang. Khi build thành công, cần có resolved metadata/JAR trong Gradle User Home cache.
+Because the source imports `org.apache.commons.lang3.StringUtils`, the compile classpath must contain the Commons Lang binary. When the build succeeds, the resolved metadata/JAR should be in the Gradle User Home cache.
 
-Xem dependency graph:
+Inspect the dependency graph:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath --console=plain
 ```
 
-Trong output sẽ có dependency liên quan `org.apache.commons:commons-lang3:3.17.0` (có thể có thêm transitive metadata). **Đây chỉ là kiểm tra graph**; không dùng lệnh `dependencies` một mình làm bằng chứng JAR bytecode đã được tải.
+The output will include the relevant dependency `org.apache.commons:commons-lang3:3.17.0` (possibly with additional transitive metadata). **This only inspects the graph**; do not use the `dependencies` command alone as proof that JAR bytecode has been downloaded.
 
-### 8.2. Thử offline
+### 8.2. Testing offline
 
 ```bash
 ./gradlew compileJava --offline --console=plain
 ```
 
-Với artifact và metadata đã warm, lệnh có thể thành công dù Gradle không được phép truy cập remote dependency repositories. Trên một máy mới không có caches, `--offline` có thể fail.
+With artifacts and metadata warmed, the command can succeed even though Gradle is not allowed to access remote dependency repositories. On a fresh machine without caches, `--offline` can fail.
 
-**Cách giải thích đúng:** offline success chứng minh Gradle đủ dữ liệu cached cho **invocation này**, không chứng minh build cache hit hay configuration cache reused.
+**Correct interpretation:** offline success proves Gradle has enough cached data for **this invocation**; it does not prove a build cache hit or configuration cache reuse.
 
-### 8.3. Thử refresh có chủ đích
+### 8.3. Testing an intentional refresh
 
 ```bash
 ./gradlew compileJava --refresh-dependencies --info --console=plain
 ```
 
-Gradle recheck dependencies. Khi không có thay đổi, nó có thể chỉ thực hiện metadata/HTTP conditional checks và tái sử dụng cached bytes; **không bắt buộc download lại JAR**. Chạy `--info` giúp quan sát resolution; output cụ thể phụ thuộc remote repository, cache freshness và Gradle release.
+Gradle rechecks dependencies. When there are no changes, it may only perform metadata/HTTP conditional checks and reuse cached bytes; **it is not forced to re-download the JAR**. Running with `--info` helps observe resolution; exact output depends on the remote repository, cache freshness, and Gradle release.
 
-### 8.4. Đổi version để thấy cache miss đúng loại
+### 8.4. Changing the version to see the right kind of cache miss
 
-Thay dependency trong `build.gradle` sang **một version hợp lệ khác** mà repository cung cấp, rồi chạy `compileJava`. Gradle có thể phải resolve module mới, đồng thời JavaCompile cache key thay vì compiler classpath thay đổi.
+Change the dependency in `build.gradle` to **another valid version** provided by the repository, then run `compileJava`. Gradle may need to resolve the new module, while at the same time the `JavaCompile` cache key changes because the compiler classpath changed.
 
-**Bài học giao nhau:** một thay đổi dependency có thể làm **dependency cache miss** và **build cache miss** cùng lúc, còn `build.gradle` đổi cũng thường invalidates configuration cache. Nhưng đó là **ba nguyên nhân khác nhau**, không phải một cache duy nhất.
+**Intersecting lesson:** a dependency change can cause a **dependency cache miss** and a **build cache miss** simultaneously, and changing `build.gradle` also usually invalidates the configuration cache. But those are **three different causes**, not a single cache.
 
-## 9. Thí nghiệm B — Build cache với custom task có output
+## 9. Experiment B — Build cache with an output-producing custom task
 
-Task `writeGreeting` có declared input `recipient`, declared output `destination`, và `@CacheableTask`. Nó là ví dụ phù hợp để quan sát `UP-TO-DATE` và `FROM-CACHE`.
+The `writeGreeting` task has a declared input `recipient`, a declared output `destination`, and `@CacheableTask`. It is an ideal example for observing `UP-TO-DATE` and `FROM-CACHE`.
 
-### 9.1. Lần đầu: execute + store output
+### 9.1. First run: execute + store output
 
 ```bash
 ./gradlew clean writeGreeting --build-cache --console=plain
 ```
 
-Task viết file `build/generated/greeting.txt` với nội dung:
+The task writes the file `build/generated/greeting.txt` with content:
 
 ```text
 Hello, Gradle!
 ```
 
-**Đây là nội dung file**, có newline ở cuối; nó **không phải stdout của task**. Xem file trên Unix:
+**This is file content**, with a trailing newline; it is **not task stdout**. View the file on Unix:
 
 ```bash
 cat build/generated/greeting.txt
@@ -731,347 +731,347 @@ Windows PowerShell:
 Get-Content .\build\generated\greeting.txt
 ```
 
-Khi task chạy thật, Gradle có thể lưu output vào local build cache vì task type cacheable và inputs/outputs hợp lệ.
+When the task actually runs, Gradle can store the output in the local build cache because the task type is cacheable and the inputs/outputs are valid.
 
-### 9.2. Lần hai: UP-TO-DATE chứ không nhất thiết FROM-CACHE
+### 9.2. Second run: UP-TO-DATE, not necessarily FROM-CACHE
 
 ```bash
 ./gradlew writeGreeting --build-cache --console=plain
 ```
 
-Vì output file vẫn còn và inputs không đổi, Gradle thường báo:
+Because the output file is still present and inputs have not changed, Gradle typically reports:
 
 ```text
 > Task :writeGreeting UP-TO-DATE
 ```
 
-Đây là **local work avoidance**. Build cache có bật nhưng Gradle không cần khôi phục output từ cache. Đừng tuyên bố `UP-TO-DATE` là “đã lấy file từ remote cache”.
+This is **local work avoidance**. The build cache is enabled, but Gradle does not need to restore the output from the cache. Do not claim `UP-TO-DATE` means "fetched the file from the remote cache."
 
-### 9.3. Sau clean: FROM-CACHE nếu có cache entry tương ứng
+### 9.3. After clean: FROM-CACHE if a matching cache entry exists
 
 ```bash
 ./gradlew clean writeGreeting --build-cache --console=plain
 ```
 
-`clean` xóa project build outputs, **không tự xóa local build cache trong Gradle User Home**. Nếu lần đầu đã store output, không thay code/inputs/Gradle configuration tương ứng và cache entry còn đó, outcome của `writeGreeting` thường là:
+`clean` deletes project build outputs; it **does not automatically delete the local build cache in Gradle User Home**. If the first run stored the output, the corresponding code/inputs/Gradle configuration have not changed, and the cache entry is still present, the outcome of `writeGreeting` is typically:
 
 ```text
 > Task :writeGreeting FROM-CACHE
 ```
 
-Gradle đã **restored** `build/generated/greeting.txt` mà không chạy `writeGreeting()` action. Nội dung file vẫn là:
+Gradle **restored** `build/generated/greeting.txt` without executing the `writeGreeting()` action. The file content remains:
 
 ```text
 Hello, Gradle!
 ```
 
-**Đây là một kỳ vọng có điều kiện, không phải stdout bảo đảm trên mọi máy.** Nếu cache mới, cache entry bị dọn, task implementation/configuration đổi, remote unavailable hoặc key khác, Gradle sẽ chạy task và hiển thị `SUCCESS`. Cả hai có thể đúng về mặt build correctness.
+**This is a conditional expectation, not guaranteed stdout on every machine.** If the cache is fresh, the cache entry was evicted, task implementation/configuration changed, the remote is unavailable, or the key differs, Gradle will execute the task and show `SUCCESS`. Both can be correct in terms of build correctness.
 
-### 9.4. Đổi declared input: task phải tạo output khác
+### 9.4. Changing a declared input: the task must produce different output
 
 ```bash
 ./gradlew writeGreeting -PgreetingName=Team --build-cache --console=plain
 ```
 
-`recipient` chuyển từ `Gradle` sang `Team`, nên task cache key/input snapshot thay đổi. Nếu chưa có matching cached output cho Team, task execute và viết:
+`recipient` changes from `Gradle` to `Team`, so the task cache key/input snapshot changes. If there is no matching cached output for Team yet, the task executes and writes:
 
 ```text
 Hello, Team!
 ```
 
-Nếu từng build trước đã lưu đúng output cho Team, Gradle có thể `FROM-CACHE` thay vì execute: **điều quan trọng là file/behavior đúng với input Team**, không phải luôn phải thấy SUCCESS.
+If an earlier build already stored the right output for Team, Gradle can use `FROM-CACHE` instead of executing: **what matters is that the file/behavior matches the Team input**, not always seeing `SUCCESS`.
 
-Chạy lại với `-PgreetingName=Team`:
+Run again with `-PgreetingName=Team`:
 
 ```bash
 ./gradlew writeGreeting -PgreetingName=Team --build-cache --console=plain
 ```
 
-Nếu file vẫn hiện diện và không đổi, thường `UP-TO-DATE`. Nếu đổi lại default `Gradle`, Gradle phải điều chỉnh output để phản ánh declared input (execute hoặc load matching output từ cache).
+If the file is still present and unchanged, it is usually `UP-TO-DATE`. If you switch back to the default `Gradle`, Gradle must adjust the output to reflect the declared input (execute or load the matching output from cache).
 
-### 9.5. So sánh khi tắt build cache
+### 9.5. Comparison when disabling the build cache
 
 ```bash
 ./gradlew clean writeGreeting --no-build-cache --console=plain
 ```
 
-Sau `clean`, file output không còn; khi build cache bị tắt cho invocation, task cần chạy action để tạo lại file, dù những output tương đương từng được lưu ở cache. Up-to-date check vẫn tồn tại: nếu bỏ `clean` và chạy lệnh tương tự lần hai, task vẫn có thể `UP-TO-DATE`.
+After `clean`, the output file is gone; when the build cache is disabled for the invocation, the task must run its action to recreate the file, even if equivalent outputs were previously cached. Up-to-date checking still exists: if you omit `clean` and run the same command a second time, the task can still be `UP-TO-DATE`.
 
-### 9.6. --rerun-tasks có tác dụng khác
+### 9.6. --rerun-tasks has a different effect
 
 ```bash
 ./gradlew writeGreeting --rerun-tasks --console=plain
 ```
 
-`--rerun-tasks` buộc Gradle thực thi những tasks được chọn và dependencies của chúng, bỏ qua up-to-date check. Nó không có nghĩa “xóa dependency cache” hoặc “xóa configuration cache”. Dùng flag để debug task execution, không phải cách tối ưu builds thường ngày.
+`--rerun-tasks` forces Gradle to execute the selected tasks and their dependencies, bypassing up-to-date checks. It does not mean "delete the dependency cache" or "delete the configuration cache." Use this flag to debug task execution, not as a way to optimize regular builds.
 
-## 10. Thí nghiệm C — Configuration cache của cùng project
+## 10. Experiment C — Configuration cache on the same project
 
-### 10.1. Lần đầu lưu cấu hình
-
-```bash
-./gradlew writeGreeting --configuration-cache --build-cache --console=plain
-```
-
-Gradle tạo task graph/cache entry nếu chưa có. Task `writeGreeting` có thể `UP-TO-DATE` vì output từ các thí nghiệm trước đang có. **Điều này không mâu thuẫn:** configuration cache là việc tái dùng **task configuration**, còn task outcome phụ thuộc work avoidance/build cache.
-
-### 10.2. Lần hai reuse cấu hình
+### 10.1. First run stores configuration
 
 ```bash
 ./gradlew writeGreeting --configuration-cache --build-cache --console=plain
 ```
 
-Nếu configuration inputs và task request không đổi, Gradle thông báo reused entry. Task vẫn có thể `UP-TO-DATE` vì output đã tồn tại. Hai cache hits **được xác định độc lập**.
+Gradle creates the task graph/cache entry if one does not exist yet. The `writeGreeting` task may be `UP-TO-DATE` because outputs from previous experiments are present. **There is no contradiction here:** the configuration cache is about reusing **task configuration**, whereas task outcomes depend on work avoidance/build cache.
 
-### 10.3. Đổi property đầu vào của task mà vẫn có thể reuse cấu hình
+### 10.2. Second run reuses configuration
+
+```bash
+./gradlew writeGreeting --configuration-cache --build-cache --console=plain
+```
+
+If configuration inputs and the task request have not changed, Gradle reports a reused entry. The task can still be `UP-TO-DATE` because the output already exists. The two cache hits **are determined independently**.
+
+### 10.3. Changing a task input property while still potentially reusing configuration
 
 ```bash
 ./gradlew writeGreeting -PgreetingName=Team \
   --configuration-cache --build-cache --console=plain
 ```
 
-`providers.gradleProperty('greetingName').orElse('Gradle')` được nối **lazily** vào `@Input Property<String> recipient`. Nếu provider chỉ được đọc làm task input ở execution/serialization theo quy tắc được hỗ trợ, thay `greetingName` không nhất thiết bắt Gradle evaluate lại mọi build script; configured graph có thể reuse, trong khi output/input của task thay đổi và task cần execute hoặc load khác từ build cache.
+`providers.gradleProperty('greetingName').orElse('Gradle')` is wired **lazily** to `@Input Property<String> recipient`. If the provider is only read as a task input at execution/serialization according to supported rules, changing `greetingName` does not necessarily force Gradle to re-evaluate all build scripts; the configured graph can be reused, while the task's input/output changes and the task needs to execute or load differently from the build cache.
 
-**Không hứa một console transcript cố định**: Gradle có thể invalidates configuration entry nếu có những configuration-time reads khác của property hoặc flags ảnh hưởng graph. Nếu cần chắc chắn, đọc message stored/reused và report thực tế.
+**Do not promise a fixed console transcript**: Gradle may invalidate the configuration entry if there are other configuration-time reads of the property or flags affecting the graph. To be certain, read the actual stored/reused messages and report.
 
-### 10.4. Thay đổi build.gradle thường invalidates entry
+### 10.4. Changing build.gradle usually invalidates the entry
 
-Nếu sửa `build.gradle` để đổi repositories, dependencies hoặc định nghĩa `WriteGreeting`, Gradle phải đánh giá lại build config và có thể đổi build cache key tương ứng. Đây là **configuration cache miss do build logic thay đổi**; nếu task outputs vẫn hợp lệ, task có thể up-to-date hoặc hit build cache sau khi cấu hình lại.
+If you edit `build.gradle` to change repositories, dependencies, or the `WriteGreeting` definition, Gradle must re-evaluate the build configuration and may change the corresponding build cache key. This is a **configuration cache miss due to changed build logic**; if task outputs are still valid, tasks can be up-to-date or hit the build cache after reconfiguration.
 
-### 10.5. Source Java đổi thì sao?
+### 10.5. What if Java source changes?
 
-Đổi Java string trong `CacheDemo.java` từ `"hello"` thành `"welcome"` rồi chạy:
+Change the Java string in `CacheDemo.java` from `"hello"` to `"welcome"` and run:
 
 ```bash
 ./gradlew compileJava --configuration-cache \
   --build-cache --console=plain
 ```
 
-Nếu source file không phải một **configuration input**, Gradle có thể reuse task graph; nhưng `compileJava` nhận source mới và phải execute hoặc tìm matching cached class output. Dependency cache vẫn có Commons Lang version cố định, trừ khi repository/cache state có vấn đề riêng.
+If the source file is not a **configuration input**, Gradle can reuse the task graph; however, `compileJava` receives the new source and must execute or find a matching cached class output. The dependency cache still holds the fixed Commons Lang version, unless there is a separate repository/cache state issue.
 
-## 11. Đọc bảng trạng thái kết hợp
+## 11. Reading the combined status table
 
-| Kịch bản | Dependency cache | Build cache / task outcome | Configuration cache |
+| Scenario | Dependency cache | Build cache / task outcome | Configuration cache |
 | --- | --- | --- | --- |
-| Build đầu trên máy mới | Có thể download metadata/JAR. | Tasks thường execute, sau đó có thể store outputs. | Miss/store nếu bật. |
-| Build lại không đổi | Reuse metadata/artifacts. | Tasks có outputs thường UP-TO-DATE. | Reuse nếu cùng request/config inputs. |
-| `clean` rồi build với `--build-cache` | External JARs thường vẫn cache. | Tasks cacheable có thể FROM-CACHE. | Có thể reuse nếu entry vẫn hợp lệ. |
-| `--offline` có đủ artifacts | Resolve từ dependency cache, không truy cập remote repos. | Build cache có thể hit/miss độc lập. | Có thể reuse, nếu input/request tương thích. |
-| `--refresh-dependencies` | Recheck resolution/remote metadata. | Task outputs chỉ bị ảnh hưởng nếu relevant inputs thay đổi. | Có thể cần cập nhật resolved state, tùy invocation. |
-| Đổi Java source | Dependency cache thường không đổi. | JavaCompile task input thay đổi. | Có thể reuse config entry. |
-| Đổi external dependency version | Resolve artifact/version mới. | Compile/test cache key có thể đổi do classpath. | Thường invalidates vì build script/config đổi. |
-| Thêm Gradle task/plugin | Không nhất thiết đổi external libraries. | Task implementation/key hoặc graph thay đổi. | Invalidates khi build logic đổi. |
-| CI máy mới có remote build cache | Dependency cache có thể cold. | Remote FROM-CACHE nếu outputs/key khớp. | Config cache không tự chia sẻ sang CI máy mới. |
+| First build on a new machine | May download metadata/JARs. | Tasks usually execute, then may store outputs. | Miss/store if enabled. |
+| Unchanged rebuild | Reuses metadata/artifacts. | Tasks with outputs are usually `UP-TO-DATE`. | Reused if same request/config inputs. |
+| `clean` then build with `--build-cache` | External JARs usually remain cached. | Cacheable tasks can be `FROM-CACHE`. | Can reuse if entry is still valid. |
+| `--offline` with sufficient artifacts | Resolves from dependency cache, no remote repo access. | Build cache can hit/miss independently. | Can reuse if inputs/request are compatible. |
+| `--refresh-dependencies` | Rechecks resolution/remote metadata. | Task outputs are affected only if relevant inputs change. | May need to update resolved state, depending on invocation. |
+| Java source changed | Dependency cache usually unchanged. | `JavaCompile` task input changes. | Can reuse config entry. |
+| External dependency version changed | Resolves new artifact/version. | Compile/test cache key may change due to classpath. | Usually invalidates because build script/config changed. |
+| Added Gradle task/plugin | Does not necessarily change external libraries. | Task implementation/key or graph changes. | Invalidates when build logic changes. |
+| Fresh CI machine with remote build cache | Dependency cache may be cold. | Remote `FROM-CACHE` if outputs/key match. | Config cache is not automatically shared to a new CI machine. |
 
-**Đọc đúng “tốc độ chậm”:** compile lại vì source/task input thay đổi là build cache miss; tải lại JAR vì thay repository/version là dependency resolution issue; configure lại do build script/env/property đổi là configuration cache miss. Một build chậm có thể do cả ba hoặc do hoàn toàn khác (tests, disk I/O, daemon warm-up, toolchains).
+**Interpreting "slow speed" correctly:** recompiling because source/task inputs changed is a build cache miss; re-downloading JARs because a repository/version changed is a dependency resolution issue; reconfiguring because build script/env/properties changed is a configuration cache miss. A slow build can be caused by all three or something completely different (tests, disk I/O, daemon warm-up, toolchains).
 
-## 12. Các cờ Gradle cần nhớ
+## 12. Gradle flags to remember
 
-| CLI/property | Lớp liên quan | Ý nghĩa |
+| CLI/property | Related layer | Meaning |
 | --- | --- | --- |
-| `--offline` | Dependency resolution | Không gọi remote dependency repositories; dùng cache hiện có. |
-| `--refresh-dependencies` | Dependency resolution | Recheck dependency metadata/artifacts, không bắt buộc redownload bytes không đổi. |
-| `--build-cache` | Task output cache | Cho phép dùng build cache cho invocation. |
-| `--no-build-cache` | Task output cache | Tắt build cache cho invocation. |
-| `org.gradle.caching=true` | Task output cache | Bật dài hạn. |
-| `--configuration-cache` | Configuration | Cho phép lưu/reuse configured task graph. |
-| `--no-configuration-cache` | Configuration | Tắt cho invocation. |
-| `org.gradle.configuration-cache=true` | Configuration | Bật dài hạn. |
-| `--configuration-cache-problems=warn` | Configuration diagnostic | Chuyển một số problems thành warnings; không khuyên dùng lâu dài. |
-| `--rerun-tasks` | Task execution | Force execute tasks, không xóa caches. |
-| `clean` | Task outputs | Xóa project build output theo clean task; không tự xóa Gradle User Home caches. |
-| `--info`/`--debug` | Diagnostics | Thêm log về resolution, caching decisions và task execution. |
-| `--stacktrace` | Diagnostics | Chi tiết exception khi build fail. |
+| `--offline` | Dependency resolution | Do not call remote dependency repositories; use existing cache. |
+| `--refresh-dependencies` | Dependency resolution | Recheck dependency metadata/artifacts; does not force re-downloading unchanged bytes. |
+| `--build-cache` | Task output cache | Allow using the build cache for the invocation. |
+| `--no-build-cache` | Task output cache | Disable the build cache for the invocation. |
+| `org.gradle.caching=true` | Task output cache | Enable persistently. |
+| `--configuration-cache` | Configuration | Allow storing/reusing the configured task graph. |
+| `--no-configuration-cache` | Configuration | Disable for the invocation. |
+| `org.gradle.configuration-cache=true` | Configuration | Enable persistently. |
+| `--configuration-cache-problems=warn` | Configuration diagnostic | Turn certain problems into warnings; not recommended long-term. |
+| `--rerun-tasks` | Task execution | Force task execution; does not delete caches. |
+| `clean` | Task outputs | Delete project build outputs per the clean task; does not automatically delete Gradle User Home caches. |
+| `--info`/`--debug` | Diagnostics | Add logs about resolution, caching decisions, and task execution. |
+| `--stacktrace` | Diagnostics | Exception details when a build fails. |
 
-**Cẩn thận với flag kết hợp:** `--offline` và `--refresh-dependencies` có mục tiêu trái nhau (không mạng vs buộc recheck), không dùng chúng như một công thức “xóa cache sạch” rồi hy vọng kết quả dễ phân tích. Chọn một mục tiêu cho mỗi thí nghiệm.
+**Be careful with flag combinations:** `--offline` and `--refresh-dependencies` have opposing goals (no network vs. forced recheck); do not use them as a "clear all caches" recipe and expect easily analyzable results. Choose one goal per experiment.
 
-## 13. Cấu hình/cache isolation trong CI và remote cache
+## 13. Configuration/cache isolation in CI and remote cache
 
-### 13.1. CI có ba loại dữ liệu cần quản lý khác nhau
+### 13.1. CI has three different kinds of data to manage
 
-- **Dependency artifacts:** mirror/caches giúp giảm Maven downloads, nhưng cần credentials, repository provenance và dependency verification.
-- **Task outputs:** remote build cache có thể chia sẻ giữa CI/developers nếu tasks cacheable và inputs deterministic; cấu hình pull/push rõ.
-- **Configuration state:** thường local cho workspace/Gradle environment; không đơn giản chia sẻ qua remote build cache URL.
+- **Dependency artifacts:** mirrors/caches help reduce Maven downloads, but require credentials, repository provenance, and dependency verification.
+- **Task outputs:** a remote build cache can be shared between CI/developers if tasks are cacheable and inputs are deterministic; configure pull/push clearly.
+- **Configuration state:** usually local to the workspace/Gradle environment; not simply shared via a remote build cache URL.
 
-Đừng mount một writable Gradle User Home duy nhất cho nhiều container CI không chia sẻ được file locks; Gradle docs có lưu ý cache locking phụ thuộc khả năng các processes giao tiếp. Dùng cache volumes/read-only snapshots/chia sẻ outputs theo hướng dẫn CI/Gradle cụ thể, thay vì nhiều runners tùy tiện viết đồng thời vào cùng `caches/modules-2`.
+Do not mount a single writable Gradle User Home across multiple CI containers that cannot share file locks; Gradle docs note that cache locking depends on processes being able to communicate. Use cache volumes/read-only snapshots/output sharing per specific CI/Gradle guidance, rather than having multiple runners arbitrarily write concurrently to the same `caches/modules-2`.
 
-### 13.2. Phân biệt cold, warm và clean build
+### 13.2. Distinguishing cold, warm, and clean builds
 
-| Thuật ngữ | Chính xác nên hiểu |
+| Term | Accurate understanding |
 | --- | --- |
-| **Cold dependency cache** | Metadata/artifacts chưa sẵn ở Gradle User Home hiện tại. |
-| **Warm dependency cache** | Relevant artifacts/metadata đã có, remote checks có thể vẫn xảy ra theo TTL. |
-| **Cold build cache** | Chưa có entry phù hợp với task cache key. |
-| **Warm build cache** | Có entry phù hợp; task có thể FROM-CACHE nếu workspace outputs chưa up-to-date. |
-| **Clean build** | Project build outputs bị xóa bằng clean task; dependency/build/config caches có thể **vẫn còn**. |
-| **Configuration cache miss** | Entry không có/invalid cho task request và config inputs. |
-| **Configuration cache reuse** | Task graph được restore; không có nghĩa tasks đã có output. |
+| **Cold dependency cache** | Metadata/artifacts are not yet available in the current Gradle User Home. |
+| **Warm dependency cache** | Relevant artifacts/metadata are present; remote checks may still occur per TTL. |
+| **Cold build cache** | No matching entry exists yet for the task cache key. |
+| **Warm build cache** | Matching entry exists; task can be `FROM-CACHE` if workspace outputs are not yet up-to-date. |
+| **Clean build** | Project build outputs deleted via the clean task; dependency/build/config caches may **still remain**. |
+| **Configuration cache miss** | Entry is missing/invalid for the task request and config inputs. |
+| **Configuration cache reuse** | Task graph is restored; does not mean tasks already have outputs. |
 
-**Một điểm dễ bị lừa bởi benchmark:** `./gradlew clean build` không đồng nghĩa “mọi cache đều cold”. Muốn đo download, configuration và task execution riêng, dùng Gradle logs/build scan, giữ nguyên môi trường thử nghiệm và mô tả chính xác bạn đã xóa/cấp phát những directories nào.
+**A common benchmark trap:** `./gradlew clean build` does not mean "every cache is cold." To measure download, configuration, and task execution separately, use Gradle logs/build scans, keep the test environment consistent, and document exactly which directories you deleted or provisioned.
 
-### 13.3. Cách đọc kết quả đo hiệu năng
+### 13.3. How to read performance measurements
 
-Đừng chỉ đo tổng `BUILD SUCCESSFUL in ...`. Nên quan sát:
+Do not measure only total `BUILD SUCCESSFUL in ...`. Observe:
 
-1. Download bytes / remote HTTP metadata requests.
-2. Configuration time và cache store/reuse status.
-3. Tasks executed, UP-TO-DATE, FROM-CACHE, NO-SOURCE.
-4. Task duration của compile/test/code generation.
-5. Remote cache hit/miss và upload/download costs.
-6. Gradle Daemon, JVM/toolchain warm-up, file system/OS cache, annotation processors.
-7. Thay đổi về dependency graph và build logic giữa hai lần chạy.
+1. Downloaded bytes / remote HTTP metadata requests.
+2. Configuration time and cache store/reuse status.
+3. Tasks executed, `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`.
+4. Task durations for compilation/tests/code generation.
+5. Remote cache hit/miss and upload/download costs.
+6. Gradle Daemon, JVM/toolchain warm-up, filesystem/OS cache, annotation processors.
+7. Changes in the dependency graph and build logic between two runs.
 
-Nếu remote build cache trả output lớn chậm hơn việc execute task ngắn, lợi ích có thể âm. Đừng bật cache mọi task chỉ vì có annotation; đo đúng workload.
+If a remote build cache returns a large output slower than executing a short task, the net benefit can be negative. Do not enable caching on every task merely because an annotation exists; measure the real workload.
 
-### 13.4. Cache correctness quan trọng hơn cache hit rate
+### 13.4. Cache correctness matters more than cache hit rate
 
-Một task **cacheable nhưng thiếu declared input** có thể tái sử dụng **sai output**. Ví dụ task tạo file từ biến môi trường `BUILD_NUMBER` nhưng không khai báo nó là input: Gradle có thể nghĩ inputs giống nhau và load kết quả cũ. Phương án đúng là đưa giá trị đó vào managed `Property<String>`, dùng `providers.environmentVariable('BUILD_NUMBER')` khi hợp lý, hoặc bỏ caching nếu output không deterministic.
+A **cacheable task missing a declared input** can reuse the **wrong output**. For example, a task generates a file from the `BUILD_NUMBER` environment variable without declaring it as an input: Gradle may think the inputs are identical and load the old result. The right approach is to put that value into a managed `Property<String>`, using `providers.environmentVariable('BUILD_NUMBER')` when appropriate, or disable caching if the output is non-deterministic.
 
-Đừng che giấu vấn đề bằng cách buộc `--rerun-tasks` ở mọi CI build; hãy sửa input/output modeling, tasks và caching contract.
+Do not hide the problem by forcing `--rerun-tasks` in every CI build; fix the input/output modeling, tasks, and caching contract.
 
-## 14. Trường hợp cache miss thường gặp và cách xử lý
+## 14. Common cache misses and how to handle them
 
-| Triệu chứng | Cache liên quan | Giải thích và bước kiểm tra |
+| Symptom | Related cache | Explanation and verification steps |
 | --- | --- | --- |
-| Gradle tải Commons Lang lại trên CI | Dependency | CI có Gradle User Home riêng hoặc thiếu artifact, repository/metadata khác. Kiểm tra network/repo/cache persistence. |
-| `--offline` fail “could not resolve” | Dependency | Cần artifact/metadata chưa có, hoặc plugin dependency/toolchain chưa cache. Warm đúng task trước; không đổi build cache flags mù quáng. |
-| `--refresh-dependencies` vẫn không tải lại JAR | Dependency | Gradle kiểm tra remote checksum/metadata rồi nhận artifact không đổi. Đó có thể là behavior đúng. |
-| SNAPSHOT không thấy bản mới | Dependency | Changing module TTL, publication policy hoặc stale repository metadata. Kiểm tra TTL và --refresh-dependencies. |
-| Đổi repository làm artifact cached không được dùng | Dependency | Repository stickiness/provenance, credentials hoặc content filters. Xác định repository thực tế. |
-| Chạy lại `compileJava` thấy UP-TO-DATE, không FROM-CACHE | Task work avoidance | File outputs vẫn còn; Gradle không cần load cache. Thử clean rồi build-cache khi cần demo. |
-| `clean compileJava --build-cache` vẫn SUCCESS | Build cache | Chưa có cache entry, task không cacheable hoặc key khác. Bật --info, kiểm tra task classpath/input state. |
-| Task custom không bao giờ FROM-CACHE | Build cache | Thiếu `@CacheableTask`, declared output, cache bật hoặc task có lý do disable caching. |
-| Cache hit nhưng output sai | Build cache correctness | Hidden inputs, path sensitivity sai, nondeterministic output. Sửa task contract, kiểm thử clean/relocated build. |
-| Remote build cache không kết nối | Build cache | URL, auth, TLS, HTTP status, firewall hoặc cache policy. Kiểm tra remote config và server health. |
-| `--build-cache` đã bật mà Gradle vẫn cấu hình tất cả | Configuration | Build cache không cache configuration phase. Dùng `--configuration-cache` nếu compatible. |
-| Configuration cache “stored” mỗi lần | Configuration | Build scripts, env/system properties, config files hoặc task request đổi; xem report/config inputs. |
-| Configuration cache báo `Project` trong task action | Configuration | Task giữ live Gradle model lúc execute. Dùng managed task properties/providers thay vì `project.*`. |
-| Build cache hit nhưng configuration cache miss | Cả hai độc lập | Output cache key match, config inputs/task graph invalidated. Không mâu thuẫn. |
-| Configuration cache reused nhưng JavaCompile chạy | Configuration + task | Source/task input thay đổi; task graph reused, task cần execute. |
-| Đổi `-PgreetingName` làm output cũ không đổi | Build cache correctness | Kiểm tra property đã wire vào `@Input`, code task thật, cache output và command. |
-| `clean` rồi `.gradle/configuration-cache` vẫn còn | Configuration | clean xóa build outputs, không mặc định dọn project configuration cache. |
-| Xóa `~/.gradle/caches` khiến Gradle tải lại mọi thứ | Dependency + build cache | Xóa cả dependency/download cache và local build cache là thao tác rộng; không cần khi chỉ debug một task. |
-| Gradle 9.x làm code cache cũ báo vấn đề | Configuration/plugin compat | Plugin/build logic có API/lifecycle không compatible; xem report, Gradle/Java support matrix và sửa code. |
+| Gradle downloads Commons Lang again in CI | Dependency | CI has a separate Gradle User Home or lacks the artifact, or repository/metadata differs. Check network/repo/cache persistence. |
+| `--offline` fails "could not resolve" | Dependency | Required artifact/metadata is missing, or plugin dependency/toolchain is not cached. Warm the right task first; do not blindly change build cache flags. |
+| `--refresh-dependencies` still does not re-download JAR | Dependency | Gradle checked remote checksums/metadata and confirmed the artifact is unchanged. That can be the right behavior. |
+| SNAPSHOT does not see new version | Dependency | Changing module TTL, publication policy, or stale repository metadata. Check TTL and `--refresh-dependencies`. |
+| Changing repository stops cached artifact from being used | Dependency | Repository stickiness/provenance, credentials, or content filters. Identify the actual repository. |
+| Re-running `compileJava` shows `UP-TO-DATE`, not `FROM-CACHE` | Task work avoidance | Output files are still present; Gradle does not need to load cache. Try `clean` then `--build-cache` when demonstrating. |
+| `clean compileJava --build-cache` still shows `SUCCESS` | Build cache | No cache entry yet, task not cacheable, or key differs. Enable `--info`, inspect task classpath/input state. |
+| Custom task never shows `FROM-CACHE` | Build cache | Missing `@CacheableTask`, declared output, cache enabled, or task has a caching-disabled reason. |
+| Cache hit but wrong output | Build cache correctness | Hidden inputs, wrong path sensitivity, non-deterministic output. Fix task contract, test clean/relocated build. |
+| Remote build cache fails to connect | Build cache | URL, auth, TLS, HTTP status, firewall, or cache policy. Check remote config and server health. |
+| `--build-cache` enabled but Gradle still configures everything | Configuration | Build cache does not cache the configuration phase. Use `--configuration-cache` if compatible. |
+| Configuration cache says "stored" every time | Configuration | Build scripts, env/system properties, config files, or task requests changed; inspect report/config inputs. |
+| Configuration cache reports `Project` in task action | Configuration | Task holds live Gradle model at execution time. Use managed task properties/providers instead of `project.*`. |
+| Build cache hit but configuration cache miss | Both independent | Output cache key matched, config inputs/task graph invalidated. Not a contradiction. |
+| Configuration cache reused but `JavaCompile` runs | Configuration + task | Source/task input changed; task graph reused, task must execute. |
+| Changing `-PgreetingName` leaves old output unchanged | Build cache correctness | Check that property is wired to `@Input`, real task code, cache output, and command. |
+| After `clean`, `.gradle/configuration-cache` still remains | Configuration | `clean` deletes build outputs; it does not clean the project configuration cache by default. |
+| Deleting `~/.gradle/caches` makes Gradle download everything again | Dependency + build cache | Deleting both dependency/download cache and local build cache is broad; unnecessary when debugging one task. |
+| Gradle 9.x reports problems in old cached code | Configuration/plugin compat | Plugin/build logic uses incompatible API/lifecycle; check report, Gradle/Java support matrix, and fix code. |
 
-## 15. An toàn khi dọn cache: ưu tiên khoanh vùng
+## 15. Safety when cleaning caches: prefer targeted scoping
 
-### 15.1. Đừng xóa toàn bộ ~/.gradle theo thói quen
+### 15.1. Do not delete the entire ~/.gradle out of habit
 
-Trong Gradle User Home có thể có:
+Gradle User Home may contain:
 
 - Cached dependency metadata/artifacts.
 - Local build cache/task outputs.
-- Wrapper distributions và Gradle toolchains/caches khác.
-- Thông tin lock/daemon/Gradle state.
+- Wrapper distributions and other Gradle toolchains/caches.
+- Lock/daemon/Gradle state information.
 
-Xóa hết có thể khiến lần build kế tiếp chậm đáng kể, cần lại network và mất ích lợi cache của các projects khác. Đừng làm vậy nếu chưa hiểu thư mục và nguyên nhân.
+Deleting everything can make the next build significantly slower, require network access again, and destroy cache benefits for other projects. Do not do so without understanding the directory and root cause.
 
-### 15.2. Khi muốn build lại artifact project
+### 15.2. When you want to rebuild project artifacts
 
 ```bash
 ./gradlew clean build --console=plain
 ```
 
-`clean` dọn project outputs; dependency cache và local task build cache có thể vẫn tái sử dụng. Nếu bạn **muốn kiểm chứng action thực sự chạy lại**, có thể dùng `--rerun-tasks` hoặc tắt build cache phù hợp với mục tiêu, thay vì xóa mọi thứ.
+`clean` clears project outputs; the dependency cache and local task build cache can still be reused. If you **want to verify that actions actually re-run**, you can use `--rerun-tasks` or disable the build cache as appropriate for your goal, instead of deleting everything.
 
-### 15.3. Khi muốn tạm bỏ configuration cache
+### 15.3. When you want to temporarily bypass the configuration cache
 
 ```bash
 ./gradlew build --no-configuration-cache --console=plain
 ```
 
-Flag này **không xóa entry cũ**; nó chỉ yêu cầu build hiện tại không dùng configuration cache. Theo tài liệu Gradle, configuration cache được lưu ở `.gradle/configuration-cache` của root build; nếu nhất thiết cần invalidation thủ công có thể xóa **đúng thư mục đó** khi build không đang chạy, nhưng phải hiểu tác động đến build và không dùng xóa đệ quy tự động trên path chưa xác minh.
+This flag **does not delete old entries**; it only instructs the current build not to use the configuration cache. Per Gradle documentation, the configuration cache is stored in `.gradle/configuration-cache` of the root build; if manual invalidation is strictly necessary, you can delete **just that directory** when no build is running, provided you understand the impact on the build and avoid automated recursive deletion on unverified paths.
 
-### 15.4. Khi dependency resolution sai version
+### 15.4. When dependency resolution picks the wrong version
 
-Kiểm tra:
+Check:
 
 1. `./gradlew dependencyInsight --dependency <module-name> --configuration compileClasspath`.
-2. Repositories trong settings/project (đặc biệt private Maven repository hoặc mirror).
-3. Dynamic/changing TTL và constraints/BOM/lockfiles.
-4. `--refresh-dependencies` nếu có lý do cần remote recheck.
-5. Kiểm tra artifact đã publish thật và credentials/HTTP status.
+2. Repositories in settings/project (especially private Maven repositories or mirrors).
+3. Dynamic/changing TTL and constraints/BOM/lockfiles.
+4. `--refresh-dependencies` if there is reason to need a remote recheck.
+5. Verify that the artifact was actually published and check credentials/HTTP status.
 
-**Đừng đổi `--build-cache` để sửa version conflict**: build cache không quyết định dependency graph.
+**Do not toggle `--build-cache` to fix a version conflict**: the build cache does not decide the dependency graph.
 
-## 16. Bài tập thực hành và đáp án định hướng
+## 16. Practice exercises and guided answers
 
-**Bài 1 — Phân loại output.** `commons-lang3-3.17.0.jar` được Gradle tải từ Maven Central vào cache nào? **Dependency cache**. `CacheDemo.class` sinh từ compileJava được cache ở đâu khi build-cache bật? **Build cache task output**, nếu cacheable/key phù hợp.
+**Exercise 1 — Output classification.** Into which cache does Gradle download `commons-lang3-3.17.0.jar` from Maven Central? **Dependency cache**. Where is `CacheDemo.class` generated by `compileJava` cached when `--build-cache` is enabled? **Task output build cache**, if cacheable/key matches.
 
-**Bài 2 — Chạy lại không đổi.** Sau `./gradlew writeGreeting --build-cache` lần hai, outcome thường là gì? **UP-TO-DATE**, vì file output vẫn ở workspace.
+**Exercise 2 — Unchanged re-run.** After running `./gradlew writeGreeting --build-cache` a second time, what is the usual outcome? **`UP-TO-DATE`**, because the output file is still in the workspace.
 
-**Bài 3 — Sau clean.** Chạy `./gradlew clean writeGreeting --build-cache` lần tiếp theo với cache warm. Outcome mong đợi? **FROM-CACHE** nếu entry hợp lệ; nếu chưa có cache entry thì task **SUCCESS** sau khi chạy action.
+**Exercise 3 — After clean.** Run `./gradlew clean writeGreeting --build-cache` next with a warm cache. Expected outcome? **`FROM-CACHE`** if a valid entry exists; if no cache entry exists yet, the task reports **`SUCCESS`** after running its action.
 
-**Bài 4 — Build cache tắt.** Chạy `./gradlew clean writeGreeting --no-build-cache`. Vì sao không FROM-CACHE? Vì flag tắt task output cache cho invocation, dù dependency cache vẫn hoạt động.
+**Exercise 4 — Build cache disabled.** Run `./gradlew clean writeGreeting --no-build-cache`. Why not `FROM-CACHE`? Because the flag disables the task output cache for the invocation, even though the dependency cache still works.
 
-**Bài 5 — Đổi input.** Chạy `-PgreetingName=Team`. Tại sao file đổi từ `Hello, Gradle!` sang `Hello, Team!`? Vì recipient là declared `@Input`, ảnh hưởng cache key/task execution.
+**Exercise 5 — Changing input.** Run `-PgreetingName=Team`. Why does the file change from `Hello, Gradle!` to `Hello, Team!`? Because `recipient` is a declared `@Input`, affecting the cache key/task execution.
 
-**Bài 6 — Offline.** Sau khi compileJava đã tải Commons Lang, chạy `./gradlew compileJava --offline`. Vì sao có thể build được? Vì dependency metadata/artifacts sẵn trong dependency cache, không phải vì JavaCompile FROM-CACHE.
+**Exercise 6 — Offline.** After `compileJava` has downloaded Commons Lang, run `./gradlew compileJava --offline`. Why can it build? Because dependency metadata/artifacts are available in the dependency cache, not because `JavaCompile` is `FROM-CACHE`.
 
-**Bài 7 — Máy mới.** CI runner chưa tải Commons Lang, `--offline` fail. Có thể chỉ bật configuration cache để tạo JAR không? **Không**; configuration cache không cung cấp bytes của missing external dependency.
+**Exercise 7 — New machine.** A CI runner has not downloaded Commons Lang, and `--offline` fails. Can enabling only the configuration cache produce the JAR? **No**; the configuration cache does not supply the bytes of a missing external dependency.
 
-**Bài 8 — Refresh.** Khi chạy `--refresh-dependencies` mà server trả artifact không đổi, Gradle có bắt buộc download lại JAR không? **Không**.
+**Exercise 8 — Refresh.** When running `--refresh-dependencies` and the server returns an unchanged artifact, does Gradle have to re-download the JAR? **No**.
 
-**Bài 9 — Version động.** Khai báo `com.example:library:2.+` và muốn recheck version sau 10 phút. Dùng cấu hình gì? `cacheDynamicVersionsFor 10, 'minutes'` trên relevant resolutionStrategy.
+**Exercise 9 — Dynamic version.** Declare `com.example:library:2.+` and want to recheck versions after 10 minutes. What configuration is used? `cacheDynamicVersionsFor 10, 'minutes'` on the relevant `resolutionStrategy`.
 
-**Bài 10 — SNAPSHOT.** Artifact `1.0-SNAPSHOT` bị republish nhưng Gradle chưa thấy. Cache nào liên quan? **Dependency cache changing-module TTL**; kiểm tra repo metadata và `--refresh-dependencies`.
+**Exercise 10 — SNAPSHOT.** Artifact `1.0-SNAPSHOT` was republished, but Gradle does not see it yet. Which cache is involved? **Dependency cache changing-module TTL**; check repo metadata and `--refresh-dependencies`.
 
-**Bài 11 — Configuration cache.** Chạy `./gradlew help --configuration-cache` hai lần không đổi. Lần đầu store, lần sau có thể reuse. Điều gì được reuse? **Configured task graph/state**, không phải một file `.class`.
+**Exercise 11 — Configuration cache.** Run `./gradlew help --configuration-cache` twice unchanged. First run stores, second run can reuse. What is reused? The **configured task graph/state**, not a `.class` file.
 
-**Bài 12 — Java source thay đổi.** `CacheDemo.java` đổi nội dung; configuration cache có bắt buộc miss không? **Không** nếu file chỉ là task source input và không ảnh hưởng config; compileJava sẽ xét input mới.
+**Exercise 12 — Java source changes.** `CacheDemo.java` changes content; must the configuration cache miss? **No**, if the file is only a task source input and does not affect configuration; `compileJava` will inspect the new input.
 
-**Bài 13 — Config input thay đổi.** `build.gradle` thêm plugin hoặc thay dependency version. Cache nào có khả năng invalidated? **Configuration cache**, và có thể tác động cả dependency/build cache theo nội dung thay đổi.
+**Exercise 13 — Config input changes.** `build.gradle` adds a plugin or changes a dependency version. Which cache is likely invalidated? The **configuration cache**, and it may also affect the dependency/build cache depending on the change.
 
-**Bài 14 — Task output chưa khai báo.** Custom task tạo `build/generated/report.txt` nhưng không có `@OutputFile`. Có nên gắn `@CacheableTask` rồi mong FROM-CACHE không? **Không**; phải sửa inputs/outputs đầy đủ trước.
+**Exercise 14 — Undeclared task output.** A custom task creates `build/generated/report.txt` without `@OutputFile`. Should you attach `@CacheableTask` and expect `FROM-CACHE`? **No**; fix the complete inputs/outputs first.
 
-**Bài 15 — Hidden input.** Task ghi current time vào output nhưng không khai báo time input. Cache có thể lưu sai output không? **Có**; thiết kế determinism hoặc đưa volatile input vào đúng mô hình và cân nhắc không cache.
+**Exercise 15 — Hidden input.** A task writes the current time into its output without declaring a time input. Can the cache store the wrong output? **Yes**; design for determinism or properly model volatile inputs and consider not caching.
 
-**Bài 16 — Remote cache.** Vì sao CI có thể FROM-CACHE trên machine cold mà vẫn tải dependency artifacts? Vì **remote build cache** chứa task outputs, còn **dependency cache** của CI đang cold.
+**Exercise 16 — Remote cache.** Why can CI get `FROM-CACHE` on a cold machine while still downloading dependency artifacts? Because the **remote build cache** holds task outputs, whereas CI's **dependency cache** is cold.
 
-**Bài 17 — So sánh cache flags.** `--offline`, `--build-cache`, `--configuration-cache` lần lượt tác động gì? Network resolution; task output reuse; configuration graph reuse.
+**Exercise 17 — Comparing cache flags.** What do `--offline`, `--build-cache`, and `--configuration-cache` affect respectively? Network resolution; task output reuse; configuration graph reuse.
 
-**Bài 18 — Bảo mật.** Có nên coi file trong `~/.gradle/caches/modules-2` là đã được xác minh chữ ký chưa? **Không**; bật dependency verification/trust policy khi cần.
+**Exercise 18 — Security.** Should files in `~/.gradle/caches/modules-2` be assumed signature-verified? **No**; enable dependency verification/trust policies when needed.
 
-**Bài 19 — Debug.** Task `writeGreeting` không FROM-CACHE sau clean. Hãy liệt kê ba khả năng: cache chưa warm, task key/input/implementation đổi, cache disabled/entry cleaned.
+**Exercise 19 — Debugging.** Task `writeGreeting` is not `FROM-CACHE` after `clean`. List three possibilities: cache not yet warm, task key/input/implementation changed, or cache disabled/entry cleaned.
 
-**Bài 20 — CI benchmark.** Một `clean build` mất 20 giây trên máy A và 5 giây trên máy B. Có thể kết luận configuration cache nhanh hơn gấp 4 không? **Không**; cần tách download, config, output cache, JDK/daemon, disk, network và task durations.
+**Exercise 20 — CI benchmark.** A `clean build` takes 20 seconds on machine A and 5 seconds on machine B. Can you conclude the configuration cache is 4x faster? **No**; you must separate downloads, configuration, output cache, JDK/daemon, disk, network, and task durations.
 
-### Tự kiểm tra nhanh
+### Quick self-check
 
-1. **Gradle cache dependencies tự động?** Có.
-2. **Build cache bật mặc định ở Gradle 9.9?** Không.
-3. **Configuration cache bật mặc định ở Gradle 9.9?** Không.
-4. **Dependency cache thường nằm ở đâu?** Gradle User Home `caches/modules-2`.
-5. **Configuration cache thường nằm ở đâu?** Root build `.gradle/configuration-cache`.
-6. **Build cache dùng cache key của gì?** Task implementation, declared inputs/outputs và các yếu tố snapshotting phù hợp.
-7. **`UP-TO-DATE` là build-cache hit?** Không.
-8. **`FROM-CACHE` là dependency download hit?** Không.
-9. **`clean` có xóa Maven dependency cache không?** Không mặc định.
-10. **`clean` có xóa local build cache trong Gradle User Home không?** Không mặc định.
-11. **`--offline` có tự tải missing dependency không?** Không.
-12. **`--refresh-dependencies` có buộc redownload mọi byte không?** Không.
-13. **Dynamic/changing default TTL thường là bao nhiêu?** 24 giờ.
-14. **Custom task cần output khai báo để cache đúng không?** Có.
-15. **`@CacheableTask` có làm task deterministic không?** Không, developer phải đảm bảo correctness.
-16. **Configuration cache có thể reuse dù Java source đổi?** Có, nếu source không được đọc như configuration input.
-17. **Configuration cache có thể chia sẻ bằng remote build cache URL không?** Không theo cơ chế remote task build cache hiện hành.
-18. **CI cold dependency cache có thể đồng thời warm remote build cache không?** Có.
-19. **`--rerun-tasks` có xóa configuration cache không?** Không.
-20. **Khi cache hit cho ra output sai, nên tăng hit rate hay sửa task modeling?** Sửa task input/output correctness.
+1. **Does Gradle cache dependencies automatically?** Yes.
+2. **Is the build cache enabled by default in Gradle 9.9?** No.
+3. **Is the configuration cache enabled by default in Gradle 9.9?** No.
+4. **Where is the dependency cache usually located?** Gradle User Home `caches/modules-2`.
+5. **Where is the configuration cache usually located?** Root build `.gradle/configuration-cache`.
+6. **What does the build cache key use?** Task implementation, declared inputs/outputs, and relevant snapshotting factors.
+7. **Is `UP-TO-DATE` a build-cache hit?** No.
+8. **Is `FROM-CACHE` a dependency download hit?** No.
+9. **Does `clean` delete the Maven dependency cache?** Not by default.
+10. **Does `clean` delete the local build cache in Gradle User Home?** Not by default.
+11. **Does `--offline` automatically download missing dependencies?** No.
+12. **Does `--refresh-dependencies` force re-downloading every byte?** No.
+13. **What is the usual default dynamic/changing TTL?** 24 hours.
+14. **Does a custom task need declared outputs to cache properly?** Yes.
+15. **Does `@CacheableTask` make a task deterministic?** No, the developer must ensure correctness.
+16. **Can the configuration cache be reused even if Java source changes?** Yes, if the source is not read as a configuration input.
+17. **Can the configuration cache be shared via a remote build cache URL?** Not via the current remote task build cache mechanism.
+18. **Can CI with a cold dependency cache simultaneously warm a remote build cache?** Yes.
+19. **Does `--rerun-tasks` delete the configuration cache?** No.
+20. **When a cache hit produces wrong output, should you increase the hit rate or fix task modeling?** Fix task input/output correctness.
 
-## 17. Tài liệu chính thức và hướng đọc sâu
+## 17. Official documentation and further reading
 
 - **Gradle — Dependency Caching:** repository identity, metadata/artifacts, TTL, offline, refresh, cleanup/locking: https://docs.gradle.org/current/userguide/dependency_caching.html
-- **Gradle — Build Cache:** bật/tắt task output caching, local/remote caches, cacheability, HTTP cache config: https://docs.gradle.org/current/userguide/build_cache.html
+- **Gradle — Build Cache:** enabling/disabling task output caching, local/remote caches, cacheability, HTTP cache config: https://docs.gradle.org/current/userguide/build_cache.html
 - **Gradle — Important Concepts of Build Cache:** task cache key, repeatable outputs, snapshots: https://docs.gradle.org/current/userguide/build_cache_concepts.html
 - **Gradle — Configuration Cache:** cache entries/inputs, task graph reuse, resolved dependency state, supported features: https://docs.gradle.org/current/userguide/configuration_cache.html
 - **Gradle — Enabling and Configuring Configuration Cache:** enable flags/properties, invalidation, warnings, storage: https://docs.gradle.org/current/userguide/configuration_cache_enabling.html
-- **Gradle — Configuration Cache Requirements:** Gradle Project objects at execution, providers, task properties, environment, credentials và lifecycle callbacks: https://docs.gradle.org/current/userguide/configuration_cache_requirements.html
+- **Gradle — Configuration Cache Requirements:** Gradle Project objects at execution, providers, task properties, environment, credentials, and lifecycle callbacks: https://docs.gradle.org/current/userguide/configuration_cache_requirements.html
 - **Gradle — Command-Line Interface:** `--offline`, `--refresh-dependencies`, `--build-cache`, `--configuration-cache`, `--rerun-tasks`: https://docs.gradle.org/current/userguide/command_line_interface.html
-- **Gradle — Improve Build Performance:** chọn caches và tối ưu đúng nút thắt: https://docs.gradle.org/current/userguide/performance.html
-- **Gradle — Working with Files and Tasks:** khai báo task inputs/outputs, `@CacheableTask` và incremental behavior: https://docs.gradle.org/current/userguide/incremental_build.html
-- **Gradle — Java Plugin and Application Plugin:** JavaCompile, run, dependencies và source sets: https://docs.gradle.org/current/userguide/java_plugin.html và https://docs.gradle.org/current/userguide/application_plugin.html
-- **Gradle — Dependency Verification:** checksum/signature/trust policy khi dùng cached artifacts: https://docs.gradle.org/current/userguide/dependency_verification.html
-- **Apache Commons Lang documentation** (ví dụ `StringUtils.capitalize` trong Java lab): https://commons.apache.org/proper/commons-lang/javadocs/api-release/org/apache/commons/lang3/StringUtils.html
+- **Gradle — Improve Build Performance:** choosing caches and optimizing the right bottlenecks: https://docs.gradle.org/current/userguide/performance.html
+- **Gradle — Working with Files and Tasks:** declaring task inputs/outputs, `@CacheableTask`, and incremental behavior: https://docs.gradle.org/current/userguide/incremental_build.html
+- **Gradle — Java Plugin and Application Plugin:** `JavaCompile`, `run`, dependencies, and source sets: https://docs.gradle.org/current/userguide/java_plugin.html and https://docs.gradle.org/current/userguide/application_plugin.html
+- **Gradle — Dependency Verification:** checksum/signature/trust policy when using cached artifacts: https://docs.gradle.org/current/userguide/dependency_verification.html
+- **Apache Commons Lang documentation** (such as `StringUtils.capitalize` in the Java lab): https://commons.apache.org/proper/commons-lang/javadocs/api-release/org/apache/commons/lang3/StringUtils.html
 
-**Kết luận:** **Dependency cache** tránh resolve/download lại thư viện, **build cache** tái dùng **task outputs**, và **configuration cache** tái dùng **configured task graph**. Ba lớp có thể hit/miss độc lập. Đừng nhầm `UP-TO-DATE` (đã có output trong workspace) với `FROM-CACHE` (khôi phục output từ build cache), hoặc nhầm `--refresh-dependencies` với `clean`. Khi debug hiệu năng, luôn ghi rõ Gradle/JDK version, flags, task request, file/repository changes và logs của từng lớp; ưu tiên **cache correctness, declared inputs/outputs và dependency trust** hơn việc chạy theo tỷ lệ cache hit cao.
+**Conclusion:** The **dependency cache** avoids re-resolving/re-downloading libraries, the **build cache** reuses **task outputs**, and the **configuration cache** reuses the **configured task graph**. The three layers can hit/miss independently. Do not confuse `UP-TO-DATE` (outputs already present in the workspace) with `FROM-CACHE` (outputs restored from the build cache), or confuse `--refresh-dependencies` with `clean`. When debugging performance, always record the Gradle/JDK versions, flags, task request, file/repository changes, and logs for each layer; prioritize **cache correctness, declared inputs/outputs, and dependency trust** over chasing a high cache hit rate.

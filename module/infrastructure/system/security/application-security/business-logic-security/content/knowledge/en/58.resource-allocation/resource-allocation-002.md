@@ -1,55 +1,55 @@
-# Allocation priority: bảo vệ thứ tự ưu tiên khi cấp phát tài nguyên
+# Allocation priority: protecting priority order during resource allocation
 
-## 1. Ưu tiên cấp phát cũng là một quy tắc bảo mật
+## 1. Allocation priority is also a security rule
 
-Trong chương **Resource Allocation** của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**, bài học này xem xét cách quyết định yêu cầu nào được cấp tài nguyên trước khi công suất có giới hạn. Mục tiêu là ngăn giả mạo mức ưu tiên, chiếm phần tài nguyên của tenant khác, gây đói tài nguyên hoặc dùng đường ưu tiên để bỏ qua điều kiện nghiệp vụ.
+In the **Resource Allocation** chapter of the **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY** module, this lesson examines how to decide which request receives resources first when capacity is limited. The goal is to prevent priority spoofing, seizing another tenant's share of resources, resource starvation, or using a priority path to bypass business conditions.
 
-Tài nguyên có thể là worker slot, máy ảo, kết nối, thiết bị dùng chung hoặc năng lực xử lý theo lô. Khi tất cả đều còn trống, thứ tự có vẻ không quan trọng. Khi nhiều yêu cầu cạnh tranh, một trường `priority` có thể quyết định ai được phục vụ và ai phải chờ.
+Resources may be worker slots, virtual machines, connections, shared devices, or batch processing capacity. When everything is idle, order seems unimportant. When multiple requests compete, a `priority` field can determine who gets served and who must wait.
 
-Ví dụ, pool chỉ còn một slot. Tenant A có yêu cầu thông thường đang chờ; tenant B có tác vụ khôi phục đã được hệ thống xác nhận là khẩn cấp. Nếu người dùng A tự gửi `priority = 999`, backend không được coi con số đó là căn cứ vượt lên trước B.
+For example, a pool has only one slot left. Tenant A has a normal request waiting; tenant B has a recovery task confirmed by the system as urgent. If user A sends `priority = 999`, the backend must not treat that number as grounds to jump ahead of B.
 
-Đây là lạm dụng logic nghiệp vụ dù JSON hợp lệ và người gọi có tài khoản thật. Lỗi nằm ở việc hệ thống cho một bên tự chọn thứ tự phục vụ hoặc tự nhận quyền mà họ không có.
+This is business logic abuse even though the JSON is valid and the caller has a real account. The flaw lies in letting one party choose its own service order or claim rights it does not possess.
 
-Một thiết kế an toàn phải đồng thời giữ:
+A secure design must simultaneously maintain:
 
-- **Điều kiện được cấp**: đúng quyền, entitlement, quota và loại tài nguyên.
-- **Thứ tự phục vụ**: ưu tiên được tính từ nguồn đáng tin và chính sách rõ ràng.
-- **Tính công bằng**: không dễ né bằng cách chia nhỏ yêu cầu hoặc đổi danh tính kỹ thuật.
-- **Tính đúng đắn khi cạnh tranh**: một phần công suất không bị cấp cho nhiều yêu cầu trái quy tắc.
+- **Eligibility**: proper permissions, entitlement, quota, and resource type.
+- **Service order**: priority computed from trusted sources and clear policy.
+- **Fairness**: not easily bypassed by splitting requests or rotating technical identities.
+- **Correctness under contention**: a unit of capacity is not granted to multiple requests in violation of rules.
 
-## 2. Tách các quyết định trong vòng đời cấp phát
+## 2. Separating decisions across the allocation lifecycle
 
-| Giai đoạn | Câu hỏi cần trả lời | Ưu tiên có tác dụng gì? |
+| Stage | Question to answer | What role does priority play? |
 | --- | --- | --- |
-| Admission | Yêu cầu có được vào hệ thống không? | Có thể ảnh hưởng chính sách nhận, nhưng không thay quyền truy cập |
-| Scheduling | Yêu cầu hợp lệ nào được xem xét trước? | Đây là vai trò chính của thứ tự ưu tiên |
-| Reservation | Có giữ được tài nguyên cho yêu cầu đã chọn không? | Không làm xuất hiện công suất còn thiếu |
-| Provisioning | Việc cấp thực tế đã hoàn tất chưa? | Không thay thế xác nhận từ nguồn tài nguyên |
-| Preemption | Có được thu hồi tài nguyên đang dùng để phục vụ việc khác không? | Cần chính sách và quyền riêng |
-| Release | Khi nào tài nguyên thực sự trở lại khả dụng? | Không được trả sớm chỉ để phục vụ yêu cầu ưu tiên hơn |
+| Admission | May the request enter the system? | May affect intake policy, but does not replace access permissions |
+| Scheduling | Which eligible request is considered first? | This is the primary role of priority ordering |
+| Reservation | Can capacity be reserved for the selected request? | Does not conjure missing capacity |
+| Provisioning | Has actual provisioning completed? | Does not replace confirmation from the resource source |
+| Preemption | May active resources be reclaimed to serve another request? | Requires separate policy and permissions |
+| Release | When does the resource actually become available again? | Must not be returned early just to serve a higher-priority request |
 
-Một trạng thái minh họa:
+An illustrative state diagram:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> QUEUED: Admission hợp lệ
-    QUEUED --> RESERVED: Chọn và giữ được công suất
-    RESERVED --> PROVISIONING: Gửi lệnh cấp phát
-    PROVISIONING --> ACTIVE: Xác nhận cấp thành công
-    QUEUED --> CANCELLED: Hủy khi đang chờ
-    RESERVED --> RELEASING: Hủy hoặc hết quyền giữ theo giao thức
-    PROVISIONING --> RELEASING: Thu hồi hoặc xử lý kết quả không còn cần
-    ACTIVE --> RELEASING: Kết thúc hoặc preemption hợp lệ
-    RELEASING --> RELEASED: Xác nhận đã giải phóng
+    [*] --> QUEUED: Valid admission
+    QUEUED --> RESERVED: Selected and capacity reserved
+    RESERVED --> PROVISIONING: Provisioning command sent
+    PROVISIONING --> ACTIVE: Provisioning confirmed successful
+    QUEUED --> CANCELLED: Cancelled while waiting
+    RESERVED --> RELEASING: Cancelled or hold expired per protocol
+    PROVISIONING --> RELEASING: Reclaiming or handling unneeded outcome
+    ACTIVE --> RELEASING: Completed or valid preemption
+    RELEASING --> RELEASED: Release confirmed
 ```
 
-Sơ đồ chưa liệt kê mọi nhánh lỗi. Kết quả chưa xác định khi gọi hệ thống ngoài cần trạng thái phục hồi phù hợp; timeout không đủ để kết luận chưa cấp gì.
+The diagram does not list every failure branch. Indeterminate outcomes when calling external systems require appropriate recovery states; a timeout is not enough to conclude nothing was allocated.
 
-Ưu tiên cao không cho phép bỏ qua các bước `RESERVED`, xác nhận provisioning hay giải phóng an toàn. Một yêu cầu khẩn cấp vẫn có thể phải chờ nếu không có tài nguyên tương thích và không có quyền thu hồi tài nguyên đang dùng.
+High priority does not permit skipping `RESERVED`, provisioning confirmation, or safe release steps. An urgent request may still have to wait if no compatible resources exist and there is no right to preempt currently running resources.
 
-## 3. Mô hình dữ liệu và invariants
+## 3. Data model and invariants
 
-Một request cấp phát có thể chứa:
+An allocation request may contain:
 
 ```text
 request_id, business_operation_id
@@ -62,23 +62,23 @@ priority_basis_ref, priority_valid_until
 reservation_id, allocation_id
 ```
 
-`requested_by` là dấu vết người khởi tạo; `tenant_id` và owner xác định phạm vi nghiệp vụ. Quyền thực thi lâu dài có thể thuộc tenant hoặc phụ thuộc người khởi tạo theo chính sách sản phẩm. Không tự suy ra rằng job luôn hợp lệ mãi hoặc luôn phải hủy ngay khi người tạo rời tổ chức.
+`requested_by` tracks the initiator; `tenant_id` and owner define the business scope. Long-running execution rights may belong to the tenant or depend on the initiator depending on product policy. Do not automatically infer that a job stays valid forever or must always be cancelled immediately when its creator leaves the organization.
 
-Các invariants cần giữ:
+Invariants to preserve:
 
-| Mã | Điều kiện |
+| Code | Condition |
 | --- | --- |
-| R1 | Chỉ yêu cầu đủ điều kiện mới được tham gia lựa chọn cấp phát |
-| R2 | Mức ưu tiên hiệu lực được xác định phía server, có căn cứ và thời hạn nếu cần |
-| R3 | Ưu tiên không vượt quyền đối tượng, tenant, quota hoặc tính tương thích tài nguyên |
-| R4 | Mọi yêu cầu cạnh tranh cùng công suất dùng chung một nguồn hạch toán có thẩm quyền |
-| R5 | Chọn yêu cầu và giữ công suất không để hai scheduler cấp trùng cùng phần tài nguyên |
-| R6 | Retry không tạo thêm request, reservation hoặc allocation ngoài quy tắc |
-| R7 | Thay đổi ưu tiên, hủy và cấp phát cạnh tranh có kết quả theo state machine và phiên bản |
-| R8 | Preemption chỉ làm công suất khả dụng lại khi việc thu hồi thực tế đã đáp ứng giao thức |
-| R9 | Chính sách công bằng được tính theo chủ thể nghiệp vụ và chi phí phù hợp, không chỉ số request |
+| R1 | Only eligible requests participate in allocation selection |
+| R2 | Effective priority is determined server-side, with basis and expiration if needed |
+| R3 | Priority never overrides object permissions, tenant scope, quota, or resource compatibility |
+| R4 | All requests competing for the same capacity use a single authoritative accounting source |
+| R5 | Selecting a request and reserving capacity never let two schedulers double-allocate the same resource share |
+| R6 | Retries never create extra requests, reservations, or allocations outside rules |
+| R7 | Priority changes, cancellations, and concurrent allocations resolve per state machine and version |
+| R8 | Preemption makes capacity available again only when actual reclamation satisfies the protocol |
+| R9 | Fairness policy is computed per business subject and appropriate cost unit, not merely request count |
 
-Với tài nguyên chia sẻ dạng cộng được, cho từng chiều tài nguyên `d`:
+For additive shared resources, for each resource dimension `d`:
 
 ```text
 reserved[d] >= 0
@@ -86,15 +86,15 @@ allocated[d] >= 0
 reserved[d] + allocated[d] <= capacity[d]
 ```
 
-Nếu cho phép overcommit, phải biểu diễn và kiểm soát nó bằng quy tắc riêng. Không dùng ưu tiên cao như một cờ ngầm bỏ qua invariant công suất.
+If overcommit is allowed, it must be explicitly modeled and controlled by separate rules. Do not use high priority as an implicit flag to bypass capacity invariants.
 
-## 4. Tính ưu tiên từ nguồn có thẩm quyền
+## 4. Computing priority from authoritative sources
 
-### 4.1. Phân biệt mong muốn của người dùng với mức được cấp
+### 4.1. Distinguishing user preference from granted level
 
-Người dùng có thể gửi mức độ cần gấp hoặc deadline như một phần đề nghị. Backend phải xác minh và chuyển đề nghị đó thành mức hiệu lực theo chính sách.
+Users may submit urgency or a deadline as part of a proposal. The backend must verify and translate that proposal into an effective level per policy.
 
-Các dữ liệu sau không tự tạo quyền ưu tiên:
+The following fields do not automatically grant priority rights:
 
 ```json
 {
@@ -107,101 +107,101 @@ Các dữ liệu sau không tự tạo quyền ưu tiên:
 }
 ```
 
-Nguồn hợp lệ có thể là hợp đồng hoặc entitlement đã được xác nhận, loại tác vụ phía server, sự cố được phê duyệt, hoặc quyền điều hành có phạm vi rõ ràng. Deadline tự khai không nên biến mọi yêu cầu thành khẩn cấp.
+Valid sources can be a verified contract or entitlement, server-side task type, an approved incident, or explicitly scoped administrative authority. Self-declared deadlines should not turn every request into an emergency.
 
-### 4.2. Ví dụ phân lớp
+### 4.2. Classification example
 
-| Lớp | Căn cứ minh họa | Giới hạn cần có |
+| Class | Illustrative basis | Required limits |
 | --- | --- | --- |
-| Khôi phục khẩn cấp | Sự cố hợp lệ và actor có quyền kích hoạt | Phạm vi, thời hạn, loại công việc và audit |
-| Dịch vụ có cam kết ưu tiên | Entitlement hoặc hợp đồng hiện hành | Không vượt quota và quyền trên tài nguyên |
-| Thông thường | Yêu cầu tiêu chuẩn đã admission | Hàng đợi, công bằng và giới hạn backlog |
-| Xử lý nền | Công việc có thể trì hoãn theo sản phẩm | Quy tắc tiến triển hoặc lịch phục vụ rõ ràng |
+| Emergency recovery | Valid incident and actor authorized to trigger | Scope, duration, job type, and audit |
+| Committed priority service | Active entitlement or contract | Cannot exceed quota and resource permissions |
+| Standard | Admitted standard request | Queueing, fairness, and backlog limits |
+| Background processing | Work deferrable per product | Clear progression rules or service schedule |
 
-Tên và số lớp là lựa chọn của sản phẩm. Cần tránh một cờ `isAdmin` tổng quát tự cho phép vừa sửa priority, vừa tăng capacity, vừa thu hồi tài nguyên của khách hàng.
+Class names and count are product choices. Avoid a blanket `isAdmin` flag that implicitly permits editing priority, increasing capacity, and revoking customer resources all at once.
 
-Một ngoại lệ khẩn cấp nên có `priority_basis_ref`, người thực hiện thực tế, lý do và `valid_until`. Khi căn cứ hết hiệu lực, yêu cầu đang chờ phải được đánh giá lại, không giữ mãi mức ưu tiên đã được cấp tạm thời.
+An emergency exception should have `priority_basis_ref`, actual actor, reason, and `valid_until`. When the basis expires, waiting requests must be re-evaluated rather than keeping temporarily granted priority indefinitely.
 
-### 4.3. Quyền đổi ưu tiên cũng cần theo đối tượng
+### 4.3. Changing priority also requires object-level permissions
 
-Người quản trị project A không tự được đổi ưu tiên cho request thuộc project B hoặc tenant khác. Một endpoint hỗ trợ nội bộ cũng phải xác định actor thực tế, quyền can thiệp và phạm vi được phép.
+An administrator of project A must not be allowed to change priority for requests belonging to project B or another tenant. An internal support endpoint must also verify the actual actor, intervention rights, and permitted scope.
 
-Không nhận toàn bộ entity request rồi ánh xạ hàng loạt. DTO đổi ưu tiên chỉ nên biểu diễn đề nghị được phép, còn trạng thái, owner, pool và căn cứ ưu tiên được kiểm soát bằng lệnh nghiệp vụ riêng.
+Do not bind an entire request entity via mass assignment. A priority-change DTO should only represent permitted proposals, while state, owner, pool, and priority basis are controlled via dedicated business commands.
 
-## 5. Chọn thuật toán phù hợp với cam kết công bằng
+## 5. Choosing algorithms that match fairness commitments
 
-### 5.1. Ưu tiên tuyệt đối có thể gây starvation
+### 5.1. Strict priority can cause starvation
 
-Nếu luôn chọn lớp cao nhất và tải lớp cao không ngừng, lớp thấp có thể chờ vô hạn. Đây là hệ quả của chính sách, không chỉ là lỗi triển khai.
+If the highest class is always picked and high-class load never stops, lower classes may wait forever. This is a consequence of policy, not merely an implementation bug.
 
-Không thể vừa cam kết mọi yêu cầu ưu tiên cao luôn được phục vụ trước, vừa bảo đảm lớp thấp luôn tiến triển dưới tải cao không bị chặn trên, nếu chỉ có một lượng tài nguyên hữu hạn.
+You cannot simultaneously guarantee every high-priority request is always served first and guarantee low classes always make progress under unbounded high-priority load when there is only finite capacity.
 
-Cần chọn rõ sản phẩm chấp nhận ưu tiên tuyệt đối ở đâu và bảo vệ tiến triển ở đâu, chẳng hạn dành một phần công suất, dùng các vòng phục vụ có trọng số hoặc giới hạn ngân sách của lớp ưu tiên cao.
+You must explicitly choose where the product accepts strict priority and where it protects progress—for instance reserving a portion of capacity, using weighted service rounds, or capping the budget of the high-priority class.
 
-### 5.2. Aging cần đúng phạm vi
+### 5.2. Aging needs the right scope
 
-Aging tăng cơ hội được chọn theo thời gian chờ hợp lệ. Nhưng nếu thứ tự so sánh là:
-
-```text
-priority_class trước
-→ waiting_score sau
-→ enqueue_sequence để phá hòa
-```
-
-thì aging chỉ giúp trong cùng lớp; nó không tự ngăn starvation giữa các lớp. Muốn cho phép thăng lớp nhờ chờ lâu, phải quy định trần, điều kiện và các lớp không được vượt.
-
-Thời gian chờ cần lấy từ mốc server ghi nhận như `first_eligible_at`, không phải thời gian client tự khai. Cũng cần quyết định thời gian tạm dừng vì thiếu điều kiện có được tính hay không.
-
-### 5.3. Công bằng theo tenant thay vì theo số dòng request
-
-Nếu mỗi request được một phần bằng nhau, tenant tạo 1.000 request có thể chiếm gần hết lượt so với tenant chỉ tạo 10 request. Tạo nhiều API key, user hoặc project không nên nhân phần dịch vụ của cùng tenant khi chính sách giới hạn theo tenant.
-
-Một thiết kế có thể chọn tenant theo trọng số trước, rồi chọn request trong tenant theo lớp và thứ tự chờ. Khi công việc khác kích thước hoặc thời lượng, nên xét chi phí tài nguyên tương ứng thay vì chỉ đếm số request đã chọn.
-
-Không có một đơn vị công bằng đúng cho mọi tài nguyên: slot đồng nhất, CPU-thời gian và thiết bị độc quyền có cách hạch toán khác nhau. Cần ghi rõ đơn vị để tránh “công bằng theo lượt” nhưng một bên nhận toàn công việc rất lớn.
-
-## 6. Ví dụ chia phần và lựa chọn có giải thích
-
-Giả sử pool có 10 slot đồng nhất. Sản phẩm dành riêng 2 slot cho khôi phục khẩn cấp và chia 8 slot còn lại theo cơ chế phục vụ có trọng số giữa các tenant.
-
-Trong mô hình đơn giản này, slot khẩn cấp không cho công việc thường mượn. Nhờ vậy tránh lời hứa thu hồi tức thời một slot đã được cho một job không thể ngắt mượn trước đó.
-
-Nếu cho phép mượn phần dự phòng, phải thêm điều kiện thu hồi, thời gian trễ và loại công việc được mượn. Không thể chỉ đánh dấu `borrowed = true` rồi coi tài nguyên đã có thể lấy lại ngay.
-
-Với phần dùng chung, trọng số A:B bằng 3:1 thể hiện tỷ lệ phục vụ mục tiêu khi cả hai cùng có backlog hợp lệ và điều kiện tài nguyên tương đương. Nó không có nghĩa mọi thời điểm luôn đúng 6 slot cho A và 2 slot cho B, nhất là khi các job có thời lượng khác nhau.
-
-Một quyết định nên giải thích được:
+Aging increases selection chance based on legitimate wait time. However, if the comparison order is:
 
 ```text
-Đã chọn request Q17:
-    thuộc tenant B đang đến lượt theo trạng thái công bằng
-    là request hợp lệ đứng đầu trong nhóm được xét của B
-    lớp ưu tiên còn hiệu lực
-    yêu cầu một slot tương thích
-    quota của B còn đủ
-    đã giữ được slot dưới giao thức cấp phát hiện tại
+priority_class first
+→ waiting_score second
+→ enqueue_sequence for tie-breaking
 ```
 
-Đồng thời phải phân biệt “đứng trước nhưng chưa đủ điều kiện” với “bị chọn sau do chính sách”. Một request đòi 8 slot không thể được cấp chỉ vì ưu tiên cao khi pool chỉ còn 2 slot tương thích.
+then aging only helps within the same class; it does not prevent cross-class starvation. To allow promotion across classes due to long waits, you must define ceilings, conditions, and classes that cannot be surpassed.
 
-Cho công việc nhỏ chạy vượt qua công việc lớn đang chờ có thể tăng tận dụng nhưng cũng làm công việc lớn đói tài nguyên. Backfill cần quy tắc, chẳng hạn không phá cam kết giữ trước của công việc lớn hoặc có giới hạn vượt lượt; không để thuật toán tự bỏ qua vô hạn mà không quan sát.
+Wait time must come from a server-recorded timestamp such as `first_eligible_at`, not a client-supplied timestamp. You must also decide whether time paused due to unmet prerequisites counts.
 
-## 7. Chọn và giữ tài nguyên trong ranh giới nhất quán
+### 5.3. Fairness by tenant rather than by request row count
 
-### 7.1. Hai scheduler có thể chọn cùng người thắng
+If every request receives an equal share, a tenant creating 1,000 requests can take nearly all turns over a tenant creating only 10 requests. Creating multiple API keys, users, or projects should not multiply the service share of the same tenant when policy limits per tenant.
 
-Nếu scheduler đọc hàng đợi rồi gọi hệ thống cấp phát trước khi giữ công suất bền vững, hai instance có thể cùng chọn một request hoặc cùng dùng slot cuối.
+A design may select a tenant by weight first, then pick a request within that tenant by class and wait order. When jobs differ in size or duration, corresponding resource costs should be accounted for rather than merely counting selected requests.
 
-Cần bảo vệ cả trạng thái request lẫn nguồn công suất chung. Khóa riêng request ngăn cấp trùng request đó nhưng chưa ngăn hai request khác nhau cùng tiêu thụ slot cuối.
+There is no single fairness unit right for every resource: homogeneous slots, CPU-time, and exclusive devices each have different accounting. Specify the unit explicitly to avoid "turn-based fairness" where one party receives only massive jobs.
 
-### 7.2. Mã giả Java
+## 6. Partitioning example and explainable selection
 
-Đoạn sau là **mã giả**, mô tả các hợp đồng cần có; các hàm không phải API thư viện cụ thể:
+Suppose a pool has 10 homogeneous slots. The product reserves 2 slots exclusively for emergency recovery and shares the remaining 8 slots across tenants via weighted service.
+
+In this simple model, emergency slots are not lent to regular jobs. That avoids promising instant preemption of a slot already given to a non-preemptible job earlier.
+
+If borrowing reserved capacity is allowed, you must add reclamation conditions, delay tolerances, and eligible job types. You cannot just set `borrowed = true` and assume the resource can be taken back immediately.
+
+For the shared portion, a 3:1 weight for A:B expresses the target service ratio when both have valid backlogs and equivalent resource conditions. It does not mean every instant always has 6 slots for A and 2 for B, especially when jobs have varying durations.
+
+A decision should be explainable:
+
+```text
+Selected request Q17:
+    belongs to tenant B whose turn is due per fairness state
+    is the top eligible request in B's candidate group
+    priority class is still valid
+    requests one compatible slot
+    B's quota is sufficient
+    slot reserved under current allocation protocol
+```
+
+At the same time, distinguish "ahead in order but ineligible" from "chosen later due to policy". A request needing 8 slots cannot be granted solely due to high priority when only 2 compatible slots remain in the pool.
+
+Letting small jobs jump ahead of large waiting jobs can improve utilization, but can also starve large jobs. Backfilling requires rules, such as not violating advance reservations of large jobs or capping how many times they can be skipped; do not let the algorithm skip indefinitely without observability.
+
+## 7. Selecting and reserving resources within a consistent boundary
+
+### 7.1. Two schedulers can pick the same winner
+
+If a scheduler reads the queue and calls provisioning before durably reserving capacity, two instances can pick the same request or both consume the last slot.
+
+Both request state and the shared capacity source must be protected. Locking only the request prevents double-allocating that request, but does not prevent two different requests from consuming the last slot.
+
+### 7.2. Java pseudocode
+
+The following is **pseudocode** describing required contracts; the functions are not specific library APIs:
 
 ```java
 AllocationResult allocateNext(PoolId poolId) {
     return transactions.required(() -> {
-        // Phối hợp chọn thứ tự, đổi ưu tiên và trạng thái công bằng của pool.
+        // Coordinates order selection, priority changes, and pool fairness state.
         var scope = scheduling.lockDecisionScope(poolId);
         var snapshot = queue.loadEligibleSnapshot(scope);
         var candidate = scheduler.select(snapshot, scope.fairnessState());
@@ -209,7 +209,7 @@ AllocationResult allocateNext(PoolId poolId) {
             return AllocationResult.noEligibleCandidate();
         }
 
-        // Cùng thứ tự khóa với các đường cấp, hủy và giải phóng có giao nhau.
+        // Same lock order as intersecting allocation, cancellation, and release paths.
         var budgets = allocationBudgets.lockInStableOrder(candidate);
         var request = requests.lock(candidate.requestId());
         request.requireState(QUEUED);
@@ -230,32 +230,32 @@ AllocationResult allocateNext(PoolId poolId) {
 }
 ```
 
-Các điều kiện triển khai:
+Implementation conditions:
 
-- Phạm vi khóa scheduling phải được định nghĩa. Nếu yêu cầu thứ tự nghiêm ngặt với thay đổi hàng đợi, các đường enqueue, đổi priority và hủy liên quan phải phối hợp cùng cơ chế đó.
-- “Ưu tiên cao nhất” cần gắn với tập ứng viên và điểm quyết định cụ thể. Không hứa xét mọi request xuất hiện ở bất kỳ nơi nào trước lúc mạng nhận phản hồi.
-- Các nguồn quota và capacity dùng chung phải được bảo vệ theo thứ tự khóa thống nhất. Một khóa pool không tự bảo vệ quota tenant được dùng ở nhiều pool khác nhau.
-- `revalidateCurrent` kiểm tra quyền còn cần thiết theo hợp đồng, entitlement, tenant, quota và chặn nghiệp vụ. Quyền service của scheduler không thay quyền của yêu cầu được phục vụ.
-- Reservation, request, hạch toán công bằng, audit và outbox cùng commit hoặc rollback trong ví dụ cục bộ.
-- Không gọi provisioning mạng dài bên trong transaction; worker thực hiện sau commit.
+- The scheduling lock scope must be well-defined. If strict ordering against queue mutations is required, enqueue, priority-change, and related cancel paths must coordinate on that same mechanism.
+- "Highest priority" must be tied to a specific candidate set and decision point. Do not promise considering every request that appeared anywhere before network response receipt.
+- Shared quota and capacity sources must be protected in a consistent locking order. A pool lock does not automatically protect a tenant quota shared across different pools.
+- `revalidateCurrent` checks remaining required permissions per contract, entitlement, tenant, quota, and business blocks. The scheduler's service permissions do not replace the served request's permissions.
+- Reservation, request, fairness accounting, audit, and outbox commit or roll back together in the local example.
+- Do not make long network provisioning calls inside the transaction; workers execute after commit.
 
-Khóa theo pool là một cách minh họa dễ kiểm chứng nhưng có thể hạn chế thông lượng. Kiến trúc phân vùng hoặc chọn song song cần giao thức khác vẫn giữ được các invariants; không chỉ bỏ khóa để tăng tốc.
+Locking per pool is easy to verify in an illustration, though it may limit throughput. Partitioned architectures or parallel selection need alternative protocols that still preserve invariants; do not simply drop locks for speed.
 
-## 8. Thay đổi ưu tiên, retry và hủy không được nhân cơ hội
+## 8. Priority changes, retries, and cancellations must not multiply chances
 
-### 8.1. Thay priority theo version và trạng thái
+### 8.1. Changing priority by version and state
 
-Lệnh đổi ưu tiên cần ID request, phiên bản mong đợi và dữ liệu đề nghị được phép. Backend xác minh căn cứ, tính mức hiệu lực và ghi audit.
+A priority-change command requires the request ID, expected version, and allowed proposed data. The backend verifies the basis, computes the effective level, and logs an audit entry.
 
-Một lựa chọn đơn giản là chỉ cho đổi thứ tự với request đang `QUEUED`. Khi đã `RESERVED` hoặc `ACTIVE`, thay đổi priority không tự tạo quyền lấy thêm tài nguyên hoặc thu hồi của người khác.
+A simple choice is allowing reordering only for requests in `QUEUED`. Once `RESERVED` or `ACTIVE`, changing priority does not grant rights to take extra resources or preempt someone else's.
 
-Nếu đổi priority cạnh tranh với cấp phát, cần một thứ tự quyết định rõ. Scheduler phải dùng đúng phiên bản đã kiểm tra; không dùng score cũ với căn cứ mới hoặc tiếp tục sau khi request đã hủy.
+If priority change races with allocation, a clear decision order is needed. The scheduler must use the exact version checked; do not mix an old score with a new basis or proceed after the request has been cancelled.
 
-### 8.2. Idempotency giữ một yêu cầu nghiệp vụ ổn định
+### 8.2. Idempotency keeps a business request stable
 
-Mất phản hồi sau commit không có nghĩa enqueue thất bại. Retry cùng lệnh phải tìm lại request cũ, không tạo thêm nhiều bản để tăng xác suất được chọn.
+Losing a response after commit does not mean enqueue failed. Retrying the same command must find the existing request rather than creating multiple copies to boost selection odds.
 
-Các ràng buộc có thể gồm:
+Constraints may include:
 
 ```text
 AllocationRequest:
@@ -268,151 +268,151 @@ IdempotencyRecord:
     UNIQUE(tenant_id, actor_id, action, idempotency_key)
 ```
 
-Các khóa chỉ minh họa. Nếu một request chỉ được cấp một lần suốt vòng đời, có thể cần unique trực tiếp trên request. Nếu hỗ trợ thử cấp lại, generation phải do server kiểm soát và chỉ mở sau khi thế hệ cũ đã được xử lý an toàn.
+Keys are illustrative. If a request may only be allocated once over its lifetime, a unique constraint directly on the request may be needed. If re-allocation attempts are supported, `generation` must be server-controlled and opened only after the previous generation has been safely resolved.
 
-Cùng khóa nhưng đổi lượng tài nguyên hoặc đối tượng phải bị từ chối xung đột. Worker nhận lại cùng thông điệp provisioning cũng phải dùng định danh allocation ổn định để tránh cấp hai lần.
+Same key with altered resource quantities or target object must be rejected as a conflict. Workers receiving duplicate provisioning messages must also use a stable allocation identifier to avoid double-provisioning.
 
-### 8.3. Hủy và tạo lại không được rửa trạng thái công bằng
+### 8.3. Cancellation and recreation must not launder fairness state
 
-Nếu tenant bị tính nợ phục vụ theo tài nguyên đã dùng, hủy một request không được xóa toàn bộ lịch sử nợ của tenant. Ngược lại, retry kỹ thuật không nên làm request mất mốc chờ hợp lệ chỉ vì giao nhận bị lỗi.
+If a tenant accrues service debt based on consumed resources, cancelling a request must not erase all of the tenant's debt history. Conversely, technical retries should not strip a request of its legitimate wait timestamp merely due to delivery failures.
 
-Cần phân biệt retry cùng operation, sửa yêu cầu thực chất và một operation mới. Không tin timestamp cũ từ client để biến operation mới thành yêu cầu đã chờ lâu.
+Distinguish retrying the same operation, substantively editing a request, and a new operation. Do not trust old client timestamps to turn a new operation into a long-waiting request.
 
-Khi hủy reservation, chỉ trả capacity theo transition hợp lệ và đúng một lần. Nếu provisioning đã bắt đầu, có thể phải đi qua `RELEASING` và xác nhận thu hồi thay vì giảm reserved ngay rồi để lệnh cũ tiếp tục cấp tài nguyên.
+When cancelling a reservation, return capacity only via a valid transition and strictly once. If provisioning has already started, it may need to go through `RELEASING` and confirm reclamation rather than immediately decrementing reserved while an old command continues provisioning resources.
 
-## 9. Ưu tiên không thay thế bài toán đặt tài nguyên
+## 9. Priority does not replace the resource placement problem
 
-### 9.1. Kiểm tra mọi chiều và tính tương thích
+### 9.1. Check all dimensions and compatibility
 
-Yêu cầu có thể cần CPU, RAM, thiết bị, vị trí, miền tin cậy và loại dữ liệu được phép xử lý. Không kiểm tra chỉ tổng số slot hoặc chỉ CPU rồi bỏ qua các điều kiện còn lại.
+Requests may require CPU, RAM, devices, placement, trust zones, and permitted data classifications. Do not check only total slot count or only CPU while ignoring remaining conditions.
 
-Ví dụ hai máy có tổng đủ CPU và RAM nhưng không máy nào đủ đồng thời cho một job đơn máy. Tổng cộng toàn pool không chứng minh có một placement hợp lệ.
+For example, two machines together have enough total CPU and RAM, but neither machine alone has enough for a single-node job. Pool-wide totals do not prove a valid placement exists.
 
-Một plan phải chỉ rõ tài nguyên hoặc node được giữ, số lượng, tenant, request và các ràng buộc. Với tài nguyên độc quyền, phải có ràng buộc hoặc cơ chế đồng bộ ngăn hai reservation hiệu lực cùng nhận một đơn vị.
+A plan must specify the reserved resource or node, quantity, tenant, request, and constraints. For exclusive resources, there must be a constraint or synchronization mechanism preventing two active reservations from receiving the same unit.
 
-### 9.2. Quota và công suất là hai nguồn giới hạn
+### 9.2. Quota and capacity are two separate limits
 
-Pool còn 10 slot không có nghĩa tenant đang có quota 2 slot được nhận cả 10. Ngược lại, tenant còn quota không có nghĩa pool có thiết bị phù hợp.
+10 free slots in a pool do not mean a tenant with a quota of 2 slots gets all 10. Conversely, remaining tenant quota does not mean the pool has compatible devices.
 
-Một request ưu tiên cao cần đồng thời thỏa các giới hạn bắt buộc. Nếu chính sách có quyền vượt quota khẩn cấp, phải mô hình hóa căn cứ, mức trần và hạch toán riêng; không để một con số priority tự làm việc đó.
+A high-priority request must simultaneously satisfy mandatory limits. If policy allows emergency quota bypass, the basis, ceiling, and separate accounting must be explicitly modeled; do not let a raw priority number do that automatically.
 
-### 9.3. Yêu cầu không khả thi cần kết quả rõ ràng
+### 9.3. Infeasible requests need clear outcomes
 
-Request đòi tài nguyên lớn hơn mọi cấu hình được hỗ trợ không nên chặn đầu hàng đợi vô hạn. Cần trả lý do không khả thi hoặc chuyển qua quy trình khác có kiểm soát.
+A request demanding more resources than any supported configuration should not block the head of the queue forever. Return the infeasibility reason or route it through another controlled process.
 
-Nếu chỉ thiếu tạm, request có thể tiếp tục chờ theo policy. Các lý do như thiếu capacity, quota cạn, entitlement hết hạn và bị chặn nghiệp vụ cần được phân biệt để người vận hành không giải quyết nhầm bằng cách nâng priority.
+If shortage is temporary, the request can keep waiting per policy. Reasons like insufficient capacity, exhausted quota, expired entitlement, and business blocks must be distinguished so operators do not mistakenly try to solve them by raising priority.
 
-## 10. Preemption cần quyền và giao thức thu hồi riêng
+## 10. Preemption requires separate permissions and reclamation protocol
 
-Ưu tiên có thể là đầu vào cho quyết định preemption nhưng không đủ làm căn cứ duy nhất. Cần kiểm tra:
+Priority can be an input to a preemption decision, but is insufficient as the sole basis. Check:
 
-- Loại tài nguyên và job nạn nhân có được phép thu hồi không.
-- Actor hoặc service có quyền thực hiện trong đúng pool và tenant liên quan không.
-- Trạng thái hiện tại có cho phép dừng, checkpoint hoặc hủy không.
-- Có cam kết không ngắt, chi phí mất công việc hoặc nghĩa vụ khác phải tôn trọng không.
-- Tài nguyên thu hồi có thực sự giúp tạo placement cho yêu cầu mới không.
+- Are the resource type and victim job eligible for preemption?
+- Does the actor or service have authority in the relevant pool and tenant?
+- Does the current state permit stopping, checkpointing, or cancelling?
+- Are there non-preemptible commitments, lost-work costs, or other obligations to respect?
+- Will the reclaimed resources actually enable a valid placement for the new request?
 
-Không chọn một allocation thuộc tenant khác chỉ vì dễ tìm được ID. Quyền xem request ưu tiên cao không tự cho phép thao tác tùy ý trên allocation nạn nhân.
+Do not pick an allocation belonging to another tenant simply because its ID is easy to look up. Having permission to view a high-priority request does not automatically authorize arbitrary actions on a victim allocation.
 
-Một quy trình minh họa:
+An illustrative workflow:
 
 ```text
-Xác nhận quyền và chính sách preemption
-→ chọn nạn nhân hợp lệ và khóa trạng thái liên quan
-→ đánh dấu RELEASING, ghi audit và lệnh thu hồi
-→ gửi lệnh với định danh ổn định
-→ xác minh tài nguyên thực sự đã được thu hồi theo giao thức
-→ cập nhật capacity khả dụng
-→ xét cấp cho request đang chờ
+Confirm preemption permissions and policy
+→ select eligible victim and lock relevant state
+→ mark RELEASING, write audit and reclamation command
+→ send command with stable identifier
+→ verify resource has actually been reclaimed per protocol
+→ update available capacity
+→ consider allocating to waiting request
 ```
 
-Nếu worker hoặc chủ tài nguyên cũ vẫn có thể tiếp tục sử dụng sau khi service đã trả slot, hệ thống có thể cấp trùng. Cần fencing token, kiểm soát quyền truy cập tại nơi thực thi hoặc xác nhận thu hồi đủ mạnh từ nguồn tài nguyên.
+If a worker or old resource holder can keep using the resource after the service returns the slot, the system can double-allocate. Fencing tokens, execution-point access controls, or strong reclamation confirmation from the resource source are required.
 
-Lease hết hạn trong database không tự dừng một máy ảo hoặc job từ xa. Khi kết quả chưa rõ, giữ trạng thái phục hồi phù hợp thay vì giả định tài nguyên đã trống.
+An expired lease in the database does not automatically halt a remote VM or job. When the outcome is indeterminate, hold an appropriate recovery state instead of assuming the resource is already free.
 
-Một request ưu tiên cao xuất hiện không nhất thiết được cấp ngay sau khi bắt đầu preemption. Thời gian thu hồi và điều kiện xác nhận là một phần của cam kết thực tế, cần được phản ánh trong trạng thái và quan sát vận hành.
+The arrival of a high-priority request does not mean it is immediately allocated once preemption starts. Reclamation time and confirmation conditions are part of the real commitment and must be reflected in state and operational observability.
 
-## 11. Các cách lạm dụng logic thường gặp
+## 11. Common logic abuse patterns
 
-| Hành vi | Lỗi bị khai thác | Kiểm soát cần có |
+| Behavior | Exploited flaw | Required control |
 | --- | --- | --- |
-| Tự gửi priority rất lớn hoặc cờ khẩn cấp | Tin giá trị phân loại từ client | Tính priority phía server với căn cứ được xác minh |
-| Giả deadline hoặc thời gian tạo rất cũ | Dùng timestamp client cho aging | Mốc chờ do server ghi và quy tắc deadline rõ ràng |
-| Tạo hàng nghìn request nhỏ | Công bằng theo số request | Phân chia theo tenant và chi phí tài nguyên phù hợp |
-| Đổi API key, user hoặc project để tăng phần chia | Khóa công bằng theo danh tính kỹ thuật dễ tạo | Chủ thể nghiệp vụ ổn định và giới hạn admission/backlog |
-| Retry để tạo nhiều bản cùng operation | Thiếu unique request và idempotency | Operation ổn định xuyên API, outbox và worker |
-| Đổi owner hoặc pool trong lệnh nâng priority | Mass assignment và thiếu quyền đối tượng | DTO theo lệnh, kiểm tra tenant và phạm vi |
-| Hủy/tạo lại để xóa nợ phục vụ | Hạch toán chỉ nằm trên request | Trạng thái công bằng của tenant có vòng đời thích hợp |
-| Hai scheduler cùng dùng slot cuối | Chọn và giữ không nguyên tử | Bảo vệ nguồn công suất và trạng thái request |
-| Dùng ưu tiên cao để vượt quota | Gộp thứ tự với điều kiện được cấp | Kiểm tra quyền, quota và capacity độc lập |
-| Giải phóng nạn nhân trước khi dừng thực tế | Coi trạng thái cục bộ là tài nguyên đã trống | Giao thức thu hồi, fencing và xác nhận nguồn |
-| Gọi công cụ nội bộ bỏ qua scheduler | Chỉ bảo vệ endpoint công khai | Dùng chung service cấp phát và kiểm soát quyền nội bộ |
+| Sending huge `priority` or emergency flag | Trusting client classification values | Server-computed priority with verified basis |
+| Spoofing deadline or very old creation time | Using client timestamp for aging | Server-recorded wait timestamp and clear deadline rules |
+| Creating thousands of tiny requests | Fairness by request count | Partitioning by tenant and appropriate resource cost |
+| Rotating API keys, users, or projects to grow share | Keying fairness on easily created technical identities | Stable business subject and admission/backlog limits |
+| Retrying to create multiple copies of one operation | Missing unique request and idempotency | Stable operation across API, outbox, and worker |
+| Changing owner or pool in priority-upgrade command | Mass assignment and missing object permissions | Command-specific DTO, tenant and scope checks |
+| Cancelling/recreating to wipe service debt | Accounting stored only on the request | Tenant fairness state with proper lifecycle |
+| Two schedulers both taking the last slot | Non-atomic select and reserve | Protect capacity source and request state |
+| Using high priority to bypass quota | Conflating ordering with eligibility | Check permissions, quota, and capacity independently |
+| Releasing victim before actual stop | Treating local state as freed resource | Reclamation protocol, fencing, and source confirmation |
+| Calling internal tools to bypass scheduler | Protecting only the public endpoint | Shared allocation service and internal permission checks |
 
-Các hành vi gây tải lớn cũng cần rate policy và giới hạn độ dài hàng đợi. Tuy nhiên, giảm tốc độ gọi không sửa được lỗi cho phép sửa priority của tenant khác hoặc cấp trùng một tài nguyên độc quyền.
+High-volume behaviors also need rate policies and queue-length caps. However, throttling call rates does not fix bugs that allow editing another tenant's priority or double-allocating an exclusive resource.
 
-## 12. Kiểm thử theo chính sách và hiệu ứng thực tế
+## 12. Testing by policy and real effects
 
-### 12.1. Quyền, căn cứ và thứ tự
+### 12.1. Permissions, basis, and ordering
 
-Tạo ít nhất hai tenant, nhiều lớp request, một pool hữu hạn và các actor có quyền khác nhau. Cần cả người thuộc nhiều tenant để phát hiện việc dùng vai trò ở A cho request của B.
+Create at least two tenants, multiple request classes, a finite pool, and actors with varying permissions. Include users belonging to multiple tenants to catch using a role in A for a request in B.
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Client tự gửi priority hoặc emergency trái quyền | Không được hưởng mức chưa được phép |
-| Actor sửa ưu tiên request của tenant khác | Không thay request, reservation hay thứ tự hiệu lực |
-| Căn cứ ưu tiên hết hạn khi đang chờ | Đánh giá lại trước cấp theo policy |
-| Request ưu tiên cao nhưng không có entitlement | Không được cấp chỉ vì đứng đầu |
-| Request ưu tiên cao nhưng quota cạn | Không vượt quota qua đường ưu tiên thông thường |
-| Hai request bằng điều kiện và score | Phá hòa xác định theo thứ tự server quy định |
-| Retry cùng operation | Một request và một cơ hội cấp theo quy tắc |
-| Hủy/tạo mới hàng loạt | Không xóa phần nợ phục vụ hoặc nhân share của tenant |
+| Client sends unauthorized priority or emergency flag | Does not receive unauthorized level |
+| Actor modifies priority of another tenant's request | Request, reservation, and effective order remain unchanged |
+| Priority basis expires while waiting | Re-evaluated before allocation per policy |
+| High-priority request lacks entitlement | Not allocated merely for being at the head |
+| High-priority request has exhausted quota | Does not bypass quota via standard priority path |
+| Two requests tie on conditions and score | Deterministic tie-breaking per server-defined order |
+| Retrying the same operation | One request and one allocation chance per rules |
+| Mass cancel/create | Does not erase service debt or multiply tenant share |
 
-### 12.2. Cạnh tranh trên công suất
+### 12.2. Contention over capacity
 
 ```text
 Given:
-    Pool có một slot khả dụng
-    Request A và B đều hợp lệ và cần một slot
-    Có hai scheduler đang hoạt động
+    Pool has one available slot
+    Requests A and B are both valid and need one slot
+    Two schedulers are active
 
 When:
-    Hai scheduler cạnh tranh ở bước chọn và giữ
+    Two schedulers compete at the select-and-reserve step
 
 Then:
-    Chỉ một reservation chiếm slot
-    Request được chọn phù hợp snapshot và policy đã xác định
-    Tổng reserved + allocated không vượt một slot
-    Không tạo hai lệnh provisioning hợp lệ cho cùng phần công suất
+    Only one reservation occupies the slot
+    Selected request matches the defined snapshot and policy
+    Total reserved + allocated does not exceed one slot
+    Two valid provisioning commands are never generated for the same capacity unit
 ```
 
-Dùng barrier hoặc điều phối transaction vào điểm tranh chấp, không chỉ gọi tuần tự hay dựa vào `sleep` ngẫu nhiên. Kiểm tra với kho dữ liệu có ngữ nghĩa transaction tương ứng môi trường triển khai.
+Use barriers or transaction coordination at contention points rather than only sequential calls or random `sleep`. Test against a datastore with transaction semantics matching the deployment environment.
 
-Các ca cần bổ sung:
+Additional cases needed:
 
-- Đổi priority cạnh tranh với allocation: version và thứ tự quyết định nhất quán.
-- Hủy cạnh tranh với reserve hoặc provisioning: không vừa trả slot vừa tiếp tục tạo hiệu ứng cũ.
-- Hai request ở hai pool cùng dùng quota tenant cuối: không vượt giới hạn dùng chung.
-- Gây lỗi sau giữ capacity nhưng trước audit/outbox: rollback toàn bộ phần cục bộ.
-- Mất phản hồi sau commit rồi retry: cùng request hoặc reservation, không cấp thêm.
-- Outbox giao lặp: worker không tạo thêm allocation.
-- Preemption timeout: không đánh dấu capacity trống khi chưa chứng minh được thu hồi.
-- Worker cũ dùng token thế hệ trước: điểm thực thi chặn theo giao thức fencing nếu thiết kế dựa vào fencing.
+- Priority change racing with allocation: consistent version and decision ordering.
+- Cancellation racing with reserve or provisioning: never both return a slot and continue producing the old effect.
+- Two requests in two pools sharing the last tenant quota: never exceed shared limit.
+- Inducing error after capacity reservation but before audit/outbox: roll back all local changes.
+- Lost response after commit then retry: same request or reservation, no additional allocation.
+- Duplicate outbox delivery: worker does not create additional allocation.
+- Preemption timeout: do not mark capacity free until reclamation is proven.
+- Old worker using prior-generation token: execution point blocks per fencing protocol if design relies on fencing.
 
-### 12.3. Kiểm thử công bằng và starvation đúng giả thiết
+### 12.3. Testing fairness and starvation under stated assumptions
 
-Mô phỏng backlog từ nhiều tenant với kích thước và thời lượng khác nhau. Đo lượng tài nguyên đã nhận, thời gian chờ và số request bị vượt lượt theo chính sách.
+Simulate backlogs from multiple tenants with varying sizes and durations. Measure allocated resources, wait times, and how many times requests are skipped per policy.
 
-Nếu dùng aging trong cùng lớp, chỉ kiểm tra cam kết trong phạm vi đó. Nếu dùng phần công suất dành riêng, kiểm tra nó không bị lớp khác chiếm trái quy tắc. Nếu dùng chia phần theo trọng số, kiểm tra trên khoảng quan sát và đơn vị chi phí mà thuật toán định nghĩa.
+If using intra-class aging, test guarantees only within that scope. If using dedicated capacity partitions, verify they are not unlawfully seized by other classes. If using weighted sharing, test over the observation window and cost unit defined by the algorithm.
 
-Không viết một assertion rằng lớp thấp luôn được chạy sau N bước nếu policy thực tế là ưu tiên tuyệt đối không giới hạn. Muốn cam kết đó, cần thay đổi chính sách và nêu các giả thiết như công việc hữu hạn, có tài nguyên tương thích và có phần năng lực được bảo vệ.
+Do not write an assertion that lower classes always run after N steps if actual policy is unbounded strict priority. To make that guarantee, change the policy and state assumptions such as finite jobs, compatible resources, and protected capacity slices.
 
-## 13. Audit và quan sát quyết định cấp phát
+## 13. Auditing and observing allocation decisions
 
-Một quyết định quan trọng nên ghi request, tenant, actor hoặc service thực tế, policy version, căn cứ priority, thời hạn, nguồn tài nguyên, reservation/allocation và version liên quan.
+A critical decision should log request, tenant, actual actor or service, policy version, priority basis, deadline, resource source, reservation/allocation, and related versions.
 
-Để giải thích thứ tự, có thể lưu lớp hiệu lực, mốc chờ, tie-breaker, thông tin phần chia hoặc nợ phục vụ cần thiết và lý do request bị bỏ qua ở lượt đó. Không nhất thiết sao chép toàn bộ hàng đợi vào mỗi bản ghi.
+To explain ordering, you can store effective class, wait timestamp, tie-breaker, necessary share or service debt info, and why a request was skipped in that round. Copying the entire queue into every record is unnecessary.
 
-Phân biệt các sự kiện:
+Distinguish events:
 
 ```text
 allocation.priority_changed
@@ -423,34 +423,34 @@ allocation.preemption_requested
 allocation.capacity_released
 ```
 
-Tên sự kiện phải phản ánh điều đã xảy ra. Ghi `capacity_released` lúc mới gửi yêu cầu thu hồi có thể khiến vận hành hiểu sai và cấp quá công suất.
+Event names must reflect what actually happened. Recording `capacity_released` when merely sending a reclamation request can mislead operations and cause over-allocation.
 
-Audit thay đổi thành công nên cùng commit với thay đổi cục bộ; xuất dữ liệu hoặc gửi lệnh có thể qua outbox. Nỗ lực nâng priority trái quyền có thể cần security event riêng không mất theo rollback của transaction nghiệp vụ.
+Auditing successful changes should commit alongside local changes; exporting data or sending commands can go via outbox. Unauthorized priority-escalation attempts may require a separate security event not lost when the business transaction rolls back.
 
-Theo dõi các chỉ số như:
+Monitor metrics such as:
 
-- Thời gian chờ theo lớp, tenant và loại tài nguyên.
-- Tỷ lệ phục vụ theo đơn vị chi phí đã chọn.
-- Số request khẩn cấp, thời hạn và tần suất thay đổi căn cứ.
-- Backlog, số lần vượt lượt và request không khả thi.
-- Reservation treo, provisioning chưa rõ kết quả và độ trễ thu hồi.
-- Chênh lệch capacity hạch toán với tài nguyên thực tế.
+- Wait time by class, tenant, and resource type.
+- Service ratio by chosen cost unit.
+- Emergency request count, duration, and frequency of basis changes.
+- Backlog, skip counts, and infeasible requests.
+- Stuck reservations, indeterminate provisioning outcomes, and reclamation lag.
+- Drift between accounted capacity and physical resources.
 
-Nếu một lớp chờ tăng mãi, cần kiểm tra cả policy và tải đầu vào. Không tự tăng priority hàng loạt để che một thiết kế không có năng lực phục vụ hoặc không có cơ chế bảo vệ tiến triển.
+If wait times for a class grow unboundedly, check both policy and incoming load. Do not mass-raise priorities to mask a design lacking processing capacity or progress protection.
 
-Khi đối soát phát hiện capacity lệch, dùng lệnh điều chỉnh hoặc thu hồi có kiểm soát và audit. Không đặt lại bộ đếm về 0 trong khi tài nguyên vẫn còn được dùng ở bên ngoài.
+When reconciliation detects capacity drift, use controlled, audited adjustment or reclamation commands. Do not reset counters to 0 while resources are still actively used externally.
 
-## 14. Tự kiểm tra thiết kế
+## 14. Design self-check
 
-1. Priority thể hiện thứ tự hay đang bị dùng để bỏ qua điều kiện được cấp?
-2. Căn cứ ưu tiên có đến từ dữ liệu có thẩm quyền, đúng phạm vi và còn hiệu lực không?
-3. Quyền nâng ưu tiên có được kiểm tra trên đúng request và tenant không?
-4. Chính sách có cam kết tiến triển cho lớp thấp hay chấp nhận ưu tiên tuyệt đối?
-5. Aging và công bằng có hoạt động trên đúng chủ thể và đơn vị chi phí không?
-6. Chọn request và giữ capacity có nguyên tử trên mọi nguồn dùng chung không?
-7. Placement có kiểm tra đủ chiều tài nguyên, quota và ràng buộc tương thích không?
-8. Retry, hủy và thay priority có giữ đúng một vòng đời request không?
-9. Preemption có xác nhận thu hồi thực tế trước khi tái cấp không?
-10. Có giải thích và kiểm thử được lý do một request được chọn hoặc phải chờ không?
+1. Does priority express ordering, or is it being used to bypass eligibility conditions?
+2. Does the priority basis come from an authoritative source, within scope, and remain valid?
+3. Are priority-elevation permissions checked on the exact request and tenant?
+4. Does policy promise progress for lower classes or accept strict priority?
+5. Do aging and fairness operate on the right subject and cost unit?
+6. Are request selection and capacity reservation atomic across all shared sources?
+7. Does placement verify all resource dimensions, quotas, and compatibility constraints?
+8. Do retries, cancellations, and priority edits preserve strictly one request lifecycle?
+9. Does preemption confirm actual reclamation before re-allocating?
+10. Can you explain and test why a request was selected or had to wait?
 
-Ưu tiên cấp phát an toàn cần một chính sách được xác định rõ và một cơ chế thực thi giữ nguyên các điều kiện nghiệp vụ. Khi thứ tự phục vụ, quyền thao tác, công bằng và công suất được kiểm soát đồng thời, hệ thống có thể phục vụ nhu cầu quan trọng mà không mở đường chiếm dụng hoặc cấp trùng tài nguyên.
+Safe allocation priority requires a clearly defined policy and an enforcement mechanism that preserves business invariants. When service order, operation permissions, fairness, and capacity are controlled together, the system can serve urgent needs without opening paths to resource hoarding or double-allocation.

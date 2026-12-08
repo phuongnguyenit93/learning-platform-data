@@ -1,59 +1,59 @@
-# Bất biến của miền
+# Domain Invariants
 
-## 1. Bất biến của miền là gì?
+## 1. What is a Domain Invariant?
 
-Trong mô hình miền (domain model), **bất biến của miền** (domain invariant) là một quy tắc nghiệp vụ phải luôn đúng đối với mọi trạng thái hợp lệ của một đối tượng hoặc một nhóm đối tượng trong miền. Bất biến xác định điều gì được phép tồn tại trong hệ thống. Mọi thao tác làm thay đổi trạng thái đều phải bảo vệ quy tắc đó.
+In a domain model, a **domain invariant** is a business rule that must always hold true for every valid state of an object or a group of objects in the domain. An invariant defines what is allowed to exist in the system. Every operation that changes state must protect that rule.
 
-Ví dụ trong hệ thống ngân hàng:
+Examples in a banking system:
 
-- Số dư của tài khoản thanh toán không được âm nếu sản phẩm không hỗ trợ thấu chi.
-- Một giao dịch rút tiền phải có số tiền dương.
-- Tiền được cộng hoặc trừ phải cùng loại tiền với tài khoản.
+- A checking account balance must not become negative if the product does not support overdraft.
+- A withdrawal transaction must have a positive amount.
+- Money deposited or withdrawn must use the same currency as the account.
 
-Trong hệ thống bán hàng:
+In a sales system:
 
-- Đơn hàng đã hủy không được tiếp tục chuyển sang trạng thái đang giao.
-- Số lượng của một dòng hàng phải lớn hơn 0.
-- Tổng tiền của đơn hàng phải khớp với các dòng hàng và những khoản điều chỉnh hợp lệ.
+- A cancelled order must not transition to shipping status.
+- The quantity of an order line must be greater than 0.
+- The total amount of an order must match its order lines and valid adjustments.
 
-Các quy tắc này không chỉ kiểm tra dữ liệu tại một màn hình. Chúng phải được giữ đúng dù trạng thái được thay đổi qua API, tác vụ nền, lệnh quản trị hay một luồng xử lý khác.
+These rules are not merely input checks on a single screen. They must remain true regardless of whether state is changed via an API, background job, admin command, or another processing flow.
 
-Một cách diễn đạt ngắn gọn là: **bất biến mô tả điều gì luôn phải đúng; hành vi của mô hình miền bảo đảm điều đó tiếp tục đúng sau mỗi thay đổi hợp lệ.**
+A concise way to put it is: **an invariant describes what must always hold true; the domain model's behaviors ensure it continues to hold true after every valid change.**
 
-## 2. Ví dụ về bất biến trong các miền nghiệp vụ
+## 2. Examples of Invariants Across Business Domains
 
-| Miền nghiệp vụ | Bất biến tiêu biểu | Vì sao cần bảo vệ? |
+| Business Domain | Typical Invariant | Why Protect It? |
 |---|---|---|
-| Tài khoản ngân hàng | Số dư không âm; số tiền giao dịch phải dương | Ngăn tài khoản đi vào trạng thái không được sản phẩm cho phép |
-| Đơn hàng | Đơn đã hủy không thể được giao; số lượng mỗi dòng hàng phải dương | Bảo vệ vòng đời đơn hàng và tính đúng đắn của dữ liệu |
-| Kho hàng | Số lượng tồn khả dụng không âm | Tránh bán hoặc phân bổ vượt lượng hàng có thể cung cấp |
-| Đặt chỗ | Một ghế không có hai lượt đặt chỗ đang hiệu lực trong cùng buổi diễn | Tránh cấp cùng một tài nguyên cho nhiều khách |
-| Hợp đồng | Ngày kết thúc không sớm hơn ngày bắt đầu | Bảo đảm khoảng thời gian hợp đồng có ý nghĩa |
+| Bank account | Non-negative balance; transaction amount must be positive | Prevents the account from entering a state disallowed by the product |
+| Order | A cancelled order cannot be shipped; each line quantity must be positive | Protects the order lifecycle and data correctness |
+| Inventory | Available stock quantity is non-negative | Avoids selling or allocating beyond what can be supplied |
+| Seat booking | One seat cannot have two active bookings for the same show | Avoids assigning the same resource to multiple customers |
+| Contract | End date is not earlier than start date | Ensures the contract period makes sense |
 
-Không phải mọi quy tắc nghiệp vụ đều là bất biến. Chẳng hạn, chính sách giảm giá có thể phụ thuộc vào chiến dịch, thời điểm, nhóm khách hàng và ngân sách còn lại. Chính sách đó quyết định một thao tác có được phép hay không trong một ngữ cảnh cụ thể. Bất biến thường mô tả điều kiện cấu trúc phải đúng đối với trạng thái hợp lệ, chẳng hạn tổng tiền không âm hoặc ngày kết thúc không đứng trước ngày bắt đầu.
+Not every business rule is an invariant. For example, a discount policy may depend on a campaign, timing, customer segment, and remaining budget. That policy decides whether an operation is permitted in a given context. An invariant typically describes a structural condition that must hold for a valid state, such as a non-negative total or an end date not preceding a start date.
 
-## 3. Phân biệt bất biến với validation, tiền điều kiện và hậu điều kiện
+## 3. Distinguishing Invariants from Validation, Preconditions, and Postconditions
 
-Các khái niệm này liên quan với nhau nhưng có vai trò khác nhau:
+These concepts are related but serve different roles:
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 |---|---|---|
-| Validation dữ liệu đầu vào | Dữ liệu gửi lên có đúng định dạng và kiểu cần thiết không? | Mã bưu chính có đúng định dạng; trường ngày có phân tích được không? |
-| Tiền điều kiện (precondition) | Điều gì phải đúng trước khi gọi một thao tác? | Tài khoản đang hoạt động trước khi rút tiền |
-| Hậu điều kiện (postcondition) | Điều gì phải đúng sau khi thao tác hoàn tất? | Số dư mới bằng số dư cũ trừ số tiền rút |
-| Bất biến (invariant) | Điều gì phải luôn đúng trong mọi trạng thái hợp lệ? | Số dư tài khoản không âm |
+| Input validation | Does the incoming payload have the required format and type? | Is the postal code formatted properly; can the date field be parsed? |
+| Precondition | What must hold before invoking an operation? | The account is active before withdrawing funds |
+| Postcondition | What must hold after the operation completes? | The new balance equals the old balance minus the withdrawn amount |
+| Invariant | What must always hold in every valid state? | The account balance is non-negative |
 
-Một quy tắc có thể xuất hiện ở nhiều góc nhìn. Với thao tác rút tiền, “số tiền rút phải lớn hơn 0” là tiền điều kiện của thao tác. “Số dư sau khi rút không âm” là điều kiện để trạng thái tài khoản vẫn hợp lệ và do đó là một phần của bất biến tài khoản. Validation ở giao diện có thể kiểm tra số tiền dương để phản hồi sớm, nhưng mô hình miền vẫn phải tự bảo vệ quy tắc.
+A rule can appear from multiple perspectives. For a withdrawal operation, "withdrawal amount must be greater than 0" is a precondition of the operation. "Balance after withdrawal is non-negative" is a condition for the account state to remain valid and is therefore part of the account's invariant. UI validation can check for a positive amount for early feedback, yet the domain model must still protect the rule itself.
 
-Validation thường kiểm tra hình thức của dữ liệu bên ngoài. Bất biến diễn đạt ý nghĩa nghiệp vụ của trạng thái. Một chuỗi có thể đúng định dạng nhưng vẫn vi phạm miền: ví dụ ngày kết thúc hợp đồng được gửi theo định dạng ISO hợp lệ nhưng lại sớm hơn ngày bắt đầu.
+Validation typically checks the syntactic form of external data. Invariants express the business meaning of state. A string can be properly formatted yet still violate the domain: for example, a contract end date sent in valid ISO format that is earlier than the start date.
 
-## 4. Đặt bất biến ở đúng nơi trong mô hình miền
+## 4. Placing Invariants in the Right Place in the Domain Model
 
-### 4.1. Value Object bảo vệ giá trị ngay khi được tạo
+### 4.1. Value Objects Protect Values Upon Creation
 
-Value Object là đối tượng được xác định bởi giá trị của nó và thường không có định danh riêng. Đây là nơi phù hợp để bảo vệ những quy tắc gắn với một giá trị, ví dụ khoảng ngày, địa chỉ email, mã tiền tệ hoặc khoảng số lượng.
+A Value Object is an object defined by its value and typically has no separate identity. It is the right place to protect rules tied to a single value, such as a date range, email address, currency code, or quantity range.
 
-Ví dụ, khoảng thời gian hợp đồng phải có ngày kết thúc không sớm hơn ngày bắt đầu:
+For example, a contract period must have an end date no earlier than its start date:
 
 ~~~java
 import java.time.LocalDate;
@@ -72,13 +72,13 @@ public record ContractPeriod(LocalDate start, LocalDate end) {
 }
 ~~~
 
-Khi một đối tượng ContractPeriod được tạo thành công, các phần còn lại của chương trình có thể dựa vào điều kiện ngày tháng này. Không cần lặp lại cùng một phép so sánh ở mọi nơi sử dụng khoảng thời gian.
+Once a `ContractPeriod` object is successfully created, the rest of the program can rely on this date condition. There is no need to repeat the same comparison everywhere the period is used.
 
-### 4.2. Entity bảo vệ quy tắc gắn với vòng đời của đối tượng
+### 4.2. Entities Protect Lifecycle Rules of an Object
 
-Entity có định danh và trạng thái thay đổi theo thời gian. Quy tắc phụ thuộc vào trạng thái hiện tại thường được thực thi qua các hành vi có tên theo nghiệp vụ.
+An Entity has an identity and state that changes over time. Rules depending on current state are typically enforced through behaviors named in domain terms.
 
-Ví dụ, đơn hàng chỉ được xác nhận khi đang ở trạng thái chờ xác nhận:
+For example, an order can only be confirmed when it is pending confirmation:
 
 ~~~java
 public enum OrderStatus {
@@ -135,22 +135,22 @@ public final class Order {
 }
 ~~~
 
-Các phương thức trên làm rõ những chuyển trạng thái được phép. Nếu chỉ cung cấp một setter công khai cho status, bất kỳ đoạn mã nào cũng có thể đặt đơn hàng sang trạng thái tùy ý, kể cả chuyển từ CANCELLED sang CONFIRMED. Khi đó quy tắc vòng đời không còn được bảo vệ tại nơi sở hữu trạng thái.
+The methods above clarify which state transitions are permitted. If only a public setter for `status` were provided, any piece of code could set the order to an arbitrary status, including transitioning from `CANCELLED` to `CONFIRMED`. Lifecycle rules would no longer be protected at the owner of the state.
 
-Trong ứng dụng thực tế, cần xác định đầy đủ các chuyển trạng thái theo yêu cầu nghiệp vụ. Ví dụ có thể có thao tác hoàn tiền hoặc mở lại đơn hàng với điều kiện riêng. Không nên suy ra rằng mọi chuyển trạng thái chưa được liệt kê đều hợp lệ.
+In real applications, all state transitions must be defined according to business requirements. For instance, there might be refund or order reopening operations under specific conditions. Do not assume that every unlisted transition is invalid or valid without checking.
 
-## 5. Aggregate và ranh giới bảo vệ bất biến
+## 5. Aggregates and Invariant Protection Boundaries
 
-Trong Domain-Driven Design (DDD), **Aggregate** là một cụm đối tượng miền được xem như một đơn vị nhất quán. Aggregate Root là điểm truy cập bên ngoài để thay đổi trạng thái của cụm. Một mục tiêu quan trọng của ranh giới này là bảo vệ các bất biến cần đúng ngay sau mỗi giao dịch nghiệp vụ.
+In Domain-Driven Design (DDD), an **Aggregate** is a cluster of domain objects treated as a consistency unit. The Aggregate Root is the external entry point for changing the cluster's state. A primary goal of this boundary is to protect invariants that must hold immediately after each business transaction.
 
-Ví dụ, một đơn hàng có thể chứa nhiều dòng hàng. Các quy tắc nội bộ có thể gồm:
+For example, an order can contain multiple order lines. Internal rules may include:
 
-- Đơn hàng phải có mã định danh.
-- Mỗi dòng hàng phải có sản phẩm và số lượng dương.
-- Không thể thêm dòng hàng khi đơn đã được xác nhận.
-- Tổng tiền phải được tính từ các dòng hàng và những khoản điều chỉnh hợp lệ.
+- An order must have an identifier.
+- Each order line must have a product and a positive quantity.
+- Order lines cannot be added after the order has been confirmed.
+- Total amount must be calculated from the order lines and valid adjustments.
 
-Nếu Order là Aggregate Root, các đối tượng bên ngoài yêu cầu thêm hoặc bỏ dòng hàng thông qua Order. Chúng không trực tiếp sửa danh sách nội bộ hoặc thay đổi số lượng của một dòng hàng sau lưng Order.
+If `Order` is the Aggregate Root, external objects request adding or removing lines through `Order`. They do not directly mutate the internal list or change a line's quantity behind `Order`'s back.
 
 ~~~java
 import java.math.BigDecimal;
@@ -235,48 +235,48 @@ public final class PurchaseOrder {
 }
 ~~~
 
-Ví dụ này cho thấy Aggregate Root kiểm soát việc thêm dòng hàng và xác nhận đơn. Danh sách được trả ra dưới dạng bản sao không thể sửa, vì vậy mã bên ngoài không thể thêm hoặc xóa phần tử trực tiếp trong danh sách nội bộ. Dòng hàng cũng tự kiểm tra các giá trị bắt buộc khi được tạo.
+This example shows the Aggregate Root controlling line additions and order confirmation. The list is returned as an unmodifiable copy, so external code cannot add or remove elements directly in the internal list. Each order line also validates its required values upon creation.
 
-Đây là ví dụ rút gọn để minh họa ranh giới nhất quán. Hệ thống thật có thể cần thêm quy tắc về tiền tệ, thuế, giảm giá, sản phẩm còn kinh doanh hay không và cách lưu ảnh chụp giá tại thời điểm đặt hàng.
+This is a simplified example to illustrate consistency boundaries. A real system may need additional rules for currency, taxes, discounts, whether the product is still active for sale, and how price snapshots are captured at order time.
 
-### 5.1. Quy tắc nằm trong một Aggregate hay vượt qua nhiều Aggregate?
+### 5.1. Intra-Aggregate vs. Cross-Aggregate Rules
 
-Một quy tắc có thể được kiểm tra hoàn toàn trong một Aggregate, chẳng hạn đơn hàng không được xác nhận khi chưa có dòng hàng. Những quy tắc như vậy có thể được bảo vệ trong cùng một lần thay đổi trạng thái.
+A rule may be checkable entirely within one Aggregate, such as an order not being confirmable without order lines. Such rules can be protected within the same state change.
 
-Một số quy tắc liên quan đến nhiều Aggregate. Ví dụ, một ghế trong buổi diễn chỉ được có một lượt đặt chỗ đang hiệu lực. Đơn đặt chỗ và sơ đồ chỗ ngồi có thể được quản lý bởi các Aggregate khác nhau. Khi đó, chỉ kiểm tra một đối tượng trong bộ nhớ không đủ để bảo đảm không có yêu cầu đồng thời cùng đặt một ghế.
+Some rules involve multiple Aggregates. For example, a seat in a performance can have only one active booking. The booking and the seating chart may be managed by different Aggregates. In that case, checking a single in-memory object is not enough to prevent concurrent requests from booking the same seat.
 
-Có một số cách xử lý tùy yêu cầu nhất quán:
+There are several ways to handle this depending on consistency requirements:
 
-- Dùng một giao dịch cơ sở dữ liệu và ràng buộc duy nhất nếu dữ liệu cùng nằm trong một cơ sở dữ liệu và quy tắc có thể biểu diễn bằng khóa duy nhất.
-- Dùng khóa hoặc cập nhật có điều kiện để hai yêu cầu đồng thời không cùng chiếm một tài nguyên.
-- Thiết kế một Aggregate chịu trách nhiệm sở hữu tài nguyên cần phân bổ, chẳng hạn SeatReservation.
-- Nếu quy trình trải qua nhiều dịch vụ và không thể có giao dịch nguyên tử chung, dùng quy trình điều phối, giữ chỗ tạm thời, xác nhận hoặc bù trừ theo chính sách nghiệp vụ.
+- Use a database transaction and a unique constraint if the data resides in the same database and the rule can be expressed via a unique key.
+- Use locks or conditional updates so two concurrent requests cannot both claim the same resource.
+- Design an Aggregate responsible for owning the allocatable resource, such as `SeatReservation`.
+- If the workflow spans multiple services and cannot share an atomic transaction, use orchestration, temporary holds, confirmation, or compensation per business policy.
 
-Không nên tùy tiện mở rộng một Aggregate để chứa mọi dữ liệu liên quan. Aggregate quá lớn làm tăng tranh chấp ghi, tải dữ liệu và độ khó của giao dịch. Ranh giới nên phản ánh nơi cần bảo đảm nhất quán ngay lập tức.
+Do not arbitrarily expand an Aggregate to contain all related data. Overly large Aggregates increase write contention, data loading, and transaction complexity. Boundaries should reflect where immediate consistency is needed.
 
-## 6. Bất biến trong giao dịch và xử lý đồng thời
+## 6. Invariants in Transactions and Concurrency
 
-Một thao tác có thể kiểm tra bất biến đúng tại thời điểm đọc nhưng vẫn tạo ra trạng thái sai khi nhiều yêu cầu chạy đồng thời.
+An operation can check an invariant correctly at read time yet still produce an invalid state when multiple requests run concurrently.
 
-Giả sử tài khoản có số dư 100.000 đồng. Hai yêu cầu độc lập cùng đọc số dư này và mỗi yêu cầu muốn rút 80.000 đồng. Nếu cả hai đều kiểm tra trên cùng giá trị cũ rồi cùng ghi số dư mới là 20.000 đồng, hệ thống có thể chấp nhận hai lần rút dù tổng số tiền cần rút vượt số dư ban đầu. Đây là lỗi cạnh tranh (race condition).
+Suppose an account has a balance of 100,000 VND. Two independent requests both read this balance and each tries to withdraw 80,000 VND. If both validate against the same stale value and then both write a new balance of 20,000 VND, the system can accept both withdrawals even though the total withdrawn exceeds the initial balance. This is a race condition.
 
-Vì vậy, việc kiểm tra và cập nhật phải nằm trong cơ chế nhất quán phù hợp:
+Therefore, checking and updating must sit inside an appropriate consistency mechanism:
 
-1. Đọc trạng thái hiện tại trong giao dịch.
-2. Kiểm tra điều kiện nghiệp vụ trên trạng thái đó.
-3. Thực hiện thay đổi.
-4. Ghi trạng thái với khóa lạc quan, khóa bi quan hoặc cập nhật nguyên tử tùy hệ thống.
-5. Nếu có xung đột, tải lại trạng thái mới và xử lý lại theo quy tắc nghiệp vụ.
+1. Read the current state inside a transaction.
+2. Check business conditions against that state.
+3. Perform the change.
+4. Persist state with optimistic locking, pessimistic locking, or atomic updates depending on the system.
+5. If a conflict occurs, reload the latest state and reprocess according to business rules.
 
-Với khóa lạc quan (optimistic locking), bản ghi thường có một trường version. Khi lưu, câu lệnh cập nhật yêu cầu version vẫn bằng giá trị đã đọc; nếu một giao dịch khác đã cập nhật trước, số dòng bị ảnh hưởng bằng 0 và thao tác phải được xem là xung đột. Với khóa bi quan (pessimistic locking), hệ thống khóa dữ liệu trong thời gian giao dịch để ngăn thao tác cạnh tranh không tương thích.
+With optimistic locking, a record typically carries a `version` field. On save, the update statement requires `version` to still match the value read; if another transaction updated first, affected rows equal 0 and the operation must be treated as a conflict. With pessimistic locking, the system locks the data for the duration of the transaction to block incompatible concurrent operations.
 
-Lựa chọn cơ chế phụ thuộc tải, độ nhạy của dữ liệu, cơ sở dữ liệu và mức nhất quán nghiệp vụ yêu cầu. Một phương thức Java kiểm tra điều kiện là cần thiết nhưng tự nó không giải quyết được tranh chấp giữa nhiều tiến trình.
+Choosing the mechanism depends on load, data sensitivity, the database, and required business consistency. A Java method checking conditions is necessary, but by itself it does not resolve contention across multiple processes.
 
-## 7. Bảo vệ bất biến ở tầng lưu trữ
+## 7. Protecting Invariants at the Persistence Layer
 
-Mô hình miền là nơi thể hiện ý nghĩa và hành vi nghiệp vụ. Cơ sở dữ liệu cũng nên có các ràng buộc phù hợp để bảo vệ dữ liệu khi có nhiều đường ghi hoặc lỗi ở tầng ứng dụng.
+The domain model is where business meaning and behavior are expressed. The database should also have appropriate constraints to protect data when multiple write paths or application-layer bugs exist.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE account (
@@ -300,45 +300,45 @@ CREATE TABLE order_line (
 );
 ~~~
 
-Ràng buộc CHECK ngăn một số trạng thái dữ liệu không hợp lệ được ghi vào bảng. NOT NULL yêu cầu trường có giá trị; FOREIGN KEY bảo đảm tham chiếu tới bản ghi liên quan tồn tại. UNIQUE có thể bảo vệ tính duy nhất, ví dụ mỗi ghế chỉ có một bản ghi đặt chỗ đang hiệu lực nếu mô hình bảng và cơ chế chỉ mục hỗ trợ biểu diễn điều kiện đó.
+`CHECK` constraints prevent certain invalid data states from being written into a table. `NOT NULL` requires a field to have a value; `FOREIGN KEY` ensures references to related records exist. `UNIQUE` can protect uniqueness—for example, ensuring each seat has only one active booking record if the table schema and indexing mechanism support expressing that condition.
 
-Ràng buộc cơ sở dữ liệu và kiểm tra trong mô hình miền bổ sung cho nhau:
+Database constraints and domain-model checks complement each other:
 
-- Mô hình miền có thể đưa ra thông báo lỗi theo ngôn ngữ nghiệp vụ và bảo vệ hành vi qua mọi luồng sử dụng đúng mô hình.
-- Cơ sở dữ liệu là lớp bảo vệ cuối cùng trước các đường ghi trực tiếp, lỗi ứng dụng hoặc tranh chấp giữa các giao dịch.
-- Giao dịch và cơ chế đồng thời bảo đảm việc kiểm tra cùng thay đổi được thực hiện với mức nhất quán phù hợp.
+- The domain model can produce error messages in business language and protect behavior across all flows that properly use the model.
+- The database acts as the final line of defense against direct write paths, application bugs, or contention across transactions.
+- Transactions and concurrency mechanisms ensure checks and mutations run together at the right consistency level.
 
-Không phải bất biến nào cũng biểu diễn được bằng một ràng buộc đơn giản. Quy tắc phụ thuộc vào nhiều bản ghi, thời gian hoặc dịch vụ ngoài thường cần giao dịch, truy vấn có điều kiện hoặc quy trình nghiệp vụ chuyên biệt.
+Not every invariant can be expressed as a simple constraint. Rules spanning multiple records, time, or external services typically require transactions, conditional queries, or dedicated business workflows.
 
-## 8. Cách xử lý khi một thao tác vi phạm bất biến
+## 8. Handling Operations That Violate Invariants
 
-Khi một lệnh làm trạng thái trở nên không hợp lệ, mô hình miền cần từ chối thao tác trước khi công bố trạng thái mới. Cách biểu đạt lỗi nên giúp tầng ứng dụng hiểu điều gì đã xảy ra.
+When a command would put state into an invalid condition, the domain model must reject the operation before publishing the new state. How the error is expressed should help the application layer understand what happened.
 
-Ví dụ:
+Examples:
 
-- Rút nhiều hơn số dư khả dụng: từ chối với lỗi nghiệp vụ như InsufficientFunds.
-- Thêm dòng hàng có số lượng bằng 0: từ chối với lỗi dữ liệu miền như InvalidQuantity.
-- Xác nhận một đơn đã hủy: từ chối vì chuyển trạng thái không hợp lệ.
-- Hai yêu cầu cùng đặt một ghế: một yêu cầu thành công, yêu cầu còn lại nhận kết quả ghế đã được giữ hoặc đặt.
+- Withdrawing more than the available balance: reject with a business error such as `InsufficientFunds`.
+- Adding an order line with quantity 0: reject with a domain data error such as `InvalidQuantity`.
+- Confirming a cancelled order: reject because of an invalid state transition.
+- Two requests booking the same seat: one succeeds, and the other receives a result indicating the seat is already held or booked.
 
-Có thể dùng exception chuyên biệt, kiểu kết quả (Result) hoặc cơ chế lỗi tương đương của ngôn ngữ và kiến trúc. Điều quan trọng là không âm thầm bỏ qua lỗi, không lưu một phần thay đổi rồi để đối tượng ở trạng thái dở dang, và không biến lỗi nghiệp vụ thành lỗi máy chủ chung chung nếu tầng giao tiếp cần phân loại phản hồi.
+You can use specialized exceptions, a `Result` type, or the equivalent error mechanism of your language and architecture. What matters is not silently ignoring errors, not persisting partial changes that leave the object in an inconsistent half-done state, and not turning business errors into generic server errors if the interface layer needs to classify responses.
 
-Trong một phương thức thay đổi phức tạp, nên tính toán và xác thực trạng thái mới trước, sau đó mới cập nhật các trường nội bộ. Nếu cần ghi nhiều bản ghi, hãy đặt chúng trong một giao dịch để khi có lỗi có thể rollback toàn bộ thay đổi liên quan.
+In a complex mutating method, compute and validate the new state first, then update internal fields. If multiple records must be written, wrap them in a transaction so that on error all related changes can be rolled back.
 
-## 9. Kiểm thử bất biến
+## 9. Testing Invariants
 
-Kiểm thử bất biến tập trung vào thuộc tính phải đúng với mọi trạng thái hợp lệ, thay vì chỉ kiểm tra một ví dụ đầu vào.
+Invariant testing focuses on properties that must hold across all valid states, rather than testing only a single sample input.
 
-Với tài khoản ngân hàng, có thể kiểm tra:
+For a bank account, you can test:
 
-- Không tạo được tài khoản với số dư ban đầu âm.
-- Không nạp hoặc rút số tiền bằng 0 hay âm nếu quy tắc yêu cầu số tiền giao dịch dương.
-- Không rút vượt số dư.
-- Sau mọi thao tác thành công, số dư vẫn không âm.
-- Không cộng hoặc trừ tiền khác loại tiền.
-- Nếu thao tác thất bại, số dư không bị thay đổi một phần.
+- An account cannot be created with a negative initial balance.
+- Zero or negative amounts cannot be deposited or withdrawn if rules require positive transaction amounts.
+- Withdrawals cannot exceed the balance.
+- After every successful operation, the balance remains non-negative.
+- Money of different currencies cannot be added or subtracted.
+- If an operation fails, the balance is not partially modified.
 
-Ví dụ kiểm thử bằng JUnit:
+Example test in JUnit:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -365,54 +365,54 @@ class AccountTest {
 }
 ~~~
 
-Đoạn kiểm thử giả định lớp Account có constructor, phương thức withdraw, balance và ngoại lệ InsufficientFundsException tương ứng. Nó minh họa hai điều cần xác nhận: thao tác không hợp lệ bị từ chối và trạng thái trước đó vẫn được giữ nguyên.
+This test snippet assumes the `Account` class has the corresponding constructor, `withdraw` method, `balance` accessor, and `InsufficientFundsException`. It demonstrates two things to verify: invalid operations are rejected, and the previous state remains intact.
 
-Ngoài kiểm thử ví dụ cụ thể, có thể dùng property-based testing để sinh nhiều giá trị đầu vào. Chẳng hạn, với mọi số dư ban đầu không âm và mọi khoản rút được chấp nhận, số dư sau thao tác phải không âm. Kiểm thử tích hợp cần xác nhận ràng buộc cơ sở dữ liệu và xử lý đồng thời hoạt động đúng khi nhiều yêu cầu cùng cập nhật một tài nguyên.
+Beyond concrete example-based tests, property-based testing can generate many input values. For instance, for any non-negative initial balance and any accepted withdrawal, the resulting balance must be non-negative. Integration tests should verify that database constraints and concurrency handling work correctly when multiple requests update the same resource concurrently.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-### Chỉ kiểm tra ở giao diện
+### Checking Only in the UI
 
-Giao diện có thể ẩn nút hoặc báo lỗi sớm, nhưng API, tác vụ nền và chương trình tích hợp vẫn có thể gọi trực tiếp. Bất biến phải được bảo vệ tại mô hình miền hoặc ranh giới giao dịch có thẩm quyền.
+The UI may hide buttons or report errors early, yet APIs, background jobs, and integration programs can still call directly. Invariants must be protected in the domain model or an authoritative transaction boundary.
 
-### Công khai setter cho mọi trường
+### Exposing Public Setters for Every Field
 
-Setter tùy ý cho phép mã bên ngoài bỏ qua quy trình nghiệp vụ. Nên cung cấp hành vi có tên rõ ràng như confirm, cancel, reserve hoặc withdraw để mô hình tự kiểm tra điều kiện.
+Arbitrary setters allow external code to bypass business workflows. Provide clearly named behaviors such as `confirm`, `cancel`, `reserve`, or `withdraw` so the model validates conditions itself.
 
-### Lặp lại cùng một quy tắc ở nhiều nơi
+### Duplicating the Same Rule Across Many Places
 
-Khi mỗi controller hoặc service tự kiểm tra một phần quy tắc, các luồng có thể xử lý khác nhau và dần mất nhất quán. Quy tắc cốt lõi nên nằm ở nơi sở hữu trạng thái; tầng ứng dụng điều phối thao tác và chuyển kết quả thành phản hồi phù hợp.
+When each controller or service checks part of a rule independently, flows can behave differently and gradually drift out of sync. Core rules should live with the owner of the state; the application layer orchestrates the operation and maps the outcome to an appropriate response.
 
-### Cho phép trạng thái tạm thời không hợp lệ bị quan sát
+### Allowing Invalid Intermediate States to Be Observed
 
-Một thao tác nhiều bước có thể vô tình cập nhật một trường rồi phát sinh lỗi trước khi cập nhật trường còn lại. Nên xác thực trước, cập nhật nguyên tử trong bộ nhớ hoặc dùng giao dịch để rollback khi cần.
+A multi-step operation may accidentally update one field and fail before updating the remaining field. Validate upfront, update atomically in memory, or use transactions to roll back when needed.
 
-### Nghĩ rằng kiểm tra trong bộ nhớ đủ cho mọi trường hợp
+### Assuming In-Memory Checks Suffice for All Cases
 
-Đối tượng miền có thể hợp lệ khi được tải, nhưng dữ liệu trong cơ sở dữ liệu có thể thay đổi bởi một giao dịch khác. Những quy tắc chịu ảnh hưởng của cạnh tranh phải được bảo vệ bằng giao dịch, khóa, version hoặc ràng buộc lưu trữ.
+A domain object may be valid when loaded, yet database records can be modified by another transaction. Rules affected by contention must be protected with transactions, locks, versions, or storage constraints.
 
-### Đặt mọi quy tắc vào một Aggregate lớn
+### Putting Every Rule into One Large Aggregate
 
-Aggregate quá lớn làm mọi thao tác phải tải và khóa nhiều dữ liệu. Chỉ nên giữ cùng một ranh giới khi các quy tắc cần được bảo đảm nhất quán ngay trong một giao dịch. Các quy trình liên quan nhiều Aggregate có thể cần điều phối và nhất quán cuối cùng.
+An oversized Aggregate forces every operation to load and lock too much data. Keep rules within the same boundary only when they require immediate consistency in a single transaction. Multi-Aggregate workflows may require orchestration and eventual consistency.
 
-## 11. Quy trình xác định và triển khai bất biến
+## 11. Process for Identifying and Implementing Invariants
 
-Khi phân tích một miền nghiệp vụ mới, có thể thực hiện theo các bước:
+When analyzing a new business domain, follow these steps:
 
-1. **Tìm trạng thái không hợp lệ.** Hỏi chuyên gia nghiệp vụ điều gì tuyệt đối không được xảy ra, kể cả khi dữ liệu đi vào từ một hệ thống khác.
-2. **Viết quy tắc rõ ràng.** Dùng câu có thể kiểm chứng, chẳng hạn “số lượng dòng hàng luôn lớn hơn 0” thay vì “dòng hàng phải hợp lệ”.
-3. **Xác định chủ sở hữu trạng thái.** Quy tắc thuộc một Value Object, Entity hay Aggregate nào? Thành phần nào có quyền thay đổi trạng thái đó?
-4. **Xác định ranh giới nhất quán.** Quy tắc có thể được giữ đúng trong một Aggregate hay cần nhiều Aggregate, giao dịch hoặc dịch vụ?
-5. **Đưa hành vi vào mô hình.** Dùng constructor và phương thức nghiệp vụ để trạng thái không hợp lệ không thể được tạo hoặc lưu thông qua đường đi thông thường.
-6. **Bổ sung bảo vệ ở nơi cần thiết.** Dùng transaction, version, khóa và ràng buộc cơ sở dữ liệu theo yêu cầu nhất quán.
-7. **Kiểm thử cả thành công và thất bại.** Xác nhận thao tác hợp lệ giữ được bất biến, thao tác sai bị từ chối và lỗi không để lại thay đổi dở dang.
+1. **Find invalid states.** Ask domain experts what must never happen, even when data arrives from another system.
+2. **Write clear rules.** Use verifiable statements, such as "order line quantity is always greater than 0" rather than "order line must be valid."
+3. **Identify the state owner.** Which Value Object, Entity, or Aggregate owns the rule? Which component has authority to change that state?
+4. **Determine consistency boundaries.** Can the rule be enforced within a single Aggregate, or does it span multiple Aggregates, transactions, or services?
+5. **Put behavior into the model.** Use constructors and business methods so invalid states cannot be created or saved via normal paths.
+6. **Add protection where needed.** Use transactions, versioning, locks, and database constraints according to consistency needs.
+7. **Test both success and failure.** Confirm valid operations preserve invariants, invalid operations are rejected, and failures leave no partial changes.
 
-Một quy tắc tốt nên có chủ sở hữu rõ ràng và có thể được diễn đạt thành điều kiện kiểm thử. Khi yêu cầu nghiệp vụ thay đổi, nhóm phát triển có thể xác định chính xác mô hình, giao dịch và ràng buộc nào cần cập nhật.
+A good rule has a clear owner and can be expressed as a testable condition. When business requirements change, the development team can pinpoint exactly which model, transaction, and constraints need updating.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Bất biến của miền là nền tảng để mô hình miền biểu diễn những trạng thái mà doanh nghiệp chấp nhận. Nó giúp dữ liệu luôn có ý nghĩa, hành vi của đối tượng có giới hạn rõ ràng và các thao tác không thể tùy tiện phá vỡ quy tắc nghiệp vụ.
+Domain invariants are the foundation enabling a domain model to represent states accepted by the business. They keep data meaningful, place clear bounds on object behavior, and ensure operations cannot arbitrarily break business rules.
 
-Để bảo vệ bất biến, hãy đặt quy tắc gần với trạng thái mà nó chi phối, cho phép thay đổi qua các hành vi nghiệp vụ có kiểm soát, xác định Aggregate làm ranh giới nhất quán phù hợp, đồng thời dùng giao dịch và ràng buộc lưu trữ khi có nhiều luồng cập nhật. Kiểm thử cần chứng minh cả việc từ chối trạng thái sai lẫn việc giữ nguyên trạng thái khi thao tác thất bại.
+To protect invariants, place rules close to the state they govern, allow changes through controlled business behaviors, define Aggregates as appropriate consistency boundaries, and use transactions and storage constraints when multiple flows update concurrently. Tests should prove both the rejection of invalid states and the preservation of state when operations fail.
 
-Khi đọc hoặc thiết kế một mô hình miền, hãy tự hỏi: trạng thái hợp lệ phải luôn thỏa mãn điều kiện nào, đối tượng nào chịu trách nhiệm giữ điều kiện đó, và cơ chế nào bảo vệ nó khi nhiều thao tác diễn ra đồng thời? Trả lời được những câu hỏi này sẽ giúp mô hình phản ánh đúng quy tắc nghiệp vụ và giảm lỗi nhất quán trong hệ thống.
+When reading or designing a domain model, ask yourself: which conditions must a valid state always satisfy, which object is responsible for maintaining them, and which mechanisms protect them when multiple operations execute concurrently? Answering these questions ensures the model accurately reflects business rules and reduces consistency bugs in the system.

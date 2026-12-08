@@ -1,31 +1,31 @@
-# Bảng băm, hàm băm, va chạm và tra cứu theo khóa
+# Hash Tables, Hash Functions, Collisions, and Key-Based Lookup
 
-Một hệ thống quản lý sinh viên cần trả hồ sơ theo mã `student_id`. Nếu lưu hồ sơ trong danh sách và lần lượt so sánh từng mã, truy vấn có thể phải đọc hết \(n\) bản ghi. Nhưng nếu có một **bảng băm** (*hash table*) ánh xạ mã sinh viên tới hồ sơ, việc tìm theo khóa thường chỉ cần một số thao tác nhỏ, không tăng tuyến tính theo số lượng bản ghi khi những giả định thích hợp về hàm băm và hệ số tải được giữ.
+A student management system needs to return a profile given `student_id`. Storing profiles in a list and comparing IDs sequentially may require scanning all \(n\) records. However, with a **hash table** mapping student IDs to profiles, key lookup usually takes only a small number of operations, not growing linearly with record count when appropriate assumptions on the hash function and load factor hold.
 
-Cách làm ấy đặt ra nhiều câu hỏi: làm thế nào một chuỗi như `"SV1024"` dẫn đến vị trí lưu trữ? Nếu hai khóa khác nhau được đưa về cùng một vị trí thì sao? Tại sao việc xóa không đơn giản là xóa một ô? Khi nào hiệu năng có thể giảm từ gần hằng số xuống tuyến tính? Và vì sao hai đối tượng được coi là bằng nhau bắt buộc phải có mã băm tương thích?
+That approach raises several questions: how does a string like `"SV1024"` lead to a storage location? What if two different keys map to the same location? Why is deletion not as simple as clearing one slot? When can performance degrade from nearly constant to linear? And why must two objects considered equal have compatible hash codes?
 
-Bài học **“Bảng băm, hàm băm, va chạm và tra cứu theo khóa”** thuộc chương **Cấu trúc dữ liệu** trong học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Nội dung kết nối biểu diễn thông tin, tư duy tính toán, logic, thuật toán và phân tích độ phức tạp với những tình huống thực tế trong ứng dụng, bộ nhớ, mạng, hệ điều hành và cơ sở dữ liệu.
+This lesson, **"Hash Tables, Hash Functions, Collisions, and Key-Based Lookup"**, belongs to the **Data Structures** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. It connects information representation, computational thinking, logic, algorithms, and complexity analysis with real scenarios in applications, memory, networks, operating systems, and databases.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài học, bạn có thể:
+After completing this lesson, you can:
 
-1. Giải thích mô hình **khóa–giá trị** (*key–value*), bảng băm và sự khác nhau giữa khóa, mã băm, chỉ số ô và giá trị.
-2. Tính một hàm băm minh họa, mô phỏng chèn, tìm, cập nhật và xóa trong bảng hữu hạn.
-3. Giải thích vì sao **va chạm** (*collision*) là bình thường và không đồng nghĩa dữ liệu phải bị mất.
-4. Phân biệt hai nhóm xử lý va chạm: **liên kết riêng** (*separate chaining*) và **địa chỉ mở** (*open addressing*).
-5. Mô tả tra cứu tuyến tính (*linear probing*), cụm va chạm, ô đánh dấu đã xóa và điều kiện dừng tra cứu.
-6. Tính **hệ số tải** \(\alpha=n/m\), hiểu cách hệ số tải tác động tới chi phí và việc đổi kích thước bảng.
-7. Diễn giải đúng độ phức tạp **kỳ vọng**, **trường hợp xấu nhất**, **khấu hao**, cũng như chi phí của khóa lớn và hàm băm.
-8. Sử dụng `dict`/`set` trong Python đúng quy tắc khóa có thể băm, tính nhất quán giữa `hash` và `==`.
-9. Liên hệ bảng băm với cache, chỉ mục, đếm tần suất, loại trùng và bảo vệ hệ thống trước đầu vào đối kháng.
-10. Tự thiết kế phép kiểm thử bất biến, xử lý các trường hợp biên và chọn bảng băm khi phù hợp.
+1. Explain the **key–value** model, hash tables, and the differences between key, hash code, slot index, and value.
+2. Compute an illustrative hash function and trace insertion, lookup, update, and deletion in a finite table.
+3. Explain why **collisions** are normal and do not mean data must be lost.
+4. Distinguish the two major collision-handling families: **separate chaining** and **open addressing**.
+5. Describe linear probing, clustering, deletion markers (tombstones), and lookup termination conditions.
+6. Compute the **load factor** \(\alpha=n/m\), and understand how load factor affects cost and table resizing.
+7. Properly interpret **expected**, **worst-case**, and **amortized** complexity, as well as the cost of long keys and hashing.
+8. Use Python `dict`/`set` following hashable-key rules and consistency between `hash` and `==`.
+9. Connect hash tables to caching, indexing, frequency counting, deduplication, and defending against adversarial inputs.
+10. Design invariant tests, handle edge cases, and choose hash tables when appropriate.
 
-## 2. Từ tìm tuần tự đến tra cứu theo khóa
+## 2. From Sequential Search to Key-Based Lookup
 
-### 2.1. Bài toán ánh xạ
+### 2.1. The Mapping Problem
 
-Giả sử có danh sách sinh viên:
+Suppose we have a list of students:
 
 ~~~python
 students = [
@@ -35,7 +35,7 @@ students = [
 ]
 ~~~
 
-Tìm bằng cách duyệt tuần tự:
+Searching sequentially:
 
 ~~~python
 def find_student_linear(records: list[dict], student_id: str):
@@ -49,9 +49,9 @@ print(find_student_linear(students, "SV07"))
 # {"id": "SV07", "name": "Bình"}
 ~~~
 
-Nếu có \(n\) hồ sơ và mỗi phép so sánh mã được coi có chi phí hằng số trong mô hình, tra cứu trường hợp xấu nhất cần \(\Theta(n)\) phép so sánh. Khi hồ sơ đứng đầu danh sách, nó có thể được tìm thấy chỉ sau một phép so sánh. Nếu mã là chuỗi dài, phải xét thêm chi phí so sánh chuỗi.
+If there are \(n\) records and each ID comparison is modeled as constant cost, worst-case lookup takes \(\Theta(n)\) comparisons. When the record sits at the front of the list, it can be found in a single comparison. If IDs are long strings, string comparison cost must also be considered.
 
-Một bảng băm tổ chức lại việc lưu để từ **khóa** có thể nhanh chóng đi đến một **vùng chứa ứng viên**. Trong Python:
+A hash table reorganizes storage so a **key** quickly leads to a **candidate bucket/slot**. In Python:
 
 ~~~python
 students_by_id = {
@@ -63,54 +63,54 @@ students_by_id = {
 print(students_by_id["SV07"])   # {"name": "Bình"}
 ~~~
 
-Ta không còn phải viết vòng lặp duyệt danh sách ở cấp ứng dụng. Nhưng điều đó **không có nghĩa** máy tính thực hiện tra cứu bằng phép thuật hoặc mọi lần tra cứu đều tốn đúng một thao tác. Cấu trúc bảng băm vẫn phải tính mã băm, xác định vị trí, xử lý va chạm và so sánh khóa.
+We no longer write an application-level loop scanning the list. Still, that **does not mean** the computer performs lookup by magic or that every lookup takes one operation. The hash table must compute a hash code, locate a slot, handle collisions, and compare keys.
 
-### 2.2. Bốn đối tượng không được nhầm lẫn
+### 2.2. Four Components Not to Confuse
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| **Khóa** (*key*) | Danh tính dùng để tìm bản ghi | `"SV07"` |
-| **Giá trị** (*value*) | Dữ liệu gắn với khóa | `{"name": "Bình"}` |
-| **Mã băm** (*hash code*) | Số được tính từ khóa theo một hàm | Ví dụ số nguyên `5321` theo hàm minh họa |
-| **Vị trí bảng** (*bucket/slot index*) | Nơi bắt đầu tra cứu trong bảng kích thước \(m\) | Ví dụ \(5321\bmod11=8\) |
+| **Key** | Identity used to locate a record | `"SV07"` |
+| **Value** | Data associated with the key | `{"name": "Bình"}` |
+| **Hash code** | Integer computed from the key by a function | E.g., integer `5321` from an illustrative function |
+| **Bucket/slot index** | Starting lookup location in a table of size \(m\) | E.g., \(5321\bmod11=8\) |
 
-Mã băm **không phải khóa**: hai khóa có thể cho cùng mã băm. Vị trí bảng **không phải mã băm**: nó thường được suy từ mã băm và kích thước bảng, chẳng hạn lấy phần dư hoặc dùng một phép ánh xạ khác. Giá trị **không nhất thiết tham gia tính mã băm** khi tra cứu theo khóa.
+A hash code **is not the key**: two keys can produce the same hash code. A table index **is not the hash code**: it is usually derived from the hash code and table size, e.g., via modulo or another mapping. Values **do not necessarily participate in hashing** during key lookup.
 
-### 2.3. Các thao tác cơ bản và hợp đồng
+### 2.3. Basic Operations and Contract
 
-Với bảng băm kiểu ánh xạ, các thao tác thường là:
+For a map/dictionary-style hash table, operations are typically:
 
-- `put(key, value)`: nếu khóa chưa có thì thêm một cặp; nếu đã có thì cập nhật giá trị của **cùng khóa** theo hợp đồng.
-- `get(key)`: tìm giá trị của khóa; nếu không có thì trả giá trị quy ước hoặc báo lỗi theo API.
-- `contains(key)`: kiểm tra khóa có tồn tại không.
-- `delete(key)`: xóa cặp khóa–giá trị và xử lý trường hợp khóa vắng mặt.
-- `len(table)`: cho biết số khóa phân biệt đang được lưu.
+- `put(key, value)`: if key is absent, insert the pair; if present, update the value for the **same key** per contract.
+- `get(key)`: find the key's value; if absent, return a convention value or raise an error per API.
+- `contains(key)`: check whether the key exists.
+- `delete(key)`: remove the key–value pair and handle missing keys.
+- `len(table)`: return the number of distinct keys currently stored.
 
-Cần phân biệt **map/dictionary** và **multimap**: map thông thường có **một giá trị hiện hành cho mỗi khóa phân biệt**; multimap có thể lưu nhiều giá trị cho một khóa. Nếu chèn lại khóa đã tồn tại, bảng băm kiểu map thường **không tăng** số phần tử.
+Distinguish a **map/dictionary** from a **multimap**: a standard map holds **one current value per distinct key**; a multimap can associate multiple values with one key. Re-inserting an existing key into a map typically **does not increase** the item count.
 
-## 3. Hàm băm: chuyển một khóa thành mã băm
+## 3. Hash Functions: Turning a Key into a Hash Code
 
-Một **hàm băm** \(h\) ánh xạ một khóa trong miền hợp lệ \(K\) tới một giá trị trong miền mã băm \(H\):
+A **hash function** \(h\) maps a key from valid domain \(K\) into a hash code domain \(H\):
 
 \[
 h:K\rightarrow H.
 \]
 
-Mục tiêu của hàm băm dùng trong bảng băm là tính toán đủ nhanh, **ổn định đối với khóa không đổi trong lúc lưu và tra cứu**, và phân bố các khóa thông dụng đủ tốt để giảm hiện tượng tập trung va chạm.
+A hash function for a hash table aims to be fast to compute, **consistent for an unchanged key across storage and lookup**, and distribute common keys well enough to limit concentrated collisions.
 
-Một hàm băm không phải hàm **một–một** trên miền khóa lớn: không cần và thường không thể có mã băm phân biệt cho mọi khóa.
+A hash function is not **one-to-one** over a large key domain: it neither needs nor usually can assign distinct hash codes to every possible key.
 
-### 3.1. Ví dụ đơn giản với khóa nguyên
+### 3.1. Simple Example with Integer Keys
 
-Dùng một bảng có \(m=7\) ô và hàm xác định chỉ số:
+Use a table with \(m=7\) slots and index function:
 
 \[
 index(k)=k\bmod7.
 \]
 
-Với các khóa nguyên:
+For integer keys:
 
-| Khóa \(k\) | \(k\bmod7\) | Ô bắt đầu |
+| Key \(k\) | \(k\bmod7\) | Starting slot |
 |---:|---:|---:|
 | 10 | 3 | 3 |
 | 17 | 3 | 3 |
@@ -119,103 +119,103 @@ Với các khóa nguyên:
 | 12 | 5 | 5 |
 | 20 | 6 | 6 |
 
-Hai khóa `10` và `17` khác nhau nhưng cùng ô `3`. Đây là **va chạm**, không phải lỗi tính toán. Khi bảng chỉ có bảy ô nhưng miền khóa có vô hạn số nguyên, nguyên lý Dirichlet (*pigeonhole principle*) cho biết không thể ánh xạ mọi khóa tới những ô phân biệt.
+Keys `10` and `17` differ yet map to slot `3`. This is a **collision**, not a calculation bug. When a table has only seven slots while the key space has infinitely many integers, the **pigeonhole principle** dictates that not all keys can map to distinct slots.
 
-Mô hình `k % 7` chỉ dùng cho giảng giải. Hàm này dễ tạo cụm khi dữ liệu có quy luật, ví dụ dãy khóa cách nhau bội của 7. Hàm băm sản phẩm thường cần chiến lược trộn bit hoặc chọn hàm tốt hơn, đồng thời xem xét kích thước bảng và dạng khóa.
+The `k % 7` model is strictly pedagogical. It clusters easily on patterned data, such as keys spaced by multiples of 7. Production hash functions require bit-mixing strategies or stronger functions alongside proper table sizing and key considerations.
 
-### 3.2. Hàm băm chuỗi có thể được hình dung thế nào?
+### 3.2. How Might a String Hash Function Be Visualized?
 
-Một cách minh họa rất đơn giản:
+A very simple illustration:
 
 \[
 h_{\text{sum}}(s)=\sum_{c\in s}code(c),
 \]
 
-sau đó lấy phần dư theo \(m\). Với ASCII, `"AB"` và `"BA"` có cùng tổng mã ký tự, nên **va chạm dù khác thứ tự**.
+followed by modulo \(m\). Under ASCII, `"AB"` and `"BA"` have the same character-code sum, so they **collide despite differing order**.
 
 ~~~python
 def naive_hash_index(text: str, capacity: int) -> int:
     if capacity <= 0:
-        raise ValueError("capacity phải dương")
+        raise ValueError("capacity must be positive")
     return sum(ord(ch) for ch in text) % capacity
 
 
 assert naive_hash_index("AB", 11) == naive_hash_index("BA", 11)
 ~~~
 
-Điểm quan trọng **không phải** nên dùng thuật toán tổng ký tự này trong sản phẩm. Ngược lại, ví dụ cho thấy một hàm dễ viết có thể phân bố kém. Các hàm băm thực tế thường kết hợp cả **giá trị lẫn vị trí** của ký tự, trộn các bit và cân nhắc nguy cơ đầu vào được thiết kế để gây va chạm.
+The takeaway is **not** to use this character-sum algorithm in production. Rather, it shows an easy-to-write function can distribute poorly. Practical hash functions incorporate both character **values and positions**, mix bits, and account for inputs crafted to induce collisions.
 
-### 3.3. Chất lượng hàm băm phụ thuộc tập khóa
+### 3.3. Hash Function Quality Depends on the Key Set
 
-“Phân bố tốt” không có nghĩa mọi giá trị ô luôn có số phần tử bằng nhau trong một mẫu hữu hạn. Nó thường có nghĩa các khóa **dự kiến gặp** không quá tập trung vào một ít ô, dưới mô hình/giả định thích hợp.
+"Good distribution" does not mean every slot receives the exact same count in a finite sample. It usually means keys **expected in practice** do not pile heavily into a few slots under suitable models/assumptions.
 
-Nếu mọi khóa đều có dạng `7t+3`, hàm `k % 7` đưa tất cả vào ô 3. Khi đó dù bảng có nhiều ô trống, truy vấn tại ô 3 vẫn phải xử lý nhiều khóa.
+If all keys have the form `7t+3`, `k % 7` sends every single one to slot 3. Even with plenty of empty slots, queries at slot 3 still have to process many keys.
 
-Một hàm băm tốt cho tập khóa này chưa chắc tốt cho tập khóa khác. Việc lựa chọn hàm băm, chiến lược ánh xạ xuống chỉ số, cách xử lý va chạm và giới hạn tải cần được đánh giá **cùng nhau**.
+A hash function good for one key distribution might perform poorly for another. Choice of hash function, index-mapping rule, collision resolution, and load limits must be evaluated **together**.
 
-### 3.4. Mã băm, mã hóa và băm mật mã là ba việc khác
+### 3.4. Hash Codes, Encryption, and Cryptographic Hashing Are Three Different Things
 
-- **Bảng băm** dùng mã băm để xác định nơi lưu và tra cứu khóa.
-- **Mã hóa** (*encryption*) dùng khóa mật mã để bảo vệ tính bí mật và thường có cơ chế giải mã thích hợp.
-- **Băm mật mã** (*cryptographic hash*) nhắm đến các thuộc tính như khó tìm tiền ảnh, khó tìm va chạm theo mô hình bảo mật.
+- **Hash tables** use hash codes to locate storage and lookup positions.
+- **Encryption** uses cryptographic keys to protect confidentiality and normally has a decryption mechanism.
+- **Cryptographic hashes** target security properties such as preimage resistance and collision resistance under threat models.
 
-Không nên coi mã băm dùng cho bảng băm là một mã bảo mật, một ID duy nhất, hay một phép mã hóa có thể giải ngược. Bảng băm cần **giữ khóa gốc hoặc thông tin đủ để đối chiếu khóa** nhằm xử lý va chạm và xác định khóa thực sự khớp. Việc dùng một hàm băm mật mã cũng không tự động làm bảng băm chống được mọi kiểu tấn công hoặc đạt hiệu suất tối ưu.
+Do not treat a hash table's hash code as a security token, a unique ID, or reversible encryption. Hash tables must **keep the original key or sufficient information to match keys** to handle collisions and verify an actual match. Using a cryptographic hash function also does not automatically make a hash table immune to every attack or optimal in performance.
 
-## 4. Va chạm: vì sao cần kiểm tra khóa thật?
+## 4. Collisions: Why Must Actual Keys Be Checked?
 
-Giả sử bảng chỉ có \(m\) ô nhưng ta chèn \(n>m\) khóa phân biệt. Theo nguyên lý Dirichlet, **chắc chắn có ít nhất hai khóa đi tới cùng một ô** nếu mỗi khóa được gán một ô bắt đầu. Ngay cả khi \(n\le m\), va chạm vẫn có thể xảy ra vì cách phân bố mã băm.
+Suppose a table has only \(m\) slots and we insert \(n>m\) distinct keys. By the pigeonhole principle, **at least two keys must map to the same starting slot**. Even when \(n\le m\), collisions still arise from hash distribution.
 
-### 4.1. Va chạm không đồng nghĩa hai khóa bằng nhau
+### 4.1. Collision Does Not Mean Equal Keys
 
-Nếu:
+If:
 
 \[
 h(k_1)=h(k_2),
 \]
 
-ta **không được** suy:
+we **cannot** conclude:
 
 \[
 k_1=k_2.
 \]
 
-Ví dụ `10 % 7 = 17 % 7 = 3` nhưng `10 != 17`. Vì vậy thuật toán tra cứu đúng phải:
+For example, `10 % 7 = 17 % 7 = 3` yet `10 != 17`. Therefore a correct lookup algorithm must:
 
-1. Tính mã băm/vị trí đầu của khóa cần tìm.
-2. Xét ứng viên trong vùng hoặc chuỗi dò liên quan.
-3. So sánh **khóa lưu** với **khóa yêu cầu** bằng quy tắc bằng nhau của loại khóa.
-4. Chỉ trả giá trị khi đã xác định đúng khóa; nếu hết vùng/chuỗi tìm kiếm hợp lệ thì báo không có.
+1. Compute the hash code / starting slot of the target key.
+2. Inspect candidates in the relevant bucket or probe sequence.
+3. Compare **stored keys** against the **requested key** using the key type's equality rule.
+4. Return the value only after confirming the exact key; if the valid search region/chain ends, report absent.
 
-Nếu chỉ lưu `value` ở vị trí `h(key)%m` rồi ghi đè bất kỳ giá trị cũ khi va chạm, bảng sẽ **đánh mất dữ liệu** và không đáp ứng hợp đồng map.
+Simply storing `value` at `h(key)%m` and overwriting any prior entry on collision **loses data** and violates the map contract.
 
-### 4.2. Hai chiến lược xử lý chính
+### 4.2. Two Main Collision-Resolution Strategies
 
-| Chiến lược | Ý tưởng | Đặc điểm |
+| Strategy | Idea | Characteristics |
 |---|---|---|
-| **Separate chaining** | Mỗi bucket chứa một tập/danh sách các cặp khóa–giá trị va chạm | Một bucket có thể chứa nhiều phần tử |
-| **Open addressing** | Mọi phần tử nằm trong các ô của chính bảng; va chạm thì dò ô kế tiếp theo một quy tắc | Cần quản lý ô trống, ô đã xóa và hệ số tải nhỏ hơn 1 theo cách triển khai chuẩn |
+| **Separate chaining** | Each bucket holds a collection/list of colliding key–value pairs | A single bucket can hold multiple items |
+| **Open addressing** | All items reside in the table's own slots; collisions probe subsequent slots by a rule | Requires managing empty slots, deleted markers, and keeping load factor < 1 in standard designs |
 
-Cả hai phải bảo toàn tính đúng: tìm được đúng khóa, cập nhật không thêm khóa trùng, xóa không phá tra cứu các khóa khác, và duy trì số phần tử chính xác.
+Both must preserve correctness: find the right key, update without creating duplicate keys, delete without breaking lookups for other keys, and maintain accurate item counts.
 
-### 4.3. Mô hình bảng hữu hạn và số phần tử
+### 4.3. Finite Table Model and Item Count
 
-Đặt:
+Let:
 
-- \(m\): số bucket/slot của bảng, tùy chiến lược.
-- \(n\): số **khóa phân biệt** đang được lưu.
-- \(\alpha=n/m\): **hệ số tải** (*load factor*).
+- \(m\): number of buckets/slots in the table, depending on strategy.
+- \(n\): number of **distinct keys** currently stored.
+- \(\alpha=n/m\): **load factor**.
 
-Với liên kết riêng, \(\alpha\) **có thể lớn hơn 1** vì một bucket chứa nhiều cặp.
+With separate chaining, \(\alpha\) **can exceed 1** because each bucket holds multiple pairs.
 
-Với địa chỉ mở lưu mỗi cặp trong một ô và không có kho phụ, cần \(n\le m\), và để còn ô trống phục vụ thuật toán dò thì thông thường giữ \(\alpha<1\). Hai chiến lược dùng cùng công thức \(\alpha\), nhưng **cùng một giá trị \(\alpha\) không đồng nghĩa cùng hiệu năng** vì quy tắc tra cứu khác nhau.
+With open addressing storing one pair per slot and no external overflow store, \(n\le m\) is required, and to retain empty slots for probing, \(\alpha<1\) is normally maintained. Both strategies share the formula \(\alpha\), yet **the same \(\alpha\) value does not yield identical performance** because lookup mechanics differ.
 
-## 5. Xử lý va chạm bằng liên kết riêng (*separate chaining*)
+## 5. Collision Resolution via Separate Chaining
 
-Trong cách này, bảng có \(m\) bucket. Mỗi bucket giữ một danh sách hoặc cấu trúc con gồm những cặp \((key,value)\) có cùng chỉ số bắt đầu.
+In this approach, the table has \(m\) buckets. Each bucket maintains a list or substructure holding all \((key,value)\) pairs sharing that starting index.
 
-### 5.1. Mô phỏng từng bước
+### 5.1. Step-by-Step Trace
 
-Dùng \(m=7\) và \(index(k)=k\bmod7\), lần lượt chèn các khóa `10`, `17`, `24`, `31`.
+Using \(m=7\) and \(index(k)=k\bmod7\), insert keys `10`, `17`, `24`, `31` sequentially.
 
 ~~~text
 bucket 0: []
@@ -227,92 +227,92 @@ bucket 5: []
 bucket 6: []
 ~~~
 
-Bốn khóa phân biệt cùng rơi vào bucket 3. Để tìm khóa `24`:
+Four distinct keys land in bucket 3. To look up key `24`:
 
-1. Tính `24 % 7 = 3`.
-2. Đi tới bucket 3.
-3. So sánh khóa lần lượt: `10 != 24`, `17 != 24`, `24 == 24`.
-4. Trả về giá trị `C`.
+1. Compute `24 % 7 = 3`.
+2. Go to bucket 3.
+3. Compare keys sequentially: `10 != 24`, `17 != 24`, `24 == 24`.
+4. Return value `C`.
 
-Cách lưu này **không mất dữ liệu** dù có va chạm. Nhưng rõ ràng chi phí truy vấn phụ thuộc **chiều dài chuỗi trong bucket**, chứ không chỉ số lượng bucket của toàn bảng.
+This storage **loses no data** on collision. Clearly, however, query cost depends on **chain length inside the bucket**, not solely total bucket count.
 
-### 5.2. Chèn, tìm, cập nhật và xóa
+### 5.2. Insert, Lookup, Update, and Delete
 
-Giả mã cho một bucket lưu danh sách cặp:
+Pseudocode for buckets storing lists of pairs:
 
 ~~~text
 PUT(key, value):
     b = BUCKET(index(key))
-    nếu b chứa cặp có khóa bằng key:
-        cập nhật value của cặp ấy
+    if b contains a pair with key equal to key:
+        update that pair's value
         return
-    thêm (key, value) vào b
+    append (key, value) to b
     size = size + 1
 
 GET(key):
     b = BUCKET(index(key))
-    duyệt từng (saved_key, value) trong b:
-        nếu saved_key == key: return value
-    báo không có khóa
+    for each (saved_key, value) in b:
+        if saved_key == key: return value
+    report key not found
 
 DELETE(key):
     b = BUCKET(index(key))
-    tìm cặp có khóa bằng key
-    nếu không có: báo không tìm thấy
-    nếu có: xóa cặp đó và giảm size một lần
+    find pair with key equal to key
+    if absent: report not found
+    if present: remove that pair and decrement size once
 ~~~
 
-Các bất biến quan trọng:
+Key invariants:
 
-- Mỗi khóa phân biệt xuất hiện **nhiều nhất một cặp** trong toàn bảng.
-- Cặp \((k,v)\) luôn nằm ở bucket được xác định bởi **hàm ánh xạ hiện hành**.
-- `size` bằng số khóa phân biệt, **không** phải tổng số lần gọi `PUT`.
-- Cập nhật giá trị của một khóa không được làm thay đổi số lượng khóa.
-- Xóa một khóa không được xóa nhầm cặp có mã băm trùng.
+- Each distinct key appears in **at most one pair** across the entire table.
+- Pair \((k,v)\) always resides in the bucket determined by the **current mapping function**.
+- `size` equals the number of distinct keys, **not** total `PUT` calls.
+- Updating an existing key's value must not alter key count.
+- Deleting a key must not accidentally delete another pair sharing its hash code.
 
-### 5.3. Độ phức tạp theo chiều dài chuỗi
+### 5.3. Complexity by Chain Length
 
-Nếu bucket cần tìm chứa \(b\) cặp và dùng danh sách tuyến tính, tra cứu hoặc xóa có thể cần \(O(b)\) lần so sánh khóa. Trong trường hợp xấu, mọi \(n\) khóa cùng một bucket, ta có:
+If the target bucket holds \(b\) pairs in a linear list, lookup or deletion can require \(O(b)\) key comparisons. In the worst case, all \(n\) keys land in one bucket, giving:
 
 \[
 T_{\mathrm{worst}}(n)=\Theta(n)
 \]
 
-phép so sánh cho tra cứu không thành công tại bucket ấy, giả sử mỗi phép so sánh hằng số.
+comparisons for an unsuccessful lookup in that bucket, assuming constant-cost comparisons.
 
-Dưới giả định băm phân bố đều thích hợp, chiều dài bucket **kỳ vọng** gần \(\alpha=n/m\); chi phí tra cứu điển hình theo mô hình băm đều là:
+Under suitable uniform-hashing assumptions, **expected** bucket length is near \(\alpha=n/m\); typical lookup cost in the uniform-hashing model is:
 
 \[
 E[T]=O(1+\alpha)
 \]
 
-cho phần tính chỉ số và dò bucket, khi chi phí băm/so sánh khóa là hằng số. Nếu duy trì \(\alpha\le c\) với hằng số \(c\), ta thường tóm tắt là **thời gian kỳ vọng \(O(1)\)**.
+for index calculation and bucket scanning, when hashing/key comparison is constant cost. Maintaining \(\alpha\le c\) for constant \(c\) is commonly summarized as **\(O(1)\) expected time**.
 
-**Không bỏ từ “kỳ vọng/giả định”.** Nếu các khóa có cấu trúc bất lợi hoặc kẻ tấn công cố ý gây va chạm, thời gian có thể tiến tới tuyến tính.
+**Do not drop "expected/assumed."** If keys are adversarially structured or systematically collide, time can degrade to linear.
 
-### 5.4. Những dạng cấu trúc con khác
+### 5.4. Other Bucket Substructures
 
-Tên gọi “chaining” thường gợi đến danh sách liên kết, nhưng bucket có thể dùng mảng động, danh sách cặp hoặc cấu trúc tìm kiếm khác. Một số hệ thống chuyển bucket quá dài sang cây cân bằng nhằm cải thiện trường hợp nhiều va chạm dưới những điều kiện cụ thể.
+The name "chaining" suggests linked lists, yet buckets may use dynamic arrays, pair lists, or other search structures. Some systems convert overly long buckets into balanced trees to improve heavy-collision cases under specific conditions.
 
-Khi đó phân tích phải xét **cấu trúc con thật sự**, cách so sánh khóa và điều kiện chuyển đổi; không tự suy mọi triển khai bảng băm đều có cây hoặc cùng bảo đảm trường hợp xấu.
+Analysis must then consider the **actual substructure**, key comparisons, and conversion thresholds; do not assume every hash table uses trees or shares identical worst-case guarantees.
 
-## 6. Một triển khai bảng băm đơn giản bằng Python
+## 6. A Simple Hash Table Implementation in Python
 
-Đoạn mã sau cố ý giới hạn **khóa là số nguyên** và dùng `key % capacity` để thấy rõ cơ chế của bucket. Đây là ví dụ giáo dục, **không thay thế `dict` của Python trong ứng dụng** vì hàm băm minh họa dễ bị dữ liệu có quy luật tạo va chạm.
+The code below intentionally restricts **keys to integers** and uses `key % capacity` to illustrate bucket mechanics clearly. This is an educational example, **not a replacement for Python `dict` in applications**, because the illustrative hash easily collides on patterned inputs.
 
 ~~~python
 class IntHashMap:
-    """Bảng băm minh họa: chaining, khóa int, giá trị tùy ý."""
+    """Illustrative hash table: chaining, int keys, arbitrary values."""
 
     def __init__(self, capacity: int = 7):
         if type(capacity) is not int or capacity < 1:
-            raise ValueError("capacity phải là số nguyên dương")
+            raise ValueError("capacity must be a positive integer")
         self._buckets = [[] for _ in range(capacity)]
         self._size = 0
 
     def _index(self, key: int) -> int:
         if type(key) is not int:
-            raise TypeError("Khóa phải là int")
+            raise TypeError("Key must be int")
         return key % len(self._buckets)
 
     def _grow(self) -> None:
@@ -320,12 +320,12 @@ class IntHashMap:
         new_capacity = 2 * len(old_buckets)
         self._buckets = [[] for _ in range(new_capacity)]
 
-        # Rehash mọi khóa theo kích thước mới.
+        # Rehash all keys under the new capacity.
         for bucket in old_buckets:
             for key, value in bucket:
                 index = self._index(key)
                 self._buckets[index].append((key, value))
-        # _size không đổi: số khóa vẫn như cũ.
+        # _size unchanged: key count remains the same.
 
     def put(self, key: int, value) -> None:
         bucket = self._buckets[self._index(key)]
@@ -333,9 +333,9 @@ class IntHashMap:
         for i, (saved_key, _) in enumerate(bucket):
             if saved_key == key:
                 bucket[i] = (key, value)
-                return  # cập nhật, không tăng số khóa
+                return  # update, do not increment key count
 
-        # Ngưỡng tải minh họa: lớn hơn 3/4 thì tăng dung lượng.
+        # Illustrative load threshold: grow if load exceeds 3/4.
         if 4 * (self._size + 1) > 3 * len(self._buckets):
             self._grow()
             bucket = self._buckets[self._index(key)]
@@ -373,7 +373,7 @@ assert table.get(17) == "B"
 assert table.get(24) == "C"
 
 table.put(17, "B2")
-assert len(table) == 3  # cập nhật không chèn khóa mới
+assert len(table) == 3  # update does not insert a new key
 assert table.get(17) == "B2"
 
 table.delete(17)
@@ -381,325 +381,325 @@ assert len(table) == 2
 try:
     table.get(17)
 except KeyError:
-    print("Khóa 17 đã bị xóa")
+    print("Key 17 was deleted")
 ~~~
 
-### 6.1. Vì sao dùng `KeyError` thay vì luôn trả `None`?
+### 6.1. Why Raise `KeyError` Instead of Always Returning `None`?
 
-Giá trị của một map có thể **chính là `None`**. Nếu `get` trả `None` cả khi không có khóa, người dùng không biết đang gặp “khóa vắng mặt” hay “khóa tồn tại và giá trị bằng None”. Ví dụ chọn `KeyError` để phân biệt rõ. Một API khác có thể chọn sentinel riêng hoặc trả cặp `(found, value)`; điều cốt yếu là **hợp đồng phải không mơ hồ**.
+A map value might **actually be `None`**. If `get` returned `None` when a key is absent, callers could not distinguish "key missing" from "key exists with value None." This example picks `KeyError` to separate them clearly. Other APIs may use a dedicated sentinel or return `(found, value)`; the essential requirement is an **unambiguous contract**.
 
-### 6.2. Tại sao phải tra cứu khóa trước khi tăng `size`?
+### 6.2. Why Look Up the Key Before Incrementing `size`?
 
-Một map bình thường cho phép cập nhật:
+A standard map allows updates:
 
 ~~~python
 table.put(10, "A")
 table.put(10, "A-new")
 ~~~
 
-Sau hai lời gọi, vẫn chỉ có **một khóa 10**. Nếu mỗi lần `put` đều tăng số phần tử, hệ số tải và dữ liệu thống kê sẽ sai; thậm chí có thể phát sinh hai cặp cùng khóa gây kết quả tra cứu không nhất quán.
+After both calls, there is still **one key 10**. If every `put` incremented the count, load factors and statistics would drift; it might even introduce two pairs for the same key, causing inconsistent lookups.
 
-### 6.3. Vì sao đổi kích thước phải băm lại?
+### 6.3. Why Does Resizing Require Rehashing?
 
-Vị trí phụ thuộc `capacity`:
+Slot position depends on `capacity`:
 
 \[
 index_m(k)=k\bmod m.
 \]
 
-Ví dụ `24 % 7 = 3` nhưng `24 % 14 = 10`. Nếu tăng số bucket từ 7 lên 14 mà **không di chuyển** cặp khóa 24 tới bucket mới, tra cứu theo modulo 14 sẽ đi bucket 10 và không tìm thấy cặp lưu ở bucket 3.
+For instance, `24 % 7 = 3` whereas `24 % 14 = 10`. Increasing bucket count from 7 to 14 without **moving** the key-24 pair to its new bucket causes lookups modulo 14 to check bucket 10 and miss the pair sitting in bucket 3.
 
-Vì vậy `_grow` phải tính lại vị trí theo kích thước mới cho mọi cặp; **chỉ kéo dài danh sách ô trống không đủ**.
+Hence `_grow` must recompute positions under the new capacity for every pair; **merely appending empty buckets is insufficient**.
 
-### 6.4. Chi phí của bản minh họa
+### 6.4. Cost of the Illustrative Version
 
-Trong điều kiện khóa nguyên máy và phép toán chỉ số hằng số:
+With machine integers and constant-cost indexing:
 
-- Một lần duyệt bucket chi phí theo số phần tử trong bucket, tệ nhất \(O(n)\).
-- Băm lại khi lớn bảng cần duyệt các cặp đang lưu và tạo bucket mới, chi phí \(O(n+m)\) ở thời điểm mở rộng (với \(m\) là số bucket cũ).
-- Nếu phân bố khóa phù hợp và hệ số tải được giới hạn, thao tác chèn thường có chi phí kỳ vọng nhỏ; qua một chuỗi đủ dài, việc tăng gấp đôi dung lượng cho phép phân bổ chi phí mở rộng thành **khấu hao kỳ vọng \(O(1)\)** theo mô hình thích hợp.
+- Scanning one bucket costs linear in the bucket's items, worst-case \(O(n)\).
+- Rehashing on growth traverses existing pairs and creates new buckets, costing \(O(n+m)\) at resize time (where \(m\) is old bucket count).
+- With favorable key distribution and bounded load factor, inserts have small expected cost; across a long enough sequence, doubling capacity amortizes resize work to **\(O(1)\) expected amortized** under suitable models.
 
-Riêng với hàm `key % capacity` ở đây, giả định phân bố đều **không được bảo đảm**. Ví dụ một số khóa có thể tiếp tục va chạm hàng loạt sau nhiều lần tăng gấp đôi; vì thế không được biến phân tích kỳ vọng lý tưởng thành bảo đảm cho mọi đầu vào của đoạn mã giáo dục.
+Specifically for `key % capacity` here, uniform distribution **is not guaranteed**. Certain keys may continue colliding en masse across multiple doublings; thus do not turn idealized expected analysis into a guarantee for all inputs to this educational code.
 
-## 7. Địa chỉ mở (*open addressing*): tìm ô tiếp theo ngay trong bảng
+## 7. Open Addressing: Finding the Next Slot Inside the Table
 
-Thay vì để một bucket chứa danh sách nhiều cặp, **địa chỉ mở** lưu các cặp khóa–giá trị trong chính dãy ô của bảng.
+Instead of storing a list of pairs per bucket, **open addressing** stores key–value pairs directly inside the table's slot array.
 
-Khi ô đầu đã được dùng bởi một khóa khác, thuật toán dò **một chuỗi vị trí** được định nghĩa bởi hàm băm, kích thước bảng và một quy tắc dò. Tra cứu, cập nhật và xóa phải tuân theo **cùng quy tắc chuỗi dò**.
+When the starting slot is occupied by another key, the algorithm probes **a sequence of positions** defined by the hash function, table size, and probing rule. Lookup, update, and deletion must follow **the exact same probe sequence**.
 
-### 7.1. Dò tuyến tính (*linear probing*)
+### 7.1. Linear Probing
 
-Với bảng \(m\) ô và vị trí bắt đầu \(h(k)\), chuỗi dò là:
+With an \(m\)-slot table and starting slot \(h(k)\), the probe sequence is:
 
 \[
 p(k,i)=(h(k)+i)\bmod m,
 \qquad i=0,1,\ldots,m-1.
 \]
 
-Mỗi lượt thử ô kế tiếp theo vòng tròn; nếu tới cuối bảng thì quay về đầu. Để tránh lặp vô hạn trong trường hợp bảng đầy hoặc dữ liệu sai, triển khai nên có giới hạn tối đa số ô cần thăm, chẳng hạn \(m\) lượt trong mô hình này.
+Each step checks the next slot circularly; reaching the end wraps around to the front. To avoid infinite loops when full or malformed, implementations should cap probe steps, e.g., at \(m\) steps in this model.
 
-### 7.2. Mô phỏng chèn từng khóa
+### 7.2. Step-by-Step Insertion Trace
 
-Dùng \(m=7\), \(h(k)=k\bmod7\), chèn lần lượt `10`, `17`, `24`, `5`, `12`:
+Using \(m=7\), \(h(k)=k\bmod7\), insert `10`, `17`, `24`, `5`, `12` sequentially:
 
-| Khóa | Ô bắt đầu | Chuỗi ô đã thử | Ô thực sự lưu |
+| Key | Start slot | Slots probed | Actual slot stored |
 |---:|---:|---|---:|
-| 10 | 3 | 3 (trống) | 3 |
-| 17 | 3 | 3 (bận), 4 (trống) | 4 |
-| 24 | 3 | 3, 4 (bận), 5 (trống) | 5 |
-| 5 | 5 | 5 (bận), 6 (trống) | 6 |
-| 12 | 5 | 5, 6 (bận), 0 (trống) | 0 |
+| 10 | 3 | 3 (empty) | 3 |
+| 17 | 3 | 3 (occupied), 4 (empty) | 4 |
+| 24 | 3 | 3, 4 (occupied), 5 (empty) | 5 |
+| 5 | 5 | 5 (occupied), 6 (empty) | 6 |
+| 12 | 5 | 5, 6 (occupied), 0 (empty) | 0 |
 
-Bảng cuối:
-
-~~~text
-Chỉ số:   0    1      2      3    4    5    6
-Khóa:    12  EMPTY  EMPTY   10   17   24    5
-~~~
-
-Tìm `12`: bắt đầu ở ô `12 % 7 = 5`, xét ô 5 (khóa 24), ô 6 (khóa 5), rồi ô 0 (khóa 12). Không được chỉ đọc ô đầu và kết luận sai rằng khóa 12 vắng mặt.
-
-Tìm `19` với vị trí bắt đầu `5`: lần lượt gặp khóa 24, 5, 12 rồi ô 1 chưa từng được sử dụng. Khi gặp ô **thực sự trống chưa từng dùng** trong chuỗi dò của mô hình này, có thể kết luận khóa 19 không tồn tại, miễn bảng được xây dựng và cập nhật nhất quán.
-
-### 7.3. Hiện tượng tạo cụm (*clustering*)
-
-Dò tuyến tính có thể tạo các **cụm ô liên tiếp**. Khi nhiều khóa có vị trí đầu hoặc tuyến dò đi vào cùng cụm, các thao tác mới dễ kéo dài cụm, làm tăng số lần dò. Hiện tượng này thường gọi là *primary clustering*.
-
-Vì thế, ngay cả khi hàm băm đưa khóa tới nhiều vị trí khác nhau, chính **chiến lược dò** cũng tác động tới phân bố công việc. Không nên đánh giá chất lượng của bảng chỉ bằng tỷ lệ số bucket ban đầu bị trùng.
-
-## 8. Xóa đúng trong địa chỉ mở: ô trống và tombstone không giống nhau
-
-Xóa một phần tử trong chaining thường chỉ cần bỏ cặp trong bucket. Với địa chỉ mở, **xóa bằng cách biến ô thành “trống như chưa từng sử dụng”** có thể làm mất dấu chuỗi dò của những khóa khác.
-
-### 8.1. Phản ví dụ nhỏ
-
-Bảng \(m=7\), dò tuyến tính, đã chèn:
-
-- `10` vào ô 3;
-- `17` va chạm ô 3, được đặt vào ô 4;
-- `24` va chạm ô 3 và 4, được đặt vào ô 5.
+Final table:
 
 ~~~text
-ô:      0     1     2     3    4    5     6
-trước: EMPTY EMPTY EMPTY   10   17   24  EMPTY
+Index:   0    1      2      3    4    5    6
+Key:    12  EMPTY  EMPTY   10   17   24    5
 ~~~
 
-Nếu xóa `17` và **đổi ô 4 thành EMPTY**, sau đó tìm `24`:
+Looking up `12`: starts at `12 % 7 = 5`, inspects slot 5 (key 24), slot 6 (key 5), then slot 0 (key 12). Never inspect only the first slot and wrongly report key 12 absent.
 
-1. Tính `24 % 7 = 3`.
-2. Ô 3 có khóa 10 ⇒ tiếp tục.
-3. Ô 4 là EMPTY ⇒ thuật toán tra cứu kết luận không có khóa 24.
-4. Nhưng khóa 24 vẫn còn ở ô 5.
+Looking up `19` starting at `5`: encounters keys 24, 5, 12, then slot 1 which was never used. Reaching a **truly never-used empty slot** in this model's probe sequence lets us conclude key 19 does not exist, provided the table was built and updated consistently.
 
-Thuật toán đã **mất tính đúng của tra cứu** dù giá trị của khóa 24 chưa bị xóa.
+### 7.3. Clustering
 
-### 8.2. Tombstone: ô từng dùng nhưng đã xóa
+Linear probing can create **contiguous runs of occupied slots**. When multiple keys start in or probe into the same run, new insertions lengthen the cluster, increasing probe lengths. This is commonly called *primary clustering*.
 
-Một giải pháp phổ biến là dùng ba trạng thái:
+Thus even if a hash function spreads starting slots across many indices, the **probing strategy** itself shapes probe distributions. Do not evaluate table quality solely by initial bucket collision rates.
 
-- **EMPTY:** chưa từng có phần tử tại ô này trong chu kỳ xây dựng/dọn bảng hiện hành.
-- **OCCUPIED:** đang chứa một cặp khóa–giá trị.
-- **DELETED/TOMBSTONE:** từng chứa phần tử, đã xóa, nhưng vẫn giữ dấu để tra cứu không dừng quá sớm.
+## 8. Correct Deletion in Open Addressing: Empty Slots Differ from Tombstones
+
+Deleting an element in chaining usually just removes the pair from its bucket. In open addressing, **deleting by turning a slot into "never-used empty"** can break probe chains for other keys.
+
+### 8.1. Small Counterexample
+
+Table \(m=7\), linear probing, inserted:
+
+- `10` at slot 3;
+- `17` collided at 3, placed at slot 4;
+- `24` collided at 3 and 4, placed at slot 5.
 
 ~~~text
-ô:      0     1     2     3       4        5     6
-sau:   EMPTY EMPTY EMPTY   10   DELETED    24   EMPTY
+slot:   0     1     2     3    4    5     6
+before: EMPTY EMPTY EMPTY 10   17   24  EMPTY
 ~~~
 
-Tra cứu khóa 24 **bỏ qua** tombstone ở ô 4 và tiếp tục tới ô 5. Khi chèn khóa mới, tombstone thường có thể được **tái sử dụng**, nhưng thuật toán phải kiểm tra hết phần cần thiết để tránh tạo hai bản ghi cùng khóa.
+If `17` is deleted by **setting slot 4 to EMPTY**, then looking up `24`:
 
-### 8.3. Những điều kiện dừng quan trọng khi tra cứu
+1. Compute `24 % 7 = 3`.
+2. Slot 3 holds key 10 ⇒ continue.
+3. Slot 4 is EMPTY ⇒ lookup concludes key 24 is absent.
+4. Yet key 24 still sits at slot 5.
 
-Một thuật toán dò tuyến tính đúng thường phân biệt:
+The algorithm **lost lookup correctness** even though key 24's entry was never deleted.
 
-1. Gặp ô **OCCUPIED có khóa bằng** khóa cần tìm ⇒ thành công.
-2. Gặp ô **OCCUPIED nhưng khóa khác** ⇒ tiếp tục.
-3. Gặp ô **DELETED** ⇒ tiếp tục; chưa đủ cơ sở kết luận vắng mặt.
-4. Gặp ô **EMPTY chưa từng dùng** ⇒ kết luận không có khóa theo bất biến bảng hợp lệ.
-5. Đã xét đủ \(m\) vị trí mà chưa tìm thấy ⇒ kết luận không có khóa hoặc xử lý trạng thái đặc biệt tương ứng.
+### 8.2. Tombstones: Previously Used but Deleted Slots
 
-Nếu có quá nhiều tombstone, số lần dò có thể tăng dù số phần tử đang tồn tại không lớn. Một số triển khai dùng **rehash/dọn bảng** để loại tombstone; một số biến thể dùng kỹ thuật dời phần tử sau khi xóa với bất biến phù hợp, nhưng không thể dời tùy tiện mà vẫn giữ tính đúng.
+A common solution uses three states:
 
-### 8.4. Dò bậc hai và băm kép
+- **EMPTY:** never occupied during the current table build/cleanup cycle.
+- **OCCUPIED:** currently holds a key–value pair.
+- **DELETED/TOMBSTONE:** previously held an entry, deleted, yet leaves a marker so lookups do not stop prematurely.
 
-Ngoài tuyến tính, có các chuỗi dò khác:
+~~~text
+slot:   0     1     2     3       4        5     6
+after: EMPTY EMPTY EMPTY  10   DELETED    24   EMPTY
+~~~
 
-**Dò bậc hai (*quadratic probing*):**
+Looking up key 24 **skips past** the tombstone at slot 4 and reaches slot 5. When inserting a new key, tombstones can normally be **reused**, provided the algorithm probes far enough to avoid creating duplicate entries for the same key.
+
+### 8.3. Crucial Stopping Conditions During Lookup
+
+A correct linear probing lookup distinguishes:
+
+1. **OCCUPIED slot with matching key** ⇒ found.
+2. **OCCUPIED slot with different key** ⇒ continue probing.
+3. **DELETED slot** ⇒ continue probing; insufficient to conclude absence.
+4. **Never-used EMPTY slot** ⇒ conclude key is absent under valid table invariants.
+5. **All \(m\) positions checked without finding** ⇒ conclude key is absent or handle full-table condition.
+
+If too many tombstones accumulate, probe lengths grow even when live element count is small. Some implementations perform **rehash/cleanup** to clear tombstones; some variants shift elements backward after deletion under careful invariants, though elements cannot be shifted arbitrarily without breaking correctness.
+
+### 8.4. Quadratic Probing and Double Hashing
+
+Beyond linear probing, other probe sequences exist:
+
+**Quadratic probing:**
 
 \[
 p(k,i)=(h(k)+c_1 i+c_2 i^2)\bmod m.
 \]
 
-**Băm kép (*double hashing*):**
+**Double hashing:**
 
 \[
 p(k,i)=(h_1(k)+i\cdot h_2(k))\bmod m.
 \]
 
-Các cách này có thể giảm một số kiểu tạo cụm nhưng cũng có điều kiện thiết kế. Ví dụ ở băm kép, để chuỗi dò có thể đi qua **mọi ô** trong bảng modulo \(m\), bước nhảy \(h_2(k)\) cần nguyên tố cùng nhau với \(m\). Ở dò bậc hai, không phải mọi lựa chọn \(c_1,c_2,m\) đều duyệt đủ \(m\) ô.
+These reduce certain clustering patterns but carry design constraints. For instance, in double hashing, for the probe sequence to visit **every slot** modulo \(m\), step size \(h_2(k)\) must be coprime with \(m\). In quadratic probing, not all choices of \(c_1,c_2,m\) cover all \(m\) slots.
 
-**Không được mặc định “cứ đổi công thức dò thì chắc chắn tìm được ô trống”**; cần chứng minh quy tắc dò và chính sách giới hạn tải cung cấp điều kiện tìm/chèn đúng trên những trạng thái bảng được phép.
+**Never assume "changing the probing formula guarantees finding a free slot"**; one must prove that the probing rule and load-limit policy guarantee valid search/insertion across allowed table states.
 
-## 9. Hệ số tải và vì sao bảng cần mở rộng
+## 9. Load Factor and Why Tables Must Grow
 
-Hệ số tải (*load factor*) được định nghĩa:
+The **load factor** is defined as:
 
 \[
 \alpha=\frac{n}{m},
 \]
 
-với \(n\) là số khóa phân biệt đang lưu, \(m\) là số bucket/slot.
+where \(n\) is the number of distinct stored keys and \(m\) is the number of buckets/slots.
 
-| \(n\) | \(m\) | \(\alpha\) | Ý nghĩa |
+| \(n\) | \(m\) | \(\alpha\) | Meaning |
 |---:|---:|---:|---|
-| 3 | 12 | 0,25 | Ít phần tử so với số ô |
-| 6 | 12 | 0,50 | Một nửa số ô tính theo tỷ lệ số phần tử |
-| 9 | 12 | 0,75 | Tải tương đối cao trong nhiều thiết kế địa chỉ mở |
-| 12 | 12 | 1,00 | Địa chỉ mở lưu một khóa mỗi ô sẽ hết ô chưa chiếm |
-| 18 | 12 | 1,50 | Chaining vẫn có thể lưu vì bucket chứa nhiều cặp |
+| 3 | 12 | 0.25 | Few items relative to slots |
+| 6 | 12 | 0.50 | Half-full ratio by item count |
+| 9 | 12 | 0.75 | Relatively high load in many open-addressing designs |
+| 12 | 12 | 1.00 | Single-item-per-slot open addressing has no free slots left |
+| 18 | 12 | 1.50 | Chaining can still store items as buckets hold multiple pairs |
 
-**Lưu ý:** Với chaining, `alpha=0.75` **không có nghĩa** 75% bucket chắc chắn có ít nhất một phần tử: một số bucket có thể rỗng, bucket khác chứa nhiều phần tử. \(\alpha\) là **số phần tử trung bình trên một bucket**, không phải tỷ lệ bucket có dữ liệu.
+**Note:** In chaining, `alpha=0.75` **does not mean** 75% of buckets are non-empty: some buckets may be empty while others hold multiple items. \(\alpha\) is the **average items per bucket**, not the fraction of occupied buckets.
 
-### 9.1. Chaining: chi phí thường phụ thuộc \(1+\alpha\)
+### 9.1. Chaining: Cost Typically Depends on \(1+\alpha\)
 
-Khi các khóa được phân bố đủ đều, số phần tử phải so sánh trong bucket có quy mô liên hệ với \(\alpha\). Mô hình kỳ vọng cơ bản:
+When keys distribute sufficiently evenly, expected comparisons in a bucket scale with \(\alpha\). Basic expected model:
 
 \[
 E[T_{\mathrm{lookup}}]=O(1+\alpha).
 \]
 
-Nếu giữ \(\alpha\) dưới một hằng số bằng cách tăng \(m\) theo \(n\), chi phí tra cứu kỳ vọng có thể được giữ ở \(O(1)\), **không phải** bảo đảm trường hợp xấu \(O(1)\).
+Keeping \(\alpha\) below a constant by growing \(m\) with \(n\) keeps expected lookup cost at \(O(1)\), **not** a \(O(1)\) worst-case guarantee.
 
-### 9.2. Địa chỉ mở: gần đầy thì chi phí tăng mạnh
+### 9.2. Open Addressing: Cost Rises Sharply Near Full
 
-Với địa chỉ mở, các chuỗi dò có thể dài ra khi ít ô trống. Trong **mô hình băm đều lý tưởng** cho địa chỉ mở, một cận điển hình cho **số phép dò kỳ vọng khi tìm không thành công** là:
+In open addressing, probe chains lengthen rapidly as free slots vanish. Under an **idealized uniform hashing model** for open addressing, a classic bound on **expected probes for an unsuccessful search** is:
 
 \[
 E[\text{probes}_{\mathrm{unsuccessful}}]
 \le\frac{1}{1-\alpha},\qquad 0\le\alpha<1.
 \]
 
-Khi \(\alpha=0.5\), cận là 2; khi \(\alpha=0.9\), cận là 10. Đây là **kết quả phụ thuộc mô hình lý tưởng**, không phải một cận bảo đảm đúng cho mọi kiểu dò hoặc mọi phân bố khóa. Đặc biệt **linear probing** có ảnh hưởng tạo cụm, nên phải dùng mô hình/công thức phù hợp khi phân tích chi tiết.
+At \(\alpha=0.5\), the bound is 2; at \(\alpha=0.9\), the bound is 10. This is a **result of an idealized model**, not a universal bound for every probing rule or key distribution. In particular, **linear probing** suffers clustering and requires its own specialized analysis.
 
-Khi bảng gần đầy hoặc đầy, một phép chèn có thể phải thăm rất nhiều ô hoặc không còn vị trí để lưu. Vì vậy địa chỉ mở thường **tăng dung lượng trước khi đầy** và có thể cần dọn tombstone sau nhiều lần xóa.
+Near or at full capacity, an insertion may visit many slots or fail to find space. Thus open addressing typically **grows capacity well before reaching 1.0** and may clear tombstones after heavy deletions.
 
-### 9.3. Đổi kích thước và băm lại (*rehash*)
+### 9.3. Resizing and Rehashing
 
-Khi muốn tăng \(m\), bảng cần:
+To increase \(m\), the table must:
 
-1. Cấp phát vùng lưu/buckets với kích thước mới.
-2. Duyệt từng cặp đang tồn tại.
-3. Tính vị trí theo **kích thước và quy tắc mới**.
-4. Đặt lại cặp theo chiến lược xử lý va chạm mới.
-5. Giữ đúng số khóa, giá trị và các bất biến; loại bỏ tombstone nếu sử dụng địa chỉ mở.
+1. Allocate new storage/buckets of the new size.
+2. Iterate over every existing pair.
+3. Compute new positions using the **new size and rule**.
+4. Re-insert pairs under the collision strategy.
+5. Preserve key counts, values, and invariants; clear tombstones if using open addressing.
 
-Ví dụ một số nguyên:
+Integer example:
 
 \[
 24\bmod7=3,\qquad24\bmod14=10.
 \]
 
-Nếu chỉ tăng số ô mà giữ khóa 24 ở vị trí cũ, tra cứu theo kích thước mới có thể thất bại. **Rehash là công việc thực**, có thể tốn \(\Theta(n+m)\) khi phải dựng lại bảng gồm \(m\) ô và \(n\) phần tử, trong mô hình mỗi cặp xử lý với chi phí hằng số.
+Expanding slots while leaving key 24 at slot 3 causes lookups under the new size to fail. **Rehashing is real work**, costing \(\Theta(n+m)\) to rebuild an \(m\)-slot table holding \(n\) items when each pair is handled in constant time.
 
-### 9.4. Vì sao vẫn nói chèn có chi phí khấu hao nhỏ?
+### 9.4. Why Is Insertion Still Described as Having Small Amortized Cost?
 
-Giả sử bảng dùng chính sách **tăng dung lượng theo cấp số nhân** khi vượt một ngưỡng tải cố định, và phân phối khóa/hàm băm đủ tốt. Những lần chèn thông thường không phải băm lại; thỉnh thoảng một lần chèn kích hoạt băm lại **toàn bộ** khóa.
+Suppose the table **grows exponentially** upon crossing a fixed load threshold, with well-behaved keys/hashes. Routine inserts do not rehash; occasionally one insert triggers rehashing **all** keys.
 
-Nếu bảng tăng từ dung lượng 8 lên 16, 32, 64, ..., tổng số phần tử được di chuyển qua một chuỗi tăng trưởng có thể được chặn bởi một cấp số nhân:
+If the table grows from 8 to 16, 32, 64, ..., total items moved across a growth sequence are bounded by a geometric series:
 
 \[
 8+16+32+\cdots+2^k=O(2^k).
 \]
 
-Vì tổng số lần chèn dẫn đến dung lượng \(2^k\) cũng cùng bậc theo chính sách ngưỡng tải cố định, **chi phí tái phân bố được khấu hao** trên nhiều lần chèn. Từ đó suy ra chi phí khấu hao nhỏ cho phần tăng dung lượng; kết hợp với giả định tra cứu bucket nhanh, thao tác chèn thường được mô tả là **khấu hao kỳ vọng \(O(1)\)**.
+Since total insertions reaching capacity \(2^k\) are of the same order under a fixed load threshold, **reallocation work amortizes** across many inserts. Combined with fast bucket/slot probing assumptions, insertion is commonly described as **\(O(1)\) expected amortized**.
 
-Điều này **không nói mọi lệnh chèn đều \(O(1)\)**. Một lệnh kích hoạt rehash có thể tốn \(O(n)\), và khóa cố tình gây va chạm có thể làm thao tác thường xuyên phải dò dài. Nếu bảng hỗ trợ thu nhỏ, còn phải cân nhắc ngưỡng co giãn để tránh liên tục đổi kích thước khi số phần tử dao động quanh ngưỡng.
+This **does not say every insert is \(O(1)\)**. An insert triggering rehash costs \(O(n)\), and colliding keys can force long probes. If shrinking is also supported, grow/shrink thresholds must avoid thrashing when counts oscillate near a threshold.
 
-## 10. Độ phức tạp: kỳ vọng khác trường hợp xấu
+## 10. Complexity: Expected Differs from Worst Case
 
-Các phát biểu độ phức tạp chỉ có ý nghĩa khi xác định **mô hình khóa**, **hàm băm**, **hệ số tải**, **kiểu thao tác** và có tính chi phí tạo bảng/rehash hay không.
+Complexity statements are meaningful only when specifying **key model**, **hash function**, **load factor**, **operation type**, and whether table creation/rehashing is included.
 
-| Hoạt động | Kỳ vọng với phân bố băm thích hợp, tải được khống chế | Trường hợp xấu có thể gặp |
+| Operation | Expected with good hash distribution & bounded load | Possible worst case |
 |---|---|---|
-| Tìm khóa | \(O(1)\) | \(O(n)\) do nhiều va chạm/dò dài |
-| Kiểm tra tồn tại | \(O(1)\) | \(O(n)\) |
-| Chèn mới | Khấu hao kỳ vọng \(O(1)\) khi tăng bảng phù hợp | \(O(n)\) hoặc hơn tùy cài đặt/hàm băm |
-| Cập nhật khóa đã có | Kỳ vọng \(O(1)\) | \(O(n)\) |
-| Xóa khóa | Kỳ vọng \(O(1)\) | \(O(n)\), hoặc chi phí dọn/rehash |
-| Duyệt toàn bộ khóa/giá trị | Ít nhất \(\Omega(n)\) để xuất \(n\) phần tử | Có thể phụ thuộc cả số ô \(m\), ví dụ quét toàn bảng |
-| Xây từ \(n\) khóa | Kỳ vọng \(O(n)\) trong điều kiện phù hợp | Phụ thuộc va chạm, tăng bảng và chi phí khóa |
+| Lookup key | \(O(1)\) | \(O(n)\) from heavy collisions/long probes |
+| Check membership | \(O(1)\) | \(O(n)\) |
+| Insert new key | \(O(1)\) expected amortized with proper resizing | \(O(n)\) or more depending on implementation/hash |
+| Update existing key | \(O(1)\) expected | \(O(n)\) |
+| Delete key | \(O(1)\) expected | \(O(n)\), or cleanup/rehash cost |
+| Iterate all keys/values | At least \(\Omega(n)\) to emit \(n\) items | Can also depend on slot count \(m\), e.g. scanning whole table |
+| Build from \(n\) keys | \(O(n)\) expected under suitable conditions | Depends on collisions, resizing, and key costs |
 
-**Các giới hạn trong bảng là định hướng cho mô hình bảng băm thông dụng**, không phải bảo đảm chung cho mọi triển khai. Một hệ thống dùng cây cân bằng trong bucket, hashing được bảo vệ hoặc chiến lược khác có thể cho cận khác. Cũng cần tách **chi phí tính hash** của một khóa khỏi **chi phí dò bucket**.
+**Bounds in the table are guidelines for typical hash table models**, not blanket guarantees across all implementations. Systems using balanced trees in buckets, hardened hashing, or other schemes yield different bounds. Also separate **hash computation cost** of a key from **bucket/probe scanning cost**.
 
-### 10.1. Chi phí băm và so sánh của khóa dài
+### 10.1. Hashing and Comparison Cost for Long Keys
 
-Giả sử một khóa là chuỗi dài \(L\) ký tự. Một hàm băm phải đọc/đưa nội dung vào phép tính theo cách phù hợp; tính mã băm **lần đầu** thường cần công việc liên quan đến \(L\), chẳng hạn \(O(L)\) với một thuật toán duyệt từng ký tự.
+Suppose a key is a string of \(L\) characters. A hash function must read/process its content appropriately; computing the hash code **the first time** typically requires work scaling with \(L\), such as \(O(L)\) for a character-by-character pass.
 
-Vì vậy tra cứu một bảng chứa \(n\) chuỗi dài không thể tự tuyên bố **\(O(1)\) về mọi thước đo kích thước**. Phải phân biệt:
+Thus looking up a table of \(n\) long strings cannot be called **\(O(1)\) in every size measure**. Distinguish:
 
-- \(O(1)\) **số phép truy cập bucket/dò kỳ vọng** với khóa có chi phí băm và so sánh được coi là hằng số;
-- chi phí tính hash \(H(L)\);
-- chi phí so sánh khóa \(E(L)\), có thể tốn đến \(O(L)\) với những chuỗi khác nhau ở cuối;
-- chi phí nhớ/cấp phát/copy và ngữ nghĩa Unicode nếu có.
+- \(O(1)\) **expected bucket/probe accesses** assuming constant-cost key hashing and comparison;
+- hash computation cost \(H(L)\);
+- key equality comparison cost \(E(L)\), up to \(O(L)\) for strings differing near the end;
+- memory/allocation/copying and Unicode semantics if applicable.
 
-Trong mô hình đơn giản, tổng chi phí có thể viết dạng:
+In a simple model, total cost can be framed as:
 
 \[
 T_{\mathrm{lookup}}\approx H(L)+
-E[\text{số ứng viên phải đối chiếu}]\cdot E(L),
+E[\text{candidates checked}]\cdot E(L),
 \]
 
-với chú ý đây là **cách tách thành phần chi phí**, không phải một công thức xác suất chính xác chung cho mọi loại khóa.
+noting this is a **cost breakdown**, not a universal exact probability formula for all key types.
 
-### 10.2. Kỳ vọng, khấu hao và xác suất là ba lớp khái niệm
+### 10.2. Expected, Amortized, and Worst-Case Are Three Layers of Concepts
 
-- **Kỳ vọng (*expected*)**: lấy trung bình theo một phân phối ngẫu nhiên được nêu rõ, ví dụ một họ hàm băm hoặc mô hình đầu vào.
-- **Khấu hao (*amortized*)**: phân bổ chi phí đắt trên **một chuỗi thao tác**, ví dụ mở rộng bảng theo cấp số nhân.
-- **Trường hợp xấu nhất (*worst-case*)**: xét thao tác hoặc chuỗi đầu vào gây chi phí lớn nhất trong phạm vi đã chọn.
+- **Expected:** averaged over an explicitly stated random distribution, such as a hash family or input model.
+- **Amortized:** spreads expensive work over **a sequence of operations**, such as exponential table expansion.
+- **Worst-case:** examines the single operation or input sequence yielding the highest cost within scope.
 
-Một cấu trúc có thể đạt **khấu hao kỳ vọng \(O(1)\)** nhưng thỉnh thoảng vẫn có một lệnh chèn cần băm lại nhiều phần tử. Không nên chuyển một phát biểu kỳ vọng thành bảo đảm độ trễ tuyệt đối hay thời gian thực cho từng request.
+A structure can achieve **\(O(1)\) expected amortized** while occasionally running an insert that rehashes many items. Never turn an expected-time statement into an absolute real-time per-request latency guarantee.
 
-### 10.3. Bảng băm có nhanh hơn mọi cấu trúc dữ liệu khác?
+### 10.3. Is a Hash Table Faster Than Every Other Data Structure?
 
-Không. Nếu cần **duyệt theo thứ tự khóa**, tìm khóa nhỏ nhất/lớn nhất, truy vấn khoảng \([a,b]\), hoặc tìm phần tử kế tiếp theo thứ tự, bảng băm thông thường không duy trì cấu trúc sắp xếp cần thiết.
+No. If you need **sorted key traversal**, min/max key lookup, range queries \([a,b]\), or finding the next ordered key, ordinary hash tables do not maintain key order.
 
-Một cây tìm kiếm cân bằng có thể hỗ trợ tra cứu/chèn/xóa \(O(\log n)\) trong trường hợp xấu với giả định phù hợp và thuận tiện cho truy vấn thứ tự. Một mảng đã sắp xếp hỗ trợ tìm kiếm nhị phân \(O(\log n)\) nhưng chèn giữa có thể tốn \(\Theta(n)\) do dịch phần tử. Bảng băm thường mạnh khi **truy cập theo khóa chính xác** (*exact-match lookup*), không tự là giải pháp tối ưu cho mọi loại truy vấn.
+A balanced search tree supports \(O(\log n)\) worst-case lookup/insert/delete under appropriate assumptions and handles ordered queries naturally. A sorted array supports \(O(\log n)\) binary search, though middle insertion costs \(\Theta(n)\) due to shifting. Hash tables shine at **exact-match lookup**, not every query kind.
 
-## 11. Khóa băm được (*hashable*) và quan hệ bằng nhau
+## 11. Hashable Keys and Equality Relations
 
-Bảng băm cần biết khi nào hai khóa **là cùng một khóa theo hợp đồng**. Điều kiện cốt lõi:
+A hash table must know when two keys represent **the same key under its contract**. Core requirement:
 
 \[
 k_1=k_2\ \Longrightarrow\ h(k_1)=h(k_2).
 \]
 
-Nếu hai khóa bằng nhau nhưng có mã băm khác nhau, chúng có thể đi những nơi khác và tạo bản ghi trùng hoặc khiến tra cứu thất bại.
+If two equal keys produce different hash codes, they can land in different slots, causing duplicate entries or failed lookups.
 
-**Chiều ngược không bắt buộc đúng**:
+**The converse need not hold:**
 
 \[
 h(k_1)=h(k_2)\ \not\Rightarrow\ k_1=k_2.
 \]
 
-Đây chính là lý do ta phải xử lý va chạm.
+That is precisely why collisions must be handled.
 
-### 11.1. Một khóa tốt thường có đặc tính gì?
+### 11.1. Properties of a Good Key
 
-- **Bằng nhau ổn định**: trong thời gian khóa được lưu, những thuộc tính tham gia so sánh bằng nhau không thay đổi theo cách làm mất quy tắc.
-- **Mã băm ổn định**: cùng một khóa logic phải cho kết quả hash tương thích khi chèn và tìm trong phạm vi sử dụng của bảng.
-- **Quan hệ bằng nhau nhất quán**: khi định nghĩa kiểu khóa riêng, nên có tính phản xạ, đối xứng, bắc cầu theo ngữ nghĩa cần dùng; không để so sánh mâu thuẫn.
-- **Hàm băm có chi phí và phân bố chấp nhận được**: mã băm quá đắt hoặc va chạm quá dày sẽ làm giảm lợi ích.
-- **Không đồng nhất danh tính tham chiếu với giá trị** nếu ứng dụng muốn hai đối tượng có nội dung tương đương được coi cùng khóa.
+- **Stable equality:** while stored, attributes participating in equality do not change in ways that break the rule.
+- **Stable hash code:** the same logical key yields compatible hashes on insert and lookup over the table's scope.
+- **Consistent equality relation:** custom key types should be reflexive, symmetric, and transitive per domain semantics; never inconsistent.
+- **Acceptable hash cost and distribution:** overly slow hashes or heavy collisions negate lookup benefits.
+- **Do not equate reference identity with value equality** if two distinct objects with equivalent contents should count as the same key.
 
-Ví dụ, nếu mã sinh viên không phân biệt chữ hoa/chữ thường theo nghiệp vụ, cần xác định bước chuẩn hóa khóa như `"sv07"` và `"SV07"` có được coi là cùng mã hay không. Việc chuẩn hóa chuỗi, Unicode và dấu cách phải có quy tắc rõ, nếu không hai tầng hệ thống có thể coi là hai khóa khác nhau.
+For example, if student IDs are case-insensitive in the domain, normalize `"sv07"` and `"SV07"` consistently. String normalization, Unicode forms, and whitespace need explicit rules; otherwise two layers may treat them as different keys.
 
-### 11.2. Khóa mutable gây vấn đề thế nào?
+### 11.2. How Do Mutable Keys Cause Bugs?
 
-Giả sử khóa có trường `code` được dùng để tính hash. Nếu đã chèn vào bảng khi `code="SV07"` rồi sửa `code="SV08"`, vị trí mà khóa được lưu có thể **không còn phù hợp** với mã băm mới. Bảng có thể không tìm lại được cặp qua chính đối tượng ấy hoặc gây ứng xử bất thường.
+Suppose a key has field `code` used to compute its hash. If inserted when `code="SV07"` and then mutated to `code="SV08"`, the slot where it sits may **no longer match** its new hash code. The table may fail to find the entry even through that very object, causing erratic behavior.
 
-Do đó với bảng băm kiểu giá trị, nên dùng khóa **không thay đổi những thành phần tham gia hash/equality** trong suốt thời gian được lưu. Trong Python, các kiểu dựng sẵn `str`, `int` và tuple chỉ gồm phần tử hashable thường phù hợp; còn `list` và `dict` mặc định không hashable.
+Therefore, for value-keyed hash tables, use keys that **do not mutate components participating in hash/equality** while stored. In Python, built-ins `str`, `int`, and tuples of hashable elements work well; `list` and `dict` are unhashable by default.
 
-### 11.3. Python: khóa `dict` và phần tử `set`
+### 11.3. Python: `dict` Keys and `set` Elements
 
 ~~~python
 counts = {"apple": 2, "banana": 1}
@@ -715,24 +715,24 @@ unique = {"apple", "banana", "apple"}
 print(len(unique))              # 2
 ~~~
 
-Dictionary lưu **mỗi khóa phân biệt một giá trị**, còn set lưu **các phần tử phân biệt** (về mặt khái niệm có thể xem như bảng băm khóa không kèm giá trị nghiệp vụ).
+A dictionary stores **one value per distinct key**, whereas a set stores **distinct elements** (conceptually a hash table of keys without business values).
 
 ~~~python
 valid_key = ("SV07", 2026)
-data = {valid_key: "Đã đăng ký"}
+data = {valid_key: "Registered"}
 
-# Danh sách và từ điển không thể dùng trực tiếp làm khóa:
+# Lists and dicts cannot be used directly as keys:
 # data[["SV07", 2026]] = "..."  # TypeError: unhashable type: 'list'
 
-# Tuple chứa list cũng không hashable:
+# A tuple containing a list is also unhashable:
 # data[("SV07", [2026])] = "..."  # TypeError
 ~~~
 
-Tính hashable **không chỉ phụ thuộc container bên ngoài**. Một tuple chứa phần tử không hashable vẫn không dùng được làm khóa.
+Hashability **does not depend only on the outer container**. A tuple containing an unhashable element cannot serve as a key.
 
-### 11.4. Quy tắc với kiểu do người dùng định nghĩa
+### 11.4. Rules for User-Defined Types
 
-Trong Python, khi định nghĩa `__eq__` theo nội dung và muốn đối tượng có thể dùng làm khóa, cần thiết kế `__hash__` **tương thích với sự bằng nhau**.
+In Python, when defining `__eq__` by content on a class intended for use as keys, design `__hash__` to be **consistent with equality**.
 
 ~~~python
 from dataclasses import dataclass
@@ -753,11 +753,11 @@ directory = {a: "Lan"}
 assert directory[b] == "Lan"
 ~~~
 
-Với lớp `dataclass(frozen=True)` gồm trường hashable, Python có thể sinh hành vi hash/equality tương ứng. Tuy nhiên `frozen=True` chỉ ngăn gán lại trường theo cơ chế lớp, **không tự tạo bất biến sâu** nếu trường chứa đối tượng mutable.
+For `dataclass(frozen=True)` with hashable fields, Python generates compatible hash/equality behavior. Note that `frozen=True` only prevents field reassignment at the class level; it **does not enforce deep immutability** if a field holds a mutable object.
 
-### 11.5. Hai chi tiết Python dễ gây bất ngờ
+### 11.5. Two Surprising Python Details
 
-**Boolean và số nguyên:**
+**Booleans and integers:**
 
 ~~~python
 print(True == 1)       # True
@@ -768,88 +768,88 @@ d[1] = "one"
 print(len(d))          # 1
 ~~~
 
-Trong Python, `True` và `1` được coi là bằng nhau theo `==`, do đó không trở thành hai khóa phân biệt trong một dictionary thông thường. Nếu nghiệp vụ cần phân biệt “cờ True” với “mã số 1”, phải tạo kiểu/biểu diễn khóa rõ ràng, ví dụ thêm nhãn loại.
+In Python, `True` and `1` compare equal via `==`, so they do not become two distinct keys in a normal dictionary. If domain logic must distinguish "flag True" from "numeric code 1," wrap keys explicitly, e.g., with a type tag.
 
-**Mã băm không phải ID bền vững:**
+**Hash codes are not persistent IDs:**
 
 ~~~python
 key = "SV07"
-print(hash(key))  # Không nên lưu như mã định danh ổn định giữa các tiến trình
+print(hash(key))  # Do not store as a stable identifier across processes
 ~~~
 
-Một số kiểu như chuỗi có hash được ngẫu nhiên hóa theo tiến trình trong các phiên bản Python thông dụng; giá trị `hash(key)` không nên dùng làm ID lưu trữ, hợp đồng trao đổi mạng hoặc bằng chứng tính duy nhất. Dùng mã định danh nghiệp vụ rõ ràng, lưu khóa gốc và khi cần kiểm tra tính toàn vẹn thì chọn cơ chế băm phù hợp mục đích đó.
+Some types like strings randomize hashes per process in standard Python versions; `hash(key)` must never be persisted as a storage ID, network contract, or uniqueness proof. Use explicit business identifiers, store original keys, and choose purpose-built hashing mechanisms for integrity checks.
 
-### 11.6. Trường hợp số thực đặc biệt
+### 11.6. Special Floating-Point Cases
 
-Giá trị `NaN` trong số thực dấu phẩy động có quan hệ so sánh khác thường, chẳng hạn `nan != nan` theo ngữ nghĩa IEEE 754. Khi dùng số thực, dữ liệu null/NaN hoặc khóa có quy tắc làm tròn, **phải định nghĩa rõ thế nào là hai khóa “bằng nhau”**. Đừng giả định mọi cặp giá trị số đều có quan hệ bằng nhau đơn giản như số nguyên toán học.
+Floating-point `NaN` has unusual comparison behavior, such as `nan != nan` under IEEE 754 semantics. When using floats, null/NaN data, or rounded keys, **explicitly define when two keys are "equal."** Never assume all numeric values obey simple mathematical integer equality.
 
-## 12. Chèn và tra cứu khi dữ liệu không đáng tin cậy
+## 12. Insertion and Lookup with Untrusted Inputs
 
-### 12.1. Tấn công gây va chạm (*hash-flooding*)
+### 12.1. Hash-Flooding Collision Attacks
 
-Nếu một hệ thống nhận hàng nghìn khóa do bên ngoài kiểm soát, kẻ tấn công có thể cố chọn khóa khiến chúng va chạm vào ít bucket. Nếu mỗi bucket bị xử lý bằng danh sách tuyến tính, việc chèn và tìm có thể trở nên rất đắt:
+If a system accepts thousands of externally controlled keys, an attacker can craft keys that collide into a few buckets. If each bucket uses a linear list, insertions and lookups can become very costly:
 
 \[
 1+2+\cdots+n=\Theta(n^2)
 \]
 
-phép so sánh khóa cho một chuỗi chèn bất lợi, chưa tính chi phí giải mã hay nội dung khóa. Điều này có thể làm tiêu tốn CPU và dẫn tới **từ chối dịch vụ** (*denial of service*).
+key comparisons for an adversarial insertion sequence, excluding decoding or payload costs. This can exhaust CPU and cause **denial of service**.
 
-Các hướng giảm thiểu tùy hệ thống gồm:
+Mitigations depending on the system include:
 
-- Dùng hàm băm và cơ chế trộn phù hợp, có thể có **seed/secret** khó đoán để hạn chế khóa được thiết kế đối kháng.
-- Giới hạn số khóa, độ dài khóa, kích thước request và thời gian xử lý.
-- Theo dõi tỷ lệ va chạm/tải nếu cấu trúc và công cụ vận hành cho phép.
-- Chọn cấu trúc bucket hoặc phương án dự phòng có bảo đảm tốt hơn khi dữ liệu bất lợi.
-- Cân nhắc quota, rate limit và các biện pháp vận hành phù hợp với nguồn dữ liệu.
+- Using appropriate hash functions and mixing, possibly with unpredictable **seeds/secrets**, to hinder crafted collisions.
+- Limiting key count, key length, request size, and processing time.
+- Monitoring collision/load rates if supported by structures and observability tools.
+- Choosing bucket structures or fallbacks with better worst-case bounds under adversarial data.
+- Applying quotas, rate limits, and operational defenses matched to input sources.
 
-Không nên đưa một hàm như tổng mã ký tự rồi lấy modulo vào API công khai mà mặc định nó an toàn trước dữ liệu do đối tượng đối kháng cung cấp.
+Never expose a function like sum-of-character-codes modulo m on a public API assuming it is safe against adversarial input.
 
-### 12.2. Hash ngẫu nhiên hóa không thay thế validation
+### 12.2. Randomized Hashing Does Not Replace Validation
 
-Một hàm băm ngẫu nhiên hóa giúp cải thiện một số tình huống, nhưng không ngăn payload hàng gigabyte, cấu trúc lồng nhau quá sâu hoặc yêu cầu truy vấn độc hại theo cách khác. Hệ thống vẫn cần **hợp đồng kích thước, xác thực dữ liệu và giới hạn tài nguyên**.
+Randomized hashing mitigates certain attacks, yet does not stop multi-gigabyte payloads, deeply nested structures, or other abusive queries. Systems still require **size contracts, input validation, and resource limits**.
 
-### 12.3. Mã băm không phải hàng rào bảo mật
+### 12.3. Hash Codes Are Not Security Boundaries
 
-Không dùng `hash(password)` của Python để lưu mật khẩu. Hash dùng cho cấu trúc dữ liệu không có các tính chất, định dạng ổn định và cơ chế làm chậm cần thiết của một hệ thống lưu mật khẩu. Với mật khẩu, cần một **hàm dẫn xuất mật khẩu** được thiết kế chuyên biệt theo chính sách bảo mật hiện hành.
+Never use Python's `hash(password)` to store passwords. Data-structure hashes lack the properties, stable format, and deliberate slowness required for password storage. Use a **dedicated password-derivation function** per current security standards.
 
-Không dùng `hash(key)` để thay kiểm tra quyền truy cập hoặc xác nhận chữ ký. Một khóa có mã băm khớp không chứng minh người gửi là người được phép sử dụng khóa đó.
+Never use `hash(key)` in place of access control or signature verification. A matching hash code does not prove a caller is authorized to use that key.
 
-## 13. Những ứng dụng thường gặp của bảng băm
+## 13. Common Hash Table Applications
 
-### 13.1. Đếm tần suất
+### 13.1. Frequency Counting
 
-Cho danh sách các từ, cần đếm số lần xuất hiện của mỗi từ:
+Given a list of words, count occurrences of each word:
 
 ~~~python
-words = ["cam", "táo", "cam", "lê", "táo", "cam"]
+words = ["orange", "apple", "orange", "pear", "apple", "orange"]
 frequency: dict[str, int] = {}
 
 for word in words:
     frequency[word] = frequency.get(word, 0) + 1
 
 print(frequency)
-# {"cam": 3, "táo": 2, "lê": 1}
+# {"orange": 3, "apple": 2, "pear": 1}
 ~~~
 
-Khi kiểm tra `word` trong dictionary, bảng băm giúp tìm nhanh số đếm hiện có theo khóa. Trong mô hình khóa có chi phí hash/so sánh hằng số, bảng băm có phân bố tốt và tải phù hợp, tổng \(n\) lượt cập nhật thường có **thời gian kỳ vọng \(O(n)\)**, dùng \(O(u)\) không gian cho \(u\) từ phân biệt.
+When checking `word` in the dictionary, the hash table quickly finds its current count by key. Under constant-cost hashing/comparison, good distribution, and bounded load, `n` updates typically take **\(O(n)\) expected time** and \(O(u)\) space for \(u\) distinct words.
 
-Nếu từ có độ dài lớn, cần cộng thêm chi phí băm/so sánh và lưu chuỗi. Nếu muốn **đếm không phân biệt chữ hoa/chữ thường hoặc dấu**, phải định nghĩa cách chuẩn hóa trước khi tính khóa; bảng băm không tự quyết định ngữ nghĩa ngôn ngữ.
+If words are long, include hashing/comparison and string storage costs. For **case-insensitive or accent-insensitive counting**, define normalization before computing keys; hash tables do not decide linguistic semantics.
 
-Thư viện Python có thể làm việc tương tự bằng `collections.Counter`:
+Python's standard library offers `collections.Counter` for the same task:
 
 ~~~python
 from collections import Counter
 
 counted = Counter(words)
-assert counted["cam"] == 3
+assert counted["orange"] == 3
 ~~~
 
-### 13.2. Loại trùng mà vẫn giữ thứ tự xuất hiện đầu tiên
+### 13.2. Deduplicating While Preserving First-Seen Order
 
-Nếu dùng `set(words)` để lấy các giá trị phân biệt, ta **không nên** coi thứ tự lặp của set là thứ tự gốc được bảo đảm.
+If using `set(words)` for distinct values, **do not** treat a set's iteration order as a guaranteed original order.
 
-Một cách giữ thứ tự lần xuất hiện đầu tiên:
+A way to preserve first-appearance order:
 
 ~~~python
 def unique_in_order(values: list[str]) -> list[str]:
@@ -867,46 +867,46 @@ def unique_in_order(values: list[str]) -> list[str]:
 assert unique_in_order(["a", "b", "a", "c", "b"]) == ["a", "b", "c"]
 ~~~
 
-Hợp đồng được đáp ứng gồm: mọi phần tử trong kết quả là phân biệt, cùng thuộc dữ liệu đầu vào và xuất hiện theo thứ tự lần đầu được gặp. Có thể chứng minh bằng bất biến: sau khi xét \(i\) phần tử, `seen` chứa đúng các giá trị phân biệt của tiền tố ấy, còn `result` liệt kê chúng theo thứ tự xuất hiện đầu tiên.
+The contract satisfied: all output items are distinct, come from the input, and appear in first-seen order. Proof by invariant: after processing `i` elements, `seen` contains the exact set of distinct values in that prefix, and `result` lists them in first-appearance order.
 
-Khi `n` phần tử có thể hash và được phân bố tốt, thời gian kỳ vọng thường \(O(n)\); bộ nhớ phụ \(O(u)\) với \(u\) giá trị phân biệt.
+When `n` items are hashable and well-distributed, expected time is usually \(O(n)\) with auxiliary space \(O(u)\) for \(u\) distinct values.
 
-### 13.3. Ghép nối theo khóa (*hash join*)
+### 13.3. Hash Join
 
-Giả sử cần ghép bảng khách hàng với các đơn hàng qua `customer_id`.
+Suppose we must join a customers table with orders via `customer_id`.
 
-Một ý tưởng *hash join*:
+A *hash join* outline:
 
-1. Xây bảng băm từ ID khách hàng đến bản ghi khách hàng (hoặc danh sách nếu khóa không duy nhất).
-2. Duyệt từng đơn hàng và tra cứu khách tương ứng trong bảng băm.
-3. Tạo kết quả ghép nếu điều kiện khóa thỏa.
+1. Build a hash table mapping customer ID to customer record (or a list if keys are non-unique).
+2. Scan each order and look up the matching customer in the hash table.
+3. Emit joined rows when join conditions hold.
 
-Trong mô hình dữ liệu trong RAM, hash/so sánh rẻ, phân bố tốt và đầu ra không quá lớn, công việc xây bảng và tra cứu có thể liên quan đến \(O(N+M)\) kỳ vọng với \(N,M\) là số hàng hai phía, **cộng chi phí xuất dữ liệu**.
+In an in-RAM model with cheap hashing/comparison, good distribution, and modest output size, building and probing relate to \(O(N+M)\) expected for \(N,M\) input rows, **plus output emission cost**.
 
-Lưu ý nếu một khóa xuất hiện \(a\) lần ở bảng trái và \(b\) lần ở bảng phải, phép ghép theo khóa có thể sinh ra tới \(a\times b\) dòng cho khóa ấy. Do đó phải tính **kích thước kết quả**: không thể khẳng định mọi hash join có tổng thời gian \(O(N+M)\) bất kể số dòng sinh ra. Hệ quản trị cơ sở dữ liệu còn chịu giới hạn RAM, I/O, phân vùng và chiến lược thực thi.
+Note that if a key appears \(a\) times on the left and \(b\) times on the right, joining on that key can emit up to \(a\times b\) rows for that key alone. Thus **output size** must be counted: one cannot claim every hash join takes \(O(N+M)\) total time regardless of output row count. DBMSs also face RAM, I/O, partitioning, and execution plan constraints.
 
-### 13.4. Cache theo khóa
+### 13.4. Keyed Caches
 
-Một cache có thể ánh xạ:
+A cache can map:
 
 ~~~text
 cache_key = (user_id, locale, data_version)
 value     = rendered_profile
 ~~~
 
-Bảng băm giúp tìm dữ liệu cache theo khóa nhanh ở mức cấu trúc. Tuy nhiên một cache hoàn chỉnh còn cần:
+A hash table speeds up key lookup at the data-structure level. However, a complete cache also requires:
 
-- **Chính sách hết hạn** (*TTL*) hoặc vô hiệu hóa khi dữ liệu nguồn thay đổi.
-- **Giới hạn kích thước**, quy tắc thay thế phần tử.
-- **Đồng bộ** khi nhiều tác vụ truy cập.
-- **Phân biệt cache miss với giá trị hợp lệ bằng None/null**.
-- **Phân quyền và phân vùng cache** nếu khóa có dữ liệu của nhiều người dùng.
+- **Expiration policies** (*TTL*) or invalidation when source data changes.
+- **Size limits** and eviction policies.
+- **Synchronization** under concurrent access.
+- **Distinguishing cache misses from valid `None`/null values**.
+- **Authorization and cache partitioning** if keys span multiple users.
 
-Nếu muốn chính sách LRU với thao tác truy cập/cập nhật có chi phí kỳ vọng hằng số, một thiết kế phổ biến dùng **bảng băm kết hợp danh sách liên kết kép**, chứ không phải bảng băm tự cung cấp mọi hành vi LRU.
+To achieve an LRU policy with expected constant-time access/update, a common design pairs a **hash table with a doubly linked list**, rather than expecting a hash table alone to provide LRU behavior.
 
-### 13.5. Đánh dấu đỉnh đã thăm trong BFS/DFS
+### 13.5. Marking Visited Vertices in BFS/DFS
 
-Trong thuật toán duyệt đồ thị, tập `visited` có thể dùng `set` hoặc mảng Boolean tùy cách đánh số đỉnh:
+In graph traversal algorithms, `visited` can use a `set` or a Boolean array depending on how vertices are numbered:
 
 ~~~python
 from collections import deque
@@ -925,11 +925,11 @@ def reachable(graph: dict[str, list[str]], start: str) -> set[str]:
     return seen
 ~~~
 
-Tập băm cho phép kiểm tra đỉnh đã thăm theo ID chuỗi mà không cần đánh số trước. Trong mô hình băm phù hợp, mỗi đỉnh được thêm vào `seen` một lần và các mục kề được duyệt tương ứng, cho thời gian kỳ vọng thường \(O(V+E)\) đối với vùng đồ thị được xét. Nếu đỉnh đã được mã hóa thành chỉ số nguyên trong \([0,V)\), mảng Boolean có thể đơn giản và tiết kiệm overhead hơn.
+A hash set tracks visited vertices by string ID without renumbering upfront. Under suitable hashing models, each vertex enters `seen` once and neighbors are scanned accordingly, giving typical expected time \(O(V+E)\) over the explored component. If vertices are already dense integers in \([0,V)\), a Boolean array can be simpler with lower overhead.
 
-### 13.6. Memoization và bảng kết quả trung gian
+### 13.6. Memoization and Intermediate Result Tables
 
-Khi một hàm thuần túy được gọi lặp lại với **cùng đối số**, có thể lưu kết quả:
+When a pure function is called repeatedly with the **same arguments**, results can be cached:
 
 ~~~python
 memo: dict[tuple[int, int], int] = {}
@@ -941,97 +941,97 @@ def cached_add(a: int, b: int) -> int:
     return memo[key]
 ~~~
 
-Đây là ví dụ đơn giản nhằm làm rõ khóa tuple. Trong bài toán thật, memoization hữu ích khi phép tính gốc đắt hơn chi phí băm, lưu và tra cứu; với phép cộng hai số nguyên nhỏ, cache thường không có lợi. Khóa cần chứa **đủ các biến ảnh hưởng tới kết quả**, nếu không hai lời gọi khác nhau có thể dùng nhầm cùng kết quả.
+This simple example clarifies tuple keys. In real tasks, memoization pays off when the original computation is costlier than hashing, storing, and looking up; for adding two small integers, caching usually hurts. Keys must include **all inputs affecting the result**, otherwise distinct calls can wrongly reuse a cached output.
 
-### 13.7. Băm phân tán không hoàn toàn là bảng băm nội bộ
+### 13.7. Distributed Hashing Is Not Identical to an Internal Hash Table
 
-Trong hệ thống phân tán, có thể dùng **consistent hashing** để ánh xạ khóa hoặc đối tượng đến các máy chủ sao cho việc thêm/bỏ máy chủ không bắt buộc chuyển **mọi** khóa theo một mô hình nhất định. Đây là ứng dụng ý tưởng băm cho **phân bố dữ liệu giữa các nút**, khác với thao tác giải quyết va chạm của một bảng băm trong RAM.
+Distributed systems sometimes use **consistent hashing** to map keys or objects to servers so adding/removing a server avoids moving **every** key in a given model. This applies hashing to **data distribution across nodes**, which differs from collision resolution inside an in-RAM hash table.
 
-Một hệ phân tán còn cần xác định replication, nút mất kết nối, failover và tính nhất quán; việc dùng hàm băm không tự giải quyết những vấn đề đó.
+Distributed systems must still address replication, node outages, failover, and consistency; hashing alone does not solve those problems.
 
-## 14. Khi nào nên dùng bảng băm, khi nào nên chọn cấu trúc khác?
+## 14. When to Use a Hash Table vs. Another Structure?
 
-### 14.1. Bảng băm so với tra cứu tuyến tính và chỉ mục sắp xếp
+### 14.1. Hash Tables vs. Linear Scan and Sorted Indices
 
-| Tình huống | Cấu trúc phù hợp thường gặp | Lý do |
+| Scenario | Typically suitable structure | Reason |
 |---|---|---|
-| Tra cứu chính xác theo mã trên tập lớn, cập nhật thường xuyên | Map/bảng băm | Tra cứu/chèn/xóa kỳ vọng nhanh khi băm tốt |
-| Tập ít phần tử, rất ít truy vấn | Danh sách đơn giản | Tránh chi phí xây và duy trì chỉ mục |
-| Khóa nguyên trong miền nhỏ và dày | Mảng đánh địa chỉ trực tiếp | Truy cập \(O(1)\) trường hợp xấu và không cần xử lý va chạm, đổi lại bộ nhớ theo miền khóa |
-| Dữ liệu đã sắp xếp, chủ yếu đọc và tra cứu | Mảng sắp xếp + binary search | Tra cứu \(O(\log n)\), thuận lợi khi duyệt theo thứ tự |
-| Cần truy vấn phạm vi hoặc duyệt khóa có thứ tự | Cây tìm kiếm cân bằng/chỉ mục B-tree phù hợp | Có cấu trúc thứ tự khóa |
-| Cần tìm tiền tố chuỗi | Trie hoặc chỉ mục tiền tố | Khai thác cấu trúc ký tự |
-| Cần tìm gần đúng theo khoảng cách | Cấu trúc/chỉ mục theo không gian, tùy bài toán | Hash thông thường hỗ trợ khớp khóa chính xác |
-| Cần biểu diễn thứ tự chèn của một tập khóa | Ordered map hoặc kết hợp cấu trúc thứ tự | Không dùng vị trí bucket như một thứ tự nghiệp vụ |
+| Exact lookup by ID on large, frequently updated dataset | Map / hash table | Fast expected lookup/insert/delete under good hashing |
+| Very few items, very few queries | Simple list | Avoids index build and maintenance overhead |
+| Integer keys in a small, dense range | Direct-address array | Worst-case \(O(1)\) access with no collisions, trading memory over key range |
+| Sorted data, mostly reads and lookups | Sorted array + binary search | \(O(\log n)\) lookup, convenient sorted traversal |
+| Range queries or ordered key traversal | Balanced search tree / B-tree index | Maintains key order |
+| String prefix matching | Trie or prefix index | Exploits character structure |
+| Approximate / distance-based search | Spatial structure/index per task | Standard hashes support exact key matching |
+| Preserving insertion order of a key set | Ordered map or paired order structure | Never rely on bucket slots as business order |
 
-### 14.2. Đánh địa chỉ trực tiếp không phải băm
+### 14.2. Direct Addressing Is Not Hashing
 
-Nếu khóa là các số nguyên từ \(0\) đến \(M-1\), ta có thể tạo mảng `slots` dài \(M\) và dùng:
+If keys are integers from \(0\) to \(M-1\), we can create an array `slots` of length \(M\) and use:
 
 ~~~text
 slots[key] = value
 ~~~
 
-Không có va chạm vì mỗi khóa hợp lệ có **một vị trí riêng**. Tra cứu chỉ số là \(O(1)\) theo mô hình RAM và không cần hàm phân bố từ miền khóa lớn xuống bảng nhỏ.
+There are no collisions because every valid key owns **a dedicated position**. Indexed lookup is \(O(1)\) in the RAM model with no need for a hash function compressing a large key space into a small table.
 
-Nhưng nếu \(M\) rất lớn còn chỉ có \(n\ll M\) khóa thực sự được dùng, mảng trực tiếp lãng phí \(O(M)\) bộ nhớ. Bảng băm thay bộ nhớ phụ thuộc vào **toàn miền khả dĩ** bằng bộ nhớ liên quan đến **số phần tử đang lưu**, đổi lại phải xử lý va chạm và tải.
+However, if \(M\) is huge while only \(n\ll M\) keys are actually used, a direct array wastes \(O(M)\) space. A hash table trades memory proportional to the **entire possible domain** for memory proportional to **stored items**, in exchange for handling collisions and load.
 
-### 14.3. Thứ tự lặp không phải thứ tự khóa
+### 14.3. Iteration Order Is Not Key Sort Order
 
-Trong Python hiện đại, dictionary giữ **thứ tự chèn** theo hợp đồng ngôn ngữ, nhưng không đồng nghĩa các khóa được sắp xếp tăng dần. Một set không hứa thứ tự lặp ổn định để diễn đạt logic nghiệp vụ.
+In modern Python, dictionaries preserve **insertion order** by language contract, which does not mean keys are sorted ascending. A set makes no guarantee of stable business iteration order.
 
 ~~~python
 prices = {"P21": 70000, "P07": 150000}
 
-print(list(prices))    # Theo thứ tự chèn, không phải tăng dần theo khóa
+print(list(prices))    # Insertion order, not ascending by key
 print(sorted(prices))  # ["P07", "P21"]
 ~~~
 
-Nếu cần thứ tự, hãy quy định đó là thứ tự **khóa**, **thời gian chèn**, hay một trường ưu tiên khác. Nếu dùng `sorted`, phải tính thêm chi phí sắp xếp \(O(n\log n)\) phép so sánh trong mô hình thích hợp, không gộp vào một lượt tra cứu hash \(O(1)\).
+If order is required, specify whether it is **key order**, **insertion time**, or another priority field. If calling `sorted`, account for \(O(n\log n)\) sorting comparisons under the appropriate model rather than folding it into an \(O(1)\) hash lookup.
 
-### 14.4. Đặt đúng câu hỏi trước khi chọn
+### 14.4. Asking the Right Questions Before Choosing
 
-- Tác vụ chủ đạo là **exact lookup**, **range query**, **prefix search** hay **min/max**?
-- Khóa có **ổn định, hashable và dễ so sánh** không?
-- Số khóa phân biệt có thể lớn đến đâu? Có giới hạn bộ nhớ không?
-- Dữ liệu có do bên ngoài kiểm soát và có rủi ro cố tình gây va chạm không?
-- Có cần thứ tự duyệt hoặc khả năng định dạng lưu lâu dài không?
-- Kết quả cần trả một giá trị, một danh sách kết quả hay nhiều giá trị cho một khóa?
-- Cần bảo đảm độ trễ từng thao tác hay chỉ kỳ vọng/khấu hao tốt?
-- Có phải duy trì chỉ mục đồng bộ với dữ liệu nguồn khi cập nhật không?
+- Is the dominant operation **exact lookup**, **range query**, **prefix search**, or **min/max**?
+- Are keys **stable, hashable, and easy to compare**?
+- How large can the distinct key count grow? Are there memory limits?
+- Is data externally controlled with a risk of deliberate collisions?
+- Is traversal order or durable serialization required?
+- Does lookup return a single value, a list of matches, or multiple values per key?
+- Are per-operation worst-case latency bounds required, or are good expected/amortized bounds sufficient?
+- Must indices stay synchronized with source data on updates?
 
-Bảng băm là công cụ rất mạnh cho truy cập theo khóa, nhưng không nên chọn chỉ vì đã nghe “tra cứu \(O(1)\)”.
+Hash tables are powerful tools for key-based access, yet should not be chosen merely because someone heard "lookup is \(O(1)\)."
 
-## 15. Bất biến và kiểm thử một bảng băm
+## 15. Invariants and Testing a Hash Table
 
-### 15.1. Bất biến về khóa và vị trí
+### 15.1. Key and Placement Invariants
 
-Với chaining, có thể kiểm tra:
+With chaining, we can verify:
 
 \[
 \forall (k,v)\in table,\quad
-(k,v)\text{ nằm trong bucket }index_m(k).
+(k,v)\text{ lies in bucket }index_m(k).
 \]
 
-Với map có khóa phân biệt:
+For a map with distinct keys:
 
 \[
 \forall k,\quad count(k)\le1.
 \]
 
-Với địa chỉ mở, các bất biến cần thêm:
+With open addressing, additional invariants require:
 
-- Mỗi cặp đang tồn tại nằm trên **chuỗi dò** của khóa đó.
-- Khi tìm khóa hiện hữu, thuật toán không dừng vì một ô `EMPTY` trước khi tới ô chứa khóa.
-- Tombstone không bị coi như ô trống chưa từng sử dụng trong tra cứu.
-- Số phần tử `size` đếm chính xác các ô đang `OCCUPIED`, không tính tombstone.
-- Khi rehash, mọi cặp hiện hữu được đưa lại vào bảng theo kích thước mới.
+- Every live pair sits along the **probe sequence** of its key.
+- When searching for an existing key, the algorithm does not hit an `EMPTY` slot before reaching the slot holding that key.
+- Tombstones are not treated as never-used empty slots during lookup.
+- `size` counts strictly `OCCUPIED` slots, excluding tombstones.
+- On rehash, every existing pair is reinserted under the new table size.
 
-Một triển khai có thể trả đúng vài ví dụ nhưng vi phạm bất biến sau những chuỗi **chèn → xóa → chèn → mở rộng**.
+An implementation can pass simple smoke tests yet violate invariants after **insert → delete → insert → resize** sequences.
 
-### 15.2. Kiểm thử tham chiếu bằng dictionary
+### 15.2. Reference-Model Testing Using a Dictionary
 
-Với một bảng băm tự cài đặt có API `put/get/delete`, có thể dùng dictionary Python làm mô hình tham chiếu trên một miền khóa đơn giản:
+For a custom hash table exposing `put/get/delete`, Python's dictionary can act as a reference model over a simple key domain:
 
 ~~~python
 table = IntHashMap(capacity=7)
@@ -1046,7 +1046,7 @@ operations = [
     ("put", 31, "D"),
     ("put", 38, "E"),
     ("put", 45, "F"),
-    ("put", 52, "G"),  # khóa mới thứ 6: kích hoạt mở rộng từ 7 bucket
+    ("put", 52, "G"),  # 6th distinct key: triggers expansion from 7 buckets
 ]
 
 for operation, key, value in operations:
@@ -1068,93 +1068,93 @@ for absent_key in (17, 99):
     except KeyError:
         pass
     else:
-        raise AssertionError("Phải báo thiếu khóa")
+        raise AssertionError("Must report missing key")
 ~~~
 
-Đây là phép thử theo **mô hình tham chiếu** trong một số trường hợp, không phải chứng minh hình thức mọi đầu vào đều đúng. Việc kiểm thử còn cần trường hợp:
+This tests against a **reference model** on selected cases, not a formal proof for all inputs. Testing should also cover:
 
-- Bảng rỗng và tra cứu không có khóa.
-- Cập nhật một khóa nhiều lần không tăng `len`.
-- Khóa âm, khóa bằng 0, khóa rất lớn và khóa có cùng bucket.
-- Xóa khóa đầu/giữa/cuối trong bucket.
-- Xóa khóa vắng mặt, chèn lại khóa đã xóa.
-- Mở rộng bảng rồi kiểm tra **mọi** cặp trước đó còn tra cứu được.
-- Với địa chỉ mở: ô `EMPTY`, `DELETED`, cụm dò vòng qua cuối bảng, bảng gần đầy và giới hạn số lượt dò.
-- Khóa mutable hoặc kiểu đặc biệt nếu API có hỗ trợ.
-- So sánh khóa/giá trị chứa `None` để tránh nhầm “khóa vắng mặt”.
+- Empty table and missing-key lookups.
+- Repeatedly updating a key without growing `len`.
+- Negative keys, zero, very large keys, and keys sharing buckets.
+- Deleting the first/middle/last entry in a bucket.
+- Deleting absent keys; re-inserting previously deleted keys.
+- Growing the table and verifying **every** prior pair remains reachable.
+- For open addressing: `EMPTY`, `DELETED`, probe wrap-around past table end, nearly full tables, and probe-limit termination.
+- Mutable or special key types if the API supports them.
+- Keys/values involving `None` to avoid confusing them with "key absent."
 
-### 15.3. Kiểm tra bằng tính chất (*property testing*)
+### 15.3. Property-Based Testing
 
-Một số tính chất cần đúng cho mọi chuỗi thao tác hợp lệ:
+Properties that should hold for any valid operation sequence:
 
-1. **Cập nhật đè:** `put(k,v1); put(k,v2); get(k) == v2` và số phần tử không tăng lần thứ hai.
-2. **Tra cứu sau chèn:** sau `put(k,v)`, phải trả `v` nếu không có thao tác tiếp theo đổi/xóa khóa.
-3. **Độc lập của khóa va chạm:** xóa `k1` không làm mất `k2` khi `k1 != k2` nhưng `index(k1)==index(k2)`.
-4. **Mở rộng bảo toàn ánh xạ:** `rehash` không thay tập các cặp logic.
-5. **Xóa rồi tìm:** sau `delete(k)`, tra cứu `k` phải báo không có cho tới khi được chèn lại.
-6. **Không làm giả nhiều khóa:** sau \(r\) lần `put` với cùng một khóa, `len` chỉ tăng tối đa 1.
-7. **Không vòng vô hạn:** với địa chỉ mở, số lần dò được giới hạn theo khả năng bao phủ của chuỗi dò và trạng thái bảng.
+1. **Overwrite update:** `put(k,v1); put(k,v2); get(k) == v2` and count does not increase on the second call.
+2. **Lookup after insert:** after `put(k,v)`, `get(k)` returns `v` until a subsequent update/delete on `k`.
+3. **Independence of colliding keys:** deleting `k1` never removes `k2` when `k1 != k2` even if `index(k1)==index(k2)`.
+4. **Resize preserves mapping:** `rehash` leaves the logical set of pairs unchanged.
+5. **Delete then lookup:** after `delete(k)`, looking up `k` reports absent until re-inserted.
+6. **No duplicate key inflation:** after \(r\) calls to `put` with the same key, `len` grows by at most 1.
+7. **Termination of probing:** in open addressing, probe count is bounded by probe-sequence coverage and table state.
 
-Kiểm thử ngẫu nhiên với một loạt `put/get/delete`, so sánh kết quả với mô hình tham chiếu và **thu nhỏ phản ví dụ** nếu có lỗi giúp phát hiện những sự cố khó thấy trong chuỗi thao tác dài.
+Randomized `put/get/delete` sequences compared against a reference model—with **counterexample shrinking** on failure—effectively uncover subtle bugs in long operation sequences.
 
-## 16. Những lỗi điển hình cần tránh
+## 16. Typical Mistakes to Avoid
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đồng nhất mã băm với khóa | Va chạm làm nhầm dữ liệu | Giữ và so sánh khóa thật |
-| Đồng nhất ô bắt đầu với vị trí lưu duy nhất | Không tìm được khóa phải dò tiếp | Triển khai đúng chaining/open addressing |
-| Dùng hàm `sum(ord) % m` cho dữ liệu đối kháng | Nhiều chuỗi có thể va chạm dễ dàng | Hàm băm và giới hạn tài nguyên phù hợp |
-| Giả định các khóa khác nhau luôn có hash khác nhau | Mất thông tin khi va chạm | Xử lý va chạm như tình huống bình thường |
-| Thêm lại khóa cũ thành phần tử mới | Tồn tại nhiều bản ghi cho cùng khóa | Kiểm tra equality trước khi thêm |
-| Xóa phần tử dò tuyến tính bằng EMPTY | Có thể làm mất dấu khóa nằm phía sau | Tombstone hoặc thuật toán dời đúng bất biến |
-| Dừng tra cứu tại tombstone | Báo vắng mặt sai | Tiếp tục dò, chỉ dừng đúng điều kiện |
-| Dò mãi khi bảng đầy | Vòng lặp không dừng | Giới hạn số ô thử và mở rộng thích hợp |
-| Dùng một chiến lược dò không bao phủ đủ ô | Có ô trống nhưng vẫn không chèn được | Chứng minh tính bao phủ / chọn tham số đúng |
-| Tăng dung lượng mà không rehash | Khóa cũ không còn ở vị trí tìm mới | Tái phân bố toàn bộ cặp |
-| Gọi \(O(1)\) là bảo đảm cho mọi truy vấn | Bỏ qua va chạm và chi phí khóa | Ghi rõ kỳ vọng, tải và mô hình |
-| Coi `alpha` là tỷ lệ bucket có dữ liệu trong chaining | Diễn giải sai tải | \(\alpha=n/m\) là phần tử trung bình trên bucket |
-| Dùng danh sách làm khóa Python | Lỗi unhashable, hoặc ngữ nghĩa mutable | Dùng khóa hashable, ổn định |
-| Viết `__eq__` nhưng `__hash__` không nhất quán | Tra cứu lỗi hoặc khóa trùng | Giữ \(a==b\Rightarrow hash(a)==hash(b)\) |
-| Dùng `hash()` làm ID bền vững | Giá trị có thể thay đổi và va chạm | Lưu khóa/ID nghiệp vụ thực |
-| Trả `None` để báo vắng mặt mà `None` là giá trị hợp lệ | Không phân biệt hai trạng thái | Sentinel, KeyError hoặc cặp found/value |
-| Kỳ vọng bảng băm tự sắp xếp | Sai thứ tự báo cáo/kết quả | Dùng ordered structure hoặc sort |
-| Chỉ tính số khóa, quên độ dài khóa | Đánh giá thấp chi phí hash/equality | Thêm kích thước byte/bit của khóa |
-| Dùng bảng băm để giải quyết mọi truy vấn phạm vi | Không khai thác thứ tự khóa | Chọn cây/chỉ mục thứ tự khi phù hợp |
-| Quên giới hạn input ngoài API | Rủi ro hash-flooding và cạn tài nguyên | Dùng hạn mức và cơ chế bảo vệ phù hợp |
+| Equating hash code with key | Collisions mix up data | Keep and compare actual keys |
+| Equating starting slot with sole storage spot | Fails to locate keys that probed onward | Properly implement chaining/open addressing |
+| Using `sum(ord) % m` on untrusted data | Many strings trivially collide | Proper hash function and resource limits |
+| Assuming distinct keys never collide | Data loss on collision | Handle collisions as normal behavior |
+| Appending an existing key as a new entry | Multiple records for one key | Check equality before inserting |
+| Clearing linear-probed slot to EMPTY on delete | Breaks probe chains to later keys | Use tombstones or invariant-preserving shifting |
+| Stopping lookup at a tombstone | False-negative missing key | Keep probing; stop only on true EMPTY or full scan |
+| Probing endlessly when table is full | Infinite loop | Bound probe attempts and resize appropriately |
+| Choosing a probe rule that fails to cover all slots | Free slots exist yet insertion fails | Prove coverage / choose valid parameters |
+| Growing capacity without rehashing | Old keys sit at wrong modulo indices | Re-distribute all live pairs |
+| Claiming \(O(1)\) guarantees every query | Ignores collisions and key cost | State expected, load, and model assumptions |
+| Treating `alpha` as non-empty bucket ratio in chaining | Misinterprets load | \(\alpha=n/m\) is average entries per bucket |
+| Using lists as Python dict keys | Unhashable error, or mutable semantics | Use hashable, stable keys |
+| Writing `__eq__` with inconsistent `__hash__` | Broken lookups or duplicate keys | Maintain \(a==b\Rightarrow hash(a)==hash(b)\) |
+| Using `hash()` as a persistent ID | Values change across runs and collide | Store real domain keys/IDs |
+| Returning `None` for missing when `None` is valid | Ambiguous states | Sentinel, KeyError, or found/value pair |
+| Expecting hash tables to sort keys | Wrong report/result order | Use ordered structure or explicit sort |
+| Counting keys while ignoring key length | Underestimates hash/equality cost | Account for byte/bit lengths of keys |
+| Using hash tables for all range queries | Ignores key ordering | Pick trees/ordered indices when appropriate |
+| Forgetting bounds on external API inputs | Risk of hash-flooding and exhaustion | Apply limits and protective measures |
 
-## 17. Bài luyện tập có lời giải định hướng
+## 17. Practice Exercises with Guided Solutions
 
-Hãy tính vị trí và mô phỏng từng thao tác **trước khi đọc lời giải**. Với những bài yêu cầu đánh giá độ phức tạp, luôn nêu giả định về chi phí băm, so sánh khóa và phân bố va chạm.
+Compute positions and trace each step **before reading the solutions**. Whenever evaluating complexity, state assumptions on hashing, key comparison, and collision distribution.
 
-### Bài 1 — Tính chỉ số và tìm va chạm
+### Exercise 1 — Computing Indices and Finding Collisions
 
-Một bảng có 7 bucket, dùng `index(k)=k%7`. Chèn các khóa nguyên `10, 17, 24, 5, 12`.
+A table has 7 buckets, using `index(k)=k%7`. Insert integer keys `10, 17, 24, 5, 12`.
 
-**Yêu cầu:** Tính chỉ số bắt đầu của mỗi khóa. Cặp khóa nào va chạm?
+**Task:** Compute the starting index of each key. Which keys collide?
 
-**Lời giải định hướng:**
+**Guided solution:**
 
-| Khóa | 10 | 17 | 24 | 5 | 12 |
+| Key | 10 | 17 | 24 | 5 | 12 |
 |---:|---:|---:|---:|---:|---:|
-| Chỉ số | 3 | 3 | 3 | 5 | 5 |
+| Index | 3 | 3 | 3 | 5 | 5 |
 
-Ba khóa 10, 17, 24 cùng bucket 3; hai khóa 5, 12 cùng bucket 5. Va chạm xảy ra dù tổng số khóa ít hơn số bucket.
+Keys 10, 17, 24 share bucket 3; keys 5, 12 share bucket 5. Collisions occur even though total keys are fewer than buckets.
 
-### Bài 2 — Dò bucket trong chaining
+### Exercise 2 — Scanning a Bucket in Chaining
 
-Với \(m=7\), các cặp được thêm vào cuối danh sách tại bucket thích hợp theo thứ tự:
+With \(m=7\), pairs are appended to the end of the appropriate bucket list in order:
 
 ~~~text
 (10,"A"), (17,"B"), (24,"C"), (31,"D")
 ~~~
 
-**Yêu cầu:** Sau khi chèn, bucket 3 chứa gì? Nếu tìm khóa 24 theo thứ tự lưu, cần bao nhiêu lần so sánh khóa?
+**Task:** After insertion, what does bucket 3 hold? Searching for key 24 in stored order requires how many key comparisons?
 
-**Lời giải định hướng:** Bucket 3 chứa danh sách `[(10,"A"),(17,"B"),(24,"C"),(31,"D")]`. Tra cứu 24 so sánh lần lượt với 10, 17, 24, tổng cộng **3 phép so sánh**, trả `"C"`. Nếu dùng chính sách chèn vào đầu danh sách, thứ tự và số so sánh sẽ khác; vì vậy cần nêu chính sách bucket.
+**Guided solution:** Bucket 3 holds `[(10,"A"),(17,"B"),(24,"C"),(31,"D")]`. Looking up 24 compares against 10, 17, 24 in order—**3 comparisons** total—returning `"C"`. Prepending at the front of the list would yield a different order and comparison count; thus bucket insertion policy must be specified.
 
-### Bài 3 — Cập nhật khóa có va chạm
+### Exercise 3 — Updating a Colliding Key
 
-Một map đã lưu:
+A map stores:
 
 ~~~text
 10 -> "A"
@@ -1162,94 +1162,94 @@ Một map đã lưu:
 24 -> "C"
 ~~~
 
-Cả ba khóa cùng bucket. Thực hiện `put(17,"B2")`.
+All three keys share one bucket. Execute `put(17,"B2")`.
 
-**Yêu cầu:** Số phần tử mới là bao nhiêu? Giá trị của 10, 17, 24 thay đổi thế nào?
+**Task:** What is the new element count? How do values for 10, 17, and 24 change?
 
-**Lời giải định hướng:** Số phần tử vẫn **3**, chỉ giá trị của khóa 17 đổi thành `"B2"`. Giá trị của khóa 10 và 24 giữ nguyên. Mã băm trùng **không** có nghĩa những khóa ấy bằng nhau; phải so sánh khóa thật.
+**Guided solution:** Count remains **3**; only key 17's value changes to `"B2"`. Values for 10 and 24 stay unchanged. Matching hash codes **do not** imply equal keys; actual keys must be compared.
 
-### Bài 4 — Dò tuyến tính qua cuối bảng
+### Exercise 4 — Linear Probing Wrapping Past Table End
 
-Bảng 7 ô ban đầu rỗng, `index(k)=k%7` và dùng tuyến dò \((index(k)+i)\%7\). Chèn `10,17,24,5,12`.
+An initially empty 7-slot table uses `index(k)=k%7` and linear probing \((index(k)+i)\%7\). Insert `10,17,24,5,12`.
 
-**Yêu cầu:** Khóa nào được lưu ở ô 0? Muốn tìm khóa ấy phải xét những ô nào?
+**Task:** Which key lands at slot 0? Which slots must be checked to look up that key?
 
-**Lời giải định hướng:** Sau lần lượt chèn:
+**Guided solution:** After sequential insertions:
 
 ~~~text
-ô:    0     1      2      3    4    5    6
-khóa: 12   EMPTY  EMPTY   10   17   24    5
+slot: 0     1      2      3    4    5    6
+key: 12   EMPTY  EMPTY   10   17   24    5
 ~~~
 
-Khóa `12` bắt đầu ở ô 5, rồi ô 6 đều bận, nên lưu tại ô **0** sau khi vòng qua cuối bảng. Tra cứu phải xét đúng **5 → 6 → 0**, không chỉ ô 5.
+Key `12` starts at slot 5, finds 5 and 6 occupied, and wraps past the end to store at slot **0**. Lookup must check **5 → 6 → 0**, not just slot 5.
 
-### Bài 5 — Vì sao xóa ô thành EMPTY là sai?
+### Exercise 5 — Why Is Clearing a Slot to EMPTY Wrong?
 
-Dùng bảng của bài trước. Xóa `17` tại ô 4 và biến ô 4 thành EMPTY.
+Using the table from the previous exercise, delete `17` at slot 4 and set slot 4 to EMPTY.
 
-**Yêu cầu:** Tìm khóa 24 có thể sai như thế nào? Cần dùng trạng thái gì?
+**Task:** How does looking up key 24 break? What state should be used?
 
-**Lời giải định hướng:** Tra cứu 24 bắt đầu ở ô 3 (chứa 10), gặp ô 4 EMPTY rồi kết luận vắng mặt, dù 24 vẫn ở ô 5. Cần đặt ô 4 thành **DELETED/TOMBSTONE** hoặc áp dụng một thuật toán dời các phần tử đúng bất biến; tra cứu gặp tombstone phải tiếp tục.
+**Guided solution:** Looking up 24 starts at slot 3 (key 10), hits EMPTY at slot 4, and falsely reports absent, even though 24 sits at slot 5. Slot 4 must be marked **DELETED/TOMBSTONE** (or elements shifted via an invariant-preserving deletion algorithm); lookups encountering tombstones must keep probing.
 
-### Bài 6 — Tính hệ số tải
+### Exercise 6 — Computing Load Factor
 
-Một bảng có \(m=20\) bucket và \(n=15\) khóa phân biệt.
+A table has \(m=20\) buckets and \(n=15\) distinct keys.
 
-**Yêu cầu:** Tính \(\alpha\). Sau khi cập nhật giá trị của một khóa đã có, \(\alpha\) bằng bao nhiêu? Nếu thêm một khóa mới thì sao?
+**Task:** Compute \(\alpha\). After updating an existing key's value, what is \(\alpha\)? What if a new key is inserted?
 
-**Lời giải định hướng:**
+**Guided solution:**
 
 \[
 \alpha=\frac{15}{20}=0.75.
 \]
 
-Cập nhật khóa có sẵn không tăng \(n\), nên \(\alpha=0.75\). Thêm một khóa mới nếu không thay đổi dung lượng sẽ cho:
+Updating an existing key does not increase \(n\), so \(\alpha=0.75\). Inserting a new key without resizing yields:
 
 \[
 \alpha'=\frac{16}{20}=0.80.
 \]
 
-Tùy chính sách, bảng có thể **rehash và tăng \(m\)** trước hoặc sau lần chèn ấy, nên hệ số tải thực tế sau thao tác có thể thấp hơn 0.80.
+Depending on policy, the table might **rehash and grow \(m\)** before or after that insert, leaving the actual resulting load factor below 0.80.
 
-### Bài 7 — Chaining với \(\alpha>1\)
+### Exercise 7 — Chaining with \(\alpha>1\)
 
-Có 18 khóa lưu trong bảng chaining với 12 bucket.
+18 keys are stored in a chaining table with 12 buckets.
 
-**Yêu cầu:** Tại sao \(\alpha=1.5\) vẫn có thể hợp lệ? Điều này có nghĩa mọi bucket đều chứa 1 hoặc 2 khóa không?
+**Task:** Why can \(\alpha=1.5\) still be valid? Does it mean every bucket holds 1 or 2 keys?
 
-**Lời giải định hướng:** Chaining cho phép nhiều cặp trong mỗi bucket; \(\alpha=18/12=1.5\) chỉ là **trung bình số khóa mỗi bucket**, không áp đặt cách phân bố cụ thể. Vẫn có thể có bucket rỗng và bucket rất dài. Mô hình băm đều có ý nghĩa khi ước lượng chiều dài kỳ vọng, không chứng minh mọi bucket gần đều.
+**Guided solution:** Chaining allows multiple pairs per bucket; \(\alpha=18/12=1.5\) is only the **average keys per bucket**, imposing no specific distribution. Empty buckets and very long buckets can still exist. Uniform hashing models estimate expected length, not guarantee near-uniformity on every bucket.
 
-### Bài 8 — Rehash khi tăng dung lượng
+### Exercise 8 — Rehashing When Growing Capacity
 
-Khóa 24 đang lưu trong bảng 7 bucket ở bucket 3 theo modulo 7. Tăng số bucket lên 14.
+Key 24 is stored in a 7-bucket table at bucket 3 modulo 7. Buckets expand to 14.
 
-**Yêu cầu:** Chỉ số mới của khóa 24 là gì? Nếu chỉ thêm 7 bucket rỗng mà không di chuyển cặp, điều gì xảy ra?
+**Task:** What is the new index of key 24? What happens if 7 empty buckets are appended without moving pairs?
 
-**Lời giải định hướng:**
+**Guided solution:**
 
 \[
 24\bmod14=10.
 \]
 
-Khóa phải được chuyển tới bucket/chuỗi tìm bắt đầu ở chỉ số mới 10. Nếu giữ cặp ở bucket 3, tra cứu theo modulo 14 có thể báo thiếu khóa. Vì thế phải **băm lại các khóa hiện hữu**.
+The key must move to the bucket/probe chain starting at index 10. Leaving it at bucket 3 causes modulo-14 lookups to falsely report the key missing. Therefore **existing keys must be rehashed**.
 
-### Bài 9 — Mã băm bằng nhau có chứng minh khóa bằng nhau?
+### Exercise 9 — Do Equal Hash Codes Prove Equal Keys?
 
-Giả sử \(h(a)=h(b)=105\).
+Suppose \(h(a)=h(b)=105\).
 
-**Yêu cầu:** Kết luận được \(a=b\) không? Chiều logic nào cần bảo đảm để dùng đối tượng làm khóa?
+**Task:** Can we conclude \(a=b\)? Which logical direction must hold for objects used as keys?
 
-**Lời giải định hướng:** Không thể kết luận \(a=b\), vì đây có thể là va chạm. Với hàm băm và quan hệ bằng nhau nhất quán, yêu cầu:
+**Guided solution:** We cannot conclude \(a=b\), as this may be a collision. Consistent hashing and equality require:
 
 \[
 a=b\Rightarrow h(a)=h(b).
 \]
 
-Chiều ngược không bắt buộc. Muốn biết khóa đúng, phải kiểm tra quy tắc equality trên ứng viên.
+The converse is not required. To verify a matching key, check equality on candidates.
 
-### Bài 10 — Khóa Python nào không dùng trực tiếp được?
+### Exercise 10 — Which Python Keys Cannot Be Used Directly?
 
-Xét:
+Consider:
 
 ~~~python
 keys = [
@@ -1261,60 +1261,60 @@ keys = [
 ]
 ~~~
 
-**Yêu cầu:** Phân loại các giá trị có thể dùng làm khóa `dict` dựng sẵn theo ngữ nghĩa mặc định.
+**Task:** Classify which values can serve as built-in `dict` keys under default semantics.
 
-**Lời giải định hướng:** Chuỗi, số nguyên và tuple gồm chuỗi+số nguyên là hashable. List không hashable; tuple chứa list cũng không hashable, vì tính hashable đòi các thành phần tham gia tính hash đều phù hợp. Kiểm tra hashable không đồng nghĩa giá trị đã đúng nghiệp vụ hay an toàn làm ID lâu dài.
+**Guided solution:** The string, integer, and string+int tuple are hashable. The list is unhashable; the tuple containing a list is also unhashable, since hashability requires every component participating in hashing to be hashable. Being hashable does not automatically make a value domain-valid or safe as a persistent ID.
 
-### Bài 11 — Boolean và khóa số nguyên
+### Exercise 11 — Boolean and Integer Keys
 
-Cho:
+Given:
 
 ~~~python
 mapping = {True: "A"}
 mapping[1] = "B"
 ~~~
 
-**Yêu cầu:** `len(mapping)` bằng bao nhiêu trong Python? Vì sao?
+**Task:** What is `len(mapping)` in Python? Why?
 
-**Lời giải định hướng:** Bằng **1**, do `True == 1` và mã băm tương thích. Dictionary cập nhật giá trị của khóa logic hiện hữu thay vì thêm khóa thứ hai. Nếu nghiệp vụ bắt buộc phân biệt các loại, hãy gắn thêm nhãn kiểu như `("bool", True)` và `("int", 1)`.
+**Guided solution:** **1**, because `True == 1` with compatible hash codes. The dictionary updates the existing logical key rather than adding a second key. If business rules require distinguishing types, add type tags like `("bool", True)` and `("int", 1)`.
 
-### Bài 12 — Khóa số nguyên âm
+### Exercise 12 — Negative Integer Keys
 
-Với bảng có \(m=7\), áp dụng Python `key % 7`.
+With an \(m=7\) table, apply Python `key % 7`.
 
-**Yêu cầu:** Khóa `-1` rơi vào chỉ số nào? Vì sao không được tự cho rằng chỉ số phải âm?
+**Task:** Which index does key `-1` map to? Why must one not assume the index is negative?
 
-**Lời giải định hướng:** Trong Python, `-1 % 7 == 6`, vì phần dư có dấu phù hợp với số chia dương. Do đó chỉ số là **6**, nằm trong khoảng từ 0 tới 6. Khi chuyển ý tưởng sang ngôn ngữ khác, cần xét quy tắc phép dư của ngôn ngữ và chuẩn hóa chỉ số nếu có thể âm.
+**Guided solution:** In Python, `-1 % 7 == 6`, because remainder takes the sign of the positive divisor. Thus the index is **6**, within 0 through 6. When translating to other languages, check their remainder rules and normalize indices if modulo can return negative values.
 
-### Bài 13 — Phân tích chi phí xấu nhất
+### Exercise 13 — Worst-Case Cost Analysis
 
-Một bảng chaining có \(n\) cặp và hàm băm đưa **mọi khóa vào cùng bucket**. Mỗi bucket dùng danh sách tuyến tính.
+A chaining table holds \(n\) pairs and the hash function sends **all keys to the same bucket**. Each bucket uses a linear list.
 
-**Yêu cầu:** Tra cứu khóa không tồn tại cần bao nhiêu phép so sánh khóa? Tổng số so sánh để chèn tuần tự \(n\) khóa phân biệt là bậc nào nếu mỗi lần chèn phải kiểm tra không trùng khóa?
+**Task:** How many key comparisons does an unsuccessful lookup take? What is the order of total comparisons to insert \(n\) distinct keys sequentially if each insert checks for duplicates?
 
-**Lời giải định hướng:** Tra cứu không thành công tại bucket ấy cần **\(n\)** phép so sánh. Khi lần chèn thứ \(i\) phải kiểm tra \(i-1\) khóa đã có, tổng số lần so sánh là:
+**Guided solution:** An unsuccessful lookup in that bucket takes **\(n\)** comparisons. When the \(i\)-th insert checks \(i-1\) existing keys, total comparisons are:
 
 \[
 0+1+\cdots+(n-1)=\frac{n(n-1)}2=\Theta(n^2).
 \]
 
-Điều này minh họa khác biệt giữa kỳ vọng \(O(1)\) mỗi thao tác dưới giả định phân bố tốt và **trường hợp xấu** khi có va chạm tập trung.
+This illustrates the contrast between expected \(O(1)\) per operation under good distribution assumptions and **worst-case** behavior under concentrated collisions.
 
-### Bài 14 — So sánh bảng băm với tìm kiếm nhị phân
+### Exercise 14 — Comparing Hash Tables with Binary Search
 
-Có \(n\) khóa cố định, dữ liệu đã sắp xếp và cần **truy vấn khoảng** \([a,b]\), không chỉ tìm khóa bằng chính xác.
+There are \(n\) fixed keys, already sorted, needing **range queries** \([a,b]\), not just exact key lookup.
 
-**Yêu cầu:** Có nên mặc định bảng băm tốt nhất vì tra cứu chính xác thường \(O(1)\) kỳ vọng không?
+**Task:** Should a hash table automatically be assumed best because exact lookup is typically \(O(1)\) expected?
 
-**Lời giải định hướng:** Không. Bảng băm thường không hỗ trợ duyệt khóa theo thứ tự trực tiếp; truy vấn khoảng có thể phải quét nhiều khóa. Mảng sắp xếp/cây cân bằng hoặc chỉ mục B-tree có thể tìm mốc rồi duyệt vùng phù hợp. Cần tính cả số kết quả \(k\) và chọn cấu trúc theo **thao tác thực tế**.
+**Guided solution:** No. Standard hash tables do not support direct ordered key traversal; range queries could scan many keys. A sorted array/balanced tree or B-tree index can locate bounds and scan the matching range. Account for output count \(k\) and choose structures matching **actual operations**.
 
-### Bài 15 — Đếm tần suất và giữ thứ tự
+### Exercise 15 — Frequency Counting and Preserving Order
 
-Đầu vào `["b", "a", "b", "c", "a"]`.
+Input `["b", "a", "b", "c", "a"]`.
 
-**Yêu cầu:** Viết số lần xuất hiện mỗi từ và danh sách giá trị phân biệt theo thứ tự đầu tiên.
+**Task:** Write each word's occurrence count and the list of distinct values in first-appearance order.
 
-**Lời giải định hướng:** Ánh xạ tần suất là:
+**Guided solution:** Frequency map:
 
 ~~~text
 "b" -> 2
@@ -1322,58 +1322,58 @@ Có \(n\) khóa cố định, dữ liệu đã sắp xếp và cần **truy vấ
 "c" -> 1
 ~~~
 
-Danh sách phân biệt theo thứ tự xuất hiện đầu tiên là `["b", "a", "c"]`. Có thể duyệt đầu vào một lần, dùng `dict` để đếm và `set` để đánh dấu đã thấy. Tập băm riêng không tự có hợp đồng về thứ tự trình bày.
+Distinct list in first-appearance order: `["b", "a", "c"]`. A single pass can use a `dict` to count and a `set` to mark seen items. A standalone hash set does not guarantee presentation order.
 
-### Bài 16 — Dữ liệu đầu vào do bên ngoài điều khiển
+### Exercise 16 — Externally Controlled Input Data
 
-Một API công khai nhận danh sách 100.000 khóa chuỗi và chèn vào bảng băm sử dụng hàm `sum(ord(c))%m`.
+A public API receives 100,000 string keys and inserts them into a hash table using `sum(ord(c))%m`.
 
-**Yêu cầu:** Vì sao có rủi ro về hiệu năng và độ an toàn vận hành? Nêu biện pháp.
+**Task:** Why is there a performance and operational safety risk? Propose mitigations.
 
-**Lời giải định hướng:** Nhiều chuỗi khác nhau có cùng tổng mã ký tự, nên kẻ tấn công có thể dễ tạo số lượng lớn khóa va chạm. Với bucket tuyến tính, nhiều lần chèn/tra cứu có thể tăng tới bậc hai tổng số phép so sánh. Cần hàm băm/chính sách chống va chạm phù hợp, giới hạn số lượng/độ dài khóa, hạn mức tài nguyên và các biện pháp bảo vệ request.
+**Guided solution:** Many distinct strings share the same character-code sum, enabling attackers to easily craft colliding keys. With linear buckets, repeated inserts/lookups can degrade to quadratic total comparisons. Use an appropriate collision-resistant hash/policy, cap key count/length, enforce resource quotas, and add request protections.
 
-### Bài 17 — Hash join và số dòng đầu ra
+### Exercise 17 — Hash Join and Output Row Count
 
-Có bảng A chứa 3 hàng cùng `customer_id="C1"`, bảng B chứa 4 hàng cùng khóa ấy. Thực hiện inner join trên khóa.
+Table A has 3 rows with `customer_id="C1"`, and table B has 4 rows with the same key. Perform an inner join on the key.
 
-**Yêu cầu:** Với riêng khóa C1, phép ghép có thể sinh bao nhiêu cặp hàng? Vì sao “hash join luôn \(O(N+M)\) tổng thời gian” là một khẳng định thiếu điều kiện?
+**Task:** For key C1 alone, how many output row pairs can the join produce? Why does "hash join is always \(O(N+M)\) total time" lack conditions?
 
-**Lời giải định hướng:** Có \(3\times4=12\) cặp đầu ra cho khóa C1. Nếu số kết quả rất lớn, riêng việc tạo/ghi kết quả đã có chi phí liên quan đến số dòng xuất. Một phân tích cần cộng **chi phí đầu ra \(K\)**, chẳng hạn kỳ vọng \(O(N+M+K)\) trong mô hình băm phù hợp khi phần khác của thuật toán có chi phí tương ứng; không được bỏ \(K\).
+**Guided solution:** There are \(3\times4=12\) output pairs for key C1. If output is huge, generating/emitting rows carries cost proportional to output row count. Analysis must add **output cost \(K\)**, e.g., \(O(N+M+K)\) expected in an appropriate hash model when remaining steps have matching cost; never omit \(K\).
 
-### Bài 18 — Kết thúc của thuật toán dò
+### Exercise 18 — Termination of Probing
 
-Một bảng địa chỉ mở có \(m=5\) ô đều đang bận. Một phép chèn khóa mới thử theo tuyến `(h(k)+i)%5` nhưng không giới hạn số lượt dò.
+An open-addressing table has \(m=5\) slots, all occupied. Inserting a new key probes linearly via `(h(k)+i)%5` with no bound on probe steps.
 
-**Yêu cầu:** Có thể xảy ra gì? Sửa quy tắc thế nào?
+**Task:** What can happen? How should the rule be fixed?
 
-**Lời giải định hướng:** Thuật toán có thể lặp lại 5 ô **mãi mãi**, không tìm thấy ô trống. Cần giới hạn tối đa số lượt dò theo quy tắc bao phủ; nếu không tìm được vị trí hợp lệ, tăng bảng/rehash hoặc báo đầy theo hợp đồng. Cũng cần xét tombstone và việc tái sử dụng ô đã xóa.
+**Guided solution:** The algorithm can cycle through all 5 slots **forever**, never finding a free slot. Cap probes by probe coverage; if no valid slot is found, grow/rehash the table or report full per contract. Also handle tombstones and slot reuse.
 
-## 18. Tổng kết và checklist
+## 18. Summary and Checklist
 
-Năm nguyên tắc quan trọng nhất:
+Five most important principles:
 
-1. **Khóa khác mã băm.** Hàm băm đưa khóa tới vùng lưu/truy xuất, còn việc khớp khóa thật cần một quy tắc bằng nhau nhất quán.
-2. **Va chạm là bình thường.** Cần xử lý bằng liên kết riêng hoặc một tuyến dò đúng trong địa chỉ mở; tuyệt đối không âm thầm ghi đè khóa khác.
-3. **Tra cứu nhanh có điều kiện.** \(O(1)\) thường là kỳ vọng/khấu hao dưới các giả định về phân bố, hệ số tải và chi phí khóa, không phải cận xấu nhất cho mọi lần.
-4. **Xóa và mở rộng không đơn giản.** Tombstone hoặc tái sắp xếp đúng cần thiết trong địa chỉ mở; rehash bảo toàn ánh xạ khi kích thước đổi.
-5. **Dùng đúng cấu trúc cho đúng truy vấn.** Hash table tốt cho exact-match lookup; truy vấn thứ tự và khoảng có thể cần cấu trúc khác.
+1. **Key differs from hash code.** Hashing routes a key to storage/lookup areas, while true key matching requires a consistent equality rule.
+2. **Collisions are normal.** Handle them via separate chaining or a valid open-addressing probe rule; never silently overwrite another key.
+3. **Fast lookup is conditional.** \(O(1)\) is typically expected/amortized under distribution, load-factor, and key-cost assumptions—not a worst-case bound for every call.
+4. **Deletion and expansion are non-trivial.** Tombstones or invariant-safe shifting are needed in open addressing; rehashing preserves mappings when capacity changes.
+5. **Use the right structure for the query.** Hash tables excel at exact-match lookup; ordered traversal and range queries may call for other structures.
 
-Checklist khi thiết kế hoặc sử dụng bảng băm:
+Checklist when designing or using a hash table:
 
-- [ ] **Khóa là gì?** Kiểu, miền hợp lệ, cách chuẩn hóa và quy tắc bằng nhau đã rõ?
-- [ ] **Hàm băm có tương thích với equality?** Có giữ \(a==b\Rightarrow h(a)==h(b)\)?
-- [ ] **Khóa có ổn định trong thời gian lưu không?** Tránh sửa thành phần tham gia hash/equality.
-- [ ] **Có giữ khóa thật để đối chiếu?** Không coi mã băm bằng nhau là khóa bằng nhau.
-- [ ] **Va chạm được xử lý thế nào?** Chaining, linear probing hay chiến lược khác?
-- [ ] **Mọi thao tác có giữ bất biến không?** Chèn, cập nhật, tra cứu, xóa, chèn lại.
-- [ ] **Xóa trong địa chỉ mở có bảo toàn chuỗi dò?** Tombstone khác EMPTY.
-- [ ] **Có điều kiện dừng phép dò?** Giới hạn số lượt dò khi bảng đầy hoặc gần đầy.
-- [ ] **Hệ số tải đã được giám sát và kiểm soát?** Có chính sách mở rộng/dọn bảng?
-- [ ] **Rehash có di chuyển mọi cặp theo kích thước mới không?**
-- [ ] **Phân tích chi phí có ghi rõ giả định?** Kỳ vọng, xấu nhất, khấu hao, chi phí khóa dài, số byte và bộ nhớ.
-- [ ] **API phân biệt khóa thiếu và giá trị hợp lệ bằng `None`/null?**
-- [ ] **Dữ liệu có đến từ nguồn không tin cậy?** Có bảo vệ trước hash-flooding và payload quá lớn?
-- [ ] **Có cần thứ tự, phạm vi hay tiền tố?** Nếu có, bảng băm đơn lẻ có đáp ứng tốt không?
-- [ ] **Đã kiểm thử những chuỗi thao tác biên?** Va chạm, xóa giữa cụm, cập nhật trùng, mở rộng, khóa âm, bảng rỗng.
+- [ ] **What is the key?** Are type, valid domain, normalization, and equality rules clear?
+- [ ] **Is the hash function compatible with equality?** Does it uphold \(a==b\Rightarrow h(a)==h(b)\)?
+- [ ] **Are keys stable while stored?** Avoid mutating fields involved in hash/equality.
+- [ ] **Are actual keys retained for comparison?** Never treat equal hash codes as equal keys.
+- [ ] **How are collisions resolved?** Chaining, linear probing, or another strategy?
+- [ ] **Do all operations preserve invariants?** Insert, update, lookup, delete, re-insert.
+- [ ] **Does open-addressing deletion preserve probe chains?** Tombstone differs from EMPTY.
+- [ ] **Is there a probing stop condition?** Bound probe steps when full or nearly full.
+- [ ] **Is load factor monitored and controlled?** Is there a grow/cleanup policy?
+- [ ] **Does rehashing relocate all pairs under the new size?**
+- [ ] **Does cost analysis state assumptions?** Expected, worst-case, amortized, long keys, byte size, and memory.
+- [ ] **Does the API distinguish missing keys from valid `None`/null values?**
+- [ ] **Is input untrusted?** Are protections against hash-flooding and oversized payloads in place?
+- [ ] **Are order, ranges, or prefixes needed?** If so, is a standalone hash table adequate?
+- [ ] **Have boundary operation sequences been tested?** Collisions, deleting mid-cluster, duplicate updates, resizing, negative keys, empty table.
 
-**Kết luận:** Bảng băm chuyển một bài toán tra cứu theo khóa thành việc tính vị trí và kiểm tra một số ứng viên. Sức mạnh của nó đến từ sự phối hợp giữa **hàm băm, cách giải quyết va chạm, hệ số tải, quy tắc bằng nhau và chính sách cập nhật bảng**. Hiểu những thành phần này giúp ta giải thích vì sao `dict`/`set` có thể rất hiệu quả, đồng thời nhận biết giới hạn của chúng khi khóa dài, dữ liệu đối kháng, cần thứ tự hoặc bị ràng buộc độ trễ nghiêm ngặt. Đó là nền tảng để dùng cấu trúc dữ liệu đúng đắn trong thuật toán, hệ điều hành, mạng, cơ sở dữ liệu và các hệ thống thực tế.
+**Conclusion:** A hash table converts key lookup into computing a location and checking a small set of candidates. Its strength comes from coordinating **the hash function, collision resolution, load factor, equality rules, and table update policies**. Understanding these parts explains why `dict`/`set` can be remarkably fast, while recognizing their limits with long keys, adversarial inputs, ordering needs, or strict per-operation latency constraints. That provides a solid foundation for applying data structures accurately across algorithms, operating systems, networks, databases, and real systems.

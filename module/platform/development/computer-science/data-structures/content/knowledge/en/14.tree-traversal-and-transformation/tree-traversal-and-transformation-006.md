@@ -1,28 +1,28 @@
-# Tính kích thước, chiều cao và tổng hợp thông tin từ cây con
+# Computing Size, Height, and Aggregating Subtree Information
 
-Khi nhìn một cây thư mục, ta thường muốn biết một thư mục chứa bao nhiêu mục con, có bao nhiêu tệp ở toàn bộ nhánh, nhánh sâu nhất dài bao nhiêu hoặc tổng dung lượng của tất cả tệp bên dưới. Những câu hỏi này không chỉ cần duyệt cây; chúng cần **tổng hợp thông tin từ các cây con** để tính kết quả của nút cha.
+When looking at a directory tree, you often want to know how many items a folder contains, how many files lie in an entire branch, how long the deepest branch is, or the total byte size of all files beneath it. These questions require more than just traversing the tree; they require **aggregating information from subtrees** to compute the result for a parent node.
 
-Cách tiếp cận tự nhiên là **duyệt hậu tự (*postorder traversal*)**: xử lý các con trước, sau đó dùng kết quả của từng cây con để tính kết quả cho nút hiện tại. Đây là dạng **quy hoạch động trên cây (*tree DP*)**: mỗi nút nhận các kết quả đã tính ở dưới và kết hợp chúng thành một bản tóm tắt của chính cây con tại nút đó.
+The natural approach is **postorder traversal**: process the children first, then use each subtree's result to compute the result for the current node. This is a form of **tree dynamic programming (tree DP)**: each node receives already-computed results from below and combines them into a summary of its own subtree.
 
-Trong học phần **Cấu trúc dữ liệu**, chương **Duyệt và biến đổi cây** kết nối bất biến của cây với thao tác duyệt, độ phức tạp thời gian và bộ nhớ. Bài này dùng cây tổng quát có gốc, nhưng các công thức cũng áp dụng cho cây nhị phân nếu mỗi nút chỉ có tối đa hai con.
+In the **Data Structures** module, the **Tree Traversal and Transformation** chapter connects tree invariants with traversal operations, time complexity, and memory usage. This lesson uses general rooted trees, though the formulas also apply to binary trees when each node has at most two children.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa chính xác **kích thước cây con**, **chiều cao**, **tổng giá trị**, **số lá**, **giá trị nhỏ nhất/lớn nhất**.
-- Chọn đúng **postorder** khi kết quả của nút cha phụ thuộc vào các cây con.
-- Viết công thức đệ quy và cài đặt tính tổng hợp bằng Python.
-- Tính kết quả cho **mọi cây con** trong một lượt duyệt, thay vì lặp lại việc duyệt từ mỗi nút.
-- Cài đặt phiên bản lặp dùng stack để tránh giới hạn đệ quy trên cây sâu.
-- Phân biệt thông tin **bottom-up** như chiều cao với thông tin **top-down** như độ sâu.
-- Phân tích thời gian Θ(n), bộ nhớ phụ trợ O(h) hoặc O(n), và các lỗi do cây không hợp lệ, chia sẻ nút hoặc chu trình.
+- Define precisely **subtree size**, **height**, **total value sum**, **leaf count**, and **minimum/maximum values**.
+- Choose **postorder** when a parent node's result depends on its subtrees.
+- Write recursive formulas and implement subtree aggregation in Python.
+- Compute results for **every subtree** in a single traversal instead of re-traversing from each node.
+- Implement an iterative stack-based version to avoid recursion limits on deep trees.
+- Distinguish **bottom-up** properties like height from **top-down** properties like depth.
+- Analyze Θ(n) time, O(h) or O(n) auxiliary space, and errors caused by invalid trees, shared nodes, or cycles.
 
-## 1. Cây con và những câu hỏi cần tổng hợp
+## 1. Subtrees and Questions Requiring Aggregation
 
-Một **cây có gốc** gồm một nút gốc và các cây con gắn với nút đó theo thứ tự. Với nút `u`, **cây con tại `u`** bao gồm chính `u` và tất cả hậu duệ của `u`.
+A **rooted tree** consists of a root node and ordered subtrees attached to it. For a node `u`, the **subtree rooted at `u`** consists of `u` itself and all descendants of `u`.
 
-Xét cây có giá trị số ở mỗi nút:
+Consider a tree with numeric values at each node:
 
 ```text
                  5
@@ -32,77 +32,77 @@ Xét cây có giá trị số ở mỗi nút:
            1   4   7
 ```
 
-Ta quy ước các con được liệt kê từ trái sang phải. Cây có 7 nút, 6 cạnh. Một số câu hỏi:
+By convention, children are listed left to right. The tree has 7 nodes and 6 edges. Some questions:
 
-- Cây con tại nút 3 có bao nhiêu nút? Đáp án là 3: gồm 3, 1 và 4.
-- Chiều cao cây con tại nút 8 là bao nhiêu cạnh? Đáp án là 1: đường dài nhất 8 → 7.
-- Tổng giá trị trong cây con tại nút 3 là bao nhiêu? \(3+1+4=8\).
-- Toàn cây có bao nhiêu lá? Các lá là 1, 4, 7 và 2, tổng cộng 4.
-- Giá trị lớn nhất trong cây con gốc 5 là bao nhiêu? Đáp án 8.
+- How many nodes are in the subtree at node 3? Answer is 3: consisting of 3, 1, and 4.
+- What is the height (in edges) of the subtree at node 8? Answer is 1: longest path 8 → 7.
+- What is the sum of values in the subtree at node 3? \(3+1+4=8\).
+- How many leaves does the whole tree have? Leaves are 1, 4, 7, and 2—4 in total.
+- What is the maximum value in the subtree rooted at 5? Answer is 8.
 
-Các kết quả này có thể tính riêng bằng nhiều lượt duyệt, nhưng ta có thể **tính một lần từ dưới lên** và tái sử dụng kết quả của các cây con.
+These results could be computed separately with multiple passes, or we can **compute them once bottom-up** and reuse subtree results.
 
-### Thuật ngữ cần phân biệt
+### Terms to Distinguish
 
-| Thuật ngữ | Định nghĩa |
+| Term | Definition |
 |---|---|
-| **Cây con tại u** | Nút u và toàn bộ hậu duệ của u. |
-| **Kích thước cây con** | Số nút trong cây con, tính cả u. |
-| **Độ sâu của u** | Số cạnh từ gốc tới u; gốc có độ sâu 0. |
-| **Chiều cao của u** | Số cạnh trên đường dài nhất từ u xuống một lá. |
-| **Chiều cao cây** | Chiều cao của nút gốc. |
-| **Lá** | Nút không có con. |
-| **Tổng cây con** | Tổng các giá trị nút trong cây con, theo phép cộng đã chọn. |
+| **Subtree at u** | Node u and all descendants of u. |
+| **Subtree size** | Number of nodes in the subtree, including u. |
+| **Depth of u** | Number of edges from root to u; root has depth 0. |
+| **Height of u** | Number of edges on the longest path from u down to a leaf. |
+| **Tree height** | Height of the root node. |
+| **Leaf** | A node with no children. |
+| **Subtree sum** | Sum of node values in the subtree under the chosen addition operation. |
 
-**Kích thước không phải số con trực tiếp.** Nút 5 có 3 con trực tiếp nhưng cây con tại 5 có 7 nút. Nút 3 có 2 con trực tiếp nhưng kích thước cây con của nó là 3.
+**Size is not direct child count.** Node 5 has 3 direct children, yet the subtree at 5 has 7 nodes. Node 3 has 2 direct children, yet its subtree size is 3.
 
-## 2. Quy ước chiều cao và cây rỗng
+## 2. Height and Empty-Tree Conventions
 
-Có hai quy ước thường gặp cho chiều cao:
+There are two common conventions for height:
 
-- **Đếm cạnh:** chiều cao của lá là 0; chiều cao của cây một nút là 0.
-- **Đếm nút:** chiều cao của lá là 1; chiều cao của cây một nút là 1.
+- **Edge count:** a leaf has height 0; a single-node tree has height 0.
+- **Node count:** a leaf has height 1; a single-node tree has height 1.
 
-Cả hai đều dùng được, nhưng phải nhất quán khi viết công thức và xử lý cây rỗng. Bài này dùng **quy ước đếm cạnh**:
+Both work, provided you are consistent when writing formulas and handling empty trees. This lesson uses the **edge-counting convention**:
 
 \[
 height(u)=
 \begin{cases}
-0,&u\text{ là lá},\\
-1+\max\limits_{c\in children(u)}height(c),&\text{ngược lại}.
+0,&u\text{ is a leaf},\\
+1+\max\limits_{c\in children(u)}height(c),&\text{otherwise}.
 \end{cases}
 \]
 
-Với cây rỗng, ta định nghĩa chiều cao là **-1**. Nhờ đó có thể dùng chung công thức:
+For an empty tree, we define height as **-1**. That lets us use a single unified formula:
 
 \[
 height(u)=1+\max_{c\in children(u)}height(c),
 \]
 
-trong đó phép lấy max trên tập rỗng được quy ước là -1. Nếu u không có con, kết quả là \(1+(-1)=0\).
+where taking the max over an empty set is defined as -1. If u has no children, the result is \(1+(-1)=0\).
 
-| Cấu trúc | Chiều cao theo cạnh | Chiều cao theo nút |
+| Structure | Height by edges | Height by nodes |
 |---|---:|---:|
-| Cây rỗng | -1 (quy ước bài này) | 0 |
-| Một nút gốc | 0 | 1 |
-| Gốc → con | 1 | 2 |
-| Gốc → con → cháu | 2 | 3 |
+| Empty tree | -1 (this lesson's convention) | 0 |
+| Single root node | 0 | 1 |
+| Root → child | 1 | 2 |
+| Root → child → grandchild | 2 | 3 |
 
-Một số thư viện hoặc sách định nghĩa chiều cao cây rỗng là 0 và lá là 1. Điều đó không sai nếu dùng nhất quán. Khi so sánh kết quả giữa các API, hãy kiểm tra **quy ước gốc và lá** trước.
+Some libraries or textbooks define the height of an empty tree as 0 and a leaf as 1. That is valid if used consistently. When comparing outputs across APIs, check the **root and leaf conventions** first.
 
-## 3. Công thức tổng hợp từ các cây con
+## 3. Aggregation Formulas from Subtrees
 
-Với nút u có các con theo thứ tự \(c_1,c_2,\ldots,c_d\), ta có thể tính nhiều đại lượng:
+For a node u with ordered children \(c_1,c_2,\ldots,c_d\), we can compute several quantities:
 
-### Kích thước
+### Size
 
 \[
 size(u)=1+\sum_{i=1}^{d}size(c_i).
 \]
 
-Số 1 là chính nút u. Nếu u là lá, tổng rỗng bằng 0 nên size(u)=1.
+The 1 counts node u itself. If u is a leaf, the empty sum is 0, so `size(u)=1`.
 
-### Chiều cao
+### Height
 
 \[
 height(u)=
@@ -112,17 +112,17 @@ height(u)=
 \end{cases}
 \]
 
-Chỉ cây con sâu nhất quyết định chiều cao; không cộng chiều cao của tất cả con.
+Only the deepest subtree determines height; do not sum the heights of all children.
 
-### Tổng giá trị
+### Value Sum
 
-Nếu mỗi nút có giá trị số \(value(u)\):
+If each node holds a numeric value \(value(u)\):
 
 \[
 sum(u)=value(u)+\sum_{i=1}^{d}sum(c_i).
 \]
 
-### Số lá
+### Leaf Count
 
 \[
 leaves(u)=
@@ -132,11 +132,11 @@ leaves(u)=
 \end{cases}
 \]
 
-Nút u chỉ được tính là lá khi không có con; nếu có con, số lá của cây con bằng tổng số lá từ các cây con.
+Node u counts as a leaf only when it has no children; if it has children, the subtree's leaf count equals the sum of leaf counts of its subtrees.
 
-### Nhỏ nhất và lớn nhất
+### Minimum and Maximum
 
-Với giá trị có thứ tự:
+For ordered values:
 
 \[
 min(u)=\min\left(value(u),min(c_1),\ldots,min(c_d)\right),
@@ -146,11 +146,11 @@ min(u)=\min\left(value(u),min(c_1),\ldots,min(c_d)\right),
 max(u)=\max\left(value(u),max(c_1),\ldots,max(c_d)\right).
 \]
 
-Nếu u là lá, cả min và max đều bằng giá trị của u.
+If u is a leaf, both `min` and `max` equal u's value.
 
-### Kết quả của ví dụ
+### Results for the Example
 
-| Nút | size | height (cạnh) | sum | leaves | min | max |
+| Node | size | height (edges) | sum | leaves | min | max |
 |---:|---:|---:|---:|---:|---:|---:|
 | 1 | 1 | 0 | 1 | 1 | 1 | 1 |
 | 4 | 1 | 0 | 4 | 1 | 4 | 4 |
@@ -160,17 +160,17 @@ Nếu u là lá, cả min và max đều bằng giá trị của u.
 | 2 | 1 | 0 | 2 | 1 | 2 | 2 |
 | 5 | 7 | 2 | 30 | 4 | 1 | 8 |
 
-Các hàng được tính từ lá lên gốc. Khi đến nút 5, ta đã có toàn bộ kết quả của các cây con tại 3, 8 và 2.
+Rows are computed from the leaves up to the root. Upon reaching node 5, results for the subtrees at 3, 8, and 2 are all already available.
 
-## 4. Vì sao phải duyệt hậu tự?
+## 4. Why Must We Use Postorder?
 
-**Postorder** xử lý các cây con trước nút cha:
+**Postorder** processes subtrees before the parent node:
 
-1. Duyệt cây con thứ nhất.
-2. Duyệt cây con thứ hai, tiếp tục cho tới hết các con.
-3. Sau khi mọi cây con hoàn tất, xử lý nút hiện tại.
+1. Traverse the first subtree.
+2. Traverse the second subtree, continuing through all children.
+3. After all subtrees finish, process the current node.
 
-Với cây ví dụ:
+For the sample tree:
 
 ```text
              5
@@ -182,19 +182,19 @@ Với cây ví dụ:
 Postorder: 1, 4, 3, 7, 8, 2, 5
 ```
 
-Khi xử lý nút 3, kết quả tại 1 và 4 đã sẵn sàng. Khi xử lý 5, kết quả tại 3, 8 và 2 đều đã sẵn sàng. Đó chính là thứ tự cần thiết cho công thức tổng hợp.
+When processing node 3, results at 1 and 4 are ready. When processing 5, results at 3, 8, and 2 are all ready. That is the exact order required by the aggregation formulas.
 
-### So với preorder và level-order
+### Comparison with Preorder and Level-Order
 
-- **Preorder:** xử lý cha trước con. Phù hợp khi cần truyền thông tin từ cha xuống con, ví dụ tính độ sâu hoặc đường dẫn từ gốc.
-- **Postorder:** xử lý con trước cha. Phù hợp khi kết quả cha phụ thuộc kết quả con, ví dụ kích thước, chiều cao, tổng hoặc giá trị lớn nhất của cây con.
-- **Level-order/BFS:** xử lý theo từng mức. Hữu ích khi cần khoảng cách theo số cạnh từ gốc hoặc thống kê từng tầng.
+- **Preorder:** processes parent before children. Fits passing information top-down from parent to children, such as computing depth or root paths.
+- **Postorder:** processes children before parent. Fits cases where parent results depend on child results, such as subtree size, height, sum, or maximum.
+- **Level-order/BFS:** processes level by level. Useful for edge distance from the root or per-level statistics.
 
-Không phải cứ tính thông tin cây là luôn dùng postorder. Hãy hỏi **kết quả tại nút phụ thuộc vào dữ liệu của cha hay của con?** Phụ thuộc con thường cần bottom-up; phụ thuộc cha thường cần top-down.
+Not every tree computation uses postorder. Ask: **does the result at a node depend on data from its parent or from its children?** Child-dependent means bottom-up; parent-dependent means top-down.
 
-## 5. Cài đặt Python: tính tóm tắt cho cây gốc
+## 5. Python Implementation: Computing a Rooted Tree Summary
 
-Ta dùng cây tổng quát có danh sách con. Mỗi nút có một giá trị số nguyên và danh sách các nút con theo thứ tự.
+We use a general tree with a child list. Each node has an integer value and an ordered list of child nodes.
 
 ```python
 from __future__ import annotations
@@ -211,7 +211,7 @@ class TreeNode:
 @dataclass(frozen=True)
 class TreeSummary:
     size: int
-    height: int       # Đếm cạnh; cây rỗng có height = -1.
+    height: int       # Edge count; empty tree has height = -1.
     total: int
     leaves: int
     minimum: int | None
@@ -244,7 +244,7 @@ def summarize(root: TreeNode | None) -> TreeSummary:
         total += child_result.total
         leaves += child_result.leaves
 
-        # child_result không rỗng vì child là một nút thật.
+        # child_result is non-empty because child is a real node.
         assert child_result.minimum is not None
         assert child_result.maximum is not None
         minimum = min(minimum, child_result.minimum)
@@ -278,44 +278,44 @@ assert result == TreeSummary(
 )
 ```
 
-### Vì sao phép tính chỉ cần một lượt?
+### Why Does This Require Only One Pass?
 
-Mỗi lời gọi `summarize(child)` trả về một bản tóm tắt của toàn bộ cây con. Nút cha chỉ kết hợp các bản tóm tắt đó; nó **không duyệt lại toàn bộ hậu duệ** của từng con.
+Each call `summarize(child)` returns a summary of the entire subtree. The parent simply combines those summaries; it **never re-traverses all descendants** of each child.
 
-Mỗi nút được xử lý một lần, mỗi liên kết cha–con được đi qua một lần. Với `n` nút, thời gian là **Θ(n)**.
+Every node is processed once, and every parent–child link is traversed once. For `n` nodes, time is **Θ(n)**.
 
-Hàm chỉ giữ kết quả của một con tại mỗi bước, nên bộ nhớ phụ trợ cho ngăn xếp đệ quy là **O(h+1)**, với `h` là chiều cao cây theo cạnh. Nếu cây rất sâu, giới hạn đệ quy của Python có thể bị vượt; khi đó dùng cách lặp ở mục 7.
+The function retains only one child's result at each step, so auxiliary recursion-stack memory is **O(h+1)**, where `h` is height in edges. On very deep trees, Python's recursion limit can be hit; use the iterative approach in Section 7.
 
-### Cây rỗng và các giá trị trung hòa
+### Empty Trees and Neutral Values
 
-Khi `root is None`, ví dụ trả:
+When `root is None`, the example returns:
 
-- size = 0
-- height = -1 theo quy ước đếm cạnh
-- total = 0
-- leaves = 0
-- minimum = None
-- maximum = None
+- `size = 0`
+- `height = -1` under edge-counting convention
+- `total = 0`
+- `leaves = 0`
+- `minimum = None`
+- `maximum = None`
 
-Không nên gán min/max của cây rỗng bằng 0 nếu 0 có thể là một giá trị dữ liệu hợp lệ. Dùng `None` biểu thị “không có giá trị để so sánh” rõ ràng hơn.
+Do not set min/max of an empty tree to 0 if 0 can be a valid data value. Using `None` to represent "no value to compare" is clearer.
 
-## 6. Tính tóm tắt cho mọi cây con trong một lượt postorder
+## 6. Computing Summaries for Every Subtree in One Postorder Pass
 
-Đôi khi ta không chỉ cần kết quả của gốc. Ví dụ giao diện thư mục cần hiển thị **số mục và dung lượng của từng thư mục**; trình phân tích cú pháp cần biết **chiều cao của từng nút cú pháp**; một công cụ tối ưu cần đánh giá kích thước từng nhánh.
+Sometimes you do not need only the root's result. For instance, a directory UI shows **item count and byte size for each folder**; a parser needs the **height of each syntax node**; an optimizer evaluates the size of each branch.
 
-Ta có thể lưu một `TreeSummary` cho **mỗi nút** trong một bảng ánh xạ:
+We can store a `TreeSummary` for **every node** in a lookup map:
 
 \[
-summary[u]=\text{thông tin tổng hợp của cây con tại }u.
+summary[u]=\text{aggregated info for the subtree at }u.
 \]
 
-Vì `TreeNode` dùng `eq=False`, các đối tượng có thể làm khóa theo identity trong dictionary. Điều này quan trọng khi hai nút có cùng `value` nhưng vẫn là hai nút khác nhau.
+Because `TreeNode` uses `eq=False`, node objects serve as dictionary keys by identity. This matters when two distinct nodes hold the same `value`.
 
 ```python
 def summarize_all(root: TreeNode | None) -> dict[TreeNode, TreeSummary]:
-    """Tính summary cho mọi nút bằng postorder lặp.
+    """Compute summary for every node via iterative postorder.
 
-    Tiền điều kiện: đầu vào là cây hợp lệ, mỗi nút chỉ có một cha.
+    Precondition: input is a valid tree, each node has at most one parent.
     """
     if root is None:
         return {}
@@ -329,12 +329,12 @@ def summarize_all(root: TreeNode | None) -> dict[TreeNode, TreeSummary]:
 
         if not expanded:
             if node in color:
-                raise ValueError("Cấu trúc có chu trình hoặc nút dùng chung")
+                raise ValueError("Structure has a cycle or shared node")
 
-            color[node] = 1  # Đang đi xuống, chưa tổng hợp xong.
+            color[node] = 1  # Descending, not yet finished aggregating.
             stack.append((node, True))
 
-            # Đẩy ngược để xử lý con trái trước con phải.
+            # Push reversed to process left child before right child.
             for child in reversed(node.children):
                 stack.append((child, False))
 
@@ -367,7 +367,7 @@ def summarize_all(root: TreeNode | None) -> dict[TreeNode, TreeSummary]:
                 minimum=minimum,
                 maximum=maximum,
             )
-            color[node] = 2  # Đã tổng hợp xong.
+            color[node] = 2  # Aggregation complete.
 
     return summaries
 
@@ -380,18 +380,18 @@ assert all_summaries[root.children[1]].height == 1
 assert all_summaries[root.children[2]].leaves == 1
 ```
 
-Ở đây stack lưu cặp `(node, expanded)`:
+Here the stack stores `(node, expanded)` pairs:
 
-- Khi `expanded=False`, ta đánh dấu nút đang được xử lý, đưa một sự kiện hoàn tất vào stack rồi đưa các con vào.
-- Khi `expanded=True`, mọi con đã có kết quả; ta kết hợp chúng và lưu summary cho nút hiện tại.
+- When `expanded=False`, we mark the node as active, push a completion event onto the stack, and push its children.
+- When `expanded=True`, all children already have results; we combine them and save the summary for the current node.
 
-Bảng `color` phát hiện một nút đã được gặp lần nữa. Trong cây hợp lệ, không có chu trình và không có nút con được chia sẻ bởi hai cha. Nếu phát hiện lại, hàm báo lỗi thay vì âm thầm tính một cấu trúc không còn là cây chuẩn.
+The `color` map detects if a node is seen a second time. In a valid tree, there are no cycles and no child is shared by two parents. If seen again, the function raises an error instead of silently aggregating a non-tree structure.
 
-**Chi phí:** Θ(n) thời gian và O(n) bộ nhớ cho bảng kết quả, màu và stack tường minh trong trường hợp xấu nhất. Đổi lại, không phụ thuộc giới hạn đệ quy của Python và có kết quả cho mọi cây con.
+**Cost:** Θ(n) time and O(n) worst-case memory for the result map, colors, and explicit stack. In return, it avoids Python's recursion limit and provides results for every subtree.
 
-## 7. Dùng stack tường minh khi cây sâu
+## 7. Using an Explicit Stack for Deep Trees
 
-Phiên bản đệ quy ngắn và dễ đọc, nhưng chiều sâu lời gọi phụ thuộc chiều cao cây. Nếu cây suy biến:
+The recursive version is short and readable, but call depth depends on tree height. On a degenerate tree:
 
 ```text
 A
@@ -405,15 +405,15 @@ D
 ...
 ```
 
-thì `h=Θ(n)`. Trong Python, một cây rất sâu có thể gây `RecursionError` trước khi thuật toán hoàn tất, dù độ phức tạp lý thuyết vẫn là O(n).
+we have `h=Θ(n)`. In Python, a very deep tree can trigger `RecursionError` before finishing, even though the theoretical complexity is O(n).
 
-Phiên bản `summarize_all` ở mục trước dùng **postorder lặp**, nên không phụ thuộc call stack của ngôn ngữ. Nó lưu stack tường minh; trong trường hợp xấu nhất có thể O(n) mục.
+The `summarize_all` version in the previous section uses **iterative postorder**, avoiding the language's call stack. It maintains an explicit stack, which in the worst case holds O(n) entries.
 
-Một cách khác là duyệt hai lượt:
+Another option is a two-pass traversal:
 
-1. Lấy thứ tự preorder hoặc DFS bằng stack.
-2. Đảo thứ tự đó để có thứ tự con trước cha.
-3. Duyệt danh sách đảo và tính summary từ các kết quả con đã có.
+1. Obtain a preorder or DFS order using a stack.
+2. Reverse that order so children precede parents.
+3. Iterate through the reversed list and compute summaries from already-computed child results.
 
 ```python
 def summarize_all_two_pass(
@@ -461,26 +461,26 @@ two_pass = summarize_all_two_pass(root)
 assert two_pass[root] == result
 ```
 
-Thứ tự DFS ban đầu không nhất thiết là postorder. Nhưng **đảo một thứ tự preorder** sẽ đặt mọi hậu duệ trước tổ tiên, đủ để tổng hợp bottom-up trên cây. Với cây có thứ tự, thứ tự các anh em trong danh sách đảo bị đảo lại, nhưng các phép tổng hợp trong ví dụ là phép cộng, min, max nên không phụ thuộc thứ tự. Nếu phép kết hợp có ý nghĩa thứ tự, cần giữ hoặc khôi phục đúng thứ tự con khi tổng hợp.
+The initial DFS order need not be postorder. **Reversing a preorder-like DFS order** places every descendant before its ancestors, which suffices for bottom-up tree aggregation. For ordered trees, sibling order in the reversed list is flipped, though the aggregations here (addition, min, max) are order-independent. If the combination operation is order-sensitive, preserve or restore child order when aggregating.
 
-Cả hai phiên bản lặp đều Θ(n) thời gian và O(n) bộ nhớ cho danh sách thứ tự/kết quả. Phiên bản sự kiện postorder trực tiếp mô tả rõ thời điểm hoàn tất; phiên bản hai lượt có thể đơn giản hơn nếu đã có một thứ tự duyệt phù hợp.
+Both iterative versions take Θ(n) time and O(n) memory for the order/result structures. The postorder event version directly models completion timing; the two-pass version can be simpler when a suitable DFS sequence is already handy.
 
-## 8. Tổng hợp trên cây biểu diễn bằng con đầu–anh em kế
+## 8. Aggregating First-Child / Next-Sibling Trees
 
-Trong biểu diễn **first-child/next-sibling (FCNS)**, mỗi nút có:
+In the **first-child/next-sibling (FCNS)** representation, each node has:
 
-- `first_child`: con đầu tiên.
-- `next_sibling`: anh em kế tiếp có cùng cha.
+- `first_child`: the first child.
+- `next_sibling`: the next sibling sharing the same parent.
 
-Khi tính thống kê cây tổng quát tại nút `u`, ta phải tổng hợp **từng cây con của u** bằng cách đi từ `u.first_child` rồi theo chuỗi anh em. Không được xem `u.next_sibling` là một cây con của u.
+When computing general-tree statistics at node `u`, you must aggregate **each subtree of u** by starting at `u.first_child` and following the sibling chain. Never treat `u.next_sibling` as a subtree of `u`.
 
 ```text
 u.first_child -> c1 -> c2 -> c3 -> None
                   |     |     |
-               cây con cây con cây con
+               subtree subtree subtree
 ```
 
-Một hàm đệ quy có thể:
+A recursive function can look like:
 
 ```python
 @dataclass(eq=False)
@@ -491,7 +491,7 @@ class FCNode:
 
 
 def summarize_fc(root: FCNode | None) -> TreeSummary:
-    """Tóm tắt một cây có gốc root; không xử lý root.next_sibling."""
+    """Summarize a tree rooted at root; does not process root.next_sibling."""
     if root is None:
         return TreeSummary(0, -1, 0, 0, None, None)
 
@@ -521,81 +521,81 @@ def summarize_fc(root: FCNode | None) -> TreeSummary:
     return TreeSummary(size, height, total, leaves, minimum, maximum)
 ```
 
-Trong hàm này, `summarize_fc(child)` chỉ xử lý **cây con gốc tại child**, không xử lý các anh em của child. Vòng `while` bên ngoài chịu trách nhiệm đi qua chuỗi anh em của nút hiện tại.
+In this function, `summarize_fc(child)` processes only the **subtree rooted at `child`**, not `child`'s siblings. The `while` loop handles walking the current node's sibling chain.
 
-**Bất biến chiều cao:** khi đi từ cha xuống một child, chiều cao của cây con được cộng thêm đúng 1 cạnh; đi từ một child sang `next_sibling` **không tăng chiều cao** vì đó không phải cạnh cha–con.
+**Height invariant:** descending from parent to `child` adds 1 edge to subtree height; moving from `child` to `next_sibling` **does not increase height** because it is not a parent–child edge.
 
-Độ phức tạp vẫn Θ(n) thời gian và O(h+1) ngăn xếp đệ quy trên cây hợp lệ. Nếu gọi hàm trên một nút giữa chuỗi anh em thay vì gốc cây con, kết quả vẫn chỉ mô tả cây con tại nút đó; anh em của nó không được tính.
+Complexity remains Θ(n) time and O(h+1) recursion stack on valid trees. If called on a node in the middle of a sibling chain rather than a subtree root, the result still describes only that node's subtree; its siblings are not included.
 
-## 9. Tổng hợp tổng quát: một nút kết hợp các summary con
+## 9. General Aggregation: A Node Combines Child Summaries
 
-Các đại lượng ở trên là những trường hợp cụ thể của một mẫu thiết kế:
+The quantities above are specific instances of a general pattern:
 
 \[
 S(u)=combine(value(u),S(c_1),S(c_2),\ldots,S(c_d)).
 \]
 
-`S(u)` là **summary** của cây con tại u. Hàm `combine` quyết định cách ghép dữ liệu của nút hiện tại với kết quả từ các con.
+`S(u)` is the **summary** of the subtree at u. The `combine` function determines how the current node's data is merged with results from its children.
 
-Ví dụ:
+Examples:
 
-| Summary | Dữ liệu tại nút | Cách kết hợp kết quả con |
+| Summary | Node data | How child results combine |
 |---|---|---|
-| Số nút | 1 | Cộng size của các con. |
-| Tổng giá trị | `value(u)` | Cộng total của các con. |
-| Chiều cao | 0 | Lấy max của `height(child)+1`. |
-| Số lá | 1 nếu u là lá, ngược lại 0 | Nếu u có con, cộng leaf count của các con. |
-| Giá trị nhỏ nhất | `value(u)` | Lấy min với minimum của từng con. |
-| Giá trị lớn nhất | `value(u)` | Lấy max với maximum của từng con. |
-| Số nút thỏa điều kiện P | 1 nếu P(u), ngược lại 0 | Cộng count của các con. |
+| Node count | 1 | Sum child sizes. |
+| Value sum | `value(u)` | Sum child totals. |
+| Height | 0 | Take max of `height(child)+1`. |
+| Leaf count | 1 if u is leaf, else 0 | If u has children, sum child leaf counts. |
+| Minimum value | `value(u)` | Take min with each child's minimum. |
+| Maximum value | `value(u)` | Take max with each child's maximum. |
+| Nodes matching predicate P | 1 if P(u), else 0 | Sum child counts. |
 
-Có thể thêm nhiều trường vào summary mà vẫn giữ thời gian Θ(n), miễn mỗi lần kết hợp có chi phí tổng cộng O(1) cho mỗi nút/con đã xử lý. Nếu summary chứa một danh sách toàn bộ nhãn hậu duệ rồi nối lại ở mỗi cha, chi phí có thể lớn hơn O(n) do **sao chép dữ liệu lặp lại**.
+You can pack multiple fields into a summary while preserving Θ(n) time, provided total combination cost stays O(1) per processed node/child. If a summary stores a list of all descendant labels and concatenates lists at every parent, total cost can exceed O(n) due to **repeated data copying**.
 
-### Phép kết hợp có thể phụ thuộc thứ tự con
+### Combination Operations Can Depend on Child Order
 
-Với tổng, min và max, đổi thứ tự con không đổi kết quả. Nhưng có những phép tổng hợp **nhạy thứ tự**:
+For sum, min, and max, reordering children does not change the result. However, some aggregations are **order-sensitive**:
 
-- Tạo chuỗi tuần tự hóa cây.
-- Ghép các token theo thứ tự trái sang phải.
-- Tạo biểu thức hoặc mã nguồn từ cây cú pháp.
-- Xây dựng danh sách các đường đi theo thứ tự từ trái qua phải.
+- Serializing a tree into a string.
+- Joining tokens from left to right.
+- Generating expressions or source code from a syntax tree.
+- Building lists of paths in left-to-right order.
 
-Trong những trường hợp đó, phải kết hợp summary theo đúng thứ tự con; không thể tùy tiện đảo danh sách hoặc xử lý song song rồi ghép sai thứ tự.
+In those cases, summaries must be combined in the exact child order; do not arbitrarily reverse lists or process in parallel and merge out of order.
 
-## 10. Bottom-up khác top-down như thế nào?
+## 10. How Does Bottom-Up Differ from Top-Down?
 
-Không phải mọi thông tin của nút đều được tổng hợp từ con.
+Not all node properties are aggregated from children.
 
-### Bottom-up: dùng kết quả cây con
+### Bottom-Up: Uses Subtree Results
 
-Các ví dụ:
+Examples:
 
-- Kích thước cây con.
-- Chiều cao.
-- Tổng, min/max của hậu duệ.
-- Số lá.
-- Số nút thỏa điều kiện trong cây con.
-- Đường đi dài nhất đi xuống từ nút.
+- Subtree size.
+- Height.
+- Sum, min/max of descendants.
+- Leaf count.
+- Count of nodes matching a condition in the subtree.
+- Longest downward path from the node.
 
-Những giá trị này cần biết các kết quả bên dưới trước, nên thường dùng **postorder**.
+These values require knowing the results below first, so they usually use **postorder**.
 
-### Top-down: truyền thông tin từ cha xuống con
+### Top-Down: Propagates Information from Parent to Children
 
-Các ví dụ:
+Examples:
 
-- Độ sâu của nút.
-- Đường dẫn từ gốc tới nút.
-- Tổng các giá trị từ gốc đến nút.
-- Quyền thừa kế hoặc cấu hình môi trường từ nút cha.
-- Số tổ tiên thỏa điều kiện.
+- Node depth.
+- Path from root to node.
+- Sum of values along the path from root to node.
+- Inherited permissions or environment settings from a parent.
+- Count of ancestors matching a condition.
 
-Độ sâu có công thức:
+Depth satisfies:
 
 \[
 depth(root)=0,\qquad depth(child)=depth(parent)+1.
 \]
 
-Một phép duyệt preorder hoặc BFS đều có thể truyền độ sâu từ cha xuống con:
+Either preorder or BFS can propagate depth from parent to child:
 
 ```python
 def depths(root: TreeNode | None) -> dict[TreeNode, int]:
@@ -620,157 +620,157 @@ assert depth_map[root.children[0]] == 1
 assert depth_map[root.children[0].children[1]] == 2
 ```
 
-Có thể kết hợp **hai lượt**: lượt top-down tính độ sâu, lượt bottom-up tính kích thước/chiều cao. Nếu mỗi lượt thăm mỗi nút một lần, tổng vẫn Θ(n).
+You can combine **two passes**: a top-down pass for depth and a bottom-up pass for size/height. If each pass visits each node once, total time remains Θ(n).
 
-### Khi nào cần hai lượt?
+### When Are Two Passes Needed?
 
-Giả sử muốn tính **tỷ lệ kích thước cây con trên toàn cây** tại mỗi nút. Ta cần:
+Suppose you want to compute **each subtree's fraction of the total tree size** at every node. You need:
 
-1. Tính size toàn cây hoặc size gốc.
-2. Tính size từng cây con.
-3. Dùng size gốc làm mẫu số để tính tỷ lệ.
+1. Compute the total tree size (or root size).
+2. Compute each subtree's size.
+3. Use the root size as the denominator for the ratio.
 
-Nếu thông tin cần dùng cả tổ tiên và hậu duệ, một lượt postorder đơn lẻ có thể chưa đủ; hãy xác định thứ tự phụ thuộc trước khi chọn traversal.
+When information depends on both ancestors and descendants, a single postorder pass may not suffice; determine dependency direction before choosing the traversal.
 
-## 11. Tính các đại lượng mở rộng
+## 11. Computing Extended Quantities
 
-Sau khi hiểu công thức cơ bản, ta có thể thêm các summary khác.
+Once the basic formula is clear, additional summaries can be added.
 
-### Số nút có giá trị thỏa điều kiện
+### Count of Nodes Satisfying a Predicate
 
-Ví dụ đếm số nút có giá trị chẵn:
+For example, counting even-valued nodes:
 
 \[
 even(u)=\mathbf{1}[value(u)\bmod 2=0]+\sum_{c}even(c).
 \]
 
-Trong đó \(\mathbf{1}[P]\) bằng 1 nếu P đúng, bằng 0 nếu sai. Mỗi nút kiểm tra điều kiện một lần.
+where \(\mathbf{1}[P]\) equals 1 if P is true and 0 if false. Each node checks the condition once.
 
-### Đường đi dài nhất từ nút xuống lá
+### Longest Path from a Node Down to a Leaf
 
-Nếu trọng số mỗi cạnh bằng 1, đây chính là chiều cao theo cạnh:
+If every edge has weight 1, this is simply edge-count height:
 
 \[
 down(u)=
 \begin{cases}
-0,&u\text{ là lá},\\
-1+\max_c down(c),&\text{ngược lại}.
+0,&u\text{ is a leaf},\\
+1+\max_c down(c),&\text{otherwise}.
 \end{cases}
 \]
 
-Nếu mỗi cạnh có trọng số \(w(u,c)\), thay bằng:
+If each edge has weight \(w(u,c)\), replace with:
 
 \[
 down(u)=\max_c\left(w(u,c)+down(c)\right),
 \]
 
-với giá trị cơ sở thích hợp cho lá. Khi có trọng số âm hoặc bài toán cho phép dừng ở nút hiện tại, phải xác định rõ đường đi hợp lệ và giá trị cơ sở.
+with an appropriate base value for leaves. When negative weights exist or paths may stop at the current node, define valid paths and base values explicitly.
 
-### Đường kính cây
+### Tree Diameter
 
-**Đường kính** là số cạnh trên đường đi dài nhất giữa hai nút bất kỳ. Có thể tính bottom-up bằng cách lấy hai nhánh đi xuống dài nhất từ mỗi nút:
+**Diameter** is the number of edges on the longest path between any two nodes. It can be computed bottom-up by tracking the two longest downward branches from each node:
 
-- Gọi `h_1` là nhánh dài nhất từ u xuống một con.
-- Gọi `h_2` là nhánh dài thứ hai từ u xuống một con.
-- Đường đi đi qua u có độ dài `h_1+h_2`.
-- Đường kính cây con tại u là max giữa đường kính của từng cây con và `h_1+h_2`.
+- Let `h_1` be the longest branch from u down through a child.
+- Let `h_2` be the second-longest branch from u down through a child.
+- The longest path passing through u has length `h_1+h_2`.
+- The diameter of the subtree at u is the maximum of the diameters of its subtrees and `h_1+h_2`.
 
-Cần cẩn thận với nút lá, chỉ có một hoặc không có nhánh. Đây là ví dụ điển hình cho việc một summary cần **nhiều trường** (chiều cao và đường kính), vì chỉ lưu chiều cao là chưa đủ để tổng hợp đường kính của cha.
+Handle leaves carefully, as they have zero or only one branch. This is a classic case where a summary requires **multiple fields** (height and diameter), since height alone is insufficient to compute the parent's diameter.
 
-## 12. Độ phức tạp thời gian và bộ nhớ
+## 12. Time and Memory Complexity
 
-Đặt `n` là số nút, `h` là chiều cao theo cạnh, `d(u)` là số con trực tiếp của nút u. Với cây hợp lệ:
+Let `n` be the node count, `h` be height in edges, and `d(u)` be the number of direct children of node u. For a valid tree:
 
 \[
 \sum_{u\in V}d(u)=n-1.
 \]
 
-Nếu mỗi nút được xử lý một lần và mỗi liên kết con được xét một lần:
+If each node is processed once and each child link is examined once:
 
 \[
 T(n)=\Theta(n).
 \]
 
-### Bảng chi phí
+### Cost Table
 
-| Cách làm | Thời gian | Bộ nhớ phụ trợ | Khi phù hợp |
+| Approach | Time | Auxiliary memory | When suitable |
 |---|---:|---:|---|
-| Đệ quy, chỉ trả summary gốc | Θ(n) | O(h+1) stack lời gọi | Cây không quá sâu, chỉ cần kết quả gốc. |
-| Đệ quy, lưu summary mọi nút | Θ(n) | O(n) cho bảng kết quả + O(h+1) stack | Cần hỏi nhiều cây con sau một lượt. |
-| Postorder lặp với sự kiện mở/đóng | Θ(n) | O(n) trong trường hợp xấu nhất | Cây sâu, cần summary cho mọi nút. |
-| Hai lượt: DFS rồi đảo thứ tự | Θ(n) | O(n) cho thứ tự + bảng summary | Đã có một thứ tự DFS tiện dùng. |
-| Tính riêng từng cây con bằng duyệt lại | Có thể O(n²) | Tùy cách cài đặt | Thường tránh nếu nhiều cây con lồng nhau. |
+| Recursive, returns root summary only | Θ(n) | O(h+1) call stack | Tree not too deep, only root result needed. |
+| Recursive, stores summary for all nodes | Θ(n) | O(n) result map + O(h+1) stack | Need to query many subtrees after one pass. |
+| Iterative postorder with expand/close events | Θ(n) | O(n) worst case | Deep trees needing summaries for every node. |
+| Two-pass: DFS then reversed order | Θ(n) | O(n) order + summary map | Suitable DFS order already available. |
+| Re-traversing each subtree separately | Can be O(n²) | Varies by implementation | Generally avoided for nested subtrees. |
 
-**Vì sao tính riêng từng cây con có thể O(n²)?** Xét cây dạng một đường dài n nút. Nếu với mỗi nút lại duyệt toàn bộ cây con của nó để tính size, số nút được thăm là:
+**Why can computing each subtree separately take O(n²)?** Consider a single-path tree of n nodes. If for each node you re-traverse its entire subtree to compute size, the number of node visits is:
 
 \[
 n+(n-1)+(n-2)+\cdots+1=\Theta(n^2).
 \]
 
-Postorder lưu kết quả con và dùng lại chỉ xử lý mỗi nút một lần, giảm về Θ(n).
+Postorder saves child results and reuses them, processing each node once and reducing time to Θ(n).
 
-### Bộ nhớ có phụ thuộc số con không?
+### Does Memory Depend on Branching Factor?
 
-Hàm đệ quy trong mục 5 duyệt con bằng vòng lặp và chỉ giữ summary của một con tại một thời điểm, nên bộ nhớ ngăn xếp theo độ sâu **O(h+1)**. Nếu thay bằng cách tạo một danh sách summary của toàn bộ con tại mỗi frame, một nút có hàng triệu con có thể làm tăng bộ nhớ tạm O(d) ở frame đó.
+The recursive function in Section 5 loops over children and retains only one child's summary at a time, so stack memory scales with depth **O(h+1)**. If instead you build a list of summaries for all children in each frame, a node with millions of children spikes temporary frame memory to O(d).
 
-Bảng summary cho tất cả nút là O(n) vì có một mục cho mỗi nút. Đây là **bộ nhớ kết quả được yêu cầu**, không phải chỉ stack phụ trợ.
+A summary table for all nodes is O(n) because it stores one entry per node. That is **required output storage**, not merely auxiliary traversal stack.
 
-### Chi phí của phép kết hợp
+### Cost of the Combination Operation
 
-Kết luận Θ(n) giả định tổng công việc kết hợp trên tất cả con là O(n). Nếu mỗi nút nối một chuỗi chứa toàn bộ hậu duệ, tổng độ dài các chuỗi trung gian có thể là Θ(n²) trên cây lệch. Cần chọn summary **gọn** (số, min/max, số đếm, vài chỉ số) hoặc dùng cấu trúc chia sẻ khi muốn giữ dữ liệu lớn.
+The Θ(n) bound assumes total combination work across all children is O(n). If every node concatenates a string containing all descendants, total length of intermediate strings can hit Θ(n²) on skewed trees. Choose **compact** summaries (numbers, min/max, counts, a few indices) or shared structures when holding large data.
 
-## 13. Bất biến cây và dữ liệu không hợp lệ
+## 13. Tree Invariants and Invalid Data
 
-Các công thức trên giả định đầu vào là **cây thực sự**, không phải đồ thị tùy ý.
+The formulas above assume the input is a **true tree**, not an arbitrary graph.
 
-Một cây có gốc hợp lệ cần:
+A valid rooted tree requires:
 
-1. Một gốc.
-2. Mỗi nút khác gốc có đúng một cha.
-3. Không có chu trình.
-4. Mọi nút thuộc cây đều đến được từ gốc.
-5. Không có một đối tượng nút bị gắn vào hai danh sách con của hai cha khác nhau.
+1. One root.
+2. Every non-root node has exactly one parent.
+3. No cycles.
+4. Every node in the tree is reachable from the root.
+5. No node object appears in the child lists of two different parents.
 
-Nếu có chu trình, hàm đệ quy có thể gọi lặp vô hạn. Nếu có nút dùng chung bởi hai cha, phép tính size có thể **đếm nút đó hai lần** theo đường đi, trong khi một cấu trúc DAG cần quy ước tổng hợp khác.
+If there is a cycle, a recursive function can recurse infinitely. If a node is shared by two parents, size calculation can **count that node twice** along paths, whereas a DAG requires different aggregation rules.
 
-### Kiểm tra cấu trúc trong lúc duyệt
+### Structural Validation During Traversal
 
-Phiên bản `summarize_all` dùng bảng `color`:
+The `summarize_all` version uses a `color` map:
 
-- Màu 1: nút đã được mở nhưng chưa hoàn tất; gặp lại thường chỉ ra chu trình.
-- Màu 2: nút đã hoàn tất; gặp lại cho thấy nút được tham chiếu từ nhiều nơi hoặc có cạnh lặp.
+- Color 1: node opened but not yet finished; encountering it again usually indicates a cycle.
+- Color 2: node already finished; encountering it again shows the node is referenced from multiple places or has duplicate edges.
 
-Với cây chuẩn, mỗi nút chỉ được mở một lần. Kiểm tra này dùng O(n) bộ nhớ; nếu hệ thống đã bảo đảm bất biến ở API attach/detach, có thể không cần lặp lại validation đầy đủ ở mỗi lần tổng hợp.
+On a valid tree, each node is opened once. This check uses O(n) memory; if the system already enforces invariants in attach/detach APIs, full validation may not need repeating on every aggregation.
 
-**Không dùng giá trị nút làm dấu đã thăm.** Hai nút khác nhau có thể có cùng giá trị. Phải theo dõi **identity** của đối tượng hoặc ID duy nhất có bảo đảm.
+**Do not use node values as visited markers.** Two distinct nodes can share the same value. Track object **identity** or a guaranteed unique ID.
 
-### Trường hợp FCNS
+### FCNS Case
 
-Với FCNS, cần kiểm tra thêm:
+For FCNS, additionally verify:
 
-- Chuỗi `next_sibling` không có chu trình.
-- Mỗi nút chỉ thuộc một chuỗi con.
-- Gốc của một cây đơn lẻ không có `next_sibling`.
-- `first_child` và chuỗi anh em không tạo liên kết quay về tổ tiên.
-- Không xem liên kết anh em là cạnh cha–con khi tính size/height.
+- The `next_sibling` chain has no cycles.
+- Each node belongs to only one child list.
+- The root of a standalone tree has no `next_sibling`.
+- `first_child` and sibling chains do not link back to ancestors.
+- Sibling links are not treated as parent–child edges when computing size/height.
 
-Một chuỗi anh em bị vòng có thể làm vòng `while child is not None` không kết thúc dù cây con theo chiều cha–con có vẻ nhỏ.
+A cyclic sibling chain can cause `while child is not None` to run forever even if parent–child depth looks small.
 
-## 14. Ví dụ ứng dụng: tổng dung lượng của cây thư mục
+## 14. Application Example: Total Size of a Directory Tree
 
-Một thư mục chứa tệp và thư mục con. Giả sử:
+A directory holds files and subdirectories. Suppose:
 
-- Tệp có kích thước byte.
-- Thư mục có kích thước bằng tổng kích thước của mọi tệp nằm trong nó, trực tiếp hoặc qua thư mục con.
-- Thư mục rỗng có tổng dung lượng 0.
+- A file has a size in bytes.
+- A directory's size equals the sum of sizes of all files inside it, directly or via subdirectories.
+- An empty directory has total size 0.
 
-Đây là một phép tổng hợp bottom-up tự nhiên:
+This is a natural bottom-up aggregation:
 
 \[
 bytes(u)=own\_bytes(u)+\sum_{c\in children(u)}bytes(c).
 \]
 
-Trong mô hình dữ liệu, một thư mục có thể có giá trị riêng 0; một tệp lá mang kích thước của tệp. Để đơn giản, ta dùng một nút số nguyên lưu dung lượng của chính nó, và mọi nút có thể có con.
+In the data model, a directory can have `own_bytes` 0, while a leaf file carries its file size. For simplicity, we use an integer-sized node holding its own byte count, and any node may have children.
 
 ```python
 @dataclass(eq=False)
@@ -803,32 +803,32 @@ assert total_bytes(documents) == 8000
 assert total_bytes(reports) == 3000
 ```
 
-Nếu ứng dụng cần hiển thị tổng dung lượng **của từng thư mục**, dùng biến thể lưu summary theo nút như mục 6. Nếu chỉ cần tổng của thư mục gốc, hàm đệ quy trả một số là đủ.
+If an application needs to display the total size **of every directory**, use the node-keyed summary variant from Section 6. If only the root directory's total is needed, a single-number recursive function suffices.
 
-Trong hệ thống tệp thật, phải quyết định cách xử lý **hard link, symbolic link, mount point và vòng tham chiếu**. Một cây thư mục logic không nhất thiết là cây đối tượng đơn giản nếu cùng một tệp được tham chiếu từ nhiều đường dẫn. Khi đó cần quy tắc định danh và phát hiện lặp phù hợp để tránh đếm đôi hoặc đi vào chu trình.
+In real filesystems, decide how to handle **hard links, symbolic links, mount points, and reference cycles**. A logical directory tree is not necessarily a simple object tree if the same file is reachable from multiple paths. In that case, you need identity rules and loop detection to avoid double counting or cycling.
 
-## 15. Lỗi thường gặp khi tổng hợp cây
+## 15. Common Pitfalls in Tree Aggregation
 
-1. **Dùng preorder cho công thức phụ thuộc con:** cha được tính trước khi summary của con sẵn sàng.
-2. **Nhầm size với số con trực tiếp:** size gồm toàn bộ hậu duệ và chính nút hiện tại.
-3. **Cộng chiều cao của mọi con:** chiều cao lấy nhánh dài nhất, không phải tổng.
-4. **Quên cộng 1 cho cạnh cha–con:** làm chiều cao thấp hơn một mức.
-5. **Trộn quy ước đếm cạnh và đếm nút:** lá có height 0 hoặc 1 tùy quy ước; phải ghi rõ.
-6. **Không xác định giá trị của cây rỗng:** size 0, sum 0, leaves 0; min/max nên là None hoặc kiểu biểu diễn vắng mặt.
-7. **Duyệt lại cây con cho từng nút:** có thể làm thuật toán từ Θ(n) thành Θ(n²).
-8. **Không lưu summary con khi cần tính cho cha:** tính lại khiến mất lợi ích của tree DP.
-9. **Giữ danh sách lớn các hậu duệ trong mỗi summary:** có thể sao chép dữ liệu lặp và tăng bộ nhớ/thời gian.
-10. **Dùng nhãn làm identity:** hai nút cùng giá trị không phải một nút.
-11. **Bỏ qua cây sâu:** đệ quy có thể vượt giới hạn ngôn ngữ; dùng stack tường minh khi cần.
-12. **Không kiểm tra chu trình hoặc nút dùng chung:** hàm có thể lặp vô hạn hoặc đếm sai.
-13. **Xử lý sai FCNS:** cộng liên kết anh em như một cấp chiều cao mới.
-14. **Nhầm depth với height:** depth đo từ gốc xuống; height đo từ nút xuống lá.
-15. **Cho rằng mọi phép tổng hợp đều không phụ thuộc thứ tự:** nối chuỗi, tuần tự hóa và biểu thức phải giữ thứ tự con.
-16. **Không tính chi phí kết hợp:** một lượt duyệt vẫn có thể vượt O(n) nếu mỗi nút sao chép toàn bộ kết quả hậu duệ.
+1. **Using preorder for child-dependent formulas:** the parent is computed before child summaries are ready.
+2. **Confusing size with direct child count:** size includes all descendants plus the current node itself.
+3. **Summing heights of all children:** height takes the longest branch, not the sum.
+4. **Forgetting to add 1 for the parent–child edge:** makes height off by one level.
+5. **Mixing edge-counting and node-counting conventions:** a leaf has height 0 or 1 depending on convention; state it explicitly.
+6. **Leaving empty-tree values undefined:** size 0, sum 0, leaves 0; min/max should be `None` or an absent-value representation.
+7. **Re-traversing subtrees for every node:** can turn an Θ(n) algorithm into Θ(n²).
+8. **Not saving child summaries when computing the parent:** recomputing loses the benefit of tree DP.
+9. **Storing large descendant lists in every summary:** copies data repeatedly and inflates memory/time.
+10. **Using labels as identity:** two nodes with the same value are not the same node.
+11. **Ignoring deep trees:** recursion can hit language limits; use an explicit stack when necessary.
+12. **Skipping cycle or shared-node checks:** functions may loop infinitely or miscount.
+13. **Mishandling FCNS:** counting sibling links as a new height level.
+14. **Confusing depth with height:** depth measures downward from the root; height measures downward from the node to a leaf.
+15. **Assuming all aggregations are order-independent:** string joining, serialization, and expressions must preserve child order.
+16. **Ignoring combination cost:** a single pass can still exceed O(n) if each node copies all descendant results.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-Dùng cây sau cho các câu 1–5:
+Use the following tree for Questions 1–5:
 
 ```text
              6
@@ -838,63 +838,63 @@ Dùng cây sau cho các câu 1–5:
        1   3     8
 ```
 
-**Câu 1.** Tính số nút, số cạnh, số lá và chiều cao theo quy ước đếm cạnh của toàn cây.
+**Q1.** Compute the node count, edge count, leaf count, and height (edge-counting convention) of the entire tree.
 
-**Câu 2.** Tính `size`, `height` và `sum` của cây con tại nút 2, nút 9 và nút 4.
+**Q2.** Compute `size`, `height`, and `sum` of the subtrees rooted at node 2, node 9, and node 4.
 
-**Câu 3.** Viết thứ tự postorder của cây trên. Vì sao nút 6 phải được xử lý sau các nút 2, 9 và 4?
+**Q3.** Write the postorder sequence of the tree above. Why must node 6 be processed after nodes 2, 9, and 4?
 
-**Câu 4.** Nếu chiều cao được tính theo số nút thay vì số cạnh, chiều cao của cây trên là bao nhiêu? Cây một nút có chiều cao theo quy ước mới là bao nhiêu?
+**Q4.** If height is measured in number of nodes instead of edges, what is the height of the tree above? What is the height of a single-node tree under this new convention?
 
-**Câu 5.** Một thuật toán với mỗi nút lại duyệt toàn bộ cây con để tính size. Với cây dạng đường dài n nút, tổng số lượt thăm có bậc bao nhiêu? Postorder lưu kết quả con giảm xuống bậc nào?
+**Q5.** An algorithm re-traverses each node's entire subtree to compute size. On an n-node path tree, what is the asymptotic order of total visits? What order does postorder reusing child results reduce it to?
 
-**Câu 6.** Viết công thức đệ quy tính số nút có giá trị chẵn trong cây con tại u.
+**Q6.** Write the recursive formula for the count of nodes with even values in the subtree at u.
 
-**Câu 7.** Khi nào dùng preorder hoặc BFS để tính thông tin thay vì postorder? Cho một ví dụ top-down.
+**Q7.** When should preorder or BFS be used instead of postorder to compute properties? Give a top-down example.
 
-**Câu 8.** Tại sao hàm tính summary cho mọi nút cần dictionary keyed by node identity thay vì keyed by value nếu hai nút có thể mang cùng giá trị?
+**Q8.** Why does a function computing summaries for every node need a dictionary keyed by node identity rather than by value if two nodes can hold the same value?
 
-**Câu 9.** Với FCNS, một nút u có chuỗi con `A -> B -> C`. Khi tính chiều cao tại u, tại sao chuyển từ A sang B qua `next_sibling` không cộng thêm một cạnh vào chiều cao?
+**Q9.** In FCNS, a node u has child chain `A -> B -> C`. When computing height at u, why does stepping from A to B via `next_sibling` not add 1 to the height?
 
-**Câu 10.** Hàm `summarize(root)` dùng đệ quy có thời gian Θ(n), nhưng vẫn có thể lỗi trên cây có n=100.000 nút. Nguyên nhân là gì và cách thay thế?
+**Q10.** Recursive `summarize(root)` runs in Θ(n) time, yet may still fail on a tree with n=100,000 nodes. What is the cause and what is the alternative?
 
-**Câu 11.** Một DAG có cùng nút X được hai nút cha tham chiếu. Vì sao thuật toán tổng hợp trên cây có thể đếm X hai lần? Nếu muốn xử lý DAG, cần định nghĩa lại điều gì?
+**Q11.** A DAG has the same node X referenced by two parent nodes. Why can a tree aggregation algorithm count X twice? To handle a DAG, what must be redefined?
 
-**Câu 12.** Muốn tính đường kính cây bottom-up, vì sao chỉ lưu height của mỗi cây con có thể chưa đủ để tổng hợp kết quả đường kính của cha?
+**Q12.** To compute tree diameter bottom-up, why is storing only the `height` of each subtree insufficient to synthesize the parent's diameter?
 
-**Câu 13.** Khi tính tổng dung lượng thư mục, symbolic link có thể dẫn ngược tới một thư mục tổ tiên. Hệ thống cần bổ sung quy tắc nào để tránh lặp vô hạn?
+**Q13.** When summing directory sizes, a symbolic link may point back to an ancestor directory. What rule must the system add to prevent infinite loops?
 
-**Câu 14.** So sánh bộ nhớ phụ trợ của (a) hàm đệ quy chỉ trả summary gốc và (b) hàm lặp lưu summary cho tất cả nút.
+**Q14.** Compare the auxiliary memory of (a) a recursive function returning only the root summary and (b) an iterative function storing summaries for every node.
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. Có **7 nút**, **6 cạnh**, **4 lá** (1, 3, 9, 8), chiều cao **2 cạnh**.
-2. Cây con 2: size 3, height 1, sum 6. Cây con 9: size 1, height 0, sum 9. Cây con 4: size 2, height 1, sum 12.
-3. Postorder: **1, 3, 2, 9, 8, 4, 6**. Nút 6 cần summary của ba cây con trước khi tính size/height/sum.
-4. Theo số nút, cây có chiều cao **3**; cây một nút có chiều cao **1**.
-5. Tổng số lượt thăm là \(n+(n-1)+\cdots+1=\Theta(n^2)\). Postorder lưu kết quả con xử lý mỗi nút/cạnh một lần, **Θ(n)**.
+1. **7 nodes**, **6 edges**, **4 leaves** (1, 3, 9, 8), height **2 edges**.
+2. Subtree 2: size 3, height 1, sum 6. Subtree 9: size 1, height 0, sum 9. Subtree 4: size 2, height 1, sum 12.
+3. Postorder: **1, 3, 2, 9, 8, 4, 6**. Node 6 needs summaries of its three subtrees before computing size/height/sum.
+4. Measured in nodes, tree height is **3**; a single-node tree has height **1**.
+5. Total visits equal \(n+(n-1)+\cdots+1=\Theta(n^2)\). Postorder saving child results visits each node/edge once: **Θ(n)**.
 6. \(even(u)=\mathbf{1}[value(u)\bmod 2=0]+\sum_{c\in children(u)}even(c)\).
-7. Khi thông tin cha truyền xuống con. Ví dụ depth: gốc có depth 0, mỗi con nhận depth cha + 1; có thể dùng preorder DFS hoặc BFS.
-8. Hai nút cùng value vẫn là hai đối tượng khác nhau; dùng value làm khóa sẽ ghi đè summary. Cần identity hoặc ID duy nhất.
-9. `next_sibling` nối **hai con cùng cha**, không phải cạnh cha–con. Chỉ khi đi từ u xuống first_child mới cộng 1 vào chiều cao.
-10. Chiều sâu lời gọi có thể Θ(n) và vượt giới hạn recursion của Python. Dùng stack tường minh/postorder lặp hoặc thuật toán không đệ quy.
-11. Nếu đi theo cả hai cạnh cha, X được cộng vào cả hai nhánh; đó là semantics đếm theo đường đi chứ không phải đếm nút duy nhất. Với DAG cần định nghĩa muốn đếm **đường đi**, **nút phân biệt**, hay giá trị chia sẻ; có thể dùng memoization/visited và quy tắc kết hợp tương ứng.
-12. Đường kính có thể nằm hoàn toàn trong một cây con hoặc đi qua cha bằng cách ghép hai nhánh sâu nhất. Cần lưu cả **height** và **diameter** của mỗi cây con.
-13. Cần phát hiện vòng/visited identity, định nghĩa có theo symbolic link hay không và quy tắc xử lý liên kết lặp để không duyệt lại tổ tiên.
-14. (a) O(h+1) stack lời gọi với bộ kết hợp tăng dần; (b) O(n) cho bảng summary và stack tường minh trong trường hợp xấu nhất, đổi lại có kết quả từng nút và tránh call-stack giới hạn.
+7. When parent info flows down to children. E.g., depth: root has depth 0, each child gets parent depth + 1; preorder DFS or BFS works.
+8. Two nodes with the same value are still two distinct objects; keying by value overwrites summaries. Key by identity or unique ID.
+9. `next_sibling` links **two children of the same parent**, not a parent–child edge. Only descending from u to `first_child` adds 1 to height.
+10. Call depth can be Θ(n) and exceed Python's recursion limit. Use an explicit stack / iterative postorder or another non-recursive algorithm.
+11. Following both parent edges adds X to both branches; that is path-counting semantics rather than distinct-node counting. For a DAG, define whether to count **paths**, **distinct nodes**, or shared values, and use memoization/visited with matching combination rules.
+12. Diameter may lie entirely inside one subtree or pass through the parent by joining its two deepest downward branches. You must store both **height** and **diameter** for each subtree.
+13. Detect cycles / track visited identity, define whether to follow symbolic links, and enforce loop-handling rules to avoid revisiting ancestors.
+14. (a) O(h+1) call stack with incremental combining; (b) O(n) worst-case for the summary map and explicit stack, in exchange for per-node results and avoiding call-stack limits.
 
-## Ghi nhớ
+## Takeaways
 
-Các thông tin như **kích thước, chiều cao, tổng, min/max và số lá** của một cây con được tính tự nhiên bằng **bottom-up postorder**: xử lý mọi con trước, rồi kết hợp summary của chúng tại nút cha.
+Properties such as **subtree size, height, sum, min/max, and leaf count** are computed naturally with **bottom-up postorder**: process all children first, then combine their summaries at the parent node.
 
-Với nút u:
+For node u:
 
 \[
 size(u)=1+\sum_c size(c),\qquad
 height(u)=
 \begin{cases}
-0,&u\text{ là lá},\\
-1+\max_c height(c),&\text{ngược lại},
+0,&u\text{ is a leaf},\\
+1+\max_c height(c),&\text{otherwise},
 \end{cases}
 \]
 
@@ -902,6 +902,6 @@ height(u)=
 sum(u)=value(u)+\sum_c sum(c).
 \]
 
-Nếu mỗi nút và mỗi liên kết được xử lý một lần, thời gian là **Θ(n)**. Chỉ cần kết quả gốc, đệ quy có thể dùng O(h+1) bộ nhớ stack; cần kết quả mọi cây con thì lưu bảng summary O(n), hoặc dùng postorder lặp để tránh giới hạn đệ quy. **Độ sâu** và thông tin kế thừa từ cha thường là bài toán **top-down**, không nên nhầm với chiều cao bottom-up.
+When each node and link is processed once, time is **Θ(n)**. If only the root result is needed, recursion uses O(h+1) stack memory; if all subtree results are needed, store an O(n) summary map or use iterative postorder to avoid recursion limits. **Depth** and parent-inherited attributes are usually **top-down** problems—do not confuse them with bottom-up height.
 
-Trước khi tổng hợp, hãy xác nhận đầu vào là **cây hợp lệ**: một gốc, mỗi nút khác gốc có một cha, không chu trình và mọi nút đến được từ gốc. Với biểu diễn con đầu–anh em kế, **next_sibling không phải cạnh cha–con**; chỉ first_child làm tăng thêm một mức chiều cao.
+Before aggregating, confirm the input is a **valid tree**: one root, one parent per non-root node, no cycles, and all nodes reachable from the root. In first-child/next-sibling representation, **`next_sibling` is not a parent–child edge**; only `first_child` adds another height level.

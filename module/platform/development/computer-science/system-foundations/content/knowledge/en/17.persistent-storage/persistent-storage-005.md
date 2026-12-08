@@ -1,244 +1,244 @@
-# Tính nguyên tử, thứ tự ghi và độ bền sau sự cố
+# Atomicity, Write Ordering, and Crash Durability
 
-## 1. Vì sao dữ liệu đã ghi vẫn có thể biến mất?
+## 1. Why Can Written Data Still Disappear?
 
-Một chương trình có thể gọi `write`, nhận kết quả thành công rồi tắt máy ngay sau đó. Khi máy khởi động lại, dữ liệu vừa ghi có thể không xuất hiện, chỉ xuất hiện một phần hoặc xuất hiện cùng với metadata không nhất quán. Nguyên nhân là lời gọi ghi thường đi qua nhiều lớp đệm trước khi dữ liệu thực sự nằm trên phương tiện lưu trữ không mất dữ liệu khi mất điện.
+A program can call `write`, receive a successful return, and then immediately power off. When the machine restarts, the newly written data may be missing, only partially present, or accompanied by inconsistent metadata. The reason is that a write call typically passes through multiple buffering layers before the data actually rests on non-volatile storage media that retains contents across power loss.
 
-Trong hệ thống máy tính, **lưu trữ bền vững** (persistent storage) là khả năng giữ dữ liệu qua việc tiến trình kết thúc, hệ điều hành khởi động lại hoặc mất nguồn điện, trong phạm vi bảo đảm của thiết bị và phần mềm. Để đạt được điều đó, hệ thống phải phối hợp ứng dụng, hệ điều hành, hệ thống tệp, bộ điều khiển lưu trữ và thiết bị.
+In computer systems, **persistent storage** is the ability to preserve data across process termination, operating system reboots, or power loss, within the guarantees of the hardware and software. Achieving this requires coordination across the application, operating system, filesystem, storage controller, and device.
 
-Ba thuộc tính cần phân biệt:
+Three properties must be distinguished:
 
-- **Tính nguyên tử (atomicity)**: một thao tác hoặc giao dịch được quan sát như đã hoàn tất toàn bộ hoặc chưa hoàn tất, không để lộ trạng thái trung gian không hợp lệ.
-- **Thứ tự ghi (write ordering)**: các thao tác ghi được đưa xuống lưu trữ theo thứ tự mà giao thức yêu cầu, để dữ liệu phụ thuộc không xuất hiện trước dữ liệu nền tảng của nó.
-- **Độ bền (durability)**: sau khi hệ thống xác nhận một thao tác đã bền vững, dữ liệu vẫn tồn tại sau sự cố thuộc phạm vi cam kết.
+- **Atomicity**: an operation or transaction is observed as having completed entirely or not at all, without exposing an invalid intermediate state.
+- **Write ordering**: writes reach storage in the order required by the protocol, so dependent data never appears before the foundational data it relies on.
+- **Durability**: once the system acknowledges an operation as durable, the data survives failures within the committed scope.
 
-Ba thuộc tính liên quan nhưng không thay thế nhau. Một lần ghi có thể nguyên tử nhưng chưa bền vững; dữ liệu có thể bền vững nhưng thứ tự ghi sai khiến cấu trúc không nhất quán; các block có thể được ghi đúng thứ tự nhưng một block bị ghi dở dang.
+These three properties are related but do not replace one another. A write can be atomic without yet being durable; data can be durable yet out-of-order writes leave structures inconsistent; blocks can be written in the right order yet an individual block is left partially written.
 
-Chủ đề này thuộc chương Lưu trữ bền vững của Computer Science System Foundations. Nó kết nối bộ nhớ, hệ điều hành, hệ thống tệp, cơ sở dữ liệu và độ tin cậy để giải thích vì sao hệ thống cần flush, barrier, journal, write-ahead log và quy trình phục hồi sau crash.
+This topic belongs to the Persistent Storage chapter of Computer Science System Foundations. It connects memory, operating systems, filesystems, databases, and reliability to explain why systems require flushes, barriers, journals, write-ahead logs, and crash recovery procedures.
 
-## 2. Ba thuộc tính cốt lõi
+## 2. Three Core Properties
 
-### 2.1. Atomicity: không để lộ trạng thái nửa chừng
+### 2.1. Atomicity: Not Exposing Half-Written States
 
-Giả sử một chương trình thay nội dung tệp cấu hình từ phiên bản A sang phiên bản B. Nếu máy mất điện giữa lúc ghi đè, tệp có thể chỉ chứa nửa đầu của B và nửa còn lại của A. Một lần đọc sau khởi động lại sẽ thấy dữ liệu pha trộn.
+Suppose a program updates a configuration file from version A to version B. If power fails mid-overwrite, the file may contain only the first half of B and the remaining half of A. Reading after reboot would see mixed data.
 
-Một thao tác thay thế nguyên tử cần bảo đảm người đọc quan sát được phiên bản A hoặc phiên bản B, không thấy phiên bản dở dang. Một cách phổ biến là ghi B vào tệp tạm, đồng bộ tệp tạm xuống lưu trữ, rồi đổi tên tệp tạm thành tệp chính bằng thao tác rename nguyên tử trong cùng hệ thống tệp.
+An atomic replacement operation must ensure readers observe either version A or version B, never an incomplete version. A common technique is to write B to a temporary file, sync the temporary file to storage, and then rename the temporary file to the target file via an atomic rename within the same filesystem.
 
-Atomicity là thuộc tính về trạng thái có thể quan sát. Nó không tự bảo đảm dữ liệu mới đã nằm trên phương tiện bền vững khi rename trả về; độ bền cần được xử lý riêng.
+Atomicity is a property of observable state. It does not automatically guarantee the new data resides on persistent media when rename returns; durability must be handled separately.
 
-### 2.2. Write ordering: ghi dữ liệu nền trước phần tham chiếu đến nó
+### 2.2. Write Ordering: Writing Underlying Data Before References to It
 
-Giả sử một hệ thống tệp cần ghi nội dung block X rồi cập nhật metadata để trỏ đến X. Nếu metadata được lưu trước nội dung X, sau crash metadata có thể trỏ tới một block chưa được ghi đầy đủ.
+Suppose a filesystem needs to write block X's contents and then update metadata pointing to X. If the metadata is persisted before block X's contents, a crash can leave metadata pointing to an incompletely written block.
 
-Giao thức cần yêu cầu:
+The protocol must require:
 
-1. Ghi nội dung X.
-2. Bảo đảm việc ghi X đã hoàn tất theo mức bền vững cần thiết.
-3. Sau đó mới ghi metadata tham chiếu X.
+1. Write the contents of X.
+2. Ensure the write of X has completed to the required durability level.
+3. Only then write the metadata referencing X.
 
-Đây là một ràng buộc thứ tự. Nếu thiết bị hoặc hệ điều hành đổi thứ tự ghi, thứ tự trong mã nguồn không đủ để bảo đảm thứ tự trên phương tiện.
+This is an ordering constraint. If the device or OS reorders writes, source-code statement order alone is insufficient to guarantee ordering on the medium.
 
-### 2.3. Durability: xác nhận chỉ sau khi dữ liệu được bảo vệ
+### 2.3. Durability: Acknowledging Only After Data Is Protected
 
-Một chương trình có thể ghi dữ liệu vào page cache của hệ điều hành. `write()` trả về thành công chỉ thường cho biết dữ liệu đã được chấp nhận vào đường I/O, không nhất thiết đã xuống thiết bị lưu trữ không mất điện.
+A program can write data into the OS page cache. A successful `write()` return typically only indicates the data was accepted into the I/O path, not necessarily that it reached non-volatile storage.
 
-Khi cần cam kết bền vững, ứng dụng thường phải gọi `fsync`, `fdatasync`, API tương đương hoặc cơ chế giao dịch của cơ sở dữ liệu. Các API này yêu cầu hệ thống đẩy dữ liệu và metadata cần thiết qua các lớp đệm theo hợp đồng của nền tảng.
+When durability guarantees are needed, applications typically must call `fsync`, `fdatasync`, equivalent APIs, or database transaction commit mechanisms. These APIs request the system to push data and necessary metadata through buffering layers per the platform contract.
 
-Nếu thiết bị báo hoàn tất trước khi dữ liệu thực sự bền vững, hoặc thiết bị có write cache dễ mất dữ liệu mà không hỗ trợ flush đúng, cam kết của phần mềm có thể bị phá vỡ. Độ bền cuối cùng phụ thuộc toàn bộ đường lưu trữ.
+If a device reports completion before data is genuinely durable, or has a volatile write cache without proper flush support, software guarantees can be broken. End-to-end durability depends on the entire storage stack.
 
-## 3. Đường đi của một lần ghi
+## 3. The Path of a Write
 
-Một lần ghi từ ứng dụng thường đi qua nhiều lớp:
+An application write typically passes through multiple layers:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng: write / transaction"] --> B["Thư viện và runtime"]
+    A["Application: write / transaction"] --> B["Libraries and runtime"]
     B --> C["Kernel: page cache"]
-    C --> D["Filesystem: metadata và journal"]
-    D --> E["Block layer và driver"]
-    E --> F["Controller / thiết bị"]
-    F --> G["Write cache của thiết bị"]
-    G --> H["Phương tiện lưu trữ không mất dữ liệu"]
+    C --> D["Filesystem: metadata and journal"]
+    D --> E["Block layer and driver"]
+    E --> F["Controller / device"]
+    F --> G["Device write cache"]
+    G --> H["Non-volatile storage medium"]
 ~~~
 
-Mỗi lớp có thể đệm, gom nhóm hoặc sắp xếp lại yêu cầu ghi để tăng hiệu năng. Ví dụ:
+Each layer can buffer, batch, or reorder write requests to improve performance. For example:
 
-- Runtime có thể giữ dữ liệu trong buffer của tiến trình.
-- Kernel có thể giữ dữ liệu trong page cache và ghi xuống sau.
-- Filesystem có thể gom nhiều thay đổi metadata thành một transaction.
-- Block layer có thể hợp nhất hoặc sắp xếp request để giảm seek.
-- Controller hoặc SSD có thể giữ dữ liệu trong cache trước khi lập trình vào NAND.
+- The runtime may hold data in a process buffer.
+- The kernel may hold data in the page cache and write it out later.
+- The filesystem may group multiple metadata changes into one transaction.
+- The block layer may merge or sort requests to reduce seeks.
+- The controller or SSD may hold data in cache before programming it into NAND.
 
-Vì vậy, “đã ghi” có nhiều nghĩa khác nhau. Khi đọc tài liệu API hoặc thiết kế giao thức, cần xác định chính xác điểm hoàn tất: đã chép vào buffer ứng dụng, đã được kernel nhận, đã gửi đến controller, đã vào cache có bảo vệ nguồn hay đã nằm trên phương tiện bền vững.
+Therefore, "written" has multiple meanings. When reading API documentation or designing protocols, identify the exact completion point: copied into an application buffer, accepted by the kernel, sent to the controller, placed in a power-protected cache, or residing on non-volatile media.
 
-## 4. Các loại sự cố và mô hình crash
+## 4. Failure Types and Crash Models
 
-### 4.1. Process crash
+### 4.1. Process Crash
 
-Tiến trình bị dừng do lỗi, bị kill hoặc gặp exception. Kernel và thiết bị vẫn hoạt động. Dữ liệu đã được đồng bộ xuống lưu trữ thường vẫn còn, nhưng dữ liệu chỉ nằm trong buffer của tiến trình có thể mất.
+A process terminates due to a bug, kill signal, or exception. The kernel and devices remain running. Data already synchronized to storage usually persists, whereas data residing only in process buffers can be lost.
 
-### 4.2. Kernel crash hoặc reset
+### 4.2. Kernel Crash or Reset
 
-Hệ điều hành dừng bất ngờ hoặc máy bị reset. Dữ liệu chỉ nằm trong page cache của kernel có thể mất. Những ghi đã được thiết bị xác nhận bền vững cần còn nguyên theo cam kết của thiết bị.
+The operating system halts unexpectedly or the machine resets. Data residing only in the kernel page cache can be lost. Writes confirmed as durable by the device should remain intact per device guarantees.
 
-### 4.3. Power loss
+### 4.3. Power Loss
 
-Máy mất điện đột ngột. Dữ liệu trong RAM, cache volatile của controller hoặc cache volatile của ổ đĩa có thể mất. Thiết bị có power-loss protection (PLP) có thể dùng năng lượng dự phòng để hoàn tất các thao tác đang chờ hoặc bảo vệ metadata nội bộ.
+The machine loses power suddenly. Data in RAM, volatile controller caches, or volatile drive caches can be lost. Devices with power-loss protection (PLP) can use backup energy to finish pending operations or protect internal metadata.
 
-### 4.4. Torn write
+### 4.4. Torn Write
 
-**Torn write** là tình huống một đơn vị ghi bị cập nhật một phần khi sự cố xảy ra. Ví dụ, một block 4 KiB có thể chỉ có một số sector mới, phần còn lại vẫn chứa dữ liệu cũ hoặc bị hỏng.
+A **torn write** is a situation where a write unit is only partially updated when a failure occurs. For example, a 4 KiB block may contain some new sectors while the rest still holds old data or corruption.
 
-Không nên mặc định một lời gọi ghi 4 KiB luôn nguyên tử chỉ vì kích thước block logic là 4 KiB. Cần biết thiết bị, giao thức và filesystem có bảo đảm atomic write ở kích thước và điều kiện cụ thể hay không.
+Do not assume a 4 KiB write call is always atomic merely because the logical block size is 4 KiB. You must verify whether the device, protocol, and filesystem guarantee atomic writes at that specific size and under those conditions.
 
-### 4.5. Reordering và write loss
+### 4.5. Reordering and Write Loss
 
-- **Reordering**: thiết bị hoặc lớp I/O thay đổi thứ tự hoàn tất các request ghi.
-- **Write loss**: thiết bị đã báo hoàn tất nhưng dữ liệu vẫn chỉ nằm trong cache volatile và mất khi mất điện.
-- **Partial metadata update**: một cấu trúc metadata gồm nhiều block chỉ được cập nhật một phần.
-- **Bit rot hoặc media error**: dữ liệu bị hỏng sau khi đã ghi, do lỗi phương tiện hoặc đường truyền.
+- **Reordering**: a device or I/O layer changes the completion order of write requests.
+- **Write loss**: a device reports completion while data still sits only in a volatile cache and is lost on power failure.
+- **Partial metadata update**: a multi-block metadata structure is only partially updated.
+- **Bit rot or media error**: data becomes corrupted after being written due to media or transport errors.
 
-Crash consistency thường tập trung vào crash và power loss trong lúc cập nhật. Các lỗi bit rot, lỗi đọc hoặc thiết bị hỏng cần thêm checksum, replication, scrubbing và cơ chế sửa chữa.
+Crash consistency primarily focuses on crashes and power loss during updates. Bit rot, read errors, or hardware failure additionally require checksums, replication, scrubbing, and repair mechanisms.
 
-## 5. Bộ đệm ghi và cache volatile
+## 5. Write Buffers and Volatile Caches
 
-### 5.1. Page cache của hệ điều hành
+### 5.1. Operating System Page Cache
 
-Khi ứng dụng ghi vào tệp thông thường, kernel thường sao chép dữ liệu vào page cache rồi đánh dấu các trang là dirty. Kernel có thể ghi các trang dirty xuống thiết bị sau đó theo chính sách writeback.
+When an application writes to a regular file, the kernel typically copies data into the page cache and marks the pages dirty. The kernel may write dirty pages down to the device later according to writeback policies.
 
-Điều này giúp:
+This helps because:
 
-- Nhiều lần ghi nhỏ được gom thành I/O lớn.
-- `read()` tiếp theo có thể lấy dữ liệu từ RAM.
-- Ứng dụng không phải chờ thiết bị cho mọi lần ghi.
+- Multiple small writes are coalesced into larger I/O.
+- Subsequent `read()` calls can serve data from RAM.
+- The application does not have to wait on the device for every write.
 
-Nhưng page cache nằm trong RAM volatile. Nếu máy mất điện trước khi dữ liệu được flush, thay đổi chưa bền vững có thể biến mất.
+However, the page cache resides in volatile RAM. If power fails before data is flushed, unpersisted changes can vanish.
 
-### 5.2. Write cache của thiết bị
+### 5.2. Device Write Cache
 
-Ổ đĩa và controller có thể có write cache để tăng thông lượng. Cache có thể là:
+Drives and controllers may have write caches to boost throughput. Caches can be:
 
-- **Volatile cache**: mất nội dung khi mất nguồn.
-- **Non-volatile cache**: dùng bộ nhớ bền vững hoặc nguồn dự phòng để giữ dữ liệu qua mất điện.
+- **Volatile cache**: loses contents on power loss.
+- **Non-volatile cache**: uses persistent memory or backup power to preserve data across power loss.
 
-Thiết bị có PLP thường có tụ điện hoặc nguồn dự phòng để hoàn tất việc ghi dữ liệu và metadata nội bộ khi nguồn chính bị mất. Không nên suy luận rằng mọi SSD enterprise hay consumer đều có PLP; cần kiểm tra thông số và cấu hình cụ thể.
+Devices with PLP typically feature capacitors or backup power to finish writing in-flight data and internal metadata when main power drops. Do not infer that every enterprise or consumer SSD has PLP; verify exact specifications and configuration.
 
-### 5.3. Vì sao flush cần thiết?
+### 5.3. Why Flushing Is Necessary
 
-Nếu ứng dụng cần biết dữ liệu đã bền vững, hệ thống phải có cách yêu cầu các lớp đệm đẩy dữ liệu xuống thiết bị và chờ thiết bị xác nhận. Nếu bỏ qua flush hoặc thiết bị không thực thi đúng hợp đồng, một lần ghi có thể biến mất sau power loss dù API cấp cao đã trả về.
+If an application needs to know data is durable, the system must have a way to force buffering layers to push data down to the device and wait for device acknowledgment. If flushing is skipped or the device fails to honor the contract, a write can disappear after power loss even though high-level APIs returned success.
 
-## 6. Flush, FUA và write barrier
+## 6. Flush, FUA, and Write Barriers
 
 ### 6.1. Flush
 
-**Flush** là yêu cầu thiết bị đẩy các ghi trước đó trong phạm vi xác định từ cache volatile xuống phương tiện không mất dữ liệu. Ví dụ, giao thức SATA có lệnh cache flush; NVMe có lệnh Flush.
+**Flush** is a request telling a device to push prior writes within a defined scope from volatile cache down to non-volatile media. For example, SATA has a cache flush command; NVMe has a Flush command.
 
-Một flush thành công chỉ có ý nghĩa nếu thiết bị và firmware thực hiện đúng đặc tả. Hệ thống cũng phải gửi flush đúng phạm vi và chờ kết quả trước khi dựa vào độ bền đó.
+A successful flush is meaningful only if the device and firmware implement the specification faithfully. The system must also issue flushes with the right scope and await the result before relying on that durability.
 
 ### 6.2. Force Unit Access (FUA)
 
-**FUA** là cờ hoặc cơ chế yêu cầu một lệnh ghi cụ thể không được xem là hoàn tất cho đến khi dữ liệu đạt mức bền vững mà giao thức quy định, thay vì chỉ nằm trong write cache volatile. FUA và flush có ngữ nghĩa khác nhau, tùy giao thức và thiết bị hỗ trợ.
+**FUA** is a flag or mechanism requiring a specific write command not to be reported complete until data reaches the protocol-defined durability level, rather than merely sitting in a volatile write cache. FUA and flush have different semantics depending on protocol and device support.
 
-Có thể hình dung:
+Conceptually:
 
-- Flush: yêu cầu đẩy các ghi đã xếp trước đó xuống lưu trữ bền vững.
-- FUA: gắn yêu cầu bền vững với một lệnh ghi cụ thể.
+- Flush: pushes previously queued writes down to persistent storage.
+- FUA: attaches a durability requirement to a specific write command.
 
-Không phải mọi đường I/O hoặc thiết bị đều hỗ trợ FUA như nhau. Filesystem và block layer chọn cách phù hợp với khả năng thiết bị.
+Not every I/O path or device supports FUA identically. Filesystems and block layers select mechanisms matching device capabilities.
 
-### 6.3. Write barrier và ordering constraint
+### 6.3. Write Barriers and Ordering Constraints
 
-**Write barrier** (rào cản ghi) là cơ chế bảo đảm các ghi trước một ranh giới được hoàn tất theo mức yêu cầu trước khi các ghi sau được phép vượt qua ranh giới đó. Trong một số hệ thống, barrier được triển khai bằng flush, FUA hoặc các cơ chế ordering của block layer.
+A **write barrier** is a mechanism ensuring writes before a boundary complete to the required level before subsequent writes are allowed past that boundary. In some systems, barriers are implemented using flushes, FUA, or block-layer ordering mechanisms.
 
-Ví dụ, một filesystem cần ghi dữ liệu block trước rồi mới ghi metadata trỏ đến block. Barrier bảo đảm dữ liệu được đẩy xuống trước khi metadata phụ thuộc được commit.
+For example, a filesystem needs to write data blocks first and only then write metadata pointing to those blocks. A barrier ensures the data is pushed down before dependent metadata commits.
 
-Barrier không nhất thiết làm mọi ghi trên toàn thiết bị tuần tự hóa. Nó tạo thứ tự tại các điểm cần thiết; các ghi độc lập vẫn có thể được thực hiện song song.
+Barriers do not necessarily serialize every write across the entire device. They enforce ordering at required points; independent writes can still execute concurrently.
 
-### 6.4. Vì sao thứ tự trong mã nguồn chưa đủ?
+### 6.4. Why Ordering in Source Code Is Insufficient
 
-CPU, compiler, kernel và thiết bị có thể sắp xếp lại các thao tác ở những lớp khác nhau. Mutex hoặc memory barrier trong RAM kiểm soát thứ tự quan sát giữa các luồng, nhưng không tự bảo đảm dữ liệu đã xuống thiết bị lưu trữ.
+CPUs, compilers, kernels, and devices can reorder operations at different layers. Mutexes or memory barriers in RAM control visibility order across threads, but do not guarantee data has reached persistent storage.
 
-Để có write ordering bền vững, cần dùng API lưu trữ phù hợp, chẳng hạn ghi dữ liệu, gọi `fsync`, sau đó ghi metadata hoặc commit marker và đồng bộ tiếp. Ranh giới chính xác phụ thuộc filesystem, hệ điều hành và giao thức thiết bị.
+To achieve durable write ordering, use appropriate storage APIs—such as writing data, calling `fsync`, then writing metadata or a commit marker and syncing again. Exact boundaries depend on the filesystem, OS, and device protocol.
 
-## 7. Atomic write và giới hạn của tính nguyên tử
+## 7. Atomic Writes and the Limits of Atomicity
 
-### 7.1. Kích thước ghi logic và vật lý
+### 7.1. Logical and Physical Write Sizes
 
-Thiết bị lưu trữ có thể trình bày logical block size 512 byte hoặc 4 KiB; physical sector có thể khác logical block. SSD có cách lập trình NAND và quản lý flash translation layer (FTL) riêng. Một lần ghi lớn có thể được chia thành nhiều đơn vị thấp hơn.
+A storage device may expose a 512-byte or 4 KiB logical block size; physical sectors can differ from logical blocks. SSDs have their own NAND programming and flash translation layer (FTL) management. A large write can be split into smaller lower-level units.
 
-Một thiết bị có thể bảo đảm atomicity cho một số kích thước hoặc điều kiện ghi nhất định, nhưng không nên suy ra từ kích thước sector rằng mọi ghi ở kích thước đó đều atomic trong mọi tình huống. Cần xem tài liệu thiết bị, chuẩn giao thức và filesystem.
+A device may guarantee atomicity for certain write sizes or conditions, but do not assume from sector size alone that every write of that size is atomic in all situations. Check device documentation, protocol specs, and filesystem behavior.
 
-### 7.2. Atomicity của syscall
+### 7.2. Syscall Atomicity
 
-`write()` là lời gọi hệ thống để chuyển dữ liệu vào tệp hoặc thiết bị. Nó có thể trả về số byte nhỏ hơn yêu cầu, vì vậy ứng dụng phải xử lý partial write. Ngay cả khi một lần `write()` trả đủ byte, điều đó cũng không có nghĩa cả vùng dữ liệu được ghi nguyên tử hoặc bền vững sau power loss.
+`write()` is a system call for transferring data to a file or device. It can return fewer bytes than requested, so applications must handle partial writes. Even when a single `write()` returns the full byte count, that does not mean the entire data range is written atomically or durably across power loss.
 
-Atomicity của thao tác ghi đồng thời giữa nhiều tiến trình (ví dụ giới hạn atomicity của một số thao tác append) là một vấn đề khác với crash atomicity. Không được dùng bảo đảm về xen kẽ giữa các writer để suy ra bảo đảm sau sự cố.
+Atomicity of concurrent writes across multiple processes (such as atomicity limits of certain append operations) is a separate concern from crash atomicity. Do not use interleaving guarantees between concurrent writers to infer crash guarantees.
 
-### 7.3. Atomic rename
+### 7.3. Atomic Rename
 
-Trên nhiều filesystem, rename một tệp sang tên khác trong cùng filesystem là thao tác nguyên tử đối với namespace: tiến trình quan sát tên sẽ thấy trạng thái trước hoặc sau rename, không thấy một tên trỏ đến nửa nội dung.
+On many filesystems, renaming a file to another name within the same filesystem is atomic with respect to the namespace: processes observing the name see either the state before or after the rename, never a name pointing to half-written contents.
 
-Điều này không tự bảo đảm nội dung tệp mới đã bền vững, cũng không bảo đảm mục thư mục mới đã được lưu bền vững sau power loss. Cần đồng bộ nội dung tệp trước, thực hiện rename, rồi đồng bộ thư mục chứa tên mới nếu cần cam kết độ bền của namespace.
+This does not automatically guarantee the new file's contents are durable, nor that the new directory entry is persisted after power loss. Sync the file contents first, perform the rename, and then sync the parent directory containing the new name if namespace durability is required.
 
-Rename giữa hai filesystem thường không có cùng bảo đảm nguyên tử; thao tác có thể thất bại với lỗi cross-device hoặc được thư viện mô phỏng bằng copy rồi delete. Quy trình an toàn phải biết rõ rename diễn ra trong cùng filesystem.
+Renames across two filesystems generally lack the same atomicity guarantee; the operation may fail with a cross-device error or be emulated by libraries via copy-then-delete. Safe procedures must ensure the rename stays within the same filesystem.
 
-## 8. fsync, fdatasync và các API đồng bộ dữ liệu
+## 8. fsync, fdatasync, and Data Synchronization APIs
 
 ### 8.1. fsync
 
-Trên các hệ thống kiểu POSIX, `fsync(fd)` yêu cầu đồng bộ dữ liệu của tệp đã mở cùng metadata cần thiết của tệp xuống thiết bị lưu trữ theo hợp đồng của hệ điều hành và filesystem. Lời gọi thường chờ cho đến khi hệ thống báo hoàn tất hoặc trả lỗi.
+On POSIX-like systems, `fsync(fd)` requests synchronizing an open file's data and necessary metadata down to the storage device per the OS and filesystem contract. The call typically blocks until the system reports completion or returns an error.
 
-`fsync` là ranh giới quan trọng giữa ghi bất đồng bộ vào page cache và yêu cầu độ bền. Tuy nhiên:
+`fsync` is a key boundary between asynchronous writes to the page cache and durability guarantees. However:
 
-- Nó chỉ áp dụng cho file descriptor được truyền vào, không tự đồng bộ mọi tệp liên quan.
-- Nó không tự bảo đảm mục thư mục chứa tên tệp đã bền vững.
-- Nó không thể khắc phục thiết bị hoặc firmware báo hoàn tất sai.
-- Nó có thể trả lỗi như `EIO`, `ENOSPC` hoặc lỗi thiết bị; ứng dụng phải kiểm tra kết quả.
+- It applies only to the passed file descriptor, not automatically to all related files.
+- It does not automatically guarantee the directory entry naming the file is durable.
+- It cannot fix a device or firmware that falsely reports completion.
+- It can return errors such as `EIO`, `ENOSPC`, or device errors; applications must check the return value.
 
-Chi tiết chính xác khác nhau theo hệ điều hành, filesystem, mount option và loại thiết bị. Cần dùng đúng tài liệu nền tảng mục tiêu.
+Exact details vary by OS, filesystem, mount options, and device type. Follow the documentation of the target platform.
 
 ### 8.2. fdatasync
 
-`fdatasync(fd)` tập trung đồng bộ dữ liệu tệp và metadata cần thiết để truy xuất dữ liệu đó, ví dụ kích thước tệp nếu thay đổi kích thước. Metadata không cần thiết cho việc đọc dữ liệu có thể không cần đồng bộ ngay.
+`fdatasync(fd)` focuses on synchronizing file data and the metadata required to retrieve that data, such as file size if the size changed. Metadata unnecessary for reading the data back may not be synced immediately.
 
-Nó có thể giảm I/O so với `fsync` trong một số trường hợp, nhưng không phải cách bỏ qua mọi metadata. Nếu ứng dụng cần độ bền của quyền, timestamp hoặc metadata khác, cần xác định API nào đáp ứng yêu cầu.
+It can reduce I/O compared to `fsync` in some cases, but is not a way to skip all metadata. If an application requires durability for permissions, timestamps, or other metadata, determine which API meets the requirement.
 
-### 8.3. O_SYNC và O_DSYNC
+### 8.3. O_SYNC and O_DSYNC
 
-Một số hệ thống cung cấp cờ mở tệp như `O_SYNC` hoặc `O_DSYNC`:
+Some systems provide file open flags such as `O_SYNC` or `O_DSYNC`:
 
-- `O_SYNC`: yêu cầu các lần ghi hoàn tất với dữ liệu và metadata theo ngữ nghĩa đồng bộ của API.
-- `O_DSYNC`: yêu cầu dữ liệu và metadata cần thiết để đọc lại dữ liệu được đồng bộ.
+- `O_SYNC`: requires writes to complete with data and metadata per the API's synchronous semantics.
+- `O_DSYNC`: requires data and metadata needed to read the data back to be synchronized.
 
-Các cờ này ảnh hưởng đến hành vi của từng lần ghi và có thể tăng độ trễ. Cần xem tài liệu nền tảng vì tên gọi, chi tiết và mức hỗ trợ không hoàn toàn giống nhau giữa các hệ thống.
+These flags affect per-write behavior and can increase latency. Consult platform documentation because exact names, details, and support levels differ across systems.
 
-### 8.4. Đồng bộ thư mục
+### 8.4. Directory Synchronization
 
-Một thao tác tạo, xóa hoặc đổi tên tệp làm thay đổi nội dung thư mục. Nếu cần bảo đảm tên mới còn tồn tại sau power loss, ứng dụng có thể phải mở thư mục và gọi `fsync` trên file descriptor của thư mục sau khi cập nhật namespace.
+Creating, deleting, or renaming a file modifies directory contents. To ensure a new name survives power loss, an application may need to open the parent directory and call `fsync` on the directory file descriptor after updating the namespace.
 
-Đây là điểm dễ bị bỏ sót: đồng bộ nội dung file và đồng bộ mục thư mục là hai việc khác nhau. Một file có thể chứa dữ liệu bền vững nhưng tên mới trỏ đến file đó chưa chắc đã bền vững nếu directory entry chưa được đồng bộ.
+This is easily overlooked: syncing file contents and syncing a directory entry are two separate tasks. A file can hold durable data while the new name pointing to it is not yet durable if the directory entry was never synced.
 
-## 9. Quy trình thay thế tệp an toàn
+## 9. Safe File Replacement Procedure
 
-Một mẫu phổ biến trên filesystem hỗ trợ atomic rename trong cùng filesystem:
+A common pattern on filesystems supporting atomic same-filesystem rename:
 
 ~~~text
-1. Tạo file tạm trong cùng thư mục với file đích.
-2. Ghi toàn bộ nội dung mới vào file tạm.
-3. Kiểm tra đã ghi đủ byte và xử lý mọi lỗi.
-4. fsync(file_tam).
-5. rename(file_tam, file_dich).
-6. fsync(thư_mục_chứa_file_dich).
-7. Chỉ sau khi các bước cần thiết thành công mới xác nhận thay thế bền vững.
+1. Create a temporary file in the same directory as the target file.
+2. Write the full new content to the temporary file.
+3. Verify all bytes were written and handle any errors.
+4. fsync(temp_file).
+5. rename(temp_file, target_file).
+6. fsync(directory_containing_target_file).
+7. Only after all required steps succeed, confirm durable replacement.
 ~~~
 
-Ví dụ mã giả:
+Pseudocode example:
 
 ~~~c
 int fd = open(temp_path, O_WRONLY | O_CREAT | O_EXCL, 0600);
 if (fd < 0) fail();
 
-write_all(fd, new_data, new_length);  // xử lý partial write
+write_all(fd, new_data, new_length);  // handle partial writes
 if (fsync(fd) < 0) fail();
 if (close(fd) < 0) fail();
 
@@ -250,83 +250,83 @@ if (fsync(dirfd) < 0) fail();
 close(dirfd);
 ~~~
 
-Đây là mẫu khái niệm; mã thực tế phải xử lý cleanup file tạm, quyền truy cập, symlink, tên tệp, lỗi khi close và các chi tiết đặc thù của hệ điều hành. Với một số API, `close` có thể báo lỗi ghi trễ nên không nên bỏ qua kết quả. Nếu file tạm và file đích không ở cùng filesystem, rename có thể không có tính nguyên tử mong muốn.
+This is a conceptual pattern; production code must handle temp-file cleanup, permissions, symlinks, filenames, errors on close, and OS-specific details. With some APIs, `close` can report deferred write errors, so its return value should not be ignored. If the temporary file and target file are not on the same filesystem, rename may not provide the intended atomicity.
 
-### 9.1. Trạng thái sau crash
+### 9.1. Post-Crash States
 
-| Thời điểm crash | Trạng thái có thể quan sát sau khởi động lại |
+| Crash Timing | Observable State After Reboot |
 |---|---|
-| Trước khi tạo file tạm | File đích cũ vẫn còn |
-| Trong khi ghi file tạm | File đích cũ vẫn còn; file tạm có thể thiếu hoặc hỏng |
-| Sau fsync file tạm, trước rename | File đích cũ còn; file tạm mới đã bền vững |
-| Sau rename, trước fsync thư mục | Namespace sau crash phụ thuộc bảo đảm filesystem; không nên giả định tên mới đã bền vững |
-| Sau fsync thư mục thành công | File đích mới và tên mới được bảo đảm theo hợp đồng của filesystem/thiết bị |
+| Before creating temp file | Old target file remains |
+| While writing temp file | Old target file remains; temp file may be incomplete or corrupted |
+| After fsync of temp file, before rename | Old target file remains; new temp file is durable |
+| After rename, before directory fsync | Post-crash namespace depends on filesystem guarantees; do not assume the new name is durable |
+| After successful directory fsync | New target file and new name are guaranteed per filesystem/device contract |
 
-Mục tiêu là bảo đảm file đích luôn có một phiên bản hợp lệ và ứng dụng chỉ xác nhận thành công sau ranh giới độ bền cần thiết.
+The goal is to ensure the target file always has a valid version and the application confirms success only after the required durability boundary.
 
-## 10. Filesystem journaling
+## 10. Filesystem Journaling
 
-Filesystem phải duy trì nhiều cấu trúc metadata: inode, block allocation bitmap, directory entry, extent tree và các chỉ mục khác. Một thao tác tạo tệp có thể thay đổi nhiều block metadata. Nếu crash xảy ra giữa chừng, filesystem cần cách phục hồi cấu trúc.
+Filesystems must maintain many metadata structures: inodes, block allocation bitmaps, directory entries, extent trees, and other indexes. Creating a file can modify multiple metadata blocks. If a crash happens mid-operation, the filesystem needs a way to recover its structures.
 
-**Journaling filesystem** ghi trước một tập thay đổi vào journal (nhật ký), rồi mới áp dụng chúng vào vị trí chính thức. Journal giúp filesystem xác định transaction nào đã commit khi khởi động lại.
+A **journaling filesystem** first writes a set of changes into a journal (log) before applying them to their final locations. The journal lets the filesystem determine which transactions committed upon reboot.
 
-### 10.1. Journal transaction
+### 10.1. Journal Transactions
 
-Một mô hình đơn giản:
+A simplified model:
 
-1. Ghi các bản ghi mô tả thay đổi metadata vào journal.
-2. Ghi commit record đánh dấu transaction hoàn tất.
-3. Đảm bảo journal và commit record bền vững.
-4. Áp dụng thay đổi vào vị trí metadata chính thức.
-5. Khi an toàn, đánh dấu journal space có thể tái sử dụng.
+1. Write records describing metadata changes to the journal.
+2. Write a commit record marking the transaction complete.
+3. Ensure the journal entries and commit record are durable.
+4. Apply the changes to the final metadata locations.
+5. When safe, mark the journal space as reusable.
 
-Nếu crash trước commit record bền vững, recovery bỏ qua transaction chưa hoàn tất. Nếu crash sau commit record bền vững nhưng trước khi cập nhật metadata chính thức hoàn tất, recovery có thể replay journal.
+If a crash occurs before the commit record is durable, recovery discards the incomplete transaction. If a crash occurs after the commit record is durable but before final metadata updates finish, recovery can replay the journal.
 
 ~~~mermaid
 sequenceDiagram
     participant FS as Filesystem
     participant J as Journal
-    participant D as Metadata chính
-    FS->>J: Ghi transaction records
-    FS->>J: Ghi commit record
-    Note over J: Commit được đồng bộ bền vững
-    FS->>D: Áp dụng metadata
-    FS->>J: Đánh dấu transaction đã checkpoint
+    participant D as Primary Metadata
+    FS->>J: Write transaction records
+    FS->>J: Write commit record
+    Note over J: Commit synced durably
+    FS->>D: Apply metadata
+    FS->>J: Mark transaction checkpointed
 ~~~
 
-### 10.2. Các chế độ journaling
+### 10.2. Journaling Modes
 
-Filesystem có thể chọn mức độ journal khác nhau:
+Filesystems may offer different journaling levels:
 
-- **Metadata journaling**: journal metadata, còn nội dung file được ghi theo đường riêng. Điều này giúp bảo vệ cấu trúc filesystem nhưng không nhất thiết bảo vệ nội dung file khỏi trạng thái ghi dở.
-- **Ordered mode**: yêu cầu dữ liệu liên quan được ghi trước khi metadata commit trỏ đến dữ liệu đó. Nó giảm nguy cơ metadata trỏ đến block cũ hoặc chưa được ghi, nhưng không có nghĩa mọi nội dung file đều được journal.
-- **Data journaling**: journal cả dữ liệu và metadata, tăng mức bảo vệ nhưng tốn I/O và dung lượng journal hơn.
-- **Writeback mode**: metadata có thể được commit mà không chờ dữ liệu tương ứng được ghi trước; hiệu năng có thể tốt hơn nhưng sau crash có thể thấy nội dung cũ hoặc không như mong đợi.
+- **Metadata journaling**: journals metadata while file contents are written separately. This protects filesystem structure but does not necessarily protect file contents from partial writes.
+- **Ordered mode**: requires associated data to be written before committing metadata that points to it. It reduces the risk of metadata pointing to stale or unwritten blocks, though it does not mean all file data is journaled.
+- **Data journaling**: journals both data and metadata, increasing protection at the cost of extra I/O and journal space.
+- **Writeback mode**: metadata can commit without waiting for corresponding data to be written first; performance may be higher, but post-crash files may contain stale or unexpected content.
 
-Tên chế độ và chi tiết triển khai phụ thuộc filesystem. Không nên suy rộng hành vi của một filesystem sang mọi filesystem khác.
+Mode names and implementation details vary by filesystem. Do not generalize one filesystem's behavior to all others.
 
-### 10.3. Journal bảo vệ điều gì?
+### 10.3. What Does a Journal Protect?
 
-Journal thường hướng đến **filesystem consistency**: cấu trúc metadata có thể được phục hồi về trạng thái hợp lệ. Nó không tự bảo đảm ứng dụng đã ghi đủ nội dung file, không thay thế `fsync` và không bảo đảm transaction nghiệp vụ gồm nhiều file hoặc nhiều dịch vụ là nguyên tử.
+Journals primarily target **filesystem consistency**: metadata structures can be recovered to a valid state. A journal does not automatically guarantee application-written file contents are intact, does not replace `fsync`, and does not make multi-file or multi-service business transactions atomic.
 
-Ví dụ, sau crash, filesystem có thể phục hồi được inode và block bitmap nhưng nội dung một file vừa ghi vẫn cũ hoặc bị thiếu nếu ứng dụng chưa yêu cầu đồng bộ dữ liệu.
+For example, after a crash, a filesystem might recover inodes and block bitmaps cleanly while a newly written file's contents remain stale or incomplete if the application never synced the data.
 
-## 11. Write-ahead logging trong cơ sở dữ liệu
+## 11. Write-Ahead Logging in Databases
 
-**Write-ahead log (WAL)** là nhật ký ghi trước, thường dùng trong cơ sở dữ liệu để bảo đảm atomicity và durability của transaction. Nguyên tắc chính:
+A **write-ahead log (WAL)** is a log written ahead of data pages, commonly used in databases to provide transaction atomicity and durability. Core principle:
 
-> Log mô tả thay đổi phải được lưu bền vững trước khi page dữ liệu chứa thay đổi đó được ghi xuống vị trí chính thức.
+> Log records describing a change must be persisted durably before the data page containing that change is written to its primary location.
 
-### 11.1. Quy trình commit bằng WAL
+### 11.1. Commit Flow with WAL
 
-Một transaction có thể thực hiện:
+A transaction may execute:
 
-1. Tạo log record mô tả thay đổi.
-2. Ghi log record vào WAL buffer.
-3. Khi commit, ghi commit record.
-4. Flush WAL đến vị trí commit xuống lưu trữ bền vững.
-5. Sau khi flush thành công, trả xác nhận commit cho client.
-6. Các data page được ghi xuống sau đó theo checkpoint hoặc chính sách buffer pool.
+1. Generate log records describing changes.
+2. Write log records into the WAL buffer.
+3. On commit, write a commit record.
+4. Flush the WAL through the commit position to persistent storage.
+5. Once flush succeeds, acknowledge commit to the client.
+6. Data pages are written out later by checkpoints or buffer pool policies.
 
 ~~~mermaid
 sequenceDiagram
@@ -344,123 +344,123 @@ sequenceDiagram
     DB->>P: Write dirty pages later
 ~~~
 
-**LSN (Log Sequence Number)** là vị trí hoặc số thứ tự của log record. WAL protocol thường yêu cầu log liên quan đến một page phải bền vững đến LSN cần thiết trước khi page đó được ghi ra data file. Điều này cho phép recovery biết những thay đổi nào cần redo.
+An **LSN (Log Sequence Number)** is the position or sequence identifier of a log record. The WAL protocol normally requires logs associated with a page to be durable up to the necessary LSN before that page can be written to data files. This allows recovery to know which changes need to be redone.
 
-### 11.2. Phục hồi redo và undo
+### 11.2. Redo and Undo Recovery
 
-Sau crash, database đọc log để xác định transaction:
+After a crash, the database reads the log to classify transactions:
 
-- **Committed transaction**: có commit record bền vững; thay đổi có thể cần redo nếu data page chưa được ghi xuống.
-- **Incomplete transaction**: không có commit record bền vững; thay đổi không được xem là đã commit và có thể cần undo nếu đã xuất hiện trong data page.
+- **Committed transactions**: have a durable commit record; changes may need redo if data pages were not yet written out.
+- **Incomplete transactions**: lack a durable commit record; changes are not considered committed and may need undo if already written to data pages.
 
-Một số database dùng WAL với cả redo và undo; một số dùng biến thể dựa trên shadow paging hoặc cơ chế khác. Chi tiết recovery phụ thuộc engine, nhưng ranh giới commit bền vững phải được xác định rõ.
+Some databases use WAL with both redo and undo; others use variants based on shadow paging or other mechanisms. Recovery details vary by engine, yet the durable commit boundary must be clearly defined.
 
-### 11.3. Group commit
+### 11.3. Group Commit
 
-Nếu mỗi transaction đều flush WAL riêng, chi phí độ trễ có thể cao. **Group commit** gom commit record của nhiều transaction vào một lần flush. Khi flush hoàn tất, database có thể xác nhận tất cả transaction có commit record nằm trước điểm bền vững đó.
+If every transaction flushed the WAL individually, latency overhead could be high. **Group commit** batches commit records from multiple transactions into a single flush. Once the flush completes, the database can acknowledge all transactions whose commit records precede that durable point.
 
-Group commit cải thiện throughput mà vẫn giữ cam kết durability nếu database chỉ trả thành công cho transaction sau khi log tương ứng đã được đồng bộ.
+Group commit improves throughput while preserving durability guarantees as long as the database confirms transactions only after their corresponding log records are synced.
 
-### 11.4. Checkpoint
+### 11.4. Checkpoints
 
-**Checkpoint** là quá trình ghi các page bẩn và trạng thái recovery cần thiết xuống lưu trữ để giới hạn lượng log phải đọc sau crash. Checkpoint không có nghĩa mọi transaction đang chạy đã commit. WAL vẫn cần được giữ cho đến khi các page và metadata phụ thuộc đã an toàn theo quy tắc của engine.
+A **checkpoint** writes dirty pages and needed recovery state to storage to bound how much log must be scanned after a crash. A checkpoint does not mean every active transaction has committed. WAL records must still be retained until dependent pages and metadata are safe under the engine's rules.
 
-## 12. Torn page và các kỹ thuật bảo vệ database
+## 12. Torn Pages and Database Protection Techniques
 
-WAL bảo vệ khả năng phục hồi transaction, nhưng một data page có thể bị ghi dở khi mất điện. Nếu page 8 KiB bị ghi một nửa, một phần cũ và một phần mới có thể trộn lẫn. Database cần phát hiện hoặc sửa tình huống này trước khi áp dụng log.
+WAL protects transaction recovery, yet a data page can still be partially written during power loss. If an 8 KiB page is half-written, old and new portions may mix. The database must detect or repair this before applying log records.
 
-### 12.1. Page checksum
+### 12.1. Page Checksums
 
-Database có thể lưu checksum cùng page. Khi đọc page, engine tính lại checksum và so sánh với giá trị đã lưu. Nếu không khớp, page có thể đã bị torn hoặc hỏng.
+A database can store a checksum alongside each page. When reading a page, the engine recomputes the checksum and compares it against the stored value. A mismatch indicates the page may be torn or corrupted.
 
-Checksum giúp phát hiện lỗi, không tự khôi phục nội dung đúng. Để sửa, hệ thống cần bản sao, backup, full-page image trong log hoặc một cơ chế phục hồi khác.
+Checksums detect errors; they do not recover valid content on their own. Repair requires a valid replica, backup, full-page image in the log, or another recovery mechanism.
 
-### 12.2. Full-page image
+### 12.2. Full-Page Images
 
-Một số WAL ghi **full-page image** (ảnh toàn trang) của page ở lần sửa đầu tiên sau checkpoint. Nếu page bị torn, recovery có thể phục hồi toàn bộ page từ image rồi replay các log record tiếp theo.
+Some WAL implementations record a **full-page image** of a page on its first modification after a checkpoint. If a page becomes torn, recovery can restore the entire page from the image before replaying subsequent log records.
 
-Full-page image tăng lượng log nhưng giảm rủi ro khi một page bị ghi không nguyên tử. Engine có thể tối ưu bằng cách chỉ ghi ảnh ở những thời điểm cần thiết.
+Full-page images increase log volume but reduce the risk from non-atomic page writes. Engines may optimize this by logging images only when required.
 
-### 12.3. Doublewrite buffer
+### 12.3. Doublewrite Buffer
 
-Một kỹ thuật khác là **doublewrite buffer**. Database ghi bản page đầy đủ vào một vùng staging được thiết kế để ghi an toàn, đồng bộ vùng đó, rồi mới ghi page vào vị trí cuối. Sau crash, nếu page chính bị torn, database có thể dùng bản staging còn nguyên để khôi phục.
+Another technique is a **doublewrite buffer**. The database writes full pages into a staging area designed for safe writing, syncs that area, and only then writes pages to their final locations. After a crash, if a primary page is torn, the database can recover from the intact staged copy.
 
-Tên gọi và cách triển khai khác nhau giữa các engine. Doublewrite bổ sung bảo vệ cho data page; nó không thay thế WAL và không có nghĩa mỗi transaction được ghi hai lần theo cùng một cách trên mọi database.
+Naming and implementations vary across engines. Doublewrite adds protection for data pages; it does not replace WAL, nor does it mean every transaction is written twice identically across all databases.
 
-## 13. Copy-on-write và cập nhật bằng gốc mới
+## 13. Copy-on-Write and Updating via a New Root
 
-**Copy-on-write (COW)** tránh ghi đè trực tiếp block đang được dùng. Thay vào đó, hệ thống ghi dữ liệu mới vào block mới, sau đó cập nhật một con trỏ hoặc root metadata để chuyển sang phiên bản mới.
+**Copy-on-write (COW)** avoids overwriting blocks currently in use. Instead, the system writes new data into new blocks and then updates a pointer or root metadata to switch to the new version.
 
-Ví dụ một cấu trúc cây:
+Tree structure example:
 
-1. Cây cũ có root R0 và các node cũ.
-2. Muốn thay một node, hệ thống ghi node mới và các node cha mới trên đường từ node đó đến root.
-3. Đồng bộ các block mới xuống lưu trữ.
-4. Cập nhật root pointer sang R1 bằng một thao tác commit có thể phục hồi.
-5. Sau commit, cây mới trở thành phiên bản hiện hành; block cũ có thể được thu hồi khi không còn snapshot hoặc reader tham chiếu.
+1. The old tree has root R0 and old nodes.
+2. To modify a node, the system writes a new node and new parent nodes along the path from that node to the root.
+3. Sync the new blocks to storage.
+4. Update the root pointer to R1 via a recoverable commit operation.
+5. After commit, the new tree becomes the active version; old blocks can be reclaimed once no snapshots or readers reference them.
 
 ~~~mermaid
 flowchart TD
-    subgraph Old["Phiên bản cũ"]
+    subgraph Old["Old version"]
         R0["Root R0"] --> A0["Node A"]
         R0 --> B0["Node B"]
     end
-    subgraph New["Phiên bản mới"]
-        R1["Root R1"] --> A1["Node A mới"]
+    subgraph New["New version"]
+        R1["Root R1"] --> A1["New Node A"]
         R1 --> B0
     end
-    R0 -. "sau commit" .-> R1
+    R0 -. "after commit" .-> R1
 ~~~
 
-COW được dùng trong một số filesystem, storage engine và cấu trúc dữ liệu persistent. Nó giúp người đọc nhìn thấy một root cũ hoặc root mới thay vì cấu trúc bị cập nhật nửa chừng.
+COW is used in several filesystems, storage engines, and persistent data structures. It lets readers observe either the old root or the new root rather than a half-updated structure.
 
-Tuy nhiên, root pointer vẫn là điểm commit quan trọng. Hệ thống phải bảo đảm mọi block mới được ghi bền vững trước khi root mới trở thành root hiện hành. Nếu không, root có thể trỏ đến block chưa tồn tại hoặc bị torn. Việc cập nhật root thường cần checksum, bản sao, journal hoặc một cơ chế atomic commit phù hợp.
+However, the root pointer remains a critical commit point. The system must ensure all new blocks are durably written before the new root becomes active. Otherwise, the root could point to non-existent or torn blocks. Updating the root usually requires checksums, redundant copies, journals, or an appropriate atomic commit mechanism.
 
-### 13.1. Journaling và COW
+### 13.1. Journaling vs. COW
 
-| Đặc điểm | Journaling | Copy-on-write |
+| Feature | Journaling | Copy-on-write |
 |---|---|---|
-| Cách cập nhật | Ghi thay đổi vào journal rồi áp dụng vào vị trí chính | Ghi phiên bản mới ở vị trí khác rồi chuyển root/pointer |
-| Phục hồi | Replay hoặc bỏ transaction theo commit record | Chọn root/metadata commit hợp lệ |
-| Ghi đè block cũ | Có thể ghi đè sau khi journal an toàn | Thường tránh ghi đè block đang được tham chiếu |
-| Lợi ích | Phục hồi metadata hoặc transaction theo log | Snapshot và cập nhật theo phiên bản thuận tiện |
-| Chi phí | Journal I/O và checkpoint | Ghi thêm node/block, thu hồi block cũ và quản lý fragmentation |
+| Update style | Writes changes to journal, then applies to primary location | Writes new version elsewhere, then switches root/pointer |
+| Recovery | Replays or discards transactions per commit records | Selects valid committed root/metadata |
+| Overwriting old blocks | May overwrite after journal is safe | Generally avoids overwriting referenced blocks |
+| Benefits | Log-based metadata or transaction recovery | Facilitates snapshots and versioned updates |
+| Costs | Journal I/O and checkpointing | Writing extra nodes/blocks, reclaiming old blocks, managing fragmentation |
 
-Hai kỹ thuật không loại trừ nhau. Một filesystem hoặc database có thể kết hợp journaling, COW, checksum và replication.
+These two techniques are not mutually exclusive. A filesystem or database may combine journaling, COW, checksums, and replication.
 
-## 14. Tính nguyên tử của transaction và ACID
+## 14. Transaction Atomicity and ACID
 
-Trong cơ sở dữ liệu quan hệ, **ACID** mô tả bốn thuộc tính thường mong muốn của transaction:
+In relational databases, **ACID** describes four desired transaction properties:
 
-- **Atomicity**: mọi thay đổi trong transaction cùng được commit hoặc bị rollback.
-- **Consistency**: transaction đưa dữ liệu từ một trạng thái hợp lệ sang trạng thái hợp lệ theo các ràng buộc được khai báo.
-- **Isolation**: các transaction đồng thời không nhìn thấy những trạng thái trung gian trái với mức cô lập được chọn.
-- **Durability**: sau khi commit được xác nhận, thay đổi vẫn còn sau crash theo cam kết của database.
+- **Atomicity**: all changes in a transaction either commit together or roll back.
+- **Consistency**: a transaction moves data from one valid state to another valid state obeying declared constraints.
+- **Isolation**: concurrent transactions do not see intermediate states violating the chosen isolation level.
+- **Durability**: once a commit is acknowledged, changes survive crashes per the database's guarantees.
 
-Atomicity và durability khác nhau. Một transaction có thể được phục hồi về trạng thái “chưa commit” sau crash, nhờ đó atomicity được giữ, nhưng nếu database đã trả commit success rồi mà dữ liệu mất thì durability đã bị vi phạm.
+Atomicity and durability differ. A transaction can be rolled back to an "uncommitted" state after a crash—preserving atomicity—yet if the database returned commit success and the data was lost, durability has been violated.
 
-### 14.1. Commit record là ranh giới
+### 14.1. The Commit Record as the Boundary
 
-Trong WAL, commit record bền vững là ranh giới để recovery phân biệt transaction đã commit. Nếu crash xảy ra trước khi commit record bền vững, transaction không được xem là đã commit, dù một số page có thể đã được ghi. Nếu crash xảy ra sau commit record bền vững, recovery phải bảo đảm thay đổi của transaction xuất hiện sau khi khởi động lại.
+In WAL, a durable commit record is the boundary recovery uses to distinguish committed transactions. If a crash happens before the commit record is durable, the transaction is not considered committed, even if some pages were written out. If a crash occurs after the commit record is durable, recovery must ensure the transaction's changes appear after restart.
 
-Vì vậy, database không nên trả thành công cho client chỉ vì commit record đã nằm trong RAM hoặc page cache. Nó phải chờ log đạt mức bền vững mà cấu hình durability cam kết.
+Thus, a database must not report success to a client merely because a commit record sits in RAM or the page cache. It must wait until the log reaches the durability level promised by the durability configuration.
 
-### 14.2. Durability có thể cấu hình
+### 14.2. Configurable Durability
 
-Một số database cung cấp chế độ giảm đồng bộ log để tăng tốc. Ví dụ, commit có thể được xác nhận trước khi WAL được flush, hoặc dữ liệu có thể được đồng bộ theo chu kỳ. Chế độ này có thể chấp nhận mất các transaction gần nhất khi crash.
+Some databases offer reduced log synchronization modes for higher speed. For example, commits may be acknowledged before the WAL is flushed, or data may be synced periodically. These modes accept losing the most recent transactions on a crash.
 
-Đó là một đánh đổi rõ ràng giữa độ trễ và độ bền. Hệ thống cần chọn cấu hình theo yêu cầu nghiệp vụ: một số dữ liệu có thể tái tạo, còn giao dịch thanh toán hoặc sổ cái thường cần cam kết bền vững nghiêm ngặt hơn.
+This is an explicit trade-off between latency and durability. Systems should choose configurations matching business needs: some data can be regenerated, whereas payment transactions or ledgers typically demand strict durability guarantees.
 
-## 15. Ví dụ về thứ tự ghi và crash consistency
+## 15. Example of Write Ordering and Crash Consistency
 
-Giả sử một ứng dụng lưu một bản ghi mới và cập nhật chỉ mục để trỏ đến bản ghi đó. Có hai dữ liệu:
+Suppose an application stores a new record and updates an index to point to it. There are two pieces of data:
 
-- `record`: nội dung bản ghi.
-- `index`: con trỏ từ khóa đến vị trí của bản ghi.
+- `record`: record contents.
+- `index`: pointer from key to the record's location.
 
-Nếu `index` được ghi bền vững trước `record`, crash có thể để lại chỉ mục trỏ đến dữ liệu chưa được ghi. Một trình đọc sẽ tìm thấy vị trí nhưng đọc nội dung cũ hoặc không hợp lệ.
+If `index` is durably persisted before `record`, a crash can leave the index pointing to unwritten data. A reader would locate the position but read stale or invalid contents.
 
-Thứ tự an toàn có thể là:
+A safe ordering could be:
 
 ~~~text
 write(record)
@@ -470,184 +470,184 @@ fsync(index_file)
 acknowledge_success()
 ~~~
 
-Đây là mô hình đơn giản. Nếu record và index nằm trong cùng database, WAL hoặc transaction của engine có thể bảo đảm thứ tự và atomicity hiệu quả hơn. Nếu hai tệp độc lập, cần xác định cách phục hồi khi chỉ một lần fsync thành công.
+This is a simplified model. If record and index reside in the same database, the engine's WAL or transactions can enforce ordering and atomicity more efficiently. If two separate files are used, recovery behavior must be defined when only the first `fsync` succeeds.
 
-### 15.1. Bảng phân tích trạng thái
+### 15.1. State Analysis Table
 
-| Điểm crash | Dữ liệu có thể tồn tại | Cách phục hồi |
+| Crash Point | Possible Surviving Data | Recovery Action |
 |---|---|---|
-| Trước khi ghi record | Không có record mới | Không cập nhật index |
-| Sau write record nhưng trước fsync | Record có thể mất hoặc ghi một phần | Không xem thao tác là bền vững |
-| Sau fsync record, trước index | Record mới tồn tại nhưng chưa được tìm thấy qua index | Có thể tiếp tục cập nhật index hoặc dọn record mồ côi |
-| Sau write index nhưng trước fsync index | Index có thể mất hoặc ở trạng thái cũ/mới tùy filesystem | Phục hồi từ log hoặc kiểm tra tính nhất quán |
-| Sau fsync index | Record và index được xác nhận theo thứ tự đã chọn | Có thể xác nhận thành công theo hợp đồng |
+| Before writing record | No new record | Do not update index |
+| After record write, before fsync | Record may be lost or partially written | Do not treat operation as durable |
+| After record fsync, before index | New record exists but is unreachable via index | Finish updating index or clean up orphan record |
+| After index write, before index fsync | Index may be lost or in old/new state depending on filesystem | Recover from log or run consistency check |
+| After index fsync | Record and index are confirmed in chosen order | Safe to acknowledge success per contract |
 
-Một giao thức tốt xác định rõ những trạng thái trung gian có thể xuất hiện và cách phục hồi từng trạng thái.
+A sound protocol explicitly defines every possible intermediate state and how recovery handles each one.
 
-## 16. Append-only log và phát hiện bản ghi dở
+## 16. Append-Only Logs and Detecting Incomplete Records
 
-Một số hệ thống lưu dữ liệu dưới dạng log chỉ nối thêm. Thay vì cập nhật record tại chỗ, chúng ghi record mới ở cuối tệp rồi dùng offset hoặc index để tìm bản ghi mới nhất.
+Some systems store data as an append-only log. Instead of updating records in place, they append new records to the end of the file and use offsets or indexes to find the latest record.
 
-Một record log có thể gồm:
+A log record might contain:
 
 ~~~text
 +----------------+----------------+----------------+------------------+
 | Magic / Version| Length         | Sequence / ID  | Payload          |
 +----------------+----------------+----------------+------------------+
-| Checksum       | Commit marker hoặc trailer                    |
-+---------------------------------------------------------------+
+| Checksum       | Commit marker or trailer                           |
++---------------------------------------------------------------------+
 ~~~
 
-Khi khởi động lại, recovery quét log:
+On restart, recovery scans the log:
 
-1. Kiểm tra magic, version và length.
-2. Kiểm tra record có đủ byte hay không.
-3. Kiểm tra checksum.
-4. Xác định record có commit marker hoặc trạng thái hợp lệ theo định dạng không.
-5. Dừng tại phần đuôi không hoàn chỉnh và cắt bỏ hoặc bỏ qua theo quy tắc của log.
+1. Check magic bytes, version, and length.
+2. Verify the record contains all expected bytes.
+3. Verify the checksum.
+4. Check whether the record has a valid commit marker or status per format rules.
+5. Stop at any incomplete tail and truncate or ignore it per log rules.
 
-Checksum giúp phát hiện record hỏng; length giúp nhận diện record thiếu byte. Commit marker hoặc transaction ID giúp phân biệt record đã được commit. Định dạng phải được thiết kế sao cho recovery không nhầm phần đuôi dở dang thành record hợp lệ.
+Checksums detect corrupted records; length fields detect truncated records. Commit markers or transaction IDs distinguish committed records. Formats must be designed so recovery never mistakes an incomplete tail for a valid record.
 
-`append` hoặc ghi ở cuối tệp không tự bảo đảm toàn bộ record là atomic hay durable. Ứng dụng vẫn cần xử lý partial write, đồng bộ đúng thời điểm và có quy trình scan/recovery.
+`append` or writing at the end of a file does not automatically make an entire record atomic or durable. Applications still need to handle partial writes, synchronize at the right points, and implement scan/recovery logic.
 
-## 17. Durability qua replication và giới hạn của xác nhận
+## 17. Durability via Replication and Acknowledgment Limits
 
-Độ bền có thể được tăng bằng cách lưu bản sao trên nhiều thiết bị hoặc node. Tuy nhiên, “đã có nhiều bản sao” và “đã commit bền vững” là hai khái niệm cần gắn với giao thức.
+Durability can be strengthened by storing copies across multiple devices or nodes. Still, "having multiple copies" and "durably committed" must both be tied strictly to the protocol.
 
-Ví dụ, hệ thống replicated log có thể xác nhận ghi sau khi:
+For instance, a replicated log system might acknowledge a write after:
 
-- Leader đã append entry vào log cục bộ.
-- Một số follower đã nhận và lưu entry.
-- Entry đã được commit theo quy tắc quorum hoặc consensus của hệ thống.
+- The leader has appended the entry to its local log.
+- A number of followers have received and stored the entry.
+- The entry has committed per the system's quorum or consensus rules.
 
-Một số hệ thống chỉ chờ follower nhận vào RAM, một số yêu cầu follower flush xuống storage. Mức bảo đảm khác nhau. Nếu một node báo ack trước khi ghi bền vững, mất điện đồng thời ở nhiều node có thể làm mất dữ liệu dù trước đó đã có nhiều replica nhận message.
+Some systems only wait for followers to buffer in RAM, while others require followers to flush to storage. Guarantees differ. If nodes ack before durable persistence, simultaneous power loss across nodes can still lose data even though multiple replicas received the message.
 
-Replication cũng không thay thế backup. Xóa nhầm, mã hóa dữ liệu độc hại hoặc lỗi logic có thể được nhân bản sang mọi replica. Backup độc lập và kiểm thử khôi phục giải quyết một lớp rủi ro khác.
+Replication also does not replace backups. Accidental deletions, malicious encryption, or logic bugs can be replicated to every replica. Independent backups and tested restores address a different class of risk.
 
-## 18. Kiểm thử crash consistency
+## 18. Testing Crash Consistency
 
-Crash consistency khó kiểm thử bằng cách chỉ chạy ứng dụng nhiều lần rồi xem kết quả cuối. Cần chủ động tạo sự cố tại các ranh giới ghi và kiểm tra trạng thái sau phục hồi.
+Crash consistency is hard to verify simply by running an application repeatedly and checking the final output. Failures must be actively triggered at write boundaries to inspect post-recovery state.
 
-### 18.1. Liệt kê các điểm crash
+### 18.1. Enumerating Crash Points
 
-Với một giao thức cập nhật gồm nhiều bước, hãy đánh dấu điểm có thể crash:
+For a multi-step update protocol, mark potential crash points:
 
-- Trước lần ghi đầu tiên.
-- Sau khi dữ liệu được ghi vào page cache.
-- Sau mỗi lần flush hoặc `fsync`.
-- Sau khi ghi commit marker.
-- Sau khi rename hoặc cập nhật root pointer.
-- Sau khi thiết bị báo hoàn tất nhưng trước khi ứng dụng nhận response.
+- Before the first write.
+- After data is written to the page cache.
+- After each flush or `fsync`.
+- After writing a commit marker.
+- After renaming or updating a root pointer.
+- After the device reports completion but before the application receives the response.
 
-Mỗi điểm phải có trạng thái được phép sau recovery. Ví dụ, transaction chưa commit có thể bị bỏ; transaction đã xác nhận commit phải xuất hiện đầy đủ.
+Every point must yield an allowed post-recovery state. For example, uncommitted transactions may be discarded; acknowledged committed transactions must appear intact.
 
-### 18.2. Fault injection
+### 18.2. Fault Injection
 
-Có thể dùng fault injection để:
+Fault injection can be used to:
 
-- Dừng tiến trình tại các điểm xác định.
-- Gây lỗi I/O hoặc trả partial write.
-- Mô phỏng thiết bị chậm, mất kết nối hoặc trả lỗi flush.
-- Cắt nguồn máy thử nghiệm hoặc reset máy ảo ở thời điểm có ghi.
-- Khởi động lại filesystem/database và kiểm tra recovery.
+- Terminate processes at deterministic points.
+- Inject I/O errors or partial writes.
+- Simulate slow devices, disconnects, or flush errors.
+- Cut power to test machines or reset VMs during active writes.
+- Restart the filesystem/database and verify recovery.
 
-Kill tiến trình chỉ kiểm tra một phần mô hình lỗi. Nó không mô phỏng đầy đủ power loss vì kernel và thiết bị vẫn có thể tiếp tục flush dữ liệu sau khi tiến trình chết. Muốn kiểm tra power-loss behavior cần môi trường thử nghiệm phù hợp và thiết bị có thể kiểm soát nguồn hoặc fault model.
+Killing a process tests only part of the failure model. It does not fully simulate power loss because the kernel and hardware may continue flushing data after the process dies. Testing power-loss behavior requires an appropriate test harness and power-controllable hardware or fault models.
 
-### 18.3. Kiểm tra bất biến
+### 18.3. Checking Invariants
 
-Sau mỗi lần phục hồi, không chỉ kiểm tra “file có tồn tại” mà cần kiểm tra bất biến:
+After each recovery, check invariants rather than merely checking "does the file exist":
 
-- Không có index trỏ đến record không tồn tại.
-- Không có hai bản ghi cùng định danh nếu giao thức yêu cầu duy nhất.
-- Mỗi transaction đã xác nhận commit có đầy đủ hiệu ứng.
-- Transaction chưa commit không để lại hiệu ứng nghiệp vụ nhìn thấy.
-- Checksum và cấu trúc page/log hợp lệ.
-- Filesystem có thể mount và metadata không bị hỏng.
+- No index points to a non-existent record.
+- No duplicate records share the same identifier if uniqueness is required.
+- Every acknowledged committed transaction has its complete effects present.
+- Uncommitted transactions leave no visible business effects.
+- Checksums and page/log structures are valid.
+- The filesystem mounts cleanly and metadata is uncorrupted.
 
-Nên chạy nhiều lần với các vị trí crash khác nhau, vì một lịch ghi cụ thể có thể che giấu lỗi ordering.
+Run tests repeatedly across different crash points, because one specific write schedule can mask ordering bugs.
 
-## 19. Xử lý lỗi đồng bộ và xác nhận commit
+## 19. Handling Sync Errors and Commit Acknowledgments
 
-Một lỗi quan trọng là bỏ qua kết quả của `fsync`, `fdatasync`, `close` hoặc thao tác flush. Một lần ghi trước đó có thể đã được chấp nhận nhưng lỗi chỉ được báo khi hệ thống thực hiện writeback.
+A critical bug is ignoring the return status of `fsync`, `fdatasync`, `close`, or flush operations. An earlier write may have been accepted while an error is only reported during writeback.
 
-Quy tắc thực hành:
+Practical rules:
 
-1. Kiểm tra số byte trả về từ mọi lần ghi; lặp lại khi chỉ ghi được một phần và xử lý lỗi.
-2. Kiểm tra kết quả đồng bộ dữ liệu.
-3. Nếu đồng bộ trả lỗi, không xác nhận thao tác đã bền vững.
-4. Giữ đủ thông tin để báo lỗi và phục hồi; không âm thầm coi transaction đã thành công.
-5. Xem xét rằng sau một lỗi I/O, trạng thái lưu trữ có thể không rõ ràng; cần recovery hoặc kiểm tra trước khi tiếp tục ghi.
+1. Check byte counts returned by every write; retry on partial writes and handle errors.
+2. Check the result of data synchronization calls.
+3. If synchronization returns an error, never confirm the operation as durable.
+4. Retain enough information to report errors and recover; never silently treat a failed transaction as successful.
+5. Recognize that after an I/O error, storage state may be ambiguous; run recovery or verification before continuing writes.
 
-Một số hệ thống có thể trả lỗi trễ ở lần đồng bộ hoặc đóng file descriptor, do đó chỉ kiểm tra `write()` là chưa đủ. Cách xử lý cụ thể phụ thuộc API và hệ điều hành.
+Some systems report deferred errors during sync or closing a file descriptor, making checking `write()` alone insufficient. Exact handling depends on APIs and operating systems.
 
-## 20. Mức độ bền vững và đánh đổi hiệu năng
+## 20. Durability Levels and Performance Trade-Offs
 
-Độ bền vững không phải lúc nào cũng là lựa chọn nhị phân. Hệ thống có thể cung cấp các mức cam kết khác nhau:
+Durability is not always a binary choice. Systems may offer varying commitment tiers:
 
-| Mức | Ví dụ | Rủi ro còn lại |
+| Level | Example | Remaining Risk |
 |---|---|---|
-| Chỉ nhận vào buffer ứng dụng | Ghi vào buffer của runtime | Mất khi tiến trình crash |
-| Kernel đã nhận dữ liệu | Ghi vào page cache | Mất khi kernel crash hoặc power loss trước writeback |
-| Thiết bị đã nhận ghi vào cache volatile | Controller xác nhận ghi nhưng cache không có PLP | Có thể mất khi mất nguồn |
-| Thiết bị xác nhận bền vững | Flush/FUA thành công theo hợp đồng | Vẫn có thể mất do lỗi phần cứng vượt mô hình hoặc firmware sai |
-| Nhiều replica đã commit | Consensus/quorum theo cấu hình | Phụ thuộc số replica, nơi flush và failure domain |
-| Có backup độc lập | Backup ở hệ thống hoặc vùng lỗi khác | Phụ thuộc thời điểm backup và khả năng restore |
+| Accepted into application buffer only | Written to runtime buffer | Lost on process crash |
+| Accepted by kernel | Written to page cache | Lost on kernel crash or power loss before writeback |
+| Device accepted into volatile cache | Controller acks write without PLP | Can be lost on power loss |
+| Device confirmed durable | Successful Flush/FUA per contract | Still vulnerable to hardware faults beyond model or buggy firmware |
+| Committed across multiple replicas | Consensus/quorum per config | Depends on replica count, where flushes occur, and failure domains |
+| Independent backup | Backup in another system or failure domain | Depends on backup point-in-time and restorability |
 
-Đồng bộ quá thường xuyên có thể làm giảm throughput vì mỗi flush tạo ranh giới chờ. Các kỹ thuật như group commit, batching, write combining và checkpoint giúp giảm chi phí mà vẫn giữ hợp đồng độ bền.
+Syncing too frequently can lower throughput because each flush introduces a wait boundary. Techniques such as group commit, batching, write combining, and checkpointing reduce overhead while preserving durability contracts.
 
-Khi thiết kế, hãy xác định dữ liệu nào cần bền vững trước khi phản hồi người dùng, dữ liệu nào có thể ghi trễ, và khoảng mất dữ liệu tối đa mà nghiệp vụ chấp nhận. Không nên giảm durability mặc định mà không hiểu hệ quả.
+When designing, identify which data must be durable before replying to users, which can be written lazily, and what maximum data loss window the business accepts. Never weaken default durability without understanding the consequences.
 
-## 21. Những lỗi thiết kế thường gặp
+## 21. Common Design Mistakes
 
-| Cách làm sai | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Coi `write()` thành công là dữ liệu đã bền vững | Dữ liệu còn trong page cache và mất khi crash | Dùng `fsync` hoặc cơ chế commit phù hợp |
-| Giả định sector hoặc page write luôn atomic | Torn write làm hỏng dữ liệu hoặc metadata | Dựa vào bảo đảm atomic write thực tế; dùng checksum/WAL/COW |
-| Ghi metadata trỏ đến block trước khi block bền vững | Metadata trỏ đến nội dung cũ hoặc chưa có | Thiết lập write ordering và barrier |
-| Chỉ fsync file sau atomic rename | Directory entry có thể chưa bền vững | Đồng bộ file trước rename và thư mục sau rename |
-| Nghĩ journal bảo vệ toàn bộ nội dung file | Metadata hợp lệ nhưng dữ liệu ứng dụng có thể cũ/thiếu | Hiểu chế độ journaling và đồng bộ dữ liệu cần thiết |
-| Trả commit success trước khi WAL bền vững | Transaction đã xác nhận có thể mất sau crash | Flush log đến commit record trước khi ack |
-| Bỏ qua lỗi fsync/close | Không phát hiện writeback hoặc thiết bị lỗi | Kiểm tra và xử lý mọi kết quả I/O |
-| Dùng mutex/memory barrier để thay storage flush | Thứ tự RAM đúng nhưng dữ liệu chưa bền vững | Dùng primitive lưu trữ cho ordering và durability |
-| Xem replication là backup | Lỗi logic hoặc xóa nhầm lan sang replica | Duy trì backup độc lập và kiểm thử restore |
-| Chỉ thử process kill để chứng minh power-loss safety | Không kiểm tra cache thiết bị và mất nguồn | Dùng fault model và thử nghiệm power-loss phù hợp |
+| Treating `write()` success as durable | Data sits in page cache and is lost on crash | Use `fsync` or an appropriate commit mechanism |
+| Assuming sector or page writes are always atomic | Torn writes corrupt data or metadata | Rely on verified atomic write guarantees; use checksums/WAL/COW |
+| Writing metadata pointing to a block before the block is durable | Metadata points to old or unwritten content | Enforce write ordering and barriers |
+| Only fsyncing the file after an atomic rename | Directory entry may not be durable | Sync the file before rename and the directory after rename |
+| Assuming journals protect all file contents | Metadata is valid while app data may be stale/missing | Understand journaling modes and explicitly sync needed data |
+| Returning commit success before WAL is durable | Acknowledged transactions can vanish on crash | Flush log through commit record before acknowledging |
+| Ignoring fsync/close errors | Writeback or device failures go undetected | Check and handle all I/O results |
+| Using mutexes/memory barriers instead of storage flushes | RAM ordering holds but data is not persistent | Use storage primitives for ordering and durability |
+| Treating replication as backup | Logic bugs or accidental deletes replicate | Maintain independent backups and test restores |
+| Testing only process kill to prove power-loss safety | Fails to test device caches and power cut | Use proper fault models and power-loss testing |
 
-## 22. Quy trình thiết kế cập nhật bền vững
+## 22. Designing Durable Updates
 
-Khi xây dựng một thao tác lưu trữ quan trọng, hãy trả lời lần lượt:
+When building a critical storage operation, answer sequentially:
 
-1. Trạng thái hợp lệ trước và sau thao tác là gì?
-2. Nếu crash sau từng bước, trạng thái nào có thể xuất hiện?
-3. Đâu là điểm commit hoặc marker xác định thao tác đã hoàn tất?
-4. Các dữ liệu nào phải được ghi trước dữ liệu nào?
-5. Đơn vị ghi nào có thể bị torn và làm sao phát hiện?
-6. API nào đồng bộ dữ liệu, metadata và directory entry?
-7. Thiết bị có write cache volatile, flush/FUA và PLP ra sao?
-8. Recovery sẽ redo, undo, replay journal hay chọn root nào?
-9. Ứng dụng chỉ xác nhận thành công sau ranh giới durability nào?
-10. Có thể kiểm thử crash ở các ranh giới đó và kiểm tra bất biến nào?
+1. What are the valid states before and after the operation?
+2. If a crash occurs after each step, what states can appear?
+3. Where is the commit point or marker defining completion?
+4. Which data must be written before which other data?
+5. Which write units could be torn and how are they detected?
+6. Which APIs sync data, metadata, and directory entries?
+7. How do the device's volatile write cache, flush/FUA, and PLP behave?
+8. Will recovery redo, undo, replay a journal, or select a root?
+9. After which durability boundary may the application confirm success?
+10. Can crashes be injected at those boundaries and what invariants are checked?
 
-Hãy viết rõ hợp đồng trong tài liệu API. Ví dụ, “thành công” có thể có nghĩa dữ liệu đã được ghi vào buffer, đã được broker nhận, đã commit trên một node hoặc đã được flush trên quorum. Các mức này không tương đương.
+Document the contract clearly in API docs. For example, "success" might mean written to a buffer, accepted by a broker, committed on one node, or flushed across a quorum. These levels are not equivalent.
 
-## 23. Tự kiểm tra
+## 23. Self-Check
 
-1. Atomicity, write ordering và durability khác nhau thế nào?
-2. Vì sao `write()` trả về đủ byte vẫn chưa chứng minh dữ liệu đã bền vững?
-3. Page cache và device write cache có vai trò gì?
-4. Torn write là gì và vì sao kích thước logical sector không đủ để chứng minh atomicity?
-5. Flush và FUA khác nhau ở điểm nào?
-6. Vì sao memory barrier không thay thế write barrier hoặc `fsync`?
-7. Vì sao thay thế tệp an toàn cần đồng bộ cả file và thư mục?
-8. Journaling filesystem bảo vệ điều gì và không bảo vệ điều gì?
-9. WAL cần ghi log trước data page vì lý do nào?
-10. Commit record bền vững có ý nghĩa gì đối với recovery?
-11. Full-page image và doublewrite buffer giúp xử lý torn page như thế nào?
-12. Copy-on-write cần bảo vệ root pointer ra sao?
-13. Vì sao replication không thay thế backup?
-14. Vì sao kill tiến trình không mô phỏng đầy đủ power loss?
+1. How do atomicity, write ordering, and durability differ?
+2. Why does `write()` returning the full byte count not prove data is durable?
+3. What roles do the page cache and device write cache play?
+4. What is a torn write, and why is logical sector size insufficient to prove atomicity?
+5. How do Flush and FUA differ?
+6. Why does a memory barrier not replace a write barrier or `fsync`?
+7. Why does safe file replacement require syncing both the file and the directory?
+8. What does a journaling filesystem protect, and what does it not protect?
+9. Why must WAL write logs before data pages?
+10. What does a durable commit record mean for recovery?
+11. How do full-page images and doublewrite buffers mitigate torn pages?
+12. How must copy-on-write protect the root pointer?
+13. Why does replication not replace backups?
+14. Why does killing a process fail to fully simulate power loss?
 
-**Gợi ý trả lời:** Atomicity ngăn trạng thái nửa chừng; ordering giữ thứ tự phụ thuộc; durability giữ dữ liệu sau sự cố; `write()` có thể chỉ cập nhật page cache; page cache nằm trong RAM còn device cache nằm ở controller/thiết bị; torn write cập nhật một phần đơn vị ghi; flush đẩy ghi trước đó khỏi cache volatile còn FUA gắn yêu cầu bền vững với một lệnh ghi; memory barrier điều khiển thứ tự bộ nhớ chứ không lưu trữ; file fsync bảo vệ nội dung còn directory fsync bảo vệ namespace; journaling chủ yếu phục hồi cấu trúc metadata theo chế độ; WAL phải bền vững trước data page để recovery có log redo/undo; commit record phân định transaction đã commit; full-page image/doublewrite có thể khôi phục page nguyên vẹn; COW phải ghi block mới trước khi chuyển root; replication có thể nhân bản lỗi logic; process kill vẫn để kernel và thiết bị hoạt động.
+**Answer hints:** Atomicity prevents half-done states; ordering preserves dependencies; durability preserves data across crashes; `write()` may only update the page cache; page cache sits in RAM while device cache sits in the controller/device; torn write partially updates a write unit; flush pushes prior writes out of volatile cache while FUA binds durability to a specific write; memory barriers order memory rather than storage; file fsync protects contents while directory fsync protects namespace; journaling primarily recovers metadata structure per mode; WAL must be durable before data pages so recovery has logs to redo/undo; commit records distinguish committed transactions; full-page images/doublewrite recover intact pages; COW must write new blocks before switching the root; replication can replicate logic errors; killing a process leaves the kernel and devices running.
 
-## 24. Kết luận
+## 24. Conclusion
 
-Lưu trữ bền vững đòi hỏi hệ thống phân biệt rõ tính nguyên tử, thứ tự ghi và độ bền sau sự cố. Một lần `write()` thành công có thể chỉ mới đưa dữ liệu vào page cache; flush, FUA, barrier và các API như `fsync` tạo ranh giới đồng bộ theo hợp đồng của hệ điều hành và thiết bị. Filesystem journaling giúp phục hồi metadata, còn database WAL bảo đảm log commit bền vững trước khi data page được ghi; copy-on-write tạo phiên bản mới rồi chuyển root sau khi dữ liệu mới an toàn. Để hệ thống phục hồi đúng, cần xác định điểm commit, xử lý torn write, kiểm tra lỗi I/O và kiểm thử crash tại từng ranh giới. Độ bền là cam kết xuyên suốt từ ứng dụng đến phần cứng, không chỉ là thuộc tính của một lời gọi ghi đơn lẻ.
+Persistent storage requires clearly distinguishing atomicity, write ordering, and crash durability. A successful `write()` may only place data in the page cache; flushes, FUA, barriers, and APIs like `fsync` establish synchronization boundaries under OS and device contracts. Filesystem journaling aids metadata recovery, while database WAL guarantees durable commit logs before data pages are written; copy-on-write creates new versions and switches the root only after new data is safe. For reliable recovery, systems must define commit points, guard against torn writes, check I/O errors, and test crashes at every boundary. Durability is an end-to-end commitment from application to hardware, never a property of a single isolated write call.

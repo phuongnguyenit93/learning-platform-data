@@ -1,23 +1,23 @@
-# Kiểm tra đồ thị, thành phần thiếu và đăng ký không rõ ràng
+# Graph Validation, Missing Components, and Ambiguous Registrations
 
-Trong chương **Bộ chứa DI** của module **Dependency Injection**, việc chuyển từ **constructor injection bằng Java thuần** sang một **DI container** làm thay đổi cách ứng dụng lắp ghép đối tượng. Trước đây, composition root gọi `new` và truyền từng phụ thuộc. Khi dùng container, ta khai báo hoặc đăng ký cách tạo các thành phần; container thực hiện việc **tìm, chọn, tạo và nối** các phụ thuộc theo các quy tắc của nó.
+In the **DI Containers** chapter of the **Dependency Injection** module, moving from **constructor injection in plain Java** to a **DI container** changes how an application wires objects. Previously, the composition root called `new` and passed each dependency. With a container, we declare or register how components are created; the container handles **finding, selecting, creating, and connecting** dependencies according to its rules.
 
-Điều này tạo ra một câu hỏi quan trọng: **Làm sao biết đồ thị đối tượng có thể được dựng một cách nhất quán?** Một service có thể yêu cầu thành phần chưa đăng ký; một interface có thể có quá nhiều implementation cùng phù hợp; hai constructor có thể phụ thuộc lẫn nhau; hoặc một singleton có thể vô tình giữ tài nguyên thuộc scope của request.
+This raises an important question: **How do we know the object graph can be assembled consistently?** A service may ask for an unregistered component; an interface may have too many matching implementations; two constructors may depend on each other; or a singleton may accidentally retain a request-scoped resource.
 
-Kiểm tra đồ thị (*dependency graph validation*) là cách phát hiện những sai sót đó càng gần thời điểm khởi động hoặc kiểm thử cấu hình càng tốt. Đây vẫn là bài học về **DI và Inversion of Control (IoC)**: mã sử dụng phụ thuộc không phải tự tìm đối tượng, nhưng người cấu hình cần đảm bảo rằng mọi phụ thuộc bắt buộc có một lựa chọn hợp lệ và vòng đời phù hợp.
+*Dependency graph validation* is how we detect such mistakes as close to startup or configuration testing as possible. This remains a lesson on **DI and Inversion of Control (IoC)**: code using dependencies does not have to locate objects itself, yet the person configuring the graph must ensure every required dependency has a valid selection and compatible lifecycle.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Vẽ và đọc đồ thị đăng ký phụ thuộc theo **hợp đồng, implementation, qualifier và scope**.
-- Phân biệt **thiếu thành phần**, **đăng ký mơ hồ**, **vòng phụ thuộc** và **sai vòng đời**.
-- Xác định lúc nào container có thể kiểm tra đồ thị và những lỗi chỉ xuất hiện khi chạy.
-- Thiết kế cách chọn implementation rõ ràng tại **composition root** thay vì dựa vào sự tình cờ của thứ tự đăng ký.
-- Viết một bộ kiểm tra mô hình đồ thị nhỏ bằng **Java 11 thuần** và kiểm thử các ca lỗi mà không phụ thuộc framework.
-- Biết cách chuyển các nguyên tắc này sang cấu hình DI container thực tế, đồng thời không nhầm xác thực cấu hình với kiểm thử hành vi.
+- Draw and read a dependency registration graph by **contract, implementation, qualifier, and scope**.
+- Distinguish **missing components**, **ambiguous registrations**, **dependency cycles**, and **lifecycle mismatches**.
+- Identify when a container can validate the graph and which errors surface only at runtime.
+- Design explicit implementation selection at the **composition root** instead of relying on accidental registration order.
+- Write a small graph-model validator in **plain Java 11** and test error cases without depending on a framework.
+- Translate these principles to real DI container configuration without confusing configuration validation with behavioral testing.
 
-## 1. Container kiểm tra những gì?
+## 1. What Does a Container Validate?
 
-Giả sử ứng dụng đặt thuê xe có `CheckoutService` phụ thuộc vào `PricingPolicy` và `BookingRepository`:
+Suppose a car-rental application has `CheckoutService` depending on `PricingPolicy` and `BookingRepository`:
 
 ```java
 interface PricingPolicy {
@@ -39,32 +39,32 @@ final class CheckoutService {
 }
 ```
 
-Constructor thể hiện hai yêu cầu bắt buộc. Một composition root viết bằng Java thuần có thể cấp trực tiếp các instance. Với container, thông tin tương đương nằm ở **định nghĩa/đăng ký** (*registration, binding, bean definition*) và các quy tắc phân giải:
+The constructor expresses two required dependencies. A composition root written in plain Java supplies instances directly. With a container, equivalent information resides in **definitions/registrations** (*registration, binding, bean definition*) and resolution rules:
 
-| Câu hỏi | Điều cần xác định |
+| Question | What Must Be Determined |
 | --- | --- |
-| `CheckoutService` có được đăng ký không? | Có đường tạo instance hoặc factory phù hợp hay không |
-| `PricingPolicy` được cấp bằng implementation nào? | Có ít nhất một ứng viên phù hợp với hợp đồng và qualifier yêu cầu |
-| Có nhiều `PricingPolicy` cùng phù hợp không? | Có quy tắc lựa chọn rõ ràng để tránh mơ hồ |
-| `BookingRepository` có thể được tạo không? | Tất cả phụ thuộc **của chính repository** cũng phải phân giải được |
-| Có vòng trong chuỗi constructor không? | Có thể xác định thứ tự tạo hoặc cơ chế hợp lệ theo thiết kế không |
-| Scope có tương thích không? | Đối tượng sống lâu có giữ đối tượng theo request sai cách không |
-| Tài nguyên tạo ra có được đóng đúng lúc không? | Có chủ sở hữu và cơ chế shutdown cho pool, client, executor không |
+| Is `CheckoutService` registered? | Whether a valid instantiation path or factory exists |
+| Which implementation provides `PricingPolicy`? | Whether at least one candidate matches the required contract and qualifier |
+| Do multiple `PricingPolicy` beans match? | Whether an explicit selection rule avoids ambiguity |
+| Can `BookingRepository` be constructed? | All dependencies **of the repository itself** must also resolve |
+| Is there a cycle in the constructor chain? | Whether a valid creation order or design-approved mechanism exists |
+| Are scopes compatible? | Whether a long-lived object improperly holds a per-request object |
+| Are created resources closed on time? | Whether an owner and shutdown mechanism exist for pools, clients, and executors |
 
-**Lưu ý:** không có một quy tắc kiểm tra duy nhất áp dụng cho mọi DI container. Container có thể dựa trên annotation, file cấu hình, module registration, reflection hoặc mã sinh lúc biên dịch. Một số lỗi được phát hiện lúc compile/build, một số lúc startup, và một số chỉ khi một nhánh tạo đối tượng được dùng. Vì vậy cần đọc hành vi của framework và phiên bản cụ thể.
+**Note:** there is no single validation rule across all DI containers. Containers may rely on annotations, configuration files, module registrations, reflection, or build-time generated code. Some errors are caught at compile/build time, some at startup, and some only when a specific object-creation branch is exercised. Read the behavior of your specific framework and version.
 
-### 1.1. Hai đồ thị liên quan, nhưng không trùng nhau
+### 1.1. Two Related Graphs That Are Not Identical
 
-- **Đồ thị khai báo**: mô tả mỗi definition có thể cung cấp kiểu/hợp đồng nào và nó cần những phụ thuộc nào.
-- **Đồ thị instance lúc chạy**: cho biết instance cụ thể nào được tạo, chia sẻ và đang giữ tham chiếu tới instance nào.
+- **Declaration graph:** describes which types/contracts each definition can provide and which dependencies it needs.
+- **Runtime instance graph:** shows which concrete instances are created, shared, and holding references to which other instances.
 
-Một definition `BookingRepository` được đăng ký theo request scope có thể sinh ra nhiều instance ở những request khác nhau. Một provider có thể chưa tạo instance cho đến khi được gọi. Vì thế kiểm tra đồ thị khai báo giúp phát hiện nhiều lỗi cấu hình, nhưng **không tự chứng minh toàn bộ hành vi runtime**.
+A `BookingRepository` definition registered as request-scoped can produce multiple instances across different requests. A provider may not instantiate anything until invoked. Thus, validating the declaration graph catches many configuration errors, yet **does not by itself prove all runtime behavior**.
 
-## 2. Ba lỗi thường gặp: thiếu, mơ hồ và có vòng
+## 2. Three Common Errors: Missing, Ambiguous, and Cyclic
 
-### 2.1. Thiếu thành phần (*missing dependency*)
+### 2.1. Missing Dependency
 
-Đồ thị ban đầu:
+Initial graph:
 
 ```mermaid
 flowchart TD
@@ -75,21 +75,21 @@ flowchart TD
     class Repo missing
 ```
 
-`CheckoutService` yêu cầu `BookingRepository` nhưng không có định nghĩa nào phù hợp. Nếu repository là phụ thuộc bắt buộc, container không đủ thông tin để tạo service.
+`CheckoutService` requests `BookingRepository`, yet no matching definition exists. If the repository is a required dependency, the container lacks enough information to construct the service.
 
-Điều cần kiểm tra:
+Items to verify:
 
-1. **Đúng kiểu và qualifier chưa?** Đã đăng ký `BookingRepository` hay chỉ đăng ký một hợp đồng khác có tên gần giống?
-2. **Có nằm trong phạm vi container hiện tại không?** Một module cấu hình có thể chưa được import/scan/enable.
-3. **Có điều kiện môi trường không?** Definition bị loại do profile, feature flag hoặc cấu hình điều kiện.
-4. **Các generic có đúng không?** `Repository<Booking>` và `Repository<Customer>` không thể tùy tiện coi là cùng một binding.
-5. **Có đang cố dùng dependency tùy chọn cho hành vi bắt buộc không?** Nếu không có repository thì use case đặt thuê không thể lưu đơn, nên không nên âm thầm trả về thành công.
+1. **Right type and qualifier?** Was `BookingRepository` registered, or only another contract with a similar name?
+2. **Within the current container's scope?** A configuration module might not have been imported/scanned/enabled.
+3. **Environment conditions?** The definition may have been excluded by a profile, feature flag, or conditional config.
+4. **Right generics?** `Repository<Booking>` and `Repository<Customer>` cannot casually be treated as the same binding.
+5. **Using an optional dependency for required behavior?** Without a repository, the booking use case cannot save orders, so it should not quietly succeed.
 
-Sửa bằng cách **đăng ký adapter thích hợp** hoặc điều chỉnh hợp đồng constructor cho đúng nhu cầu. Không nên gọi `new JdbcBookingRepository(...)` bên trong `CheckoutService` chỉ để né lỗi container; cách đó làm mất ranh giới DI.
+Fix by **registering an appropriate adapter** or adjusting the constructor contract to reflect actual needs. Do not call `new JdbcBookingRepository(...)` inside `CheckoutService` just to work around a container error; that destroys the DI boundary.
 
-### 2.2. Đăng ký không rõ ràng (*ambiguous dependency*)
+### 2.2. Ambiguous Dependency
 
-Giả sử có hai chính sách giá:
+Suppose there are two pricing policies:
 
 ```java
 final class StandardPricing implements PricingPolicy {
@@ -103,25 +103,25 @@ final class WeeklyPricing implements PricingPolicy {
 }
 ```
 
-Đoạn trên chỉ minh họa hai implementation; ví dụ Java chạy đầy đủ ở phần 5 có công thức thực. Nếu constructor chỉ yêu cầu `PricingPolicy` và container thấy **nhiều ứng viên hợp lệ ngang nhau**, nó không thể suy ra nghiệp vụ muốn dùng giá thường hay khuyến mãi.
+The snippet above only illustrates two implementations; the complete runnable Java example in section 5 has actual formulas. If a constructor simply requests `PricingPolicy` and the container finds **multiple equally eligible candidates**, it cannot deduce whether the business intends standard or promotional pricing.
 
 ```mermaid
 flowchart TD
-    Checkout["CheckoutService<br/>cần PricingPolicy"] --> Need["PricingPolicy"]
+    Checkout["CheckoutService<br/>needs PricingPolicy"] --> Need["PricingPolicy"]
     Need --> Standard["StandardPricing"]
     Need --> Weekly["WeeklyPricing"]
 ```
 
-Các cách giải quyết có chủ đích:
+Intentional ways to resolve this:
 
-- **Qualifier/định danh**: nơi lắp ghép yêu cầu chính xác policy `weekly` hoặc `standard`.
-- **Lựa chọn mặc định rõ**: dùng cơ chế primary/default khi phù hợp với quy tắc của container, kèm lý do nghiệp vụ.
-- **Đổi hợp đồng**: nếu application cần đồng thời cả hai chính sách, tiêm một cấu trúc hoặc selector có hợp đồng lựa chọn rõ ràng, thay vì đòi một `PricingPolicy` duy nhất.
-- **Loại bỏ đăng ký thừa**: nếu chỉ có một policy hợp lệ ở môi trường hiện tại, cấu hình để các definition không phù hợp không tham gia phân giải.
+- **Qualifier/identifier:** the wiring layer explicitly requests the `weekly` or `standard` policy.
+- **Explicit default selection:** use primary/default mechanisms when consistent with container rules, backed by a business rationale.
+- **Change the contract:** if the application needs both policies simultaneously, inject a collection or selector with a clear selection contract instead of asking for a single `PricingPolicy`.
+- **Remove redundant registrations:** if only one policy is valid in the current environment, configure ineligible definitions so they do not participate in resolution.
 
-**Không nên dựa vào thứ tự đăng ký** nếu framework không cam kết thứ tự đó quyết định ứng viên. Cũng không nên chọn ngẫu nhiên một policy chỉ để container khởi động, vì đây là quyết định ảnh hưởng trực tiếp đến kết quả nghiệp vụ.
+**Do not rely on registration order** if the framework does not guarantee that order determines the candidate. Nor should you pick an arbitrary policy just to make the container boot, since this decision directly affects business results.
 
-### 2.3. Phụ thuộc vòng (*circular dependency*)
+### 2.3. Circular Dependency
 
 ```mermaid
 flowchart LR
@@ -129,9 +129,9 @@ flowchart LR
     Payment --> Booking
 ```
 
-Nếu constructor `BookingService` cần `PaymentService` và constructor `PaymentService` cần lại `BookingService`, một đồ thị constructor bắt buộc như vậy không có thứ tự tạo trực tiếp theo kiểu dựng từ các node lá lên. Một số container phát hiện và từ chối vòng, trong khi cơ chế proxy/lazy hoặc setter ở framework khác có thể xử lý một số trường hợp. **Khả năng cho chương trình khởi động không đồng nghĩa ranh giới trách nhiệm đã tốt.**
+If `BookingService`'s constructor requires `PaymentService` and `PaymentService`'s constructor requires `BookingService`, such a mandatory constructor graph has no straightforward bottom-up creation order. Some containers detect and reject cycles, whereas proxy/lazy mechanisms or setters in other frameworks may handle certain cases. **Being able to start the program does not mean responsibility boundaries are sound.**
 
-Trong một luồng đặt thuê có thanh toán, nguyên nhân có thể là hai service đang cùng điều phối một workflow. Một `CheckoutCoordinator` nhận cả hai service rồi chủ động gọi từng bước thường làm quan hệ rõ hơn:
+In a booking-with-payment flow, the root cause may be two services co-orchestrating a single workflow. A `CheckoutCoordinator` taking both services and invoking each step explicitly usually clarifies the relationship:
 
 ```text
 CheckoutCoordinator
@@ -139,69 +139,69 @@ CheckoutCoordinator
     -> PaymentService -> PaymentGateway
 ```
 
-Vòng trong **đồ thị đối tượng bắt buộc** khác với một đối tượng dữ liệu có tham chiếu hai chiều (ví dụ parent/child). Cần xác định đúng đồ thị trước khi kết luận.
+A cycle in the **required object graph** differs from a data model holding bidirectional references (such as parent/child). Identify the graph properly before drawing conclusions.
 
-## 3. Một phép phân giải cần xem cả hợp đồng và ngữ cảnh
+## 3. Resolution Must Inspect Both Contract and Context
 
-Khi container tìm phụ thuộc, mô tả đơn giản `type → implementation` thường chưa đủ. Một yêu cầu có thể bao gồm:
+When a container looks up a dependency, a simple `type → implementation` description is often insufficient. A request can involve:
 
-| Thành phần phân giải | Ví dụ | Vì sao ảnh hưởng kết quả? |
+| Resolution Component | Example | Why Does It Affect the Result? |
 | --- | --- | --- |
-| **Hợp đồng / kiểu** | `PricingPolicy` | Chỉ ứng viên tương thích mới có thể cung cấp |
-| **Qualifier / tên** | `weekly` | Chọn implementation được công bố cho mục đích cụ thể |
-| **Điều kiện / profile** | Chỉ bật adapter JDBC trong production | Tập ứng viên khác giữa môi trường test và production |
-| **Generic / tham số kiểu** | `Repository<Booking>` | Phân biệt repository của các mô hình khác nhau |
-| **Scope** | Singleton, request, prototype | Ảnh hưởng thời điểm tạo và tính hợp lệ của quan hệ chia sẻ |
-| **Factory / provider** | Tạo session theo request | Thời điểm tạo có thể trì hoãn, nhưng hợp đồng vẫn phải rõ |
-| **Quy tắc ưu tiên** | Primary/default theo framework | Chỉ có ý nghĩa nếu được cấu hình và công bố minh bạch |
+| **Contract / type** | `PricingPolicy` | Only compatible candidates can supply it |
+| **Qualifier / name** | `weekly` | Selects the implementation advertised for a specific purpose |
+| **Condition / profile** | Enable JDBC adapter only in production | Candidate set differs between test and production environments |
+| **Generics / type parameters** | `Repository<Booking>` | Distinguishes repositories of different models |
+| **Scope** | Singleton, request, prototype | Affects creation timing and validity of sharing relationships |
+| **Factory / provider** | Create session per request | Creation time can be deferred, yet the contract must stay clear |
+| **Precedence rules** | Primary/default per framework | Meaningful only if configured and documented transparently |
 
-Chú ý **qualifier không có cùng ngữ nghĩa ở mọi framework**. Ví dụ, Spring có cơ chế `@Qualifier` và `@Primary`, còn CDI dùng bộ qualifier và quy tắc phân giải riêng. Mỗi framework cũng có thể xử lý bean name, aliases, generic và conditional registration khác nhau. Không áp một quy tắc chọn ứng viên đơn giản cho mọi hệ thống.
+Note that **qualifiers do not share the exact same semantics across all frameworks**. For instance, Spring has `@Qualifier` and `@Primary`, whereas CDI uses its own qualifier annotations and resolution rules. Frameworks can also differ in bean names, aliases, generics, and conditional registrations. Do not apply one simplistic candidate-selection rule to every system.
 
-### 3.1. Phân biệt hai dạng "đăng ký trùng"
+### 3.1. Distinguishing Two Kinds of "Duplicate Registration"
 
-Một container có thể gặp:
+A container may encounter:
 
-- **Nhiều definition khác nhau cùng cung cấp một interface**: đây có thể là thiết kế hợp lệ, nhưng một điểm injection không chỉ rõ lựa chọn sẽ bị mơ hồ.
-- **Hai definition đụng cùng tên/key**: tùy framework, cấu hình có thể bị từ chối, ghi đè hoặc xử lý theo quy tắc cụ thể; vấn đề cần quan sát là binding nào thực sự còn hiệu lực.
+- **Multiple different definitions providing the same interface:** this can be a valid design, yet an injection point that fails to specify a choice becomes ambiguous.
+- **Two definitions colliding on the same name/key:** depending on the framework, configuration may be rejected, overridden, or handled by specific rules; what matters is observing which binding actually remains effective.
 
-Vì vậy, lỗi "đăng ký không rõ ràng" không chỉ là có hai class implements một interface. Cần nhìn **điểm injection** và **tập ứng viên hiệu lực** trong đúng môi trường.
+Thus, an "ambiguous registration" error is not merely having two classes implementing an interface. You must examine the **injection point** and the **effective candidate set** in the exact environment.
 
-## 4. Khi nào phát hiện lỗi: biên dịch, khởi động hay lúc chạy?
+## 4. When Are Errors Caught: Compile Time, Startup, or Runtime?
 
-Một số container hoặc công cụ kiểm tra được đồ thị tại build/compile time. Nhiều container kiểm tra trong quá trình khởi tạo context; nhưng bean được tạo lười, provider, điều kiện runtime hoặc đường gọi ít khi dùng có thể làm lỗi xuất hiện muộn.
+Some containers or tools can validate the graph at build/compile time. Many containers validate during context initialization; however, lazily created beans, providers, runtime conditions, or rarely invoked call paths can delay failures.
 
-| Thời điểm | Phát hiện tốt những gì? | Giới hạn |
+| Phase | What It Catches Well | Limitations |
 | --- | --- | --- |
-| **Biên dịch / build** | Sai kiểu, metadata/graph được công cụ phân tích tĩnh hỗ trợ | Không biết mọi điều kiện cấu hình và giá trị runtime |
-| **Startup / tạo context** | Thiếu binding, ứng viên mơ hồ, nhiều vòng constructor, cấu hình sai được kích hoạt | Không chắc đã khởi tạo mọi bean lazy hoặc mọi scope |
-| **Tạo request / gọi provider** | Lỗi trong dependency tạo muộn, request scope hoặc nhánh được chọn khi chạy | Lỗi có thể xảy ra sau khi hệ thống phục vụ traffic |
-| **Integration test** | Khả năng kết nối database, API, transaction, timeout, shutdown | Chỉ bao phủ cấu hình và kịch bản thực sự được chạy |
+| **Compile / build** | Type mismatches, metadata/graphs supported by static analysis tools | Does not know all configuration conditions and runtime values |
+| **Startup / context creation** | Missing bindings, ambiguous candidates, many constructor cycles, activated misconfigurations | May not instantiate all lazy beans or every scope |
+| **Request creation / provider call** | Errors in lazily created dependencies, request scopes, or runtime-chosen branches | Failures may happen after the system starts serving traffic |
+| **Integration test** | Database connectivity, APIs, transactions, timeouts, shutdown | Covers only the configurations and scenarios actually exercised |
 
-**Fail fast** là mục tiêu tốt cho các phụ thuộc bắt buộc: phát hiện cấu hình sai trước khi nhận request. Nhưng không nên cam kết "context khởi động thành công thì không còn lỗi DI". Lỗi từ các nguồn động hoặc tài nguyên bên ngoài vẫn cần được kiểm tra và xử lý.
+**Fail fast** is a good goal for required dependencies: catch misconfigurations before accepting requests. Still, never promise "if the context starts, no DI errors remain." Failures from dynamic sources or external resources still need testing and handling.
 
-### 4.1. Khởi động đúng môi trường cần kiểm chứng
+### 4.1. Booting the Exact Environment That Needs Verification
 
-Một đồ thị thành công ở profile `test` không chứng minh profile `production` đã đăng ký đủ thành phần. Ví dụ test dùng `InMemoryBookingRepository`, còn production yêu cầu `JdbcBookingRepository` và `DataSource`. Cấu hình production có thể thiếu nguồn kết nối hoặc có thêm bean trùng.
+A graph succeeding under the `test` profile does not prove the `production` profile registered all required components. For example, tests use `InMemoryBookingRepository`, while production requires `JdbcBookingRepository` and `DataSource`. Production configuration might lack the data source or have an extra conflicting bean.
 
-Cần có kiểm tra độc lập với cấu hình tương ứng; bí mật hoặc tài nguyên mạng không nhất thiết phải dùng thật trong unit test, nhưng **đường phân giải** của các module bắt buộc phải được kiểm tra theo đúng các lựa chọn cấu hình.
+Independent verification with the corresponding configuration is necessary; secrets or live network resources do not strictly have to be used in unit tests, yet the **resolution paths** of required modules must be checked under the exact configuration choices.
 
-## 5. Ví dụ Java 11 thuần: mô tả và kiểm tra đồ thị trước khi lắp ghép
+## 5. Plain Java 11 Example: Describing and Validating a Graph Before Wiring
 
-Ví dụ sau **không triển khai DI container**. Nó tạo một bộ kiểm tra metadata nhỏ để thấy cách một điểm injection có thể **thiếu**, **mơ hồ**, **có vòng** hoặc **giữ sai scope**. Sau khi mô hình hợp lệ, `main` vẫn lắp ghép bằng constructor injection để nhấn mạnh ý nghĩa của composition root.
+The following example **does not implement a DI container**. It builds a small metadata validator to show how an injection point can be **missing**, **ambiguous**, **cyclic**, or **holding an incompatible scope**. Once the model is valid, `main` still wires objects using constructor injection to highlight the role of the composition root.
 
-### 5.1. Quy ước riêng của bộ kiểm tra
+### 5.1. Conventions Specific to This Validator
 
-Để ví dụ ngắn gọn, ta dùng các quy ước **minh họa**, không mặc định trùng với Spring/CDI:
+To keep the example concise, we use **illustrative** conventions that do not assume exact parity with Spring or CDI:
 
-1. Một definition gồm **ID**, kiểu được công bố, qualifier tùy chọn, scope và danh sách phụ thuộc bắt buộc.
-2. Yêu cầu **không có qualifier** tìm **mọi** definition cung cấp kiểu tương ứng. Nếu có hơn một ứng viên thì báo mơ hồ.
-3. Yêu cầu **có qualifier** chỉ tìm definition có đúng qualifier đó.
-4. Với một quan hệ **inject trực tiếp instance**, singleton giữ request-scoped instance được coi là lỗi scope trong mô hình.
-5. Chỉ duyệt những definition **có thể đi tới từ root được yêu cầu**. Một definition chưa được tham chiếu có thể chưa được kiểm tra.
+1. A definition consists of an **ID**, published type, optional qualifier, scope, and list of required dependencies.
+2. A request **without a qualifier** finds **all** definitions providing the matching type. More than one candidate triggers ambiguity.
+3. A request **with a qualifier** finds only definitions having that exact qualifier.
+4. For a **direct instance injection** relationship, a singleton holding a request-scoped instance is treated as a scope error in the model.
+5. Only definitions **reachable from the requested root** are traversed. Unreferenced definitions may remain unchecked.
 
-Trong container thật, quy tắc qualifier, scope proxy, collection injection, generics, ưu tiên và bean condition cần theo tài liệu framework. Bộ kiểm tra dưới đây chỉ mô phỏng các nguyên lý.
+In a real container, rules for qualifiers, scoped proxies, collection injection, generics, priority, and bean conditions follow the framework's documentation. The validator below only simulates the core principles.
 
-Lưu vào file `DiGraphValidationDemo.java`; yêu cầu **Java 11 trở lên**:
+Save to `DiGraphValidationDemo.java`; requires **Java 11 or higher**:
 
 ```bash
 javac DiGraphValidationDemo.java
@@ -222,7 +222,7 @@ import java.util.stream.Collectors;
 public final class DiGraphValidationDemo {
     enum Scope { SINGLETON, REQUEST }
 
-    // Key của một điểm injection: kiểu và qualifier (nếu có).
+    // Key of an injection point: type and qualifier (if any).
     static final class Need {
         final Class<?> type;
         final String qualifier;
@@ -250,7 +250,7 @@ public final class DiGraphValidationDemo {
         }
     }
 
-    // Metadata khai báo; chưa có factory hay instance thật.
+    // Declarative metadata; no real factory or instance yet.
     static final class Definition {
         final String id;
         final Class<?> provides;
@@ -331,7 +331,7 @@ public final class DiGraphValidationDemo {
         }
     }
 
-    // Các hợp đồng và một application service.
+    // Contracts and an application service.
     interface PricingPolicy {
         long quote(int days);
     }
@@ -416,7 +416,7 @@ public final class DiGraphValidationDemo {
         }
     }
 
-    // Chỉ dùng để tạo metadata cho trường hợp vòng.
+    // Used only to build metadata for the cycle case.
     static final class NodeA {}
     static final class NodeB {}
 
@@ -431,7 +431,7 @@ public final class DiGraphValidationDemo {
     public static void main(String[] args) {
         Need root = Need.type(CheckoutService.class);
 
-        // A. Thiếu BookingRepository.
+        // A. Missing BookingRepository.
         Catalog missing = new Catalog()
                 .add("checkout", CheckoutService.class, null, Scope.SINGLETON,
                         Need.named(PricingPolicy.class, "weekly"),
@@ -440,7 +440,7 @@ public final class DiGraphValidationDemo {
         mustHave(missing.validate(root), "MISSING:");
         System.out.println("Thieu thanh phan: detected");
 
-        // B. Hai ứng viên PricingPolicy cho injection không qualifier.
+        // B. Two PricingPolicy candidates for an unqualified injection.
         Catalog ambiguous = new Catalog()
                 .add("checkout", CheckoutService.class, null, Scope.SINGLETON,
                         Need.type(PricingPolicy.class),
@@ -460,7 +460,7 @@ public final class DiGraphValidationDemo {
         mustHave(cycle.validate(Need.type(NodeA.class)), "CYCLE:");
         System.out.println("Vong phu thuoc: detected");
 
-        // D. Singleton đang giữ request-scoped repository trực tiếp.
+        // D. Singleton directly holding a request-scoped repository.
         Catalog wrongScope = new Catalog()
                 .add("checkout", CheckoutService.class, null, Scope.SINGLETON,
                         Need.named(PricingPolicy.class, "weekly"),
@@ -470,7 +470,7 @@ public final class DiGraphValidationDemo {
         mustHave(wrongScope.validate(root), "SCOPE:");
         System.out.println("Scope khong phu hop: detected");
 
-        // E. Chọn weekly rõ ràng, mọi binding bắt buộc đều có.
+        // E. Weekly selected explicitly, all required bindings present.
         Catalog valid = new Catalog()
                 .add("checkout", CheckoutService.class, null, Scope.SINGLETON,
                         Need.named(PricingPolicy.class, "weekly"),
@@ -483,7 +483,7 @@ public final class DiGraphValidationDemo {
             throw new AssertionError("Invalid graph: " + issues);
         }
 
-        // Composition root thật của demo: lắp ghép bằng Java thuần.
+        // Actual composition root of the demo: plain Java wiring.
         PricingPolicy policy = new WeeklyPricing(100_000L);
         MemoryBookingRepository repository = new MemoryBookingRepository();
         CheckoutService checkout = new CheckoutService(policy, repository);
@@ -497,7 +497,7 @@ public final class DiGraphValidationDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Thieu thanh phan: detected
@@ -508,26 +508,26 @@ Do thi hop le: 630000 VND
 Kiem thu Java thuan: PASS
 ```
 
-Với giá `100_000` VND/ngày, 7 ngày có giá gốc `700_000` VND; chính sách giảm 10% còn **630_000 VND**. Các ca lỗi được kiểm tra **trước khi dựng service thực tế**. Trong chương trình thật, container có thể xây dựng và xác thực các định nghĩa này thay cho bộ kiểm tra tự viết.
+With a daily rate of `100_000` VND, 7 days has a base price of `700_000` VND; the 10% discount policy leaves **630_000 VND**. The error cases are checked **before building the actual service**. In a real program, a container can construct and validate these definitions in place of a hand-written validator.
 
-### 5.2. Đọc đúng kết quả
+### 5.2. Reading the Output Accurately
 
-| Trường hợp | Đồ thị khai báo | Kết luận |
+| Case | Declaration Graph | Conclusion |
 | --- | --- | --- |
-| A | `CheckoutService → BookingRepository` không có ứng viên | Thiếu binding bắt buộc |
-| B | `CheckoutService → PricingPolicy` có hai ứng viên ngang nhau | Lựa chọn không rõ ràng |
-| C | `NodeA → NodeB → NodeA` | Chu trình constructor |
-| D | Singleton checkout giữ trực tiếp repository scope request | Sai quan hệ vòng đời theo quy ước của ví dụ |
-| E | Checkout chọn `PricingPolicy[weekly]` và có repository | Đồ thị khai báo phù hợp theo các quy tắc mô phỏng |
+| A | `CheckoutService → BookingRepository` has no candidates | Missing required binding |
+| B | `CheckoutService → PricingPolicy` has two equal candidates | Ambiguous selection |
+| C | `NodeA → NodeB → NodeA` | Constructor cycle |
+| D | Singleton checkout directly holds a request-scoped repository | Invalid lifecycle relationship per the example's rules |
+| E | Checkout explicitly selects `PricingPolicy[weekly]` and has a repository | Declaration graph valid under simulated rules |
 
-Ví dụ **không xác thực mã Java bằng reflection**, không khởi tạo theo definition và không thay thế một container thật. Những definition trong `Catalog` là **metadata do người viết khai báo**; một lỗi quên thêm cạnh vào metadata sẽ không được phát hiện. `Catalog.validate(...)` chỉ duyệt từ root được chỉ định, và tên qualifier chỉ là một chuỗi theo quy tắc đơn giản của bài tập. Hành vi thực của Spring/CDI phải được kiểm tra trong chính container đó.
+The example **does not inspect Java code via reflection**, does not instantiate from definitions, and does not replace a real container. The definitions in `Catalog` are **author-declared metadata**; forgetting to add an edge in metadata will go undetected. `Catalog.validate(...)` only traverses from the specified root, and qualifier names are simple strings under the exercise's simplified rules. Real behavior of Spring/CDI must be verified inside that container itself.
 
-## 6. Phân giải mơ hồ bằng cách giữ quyết định ở nơi lắp ghép
+## 6. Resolving Ambiguity by Keeping Decisions at the Wiring Boundary
 
-Điểm cần giữ là **consumer không tự đi tìm thành phần**:
+The principle to preserve is that **consumers do not look up components themselves**:
 
 ```java
-// Ví dụ hướng phụ thuộc tốt:
+// Good dependency direction example:
 final class QuoteService {
     private final PricingPolicy pricing;
 
@@ -537,19 +537,19 @@ final class QuoteService {
 }
 ```
 
-Trong ứng dụng Java thuần, composition root chọn:
+In a plain Java application, the composition root chooses:
 
 ```java
-// Minh họa: WeeklyPricing được định nghĩa ở phần 5.
+// Illustration: WeeklyPricing is defined in section 5.
 PricingPolicy pricing = new DiGraphValidationDemo.WeeklyPricing(100_000L);
 // QuoteService service = new QuoteService(pricing);
 ```
 
-Khi chuyển sang container, có thể định nghĩa tường minh một binding tên `weekly` và chỉ định nó cho điểm injection tương ứng. Nếu chính sách cần được chọn theo **loại khách hàng ở thời điểm request**, thay vì gắn cứng một bean, có thể dùng **PricingPolicySelector** hoặc factory nghiệp vụ có hợp đồng cụ thể. Trong cả hai trường hợp, quyết định chọn chính sách là có chủ đích, không phải "lấy bean đầu tiên".
+When moving to a container, you can explicitly define a binding named `weekly` and assign it to the matching injection point. If the policy must be selected by **customer type at request time**, instead of hardcoding one bean, you can use a **`PricingPolicySelector`** or a business factory with a specific contract. In both cases, selecting the policy is intentional, not "grab the first bean."
 
-### 6.1. Ví dụ cấu hình Spring ở mức khái niệm
+### 6.1. Conceptual Spring Configuration Example
 
-Đoạn dưới đây **chỉ minh họa ý nghĩa của cấu hình framework**, cần các dependency và import Spring tương ứng, không nằm trong file Java 11 tự chạy ở phần 5:
+The snippet below **only illustrates the meaning of framework configuration**; it requires the corresponding Spring dependencies and imports, and is not part of the standalone Java 11 file in section 5:
 
 ```java
 @Configuration
@@ -573,120 +573,120 @@ class PricingConfiguration {
 }
 ```
 
-Ở đây, `@Qualifier("weeklyPricing")` thể hiện ý định của điểm injection. Nhưng ứng dụng vẫn phải có một bean `BookingRepository` hợp lệ. Nếu thiếu, câu chuyện **missing dependency** không thay đổi chỉ vì đã giải quyết được mơ hồ của `PricingPolicy`. Trong code production, constructor injection và phạm vi quét/import cấu hình cũng cần được thiết lập đúng.
+Here, `@Qualifier("weeklyPricing")` expresses the intent of the injection point. Yet the application still needs a valid `BookingRepository` bean. If missing, the **missing dependency** issue does not disappear just because `PricingPolicy` ambiguity was solved. In production code, constructor injection and configuration scan/import scopes must also be configured properly.
 
-Với CDI, cú pháp qualifier và quy tắc chọn bean khác Spring. Không sao chép nguyên cấu hình Spring sang CDI và kỳ vọng ngữ nghĩa tương tự. Hãy dùng tài liệu của container cụ thể để xác định các điểm: bean discovery, qualifier, alternative/priority, scope và lifecycle.
+With CDI, qualifier syntax and bean-selection rules differ from Spring. Do not copy Spring configuration verbatim into CDI and expect identical semantics. Consult the specific container's documentation for bean discovery, qualifiers, alternatives/priority, scopes, and lifecycles.
 
-### 6.2. Khi nào cần một collection thay vì một bean?
+### 6.2. When Do You Need a Collection Instead of One Bean?
 
-Nếu `PromotionEngine` có nhiệm vụ **áp dụng nhiều chính sách**, yêu cầu một `PricingPolicy` duy nhất là mô hình sai ngay từ đầu. Có thể dùng một hợp đồng cho tập policy, chẳng hạn `List<DiscountRule>` được sắp xếp theo thứ tự có ý nghĩa. Khi đó việc có nhiều implementation không còn là lỗi mơ hồ: **consumer thật sự cần nhiều ứng viên**. Nhưng thứ tự áp dụng, xung đột quy tắc, cách tổng hợp và điều kiện lỗi phải được định nghĩa rõ.
+If `PromotionEngine`'s job is to **apply multiple policies**, requesting a single `PricingPolicy` is the wrong model from the start. You can use a contract for a set of policies, such as an ordered `List<DiscountRule>`. Then having multiple implementations is no longer an ambiguity error: **the consumer genuinely needs multiple candidates**. Still, application order, rule conflicts, aggregation logic, and error conditions must be defined clearly.
 
-## 7. Sai scope và vòng đời cũng là lỗi đồ thị
+## 7. Scope and Lifecycle Mismatches Are Also Graph Errors
 
-Không phải mọi lỗi đều đến từ việc thiếu hoặc trùng đăng ký. Một graph có đủ binding vẫn có thể sai do vòng đời:
+Not every error comes from missing or duplicate registrations. A graph with all bindings present can still be broken due to lifecycle:
 
 ```text
 SingletonCheckoutService
     -> RequestScopedBookingContext
 ```
 
-Nếu singleton giữ **một instance cụ thể** thuộc request scope, nó có thể tái sử dụng dữ liệu request cũ hoặc giữ object sau khi scope đã kết thúc. Một số DI container cung cấp **scoped proxy** hay provider để tra cứu instance hiện hành theo request; cơ chế đó có thể hợp lệ khi được thiết kế đúng. Nhưng tự thêm proxy chỉ để bỏ qua cảnh báo mà không hiểu ngữ nghĩa cũng gây lỗi.
+If a singleton holds **one concrete instance** from request scope, it may reuse stale request data or retain the object after the scope ends. Some DI containers provide **scoped proxies** or providers to look up the current instance per request; that mechanism can be valid when designed properly. Yet adding a proxy solely to silence a warning without understanding its semantics still causes bugs.
 
-| Thành phần | Scope thường phù hợp | Điểm cần kiểm tra |
+| Component | Typically Appropriate Scope | Points to Check |
 | --- | --- | --- |
-| `PricingPolicy` bất biến hoặc không giữ state request | Có thể singleton | Các phụ thuộc bên trong có an toàn khi dùng chung không |
-| `BookingSettings` bất biến | Một snapshot lúc khởi động nếu cấu hình cố định | Khi cần cập nhật động, xác định provider/snapshot |
-| `CheckoutService` không giữ trạng thái request | Có thể tái sử dụng | Không giữ trực tiếp transaction/request context ngắn hạn |
-| `BookingSession` hoặc transaction | Theo một thao tác/transaction | Caller phải commit/rollback và đóng theo hợp đồng |
-| Connection pool, HTTP client, executor | Thường sống cùng ứng dụng | Có chủ sở hữu và shutdown rõ ràng |
-| Request context | Theo request | Không bị đưa vào field chia sẻ sai scope |
+| Immutable or request-stateless `PricingPolicy` | Can be singleton | Are internal dependencies safe to share? |
+| Immutable `BookingSettings` | Single startup snapshot if config is fixed | When dynamic updates are needed, define provider/snapshot |
+| Request-stateless `CheckoutService` | Can be reused | Does not directly hold short-lived transaction/request contexts |
+| `BookingSession` or transaction | Per operation/transaction | Caller must commit/rollback and close per contract |
+| Connection pool, HTTP client, executor | Usually lives as long as the application | Has clear owner and shutdown |
+| Request context | Per request | Not placed into an improperly shared scope field |
 
-**`final` và interface không bảo đảm thread-safety.** Một singleton giữ `ArrayList` hoặc connection có mutable state vẫn có thể gây race condition. Cần kiểm tra cả hợp đồng đồng thời và quyền sở hữu tài nguyên.
+**`final` and interfaces do not guarantee thread safety.** A singleton holding an `ArrayList` or a stateful connection can still cause race conditions. Check both concurrency contracts and resource ownership.
 
-### 7.1. Đăng ký hợp lệ chưa đủ để vận hành đúng
+### 7.1. Valid Registration Does Not Guarantee Healthy Operation
 
-Ví dụ, một `JdbcBookingRepository` có thể được container tạo thành công vì `DataSource` đã đăng ký, nhưng database thật từ chối kết nối. Một `NetworkClient` có thể tồn tại nhưng gửi request bị timeout. Đây là lỗi **tích hợp/vận hành**, không phải thiếu bean. Cần thêm integration test, health check và xử lý lỗi phù hợp; không nên xem kiểm tra dependency graph như phép kiểm chứng toàn bộ hệ thống.
+For example, a `JdbcBookingRepository` may be constructed successfully by the container because `DataSource` is registered, yet the real database refuses connections. A `NetworkClient` may exist yet requests time out. Those are **integration/operational** errors, not missing beans. You need integration tests, health checks, and proper error handling; do not treat dependency graph validation as proof of the entire system.
 
-## 8. Cách kiểm tra cấu hình DI trong dự án
+## 8. How to Verify DI Configuration in a Project
 
-Một quy trình thực tế kết hợp **kiểm tra tĩnh, khởi động, unit test và integration test**:
+A practical workflow combines **static checks, startup, unit tests, and integration tests**:
 
-1. **Chọn root quan trọng:** entry point web/application, background worker, scheduler và những module có lifecycle riêng.
-2. **Liệt kê các hợp đồng bắt buộc:** đọc constructor của service và definition; ghi rõ type, qualifier, generic, điều kiện cấu hình và scope.
-3. **Kiểm tra tập ứng viên:** với mỗi điểm injection, xác định có đúng một lựa chọn theo ngữ nghĩa của container, hoặc một tập/selector nếu consumer cần nhiều implementation.
-4. **Tìm vòng constructor và quan hệ scope nguy hiểm:** không coi provider/lazy là giải pháp mặc định cho vòng thiết kế.
-5. **Khởi tạo context trong test cho các cấu hình chính:** tối thiểu test, staging và đường production quan trọng; kiểm tra cả bean được tạo lười hoặc scope cần thiết nếu chúng là thành phần bắt buộc.
-6. **Kiểm tra hành vi ngoài đồ thị:** test use case bằng fake/in-memory adapter, rồi test adapter thật với database/API, transaction và shutdown.
-7. **Giữ thông báo lỗi có ngữ cảnh:** nêu root, điểm injection, type/qualifier thiếu hoặc danh sách ứng viên trùng để sửa nhanh.
+1. **Choose key roots:** web/application entry points, background workers, schedulers, and modules with distinct lifecycles.
+2. **List required contracts:** read service constructors and definitions; record types, qualifiers, generics, configuration conditions, and scopes.
+3. **Check candidate sets:** for each injection point, ensure there is either exactly one selection per container semantics, or a collection/selector if the consumer needs multiple implementations.
+4. **Look for constructor cycles and dangerous scope relationships:** do not treat provider/lazy as the default fix for design cycles.
+5. **Boot the context in tests for main configurations:** at least test, staging, and key production paths; exercise critical lazy beans or scopes if they are mandatory components.
+6. **Test behavior outside the graph:** test use cases with fakes/in-memory adapters, then test real adapters against databases/APIs, transactions, and shutdown.
+7. **Keep contextual error messages:** state the root, injection point, missing type/qualifier, or list of duplicate candidates for fast diagnosis.
 
-### 8.1. Ma trận kiểm thử gợi ý
+### 8.1. Suggested Test Matrix
 
-| Kịch bản | Kỳ vọng ở bước kiểm tra | Kỳ vọng trong runtime/test |
+| Scenario | Expected at Validation Step | Expected at Runtime / Test |
 | --- | --- | --- |
-| Thiếu `BookingRepository` | Báo thiếu bean/binding bắt buộc | Không tạo một `CheckoutService` thiếu repository |
-| Hai policy cùng hợp lệ nhưng chưa chọn | Báo mơ hồ theo quy tắc container | Không chọn ngẫu nhiên một policy |
-| Chỉ định `weekly` rõ ràng | Phân giải được đúng policy | Tính tiền đúng quy tắc giảm giá |
-| Vòng constructor A–B–A | Báo vòng hoặc không dựng được graph trực tiếp | Cần xem lại coordinator/ranh giới |
-| Singleton giữ request instance trực tiếp | Báo lỗi/cảnh báo theo công cụ hoặc review | Không rò dữ liệu qua request |
-| Bean lazy thiếu dependency | Có thể chỉ lộ khi được tạo | Test ép tạo nhánh bắt buộc |
-| Root đúng nhưng database không kết nối | Graph validation có thể vẫn pass | Integration test phải phát hiện lỗi I/O |
+| Missing `BookingRepository` | Reports missing required bean/binding | Does not build a `CheckoutService` lacking a repository |
+| Two valid policies, none selected | Reports ambiguity per container rules | Does not pick a policy randomly |
+| `weekly` specified explicitly | Resolves the exact policy | Calculates discount pricing correctly |
+| Constructor cycle A–B–A | Reports cycle or refuses direct graph construction | Coordinator/boundaries need review |
+| Singleton directly holds request instance | Tooling or review reports error/warning | No data leakage across requests |
+| Lazy bean missing dependency | May surface only when instantiated | Test forces instantiation of required branch |
+| Valid root but database unreachable | Graph validation may still pass | Integration test must catch I/O failure |
 
-Trong **Java thuần**, có thể kiểm thử luồng cuối cùng bằng cách tạo instance thực và fake tại composition root. Trong **DI container**, thêm test "context starts" có ích, nhưng phải kiểm tra kết quả nghiệp vụ và các nhánh lỗi tương ứng. Không nên viết hàng trăm test chỉ xác nhận mỗi bean có thể được gọi `getBean()` nếu chúng không bổ sung điều kiện quan trọng.
+In **plain Java**, you can test the final flow by assembling real instances and fakes at the composition root. In a **DI container**, adding a "context starts" test is useful, yet you must verify business results and failure branches too. Avoid writing hundreds of tests solely asserting every bean can be fetched via `getBean()` if they add no meaningful checks.
 
-## 9. Những cách sửa nhanh dễ che lỗi
+## 9. Quick Fixes That Easily Hide Bugs
 
-| Cách làm | Vì sao nguy hiểm | Hướng giải quyết |
+| Practice | Why It Is Dangerous | Better Solution |
 | --- | --- | --- |
-| Dùng `new` adapter bên trong consumer khi container báo thiếu | Consumer bị trói vào hạ tầng, khó kiểm thử | Đăng ký adapter ở composition root/configuration |
-| Gắn `@Primary` tùy tiện vào một implementation bất kỳ | Che quyết định nghiệp vụ, khó nhận ra khi thêm policy | Chọn policy có chủ đích và ghi rõ lý do |
-| Đổi phụ thuộc bắt buộc sang nullable/optional để context khởi động | Lỗi chuyển đến runtime, use case có thể chạy thiếu chức năng | Giữ required dependency nếu chức năng bắt buộc |
-| Dùng tên bean/string magic ở nhiều nơi | Dễ lỗi chính tả, khó refactor | Đặt tên/qualifier nhất quán tại ranh giới cấu hình |
-| Bật cơ chế cho phép circular reference mà chưa phân tích | Vòng trách nhiệm bị che, invariant khởi tạo khó hiểu | Tách coordinator hoặc trích xuất phần chung |
-| Inject container/service locator vào mọi service | Không nhìn constructor là biết đủ phụ thuộc | Constructor injection qua hợp đồng rõ |
-| Tin rằng context startup pass nghĩa là graph production pass | Có profile khác, bean lazy, condition runtime | Kiểm tra môi trường và đường tạo quan trọng |
-| Mặc định bean singleton đều thread-safe | Race condition khi dependency có state | Xét scope, đồng bộ và ownership |
-| Quét toàn bộ package/module không kiểm soát | Đăng ký thừa, trùng ứng viên, khó giải thích wiring | Tổ chức module config và tập bean được công bố rõ |
+| Calling `new` on an adapter inside a consumer when container reports missing | Consumer becomes tied to infrastructure, hard to test | Register the adapter at composition root/configuration |
+| Slapping `@Primary` onto an arbitrary implementation | Hides business decisions, hard to spot when adding policies | Pick the policy intentionally and document why |
+| Turning a required dependency into nullable/optional so context boots | Error shifts to runtime; use case may run missing functionality | Keep required dependency if capability is mandatory |
+| Scattering magic bean names/strings in many places | Prone to typos, hard to refactor | Use consistent names/qualifiers at the configuration boundary |
+| Enabling circular-reference allowance without analysis | Responsibility cycle stays hidden, init invariants become unclear | Extract a coordinator or shared part |
+| Injecting the container/service locator into every service | Cannot tell all dependencies by reading constructors | Constructor injection via explicit contracts |
+| Trusting that context startup pass means production graph passes | Different profiles, lazy beans, runtime conditions exist | Test target environments and critical creation paths |
+| Assuming singleton beans are all thread-safe | Race conditions when dependencies hold state | Analyze scopes, synchronization, and ownership |
+| Uncontrolled scanning of all packages/modules | Redundant registrations, candidate collisions, hard-to-explain wiring | Organize config modules and explicitly advertise bean sets |
 
-## 10. Bài tập tự đánh giá
+## 10. Self-Assessment Exercises
 
-**Bài 1 — Thiếu thành phần.** `CheckoutService` nhận `PricingPolicy` và `BookingRepository`. Container có `WeeklyPricing` nhưng module chứa `JdbcBookingRepository` chưa được import. Đây là lỗi gì và nên sửa ở đâu?
+**Exercise 1 — Missing component.** `CheckoutService` accepts `PricingPolicy` and `BookingRepository`. The container has `WeeklyPricing`, but the module containing `JdbcBookingRepository` has not been imported. What kind of error is this and where should it be fixed?
 
-*Gợi ý:* Thiếu binding `BookingRepository` ở cấu hình hiệu lực. Kiểm tra module discovery/import và đăng ký adapter. Không thêm `new` JDBC repository vào service.
+*Hint:* Missing `BookingRepository` binding in the effective configuration. Check module discovery/imports and register the adapter. Do not add `new` JDBC repository inside the service.
 
-**Bài 2 — Mơ hồ.** `WeeklyPricing` và `StandardPricing` đều có thể cung cấp `PricingPolicy`, còn constructor chỉ khai báo `PricingPolicy`. Làm sao tránh sự lựa chọn tình cờ?
+**Exercise 2 — Ambiguity.** `WeeklyPricing` and `StandardPricing` can both provide `PricingPolicy`, while the constructor only declares `PricingPolicy`. How do you avoid accidental selection?
 
-*Gợi ý:* Chỉ định policy qua qualifier hoặc một cơ chế selection phù hợp, hoặc thiết kế selector nếu chọn theo request. Cần bảo đảm mọi implementation cùng tôn trọng hợp đồng.
+*Hint:* Specify the policy via a qualifier or an appropriate selection mechanism, or design a selector if chosen per request. Ensure all implementations uphold the contract.
 
-**Bài 3 — Hai definition trùng key.** Một module đăng ký bean tên `bookingRepo`, module khác đăng ký cùng tên. Có thể khẳng định bean nào sẽ được dùng không?
+**Exercise 3 — Two definitions with duplicate keys.** One module registers a bean named `bookingRepo`, and another module registers the same name. Can you tell for sure which bean will be used?
 
-*Gợi ý:* Không nếu chưa biết quy tắc container. Một số hệ từ chối trùng, một số có cơ chế override hoặc precedence. Cần kiểm tra cấu hình hiệu lực và loại bỏ sự mơ hồ ngoài chủ đích.
+*Hint:* Not without knowing the container's rules. Some systems reject duplicates, while some have override or precedence rules. Inspect the effective configuration and eliminate unintended ambiguity.
 
-**Bài 4 — Vòng.** `BookingService` có constructor nhận `PaymentService`, còn `PaymentService` nhận `BookingService`. Đổi một tham số thành `Supplier<BookingService>` có chắc sửa được vấn đề không?
+**Exercise 4 — Cycle.** `BookingService`'s constructor accepts `PaymentService`, and `PaymentService` accepts `BookingService`. Does changing one parameter to `Supplier<BookingService>` definitely fix the problem?
 
-*Gợi ý:* Chỉ trì hoãn việc tạo/truy cập. Trách nhiệm có thể vẫn vòng và lỗi có thể chuyển đến runtime. Xem xét một `CheckoutCoordinator` hoặc phân tách policy/port theo đúng use case.
+*Hint:* It only defers creation/access. Responsibilities may remain cyclic and errors may shift to runtime. Consider a `CheckoutCoordinator` or splitting policies/ports to fit the use cases.
 
-**Bài 5 — Scope.** Một bean singleton nhận thẳng instance `RequestContext`. Test startup chạy được do framework dùng proxy. Có thể kết luận mọi request đều an toàn chưa?
+**Exercise 5 — Scope.** A singleton bean directly receives a `RequestContext` instance. The startup test passes because the framework uses a proxy. Can you conclude all requests are safe now?
 
-*Gợi ý:* Chưa. Xác minh proxy/provider lấy context đúng scope, không truy cập ngoài request và không giữ mutable state sai chỗ. Không suy ra hành vi từ việc container khởi động.
+*Hint:* Not yet. Verify the proxy/provider resolves the right scoped context, does not access outside requests, and does not misplace mutable state. Do not infer runtime behavior solely from the container booting.
 
-**Bài 6 — Lazy.** Một provider chỉ được gọi khi người dùng yêu cầu tải báo cáo. Container khởi động thành công nhưng provider chưa có dependency cần thiết. Cần kiểm tra gì?
+**Exercise 6 — Lazy.** A provider is only invoked when a user requests a report download. The container boots cleanly, yet the provider lacks a required dependency. What needs to be checked?
 
-*Gợi ý:* Test ép tạo dependency trong đường báo cáo và kiểm tra cấu hình tương ứng. Một số container sẽ không thấy lỗi này lúc startup.
+*Hint:* Write a test that forces instantiation of the dependency along the report path and inspect the corresponding configuration. Some containers will not see this error at startup.
 
-**Bài 7 — Đồ thị hợp lệ nhưng lỗi I/O.** `CheckoutService`, `BookingRepository` và `DataSource` đều được inject thành công, nhưng database từ chối kết nối. Graph validator có sai không?
+**Exercise 7 — Valid graph but I/O failure.** `CheckoutService`, `BookingRepository`, and `DataSource` are all injected cleanly, yet the database refuses connections. Is the graph validator wrong?
 
-*Gợi ý:* Không nhất thiết. Nó xác nhận cấu hình phụ thuộc chứ không bảo đảm kết nối và giao dịch thực. Cần integration test và quan sát vận hành.
+*Hint:* Not necessarily. It validates dependency configuration, not live connectivity and actual transactions. Integration tests and operational observability are needed.
 
-## 11. Checklist trước khi chấp nhận cấu hình container
+## 11. Checklist Before Accepting a Container Configuration
 
-- Mỗi **constructor dependency bắt buộc** có ứng viên phù hợp trong **đúng môi trường** chưa?
-- Có nhiều implementation cùng phù hợp không? Nếu có, **quy tắc chọn** đã rõ ràng và có ý nghĩa nghiệp vụ chưa?
-- Qualifier/tên, generic, conditional registration và profile có được kiểm tra theo **container thực tế** chưa?
-- Có vòng trong các phụ thuộc constructor hoặc vòng trách nhiệm đang bị lazy/provider che khuất không?
-- Singleton, request scope, transaction và tài nguyên dài hạn có được lắp ghép với vòng đời tương thích không?
-- Composition root/configuration có giữ quyền chọn adapter, thay vì service tự tìm bằng container lookup không?
-- Có test khởi tạo graph cho những cấu hình chính, kể cả bean lazy/phụ thuộc tạo muộn quan trọng không?
-- Có test hành vi với Java thuần hoặc fake/in-memory adapter và integration test với hệ thống ngoài không?
-- Lỗi thiếu/mơ hồ/vòng có đủ thông tin về **type, qualifier, root và đường phụ thuộc** để chẩn đoán không?
+- Does every **required constructor dependency** have a matching candidate in the **right environment**?
+- Do multiple implementations match? If so, is the **selection rule** explicit and business-meaningful?
+- Have qualifiers/names, generics, conditional registrations, and profiles been verified against the **actual container**?
+- Are there constructor cycles or responsibility cycles masked by lazy/provider injection?
+- Are singletons, request scopes, transactions, and long-lived resources wired with compatible lifetimes?
+- Does the composition root/configuration retain adapter-selection authority, rather than services looking up via the container?
+- Are there graph-initialization tests for key configurations, including critical lazy beans / deferred dependencies?
+- Are there behavioral tests in plain Java or with fake/in-memory adapters, plus integration tests against external systems?
+- Do missing/ambiguous/cyclic errors contain enough information on **type, qualifier, root, and dependency path** to diagnose?
 
-**Kiểm tra đồ thị phụ thuộc** giúp biến lỗi lắp ghép thành lỗi được nhìn thấy sớm và có thể sửa có chủ đích. **Thành phần thiếu** yêu cầu bổ sung binding đúng nơi; **đăng ký không rõ ràng** yêu cầu quyết định implementation minh bạch; **vòng và sai scope** yêu cầu xem lại ranh giới trách nhiệm và vòng đời. Từ constructor injection và composition root trong Java thuần đến DI container, mục tiêu nhất quán là để mã nghiệp vụ khai báo đúng những gì nó cần, còn nơi lắp ghép bảo đảm các phụ thuộc đó được tạo, lựa chọn và quản lý một cách rõ ràng.
+**Dependency graph validation** turns wiring mistakes into errors visible early and fixable intentionally. **Missing components** require adding bindings in the right place; **ambiguous registrations** require transparent implementation decisions; **cycles and scope mismatches** require revisiting responsibility boundaries and lifecycles. From constructor injection and composition roots in plain Java to DI containers, the consistent goal is for business code to declare exactly what it needs while the wiring layer ensures those dependencies are constructed, selected, and managed explicitly.

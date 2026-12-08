@@ -1,328 +1,328 @@
-# Kiểm thử tải, soak test và dữ liệu phân bố lệch
+# Load Testing, Soak Testing, and Skewed Data Distributions
 
-Bài học thuộc chương **Kiểm thử** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn dùng Elasticsearch để lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search. Nội dung cũng thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch.
+This lesson belongs to the **Testing** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches how to use Elasticsearch for indexing, full-text search, and document analytics—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search. It also covers shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration.
 
-Một bài kiểm thử hiệu năng Elasticsearch có giá trị phải mô phỏng được dữ liệu, tốc độ ghi, mẫu truy vấn và cách người dùng truy cập trong thực tế. Benchmark chỉ chạy với dữ liệu đồng đều và tải ngắn có thể cho kết quả đẹp nhưng bỏ sót hot shard, tenant lớn, truy vấn phổ biến, merge kéo dài hoặc suy giảm bộ nhớ sau nhiều giờ. Bài học này xây dựng phương pháp kiểm thử tải, soak test và dữ liệu phân bố lệch, sau đó dùng số liệu node/shard để giải thích nguyên nhân khi hệ thống chậm.
+A valuable Elasticsearch performance test must simulate realistic data, write rates, query patterns, and user access patterns. Benchmarks run solely with uniform data and short bursts can produce flattering numbers while missing hot shards, oversized tenants, hot queries, prolonged merges, or memory degradation after hours of operation. This lesson develops a methodology for load testing, soak testing, and skewed data distributions, then uses node and shard metrics to explain root causes when the system slows down.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt load test, stress test, spike test, capacity test và soak test.
-- Xây dựng workload đại diện cho indexing, search, aggregation và hỗn hợp đọc/ghi.
-- Chọn mô hình open-loop hoặc closed-loop và hiểu ảnh hưởng đến latency.
-- Thiết kế dữ liệu đồng đều, Zipf, hot-key, tenant skew và phân bố kích thước document.
-- Chuẩn bị môi trường, load generator, SLO và baseline có thể lặp lại.
-- Dùng Elasticsearch Rally để chạy benchmark theo track/challenge.
-- Theo dõi throughput, p50/p95/p99, error rate, queue, heap, disk và shard metrics.
-- Phát hiện hot node, hot shard, routing skew và query skew.
-- Thiết kế soak test đủ dài để phát hiện suy giảm tích lũy.
-- Phân tích kết quả, xác định bottleneck và kiểm chứng thay đổi tối ưu.
-- Lập báo cáo benchmark có thể so sánh giữa các lần chạy.
+- Distinguish load tests, stress tests, spike tests, capacity tests, and soak tests.
+- Build representative workloads for indexing, search, aggregations, and mixed read/write traffic.
+- Choose open-loop or closed-loop load models and understand their impact on latency.
+- Design uniform, Zipf, hot-key, tenant-skew, and document-size distributions.
+- Prepare repeatable environments, load generators, SLOs, and baselines.
+- Use Elasticsearch Rally to run benchmarks by track/challenge.
+- Monitor throughput, p50/p95/p99, error rates, queues, heap, disk, and shard metrics.
+- Detect hot nodes, hot shards, routing skew, and query skew.
+- Design soak tests long enough to surface cumulative degradation.
+- Analyze results, isolate bottlenecks, and validate optimization changes.
+- Produce benchmark reports comparable across runs.
 
-## 1. Vì sao cần kiểm thử tải riêng cho Elasticsearch?
+## 1. Why does Elasticsearch need dedicated load testing?
 
-### 1.1. Benchmark chức năng không nói lên khả năng chịu tải
+### 1.1. Functional benchmarks do not reveal load capacity
 
-Một truy vấn trả về đúng document trong vài mili giây khi chỉ có một người dùng chưa chứng minh hệ thống có thể phục vụ hàng trăm request đồng thời. Khi tải tăng, các thành phần bắt đầu cạnh tranh:
+A query returning the right documents in a few milliseconds for a single user does not prove the system can serve hundreds of concurrent requests. As load grows, components begin contending for resources:
 
-- Search và indexing cùng dùng CPU, heap, disk và network.
-- Mỗi request có thể fan-out đến nhiều shard.
-- Một shard hoặc node nhận phần lớn request có thể trở thành điểm nghẽn.
-- Refresh, segment merge và replica recovery tạo thêm I/O.
-- Aggregation cardinality cao có thể làm tăng heap và thời gian reduce.
-- Queue đầy dẫn đến rejected request và retry ở tầng ứng dụng.
-- GC, cache churn hoặc disk saturation có thể làm latency tăng dần.
+- Search and indexing share CPU, heap, disk, and network.
+- Every request can fan out across multiple shards.
+- A single shard or node receiving most requests can become a bottleneck.
+- Refreshes, segment merges, and replica recovery generate additional I/O.
+- High-cardinality aggregations can spike heap usage and reduce time.
+- Full queues lead to rejected requests and application-layer retries.
+- GC, cache churn, or disk saturation can steadily push latency upward.
 
-Vì vậy, kiểm thử tải cần quan sát cả response của ứng dụng và trạng thái bên trong Elasticsearch.
+Therefore, load testing must observe both application responses and Elasticsearch internal state.
 
-### 1.2. Hiệu năng là đặc tính của workload
+### 1.2. Performance is a property of the workload
 
-Không tồn tại một con số QPS độc lập với workload. 2.000 truy vấn mỗi giây có thể nhẹ nếu mỗi truy vấn chỉ lọc một field keyword trên ít shard, nhưng rất nặng nếu mỗi truy vấn chạy nested aggregation trên nhiều shard và trả về nhiều bucket.
+There is no single QPS number independent of workload. 2,000 queries per second may be lightweight if each query filters a single `keyword` field across a few shards, yet very heavy if each query executes nested aggregations across many shards and returns large bucket counts.
 
-Khi báo cáo benchmark, luôn mô tả:
+Whenever reporting a benchmark, always document:
 
-- Số document và tổng dung lượng dữ liệu.
-- Mapping, analyzer, shard/replica và index settings.
-- Phân bố document theo tenant, key và thời gian.
-- Tỷ lệ indexing, update, delete, search và aggregation.
-- Kích thước bulk, page size, concurrency và tốc độ đến.
-- Cache state, refresh interval và thời gian warm-up.
-- Phần cứng, phiên bản Elasticsearch, JVM và topology.
-- Mục tiêu latency, throughput và error rate.
+- Document count and total data volume.
+- Mappings, analyzers, shard/replica counts, and index settings.
+- Document distribution across tenants, keys, and time.
+- Mix ratios of indexing, updates, deletes, search, and aggregations.
+- Bulk size, page size, concurrency, and arrival rate.
+- Cache state, refresh interval, and warm-up duration.
+- Hardware, Elasticsearch version, JVM, and topology.
+- Latency, throughput, and error-rate targets.
 
-Không so sánh hai lần chạy nếu các điều kiện này khác nhau mà không ghi rõ.
+Never compare two runs when any of these conditions differ without explicitly noting the difference.
 
-## 2. Các loại kiểm thử hiệu năng
+## 2. Types of performance tests
 
-| Loại kiểm thử | Mục đích | Cách tạo tải | Điều cần quan sát |
+| Test type | Purpose | Load pattern | What to observe |
 |---|---|---|---|
-| Load test | Đánh giá ở mức tải dự kiến | Tăng dần tới tải mục tiêu | SLO, throughput, queue và lỗi |
-| Stress test | Tìm giới hạn hoặc điểm gãy | Tăng vượt tải dự kiến | Saturation, 429, timeout, recovery |
-| Spike test | Đánh giá phản ứng với đột biến | Tăng tải nhanh rồi giảm | Queue buildup, autoscaling, recovery |
-| Soak test | Phát hiện suy giảm theo thời gian | Giữ tải ổn định trong thời gian dài | Heap, GC, segment, disk, lag |
-| Capacity test | Xác định tải tối đa thỏa SLO | Thử nhiều mức tải và cấu hình | Throughput cực đại có latency đạt chuẩn |
-| Scalability test | Đo hiệu quả khi tăng tài nguyên | Tăng node/CPU/RAM hoặc shard song song | Throughput tăng bao nhiêu so với tài nguyên |
+| Load test | Evaluate behavior at expected traffic | Ramp to target load | SLOs, throughput, queues, and errors |
+| Stress test | Find limits or breaking points | Push beyond expected load | Saturation, 429s, timeouts, recovery |
+| Spike test | Evaluate response to sudden bursts | Rapidly raise then drop load | Queue buildup, autoscaling, recovery |
+| Soak test | Detect degradation over time | Hold steady load for extended duration | Heap, GC, segments, disk, lag |
+| Capacity test | Determine maximum load meeting SLOs | Test multiple load levels and configs | Peak throughput with compliant latency |
+| Scalability test | Measure efficiency when adding resources | Scale nodes/CPU/RAM or shards together | Throughput gain relative to added resources |
 
-Một hệ thống có thể vượt qua load test 15 phút nhưng thất bại sau 8 giờ vì segment merge backlog, disk tăng, cache churn hoặc consumer backlog. Soak test bổ sung góc nhìn thời gian mà benchmark ngắn không thể thay thế.
+A system can pass a 15-minute load test and fail after 8 hours due to segment merge backlogs, disk growth, cache churn, or consumer lag. Soak tests provide the time-horizon perspective that short benchmarks cannot replace.
 
-## 3. Xác định SLO và tiêu chí dừng
+## 3. Defining SLOs and stop criteria
 
-### 3.1. Chuyển yêu cầu nghiệp vụ thành chỉ số đo
+### 3.1. Translating business requirements into measurable metrics
 
-Ví dụ một search service có yêu cầu:
+For example, a search service might target:
 
-| Chỉ số | Mục tiêu minh họa |
+| Metric | Illustrative target |
 |---|---:|
 | Search latency p95 | ≤ 150 ms |
 | Search latency p99 | ≤ 400 ms |
 | Indexing visibility lag p95 | ≤ 5 s |
-| Search throughput | ≥ 1.500 request/s |
-| Bulk ingestion | ≥ 30.000 document/s |
-| HTTP 429 và 5xx | < 0,1% |
-| Error do mapping/schema | 0 |
-| Cluster health | Không red trong steady state |
+| Search throughput | ≥ 1,500 requests/s |
+| Bulk ingestion | ≥ 30,000 documents/s |
+| HTTP 429 and 5xx | < 0.1% |
+| Mapping/schema errors | 0 |
+| Cluster health | Never red in steady state |
 
-Các con số chỉ minh họa. SLO thực tế phải xuất phát từ trải nghiệm người dùng, SLA của hệ thống và ngân sách tài nguyên.
+These numbers are illustrative. Actual SLOs must derive from user experience, system SLAs, and resource budgets.
 
-### 3.2. Đo latency theo percentile
+### 3.2. Measuring latency by percentile
 
-Không dùng riêng latency trung bình. Nếu 99 request mất 20 ms và một request mất 5 giây, trung bình có thể vẫn thấp nhưng người dùng bị ảnh hưởng rõ rệt.
+Never rely solely on mean latency. If 99 requests take 20 ms and one request takes 5 seconds, the average may look low while users feel severe degradation.
 
-- p50: độ trễ của request ở giữa phân bố.
-- p95: 95% request hoàn tất không vượt quá giá trị này.
-- p99: thể hiện tail latency và các request chậm hiếm hơn.
-- max: hữu ích để tìm outlier nhưng rất nhạy với số mẫu.
+- p50: latency at the midpoint of the distribution.
+- p95: 95% of requests complete at or below this value.
+- p99: captures tail latency and rarer slow requests.
+- max: useful for spotting outliers, though highly sensitive to sample count.
 
-Báo cáo percentile theo từng operation class: term lookup, full-text search, aggregation, bulk indexing, update và delete. Không gộp tất cả thành một con số nếu các loại request có chi phí rất khác nhau.
+Report percentiles per operation class: term lookup, full-text search, aggregations, bulk indexing, updates, and deletes. Never lump everything into one number when request types have vastly different costs.
 
-### 3.3. Throughput phải đi cùng lỗi
+### 3.3. Throughput must be paired with errors
 
-Throughput là số operation hoàn tất trong một đơn vị thời gian. Cần phân biệt:
+Throughput is the number of operations completed per unit time. Distinguish:
 
-- Offered load: số request load generator cố gửi.
-- Accepted load: số request server tiếp nhận.
-- Successful throughput: số operation thành công.
-- Completed throughput: số operation kết thúc, gồm cả lỗi.
+- Offered load: requests the load generator attempts to send.
+- Accepted load: requests accepted by the server.
+- Successful throughput: operations that succeed.
+- Completed throughput: operations that finish, including errors.
 
-Nếu hệ thống trả 429 nhanh, completed throughput có thể tăng trong khi successful throughput giảm. Vì vậy, không tuyên bố benchmark đạt mục tiêu chỉ dựa trên số request/giây.
+If the system rapidly returns `429`, completed throughput may rise while successful throughput falls. Never declare a benchmark successful based solely on requests per second.
 
-### 3.4. Điều kiện dừng
+### 3.4. Stop criteria
 
-Đặt tiêu chí dừng trước khi chạy:
+Define stop conditions before starting a run:
 
-- Error rate hoặc 429 vượt ngưỡng trong một cửa sổ liên tục.
-- p99 vượt SLO trong nhiều cửa sổ đo.
-- Heap/GC hoặc disk pressure tiến gần ngưỡng vận hành.
-- Cluster chuyển red hoặc shard không hoạt động.
-- Queue tiếp tục tăng mà không có dấu hiệu drain.
-- Load generator hoặc network đã trở thành bottleneck.
-- Tác vụ test ảnh hưởng hệ thống dùng chung ngoài phạm vi cho phép.
+- Error rate or 429 rate exceeds threshold over a sustained window.
+- p99 breaches SLO across multiple measurement windows.
+- Heap/GC or disk pressure approaches operational limits.
+- Cluster turns `red` or shards go offline.
+- Queues continue growing without draining.
+- Load generator or network becomes the bottleneck.
+- Test traffic impacts shared infrastructure beyond approved boundaries.
 
-Một bài stress test cần có giới hạn rõ ràng và runbook dừng tải. Không cố chứng minh điểm gãy bằng cách làm hỏng môi trường production.
+A stress test needs explicit limits and a runbook to halt traffic. Never attempt to prove a breaking point by damaging production environments.
 
-## 4. Mô hình phát tải: open-loop và closed-loop
+## 4. Load generation models: open-loop vs. closed-loop
 
 ### 4.1. Closed-loop
 
-Trong mô hình closed-loop, client gửi request, chờ response rồi mới gửi request tiếp theo. Số request đồng thời được giữ gần cố định.
+In a closed-loop model, a client sends a request, waits for the response, and then sends the next request. Concurrency stays roughly constant.
 
-Ưu điểm:
+Advantages:
 
-- Dễ mô phỏng một số client có thời gian chờ giữa các request.
-- Dễ kiểm soát concurrency.
-- Dễ dùng trong benchmark cơ bản.
+- Easily simulates clients with think time between requests.
+- Simple to control concurrency.
+- Easy to set up in basic benchmarks.
 
-Hạn chế: khi server chậm, client tự giảm tốc độ gửi request. Hệ thống có thể đang quá tải nhưng benchmark không duy trì được offered load ban đầu. Đây là một dạng che khuất queueing và coordinated omission.
+Limitations: when the server slows down, clients automatically slow their send rate. The system may be overloaded while the benchmark fails to sustain the intended offered load. This masks queueing and introduces coordinated omission.
 
 ### 4.2. Open-loop
 
-Trong mô hình open-loop, load generator gửi request theo lịch hoặc tốc độ đến đã định trước, không đợi request trước hoàn tất mới quyết định thời điểm gửi request tiếp theo.
+In an open-loop model, the load generator sends requests on a predetermined schedule or arrival rate without waiting for prior requests to finish before dispatching the next.
 
-Ưu điểm:
+Advantages:
 
-- Mô phỏng được arrival rate độc lập với response time.
-- Phơi bày queue buildup khi server không theo kịp.
-- Phù hợp với hệ thống nhận event/traffic liên tục.
+- Simulates an arrival rate independent of response time.
+- Exposes queue buildup when the server falls behind.
+- Matches systems receiving continuous event or user traffic.
 
-Hạn chế:
+Limitations:
 
-- Có thể tạo backlog rất lớn nếu không giới hạn queue ở client.
-- Load generator phải đủ năng lực gửi request.
-- Cần ghi lại request bị trễ hoặc không gửi được vì generator quá tải.
+- Can build huge client-side backlogs if queues are unbounded.
+- Requires sufficient load-generator capacity.
+- Requires recording delayed or dropped iterations if the generator falls behind.
 
-Chọn mô hình theo hành vi thực tế. Nếu người dùng gửi truy vấn sau khi xem kết quả, closed-loop có thể đại diện cho một phần workload. Nếu event stream đến liên tục từ nhiều producer, open-loop thường phù hợp hơn.
+Choose the model matching real behavior. If users issue queries after reading results, closed-loop can represent part of the workload. If an event stream arrives continuously from many producers, open-loop is usually more accurate.
 
 ### 4.3. Coordinated omission
 
-Nếu client chỉ đo latency sau khi gửi request mới, những khoảng thời gian server bị treo có thể không được phản ánh đúng vì client cũng ngừng gửi. Khi server phục hồi, benchmark có thể báo latency thấp hơn trải nghiệm thực tế.
+If a client measures latency only after dispatching a new request, intervals where the server stalled may go unrecorded because the client stopped sending. When the server recovers, the benchmark may report far lower latencies than users actually experienced.
 
-Để giảm sai lệch:
+To reduce bias:
 
-- Ghi scheduled arrival time và actual send time.
-- Đo latency từ thời điểm request đáng lẽ phải được gửi, nếu công cụ hỗ trợ.
-- Dùng arrival-rate executor hoặc mô hình open-loop khi phù hợp.
-- Theo dõi generator queue và missed iterations.
-- Không để client tự giảm tải mà không ghi nhận.
+- Record scheduled arrival time and actual send time.
+- Measure latency from when the request was scheduled to be sent, where supported by the tool.
+- Use an arrival-rate executor or open-loop model when appropriate.
+- Monitor generator queues and missed iterations.
+- Do not allow clients to silently throttle load without logging it.
 
-## 5. Thiết kế workload đại diện
+## 5. Designing a representative workload
 
-### 5.1. Chia workload thành operation class
+### 5.1. Splitting workloads into operation classes
 
-Ví dụ search platform cho catalog và đơn hàng:
+Example search platform for a catalog and orders:
 
-| Operation | Tỷ trọng minh họa | Đặc điểm |
+| Operation | Illustrative share | Characteristics |
 |---|---:|---|
-| Exact lookup theo ID | 20% | GET hoặc term query |
-| Full-text search | 35% | Match/multi_match, filter |
-| Filter và sort | 20% | Range, keyword, date sort |
-| Aggregation | 10% | Terms, date histogram, metrics |
-| Bulk indexing | 10% | Batch document liên tục |
-| Update/delete | 5% | Cập nhật trạng thái, xóa |
+| Exact lookup by ID | 20% | GET or `term` query |
+| Full-text search | 35% | `match`/`multi_match`, filters |
+| Filter and sort | 20% | Range, `keyword`, date sort |
+| Aggregation | 10% | `terms`, `date_histogram`, metrics |
+| Bulk indexing | 10% | Continuous document batches |
+| Update/delete | 5% | Status updates, deletions |
 
-Tỷ lệ phải phản ánh production traffic. Có thể xây dựng nhiều profile: search-heavy, ingest-heavy, balanced và reporting-heavy.
+Ratios must reflect production traffic. You can define multiple profiles: search-heavy, ingest-heavy, balanced, and reporting-heavy.
 
-### 5.2. Tạo truy vấn đa dạng
+### 5.2. Creating diverse queries
 
-Không lặp một query duy nhất trong toàn bộ benchmark nếu production có nhiều loại truy vấn. Cần thay đổi:
+Do not repeat a single query across an entire benchmark if production issues diverse queries. Vary:
 
-- Query term và độ dài chuỗi.
-- Filter selectivity: rất hẹp, trung bình và rộng.
-- Khoảng thời gian: một giờ, một ngày, nhiều tháng.
-- Số lượng kết quả và page size.
-- Sort field và sort direction.
-- Aggregation cardinality và bucket count.
-- Tenant ID và category.
-- Tỷ lệ query cache hit/miss.
-- Query theo dữ liệu mới và dữ liệu cũ.
+- Query terms and string lengths.
+- Filter selectivity: very narrow, medium, and broad.
+- Time windows: one hour, one day, multiple months.
+- Result counts and page sizes.
+- Sort fields and sort directions.
+- Aggregation cardinalities and bucket counts.
+- Tenant IDs and categories.
+- Query cache hit/miss ratios.
+- Queries targeting recent vs. historical data.
 
-Truy vấn lặp lại có thể tận dụng cache mạnh hơn workload thực tế. Cần benchmark cả hot cache và cold/warm cache theo mục tiêu.
+Repeating identical queries leverages caches far more heavily than real workloads. Benchmark both hot-cache and cold/warm-cache scenarios as needed.
 
-### 5.3. Trộn indexing và search
+### 5.3. Mixing indexing and search
 
-Trong production, indexing và search thường chạy đồng thời. Chạy riêng từng loại giúp xác định giới hạn cơ bản, nhưng không thể đại diện cho cạnh tranh tài nguyên.
+In production, indexing and search typically run concurrently. Running each in isolation helps find raw ceilings, but it fails to represent resource contention.
 
-Một profile hỗn hợp có thể gồm:
+A mixed profile might look like:
 
 - 65% search requests.
 - 25% bulk indexing.
-- 5% update/delete.
-- 5% aggregation/reporting.
+- 5% updates/deletes.
+- 5% aggregations/reporting.
 
-Các tỷ lệ này chỉ là ví dụ. Giữ cùng profile khi so sánh các cấu hình để kết quả có ý nghĩa.
+These percentages are examples only. Keep the same profile fixed when comparing configurations so results remain valid.
 
-## 6. Thiết kế dữ liệu: kích thước và độ đa dạng
+## 6. Data design: scale and diversity
 
-### 6.1. Corpus phải giống production
+### 6.1. Corpora must resemble production
 
-Một corpus nhỏ dễ nằm trong filesystem cache và không thể hiện áp lực disk/merge. Một corpus chỉ có vài giá trị keyword sẽ làm aggregation khác hẳn dữ liệu cardinality cao.
+A tiny corpus fits easily into the filesystem cache and hides disk/merge pressure. A corpus with only a few keyword values makes aggregations behave completely differently from high-cardinality data.
 
-Mô tả corpus bằng:
+Characterize the corpus by:
 
-- Tổng số document.
-- Tổng kích thước source.
-- Số field và mapping complexity.
-- Số nested objects trên mỗi document.
-- Độ dài text và phân bố token.
-- Cardinality của keyword fields.
-- Phân bố timestamp.
-- Tỷ lệ document mới/cũ.
-- Tỷ lệ insert/update/delete.
-- Tỷ lệ document lớn và nhỏ.
+- Total document count.
+- Total source size.
+- Field count and mapping complexity.
+- Nested objects per document.
+- Text length and token distributions.
+- Cardinality of `keyword` fields.
+- Timestamp distribution.
+- Ratio of new vs. older documents.
+- Ratio of inserts, updates, and deletes.
+- Mix of large and small documents.
 
-Khi kiểm thử scale, nên tạo dataset đủ lớn để đại diện cho working set của workload, thay vì chỉ chọn số document tròn đẹp.
+When testing scale, generate datasets large enough to represent the workload's working set rather than picking arbitrary round document counts.
 
-### 6.2. Kích thước document không đồng nhất
+### 6.2. Heterogeneous document sizes
 
-Document có payload 1 KB và document có payload 200 KB tạo chi phí serialize, network, indexing và storage khác nhau. Một corpus chỉ gồm document nhỏ có thể đánh giá quá cao throughput khi production chứa blob metadata hoặc nested arrays lớn.
+A 1 KB document payload and a 200 KB payload produce very different serialization, network, indexing, and storage costs. A corpus containing only small documents can overestimate throughput when production carries large metadata blobs or nested arrays.
 
-Hãy tạo nhóm kích thước theo phân bố thực tế, ví dụ:
+Build size buckets matching production distributions, for example:
 
-| Nhóm | Tỷ lệ minh họa | Kích thước source |
+| Bucket | Illustrative share | Source size |
 |---|---:|---:|
-| Nhỏ | 70% | 1–4 KB |
-| Trung bình | 25% | 4–32 KB |
-| Lớn | 5% | 32–256 KB |
+| Small | 70% | 1–4 KB |
+| Medium | 25% | 4–32 KB |
+| Large | 5% | 32–256 KB |
 
-Theo dõi bytes/s và documents/s cùng lúc. Throughput document cao chưa chắc đồng nghĩa băng thông hoặc indexing work cao.
+Track bytes/s and documents/s simultaneously. High document throughput does not necessarily imply high byte bandwidth or indexing work.
 
-## 7. Dữ liệu phân bố lệch là gì?
+## 7. What is a skewed data distribution?
 
-Dữ liệu phân bố lệch (skewed data distribution) xảy ra khi số lượng document, kích thước document hoặc tần suất truy cập không phân bố đồng đều giữa các key, tenant, shard hay khoảng thời gian.
+A skewed data distribution occurs when document counts, document sizes, or access frequencies are unevenly distributed across keys, tenants, shards, or time intervals.
 
-Skew có thể tồn tại ở nhiều lớp:
+Skew can exist at multiple layers:
 
-1. **Volume skew:** một số tenant hoặc key có nhiều document hơn hẳn phần còn lại.
-2. **Access skew:** một số document, tenant hoặc query được truy cập thường xuyên hơn.
-3. **Routing skew:** custom routing khiến nhiều document đi vào cùng shard.
-4. **Temporal skew:** phần lớn ghi tập trung vào index hoặc shard mới nhất.
-5. **Size skew:** một số document lớn hơn nhiều so với phần còn lại.
-6. **Query skew:** một nhóm truy vấn đắt tiền chiếm phần lớn CPU/search time.
-7. **Shard/node skew:** số lượng document, dung lượng hoặc hoạt động giữa shard/node khác nhau.
+1. **Volume skew:** some tenants or keys hold far more documents than others.
+2. **Access skew:** some documents, tenants, or queries are accessed much more frequently.
+3. **Routing skew:** custom routing sends disproportionate documents to the same shard.
+4. **Temporal skew:** most writes hit the newest index or shard.
+5. **Size skew:** a few documents are much larger than the rest.
+6. **Query skew:** a subset of expensive queries consumes most CPU/search time.
+7. **Shard/node skew:** document counts, disk usage, or activity differ across shards/nodes.
 
-Một dataset có số document đồng đều vẫn có thể có access skew nếu 10% document nhận 90% request. Ngược lại, volume skew chưa chắc tạo hot shard nếu routing và workload phân bố phù hợp.
+A dataset with uniform document counts can still exhibit access skew if 10% of documents receive 90% of requests. Conversely, volume skew does not always create hot shards if routing and workloads spread evenly.
 
-## 8. Các phân bố cần kiểm thử
+## 8. Distributions to test
 
 ### 8.1. Uniform distribution
 
-Mỗi key có xác suất được chọn gần bằng nhau. Đây là baseline tốt để kiểm tra giới hạn tổng thể nhưng thường không đủ để đại diện cho production.
+Every key has roughly equal selection probability. This serves as a useful baseline for aggregate ceilings, though it rarely represents production.
 
 ### 8.2. Zipf distribution
 
-Zipf tạo ra một số ít key rất phổ biến và nhiều key ít phổ biến. Xếp hạng key theo tần suất, xác suất chọn key hạng k tỷ lệ nghịch với k mũ s:
+Zipf produces a few very popular keys and many rare keys. Ranking keys by frequency, the probability of choosing rank `k` is inversely proportional to `k` raised to `s`:
 
 ```text
 P(key_rank = k) = (1 / k^s) / H(N, s)
 ```
 
-Trong đó N là số key, s điều khiển độ lệch và H là tổng chuẩn hóa. Giá trị s càng lớn thì một nhóm key đầu càng chiếm nhiều lượt truy cập.
+where `N` is the number of keys, `s` controls skewness, and `H` is the normalizing sum. Larger `s` concentrates more requests onto the top keys.
 
-Không có một giá trị s phù hợp cho mọi hệ thống. Hãy lấy histogram production hoặc chọn nhiều mức skew để kiểm tra độ nhạy.
+No single value of `s` fits every system. Derive histograms from production or test multiple skew levels to measure sensitivity.
 
 ### 8.3. Hot-key distribution
 
-Một hoặc vài key nhận phần lớn traffic. Ví dụ một tenant rất lớn, một sản phẩm nổi bật hoặc một order được nhiều service đọc liên tục.
+One or a few keys receive the bulk of traffic—for instance, an anchor tenant, a viral product, or an order read repeatedly by multiple services.
 
-Hot-key test hữu ích để phát hiện (đặc biệt với GET theo ID hoặc custom routing đưa key về shard cố định):
+Hot-key tests help detect (especially with GET by ID or custom routing mapping a key to a fixed shard):
 
-- Một shard nhận nhiều request hơn.
-- Một routing key làm lệch primary shard.
-- Một document bị update liên tục.
-- Locking/version conflict ở ứng dụng.
-- Cache hit cao che khuất chi phí truy vấn cold.
+- One shard receiving disproportionately many requests.
+- One routing key overloading a primary shard.
+- One document undergoing continuous updates.
+- Application-level locking or version conflicts.
+- High cache hit rates masking cold-query cost.
 
 ### 8.4. Tenant skew
 
-Ví dụ 1% tenant lớn nhất chiếm 50% document hoặc request, trong khi phần còn lại chia đều phần còn lại. Hệ thống multi-tenant cần test cả tenant lớn, tenant nhỏ và tenant mới.
+For example, the largest 1% of tenants hold 50% of documents or requests, while the remainder share the rest. Multi-tenant systems must test large, small, and newly onboarded tenants.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Một tenant có thể chiếm bao nhiêu dung lượng?
-- Routing theo tenant có dồn dữ liệu vào ít shard không?
-- Query tenant lớn có page size/aggregation lớn hơn không?
-- Tenant nóng có ảnh hưởng latency tenant khác không?
-- Rate limit và quota có hoạt động đúng không?
+- How much storage can one tenant occupy?
+- Does tenant-based routing concentrate data into too few shards?
+- Do large-tenant queries use larger page sizes or heavier aggregations?
+- Does a hot tenant degrade latency for other tenants?
+- Do rate limits and quotas work properly?
 
 ### 8.5. Temporal skew
 
-Với log, event hoặc time-series, dữ liệu mới thường nhận phần lớn write traffic. Nếu mọi producer ghi vào write index hiện tại, primary shard của index đó có thể nóng hơn các index cũ đang chỉ đọc.
+For logs, events, or time-series data, recent data receives most write traffic. If all producers write to the current write index, its primary shards can run much hotter than read-only historical indices.
 
-Kiểm thử cần có cả giai đoạn rollover, index mới, ingest burst và search trên dữ liệu lịch sử.
+Testing should cover rollovers, new indices, ingest bursts, and queries across historical data.
 
-## 9. Skew và shard routing
+## 9. Skew and shard routing
 
-### 9.1. Routing mặc định
+### 9.1. Default routing
 
-Nếu không truyền routing tùy chỉnh, Elasticsearch dùng document ID để xác định shard đích trong index. Với ID phân bố tốt, document thường được phân tán tương đối đều.
+Without custom routing, Elasticsearch hashes the document ID to select the target shard in an index. With well-distributed IDs, documents typically spread fairly evenly.
 
 ### 9.2. Custom routing
 
-Ứng dụng có thể dùng routing key để đưa các document liên quan đến cùng shard, ví dụ routing theo tenant ID. Điều này có thể giảm số shard cần truy vấn khi tìm dữ liệu của một tenant.
+Applications can pass a routing key to co-locate related documents on the same shard—such as routing by tenant ID. This reduces the number of shards queried when searching a single tenant's data.
 
-Tuy nhiên, nếu một tenant có traffic hoặc dữ liệu vượt trội, shard nhận routing key của tenant đó có thể trở thành hot shard. Nhiều tenant nhỏ và một tenant khổng lồ không phải lúc nào cũng phù hợp với cùng chiến lược routing.
+However, if one tenant dominates traffic or volume, the shard assigned that tenant's routing key can become a hot shard. Many small tenants alongside one giant tenant do not always fit the same routing strategy.
 
-Ví dụ ghi document với routing:
+Example indexing a document with routing:
 
 ```http
 PUT /products/_doc/P-1001?routing=tenant-42
@@ -333,7 +333,7 @@ PUT /products/_doc/P-1001?routing=tenant-42
 }
 ```
 
-Truy vấn cùng routing key:
+Querying with the same routing key:
 
 ```http
 GET /products/_search?routing=tenant-42
@@ -346,271 +346,271 @@ GET /products/_search?routing=tenant-42
 }
 ```
 
-Khi dùng custom routing, phải dùng cùng routing value cho get/update/delete và search phù hợp. Sai routing có thể khiến document không được tìm thấy dù vẫn tồn tại.
+When using custom routing, pass the matching routing value on get, update, delete, and targeted searches. Wrong routing can cause documents not to be found even though they exist.
 
-### 9.3. Một shard nóng ảnh hưởng toàn index
+### 9.3. One hot shard degrades the whole index
 
-Khi search fan-out qua nhiều shard, coordinating node phải chờ phản hồi từ các shard cần thiết để tổng hợp kết quả. Một shard chậm có thể kéo dài latency của toàn request.
+When searches fan out across shards, the coordinating node waits for responses from all required shards to assemble results. One slow shard stretches the latency of the entire request.
 
-Với routing search vào một shard, request giảm fan-out nhưng nếu shard đó chứa tenant nóng, chính shard đó có thể bị quá tải. Tối ưu routing là trade-off giữa fan-out và phân bố tải.
+When routing searches to a single shard, requests avoid fan-out, yet if that shard holds a hot tenant, that shard itself can saturate. Routing optimization is a trade-off between fan-out and load distribution.
 
-Search không truyền routing thường fan-out đến các shard liên quan và Elasticsearch có thể chọn giữa các shard copies để phân phối search load. Vì vậy, access skew chỉ tạo hot shard rõ rệt khi mẫu truy cập/routing tập trung vào một shard hoặc khi một shard có dữ liệu/query cost cao hơn các shard còn lại; hot query đơn thuần không đồng nghĩa luôn có hot shard.
+Searches without routing normally fan out to relevant shards, and Elasticsearch can choose among shard copies to distribute search load. Thus, access skew creates pronounced hot shards primarily when access/routing patterns concentrate onto one shard or when one shard holds heavier data or query cost than others; a hot query alone does not automatically imply a hot shard.
 
-### 9.4. Không sửa skew bằng cách tăng shard tùy tiện
+### 9.4. Do not fix skew by blindly adding shards
 
-Tăng primary shard có thể tăng khả năng phân phối indexing song song cho index mới, nhưng cũng tăng chi phí cluster state, heap, file handles, search fan-out và merge. Số primary shard của index hiện có không thể thay đổi trực tiếp bằng update settings; cần thiết kế index mới và reindex hoặc dùng split khi đáp ứng điều kiện.
+Adding primary shards can raise parallel indexing capacity on new indices, but it also increases cluster state overhead, heap, file handles, search fan-out, and merges. The primary shard count of an existing index cannot be changed directly via settings updates; you must design a new index and reindex, or use split when eligible.
 
-Trước khi đổi shard count, xác định bottleneck nằm ở số shard, routing, node hardware, query shape hay write concurrency.
+Before changing shard counts, determine whether the bottleneck stems from shard count, routing, node hardware, query shape, or write concurrency.
 
-## 10. Chuẩn bị môi trường kiểm thử
+## 10. Preparing the test environment
 
-### 10.1. Tách môi trường
+### 10.1. Isolating environments
 
-Ưu tiên cluster benchmark riêng có cấu hình tương đương production. Nếu dùng staging:
+Prefer a dedicated benchmark cluster matching production sizing. If using staging:
 
-- Không chạy benchmark phá hủy index đang được nhóm khác sử dụng.
-- Dùng index và alias có prefix riêng.
-- Giới hạn tài nguyên và thời gian chạy.
-- Thông báo cho người vận hành.
-- Có phương án dừng tải và dọn dữ liệu test.
-- Không dùng dữ liệu cá nhân nhạy cảm nếu chưa được phép.
+- Never run destructive benchmarks on indices used by other teams.
+- Use uniquely prefixed indices and aliases.
+- Cap resources and run durations.
+- Notify operators in advance.
+- Have a plan to halt load and clean up test data.
+- Never use sensitive personal data without authorization.
 
-Một số track benchmark có thể tự xóa và tạo index. Đọc challenge trước khi chạy, đặc biệt khi dùng custom track.
+Some benchmark tracks delete and recreate indices automatically. Read the challenge definition before running, especially for custom tracks.
 
-### 10.2. Giữ cấu hình nhất quán
+### 10.2. Keeping configurations consistent
 
-Ghi lại:
+Record:
 
-- Elasticsearch version và plugin.
-- Số node theo role và data tier.
-- CPU, RAM, heap, disk type/IOPS và network.
-- Số primary/replica shard.
-- Mapping, analyzer và index template.
-- Refresh interval, replica count và translog settings.
-- JVM, GC và OS.
-- Security/TLS và đường đi qua load balancer.
-- Phiên bản client và cấu hình connection pool.
+- Elasticsearch version and plugins.
+- Node counts by role and data tier.
+- CPU, RAM, heap, disk type/IOPS, and network.
+- Primary and replica shard counts.
+- Mappings, analyzers, and index templates.
+- Refresh interval, replica count, and translog settings.
+- JVM, GC, and OS details.
+- Security/TLS and load balancer path.
+- Client version and connection pool settings.
 
-Nếu thay đổi một biến, ghi rõ biến đó. Tránh thay đồng thời shard count, refresh interval, heap và bulk size vì sẽ không biết yếu tố nào tạo ra kết quả.
+When changing a variable, document that exact variable. Avoid changing shard count, refresh interval, heap, and bulk size simultaneously, or you will not know which factor drove the result.
 
-### 10.3. Kiểm tra load generator
+### 10.3. Verifying the load generator
 
-Load generator có thể trở thành bottleneck trước Elasticsearch. Theo dõi CPU, memory, network, socket, connection pool và scheduler của máy phát tải.
+The load generator can saturate before Elasticsearch does. Monitor CPU, memory, network, sockets, connection pools, and scheduler delays on the load-driver machine.
 
-Nếu generator chỉ dùng 30% CPU nhưng missed iterations tăng, kiểm tra cấu hình arrival-rate, client timeout và connection limit. Với cluster lớn, có thể cần nhiều load driver host.
+If the generator shows only 30% CPU while missed iterations climb, check arrival-rate configuration, client timeouts, and connection limits. Large clusters may require multiple load-driver hosts.
 
-## 11. Dùng Elasticsearch Rally
+## 11. Using Elasticsearch Rally
 
-### 11.1. Rally là gì?
+### 11.1. What is Rally?
 
-Elasticsearch Rally là công cụ benchmark chuyên dụng. Rally dùng:
+Elasticsearch Rally is a dedicated benchmarking tool. Rally uses:
 
-- **Track:** mô tả corpus, index/data stream, operations và workload.
-- **Challenge:** lịch thực thi các task của track.
-- **Car:** cấu hình Elasticsearch được benchmark.
-- **Race:** một lần chạy benchmark với metadata và metrics.
-- **Telemetry:** thu thập thêm chỉ số trong quá trình chạy.
+- **Track:** describes the corpus, index/data stream, operations, and workloads.
+- **Challenge:** execution schedule for the track's tasks.
+- **Car:** Elasticsearch configuration under benchmark.
+- **Race:** a single benchmark execution with metadata and metrics.
+- **Telemetry:** extra metrics collected during the run.
 
-Track có thể dùng sẵn từ repository hoặc tự định nghĩa bằng file JSON. Custom track phù hợp khi cần mô phỏng mapping, dữ liệu, query và skew riêng của hệ thống.
+Tracks can be pulled from built-in repositories or defined in JSON files. Custom tracks fit when you must model your system's exact mappings, data, queries, and skew.
 
-### 11.2. Chạy custom track trên cluster benchmark
+### 11.2. Running a custom track against a benchmark cluster
 
-Ví dụ thư mục tracks/catalog-skew chứa track JSON, mapping và dữ liệu:
+Suppose `tracks/catalog-skew` holds the track JSON, mappings, and data:
 
 ```bash
 esrally race   --track-path=./tracks/catalog-skew   --challenge=mixed-read-write   --user-tags="scenario:zipf-hot-tenant,build:baseline"
 ```
 
-Tên challenge phải tồn tại trong track. Kiểm tra track trước khi chạy:
+The challenge name must exist inside the track. Inspect the track before running:
 
 ```bash
 esrally info --track-path=./tracks/catalog-skew
 ```
 
-Nếu benchmark cluster từ xa, dùng pipeline benchmark-only và khai báo target hosts:
+To benchmark a remote cluster, use the `benchmark-only` pipeline and specify target hosts:
 
 ```bash
 esrally race   --track-path=./tracks/catalog-skew   --challenge=mixed-read-write   --pipeline=benchmark-only   --target-hosts=es-data-01:9200,es-data-02:9200   --client-options="use_ssl:true,verify_certs:true,ca_certs:'/path/to/ca.pem'"   --user-tags="scenario:zipf-hot-tenant,build:baseline"
 ```
 
-Với cluster có xác thực, cấu hình API key hoặc thông tin xác thực bằng client options và secret được bảo vệ. Không tắt xác minh TLS để né lỗi certificate. Kiểm tra cú pháp tùy chọn theo phiên bản Rally đang dùng.
+For authenticated clusters, configure an API key or credentials via client options and protected secrets. Never disable TLS verification to bypass certificate errors. Check option syntax for your Rally version.
 
-### 11.3. Custom track cho skew
+### 11.3. Custom tracks for skew
 
-Một custom track có thể định nghĩa:
+A custom track can define:
 
-- Bulk operation nạp corpus có tenant distribution.
-- Search operation lấy query parameter từ nguồn phân bố Zipf.
-- Update operation tập trung vào hot key.
-- Aggregation operation trên field cardinality cao.
-- Task mix với clients và thời gian warm-up/measurement.
-- Challenge baseline uniform và challenge skewed.
+- Bulk operations loading a corpus with tenant distributions.
+- Search operations drawing query parameters from a Zipf parameter source.
+- Update operations targeting hot keys.
+- Aggregation operations on high-cardinality fields.
+- Task mixes with client counts and warm-up/measurement durations.
+- Separate uniform baseline and skewed challenges.
 
-Dữ liệu nên được sinh trước hoặc từ parameter source có seed cố định. Nếu mỗi lần chạy tạo phân bố khác nhau, việc so sánh hai cấu hình sẽ kém tin cậy.
+Generate data ahead of time or from parameter sources with fixed seeds. If every run draws a different distribution, comparing two configurations becomes unreliable.
 
-### 11.4. Đọc kết quả Rally
+### 11.4. Reading Rally results
 
-Sau mỗi race, lưu:
+After each race, archive:
 
-- Rally version, track revision, challenge, car và Elasticsearch version.
-- User tags mô tả cấu hình.
-- Throughput và latency percentile theo task.
-- Error rate.
-- Indexing metrics, merge/refresh và query metrics.
-- Telemetry liên quan đến node và JVM.
+- Rally version, track revision, challenge, car, and Elasticsearch version.
+- User tags describing the configuration.
+- Per-task throughput and latency percentiles.
+- Error rates.
+- Indexing, merge/refresh, and query metrics.
+- Node and JVM telemetry.
 
-Có thể liệt kê race và so sánh các lần chạy bằng chức năng tương ứng của Rally. Luôn giữ track revision và corpus version để kết quả có thể tái lập.
+You can list races and compare runs using Rally's built-in comparison commands. Always preserve track revision and corpus version for reproducibility.
 
-## 12. Xây dựng kế hoạch load test
+## 12. Building a load test plan
 
-Một kế hoạch cơ bản nên chạy theo thứ tự:
+A typical plan runs in sequence:
 
-1. **Sanity:** tải nhỏ, xác minh dữ liệu và query đúng.
-2. **Warm-up:** chạy workload để khởi động JVM, filesystem cache và query path.
-3. **Baseline:** đo tải thấp và cấu hình chuẩn.
-4. **Ramp-up:** tăng arrival rate hoặc concurrency theo từng nấc.
-5. **Steady state:** giữ tải mục tiêu đủ lâu để percentile ổn định.
-6. **Stress:** vượt tải mục tiêu đến ngưỡng dừng đã định.
-7. **Recovery:** giảm tải về mức bình thường và quan sát queue drain.
-8. **Soak:** giữ tải đại diện trong thời gian dài.
-9. **Skew scenarios:** lặp lại workload với distribution lệch.
-10. **Compare:** so sánh từng scenario với baseline.
+1. **Sanity:** light load verifying data and queries are correct.
+2. **Warm-up:** run the workload to warm the JVM, filesystem cache, and query paths.
+3. **Baseline:** measure low load and standard configuration.
+4. **Ramp-up:** increase arrival rate or concurrency in steps.
+5. **Steady state:** hold target load long enough for percentiles to stabilize.
+6. **Stress:** push past target load up to defined stop criteria.
+7. **Recovery:** drop load back to normal and watch queues drain.
+8. **Soak:** hold representative load for an extended period.
+9. **Skew scenarios:** repeat the workload with skewed distributions.
+10. **Compare:** compare each scenario against the baseline.
 
-Không nhất thiết mọi bài test phải chạy toàn bộ các bước. Tách bài test theo câu hỏi cần trả lời để kết quả dễ phân tích.
+Not every test needs every phase. Split tests according to the specific question you want to answer so results stay easy to interpret.
 
 ### 12.1. Ramp-up
 
-Ví dụ tăng tải search:
+Example search load ramp-up:
 
-| Giai đoạn | Offered load | Thời lượng |
+| Phase | Offered load | Duration |
 |---|---:|---:|
-| Warm-up | 100 req/s | 5 phút |
-| Step 1 | 300 req/s | 5 phút |
-| Step 2 | 600 req/s | 5 phút |
-| Step 3 | 900 req/s | 10 phút |
-| Step 4 | 1.200 req/s | 15 phút |
-| Step 5 | 1.500 req/s | 20 phút |
+| Warm-up | 100 req/s | 5 minutes |
+| Step 1 | 300 req/s | 5 minutes |
+| Step 2 | 600 req/s | 5 minutes |
+| Step 3 | 900 req/s | 10 minutes |
+| Step 4 | 1,200 req/s | 15 minutes |
+| Step 5 | 1,500 req/s | 20 minutes |
 
-Đây chỉ là lịch mẫu. Mỗi bước cần đủ thời gian để quan sát p95/p99, queue và GC; nếu tải chưa ổn định, không nên lấy số liệu của bước đó làm kết luận.
+This is only an example schedule. Each step must last long enough to observe p95/p99, queues, and GC; if load has not stabilized, do not draw conclusions from that step's metrics.
 
 ### 12.2. Steady state
 
-Trong giai đoạn steady state, giữ workload ổn định. Không thay shard, refresh interval hoặc replica count giữa chừng. Ghi metrics theo cửa sổ cố định, ví dụ 1 phút, để có thể đối chiếu các thành phần.
+During steady state, hold the workload constant. Do not alter shard counts, refresh intervals, or replica counts mid-run. Record metrics over fixed windows, such as 1-minute intervals, to correlate components.
 
 ### 12.3. Recovery
 
-Khi giảm tải, quan sát:
+When load drops, observe:
 
-- Thread pool queue có giảm về gần 0 không?
-- Rejected counter có ngừng tăng không?
-- Bulk backlog có xử lý hết không?
-- JVM heap có quay về vùng ổn định sau GC không?
-- Merge backlog và disk I/O có hạ xuống không?
-- p95/p99 có trở về baseline không?
+- Do thread pool queues drop back near 0?
+- Do rejected counters stop rising?
+- Does the bulk backlog drain completely?
+- Does JVM heap return to a stable band after GC?
+- Do merge backlogs and disk I/O subside?
+- Do p95/p99 return to baseline?
 
-Một cluster vẫn trả được request khi tải giảm nhưng queue không drain có thể đang mang backlog kéo dài.
+A cluster that continues answering requests after load drops while queues fail to drain may still be carrying a lingering backlog.
 
-## 13. Thiết kế soak test
+## 13. Designing soak tests
 
-### 13.1. Soak test kiểm tra điều gì?
+### 13.1. What do soak tests check?
 
-Soak test giữ workload gần mức production trong thời gian đủ dài để bộc lộ vấn đề tích lũy:
+Soak tests hold a near-production workload long enough to uncover cumulative issues:
 
-- Heap tăng dần hoặc GC pause kéo dài.
-- Segment count và merge backlog tăng.
-- Disk utilization tăng nhanh hơn dự kiến.
-- Request cache/fielddata cache churn.
-- Thread pool queue tăng theo chu kỳ.
-- Bulk consumer lag tăng dần.
-- Index rollover hoặc lifecycle job tạo spike.
-- Memory leak trong client, ingest pipeline hoặc plugin.
-- Retry storm sau lỗi tạm thời.
+- Steadily climbing heap or lengthening GC pauses.
+- Growing segment counts and merge backlogs.
+- Disk utilization rising faster than expected.
+- Request cache or fielddata cache churn.
+- Periodically growing thread pool queues.
+- Steadily increasing bulk consumer lag.
+- Spikes triggered by index rollovers or lifecycle jobs.
+- Memory leaks in clients, ingest pipelines, or plugins.
+- Retry storms following transient errors.
 
-Soak test cần kéo dài qua các chu kỳ vận hành có liên quan, chẳng hạn rollover, snapshot, merge, backup hoặc giờ cao điểm. Thời lượng 6–24 giờ có thể là điểm khởi đầu cho lab dài hạn, nhưng workload và chu kỳ thực tế mới quyết định thời gian cần thiết.
+Soak tests should span relevant operational cycles such as rollovers, snapshots, merges, backups, or peak traffic hours. A 6–24 hour duration can be a starting point for extended lab runs, though actual workloads and operational cycles dictate the required length.
 
-### 13.2. Chọn tải soak
+### 13.2. Choosing soak load
 
-Không dùng tải cực đại làm soak mặc định. Chọn tải đại diện cho steady production hoặc mức cao kéo dài đã được thống nhất. Giữ tỷ lệ đọc/ghi, query distribution, document size và tenant skew giống thực tế.
+Do not default to peak stress load for soak testing. Pick a representative steady production load or an agreed sustained-high level. Preserve realistic read/write ratios, query distributions, document sizes, and tenant skew.
 
-### 13.3. Theo dõi xu hướng, không chỉ snapshot
+### 13.3. Tracking trends, not just snapshots
 
-Chụp metrics ở đầu, giữa và cuối soak; tốt hơn là thu thập theo chu kỳ liên tục. So sánh:
+Capture metrics at the beginning, middle, and end—or better, continuously at fixed intervals. Compare:
 
-- Heap after GC theo thời gian.
-- GC count và GC time.
-- Segment count và merge time.
-- Disk used và translog.
-- Search/indexing queue.
+- Heap after GC over time.
+- GC count and GC pause time.
+- Segment count and merge time.
+- Disk usage and translog size.
+- Search/indexing queues.
 - Rejected requests.
-- p95/p99 và throughput.
-- Consumer lag và indexing delay.
+- p95/p99 and throughput.
+- Consumer lag and indexing delay.
 
-Một metric dao động lên xuống theo chu kỳ không nhất thiết là lỗi. Điều đáng quan tâm là xu hướng tăng không hồi phục hoặc baseline sau mỗi chu kỳ ngày càng xấu.
+Periodic oscillations are not necessarily bugs. What matters is an unrecovered upward trend or a baseline worsening cycle after cycle.
 
-### 13.4. Kết thúc soak và recovery
+### 13.4. Ending the soak test and recovery
 
-Sau khi dừng tải, tiếp tục quan sát một khoảng thời gian. Ghi lại thời gian queue drain, merge backlog giảm và latency quay lại mức bình thường. Soak test chưa hoàn tất nếu chỉ dừng load generator rồi kết luận.
+After stopping load, keep observing for a cooldown window. Record how long queues take to drain, merge backlogs to clear, and latency to return to normal. A soak test is incomplete if you merely stop the load generator and declare success.
 
-## 14. Kịch bản dữ liệu lệch
+## 14. Skewed data scenarios
 
 ### 14.1. Scenario matrix
 
-Tạo nhiều profile với cùng tổng số document và tổng offered load:
+Create multiple profiles holding total document count and total offered load constant:
 
 | Scenario | Volume distribution | Access distribution | Routing |
 |---|---|---|---|
-| U: Uniform | Đều | Đều | Default ID |
-| Z: Zipf | Đều | Zipf | Default ID |
-| H: Hot tenant | Một tenant rất lớn | Tập trung tenant đó | Tenant routing |
-| R: Routing skew | Đều | Đều | Nhiều key trùng một routing value |
-| T: Temporal | Ghi vào index mới | Tập trung dữ liệu mới | Time-based index |
-| S: Size skew | Nhiều document nhỏ, ít document rất lớn | Hỗn hợp | Default ID |
+| U: Uniform | Even | Even | Default ID |
+| Z: Zipf | Even | Zipf | Default ID |
+| H: Hot tenant | One giant tenant | Concentrated on that tenant | Tenant routing |
+| R: Routing skew | Even | Even | Many keys share one routing value |
+| T: Temporal | Writes to newest index | Concentrated on recent data | Time-based index |
+| S: Size skew | Many small docs, few huge docs | Mixed | Default ID |
 
-Tách volume skew và access skew để biết nguyên nhân. Nếu vừa đổi dữ liệu vừa đổi query mix, sẽ khó xác định yếu tố nào làm cluster chậm.
+Separate volume skew from access skew to isolate causes. Changing both data and query mix simultaneously obscures which factor slowed the cluster.
 
-### 14.2. Ví dụ tenant skew
+### 14.2. Tenant skew example
 
-Giả sử có 10.000 tenant:
+Suppose there are 10,000 tenants:
 
-- 9.000 tenant nhỏ, mỗi tenant 100 document.
-- 900 tenant vừa, mỗi tenant 2.000 document.
-- 100 tenant lớn, mỗi tenant 100.000 document.
+- 9,000 small tenants with 100 documents each.
+- 900 medium tenants with 2,000 documents each.
+- 100 large tenants with 100,000 documents each.
 
-Tổng document bị chi phối bởi nhóm tenant lớn. Sau đó tạo access distribution riêng: một số tenant nhận phần lớn search traffic.
+Total document volume is dominated by the large tenant tier. Next, apply a separate access distribution where a handful of tenants generate most search traffic.
 
-Đây là ví dụ có thể dùng để thử giới hạn. Trong thực tế, lấy histogram từ production hoặc dữ liệu đã ẩn danh để tránh chọn tỷ lệ không thực tế.
+This example helps probe system limits. In practice, pull histograms from production or anonymized data to avoid unrealistic proportions.
 
-### 14.3. Tạo Zipf query mix
+### 14.3. Generating a Zipf query mix
 
-Với N key và tham số s, chọn key theo phân bố Zipf. Dùng seed cố định cho mỗi run để tái lập. Ghi tần suất từng key trong workload để xác nhận generator thực sự tạo ra skew mong muốn.
+Given `N` keys and parameter `s`, sample keys from a Zipf distribution. Fix the seed per run for repeatability. Log actual key frequencies in the workload to confirm the generator produces the intended skew.
 
-Không chỉ ghi cấu hình generator; cần đo histogram key thực tế đã gửi. Nếu load generator bị giới hạn hoặc query thất bại trước khi gửi, phân bố request quan sát được có thể khác phân bố dự định.
+Do not record only generator configuration; measure the actual histogram of dispatched keys. If the generator is throttled or queries fail before sending, observed request distributions can diverge from intended ones.
 
-### 14.4. Hot document update
+### 14.4. Hot document updates
 
-Một scenario khác là nhiều worker liên tục update cùng một nhóm document. Điều này kiểm tra:
+Another scenario has multiple workers repeatedly updating the same small set of documents. This tests:
 
-- Version conflict.
+- Version conflicts.
 - Update API throughput.
 - Primary shard concentration.
-- Bulk item failure và retry.
-- CPU và queue ở node chứa shard liên quan.
+- Bulk item failures and retries.
+- CPU and queues on nodes holding those shards.
 
-Dùng operation có tính idempotent hoặc kiểm soát version để kết quả nghiệp vụ không bị sai khi retry.
+Use idempotent operations or version checks so retries never corrupt business state.
 
-## 15. Phát hiện hot node và hot shard
+## 15. Detecting hot nodes and hot shards
 
-### 15.1. Kiểm tra node-level
+### 15.1. Node-level inspection
 
-Dùng CAT Nodes để xem CPU, heap, disk và vai trò node:
+Use CAT Nodes to inspect CPU, heap, disk, and node roles:
 
 ```http
 GET /_cat/nodes?v&s=name&h=name,role,heap.percent,ram.percent,cpu,load_1m,disk.used_percent
 ```
 
-So sánh nhiều lần theo thời gian. Một node có CPU cao trong một snapshot có thể chỉ là spike ngắn; node luôn cao hơn peer trong cả giai đoạn steady state đáng chú ý hơn.
+Compare across multiple timestamps. High CPU on a node in a single snapshot may just be a brief spike; a node consistently hotter than peers throughout steady state warrants investigation.
 
-### 15.2. Kiểm tra shard allocation
+### 15.2. Inspecting shard allocation
 
 ```http
 GET /_cat/allocation?v&s=node&h=node,shards,disk.percent,disk.indices,disk.used
@@ -620,50 +620,50 @@ GET /_cat/allocation?v&s=node&h=node,shards,disk.percent,disk.indices,disk.used
 GET /_cat/shards/products?v&s=node,index,shard
 ```
 
-Đừng chỉ đếm shard. Shard có kích thước và workload khác nhau. Một node có ít shard hơn vẫn có thể nóng nếu giữ shard ghi nặng hoặc shard có document lớn.
+Do not count shards alone. Shards differ in size and workload. A node with fewer shards can still run hot if it holds write-heavy shards or shards with huge documents.
 
-### 15.3. Kiểm tra thread pool
+### 15.3. Inspecting thread pools
 
 ```http
 GET /_cat/thread_pool/search,write?v=true&s=node_name,name&h=node_name,name,active,queue,rejected,completed
 ```
 
-Queue là số tác vụ đang chờ tại thời điểm chụp; rejected và completed là counter tích lũy từ khi node khởi động. Khi so sánh, lấy hai snapshot và tính delta cho counter. Queue tăng liên tục là dấu hiệu node không xử lý kịp tốc độ đến.
+`queue` shows tasks currently waiting at snapshot time; `rejected` and `completed` are cumulative counters since node startup. When comparing intervals, take two snapshots and compute deltas for cumulative counters. Continuously growing queues indicate the node cannot keep up with arrival rates.
 
-### 15.4. Kiểm tra node stats
+### 15.4. Inspecting node stats
 
 ```http
 GET /_nodes/stats/indices,thread_pool,jvm,fs,indexing_pressure?human
 ```
 
-Chỉ số cần quan sát:
+Metrics to watch:
 
 - Indexing total/time, delete total/time.
 - Search query/fetch total/time.
 - Merge current/time/throttled time.
 - Refresh total/time.
-- JVM heap used/max và GC.
+- JVM heap used/max and GC.
 - Filesystem available bytes.
 - Indexing pressure bytes/rejections.
-- Thread pool active, queue và rejected.
+- Thread pool active, queue, and rejected.
 
-### 15.5. Kiểm tra shard-level stats
+### 15.5. Inspecting shard-level stats
 
 ```http
 GET /_stats/indexing,search,merge,refresh,segments?level=shards&human
 ```
 
-Shard-level stats giúp xác định shard nào có indexing/search time hoặc document count cao bất thường. Các counter tích lũy nên được so sánh bằng delta theo cửa sổ thời gian và cần lưu ý shard relocation/restart có thể làm thay đổi đối tượng so sánh.
+Shard-level stats pinpoint which shard has abnormally high indexing/search time or document count. Cumulative counters should be compared by delta over a time window, bearing in mind shard relocations or node restarts alter the baseline.
 
-### 15.6. Hot threads và allocation explain
+### 15.6. Hot threads and allocation explain
 
-Khi một node có CPU cao hoặc queue bị dồn, kiểm tra hot threads:
+When a node exhibits high CPU or backed-up queues, inspect hot threads:
 
 ```http
 GET /_nodes/hot_threads?threads=5&interval=500ms&snapshots=5
 ```
 
-Nếu shard chưa phân bố được như mong đợi, dùng allocation explain để tìm lý do:
+If shards are not distributed as expected, use allocation explain to find why:
 
 ```http
 POST /_cluster/allocation/explain
@@ -674,182 +674,182 @@ POST /_cluster/allocation/explain
 }
 ```
 
-Allocation explain giúp giải thích quyết định allocation hiện tại. Nó không tự xác định query nào gây nóng; cần kết hợp node/shard stats và workload metrics.
+Allocation explain clarifies current shard placement decisions. It does not identify which queries are causing load; combine it with node/shard stats and workload metrics.
 
-## 16. Phân tích nguyên nhân skew
+## 16. Root-cause analysis of skew
 
 ### 16.1. Hardware skew
 
-Các node trong cùng data tier nên có cấu hình tương đương. CPU, RAM, heap, disk throughput hoặc network khác biệt có thể khiến một node trở thành bottleneck dù shard count cân bằng.
+Nodes in the same data tier should have uniform hardware. Differences in CPU, RAM, heap, disk throughput, or network can turn one node into a bottleneck even when shard counts are balanced.
 
-Kiểm tra:
+Check:
 
-- CPU cores và CPU throttling.
-- Heap size và GC.
-- Disk latency, IOPS và throughput.
+- CPU cores and CPU throttling.
+- Heap size and GC.
+- Disk latency, IOPS, and throughput.
 - Network bandwidth.
-- Swap và memory pressure.
-- Process khác trên cùng host.
-- Vai trò node và workload được gán.
+- Swap and memory pressure.
+- Other processes running on the same host.
+- Node roles and assigned workloads.
 
 ### 16.2. Shard distribution skew
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Số primary shard quá ít so với write concurrency và số node.
-- Custom routing tập trung dữ liệu vào một shard.
-- Một index write-heavy có shard tập trung trên một nhóm node.
-- Shard size không đồng đều.
-- Rollover tạo index mới với write workload tập trung.
-- Disk watermark hoặc allocation rule giới hạn lựa chọn node.
+- Too few primary shards relative to write concurrency and node count.
+- Custom routing concentrating data onto a single shard.
+- A write-heavy index having shards clustered on a subset of nodes.
+- Uneven shard sizes.
+- Rollover creating a new index with concentrated write load.
+- Disk watermarks or allocation rules restricting eligible nodes.
 
-Elasticsearch có cơ chế cân bằng shard, nhưng không thể biến một shard nóng thành nhiều shard tự động. Cần thiết kế số shard, replica và routing phù hợp ngay từ đầu.
+Elasticsearch balances shards automatically, yet it cannot split a single hot shard across multiple shards on its own. Design shard counts, replicas, and routing thoughtfully upfront.
 
 ### 16.3. Query skew
 
-Một số query có thể đắt hơn nhiều query khác:
+Certain queries are far costlier than others:
 
-- Wildcard/prefix rộng.
-- Aggregation trên cardinality cao.
-- Nested query với nhiều nested documents.
-- Sort theo field không tối ưu.
-- Script query hoặc runtime field.
+- Broad wildcard/prefix queries.
+- High-cardinality aggregations.
+- Nested queries across many nested documents.
+- Sorts on unoptimized fields.
+- Script queries or runtime fields.
 - Deep pagination.
-- Query fan-out qua nhiều index/shard.
+- Queries fanning out across many indices/shards.
 
-Ghi nhận query class và parameter distribution. Không chỉ đo tổng search latency.
+Log query classes and parameter distributions rather than measuring only aggregate search latency.
 
 ### 16.4. Indexing skew
 
-Một số shard có thể nhận nhiều write hơn do routing, tenant hoặc hot index. Kiểm tra index total/time theo shard và node, Bulk size, replica writes, refresh, merge và indexing pressure.
+Some shards receive more writes due to routing, tenant size, or hot indices. Inspect indexing total/time per shard and node, bulk sizes, replica writes, refreshes, merges, and indexing pressure.
 
-Tăng bulk size có thể giảm overhead đến một điểm; bulk quá lớn làm tăng memory, latency và nguy cơ request bị từ chối. Tìm điểm phù hợp bằng benchmark thay vì đoán.
+Increasing bulk size reduces overhead up to a point; overly large bulks elevate memory, latency, and rejection risk. Find the sweet spot via benchmarking rather than guessing.
 
-## 17. Các yếu tố ảnh hưởng đến kết quả
+## 17. Factors influencing benchmark results
 
 ### 17.1. Refresh interval
 
-Refresh làm document mới có thể được search nhìn thấy. Refresh thường xuyên có chi phí và có thể làm indexing chậm hơn. Với workload ingest-heavy, có thể thử tăng refresh interval nếu chấp nhận visibility lag.
+Refresh makes new documents visible to search. Frequent refreshes incur overhead and can slow indexing. For ingest-heavy workloads, test longer refresh intervals if visibility lag is acceptable.
 
-Không vô hiệu hóa refresh rồi báo cáo search freshness như production. Nếu benchmark cần đo read-after-write, phải giữ điều kiện refresh giống yêu cầu thực tế.
+Never disable refresh and report search freshness as production-equivalent. If a benchmark measures read-after-write, keep refresh conditions aligned with real requirements.
 
 ### 17.2. Replica count
 
-Replica tăng khả năng phục vụ search và độ sẵn sàng, nhưng mọi write phải được áp dụng cho replica. Benchmark với zero replica có thể tăng indexing throughput nhưng không đại diện cấu hình production.
+Replicas boost search capacity and availability, yet every write must be applied to replicas too. Benchmarking with zero replicas increases indexing throughput but misrepresents production configurations.
 
-Nếu giảm replica cho initial load, phải ghi rõ và khôi phục giá trị trước khi đo workload ổn định. Không dùng kết quả single-node/zero-replica để dự đoán cluster production.
+If you lower replicas for an initial bulk load, state it clearly and restore the count before measuring steady-state workloads. Never use single-node/zero-replica numbers to predict production cluster capacity.
 
-### 17.3. Bulk size và concurrency
+### 17.3. Bulk size and concurrency
 
-Thử nhiều kích thước bulk và số client. Đo documents/s, bytes/s, latency mỗi bulk, 429 và memory. Bulk size tối ưu phụ thuộc document size, pipeline, shard count và network.
+Test multiple bulk sizes and client counts. Measure documents/s, bytes/s, per-bulk latency, 429s, and memory. Optimal bulk size depends on document size, pipelines, shard count, and network.
 
 ### 17.4. Cache state
 
-Chạy riêng:
+Run separately:
 
-- Cold start/cold filesystem cache nếu cần đo kịch bản sau restart.
-- Warm cache sau thời gian ổn định.
-- Workload có query lặp lại để đo cache benefit.
-- Workload có query đa dạng để giảm cache hit.
+- Cold start / cold filesystem cache if measuring post-restart behavior.
+- Warm cache after stabilization.
+- Repeated-query workloads to measure cache benefit.
+- Diverse-query workloads to minimize cache hits.
 
-Không xóa cache trước mọi request. Điều đó tạo workload nhân tạo và có thể gây tác động khác production.
+Never clear caches before every individual request. That creates an artificial workload that behaves differently from production.
 
 ### 17.5. Force merge
 
-Force merge là tác vụ tốn tài nguyên. Với benchmark ingestion liên tục, không chạy force merge xen kẽ trừ khi production thực sự có tác vụ tương tự. Với bài test index read-only sau bulk load, có thể chạy force merge như một phase riêng và báo rõ.
+Force merge is resource-intensive. During continuous ingestion benchmarks, do not interleave force merges unless production actually runs them. For read-only index tests after bulk load, run force merge as a distinct phase and report it separately.
 
-## 18. Backpressure và hành vi khi quá tải
+## 18. Backpressure and overload behavior
 
-Một hệ thống khỏe không chỉ nhanh khi tải thấp; nó còn phải từ chối hoặc làm chậm có kiểm soát khi quá tải.
+A healthy system is not only fast under low load; it also rejects or throttles gracefully under overload.
 
-Theo dõi:
+Monitor:
 
-- HTTP 429 và rejected execution.
+- HTTP 429 and rejected executions.
 - Bulk item failures.
-- Queue length và queue growth rate.
-- Client retry rate.
+- Queue length and queue growth rate.
+- Client retry rates.
 - In-flight requests.
-- Timeout và connection reset.
-- Consumer lag nếu có pipeline ingest.
-- Recovery time sau khi giảm tải.
+- Timeouts and connection resets.
+- Consumer lag if an ingest pipeline exists.
+- Recovery time once load subsides.
 
-Retry không có backoff có thể tạo retry storm và làm quá tải nặng hơn. Client nên dùng exponential backoff có jitter, giới hạn retry và giữ nguyên idempotency key/document ID.
+Retries without backoff trigger retry storms and worsen overload. Clients should use exponential backoff with jitter, cap retries, and preserve idempotency keys/document IDs.
 
-Nếu Elasticsearch trả 429 liên tục, giảm concurrency hoặc tốc độ gửi trước khi tăng tài nguyên. Chỉ tăng thread pool hoặc indexing pressure sau khi xác định nguyên nhân và đánh giá rủi ro.
+If Elasticsearch returns persistent 429s, reduce client concurrency or send rate before adding hardware. Increase thread pools or indexing pressure limits only after identifying root causes and assessing risks.
 
-## 19. Phân tích và so sánh kết quả
+## 19. Analyzing and comparing results
 
-### 19.1. So sánh baseline với contender
+### 19.1. Comparing baseline vs. contender
 
-Mỗi thay đổi cấu hình nên có một giả thuyết:
+Every configuration change should test a clear hypothesis:
 
-- Tăng primary shard để phân phối indexing load.
-- Điều chỉnh routing để giảm search fan-out.
-- Tăng refresh interval để cải thiện indexing throughput.
-- Giảm aggregation bucket để giảm heap.
-- Tách search và indexing cluster nếu workload cạnh tranh kéo dài.
+- Adding primary shards to distribute indexing load.
+- Adjusting routing to reduce search fan-out.
+- Lengthening refresh interval to improve indexing throughput.
+- Trimming aggregation buckets to save heap.
+- Separating search and indexing clusters under sustained contention.
 
-Chạy baseline và contender với cùng corpus, track, seed, load profile, warm-up, thời lượng và cluster hardware. Lặp lại nhiều lần nếu kết quả dao động đáng kể.
+Run baseline and contender with the exact same corpus, track, seed, load profile, warm-up, duration, and cluster hardware. Repeat runs multiple times if variance is noticeable.
 
-### 19.2. Bảng kết quả mẫu
+### 19.2. Sample results table
 
-| Scenario | Throughput | p95 | p99 | 429 | Node nóng nhất |
+| Scenario | Throughput | p95 | p99 | 429 | Hottest node |
 |---|---:|---:|---:|---:|---|
-| Uniform | 1.500 req/s | 90 ms | 180 ms | 0 | data-02 |
-| Zipf | 1.500 req/s | 145 ms | 520 ms | 0,2% | data-03 |
-| Hot tenant routing | 1.200 req/s | 260 ms | 1.100 ms | 1,8% | data-03 |
-| After routing redesign | 1.480 req/s | 105 ms | 240 ms | 0,05% | data-01 |
+| Uniform | 1,500 req/s | 90 ms | 180 ms | 0 | data-02 |
+| Zipf | 1,500 req/s | 145 ms | 520 ms | 0.2% | data-03 |
+| Hot tenant routing | 1,200 req/s | 260 ms | 1,100 ms | 1.8% | data-03 |
+| After routing redesign | 1,480 req/s | 105 ms | 240 ms | 0.05% | data-01 |
 
-Đây là dữ liệu minh họa để trình bày báo cáo, không phải số đo của một cluster thực tế.
+This is illustrative data for report formatting, not measurements from a live cluster.
 
-### 19.3. Tìm điểm bão hòa
+### 19.3. Finding the saturation point
 
-Vẽ offered load trên trục X và successful throughput/latency trên trục Y. Trước điểm bão hòa, throughput tăng gần theo offered load. Sau điểm bão hòa, throughput tăng rất ít trong khi latency, queue và lỗi tăng nhanh.
+Plot offered load on the X-axis and successful throughput/latency on the Y-axis. Before saturation, throughput scales nearly linearly with offered load. Past saturation, throughput plateaus while latency, queues, and errors climb steeply.
 
-Điểm vận hành an toàn thường nằm dưới vùng bão hòa, có headroom cho burst, recovery và thay đổi traffic.
+A safe operating point sits below saturation with headroom for bursts, recovery, and traffic growth.
 
-### 19.4. Phân biệt correlation và cause
+### 19.4. Distinguishing correlation from causation
 
-CPU tăng cùng lúc p99 tăng chưa đủ chứng minh CPU là nguyên nhân duy nhất. Cần đối chiếu:
+CPU rising alongside p99 does not prove CPU is the sole cause. Cross-check:
 
-- Node nào có CPU cao?
-- Node đó giữ shard nào?
-- Query/index operation nào tăng?
-- Queue và rejected có tăng không?
-- Disk latency có tăng không?
-- Heap/GC có trùng thời điểm không?
-- Load generator có đủ năng lực không?
+- Which node has high CPU?
+- Which shards reside on that node?
+- Which query/index operations increased?
+- Did queues and rejections increase?
+- Did disk latency increase?
+- Did heap/GC coincide with the spike?
+- Did the load generator keep up?
 
-Thay một biến và chạy lại scenario giúp xác nhận giả thuyết.
+Change one variable at a time and re-run the scenario to confirm hypotheses.
 
-## 20. Troubleshooting theo triệu chứng
+## 20. Troubleshooting by symptom
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation path |
 |---|---|---|
-| p99 tăng mạnh, p50 ổn định | Hot shard, query outlier, queue | So sánh shard stats, hot threads và query class |
-| Một node CPU cao kéo dài | Shard/task distribution lệch | CAT nodes, CAT allocation, node stats |
-| Write queue tăng và 429 xuất hiện | Indexing vượt khả năng xử lý | Bulk concurrency, replica, refresh, merge |
-| Search queue tăng | Query đắt hoặc search fan-out lớn | Search stats, query profile, shard count |
-| Heap tăng dần trong soak | Cache growth, aggregation, mapping hoặc leak | Heap/GC, breaker, fielddata/request cache |
-| Disk tăng không đều | Shard size skew hoặc workload index lệch | CAT allocation, shard stats, filesystem |
-| Throughput thấp nhưng cluster rảnh | Generator/network/connection pool bị giới hạn | Load driver CPU, sockets, missed iterations |
-| Query chỉ chậm với tenant lớn | Tenant skew hoặc routing hotspot | Tenant histogram, routing, shard metrics |
-| Sau giảm tải vẫn chậm | Queue/merge/recovery chưa drain | Thread pool, merge stats, recovery và disk |
-| Kết quả benchmark dao động | Cache, background jobs hoặc môi trường thay đổi | Lặp race, kiểm soát warm-up và cluster state |
+| p99 spikes while p50 stays flat | Hot shard, query outliers, queueing | Compare shard stats, hot threads, and query classes |
+| One node shows sustained high CPU | Skewed shard/task distribution | CAT nodes, CAT allocation, node stats |
+| Write queue grows and 429s appear | Indexing exceeds capacity | Bulk concurrency, replicas, refresh, merges |
+| Search queue grows | Expensive queries or wide search fan-out | Search stats, query profile, shard count |
+| Heap climbs steadily during soak | Cache growth, aggregations, mappings, or leak | Heap/GC, circuit breakers, fielddata/request cache |
+| Disk grows unevenly | Shard size skew or skewed indexing load | CAT allocation, shard stats, filesystem |
+| Low throughput while cluster is idle | Load generator/network/connection pool bottleneck | Load-driver CPU, sockets, missed iterations |
+| Queries slow only for large tenants | Tenant skew or routing hotspot | Tenant histogram, routing, shard metrics |
+| Still slow after load drops | Un-drained queues/merges/recovery | Thread pools, merge stats, recovery, disk |
+| Benchmark results fluctuate | Caches, background jobs, or shifting environment | Repeat races, control warm-up and cluster state |
 
-## 21. Bài thực hành: catalog search với Zipf và hot tenant
+## 21. Hands-on exercise: catalog search with Zipf and hot tenant
 
-### 21.1. Mục tiêu lab
+### 21.1. Lab objective
 
-Tạo một benchmark gồm 3 profile:
+Create a benchmark with 3 profiles:
 
-- Uniform: tenant và query key được chọn gần đồng đều.
-- Zipf: một nhóm nhỏ tenant/query key nhận phần lớn traffic.
-- Hot tenant: một tenant có dữ liệu lớn và nhận phần lớn search/index traffic.
+- Uniform: tenants and query keys sampled nearly evenly.
+- Zipf: a small group of tenants/query keys receives most traffic.
+- Hot tenant: one tenant holds large volume and receives most search/index traffic.
 
-Giữ nguyên tổng số document, document size distribution và offered load để so sánh tác động của phân bố.
+Hold total document count, document size distribution, and offered load constant to isolate the impact of distribution.
 
-### 21.2. Chuẩn bị index
+### 21.2. Preparing the index
 
 ```http
 PUT /catalog-load-v1
@@ -878,7 +878,7 @@ PUT /catalog-load-v1
 }
 ```
 
-Mapping chỉ là ví dụ. Shard count và refresh interval phải được chọn theo mục tiêu lab. Không lấy 6 shard làm khuyến nghị cho mọi index.
+The mapping is illustrative. Choose shard counts and refresh intervals for your lab goals. Do not treat 6 shards as a universal recommendation for every index.
 
 ### 21.3. Query mix
 
@@ -923,89 +923,89 @@ POST /catalog-load-v1/_search
 }
 ```
 
-Tạo thêm query aggregation theo category và price, exact lookup theo productId, cùng bulk indexing workload. Dùng generator để thay tenantId theo từng phân bố.
+Add category/price aggregations, exact lookups by `productId`, and a bulk indexing workload. Use the generator to vary `tenantId` per distribution.
 
-### 21.4. Đo trước và sau
+### 21.4. Before and after measurements
 
-Thu thập:
+Collect:
 
-- Offered load và successful throughput.
-- p50/p95/p99 theo query class.
-- 429, 5xx, timeout và bulk item failures.
-- Node CPU, heap, disk và thread pool queue.
-- Shard document count, store size và indexing/search time.
-- Consumer/load generator resource nếu có.
+- Offered load and successful throughput.
+- p50/p95/p99 by query class.
+- 429s, 5xx, timeouts, and bulk item failures.
+- Node CPU, heap, disk, and thread pool queues.
+- Shard document counts, store sizes, and indexing/search times.
+- Consumer/load generator resource metrics if available.
 
-Chạy Uniform trước, sau đó Zipf và Hot tenant. Mỗi lần giữ cùng warm-up và measurement duration.
+Run Uniform first, followed by Zipf and Hot tenant, keeping warm-up and measurement durations identical.
 
-### 21.5. Câu hỏi phân tích
+### 21.5. Analysis questions
 
-1. Zipf làm thay đổi p99 như thế nào so với Uniform?
-2. Hot tenant có làm một shard hoặc node nóng lên không?
-3. Nếu dùng custom routing, document distribution thay đổi ra sao?
-4. Nếu bỏ custom routing, search fan-out tăng bao nhiêu?
-5. Throughput giảm do CPU, disk, queue hay load generator?
-6. Thay đổi nào cải thiện p99 mà không làm tăng quá nhiều shard?
-7. Sau khi giảm tải, queue và p99 mất bao lâu để hồi phục?
+1. How does Zipf change p99 compared to Uniform?
+2. Does the hot tenant overheat a specific shard or node?
+3. If using custom routing, how does document distribution shift?
+4. If removing custom routing, how much does search fan-out increase?
+5. Is throughput limited by CPU, disk, queues, or the load generator?
+6. Which change improves p99 without over-allocating shards?
+7. After stopping load, how long do queues and p99 take to recover?
 
-## 22. Checklist trước, trong và sau benchmark
+## 22. Pre-, during-, and post-benchmark checklist
 
-### Trước khi chạy
+### Before running
 
-- [ ] Xác định câu hỏi benchmark và SLO.
-- [ ] Chọn cluster riêng hoặc môi trường đã được cho phép.
-- [ ] Ghi lại phiên bản, node, heap, disk, network và shard layout.
-- [ ] Chuẩn bị corpus đủ lớn và mapping giống production.
-- [ ] Chuẩn bị workload read/write/aggregation đại diện.
-- [ ] Có profile Uniform, Zipf, hot-key và tenant skew.
-- [ ] Dùng seed cố định để tái lập phân bố.
-- [ ] Kiểm tra load generator và network.
-- [ ] Xác định warm-up, measurement, ramp-up và stop conditions.
-- [ ] Đọc challenge trước khi chạy Rally để hiểu thao tác tạo/xóa index.
+- [ ] Define the benchmark question and SLOs.
+- [ ] Select a dedicated cluster or approved environment.
+- [ ] Record versions, nodes, heap, disk, network, and shard layout.
+- [ ] Prepare a sufficiently large corpus and production-like mapping.
+- [ ] Prepare a representative read/write/aggregation workload.
+- [ ] Include Uniform, Zipf, hot-key, and tenant-skew profiles.
+- [ ] Fix random seeds to reproduce distributions.
+- [ ] Verify load generator and network capacity.
+- [ ] Define warm-up, measurement, ramp-up, and stop conditions.
+- [ ] Read the challenge before running Rally to verify index creation/deletion behavior.
 
-### Trong khi chạy
+### During the run
 
-- [ ] Theo dõi offered load và successful throughput.
-- [ ] Thu thập p50/p95/p99 theo operation class.
-- [ ] Theo dõi 429, 5xx, timeout và bulk item failures.
-- [ ] Theo dõi CPU, heap, GC, disk, network.
-- [ ] Theo dõi thread pool queue/rejections và indexing pressure.
-- [ ] Theo dõi shard/node skew.
-- [ ] Theo dõi load generator và missed iterations.
-- [ ] Không thay đổi nhiều biến cấu hình cùng lúc.
-- [ ] Ghi lại thời điểm rollover, merge, recovery hoặc background jobs.
+- [ ] Monitor offered load and successful throughput.
+- [ ] Capture p50/p95/p99 per operation class.
+- [ ] Monitor 429s, 5xx, timeouts, and bulk item failures.
+- [ ] Monitor CPU, heap, GC, disk, and network.
+- [ ] Monitor thread pool queues/rejections and indexing pressure.
+- [ ] Monitor shard/node skew.
+- [ ] Monitor the load generator and missed iterations.
+- [ ] Avoid changing multiple configuration variables at once.
+- [ ] Log timestamps of rollovers, merges, recoveries, or background jobs.
 
-### Sau khi chạy
+### After running
 
-- [ ] Dừng tải và quan sát recovery.
-- [ ] Lưu Rally race ID, track revision, tags và report.
-- [ ] Tính delta cho cumulative counters.
-- [ ] So sánh baseline và contender cùng điều kiện.
-- [ ] Xác định bottleneck dựa trên node/shard/task metrics.
-- [ ] Kiểm tra dữ liệu và tính đúng đắn sau test.
-- [ ] Khôi phục index settings nếu đã thay đổi cho test.
-- [ ] Dọn index test và dữ liệu sinh ra theo kế hoạch.
-- [ ] Ghi kết luận, giới hạn và đề xuất bước tiếp theo.
+- [ ] Stop load and observe recovery.
+- [ ] Archive Rally race ID, track revision, tags, and reports.
+- [ ] Compute deltas for cumulative counters.
+- [ ] Compare baseline and contender under identical conditions.
+- [ ] Identify bottlenecks from node/shard/task metrics.
+- [ ] Verify data and correctness after tests.
+- [ ] Restore any index settings modified for the test.
+- [ ] Clean up test indices and generated data per plan.
+- [ ] Document conclusions, limitations, and next steps.
 
-## 23. Câu hỏi ôn tập
+## 23. Review questions
 
-1. Vì sao load test ngắn có thể bỏ sót lỗi chỉ xuất hiện sau nhiều giờ?
-2. Open-loop và closed-loop khác nhau như thế nào?
-3. Coordinated omission làm sai lệch latency ra sao?
-4. Vì sao p99 quan trọng hơn latency trung bình trong một số workload?
-5. Phân biệt volume skew, access skew và routing skew.
-6. Zipf distribution mô phỏng hành vi người dùng nào?
-7. Vì sao custom routing theo tenant có thể tạo hot shard?
-8. Vì sao số shard bằng nhau không bảo đảm workload cân bằng?
-9. Khi nào nên tăng shard count và vì sao không thể đổi trực tiếp primary shard count của index hiện tại?
-10. Vì sao phải theo dõi cả successful throughput và offered load?
-11. Một HTTP 200 từ Bulk API có đủ chứng minh mọi document đã index thành công không?
-12. Soak test cần quan sát heap, merge và queue như thế nào?
-13. Làm sao phân biệt Elasticsearch bottleneck với load generator bottleneck?
-14. Vì sao phải giữ cùng seed, corpus và track revision khi so sánh benchmark?
-15. Sau khi giảm tải, những metric nào cho biết cluster đã hồi phục?
+1. Why can short load tests miss failures that surface only after hours?
+2. How do open-loop and closed-loop models differ?
+3. How does coordinated omission skew latency measurements?
+4. Why is p99 more important than mean latency in some workloads?
+5. Distinguish volume skew, access skew, and routing skew.
+6. What user behavior does a Zipf distribution model?
+7. Why can tenant-based custom routing create hot shards?
+8. Why do equal shard counts not guarantee balanced workloads?
+9. When should shard counts increase, and why cannot primary shard counts be changed in place on existing indices?
+10. Why must successful throughput be tracked alongside offered load?
+11. Is an HTTP 200 from the Bulk API sufficient proof that every document indexed successfully?
+12. What should a soak test monitor regarding heap, merges, and queues?
+13. How do you distinguish an Elasticsearch bottleneck from a load-generator bottleneck?
+14. Why must seeds, corpora, and track revisions stay fixed when comparing benchmarks?
+15. After reducing load, which metrics show that a cluster has recovered?
 
-## 24. Tài liệu tham khảo
+## 24. References
 
 - [Elasticsearch Rally — Command Line Reference](https://esrally.readthedocs.io/en/stable/command_line_reference.html)
 - [Elasticsearch Rally — Track Reference](https://esrally.readthedocs.io/en/stable/track.html)
@@ -1018,5 +1018,4 @@ Chạy Uniform trước, sau đó Zipf và Hot tenant. Mỗi lần giữ cùng w
 - [Elastic — Index refresh parameter](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/refresh-parameter)
 - [Elastic — Indexing pressure settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/indexing-pressure-settings)
 
-Kiểm thử tải có ý nghĩa khi nó tái tạo được tốc độ đến, dữ liệu và cách truy cập thực tế. Load test xác định khả năng đáp ứng ở tải mục tiêu; soak test phát hiện suy giảm tích lũy; skew test cho thấy cách tenant, key và routing tập trung tải vào một số shard hoặc node. Kết hợp ba góc nhìn với metrics ở cấp request, node và shard sẽ giúp xác định giới hạn thật của Elasticsearch và kiểm chứng rằng một thay đổi tối ưu cải thiện hệ thống trong điều kiện gần production.
-
+Load testing is meaningful when it reproduces realistic arrival rates, data, and access patterns. Load tests validate capacity at target traffic; soak tests uncover cumulative degradation; skew tests expose how tenants, keys, and routing concentrate load onto specific shards or nodes. Combining these three perspectives with request-, node-, and shard-level metrics identifies Elasticsearch's true limits and verifies that optimizations genuinely improve the system under production-like conditions.

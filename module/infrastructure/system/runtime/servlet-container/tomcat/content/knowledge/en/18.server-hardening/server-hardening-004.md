@@ -1,25 +1,25 @@
-# Giới hạn địa chỉ lắng nghe và phân đoạn mạng
+# Restricting Listen Addresses and Network Segmentation
 
-## 1. Vì sao địa chỉ lắng nghe là quyết định bảo mật?
+## 1. Why is the listen address a security decision?
 
-Một Tomcat instance có thể chứa nhiều ứng dụng Java web, Connector HTTP/HTTPS, Connector AJP, các endpoint quản trị và một số thành phần giám sát. Nếu một dịch vụ chỉ dành cho reverse proxy nội bộ lại lắng nghe trên tất cả địa chỉ mạng của máy chủ, bất kỳ thiết bị nào có đường đi mạng đến cổng đó đều có thể thử kết nối.
+A Tomcat instance can host multiple Java web applications, HTTP/HTTPS Connectors, an AJP Connector, management endpoints, and monitoring components. If a service meant only for an internal reverse proxy listens on every network address of the host, any device with a network path to that port can attempt a connection.
 
-**Giới hạn địa chỉ lắng nghe** (*bind address*) xác định địa chỉ IP cục bộ mà một socket server nhận kết nối. **Phân đoạn mạng** (*network segmentation*) xác định những nhóm nguồn, đích và luồng nào được phép trao đổi qua firewall, security group, VLAN, Kubernetes NetworkPolicy hoặc các cơ chế tương đương.
+**Restricting the listen address** (*bind address*) determines the local IP address on which a server socket accepts connections. **Network segmentation** determines which groups of sources, destinations, and flows are permitted to communicate via firewalls, security groups, VLANs, Kubernetes NetworkPolicies, or equivalent mechanisms.
 
-Hai biện pháp bổ sung cho nhau:
+The two measures complement each other:
 
-- Bind đúng địa chỉ làm giảm số interface có thể tiếp nhận kết nối.
-- Firewall/ACL hạn chế nguồn nào được phép kết nối tới interface và port ấy.
-- Xác thực, TLS và quyền ứng dụng bảo vệ tiếp nếu một request đã đi qua mạng.
-- Quan sát mạng và log giúp nhận biết cấu hình sai, tấn công hoặc thay đổi ngoài ý muốn.
+- Binding the right address reduces the number of interfaces that can accept connections.
+- Firewalls/ACLs restrict which sources may connect to that interface and port.
+- Authentication, TLS, and application authorization protect further once a request traverses the network.
+- Network observability and logs help detect misconfigurations, attacks, or unintended changes.
 
-Một ví dụ: browser truy cập `https://shop.example.com` qua reverse proxy. Tomcat chạy ở cổng HTTP 8080 chỉ nên nhận kết nối từ proxy. Nếu Tomcat đồng thời công khai cổng 8080 cho Internet, người dùng có thể bỏ qua các chính sách TLS, WAF, rate limit hoặc header chuẩn hóa được đặt tại proxy.
+For example, browsers access `https://shop.example.com` through a reverse proxy. Tomcat running on HTTP port 8080 should accept connections only from the proxy. If Tomcat also exposes port 8080 to the Internet, users can bypass TLS, WAF, rate limiting, or header normalization policies enforced at the proxy.
 
-**Nguyên tắc cốt lõi:** mỗi port phải có lý do tồn tại, một nhóm nguồn được phép truy cập và một chủ sở hữu cấu hình rõ ràng. Không có lý do vận hành thì không mở cổng.
+**Core principle:** every port must have a reason to exist, a permitted source group, and a clear configuration owner. Without an operational reason, do not open the port.
 
-## 2. Mô hình đe dọa của một Tomcat instance
+## 2. Threat model of a Tomcat instance
 
-Hãy xét hệ thống:
+Consider this system:
 
 ~~~text
                          Internet
@@ -28,50 +28,50 @@ Hãy xét hệ thống:
                             v
                   [Load balancer / WAF]
                             |
-                            | HTTP :8080 hoặc HTTPS :8443
-                            | chỉ từ nhóm proxy
+                            | HTTP :8080 or HTTPS :8443
+                            | only from proxy group
                             v
                    [Tomcat application]
                             |
                 +-----------+-----------+
                 |                       |
           JDBC :5432               Metrics/JMX
-          chỉ đến DB                 chỉ từ
+          only to DB                 only from
                 |                monitoring/admin
                 v                       ^
            [Database]            [Ops network]
 ~~~
 
-Các tình huống cần phòng tránh:
+Scenarios to prevent:
 
-1. Người dùng Internet bỏ qua reverse proxy và kết nối thẳng Tomcat.
-2. Cổng AJP, JMX, debug, shutdown hoặc Tomcat Manager được mở tới mạng không đáng tin cậy.
-3. Một máy trong cùng mạng nội bộ bị chiếm quyền rồi truy cập ngang các Tomcat khác.
-4. Container/Pod có thể kết nối tự do đến database, secret store hoặc dịch vụ không cần thiết.
-5. Người vận hành chỉ thay `address` của Connector nhưng quên security group, NAT, IPv6 hoặc một listener khác.
-6. Reverse proxy đưa thông tin `X-Forwarded-*` chưa được kiểm soát, dẫn đến giả mạo host/scheme/IP.
+1. Internet users bypass the reverse proxy and connect directly to Tomcat.
+2. AJP, JMX, debug, shutdown, or Tomcat Manager ports are exposed to untrusted networks.
+3. A machine on the same internal network is compromised and moves laterally to other Tomcats.
+4. Containers/Pods can freely connect to databases, secret stores, or unnecessary services.
+5. Operators change only the Connector `address` while overlooking security groups, NAT, IPv6, or another listener.
+6. Reverse proxies pass uncontrolled `X-Forwarded-*` information, leading to spoofed host/scheme/IP.
 
-Khái niệm **mạng nội bộ** không đồng nghĩa với **mạng tin cậy**. Một mạng RFC1918 có thể chứa nhiều workload thuộc các mức độ tin cậy khác nhau. Phân đoạn nên theo chức năng và nguyên tắc đặc quyền tối thiểu, không chỉ theo “IP public” hay “IP private”.
+The term **internal network** does not mean **trusted network**. An RFC1918 network can contain workloads with varying trust levels. Segmentation should follow function and least privilege rather than just "public IP" versus "private IP".
 
-## 3. Socket bind hoạt động như thế nào?
+## 3. How does socket binding work?
 
-Một listener TCP được xác định bởi tối thiểu **địa chỉ IP cục bộ, port và giao thức** (cùng namespace mạng). Ví dụ:
+A TCP listener is defined by at least a **local IP address, port, and protocol** (within a network namespace). Examples:
 
-| Địa chỉ bind | Ví dụ socket | Ý nghĩa thường gặp |
+| Bind address | Socket example | Typical meaning |
 |---|---|---|
-| IPv4 loopback | `127.0.0.1:8080` | Nhận kết nối IPv4 đi vào loopback của cùng network namespace |
-| IPv6 loopback | `[::1]:8080` | Nhận kết nối IPv6 qua loopback |
-| IPv4 private cụ thể | `10.20.10.5:8080` | Nhận kết nối tới địa chỉ 10.20.10.5 trên máy |
-| IPv4 wildcard | `0.0.0.0:8080` | Nhận kết nối trên các địa chỉ IPv4 cục bộ phù hợp |
-| IPv6 wildcard | `[::]:8080` | Nhận trên các địa chỉ IPv6; khả năng nhận IPv4 qua dual stack phụ thuộc hệ điều hành/cấu hình socket |
+| IPv4 loopback | `127.0.0.1:8080` | Accepts IPv4 connections entering loopback in the same network namespace |
+| IPv6 loopback | `[::1]:8080` | Accepts IPv6 connections over loopback |
+| Specific private IPv4 | `10.20.10.5:8080` | Accepts connections destined for `10.20.10.5` on the host |
+| IPv4 wildcard | `0.0.0.0:8080` | Accepts connections across eligible local IPv4 addresses |
+| IPv6 wildcard | `[::]:8080` | Accepts across IPv6 addresses; receiving IPv4 via dual stack depends on OS/socket settings |
 
-**Bind address không phải whitelist địa chỉ nguồn.** `address="10.20.10.5"` có nghĩa server nghe trên IP đích 10.20.10.5; nó không có nghĩa “chỉ client 10.20.10.5 được gọi”. Nếu IP đó có thể truy cập từ nhiều phân đoạn mạng, các nguồn ấy vẫn có thể thử kết nối trừ khi firewall hoặc chính sách mạng chặn lại.
+**A bind address is not a source-address whitelist.** `address="10.20.10.5"` means the server listens on destination IP `10.20.10.5`; it does not mean "only client `10.20.10.5` may call." If that IP is reachable from multiple network segments, those sources can still attempt connections unless blocked by a firewall or network policy.
 
-Ngược lại, bind `127.0.0.1` không tạo cơ chế xác thực. Bất kỳ tiến trình có quyền truy cập mạng loopback trong **cùng network namespace** thường có thể thử kết nối tới cổng. Vì thế cần bảo vệ host, tiến trình và API bên trong nữa.
+Conversely, binding `127.0.0.1` creates no authentication mechanism. Any process with loopback network access in **the same network namespace** can usually try connecting to the port. Thus the host, processes, and internal APIs must also be secured.
 
-## 4. Thuộc tính address của HTTP Connector Tomcat
+## 4. The `address` attribute of Tomcat's HTTP Connector
 
-Tomcat cung cấp thuộc tính `address` cho Connector để chọn địa chỉ IP cục bộ nhận kết nối. Ví dụ giới hạn Connector HTTP về IPv4 loopback:
+Tomcat provides the `address` attribute on Connectors to select the local IP address that receives connections. Example restricting an HTTP Connector to IPv4 loopback:
 
 ~~~xml
 <Service name="Catalina">
@@ -87,38 +87,38 @@ Tomcat cung cấp thuộc tính `address` cho Connector để chọn địa ch�
 </Service>
 ~~~
 
-Đây là fragment minh họa, không phải file `server.xml` hoàn chỉnh. Trong instance thực, chỉnh Connector hiện có ở đúng `Service` thay vì thêm một Service/Engine trùng tên.
+This is an illustrative fragment, not a complete `server.xml` file. In a real instance, edit the existing Connector in the right `Service` rather than adding a duplicate Service/Engine.
 
-Ý nghĩa:
+Meaning:
 
-- `port="8080"`: cổng TCP mà Connector muốn bind.
-- `address="127.0.0.1"`: địa chỉ mạng cục bộ được chọn.
-- `protocol`: triển khai HTTP/1.1 NIO của Tomcat.
-- `connectionTimeout`: tham số về thời gian chờ I/O, **không phải** một chính sách mạng.
-- `Engine`/`Host`: định tuyến web application ở lớp Catalina, không thay thế việc bind socket.
+- `port="8080"`: TCP port the Connector attempts to bind.
+- `address="127.0.0.1"`: chosen local network address.
+- `protocol`: Tomcat's HTTP/1.1 NIO implementation.
+- `connectionTimeout`: I/O wait timeout parameter, **not** a network policy.
+- `Engine`/`Host`: routes web applications at the Catalina layer; does not replace socket binding.
 
-Khi **không cấu hình `address`**, Connector có thể lắng nghe trên các địa chỉ cục bộ sẵn có theo hành vi mặc định của Tomcat/protocol handler. Đừng giả định mặc định là localhost; hãy đo trạng thái socket thực tế của phiên bản đang chạy.
+When **`address` is not configured**, the Connector may listen on available local addresses per Tomcat/protocol handler defaults. Do not assume the default is localhost; inspect the actual socket state of your running version.
 
-Nếu cần hỗ trợ IPv6 loopback, cần kiểm tra Connector có bind `::1` riêng hay không. Dùng địa chỉ IPv4 loopback không đồng nghĩa mọi kết nối tới IPv6 loopback đều hoạt động.
+If IPv6 loopback support is needed, verify whether a Connector binds `::1` separately. Using an IPv4 loopback address does not mean connections to IPv6 loopback will work.
 
-## 5. Chọn địa chỉ lắng nghe theo mô hình triển khai
+## 5. Choosing the listen address by deployment model
 
-| Mô hình | Địa chỉ thường phù hợp | Điều kiện bổ sung |
+| Model | Typically suitable address | Additional conditions |
 |---|---|---|
-| Reverse proxy và Tomcat chạy trên cùng host/network namespace | `127.0.0.1` hoặc `::1` | Proxy thực sự kết nối loopback; không công khai port backend |
-| Reverse proxy chạy trên host khác | IP private của interface backend | Firewall chỉ cho phép subnet/IP proxy; kiểm tra định tuyến |
-| Tomcat HTTPS trực tiếp public | IP/interface phục vụ public hoặc wildcard có kiểm soát | TLS chuẩn, firewall và hardening Connector |
-| Tomcat bên trong container | Thường phải bind trên interface container, có thể `0.0.0.0` | Kiểm soát host port publishing, service và network policy |
-| Pod Kubernetes phía sau Service | Thường nghe trên Pod network interface / wildcard | Service, Ingress và NetworkPolicy giới hạn reachability |
-| Listener chỉ cho management | Loopback hoặc mạng quản trị riêng | TLS/auth, firewall và quyền admin |
+| Reverse proxy and Tomcat on same host/network namespace | `127.0.0.1` or `::1` | Proxy genuinely connects to loopback; backend port is not public |
+| Reverse proxy on another host | Private IP of the backend interface | Firewall permits only proxy subnet/IP; verify routing |
+| Public-facing Tomcat HTTPS directly | Public serving IP/interface or controlled wildcard | Proper TLS, firewall, and Connector hardening |
+| Tomcat inside a container | Usually must bind container interface, possibly `0.0.0.0` | Control host port publishing, services, and network policies |
+| Kubernetes Pod behind Service | Usually listens on Pod network interface / wildcard | Service, Ingress, and NetworkPolicy restrict reachability |
+| Management-only listener | Loopback or dedicated management network | TLS/auth, firewall, and admin privileges |
 
-Không có một giá trị `address` đúng cho mọi môi trường. Ví dụ `127.0.0.1` rất hợp lý khi proxy và Tomcat cùng host, nhưng sẽ làm reverse proxy chạy trên máy khác **không thể** kết nối. Trong Docker, `127.0.0.1` bên trong container là loopback **của container**, không phải loopback host, nên có thể khiến port mapping thông thường không truy cập được dịch vụ.
+No single `address` value fits every environment. For instance, `127.0.0.1` works well when proxy and Tomcat share a host, but makes it **impossible** for a reverse proxy on another machine to connect. In Docker, `127.0.0.1` inside a container is the **container's** loopback, not the host's loopback, which can prevent standard port mappings from reaching the service.
 
-Điều quan trọng là vẽ rõ **client đi từ namespace/interface nào đến IP:port nào** trước khi đổi cấu hình.
+Always map out **from which namespace/interface the client reaches which IP:port** before changing configuration.
 
-## 6. Loopback giảm bề mặt tấn công nhưng có giới hạn
+## 6. Loopback reduces the attack surface but has limits
 
-Loopback thường được chọn cho backend chỉ dùng nội bộ máy:
+Loopback is commonly chosen for machine-local backends:
 
 ~~~text
 Browser -> public :443 -> Nginx on host
@@ -128,7 +128,7 @@ Browser -> public :443 -> Nginx on host
                          Tomcat
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Connector port="8080"
@@ -136,18 +136,18 @@ Ví dụ:
            protocol="org.apache.coyote.http11.Http11NioProtocol" />
 ~~~
 
-Với cấu hình này, client từ máy ngoài thường không thể kết nối trực tiếp tới IP public của host ở cổng 8080 vì Tomcat không bind IP đó. Tuy nhiên, không nên coi loopback là ranh giới chống mọi kẻ tấn công:
+With this configuration, clients from external machines typically cannot connect directly to the host's public IP on port 8080 because Tomcat does not bind that IP. However, do not treat loopback as a boundary against all attackers:
 
-- Tiến trình trên cùng host có thể truy cập loopback.
-- Reverse proxy hoặc phần mềm bị xâm nhập trên cùng host có thể gửi request.
-- SSH port forwarding hoặc cơ chế proxy/namespace có thể tạo đường truy cập do quản trị viên thiết lập.
-- Container và host không luôn dùng chung loopback; cần hiểu network namespace cụ thể.
+- Processes on the same host can reach loopback.
+- A reverse proxy or compromised software on the same host can send requests.
+- SSH port forwarding or proxy/namespace mechanisms can create access paths established by administrators.
+- Containers and the host do not always share loopback; understand the exact network namespace.
 
-Ngoài ra, nếu Tomcat có một Connector khác bind wildcard hoặc IP private, việc hạn chế **một** Connector về loopback không có nghĩa mọi endpoint của instance đều được bảo vệ.
+Also, if Tomcat has another Connector bound to wildcard or a private IP, restricting **one** Connector to loopback does not mean every endpoint on the instance is protected.
 
-## 7. Bind IP private trên mạng backend
+## 7. Binding a private IP on a backend network
 
-Ví dụ proxy ở `10.20.10.20`, Tomcat ở `10.20.10.5`, database ở `10.30.20.10`:
+Suppose the proxy is at `10.20.10.20`, Tomcat at `10.20.10.5`, and database at `10.30.20.10`:
 
 ~~~text
 Users
@@ -172,110 +172,110 @@ Tomcat Connector:
            protocol="org.apache.coyote.http11.Http11NioProtocol" />
 ~~~
 
-Cấu hình này chỉ thành công nếu **10.20.10.5 thực sự là địa chỉ được gán cho interface của host Tomcat**. Nếu gõ nhầm IP của proxy, IP chưa được gán hoặc IP của máy khác, Tomcat có thể gặp lỗi bind như `Cannot assign requested address`.
+This configuration succeeds only if **`10.20.10.5` is actually assigned to an interface on the Tomcat host**. Mistyping the proxy's IP, an unassigned IP, or another host's IP can cause bind errors such as `Cannot assign requested address`.
 
-Nhưng vẫn cần firewall:
+A firewall is still required:
 
-- Inbound: chỉ proxy được phép kết nối TCP 8080 tới Tomcat.
-- Outbound từ Tomcat: chỉ những đích cần thiết, ví dụ DB TCP 5432 và các dịch vụ được phê duyệt.
-- Database inbound: chỉ từ nhóm workload ứng dụng, không mở cho Internet.
-- Quản trị/JMX: chỉ từ mạng vận hành được xác thực và có giám sát riêng.
+- Inbound: only the proxy may connect via TCP 8080 to Tomcat.
+- Outbound from Tomcat: only required destinations, such as DB TCP 5432 and approved services.
+- Database inbound: only from the application workload group, never open to the Internet.
+- Management/JMX: only from authenticated management networks with separate monitoring.
 
-Địa chỉ private không tự chứng minh mạng tách biệt; cloud routing, VPN hoặc peering có thể khiến IP ấy tiếp cận được từ nhiều vùng.
+A private IP does not prove network isolation; cloud routing, VPNs, or peering can make that IP reachable from multiple zones.
 
-## 8. Bind 0.0.0.0 và :: có phải luôn sai?
+## 8. Is binding 0.0.0.0 and :: always wrong?
 
-**Không.** Wildcard bind là một lựa chọn kỹ thuật hợp lý trong các môi trường định tuyến linh hoạt, như container hoặc Pod có IP thay đổi. Vấn đề là **liệu network boundary có giới hạn đường đi đến listener đó hay không**.
+**No.** Wildcard binding is a reasonable technical choice in dynamic-routing environments such as containers or Pods with changing IPs. The real question is **whether network boundaries restrict paths to that listener**.
 
-Trên VM nhiều interface, `0.0.0.0:8080` có thể khiến Connector nhận lưu lượng từ cả interface public lẫn private. Nếu firewall thiếu quy tắc, backend bị lộ ngoài ý muốn.
+On a multi-interface VM, `0.0.0.0:8080` can cause the Connector to accept traffic on both public and private interfaces. If firewall rules are missing, the backend becomes unintentionally exposed.
 
-Trong Kubernetes, Pod thường cần lắng nghe trên IP của Pod hoặc `0.0.0.0` để Service khác kết nối; bind `127.0.0.1` chỉ cho các tiến trình trong cùng Pod network namespace truy cập. Mô hình này cần NetworkPolicy, Service type và cấu hình Ingress/Gateway hợp lý để đảm bảo chỉ nguồn được phép đến Pod.
+In Kubernetes, Pods normally need to listen on the Pod IP or `0.0.0.0` so Services can connect; binding `127.0.0.1` allows access only from processes in the same Pod network namespace. This model relies on NetworkPolicies, Service types, and proper Ingress/Gateway configuration to ensure only permitted sources reach the Pod.
 
-Với IPv6, listener `::` có thể hoạt động dual-stack trên một số nền tảng. Không chỉ kiểm tra output IPv4; hãy xem cả IPv6 và thuộc tính hệ điều hành ảnh hưởng tới dual-stack socket.
+With IPv6, a `::` listener may behave as dual-stack on some platforms. Do not inspect IPv4 output alone; check IPv6 and OS settings affecting dual-stack sockets.
 
-Chính sách nên mô tả **vì sao wildcard cần thiết**, và ghi rõ các lớp firewall, security group hoặc NetworkPolicy dùng để bù cho bề mặt lắng nghe rộng hơn.
+Policy should explain **why wildcard is required**, and document the firewall, security group, or NetworkPolicy layers compensating for the broader listening surface.
 
-## 9. Phân biệt bind address với ACL nguồn
+## 9. Distinguishing bind address from source ACLs
 
-Hai thao tác độc lập:
+Two independent operations:
 
 ~~~text
-Tầng 1: Listener
-  Tomcat bind 10.20.10.5:8080
+Layer 1: Listener
+  Tomcat binds 10.20.10.5:8080
 
-Tầng 2: Network policy
+Layer 2: Network policy
   Allow source 10.20.10.20 -> destination 10.20.10.5:8080
   Deny other sources       -> destination 10.20.10.5:8080
 ~~~
 
-Thuộc tính `address` **không** giới hạn nguồn client. Cơ chế chính để kiểm soát địa chỉ nguồn là firewall host, security group, subnet ACL, network policy hoặc một proxy tin cậy đứng trước service.
+The `address` attribute **does not** restrict client sources. The primary mechanism for controlling source addresses is the host firewall, security group, subnet ACL, network policy, or a trusted proxy in front of the service.
 
-Có thể đặt thêm cơ chế cho phép/từ chối IP bằng Valve hoặc Filter của Tomcat ở mức HTTP; ví dụ `RemoteAddrValve` có thể dùng regex theo địa chỉ client mà Tomcat nhìn thấy. Tuy nhiên:
+You can add IP allow/deny controls via a Tomcat Valve or Filter at the HTTP layer; for example, `RemoteAddrValve` can use regex against the client address seen by Tomcat. However:
 
-- Valve xử lý ở lớp container sau khi kết nối TCP đã đến tiến trình.
-- Cấu hình Valve có thể bị ảnh hưởng bởi cách Tomcat xác định remote address qua proxy.
-- Đây không phải thay thế cho network firewall, nhất là với các dịch vụ ngoài HTTP như JMX hoặc AJP.
-- Thứ tự áp dụng proxy-aware Valve và ACL phải được hiểu rõ trước khi chọn IP làm điều kiện phân quyền.
+- Valves operate at the container layer after the TCP connection has already reached the process.
+- Valve behavior can be affected by how Tomcat determines the remote address through a proxy.
+- This is not a replacement for a network firewall, especially for non-HTTP services like JMX or AJP.
+- The evaluation order of proxy-aware Valves and ACLs must be understood before using IP as an authorization condition.
 
-Một kiến trúc tốt thường chặn lưu lượng không được phép **trước khi** tạo kết nối tới ứng dụng.
+A sound architecture blocks unauthorized traffic **before** connections reach the application.
 
-## 10. Phân đoạn theo vai trò: public, application, data và management
+## 10. Segmentation by role: public, application, data, and management
 
-Một mô hình phổ biến phân thành các lớp:
+A common model divides the environment into tiers:
 
-| Vùng | Vai trò | Luồng inbound mong muốn | Luồng outbound mong muốn |
+| Zone | Role | Expected inbound flows | Expected outbound flows |
 |---|---|---|---|
-| Public/edge | Reverse proxy, WAF, TLS termination | Client HTTPS 443 | Đến application backend |
-| Application | Tomcat và service ứng dụng | Chỉ từ edge hoặc service nội bộ được duyệt | DB, cache, IAM, DNS/telemetry cần thiết |
-| Data | Database, message broker, cache | Chỉ từ application và admin service được duyệt | Tối thiểu theo kiến trúc |
-| Management | Bastion, monitoring, JMX/SSH | Chỉ từ quản trị hoặc monitoring được xác thực | Đến endpoint quản lý theo phân quyền |
+| Public/edge | Reverse proxy, WAF, TLS termination | Client HTTPS 443 | To application backend |
+| Application | Tomcat and application services | Only from edge or approved internal services | Required DB, cache, IAM, DNS/telemetry |
+| Data | Database, message broker, cache | Only from approved application and admin services | Minimal per architecture |
+| Management | Bastion, monitoring, JMX/SSH | Only from authenticated admin or monitoring | To management endpoints per authorization |
 
-Một Tomcat server vừa phục vụ HTTP vừa có cổng quản trị không nên được cấu hình đơn giản kiểu “nếu HTTP 8080 cần mở từ proxy, thì JMX cũng mở từ mọi nguồn trên subnet proxy”.
+A Tomcat server serving HTTP and having management ports should not be configured naively as "if HTTP 8080 is open from the proxy, open JMX from every source on the proxy subnet too."
 
-Phân đoạn phù hợp cũng cần **egress controls**. Nếu một ứng dụng bị SSRF hoặc RCE, quy tắc outbound giới hạn quyền truy cập metadata endpoint, database khác, mạng quản trị và dịch vụ nhạy cảm có thể giảm mức ảnh hưởng.
+Proper segmentation also requires **egress controls**. If an application suffers SSRF or RCE, outbound rules restricting access to metadata endpoints, other databases, management networks, and sensitive services reduce blast radius.
 
-Dù vậy, deny-all egress mà không kiểm kê phụ thuộc có thể làm gián đoạn DNS, OCSP/CRL, SSO, secret manager, telemetry hoặc tích hợp nghiệp vụ. Thiết kế nên dựa trên danh sách luồng thật, không đoán.
+Still, deny-all egress without dependency inventory can break DNS, OCSP/CRL, SSO, secret managers, telemetry, or business integrations. Design from actual flow inventories, not guesses.
 
-## 11. Lập ma trận kết nối trước khi cấu hình
+## 11. Building a connection matrix before configuring
 
-Một ma trận minh họa:
+An illustrative matrix:
 
-| Nguồn | Đích | Giao thức/port | Chính sách | Lý do |
+| Source | Destination | Protocol/port | Policy | Reason |
 |---|---|---|---|---|
-| Internet | Edge proxy | TCP 443 | Allow | Truy cập HTTPS công khai |
-| Internet | Tomcat | TCP 8080 | Deny | Ngăn bypass edge |
-| Edge proxy | Tomcat | TCP 8080 | Allow | Backend HTTP nội bộ |
-| Tomcat | Database | TCP 5432 | Allow | JDBC PostgreSQL |
-| Internet | Database | TCP 5432 | Deny | Không công khai database |
-| Monitoring network | Metrics endpoint | Theo cổng riêng | Allow hạn chế | Thu thập chỉ số |
-| Internet | JMX/debug/AJP | Cổng tương ứng | Deny | Giảm bề mặt tấn công |
-| Admin network | SSH/Bastion | Theo policy | Allow hạn chế | Quản trị có kiểm soát |
+| Internet | Edge proxy | TCP 443 | Allow | Public HTTPS access |
+| Internet | Tomcat | TCP 8080 | Deny | Prevent bypassing edge |
+| Edge proxy | Tomcat | TCP 8080 | Allow | Internal HTTP backend |
+| Tomcat | Database | TCP 5432 | Allow | PostgreSQL JDBC |
+| Internet | Database | TCP 5432 | Deny | Keep database private |
+| Monitoring network | Metrics endpoint | Dedicated port | Restricted allow | Metric collection |
+| Internet | JMX/debug/AJP | Respective ports | Deny | Reduce attack surface |
+| Admin network | SSH/Bastion | Per policy | Restricted allow | Controlled administration |
 
-Đây là bảng mẫu, không phải quy định mọi ứng dụng đều dùng PostgreSQL hoặc port 8080. Một hệ thống thực cần điền **CIDR nguồn/đích, owner, môi trường, ngày rà soát và cơ chế xác thực**.
+This is a sample table, not a rule that every app uses PostgreSQL or port 8080. A real system must record **source/destination CIDRs, owner, environment, review date, and authentication mechanism**.
 
-Ma trận mạng còn giúp kiểm thử hồi quy: sau đổi firewall, không chỉ kiểm tra đường đi hợp lệ vẫn hoạt động mà phải kiểm tra đường đi không hợp lệ vẫn bị từ chối.
+The network matrix also aids regression testing: after firewall changes, verify not only that valid paths still work, but also that invalid paths remain denied.
 
-## 12. HTTPS trực tiếp và TLS termination tại proxy
+## 12. Direct HTTPS vs. TLS termination at the proxy
 
-Hai kiến trúc cần được phân biệt:
+Two architectures must be distinguished:
 
 ~~~text
-A. TLS kết thúc ở Tomcat:
+A. TLS terminates at Tomcat:
 Browser --- HTTPS:8443 ---> Tomcat
 
-B. TLS kết thúc ở proxy:
+B. TLS terminates at the proxy:
 Browser --- HTTPS:443 ---> Proxy --- HTTP:8080 ---> Tomcat
 ~~~
 
-Ở mô hình A, Tomcat phải có Connector HTTPS với keystore, certificate và chính sách TLS phù hợp. Listener có thể bind IP public hoặc private tùy topologies, nhưng vẫn cần firewall, giới hạn cổng và TLS hardening.
+In model A, Tomcat must have an HTTPS Connector with an appropriate keystore, certificate, and TLS policy. The listener may bind a public or private IP depending on topology, yet still requires a firewall, port restrictions, and TLS hardening.
 
-Ở mô hình B, **Tomcat không tự thấy TLS từ browser**. Proxy sở hữu chính sách certificate/cipher ở chặng ngoài; backend HTTP cần được phân đoạn và chặn truy cập trực tiếp. Nếu chặng proxy–Tomcat đi qua mạng không đủ tin cậy hoặc chính sách bắt buộc end-to-end encryption, sử dụng HTTPS/mTLS backend và xác minh chứng thư phù hợp.
+In model B, **Tomcat does not directly see TLS from the browser**. The proxy owns the outer certificate/cipher policy; the HTTP backend must be segmented and direct access blocked. If the proxy–Tomcat hop crosses an untrusted network or policy mandates end-to-end encryption, use backend HTTPS/mTLS with proper certificate verification.
 
-**Không coi private HTTP mặc nhiên là an toàn.** Mức chấp nhận tùy đe dọa, hạ tầng, khả năng quan sát và yêu cầu compliance. Đồng thời phải cấu hình Tomcat nhận biết scheme/host gốc từ proxy đáng tin cậy để tránh tạo redirect hoặc cookie thiếu thuộc tính bảo mật.
+**Do not treat private HTTP as inherently secure.** Acceptability depends on threat model, infrastructure, observability, and compliance requirements. Also configure Tomcat to recognize the original scheme/host from trusted proxies so it does not generate redirects or cookies lacking security attributes.
 
-## 13. Header Forwarded và ranh giới tin cậy
+## 13. Forwarded headers and trust boundaries
 
-Proxy có thể gửi các header:
+Proxies may send headers such as:
 
 ~~~http
 X-Forwarded-For: 203.0.113.24
@@ -283,11 +283,11 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: shop.example.com
 ~~~
 
-IP 203.0.113.24 là địa chỉ ví dụ thuộc dải dành cho tài liệu, không phải người dùng thực.
+The IP `203.0.113.24` is a documentation example address, not a real user.
 
-Những header này **do client có thể tự tạo**, trừ khi proxy có cơ chế xóa/ghi đè đầu vào và Tomcat chỉ tin các giá trị đến từ proxy đã được xác định. Nếu cấu hình sai, ứng dụng có thể tin nhầm remote IP, tự tạo redirect không an toàn hoặc ghi log không đúng nguồn.
+These headers **can be forged by clients** unless the proxy strips/overwrites incoming headers and Tomcat trusts values only from designated proxies. If misconfigured, the application can trust a spoofed remote IP, generate insecure redirects, or log incorrect sources.
 
-Trong Tomcat, `RemoteIpValve` là một cơ chế hỗ trợ xử lý một số forwarded headers từ proxy được tin cậy. Ví dụ khái niệm:
+In Tomcat, `RemoteIpValve` is a mechanism supporting forwarded headers from trusted proxies. Conceptual example:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.RemoteIpValve"
@@ -297,31 +297,31 @@ Trong Tomcat, `RemoteIpValve` là một cơ chế hỗ trợ xử lý một số
        hostHeader="x-forwarded-host" />
 ~~~
 
-`internalProxies` là **biểu thức chính quy phù hợp với địa chỉ proxy**, không phải chuỗi CIDR. Biểu thức trên chỉ minh họa phạm vi IP proxy; phải sửa theo hạ tầng thực tế và kiểm tra cú pháp/tính tương thích với phiên bản Tomcat.
+`internalProxies` is a **regular expression matching proxy addresses**, not a CIDR string. The expression above only illustrates a proxy IP range; adjust it for real infrastructure and verify syntax/compatibility with your Tomcat version.
 
-Quy trình bảo vệ:
+Protection workflow:
 
-1. Firewall chỉ cho proxy đáng tin cậy gọi backend.
-2. Proxy loại bỏ hoặc ghi đè forwarded headers do client gửi không hợp lệ.
-3. Tomcat chỉ chấp nhận thông tin proxy từ nguồn được phép.
-4. Ứng dụng dùng `request.getScheme()`, `isSecure()`, `getServerName()` phù hợp sau cấu hình.
-5. Kiểm tra bằng request từ nguồn được phép và nguồn bị chặn.
+1. Firewall allows only trusted proxies to call the backend.
+2. Proxy strips or overwrites untrusted forwarded headers sent by clients.
+3. Tomcat accepts proxy metadata only from permitted sources.
+4. Application uses `request.getScheme()`, `isSecure()`, and `getServerName()` appropriately after configuration.
+5. Test with requests from both permitted and blocked sources.
 
-Đừng thay bước 1 bằng việc chỉ có RemoteIpValve; nó không chặn socket TCP từ nguồn khác.
+Do not replace step 1 with `RemoteIpValve` alone; it does not block TCP sockets from other sources.
 
-## 14. AJP Connector và giới hạn mạng
+## 14. AJP Connector and network restrictions
 
-AJP là giao thức giao tiếp giữa proxy hỗ trợ AJP và Tomcat, thường sử dụng port 8009 theo cấu hình truyền thống. Nó **không phải giao thức web công khai cho browser**.
+AJP is a communication protocol between AJP-capable proxies and Tomcat, traditionally using port 8009. It is **not a public web protocol for browsers**.
 
-Nếu không dùng AJP, hãy **không cấu hình/bật AJP Connector**. Nếu có dùng, cần ít nhất:
+If AJP is unused, **do not configure/enable an AJP Connector**. If used, enforce at minimum:
 
-- Bind vào loopback hoặc IP của mạng backend riêng.
-- Chỉ cho phép các AJP proxy cụ thể kết nối qua firewall.
-- Cấu hình secret theo cơ chế `secretRequired`/`secret` được phiên bản Tomcat hỗ trợ và quản lý secret an toàn.
-- Kiểm soát các request attributes được phép truyền qua AJP theo chính sách của Connector/version.
-- Theo dõi log và cập nhật Tomcat khi có bản vá bảo mật liên quan.
+- Bind to loopback or a private backend network IP.
+- Permit only specific AJP proxies through the firewall.
+- Configure a secret via the `secretRequired`/`secret` mechanism supported by your Tomcat version and manage the secret securely.
+- Control allowed request attributes passed over AJP per Connector/version policy.
+- Monitor logs and update Tomcat when related security patches are released.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~xml
 <Connector port="8009"
@@ -331,69 +331,69 @@ Ví dụ minh họa:
            secret="REPLACE_WITH_SECRET" />
 ~~~
 
-**Không dùng `REPLACE_WITH_SECRET` làm giá trị thật.** Cần dùng cách đưa secret vào cấu hình được kiểm soát, bảo vệ file, hạn chế ai được đọc/ghi và kiểm tra khả năng hỗ trợ của proxy.
+**Do not use `REPLACE_WITH_SECRET` as a real value.** Inject the secret via controlled configuration management, protect the file, restrict read/write access, and check proxy support.
 
-Bật AJP trên wildcard IP có thể khiến một client không đáng tin cậy chạm đến giao thức nội bộ, đặc biệt rủi ro nếu firewall thiếu hoặc Connector dùng cấu hình cũ. Chỉ dùng khi kiến trúc thực sự cần AJP; reverse proxy HTTP/HTTPS thường đơn giản hơn về ranh giới giao thức.
+Enabling AJP on a wildcard IP can expose an internal protocol to untrusted clients, creating high risk especially when firewalls are missing or legacy Connector settings are used. Use AJP only when the architecture truly requires it; HTTP/HTTPS reverse proxying is generally simpler at protocol boundaries.
 
-## 15. Cổng shutdown của Tomcat không phải HTTP Connector
+## 15. Tomcat's shutdown port is not an HTTP Connector
 
-Một số cấu hình Tomcat truyền thống có thành phần:
+Some traditional Tomcat configurations include:
 
 ~~~xml
 <Server port="8005" shutdown="SHUTDOWN">
-    <!-- Services và Connectors -->
+    <!-- Services and Connectors -->
 </Server>
 ~~~
 
-Đây là **shutdown listener** của Server, không phải Connector HTTP/AJP. Cấu hình mặc định/khả năng bind và cơ chế dừng phụ thuộc phiên bản và file server.xml đang dùng. Không suy ra port 8005 được bảo vệ chỉ vì Connector 8080 đã bind loopback.
+This is the Server's **shutdown listener**, not an HTTP/AJP Connector. Default settings, binding behavior, and stop mechanisms depend on the version and `server.xml` in use. Do not assume port 8005 is secured simply because Connector 8080 binds loopback.
 
-Nếu không cần shutdown port, có thể vô hiệu hóa theo cơ chế Tomcat hỗ trợ:
+If the shutdown port is not needed, disable it via Tomcat's supported mechanism:
 
 ~~~xml
 <Server port="-1">
-    <!-- Services và Connectors -->
+    <!-- Services and Connectors -->
 </Server>
 ~~~
 
-Khi tắt shutdown port, các script gửi shutdown command qua cổng này có thể không hoạt động như trước. Quy trình dừng dịch vụ cần dùng tín hiệu/process manager phù hợp (systemd, Windows service, container runtime), có timeout graceful shutdown và kiểm tra kết quả.
+When disabling the shutdown port, scripts sending shutdown commands over that port will no longer work as before. Service stopping must use an appropriate signal/process manager (systemd, Windows Service, container runtime), with a graceful shutdown timeout and verification.
 
-Nếu vẫn sử dụng shutdown port, phải giới hạn chặt địa chỉ/đường đi mạng, quyền cấu hình và quy trình quản trị. Không công khai một giao diện điều khiển tiến trình chỉ dựa vào chuỗi shutdown command như biện pháp xác thực.
+If the shutdown port remains in use, tightly restrict its address/network path, config permissions, and admin workflow. Never expose a process-control interface to a network relying solely on the shutdown command string as authentication.
 
-## 16. JMX, remote debugging và cổng ngoài Connector
+## 16. JMX, remote debugging, and non-Connector ports
 
-Không phải mọi socket đang lắng nghe trong JVM Tomcat đều được tạo từ `<Connector>` trong `server.xml`. Những nguồn khác có thể gồm:
+Not every listening socket in the Tomcat JVM originates from a `<Connector>` in `server.xml`. Other sources include:
 
-- **JMX/RMI remote management** do JVM flags cấu hình.
-- **JDWP remote debugging** nếu JVM chạy với option debug.
-- Agent giám sát, profiler, APM hoặc exporter có listener riêng.
-- Một ứng dụng tự mở ServerSocket/Netty/gRPC endpoint khác bên trong cùng JVM.
-- Health/metrics service chạy ngoài Tomcat nhưng cùng host.
+- **JMX/RMI remote management** configured via JVM flags.
+- **JDWP remote debugging** if the JVM starts with debug options.
+- Monitoring agents, profilers, APMs, or exporters with their own listeners.
+- Applications opening their own `ServerSocket`/Netty/gRPC endpoints inside the same JVM.
+- Health/metrics services running outside Tomcat on the same host.
 
-Ví dụ người vận hành không cấu hình AJP, đã bind HTTP về loopback nhưng vẫn bật `-agentlib:jdwp=transport=dt_socket,server=y,...` ở địa chỉ wildcard. Vậy JVM vẫn có một kênh debug tiềm ẩn rủi ro nghiêm trọng nếu bị truy cập trái phép.
+For instance, an operator may have no AJP, bind HTTP to loopback, yet still enable `-agentlib:jdwp=transport=dt_socket,server=y,...` on a wildcard address. The JVM then retains a debug channel posing severe risk if accessed without authorization.
 
-JMX/RMI có thể dùng cổng registry và cổng service riêng; NAT/firewall làm cấu hình phức tạp hơn. Nếu cần JMX từ xa, sử dụng TLS/auth, binding/network controls và cơ chế truy cập quản trị an toàn. Không mở JMX hoặc JDWP công khai để tiện xử lý sự cố.
+JMX/RMI may use separate registry and service ports; NAT/firewalls complicate configuration. If remote JMX is needed, enforce TLS/auth, binding/network controls, and secure administrative access. Never open JMX or JDWP publicly for troubleshooting convenience.
 
-**Hardening phải kiểm kê tất cả TCP/UDP listeners của host/container**, không chỉ tìm các dòng Connector trong server.xml.
+**Hardening must inventory all TCP/UDP listeners on the host/container**, not just `<Connector>` entries in `server.xml`.
 
-## 17. Bảo vệ Tomcat Manager và Host Manager
+## 17. Protecting Tomcat Manager and Host Manager
 
-Các ứng dụng quản trị như `/manager` hoặc `/host-manager`, nếu được triển khai, là những bề mặt nhạy cảm vì chúng có thể hỗ trợ deploy, undeploy hoặc điều khiển tài nguyên ứng dụng.
+Management applications such as `/manager` or `/host-manager`, if deployed, are sensitive surfaces because they can deploy, undeploy, or control application resources.
 
-Các lựa chọn tốt:
+Good practices:
 
-1. Nếu không sử dụng, gỡ hoặc không triển khai các management web application.
-2. Nếu bắt buộc dùng, đặt sau đường quản trị riêng, VPN/bastion hoặc reverse proxy có xác thực.
-3. Hạn chế nguồn IP bằng network ACL và có thể bổ sung Valve phù hợp cho ứng dụng quản trị.
-4. Dùng tài khoản riêng, role tối thiểu, mật khẩu an toàn và MFA ở cổng quản trị khi có thể.
-5. Giám sát truy cập, các thao tác deploy và lỗi đăng nhập.
+1. If unused, remove or do not deploy management web applications.
+2. If strictly required, place behind a dedicated management path, VPN/bastion, or authenticated reverse proxy.
+3. Restrict source IPs via network ACLs and optionally add an appropriate Valve on the management app.
+4. Use dedicated accounts, minimal roles, strong passwords, and MFA on the management gateway when possible.
+5. Monitor access, deploy operations, and login failures.
 
-Chỉ giấu URL `/manager` bằng một đường dẫn khác không phải biện pháp bảo mật đầy đủ. Nếu ứng dụng còn đó và có thể bị truy cập từ vùng không tin cậy, việc đổi tên đường dẫn không thay thế authentication, authorization và network controls.
+Merely hiding `/manager` under a different URL path is not sufficient security. If the app remains present and reachable from untrusted zones, renaming the path does not replace authentication, authorization, and network controls.
 
-Một điểm tinh tế: bảo vệ Manager bằng HTTP Valve trong web app không làm các port JMX/AJP/debug tự động được bảo vệ. Mỗi listener cần policy riêng.
+A subtle point: protecting Manager with an HTTP Valve inside the web app does not protect JMX/AJP/debug ports. Each listener needs its own policy.
 
-## 18. Container và Docker port publishing
+## 18. Containers and Docker port publishing
 
-Khi Tomcat chạy trong Docker, có ít nhất ba vị trí cần xét:
+When running Tomcat in Docker, consider at least three layers:
 
 ~~~text
 Internet/Host interface
@@ -406,7 +406,7 @@ Docker network / bridge / NAT
 Container IP + Tomcat listener
 ~~~
 
-Giả sử Tomcat bên trong container bind `0.0.0.0:8080`. Có thể chỉ công khai port trên loopback của **host**:
+Suppose Tomcat inside the container binds `0.0.0.0:8080`. You can publish the port only on the **host's** loopback:
 
 ~~~bash
 docker run --rm \
@@ -414,23 +414,23 @@ docker run --rm \
   your-approved-tomcat-image
 ~~~
 
-Đây là ví dụ về **host port publishing**, không phải cấu hình Connector. Nó cho phép tiến trình trên host kết nối qua host loopback theo cơ chế Docker phù hợp, trong khi không chủ đích mở cổng đó trên mọi interface của host.
+This is an example of **host port publishing**, not Connector configuration. It lets processes on the host connect via host loopback per Docker's mechanism without intentionally exposing the port on all host interfaces.
 
-Một vài cảnh báo:
+Caveats:
 
-- `127.0.0.1` của container khác `127.0.0.1` của host.
-- Nếu Tomcat bind chỉ `127.0.0.1` **bên trong container**, một kết nối từ Docker bridge tới container IP có thể không truy cập được.
-- `-p 8080:8080` thường làm host port accessible trên nhiều interface tùy Docker và cấu hình hệ thống; kiểm tra bằng thực nghiệm.
-- Docker networking và firewall có nhiều chế độ; không tự giả định host firewall frontend kiểm soát mọi đường NAT giống nhau.
-- Container cùng network có thể có reachability khác với client bên ngoài host.
+- Container `127.0.0.1` is not host `127.0.0.1`.
+- If Tomcat binds only `127.0.0.1` **inside the container**, connections from the Docker bridge to the container IP cannot reach it.
+- `-p 8080:8080` often makes the host port accessible across multiple interfaces depending on Docker and system configuration; verify empirically.
+- Docker networking and firewalls have multiple modes; do not assume the host frontend firewall controls every NAT path identically.
+- Containers on the same network may have different reachability than external host clients.
 
-Không đưa một image hoặc port mới vào production chỉ bằng lệnh mẫu; dùng artifact được duyệt, kiểm tra rootless mode, khả năng NAT và chính sách mạng thật.
+Do not deploy a new image or port to production using sample commands; use approved artifacts and verify rootless mode, NAT behavior, and actual network policies.
 
-## 19. Kubernetes: Ingress, Service và NetworkPolicy
+## 19. Kubernetes: Ingress, Service, and NetworkPolicy
 
-Trong Kubernetes, một Pod Tomcat thường lắng nghe trên container port như 8080. Kết nối từ Service đến Pod đi qua Pod IP, nên bind `127.0.0.1` trong container thường không phù hợp nếu Pod khác cần truy cập.
+In Kubernetes, a Tomcat Pod typically listens on a container port such as 8080. Traffic from a Service reaches the Pod via the Pod IP, so binding `127.0.0.1` inside the container is usually unsuitable if other Pods must connect.
 
-Mô hình:
+Topology:
 
 ~~~text
 Internet
@@ -448,14 +448,14 @@ Pod Tomcat :8080
 Database Service :5432
 ~~~
 
-Các thành phần khác nhau:
+Distinct components:
 
-- **Ingress/Gateway:** điều hướng HTTP/TLS công khai hoặc nội bộ.
-- **Service type:** quy định cách dịch vụ được phơi bày (ClusterIP, NodePort, LoadBalancer...).
-- **NetworkPolicy:** diễn tả những luồng Pod ingress/egress được phép theo label, namespace, IPBlock và port, nếu CNI thực thi.
-- **Pod security/host networking:** ảnh hưởng network namespace và bề mặt tiếp cận.
+- **Ingress/Gateway:** routes public or internal HTTP/TLS.
+- **Service type:** governs how the service is exposed (`ClusterIP`, `NodePort`, `LoadBalancer`, etc.).
+- **NetworkPolicy:** expresses allowed Pod ingress/egress flows by labels, namespaces, `ipBlock`, and ports, if enforced by the CNI.
+- **Pod security/host networking:** affects the network namespace and exposure surface.
 
-Ví dụ NetworkPolicy ý tưởng, cho phép Pod mang label `app=edge-proxy` trong namespace phù hợp gọi Tomcat 8080:
+Conceptual NetworkPolicy allowing Pods labeled `app=edge-proxy` in the matching namespace to call Tomcat 8080:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -478,13 +478,13 @@ spec:
           port: 8080
 ~~~
 
-Đây là ví dụ tối giản. `podSelector` trong `from` mặc định chọn Pod **cùng namespace** với NetworkPolicy; nếu proxy chạy namespace khác, cần dùng namespaceSelector kết hợp podSelector phù hợp. NetworkPolicy chỉ có tác dụng nếu CNI triển khai hỗ trợ và cluster có cấu hình phù hợp. Một policy chỉ có ingress không đồng nghĩa đã hạn chế egress.
+This is a minimal example. A `podSelector` under `from` selects Pods in the **same namespace** as the NetworkPolicy by default; if the proxy runs in another namespace, pair `namespaceSelector` with `podSelector` appropriately. NetworkPolicies take effect only if the deployed CNI supports them and the cluster is configured properly. An ingress-only policy does not restrict egress.
 
-Cần kiểm tra Service type và các cổng NodePort/LoadBalancer ngoài ý muốn. Một NetworkPolicy đúng nhưng Service được expose không như dự kiến vẫn có thể tạo rủi ro tùy hạ tầng và implementation.
+Also check Service types and unintended `NodePort`/`LoadBalancer` ports. Even with a correct NetworkPolicy, an unexpectedly exposed Service can still create risk depending on infrastructure and implementation.
 
-## 20. IPv6, dual stack và những đường đi bị bỏ sót
+## 20. IPv6, dual stack, and overlooked paths
 
-Một lỗi hardening thường gặp là chỉ kiểm tra IPv4:
+A common hardening mistake is checking IPv4 only:
 
 ~~~text
 0.0.0.0:8080  -> IPv4 wildcard
@@ -493,35 +493,35 @@ Một lỗi hardening thường gặp là chỉ kiểm tra IPv4:
 ::1          -> IPv6 loopback
 ~~~
 
-Nếu host có IPv6 public và Tomcat bind `::`, người vận hành có thể vô tình mở cổng qua IPv6 dù firewall IPv4 đã chặn. Ngược lại, việc client kết nối `localhost` có thể ưu tiên `::1` trong khi Connector chỉ bind `127.0.0.1`, tạo lỗi kết nối khó hiểu.
+If the host has a public IPv6 address and Tomcat binds `::`, operators may accidentally expose the port over IPv6 even though the IPv4 firewall blocks it. Conversely, clients connecting to `localhost` may prefer `::1` while the Connector binds only `127.0.0.1`, causing confusing connection errors.
 
-Một số điểm cần kiểm tra:
+Points to check:
 
-- Interface IPv6 có địa chỉ public hoặc ULA nào?
-- Listener là IPv4-only, IPv6-only hay dual-stack?
-- Host firewall có policy tương ứng cho cả IPv4 và IPv6?
-- Reverse proxy/backend có dùng DNS AAAA và IPv6 routing không?
-- Client health check gọi `localhost`, `127.0.0.1` hay `::1`?
+- Does the IPv6 interface have any public or ULA addresses?
+- Is the listener IPv4-only, IPv6-only, or dual-stack?
+- Does the host firewall have matching policies for both IPv4 and IPv6?
+- Do reverse proxy/backend connections use DNS AAAA records and IPv6 routing?
+- Do health check clients call `localhost`, `127.0.0.1`, or `::1`?
 
-Không mặc định hai wildcard `0.0.0.0` và `::` có cùng semantics trên mọi hệ điều hành. Xem socket thật bằng công cụ OS và thử kết nối từ nguồn phù hợp.
+Do not assume wildcards `0.0.0.0` and `::` behave identically across all OSes. Inspect actual sockets with OS tools and test connections from relevant sources.
 
-## 21. Kiểm tra listener trên Linux
+## 21. Inspecting listeners on Linux
 
-Trên host Linux có quyền quan sát tiến trình, dùng lệnh đọc-only:
+On a Linux host with process inspection privileges, use read-only commands:
 
 ~~~bash
 ss -ltnp
 ss -ltnp '( sport = :8080 or sport = :8009 )'
 ~~~
 
-Với `ss -ltnp`:
+With `ss -ltnp`:
 
-- `LISTEN` là trạng thái socket server.
-- `Local Address:Port` cho biết IP/port đang được bind.
-- Thông tin process có thể cần quyền quản trị để hiển thị đầy đủ.
-- Không dùng một dòng listener để suy ra mọi chính sách mạng; còn firewall/NAT phía ngoài.
+- `LISTEN` is the server socket state.
+- `Local Address:Port` shows the bound IP/port.
+- Process info may require administrative privileges to display completely.
+- Do not infer all network policy from a single listener line; external firewalls/NAT still apply.
 
-Có thể kiểm tra interface local và route:
+Inspect local interfaces and routes:
 
 ~~~bash
 ip -brief addr
@@ -529,7 +529,7 @@ ip route
 ip -6 route
 ~~~
 
-Để kiểm tra policy firewall hiện hành, dùng công cụ **chỉ đọc** phù hợp:
+To inspect active firewall policies, use **read-only** commands as appropriate:
 
 ~~~bash
 sudo nft list ruleset
@@ -537,13 +537,13 @@ sudo iptables -S
 sudo ip6tables -S
 ~~~
 
-Hệ thống có thể sử dụng nftables, iptables, firewalld, ufw hoặc quy tắc cloud/security group; không chắc tất cả lệnh đều hiện diện. Đừng vội chỉnh firewall từ phiên SSH từ xa: thay đổi không kiểm thử có thể khóa luôn truy cập quản trị.
+Systems may use `nftables`, `iptables`, `firewalld`, `ufw`, or cloud/security group rules; not all commands will be present everywhere. Never rush firewall edits from a remote SSH session: untested changes can lock out management access.
 
-Khi thấy listener `127.0.0.1:8080`, cần thử thêm từ proxy/host khác để xác nhận đường đi thiết kế. Khi thấy `0.0.0.0:8080`, cần kiểm tra policy chặn các nguồn không được phép.
+When seeing `127.0.0.1:8080`, also test from proxies/other hosts to verify the intended path. When seeing `0.0.0.0:8080`, verify policies blocking unauthorized sources.
 
-## 22. Kiểm tra listener trên Windows
+## 22. Inspecting listeners on Windows
 
-Tomcat cũng có thể chạy dạng Windows service. Dùng PowerShell để xem các TCP port đang lắng nghe:
+Tomcat may also run as a Windows service. Use PowerShell to view listening TCP ports:
 
 ~~~powershell
 Get-NetTCPConnection -State Listen |
@@ -551,46 +551,46 @@ Get-NetTCPConnection -State Listen |
   Select-Object LocalAddress, LocalPort, OwningProcess
 ~~~
 
-Tra cứu process tương ứng:
+Look up the corresponding process:
 
 ~~~powershell
 Get-Process -Id <PID>
 ~~~
 
-Ký hiệu `<PID>` là placeholder, thay bằng process ID lấy từ `OwningProcess`. PowerShell có thể cần quyền phù hợp để xem chi tiết.
+`<PID>` is a placeholder; replace it with the process ID from `OwningProcess`. PowerShell may require appropriate privileges to view full details.
 
-Để kiểm tra kết nối từ một máy **được phép**:
+To test connectivity from an **authorized** machine:
 
 ~~~powershell
 Test-NetConnection -ComputerName tomcat.internal.example -Port 8080
 ~~~
 
-Nếu lệnh báo không kết nối, cần phân biệt lý do: firewall deny, không có route, bind sai interface, listener chưa chạy hay DNS sai. Đừng dùng `Test-NetConnection` thành công để kết luận Connector đã bảo vệ bằng TLS hoặc API yêu cầu authentication.
+If the command fails to connect, distinguish the cause: firewall deny, missing route, wrong bound interface, listener down, or DNS error. Do not use a successful `Test-NetConnection` to conclude the Connector is TLS-protected or that an API enforces authentication.
 
-Windows Defender Firewall, policy của doanh nghiệp và cloud NSG có thể cùng quyết định reachability. Cần kiểm tra toàn bộ đường đi, không chỉ LocalAddress.
+Windows Defender Firewall, enterprise policies, and cloud NSGs can all govern reachability. Verify the entire path, not just `LocalAddress`.
 
-## 23. Kiểm thử reachability theo nguồn và đích
+## 23. Testing reachability by source and destination
 
-Một bộ test tốt kiểm tra **đường đi phải hoạt động** và **đường đi phải bị chặn**.
+A thorough test suite validates **paths that must work** and **paths that must be blocked**.
 
-| Nguồn thử | Đích | Kỳ vọng |
+| Test source | Destination | Expected |
 |---|---|---|
-| Reverse proxy được phép | Tomcat private IP:8080 | Kết nối TCP và HTTP thành công theo app |
-| Máy người dùng Internet | Tomcat backend:8080 | Không thể kết nối trực tiếp |
-| Máy trong subnet không được duyệt | Tomcat backend:8080 | Bị chặn |
-| Bastion/monitoring được phép | Endpoint quản trị được bảo vệ | Truy cập theo quyền |
-| Máy Internet | AJP/JMX/JDWP/shutdown | Không thể truy cập |
-| Tomcat | DB/service cần thiết | Kết nối đúng port |
-| Tomcat | DB hoặc mạng khác ngoài nhiệm vụ | Bị chặn theo egress policy |
+| Authorized reverse proxy | Tomcat private IP:8080 | TCP and HTTP succeed per app behavior |
+| Internet client host | Tomcat backend:8080 | Cannot connect directly |
+| Host in unapproved subnet | Tomcat backend:8080 | Blocked |
+| Authorized bastion/monitoring | Protected management endpoint | Accessible per authorization |
+| Internet host | AJP/JMX/JDWP/shutdown | Unreachable |
+| Tomcat | Required DB/service | Connects on expected port |
+| Tomcat | Other DBs or off-duty networks | Blocked by egress policy |
 
-Ví dụ thử HTTP từ nguồn đã được phép:
+Example HTTP check from an authorized source:
 
 ~~~bash
 curl -i --connect-timeout 3 \
   http://10.20.10.5:8080/shop/health
 ~~~
 
-Nếu Host routing của Tomcat yêu cầu hostname riêng:
+If Tomcat Host routing requires a specific hostname:
 
 ~~~bash
 curl -i --connect-timeout 3 \
@@ -598,130 +598,130 @@ curl -i --connect-timeout 3 \
   http://10.20.10.5:8080/shop/health
 ~~~
 
-**HTTP 403/404 là dấu hiệu đã tiếp cận ít nhất một HTTP server**, không phải bằng chứng firewall đã chặn socket. Ngược lại, timeout hoặc connection refused cũng chưa chứng minh chính sách đúng: có thể service đang down hoặc route sai. Kết hợp test reachability, trạng thái listener và log firewall/Connector để chẩn đoán.
+**HTTP 403/404 indicates at least an HTTP server was reached**, not proof that a firewall blocked the socket. Conversely, timeouts or connection refused do not prove policy correctness either: the service might be down or routing broken. Combine reachability tests, listener state, and firewall/Connector logs for diagnosis.
 
-Chỉ thử nghiệm những nguồn/đích thuộc quyền vận hành hoặc được phê duyệt. Không dùng quét port đại trà bên ngoài phạm vi hệ thống.
+Test only sources/destinations you operate or are authorized to test. Never run broad port scans outside authorized system scope.
 
-## 24. Nhận diện lỗi khi đổi bind address
+## 24. Diagnosing errors when changing bind addresses
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách điều tra |
+| Symptom | Possible cause | How to investigate |
 |---|---|---|
-| Tomcat không khởi động, lỗi bind | Địa chỉ IP không thuộc host, port đã bị dùng hoặc quyền không đủ | Xem Catalina log, interface address, `ss`/`Get-NetTCPConnection` |
-| Proxy trả 502/503 sau khi bind localhost | Proxy ở máy/container khác không truy cập loopback của Tomcat | Xác minh network namespace và địa chỉ backend |
-| Truy cập IPv4 được, IPv6 lỗi | Connector/firewall chỉ cấu hình một IP family | Kiểm tra `127.0.0.1` và `::1`, IPv6 listener/routing |
-| Backend public vẫn gọi được dù đã sửa address | Có Connector thứ hai, NAT forwarding hoặc sửa nhầm CATALINA_BASE | Kiểm kê mọi listener và đúng instance |
-| App chạy trong Docker nhưng host port không vào được | Tomcat bind loopback trong container | Kiểm tra container listener, `docker port`, publishing và mạng |
-| Pod không nhận request qua Service | Bind chỉ loopback hoặc selector/NetworkPolicy sai | Kiểm tra Pod IP, EndpointSlice, Service và CNI policy |
-| JMX vẫn mở trên public IP | JMX là listener JVM khác Connector | Kiểm tra JVM flags, JMX/RMI port và firewall |
-| Manager HTTP 200 từ mạng không được phép | ACL/Valve hoặc network controls thiếu | Kiểm tra nguồn thực tế, auth và proxy |
-| Redirect thành HTTP sau đặt proxy | Forwarded headers/RemoteIpValve chưa được thiết lập đúng | Kiểm tra scheme, trusted proxies, Host |
-| AJP kết nối lỗi sau hardening | Secret mismatch, proxy IP chưa allow hoặc address không tồn tại | Xem AJP config/secret/firewall và log |
-| DB kết nối timeout sau egress deny | Chưa allow đúng DB/port, DNS hoặc route | Dò ma trận dependency và flow logs |
-| Chỉ một node hoạt động | IP hardcoded của node khác hoặc security group lệch | Kiểm tra manifest, interface và cấu hình từng node |
+| Tomcat fails to start, bind error | IP address does not belong to host, port in use, or insufficient privilege | Check Catalina logs, interface addresses, `ss`/`Get-NetTCPConnection` |
+| Proxy returns 502/503 after binding localhost | Proxy on another machine/container cannot reach Tomcat's loopback | Verify network namespace and backend address |
+| IPv4 works, IPv6 fails | Connector/firewall configured for only one IP family | Check `127.0.0.1` and `::1`, IPv6 listener/routing |
+| Backend still publicly reachable despite address edit | Second Connector exists, NAT forwarding, or wrong `CATALINA_BASE` edited | Inventory all listeners and exact instance |
+| App runs in Docker but host port unreachable | Tomcat binds loopback inside container | Check container listener, `docker port`, publishing, and networks |
+| Pod receives no Service traffic | Binds loopback only or wrong selector/NetworkPolicy | Check Pod IP, EndpointSlice, Service, and CNI policy |
+| JMX still open on public IP | JMX is a JVM listener separate from Connector | Check JVM flags, JMX/RMI ports, and firewall |
+| Manager returns HTTP 200 from unauthorized network | Missing ACL/Valve or network controls | Check actual source, auth, and proxy |
+| Redirects turn into HTTP behind proxy | Forwarded headers/`RemoteIpValve` not properly configured | Check scheme, trusted proxies, `Host` |
+| AJP connection fails after hardening | Secret mismatch, proxy IP not allowed, or non-existent address | Inspect AJP config/secret/firewall and logs |
+| DB connection times out after egress deny | Missing allow for DB/port, DNS, or route | Trace dependency matrix and flow logs |
+| Only one node works | Hardcoded IP from another node or mismatched security group | Inspect manifests, interfaces, and per-node config |
 
-Trình tự điều tra nên là **đúng process/instance → IP/port lắng nghe → namespace/interface → route/NAT → firewall/network policy → TLS/proxy → HTTP Host/Context → Servlet**. Làm theo lớp giúp tránh sửa nhầm code ứng dụng khi lỗi thực chất ở network.
+Investigation order should be **right process/instance → listening IP/port → namespace/interface → route/NAT → firewall/network policy → TLS/proxy → HTTP Host/Context → Servlet**. Layer-by-layer debugging avoids changing application code when the root issue is network-level.
 
-## 25. Nguy cơ khi hardcode IP private
+## 25. Risks of hardcoding private IPs
 
-Một địa chỉ `10.20.10.5` có thể ổn định trên VM truyền thống nhưng thay đổi khi:
+An address like `10.20.10.5` may be stable on a traditional VM yet change when:
 
-- VM được tái tạo hoặc đổi card mạng.
-- Container/Pod được cấp IP mới.
-- Failover chuyển service sang node khác.
-- Một môi trường staging/production có subnet khác.
-- Một deployment chạy nhiều replica nhưng dùng chung file cấu hình.
+- The VM is recreated or NICs are replaced.
+- A container/Pod receives a new IP.
+- Failover moves the service to another node.
+- Staging and production environments use different subnets.
+- One deployment runs multiple replicas sharing the same configuration file.
 
-Nếu Connector bind IP **không có trên host**, server có thể không khởi động. Vì vậy, cần chọn chính sách theo lifecycle hạ tầng:
+If a Connector binds an IP **not present on the host**, the server may fail to start. Choose the binding policy to match infrastructure lifecycle:
 
-- VM ổn định có interface backend rõ ràng: bind IP private cụ thể, cùng firewall ACL.
-- Pod/container IP động: bind interface phù hợp/wildcard trong namespace và dùng NetworkPolicy/security group/Service để giới hạn reachability.
-- Reverse proxy local: loopback nếu cùng namespace, giảm nhu cầu IP động.
+- Stable VMs with clear backend interfaces: bind specific private IP alongside firewall ACLs.
+- Dynamic Pod/container IPs: bind appropriate interface/wildcard within the namespace and use NetworkPolicy/security groups/Services to restrict reachability.
+- Local reverse proxy: loopback if sharing the namespace, avoiding dynamic IP dependencies.
 
-Đừng nhúng IP của một node vào WAR để ứng dụng tự quyết định Listener; Connector thuộc cấu hình Tomcat instance. Tách cấu hình hạ tầng khỏi artifact nghiệp vụ và quản lý bằng pipeline, template hoặc secret/config system được kiểm soát.
+Do not embed a node's IP inside a WAR so the app decides its own Listener; Connectors belong to Tomcat instance configuration. Separate infrastructure config from business artifacts and manage it via controlled pipelines, templates, or config/secret systems.
 
-## 26. Kế hoạch thay đổi và rollback
+## 26. Change plan and rollback
 
-Vì bind address ảnh hưởng trực tiếp đến khả năng truy cập, một thay đổi nhỏ trong `server.xml` có thể làm ngừng phục vụ hoàn toàn.
+Because bind address directly affects reachability, a minor typo in `server.xml` can cause a complete outage.
 
-Quy trình đề xuất:
+Recommended process:
 
-1. Kiểm kê toàn bộ listener của JVM, host và container; ghi port/IP, owner và nhu cầu mạng.
-2. Vẽ sơ đồ request path và ma trận source–destination.
-3. Chọn binding/ACL mục tiêu, kiểm tra địa chỉ thuộc host và các proxy có thể truy cập.
-4. Sao lưu cấu hình instance và ghi commit/release tương ứng.
-5. Kiểm thử trên staging cùng topology, bao gồm IPv6 và health checker.
-6. Với hệ thống nhiều node, đưa một node ra khỏi load balancer và cập nhật canary.
-7. Restart/redeploy theo cách Tomcat/service manager hỗ trợ; quan sát lỗi bind.
-8. Test kết nối được phép **và** bị cấm; kiểm tra HTTP response và logs.
-9. Đưa canary trở lại pool sau khi readiness đạt, theo dõi 4xx/5xx và latency.
-10. Mở rộng rolling rollout, ghi nhận cấu hình/flow test sau khi hoàn tất.
+1. Inventory every JVM, host, and container listener; record ports/IPs, owners, and network requirements.
+2. Diagram request paths and the source–destination matrix.
+3. Choose target bindings/ACLs, verifying addresses exist on the host and proxies can reach them.
+4. Back up instance configs and record the corresponding commit/release.
+5. Test in staging with identical topology, including IPv6 and health checkers.
+6. In multi-node setups, drain one node from the load balancer and update a canary.
+7. Restart/redeploy using the Tomcat/service manager-supported method; watch for bind errors.
+8. Test both permitted **and** denied connections; inspect HTTP responses and logs.
+9. Return the canary to the pool after readiness passes; monitor 4xx/5xx and latency.
+10. Expand rolling rollout, recording final config/flow test results upon completion.
 
-Kế hoạch rollback phải nêu rõ cách **khôi phục địa chỉ/cổng trước đó** và đường truy cập quản trị nếu proxy không vào được backend. Khi thay firewall từ xa, chuẩn bị console/bastion độc lập hoặc cơ chế rollback theo thời gian do nền tảng hỗ trợ để tránh tự khóa hệ thống.
+The rollback plan must specify how to **restore previous addresses/ports** and preserve management access if the proxy cannot reach the backend. When altering remote firewalls, maintain an independent console/bastion or platform-supported timed rollback to avoid locking yourself out.
 
-Không thay cùng lúc bind address, DNS, certificate, firewall, proxy và số replica nếu không có kiểm thử phân biệt nguyên nhân. Tách thay đổi giúp chẩn đoán và rollback an toàn hơn.
+Do not simultaneously change bind addresses, DNS, certificates, firewalls, proxies, and replica counts without isolating causes during testing. Separating changes makes diagnosis and rollback safer.
 
-## 27. Giám sát khả năng phơi bày của dịch vụ
+## 27. Monitoring service exposure
 
-Đừng chỉ kiểm tra listener một lần khi cài đặt. Theo dõi thay đổi theo thời gian:
+Do not check listeners only once at install time. Monitor changes over time:
 
-- Danh sách socket listening IP:port và process owner.
-- Quy tắc firewall/security group/network policy có thay đổi ngoài kế hoạch không.
-- Endpoint công khai từ các vùng thử nghiệm được phép.
-- Truy cập HTTP backend trực tiếp bỏ qua proxy (nếu đáng lẽ phải bị chặn).
-- Số lần kết nối AJP/JMX/debug không mong đợi.
-- Sự kiện thay đổi cấu hình, restart và lỗi bind.
-- Mức độ tương đồng giữa các node (configuration drift).
-- Đường outbound bất thường từ tiến trình ứng dụng.
+- Listening IP:port sockets and process owners.
+- Whether firewall/security group/network policy rules changed outside planned changes.
+- Public endpoints tested from authorized probing zones.
+- Direct backend HTTP access bypassing the proxy (where it ought to be blocked).
+- Unexpected AJP/JMX/debug connection attempts.
+- Configuration change events, restarts, and bind errors.
+- Cross-node consistency (configuration drift).
+- Unusual outbound paths from application processes.
 
-Một inventory hiệu quả nên gắn listener với **tên dịch vụ, mục đích, owner, môi trường, mức độ nhạy cảm và tập nguồn được phép**. Nếu phát hiện socket mới do thư viện APM, Java agent hoặc cấu hình debug, đội vận hành phải có quy trình xác nhận trước khi chấp nhận là bình thường.
+An effective inventory ties every listener to **service name, purpose, owner, environment, sensitivity, and allowed source set**. If a new socket appears from an APM library, Java agent, or debug option, operations must have a review workflow before accepting it as normal.
 
-## 28. Những hiểu lầm hay gặp
+## 28. Common misconceptions
 
-**“Đã bind IP private nên Internet không vào được.”** Không chắc. VPN, NAT, peering, load balancer hoặc route có thể tạo đường đến IP private. Cần kiểm tra security group/firewall thực tế.
+**"Binding a private IP prevents Internet access."** Not necessarily. VPNs, NAT, peering, load balancers, or routes can expose private IPs. Verify actual security groups/firewalls.
 
-**“Chỉ mở 8080 qua proxy nên mọi endpoint của Tomcat đều an toàn.”** Không đủ. AJP, JMX, debug, shutdown và các service ngoài Connector có thể có port riêng.
+**"Exposing only 8080 through the proxy secures all Tomcat endpoints."** Insufficient. AJP, JMX, debug, shutdown, and non-Connector services can have separate ports.
 
-**“Bind 127.0.0.1 trong Docker nghĩa là host chỉ mở localhost.”** Sai về network namespace. Loopback container khác loopback host; host port publishing và container listener phải được xem riêng.
+**"Binding 127.0.0.1 in Docker means the host only exposes localhost."** Wrong about network namespaces. Container loopback differs from host loopback; inspect host port publishing and container listeners separately.
 
-**“RemoteIpValve sẽ chặn client bypass proxy.”** Không. Nó xử lý thông tin forwarded client IP/protocol theo trust configuration; chặn kết nối trực tiếp là việc của network control.
+**"`RemoteIpValve` blocks clients bypassing the proxy."** No. It processes forwarded client IP/protocol metadata per trust configuration; blocking direct connections is the job of network controls.
 
-**“Firewall đã chặn nên không cần authentication.”** Không. Khi một workload bên trong mạng bị chiếm quyền hoặc chính sách firewall thay đổi, authentication/authorization và TLS vẫn là lớp phòng vệ cần thiết.
+**"Firewalls block it, so authentication isn't needed."** No. When an in-network workload is compromised or firewall policies shift, authentication/authorization and TLS remain essential defenses.
 
-**“Tắt autoDeploy hoặc thay đổi context path là hardening mạng.”** Không. Chúng là chính sách triển khai/định tuyến ứng dụng, không thay thế bind address hay ACL.
+**"Disabling `autoDeploy` or changing context paths is network hardening."** No. Those are application deployment/routing policies and do not replace bind addresses or ACLs.
 
-**“Test HTTP 200 từ proxy là đủ.”** Không. Cần negative test từ nguồn không được phép và kiểm tra tất cả interface, IP family, Connector và cổng quản trị.
+**"Testing HTTP 200 through the proxy is enough."** No. Run negative tests from unauthorized sources and verify all interfaces, IP families, Connectors, and management ports.
 
-## 29. Checklist hardening trước production
+## 29. Pre-production hardening checklist
 
-**Connector và hệ thống**
+**Connectors and system**
 
-- Xác nhận đúng `CATALINA_BASE`, `server.xml`, Service/Connector và tiến trình JVM.
-- Chỉ bật Connector cần thiết, với address/port phù hợp topology.
-- Tránh wildcard trên host nhiều interface nếu không có network policy tương ứng.
-- Kiểm tra cả IPv4 và IPv6; không bỏ sót dual-stack listener.
-- Vô hiệu hóa AJP và shutdown port nếu không dùng, theo cơ chế Tomcat hỗ trợ.
-- Bảo vệ JMX, JDWP/debug và metrics listener nằm ngoài cấu hình Connector.
-- Giới hạn Tomcat Manager/Host Manager hoặc không triển khai nếu không cần.
+- Confirmed exact `CATALINA_BASE`, `server.xml`, Service/Connectors, and JVM process.
+- Only needed Connectors enabled, with addresses/ports suited to topology.
+- Avoided wildcards on multi-interface hosts without corresponding network policies.
+- Checked both IPv4 and IPv6; did not overlook dual-stack listeners.
+- Disabled AJP and shutdown port if unused, via Tomcat-supported mechanisms.
+- Protected JMX, JDWP/debug, and metrics listeners outside Connector config.
+- Restricted Tomcat Manager/Host Manager or omitted if unneeded.
 
-**Mạng và proxy**
+**Network and proxy**
 
-- Định nghĩa ma trận source–destination–port, áp dụng deny-by-default nơi thích hợp.
-- Firewall/security group chỉ cho edge proxy truy cập backend HTTP/HTTPS.
-- Phân đoạn data và management network; kiểm soát cả egress cần thiết.
-- Nếu có TLS termination ở proxy, chặn bypass và cấu hình forwarded headers chỉ từ nguồn tin cậy.
-- Trong container/Kubernetes, kiểm tra host port publishing, Service type và NetworkPolicy được CNI thực thi.
-- Xác minh quyền truy cập từ nguồn hợp lệ **và** nguồn bị chặn.
+- Defined source–destination–port matrix, applying deny-by-default where appropriate.
+- Firewalls/security groups permit only edge proxies to reach backend HTTP/HTTPS.
+- Segmented data and management networks; controlled required egress as well.
+- When terminating TLS at proxy, blocked bypass and trusted forwarded headers only from trusted sources.
+- In containers/Kubernetes, checked host port publishing, Service type, and CNI-enforced NetworkPolicies.
+- Verified access from permitted **and** blocked sources.
 
-**Vận hành**
+**Operations**
 
-- Lưu cấu hình có version, xét duyệt thay đổi firewall/bind và có rollback.
-- Canaries/rolling update để giảm ảnh hưởng khi đổi listener.
-- Theo dõi socket inventory, configuration drift và các truy cập bất thường.
-- Kiểm tra log khi Tomcat không bind được, tránh kết luận sai là lỗi Java application.
-- Định kỳ rà soát cổng và các ngoại lệ mạng không còn cần thiết.
+- Versioned configurations, reviewed firewall/bind changes, and prepared rollback.
+- Used canary/rolling updates to minimize impact when changing listeners.
+- Monitored socket inventory, configuration drift, and anomalous access.
+- Checked logs on Tomcat bind failures, avoiding misdiagnosing them as Java app bugs.
+- Periodically reviewed open ports and obsolete network exceptions.
 
-## 30. Kết luận
+## 30. Conclusion
 
-Giới hạn địa chỉ lắng nghe là bước hardening cụ thể để giảm bề mặt kết nối tới Apache Tomcat. Nhưng `address` của Connector chỉ điều khiển **địa chỉ đích cục bộ mà tiến trình bind**, chứ không phải danh sách client được phép. Bảo vệ thực sự cần kết hợp bind phù hợp, firewall/ACL, phân đoạn mạng, bảo mật giao thức và xác thực ứng dụng.
+Restricting listen addresses is a concrete hardening step that reduces the connection surface of Apache Tomcat. However, a Connector's `address` controls only **the local destination IP the process binds**, not the list of permitted clients. Real protection combines proper binding, firewalls/ACLs, network segmentation, protocol security, and application authentication.
 
-Trong production, hãy xem xét cả HTTP/HTTPS, AJP, shutdown, JMX, remote debug, container/Kubernetes networking và reverse proxy. Một Tomcat instance được bảo vệ tốt là instance có **mỗi listener được kiểm kê, mỗi đường kết nối được phê duyệt, mỗi endpoint nhạy cảm có lớp bảo vệ phù hợp và mọi thay đổi đều được kiểm thử cả chiều cho phép lẫn chiều từ chối**.
+In production, account for HTTP/HTTPS, AJP, shutdown, JMX, remote debug, container/Kubernetes networking, and reverse proxies alike. A well-hardened Tomcat instance is one where **every listener is inventoried, every connection path is approved, every sensitive endpoint has layered protections, and every change is tested on both allow and deny paths**.

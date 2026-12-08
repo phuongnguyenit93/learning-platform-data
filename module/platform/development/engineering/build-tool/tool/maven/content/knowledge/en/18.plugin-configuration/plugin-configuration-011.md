@@ -1,43 +1,43 @@
-# Xác minh cấu hình hiệu lực trước khi chạy goal trong Maven
+# Verifying Effective Configuration Before Running a Goal in Maven
 
-## 1. Vì sao cần xác minh trước khi thực thi?
+## 1. Why Verify Before Execution?
 
-Trong một dự án Java, cấu hình của Maven plugin có thể nằm ở nhiều nơi: parent POM, POM module, `pluginManagement`, `plugins`, profiles, `executions` hoặc thuộc tính truyền từ CLI. Goal mà bạn chuẩn bị chạy có thể không dùng đúng giá trị đang nhìn thấy trong một đoạn `pom.xml` riêng lẻ.
+In a Java project, a Maven plugin's configuration can live in multiple places: parent POM, module POM, `pluginManagement`, `plugins`, profiles, `executions`, or properties passed from the CLI. The goal you are about to run may not use the exact value visible in an isolated `pom.xml` snippet.
 
-Ví dụ một nhóm tin rằng Compiler Plugin đang biên dịch Java 17, nhưng một profile trong CI kích hoạt khác với máy cá nhân; hoặc JAR Plugin được cấu hình tạo `Main-Class`, nhưng gọi trực tiếp `jar:jar` có thể sử dụng execution/context khác với goal được bind ở phase `package`. Chỉ đọc một mảnh POM chưa đủ để kết luận.
+For instance, a team may believe the Compiler Plugin is targeting Java 17 while a CI profile activates differently from a developer's laptop; or JAR Plugin is configured to set `Main-Class`, yet invoking `jar:jar` directly can use a different execution/context than the goal bound at the `package` phase. Reading a single POM fragment is not enough to draw conclusions.
 
-**Xác minh cấu hình hiệu lực trước khi chạy goal** là kiểm tra có hệ thống:
+**Verifying effective configuration before running a goal** means checking systematically:
 
-1. **Project model:** POM sau khi áp dụng kế thừa, profiles và cấu hình quản lý plugin chứa gì?
-2. **Plugin descriptor:** goal thực sự hỗ trợ những tham số nào, kiểu dữ liệu, giá trị mặc định và user property nào?
-3. **Mojo execution:** ở invocation và execution cụ thể, plugin được nạp với những tham số thực tế nào?
-4. **Artifact/output:** sau khi chạy, kết quả có phản ánh giá trị dự kiến không?
+1. **Project model:** what does the POM contain after applying inheritance, profiles, and plugin management?
+2. **Plugin descriptor:** which parameters does the goal actually support, along with their data types, default values, and user properties?
+3. **Mojo execution:** for the specific invocation and execution, which actual parameters is the plugin loaded with?
+4. **Artifact/output:** after running, does the output reflect the expected values?
 
-Không có một lệnh Maven duy nhất bảo đảm hiển thị chính xác mọi lớp trên cho tất cả plugin. Bài này trình bày cách kết hợp **Maven Help Plugin**, kiểm tra POM, lệnh debug có kiểm soát và việc kiểm chứng đầu ra thực tế.
+No single Maven command guarantees displaying all these layers accurately for every plugin. This lesson explains how to combine the **Maven Help Plugin**, POM inspection, controlled debug commands, and verifying actual outputs.
 
-Mục tiêu sau bài học:
+Lesson objectives:
 
-- Phân biệt POM nguồn, **effective POM** và **runtime configuration của goal/Mojo**.
-- Xác minh Maven profile, version plugin, property, `pluginManagement`, `executions` và goal.
-- Biết dùng `help:effective-pom`, `help:active-profiles`, `help:evaluate`, `help:describe`, `help:effective-settings`.
-- Hiểu một số lý do khiến `mvn package` và `mvn jar:jar` không cùng ngữ nghĩa.
-- Thực hành Java 17 với Maven Compiler Plugin và JAR Plugin, kiểm chứng thông tin manifest.
-- Chẩn đoán lỗi sai JDK, sai profile, sai execution hoặc config bị override mà không sửa mò POM.
+- Distinguish source POM, **effective POM**, and **runtime configuration of a goal/Mojo**.
+- Verify Maven profiles, plugin versions, properties, `pluginManagement`, `executions`, and goals.
+- Know how to use `help:effective-pom`, `help:active-profiles`, `help:evaluate`, `help:describe`, `help:effective-settings`.
+- Understand some reasons why `mvn package` and `mvn jar:jar` do not carry the same semantics.
+- Practice with Java 17 using Maven Compiler Plugin and JAR Plugin, verifying manifest entries.
+- Diagnose wrong JDK, wrong profile, wrong execution, or overridden configs without guessing at POM edits.
 
-Phạm vi: Maven 3.x và POM model 4.0.0, Java 17. Phiên bản plugin trong bài được chốt để dễ tái hiện, không khẳng định chúng là bản mới nhất.
+Scope: Maven 3.x and POM model 4.0.0, Java 17. Plugin versions in this article are pinned for reproducibility, not claimed to be the latest releases.
 
-## 2. Bốn tầng cấu hình cần phân biệt
+## 2. Four Configuration Layers to Distinguish
 
-| Tầng | Nguồn | Câu hỏi trả lời | Giới hạn |
+| Layer | Source | Question Answered | Limitation |
 | --- | --- | --- | --- |
-| **POM nguồn** | `pom.xml` của module, parent POM. | Nhóm đã khai báo gì trong file? | Chưa tính đầy đủ kế thừa, profiles, CLI và descriptor. |
-| **Effective POM** | `help:effective-pom`. | Maven đã hợp nhất POM/parent/profile thành model nào? | Không phải bản dump hoàn chỉnh mọi tham số của một Mojo khi thực thi. |
-| **Plugin/goal descriptor** | `help:describe` và plugin docs. | Goal có tham số nào, default/`User Property`/requirements ra sao? | Mô tả tham số nói chung, không nhất thiết là giá trị đã inject ở invocation này. |
-| **Mojo execution + output** | Log `mvn -X` có kiểm duyệt; artifact hoặc tác động của goal. | Goal thật sự chạy với cấu hình nào, và đã làm gì? | Không phải plugin nào cũng log rõ mọi giá trị; có thông tin nhạy cảm. |
+| **Source POM** | Module `pom.xml`, parent POM. | What did the team declare in the file? | Does not fully account for inheritance, profiles, CLI, and descriptors. |
+| **Effective POM** | `help:effective-pom`. | What model did Maven merge from POM/parent/profiles? | Not a complete dump of all parameters of a Mojo at execution time. |
+| **Plugin/goal descriptor** | `help:describe` and plugin docs. | What parameters, defaults, `User Property`, and requirements does the goal have? | Describes parameters generally, not necessarily the injected values of this invocation. |
+| **Mojo execution + output** | Redacted `mvn -X` log; goal artifacts or effects. | What configuration did the goal actually run with, and what did it do? | Not every plugin logs all values clearly; contains sensitive data. |
 
-**Chốt khái niệm:** `effective POM` là **model đã kết hợp**, còn cấu hình của một Mojo còn có thể phụ thuộc vào **plugin descriptor**, Maven expressions, user properties, execution ID và trạng thái/lựa chọn lúc gọi goal. Nếu chỉ xem POM XML rồi tuyên bố mọi tham số của goal đã được xác minh, kết luận có thể thiếu căn cứ.
+**Key concept:** `effective POM` is the **combined model**, whereas a Mojo's configuration can also depend on the **plugin descriptor**, Maven expressions, user properties, execution ID, and invocation-time state/options. Looking solely at POM XML and declaring every goal parameter verified can rest on incomplete evidence.
 
-### Sơ đồ dòng chảy
+### Flow diagram
 
 ~~~text
 Parent POM + module pom.xml + super POM
@@ -49,7 +49,7 @@ Parent POM + module pom.xml + super POM
                   │
          pluginManagement / plugins
                   │
-         goal/execution/phase đã chọn
+        selected goal/execution/phase
                   │
        Plugin descriptor + expressions
                   │
@@ -59,17 +59,17 @@ Parent POM + module pom.xml + super POM
            Mojo parameter values
                   │
                   ▼
-         Plugin goal thực thi
+         Plugin goal executes
                   │
                   ▼
         JAR / classes / reports / log
 ~~~
 
-Sơ đồ thể hiện các nguồn ảnh hưởng **ở mức khái niệm**, không phải bảng ưu tiên tuyến tính đúng cho mọi tham số. Một user property chỉ tác động tới parameter nếu goal/plugin thực sự sử dụng property hoặc cấu hình biểu thức đó.
+The diagram shows contributing sources **conceptually**, not a linear priority table valid for every parameter. A user property only affects a parameter if the goal/plugin actually uses that property or configures that expression.
 
-## 3. Phase và goal: xác nhận đúng thứ bạn sắp chạy
+## 3. Phase and Goal: Confirming Exactly What You Are About to Run
 
-Trước hết phân biệt:
+First, distinguish:
 
 ~~~bash
 mvn compile
@@ -78,18 +78,18 @@ mvn package
 mvn jar:jar
 ~~~
 
-- `mvn compile`: yêu cầu chạy default lifecycle đến phase `compile`; Maven còn chạy các goal bound ở những phase trước.
-- `mvn compiler:compile`: gọi trực tiếp goal `compile` của Maven Compiler Plugin; không tự động chạy toàn bộ phase trước đó.
-- `mvn package`: chạy lifecycle đến phase `package` theo packaging của project, bao gồm những goal phù hợp như compile, test và jar.
-- `mvn jar:jar`: gọi trực tiếp một goal của JAR Plugin; không phải bản thay thế toàn bộ `package`.
+- `mvn compile`: requests running the default lifecycle up to the `compile` phase; Maven also runs goals bound to earlier phases.
+- `mvn compiler:compile`: invokes the `compile` goal of Maven Compiler Plugin directly; does not automatically run all earlier phases.
+- `mvn package`: runs the lifecycle up to `package` per project packaging, including applicable goals like compile, test, and jar.
+- `mvn jar:jar`: directly invokes one goal of JAR Plugin; not a replacement for all of `package`.
 
-Một goal có thể được bind vào nhiều executions với cấu hình khác nhau. Khi gọi trực tiếp, Maven còn có khái niệm **CLI execution**; việc chọn cấu hình execution cho lời gọi trực tiếp không nên suy ra từ tên phase hoặc từ cấu hình của một execution khác.
+One goal can be bound in multiple executions with different configurations. When invoked directly, Maven also uses the concept of a **CLI execution**; selecting an execution's configuration for a direct call should not be guessed from a phase name or from another execution's configuration.
 
-**Việc xác minh phải gắn với invocation thật.** Nếu CI chạy `mvn -Pprod clean verify` nhưng bạn chỉ kiểm tra `mvn help:effective-pom` không có `-Pprod`, hai invocation không còn cùng bối cảnh.
+**Verification must match the real invocation.** If CI runs `mvn -Pprod clean verify` while you only inspect `mvn help:effective-pom` without `-Pprod`, the two invocations no longer share the same context.
 
-## 4. Tìm đúng Maven project và active profiles
+## 4. Finding the Right Maven Project and Active Profiles
 
-Trước khi kiểm tra plugin, xác nhận Maven/JDK và project:
+Before inspecting plugins, verify Maven/JDK and project:
 
 ~~~bash
 mvn --version
@@ -97,129 +97,129 @@ java -version
 mvn help:active-profiles
 ~~~
 
-`mvn --version` cho biết Maven và JDK mà Maven đang sử dụng; `java -version` cho biết lệnh `java` hiện tại trên terminal. Trong môi trường có nhiều JDK, hai lệnh không nhất thiết dùng cùng một installation. Compiler Toolchains có thể chọn thêm JDK khác nếu được cấu hình.
+`mvn --version` shows Maven and the JDK Maven uses; `java -version` shows the current `java` command on your terminal. On machines with multiple JDKs, the two commands do not necessarily point to the same installation. Compiler Toolchains can select yet another JDK if configured.
 
-Nếu bạn dùng multi-module Maven reactor, phải xác định **module cần điều tra**. Ví dụ:
+If using a multi-module Maven reactor, identify **the module to investigate**. Example:
 
 ~~~bash
 mvn -f service/pom.xml help:effective-pom -Doutput=service-effective.xml
 ~~~
 
-Lệnh trên là ví dụ **có điều kiện**, chỉ chạy khi project thật có `service/pom.xml`. `-f` chỉ định POM mục tiêu. Một goal của module `service` không nhất thiết nhận cấu hình giống parent aggregator hoặc module `web`.
+The command above is a **conditional example**, run only when the real project has `service/pom.xml`. `-f` specifies the target POM. A goal on module `service` does not necessarily receive the same configuration as the aggregator parent or module `web`.
 
-### Profiles phải giống lần chạy thật
+### Profiles must match the actual run
 
-Kiểm tra riêng:
+Check separately:
 
 ~~~bash
 mvn -Pdev help:active-profiles
 mvn -Pprod help:active-profiles
 ~~~
 
-Một POM profile có thể thay properties, plugins hoặc executions. Profiles ở `settings.xml` còn có thể bổ sung repositories và properties. Theo cơ chế Maven, effects của profiles đang active được đưa vào model; **profile không active không tham gia**.
+A POM profile can alter properties, plugins, or executions. Profiles in `settings.xml` can also add repositories and properties. Per Maven mechanics, effects of active profiles are merged into the model; **inactive profiles do not participate**.
 
-Đừng viết trong báo cáo “Plugin đang chạy production config” khi chỉ thấy một profile có ID `prod` **được khai báo**. Phải xác minh nó **đã active trong invocation**.
+Do not state in a report "The plugin is running production config" simply because a profile with ID `prod` is **declared**. You must verify it **is active in that invocation**.
 
-## 5. `help:effective-pom` — công cụ nền tảng
+## 5. `help:effective-pom` — The Foundational Tool
 
-Lệnh tối thiểu:
+Minimal command:
 
 ~~~bash
 mvn help:effective-pom
 ~~~
 
-Thực tế thường nên xuất ra file:
+In practice, it is usually better to export to a file:
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Lệnh này tạo **effective POM** cho build hiện tại sau khi xét các profiles đang active. File xuất ra giúp bạn tìm:
+This command generates the **effective POM** for the current build after applying active profiles. The output file lets you locate:
 
-- `<properties>` sau khi model được kết hợp.
-- `<build><plugins>` và `<build><pluginManagement>`.
-- Version của plugin được khai báo/quản lý.
-- `<configuration>` của plugin, các `<executions>` và ID/phase/goals.
-- Cấu hình khác do parent/super POM và profile đóng góp.
+- `<properties>` after the model is combined.
+- `<build><plugins>` and `<build><pluginManagement>`.
+- Declared/managed plugin versions.
+- Plugin `<configuration>`, `<executions>`, and their ID/phase/goals.
+- Other configuration contributed by parent/super POM and profiles.
 
-### Biết cấu hình đến từ đâu với verbose
+### Tracing where configuration came from with verbose
 
-Maven Help Plugin 3.5.2 hỗ trợ tùy chọn `verbose` để thêm chú thích vị trí nguồn cho phần tử XML:
+Maven Help Plugin 3.5.2 supports the `verbose` option to insert source-location comments for XML elements:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=effective-verbose.xml
 ~~~
 
-Khi có cấu hình kế thừa khó hiểu, các chú thích nguồn trong file này giúp xác định phần tử xuất phát từ parent, POM hiện tại hoặc profile nào. Nội dung và độ chi tiết comment tùy Help Plugin; không coi comment là một API ổn định để viết script parsing.
+When inherited configurations are hard to follow, source comments in this file help trace which element originated from a parent, the current POM, or a specific profile. Comment content and granularity depend on the Help Plugin; do not treat comments as a stable API for script parsing.
 
-### Điều effective POM **không** hứa hẹn
+### What effective POM does **not** promise
 
-`help:effective-pom` không phải màn hình tất cả giá trị parameter **sau khi plugin container inject vào Mojo**. Một số giá trị mặc định được định nghĩa trong **goal descriptor** hoặc hình thành qua Maven expressions ở thời điểm chạy goal.
+`help:effective-pom` is not a readout of all parameter values **after the plugin container injects them into the Mojo**. Some defaults are defined in the **goal descriptor** or resolved via Maven expressions when the goal runs.
 
-Ví dụ `<configuration><release>17</release></configuration>` trong effective POM là chứng cứ có một khai báo cấu hình. Nhưng để biết compiler goal trong invocation thật có lấy giá trị đó không, còn phải kiểm tra:
+For example, `<configuration><release>17</release></configuration>` in the effective POM is evidence of a declared configuration. Yet to know whether the compiler goal in an actual invocation uses that value, you still must check:
 
-- Plugin/goal version có đúng không?
-- Có execution-specific config nào áp dụng không?
-- Có user property/toolchain làm thay đổi parameter không?
-- Log compilation hoặc đầu ra bytecode có đúng Java release không?
+- Are the plugin/goal versions right?
+- Does an execution-specific config apply?
+- Does a user property/toolchain alter the parameter?
+- Do compilation logs or output bytecode reflect the right Java release?
 
-**Không tự động suy ra** mọi tham số không xuất hiện trong effective POM là không được thiết lập: plugin descriptor còn có default values.
+**Do not automatically infer** that any parameter absent from the effective POM is unset: the plugin descriptor also has default values.
 
-## 6. `help:describe` — định nghĩa tham số của goal
+## 6. `help:describe` — Goal Parameter Definitions
 
-Một cách hỏi plugin/goal chính xác:
+An accurate way to query a plugin/goal:
 
 ~~~bash
 mvn help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin:3.13.0 -Dgoal=compile -Ddetail=true
 ~~~
 
-Nội dung goal description có thể cho thấy:
+The goal description can reveal:
 
-- Tên goal và ý nghĩa.
-- Những tham số hợp lệ và kiểu dữ liệu.
-- Required/default value.
-- **User Property** nếu plugin công bố property đó.
-- Những yêu cầu về project/lifecycle/phase nếu được descriptor mô tả.
+- Goal name and purpose.
+- Valid parameters and their data types.
+- Required status and default values.
+- **User Property** if exposed by the plugin.
+- Project/lifecycle/phase requirements when documented by the descriptor.
 
-So với effective POM:
+Compared to the effective POM:
 
-| Câu hỏi | Công cụ thích hợp |
+| Question | Appropriate Tool |
 | --- | --- |
-| “POM hiệu lực có khai báo `release` không?” | `help:effective-pom` |
-| “Goal `compile` có hỗ trợ `release` không?” | `help:describe` hoặc tài liệu Compiler Plugin đúng version |
-| “Parameter `release` có thể gán bằng user property nào?” | `help:describe` / goal docs |
-| “Compiler đã nhận giá trị nào trong lần chạy này?” | Log `-X` có kiểm duyệt và kiểm chứng bytecode/command thật |
-| “Ứng dụng chạy trên JDK nào?” | JDK runtime, toolchain, deployment config |
+| "Does the effective POM declare `release`?" | `help:effective-pom` |
+| "Does goal `compile` support `release`?" | `help:describe` or Compiler Plugin docs for the exact version |
+| "Which user property can assign parameter `release`?" | `help:describe` / goal docs |
+| "Which value did the compiler receive during this run?" | Redacted `-X` log and actual bytecode/command verification |
+| "Which JDK does the application run on?" | Runtime JDK, toolchain, deployment config |
 
-`help:describe` **không thực thi goal được mô tả**. Nó là goal của Help Plugin dùng để xem thông tin một plugin khác.
+`help:describe` **does not execute the described goal**. It is a Help Plugin goal used to inspect metadata of another plugin.
 
-### Tránh suy đoán từ tên property
+### Avoid guessing from property names
 
-Ví dụ phổ biến của Compiler Plugin là `maven.compiler.release`. Nhưng không phải mọi parameter của mọi plugin đều có user property, và không phải biến `-DsomeName=value` nào cũng override cấu hình XML. Phải kiểm tra chính descriptor/tài liệu của goal.
+A common example in Compiler Plugin is `maven.compiler.release`. Yet not every parameter of every plugin has a user property, and not every `-DsomeName=value` overrides XML configuration. You must inspect the goal's own descriptor/documentation.
 
-Ngay cả khi có user property, một `<configuration>` tường minh và Maven expression có thể tương tác khác với suy đoán “mọi `-D` luôn thắng”. Hãy kiểm tra kết quả trong invocation dự kiến.
+Even when a user property exists, explicit `<configuration>` and Maven expressions can interact differently from assuming "every `-D` always wins." Verify results in the intended invocation.
 
-## 7. `help:evaluate` — xem Maven expression cụ thể
+## 7. `help:evaluate` — Inspecting a Specific Maven Expression
 
-Thay vì đọc cả effective POM, có thể đánh giá một biểu thức:
+Instead of reading the whole effective POM, you can evaluate a single expression:
 
 ~~~bash
 mvn help:evaluate -Dexpression=project.artifactId -q -DforceStdout
 mvn help:evaluate -Dexpression=maven.compiler.release -q -DforceStdout
 ~~~
 
-Với một project hợp lệ có các property tương ứng, lệnh thứ nhất cho artifactId, lệnh thứ hai cho release property. Nó **không tự kiểm tra** một plugin/goal đã sử dụng property đó.
+On a valid project with matching properties, the first command prints `artifactId`, and the second prints the `release` property. It **does not automatically verify** that a plugin/goal used that property.
 
-Lưu ý:
+Notes:
 
-- `-q` giảm log Maven, `-DforceStdout` đề nghị Help Plugin in kết quả ngay cả ở chế độ quiet.
-- Nếu property thiếu hoặc expression không resolve được, output có thể không như kỳ vọng; không ép mọi Maven version phải in một chuỗi lỗi giống nhau.
-- CLI có thể được truyền property `-D...` để thử dự đoán, nhưng kết quả chỉ phản ánh expression evaluation trong context lệnh đó.
-- `help:evaluate` không tự thực thi `compiler:compile` hoặc `jar:jar`.
+- `-q` reduces Maven logging, and `-DforceStdout` instructs Help Plugin to print the result even in quiet mode.
+- If a property is missing or an expression cannot be resolved, output may be unexpected; do not expect all Maven versions to print identical failure strings.
+- `-D...` properties can be passed via CLI to test predictions, though results only reflect expression evaluation in that command's context.
+- `help:evaluate` does not execute `compiler:compile` or `jar:jar`.
 
-### Các giá trị nên kiểm tra
+### Useful values to check
 
-Với một lần chạy Java build phổ biến, các expression hữu ích gồm:
+For a typical Java build, useful expressions include:
 
 ~~~text
 project.groupId
@@ -230,11 +230,11 @@ project.build.directory
 maven.compiler.release
 ~~~
 
-Nhưng **không phải tất cả plugin parameters đều ánh xạ thành Maven properties truy vấn được**. Đôi khi chúng chỉ được khai báo trong plugin `<configuration>`. Trong trường hợp đó, effective POM, goal descriptor và debug logs sẽ phù hợp hơn.
+However, **not all plugin parameters map to queryable Maven properties**. Sometimes they are only declared inside plugin `<configuration>`. In those cases, effective POM, goal descriptors, and debug logs are more appropriate.
 
-## 8. `pluginManagement` khác `plugins`
+## 8. `pluginManagement` vs. `plugins`
 
-Một nguồn nhầm lẫn phổ biến:
+A common source of confusion:
 
 ~~~xml
 <build>
@@ -253,9 +253,9 @@ Một nguồn nhầm lẫn phổ biến:
 </build>
 ~~~
 
-Đây là **mảnh POM**, không phải file XML độc lập. `pluginManagement` chỉ cung cấp **quy tắc quản lý** version/config cho plugin khi nó được sử dụng trong project hoặc các module con.
+This is a **POM snippet**, not a standalone XML file. `pluginManagement` only provides **management rules** (versions/configs) for a plugin when used in the project or child modules.
 
-Trong khi đó:
+Meanwhile:
 
 ~~~xml
 <build>
@@ -268,19 +268,19 @@ Trong khi đó:
 </build>
 ~~~
 
-là khai báo plugin được dùng trong build. Version/config có thể được hợp nhất từ `pluginManagement` và khai báo `<plugins>`, hoặc từ parent. Khi plugin đã được bind bởi lifecycle packaging, management cũng có thể tác động tới plugin tương ứng.
+declares a plugin used in the build. Version/config can be merged from `pluginManagement` and `<plugins>`, or from a parent. When a plugin is already bound by lifecycle packaging, management can also affect that plugin.
 
-**Điểm cần xác minh:** một plugin có mặt trong `pluginManagement` chưa có nghĩa một goal tùy ý của plugin đó sẽ được chạy trong lifecycle; phải có binding, execution hoặc invocation phù hợp.
+**Point to verify:** a plugin appearing in `pluginManagement` does not mean an arbitrary goal of that plugin will run in the lifecycle; there must be an appropriate binding, execution, or invocation.
 
-### Khi parent và module cùng khai báo
+### When parent and module both declare
 
-Parent POM có thể chốt version và thiết lập chung, còn module con thêm hoặc override các tham số plugin. `help:effective-pom` cần chạy ở **module cần xây** để kiểm tra phần hợp nhất.
+The parent POM can lock versions and shared settings, while a child module adds or overrides plugin parameters. `help:effective-pom` must be run on the **target module being built** to check the merged result.
 
-Nếu module con tự đặt `<inherited>false</inherited>`, `combine.self` hoặc `combine.children` ở những nơi phù hợp, kết quả merge có thể thay đổi. Không áp dụng quy tắc “child luôn override toàn bộ” vì cấu hình plugin thường được **merge theo cấu trúc XML**, và chính sách kế thừa/execution ID cũng quan trọng.
+If the child module itself sets `<inherited>false</inherited>`, `combine.self`, or `combine.children` where applicable, merge results can change. Do not apply a blanket rule "child always overrides everything" because plugin configuration is normally **merged by XML structure**, and inheritance policies/execution IDs matter too.
 
-## 9. Plugin-level config và execution-specific config
+## 9. Plugin-Level Config vs. Execution-Specific Config
 
-Một plugin có thể có cấu hình chung:
+A plugin can have shared configuration:
 
 ~~~xml
 <plugin>
@@ -293,7 +293,7 @@ Một plugin có thể có cấu hình chung:
 </plugin>
 ~~~
 
-Và trong trường hợp khác, plugin có thêm `<executions>`:
+And in other cases, the plugin adds `<executions>`:
 
 ~~~xml
 <plugin>
@@ -323,40 +323,40 @@ Và trong trường hợp khác, plugin có thêm `<executions>`:
 </plugin>
 ~~~
 
-Đây là **mảnh cấu hình minh họa**. Nó chỉ hợp lý khi thư mục `src/extra-resources` tồn tại và được tạo như một phần dự án. Với goal `copy-resources`, `outputDirectory` và `resources` nằm trong configuration dành cho execution `copy-extra`.
+This is an **illustrative configuration snippet**. It only makes sense if `src/extra-resources` exists and is created as part of the project. For the `copy-resources` goal, `outputDirectory` and `resources` sit inside the configuration for execution `copy-extra`.
 
-**Điểm cần nhớ:** một goal có thể chạy bằng:
+**Points to remember:** a goal can run via:
 
-- Một execution được bind vào lifecycle phase.
-- Một execution cụ thể do người dùng yêu cầu theo cú pháp thích hợp ở Maven version hỗ trợ.
-- Một lời gọi goal trực tiếp từ CLI.
+- An execution bound to a lifecycle phase.
+- A specific execution requested by the user using appropriate syntax in supporting Maven versions.
+- A direct goal invocation from the CLI.
 
-Các invocation có thể khác context/configuration. Đọc đúng **execution ID, phase và goal** trong effective POM, không chỉ đọc plugin-level `<configuration>`.
+Different invocations can have different contexts/configurations. Read the exact **execution ID, phase, and goal** in the effective POM, not just plugin-level `<configuration>`.
 
-### Tại sao execution ID quan trọng?
+### Why does execution ID matter?
 
-Parent/child POM có thể merge executions với cùng `id`. Các execution ID phổ biến do lifecycle tạo (ví dụ `default-compile` hay `default-jar` trong packaging tương ứng) còn có ngữ nghĩa liên quan binding mặc định. Một execution do bạn đặt tên `verify-docs` chưa chắc được gọi khi bạn thực thi `mvn plugin:goal` trực tiếp.
+Parent/child POMs can merge executions with matching `id`. Lifecycle-created execution IDs (such as `default-compile` or `default-jar` in matching packaging) also carry default-binding semantics. An execution you named `verify-docs` is not guaranteed to be picked when running `mvn plugin:goal` directly.
 
-Khi định cấu hình một goal quan trọng:
+When configuring an important goal:
 
-1. Xác định goal trong plugin nào.
-2. Xác định invocation qua lifecycle hay CLI.
-3. Xác định execution ID liên quan.
-4. Tìm plugin-level và execution-level `<configuration>`.
-5. Kiểm tra log và output thực tế.
+1. Identify which plugin the goal belongs to.
+2. Identify whether invocation is via lifecycle or CLI.
+3. Identify the relevant execution ID.
+4. Locate plugin-level and execution-level `<configuration>`.
+5. Inspect logs and actual output.
 
-**Đừng mặc định** mọi goal `jar:jar` được chạy đều dùng execution `default-jar` trong mọi bối cảnh.
+**Do not assume** every `jar:jar` invocation uses the `default-jar` execution in every context.
 
-## 10. Java 17 thực hành: một cấu hình plugin có đầu ra kiểm chứng được
+## 10. Java 17 Hands-on Practice: Plugin Configuration with Verifiable Output
 
-Ta sẽ tạo một JAR có **manifest chứa main class và trường `Build-Channel`**. Giá trị trường này được cấu hình trong Maven JAR Plugin và lấy từ Maven property. Khi thay profile `dev` hoặc `prod`, bạn sẽ quan sát:
+We will create a JAR whose **manifest contains a main class and a `Build-Channel` field**. This field's value is configured in Maven JAR Plugin and populated from a Maven property. Switching between `dev` and `prod` profiles lets you observe:
 
-1. Active profile và property hiệu lực.
-2. Cấu hình JAR Plugin ở effective POM.
-3. Giá trị thật đã được đưa vào manifest của JAR.
-4. Dòng stdout của chính ứng dụng Java chạy từ JAR.
+1. Active profile and effective property.
+2. JAR Plugin configuration in the effective POM.
+3. The actual value written into the JAR's manifest.
+4. Stdout of the Java application running from the JAR.
 
-Cây thư mục:
+Directory tree:
 
 ~~~text
 plugin-effective-config-demo/
@@ -369,9 +369,9 @@ plugin-effective-config-demo/
                     └── App.java
 ~~~
 
-### 10.1. POM đầy đủ có pluginManagement, plugins và profiles
+### 10.1. Complete POM with `pluginManagement`, `plugins`, and `profiles`
 
-Tạo `pom.xml`:
+Create `pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -452,21 +452,21 @@ Tạo `pom.xml`:
 </project>
 ~~~
 
-**Phân tích POM:**
+**POM analysis:**
 
-- `maven.compiler.release=17` chốt Java 17. Compiler Plugin được quản lý phiên bản `3.13.0` và `<release>${maven.compiler.release}</release>`.
-- Trong `<build><plugins>`, Compiler Plugin chỉ thêm `<showWarnings>true</showWarnings>`; cấu hình `release` được merge từ `pluginManagement`.
-- JAR Plugin nhận version `3.4.2` từ `pluginManagement` và cấu hình archive từ `<plugins>`.
-- `Main-Class` cho phép chạy JAR bằng `java -jar`.
-- `Build-Channel` là **trường manifest tùy chỉnh**, giá trị được Maven nội suy từ property `demo.channel` khi build.
-- Property cơ sở `local` dùng khi không kích hoạt `dev` hay `prod`.
-- Profile `dev` và `prod` cung cấp giá trị `demo.channel` khác nhau. **Không có profile nào tự active** trong POM mẫu.
+- `maven.compiler.release=17` locks Java 17. Compiler Plugin is managed at version `3.13.0` with `<release>${maven.compiler.release}</release>`.
+- In `<build><plugins>`, Compiler Plugin only adds `<showWarnings>true</showWarnings>`; the `release` config is merged from `pluginManagement`.
+- JAR Plugin gets version `3.4.2` from `pluginManagement` and archive configuration from `<plugins>`.
+- `Main-Class` allows running the JAR via `java -jar`.
+- `Build-Channel` is a **custom manifest field**, whose value Maven interpolates from property `demo.channel` at build time.
+- Base property `local` applies when neither `dev` nor `prod` is activated.
+- Profiles `dev` and `prod` provide different values for `demo.channel`. **Neither profile is active by default** in the sample POM.
 
-**Lưu ý:** mảnh `${...}` ở trên khi tạo thành Markdown được hiển thị đúng cú pháp Maven như `${demo.channel}` (ký hiệu dollar + ngoặc nhọn). Maven POM phải chứa dấu dollar thực tế. Không viết dấu cách giữa dollar và ngoặc nhọn.
+**Note:** fragments like `${...}` above are shown in Markdown using exact Maven syntax such as `${demo.channel}` (dollar sign + curly braces). The Maven POM must contain the literal dollar sign. Do not put a space between the dollar sign and opening brace.
 
-### 10.2. Java class đọc thông tin đã ghi vào manifest
+### 10.2. Java class reading the entry written into the manifest
 
-Tạo `src/main/java/com/example/App.java`:
+Create `src/main/java/com/example/App.java`:
 
 ~~~java
 package com.example;
@@ -503,13 +503,13 @@ public final class App {
 }
 ~~~
 
-Đây là Java 17 thuần với `java.util.jar.Manifest` thuộc JDK. Khi chạy trong JAR theo lệnh `java -jar` với một JAR chứa manifest, `getResourceAsStream` tìm resource `META-INF/MANIFEST.MF` và đọc trường custom.
+This is pure Java 17 using the JDK's `java.util.jar.Manifest`. When run from the JAR via `java -jar`, `getResourceAsStream` locates `META-INF/MANIFEST.MF` and reads the custom field.
 
-Vì POM ví dụ tạo **một JAR đơn giản duy nhất**, đọc manifest qua classpath trong chương trình này phù hợp. Trong một ứng dụng nhiều JAR/classloader, nhiều `META-INF/MANIFEST.MF` có thể tồn tại, nên ứng dụng production muốn biết metadata của chính artifact thường phải có cách xác định nguồn chính xác hơn. Ví dụ này chỉ nhằm **quan sát kết quả JAR Plugin**.
+Because the sample POM produces **a single simple JAR**, reading the manifest from the classpath in this program is appropriate. In multi-JAR/multi-classloader applications, multiple `META-INF/MANIFEST.MF` files can exist, so production applications wanting their own artifact's metadata generally need a more precise way to locate the source. This example is strictly for **observing JAR Plugin output**.
 
-### 10.3. Xác minh trước khi build với profile dev
+### 10.3. Verifying before building with the `dev` profile
 
-Trong thư mục dự án:
+In the project directory:
 
 ~~~bash
 mvn --version
@@ -518,15 +518,15 @@ mvn -Pdev help:evaluate -Dexpression=demo.channel -q -DforceStdout
 mvn -Pdev help:effective-pom -Doutput=effective-dev.xml
 ~~~
 
-Kết quả cần xác nhận:
+Results to confirm:
 
-- `help:active-profiles` cho thấy profile `dev` active.
-- `help:evaluate` trên POM này dự kiến in giá trị `dev`.
-- `effective-dev.xml` có plugin management và cấu hình JAR Plugin thể hiện `Build-Channel` dùng giá trị dự kiến, tùy cách plugin Help biểu diễn expression đã được nội suy.
+- `help:active-profiles` shows profile `dev` active.
+- `help:evaluate` on this POM is expected to print `dev`.
+- `effective-dev.xml` contains plugin management and JAR Plugin configuration showing `Build-Channel` using the expected value, depending on how Help Plugin formats interpolated expressions.
 
-**Đừng chỉ xem một trong ba bước.** Active profile không chứng minh mọi expression của plugin đã được dùng; expression evaluation không chứng minh plugin đã chạy.
+**Do not look at only one of the three steps.** An active profile does not prove every plugin expression was used; expression evaluation does not prove the plugin ran.
 
-Khi kiểm tra effective POM, tìm:
+When inspecting the effective POM, look for:
 
 ~~~xml
 <artifactId>maven-compiler-plugin</artifactId>
@@ -535,9 +535,9 @@ Khi kiểm tra effective POM, tìm:
 <showWarnings>true</showWarnings>
 ~~~
 
-Các phần tử trên có thể **không liền kề** trong XML: version, configuration của plugin và entries trong `pluginManagement`/`plugins` có thể xuất hiện ở các vị trí khác nhau. Đây là **những dòng cần tìm**, không phải một đoạn XML độc lập để dán vào POM.
+The elements above may **not be adjacent** in the XML: plugin version, plugin configuration, and entries in `pluginManagement`/`plugins` can appear in different sections. These are **lines to look for**, not a standalone XML snippet to paste into a POM.
 
-Với JAR Plugin, tìm các trường:
+For JAR Plugin, look for:
 
 ~~~xml
 <artifactId>maven-jar-plugin</artifactId>
@@ -546,42 +546,42 @@ Với JAR Plugin, tìm các trường:
 <Build-Channel>dev</Build-Channel>
 ~~~
 
-Nếu Help Plugin hiển thị expression chưa được triển khai hoàn toàn trong một vị trí, hãy kiểm tra giá trị thông qua `help:evaluate`, debug context hoặc artifact thực tế thay vì đoán.
+If Help Plugin displays an expression not fully expanded in one place, verify the value via `help:evaluate`, debug context, or the actual artifact rather than guessing.
 
-### 10.4. Build và đối chiếu đầu ra
+### 10.4. Building and comparing output
 
-Sau khi đã xem cấu hình, build:
+After inspecting the configuration, build:
 
 ~~~bash
 mvn -Pdev clean package
 ~~~
 
-Chạy chương trình:
+Run the program:
 
 ~~~bash
 java -jar target/plugin-effective-config-demo-1.0-SNAPSHOT.jar
 ~~~
 
-**Stdout chính xác của ứng dụng:**
+**Exact application stdout:**
 
 ~~~text
 Build channel: dev
 Effective plugin configuration demo
 ~~~
 
-Maven có thể ghi nhiều log `BUILD SUCCESS` trong quá trình build; **hai dòng trên chỉ là stdout của Java**.
+Maven prints `BUILD SUCCESS` and other logs during the build; **the two lines above are solely Java stdout**.
 
-Vì JAR Plugin ghi manifest, bạn có thể dùng công cụ JDK để xác nhận entry `META-INF/MANIFEST.MF` có tồn tại:
+Since JAR Plugin writes the manifest, you can use JDK tools to confirm `META-INF/MANIFEST.MF` exists:
 
 ~~~bash
 jar tf target/plugin-effective-config-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Tìm `META-INF/MANIFEST.MF`. `jar tf` chỉ liệt kê tên entry, **không đọc nội dung**. Chương trình Java ở trên là một cách đọc nội dung cụ thể.
+Find `META-INF/MANIFEST.MF`. `jar tf` only lists entry names, **without reading contents**. The Java program above is one concrete way to read its contents.
 
-### 10.5. Cùng POM, nhưng profile prod
+### 10.5. Same POM, `prod` profile
 
-Kiểm tra trước:
+Verify first:
 
 ~~~bash
 mvn -Pprod help:active-profiles
@@ -589,141 +589,141 @@ mvn -Pprod help:evaluate -Dexpression=demo.channel -q -DforceStdout
 mvn -Pprod help:effective-pom -Doutput=effective-prod.xml
 ~~~
 
-Property dự kiến là `prod`. Tiếp đó:
+The property is expected to be `prod`. Next:
 
 ~~~bash
 mvn -Pprod clean package
 java -jar target/plugin-effective-config-demo-1.0-SNAPSHOT.jar
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Build channel: prod
 Effective plugin configuration demo
 ~~~
 
-**Khác biệt không nằm ở mã Java**: chính cấu hình Maven/JAR Plugin đã tạo manifest khác. Dù tên file JAR vẫn là `plugin-effective-config-demo-1.0-SNAPSHOT.jar`, nội dung có thể khác vì profile đã thay property.
+**The difference is not in Java code**: Maven/JAR Plugin configuration itself produced a different manifest. Even though the JAR filename stays `plugin-effective-config-demo-1.0-SNAPSHOT.jar`, its content differs because the profile changed the property.
 
-Đây là lý do phải ghi nhận **active profiles và configuration** cho build phát hành: nếu CI build bằng `prod` nhưng máy cá nhân kiểm tra effective POM của `dev`, hai bên không phân tích cùng một artifact.
+This is why you must record **active profiles and configuration** for release builds: if CI builds with `prod` while a developer locally inspects the effective POM for `dev`, both sides are not analyzing the same artifact.
 
-### 10.6. Thử user property `-D`
+### 10.6. Trying user property `-D`
 
-Giữ profile `dev` nhưng truyền property trên CLI:
+Keep profile `dev` while passing a property on the CLI:
 
 ~~~bash
 mvn -Pdev -Ddemo.channel=qa help:evaluate -Dexpression=demo.channel -q -DforceStdout
 ~~~
 
-Đối với POM mẫu và cơ chế Maven CLI user properties, giá trị kỳ vọng là `qa`. Để kiểm chứng **cách JAR Plugin thật dùng giá trị này**, chạy:
+With the sample POM and Maven CLI user-property semantics, the expected value is `qa`. To verify **how JAR Plugin actually uses this value**, run:
 
 ~~~bash
 mvn -Pdev -Ddemo.channel=qa clean package
 java -jar target/plugin-effective-config-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 Build channel: qa
 Effective plugin configuration demo
 ~~~
 
-Đây là phép thử trực tiếp cho expression `${demo.channel}` được dùng trong JAR Plugin. Không suy rộng rằng `-Dfoo=bar` luôn override mọi plugin parameter: chỉ những parameter/expressions có liên quan mới bị ảnh hưởng. Với goal khác, phải xem tài liệu descriptor và cấu hình tường minh.
+This is a direct test of the `${demo.channel}` expression used inside JAR Plugin. Do not generalize that `-Dfoo=bar` always overrides every plugin parameter: only parameters/expressions referencing it are affected. For other goals, inspect descriptor docs and explicit configurations.
 
-**Lưu ý bảo mật:** thông tin nhạy cảm không nên được đặt vào manifest. Trong bài chỉ dùng nhãn `dev`, `prod`, `qa`. Đừng biến ví dụ này thành cách nhúng password/token vào JAR.
+**Security note:** sensitive data must never be placed inside manifests. This lesson uses only labels `dev`, `prod`, and `qa`. Do not turn this example into a way to embed passwords/tokens into JARs.
 
-## 11. Đối chiếu config thực thi bằng debug log
+## 11. Cross-Checking Execution Config with Debug Logs
 
-Nếu hiệu quả thực tế khác effective POM, có thể chạy Maven với debug:
+If runtime effects differ from the effective POM, you can run Maven with debug output:
 
 ~~~bash
 mvn -Pdev -X package
 ~~~
 
-Maven có thể in cấu hình của plugin goal trong các dòng debug, gồm các tham số đã được đưa vào Mojo. Một số phiên bản/plugin in các dòng kiểu `(f) release = 17`, `(f) showWarnings = true` hoặc những giá trị cấu hình khác.
+Maven can print plugin goal configurations in debug lines, including parameters passed into the Mojo. Some versions/plugins print lines like `(f) release = 17`, `(f) showWarnings = true`, or other configured values.
 
-**Không bảo đảm mọi plugin/version in tất cả tham số giống nhau.** Đây là công cụ **chẩn đoán**, không phải một chuẩn có cấu trúc ổn định để parse bằng script. Không chỉ dựa vào log để khẳng định một plugin đã tạo đúng artifact nếu có thể kiểm chứng đầu ra trực tiếp.
+**There is no guarantee all plugins/versions print all parameters identically.** This is a **diagnostic tool**, not a stable structured contract to parse in scripts. Do not rely solely on logs to assert a plugin built the right artifact when you can inspect the output directly.
 
-### Log có thể chứa gì nhạy cảm?
+### What sensitive information can logs contain?
 
-Log `-X` có thể chứa:
+`-X` logs can contain:
 
-- Địa chỉ repository nội bộ, proxy, đường dẫn cá nhân.
-- Giá trị Maven user properties.
-- File paths và thông tin môi trường.
-- Cấu hình plugin/khóa truy cập trong trường hợp dự án quản lý secrets không đúng.
+- Internal repository URLs, proxies, personal file paths.
+- Maven user property values.
+- File paths and environment details.
+- Plugin configurations/access keys if a project mismanages secrets.
 
-Vì vậy chỉ chia sẻ đoạn log **đã rà soát và che thông tin nhạy cảm**. Tránh ghi password lên command line `-Dpassword=...` khi có lựa chọn quản lý secret an toàn hơn.
+Therefore, only share log excerpts **after reviewing and redacting sensitive information**. Avoid passing passwords on the command line `-Dpassword=...` when safer secret management options exist.
 
-### Không có `dry-run` thống nhất cho mọi Maven goal
+### There is no universal `dry-run` for every Maven goal
 
-Một số plugin có tham số `dryRun` hoặc goal kiểm tra riêng, nhưng Maven không có quy tắc rằng **mọi `plugin:goal` đều hỗ trợ `-DdryRun=true`**. Lệnh đó có thể bị bỏ qua hoàn toàn nếu plugin không đọc user property `dryRun`.
+Some plugins have a `dryRun` parameter or dedicated check goals, but Maven has no rule that **every `plugin:goal` supports `-DdryRun=true`**. That flag can be silently ignored if the plugin does not read a `dryRun` user property.
 
-Trước một goal có tác động (deploy, release, publish, xóa tài nguyên), hãy:
+Before running a goal with side effects (deploy, release, publish, resource deletion):
 
-1. Kiểm tra cấu hình và scope như hướng dẫn.
-2. Đọc goal descriptor để biết có dry-run/tham số an toàn nào thật sự được hỗ trợ.
-3. Dùng môi trường thử nghiệm và quyền hạn phù hợp.
-4. Tránh thực thi production goal chỉ để “xem config”.
+1. Check configuration and scope as instructed.
+2. Read the goal descriptor to see which dry-run/safe parameters are actually supported.
+3. Use a test environment and appropriate permissions.
+4. Avoid executing production goals just to "preview config."
 
-## 12. Xác minh `help:effective-settings` khi repository/settings có liên quan
+## 12. Verifying `help:effective-settings` When Repositories/Settings Matter
 
-Một plugin có thể cần tải artifact, metadata, credentials hoặc kết nối repository. Một POM hiệu lực đúng vẫn chưa đủ nếu Maven dùng settings khác với dự định.
+A plugin may need to download artifacts, metadata, credentials, or connect to repositories. Having the right effective POM is still insufficient if Maven uses unintended settings.
 
-Lệnh:
+Command:
 
 ~~~bash
 mvn help:effective-settings
 ~~~
 
-giúp kiểm tra cấu hình settings đã kết hợp (global/user settings). Nó khác `help:effective-pom` vì settings phục vụ các cấu hình như:
+helps inspect merged settings (global/user settings). It differs from `help:effective-pom` because settings govern items such as:
 
-- Mirrors/repositories và plugin repositories liên quan.
-- Profiles trong settings và những properties/repositories được profile kích hoạt.
-- Proxy/server IDs theo cấu trúc Maven settings.
+- Mirrors/repositories and relevant plugin repositories.
+- Profiles in settings and properties/repositories activated by those profiles.
+- Proxy/server IDs per Maven settings structure.
 - Local repository path.
 
-**Không chia sẻ nguyên `help:effective-settings`** khi chưa kiểm tra thông tin nhạy cảm. Dù một số công cụ có cơ chế che password, đừng giả định mọi phiên bản/plugin/log đều che toàn bộ bí mật.
+**Do not share raw `help:effective-settings` output** without checking for sensitive data. Even if some tools mask passwords, never assume every version/plugin/log hides all secrets.
 
-Đối với lỗi plugin goal không tải được, `help:effective-pom` có thể không đủ. Cần xem cả **effective settings**, plugin repositories, mirrors và mạng.
+For errors where a plugin goal fails to download, `help:effective-pom` may not be enough. Inspect **effective settings**, plugin repositories, mirrors, and network connectivity too.
 
-## 13. Các thứ tự ưu tiên dễ hiểu sai
+## 13. Commonly Misunderstood Precedence Orders
 
-### 13.1. Không có một bảng “CLI luôn cao nhất” áp dụng mọi tình huống
+### 13.1. There is no "CLI always highest" table applying in all situations
 
-Maven dùng nhiều tầng cấu hình. Cần phân biệt:
+Maven uses multiple configuration layers. Distinguish:
 
-- **Model properties:** biểu thức `${name}` trong POM/plugin configuration có thể tham chiếu project property, user property từ `-D` hoặc các nguồn khác theo context.
-- **Goal user properties:** một Mojo parameter chỉ bị điều khiển trực tiếp qua property nếu plugin/descriptor hỗ trợ nó hoặc cấu hình chứa expression liên quan.
-- **Plugin-level vs execution-level configuration:** execution-specific config có thể bổ sung hoặc thay những giá trị ở cấp plugin.
-- **Parent vs child configuration:** Maven merge XML theo rules của model và cấu hình `combine.*` khi có.
-- **Profile activation:** chỉ các profile active tham gia; các phần tử do profile đóng góp được merge vào model.
+- **Model properties:** `${name}` expressions in POM/plugin configuration can reference project properties, `-D` user properties, or other sources per context.
+- **Goal user properties:** a Mojo parameter is only controlled directly via a property if the plugin/descriptor supports it or configuration contains a matching expression.
+- **Plugin-level vs. execution-level configuration:** execution-specific config can supplement or replace values at plugin level.
+- **Parent vs. child configuration:** Maven merges XML per model rules and `combine.*` attributes when present.
+- **Profile activation:** only active profiles participate; elements contributed by active profiles merge into the model.
 
-Vì vậy “đã thêm `-Drelease=17`” không chứng minh Compiler Plugin nhận 17; property phổ biến là `maven.compiler.release`, và cách nó được dùng phụ thuộc POM/plugin. Một cách khác là tường minh `<release>${maven.compiler.release}</release>` trong plugin configuration như ví dụ.
+Thus, "I passed `-Drelease=17`" does not prove Compiler Plugin received `17`; the common property is `maven.compiler.release`, and how it applies depends on POM/plugin. Another explicit way is `<release>${maven.compiler.release}</release>` in plugin configuration as shown in the example.
 
-### 13.2. Profile chỉ có trong source không có nghĩa đã active
+### 13.2. A profile existing in source does not mean it is active
 
-Hai POM cùng nội dung nhưng invocation khác:
+Two invocations of the exact same POM:
 
 ~~~bash
 mvn help:effective-pom -Doutput=base.xml
 mvn -Pprod help:effective-pom -Doutput=prod.xml
 ~~~
 
-có thể cho model khác nhau. Nếu profile `prod` chưa active trong lệnh thứ nhất, dữ liệu từ nó không được áp dụng. **Luôn dùng cùng `-P`/`-D` với invocation goal bạn định kiểm tra**.
+can produce different models. If profile `prod` was not active in the first command, its contributions are not applied. **Always use the exact same `-P`/`-D` flags as the goal invocation you intend to verify.**
 
-### 13.3. Thay POM sau khi tạo file effective POM
+### 13.3. Editing the POM after generating an effective POM file
 
-`effective-pom.xml` là **snapshot báo cáo tại thời điểm lệnh chạy**, không phải một file theo dõi thay đổi. Nếu bạn đổi parent/profile/CLI mà không chạy lại Help Plugin, báo cáo cũ không còn đại diện cho invocation mới.
+`effective-pom.xml` is a **snapshot report from when the command ran**, not a live-updating file. If you change parent/profile/CLI without re-running Help Plugin, the old report no longer represents the new invocation.
 
-### 13.4. Plugin version không xuất hiện trong POM nguồn
+### 13.4. Plugin version absent from source POM
 
-Một plugin có thể được quản lý ở parent, được bind mặc định bởi packaging hoặc chọn version qua Maven plugin version resolution. Do đó nếu POM hiện tại không ghi `<version>`, đừng kết luận plugin “không có version”. Hãy xem effective POM, log của execution và chốt plugin version cho build quan trọng.
+A plugin version can be managed in a parent, bound by packaging defaults, or resolved by Maven plugin version resolution. Therefore, if the current POM omits `<version>`, do not conclude the plugin "has no version." Check the effective POM and execution logs, and pin plugin versions for critical builds.
 
-## 14. Trường hợp Maven đa module
+## 14. Multi-Module Maven Case
 
-Ví dụ reactor:
+Example reactor:
 
 ~~~text
 parent/
@@ -732,82 +732,82 @@ parent/
 └── service/pom.xml
 ~~~
 
-Parent quản lý Compiler Plugin Java 17; module `service` override một phần config. Để kiểm tra module `service`, đừng chỉ chạy `help:effective-pom` ở root rồi kết luận.
+The parent manages Compiler Plugin Java 17; module `service` overrides part of the config. To inspect module `service`, do not just run `help:effective-pom` at the root and stop there.
 
-Có thể dùng:
+You can use:
 
 ~~~bash
 mvn -f service/pom.xml help:effective-pom -Doutput=service-effective.xml
 ~~~
 
-Hoặc khi cần chạy trong reactor theo module, dùng tùy chọn `-pl` phù hợp, nhưng lưu ý Help Plugin goal có thể là aggregator và file output có thể khác theo cách invocation/selector. Khi nghi ngờ, chỉ định đúng `-f` và quan sát project được báo cáo trong XML.
+Or when running inside a reactor by module, use an appropriate `-pl` option, noting that Help Plugin goals can act as aggregators and output file placement can differ by invocation/selector. When in doubt, specify `-f` explicitly and verify the project reported inside the XML.
 
-### Những dấu hiệu đáng kiểm tra
+### Signs worth checking
 
-- Parent dùng `pluginManagement`, module dùng `plugins`.
-- Cùng plugin nhưng config khác nhau giữa modules.
-- Một execution ID trùng giữa parent/child.
-- `<inherited>false</inherited>` hoặc plugin configuration XML có `combine.self` / `combine.children`.
-- Profiles khác nhau ở parent, module hoặc settings.
-- Mỗi module có packaging riêng (JAR, WAR, POM), nên lifecycle bindings khác nhau.
+- Parent uses `pluginManagement`, module uses `plugins`.
+- Same plugin with different configs across modules.
+- Matching execution ID between parent/child.
+- `<inherited>false</inherited>` or plugin configuration XML with `combine.self` / `combine.children`.
+- Different profiles across parent, module, or settings.
+- Each module having its own packaging (JAR, WAR, POM), hence different lifecycle bindings.
 
-**Một file effective POM cho một module không phải bản tổng hợp mọi module.** Trong CI, lưu báo cáo hoặc validation của đúng module tạo artifact.
+**An effective POM for one module is not a summary of all modules.** In CI, archive reports or validation for the exact module producing each artifact.
 
-## 15. Một số lỗi và cách xử lý
+## 15. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Compiler dùng Java release khác kỳ vọng. | Parent/profile/plugin config hoặc property khác. | `help:evaluate`, `effective-pom`, `help:describe`, `-X` và bytecode version. |
-| Chạy `-Pprod` nhưng JAR có Build-Channel=local. | Sai profile, gọi nhầm POM, property/entry bị override, dùng JAR cũ. | `help:active-profiles`, `help:evaluate`, effective POM, build sạch, đọc manifest. |
-| Version plugin khác máy CI. | Parent hoặc plugin version chưa chốt. | `mvn --version`, effective POM, pin plugin version. |
-| `<pluginManagement>` có config nhưng goal không chạy. | Management không tự bind/tạo execution. | Xem `<plugins>`, executions và lifecycle bindings. |
-| `mvn compiler:compile` khác `mvn compile`. | Direct goal vs lifecycle phase. | Kiểm tra các phase/goals trước và execution ID. |
-| Goal bị áp config không như POM. | Execution-level config hoặc descriptor default/CLI property. | So plugin-level/execution-level config, `help:describe`, `-X`. |
-| `-Dfoo=bar` không đổi output. | Plugin không đọc property hoặc XML đã chọn giá trị khác. | Xem user property/parameter của goal, dùng test đầu ra. |
-| `help:evaluate` in giá trị đúng nhưng artifact khác. | Giá trị chỉ có ở project model, goal không dùng nó, hoặc artifact cũ. | Kiểm tra plugin config, clean build, manifest/class. |
-| Xem effective POM sai module. | Terminal đang ở aggregator hoặc dùng `-f` sai. | Chỉ định đúng POM của module cần điều tra. |
-| Plugin tải thất bại dù POM config đúng. | Plugin repository, mirror, proxy, credential hoặc offline mode. | `help:effective-settings`, plugin repositories, Maven log. |
-| XML từ `help:effective-pom` không chứa mọi default. | Default có trong plugin descriptor, không phải POM model. | `help:describe` và kiểm tra goal thực thi. |
-| `-X` không cho thấy tham số mong muốn. | Plugin/Maven version log khác nhau hoặc tham số không được báo. | Kiểm chứng artifact và tài liệu plugin, không parse log cứng. |
-| `mvn package` tạo JAR không chạy bằng `java -jar`. | Manifest thiếu Main-Class hoặc JAR/manifest đang dùng sai. | Kiểm tra JAR Plugin config và `META-INF/MANIFEST.MF`. |
-| Build success nhưng cấu hình chưa đúng. | Goal có thể thành công với default khác dự kiến. | Viết kiểm chứng đầu ra trước khi promote/deploy. |
+| Compiler uses unexpected Java release. | Different parent/profile/plugin config or property. | `help:evaluate`, `effective-pom`, `help:describe`, `-X`, and bytecode version. |
+| Ran `-Pprod` yet JAR has `Build-Channel=local`. | Wrong profile, wrong POM, overridden property/entry, or stale JAR. | `help:active-profiles`, `help:evaluate`, effective POM, clean build, inspect manifest. |
+| Plugin version differs on CI machine. | Unpinned parent or plugin version. | `mvn --version`, effective POM, pin plugin version. |
+| `<pluginManagement>` has config yet goal does not run. | Management does not bind/create executions by itself. | Check `<plugins>`, executions, and lifecycle bindings. |
+| `mvn compiler:compile` differs from `mvn compile`. | Direct goal vs. lifecycle phase. | Check earlier phases/goals and execution ID. |
+| Goal receives config differing from POM. | Execution-level config or descriptor default/CLI property. | Compare plugin-level/execution-level config, `help:describe`, `-X`. |
+| `-Dfoo=bar` does not change output. | Plugin does not read property or XML picks another value. | Check goal user property/parameter, test actual output. |
+| `help:evaluate` prints expected value yet artifact differs. | Value exists only in project model, goal ignores it, or stale artifact. | Check plugin config, clean build, manifest/classes. |
+| Checked effective POM of wrong module. | Terminal is in aggregator or `-f` points to wrong POM. | Specify the exact POM of the module under investigation. |
+| Plugin download fails despite valid POM config. | Plugin repository, mirror, proxy, credentials, or offline mode. | `help:effective-settings`, plugin repositories, Maven log. |
+| XML from `help:effective-pom` lacks all defaults. | Defaults live in the plugin descriptor, not the POM model. | `help:describe` and verify goal execution. |
+| `-X` does not show expected parameter. | Different plugin/Maven version logging or parameter not logged. | Verify artifact and plugin docs; do not brittle-parse logs. |
+| `mvn package` produces JAR that fails `java -jar`. | Manifest lacks `Main-Class` or wrong JAR/manifest used. | Check JAR Plugin config and `META-INF/MANIFEST.MF`. |
+| Build succeeds yet configuration is wrong. | Goal can succeed with a different default than expected. | Write output verification before promoting/deploying. |
 
-## 16. Checklist kiểm chứng trước goal có tác động
+## 16. Verification Checklist Before Goals with Impact
 
-Trước một goal quan trọng, xác nhận:
+Before an important goal, verify:
 
-- [ ] Đang ở đúng project/module/POM và đúng Maven/JDK/toolchain.
-- [ ] Lệnh là lifecycle phase hay plugin goal, với đúng prefix/coordinates và version.
-- [ ] `-P`, `-D`, settings, environment của lần kiểm tra trùng invocation thực tế.
-- [ ] Active profiles đã được kiểm tra, không chỉ có trong POM nguồn.
-- [ ] Effective POM chỉ ra đúng plugin GA/version/configuration và các executions liên quan.
-- [ ] `help:describe` xác nhận parameter thật sự tồn tại, user property và default.
-- [ ] Plugin-level và execution-level config đã được phân biệt.
-- [ ] Nếu output phụ thuộc một property, `help:evaluate` hoặc test phù hợp xác nhận expression.
-- [ ] Tham số nhạy cảm không bị in vào log, POM, manifest hoặc artifact.
-- [ ] Nếu cần, `-X` được đọc với kiểm soát dữ liệu nhạy cảm.
-- [ ] Tác động của goal đã được hiểu; không giả định tất cả goals có dry-run.
-- [ ] Có kiểm chứng output/test cho hành vi quan trọng, không chỉ tin `BUILD SUCCESS`.
+- [ ] On the exact project/module/POM and exact Maven/JDK/toolchain.
+- [ ] Whether the command is a lifecycle phase or plugin goal, with exact prefix/coordinates and version.
+- [ ] `-P`, `-D`, settings, and environment of the check match the real invocation.
+- [ ] Active profiles have been verified, not merely seen in the source POM.
+- [ ] Effective POM shows exact plugin GA/version/configuration and relevant executions.
+- [ ] `help:describe` confirms the parameter actually exists, along with user property and default.
+- [ ] Plugin-level and execution-level configs are clearly distinguished.
+- [ ] If output depends on a property, `help:evaluate` or an appropriate test confirms the expression.
+- [ ] Sensitive parameters are not printed into logs, POMs, manifests, or artifacts.
+- [ ] If needed, `-X` is inspected with sensitive-data controls.
+- [ ] Goal impact is understood; never assume all goals have a dry-run mode.
+- [ ] Output/test verification exists for critical behavior, not relying solely on `BUILD SUCCESS`.
 
-**Chìa khóa:** trước khi chạy một goal có khả năng phát hành/triển khai, hãy kiểm chứng các giá trị dự định bằng những goal đọc/chẩn đoán **không tạo side effects sản xuất**, rồi mới thực hiện theo quy trình của nhóm.
+**Key takeaway:** before running a goal capable of releasing/deploying, verify intended values using read-only/diagnostic goals **that produce no production side effects**, then execute according to team workflow.
 
-## 17. Bài tập và đáp án tự kiểm tra
+## 17. Exercises and Self-Check Answers
 
-### Bài A — Xác minh project mẫu
+### Exercise A — Verify the sample project
 
-1. Tạo đúng POM và `App.java` ở mục 10.
-2. Chạy `mvn -Pdev help:active-profiles`; giải thích vì sao profile này được dùng.
-3. Chạy `mvn -Pdev help:evaluate -Dexpression=demo.channel -q -DforceStdout`; ghi giá trị.
-4. Tạo `effective-dev.xml` và tìm Compiler Plugin, JAR Plugin, versions và `Build-Channel`.
-5. Build bằng `mvn -Pdev clean package` rồi chạy `java -jar ...`; so stdout với dự đoán.
-6. Lặp lại với profile `prod`, đối chiếu manifest/ stdout.
-7. Thử `-Ddemo.channel=qa` để thấy Maven user property ảnh hưởng expression trong JAR Plugin.
-8. Dùng `help:describe` mô tả JAR Plugin goal `jar` và so với `-X` trong môi trường thực hành.
-9. Giải thích vì sao `help:effective-pom` không đủ để chứng minh mọi default của goal.
+1. Create the exact POM and `App.java` from Section 10.
+2. Run `mvn -Pdev help:active-profiles`; explain why this profile is used.
+3. Run `mvn -Pdev help:evaluate -Dexpression=demo.channel -q -DforceStdout`; record the value.
+4. Generate `effective-dev.xml` and locate Compiler Plugin, JAR Plugin, versions, and `Build-Channel`.
+5. Build with `mvn -Pdev clean package` then run `java -jar ...`; compare stdout with prediction.
+6. Repeat with profile `prod`, comparing manifest/stdout.
+7. Try `-Ddemo.channel=qa` to observe a Maven user property affecting the expression in JAR Plugin.
+8. Use `help:describe` to describe JAR Plugin goal `jar` and compare with `-X` in the practice environment.
+9. Explain why `help:effective-pom` is insufficient to prove all goal defaults.
 
-### Bài B — Phân tích không cần chạy build
+### Exercise B — Analysis without running a build
 
-Cho POM mô tả:
+Given the POM excerpt:
 
 ~~~xml
 <pluginManagement>
@@ -824,50 +824,50 @@ Cho POM mô tả:
 </pluginManagement>
 ~~~
 
-Hãy trả lời:
+Answer:
 
-- Chỉ có `pluginManagement` đã đủ chắc chắn goal `compile` sẽ chạy trong mọi project chưa?
-- Nếu project là `packaging=pom` và không có source Java thì có giống JAR packaging không?
-- Nếu child thêm `<showWarnings>true</showWarnings>` ở `<plugins>`, bạn kiểm tra cấu hình merged bằng gì?
-- Nếu goal compile được gọi trực tiếp thay vì phase compile, có chắc các phase trước đã chạy không?
-- Nếu một profile khác override `release`, cần chứng cứ gì trước khi build?
+- Is `pluginManagement` alone enough to guarantee the `compile` goal will run in every project?
+- If the project has `packaging=pom` and no Java sources, is it identical to `jar` packaging?
+- If a child adds `<showWarnings>true</showWarnings>` under `<plugins>`, what tool checks the merged configuration?
+- If the `compile` goal is invoked directly instead of the `compile` phase, is it guaranteed earlier phases ran?
+- If another profile overrides `release`, what evidence is needed before building?
 
-### Bài C — Chẩn đoán bối cảnh CI
+### Exercise C — Diagnosing a CI context
 
-CI chạy `mvn -Pprod -Ddemo.channel=release clean package`, trong khi máy dev dùng `mvn -Pdev clean package`. Hãy nêu:
+CI runs `mvn -Pprod -Ddemo.channel=release clean package`, while dev machines run `mvn -Pdev clean package`. State:
 
-1. Những nguồn configuration khác nhau.
-2. Hai lệnh Help Plugin nào cần chạy để so active profile và expression hiệu lực.
-3. Cách xem JAR Plugin configuration theo từng invocation.
-4. Cách kiểm chứng manifest của artifact thật.
-5. Vì sao không nên dùng cùng một artifact release version nhưng nội dung khác nhau mà không ghi provenance.
+1. Which configuration sources differ.
+2. Which two Help Plugin commands should run to compare active profiles and effective expressions.
+3. How to inspect JAR Plugin configuration for each invocation.
+4. How to verify the manifest of the actual artifact.
+5. Why you should not reuse the same release artifact version with differing content without recording provenance.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-- Effective POM có bao gồm plugin descriptor defaults sau khi Mojo được inject chưa?
-- `help:describe` thực thi Compiler Plugin goal compile hay chỉ mô tả nó?
-- Vì sao `pluginManagement` không đồng nghĩa với `<plugins>`?
-- User property `-Dfoo=bar` có chắc làm thay mọi tham số tên foo không?
-- `-Pprod` trong POM mẫu có tự nhúng password hay URL production không?
-- `mvn jar:jar` có tương đương `mvn package` không?
-- Trong multi-module reactor, nên lấy effective POM của module nào?
-- Khi nào cần đọc `help:effective-settings` thay vì chỉ `help:effective-pom`?
-- Nếu kết quả artifact khác kỳ vọng dù `BUILD SUCCESS`, nguồn nào cần kiểm tra thêm?
+- Does the effective POM already include plugin descriptor defaults after Mojo injection?
+- Does `help:describe` execute Compiler Plugin's `compile` goal or only describe it?
+- Why is `pluginManagement` not equivalent to `<plugins>`?
+- Does user property `-Dfoo=bar` guarantee altering every parameter named `foo`?
+- Does `-Pprod` in the sample POM automatically embed production passwords or URLs?
+- Is `mvn jar:jar` equivalent to `mvn package`?
+- In a multi-module reactor, which module's effective POM should you inspect?
+- When should you read `help:effective-settings` instead of only `help:effective-pom`?
+- If the artifact differs from expectations despite `BUILD SUCCESS`, which other sources need inspection?
 
-## 18. Tổng kết
+## 18. Summary
 
-**Cấu hình hiệu lực trước khi chạy Maven goal không thể được xác minh chỉ bằng việc nhìn một đoạn `pom.xml`.** Cần kết hợp:
+**Effective configuration before running a Maven goal cannot be verified merely by glancing at a snippet of `pom.xml`.** You must combine:
 
-1. **Đúng invocation/context**: Maven/JDK, POM/module, `-P`, `-D`, settings.
-2. **Effective POM**: các khai báo đã merge từ parent, profiles, `pluginManagement`, `plugins` và `executions`.
-3. **Goal descriptor**: tham số hợp lệ, user property, default và yêu cầu của Mojo.
-4. **Execution validation**: debug có kiểm soát và đầu ra thật như JAR, class files, report.
+1. **Right invocation/context**: Maven/JDK, POM/module, `-P`, `-D`, settings.
+2. **Effective POM**: merged declarations from parent, profiles, `pluginManagement`, `plugins`, and `executions`.
+3. **Goal descriptor**: valid parameters, user properties, defaults, and Mojo requirements.
+4. **Execution validation**: controlled debugging and real outputs such as JARs, class files, and reports.
 
-Ví dụ Java 17 cho thấy cùng một cấu hình JAR Plugin có thể ghi `Build-Channel=dev`, `prod` hoặc `qa` tùy context Maven. Nhưng **nhìn thấy một Maven property không chứng minh plugin đã dùng nó**; chỉ kết quả build/kiểm tra goal mới xác nhận hành vi.
+The Java 17 example shows how the exact same JAR Plugin configuration can write `Build-Channel=dev`, `prod`, or `qa` depending on Maven context. However, **seeing a Maven property does not prove a plugin used it**; only build outputs and goal checks confirm behavior.
 
-Khi cần build ổn định, chốt plugin version, thống nhất profiles/settings trong CI, dùng các goal Help Plugin trước thao tác có tác động và **không coi `help:effective-pom` là bản dump đầy đủ mọi tham số thực thi**.
+When stable builds matter, pin plugin versions, align CI profiles/settings, run Help Plugin goals before impactful operations, and **do not treat `help:effective-pom` as a complete dump of all runtime execution parameters**.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - Apache Maven Help Plugin — effective-pom: https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html
 - Apache Maven Help Plugin — describe: https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html

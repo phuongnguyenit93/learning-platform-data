@@ -1,77 +1,77 @@
-# Dựng cây ảo từ một tập đỉnh cần xử lý
+# Building a Virtual Tree from a Subset of Vertices
 
-**Cây ảo** (*virtual tree*, đôi khi gọi *auxiliary tree* hoặc *compressed tree of marked vertices*) là một cấu trúc nhỏ được dựng từ một **tập đỉnh được đánh dấu** trên một **cây gốc tĩnh** đã tiền xử lý. Thay vì chạy thuật toán trên toàn bộ N đỉnh của cây cho **mỗi truy vấn**, ta chỉ giữ các đỉnh quan trọng và **những LCA cần thiết để nối chúng**. Các đường dài giữa hai đỉnh được giữ lại được **nén thành một cạnh ảo**, kèm độ dài (hoặc tổng trọng số) của đoạn đường gốc.
+A **virtual tree** (*auxiliary tree* or *compressed tree of marked vertices*) is a compact tree built from a **subset of marked vertices** on a preprocessed **static rooted tree**. Instead of running an algorithm over all N vertices of the full tree for **every query**, we retain only the important vertices and the **LCAs needed to connect them**. Long paths between consecutive retained vertices are **compressed into single virtual edges**, labeled with the length (or weight sum) of the original path segment.
 
-Nếu mỗi truy vấn chỉ chứa K đỉnh cần xử lý, cây ảo thường có **không quá 2K−1 đỉnh** (với K là số đỉnh đánh dấu **phân biệt** và K≥1), bất kể N lớn đến đâu. Điều này mở ra cách giải hiệu quả cho nhiều truy vấn mà chỉ một lượng nhỏ đỉnh trong mỗi truy vấn thật sự liên quan.
+If a query contains only K marked vertices, the virtual tree has **at most 2K−1 vertices** (where K is the number of **distinct** marked vertices and `K≥1`), regardless of how large N is. This enables efficient solutions for queries where only a small subset of vertices matters per query.
 
-Ý tưởng trung tâm:
+Core idea:
 
-1. Tiền xử lý cây gốc bằng DFS để có **thứ tự vào `tin`**, **thời điểm ra `tout`**, **độ sâu `depth`** và cấu trúc trả lời **LCA**.
-2. Với một truy vấn, **loại đỉnh trùng**, sắp các đỉnh đánh dấu theo **`tin` tăng dần**.
-3. Thêm **LCA của từng cặp đỉnh đánh dấu liên tiếp** trong thứ tự đó. Đây là cách lấy đủ đỉnh phân nhánh cần thiết mà không phải tính LCA của mọi cặp.
-4. Sắp và loại trùng lần nữa, rồi dùng **stack tổ tiên** để nối mỗi đỉnh vào **tổ tiên gần nhất cũng có mặt trong tập giữ lại**.
-5. Trọng số/độ dài của cạnh ảo từ tổ tiên p xuống v là **`depth[v] - depth[p]`** khi mỗi cạnh gốc có độ dài 1; nếu cây có trọng số, dùng hiệu **tổng trọng số từ gốc**.
+1. Preprocess the rooted tree with DFS to obtain **entry times `tin`**, **exit times `tout`**, **depths `depth`**, and an **LCA** structure.
+2. For a query, **deduplicate** and sort the marked vertices by **increasing `tin`**.
+3. Add the **LCA of every consecutive pair** of marked vertices in that order. This captures all required branching points without computing LCAs of all pairs.
+4. Sort and deduplicate again, then use an **ancestor stack** to connect each vertex to its **nearest ancestor also present in the retained set**.
+5. The weight/length of a virtual edge from ancestor p to v is **`depth[v] - depth[p]`** when each original edge has length 1; for weighted trees, use the difference of **root weight sums**.
 
-Bài học giải thích khi nào nên dùng cây ảo, hai bất biến quan trọng nhất, vì sao số đỉnh chỉ O(K), chứng minh thuật toán thêm LCA liên tiếp, xây stack, tính toán trên cây ảo, độ phức tạp và một chương trình **Java 17+ chạy độc lập**. Ví dụ bao gồm truy vấn có đỉnh trùng, truy vấn một đỉnh, tập rỗng và rễ cây ảo khác rễ cây gốc.
+This lesson explains when to use a virtual tree, the two central invariants, why the vertex count is O(K), proofs for consecutive-LCA closure and stack construction, computations on virtual trees, complexity, and a **standalone Java 17+ program**. Examples cover duplicate query vertices, single-vertex queries, empty sets, and virtual roots differing from the original root.
 
-## 1. Bài toán gốc và động cơ nén cây
+## 1. Original Problem and Motivation for Tree Compression
 
-Cho cây vô hướng liên thông gồm N đỉnh, chọn một gốc cố định r. Cây có đúng N−1 cạnh, không chu trình và giữa hai đỉnh bất kỳ tồn tại **đúng một đường đơn**.
+Given a connected undirected tree with N vertices, fix a root r. The tree has `N−1` edges, no cycles, and **exactly one simple path** between any two vertices.
 
-Mỗi truy vấn cung cấp một tập đỉnh quan trọng:
+Each query supplies a subset of important vertices:
 
 \[
 S=\{v_1,v_2,\dots,v_K\}.
 \]
 
-Ta có thể cần:
+We may need:
 
-- Độ dài **cây con nhỏ nhất theo bao hàm cạnh** nối tất cả đỉnh trong S.
-- Tổng khoảng cách giữa **mọi cặp đỉnh** thuộc S.
-- Một bài **DP trên cây** mà chỉ những đỉnh S tạo sự kiện/giá trị đầu vào.
-- Truy vấn các nút đánh dấu/nguồn đặc biệt mà phần lớn cây gốc không liên quan tới câu trả lời.
-- Một cấu trúc chỉ gồm các điểm gặp nhau của những đường đi giữa đỉnh đánh dấu.
+- The length of the **inclusion-minimal subtree** connecting all vertices in S.
+- The sum of distances between **all pairs of vertices** in S.
+- A **tree DP** in which only vertices in S supply events or input values.
+- Queries on special marked nodes/sources where most of the original tree is irrelevant to the answer.
+- A compact structure consisting solely of meeting points of paths among marked vertices.
 
-Nếu mỗi truy vấn DFS toàn cây O(N), Q truy vấn có thể cần O(QN), dù K nhỏ. Ví dụ N=200.000, có hàng chục nghìn truy vấn mỗi truy vấn chỉ chứa 5–20 đỉnh, quét N ở mỗi truy vấn là không hợp lý.
+If each query runs DFS over the entire tree in O(N), Q queries cost O(QN) even when K is small. For `N=200,000` with tens of thousands of queries each containing 5–20 vertices, scanning N per query is impractical.
 
-**Cây ảo** tập trung vào đúng các đỉnh S và các **điểm hợp lưu** cần thiết. Các đỉnh có bậc 2 nằm trên những đoạn đường không chứa đỉnh quan trọng được loại khỏi biểu diễn và thay bằng một cạnh có độ dài đúng với đường đã nén.
+A **virtual tree** focuses strictly on S and the essential **branching junctions**. Degree-2 intermediate vertices along segments containing no important vertices are omitted and replaced by a compressed edge carrying the exact path length.
 
-Cây ảo không thay đổi cây gốc. Nó là **một cây truy vấn tạm thời**, được dựng lại theo tập S của từng truy vấn.
+A virtual tree never modifies the original tree. It is a **temporary per-query tree**, rebuilt for each query's set S.
 
-### Phân biệt với các khái niệm dễ nhầm
+### Distinguishing from Easily Confused Concepts
 
-- **Cây ảo:** cây nén giữ các đỉnh đánh dấu và LCA cần thiết, duy trì đường tổ tiên và khoảng cách giữa các đỉnh giữ lại.
-- **Cây bao trùm nhỏ nhất (MST):** chọn cạnh để nối mọi đỉnh và giảm tổng trọng số trên **đồ thị có thể có chu trình**. Cây ảo không chạy Kruskal/Prim để chọn cạnh MST.
-- **Cây đường đi ngắn nhất:** cây cha theo các đường ngắn nhất từ nguồn trên graph tổng quát. Cây ảo bắt đầu từ **một cây đã có**; đường giữa hai đỉnh trong cây gốc đã là duy nhất.
-- **Thu gọn cây tùy tiện:** nén cạnh sai có thể làm mất độ dài đường đi hoặc mất thông tin về đỉnh đánh dấu bên trong một đoạn.
-- **Cây con cảm sinh bởi S:** chỉ lấy các cạnh gốc có cả hai đầu trong S thường tạo graph rời rạc. Cây ảo **có thể thêm LCA không thuộc S** và biểu diễn cả đường dài bằng cạnh nén.
+- **Virtual tree:** compressed tree preserving marked vertices and required LCAs, maintaining ancestry and pairwise distances among retained vertices.
+- **Minimum Spanning Tree (MST):** selects edges to connect all vertices with minimum total weight in a **possibly cyclic graph**. Virtual trees do not run Kruskal or Prim.
+- **Shortest-path tree:** parent tree of shortest paths from a source in a general graph. A virtual tree starts from **an existing tree** where paths are already unique.
+- **Arbitrary tree contraction:** careless edge compression can lose path lengths or discard marked vertices inside a segment.
+- **Induced subgraph on S:** keeping only original edges with both endpoints in S generally yields a disconnected graph. A virtual tree **adds LCAs outside S** and represents long paths with compressed edges.
 
-## 2. Mục tiêu chính xác: giữ gì và bỏ gì?
+## 2. Exact Goal: What to Keep and What to Drop?
 
-Với một tập S không rỗng, xét **hợp của các đường đi duy nhất** giữa những cặp đỉnh trong S. Hợp này là một cây con nhỏ nhất theo quan hệ **bao hàm cạnh** chứa mọi đỉnh S. Có thể gọi đó là *minimal connecting subtree* hoặc *Steiner subtree trên một cây*.
+For a non-empty set S, consider the **union of the unique paths** between all pairs in S. This union is the unique **inclusion-minimal subtree** containing all vertices of S—often called the *minimal connecting subtree* or *Steiner subtree on a tree*.
 
-Trong cây gốc, các đỉnh quan trọng thuộc hai kiểu:
+In the rooted tree, important vertices fall into two categories:
 
-1. **Terminal / marked vertex**: đỉnh xuất hiện trong truy vấn S.
-2. **Branching vertex**: một **LCA** nằm trên các đường nối các terminal, cần được giữ để biểu diễn chỗ nhiều nhánh gặp nhau.
+1. **Terminal / marked vertex**: a vertex appearing in query S.
+2. **Branching vertex**: an **LCA** on paths connecting terminals, kept to represent where multiple branches meet.
 
-Các đỉnh còn lại chỉ là điểm trung gian trên một đường đơn, không cần xuất thành từng cạnh nếu mục đích của bài chỉ phụ thuộc **độ dài**, **tổng trọng số**, hoặc các phép tổng hợp có thể đưa lên cạnh nén.
+Remaining vertices are merely degree-2 intermediates along simple paths and do not need individual edges when the task depends only on **lengths**, **weight sums**, or aggregates composable along compressed edges.
 
-Cây ảo được gốc hóa theo **LCA của tất cả các terminal** (theo gốc r của cây gốc). Rễ cây ảo **không nhất thiết là r** và cũng **không nhất thiết là một terminal**.
+The virtual tree is rooted at the **LCA of all terminals** (under the original tree's root r). The virtual root **need not be r** and **need not be a terminal**.
 
-### Những thông tin bắt buộc được bảo toàn
+### Information That Must Be Preserved
 
-- Mọi đỉnh được đánh dấu **đều tồn tại** trong cây ảo.
-- Mỗi cạnh ảo `p→v` biểu thị **đường duy nhất đi xuống** từ tổ tiên p đến hậu duệ v trong cây gốc.
-- Tổng độ dài các cạnh ảo trên đường giữa hai terminal bằng **khoảng cách của hai terminal trong cây gốc**.
-- Quan hệ tổ tiên của các đỉnh được giữ lại không bị thay đổi.
-- Những điểm phân nhánh cần cho đường nối các terminal được giữ lại bằng LCA.
+- Every marked vertex **exists** in the virtual tree.
+- Each virtual edge `p→v` represents the **unique downward path** from ancestor p to descendant v in the original tree.
+- The sum of virtual edge lengths along the path between two terminals equals **their distance in the original tree**.
+- Ancestor relationships among retained vertices remain unchanged.
+- All branching junctions needed to connect terminals are preserved via LCAs.
 
-**Không được coi cạnh ảo là một cạnh thật có trong input.** Ví dụ cạnh ảo `1→10(2)` có thể biểu diễn hai cạnh gốc `1–5` và `5–10`. Nếu bài yêu cầu truy cập từng cạnh gốc hoặc tìm một đỉnh trung gian cụ thể, cần sử dụng thêm dữ liệu của cây gốc chứ không chỉ danh sách cạnh nén.
+**Never treat a virtual edge as a single real edge from the input.** For example, virtual edge `1→10(2)` may represent two original edges `1–5` and `5–10`. If a problem needs individual original edges or specific intermediate vertices, consult the original tree data rather than only the compressed edge list.
 
-## 3. Ví dụ cây gốc 16 đỉnh
+## 3. 16-Vertex Rooted Tree Example
 
-Xét cây có gốc **0**, đỉnh `0..15`:
+Consider a tree rooted at **0**, vertices `0..15`:
 
 ~~~text
 0
@@ -92,7 +92,7 @@ Xét cây có gốc **0**, đỉnh `0..15`:
         └── 15
 ~~~
 
-Các cạnh vô hướng:
+Undirected edges:
 
 ~~~text
 0-1, 0-2, 0-3,
@@ -105,29 +105,29 @@ Các cạnh vô hướng:
 3-14, 14-15
 ~~~
 
-Ta xét một truy vấn đánh dấu:
+Consider a marked query set:
 
 \[
 S=\{8,9,10,11,13,15\},\qquad K=6.
 \]
 
-Đây là sáu lá rải trên các nhánh khác nhau. Nếu chỉ giữ chúng và nối trực tiếp theo ID, ta không thể biết hai nhánh 8/9 gặp nhau ở đâu hoặc vì sao khoảng cách 8→15 bằng 6.
+These are six leaves scattered across different branches. Keeping only them and connecting by ID would lose where branches 8/9 meet or why the distance from 8 to 15 is 6.
 
-### Cây con nối S trước khi nén
+### Connecting Subtree of S Before Compression
 
-Hợp tất cả các đường giữa terminal phải giữ:
+The union of all paths between terminals must include:
 
 ~~~text
 0,1,2,3,4,5,6,7,8,9,10,11,13,14,15
 ~~~
 
-Đỉnh 12 không nằm trên đường giữa bất cứ hai terminal nào nên được bỏ. Các đỉnh 3,5,6,7,14 là những điểm trung gian có thể nén trên từng đoạn, vì không phải terminal hoặc điểm phân nhánh của cây tối tiểu trong truy vấn này.
+Vertex 12 does not lie on any path between terminals and is dropped. Vertices `3,5,6,7,14` are intermediate nodes that can be compressed along their segments because they are neither terminals nor branching junctions for this query.
 
-### Cây ảo sau khi nén
+### Virtual Tree After Compression
 
 ~~~text
 0
-├── 1 (1 cạnh)
+├── 1 (1 edge)
 │   ├── 4 (1)
 │   │   ├── 8 (1)
 │   │   └── 9 (1)
@@ -138,143 +138,143 @@ Hợp tất cả các đường giữa terminal phải giữ:
 └── 15 (3: 0-3-14-15)
 ~~~
 
-Cây ảo có **10 đỉnh**:
+The virtual tree has **10 vertices**:
 
 ~~~text
 [0,1,4,8,9,10,2,11,13,15]
 ~~~
 
-Trong đó **6 terminal** là 8,9,10,11,13,15; **4 đỉnh LCA thêm vào** là 0,1,2,4. Cây ảo có 9 cạnh nén, nhưng tổng độ dài của các cạnh nén là:
+Of these, **6 are terminals** (`8,9,10,11,13,15`) and **4 are added LCAs** (`0,1,2,4`). The virtual tree has 9 compressed edges, while the sum of compressed edge lengths is:
 
 \[
 1+1+1+1+2+1+2+2+3=\boxed{14}.
 \]
 
-Cây con thật nối tất cả terminal trong cây gốc có **14 cạnh**. Tất cả các đường đi giữa terminal vẫn có đúng độ dài ban đầu.
+The actual minimal connecting subtree in the original tree has **14 edges**. Every pairwise path between terminals retains its exact original length.
 
-### Đừng nhầm hai con số 9 và 14
+### Do Not Confuse 9 and 14
 
-- **9** là số cạnh của **cây ảo 10 đỉnh**: \(10-1=9\).
-- **14** là tổng **độ dài các cạnh ảo**, cũng là số cạnh gốc thuộc cây con tối tiểu nối S.
+- **9** is the number of edges in the **10-vertex virtual tree**: \(10-1=9\).
+- **14** is the total **length of the virtual edges**, equal to the number of original edges in the minimal Steiner subtree connecting S.
 
-Nếu yêu cầu đếm số cạnh gốc phải giữ để nối S, câu trả lời là **14**, không phải 9.
+If asked how many original edges must be kept to connect S, the answer is **14**, not 9.
 
-## 4. Tiền xử lý cây gốc: root, depth, tin/tout, LCA
+## 4. Original Tree Preprocessing: Root, Depth, `tin/tout`, LCA
 
-Ta phải chọn một **gốc cố định r** cho cây gốc. Với ví dụ chọn r=0.
+Choose a **fixed root r** for the original tree. In the example, `r=0`.
 
-Trước khi trả lời bất kỳ truy vấn tập S nào, chạy DFS để tính:
+Before answering any query S, run DFS to compute:
 
-| Dữ liệu | Ý nghĩa |
+| Data | Meaning |
 |---|---|
-| `depth[u]` | Số cạnh từ r tới u |
-| `tin[u]` | Thời điểm DFS lần đầu vào u |
-| `tout[u]` | Thời điểm DFS rời u, sau khi xong toàn bộ cây con |
-| `up[j][u]` | Tổ tiên cách \(2^j\) cạnh của u theo gốc cố định, với tổ tiên của r quy ước là r |
-| `LCA(u,v)` | Tổ tiên chung gần nhất của u,v |
-| `isAncestor(u,v)` | u có phải tổ tiên (có thể bằng v) của v không? |
+| `depth[u]` | Number of edges from r to u |
+| `tin[u]` | DFS first-entry timestamp at u |
+| `tout[u]` | DFS exit timestamp at u, after finishing its whole subtree |
+| `up[j][u]` | Ancestor \(2^j\) edges above u under fixed root, with root's ancestor set to r |
+| `LCA(u,v)` | Lowest common ancestor of u,v |
+| `isAncestor(u,v)` | Whether u is an ancestor (including `u=v`) of v |
 
-### Điều kiện tổ tiên bằng tin/tout
+### Ancestry Check via `tin/tout`
 
-Khi cấp phát timestamp **một lần ở mỗi sự kiện vào và ra**, ta có:
+When timestamps are incremented **once on every entry and every exit**, we have:
 
 \[
 \boxed{
 ancestor(u,v)
-\iff tin[u]\le tin[v]\ \text{và}\ tout[v]\le tout[u].
+\iff tin[u]\le tin[v]\ \text{and}\ tout[v]\le tout[u].
 }
 \]
 
-Các khoảng **`[tin[u],tout[u]]`** lồng nhau đúng theo cấu trúc cây con: khoảng của con nằm trọn trong khoảng của cha, còn hai cây con khác nhánh không lồng vào nhau.
+Intervals **`[tin[u],tout[u]]`** nest cleanly according to subtree structure: a child's interval lies inside its parent's interval, and intervals of different branches are disjoint.
 
-Ví dụ với cây 16 đỉnh và thứ tự hàng xóm như phần 3, thứ tự DFS *preorder* là:
+For the 16-vertex tree with the neighbor order from Section 3, DFS *preorder* is:
 
 ~~~text
 [0,1,4,8,9,5,10,2,6,11,12,7,13,3,14,15]
 ~~~
 
-Timestamp khi vào từng đỉnh theo ID:
+Entry timestamps indexed by vertex ID:
 
 ~~~text
 tin = [0,1,13,25,2,8,14,20,3,5,9,15,17,21,26,27]
 ~~~
 
-Không được kết luận u là tổ tiên của v chỉ vì `tin[u]<tin[v]`: u có thể nằm ở một nhánh đã hoàn tất trước khi DFS đến v. Cần thêm **tout** hoặc một biểu diễn khoảng cây con tương đương.
+Never conclude u is an ancestor of v merely from `tin[u]<tin[v]`: u may lie in an earlier branch that finished before DFS reached v. You must check **`tout`** or an equivalent subtree-interval representation.
 
-### LCA bằng Binary Lifting
+### LCA via Binary Lifting
 
-Chọn:
+Set:
 
 \[
 up[0][v]=parent[v],\qquad
 up[j][v]=up[j-1][up[j-1][v]].
 \]
 
-Gốc r dùng `up[j][r]=r` để không truy cập chỉ số -1.
+Root r uses `up[j][r]=r` to avoid indexing `-1`.
 
-Muốn tính LCA(u,v):
+To compute `LCA(u,v)`:
 
-1. Nếu u là tổ tiên v, trả u. Nếu v là tổ tiên u, trả v.
-2. Đi j từ cấp cao nhất về 0, thử nhảy u lên `up[j][u]`.
-3. Chỉ thực hiện bước nhảy nếu tổ tiên thử **vẫn chưa là tổ tiên của v**.
-4. Sau vòng lặp, `up[0][u]` chính là LCA.
+1. If u is an ancestor of v, return u. If v is an ancestor of u, return v.
+2. Iterate j from highest level down to 0, trying jump `up[j][u]`.
+3. Take the jump only if the candidate ancestor **is still not an ancestor of v**.
+4. After the loop, `up[0][u]` is the LCA.
 
-Mỗi truy vấn LCA tốn **O(log N)**, tiền xử lý **O(N log N)** bộ nhớ/thời gian.
+Each LCA query takes **O(log N)**, with **O(N log N)** preprocessing time and space.
 
-Có thể dùng **Euler Tour + RMQ** để trả LCA O(1) sau tiền xử lý O(N log N) bằng Sparse Table, hoặc phương pháp RMQ chuyên dụng hơn. Khi đó bước dựng cây ảo có thể nhanh hơn theo K, nhưng cấu trúc chính của cây ảo **không đổi**.
+You can also use **Euler Tour + RMQ** for O(1) LCA after O(N log N) Sparse Table preprocessing (or specialized RMQ). That can speed up virtual tree construction in terms of K, while the virtual tree structure itself **stays identical**.
 
-## 5. Bước 1: sắp tập terminal theo thứ tự tin
+## 5. Step 1: Sort Terminals by `tin`
 
-Với truy vấn:
+For query:
 
 ~~~text
 S = {15,8,11,9,13,10}
 ~~~
 
-Thứ tự input có thể tùy ý. Thuật toán bắt đầu bằng việc **kiểm tra ID hợp lệ, loại trùng và sắp theo tin tăng dần**:
+Input order can be arbitrary. The algorithm begins by **validating IDs, deduplicating, and sorting by increasing `tin`**:
 
 ~~~text
 terminal = [8,9,10,11,13,15]
 ~~~
 
-Ở cây 16 đỉnh, các timestamp là:
+In the 16-vertex tree, the timestamps are:
 
 ~~~text
 tin[8]=3; tin[9]=5; tin[10]=9;
 tin[11]=15; tin[13]=21; tin[15]=27
 ~~~
 
-### Vì sao dùng DFS order?
+### Why Use DFS Order?
 
-Trong DFS preorder, các đỉnh của **mỗi cây con** xuất hiện trong một khoảng liên tiếp. Những terminal thuộc một nhánh sâu thường đứng cạnh nhau trước khi sang nhánh khác. Tính chất này cho phép phát hiện các **điểm phân nhánh** chỉ bằng LCA của các cặp terminal **liền kề**.
+In DFS preorder, vertices of **every subtree** appear in a contiguous interval. Terminals belonging to the same deep branch sit next to one another before moving to another branch. This lets us find all **branching junctions** simply by taking LCAs of **adjacent** terminals.
 
-Sắp theo **ID đỉnh** không có bảo đảm tương tự. ID 8,9,10 có thể thuộc bất kỳ các nhánh nào nếu cách đánh số khác; chỉ thứ tự DFS bảo đảm cấu trúc cây con trở thành các khoảng.
+Sorting by **vertex ID** provides no such guarantee. IDs `8,9,10` could live in completely unrelated branches under a different numbering; only DFS order turns subtrees into intervals.
 
-### Tập hay danh sách?
+### Set or List?
 
-Nếu truy vấn là tập, đỉnh lặp phải được **loại trùng** trước khi tính K. Ví dụ `[8,9,9,10]` có **ba terminal phân biệt**, không phải bốn. Khi dùng công thức đếm số cặp terminal hoặc ràng buộc \(2K-1\), K phải là số lượng **phân biệt**.
+If the query represents a set, duplicate vertices must be **deduplicated** before counting K. For example, `[8,9,9,10]` has **three distinct terminals**, not four. In pairwise terminal counting formulas or the `2K−1` bound, K must be the **distinct** count.
 
-Nếu đề bài thực sự coi mỗi lần xuất hiện là **một vật/nhãn riêng** đặt ở cùng một đỉnh, phải phân biệt **số vật** với **số vị trí đỉnh**: cây ảo vẫn dựng từ vị trí đỉnh phân biệt, nhưng DP có thể cần lưu **bội số/khối lượng** thay vì boolean terminal. Mã trong bài mặc định mỗi ID chỉ là một terminal, không đếm bội số.
+If a problem genuinely treats repeated occurrences as **distinct items/tokens** placed at the same vertex, distinguish **item count** from **distinct vertex count**: the virtual tree is still built from distinct vertex positions, while DP may track **multiplicities/weights** instead of a boolean terminal flag. The code here assumes each ID is a single terminal without multiplicity.
 
-## 6. Bước 2: thêm LCA của các terminal đứng cạnh nhau
+## 6. Step 2: Add LCAs of Consecutive Sorted Terminals
 
-Với danh sách `terminal=[s0,s1,...,s(K−1)]` đã sắp theo tin, tạo tập bổ sung:
+Given `terminal=[s0,s1,...,s(K−1)]` sorted by `tin`, form the additional set:
 
 \[
 L=\{LCA(s_i,s_{i+1})\mid 0\le i<K-1\}.
 \]
 
-Sau đó:
+Then:
 
 \[
 U=S\cup L.
 \]
 
-**Không tính tất cả \(\binom K2\) cặp LCA**: chỉ cần **K−1** cặp liền kề.
+**Do not compute LCAs for all \(\binom K2\) pairs**: only the **K−1** adjacent pairs are needed.
 
-Với ví dụ:
+In our example:
 
-| Cặp terminal theo tin | LCA |
+| Adjacent terminal pair by `tin` | LCA |
 |---|---:|
 | 8,9 | 4 |
 | 9,10 | 1 |
@@ -282,47 +282,47 @@ Với ví dụ:
 | 11,13 | 2 |
 | 13,15 | 0 |
 
-Sau khi thêm, sắp theo tin và loại trùng:
+After adding, sorting by `tin`, and deduplicating:
 
 ~~~text
 U = [0,1,4,8,9,10,2,11,13,15]
 ~~~
 
-Rễ ảo là **0**. Các đỉnh 4,1,0,2 không được đánh dấu ban đầu, nhưng chúng cần để giữ chỗ các nhánh gặp nhau.
+The virtual root is **0**. Vertices `4,1,0,2` were not marked initially, yet are needed to hold where branches meet.
 
-### Tại sao LCA của cặp liền kề là đủ?
+### Why Are Adjacent-Pair LCAs Sufficient?
 
-Những terminal trong một cây con tạo thành **một đoạn liên tiếp theo DFS order**. Xét một đỉnh x là điểm phân nhánh cần thiết của các đường nối S, tức có terminal ở ít nhất hai nhánh con khác nhau của x, hoặc x tự là terminal quan trọng.
+Terminals inside any subtree form **a contiguous segment in DFS order**. Consider any required branching vertex x on paths connecting S—meaning x has terminals in at least two distinct child subtrees of x, or x itself is a terminal.
 
-Nếu hai nhánh con của x đều chứa terminal, khi xem các terminal đã sắp theo tin, sẽ có **một ranh giới giữa hai nhóm nhánh**: terminal cuối của nhóm nhánh trước đứng ngay trước terminal đầu của nhóm nhánh sau. LCA của hai terminal liền kề ấy chính là **x**. Vì vậy mọi điểm phân nhánh quan trọng có mặt trong S hoặc trong danh sách L.
+If two child subtrees of x both contain terminals, then in the `tin`-sorted terminal list there is **a boundary between two branch blocks**: the last terminal of the earlier branch sits immediately before the first terminal of the next branch. The LCA of those two adjacent terminals is precisely **x**. Thus every essential branching point appears in S or in L.
 
-Những LCA giữa **các cặp không liền kề** không thêm một điểm phân nhánh thiết yếu mới. Có thể có cùng LCA xuất hiện từ nhiều cặp, nên chỉ cần loại trùng sau khi thêm.
+LCAs of **non-adjacent pairs** never introduce a new essential branching vertex. The same LCA can appear from multiple pairs, which deduplication handles cleanly.
 
-Đây là lý do **LCA closure theo DFS-order neighbor** là đủ để dựng cây ảo chuẩn.
+That is why **DFS-order adjacent-pair LCA closure** suffices to build the canonical virtual tree.
 
-### Cận số đỉnh ảo
+### Virtual Vertex Count Bound
 
-Với K terminal phân biệt:
+With K distinct terminals:
 
-- Ban đầu có K đỉnh.
-- Xét đúng K−1 cặp liền kề.
-- Mỗi cặp tạo nhiều nhất một LCA mới.
+- Start with K vertices.
+- Inspect `K−1` adjacent pairs.
+- Each pair adds at most one new LCA.
 
-Do đó:
+Hence:
 
 \[
 \boxed{|U|\le K+(K-1)=2K-1\qquad(K\ge1).}
 \]
 
-Khi K=1, không thêm LCA, cây ảo có 1 đỉnh. Khi K=0, cây ảo rỗng theo quy ước của mã.
+For `K=1`, no LCAs are added and the virtual tree has 1 vertex. For `K=0`, the virtual tree is empty by the code's convention.
 
-**Đây là cận trên, không phải lúc nào cũng đạt.** Nhiều LCA có thể trùng nhau hoặc đã thuộc S; ví dụ tất cả terminal cùng nằm trên một đường tổ tiên thì không cần thêm đỉnh phân nhánh nào.
+**This is an upper bound, not always tight.** Many LCAs may coincide or already belong to S; for instance, if all terminals lie on a single ancestor chain, no new branching vertices are added.
 
-## 7. Bước 3: dựng cạnh ảo bằng stack tổ tiên
+## 7. Step 3: Building Virtual Edges Using an Ancestor Stack
 
-Sau bước 2, danh sách U đã **sắp theo tin tăng dần**. Vì tập này chứa đủ các LCA cần thiết, mỗi đỉnh (trừ rễ ảo) có một **tổ tiên gần nhất cũng thuộc U**. Ta nối đỉnh đó vào tổ tiên gần nhất ấy.
+After Step 2, `U` is **sorted by increasing `tin`**. Because `U` contains all required LCAs, every vertex (except the virtual root) has a **nearest ancestor also in `U`**. We connect each vertex to that nearest ancestor.
 
-Thuật toán stack:
+Stack algorithm:
 
 ~~~text
 buildVirtualTree(terminals):
@@ -354,17 +354,17 @@ buildVirtualTree(terminals):
     return virtualRoot, nodes, virtualEdges, terminals
 ~~~
 
-Stack chứa **chuỗi tổ tiên đang mở** trong những đỉnh đã giữ của cây ảo. Khi gặp v thuộc một nhánh mới, những đỉnh ở nhánh cũ không còn là tổ tiên của v nên được pop. Đỉnh còn lại trên đỉnh stack là **tổ tiên gần nhất trong U** của v.
+The stack maintains the **currently open ancestor chain** among retained virtual-tree vertices. When encountering v in a new branch, vertices from the finished branch are no longer ancestors of v and get popped. The remaining stack top is v's **nearest ancestor in U**.
 
-### Mô phỏng trên U của ví dụ
+### Trace on U in the Example
 
 ~~~text
 U = [0,1,4,8,9,10,2,11,13,15]
 ~~~
 
-| Đỉnh mới v | Stack sau khi bỏ các đỉnh không còn là tổ tiên | Cạnh ảo thêm vào | Độ dài |
+| New vertex v | Stack after popping non-ancestors | Added virtual edge | Length |
 |---:|---|---|---:|
-| 0 | [] | Gốc ảo 0 | — |
+| 0 | [] | Virtual root 0 | — |
 | 1 | [0] | 0→1 | 1 |
 | 4 | [0,1] | 1→4 | 1 |
 | 8 | [0,1,4] | 4→8 | 1 |
@@ -375,167 +375,167 @@ U = [0,1,4,8,9,10,2,11,13,15]
 | 13 | [0,2] | 2→13 | 2 |
 | 15 | [0] | 0→15 | 3 |
 
-Sau mỗi dòng, thuật toán **push v**. Các cạnh ảo theo thứ tự sinh là:
+After each row, the algorithm **pushes v**. The virtual edges in generation order are:
 
 ~~~text
 [0->1(1), 1->4(1), 4->8(1), 4->9(1), 1->10(2),
  0->2(1), 2->11(2), 2->13(2), 0->15(3)]
 ~~~
 
-Các cạnh được định hướng **từ tổ tiên xuống hậu duệ** theo gốc cố định của cây gốc. Tập cạnh gốc vốn vô hướng; chiều cạnh ảo chỉ phản ánh quan hệ tổ tiên khi chạy DP.
+Edges are oriented **from ancestor to descendant** under the original tree's fixed root. The original edges are undirected; virtual edge orientation simply reflects parent–child order for running DP.
 
-### Bất biến quan trọng khi quét U
+### Crucial Invariant When Scanning U
 
-Trước khi xử lý một đỉnh v mới:
+Before processing a new vertex v:
 
-- Stack là một đường gồm các đỉnh U đã gặp còn có thể là tổ tiên của những đỉnh sắp tới.
-- Các đỉnh bị pop không thể là cha ảo của v vì **không phải tổ tiên của v**.
-- Nếu v không phải đỉnh đầu tiên, luôn còn ít nhất một tổ tiên trong stack, vì **LCA chung của các terminal đã nằm trong U** và mọi điểm phân nhánh thiết yếu đã được bổ sung.
-- Đỉnh trên cùng còn lại là **tổ tiên sâu nhất trong U** của v.
-- Mỗi v khác rễ được gắn đúng một cha, và cha có độ sâu nhỏ hơn nên không thể tạo chu trình.
+- The stack forms a chain of previously visited vertices in U that can still be ancestors of upcoming vertices.
+- Popped vertices cannot be v's virtual parent because they are **not ancestors of v**.
+- If v is not the first vertex, at least one ancestor always remains on the stack, because the **overall LCA of all terminals is already in U** and all essential branching junctions were added.
+- The remaining top of the stack is v's **deepest ancestor in U**.
+- Every non-root vertex v receives exactly one parent, and that parent has strictly smaller depth, so no cycles can form.
 
-Từ đó, với M=|U| đỉnh, tạo đúng **M−1 cạnh ảo** và được một cây liên thông.
+Consequently, for `M=|U|` vertices, exactly **`M−1` virtual edges** are created, forming a connected tree.
 
-## 8. Cách tính độ dài / trọng số của cạnh nén
+## 8. Computing Compressed Edge Length / Weight
 
-Với cạnh ảo `p→v`, p là **tổ tiên** của v trong cây gốc. Trên cây không trọng số:
+For a virtual edge `p→v`, p is an **ancestor** of v in the original tree. On an unweighted tree:
 
 \[
 \boxed{len(p,v)=depth[v]-depth[p].}
 \]
 
-Ví dụ:
+Examples:
 
-- `1→10`: đường gốc 1–5–10, nên \(len=3-1=2\).
-- `2→11`: đường gốc 2–6–11, nên \(len=3-1=2\).
-- `0→15`: đường gốc 0–3–14–15, nên \(len=3-0=3\).
+- `1→10`: original path `1–5–10`, so \(len=3-1=2\).
+- `2→11`: original path `2–6–11`, so \(len=3-1=2\).
+- `0→15`: original path `0–3–14–15`, so \(len=3-0=3\).
 
-Mỗi cạnh ảo có độ dài **ít nhất 1**, vì U đã loại trùng và v khác p.
+Every virtual edge has length **at least 1**, because U is deduplicated and `v ≠ p`.
 
-Nếu cây gốc có trọng số cạnh \(w\), tiền xử lý:
+If the original tree has edge weights \(w\), precompute:
 
 \[
-rootSum[x]=\sum_{e\text{ trên đường }r\leadsto x} w(e).
+rootSum[x]=\sum_{e\text{ on path }r\leadsto x} w(e).
 \]
 
-Khi p là tổ tiên của v, trọng số nén đúng là:
+When p is an ancestor of v, the compressed weight is:
 
 \[
 \boxed{weight(p,v)=rootSum[v]-rootSum[p].}
 \]
 
-**Không dùng \(depth[v]-depth[p]\) cho trọng số tùy ý**, vì depth thường chỉ đếm cạnh. Nếu cây có cạnh âm, hiệu rootSum vẫn biểu diễn đúng **tổng theo đường duy nhất**; nhưng khi nói “cây con có tổng trọng số nhỏ nhất” phải làm rõ mục tiêu: *cây con tối thiểu theo bao hàm cạnh nối các terminal* là duy nhất, còn nếu cho phép thêm nhánh âm không cần thiết để giảm tổng tiền, nghiệm tối ưu theo trọng số có thể khác.
+**Do not use \(depth[v]-depth[p]\) for arbitrary weights**, because depth only counts edges. If the tree has negative edges, `rootSum` differences still represent **unique-path sums** accurately; however, when speaking of a “minimum-weight subtree,” clarify the objective: the *inclusion-minimal subtree connecting terminals* is unique, whereas allowing extra negative branches to lower total cost is a different optimization problem.
 
-### Bảo toàn khoảng cách
+### Distance Preservation
 
-Với hai đỉnh a,b thuộc U, đường đi duy nhất giữa chúng trong cây ảo gồm các cạnh nén của những đoạn **không chồng nhau** trên đường a↔b của cây gốc. Bởi vậy:
+For any two vertices `a,b ∈ U`, the unique path between them in the virtual tree consists of compressed edges representing **disjoint** segments along the original `a↔b` path. Therefore:
 
 \[
 \boxed{dist_{virtual}(a,b)=dist_{original}(a,b)}
 \]
 
-khi mỗi cạnh ảo được gán đúng độ dài/tổng trọng số của đoạn đường đã nén.
+when each virtual edge carries the exact length/weight sum of its compressed segment.
 
-Vì tất cả terminal đều thuộc U, khoảng cách giữa **mọi cặp terminal** được bảo toàn.
+Since every terminal lies in U, distances between **all terminal pairs** are preserved.
 
-Cây ảo **không nhất thiết giữ từng đỉnh nằm giữa**: nếu cần xuất danh sách toàn bộ đỉnh trên đường gốc, phải triển khai giải nén bằng thông tin cha/LCA của cây gốc.
+A virtual tree **does not store intermediate vertices directly**: if you need to output every vertex along an original path, decompress using parent/LCA information from the original tree.
 
-## 9. Hai truy vấn: rễ ảo có thể không phải rễ gốc
+## 9. Two Queries: Virtual Root Need Not Equal Original Root
 
-**Truy vấn lớn:**
+**Large query:**
 
 ~~~text
 S = {8,9,10,11,13,15}
-Rễ cây gốc = 0
-Rễ cây ảo = 0
-Đỉnh ảo = [0,1,4,8,9,10,2,11,13,15]
+Original root = 0
+Virtual root = 0
+Virtual nodes = [0,1,4,8,9,10,2,11,13,15]
 ~~~
 
-**Truy vấn nhỏ có dữ liệu đầu vào trùng:**
+**Small query with duplicate input vertices:**
 
 ~~~text
 input = [10,9,8,9]
-terminal sau loại trùng theo tin = [8,9,10]
+deduplicated terminals by tin = [8,9,10]
 LCA(8,9)=4
 LCA(9,10)=1
 
 U = [1,4,8,9,10]
-rễ ảo = 1
-cạnh ảo = [1->4(1),4->8(1),4->9(1),1->10(2)]
+virtual root = 1
+virtual edges = [1->4(1),4->8(1),4->9(1),1->10(2)]
 ~~~
 
-Ở truy vấn thứ hai, **0 không cần xuất hiện** trong cây ảo: mọi đỉnh được chọn đều thuộc cây con của 1. Nếu bắt buộc thêm 0 vào mọi truy vấn, số đỉnh vẫn O(K+1) nhưng kết quả không còn là **cây nén tối thiểu**; thuật toán DP có thể phải xử lý một đoạn dư, và không đúng hợp đồng bài học đang xét.
+In the second query, **0 does not need to appear** in the virtual tree: every chosen vertex lies inside subtree 1. Always forcing 0 into every query still keeps vertex count `O(K+1)`, yet the result is no longer the **minimal compressed tree**; DP might process an extra segment and deviate from this lesson's contract.
 
-Tổng độ dài cạnh ảo của truy vấn nhỏ:
+Total compressed edge length for the small query:
 
 \[
 1+1+1+2=5.
 \]
 
-Khoảng cách các terminal:
+Pairwise terminal distances:
 
 ~~~text
 dist(8,9)  = 2
 dist(8,10) = 4
 dist(9,10) = 4
-Tổng ba cặp = 10
+Sum of three pairs = 10
 ~~~
 
-**Truy vấn một terminal** `{12}`: U chỉ có đỉnh 12, rễ ảo=12, không cạnh và tổng độ dài 0.
+**Single-terminal query** `{12}`: U contains only vertex 12, virtual root=12, no edges, total length 0.
 
-**Truy vấn không terminal** `{}`: demo trả **cây ảo rỗng** với rễ=-1, không cạnh. ID -1 là **giá trị báo không tồn tại**, không phải một đỉnh gốc hợp lệ.
+**Empty-terminal query** `{}`: demo returns an **empty virtual tree** with `root=-1` and no edges. ID `-1` is a **nonexistence sentinel**, not a valid root vertex.
 
-## 10. Một ứng dụng: số cạnh cây con tối thiểu nối terminal
+## 10. One Application: Edge Count of Minimal Connecting Subtree
 
-Với cây gốc không trọng số và mỗi cạnh có chi phí 1, muốn đếm **số cạnh gốc** nằm trong cây con nhỏ nhất theo bao hàm cạnh chứa mọi terminal S, chỉ cần:
+For an unweighted original tree with unit-cost edges, to count the **original edges** in the inclusion-minimal subtree containing all terminals S, simply compute:
 
 \[
 \boxed{\text{answer}=\sum_{(p,v)\in E_{virtual}} (depth[v]-depth[p]).}
 \]
 
-Trong ví dụ lớn, kết quả là **14**. Với một terminal, kết quả 0; với tập rỗng, quy ước cũng là 0.
+In the large example, the answer is **14**. For one terminal, the answer is 0; for the empty set, by convention it is also 0.
 
-Vì sao được cộng từng cạnh nén đúng một lần?
+Why is each compressed edge summed once?
 
-- Mỗi cạnh ảo tương ứng với một đoạn đường gốc từ tổ tiên được giữ tới hậu duệ được giữ.
-- Cây ảo giữ tất cả điểm nhánh và các terminal, nên hai đoạn nén của **hai cạnh ảo khác nhau** không có cạnh gốc chung.
-- Hợp các đoạn đó đúng là cây con nhỏ nhất nối toàn bộ terminal.
+- Each virtual edge corresponds to an original path segment from a retained ancestor to a retained descendant.
+- The virtual tree keeps all branching points and terminals, so the compressed segments of **two distinct virtual edges** share no original edges.
+- The union of those segments is precisely the minimal connecting subtree for all terminals.
 
-Vì thế tổng độ dài các cạnh nén bằng **số cạnh gốc của hợp đường**. Không cần quay về cây N đỉnh để đếm cạnh ở mỗi truy vấn.
+Thus the sum of compressed edge lengths equals the **original edge count of the path union**, without going back to the N-vertex tree per query.
 
-### Trường hợp trọng số cạnh
+### Weighted-Edge Case
 
-Thay `depth` bằng `rootSum` nếu muốn **tổng trọng số của đúng cây con nối tối thiểu theo bao hàm cạnh**:
+Replace `depth` with `rootSum` to get the **total weight of the inclusion-minimal connecting subtree**:
 
 \[
 \sum_{(p,v)\in E_{virtual}}(rootSum[v]-rootSum[p]).
 \]
 
-Nếu trọng số không âm, cây con theo bao hàm cạnh cũng có tổng trọng số nhỏ nhất trong các cây con liên thông chứa S (việc thêm cạnh không âm không làm giảm tổng). Nếu có trọng số âm, **bài tối ưu tổng trọng số cho phép thêm nhánh** là một bài khác; chỉ dùng công thức này khi mục tiêu thực sự là tổng trọng số **trên hợp các đường giữa terminal**.
+If weights are nonnegative, the inclusion-minimal subtree also has minimum total weight among all connected subtrees containing S (adding nonnegative edges cannot lower the sum). With negative weights, **minimizing total weight when extra branches are permitted** is a different problem; use this formula only when the goal is genuinely the weight sum **over the union of terminal paths**.
 
-## 11. Một ứng dụng nâng cao: tổng khoảng cách giữa mọi cặp terminal
+## 11. Advanced Application: Sum of Distances Between All Terminal Pairs
 
-Giả sử truy vấn chứa K terminal phân biệt và yêu cầu:
+Suppose a query has K distinct terminals and asks for:
 
 \[
 Ans=\sum_{\{a,b\}\subseteq S} dist(a,b).
 \]
 
-Nếu tính riêng LCA/distance cho mọi cặp, ta cần \(O(K^2)\) phép truy vấn, có thể quá chậm với K lớn. Cây ảo cho phép xử lý bằng **DP một lượt từ lá lên** trong O(|U|)=O(K) sau khi dựng.
+Computing LCA/distance separately for every pair takes \(O(K^2)\) queries, too slow for large K. A virtual tree solves it via **one bottom-up DP pass** in `O(|U|)=O(K)` after construction.
 
-Gốc hóa cây ảo. Với mỗi đỉnh v, đặt `cnt[v]` là số terminal trong **cây con ảo của v** (tính cả v nếu v là terminal). Xét một cạnh ảo p→v có độ dài L. Có đúng:
+Root the virtual tree. For each vertex v, let `cnt[v]` be the number of terminals in the **virtual subtree of v** (counting v if v is a terminal). Consider a virtual edge `p→v` of length L. There are:
 
 \[
 cnt[v]\cdot(K-cnt[v])
 \]
 
-**cặp terminal không thứ tự** có hai đầu nằm ở **hai phía của cạnh này**. Đường nối một cặp như thế bắt buộc qua đoạn đường gốc mà cạnh nén biểu diễn, nên cạnh đóng góp:
+**unordered terminal pairs** whose two endpoints lie on **opposite sides of this edge**. Every path connecting such a pair must traverse the original path segment represented by this compressed edge, so the edge contributes:
 
 \[
 \boxed{L\cdot cnt[v]\cdot(K-cnt[v])}
 \]
 
-vào tổng khoảng cách tất cả cặp. Cộng mọi cạnh ảo:
+to the all-pairs distance sum. Summing over all virtual edges:
 
 \[
 \boxed{
@@ -544,13 +544,13 @@ len(p,v)\,cnt[v]\,(K-cnt[v]).
 }
 \]
 
-**Không chia đôi** kết quả nếu đã dùng công thức cặp **không thứ tự** qua cạnh như trên. Cặp (a,b) được đếm đúng một lần tại mỗi cạnh trên đường của nó; tổng theo cạnh chính là tổng theo cặp.
+**Do not divide by 2** when using the unordered-pair formula across edges above. Each pair `(a,b)` is counted once at each edge along its path; summing by edge equals summing by pair.
 
-### Mô phỏng DP trên cây ảo lớn
+### DP Trace on the Large Virtual Tree
 
-S có 6 terminal: 8,9,10,11,13,15. Ta có:
+S has 6 terminals: `8,9,10,11,13,15`. We obtain:
 
-| Cạnh ảo | len | Số terminal dưới con cnt | Số cặp qua cạnh | Đóng góp |
+| Virtual edge | len | Terminals below (`cnt`) | Pairs crossing edge | Contribution |
 |---|---:|---:|---:|---:|
 | 0→1 | 1 | 3 | 3·3=9 | 9 |
 | 1→4 | 1 | 2 | 2·4=8 | 8 |
@@ -561,31 +561,31 @@ S có 6 terminal: 8,9,10,11,13,15. Ta có:
 | 2→11 | 2 | 1 | 5 | 10 |
 | 2→13 | 2 | 1 | 5 | 10 |
 | 0→15 | 3 | 1 | 5 | 15 |
-| **Tổng** | | | | **80** |
+| **Total** | | | | **80** |
 
-Nếu cộng trực tiếp 15 khoảng cách giữa 6 terminal, ta cũng được **80**. Tuy nhiên DP trên cây ảo vẫn O(K) bất kể số cặp tăng theo \(K^2\).
+Directly summing all 15 pairwise distances among the 6 terminals also gives **80**. Yet DP on the virtual tree runs in O(K) even as pairs grow quadratically as \(K^2\).
 
-### Thứ tự xử lý DP
+### DP Processing Order
 
-Nếu các cạnh ảo được sinh theo **thứ tự DFS preorder của các đỉnh ảo**, mọi cạnh từ cha tới con xuất hiện **trước** các cạnh từ con tới hậu duệ. Vì thế có thể xử lý **danh sách cạnh theo thứ tự ngược** để tổng hợp cnt từ lá lên.
+Because virtual edges are generated in **DFS preorder of virtual vertices**, every edge from parent to child appears **before** edges from child to descendants. Thus we can process the **edge list in reverse** to accumulate `cnt` from leaves upward.
 
-Một cách tổng quát hơn là dựng adjacency list của cây ảo rồi thực hiện DFS/postorder. Trong chương trình Java dưới đây, danh sách cạnh sinh khi quét U theo tin bảo đảm **cha luôn xuất hiện trước con**, nên xử lý cạnh đảo chiều là hợp lệ.
+More generally, you can build an adjacency list of the virtual tree and run DFS/postorder. In the Java program below, edges emitted while scanning U by `tin` guarantee **parents always precede children**, so iterating edges in reverse is valid.
 
-**Lưu ý overflow:** số cặp có thể tỷ lệ \(K^2\); nhân thêm độ dài có thể vượt `long` nếu N và K cực lớn. Mã dùng `Math.multiplyExact` và `Math.addExact` để **ném lỗi rõ ràng** thay vì nhận một tổng bị tràn.
+**Overflow note:** pair counts scale as \(K^2\); multiplying by length can overflow `long` if N and K are huge. The code uses `Math.multiplyExact` and `Math.addExact` to **throw an explicit error** rather than returning a wrapped sum.
 
-## 12. Java 17+: tiền xử lý cây và dựng cây ảo từng truy vấn
+## 12. Java 17+: Tree Preprocessing and Per-Query Virtual Tree Construction
 
-Chương trình **VirtualTreeSubsetDemo.java** hoàn chỉnh dưới đây:
+The complete **`VirtualTreeSubsetDemo.java`** program below:
 
-- Kiểm tra input là **cây vô hướng có N≥1 đỉnh và N−1 cạnh**, dùng DSU để từ chối chu trình, self-loop và cạnh không hợp lệ.
-- Dùng DFS **lặp với stack frame** để tính `tin/tout`, `depth` và `up[j][v]`; không dựa vào call stack Java khi cây là một đường rất sâu.
-- Tìm LCA bằng **Binary Lifting** O(log N).
-- Với từng truy vấn, chỉ tạo những cấu trúc O(K) cần thiết: danh sách terminal đã loại trùng, danh sách LCA bổ sung, danh sách cạnh ảo và stack tổ tiên. **Không cấp phát mảng visited mới dài N cho mỗi truy vấn**.
-- Cạnh ảo lưu **đỉnh cha, đỉnh con và độ dài đoạn nén**. Mỗi danh sách kết quả là bản sao không sửa được bằng `List.copyOf`.
-- Xử lý tập rỗng, một đỉnh và ID terminal không hợp lệ.
-- Minh họa tổng độ dài cây con nối terminal và **DP tính tổng khoảng cách giữa mọi cặp terminal**.
+- Validates the input is an **undirected tree with `N≥1` vertices and `N−1` edges**, using DSU to reject cycles, self-loops, and invalid edges.
+- Uses **iterative DFS with stack frames** to compute `tin/tout`, `depth`, and `up[j][v]`, avoiding Java call-stack overflow on deep path trees.
+- Answers LCA via **Binary Lifting** in O(log N).
+- Per query, allocates only O(K) structures: deduplicated terminals, added LCAs, virtual edges, and the ancestor stack. **Never allocates a length-N visited array per query**.
+- Each virtual edge stores **parent, child, and compressed segment length**. Returned lists are unmodifiable via `List.copyOf`.
+- Handles empty sets, single vertices, and invalid terminal IDs.
+- Demonstrates Steiner edge-count sum and **DP for all-pairs marked-vertex distance sum**.
 
-Lưu đúng tên tệp **VirtualTreeSubsetDemo.java**:
+Save with exact filename **`VirtualTreeSubsetDemo.java`**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -965,14 +965,14 @@ public class VirtualTreeSubsetDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac VirtualTreeSubsetDemo.java
 java VirtualTreeSubsetDemo
 ~~~
 
-**Stdout chính xác của ví dụ:**
+**Exact stdout of the example:**
 
 ~~~text
 DFS entry timestamps: [0, 1, 13, 25, 2, 8, 14, 20, 3, 5, 9, 15, 17, 21, 26, 27]
@@ -995,195 +995,195 @@ Invalid terminal rejected: invalid terminal
 Cyclic input rejected: graph contains a cycle
 ~~~
 
-### Đọc chương trình theo từng giai đoạn
+### Walkthrough by Stage
 
-**Tiền xử lý một lần.** `TreeToolkit` xác thực graph là cây bằng DSU và dựng danh sách kề vô hướng. `preprocess` dùng DFS stack frame, ghi `tin` khi vào và `tout` khi hoàn tất; đồng thời điền `depth` và bảng `up` ngay lúc khám phá từng đỉnh. Cách này tránh đệ quy sâu trên đường cây dài.
+**One-time preprocessing.** `TreeToolkit` validates the graph as a tree via DSU and builds the undirected adjacency list. `preprocess` uses DFS stack frames, recording `tin` on entry and `tout` on exit, while populating `depth` and `up` as each vertex is discovered. This avoids deep recursion on long path trees.
 
-**Phân biệt gốc cây gốc và gốc cây ảo.** `TreeToolkit.root` là gốc cố định để tính ancestor/LCA. `VirtualTree.root` là LCA chung của terminal **trong một truy vấn**. Với tập `[8,9,10]`, rễ ảo là 1 dù gốc cây gốc vẫn là 0.
+**Original root vs. virtual root.** `TreeToolkit.root` is the fixed root for ancestry and LCA. `VirtualTree.root` is the overall LCA of the terminals **for a single query**. For `[8,9,10]`, the virtual root is 1 even though the original root stays 0.
 
-**Loại trùng terminal trước khi thêm LCA.** Danh sách `terminal` được sắp theo tin và không có phần tử trùng. Điều này bảo đảm kích thước O(K) và công thức `cnt*(K-cnt)` tính đúng số **cặp terminal phân biệt**.
+**Deduplicate terminals before adding LCAs.** `terminals` is sorted by `tin` with no duplicates. This guarantees O(K) size and ensures `cnt*(K-cnt)` counts **distinct terminal pairs** accurately.
 
-**Chỉ thêm LCA liền kề.** Vòng `for (i+1<terminals.size())` thêm đúng K−1 LCA. Sau khi sắp/loại trùng lần hai, `nodes` là toàn bộ tập đỉnh ảo.
+**Add only adjacent LCAs.** The loop `for (i+1<terminals.size())` adds `K−1` LCAs. After sorting and deduplicating a second time, `nodes` holds the entire virtual vertex set.
 
-**Stack tổ tiên.** Mỗi v được xử lý một lần. Trong vòng `while`, đỉnh không còn là tổ tiên v bị pop. Nếu stack không rỗng, cha ảo là top và cạnh nén có độ dài `depth[v]-depth[p]`. Vì allNodes đã chứa đủ LCA, toàn bộ danh sách tạo **một cây**, không phải rừng.
+**Ancestor stack.** Each v is processed once. Inside `while`, vertices no longer ancestors of v are popped. If the stack is non-empty, the virtual parent is the stack top and the compressed edge has length `depth[v]-depth[p]`. Because `allNodes` already includes all necessary LCAs, the whole list forms **one tree**, not a forest.
 
-**DP không quét N đỉnh mỗi truy vấn.** `markedPairDistanceSum` dùng `HashMap` chỉ cho các **đỉnh của cây ảo**. Nó đảo thứ tự các cạnh do build sinh để cộng số terminal từ con lên cha; mỗi cạnh đóng góp `len*c*(K-c)`. Việc không cấp phát/cụ thể hóa mảng dài N trên mỗi truy vấn rất quan trọng khi N lớn, K nhỏ và Q lớn.
+**DP without scanning N vertices per query.** `markedPairDistanceSum` uses a `HashMap` sized only to the **virtual tree's vertices**. It iterates generated edges in reverse to accumulate terminal counts from leaves upward; each edge contributes `len*c*(K-c)`. Not allocating or clearing length-N arrays per query is critical when N is huge, K is small, and Q is large.
 
-**Kiểm tra số học.** Tổng khoảng cách có thể lớn; `Math.multiplyExact`/`Math.addExact` báo overflow thay vì trả kết quả `long` không đáng tin.
+**Arithmetic checks.** Distance sums can grow large; `Math.multiplyExact`/`Math.addExact` report overflow instead of returning unreliable `long` values.
 
-### API trả về và trạng thái giữa các truy vấn
+### Returned Values and Cross-Query Isolation
 
-`VirtualTree` chỉ gồm `root`, `nodes`, `terminals`, `edges`, các danh sách đã được `List.copyOf`. Không có trạng thái visited toàn graph bị sửa trên mỗi truy vấn. Hai lời gọi liên tiếp `buildVirtualTree(...)` không cần dọn danh sách cạnh ảo cũ.
+`VirtualTree` contains only `root`, `nodes`, `terminals`, and `edges`, all wrapped via `List.copyOf`. No global visited state is mutated across queries. Two consecutive `buildVirtualTree(...)` calls never need to clean up old virtual edge lists.
 
-Cấu trúc `TreeToolkit` vẫn giữ toàn bộ dữ liệu tiền xử lý của cây gốc. Nếu graph gốc thay đổi cạnh hoặc đổi gốc, **không tái sử dụng** toolkit cũ để suy ra LCA theo cây mới; phải dựng lại hoặc sử dụng thuật toán động phù hợp.
+`TreeToolkit` retains all preprocessed data for the original tree. If the original graph changes edges or changes root, **never reuse** an old toolkit for LCAs on the altered tree; rebuild or use a dedicated dynamic algorithm.
 
-## 13. Chứng minh đúng: từ LCA closure đến cây nén
+## 13. Proof of Correctness: From LCA Closure to Compressed Tree
 
-Có thể tách thành bốn bổ đề.
+This can be split into four lemmas.
 
-### 13.1. Mọi terminal được giữ lại
+### 13.1. Every Terminal Is Retained
 
-Ta bắt đầu U bằng toàn bộ tập terminal phân biệt. Bước thêm LCA chỉ bổ sung đỉnh; bước sắp/loại trùng không xóa phần tử khác nhau. Vậy mọi terminal đều thuộc U.
+We initialize U with the entire set of distinct terminals. Adding LCAs only appends vertices; sorting and deduplicating never removes distinct elements. Thus every terminal belongs to U.
 
-### 13.2. Tập U chứa các điểm phân nhánh cần thiết
+### 13.2. Set U Contains All Essential Branching Junctions
 
-Trong DFS preorder, tập terminal thuộc mỗi cây con liên tiếp theo thứ tự tin. Một điểm phân nhánh x cần thiết xuất hiện khi terminal nằm ở hai hay nhiều nhánh dưới x. Tại ranh giới giữa hai khối terminal của hai nhánh, có một cặp terminal **liền kề** với LCA đúng bằng x. Vì ta thêm LCA của mọi cặp liền kề, x thuộc U.
+In DFS preorder, terminals within any subtree are contiguous in `tin` order. An essential branching vertex x arises when terminals appear in two or more branches below x. At the boundary between two branch blocks of terminals, there is an **adjacent** pair of terminals whose LCA is precisely x. Since we add LCAs of all adjacent pairs, x belongs to U.
 
-Nếu x tự là terminal thì x đã được giữ ngay từ đầu. Vì vậy không mất điểm terminal hoặc điểm phân nhánh cần thiết khi nén các đường.
+If x itself is a terminal, x was already included from the start. Hence neither terminals nor essential branching vertices are lost when compressing paths.
 
-### 13.3. Stack dựng đúng cha gần nhất trong U
+### 13.3. The Stack Connects Each Vertex to Its Nearest Ancestor in U
 
-Duyệt U theo tin tăng dần. Khi xử lý v, tất cả những đỉnh đã gặp nhưng không phải tổ tiên của v không thể là cha của v; chúng được pop. Các tổ tiên của v nằm trên một chuỗi từ gốc tới v và được khám phá theo thứ tự sâu tăng dần, nên top còn lại chính là **tổ tiên sâu nhất thuộc U**.
+Scan U in increasing `tin` order. When processing v, all previously seen vertices that are not ancestors of v cannot be v's parent; they are popped. Ancestors of v form a chain from the root to v discovered in increasing depth, so the remaining stack top is v's **deepest ancestor in U**.
 
-Vì U chứa LCA của mọi nhóm phân nhánh, rễ chung của U có trước mọi đỉnh khác và luôn còn trên stack khi cần. Mỗi đỉnh khác rễ nhận một cha, không tạo chu trình do cha là tổ tiên thực sự có độ sâu nhỏ hơn.
+Because U contains the LCA of all branching groups, the overall root of U precedes all other vertices and stays on the stack whenever needed. Every non-root vertex receives one parent, creating no cycles since each parent is a strict ancestor of strictly smaller depth.
 
-### 13.4. Cạnh nén bảo toàn đường
+### 13.4. Compressed Edges Preserve Paths
 
-Mỗi cạnh ảo p→v thay thế đường duy nhất từ p tới v trong cây gốc. Giữa p và v không có một đỉnh U khác, nếu có thì đỉnh trung gian sâu hơn p phải là cha gần nhất của v thay cho p.
+Each virtual edge `p→v` replaces the unique path from p to v in the original tree. No other vertex of U lies strictly between p and v; otherwise that deeper intermediate vertex would be v's nearest ancestor instead of p.
 
-Các cạnh ảo tạo phân hoạch theo đoạn đường của hợp các đường nối terminal, không bỏ đường giữa các điểm phân nhánh. Tổng độ dài của các đoạn nén trên đường giữa hai terminal bằng tổng các đoạn tương ứng trong cây gốc.
+The virtual edges partition the union of terminal-connecting paths into path segments without omitting links between branching points. The sum of compressed segment lengths along the path between any two terminals equals the sum of corresponding original segments.
 
-**Kết luận:** cây ảo chứa đầy đủ terminal, nối chúng đúng cấu trúc tổ tiên cần thiết, có không quá 2K−1 đỉnh và bảo toàn khoảng cách.
+**Conclusion:** the virtual tree contains all terminals, links them with the exact needed ancestor hierarchy, has at most `2K−1` vertices, and preserves pairwise distances.
 
-## 14. Độ phức tạp đầy đủ
+## 14. Full Complexity Analysis
 
-Gọi N là số đỉnh cây gốc; K là số ID đầu vào của truy vấn, và k là số terminal **phân biệt** sau khi loại trùng, với \(k\le K\).
+Let N be the original tree's vertex count, K the query's input ID count, and k the number of **distinct** terminals after deduplication, with \(k\le K\).
 
-### Tiền xử lý cây gốc
+### Original Tree Preprocessing
 
-| Công việc | Thời gian | Bộ nhớ |
+| Task | Time | Space |
 |---|---:|---:|
-| Kiểm tra cây bằng DSU, xây adjacency | O(N α(N)) (N−1 cạnh) | O(N) |
-| DFS tính tin/tout/depth | O(N) | O(N) |
-| Điền Binary Lifting `up` | **O(N log N)** | **O(N log N)** |
-| LCA mỗi cặp | **O(log N)** | O(1) bộ nhớ bổ sung |
+| Validate tree via DSU, build adjacency list | O(N α(N)) (N−1 edges) | O(N) |
+| DFS for `tin/tout/depth` | O(N) | O(N) |
+| Fill Binary Lifting `up` | **O(N log N)** | **O(N log N)** |
+| Pairwise LCA | **O(log N)** | O(1) extra space |
 
-Giải thuật DSU amortized gần tuyến tính; chi phí O(N log N) của bảng up thường chi phối phần tiền xử lý.
+DSU amortized overhead is nearly linear; the O(N log N) cost of the `up` table typically dominates preprocessing.
 
-### Dựng cây ảo của một truy vấn
+### Building One Query's Virtual Tree
 
-- Kiểm tra K ID và sắp theo tin: **O(K log K)**.
-- Loại trùng: O(K).
-- Tính k−1 LCA, mỗi cái O(log N): **O(k log N)**.
-- Thêm LCA, sắp tối đa 2k−1 đỉnh: **O(k log k)**.
-- Loại trùng lần hai: O(k).
-- Quét stack nối cạnh: **O(k)**, vì mỗi đỉnh push một lần và pop tối đa một lần.
+- Validate K IDs and sort by `tin`: **O(K log K)**.
+- Deduplicate: O(K).
+- Compute `k−1` LCAs, each O(log N): **O(k log N)**.
+- Append LCAs, sort at most `2k−1` vertices: **O(k log k)**.
+- Second deduplication: O(k).
+- Stack scan connecting edges: **O(k)**, as each vertex is pushed once and popped at most once.
 
-Tổng cho một truy vấn dùng Binary Lifting:
+Total per query using Binary Lifting:
 
 \[
 \boxed{O(K\log K+k\log N)}
 \]
 
-với bộ nhớ tạm **O(K)** ngoài phần dữ liệu cây gốc đã tiền xử lý.
+with **O(K)** temporary memory beyond the preprocessed original tree data.
 
-Nếu K đã phân biệt, thường viết:
+When K is already distinct, this is commonly written:
 
 \[
 \boxed{O(K\log K+K\log N)}.
 \]
 
-Nếu LCA được trả O(1) bằng Euler-RMQ đã tiền xử lý, tổng một truy vấn có thể là **O(K log K)** do bước sắp.
+If LCA runs in O(1) via preprocessed Euler-RMQ, query build time becomes **O(K log K)** due to sorting.
 
-### DP trên cây ảo
+### DP on the Virtual Tree
 
-Cây ảo có M≤2k−1 đỉnh, M−1 cạnh. Duyệt để tính tổng số cạnh nén hoặc tổng khoảng cách cặp terminal mất **O(M)=O(k)** thời gian và bộ nhớ tạm O(k) cho cnt.
+The virtual tree has `M≤2k−1` vertices and `M−1` edges. Traversing it to sum compressed edges or all-pairs terminal distances takes **O(M)=O(k)** time and O(k) temporary memory for `cnt`.
 
-### Tổng Q truy vấn
+### Total Across Q Queries
 
-Với tập truy vấn kích thước K1,...,KQ:
+For queries of sizes `K1,...,KQ`:
 
 \[
 O\left(N\log N+
 \sum_{i=1}^{Q}(K_i\log K_i+K_i\log N)\right)
 \]
 
-với Binary Lifting và phần DP tuyến tính sau dựng. Điều này thường nhỏ hơn \(O(QN)\) khi từng K_i rất nhỏ so với N.
+using Binary Lifting and linear post-build DP. This is far smaller than \(O(QN)\) whenever each \(K_i\) is much smaller than N.
 
-**Quan trọng:** nếu chỉ muốn tính một vài LCA đơn lẻ, dựng cây ảo là thừa. Nó hữu ích khi một truy vấn có **nhiều đỉnh liên quan** và cần tính cấu trúc/DP liên kết giữa chúng.
+**Important:** if you only need a few isolated LCAs, building a virtual tree is unnecessary. It shines when each query involves **many related vertices** requiring structural computation or DP among them.
 
-## 15. Những tình huống biên cần chốt trong đặc tả
+## 15. Edge Cases to Pin Down in Specifications
 
-| Tình huống | Quy tắc đúng |
+| Situation | Correct Rule |
 |---|---|
-| K=0 | Trả cây ảo rỗng; demo root=-1, nodes/edges rỗng |
-| K=1 | Chỉ giữ terminal đó, không thêm LCA, không cạnh |
-| Terminal trùng nhiều lần | Loại trùng trước khi dựng và trước khi đếm cặp nếu bài mô tả một **tập** |
-| Terminal đã là tổ tiên của terminal khác | Đã có trong U; không cần thêm một bản sao |
-| Mọi terminal nằm cùng một nhánh dài | Cây ảo có thể là một đường nén |
-| Rễ ảo không phải rễ cây gốc | Bình thường; không ép thêm rễ gốc |
-| Terminal là rễ cây gốc | Rễ ảo bằng rễ gốc nếu rễ thuộc S |
-| Mọi đỉnh gốc đều là terminal | Cây ảo có thể chứa N đỉnh và N−1 cạnh thật |
-| Cây gốc dạng sao | LCA của các lá là tâm; cây ảo gồm các lá đánh dấu và tâm |
-| Cây gốc dạng đường | Các terminal có quan hệ tổ tiên nối tiếp; LCA mới ít hoặc không có |
-| Gốc cây thay đổi | Cần tiền xử lý lại theo gốc mới hoặc kỹ thuật đổi gốc chuyên biệt |
-| Graph chứa chu trình | Không phải cây; thuật toán LCA/cây ảo chuẩn không áp dụng trực tiếp |
-| Graph không liên thông | Là rừng; cần xử lý từng thành phần và quy ước truy vấn khác thành phần |
-| Cạnh có trọng số | Lưu thêm rootSum; độ dài nén theo tổng trọng số nếu mục tiêu là tổng |
-| Input ID ngoài `0..N-1` | Báo lỗi, không truy cập mảng tùy tiện |
-| N rất lớn | Cần cân nhắc RAM bảng up, danh sách kề, giới hạn mảng Java |
-| Nhiều truy vấn liên tiếp | Không để mark/edge của truy vấn trước rò sang truy vấn sau |
-| Cặp terminal cùng ID lặp | Trong mô hình tập, chỉ là **một đỉnh**, không tạo cặp với chính nó |
+| `K=0` | Return empty virtual tree; demo uses `root=-1`, empty nodes/edges |
+| `K=1` | Keep only that terminal, no LCAs added, no edges |
+| Repeated terminal | Deduplicate before building and before counting pairs if input denotes a **set** |
+| One terminal is an ancestor of another | Already in U; no duplicate copy needed |
+| All terminals lie on one long branch | Virtual tree can be a compressed path |
+| Virtual root is not original root | Normal; do not force original root into the tree |
+| Original root is a terminal | Virtual root equals original root when root is in S |
+| All original vertices are terminals | Virtual tree can contain all N vertices and `N−1` real edges |
+| Original tree is a star | LCA of leaves is the center; virtual tree holds marked leaves and center |
+| Original tree is a path | Terminals have sequential ancestry; few or no new LCAs |
+| Tree root changes | Must re-preprocess under new root or use dedicated rerooting techniques |
+| Cyclic graph | Not a tree; standard LCA/virtual tree does not apply directly |
+| Disconnected graph | Forest; handle per component and define cross-component query behavior |
+| Weighted edges | Store `rootSum`; compressed lengths follow weight sums if summing weights |
+| Input ID outside `0..N-1` | Throw error; never index out of bounds |
+| Very large N | Account for `up` table RAM, adjacency lists, and Java array limits |
+| Repeated consecutive queries | Never let marks/edges from one query leak into the next |
+| Repeated identical terminal ID | In the set model, it is **one vertex**, not forming a pair with itself |
 
-### Nếu truy vấn trải qua nhiều cây của một rừng
+### When a Query Spans Multiple Trees of a Forest
 
-Một rừng không có một gốc chung và không có đường đi giữa các đỉnh khác thành phần. Không thể nén nó thành **một cây ảo thật** chứa tất cả terminal thuộc nhiều thành phần, trừ khi thêm siêu gốc giả theo quy ước riêng.
+A forest has no shared root and no paths between distinct components. You cannot compress it into **a single true virtual tree** containing terminals from multiple components unless a dummy super-root is added by custom convention.
 
-Một lựa chọn hợp lệ là: nhóm terminal theo `componentId`, dựng **một cây ảo cho mỗi nhóm**, rồi thu rừng ảo. Nếu bài yêu cầu “tập terminal phải liên thông”, cần trả **không có lời giải** khi terminal thuộc nhiều thành phần. Mã trong bài từ chối rừng từ đầu nên không có trường hợp ngầm nhập nhằng.
+A clean valid approach is: group terminals by `componentId`, build **one virtual tree per group**, and obtain a virtual forest. If the problem states “terminals must be connected,” return **no solution** when terminals span multiple components. The code here rejects forests upfront so no ambiguity arises.
 
-## 16. Lỗi thường gặp khi dựng cây ảo
+## 16. Common Mistakes When Building Virtual Trees
 
-1. **Sắp terminal theo ID** thay vì tin, khiến LCA liền kề không còn đủ để giữ các điểm nhánh.
-2. **Không loại trùng terminal**, dẫn tới đếm sai K, xuất trùng nút hoặc tính sai số cặp.
-3. **Tính LCA của mọi cặp \(K^2\)** dù chỉ cần K−1 cặp liền kề theo tin.
-4. **Không thêm LCA**, làm các terminal ở hai nhánh không có điểm gặp nhau trong U.
-5. **Thêm LCA nhưng quên sắp U lần hai**, khiến stack nhận thứ tự không theo DFS.
-6. **Quên loại trùng LCA**, tạo cạnh độ dài 0 giữa hai bản sao cùng đỉnh hoặc kết cấu không phải cây.
-7. **Dùng điều kiện `tin[u]<tin[v]` thay cho isAncestor**, sai khi hai đỉnh nằm ở nhánh khác nhau.
-8. **Đánh giá tổ tiên bằng depth đơn thuần**, trong khi hai đỉnh cùng cấp hoặc khác cấp có thể nằm ở nhánh khác nhau.
-9. **Không pop các đỉnh đã rời nhánh** khi xử lý v tiếp theo, làm v gắn vào cha ảo ở nhánh sai.
-10. **Pop cả rễ chung rồi coi nút tiếp theo là gốc mới**, phá tính liên thông của cây ảo.
-11. **Nối mỗi đỉnh vào LCA của nó với terminal liền trước** mà không bảo đảm đây là cha ảo gần nhất trong U.
-12. **Gán độ dài cạnh ảo bằng 1** dù đoạn đường gốc giữa cha và con ảo dài nhiều cạnh.
-13. **Dùng `depth[v]-depth[p]` cho tổng trọng số tùy ý**, quên `rootSum` của cây có trọng số.
-14. **Đếm số cạnh ảo thay cho số cạnh gốc** trong bài hỏi kích thước Steiner subtree.
-15. **Gộp bội số terminal thành một node rồi vẫn đếm K như số lần xuất hiện**, trong khi DP không lưu khối lượng của từng vị trí.
-16. **Dùng `cnt*(K-cnt)/2` cho mỗi cạnh**, chia đôi sai nếu đã đếm cặp không thứ tự.
-17. **Duyệt DP từ cha xuống nhưng chưa có cnt của con**, dẫn tới kết quả chưa tổng hợp đầy đủ.
-18. **Lưu mảng visited/marked độ dài N và dọn toàn bộ N mỗi truy vấn**, phá lợi thế O(K).
-19. **Dùng một adjacency ảo toàn cục mà không xóa/đánh dấu phiên truy vấn**, để cạnh cũ rò sang truy vấn mới.
-20. **Xem cạnh ảo là cạnh thật trong input** rồi in sai đường gốc hoặc đếm số cạnh gốc.
-21. **Dùng LCA theo gốc A nhưng tin/tout theo gốc B**, khiến quan hệ tổ tiên và phép thêm LCA không nhất quán.
-22. **Không kiểm tra input là cây**, cố tính cây ảo trực tiếp trên graph có chu trình.
-23. **Không dự trù thời gian/nhớ tiền xử lý LCA**, nhầm chi phí dựng O(K) với toàn bộ pipeline không tốn gì.
-24. **Không xác nhận danh sách U đã chứa đủ LCA**, rồi áp dụng stack nối cạnh nhưng nhận nhiều gốc ảo.
-25. **Dùng int cho tổng khoảng cách cặp terminal** dù kết quả có thể vượt 32-bit.
-26. **Nhầm “cây con bao hàm cạnh tối thiểu” với tối ưu tổng trọng số khi có nhánh âm**, dẫn đến phát biểu sai về trọng số.
+1. **Sorting terminals by ID** instead of `tin`, making adjacent LCAs miss branching junctions.
+2. **Not deduplicating terminals**, miscounting K, emitting duplicate nodes, or miscomputing pair counts.
+3. **Computing LCAs of all \(K^2\) pairs** when only `K−1` adjacent pairs in `tin` order are needed.
+4. **Skipping LCA addition**, leaving terminals in separate branches with no meeting vertex in U.
+5. **Adding LCAs but forgetting the second sort of U**, feeding non-DFS order to the stack.
+6. **Forgetting to deduplicate LCAs**, creating zero-length self-edges or non-tree structures.
+7. **Using `tin[u]<tin[v]` instead of `isAncestor`**, failing when vertices sit in different branches.
+8. **Testing ancestry by depth alone**, when vertices at different or equal levels can belong to separate branches.
+9. **Not popping finished-branch vertices** before processing the next v, attaching v to a virtual parent in the wrong branch.
+10. **Popping the shared root and treating the next node as a new root**, disconnecting the virtual tree.
+11. **Connecting each vertex directly to its LCA with the previous terminal** without checking whether that LCA is the nearest ancestor in U.
+12. **Setting virtual edge lengths to 1** even though the original path between virtual parent and child spans multiple edges.
+13. **Using `depth[v]-depth[p]` for arbitrary edge weights**, forgetting `rootSum` on weighted trees.
+14. **Counting virtual edges instead of original edges** when asked for Steiner subtree size.
+15. **Collapsing repeated terminals into one node while still counting K as raw list length**, without storing per-node multiplicities in DP.
+16. **Using `cnt*(K-cnt)/2` per edge**, wrongly halving when unordered pairs are already counted once.
+17. **Running DP top-down before children's `cnt` values are ready**, yielding incomplete totals.
+18. **Keeping a length-N `visited/marked` array and clearing all N entries per query**, destroying the O(K) advantage.
+19. **Using a global virtual adjacency list without clearing or query-versioning**, leaking old edges into later queries.
+20. **Treating virtual edges as real input edges**, printing wrong original paths or miscounting real edges.
+21. **Using LCA rooted at A with `tin/tout` rooted at B**, making ancestry and LCA addition inconsistent.
+22. **Not validating the input is a tree**, running virtual tree construction directly on cyclic graphs.
+23. **Ignoring LCA preprocessing time/memory**, mistaking O(K) query build for zero-cost setup.
+24. **Not ensuring U includes all necessary LCAs**, causing the stack pass to produce multiple virtual roots.
+25. **Using `int` for all-pairs terminal distance sums** when totals can exceed 32-bit bounds.
+26. **Confusing “inclusion-minimal connecting subtree” with minimum total weight when negative branches exist**, leading to false claims about weights.
 
-## 17. Cách kiểm thử và oracle độc lập
+## 17. Testing and Independent Oracle
 
-Để kiểm tra dựng cây ảo trên cây nhỏ, không chỉ nhìn tổng trọng số mà nên đối chiếu cấu trúc:
+To test virtual tree construction on small trees, inspect structural invariants rather than only total weight:
 
-1. **Mọi terminal** xuất hiện đúng một lần trong U.
-2. `|U|<=2K−1` khi K≥1.
-3. Cây ảo có **|U|−1 cạnh**, mỗi đỉnh khác rễ đúng một cha.
-4. Với từng cạnh ảo p→v, p là **tổ tiên thực sự** của v và `depth[v]>depth[p]`.
-5. Không có một đỉnh U khác nằm **nghiêm ngặt giữa p và v** trên đường tổ tiên.
-6. Mọi đường giữa terminal trong cây ảo có tổng độ dài bằng `distOriginal(u,v)` tính bằng LCA trên cây gốc.
-7. Tổng `len` các cạnh ảo bằng số cạnh của **hợp đường gốc** nối terminal.
-8. Tổng cặp từ DP bằng phép cộng trực tiếp \(\sum_{i<j}dist(s_i,s_j)\) trên K nhỏ.
-9. Với K=0,1 và terminal trùng, kết quả khớp quy ước và không truy cập index sai.
-10. Chạy nhiều truy vấn liên tiếp rồi chạy lại truy vấn đầu; kết quả không được thay đổi do trạng thái cũ.
+1. **Every terminal** appears exactly once in U.
+2. `|U|<=2K−1` when `K≥1`.
+3. The virtual tree has **`|U|−1` edges**, each non-root vertex having one parent.
+4. For every virtual edge `p→v`, p is a **strict ancestor** of v and `depth[v]>depth[p]`.
+5. No other vertex of U lies **strictly between p and v** along the ancestor path.
+6. Every path between terminals in the virtual tree sums to `distOriginal(u,v)` computed via LCA on the original tree.
+7. The sum of virtual edge `len` values equals the edge count of the **original path union** connecting terminals.
+8. All-pairs DP total matches direct summation \(\sum_{i<j}dist(s_i,s_j)\) for small K.
+9. For `K=0,1` and duplicate terminals, results follow conventions without index errors.
+10. Run multiple queries back-to-back and re-run the first query; outputs must not change due to stale state.
 
-### Oracle nối terminal trên cây gốc
+### Original-Tree Terminal-Union Oracle
 
-Với K nhỏ, có thể duyệt từng cặp terminal và đánh dấu **các cạnh gốc** trên đường duy nhất của chúng (dùng cha và LCA để lần đường). Hợp các cạnh đó chính là cây con tối thiểu nối S. Đếm số cạnh của hợp và so với tổng `len` của cây ảo.
+For small K, iterate over each terminal pair and mark the **original edges** on their unique path (tracing upward via parents and LCA). The union of marked edges is the exact minimal subtree connecting S. Count edges in that union and compare against the sum of virtual edge `len`s.
 
-Oracle này tốn công hơn cây ảo nhưng dễ tin cậy ở graph nhỏ, hữu ích cho kiểm thử ngẫu nhiên. Có thể đối chiếu thêm tổng khoảng cách cặp terminal bằng LCA để xác minh DP.
+This oracle is slower than virtual trees yet straightforward to trust on small graphs, ideal for randomized testing. Pairwise terminal distance sums can likewise be checked directly via LCA to verify the DP.
 
-### Một kiểm thử phản ví dụ cho “không thêm LCA”
+### Counterexample Test for “Skipping LCA Addition”
 
-Trong cây:
+In the tree:
 
 ~~~text
     0
@@ -1193,87 +1193,87 @@ Trong cây:
 3       4
 ~~~
 
-Nếu terminal là `{3,4}` mà chỉ giữ `[3,4]`, không đỉnh nào là tổ tiên của đỉnh kia, nên không có cách nối một cạnh **tổ tiên–hậu duệ**. Phải thêm `LCA(3,4)=0`, tạo:
+If terminals are `{3,4}` and you keep only `[3,4]`, neither is an ancestor of the other, so no **ancestor–descendant** edge can connect them. You must add `LCA(3,4)=0`, forming:
 
 ~~~text
-0 -> 3 (2 cạnh gốc)
-0 -> 4 (2 cạnh gốc)
+0 -> 3 (2 original edges)
+0 -> 4 (2 original edges)
 ~~~
 
-Hai cạnh nén giữ đúng khoảng cách `dist(3,4)=4`. Không thể bỏ LCA 0 dù nó không nằm trong tập terminal.
+Both compressed edges preserve `dist(3,4)=4`. LCA 0 cannot be omitted even though it is not in the terminal set.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-**Bài 1 — Terminal trùng.** Với input `[10,9,8,9]` trên cây ví dụ, K phân biệt bằng bao nhiêu?
+**Exercise 1 — Duplicate terminals.** For input `[10,9,8,9]` on the example tree, what is distinct K?
 
-*Đáp án:* **3** terminal: 8,9,10. Cây ảo không tạo hai đỉnh 9.
+*Answer:* **3** terminals: `8,9,10`. The virtual tree does not create two copies of vertex 9.
 
-**Bài 2 — LCA liền kề.** Với terminal theo tin `[8,9,10]`, phải bổ sung LCA nào?
+**Exercise 2 — Adjacent LCAs.** With `tin`-sorted terminals `[8,9,10]`, which LCAs must be added?
 
-*Đáp án:* `LCA(8,9)=4` và `LCA(9,10)=1`. U là `[1,4,8,9,10]` theo tin.
+*Answer:* `LCA(8,9)=4` and `LCA(9,10)=1`. U becomes `[1,4,8,9,10]` in `tin` order.
 
-**Bài 3 — Rễ cây ảo.** Vì sao cây ảo của `[8,9,10]` có rễ 1, không phải 0?
+**Exercise 3 — Virtual root.** Why does the virtual tree of `[8,9,10]` have root 1 instead of 0?
 
-*Đáp án:* Vì 1 là **LCA của cả ba terminal** và mọi đường giữa chúng nằm trong cây con của 1. Đưa 0 vào là dư thừa.
+*Answer:* Because 1 is the **LCA of all three terminals**, and every path among them stays inside subtree 1. Including 0 is redundant.
 
-**Bài 4 — Độ dài nén.** Cạnh ảo 1→10 có độ dài mấy cạnh gốc?
+**Exercise 4 — Compressed length.** How many original edges does virtual edge `1→10` represent?
 
-*Đáp án:* **2**, theo đường gốc 1–5–10 hoặc hiệu depth[10]−depth[1]=3−1.
+*Answer:* **2**, along original path `1–5–10`, or `depth[10]−depth[1]=3−1`.
 
-**Bài 5 — Cận kích thước.** Với K=6 terminal phân biệt, cây ảo có tối đa bao nhiêu đỉnh?
+**Exercise 5 — Size bound.** With `K=6` distinct terminals, what is the maximum number of vertices in the virtual tree?
 
-*Đáp án:* **2K−1=11**; ví dụ chỉ cần **10**.
+*Answer:* **`2K−1=11`**; the example needed only **10**.
 
-**Bài 6 — Thứ tự sắp.** Vì sao không thể thay sắp theo tin bằng sắp tăng dần ID?
+**Exercise 6 — Sort order.** Why can't sorting by `tin` be replaced by sorting by ascending vertex ID?
 
-*Đáp án:* Vì các terminal của một cây con tạo một **đoạn liên tiếp theo thứ tự DFS**, không có bảo đảm tương tự theo nhãn ID tùy ý. Chứng minh LCA liền kề phụ thuộc tính chất đó.
+*Answer:* Because terminals of a subtree form a **contiguous interval in DFS order**, with no such guarantee under arbitrary vertex IDs. The adjacent-LCA proof relies on that contiguity.
 
-**Bài 7 — Stack tổ tiên.** Khi đỉnh tiếp theo thuộc nhánh khác, phải làm gì trước khi nối cạnh?
+**Exercise 7 — Ancestor stack.** When the next vertex lies in a different branch, what must happen before adding an edge?
 
-*Đáp án:* Pop liên tục các đỉnh trên stack **không phải tổ tiên** của đỉnh mới. Đỉnh top còn lại là cha ảo gần nhất.
+*Answer:* Continuously pop stack vertices that are **not ancestors** of the new vertex. The remaining top is the nearest virtual parent.
 
-**Bài 8 — Cây con tối thiểu.** Cây ảo ví dụ lớn có 9 cạnh nén, nhưng hợp đường gốc nối terminal có bao nhiêu cạnh?
+**Exercise 8 — Minimal subtree.** The large virtual tree has 9 compressed edges, yet how many original edges are in the union connecting all terminals?
 
-*Đáp án:* **14**, bằng tổng độ dài các cạnh ảo, không phải số lượng cạnh ảo.
+*Answer:* **14**, the sum of virtual edge lengths, not the count of virtual edges.
 
-**Bài 9 — Tổng cặp.** Với một cạnh ảo dài 2 và có 1 trong K=6 terminal ở phía dưới nó, cạnh đóng góp bao nhiêu vào tổng khoảng cách mọi cặp không thứ tự?
+**Exercise 9 — Pair sum.** For a virtual edge of length 2 with 1 of `K=6` terminals below it, how much does that edge contribute to the sum of distances over all unordered pairs?
 
-*Đáp án:* \(2\cdot1\cdot(6-1)=10\).
+*Answer:* \(2\cdot1\cdot(6-1)=10\).
 
-**Bài 10 — Công thức DP.** Vì sao tổng khoảng cách cặp terminal được tính theo \(len\cdot cnt\cdot(K-cnt)\)?
+**Exercise 10 — DP formula.** Why is the terminal-pair distance sum computed as \(len\cdot cnt\cdot(K-cnt)\)?
 
-*Đáp án:* Mỗi cặp có một đầu ở dưới cạnh và một đầu ở ngoài sẽ đi qua cạnh đó; có `cnt*(K-cnt)` cặp như thế, mỗi cặp dùng toàn bộ độ dài đoạn nén.
+*Answer:* Every pair with one endpoint below the edge and one outside crosses that edge; there are `cnt*(K-cnt)` such pairs, each traversing the entire compressed segment length.
 
-**Bài 11 — Trường hợp một đỉnh.** Với S={12}, cây ảo có bao nhiêu đỉnh/cạnh, rễ là ai?
+**Exercise 11 — Single-vertex case.** For `S={12}`, how many vertices/edges does the virtual tree have, and what is its root?
 
-*Đáp án:* **1 đỉnh**, **0 cạnh**, rễ ảo=12.
+*Answer:* **1 vertex**, **0 edges**, virtual `root=12`.
 
-**Bài 12 — Cây rỗng theo truy vấn.** Nếu S rỗng, một API có thể biểu diễn thế nào?
+**Exercise 12 — Empty query.** If S is empty, how can an API represent it?
 
-*Đáp án:* Theo demo: `root=-1`, danh sách node/edge rỗng. Đây là quy ước API cho **truy vấn rỗng**, không phải gốc hợp lệ.
+*Answer:* As in the demo: `root=-1`, empty node/edge lists. This is an API convention for an **empty query**, not a valid tree root.
 
-**Bài 13 — Có trọng số.** Nếu cha ảo p là tổ tiên của v trên cây gốc có trọng số, tính trọng số cạnh nén bằng cách nào?
+**Exercise 13 — Weighted tree.** If virtual parent p is an ancestor of v in a weighted original tree, how is the compressed edge weight computed?
 
-*Đáp án:* Dùng **`rootSum[v]-rootSum[p]`**. Không lấy `depth[v]-depth[p]` nếu độ dài cạnh không đồng nhất.
+*Answer:* Use **`rootSum[v]-rootSum[p]`**. Never use `depth[v]-depth[p]` when edge lengths vary.
 
-**Bài 14 — Thay đổi cây.** Có thể cập nhật một cạnh gốc rồi tiếp tục dùng tin/tout/up cũ không?
+**Exercise 14 — Tree modification.** Can you update an original edge and continue using old `tin/tout/up`?
 
-*Đáp án:* **Không** nếu thay đổi cấu trúc cây; DFS order và quan hệ tổ tiên có thể đổi, cần tiền xử lý lại hoặc cấu trúc động chuyên dụng.
+*Answer:* **No** if tree topology changes; DFS order and ancestor relationships can change, requiring rebuilding or specialized dynamic structures.
 
-**Bài 15 — Nhiều truy vấn.** Vì sao không nên clear mảng `marked[N]` sau mỗi truy vấn nếu K rất nhỏ?
+**Exercise 15 — Multiple queries.** Why shouldn't you clear a `marked[N]` array after every query when K is tiny?
 
-*Đáp án:* Clear toàn bộ N ô gây **O(N)** mỗi truy vấn, làm mất lợi thế O(K). Dùng danh sách node của cây ảo, `HashMap` kích thước O(K), hoặc kỹ thuật phiên/timestamp chỉ xóa những đỉnh đã chạm.
+*Answer:* Clearing all N entries costs **O(N)** per query, losing the O(K) speedup. Use the virtual tree's node list, an O(K) `HashMap`, or a version/timestamp array clearing only touched vertices.
 
-**Bài 16 — Kiểm tra tổng.** Với `S={8,9,10}`, tổng ba khoảng cách giữa terminal là bao nhiêu?
+**Exercise 16 — Sum check.** For `S={8,9,10}`, what is the sum of the three pairwise terminal distances?
 
-*Đáp án:* \(dist(8,9)+dist(8,10)+dist(9,10)=2+4+4=\boxed{10}\).
+*Answer:* \(dist(8,9)+dist(8,10)+dist(9,10)=2+4+4=\boxed{10}\).
 
-**Bài 17 — Tính tối thiểu.** Nếu bỏ một đỉnh không phải terminal nhưng nó là LCA của hai nhánh chứa terminal, có còn dựng được cây nén theo cạnh tổ tiên–hậu duệ như cũ không?
+**Exercise 17 — Minimality.** If you drop a non-terminal vertex that is the LCA of two terminal-containing branches, can you still form the compressed tree with the same ancestor–descendant edges?
 
-*Đáp án:* Không thể giữ đúng điểm hợp lưu nhánh bằng cùng một tập cạnh tổ tiên–hậu duệ nếu bỏ LCA đó. Nó phải được giữ làm điểm nối hoặc cần một biểu diễn phức tạp khác có ý nghĩa tương đương.
+*Answer:* You cannot preserve the exact branch junction using the same ancestor–descendant edges if that LCA is omitted. It must remain as a junction node unless a more complex equivalent representation is used.
 
-**Bài 18 — Thời gian.** Với K terminal phân biệt, Binary Lifting LCA O(log N), cần bao nhiêu lần LCA để bổ sung các đỉnh phân nhánh?
+**Exercise 18 — Time.** With K distinct terminals and O(log N) Binary Lifting LCA, how many LCA calls are needed to add branching points?
 
-*Đáp án:* **K−1 lần**, không phải \(K(K-1)/2\). Tổng dựng là \(O(K\log K+K\log N)\).
+*Answer:* **`K−1` calls**, not \(K(K-1)/2\). Total build time is \(O(K\log K+K\log N)\).
 
-**Tổng kết:** Khi chỉ một tập nhỏ S của cây gốc cần xử lý, hãy **sắp terminal theo tin**, thêm **LCA của các cặp liên tiếp**, loại trùng và dùng **stack tổ tiên** để tạo cây ảo. Cây ảo có tối đa **2K−1 đỉnh**, mỗi cạnh đại diện cho một đoạn đường tổ tiên–hậu duệ; độ dài nén là `depth[child]-depth[parent]` (hoặc hiệu rootSum nếu có trọng số). Cách dựng giữ nguyên quan hệ tổ tiên và khoảng cách giữa các terminal, cho phép chạy DP trên O(K) đỉnh thay vì quét O(N) đỉnh mỗi truy vấn.
+**Summary:** When only a small subset S of a rooted tree is needed per query, **sort terminals by `tin`**, add **LCAs of adjacent pairs**, deduplicate, and use an **ancestor stack** to construct the virtual tree. The virtual tree has at most **`2K−1` vertices**, each edge representing an ancestor–descendant path segment; compressed lengths equal `depth[child]-depth[parent]` (or `rootSum` differences when weighted). This preserves ancestry and distances among terminals, enabling O(K) DP instead of scanning O(N) vertices per query.

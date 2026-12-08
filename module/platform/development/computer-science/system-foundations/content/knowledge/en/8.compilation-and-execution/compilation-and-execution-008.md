@@ -1,217 +1,217 @@
-# Thông dịch, AOT, JIT và sự khác nhau giữa máy ảo với máy vật lý
+# Interpretation, AOT, JIT, and Differences Between Virtual Machines and Physical Machines
 
-## 1. Từ chương trình nguồn đến lúc lệnh được thực thi
+## 1. From Source Program to Instruction Execution
 
-Một chương trình được viết bằng ngôn ngữ bậc cao không tự chạy trực tiếp trên CPU. Trước hoặc trong lúc chạy, hệ thống cần biến đổi chương trình thành dạng mà một môi trường thực thi có thể xử lý.
+A program written in a high-level language does not run directly on the CPU on its own. Before or during execution, the system must transform the program into a form an execution environment can handle.
 
-Có nhiều con đường:
+There are several paths:
 
-- **Thông dịch (interpretation)**: một chương trình thông dịch đọc và thực hiện các cấu trúc của chương trình hoặc bytecode trong lúc chạy.
-- **Biên dịch trước (Ahead-of-Time compilation, AOT)**: dịch chương trình thành mã máy hoặc một dạng mã trung gian trước khi chương trình bắt đầu thực thi.
-- **Biên dịch đúng lúc chạy (Just-in-Time compilation, JIT)**: biên dịch một phần hoặc toàn bộ chương trình trong lúc chạy, thường dựa trên thông tin quan sát được từ workload thực tế.
+- **Interpretation**: an interpreter reads and executes constructs of a program or bytecode at runtime.
+- **Ahead-of-Time compilation (AOT)**: translates a program into machine code or an intermediate form before execution begins.
+- **Just-in-Time compilation (JIT)**: compiles part or all of a program during execution, often guided by profile data observed from the live workload.
 
-Một runtime hiện đại có thể kết hợp cả ba cách. Ví dụ, runtime có thể nạp bytecode, thông dịch các hàm ít được gọi, thu thập profile rồi JIT biên dịch các đoạn nóng thành mã máy tối ưu.
+A modern runtime may combine all three approaches. For example, a runtime can load bytecode, interpret infrequently called functions, collect profiles, and JIT-compile hot code paths into optimized machine code.
 
-Chủ đề thuộc chương Biên dịch và thực thi của Computer Science System Foundations. Nó kết nối compiler, runtime, CPU, instruction set architecture, bộ nhớ và ảo hóa để giải thích vì sao cùng một chương trình có thể chạy qua nhiều tầng, và vì sao máy ảo không đồng nghĩa với một máy vật lý khác.
+This topic belongs to the Compilation and Execution chapter of Computer Science System Foundations. It connects compilers, runtimes, CPUs, instruction set architectures, memory, and virtualization to explain why the same program can execute across multiple layers and why a virtual machine is not equivalent to another physical machine.
 
-## 2. Các tầng biểu diễn của chương trình
+## 2. Program Representation Layers
 
-Một chương trình có thể đi qua nhiều dạng biểu diễn trước khi CPU thực thi:
+A program can pass through several representation layers before CPU execution:
 
 ~~~mermaid
 flowchart TD
-    A["Mã nguồn"] --> B["Phân tích cú pháp và ngữ nghĩa"]
-    B --> C["Biểu diễn trung gian hoặc bytecode"]
-    C --> D{"Cách thực thi"}
+    A["Source code"] --> B["Syntactic and semantic analysis"]
+    B --> C["Intermediate representation or bytecode"]
+    C --> D{"Execution strategy"}
     D --> E["Interpreter"]
     D --> F["AOT compiler"]
     D --> G["JIT compiler"]
-    E --> H["Runtime thực hiện semantics bytecode"]
-    H --> K["CPU chạy mã native của interpreter/runtime"]
-    F --> I["Mã máy native"]
+    E --> H["Runtime executes bytecode semantics"]
+    H --> K["CPU runs native code of interpreter/runtime"]
+    F --> I["Native machine code"]
     G --> I
-    I --> J["Instruction set của CPU"]
+    I --> J["CPU instruction set"]
     J --> K
 ~~~
 
-Các tầng có vai trò khác nhau:
+The layers serve different roles:
 
-- **Mã nguồn** mô tả logic theo ngôn ngữ lập trình.
-- **Compiler front end** phân tích cú pháp, kiểm tra kiểu và ngữ nghĩa theo ngôn ngữ.
-- **Intermediate representation (IR)** là dạng trung gian để tối ưu và sinh mã.
-- **Bytecode** là tập lệnh cho một môi trường thực thi ảo, không nhất thiết là ISA của CPU thật.
-- **Native machine code** là lệnh theo ISA cụ thể như x86-64 hoặc AArch64.
-- **Runtime** cung cấp dịch vụ như nạp module, quản lý bộ nhớ, xử lý exception, đồng bộ và liên kết thư viện.
+- **Source code** describes logic in a programming language.
+- **Compiler front end** parses syntax, checks types, and enforces language semantics.
+- **Intermediate representation (IR)** is an intermediate form suited for optimization and code generation.
+- **Bytecode** is an instruction set for an abstract execution environment, not necessarily a real CPU's ISA.
+- **Native machine code** consists of instructions for a concrete ISA such as x86-64 or AArch64.
+- **Runtime** provides services such as module loading, memory management, exception handling, synchronization, and library linking.
 
-Không phải ngôn ngữ nào cũng có đầy đủ các tầng này. Một compiler AOT có thể dịch thẳng mã nguồn qua IR thành native code; một interpreter có thể đọc AST; một runtime khác có thể nạp bytecode rồi JIT từng hàm.
+Not every language includes all of these layers. An AOT compiler can translate source code via IR directly into native code; an interpreter can evaluate an AST directly; another runtime can load bytecode and JIT-compile individual functions.
 
-## 3. Thông dịch là gì?
+## 3. What Is Interpretation?
 
-Interpreter là chương trình thực thi logic của chương trình khác. Nó đọc một biểu diễn như mã nguồn, abstract syntax tree (AST) hoặc bytecode, sau đó thực hiện các thao tác tương ứng.
+An interpreter is a program that executes the logic of another program. It reads a representation such as source code, an abstract syntax tree (AST), or bytecode, and carries out the corresponding operations.
 
-Một vòng lặp thông dịch bytecode đơn giản:
+A simple bytecode interpreter loop:
 
 ~~~text
-while chương trình chưa kết thúc:
-    instruction = lấy lệnh tiếp theo
-    đọc operand và trạng thái runtime
-    thực hiện thao tác của instruction
-    cập nhật program counter
+while program has not ended:
+    instruction = fetch next instruction
+    read operands and runtime state
+    perform instruction operation
+    update program counter
 ~~~
 
-Ví dụ, bytecode có thể gồm các lệnh LOAD, ADD, CALL và RETURN. Interpreter đọc opcode, tìm cách xử lý tương ứng rồi cập nhật stack hoặc trạng thái máy ảo.
+For instance, bytecode may contain instructions such as `LOAD`, `ADD`, `CALL`, and `RETURN`. The interpreter reads the opcode, dispatches to its handler, and updates the virtual machine's stack or state.
 
-### 3.1. Thông dịch AST
+### 3.1. AST Interpretation
 
-Một interpreter có thể thực thi trực tiếp cây cú pháp trừu tượng:
+An interpreter can execute an abstract syntax tree directly:
 
 ~~~text
 evaluate(node):
-    nếu node là số:
-        trả về giá trị số
-    nếu node là phép cộng:
+    if node is a number:
+        return numeric value
+    if node is addition:
         left = evaluate(node.left)
         right = evaluate(node.right)
-        trả về left + right
-    nếu node là lời gọi hàm:
-        đánh giá đối số
-        gọi hàm theo môi trường hiện tại
+        return left + right
+    if node is a function call:
+        evaluate arguments
+        invoke function in current environment
 ~~~
 
-Mô hình này dễ triển khai cho ngôn ngữ nhỏ và công cụ học tập. Tuy nhiên, việc duyệt node và dispatch thao tác liên tục có thể tốn chi phí nếu chương trình chạy nhiều lần.
+This model is easy to implement for small languages and educational tools. However, repeatedly traversing tree nodes and dispatching operations can be costly for long-running programs.
 
-### 3.2. Thông dịch bytecode
+### 3.2. Bytecode Interpretation
 
-Thay vì đọc mã nguồn, interpreter có thể chạy bytecode đã được compiler chuyển đổi trước. Bytecode thường gọn và có cấu trúc dễ kiểm tra hơn AST hoặc mã nguồn.
+Instead of reading source text, an interpreter can execute pre-compiled bytecode. Bytecode is generally compact and easier to validate than an AST or raw source code.
 
-Ví dụ:
+Examples:
 
-- CPython thường biên dịch mã nguồn Python thành bytecode rồi thực thi bằng virtual machine của interpreter.
-- Một số runtime Java có thể thông dịch Java bytecode trước khi JIT biên dịch các đoạn nóng.
-- WebAssembly runtime có thể thông dịch hoặc biên dịch module WebAssembly tùy triển khai.
+- CPython typically compiles Python source code to bytecode and executes it in the interpreter's virtual machine.
+- Some Java runtimes interpret Java bytecode before JIT-compiling hot paths.
+- WebAssembly runtimes may interpret or compile WebAssembly modules depending on the implementation.
 
-Vì vậy, nói một ngôn ngữ là “thông dịch” không có nghĩa runtime luôn đọc từng ký tự mã nguồn mỗi khi thực hiện một phép toán.
+Calling a language "interpreted" therefore does not mean the runtime re-parses source characters on every arithmetic operation.
 
-### 3.3. Ưu điểm và giới hạn
+### 3.3. Advantages and Limitations
 
-Ưu điểm:
+Advantages:
 
-- Có thể chạy chương trình mà không cần tạo executable native riêng cho từng ISA.
-- Dễ kiểm tra, sandbox hoặc quan sát từng thao tác ở runtime.
-- Có thể khởi động nhanh với chương trình nhỏ nếu không phải biên dịch nhiều.
-- Hỗ trợ môi trường tương tác và phát triển linh hoạt.
+- Can run programs without generating separate native executables for each ISA.
+- Easy to inspect, sandbox, or instrument individual runtime operations.
+- Can start up quickly for small programs without heavy upfront compilation.
+- Supports interactive workflows and flexible development environments.
 
-Giới hạn:
+Limitations:
 
-- Dispatch và kiểm tra runtime có thể tạo overhead.
-- Tối ưu hóa toàn cục khó hơn nếu interpreter chỉ thực hiện từng lệnh.
-- Hiệu năng có thể thấp hơn mã native đã tối ưu cho workload dài.
-- Runtime vẫn cần quản lý bộ nhớ, exception và tương tác hệ điều hành.
+- Instruction dispatch and runtime checks can introduce overhead.
+- Global optimizations are harder if an interpreter executes one instruction at a time.
+- Throughput can be lower than optimized native code for long-running workloads.
+- The runtime still must manage memory, exceptions, and OS interactions.
 
-## 4. Biên dịch AOT
+## 4. Ahead-of-Time (AOT) Compilation
 
-**Ahead-of-Time compilation** chuyển chương trình thành dạng thực thi trước khi chạy. Trong trường hợp phổ biến, compiler tạo mã máy native cho một kiến trúc và hệ điều hành cụ thể.
+**Ahead-of-Time compilation** converts a program into an executable form before running it. Most commonly, the compiler emits native machine code for a specific CPU architecture and operating system.
 
 ~~~mermaid
 flowchart LR
-    A["Mã nguồn"] --> B["Compiler"]
-    B --> C["Tối ưu hóa"]
+    A["Source code"] --> B["Compiler"]
+    B --> C["Optimization"]
     C --> D["Object files"]
     D --> E["Linker"]
-    E --> F["Executable native"]
-    F --> G["Loader của hệ điều hành"]
+    E --> F["Native executable"]
+    F --> G["Operating system loader"]
     G --> H["CPU"]
 ~~~
 
-### 4.1. Compiler và linker
+### 4.1. Compiler and Linker
 
-Compiler thường dịch từng đơn vị nguồn thành object file chứa mã máy, dữ liệu và thông tin relocation. Linker kết hợp các object file và thư viện để tạo executable hoặc shared library.
+The compiler translates each translation unit into an object file containing machine code, data, and relocation metadata. The linker combines object files and libraries to produce an executable or shared library.
 
-Ở thời điểm chạy, loader của hệ điều hành ánh xạ executable và thư viện vào không gian địa chỉ, chuẩn bị stack, heap, các segment và chuyển quyền điều khiển đến điểm vào chương trình.
+At runtime, the OS loader maps the executable and libraries into the address space, sets up stack, heap, and segments, and transfers control to the program entry point.
 
-### 4.2. Ưu điểm của AOT
+### 4.2. Advantages of AOT
 
-- Phần lớn chi phí biên dịch đã được trả trước khi chương trình chạy.
-- Có thể khởi động nhanh vì không cần JIT nhiều mã trong lần chạy đầu.
-- Dễ triển khai binary cố định trong môi trường đã biết.
-- Compiler có thể tối ưu mạnh khi biết target ISA và các cờ build.
-- Không cần mang theo một compiler JIT đầy đủ trong runtime.
+- Most compilation cost is paid before the program starts running.
+- Fast startup since little or no runtime JIT compilation is needed on launch.
+- Easy to deploy fixed binaries into known environments.
+- Compilers can optimize aggressively when target ISA and build flags are known.
+- No need to bundle a full JIT compiler inside the runtime.
 
-### 4.3. Giới hạn của AOT
+### 4.3. Limitations of AOT
 
-- Binary native thường phụ thuộc ISA, ABI, hệ điều hành và thư viện.
-- Nếu không dùng profile-guided optimization, compiler thường không biết chính xác kiểu dữ liệu, nhánh và tần suất hàm của workload thực tế.
-- Một binary tối ưu cho CPU cụ thể có thể không chạy trên CPU khác nếu dùng instruction extension không được hỗ trợ.
-- Thay đổi cấu hình hoặc dữ liệu runtime có thể khiến một số giả định tối ưu không còn phù hợp.
+- Native binaries are typically tied to a specific ISA, ABI, OS, and libraries.
+- Without profile-guided optimization, the compiler generally does not know actual runtime types, branch biases, or call frequencies.
+- A binary optimized for a specific CPU may fail on older CPUs if it uses unsupported instruction extensions.
+- Changing runtime configurations or inputs can invalidate static optimization assumptions.
 
-### 4.4. Cross-compilation
+### 4.4. Cross-Compilation
 
-Compiler có thể chạy trên một máy nhưng tạo mã cho máy đích khác. Ví dụ, developer dùng máy x86-64 để biên dịch executable AArch64 cho thiết bị ARM.
+A compiler can run on one machine while emitting code for a different target machine. For instance, a developer on an x86-64 machine compiles an AArch64 executable for an ARM device.
 
-Máy chạy compiler là **build host**; nền tảng mà binary được tạo để chạy là **target**. Cross-compilation hữu ích cho embedded system, thiết bị di động và build pipeline, nhưng cần toolchain, thư viện và ABI tương thích với target.
+The machine running the compiler is the **build host**; the platform the binary is built to run on is the **target**. Cross-compilation is vital for embedded systems, mobile devices, and build pipelines, though it requires target-compatible toolchains, libraries, and ABIs.
 
-## 5. Biên dịch JIT
+## 5. Just-in-Time (JIT) Compilation
 
-**Just-in-Time compilation** thực hiện biên dịch trong khi chương trình đang chạy. Runtime có thể bắt đầu bằng thông dịch hoặc mã ít tối ưu, rồi quan sát hành vi và biên dịch các đoạn được thực thi thường xuyên thành native code.
+**Just-in-Time compilation** compiles code while the program is running. A runtime may start with interpretation or minimally optimized code, observe execution behavior, and compile frequently executed sections into native code.
 
-Một quy trình JIT phổ biến:
+A typical JIT pipeline:
 
-1. Nạp bytecode hoặc biểu diễn trung gian.
-2. Thông dịch hoặc chạy mã ở mức tối ưu thấp.
-3. Thu thập profile như số lần gọi hàm, kiểu dữ liệu và nhánh thường đi qua.
-4. Xác định hot method hoặc hot loop.
-5. JIT compiler tối ưu và sinh mã native.
-6. Runtime chuyển luồng thực thi sang mã đã biên dịch.
+1. Load bytecode or intermediate representation.
+2. Interpret or execute baseline-compiled code.
+3. Collect profiles such as call counts, observed data types, and common branch paths.
+4. Identify hot methods or hot loops.
+5. JIT compiler optimizes and emits native machine code.
+6. Runtime transfers execution to the compiled code.
 
 ~~~mermaid
 flowchart TD
-    A["Nạp bytecode"] --> B["Thông dịch hoặc chạy baseline code"]
-    B --> C["Thu thập profile"]
-    C --> D{"Đoạn mã đủ nóng?"}
-    D -->|Chưa| B
-    D -->|Đủ nóng| E["JIT tối ưu và sinh native code"]
-    E --> F["Chạy mã native"]
-    F --> G{"Giả định tối ưu còn đúng?"}
-    G -->|Có| F
-    G -->|Không| H["Deoptimization"]
+    A["Load bytecode"] --> B["Interpret or run baseline code"]
+    B --> C["Collect profiles"]
+    C --> D{"Code sufficiently hot?"}
+    D -->|Not yet| B
+    D -->|Hot| E["JIT optimize and emit native code"]
+    E --> F["Execute native code"]
+    F --> G{"Optimization assumptions still valid?"}
+    G -->|Yes| F
+    G -->|No| H["Deoptimization"]
     H --> B
 ~~~
 
-### 5.1. Hot code
+### 5.1. Hot Code
 
-Một hàm được gọi hàng triệu lần hoặc một vòng lặp chạy nhiều lần có thể trở thành hot code. Nếu JIT chỉ tối ưu đoạn này, nó tránh phải trả chi phí biên dịch tối ưu cho toàn bộ chương trình.
+A function invoked millions of times or a heavily iterated loop becomes hot code. By optimizing only hot paths, the JIT avoids paying full optimization costs across rarely executed code.
 
-Ví dụ, một ứng dụng server có thể có một số handler nhận phần lớn request. Runtime thu thập profile rồi tối ưu các handler thường xuyên được gọi.
+For instance, a server application may have a few handlers processing the bulk of requests. The runtime collects profiles and optimizes those frequently hit handlers.
 
-### 5.2. Profile-guided optimization
+### 5.2. Profile-Guided Optimization
 
-JIT có thể quan sát:
+A JIT can observe:
 
-- Hàm nào được gọi thường xuyên.
-- Một call site thường nhận object thuộc kiểu nào.
-- Nhánh điều kiện nào thường đúng.
-- Vòng lặp có thể vectorize hoặc unroll không.
-- Một lời gọi có thể inline an toàn dưới giả định nào.
+- Which functions are called most frequently.
+- Which concrete object types appear at a call site.
+- Which conditional branches are usually taken.
+- Whether loops are good candidates for vectorization or unrolling.
+- Under which assumptions a call site can be safely inlined.
 
-Thông tin runtime giúp compiler tối ưu theo workload thực tế. Tuy nhiên, profile chỉ là quan sát trong một khoảng thời gian; workload thay đổi có thể làm các giả định cũ sai.
+Runtime profiling lets the compiler tailor optimizations to the actual workload. However, profiles reflect only past observations; shifting workloads can invalidate earlier assumptions.
 
 ### 5.3. Deoptimization
 
-JIT có thể tối ưu dựa trên giả định như một biến thường có kiểu cụ thể hoặc một lời gọi thường trỏ đến một implementation. Nếu giả định bị phá vỡ, runtime cần quay lại đường thực thi tổng quát hơn.
+A JIT may optimize under speculative assumptions, such as a variable always holding a specific type or a call site always targeting one implementation. If an assumption breaks, the runtime must fall back to a more general execution path.
 
-**Deoptimization** chuyển trạng thái đang chạy từ mã tối ưu về trạng thái mà interpreter hoặc mã ít tối ưu có thể tiếp tục. Runtime phải tái tạo stack frame, biến cục bộ và vị trí thực thi tương ứng.
+**Deoptimization** transitions live execution state from optimized machine code back to a state where an interpreter or baseline code can continue. The runtime must reconstruct stack frames, local variables, and the corresponding execution point.
 
-Deoptimization là một phần có chủ đích của JIT speculative optimization, không nhất thiết là lỗi chương trình. Nếu xảy ra quá thường xuyên, nó có thể làm giảm hiệu năng.
+Deoptimization is an intentional part of speculative JIT optimization, not necessarily a program bug. However, if it triggers too frequently, performance can degrade.
 
-## 6. Tiered compilation
+## 6. Tiered Compilation
 
-Một runtime không nhất thiết chỉ có interpreter và một mức JIT. **Tiered compilation** dùng nhiều tầng thực thi:
+A runtime need not consist of only an interpreter and a single JIT level. **Tiered compilation** uses multiple execution tiers:
 
-- Interpreter hoặc baseline compiler để khởi động nhanh.
-- Compiler mức trung gian để tạo mã nhanh với tối ưu cơ bản.
-- Optimizing compiler để tạo mã tốt hơn cho hot code.
+- Interpreter or baseline compiler for fast startup.
+- Mid-tier compiler to emit code quickly with basic optimizations.
+- Optimizing compiler for peak code quality on hot paths.
 
-Ví dụ khái quát:
+Conceptual progression:
 
 ~~~text
 Bytecode
@@ -219,381 +219,381 @@ Bytecode
    v
 Interpreter / baseline
    |
-   | profile cho thấy hot
+   | profile shows hotness
    v
-Compiler mức trung gian
+Mid-tier compiler
    |
-   | profile ổn định hơn
+   | profile stabilizes
    v
 Optimizing JIT
 ~~~
 
-Lợi ích là runtime có thể phản hồi sớm, sau đó cải thiện throughput khi có đủ dữ liệu profile. Đổi lại, hệ thống phải quản lý nhiều phiên bản mã, code cache, profile và các lần chuyển tầng.
+The benefit is responsive startup followed by higher throughput once profile data stabilizes. The trade-off is managing multiple code versions, code caches, profiles, and tier transitions.
 
-## 7. So sánh Interpreter, AOT và JIT
+## 7. Comparing Interpreter, AOT, and JIT
 
-| Tiêu chí | Interpreter | AOT | JIT |
+| Criterion | Interpreter | AOT | JIT |
 |---|---|---|---|
-| Thời điểm dịch | Trong lúc chạy | Trước khi chạy | Trong lúc chạy |
-| Đầu vào thường gặp | AST hoặc bytecode | Mã nguồn hoặc IR | Bytecode hoặc IR |
-| Kết quả | Thực hiện qua interpreter | Binary hoặc artifact đã biên dịch | Native code được tạo động |
-| Chi phí lúc khởi động | Có thể thấp | Thường thấp nếu binary sẵn sàng | Có thể có chi phí profile/biên dịch |
-| Hiệu năng dài hạn | Phụ thuộc interpreter | Ổn định, có thể tối ưu trước | Có thể cao nhờ profile runtime |
-| Phụ thuộc target | Thường thấp hơn ở dạng bytecode | Native binary phụ thuộc target | Runtime cần hỗ trợ target và sinh mã phù hợp |
-| Bộ nhớ | Interpreter và trạng thái runtime | Mã và runtime cần thiết | Có thêm code cache và profile |
-| Tình huống phù hợp | Script, tương tác, bytecode VM | CLI, embedded, startup nhạy cảm | Runtime server, ứng dụng chạy lâu |
+| Compilation timing | At runtime | Before execution | At runtime |
+| Typical input | AST or bytecode | Source code or IR | Bytecode or IR |
+| Output | Executed via interpreter | Compiled binary or artifact | Dynamically generated native code |
+| Startup cost | Can be low | Typically low once binary is ready | Can incur profiling/compilation overhead |
+| Long-term throughput | Limited by interpreter | Consistent, pre-optimized | Can be high using runtime profiles |
+| Target dependence | Lower in bytecode form | Native binary depends on target | Runtime must support target and emit code |
+| Memory footprint | Interpreter and runtime state | Code and required runtime | Adds code cache and profiles |
+| Suitable scenarios | Scripting, interactive tools, bytecode VMs | CLI tools, embedded, startup-sensitive apps | Servers, long-running applications |
 
-Không có phương pháp nào luôn nhanh nhất. Kết quả phụ thuộc thời gian chạy, kích thước ứng dụng, workload, compiler, runtime, CPU và yêu cầu triển khai.
+No single model is universally fastest. Outcomes depend on execution duration, application size, workload, compiler, runtime, CPU, and deployment constraints.
 
-## 8. Máy ảo là gì?
+## 8. What Is a Virtual Machine?
 
-Thuật ngữ **máy ảo (virtual machine, VM)** có ít nhất hai cách dùng quan trọng trong hệ thống máy tính:
+The term **virtual machine (VM)** has at least two important meanings in computer systems:
 
-1. **Máy ảo ngôn ngữ hoặc runtime VM**: cung cấp một mô hình thực thi trừu tượng cho bytecode hoặc chương trình, ví dụ JVM và .NET CLR.
-2. **Máy ảo hệ thống (system VM)**: mô phỏng hoặc ảo hóa một máy tính hoàn chỉnh để chạy hệ điều hành khách, ví dụ một VM chạy Linux trên hypervisor.
+1. **Language or runtime virtual machine**: provides an abstract execution model for bytecode or programs, such as the JVM and .NET CLR.
+2. **System virtual machine**: emulates or virtualizes an entire computer to run a guest operating system, such as a Linux VM running on a hypervisor.
 
-Hai loại máy ảo có mục tiêu và ranh giới khác nhau. Trong chủ đề biên dịch và thực thi, runtime VM giúp giải thích bytecode, interpreter và JIT; system VM giúp so sánh máy ảo với máy vật lý ở tầng phần cứng và hệ điều hành.
+Both types of VMs have distinct goals and boundaries. In compilation and execution, runtime VMs explain bytecode, interpreters, and JITs; system VMs serve to compare virtual machines with physical hardware at the hardware and OS levels.
 
-## 9. Máy ảo ngôn ngữ (runtime virtual machine)
+## 9. Language Virtual Machines (Runtime Virtual Machines)
 
-Runtime VM định nghĩa một môi trường trừu tượng để thực thi chương trình. Nó có thể định nghĩa:
+A runtime VM defines an abstract environment for executing programs. It may define:
 
-- Tập lệnh bytecode.
-- Kiểu dữ liệu và quy tắc tính toán.
-- Stack frame và cách gọi hàm.
-- Mô hình heap và tham chiếu object.
-- Xử lý exception.
-- Quy tắc nạp class/module.
-- Cơ chế quản lý bộ nhớ và tương tác với native code.
+- A bytecode instruction set.
+- Data types and arithmetic rules.
+- Stack frames and function-calling semantics.
+- Heap model and object references.
+- Exception handling.
+- Class/module loading rules.
+- Memory management and native-code interop mechanisms.
 
 ### 9.1. Java Virtual Machine
 
-Java compiler thường biên dịch mã nguồn Java thành bytecode trong file class. JVM nạp và xác minh bytecode, sau đó thực thi bằng interpreter, JIT hoặc kết hợp nhiều tầng.
+The Java compiler typically compiles Java source into bytecode inside `.class` files. The JVM loads and verifies bytecode, then executes it via interpreter, JIT, or multi-tiered execution.
 
-Bytecode JVM không phải lệnh x86-64 hay AArch64. JVM implementation trên từng nền tảng sẽ ánh xạ bytecode sang hành vi phù hợp với CPU và hệ điều hành bên dưới.
+JVM bytecode is not x86-64 or AArch64 instructions. Each platform's JVM implementation maps bytecode semantics onto behaviors compatible with the underlying CPU and OS.
 
 ### 9.2. .NET Common Language Runtime
 
-.NET compiler thường tạo Intermediate Language (IL) cùng metadata. CLR nạp assembly, kiểm tra và quản lý thực thi. Tùy runtime và cấu hình, IL có thể được JIT thành native code hoặc được biên dịch trước bằng công cụ như Native AOT.
+The .NET compiler typically emits Intermediate Language (IL) alongside metadata. The CLR loads assemblies, verifies them, and manages execution. Depending on runtime and configuration, IL can be JIT-compiled to native code or compiled ahead of time using tools such as Native AOT.
 
-### 9.3. WebAssembly runtime
+### 9.3. WebAssembly Runtime
 
-WebAssembly (Wasm) định nghĩa một định dạng mã và mô hình thực thi có cấu trúc. Runtime có thể xác minh module, thông dịch hoặc biên dịch Wasm thành mã native. Wasm thường được dùng trong trình duyệt và cả môi trường server.
+WebAssembly (Wasm) defines a structured binary code format and execution model. Runtimes can validate modules and either interpret or compile Wasm to native code. Wasm is commonly used in browsers as well as server environments.
 
-### 9.4. Runtime VM không nhất thiết là một máy tính có hệ điều hành riêng
+### 9.4. A Runtime VM Is Not Necessarily a Computer with Its Own OS
 
-JVM hoặc CLR thường chạy như một tiến trình trong hệ điều hành host. Nó không nhất thiết khởi động một guest OS hoặc mô phỏng đầy đủ thiết bị phần cứng. Runtime VM cung cấp môi trường thực thi cho chương trình bên trong tiến trình đó.
+The JVM or CLR typically runs as a process inside a host operating system. It does not normally boot a guest OS or emulate full hardware devices. A runtime VM provides a managed execution environment for programs inside that process.
 
-## 10. Máy vật lý và instruction set
+## 10. Physical Machines and Instruction Sets
 
-Máy vật lý là hệ thống phần cứng thực sự gồm:
+A physical machine is real hardware consisting of:
 
-- CPU và các lõi xử lý.
-- Thanh ghi, cache và MMU.
+- CPU and processing cores.
+- Registers, caches, and MMU.
 - RAM.
-- Thiết bị lưu trữ.
-- Bộ điều khiển và thiết bị I/O.
-- Bus và các liên kết phần cứng.
+- Storage devices.
+- Controllers and I/O devices.
+- Buses and hardware interconnects.
 
-CPU thực thi các instruction theo **Instruction Set Architecture (ISA)**. ISA định nghĩa tập lệnh, thanh ghi kiến trúc, chế độ địa chỉ, mô hình bộ nhớ và các hành vi quan sát được ở mức máy.
+The CPU executes instructions defined by its **Instruction Set Architecture (ISA)**. The ISA defines instructions, architectural registers, addressing modes, memory models, and observable machine-level behavior.
 
-Ví dụ ISA:
+Example ISAs:
 
-- x86-64 phổ biến trên nhiều máy chủ và máy tính cá nhân.
-- AArch64 được dùng trong nhiều thiết bị ARM và máy chủ.
-- RISC-V là ISA mở được dùng trong nghiên cứu và nhiều loại thiết bị.
+- x86-64, common across servers and personal computers.
+- AArch64, used across ARM devices and servers.
+- RISC-V, an open ISA used in research and diverse hardware.
 
-Một executable native cần tương thích với ISA, ABI, định dạng executable và môi trường hệ điều hành mục tiêu.
+A native executable must be compatible with the target ISA, ABI, executable format, and OS environment.
 
-## 11. Máy ảo hệ thống và hypervisor
+## 11. System Virtual Machines and Hypervisors
 
-System VM mô phỏng hoặc ảo hóa một máy tính có CPU, RAM, thiết bị lưu trữ và thiết bị mạng ảo. Một hệ điều hành khách (guest OS) chạy bên trong VM như thể nó đang sử dụng phần cứng riêng.
+A system VM emulates or virtualizes a computer with virtual CPUs, RAM, storage, and network devices. A guest operating system runs inside the VM as if it owned dedicated hardware.
 
-**Hypervisor** là lớp quản lý các VM và phân chia tài nguyên phần cứng.
+A **hypervisor** is the layer that manages VMs and partitions physical hardware resources.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng trong guest"] --> B["Guest OS"]
-    B --> C["Thiết bị và CPU ảo"]
+    A["Applications in guest"] --> B["Guest OS"]
+    B --> C["Virtual devices and vCPU"]
     C --> D["Hypervisor"]
-    D --> E["CPU, RAM, storage và NIC vật lý"]
+    D --> E["Physical CPU, RAM, storage, and NIC"]
 ~~~
 
-### 11.1. Type 1 hypervisor
+### 11.1. Type 1 Hypervisor
 
-Type 1 thường chạy trực tiếp trên phần cứng hoặc trên một lớp nền rất mỏng, quản lý nhiều guest VM. Nó thường được dùng trong hạ tầng máy chủ và trung tâm dữ liệu.
+Type 1 hypervisors typically run directly on bare metal or a very thin base layer, managing multiple guest VMs. They are widely used in server infrastructure and data centers.
 
-### 11.2. Type 2 hypervisor
+### 11.2. Type 2 Hypervisor
 
-Type 2 chạy như một ứng dụng trên hệ điều hành host. Hypervisor sử dụng dịch vụ của host để truy cập CPU, RAM, lưu trữ và thiết bị.
+Type 2 hypervisors run as applications atop a host operating system, using host services to access CPU, RAM, storage, and devices.
 
-Phân loại type 1/type 2 là mô hình khái quát; sản phẩm thực tế có thể có kiến trúc lai và thành phần đặc thù.
+The Type 1 / Type 2 taxonomy is a conceptual model; real-world products may have hybrid architectures and specialized components.
 
-### 11.3. Hardware-assisted virtualization
+### 11.3. Hardware-Assisted Virtualization
 
-CPU hiện đại có hỗ trợ ảo hóa phần cứng, ví dụ Intel VT-x hoặc AMD-V. Các tính năng này giúp hypervisor quản lý guest execution và chuyển đổi quyền điều khiển an toàn hơn.
+Modern CPUs include hardware virtualization support, such as Intel VT-x or AMD-V. These extensions help hypervisors run guest code safely and switch control more efficiently.
 
-MMU và cơ chế như Extended Page Tables (EPT) hoặc Nested Page Tables (NPT) hỗ trợ ánh xạ địa chỉ bộ nhớ của guest sang địa chỉ vật lý host.
+MMU features such as Extended Page Tables (EPT) or Nested Page Tables (NPT) assist in translating guest physical addresses to host physical addresses.
 
-Ảo hóa phần cứng giúp giảm nhiều chi phí so với giả lập hoàn toàn, nhưng vẫn có overhead do VM exit, quản lý bộ nhớ, I/O ảo và tranh chấp tài nguyên.
+Hardware-assisted virtualization reduces overhead compared to full emulation, though overhead still exists from VM exits, memory management, virtual I/O, and resource contention.
 
-## 12. Giả lập và ảo hóa không giống nhau
+## 12. Emulation and Virtualization Are Not Identical
 
-**Emulation** mô phỏng hành vi của một kiến trúc hoặc thiết bị khác. Nó có thể cho phép chạy phần mềm được biên dịch cho ISA khác, nhưng phải chuyển đổi hoặc mô phỏng các lệnh và thiết bị.
+**Emulation** mimics the behavior of a different architecture or device. It allows running software compiled for a different ISA by translating or simulating instructions and devices.
 
-**Virtualization** thường cho guest chạy trên cùng ISA với host, sử dụng hỗ trợ CPU và hypervisor để chia sẻ tài nguyên phần cứng.
+**Virtualization** typically runs guests on the same ISA as the host, leveraging CPU hardware extensions and a hypervisor to share physical hardware.
 
-| Đặc điểm | Emulation | Hardware virtualization |
+| Characteristic | Emulation | Hardware Virtualization |
 |---|---|---|
-| ISA guest và host | Có thể khác nhau | Thường cùng ISA |
-| Cách thực hiện | Mô phỏng/chuyển dịch hành vi | Guest chạy với hỗ trợ ảo hóa |
-| Overhead | Có thể cao khi phải dịch lệnh | Thường thấp hơn khi workload được hỗ trợ |
-| Tình huống | Chạy phần mềm cho kiến trúc khác, giả lập thiết bị | Chạy nhiều guest OS trên cùng máy |
+| Guest and host ISA | Can differ | Typically the same ISA |
+| Mechanism | Simulates/translates behavior | Guest runs directly with hardware virtualization support |
+| Overhead | Can be high when translating instructions | Usually lower for supported workloads |
+| Use cases | Running software built for another ISA, device simulation | Running multiple guest OSes on one machine |
 
-Một số hệ thống kết hợp cả hai, ví dụ giả lập thiết bị hoặc kiến trúc trong khi dùng virtualization cho phần còn lại.
+Some systems combine both, such as emulating specific devices or architectures while using virtualization for the rest.
 
-## 13. Máy ảo hệ thống khác máy vật lý như thế nào?
+## 13. How Do System VMs Differ from Physical Machines?
 
-| Tiêu chí | Máy vật lý | Máy ảo hệ thống |
+| Criterion | Physical Machine | System Virtual Machine |
 |---|---|---|
-| CPU | CPU thật | vCPU được hypervisor lập lịch lên CPU thật |
-| RAM | RAM vật lý | RAM guest được ánh xạ lên RAM host |
-| Lưu trữ | Thiết bị thật hoặc volume | Đĩa ảo thường được lưu trong file hoặc volume backend |
-| Thiết bị mạng | NIC vật lý | NIC ảo nối qua switch ảo hoặc backend |
-| Firmware/boot | Firmware của máy | Firmware ảo như UEFI/BIOS ảo |
-| Hệ điều hành | Chạy trực tiếp trên phần cứng hoặc nền tảng của máy | Guest OS chạy trên phần cứng ảo |
-| Cô lập | Ranh giới phần cứng và OS của máy | Ranh giới do hypervisor và cấu hình VM cung cấp |
-| Hiệu năng | Không có tầng hypervisor cho workload trực tiếp | Gần native với workload phù hợp, nhưng có thể có overhead |
-| Di chuyển | Cần di chuyển phần cứng hoặc tái cài đặt | Có thể snapshot, clone hoặc live migrate tùy nền tảng |
+| CPU | Physical CPU | vCPUs scheduled onto physical CPUs by the hypervisor |
+| RAM | Physical RAM | Guest RAM mapped onto host RAM |
+| Storage | Physical drives or volumes | Virtual disks typically backed by files or storage volumes |
+| Network device | Physical NIC | Virtual NIC connected via virtual switch or backend |
+| Firmware/boot | Hardware firmware | Virtual firmware such as virtual UEFI/BIOS |
+| Operating system | Runs directly on machine hardware/platform | Guest OS runs on virtualized hardware |
+| Isolation | Physical hardware and OS boundaries | Boundaries enforced by hypervisor and VM config |
+| Performance | No hypervisor layer for direct workloads | Near-native for suitable workloads, though overhead may apply |
+| Migration | Requires hardware moves or reinstallation | Can snapshot, clone, or live migrate depending on platform |
 
-Máy ảo không có CPU vật lý riêng chỉ dành cho nó trừ khi được cấu hình pinning hoặc cấp phát chuyên biệt. vCPU là tài nguyên logic; hypervisor quyết định khi nào vCPU được chạy trên một CPU vật lý.
+A VM does not own dedicated physical CPU cores unless pinned or explicitly reserved. A vCPU is a logical resource; the hypervisor decides when each vCPU runs on a physical core.
 
-## 14. Địa chỉ bộ nhớ trong máy ảo
+## 14. Memory Addresses in a Virtual Machine
 
-Trong môi trường ảo hóa, địa chỉ mà guest OS sử dụng không nhất thiết là địa chỉ RAM vật lý.
+In virtualized environments, addresses seen by the guest OS are not necessarily real physical RAM addresses.
 
-Có thể phân biệt:
+We can distinguish:
 
-- **Guest virtual address**: địa chỉ ảo mà tiến trình trong guest sử dụng.
-- **Guest physical address**: địa chỉ vật lý mà guest OS nhìn thấy.
-- **Host physical address**: địa chỉ RAM vật lý thực trên máy host.
+- **Guest virtual address**: virtual address used by a process inside the guest.
+- **Guest physical address**: physical address perceived by the guest OS.
+- **Host physical address**: real physical RAM address on the host machine.
 
-MMU và hypervisor phối hợp ánh xạ qua các tầng. Với nested paging, CPU có thể hỗ trợ dịch guest physical address sang host physical address mà không cần hypervisor can thiệp ở mỗi lần truy cập bộ nhớ.
+The MMU and hypervisor coordinate translation across these layers. With nested paging, the CPU assists in translating guest physical addresses to host physical addresses without hypervisor intervention on every memory access.
 
-Việc ánh xạ nhiều tầng có thể tăng chi phí TLB miss hoặc page table walk trong một số tình huống. Các tính năng phần cứng hiện đại giảm overhead nhưng không làm biến mất mọi chi phí ảo hóa.
+Multi-level translation can increase TLB miss or page-table-walk costs in certain workloads. Modern hardware reduces this overhead, though it does not eliminate all virtualization costs.
 
-## 15. Thiết bị I/O trong máy ảo
+## 15. I/O Devices in a Virtual Machine
 
-Guest OS nhìn thấy thiết bị ảo như disk controller, NIC hoặc GPU ảo. Khi guest gửi I/O, yêu cầu có thể đi qua:
+A guest OS sees virtual devices such as virtual disk controllers, NICs, or GPUs. When the guest issues I/O, requests can travel through:
 
-1. Driver trong guest.
-2. Thiết bị ảo hoặc virtio interface.
-3. Hypervisor hoặc backend process.
-4. Driver host.
-5. Thiết bị vật lý hoặc storage/network backend.
+1. Guest driver.
+2. Virtual device or virtio interface.
+3. Hypervisor or backend process.
+4. Host driver.
+5. Physical device or storage/network backend.
 
-Thiết bị ảo có thể dùng emulation, paravirtualization hoặc passthrough.
+Virtual devices can use emulation, paravirtualization, or passthrough:
 
-- **Emulated device** mô phỏng thiết bị quen thuộc để guest dùng driver tương thích.
-- **Paravirtualized device** dùng giao diện được thiết kế cho ảo hóa, giảm chi phí mô phỏng; ví dụ virtio.
-- **Passthrough** cho VM truy cập thiết bị vật lý hoặc chức năng thiết bị được gán riêng, thường cần IOMMU và cấu hình phù hợp.
+- **Emulated devices** mimic standard hardware so guests can use existing drivers.
+- **Paravirtualized devices** expose virtualization-aware interfaces to cut emulation overhead, such as virtio.
+- **Passthrough** grants a VM direct access to a physical device or dedicated function, typically requiring an IOMMU and specific configuration.
 
-Passthrough có thể tăng hiệu năng I/O nhưng giảm tính linh hoạt trong chia sẻ, snapshot hoặc live migration tùy thiết bị.
+Passthrough can boost I/O performance while reducing flexibility for sharing, snapshots, or live migration depending on the device.
 
-## 16. Runtime VM và system VM: so sánh trực tiếp
+## 16. Runtime VM vs. System VM: Direct Comparison
 
-Hai loại VM có thể cùng xuất hiện trên một máy:
+Both kinds of VMs can run together on a single machine:
 
-| Tiêu chí | Runtime VM (JVM/CLR) | System VM (guest OS) |
+| Criterion | Runtime VM (JVM/CLR) | System VM (Guest OS) |
 |---|---|---|
-| Đối tượng được ảo hóa | Môi trường thực thi ngôn ngữ | Máy tính và thiết bị phần cứng |
-| Thành phần chính | Bytecode, stack, heap, runtime services | vCPU, RAM, disk, NIC và guest firmware |
-| Hệ điều hành riêng | Thường không | Có guest OS |
-| Thành phần quản lý | Interpreter/JIT/runtime | Hypervisor |
-| Đơn vị thực thi | Method, function, bytecode hoặc module | Tiến trình và kernel của guest OS |
-| Mục tiêu | Tính di động mã, quản lý runtime, tối ưu động | Cô lập máy, hợp nhất phần cứng, chạy nhiều OS |
-| Ví dụ | JVM, CLR, Wasm runtime | KVM, Hyper-V, VMware ESXi, Xen |
+| What is virtualized | Language execution environment | Computer and hardware devices |
+| Key components | Bytecode, stack, heap, runtime services | vCPU, RAM, disk, NIC, and guest firmware |
+| Separate OS | Usually no | Has a guest OS |
+| Managing layer | Interpreter/JIT/runtime | Hypervisor |
+| Execution unit | Method, function, bytecode, or module | Guest OS processes and kernel |
+| Purpose | Code portability, runtime management, dynamic optimization | Machine isolation, hardware consolidation, running multiple OSes |
+| Examples | JVM, CLR, Wasm runtime | KVM, Hyper-V, VMware ESXi, Xen |
 
-Ví dụ: một ứng dụng Java có thể chạy trong JVM bên trong một máy ảo Linux. JVM là runtime VM; Linux guest là hệ điều hành chạy trong system VM; hypervisor quản lý system VM; CPU và RAM vật lý nằm ở host.
+For example, a Java application can run inside a JVM on a Linux VM. The JVM is the runtime VM; the Linux guest is the OS inside the system VM; the hypervisor manages the system VM; and the physical CPU and RAM live on the host.
 
-## 17. Container khác máy ảo
+## 17. Containers Differ from Virtual Machines
 
-Container thường bị gọi nhầm là máy ảo. Container chia sẻ kernel của hệ điều hành host nhưng dùng cơ chế cô lập tiến trình và tài nguyên như namespaces, cgroups và filesystem layers.
+Containers are often mistakenly called virtual machines. Containers share the host operating system's kernel while using process and resource isolation primitives such as namespaces, cgroups, and filesystem layers.
 
 ~~~mermaid
 flowchart TD
-    subgraph VM["Máy ảo hệ thống"]
-        A["Ứng dụng A"] --> B["Guest OS A"]
-        C["Ứng dụng B"] --> D["Guest OS B"]
+    subgraph VM["System Virtual Machines"]
+        A["App A"] --> B["Guest OS A"]
+        C["App B"] --> D["Guest OS B"]
         B --> H["Hypervisor"]
         D --> H
     end
-    H --> P["Phần cứng"]
-    subgraph CT["Container trên một host"]
-        E["Container A"] --> K["Kernel host"]
+    H --> P["Hardware"]
+    subgraph CT["Containers on a Host"]
+        E["Container A"] --> K["Host Kernel"]
         F["Container B"] --> K
     end
-    K --> Q["Phần cứng"]
+    K --> Q["Hardware"]
 ~~~
 
-Điểm khác nhau:
+Key differences:
 
-- VM hệ thống có guest kernel riêng; container chia sẻ kernel host.
-- VM thường tạo ranh giới ảo hóa phần cứng; container cô lập ở cấp hệ điều hành.
-- Container thường khởi động nhanh và nhẹ hơn vì không boot một guest OS đầy đủ.
-- VM có thể chạy guest OS khác host nếu hypervisor hỗ trợ kiến trúc đó; container cần tương thích kernel host.
+- System VMs run separate guest kernels; containers share the host kernel.
+- VMs generally establish hardware-virtualization boundaries; containers isolate at the OS level.
+- Containers typically start faster and are lighter since they do not boot a full guest OS.
+- VMs can run guest OSes different from the host if supported; containers require host kernel compatibility.
 
-Container vẫn cần runtime và có thể chạy chương trình được biên dịch AOT hoặc thông dịch/JIT. Container không thay thế compiler hay runtime VM của ngôn ngữ.
+Containers still require runtimes and can run AOT-compiled, interpreted, or JIT-compiled programs. Containers do not replace compilers or language runtime VMs.
 
-## 18. Hiệu năng: native, interpreter, JIT và VM
+## 18. Performance: Native, Interpreter, JIT, and VM
 
-Không nên gộp tất cả overhead thành một con số duy nhất. Có nhiều nguồn chi phí:
+Do not collapse all overhead into a single number. Overhead arises from distinct sources:
 
-- Chi phí thông dịch mỗi bytecode.
-- Chi phí JIT compile và profile.
-- Chi phí quản lý heap, garbage collection và runtime checks.
-- Chi phí chuyển đổi qua hypervisor, VM exit và I/O ảo.
-- Tranh chấp CPU, RAM, cache và storage giữa nhiều workload.
+- Per-bytecode interpretation overhead.
+- JIT compilation and profiling cost.
+- Heap management, garbage collection, and runtime checks.
+- Hypervisor transitions, VM exits, and virtual I/O cost.
+- CPU, RAM, cache, and storage contention across co-located workloads.
 
-Một chương trình native chạy trong system VM vẫn là native code đối với ISA mà guest thấy. Nó có thể chạy gần hiệu năng native nếu hypervisor và thiết bị ảo hỗ trợ tốt. Ngược lại, chương trình Java chạy trên máy vật lý vẫn có thể chịu chi phí runtime VM và JIT.
+A native program running inside a system VM is still native code for the guest's ISA. It can approach native hardware speed if the hypervisor and virtual devices perform well. Conversely, a Java program running directly on bare metal still incurs runtime VM and JIT overhead.
 
-### 18.1. Startup latency và warm-up
+### 18.1. Startup Latency and Warm-Up
 
-Interpreter hoặc AOT binary có thể bắt đầu xử lý sớm tùy ứng dụng. JIT runtime có thể cần thời gian warm-up để thu thập profile và biên dịch hot code.
+Interpreters or AOT binaries can start processing quickly depending on the application. JIT runtimes may require warm-up time to collect profiles and compile hot code.
 
-Với dịch vụ chạy lâu, chi phí warm-up có thể được bù bằng throughput tốt hơn về sau. Với command-line tool chạy vài giây, thời gian JIT có thể chiếm tỷ lệ lớn.
+For long-lived services, warm-up cost is amortized by higher steady-state throughput. For short-lived CLI tools running for a few seconds, JIT time can represent a large fraction of total runtime.
 
-### 18.2. Throughput và latency
+### 18.2. Throughput and Latency
 
-JIT thường hướng tới tối ưu throughput sau khi có profile, nhưng biên dịch nền có thể cạnh tranh CPU với request đang xử lý. Một số ứng dụng nhạy với p99 latency cần kiểm soát tiering, compilation thread và warm-up.
+JIT compilation aims to maximize steady-state throughput once profiles exist, though background compilation threads can compete with request processing for CPU. Applications sensitive to p99 latency often need tuning of tiering, compiler threads, and warm-up.
 
-AOT có thể giảm biến động do JIT trong runtime, nhưng không bảo đảm latency luôn thấp: I/O, page fault, scheduling, GC nếu vẫn có runtime, và tranh chấp tài nguyên đều có thể ảnh hưởng.
+AOT reduces runtime JIT jitter, yet does not guarantee low latency: I/O, page faults, OS scheduling, GC (if a managed runtime remains), and resource contention all affect tail latency.
 
-### 18.3. Code cache và bộ nhớ
+### 18.3. Code Cache and Memory
 
-JIT cần nơi lưu mã native được sinh ra, profile và metadata để liên kết mã tối ưu với trạng thái runtime. Nếu code cache đầy, runtime có thể ngừng biên dịch thêm, loại bỏ mã cũ hoặc thay đổi chính sách tối ưu tùy triển khai.
+A JIT needs memory to store generated native code, profiles, and metadata linking optimized code back to runtime state. If the code cache fills up, the runtime may stop compiling, evict older code, or alter optimization policies depending on implementation.
 
-Runtime VM cũng cần heap, stack, metadata và vùng native. Đo RSS của tiến trình có thể bao gồm nhiều loại bộ nhớ; không nên đồng nhất heap ứng dụng với tổng RAM tiến trình.
+A runtime VM also allocates heap, stacks, metadata, and native regions. A process's RSS includes many memory categories; do not equate application heap size with total process RAM usage.
 
-## 19. Bảo mật và ranh giới tin cậy
+## 19. Security and Trust Boundaries
 
-Interpreter, runtime VM và hypervisor đều có thể là một phần của ranh giới bảo mật, nhưng chúng bảo vệ những đối tượng khác nhau.
+Interpreters, runtime VMs, and hypervisors can all serve as security boundaries, though they protect different layers.
 
 ### 19.1. Runtime VM
 
-Runtime có thể xác minh bytecode, kiểm tra kiểu, giới hạn quyền truy cập hoặc cung cấp sandbox. Tuy nhiên, sandbox chỉ an toàn nếu runtime, thư viện native, class loader và API được cấp quyền được cấu hình đúng.
+A runtime can verify bytecode, enforce type safety, restrict access rights, or provide sandboxing. However, a sandbox is only as secure as the configuration of the runtime, native libraries, class loaders, and exposed APIs.
 
-Một chương trình chạy trong JVM không tự động bị cô lập khỏi mọi tài nguyên hệ điều hành. Nó vẫn chạy với quyền của tiến trình JVM.
+A program running inside the JVM is not automatically isolated from all OS resources; it still executes with the permissions of the JVM process.
 
 ### 19.2. Hypervisor
 
-Hypervisor cô lập guest VM và kiểm soát truy cập CPU, RAM, I/O ảo. Lỗi hypervisor, cấu hình thiết bị passthrough hoặc chia sẻ tài nguyên có thể làm suy yếu ranh giới này.
+The hypervisor isolates guest VMs and mediates access to virtual CPU, RAM, and I/O. Hypervisor vulnerabilities, passthrough misconfigurations, or shared resources can weaken this boundary.
 
-Không nên coi VM là bảo đảm tuyệt đối. Cần cập nhật hypervisor, giới hạn quyền quản trị, kiểm soát mạng quản lý và cấu hình tài nguyên.
+Do not treat VMs as an absolute guarantee. Keep the hypervisor patched, restrict management privileges, isolate management networks, and bound resource allocations.
 
-### 19.3. Side-channel
+### 19.3. Side-Channels
 
-Ngay cả khi hai VM được cô lập logic, chúng có thể chia sẻ cache, bộ nhớ, CPU hoặc thiết bị vật lý. Side-channel như cache timing hoặc tranh chấp tài nguyên có thể làm lộ thông tin trong một số mô hình tấn công.
+Even when two VMs are logically isolated, they may share physical caches, memory controllers, CPU cores, or hardware devices. Side-channels such as cache timing or resource contention can leak information under certain threat models.
 
-Các biện pháp giảm thiểu tùy nền tảng có thể gồm pinning, phân vùng tài nguyên, cập nhật microcode/kernel/hypervisor và tránh chia sẻ workload có mức tin cậy khác nhau trên cùng host khi threat model yêu cầu.
+Platform mitigations may include core pinning, resource partitioning, microcode/kernel/hypervisor updates, and avoiding co-locating workloads of differing trust levels when required by the threat model.
 
-## 20. Ví dụ chọn mô hình thực thi
+## 20. Examples of Choosing an Execution Model
 
-| Tình huống | Cách tiếp cận thường phù hợp | Lý do |
+| Scenario | Often Suitable Approach | Reason |
 |---|---|---|
-| Script quản trị nhỏ | Interpreter | Phát triển và sửa đổi nhanh |
-| Công cụ CLI cần khởi động nhanh | AOT hoặc runtime tối giản | Giảm chi phí warm-up |
-| Server chạy lâu với workload lặp lại | JIT hoặc tiered runtime | Có profile để tối ưu hot code |
-| Ứng dụng cần chạy trên nhiều ISA | Bytecode/runtime VM hoặc build đa target | Tách mã nguồn khỏi ISA cụ thể |
-| Chạy nhiều hệ điều hành trên một host | System VM và hypervisor | Mỗi guest có kernel riêng |
-| Triển khai dịch vụ đồng nhất trên cùng kernel | Container | Đóng gói ứng dụng và phụ thuộc với overhead thấp |
-| Chạy binary cho ISA khác | Emulation hoặc cross-compile | Cần dịch lệnh hoặc tạo binary đúng target |
+| Small administrative script | Interpreter | Fast iteration and modification |
+| CLI tool needing fast startup | AOT or minimal runtime | Avoids warm-up overhead |
+| Long-running server with repetitive workloads | JIT or tiered runtime | Profiles allow optimizing hot paths |
+| App targeting multiple ISAs | Bytecode/runtime VM or multi-target builds | Decouples source code from concrete ISAs |
+| Running multiple OSes on one host | System VM and hypervisor | Each guest gets its own kernel |
+| Deploying uniform services on one kernel | Containers | Packages apps and dependencies with low overhead |
+| Running binaries built for a different ISA | Emulation or cross-compilation | Requires translating instructions or building for the target |
 
-Đây là định hướng, không phải quy tắc cứng. Quyết định cuối cùng cần dựa trên startup, throughput, tail latency, khả năng vận hành, tương thích và threat model.
+These are guidelines, not rigid rules. Final choices must consider startup time, throughput, tail latency, operability, compatibility, and the threat model.
 
-## 21. Đo lường và chẩn đoán
+## 21. Measurement and Diagnostics
 
-Khi so sánh interpreter, AOT và JIT, cần đo cùng workload và môi trường:
+When comparing interpreters, AOT, and JIT, measure identical workloads and environments:
 
-- Thời gian khởi động đến request đầu tiên.
-- Thời gian warm-up đến khi throughput ổn định.
-- Throughput ở trạng thái ổn định.
-- p50, p95 và p99 latency.
-- CPU time cho ứng dụng và cho compiler/runtime.
-- Peak RSS, heap size và code cache.
-- Số lần deoptimization hoặc compilation nếu runtime cung cấp.
+- Startup latency to first request.
+- Warm-up duration until steady-state throughput.
+- Steady-state throughput.
+- p50, p95, and p99 latencies.
+- CPU time for application code vs. compiler/runtime work.
+- Peak RSS, heap usage, and code cache size.
+- Deoptimization or compilation counts if exposed by the runtime.
 
-Khi so sánh máy ảo hệ thống với máy vật lý, cần kiểm soát:
+When comparing system VMs to physical hardware, control for:
 
-- Cùng thế hệ CPU hoặc cùng giới hạn CPU được cấp.
-- Cùng dung lượng RAM và chính sách NUMA.
-- Cùng loại storage và network backend.
-- Cùng phiên bản kernel, driver và thư viện.
-- Tải nền từ các VM hoặc tiến trình khác.
-- CPU pinning, vCPU overcommit và memory ballooning.
+- Identical CPU generation or allocated CPU quotas.
+- Identical RAM size and NUMA policies.
+- Equivalent storage and network backends.
+- Identical kernel, driver, and library versions.
+- Background noise from co-located VMs or host processes.
+- CPU pinning, vCPU overcommit, and memory ballooning.
 
-Một benchmark VM chậm hơn có thể do storage backend hoặc vCPU contention chứ không nhất thiết do bản thân lệnh CPU ảo hóa.
+A slower VM benchmark may stem from storage backend limits or vCPU contention rather than CPU virtualization itself.
 
-### 21.1. Tránh so sánh không công bằng
+### 21.1. Avoiding Unfair Comparisons
 
-- Không so JIT ở lần chạy đầu với AOT đã được warm cache mà không nêu rõ.
-- Không so AOT build tối ưu release với interpreter ở chế độ debug.
-- Không chạy VM trên host đang quá tải rồi kết luận mọi VM đều chậm.
-- Không dùng một microbenchmark nhỏ để đại diện cho toàn bộ ứng dụng.
-- Không bỏ qua biến động theo thời gian và phân phối latency.
+- Do not compare a cold-start JIT run against an already-warmed AOT run without noting the difference.
+- Do not compare an optimized release AOT build against a debug-mode interpreter.
+- Do not run a VM on an overloaded host and generalize that all VMs are slow.
+- Do not extrapolate a tiny microbenchmark to full application behavior.
+- Do not ignore variance over time and tail latency distributions.
 
-## 22. Các lỗi hiểu nhầm thường gặp
+## 22. Common Misconceptions
 
-| Nhầm lẫn | Vì sao không chính xác | Cách hiểu đúng |
+| Misconception | Why It Is Incorrect | Accurate Understanding |
 |---|---|---|
-| Ngôn ngữ thông dịch không có compiler | Nhiều runtime biên dịch sang bytecode hoặc IR trước khi thông dịch | Phân biệt compiler front end với cách thực thi cuối |
-| AOT luôn nhanh hơn JIT | JIT có thể dùng profile thực tế để tối ưu hot code | Đo theo workload và vòng đời ứng dụng |
-| JIT luôn nhanh hơn AOT | JIT có chi phí warm-up và compilation | Xem startup, steady-state và tail latency |
-| Bytecode là mã máy | Bytecode thường là ISA trừu tượng của runtime | Runtime phải thông dịch hoặc biên dịch nó |
-| JVM là một máy ảo có guest OS | JVM thường là runtime trong một tiến trình host | Phân biệt runtime VM với system VM |
-| VM hệ thống có CPU riêng | vCPU thường được hypervisor lập lịch lên CPU vật lý | Kiểm tra vCPU pinning và overcommit |
-| VM luôn chậm hơn máy vật lý rất nhiều | Hardware virtualization có thể gần native với workload phù hợp | Đo CPU, memory và I/O riêng |
-| Container là VM nhẹ | Container chia sẻ kernel host | Phân biệt cô lập kernel với ảo hóa phần cứng |
-| Máy ảo luôn an toàn tuyệt đối | Hypervisor và tài nguyên chia sẻ vẫn có rủi ro | Đánh giá threat model và cấu hình |
-| AOT native binary chạy trên mọi CPU | Binary phụ thuộc ISA, ABI và hệ điều hành | Build cho đúng target hoặc dùng runtime portable |
+| Interpreted languages have no compiler | Many runtimes compile to bytecode or IR before interpreting | Distinguish compiler front ends from final execution strategy |
+| AOT is always faster than JIT | JIT can exploit live runtime profiles to optimize hot code | Measure for your workload and lifecycle |
+| JIT is always faster than AOT | JIT incurs warm-up and compilation overhead | Evaluate startup, steady-state, and tail latency |
+| Bytecode is machine code | Bytecode is typically an abstract runtime ISA | The runtime must interpret or compile it |
+| JVM is a VM with a guest OS | JVM normally runs inside a host OS process | Distinguish runtime VMs from system VMs |
+| System VMs own dedicated physical CPUs | vCPUs are scheduled onto physical cores by the hypervisor | Check vCPU pinning and overcommit |
+| VMs are always much slower than bare metal | Hardware virtualization can approach native speed for suitable workloads | Measure CPU, memory, and I/O separately |
+| Containers are lightweight VMs | Containers share the host kernel | Distinguish OS-level isolation from hardware virtualization |
+| VMs are always completely secure | Hypervisors and shared hardware still carry risks | Assess threat models and configuration |
+| AOT native binaries run on any CPU | Binaries depend on ISA, ABI, and OS | Build for the right target or use a portable runtime |
 
-## 23. Quy trình chọn và triển khai
+## 23. Selection and Deployment Checklist
 
-Khi chọn mô hình thực thi, hãy xác định:
+When choosing an execution model, determine:
 
-1. Chương trình chạy ngắn hay chạy dài?
-2. Startup latency hay steady-state throughput quan trọng hơn?
-3. Có thể chấp nhận runtime JIT và warm-up không?
-4. Cần hỗ trợ nhiều ISA hoặc hệ điều hành đến mức nào?
-5. Có cần chạy guest OS riêng hay chỉ cần đóng gói tiến trình?
-6. Mức cô lập yêu cầu là process, container hay system VM?
-7. Workload có yêu cầu p99 latency ổn định không?
-8. Có thể đo profile thực tế và theo dõi deoptimization không?
-9. Cần kiểm soát code signing, thư viện native và quyền runtime ra sao?
-10. Môi trường triển khai có hỗ trợ hardware virtualization hoặc AOT target không?
+1. Is the program short-lived or long-running?
+2. Is startup latency or steady-state throughput more critical?
+3. Can the workload tolerate a JIT runtime and warm-up period?
+4. How broadly must multiple ISAs or OSes be supported?
+5. Is a separate guest OS required, or is process packaging sufficient?
+6. Is the required isolation level a process, container, or system VM?
+7. Does the workload require predictable p99 latency?
+8. Can realistic profiles be measured and deoptimizations monitored?
+9. What are the code-signing, native library, and runtime permission constraints?
+10. Does the deployment environment support hardware virtualization or AOT targets?
 
-Sau khi triển khai, hãy benchmark trong điều kiện gần production, theo dõi thay đổi workload và cập nhật runtime/compiler/hypervisor theo quy trình tương thích.
+After deployment, benchmark under production-like conditions, monitor workload shifts, and keep runtimes, compilers, and hypervisors updated through a compatibility process.
 
-## 24. Tự kiểm tra
+## 24. Self-Check
 
-1. Interpreter thực thi chương trình theo cách nào?
-2. Bytecode khác native machine code ra sao?
-3. AOT compiler và linker có vai trò gì?
-4. Vì sao JIT thường thu thập profile trước khi tối ưu hot code?
-5. Deoptimization là gì và khi nào xảy ra?
-6. Tiered compilation cân bằng startup với throughput như thế nào?
-7. Runtime VM khác system VM ở đối tượng được ảo hóa nào?
-8. Vì sao JVM không cần một guest OS riêng?
-9. vCPU được ánh xạ lên CPU vật lý ra sao?
-10. Hardware-assisted virtualization giúp giảm loại chi phí nào?
-11. Emulation khác virtualization thế nào?
-12. Guest virtual address, guest physical address và host physical address khác nhau ra sao?
-13. Vì sao container không phải system VM?
-14. Một ứng dụng Java chạy trong Linux VM có những lớp thực thi nào?
-15. Cần đo những gì để so sánh JIT và AOT công bằng?
+1. How does an interpreter execute a program?
+2. How does bytecode differ from native machine code?
+3. What roles do an AOT compiler and linker play?
+4. Why does a JIT typically collect profiles before optimizing hot code?
+5. What is deoptimization and when does it occur?
+6. How does tiered compilation balance startup and throughput?
+7. How does a runtime VM differ from a system VM in what it virtualizes?
+8. Why does the JVM not need a separate guest OS?
+9. How are vCPUs mapped onto physical CPUs?
+10. What kinds of overhead does hardware-assisted virtualization reduce?
+11. How does emulation differ from virtualization?
+12. How do guest virtual addresses, guest physical addresses, and host physical addresses differ?
+13. Why is a container not a system VM?
+14. Which execution layers are involved when a Java app runs inside a Linux VM?
+15. What metrics should be measured to compare JIT and AOT fairly?
 
-**Gợi ý trả lời:** Interpreter đọc AST hoặc bytecode rồi thực hiện thao tác; bytecode là tập lệnh trừu tượng còn native code theo ISA CPU; AOT tạo mã trước khi chạy và linker kết hợp object/library; profile giúp JIT tìm đoạn nóng và giả định tối ưu; deoptimization quay về trạng thái thực thi tổng quát khi giả định không còn đúng; tiering dùng interpreter/baseline sớm rồi tối ưu hot code; runtime VM ảo hóa mô hình thực thi ngôn ngữ còn system VM ảo hóa máy tính; JVM thường là tiến trình trong OS host; hypervisor lập lịch vCPU lên CPU vật lý; phần cứng hỗ trợ guest execution và dịch địa chỉ; emulation mô phỏng kiến trúc có thể khác ISA còn virtualization thường dùng cùng ISA; ba loại địa chỉ thuộc các tầng dịch khác nhau; container chia sẻ kernel host; Java app có JVM, guest OS, hypervisor và phần cứng; so sánh cần startup, warm-up, throughput, latency, CPU và bộ nhớ.
+**Answer hints:** An interpreter reads an AST or bytecode and executes its operations; bytecode is an abstract instruction set whereas native code targets a physical CPU ISA; AOT compiles ahead of time and the linker combines objects/libraries; profiles reveal hot paths and optimization assumptions; deoptimization falls back to general execution when assumptions break; tiering uses interpretation/baseline early then optimizes hot code; runtime VMs virtualize a language runtime while system VMs virtualize hardware; the JVM runs as a host OS process; hypervisors schedule vCPUs on physical CPUs; hardware support accelerates guest execution and address translation; emulation can bridge differing ISAs whereas virtualization usually shares an ISA; the three address types belong to distinct translation layers; containers share the host kernel; a Java app in a VM spans JVM, guest OS, hypervisor, and hardware; fair comparisons measure startup, warm-up, throughput, latency, CPU, and memory.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Thông dịch, AOT và JIT là những cách tổ chức việc biến đổi và thực thi chương trình ở các thời điểm khác nhau. Interpreter thực hiện AST hoặc bytecode qua runtime; AOT tạo artifact trước khi chạy; JIT dùng profile runtime để tối ưu các đoạn mã nóng và có thể deoptimize khi giả định không còn đúng. Runtime VM như JVM cung cấp một máy trừu tượng cho bytecode, trong khi system VM dùng hypervisor để cung cấp một máy tính ảo có guest OS. Máy vật lý thực thi lệnh trên CPU và thiết bị thật; VM chia sẻ và ánh xạ các tài nguyên đó qua lớp ảo hóa. Container lại chia sẻ kernel host. Chọn mô hình phù hợp cần xét startup, throughput, tail latency, tính di động, khả năng cô lập và chi phí vận hành thay vì giả định một cách thực thi luôn nhanh hoặc an toàn hơn mọi cách khác.
+Interpretation, AOT, and JIT organize program transformation and execution at different points in time. Interpreters execute ASTs or bytecode through a runtime; AOT produces runnable artifacts before launch; JIT uses live runtime profiles to optimize hot code and can deoptimize when assumptions break. Runtime VMs such as the JVM provide an abstract machine for bytecode, whereas system VMs use a hypervisor to provide a virtualized computer with a guest OS. Physical machines execute instructions on real CPUs and hardware; VMs share and map those resources through virtualization layers. Containers share the host kernel instead. Selecting the right model requires evaluating startup time, throughput, tail latency, portability, isolation needs, and operational cost rather than assuming one model is always faster or safer than all others.

@@ -1,16 +1,16 @@
-# Mapping explosion, giới hạn field và dynamic template
+# Mapping Explosion, Field Limits, and Dynamic Templates
 
-Trong Elasticsearch, một **document** thường là JSON, còn **mapping** xác định tên trường, kiểu dữ liệu và cách lập chỉ mục. Một document có thêm vài thuộc tính mới trông có vẻ vô hại, nhưng nếu hàng triệu document liên tục tạo ra **tên field khác nhau**, số lượng field trong mapping có thể tăng nhanh và trở thành vấn đề của toàn cluster. Hiện tượng này được gọi là **mapping explosion**.
+In Elasticsearch, a **document** is typically JSON, while a **mapping** defines field names, data types, and how they are indexed. A single document adding a few new attributes looks harmless, yet if millions of documents continuously introduce **different field names**, the number of fields in the mapping grows rapidly and becomes a cluster-wide problem. This phenomenon is known as **mapping explosion**.
 
-Bài học thuộc chương **Mô hình tài liệu** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Kiến thức này giúp thiết kế dữ liệu ổn định trước khi tối ưu analyzer, Query DSL, relevance scoring, aggregation và vector search; đồng thời giảm sự cố khi quản trị shard, sao lưu và tích hợp ứng dụng bằng Java hoặc Spring Data Elasticsearch.
+This lesson belongs to the **Document Modeling** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. This knowledge helps stabilize data design before optimizing analyzers, Query DSL, relevance scoring, aggregations, and vector search; it also reduces incidents in shard management, backups, and Java or Spring Data Elasticsearch application integration.
 
-Mục tiêu là hiểu **vì sao mapping explosion xảy ra**, cách dùng **giới hạn field** để kiểm soát, cách chọn chế độ **dynamic mapping** và cách định nghĩa **dynamic template** để đưa các field mới vào đúng kiểu dữ liệu. Các ví dụ REST API có thể thực hiện trong Kibana Dev Tools hoặc một HTTP client được cấp quyền trên cluster thử nghiệm.
+The goal is to understand **why mapping explosion happens**, how to use **field limits** as guardrails, how to pick **dynamic mapping** modes, and how to define **dynamic templates** so new fields receive the right data types. The REST API examples can be executed in Kibana Dev Tools or an authorized HTTP client against a test cluster.
 
-## 1. Mapping explosion là gì?
+## 1. What Is Mapping Explosion?
 
-**Mapping explosion** xảy ra khi số field được định nghĩa trong mapping của một index tăng quá lớn, thường vì ứng dụng liên tục gửi các object có **tên key không ổn định** và Elasticsearch tự tạo mapping cho các key mới.
+**Mapping explosion** occurs when the number of fields defined in an index's mapping grows excessively large—usually because applications continuously ingest objects with **unstable key names** and Elasticsearch automatically generates mappings for every new key.
 
-Ví dụ một hệ thống thu thập log gửi:
+For example, a log collector sends:
 
 ~~~json
 {
@@ -23,7 +23,7 @@ Ví dụ một hệ thống thu thập log gửi:
 }
 ~~~
 
-Một sự kiện khác lại có:
+Another event contains:
 
 ~~~json
 {
@@ -36,48 +36,48 @@ Một sự kiện khác lại có:
 }
 ~~~
 
-Nếu `labels` là object với **dynamic mapping** thông thường, Elasticsearch có thể tạo các field `labels.request_83f1`, `labels.trace_7ab2`, `labels.request_17cc` và `labels.trace_991d`. Qua hàng triệu request, mỗi key mới có thể mở rộng mapping, dù giá trị thực tế chỉ là `blocked` hoặc `allowed`.
+If `labels` is an `object` with standard **dynamic mapping**, Elasticsearch creates fields `labels.request_83f1`, `labels.trace_7ab2`, `labels.request_17cc`, and `labels.trace_991d`. Over millions of requests, every new key expands the mapping, even though the underlying values are simply `blocked` or `allowed`.
 
-Điểm quan trọng là:
+Key distinctions:
 
-- **Nhiều document** không tự gây mapping explosion nếu dùng cùng một tập tên field.
-- **Một field có nhiều giá trị khác nhau** (high cardinality) không đồng nghĩa số field mapping tăng. Chẳng hạn, một `request_id` kiểu `keyword` có hàng triệu giá trị vẫn là một field mapping.
-- **Nhiều key khác nhau trong object** có thể làm tăng số field; một field có nhiều **multi-field** cũng góp vào tổng số lượng mapping.
-- Nested object, runtime field và field alias có đặc điểm riêng; cần xem chúng tác động thế nào tới giới hạn và chi phí mapping.
+- **Many documents** do not cause mapping explosion by themselves if they share the same set of field names.
+- **One field having many distinct values** (high cardinality) does not increase the mapped field count. For instance, a `keyword` `request_id` field with millions of distinct values is still a single mapped field.
+- **Many distinct keys inside objects** increase the field count; a single field with many **multi-fields** also adds to the total mapping count.
+- Nested objects, runtime fields, and field aliases have distinct characteristics; examine how each contributes to mapping limits and cost.
 
-Vì vậy, vấn đề đầu tiên cần kiểm tra là **tên key của dữ liệu có được kiểm soát không**, sau đó mới quyết định cách lưu chúng.
+Therefore, the first thing to inspect is **whether key names in your data are bounded**, before deciding how to store them.
 
-## 2. Vì sao mapping quá lớn ảnh hưởng toàn hệ thống?
+## 2. Why Does an Oversized Mapping Affect the Entire System?
 
-Mapping không chỉ nằm trong một document. Đây là **metadata của index**, được quản lý trong **cluster state** và cần được các node liên quan nhận, hiểu, cập nhật.
+A mapping is not local to one document. It is **index metadata** managed inside **cluster state** that must be propagated to, parsed, and updated across all relevant nodes.
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn dữ liệu có nhiều key động"] --> B["Dynamic mapping tạo field mới"]
-    B --> C["Mapping của index tăng nhanh"]
-    C --> D["Cluster state và metadata nặng hơn"]
-    C --> E["Mỗi node cần thêm tài nguyên quản lý field"]
-    D --> F["Cập nhật mapping / node / dashboard khó hơn"]
-    E --> G["Heap, CPU, khởi động và truy vấn chịu áp lực"]
-    G --> H["Độ trễ cao hoặc lỗi khi chạm giới hạn"]
+    A["Data source with many dynamic keys"] --> B["Dynamic mapping creates new fields"]
+    B --> C["Index mapping grows rapidly"]
+    C --> D["Heavier cluster state and metadata"]
+    C --> E["Every node needs extra resources to track fields"]
+    D --> F["Mapping updates / node restarts / dashboards slow down"]
+    E --> G["Heap, CPU, startup, and queries under pressure"]
+    G --> H["High latency or failures when hitting limits"]
 ~~~
 
-Các hệ quả thường gặp:
+Common consequences:
 
-| Triệu chứng | Nguyên nhân có thể | Ảnh hưởng thực tế |
-| --- | --- | --- |
-| Indexing trả lỗi `Limit of total fields ... has been exceeded` | Field mới làm tổng field vượt `index.mapping.total_fields.limit` | Một số document không được lập chỉ mục |
-| Mapping, cluster state lớn | Rất nhiều tên field và object được khai báo | Tiêu thụ heap, tải cập nhật metadata và khôi phục trạng thái |
-| Truy vấn qua quá nhiều field | Query DSL mở rộng field wildcard hoặc dùng nhiều điều kiện | CPU, heap và thời gian lập kế hoạch/truy vấn tăng |
-| Giao diện khám phá field phản hồi chậm | Danh sách field quá dài | Khó quản trị, khám phá dữ liệu và tạo dashboard |
-| Tạo field sai kiểu | Document đầu tiên khiến dynamic mapping đoán kiểu không phù hợp | Các document sau lỗi hoặc truy vấn/aggregation không đúng |
-| Cập nhật mapping liên tục | Nguồn gửi key mới theo từng request | Tăng công việc trên cluster và gây biến động hiệu năng |
+| Symptom | Likely Cause | Practical Impact |
+|---|---|---|
+| Indexing fails with `Limit of total fields ... has been exceeded` | New fields push total fields past `index.mapping.total_fields.limit` | Some documents fail to index |
+| Bloated mapping and cluster state | Vast numbers of declared field and object names | Heap consumption, slow metadata updates and state recovery |
+| Queries spanning too many fields | Query DSL expands field wildcards or evaluates many clauses | Higher CPU, heap, and query planning/execution time |
+| Field discovery UIs respond slowly | Overly long field list | Harder administration, exploration, and dashboard authoring |
+| Wrong field types inferred | First document tricks dynamic mapping into picking a bad type | Later documents fail or queries/aggregations break |
+| Constant mapping updates | Source emits new keys on every request | Extra cluster coordination work and unstable performance |
 
-Giới hạn field là **hàng rào bảo vệ**, không phải phương pháp tự sửa dữ liệu. Nếu thay đổi giới hạn từ 1.000 thành 20.000 mà không xử lý nguồn sinh key, mapping có thể tiếp tục tăng và lặp lại vấn đề.
+Field limits are **guardrails**, not an automatic data-cleaning fix. Raising the limit from 1,000 to 20,000 without fixing the key-generating source simply allows the mapping to keep growing until the problem returns worse than before.
 
-## 3. Phân biệt số field, số giá trị và độ sâu object
+## 3. Distinguishing Field Count, Value Count, and Object Depth
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -90,23 +90,23 @@ Ví dụ:
 }
 ~~~
 
-Nếu mapping phù hợp, `tags` vẫn là **một field** dù có ba giá trị. Object `specifications` có thể dẫn đến các field con `specifications.color` và `specifications.weight_grams`; bản thân object cũng có thể được tính vào giới hạn mapping.
+With a proper mapping, `tags` remains **one field** despite holding three values. The `specifications` object produces subfields `specifications.color` and `specifications.weight_grams`; the object mapper itself can also count toward mapping limits.
 
-| Đại lượng | Ý nghĩa | Cách xử lý nếu quá lớn |
-| --- | --- | --- |
-| **Số document** | Bao nhiêu bản ghi trong index | Quản trị shard, retention, data tier, indexing throughput |
-| **Field count** | Bao nhiêu field/object/định nghĩa liên quan trong mapping | Kiểm soát schema, dynamic, template, `flattened`, giới hạn |
-| **Cardinality** | Bao nhiêu giá trị phân biệt trong một field | Thiết kế aggregation, bộ nhớ, phân tích workload |
-| **Độ sâu object** | Bao nhiêu cấp field/object lồng nhau | Thiết kế JSON và giới hạn depth |
-| **Nested object count** | Bao nhiêu nested object trong một document | Xem xét nested model, giới hạn và chi phí truy vấn |
+| Quantity | Meaning | How to Handle When Too Large |
+|---|---|---|
+| **Document count** | How many records exist in the index | Manage shards, retention, data tiers, indexing throughput |
+| **Field count** | How many fields/objects/related definitions exist in the mapping | Schema governance, dynamic modes, templates, `flattened`, limits |
+| **Cardinality** | How many distinct values appear in one field | Design aggregations, memory sizing, workload analysis |
+| **Object depth** | How many levels of nested objects/fields exist | JSON design and depth limits |
+| **Nested object count** | How many nested objects appear inside one document | Evaluate nested model, limits, and query cost |
 
-Các chỉ số này liên quan nhưng **không thay thế nhau**. Ví dụ, chuyển một map có 100.000 key sang `flattened` có thể giảm field count, song không làm dữ liệu biến mất; kích thước `_source` và chi phí truy vấn vẫn cần được đo.
+These metrics are related but **not interchangeable**. For example, moving a 100,000-key map into `flattened` lowers the field count, yet the data does not vanish; `_source` size and query cost must still be measured.
 
-## 4. Dynamic mapping hoạt động như thế nào?
+## 4. How Does Dynamic Mapping Work?
 
-Khi Elasticsearch nhận một document chứa tên field chưa có trong mapping, **dynamic mapping** xác định có thêm field mới hay không. Mặc định, object và các field phù hợp thường cho phép tạo mapping động, và Elasticsearch suy luận kiểu từ giá trị JSON hoặc một số chuỗi có thể nhận dạng.
+When Elasticsearch receives a document containing a field name absent from the mapping, **dynamic mapping** decides whether to register a new field. By default, objects and standard fields allow dynamic mapping creation, and Elasticsearch infers field types from JSON values or recognizable strings.
 
-Ví dụ:
+Example:
 
 ~~~http
 PUT /events-dynamic-lab
@@ -122,7 +122,7 @@ Content-Type: application/json
 }
 ~~~
 
-Lập chỉ mục:
+Index a document:
 
 ~~~http
 PUT /events-dynamic-lab/_doc/1?refresh=wait_for
@@ -137,28 +137,28 @@ Content-Type: application/json
 }
 ~~~
 
-Kiểm tra:
+Inspect:
 
 ~~~http
 GET /events-dynamic-lab/_mapping
 ~~~
 
-Nếu các key được chấp nhận, mapping sẽ có định nghĩa cho object `labels` và các field con. Gửi thêm document có key mới sẽ làm mapping tiếp tục lớn lên.
+Because dynamic mapping is enabled, the mapping gains definitions for `labels` and its subfields. Subsequent documents introducing new keys continue growing the mapping.
 
-### 4.1. Bốn chế độ dynamic cần biết
+### 4.1. Four `dynamic` Modes to Know
 
-| Giá trị `dynamic` | Khi xuất hiện field chưa được khai báo | Tác dụng điển hình |
-| --- | --- | --- |
-| `true` | Tạo mapped field mới theo quy tắc suy luận hoặc template | Tiện cho thử nghiệm, cần kiểm soát key |
-| `false` | Không tạo mapping cho field mới, nhưng dữ liệu có thể còn trong `_source` | Giữ metadata linh hoạt không cần search |
-| `strict` | Từ chối document chứa field không được cho phép ở phạm vi đó | Bắt buộc hợp đồng schema rõ ràng |
-| `runtime` | Có thể tạo runtime field động thay vì field được index theo cách thông thường | Hữu ích khi chấp nhận đánh đổi chi phí truy vấn |
+| `dynamic` Value | Behavior on Undeclared Field | Typical Use Case |
+|---|---|---|
+| `true` | Creates a new mapped field via inference or templates | Convenient for exploration; requires key discipline |
+| `false` | Creates no mapping for new fields; data may remain in `_source` | Retaining flexible metadata that does not need search |
+| `strict` | Rejects documents containing undeclared fields in that scope | Enforcing an explicit schema contract |
+| `runtime` | Creates dynamic runtime fields instead of indexed fields where supported | Useful when trading query-time compute for smaller indices |
 
-`dynamic` có thể đặt ở **root mapping** hoặc trên một **object field**. Object có thể dùng cấu hình riêng thay vì bắt buộc theo root; nếu không khai báo, hành vi kế thừa theo quy tắc của parent mapping.
+`dynamic` can be set at the **root mapping** or on an **individual `object` field**. An object can override the root setting; if omitted, it inherits from its parent mapping.
 
-**Không hiểu sai `dynamic: false`:** dữ liệu field lạ có thể vẫn được giữ trong `_source`, nhưng thường không có mapping để tìm kiếm trực tiếp. Nó không đồng nghĩa với việc dữ liệu bị xóa trước khi lưu. Ngược lại, `dynamic: strict` có thể khiến cả thao tác ghi thất bại, nên cần chuẩn bị schema migration trước khi phát hành field mới.
+**Do not misunderstand `dynamic: false`:** unknown field data is typically still preserved inside `_source`, yet has no mapping for direct search. It does not strip fields before storing `_source`. Conversely, `dynamic: strict` causes writes to fail, so plan schema migrations before shipping new fields.
 
-### 4.2. Minh họa false và strict
+### 4.2. Illustrating `false` and `strict`
 
 ~~~http
 PUT /events-controlled-lab
@@ -178,7 +178,7 @@ Content-Type: application/json
 }
 ~~~
 
-Document sau **hợp lệ** vì `diagnostics` là object cho phép nhận nội dung chưa khai báo nhưng không tạo mapping cho key con:
+The following document is **valid** because `diagnostics` accepts undeclared subkeys without creating mappings for them:
 
 ~~~http
 PUT /events-controlled-lab/_doc/1
@@ -193,7 +193,7 @@ Content-Type: application/json
 }
 ~~~
 
-Trong khi document sau bị **từ chối** vì field `unknown_top_level` nằm ở root mapping `strict`:
+Whereas this document is **rejected** because `unknown_top_level` sits at the `strict` root mapping:
 
 ~~~http
 PUT /events-controlled-lab/_doc/2
@@ -205,17 +205,17 @@ Content-Type: application/json
 }
 ~~~
 
-Hãy thử `GET /events-controlled-lab/_doc/1` và `GET /events-controlled-lab/_mapping` để đối chiếu: dữ liệu `diagnostics.debug_step_8a` có thể xuất hiện trong `_source` nhưng không thành field mapping riêng.
+Try `GET /events-controlled-lab/_doc/1` and `GET /events-controlled-lab/_mapping` to verify: `diagnostics.debug_step_8a` appears in `_source`, yet no separate field mapping exists for it.
 
-### 4.3. Dynamic runtime không xóa được mọi chi phí
+### 4.3. Dynamic `runtime` Does Not Eliminate All Costs
 
-`dynamic: "runtime"` chuyển các field phát hiện động thành **runtime fields** ở những trường hợp được hỗ trợ. Truy vấn runtime field có thể tính giá trị khi đọc thay vì sử dụng inverted index/doc values giống field được index sẵn; hiệu năng phụ thuộc loại truy vấn và dữ liệu.
+`dynamic: "runtime"` turns dynamically discovered fields into **runtime fields** where supported. Querying runtime fields evaluates values at read time rather than using prebuilt inverted indices or `doc_values`; performance depends on query type and dataset size.
 
-Nó **không phải một giải pháp mặc định cho mapping explosion**: nhiều tên runtime field vẫn có thể làm metadata tăng và chịu giới hạn field. Chỉ dùng khi cần linh hoạt field và đã đo chi phí truy vấn.
+It is **not a default cure for mapping explosion**: large numbers of runtime field names still bloat metadata and count against field limits. Use it only when schema flexibility is required and query cost has been measured.
 
-## 5. index.mapping.total_fields.limit: giới hạn bảo vệ index
+## 5. `index.mapping.total_fields.limit`: The Index Safety Guardrail
 
-Setting quan trọng nhất:
+The most critical setting:
 
 ~~~json
 {
@@ -223,11 +223,11 @@ Setting quan trọng nhất:
 }
 ~~~
 
-Ở nhiều phiên bản Elasticsearch truyền thống, giới hạn mặc định là **1.000 field cho mỗi index**. Giá trị cụ thể và hành vi có thể thay đổi theo phiên bản/hình thức triển khai; cần xác nhận cấu hình hiện tại của cluster.
+Across many traditional Elasticsearch versions, the default cap is **1,000 fields per index**. Exact defaults and behavior can vary by version and deployment tier; verify your cluster's active configuration.
 
-Giới hạn này tính đến những định nghĩa mapping liên quan như **field thông thường, object mapping, multi-fields, field aliases và runtime fields** theo quy tắc của phiên bản. Nó tính ở phạm vi **mỗi index**, không phải cộng số field của toàn cluster rồi so với một giới hạn chung.
+This limit counts mapping definitions such as **standard fields, object mappings, multi-fields, field aliases, and runtime fields** according to version rules. It applies **per index**, not across the sum of all indices in the cluster.
 
-Ví dụ tạo index thử nghiệm với mức giới hạn 200:
+Example creating a test index with a cap of 200:
 
 ~~~http
 PUT /events-limited-lab
@@ -247,7 +247,7 @@ Content-Type: application/json
 }
 ~~~
 
-Khi cần chỉnh mức giới hạn trên index đã tồn tại, dùng API index settings trong trường hợp phiên bản hỗ trợ:
+To adjust the limit on an existing index, use the index settings API where supported:
 
 ~~~http
 PUT /events-limited-lab/_settings
@@ -258,21 +258,21 @@ Content-Type: application/json
 }
 ~~~
 
-**Tăng limit không thu nhỏ mapping hiện có**, không sửa được key sinh ngẫu nhiên và không tự cải thiện hiệu năng. Khi cần tăng tạm thời để xử lý dữ liệu, hãy có mốc kiểm soát, đo heap/cluster state và kế hoạch sửa schema.
+**Raising the limit does not shrink an existing mapping**, fix randomly generated keys, or magically restore performance. If you raise it temporarily to unblock ingestion, set a review milestone, monitor heap/cluster state, and execute a schema fix plan.
 
-### 5.1. Khi vượt giới hạn
+### 5.1. When the Limit Is Exceeded
 
-Nếu document tạo một field mới và làm mapping vượt limit, thao tác ghi có thể thất bại với lỗi dạng:
+If a document introduces a new field pushing the mapping past the cap, the write fails with an error like:
 
 ~~~text
 Limit of total fields [N] has been exceeded
 ~~~
 
-Lỗi xuất hiện khi thêm định nghĩa mới; document **chỉ dùng những field đã có mapping** vẫn có thể được xử lý bình thường nếu không vướng lỗi khác.
+The error triggers when adding a new definition; documents **using only already-mapped fields** still succeed unless another error occurs.
 
-Hãy tìm field gây tăng mapping thay vì chỉ nâng N. Một pattern phổ biến là key từ `request_id`, `session_id`, `user_id`, tên thiết bị hoặc ngày giờ bị dùng làm **tên field** thay vì **giá trị của một field cố định**.
+Track down the key-generating source instead of just raising `N`. A classic anti-pattern is turning `request_id`, `session_id`, `user_id`, device names, or timestamps into **field names** instead of **values of a fixed field**.
 
-Ví dụ nên đổi:
+For example, change:
 
 ~~~json
 {
@@ -283,7 +283,7 @@ Ví dụ nên đổi:
 }
 ~~~
 
-thành cấu trúc có schema ổn định, chẳng hạn:
+into a stable schema structure such as:
 
 ~~~json
 {
@@ -294,11 +294,11 @@ thành cấu trúc có schema ổn định, chẳng hạn:
 }
 ~~~
 
-Trường hợp này cần chọn **`nested`** nếu muốn truy vấn bảo đảm `request_id` và `status` thuộc **cùng phần tử**; hoặc cân nhắc một index sự kiện riêng có mỗi request là một document. Dùng mảng object thông thường mà không xét cross-object matches có thể gây lỗi nghiệp vụ.
+In this case, choose **`nested`** if queries must verify `request_id` and `status` belong to **the same element**; or consider a separate event index where each request is its own document. Using a regular object array without accounting for cross-object matches can introduce business logic bugs.
 
-### 5.2. ignore_dynamic_beyond_limit: bỏ qua field mới thay vì lỗi
+### 5.2. `ignore_dynamic_beyond_limit`: Ignoring New Fields Instead of Failing
 
-Một số phiên bản Elasticsearch hỗ trợ:
+Some Elasticsearch versions support:
 
 ~~~http
 PUT /events-limited-lab/_settings
@@ -309,33 +309,33 @@ Content-Type: application/json
 }
 ~~~
 
-Khi bật, những **dynamic field mới** vượt giới hạn có thể không được thêm vào mapping mà document vẫn được chấp nhận; field bỏ qua thường được phản ánh trong metadata **`_ignored`** để phục vụ kiểm tra. Giá trị có thể vẫn xuất hiện trong `_source`, nhưng **không được lập chỉ mục để tìm kiếm như field đã map**.
+When enabled, **new dynamic fields** exceeding the limit are omitted from the mapping while the document write still succeeds; ignored field names are typically recorded in **`_ignored`** metadata for inspection. Values may still appear in `_source`, yet **are not indexed for search like mapped fields**.
 
-Đây là lựa chọn đánh đổi giữa **tính sẵn sàng của ingest** và **độ đầy đủ khả năng tìm kiếm**. Không được hiểu rằng hệ thống đã sửa mapping explosion. Một pipeline chấp nhận mọi dữ liệu nhưng âm thầm bỏ qua các field truy vấn quan trọng có thể gây lỗi dữ liệu khó phát hiện hơn việc từ chối document.
+This trades **ingest availability** against **search completeness**. Never assume this solves mapping explosion. A pipeline that accepts every payload while silently dropping searchability on critical fields can cause subtler bugs than rejecting bad documents.
 
-Nếu sử dụng, cần có chỉ số/kiểm tra các field bị bỏ qua, cơ chế cảnh báo và định nghĩa rõ field nghiệp vụ bắt buộc phải được lập chỉ mục.
+If enabled, add metrics/alerts on ignored fields and clearly document which business fields must always be indexed.
 
-### 5.3. Các giới hạn liên quan
+### 5.3. Related Limits
 
-Ngoài tổng số field, có những giới hạn khác phục vụ bảo vệ mapping và cấu trúc document:
+Beyond total field count, other settings guard mapping and document structure:
 
-| Setting | Vấn đề được hạn chế | Ghi chú |
-| --- | --- | --- |
-| `index.mapping.total_fields.limit` | Tổng định nghĩa mapping quá lớn | Hàng rào cho số field/index |
-| `index.mapping.total_fields.ignore_dynamic_beyond_limit` | Hành vi khi field động vượt giới hạn | Có thể chấp nhận document nhưng bỏ qua field mới |
-| `index.mapping.depth.limit` | Object lồng nhau quá sâu | Không thay thế field-count limit |
-| `index.mapping.nested_fields.limit` | Quá nhiều kiểu `nested` khác nhau trong mapping | Khác với tổng số phần tử nested trong document |
-| `index.mapping.nested_objects.limit` | Quá nhiều nested object trong một document | Ảnh hưởng kích thước document và chi phí xử lý |
+| Setting | Problem Guarded Against | Notes |
+|---|---|---|
+| `index.mapping.total_fields.limit` | Total mapping definitions too large | Guardrail for field count per index |
+| `index.mapping.total_fields.ignore_dynamic_beyond_limit` | Behavior when dynamic fields exceed the cap | Can accept document while skipping new fields |
+| `index.mapping.depth.limit` | Deeply nested JSON objects | Does not replace the field-count limit |
+| `index.mapping.nested_fields.limit` | Too many distinct `nested` fields in a mapping | Distinct from total nested elements inside a document |
+| `index.mapping.nested_objects.limit` | Too many nested objects inside one document | Impacts document size and processing cost |
 
-Mỗi giới hạn có giá trị mặc định và phạm vi áp dụng phụ thuộc phiên bản. Không nên tăng đồng loạt khi chưa xác định loại cấu trúc gây lỗi. Với truy vấn chứa nhiều mệnh đề được sinh tự động, còn phải đánh giá giới hạn và chi phí Boolean query của phiên bản hiện tại.
+Each limit has version-dependent defaults and scopes. Never raise them all blindly without pinpointing which structure is growing. For queries with many auto-generated clauses, also evaluate Boolean query clause limits and costs in your version.
 
-## 6. Dynamic template là gì?
+## 6. What Is a Dynamic Template?
 
-**Dynamic template** là tập quy tắc **chọn mapping cho field mới** dựa trên tên field, đường dẫn field hoặc kiểu giá trị được Elasticsearch phát hiện. Khi một dynamic field xuất hiện, Elasticsearch kiểm tra các template phù hợp và dùng định nghĩa mapping của template để tạo field.
+A **dynamic template** is a rule set that **selects a mapping for newly discovered fields** based on field name, field path, or the JSON value type detected by Elasticsearch. When a dynamic field appears, Elasticsearch evaluates matching templates and uses the template's mapping definition to create the field.
 
-Ví dụ, một log gửi `labels.region: "vn"`. Nếu để mặc định, chuỗi có thể được mapping thành `text` kèm `keyword` multi-field; nhưng ta chỉ cần **lọc chính xác**. Dynamic template có thể ép mọi chuỗi dưới `labels.*` thành `keyword`, giảm các field phụ và tránh analyzer không cần thiết.
+For example, a log sends `labels.region: "vn"`. By default, strings map as `text` with a `keyword` multi-field; yet we only need **exact filtering**. A dynamic template can force every string under `labels.*` to map strictly as `keyword`, eliminating extra multi-fields and unnecessary text analysis.
 
-### 6.1. Cú pháp cơ bản
+### 6.1. Basic Syntax
 
 ~~~json
 {
@@ -354,37 +354,37 @@ Ví dụ, một log gửi `labels.region: "vn"`. Nếu để mặc định, chu�
 }
 ~~~
 
-- **`dynamic_templates`**: danh sách có thứ tự các quy tắc.
-- **Tên template** như `labels_as_keyword`: giúp quản lý và nhận diện quy tắc.
-- **`match`**: so tên field, ví dụ `*_id`.
-- **`path_match`**: so toàn bộ đường dẫn field, ví dụ `labels.region`.
-- **`unmatch`**, **`path_unmatch`**: loại các field/đường dẫn không muốn áp dụng.
-- **`match_mapping_type`**: so kiểu Elasticsearch suy ra từ JSON, như `string`, `long`, `double`, `boolean`, `date`, `object`.
-- **`mapping`**: định nghĩa mapping dùng khi template khớp. Tùy nhu cầu, một số template có thể dùng `runtime` thay vì `mapping`.
+- **`dynamic_templates`**: an ordered list of rules.
+- **Template name** such as `labels_as_keyword`: identifies and documents the rule.
+- **`match`**: matches field name patterns, e.g., `*_id`.
+- **`path_match`**: matches full dotted field paths, e.g., `labels.region`.
+- **`unmatch`**, **`path_unmatch`**: excludes specific field names or paths.
+- **`match_mapping_type`**: matches the type Elasticsearch inferred from JSON (`string`, `long`, `double`, `boolean`, `date`, `object`).
+- **`mapping`**: mapping definition applied when the template matches. Depending on requirements, some templates can define `runtime` instead of `mapping`.
 
-**Thứ tự rất quan trọng:** khi nhiều template cùng khớp, **template khớp đầu tiên** được sử dụng. Hãy đặt quy tắc cụ thể trước quy tắc tổng quát, và kiểm thử với mẫu JSON thực tế.
+**Order matters:** when multiple templates match, **the first matching template** wins. Place specific rules ahead of general rules, and test against real JSON samples.
 
-### 6.2. Dynamic template không giới hạn số key
+### 6.2. Dynamic Templates Do Not Limit Key Count
 
-Dynamic template giải quyết **kiểu field được tạo**, không tự giới hạn **có bao nhiêu tên field mới**. Nếu `labels` vẫn nhận một triệu key khác nhau, mỗi key có thể được mapping thành một field `keyword` mới; chỉ có số multi-field và chi phí analyzer được giảm, mapping explosion vẫn có thể xảy ra.
+Dynamic templates control **the type assigned to created fields**, not **how many new field names** can be created. If `labels` still receives one million distinct keys, each key is still mapped as a separate `keyword` field; only multi-fields and analyzer overhead are avoided—mapping explosion still happens.
 
-Vì vậy, template cần đi cùng **hợp đồng dữ liệu**, giới hạn field và lựa chọn `flattened` hoặc `dynamic: false` cho những object thực sự chứa key tự do.
+Therefore, templates must pair with **data contracts**, field limits, and `flattened` or `dynamic: false` for objects holding truly open-ended keys.
 
-## 7. Lab: phối hợp strict mapping, dynamic template và flattened
+## 7. Lab: Combining Strict Mapping, Dynamic Templates, and Flattened
 
-Ta thiết kế index cho trang tìm kiếm sản phẩm. Dữ liệu lõi như ID, tên và thời gian phải có schema rõ ràng; label và metric có danh sách tên được ứng dụng kiểm soát; thuộc tính tự do được đưa vào một field `flattened`.
+We design an index for a product search page. Core fields like ID, title, and timestamp need strict schemas; labels and metrics have application-controlled names; open-ended attributes go into a `flattened` field.
 
 ~~~mermaid
 flowchart LR
-    A["Product document JSON"] --> B{"Tên field?"}
-    B -->|"product_id, title, created_at"| C["Mapping tường minh"]
+    A["Product JSON document"] --> B{"Field name?"}
+    B -->|"product_id, title, created_at"| C["Explicit mapping"]
     B -->|"labels.*, metrics.*"| D["Dynamic templates: keyword / numeric"]
-    B -->|"attrs: key tự do"| E["flattened: một mapping field"]
-    B -->|"raw_debug.*"| F["dynamic:false, giữ trong _source"]
-    B -->|"Field root không khai báo"| G["dynamic:strict, từ chối"]
+    B -->|"attrs: free-form keys"| E["flattened: single mapped field"]
+    B -->|"raw_debug.*"| F["dynamic:false, kept in _source"]
+    B -->|"Undeclared root field"| G["dynamic:strict, rejected"]
 ~~~
 
-### Bước 1. Tạo index và mapping
+### Step 1. Create the Index and Mapping
 
 ~~~http
 PUT /products-modeling-lab
@@ -454,18 +454,18 @@ Content-Type: application/json
 }
 ~~~
 
-Thiết kế này chủ ý phân vai:
+This design intentionally assigns clear roles:
 
-1. **Root `dynamic: strict`** ngăn field top-level không mong đợi.
-2. **`attrs` là `flattened`** cho màu sắc, tùy chọn, thông số bổ sung có tên key biến động mà chỉ cần lọc keyword.
-3. **`raw_debug.dynamic: false`** giữ thông tin debug trong `_source` nhưng không lập chỉ mục các key con.
-4. **`labels.dynamic: true`** cho phép tạo field mới dưới `labels` bằng template kiểu `keyword`.
-5. **`metrics.dynamic: true`** tạo field số `long` hoặc `double` dựa trên kiểu JSON đã nhận.
-6. **Field limit 200** chặn sự tăng trưởng quá mức. Vẫn phải whitelist hoặc giới hạn số tên `labels`/`metrics` ở tầng ingest.
+1. **Root `dynamic: strict`** blocks unexpected top-level fields.
+2. **`attrs` as `flattened`** holds colors, options, and extra specs with variable key names requiring only keyword filters.
+3. **`raw_debug.dynamic: false`** retains debug payloads in `_source` without indexing child keys.
+4. **`labels.dynamic: true`** creates new fields under `labels` via the `keyword` template.
+5. **`metrics.dynamic: true`** creates `long` or `double` fields matching the incoming JSON number type.
+6. **Field limit 200** caps unchecked growth. You must still whitelist or bound `labels`/`metrics` names at ingestion.
 
-Đây là ví dụ dạy cơ chế, **không phải một schema production sẵn dùng**. Nếu labels/metrics cũng hoàn toàn không kiểm soát key, nên dùng mô hình khác thay vì để dynamic template tạo field vô hạn.
+This example teaches the mechanics and is **not a production-ready schema**. If `labels` or `metrics` also have completely unbounded keys, choose another model rather than letting dynamic templates generate unlimited fields.
 
-### Bước 2. Lập chỉ mục document mẫu
+### Step 2. Index a Sample Document
 
 ~~~http
 PUT /products-modeling-lab/_doc/p-1001?refresh=wait_for
@@ -473,7 +473,7 @@ Content-Type: application/json
 
 {
   "product_id": "p-1001",
-  "title": "Tai nghe Bluetooth",
+  "title": "Bluetooth Headphones",
   "created_at": "2026-11-29T09:00:00Z",
   "attrs": {
     "color": "black",
@@ -497,9 +497,9 @@ Content-Type: application/json
 }
 ~~~
 
-Sau khi index, những field `labels.region`, `labels.tier`, `metrics.views` và `metrics.click_rate` được mapping theo template. Các key con của `attrs` và `raw_debug` **không tăng số mapped field riêng** theo cách của object dynamic thông thường.
+After indexing, `labels.region`, `labels.tier`, `metrics.views`, and `metrics.click_rate` are mapped by the templates. Child keys inside `attrs` and `raw_debug` **do not add individual mapped fields** the way standard dynamic objects do.
 
-Kiểm tra:
+Verify:
 
 ~~~http
 GET /products-modeling-lab/_mapping
@@ -507,9 +507,9 @@ GET /products-modeling-lab/_doc/p-1001
 GET /products-modeling-lab/_field_caps?fields=labels.*,metrics.*,attrs
 ~~~
 
-Ở mapping, cần xác nhận `labels.region` có kiểu `keyword`, `metrics.views` là `long` và `metrics.click_rate` là `double`. `raw_debug.request_9f1` có thể xuất hiện trong `_source` nhưng không phải field riêng được lập chỉ mục.
+In `_mapping`, confirm `labels.region` is `keyword`, `metrics.views` is `long`, and `metrics.click_rate` is `double`. `raw_debug.request_9f1` appears in `_source` yet has no individual indexed field.
 
-### Bước 3. Truy vấn kết hợp field có kiểu rõ và flattened
+### Step 3. Query Combining Typed Fields and `flattened`
 
 ~~~http
 GET /products-modeling-lab/_search
@@ -519,7 +519,7 @@ Content-Type: application/json
   "query": {
     "bool": {
       "must": [
-        { "match": { "title": "tai nghe" } }
+        { "match": { "title": "headphones" } }
       ],
       "filter": [
         { "term": { "labels.region": "vn" } },
@@ -531,11 +531,11 @@ Content-Type: application/json
 }
 ~~~
 
-Với document mẫu, điều kiện `labels.region`, `attrs.color` và `metrics.views` đều phù hợp. Lưu ý: **`flattened` xử lý leaf value như keyword** cho nhiều kiểu truy vấn, kể cả khi nguồn có giá trị số. Nếu cần `range` số, `sum` hoặc `avg`, nên lập field numeric riêng thay vì dùng `attrs.price` hoặc `attrs.views` rồi kỳ vọng ngữ nghĩa số.
+On the sample document, `labels.region`, `attrs.color`, and `metrics.views` all match. Note: **`flattened` treats leaf values as keywords** for most queries even when the source held numbers. Whenever you need numeric `range`, `sum`, or `avg`, create dedicated numeric fields rather than placing `attrs.price` or `attrs.views` inside `flattened` and expecting numeric behavior.
 
-### Bước 4. Thử trường root lạ và kiểm tra lỗi
+### Step 4. Send an Unexpected Root Field and Check the Error
 
-Request sau **dự kiến bị từ chối** vì `unexpected_flag` chưa khai báo ở root:
+The following request is **expected to fail** because `unexpected_flag` is undeclared at the root:
 
 ~~~http
 PUT /products-modeling-lab/_doc/p-invalid
@@ -543,43 +543,43 @@ Content-Type: application/json
 
 {
   "product_id": "p-invalid",
-  "title": "Sản phẩm không hợp lệ",
+  "title": "Invalid Product",
   "unexpected_flag": true
 }
 ~~~
 
-Lỗi thường thuộc nhóm `strict_dynamic_mapping_exception`. Nếu muốn thêm một field nghiệp vụ mới, hãy cập nhật mapping có kiểm soát hoặc chuẩn bị index version mới, cập nhật producer/consumer và kiểm thử trước khi triển khai.
+The error belongs to `strict_dynamic_mapping_exception`. To add a new business field, update mappings deliberately or prepare a new index version, update producers/consumers, and test before rollout.
 
-### Bước 5. Thử key linh hoạt và xem field count
+### Step 5. Test Flexible Keys and Inspect Field Counts
 
-Thêm một key `attrs.serial_2026_001` không buộc Elasticsearch tạo một mapped field mới riêng dưới object `attrs`, vì đây là `flattened`. Ngược lại, nếu liên tục thêm các key mới trong `labels` thì dynamic template sẽ tạo mapped field mới cho mỗi key phù hợp; cuối cùng vẫn có thể chạm limit.
+Adding `attrs.serial_2026_001` does not force Elasticsearch to create a new individual mapper under `attrs`, because `attrs` is `flattened`. By contrast, adding new keys under `labels` causes the dynamic template to create a new mapped field per key, eventually hitting the limit.
 
-Có thể dùng:
+Inspect with:
 
 ~~~http
 GET /products-modeling-lab/_mapping
 GET /products-modeling-lab/_settings?filter_path=*.settings.index.mapping.total_fields
 ~~~
 
-Đừng ước lượng số field bằng cách chỉ đếm `properties` ở root: object con, multi-field, runtime field và các định nghĩa khác cũng có thể được tính.
+Never estimate field count by counting only root `properties`: nested objects, multi-fields, runtime fields, and related definitions also count.
 
-## 8. Kỹ thuật thiết kế tránh mapping explosion
+## 8. Design Techniques to Prevent Mapping Explosion
 
-Không có một kỹ thuật tối ưu cho mọi workload. Chọn theo tính chất key và nhu cầu truy vấn:
+No single technique fits every workload. Choose based on key behavior and query needs:
 
-| Chiến lược | Nên dùng khi | Lợi ích | Giới hạn |
-| --- | --- | --- | --- |
-| **Explicit mapping + `dynamic: strict`** | Dữ liệu nghiệp vụ có schema ổn định | Phát hiện field lạ, bảo vệ hợp đồng | Producer cần đồng bộ khi đổi schema |
-| **`dynamic: false`** trên object | Cần giữ debug payload nhưng không tìm theo từng key | Tránh tạo mapped field mới | Field mới không có khả năng search |
-| **`flattened`** | Map JSON có key tự do, chủ yếu lọc bằng keyword | Giảm bùng nổ mapped field | Hạn chế truy vấn typed/range theo số |
-| **Dynamic template** | Có nhóm field mới nhưng quy luật tên/kiểu rõ ràng và số key có giới hạn | Chuẩn hóa kiểu, giảm multi-field thừa | Không tự giới hạn lượng tên field |
-| **Chuẩn hóa schema trong ingest** | Nguồn dữ liệu không đáng tin hoặc nhiều version | Loại/đổi tên key rác trước khi index | Thêm chi phí xử lý và quy trình quản lý |
-| **Tách index/document theo domain** | Một document có quá nhiều nhánh dữ liệu không liên quan | Giảm coupling, phù hợp truy vấn riêng | Tốn công đồng bộ và truy vấn đa index |
-| **Index template / component template** | Nhiều index cùng loại, rollover hoặc data stream | Đồng bộ mapping và giới hạn lúc tạo index | Phải quản lý thứ tự/ưu tiên template |
+| Strategy | Use When | Benefits | Limitations |
+|---|---|---|---|
+| **Explicit mapping + `dynamic: strict`** | Core business data has a stable schema | Catches stray fields, enforces contracts | Producers must coordinate schema changes |
+| **`dynamic: false`** on an object | Need to retain debug payloads without per-key search | Prevents creating mapped fields | New fields are unsearchable |
+| **`flattened`** | Free-form JSON maps mainly filtered as keywords | Stops mapped-field explosion | Limited typed/numeric range queries |
+| **Dynamic templates** | Groups of new fields follow clear naming/type rules and bounded key counts | Standardizes types, avoids unwanted multi-fields | Does not cap total key names |
+| **Schema normalization at ingest** | Untrusted sources or multiple payload versions | Drops/renames junk keys before indexing | Adds processing logic and pipeline management |
+| **Split indices/documents by domain** | One document holds unrelated branches | Lowers coupling, fits distinct queries | Adds sync and multi-index query complexity |
+| **Index templates / component templates** | Many indices of the same kind, rollover, or data streams | Standardizes mappings and limits at creation time | Requires managing template order and precedence |
 
-### 8.1. Chuyển key động thành giá trị
+### 8.1. Turn Dynamic Keys into Values
 
-**Không dùng những giá trị duy nhất làm tên key**. Ví dụ:
+**Never use unique values as key names.** For example:
 
 ~~~json
 {
@@ -590,7 +590,7 @@ Không có một kỹ thuật tối ưu cho mọi workload. Chọn theo tính ch
 }
 ~~~
 
-Nếu bài toán chỉ cần tra cứu từng session, có thể mô hình hóa thành:
+If you only need to look up individual sessions, model them as:
 
 ~~~json
 {
@@ -599,17 +599,17 @@ Nếu bài toán chỉ cần tra cứu từng session, có thể mô hình hóa 
 }
 ~~~
 
-và lưu mỗi session thành document riêng. Nếu cần giữ một map nhưng chỉ tìm `session-100` theo giá trị chính xác, cân nhắc `flattened` cùng kiểm soát dung lượng document.
+and store each session as a separate document. If you must retain a map solely for exact lookups like `session-100`, consider `flattened` alongside document-size controls.
 
-### 8.2. Ưu tiên kiểu rõ ràng cho field được dùng thường xuyên
+### 8.2. Prefer Explicit Types for Frequently Used Fields
 
-Một field được dùng để range/aggregation/sort theo số hoặc ngày tháng nên có mapping `long`, `double`, `date` đúng ngữ nghĩa. Không phải mọi metadata đều đưa vào `flattened` chỉ vì tiện. Với giá trị tiền, chọn kiểu và độ chính xác phù hợp; với IP cần lọc mạng, dùng `ip`; với full-text search, dùng `text` và analyzer phù hợp.
+Fields used in numeric/date ranges, aggregations, or sorting deserve semantically accurate `long`, `double`, or `date` mappings. Do not dump all metadata into `flattened` just out of convenience. Pick proper types and precision for money, `ip` for network filtering, and `text` with analyzers for full-text search.
 
-Các field cần ranking quan trọng, vector embedding hoặc geo-search thường cần mapping chuyên dụng; dùng object key động để chứa hàng nghìn thành phần vector không phải cách thay thế phù hợp cho `dense_vector`.
+Fields powering ranking signals, vector embeddings, or geo-search require specialized mappings; using dynamic object keys to store thousands of vector components is no substitute for `dense_vector`.
 
-### 8.3. Kiểm soát dynamic template bằng path và thứ tự
+### 8.3. Control Dynamic Templates with Paths and Ordering
 
-Ví dụ cần mọi field kết thúc bằng `_id` là `keyword`:
+To map every field ending in `_id` as `keyword`:
 
 ~~~json
 {
@@ -625,105 +625,105 @@ Ví dụ cần mọi field kết thúc bằng `_id` là `keyword`:
 }
 ~~~
 
-Nếu cũng có rule tổng quát cho mọi chuỗi, đặt **rule `ids` trước** để nó được ưu tiên. Tránh pattern quá rộng như `path_match: "*"` nếu có thể bắt nhầm object/nested field hoặc gây mapping sai kiểu. Có thể dùng `path_unmatch` để loại một nhánh và `match_pattern: "regex"` khi cần biểu thức chính quy; nên kiểm tra chính xác trên phiên bản Elasticsearch đang chạy.
+If you also have a catch-all string rule, place **the `ids` rule first** so it takes priority. Avoid overly broad patterns like `path_match: "*"` that can accidentally capture objects/nested fields or mis-map types. Use `path_unmatch` to exclude branches and `match_pattern: "regex"` when regular expressions are needed; verify exact behavior on your target Elasticsearch version.
 
-### 8.4. Template là chính sách schema, không phải biện pháp cứu chữa sau khi field đã tạo
+### 8.4. Templates Are a Schema Policy, Not Retroactive Cleanup
 
-Dynamic template áp dụng khi **field mới được phát hiện và cần thêm vào mapping**. Nó không tự thay đổi kiểu của field đã có, không xóa mapping cũ và không tự chuyển dữ liệu đã được index.
+Dynamic templates apply when **a new field is discovered and added to the mapping**. They do not mutate existing field types, remove old mappings, or reindex already-indexed data.
 
-Nếu field `labels.region` trước đây đã là `text`, thêm template `keyword` về sau không tự biến nó thành `keyword`. Cần lập kế hoạch mapping version mới và reindex khi phải thay đổi kiểu dữ liệu đã tồn tại.
+If `labels.region` was previously mapped as `text`, adding a `keyword` template later does not convert it to `keyword`. Plan a new mapping version and reindex whenever existing field types must change.
 
-## 9. Quy trình xử lý index đã bị mapping explosion
+## 9. Remediating an Index Already Hit by Mapping Explosion
 
-Giả sử index log production đã có hàng chục nghìn mapped field vì một collector gửi ID ngẫu nhiên làm key.
+Suppose a production log index already accumulated tens of thousands of mapped fields because a collector emitted random IDs as keys.
 
-1. **Khoanh vùng nguồn sinh key:** xem index mapping, mẫu document, ingest pipeline và phiên bản producer. Phân biệt field thực sự cần truy vấn với metadata phụ.
-2. **Ngăn phát sinh thêm field mới:** sửa collector để chuẩn hóa tên, dùng giới hạn field hiện hữu và cân nhắc `dynamic: false` hoặc `strict` ở schema mới. Không đổi bừa bãi khi có producer phụ thuộc field cũ.
-3. **Thiết kế index mới:** khai báo schema tường minh, chọn `flattened` cho map tự do, template cho nhóm field có số key được kiểm soát và giới hạn tổng field.
-4. **Chuyển dữ liệu:** dùng `_reindex` với xử lý/chuẩn hóa dữ liệu thích hợp; lưu ý reindex không tự sao chép toàn bộ settings, mapping hoặc alias nguồn sang đích.
-5. **Bảo đảm cập nhật đồng thời:** xử lý delta từ CDC/outbox, dual-write có kiểm soát hoặc tạm dừng ghi ngắn tùy tính nhất quán mong muốn.
-6. **Kiểm tra và cutover:** đối soát số document, ID, update/delete, kết quả Query DSL, aggregation, tốc độ index/search; chuyển alias nguyên tử khi dữ liệu đã sẵn sàng.
-7. **Theo dõi sau triển khai:** xem field count, mapping growth, lỗi index, `_ignored`, heap và độ trễ cluster-state.
+1. **Isolate the key-generating source:** inspect index mappings, sample documents, ingest pipelines, and producer versions. Separate genuinely queried fields from incidental metadata.
+2. **Stop new fields from being generated:** patch collectors to normalize names, enforce current field limits, and apply `dynamic: false` or `strict` in the new schema. Never break producers that still rely on legacy fields without coordination.
+3. **Design the new index:** declare explicit schemas, move free-form maps to `flattened`, apply templates for bounded field groups, and set total field limits.
+4. **Migrate data:** run `_reindex` with appropriate transformations/normalization; remember reindex does not copy all settings, mappings, or aliases automatically.
+5. **Handle concurrent updates:** replay deltas via CDC/outbox, controlled dual-writes, or brief write pauses depending on consistency needs.
+6. **Verify and cut over:** reconcile document counts, IDs, updates/deletes, Query DSL results, aggregations, and indexing/search rates; swap aliases atomically once ready.
+7. **Monitor post-rollout:** track field counts, mapping growth, indexing errors, `_ignored`, heap, and cluster-state update latency.
 
 ~~~mermaid
 flowchart LR
-    Old["Index v1: key động gây mapping explosion"] --> Diagnose["Xác định key, schema và nguồn"]
-    Diagnose --> New["Tạo index v2: explicit + flattened + template"]
-    Old --> Reindex["Reindex và chuẩn hóa"]
+    Old["Index v1: dynamic keys caused mapping explosion"] --> Diagnose["Identify keys, schema, and sources"]
+    Diagnose --> New["Create index v2: explicit + flattened + templates"]
+    Old --> Reindex["Reindex and normalize"]
     New --> Reindex
-    Reindex --> Delta["Đồng bộ thay đổi cuối"]
-    Delta --> Check["Đối soát dữ liệu và truy vấn"]
-    Check --> Switch["Chuyển alias đọc/ghi"]
-    Switch --> Monitor["Giám sát field count, index/search"]
+    Reindex --> Delta["Sync final changes"]
+    Delta --> Check["Reconcile data and queries"]
+    Check --> Switch["Swap read/write aliases"]
+    Switch --> Monitor["Monitor field count, indexing/search"]
 ~~~
 
-**Không thể mặc định xóa một mapped field cũ khỏi index đang có và lấy lại toàn bộ tài nguyên ngay lập tức.** Trong nhiều tình huống cần tạo index mới/reindex để loại bỏ những mapping không còn cần thiết. Alias giúp giữ tên API ổn định cho ứng dụng nhưng không tự sửa dữ liệu hoặc schema.
+**You cannot simply delete an old mapped field from a live index and immediately reclaim all resources.** In most cases, creating a new index and reindexing is required to shed obsolete mappings. Aliases keep API endpoints stable for applications, yet do not fix schemas or data on their own.
 
-## 10. Giám sát và chẩn đoán
+## 10. Monitoring and Diagnostics
 
-Một số API read-only:
+Useful read-only APIs:
 
 ~~~http
-# Xem mapping thực tế
+# Inspect active mapping
 GET /products-modeling-lab/_mapping
 
-# Xem cài đặt giới hạn field
+# Inspect field limit settings
 GET /products-modeling-lab/_settings?include_defaults=true&filter_path=*.settings.index.mapping.total_fields,*.defaults.index.mapping.total_fields
 
-# Xem khả năng field cho search/aggregation
+# Inspect field capabilities for search/aggregation
 GET /products-modeling-lab/_field_caps?fields=*
 
-# Xem tình trạng index và cluster ở mức cơ bản
+# Basic index and cluster health
 GET /_cat/indices/products-modeling-lab?v
 GET /_cluster/health
 ~~~
 
-Với index có mapping rất lớn, yêu cầu `_mapping` hoặc `_field_caps?fields=*` có thể trả payload lớn. Hãy giới hạn index, field pattern hoặc sử dụng công cụ phân tích thích hợp, thay vì gọi liên tục trên mọi index production.
+For indices with huge mappings, `_mapping` or `_field_caps?fields=*` can return very large payloads. Scope calls to specific indices or field patterns, or use dedicated inspection tools rather than polling across all production indices.
 
-Các nhóm chỉ số nên giám sát:
+Metrics to monitor:
 
-- Số mapped field và tốc độ tăng theo ngày/tuần; field nào mới xuất hiện bất thường.
-- Lỗi `Limit of total fields` và số document bị từ chối do mapping.
-- Số document/field bị bỏ qua nếu dùng `ignore_dynamic_beyond_limit` hoặc `ignore_malformed`.
-- JVM heap của node, CPU, độ trễ lập chỉ mục, độ trễ truy vấn, số pending tasks và thời gian cập nhật cluster state.
-- Thời gian phản hồi các API metadata/query được ứng dụng hoặc Kibana sử dụng.
+- Mapped field counts and daily/weekly growth rates; identify newly appearing fields.
+- `Limit of total fields` errors and documents rejected due to mapping failures.
+- Counts of documents/fields skipped when `ignore_dynamic_beyond_limit` or `ignore_malformed` is active.
+- Node JVM heap, CPU, indexing latency, query latency, pending tasks, and cluster-state update time.
+- Latency of metadata/query APIs used by applications and Kibana.
 
-Nếu lỗi ghi bắt đầu khi một phiên bản ứng dụng triển khai, hãy kiểm tra thay đổi **định dạng JSON đầu vào**, đặc biệt các nhánh map có key từ request ID, trường HTTP headers tùy ý, tag từ client hoặc dữ liệu chưa chuẩn hóa.
+If write errors begin right after an application deployment, inspect changes to **incoming JSON payloads**—especially maps keyed by request IDs, arbitrary HTTP headers, client tags, or unnormalized data.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common Design Misconceptions
 
-| Nhầm lẫn | Vì sao không đúng | Cách khắc phục |
-| --- | --- | --- |
-| “Tăng `total_fields.limit` là xử lý xong mapping explosion” | Chỉ trì hoãn lúc chạm trần; metadata và tài nguyên tiếp tục tăng | Chuẩn hóa key, thay mô hình, đo đạc |
-| “`dynamic_templates` bảo đảm không sinh quá nhiều field” | Template kiểm soát **kiểu**, vẫn có thể tạo vô số **tên** | Giới hạn tên key và dùng `flattened` khi phù hợp |
-| “`dynamic: false` xóa field lạ khỏi document” | Trường vẫn có thể tồn tại trong `_source` | Hiểu rõ khác biệt source và index |
-| “`dynamic: runtime` không ảnh hưởng cluster state” | Runtime mappings vẫn có định nghĩa field và chi phí | Đo field count và truy vấn thực tế |
-| “Một array có 10.000 giá trị tức là 10.000 field” | Nhiều giá trị cùng tên field không phải nhiều mapped field | Phân biệt cardinality, số document, field count |
-| “`flattened` tự hiểu số và ngày như field typed” | Leaf value thường có ngữ nghĩa keyword | Tách field typed nếu cần range/aggregation numeric |
-| “Field dùng được trong `_source` nghĩa là searchable” | `_source` lưu dữ liệu; search phụ thuộc mapping/index hoặc runtime | Kiểm tra `_mapping`, field caps và query |
-| “Template mới sẽ đổi mapping cũ ngay” | Chỉ áp dụng khi dynamic field mới xuất hiện | Reindex theo schema/version mới |
-| “Tăng limit đủ cao là không còn lỗi” | Có thể chạm các giới hạn khác hoặc gây quá tải | Giữ limit hợp lý, phân tách workload |
+| Misconception | Why It Is Wrong | Fix |
+|---|---|---|
+| "Raising `total_fields.limit` solves mapping explosion" | Only delays hitting the ceiling; metadata and resource load keep climbing | Normalize keys, change the model, measure |
+| "`dynamic_templates` prevents generating too many fields" | Templates control **types**, not the number of **names** | Bound key names and use `flattened` where appropriate |
+| "`dynamic: false` strips unknown fields from the document" | Values can still remain inside `_source` | Understand the distinction between `_source` and index |
+| "`dynamic: runtime` has zero cluster-state impact" | Runtime mappings still create field definitions and query costs | Measure field count and real query latency |
+| "An array with 10,000 values equals 10,000 fields" | Multiple values in one field are still one mapped field | Distinguish cardinality, document count, and field count |
+| "`flattened` automatically treats numbers and dates as typed fields" | Leaf values carry keyword semantics | Separate explicitly typed fields for numeric/date ranges/aggs |
+| "If a field is in `_source`, it is searchable" | `_source` stores raw JSON; search needs mapped/indexed or runtime fields | Check `_mapping`, field caps, and queries |
+| "A new template immediately converts old mappings" | Applies only when a new dynamic field is discovered | Reindex into a new schema/version |
+| "Setting the limit high enough stops all errors" | Can trigger other limits or overload nodes | Keep sensible limits and split workloads |
 
-## 12. Tự kiểm tra và bài tập
+## 12. Self-Check and Exercises
 
-1. Một dịch vụ thu thập 1 triệu document với các field `event_id`, `user_id`, `status` cố định. Một dịch vụ khác thu 10.000 document nhưng mỗi document tạo 20 key `header_<random>`. Hệ thống nào có nguy cơ mapping explosion cao hơn, và vì sao?
-2. Khi nào `dynamic: strict` nên đặt tại root, còn `dynamic: false` nên đặt trên object? Cho ví dụ về hậu quả nếu đảo ngược hai lựa chọn đó.
-3. Index được cấu hình `index.mapping.total_fields.limit: 200` rồi chạm trần. Vì sao tiếp tục nâng lên 20.000 có thể làm tình hình tệ hơn? Đề xuất ba phép đo trước khi đổi giới hạn.
-4. Một map chứa 500.000 key khác nhau nhưng chỉ cần tìm chính xác theo vài key. Bạn chọn `object`, `nested`, `flattened` hay tách thành index khác? Nêu cả lợi ích và hạn chế.
-5. Dynamic template `path_match: "labels.*"` ép chuỗi về `keyword`. Nếu mỗi request tạo một key mới trong `labels`, liệu còn mapping explosion không?
-6. Có hai dynamic template cùng khớp tên `order_id`: rule chung cho mọi `string` và rule riêng cho `*_id`. Thứ tự hai template ảnh hưởng như thế nào?
-7. Trong lab, vì sao `metrics.views` có thể dùng numeric range, còn `attrs.features.wireless` dùng kiểu so khớp keyword? Vì sao cần tách `attrs.price` thành trường số riêng khi cần `sum`?
-8. Thử gửi `unexpected_flag` ở root của `products-modeling-lab`. Dự đoán loại lỗi và giải thích vì sao `raw_debug.any_random_key` lại được chấp nhận mà không tạo mapped field mới.
-9. Nếu bật `ignore_dynamic_beyond_limit`, điều gì thay đổi với sự thành công của thao tác ghi, tính đầy đủ kết quả tìm kiếm và việc theo dõi `_ignored`?
-10. Thiết kế kế hoạch migration từ index có 15.000 field dư thừa sang index mới chỉ chứa field cần truy vấn. Trình bày cách xử lý dữ liệu phát sinh khi reindex, kiểm tra chất lượng và chuyển alias.
+1. One service collects 1 million documents with fixed fields `event_id`, `user_id`, and `status`. Another collects 10,000 documents where each document generates 20 `header_<random>` keys. Which system has a higher risk of mapping explosion, and why?
+2. When should `dynamic: strict` sit at the root while `dynamic: false` sits on an object? Give an example of what goes wrong if you swap them.
+3. An index configured with `index.mapping.total_fields.limit: 200` hits the ceiling. Why might raising it to 20,000 make things worse? Propose three measurements before changing the limit.
+4. A map contains 500,000 distinct keys, yet queries only do exact lookups on a few keys. Would you pick `object`, `nested`, `flattened`, or a separate index? State both pros and cons.
+5. A dynamic template `path_match: "labels.*"` forces strings to `keyword`. If every request generates a new key inside `labels`, can mapping explosion still happen?
+6. Two dynamic templates match `order_id`: a general rule for all `string`s and a specific rule for `*_id`. How does the ordering of those two templates affect the outcome?
+7. In the lab, why does `metrics.views` support numeric ranges whereas `attrs.features.wireless` uses keyword matching? Why should `attrs.price` be split into a dedicated numeric field if `sum` is required?
+8. Try sending `unexpected_flag` at the root of `products-modeling-lab`. Predict the error type and explain why `raw_debug.any_random_key` succeeds without adding a mapped field.
+9. If `ignore_dynamic_beyond_limit` is enabled, how does that change write success rates, search result completeness, and `_ignored` monitoring?
+10. Design a migration plan from an index with 15,000 bloated fields to a clean index holding only queryable fields. Cover concurrent changes during reindex, quality validation, and alias cutover.
 
-## 13. Ghi nhớ
+## 13. Takeaway
 
-**Mapping explosion chủ yếu là vấn đề số lượng tên field và metadata mapping**, không đơn thuần là có nhiều document hoặc một field có nhiều giá trị. Giới hạn **`index.mapping.total_fields.limit`** chặn sự tăng trưởng, nhưng phải xử lý nguồn sinh key mới giải quyết tận gốc.
+**Mapping explosion is primarily a problem of unbounded field names and mapping metadata**, not merely having many documents or high value cardinality. **`index.mapping.total_fields.limit`** halts runaway growth, but only fixing the key-generating source resolves the root cause.
 
-Với dữ liệu lõi có schema rõ, ưu tiên **explicit mapping** và `dynamic: strict`; với object chỉ giữ để chẩn đoán, cân nhắc `dynamic: false`; với map có key tự do cần lọc keyword, cân nhắc **`flattened`**; với các field mới có quy luật tên và **số lượng được kiểm soát**, dùng **dynamic template** để gán đúng kiểu. Luôn kiểm tra mapping thực tế, độ trễ indexing/search và dữ liệu bị bỏ qua trước khi đưa thiết kế vào production.
+For core data with clear schemas, prefer **explicit mappings** and `dynamic: strict`; for diagnostic-only payloads, consider `dynamic: false`; for open-ended key maps needing keyword filtering, consider **`flattened`**; and for new fields following clear naming rules with **bounded counts**, use **dynamic templates** to assign proper types. Always inspect actual mappings, indexing/search latency, and ignored fields before shipping a design to production.
 
-### Tài liệu tham khảo
+### References
 
 - [Elastic Docs – Mapping explosion](https://www.elastic.co/docs/troubleshoot/elasticsearch/mapping-explosion)
 - [Elastic Docs – Mapping limit settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/mapping-limit)

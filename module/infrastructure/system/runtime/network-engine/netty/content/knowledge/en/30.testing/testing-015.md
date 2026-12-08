@@ -1,179 +1,179 @@
-# Đặt tiêu chí đo và giới hạn cho kiểm thử tải
+# Setting Measurement Criteria and Limits for Load Testing
 
-## Mục tiêu
+## Objective
 
-Kiểm thử tải trả lời một câu hỏi vận hành cụ thể: **dịch vụ Netty có thể xử lý loại lưu lượng nào, ở mức nào, trong bao lâu, với độ trễ và tỷ lệ lỗi chấp nhận được?** Một kết quả như “đạt 8.000 request/giây” chưa đủ để kết luận hệ thống đáp ứng yêu cầu. Cần biết đó là lưu lượng được gửi vào hay request hoàn tất thành công, độ trễ ở p95 và p99 ra sao, số kết nối đồng thời bao nhiêu, tài nguyên đã gần bão hòa chưa và hệ thống có giữ được mức phục vụ đó trong suốt thời gian chạy hay không.
+Load testing answers a specific operational question: **what type of traffic can a Netty service handle, at what rate, for how long, and at what acceptable latency and error rate?** A result like "achieved 8,000 requests/second" is insufficient to conclude the system meets requirements. You must know whether that is offered load or successfully completed requests, what p95 and p99 latencies look like, how many concurrent connections existed, whether resources approached saturation, and whether the system sustained that service level over the entire run.
 
-Bài học này hướng dẫn cách chuyển yêu cầu hiệu năng thành mô hình tải, chỉ số đo, ngưỡng chấp nhận và giới hạn an toàn cho client/server xây dựng bằng Netty. Các con số trong ví dụ chỉ để minh họa cách viết tiêu chí; khi áp dụng cần thay bằng SLO, cấu hình triển khai và đặc điểm lưu lượng thực tế của hệ thống.
+This lesson guides you in turning performance requirements into a workload model, metrics, acceptance thresholds, and safety abort limits for Netty-based clients and servers. Numbers in the examples merely illustrate how to write criteria; when applying them, substitute your system's real SLOs, deployment configuration, and traffic characteristics.
 
-## 1. Phân biệt mục tiêu kiểm thử và giới hạn kiểm thử
+## 1. Distinguishing test targets and test limits
 
-Mục tiêu kiểm thử mô tả điều hệ thống cần đạt. Giới hạn kiểm thử mô tả mức tải tối đa được phép tạo ra và điều kiện phải dừng để bảo vệ môi trường.
+Test targets describe what the system must achieve. Test limits describe the maximum load permitted to be generated and the stop conditions that protect the environment.
 
-Ví dụ:
+Example:
 
-- **Mục tiêu:** xử lý ổn định 4.000 request/giây trong 30 phút, p99 không quá 250 ms và tỷ lệ lỗi không quá 0,1%.
-- **Giới hạn:** không tạo quá 6.000 request/giây, 2.000 kết nối đồng thời hoặc vượt ngân sách băng thông đã thống nhất; dừng khi tỷ lệ lỗi vượt 5% trong một phút hoặc bộ nhớ tiến sát giới hạn container.
+- **Target:** stably process 4,000 requests/second for 30 minutes, with p99 at most 250 ms and error rate at most 0.1%.
+- **Limit:** generate no more than 6,000 requests/second, 2,000 concurrent connections, or exceed the agreed bandwidth budget; abort if error rate exceeds 5% for one minute or memory approaches container limits.
 
-Hai loại tiêu chí này phục vụ hai mục đích khác nhau. Một hệ thống có thể chưa đạt mục tiêu nhưng bài kiểm thử vẫn phải dừng vì đã chạm giới hạn an toàn. Ngược lại, không chạm giới hạn an toàn cũng không có nghĩa hệ thống đã đạt SLO.
+These two criteria serve different purposes. A system may not have met its target yet, while the test still must stop because it hit a safety limit. Conversely, staying within safety limits does not mean the system met its SLO.
 
-Trước khi chạy, hãy xác định rõ:
+Before running, explicitly define:
 
-1. **Phạm vi:** server, client hay cả hai; TCP hay UDP; có TLS hay không; các dependency nào nằm trong đường đi của request.
-2. **Đơn vị tải:** request/giây, message/giây, kết nối mới/giây, số kết nối đồng thời hay byte/giây.
-3. **Điều kiện đạt:** các ngưỡng về thông lượng, độ trễ, lỗi và tài nguyên phải đồng thời thỏa mãn.
-4. **Điều kiện dừng:** các ngưỡng bảo vệ hệ thống, môi trường kiểm thử và máy phát tải.
-5. **Thời gian:** thời gian khởi động, tăng tải, giữ tải ổn định, chạy tải đỉnh và kết thúc.
+1. **Scope:** server, client, or both; TCP or UDP; TLS enabled or not; which dependencies sit on the request path.
+2. **Load units:** requests/second, messages/second, new connections/second, concurrent connections, or bytes/second.
+3. **Pass criteria:** thresholds for throughput, latency, errors, and resources that must all be satisfied simultaneously.
+4. **Stop conditions:** thresholds protecting the target system, test environment, and load generators.
+5. **Duration:** startup, ramp-up, steady state, peak, and cool-down durations.
 
-Không nên gộp các đơn vị tải thành một con số duy nhất. Một server có thể xử lý tốt nhiều request nhỏ trên các kết nối đã mở nhưng gặp vấn đề khi phải thiết lập nhiều kết nối mới hoặc truyền các message lớn.
+Do not collapse load units into a single number. A server might handle many small requests smoothly over persistent connections yet struggle when establishing many new connections or transmitting large messages.
 
-## 2. Xây dựng mô hình tải có thể tái lập
+## 2. Building a reproducible workload model
 
-Mô hình tải phải phản ánh cách client thật sử dụng dịch vụ. Tối thiểu cần mô tả các yếu tố sau:
+The workload model must reflect how real clients use the service. At minimum, describe:
 
-| Yếu tố | Câu hỏi cần trả lời |
+| Factor | Question to answer |
 |---|---|
-| Tốc độ gửi | Có bao nhiêu request hoặc message được phát ra mỗi giây? |
-| Mức đồng thời | Có bao nhiêu request đang chờ xử lý và bao nhiêu Channel đang hoạt động? |
-| Kích thước dữ liệu | Payload trung bình, p95 và kích thước tối đa là bao nhiêu byte? |
-| Cơ cấu request | Tỷ lệ giữa các loại message, thao tác đọc/ghi và đường xử lý khác nhau ra sao? |
-| Vòng đời kết nối | Kết nối được giữ lâu hay tạo mới liên tục? Có bao nhiêu lần reconnect? |
-| Thời gian chạy | Tải tăng trong bao lâu và được giữ ổn định trong bao lâu? |
-| Giao thức | TCP, UDP, TLS, framing và codec nào được sử dụng? |
+| Send rate | How many requests or messages are issued per second? |
+| Concurrency | How many requests are in flight and how many Channels are active? |
+| Payload size | What are the average, p95, and maximum payload sizes in bytes? |
+| Request mix | What is the ratio across message types, read/write operations, and processing paths? |
+| Connection lifecycle | Are connections long-lived or churned constantly? How many reconnects occur? |
+| Run duration | How long does load ramp up and stay steady? |
+| Protocol | Which TCP, UDP, TLS, framing, and codecs are used? |
 
-### Tốc độ phát và số request đồng thời
+### Send rate and concurrent requests
 
-Theo định luật Little, trong trạng thái ổn định:
+By Little's Law, in steady state:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\) là số request trung bình đang ở trong hệ thống.
-- \(\lambda\) là tốc độ request hoàn tất trung bình, tính bằng request/giây.
-- \(W\) là thời gian trung bình một request ở trong hệ thống, tính bằng giây.
+- \(L\) is the average number of requests inside the system.
+- \(\lambda\) is the average request completion rate, in requests/second.
+- \(W\) is the average time a request spends inside the system, in seconds.
 
-Ví dụ, nếu hệ thống hoàn tất 2.000 request/giây và thời gian xử lý trung bình là 0,05 giây thì số request trung bình đang được xử lý hoặc chờ xử lý vào khoảng 100. Đây là quan hệ để kiểm tra tính hợp lý của mô hình, không phải công thức thay thế cho việc đo mức đồng thời thực tế.
+For example, if the system completes 2,000 requests/second and average processing time is 0.05 seconds, the average number of requests being processed or queued is roughly 100. This relationship serves as a sanity check for the model, not a substitute for measuring real concurrency.
 
-Cần phân biệt **tốc độ được lên lịch gửi (offered load)** với **tốc độ server hoàn tất (completed throughput)**. Khi server chậm lại, một công cụ phát tải kiểu đóng vòng lặp có thể tự giảm tốc độ gửi vì nó chờ response trước khi gửi request tiếp theo. Điều này khiến bài kiểm thử vô tình giảm tải đúng lúc hệ thống bắt đầu quá tải. Với mục tiêu xác minh một tốc độ gửi cố định, nên dùng lịch phát tải độc lập với thời gian phản hồi (open-loop) hoặc một công cụ có khả năng kiểm soát tốc độ gửi và ghi nhận độ trễ từ thời điểm request được lên lịch.
+Distinguish **offered load** from **completed throughput**. When a server slows down, a closed-loop load generator may automatically throttle its own send rate because it waits for each response before sending the next request. That unintentionally lowers load right when the system starts overloading. To verify a fixed send rate, use a schedule independent of response time (open-loop) or a tool capable of controlling send rate and recording latency from the moment the request was scheduled.
 
-Nếu dùng mô hình đóng vòng lặp (closed-loop), hãy ghi rõ số client đồng thời và thời gian chờ giữa các request. Không so sánh trực tiếp kết quả open-loop với closed-loop nếu chưa quy đổi và giải thích khác biệt.
+If using a closed-loop model, record the concurrent client count and think time between requests. Never compare open-loop and closed-loop results directly without converting and explaining the difference.
 
-### Các giai đoạn tải
+### Load phases
 
-Một kịch bản thường có các giai đoạn:
+A scenario typically includes these phases:
 
-1. **Smoke:** gửi một lượng nhỏ request để xác nhận endpoint, dữ liệu và đường đo hoạt động.
-2. **Warm-up:** tăng tải từ từ để JVM JIT, connection pool, allocator và cache đi vào trạng thái ổn định.
-3. **Ramp-up:** tăng tải theo các nấc đã định, ví dụ 25%, 50%, 75% rồi 100% mục tiêu.
-4. **Steady state:** giữ tải mục tiêu đủ lâu để đo thông lượng, độ trễ và xu hướng tài nguyên.
-5. **Peak hoặc spike:** mô phỏng tải đỉnh hoặc một đợt tăng tải nhanh nếu đây là hành vi cần kiểm chứng.
-6. **Cool-down:** giảm tải, chờ hàng đợi và kết nối thoát dần, sau đó kiểm tra tài nguyên có trở về mức bình thường không.
+1. **Smoke:** send a small volume of requests to verify endpoints, test data, and telemetry paths work.
+2. **Warm-up:** raise load gradually so JVM JIT, connection pools, allocators, and caches stabilize.
+3. **Ramp-up:** increase load in defined steps, such as 25%, 50%, 75%, and 100% of target.
+4. **Steady state:** hold target load long enough to measure throughput, latency, and resource trends.
+5. **Peak or spike:** simulate peak traffic or a sudden surge if that behavior needs validation.
+6. **Cool-down:** reduce load, let queues and connections drain, then verify resources return to normal baselines.
 
-Các loại kiểm thử cũng có mục tiêu khác nhau:
+Test types also serve distinct objectives:
 
-| Loại kiểm thử | Mục đích |
+| Test type | Purpose |
 |---|---|
-| Load test | Xác minh SLO tại tải dự kiến |
-| Stress test | Tăng tải vượt mức dự kiến để tìm điểm bão hòa và cách hệ thống suy giảm |
-| Spike test | Kiểm tra phản ứng với thay đổi tải đột ngột |
-| Soak test | Phát hiện tăng bộ nhớ, rò rỉ tài nguyên hoặc suy giảm theo thời gian |
-| Capacity test | Xác định mức tải cao nhất vẫn đáp ứng đầy đủ tiêu chí |
+| Load test | Verify SLOs at expected load |
+| Stress test | Push load past expected levels to locate saturation and degradation behavior |
+| Spike test | Verify reaction to sudden load jumps |
+| Soak test | Uncover memory growth, resource leaks, or degradation over time |
+| Capacity test | Determine the highest load that still meets all criteria |
 
-## 3. Chọn các chỉ số cần đo
+## 3. Selecting metrics to measure
 
-Chỉ số cần được đo từ phía client và phía server. Đo riêng server có thể bỏ sót thời gian chờ ở mạng hoặc hàng đợi phía client; đo riêng client lại khó xác định thành phần nào gây ra độ trễ.
+Metrics must be captured on both client and server sides. Measuring only the server misses network queuing or client-side delays; measuring only the client makes it hard to pinpoint which component caused latency.
 
-### Thông lượng và mức tải
+### Throughput and load level
 
-- **Offered rate:** số request được lên lịch hoặc gửi vào mỗi giây.
-- **Completed throughput:** số response hoàn tất mỗi giây.
-- **Successful throughput:** số request hoàn tất đúng kết quả mong đợi mỗi giây.
-- **Active connections:** số Channel đang hoạt động tại từng thời điểm.
-- **Connection churn:** tốc độ mở mới, đóng và reconnect kết nối; nên ghi riêng từng loại sự kiện.
-- **Bytes in/out:** lưu lượng byte vào và ra mỗi giây.
+- **Offered rate:** requests scheduled or sent per second.
+- **Completed throughput:** responses completed per second.
+- **Successful throughput:** requests completed with expected results per second.
+- **Active connections:** active `Channel` count over time.
+- **Connection churn:** rates of connection opens, closes, and reconnects; track each event type separately.
+- **Bytes in/out:** inbound and outbound byte rates per second.
 
-Ghi riêng request thành công, request thất bại và request hết thời gian chờ. Không lấy tổng số lần gọi làm thông lượng thành công. Với UDP, cần đo thêm datagram mất, trùng lặp, sai thứ tự và độ trễ/jitter nếu ứng dụng quan tâm đến các đặc tính đó.
+Track successful, failed, and timed-out requests separately. Never report total calls as successful throughput. For UDP, also measure lost, duplicated, and out-of-order datagrams along with latency/jitter if the application cares about those properties.
 
-### Độ trễ
+### Latency
 
-Đo histogram độ trễ và báo cáo ít nhất:
+Capture latency histograms and report at least:
 
-- p50: mức điển hình của một nửa request.
-- p95: mức mà 95% request hoàn tất không vượt quá.
-- p99: thể hiện phần đuôi độ trễ, thường quan trọng với hệ thống có nhiều request đồng thời.
-- p99.9: hữu ích khi hệ thống có yêu cầu nghiêm ngặt với các trường hợp chậm hiếm gặp.
+- p50: typical level for half of all requests.
+- p95: level within which 95% of requests complete.
+- p99: captures the latency tail, often critical in high-concurrency systems.
+- p99.9: useful when strict requirements apply to rare slow outliers.
 
-Có thể ghi thêm min, max và trung bình để tham khảo, nhưng không dùng trung bình làm tiêu chí duy nhất. Một số ít request rất chậm có thể bị che khuất khi chỉ nhìn giá trị trung bình.
+You may include min, max, and mean for reference, but never use the mean as the sole criterion. A small number of very slow requests can be hidden by a low average.
 
-Định nghĩa rõ điểm bắt đầu và kết thúc phép đo. Với độ trễ phía client, nên tính từ thời điểm request được lên lịch phát đến khi nhận được response hợp lệ. Cách đo này giúp thể hiện cả thời gian chờ do công cụ phát tải bị chậm. Nếu chỉ đo từ lúc request thực sự được gửi, hàng đợi trước khi gửi có thể bị bỏ qua.
+Define start and end measurement points clearly. For client-side latency, measure from the instant a request is scheduled to send until a valid response arrives. This captures waiting time caused by load-generator backlogs. Measuring only from actual socket write skips pre-send queuing.
 
-### Tỷ lệ lỗi và chất lượng response
+### Error rate and response quality
 
-Phân loại lỗi để có thể tìm nguyên nhân:
+Classify errors so root causes can be investigated:
 
-- Timeout ở client hoặc server.
-- Kết nối bị từ chối, reset hoặc đóng ngoài dự kiến.
-- Lỗi giải mã, sai framing hoặc protocol violation.
-- Response sai nội dung hoặc không đúng kết quả nghiệp vụ.
-- Request bị từ chối có chủ đích do giới hạn tải hoặc backpressure.
-- Lỗi từ dependency phía sau.
+- Client-side or server-side timeouts.
+- Refused, reset, or unexpectedly closed connections.
+- Decoding errors, framing mismatches, or protocol violations.
+- Invalid response payloads or wrong business outcomes.
+- Intentional rejections caused by load shedding or backpressure.
+- Downstream dependency errors.
 
-Một cách tính phổ biến:
+A common calculation:
 
 \[
 \text{Error rate} =
-\frac{\text{Số request lỗi}}{\text{Tổng request đã thử}}
+\frac{\text{Failed requests}}{\text{Total attempted requests}}
 \times 100\%
 \]
 
-Cần thống nhất cách tính request bị hủy, timeout và response sai. Không loại timeout khỏi tổng số request đã thử chỉ vì client không nhận được response. Nếu hệ thống có cơ chế từ chối tải có chủ đích, hãy báo riêng số lần từ chối để phân biệt overload được kiểm soát với lỗi ngoài dự kiến.
+Align on how canceled, timed-out, and malformed responses are counted. Never exclude timeouts from total attempted requests simply because the client received no reply. If the system performs intentional load shedding, report shed rejections separately to distinguish controlled overload from unexpected errors.
 
-### Tài nguyên máy chủ và máy phát tải
+### Server and load generator resources
 
-Theo dõi tối thiểu:
+Monitor at minimum:
 
-- CPU của process và container; mức sử dụng theo từng core nếu có thể.
-- Heap, direct memory, tốc độ cấp phát và xu hướng sử dụng bộ nhớ.
-- Thời gian và tần suất GC, đặc biệt là các khoảng dừng dài.
-- Số thread, file descriptor/socket và số kết nối.
-- Băng thông, retransmission, packet drop và lỗi giao diện mạng.
-- Tài nguyên của dependency như database, broker hoặc dịch vụ gọi đi.
-- CPU, mạng và số socket của máy phát tải.
+- Process and container CPU; per-core utilization if available.
+- Heap, direct memory, allocation rates, and memory trends.
+- GC frequency and pause durations, especially long pauses.
+- Thread counts, file descriptors/sockets, and connection counts.
+- Network bandwidth, retransmissions, packet drops, and interface errors.
+- Downstream dependency resources such as databases, brokers, or called services.
+- CPU, network, and socket usage on load generators.
 
-Máy phát tải cũng có thể trở thành nút thắt. Nếu CPU hoặc NIC của máy phát tải đã bão hòa, kết quả không còn đại diện cho năng lực của server. Có thể cần phân tán tải trên nhiều máy phát và xác minh tổng tải thực sự được phát ra.
+Load generators themselves can become bottlenecks. If a generator's CPU or NIC saturates, results no longer represent server capacity. You may need to distribute load across multiple generators and verify actual emitted traffic.
 
-## 4. Bổ sung chỉ số đặc thù cho Netty
+## 4. Adding Netty-specific metrics
 
-Netty xử lý I/O thông qua EventLoop và Channel. Vì vậy, cùng một mức CPU tổng thể có thể che giấu một EventLoop bị quá tải trong khi các EventLoop khác còn nhàn rỗi. Khi thiết kế bài kiểm thử, nên quan sát các tín hiệu sau.
+Netty processes I/O via `EventLoop` and `Channel`. Consequently, aggregate CPU utilization can mask a single overloaded `EventLoop` while other `EventLoop` threads sit idle. When designing tests, observe these signals:
 
-| Thành phần | Chỉ số nên theo dõi | Dấu hiệu cần điều tra |
+| Component | Metrics to watch | Signs requiring investigation |
 |---|---|---|
-| EventLoop | CPU theo thread, độ trễ chờ thực thi task, số task đang chờ nếu triển khai cho phép quan sát | Một EventLoop bận kéo dài, task xếp hàng hoặc thời gian xử lý handler tăng |
-| Channel | Số Channel active, số lần mở/đóng, lỗi connect và disconnect | Số kết nối tăng ngoài dự kiến, reconnect liên tục hoặc đóng kết nối bất thường |
-| Outbound buffer | Số lần Channel chuyển sang trạng thái không writable, lượng dữ liệu chờ ghi và thời gian ở trạng thái đó | Hàng đợi ghi tăng liên tục hoặc không giảm sau khi hạ tải |
-| ByteBuf | Heap/direct memory, tốc độ cấp phát, số lần retain/release không cân bằng và cảnh báo leak | Direct memory tăng không trở về mức nền hoặc xuất hiện cảnh báo rò rỉ |
-| TLS | Thời gian handshake, số handshake/giây và CPU dùng cho mã hóa/giải mã | Handshake hoặc mã hóa trở thành nút thắt |
-| Codec/handler | Thời gian decode, encode và xử lý từng nhóm message | Một handler chiếm phần lớn thời gian xử lý hoặc làm nghẽn EventLoop |
+| `EventLoop` | Per-thread CPU, task scheduling delay, queued task count if observable | One `EventLoop` stays busy, tasks queue up, or handler times climb |
+| `Channel` | Active `Channel` count, open/close rates, connect and disconnect errors | Connections grow unexpectedly, constant reconnects, or abnormal closes |
+| Outbound buffer | Non-writable transitions, pending write bytes, time spent non-writable | Write queue grows continuously or fails to drain after load drops |
+| `ByteBuf` | Heap/direct memory, allocation rate, unbalanced retain/release counts, leak warnings | Direct memory fails to return to baseline or leak warnings appear |
+| TLS | Handshake latency, handshakes/sec, CPU spent encrypting/decrypting | Handshakes or encryption become the bottleneck |
+| Codec/handler | Time spent decoding, encoding, and handling per message group | One handler dominates processing time or stalls the `EventLoop` |
 
-Một số chỉ số nội bộ không được Netty cung cấp thành metric sẵn trong mọi phiên bản hoặc mọi loại EventLoop. Khi cần, hãy bổ sung instrumentation tại executor, handler hoặc điểm đưa task vào hàng đợi. Đừng giả định rằng một API đo queue depth tồn tại trên mọi implementation.
+Some internal signals are not exposed by Netty as built-in metrics across every version or `EventLoop` implementation. Add instrumentation at executors, handlers, or task-submission points where needed. Never assume a queue-depth API exists on every implementation.
 
-### EventLoop không được bị chặn
+### EventLoops must never be blocked
 
-Handler chạy trên EventLoop cần kết thúc nhanh để EventLoop tiếp tục phục vụ các Channel khác. Trong bài kiểm thử, hãy quan sát:
+Handlers running on an `EventLoop` must finish fast so the `EventLoop` keeps serving other Channels. During tests, observe:
 
-- Độ trễ từ lúc task được đưa vào EventLoop đến lúc bắt đầu thực thi.
-- Thời gian chạy của handler.
-- Số task chờ và xu hướng tăng của hàng đợi.
-- Mức độ phân bố tải giữa các EventLoop.
+- Delay from submitting a task to the `EventLoop` until execution starts.
+- Handler execution duration.
+- Pending task counts and queue growth trends.
+- Load balance across `EventLoop` threads.
 
-Nếu một handler thực hiện truy vấn đồng bộ, chờ I/O blocking hoặc xử lý CPU nặng, một EventLoop có thể bị chiếm dụng. Khi đó độ trễ của nhiều Channel cùng tăng dù thông lượng tổng thể chưa đạt mức tối đa của máy. Không dùng riêng CPU tổng để kết luận EventLoop đang khỏe.
+If a handler runs synchronous queries, waits on blocking I/O, or performs heavy CPU work, one `EventLoop` becomes monopolized. Latency across multiple Channels climbs even when overall host CPU is below capacity. Never rely solely on aggregate CPU to assume `EventLoop` threads are healthy.
 
-### Backpressure và outbound buffer
+### Backpressure and outbound buffers
 
-Netty có trạng thái writable của Channel để ứng dụng nhận biết áp lực ở outbound buffer. Có thể cấu hình watermark và theo dõi trạng thái này. Với client dùng `Bootstrap`, đặt tùy chọn bằng `option`; với server dùng `ServerBootstrap`, đặt tùy chọn cho các kết nối được chấp nhận bằng `childOption`:
+Netty exposes Channel writability so applications detect outbound buffer pressure. Configure watermarks and monitor this state. On clients using `Bootstrap`, configure via `option`; on servers using `ServerBootstrap`, configure accepted connections via `childOption`:
 
 ~~~java
 WriteBufferWaterMark watermark =
@@ -190,15 +190,15 @@ serverBootstrap.childOption(
 );
 ~~~
 
-Hai giá trị low/high trong ví dụ lần lượt là 32 KiB và 64 KiB; hãy chọn theo kích thước message, số Channel và ngân sách bộ nhớ thực tế. Khi lượng dữ liệu chờ ghi vượt high watermark, Channel có thể chuyển sang không writable; khi giảm xuống dưới low watermark, nó có thể trở lại writable.
+The low/high values in the example are 32 KiB and 64 KiB; choose them based on message size, Channel count, and real memory budgets. When pending write bytes cross the high watermark, the Channel becomes non-writable; when they drop below the low watermark, it becomes writable again.
 
-Ứng dụng cần có chính sách khi Channel không writable: tạm dừng nhận thêm công việc, giới hạn hàng đợi ứng dụng, giảm tốc độ gửi hoặc từ chối request theo hợp đồng. Không tiếp tục tích lũy ByteBuf không giới hạn chỉ vì writeAndFlush đã được gọi. Hãy đo số lần chuyển trạng thái writable, thời gian không writable, kích thước hàng đợi và số request bị trì hoãn hoặc từ chối.
+Applications need a policy when a Channel turns non-writable: pause accepting new work, bound application queues, throttle send rate, or reject requests per contract. Never accumulate `ByteBuf` instances unboundedly just because `writeAndFlush` was called. Measure writability transitions, non-writable duration, queue depth, and delayed or rejected requests.
 
 ~~~java
 if (!channel.isWritable()) {
-    // Áp dụng chính sách backpressure có giới hạn:
-    // tạm dừng nhận thêm, xếp hàng trong ngân sách,
-    // hoặc từ chối công việc theo hợp đồng dịch vụ.
+    // Apply bounded backpressure policy:
+    // pause accepting new work, queue within budget,
+    // or reject work per service contract.
     recordBackpressure();
     return;
 }
@@ -206,120 +206,120 @@ if (!channel.isWritable()) {
 channel.writeAndFlush(message);
 ~~~
 
-Đây là đoạn minh họa vị trí kiểm tra; ứng dụng thực tế phải bảo đảm message được xử lý theo chính sách đã chọn và giải phóng ByteBuf đúng vòng đời. Không được bỏ message hoặc bỏ qua release() chỉ vì Channel đang bận.
+This snippet illustrates where to check; real applications must process or reject messages per policy and release `ByteBuf` lifecycles properly. Never drop messages silently or skip `release()` just because a Channel is busy.
 
-### ByteBuf và direct memory
+### ByteBuf and direct memory
 
-Đo cả heap lẫn direct memory. Một ứng dụng có heap ổn định vẫn có thể gặp áp lực direct memory do cấp phát ByteBuf. Theo dõi mức sử dụng theo thời gian và sau khi tải giảm, đồng thời quan sát cảnh báo từ leak detector.
+Measure both heap and direct memory. An application with stable heap can still suffer direct memory pressure from `ByteBuf` allocations. Track usage over time and after load drops, while watching leak detector warnings.
 
-Có thể bật mức phát hiện rò rỉ nghiêm ngặt trong một lượt chẩn đoán riêng để tìm lỗi retain/release. Mức phát hiện này có thể tạo thêm overhead, vì vậy phải ghi rõ cấu hình khi so sánh kết quả hiệu năng. Đừng so sánh trực tiếp throughput của lượt bật chẩn đoán nặng với lượt đo chuẩn.
+You can enable strict leak detection during a dedicated diagnostic run to catch retain/release bugs. High detection levels add overhead, so document configurations clearly when comparing performance runs. Never compare throughput from a heavy-diagnostic run directly against a baseline benchmark.
 
-### EmbeddedChannel có vai trò gì?
+### What role does EmbeddedChannel play?
 
-EmbeddedChannel hữu ích để kiểm tra handler, codec, xử lý inbound/outbound và các trường hợp lỗi trong môi trường kiểm thử cô lập. Nó giúp xác minh logic trước khi đưa thành phần vào bài kiểm thử tải mạng thực tế. Tuy nhiên, nó không tái tạo đầy đủ socket của hệ điều hành, TCP congestion control, TLS handshake thực, NIC, packet loss hay tải đồng thời trên mạng. Vì vậy, kết quả từ EmbeddedChannel là bằng chứng kiểm thử thành phần; nó không thay thế phép đo tải end-to-end trên môi trường gần với triển khai thật.
+`EmbeddedChannel` is useful for testing handlers, codecs, inbound/outbound handling, and error cases in isolation. It validates logic before bringing components into real network load tests. However, it does not replicate OS sockets, TCP congestion control, real TLS handshakes, NICs, packet loss, or concurrent network load. Therefore, `EmbeddedChannel` results are component-level evidence; they never replace end-to-end load measurements in a production-like environment.
 
-## 5. Đặt ngưỡng chấp nhận và ngưỡng dừng
+## 5. Setting acceptance and abort thresholds
 
-Một bộ tiêu chí tốt có ba lớp:
+A solid criteria set has three layers:
 
-- **Ngưỡng dịch vụ:** thông lượng, độ trễ, tỷ lệ lỗi và chất lượng response mà người dùng hoặc hệ thống gọi phụ thuộc cần nhận được.
-- **Ngưỡng tài nguyên:** mức CPU, memory, network, EventLoop và hàng đợi mà hệ thống được phép sử dụng.
-- **Ngưỡng an toàn:** mức tối đa mà bài kiểm thử được phép tạo ra trước khi phải giảm tải hoặc dừng.
+- **Service thresholds:** throughput, latency, error rate, and response quality expected by users or callers.
+- **Resource thresholds:** CPU, memory, network, `EventLoop`, and queue budgets the system may consume.
+- **Safety thresholds:** maximum limits the test may apply before throttling down or aborting.
 
-Các ngưỡng phải được đánh giá trong cùng một cửa sổ đo. Ví dụ, throughput đạt nhưng p99 vượt SLO thì bài kiểm thử vẫn không đạt. CPU thấp nhưng số request chờ trong EventLoop tăng liên tục cũng là tín hiệu không ổn định.
+Thresholds must be evaluated within the same measurement window. For instance, if throughput passes while p99 breaches the SLO, the test still fails. Low CPU paired with steadily growing `EventLoop` task queues also signals instability.
 
-### Cách chọn ngưỡng
+### How to choose thresholds
 
-1. Lấy SLO hoặc yêu cầu nghiệp vụ làm nguồn cho thông lượng, độ trễ và tỷ lệ lỗi.
-2. Lấy cấu hình triển khai thật làm cơ sở cho CPU, heap, direct memory, số kết nối và băng thông.
-3. Dùng baseline để hiểu mức tài nguyên ở tải thấp và tải thông thường.
-4. Tăng tải có kiểm soát để tìm điểm mà độ trễ, lỗi hoặc hàng đợi bắt đầu tăng nhanh.
-5. Chừa headroom cho biến động lưu lượng, tác vụ nền, node không khỏe và sai khác giữa môi trường kiểm thử với production.
-6. Ghi rõ cửa sổ đo, thời gian duy trì và số lần lặp trước khi tuyên bố đạt.
+1. Derive throughput, latency, and error-rate targets from SLOs or business requirements.
+2. Derive CPU, heap, direct memory, connection, and bandwidth budgets from production deployment specs.
+3. Use a baseline run to understand resource usage at low and normal load.
+4. Ramp load carefully to find where latency, errors, or queues begin climbing rapidly.
+5. Reserve headroom for traffic spikes, background jobs, unhealthy nodes, and test-vs-production gaps.
+6. Document measurement windows, sustained durations, and repetition counts before declaring a pass.
 
-Nên xác định năng lực theo **mức tải cao nhất mà tất cả tiêu chí vẫn đạt trong thời gian duy trì đã định**. Điểm mà throughput không tăng thêm nhưng p99 và error rate tăng nhanh là dấu hiệu hệ thống đã gần hoặc vượt vùng bão hòa.
+Determine capacity as **the highest load where all criteria stay satisfied over the required sustained duration**. The point where throughput stops rising while p99 and error rate climb sharply marks the saturation zone.
 
-Nếu năng lực đo được là \(C\), tải đỉnh dự kiến là \(P\), mức sử dụng năng lực dự kiến là:
+If measured capacity is \(C\) and expected peak load is \(P\), expected capacity utilization is:
 
 \[
 \text{Capacity utilization} = \frac{P}{C} \times 100\%
 \]
 
-Ví dụ, nếu năng lực đạt chuẩn là 5.000 request/giây và tải đỉnh dự kiến là 3.500 request/giây thì mức sử dụng là 70%. Headroom còn lại là phần dự phòng cho tăng trưởng và biến động. Tổ chức cần chọn tỷ lệ headroom phù hợp với mức độ quan trọng của dịch vụ; không có một tỷ lệ chung đúng cho mọi hệ thống.
+For example, if verified capacity is 5,000 requests/second and expected peak load is 3,500 requests/second, utilization is 70%. The remaining headroom buffers growth and variance. Organizations must pick headroom ratios matching service criticality; no single ratio fits every system.
 
-### Ví dụ bộ tiêu chí
+### Example criteria set
 
-Giả sử một Netty TCP server nhận request ngắn, duy trì kết nối và chạy trên một cấu hình container cố định. Bộ tiêu chí minh họa:
+Suppose a Netty TCP server handles short requests over persistent connections inside a fixed container profile. Illustrative criteria:
 
-| Nhóm | Tiêu chí đạt trong steady state |
+| Category | Steady-state pass criteria |
 |---|---|
-| Offered load | 4.000 request/giây trong 30 phút |
-| Kết nối | 2.000 kết nối TCP đồng thời |
-| Successful throughput | Ít nhất 3.996 request/giây |
-| Độ trễ | p95 không quá 120 ms; p99 không quá 250 ms |
-| Lỗi | Error rate không quá 0,1%; không có lỗi protocol hoặc response sai chưa giải thích |
-| CPU | Trung bình không quá 75% ngân sách CPU được cấp và không có một EventLoop bị bão hòa kéo dài |
-| Bộ nhớ | Heap và direct memory duy trì trong ngân sách; không có xu hướng tăng liên tục |
-| EventLoop | Task delay p99 không quá 10 ms; hàng đợi không tăng liên tục |
-| Backpressure | Outbound queue có giới hạn, không tăng liên tục; số lần không writable nằm trong mức đã xác định |
-| Ổn định | Sau khi hạ tải, kết nối và tài nguyên dần trở về vùng nền |
+| Offered load | 4,000 requests/second for 30 minutes |
+| Connections | 2,000 concurrent TCP connections |
+| Successful throughput | At least 3,996 requests/second |
+| Latency | p95 ≤ 120 ms; p99 ≤ 250 ms |
+| Errors | Error rate ≤ 0.1%; zero unexplained protocol errors or bad responses |
+| CPU | Average ≤ 75% of allocated CPU budget and no single `EventLoop` saturated continuously |
+| Memory | Heap and direct memory remain within budget; no continuous upward trend |
+| `EventLoop` | Task delay p99 ≤ 10 ms; task queues do not grow continuously |
+| Backpressure | Outbound queues bounded without continuous growth; non-writable counts within expected range |
+| Stability | After load drops, connections and resources gradually return to baseline |
 
-Các giá trị CPU, task delay và thông lượng trong bảng là ví dụ để minh họa cách viết tiêu chí. Cần xác nhận lại với cấu hình máy, workload và SLO thực tế. Nếu không thể đo một chỉ số, hãy ghi rõ giới hạn quan sát và chọn tín hiệu thay thế có thể kiểm chứng.
+CPU, task delay, and throughput numbers in the table illustrate how to format criteria. Validate them against real hardware, workloads, and SLOs. If a metric cannot be measured directly, document the observability gap and pick a verifiable proxy signal.
 
-### Ngưỡng dừng minh họa
+### Illustrative abort thresholds
 
-| Điều kiện | Hành động |
+| Condition | Action |
 |---|---|
-| Error rate vượt 5% trong 1 phút | Dừng tăng tải, giảm về mức an toàn và kiểm tra lỗi |
-| p99 vượt 1 giây trong 3 cửa sổ đo liên tiếp | Dừng giai đoạn tải hiện tại để tránh tiếp tục gây quá tải |
-| CPU duy trì trên 95% ngân sách được cấp | Giảm tải hoặc dừng theo kế hoạch |
-| Heap/direct memory tiến sát giới hạn container hoặc có nguy cơ OOM | Dừng ngay và lưu lại số liệu |
-| Outbound queue hoặc hàng đợi ứng dụng vượt ngân sách | Dừng tăng tải; xác minh backpressure và chính sách từ chối |
-| Máy phát tải bão hòa | Không dùng kết quả hiện tại để kết luận năng lực server; giảm tải hoặc bổ sung máy phát |
+| Error rate exceeds 5% for 1 minute | Stop ramping, reduce to safe level, and investigate failures |
+| p99 exceeds 1 second across 3 consecutive windows | Stop the current load phase to prevent prolonged overload |
+| CPU stays above 95% of allocated budget | Shed load or stop per test plan |
+| Heap/direct memory nears container limit or OOM risk | Abort immediately and preserve metrics |
+| Outbound or app queues exceed budget | Stop ramping; inspect backpressure and rejection policies |
+| Load generator saturates | Do not use results to claim server capacity; lower load or add generators |
 
-Cần xác định trước thời gian cửa sổ, số cửa sổ liên tiếp và người chịu trách nhiệm kích hoạt dừng. Với nguy cơ OOM, mất dữ liệu hoặc ảnh hưởng hệ thống dùng chung, không cần chờ hết cửa sổ đo mới dừng.
+Pre-define window lengths, consecutive window counts, and who triggers aborts. For OOM risks, data corruption, or shared-system impact, abort immediately without waiting for the full window.
 
-## 6. Quy trình thực hiện một bài kiểm thử tải
+## 6. Executing a load test workflow
 
-### Bước 1: Viết giả thuyết và tiêu chí
+### Step 1: Write hypothesis and criteria
 
-Ví dụ: “Với 4.000 request/giây, 2.000 kết nối đang mở và cơ cấu message đã xác định, server duy trì p99 dưới 250 ms, error rate dưới 0,1% trong 30 phút.”
+Example: "At 4,000 requests/second across 2,000 open connections with the defined message mix, the server maintains p99 below 250 ms and error rate below 0.1% for 30 minutes."
 
-Câu này xác định tải, kết nối, độ trễ, lỗi và thời gian. Nếu thiếu một trong các yếu tố đó, kết quả sẽ khó tái lập hoặc khó dùng để ra quyết định.
+This statement specifies load, concurrency, latency, errors, and duration. Omitting any element makes results hard to reproduce or act upon.
 
-### Bước 2: Chuẩn bị môi trường
+### Step 2: Prepare the environment
 
-Ghi lại phiên bản ứng dụng, phiên bản Netty/JDK, cấu hình EventLoop, số vCPU, memory limit, hệ điều hành, cấu hình socket, TLS, codec và dependency. Dùng dữ liệu kiểm thử có kích thước và phân bố gần với dữ liệu thật; tránh để một payload duy nhất đại diện cho mọi request nếu production có nhiều loại message.
+Record application version, Netty/JDK versions, `EventLoop` setup, vCPU count, memory limits, OS, socket options, TLS, codecs, and dependencies. Use test payloads matching real sizes and distributions; avoid a single tiny payload representing all traffic when production carries diverse message types.
 
-Cô lập môi trường và đặt giới hạn cho số kết nối, tốc độ gửi, băng thông, thời gian chạy và lượng dữ liệu ghi. Không chạy bài kiểm thử tải trên hệ thống dùng chung hoặc production nếu chưa có kế hoạch vận hành và giới hạn được thống nhất.
+Isolate the environment and cap connection counts, send rates, bandwidth, runtime, and written data. Never run load tests against shared or production systems without an agreed operational plan and safeguards.
 
-### Bước 3: Xác minh công cụ đo
+### Step 3: Verify measurement tooling
 
-Trước khi tăng tải, kiểm tra đồng hồ giữa máy phát và server, histogram, nhãn metric, log và dashboard. Xác nhận máy phát có thể tạo tải cao hơn mục tiêu mà không tự bão hòa. Gửi thử một tải nhỏ để kiểm tra số request gửi, số response nhận và số lỗi có khớp nhau không.
+Before ramping load, check clock sync between generators and servers, histograms, metric labels, logs, and dashboards. Confirm generators can produce more than target load without saturating themselves. Run a small smoke load to confirm sent requests, received responses, and error counts reconcile.
 
-### Bước 4: Chạy baseline và tăng tải
+### Step 4: Run baseline and ramp up
 
-Chạy ở tải thấp để lấy mức nền. Sau đó tăng tải theo các nấc đã định. Mỗi nấc cần có thời gian ổn định trước khi lấy số liệu. Nếu độ trễ hoặc hàng đợi tăng nhanh, dừng ở nấc đó và điều tra trước khi tiếp tục.
+Run at low load to capture baseline numbers. Then step up load through planned stages, allowing each step to stabilize before sampling metrics. If latency or queues spike, halt at that step and investigate before pushing higher.
 
-Không thay nhiều cấu hình cùng lúc giữa hai lượt chạy. Nếu thay số EventLoop, watermark, allocator hoặc kích thước pool, hãy ghi lại thay đổi và chạy lại cùng một workload để có phép so sánh hợp lệ.
+Never change multiple parameters simultaneously between runs. If adjusting `EventLoop` count, watermarks, allocators, or pool sizes, document the change and rerun the exact same workload for a valid comparison.
 
-### Bước 5: Giữ tải và kiểm tra suy giảm theo thời gian
+### Step 5: Hold steady load and check for degradation over time
 
-Trong steady state, ghi số liệu theo các cửa sổ nhất quán, chẳng hạn mỗi phút. So sánh đầu, giữa và cuối giai đoạn. Nếu throughput giữ nguyên nhưng direct memory, GC pause, p99 hoặc hàng đợi tăng dần, hệ thống có thể đang suy giảm dù kết quả trung bình của cả lượt chạy trông có vẻ đạt.
+During steady state, record metrics across uniform windows, such as every minute. Compare start, middle, and end of the phase. If throughput holds steady while direct memory, GC pauses, p99, or queue depths creep upward, the system is degrading even if the overall run averages look acceptable.
 
-Với soak test, chọn thời gian đủ dài để quan sát vòng đời kết nối, cache, allocator và tác vụ nền. Ghi nhận cả trạng thái sau khi hạ tải.
+For soak tests, choose a duration long enough to observe connection lifecycles, caches, allocators, and background tasks. Record resource recovery after cool-down as well.
 
-### Bước 6: Lặp lại và đối chiếu
+### Step 6: Repeat and compare
 
-Lặp lại cùng kịch bản để đánh giá độ ổn định. Nếu kết quả chênh lệch đáng kể, kiểm tra nhiễu từ máy chủ, máy phát tải, dependency, tác vụ nền và cấu hình môi trường. Không chọn riêng lượt chạy tốt nhất để báo cáo.
+Repeat the scenario to assess stability. If runs diverge significantly, check noise from servers, generators, dependencies, background jobs, and environment config. Never cherry-pick the single best run to report.
 
-### Bước 7: Kết luận theo từng tiêu chí
+### Step 7: Conclude per criterion
 
-Đánh dấu từng tiêu chí là đạt, không đạt hoặc chưa đo được. Đính kèm cửa sổ thời gian, cấu hình, biểu đồ và lỗi đại diện. Kết luận cần nêu rõ mức tải đã được chứng minh, giới hạn chưa kiểm chứng và điều kiện môi trường áp dụng.
+Mark each criterion as passed, failed, or unmeasured. Attach time windows, configs, charts, and representative errors. Conclusions must clearly state proven load levels, untested boundaries, and applicable environment conditions.
 
-## 7. Ví dụ cấu hình kịch bản và cách đọc kết quả
+## 7. Example scenario spec and interpreting results
 
-Một bản mô tả kịch bản có thể lưu theo cấu trúc sau. Đây là mẫu tài liệu, không phải cấu hình được Netty tự động đọc:
+A scenario specification can be stored like this. This is a documentation template, not a config automatically parsed by Netty:
 
 ~~~yaml
 scenario: netty-tcp-steady
@@ -358,53 +358,52 @@ abort:
   outbound_queue: "exceeds configured budget"
 ~~~
 
-Giả sử kết quả cho thấy offered rate đạt 4.000 request/giây, successful throughput chỉ 3.900 request/giây, p99 là 480 ms và số lần Channel không writable tăng liên tục. Dù CPU trung bình chỉ 60%, kịch bản vẫn không đạt. Cần điều tra đường ghi, tốc độ tiêu thụ dữ liệu ở peer, outbound queue và chính sách backpressure. CPU thấp không chứng minh server còn khả năng xử lý nếu nút thắt nằm ở mạng, dependency hoặc một EventLoop cụ thể.
+Suppose results show offered rate hit 4,000 requests/second, successful throughput reached only 3,900 requests/second, p99 was 480 ms, and non-writable transitions climbed steadily. Even with average CPU at 60%, the scenario fails. Investigate write paths, peer consumption speed, outbound queues, and backpressure policies. Low average CPU does not prove server headroom if the bottleneck lies in the network, a dependency, or a single `EventLoop`.
 
-Nếu throughput đạt 4.000 request/giây và p99 dưới 250 ms nhưng direct memory tăng đều trong suốt 30 phút, kết quả cũng chưa đủ để xác nhận khả năng vận hành lâu dài. Hãy kéo dài soak test, kiểm tra vòng đời ByteBuf và xem memory có trở về vùng nền sau khi hạ tải hay không.
+If throughput hits 4,000 requests/second and p99 stays under 250 ms while direct memory climbs steadily over 30 minutes, results still cannot confirm long-term stability. Extend soak testing, inspect `ByteBuf` lifecycles, and check whether memory returns to baseline after cool-down.
 
-## 8. Những sai lầm thường gặp
+## 8. Common mistakes
 
-- **Chỉ báo cáo request/giây:** không cho biết request có thành công, response có đúng hay độ trễ có đạt yêu cầu.
-- **Chỉ đo trung bình:** bỏ qua tail latency và các nhóm request chậm.
-- **Không ghi offered load:** không phân biệt được server xử lý kém hay công cụ phát tải không gửi đủ.
-- **Dùng payload quá nhỏ hoặc một loại request:** không phản ánh chi phí codec, cấp phát ByteBuf và đường xử lý thật.
-- **Bỏ qua kết nối mới và TLS handshake:** có thể đánh giá sai một server vốn chỉ khỏe khi kết nối đã được giữ lâu.
-- **Chỉ nhìn CPU tổng:** bỏ sót EventLoop riêng lẻ bị nghẽn, hàng đợi ghi hoặc dependency bị bão hòa.
-- **Không đo direct memory:** có thể bỏ qua áp lực do ByteBuf dù heap vẫn ổn định.
-- **Để hàng đợi không giới hạn:** throughput có thể tạm thời trông tốt trong khi độ trễ và bộ nhớ tăng cho đến khi hệ thống sụp đổ.
-- **Dùng EmbeddedChannel để kết luận tải mạng:** kiểm thử handler không mô phỏng đầy đủ socket và hạ tầng mạng thật.
-- **Không ghi lại môi trường và cấu hình:** khiến kết quả không thể so sánh hoặc tái lập.
+- **Reporting only requests/second:** hides whether requests succeeded, responses were accurate, or latency met SLOs.
+- **Measuring only averages:** masks tail latency and slow outlier cohorts.
+- **Omitting offered load:** makes it impossible to tell whether the server lagged or the generator failed to send enough traffic.
+- **Using tiny payloads or a single request type:** misses real codec costs, `ByteBuf` allocations, and diverse code paths.
+- **Ignoring new connections and TLS handshakes:** overestimates capacity of a server that only performs well on warm, long-lived connections.
+- **Looking only at aggregate CPU:** misses individual stalled `EventLoop` threads, congested write queues, or saturated dependencies.
+- **Skipping direct memory metrics:** misses `ByteBuf` pressure even when heap looks steady.
+- **Leaving queues unbounded:** throughput can look fine temporarily while latency and memory climb until collapse.
+- **Using `EmbeddedChannel` to claim network load capacity:** handler tests do not model real sockets or network infrastructure.
+- **Failing to record environment and configs:** renders results impossible to compare or reproduce.
 
-## 9. Mẫu báo cáo kết quả
+## 9. Result report template
 
-Mỗi lượt chạy nên lưu các thông tin sau:
+Each test run should capture:
 
-| Trường | Nội dung cần ghi |
+| Field | Details to record |
 |---|---|
-| Mã kịch bản và thời điểm | Tên kịch bản, ngày giờ, mã phiên bản ứng dụng |
-| Môi trường | CPU, memory, JDK, Netty, hệ điều hành, cấu hình container |
-| Workload | Protocol, TLS, payload, cơ cấu request, offered rate, kết nối đồng thời |
-| Thời gian | Warm-up, ramp-up, steady state, soak/peak và cool-down |
-| Kết quả tải | Offered rate, completed throughput, successful throughput |
-| Độ trễ và lỗi | p50, p95, p99, p99.9, error rate và phân loại lỗi |
-| Netty | EventLoop, Channel, outbound buffer, backpressure, ByteBuf/direct memory |
-| Tài nguyên | CPU, heap, direct memory, GC, network và dependency |
-| Kết luận | Đạt/không đạt/chưa đo cho từng tiêu chí; tải cao nhất đã chứng minh |
-| Hành động tiếp theo | Nguyên nhân cần điều tra, thay đổi cần thử và lượt kiểm thử cần chạy lại |
+| Scenario ID & timestamp | Scenario name, date/time, application version |
+| Environment | CPU, memory, JDK, Netty, OS, container config |
+| Workload | Protocol, TLS, payloads, request mix, offered rate, concurrency |
+| Timeline | Warm-up, ramp-up, steady state, soak/peak, and cool-down |
+| Load results | Offered rate, completed throughput, successful throughput |
+| Latency & errors | p50, p95, p99, p99.9, error rate, and error breakdown |
+| Netty | `EventLoop`, `Channel`, outbound buffer, backpressure, `ByteBuf`/direct memory |
+| Resources | CPU, heap, direct memory, GC, network, and dependencies |
+| Conclusion | Pass/fail/unmeasured per criterion; highest proven load |
+| Next actions | Causes to investigate, tuning changes to try, and retests needed |
 
-Một kết luận hữu ích có dạng: “Ở 4.000 request/giây và 2.000 kết nối TCP có TLS, server giữ được p99 230 ms và error rate 0,05% trong 30 phút. Kết quả đạt tiêu chí dịch vụ; tuy nhiên outbound queue tăng ở nấc 4.500 request/giây nên chưa xác nhận được headroom trên 12,5%. Lượt kiểm thử áp dụng cho cấu hình 4 vCPU/8 GiB và workload đã mô tả.”
+A useful conclusion reads like: "At 4,000 requests/second across 2,000 TLS TCP connections, the server maintained p99 at 230 ms and a 0.05% error rate for 30 minutes. Service criteria passed; however, outbound queues grew at the 4,500 requests/second step, leaving headroom above 12.5% unverified. Run applies to 4 vCPU / 8 GiB configuration and the documented workload."
 
-## 10. Tự kiểm tra trước khi chạy
+## 10. Pre-run self-check
 
-Trước khi bắt đầu, hãy tự trả lời:
+Before starting, confirm:
 
-1. Tốc độ phát tải và thông lượng thành công được đo riêng chưa?
-2. Đã xác định p95/p99, error rate và cách tính từng chỉ số chưa?
-3. Payload, cơ cấu request, số kết nối và vòng đời kết nối có gần thực tế không?
-4. Máy phát tải có đủ năng lực và đã được đo tài nguyên chưa?
-5. Đã quan sát EventLoop, Channel writability, outbound queue và direct memory chưa?
-6. Ngưỡng đạt và ngưỡng dừng có số đo, cửa sổ thời gian và hành động tương ứng chưa?
-7. Có thể tái lập lượt chạy từ cấu hình, phiên bản và báo cáo đã lưu không?
+1. Are offered load and successful throughput measured separately?
+2. Are p95/p99, error rates, and calculation formulas defined?
+3. Do payloads, request mixes, connection counts, and connection lifecycles mirror production?
+4. Do load generators have sufficient capacity and monitored resources?
+5. Are `EventLoop`, Channel writability, outbound queues, and direct memory instrumented?
+6. Do pass and abort thresholds include concrete values, time windows, and actions?
+7. Can the run be reproduced from the saved config, version, and report?
 
-Khi các câu trả lời rõ ràng, bài kiểm thử sẽ tạo ra bằng chứng có thể dùng để xác định năng lực, lập kế hoạch headroom và ưu tiên tối ưu cho ứng dụng Netty.
-
+When these answers are clear, the test produces credible evidence to size capacity, plan headroom, and prioritize optimizations for Netty applications.

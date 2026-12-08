@@ -1,130 +1,130 @@
-# Sort direction validation: kiểm tra hướng sắp xếp theo hợp đồng
+# Sort direction validation: validating sort direction per contract
 
-## 1. Một tham số nhỏ có thể thay đổi cấu trúc truy vấn
+## 1. A small parameter can alter query structure
 
-Một API nhận `sortBy` và `direction`, rồi ghép trực tiếp chúng vào câu truy vấn. UI chỉ gửi `ASC` hoặc `DESC`, nhưng người gọi có thể gửi chuỗi khác, nhiều giá trị hoặc một phần cú pháp sắp xếp bổ sung.
+An API accepts `sortBy` and `direction`, then concatenates them directly into the query. The UI only sends `ASC` or `DESC`, yet callers can send other strings, multiple values, or extra sorting syntax.
 
-Ngay cả khi không dẫn tới injection, việc diễn giải direction không nhất quán có thể làm sai trang tiếp theo, trả nhầm response cache hoặc khiến client xử lý một tập hồ sơ khác với ý định.
+Even when not leading to injection, inconsistent direction interpretation can corrupt the next page, return the wrong cached response, or cause clients to process a different record set than intended.
 
-**Sort direction validation** là việc kiểm tra và chuyển đầu vào hướng sắp xếp thành một giá trị domain giới hạn, rồi dùng giá trị đó nhất quán trong truy vấn, pagination và response.
+**Sort direction validation** is validating and converting sort direction input into a bounded domain value, then using that value consistently across queries, pagination, and responses.
 
-Trong bảo vệ logic nghiệp vụ, hướng sort chỉ được thay đổi thứ tự biểu diễn trong phạm vi được phép. Nó không được mở rộng tenant, chọn field bí mật, ghi lại độ ưu tiên nghiệp vụ hoặc làm thay đổi quyền thực hiện action.
+In business logic security, sort direction may only alter presentation ordering within the permitted scope. It must not widen tenants, select secret fields, rewrite business priority, or alter action permissions.
 
-Mục tiêu chính:
+Primary goals:
 
-- Chỉ chấp nhận những giá trị direction được hợp đồng công bố.
-- Không để chuỗi client điều khiển cấu trúc SQL hoặc query ngoài khả năng được cấp.
-- Phân biệt vắng tham số với sai dữ liệu.
-- Giữ direction đồng bộ với tiebreaker, cursor và cache.
-- Bảo vệ scope/field và ngân sách query độc lập với việc direction hợp lệ.
+- Accept only direction values published by the contract.
+- Prevent client strings from controlling SQL or query structure beyond granted capabilities.
+- Distinguish missing parameters from invalid data.
+- Keep direction synchronized with tiebreakers, cursors, and caches.
+- Protect scope/fields and query budget independently of direction validity.
 
-## 2. Định nghĩa ASC và DESC trong một hợp đồng cụ thể
+## 2. Defining ASC and DESC within a specific contract
 
-### 2.1. Hướng tăng/giảm phụ thuộc thứ tự của field
+### 2.1. Ascending/descending depends on the field's ordering relation
 
-`ASC` và `DESC` áp dụng lên một quan hệ thứ tự đã được xác định cho field. Chúng không tự định nghĩa collation văn bản, thứ tự trạng thái nghiệp vụ hoặc cách xếp null.
+`ASC` and `DESC` apply to a defined ordering relation for the field. They do not themselves define text collation, business status order, or null placement.
 
-Ví dụ với timestamp hợp lệ, tăng dần thường đưa thời điểm sớm hơn lên trước. Với trạng thái như `DRAFT`, `APPROVED`, `PAID`, thứ tự chữ cái có thể khác thứ tự workflow mong muốn.
+For instance, with valid timestamps, ascending usually puts earlier instants first. For statuses such as `DRAFT`, `APPROVED`, `PAID`, alphabetical order can differ from the desired workflow order.
 
-Không dùng direction để che việc field chưa có ngữ nghĩa sort rõ.
+Do not use direction to paper over a field lacking clear sort semantics.
 
-### 2.2. Mẫu hợp đồng đầu vào
+### 2.2. Sample input contract
 
-Trong bài, một endpoint chọn:
+In this lesson, an endpoint chooses:
 
 ```text
-Tham số: direction
-Số lần xuất hiện: tối đa một
-Giá trị: ASC hoặc DESC, chấp nhận khác biệt hoa/thường ASCII
-Giá trị chuẩn hóa: ASC hoặc DESC
-Mặc định khi tham số vắng: DESC
-Chuỗi rỗng, null được gửi rõ, giá trị khác hoặc tham số lặp: từ chối
-Không chấp nhận khoảng trắng hoặc cú pháp bổ sung
+Parameter: direction
+Occurrences: at most one
+Values: ASC or DESC, accepting ASCII case differences
+Normalized value: ASC or DESC
+Default when parameter absent: DESC
+Empty string, explicit null, other values, or duplicate parameter: reject
+No whitespace or extra syntax accepted
 ```
 
-Đây là một lựa chọn minh họa. Một API có thể chọn chỉ nhận chữ thường hoặc một dạng enum khác, nhưng mọi lớp phải cùng hiểu một contract.
+This is an illustrative choice. An API might accept only lowercase or another enum form, provided all layers agree on the same contract.
 
-### 2.3. Không mặc định mọi biểu diễn là tương đương
+### 2.3. Do not assume all representations are equivalent
 
-`ascending`, `down`, `true`, `1` hoặc `-1` không tự có nghĩa hợp lệ chỉ vì một thư viện lưu trữ có thể dùng một biểu diễn tương tự.
+`ascending`, `down`, `true`, `1`, or `-1` do not automatically carry valid meaning merely because a storage library supports a similar representation.
 
-Nếu API muốn hỗ trợ alias hoặc số, phải ánh xạ tường minh sang tập giá trị nội bộ. Không đưa toàn bộ khả năng cấu hình của engine ra client một cách ngầm định.
+If the API wishes to support aliases or numbers, map them explicitly to the internal value set. Do not implicitly expose all engine configuration options to the client.
 
-### 2.4. Mặc định không phải cách xử lý mọi lỗi
+### 2.4. Defaults are not how every error is handled
 
-`direction` vắng có thể dùng `DESC`. Nhưng `direction=` hoặc một giá trị không biết cần được xử lý theo hợp đồng, không âm thầm đổi thành default.
+Missing `direction` may use `DESC`. However, `direction=` or an unknown value must be handled per contract, not silently turned into the default.
 
-Fallback im lặng có thể làm client tưởng đang nhận thứ tự khác và che các lần gửi dữ liệu không hợp lệ. Nó cũng làm khó chẩn đoán khi cache hoặc cursor dùng một cách diễn giải khác.
+Silent fallbacks can trick clients into thinking they received a different ordering and mask invalid submissions. They also hinder diagnostics when caches or cursors use a different interpretation.
 
-## 3. Ranh giới tin cậy và ghép truy vấn
+## 3. Trust boundaries and query construction
 
-### 3.1. Không nối raw direction vào SQL
+### 3.1. Do not concatenate raw direction into SQL
 
-Một mẫu dễ sai:
+An error-prone pattern:
 
 ```text
 sql = baseSql + " ORDER BY " + clientField + " " + clientDirection
 ```
 
-Tham số direction lúc này không chỉ là lựa chọn tăng/giảm mà có thể trở thành một phần cú pháp truy vấn.
+The direction parameter here is no longer just an ascending/descending choice; it can become part of the query syntax.
 
-Chặn riêng dấu chấm phẩy hoặc một số từ khóa không tạo một hợp đồng đầy đủ. Một chuỗi có thể bổ sung biểu thức hoặc tùy chọn sort mà không cần một statement mới.
+Blocking only semicolons or certain keywords does not form a complete contract. A string can append expressions or sort options without needing a new statement.
 
-### 3.2. Parameter binding không thay ánh xạ từ khóa cấu trúc
+### 3.2. Parameter binding does not replace structural keyword mapping
 
-Placeholder dùng cho giá trị không phải một cơ chế chung để thay tên cột hoặc keyword `ASC`/`DESC`. Viết `ORDER BY :field :direction` không mặc định có nghĩa những placeholder đó được diễn giải như cấu trúc mong muốn.
+Value placeholders are not a general mechanism for substituting column names or `ASC`/`DESC` keywords. Writing `ORDER BY :field :direction` does not automatically mean those placeholders are interpreted as the intended structural tokens.
 
-Chọn cấu trúc từ những fragment/enum do server định nghĩa, còn giá trị filter/cursor dùng cơ chế bind phù hợp. Không coi mọi string concatenation đều giống nhau: ghép các fragment cố định từ allowlist khác với nối dữ liệu tùy ý của người gọi.
+Select structure from server-defined fragments/enums, while binding filter and cursor values appropriately. Do not treat all string concatenation identically: concatenating fixed constants from an allowlist differs from concatenating arbitrary caller data.
 
-### 3.3. Direction hợp lệ chưa bảo vệ sort field
+### 3.3. A valid direction does not protect the sort field
 
-`direction=ASC` với `sortBy` là một field bí mật vẫn có thể tạo kênh suy đoán qua thứ tự. Một field tùy ý cũng có thể dẫn tới truy vấn đắt hoặc mapping sai.
+`direction=ASC` with `sortBy` set to a secret field can still create an ordering inference channel. An arbitrary field can also cause expensive queries or incorrect mappings.
 
-Cần allowlist sort field theo endpoint và quyền, rồi ánh xạ field công khai sang biểu thức server đã kiểm soát. Không dùng tên field client gửi trực tiếp như tên cột/path nội bộ.
+You need a sort field allowlist scoped by endpoint and permissions, mapping public fields to server-controlled expressions. Do not use client-supplied field names directly as internal column/path names.
 
-### 3.4. Chuẩn hóa xong chỉ dùng giá trị chuẩn hóa
+### 3.4. After normalization, use only the normalized value
 
-Một validator kiểm tra prefix hoặc một bản string đã sửa không bảo vệ được bước sau nếu SQL vẫn dùng raw value ban đầu.
+A validator checking prefixes or a sanitized string copy does not protect later steps if SQL still uses the original raw value.
 
-Nếu một logic chỉ ánh xạ prefix sang hằng số cố định, nó có thể tránh một số nguy cơ injection nhưng vẫn chấp nhận dữ liệu ngoài hợp đồng. Không trộn mục tiêu chống injection với việc định nghĩa grammar đúng.
+If logic merely maps a prefix to a fixed constant, it may avoid certain injection risks while still accepting out-of-contract data. Do not conflate preventing injection with defining proper grammar.
 
-Giá trị đã parse thành enum phải là đầu vào của planner/repository, không chỉ là một cờ để cho phép raw string đi tiếp.
+The parsed enum value must be the input to the planner/repository, not just a flag permitting the raw string to proceed.
 
-## 4. Các biểu diễn và nguồn tham số cần kiểm tra
+## 4. Representations and parameter sources to inspect
 
-### 4.1. Tham số lặp
+### 4.1. Repeated parameters
 
 ```http
 GET /expense-requests?direction=ASC&direction=DESC
 ```
 
-Nếu lớp kiểm tra lấy giá trị đầu còn mapper hoặc cache lấy giá trị cuối, request có hai cách hiểu. Mẫu của bài từ chối mọi lần xuất hiện lặp, kể cả cùng giá trị.
+If the validation layer takes the first value while the mapper or cache takes the last, the request has two interpretations. This lesson's pattern rejects all duplicate occurrences, even with identical values.
 
-Adapter cần lấy được toàn bộ danh sách giá trị, không làm mất thông tin lặp trước khi validation chạy.
+The adapter must capture the full list of values without losing repetition before validation runs.
 
-### 4.2. Alias và nguồn mâu thuẫn
+### 4.2. Aliases and conflicting sources
 
-Một hệ thống có thể hỗ trợ `direction`, `order`, `descending` hoặc direction nằm trong cursor. Cần có một cách diễn giải canonical và quy tắc khi các nguồn mâu thuẫn.
+A system might support `direction`, `order`, `descending`, or a direction embedded in a cursor. Establish one canonical interpretation and rules for conflicting sources.
 
-Không để query bị chặn còn một field trong body, header hoặc cursor vẫn đi thẳng vào engine. Nếu không hỗ trợ alias, đừng giữ một fallback không được tài liệu hóa.
+Do not block query parameters while letting a field in the body, header, or cursor pass straight to the engine. If aliases are unsupported, do not leave an undocumented fallback behind.
 
-### 4.3. Khoảng trắng, Unicode và locale
+### 4.3. Whitespace, Unicode, and locale
 
-Nếu contract chỉ nhận ASCII `ASC`/`DESC` không có khoảng trắng, từ chối biểu diễn ngoài tập đó. Không cần tự đoán ý nghĩa của một ký tự trông giống chữ Latin.
+If the contract only accepts ASCII `ASC`/`DESC` without whitespace, reject representations outside that set. Do not guess the meaning of a character that looks like a Latin letter.
 
-Việc đổi hoa/thường nên có quy tắc không phụ thuộc locale môi trường. Kiểm tra alphabet trước cũng giúp không vô tình mở rộng grammar bằng một phép biến đổi Unicode ngoài ý định.
+Case folding should follow rules independent of environment locale. Checking the alphabet first also prevents accidentally widening the grammar through unintended Unicode transformations.
 
-Không áp dụng quy tắc ASCII này cho nội dung người dùng một cách tổng quát. Nó phù hợp riêng với một enum giao thức nhỏ, không phải lý do từ chối tên tiếng Việt.
+Do not apply this ASCII rule broadly to general user content. It suits a small protocol enum specifically, not a reason to reject Vietnamese names.
 
-### 4.4. Giới hạn kích thước trước xử lý
+### 4.4. Size limits before processing
 
-Direction chỉ cần vài ký tự. Không nhận một chuỗi rất dài rồi mới uppercase, regex hoặc ghi nguyên văn vào log.
+A direction needs only a few characters. Do not accept a huge string and then uppercase it, run regexes, or log it verbatim.
 
-Kiểm tra type và độ dài sớm, giữ nhất quán việc decode của HTTP stack. Không parse lại cùng dữ liệu ở một lớp sau theo cách tạo thêm giá trị mà validator chưa kiểm tra.
+Check types and lengths early, keeping HTTP stack decoding consistent. Do not re-parse the same data in a later layer in a way that yields values the validator never checked.
 
-## 5. Minh họa Java: parse thành enum giới hạn
+## 5. Java illustration: parsing into a bounded enum
 
-Ví dụ dùng contract ở phần 2. Các exception là kiểu của ứng dụng; `values` phải giữ khác biệt giữa tham số vắng và tham số có giá trị rỗng.
+The example follows the contract in section 2. Exceptions are application types; `values` must preserve the distinction between an absent parameter and an empty-value parameter.
 
 ```java
 enum SortDirection {
@@ -162,27 +162,27 @@ enum SortDirection {
 }
 ```
 
-Các đặc điểm có ý nghĩa:
+Key characteristics:
 
-- Chỉ mặc định khi vắng, không cho lỗi trở thành default.
-- Reject duplicate trước khi chọn một giá trị.
-- Giới hạn độ dài trước biến đổi chuỗi.
-- Chỉ nhận đúng alphabet và hai token có chủ ý.
-- Sau parse, lớp sau nhận enum thay vì raw direction.
+- Defaults only when absent; errors never become the default.
+- Rejects duplicates before choosing a value.
+- Bounds length prior to string transformation.
+- Accepts only the intended alphabet and two tokens.
+- After parsing, downstream layers receive an enum rather than raw direction.
 
-Adapter cho JSON/form hoặc entry point nội bộ cần hợp đồng tương ứng. Không deserialize một map rộng rồi lấy direction bằng một phép ép kiểu khác với đường HTTP đã bảo vệ.
+Adapters for JSON/forms or internal entry points need matching contracts. Do not deserialize a broad map and cast `direction` differently from the protected HTTP path.
 
-### 5.1. Không truyền raw value cùng enum để dùng lại
+### 5.1. Do not pass the raw value alongside the enum for reuse
 
-Có thể giữ raw input tối thiểu cho chẩn đoán được giới hạn theo chính sách, nhưng planner không được chọn nó làm keyword.
+Minimal raw input may be retained for policy-bounded diagnostics, but the planner must never pick it as a keyword.
 
-Một wrapper có cả `validatedDirection` và `rawDirection` rồi vô tình dùng trường raw sẽ phá ranh giới. Thiết kế chữ ký hàm để chỉ giá trị đã kiểm tra cần thiết đi tới lớp thực thi.
+A wrapper holding both `validatedDirection` and `rawDirection` that accidentally uses the raw field breaks the boundary. Design method signatures so only necessary validated values reach the execution layer.
 
-## 6. Ánh xạ sang order và continuation cố định
+## 6. Mapping to fixed orders and continuations
 
-### 6.1. Một ví dụ chỉ hỗ trợ createdAt không null
+### 6.1. An example supporting only non-null createdAt
 
-Giả sử endpoint có sort field công khai `createdAt`, dữ liệu tương ứng không null và `id` là tiebreaker duy nhất trong scope.
+Suppose an endpoint exposes public sort field `createdAt`, corresponding data is non-null, and `id` is a unique tiebreaker within scope.
 
 ```java
 record SortSql(String orderBy, String continuationPredicate) {}
@@ -201,204 +201,204 @@ SortSql createdAtSql(SortDirection direction) {
 }
 ```
 
-Các fragment đều do server định nghĩa. Timestamp, ID, tenant, filter và page limit vẫn được kiểm tra/bind theo hợp đồng, không nối từ raw request.
+All fragments are server-defined. Timestamps, IDs, tenant, filters, and page limits are still validated and bound per contract, never concatenated from raw requests.
 
-Chỉ thêm continuation predicate khi có cursor/position hợp lệ. Ở mọi nhánh, giữ nguyên predicate scope bắt buộc.
+Add the continuation predicate only when a valid cursor/position is present. In every branch, keep mandatory scope predicates intact.
 
-### 6.2. Direction của tiebreaker phải được định nghĩa
+### 6.2. Tiebreaker direction must be defined
 
-Ví dụ chọn ID cùng chiều với field chính. Một thiết kế có thể chọn tuple nhiều chiều khác nhau, nhưng comparator và cursor predicate phải khớp chính xác tuple đó.
+The example chooses `id` in the same direction as the primary field. A design may choose mixed-direction tuples, provided the comparator and cursor predicate match that exact tuple.
 
-Không đổi `ORDER BY` sang DESC mà vẫn dùng phép so continuation của ASC. Kết quả có thể lặp, bỏ sót hoặc đi sai chiều.
+Do not flip `ORDER BY` to `DESC` while still using the `ASC` continuation comparison. Results can duplicate, skip, or move in the wrong direction.
 
-### 6.3. Scope không được phụ thuộc vào direction
+### 6.3. Scope must not depend on direction
 
-Truy vấn vẫn cần tenant, owner/grant và policy field như với mọi query khác. Không để một nhánh DESC dùng repository khác thiếu filter hoặc một nhánh reverse bật chế độ quản trị.
+Queries still require tenant, owner/grant, and field policies just like any other query. Do not let a `DESC` branch use a different repository missing filters or let a reverse branch enable an admin mode.
 
-Direction chỉ chọn thứ tự trong tập được phép. Count, facet và metadata cũng không được trở thành toàn cục ở một chiều sort khác.
+Direction only selects ordering within the permitted set. Counts, facets, and metadata must not turn global in another sort direction either.
 
-### 6.4. Query builder/ORM không thay policy field
+### 6.4. Query builders/ORMs do not replace field policies
 
-Một API builder có thể giúp tạo cấu trúc sort an toàn, nhưng vẫn cần giới hạn những field, relation và tùy chọn client được chọn.
+A builder API can help construct safe sort structures, but still needs constraints on which fields, relations, and options clients may choose.
 
-Không suy rằng vì direction đã là enum nên có thể nhận mọi property path hoặc biểu thức. Chỉ ánh xạ các lựa chọn đã được endpoint và quyền hiện tại chấp nhận.
+Do not infer that because `direction` is an enum, arbitrary property paths or expressions can be accepted. Map only choices approved by the endpoint and current permissions.
 
-## 7. Null, collation và nhiều field sort
+## 7. Nulls, collation, and multi-field sorts
 
-### 7.1. ASC/DESC không tự định nghĩa vị trí null
+### 7.1. ASC/DESC does not define null placement
 
-Nguồn dữ liệu có thể có hành vi mặc định khác nhau với null. Nếu field nullable được hỗ trợ, hợp đồng cần nói null đứng ở đâu và cursor xử lý phần null thế nào.
+Datastores can have differing defaults for nulls. If nullable fields are supported, the contract must state where nulls sit and how cursors handle nulls.
 
-Không cho client nhét thêm `NULLS FIRST`, `NULLS LAST` hoặc cú pháp khác vào direction string. Nếu muốn hỗ trợ, dùng một lựa chọn cấu trúc riêng được validation/ánh xạ rõ.
+Do not let clients slip `NULLS FIRST`, `NULLS LAST`, or other syntax into the direction string. To support it, use a separate validated/mapped structural option.
 
-### 7.2. Collation và thứ tự domain là vấn đề riêng
+### 7.2. Collation and domain order are separate concerns
 
-Sort văn bản có thể phụ thuộc collation, dấu, hoa/thường và cách lưu trữ. Đổi direction không giải quyết sự không nhất quán giữa comparator của client, DB và cursor.
+Text sorting can depend on collation, accents, casing, and storage format. Changing direction does not fix inconsistencies between client, DB, and cursor comparators.
 
-Với trạng thái/độ ưu tiên nghiệp vụ, có thể cần mapping thứ tự riêng phía server. Không mặc định thứ tự chữ cái là thứ tự được nghiệp vụ yêu cầu.
+For business statuses/priorities, dedicated server-side order mappings may be needed. Do not assume alphabetical order is the business-required order.
 
-Với tiền nhiều currency, cũng cần định nghĩa ý nghĩa sắp xếp thay vì so các con số khác đơn vị như cùng một đại lượng.
+For multi-currency money, define sorting semantics instead of comparing numbers across different units as one quantity.
 
-### 7.3. Multi-sort cần validation cho từng thành phần
+### 7.3. Multi-sort requires per-element validation
 
-Nếu hỗ trợ danh sách field, mỗi phần tử cần field và direction hợp lệ, thứ tự ưu tiên rõ và giới hạn số thành phần.
+If supporting a list of fields, each element needs a valid field and direction, clear priority order, and a bound on element count.
 
-Cần quy tắc cho field lặp, direction thiếu và tiebreaker tự bổ sung. Không nhận một string `sort` tùy ý rồi truyền nguyên cho engine vì đã kiểm tra một token đầu tiên.
+Specify rules for duplicate fields, missing directions, and appended tiebreakers. Do not accept an arbitrary `sort` string and pass it whole to the engine simply because the first token was checked.
 
-### 7.4. Không coi đảo một trang là sort toàn tập theo chiều ngược lại
+### 7.4. Reversing a single page is not sorting the whole set in reverse
 
-Lấy 25 hồ sơ mới nhất rồi đảo mảng không giống truy vấn 25 hồ sơ cũ nhất. Nó chỉ đảo thứ tự hiển thị của cửa sổ đã chọn.
+Fetching the 25 newest records and reversing the array is not the same as querying the 25 oldest records. It only reverses the display order of the selected window.
 
-Đảo trang có thể phù hợp một tính năng phân trang lùi được thiết kế rõ, nhưng không thay truy vấn và continuation tương ứng cho một global sort mới.
+Page reversal may fit a carefully designed backward-paging feature, but does not substitute for the corresponding query and continuation of a new global sort.
 
-## 8. Cursor và tính ổn định giữa các trang
+## 8. Cursors and cross-page stability
 
-### 8.1. Cursor phải ràng buộc với tuple sort
+### 8.1. Cursors must bind to the sort tuple
 
-Một cursor có thể cần tham chiếu:
+A cursor may need to reference:
 
 ```text
 sort field + direction + tiebreaker/null policy
-+ vị trí cuối + filter fingerprint
-+ tenant/ngữ cảnh quyền hoặc binding phù hợp
-+ snapshot/version nếu contract có bảo đảm đó
++ last position + filter fingerprint
++ tenant/permission context or appropriate binding
++ snapshot/version if the contract provides that guarantee
 ```
 
-Không dùng cursor của ASC với query DESC như thể hai vị trí tương đương. Nếu mismatch, trả outcome theo hợp đồng thay vì âm thầm bắt đầu lại hoặc đi sai phần dữ liệu.
+Do not use an `ASC` cursor with a `DESC` query as if the two positions were equivalent. On mismatch, return the contract outcome rather than silently restarting or traversing the wrong slice of data.
 
-### 8.2. Mặc định khi có cursor phải được thiết kế rõ
+### 8.2. Defaults with cursors must be designed clearly
 
-Một lựa chọn là mọi trang áp default DESC khi direction vắng, rồi yêu cầu tuple sau parse khớp cursor. Khi đó next link server cần lặp direction ASC nếu trang đầu chọn ASC; bỏ nó có thể gây mismatch hợp lệ theo contract.
+One option is applying default `DESC` on every page when direction is absent, then requiring the parsed tuple to match the cursor. In that case, server-generated next links must include `direction=ASC` if page one chose `ASC`; omitting it can trigger a legitimate contract mismatch.
 
-Một lựa chọn khác là dùng tuple từ cursor đã được kiểm chứng khi tham số vắng, và chỉ đối chiếu khi client gửi direction. Cách này cần parser/planner giữ được khác biệt vắng và giá trị cụ thể.
+Another option is taking the tuple from the verified cursor when the parameter is absent, and checking consistency only when the client sends `direction`. This approach requires the parser/planner to preserve the distinction between absent and explicit values.
 
-Không để hai lớp áp hai quy tắc khác nhau. Việc chọn default trong ví dụ parser cần được đặt đúng vào hợp đồng pagination thực tế.
+Do not let two layers apply conflicting rules. Choosing defaults in parser examples must be placed properly within the real pagination contract.
 
-### 8.3. Chữ ký cursor không cấp quyền đọc
+### 8.3. Cursor signatures do not grant read permission
 
-Cursor toàn vẹn vẫn cần đúng scope và các điều kiện hiện hành. Không dùng tenant, role hoặc field permission cũ trong cursor để mở quyền đã bị thu hồi.
+An integrity-protected cursor still must satisfy scope and current conditions. Do not use stale tenant, role, or field permissions inside a cursor to unlock revoked access.
 
-Client thay direction bằng một giá trị hợp lệ cũng không được làm một cursor sai binding trở nên dùng được.
+Changing `direction` to a valid value must not make a cursor with an invalid binding usable either.
 
-### 8.4. Tiebreaker không đóng băng dữ liệu đang thay đổi
+### 8.4. Tiebreakers do not freeze mutating data
 
-Thứ tự xác định giúp phân trang trên một tập ổn định, nhưng insert/delete hoặc thay field sort giữa các request vẫn có thể làm vị trí thay đổi.
+Deterministic ordering supports paging over a stable set, yet inserts, deletes, or sort-field updates between requests can still shift positions.
 
-Cần nói rõ live pagination hay snapshot pagination. Không tuyên bố tuyệt đối không lặp/bỏ sót dưới mọi thay đổi đồng thời chỉ vì đã thêm ID vào ORDER BY.
+Clarify whether pagination is live or snapshot-based. Do not promise zero duplicates/omissions under concurrent updates merely because `id` was added to `ORDER BY`.
 
-Nếu workflow cần một tập lựa chọn cố định để xử lý sau, dùng cơ chế snapshot/selection phù hợp và vẫn kiểm tra quyền action khi thực thi.
+If a workflow needs a fixed selection set for later execution, use an appropriate snapshot/selection mechanism and re-check action permissions at execution time.
 
-## 9. Cache, field permission và tác động nghiệp vụ
+## 9. Caching, field permissions, and business impact
 
-### 9.1. Cache key phải giữ direction hiệu lực
+### 9.1. Cache keys must capture effective direction
 
-Cache chỉ theo keyword/filter mà bỏ field hoặc direction có thể trả trang DESC cho request ASC. Điều đó làm sai kết quả và continuation dù dữ liệu vẫn cùng tenant.
+Caching only by keyword/filter while omitting field or direction can serve a `DESC` page to an `ASC` request. That corrupts results and continuations even within the same tenant.
 
-Dùng giá trị canonical như ASC/DESC để tránh các entry khác nhau chỉ vì hoa/thường mà contract coi tương đương. Vẫn cần tenant, scope quyền, projection, cursor, page size và các yếu tố liên quan theo thiết kế cache.
+Use canonical values such as `ASC`/`DESC` to avoid duplicate entries differing only in case treated as equivalent by contract. Tenant, permission scope, projection, cursor, page size, and relevant factors remain necessary per cache design.
 
-### 9.2. Field không hiển thị vẫn có thể bị suy ra qua thứ tự
+### 9.2. Unreturned fields can still be inferred via order
 
-Không trả một field nhưng cho sort theo nó có thể tiết lộ thứ tự tương đối hoặc hỗ trợ suy đoán với filter khác. Quyền sort cần được xem cùng chính sách dữ liệu.
+Omitting a field from the response while permitting sorting by it can reveal relative ordering or assist inference alongside other filters. Sort permission must be evaluated together with data policy.
 
-Một direction đúng grammar không hợp thức hóa sort trên thuộc tính riêng tư. Cũng không được dùng role từ query để mở field mà actor hiện không được chọn.
+A grammatically valid direction does not legitimize sorting on private attributes. Nor should query roles unlock fields the actor cannot currently select.
 
-### 9.3. Thứ tự search không tự quyết định ưu tiên thực thi
+### 9.3. Search order does not dictate execution priority
 
-Người dùng có thể đổi ASC/DESC để xem hồ sơ. Điều đó không tự cho phép thay ưu tiên chi trả, cấp quyền hoặc xử lý nghĩa vụ theo thứ tự có lợi cho họ.
+Users may switch `ASC`/`DESC` to browse requests. That does not authorize altering payout priority, approvals, or obligation processing to an order favorable to them.
 
-Nếu sản phẩm cho phép chọn thứ tự thực thi, đó là một khả năng của command cần policy rõ. Không để một read sort vô tình ghi lại priority hoặc được batch worker hiểu là quy tắc ưu tiên bắt buộc.
+If the product allows selecting execution order, that is a command capability requiring explicit policy. Do not let a read sort accidentally overwrite priority or be interpreted by batch workers as a mandatory priority rule.
 
-### 9.4. Kết quả sort không thay authorization của command
+### 9.4. Sort results do not replace command authorization
 
-Hồ sơ đứng đầu danh sách vẫn có thể không được actor duyệt hoặc đã đổi basis trước khi bấm thao tác. Command phải kiểm tra lại quyền, trạng thái và version.
+The top item on a list may still be unapprovable by the actor or have changed basis before the user clicks an action. Commands must re-verify permissions, state, and version.
 
-Không dùng việc item xuất hiện trên một trang đã sort làm bằng chứng đã được cấp quyền thay đổi nó.
+Do not use an item's appearance on a sorted page as proof of authorization to modify it.
 
-## 10. Giới hạn chi phí và hành vi lỗi
+## 10. Cost limits and error behavior
 
-### 10.1. Hai direction hợp lệ vẫn có chi phí khác nhau theo triển khai
+### 10.1. Two valid directions can still have different execution costs
 
-Khả năng tận dụng chỉ mục, sort và paging phụ thuộc nguồn dữ liệu và query plan. Không mặc định mọi field sort đều rẻ chỉ vì direction có hai giá trị.
+Index utilization, sorting, and paging depend on the datastore and query plan. Do not assume all sort fields are cheap just because direction has two values.
 
-Giới hạn page size, số field sort, độ sâu relation, range và các lựa chọn tốn tài nguyên. Đánh giá dữ liệu đại diện và plan thực tế khi bổ sung kiểu sort mới.
+Bound page sizes, sort field counts, relation depth, ranges, and resource-heavy options. Evaluate representative data and actual plans when adding new sorts.
 
-### 10.2. Không fallback sang đường rộng hơn khi direction sai
+### 10.2. Do not fall back to a broader path when direction is invalid
 
-Invalid direction không được làm repository bỏ ORDER BY, bỏ pagination hoặc dùng một truy vấn toàn cục. Nếu contract từ chối, dừng theo lỗi đó trước công việc không cần thiết.
+An invalid direction must not cause the repository to drop `ORDER BY`, drop pagination, or run a global query. When the contract rejects it, fail before unnecessary work.
 
-Nếu một hệ thống chủ động có fallback cho một trường hợp tương thích, phải ghi rõ và vẫn giữ mọi scope/ngân sách. Không dùng fallback không tài liệu hóa để che lỗi input.
+If a system intentionally keeps a compatibility fallback, document it clearly and retain all scopes/budgets. Do not use undocumented fallbacks to mask input errors.
 
-### 10.3. Lỗi ổn định, không lộ cấu trúc nội bộ
+### 10.3. Stable errors without leaking internal structure
 
-Có thể dùng `400` với mã như `INVALID_SORT_DIRECTION`, `DUPLICATE_SORT_DIRECTION` hoặc lỗi cursor theo contract. Không cần trả câu SQL, stack trace hoặc danh sách toàn bộ field riêng tư của hệ thống.
+Return `400` with codes like `INVALID_SORT_DIRECTION`, `DUPLICATE_SORT_DIRECTION`, or cursor errors per contract. Do not return SQL statements, stack traces, or a full list of private system fields.
 
-Thông tin field được hỗ trợ trong response nên phù hợp endpoint và quyền người gọi. Không dùng lỗi sort làm một API khám phá schema nhạy cảm.
+Supported field information in responses should match the endpoint and caller permissions. Do not turn sort errors into a sensitive-schema discovery API.
 
-### 10.4. Audit và log có giới hạn
+### 10.4. Bounded auditing and logging
 
-Có thể ghi direction canonical, field đã chọn, mã lỗi, tenant/actor và correlation ID theo nhu cầu. Giới hạn dữ liệu input thô được ghi để tránh log rất lớn hoặc chuỗi làm giả cấu trúc.
+Record canonical direction, selected field, error code, tenant/actor, and correlation ID as needed. Bound logged raw input to avoid huge logs or structure-forging strings.
 
-Một lần sort sai có thể là client bug hoặc alias cũ, không tự chứng minh ý đồ tấn công. Việc quan sát không thay validation và không cho phép request đi tiếp nếu điều kiện bắt buộc chưa đạt.
+A bad sort request may be a client bug or stale alias rather than proof of malicious intent. Observation does not replace validation and must not let requests proceed if mandatory checks fail.
 
-## 11. Kiểm thử sort direction validation
+## 11. Testing sort direction validation
 
-| Tình huống | Kỳ vọng theo contract mẫu |
-|---|---|
-| Không có direction | Dùng default đúng và nhất quán với cursor contract |
-| ASC, DESC và biến thể hoa/thường ASCII được cho phép | Chuẩn hóa đúng thành enum |
-| Rỗng, null gửi rõ, khoảng trắng, dấu hoặc số | Bị từ chối, không tự trở thành default |
-| Alias không được hỗ trợ hoặc token viết sai | Không được suy đoán/nhận bằng prefix |
-| Chuỗi rất dài, ký tự ngoài alphabet | Bị chặn trước biến đổi/tạo query đắt không cần thiết |
-| Direction có thêm cú pháp sort | Không đi vào cấu trúc query như raw string |
-| Query direction lặp, kể cả cùng giá trị | Xử lý đúng quy tắc lặp, không first/last-wins ngầm |
-| Thay đổi locale môi trường | Grammar/canonical direction không đổi ngoài contract |
-| Direction hợp lệ nhưng field ngoài allowlist/quyền | Không sort theo field bị cấm |
-| ASC/DESC với nhiều giá trị field trùng nhau | Tiebreaker và continuation đúng tuple |
-| Cursor ASC dùng cùng DESC hoặc binding khác | Không tiếp tục theo một cách hiểu sai |
-| Tham số vắng ở trang sau | Đúng lựa chọn default/cursor đã tài liệu hóa |
-| Field nullable hoặc multi-sort mới | Null policy và từng direction được kiểm tra đầy đủ |
-| Cache đã có trang chiều ngược lại | Không trả nhầm thứ tự/next cursor |
-| Đổi direction trong query tenant/owner khác | Scope và field permission không bị bỏ qua |
-| Gửi request read sort | Không thay priority, owner, approval hoặc operation nghiệp vụ |
-| Luồng hợp lệ cả hai chiều | Trả đúng thứ tự, không chặn tất cả để tránh lỗi |
+| Scenario | Expectation per sample contract |
+| --- | --- |
+| Missing direction | Uses correct default consistent with cursor contract |
+| Permitted `ASC`, `DESC`, and ASCII case variants | Normalized properly to enum |
+| Empty, explicit null, whitespace, accents, or numbers | Rejected, never silently defaulted |
+| Unsupported alias or misspelled token | Not guessed or accepted by prefix |
+| Very long string or non-alphabet characters | Blocked before expensive transforms or queries |
+| Direction with extra sort syntax | Never enters query structure as raw string |
+| Duplicate `direction` parameter, even identical values | Handled per duplicate rule, no silent first/last-wins |
+| Environment locale changes | Grammar/canonical direction unchanged outside contract |
+| Valid direction with field outside allowlist/permissions | Does not sort by forbidden field |
+| `ASC`/`DESC` with multiple tied field values | Tiebreaker and continuation match tuple |
+| `ASC` cursor used with `DESC` or mismatched binding | Does not continue under wrong interpretation |
+| Absent parameter on subsequent page | Follows documented default/cursor choice |
+| New nullable field or multi-sort | Null policy and each direction fully tested |
+| Cache holds opposite-direction page | Does not serve wrong order or next cursor |
+| Changing direction across tenant/owner queries | Scope and field permissions never skipped |
+| Sending read sort requests | Does not alter priority, owner, approval, or business operations |
+| Valid flows in both directions | Returns right order, not blocked indiscriminately |
 
-### 11.1. Kiểm tra thứ tự và tập dữ liệu, không chỉ status
+### 11.1. Check ordering and dataset, not just status codes
 
-Với dataset ổn định, đối chiếu thứ tự theo comparator đã định và đi qua nhiều trang để kiểm tra tiebreaker/continuation. Tập ID nhận được phải đúng tập được phép theo query contract.
+On a stable dataset, compare order against the defined comparator and traverse multiple pages to verify tiebreakers/continuations. Returned IDs must match the authorized set per query contract.
 
-Không chỉ test một record hoặc các giá trị field hoàn toàn khác nhau; cần nhiều record cùng createdAt và ID khác nhau để bắt lỗi nhánh bằng nhau.
+Do not test only a single record or completely distinct field values; include multiple records sharing `createdAt` with distinct IDs to catch equality-branch bugs.
 
-### 11.2. Kiểm thử qua parser và repository thật
+### 11.2. Test through the parser and real repository
 
-Gửi tham số lặp và các biểu diễn biên qua HTTP stack. Unit test nhận sẵn enum không chứng minh raw input đã được kiểm tra đúng.
+Send duplicate parameters and boundary representations through the HTTP stack. Unit tests receiving pre-built enums do not prove raw inputs are validated properly.
 
-Integration test cần xác nhận các lựa chọn hợp lệ tạo đúng kết quả trên nguồn truy vấn, và input không hợp lệ không đi tới đường search đắt hoặc cấu trúc ngoài allowlist. Không cần buộc mọi test khớp nguyên string SQL nếu hành vi có thể chứng minh trực tiếp.
+Integration tests should confirm valid choices produce correct results from the real query source, and invalid inputs never reach expensive search paths or out-of-allowlist structures. Tests need not assert exact SQL strings if behavior can be proven directly.
 
-### 11.3. Tách tập ổn định với dữ liệu đang thay đổi
+### 11.3. Separate stable datasets from mutating data
 
-Kiểm tra đủ hai direction trên dữ liệu cố định trước, rồi thử insert/update/delete giữa các trang để xác nhận semantics live/snapshot đã công bố.
+Verify both directions on fixed data first, then test inserts/updates/deletes between pages to confirm published live/snapshot semantics.
 
-Không coi mọi thay đổi thứ tự khi dữ liệu mới xuất hiện là lỗi validation. Cũng không dùng tính biến động làm lý do chấp nhận vòng lặp cursor hoặc bỏ mất scope.
+Do not treat every order shift under new data as a validation bug. Nor use data volatility as an excuse to accept cursor loops or dropped scopes.
 
-### 11.4. Regression khi mở rộng sort
+### 11.4. Regression checks when expanding sorting
 
-Khi thêm field, null policy, alias hoặc multi-sort, cập nhật mapping, cursor binding, cache key, field authorization và test tương ứng.
+When adding fields, null policies, aliases, or multi-sort, update mappings, cursor bindings, cache keys, field authorizations, and corresponding tests.
 
-Không chỉ thêm một giá trị vào UI rồi để generic binder mở mọi khả năng phía dưới. Hợp đồng cần được giữ xuyên suốt từ parser tới truy vấn và response.
+Do not simply add an option to the UI and let a generic binder expose everything underneath. Maintain the contract end to end from parser to query and response.
 
-## 12. Tự rà soát thiết kế
+## 12. Design self-review
 
-Trước khi nhận direction từ client, hãy trả lời:
+Before accepting direction from clients, answer:
 
-1. Grammar, cách chuẩn hóa và default có được công bố rõ không?
-2. Vắng mặt, rỗng, lặp, alias và nguồn mâu thuẫn được phân biệt thế nào?
-3. Có raw direction nào vẫn được dùng sau khi parse enum không?
-4. Sort field có allowlist và quyền riêng, hay chỉ direction được bảo vệ?
-5. Keyword/order fragment và continuation operator có do server chọn cố định không?
-6. Tiebreaker, null policy và multi-sort có cùng nghĩa với cursor không?
-7. Direction vắng hoặc đổi ở trang sau có outcome xác định không?
-8. Cache có giữ field/direction canonical cùng scope và các điều kiện cần thiết không?
-9. Đổi thứ tự hiển thị có vô tình thay ưu tiên hoặc quyền thực thi nghiệp vụ không?
-10. Test có chứng minh cả thứ tự đúng, phạm vi đúng và không có mutation ngoài ý định không?
+1. Are grammar, normalization, and defaults clearly published?
+2. How are absence, emptiness, duplicates, aliases, and conflicting sources distinguished?
+3. Is any raw direction still used after enum parsing?
+4. Do sort fields have allowlists and dedicated permissions, or is only direction protected?
+5. Are keywords/order fragments and continuation operators fixed by the server?
+6. Do tiebreakers, null policies, and multi-sorts align semantically with cursors?
+7. Do absent or changed directions on subsequent pages have deterministic outcomes?
+8. Do caches include canonical field/direction along with scope and required conditions?
+9. Can changing display order accidentally alter business execution priority or authority?
+10. Do tests prove correct order, correct scope, and absence of unintended mutations?
 
-Kiểm tra hướng sort đúng nghĩa là biến một chuỗi không đáng tin thành một lựa chọn nhỏ, có ngữ nghĩa rõ và được dùng nhất quán. Lựa chọn đó chỉ điều khiển thứ tự được phép; nó không được trở thành quyền thay cấu trúc truy vấn, dữ liệu nhìn thấy hoặc hành động nghiệp vụ.
+Proper sort direction validation transforms an untrusted string into a small, semantically clear choice used consistently. That choice controls only permitted ordering; it must never become authority to alter query structure, visible data, or business actions.

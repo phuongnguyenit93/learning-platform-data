@@ -1,124 +1,124 @@
-# Quan sát page fault, copy-on-write và áp lực bộ nhớ
+# Observing Page Faults, Copy-on-Write, and Memory Pressure
 
-Trong module **Computer Science System Foundations**, bộ nhớ ảo kết nối nhiều cơ chế của CPU và hệ điều hành: địa chỉ ảo, bảng trang, TLB, page fault, cấp phát trang vật lý, tiến trình và quản lý RAM. Những cơ chế này thường được học riêng, nhưng khi một chương trình cấp phát bộ nhớ, tạo tiến trình con rồi ghi vào vùng nhớ được chia sẻ ban đầu, chúng xuất hiện cùng lúc.
+In the **Computer Science System Foundations** module, virtual memory connects multiple CPU and operating system mechanisms: virtual addresses, page tables, the TLB, page faults, physical page allocation, processes, and RAM management. These mechanisms are often studied separately, yet when a program allocates memory, spawns a child process, and writes to initially shared memory, they all appear together.
 
-Bài thực hành này theo dõi một vùng nhớ anonymous được chạm đến theo từng trang, sau đó tạo tiến trình con bằng `fork()`. Ban đầu, cha và con cùng tham chiếu các trang vật lý nhờ **copy-on-write (COW)**. Khi con ghi vào từng trang, CPU phát sinh page fault do quyền ghi của ánh xạ được bảo vệ; kernel tạo bản sao riêng rồi cho phép lệnh ghi tiếp tục. Ta quan sát số minor/major fault, RSS/PSS, trạng thái page cache và các chỉ số áp lực bộ nhớ để hiểu vì sao page fault không đồng nghĩa với lỗi chương trình hay luôn đồng nghĩa với đọc đĩa.
+This lab tracks an anonymous memory region touched page by page, then creates a child process via `fork()`. Initially, parent and child reference the same physical pages through **copy-on-write (COW)**. When the child writes to each page, the CPU raises a page fault because the mapping is write-protected; the kernel allocates a private copy and lets the write instruction resume. We observe minor/major fault counts, RSS/PSS, page cache state, and memory pressure metrics to understand why a page fault neither implies a program bug nor always implies a disk read.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Mô tả đường đi từ truy cập địa chỉ ảo đến page table và trang vật lý.
-- Phân biệt page fault hợp lệ, minor fault, major fault và lỗi truy cập dẫn đến `SIGSEGV`.
-- Giải thích cách `fork()` dùng copy-on-write để chia sẻ trang giữa cha và con.
-- Dự đoán điều gì xảy ra khi con chỉ đọc hoặc ghi vào các trang sau `fork()`.
-- Đo page fault bằng `getrusage()`, `/usr/bin/time` hoặc `perf`.
-- Đọc RSS, PSS, shared/private pages và swap trong `/proc`.
-- Giải thích tác động của working set lớn, reclaim, swap và memory pressure.
-- Quan sát giới hạn bộ nhớ và sự kiện OOM qua cgroup v2.
-- Thiết kế thí nghiệm có kiểm soát, đọc kết quả và tránh kết luận từ một chỉ số đơn lẻ.
+- Describe the path from a virtual address access to the page table and physical page.
+- Distinguish valid page faults, minor faults, major faults, and access violations resulting in `SIGSEGV`.
+- Explain how `fork()` uses copy-on-write to share pages between parent and child.
+- Predict what happens when the child only reads versus writes pages after `fork()`.
+- Measure page faults using `getrusage()`, `/usr/bin/time`, or `perf`.
+- Read RSS, PSS, shared/private pages, and swap in `/proc`.
+- Explain the effects of large working sets, reclaim, swap, and memory pressure.
+- Observe memory limits and OOM events via cgroup v2.
+- Design controlled experiments, read results, and avoid concluding from a single metric alone.
 
-## 1. Bối cảnh thí nghiệm
+## 1. Experiment Context
 
-Ta dùng một chương trình C thực hiện các bước:
+We use a C program that performs the following steps:
 
-1. Tạo vùng nhớ anonymous bằng `mmap()` với `MAP_PRIVATE`.
-2. Ghi một byte vào mỗi trang để các trang được cấp phát và có nội dung riêng của tiến trình cha.
-3. Gọi `fork()` để tạo tiến trình con.
-4. Tiến trình con chờ một khoảng ngắn để ta quan sát trạng thái hai tiến trình khi các trang còn được chia sẻ.
-5. Con ghi vào từng trang. Những trang được ghi sẽ được tách riêng theo cơ chế COW.
-6. Con in chênh lệch số minor/major page fault rồi chờ thêm để ta quan sát RSS/PSS.
-7. Cha thu nhận con bằng `waitpid()`.
+1. Creates an anonymous memory region via `mmap()` with `MAP_PRIVATE`.
+2. Writes one byte into each page so pages are allocated and populated with the parent process's data.
+3. Calls `fork()` to create a child process.
+4. The child process waits briefly so we can observe both processes while pages are still shared.
+5. The child writes to each page. Written pages are separated into private copies via COW.
+6. The child prints the delta of minor/major page faults and waits again so we can observe RSS/PSS.
+7. The parent reaps the child with `waitpid()`.
 
 ```mermaid
 flowchart TD
-    A[Cha mmap vùng anonymous] --> B[Cha ghi một byte mỗi trang]
+    A[Parent mmaps anonymous region] --> B[Parent writes one byte per page]
     B --> C[fork]
-    C --> D[Cha và con cùng tham chiếu trang]
-    D --> E[Quan sát RSS/PSS trước COW]
-    E --> F[Con ghi vào từng trang]
-    F --> G[Write fault trên trang COW]
-    G --> H[Kernel cấp trang riêng và sao chép dữ liệu]
-    H --> I[Quan sát minor faults và PSS sau COW]
-    I --> J[Con kết thúc, cha waitpid]
+    C --> D[Parent and child reference same pages]
+    D --> E[Observe RSS/PSS before COW]
+    E --> F[Child writes to each page]
+    F --> G[Write fault on COW page]
+    G --> H[Kernel allocates private page and copies data]
+    H --> I[Observe minor faults and PSS after COW]
+    I --> J[Child exits, parent calls waitpid]
 ```
 
-Thí nghiệm tập trung vào Linux và các giao diện phổ biến trên Unix-like. Số liệu chính xác phụ thuộc kiến trúc CPU, kích thước trang, Transparent Huge Pages (THP), kernel, cấu hình overcommit và môi trường chạy.
+The experiment focuses on Linux and common Unix-like interfaces. Exact numbers depend on CPU architecture, page size, Transparent Huge Pages (THP), kernel, overcommit configuration, and execution environment.
 
-## 2. Page fault không nhất thiết là lỗi
+## 2. A Page Fault Is Not Necessarily an Error
 
-CPU dùng địa chỉ ảo. Khi một lệnh đọc hoặc ghi địa chỉ, MMU tra TLB; nếu không có ánh xạ phù hợp, phần cứng hoặc kernel tra cứu bảng trang. Nếu ánh xạ chưa sẵn sàng hoặc quyền truy cập cần được xử lý, CPU phát sinh **page fault** để kernel quyết định cách tiếp tục.
+The CPU uses virtual addresses. When an instruction reads or writes an address, the MMU checks the TLB; if no matching translation is present, hardware or the kernel walks the page table. If the mapping is not ready or access permissions require handling, the CPU raises a **page fault** so the kernel decides how to proceed.
 
-Page fault là một ngoại lệ phần cứng có thể được kernel xử lý bình thường. Ví dụ:
+A page fault is a hardware exception that the kernel can handle normally. For example:
 
-- Trang anonymous chưa có trang vật lý; kernel cấp trang mới và thường zero-fill.
-- Trang của file chưa có trong RAM; kernel có thể đọc dữ liệu vào page cache.
-- Trang anonymous đã bị swap ra; kernel cần đưa dữ liệu từ swap trở lại.
-- Trang COW đang được chia sẻ; thao tác ghi cần một bản sao riêng.
-- Chương trình truy cập địa chỉ không hợp lệ hoặc vi phạm quyền; kernel có thể gửi `SIGSEGV` hoặc tín hiệu/lỗi tương ứng.
+- An anonymous page does not yet have a physical page; the kernel allocates a new page and typically zero-fills it.
+- A file-backed page is not yet in RAM; the kernel can read the data into the page cache.
+- An anonymous page was swapped out; the kernel needs to bring the data back from swap.
+- A COW page is currently shared; a write operation requires a private copy.
+- The program accesses an invalid address or violates permissions; the kernel may deliver `SIGSEGV` or a corresponding signal/error.
 
-Vì vậy, nhìn thấy page fault trong bộ đếm không có nghĩa chương trình bị crash. Nhiều page fault là một phần bình thường của demand paging và quản lý bộ nhớ ảo.
+Thus, seeing page faults in counters does not mean the program crashed. Many page faults are a normal part of demand paging and virtual memory management.
 
-### Minor fault và major fault
+### Minor faults and major faults
 
-Trên Linux, thống kê thường phân biệt:
+On Linux, statistics typically distinguish:
 
-- **Minor page fault:** kernel xử lý fault mà không cần chờ đọc dữ liệu từ thiết bị lưu trữ. Ví dụ: cấp trang zero-fill, thiết lập ánh xạ đã có dữ liệu trong RAM hoặc xử lý COW khi trang nguồn đang resident.
-- **Major page fault:** việc xử lý fault cần I/O để lấy dữ liệu, thường là đọc trang từ file hoặc swap. Thao tác có thể phải chờ thiết bị hoặc backend lưu trữ.
+- **Minor page fault:** the kernel resolves the fault without waiting to read data from a storage device. Examples: allocating a zero-filled page, establishing a mapping to data already in RAM, or handling COW when the source page is resident.
+- **Major page fault:** handling the fault requires I/O to fetch data, typically reading a page from a file or swap. The operation may have to wait on the device or storage backend.
 
-Minor fault vẫn tiêu tốn CPU và có thể cần cấp phát trang, cập nhật page table hoặc sao chép dữ liệu. Major fault thường có độ trễ lớn hơn vì có I/O, nhưng cách hạch toán cụ thể phụ thuộc kernel và loại backing store.
+Minor faults still consume CPU and may require page allocation, page table updates, or copying data. Major faults typically have higher latency due to I/O, though exact accounting depends on the kernel and backing store type.
 
-### Page fault khác segmentation fault
+### Page faults vs. segmentation faults
 
-Một write fault trên trang COW có thể được kernel xử lý: kernel sao chép trang, cập nhật page table và chạy lại lệnh ghi. Nếu chương trình ghi vào vùng `PROT_READ` không có cơ chế COW hợp lệ, hoặc truy cập địa chỉ không được ánh xạ, kernel có thể gửi `SIGSEGV`. Một page fault vì thế có thể được giải quyết thành công hoặc trở thành lỗi quan sát được ở ứng dụng.
+A write fault on a COW page can be handled by the kernel: the kernel copies the page, updates the page table, and retries the write instruction. If a program writes to a `PROT_READ` region without valid COW semantics, or accesses an unmapped address, the kernel can send `SIGSEGV`. A page fault can therefore be resolved transparently or become a visible error in the application.
 
-## 3. Copy-on-write sau `fork()`
+## 3. Copy-on-Write After `fork()`
 
-`fork()` tạo tiến trình con với không gian địa chỉ logic ban đầu giống cha. Nếu kernel sao chép ngay mọi trang vật lý, chi phí tạo tiến trình sẽ lớn, đặc biệt khi cha có nhiều dữ liệu nhưng con chỉ cần đọc hoặc thay một phần nhỏ.
+`fork()` creates a child process with a logical address space initially identical to the parent's. If the kernel immediately copied every physical page, process creation would be expensive, especially when the parent holds lots of data while the child only reads or modifies a small portion.
 
-Với COW, kernel cho cha và con cùng tham chiếu các trang vật lý ban đầu. Các page table entry được thiết lập để ngăn ghi trực tiếp vào trang còn chia sẻ. Khi một tiến trình ghi vào trang đó:
+With COW, the kernel lets parent and child reference the original physical pages. Page table entries are configured to forbid direct writes to still-shared pages. When a process writes to such a page:
 
-1. CPU phát sinh page fault do thao tác ghi không được phép trên ánh xạ hiện tại.
-2. Kernel xác định đây là trường hợp COW hợp lệ.
-3. Kernel cấp một trang vật lý mới cho tiến trình ghi.
-4. Nội dung trang cũ được sao chép sang trang mới.
-5. Page table của tiến trình ghi được cập nhật sang trang riêng với quyền phù hợp.
-6. Lệnh ghi được thực hiện lại và tiếp tục bình thường.
+1. The CPU raises a page fault because the write is disallowed under the current mapping.
+2. The kernel identifies this as a valid COW case.
+3. The kernel allocates a new physical page for the writing process.
+4. The contents of the old page are copied to the new page.
+5. The writing process's page table is updated to point to the private page with appropriate write permissions.
+6. The write instruction is re-executed and proceeds normally.
 
-Tiến trình còn lại tiếp tục dùng trang gốc. Nếu con chỉ đọc, không cần tạo bản sao chỉ vì thao tác đọc. Nếu con ghi vào 10% số trang, COW chủ yếu tạo bản sao cho những trang được ghi đó.
+The other process continues using the original page. If the child only reads, no copy is needed for reads. If the child writes to 10% of the pages, COW mainly creates copies for those written pages.
 
-### Ví dụ trực quan
+### Visual example
 
-Giả sử cha đã ghi dữ liệu vào ba trang A, B và C trước `fork()`:
+Suppose the parent wrote data into three pages A, B, and C before `fork()`:
 
 ```text
-Ngay sau fork:
+Right after fork:
 Parent page table ──┐
-                    ├──> Trang A (vật lý)
+                    ├──> Page A (physical)
 Child page table ───┘
 
 Parent page table ──┐
-                    ├──> Trang B (vật lý)
+                    ├──> Page B (physical)
 Child page table ───┘
 
 Parent page table ──┐
-                    ├──> Trang C (vật lý)
+                    ├──> Page C (physical)
 Child page table ───┘
 
-Sau khi child ghi vào B:
-Parent ───────────────> Trang B gốc
-Child  ───────────────> Bản sao B'
+After child writes to B:
+Parent ───────────────> Original page B
+Child  ───────────────> Copy B'
 ```
 
-Sơ đồ đơn giản hóa các tham chiếu; chi tiết page table, quyền và đồng bộ TLB tùy kiến trúc. COW giúp tiết kiệm bộ nhớ khi dữ liệu chủ yếu được đọc hoặc ít thay đổi, nhưng nếu cả hai tiến trình ghi hầu hết trang, kernel cuối cùng vẫn phải tạo các bản sao.
+The diagram simplifies the references; page table, permission, and TLB synchronization details vary by architecture. COW saves memory when data is mostly read or lightly modified, though if both processes write almost all pages, the kernel eventually has to create copies anyway.
 
-### COW không áp dụng giống nhau cho mọi mapping
+### COW does not apply identically to all mappings
 
-Vùng `MAP_PRIVATE` có ngữ nghĩa copy-on-write khi thay đổi riêng. Vùng `MAP_SHARED` được thiết kế để các tiến trình nhìn thấy cập nhật chung theo quy tắc chia sẻ; ghi vào vùng này không tạo bản sao COW theo cùng cách. Các mapping đặc biệt, shared memory, huge pages và trang được pin có thể có hành vi riêng.
+`MAP_PRIVATE` regions have copy-on-write semantics on private modifications. `MAP_SHARED` regions are designed so processes see shared updates according to sharing rules; writing to them does not create COW copies in the same way. Special mappings, shared memory, huge pages, and pinned pages may behave differently.
 
-## 4. Chương trình C quan sát COW
+## 4. C Program to Observe COW
 
-Chương trình dưới đây dùng 64 MiB để thí nghiệm tương đối nhỏ. Nó ghi vào mỗi trang trước `fork()`, chờ 10 giây sau khi tạo con, rồi con ghi lại từng trang và in chênh lệch page fault. Sau khi ghi, con chờ 15 giây để ta đọc `/proc`.
+The program below uses 64 MiB so the experiment stays relatively small. It writes to each page before `fork()`, waits 10 seconds after creating the child, then the child writes to each page again and prints page fault deltas. After writing, the child waits 15 seconds so we can inspect `/proc`.
 
 ```c
 #define _GNU_SOURCE
@@ -163,7 +163,7 @@ int main(void) {
     if (pid == 0) {
         struct rusage before, after;
 
-        sleep(10); /* Thời gian quan sát hai tiến trình trước khi child ghi. */
+        sleep(10); /* Time to observe both processes before child writes. */
 
         if (getrusage(RUSAGE_SELF, &before) == -1) {
             perror("getrusage before");
@@ -184,7 +184,7 @@ int main(void) {
         printf("major faults delta=%ld\n", after.ru_majflt - before.ru_majflt);
         fflush(stdout);
 
-        sleep(15); /* Thời gian quan sát sau khi child đã ghi các trang. */
+        sleep(15); /* Time to observe after child has written pages. */
         _exit(0);
     }
 
@@ -217,95 +217,95 @@ int main(void) {
 }
 ```
 
-Biên dịch trên Linux:
+Compile on Linux:
 
 ```bash
 cc -O2 -Wall -Wextra cow_demo.c -o cow_demo
 ./cow_demo
 ```
 
-Chương trình chỉ ghi một byte trên mỗi trang. Từ `page_size` và `pages`, ta biết gần đúng số trang được chạm đến. Với trang 4 KiB và vùng 64 MiB, số trang thường là 16.384. Nếu hệ thống dùng kích thước trang cơ bản khác, con số sẽ thay đổi.
+The program writes only one byte per page. From `page_size` and `pages`, we know roughly how many pages were touched. With 4 KiB pages and a 64 MiB region, the page count is typically 16,384. If the system uses a different base page size, the count will differ.
 
-Chạy chương trình trong VM hoặc môi trường thử nghiệm có đủ RAM. Không tăng vùng nhớ quá lớn trên máy dùng chung hoặc production; cấp phát và chạm vào vùng anonymous có thể gây reclaim hoặc OOM.
+Run the program in a VM or test environment with enough RAM. Do not enlarge the memory region excessively on shared or production machines; allocating and touching large anonymous regions can trigger reclaim or OOM.
 
-## 5. Quan sát hai giai đoạn trước và sau COW
+## 5. Observing the Two Phases Before and After COW
 
-Khi chạy chương trình, nó in PID cha và PID con. Dùng hai PID đó trong các lệnh sau. Đường dẫn `/proc` và các trường thống kê dưới đây dành cho Linux.
+When the program runs, it prints the parent PID and child PID. Use those two PIDs in the following commands. The `/proc` paths and statistics fields below are for Linux.
 
-### Giai đoạn A: sau fork, trước khi con ghi
+### Phase A: after fork, before child writes
 
-Trong khoảng 10 giây đầu, child đang ngủ và chưa ghi vào vùng nhớ. Đọc số liệu của cả cha và con:
+During the first 10 seconds, the child is sleeping and has not written to the memory region yet. Read metrics for both parent and child:
 
 ```bash
 cat /proc/PARENT_PID/smaps_rollup
 cat /proc/CHILD_PID/smaps_rollup
 ```
 
-Thay `PARENT_PID` và `CHILD_PID` bằng PID thực tế. Có thể xem nhanh các trường chính:
+Replace `PARENT_PID` and `CHILD_PID` with actual PIDs. You can inspect key fields quickly:
 
 ```bash
 grep -E 'VmRSS|RssAnon|RssFile|VmSwap' /proc/PARENT_PID/status
 grep -E 'VmRSS|RssAnon|RssFile|VmSwap' /proc/CHILD_PID/status
 ```
 
-Ngay sau `fork()`, hai tiến trình có thể đều hiển thị RSS đáng kể vì RSS tính các trang resident được ánh xạ vào từng tiến trình. Tuy nhiên, nhiều trang đang được chia sẻ. PSS phân bổ phần trang chia sẻ theo tỷ lệ giữa các tiến trình, nên thường phản ánh tổng bộ nhớ vật lý công bằng hơn khi so sánh.
+Right after `fork()`, both processes can show significant RSS because RSS counts resident pages mapped into each process. However, many pages are shared. PSS distributes shared pages proportionally among processes, so it usually reflects total physical memory more fairly when comparing.
 
-Trong `smaps_rollup`, chú ý:
+In `smaps_rollup`, note:
 
-- `Rss`: tổng dung lượng trang resident được ánh xạ.
-- `Pss`: proportional set size; trang chia sẻ được chia phần giữa các tiến trình.
-- `Shared_Clean` và `Shared_Dirty`: trang chia sẻ sạch/dirty.
-- `Private_Clean` và `Private_Dirty`: trang chỉ thuộc riêng tiến trình.
-- `Anonymous`: lượng bộ nhớ anonymous được ánh xạ.
-- `Swap` và `SwapPss`: thông tin trang đang ở swap, nếu có.
+- `Rss`: total resident pages mapped.
+- `Pss`: proportional set size; shared pages are divided among sharing processes.
+- `Shared_Clean` and `Shared_Dirty`: clean/dirty shared pages.
+- `Private_Clean` and `Private_Dirty`: pages belonging exclusively to this process.
+- `Anonymous`: amount of mapped anonymous memory.
+- `Swap` and `SwapPss`: information on pages currently in swap, if any.
 
-Các giá trị là thống kê kernel tại thời điểm đọc; việc cập nhật và cách tính có thể chịu ảnh hưởng của kernel, THP và hoạt động đồng thời.
+These values are kernel statistics at the time of reading; accounting and updates may be affected by the kernel, THP, and concurrent activity.
 
-Nếu kernel không cung cấp `smaps_rollup`, có thể đọc `/proc/PID/smaps` và tổng hợp các mapping cần quan tâm. Việc đọc `smaps` có thể tốn chi phí hơn trên tiến trình có rất nhiều mapping.
+If the kernel does not provide `smaps_rollup`, read `/proc/PID/smaps` and sum the mappings of interest. Reading `smaps` can be costlier on processes with very many mappings.
 
-### Giai đoạn B: sau khi con ghi
+### Phase B: after child writes
 
-Sau 10 giây, child ghi vào từng trang, in số fault rồi ngủ thêm 15 giây. Khi thấy dòng `minor faults delta=...`, đọc lại `smaps_rollup` của cả hai tiến trình.
+After 10 seconds, the child writes to each page, prints fault counts, and sleeps for another 15 seconds. Once `minor faults delta=...` appears, re-read `smaps_rollup` for both processes.
 
-Kết quả thường có xu hướng:
+Results typically trend as follows:
 
-- RSS của từng tiến trình có thể vẫn gần với giai đoạn trước, vì mỗi tiến trình đều ánh xạ một vùng có cùng kích thước.
-- PSS của cha và con tăng tổng cộng vì nhiều trang trước đây được chia sẻ nay đã thành hai bản riêng.
-- `Private_Dirty` của child tăng khi các trang COW được tạo và ghi.
-- Minor fault của child tăng đáng kể do các write fault được xử lý bằng COW.
-- Major fault thường thấp hoặc bằng 0 trong thí nghiệm này vì các trang anonymous đã resident và không cần đọc từ thiết bị lưu trữ.
+- Each process's RSS may remain close to the previous phase, since each process maps a region of the same size.
+- The combined PSS of parent and child increases because many pages previously shared are now two separate copies.
+- The child's `Private_Dirty` increases as COW pages are created and written.
+- The child's minor faults increase substantially due to write faults handled via COW.
+- Major faults typically remain low or 0 in this experiment because anonymous pages are already resident and do not need to be read from storage.
 
-Không kỳ vọng số minor fault bằng chính xác số trang. Stack, thư viện, page table, THP, kernel và các thao tác phụ đều có thể ảnh hưởng số đếm. Nếu THP được dùng, một fault có thể xử lý vùng lớn hơn trang cơ bản hoặc kernel có thể split huge page.
+Do not expect minor faults to equal the exact page count. Stack, libraries, page tables, THP, kernel behavior, and auxiliary operations can all affect the count. If THP is used, a single fault may cover a region larger than a base page or the kernel may split a huge page.
 
-## 6. Đo page fault bằng các công cụ khác
+## 6. Measuring Page Faults with Other Tools
 
 ### `getrusage()`
 
-Chương trình dùng `getrusage(RUSAGE_SELF, ...)` để lấy số `ru_minflt` và `ru_majflt`. Lấy hai snapshot trước/sau một đoạn công việc rồi tính chênh lệch giúp tập trung vào giai đoạn cần đo. Đây là cách đo trong tiến trình và không cần quyền quản trị.
+The program uses `getrusage(RUSAGE_SELF, ...)` to read `ru_minflt` and `ru_majflt`. Taking two snapshots before and after a work section and computing the delta helps isolate the phase being measured. This is an in-process measurement and requires no administrative privileges.
 
-`RUSAGE_CHILDREN` có ý nghĩa khác: nó cung cấp tài nguyên đã được thu nhận từ các tiến trình con đã kết thúc và được chờ. Không nhầm nó với số liệu của tiến trình đang chạy.
+`RUSAGE_CHILDREN` has a different meaning: it reports resources reaped from terminated and waited-for child processes. Do not confuse it with metrics of a still-running process.
 
 ### `/usr/bin/time -v`
 
-Có thể chạy:
+You can run:
 
 ```bash
 /usr/bin/time -v ./cow_demo
 ```
 
-GNU `time` thường hiển thị số minor page faults, major page faults và maximum resident set size. Số liệu là tổng quan cho lệnh được đo theo cách công cụ thu thập; nếu cần phân biệt cha/con hoặc từng giai đoạn, dùng `getrusage()` trong chương trình hoặc quan sát PID riêng.
+GNU `time` typically displays minor page faults, major page faults, and maximum resident set size. The numbers represent a command-level summary as collected by the tool; to distinguish parent/child or individual phases, use `getrusage()` inside the program or inspect individual PIDs.
 
 ### `perf stat`
 
-Trên hệ thống hỗ trợ các event tương ứng:
+On systems supporting the corresponding events:
 
 ```bash
 perf stat -e page-faults,minor-faults,major-faults ./cow_demo
 ```
 
-Tên event và quyền truy cập phụ thuộc phiên bản `perf`, kernel và chính sách `perf_event_paranoid`. Nếu một event không được hỗ trợ, xem `perf list` để tìm event khả dụng. Đo tổng tiến trình không thay thế việc phân tích riêng từng PID.
+Event names and access permissions depend on the `perf` version, kernel, and `perf_event_paranoid` policy. If an event is unsupported, check `perf list` for available events. Whole-process measurements do not replace per-PID phase analysis.
 
-### Theo dõi liên tục
+### Continuous monitoring
 
 ```bash
 pidstat -r -p PARENT_PID 1
@@ -313,50 +313,50 @@ pidstat -r -p CHILD_PID 1
 vmstat 1
 ```
 
-`pidstat -r` có thể hiển thị RSS và tốc độ page fault của tiến trình theo chu kỳ. `vmstat 1` cho cái nhìn hệ thống như bộ nhớ khả dụng, swap in/out và số tiến trình chờ. Cần phân biệt fault của một tiến trình với áp lực bộ nhớ toàn máy.
+`pidstat -r` displays process RSS and page fault rates periodically. `vmstat 1` gives a system-wide view including available memory, swap in/out, and waiting processes. Distinguish faults of one process from machine-wide memory pressure.
 
-## 7. RSS, PSS và vì sao một con số không đủ
+## 7. RSS, PSS, and Why One Number Is Not Enough
 
-Các công cụ thường hiển thị nhiều loại bộ nhớ:
+Tools commonly display several memory metrics:
 
-| Chỉ số | Ý nghĩa | Giới hạn khi diễn giải |
+| Metric | Meaning | Interpretation limits |
 |---|---|---|
-| VSZ/VmSize | Không gian địa chỉ ảo được ánh xạ hoặc dành chỗ | Không đồng nghĩa lượng RAM đang dùng |
-| RSS/VmRSS | Trang resident đang được ánh xạ vào tiến trình | Có thể đếm trang chia sẻ trong RSS của nhiều tiến trình |
-| PSS | Trang chia sẻ được chia tỷ lệ giữa các tiến trình | Là ước lượng kế toán, cần xem đúng thời điểm và mapping |
-| Private_* | Trang chỉ được tiến trình đó ánh xạ theo phân loại smaps | Có thể thay đổi do COW, reclaim và mapping |
-| Shared_* | Trang được chia sẻ với mapping khác | Không nhất thiết tất cả mapping đều thuộc cùng ứng dụng |
-| VmSwap/SwapPss | Trang của tiến trình được tính đang ở swap | Cách hiển thị phụ thuộc kernel và loại mapping |
+| VSZ/VmSize | Virtual address space mapped or reserved | Not equivalent to actual RAM in use |
+| RSS/VmRSS | Resident pages currently mapped into the process | Can double-count shared pages across multiple processes' RSS |
+| PSS | Shared pages divided proportionally among processes | Accounting estimate; check at the right time and mapping |
+| Private_* | Pages mapped exclusively by that process per smaps classification | Can change due to COW, reclaim, and mappings |
+| Shared_* | Pages shared with other mappings | Not all sharing mappings necessarily belong to the same app |
+| VmSwap/SwapPss | Process pages accounted as currently in swap | Reporting depends on kernel and mapping type |
 
-Ngay sau `fork()`, RSS của cha và con có thể trông như hai vùng nhớ lớn riêng biệt dù vật lý đang chia sẻ. PSS giúp tránh cộng đôi toàn bộ trang chia sẻ. Sau khi con ghi, các trang tách ra làm tổng PSS tăng vì hệ thống cần giữ hai bản dữ liệu.
+Right after `fork()`, parent and child RSS can look like two separate large memory regions even while physically shared. PSS avoids double-counting shared pages. After the child writes, pages diverge and total PSS rises because the system must hold two copies of the data.
 
-Với ứng dụng thực tế, không nên chỉ nhìn RSS để kết luận COW có tiết kiệm bộ nhớ hay không. Hãy xem PSS, private/shared pages, số fault, swap và thời gian chạy.
+In real applications, do not look at RSS alone to conclude whether COW saves memory. Inspect PSS, private/shared pages, fault counts, swap, and execution time.
 
-## 8. Áp lực bộ nhớ là gì?
+## 8. What Is Memory Pressure?
 
-**Memory pressure** xuất hiện khi nhu cầu dùng RAM vượt khả năng đáp ứng thoải mái của hệ thống hoặc một memory cgroup. Kernel phải thu hồi trang có thể reclaim, ghi dữ liệu dirty, swap trang anonymous nếu được phép hoặc trì hoãn tiến trình để tìm thêm bộ nhớ.
+**Memory pressure** occurs when RAM demand exceeds what the system or a memory cgroup can comfortably satisfy. The kernel must reclaim reclaimable pages, write out dirty data, swap anonymous pages if permitted, or stall processes to free memory.
 
-Không phải mọi RAM đang dùng đều là vấn đề. Linux tận dụng RAM trống làm page cache và cache có thể được thu hồi khi ứng dụng cần. `MemAvailable` thường hữu ích hơn chỉ số `MemFree` khi đánh giá khả năng đáp ứng yêu cầu cấp phát.
+Not all used RAM is a problem. Linux uses free RAM as page cache, which can be reclaimed when applications need memory. `MemAvailable` is generally more useful than `MemFree` when assessing capacity to satisfy allocations.
 
-### Các loại trang và khả năng reclaim
+### Page types and reclaimability
 
-- **File-backed clean pages:** có thể bỏ khỏi RAM và đọc lại từ file khi cần.
-- **File-backed dirty pages:** cần writeback trước khi có thể bỏ an toàn.
-- **Anonymous pages:** dữ liệu không có bản sao file trực tiếp; có thể cần swap nếu hệ thống bật và chính sách cho phép.
-- **Kernel memory/slab:** một phần có thể reclaim, phần khác bị giữ bởi cấu trúc kernel hoặc đang được sử dụng.
-- **Pinned pages:** trang bị pin cho DMA hoặc mục đích đặc biệt có thể khó hoặc không thể reclaim cho đến khi được unpin.
+- **File-backed clean pages:** can be dropped from RAM and re-read from the file when needed.
+- **File-backed dirty pages:** require writeback before they can be safely dropped.
+- **Anonymous pages:** data without a direct file backing; may require swap if enabled and permitted by policy.
+- **Kernel memory/slab:** partially reclaimable, while other parts are pinned by kernel structures or active use.
+- **Pinned pages:** pages pinned for DMA or special purposes may be hard or impossible to reclaim until unpinned.
 
-Khi áp lực tăng, kernel có thể reclaim page cache, swap anonymous pages, compact bộ nhớ hoặc trì hoãn cấp phát. Nếu không thể đáp ứng, hệ thống có thể kích hoạt OOM killer hoặc OOM handling trong cgroup.
+As pressure rises, the kernel may reclaim page cache, swap anonymous pages, compact memory, or delay allocations. If demand cannot be met, the system may trigger the OOM killer or cgroup OOM handling.
 
-### Áp lực bộ nhớ và COW
+### Memory pressure and COW
 
-COW tránh sao chép trang không bị ghi. Nhưng khi child ghi vào nhiều trang, kernel cần cấp trang mới và sao chép dữ liệu. Nếu RAM đang căng, các lần COW có thể tốn thời gian hơn vì phải reclaim trang khác, chờ cấp phát hoặc đưa trang từ swap về. Trong trường hợp cực đoan, cấp phát có thể thất bại hoặc một tiến trình bị OOM killer kết thúc.
+COW avoids copying pages that are never written. However, when the child writes to many pages, the kernel must allocate new pages and copy data. If RAM is tight, COW operations can take longer due to reclaiming other pages, allocation stalls, or bringing swapped pages back in. In extreme cases, allocation may fail or a process may be terminated by the OOM killer.
 
-Nếu trang nguồn đã bị swap out, thao tác ghi có thể cần đưa dữ liệu về trước khi tạo bản sao; khi đó fault có thể liên quan I/O và được tính là major tùy đường xử lý. Vì vậy, cùng một chương trình COW có thể có nhiều minor fault trên máy đủ RAM nhưng độ trễ cao hơn khi memory pressure xuất hiện.
+If the source page was swapped out, a write may need to bring data back before creating the copy; that fault can involve I/O and be counted as a major fault depending on the code path. Hence, the same COW program may see mostly minor faults on a machine with ample RAM yet much higher latency under memory pressure.
 
-## 9. Quan sát áp lực bộ nhớ trên Linux
+## 9. Observing Memory Pressure on Linux
 
-### Thống kê toàn hệ thống
+### System-wide statistics
 
 ```bash
 free -h
@@ -364,68 +364,68 @@ grep -E 'MemTotal|MemFree|MemAvailable|Buffers|Cached|SwapTotal|SwapFree' /proc/
 vmstat 1
 ```
 
-- `MemAvailable` ước lượng bộ nhớ có thể cấp phát cho ứng dụng mà không cần swap mạnh.
-- `si` và `so` trong `vmstat` thể hiện swap in và swap out theo chu kỳ.
-- `r` và `b` giúp quan sát tiến trình runnable và blocked.
-- Cache lớn không tự động đồng nghĩa máy thiếu RAM; cần xem khả năng reclaim và latency.
+- `MemAvailable` estimates memory allocatable for applications without heavy swapping.
+- `si` and `so` in `vmstat` show swap in and swap out rates over intervals.
+- `r` and `b` help observe runnable and blocked processes.
+- A large cache does not automatically mean the machine is out of RAM; evaluate reclaimability and latency.
 
 ### Pressure Stall Information (PSI)
 
-Linux cung cấp PSI để đo thời gian tác vụ bị stall do thiếu tài nguyên:
+Linux provides PSI to measure time tasks spend stalled due to resource contention:
 
 ```bash
 cat /proc/pressure/memory
 ```
 
-Các dòng `some` và `full` biểu diễn thời gian bị stall do áp lực bộ nhớ: `some` ghi nhận khoảng thời gian có ít nhất một tác vụ không-idle bị stall; `full` ghi nhận khoảng thời gian tất cả tác vụ không-idle trong phạm vi đo đều bị stall đồng thời. Các trường `avg10`, `avg60`, `avg300` là trung bình theo cửa sổ thời gian, còn `total` là thời gian tích lũy. PSI giúp phát hiện áp lực có ảnh hưởng đến tiến trình, ngay cả khi máy chưa hết RAM hoàn toàn.
+The `some` and `full` lines represent stall time caused by memory pressure: `some` records the fraction of time at least one non-idle task was stalled; `full` records the fraction of time all non-idle tasks in the scope were stalled simultaneously. `avg10`, `avg60`, `avg300` are windowed averages, while `total` is cumulative stall time. PSI helps detect pressure affecting tasks even before the machine completely exhausts RAM.
 
-### Kernel log và OOM
+### Kernel logs and OOM
 
-Nếu tiến trình bất ngờ bị kết thúc do thiếu bộ nhớ, có thể kiểm tra log kernel theo quyền hệ thống:
+If a process is unexpectedly terminated due to memory exhaustion, inspect kernel logs subject to system permissions:
 
 ```bash
 dmesg -T | grep -i -E 'out of memory|oom-kill|killed process'
 ```
 
-Log có thể bị giới hạn bởi quyền, journald hoặc chính sách bảo mật. Trong container, OOM ở cgroup có thể giết tiến trình bên trong mà không làm toàn host hết RAM; cần kiểm tra cgroup events thay vì chỉ dựa vào `free -h` trên host.
+Logs may be restricted by permissions, journald, or security policies. In containers, a cgroup OOM can kill a process inside without exhausting host RAM; check cgroup events rather than relying solely on `free -h` on the host.
 
-## 10. Memory cgroup v2: giới hạn và quan sát theo nhóm
+## 10. Memory cgroup v2: Group Limits and Observation
 
-Một máy có thể còn RAM nhưng một container hoặc service vẫn chạm giới hạn bộ nhớ riêng. Linux cgroup v2 cung cấp bộ điều khiển memory để theo dõi và giới hạn nhóm tiến trình.
+A host may still have free RAM while a container or service hits its own memory limit. Linux cgroup v2 provides a memory controller to monitor and limit process groups.
 
-Trong thư mục cgroup áp dụng cho tiến trình, các file thường gặp:
+In the cgroup directory applying to a process, common files include:
 
-| File | Nội dung |
+| File | Content |
 |---|---|
-| `memory.current` | Lượng bộ nhớ hiện tại của cgroup và các descendant theo cách tính của controller |
-| `memory.high` | Ngưỡng áp lực; vượt ngưỡng có thể kích hoạt reclaim/throttling |
-| `memory.max` | Giới hạn cứng; nếu không thể reclaim để đáp ứng, OOM handling có thể xảy ra trong cgroup |
-| `memory.swap.current` | Lượng swap hiện dùng bởi cgroup |
-| `memory.swap.max` | Giới hạn swap của cgroup |
-| `memory.events` | Bộ đếm sự kiện như `high`, `max`, `oom`, `oom_kill` |
-| `memory.stat` | Phân loại sử dụng như anonymous, file cache, kernel và slab |
-| `memory.pressure` | PSI cho áp lực bộ nhớ của cgroup |
+| `memory.current` | Current memory usage of the cgroup and its descendants as accounted by the controller |
+| `memory.high` | Pressure threshold; exceeding it can trigger reclaim/throttling |
+| `memory.max` | Hard limit; if reclaim cannot satisfy it, OOM handling can occur within the cgroup |
+| `memory.swap.current` | Current swap usage by the cgroup |
+| `memory.swap.max` | Swap limit of the cgroup |
+| `memory.events` | Event counters such as `high`, `max`, `oom`, `oom_kill` |
+| `memory.stat` | Breakdown of usage such as anonymous, file cache, kernel, and slab |
+| `memory.pressure` | PSI for the cgroup's memory pressure |
 
-Đường dẫn cgroup thực tế phụ thuộc mount namespace, systemd, container runtime và quyền truy cập. Xác định cgroup của tiến trình bằng:
+The actual cgroup path depends on mount namespaces, systemd, container runtime, and permissions. Determine a process's cgroup with:
 
 ```bash
 cat /proc/PID/cgroup
 ```
 
-Sau đó tìm thư mục tương ứng dưới mountpoint cgroup v2, thường là `/sys/fs/cgroup`, rồi đọc các file memory ở thư mục đó. Trong container, đường dẫn hiển thị có thể đã được namespace hóa; không giả định thư mục gốc luôn là cgroup của tiến trình.
+Then locate the corresponding directory under the cgroup v2 mountpoint, typically `/sys/fs/cgroup`, and read the memory files there. Inside containers, displayed paths may be namespaced; do not assume the root directory is always the process's cgroup.
 
-### Phân biệt `memory.high` và `memory.max`
+### Distinguishing `memory.high` and `memory.max`
 
-- Vượt `memory.high` khiến cgroup chịu reclaim và throttling để giảm sử dụng; đây là cơ chế tạo áp lực có kiểm soát, không phải giới hạn cứng trực tiếp gây OOM.
-- Vượt `memory.max` và không thể thu hồi đủ bộ nhớ có thể dẫn đến OOM handling trong cgroup.
+- Exceeding `memory.high` subjects the cgroup to reclaim and throttling to curb usage; this is a controlled pressure mechanism rather than a hard limit directly causing OOM.
+- Exceeding `memory.max` without being able to reclaim enough memory can lead to OOM handling within the cgroup.
 
-Đây là công cụ hữu ích để kiểm tra memory pressure mà không cần làm cạn RAM toàn máy. Tuy vậy, việc thay đổi cgroup limit cần quyền quản trị hoặc cấu hình của runtime; bài thực hành chỉ yêu cầu quan sát các giá trị hiện có.
+This is a useful tool for testing memory pressure without exhausting RAM on the entire host. However, changing cgroup limits requires administrative privileges or runtime configuration; this lab only requires observing existing values.
 
-## 11. Thực hành tích hợp theo từng bước
+## 11. Step-by-Step Integrated Practice
 
-Thực hiện trong VM hoặc container thử nghiệm có giới hạn tài nguyên phù hợp. Không cố tình làm cạn RAM của máy dùng chung.
+Perform this in a VM or test container with appropriate resource limits. Do not intentionally exhaust RAM on a shared machine.
 
-### Bước 1: ghi nhận cấu hình nền
+### Step 1: record baseline configuration
 
 ```bash
 getconf PAGESIZE
@@ -434,154 +434,154 @@ grep -E 'MemTotal|MemAvailable|SwapTotal|SwapFree' /proc/meminfo
 cat /proc/pressure/memory
 ```
 
-Ghi lại kích thước trang, RAM khả dụng, swap và PSI trước thí nghiệm.
+Record page size, available RAM, swap, and PSI before the experiment.
 
-### Bước 2: biên dịch và chạy chương trình
+### Step 2: compile and run the program
 
 ```bash
 cc -O2 -Wall -Wextra cow_demo.c -o cow_demo
 ./cow_demo
 ```
 
-Ghi lại PID cha, PID con, kích thước trang, số trang và chênh lệch minor/major fault mà child in ra.
+Record parent PID, child PID, page size, page count, and minor/major fault deltas printed by the child.
 
-### Bước 3: quan sát khi trang còn chia sẻ
+### Step 3: observe while pages are still shared
 
-Trong 10 giây đầu sau khi chương trình in PID, đọc `smaps_rollup` của cha và con. So sánh RSS, PSS, Shared và Private. Dự đoán phần lớn vùng anonymous vừa chạm được tính là shared giữa hai tiến trình.
+During the first 10 seconds after the program prints the PIDs, read `smaps_rollup` of both parent and child. Compare RSS, PSS, Shared, and Private. Expect most of the newly touched anonymous region to be accounted as shared between the two processes.
 
-### Bước 4: quan sát sau khi child ghi
+### Step 4: observe after child writes
 
-Khi child in số fault, nó còn sống thêm 15 giây. Đọc lại `smaps_rollup`. So sánh PSS và `Private_Dirty` với giai đoạn trước. Xem số minor fault tăng bao nhiêu và major fault có thay đổi không.
+Once the child prints fault counts, it stays alive for another 15 seconds. Re-read `smaps_rollup`. Compare PSS and `Private_Dirty` with the previous phase. Check how much minor faults increased and whether major faults changed.
 
-### Bước 5: đo bằng công cụ hệ thống
+### Step 5: measure with system tools
 
-Chạy lại trong các lượt riêng với `/usr/bin/time -v`, `perf stat` hoặc `pidstat -r`. Mỗi công cụ đo ở một phạm vi khác nhau; ghi rõ công cụ, PID, thời điểm và workload để so sánh.
+Re-run in separate runs with `/usr/bin/time -v`, `perf stat`, or `pidstat -r`. Each tool measures at a different scope; note the tool, PID, timestamp, and workload for comparison.
 
-### Bước 6: quan sát memory pressure
+### Step 6: observe memory pressure
 
-Đọc `memory.current`, `memory.high`, `memory.max`, `memory.events`, `memory.stat` và `memory.pressure` của cgroup nếu có quyền. Nếu môi trường đã được cấu hình giới hạn, quan sát khi chạy chương trình có working set gần ngưỡng. Không tự ý giảm giới hạn hoặc chạy tải đủ lớn để kích hoạt OOM trên máy đang phục vụ công việc khác.
+Read `memory.current`, `memory.high`, `memory.max`, `memory.events`, `memory.stat`, and `memory.pressure` of the cgroup if permitted. If the environment already has configured limits, observe while running a program with a working set near the threshold. Do not arbitrarily lower limits or run workloads large enough to trigger OOM on machines serving other work.
 
-### Bảng ghi kết quả
+### Results recording table
 
-| Giai đoạn | RSS cha/con | PSS cha/con | Private_Dirty | Minor faults | Major faults | Ghi chú |
+| Phase | Parent/child RSS | Parent/child PSS | Private_Dirty | Minor faults | Major faults | Notes |
 |---|---|---|---|---|---|---|
-| Sau khi chạm trang, trước fork | Ghi số đo | Chưa có con | Ghi số đo | Ghi số đo | Ghi số đo | Cha sở hữu trang anonymous |
-| Sau fork, trước child write | Ghi số đo | Ghi số đo | Ghi số đo | Ghi số đo | Ghi số đo | Trang chủ yếu được chia sẻ |
-| Sau child write | Ghi số đo | Ghi số đo | Ghi số đo | Ghi số đo | Ghi số đo | COW tạo trang riêng cho child |
-| Khi có memory pressure | Ghi số đo | Ghi số đo | Ghi số đo | Ghi số đo | Ghi số đo | Theo dõi reclaim, swap và PSI |
+| After touching pages, before fork | Record measurement | No child yet | Record measurement | Record measurement | Record measurement | Parent owns anonymous pages |
+| After fork, before child write | Record measurement | Record measurement | Record measurement | Record measurement | Record measurement | Pages mostly shared |
+| After child write | Record measurement | Record measurement | Record measurement | Record measurement | Record measurement | COW creates private pages for child |
+| Under memory pressure | Record measurement | Record measurement | Record measurement | Record measurement | Record measurement | Track reclaim, swap, and PSI |
 
-Không điền số liệu giả định vào bảng. Hãy ghi kết quả từ lần chạy thực tế và lưu lại cấu hình kernel, kích thước trang, trạng thái THP và giới hạn cgroup để người khác có thể tái lập.
+Do not fill in synthetic numbers. Record results from actual runs and save kernel version, page size, THP status, and cgroup limits so others can reproduce them.
 
-## 12. Cách diễn giải kết quả
+## 12. Interpreting Results
 
-Một kết quả hợp lý thường có các đặc điểm:
+A reasonable result typically exhibits these traits:
 
-- Trước `fork()`, lần đầu ghi từng trang có thể tạo nhiều minor fault do demand allocation/zero-fill.
-- `fork()` tạo thêm page table và chia sẻ trang; không nhất thiết sao chép ngay toàn bộ dữ liệu vật lý.
-- Sau `fork()` nhưng trước khi ghi, RSS của mỗi tiến trình có thể lớn trong khi PSS chia phần trang chung.
-- Khi child ghi vào từng trang, minor fault tăng vì kernel xử lý COW; `Private_Dirty` và tổng PSS có xu hướng tăng.
-- Major fault thường không tăng nhiều trong bài COW cơ bản vì dữ liệu đã resident.
-- Khi áp lực bộ nhớ tăng, reclaim, swap và PSI có thể tăng; thời gian thao tác có thể dài hơn dù số lượng byte ghi không đổi.
+- Before `fork()`, first writes to each page can generate many minor faults from demand allocation/zero-fill.
+- `fork()` creates additional page tables and shares pages without immediately copying all physical data.
+- After `fork()` but before writes, each process's RSS can appear large while PSS splits shared pages.
+- When the child writes to each page, minor faults increase as the kernel handles COW; `Private_Dirty` and total PSS tend to rise.
+- Major faults typically do not rise much in the basic COW exercise because data is already resident.
+- As memory pressure rises, reclaim, swap, and PSI can increase; operation time may lengthen even though the number of bytes written is unchanged.
 
-Nếu kết quả khác dự đoán, kiểm tra:
+If results differ from predictions, check:
 
-- Chương trình có thực sự ghi vào từng trang hay compiler đã loại bỏ thao tác? Dùng `volatile` và xác nhận số trang.
-- Kernel có dùng THP hoặc kích thước trang khác không?
-- Có tiến trình khác đang tạo áp lực bộ nhớ không?
-- Mapping có phải `MAP_PRIVATE` anonymous như ví dụ không?
-- Số liệu đang lấy ở đúng khoảng thời gian trước/sau child write không?
-- Công cụ đang đếm fault của cha, con hay toàn lệnh?
-- Cgroup hoặc container có giới hạn bộ nhớ/swap riêng không?
+- Did the program actually write to every page, or did the compiler optimize operations away? Use `volatile` and verify page count.
+- Does the kernel use THP or a different page size?
+- Is another process generating memory pressure?
+- Is the mapping `MAP_PRIVATE` anonymous as in the example?
+- Are metrics sampled during the exact before/after child-write intervals?
+- Is the tool counting faults for the parent, the child, or the entire command?
+- Does the cgroup or container have separate memory/swap limits?
 
-## 13. Phân biệt COW, demand paging và swap
+## 13. Distinguishing COW, Demand Paging, and Swap
 
-Ba cơ chế có thể cùng xuất hiện nhưng giải quyết các vấn đề khác nhau:
+Three mechanisms can appear together yet solve different problems:
 
-| Cơ chế | Khi nào xảy ra? | Công việc kernel thực hiện |
+| Mechanism | When does it happen? | Work performed by the kernel |
 |---|---|---|
-| Demand paging | Trang được truy cập lần đầu hoặc chưa resident | Tạo/đọc trang và thiết lập page table |
-| Copy-on-write | Tiến trình ghi vào trang đang chia sẻ theo COW | Cấp trang riêng, sao chép dữ liệu và cập nhật ánh xạ |
-| Swap-in | Tiến trình truy cập trang anonymous đã bị swap ra | Đọc trang từ swap trở lại RAM và cập nhật ánh xạ |
+| Demand paging | Page is accessed for the first time or is not resident | Allocate/read page and set up page table |
+| Copy-on-write | Process writes to a page shared under COW | Allocate private page, copy data, and update mapping |
+| Swap-in | Process accesses an anonymous page that was swapped out | Read page from swap back into RAM and update mapping |
 
-Demand paging có thể tạo minor fault nếu trang được tạo zero-fill hoặc dữ liệu đã có trong RAM; có thể tạo major fault nếu cần đọc file. COW thường tạo minor fault nếu trang nguồn đang resident, nhưng có thể gặp I/O nếu dữ liệu liên quan không còn resident. Swap-in thường cần I/O và có thể được tính là major fault.
+Demand paging can produce minor faults if pages are zero-filled or data is already in RAM; it can produce major faults if a file read is needed. COW typically produces minor faults if the source page is resident, though it can hit I/O if relevant data is no longer resident. Swap-in typically requires I/O and can be accounted as major faults.
 
-## 14. Các đánh đổi và tối ưu liên quan
+## 14. Trade-offs and Related Optimizations
 
-### COW tiết kiệm bộ nhớ khi nào?
+### When does COW save memory?
 
-COW hữu ích khi tiến trình con đọc phần lớn dữ liệu được kế thừa, chẳng hạn `fork()` rồi nhanh chóng `exec()` chương trình mới. Nhiều trang có thể được bỏ qua hoặc dùng chung cho đến khi thay đổi. Nếu cả cha và con ghi gần như toàn bộ vùng nhớ, lợi ích giảm vì kernel phải tạo nhiều bản sao.
+COW is useful when the child reads most of the inherited data—for example, `fork()` followed quickly by `exec()` of a new program. Many pages can be skipped or shared until modified. If both parent and child write to almost the entire memory region, the savings shrink because the kernel has to create many copies.
 
-### THP và kích thước trang
+### THP and page size
 
-Transparent Huge Pages có thể ánh xạ vùng lớn bằng trang lớn, giảm áp lực TLB và số mục page table. Nhưng kích thước COW và số fault quan sát được có thể khác so với trang cơ bản. Kernel có thể split huge page hoặc sao chép ở granularity lớn hơn tùy trường hợp. Khi phân tích, kiểm tra `AnonHugePages` trong `smaps` hoặc cấu hình THP nếu cần.
+Transparent Huge Pages can map large regions with large pages, reducing TLB pressure and page table entries. However, observed COW granularity and fault counts may differ from base pages. The kernel may split huge pages or copy at a larger granularity depending on the case. When analyzing, check `AnonHugePages` in `smaps` or THP settings if necessary.
 
-### Overcommit và cấp phát lười
+### Overcommit and lazy allocation
 
-`mmap()` hoặc `malloc()` thành công không nhất thiết có nghĩa toàn bộ RAM vật lý đã được cấp ngay. Linux có thể overcommit và chỉ cấp trang khi chương trình chạm đến. Vì vậy, đo sau lời gọi cấp phát nhưng trước khi ghi có thể cho thấy VSZ tăng mà RSS chưa tăng tương ứng.
+Successful `mmap()` or `malloc()` does not necessarily mean all physical RAM was allocated immediately. Linux can overcommit and allocate pages only when touched. Thus, measuring after an allocation call yet before writing can show VSZ increasing without a corresponding rise in RSS.
 
-### Tránh tối ưu theo một con số
+### Avoid optimizing a single number
 
-Giảm minor fault không luôn đồng nghĩa chương trình nhanh hơn; có thể đánh đổi bằng bộ nhớ lớn hơn. Giảm RSS có thể làm tăng page fault nếu working set liên tục bị reclaim. Tăng page size có thể giảm TLB miss nhưng làm tăng lãng phí hoặc chi phí COW. Hãy đo latency, throughput, PSS, swap, PSI và fault cùng nhau.
+Reducing minor faults does not always make a program faster; it can trade off against higher memory usage. Reducing RSS can increase page faults if the working set is continually reclaimed. Increasing page size can cut TLB misses yet increase waste or COW overhead. Measure latency, throughput, PSS, swap, PSI, and faults together.
 
-## 15. Lỗi thường gặp khi thực hành
+## 15. Common Pitfalls During Practice
 
-**Cho rằng `mmap()` đã cấp toàn bộ RAM.** Ánh xạ địa chỉ ảo có thể được thiết lập trước; trang vật lý thường được cấp khi chạm đến.
+**Assuming `mmap()` already allocated all RAM.** Virtual address mappings may be established upfront; physical pages are normally allocated when touched.
 
-**Cho rằng `fork()` sao chép toàn bộ vùng nhớ ngay lập tức.** Kernel thường dùng COW để trì hoãn sao chép đến lần ghi đầu tiên.
+**Assuming `fork()` copies all memory immediately.** The kernel typically uses COW to defer copying until the first write.
 
-**Cho rằng mọi page fault đều là lỗi.** Demand paging và COW tạo page fault hợp lệ được kernel xử lý.
+**Assuming every page fault is a bug.** Demand paging and COW trigger valid page faults handled by the kernel.
 
-**Cho rằng minor fault không tốn chi phí.** Minor fault không cần I/O lưu trữ nhưng vẫn cần xử lý kernel, cập nhật page table hoặc sao chép trang.
+**Assuming minor faults have zero cost.** Minor faults need no storage I/O yet still require kernel handling, page table updates, or page copying.
 
-**Cho rằng major fault luôn là lỗi phần cứng.** Major fault là cách thống kê fault cần I/O để xử lý; nó có thể là hành vi bình thường khi nạp file hoặc swap.
+**Assuming major faults are always hardware errors.** A major fault is a statistical category for faults requiring I/O; it can be normal behavior when loading files or swapping in.
 
-**Cho rằng RSS của cha và con cộng lại là lượng RAM vật lý thực tế.** Trang chia sẻ có thể bị tính trong RSS của cả hai; PSS hữu ích hơn để phân bổ.
+**Assuming parent RSS + child RSS equals actual physical RAM.** Shared pages may be counted in both processes' RSS; PSS is more useful for attribution.
 
-**Cho rằng mọi COW fault đều bằng một trang 4 KiB.** THP và kích thước trang của kiến trúc có thể thay đổi granularity.
+**Assuming every COW fault is one 4 KiB page.** THP and architecture page sizes can change granularity.
 
-**Cho rằng `free` thấp luôn đồng nghĩa sắp OOM.** Linux dùng RAM làm cache; cần xem `MemAvailable`, PSI, swap, reclaim và giới hạn cgroup.
+**Assuming low `free` always means imminent OOM.** Linux uses RAM as cache; inspect `MemAvailable`, PSI, swap, reclaim, and cgroup limits.
 
-**Cho rằng OOM chỉ xảy ra khi toàn host hết RAM.** Memory cgroup có thể kích hoạt OOM trong một nhóm tiến trình dù host vẫn còn bộ nhớ.
+**Assuming OOM only occurs when the whole host runs out of RAM.** A memory cgroup can trigger OOM inside a process group even while the host still has memory.
 
-## 16. Quy trình điều tra khi ứng dụng tăng bộ nhớ bất thường
+## 16. Investigation Workflow When an App Has Abnormal Memory Growth
 
-Khi một service tăng RSS hoặc chậm do memory pressure, hãy lần theo quy trình:
+When a service experiences rising RSS or slows down from memory pressure, follow this workflow:
 
-1. **Xác định phạm vi:** một tiến trình, một container/cgroup hay toàn host?
-2. **Xem mapping:** kiểm tra `/proc/PID/maps`, `smaps` hoặc `smaps_rollup` để phân loại anonymous, file-backed, shared và private.
-3. **Đo fault:** dùng `getrusage()`, `pidstat`, `perf` hoặc `/usr/bin/time -v`; tách minor và major.
-4. **Kiểm tra fork/COW:** xác định có tạo tiến trình con sau khi giữ vùng nhớ lớn không và con ghi bao nhiêu trang.
-5. **Kiểm tra reclaim/swap:** xem `vmstat`, `/proc/meminfo`, `VmSwap` và cgroup memory stats.
-6. **Đo PSI:** xác định tiến trình có bị stall do áp lực bộ nhớ không.
-7. **Kiểm tra giới hạn:** đọc `memory.high`, `memory.max`, `memory.events` của cgroup tương ứng.
-8. **Đối chiếu thời gian:** ghép sự kiện page fault, I/O và scheduler với latency ứng dụng.
-9. **Thử thay đổi trong môi trường kiểm soát:** giảm working set, điều chỉnh cách tạo worker hoặc giới hạn bộ nhớ rồi đo lại.
+1. **Identify scope:** one process, one container/cgroup, or the whole host?
+2. **Inspect mappings:** check `/proc/PID/maps`, `smaps`, or `smaps_rollup` to classify anonymous, file-backed, shared, and private pages.
+3. **Measure faults:** use `getrusage()`, `pidstat`, `perf`, or `/usr/bin/time -v`; separate minor and major faults.
+4. **Check fork/COW:** determine whether child processes are spawned while holding large memory regions and how many pages children write.
+5. **Check reclaim/swap:** inspect `vmstat`, `/proc/meminfo`, `VmSwap`, and cgroup memory stats.
+6. **Measure PSI:** check whether the process is stalled by memory pressure.
+7. **Check limits:** read `memory.high`, `memory.max`, and `memory.events` of the corresponding cgroup.
+8. **Correlate timelines:** align page fault, I/O, and scheduler events with application latency.
+9. **Test changes in a controlled environment:** shrink the working set, adjust worker spawning, or tune memory limits, then re-measure.
 
-Mục tiêu là xác định liệu vấn đề đến từ cấp phát lần đầu, COW sau fork, working set vượt RAM, swap, giới hạn cgroup hay một nguyên nhân khác. Không nên tắt swap, thay THP hoặc thay giới hạn bộ nhớ trên production chỉ dựa vào một lần đo.
+The goal is to identify whether the problem stems from initial allocation, post-fork COW, working set exceeding RAM, swap, cgroup limits, or another cause. Never disable swap, toggle THP, or change memory limits in production based on a single measurement.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao `fork()` có thể tạo tiến trình con nhanh hơn việc sao chép toàn bộ RAM ngay lập tức?
-2. Nếu child chỉ đọc các trang được kế thừa, vì sao COW thường không cần tạo bản sao dữ liệu?
-3. Vì sao một write fault trên trang COW có thể được xử lý mà không gửi `SIGSEGV`?
-4. Tại sao minor fault có thể tăng mạnh trong thí nghiệm nhưng major fault vẫn gần bằng 0?
-5. Vì sao RSS của cha và con có thể cộng thành một con số lớn hơn lượng RAM vật lý mà vùng dữ liệu thực sự chiếm?
-6. PSS thay đổi như thế nào khi trang chia sẻ được tách thành hai trang riêng?
-7. `memory.high` khác `memory.max` ở điểm nào?
-8. Vì sao `MemAvailable` và PSI thường hữu ích hơn chỉ nhìn `MemFree`?
-9. Một major page fault có nhất thiết là lỗi ứng dụng không? Giải thích.
-10. Nếu COW làm tăng PSS và minor fault, điều đó có đủ để kết luận `fork()` là nguyên nhân duy nhất gây chậm không?
+1. Why can `fork()` create a child process faster than copying all RAM immediately?
+2. If the child only reads inherited pages, why does COW usually avoid copying data?
+3. Why can a write fault on a COW page be handled without sending `SIGSEGV`?
+4. Why can minor faults jump sharply in the experiment while major faults stay near 0?
+5. Why can parent RSS plus child RSS exceed the physical RAM the data region actually occupies?
+6. How does PSS change when a shared page is split into two private pages?
+7. How does `memory.high` differ from `memory.max`?
+8. Why are `MemAvailable` and PSI usually more informative than looking at `MemFree` alone?
+9. Is a major page fault necessarily an application bug? Explain.
+10. If COW increases PSS and minor faults, is that sufficient to conclude `fork()` is the sole cause of a slowdown?
 
-### Gợi ý trả lời
+### Answer hints
 
-- COW trì hoãn sao chép đến khi có ghi, nhờ đó các trang chỉ đọc có thể được chia sẻ.
-- Read không vi phạm quyền COW; write kích hoạt fault để kernel tạo bản sao.
-- COW trên trang resident thường được xử lý bằng cấp phát/copy trong RAM nên là minor fault.
-- RSS tính trang chia sẻ cho từng tiến trình; PSS chia phần trang chia sẻ theo tỷ lệ.
-- `memory.high` tạo áp lực reclaim/throttling; `memory.max` là giới hạn cứng có thể dẫn đến OOM khi không thể thu hồi đủ.
-- Major fault có thể là hoạt động demand paging hoặc swap-in bình thường; cần xem nguyên nhân và độ trễ.
-- Cần đối chiếu working set, swap, PSI, I/O, scheduler và workload trước khi quy kết nguyên nhân hiệu năng.
+- COW defers copying until a write occurs, allowing read-only pages to remain shared.
+- Reads do not violate COW permissions; writes trigger a fault so the kernel creates a private copy.
+- COW on resident pages is usually resolved by allocating/copying in RAM, making it a minor fault.
+- RSS counts shared pages for each process; PSS apportions shared pages proportionally.
+- `memory.high` induces reclaim/throttling pressure; `memory.max` is a hard limit that can lead to OOM if enough memory cannot be reclaimed.
+- Major faults can be normal demand paging or swap-in activity; inspect the cause and latency.
+- Correlate working set, swap, PSI, I/O, scheduler, and workload before attributing performance bottlenecks.
 
-## Ghi nhớ
+## Key Takeaways
 
-Page fault là cơ chế để kernel xử lý ánh xạ bộ nhớ chưa sẵn sàng hoặc quyền truy cập cần thay đổi; nó không mặc định là lỗi chương trình. Minor fault thường được giải quyết không cần I/O lưu trữ, còn major fault thường cần đọc dữ liệu từ file hoặc swap. Sau `fork()`, copy-on-write cho phép cha và con chia sẻ trang cho đến khi một bên ghi; write fault hợp lệ khiến kernel tạo bản sao riêng và cập nhật page table. RSS có thể đếm trang chia sẻ ở nhiều tiến trình, trong khi PSS phân bổ phần dùng chung. Khi bộ nhớ chịu áp lực, kernel reclaim page cache, swap anonymous pages, trì hoãn cấp phát hoặc kích hoạt OOM theo phạm vi host/cgroup. Muốn hiểu đúng hành vi, hãy kết hợp số fault, RSS/PSS, swap, PSI, cgroup events và thời gian thực thi trong một thí nghiệm có kiểm soát.
+A page fault is a mechanism for the kernel to handle unready memory mappings or permission transitions; it is not by default a program error. Minor faults are typically resolved without storage I/O, whereas major faults typically require reading data from a file or swap. After `fork()`, copy-on-write allows parent and child to share pages until one writes; a valid write fault causes the kernel to allocate a private copy and update page tables. RSS can count shared pages across multiple processes, while PSS apportions shared usage. Under memory pressure, the kernel reclaims page cache, swaps anonymous pages, delays allocations, or triggers OOM within host/cgroup scopes. To understand behavior accurately, combine fault counts, RSS/PSS, swap, PSI, cgroup events, and execution time in a controlled experiment.

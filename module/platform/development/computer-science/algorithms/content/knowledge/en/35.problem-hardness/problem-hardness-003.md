@@ -1,89 +1,89 @@
-# Thuật toán đa thức, giả đa thức và hàm mũ
+# Polynomial, Pseudo-Polynomial, and Exponential Algorithms
 
-**Chủ đề:** Computer Science Algorithms · Độ khó bài toán
+**Topic:** Computer Science Algorithms · Problem Hardness
 
-## 1. Vì sao cần phân biệt ba kiểu thời gian chạy?
+## 1. Why distinguish these three running-time regimes?
 
-Khi đánh giá thuật toán, ta thường nghe:
+When evaluating algorithms, we often hear:
 
-- “Thuật toán chạy trong thời gian **đa thức**.”
-- “Quy hoạch động có độ phức tạp **O(nW)**, vậy chắc cũng là đa thức?”
-- “Vét cạn có **O(2ⁿ)**, nên là **hàm mũ**.”
+- “The algorithm runs in **polynomial** time.”
+- “Dynamic programming has **O(nW)** complexity, so isn't that polynomial too?”
+- “Brute force has **O(2ⁿ)**, so it is **exponential**.”
 
-Những câu này chỉ có ý nghĩa khi xác định đúng **kích thước đầu vào**. Trong lý thuyết độ phức tạp, kích thước đầu vào là **số ký hiệu hoặc số bit dùng để biểu diễn toàn bộ dữ liệu**, không phải giá trị số học của một tham số bất kỳ.
+These statements are only meaningful when **input size** is properly defined. In complexity theory, input size is the **number of symbols or bits used to represent the entire input**, not the numeric value of an arbitrary parameter.
 
-Ví dụ sức chứa ba lô W=1.000.000:
-- Giá trị số học W bằng một triệu.
-- Biểu diễn nhị phân W cần **20 bit**.
-- Một thuật toán có vòng lặp từ 0 tới W phải thực hiện khoảng một triệu bước theo W, dù bản thân W chỉ cần 20 bit trong dữ liệu vào.
+For example, knapsack capacity W=1,000,000:
+- The numeric value W is one million.
+- The binary representation of W takes **20 bits**.
+- An algorithm with a loop from 0 to W performs roughly one million steps in W, even though W itself takes only 20 bits in the input data.
 
-Nếu đặt b là số bit của W, thì W có thể ở quy mô \(2^b\). Do đó **O(nW)** có thể trở thành **O(n2ᵇ)** theo b. Nó đa thức theo *giá trị W*, nhưng không nhất thiết đa thức theo *số bit mã hóa W*. Đây là sự khác biệt cốt lõi giữa **đa thức** và **giả đa thức**.
+If b is the number of bits of W, then W can be on the order of \(2^b\). Thus **O(nW)** can become **O(n2ᵇ)** in terms of b. It is polynomial in *the value W*, yet not necessarily polynomial in *the number of bits encoding W*. This is the core distinction between **polynomial** and **pseudo-polynomial**.
 
-Bài này trình bày định nghĩa, cách xác định kích thước đầu vào, ví dụ **0/1 Knapsack**, **Subset Sum**, **vét cạn 2ⁿ**, liên hệ với **NP-hard yếu/mạnh**, lựa chọn thuật toán theo ràng buộc và chương trình **Java 17 có thể chạy độc lập**.
+This lesson presents definitions, how to determine input size, examples of **0/1 Knapsack**, **Subset Sum**, **2ⁿ brute force**, connections to **weakly/strongly NP-hard**, choosing algorithms by constraints, and a **standalone runnable Java 17 program**.
 
-## 2. Kích thước đầu vào theo bit
+## 2. Input size in bits
 
-Giả sử đầu vào chứa n vật, mỗi vật có trọng lượng w[i] và giá trị v[i], cùng sức chứa W.
+Suppose the input contains n items, each with weight w[i] and value v[i], along with capacity W.
 
-Nếu các số nguyên dương được mã hóa **nhị phân**, số bit để biểu diễn một số x≥1 là:
+If positive integers are encoded in **binary**, the number of bits to represent a number x≥1 is:
 
 \[
 \operatorname{bits}(x)=\lfloor\log_2x\rfloor+1.
 \]
 
-Ví dụ:
+Examples:
 
-| Giá trị x | Số bit nhị phân |
+| Value x | Binary bit count |
 |---:|---:|
 | 1 | 1 |
 | 7 | 3 |
 | 15 | 4 |
 | 16 | 5 |
-| 1.000.000 | 20 |
-| 1.000.000.000 | 30 |
-| 1.073.741.824 = 2³⁰ | 31 |
+| 1,000,000 | 20 |
+| 1,000,000,000 | 30 |
+| 1,073,741,824 = 2³⁰ | 31 |
 
-Khi có n vật, tổng chiều dài đầu vào L còn chứa biểu diễn của **n trọng lượng, n giá trị, W** và phần mã hóa cấu trúc. Không được viết L=log W cho mọi bài mà bỏ qua các vật. Nhưng khi phân tích sự phụ thuộc vào **một tham số số học**, số bit của tham số đó chỉ tăng như log của trị số.
+When there are n items, the total input length L also includes the representation of **n weights, n values, W**, and structural encoding. One must not write L=log W for every problem while ignoring the items. Yet when analyzing dependence on **a numeric parameter**, that parameter's bit count grows only as the logarithm of its magnitude.
 
-### 2.1. Nhị phân và đơn phân (unary)
+### 2.1. Binary and unary
 
-- Nhị phân biểu diễn W bằng O(log(W+1)) bit.
-- Đơn phân biểu diễn W bằng W dấu gạch/ký tự giống nhau nên cần Θ(W) ký hiệu.
+- Binary represents W in O(log(W+1)) bits.
+- Unary represents W with W tally marks/identical symbols, requiring Θ(W) symbols.
 
-Nếu một thuật toán mất O(nW), nó có thể là đa thức khi dữ liệu số được mã hóa **đơn phân**, vì độ dài đầu vào đã lớn tới W. Nhưng với dữ liệu thường được mã hóa nhị phân, O(nW) có thể là hàm mũ theo độ dài biểu diễn của W.
+If an algorithm takes O(nW), it can be polynomial when numeric data is encoded in **unary**, because the input length is already as large as W. Yet for data normally encoded in binary, O(nW) can be exponential in the representation length of W.
 
-Đây là lý do **giả đa thức** không đồng nghĩa với “đa thức nhưng hơi chậm” hay “gần đa thức”: thuật ngữ mô tả chính xác **tham số đo kích thước**.
+This is why **pseudo-polynomial** does not mean “polynomial but slightly slow” or “almost polynomial”: the term precisely describes **the parameter measuring size**.
 
-### 2.2. Nhận diện bằng thí nghiệm tăng độ lớn
+### 2.2. Recognizing via scaling experiments
 
-Giữ số vật n cố định, nhân đôi sức chứa W:
-- Thuật toán O(nW) có khoảng **gấp đôi** số trạng thái theo W.
-- Nhưng số bit biểu diễn W chỉ tăng khoảng **một bit**.
-- Nếu W nhân lên 2^k, số bước theo W có thể nhân lên 2^k, dù phần mô tả nhị phân của W chỉ dài thêm k bit.
+Hold the number of items n fixed and double the capacity W:
+- An O(nW) algorithm roughly **doubles** the number of states in W.
+- Yet the bit count representing W increases by only about **one bit**.
+- If W is scaled by 2^k, the steps in W can scale by 2^k, even though the binary description of W only grows by k bits.
 
-Một thay đổi nhỏ về **chiều dài biểu diễn** vẫn có thể làm chi phí tăng rất lớn.
+A tiny change in **representation length** can still cause a massive increase in cost.
 
-## 3. Thời gian đa thức (polynomial time)
+## 3. Polynomial time
 
-Một thuật toán được gọi là chạy trong **thời gian đa thức** nếu thời gian bị chặn bởi:
+An algorithm is said to run in **polynomial time** if its running time is bounded by:
 
 \[
 \boxed{T(L)=O(L^c)}
 \]
 
-với một **hằng số c** không phụ thuộc L, và L là **độ dài đầu vào** theo mô hình mã hóa đã chọn.
+for some **constant c** independent of L, where L is the **input length** under the chosen encoding model.
 
-Ví dụ thường gặp:
-- Duyệt một mảng n phần tử: O(n).
-- Dùng hai vòng lặp lồng nhau trên n phần tử: O(n²).
-- Sắp xếp so sánh bằng thuật toán bảo đảm O(n log n) phép so sánh.
-- BFS/DFS: O(V+E) thao tác trên biểu diễn đồ thị chuẩn, nếu thao tác trên đỉnh/cạnh được xem là đơn vị.
+Common examples:
+- Scanning an array of n elements: O(n).
+- Two nested loops over n elements: O(n²).
+- Comparison sorting with an algorithm guaranteed O(n log n) comparisons.
+- BFS/DFS: O(V+E) operations on a standard graph representation, treating vertex/edge operations as unit cost.
 
-Những cận này là đa thức theo **số phần tử biểu diễn**, nếu các phép toán cơ bản có chi phí phù hợp. Đối với số nguyên nhiều bit, một phép nhân, chia, so sánh hoặc cộng có **chi phí bit** riêng; không được âm thầm coi thao tác trên số khổng lồ luôn O(1) nếu đang phân tích nghiêm ngặt theo bit.
+These bounds are polynomial in the **number of represented elements**, provided primitive operations have suitable costs. For multi-bit integers, multiplication, division, comparison, or addition each have their own **bit cost**; one must not silently assume operations on giant numbers are always O(1) when performing a strict bit-level analysis.
 
-### 3.1. Ví dụ tuyến tính bằng Java
+### 3.1. Linear example in Java
 
-Tìm vị trí đầu tiên của một giá trị trong mảng:
+Find the first index of a value in an array:
 
 ~~~text
 Input: [4, 1, 7, 1]
@@ -91,164 +91,164 @@ Find 7 -> index 2
 Find 9 -> index -1
 ~~~
 
-Chương trình chỉ duyệt tối đa n phần tử và so sánh giá trị. Với phần tử int cố định, thời gian **O(n)** và bộ nhớ phụ **O(1)**. Số bước không tăng theo trị số của phần tử: mảng [1,2,3] và mảng [1,1000000000,3] đều chỉ cần xét tối đa 3 vị trí.
+The program scans at most n elements and compares values. For fixed `int` elements, time is **O(n)** and auxiliary memory is **O(1)**. The step count does not grow with the numeric values of elements: arrays [1,2,3] and [1,1000000000,3] both examine at most 3 positions.
 
-### 3.2. Đa thức không có nghĩa luôn nhanh
+### 3.2. Polynomial does not mean always fast
 
-O(n⁸) vẫn là đa thức theo n nhưng có thể không dùng được trong thực tế. Ngược lại, thuật toán hàm mũ O(2ⁿ) đôi khi nhanh khi n≤20.
+O(n⁸) is still polynomial in n yet can be unusable in practice. Conversely, an exponential O(2ⁿ) algorithm can sometimes be fast when n≤20.
 
-Vì vậy có **hai câu hỏi khác nhau**:
-1. Loại độ phức tạp của thuật toán là gì theo kích thước đầu vào?
-2. Với giới hạn n,W cụ thể và hằng số cài đặt, phương pháp nào thực sự chạy đủ nhanh?
+Hence there are **two distinct questions**:
+1. What is the algorithm's complexity class as a function of input size?
+2. Given concrete bounds on n, W and implementation constants, which method actually runs fast enough?
 
-Phân loại đa thức/giả đa thức/hàm mũ giải đáp câu thứ nhất; lựa chọn thuật toán thực tế cần cả câu thứ hai.
+The polynomial/pseudo-polynomial/exponential classification answers the first question; practical algorithm selection requires the second as well.
 
-## 4. Thời gian hàm mũ (exponential time)
+## 4. Exponential time
 
-Thuật toán hàm mũ thường có độ phức tạp kiểu:
+Exponential-time algorithms typically have complexity of the form:
 
 \[
 \boxed{O(c^n)},\qquad c>1,
 \]
 
-với n là số quyết định/phần tử có thể tăng theo chiều dài đầu vào.
+where n is the number of decisions/elements that can grow with input length.
 
-Ví dụ liệt kê tất cả các tập con của n vật:
-- Mỗi vật có hai lựa chọn: **lấy** hoặc **không lấy**.
-- Có đúng **2ⁿ** tập con.
-- Nếu một quá trình DFS giữ sẵn tổng trọng lượng/tổng giá trị hiện tại, có thể cập nhật một nhánh với O(1) thao tác.
-- Số nút trong cây nhị phân đầy đủ là 2^(n+1)−1, nên thời gian **Θ(2ⁿ)** nếu phải duyệt mọi tập con.
+Example: enumerating all subsets of n items:
+- Each item has two choices: **take** or **skip**.
+- There are exactly **2ⁿ** subsets.
+- If a DFS maintains the running total weight/value, a branch can be updated in O(1) operations.
+- The number of nodes in a full binary tree is 2^(n+1)−1, so time is **Θ(2ⁿ)** if all subsets must be visited.
 
-Bộ nhớ stack khi duyệt DFS từng nhánh là **O(n)**; không nhất thiết phải lưu toàn bộ 2ⁿ tập con.
+Stack memory during DFS branch-by-branch traversal is **O(n)**; it is unnecessary to store all 2ⁿ subsets at once.
 
-### 4.1. Những con số minh họa
+### 4.1. Illustrative numbers
 
-| Số vật n | Số tập con 2ⁿ |
+| Number of items n | Number of subsets 2ⁿ |
 |---:|---:|
-| 10 | 1.024 |
-| 20 | 1.048.576 |
-| 30 | 1.073.741.824 |
-| 40 | 1.099.511.627.776 |
+| 10 | 1,024 |
+| 20 | 1,048,576 |
+| 30 | 1,073,741,824 |
+| 40 | 1,099,511,627,776 |
 
-Với n=20, hơn một triệu tập con có thể vẫn khả thi tùy phép tính trong mỗi nhánh. Với n=40, hơn một nghìn tỷ tập con thường quá lớn. Đó là lý do một thuật toán hàm mũ có thể rất tốt cho n nhỏ nhưng bùng nổ khi n tăng.
+With n=20, over a million subsets may still be feasible depending on per-branch work. With n=40, over a trillion subsets is usually too large. That is why an exponential algorithm can work well for small n yet explode as n grows.
 
-### 4.2. Cận hàm mũ và đầu vào thực
+### 4.2. Exponential bounds and real inputs
 
-Cận O(2ⁿ) mô tả một thuật toán/đường chạy, không nói mọi đầu vào có độ khó thực tế như nhau. **Branch and bound**, **memoization** hoặc các điều kiện tỉa nhánh có thể cải thiện rất nhiều trường hợp nhưng không tự làm biến mất cận xấu nhất nếu chưa có chứng minh mạnh hơn.
+An O(2ⁿ) bound describes an algorithm/execution path, not that every input has the same practical difficulty. **Branch and bound**, **memoization**, or pruning conditions can greatly speed up many cases without eliminating the worst-case bound unless a stronger proof exists.
 
-**Meet-in-the-middle** có thể giảm những bài liệt kê tập con từ O(2ⁿ) xuống khoảng O(2^(n/2)) về số tổ hợp nửa mảng, đánh đổi bộ nhớ và thao tác ghép. Dù 2^(n/2) nhỏ hơn nhiều 2ⁿ, nó vẫn là **hàm mũ theo n**.
+**Meet-in-the-middle** can reduce subset enumeration problems from O(2ⁿ) down to roughly O(2^(n/2)) in half-array combinations, trading off memory and merging work. Although 2^(n/2) is much smaller than 2ⁿ, it is still **exponential in n**.
 
-## 5. Thời gian giả đa thức (pseudo-polynomial time)
+## 5. Pseudo-polynomial time
 
-Thuật toán **giả đa thức** có thời gian là đa thức theo một số **giá trị số học trong đầu vào** và phần kích thước cấu trúc, nhưng không nhất thiết đa thức theo **số bit mã hóa** các giá trị đó.
+A **pseudo-polynomial** algorithm has running time polynomial in certain **numeric values in the input** and structural size, yet not necessarily polynomial in the **bit count encoding** those values.
 
-Ví dụ:
+For example:
 
 \[
 T(n,W)=O(nW).
 \]
 
-Nếu W được biểu diễn bằng b bit thì W có thể cỡ 2ᵇ, và T có thể cỡ O(n2ᵇ). Đây là thuật toán giả đa thức theo sức chứa W.
+If W is represented in b bits, W can be on the order of 2ᵇ, and T can be on the order of O(n2ᵇ). This is a pseudo-polynomial algorithm in capacity W.
 
-Những dấu hiệu điển hình:
-- Có bảng DP với trục là **tổng trọng lượng, tổng tiền, tổng giá trị, tổng mục tiêu**.
-- Vòng lặp chạy từ 0 tới một giá trị lớn S/W/B, không phải từ 0 tới **số chữ số** của giá trị đó.
-- Nếu số đó nhân đôi thì trạng thái/chi phí gần như nhân đôi, dù chuỗi nhị phân chỉ thêm khoảng một bit.
+Typical signs:
+- A DP table whose axis is **total weight, total money, total value, or target sum**.
+- Loops running from 0 up to a large value S/W/B, rather than from 0 up to the **digit count** of that value.
+- Doubling that number nearly doubles the states/cost, even though its binary string grows by only about one bit.
 
-**Giả đa thức không phải luôn là hàm mũ theo n.** Thuật toán O(nW) có thể cực nhanh khi W nhỏ, dù n lớn, và cực chậm khi W lớn dù n chỉ vài vật.
+**Pseudo-polynomial is not always exponential in n.** An O(nW) algorithm can be extremely fast when W is small even for large n, and extremely slow when W is large even for just a few items.
 
-### 5.1. So sánh phụ thuộc vào n và W
+### 5.1. Comparing dependence on n and W
 
-| Thuật toán | Chi phí điển hình | Phụ thuộc chính |
+| Algorithm | Typical cost | Primary dependence |
 |---|---|---|
-| Duyệt mảng | O(n) | Số phần tử n |
-| Vét cạn mọi tập con | O(2ⁿ) | Số vật n |
-| 0/1 Knapsack DP theo sức chứa | O(nW) | n và **giá trị W** |
-| Subset Sum DP theo tổng đích | O(nS) | n và **giá trị S** |
-| Duyệt tất cả tổ hợp k phần tử | O(C(n,k)) lần sinh kết quả | Số kết quả có thể hàm mũ |
-| Meet-in-the-middle subset sum | O(2^(n/2)) hoặc thêm log tùy triển khai | n, không phải tổng đích S |
+| Array scan | O(n) | Number of elements n |
+| Brute-force all subsets | O(2ⁿ) | Number of items n |
+| 0/1 Knapsack DP by capacity | O(nW) | n and **value W** |
+| Subset Sum DP by target sum | O(nS) | n and **value S** |
+| Enumerate all k-combinations | O(C(n,k)) result generations | Result count can be exponential |
+| Meet-in-the-middle subset sum | O(2^(n/2)) plus log factor depending on implementation | n, not target sum S |
 
-Khi W rất nhỏ và n lớn, DP theo W có thể thắng liệt kê tập con. Khi W cực lớn và n rất nhỏ, brute force có thể thắng DP theo W. Không thể nhìn riêng một ký hiệu O mà không thay số giới hạn thực tế.
+When W is tiny and n is large, DP by W can beat subset enumeration. When W is huge and n is tiny, brute force can beat DP by W. You cannot inspect a single Big-O symbol without plugging in concrete bounds.
 
-## 6. Bài toán ba lô 0/1 (0/1 Knapsack)
+## 6. The 0/1 Knapsack problem
 
-Có n vật. Vật i có trọng lượng nguyên dương w[i] và giá trị nguyên không âm v[i]. Mỗi vật chỉ được lấy **0 hoặc 1 lần**. Ba lô có sức chứa W≥0. Cần tối đa:
+There are n items. Item i has positive integer weight w[i] and nonnegative integer value v[i]. Each item can be taken **0 or 1 time**. The knapsack has capacity W≥0. Maximize:
 
 \[
 \max\sum_{i=1}^n v_i x_i
 \]
 
-dưới ràng buộc:
+subject to:
 
 \[
 \sum_{i=1}^n w_i x_i\le W,
 \qquad x_i\in\{0,1\}.
 \]
 
-Chọn không lấy vật nào là hợp lệ, cho giá trị 0.
+Taking no items is valid and gives value 0.
 
-Bài này khác **fractional knapsack**, nơi có thể lấy một phần vật và chiến lược tham lam theo v_i/w_i giải được. Với **0/1 Knapsack**, tham lam theo tỷ lệ không bảo đảm tối ưu.
+This problem differs from **fractional knapsack**, where fractions of items can be taken and a greedy strategy by v_i/w_i solves it. For **0/1 Knapsack**, greedy by ratio does not guarantee optimality.
 
-### 6.1. Ví dụ nhỏ
+### 6.1. Small example
 
 ~~~text
 weight = [2, 3, 4, 5]
 value  = [3, 4, 5, 8]
 ~~~
 
-Với W=7, lấy vật có w=2,v=3 và vật w=5,v=8 được tổng trọng lượng 7 và giá trị **11**. Đây là giá trị tối ưu.
+With W=7, taking item w=2, v=3 and item w=5, v=8 gives total weight 7 and value **11**. This is optimal.
 
-Với W=9, lấy vật w=4,v=5 cùng vật w=5,v=8 cho giá trị **13**.
+With W=9, taking item w=4, v=5 and item w=5, v=8 gives value **13**.
 
-Với W=10, lấy vật w=2,v=3, w=3,v=4, w=5,v=8 cho giá trị **15**.
+With W=10, taking items w=2, v=3; w=3, v=4; w=5, v=8 gives value **15**.
 
-| W | Lựa chọn tối ưu ví dụ | Giá trị |
+| W | Example optimal selection | Value |
 |---:|---|---:|
-| 0 | Không lấy vật | 0 |
-| 5 | Vật trọng lượng 5 | 8 |
-| 7 | Vật trọng lượng 2 và 5 | 11 |
-| 9 | Vật trọng lượng 4 và 5 | 13 |
-| 10 | Vật trọng lượng 2, 3 và 5 | 15 |
+| 0 | Take no items | 0 |
+| 5 | Item of weight 5 | 8 |
+| 7 | Items of weights 2 and 5 | 11 |
+| 9 | Items of weights 4 and 5 | 13 |
+| 10 | Items of weights 2, 3, and 5 | 15 |
 
-Hai hướng thuật toán sẽ tìm cùng một optimum nhưng có bản chất độ phức tạp khác nhau: **DFS liệt kê 2ⁿ** và **quy hoạch động O(nW)**.
+Two algorithmic approaches will find the same optimum yet have different complexity natures: **2ⁿ enumeration DFS** and **O(nW) dynamic programming**.
 
-## 7. Giải 0/1 Knapsack bằng liệt kê — hàm mũ
+## 7. Solving 0/1 Knapsack by enumeration — exponential
 
-Với mỗi vật i, thử hai lựa chọn:
-1. Không lấy vật i.
-2. Lấy vật i (nếu sau cùng tổng trọng lượng vẫn không vượt W).
+For each item i, try two choices:
+1. Do not take item i.
+2. Take item i (if total weight still does not exceed W at the end).
 
-Một oracle đơn giản, dễ chứng minh, **không tỉa nhánh**:
-- DFS i từ 0 tới n.
-- Mang theo tổng trọng lượng và tổng giá trị hiện tại.
-- Khi i=n, tăng bộ đếm **leaves**. Nếu tổng trọng lượng ≤W, cập nhật best.
-- Vì mỗi vật có đúng hai nhánh, đã xét tất cả 2ⁿ tập con.
+A simple, easy-to-prove oracle with **no pruning**:
+- DFS i from 0 to n.
+- Carry the current total weight and total value.
+- When i=n, increment the **leaves** counter. If total weight ≤W, update best.
+- Since each item has exactly two branches, all 2ⁿ subsets are examined.
 
-Độ phức tạp:
-
-\[
-\boxed{\Theta(2^n)\text{ thời gian},\quad O(n)\text{ stack}}.
-\]
-
-Nếu n=4, số lá là **16** với mọi sức chứa W, kể cả W=0. Vì oracle không tỉa nhánh, nó vẫn duyệt các lựa chọn vượt sức chứa rồi loại ở lá. Đây là cách triển khai dễ kiểm tra chính xác bộ đếm, không phải lựa chọn tối ưu hiệu năng.
-
-Nếu cài brute force bằng cách **tái tính tổng n vật** cho từng mặt nạ bit, cận có thể thành O(n2ⁿ). Việc tích lũy tổng khi DFS giải thích vì sao chương trình mẫu có thể dùng O(2ⁿ) thay vì O(n2ⁿ) phép toán cập nhật.
-
-### 7.1. Giới hạn thực tế
-
-Với n≤20, có nhiều nhất 1.048.576 lá; brute force đủ dùng làm oracle cho test nhỏ. Với n=40 có hơn một nghìn tỷ lá; không phù hợp để kiểm chứng đơn giản.
-
-Trong Java demo, nhánh brute force được giới hạn **n≤20**. Đây là **giới hạn vận hành** để tránh chạy quá lâu, không phải định nghĩa toán học của vét cạn.
-
-## 8. Giải 0/1 Knapsack bằng DP theo sức chứa — giả đa thức
-
-Định nghĩa:
+Complexity:
 
 \[
-dp_i[c]=\text{giá trị lớn nhất có thể chọn từ i vật đầu tiên, trọng lượng}\le c.
+\boxed{\Theta(2^n)\text{ time},\quad O(n)\text{ stack}}.
 \]
 
-Với vật i trọng lượng w, giá trị v:
+If n=4, the number of leaves is **16** for every capacity W, even W=0. Because the oracle does not prune, it still traverses overweight choices and discards them at the leaves. This is an implementation easy to verify for exact leaf counts, not a performance-optimized choice.
+
+If brute force were implemented by **recomputing the sum of n items** for each bitmask, the bound would become O(n2ⁿ). Accumulating sums during DFS explains why the sample program uses O(2ⁿ) rather than O(n2ⁿ) update operations.
+
+### 7.1. Practical limits
+
+With n≤20, there are at most 1,048,576 leaves; brute force suffices as an oracle for small tests. With n=40 there are over one trillion leaves; unsuitable for simple verification.
+
+In the Java demo, the brute-force branch is capped at **n≤20**. This is an **operational limit** to avoid excessive runtime, not a mathematical definition of brute force.
+
+## 8. Solving 0/1 Knapsack by capacity DP — pseudo-polynomial
+
+Define:
+
+\[
+dp_i[c]=\text{maximum value selectable from the first i items with weight}\le c.
+\]
+
+For item i with weight w and value v:
 
 \[
 dp_i[c]=
@@ -258,69 +258,69 @@ dp_{i-1}[c],& c<w,\\
 \end{cases}
 \]
 
-Đây là hai lựa chọn **không lấy/lấy đúng một lần** vật i. Bài toán con chỉ dùng i−1 vật, nên vật hiện tại không bị chọn lặp lại.
+These are the two choices: **skip / take once** for item i. Subproblems use only i−1 items, so the current item is never picked repeatedly.
 
-Khởi tạo:
+Initialization:
 
 \[
 dp_0[c]=0
 \]
 
-cho mọi c≥0 (không có vật). Đáp án là dp_n[W].
+for all c≥0 (no items). The answer is dp_n[W].
 
-### 8.1. Nén bộ nhớ từ O(nW) xuống O(W)
+### 8.1. Space compression from O(nW) to O(W)
 
-Thay vì giữ tất cả hàng theo i, dùng một mảng dp[c]. Với từng vật:
-- Duyệt c từ **W xuống w**.
-- Cập nhật dp[c]=max(dp[c],dp[c−w]+v).
+Instead of keeping all rows by i, use a single array dp[c]. For each item:
+- Iterate c from **W down to w**.
+- Update dp[c]=max(dp[c],dp[c−w]+v).
 
-**Phải duyệt c giảm dần.** Vì dp[c−w] chưa được cập nhật cho vật hiện tại, nó vẫn là kết quả của i−1 vật. Nếu duyệt tăng, ta có thể dùng vật i nhiều lần, vô tình chuyển thành **unbounded knapsack**.
+**Must iterate c descending.** Because dp[c−w] has not yet been updated for the current item, it still holds the result for i−1 items. Iterating ascending can reuse item i multiple times, accidentally turning it into **unbounded knapsack**.
 
-Phản ví dụ chỉ có một vật:
+Single-item counterexample:
 - w=2, v=3, W=4.
-- 0/1 Knapsack đúng phải trả **3** vì vật chỉ lấy một lần.
-- Nếu duyệt tăng và dùng dp[2]=3 mới cập nhật cho dp[4], có thể tạo giá trị **6** (lấy cùng vật hai lần), sai ràng buộc 0/1.
+- Correct 0/1 Knapsack must return **3** since the item can be taken only once.
+- If iterating ascending and using the newly updated dp[2]=3 for dp[4], it could produce **6** (taking the same item twice), violating the 0/1 constraint.
 
-### 8.2. Chứng minh đúng theo bất biến
+### 8.2. Correctness proof by invariant
 
-Trước khi xử lý vật i, dp[c] là giá trị tốt nhất từ các vật 1..i−1 trong sức chứa c. Tại c≥w_i, hai trường hợp:
-- Không lấy vật i: dùng dp[c] cũ.
-- Có lấy vật i: dùng kết quả từ i−1 vật với sức chứa c−w_i, cộng v_i.
+Before processing item i, dp[c] is the best value from items 1..i−1 within capacity c. At c≥w_i, there are two cases:
+- Skip item i: use old dp[c].
+- Take item i: use the result from i−1 items with capacity c−w_i, plus v_i.
 
-Vì duyệt c giảm, dp[c−w_i] vẫn là kết quả cũ. Lấy max hai trường hợp sẽ đúng cho i vật. Sau n lượt, dp[W] là tối ưu.
+Since c iterates descending, dp[c−w_i] is still the old result. Taking the max of the two cases is correct for i items. After n passes, dp[W] is optimal.
 
-### 8.3. Độ phức tạp chính xác
+### 8.3. Exact complexity
 
-Với n vật và W là một **giá trị số nguyên**, có tối đa n×(W+1) cập nhật; mỗi cập nhật là phép so và cộng:
+With n items and integer **value W**, there are at most n×(W+1) updates; each update is a comparison and addition:
 
 \[
-\boxed{O(nW)\text{ thời gian},\quad O(W)\text{ bộ nhớ}}.
+\boxed{O(nW)\text{ time},\quad O(W)\text{ space}}.
 \]
 
-Cận trên này là **giả đa thức**, không phải đa thức tổng quát theo số bit. Nếu W có b bit, W có thể lớn cỡ 2ᵇ, nên số trạng thái tăng theo **hàm mũ của b**.
+This upper bound is **pseudo-polynomial**, not general polynomial in bit count. If W has b bits, W can be around 2ᵇ, so the state count grows **exponentially in b**.
 
-Mã minh họa cấp phát mảng **W+1** trạng thái, kiểm tra W≤1.000.000 để không vô tình cấp phát quá lớn. **Giới hạn tài nguyên của demo không thay đổi bản chất thuật toán**; W lớn hơn có thể đòi một phương pháp khác, không có nghĩa bài toán vô nghiệm.
+The demo code allocates an array of **W+1** states and checks W≤1,000,000 to avoid accidentally allocating too much. **The demo's resource cap does not alter the algorithm's nature**; a larger W may demand a different method, not mean the problem has no solution.
 
-### 8.4. Khi W rất lớn nhưng tổng trọng lượng nhỏ
+### 8.4. When W is huge yet total weight is small
 
-Nếu W≥∑w[i], với mọi giá trị không âm, có thể lấy tất cả các vật; giá trị tối ưu là ∑v[i]. Đây là một tối ưu hóa đặc biệt. Nói chung, có thể thay W bằng min(W,∑w[i]) khi xây DP theo trọng lượng.
+If W≥∑w[i], with all nonnegative values, every item can be taken; the optimal value is ∑v[i]. This is a special optimization. In general, one can replace W by min(W,∑w[i]) when building weight-based DP.
 
-Nhưng điều đó **không biến phương pháp thành đa thức tổng quát theo bit**, vì tổng trọng lượng cũng có thể là một giá trị nguyên khổng lồ. Cần phân biệt giảm trạng thái nhờ đặc điểm dữ liệu với một chứng minh đa thức cho mọi đầu vào.
+Yet that **does not turn the method into general polynomial in bits**, because total weight can also be a giant integer value. One must distinguish data-dependent state reduction from a polynomial proof for all inputs.
 
-## 9. Subset Sum — một ví dụ giả đa thức khác
+## 9. Subset Sum — another pseudo-polynomial example
 
-Cho n số nguyên **không âm** a[0..n−1] và tổng đích S≥0. Hỏi có thể chọn một **tập con** có tổng đúng S hay không?
+Given n **nonnegative** integers a[0..n−1] and a target sum S≥0. Ask whether a **subset** summing to exactly S can be chosen.
 
-Đặt:
+Let:
 
 \[
 reachable_i[s]=
-\text{có thể tạo tổng s từ i phần tử đầu tiên?}
+\text{can sum s be formed from the first i elements?}
 \]
 
-Khởi tạo reachable[0]=true vì tập rỗng có tổng 0.
+Initialize reachable[0]=true because the empty subset has sum 0.
 
-Với giá trị x:
+For value x:
 
 \[
 reachable_{\text{new}}[s]
@@ -329,158 +329,158 @@ reachable_{\text{new}}[s]
 (s\ge x\land reachable_{\text{old}}[s-x]).
 \]
 
-Cũng như 0/1 Knapsack, nén vào một chiều và duyệt s **từ S xuống x**, để mỗi phần tử chỉ được lấy một lần.
+Just like 0/1 Knapsack, compress into one dimension and iterate s **from S down to x**, so each element is taken at most once.
 
 ~~~text
 numbers = [3, 4, 5]
 target 9  -> true: 4 + 5
 target 2  -> false
 target 12 -> true: 3 + 4 + 5
-target 0  -> true: tập rỗng
+target 0  -> true: empty subset
 ~~~
 
-Độ phức tạp:
+Complexity:
 
 \[
-\boxed{O(nS)\text{ thời gian},\quad O(S)\text{ bộ nhớ}}.
+\boxed{O(nS)\text{ time},\quad O(S)\text{ space}}.
 \]
 
-Đây là **giả đa thức** theo giá trị S. Nếu S được mã hóa nhị phân với b bit, S có thể cỡ 2ᵇ.
+This is **pseudo-polynomial** in the value S. If S is binary-encoded with b bits, S can be around 2ᵇ.
 
-### 9.1. Vì sao phải giới hạn đầu vào không âm?
+### 9.1. Why restrict inputs to nonnegative?
 
-Nếu có số âm, trạng thái tổng có thể âm và không nằm trong chỉ số 0..S; thuật toán boolean[S+1] không còn biểu diễn đủ mọi tổng trung gian. Muốn xử lý số âm phải dùng khoảng tổng âm/dương có offset, tập hash các tổng có thể đạt, hoặc một chiến lược khác.
+If negative numbers are allowed, intermediate sums can be negative and fall outside indices 0..S; the `boolean[S+1]` algorithm no longer represents all intermediate sums. Handling negatives requires an offset negative/positive sum range, a hash set of reachable sums, or another strategy.
 
-Mã Java **từ chối số âm**, không âm thầm bỏ qua. Các số 0 vẫn hợp lệ: chúng không tạo tổng mới, nhưng không làm sai tính đúng.
+The Java code **rejects negative numbers** rather than silently skipping them. Zeros remain valid: they create no new sums, yet do not break correctness.
 
-### 9.2. Bitset và tối ưu hiệu năng
+### 9.2. Bitset and performance optimization
 
-Dùng bitset, phép dịch và OR có thể cập nhật nhiều trạng thái trong một từ máy, tăng hiệu năng khi S vừa phải. Tuy nhiên số bit trạng thái vẫn tỷ lệ với S, nên đây vẫn là cách tiếp cận **giả đa thức** theo giá trị tổng S, không tự trở thành đa thức theo số bit biểu diễn S.
+Using a bitset, shifts and ORs can update multiple states in one machine word, boosting performance for moderate S. However, the number of state bits remains proportional to S, so this is still a **pseudo-polynomial** approach in target sum S and does not automatically become polynomial in the bits representing S.
 
-## 10. So sánh n, W, S và chiều dài đầu vào
+## 10. Comparing n, W, S, and input length
 
-Ví dụ W=1.000.000 được mã hóa trong **20 bit**. Nếu dùng DP trực tiếp với W+1 trạng thái, bộ nhớ vẫn tỷ lệ khoảng một triệu phần tử, không phải 20 phần tử.
+For example, W=1,000,000 is encoded in **20 bits**. Using direct DP with W+1 states still needs memory proportional to about one million elements, not 20 elements.
 
-Khi W tăng theo \(W=2^b\), thì:
+When W grows as \(W=2^b\):
 
 \[
 O(nW)=O(n2^b).
 \]
 
-Vì vậy dù biểu thức nW trông như “nhân hai tham số” và là đa thức theo **trị số của W**, nó có thể là hàm mũ theo **b là số bit**.
+Thus even though nW looks like “multiplying two parameters” and is polynomial in the **numeric value of W**, it can be exponential in **b, the number of bits**.
 
-Ngược lại với vét cạn theo số vật:
-- Nếu n=20, cần 2²⁰≈1.048.576 tập con.
-- Nếu W=10⁹, DP sức chứa phải xét tới khoảng một tỷ trạng thái trên mỗi vật (nếu không có đặc điểm giúp giảm sức chứa).
-- Trong trường hợp ấy, brute force theo n có thể thực tế hơn, mặc dù có cận **hàm mũ theo n**.
+Conversely, with brute force by item count:
+- If n=20, 2²⁰≈1,048,576 subsets are needed.
+- If W=10⁹, capacity DP must inspect around one billion states per item (absent features reducing capacity).
+- In that scenario, brute force in n can be more practical despite its **exponential-in-n** bound.
 
-Không tồn tại quy tắc “đa thức luôn nhanh hơn giả đa thức, giả đa thức luôn nhanh hơn hàm mũ” cho mọi **giới hạn đầu vào thực tế**. Khái niệm độ phức tạp nói về **cách tăng trưởng tiệm cận**, còn việc chọn thuật toán phải xét các tham số cụ thể.
+There is no universal rule that “polynomial is always faster than pseudo-polynomial, and pseudo-polynomial is always faster than exponential” for all **practical input bounds**. Complexity classes describe **asymptotic growth**, while choosing an algorithm requires looking at concrete parameters.
 
-### 10.1. Một bảng quyết định
+### 10.1. A decision table
 
-| Dạng ràng buộc | Hướng suy nghĩ |
+| Constraint pattern | Direction to consider |
 |---|---|
-| n rất nhỏ, W cực lớn | Liệt kê tập con, meet-in-the-middle hoặc branch and bound |
-| W vừa phải, n lớn hơn | DP theo sức chứa O(nW) |
-| Tổng giá trị V nhỏ dù W lớn | DP theo giá trị (lưu trọng lượng nhỏ nhất) O(nV) |
-| Cần chính xác, n vừa và W vừa | DP 0/1 theo trọng lượng |
-| Chỉ cần xấp xỉ tốt có chứng minh | Xem FPTAS cho 0/1 Knapsack |
-| S nhỏ trong Subset Sum | DP theo tổng S, có thể tối ưu bằng bitset |
-| Cả n và các giá trị số đều rất lớn | Cần tận dụng cấu trúc, xấp xỉ hoặc các kỹ thuật nâng cao; không hy vọng vét cạn/DP thô luôn đủ |
+| Very small n, huge W | Subset enumeration, meet-in-the-middle, or branch and bound |
+| Moderate W, larger n | Capacity DP O(nW) |
+| Small total value V even if W is large | Value-based DP (storing minimum weight) O(nV) |
+| Exact needed, moderate n and moderate W | Weight-based 0/1 DP |
+| Only provably good approximation needed | Consider FPTAS for 0/1 Knapsack |
+| Small S in Subset Sum | Sum-based DP, optionally bitset-optimized |
+| Both n and numeric values are very large | Exploit structure, approximation, or advanced methods; do not expect naive brute force/DP to always suffice |
 
-## 11. DP theo tổng giá trị: đổi một tham số giả đa thức lấy tham số khác
+## 11. DP by total value: trading one pseudo-polynomial parameter for another
 
-Ngoài cách dùng sức chứa W làm trục trạng thái, 0/1 Knapsack có thể dùng **tổng giá trị** làm trục.
+Besides using capacity W as the state axis, 0/1 Knapsack can use **total value** as the axis.
 
-Đặt \(V=\sum_i v_i\), và:
+Let \(V=\sum_i v_i\), and:
 
 \[
 minWeight_i[v]=
-\text{trọng lượng nhỏ nhất để đạt tổng giá trị đúng v từ i vật đầu}.
+\text{minimum weight to achieve exact total value v from the first i items}.
 \]
 
-Các trạng thái không đạt được có giá trị +∞.
+Unreachable states have value +∞.
 
-Chuyển với vật có trọng lượng w, giá trị value:
-- Không lấy: giữ minWeight[v].
-- Lấy: minWeight[v+value] = min(minWeight[v+value], minWeight[v]+w), duyệt v giảm để không lấy vật lặp.
+Transition for an item with weight w and value `value`:
+- Skip: keep minWeight[v].
+- Take: minWeight[v+value] = min(minWeight[v+value], minWeight[v]+w), iterating v descending so items are not reused.
 
-Sau khi xử lý tất cả vật, lấy v lớn nhất thỏa minWeight[v]≤W.
+After processing all items, pick the largest v satisfying minWeight[v]≤W.
 
-Chi phí theo tổng giá trị:
+Cost by total value:
 
 \[
-O(nV)\text{ thời gian},\quad O(V)\text{ bộ nhớ}.
+O(nV)\text{ time},\quad O(V)\text{ space}.
 \]
 
-Đây vẫn là **giả đa thức** nếu giá trị các vật mã hóa nhị phân có thể rất lớn. Tuy nhiên nó giúp khi W lớn còn tổng giá trị V nhỏ. Đừng gọi đây là thuật toán đa thức tổng quát chỉ vì đã bỏ W khỏi công thức.
+This is still **pseudo-polynomial** if binary-encoded item values can be very large. However, it helps when W is large while total value V is small. Do not call it general polynomial time just because W was removed from the formula.
 
-Khi dùng giá trị long trong code thực tế, phải cẩn thận \(\sum_i v_i\) có thể vượt long, chưa kể V quá lớn để cấp phát mảng. Phần DP giá trị ở đây là mô hình thuật toán, không nằm trong demo Java để tránh triển khai bảng khổng lồ ngoài phạm vi bài.
+When using `long` values in real code, beware that \(\sum_i v_i\) may overflow `long`, aside from V being too large to allocate an array. Value-based DP is covered here as an algorithmic model and omitted from the Java demo to avoid huge table allocations outside the lesson's scope.
 
-## 12. NP-hard yếu, NP-hard mạnh và ý nghĩa của giả đa thức
+## 12. Weakly NP-hard, strongly NP-hard, and the meaning of pseudo-polynomiality
 
-Các bài như **0/1 Knapsack** (phiên bản quyết định thích hợp) và **Subset Sum** là ví dụ kinh điển của bài **NP-complete yếu (weakly NP-complete)**. Phiên bản tối ưu hóa ba lô là **NP-hard**.
+Problems such as **0/1 Knapsack** (the appropriate decision version) and **Subset Sum** are classic examples of **weakly NP-complete** problems. The optimization version of Knapsack is **NP-hard**.
 
-Chữ **yếu** không có nghĩa “luôn dễ”. Nó chỉ phản ánh vai trò của **giá trị số học** trong độ khó: một số bài có thuật toán giả đa thức nên trở nên đa thức khi các giá trị số được giới hạn đủ nhỏ hoặc mã hóa đơn phân.
+The word **weakly** does not mean “always easy.” It merely reflects the role of **numeric values** in hardness: some problems have pseudo-polynomial algorithms and therefore become polynomial when numeric values are kept small enough or encoded in unary.
 
-**Strongly NP-hard** mô tả những bài vẫn NP-hard ngay cả khi các giá trị số học quan trọng bị giới hạn bởi đa thức của kích thước cấu trúc (theo cách mã hóa thích hợp). Ví dụ kinh điển là **3-Partition**.
+**Strongly NP-hard** describes problems that remain NP-hard even when key numeric values are bounded by a polynomial in the structural input size (under an appropriate encoding). A classic example is **3-Partition**.
 
-Với các giả thiết chuẩn, nếu một bài strongly NP-hard có thuật toán **giả đa thức tổng quát** thì trên các instance số học bị chặn đa thức thuật toán ấy trở thành đa thức, kéo theo P=NP. Vì vậy, **trừ khi P=NP**, không kỳ vọng thuật toán giả đa thức tổng quát cho những bài strongly NP-hard đó.
+Under standard assumptions, if a strongly NP-hard problem had a **general pseudo-polynomial algorithm**, then on polynomially bounded numeric instances that algorithm would become polynomial, implying P=NP. Therefore, **unless P=NP**, no general pseudo-polynomial algorithm is expected for those strongly NP-hard problems.
 
-### 12.1. Không suy ngược sai
+### 12.1. Do not reason backward incorrectly
 
-- Có thuật toán giả đa thức **không đồng nghĩa P=NP**. DP O(nW) của 0/1 Knapsack không chứng minh Knapsack có thuật toán đa thức theo bit.
-- Có thuật toán giả đa thức không có nghĩa bài toán “dễ” khi W hoặc S rất lớn.
-- Không có thuật toán giả đa thức **đã biết** không tự động chứng minh strongly NP-hard.
-- Phân loại NP-hard là thuộc tính **bài toán**, còn O(nW), O(2ⁿ) là thuộc tính của **thuật toán cụ thể**.
-- Nếu **P=NP** được chứng minh trong tương lai, nhiều kết luận có điều kiện ở đây phải diễn giải lại. Hiện chưa có chứng minh P=NP hoặc P≠NP.
+- Having a pseudo-polynomial algorithm **does not mean P=NP**. O(nW) DP for 0/1 Knapsack does not prove Knapsack has a polynomial-time algorithm in bits.
+- Having a pseudo-polynomial algorithm does not mean the problem is “easy” when W or S is very large.
+- Having **no known** pseudo-polynomial algorithm does not automatically prove strong NP-hardness.
+- NP-hard classification is a property of the **problem**, whereas O(nW), O(2ⁿ) are properties of a **specific algorithm**.
+- If **P=NP** were proven in the future, many conditional conclusions here would need reinterpretation. Currently neither P=NP nor P≠NP is proven.
 
-## 13. FPTAS: từ giả đa thức sang xấp xỉ được bảo đảm
+## 13. FPTAS: from pseudo-polynomial to guaranteed approximation
 
-Với **bài 0/1 Knapsack tối đa hóa, giá trị không âm**, có một **FPTAS** (Fully Polynomial-Time Approximation Scheme): với mọi độ chính xác \(0<\epsilon<1\), thuật toán trả lời giải hợp lệ có giá trị ít nhất:
+For **maximization 0/1 Knapsack with nonnegative values**, there exists an **FPTAS** (Fully Polynomial-Time Approximation Scheme): for any accuracy \(0<\epsilon<1\), the algorithm returns a valid solution of value at least:
 
 \[
 \boxed{(1-\epsilon)\,OPT}
 \]
 
-và thời gian **đa thức theo kích thước đầu vào cùng 1/epsilon**, thay vì phụ thuộc trực tiếp vào W khổng lồ.
+in time **polynomial in the input size and 1/epsilon**, rather than depending directly on a huge W.
 
-Một ý tưởng là **co giãn giá trị**:
-1. Bỏ những vật tự nó nặng hơn W (chúng không thể có mặt trong lời giải khả thi).
-2. Nếu không có vật có giá trị dương khả thi, đáp án 0 là hiển nhiên.
-3. Đặt \(V_{\max}\) là giá trị lớn nhất của một vật khả thi và \(K=\epsilon V_{\max}/n\).
-4. Thay \(v_i\) bằng \(v'_i=\lfloor v_i/K\rfloor\).
-5. Chạy DP theo **tổng giá trị đã co giãn**, lưu trọng lượng nhỏ nhất.
-6. Khôi phục các vật của phương án tốt nhất nằm trong W.
+One idea is **value scaling**:
+1. Discard items individually heavier than W (they cannot appear in any feasible solution).
+2. If no feasible item has positive value, the answer 0 is trivial.
+3. Let \(V_{\max}\) be the maximum value of a feasible item and \(K=\epsilon V_{\max}/n\).
+4. Replace \(v_i\) with \(v'_i=\lfloor v_i/K\rfloor\).
+5. Run DP by **scaled total value**, storing minimum weight.
+6. Reconstruct the items of the best solution fitting within W.
 
-Với giá trị có thể co giãn như trên:
+With values scaled as above:
 
 \[
 \sum_i v'_i\le nV_{\max}/K=n^2/\epsilon.
 \]
 
-Vậy bảng theo giá trị co giãn có thể được xử lý trong cỡ O(n³/epsilon) phép toán ở bản DP đơn giản. Do mỗi giá trị làm tròn xuống mất ít hơn K, lời giải tối ưu mất tối đa nK=epsilon Vmax≤epsilon OPT. Vì vậy giá trị khôi phục ≥(1−epsilon)OPT.
+Thus the scaled-value table can be processed in roughly O(n³/epsilon) operations in a simple DP. Because flooring loses less than K per item, the optimal solution loses at most nK=epsilon Vmax≤epsilon OPT. Hence the recovered value is ≥(1−epsilon)OPT.
 
-**Điều kiện:** phải chọn K hợp lệ, lọc vật không khả thi, xử lý OPT=0 và tính toán phép chia/làm tròn cẩn thận. Đây là **phác thảo thuật toán và chứng minh xấp xỉ**, không phải lời hứa rằng lấy nguyên mã DP theo trọng lượng sẽ tự trở thành FPTAS.
+**Conditions:** K must be chosen properly, infeasible items filtered, OPT=0 handled, and division/rounding computed carefully. This is an **algorithm sketch and approximation proof**, not a promise that running the raw weight-based DP code becomes an FPTAS.
 
-### 13.1. PTAS khác FPTAS
+### 13.1. PTAS vs FPTAS
 
-**PTAS:** với epsilon cố định, thời gian đa thức theo kích thước đầu vào, nhưng số mũ của đa thức có thể phụ thuộc 1/epsilon.
+**PTAS:** for fixed epsilon, runtime is polynomial in input size, yet the polynomial exponent can depend on 1/epsilon.
 
-**FPTAS:** thời gian đa thức đồng thời theo **kích thước đầu vào và 1/epsilon**. FPTAS là bảo đảm mạnh hơn PTAS.
+**FPTAS:** runtime is polynomial simultaneously in **input size and 1/epsilon**. FPTAS is a stronger guarantee than PTAS.
 
-Không nên gọi một thuật toán “rất nhanh trong thử nghiệm” là FPTAS nếu chưa có **chứng minh chất lượng xấp xỉ và thời gian**.
+Do not call an algorithm “very fast in experiments” an FPTAS without a **proof of approximation quality and runtime**.
 
-## 14. Java 17 chạy độc lập: ba kiểu phức tạp
+## 14. Standalone runnable Java 17: three complexity classes
 
-Lưu tệp **ComplexityClassesDemo.java**. Chương trình có:
-1. **firstIndexOf:** tìm tuyến tính O(n), ví dụ đa thức.
-2. **knapsackDp:** 0/1 Knapsack bằng DP theo W, O(nW) và O(W) bộ nhớ, giả đa thức.
-3. **knapsackBrute:** duyệt đầy đủ 2ⁿ tập con, Θ(2ⁿ), dùng làm oracle cho n nhỏ.
-4. **subsetSum:** DP theo tổng S, O(nS), giả đa thức.
-5. Phân loại điều kiện đầu vào, giới hạn tài nguyên demo và kiểm tra tràn tổng giá trị bằng Math.addExact.
+Save file **ComplexityClassesDemo.java**. The program includes:
+1. **firstIndexOf:** O(n) linear search, polynomial example.
+2. **knapsackDp:** 0/1 Knapsack via DP by W, O(nW) time and O(W) memory, pseudo-polynomial.
+3. **knapsackBrute:** full enumeration of 2ⁿ subsets, Θ(2ⁿ), used as an oracle for small n.
+4. **subsetSum:** DP by sum S, O(nS), pseudo-polynomial.
+5. Input validation, demo resource limits, and value-sum overflow checks via Math.addExact.
 
-**Lưu ý:** các vật có trọng lượng **dương** và giá trị **không âm**; số cho Subset Sum **không âm**. Nơi nào bài toán khác cho phép giá trị âm, trọng lượng 0 hay tổng âm cần một mô hình/trạng thái khác hoặc chứng minh xử lý riêng. Code không âm thầm thay đổi hợp đồng để làm test “có vẻ chạy”.
+**Note:** items have **positive** weights and **nonnegative** values; Subset Sum numbers are **nonnegative**. Whenever another problem allows negative values, zero weights, or negative sums, a different model/state or dedicated correctness proof is required. The code does not silently change its contract to make tests “seem to pass.”
 
 ~~~java
 import java.util.Arrays;
@@ -490,8 +490,8 @@ public final class ComplexityClassesDemo {
     private ComplexityClassesDemo() {
     }
 
-    // Giới hạn an toàn về bộ nhớ cho chương trình MINH HỌA.
-    // Không phải giới hạn toán học của DP.
+    // Safe memory limit for the DEMO program.
+    // Not a mathematical limit of DP.
     private static final int MAX_DP_TARGET = 1_000_000;
     private static final int MAX_BRUTE_ITEMS = 20;
 
@@ -501,7 +501,7 @@ public final class ComplexityClassesDemo {
     public record BruteResult(long bestValue, long leaves) {
     }
 
-    // POLYNOMIAL: O(n) theo số phần tử.
+    // POLYNOMIAL: O(n) in the number of elements.
     public static int firstIndexOf(int[] a, int target) {
         Objects.requireNonNull(a, "array");
         for (int i = 0; i < a.length; i++) {
@@ -536,7 +536,7 @@ public final class ComplexityClassesDemo {
     }
 
     // PSEUDO-POLYNOMIAL: O(nW) time, O(W) space.
-    // 0/1, nên capacity bắt buộc duyệt GIẢM.
+    // 0/1, so capacity must iterate DESCENDING.
     public static DpResult knapsackDp(
             int[] weights, long[] values, int capacity) {
         checkItems(weights, values);
@@ -569,7 +569,7 @@ public final class ComplexityClassesDemo {
         long leaves;
     }
 
-    // EXPONENTIAL: duyệt TOÀN BỘ 2^n lá, không tỉa nhánh.
+    // EXPONENTIAL: visits ALL 2^n leaves, no pruning.
     private static void enumerate(
             int index, long usedWeight, long totalValue,
             int[] weights, long[] values,
@@ -583,11 +583,11 @@ public final class ComplexityClassesDemo {
             return;
         }
 
-        // Không lấy vật hiện tại.
+        // Skip current item.
         enumerate(index + 1, usedWeight, totalValue,
                 weights, values, capacity, result);
 
-        // Lấy vật hiện tại.
+        // Take current item.
         enumerate(index + 1,
                 Math.addExact(usedWeight, weights[index]),
                 Math.addExact(totalValue, values[index]),
@@ -610,7 +610,7 @@ public final class ComplexityClassesDemo {
     }
 
     // PSEUDO-POLYNOMIAL: O(nS) time, O(S) space.
-    // numbers không âm, mỗi phần tử chỉ dùng một lần.
+    // Nonnegative numbers, each element used at most once.
     public static boolean subsetSum(int[] numbers, int target) {
         Objects.requireNonNull(numbers, "numbers");
         if (target < 0 || target > MAX_DP_TARGET) {
@@ -726,16 +726,16 @@ public final class ComplexityClassesDemo {
 }
 ~~~
 
-### 14.1. Cách biên dịch và chạy
+### 14.1. Compiling and running
 
-Với **JDK 17 hoặc mới hơn**, lưu đúng tên tệp và chạy:
+With **JDK 17 or newer**, save under the exact filename and run:
 
 ~~~bash
 javac -encoding UTF-8 ComplexityClassesDemo.java
 java ComplexityClassesDemo
 ~~~
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ~~~text
 Linear search target 7: 2
@@ -760,171 +760,171 @@ Reject negative subset element: true
 Reject too many brute items: true
 ~~~
 
-### 14.2. Tại sao các kết quả là như vậy?
+### 14.2. Why are the results like that?
 
-**firstIndexOf:** duyệt tối đa n phần tử. [4,1,7,1] có 7 ở chỉ số 2 khi đếm từ 0, còn 9 không xuất hiện nên trả −1.
+**firstIndexOf:** scans at most n elements. [4,1,7,1] has 7 at 0-based index 2, while 9 does not appear so it returns −1.
 
-**knapsackDp:** với W=7, giá trị tối ưu là 11. Bộ đếm transitions tính **số lần thực sự duyệt vòng cập nhật trạng thái**, không phải toàn bộ n×(W+1) vị trí tiềm năng:
-- Vật w=2: cập nhật c=7..2, có 6 lần.
-- Vật w=3: c=7..3, có 5 lần.
-- Vật w=4: c=7..4, có 4 lần.
-- Vật w=5: c=7..5, có 3 lần.
-- Tổng: 6+5+4+3=**18**.
+**knapsackDp:** for W=7, the optimal value is 11. The `transitions` counter counts **the number of actual loop state-update iterations**, not all n×(W+1) potential entries:
+- Item w=2: updates c=7..2, 6 times.
+- Item w=3: c=7..3, 5 times.
+- Item w=4: c=7..4, 4 times.
+- Item w=5: c=7..5, 3 times.
+- Total: 6+5+4+3=**18**.
 
-**knapsackBrute:** với n=4, có 2⁴=**16** lá. Vì code không tỉa, đếm đủ cả 16 lá kể cả những tập con không khả thi; kết quả tối ưu vẫn 11.
+**knapsackBrute:** for n=4, there are 2⁴=**16** leaves. Because the code does not prune, it counts all 16 leaves including infeasible subsets; the optimal result is still 11.
 
-**knapsackDp W=9 và W=10:** lần lượt cho giá trị 13 và 15 theo các tổ hợp ở mục 6. Dù tăng W làm số trạng thái tăng, **số vật n không đổi**, nên brute force vẫn có đúng 16 lá.
+**knapsackDp W=9 and W=10:** give values 13 and 15 respectively per the combinations in section 6. Even though increasing W increases the number of states, **the item count n does not change**, so brute force still visits exactly 16 leaves.
 
-**subsetSum:** với [3,4,5], tổng 9 đạt được bằng 4+5; tổng 2 không thể tạo; tổng 12 đạt bởi 3+4+5; tổng 0 luôn đạt bởi tập rỗng, ngay cả khi mảng không có phần tử.
+**subsetSum:** with [3,4,5], sum 9 is reached via 4+5; sum 2 cannot be formed; sum 12 is reached via 3+4+5; sum 0 is always reached by the empty subset, even when the array has no elements.
 
-**Binary bits:** 1.000.000 nằm giữa \(2^{19}\) và \(2^{20}\), nên cần đúng **20 bit**. Đây là ví dụ trực tiếp giải thích vì sao một triệu trạng thái DP không tương đương 20 bit đầu vào.
+**Binary bits:** 1,000,000 lies between \(2^{19}\) and \(2^{20}\), so it needs exactly **20 bits**. This is a direct example explaining why one million DP states are not equivalent to 20 input bits.
 
-**MAX_DP_TARGET=1.000.000:** chỉ là hàng rào để demo tránh cấp phát bảng quá lớn. Nếu W=1.000.001, code từ chối thay vì thử cấp phát; về mặt lý thuyết DP theo W vẫn được định nghĩa.
+**MAX_DP_TARGET=1,000,000:** only a guardrail for the demo to avoid allocating oversized tables. If W=1,000,001, the code rejects instead of attempting allocation; mathematically, DP by W is still well-defined.
 
-**Math.addExact:** đảm bảo không trả một giá trị long bị tràn âm thầm khi cộng giá trị vật. Nếu bài toán có tổng giá trị vượt long, cần chuyển sang BigInteger hoặc chọn một giới hạn giá trị phù hợp. Khả năng phát sinh ArithmeticException là giới hạn biểu diễn, không phải chứng minh một bài toán đã trở nên NP-hard hơn.
+**Math.addExact:** ensures no silent wrap-around to negative `long` occurs when adding item values. If a problem has total value exceeding `long`, switch to `BigInteger` or choose an appropriate value bound. The possibility of throwing `ArithmeticException` is a representation limit, not proof that a problem has become more NP-hard.
 
-### 14.3. Tính runnable và phạm vi minh họa
+### 14.3. Runnability and demonstration scope
 
-Mã không yêu cầu thư viện ngoài và dùng các API Java 17 sẵn có. Một class public duy nhất trùng tên file. Các record dùng cú pháp Java 17. Brute force chỉ gọi với n=4 trong ví dụ chính; ca n=21 được **từ chối trước khi liệt kê**, tránh chạy khoảng hai triệu lá ngoài nhu cầu test.
+The code requires no external libraries and uses built-in Java 17 APIs. A single public class matches the filename. Records use Java 17 syntax. Brute force is invoked only with n=4 in the main examples; the n=21 case is **rejected before enumeration**, avoiding running around two million leaves unnecessarily.
 
-Đầu vào được quy ước rõ: trọng lượng dương, giá trị không âm, sức chứa không âm, Subset Sum chỉ có số không âm. Nếu thay đổi bài toán, trước tiên phải đổi hợp đồng và chứng minh các trạng thái DP vẫn biểu diễn đầy đủ trường hợp.
+Inputs are clearly specified: positive weights, nonnegative values, nonnegative capacity, nonnegative numbers for Subset Sum. To change the problem, first change the contract and prove that the DP states still cover all cases completely.
 
-## 15. Kiểm thử bằng oracle độc lập
+## 15. Testing with an independent oracle
 
-### 15.1. Đối chiếu Knapsack
+### 15.1. Cross-checking Knapsack
 
-Với n nhỏ (ví dụ n từ 0 tới 10) và W nhỏ:
-1. Sinh trọng lượng nguyên dương, giá trị không âm.
-2. Tính DP theo sức chứa.
-3. Liệt kê đủ mọi tập con bằng DFS **không dùng DP**.
-4. So giá trị tối ưu của hai phương pháp.
-5. Kiểm tra bộ đếm leaves đúng \(2^n\).
+With small n (e.g., n from 0 to 10) and small W:
+1. Generate positive integer weights and nonnegative values.
+2. Compute capacity-based DP.
+3. Enumerate all subsets using DFS **without DP**.
+4. Compare the optimal values of the two methods.
+5. Verify that the `leaves` counter equals \(2^n\).
 
-Nếu DP trả lớn hơn vét cạn, rất có thể đã lấy cùng vật nhiều lần (duyệt dung lượng tăng). Nếu DP trả thấp hơn, có thể thiếu một chuyển trạng thái hoặc bỏ qua vật hợp lệ.
+If DP returns more than brute force, the same item was very likely taken multiple times (ascending capacity loop). If DP returns less, a state transition may be missing or valid items skipped.
 
-### 15.2. Đối chiếu Subset Sum
+### 15.2. Cross-checking Subset Sum
 
-Với mảng số không âm ngắn, tạo oracle duyệt mọi mặt nạ nhị phân, cộng các phần tử được chọn và kiểm tra có tổng bằng S. So với boolean DP.
+With short nonnegative number arrays, build an oracle iterating over all binary masks, summing selected elements, and checking whether the sum equals S. Compare with boolean DP.
 
-Các ca cần có:
-- Mảng rỗng, S=0 và S>0.
-- Nhiều số 0.
-- Phần tử bằng S.
-- Phần tử lớn hơn S.
-- Nhiều số lặp.
-- Tổng tất cả phần tử nhỏ hơn S.
-- S không thể biểu diễn, dù gần một tổng khả thi.
-- Đầu vào chứa số âm: API phải từ chối.
+Cases to include:
+- Empty array, S=0 and S>0.
+- Multiple zeros.
+- Element equal to S.
+- Element greater than S.
+- Multiple duplicate numbers.
+- Sum of all elements less than S.
+- Unrepresentable S, even if close to a reachable sum.
+- Inputs containing negative numbers: API must reject.
 
-### 15.3. Phân biệt kiểm thử với chứng minh
+### 15.3. Distinguishing testing from proof
 
-Kiểm thử ngẫu nhiên giúp bắt lỗi cài đặt, nhưng phân loại O(nW) là **giả đa thức** đến từ việc phân tích số bit biểu diễn W, không phải từ tốc độ đo trên 100 bộ dữ liệu. Tương tự, bộ đếm brute force n=4 có 16 lá minh họa cây quyết định nhưng không thay chứng minh số lá tổng quát 2ⁿ.
+Random testing helps catch implementation bugs, yet classifying O(nW) as **pseudo-polynomial** comes from analyzing the bit count representing W, not from timing 100 datasets. Similarly, the n=4 brute-force counter showing 16 leaves illustrates the decision tree rather than replacing the general proof of 2ⁿ leaves.
 
-## 16. Các hiểu lầm hay gặp
+## 16. Common misconceptions
 
-1. **Gọi O(nW) là đa thức theo đầu vào mà không xét mã hóa W.** Với W nhị phân, số bit chỉ cỡ log W.
-2. **Lấy trị số W làm độ dài đầu vào**, dù W=1.000.000 chỉ có 20 bit.
-3. **Cho rằng giả đa thức tức gần đa thức**, một mô tả không chính xác về độ dài biểu diễn.
-4. **Cho rằng O(2ⁿ) luôn chậm hơn O(nW)** trên mọi bộ dữ liệu, không thay giá trị n,W cụ thể.
-5. **Cho rằng O(nW) luôn hàm mũ theo n**, trong khi W có thể là một hằng số nhỏ.
-6. **Gộp thời gian kỳ vọng với worst-case**, nhất là ở randomized/backtracking có pruning.
-7. **Quên rằng số phép toán trên BigInteger nhiều bit không luôn O(1)**.
-8. **Dùng vòng DP c tăng dần cho 0/1 Knapsack**, lấy một vật nhiều lần.
-9. **Quên khởi tạo dp[c]=0** để biểu diễn phương án chọn rỗng.
-10. **Không kiểm tra trọng lượng âm/0** trong một hợp đồng chỉ cho trọng lượng dương.
-11. **Không kiểm tra capacity âm**, rồi tạo mảng hoặc chỉ số không hợp lệ.
-12. **Cho rằng Subset Sum DP 0..S hỗ trợ số âm**, dù thiếu trạng thái âm.
-13. **Tính tổng giá trị long bị overflow mà không phát hiện**, khiến đáp án sai.
-14. **Không xét memory O(W)** dù thời gian DP có vẻ phù hợp.
-15. **Coi một giới hạn RAM demo là bản chất NP-hard của bài toán**.
-16. **Cho rằng bài strongly NP-hard có pseudo-poly algorithm thông thường mà không có hệ quả gì**, bỏ qua điều kiện P≠NP.
-17. **Cho rằng bài có pseudo-poly algorithm chắc chắn thuộc P**.
-18. **Nhầm NP-hard của bài toán với độ phức tạp của một cài đặt cụ thể**.
-19. **Đồng nhất tối ưu ba lô 0/1 với bài fractional knapsack**, áp dụng tham lam không đúng.
-20. **Nhầm DP theo tổng giá trị O(nV) là đa thức theo bit**, dù V cũng là giá trị số học.
-21. **Quên phân biệt PTAS và FPTAS** theo sự phụ thuộc vào 1/epsilon.
-22. **Tự khẳng định có FPTAS chỉ vì một heuristic chạy nhanh**, không chứng minh tỷ lệ tối ưu.
-23. **Nhầm cận O(n2ᵇ) với O(n b²)** khi W có b bit.
-24. **Duyệt mặt nạ bit với n quá lớn**, khiến 2ⁿ tràn kiểu số hoặc số lượt bùng nổ.
-25. **Đánh giá độ phức tạp chỉ bằng một test runtime nhỏ** và suy rộng vô điều kiện.
-26. **Coi số lượng trạng thái nW là tổng số bit đầu vào**, sai về cách đo độ phức tạp.
-27. **Không kiểm thử mảng rỗng, W=0, S=0 và phần tử lặp**.
-28. **Không kiểm chứng DP với vét cạn trên n nhỏ**, bỏ cơ hội phát hiện lỗi hồi quy.
-29. **Tối ưu bằng cách cắt ngắn W nhưng không chứng minh điều kiện**, có thể bỏ trạng thái cần thiết.
-30. **Bỏ qua encoding của trọng lượng, giá trị, n và W** khi phát biểu một thuật toán có chạy đa thức hay không.
+1. **Calling O(nW) polynomial in the input without considering W's encoding.** With binary W, the bit count is only about log W.
+2. **Taking the numeric value W as input length**, even though W=1,000,000 has only 20 bits.
+3. **Thinking pseudo-polynomial means nearly polynomial**, an inaccurate description of representation length.
+4. **Thinking O(2ⁿ) is always slower than O(nW)** on every dataset, without substituting concrete n, W values.
+5. **Thinking O(nW) is always exponential in n**, whereas W can be a small constant.
+6. **Conflating expected time with worst-case**, especially in randomized/pruned backtracking.
+7. **Forgetting that arithmetic operations on multi-bit `BigInteger` are not always O(1)**.
+8. **Using an ascending DP loop c for 0/1 Knapsack**, picking an item multiple times.
+9. **Forgetting to initialize dp[c]=0** to represent the empty choice.
+10. **Failing to reject negative/zero weights** under a positive-weight-only contract.
+11. **Failing to check negative capacity**, leading to invalid array creation or indexing.
+12. **Thinking 0..S Subset Sum DP supports negative numbers**, despite lacking negative states.
+13. **Computing `long` value sums that overflow silently**, producing wrong answers.
+14. **Ignoring O(W) memory** even when DP time looks acceptable.
+15. **Treating a demo RAM limit as the problem's NP-hard nature**.
+16. **Thinking a strongly NP-hard problem can have an ordinary pseudo-polynomial algorithm with no consequence**, ignoring the P≠NP condition.
+17. **Thinking a problem with a pseudo-polynomial algorithm definitely belongs to P**.
+18. **Confusing a problem's NP-hardness with the complexity of one specific implementation**.
+19. **Equating 0/1 Knapsack optimization with fractional knapsack**, misapplying greedy.
+20. **Mistaking value-sum DP O(nV) for polynomial in bits**, even though V is also a numeric value.
+21. **Forgetting to distinguish PTAS and FPTAS** by dependence on 1/epsilon.
+22. **Claiming an FPTAS merely because a heuristic runs fast**, without proving approximation ratio.
+23. **Confusing the O(n2ᵇ) bound with O(n b²)** when W has b bits.
+24. **Iterating bitmasks with overly large n**, causing 2ⁿ to overflow or iteration count to explode.
+25. **Judging complexity from a single small runtime test** and generalizing unconditionally.
+26. **Treating state count nW as total input bit count**, misunderstanding how complexity is measured.
+27. **Failing to test empty arrays, W=0, S=0, and duplicate elements**.
+28. **Failing to cross-check DP against brute force on small n**, missing regression bugs.
+29. **Optimizing by capping W without proving the condition**, potentially dropping needed states.
+30. **Omitting the encoding of weights, values, n, and W** when stating whether an algorithm runs in polynomial time.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**Câu 1.** Độ dài đầu vào cho một số nguyên dương W biểu diễn nhị phân là gì?
+**Q1.** What is the input length for a positive integer W represented in binary?
 
-**Đáp án:** \(\lfloor\log_2W\rfloor+1\) bit.
+**A:** \(\lfloor\log_2W\rfloor+1\) bits.
 
-**Câu 2.** Vì sao O(nW) không nhất thiết là đa thức theo input bit-length?
+**Q2.** Why is O(nW) not necessarily polynomial in input bit-length?
 
-**Đáp án:** Vì W có thể cỡ 2ᵇ khi chỉ có b bit, nên nW có thể cỡ n2ᵇ.
+**A:** Because W can be on the order of 2ᵇ with only b bits, so nW can be on the order of n2ᵇ.
 
-**Câu 3.** Ví dụ một thuật toán đa thức đơn giản?
+**Q3.** Give an example of a simple polynomial algorithm.
 
-**Đáp án:** Tìm tuyến tính trong mảng int có O(n) thời gian.
+**A:** Linear search in an int array takes O(n) time.
 
-**Câu 4.** Liệt kê mọi tập con của n phần tử có bao nhiêu kết quả?
+**Q4.** How many results does enumerating all subsets of n elements produce?
 
-**Đáp án:** Đúng 2ⁿ tập con, vì mỗi phần tử có hai lựa chọn độc lập.
+**A:** Exactly 2ⁿ subsets, since each element has two independent choices.
 
-**Câu 5.** O(2ⁿ) có luôn chậm hơn O(nW) không?
+**Q5.** Is O(2ⁿ) always slower than O(nW)?
 
-**Đáp án:** Không cho mọi giới hạn thực tế; n nhỏ và W lớn có thể khiến vét cạn nhanh hơn DP theo W.
+**A:** Not for all practical bounds; small n and large W can make brute force faster than DP by W.
 
-**Câu 6.** Độ phức tạp của DP theo sức chứa cho 0/1 Knapsack?
+**Q6.** What is the complexity of capacity-based DP for 0/1 Knapsack?
 
-**Đáp án:** O(nW) thời gian và O(W) bộ nhớ, tức giả đa thức theo trị số W.
+**A:** O(nW) time and O(W) space, i.e., pseudo-polynomial in the numeric value W.
 
-**Câu 7.** Tại sao cập nhật DP 0/1 từ W xuống w?
+**Q7.** Why update 0/1 DP from W down to w?
 
-**Đáp án:** Để dp[c−w] vẫn là trạng thái từ những vật trước, tránh chọn vật hiện tại nhiều lần.
+**A:** So `dp[c−w]` still holds the state from previous items, avoiding picking the current item multiple times.
 
-**Câu 8.** Cho vật duy nhất w=2,v=3,W=4, tối ưu 0/1 là bao nhiêu?
+**Q8.** Given a single item w=2, v=3, W=4, what is the 0/1 optimum?
 
-**Đáp án:** 3, không phải 6.
+**A:** 3, not 6.
 
-**Câu 9.** Với weight=[2,3,4,5], value=[3,4,5,8], W=7, tối ưu bao nhiêu?
+**Q9.** With weight=[2,3,4,5], value=[3,4,5,8], W=7, what is the optimum?
 
-**Đáp án:** 11, từ vật có trọng lượng 2 và 5.
+**A:** 11, from items of weights 2 and 5.
 
-**Câu 10.** Với bốn vật, DFS không tỉa duyệt bao nhiêu lá?
+**Q10.** With four items, how many leaves does unpruned DFS visit?
 
-**Đáp án:** 2⁴=16 lá.
+**A:** 2⁴=16 leaves.
 
-**Câu 11.** Subset Sum DP theo tổng S có độ phức tạp nào?
+**Q11.** What is the complexity of Subset Sum DP by sum S?
 
-**Đáp án:** O(nS) thời gian và O(S) bộ nhớ, giả đa thức theo S.
+**A:** O(nS) time and O(S) space, pseudo-polynomial in S.
 
-**Câu 12.** Subset Sum [3,4,5] với S=9 có đáp án gì?
+**Q12.** For Subset Sum [3,4,5] with S=9, what is the answer?
 
-**Đáp án:** Có, vì 4+5=9.
+**A:** Yes, because 4+5=9.
 
-**Câu 13.** Với S=0, có luôn tồn tại tập con hợp lệ không?
+**Q13.** With S=0, does a valid subset always exist?
 
-**Đáp án:** Có nếu cho phép tập rỗng, như hợp đồng trong bài.
+**A:** Yes if the empty subset is allowed, as in this lesson's contract.
 
-**Câu 14.** Đâu là một ví dụ strongly NP-hard nổi tiếng?
+**Q14.** What is a well-known strongly NP-hard example?
 
-**Đáp án:** 3-Partition.
+**A:** 3-Partition.
 
-**Câu 15.** Tại sao strongly NP-hard và pseudo-polynomial algorithm thường không cùng tồn tại nếu P≠NP?
+**Q15.** Why do strong NP-hardness and a pseudo-polynomial algorithm usually not coexist if P≠NP?
 
-**Đáp án:** Vì trên các đầu vào có giá trị số bị chặn đa thức, pseudo-poly sẽ biến thành thuật toán đa thức cho một lớp vẫn NP-hard.
+**A:** Because on inputs with polynomially bounded numeric values, the pseudo-polynomial algorithm would become a polynomial algorithm for a class that remains NP-hard.
 
-**Câu 16.** FPTAS đảm bảo điều gì cho bài tối ưu hóa phù hợp?
+**Q16.** What does an FPTAS guarantee for an appropriate optimization problem?
 
-**Đáp án:** Chất lượng xấp xỉ theo epsilon và thời gian đa thức theo cả kích thước đầu vào lẫn 1/epsilon.
+**A:** Approximation quality parameterized by epsilon and time polynomial in both input size and 1/epsilon.
 
-**Câu 17.** Có thể gọi DP theo tổng giá trị O(nV) là đa thức tổng quát theo bit không?
+**Q17.** Can O(nV) DP by total value be called general polynomial in bits?
 
-**Đáp án:** Không; V là giá trị số và có thể lớn theo hàm mũ của số bit biểu diễn.
+**A:** No; V is a numeric value and can grow exponentially in the bits representing it.
 
-**Câu 18.** Vì sao vừa cần chứng minh vừa cần thử với brute force?
+**Q18.** Why are both proofs and brute-force testing needed?
 
-**Đáp án:** Chứng minh cho biết tính đúng và lớp độ phức tạp; oracle vét cạn trên n nhỏ giúp bắt lỗi triển khai thực tế.
+**A:** Proofs establish correctness and complexity class; a brute-force oracle on small n catches real implementation bugs.
 
-**Ghi nhớ:** **Đa thức** đo theo **độ dài biểu diễn đầu vào**; **giả đa thức** đo theo **giá trị các số trong đầu vào**; **hàm mũ** như O(2ⁿ) tăng theo số quyết định/phần tử. DP Knapsack O(nW) không phải một thuật toán đa thức theo bit cho mọi W nhị phân. Chọn phương pháp bằng cách đối chiếu **n, W, S, bộ nhớ, yêu cầu chính xác và độ khó bài toán**, không chỉ nhìn một công thức Big-O.
+**Takeaway:** **Polynomial** is measured in **input representation length**; **pseudo-polynomial** is measured in **the numeric values in the input**; **exponential** such as O(2ⁿ) grows with the number of decisions/elements. O(nW) Knapsack DP is not a polynomial-time algorithm in bits for arbitrary binary W. Choose a method by comparing **n, W, S, memory, exactness requirements, and problem hardness**, not merely looking at a Big-O formula.

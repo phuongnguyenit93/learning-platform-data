@@ -1,28 +1,28 @@
-# Subscription ownership: bảo vệ quyền sở hữu thuê bao
+# Subscription ownership: protecting subscription ownership
 
-## 1. Ai sở hữu thuê bao, ai trả tiền, ai được sử dụng?
+## 1. Who owns the subscription, who pays, and who is allowed to use it?
 
-Trong chương **Subscription Rules** của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**, bài học này tập trung vào quyền sở hữu thuê bao dưới góc nhìn bảo mật logic nghiệp vụ. Hệ thống phải ngăn việc chiếm thuê bao của tài khoản khác, tự gán quyền thanh toán, chuyển chủ không hợp lệ hoặc tiếp tục dùng quyền đã bị thu hồi.
+In the **Subscription Rules** chapter of the **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY** module, this lesson focuses on subscription ownership from a business logic security perspective. The system must prevent taking over another account's subscription, self-assigning billing authority, performing invalid ownership transfers, or continuing to use revoked access.
 
-Một thuê bao trả phí thường liên quan đến nhiều chủ thể:
+A paid subscription typically involves multiple principals:
 
-- **Chủ sở hữu nghiệp vụ**: tài khoản cá nhân hoặc tổ chức mà thuê bao phục vụ.
-- **Người quản trị**: người được phép thay đổi gói, số lượng chỗ ngồi, cách gia hạn hoặc cấu hình thanh toán.
-- **Người thanh toán**: cá nhân hoặc tổ chức cung cấp phương thức trả tiền, có thể khác chủ sở hữu.
-- **Người sử dụng**: thành viên nhận quyền dùng tính năng từ thuê bao.
-- **Người tạo giao dịch**: người khởi tạo phiên mua hoặc gia hạn tại một thời điểm.
+- **Business owner**: the individual or organization account that the subscription serves.
+- **Administrator**: the person permitted to change plans, seat counts, renewal settings, or billing configuration.
+- **Payer**: the individual or organization providing the payment method, which may differ from the owner.
+- **Consumer (end user)**: a member receiving feature access from the subscription.
+- **Transaction initiator**: the person who initiates a purchase or renewal session at a given point in time.
 
-Các vai trò này có thể trùng nhau nhưng không được mặc định là một. Người biết mã thuê bao, nhận email hóa đơn hay trả tiền hộ không vì thế có quyền chuyển chủ, hủy dịch vụ hoặc đọc dữ liệu của tổ chức.
+These roles may overlap, but they must not be assumed to be identical by default. Knowing a subscription ID, receiving invoice emails, or paying on someone else's behalf does not grant permission to transfer ownership, cancel the service, or read the organization's data.
 
-Ví dụ, công ty A mua 20 chỗ ngồi. Nhân viên Lan khởi tạo checkout bằng tài khoản công ty, còn bộ phận tài chính thanh toán. Thuê bao phải thuộc công ty A; việc Lan nghỉ việc không làm thuê bao tự chuyển thành tài sản của Lan hoặc mất chủ sở hữu.
+For example, Company A purchases 20 seats. Employee Lan initiates checkout using a company account, while the finance department completes payment. The subscription must belong to Company A; Lan leaving the company must not automatically transfer the subscription into Lan's personal property or leave it ownerless.
 
-Mục tiêu của bài là thiết kế các invariants, quyền theo đối tượng, state machine, transaction, idempotency và kiểm thử để bảo vệ quan hệ sở hữu này. Quy tắc thanh toán, thời gian ân hạn và chuyển nhượng dưới đây là lựa chọn minh họa của một sản phẩm, không phải quy tắc chung của mọi dịch vụ thuê bao.
+The goal of this lesson is to design invariants, object-level authorization, state machines, transactions, idempotency, and tests to protect this ownership relationship. The billing rules, grace periods, and transfer rules below are illustrative choices for a sample product, not universal rules for every subscription service.
 
-## 2. Mô hình dữ liệu: sở hữu là một quan hệ được kiểm soát
+## 2. Data model: ownership is a controlled relationship
 
-Một cách mô hình hóa là dùng **Account** làm chủ thể nhận thuê bao. Account có thể đại diện cho cá nhân hoặc tổ chức. Trong hệ thống nhiều tenant, account thường nằm trong một tenant hoặc chính là ranh giới tenant; thiết kế phải xác định rõ quan hệ đó.
+One modeling approach is to use **Account** as the principal that holds the subscription. An Account can represent an individual or an organization. In a multi-tenant system, an account usually resides within a tenant or serves as the tenant boundary itself; the design must clearly define that relationship.
 
-Ví dụ trong bài dùng mỗi account là một tenant nghiệp vụ:
+The example in this lesson treats each account as a business tenant:
 
 ```text
 User ── Membership(role, status) ── Account
@@ -35,79 +35,79 @@ User ── Membership(role, status) ── Account
                                       └── BillingProfile
 ```
 
-| Dữ liệu | Ý nghĩa bảo mật |
+| Data element | Security meaning |
 | --- | --- |
-| `Account.id` | Chủ thể sở hữu ổn định, không phụ thuộc email hay người tạo |
-| `Membership` | Quan hệ hiện tại giữa người dùng và account, gồm vai trò và trạng thái |
-| `Subscription.owner_account_id` | Account duy nhất đang sở hữu thuê bao |
-| `Subscription.created_by` | Người khởi tạo; chỉ là dấu vết lịch sử, không tự cấp quyền vĩnh viễn |
-| `Subscription.ownership_version` | Phiên bản của quan hệ sở hữu, tăng khi chuyển chủ |
-| `Subscription.version` | Phiên bản điều khiển đồng thời cho các thay đổi aggregate |
-| `BillingProfile` | Ngữ cảnh thanh toán và tham chiếu khách hàng của nhà cung cấp |
-| `ProviderMapping` | Ánh xạ ID bên ngoài sang thuê bao nội bộ, kèm môi trường và tài khoản nhà cung cấp |
-| `Entitlement` | Quyền dùng dịch vụ được suy ra theo thuê bao, chủ sở hữu và chính sách |
-| `OwnershipTransfer` | Yêu cầu chuyển chủ có người đề nghị, bên nhận, thời hạn và trạng thái |
+| `Account.id` | Stable owning principal, independent of email or creator |
+| `Membership` | Current relationship between a user and an account, including role and status |
+| `Subscription.owner_account_id` | The single account currently owning the subscription |
+| `Subscription.created_by` | Initiator; only a historical trace, does not automatically grant permanent permissions |
+| `Subscription.ownership_version` | Version of the ownership relationship, incremented upon ownership transfer |
+| `Subscription.version` | Concurrency control version for aggregate mutations |
+| `BillingProfile` | Billing context and payment provider customer reference |
+| `ProviderMapping` | Maps an external ID to an internal subscription, along with environment and provider account |
+| `Entitlement` | Service access rights derived from the subscription, owner, and policy |
+| `OwnershipTransfer` | Ownership transfer request containing requester, recipient, expiration, and status |
 
-`created_by`, địa chỉ email trên hóa đơn và `provider_customer_id` không được dùng thay `owner_account_id`. Chúng phục vụ những mục đích khác nhau và có thể thay đổi độc lập.
+`created_by`, the invoice email address, and `provider_customer_id` must not be used in place of `owner_account_id`. They serve different purposes and can change independently.
 
-Với thuê bao cá nhân, vẫn có thể dùng personal account làm chủ thể sở hữu. Cách này giúp tránh phải đổi toàn bộ ý nghĩa trường sở hữu khi sau này hỗ trợ tổ chức hoặc nhiều người dùng.
+For individual subscriptions, a personal account can still be used as the owning principal. This avoids having to change the entire semantics of ownership fields when organizations or multi-user support are added later.
 
-### 2.1. Quan hệ dữ liệu cũng phải giữ đúng phạm vi
+### 2.1. Data relationships must also preserve scope
 
-Một bảng phân bổ chỗ ngồi cần chứng minh người được cấp ghế thuộc đúng account của thuê bao. Nếu membership được định danh bằng `(account_id, user_id)`, có thể dùng khóa ngoại tổng hợp để giữ quan hệ này trong phạm vi account.
+A seat allocation table needs to prove that the user granted a seat belongs to the subscription's account. If membership is identified by `(account_id, user_id)`, a composite foreign key can be used to keep this relationship scoped within the account.
 
-Khóa ngoại không tự kiểm tra được membership còn hoạt động hay vai trò hiện tại. Các điều kiện đó vẫn cần kiểm tra tại lệnh cấp ghế và tại thời điểm sử dụng quyền nếu chính sách yêu cầu.
+Foreign keys cannot automatically verify whether a membership is still active or what its current role is. Those conditions still need to be checked in the seat-assignment command and at access-enforcement time if policy requires it.
 
-Không đặt unique constraint chỉ trên `owner_account_id` nếu sản phẩm cho phép một account có nhiều thuê bao. Nếu quy tắc là một thuê bao đang hiệu lực cho mỗi account và mỗi sản phẩm, phải ràng buộc đúng tổ hợp cùng tập trạng thái được coi là đang hiệu lực. Trạng thái của nhà cung cấp và trạng thái nội bộ cần được ánh xạ rõ ràng trước khi thiết kế ràng buộc.
+Do not place a unique constraint solely on `owner_account_id` if the product allows an account to have multiple subscriptions. If the rule is one active subscription per account and per product, constrain the exact combination along with the set of statuses considered active. Provider statuses and internal statuses must be mapped explicitly before designing constraints.
 
-## 3. Các invariants cần bảo vệ
+## 3. Invariants to protect
 
-| Mã | Điều kiện nghiệp vụ | Nguy cơ khi bị phá vỡ |
+| Code | Business invariant | Risk if violated |
 | --- | --- | --- |
-| O1 | Mỗi thuê bao có đúng một account sở hữu tại một thời điểm | Hai bên cùng kiểm soát hoặc thuê bao mất chủ |
-| O2 | Mọi lệnh quản trị phải kiểm tra quyền trên account đang sở hữu thuê bao | IDOR/BOLA, sửa hoặc hủy thuê bao của người khác |
-| O3 | Trường sở hữu chỉ đổi qua quy trình chuyển chủ được phép | Mass assignment hoặc tự nhận thuê bao |
-| O4 | Quyền sử dụng chỉ được cấp cho đúng phạm vi và người nhận hợp lệ | Dùng gói trả phí của tenant khác |
-| O5 | Thay đổi thành viên không làm đổi chủ sở hữu account của thuê bao | Người rời tổ chức mang theo quyền hoặc dịch vụ bị mất |
-| O6 | Ánh xạ giao dịch thanh toán sang chủ thể nội bộ phải được tạo và kiểm chứng phía server | Chiếm giao dịch của người khác để nhận dịch vụ |
-| O7 | Chuyển chủ không làm hai account đồng thời có quyền từ cùng một entitlement độc quyền | Nhân đôi dịch vụ hoặc rò rỉ dữ liệu |
-| O8 | Lệnh gửi lại và sự kiện trùng không tạo thêm thuê bao, chuyển chủ hay cấp quyền lần nữa | Lặp hiệu ứng khi timeout hoặc retry |
-| O9 | Mọi thay đổi quan trọng có trạng thái, phiên bản và audit phù hợp | Không xác định được ai đã thay đổi quyền |
+| O1 | Each subscription has exactly one owning account at any point in time | Two parties exercise concurrent control, or the subscription becomes ownerless |
+| O2 | Every administrative command must verify authorization on the account owning the subscription | IDOR/BOLA, modifying or canceling another party's subscription |
+| O3 | Ownership fields only change through an authorized ownership transfer workflow | Mass assignment or self-claiming a subscription |
+| O4 | Usage rights are granted only to the proper scope and valid recipients | Using another tenant's paid plan |
+| O5 | Membership changes do not alter the subscription's owning account | A departing member takes rights away, or the service is lost |
+| O6 | Mapping from a payment transaction to an internal principal must be created and verified server-side | Hijacking another party's transaction to receive service |
+| O7 | Ownership transfer never allows two accounts to simultaneously hold rights from the same exclusive entitlement | Service duplication or data leakage |
+| O8 | Replayed commands and duplicate events do not create extra subscriptions, transfers, or duplicate grants | Repeated side effects on timeout or retry |
+| O9 | Every critical state change has appropriate status, versioning, and audit records | Inability to determine who changed permissions |
 
-Điều kiện cơ bản cho một lệnh quản trị có thể viết:
+The baseline condition for an administrative command can be written as:
 
 ```text
 canManage(actor, subscription, action) =
-    actor đã được xác thực
-    AND membership(actor, subscription.owner_account_id) đang hoạt động
-    AND vai trò của membership cho phép action
-    AND trạng thái thuê bao cho phép action
-    AND không có chặn nghiệp vụ liên quan đến action
+    actor is authenticated
+    AND membership(actor, subscription.owner_account_id) is active
+    AND membership role permits action
+    AND subscription state permits action
+    AND no business block applies to action
 ```
 
-Một nhánh hỗ trợ nội bộ hoặc tài khoản dịch vụ cần chính sách riêng với phạm vi và bằng chứng cụ thể. Không thay biểu thức trên bằng `isAdmin || isOwner` nếu `isAdmin` chỉ là một vai trò rộng nhưng chưa quy định được quyền can thiệp vào account khách hàng.
+An internal support path or service account requires a separate policy with explicit scope and evidence. Do not replace the expression above with `isAdmin || isOwner` if `isAdmin` is only a broad role that has not been scoped to intervene in customer accounts.
 
-## 4. Phân biệt quyền quản trị và quyền sử dụng
+## 4. Distinguishing administrative permissions from usage rights
 
-### 4.1. Ma trận quyền minh họa
+### 4.1. Illustrative permission matrix
 
-| Hành động | Account owner | Billing admin | Member | Billing viewer |
+| Action | Account owner | Billing admin | Member | Billing viewer |
 | --- | --- | --- | --- | --- |
-| Dùng tính năng theo ghế đã cấp | Theo entitlement | Theo entitlement | Theo entitlement | Theo entitlement |
-| Xem thông tin gói trong phạm vi được phép | Có | Có | Giới hạn | Có |
-| Xem hóa đơn | Có | Có | Không | Có |
-| Đổi gói hoặc số ghế | Có | Có | Không | Không |
-| Yêu cầu hủy gia hạn | Có | Có | Không | Không |
-| Đề nghị chuyển thuê bao sang account khác | Có | Không | Không | Không |
-| Chuyển vai trò account owner cho người khác trong cùng account | Theo quy trình quản trị account | Không | Không | Không |
+| Use features per assigned seat | Per entitlement | Per entitlement | Per entitlement | Per entitlement |
+| View plan info within allowed scope | Yes | Yes | Limited | Yes |
+| View invoices | Yes | Yes | No | Yes |
+| Change plan or seat count | Yes | Yes | No | No |
+| Request renewal cancellation | Yes | Yes | No | No |
+| Propose transferring subscription to another account | Yes | No | No | No |
+| Transfer account owner role to another user in the same account | Per account governance workflow | No | No | No |
 
-Đây là một chính sách ví dụ. Sản phẩm có thể phân quyền khác, nhưng backend phải diễn đạt được từng hành động. Quyền xem hóa đơn không suy ra quyền thay đổi gói; quyền quản trị thanh toán cũng không tự suy ra quyền đọc mọi dữ liệu nghiệp vụ.
+This is an example policy. Another product may split permissions differently, but the backend must be able to express each action individually. Permission to view invoices does not imply permission to change plans; billing administration permission does not automatically imply permission to read all business data.
 
-`Account owner` trong bảng là vai trò của một thành viên, còn `owner_account_id` là quan hệ sở hữu của thuê bao. Khi vai trò account owner được bàn giao từ Lan sang Minh trong cùng công ty, `owner_account_id` không đổi.
+`Account owner` in the table is a member's role, whereas `owner_account_id` is the subscription's ownership relationship. When the account owner role is handed over from Lan to Minh within the same company, `owner_account_id` does not change.
 
-### 4.2. Kiểm tra đối tượng trong mọi đường truy cập
+### 4.2. Object-level checks on every access path
 
-Các đường đọc và ghi đều phải có kiểm tra phạm vi:
+Both read and write paths must enforce scope checks:
 
 ```http
 GET  /accounts/{accountId}/subscriptions/{subscriptionId}
@@ -116,90 +116,90 @@ POST /accounts/{accountId}/subscriptions/{subscriptionId}/change-plan
 GET  /accounts/{accountId}/invoices/{invoiceId}/download
 ```
 
-`accountId` trong URL chỉ là dữ liệu yêu cầu. Server phải kiểm tra người gọi là thành viên có quyền của account đó, đồng thời thuê bao hoặc hóa đơn thực sự thuộc phạm vi được phép.
+`accountId` in the URL is only request input. The server must verify that the caller is an authorized member of that account, and that the subscription or invoice actually belongs within the authorized scope.
 
-Không chỉ bảo vệ endpoint chi tiết rồi để lộ cùng dữ liệu qua tìm kiếm, export, GraphQL node, URL tải file hoặc billing portal. Đường tạo phiên billing portal cũng phải lấy customer của đúng account từ ánh xạ nội bộ, không nhận tùy ý `provider_customer_id` từ client.
+Do not protect only the detail endpoint while leaking the same data through search, exports, GraphQL nodes, file download URLs, or a billing portal. The endpoint creating a billing portal session must also resolve the customer for the exact account from internal mappings rather than accepting an arbitrary `provider_customer_id` from the client.
 
-UUID khó đoán giúp giảm khả năng dò tìm nhưng không thay thế quyền theo đối tượng. Một ID có thể xuất hiện trong lịch sử trình duyệt, log, đường dẫn hỗ trợ hoặc lời mời chia sẻ.
+Unpredictable UUIDs reduce enumeration risk, but they do not replace object-level authorization. An ID can appear in browser history, logs, support links, or shared invitations.
 
-## 5. Gắn chủ sở hữu đúng ngay từ khi tạo thuê bao
+## 5. Binding the right owner at subscription creation
 
-### 5.1. Luồng checkout an toàn
+### 5.1. Secure checkout flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as API nội bộ
-    participant D as Cơ sở dữ liệu
-    participant P as Nhà cung cấp thanh toán
-    U->>A: Chọn account và gói
-    A->>D: Kiểm tra membership, quyền mua và quy tắc sản phẩm
-    A->>D: Tạo PurchaseIntent gắn account, gói, phiên bản giá
-    A->>P: Tạo checkout bằng dữ liệu do server xác định
-    P-->>A: Định danh phiên checkout
-    A->>D: Lưu ánh xạ checkout với PurchaseIntent
-    A-->>U: Đường dẫn checkout
-    P->>A: Sự kiện thanh toán
-    A->>D: Xác minh, khử trùng, đối chiếu ánh xạ và cấp quyền
+    participant U as User
+    participant A as Internal API
+    participant D as Database
+    participant P as Payment Provider
+    U->>A: Select account and plan
+    A->>D: Verify membership, purchase authority, and product rules
+    A->>D: Create PurchaseIntent bound to account, plan, price version
+    A->>P: Create checkout using server-determined data
+    P-->>A: Checkout session identifier
+    A->>D: Save checkout mapping to PurchaseIntent
+    A-->>U: Checkout URL
+    P->>A: Payment event
+    A->>D: Verify, deduplicate, reconcile mapping, and grant entitlements
 ```
 
-Account mua có thể được người dùng chọn, nhưng quyền mua cho account đó phải được xác minh. Server chọn gói, giá và customer từ dữ liệu đã kiểm soát; không tin các trường do client gửi như `ownerId`, `isPaid`, `planPrice` hoặc `entitlementLevel`.
+The purchasing account can be selected by the user, but permission to purchase on behalf of that account must be verified. The server selects the plan, price, and customer from controlled data; it must never trust client-supplied fields such as `ownerId`, `isPaid`, `planPrice`, or `entitlementLevel`.
 
-Một `PurchaseIntent` nên ràng buộc ít nhất:
+A `PurchaseIntent` should bind at least:
 
-- Account nhận dịch vụ và người khởi tạo.
-- Sản phẩm, gói, số ghế, tiền tệ và phiên bản giá theo quy tắc đã chọn.
-- Định danh checkout bên ngoài và trạng thái xử lý nội bộ.
-- Thời hạn hoặc điều kiện hoàn tất nếu chính sách yêu cầu.
-- Khóa chống tạo trùng theo phạm vi nghiệp vụ.
+- The receiving account and the initiating actor.
+- Product, plan, seat count, currency, and price version per the selected rules.
+- External checkout identifier and internal processing state.
+- Expiration or completion conditions if policy requires them.
+- A deduplication key within the appropriate business scope.
 
-Nếu lệnh tạo checkout bên ngoài timeout, tra cứu hoặc retry bằng định danh lệnh ổn định mà nhà cung cấp hỗ trợ. Không liên tục tạo các checkout không liên quan rồi hy vọng chỉ một giao dịch được thanh toán.
+If the external checkout creation call times out, look up or retry using a stable command identifier supported by the provider. Do not repeatedly create unrelated checkout sessions and hope only one gets paid.
 
-### 5.2. Không nhận thuê bao qua trang trả về
+### 5.2. Never claim a subscription via the return page
 
-Trang `success?session_id=...` là một tín hiệu điều hướng, không phải bằng chứng sở hữu hoặc thanh toán. Người dùng có thể tự mở URL hoặc dán ID giao dịch của người khác.
+A `success?session_id=...` page is a navigation signal, not proof of ownership or payment. A user can open the URL manually or paste someone else's transaction ID.
 
-Backend không được thực hiện logic như:
+The backend must never execute logic like:
 
 ```text
-Lấy session_id từ URL
-→ tìm thấy đã thanh toán
-→ gán subscription.owner = người đang đăng nhập
+Read session_id from URL
+→ find it is paid
+→ set subscription.owner = currently logged-in user
 ```
 
-Phiên checkout phải được đối chiếu với `PurchaseIntent` đã gắn account từ trước. Đăng nhập bằng người dùng khác khi mở trang thành công không làm thay đổi chủ sở hữu đã xác định.
+The checkout session must be reconciled against the `PurchaseIntent` already bound to the account beforehand. Being logged in as a different user when opening the success page must not alter the already established owner.
 
-Email người trả tiền cũng không phải khóa nhận thuê bao. Email có thể được sửa, dùng chung, khác email đăng nhập hoặc được một bộ phận thanh toán hộ.
+The payer's email is also not a key for claiming a subscription. Emails can be edited, shared, differ from the login email, or belong to a department paying on behalf of the organization.
 
-Nếu membership của người khởi tạo bị thu hồi trong lúc thanh toán, cần một quy tắc hoàn tất rõ ràng. Giao dịch không được tự chuyển sang account cá nhân của người đó. Tùy chính sách, có thể tiếp tục hoàn tất cho account đã ghi nhận hoặc đưa vào trạng thái chờ xử lý; quyền quản trị của người đã rời account vẫn phải bị thu hồi.
+If the initiator's membership is revoked while payment is in progress, a clear completion rule is needed. The transaction must not automatically shift to that person's personal account. Depending on policy, it may either complete for the recorded account or enter a pending state; the departing user's administrative permissions must still be revoked.
 
-## 6. Thực thi lệnh quản trị ở backend
+## 6. Enforcing administrative commands on the backend
 
-### 6.1. Tránh cập nhật entity trực tiếp từ payload
+### 6.1. Avoid updating entities directly from payloads
 
-Đoạn mã sau minh họa một lỗi thiết kế:
+The following code illustrates a design flaw:
 
 ```java
-// Không an toàn: có entity không có nghĩa là có quyền trên entity.
+// Unsafe: having an entity does not mean having permission over it.
 var subscription = repository.findById(request.subscriptionId());
 mapper.copyAllFields(request, subscription);
 repository.save(subscription);
 ```
 
-Nếu payload chứa `ownerAccountId`, `providerCustomerId`, `status` hoặc `paidThrough`, việc ánh xạ hàng loạt có thể cho phép người gọi tự chiếm quyền hoặc tự kích hoạt dịch vụ.
+If the payload contains `ownerAccountId`, `providerCustomerId`, `status`, or `paidThrough`, bulk mapping can allow callers to claim ownership or activate service themselves.
 
-Nên dùng DTO cho một lệnh cụ thể. Ví dụ lệnh hủy gia hạn chỉ cần ID đối tượng, phiên bản mong đợi và khóa idempotency; nó không cần cho client đặt trạng thái thanh toán cuối cùng.
+Use a command-specific DTO instead. For example, a cancel-renewal command only needs the target ID, expected version, and idempotency key; it does not need the client to set the final billing status.
 
-### 6.2. Mã giả Java cho lệnh hủy gia hạn
+### 6.2. Java pseudocode for a cancel-renewal command
 
-Đoạn dưới là **mã giả**, thể hiện thứ tự kiểm tra và ranh giới transaction. Các hàm mô tả hợp đồng ứng dụng, không phải API thư viện có sẵn:
+The snippet below is **pseudocode**, illustrating validation order and transaction boundaries. The functions describe an application contract, not a ready-made library API:
 
 ```java
 CancelReceipt requestCancelRenewal(Actor actor, CancelCommand command) {
     return transactions.required(() -> {
         var route = subscriptions.readRoute(command.subscriptionId());
 
-        // Mọi đường sửa membership và chuyển chủ phải phối hợp cùng khóa.
+        // All membership modification and ownership transfer paths must coordinate on the same lock.
         accounts.lockAuthorizationScope(route.ownerAccountId());
         var sub = subscriptions.lock(command.subscriptionId());
         sub.requireSameOwnerAs(route);
@@ -214,7 +214,7 @@ CancelReceipt requestCancelRenewal(Actor actor, CancelCommand command) {
         key.requireSameFingerprint(fingerprint(command));
 
         if (key.isCompleted()) {
-            // Quyền hiện tại đã được xác minh trước khi trả biên nhận.
+            // Current authorization has already been verified before returning the receipt.
             return key.savedReceipt();
         }
 
@@ -234,78 +234,78 @@ CancelReceipt requestCancelRenewal(Actor actor, CancelCommand command) {
 }
 ```
 
-Các điều kiện đi kèm:
+Accompanying conditions:
 
-- `readRoute` không phải là kiểm tra quyền. Dữ liệu chỉ được trả cho người gọi sau khi đã xác minh phạm vi; phản hồi lỗi không nên tiết lộ đối tượng ngoài quyền.
-- Khóa account trong ví dụ là giao thức đồng bộ cho quyền hiện tại. Đường thay đổi membership cũng phải lấy khóa tương ứng, nếu không việc khóa này không bảo đảm chống race với thu hồi quyền.
-- Chuyển chủ cần khóa cả hai account theo thứ tự cố định rồi khóa thuê bao. Nếu route đã đổi sau lần đọc đầu, lệnh dừng hoặc chạy lại từ đầu; không tiếp tục dưới quyền của chủ cũ.
-- `claimOrLock` phải dựa trên unique constraint và cơ chế xử lý request cạnh tranh, không chỉ kiểm tra tồn tại rồi chèn.
-- Transaction chỉ ghi ý định hủy, audit và outbox. Việc nhà cung cấp đã hủy gia hạn chưa là trạng thái cần được xác nhận riêng.
+- `readRoute` is not an authorization check. Data is only returned to the caller after scope verification; error responses should not disclose out-of-scope objects.
+- Locking the account in the example is a synchronization protocol for current permissions. Membership modification paths must also acquire the corresponding lock; otherwise, this lock does not guard against races with permission revocation.
+- Ownership transfer needs to lock both accounts in a fixed order before locking the subscription. If the route changed after the initial read, the command aborts or restarts from the beginning; never proceed under the old owner's authority.
+- `claimOrLock` must rely on a unique constraint and concurrent-request handling, not merely checking existence and then inserting.
+- The transaction only records the cancellation intent, audit, and outbox. Whether the provider has actually canceled renewal is a state that must be confirmed separately.
 
-Không giữ transaction mở để chờ một cuộc gọi mạng dài. Worker gửi lệnh sau commit, dùng định danh ổn định để retry và đối chiếu kết quả. Khi áp dụng phản hồi, phải kiểm tra lệnh, trạng thái và thế hệ sở hữu có còn phù hợp hay không.
+Do not hold a transaction open while waiting on a long network call. A worker dispatches the command after commit, using a stable identifier for retries and result reconciliation. When applying the response, verify whether the command, state, and ownership generation are still valid.
 
-Vì dữ liệu nội bộ và hệ thống thanh toán không cùng một transaction cục bộ, API phải phân biệt rõ `REQUESTED`, `CONFIRMED` và `FAILED` thay vì trả thành công cuối cùng ngay khi vừa tạo ý định.
+Because internal data and the payment system do not share a single local transaction, the API must clearly distinguish `REQUESTED`, `CONFIRMED`, and `FAILED` instead of returning final success as soon as the intent is created.
 
-## 7. Vòng đời thuê bao khác vòng đời quyền sở hữu
+## 7. Subscription lifecycle differs from ownership lifecycle
 
-Một state machine thanh toán tối giản có thể là:
+A minimal billing state machine might look like:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING_PAYMENT
-    PENDING_PAYMENT --> ACTIVE: Hoàn tất giao dịch hợp lệ
-    PENDING_PAYMENT --> EXPIRED: Hết hạn chờ
-    ACTIVE --> PAST_DUE: Đến hạn nhưng chưa thanh toán theo chính sách
-    PAST_DUE --> ACTIVE: Khôi phục thanh toán hợp lệ
-    ACTIVE --> CANCELLED: Đến thời điểm hủy có hiệu lực
-    PAST_DUE --> CANCELLED: Chấm dứt theo chính sách
+    PENDING_PAYMENT --> ACTIVE: Valid transaction completed
+    PENDING_PAYMENT --> EXPIRED: Wait timeout expired
+    ACTIVE --> PAST_DUE: Due without payment per policy
+    PAST_DUE --> ACTIVE: Valid payment recovered
+    ACTIVE --> CANCELLED: Effective cancellation time reached
+    PAST_DUE --> CANCELLED: Terminated per policy
 ```
 
-Đây là mô hình minh họa. Nhà cung cấp có thể có các trạng thái khác; backend cần một phép ánh xạ rõ ràng và không được cho client chọn tùy ý.
+This is an illustrative model. A payment provider may have different statuses; the backend needs an explicit mapping and must never let clients choose statuses arbitrarily.
 
-Quan hệ sở hữu vẫn tồn tại khi thuê bao `PAST_DUE`, `CANCELLED` hoặc `EXPIRED` để phục vụ quyền xem lịch sử và xử lý nghiệp vụ. Trạng thái bị hủy không có nghĩa thuê bao trở thành đối tượng chưa có chủ để bất kỳ ai nhận lại.
+The ownership relationship persists when a subscription is `PAST_DUE`, `CANCELLED`, or `EXPIRED` to support historical visibility and business handling. A cancelled status does not mean the subscription becomes an unowned object free for anyone to claim.
 
-Tương tự, hủy gia hạn vào cuối kỳ khác với chấm dứt quyền dùng ngay lập tức. Hệ thống nên biểu diễn ý định hủy và thời điểm hiệu lực riêng, tránh vừa yêu cầu ngừng gia hạn đã vô tình cắt quyền của toàn bộ tổ chức.
+Similarly, canceling renewal at period end differs from immediate service termination. The system should represent cancellation intent and effective time separately, avoiding accidentally cutting off the entire organization's access the moment a renewal-stop request is submitted.
 
-### 7.1. Xóa người dùng và rời tổ chức
+### 7.1. User deletion and leaving an organization
 
-Khi một người rời account:
+When a person leaves an account:
 
-- Membership bị vô hiệu hóa nên quyền quản trị và quyền dùng của người đó phải chấm dứt theo chính sách thu hồi.
-- Thuê bao vẫn thuộc account cũ; không đổi theo `created_by`.
-- Ghế của người đó được thu hồi hoặc phân bổ lại qua lệnh có kiểm soát.
-- Token, cache và phiên còn hiệu lực phải được xét trong cơ chế thu hồi quyền.
+- Membership is deactivated, so that person's administrative and usage permissions must terminate according to the revocation policy.
+- The subscription remains owned by the original account; it does not follow `created_by`.
+- That person's seat is revoked or reallocated via a controlled command.
+- Active tokens, caches, and sessions must be accounted for in the permission revocation mechanism.
 
-Nếu sản phẩm yêu cầu luôn có người quản trị account đang hoạt động, phải ngăn xóa hoặc hạ quyền người quản trị cuối cùng khi chưa có bàn giao hợp lệ. Hai lệnh cùng hạ quyền hai quản trị viên có thể khiến account mất người quản trị nếu chỉ kiểm tra số lượng trước transaction.
+If the product requires at least one active account administrator at all times, prevent deleting or demoting the last administrator without a valid handover. Two concurrent commands demoting two administrators could leave an account without an administrator if count checks are only done before the transaction.
 
-Xóa account là một quy trình khác, có thể liên quan thanh toán đang chờ, khoản sử dụng chưa chốt và chính sách lưu trữ. Không dùng cascade từ xóa người tạo để xóa thuê bao của cả tổ chức.
+Account deletion is a separate workflow that may involve pending payments, unsettled usage, and retention policies. Never cascade-delete an entire organization's subscription simply because the creator's user record was deleted.
 
-## 8. Chuyển chủ là quy trình nghiệp vụ riêng
+## 8. Ownership transfer is a dedicated business workflow
 
-### 8.1. Phân biệt hai loại bàn giao
+### 8.1. Distinguish two kinds of handover
 
-**Bàn giao quản trị trong cùng account** đổi người có vai trò quản trị; thuê bao, dữ liệu và account sở hữu giữ nguyên.
+**Administrative handover within the same account** changes the person holding an administrative role; the subscription, data, and owning account remain unchanged.
 
-**Chuyển thuê bao sang account khác** đổi chủ thể nhận dịch vụ và có thể liên quan nghĩa vụ thanh toán. Đây là thao tác khác với việc sửa một membership. Sản phẩm có thể không hỗ trợ nó; khi không hỗ trợ, backend phải từ chối thay vì để một endpoint cập nhật chung thực hiện hộ.
+**Transferring a subscription to another account** changes the entity receiving the service and may involve billing obligations. This is a different operation from editing a membership. A product might not support it; when unsupported, the backend must reject it rather than letting a generic update endpoint perform it.
 
-Nếu hỗ trợ, cần chốt rõ:
+If supported, clearly establish:
 
-- Những thuê bao và sản phẩm nào được phép chuyển.
-- Bên nào được đề nghị và ai bên nhận được chấp thuận.
-- Thời điểm đổi quyền, điều kiện thanh toán và khả năng của nhà cung cấp.
-- Dữ liệu nào đi theo dịch vụ, dữ liệu nào vẫn thuộc account nguồn.
-- Cách xử lý lệnh thanh toán, thay đổi gói hoặc giải quyết tranh chấp đang dở.
+- Which subscriptions and products are eligible for transfer.
+- Who may initiate the proposal and who on the receiving side may accept it.
+- The cutover timing, billing preconditions, and provider capabilities.
+- Which data moves with the service and which data remains with the source account.
+- How in-flight billing commands, plan changes, or open disputes are handled.
 
-### 8.2. State machine cho yêu cầu chuyển chủ
+### 8.2. State machine for an ownership transfer request
 
 ```text
 REQUESTED → ACCEPTED → COMPLETED
     │           │
     ├→ REVOKED  ├→ EXPIRED
-    └→ EXPIRED  └→ FAILED hoặc luồng phục hồi có kiểm soát
+    └→ EXPIRED  └→ FAILED or controlled recovery flow
 ```
 
-Một bản ghi chuyển chủ cần ràng buộc:
+A transfer record should bind:
 
 ```text
 transfer_id
@@ -314,120 +314,120 @@ source_account_id, target_account_id
 expected_ownership_version
 requested_by, accepted_by
 status, expires_at
-precondition_snapshot hoặc định danh bằng chứng liên quan
+precondition_snapshot or related evidence identifier
 ```
 
-Email nhận lời mời chỉ là kênh liên lạc. Khi chấp thuận, phải xác thực người nhận và quyền của họ trên **đúng target account**. Không suy ra target account từ email hoặc để người giữ đường link tự chọn một account bất kỳ rồi nhận thuê bao.
+The invitation email is only a communication channel. Upon acceptance, authenticate the recipient and verify their authorization on the **exact target account**. Never infer the target account from an email address or let anyone holding the link pick an arbitrary account to receive the subscription.
 
-Nếu dùng token mời, token phải khó đoán, có thời hạn và chỉ được tiêu thụ theo quy trình. Token không thay thế kiểm tra quyền hiện tại của bên nhận. Với quy trình yêu cầu hai bên độc lập, một người có vai trò ở cả hai account phải được xử lý theo chính sách tách nhiệm vụ đã xác định.
+If invitation tokens are used, tokens must be unpredictable, time-bound, and consumed strictly per the workflow. A token does not replace checking the recipient's current authorization. For workflows requiring two independent parties, a user holding roles in both accounts must be handled according to a defined separation-of-duties policy.
 
-### 8.3. Điều kiện tại thời điểm hoàn tất
+### 8.3. Conditions at completion time
 
-Trước khi commit thay đổi chủ sở hữu, cần kiểm tra lại:
+Before committing the ownership change, re-verify:
 
-1. Thuê bao vẫn thuộc source account và `ownership_version` còn đúng như yêu cầu chuyển.
-2. Yêu cầu chưa hết hạn, chưa bị thu hồi và chưa hoàn tất.
-3. Bằng chứng đồng ý của cả hai bên còn hợp lệ theo chính sách. Trong ví dụ này, quyền của người đề nghị và chấp thuận cũng được kiểm tra lại khi hoàn tất.
-4. Không có lệnh thanh toán hoặc thay đổi dịch vụ chưa giải quyết mà có thể tác động sang chủ mới.
-5. Các điều kiện thương mại và kỹ thuật bắt buộc cho chuyển chủ đã được đáp ứng.
+1. The subscription still belongs to the source account and `ownership_version` still matches the transfer request.
+2. The request has not expired, been revoked, or already completed.
+3. Consent evidence from both parties remains valid per policy. In this example, the requester's and acceptor's permissions are also re-verified at completion.
+4. There are no unresolved billing commands or service changes that could spill over onto the new owner.
+5. Mandatory commercial and technical preconditions for transfer have been met.
 
-Để đơn giản hóa, một sản phẩm có thể chặn các lệnh thay đổi gói, hủy và chuyển chủ khác trong thời gian chuyển đang chờ. Các quyền sử dụng hiện tại vẫn thuộc account nguồn cho đến thời điểm cắt chuyển đã xác định.
+To simplify, a product can block plan changes, cancellations, and other transfers while a transfer is pending. Current usage rights remain with the source account until the designated cutover point.
 
-Trong transaction cắt chuyển nội bộ, khóa account nguồn và đích theo thứ tự ID, sau đó khóa thuê bao và yêu cầu chuyển. Thực hiện nguyên tử việc đổi `owner_account_id`, tăng `ownership_version`, chấm dứt hoặc tạo lại các phân bổ quyền cần thiết, ghi lịch sử và outbox.
+Inside the internal cutover transaction, lock the source and target accounts in deterministic ID order, then lock the subscription and the transfer request. Atomically update `owner_account_id`, increment `ownership_version`, terminate or recreate necessary entitlement allocations, and write history and outbox records.
 
-Hai yêu cầu chuyển cùng một thuê bao sang hai account khác nhau phải cạnh tranh trên cùng aggregate; chỉ một yêu cầu có thể hoàn tất với phiên bản sở hữu dự kiến. Yêu cầu còn lại không được tự chuyển tiếp từ chủ mới sang đích thứ hai.
+Two transfer requests targeting the same subscription for two different accounts must contend on the same aggregate; only one request can complete for the expected ownership version. The remaining request must never automatically chain-transfer from the new owner to the second target.
 
-### 8.4. Không kéo theo mọi dữ liệu của account nguồn
+### 8.4. Do not pull along all source account data
 
-Chuyển thuê bao không tự cấp quyền xem tài liệu, người dùng, hóa đơn hay lịch sử hoạt động của account nguồn. Các dữ liệu có chủ thể sở hữu riêng cần quy trình di chuyển và quyền truy cập riêng.
+Transferring a subscription does not automatically grant access to the source account's documents, users, invoices, or activity logs. Data with its own owning entity requires separate migration workflows and access controls.
 
-Ví dụ, hóa đơn đã phát hành cho công ty A vẫn có quan hệ lịch sử với A; sửa `owner_account_id` hiện tại không được khiến công ty B tự xem được toàn bộ hóa đơn cũ. Có thể lưu account chịu trách nhiệm tại thời điểm phát hành trên chứng từ, thay vì suy ngược quyền từ chủ hiện tại của thuê bao.
+For example, invoices already issued to Company A still maintain a historical relationship with A; updating the current `owner_account_id` must not let Company B view all past invoices. The accountable account at issuance time can be stored on the billing document rather than inferring access retroactively from the subscription's current owner.
 
-Nếu nhà cung cấp không hỗ trợ chuyển đối tượng thanh toán giữa các customer hoặc tài khoản tương ứng, một lần cập nhật database nội bộ không giải quyết được vấn đề. Cần luồng được hỗ trợ như đóng thuê bao cũ và tạo thuê bao mới, hoặc điều phối chuyển đổi theo khả năng thực tế. Không công bố hoàn tất trước khi các tiền điều kiện bên ngoài bắt buộc đã được xác nhận.
+If the payment provider does not support moving billing objects between corresponding customers or accounts, a single internal database update will not solve the problem. Supported flows are required, such as closing the old subscription and creating a new one, or orchestrating the transition according to actual provider capabilities. Never declare completion before mandatory external preconditions are confirmed.
 
-## 9. Quyền sử dụng phải theo chủ sở hữu hiện tại
+## 9. Usage rights must follow the current owner
 
-Entitlement là kết quả của nhiều điều kiện, không chỉ là cờ `subscription.active`:
+Entitlement is the result of multiple conditions, not just a `subscription.active` flag:
 
 ```text
 canUseFeature(user, account, feature, now) =
-    membership(user, account) đang hoạt động
-    AND người dùng được phân bổ ghế nếu sản phẩm yêu cầu
-    AND có entitlement hiệu lực cho account và feature
-    AND entitlement phù hợp trạng thái, gói và khoảng thời gian được dùng
-    AND entitlement thuộc đúng thế hệ sở hữu còn hiệu lực
+    membership(user, account) is active
+    AND user is assigned a seat if required by the product
+    AND a valid entitlement exists for account and feature
+    AND entitlement matches status, plan, and valid time window
+    AND entitlement belongs to the valid current ownership generation
 ```
 
-Một sản phẩm có thể cho dùng trong thời gian ân hạn `PAST_DUE`; sản phẩm khác có thể hạn chế một phần. Quy tắc phải được thực thi nhất quán, không mặc định mọi `PAST_DUE` đều mất quyền hoặc đều được dùng vô thời hạn.
+One product may allow usage during a `PAST_DUE` grace period; another may partially restrict features. Rules must be enforced consistently rather than assuming all `PAST_DUE` states lose access or retain unlimited access.
 
-### 9.1. Cache và token có thể giữ quyền cũ
+### 9.1. Caches and tokens can retain stale permissions
 
-Nếu cache theo `userId` mà không có account và phiên bản liên quan, cùng một người thuộc hai tổ chức có thể dùng entitlement trả phí của A khi truy cập dữ liệu B.
+If cached by `userId` without the relevant account and version, the same person belonging to two organizations might use Company A's paid entitlement while accessing Company B's data.
 
-Cache nên có phạm vi đủ chặt, chẳng hạn account, người dùng khi quyền phụ thuộc người dùng, feature và phiên bản quyền thích hợp. `ownership_version` hữu ích khi entitlement được suy ra từ một thuê bao có thể chuyển chủ. Với nhiều thuê bao đóng góp vào cùng account, cần phiên bản hoặc cơ chế vô hiệu hóa cho tập entitlement của account.
+Caches should be scoped tightly enough, such as by account, user (when access depends on the user), feature, and appropriate entitlement version. `ownership_version` is useful when entitlements derive from a transferable subscription. When multiple subscriptions contribute to the same account, a version or invalidation mechanism for the account's entitlement set is needed.
 
-Một JWT còn hạn không chứng minh membership chưa bị thu hồi. Tùy yêu cầu, có thể kiểm tra phiên bản quyền hiện tại, dùng tra cứu trực tuyến cho thao tác quan trọng hoặc đặt thời hạn quyền ngắn kèm mức trễ thu hồi được chấp nhận rõ ràng.
+An unexpired JWT does not prove a membership has not been revoked. Depending on requirements, check the current permission version, perform online lookups for sensitive operations, or use short permission lifetimes with a clearly accepted revocation delay.
 
-Nếu phải bảo đảm không có khoảng thời gian hai bên cùng dùng quyền độc quyền sau chuyển chủ, chỉ phát sự kiện xóa cache là chưa đủ vì sự kiện có độ trễ. Điểm thực thi quyền phải kiểm tra thế hệ hiện tại hoặc dùng cơ chế thu hồi có bảo đảm tương đương. Khi nguồn quyền không truy cập được, không tự mặc định cho qua các thao tác cần bảo đảm đó.
+If you must guarantee zero overlap where both parties can simultaneously use an exclusive right after an ownership transfer, merely publishing cache-eviction events is insufficient due to event propagation latency. Enforcement points must check the current generation or use a revocation mechanism with equivalent guarantees. When the authority source is unreachable, do not fail open on operations requiring those guarantees.
 
-### 9.2. Quyền đang dùng dở cũng cần quy tắc
+### 9.2. In-flight usage rights also need rules
 
-Job chạy nền, tải file dài hoặc phiên sử dụng lâu có thể bắt đầu trước khi thu hồi quyền. Cần xác định thao tác nào kiểm tra lại khi thực thi, khi ghi kết quả hoặc khi giao kết quả cho người dùng.
+Background jobs, long file downloads, or long-running sessions may start before rights are revoked. You must define which operations re-check permissions at execution time, when writing results, or when delivering results to the user.
 
-Ví dụ, job export do thành viên vừa bị loại khỏi account tạo trước đó không nên tự gửi link dữ liệu account vào email cá nhân của người đó sau khi membership đã mất hiệu lực. Quyền tạo job và quyền nhận kết quả là hai thời điểm cần được xem xét.
+For example, an export job started by a member recently removed from an account should not automatically email a link to account data to that person's personal email after their membership has expired. Permission to create a job and permission to receive its output are two distinct checkpoints to consider.
 
-## 10. Webhook đáng tin về nguồn gửi chưa đủ để đổi chủ
+## 10. A trusted webhook sender is not enough to change ownership
 
-Xác minh chữ ký hoặc cơ chế xác thực tương đương giúp kiểm chứng sự kiện đến từ nguồn được chấp nhận. Nó không tự chứng minh thuê bao bên ngoài thuộc người dùng đang yêu cầu hoặc thuộc account được ghi trong một trường metadata tùy ý.
+Signature verification or an equivalent authentication mechanism verifies that an event originated from an accepted source. It does not prove that the external subscription belongs to the requesting user or to an account recorded in an arbitrary metadata field.
 
-Khi nhận sự kiện, cần:
+When receiving an event:
 
-1. Xác thực nguồn gửi trên đúng nội dung yêu cầu theo giao thức của nhà cung cấp.
-2. Xác nhận đúng môi trường và tài khoản nhà cung cấp; không trộn dữ liệu thử nghiệm với dữ liệu thật.
-3. Khử trùng theo định danh sự kiện trong phạm vi nhà cung cấp phù hợp.
-4. Tìm ánh xạ nội bộ đã được tạo qua luồng tin cậy.
-5. Đối chiếu loại đối tượng, customer, sản phẩm và các điều kiện cần thiết với ý định giao dịch nội bộ.
-6. Áp dụng trạng thái hợp lệ, có khả năng xử lý sự kiện đến trễ hoặc sai thứ tự.
+1. Authenticate the sender over the exact request payload per the provider's protocol.
+2. Verify the environment and provider account; never mix test data with production data.
+3. Deduplicate by event identifier within the appropriate provider scope.
+4. Look up the internal mapping created via a trusted flow.
+5. Reconcile object type, customer, product, and required conditions against the internal purchase intent.
+6. Apply valid state transitions while handling late or out-of-order events.
 
-Metadata do backend ghi có thể là dữ liệu đối chiếu hữu ích nếu toàn bộ đường sửa nó được kiểm soát. Không dùng metadata có nguồn từ client làm nguồn duy nhất để gán quyền. Sự kiện không tìm được ánh xạ nên được giữ để điều tra hoặc đối soát, không tự gắn vào account có email gần giống.
+Backend-written metadata can be useful reconciliation data if all paths capable of modifying it are controlled. Never use client-sourced metadata as the sole source for granting permissions. Events without a matching mapping should be held for investigation or reconciliation rather than automatically attached to an account with a similar email.
 
-Khóa ánh xạ bên ngoài cần đủ phạm vi, chẳng hạn:
+The external mapping key needs sufficient scope, such as:
 
 ```text
 (provider, provider_account, environment, external_subscription_id)
     → internal_subscription_id
 ```
 
-Không giả định mọi ID bên ngoài đều duy nhất giữa môi trường thử nghiệm, môi trường thật và các tài khoản kết nối.
+Do not assume every external ID is unique across test environments, production environments, and connected accounts.
 
-### 10.1. Sự kiện cũ sau chuyển chủ
+### 10.1. Stale events after ownership transfer
 
-Một sự kiện thanh toán đến sau lúc chuyển chủ không được ghi đè `owner_account_id` từ metadata cũ. Quan hệ sở hữu hiện tại phải được quản lý bằng quy trình nội bộ đã xác định.
+A billing event arriving after an ownership transfer must not overwrite `owner_account_id` from old metadata. Current ownership must be managed by the defined internal workflow.
 
-Đối với trạng thái thanh toán, cần xác định sự kiện thuộc hợp đồng hoặc thế hệ thanh toán nào. Nếu quá trình chuyển tạo thuê bao bên ngoài mới, sự kiện của thuê bao cũ chỉ cập nhật phần lịch sử liên quan, không kích hoạt quyền cho thuê bao mới.
+For payment state, determine which contract or billing generation the event belongs to. If the transfer created a new external subscription, events from the old subscription only update relevant historical records and must not activate entitlements for the new subscription.
 
-Nếu dùng cùng một đối tượng bên ngoài qua chuyển chủ, việc định tuyến sự kiện phải dựa trên ánh xạ và trạng thái chuyển đổi có thẩm quyền. Các thời điểm tài chính và thời điểm đổi chủ cần được diễn đạt rõ; không suy luận từ thứ tự nhận HTTP.
+If the same external object is reused across an ownership transfer, event routing must rely on authoritative mappings and transition state. Financial cutoffs and ownership cutover times must be modeled explicitly rather than inferred from HTTP arrival order.
 
-Khử trùng theo `eventId` chỉ loại bỏ cùng một sự kiện lặp lại. Nó chưa ngăn sự kiện cũ có ID khác làm lùi trạng thái. Có thể cần phiên bản đối tượng, truy vấn lại trạng thái có thẩm quyền hoặc quy tắc state machine phù hợp với giao thức thực tế; không coi timestamp nhận được là một bảo đảm thứ tự toàn cục.
+Deduplicating by `eventId` only eliminates repeats of the exact same event. It does not stop an older event with a different ID from rolling back state. You may need object versioning, re-querying authoritative state, or state machine rules aligned with the actual protocol; never treat received timestamps as a global ordering guarantee.
 
-## 11. Đồng thời và idempotency phải bảo vệ cả quan hệ sở hữu
+## 11. Concurrency and idempotency must also protect ownership
 
-### 11.1. Những cuộc đua cần nghĩ tới
+### 11.1. Races to consider
 
-| Hai thao tác cạnh tranh | Kết quả cần bảo vệ |
+| Two competing operations | Outcome to protect |
 | --- | --- |
-| Thu hồi membership và đổi gói | Không chấp nhận lệnh sau điểm thu hồi theo quy tắc tuần tự hóa |
-| Chuyển chủ và hủy gia hạn | Không để lệnh của chủ cũ tác động ngoài phạm vi được phép sau chuyển |
-| Hai yêu cầu chuyển chủ | Một thế hệ sở hữu chỉ có một kết quả chuyển hợp lệ |
-| Hai lời mời cấp ghế cuối cùng | Không cấp vượt số ghế được phép |
-| Hai người quản trị cùng rời account | Không mất người quản trị cuối nếu invariant yêu cầu |
-| Checkout hoàn tất hai lần qua retry hoặc webhook | Không tạo hai quyền hoặc hai thuê bao trái quy tắc |
+| Membership revocation and plan change | Do not accept commands after the revocation point per serialization rules |
+| Ownership transfer and renewal cancellation | Prevent old owner's commands from taking unauthorized effect after transfer |
+| Two ownership transfer requests | One ownership generation has only one valid transfer outcome |
+| Two invitations assigning the last seat | Never assign beyond the allowed seat limit |
+| Two administrators leaving the account simultaneously | Never lose the last administrator if the invariant requires one |
+| Checkout completing twice via retry or webhook | Never create two grants or two subscriptions violating rules |
 
-Khóa thuê bao không đủ cho mọi hàng trong bảng. Hạn mức ghế cần nguồn đếm hoặc tập phân bổ được bảo vệ; membership cần giao thức đồng bộ phù hợp; tính duy nhất theo account và sản phẩm cần ràng buộc trên đúng phạm vi.
+Locking the subscription row is not sufficient for every row in every table. Seat quotas require a protected counter or allocation set; memberships need an appropriate synchronization protocol; per-account-per-product uniqueness needs constraints on the exact scope.
 
-### 11.2. Ràng buộc chống trùng
+### 11.2. Anti-duplication constraints
 
-Ví dụ các ràng buộc có thể dùng:
+Examples of constraints that can be used:
 
 ```text
 ProviderMapping:
@@ -443,122 +443,122 @@ IdempotencyRecord:
     UNIQUE(account_id, actor_id, operation, idempotency_key)
 ```
 
-Các ràng buộc này giả định ID thuê bao duy nhất toàn hệ thống. Nếu ID chỉ duy nhất trong account, phải đưa account vào khóa và khóa ngoại liên quan. Cần thêm cơ chế bảo vệ tổng số ghế; unique theo người dùng chưa ngăn được nhiều người khác nhau cùng vượt số ghế.
+These constraints assume subscription IDs are globally unique. If IDs are only unique within an account, include the account in the keys and relevant foreign keys. Additional protection is needed for total seat counts; per-user uniqueness alone does not stop multiple distinct users from exceeding the seat limit.
 
-### 11.3. Phân biệt retry với lệnh mới
+### 11.3. Distinguishing retries from new commands
 
-Fingerprint idempotency phải gồm thuê bao, hành động, các tham số nghiệp vụ và phiên bản mong đợi nếu đó là một phần của lệnh. Cùng khóa nhưng đổi target account hoặc đổi gói phải bị từ chối.
+The idempotency fingerprint must include the subscription, action, business parameters, and expected version if part of the command. Reusing the same key while changing the target account or plan must be rejected.
 
-Gửi lại cùng khóa sau khi đã commit có thể trả lại biên nhận đã lưu, nhưng vẫn phải kiểm tra quyền truy cập hiện tại. Người đã rời account không được dùng khóa cũ để đọc dữ liệu thanh toán. Việc từ chối trả biên nhận không cho phép thực hiện lại hiệu ứng.
+Resending the same key after commit may return the stored receipt, but current access permissions must still be verified. Someone who has left the account must not use an old key to read billing data. Denying the receipt return must not allow re-executing the side effect.
 
-Khóa idempotency hết thời hạn lưu cũng không làm cho lệnh chuyển chủ cũ được phép chạy lại. Phiên bản sở hữu, trạng thái yêu cầu và ràng buộc dữ liệu phải tiếp tục ngăn chuyển lần hai.
+Idempotency key retention expiration must not allow an old ownership transfer command to run again. Ownership version, request status, and data constraints must continue to block a second transfer.
 
-Transactional outbox giúp không mất lệnh hoặc sự kiện sau commit, nhưng bên nhận vẫn phải xử lý trùng. Với lệnh gửi nhà cung cấp, cũng cần khóa retry ổn định hoặc cơ chế tra cứu kết quả để tránh tạo hiệu ứng thanh toán nhiều lần.
+A transactional outbox ensures commands or events are not lost after commit, but consumers must still handle duplicates. Commands dispatched to providers also need stable retry keys or result lookup mechanisms to avoid triggering billing effects multiple times.
 
-## 12. Các tình huống tấn công logic thường gặp
+## 12. Common business logic attack scenarios
 
-| Cách thử lạm dụng | Lỗi thiết kế bị khai thác | Kiểm soát cần có |
+| Abuse attempt | Exploited design flaw | Required control |
 | --- | --- | --- |
-| Đổi `subscriptionId` thành ID của account khác | Chỉ xác thực đăng nhập, không kiểm tra đối tượng | Truy vấn theo phạm vi và kiểm tra quyền hiện tại |
-| Gửi `ownerAccountId` trong request đổi gói | Mass assignment | DTO theo lệnh, cấm sửa quan hệ sở hữu qua đường này |
-| Dán checkout session của người khác vào trang thành công | Gán chủ theo phiên đăng nhập lúc callback | Ánh xạ PurchaseIntent bất biến về account nhận dịch vụ |
-| Dùng email hóa đơn để nhận thuê bao | Đồng nhất email thanh toán với danh tính sở hữu | ID nội bộ ổn định và luồng xác minh riêng |
-| Tạo billing portal bằng customer ID tùy ý | Tin ID bên ngoài do client chọn | Lấy customer từ ánh xạ nội bộ sau kiểm tra quyền |
-| Thành viên thường tự nâng số ghế hoặc hủy dịch vụ | Gộp quyền sử dụng với quyền quản trị | Kiểm tra hành động và vai trò cụ thể |
-| Người đã nghỉ việc dùng token cũ để đổi gói | Chỉ tin quyền trong token còn hạn | Thu hồi theo membership hoặc phiên bản quyền hiện tại |
-| Chủ cũ gửi lệnh hủy đang chờ rồi chuyển chủ | Không ràng buộc lệnh với thế hệ sở hữu | Chặn hoặc giải quyết lệnh đang dở trước khi cắt chuyển |
-| Gửi lại webhook cũ để kích hoạt lại quyền | Không khử trùng hoặc không bảo vệ chuyển trạng thái | Inbox, state machine và đối chiếu trạng thái nguồn |
-| Chuyển thuê bao làm lộ hóa đơn hoặc dữ liệu cũ | Suy mọi quyền lịch sử từ chủ hiện tại | Quan hệ sở hữu và quyền truy cập riêng cho từng loại dữ liệu |
-| Cache trả gói của account A khi đang làm việc ở B | Cache thiếu phạm vi tenant | Khóa cache và kiểm tra entitlement đúng account |
+| Changing `subscriptionId` to another account's ID | Authenticating login only without object checks | Scoped query and current authorization check |
+| Sending `ownerAccountId` in a plan-change request | Mass assignment | Command-specific DTO, forbidding ownership mutation through this path |
+| Pasting another person's checkout session into the success page | Assigning owner based on logged-in session at callback | Immutable PurchaseIntent mapping to the receiving account |
+| Using an invoice email to claim a subscription | Equating billing email with owning identity | Stable internal IDs and dedicated verification flows |
+| Creating a billing portal session with an arbitrary customer ID | Trusting client-chosen external ID | Resolve customer from internal mapping after authorization check |
+| Regular member increasing seats or canceling service | Conflating usage rights with administrative rights | Explicit action and role checks |
+| Departed employee using an old token to change plans | Trusting permissions embedded in an unexpired token | Revocation via membership or current permission version |
+| Old owner sending a pending cancel command then transferring ownership | Not binding commands to ownership generation | Block or settle in-flight commands before cutover |
+| Replaying an old webhook to reactivate entitlements | Missing deduplication or unprotected state transitions | Inbox, state machine, and authoritative source reconciliation |
+| Ownership transfer exposing old invoices or data | Deriving all historical access from current owner | Distinct ownership relationships and access controls per data type |
+| Cache returning Account A's plan while working in B | Cache missing tenant scope | Key caches and verify entitlements against the exact account |
 
-Thử đổi email, tạo account mới hoặc chuyển chủ để nhận lại dùng thử cũng là một dạng lạm dụng nếu chính sách cấm. Điều kiện dùng thử phải gắn với chủ thể đủ điều kiện theo quy tắc sản phẩm; không chỉ dựa vào một chuỗi email có thể thay đổi. Không tự mở rộng việc liên kết danh tính vượt quá phạm vi dữ liệu và chính sách được phép.
+Attempting to change emails, create new accounts, or transfer ownership to claim trials again is also a form of abuse if prohibited by policy. Trial eligibility must bind to an eligible principal per product rules rather than relying solely on a mutable email string. Do not expand identity linking beyond permitted data scopes and policies.
 
-## 13. Kiểm thử quyền sở hữu bằng dữ liệu và hiệu ứng thực tế
+## 13. Testing ownership with real data and side effects
 
-### 13.1. Bộ dữ liệu kiểm thử tối thiểu
+### 13.1. Minimal test dataset
 
-Tạo hai account A và B, thuê bao SA của A và SB của B. Có một owner của A, một billing admin của A, một member của A, một owner của B và một người thuộc cả hai account nhưng có vai trò khác nhau.
+Create two accounts A and B, with subscription SA for A and SB for B. Set up an owner of A, a billing admin of A, a member of A, an owner of B, and a user belonging to both accounts with different roles.
 
-Người thuộc nhiều account là trường hợp quan trọng: hệ thống không được cộng gộp quyền owner ở A với đối tượng thuộc B khi người đó chỉ là member ở B.
+The multi-account user is an important test case: the system must not combine A's owner role with objects belonging to B when that user is only a member in B.
 
-### 13.2. Kiểm thử quyền, vòng đời và checkout
+### 13.2. Authorization, lifecycle, and checkout tests
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Member của A dùng API đọc hoặc sửa SB | Không trả dữ liệu và không tạo thay đổi ngoài quyền |
-| Billing viewer của A yêu cầu hủy SA | Không tạo billing command hoặc outbox hủy |
-| Người có owner ở A nhưng chỉ member ở B sửa SB | Chỉ dùng quyền tại B; không cho phép nhờ vai trò ở A |
-| Chèn `ownerAccountId` vào lệnh đổi gói | Trường không được dùng để đổi chủ; request bị xử lý theo hợp đồng DTO |
-| Tải hóa đơn cũ của A sau khi thuê bao chuyển sang B | B không tự có quyền đọc hóa đơn lịch sử của A |
-| Người tạo SA bị xóa hoặc rời A | SA vẫn thuộc A, người đó mất quyền theo chính sách |
-| Mở lại success URL bằng người dùng khác | Không gán lại chủ và không cấp thêm entitlement |
-| Callback dùng ID từ môi trường hoặc tài khoản nhà cung cấp khác | Không khớp ánh xạ, không tự cấp quyền |
-| Webhook hợp lệ nhưng không có PurchaseIntent hoặc mapping tin cậy | Đưa vào xử lý đối soát, không tự nhận vào account theo email |
-| Token cũ sau thu hồi membership | Không thực hiện được lệnh cần quyền hiện tại |
+| Member of A calls API to read or modify SB | No data returned and no unauthorized state changes created |
+| Billing viewer of A requests cancellation of SA | No billing command or cancel outbox entry created |
+| User who is owner in A but only member in B modifies SB | Only B's permissions apply; A's role grants no access |
+| Injecting `ownerAccountId` into a plan-change command | Field is not used to change owner; request handled per DTO contract |
+| Downloading A's old invoice after subscription transfers to B | B does not automatically gain read access to A's historical invoices |
+| Creator of SA is deleted or leaves A | SA remains owned by A; that user loses rights per policy |
+| Reopening success URL as a different user | Does not reassign owner and does not grant extra entitlements |
+| Callback using ID from a different environment or provider account | Does not match mapping; does not auto-grant rights |
+| Valid webhook without a trusted PurchaseIntent or mapping | Routed to reconciliation handling; not auto-claimed by email |
+| Old token after membership revocation | Cannot execute commands requiring current authorization |
 
-Kiểm tra cả response và dữ liệu: owner, version, billing command, entitlement, audit, inbox/outbox. Một mã lỗi không đủ chứng minh an toàn nếu hệ thống đã lưu lệnh đổi gói trước khi phát hiện sai quyền.
+Inspect both responses and persisted data: owner, version, billing commands, entitlements, audit logs, and inbox/outbox. An error status code alone does not prove safety if the system saved a plan-change command before detecting unauthorized access.
 
-### 13.3. Kiểm thử race condition
+### 13.3. Race condition tests
 
-Ví dụ hai yêu cầu chuyển chủ:
+Example of two ownership transfer requests:
 
 ```text
 Given:
-    SA thuộc A, ownership_version = 4
-    Có yêu cầu T1 từ A sang B
-    Có yêu cầu T2 từ A sang C
-    Cả hai được tạo dựa trên ownership_version = 4
+    SA belongs to A, ownership_version = 4
+    Transfer T1 exists from A to B
+    Transfer T2 exists from A to C
+    Both were created based on ownership_version = 4
 
 When:
-    Hai transaction cạnh tranh tại bước hoàn tất
+    Two transactions race at the completion step
 
 Then:
-    Chỉ một yêu cầu được COMPLETED
-    SA có đúng một owner và ownership_version = 5
-    Yêu cầu còn lại không tự áp dụng trên thế hệ sở hữu mới
-    Entitlement độc quyền không đồng thời hoạt động cho cả B và C
+    Only one request becomes COMPLETED
+    SA has exactly one owner and ownership_version = 5
+    The other request does not auto-apply on the new ownership generation
+    Exclusive entitlements are not simultaneously active for both B and C
 ```
 
-Dùng barrier hoặc cơ chế điều phối transaction để tạo cạnh tranh thật; không chỉ gọi tuần tự hoặc dùng độ trễ ngẫu nhiên. Kiểm thử trên cơ sở dữ liệu có ngữ nghĩa transaction tương ứng với môi trường triển khai; mock repository không chứng minh được hành vi khóa.
+Use barriers or transaction coordination mechanisms to create real contention; do not just invoke sequentially or use random delays. Test against a database with transaction semantics matching the deployment environment; mock repositories do not prove locking behavior.
 
-Những cuộc đua cần kiểm tra thêm:
+Additional races to test:
 
-- Thu hồi membership cạnh tranh với đổi gói, theo thứ tự khóa và điểm tuần tự hóa đã chọn.
-- Lệnh hủy gia hạn cạnh tranh với chuyển chủ: không có lệnh cũ vượt qua điều kiện chặn hoặc tác động sai thế hệ.
-- Hai người cùng được cấp ghế cuối: không vượt số ghế.
-- Hai người quản trị cuối cùng cùng rời account: invariant về người quản trị còn lại được giữ nếu sản phẩm yêu cầu.
-- Đọc entitlement từ cache trong lúc chuyển chủ: đáp ứng mức trễ thu hồi đã cam kết; nếu yêu cầu tức thời thì có kiểm tra thế hệ tại điểm dùng quyền.
+- Membership revocation racing with plan change, per the chosen lock order and serialization point.
+- Cancel-renewal command racing with ownership transfer: no stale command bypasses blocking conditions or affects the wrong generation.
+- Two users concurrently assigned the last seat: seat limit is never exceeded.
+- Last two administrators leaving the account simultaneously: remaining-admin invariant holds if required by the product.
+- Reading entitlements from cache during ownership transfer: meets committed revocation latency; if immediate revocation is required, generation is checked at enforcement time.
 
-### 13.4. Retry, sự kiện và lỗi giữa chừng
+### 13.4. Retries, events, and mid-flight failures
 
-- Gửi cùng lệnh với cùng khóa hai lần: một hiệu ứng, biên nhận nhất quán khi người gọi còn quyền.
-- Gửi cùng khóa nhưng đổi thuê bao hoặc account đích: xung đột, không thực hiện lệnh mới.
-- Giả lập mất phản hồi sau commit rồi retry: không tạo thêm chuyển chủ hoặc billing command.
-- Gây lỗi sau cập nhật owner nhưng trước ghi outbox: transaction rollback cả owner, lịch sử và entitlement nội bộ liên quan.
-- Gửi lại cùng webhook: không cấp thêm quyền hoặc xử lý thanh toán hai lần.
-- Gửi hai sự kiện khác ID nhưng thứ tự cũ/mới đảo nhau: trạng thái không lùi trái quy tắc.
-- Giả lập worker chết sau khi nhà cung cấp xử lý nhưng trước khi lưu kết quả: phục hồi bằng cùng định danh lệnh hoặc tra cứu, không mặc định gọi một lệnh mới.
-- Gửi sự kiện thanh toán cũ sau chuyển chủ: không ghi đè owner và không cấp quyền cho sai account.
+- Send the same command with the same key twice: single side effect, consistent receipt while caller still has permission.
+- Send the same key but change target subscription or account: conflict, new command not executed.
+- Simulate lost response after commit then retry: no extra ownership transfer or billing command created.
+- Inject failure after updating owner but before writing outbox: transaction rolls back owner, history, and related internal entitlements together.
+- Replay the same webhook: no extra entitlement grant or double payment processing.
+- Send two events with different IDs in reversed old/new order: state does not regress against rules.
+- Simulate worker crash after provider processing but before saving result: recover using the same command identifier or lookup, without defaulting to issuing a new command.
+- Send a stale payment event after ownership transfer: does not overwrite owner and does not grant rights to the wrong account.
 
-Với hệ thống có nhiều bước, có thể sinh chuỗi lệnh như mua, mời thành viên, cấp ghế, thu hồi quyền, hủy, chuyển chủ, retry và nhận webhook. Sau mỗi chuỗi, kiểm tra O1–O9 cùng các invariant về số ghế và trạng thái thanh toán mà sản phẩm đã chọn.
+For multi-step systems, generate sequences of commands such as purchase, invite member, assign seat, revoke access, cancel, transfer ownership, retry, and receive webhooks. After each sequence, verify invariants O1–O9 along with the product's chosen seat count and payment state invariants.
 
-## 14. Audit và các câu hỏi tự kiểm tra
+## 14. Audit and self-check questions
 
-Audit nghiệp vụ nên đủ để giải thích một thay đổi: actor thực tế, account đang thao tác, subscription, hành động, owner trước/sau, `ownership_version`, `version`, transfer hoặc billing command liên quan, thời gian do server tạo và correlation ID.
+Business audit logs should be sufficient to explain a change: actual actor, target account, subscription, action, before/after owner, `ownership_version`, `version`, related transfer or billing command, server-generated timestamp, and correlation ID.
 
-Audit thay đổi thành công cần commit cùng dữ liệu nghiệp vụ. Nỗ lực truy cập chéo account hoặc sửa trường sở hữu bị chặn có thể được ghi qua kênh nhật ký bảo mật phù hợp; tránh để log chứa token lời mời, bí mật webhook, thông tin phương thức thanh toán hoặc toàn bộ hóa đơn.
+Audits for successful changes should commit alongside business data. Blocked cross-account access attempts or attempts to tamper with ownership fields can be logged via an appropriate security logging channel; avoid logging invitation tokens, webhook secrets, payment method details, or full invoices.
 
-Theo dõi các dấu hiệu như nhiều lần thử ID ngoài phạm vi, yêu cầu sửa owner qua endpoint thông thường, checkout không có ánh xạ, lệnh treo qua thời điểm chuyển chủ và entitlement không khớp owner hiện tại. Đối soát nên phát hiện thuê bao có nhiều mapping mâu thuẫn, quyền còn cấp cho account cũ hoặc lệnh bên ngoài chưa có kết quả nội bộ.
+Monitor signals such as repeated attempts against out-of-scope IDs, requests trying to modify owner via standard endpoints, unmapped checkouts, commands left hanging across an ownership transfer, and entitlements mismatched with the current owner. Reconciliation should detect subscriptions with conflicting mappings, entitlements still granted to an old account, or external commands lacking internal outcomes.
 
-Trước khi coi thiết kế đã bảo vệ được quyền sở hữu, cần trả lời rõ:
+Before considering a design to have protected ownership, answer clearly:
 
-1. Chủ sở hữu là account ổn định hay đang bị suy từ người tạo, người trả tiền hoặc email?
-2. Mỗi lệnh có kiểm tra đúng đối tượng, quyền hiện tại và trạng thái không?
-3. Những trường nào client không bao giờ được tự đặt?
-4. Checkout, callback, portal và webhook có cùng dùng ánh xạ nội bộ đáng tin không?
-5. Rời tổ chức hoặc đổi người quản trị có giữ thuê bao cho đúng account không?
-6. Chuyển chủ có kiểm tra cả hai bên, phiên bản, lệnh đang dở và ranh giới dữ liệu lịch sử không?
-7. Cache, token và job nền có tuân theo việc thu hồi hoặc chuyển quyền không?
-8. Khi retry, nhận sự kiện trùng hoặc xử lý đồng thời, hệ thống có giữ được một owner và đúng phạm vi entitlement không?
+1. Is the owner a stable account, or is it inferred from the creator, payer, or email?
+2. Does every command verify the exact object, current permissions, and state?
+3. Which fields can clients never set themselves?
+4. Do checkout, callbacks, portals, and webhooks all use the same trusted internal mapping?
+5. Does leaving an organization or changing administrators keep the subscription with the right account?
+6. Does ownership transfer verify both parties, versioning, in-flight commands, and historical data boundaries?
+7. Do caches, tokens, and background jobs honor revocation or ownership transfer?
+8. Under retries, duplicate events, or concurrent processing, does the system preserve a single owner and exact entitlement scope?
 
-Quyền sở hữu thuê bao là một quan hệ nghiệp vụ được duy trì qua toàn bộ vòng đời dịch vụ. Khi account sở hữu, quyền quản trị, nguồn thanh toán và quyền sử dụng được mô hình hóa rõ, hệ thống có cơ sở để kiểm tra từng hành động và ngăn việc chuyển quyền ngoài ý muốn.
+Subscription ownership is a business relationship maintained across the entire service lifecycle. When the owning account, administrative permissions, payment source, and usage rights are clearly modeled, the system has a solid basis to verify every action and prevent unintended privilege transfer.

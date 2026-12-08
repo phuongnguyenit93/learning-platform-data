@@ -1,24 +1,24 @@
-# Phân biệt broker, producer, consumer và nhóm consumer
+# Distinguishing Broker, Producer, Consumer, and Consumer Group
 
-Trong kiến trúc microservices, **giao tiếp bất đồng bộ** cho phép một dịch vụ gửi thông điệp và tiếp tục công việc mà không phải chờ dịch vụ đích hoàn thành ngay. Để thiết kế đúng cần phân biệt bốn thành phần:
+In microservices architecture, **asynchronous communication** allows a service to send a message and continue its work without waiting for the target service to finish immediately. To design this properly, four components must be distinguished:
 
-- **Producer** là bên tạo và gửi thông điệp.
-- **Broker** là hệ thống nhận, lưu và định tuyến hoặc phục vụ thông điệp theo giao thức và cấu hình.
-- **Consumer** là bên nhận, đọc và xử lý thông điệp trong phạm vi nghiệp vụ mình sở hữu.
-- **Consumer group** là một tập consumer phối hợp chia khối lượng đọc/xử lý theo cơ chế của hệ thống nhắn tin. Với Apache Kafka, nhóm có group ID và tiến độ offset riêng; với RabbitMQ queue cổ điển, nhiều worker cùng queue là mô hình competing consumers tương tự về mục đích chia việc nhưng không phải cùng một cơ chế.
+- **Producer** is the party that creates and sends messages.
+- **Broker** is the system that receives, stores, and routes or serves messages according to its protocol and configuration.
+- **Consumer** is the party that receives, reads, and processes messages within the business scope it owns.
+- **Consumer group** is a set of consumers coordinating to divide read/processing workload according to the messaging system's mechanism. In Apache Kafka, a group has a group ID and independent offset progress; in classic RabbitMQ queues, multiple workers on the same queue form a competing-consumers model similar in work-sharing purpose, though not the same mechanism.
 
-Bốn vai trò trả lời bốn câu hỏi khác nhau: **Ai công bố? Ai vận chuyển và giữ? Ai thực thi? Những instance nào chia nhau công việc?** Không nên gọi mọi subscriber là “consumer group”, hoặc mặc định broker đảm bảo mọi business action chỉ xảy ra đúng một lần.
+The four roles answer four different questions: **Who publishes? Who transports and stores? Who executes? Which instances split the work?** You should not call every subscriber a "consumer group," nor assume the broker guarantees every business action happens only once.
 
-Bài này áp dụng cho một hệ thống thương mại điện tử gồm Ordering, Inventory, Payments, Notifications và Analytics. Cách diễn giải phân biệt nguyên lý chung với hành vi đặc thù của Kafka và RabbitMQ, tránh áp dụng nhầm partition, offset hay ACK giữa các nền tảng.
+This lesson applies to an e-commerce system comprising Ordering, Inventory, Payments, Notifications, and Analytics. The explanation distinguishes general principles from platform-specific behaviors of Kafka and RabbitMQ to avoid misapplying partitions, offsets, or ACKs across platforms.
 
-## 1. Sơ đồ tổng quát
+## 1. High-Level Diagram
 
 ~~~text
          PRODUCER                            BROKER
 +----------------------+     +------------------------------------+
 | Ordering Service     |     | Topic / Exchange / Queue           |
-| - commit Order       |---->| - nhận và route message             |
-| - outbox publisher   |     | - lưu và phân phối theo cấu hình    |
+| - commit Order       |---->| - receive and route messages       |
+| - outbox publisher   |     | - store and distribute per config  |
 +----------------------+     +------------------------------------+
                                              |
                           +------------------+-------------------+
@@ -29,43 +29,43 @@ Bài này áp dụng cho một hệ thống thương mại điện tử gồm Or
                    | Worker A1 |       | Worker N1 |       | Worker U1 |
                    | Worker A2 |       | Worker N2 |       +-----------+
                    +-----------+       +-----------+
-                      chia tải             chia tải
+                   load sharing        load sharing
 ~~~
 
-Một event OrderPlaced có thể được mỗi nhóm logic tiếp nhận riêng: Analytics cập nhật báo cáo, Notifications tạo yêu cầu gửi email và Audit lưu lịch sử. Bên trong nhóm Analytics, các worker có thể chia nhau partition hoặc message; **không cần tất cả worker cùng xử lý mỗi event**.
+An OrderPlaced event can be received independently by each logical group: Analytics updates reports, Notifications creates email requests, and Audit stores history. Inside the Analytics group, workers can split partitions or messages; **not every worker needs to process every event**.
 
-Nếu cần nhiều ứng dụng cùng nhận mọi event, phải tạo subscription/group/queue độc lập phù hợp với broker. Nếu chỉ muốn tăng năng lực xử lý của một ứng dụng, tăng consumer instance trong cùng đơn vị chia tải theo giới hạn nền tảng.
+If multiple applications must all receive every event, you must create independent subscriptions/groups/queues appropriate to the broker. If you only want to increase processing capacity for one application, add consumer instances within the same work-sharing unit subject to platform limits.
 
-## 2. Bảng phân biệt bốn vai trò
+## 2. Comparison Table of the Four Roles
 
-| Vai trò | Chức năng chủ yếu | Đối tượng nó biết | Trách nhiệm không thuộc về nó |
+| Role | Primary Function | What It Knows About | Responsibilities Not Belonging to It |
 | --- | --- | --- | --- |
-| Producer | Tạo message, chọn key/destination, publish, quản lý kết quả gửi | Hợp đồng message và nơi công bố | Chứng minh mọi subscriber đã xử lý xong |
-| Broker | Nhận, định tuyến, giữ, phân phối hoặc phục vụ log; quản lý transport | Topic, queue, partition, subscriber/connection | Xác định bất biến thanh toán, kho hoặc đơn hàng |
-| Consumer | Deserialize, xử lý nghiệp vụ, ghi dữ liệu, xác nhận tiến độ | Contract, business key, local transaction | Cập nhật trực tiếp dữ liệu của service khác |
-| Consumer group | Phối hợp các consumer để chia việc trên nguồn dữ liệu | Thành viên, assignment/đơn vị tiến độ theo nền tảng | Làm cho mọi ứng dụng khác nhau đều nhận message |
+| Producer | Create messages, pick key/destination, publish, handle send results | Message contract and publish destination | Proving every subscriber finished processing |
+| Broker | Receive, route, store, distribute or serve logs; manage transport | Topics, queues, partitions, subscribers/connections | Enforcing payment, inventory, or order invariants |
+| Consumer | Deserialize, execute business logic, write data, confirm progress | Contracts, business keys, local transactions | Directly updating another service's data |
+| Consumer group | Coordinate consumers to split work over a data source | Members, assignment/progress unit per platform | Making different applications all receive every message |
 
-Một service có thể vừa là consumer vừa là producer. Ví dụ Inventory **consume** ReserveStock command, kiểm tra số lượng tồn rồi **produce** StockReserved event sau khi transaction giữ hàng thành công.
+A single service can be both a consumer and a producer. For example, Inventory **consumes** the ReserveStock command, checks stock levels, and then **produces** a StockReserved event after the reservation transaction succeeds.
 
-## 3. Producer: ai tạo và phát thông điệp?
+## 3. Producer: Who Creates and Emits Messages?
 
-Producer có thể là API handler, application service, worker hoặc một publisher đọc transactional outbox. Nhiệm vụ cốt lõi là công bố **đúng thông điệp, đúng thời điểm, đúng nguồn có thẩm quyền**.
+A producer can be an API handler, application service, worker, or a publisher reading a transactional outbox. Its core job is to publish the **right message, at the right time, from the authoritative source**.
 
-Ví dụ Ordering sở hữu Order nên có quyền phát OrderPlaced. Analytics đọc OrderPlaced để tính báo cáo, nhưng không trở thành owner của sự kiện OrderPlaced.
+For instance, Ordering owns Orders and therefore has authority to emit OrderPlaced. Analytics reads OrderPlaced to compute reports, but does not become the owner of the OrderPlaced event.
 
-Producer cần xác định:
+A producer must define:
 
-1. **Ngữ nghĩa:** command yêu cầu việc gì hay event xác nhận fact nào đã xảy ra?
-2. **Destination:** topic, queue, exchange/routing key nào?
-3. **Key:** orderId, customerId hay business ID nào cần bảo đảm phân vùng/thứ tự?
-4. **Schema:** tên message, schemaVersion, dữ liệu cần thiết, đơn vị tiền, thời gian và semantics.
-5. **Identity:** messageId/eventId/commandId ổn định để truy vết và xử lý trùng.
-6. **Reliability:** lúc nào được coi là publish đã được broker chấp nhận?
-7. **Retry:** nếu mất ACK hoặc timeout, gửi lại như thế nào?
-8. **Security:** producer có quyền publish đích đó không, payload có thông tin nhạy cảm không?
-9. **Observability:** publish failure, retry, outbox age và throughput có được đo không?
+1. **Semantics:** is this a command requesting work or an event confirming a fact that happened?
+2. **Destination:** which topic, queue, or exchange/routing key?
+3. **Key:** which orderId, customerId, or business ID needs partitioning/ordering guarantees?
+4. **Schema:** message name, schemaVersion, required fields, currency units, timestamps, and semantics.
+5. **Identity:** stable messageId/eventId/commandId for tracing and deduplication.
+6. **Reliability:** when is a publish considered accepted by the broker?
+7. **Retry:** if an ACK is lost or times out, how is it retried?
+8. **Security:** is the producer authorized to publish to that destination, and does the payload contain sensitive data?
+9. **Observability:** are publish failures, retries, outbox age, and throughput measured?
 
-Ví dụ integration event:
+Integration event example:
 
 ~~~json
 {
@@ -85,21 +85,21 @@ Ví dụ integration event:
 }
 ~~~
 
-Event này mô tả một đơn đã được ghi nhận, **không** có nghĩa email xác nhận đã gửi, tồn kho đã giữ hay thanh toán đã hoàn tất. Broker ACK cho producer cũng không chứng minh các bước phía consumer đã thành công.
+This event describes that an order was recorded; it **does not** mean the confirmation email was sent, stock was reserved, or payment was completed. A broker ACK to the producer also does not prove downstream consumer steps succeeded.
 
-### 3.1. Đừng publish event không tương ứng trạng thái đã commit
+### 3.1. Do Not Publish Events That Do Not Match Committed State
 
-Một lỗi thường gặp:
+A common bug:
 
 ~~~text
 1. INSERT INTO orders ...
 2. COMMIT
 3. Publish OrderPlaced
-4. Process crash giữa bước 2 và bước 3
-=> Có đơn hàng nhưng sự kiện không được công bố.
+4. Process crashes between step 2 and step 3
+=> Order exists, but the event is never published.
 ~~~
 
-Dùng **transactional outbox** để lưu Order và bản ghi event trong cùng giao dịch database:
+Use a **transactional outbox** to store the Order and event record in the same database transaction:
 
 ~~~text
 BEGIN TRANSACTION
@@ -108,48 +108,48 @@ BEGIN TRANSACTION
 COMMIT
 
 Outbox publisher:
-  đọc record chưa phát
-  gửi tới broker
-  ghi nhận đã phát hoặc retry
+  read unpublished records
+  send to broker
+  mark as published or retry
 ~~~
 
-Nếu publisher đã gửi nhưng chết trước khi đánh dấu, nó có thể gửi trùng khi chạy lại. Producer cần giữ nguyên eventId của cùng logical event và consumer phải idempotent. Outbox giải quyết bài toán dual-write giữa state và bản ghi gửi, không tạo giao dịch nguyên tử với database của các consumer.
+If the publisher sends the message but crashes before marking it, it may send duplicates upon restart. Producers must keep the same eventId for the same logical event, and consumers must be idempotent. Outbox solves the dual-write problem between state and the publish record; it does not create an atomic transaction with consumers' databases.
 
-## 4. Broker: hạ tầng truyền thông trung gian
+## 4. Broker: Intermediate Messaging Infrastructure
 
-Broker có thể hỗ trợ:
+A broker can support:
 
-- Nhận message từ producer và xác nhận theo cấu hình durability.
-- Route theo topic, queue, exchange, routing key hoặc partition.
-- Lưu message đến khi được xử lý hoặc hết retention, tùy kiểu broker.
-- Phục vụ consumer pull/poll hoặc đẩy delivery đến consumer.
-- Giám sát client connection, phân phối tải, retry/redelivery, offset/ACK tùy nền tảng.
-- Chặn truy cập trái phép, áp quota, replication và cơ chế hồi phục sau node failure.
-- Cung cấp metric về backlog, throughput, latency, disk/memory và availability.
+- Receiving messages from producers and acknowledging according to durability settings.
+- Routing by topic, queue, exchange, routing key, or partition.
+- Storing messages until processed or until retention expires, depending on broker type.
+- Serving pull/poll consumers or pushing deliveries to consumers.
+- Monitoring client connections, load distribution, retry/redelivery, and offsets/ACKs depending on platform.
+- Blocking unauthorized access, enforcing quotas, replication, and recovery after node failures.
+- Exposing metrics on backlog, throughput, latency, disk/memory, and availability.
 
-**Broker không tự chạy nghiệp vụ của Ordering hay Inventory.** Một message được broker giữ an toàn không chứng minh business invariant của consumer đã được kiểm tra hoặc side effect đã hoàn tất.
+**The broker does not run Ordering or Inventory business logic.** A message safely held by a broker does not prove consumer business invariants were checked or side effects finished.
 
-### 4.1. Các khái niệm hạ tầng không đồng nghĩa nhau
+### 4.1. Infrastructure Concepts Are Not Synonymous
 
-| Khái niệm | Ý nghĩa cần nhớ |
+| Concept | Key Meaning to Remember |
 | --- | --- |
-| Topic | Kênh/luồng message; trong Kafka gồm các partition |
-| Partition | Một log có thứ tự riêng trong Kafka, hỗ trợ phân tải theo key |
-| Offset | Vị trí record trong partition; consumer group theo dõi tiến độ |
-| Queue | Hàng chờ để giao message cho worker, thường có ACK/NACK |
-| Exchange | Điểm nhận message trong RabbitMQ và định tuyến đến queue |
-| Routing key | Thuộc tính để định tuyến trong RabbitMQ |
-| Consumer group | Nhóm consumer phối hợp đọc, có semantics cụ thể trong Kafka |
-| Subscription | Quan hệ đăng ký nhận một luồng/loại message |
-| Acknowledgment | Tín hiệu chấp nhận/giao/xử lý tùy giao thức và mức |
-| Retention | Thời gian/kích thước broker giữ record cho phép đọc lại |
-| DLQ/DLT | Đích chứa message không xử lý thành công sau chính sách retry |
+| Topic | Message channel/stream; in Kafka consists of partitions |
+| Partition | An independent ordered log in Kafka supporting key-based sharding |
+| Offset | Record position in a partition; consumer groups track progress with it |
+| Queue | Waiting line for delivering messages to workers, typically with ACK/NACK |
+| Exchange | Message entry point in RabbitMQ that routes to queues |
+| Routing key | Attribute used for routing in RabbitMQ |
+| Consumer group | Group of consumers coordinating reads, with specific semantics in Kafka |
+| Subscription | Registered relationship to receive a message stream/type |
+| Acknowledgment | Signal of acceptance/delivery/processing depending on protocol and level |
+| Retention | Duration/size the broker keeps records available for re-reading |
+| DLQ/DLT | Destination holding messages that failed processing after retry policy |
 
-Không nên suy ra “message đã ACK thì biến mất” đối với Kafka: commit offset chỉ ghi tiến độ nhóm, còn record vẫn tồn tại theo chính sách retention hoặc compaction. Trong queue cổ điển, khi delivery được ACK hợp lệ, message thường được xóa khỏi queue theo semantics của loại queue đó.
+Do not infer "an ACKed message disappears" in Kafka: committing an offset only records group progress, while records remain according to retention or compaction policies. In classic queues, once a delivery is validly ACKed, the message is typically removed from the queue according to that queue type's semantics.
 
-## 5. Kafka: topic, partition và offset
+## 5. Kafka: Topics, Partitions, and Offsets
 
-Kafka lưu event trong topic nhiều partition:
+Kafka stores events in multi-partition topics:
 
 ~~~text
 Topic: order-events
@@ -159,11 +159,11 @@ Partition 1: offset 0, 1, 2, 3, ...
 Partition 2: offset 0, 1, 2, 3, ...
 ~~~
 
-Producer gửi record vào một partition. Nếu record của cùng orderId dùng key ổn định, chúng thường được định tuyến vào cùng partition theo partitioner, giúp xử lý theo thứ tự của partition. **Kafka không bảo đảm thứ tự toàn topic khi có nhiều partition.**
+Producers send records to a partition. If records for the same orderId use a stable key, they are typically routed to the same partition by the partitioner, enabling per-partition ordered processing. **Kafka does not guarantee topic-wide ordering across multiple partitions.**
 
-Consumer thường dùng poll/fetch để đọc record, xử lý rồi commit offset theo chiến lược cấu hình. Một topic có thể được nhiều consumer group độc lập đọc; mỗi group có tiến độ riêng. Khi một group đã xử lý record, group khác vẫn có thể đọc cùng record.
+Consumers usually poll/fetch records, process them, and commit offsets according to configured strategy. One topic can be read by multiple independent consumer groups; each group has its own progress. When one group has processed a record, other groups can still read the same record.
 
-Ví dụ:
+Example:
 
 ~~~text
 Topic order-events: P0 P1 P2 P3
@@ -179,17 +179,17 @@ Group: audit-orders
   audit-1 -> P0,P1,P2,P3
 ~~~
 
-Analytics có hai instance chia việc trong group, còn Notifications và Audit mỗi bên đều có quyền đọc toàn bộ luồng theo tiến độ riêng.
+Analytics has two instances sharing work inside its group, while Notifications and Audit each get to read the entire stream at their own pace.
 
-### 5.1. Partition ảnh hưởng khả năng scale
+### 5.1. Partitions Constrain Scaling
 
-Trong cơ chế group assignment tiêu chuẩn, một partition của topic được giao cho tối đa một active consumer trong group tại một thời điểm. Nếu group có bốn partition nhưng chạy sáu consumer, ít nhất hai instance có thể không có partition để đọc. Tăng replicas sẽ không tăng song song vô hạn.
+Under standard group assignment, a topic partition is assigned to at most one active consumer within a group at any given time. If a topic has four partitions but you run six consumers in a group, at least two instances may have no partitions to read. Adding replicas will not scale parallelism indefinitely.
 
-Nếu một customerId rất nóng dẫn đến phần lớn event vào cùng partition, một consumer có thể thành nút cổ chai dù các consumer khác đang rảnh. Cần xem lại key, partitioning hoặc mô hình workload, nhưng đổi key khi cần ordering có thể làm mất thứ tự logic.
+If a very hot customerId sends most events to one partition, one consumer can become a bottleneck even while others sit idle. You must review keys, partitioning, or workload modeling, keeping in mind that changing keys when ordering is required can break logical order.
 
-### 5.2. Consumer group trong Kafka
+### 5.2. Consumer Groups in Kafka
 
-Group ID đại diện một đơn vị tiêu thụ logic:
+A Group ID represents one logical consuming unit:
 
 ~~~properties
 analytics.group.id=analytics-order-projection
@@ -197,13 +197,13 @@ notifications.group.id=order-notifications
 audit.group.id=order-audit
 ~~~
 
-Nếu Analytics và Notifications dùng **cùng group.id**, Kafka có thể phân partition giữa hai ứng dụng: mỗi bên chỉ thấy một phần event. Đây là lỗi thiết kế nghiêm trọng khi cả hai cần nhận đầy đủ OrderPlaced.
+If Analytics and Notifications share the **same group.id**, Kafka can split partitions between the two applications: each sees only part of the events. That is a serious design bug when both need all OrderPlaced events.
 
-Ngược lại, nếu mỗi replica Notifications được cấp group ID khác nhau, chúng có thể đều đọc mỗi record và tạo nhiều yêu cầu gửi email. Các replica để chia tải của **cùng chức năng** phải phối hợp trong một group, với xử lý idempotency riêng.
+Conversely, if each Notifications replica is given a different group ID, they may all read every record and trigger duplicate emails. Replicas scaling the **same function** must coordinate within one group, alongside proper idempotency handling.
 
-## 6. RabbitMQ: exchange, binding và queue
+## 6. RabbitMQ: Exchanges, Bindings, and Queues
 
-Trong RabbitMQ với AMQP 0-9-1, producer có thể publish vào exchange. Exchange áp dụng routing/binding để gửi bản sao đến một hoặc nhiều queue:
+In RabbitMQ with AMQP 0-9-1, producers publish to an exchange. The exchange applies routing/bindings to send copies to one or more queues:
 
 ~~~text
 Ordering
@@ -223,47 +223,47 @@ Exchange: orders.events
           -> audit worker U1
 ~~~
 
-Mỗi **queue riêng** có thể nhận bản sao message theo binding. Nhiều consumer trên **một queue** cạnh tranh nhận delivery; thường một consumer nhận một lần giao, broker có thể redeliver nếu ACK thiếu hoặc connection mất.
+Each **separate queue** can receive message copies per its bindings. Multiple consumers on **one queue** compete for deliveries; typically one consumer receives a given delivery, and the broker can redeliver if ACK is missing or the connection drops.
 
-RabbitMQ queue cổ điển không có group.id và offset log giống Kafka. Có thể gọi các worker dùng chung queue là “nhóm consumer” trong ngôn ngữ giải thích, nhưng đừng áp dụng các quy tắc Kafka partition/replay sang queue. RabbitMQ Streams có semantics khác và cần đọc theo loại destination được triển khai.
+Classic RabbitMQ queues do not have Kafka-style `group.id` and offset logs. You might colloquially call workers sharing a queue a "consumer group," but do not apply Kafka partition/replay rules to classic queues. RabbitMQ Streams have different semantics and must be understood according to the deployed destination type.
 
-### 6.1. Quy tắc fan-out và chia việc
+### 6.1. Rules for Fan-Out and Work Sharing
 
-- **Muốn Analytics và Notifications đều biết event:** hai queue hoặc subscription độc lập.
-- **Muốn Analytics xử lý nhanh hơn:** nhiều worker cùng queue analytics.
-- **Muốn Audit đọc lịch sử:** cần thiết kế khả năng giữ/replay dữ liệu phù hợp, vì queue ACK không tự cung cấp log lịch sử như Kafka.
-- **Muốn gửi một command tới một owner:** dùng queue/destination mà owner kiểm soát, tránh nhiều business handler khác nhau cùng thực thi một tác vụ.
+- **Want both Analytics and Notifications to receive the event:** two independent queues or subscriptions.
+- **Want Analytics to process faster:** multiple workers on the same analytics queue.
+- **Want Audit to read history:** design appropriate retention/replay capability, since queue ACKs do not inherently preserve a historical log like Kafka.
+- **Want to send a command to a single owner:** use a queue/destination controlled by that owner, avoiding multiple different business handlers executing the same task.
 
-## 7. Consumer: bên xử lý và quyết định side effect
+## 7. Consumer: Who Processes and Decides Side Effects
 
-Consumer là instance thực tế nhận message từ broker: một pod, process, worker thread hoặc client được quản lý bởi framework. Một consumer tốt phải xử lý:
+A consumer is the actual runtime instance receiving messages from the broker: a pod, process, worker thread, or framework-managed client. A good consumer must handle:
 
-1. Deserialize và kiểm tra schema/version.
-2. Xác nhận messageType phù hợp với handler.
-3. Kiểm tra quyền/nguồn thông điệp nếu ranh giới tin cậy yêu cầu.
-4. Xác định message ID và business operation ID để chống trùng.
-5. Kiểm tra invariant cục bộ và điều kiện đồng thời.
-6. Thực hiện thay đổi trong local transaction.
-7. Ghi inbox/processed ID cùng transaction nếu dùng idempotency database.
-8. Ghi event kết quả vào outbox nếu cần.
-9. Chỉ ACK hoặc commit offset sau khi đạt mốc lưu trạng thái theo hợp đồng.
-10. Ghi metrics, trace, retry, DLQ và trạng thái lỗi để phục hồi.
+1. Deserialize and validate schema/version.
+2. Verify messageType matches the handler.
+3. Check permissions/message origin if trust boundaries require it.
+4. Extract message ID and business operation ID for deduplication.
+5. Check local invariants and concurrency conditions.
+6. Apply changes within a local transaction.
+7. Record inbox/processed ID in the same transaction if using a database for idempotency.
+8. Write resulting events to an outbox if needed.
+9. Only ACK or commit offset after reaching the contracted durable persistence point.
+10. Record metrics, traces, retries, DLQ entries, and failure states for recovery.
 
-Ví dụ Inventory nhận ReserveStock: nó **không** tin rằng chỉ vì message đến từ Ordering thì kho chắc chắn còn hàng. Nó phải kiểm tra trạng thái Inventory authoritative, bảo vệ race condition khi hai command cùng giữ một SKU, rồi công bố StockReserved hoặc ReservationRejected.
+For example, when Inventory receives ReserveStock, it does **not** assume stock is available just because Ordering sent the message. It must check authoritative Inventory state, guard against race conditions when two commands compete for the same SKU, and then publish StockReserved or ReservationRejected.
 
-Ví dụ Analytics nhận OrderPlaced: nó cập nhật projection/reporting của chính nó, không tự sửa bảng Order do Ordering sở hữu.
+When Analytics receives OrderPlaced, it updates its own projection/reporting tables rather than directly modifying Order tables owned by Ordering.
 
-### 7.1. Một consumer có thể vừa nhận event vừa gửi command
+### 7.1. A Consumer Can Both Receive Events and Send Commands
 
-Notifications nhận event OrderPlaced rồi quyết định tạo command nội bộ SendReceiptEmail. Khi email provider xác nhận nhận tác vụ theo contract, Notifications có thể phát EmailDispatched. Đây là chuỗi hành vi của consumer/producer trong cùng service, không thay đổi ý nghĩa nguyên bản của OrderPlaced.
+Notifications receives the OrderPlaced event and decides to create an internal SendReceiptEmail command. Once the email provider accepts the job per contract, Notifications can emit EmailDispatched. This is consumer/producer chaining within the same service without changing the original meaning of OrderPlaced.
 
-## 8. Consumer group: chia việc trong một ứng dụng logic
+## 8. Consumer Group: Sharing Work Within One Logical Application
 
-Hãy phân biệt hai mong muốn:
+Distinguish two goals:
 
-**Fan-out:** “Mỗi ứng dụng Analytics, Notifications và Audit đều phải nhận bản tin.” Giải pháp là những subscription/group/queue độc lập.
+**Fan-out:** "Analytics, Notifications, and Audit must all receive the message." The solution is independent subscriptions/groups/queues.
 
-**Load sharing:** “Analytics có nhiều bản tin, hãy chia cho các worker của Analytics.” Giải pháp là nhiều consumer trong cùng group/queue.
+**Load sharing:** "Analytics has heavy message volume; split it among Analytics workers." The solution is multiple consumers within the same group/queue.
 
 ~~~text
                        OrderPlaced
@@ -275,77 +275,77 @@ Hãy phân biệt hai mong muốn:
                 Analytics  Notify   Audit
                 group      group    group
                A1 A2 A3    N1 N2     U1
-                 chia tải   chia tải  nhận độc lập
+             load share  load share  independent
 ~~~
 
-Mỗi consumer group có thể scale theo nhu cầu của ứng dụng. Một consumer group không bao trùm tất cả service có subscribe topic.
+Each consumer group can scale according to its application's needs. A single consumer group does not encompass every service subscribed to the topic.
 
-### 8.1. Rebalance trong Kafka
+### 8.1. Rebalances in Kafka
 
-Khi consumer vào hoặc rời group, assignment có thể thay đổi. Kafka thực hiện rebalance theo coordinator và giao thức/group protocol được dùng. Consumer mới có thể nhận lại partition từ consumer cũ, gồm message mà phiên bản cũ đã xử lý business side effect nhưng chưa commit offset.
+When consumers join or leave a group, assignments can change. Kafka performs a rebalance according to the coordinator and the group protocol in use. A new consumer may take over a partition from an old consumer, including messages where the old instance already executed the business side effect but had not yet committed the offset.
 
-Vì vậy consumer phải:
+Therefore, consumers must:
 
-- Có idempotency tại database hoặc external effect.
-- Không commit offset sớm nếu bản tin còn đang xử lý.
-- Cấu hình thời gian xử lý, heartbeat và graceful shutdown phù hợp.
-- Theo dõi rebalance count/duration, lag và số lần redelivery.
-- Xử lý mixed-version an toàn trong rolling deployment.
+- Enforce idempotency in the database or external effect.
+- Never commit offsets early while messages are still in progress.
+- Configure processing timeouts, heartbeats, and graceful shutdown appropriately.
+- Monitor rebalance count/duration, lag, and redelivery counts.
+- Handle mixed versions safely during rolling deployments.
 
-Số instance tăng giảm có thể giúp scale, nhưng cũng khiến rebalance và temporary pause; autoscaling phải cân bằng lợi ích throughput với chi phí đó.
+Scaling instances up and down helps throughput, but also causes rebalances and temporary pauses; autoscaling must balance throughput gains against that overhead.
 
-### 8.2. Competing consumers trong RabbitMQ
+### 8.2. Competing Consumers in RabbitMQ
 
-Các worker cùng subscribe một queue được phân phối các message theo availability, prefetch, priority và policy của queue. Khi một worker chết với message chưa ACK, broker có thể redeliver. Một message có thể không được xử lý đúng một lần ở tầng business.
+Workers subscribed to the same queue are dispatched messages according to availability, prefetch, priority, and queue policy. When a worker dies with unACKed messages, the broker can redeliver them. A message is not guaranteed to be processed strictly once at the business layer.
 
-Trong trường hợp cần mọi ứng dụng đều nhận một bản sao, tạo thêm queue/binding, không chỉ thêm worker ứng dụng khác vào queue hiện có.
+When every application needs a copy, create additional queues/bindings rather than adding another application's workers to an existing queue.
 
-## 9. Delivery guarantees và các mốc xác nhận
+## 9. Delivery Guarantees and Confirmation Milestones
 
-| Mốc | Điều đã biết | Điều vẫn chưa biết |
+| Milestone | What Is Known | What Remains Unknown |
 | --- | --- | --- |
-| Producer gọi send | Đã yêu cầu client library gửi | Broker đã lưu hay chưa |
-| Broker ACK/confirm | Broker chấp nhận theo cấu hình | Consumer đã hoàn tất hay chưa |
-| Consumer nhận message | Client đã đọc delivery/record | Local transaction đã commit hay chưa |
-| Consumer commit database | Side effect cục bộ được lưu | Broker đã ghi nhận tiến độ hay chưa |
-| Consumer ACK/commit offset | Broker biết tiến độ theo mô hình | External side effect có bị lặp hay không |
-| Event kết quả được phát | Owner công bố một business fact | Mọi subscriber đã đồng bộ ngay hay chưa |
+| Producer calls send | Client library was asked to send | Whether the broker stored it |
+| Broker ACK/confirm | Broker accepted per config | Whether consumers finished |
+| Consumer receives message | Client read the delivery/record | Whether local transaction committed |
+| Consumer commits database | Local side effect persisted | Whether broker recorded progress |
+| Consumer ACK/offset commit | Broker knows progress per model | Whether external side effects duplicated |
+| Result event published | Owner published a business fact | Whether all subscribers synced immediately |
 
-Ba mô hình thường được nhắc:
+Three commonly mentioned models:
 
-- **At-most-once:** chọn không giao lại sau một mốc, có thể mất message nếu fail giữa chừng.
-- **At-least-once:** broker/client giao lại nếu tiến độ chưa xác nhận, có thể gây duplicate, cần idempotency.
-- **Exactly-once trong một phạm vi:** một số hệ thống cung cấp transaction/deduplication trong ranh giới xác định; không tự suy ra “payment gateway và database khác cũng chỉ chịu tác động đúng một lần”.
+- **At-most-once:** chooses not to redeliver after a checkpoint; messages can be lost on mid-flight failure.
+- **At-least-once:** broker/client redelivers if progress is unconfirmed; can produce duplicates, requiring idempotency.
+- **Exactly-once within a scope:** some systems provide transactions/deduplication inside defined boundaries; never infer that "payment gateways and external databases are also affected only once."
 
-Mô hình thực tế cho nghiệp vụ quan trọng thường là **at-least-once delivery + idempotent consumer + local transaction + reconciliation**.
+The practical model for critical business flows is usually **at-least-once delivery + idempotent consumer + local transaction + reconciliation**.
 
-## 10. Vì sao ACK trước DB commit nguy hiểm?
+## 10. Why Is ACKing Before DB Commit Dangerous?
 
 ~~~text
-SAI:
-  1. Consumer nhận ReserveStock
+WRONG:
+  1. Consumer receives ReserveStock
   2. ACK broker / commit offset
   3. Update inventory database
-  4. Process chết ở bước 3
-=> Broker tưởng đã xong nhưng tồn kho chưa được cập nhật.
+  4. Process crashes at step 3
+=> Broker thinks it is done, but inventory was never updated.
 ~~~
 
-Một quy trình có cơ sở an toàn hơn:
+A safer flow:
 
 ~~~text
-  1. Nhận ReserveStock(commandId)
-  2. Bắt đầu local transaction
-  3. Kiểm tra processed command ID
-  4. Nếu mới: áp dụng invariant, ghi state, inbox, outbox
+  1. Receive ReserveStock(commandId)
+  2. Begin local transaction
+  3. Check processed command ID
+  4. If new: enforce invariants, write state, inbox, outbox
   5. Commit transaction
-  6. ACK broker hoặc commit offset
+  6. ACK broker or commit offset
 ~~~
 
-Nếu crash giữa bước 5 và 6, broker có thể giao lại. Consumer phải nhận diện command đã xử lý để không giữ hàng lần thứ hai. Với Kafka commit offset là tiến độ theo partition; với RabbitMQ basic.ack xác nhận delivery trên channel. Cần hiểu đúng primitive của nền tảng và framework trước khi cấu hình.
+If a crash happens between steps 5 and 6, the broker may redeliver. The consumer must recognize the command was already processed so it does not reserve stock a second time. In Kafka, committing offsets tracks per-partition progress; in RabbitMQ, `basic.ack` confirms delivery on the channel. Understand your platform and framework primitives before configuring them.
 
-### 10.1. Idempotency tại business operation
+### 10.1. Idempotency at the Business Operation Level
 
-Ví dụ ReserveStock được giao lại với cùng commandId. Consumer có thể dùng bảng processed_commands có UNIQUE(command_id), hoặc một business operation key như orderId + reservationAttempt.
+Suppose ReserveStock is redelivered with the same commandId. The consumer can use a `processed_commands` table with `UNIQUE(command_id)`, or a business operation key such as `orderId + reservationAttempt`.
 
 ~~~sql
 BEGIN;
@@ -354,44 +354,44 @@ INSERT INTO processed_commands (command_id)
 VALUES ('cmd-reserve-771')
 ON CONFLICT DO NOTHING;
 
--- Chỉ khi đây là lần insert đầu mới áp dụng
--- invariant và cập nhật reservation, rồi ghi outbox.
+-- Only when this is the first insert do we enforce
+-- invariants, update reservation, and write outbox.
 
 COMMIT;
 ~~~
 
-Đoạn SQL minh họa ý tưởng, không phải thuật toán hoàn chỉnh tự chạy: application phải dựa vào kết quả insert và kiểm soát concurrent transaction/locking. Không dùng một thao tác SELECT kiểm tra trùng rồi INSERT không có unique constraint, vì hai worker có thể cùng đi qua.
+This SQL snippet illustrates the concept, not a self-contained algorithm: the application must check the insert outcome and control concurrent transactions/locking. Do not use a `SELECT` check followed by an unguarded `INSERT` without a unique constraint, because two workers could pass the check concurrently.
 
-### 10.2. Với side effect bên ngoài database
+### 10.2. External Side Effects Outside the Database
 
-Gửi email, capture payment và gọi hệ thống thứ ba không tự nằm trong local transaction của inbox. Cần operation key ổn định, trạng thái công việc, idempotency của downstream nếu có và reconciliation khi response bị mất. Inbox chỉ giúp tránh một số lần xử lý trùng ở local state; **không tự tạo exactly-once toàn hệ thống**.
+Sending emails, capturing payments, and calling third-party APIs do not naturally participate in the inbox's local transaction. You need stable operation keys, job state tracking, downstream idempotency if available, and reconciliation when responses are lost. An inbox only prevents certain duplicate local state updates; **it does not magically make the entire system exactly-once**.
 
-## 11. Retry, backoff và DLQ/DLT
+## 11. Retries, Backoff, and DLQ/DLT
 
-Một consumer có thể gặp các trường hợp khác nhau:
+A consumer may encounter various situations:
 
-| Tình huống | Cách xử lý |
+| Situation | Handling Approach |
 | --- | --- |
-| Database tạm lỗi | Retry có backoff, jitter, giới hạn |
-| HTTP downstream timeout | Retry nếu idempotent hoặc có cơ chế tra kết quả |
-| Không đủ tồn kho | Business rejection, không retry kỹ thuật vô hạn |
-| Message schema không parse được | Quarantine/DLQ, cảnh báo, sửa rồi replay |
-| Event version đã cũ | Bỏ qua hoặc đối chiếu trạng thái theo policy |
-| Message trùng ID | Không nhân side effect, hoàn tất idempotently |
-| Consumer bị kill giữa xử lý | Redelivery và kiểm soát transaction |
-| Event tới sai thứ tự | Version/sequence, chờ/fetch nguồn authoritative |
-| Backlog tăng cao | Backpressure, scale, giới hạn in-flight, tối ưu DB |
-| Broker outage | Producer/outbox retry, consumer reconnect, theo dõi SLA |
+| Transient database error | Retry with backoff, jitter, and caps |
+| Downstream HTTP timeout | Retry if idempotent or look up outcome first |
+| Insufficient inventory | Business rejection; no infinite technical retries |
+| Unparseable message schema | Quarantine/DLQ, alert, fix then replay |
+| Stale event version | Ignore or reconcile state per policy |
+| Duplicate message ID | Do not repeat side effects; complete idempotently |
+| Consumer killed mid-processing | Redelivery and transaction controls |
+| Out-of-order event arrival | Version/sequence, wait or fetch authoritative source |
+| Growing backlog | Backpressure, scaling, in-flight caps, DB optimization |
+| Broker outage | Producer/outbox retry, consumer reconnect, SLA tracking |
 
-Poison message là thông điệp làm handler lỗi lặp lại (ví dụ schema không hợp lệ). Nếu chỉ retry vô hạn, một partition hoặc queue có thể bị kẹt. Cần retry budget, DLQ/DLT và quy trình xử lý/replay có trách nhiệm. DLQ không có nghĩa lỗi đã được giải quyết.
+A poison message is a message that repeatedly causes the handler to fail (e.g., invalid schema). If retried infinitely, a partition or queue can stall. You need a retry budget, DLQ/DLT, and a responsible triage/replay process. Moving to DLQ does not mean the business error is resolved.
 
-### 11.1. Trả kết quả command khác với retry delivery
+### 11.1. Returning Command Outcomes vs. Retrying Delivery
 
-Ordering gửi ReserveStock nhưng Inventory xác định không đủ hàng. Đây là **kết quả nghiệp vụ**; Inventory có thể phát ReservationRejected để saga quyết định CancelOrder. Không nên ném exception và cứ để broker giao lại như thể Inventory bị lỗi kỹ thuật.
+Ordering sends ReserveStock, but Inventory determines there is not enough stock. This is a **business outcome**; Inventory can emit ReservationRejected so the saga decides to CancelOrder. Do not throw an exception and let the broker keep redelivering as if Inventory had a technical outage.
 
-## 12. Thứ tự và partition key
+## 12. Ordering and Partition Keys
 
-Giả sử Ordering phát:
+Suppose Ordering emits:
 
 ~~~text
 OrderPlaced(orderId=1001, version=1)
@@ -399,27 +399,27 @@ OrderConfirmed(orderId=1001, version=2)
 OrderCancelled(orderId=1001, version=3)
 ~~~
 
-Nếu Analytics nhận OrderCancelled rồi lại xử lý OrderPlaced cũ mà không kiểm tra version, projection có thể lùi trạng thái.
+If Analytics receives OrderCancelled and later processes an older OrderPlaced without checking versions, the projection could regress state.
 
-Kafka có thứ tự theo partition, không theo toàn topic nhiều partition. Với các event cùng orderId cần ordering, dùng key ổn định và thiết kế producer theo thứ tự logic. Tuy vậy, retry, nhiều producer, thay đổi partition count và replay vẫn khiến consumer cần xét aggregateVersion.
+Kafka orders within a partition, not across an entire multi-partition topic. For events sharing an orderId that need ordering, use a stable key and design producers in logical order. Even then, retries, multiple producers, partition count changes, and replays still require consumers to check `aggregateVersion`.
 
-Một số key phù hợp:
+Some suitable keys:
 
-| Nghiệp vụ | Key | Điều phải cân nhắc |
+| Business Domain | Key | Considerations |
 | --- | --- | --- |
-| Order events | orderId | Giữ thứ tự theo Order; hot Order |
-| Account balance | accountId | Cạnh tranh update và transaction |
-| Product updates | productId | Version của Product |
-| Per-tenant order | tenantId + orderId | Scope ID và phân bổ tải |
-| Metrics không cần thứ tự theo entity | phân bổ đều | Yêu cầu aggregation và replay |
+| Order events | orderId | Keeps per-Order ordering; hot Order risk |
+| Account balance | accountId | Update contention and transactions |
+| Product updates | productId | Product versioning |
+| Per-tenant orders | tenantId + orderId | ID scoping and load distribution |
+| Order-independent metrics | even spread | Aggregation and replay needs |
 
-Tăng số consumer chỉ giúp xử lý song song khi broker có các đơn vị chia việc tương ứng. Nó không giải quyết một key nóng hoặc write lock tại database.
+Adding consumers only helps parallelism when the broker has matching work-sharding units. It does not solve a hot key or database write locks.
 
-## 13. Ví dụ Java với Kafka
+## 13. Java Example with Kafka
 
-Dùng Spring Kafka để minh họa việc các ứng dụng có group riêng. Type OrderPlacedEvent và các service được dùng trong ví dụ cần có định nghĩa tương ứng ở dự án; serializer, transaction và error handler phụ thuộc môi trường.
+Using Spring Kafka to illustrate applications having separate groups. Types like `OrderPlacedEvent` and services used in the example require corresponding definitions in your project; serializers, transactions, and error handlers depend on the environment.
 
-### 13.1. Producer gửi một event
+### 13.1. Producer Sending an Event
 
 ~~~java
 @Service
@@ -433,16 +433,16 @@ public class OrderEventPublisher {
 
     public CompletableFuture<SendResult<String, OrderPlacedEvent>> publish(
             OrderPlacedEvent event) {
-        // Key theo orderId để hỗ trợ ordering theo Order
-        // theo chính sách partitioner hiện hành.
+        // Key by orderId to support per-Order ordering
+        // under the active partitioner policy.
         return kafka.send("order-events", event.orderId(), event);
     }
 }
 ~~~
 
-Future báo kết quả publish với broker theo producer configuration. Nó không chứng minh Analytics hay Notifications đã xử lý. Khi Order được lưu ở database, nên publish từ bản ghi outbox đã commit hoặc có cơ chế bảo đảm tương đương để tránh mất event.
+The `CompletableFuture` reports the broker publish result according to producer configuration. It does not prove Analytics or Notifications processed the event. When an Order is saved in a database, publish from a committed outbox record or equivalent guarantee to avoid losing events.
 
-### 13.2. Analytics consumer
+### 13.2. Analytics Consumer
 
 ~~~java
 @Component
@@ -463,9 +463,9 @@ public class OrderAnalyticsConsumer {
 }
 ~~~
 
-Dùng inbox/idempotency và transaction ở projection.applyIfNew; khi nhận lại cùng eventId, không cộng doanh thu lần thứ hai.
+Use inbox/idempotency and a transaction inside `projection.applyIfNew`; when receiving the same eventId again, do not double-count revenue.
 
-### 13.3. Notifications consumer dùng group riêng
+### 13.3. Notifications Consumer Using a Separate Group
 
 ~~~java
 @Component
@@ -486,13 +486,13 @@ public class OrderNotificationConsumer {
 }
 ~~~
 
-Hai listener có group khác nhau, vì Analytics và Notifications đều cần nhận sự kiện. Nếu cả hai dùng chung group, một số partition có thể chỉ được một ứng dụng đọc. Nếu Notifications có thêm replica, các replica phải cùng group để chia tải.
+The two listeners have different groups because both Analytics and Notifications must receive the event. If both used the same group, some partitions might be read by only one application. If Notifications scales to more replicas, those replicas must share the same group to split load.
 
-Cấu hình commit offset, error handler, transaction và DLT phải theo hợp đồng cụ thể; đoạn mã không tạo những bảo đảm đó tự động.
+Offset commit configuration, error handlers, transactions, and DLT routing must follow specific contracts; the snippet alone does not provide those guarantees automatically.
 
-## 14. Ví dụ với RabbitMQ và competing consumers
+## 14. Example with RabbitMQ and Competing Consumers
 
-Một exchange route cùng event tới hai queue:
+An exchange routes the same event to two queues:
 
 ~~~text
 exchange: orders.events
@@ -504,7 +504,7 @@ exchange: orders.events
         notify-worker-2
 ~~~
 
-Ví dụ listener:
+Listener example:
 
 ~~~java
 @Component
@@ -522,40 +522,40 @@ public class AnalyticsQueueConsumer {
 }
 ~~~
 
-Cấu hình queue/exchange/binding, persistent message, publisher confirm, manual/auto ACK, prefetch, dead-letter exchange và retry policy cần được định nghĩa ngoài mã minh họa. Khi consumer throw lỗi, không nên giả định framework tự retry đúng số lần; nếu requeue vô hạn sẽ gây retry storm.
+Queue/exchange/binding setup, persistent messages, publisher confirms, manual/auto ACK, prefetch, dead-letter exchanges, and retry policies must be configured outside this snippet. When a consumer throws an exception, do not assume the framework retries an exact number of times; infinite requeuing causes retry storms.
 
-### 14.1. So sánh Kafka và RabbitMQ queue cổ điển
+### 14.1. Comparing Kafka and Classic RabbitMQ Queues
 
-| Chủ đề | Kafka | RabbitMQ queue cổ điển |
+| Topic | Kafka | Classic RabbitMQ Queue |
 | --- | --- | --- |
-| Storage | Append-only partitioned log | Queue với delivery/ACK |
-| Fan-out | Nhiều group đọc cùng topic | Nhiều queue bind vào exchange |
-| Load sharing | Nhiều consumer cùng group chia partition | Nhiều worker cùng queue |
-| Consumer progress | Offset theo group/partition | ACK/NACK delivery |
-| Replay | Đọc offset cũ nếu record còn retention | ACK xong message thường không còn trong queue |
-| Ordering | Theo partition | Bị ảnh hưởng bởi nhiều worker và redelivery |
-| Scale | Giới hạn assignment bởi partition count | Giới hạn queue throughput, prefetch, broker và worker |
-| Consumer failure | Reassignment, redelivery theo offset | Requeue/redelivery theo ACK |
+| Storage | Append-only partitioned log | Queue with delivery/ACK |
+| Fan-out | Multiple groups read the same topic | Multiple queues bound to an exchange |
+| Load sharing | Consumers in the same group split partitions | Multiple workers on the same queue |
+| Consumer progress | Offset per group/partition | Delivery ACK/NACK |
+| Replay | Read older offsets while retained | Once ACKed, message usually leaves queue |
+| Ordering | Per partition | Affected by multiple workers and redelivery |
+| Scaling | Assignment bounded by partition count | Bounded by queue throughput, prefetch, broker, and workers |
+| Consumer failure | Reassignment, redelivery by offset | Requeue/redelivery by ACK |
 
-RabbitMQ Streams và các Kafka pattern nâng cao có hành vi riêng; quyết định kiến trúc phải dựa vào đúng loại topic/queue và phiên bản chạy production.
+RabbitMQ Streams and advanced Kafka patterns have distinct behaviors; architectural decisions must match the exact topic/queue type and production version.
 
-## 15. Backpressure, throughput và consumer lag
+## 15. Backpressure, Throughput, and Consumer Lag
 
-Giao tiếp bất đồng bộ cho phép hấp thụ đột biến bằng backlog, nhưng backlog không thể tăng mãi:
+Asynchronous communication absorbs traffic bursts via backlogs, but backlogs cannot grow forever:
 
-- Nếu producer phát nhanh hơn tổng tốc độ xử lý, độ trễ tăng.
-- Kafka consumer lag lớn kéo dài có thể báo consumer không bắt kịp, hot partition hoặc lỗi.
-- RabbitMQ queue depth và unacked tăng có thể báo thiếu worker, downstream chậm hoặc prefetch quá cao.
-- Khi retry thất bại nhiều lần, DLQ/DLT và CPU broker có thể tăng nhanh.
-- Nếu record hết retention trước khi consumer đọc, một phần dữ liệu không thể replay từ broker.
+- If producers emit faster than total processing speed, latency rises.
+- Sustained high Kafka consumer lag may indicate slow consumers, hot partitions, or errors.
+- Rising RabbitMQ queue depth and unacked counts may indicate too few workers, slow downstream dependencies, or overly high prefetch.
+- When retries fail repeatedly, DLQ/DLT volume and broker CPU can spike rapidly.
+- If records expire past retention before being read, part of the data can no longer be replayed from the broker.
 
-Các biện pháp: scale instance trong giới hạn partition/queue, tối ưu database, batching phù hợp, giảm payload, kiểm soát concurrent calls, đặt quota/backpressure và theo dõi thời gian xử lý nghiệp vụ.
+Mitigations: scale instances within partition/queue limits, optimize databases, batch appropriately, shrink payloads, bound concurrent calls, set quotas/backpressure, and monitor business processing times.
 
-Không nên autoscale chỉ theo CPU. Một consumer có thể rảnh CPU nhưng chờ DB lock; thêm replica chỉ tăng cạnh tranh. Cần quan sát lag, processing time, error và broker throughput cùng lúc.
+Do not autoscale based solely on CPU. A consumer may have idle CPU while waiting on DB locks; adding replicas only increases contention. Monitor lag, processing time, errors, and broker throughput together.
 
-## 16. Consumer group trong Kubernetes
+## 16. Consumer Groups in Kubernetes
 
-Ví dụ deployment ba replica Analytics:
+Example deployment with three Analytics replicas:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -580,28 +580,28 @@ spec:
               value: analytics-order-projection
 ~~~
 
-Ba pod dùng cùng group ID. Với Kafka topic hai partition, một pod có thể không được gán partition. Trong rolling update, phiên bản cũ và mới cùng group có thể tồn tại trong cửa sổ ngắn, nên phải giữ hợp đồng event tương thích.
+Three pods share the same group ID. With a two-partition Kafka topic, one pod may receive no partition assignment. During a rolling update, old and new versions in the same group can coexist briefly, so event contracts must remain compatible.
 
-YAML chỉ minh họa, chưa bao gồm secret, resources, health probes và cấu hình mạng cần thiết cho triển khai thật. Pod cần graceful shutdown để tránh commit offset khi công việc chưa xong. Với event xử lý dài, cần cấu hình poll/heartbeat và chia nhỏ công việc để tránh rebalance không cần thiết.
+This YAML is illustrative and omits secrets, resource limits, health probes, and networking required for real deployments. Pods need graceful shutdown to avoid committing offsets while work is incomplete. For long-running events, tune poll/heartbeat intervals and split heavy work to avoid unnecessary rebalances.
 
-## 17. Bảo mật và giới hạn quyền
+## 17. Security and Least-Privilege Access
 
-Broker là nơi dữ liệu đi qua nhiều service; cần thiết kế kiểm soát:
+Brokers carry data across many services; controls must be designed:
 
-1. Producer chỉ có quyền publish topic/exchange cần thiết.
-2. Consumer chỉ đọc nguồn cần thiết, không tự có quyền admin.
-3. Identity và TLS phù hợp, credential được lưu qua secret manager.
-4. ACL giới hạn topic, queue, consumer group hoặc namespace tùy nền tảng.
-5. Payload tránh lộ token, dữ liệu thanh toán, thông tin cá nhân không cần thiết.
-6. Log/trace không ghi full raw payload nhạy cảm.
-7. DLQ, replay, backup và retention cũng được kiểm soát quyền và thời gian lưu.
-8. Schema registry và tooling quản trị phải có owner và audit.
+1. Producers only have permissions to publish to required topics/exchanges.
+2. Consumers only read required sources, never holding admin rights.
+3. Appropriate identity and TLS, with credentials stored via a secret manager.
+4. ACLs restricting topics, queues, consumer groups, or namespaces per platform.
+5. Payloads avoid leaking tokens, payment data, or unnecessary personal data.
+6. Logs/traces do not print full sensitive raw payloads.
+7. DLQs, replays, backups, and retention also enforce permissions and retention limits.
+8. Schema registries and admin tooling have owners and audit logs.
 
-Không nên cấp cùng một principal admin cho mọi producer/consumer chỉ để tiết kiệm cấu hình. Quyền truy cập cũng là một phần ranh giới dịch vụ.
+Do not grant one shared admin principal to every producer/consumer just to save configuration effort. Access control is also part of service boundaries.
 
-## 18. Quan sát từng mốc trong một luồng
+## 18. Observing Milestones Across a Flow
 
-Một trace tốt có thể liên kết:
+A good trace can link:
 
 ~~~text
 traceId: checkout-888
@@ -625,86 +625,86 @@ Notifications group:
   provider delivery pending
 ~~~
 
-Các chỉ số quan trọng:
+Key metrics to track:
 
-| Lớp | Metric cần xem |
+| Layer | Metrics to Watch |
 | --- | --- |
-| Producer | Publish rate, error, retry, outbox backlog/age, ACK latency |
-| Broker | Throughput, connection, replication, storage, disk/memory, queue depth |
-| Consumer | Processing time, failures, duplicate count, lag, retry, DLQ |
+| Producer | Publish rate, errors, retries, outbox backlog/age, ACK latency |
+| Broker | Throughput, connections, replication, storage, disk/memory, queue depth |
+| Consumer | Processing time, failures, duplicate count, lag, retries, DLQ |
 | Group | Member count, rebalance count/duration, partition assignment |
-| Nghiệp vụ | Thời gian hoàn tất order, email gửi, số workflow kẹt |
+| Business | Order completion time, emails sent, stuck workflow count |
 
-CorrelationId kết nối các thông điệp cùng workflow; causationId cho biết request/command/event trực tiếp dẫn đến bản tin. Timestamp giữa nhiều máy không bảo đảm sắp xếp nhân quả tuyệt đối.
+`CorrelationId` connects messages in the same workflow; `causationId` identifies the request/command/event that directly caused the message. Timestamps across multiple machines do not guarantee absolute causal ordering.
 
-## 19. Các lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-**Lỗi 1 — Dùng một consumer group cho các chức năng khác nhau.** Analytics và Notifications chia partition, mỗi bên thiếu event. Cần group riêng nếu cả hai cần toàn bộ luồng.
+**Mistake 1 — Using one consumer group for different functions.** Analytics and Notifications split partitions, leaving each missing events. Use separate groups if both need the full stream.
 
-**Lỗi 2 — Mỗi replica một group ID.** Ba pod Notifications nhận cùng event và có thể gửi ba email. Dùng cùng group cho các replica chia tải.
+**Mistake 2 — Giving each replica a separate group ID.** Three Notifications pods receive the same event and may send three emails. Use the same group for replicas sharing load.
 
-**Lỗi 3 — Đồng nhất broker ACK với business completed.** Producer được ACK nhưng consumer còn backlog hoặc bị lỗi. Dùng operation status/event kết quả từ owner.
+**Mistake 3 — Equating broker ACK with business completion.** Producer receives ACK, yet consumer still has backlog or fails. Rely on operation status or result events from the owner.
 
-**Lỗi 4 — ACK trước DB commit.** Consumer crash và mất message chưa thực thi. Commit state trước ACK, kết hợp idempotency.
+**Mistake 4 — ACKing before DB commit.** Consumer crashes and loses unexecuted messages. Commit state before ACK, combined with idempotency.
 
-**Lỗi 5 — Tin consumer không bao giờ nhận trùng.** Redelivery sau crash, timeout hoặc rebalance có thể xuất hiện. Dùng message ID/business key và unique constraint.
+**Mistake 5 — Assuming consumers never receive duplicates.** Redeliveries after crashes, timeouts, or rebalances can happen. Use message IDs/business keys and unique constraints.
 
-**Lỗi 6 — Một queue cho mọi app cần fan-out.** Analytics và Audit cùng một RabbitMQ queue, mỗi bên chỉ nhận một phần message. Dùng queue/binding riêng.
+**Mistake 6 — One queue for all apps needing fan-out.** Analytics and Audit share one RabbitMQ queue, each getting only part of the messages. Use separate queues/bindings.
 
-**Lỗi 7 — Thêm consumer vượt số partition.** Không tăng throughput vì nhiều instance rảnh. Đánh giá partition count và key skew.
+**Mistake 7 — Scaling consumers beyond partition count.** Throughput does not increase because extra instances stay idle. Evaluate partition counts and key skew.
 
-**Lỗi 8 — Mọi message lỗi đều retry vô hạn.** Schema sai có thể chặn partition/queue. Dùng classification, bounded retry, DLQ/DLT và replay.
+**Mistake 8 — Retrying every failed message infinitely.** Invalid schemas can block partitions/queues. Use error classification, bounded retries, DLQ/DLT, and replay.
 
-**Lỗi 9 — Không version schema.** Producer đổi field/semantics khiến consumer cũ parse sai. Tạo contract, compatibility tests và thời hạn deprecation.
+**Mistake 9 — Not versioning schemas.** Producer changes fields/semantics and breaks old consumers. Establish contracts, compatibility tests, and deprecation windows.
 
-**Lỗi 10 — Consumer sửa dữ liệu owner khác.** Analytics viết vào bảng Order của Ordering. Giữ ranh giới sở hữu, cần thay đổi thì gửi command cho owner.
+**Mistake 10 — Consumers mutating another owner's data.** Analytics writes into Ordering's Order table. Respect ownership boundaries; send commands to the owner if changes are needed.
 
-**Lỗi 11 — Bỏ qua ordering.** Event version 1 đến sau version 3 khiến projection bị lùi. Sử dụng business key và version/state guard.
+**Mistake 11 — Ignoring ordering.** Event version 1 arrives after version 3 and regresses the projection. Use business keys and version/state guards.
 
-**Lỗi 12 — Chuyển command thành event mơ hồ.** OrderNeedsPayment được broadcast nhưng không ai chịu trách nhiệm kết quả. Nếu cần Payments thực thi, thiết kế command có owner, timeout và kết quả.
+**Mistake 12 — Turning commands into vague events.** OrderNeedsPayment is broadcast with no accountable owner for the outcome. If Payments must execute, design a command with an owner, timeout, and outcome.
 
-**Lỗi 13 — Không giám sát retention.** Consumer offline quá lâu, offset bị xóa nhưng team tưởng có thể replay toàn bộ. Thiết kế nguồn backfill/khôi phục độc lập nếu dữ liệu quan trọng.
+**Mistake 13 — Not monitoring retention.** Consumer stays offline too long, offsets expire, yet the team assumes full replay is still possible. Design independent backfill/recovery sources for critical data.
 
-**Lỗi 14 — Chỉ scale consumer mà không scale dependency.** Các worker mới cùng chờ một database hay API rate limit. Tối ưu và giới hạn concurrency end-to-end.
+**Mistake 14 — Scaling only consumers without scaling dependencies.** New workers all wait on the same database or API rate limit. Optimize and cap concurrency end-to-end.
 
-## 20. Checklist thiết kế một luồng bất đồng bộ
+## 20. Design Checklist for an Asynchronous Flow
 
-Trước khi tạo topic/queue và triển khai consumer:
+Before creating topics/queues and deploying consumers:
 
-1. **Semantic:** đây là command hay event? Ý nghĩa cụ thể là gì?
-2. **Owner:** service nào có quyền phát fact hoặc thực thi command?
-3. **Producer:** ai gửi? Sự kiện được tạo sau commit nào?
-4. **Destination:** topic, queue hay exchange? Routing/partition key nào?
-5. **Groups/subscriptions:** những chức năng nào cần thấy mọi message? Những instance nào chỉ chia việc?
-6. **Durability:** broker ACK và retention/replication bảo đảm phạm vi nào?
-7. **Ordering:** có cần theo business key/aggregateVersion không?
-8. **Processing:** consumer xử lý trong local transaction nào?
-9. **Idempotency:** unique business key hoặc messageId nào ngăn side effect trùng?
-10. **ACK/offset:** chỉ đánh dấu tiến độ khi nào?
-11. **Retry/DLQ:** lỗi tạm, lỗi vĩnh viễn và business rejection được xử lý khác nhau chưa?
-12. **Scale:** partition/queue throughput và downstream bottleneck có được tính?
-13. **Compatibility:** producer mới/consumer cũ có hiểu schema và semantics trong rollout?
-14. **Observability:** có đo producer error, consumer lag, rebalance, DLQ, business latency?
-15. **Recovery:** nếu hết retention hoặc mất dữ liệu consumer có backfill thế nào?
-16. **Security:** ACL, credential, quyền đọc lịch sử và dữ liệu nhạy cảm?
-17. **Shutdown:** khi worker chết/rebalance có replay an toàn?
-18. **Business outcome:** ai xác nhận hoàn tất, từ chối, hoặc cần compensation?
+1. **Semantics:** is this a command or an event? What is its exact meaning?
+2. **Owner:** which service has authority to emit the fact or execute the command?
+3. **Producer:** who sends it? After which commit is the event created?
+4. **Destination:** topic, queue, or exchange? Which routing/partition key?
+5. **Groups/subscriptions:** which capabilities must see every message? Which instances only share work?
+6. **Durability:** what scope do broker ACKs and retention/replication guarantee?
+7. **Ordering:** is it needed per business key/aggregateVersion?
+8. **Processing:** inside which local transaction does the consumer process?
+9. **Idempotency:** which unique business key or messageId prevents duplicate side effects?
+10. **ACK/offset:** only after what point is progress marked?
+11. **Retry/DLQ:** are transient errors, permanent errors, and business rejections handled differently?
+12. **Scale:** are partition/queue throughput and downstream bottlenecks accounted for?
+13. **Compatibility:** do new producers and old consumers understand schemas and semantics during rollouts?
+14. **Observability:** are producer errors, consumer lag, rebalances, DLQ, and business latency measured?
+15. **Recovery:** if retention expires or consumer data is lost, how is backfill performed?
+16. **Security:** ACLs, credentials, history read rights, and sensitive data handling?
+17. **Shutdown:** on worker crash/rebalance, is replay safe?
+18. **Business outcome:** who confirms completion, rejection, or compensation?
 
-Checklist nên được lưu cùng thiết kế contract và vận hành để team biết phải xử lý sự cố ở producer, broker, consumer hay group.
+Keep this checklist alongside contract and operations documentation so teams know whether to troubleshoot producer, broker, consumer, or group issues.
 
-## 21. Bài tập áp dụng: OrderPlaced cho ba ứng dụng
+## 21. Applied Exercise: OrderPlaced for Three Applications
 
-Một hệ thống có yêu cầu:
+A system has these requirements:
 
-- Ordering phải phát OrderPlaced khi tạo đơn thành công.
-- Analytics cần mọi event để tính doanh thu, có năm worker.
-- Notifications cần mọi event để gửi email theo chính sách, có hai worker.
-- Fraud cần mọi event để đánh giá rủi ro, có một worker.
-- Khi Analytics ngừng 20 phút phải bắt kịp nếu còn dữ liệu theo retention.
-- Lỗi của một subscriber không được chặn Ordering.
-- Một event được redeliver cũng không được nhân đôi tác động.
+- Ordering must emit OrderPlaced when an order is created successfully.
+- Analytics needs every event to compute revenue, with five workers.
+- Notifications needs every event to send emails per policy, with two workers.
+- Fraud needs every event to assess risk, with one worker.
+- If Analytics stops for 20 minutes, it must catch up while data remains within retention.
+- Failure in one subscriber must not block Ordering.
+- Redelivering an event must not double its business impact.
 
-**Thiết kế Kafka:**
+**Kafka Design:**
 
 ~~~text
 Topic order-events: 6 partitions
@@ -713,10 +713,10 @@ Group analytics-orders: A1 A2 A3 A4 A5
 Group notify-orders:    N1 N2
 Group fraud-orders:     F1
 
-Mỗi group có offset riêng.
+Each group maintains its own offset.
 ~~~
 
-**Thiết kế RabbitMQ queue cổ điển:**
+**Classic RabbitMQ Queue Design:**
 
 ~~~text
 Exchange orders.events
@@ -725,39 +725,39 @@ Exchange orders.events
   -> queue fraud.order-placed     -> F1
 ~~~
 
-Câu hỏi cần trả lời:
+Questions to answer:
 
-- Nếu Analytics tăng lên bảy worker nhưng Kafka topic chỉ sáu partition, worker thứ bảy làm gì?
-- Nếu Analytics và Notifications dùng cùng group ID, message sẽ đi đâu?
-- Nếu Notification đã gửi email nhưng crash trước ACK, làm sao không gửi trùng?
-- Nếu Analytics offline lâu hơn Kafka retention, có thể replay từ broker nữa không?
-- Nếu một event sai schema, làm sao cô lập nó mà không gây retry vô hạn?
-- Nếu OrderCancelled(version 3) được xử lý trước OrderPlaced(version 1), projection phải phản ứng thế nào?
-- Nếu muốn chạy một nhóm Analytics V2 shadow để so sánh, phải đặt group/queue và side effects ra sao?
+- If Analytics scales up to seven workers while the Kafka topic has only six partitions, what does the seventh worker do?
+- If Analytics and Notifications use the same group ID, where do messages go?
+- If Notifications sent an email but crashed before ACK, how do you avoid sending duplicates?
+- If Analytics is offline longer than Kafka retention, can it still replay from the broker?
+- If an event has an invalid schema, how do you isolate it without triggering infinite retries?
+- If OrderCancelled(version 3) is processed before OrderPlaced(version 1), how must the projection react?
+- If you want to run a shadow Analytics V2 group for comparison, how must you configure groups/queues and side effects?
 
-Đáp án cốt lõi: ba **đơn vị tiêu thụ độc lập** để fan-out, các instance trong từng đơn vị để chia tải, producer có outbox, consumer có idempotency, retry/DLQ và recovery. Broker vận chuyển; business owner quyết định trạng thái nghiệp vụ.
+Core answer: three **independent consuming units** for fan-out, instances within each unit for load sharing, outbox at the producer, idempotency at consumers, retry/DLQ, and recovery. The broker transports; the business owner determines business state.
 
-## 22. Câu hỏi ôn tập
+## 22. Review Questions
 
-1. Producer làm gì và vì sao producer ACK không chứng minh consumer đã xử lý?
-2. Broker là nơi thực thi nghiệp vụ hay hạ tầng định tuyến/lưu message?
-3. Consumer khác consumer group ở điểm nào?
-4. Hai service khác nhau dùng cùng Kafka group ID có nguy cơ gì?
-5. Vì sao mỗi replica của một service không nên tùy ý tạo group ID riêng?
-6. Kafka partition và offset có tương đương RabbitMQ queue/ACK không?
-7. Vì sao nhiều consumer hơn partition không tăng scale vô hạn?
-8. Thế nào là fan-out, thế nào là competing consumers?
-9. ACK trước khi commit và ACK sau khi commit có các rủi ro khác nhau ra sao?
-10. At-least-once delivery ảnh hưởng gì đến việc thu tiền hoặc gửi email?
-11. Khi nào cần transactional outbox và inbox/processed ID?
-12. Event đến muộn hoặc sai thứ tự được xử lý bằng dữ liệu nào?
-13. Consumer lag tăng có nhất thiết do thiếu CPU không?
-14. Vì sao DLQ cần owner và quy trình replay?
-15. Khi cần nhiều service đều xử lý một fact, cần bao nhiêu subscription logic?
-16. Nếu event bị xóa do retention trước khi consumer đọc, có đường khôi phục nào?
-17. Tại sao broker không thể thay thế business validation tại service owner?
-18. Khi triển khai rolling update consumer group, cần kiểm tra những vấn đề tương thích nào?
+1. What does a producer do, and why does a producer ACK not prove consumer processing?
+2. Is a broker a place for executing business logic or infrastructure for routing/storing messages?
+3. How does a consumer differ from a consumer group?
+4. What is the risk when two different services share the same Kafka group ID?
+5. Why should replicas of a single service not arbitrarily create separate group IDs?
+6. Are Kafka partitions and offsets equivalent to RabbitMQ queues/ACKs?
+7. Why do more consumers than partitions not scale indefinitely?
+8. What is fan-out, and what are competing consumers?
+9. How do the risks of ACKing before commit differ from ACKing after commit?
+10. How does at-least-once delivery affect charging money or sending emails?
+11. When are transactional outbox and inbox/processed IDs needed?
+12. What data is used to handle late or out-of-order events?
+13. Does rising consumer lag necessarily mean a CPU shortage?
+14. Why does a DLQ need an owner and a replay procedure?
+15. When multiple services must process the same fact, how many logical subscriptions are needed?
+16. If an event expires due to retention before a consumer reads it, what recovery paths exist?
+17. Why can a broker not replace business validation at the owning service?
+18. When rolling out updates to a consumer group, what compatibility issues must be checked?
 
 ---
 
-**Ghi nhớ:** **Producer tạo và công bố** thông điệp; **broker tiếp nhận, lưu hoặc định tuyến** theo cơ chế của nó; **consumer đọc và xử lý** trong phạm vi mình sở hữu; **consumer group phối hợp chia tải** giữa các consumer cùng chức năng. Muốn nhiều ứng dụng đều nhận fact, tạo các subscription/group/queue độc lập. Muốn tăng tốc một ứng dụng, tăng worker trong cùng nhóm theo giới hạn partition/queue và downstream. Độ tin cậy đến từ việc hiểu đúng ACK/offset, transaction, idempotency, retention, retry, quan sát và recovery.
+**Takeaway:** **Producers create and publish** messages; **brokers accept, store, or route** them according to their mechanisms; **consumers read and process** within their owned scope; **consumer groups coordinate load sharing** among consumers of the same function. To ensure multiple applications all receive a fact, create independent subscriptions/groups/queues. To speed up one application, add workers within the same group subject to partition/queue and downstream limits. Reliability comes from properly understanding ACKs/offsets, transactions, idempotency, retention, retries, observability, and recovery.

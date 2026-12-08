@@ -1,69 +1,69 @@
-# Đánh giá sau refactor bằng khả năng đọc, thay thế và kiểm thử
+# Evaluating Refactoring via Readability, Replaceability, and Testability
 
-Một đợt **refactor sang Dependency Injection (DI)** không thành công chỉ vì chúng ta đã thêm constructor, interface hoặc annotation `@Inject`. Nếu sau khi sửa, người đọc vẫn không biết service đang phụ thuộc vào thành phần nào, thay adapter phải sửa trực tiếp nghiệp vụ, hoặc mỗi unit test vẫn phải khởi động framework và database, thì **lợi ích thiết kế chưa được chứng minh**.
+A **refactoring to Dependency Injection (DI)** does not succeed merely because we added constructors, interfaces, or `@Inject` annotations. If after editing, readers still cannot tell what a service depends on, swapping adapters requires editing business logic directly, or every unit test still boots a framework and database, then **the design benefits have not been demonstrated**.
 
-Để đánh giá một đợt refactor, cần quan sát những thay đổi cụ thể: **mã có dễ đọc hơn không, phụ thuộc có thật sự thay thế được không, và có thể kiểm thử hành vi bằng Java thuần hay không?** Đồng thời, những hành vi nghiệp vụ đang đúng phải được giữ nguyên, trừ khi có yêu cầu thay đổi chức năng riêng.
+To evaluate a refactoring, observe concrete changes: **is the code easier to read, are dependencies genuinely replaceable, and can behavior be tested in plain Java?** At the same time, existing correct business behaviors must stay intact unless a separate functional change was requested.
 
-Bài thuộc chương **Refactor sang DI** của module **DEPENDENCY_INJECTION**. Ta dùng **constructor injection**, **composition root** và **Inversion of Control (IoC)** để tách *việc sử dụng dependency* khỏi *việc tạo/lắp ghép dependency*, kiểm tra quyết định về scope và vòng đời, rồi lập một bộ tiêu chí nghiệm thu trước khi nghĩ đến DI container.
+This lesson belongs to the **Refactoring to DI** chapter of the **DEPENDENCY_INJECTION** module. We use **constructor injection**, a **composition root**, and **Inversion of Control (IoC)** to separate *using dependencies* from *creating/wiring dependencies*, examine scope and lifecycle decisions, and establish acceptance criteria before considering a DI container.
 
-## 1. Mục tiêu refactor: thay cấu trúc, không âm thầm thay nghiệp vụ
+## 1. Refactoring goal: change structure without silently altering business logic
 
-Giả sử một service xác nhận đặt chỗ cần:
+Suppose a booking confirmation service needs to:
 
-- Lấy thời điểm xác nhận.
-- Lưu xác nhận.
-- Gửi yêu cầu thông báo sau khi lưu thành công.
+- Capture the confirmation timestamp.
+- Persist the confirmation.
+- Send a notification request after saving succeeds.
 
-Ở thiết kế cũ, service tự gọi `new` cho một lớp lưu trữ, một lớp gửi thông báo và sử dụng `Instant.now()`. Service vừa xử lý nghiệp vụ vừa quyết định dùng hạ tầng nào.
+In the legacy design, the service invokes `new` for a store class, a sender class, and calls `Instant.now()`. The service both executes business logic and decides which infrastructure to use.
 
-Trong refactor sang DI, ta kỳ vọng:
+When refactoring to DI, we expect:
 
-1. Service khai báo rõ **những khả năng nó cần**, thường qua tham số constructor.
-2. Composition root chọn implementation, tạo object graph và truyền các instance vào service.
-3. Một thay đổi adapter không buộc sửa thuật toán xác nhận đặt chỗ.
-4. Bài test có thể cấp fake/in-memory adapter và `Clock.fixed(...)` mà không dùng database hoặc khởi động container.
-5. Đầu vào, kết quả, thứ tự hiệu ứng và quy tắc lỗi của chức năng **vẫn theo hợp đồng đã thống nhất**.
+1. The service explicitly declares **the capabilities it needs**, typically via constructor parameters.
+2. The composition root selects implementations, builds the object graph, and passes instances into the service.
+3. Swapping an adapter does not force edits to the booking confirmation algorithm.
+4. Tests can supply fake/in-memory adapters and `Clock.fixed(...)` without a database or booting a container.
+5. Inputs, outputs, effect ordering, and failure rules **still follow the agreed contract**.
 
-Trong ngữ cảnh này, refactor **không đồng nghĩa với viết lại kiến trúc từ đầu**. Nên tạo một đường chuyển đổi nhỏ, giữ hành vi quan sát được và xác định những thay đổi chức năng nào phải được tách sang yêu cầu khác.
+In this context, refactoring **does not mean rewriting the architecture from scratch**. Prefer a small transition path, preserve observable behavior, and spin functional changes out into separate requests.
 
-### 1.1. Không đánh giá bằng số lượng interface
+### 1.1. Do not measure by interface count
 
-Một cách đo sai là: “trước có 2 interface, sau có 12 interface nên DI tốt hơn”. Interface chỉ hữu ích khi giúp:
+A flawed metric is: "we had 2 interfaces before and 12 interfaces after, so DI improved." Interfaces help only when they:
 
-- Đặt hợp đồng đúng ở nơi consumer cần.
-- Làm rõ khả năng thay thế implementation hoặc test double.
-- Giữ các chi tiết lưu trữ/network/framework ra khỏi logic nghiệp vụ.
+- Place a contract precisely where consumers need it.
+- Clarify implementation or test-double replaceability.
+- Keep storage/network/framework details out of business logic.
 
-Nếu mỗi lớp được tạo một interface một-một nhưng không có ranh giới hay nhu cầu thay thế, tổng số file và mức gián tiếp có thể tăng mà không đem lại lợi ích. **Mục tiêu là giảm coupling có hại, không tối đa hóa số tầng trừu tượng.**
+If every class gets a one-to-one interface with no real boundary or substitution need, file counts and indirection rise with zero benefit. **The goal is reducing harmful coupling, not maximizing abstraction layers.**
 
-## 2. Ba trục đánh giá: đọc được, thay được, test được
+## 2. Three evaluation axes: readability, replaceability, testability
 
-| Trục | Câu hỏi chính | Bằng chứng mạnh | Dấu hiệu chưa đạt |
+| Axis | Core question | Strong evidence | Warning signs |
 | --- | --- | --- | --- |
-| **Khả năng đọc (readability)** | Người mới có thể lần theo các dependency bắt buộc và nơi lựa chọn implementation? | Constructor nêu đúng khả năng, composition root tập trung việc lắp ghép, tên hợp đồng có ý nghĩa | Service gọi `new` hạ tầng, đọc cấu hình ở nhiều nơi hoặc lấy phụ thuộc qua global registry |
-| **Khả năng thay thế (replaceability)** | Đổi adapter hoặc môi trường thử nghiệm mà không sửa code nghiệp vụ? | Cùng một service làm việc với hai triển khai/fake được cấp từ ngoài | Phải sửa `if`, cast, class cụ thể hoặc dùng reflection bên trong service |
-| **Khả năng kiểm thử (testability)** | Test luật nghiệp vụ bằng Java thuần, có kiểm soát thời gian và lỗi? | `new Service(fake, fixedClock)`; kiểm tra happy path và failure path độc lập | Unit test cần database, network, framework context, `Thread.sleep` hoặc phụ thuộc môi trường |
+| **Readability** | Can a newcomer trace required dependencies and where implementations are chosen? | Constructors list true capabilities, composition root centralizes wiring, contracts have meaningful names | Service calls `new` on infrastructure, reads config in multiple spots, or pulls dependencies via global registry |
+| **Replaceability** | Can you swap adapters or test environments without editing business code? | The exact same service works with two externally supplied implementations/fakes | Requires editing `if`s, casts, concrete classes, or reflection inside the service |
+| **Testability** | Can business rules be tested in plain Java with controlled time and failures? | `new Service(fake, fixedClock)`; happy and failure paths tested independently | Unit tests need databases, networks, framework contexts, `Thread.sleep`, or environment state |
 
-Ba trục liên quan nhưng **không đồng nghĩa**. Một graph rất dễ đọc vẫn có thể khó thay thế nếu consumer nhận concrete class. Một service nhận interface dễ mock nhưng vẫn khó hiểu nếu mọi dependency được lấy ngầm từ service locator. Một suite unit test xanh chưa chứng minh composition root production đã lắp đúng các adapter.
+The three axes are related yet **not identical**. A readable graph can still be hard to replace if consumers accept concrete classes. A mock-friendly interface-based service stays hard to understand if dependencies are secretly pulled from a service locator. A green unit-test suite does not prove the production composition root wired the right adapters.
 
-### 2.1. Đánh giá từ nhiệm vụ thực tế, không chỉ từ cảm nhận
+### 2.1. Evaluate with concrete tasks, not gut feelings
 
-Thay vì hỏi chung “code sạch hơn chưa?”, hãy thực hiện ba nhiệm vụ kiểm chứng:
+Instead of asking vaguely "is the code cleaner?", perform three verification tasks:
 
-1. **Đọc:** Từ constructor của service, chỉ ra các dependency trực tiếp, mục đích từng dependency và nơi chúng được tạo tại bootstrap.
-2. **Thay:** Thay sender từ bản ghi trong bộ nhớ sang bản in console **chỉ tại điểm lắp ghép**, không sửa service.
-3. **Test:** Chạy quy tắc “lưu trước khi gửi” và “không gửi nếu lưu thất bại” bằng fake trong một chương trình Java độc lập.
+1. **Read:** From the service constructor, name its direct dependencies, each dependency's purpose, and where each is created at bootstrap.
+2. **Replace:** Swap the sender from an in-memory recorder to a console printer **at the wiring point only**, without editing the service.
+3. **Test:** Verify "save before send" and "do not send if save fails" using fakes in a standalone Java program.
 
-Nếu không làm được một nhiệm vụ, ghi lại điểm vướng cụ thể. Đây là **đầu vào hành động được** cho vòng cải tiến tiếp theo, tốt hơn việc tự chấm một con số “clean code” không có định nghĩa.
+If any task gets stuck, record the specific blocker. That provides **actionable input** for the next refinement pass—far better than inventing an undefined "clean code" score.
 
-## 3. Trước refactor: phụ thuộc cụ thể bị ẩn trong nghiệp vụ
+## 3. Before refactoring: concrete dependencies hidden in business logic
 
-Đoạn mã sau minh họa **anti-pattern**, không phải một tệp có thể biên dịch độc lập (các adapter chưa được định nghĩa ở đoạn này):
+The snippet below illustrates an **anti-pattern**, not a standalone compilable file (the adapters are not defined here):
 
 ```java
 final class LegacyBookingService {
     void confirm(String bookingId) {
-        // Service tự chọn nơi lưu và nơi gửi.
+        // Service picks storage and notification itself.
         LegacyDbStore store = new LegacyDbStore();
         LegacyEmailClient email = new LegacyEmailClient();
 
@@ -73,19 +73,19 @@ final class LegacyBookingService {
 }
 ```
 
-Có nhiều vấn đề khi đánh giá theo ba trục:
+Multiple issues appear across the three axes:
 
-- **Đọc:** constructor trống không cho biết service cần DB và email; chỉ khi đọc thân method mới thấy các phụ thuộc.
-- **Thay:** test muốn lưu vào bộ nhớ hoặc gửi vào fake phải sửa thân `confirm(...)`, gắn hook tạm, hoặc dùng kỹ thuật can thiệp nặng.
-- **Test:** `Instant.now()` khiến mốc thời gian khó tái lập; các constructor có thể mở kết nối DB hoặc network ngay khi test chạy.
-- **Vòng đời:** nếu mỗi lời gọi tạo một client thật, còn phải quyết định ai đóng connection, có dùng pool không và khi nào cleanup.
-- **Lắp ghép:** quy tắc tạo adapter nằm rải rác trong code nghiệp vụ thay vì tại composition root.
+- **Readability:** an empty constructor hides that the service needs DB and email; you must read the method body to spot dependencies.
+- **Replaceability:** tests wanting in-memory storage or a fake sender must edit `confirm(...)`, add temporary hooks, or use heavy interception tricks.
+- **Testability:** `Instant.now()` makes timestamps hard to reproduce; constructors may open DB or network connections as soon as tests run.
+- **Lifecycle:** if every call opens a real client, you still must decide who closes connections, whether pooling applies, and when cleanup happens.
+- **Wiring:** adapter-creation rules sit scattered inside business code instead of at the composition root.
 
-Không phải mọi lệnh `new` đều xấu. Việc tạo **giá trị nghiệp vụ** nhỏ như `new Confirmation(...)` bên trong service có thể hoàn toàn hợp lý. Vấn đề là service tự chọn **dependency hạ tầng có thể thay thế hoặc cần quản lý scope**, không phải lệnh `new` như một cú pháp.
+Not every `new` is bad. Instantiating small **business values** like `new Confirmation(...)` inside a service can be completely reasonable. The problem is a service selecting **replaceable or scope-managed infrastructure dependencies**, not the `new` keyword itself.
 
-## 4. Sau refactor: hợp đồng ở consumer và lắp ghép ở composition root
+## 4. After refactoring: consumer contracts and composition-root wiring
 
-Ta tách hai khả năng:
+We separate two capabilities:
 
 ```java
 interface ConfirmationStore {
@@ -97,7 +97,7 @@ interface NotificationSender {
 }
 ```
 
-`Confirmation` là dữ liệu của ứng dụng. Service sử dụng hai interface này, cùng `Clock` có sẵn trong JDK. Composition root tạo triển khai và tiêm qua constructor.
+`Confirmation` is application data. The service uses these two interfaces plus the JDK's `Clock`. The composition root creates implementations and injects them via constructor.
 
 ```mermaid
 flowchart TB
@@ -108,14 +108,14 @@ flowchart TB
     Service -->|"ConfirmationStore"| Store
     Service -->|"NotificationSender"| Sender
     Service -->|"Clock"| Clock
-    Alt["ConsoleNotificationSender"] -.->|"đổi tại composition root"| Root
+    Alt["ConsoleNotificationSender"] -.->|"swapped at composition root"| Root
 ```
 
-**IoC** xuất hiện ở chỗ service không điều khiển việc tạo dependency nữa. **DI** là thao tác truyền object từ bên ngoài vào constructor. Chúng không đòi hỏi Spring hay container; đối với một graph nhỏ, `main()` là composition root hợp lệ.
+**IoC** appears because the service no longer controls dependency creation. **DI** is passing objects from outside into the constructor. Neither requires Spring or a container; for small graphs, `main()` is a valid composition root.
 
-### 4.1. Ví dụ Java 11 tự chứa
+### 4.1. Self-contained Java 11 example
 
-Lưu mã sau vào **`RefactorEvaluationExample.java`**. Nó không cần thư viện ngoài:
+Save the code below into **`RefactorEvaluationExample.java`**. It needs no external libraries:
 
 ```java
 import java.time.Clock;
@@ -222,7 +222,7 @@ public final class RefactorEvaluationExample {
         }
     }
 
-    // Chỉ lộ các entry point hữu ích để quan sát demo.
+    // Exposes only helpful entry points for demo inspection.
     public static final class DemoGraph {
         public final ConfirmationService service;
         public final InMemoryConfirmationStore store;
@@ -235,7 +235,7 @@ public final class RefactorEvaluationExample {
         }
     }
 
-    // Một composition root nhỏ: chọn store, tiêm sender và clock.
+    // Small composition root: creates store, injects sender and clock.
     public static DemoGraph compose(
             NotificationSender sender, Clock clock) {
         Objects.requireNonNull(sender, "sender");
@@ -261,27 +261,27 @@ public final class RefactorEvaluationExample {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac RefactorEvaluationExample.java
 java RefactorEvaluationExample
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Stored at: 2026-01-10T10:15:30Z
 Sent: [BK-101]
 ```
 
-### 4.2. Đọc lại kiến trúc sau refactor
+### 4.2. Reading the post-refactoring architecture
 
-Chỉ cần nhìn constructor của `ConfirmationService`, ta thấy ba nhu cầu: lưu xác nhận, thông báo và thời gian. Không có quyết định `memory`, `console`, địa chỉ server hay framework cụ thể trong service.
+Simply glancing at `ConfirmationService`'s constructor reveals three needs: persistence, notification, and time. There are no `memory`, `console`, server address, or framework decisions inside the service.
 
-Trong `compose(...)`, ta thấy service được cấp **đúng instance store mà graph giữ để quan sát**, cùng sender và clock caller cung cấp. Vì vậy có thể lần theo “ai tạo? ai cấp? ai dùng?” mà không cần tìm khắp codebase.
+Inside `compose(...)`, we see the service receives **the exact store instance held by the graph for observation**, alongside caller-supplied sender and clock. Thus we can trace "who creates? who supplies? who uses?" without hunting across the codebase.
 
-Thay vì `RecordingNotificationSender`, composition root có thể cấp:
+Instead of `RecordingNotificationSender`, the composition root can pass:
 
 ```java
 RefactorEvaluationExample.DemoGraph graph =
@@ -290,76 +290,76 @@ RefactorEvaluationExample.DemoGraph graph =
         java.time.Clock.systemUTC());
 ```
 
-Đây là **phương án lắp ghép khác**, không phải sửa `ConfirmationService`. Mã nghiệp vụ tiếp tục gọi `NotificationSender.send(...)`. Việc thay thế thuận lợi vì hai adapter có cùng hợp đồng; hệ thống thật còn cần contract test cho các bảo đảm quan trọng như lỗi, idempotency và delivery guarantee nếu chúng thuộc giao diện.
+That is an **alternative wiring choice**, not a modification to `ConfirmationService`. Business code continues calling `NotificationSender.send(...)`. Swapping works smoothly because both adapters honor the same contract; real systems also need contract tests for critical guarantees like errors, idempotency, and delivery semantics if included in the interface.
 
-### 4.3. Không sửa nhầm thứ tự hiệu ứng
+### 4.3. Do not accidentally alter effect ordering
 
-Mẫu sau giữ thứ tự **lưu trước, gửi sau**. Nếu store ném exception, sender không được gọi. Nếu sender thất bại sau khi lưu thành công, ví dụ không tự rollback dữ liệu đã lưu. Đó là một **giới hạn nghiệp vụ hiện hữu của thiết kế đồng bộ minh họa**, không phải điều DI có thể tự khắc phục.
+The refactored sample preserves **save first, send second**. If the store throws an exception, the sender is never called. If the sender fails after saving succeeds, the example does not automatically roll back persisted data. That is an **existing domain limitation of the illustrative synchronous design**, not something DI fixes automatically.
 
-Nếu sản phẩm cần tính nhất quán bền vững giữa lưu và thông báo, có thể phải thiết kế transaction/outbox, retry và idempotency riêng. Tránh lồng thay đổi hành vi nghiệp vụ ấy vào một commit được mô tả là “chỉ refactor DI”.
+If the product needs durable consistency between persistence and notification, design transactions/outboxes, retries, and idempotency separately. Avoid burying such a behavioral change inside a commit described as "DI refactoring only."
 
-## 5. Đánh giá khả năng đọc: làm rõ dependency graph và ownership
+## 5. Evaluating readability: clarifying the dependency graph and ownership
 
-Sau refactor, hãy đưa mã cho một người chưa tham gia sửa và yêu cầu trả lời:
+After refactoring, hand the code to someone uninvolved in the edit and ask them to answer:
 
-1. `ConfirmationService` có những dependency bắt buộc nào?
-2. Adapter nào được chọn trong chương trình chạy thật? Tìm việc chọn đó ở đâu?
-3. Ai tạo `Clock` và có thể thay bằng đồng hồ cố định trong test không?
-4. Hai service khác nhau có dùng chung store, pool hoặc sender không? Thông tin này nằm ở composition root hay bị ẩn trong global state?
-5. Nếu sender có `close()`, **ai là owner** và lúc nào resource được đóng?
+1. Which required dependencies does `ConfirmationService` have?
+2. Which adapters are selected at runtime in production? Where does that selection live?
+3. Who creates `Clock`, and can it be swapped for a fixed clock in tests?
+4. Do two distinct services share a store, pool, or sender? Is that clear at the composition root or buried in global state?
+5. If a sender has `close()`, **who is its owner** and when does it close?
 
-Một refactor tốt giúp người đọc tìm câu trả lời từ **constructor, tên interface và composition root**; không đòi đọc những phương thức sâu bên trong nghiệp vụ để phát hiện service tự tạo adapter nào.
+A good refactoring lets readers answer from **constructors, interface names, and the composition root**, without reading deep business methods to uncover self-created adapters.
 
-### 5.1. Những dấu hiệu đọc được
+### 5.1. Readability indicators
 
-| Dấu hiệu tích cực | Dấu hiệu cần xem lại |
+| Positive indicator | Indicator needing review |
 | --- | --- |
-| Constructor liệt kê dependency quan trọng, bắt buộc | Constructor rỗng nhưng code gọi service locator hoặc `System.getenv()` |
-| Interface đặt tên theo khả năng mà consumer cần | Interface có hàng chục method không liên quan tới consumer |
-| Composition root tập trung lựa chọn adapter | Quy tắc chọn bằng `if/else` rải nhiều service |
-| Lệnh tạo hạ tầng xuất hiện ở bootstrap/factory | Service nghiệp vụ trực tiếp `new DbClient()` |
-| Scope và ownership có thể truy vết | Consumer tự `close()` client dùng chung hoặc phụ thuộc sống ngắn bị giữ lâu |
-| Lỗi thiếu dependency lộ sớm tại constructor/wiring | `null` bị đẩy sâu đến lúc request chạy mới gây lỗi |
+| Constructor lists important, required dependencies | Empty constructor while code calls service locators or `System.getenv()` |
+| Interfaces are named after capabilities the consumer needs | Interfaces hold dozens of methods unrelated to the consumer |
+| Composition root centralizes adapter selection | `if/else` selection rules scattered across services |
+| Infrastructure creation appears in bootstrap/factories | Business service directly invokes `new DbClient()` |
+| Scope and ownership are traceable | Consumer calls `close()` on shared clients or retains short-lived dependencies |
+| Missing dependency failures surface early in constructor/wiring | `null` propagates deep until runtime request execution fails |
 
-Không nhất thiết phải gom mọi thứ vào **một phương thức `main()` khổng lồ**. Khi graph lớn, composition root có thể gọi các hàm/module lắp ghép nhỏ theo nhóm trách nhiệm, miễn những quy tắc tạo/chọn vẫn nằm ở ranh giới cấu hình. Đọc được là **có điểm lần theo**, không phải “toàn bộ code ở một tệp”.
+You do not have to cram everything into **one gigantic `main()` method**. When graphs grow, the composition root can call small wiring functions/modules grouped by responsibility, provided creation and selection rules stay at the configuration boundary. Readability means **clear traceability**, not "all code in one file."
 
-### 5.2. Đừng nhầm số lớp giảm với độ dễ đọc tăng
+### 5.2. Do not confuse fewer classes with higher readability
 
-Một refactor có thể thêm hai interface và một class bootstrap, tức **nhiều file hơn**, nhưng làm rõ các mối nối và giảm kiến thức mà consumer phải nắm. Ngược lại, tạo một `ApplicationDependencies` chứa 40 service rồi truyền cho mọi consumer có thể giảm số tham số constructor nhưng khiến dependency thật bị che.
+A refactoring may add two interfaces and a bootstrap class—meaning **more files**—yet clarify connections and shrink what consumers must know. Conversely, creating an `ApplicationDependencies` holding 40 services and passing it to every consumer shrinks constructor parameter counts while obscuring real dependencies.
 
-Không nên thay constructor injection rõ ràng bằng một **service locator trá hình** chỉ để constructor ngắn hơn.
+Never replace explicit constructor injection with a **disguised service locator** merely to shorten constructors.
 
-## 6. Đánh giá khả năng thay thế: đổi thành phần mà không đổi thuật toán
+## 6. Evaluating replaceability: swapping components without touching algorithms
 
-Khả năng thay thế có thể được kiểm tra theo **thử nghiệm thay đổi có giới hạn**:
+Replaceability can be tested through **bounded change experiments**:
 
-**Thử nghiệm A — thay sender.** Composition root cấp `RecordingNotificationSender` thay cho `ConsoleNotificationSender`. Không đổi code `ConfirmationService.confirm(...)`; bản ghi vẫn được lưu và sender thử nghiệm quan sát được mã.
+**Experiment A — swap sender.** The composition root passes `RecordingNotificationSender` instead of `ConsoleNotificationSender`. Without editing `ConfirmationService.confirm(...)`, the record still saves and the test sender observes the ID.
 
-**Thử nghiệm B — thay store.** Dùng `ConfirmationStore` giả để ghi lại dữ liệu và thứ tự gọi; không sửa service. Trong ứng dụng thật có thể đổi adapter in-memory sang JDBC khi cả hai tuân theo hợp đồng.
+**Experiment B — swap store.** Pass a fake `ConfirmationStore` to record saved objects and call ordering without modifying the service. In a real app, an in-memory adapter swaps to JDBC when both fulfill the contract.
 
-**Thử nghiệm C — thay nguồn thời gian.** Cấp `Clock.fixed(...)`; mọi phép kiểm tra có kết quả ổn định và không cần sửa nơi service tạo `Confirmation`.
+**Experiment C — swap time source.** Pass `Clock.fixed(...)`; all assertions become deterministic without changing how the service builds `Confirmation`.
 
-| Thành phần cần thay | Nếu thiết kế DI đạt | Dấu hiệu chưa đạt |
+| Component to swap | If DI design succeeds | Warning sign of failure |
 | --- | --- | --- |
-| Store bộ nhớ ↔ adapter database | Đổi wiring và cấu hình adapter, giữ logic nghiệp vụ | Phải thay câu lệnh SQL/`new` trong service |
-| Sender console ↔ email/test fake | Đổi implementation được cấp | Service biết class cụ thể, cast hoặc chọn adapter bằng switch |
-| `Clock.systemUTC()` ↔ `Clock.fixed(...)` | Thay dependency ở constructor | Service gọi `Instant.now()` rải rác |
-| Cấu hình môi trường | Parse/validate ở bootstrap, cấp giá trị phù hợp | Service tự đọc file/env trong mỗi lời gọi |
-| Scope của client/pool | Chỉnh factory/composition root, thử lại lifecycle | Service tự tạo/đóng client trong mỗi nghiệp vụ |
+| Memory store ↔ database adapter | Update wiring and adapter config; business logic stays intact | Must edit SQL/`new` calls inside the service |
+| Console sender ↔ email/test fake | Swap supplied implementation | Service knows concrete classes, casts, or switches on adapters |
+| `Clock.systemUTC()` ↔ `Clock.fixed(...)` | Swap constructor dependency | Service calls `Instant.now()` in scattered places |
+| Environment configuration | Parse/validate at bootstrap, supply typed values | Service reads files/env on every call |
+| Client/pool scope | Adjust factory/composition root, re-test lifecycle | Service creates/closes clients inside every business flow |
 
-**Giới hạn quan trọng:** chỉ vì hai class cùng implements một interface không có nghĩa chúng **tương đương về hành vi**. Chẳng hạn store fake không bảo đảm transaction, uniqueness hoặc bền vững; email adapter thật có lỗi mạng và khả năng gửi trùng. Thay thế đúng cần kiểm tra **hợp đồng ngữ nghĩa**, nhất là failure behavior, idempotency và quyền sở hữu tài nguyên.
+**Important limitation:** two classes implementing the same interface are not automatically **behaviorally equivalent**. A fake store does not guarantee transactions, uniqueness, or durability; a real email adapter faces network failures and duplicate-delivery risks. Valid replacement requires checking **semantic contracts**, especially failure behavior, idempotency, and resource ownership.
 
-### 6.1. Khi nào nên truyền factory thay vì instance?
+### 6.1. When to pass a factory instead of an instance?
 
-Nếu service chỉ cần **một sender ổn định**, tiêm `NotificationSender` trực tiếp thường đủ. Nếu mỗi request cần một connection/transaction riêng, composition root có thể cấp factory hoặc provider với hợp đồng vòng đời rõ ràng.
+If a service needs **one stable sender**, injecting `NotificationSender` directly is usually enough. If each request needs its own connection/transaction, the composition root can supply a factory or provider with an explicit lifecycle contract.
 
-Không nên đổi mọi `T` thành `Supplier<T>` với lý do “dễ thay hơn”. Supplier chỉ là **khả năng lấy đối tượng**; nó không tự bảo đảm tạo mới, dùng chung hay cleanup. Một factory hữu ích khi consumer thật sự cần quyết định **thời điểm lấy hoặc tạo dependency**.
+Do not convert every `T` into `Supplier<T>` claiming "it's easier to replace." A `Supplier` only represents **a capability to fetch an object**; it guarantees neither fresh creation, sharing, nor cleanup. A factory earns its keep when the consumer genuinely controls **when to obtain or instantiate a dependency**.
 
-## 7. Đánh giá khả năng kiểm thử: Java thuần, test double và đường lỗi
+## 7. Evaluating testability: plain Java, test doubles, and failure paths
 
-Một bằng chứng mạnh của refactor là **test nghiệp vụ không cần khởi động framework**. Test tạo `ConfirmationService` thật và cấp collaborator giả bằng interface. Ta xác minh dữ liệu, thứ tự hiệu ứng, nhánh lỗi và tính cô lập giữa các graph.
+Strong evidence of a good refactoring is **business tests that do not boot a framework**. Tests instantiate the real `ConfirmationService` and supply fake collaborators via interfaces. We verify data, effect ordering, error branches, and isolation across graphs.
 
-Tạo tệp **`RefactorEvaluationCheck.java`** cùng thư mục với ví dụ ở phần 4:
+Create **`RefactorEvaluationCheck.java`** in the same directory as section 4's example:
 
 ```java
 import java.time.Clock;
@@ -534,166 +534,166 @@ public final class RefactorEvaluationCheck {
 }
 ```
 
-Biên dịch và chạy độc lập với container:
+Compile and run independently of any container:
 
 ```bash
 javac RefactorEvaluationExample.java RefactorEvaluationCheck.java
 java RefactorEvaluationCheck
 ```
 
-Nếu các điều kiện đều đạt, chương trình in:
+If all checks pass, the program prints:
 
 ```text
 PASS: 8 refactor-to-DI checks
 ```
 
-Các phép `check(...)` ném `AssertionError` khi vi phạm nên không phụ thuộc cờ `-ea`. Mỗi test tự tạo service/fixture cần thiết, không cần `@SpringBootTest`, CDI context, Guice injector, network hay database.
+Each `check(...)` throws `AssertionError` on violation, so it does not depend on the `-ea` flag. Every test creates the needed service/fixtures itself without `@SpringBootTest`, a CDI context, a Guice injector, a network, or a database.
 
-### 7.1. Mỗi test đóng vai trò bằng chứng nào?
+### 7.1. What evidence does each check provide?
 
-| Phép kiểm | Đặc tính được xác nhận |
+| Check | Verified property |
 | --- | --- |
-| `injectedGraphUsesExpectedCollaborators` | Composition root nhỏ nối đúng store, sender và clock |
-| `senderCanBeReplacedWithoutEditingService` | Có thể đổi adapter qua constructor mà không đổi service |
-| `invalidInputHasNoSideEffects` | Luật đầu vào được kiểm tra trước khi tạo tác dụng phụ |
-| `missingDependencyFailsImmediately` | Dependency bắt buộc được công bố và kiểm tra sớm |
-| `saveMustPrecedeSend` | Thứ tự nghiệp vụ được giữ sau refactor |
-| `saveFailurePreventsSend` | Lỗi lưu không dẫn tới yêu cầu gửi |
-| `senderFailureRemainsObservable` | Lỗi gửi được phản ánh; không ngầm tuyên bố đã hoàn tất toàn bộ |
-| `graphsHaveIndependentInMemoryState` | Cách compose tạo các instance/store riêng theo chính sách ví dụ |
+| `injectedGraphUsesExpectedCollaborators` | Small composition root wires the exact store, sender, and clock |
+| `senderCanBeReplacedWithoutEditingService` | Adapters swap via constructor without editing the service |
+| `invalidInputHasNoSideEffects` | Input rules are checked before causing side effects |
+| `missingDependencyFailsImmediately` | Required dependencies are declared and validated eagerly |
+| `saveMustPrecedeSend` | Business ordering stays intact after refactoring |
+| `saveFailurePreventsSend` | Persistence errors prevent sending notifications |
+| `senderFailureRemainsObservable` | Send errors surface rather than silently claiming full success |
+| `graphsHaveIndependentInMemoryState` | Composition creates isolated instances/stores per example policy |
 
-**Giới hạn của kết luận:** một fake không chứng minh JDBC adapter có SQL đúng, sender thật giao thư thành công hoặc một shared client an toàn với nhiều luồng. Các trường hợp đó cần **contract test** hoặc **integration test** phù hợp. Bộ test cũng chưa xác minh DI container production đã chọn đúng bean/binding; nếu dùng container, cần smoke test riêng với cấu hình thực tế liên quan.
+**Limitations of these conclusions:** fakes do not prove a JDBC adapter runs valid SQL, a real sender delivers mail, or a shared client is thread-safe. Those require appropriate **contract tests** or **integration tests**. This suite also does not verify whether a production DI container selects the right beans/bindings; if using a container, add smoke tests against relevant real configuration.
 
-## 8. Kiểm chứng refactor không làm lệch hợp đồng cũ
+## 8. Verifying refactoring did not drift from legacy contracts
 
-**Dễ test hơn** và **không làm hỏng hành vi cũ** là hai yêu cầu riêng. Trước refactor, hãy ghi lại những hành vi phải giữ:
+**Easier to test** and **not breaking old behavior** are two distinct requirements. Before refactoring, record the behaviors to preserve:
 
-| Hợp đồng cần giữ | Cách làm bằng chứng |
+| Contract to preserve | How to gather evidence |
 | --- | --- |
-| Định dạng đầu vào hợp lệ/không hợp lệ | Các ca đặc trưng và ca biên; kiểm tra lỗi phù hợp |
-| Giá trị đầu ra | Đối chiếu kết quả của cùng dữ liệu, dùng thời gian cố định nếu được |
-| Thứ tự tác dụng phụ | Fake ghi nhận `save → send` |
-| Hành vi khi store thất bại | Không gửi và báo lỗi phù hợp |
-| Hành vi khi sender thất bại | Không nuốt lỗi; xác định rõ trạng thái lưu đã xảy ra |
-| Cách tạo/chia sẻ instance | Kiểm tra tại composition root và theo scope |
-| Quyền sở hữu tài nguyên | Xác định ai tạo/đóng và tác động đến consumer khác |
-| Cấu hình môi trường | Kiểm tra mode/qualifier/endpoint được áp dụng đúng khi lắp graph |
+| Valid/invalid input formats | Representative and boundary cases; check expected error types |
+| Output values | Compare outcomes on identical data, using fixed time where possible |
+| Side-effect ordering | Fakes record `save → send` |
+| Behavior when store fails | No send and appropriate error propagation |
+| Behavior when sender fails | Do not swallow errors; clarify persisted state already written |
+| Instance creation/sharing | Verify at composition root and by scope |
+| Resource ownership | Identify who creates/closes and impact on other consumers |
+| Environment configuration | Verify modes/qualifiers/endpoints apply properly when wiring graph |
 
-Trước khi sửa, nếu code cũ còn hoạt động, có thể viết một số **characterization tests** để ghi nhận hành vi thực tế, nhất là các nhánh dễ thay đổi. Nhưng không nên “đóng băng” một bug đã biết như một yêu cầu vĩnh viễn: bug đó phải được phân loại và điều chỉnh bằng một thay đổi chức năng có chủ đích.
+Before editing, if legacy code still runs, write **characterization tests** capturing actual behavior—especially volatile branches. Yet never "freeze" a known bug as a permanent requirement: classify it and address it in an intentional functional change.
 
-Sau refactor, chạy cùng ca kiểm tra ở mức phù hợp. Một số kết quả như thứ tự gọi hoặc exception type có thể là một phần hợp đồng; những chi tiết nội bộ không được client quan sát thường không nên bị test khóa cứng, tránh làm refactor hợp lệ trở nên khó khăn.
+After refactoring, re-run the same checks at an appropriate level. Properties like call ordering or exception types may belong to the contract; internal details unobservable by clients usually should not be locked down by tests, or valid future refactorings become painful.
 
-### 8.1. Chia refactor thành các lát cắt nhỏ
+### 8.1. Splitting refactoring into small slices
 
-Một lộ trình giảm rủi ro:
+A risk-reducing roadmap:
 
-1. Chọn một service có tác dụng phụ rõ ràng và xác định đầu ra, lỗi, thứ tự cần giữ.
-2. Tách một ranh giới hạ tầng thành interface/constructor parameter; chưa cần đổi implementation thật.
-3. Đưa lệnh tạo adapter về composition root hoặc factory.
-4. Viết unit test Java thuần với fake cho service đã tách.
-5. Chạy regression/integration test để kiểm tra adapter thật vẫn được lắp và dùng đúng.
-6. Chuyển dependency tiếp theo; lặp lại cho đến khi service không còn tự tạo hạ tầng không cần thiết.
-7. Khi graph lớn, nhóm công việc lắp ghép trong các hàm/module theo trách nhiệm.
+1. Pick a service with clear side effects and define outputs, errors, and ordering to preserve.
+2. Extract one infrastructure boundary into an interface/constructor parameter without yet swapping real implementations.
+3. Move adapter creation to the composition root or a factory.
+4. Write plain Java unit tests with fakes for the extracted service.
+5. Run regression/integration tests confirming real adapters still wire and behave properly.
+6. Move the next dependency; repeat until the service stops creating unneeded infrastructure.
+7. As graphs grow, group wiring logic into responsibility-focused functions/modules.
 
-Cách này dễ đọc diff và xác định lỗi hơn việc đồng thời thay toàn bộ architecture, cơ sở dữ liệu, thứ tự xử lý và framework.
+This yields readable diffs and easier fault localization than simultaneously changing architecture, databases, processing order, and frameworks.
 
-## 9. Scope và vòng đời là một phần tiêu chí nghiệm thu
+## 9. Scope and lifecycle are part of acceptance criteria
 
-Sửa constructor nhưng **quản lý sai scope** vẫn có thể làm ứng dụng kém hơn trước:
+Fixing constructors while **mismanaging scope** can leave an application worse off than before:
 
-| Quyết định | Câu hỏi khi nghiệm thu |
+| Decision | Acceptance question |
 | --- | --- |
-| Một instance dùng chung | Consumer nào được phép dùng cùng state? Adapter có thread-safe không? |
-| Một instance cho mỗi request/job | Ai tạo và ai đóng? Có bị giữ lại trong singleton không? |
-| Client/pool sống lâu | Có vô tình tạo lại trong mỗi lời gọi service không? |
-| Resource được tiêm từ bên ngoài | Consumer có tự ý `close()` resource không thuộc quyền sở hữu không? |
-| Factory/provider | Có tạo mới thật hay chỉ trả một instance có sẵn? Scope và cleanup được mô tả rõ không? |
-| Tác vụ bất đồng bộ | Có giữ request context/transaction quá vòng đời hoặc lộ state giữa tác vụ không? |
+| One shared instance | Which consumers may share this state? Is the adapter thread-safe? |
+| One instance per request/job | Who creates and who closes it? Is it retained inside a singleton? |
+| Long-lived client/pool | Was it accidentally recreated on every service call? |
+| Externally injected resource | Does the consumer call `close()` on a resource it does not own? |
+| Factory/provider | Does it truly create fresh instances or return a cached one? Are scope and cleanup documented? |
+| Async tasks | Do they retain request context/transactions past lifetime or leak state across tasks? |
 
-Trong ví dụ phần 4, `InMemoryConfirmationStore` dùng `HashMap` và `RecordingNotificationSender` dùng `ArrayList` để minh họa luồng tuần tự. **Không tự kết luận chúng an toàn khi nhiều thread gọi đồng thời**. Nếu graph được chia sẻ trong ứng dụng xử lý HTTP song song, phải kiểm tra hoặc thay adapter/đồng bộ thích hợp.
+In section 4's example, `InMemoryConfirmationStore` uses `HashMap` and `RecordingNotificationSender` uses `ArrayList` to illustrate sequential flows. **Never assume they are safe for concurrent multithreaded calls.** If a graph is shared across parallel HTTP requests, verify or switch to appropriate adapters and synchronization.
 
-Với tài nguyên `AutoCloseable`, composition root hoặc owner cần chịu trách nhiệm cleanup theo hợp đồng. Service nhận một dependency để sử dụng **không mặc nhiên nhận quyền đóng**. Unit test có thể xác minh fake không bị đóng sớm, còn integration test xác minh resource thật được release đúng khi shutdown.
+For `AutoCloseable` resources, the composition root or owner must handle cleanup per contract. A service receiving a dependency to use **does not automatically receive permission to close it**. Unit tests can verify fakes are not closed prematurely, while integration tests verify real resources release cleanly on shutdown.
 
-## 10. Khi có DI container: thêm kiểm tra wiring, không thay toàn bộ unit test
+## 10. With a DI container: add wiring checks, don't replace all unit tests
 
-Sau khi DI thủ công đã rõ, ứng dụng có thể chọn Spring, Jakarta CDI, Guice hoặc DI container khác. Việc chuyển sang container **không xóa** các bằng chứng sau refactor:
+Once manual DI is clear, an application may adopt Spring, Jakarta CDI, Guice, or another DI container. Moving to a container **does not erase** post-refactoring proofs:
 
-- Các unit test `new ConfirmationService(fake, fixedClock)` tiếp tục kiểm tra quy tắc nghiệp vụ.
-- Những hợp đồng `ConfirmationStore`, `NotificationSender` vẫn diễn đạt nhu cầu consumer.
-- Composition root được chuyển thành bean/binding/module configuration theo framework.
+- Unit tests like `new ConfirmationService(fake, fixedClock)` continue testing business rules.
+- Contracts `ConfirmationStore` and `NotificationSender` continue expressing consumer needs.
+- The composition root turns into framework bean/binding/module configuration.
 
-Nhưng cần bổ sung **container smoke test** để xác minh:
+However, add **container smoke tests** to verify:
 
-1. Đúng bean/binding đã được đăng ký.
-2. Không thiếu hoặc mơ hồ khi có nhiều implementation.
-3. Cấu hình/qualifier chọn đúng adapter theo môi trường.
-4. Scope và lifetime đúng đối với instance mutable hoặc shared resource.
-5. Các producer/factory/cleanup hook hoạt động theo runtime thật.
+1. Required beans/bindings are registered.
+2. No missing or ambiguous bindings when multiple implementations exist.
+3. Configurations/qualifiers select the right adapters per environment.
+4. Scopes and lifetimes are right for mutable instances or shared resources.
+5. Producers/factories/cleanup hooks behave as expected under real runtime conditions.
 
-Một suite unit test xanh **không chứng minh** DI container production khởi động thành công. Ngược lại, một container test khởi động thành công **không chứng minh** mọi quy tắc nghiệp vụ đúng. Hai cấp kiểm thử phục vụ hai trách nhiệm khác nhau.
+A green unit-test suite **does not prove** the production DI container boots cleanly. Conversely, a booting container test **does not prove** business rules are right. The two test levels serve distinct responsibilities.
 
-## 11. Phiếu đánh giá sau refactor
+## 11. Post-refactoring scorecard
 
-Thay vì tuyên bố chủ quan “refactor thành công”, hãy ghi bằng chứng có thể xem lại trong review. Có thể dùng bảng sau làm **checklist**, không phải thang điểm khoa học:
+Rather than declaring subjectively "refactoring succeeded," record reviewable evidence. Use the table below as a **checklist**, not a numeric score:
 
-| Tiêu chí nghiệm thu | Cách kiểm chứng | Kết quả mong đợi |
+| Acceptance criterion | How to verify | Expected outcome |
 | --- | --- | --- |
-| **Dependency hiển thị** | Xem constructor và sơ đồ graph | Nêu được dependency bắt buộc mà không dò global lookup |
-| **Composition root tìm được** | Tìm điểm tạo adapter và service | Quy tắc chọn implementation tập trung tại bootstrap/factory |
-| **Đổi adapter không sửa nghiệp vụ** | Chạy `RecordingNotificationSender` rồi đổi sang fake/console | Không đổi `ConfirmationService.confirm(...)` |
-| **Thời gian test xác định** | Thay `Clock.systemUTC()` bằng `Clock.fixed(...)` | Assertion không phụ thuộc thời điểm chạy |
-| **Unit test độc lập framework** | Biên dịch/chạy `RefactorEvaluationCheck` | Không cần DB, HTTP hoặc khởi động container |
-| **Đường lỗi có test** | Cho store/sender ném exception | Thấy rõ nguyên tắc thứ tự và propagation |
-| **Scope đúng** | Tạo hai graph và quan sát instance/state | Không chia sẻ state ngoài chủ đích |
-| **Hành vi trước/sau phù hợp** | Regression/characterization test | Không lệch hợp đồng đã xác nhận |
-| **Resource có owner** | Rà soát `close()`, shutdown, transaction | Không đóng sớm hoặc rò resource |
-| **Production wiring được kiểm tra** | Container/adapter integration smoke test nếu áp dụng | Đúng implementation, config và lifecycle |
+| **Visible dependencies** | Inspect constructors and graph diagram | Required dependencies identifiable without hunting global lookups |
+| **Locatable composition root** | Find where adapters and services are created | Implementation selection rules concentrated in bootstrap/factories |
+| **Adapter swappable without editing business logic** | Run `RecordingNotificationSender` then swap to fake/console | `ConfirmationService.confirm(...)` untouched |
+| **Deterministic test time** | Replace `Clock.systemUTC()` with `Clock.fixed(...)` | Assertions independent of runtime wall clock |
+| **Framework-free unit tests** | Compile/run `RefactorEvaluationCheck` | No DB, HTTP, or container startup required |
+| **Error paths tested** | Make store/sender throw exceptions | Clear ordering and propagation rules observed |
+| **Proper scopes** | Instantiate two graphs and inspect instances/state | No unintended shared state |
+| **Before/after behavioral parity** | Regression/characterization tests | Confirmed contract upheld |
+| **Resources have owners** | Audit `close()`, shutdown, transactions | No premature closes or leaked resources |
+| **Production wiring checked** | Container/adapter integration smoke tests if applicable | Right implementations, configs, and lifecycles |
 
-Nếu muốn tổng hợp ngắn cho một pull request, có thể dùng mức **Đạt / Cần bổ sung / Chưa xác minh** cho từng tiêu chí. **Chưa xác minh** không đồng nghĩa **thất bại**, nhưng phải nêu rõ bước còn thiếu (ví dụ chưa chạy với database thật hoặc chưa thử shutdown). Không biến checklist thành phép cộng điểm che một lỗi nghiêm trọng như lộ dữ liệu hoặc đóng sai transaction.
+For a concise pull-request summary, grade each item as **Pass / Needs follow-up / Unverified**. **Unverified** does not mean **failed**, yet must state what remains missing (e.g., not yet tested against a real database or shutdown). Never turn a checklist into a point average hiding a severe bug like leaked data or mismanaged transactions.
 
-### 11.1. Ví dụ ghi chú review có bằng chứng
+### 11.1. Example evidence-backed review notes
 
 ```text
 READABILITY
-  Đạt: Constructor của ConfirmationService nêu 3 dependency.
-  Đạt: Việc chọn sender nằm tại compose(...).
+  Pass: ConfirmationService constructor lists 3 dependencies.
+  Pass: Sender selection lives in compose(...).
 
 REPLACEABILITY
-  Đạt: Thay NotificationSender bằng lambda fake không sửa service.
-  Cần xác minh: JDBC adapter mới tuân thủ contract lỗi/lưu trữ.
+  Pass: Swapping NotificationSender for lambda fake needed no service edits.
+  Needs follow-up: Verify new JDBC adapter honors error/persistence contract.
 
 TESTABILITY
-  Đạt: 8 bài kiểm tra nghiệp vụ/wiring nhỏ chạy bằng Java thuần.
-  Chưa xác minh: Smoke test cấu hình production trong DI container.
+  Pass: 8 small business/wiring checks run in plain Java.
+  Unverified: Production configuration smoke test in DI container.
 
 BEHAVIOR / LIFECYCLE
-  Đạt: save trước send, lỗi save chặn send.
-  Cần xác minh: Cleanup và thread safety của adapter production.
+  Pass: save before send; save failure blocks send.
+  Needs follow-up: Cleanup and thread safety of production adapters.
 ```
 
-Những dòng trên là **mẫu cách ghi kết quả từ ví dụ**, không phải kết quả chạy công cụ trong bài. Review thực tế phải cập nhật theo mã, test output và môi trường đã thực sự xác minh.
+These lines are an **example format based on the lesson's demo**, not actual tool output from the lesson. Real reviews must reflect actual code, test outputs, and verified environments.
 
-## 12. Các sai lầm thường gặp khi đánh giá
+## 12. Common evaluation mistakes
 
-**“Tất cả dependency đều có interface, vậy là đạt.”** Interface không có ích nếu consumer vẫn gọi service locator, sử dụng concrete type qua cast hoặc phụ thuộc trạng thái global. Hãy thử thay adapter để có bằng chứng.
+**"Every dependency has an interface, so we're done."** Interfaces accomplish nothing if consumers still call a service locator, cast to concrete types, or rely on global state. Prove replaceability by actually swapping adapters.
 
-**“Code ngắn hơn nên dễ đọc hơn.”** Constructor ít tham số hơn có thể chỉ vì đưa mọi dependency vào một `AppContext` khổng lồ. Đánh giá khả năng lần theo dependency thật, không đếm dòng.
+**"Shorter code is more readable."** Fewer constructor parameters might simply mean stuffing everything into a massive `AppContext`. Evaluate traceability of real dependencies, not line counts.
 
-**“Có thể mock nên test tốt.”** Mock mọi tương tác nội bộ có thể làm test quá ràng buộc vào implementation. Ưu tiên kiểm tra hành vi và những thứ tự có ý nghĩa nghiệp vụ. Thử các đường lỗi, không chỉ happy path.
+**"It's mockable, so the tests are good."** Mocking every internal interaction couples tests tightly to implementation details. Prioritize testing meaningful business behaviors and ordering. Cover error paths, not just happy paths.
 
-**“Chạy được khi `new Service(...)` nghĩa là production sẽ chạy.”** Unit test không phân giải bean/qualifier production. Cần kiểm thử composition thực tế khi thay wiring.
+**"Calling `new Service(...)` works, so production will work."** Unit tests do not resolve production beans or qualifiers. Test real composition whenever wiring changes.
 
-**“Refactor DI tự xử lý thread safety và resource ownership.”** Không. Cùng một singleton mutable vẫn có thể bị data race; một client dùng chung vẫn có thể bị consumer đóng nhầm. Phải quản lý scope và lifecycle theo hợp đồng.
+**"DI refactoring automatically handles thread safety and resource ownership."** No. A shared mutable singleton can still suffer data races; a shared client can still be closed prematurely by a consumer. Manage scope and lifecycle by contract.
 
-**“Factory/provider luôn tạo mới.”** Một provider có thể trả cùng singleton nhiều lần. Kiểm tra bản sắc instance, quyền sở hữu và thời điểm tạo dựa trên contract, không dựa tên API.
+**"Factories/providers always create fresh instances."** A provider might repeatedly return the same singleton. Check instance identity, ownership, and creation timing from the contract, not the API name.
 
-**“Trước/sau trả cùng một giá trị là đủ.”** Hai phiên bản có thể trả cùng dữ liệu nhưng khác thứ tự gửi/lưu, gọi adapter hai lần hoặc gây side effect khi đầu vào sai. Các bất biến quan sát được cần được kiểm tra rõ.
+**"Same return value before and after is enough."** Two versions can return identical data while reordering save/send, calling adapters twice, or causing side effects on invalid inputs. Explicitly verify observable invariants.
 
-**“Muốn refactor phải chuyển sang framework ngay.”** DI thủ công đã đủ để tách việc tạo khỏi sử dụng. DI container chỉ nên được thêm khi mức độ phức tạp lắp ghép/scope khiến tự động hóa có giá trị rõ ràng.
+**"To refactor, we must switch to a framework right away."** Manual DI suffices to separate creation from usage. Adopt a DI container only when wiring/scope complexity makes automation clearly worthwhile.
 
-## 13. Bài tập: nghiệm thu một PR chuyển sang DI
+## 13. Exercise: accepting a refactoring-to-DI pull request
 
-Một pull request thay đoạn:
+A pull request replaces:
 
 ```java
 final class PaymentService {
@@ -704,7 +704,7 @@ final class PaymentService {
 }
 ```
 
-bằng:
+with:
 
 ```java
 final class PaymentService {
@@ -720,16 +720,16 @@ final class PaymentService {
 }
 ```
 
-Đây là hai **đoạn mã minh họa**, chưa bao gồm định nghĩa `PaymentGateway` và `CardGateway`. Hãy tự đánh giá:
+These are two **illustrative snippets**, excluding definitions of `PaymentGateway` and `CardGateway`. Evaluate for yourself:
 
-1. Constructor mới giúp đọc những dependency nào? Còn dependency bị ẩn ở đâu không?
-2. Nếu muốn dùng `FakePaymentGateway` trong unit test, bạn cần sửa `PaymentService` nữa không?
-3. Thành phần nào phải tạo `CardGateway` trong production và ai sở hữu client/connection mà gateway dùng?
-4. Nếu `CardGateway.charge(...)` ném exception, hành vi có còn được giữ như trước không?
-5. Nếu gateway gắn với transaction theo request, truyền một instance vào singleton service có phù hợp không?
-6. Test nào kiểm tra logic `PaymentService` bằng Java thuần, test nào phải chạy với gateway thật hoặc DI container?
-7. Có cần thêm interface khác hoặc factory không, hay một `PaymentGateway` được cấp là đủ?
+1. Which dependencies become readable in the new constructor? Are any hidden dependencies left?
+2. To use `FakePaymentGateway` in unit tests, do you still need to edit `PaymentService`?
+3. Which component should instantiate `CardGateway` in production, and who owns any client/connection the gateway uses?
+4. If `CardGateway.charge(...)` throws an exception, is behavior still preserved as before?
+5. If the gateway is tied to a per-request transaction, is passing one instance into a singleton service appropriate?
+6. Which tests verify `PaymentService` logic in plain Java, and which must run against a real gateway or DI container?
+7. Are extra interfaces or factories needed, or is supplying `PaymentGateway` sufficient?
 
-Một hướng trả lời: refactor làm rõ dependency bắt buộc và cho phép thay bằng fake trong constructor; composition root/container phải cấp đúng gateway. Unit test kiểm tra việc gọi `charge` và lỗi; integration test kiểm tra binding hoặc giao thức thanh toán thật trong môi trường thử nghiệm. Quyết định scope và quyền đóng vẫn cần tách riêng. Nếu các yêu cầu này đều được chứng minh bằng bằng chứng phù hợp, PR có cơ sở để được coi là **cải thiện thiết kế** thay vì chỉ đổi cú pháp.
+One sample answer: the refactoring clarifies the required dependency and enables swapping with a fake via the constructor; the composition root/container must supply the right gateway. Unit tests verify `charge` invocation and error propagation; integration tests verify bindings or real payment protocols in a test environment. Scope and close-ownership decisions still need separate attention. When those criteria are backed by appropriate evidence, the PR has solid grounds to be accepted as a **design improvement** rather than mere syntax shuffling.
 
-**Ghi nhớ:** Thành công của refactor sang DI được thể hiện bằng **khả năng đọc đồ thị, khả năng thay thế dependency tại điểm lắp ghép và khả năng kiểm thử nghiệp vụ độc lập với framework**. Constructor injection và composition root tạo ranh giới cần thiết; các kiểm tra về hành vi, scope, vòng đời và wiring giúp xác nhận ranh giới ấy thực sự có ích. Đánh giá dựa trên **tác vụ và bằng chứng cụ thể**, không chỉ số lượng interface, annotation hay dòng code đã thay đổi.
+**Key takeaway:** success in refactoring to DI shows up in **graph readability, dependency replaceability at the wiring point, and framework-independent business testability**. Constructor injection and composition roots establish the needed boundaries; checks on behavior, scope, lifecycle, and wiring confirm those boundaries genuinely pay off. Evaluate using **concrete tasks and evidence**, not counts of interfaces, annotations, or changed lines.

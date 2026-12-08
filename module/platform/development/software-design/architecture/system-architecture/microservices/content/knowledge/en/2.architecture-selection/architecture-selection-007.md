@@ -1,244 +1,244 @@
-# Xác định mục tiêu có thể đo trước khi chuyển sang vi dịch vụ
+# Defining Measurable Goals Before Migrating to Microservices
 
-## 1. Vì sao phải bắt đầu bằng mục tiêu?
+## 1. Why Start with Goals?
 
-Chuyển từ ứng dụng nguyên khối (monolith) sang kiến trúc vi dịch vụ (microservices) là một quyết định đầu tư vào khả năng phát triển, triển khai và vận hành các thành phần độc lập. Việc tách dịch vụ làm tăng chi phí giao tiếp qua mạng, điều phối dữ liệu, quan sát hệ thống và quản trị vận hành. Vì vậy, “muốn dùng microservices”, “muốn hiện đại hóa công nghệ” hoặc “muốn dễ mở rộng” chưa phải là mục tiêu có thể kiểm chứng.
+Migrating from a monolithic application to a microservices architecture is an investment in developing, deploying, and operating components independently. Splitting services increases costs in network communication, data coordination, system observability, and operational governance. Consequently, "we want to use microservices," "we want to modernize our tech stack," or "we want easier scaling" are not yet verifiable goals.
 
-Trước khi thay đổi kiến trúc, nhóm cần trả lời bốn câu hỏi:
+Before changing the architecture, the team should answer four questions:
 
-1. **Vấn đề kinh doanh hoặc kỹ thuật hiện tại là gì?** Ai đang chịu tác động và bằng chứng nào cho thấy vấn đề tồn tại?
-2. **Kết quả mong muốn là gì?** Kết quả ấy được biểu diễn bằng một chỉ số cụ thể, đơn vị đo và phạm vi rõ ràng ra sao?
-3. **Mức cải thiện nào đủ để biện minh cho chi phí chuyển đổi?** Mốc hiện tại (baseline), ngưỡng đích, thời hạn và giới hạn không được vi phạm là gì?
-4. **Microservices có thật sự cần thiết để đạt kết quả đó không?** Có phương án ít phức tạp hơn, như tối ưu ứng dụng hiện có hoặc modular monolith, đạt cùng kết quả với chi phí thấp hơn không?
+1. **What is the current business or technical problem?** Who is impacted, and what evidence proves the problem exists?
+2. **What is the desired outcome?** How is that outcome expressed through a specific metric, unit of measurement, and clear scope?
+3. **What level of improvement justifies the migration cost?** What are the current baseline, target threshold, deadline, and guardrails that must not be violated?
+4. **Are microservices genuinely required to achieve that outcome?** Can a less complex option, such as optimizing the existing app or adopting a modular monolith, achieve the same outcome at lower cost?
 
-Nguyên tắc trung tâm: **mục tiêu quyết định kiến trúc, không để tên kiến trúc thay thế mục tiêu**.
+Core principle: **goals drive the architecture; never let the architecture's name replace the goal**.
 
-## 2. Phân biệt mục tiêu, chỉ số và giải pháp
+## 2. Distinguishing Goals, Metrics, and Solutions
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Element | Question | Example |
 |---|---|---|
-| Vấn đề | Điều gì đang gây tổn thất? | Mỗi đợt phát hành phải kiểm thử lại toàn hệ thống, khiến tính năng thanh toán ra mắt chậm |
-| Mục tiêu | Muốn thay đổi kết quả nào? | Rút ngắn thời gian đưa thay đổi thanh toán từ hoàn tất code đến production |
-| Chỉ số | Đo tiến triển bằng gì? | Lead time for changes, tính theo giờ hoặc ngày |
-| Baseline | Hiện tại là bao nhiêu? | Trung vị 8 ngày qua 12 tuần gần nhất |
-| Target | Khi nào coi là đạt? | Trung vị ≤ 2 ngày trong quý tới |
-| Guardrail | Điều gì không được xấu đi? | Tỷ lệ lỗi khi triển khai không tăng; không làm giảm khả năng thanh toán thành công |
-| Giải pháp giả định | Thay đổi nào có thể tạo ra kết quả? | Tách khả năng triển khai của miền thanh toán, trước tiên thử tạo ranh giới module và pipeline độc lập |
+| Problem | What is causing pain? | Every release requires re-testing the entire system, slowing payment feature launches |
+| Goal | Which outcome do we want to change? | Shorten the time to take payment changes from code completion to production |
+| Metric | How do we measure progress? | Lead time for changes, measured in hours or days |
+| Baseline | Where are we today? | Median of 8 days over the past 12 weeks |
+| Target | When is it considered achieved? | Median ≤ 2 days next quarter |
+| Guardrail | What must not degrade? | Change failure rate does not increase; payment success rate does not drop |
+| Hypothesized solution | What change could produce this result? | Decouple payment deployment, starting by creating module boundaries and an independent pipeline |
 
-Các số trong bảng là **ví dụ giả định**, không phải mức chuẩn cho mọi tổ chức.
+The numbers in this table are **hypothetical examples**, not universal benchmarks for every organization.
 
-Một mục tiêu tốt phải cho phép nhóm kết luận cả **đạt** lẫn **không đạt**, ngay cả khi việc chuyển đổi kỹ thuật đã hoàn tất. “Đã có 12 microservices” chỉ là kết quả triển khai kiến trúc, không phải bằng chứng cho thấy người dùng hoặc tổ chức được hưởng lợi.
+A good goal must allow the team to conclude either **achieved** or **not achieved**, even after technical migration is complete. "We now have 12 microservices" is merely an architectural output, not evidence that users or the organization benefited.
 
-## 3. Viết mục tiêu theo cấu trúc có thể kiểm chứng
+## 3. Writing Verifiable Goals
 
-Sử dụng mẫu:
+Use this template:
 
-> Trong **[phạm vi dịch vụ/luồng nghiệp vụ]**, giảm/tăng **[chỉ số được định nghĩa chính xác]** từ **[baseline và thời kỳ đo]** đến **[target]** trước **[mốc thời gian]**, với điều kiện **[guardrail]**, được đối chiếu trên **[nguồn dữ liệu và phương pháp đo]**.
+> Within **[service/business flow scope]**, decrease/increase **[precisely defined metric]** from **[baseline and measurement window]** to **[target]** by **[timeframe]**, subject to **[guardrails]**, verified against **[data source and measurement method]**.
 
-Ví dụ:
+Example:
 
-> Trong luồng tạo đơn hàng, giảm p95 độ trễ API từ 900 ms (đo ở production trong 28 ngày, loại trừ traffic thử nghiệm) xuống dưới 450 ms trong ba tháng; đồng thời duy trì tỷ lệ lỗi 5xx dưới 0,2% và không tăng chi phí hạ tầng trên mỗi đơn hàng thành công quá 15%.
+> Within the order-creation flow, reduce API p95 latency from 900 ms (measured in production over 28 days, excluding test traffic) to under 450 ms within three months; while keeping the 5xx error rate below 0.2% and not increasing infrastructure cost per successful order by more than 15%.
 
-Để mục tiêu có khả năng kiểm chứng, xác định đầy đủ:
+To make a goal verifiable, specify completely:
 
-- **Đối tượng đo:** API, hành trình người dùng, năng lực nghiệp vụ, nhóm phát triển hay toàn bộ hệ thống.
-- **Định nghĩa công thức:** p95 latency là phân vị thứ 95 của mẫu yêu cầu nào; lead time tính từ commit, merge hay thời điểm bắt đầu phát triển; availability có loại trừ planned maintenance không.
-- **Nguồn dữ liệu:** tracing/metrics, CI/CD, quản lý sự cố, APM, hóa đơn cloud, dữ liệu đơn hàng.
-- **Khoảng lấy mẫu:** đủ dài để bao phủ ngày cao điểm, phát hành và chu kỳ nghiệp vụ; ghi chú tính mùa vụ.
-- **Thời điểm và người chịu trách nhiệm:** ai thu thập, ai quyết định đạt/không đạt, khi nào xem lại.
-- **Giới hạn và tác động phụ:** độ tin cậy, bảo mật, tính nhất quán dữ liệu, trải nghiệm người dùng, chi phí và năng lực đội ngũ.
+- **Measurement subject:** API, user journey, business capability, development team, or whole system.
+- **Formula definition:** which request sample defines p95 latency; whether lead time starts at commit, merge, or work start; whether availability excludes planned maintenance.
+- **Data sources:** tracing/metrics, CI/CD, incident management, APM, cloud billing, order records.
+- **Sampling window:** long enough to cover peak days, releases, and business cycles; note seasonality.
+- **Timing and accountability:** who collects data, who judges pass/fail, and when to review.
+- **Constraints and side effects:** reliability, security, data consistency, user experience, cost, and team capacity.
 
-Không nên chọn mức đích trước khi biết phân bố hiện tại, khối lượng tải và những biến cố gây nhiễu. Với hệ thống biến động mạnh, ngoài trung vị cần theo dõi p95/p99 hoặc chỉ số theo từng phân khúc.
+Do not pick targets before knowing the current distribution, traffic volume, and confounding events. For highly variable systems, track p95/p99 or segmented metrics in addition to medians.
 
-## 4. Bộ chỉ số để xác định lý do chuyển đổi
+## 4. Metric Sets to Justify Migration
 
-Chọn một số ít chỉ số phù hợp với vấn đề thật sự, không dùng mọi chỉ số như mục tiêu đồng thời.
+Select a small set of metrics aligned with the real problem; do not treat every metric as a simultaneous goal.
 
-### 4.1. Tốc độ cung cấp giá trị
+### 4.1. Speed of Value Delivery
 
-**Lead time for changes:** thời gian từ một điểm bắt đầu thống nhất (thí dụ commit/merge) đến khi thay đổi chạy ở production. Nên phân tích thêm theo miền nghiệp vụ để biết điểm nghẽn ở đâu.
+**Lead time for changes:** time from an agreed starting point (e.g., commit/merge) until the change runs in production. Break down by business domain to locate bottlenecks.
 
-**Deployment frequency:** số lần triển khai thành công mỗi ngày/tuần cho đúng phạm vi cần cải thiện. Tần suất cao chỉ hữu ích khi thay đổi có giá trị và an toàn.
+**Deployment frequency:** number of successful deployments per day/week for the specific scope being improved. High frequency is only useful when changes are valuable and safe.
 
-**Thời gian chờ do phụ thuộc nhóm:** số giờ/ngày một thay đổi chờ đội khác phê duyệt, phối hợp phát hành hoặc sửa giao diện chung. Chỉ số này giúp kiểm tra giả thuyết “cần triển khai độc lập”.
+**Wait time due to team dependencies:** hours/days a change waits for another team's approval, release coordination, or shared interface edits. This metric directly tests the hypothesis "we need independent deployment."
 
-### 4.2. Chất lượng và khả năng phục hồi
+### 4.2. Quality and Recovery
 
-**Change failure rate:** tỷ lệ triển khai gây suy giảm dịch vụ và cần rollback, hotfix hoặc can thiệp khẩn cấp, theo định nghĩa sự cố đã thống nhất.
+**Change failure rate:** percentage of deployments causing service degradation requiring a rollback, hotfix, or emergency intervention, per an agreed incident definition.
 
-**Thời gian khôi phục dịch vụ:** đo từ khi sự cố bắt đầu hoặc được phát hiện (chọn một cách nhất quán) đến khi dịch vụ phục hồi theo tiêu chí đã định. Theo dõi cả phạm vi ảnh hưởng và số người dùng chịu tác động.
+**Time to restore service:** measured from incident start or detection (pick one consistently) until the service recovers by defined criteria. Track blast radius and affected user count as well.
 
-**Availability và SLO:** tỷ lệ yêu cầu đáp ứng điều kiện hoạt động trong một cửa sổ thời gian, kèm error budget. Việc tách dịch vụ có thể cô lập một số lỗi, nhưng cũng có thể tạo chuỗi phụ thuộc và lỗi dây chuyền.
+**Availability and SLOs:** percentage of requests meeting operational criteria over a time window, alongside error budgets. Splitting services can isolate some faults, yet can also create dependency chains and cascading failures.
 
-### 4.3. Hiệu năng và mở rộng
+### 4.3. Performance and Scaling
 
-**Latency:** p50/p95/p99 theo endpoint và hành trình người dùng, phân biệt thời gian xử lý ứng dụng, truy vấn dữ liệu và các lời gọi mạng.
+**Latency:** p50/p95/p99 by endpoint and user journey, separating application processing, database queries, and network calls.
 
-**Throughput, mức tải và khả năng chịu đỉnh:** số yêu cầu/giao dịch thành công mỗi giây ở mức tải xác định, trong khi latency và lỗi vẫn dưới ngưỡng.
+**Throughput, load capacity, and peak tolerance:** successful requests/transactions per second at a defined load while latency and errors remain below thresholds.
 
-**Hiệu quả mở rộng:** số tài nguyên bổ sung hoặc chi phí cần để xử lý thêm một đơn vị công việc. Microservices chỉ có lợi về mở rộng độc lập khi mỗi miền có đặc điểm tải riêng và cấu trúc dữ liệu cho phép.
+**Scaling efficiency:** additional resources or cost required to handle one extra unit of work. Microservices only aid independent scaling when domains have distinct load profiles and data structures allow separation.
 
-### 4.4. Kinh tế và tổ chức
+### 4.4. Economics and Organization
 
-**Chi phí trên giao dịch thành công:** tổng chi phí vận hành liên quan chia cho số giao dịch thành công; quy định rõ chi phí cloud, license, logging, lưu trữ, mạng và nhân sự nào được đưa vào.
+**Cost per successful transaction:** total relevant operational cost divided by successful transactions; explicitly define which cloud, licensing, logging, storage, network, and staffing costs are included.
 
-**Thời gian onboarding và quyền sở hữu:** thời gian một kỹ sư mới có thể thực hiện thay đổi an toàn, số thành phần mỗi nhóm cần đồng bộ để phát hành.
+**Onboarding time and ownership:** time for a new engineer to ship a safe change, and how many components a team must synchronize to release.
 
-**Độ độc lập giữa nhóm:** tỷ lệ thay đổi của một miền có thể triển khai mà không buộc nhóm khác triển khai cùng lúc. Đây là chỉ số gần với giá trị cốt lõi của việc tách dịch vụ.
+**Cross-team independence:** share of a domain's changes deployable without forcing another team to deploy simultaneously. This metric sits closest to the core value of service extraction.
 
-Một chỉ số đơn lẻ hiếm khi đủ để ra quyết định. Ví dụ, tăng deployment frequency nhưng change failure rate tăng mạnh có thể khiến kết quả thực tế kém hơn.
+A single metric is rarely enough for a decision. For instance, raising deployment frequency while change failure rate spikes can leave overall outcomes worse.
 
-## 5. Đo baseline đúng trước khi đề xuất giải pháp
+## 5. Establishing an Accurate Baseline Before Proposing Solutions
 
-1. **Khoanh vùng:** chọn một hành trình quan trọng (như đặt hàng, thanh toán), không lấy số trung bình toàn hệ thống để che khuất một điểm nghẽn cụ thể.
-2. **Thu thập đủ chứng cứ:** lấy dữ liệu từ môi trường production và pipeline hiện hành; ghi lại ngày bắt đầu/kết thúc, lưu lượng, version và cơ chế lấy mẫu.
-3. **Kiểm tra nguyên nhân:** phân biệt điểm nghẽn do kiến trúc với điểm nghẽn do SQL chậm, thiếu index, deploy thủ công, kiểm thử bất ổn, cấu hình sai hoặc thiếu nhân sự.
-4. **Tính baseline:** ghi cả giá trị trung tâm, phân bố, biến thiên và những ngày ngoại lệ; lưu truy vấn/dashboard để có thể tái lập phép đo.
-5. **Đặt mục tiêu và guardrail:** gắn với lợi ích có thể lượng hóa, thời hạn thực tế và rủi ro chấp nhận được.
-6. **Chọn phương án để thử:** so sánh tối ưu monolith, modular monolith, tách một dịch vụ hoặc cải thiện quy trình phát hành.
-7. **Đo lại cùng định nghĩa:** giữ nguyên phạm vi, công thức, điều kiện tải và nguồn dữ liệu khi so sánh trước/sau; ghi các thay đổi đồng thời.
+1. **Scope tightly:** pick a critical journey (such as ordering or payment) instead of letting system-wide averages obscure a specific bottleneck.
+2. **Gather sufficient evidence:** pull data from production and existing pipelines; record start/end dates, traffic volume, versions, and sampling rules.
+3. **Verify root causes:** separate architectural bottlenecks from slow SQL, missing indexes, manual deploys, flaky tests, misconfiguration, or understaffing.
+4. **Compute the baseline:** record central tendencies, distributions, variance, and outlier days; save queries/dashboards so measurements are reproducible.
+5. **Set targets and guardrails:** tie them to quantifiable benefits, realistic deadlines, and acceptable risk.
+6. **Choose options to test:** compare monolith optimization, modular monolith, extracting one service, or improving release processes.
+7. **Re-measure with identical definitions:** keep scope, formulas, load conditions, and data sources constant in before/after comparisons; document concurrent changes.
 
-Nếu chưa có khả năng đo lead time, p95 latency hoặc lỗi đầu cuối, ưu tiên xây dựng telemetry và định nghĩa phép đo trước. Thực hiện migration mà không có baseline khiến việc quy kết cải thiện cho kiến trúc trở nên thiếu căn cứ.
+If you cannot yet measure lead time, p95 latency, or end-to-end errors, prioritize building telemetry and measurement definitions first. Migrating without a baseline makes attributing improvements to the architecture unfounded.
 
-## 6. Ví dụ quyết định: hệ thống thương mại điện tử
+## 6. Decision Example: E-Commerce System
 
-Giả sử một ứng dụng nguyên khối chứa Catalog, Checkout, Payment và Notification. Nhóm phát triển đang cân nhắc tách Payment thành vi dịch vụ.
+Suppose a monolithic application contains Catalog, Checkout, Payment, and Notification. The team is considering extracting Payment into a microservice.
 
-**Dấu hiệu ban đầu:**
+**Initial signals:**
 
-- Payment có quy định tích hợp và chu kỳ phát hành riêng.
-- Sửa một thành phần nhỏ phải chạy kiểm thử tích hợp toàn bộ và đợi lịch phát hành chung.
-- Đợt tải tăng ở Catalog thường làm ứng dụng chịu áp lực tài nguyên, nhưng chưa chứng minh rằng Payment cần mở rộng riêng.
+- Payment has distinct integration regulations and release cycles.
+- Editing a small component triggers full integration tests and waits on a shared release schedule.
+- Traffic spikes in Catalog frequently put resource pressure on the app, though this does not prove Payment needs independent scaling.
 
-Đặt giả thuyết H1: tạo ranh giới triển khai độc lập cho Payment sẽ giảm thời gian đưa thay đổi lên production mà không tăng rủi ro giao dịch.
+Formulate hypothesis H1: creating an independent deployment boundary for Payment will shorten time-to-production for changes without increasing transaction risk.
 
-| Chỉ số (ví dụ giả định) | Baseline | Ngưỡng chấp nhận sau thử nghiệm |
+| Metric (hypothetical example) | Baseline | Acceptance threshold post-trial |
 |---|---:|---:|
-| Median lead time của thay đổi Payment | 7 ngày | ≤ 2 ngày |
-| Tỷ lệ phát hành Payment cần đồng bộ với nhóm khác | 80% | ≤ 20% |
-| Change failure rate liên quan Payment | 5% | ≤ 5% |
-| Tỷ lệ thanh toán thành công | 98,8% | ≥ 98,8% ở cùng loại giao dịch |
-| Chi phí vận hành Payment / giao dịch thành công | 100 đơn vị | ≤ 115 đơn vị |
+| Median lead time for Payment changes | 7 days | ≤ 2 days |
+| Share of Payment releases needing cross-team sync | 80% | ≤ 20% |
+| Change failure rate related to Payment | 5% | ≤ 5% |
+| Payment success rate | 98.8% | ≥ 98.8% for comparable transaction types |
+| Payment operational cost / successful transaction | 100 units | ≤ 115 units |
 
-Thay vì tách ngay toàn bộ hệ thống, thử theo từng cổng quyết định:
+Instead of splitting the entire system immediately, test through decision gates:
 
-**Giai đoạn A – cải thiện hệ thống hiện hữu.** Tách module Payment về mặt mã nguồn, xác định interface, xây dựng contract test, rút ngắn pipeline và đưa quy trình phát hành vào tự động hóa. Đo lại lead time và dependency. Nếu đạt mục tiêu với modular monolith, chưa cần nhận thêm chi phí phân tán.
+**Phase A – Improve the existing system.** Separate the Payment module in source code, define interfaces, add contract tests, shorten the pipeline, and automate releases. Re-measure lead time and dependencies. If the modular monolith hits targets, do not take on distributed costs yet.
 
-**Giai đoạn B – thử tách giới hạn.** Nếu triển khai độc lập thật sự vẫn bị ràng buộc bởi tiến trình chạy chung, chọn một đường đi hẹp của Payment với ownership rõ, giao diện API/version, kế hoạch xử lý thất bại và khả năng rollback. Chạy thử có kiểm soát và đo độ trễ, lỗi, mức phụ thuộc cũng như chi phí.
+**Phase B – Bounded extraction trial.** If true independent deployment remains constrained by the shared runtime, select a narrow Payment path with clear ownership, versioned APIs, failure-handling plans, and rollback capability. Run a controlled trial and measure latency, errors, coupling, and cost.
 
-**Giai đoạn C – quyết định dựa trên số liệu.** Mở rộng khi mục tiêu chính đạt, guardrails giữ ổn định và lợi ích đủ bù chi phí. Dừng hoặc quay về phương án đơn giản hơn khi cải thiện không đáng kể hoặc rủi ro tăng.
+**Phase C – Data-driven decision.** Expand when primary targets are met, guardrails hold steady, and benefits offset costs. Halt or revert to the simpler option if gains are negligible or risks rise.
 
-Lưu ý rằng chính xác một giao dịch thanh toán xuyên ranh giới dịch vụ có thể đòi hỏi idempotency, thiết kế trạng thái, timeout, retry an toàn, outbox/saga hoặc đối soát. Các cơ chế này cần được tính trong chi phí và nguy cơ, không mặc định là miễn phí.
+Note that accurately executing a payment transaction across service boundaries can require idempotency, state-machine design, timeouts, safe retries, outbox/sagas, or reconciliation. These mechanisms must be factored into cost and risk—never assumed to be free.
 
-## 7. So sánh phương án dựa trên mục tiêu
+## 7. Comparing Options Based on Goals
 
-| Phương án | Khi phù hợp | Giới hạn cần kiểm tra |
+| Option | Suitable when | Limits to verify |
 |---|---|---|
-| Tối ưu monolith và CI/CD | Điểm nghẽn là database, kiểm thử, pipeline hoặc quy trình | Khó giải quyết triển khai độc lập thực sự nếu chung runtime |
-| Modular monolith | Cần ranh giới miền rõ và khả năng phát triển độc lập ở cấp code | Vẫn triển khai theo một đơn vị, cần kỷ luật giữ ranh giới |
-| Tách một vài dịch vụ | Có miền cần scaling, release, bảo mật hoặc ownership độc lập có bằng chứng | Tăng độ phức tạp mạng, dữ liệu, observability và vận hành |
-| Chuyển sang microservices trên diện rộng | Nhiều miền đã có nhu cầu độc lập, có năng lực platform và dữ liệu thực nghiệm hỗ trợ | Chi phí nền tảng lớn, rủi ro migration và phối hợp tổ chức |
+| Optimize monolith and CI/CD | Bottleneck is the database, testing, pipeline, or process | Hard to achieve true independent deployment with a shared runtime |
+| Modular monolith | Clear domain boundaries and code-level independence are needed | Still deploys as a single unit; requires discipline to maintain boundaries |
+| Extract a few services | Specific domains have proven needs for independent scaling, releases, security, or ownership | Increases networking, data, observability, and operational complexity |
+| Broad microservices migration | Many domains need independence, backed by platform capability and empirical data | Heavy platform costs, migration risk, and organizational coordination |
 
-Đánh giá các phương án trên cùng một bộ KPI và guardrail. Chỉ số “số lượng dịch vụ được tạo” có thể dùng để quản lý tiến độ dự án nhưng không chứng minh thành công kiến trúc.
+Evaluate options against the same KPIs and guardrails. "Number of services created" can track project progress, but does not prove architectural success.
 
-## 8. Thiết kế thí nghiệm và điều kiện dừng
+## 8. Designing Experiments and Stop Criteria
 
-Định nghĩa một **decision gate** trước khi chạy thử:
+Define a **decision gate** before running trials:
 
-- **Giả thuyết:** điều gì khiến kiến trúc hiện tại không đạt target?
-- **Can thiệp:** thay đổi cụ thể nào được thực hiện trong phạm vi hẹp?
-- **Nhóm so sánh:** dùng cùng hành trình nghiệp vụ, hoặc so với miền tương tự nếu có; nêu các yếu tố gây nhiễu.
-- **Khoảng đánh giá:** dài đủ để quan sát nhiều chu kỳ phát hành và tải điển hình.
-- **Tiêu chí mở rộng:** target đạt bền vững và guardrail không bị vi phạm.
-- **Tiêu chí dừng/quay lui:** lỗi giao dịch tăng, budget vận hành vượt ngưỡng, độ phức tạp vượt khả năng hỗ trợ hoặc kết quả không khác baseline đáng kể.
-- **Quyền quyết định:** người phụ trách sản phẩm, kiến trúc, vận hành, bảo mật và dữ liệu cùng xác nhận kết quả.
+- **Hypothesis:** what prevents the current architecture from hitting the target?
+- **Intervention:** what specific change is applied within a narrow scope?
+- **Comparison baseline:** use the same business journey, or a comparable domain if available; note confounding factors.
+- **Evaluation window:** long enough to observe multiple release cycles and typical load.
+- **Expansion criteria:** targets are met sustainably and guardrails are unviolated.
+- **Stop/rollback criteria:** transaction errors rise, operational budgets overflow, complexity exceeds support capacity, or results differ insignificantly from baseline.
+- **Decision authority:** product, architecture, operations, security, and data owners jointly confirm results.
 
-Ví dụ sơ đồ ra quyết định:
+Example decision flow:
 
 ```text
-Vấn đề có bằng chứng?
-  ├─ Không → đo và xác minh vấn đề
-  └─ Có → định nghĩa KPI, baseline, target, guardrails
+Is the problem backed by evidence?
+  ├─ No → measure and verify the problem
+  └─ Yes → define KPIs, baseline, target, guardrails
              ↓
-        Thử tối ưu phương án đơn giản
-             ├─ Đạt mục tiêu → giữ phương án hiện tại
-             └─ Chưa đạt → thử tách miền nhỏ có rollback
-                              ├─ Đạt target + giữ guardrails → cân nhắc mở rộng
-                              └─ Không → dừng/điều chỉnh giả thuyết
+        Try optimizing the simpler option
+             ├─ Meets goals → keep current option
+             └─ Falls short → trial extracting a small domain with rollback
+                              ├─ Hits target + holds guardrails → consider expanding
+                              └─ No → stop / revise hypothesis
 ```
 
-Một dự án chuyển đổi có thể hoàn thành đúng kế hoạch mà không cải thiện KPI; trường hợp đó phải được ghi nhận là **chưa chứng minh hiệu quả**, không tự động tuyên bố thành công.
+A migration project can finish on schedule without improving KPIs; in that case it must be recorded as **unproven effectiveness**, not automatically declared a success.
 
-## 9. Mẫu tài liệu quyết định kiến trúc (ADR)
+## 9. Architecture Decision Record (ADR) Template
 
 ```markdown
-# ADR: Có nên tách <bounded context> thành microservice?
+# ADR: Should <bounded context> be extracted into a microservice?
 
-Ngày / người chịu trách nhiệm:
-Bối cảnh và vấn đề có bằng chứng:
-Phạm vi người dùng và nghiệp vụ:
-Các phương án: tối ưu monolith / modular monolith / tách dịch vụ
+Date / accountable owner:
+Context and evidence-backed problem:
+User and business scope:
+Options: optimize monolith / modular monolith / extract service
 
-KPI chính:
-- Tên và công thức:
-- Baseline, nguồn dữ liệu, khoảng đo:
-- Target và ngày đánh giá:
+Primary KPIs:
+- Name and formula:
+- Baseline, data source, measurement window:
+- Target and evaluation date:
 
 Guardrails:
-- Độ tin cậy / dữ liệu:
-- Hiệu năng / bảo mật:
-- Chi phí / năng lực vận hành:
+- Reliability / data:
+- Performance / security:
+- Cost / operational capacity:
 
-Giả thuyết và can thiệp:
-Chi phí ước tính và dependency cần xử lý:
-Phương án rollback:
-Kết quả thử nghiệm (số liệu trước/sau):
-Quyết định: Giữ / Thử tiếp / Mở rộng / Dừng
-Ngày xem xét lại:
+Hypothesis and intervention:
+Estimated costs and dependencies to resolve:
+Rollback plan:
+Trial results (before/after metrics):
+Decision: Keep / Continue Trial / Expand / Stop
+Review date:
 ```
 
-Ghi nhận các giả định chưa xác minh để người đọc không hiểu các số mục tiêu thành thực tế quan sát được.
+Document unverified assumptions so readers do not mistake target numbers for observed reality.
 
-## 10. Các sai lầm thường gặp
+## 10. Common Mistakes
 
-**Đưa giải pháp vào mục tiêu:** “Tách thành 20 dịch vụ trong 6 tháng” khuyến khích tăng số dịch vụ ngay cả khi năng suất giảm. Hãy ưu tiên mục tiêu về lead time, resilience hoặc chi phí có baseline và guardrail.
+**Putting the solution into the goal:** "Split into 20 services in 6 months" incentivizes increasing service count even if productivity drops. Prioritize goals on lead time, resilience, or cost with baselines and guardrails.
 
-**Chọn KPI chỉ dễ đo:** số container, API hoặc repository không trực tiếp phản ánh giá trị người dùng. Tốt hơn là chọn chỉ số tác động và giữ chỉ số triển khai như dữ liệu phụ trợ.
+**Choosing KPIs just because they are easy to measure:** counts of containers, APIs, or repositories do not directly reflect user value. Prefer impact metrics and treat implementation counts as supporting data.
 
-**So sánh không cùng điều kiện:** p95 trên traffic thấp sau migration không thể so trực tiếp với p95 ở mùa cao điểm trước migration. Cần cố định hoặc hiệu chỉnh phân khúc và điều kiện đo.
+**Comparing unequal conditions:** p95 under low post-migration traffic cannot be compared directly against p95 during peak season pre-migration. Hold segments and measurement conditions constant or normalize them.
 
-**Bỏ qua tác động xuyên dịch vụ:** một endpoint nhanh hơn nhưng trải nghiệm checkout chậm hơn do gọi nhiều hop không đáp ứng mục tiêu người dùng. Đo end-to-end thay vì chỉ đo dịch vụ riêng.
+**Ignoring cross-service impact:** one faster endpoint that slows down the overall checkout journey across multiple hops fails user goals. Measure end-to-end rather than isolated services.
 
-**Không tính chi phí vận hành:** service mesh, tracing, on-call, incident coordination, versioning, data migration và năng lực vận hành đều là một phần của bài toán hiệu quả.
+**Omitting operational costs:** service mesh, tracing, on-call, incident coordination, versioning, data migrations, and operational capacity are all part of the cost equation.
 
-**Không thiết lập quyền dừng:** nếu không có tiêu chí dừng từ đầu, nhóm dễ tiếp tục migration chỉ vì đã đầu tư nhiều. Decision gate làm quyết định minh bạch hơn.
+**Failing to define stop authority:** without upfront stop criteria, teams easily continue a migration merely due to sunk costs. Decision gates keep choices transparent.
 
-## 11. Checklist trước khi thông qua chuyển đổi
+## 11. Pre-Approval Checklist for Migration
 
-- [ ] Có vấn đề được chứng minh bằng dữ liệu hoặc sự cố cụ thể.
-- [ ] Xác định miền nghiệp vụ và nhóm người dùng chịu tác động.
-- [ ] Có 1–3 KPI chính với công thức, baseline, target, thời hạn và nguồn đo.
-- [ ] Có guardrails cho độ tin cậy, bảo mật, dữ liệu, trải nghiệm và chi phí.
-- [ ] Đã phân tích nguyên nhân và thử hoặc đánh giá phương án đơn giản hơn.
-- [ ] Có giả thuyết cho lợi ích riêng của việc tách dịch vụ.
-- [ ] Có khả năng quan sát luồng đầu cuối và so sánh trước/sau.
-- [ ] Có phạm vi thử nghiệm nhỏ, kế hoạch rollback và tiêu chí dừng.
-- [ ] Có người chịu trách nhiệm và lịch đánh giá quyết định.
+- [ ] A real problem is proven by concrete data or incidents.
+- [ ] Affected business domains and user segments are identified.
+- [ ] 1–3 primary KPIs exist with formulas, baselines, targets, deadlines, and data sources.
+- [ ] Guardrails cover reliability, security, data, UX, and cost.
+- [ ] Root causes were analyzed and simpler options were tested or evaluated.
+- [ ] A specific hypothesis explains why extracting a service helps.
+- [ ] End-to-end observability and before/after comparisons are possible.
+- [ ] A small trial scope, rollback plan, and stop criteria are defined.
+- [ ] An accountable owner and decision review schedule are assigned.
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercise
 
-Một ứng dụng bán vé hiện có median lead time 9 ngày cho mỗi thay đổi, p95 thời gian đặt vé 1,2 giây và change failure rate 4%. Nhóm cho rằng microservices sẽ giải quyết mọi vấn đề.
+A ticketing application currently has a median lead time of 9 days per change, p95 booking latency of 1.2 seconds, and a 4% change failure rate. The team believes microservices will solve everything.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Viết **hai giả thuyết nguyên nhân** khác nhau cho lead time cao (một do kiến trúc, một do quy trình).
-2. Viết **một mục tiêu có thể đo**, chỉ rõ công thức và phạm vi của ít nhất một KPI, baseline, target, thời hạn và nguồn dữ liệu.
-3. Chọn **hai guardrails** bảo vệ hành trình đặt vé và chi phí.
-4. Đề xuất **một thử nghiệm ngắn hạn trên monolith** và **một thử nghiệm tách dịch vụ có kiểm soát**; nói rõ phép đo giúp so sánh chúng.
-5. Mô tả điều kiện để **giữ monolith, mở rộng microservices hoặc dừng chuyển đổi**.
+1. Write **two distinct root-cause hypotheses** for the high lead time (one architectural, one process-related).
+2. Write **one measurable goal**, specifying the formula and scope of at least one KPI, baseline, target, deadline, and data source.
+3. Choose **two guardrails** protecting the booking journey and costs.
+4. Propose **one short-term experiment on the monolith** and **one controlled service-extraction trial**; explain which measurements compare them.
+5. Describe the conditions for **keeping the monolith, expanding microservices, or halting the migration**.
 
-Không có đáp án duy nhất về ngưỡng đích: cách lập luận và khả năng chứng minh kết quả quan trọng hơn việc chọn một con số hấp dẫn.
+There is no single right target threshold: sound reasoning and the ability to prove results matter more than picking an impressive number.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-Microservices là một phương án kiến trúc có đánh đổi. Quyết định chuyển đổi cần được bảo vệ bằng vấn đề thật, chỉ số có công thức, baseline đáng tin cậy, mục tiêu gắn với thời hạn, guardrails và kết quả thử nghiệm. **Một chuyển đổi chỉ tạo giá trị khi cải thiện kết quả cần thiết với chi phí và rủi ro chấp nhận được.**
+Microservices are an architectural option with trade-offs. Any migration decision must be defended with a real problem, formula-backed metrics, reliable baselines, time-bound targets, guardrails, and trial results. **A migration delivers value only when it improves the required outcomes at an acceptable cost and risk.**

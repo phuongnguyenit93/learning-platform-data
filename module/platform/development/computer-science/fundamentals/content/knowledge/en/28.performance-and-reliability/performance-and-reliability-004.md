@@ -1,125 +1,125 @@
-# Nút thắt CPU, bộ nhớ, lưu trữ, mạng và tài nguyên dùng chung
+# CPU, Memory, Storage, Network, and Shared Resource Bottlenecks
 
-## 1. Nút thắt hiệu năng là gì?
+## 1. What is a performance bottleneck?
 
-Khi một hệ thống chậm, nguyên nhân không nhất thiết nằm ở hàm đang xử lý nhiều dữ liệu nhất. Một yêu cầu có thể phải dùng **CPU**, cấp phát **bộ nhớ**, đọc/ghi **lưu trữ**, trao đổi qua **mạng** và chờ nhiều **tài nguyên dùng chung** như khóa, hàng đợi, connection pool hay cơ sở dữ liệu. Một thành phần chỉ cần đạt giới hạn trước các thành phần khác là đã có thể giới hạn thông lượng hoặc làm thời gian phản hồi tăng mạnh.
+When a system is slow, the root cause does not necessarily lie in the function processing the most data. A single request may use **CPU**, allocate **memory**, read/write **storage**, communicate over the **network**, and wait on multiple **shared resources** such as locks, queues, connection pools, or databases. As soon as one component reaches its limit before the others, it can cap throughput or cause response times to surge.
 
-**Nút thắt hiệu năng** (*performance bottleneck*) là giới hạn tài nguyên, công đoạn hoặc điểm tranh chấp đang hạn chế mục tiêu hiệu năng của hệ thống trong một **tải công việc và cấu hình cụ thể**. Nút thắt không phải thuộc tính cố định của một ứng dụng: khi lượng người dùng, kích thước dữ liệu, cấu hình máy hoặc kiến trúc thay đổi, nút thắt có thể chuyển sang thành phần khác.
+A **performance bottleneck** is a resource limit, stage, or contention point currently constraining the system's performance goals under a **specific workload and configuration**. A bottleneck is not a fixed property of an application: when user count, data size, hardware configuration, or architecture changes, the bottleneck can shift to another component.
 
-Ví dụ:
+Examples:
 
-- Một bộ xử lý ảnh phải tính toán trên hàng triệu pixel: có thể bị giới hạn bởi năng lực CPU.
-- Một ứng dụng phân tích tệp lớn phải liên tục đọc dữ liệu từ đĩa: có thể chờ lưu trữ.
-- Một API gửi các phản hồi rất lớn đến người dùng: có thể bị giới hạn băng thông mạng.
-- Một dịch vụ có 32 luồng xử lý nhưng chỉ 4 kết nối cơ sở dữ liệu: có thể chờ connection pool.
-- Một chương trình có nhiều luồng cùng cập nhật một biến dưới một khóa toàn cục: có thể chờ khóa ngay cả khi CPU chưa đầy.
+- An image processor computing across millions of pixels: may be constrained by CPU capacity.
+- A large-file analytics application continuously reading data from disk: may be waiting on storage.
+- An API sending very large responses to users: may be constrained by network bandwidth.
+- A service with 32 worker threads but only 4 database connections: may wait on the connection pool.
+- A program with many threads updating one variable under a global lock: may wait on the lock even when CPU is underutilized.
 
-Điểm phân biệt quan trọng:
+An important distinction:
 
-> **Tài nguyên đang sử dụng nhiều chưa chắc là nút thắt; nút thắt phải được xác định qua tác động của tài nguyên đó lên thông lượng, độ trễ hoặc tỷ lệ lỗi dưới tải đang xét.**
+> **A heavily utilized resource is not necessarily the bottleneck; a bottleneck must be identified by that resource's impact on throughput, latency, or error rate under the load being evaluated.**
 
-Chủ đề này kết nối trực tiếp kiến thức nền tảng khoa học máy tính: độ phức tạp thuật toán giải thích lượng công việc; kiến trúc máy tính và hệ điều hành giải thích CPU, RAM và I/O; mạng máy tính giải thích độ trễ truyền thông; cấu trúc dữ liệu, đồng bộ và cơ sở dữ liệu giải thích tài nguyên dùng chung.
+This topic connects computer science fundamentals directly: algorithmic complexity explains the amount of work; computer architecture and operating systems explain CPU, RAM, and I/O; computer networks explain communication latency; data structures, synchronization, and databases explain shared resources.
 
-## 2. Các đại lượng cần phân biệt
+## 2. Quantities to distinguish
 
-| Đại lượng | Ý nghĩa | Ví dụ | Lưu ý khi diễn giải |
+| Quantity | Meaning | Example | Interpretation notes |
 | --- | --- | --- | --- |
-| **Thông lượng** (*throughput*) | Lượng công việc hoàn tất mỗi đơn vị thời gian | 150 request/giây | Phải nói rõ đơn vị và loại request |
-| **Độ trễ** (*latency*) | Thời gian từ lúc bắt đầu đến khi có kết quả quan tâm | Request mất 250 ms | Phân biệt thời gian dịch vụ, thời gian chờ và độ trễ đầu cuối |
-| **Mức sử dụng** (*utilization*) | Tỷ lệ thời gian/công suất tài nguyên được dùng | CPU dùng 85% quota | Cao không tự đồng nghĩa có lỗi |
-| **Bão hòa** (*saturation*) | Dấu hiệu nhu cầu vượt hoặc tiệm cận khả năng phục vụ | Hàng đợi tăng, nhiều request chờ | Thường là tín hiệu trực tiếp của nút thắt |
-| **Lỗi** (*errors*) | Công việc thất bại hoặc bị từ chối | Timeout, 503, OOM | Hệ thống có thể giữ latency thấp vì đã bỏ bớt request |
-| **Đồng thời** (*concurrency*) | Số công việc đang diễn ra cùng lúc | 200 request đang mở | Không đồng nghĩa 200 request đang chạy CPU |
+| **Throughput** | Amount of work completed per unit of time | 150 requests/second | Must specify units and request type |
+| **Latency** | Duration from start until the result of interest | Request takes 250 ms | Distinguish service time, wait time, and end-to-end latency |
+| **Utilization** | Fraction of time or capacity a resource is used | CPU uses 85% of quota | High does not automatically mean faulty |
+| **Saturation** | Sign that demand exceeds or nears serving capacity | Queue grows, many requests wait | Often a direct signal of a bottleneck |
+| **Errors** | Failed or rejected work | Timeouts, 503, OOM | A system can keep latency low by dropping requests |
+| **Concurrency** | Number of tasks in progress simultaneously | 200 open requests | Does not mean 200 requests running on CPU |
 
-Nên theo dõi ít nhất **throughput, latency, saturation và errors** cùng nhau. Một hệ thống tăng thông lượng nhờ dùng thêm tài nguyên có thể hoàn toàn khỏe mạnh. Ngược lại, một hệ thống trả về lỗi ngay lập tức có latency rất thấp nhưng chất lượng dịch vụ kém.
+Track at least **throughput, latency, saturation, and errors** together. A system that increases throughput by using more resources can be completely healthy. Conversely, a system that returns errors immediately has very low latency yet poor service quality.
 
-### 2.1. Trung bình và phân vị
+### 2.1. Mean and percentiles
 
-Với thời gian phản hồi, chỉ nhìn **trung bình** có thể che khuất nhóm yêu cầu chậm. Các phân vị thường gặp:
+For response times, looking only at the **mean** can mask slow requests. Common percentiles:
 
-- **p50:** một nửa phép đo không lớn hơn giá trị này.
-- **p95:** khoảng 95% phép đo không lớn hơn giá trị này.
-- **p99:** khoảng 99% phép đo không lớn hơn giá trị này.
+- **p50:** half of measurements are no greater than this value.
+- **p95:** roughly 95% of measurements are no greater than this value.
+- **p99:** roughly 99% of measurements are no greater than this value.
 
-Ví dụ minh họa: đa số yêu cầu trả trong 60 ms nhưng 1% mất 2 giây. Độ trễ trung bình có thể trông tương đối tốt trong khi một phần người dùng thường xuyên gặp trải nghiệm kém. Cần đọc phân vị cùng số mẫu, khoảng thời gian và cách tổng hợp; phân vị tính riêng cho từng máy **không thể lấy trung bình đơn giản** để thành phân vị toàn hệ thống.
+Illustrative example: most requests respond in 60 ms, yet 1% take 2 seconds. Mean latency may look relatively good while a portion of users regularly experience poor responsiveness. Read percentiles alongside sample count, time interval, and aggregation method; per-machine percentiles **cannot simply be averaged** to form a system-wide percentile.
 
-### 2.2. Thời gian xử lý và thời gian chờ
+### 2.2. Processing time vs. waiting time
 
-Một request mất 400 ms có thể chỉ cần 12 ms CPU; phần còn lại là chờ cơ sở dữ liệu, mạng, khóa hoặc hàng đợi. Tối ưu 12 ms CPU có thể gần như không cải thiện độ trễ đầu cuối. Vì vậy, trước khi sửa mã, phải biết request **đang làm việc** hay **đang chờ gì**.
+A request taking 400 ms might need only 12 ms of CPU; the rest is waiting for databases, networks, locks, or queues. Optimizing those 12 ms of CPU may barely improve end-to-end latency. Therefore, before editing code, know whether requests are **doing work** or **waiting on something**.
 
-## 3. Nhận diện nút thắt CPU
+## 3. Identifying CPU bottlenecks
 
-### 3.1. Khi nào CPU là giới hạn?
+### 3.1. When is CPU the limit?
 
-Các công việc thường tốn CPU bao gồm nén và giải nén dữ liệu, mã hóa, xử lý ảnh, mã hóa video, tính toán số, sắp xếp, phân tích cú pháp lớn và thuật toán có nhiều phép toán.
+Typically CPU-intensive tasks include data compression and decompression, encryption, image processing, video encoding, numerical computation, sorting, heavy parsing, and compute-heavy algorithms.
 
-Dấu hiệu đáng điều tra:
+Signs worth investigating:
 
-- CPU của tiến trình hoặc nhóm container liên tục ở gần **giới hạn được cấp** khi tải tăng.
-- Hàng đợi tác vụ cần CPU lớn hơn, request mất nhiều thời gian chờ để được chạy.
-- Thông lượng gần như đứng yên dù tăng số request đồng thời.
-- Hồ sơ CPU (*CPU profile*) cho thấy thời gian tính toán tập trung ở một số hàm.
-- Với container, chỉ số **CPU throttling** tăng khi CPU quota bị vượt, ngay cả khi CPU của máy vật lý còn rảnh.
+- Process or container-group CPU stays near its **allocated limit** as load grows.
+- Run queues for CPU-bound tasks grow, and requests spend significant time waiting to be scheduled.
+- Throughput plateaus even as concurrent requests increase.
+- A *CPU profile* shows computation time concentrated in specific functions.
+- For containers, **CPU throttling** rises when CPU quota is exceeded, even if physical host CPU still has idle capacity.
 
-Cần nhìn đúng mẫu số. Một tiến trình dùng hết một lõi có thể được báo khoảng **100% một lõi**, trong khi trên máy 16 lõi chỉ bằng khoảng 6,25% tổng công suất. Quy ước báo cáo phụ thuộc công cụ và hệ điều hành. CPU tổng thấp cũng có thể che giấu **một luồng bị giới hạn bởi một lõi**.
+Watch the denominator carefully. A process saturating one core may be reported around **100% of one core**, whereas on a 16-core machine that is only about 6.25% of total capacity. Reporting conventions vary by tool and OS. Low total CPU can also hide **a single thread bottlenecked on one core**.
 
-### 3.2. Tìm nguyên nhân trong mã
+### 3.2. Finding causes in code
 
-Giả sử chương trình kiểm tra một giá trị có thuộc danh sách hay không:
+Suppose a program checks whether a value belongs to a list:
 
 ```python
 def contains_id(ids: list[int], target: int) -> bool:
-    return target in ids  # Tìm tuyến tính: O(n) trong trường hợp xấu nhất
+    return target in ids  # Linear search: O(n) in the worst case
 ```
 
-Nếu thao tác được lặp lại nhiều lần trên tập lớn, cân nhắc cấu trúc dữ liệu có tra cứu trung bình nhanh hơn:
+If the operation is repeated many times over a large collection, consider a data structure with faster average lookup:
 
 ```python
-ids_set = set(ids)  # Chi phí tạo tập và bộ nhớ bổ sung
+ids_set = set(ids)  # Construction cost and extra memory
 
 def contains_id(target: int) -> bool:
-    return target in ids_set  # Trung bình O(1), không phải cam kết mọi trường hợp
+    return target in ids_set  # Average O(1), not guaranteed in all cases
 ```
 
-Đổi cấu trúc dữ liệu có thể giảm lượng phép toán, nhưng chỉ hợp lý nếu tập ID được sử dụng để tra cứu đủ nhiều lần và chi phí dựng/cập nhật tập được bù lại. Đây là nơi **độ phức tạp thuật toán** kết nối trực tiếp với năng lực CPU và dung lượng RAM.
+Changing data structures can reduce operations, but only pays off if the ID set is queried often enough to amortize construction/update costs. This is where **algorithmic complexity** connects directly to CPU capacity and RAM usage.
 
-Các biện pháp dựa trên nguyên nhân:
+Cause-based actions:
 
-1. Dùng profiler để tìm *hotspot* thật, tránh tối ưu theo suy đoán.
-2. Giảm số phép toán không cần thiết: thuật toán tốt hơn, tránh tính lại, gom việc, cache kết quả có vòng đời hợp lệ.
-3. Tận dụng song song khi công việc có thể chia độc lập và môi trường chạy hỗ trợ. Kiểm tra chi phí đồng bộ, tuần tự hóa và giới hạn số lõi.
-4. Nếu CPU quota thực sự là giới hạn và mã đã phù hợp, cân nhắc tăng CPU hoặc phân phối tải sang nhiều bản sao.
+1. Use a profiler to find real *hotspots*, avoiding guesswork optimization.
+2. Eliminate unnecessary operations: better algorithms, avoiding recomputation, batching, caching results with valid lifetimes.
+3. Leverage parallelism when tasks can split independently and the runtime supports it. Check synchronization overhead, serialization, and core limits.
+4. If CPU quota is genuinely the limit and code is already sound, consider scaling CPU or distributing load across replicas.
 
-**Đừng suy ngay “CPU cao là xấu”.** Việc dùng hiệu quả CPU để hoàn thành khối lượng lớn là bình thường. Vấn đề xuất hiện khi năng lực CPU không còn đáp ứng mục tiêu về thông lượng, độ trễ hoặc khả năng dự phòng.
+**Do not immediately jump to “high CPU is bad.”** Efficiently using CPU to complete high volume is normal. The issue arises when CPU capacity can no longer meet throughput, latency, or headroom goals.
 
-## 4. Nút thắt bộ nhớ: thiếu dung lượng hay hoạt động bộ nhớ kém hiệu quả?
+## 4. Memory bottlenecks: insufficient capacity or inefficient memory access?
 
-### 4.1. Những biểu hiện khác nhau
+### 4.1. Distinct symptoms
 
-**Dung lượng bộ nhớ:** tập dữ liệu làm việc (*working set*) không vừa RAM, dẫn đến trang dữ liệu phải lấy từ lưu trữ, hoặc tiến trình/container vượt giới hạn và bị kết thúc. **Hiệu quả truy cập bộ nhớ:** chương trình có thể có đủ RAM nhưng truy cập dữ liệu theo mẫu kém thân thiện với bộ đệm CPU, khiến CPU mất nhiều thời gian chờ dữ liệu.
+**Memory capacity:** the *working set* does not fit in RAM, forcing pages to be fetched from storage, or causing the process/container to exceed limits and be killed. **Memory access efficiency:** the program may have enough RAM yet access data in patterns unfriendly to CPU caches, causing the CPU to stall waiting on memory.
 
-Các khái niệm thường phải tách biệt:
+Concepts that must be separated:
 
-- **Heap / đối tượng sống:** bộ nhớ dành cho đối tượng ứng dụng; có thể tăng vì cache không giới hạn hoặc rò rỉ tham chiếu.
-- **RSS / resident memory:** phần bộ nhớ vật lý đang được ánh xạ vào tiến trình; cách tính có thể chứa trang chia sẻ và không trùng với heap.
-- **Page cache:** RAM hệ điều hành dùng để giữ dữ liệu tệp đã đọc/ghi, thường có thể được thu hồi khi ứng dụng cần RAM.
-- **Swap và major page fault:** dấu hiệu hệ thống phải lấy trang từ lưu trữ, có thể gây độ trễ lớn.
-- **Garbage collection (GC):** bộ gom rác quản lý cấp phát/thu hồi ở một số ngôn ngữ; tăng tần suất hoặc thời gian dừng có thể làm request chậm.
-- **Giới hạn container/cgroup:** tiến trình có thể bị OOM trong container dù host còn RAM.
+- **Heap / live objects:** memory for application objects; can grow due to unbounded caches or retained references (leaks).
+- **RSS / resident memory:** physical memory mapped into the process; accounting can include shared pages and does not match heap size.
+- **Page cache:** OS RAM used to buffer recently read/written file data, usually reclaimable when applications need RAM.
+- **Swap and major page faults:** signs the system must fetch pages from storage, potentially causing severe latency spikes.
+- **Garbage collection (GC):** automated allocation/reclamation in some languages; rising frequency or pause duration can slow requests.
+- **Container/cgroup limits:** a process can be OOM-killed inside a container even while the host still has free RAM.
 
-Vì thế, lệnh hiển thị “RAM đang dùng 95%” không đủ để kết luận thiếu RAM. Cần xem **RAM khả dụng, working set, page fault, swap, GC và giới hạn thực tế**.
+Thus, a command showing “95% RAM used” is insufficient to conclude RAM exhaustion. Inspect **available RAM, working set, page faults, swap, GC, and actual limits**.
 
-### 4.2. Ví dụ: đọc toàn bộ tệp hay xử lý theo luồng?
+### 4.2. Example: reading an entire file vs. streaming
 
 ```python
-# Dễ làm working set tăng theo kích thước toàn bộ tệp
+# Easily makes working set grow with entire file size
 def count_errors(path: str) -> int:
     with open(path, encoding="utf-8") as stream:
         lines = stream.readlines()
     return sum("ERROR" in line for line in lines)
 ```
 
-Nếu tệp rất lớn, danh sách `lines` và các chuỗi đi kèm có thể chiếm nhiều bộ nhớ:
+If the file is huge, the `lines` list and accompanying strings can consume massive memory:
 
 ```python
 def count_errors(path: str) -> int:
@@ -127,33 +127,33 @@ def count_errors(path: str) -> int:
         return sum("ERROR" in line for line in stream)
 ```
 
-Phiên bản thứ hai xử lý theo luồng từng dòng nên không cần giữ toàn bộ tệp trong bộ nhớ. Tuy nhiên, nếu có một dòng rất dài, bộ nhớ cho dòng đó vẫn có thể lớn; và nếu thuật toán cần nhiều lần duyệt hoặc truy cập ngẫu nhiên, lựa chọn phải thay đổi.
+The second version streams line by line without holding the whole file in memory. However, if a single line is extremely long, memory for that line can still be large; and if the algorithm requires multiple passes or random access, the choice changes.
 
-### 4.3. Chẩn đoán và xử lý
+### 4.3. Diagnosis and remediation
 
-| Quan sát | Nguyên nhân có thể | Cách xác minh |
+| Observation | Possible cause | How to verify |
 | --- | --- | --- |
-| Bộ nhớ tiến trình tăng đều qua nhiều chu kỳ tải giống nhau | Rò rỉ hoặc cache không giới hạn | Heap snapshot, allocation profile, theo dõi sau khi GC |
-| Độ trễ tăng đột biến khi GC chạy | Áp lực cấp phát hoặc cấu hình GC | GC log, pause time, tốc độ cấp phát |
-| Swap/major page fault tăng cùng độ trễ | Working set vượt RAM khả dụng | Chỉ số VM, I/O, fault |
-| Container bị OOM kill | Vượt memory limit | Cgroup/container events, memory peak |
-| CPU tiêu tốn thời gian chờ bộ nhớ | Cache miss, truy cập dữ liệu phân tán | CPU hardware counters, profiler phù hợp |
+| Process memory climbs steadily across identical load cycles | Leak or unbounded cache | Heap snapshot, allocation profile, post-GC tracking |
+| Latency spikes when GC runs | Allocation pressure or GC config | GC logs, pause time, allocation rate |
+| Swap/major page faults rise alongside latency | Working set exceeds available RAM | VM metrics, I/O, fault counters |
+| Container receives OOM kill | Exceeded memory limit | Cgroup/container events, peak memory |
+| CPU stalls waiting on memory | Cache misses, scattered data access | CPU hardware counters, suitable profiler |
 
-Các giải pháp gồm giảm số bản sao dữ liệu, stream/chunk, giới hạn cache, chọn cấu trúc dữ liệu tiết kiệm bộ nhớ, xử lý theo lô có giới hạn, phân trang, sửa rò rỉ và tăng RAM khi có bằng chứng nhu cầu thực. Nâng RAM sẽ không sửa được mã giữ đối tượng vô hạn; nó chỉ có thể làm lỗi xảy ra muộn hơn.
+Remedies include reducing data copies, streaming/chunking, bounding caches, picking memory-efficient data structures, bounded batching, pagination, fixing leaks, and adding RAM when evidence confirms genuine need. Adding RAM will not fix code that retains objects indefinitely; it only delays the failure.
 
-## 5. Nút thắt lưu trữ: IOPS, throughput và latency
+## 5. Storage bottlenecks: IOPS, throughput, and latency
 
-Lưu trữ gồm ổ cứng, SSD, thiết bị khối, hệ thống tệp và kho lưu trữ qua mạng. Ba đại lượng cơ bản:
+Storage includes HDDs, SSDs, block devices, filesystems, and network storage. Three core quantities:
 
-- **IOPS:** số thao tác đọc/ghi I/O hoàn thành trong một giây.
-- **Throughput:** số byte đọc/ghi trong một giây, ví dụ MB/s.
-- **I/O latency:** thời gian hoàn tất thao tác, có thể gồm chờ hàng đợi và xử lý thiết bị.
+- **IOPS:** number of I/O read/write operations completed per second.
+- **Throughput:** bytes read/written per second, e.g., MB/s.
+- **I/O latency:** time to complete an operation, potentially including queueing and device handling.
 
-Truy cập **nhiều khối nhỏ ngẫu nhiên** thường chịu ảnh hưởng mạnh từ IOPS và độ trễ. Truy cập **tệp lớn tuần tự** thường nhạy với băng thông đọc/ghi. Các con số phụ thuộc kích thước yêu cầu, hàng đợi I/O, loại thiết bị, cache và tỷ lệ đọc/ghi.
+**Many small random** accesses are heavily affected by IOPS and latency. **Large sequential file** accesses are typically sensitive to read/write bandwidth. Numbers depend on request size, I/O queue depth, device type, caches, and read/write ratio.
 
-### 5.1. Ví dụ mô hình truy cập kém
+### 5.1. Example of a poor access pattern
 
-Một chương trình ghi từng bản ghi và bắt buộc đồng bộ xuống thiết bị sau mỗi bản ghi:
+A program writes one record at a time and forces device synchronization after every single record:
 
 ```python
 import os
@@ -166,80 +166,80 @@ def write_records(path: str, records: list[bytes]) -> None:
             os.fsync(output.fileno())
 ```
 
-Đây là ví dụ về **chi phí durability**: mỗi `fsync` có thể tạo thêm lần chờ lưu trữ. Trong ứng dụng có yêu cầu bảo đảm dữ liệu khác, việc gom nhóm ghi và đồng bộ ít lần hơn có thể tăng thông lượng nhưng đồng thời **thay đổi rủi ro mất dữ liệu khi xảy ra sự cố**. Không được xóa `fsync` chỉ để đạt số throughput cao mà chưa hiểu hợp đồng bền vững dữ liệu.
+This illustrates the **cost of durability**: every `fsync` can introduce an extra storage wait. In applications with different data-guarantee requirements, batching writes and syncing less frequently can boost throughput while **changing the risk of data loss on crash**. Never remove `fsync` just for higher throughput without understanding the durability contract.
 
-Cơ sở dữ liệu cũng có thể gặp vấn đề tương tự khi một request thực hiện hàng trăm truy vấn nhỏ (ví dụ lỗi **N+1 query**), quét bảng thiếu chỉ mục, hoặc chờ nhật ký giao dịch ghi xuống đĩa.
+Databases suffer similarly when a single request runs hundreds of tiny queries (e.g., **N+1 queries**), scans tables without indexes, or waits on transaction log flushes to disk.
 
-### 5.2. Dấu hiệu và phương án
+### 5.2. Signals and options
 
-Quan sát nên kết hợp thời gian chờ I/O, độ trễ đọc/ghi, số thao tác đang chờ, tốc độ hoàn thành, tỷ lệ cache hit và truy vấn chậm. Trên Linux, `iostat`, `pidstat`, `vmstat` và công cụ quan sát của cơ sở dữ liệu có thể hữu ích; tên và cách tính chỉ số phụ thuộc phiên bản hệ thống.
+Observations should combine I/O wait time, read/write latency, pending operations, completion rate, cache hit rate, and slow queries. On Linux, `iostat`, `pidstat`, `vmstat`, and database diagnostics can help; metric names and calculations vary by system version.
 
-Thứ tự can thiệp hợp lý:
+Reasonable intervention order:
 
-1. Xác định dữ liệu được đọc/ghi gì, có thật cần mỗi lần hay không.
-2. Giảm I/O thừa, truy vấn thừa, quét toàn bộ, thao tác đồng bộ không cần thiết.
-3. Cân nhắc chỉ mục, batch, buffer/cache và cách tổ chức truy cập, đồng thời đánh giá trade-off về độ nhất quán và độ bền.
-4. Tăng khả năng song song I/O hoặc năng lực thiết bị nếu nghẽn vật lý được xác nhận.
+1. Identify what data is being read/written and whether every operation is truly needed.
+2. Eliminate redundant I/O, redundant queries, full scans, and unnecessary synchronous flushes.
+3. Consider indexes, batching, buffering/caching, and access layout while evaluating consistency and durability trade-offs.
+4. Scale I/O parallelism or device capacity once physical saturation is confirmed.
 
-**CPU iowait cao** có thể là dấu hiệu cần điều tra I/O, nhưng không trực tiếp đo mọi độ trễ I/O của ứng dụng và không đủ để kết luận thiết bị nào là nguồn nghẽn.
+**High CPU iowait** can signal the need to investigate I/O, yet it does not directly measure all application I/O latency nor pinpoint which device is bottlenecking.
 
-## 6. Nút thắt mạng: độ trễ, băng thông và số vòng trao đổi
+## 6. Network bottlenecks: latency, bandwidth, and round trips
 
-Đối với dịch vụ phân tán, mạng có thể giới hạn bằng ba cách khác nhau:
+For distributed services, networks can limit performance in three distinct ways:
 
-1. **Băng thông:** tổng lượng byte mỗi giây đi qua đường truyền hoặc kết nối.
-2. **Độ trễ và RTT:** thời gian chờ một vòng trao đổi qua mạng, quan trọng với giao thức có nhiều lần hỏi–đáp nối tiếp.
-3. **Mất gói, truyền lại, nghẽn kết nối:** giảm thông lượng hữu dụng và làm đuôi độ trễ dài hơn.
+1. **Bandwidth:** total bytes per second passing over a link or connection.
+2. **Latency and RTT:** waiting time for one network round trip, critical for protocols with sequential request-response exchanges.
+3. **Packet loss, retransmissions, connection congestion:** lowers effective throughput and elongates tail latency.
 
-Đơn vị cần thống nhất: **Mb/s** là megabit/giây, còn **MB/s** là megabyte/giây. Nếu dùng đơn vị thập phân, 80 Mb/s tương đương xấp xỉ 10 MB/s **trước overhead giao thức**.
+Keep units consistent: **Mb/s** is megabits/second, while **MB/s** is megabytes/second. Using decimal units, 80 Mb/s equals roughly 10 MB/s **before protocol overhead**.
 
-### 6.1. Nhiều chuyến đi qua mạng có thể chậm dù payload nhỏ
+### 6.1. Many network round trips can be slow even with tiny payloads
 
-Giả sử một ứng dụng lần lượt gọi năm dịch vụ, mỗi lời gọi phải chờ hoàn tất trước khi gọi tiếp. Nếu mỗi lượt có thêm 30 ms độ trễ mạng trung bình, riêng phần mạng có thể cộng thành khoảng 150 ms (giả định bỏ qua xử lý và các biến động khác).
+Suppose an application sequentially calls five services, waiting for each to finish before calling the next. If each hop adds 30 ms of average network latency, the network portion alone sums to roughly 150 ms (ignoring processing and other variance).
 
 ```text
 Client -> API -> Service A -> Service B -> Service C -> Database
-                     chờ        chờ        chờ
+                     wait         wait         wait
 ```
 
-Tùy các phụ thuộc dữ liệu, có thể giảm độ trễ bằng cách **gộp các yêu cầu**, tránh mẫu N+1 qua mạng, tái sử dụng kết nối hoặc **song song hóa** những lời gọi độc lập. Tuy nhiên, song song hóa nhiều yêu cầu cùng lúc cũng làm tăng số kết nối, tải dịch vụ phụ thuộc và rủi ro làm nghẽn tài nguyên dùng chung.
+Depending on data dependencies, latency can be reduced by **batching requests**, avoiding N+1 patterns across the network, reusing connections, or **parallelizing** independent calls. However, parallelizing many calls at once increases connection counts, downstream load, and risk of saturating shared resources.
 
-### 6.2. Những dấu hiệu cần đo
+### 6.2. Signals to measure
 
-| Dấu hiệu | Hướng điều tra |
+| Signal | Investigation direction |
 | --- | --- |
-| Băng thông ra/vào gần giới hạn thực | Kích thước phản hồi, nén, cache, đường truyền, egress |
-| Nhiều thời gian ở trạng thái chờ RPC | RTT, số round trip, DNS, TLS, service time của phía nhận |
-| Retransmission/packet loss tăng | Chất lượng mạng, quá tải đường đi, cấu hình TCP, lỗi thiết bị |
-| p99 lớn dù p50 ổn | Độ trễ dịch vụ phụ thuộc, nghẽn hàng đợi, kết nối mới, packet loss |
-| Nhiều kết nối chờ hoặc timeout | Connection limit, port exhaustion, pool, firewall, retry storm |
+| Ingress/egress bandwidth near real limit | Response size, compression, caching, link capacity, egress |
+| Significant time waiting on RPC | RTT, round-trip count, DNS, TLS, receiver service time |
+| Rising retransmissions/packet loss | Network quality, path congestion, TCP config, hardware faults |
+| High p99 despite steady p50 | Downstream latency, queue congestion, new connections, packet loss |
+| Many pending or timed-out connections | Connection limits, port exhaustion, pools, firewalls, retry storms |
 
-Đừng chỉ nhìn “ping nhanh”: độ trễ request thực tế còn gồm thiết lập kết nối, TLS, serialization, số vòng trao đổi, xử lý phía nhận và hàng đợi ở nhiều tầng.
+Do not rely solely on “fast ping”: real request latency also includes connection setup, TLS, serialization, round trips, server-side processing, and multi-tier queues.
 
-### 6.3. Băng thông × độ trễ
+### 6.3. Bandwidth × delay
 
-Với một luồng dữ liệu, **bandwidth-delay product** (BDP) xấp xỉ lượng dữ liệu có thể đang trên đường truyền khi muốn sử dụng đầy đủ băng thông:
+For a data stream, the **bandwidth-delay product** (BDP) approximates how much data can be in flight to utilize full bandwidth:
 
 ```text
-BDP (byte) = băng thông (byte/giây) × RTT (giây)
+BDP (bytes) = bandwidth (bytes/second) × RTT (seconds)
 ```
 
-Ví dụ, đường truyền 100 MB/s và RTT 0,1 giây có BDP khoảng 10 MB. Nếu một cơ chế gửi không cho đủ dữ liệu đang truyền, thông lượng có thể thấp hơn năng lực đường truyền dù chưa đạt giới hạn băng thông. TCP flow/congestion control, kích thước cửa sổ, tổn thất gói và điều kiện mạng quyết định hiệu quả thực tế; không nên hiểu BDP là cấu hình phải áp dụng máy móc.
+For example, a 100 MB/s link with a 0.1-second RTT has a BDP around 10 MB. If a sending mechanism does not allow enough data in flight, throughput can stay below link capacity despite unused bandwidth. TCP flow/congestion control, window sizes, packet loss, and network conditions govern actual performance; do not treat BDP as a config value to apply mechanically.
 
-## 7. Nút thắt tài nguyên dùng chung: khóa, pool, hàng đợi và giới hạn toàn cục
+## 7. Shared resource bottlenecks: locks, pools, queues, and global limits
 
-**Tài nguyên dùng chung** xuất hiện khi nhiều công việc cần cùng một tài nguyên có số lượng hữu hạn hoặc phải truy cập tuần tự. Ví dụ:
+**Shared resources** arise when multiple tasks require a resource with finite capacity or sequential access. Examples:
 
-- Khóa `mutex` bảo vệ vùng dữ liệu chung.
-- Connection pool đến cơ sở dữ liệu chỉ có số kết nối cố định.
-- Thread pool hoặc worker pool chỉ có số tác vụ đang chạy tối đa.
-- Hàng đợi hoặc broker có tốc độ tiêu thụ hữu hạn.
-- Bộ đếm toàn cục, file lock, cổng dịch vụ, rate limit hoặc một dịch vụ phụ thuộc.
-- Truy vấn và giao dịch có thể chờ **row lock** trong cơ sở dữ liệu.
+- A `mutex` lock protecting shared memory state.
+- A database connection pool with a fixed number of connections.
+- A thread pool or worker pool with a maximum concurrent task count.
+- A queue or broker with finite consumption throughput.
+- Global counters, file locks, service ports, rate limits, or a shared downstream service.
+- Queries and transactions waiting on **row locks** in a database.
 
-Ứng dụng có thể bị chậm mặc dù CPU còn rảnh vì các luồng đang **blocked** để chờ một trong các tài nguyên này.
+An application can be slow despite idle CPU because threads are **blocked** waiting on one of these resources.
 
-### 7.1. Ví dụ: giữ khóa lâu tạo hàng đợi
+### 7.1. Example: holding a lock too long creates a queue
 
 ```python
 from threading import Lock
@@ -251,274 +251,274 @@ counter = 0
 def update_counter_bad():
     global counter
     with lock:
-        time.sleep(0.1)  # Mô phỏng một công việc chờ bên ngoài
+        time.sleep(0.1)  # Simulates waiting on external work
         counter += 1
 ```
 
-Hàm giữ khóa khoảng 100 ms mỗi lượt, khiến các luồng khác khó cập nhật `counter` cùng lúc. Nếu tất cả công việc cần khóa này, tốc độ qua vùng khóa về lý thuyết chỉ cỡ 10 lượt/giây **khi 100 ms là thời gian giữ khóa thực và bỏ qua overhead**.
+The function holds the lock for roughly 100 ms per call, preventing other threads from updating `counter` concurrently. If all work needs this lock, theoretical throughput past the lock is only around 10 ops/second **when 100 ms is actual lock hold time and overhead is ignored**.
 
-Một cải tiến là đưa thao tác độc lập với dữ liệu chung ra khỏi vùng khóa:
+An improvement moves work independent of shared state outside the critical section:
 
 ```python
 def update_counter_better():
     global counter
-    time.sleep(0.1)  # Không cần giữ khóa khi đang chờ
+    time.sleep(0.1)  # No need to hold the lock while waiting
     with lock:
         counter += 1
 ```
 
-Hai ví dụ chỉ minh họa phạm vi khóa; khi áp dụng thật phải bảo đảm thao tác bên ngoài không phụ thuộc trạng thái cần được bảo vệ và vẫn giữ đúng tính nhất quán. Với cập nhật phức tạp, tách khóa sai có thể tạo race condition.
+Both examples only illustrate lock scope; in real code you must ensure external work does not depend on protected state and preserves consistency. Splitting locks carelessly on complex updates can introduce race conditions.
 
-### 7.2. Connection pool không phải cứ lớn hơn là tốt hơn
+### 7.2. A larger connection pool is not always better
 
-Giả sử một pool có **10 kết nối** và mỗi request giữ kết nối **trung bình 100 ms**. Nếu tất cả yêu cầu cần một kết nối trong suốt khoảng đó, giới hạn thông lượng lý tưởng theo pool xấp xỉ:
+Suppose a pool has **10 connections** and each request holds a connection for **100 ms on average**. If every request needs a connection for that entire duration, the ideal pool throughput cap is roughly:
 
 ```text
-10 kết nối / 0,1 giây mỗi kết nối ≈ 100 lượt/giây
+10 connections / 0.1 seconds per connection ≈ 100 ops/second
 ```
 
-Đây là ước lượng công suất trong mô hình đơn giản, **không phải cam kết đạt 100 request/giây**. Còn có overhead, biến động thời gian giữ kết nối và giới hạn máy chủ cơ sở dữ liệu. Khi tăng pool từ 10 lên 50, nếu máy chủ DB chỉ xử lý tốt 15 truy vấn song song, pool lớn hơn có thể làm DB quá tải, tăng thời gian giữ kết nối và không cải thiện thông lượng.
+This is a capacity estimate in a simple model, **not a guarantee of 100 requests/second**. Overhead, hold-time variance, and database server limits also apply. Raising the pool from 10 to 50 when the DB server only handles 15 concurrent queries cleanly can overload the DB, lengthen connection hold times, and fail to boost throughput.
 
-Với pool, cần đo cả **kích thước pool, số kết nối đang dùng, số request chờ, thời gian chờ cấp kết nối, thời gian giữ kết nối** và hiệu năng phía máy chủ phụ thuộc.
+For pools, measure **pool size, active connections, waiting requests, connection acquisition wait time, connection hold time**, and downstream server health.
 
-### 7.3. Hàng đợi và hệ quả của việc tăng concurrency
+### 7.3. Queues and consequences of rising concurrency
 
-Nếu tác vụ đến nhanh hơn tốc độ xử lý trong một khoảng thời gian dài, **hàng đợi sẽ tăng**, kéo theo:
+If tasks arrive faster than processing capacity over an extended period, **queues grow**, leading to:
 
-- Latency tăng, nhất là các phân vị cao.
-- Bộ nhớ chứa công việc chờ tăng.
-- Timeout và retry có thể làm tải tăng thêm.
-- Công việc cũ có thể không còn ý nghĩa khi đến lượt thực hiện.
+- Rising latency, especially at high percentiles.
+- Growing memory consumption for queued work.
+- Timeouts and retries adding even more load.
+- Stale work becoming useless by the time it executes.
 
-Giải pháp gồm tối ưu tốc độ tiêu thụ, giảm thời gian chiếm tài nguyên, xử lý song song trong giới hạn an toàn, đặt **queue bound**, timeout, backpressure và cơ chế từ chối tải có kiểm soát. Không nên dùng hàng đợi vô hạn để “giữ lại mọi request” nếu hệ thống không có khả năng xử lý kịp.
+Solutions include speeding up consumption, shortening resource hold times, safe bounded parallelism, **bounded queues**, timeouts, backpressure, and controlled load shedding. Never use unbounded queues to “keep every request” when the system cannot keep up.
 
-## 8. Mô hình hóa nút thắt bằng toán học
+## 8. Modeling bottlenecks mathematically
 
-Mô hình đơn giản giúp kiểm tra giả thuyết, nhưng phải đi kèm giả định và số liệu thực tế.
+Simple models help test hypotheses, provided they are paired with explicit assumptions and real measurements.
 
-### 8.1. Công suất của các công đoạn
+### 8.1. Stage capacities
 
-Một chuỗi xử lý phải đi qua nhiều công đoạn; thông lượng bền vững không thể cao hơn công suất của công đoạn bắt buộc có năng lực thấp nhất. Ví dụ minh họa một API cần cả CPU, đường truyền và cơ sở dữ liệu cho mỗi request:
+A processing pipeline traverses multiple stages; sustainable throughput cannot exceed the capacity of the lowest-capacity mandatory stage. Illustrative example of an API requiring CPU, network, and database per request:
 
-| Tài nguyên | Giả định | Công suất lý tưởng gần đúng |
+| Resource | Assumption | Approximate ideal capacity |
 | --- | --- | ---: |
-| CPU | 4 lõi được cấp; cần 10 ms CPU/request | 400 request/s |
-| Mạng đầu ra | 20 MB/s hữu dụng; gửi 200 KB/request | 100 request/s |
-| Kết nối DB | Pool 12 kết nối; giữ trung bình 100 ms/request | 120 request/s |
+| CPU | 4 allocated cores; 10 ms CPU/request | 400 requests/s |
+| Outbound network | 20 MB/s usable; 200 KB/request sent | 100 requests/s |
+| DB connections | 12-connection pool; 100 ms average hold/request | 120 requests/s |
 
-Đơn vị giả sử **MB/KB thập phân** (1 MB = 1.000 KB), mọi request có nhu cầu giống nhau, công việc có thể song song đủ để dùng năng lực, bỏ qua overhead và giới hạn khác.
+Units assume **decimal MB/KB** (1 MB = 1,000 KB), identical demand per request, sufficient parallelism to utilize capacity, and zero overhead or other limits.
 
-Trong mô hình này, **mạng là giới hạn đầu tiên** ở xấp xỉ 100 request/s. Việc thêm lõi CPU không nâng công suất lý tưởng của chuỗi. Nếu giảm payload xuống 50 KB/request, công suất lý tưởng qua mạng tăng lên khoảng 400 request/s; lúc đó pool DB có thể trở thành giới hạn ở khoảng 120 request/s. **Giải quyết nút thắt thứ nhất thường làm lộ ra nút thắt thứ hai.**
+In this model, **the network is the first limit** at roughly 100 requests/s. Adding CPU cores will not raise the pipeline's ideal capacity. If payload shrinks to 50 KB/request, ideal network capacity climbs to about 400 requests/s; then the DB pool becomes the limit around 120 requests/s. **Fixing the first bottleneck often exposes the second bottleneck.**
 
-Trong hệ thống thật, các tài nguyên thường tương tác: tải lớn làm query chậm hơn, kéo dài thời gian giữ connection; cache miss làm tăng I/O; retry làm tăng lượng request. Do đó phép tính trên chỉ là **ước lượng ban đầu**, cần đo khi chạy thử.
+In real systems, resources interact: heavier load slows queries, lengthening connection holds; cache misses increase I/O; retries amplify request volume. Therefore, the calculation above is only an **initial estimate** requiring verification under test runs.
 
-### 8.2. Định luật Little
+### 8.2. Little's Law
 
-Với hệ thống ổn định trong khoảng quan sát phù hợp, **định luật Little** mô tả quan hệ:
+For a system in steady state over an appropriate observation interval, **Little's Law** describes the relation:
 
 ```text
 L = λ × W
 
-L: số công việc trung bình trong hệ thống
-λ: tốc độ đến/hoàn thành trung bình (công việc/giây) ở trạng thái ổn định
-W: thời gian trung bình một công việc ở trong hệ thống (giây)
+L: average number of jobs in the system
+λ: average arrival/completion rate (jobs/second) in steady state
+W: average time a job spends in the system (seconds)
 ```
 
-Ví dụ: hệ thống hoàn tất trung bình 50 request/s và mỗi request tồn tại trong hệ thống trung bình 0,2 giây, thì có khoảng `L = 50 × 0,2 = 10` request đang diễn ra tại một thời điểm trung bình.
+Example: a system completes an average of 50 requests/s and each request stays in the system 0.2 seconds on average, so roughly `L = 50 × 0.2 = 10` requests are in progress at an average instant.
 
-Nếu quan sát một hàng đợi cụ thể, phải tính **L và W cho cùng ranh giới hàng đợi đó**, không lấy số request toàn hệ thống nhân với thời gian chờ riêng một pool. Công thức không tự cho biết nguyên nhân nghẽn; nó giúp kiểm tra sự nhất quán của chỉ số và tính toán nhu cầu concurrency.
+When observing a specific queue, compute **L and W for that same queue boundary**—never multiply system-wide request rates by wait time from a single pool. The formula does not explain why congestion occurs; it helps verify metric consistency and size concurrency needs.
 
-### 8.3. Vì sao gần bão hòa thì thời gian chờ tăng nhanh?
+### 8.3. Why wait times surge near saturation
 
-Trong mô hình hàng đợi **M/M/1** lý tưởng: yêu cầu đến theo phân phối Poisson, thời gian phục vụ phân phối mũ, một máy phục vụ và tải ổn định với tốc độ đến `λ < μ`. Thời gian trung bình trong hệ thống (gồm xử lý và chờ) là:
+In an idealized **M/M/1** queueing model: Poisson arrivals, exponentially distributed service times, one server, and stable load with arrival rate `λ < μ`. Average time in the system (service plus wait) is:
 
 ```text
 W = 1 / (μ - λ)
 
-μ: tốc độ phục vụ (request/giây)
-λ: tốc độ đến (request/giây)
+μ: service rate (requests/second)
+λ: arrival rate (requests/second)
 ```
 
-Nếu `μ = 100` request/s:
+If `μ = 100` requests/s:
 
-| Tốc độ đến `λ` | Mức tải `ρ = λ/μ` | Thời gian trung bình `W` |
+| Arrival rate `λ` | Load level `ρ = λ/μ` | Average time `W` |
 | ---: | ---: | ---: |
-| 50 request/s | 50% | 20 ms |
-| 80 request/s | 80% | 50 ms |
-| 90 request/s | 90% | 100 ms |
-| 95 request/s | 95% | 200 ms |
+| 50 requests/s | 50% | 20 ms |
+| 80 requests/s | 80% | 50 ms |
+| 90 requests/s | 90% | 100 ms |
+| 95 requests/s | 95% | 200 ms |
 
-Trong khi thời gian phục vụ trung bình không có hàng đợi là 10 ms, độ trễ tổng tăng mạnh khi công suất bị sử dụng gần hết. Đây là một **mô hình minh họa**, không phải công thức có thể áp dụng nguyên xi cho mọi CPU, DB pool hoặc giao thức. Hệ thống thực thường có nhiều máy phục vụ, phân phối không giống Poisson/mũ, giới hạn hàng đợi và request không đồng nhất.
+While average service time with zero queueing is 10 ms, total latency climbs sharply as capacity nears saturation. This is an **illustrative model**, not a formula to apply verbatim to every CPU, DB pool, or protocol. Real systems commonly have multiple servers, non-Poisson/non-exponential distributions, bounded queues, and heterogeneous requests.
 
-### 8.4. Giới hạn tăng tốc theo định luật Amdahl
+### 8.4. Speedup limits via Amdahl's Law
 
-Nếu chỉ một phần chương trình có thể được tăng tốc, tổng lợi ích bị giới hạn bởi phần còn lại. Định luật Amdahl:
+If only part of a program can be sped up, total benefit is bounded by the remaining portion. Amdahl's Law:
 
 ```text
 S = 1 / ((1 - p) + p/s)
 
-p: tỷ lệ thời gian trước tối ưu thuộc phần được tăng tốc
-s: hệ số tăng tốc của phần đó
-S: hệ số tăng tốc toàn chương trình
+p: fraction of pre-optimization time in the sped-up portion
+s: speedup factor of that portion
+S: overall program speedup factor
 ```
 
-Ví dụ, một công việc mất 100 ms, trong đó **20 ms** là tính toán có thể tăng tốc. Dù làm phần tính toán đó nhanh vô hạn, tổng thời gian vẫn còn ít nhất 80 ms và mức tăng tốc lý tưởng tối đa chỉ `100/80 = 1,25` lần. Nếu 80 ms còn lại là chờ khóa hoặc I/O, tối ưu CPU khó tạo khác biệt lớn. Khi áp dụng phải đo đúng tỷ lệ thời gian, tránh cộng chồng các thời gian xảy ra đồng thời.
+For example, a job takes 100 ms, of which **20 ms** is optimizable computation. Even making that computation infinitely fast leaves at least 80 ms, capping ideal overall speedup at `100/80 = 1.25x`. If the other 80 ms is lock or I/O waiting, CPU optimization is unlikely to make a major difference. When applying it, measure time shares accurately without double-counting concurrent intervals.
 
-## 9. Quy trình điều tra nút thắt theo bằng chứng
+## 9. Evidence-based bottleneck investigation workflow
 
-### Bước 1 — Mô tả hiện tượng và mục tiêu
+### Step 1 — Describe the symptom and goal
 
-Ví dụ: “Với 250 request/s trong 15 phút, p95 vượt 500 ms và timeout tăng; mục tiêu là p95 dưới 250 ms với lỗi dưới 0,1%.” Cần thống nhất kiểu request, tải đầu vào, thời gian đo và môi trường. Con số chỉ mang tính minh họa; ngưỡng thật phải dựa trên yêu cầu dịch vụ.
+Example: “At 250 requests/s over 15 minutes, p95 exceeds 500 ms and timeouts rise; target is p95 under 250 ms with errors below 0.1%.” Agree on request types, input load, measurement duration, and environment. Numbers are illustrative; real thresholds must derive from service requirements.
 
-**Không bắt đầu bằng giả định** “CPU phải là vấn đề” chỉ vì máy đang nóng.
+**Do not start by assuming** “CPU must be the issue” just because the machine runs hot.
 
-### Bước 2 — Tái hiện tải gần với thực tế
+### Step 2 — Reproduce realistic load
 
-Tải thử cần mô phỏng tỷ lệ endpoint, kích thước payload, tỷ lệ đọc/ghi, mức cache warm, tỉ lệ request đồng thời và dữ liệu đại diện. Thử đủ lâu để quan sát tăng trưởng bộ nhớ hoặc hàng đợi. Kiểm tra cả **máy phát tải**: nếu client thử tải đã đầy CPU hay mạng, kết quả có thể phản ánh giới hạn của client.
+Test load should mimic endpoint ratios, payload sizes, read/write mix, cache warmth, concurrency ratios, and representative data. Run long enough to observe memory or queue growth. Also monitor the **load generator**: if the load-testing client hits CPU or network limits, results may reflect client bottlenecks.
 
-Phân biệt:
+Distinguish:
 
-- **Open-loop load:** phát yêu cầu theo tốc độ đến định trước, phù hợp để thấy hệ thống phản ứng khi nhu cầu vượt công suất.
-- **Closed-loop load:** mỗi người dùng ảo phát request mới sau khi request trước hoàn thành, thường làm tốc độ đến tự giảm khi máy chủ chậm; phải cẩn thận khi diễn giải.
+- **Open-loop load:** issues requests at a predetermined arrival rate, suitable for seeing how the system behaves when demand exceeds capacity.
+- **Closed-loop load:** each virtual user sends a new request only after the previous finishes, often throttling arrival rate automatically when the server slows; interpret carefully.
 
-Nếu loại tải thử không được ghi lại, việc so sánh hai phép đo dễ sai.
+If the load-test model is undocumented, comparing two measurements easily misleads.
 
-### Bước 3 — Thu thập số liệu ở nhiều tầng
+### Step 3 — Collect metrics across layers
 
-| Tầng | Chỉ số ưu tiên | Công cụ/phương thức thường dùng |
+| Layer | Priority metrics | Common tools/methods |
 | --- | --- | --- |
-| Đầu cuối | RPS, p50/p95/p99, tỷ lệ lỗi, timeout | Metrics của API/load test |
-| CPU | Sử dụng theo lõi, quota, throttling, run queue, hotspot | Profiler, OS/container metrics |
-| Bộ nhớ | Working set, heap/RSS, GC, major faults, OOM | Heap profiler, GC log, OS metrics |
-| Lưu trữ | IOPS, MB/s, I/O latency, queue, slow queries | I/O metrics, DB diagnostics |
-| Mạng | RTT, throughput, retransmission, kết nối đang chờ | Network telemetry, tracing |
-| Dùng chung | Wait time/queue length của lock, pool, worker, DB | Thread dump, pool metrics, tracing |
+| End-to-end | RPS, p50/p95/p99, error rate, timeouts | API/load-test metrics |
+| CPU | Per-core usage, quota, throttling, run queue, hotspots | Profiler, OS/container metrics |
+| Memory | Working set, heap/RSS, GC, major faults, OOM | Heap profiler, GC logs, OS metrics |
+| Storage | IOPS, MB/s, I/O latency, queue, slow queries | I/O metrics, DB diagnostics |
+| Network | RTT, throughput, retransmissions, pending connections | Network telemetry, tracing |
+| Shared | Wait time/queue length of locks, pools, workers, DB | Thread dumps, pool metrics, tracing |
 
-**Distributed tracing** có thể giúp thấy request tốn thời gian ở bước nào và bước nào đang chờ dịch vụ khác. Nhưng span thời gian dài không tự chứng minh CPU hay mạng: có thể là hàng đợi hoặc thời gian phía dịch vụ nhận. Cần nối trace với số liệu tại đúng thành phần.
+**Distributed tracing** helps reveal which step consumes time and where requests wait on other services. Yet a long span alone does not prove CPU or network: it could be queueing or receiver service time. Link traces to component-level metrics.
 
-### Bước 4 — Đặt giả thuyết có thể kiểm chứng
+### Step 4 — Form testable hypotheses
 
-Ví dụ:
+Examples:
 
-- “p95 tăng vì thời gian chờ lấy kết nối DB vượt 200 ms; nếu giảm thời gian giữ kết nối hoặc tăng năng lực DB, thời gian chờ phải giảm.”
-- “CPU của một lõi đạt trần, còn các lõi khác rảnh; nếu giảm hotspot tuần tự, thông lượng sẽ tăng.”
-- “Dung lượng phản hồi vượt băng thông egress; nếu giảm payload ở cùng RPS, thời gian truyền và mức bão hòa mạng sẽ giảm.”
+- “p95 increased because DB connection acquisition waits exceed 200 ms; if connection hold time decreases or DB capacity increases, wait time must drop.”
+- “One core's CPU hits its ceiling while other cores sit idle; if we remove the sequential hotspot, throughput will rise.”
+- “Response size exceeds egress bandwidth; if we shrink payloads at the same RPS, transfer time and network saturation will drop.”
 
-Một giả thuyết hữu ích dự đoán được **chỉ số nào sẽ thay đổi** sau can thiệp.
+A useful hypothesis predicts **which metrics will change** after an intervention.
 
-### Bước 5 — Thay đổi một nhóm nguyên nhân và đo lại
+### Step 5 — Change one group of causes and re-measure
 
-So sánh trước/sau ở cùng mức tải, cùng dữ liệu và cùng điều kiện môi trường; đo cả độ trễ **và** tỷ lệ lỗi. Ví dụ, thêm cache có thể giảm thời gian DB nhưng gây tăng RAM, rủi ro dữ liệu cũ hoặc tải dồn khi cache hết hạn. Đánh giá tác dụng phụ thay vì chỉ chọn chỉ số đẹp nhất.
+Compare before/after at the same load, data, and environment conditions; measure both latency **and** error rate. For instance, adding a cache may lower DB time yet increase RAM usage, stale-data risk, or expiration bursts. Evaluate side effects instead of cherry-picking the prettiest metric.
 
-### Bước 6 — Kiểm tra nút thắt mới
+### Step 6 — Check the new bottleneck
 
-Khi một giới hạn được tháo gỡ, yêu cầu có thể tiến nhanh đến giới hạn tiếp theo. Lặp lại đo đạc cho mục tiêu thực tế, không mặc định rằng lần tối ưu đầu tiên là đủ.
+Once one limit is lifted, requests quickly reach the next limit. Repeat measurement toward real targets rather than assuming the first optimization suffices.
 
-## 10. Minh họa điều tra một API bị chậm
+## 10. Illustration: investigating a slow API
 
-Giả sử một dịch vụ đặt hàng có các thành phần:
+Suppose an ordering service has these components:
 
 ```mermaid
 flowchart LR
-    C[Khách hàng] --> A[API]
-    A --> P[Pool kết nối]
-    P --> D[(Cơ sở dữ liệu)]
-    A --> R[Phản hồi mạng]
+    C[Client] --> A[API]
+    A --> P[Connection pool]
+    P --> D[(Database)]
+    A --> R[Network response]
 ```
 
-Trong lần thử tải, ghi nhận số liệu **giả định**:
+During a load test, **hypothetical** metrics are recorded:
 
-| Chỉ số | Khi 80 request/s | Khi 150 request/s |
+| Metric | At 80 requests/s | At 150 requests/s |
 | --- | ---: | ---: |
-| CPU ứng dụng | 35% quota | 48% quota |
-| RAM ứng dụng | 1,1 GB | 1,2 GB |
-| DB pool đang dùng | 8/10 | 10/10 |
-| Thời gian chờ pool p95 | 15 ms | 420 ms |
+| Application CPU | 35% quota | 48% quota |
+| Application RAM | 1.1 GB | 1.2 GB |
+| DB pool in use | 8/10 | 10/10 |
+| Pool wait p95 | 15 ms | 420 ms |
 | API p95 | 140 ms | 710 ms |
-| Timeout | 0,0% | 2,5% |
+| Timeouts | 0.0% | 2.5% |
 
-Từ số liệu này, **pool/DB là vùng cần điều tra trước**, bởi thời gian chờ pool tăng mạnh khi pool dùng hết, trong khi CPU và RAM ứng dụng chưa chạm giới hạn. Chưa được kết luận “chỉ cần tăng pool”: cần đo **thời gian giữ kết nối** và tình trạng DB để phân biệt:
+From these figures, **pool/DB is the area to investigate first**, since pool wait jumps sharply as the pool saturates, while app CPU and RAM have not hit limits. Do not jump to “just increase the pool size”: measure **connection hold time** and DB status to distinguish:
 
-1. Kết nối bị giữ quá lâu vì mã mở giao dịch rồi làm việc khác.
-2. Truy vấn DB chậm vì thiếu chỉ mục, khóa hàng hoặc I/O.
-3. Pool đơn giản được đặt quá nhỏ so với năng lực DB và yêu cầu concurrency.
+1. Connections are held too long because code opens a transaction and then performs unrelated work.
+2. DB queries are slow due to missing indexes, row locks, or I/O.
+3. The pool is simply sized too small for DB capacity and concurrency needs.
 
-Giả sử tracing cho thấy mã giữ kết nối trong lúc gọi một dịch vụ ngoài. Việc chuyển lời gọi đó ra ngoài phạm vi giữ kết nối (khi đảm bảo đúng hợp đồng giao dịch) có thể giảm thời gian giữ connection. Sau đó, chạy lại tải và kiểm tra liệu p95 pool wait, API p95 và timeout có giảm, trong khi lỗi dữ liệu vẫn không tăng.
+Suppose tracing shows code holds a DB connection while calling an external service. Moving that call outside the connection hold scope (while honoring transactional contracts) can cut connection hold time. Then re-run load and verify whether p95 pool wait, API p95, and timeouts drop without increasing data errors.
 
-Nếu DB bắt đầu đạt giới hạn CPU sau khi pool wait giảm, **nút thắt đã chuyển vị trí**. Khi đó cần phân tích truy vấn và cấu hình DB thay vì tiếp tục tăng pool.
+If the DB begins hitting CPU limits once pool wait falls, **the bottleneck has shifted**. Then analyze queries and DB configuration rather than continuing to enlarge the pool.
 
-## 11. Hiệu năng gắn chặt với độ tin cậy
+## 11. Performance is tightly coupled to reliability
 
-Nút thắt không chỉ làm hệ thống chậm: khi thời gian chờ tăng, request có thể hết hạn, client gửi lại, hệ thống tích tụ nhiều công việc, cạn RAM và phát sinh chuỗi lỗi.
+Bottlenecks do more than slow systems down: as waits grow, requests time out, clients retry, work accumulates, RAM runs out, and cascading failures emerge.
 
 ```mermaid
 flowchart TD
-    A[Tải đến tăng] --> B[Tài nguyên bão hòa]
-    B --> C[Hàng đợi và latency tăng]
-    C --> D[Timeout và retry]
-    D --> E[Tải bổ sung do retry]
+    A[Incoming load rises] --> B[Resource saturates]
+    B --> C[Queues and latency grow]
+    C --> D[Timeouts and retries]
+    D --> E[Extra load from retries]
     E --> B
 ```
 
-Các biện pháp ổn định thường dùng:
+Common stabilization measures:
 
-- **Timeout có ngân sách:** giới hạn thời gian chờ theo deadline đầu cuối, không cho mỗi tầng chờ độc lập quá lâu.
-- **Retry có giới hạn, backoff và jitter:** chỉ thử lại khi hợp lý, tránh đồng loạt dồn tải. Đặc biệt phải xét tính **idempotent** để tránh giao dịch bị áp dụng nhiều lần.
-- **Backpressure và hàng đợi hữu hạn:** yêu cầu nguồn phát giảm tốc hoặc từ chối sớm khi không thể phục vụ.
-- **Giới hạn concurrency:** bảo vệ DB, pool và các dịch vụ phụ thuộc khỏi lượng việc đồng thời quá lớn.
-- **Load shedding:** chủ động bỏ/từ chối tải ít ưu tiên trong điều kiện quá tải để bảo vệ phần còn lại.
-- **Circuit breaker:** tạm dừng gọi phụ thuộc lỗi liên tục theo chính sách và thử phục hồi có kiểm soát.
-- **Dự phòng và phân tải:** thêm bản sao khi công việc có thể phân phối; vẫn phải kiểm tra giới hạn dùng chung phía sau.
+- **Budgeted timeouts:** bound waiting per end-to-end deadline rather than letting every tier wait independently for too long.
+- **Bounded retries, backoff, and jitter:** retry only when sensible, avoiding synchronized load surges. Especially consider **idempotency** to prevent duplicate transactions.
+- **Backpressure and bounded queues:** signal callers to slow down or reject early when unable to serve.
+- **Concurrency limits:** protect DBs, pools, and dependencies from excessive parallel work.
+- **Load shedding:** proactively drop/reject low-priority load during overload to protect remaining traffic.
+- **Circuit breakers:** temporarily pause calls to failing dependencies per policy and probe recovery cautiously.
+- **Redundancy and load distribution:** add replicas when work can be distributed; still check shared backend limits.
 
-Không nên lạm dụng cache, retry hoặc tăng số worker để che một thành phần thiếu công suất. Ví dụ, tăng concurrency khi DB đã bão hòa có thể làm nhiều request đồng thời chờ lâu hơn và khiến p99 tệ hơn.
+Avoid overusing caching, retries, or extra workers to mask an under-provisioned component. For example, raising concurrency when the DB is already saturated makes more requests wait concurrently and worsens p99.
 
-### 11.1. Chỉ số cho quản lý năng lực
+### 11.1. Metrics for capacity management
 
-Ngoài đỉnh tải, cần xem khoảng thời gian tải kéo dài, mức dự phòng lúc một bản sao lỗi, tốc độ mở rộng và sự khác biệt giữa tải thường ngày với đợt đột biến. Hệ thống có thể xử lý tốt 500 request/s trong 10 giây nhưng không đủ bền vững trong 30 phút do RAM tăng hoặc hàng đợi chưa kịp thoát.
+Beyond peak load, inspect sustained load duration, headroom when one replica fails, scaling speed, and differences between normal traffic and sudden spikes. A system may handle 500 requests/s for 10 seconds yet fail to sustain it for 30 minutes due to rising RAM or undrained queues.
 
-Một mục tiêu dịch vụ nên kết hợp **số lượng request thành công**, độ trễ theo phân vị, lỗi và điều kiện tải, vì chỉ số riêng lẻ có thể tạo động cơ tối ưu sai.
+A service target should combine **successful request volume**, percentile latency, errors, and load conditions, because any isolated metric creates perverse optimization incentives.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common misconceptions
 
-| Nhận định vội | Vì sao không đủ | Câu hỏi kiểm chứng |
+| Hasty claim | Why it is insufficient | Verification question |
 | --- | --- | --- |
-| “CPU 90% nên chắc chắn bị nghẽn CPU.” | CPU cao có thể đang xử lý hữu ích; pool/DB vẫn có thể là giới hạn | Throughput có đứng lại khi tăng tải? Run queue và profile ra sao? |
-| “RAM dùng gần hết nên phải tăng RAM.” | Page cache là bộ nhớ có thể thu hồi; cũng có thể rò rỉ | Working set, swap, major faults, OOM và xu hướng heap thế nào? |
-| “Ổ SSD có tốc độ quảng cáo rất cao nên không thể nghẽn đĩa.” | IOPS/latency với I/O nhỏ khác thông lượng tuần tự | Kích thước I/O, queue depth, latency thực tế thế nào? |
-| “Ping thấp nên mạng không có vấn đề.” | RPC còn có nhiều round trip, TLS, truyền lại và xử lý phía nhận | RTT, retransmit, payload và tracing nói gì? |
-| “Thêm thread thì chắc chắn nhanh.” | Thread có thể chờ khóa, pool hay làm tăng context switch | Thời gian blocked và queue wait tăng hay giảm? |
-| “Thêm kết nối DB thì giải quyết hết.” | DB có thể quá tải khi concurrency tăng | DB CPU/I/O, lock wait và thời gian query có tốt hơn? |
-| “Thêm cache luôn là tối ưu.” | Cache chiếm RAM, phải invalidation và có thể sinh stampede | Hit rate, dữ liệu cũ, miss cost và peak memory ra sao? |
-| “Latency trung bình giảm là thành công.” | Có thể tăng lỗi hoặc p99 xấu đi | p95/p99 và success rate trên cùng tải thế nào? |
+| “CPU is at 90%, so we must be CPU-bound.” | High CPU may be useful work; pool/DB might still cap throughput | Does throughput plateau as load grows? What do run queue and profile show? |
+| “RAM is nearly full, so we must add RAM.” | Page cache is reclaimable memory; could also be a leak | What are working set, swap, major faults, OOM, and heap trends? |
+| “SSD has high advertised speed, so disk cannot bottleneck.” | Random small I/O IOPS/latency differs from sequential bandwidth | What are I/O size, queue depth, and actual latency? |
+| “Ping is low, so network has no issues.” | RPCs involve multiple round trips, TLS, retransmits, and server time | What do RTT, retransmits, payload size, and tracing show? |
+| “Adding threads definitely speeds things up.” | Threads may block on locks, pools, or increase context switches | Do blocked time and queue wait rise or fall? |
+| “Adding DB connections fixes everything.” | DB can overload as concurrency increases | Do DB CPU/I/O, lock waits, and query times improve? |
+| “Adding a cache is always optimal.” | Caches use RAM, require invalidation, and can trigger stampedes | What are hit rate, staleness, miss cost, and peak memory? |
+| “Lower mean latency means success.” | Errors may increase or p99 may worsen | What are p95/p99 and success rate at the same load? |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-**Câu 1.** CPU chỉ dùng 25% quota, nhưng API p99 tăng mạnh khi có 100 request đồng thời. DB pool 5 kết nối luôn hết và pool wait p99 vượt 1 giây. Nên điều tra gì trước?
+**Question 1.** CPU uses only 25% of quota, yet API p99 surges with 100 concurrent requests. A 5-connection DB pool stays full and pool wait p99 exceeds 1 second. What should you investigate first?
 
-**Gợi ý:** Điểm chờ pool và tình trạng DB. Đo thời gian giữ kết nối, query/transaction slow, lock wait và năng lực DB. CPU ứng dụng thấp không loại trừ tình trạng nghẽn do chờ tài nguyên.
+**Hint:** Pool wait points and DB state. Measure connection hold times, slow queries/transactions, lock waits, and DB capacity. Low app CPU does not rule out resource-wait bottlenecks.
 
-**Câu 2.** Một chương trình xử lý log sử dụng 3 GB RAM để giữ tệp 2 GB nhưng chỉ đếm số dòng có từ khóa. Có phương án giảm RAM không?
+**Question 2.** A log-processing program uses 3 GB of RAM to hold a 2 GB file just to count lines matching a keyword. Is there a way to reduce RAM?
 
-**Gợi ý:** Duyệt tệp theo luồng, tích lũy bộ đếm thay vì tạo danh sách tất cả các dòng. Kiểm tra trade-off nếu cần nhiều lượt đọc hoặc truy cập ngẫu nhiên.
+**Hint:** Stream the file line by line and accumulate a counter instead of building a list of all lines. Check trade-offs if multiple passes or random access are needed.
 
-**Câu 3.** Từ ví dụ công suất ở mục 8.1, khi giảm kích thước phản hồi từ 200 KB xuống 50 KB nhưng pool DB giữ nguyên, công suất lý tưởng mới của hệ thống là bao nhiêu?
+**Question 3.** From the capacity example in Section 8.1, if response payload drops from 200 KB to 50 KB while the DB pool stays unchanged, what is the new ideal system capacity?
 
-**Lời giải:** Nút thắt trong mô hình chuyển sang pool DB, khoảng `min(400, 400, 120) = 120` request/s. Đây là trần ước lượng, không phải throughput bảo đảm khi chạy thật.
+**Solution:** The model bottleneck shifts to the DB pool, around `min(400, 400, 120) = 120` requests/s. This is an estimated ceiling, not guaranteed production throughput.
 
-**Câu 4.** Vì sao tăng số thread từ 20 lên 200 có thể làm p99 tăng?
+**Question 4.** Why can raising thread count from 20 to 200 increase p99?
 
-**Gợi ý:** Nhiều request cùng chờ pool/khóa, chi phí chuyển ngữ cảnh và áp lực bộ nhớ tăng; nếu downstream không có thêm công suất, chỉ có nhiều công việc xếp hàng.
+**Hint:** More requests contend on pools/locks, context-switch overhead and memory pressure climb; if downstream has no extra capacity, more work merely queues up.
 
-**Câu 5.** Ở mô hình M/M/1 với `μ = 100` request/s, nếu `λ` tăng từ 80 lên 95 request/s, thời gian trung bình trong hệ thống thay đổi thế nào?
+**Question 5.** In an M/M/1 model with `μ = 100` requests/s, if `λ` increases from 80 to 95 requests/s, how does average time in the system change?
 
-**Lời giải:** Từ `1/(100-80) = 0,05` giây lên `1/(100-95) = 0,2` giây, tức tăng **4 lần**. Kết quả dựa trên các giả định rất cụ thể của M/M/1.
+**Solution:** From `1/(100-80) = 0.05` seconds to `1/(100-95) = 0.2` seconds—a **4x** increase. This result relies on the very specific assumptions of M/M/1.
 
-**Câu 6.** Một thay đổi giảm p50 từ 100 ms xuống 60 ms nhưng timeout tăng từ 0,1% lên 3%. Có thể gọi đó là cải thiện tổng thể không?
+**Question 6.** A change reduces p50 from 100 ms to 60 ms, yet timeouts jump from 0.1% to 3%. Can this be called an overall improvement?
 
-**Gợi ý:** Chưa thể. Phải xét tỷ lệ thành công, p95/p99, tải, tác động người dùng và mục tiêu độ tin cậy. Một phần request có thể bị từ chối sớm hơn khiến các request thành công có vẻ nhanh.
+**Hint:** Not yet. You must inspect success rate, p95/p99, load, user impact, and reliability goals. Some requests may be rejected earlier, making surviving successful requests appear faster.
 
-## 14. Ghi nhớ và áp dụng
+## 14. Key takeaways and application
 
-Nút thắt có thể đến từ **CPU** (quá nhiều phép toán hoặc giới hạn lõi), **bộ nhớ** (working set, cấp phát, GC, paging), **lưu trữ** (IOPS, băng thông, latency), **mạng** (RTT, payload, mất gói, round trip) hoặc **tài nguyên dùng chung** (khóa, pool, hàng đợi, DB). Các nguồn nghẽn thường ảnh hưởng lẫn nhau.
+Bottlenecks can stem from **CPU** (excess computation or core limits), **memory** (working set, allocation, GC, paging), **storage** (IOPS, bandwidth, latency), **network** (RTT, payload, packet loss, round trips), or **shared resources** (locks, pools, queues, DB). Bottleneck sources frequently interact.
 
-Khi hệ thống chậm, hãy đi từ **hiện tượng và mục tiêu đo được**, quan sát công việc đang xử lý hay đang chờ, tìm điểm bão hòa, kiểm chứng giả thuyết bằng số liệu, thay đổi có kiểm soát rồi đo lại ở cùng tải. Đừng tìm một cấu hình “nhanh nhất” cho mọi trường hợp: **nút thắt luôn gắn với công việc, môi trường và mục tiêu cụ thể**, và một hệ thống đáng tin cậy phải kiểm soát cả độ trễ, thông lượng lẫn hành vi khi quá tải.
+When a system is slow, work from **observable symptoms and measurable goals**, inspect whether tasks are executing or waiting, locate saturation points, validate hypotheses with data, apply controlled changes, and re-measure at the same load. Do not search for one “fastest configuration” for all situations: **bottlenecks always tie to specific workloads, environments, and targets**, and a reliable system must control latency, throughput, and overload behavior alike.

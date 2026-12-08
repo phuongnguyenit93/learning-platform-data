@@ -1,36 +1,36 @@
-# Thu thập output, error, resultproperty và chuyển hướng bằng redirector
+# Capturing output, error, resultproperty, and Redirection with redirector
 
-Khi Apache Ant gọi một chương trình bên ngoài bằng task `<exec>`, chương trình đó có thể tạo ra ba loại kết quả khác nhau: dữ liệu ghi vào **standard output (stdout)**, thông báo ghi vào **standard error (stderr)** và **mã thoát (exit code)** cho biết tiến trình kết thúc như thế nào. Ba loại kết quả này phục vụ các mục đích khác nhau, vì vậy cần thu thập và xử lý chúng đúng cách.
+When Apache Ant calls an external program using the `<exec>` task, that program can produce three different kinds of results: data written to **standard output (stdout)**, messages written to **standard error (stderr)**, and an **exit code** indicating how the process terminated. These three result types serve different purposes, so they need to be captured and handled properly.
 
-Ant cung cấp các thuộc tính như `output`, `error`, `outputproperty`, `errorproperty` và `resultproperty` để lưu kết quả. Khi cần cấu hình chuyển hướng phức tạp hơn, có thể dùng phần tử lồng `<redirector>`. Hiểu rõ sự khác nhau giữa output, error và resultproperty giúp buildfile vừa lưu được log để chẩn đoán, vừa quyết định chính xác khi nào một target phải thất bại.
+Ant provides attributes such as `output`, `error`, `outputproperty`, `errorproperty`, and `resultproperty` to save results. When more complex redirection configuration is needed, you can use the nested `<redirector>` element. Understanding the difference between `output`, `error`, and `resultproperty` helps the buildfile both preserve diagnostic logs and accurately decide when a target must fail.
 
-## 1. Ba kênh kết quả của một tiến trình ngoài
+## 1. Three Output Channels of an External Process
 
-Một chương trình command line thường giao tiếp với tiến trình gọi qua ba kênh:
+A command-line program typically communicates with its caller through three channels:
 
-| Kênh | Tên | Vai trò | Ví dụ |
+| Channel | Name | Role | Example |
 |---|---|---|---|
-| Luồng đầu ra chuẩn | stdout | Dữ liệu hoặc kết quả chính mà chương trình tạo ra | Danh sách file, JSON, phiên bản công cụ |
-| Luồng lỗi chuẩn | stderr | Cảnh báo, chẩn đoán hoặc thông báo lỗi | Cảnh báo cấu hình, stack trace, lỗi kết nối |
-| Mã thoát | exit code | Giá trị số chương trình trả về khi kết thúc | `0` thường biểu thị thành công; khác `0` thường biểu thị lỗi |
+| Standard output stream | stdout | Primary data or output produced by the program | File lists, JSON, tool version |
+| Standard error stream | stderr | Warnings, diagnostics, or error messages | Config warnings, stack traces, connection errors |
+| Exit code | exit code | Numeric value returned by the program on exit | `0` usually indicates success; non-zero usually indicates failure |
 
-Ví dụ chạy một lệnh kiểm tra:
+Example running an inspection command:
 
 ```bash
 tool --version
 ```
 
-Chương trình có thể in phiên bản ra stdout và trả mã thoát `0`. Một lệnh khác có thể in thông báo lỗi ra stderr và trả mã thoát `2`. Cũng có trường hợp chương trình in một cảnh báo ra stderr nhưng vẫn trả `0`; việc có dữ liệu trên stderr không tự động có nghĩa tiến trình thất bại.
+The program might print the version to stdout and return exit code `0`. Another command might print an error message to stderr and return exit code `2`. There are also cases where a program prints a warning to stderr while still returning `0`; having data on stderr does not automatically mean the process failed.
 
-Vì vậy, không nên đồng nhất ba khái niệm:
+Therefore, do not conflate the three concepts:
 
-- `output`/`outputproperty` thu thập stdout.
-- `error`/`errorproperty` thu thập stderr.
-- `resultproperty` thu thập mã thoát của tiến trình.
+- `output`/`outputproperty` collects stdout.
+- `error`/`errorproperty` collects stderr.
+- `resultproperty` collects the process exit code.
 
-## 2. Gọi chương trình ngoài bằng task exec
+## 2. Calling External Programs with the exec Task
 
-Task `<exec>` khởi chạy một chương trình bên ngoài Ant. Ví dụ:
+The `<exec>` task launches a program outside Ant. Example:
 
 ```xml
 <exec executable="java" failonerror="true">
@@ -38,33 +38,33 @@ Task `<exec>` khởi chạy một chương trình bên ngoài Ant. Ví dụ:
 </exec>
 ```
 
-`executable` chỉ tên chương trình cần chạy. Các đối số được truyền bằng phần tử `<arg>`. Cách tách chương trình và đối số giúp Ant truyền từng đối số riêng, tránh nhiều lỗi trích dẫn khi có khoảng trắng trong đường dẫn.
+`executable` names the program to run. Arguments are passed with `<arg>` elements. Separating program and arguments allows Ant to pass each argument separately, avoiding many quoting bugs when paths contain spaces.
 
-Một số thuộc tính thường dùng của `<exec>`:
+Some commonly used attributes of `<exec>`:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| `executable` | Chương trình cần khởi chạy |
-| `dir` | Thư mục làm việc của tiến trình |
-| `output` | File nhận stdout |
-| `error` | File nhận stderr |
-| `outputproperty` | Property nhận nội dung stdout |
-| `errorproperty` | Property nhận nội dung stderr |
-| `resultproperty` | Property nhận mã thoát |
-| `failonerror` | Làm task/build thất bại khi tiến trình trả mã thoát khác `0` |
-| `failifexecutionfails` | Làm task thất bại nếu Ant không thể khởi chạy tiến trình |
-| `append` | Ghi nối vào file output/error thay vì ghi đè |
-| `logError` | Quyết định có đưa stderr đã chuyển hướng vào log Ant hay không |
-| `timeout` | Giới hạn thời gian chờ tiến trình, tính bằng mili giây |
-| `input` | File được dùng làm stdin của tiến trình |
-| `inputstring` | Chuỗi được dùng làm stdin của tiến trình |
-| `spawn` | Khởi chạy tiến trình tách khỏi Ant, không chờ kết quả theo cách thông thường |
+| `executable` | Program to launch |
+| `dir` | Working directory of the process |
+| `output` | File receiving stdout |
+| `error` | File receiving stderr |
+| `outputproperty` | Property receiving stdout content |
+| `errorproperty` | Property receiving stderr content |
+| `resultproperty` | Property receiving the exit code |
+| `failonerror` | Fails the task/build when the process returns a non-zero exit code |
+| `failifexecutionfails` | Fails the task if Ant cannot launch the process |
+| `append` | Appends to output/error files instead of overwriting |
+| `logError` | Controls whether redirected stderr is included in Ant's log |
+| `timeout` | Maximum wait time for the process, in milliseconds |
+| `input` | File used as stdin for the process |
+| `inputstring` | String used as stdin for the process |
+| `spawn` | Launches the process detached from Ant without waiting for the result in the normal way |
 
-Task `<exec>` không tự động chạy lệnh thông qua shell trên mọi hệ điều hành. Nếu cần pipe, wildcard do shell mở rộng hoặc cú pháp shell đặc biệt, phải gọi shell tương ứng một cách tường minh; cách đó thường làm buildfile phụ thuộc nền tảng. Với lệnh đơn giản, nên dùng `executable` cùng các phần tử `<arg>`.
+The `<exec>` task does not automatically run commands through a shell on every operating system. If you need pipes, shell-expanded wildcards, or special shell syntax, you must invoke the corresponding shell explicitly; doing so usually makes the buildfile platform-dependent. For simple commands, use `executable` along with `<arg>` elements.
 
-### 2.1. Dùng arg để truyền đối số
+### 2.1. Using arg to Pass Arguments
 
-Ví dụ gọi Git với một thư mục làm việc cụ thể:
+Example calling Git with a specific working directory:
 
 ```xml
 <exec executable="git" dir="${basedir}" failonerror="true">
@@ -73,20 +73,20 @@ Ví dụ gọi Git với một thư mục làm việc cụ thể:
 </exec>
 ```
 
-Mỗi `<arg value="..."/>` tương ứng một đối số. Nếu một đối số chứa khoảng trắng, `value` giữ nó thành một đối số duy nhất:
+Each `<arg value="..."/>` corresponds to one argument. If an argument contains spaces, `value` preserves it as a single argument:
 
 ```xml
 <arg value="--message"/>
 <arg value="Release candidate 1"/>
 ```
 
-Không cần tự thêm dấu nháy quanh `Release candidate 1` trong giá trị `arg`; Ant truyền chuỗi đó như một đối số. Việc tự nhúng dấu nháy có thể khiến dấu nháy trở thành ký tự thật trong đối số.
+Do not add quotes yourself around `Release candidate 1` in the `arg` value; Ant passes that string as a single argument. Embedding quotes manually can cause quotes to become literal characters in the argument.
 
-## 3. Chuyển stdout vào file bằng output
+## 3. Redirecting stdout to a File with output
 
-Thuộc tính `output` chỉ định file nhận nội dung stdout của tiến trình.
+The `output` attribute specifies the file that receives the process's stdout content.
 
-Ví dụ:
+Example:
 
 ```xml
 <mkdir dir="build/logs"/>
@@ -98,18 +98,18 @@ Ví dụ:
 </exec>
 ```
 
-Ant ghi stdout vào `build/logs/git-version.out`. Ví dụ dùng `git --version`, lệnh thường ghi chuỗi phiên bản ra stdout. File đích phù hợp khi:
+Ant writes stdout to `build/logs/git-version.out`. In the `git --version` example, the command usually prints the version string to stdout. A destination file is suitable when:
 
-- Output dài hoặc có nhiều dòng.
-- Muốn lưu log làm artifact của CI.
-- Cần mở và tìm kiếm nội dung sau khi build kết thúc.
-- Không muốn giữ toàn bộ nội dung lớn trong property của Ant.
+- Output is long or multi-line.
+- You want to save logs as a CI artifact.
+- You need to open and search the content after the build finishes.
+- You do not want to keep a large amount of content in an Ant property.
 
-Nếu chương trình không ghi gì vào stdout, file output có thể rỗng hoặc việc tạo file phụ thuộc cấu hình redirector. Nếu quy trình cần luôn có file rỗng để biểu thị lần chạy, có thể xem thuộc tính `createemptyfiles` của redirector.
+If the program writes nothing to stdout, the output file may be empty or whether the file is created depends on the redirector configuration. If the workflow always requires an empty file to indicate a run occurred, check the redirector's `createemptyfiles` attribute.
 
-## 4. Chuyển stderr vào file bằng error
+## 4. Redirecting stderr to a File with error
 
-Thuộc tính `error` chỉ định file nhận stderr.
+The `error` attribute specifies the file that receives stderr.
 
 ```xml
 <exec executable="tool"
@@ -120,17 +120,17 @@ Thuộc tính `error` chỉ định file nhận stderr.
 </exec>
 ```
 
-Trong ví dụ:
+In the example:
 
-- stdout được ghi vào `tool.out`.
-- stderr được ghi vào `tool.err`.
-- Task không tự thất bại chỉ vì tiến trình trả mã thoát khác `0`, do `failonerror="false"`.
+- stdout is written to `tool.out`.
+- stderr is written to `tool.err`.
+- The task does not fail automatically just because the process returns a non-zero exit code, because `failonerror="false"`.
 
-Lưu riêng hai luồng giúp chẩn đoán dễ hơn. Một số chương trình ghi cả tiến trình thông thường vào stderr, vì vậy hãy xem mã thoát để xác định thành công hay thất bại, không chỉ nhìn xem file `.err` có nội dung hay không.
+Saving the two streams separately makes diagnostics easier. Some programs write normal progress messages to stderr as well, so inspect the exit code to determine success or failure rather than only checking whether the `.err` file has content.
 
-### 4.1. Khi muốn gộp stderr vào log Ant
+### 4.1. When You Want to Include stderr in Ant's Log
 
-Thuộc tính `logError` điều khiển việc đưa stderr vào log của Ant trong trường hợp đã chuyển hướng output/error. Ví dụ:
+The `logError` attribute controls whether stderr is included in Ant's log when output/error is redirected. Example:
 
 ```xml
 <exec executable="tool"
@@ -140,15 +140,15 @@ Thuộc tính `logError` điều khiển việc đưa stderr vào log của Ant 
 </exec>
 ```
 
-Khi bật, stderr vẫn được chuyển đến đích đã cấu hình và được ghi vào log Ant theo cơ chế của task. Điều này hữu ích khi muốn lưu file lỗi riêng nhưng vẫn nhìn thấy cảnh báo trong console CI.
+When enabled, stderr is still sent to the configured destination and is also written to Ant's log according to the task's mechanism. This is useful when you want to keep a separate error file while still seeing warnings in the CI console.
 
-Không nên bật log chi tiết cho chương trình có thể in secret, token truy cập hoặc dữ liệu nhạy cảm ra stderr.
+Do not enable verbose logging for programs that might print secrets, access tokens, or sensitive data to stderr.
 
-## 5. Ghi nối bằng append
+## 5. Appending with append
 
-Mặc định, khi redirector ghi vào file, nội dung cũ có thể bị thay thế. Thuộc tính `append="true"` yêu cầu ghi nối vào cuối file hiện có.
+By default, when the redirector writes to a file, old content may be replaced. The `append="true"` attribute requests appending to the end of an existing file.
 
-Ví dụ:
+Example:
 
 ```xml
 <exec executable="tool"
@@ -159,14 +159,14 @@ Ví dụ:
 </exec>
 ```
 
-Ghi nối phù hợp khi nhiều lần gọi cần đóng góp vào cùng một log trong một lượt build. Tuy nhiên, cần cân nhắc:
+Appending is suitable when multiple invocations need to contribute to the same log within a single build run. However, consider the following:
 
-- Nếu không xóa log cũ, file có thể chứa dữ liệu từ nhiều lần build.
-- Log lớn dần có thể làm CI lưu artifact quá nặng.
-- Khi nhiều tiến trình cùng ghi một file, thứ tự dòng có thể khó dự đoán.
-- Nên tạo log mới cho mỗi build hoặc xóa file trước khi bắt đầu nếu muốn kết quả độc lập.
+- If old logs are not deleted, the file may contain data from multiple build runs.
+- Growing logs can make CI artifact storage overly heavy.
+- When multiple processes write to one file simultaneously, line ordering can become unpredictable.
+- Create a fresh log per build or delete files before starting if you want independent results.
 
-Ví dụ xóa log trước khi chạy:
+Example deleting logs before running:
 
 ```xml
 <target name="prepare-tool-logs">
@@ -176,11 +176,11 @@ Ví dụ xóa log trước khi chạy:
 </target>
 ```
 
-Sau đó target gọi `<exec>` phụ thuộc vào `prepare-tool-logs`.
+Then the target invoking `<exec>` depends on `prepare-tool-logs`.
 
-## 6. Thu thập stdout vào property bằng outputproperty
+## 6. Capturing stdout into a Property with outputproperty
 
-Thuộc tính `outputproperty` lưu stdout vào một property của Ant thay vì ghi ra file.
+The `outputproperty` attribute saves stdout into an Ant property instead of writing it to a file.
 
 ```xml
 <exec executable="git"
@@ -192,26 +192,26 @@ Thuộc tính `outputproperty` lưu stdout vào một property của Ant thay v�
 <echo message="Captured output: ${git.version.output}"/>
 ```
 
-Property phù hợp khi output ngắn và cần dùng ngay trong các bước tiếp theo của build, ví dụ:
+A property is suitable when output is short and needed immediately in subsequent build steps, for example:
 
-- Đọc một giá trị phiên bản.
-- Thu thập một chuỗi nhận diện môi trường.
-- Lưu kết quả của một lệnh truy vấn ngắn.
-- Hiển thị thông tin trong log Ant.
+- Reading a version value.
+- Collecting an environment identification string.
+- Saving the result of a short query command.
+- Displaying information in the Ant log.
 
-Không nên dùng property để giữ log rất lớn. Property nằm trong bộ nhớ và không phải kho lưu trữ có thể cập nhật tùy ý.
+Do not use properties to hold very large logs. Properties live in memory and are not freely updatable storage.
 
-### 6.1. Property của Ant là bất biến
+### 6.1. Ant Properties Are Immutable
 
-Ant property thông thường chỉ được gán lần đầu. Nếu `git.version.output` đã có giá trị, một lần gọi sau không thể ghi đè nó bằng `outputproperty` cùng tên.
+Standard Ant properties are assigned only on the first definition. If `git.version.output` already has a value, a subsequent invocation cannot overwrite it using `outputproperty` with the same name.
 
-Ví dụ, nếu target được gọi nhiều lần trong cùng project và cùng dùng `outputproperty="tool.output"`, property có thể vẫn giữ kết quả của lần đầu tiên được gán. Đừng giả định outputproperty hoạt động như một biến có thể cập nhật sau mỗi lần thực thi.
+For example, if a target is called multiple times within the same project using the same `outputproperty="tool.output"`, the property may continue holding the result from the first assignment. Do not assume `outputproperty` acts like a variable that updates after every execution.
 
-Nếu cần lưu nhiều kết quả, hãy dùng file riêng cho mỗi lần gọi, tên property khác nhau, hoặc một cơ chế lưu dữ liệu phù hợp khác. Có thể dùng property động theo một định danh đã biết khi cấu trúc build cho phép.
+If you need to save multiple results, use a separate file per invocation, distinct property names, or another suitable data-storage mechanism. Dynamic properties keyed by a known identifier can be used when the build structure permits.
 
-## 7. Thu thập stderr vào property bằng errorproperty
+## 7. Capturing stderr into a Property with errorproperty
 
-`errorproperty` lưu nội dung stderr vào property:
+`errorproperty` stores stderr content in a property:
 
 ```xml
 <exec executable="tool"
@@ -222,20 +222,20 @@ Nếu cần lưu nhiều kết quả, hãy dùng file riêng cho mỗi lần g�
 </exec>
 ```
 
-Sau khi tiến trình kết thúc, có thể sử dụng các property trong log hoặc điều kiện build:
+After the process finishes, you can use the properties in logs or build conditions:
 
 ```xml
 <echo message="Tool stdout: ${tool.stdout}"/>
 <echo message="Tool stderr: ${tool.stderr}"/>
 ```
 
-`outputproperty` và `errorproperty` không phải nơi lưu mã thoát. Chúng giữ nội dung văn bản của hai luồng. Mã thoát phải được thu thập bằng `resultproperty`.
+`outputproperty` and `errorproperty` are not places to store the exit code. They hold the text content of the two streams. The exit code must be captured using `resultproperty`.
 
-Không nên in toàn bộ stderr vào console nếu có khả năng chứa dữ liệu nhạy cảm. Trong CI, có thể lưu file log hạn chế quyền truy cập thay vì đưa nội dung vào property rồi echo ra màn hình.
+Do not print the entire stderr to the console if it may contain sensitive data. In CI, save restricted-access log files instead of putting content into a property and echoing it to the screen.
 
-## 8. Thu thập mã thoát bằng resultproperty
+## 8. Capturing the Exit Code with resultproperty
 
-`resultproperty` lưu mã thoát mà tiến trình trả về khi kết thúc.
+`resultproperty` stores the exit code returned by the process when it terminates.
 
 ```xml
 <exec executable="tool"
@@ -247,30 +247,30 @@ Không nên in toàn bộ stderr vào console nếu có khả năng chứa dữ 
 <echo message="Tool exit code: ${tool.exit.code}"/>
 ```
 
-Quy ước thường gặp:
+Common convention:
 
-- `0`: lệnh hoàn thành thành công.
-- Khác `0`: lệnh báo một trạng thái khác, thường là lỗi hoặc điều kiện đặc biệt.
+- `0`: the command completed successfully.
+- Non-zero: the command reported another status, usually an error or special condition.
 
-Mã thoát cụ thể phụ thuộc chương trình. Một số công cụ dùng nhiều mã khác nhau để biểu thị lỗi cú pháp, lỗi đầu vào, cảnh báo bị nâng thành lỗi hoặc trạng thái “có phát hiện”. Cần xem tài liệu của chương trình để hiểu ý nghĩa từng mã.
+Specific exit codes depend on the program. Some tools use different codes to indicate syntax errors, input errors, warnings promoted to errors, or a "findings detected" status. Read the program's documentation to understand the meaning of each code.
 
-### 8.1. resultproperty khác outputproperty như thế nào?
+### 8.1. How Does resultproperty Differ from outputproperty?
 
-| Thuộc tính | Giá trị được lưu | Ví dụ |
+| Attribute | Stored Value | Example |
 |---|---|---|
-| `outputproperty` | Nội dung stdout | `"Found 12 files"` |
-| `errorproperty` | Nội dung stderr | `"Warning: deprecated option"` |
-| `resultproperty` | Mã thoát dạng số/chuỗi biểu diễn số | `0`, `1`, `2` |
+| `outputproperty` | stdout content | `"Found 12 files"` |
+| `errorproperty` | stderr content | `"Warning: deprecated option"` |
+| `resultproperty` | Numeric exit code / string representing a number | `0`, `1`, `2` |
 
-Không dùng `resultproperty` để lưu thông báo lỗi. Ngược lại, không nên suy luận mã thoát chỉ từ việc outputproperty có rỗng hay không.
+Do not use `resultproperty` to store error messages. Conversely, do not infer the exit code solely from whether `outputproperty` is empty.
 
-## 9. Phân biệt failonerror và failifexecutionfails
+## 9. Distinguishing failonerror and failifexecutionfails
 
-Hai thuộc tính này điều khiển hai tình huống khác nhau.
+These two attributes control two different situations.
 
 ### 9.1. failonerror
 
-`failonerror` quyết định task có thất bại khi tiến trình đã chạy xong nhưng trả mã thoát khác `0` hay không.
+`failonerror` decides whether the task fails when the process ran to completion but returned a non-zero exit code.
 
 ```xml
 <exec executable="tool" failonerror="true">
@@ -278,21 +278,21 @@ Hai thuộc tính này điều khiển hai tình huống khác nhau.
 </exec>
 ```
 
-Khi tiến trình trả mã khác `0`, Ant ném lỗi build và target thất bại. Đây là lựa chọn phù hợp khi mọi mã thoát khác `0` đều phải chặn build.
+When the process returns a non-zero code, Ant throws a build error and the target fails. This is the right option when any non-zero code must block the build.
 
-Mặc định `failonerror` là `false`, do đó nếu không bật, một tiến trình có thể trả mã khác `0` mà target vẫn tiếp tục. Nếu muốn tự quyết định dựa trên mã cụ thể, hãy để `failonerror="false"` và dùng `resultproperty`.
+By default `failonerror` is `false`, so if not enabled, a process can return a non-zero code and the target still continues. If you want to decide yourself based on specific codes, leave `failonerror="false"` and use `resultproperty`.
 
 ### 9.2. failifexecutionfails
 
-`failifexecutionfails` điều khiển việc Ant có thất bại nếu không thể khởi chạy tiến trình hay không. Ví dụ:
+`failifexecutionfails` controls whether Ant fails if it cannot launch the process. For example:
 
-- Không tìm thấy executable.
-- Không có quyền thực thi.
-- Không thể tạo tiến trình do lỗi môi trường.
+- Executable not found.
+- Missing execute permission.
+- Unable to create process due to an environment error.
 
-Mặc định thuộc tính này là `true`. Nó độc lập với `failonerror`: chương trình phải khởi chạy được thì mới có mã thoát để kiểm tra.
+By default this attribute is `true`. It is independent of `failonerror`: the program must be able to launch before there is an exit code to check.
 
-Ví dụ:
+Example:
 
 ```xml
 <exec executable="tool"
@@ -303,13 +303,13 @@ Ví dụ:
 </exec>
 ```
 
-Trong ví dụ, Ant sẽ báo lỗi nếu không thể khởi chạy `tool`; nhưng nếu `tool` chạy được và trả mã khác `0`, task không tự thất bại vì `failonerror` đang là `false`. Buildfile có thể đọc `tool.exit.code` để quyết định bước tiếp theo.
+In the example, Ant will report an error if it cannot launch `tool`; however, if `tool` launches and returns a non-zero code, the task does not fail on its own because `failonerror` is `false`. The buildfile can inspect `tool.exit.code` to decide the next step.
 
-## 10. Kiểm tra resultproperty bằng condition và fail
+## 10. Checking resultproperty with condition and fail
 
-Khi cần xử lý mã thoát theo quy tắc riêng, có thể dùng `condition` và `fail`.
+When you need to handle exit codes with custom rules, you can use `condition` and `fail`.
 
-Ví dụ: chỉ chấp nhận mã `0`, còn mọi mã khác đều làm build thất bại với thông báo có đường dẫn log:
+Example: accept only code `0`, while any other code fails the build with a message containing log paths:
 
 ```xml
 <target name="validate-external-tool">
@@ -333,25 +333,25 @@ Ví dụ: chỉ chấp nhận mã `0`, còn mọi mã khác đều làm build th
 </target>
 ```
 
-Target này thực hiện theo trình tự:
+This target executes in the following sequence:
 
-1. Chạy công cụ với `failonerror="false"` để Ant không dừng ngay khi nhận mã khác `0`.
-2. Ghi stdout và stderr vào hai file riêng.
-3. Lưu mã thoát vào `validation.exit.code`.
-4. Dùng `condition` để đặt property `validation.failed` nếu mã khác `0`.
-5. Dùng `fail` để dừng build với thông báo chỉ rõ vị trí log.
+1. Runs the tool with `failonerror="false"` so Ant does not stop immediately upon receiving a non-zero code.
+2. Writes stdout and stderr to two separate files.
+3. Saves the exit code in `validation.exit.code`.
+4. Uses `condition` to set the `validation.failed` property if the code is not `0`.
+5. Uses `fail` to stop the build with a message pointing to the log locations.
 
-Trong ví dụ này, nếu không thể khởi chạy executable, `failifexecutionfails` mặc định vẫn khiến task thất bại ngay. Phần kiểm tra condition xử lý trường hợp chương trình đã chạy và trả mã thoát.
+In this example, if the executable cannot be launched, the default `failifexecutionfails` still causes the task to fail immediately. The condition check handles the case where the program ran and returned an exit code.
 
-### 10.1. Chấp nhận một số mã thoát đặc biệt
+### 10.1. Accepting Specific Special Exit Codes
 
-Giả sử công cụ dùng:
+Suppose a tool uses:
 
-- `0`: không có phát hiện.
-- `1`: có phát hiện cần xem xét nhưng không phải lỗi chạy.
-- `2`: lỗi đầu vào hoặc lỗi thực thi.
+- `0`: no findings.
+- `1`: findings requiring review, but not a runtime error.
+- `2`: input error or execution failure.
 
-Buildfile có thể chấp nhận `0` và `1`, chỉ thất bại với `2` hoặc mã khác. Ví dụ:
+The buildfile can accept `0` and `1`, and fail only on `2` or other codes. Example:
 
 ```xml
 <exec executable="scanner"
@@ -375,13 +375,13 @@ Buildfile có thể chấp nhận `0` và `1`, chỉ thất bại với `2` ho�
       message="Scanner could not complete. See build/logs/scanner.err."/>
 ```
 
-Chỉ áp dụng quy tắc này khi tài liệu của scanner xác nhận mã `1` là trạng thái có thể chấp nhận. Không tự suy đoán ý nghĩa mã thoát của chương trình.
+Only apply this rule when the scanner's documentation confirms that code `1` is an acceptable status. Do not guess the meaning of a program's exit codes.
 
-## 11. Chuyển hướng bằng nested redirector
+## 11. Redirection Using Nested redirector
 
-Các thuộc tính `output`, `error`, `input`, `outputproperty`, `errorproperty` và encoding là các cách cấu hình chuyển hướng phổ biến. Khi cần nhóm các thiết lập này thành một cấu hình rõ ràng hoặc sử dụng các khả năng bổ sung, task hỗ trợ redirector có thể nhận phần tử lồng `<redirector>`.
+Attributes like `output`, `error`, `input`, `outputproperty`, `errorproperty`, and encodings are common ways to configure redirection. When you need to group these settings into a clear configuration or use additional capabilities, tasks supporting redirection can accept a nested `<redirector>` element.
 
-Ví dụ:
+Example:
 
 ```xml
 <exec executable="tool" failonerror="false">
@@ -396,22 +396,22 @@ Ví dụ:
 </exec>
 ```
 
-Redirector gom cấu hình chuyển hướng luồng vào một phần tử riêng. Nó có thể cấu hình nơi nhận stdout/stderr, nguồn stdin, chế độ ghi nối và encoding. Các thuộc tính cụ thể được hỗ trợ phụ thuộc task và phiên bản Ant; hãy kiểm tra tài liệu của task đang sử dụng.
+`redirector` gathers stream redirection settings into a dedicated element. It can configure stdout/stderr destinations, stdin sources, append mode, and encodings. Exact supported attributes depend on the task and Ant version; check the documentation for the task you are using.
 
-### 11.1. Khi nào dùng thuộc tính trực tiếp, khi nào dùng redirector?
+### 11.1. When to Use Direct Attributes vs. redirector?
 
-| Cách cấu hình | Phù hợp khi |
+| Configuration Style | Suitable When |
 |---|---|
-| Thuộc tính trực tiếp của `<exec>` | Chỉ cần một hoặc hai đường dẫn output/error hoặc property đơn giản |
-| Nested `<redirector>` | Cần nhóm nhiều tùy chọn chuyển hướng, cấu hình encoding hoặc input/output phức tạp |
-| `outputproperty`/`errorproperty` | Output ngắn cần được dùng trong logic build |
-| `output`/`error` | Output dài cần được lưu thành file log |
+| Direct attributes on `<exec>` | Only one or two output/error paths or simple properties are needed |
+| Nested `<redirector>` | Multiple redirection options, encodings, or complex input/output need to be grouped |
+| `outputproperty`/`errorproperty` | Short output needed in build logic |
+| `output`/`error` | Long output needed to be saved as log files |
 
-Không cần dùng redirector cho mọi lệnh. Với một task đơn giản, thuộc tính trực tiếp dễ đọc hơn. Khi cấu hình chuyển hướng dài, phần tử lồng làm rõ ranh giới giữa tham số của tiến trình và cách thu thập dữ liệu.
+You do not need `redirector` for every command. For a simple task, direct attributes are easier to read. When redirection settings are lengthy, a nested element clarifies the boundary between process arguments and data collection.
 
-### 11.2. Encoding của output và error
+### 11.2. Encoding of output and error
 
-Nếu chương trình tạo văn bản UTF-8, có thể cấu hình encoding tương ứng để Ant giải mã và ghi đúng nội dung:
+If the program emits UTF-8 text, configure the corresponding encodings so Ant decodes and writes content properly:
 
 ```xml
 <exec executable="tool" failonerror="false">
@@ -423,16 +423,16 @@ Nếu chương trình tạo văn bản UTF-8, có thể cấu hình encoding tư
 </exec>
 ```
 
-Encoding cần khớp với encoding mà chương trình thực sự phát ra. Nếu công cụ dùng encoding khác, đặt UTF-8 một cách tùy tiện có thể làm hỏng dấu tiếng Việt hoặc ký tự ngoài ASCII.
+Encodings must match the encoding actually emitted by the program. If the tool uses a different encoding, arbitrarily setting UTF-8 can corrupt Vietnamese diacritics or non-ASCII characters.
 
-## 12. Chuyển stdin vào tiến trình bằng input và inputstring
+## 12. Passing stdin to a Process with input and inputstring
 
-Redirector không chỉ xử lý output. Có thể cấp dữ liệu đầu vào cho tiến trình qua:
+Redirector does not handle only output. You can supply input data to a process via:
 
-- `input`: đọc stdin từ một file.
-- `inputstring`: gửi một chuỗi làm stdin.
+- `input`: reads stdin from a file.
+- `inputstring`: sends a string as stdin.
 
-Ví dụ dùng file input:
+Example using an input file:
 
 ```xml
 <exec executable="processor" failonerror="true">
@@ -443,7 +443,7 @@ Ví dụ dùng file input:
 </exec>
 ```
 
-Ví dụ dùng chuỗi input:
+Example using an input string:
 
 ```xml
 <exec executable="processor" failonerror="true">
@@ -454,17 +454,17 @@ Ví dụ dùng chuỗi input:
 </exec>
 ```
 
-`inputstring` hữu ích với dữ liệu nhỏ. Với dữ liệu nhiều dòng hoặc lớn, nên dùng file input để tránh nhúng nội dung dài vào buildfile.
+`inputstring` is useful for small data. For multi-line or large data, use an input file to avoid embedding long content in the buildfile.
 
-Không nên truyền mật khẩu hoặc secret trực tiếp qua `inputstring` nếu buildfile, log hoặc tiến trình có thể làm lộ dữ liệu đó. Hãy dùng cơ chế secret phù hợp và hạn chế log.
+Do not pass passwords or secrets directly via `inputstring` if the buildfile, logs, or processes could expose that data. Use an appropriate secret mechanism and limit logging.
 
-### 12.1. Chỉ chọn một nguồn stdin
+### 12.1. Choose Only One stdin Source
 
-`input` và `inputstring` cùng mô tả nguồn dữ liệu chuẩn đầu vào. Hãy chọn một cách cho mỗi lần thực thi để cấu hình rõ ràng. Nếu chương trình không cần stdin, không cần khai báo nguồn input.
+`input` and `inputstring` both describe the standard input data source. Choose one approach per execution for a clear configuration. If the program does not need stdin, do not declare an input source.
 
-## 13. Lưu stdout và stderr vào property để kiểm tra nội dung
+## 13. Saving stdout and stderr to Properties to Inspect Content
 
-Một số công cụ trả một giá trị nhỏ qua stdout, ví dụ chuỗi phiên bản. Có thể lấy nội dung đó rồi kiểm tra:
+Some tools return a small value over stdout, such as a version string. You can capture that content and inspect it:
 
 ```xml
 <exec executable="tool"
@@ -478,17 +478,17 @@ Một số công cụ trả một giá trị nhỏ qua stdout, ví dụ chuỗi 
 <echo message="Tool version: ${tool.version}"/>
 ```
 
-Sau đó có thể kiểm tra mã thoát hoặc dùng điều kiện với nội dung property nếu mục đích là xác minh phiên bản. Lưu ý rằng Ant property là bất biến; hãy dùng tên property riêng cho từng lần chạy nếu cần thu thập nhiều kết quả trong cùng một project.
+You can then check the exit code or use conditions on the property content if the goal is version verification. Remember that Ant properties are immutable; use distinct property names per run if multiple results need to be collected in the same project.
 
-Đối với stdout/stderr có nhiều dòng, dữ liệu lớn hoặc cần lưu lại lâu dài, dùng file thường phù hợp hơn property.
+For multi-line stdout/stderr, large data, or long-term retention, files are usually better suited than properties.
 
-## 14. Redirector và output của nhiều lần gọi
+## 14. Redirector and Output Across Multiple Invocations
 
-Khi một target gọi cùng chương trình nhiều lần, cần quyết định log được ghi riêng hay ghi nối.
+When a target invokes the same program multiple times, decide whether logs should be written separately or appended.
 
-### 14.1. File log riêng cho mỗi lần gọi
+### 14.1. Separate Log Files per Invocation
 
-Ví dụ:
+Example:
 
 ```xml
 <exec executable="tool" output="build/logs/compile-step.out">
@@ -500,9 +500,9 @@ Ví dụ:
 </exec>
 ```
 
-Mỗi bước có file log riêng, dễ xác định bước nào tạo thông báo.
+Each step gets its own log file, making it easy to identify which step produced which message.
 
-### 14.2. Ghi nối vào cùng một log
+### 14.2. Appending to the Same Log
 
 ```xml
 <exec executable="tool" output="build/logs/tool.log" append="true">
@@ -514,19 +514,19 @@ Mỗi bước có file log riêng, dễ xác định bước nào tạo thông b
 </exec>
 ```
 
-File log có nội dung từ cả hai lần gọi. Nếu cần biết phần nào thuộc bước nào, hãy thêm thông tin ngữ cảnh bằng log riêng hoặc một bước ghi tiêu đề vào file.
+The log file contains output from both invocations. If you need to tell which part belongs to which step, add context via separate logs or a step that writes headers to the file.
 
-### 14.3. Property không phải bộ đệm có thể cộng dồn
+### 14.3. Properties Are Not Cumulative Buffers
 
-Không dùng cùng một `outputproperty` như thể nó tự nối stdout từ nhiều lần gọi. Property của Ant chỉ được thiết lập lần đầu; lần sau không thể cập nhật giá trị đã tồn tại theo cơ chế property thông thường.
+Do not reuse the same `outputproperty` as if it automatically concatenates stdout across multiple invocations. Ant properties are only set once; subsequent runs cannot update an existing value under standard property semantics.
 
-Nếu cần nối kết quả, ghi ra file với `append="true"`, hoặc dùng một cơ chế xử lý dữ liệu phù hợp khác.
+If you need to concatenate results, write to a file with `append="true"`, or use another appropriate data-processing mechanism.
 
-## 15. Timeout và tiến trình không kết thúc
+## 15. Timeouts and Non-Terminating Processes
 
-Thuộc tính `timeout` đặt giới hạn thời gian chờ tiến trình, tính bằng mili giây.
+The `timeout` attribute sets a maximum wait time for the process, in milliseconds.
 
-Ví dụ giới hạn 60 giây:
+Example with a 60-second limit:
 
 ```xml
 <exec executable="integration-test"
@@ -538,38 +538,38 @@ Ví dụ giới hạn 60 giây:
 </exec>
 ```
 
-Nếu tiến trình chạy quá thời gian cho phép, Ant chấm dứt việc chờ theo cơ chế timeout của task và đánh dấu thao tác không hoàn thành bình thường. Cần xem log và tài liệu task để hiểu trạng thái cụ thể trên hệ điều hành đang dùng.
+If the process runs past the allowed time, Ant stops waiting according to the task's timeout mechanism and marks the operation as not completing normally. Check logs and task documentation to understand the exact status on your operating system.
 
-Timeout hữu ích khi:
+Timeouts are useful when:
 
-- Gọi công cụ có thể chờ mạng hoặc dịch vụ bên ngoài.
-- Chạy test tích hợp có nguy cơ treo.
-- Thực hiện thao tác có giới hạn thời gian rõ ràng.
-- Bảo vệ CI khỏi job chạy vô hạn.
+- Calling tools that may wait on the network or external services.
+- Running integration tests at risk of hanging.
+- Executing operations with strict time limits.
+- Protecting CI from infinitely running jobs.
 
-Không nên đặt timeout quá ngắn khiến tác vụ hợp lệ bị chấm dứt trên máy CI chậm. Hãy chọn giá trị theo thời gian chạy bình thường và yêu cầu của pipeline.
+Do not set timeouts so short that valid tasks get terminated on slow CI machines. Choose values according to normal run times and pipeline requirements.
 
-## 16. Spawn và giới hạn khi cần thu thập kết quả
+## 16. spawn and Limitations When Collecting Results
 
-Thuộc tính `spawn="true"` khởi chạy tiến trình tách khỏi Ant thay vì chờ tiến trình kết thúc theo cách thông thường. Cách này phù hợp với một số tiến trình nền cần tiếp tục chạy sau khi target hoàn thành.
+The `spawn="true"` attribute launches the process detached from Ant instead of waiting for the process to finish normally. This fits certain background processes that need to stay running after the target completes.
 
-Tuy nhiên, khi dùng spawn, Ant không thể thu thập kết quả theo mô hình đồng bộ thông thường. Vì vậy, không nên dùng `spawn` nếu cần:
+However, when using `spawn`, Ant cannot collect results under the normal synchronous model. Therefore, do not use `spawn` if you need to:
 
-- Đọc exit code sau khi tiến trình kết thúc.
-- Chờ stdout/stderr hoàn chỉnh.
-- Quyết định target tiếp tục hay thất bại dựa trên `resultproperty`.
-- Dùng timeout như một lệnh chạy đồng bộ.
+- Read the exit code after the process finishes.
+- Wait for complete stdout/stderr.
+- Decide whether the target continues or fails based on `resultproperty`.
+- Use `timeout` as a synchronous command.
 
-Nếu mục tiêu là kiểm tra một lệnh, thu thập log và xử lý mã thoát, hãy để `spawn` ở mặc định `false`.
+If the goal is checking a command, capturing logs, and handling exit codes, leave `spawn` at its default `false`.
 
-## 17. Ví dụ tổng hợp: chạy validator và lưu cả ba kết quả
+## 17. Comprehensive Example: Running a Validator and Capturing All Three Results
 
-Giả sử dự án có chương trình `validator` cần chạy trên thư mục `src/main`. Ta muốn:
+Suppose a project has a `validator` program that needs to run on `src/main`. We want to:
 
-- Lưu stdout vào file `validator.out`.
-- Lưu stderr vào file `validator.err`.
-- Lưu mã thoát vào property.
-- Nếu mã thoát khác `0`, làm build thất bại với thông báo chỉ đến log.
+- Save stdout to `validator.out`.
+- Save stderr to `validator.err`.
+- Save the exit code to a property.
+- If the exit code is non-zero, fail the build with a message pointing to the logs.
 
 Buildfile:
 
@@ -607,13 +607,13 @@ Buildfile:
 </target>
 ```
 
-Khi chạy `ant validate`, Ant tạo thư mục log, xóa log cũ, khởi chạy validator, chuyển hướng hai luồng và ghi mã thoát. Sau đó buildfile kiểm tra mã thoát và dừng build nếu khác `0`.
+When running `ant validate`, Ant creates the log directory, deletes old logs, launches the validator, redirects both streams, and records the exit code. Then the buildfile inspects the exit code and stops the build if it is non-zero.
 
-Nếu executable không thể khởi chạy, `failifexecutionfails="true"` làm task thất bại ngay. Nếu chương trình chạy được nhưng trả mã khác `0`, `failonerror="false"` cho phép target kiểm tra `resultproperty` rồi tự phát thông báo có đường dẫn log.
+If the executable cannot be launched, `failifexecutionfails="true"` fails the task immediately. If the program runs but returns a non-zero code, `failonerror="false"` lets the target inspect `resultproperty` and then emit a message containing the log paths.
 
-## 18. Ví dụ tổng hợp: dùng redirector để cấu hình input/output
+## 18. Comprehensive Example: Using redirector to Configure Input/Output
 
-Ví dụ dưới đây dùng nested redirector để đọc input từ file, lưu stdout/stderr riêng và quy định encoding:
+The example below uses a nested `redirector` to read input from a file, save stdout/stderr separately, and specify encodings:
 
 ```xml
 <property name="processor.input" location="config/processor-input.txt"/>
@@ -643,89 +643,89 @@ Ví dụ dưới đây dùng nested redirector để đọc input từ file, lư
 </target>
 ```
 
-Trong ví dụ, redirector quản lý stdin và hai luồng output; `resultproperty` vẫn là thuộc tính của task exec vì mã thoát là trạng thái thực thi tiến trình, không phải nội dung luồng văn bản.
+In the example, `redirector` manages stdin and both output streams; `resultproperty` remains an attribute of the `exec` task because the exit code is a process execution status, not text stream content.
 
-## 19. Các lỗi thường gặp khi chuyển hướng output
+## 19. Common Pitfalls When Redirecting Output
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| File output rỗng | Chương trình không ghi stdout hoặc ghi kết quả vào stderr | Kiểm tra cả hai luồng và tài liệu công cụ |
-| File error có nội dung nhưng task vẫn thành công | stderr không quyết định mã thoát | Kiểm tra `resultproperty` hoặc bật `failonerror` |
-| Chương trình trả mã khác `0` nhưng build vẫn xanh | `failonerror` mặc định là `false` và không kiểm tra resultproperty | Bật `failonerror="true"` hoặc kiểm tra `resultproperty` bằng condition/fail |
-| Build lỗi ngay dù failonerror=false | Không thể khởi chạy executable; `failifexecutionfails` vẫn là true | Kiểm tra executable, PATH, quyền và working directory |
-| Không thấy property output | Chương trình không tạo stdout, property đã được đặt trước hoặc tiến trình không chạy theo cách đồng bộ | Kiểm tra log, tên property và cách gọi task |
-| Property giữ giá trị lần chạy cũ | Ant property thông thường bất biến | Dùng tên property mới hoặc ghi output vào file riêng |
-| Log bị ghi đè | `append` không bật | Dùng `append="true"` khi thật sự cần nối log |
-| Log chứa dữ liệu từ build cũ | File chưa được xóa trước khi chạy | Xóa file log hoặc tạo tên file theo build/lần chạy |
-| Ký tự tiếng Việt bị lỗi | Encoding output/error không khớp với chương trình | Đặt encoding theo charset thực tế của tiến trình |
-| Không có exit code để kiểm tra | Tiến trình không khởi chạy, bị tách bằng spawn hoặc task dừng trước khi hoàn thành | Dùng exec đồng bộ và kiểm tra lỗi khởi chạy/timeout |
-| Pipeline hoặc lệnh shell hoạt động khác hệ điều hành | Ant đang gọi executable trực tiếp, không có shell mở rộng cú pháp | Dùng task portable hoặc gọi shell nền tảng một cách có chủ đích |
-| Log Ant không hiển thị stderr đã chuyển hướng | Chưa bật `logError` hoặc cấu hình redirector chỉ ghi file | Bật logError khi cần, hoặc xem file error riêng |
+| Output file is empty | Program writes no stdout or writes results to stderr | Check both streams and tool documentation |
+| Error file has content yet task succeeds | stderr does not determine exit code | Check `resultproperty` or enable `failonerror` |
+| Program returns non-zero code yet build stays green | `failonerror` defaults to `false` and `resultproperty` is unchecked | Enable `failonerror="true"` or check `resultproperty` with `condition`/`fail` |
+| Build fails immediately despite `failonerror=false` | Cannot launch executable; `failifexecutionfails` is still `true` | Check `executable`, `PATH`, permissions, and working directory |
+| Output property is missing | Program produced no stdout, property was already set, or process did not run synchronously | Check logs, property name, and task invocation |
+| Property retains value from an earlier run | Standard Ant properties are immutable | Use a new property name or write output to a separate file |
+| Log gets overwritten | `append` not enabled | Use `append="true"` when appending is genuinely desired |
+| Log contains data from old builds | File was not deleted before running | Delete log files or name files per build/run |
+| Vietnamese characters corrupted | Output/error encoding does not match the program | Set encoding to the process's actual charset |
+| No exit code to inspect | Process failed to launch, was detached via `spawn`, or task stopped before completion | Use synchronous `exec` and check launch/timeout errors |
+| Pipeline or shell command behaves differently across OSes | Ant invokes executable directly, without shell syntax expansion | Use portable tasks or invoke a platform shell intentionally |
+| Ant log does not show redirected stderr | `logError` not enabled or redirector configured only for file output | Enable `logError` if needed, or inspect the separate error file |
 
-### 19.1. Không dùng stderr để quyết định build thất bại
+### 19.1. Do Not Use stderr to Decide Build Failure
 
-Một chương trình có thể ghi cảnh báo ra stderr trong khi vẫn hoàn thành thành công. Ví dụ:
+A program may write warnings to stderr while still completing successfully. Example:
 
 ```text
 Warning: using a deprecated option
 ```
 
-Nếu tiến trình trả mã `0`, nó có thể vẫn được xem là thành công theo hợp đồng của chương trình. Ngược lại, chương trình có thể trả mã `1` nhưng không in gì ra stderr. Vì vậy, dùng exit code để quyết định thành công/thất bại; dùng stdout/stderr để xem nội dung và chẩn đoán.
+If the process returns code `0`, it may still be considered successful under the program's contract. Conversely, a program might return code `1` while printing nothing to stderr. Therefore, use the exit code to decide success/failure; use stdout/stderr to inspect content and diagnose issues.
 
-### 19.2. Không dùng outputproperty cho log rất lớn
+### 19.2. Do Not Use outputproperty for Very Large Logs
 
-Nếu một công cụ in hàng trăm nghìn dòng, đưa toàn bộ vào property làm build giữ lượng dữ liệu lớn trong bộ nhớ và khó quan sát. Hãy dùng `output`/`error` để ghi file, sau đó dùng công cụ xử lý log riêng nếu cần trích xuất một giá trị nhỏ.
+If a tool prints hundreds of thousands of lines, putting all of it into a property forces the build to keep large data in memory and makes observation difficult. Use `output`/`error` to write files, then use a separate log-processing tool if a small value needs to be extracted.
 
-## 20. Quy trình chọn cơ chế thu thập
+## 20. Workflow for Choosing a Collection Mechanism
 
-Có thể lựa chọn theo mục tiêu:
+You can choose based on the goal:
 
-| Nhu cầu | Cơ chế nên dùng |
+| Need | Recommended Mechanism |
 |---|---|
-| Lưu stdout dài | `output="file"` |
-| Lưu stderr riêng | `error="file"` |
-| Dùng stdout ngắn trong buildfile | `outputproperty="name"` |
-| Dùng stderr ngắn để chẩn đoán | `errorproperty="name"` |
-| Kiểm tra chương trình thành công hay thất bại | `resultproperty="name"` hoặc `failonerror="true"` |
-| Tự chấp nhận một số exit code | `resultproperty` + `condition` + `fail` |
-| Ghi nối log nhiều lần chạy | `append="true"` |
-| Cấp stdin từ file | `input="file"` |
-| Cấp stdin từ chuỗi nhỏ | `inputstring="..."` |
-| Cấu hình chuyển hướng nhiều tùy chọn | Nested `<redirector>` |
-| Chạy tiến trình đồng bộ có giới hạn | `timeout` và không dùng `spawn` |
+| Save long stdout | `output="file"` |
+| Save stderr separately | `error="file"` |
+| Use short stdout in buildfile | `outputproperty="name"` |
+| Use short stderr for diagnostics | `errorproperty="name"` |
+| Check whether program succeeded or failed | `resultproperty="name"` or `failonerror="true"` |
+| Allow specific exit codes yourself | `resultproperty` + `condition` + `fail` |
+| Append logs across multiple runs | `append="true"` |
+| Supply stdin from a file | `input="file"` |
+| Supply stdin from a small string | `inputstring="..."` |
+| Configure multiple redirection options | Nested `<redirector>` |
+| Run synchronous process with time limit | `timeout` without `spawn` |
 
-Trước khi viết buildfile, hãy xác định câu trả lời cho ba câu hỏi:
+Before writing the buildfile, determine answers to three questions:
 
-1. Chương trình tạo dữ liệu nào trên stdout và stderr?
-2. Mã thoát nào được coi là thành công?
-3. Kết quả cần lưu trong file để người vận hành xem, hay trong property để buildfile xử lý tiếp?
+1. What data does the program produce on stdout and stderr?
+2. Which exit codes are considered successful?
+3. Does the result need to be stored in a file for operators to inspect, or in a property for the buildfile to process further?
 
-Khi trả lời được ba câu hỏi đó, lựa chọn thuộc tính của Ant sẽ rõ ràng hơn.
+Once those three questions are answered, choosing the Ant attributes becomes straightforward.
 
-## 21. Nguyên tắc sử dụng exec và redirector dễ bảo trì
+## 21. Principles for Maintainable Use of exec and redirector
 
-- Tách `executable` và từng đối số bằng `<arg>`; tránh ghép toàn bộ lệnh thành một chuỗi phụ thuộc shell.
-- Đặt `dir` rõ ràng nếu chương trình cần chạy trong một thư mục cụ thể.
-- Phân biệt stdout, stderr và exit code.
-- Dùng `output`/`error` cho log dài và `outputproperty`/`errorproperty` cho nội dung ngắn.
-- Dùng `resultproperty` khi cần tự quyết định dựa trên mã thoát.
-- Bật `failonerror="true"` khi mọi mã khác `0` đều phải chặn build.
-- Giữ `failifexecutionfails="true"` nếu không thể tiếp tục khi executable không khởi chạy.
-- Không dùng stderr có nội dung làm tiêu chí duy nhất để kết luận tiến trình thất bại.
-- Dùng `append` có chủ đích và xóa log cũ nếu cần kết quả sạch.
-- Đặt encoding theo charset thật của tiến trình.
-- Dùng redirector khi cần cấu hình input/output có cấu trúc hoặc nhiều tùy chọn.
-- Tránh `spawn` khi cần chờ output và mã thoát.
-- Không lưu secret trong property rồi echo ra log.
-- Dùng timeout hợp lý cho tiến trình có thể treo.
+- Separate `executable` and each argument with `<arg>`; avoid concatenating the entire command into a shell-dependent string.
+- Set `dir` explicitly if the program needs to run in a specific directory.
+- Distinguish stdout, stderr, and exit code.
+- Use `output`/`error` for long logs and `outputproperty`/`errorproperty` for short content.
+- Use `resultproperty` when custom decisions based on the exit code are needed.
+- Enable `failonerror="true"` when every non-zero code must block the build.
+- Keep `failifexecutionfails="true"` if the build cannot continue when the executable fails to launch.
+- Do not use non-empty stderr as the sole criterion to conclude a process failed.
+- Use `append` intentionally and delete old logs when clean results are needed.
+- Set encodings according to the process's actual charset.
+- Use `redirector` when structured input/output configuration or multiple options are needed.
+- Avoid `spawn` when waiting for output and exit codes.
+- Do not store secrets in properties and echo them to logs.
+- Use reasonable timeouts for processes that might hang.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Khi Ant chạy chương trình bên ngoài, cần phân biệt ba kết quả: stdout là dữ liệu đầu ra chuẩn, stderr là luồng thông báo lỗi/chẩn đoán, còn exit code là trạng thái kết thúc của tiến trình. Ant cung cấp `output` và `error` để ghi hai luồng ra file; `outputproperty` và `errorproperty` để lưu nội dung vào property; `resultproperty` để lưu mã thoát.
+When Ant runs an external program, distinguish three results: stdout is standard output data, stderr is the error/diagnostic stream, and exit code is the process's termination status. Ant provides `output` and `error` to write the two streams to files; `outputproperty` and `errorproperty` to save content to properties; and `resultproperty` to save the exit code.
 
-`failonerror` quyết định cách xử lý mã thoát khác `0`, còn `failifexecutionfails` xử lý trường hợp không thể khởi chạy chương trình. Khi cần điều khiển nhiều tùy chọn input/output, nested `<redirector>` cho phép cấu hình file, property, append và encoding trong một phần tử riêng. Chọn đúng cơ chế theo kích thước dữ liệu và mục tiêu của build giúp log dễ đọc, lỗi được phát hiện đúng và quy trình CI không bỏ sót trạng thái thất bại.
+`failonerror` determines how non-zero exit codes are handled, whereas `failifexecutionfails` handles inability to launch the program. When multiple input/output options need to be controlled, nested `<redirector>` allows configuring files, properties, appending, and encodings in a dedicated element. Choosing the right mechanism for your data size and build goals keeps logs readable, ensures errors are caught accurately, and prevents CI pipelines from missing failure states.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — Exec Task](https://ant.apache.org/manual/Tasks/exec.html)
 - [Apache Ant — Redirector](https://ant.apache.org/manual/Types/redirector.html)

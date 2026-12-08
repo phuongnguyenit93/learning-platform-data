@@ -1,95 +1,95 @@
-# Xác minh hành vi và xóa cấu trúc cũ đã được thay thế
+# Verifying Behavior and Removing Replaced Legacy Structures
 
-## Mục tiêu
+## Goal
 
-Khi cải tiến một ứng dụng MVC, nhóm phát triển thường thay một Controller, service, route, View template hoặc cơ chế lưu trữ bằng cấu trúc mới. Việc tạo đường đi mới chưa có nghĩa là thay thế đã hoàn tất. Ứng dụng có thể vẫn gọi code cũ qua một endpoint khác, một job nền, một test fixture hoặc một template chưa được cập nhật. Nếu xóa cấu trúc cũ quá sớm, hành vi đang được người dùng hoặc hệ thống khác phụ thuộc có thể bị mất.
+When improving an MVC application, the development team often replaces a Controller, service, route, View template, or storage mechanism with a new structure. Creating the new path does not mean the replacement is complete. The application may still invoke legacy code via another endpoint, a background job, a test fixture, or an un-updated template. Deleting legacy structures too early can lose behavior depended upon by users or other systems.
 
-Refactor hoàn chỉnh cần hai việc đi cùng nhau: chứng minh hành vi cần giữ vẫn đúng sau thay đổi, và loại bỏ đường triển khai cũ khi không còn consumer hợp lệ. Kiểm thử giúp phát hiện thay đổi ngoài ý muốn; tìm kiếm tham chiếu, quan sát runtime và kiểm tra hợp đồng giúp xác nhận cấu trúc cũ thực sự không còn được dùng.
+A complete refactor requires two things working together: proving that behaviors to keep remain correct after changes, and removing old implementation paths when no valid consumers remain. Testing catches unintended changes; reference searches, runtime observation, and contract checks confirm that legacy structures are truly no longer used.
 
-Bài học này trình bày cách ghi nhận hành vi hiện tại, xây dựng kiểm thử hồi quy, thay thế theo từng lát cắt và dọn code cũ an toàn trong ứng dụng MVC. Ví dụ sử dụng Java, Spring MVC và Spring Security.
+This lesson explains how to record current behavior, build regression tests, replace slice by slice, and safely clean up legacy code in MVC applications. Examples use Java, Spring MVC, and Spring Security.
 
-Sau khi học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Xác định hành vi cần được giữ khi thay thế một cấu trúc MVC.
-- Viết characterization test trước khi refactor.
-- Phân biệt kiểm thử hành vi với kiểm thử chi tiết triển khai.
-- Thay thế Controller, service, route, View và persistence theo từng bước.
-- Phát hiện caller, route, template, cấu hình và dependency cũ còn sót.
-- Xử lý tương thích API, form cũ, session và dữ liệu trong giai đoạn chuyển đổi.
-- Xóa code cũ mà không làm mất hợp đồng cần duy trì.
-- Xác nhận thay đổi bằng test, tìm kiếm tham chiếu, quan sát runtime và review.
+- Identify behaviors that must be preserved when replacing an MVC structure.
+- Write characterization tests before refactoring.
+- Distinguish behavior tests from implementation-detail tests.
+- Replace Controllers, services, routes, Views, and persistence step by step.
+- Detect leftover legacy callers, routes, templates, configuration, and dependencies.
+- Handle API, legacy form, session, and data compatibility during transitions.
+- Remove legacy code without breaking contracts that must be maintained.
+- Verify changes through tests, reference searches, runtime observation, and review.
 
-## 1. Refactor chưa hoàn tất khi cấu trúc cũ vẫn còn đường chạy
+## 1. Refactoring Is Incomplete While Legacy Structures Still Have Execution Paths
 
-Giả sử ứng dụng có một Controller cũ xử lý việc hủy đơn hàng. Nhóm phát triển tạo use case mới và Controller mới để phân chia trách nhiệm tốt hơn.
+Suppose an application has a legacy Controller handling order cancellation. The development team builds a new use case and a new Controller to better separate responsibilities.
 
-Sau khi thêm code mới, hệ thống có thể tồn tại đồng thời:
+After adding the new code, the system may simultaneously have:
 
-- Route cũ vẫn ánh xạ đến LegacyOrderController.
-- Route mới gọi CancelOrder use case.
-- Một trang cũ vẫn submit form đến URL cũ.
-- Một job nền gọi LegacyOrderService.
-- Một test vẫn khởi tạo trực tiếp class cũ.
-- Cấu hình Spring vẫn đăng ký bean cũ.
-- Một feature flag vẫn chọn giữa hai implementation.
+- An old route still mapped to `LegacyOrderController`.
+- A new route invoking the `CancelOrder` use case.
+- An old page still submitting forms to the old URL.
+- A background job calling `LegacyOrderService`.
+- A test still instantiating the old class directly.
+- Spring configuration still registering the old bean.
+- A feature flag still selecting between two implementations.
 
-Nếu chỉ kiểm thử route mới, nhóm chưa biết liệu route cũ còn được sử dụng hay không. Nếu xóa class cũ ngay, một caller chưa được phát hiện có thể gây lỗi runtime.
+Testing only the new route does not tell the team whether the old route is still used. Deleting the old class immediately can cause runtime errors for an undiscovered caller.
 
-### Ba trạng thái của một lần thay thế
+### Three States of a Replacement
 
-| Trạng thái | Mô tả | Việc cần làm |
+| State | Description | Action Needed |
 |---|---|---|
-| Chưa thay thế | Đường cũ là implementation đang hoạt động | Ghi nhận hành vi và thiết kế đường mới |
-| Chuyển tiếp | Đường mới đã có, một số caller còn dùng đường cũ | Chuyển consumer, theo dõi và kiểm tra tương thích |
-| Hoàn tất | Consumer cần thiết đã chuyển, đường cũ không còn được gọi | Xóa code, route, cấu hình và test lỗi thời |
+| Not replaced | Legacy path is the active implementation | Record behavior and design the new path |
+| Transitioning | New path exists; some callers still use the legacy path | Migrate consumers, monitor, and check compatibility |
+| Complete | Required consumers have migrated; legacy path is no longer called | Remove obsolete code, routes, configuration, and tests |
 
-Một cấu trúc cũ chỉ nên bị xóa sau khi xác định rõ phạm vi phụ thuộc và có bằng chứng rằng đường mới đáp ứng các hành vi cần giữ.
+A legacy structure should only be removed after clearly mapping its dependency scope and having evidence that the new path satisfies all behaviors to keep.
 
-## 2. Xác định chính xác điều gì cần được giữ
+## 2. Identifying Exactly What Must Be Preserved
 
-Trước khi thay thế, hãy mô tả hành vi từ góc nhìn của client và nghiệp vụ. Đừng bắt đầu bằng việc liệt kê class cần đổi; hãy bắt đầu bằng những gì hệ thống phải tiếp tục làm.
+Before replacing anything, describe behavior from the client and business perspectives. Do not start by listing classes to edit; start with what the system must continue to do.
 
-Với một endpoint MVC, hành vi có thể gồm:
+For an MVC endpoint, behaviors may include:
 
-- HTTP method và URL.
-- Authentication và authorization.
-- Request parameter, header, form field và body.
-- Validation và thông báo lỗi.
-- HTTP status, redirect và response header.
-- JSON schema hoặc tên View.
-- Model attributes được template sử dụng.
-- Thay đổi dữ liệu và transaction boundary.
-- Event, email, audit record hoặc side effect.
-- Idempotency, concurrency và thứ tự xử lý.
-- Logging, metric và trace cần thiết.
+- HTTP method and URL.
+- Authentication and authorization.
+- Request parameters, headers, form fields, and body.
+- Validation and error messages.
+- HTTP status, redirects, and response headers.
+- JSON schema or View name.
+- Model attributes used by templates.
+- Data changes and transaction boundaries.
+- Events, emails, audit records, or side effects.
+- Idempotency, concurrency, and processing order.
+- Required logging, metrics, and traces.
 
-### Ví dụ hợp đồng của thao tác hủy đơn hàng
+### Example Contract of an Order Cancellation Operation
 
-| Tình huống | Hành vi cần giữ |
+| Scenario | Behavior to Preserve |
 |---|---|
-| Chủ đơn hàng hủy đơn đang chờ | Thành công, trạng thái chuyển sang CANCELLED |
-| Người khác hủy đơn | Bị từ chối, dữ liệu không đổi |
-| Đơn đã giao | Trả lỗi conflict theo hợp đồng |
-| Đơn không tồn tại | Trả 404 hoặc thông báo không tiết lộ theo chính sách |
-| Request thiếu CSRF token với session cookie | Bị security filter từ chối |
-| Gửi lại cùng yêu cầu | Không tạo tác dụng phụ trùng ngoài chính sách |
-| Hủy thành công | Audit/event được ghi đúng một lần theo semantics của use case |
+| Order owner cancels pending order | Succeeds; status transitions to `CANCELLED` |
+| Another user cancels order | Rejected; data unchanged |
+| Delivered order | Returns conflict error per contract |
+| Order does not exist | Returns 404 or non-disclosing notice per policy |
+| Request missing CSRF token with session cookie | Rejected by security filter |
+| Resending the same request | Does not create duplicate side effects outside policy |
+| Successful cancellation | Audit/event recorded exactly once per use case semantics |
 
-Hợp đồng có thể thay đổi nếu sản phẩm yêu cầu, nhưng thay đổi đó phải được chủ ý ghi nhận. Refactor thuần túy không nên vô tình đổi status code, quyền truy cập, format lỗi hoặc tác dụng phụ.
+Contracts can change if the product requires it, but such changes must be intentionally documented. Pure refactoring should not accidentally change status codes, access permissions, error formats, or side effects.
 
-### Phân biệt hành vi công khai và chi tiết nội bộ
+### Distinguishing Public Behavior from Internal Details
 
-Hành vi công khai là điều client hoặc consumer có quyền dựa vào: URL, method, status, response schema, semantics nghiệp vụ và các side effect đã cam kết.
+Public behavior is what clients or consumers are entitled to rely on: URLs, methods, statuses, response schemas, business semantics, and committed side effects.
 
-Chi tiết nội bộ là cách triển khai: tên method private, thứ tự gọi helper không quan sát được, tên biến hoặc class tạm thời. Không cần giữ những chi tiết này chỉ vì chúng từng tồn tại.
+Internal details are implementation choices: private method names, unobservable helper call ordering, variable names, or temporary classes. There is no need to preserve these details solely because they used to exist.
 
-## 3. Characterization test: ghi lại hành vi trước khi sửa
+## 3. Characterization Tests: Recording Behavior Before Editing
 
-Characterization test là kiểm thử ghi nhận hành vi hiện tại của một hệ thống, đặc biệt hữu ích khi code cũ thiếu tài liệu hoặc khó xác định đầy đủ quy tắc.
+A characterization test records the current behavior of a system, which is especially helpful when legacy code lacks documentation or rules are hard to trace completely.
 
-Mục tiêu không phải khẳng định implementation cũ hoàn hảo. Test giúp tạo một đường cơ sở có thể so sánh trước và sau refactor.
+The goal is not to claim the legacy implementation is ideal. The test provides a baseline that can be compared before and after refactoring.
 
-### Một ví dụ với MockMvc
+### An Example with MockMvc
 
     @WebMvcTest(LegacyOrderController.class)
     class LegacyOrderControllerCharacterizationTest {
@@ -107,293 +107,293 @@ Mục tiêu không phải khẳng định implementation cũ hoàn hảo. Test g
         }
     }
 
-Ví dụ này chỉ minh họa cấu trúc. Test thực tế cần cấu hình service và dữ liệu để phản ánh hành vi của ứng dụng. Không nên ghi một expected value theo suy đoán rồi xem đó là hợp đồng.
+This example only illustrates the structure. Real tests must configure services and data to reflect the application's behavior. Do not guess an expected value and treat it as a contract.
 
-### Ghi nhận response đầy đủ
+### Recording Complete Responses
 
-Với endpoint quan trọng, kiểm tra:
+For critical endpoints, verify:
 
 - Status code.
-- Location header nếu redirect.
-- Content-Type và response body.
-- Error code và cấu trúc lỗi.
-- Model attributes hoặc tên View với server-rendered MVC.
-- Cookie hoặc header bảo mật liên quan.
-- Số lần use case hoặc dependency được gọi nếu đó là bảo đảm quan trọng.
+- `Location` header if redirecting.
+- `Content-Type` and response body.
+- Error codes and error structure.
+- Model attributes or View name for server-rendered MVC.
+- Relevant cookies or security headers.
+- Invocation counts of use cases or dependencies if that is an important guarantee.
 
-Không cần assert mọi header mặc định của framework. Chỉ ghi nhận những gì thuộc hợp đồng hoặc có ý nghĩa vận hành.
+You do not need to assert every default framework header. Record only what belongs to the contract or is operationally significant.
 
-### Ghi nhận side effect
+### Recording Side Effects
 
-Một request có thể trả response đúng nhưng vẫn ghi dữ liệu sai. Characterization test nên kiểm tra database hoặc dependency quan trọng:
+A request can return the expected response while still writing wrong data. Characterization tests should check the database or key dependencies:
 
-- Trạng thái đơn hàng sau khi hủy.
-- Số lượng bản ghi audit.
-- Event được phát ra.
-- Email hoặc message được lên lịch.
-- Không có cập nhật khi request bị từ chối.
+- Order status after cancellation.
+- Number of audit records.
+- Events emitted.
+- Emails or messages scheduled.
+- No updates when a request is rejected.
 
-Nếu test dùng mock, có thể xác nhận phương thức save hoặc publish không được gọi. Với transaction và persistence thực, integration test sẽ cung cấp bằng chứng mạnh hơn.
+If a test uses mocks, it can verify that `save` or `publish` methods were not called. For real transactions and persistence, integration tests provide stronger evidence.
 
-## 4. Kiểm thử theo nhiều tầng trước khi refactor
+## 4. Testing Across Multiple Layers Before Refactoring
 
-Không nên chỉ có một end-to-end test cho toàn bộ luồng. Chia test theo trách nhiệm giúp xác định hành vi nào được giữ và lỗi xuất hiện ở đâu.
+Do not rely on only a single end-to-end test for an entire flow. Splitting tests by responsibility helps pinpoint which behaviors are preserved and where failures occur.
 
-| Tầng test | Điều cần xác nhận |
+| Test Layer | What to Verify |
 |---|---|
-| Unit test domain | Quy tắc trạng thái và bất biến nghiệp vụ |
-| Application service test | Trình tự use case, quyền và side effect |
-| MVC slice test | Mapping, binding, validation, status và View/body |
-| Persistence integration test | Truy vấn, transaction và dữ liệu được lưu |
-| Security integration test | Authentication, authorization và CSRF |
-| End-to-end test | Người dùng hoàn thành luồng thực tế |
+| Domain unit test | State rules and business invariants |
+| Application service test | Use case sequence, permissions, and side effects |
+| MVC slice test | Mapping, binding, validation, status, and View/body |
+| Persistence integration test | Queries, transactions, and persisted data |
+| Security integration test | Authentication, authorization, and CSRF |
+| End-to-end test | User completes a real flow |
 
-Ví dụ, quy tắc đơn đã giao không thể hủy nên được kiểm thử ở domain/application layer. Việc POST /orders/42/cancel trả 409 là trách nhiệm của HTTP adapter. Hai test này bổ sung cho nhau.
+For example, the rule that a delivered order cannot be cancelled should be tested at the domain/application layer. Returning `409` from `POST /orders/42/cancel` is the HTTP adapter's responsibility. These two tests complement each other.
 
-### Tránh test phụ thuộc implementation cũ
+### Avoiding Tests Coupled to Legacy Implementation
 
-Nếu test chỉ khẳng định Controller gọi đúng một helper cụ thể, test sẽ cản trở refactor dù hành vi không đổi. Hãy ưu tiên assert kết quả quan sát được và ranh giới có ý nghĩa.
+If a test only asserts that a Controller calls one specific helper, the test hinders refactoring even when behavior is unchanged. Prefer asserting observable outcomes and meaningful boundaries.
 
-Có thể giữ một số interaction test để bảo đảm security hoặc transaction dependency không bị gọi khi điều kiện không hợp lệ. Tuy nhiên, đừng biến mọi lời gọi nội bộ thành hợp đồng.
+Some interaction tests can be kept to ensure security or transaction dependencies are not called under invalid conditions. However, do not turn every internal call into a contract.
 
-## 5. Tách test hồi quy khỏi test của implementation cũ
+## 5. Separating Regression Tests from Legacy Implementation Tests
 
-Khi thay cấu trúc, một số test cũ có thể kiểm tra trực tiếp class đã bị thay thế. Không nên xóa tất cả test cũ một cách máy móc.
+When replacing structure, some old tests may test replaced classes directly. Do not delete all old tests mechanically.
 
-Hãy phân loại:
+Classify them:
 
-- **Behavior test:** mô tả hành vi cần giữ; chuyển sang test của implementation mới hoặc test ở tầng phù hợp.
-- **Characterization test:** ghi nhận hành vi cũ; giữ làm tài liệu tạm thời hoặc chuyển assertion sang đường mới.
-- **Implementation test:** kiểm tra chi tiết class cũ; xóa khi class không còn.
-- **Compatibility test:** xác nhận contract cũ vẫn hoạt động trong giai đoạn deprecation.
-- **Obsolete test:** chỉ kiểm tra hành vi đã được sản phẩm chủ ý loại bỏ; cập nhật hoặc xóa cùng quyết định thay đổi.
+- **Behavior tests:** describe behavior to preserve; move to tests for the new implementation or tests at the appropriate layer.
+- **Characterization tests:** record old behavior; keep temporarily as documentation or move assertions to the new path.
+- **Implementation tests:** verify details of the old class; delete when the class is gone.
+- **Compatibility tests:** confirm the old contract still works during deprecation.
+- **Obsolete tests:** only verify behavior intentionally retired by product decisions; update or delete alongside that change decision.
 
-Không để test cũ tiếp tục chạy bằng cách khởi tạo một implementation đã bị loại bỏ chỉ vì test đó từng có sẵn. Điều đó có thể khiến test suite xanh trong khi production đã chuyển sang một đường khác.
+Do not let old tests keep passing by instantiating a retired implementation just because those tests already existed. That can leave the test suite green while production runs a different path.
 
-## 6. Thay thế theo lát cắt nhỏ
+## 6. Replacing in Small Vertical Slices
 
-Một thay đổi lớn có thể chạm nhiều Controller, service, template và repository cùng lúc. Nếu thay tất cả trong một lần, khi test thất bại sẽ khó xác định nguyên nhân.
+A big change can touch multiple Controllers, services, templates, and repositories at once. Replacing everything together makes root-causing test failures difficult.
 
-Thay theo lát cắt dọc (vertical slice) giúp mỗi bước có thể kiểm thử và review.
+Replacing by vertical slice makes every step testable and reviewable.
 
-Ví dụ quy trình:
+Example workflow:
 
-1. Tạo use case mới với hợp đồng input/output rõ ràng.
-2. Chuyển một Controller gọi use case mới.
-3. Chạy unit và MVC tests của endpoint đó.
-4. Chuyển template hoặc client liên quan.
-5. Chuyển consumer tiếp theo.
-6. Theo dõi lỗi và xác nhận đường mới hoạt động.
-7. Chỉ khi mọi consumer đã chuyển mới xóa implementation cũ.
+1. Create the new use case with a clear input/output contract.
+2. Switch one Controller to call the new use case.
+3. Run unit and MVC tests for that endpoint.
+4. Migrate related templates or clients.
+5. Migrate the next consumer.
+6. Monitor errors and confirm the new path works.
+7. Delete the legacy implementation only after all consumers have migrated.
 
-Một lát cắt nên hoàn chỉnh từ request đến persistence/response trong phạm vi chức năng cụ thể. Tránh tạo một service mới nhưng vẫn để Controller cũ thực hiện toàn bộ nghiệp vụ.
+A slice should be complete from request to persistence/response within a specific feature scope. Avoid creating a new service while leaving the legacy Controller still executing all business logic.
 
-### Không tạo hai nguồn dữ liệu có thẩm quyền
+### Do Not Create Two Authoritative Data Sources
 
-Trong giai đoạn chuyển tiếp, tránh để implementation cũ và mới cùng ghi một dữ liệu theo các quy tắc khác nhau. Nếu cần chạy song song để so sánh, chỉ dùng shadow/read-only execution hoặc một chiến lược dual-write có thiết kế idempotency, reconciliation và xử lý lỗi rõ ràng.
+During transition, avoid letting legacy and new implementations write the same data using different rules. If running in parallel for comparison, use only shadow/read-only execution or a dual-write strategy with explicit idempotency, reconciliation, and error handling.
 
-Không gọi hai implementation có side effect trên cùng request chỉ để “so sánh kết quả”. Điều đó có thể tạo hai lần thanh toán, gửi email hoặc phát event.
+Do not invoke two implementations with side effects on the same request just to "compare results." That can charge payments, send emails, or emit events twice.
 
-## 7. Chuyển đổi route và endpoint cũ
+## 7. Migrating Legacy Routes and Endpoints
 
-Route là hợp đồng với browser, mobile client, bookmark, email link hoặc hệ thống tích hợp. Xóa route cũ có thể làm hỏng consumer chưa được kiểm soát.
+Routes are contracts with browsers, mobile clients, bookmarks, email links, or integrating systems. Deleting an old route can break untracked consumers.
 
-### Các lựa chọn
+### Options
 
-**Giữ route và đổi implementation:** Nếu URL vẫn là hợp đồng cần hỗ trợ, giữ mapping cũ nhưng để nó gọi use case mới. Đây thường là cách đơn giản nhất khi chỉ thay cấu trúc nội bộ.
+**Keep the route and swap the implementation:** If the URL remains a supported contract, keep the old mapping but make it call the new use case. This is usually simplest when only internal structure changes.
 
-**Redirect route:** Với trang HTML, có thể chuyển hướng từ URL cũ sang URL mới nếu semantics và method cho phép. Redirect cần xem xét method, body và khả năng gửi lại request. Không dùng redirect GET một cách tùy tiện để thay thế một POST có tác dụng phụ.
+**Redirect the route:** For HTML pages, redirect from the old URL to the new URL when semantics and HTTP methods allow. Redirects must account for method, body, and request replayability. Never casually use a GET redirect to replace a POST with side effects.
 
-**Deprecate API:** Với API công khai, có thể thông báo phiên bản cũ sắp ngừng hỗ trợ, ghi nhận consumer và thời điểm kết thúc. Duy trì compatibility trong thời hạn đã công bố.
+**Deprecate the API:** For public APIs, announce the old version's upcoming end-of-support, track consumers, and set an end date. Maintain compatibility for the announced window.
 
-**Xóa route:** Chỉ thực hiện khi đã xác nhận không còn consumer cần route đó hoặc quyết định sản phẩm cho phép breaking change.
+**Delete the route:** Only when confirmed that no consumer needs that route or when product decisions permit a breaking change.
 
-### Không để hai mapping trùng nhau
+### Avoid Overlapping Mappings
 
-Khi route cũ và mới cùng tồn tại, phải xác định rõ path, method và điều kiện mapping. Hai handler cùng khớp một request có thể gây ambiguous mapping hoặc khiến hành vi phụ thuộc cấu hình.
+When old and new routes coexist, clearly define paths, methods, and mapping conditions. Two handlers matching the same request can cause ambiguous mappings or configuration-dependent behavior.
 
-Nếu route cũ chỉ là alias, nên để alias gọi cùng use case thay vì sao chép lại nghiệp vụ.
+If an old route is merely an alias, have the alias invoke the same use case instead of duplicating business logic.
 
-## 8. Chuyển template, form và static assets
+## 8. Migrating Templates, Forms, and Static Assets
 
-View template cũng là consumer của Model và endpoint. Một template cũ có thể tiếp tục gửi field hoặc gọi URL đã bị thay thế.
+View templates are also consumers of Models and endpoints. An old template may keep submitting deprecated fields or calling replaced URLs.
 
-Trước khi xóa template cũ, kiểm tra:
+Before deleting an old template, check:
 
-- Có Controller nào còn trả tên View đó không?
-- Có fragment hoặc layout nào include template đó không?
-- Có redirect hoặc error handler nào dẫn đến template không?
-- Có email hoặc PDF renderer dùng chung template không?
-- Có static JavaScript nào còn gọi endpoint cũ không?
-- Có form đang mở trong browser gửi field theo contract cũ không?
+- Does any Controller still return that View name?
+- Does any fragment or layout include that template?
+- Does any redirect or error handler lead to that template?
+- Does any email or PDF renderer share that template?
+- Does any static JavaScript still call the old endpoint?
+- Do open browser forms submit fields under the old contract?
 
-### Form đã mở trước khi deploy
+### Forms Opened Before Deployment
 
-Người dùng có thể mở form rồi để đó trước khi ứng dụng được triển khai. Sau deploy, form cũ mới được submit. Nếu server mới không còn chấp nhận field hoặc CSRF/session token cũ theo chính sách, request có thể thất bại.
+Users can open a form and leave it idle before an application deployment. After deploy, the old form is submitted. If the new server no longer accepts old fields or old CSRF/session tokens per policy, requests can fail.
 
-Hãy xem xét thời gian sống của form, session và browser tab. Có thể giữ tên field cũ trong một giai đoạn hoặc trả lỗi stale-form thân thiện. Không nên giữ vĩnh viễn một contract cũ nếu đã có kế hoạch kết thúc rõ ràng.
+Consider form, session, and browser tab lifetimes. You can support old field names during a transition window or return a friendly stale-form message. Avoid keeping an old contract forever once a clear end date is planned.
 
-### Static assets
+### Static Assets
 
-JavaScript cũ có thể còn nằm trong browser cache hoặc CDN. Nếu HTML mới được deploy nhưng asset cũ gọi API cũ, người dùng có thể gặp lỗi không đồng nhất.
+Old JavaScript may linger in browser caches or CDNs. If new HTML deploys while cached assets call old APIs, users can hit mismatched errors.
 
-Dùng fingerprinted asset, version manifest và thời gian lưu asset cũ phù hợp. Chỉ xóa file cũ khi không còn HTML hoặc client hợp lệ tham chiếu.
+Use fingerprinted assets, version manifests, and appropriate retention windows for old assets. Delete old files only when no valid HTML or clients reference them.
 
-## 9. Chuyển đổi bean, dependency và cấu hình Spring
+## 9. Migrating Beans, Dependencies, and Spring Configuration
 
-Một class cũ có thể không còn được gọi trực tiếp nhưng vẫn được tạo bởi component scanning hoặc configuration.
+An old class may no longer be called directly yet still be instantiated by component scanning or configuration.
 
-Hãy kiểm tra:
+Check:
 
-- Annotation Component, Service, Repository hoặc Controller còn tồn tại không.
-- Bean có được khai báo trong @Configuration không.
-- Có @Import hoặc @ComponentScan đặc biệt không.
-- Có qualifier hoặc injection point còn tham chiếu bean cũ không.
-- Có profile hoặc conditional bean tạo implementation cũ không.
-- Có scheduled job, event listener hoặc message consumer gọi service cũ không.
-- Có reflection, serialization hoặc tên class trong cấu hình không.
+- Whether `@Component`, `@Service`, `@Repository`, or `@Controller` annotations remain.
+- Whether the bean is declared in `@Configuration`.
+- Whether special `@Import` or `@ComponentScan` directives exist.
+- Whether qualifiers or injection points still reference the old bean.
+- Whether profiles or conditional beans create the legacy implementation.
+- Whether scheduled jobs, event listeners, or message consumers invoke the old service.
+- Whether reflection, serialization, or class names appear in configuration.
 
-### Hai bean cùng interface
+### Two Beans Implementing the Same Interface
 
-Nếu implementation mới và cũ cùng implement một interface, Spring có thể gặp lỗi nhiều bean hoặc chọn nhầm bean theo qualifier/primary. Không nên để hai implementation cùng hoạt động vô thời hạn mà không có cơ chế lựa chọn rõ.
+If new and legacy implementations implement the same interface, Spring may fail due to multiple beans or pick the wrong bean via qualifiers/primary annotations. Do not leave two active implementations indefinitely without an explicit selection mechanism.
 
-Trong giai đoạn chuyển đổi, có thể dùng một adapter tạm thời hoặc feature flag có giới hạn. Sau khi chuyển xong, xóa bean cũ và các qualifier/flag chỉ phục vụ migration.
+During transition, use a temporary adapter or bounded feature flag. After migration completes, remove the old bean and any migration-only qualifiers/flags.
 
-### Cấu hình lỗi thời
+### Obsolete Configuration
 
-Xóa cấu hình liên quan khi không còn consumer:
+Remove related configuration once no consumers remain:
 
-- Property chỉ dùng cho implementation cũ.
-- Feature flag đã kết thúc.
-- Bean override hoặc profile migration.
-- Route mapping cũ.
-- Cache namespace cũ.
-- Scheduled task cũ.
-- Permission hoặc role chỉ phục vụ endpoint đã bỏ.
+- Properties used only by the legacy implementation.
+- Retired feature flags.
+- Migration bean overrides or profiles.
+- Old route mappings.
+- Old cache namespaces.
+- Old scheduled tasks.
+- Permissions or roles serving only removed endpoints.
 
-Đừng xóa một property chỉ vì tên có chữ legacy. Hãy xác nhận không còn code hoặc môi trường triển khai nào đọc nó.
+Do not delete a property solely because its name includes `legacy`. Confirm no code or deployment environment reads it anymore.
 
-## 10. Xóa code cũ theo thứ tự phụ thuộc
+## 10. Deleting Legacy Code in Dependency Order
 
-Khi cấu trúc mới đã hoạt động, hãy loại bỏ các phần cũ theo dependency graph. Xóa từ consumer đến implementation thường dễ kiểm soát hơn.
+Once the new structure works, remove old parts following the dependency graph. Deleting from consumers inward to implementations is usually easier to control.
 
-Một thứ tự tham khảo:
+Reference order:
 
-1. Chuyển các Controller hoặc adapter còn gọi service cũ.
-2. Chuyển job, listener, scheduler và integration consumer.
-3. Chuyển template, fragment và client gọi endpoint cũ.
-4. Xóa route alias hoặc compatibility adapter nếu hết thời hạn.
-5. Xóa service, mapper, validator và repository adapter cũ.
-6. Xóa bean/configuration/feature flag chỉ phục vụ đường cũ.
-7. Xóa test chỉ kiểm tra implementation cũ; chuyển behavior test sang cấu trúc mới.
-8. Xóa migration helper hoặc dữ liệu tạm khi đã xác nhận không cần nữa.
-9. Cập nhật tài liệu vận hành và runbook có tham chiếu cũ.
+1. Migrate Controllers or adapters still calling the old service.
+2. Migrate jobs, listeners, schedulers, and integration consumers.
+3. Migrate templates, fragments, and clients calling old endpoints.
+4. Remove route aliases or compatibility adapters once expired.
+5. Delete old services, mappers, validators, and repository adapters.
+6. Delete beans/configuration/feature flags serving only the old path.
+7. Delete tests checking only the old implementation; move behavior tests to the new structure.
+8. Remove migration helpers or temporary data once confirmed unneeded.
+9. Update operational docs and runbooks carrying old references.
 
-Thứ tự thực tế phụ thuộc dependency. Có thể cần giữ một adapter tương thích để route cũ gọi use case mới; adapter đó không phải implementation cũ nếu nó không còn chứa nghiệp vụ cũ.
+Actual order depends on dependencies. You may need to keep a compatibility adapter so an old route calls the new use case; that adapter is not the legacy implementation once it no longer contains legacy business logic.
 
-### Không xóa file chỉ dựa trên tên
+### Do Not Delete Files Based Only on Names
 
-Tên Legacy hoặc Old là tín hiệu để điều tra, không phải bằng chứng đủ để xóa. Ngược lại, một class có tên bình thường vẫn có thể là implementation cũ. Cần xem caller, bean registration, runtime path và vai trò thực tế.
+Names like `Legacy` or `Old` are clues to investigate, not sufficient proof for deletion. Conversely, a normally named class can still be a legacy implementation. Inspect callers, bean registrations, runtime paths, and actual roles.
 
-## 11. Tìm tham chiếu tĩnh và xác nhận runtime
+## 11. Static Reference Searches and Runtime Confirmation
 
-Sau khi chuyển consumer, tìm các tham chiếu còn lại trong source và cấu hình. Có thể dùng công cụ tìm kiếm mã nguồn như ripgrep hoặc IDE Find Usages.
+After migrating consumers, search for remaining references in source code and configuration. Use source-search tools such as `ripgrep` or IDE Find Usages.
 
-Ví dụ lệnh tìm:
+Example search commands:
 
     rg -n "LegacyOrderService|LegacyOrderController" src
 
-Tìm URL cũ:
+Find old URLs:
 
     rg -n "/orders/.*/cancel|legacy-order" src
 
-Tìm tên template:
+Find template names:
 
     rg -n "orders/legacy-detail|legacy-order" src
 
-Kết quả tìm kiếm cần được phân loại:
+Classify search results into:
 
-- Production source reference.
-- Test reference.
-- Documentation hoặc migration note.
-- Generated code hoặc build output.
-- String literal được dùng trong cấu hình/runtime.
-- Reflection hoặc dynamic lookup khó tìm bằng symbol reference.
+- Production source references.
+- Test references.
+- Documentation or migration notes.
+- Generated code or build outputs.
+- String literals used in configuration/runtime.
+- Reflection or dynamic lookups hard to catch by symbol reference.
 
-Không xóa mọi kết quả một cách máy móc. Một tài liệu ghi lại migration có thể cần được giữ; một test characterization có thể cần chuyển; một production caller cần được sửa.
+Do not delete every match mechanically. Documentation recording the migration may need to be kept; a characterization test may need migration; a production caller needs fixing.
 
-### Tìm kiếm tĩnh không đủ
+### Static Search Is Not Enough
 
-Một endpoint có thể được gọi từ:
+An endpoint may be called by:
 
-- Mobile application hoặc frontend repository khác.
-- Webhook hoặc partner integration.
-- Scheduled job ở hệ thống khác.
-- Bookmark, email hoặc liên kết cũ.
-- Script vận hành.
-- Consumer không nằm trong cùng repository.
+- Mobile apps or a separate frontend repository.
+- Webhooks or partner integrations.
+- Scheduled jobs in other systems.
+- Bookmarks, emails, or old links.
+- Operational scripts.
+- Consumers outside the same repository.
 
-Hãy kết hợp source search với access log, API gateway metrics, distributed trace, consumer registry hoặc thông tin từ owner của tích hợp. Dữ liệu runtime cần quan sát đủ lâu để bao phủ chu kỳ sử dụng thực tế; một endpoint không được gọi trong vài phút không chứng minh nó không còn consumer.
+Combine source searches with access logs, API gateway metrics, distributed traces, consumer registries, or input from integration owners. Observe runtime data long enough to cover actual usage cycles; zero calls over a few minutes does not prove no consumers remain.
 
-### Quan sát theo route và version
+### Observing by Route and Version
 
-Ghi nhận route template, release version và client metadata an toàn. Có thể theo dõi:
+Record route templates, release versions, and safe client metadata. You can track:
 
-- Request count của route cũ.
-- Tỷ lệ 4xx/5xx.
-- Consumer/client version.
-- Thời điểm gọi cuối.
-- Số lượng session hoặc form còn hoạt động nếu có cơ chế đo.
-- Số lần adapter tương thích được sử dụng.
+- Request count on the old route.
+- 4xx/5xx error rates.
+- Consumer/client versions.
+- Last invocation timestamp.
+- Active session or form counts if measurable.
+- Usage counts of compatibility adapters.
 
-Không log token, password hoặc dữ liệu cá nhân chỉ để xác định consumer.
+Do not log tokens, passwords, or personal data just to identify consumers.
 
-## 12. Database migration và dữ liệu còn phụ thuộc cấu trúc cũ
+## 12. Database Migrations and Data Still Depending on Legacy Structures
 
-Thay một service hoặc repository có thể đi cùng thay đổi schema. Việc xóa code cũ không đồng nghĩa có thể xóa cột hoặc bảng ngay.
+Replacing a service or repository may accompany schema changes. Deleting old code does not mean columns or tables can be dropped immediately.
 
-Dùng chiến lược expand-and-contract:
+Use the expand-and-contract strategy:
 
 ### Expand
 
-- Thêm cột/bảng mới theo cách code cũ vẫn chạy được.
-- Deploy code có thể đọc dữ liệu cũ và mới.
-- Bắt đầu ghi cấu trúc mới hoặc dual-write có kiểm soát.
-- Backfill dữ liệu theo batch và có thể tiếp tục sau khi deploy.
+- Add new columns/tables so old code continues running.
+- Deploy code able to read both old and new data.
+- Start writing to the new structure or controlled dual-writing.
+- Backfill data in batches with resumability across deployments.
 
 ### Migrate
 
-- Chuyển các consumer sang cấu trúc mới.
-- So sánh số lượng, checksum hoặc các invariant nghiệp vụ.
-- Theo dõi query cũ và mới.
-- Xác nhận dữ liệu đã được chuyển đầy đủ.
+- Switch consumers to the new structure.
+- Compare counts, checksums, or business invariants.
+- Monitor old and new queries.
+- Confirm data has been migrated completely.
 
 ### Contract
 
-- Xác nhận không còn code hoặc job đọc/ghi cấu trúc cũ.
-- Dừng ghi vào cột/bảng cũ.
-- Chờ qua khoảng thời gian tương thích cần thiết.
-- Xóa cấu trúc cũ bằng migration riêng.
+- Confirm no code or jobs read/write the old structure.
+- Stop writing to old columns/tables.
+- Wait through the required compatibility window.
+- Remove old structures in a separate migration.
 
-Không gộp việc thêm schema mới, chuyển code và xóa schema cũ trong cùng một bước nếu các phiên bản ứng dụng có thể chạy đồng thời.
+Do not combine adding new schema, switching code, and dropping old schema in one step when multiple application versions can run concurrently.
 
-### Kiểm tra dữ liệu sau chuyển
+### Verifying Data After Migration
 
-Tùy loại dữ liệu, có thể kiểm tra:
+Depending on data type, check:
 
-- Row count theo nhóm.
-- Tổng tiền hoặc số lượng.
-- Foreign key và orphan records.
-- Trạng thái nghiệp vụ hợp lệ.
+- Row counts per group.
+- Total monetary amounts or quantities.
+- Foreign keys and orphan records.
+- Valid business states.
 - Unique constraints.
-- Phân bố null/default.
-- Một mẫu dữ liệu được đối chiếu giữa đường cũ và mới.
+- Null/default distributions.
+- Sample records reconciled between old and new paths.
 
-Nếu dữ liệu có giá trị pháp lý hoặc tài chính, cần có kế hoạch reconciliation và lưu dấu vết thay đổi phù hợp.
+If data carries legal or financial significance, establish a reconciliation plan and appropriate change audit trails.
 
-## 13. Feature flag và thời điểm xóa đường cũ
+## 13. Feature Flags and When to Remove Legacy Paths
 
-Feature flag có thể giúp chuyển đổi dần:
+Feature flags can assist gradual rollout:
 
     if (featureFlags.isEnabled("new-order-cancellation", actor)) {
         return newCancellation.execute(command);
@@ -401,144 +401,144 @@ Feature flag có thể giúp chuyển đổi dần:
 
     return legacyCancellation.execute(command);
 
-Trong giai đoạn chuyển tiếp, flag cần có:
+During transition, a flag needs:
 
-- Owner chịu trách nhiệm.
-- Giá trị mặc định theo môi trường.
-- Nhóm user/tenant được bật.
-- Metric xác nhận đường nào được sử dụng.
-- Cách tắt nhanh khi có sự cố.
-- Điều kiện và thời điểm xóa flag.
+- An accountable owner.
+- Default values per environment.
+- Enabled user/tenant groups.
+- Metrics confirming which path executes.
+- A fast way to disable if issues arise.
+- Conditions and timing for flag removal.
 
-### Khi flag đã bật cho toàn bộ consumer
+### Once the Flag Is Enabled for All Consumers
 
-Không nên giữ hai implementation mãi mãi chỉ vì flag vẫn tồn tại. Khi đã xác nhận:
+Do not keep two implementations forever just because the flag still exists. Once verified:
 
-- Tất cả nhóm consumer đã dùng đường mới.
-- Không còn request hợp lệ đi vào đường cũ.
-- Kết quả và side effect đạt yêu cầu.
-- Rollback window đã kết thúc hoặc có phương án tương thích.
+- All consumer groups are on the new path.
+- No valid requests hit the legacy path.
+- Outcomes and side effects meet requirements.
+- The rollback window has closed or compatibility alternatives exist.
 
-Có thể xóa nhánh cũ và flag trong một thay đổi riêng. Sau đó tìm lại mọi tham chiếu đến tên flag để bảo đảm không còn code hoặc config thừa.
+Remove the legacy branch and flag in a dedicated change. Then search again for all references to the flag name to ensure no leftover code or config remains.
 
-### Tránh chạy song song hai đường có side effect
+### Avoid Running Two Paths with Side Effects in Parallel
 
-Nếu cần so sánh kết quả, chỉ chạy đường cũ ở chế độ read-only/shadow và bảo đảm nó không gửi email, ghi database hoặc phát event. Nếu không thể bảo đảm điều đó, dùng test fixture hoặc bản sao dữ liệu thay vì chạy cả hai trong production.
+If results must be compared, run the legacy path in read-only/shadow mode only and ensure it sends no emails, writes no database rows, and emits no events. If that cannot be guaranteed, use test fixtures or copied datasets rather than running both in production.
 
-## 14. Compatibility và deprecation cho API công khai
+## 14. Compatibility and Deprecation for Public APIs
 
-Với API được consumer bên ngoài sử dụng, việc thay thế cấu trúc nội bộ không nhất thiết yêu cầu đổi endpoint. Nếu cần thay đổi contract, cần một quy trình deprecation.
+For APIs used by external consumers, replacing internal structures does not necessarily require changing endpoints. When the contract must change, follow a deprecation process.
 
-Một kế hoạch có thể gồm:
+A plan may include:
 
-1. Công bố contract mới và lý do thay đổi.
-2. Đưa API mới vào hoạt động.
-3. Giữ API cũ như adapter gọi use case mới nếu có thể.
-4. Thêm deprecation notice hoặc metadata theo quy ước của tổ chức.
-5. Theo dõi traffic theo consumer.
-6. Thông báo thời hạn ngừng hỗ trợ.
-7. Xác nhận consumer đã chuyển.
-8. Trả response phù hợp hoặc xóa endpoint sau thời hạn đã công bố.
+1. Publish the new contract and rationale for change.
+2. Put the new API into operation.
+3. Keep the old API as an adapter invoking the new use case if possible.
+4. Add deprecation notices or metadata per organization conventions.
+5. Track traffic per consumer.
+6. Announce end-of-support deadlines.
+7. Confirm consumers have migrated.
+8. Return appropriate responses or remove the endpoint after the announced deadline.
 
-Không dựa vào việc đổi tên Controller để kết luận API đã thay đổi. Contract là URL, method, schema, semantics, status và behavior mà client quan sát được.
+Do not assume renaming a Controller means the API changed. The contract is the URL, method, schema, semantics, status, and behavior observed by clients.
 
-Với API nội bộ, vẫn cần biết consumer nào bị ảnh hưởng. “Internal” không có nghĩa là có thể xóa mà không thông báo.
+For internal APIs, still identify affected consumers. "Internal" does not mean removable without notice.
 
-## 15. Session, cache và request đang xử lý
+## 15. Sessions, Caches, and In-Flight Requests
 
-Một cấu trúc cũ có thể được giữ trong trạng thái runtime:
+Legacy structures may persist in runtime state:
 
-- Session chứa class hoặc attribute cũ.
-- Cache chứa DTO/serialized object theo schema cũ.
-- Job đang chạy được tạo từ implementation cũ.
-- Request đã vào instance cũ trước khi rollout.
-- Message đã được đưa vào queue với payload version cũ.
+- Sessions holding old classes or attributes.
+- Caches holding serialized DTOs/objects under old schemas.
+- Running jobs instantiated from old implementations.
+- Requests that entered old instances before rollout.
+- Messages enqueued with old payload versions.
 
-Trước khi xóa:
+Before deleting:
 
-- Xác định session có serialize class cũ hay không.
-- Xác định cache key hoặc value có cấu trúc cũ không.
-- Xác định job có thể chạy qua thời điểm deploy không.
-- Xác định message consumer có hỗ trợ payload cũ không.
-- Drain instance cũ và chờ request đang xử lý hoàn tất theo chính sách.
-- Giữ compatibility cho message hoặc session trong khoảng thời gian cần thiết.
+- Determine whether sessions serialize the old class.
+- Determine whether cache keys or values use the old structure.
+- Determine whether jobs can span deployment boundaries.
+- Determine whether message consumers support old payloads.
+- Drain old instances and wait for in-flight requests to finish per policy.
+- Maintain compatibility for messages or sessions for the required duration.
 
-Không chỉ kiểm tra source code. Một class có thể không còn được gọi trong code mới nhưng vẫn cần để deserialize dữ liệu đang tồn tại. Khi đã hết vòng đời dữ liệu cũ, có thể xóa class và serializer mapping tương ứng.
+Do not inspect only source code. A class may no longer be invoked in new code yet still be needed to deserialize existing live data. Once the legacy data lifecycle expires, remove the class and corresponding serializer mappings.
 
-## 16. Đánh giá rủi ro và kế hoạch rollback
+## 16. Risk Assessment and Rollback Planning
 
-Trước khi xóa đường cũ, hãy xác định cách khôi phục nếu phát hiện consumer chưa được chuyển.
+Before deleting the legacy path, determine how to recover if an unmigrated consumer is discovered.
 
-Cần biết:
+Check:
 
-- Artifact trước đó còn khả dụng không?
-- Database schema hiện tại có tương thích với code cũ không?
-- Feature flag có thể tắt ngay không?
-- Route cũ có thể khôi phục mà không tạo mapping xung đột không?
-- Asset và template cũ còn được lưu không?
-- Message hoặc event đã phát ra có thể được xử lý bởi consumer cũ không?
-- Thay đổi dữ liệu có thể đảo ngược hay cần forward-fix?
+- Is the previous artifact still available?
+- Is the current database schema compatible with old code?
+- Can the feature flag be turned off immediately?
+- Can the old route be restored without conflicting mappings?
+- Are old assets and templates still retained?
+- Can emitted messages or events be processed by old consumers?
+- Are data changes reversible or do they require a forward-fix?
 
-### Rollback và khôi phục code cũ không giống nhau
+### Rollback and Restoring Legacy Code Are Not Identical
 
-Nếu code cũ đã bị xóa khỏi artifact mới nhưng vẫn có trong release trước, rollback artifact có thể khôi phục đường cũ. Tuy nhiên, nếu schema hoặc dữ liệu đã thay đổi không tương thích, code cũ có thể không chạy được.
+If legacy code was removed from the new artifact yet exists in the prior release, rolling back the artifact can restore the legacy path. However, if schema or data changed incompatibly, old code may fail to run.
 
-Nếu thay đổi dữ liệu không thể đảo ngược, có thể cần forward-fix hoặc compatibility adapter thay vì rollback toàn bộ.
+If data changes are irreversible, a forward-fix or compatibility adapter may be needed instead of a full rollback.
 
-Không giữ code cũ trong cùng codebase chỉ để có cảm giác an toàn. Hãy quản lý artifact release trước và kế hoạch rollback rõ ràng.
+Do not keep dead legacy code inside the same codebase just for a sense of safety. Manage prior release artifacts and clear rollback plans instead.
 
-## 17. Kiểm thử sau khi xóa cấu trúc cũ
+## 17. Testing After Removing Legacy Structures
 
-Sau khi xóa, chạy lại các kiểm tra ở mức phù hợp:
+After deletion, re-run checks at appropriate levels:
 
-### Build và compile
+### Build and Compile
 
-Xác nhận không còn tham chiếu class, method, bean hoặc resource đã xóa. Compile là bước cơ bản để phát hiện symbol reference bị thiếu.
+Confirm no references remain to deleted classes, methods, beans, or resources. Compiling is the baseline step to catch missing symbol references.
 
-### Unit và integration tests
+### Unit and Integration Tests
 
-Chạy test của use case, Controller, persistence, security và các consumer đã chuyển. Xác nhận cả đường thành công lẫn đường bị từ chối.
+Run tests for use cases, Controllers, persistence, security, and migrated consumers. Verify both success and rejection paths.
 
-### Route và template tests
+### Route and Template Tests
 
-Xác nhận route mới hoạt động, route cũ có hành vi đúng theo quyết định (alias, redirect, deprecated response hoặc không còn tồn tại). Render các template liên quan và kiểm tra asset được tham chiếu.
+Confirm new routes work and old routes behave per decision (alias, redirect, deprecated response, or removed). Render related templates and check referenced assets.
 
-### Dependency injection context
+### Dependency Injection Context
 
-Khởi tạo Spring application context để phát hiện bean thiếu, bean trùng hoặc qualifier còn tham chiếu implementation cũ.
+Start the Spring application context to catch missing beans, duplicate beans, or qualifiers still referencing legacy implementations.
 
-### Architecture và static checks
+### Architecture and Static Checks
 
-Có thể dùng ArchUnit hoặc quy tắc build để ngăn package cũ được tham chiếu lại. Chỉ thêm rule khi ranh giới ổn định và có ý nghĩa. Không tạo test chỉ kiểm tra rằng một tên class không xuất hiện trong một file nếu điều đó không bảo vệ một kiến trúc thực sự.
+ArchUnit or build rules can prevent old packages from being referenced again. Add rules only when boundaries are stable and meaningful. Do not write tests merely asserting a class name does not appear in a file if that does not protect a real architectural boundary.
 
-### Smoke và production verification
+### Smoke and Production Verification
 
-Sau deploy, xác nhận route, business flow, status/error rate, metric và log. Theo dõi đủ thời gian để phát hiện consumer ít hoạt động.
+After deploy, verify routes, business flows, status/error rates, metrics, and logs. Monitor long enough to catch low-frequency consumers.
 
-## 18. Ví dụ tổng hợp: thay LegacyOrderService bằng use case mới
+## 18. Comprehensive Example: Replacing LegacyOrderService with a New Use Case
 
-Giả sử ứng dụng có:
+Suppose the application has:
 
-- LegacyOrderController.
-- LegacyOrderService.
-- OrderRepository cũ.
-- Template orders/detail-legacy.
-- Route POST /orders/{id}/cancel.
+- `LegacyOrderController`.
+- `LegacyOrderService`.
+- Legacy `OrderRepository`.
+- Template `orders/detail-legacy`.
+- Route `POST /orders/{id}/cancel`.
 
-Nhóm muốn thay bằng CancelOrder use case, OrderAccessPolicy và OrderPageController.
+The team wants to replace them with a `CancelOrder` use case, `OrderAccessPolicy`, and `OrderPageController`.
 
-### Bước 1: Ghi nhận hợp đồng
+### Step 1: Record the Contract
 
-Viết test cho:
+Write tests for:
 
-- Chủ đơn hàng hủy đơn đang chờ.
-- Người khác bị từ chối.
-- Đơn đã giao bị conflict.
-- Đơn không tồn tại trả đúng lỗi.
-- CSRF được kiểm tra.
-- Thành công tạo audit record và cập nhật trạng thái.
+- Order owner cancels a pending order.
+- Another user is rejected.
+- Delivered order produces conflict.
+- Nonexistent order returns expected error.
+- CSRF is enforced.
+- Success creates an audit record and updates status.
 
-### Bước 2: Tạo use case mới
+### Step 2: Create the New Use Case
 
     @Service
     public class CancelOrder {
@@ -564,7 +564,7 @@ Viết test cho:
         }
     }
 
-### Bước 3: Chuyển Controller mới
+### Step 3: Migrate the New Controller
 
     @Controller
     @RequestMapping("/orders")
@@ -583,119 +583,119 @@ Viết test cho:
         }
     }
 
-Trong giai đoạn chuyển tiếp, route có thể được giữ nguyên để client không phải đổi URL. Chỉ implementation phía sau thay đổi.
+During transition, the route can stay unchanged so clients do not have to change URLs. Only the implementation behind it changes.
 
-### Bước 4: Chuyển consumer còn lại
+### Step 4: Migrate Remaining Consumers
 
-Tìm và chuyển:
+Locate and migrate:
 
-- Controller API.
-- Job tự động hủy đơn hết hạn.
-- Message listener xử lý yêu cầu hủy.
-- Template và JavaScript gửi request.
-- Test và fixture khởi tạo service cũ.
+- API Controllers.
+- Jobs auto-cancelling expired orders.
+- Message listeners handling cancellation requests.
+- Templates and JavaScript submitting requests.
+- Tests and fixtures instantiating the old service.
 
-Các adapter có thể dùng cùng use case nhưng vẫn truyền actor và ngữ cảnh phù hợp. Job hệ thống cần một danh tính/service principal hoặc policy riêng, không giả lập người dùng tùy tiện.
+Adapters can share the same use case while passing appropriate actors and contexts. System jobs need a service principal identity or dedicated policy, never an arbitrary fake user.
 
-### Bước 5: Xác nhận không còn đường cũ
+### Step 5: Confirm No Legacy Paths Remain
 
-- Tìm reference đến LegacyOrderService và LegacyOrderController.
-- Kiểm tra Spring bean registration.
-- Kiểm tra scheduled job và listener.
-- Quan sát traffic route và adapter cũ.
-- Xác nhận template cũ không còn được render.
-- Xác nhận session/cache/message không cần class cũ.
+- Search references to `LegacyOrderService` and `LegacyOrderController`.
+- Check Spring bean registrations.
+- Check scheduled jobs and listeners.
+- Observe traffic on old routes and adapters.
+- Confirm old templates are no longer rendered.
+- Confirm sessions/caches/messages do not require old classes.
 
-### Bước 6: Xóa code và test lỗi thời
+### Step 6: Remove Obsolete Code and Tests
 
-Khi không còn caller, xóa legacy service, bean/configuration, template và test chỉ kiểm tra implementation cũ. Giữ behavior tests trên use case mới và MVC adapter mới.
+Once no callers remain, delete the legacy service, beans/configuration, templates, and tests verifying only the old implementation. Keep behavior tests covering the new use case and new MVC adapter.
 
-### Bước 7: Xác minh sau xóa
+### Step 7: Verify After Removal
 
-Chạy build, test phù hợp, khởi tạo Spring context, smoke test và theo dõi metric theo release. Chỉ đánh dấu migration hoàn tất khi bằng chứng cho thấy đường mới đang phục vụ toàn bộ consumer cần thiết.
+Run builds, appropriate tests, Spring context startup, smoke tests, and monitor metrics after release. Mark the migration complete only when evidence shows the new path serves all required consumers.
 
-## 19. Các sai lầm thường gặp
+## 19. Common Mistakes
 
-### Xóa class ngay sau khi tạo implementation mới
+### Deleting Classes Immediately After Creating the New Implementation
 
-Consumer có thể vẫn gọi class cũ qua job, listener hoặc template. Hãy lập danh sách caller và chuyển từng nhóm.
+Consumers may still call old classes via jobs, listeners, or templates. List callers and migrate group by group.
 
-### Chỉ kiểm thử đường mới
+### Testing Only the New Path
 
-Test mới có thể bỏ sót status, error mapping, authorization hoặc side effect của đường cũ. Dùng characterization test và behavior contract làm cơ sở so sánh.
+New tests may miss status codes, error mappings, authorization, or side effects from the old path. Use characterization tests and behavior contracts as comparison baselines.
 
-### Giữ hai implementation cùng ghi dữ liệu
+### Letting Two Implementations Write Data Simultaneously
 
-Điều này có thể tạo double-write, event trùng hoặc trạng thái không nhất quán. Dùng một nguồn ghi có thẩm quyền; nếu shadow, giữ read-only.
+This can cause double-writes, duplicate events, or inconsistent state. Use a single authoritative writer; if shadowing, keep it read-only.
 
-### Dùng test implementation làm hợp đồng lâu dài
+### Treating Implementation Tests as Long-Term Contracts
 
-Test gọi private helper hoặc khẳng định thứ tự gọi nội bộ có thể cản trở refactor. Ưu tiên kết quả và ranh giới có ý nghĩa.
+Tests calling private helpers or asserting internal call order hinder refactoring. Prefer observable outcomes and meaningful boundaries.
 
-### Tìm kiếm source rồi kết luận không còn consumer
+### Searching Source Code and Concluding No Consumers Remain
 
-Client ngoài repository, bookmark và job bên ngoài không xuất hiện trong source. Kết hợp access log, metric, trace và thông tin từ consumer owner.
+External clients, bookmarks, and external jobs do not appear in source code. Combine access logs, metrics, traces, and consumer-owner confirmation.
 
-### Xóa route cũ mà không có deprecation
+### Deleting Old Routes Without Deprecation
 
-Client có thể vẫn dùng URL cũ. Giữ alias hoặc công bố thời hạn ngừng hỗ trợ theo contract.
+Clients may still use old URLs. Keep aliases or announce end-of-support dates per contract.
 
-### Xóa template nhưng quên fragment hoặc asset
+### Deleting Templates While Forgetting Fragments or Assets
 
-Template có thể được include từ layout khác; JavaScript cũ có thể còn được cache. Tìm tham chiếu trên toàn bộ phạm vi được quản lý và giữ asset theo retention phù hợp.
+Templates may be included by other layouts; old JavaScript may still be cached. Search across all managed scopes and retain assets for appropriate windows.
 
-### Xóa schema cũ cùng release thay code
+### Dropping Old Schema in the Same Release as Code Changes
 
-Instance cũ hoặc job chưa chuyển có thể vẫn đọc cột/bảng cũ. Dùng expand-and-contract qua các release.
+Old instances or unmigrated jobs may still read old columns/tables. Use expand-and-contract across releases.
 
-### Giữ feature flag và nhánh legacy vô thời hạn
+### Keeping Feature Flags and Legacy Branches Indefinitely
 
-Code chết làm tăng nhánh test và chi phí hiểu hệ thống. Đặt owner và điều kiện xóa flag ngay từ đầu.
+Dead code inflates test branches and comprehension costs. Assign owners and flag-removal conditions from the start.
 
-### Rollback code nhưng không xét dữ liệu
+### Rolling Back Code Without Considering Data
 
-Artifact cũ có thể không đọc được schema mới hoặc dữ liệu đã chuyển. Đánh giá compatibility trước khi quyết định rollback.
+Old artifacts may fail to read new schemas or migrated data. Assess compatibility before deciding to roll back.
 
-## 20. Quy trình xác minh và dọn cấu trúc cũ
+## 20. Process for Verifying and Cleaning Up Legacy Structures
 
-Có thể dùng trình tự sau cho mỗi lần thay thế:
+Use the following sequence for each replacement:
 
-1. Liệt kê hành vi công khai và side effect phải giữ.
-2. Ghi characterization tests cho đường hiện tại.
-3. Phân loại test theo behavior, compatibility và implementation detail.
-4. Tạo implementation mới với hợp đồng rõ.
-5. Chuyển một adapter/consumer tại một thời điểm.
-6. Chạy test và so sánh response, dữ liệu, quyền và side effect.
-7. Giữ route/template compatibility khi còn consumer.
-8. Theo dõi runtime usage của đường cũ đủ lâu.
-9. Kiểm tra source reference, bean, config, job, listener, template và asset.
-10. Xử lý session, cache, message và schema còn phụ thuộc.
-11. Xóa implementation và test lỗi thời theo dependency order.
-12. Chạy build, test, context startup và smoke test.
-13. Theo dõi release mới và xác nhận không còn traffic hoặc lỗi liên quan.
-14. Cập nhật tài liệu, runbook và kế hoạch rollback.
+1. List public behaviors and side effects to preserve.
+2. Record characterization tests for the current path.
+3. Classify tests into behavior, compatibility, and implementation details.
+4. Create the new implementation with a clear contract.
+5. Migrate one adapter/consumer at a time.
+6. Run tests and compare responses, data, permissions, and side effects.
+7. Maintain route/template compatibility while consumers remain.
+8. Observe runtime usage of the old path long enough.
+9. Check source references, beans, config, jobs, listeners, templates, and assets.
+10. Handle dependent sessions, caches, messages, and schemas.
+11. Delete obsolete implementations and tests in dependency order.
+12. Run builds, tests, context startup, and smoke tests.
+13. Monitor the new release and confirm no legacy traffic or related errors remain.
+14. Update documentation, runbooks, and rollback plans.
 
-## 21. Checklist trước khi đánh dấu refactor hoàn tất
+## 21. Checklist Before Marking a Refactor Complete
 
-- Hành vi cần giữ đã được mô tả.
-- Characterization/behavior tests bao phủ các tình huống quan trọng.
-- Response status, schema, redirect và error contract không đổi ngoài chủ ý.
-- Quy tắc authentication, authorization và CSRF vẫn được thực thi.
-- Side effect và transaction không bị mất hoặc chạy hai lần.
-- Tất cả Controller, job, listener và integration consumer đã chuyển.
-- Route cũ có quyết định rõ: giữ, alias, deprecate hay xóa.
-- Template, fragment, JavaScript và static asset cũ đã được kiểm tra.
-- Bean, configuration, profile, property và feature flag cũ đã được xử lý.
-- Session, cache, message và serialized data không còn phụ thuộc class cũ.
-- Database migration tương thích với các phiên bản còn chạy.
-- Source search không còn production reference ngoài dự kiến.
-- Runtime metric/log xác nhận không còn consumer cần đường cũ.
-- Test chỉ kiểm tra implementation cũ đã được chuyển hoặc xóa.
-- Build, test, Spring context startup và smoke test đều đạt.
-- Có phương án rollback hoặc forward-fix phù hợp với dữ liệu.
+- Behaviors to preserve are documented.
+- Characterization/behavior tests cover critical scenarios.
+- Response status, schema, redirects, and error contracts have no unintended changes.
+- Authentication, authorization, and CSRF rules remain enforced.
+- Side effects and transactions are neither lost nor executed twice.
+- All Controllers, jobs, listeners, and integration consumers are migrated.
+- Old routes have an explicit decision: keep, alias, deprecate, or delete.
+- Old templates, fragments, JavaScript, and static assets are checked.
+- Old beans, configuration, profiles, properties, and feature flags are handled.
+- Sessions, caches, messages, and serialized data no longer depend on old classes.
+- Database migrations are compatible with still-running versions.
+- Source searches show no unexpected production references.
+- Runtime metrics/logs confirm no consumers still need the old path.
+- Tests checking only the old implementation are migrated or deleted.
+- Build, tests, Spring context startup, and smoke tests all pass.
+- An appropriate rollback or forward-fix plan exists for data.
 
-## Kết luận
+## Conclusion
 
-Xác minh hành vi và xóa cấu trúc cũ là hai phần của cùng một lần cải tiến thiết kế. Characterization test ghi lại những gì client và nghiệp vụ cần tiếp tục nhận được; behavior test xác nhận implementation mới giữ các hợp đồng đó. Việc thay thế nên diễn ra theo từng lát cắt, chuyển hết consumer và quan sát đường cũ trước khi xóa.
+Verifying behavior and removing legacy structures are two parts of the same design improvement. Characterization tests record what clients and business workflows must continue receiving; behavior tests confirm the new implementation honors those contracts. Replacement should proceed slice by slice, migrating all consumers and observing the legacy path before deleting it.
 
-Một refactor chỉ thực sự hoàn tất khi không còn caller hợp lệ phụ thuộc implementation cũ, route/template/configuration lỗi thời đã được xử lý, dữ liệu và session vẫn tương thích, và test chứng minh hành vi mới đúng. Giữ ranh giới giữa contract công khai và chi tiết nội bộ giúp nhóm loại bỏ code cũ mà không biến refactor thành một thay đổi hành vi ngoài ý muốn.
+A refactor is truly complete only when no valid callers depend on the legacy implementation, obsolete routes/templates/configuration are resolved, data and sessions remain compatible, and tests prove the new behavior is correct. Maintaining a clear boundary between public contracts and internal details lets teams retire legacy code without turning a refactor into an unintended behavioral change.

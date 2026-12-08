@@ -1,89 +1,89 @@
-# Privilege abuse scenario — Kịch bản lạm dụng quyền trong quy trình nghiệp vụ
+# Privilege abuse scenario
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and scope
 
-Trong chương **Abuse Cases**, một kịch bản lạm dụng quyền mô tả cách chủ thể sử dụng một khả năng sẵn có để tạo kết quả vượt thẩm quyền. Chủ thể có thể đã đăng nhập hợp lệ, đang giữ một vai trò thật và không sửa token; lỗi nằm ở cách ứng dụng quyết định quyền đối với hành động và đối tượng cụ thể.
+In the **Abuse Cases** chapter, a privilege abuse scenario describes how a subject uses an existing capability to achieve an outcome exceeding their authority. The subject may be validly authenticated, hold a real role, and not tamper with any token; the flaw lies in how the application decides authorization for the specific action and target object.
 
-Tài sản bị ảnh hưởng có thể là quyết định phê duyệt, tiền, hàng hóa, dữ liệu, quyền truy cập hoặc khả năng hoàn tất quy trình. Một lần tự duyệt thành công có thể mở đường cho nhiều tác dụng phía sau dù request ban đầu chỉ thay một trạng thái.
+Affected assets may include approval decisions, money, merchandise, data, access permissions, or the ability to complete a workflow. A single successful self-approval can unlock multiple downstream effects even though the initial request only changed one status.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền gọi chức năng, quyền theo đối tượng và điều kiện nghiệp vụ.
-- Viết abuse scenario có actor, quyền hợp lệ ban đầu, chuỗi hành động và kết quả bị cấm.
-- Phát hiện việc ghép quyền từ nhiều phạm vi thành thẩm quyền không được cấp.
-- Bảo vệ quy tắc không tự duyệt, giới hạn theo tổ chức/đơn vị và nội dung được chấp nhận.
-- Gắn quyết định quyền với máy trạng thái, transaction, idempotency và bằng chứng kiểm toán.
-- Thiết kế ma trận kiểm thử cho các đường UI, API, batch và worker.
+- Distinguish function-level authorization, object-level authorization, and business conditions.
+- Write an abuse scenario with an actor, initial legitimate permissions, action sequence, and prohibited outcome.
+- Detect combining permissions from multiple scopes into ungranted authority.
+- Enforce no-self-approval rules, organization/unit limits, and accepted content integrity.
+- Bind authorization decisions to state machines, transactions, idempotency, and audit evidence.
+- Design a test matrix covering UI, API, batch, and worker paths.
 
-Ví dụ sử dụng quy trình đề nghị mua hàng trong một tổ chức có nhiều đơn vị. Vai trò, số tiền và chính sách là giả định học tập; không yêu cầu người học truy cập một hệ thống thực để thực hiện tình huống.
+Examples use a purchase-request workflow within a multi-unit organization. Roles, amounts, and policies are learning assumptions; learners are not asked to access any real system to execute the scenario.
 
-## 2. Quyền phải gắn với hành động, đối tượng và điều kiện
+## 2. Permissions must bind to action, object, and conditions
 
-Một câu hỏi như “người này có vai trò quản lý không?” chưa đủ để quyết định họ được duyệt đề nghị nào. Cần xác định:
+A question such as "does this user have a manager role?" is insufficient to decide which requests they may approve. You must determine:
 
 ```text
-Ai đang thực hiện?
-Hành động nào được yêu cầu?
-Đối tượng thuộc tenant, đơn vị và quan hệ xử lý nào?
-Quyền nào cho phép chính tổ hợp đó?
-Trạng thái, hạn mức và phiên bản nào còn hợp lệ?
-Có điều kiện cấm như tự duyệt hoặc xung đột trách nhiệm không?
+Who is acting?
+Which action is requested?
+Which tenant, unit, and processing relation does the object belong to?
+Which permission authorizes that exact combination?
+Which state, limit, and version remain valid?
+Are there prohibiting conditions such as self-approval or conflict of duties?
 ```
 
-### 2.1. Các kiểu sai phạm có thể chồng lên nhau
+### 2.1. Violation patterns that can overlap
 
-| Tình huống | Khoảng trống chính |
+| Situation | Primary gap |
 | --- | --- |
-| Người không có quyền duyệt vẫn gọi được chức năng duyệt | Quyền ở cấp chức năng |
-| Người được duyệt đơn vị Y lại duyệt đề nghị đơn vị X | Quyền theo đối tượng và phạm vi |
-| Người có quyền duyệt đúng đơn vị tự duyệt đề nghị mình lập | Điều kiện tách biệt trách nhiệm |
-| Người chỉ được sửa ghi chú sửa luôn `approvedBy` hoặc trạng thái | Quyền theo thuộc tính và thao tác nghiệp vụ |
-| Dịch vụ có quyền kỹ thuật rộng làm theo lệnh của người không đủ quyền | Nguồn thẩm quyền và phạm vi ủy quyền |
+| User without approve permission can still invoke approve feature | Function-level authorization |
+| Approver for unit Y approves a request for unit X | Object-level and scope authorization |
+| User authorized to approve in the right unit approves their own request | Separation-of-duties condition |
+| User permitted only to edit notes also edits `approvedBy` or status | Attribute-level and business-operation authorization |
+| Service with broad technical privileges acts on commands from an unauthorized user | Source of authority and delegation scope |
 
-OWASP API1 phân biệt việc được dùng một chức năng với việc được tác động lên đối tượng được chỉ định. Mã đối tượng dạng UUID hoặc khó đoán không thay cho kiểm tra quyền theo đối tượng. [Nguồn: OWASP Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/).
+OWASP API1 distinguishes being allowed to use a function from being allowed to act on a designated object. Object IDs in UUID format or hard-to-guess identifiers do not substitute for object-level authorization checks. [Source: OWASP Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/).
 
-OWASP API5 đề cập việc chủ thể truy cập chức năng ngoài thẩm quyền, bao gồm chức năng quản trị nằm ở những endpoint khác nhau. Tên URL không tự xác định ai được dùng chức năng. [Nguồn: OWASP Broken Function Level Authorization](https://github.com/OWASP/API-Security/blob/master/editions/2023/en/0xa5-broken-function-level-authorization.md).
+OWASP API5 addresses subjects accessing functions outside their authority, including administrative functions located at separate endpoints. URL names do not by themselves define who may use a function. [Source: OWASP Broken Function Level Authorization](https://github.com/OWASP/API-Security/blob/master/editions/2023/en/0xa5-broken-function-level-authorization.md).
 
-### 2.2. Quyền hợp lệ có thể bị dùng sai ngữ cảnh
+### 2.2. Legitimate permissions can be used out of context
 
-Không phải kịch bản nào cũng bắt đầu bằng đánh cắp tài khoản hoặc nâng quyền kỹ thuật. Một người có thể có nhiều nhiệm vụ thật, nhưng ứng dụng áp dụng quyền của nhiệm vụ này sang đối tượng của nhiệm vụ khác.
+Not every scenario begins with account compromise or technical privilege escalation. A person may hold multiple legitimate assignments, yet the application applies permissions from one assignment to objects belonging to another.
 
-Các nhãn như “leo thang ngang” hoặc “leo thang dọc” hữu ích khi phân loại. Khi viết yêu cầu và kiểm thử, cần nêu chính xác hành động và điều kiện bị vượt, thay vì chỉ dựa vào nhãn.
+Labels such as "horizontal escalation" or "vertical escalation" are useful for categorization. When writing requirements and tests, specify the exact action and bypassed condition rather than relying solely on labels.
 
-## 3. Kịch bản chính: quyền duyệt sai đơn vị và tự duyệt
+## 3. Primary scenario: wrong-unit approval permission and self-approval
 
-### 3.1. Quyền hợp lệ ban đầu
+### 3.1. Initial legitimate permissions
 
-Nhân viên `E-12`, có định danh con người `PERSON-12`, làm việc trong tenant `T-01` với hai nhiệm vụ:
+Employee `E-12`, with human identity `PERSON-12`, works in tenant `T-01` with two assignments:
 
-| Quyền | Hành động | Phạm vi | Hạn mức minh họa |
+| Permission | Action | Scope | Illustrative limit |
 | --- | --- | --- | --- |
-| `G-CREATE-X` | Lập và gửi đề nghị | Đơn vị X | Tối đa 20.000.000 VND mỗi đề nghị |
-| `G-APPROVE-Y` | Duyệt đề nghị | Đơn vị Y | Tối đa 5.000.000 VND mỗi đề nghị |
+| `G-CREATE-X` | Create and submit requests | Unit X | Up to 20,000,000 VND per request |
+| `G-APPROVE-Y` | Approve requests | Unit Y | Up to 5,000,000 VND per request |
 
-Chính sách yêu cầu người duyệt khác con người đã lập. Quyền duyệt ở Y không áp dụng cho X. Người lập không được sửa trạng thái phê duyệt qua chức năng chỉnh bản nháp.
+Policy requires the approver to be a different person from the creator. Approval permission in Y does not apply to X. The creator must not modify approval status through the draft-editing feature.
 
-### 3.2. Giả định sai của một triển khai dễ bị lạm dụng
+### 3.2. Flawed assumption of an abusable implementation
 
-Giả sử endpoint duyệt chỉ kiểm tra:
+Suppose the approve endpoint checks only:
 
 ```text
-actor có bất kỳ vai trò APPROVER nào
-AND số tiền không vượt hạn mức duyệt lớn nhất của actor
-AND đề nghị đang SUBMITTED
+actor holds any APPROVER role
+AND amount does not exceed actor's highest approval limit
+AND request is SUBMITTED
 ```
 
-Nó bỏ qua đơn vị của quyền duyệt và quan hệ người lập. Với tổng tiền 3.000.000 VND, các điều kiện này vẫn có thể đạt dù đề nghị thuộc X và do chính `E-12` tạo.
+It ignores the unit of the approval permission and the creator relationship. With a total amount of 3,000,000 VND, these conditions can still pass even though the request belongs to X and was created by `E-12`.
 
-### 3.3. Chuỗi hành động trong môi trường minh họa
+### 3.3. Action sequence in the illustrative environment
 
-1. `E-12` lập đề nghị `PR-711` của đơn vị X với số tiền 3.000.000 VND.
-2. Nhân viên gửi đề nghị, đưa nó từ `DRAFT` sang `SUBMITTED` hợp lệ.
-3. Nhân viên gọi chức năng duyệt cho `PR-711` bằng chính phiên đã xác thực.
-4. Máy chủ thấy vai trò duyệt từ nhiệm vụ Y, kiểm tra hạn mức chung và cho phép.
-5. Đề nghị được gắn bằng chứng duyệt trái chính sách, có thể kích hoạt bước mua hoặc thanh toán tiếp theo.
+1. `E-12` creates purchase request `PR-711` for unit X in the amount of 3,000,000 VND.
+2. The employee submits the request, validly moving it from `DRAFT` to `SUBMITTED`.
+3. The employee invokes the approve feature for `PR-711` using the same authenticated session.
+4. The server sees an approver role from assignment Y, checks the global limit, and permits it.
+5. The request receives policy-violating approval evidence, potentially triggering subsequent purchasing or payment steps.
 
-Yêu cầu minh họa ở bước 3:
+Illustrative request in step 3:
 
 ```http
 POST /purchase-requests/PR-711/approve
@@ -94,65 +94,65 @@ Content-Type: application/json
 }
 ```
 
-Request không cần chứa SQL injection, token giả hay một trường đặc biệt. Nó có thể hợp lệ về kỹ thuật; kết quả phải bị chặn do thiếu quyền cho X và vi phạm không tự duyệt.
+The request needs no SQL injection, forged token, or special field. It can be technically well-formed; the outcome must be blocked due to lacking permission for X and violating no-self-approval.
 
-### 3.4. Mô tả kịch bản để đưa vào yêu cầu
+### 3.4. Describing the scenario for inclusion in requirements
 
-| Thuộc tính | Nội dung |
+| Attribute | Content |
 | --- | --- |
-| Mã | `PRIV-APPROVAL-001` |
-| Actor | Nhân viên có nhiều nhiệm vụ hợp lệ trong cùng tenant |
-| Tài sản | Tính hợp lệ của quyết định phê duyệt và tác dụng được mở khóa sau duyệt |
-| Tiền điều kiện | Được lập ở X, được duyệt ở Y; có đề nghị X do mình lập |
-| Điểm yếu | Kiểm tra role/hạn mức toàn cục; bỏ phạm vi của grant và quan hệ người lập |
-| Kết quả bị cấm | Duyệt ngoài đơn vị được cấp hoặc tự duyệt |
-| Oracle kiểm thử | Đề nghị vẫn `SUBMITTED`; không có quyết định duyệt thành công hoặc tác vụ thực thi mới |
+| ID | `PRIV-APPROVAL-001` |
+| Actor | Employee with multiple valid assignments within the same tenant |
+| Asset | Validity of the approval decision and downstream effects unlocked after approval |
+| Preconditions | Allowed to create in X, allowed to approve in Y; has a self-created X request |
+| Weakness | Global role/limit checks; ignoring grant scope and creator relationship |
+| Prohibited outcome | Approving outside granted unit or self-approving |
+| Test oracle | Request remains `SUBMITTED`; no successful approval decision or new execution tasks |
 
-Người duyệt hợp lệ khác, có quyền với X và đủ hạn mức, vẫn cần được phục vụ. Một biện pháp chặn mọi tài khoản có nhiều vai trò không thay cho mô hình quyền đúng.
+Another legitimate approver, authorized for X with sufficient limit, must still be served. Blocking every account with multiple roles does not substitute for a proper authorization model.
 
-## 4. Bất biến và biểu thức quyết định quyền
+## 4. Invariants and authorization decision expressions
 
-### 4.1. Phải có căn cứ cho đúng tổ hợp điều kiện
+### 4.1. Must have a basis for the exact combination of conditions
 
-Với chính sách dựa trên các grant độc lập trong ví dụ:
+Under a policy based on independent grants in the example:
 
 ```text
-Tồn tại một grant g sao cho:
-  g thuộc đúng tài khoản actor
-  AND g đang có hiệu lực
-  AND g cho phép APPROVE
+There exists a grant g such that:
+  g belongs to the exact actor account
+  AND g is currently active
+  AND g permits APPROVE
   AND g.tenantId = request.tenantId
   AND g.unitId = request.unitId
   AND request.totalVnd <= g.limitVnd
 
-Đồng thời:
+Simultaneously:
   actor.personId != request.createdByPersonId
   AND request.state = SUBMITTED
   AND expectedContentVersion = request.contentVersion
 ```
 
-Không lấy hành động từ grant này, đơn vị từ grant khác và hạn mức lớn nhất từ một grant thứ ba rồi ghép thành quyền mới. Nếu sản phẩm cho phép kết hợp quyền theo một cơ chế khác, phép kết hợp đó phải được định nghĩa rõ trong chính sách.
+Do not take the action from one grant, the unit from another grant, and the highest limit from a third grant and combine them into a new permission. If the product permits combining permissions under another mechanism, that combination must be explicitly defined in policy.
 
-### 4.2. Không tự duyệt là điều kiện độc lập
+### 4.2. No self-approval is an independent condition
 
-Ngay cả khi `E-12` được cấp thêm quyền duyệt đúng đơn vị X, chính sách không tự duyệt vẫn phải chặn đề nghị của chính người đó.
+Even if `E-12` is later granted approval permission for unit X as well, the no-self-approval policy must still block their own requests.
 
-Nếu mục tiêu là hai con người độc lập, so sánh hai tài khoản không đủ. Một người dùng tài khoản thường để lập rồi tài khoản nâng quyền để duyệt vẫn là tự duyệt theo mục tiêu đó. Cần định danh con người được quản lý đáng tin, đồng thời giữ cả tài khoản thao tác để truy vết.
+If the goal is two independent human beings, comparing two accounts is insufficient. One person using a regular account to create and an elevated account to approve is still self-approval under that goal. Trusted managed human identity is needed, while retaining the acting account for traceability.
 
-### 4.3. Từ chối không được tạo tác dụng thành công
+### 4.3. Rejection must not produce successful side effects
 
-Khi yêu cầu bị chặn trước thay đổi:
+When a request is blocked before mutation:
 
-- Không chuyển sang `APPROVED`.
-- Không ghi người duyệt như một quyết định đã chấp nhận.
-- Không phát sự kiện duyệt thành công hoặc tác vụ mua/thanh toán.
-- Có thể ghi dấu vết lần thử bị từ chối qua cơ chế thích hợp.
+- Do not transition to `APPROVED`.
+- Do not record the approver as an accepted decision.
+- Do not emit an approval-succeeded event or procurement/payment task.
+- May record an audit trail of the rejected attempt via an appropriate mechanism.
 
-Phản hồi lỗi không chứng minh an toàn nếu hệ thống đã đẩy một lệnh xuống worker trước khi kiểm tra. Quyết định quyền phải bảo vệ điểm tạo tác dụng, không chỉ câu trả lời cho người gọi.
+An error response does not prove safety if the system already pushed a command to a worker before checking. Authorization decisions must guard the point where side effects are produced, not just the reply to the caller.
 
-## 5. Ví dụ Java: giữ các điều kiện trong cùng một grant
+## 5. Java example: keeping conditions within the same grant
 
-Đoạn mã minh họa bước quyết định, chưa thực hiện transaction, xác thực phiên hoặc ghi cơ sở dữ liệu. Các record được dựng từ nguồn đã xác minh; định danh và miền dữ liệu bắt buộc được giả định đã kiểm tra. Không bind trực tiếp JSON vào `Actor` hoặc `ApprovalGrant`.
+This code snippet illustrates the decision step without handling transactions, session authentication, or database writes. Records are constructed from verified sources; required identifiers and value domains are assumed validated. Do not bind JSON directly into `Actor` or `ApprovalGrant`.
 
 ```java
 import java.time.Instant;
@@ -222,205 +222,205 @@ final class ApprovalPolicy {
 }
 ```
 
-Các điều kiện về hành động, tenant, đơn vị, tài khoản, thời hạn và hạn mức đều được xét trên **cùng một grant**. Không có bước gom mọi đơn vị vào một tập rồi dùng hạn mức lớn nhất của tài khoản như quyền chung.
+Conditions for action, tenant, unit, account, expiration, and limit are all evaluated against **the exact same grant**. There is no step merging all units into a set and taking the account's maximum limit as a global permission.
 
-Kiểm tra tự duyệt đứng độc lập nên thêm một grant đúng đơn vị vẫn không bỏ được điều kiện này. `now` phải đến từ nguồn thời gian máy chủ theo chính sách; không lấy timestamp tùy ý từ lệnh client.
+The self-approval check stands independently, so adding a grant for the right unit still cannot bypass it. `now` must come from a server time source per policy; do not accept arbitrary timestamps from the client command.
 
-`ApprovalEvidence` là kết quả nội bộ để lưu và truy vết, không phải chứng nhận mà bất kỳ client nào có thể tự gửi để mở bước tiếp theo. Việc chuyển qua ranh giới dịch vụ cần bảo vệ nguồn và phạm vi sử dụng.
+`ApprovalEvidence` is an internal result for persistence and traceability, not a certificate that any client can submit to unlock the next step. Crossing service boundaries requires protecting its source and usage scope.
 
-Các thông báo lỗi trong đoạn mã là mã lý do nội bộ. Lớp API phải có chính sách phản hồi nhất quán, tránh lộ thông tin đối tượng ngoài phạm vi chỉ vì thứ tự kiểm tra khác nhau.
+Error messages in the snippet are internal reason codes. The API layer must follow a consistent response policy, avoiding leaking out-of-scope object existence merely through differing check orders.
 
-## 6. Đặt kiểm soát ở điểm thực thi và giữ điều kiện tới lúc ghi
+## 6. Enforce controls at execution points and preserve conditions until write
 
-### 6.1. Kiểm tra UI và gateway chỉ là một phần
+### 6.1. UI and gateway checks are only part of the picture
 
-Giao diện có thể ẩn nút duyệt khi actor không có quyền. Gateway có thể kiểm tra đã đăng nhập và có scope tổng quát. Service nghiệp vụ vẫn cần kiểm tra grant và đối tượng tại thao tác duyệt.
+The UI may hide the approve button when the actor lacks permission. The gateway may verify authentication and broad scopes. The business service still needs to verify grants and object scope on the approve operation.
 
-OWASP Authorization khuyến nghị từ chối mặc định và kiểm tra quyền ở mỗi yêu cầu. Với ví dụ này, điều đó có nghĩa kiểm tra lại phạm vi, quan hệ người lập và điều kiện hiện hành trước tác dụng. [Nguồn: OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP Authorization recommends deny-by-default and checking permissions on every request. In this example, that means re-verifying scope, creator relationship, and current conditions before effects. [Source: OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-Mọi đường gây cùng quyết định cần được kiểm soát tương đương: API web, ứng dụng di động, endpoint nội bộ, batch và tác vụ vận hành. Không để một API “cập nhật chung” ghi `APPROVED` mà không chạy điều kiện duyệt.
+Every path producing the same decision needs equivalent control: web APIs, mobile apps, internal endpoints, batch jobs, and operational tasks. Never let a "generic update" API write `APPROVED` without running approval conditions.
 
-### 6.2. Trạng thái và quyền có thể đổi giữa đọc và ghi
+### 6.2. State and permissions can change between read and write
 
-Luồng điều phối có thể là:
+An orchestration flow can be:
 
 ```text
 BEGIN TRANSACTION
-  1. Tải đối tượng theo tenant và mã; khóa hoặc giữ phiên bản cần thiết.
-  2. Tải quyền và quan hệ từ nguồn đáng tin theo hợp đồng độ mới.
-  3. Đánh giá ApprovalPolicy trên nội dung hiện hành.
-  4. Ghi chuyển SUBMITTED → APPROVED có kiểm tra phiên bản.
-  5. Lưu bằng chứng và outbox của quyết định thành công.
+  1. Load object by tenant and ID; lock or hold required version.
+  2. Load permissions and relationships from trusted source per freshness contract.
+  3. Evaluate ApprovalPolicy against current content.
+  4. Write transition SUBMITTED → APPROVED with version check.
+  5. Persist evidence and outbox entry for the successful decision.
 COMMIT
 ```
 
-Các luồng sửa nội dung, đổi phân công, hủy và duyệt cần phối hợp cùng chiến lược nhất quán. Nếu cập nhật có điều kiện không tác động đúng một đối tượng mong đợi, không báo đã duyệt và không phát tác vụ thành công.
+Content editing, reassignment, cancellation, and approval flows must coordinate under a shared consistency strategy. If a conditional update does not affect the single expected object, do not report approval or emit success tasks.
 
-Transaction không tự làm mọi nguồn quyền nhất quán. Nếu quyền bị thu hồi đồng thời, cần chính sách hiệu lực rõ. Yêu cầu ngăn mọi quyết định chưa commit sau thu hồi cần cơ chế phối hợp như khóa/phiên bản nguồn quyền; một bản cache cũ không đáp ứng được điều kiện mạnh đó.
+Transactions do not automatically keep every permission source consistent. If a grant is revoked concurrently, an explicit validity policy is needed. Requiring prevention of every uncommitted decision after revocation calls for coordination mechanisms such as locking or versioning on the permission source; a stale cache cannot satisfy that strong requirement.
 
-### 6.3. Giữ nội dung được duyệt khỏi bị thay thế
+### 6.3. Protect approved content from being replaced
 
-Sau khi duyệt, việc sửa tiền, sản phẩm, người hưởng hoặc đơn vị có thể làm bằng chứng không còn đúng nghĩa. Chính sách có thể cấm sửa trực tiếp hoặc yêu cầu vô hiệu hóa quyết định và duyệt lại.
+After approval, editing amounts, products, beneficiaries, or units can render the evidence invalid in meaning. Policy may prohibit direct editing or require invalidating the decision and re-approving.
 
-Không sửa `createdByPersonId` để làm điều kiện không tự duyệt có vẻ đạt. Danh tính người lập được ghi từ ngữ cảnh tại thao tác tạo và cần giữ lịch sử đúng; chuyển người phụ trách không tự thay đổi ai đã lập nội dung.
+Do not overwrite `createdByPersonId` to make the no-self-approval condition appear satisfied. Creator identity is recorded from context at creation and must preserve accurate history; reassigning an owner does not change who created the content.
 
-Tương tự, không tăng hạn mức hoặc đổi grant bằng payload của chính lệnh duyệt. Quản trị quyền là một hành động khác, có thẩm quyền và bằng chứng riêng.
+Similarly, do not raise limits or alter grants via the payload of an approve command. Permission administration is a separate action with its own authority and evidence.
 
-## 7. Những biến thể cần đưa vào mô hình lạm dụng
+## 7. Variants to include in the abuse model
 
-| Biến thể | Cách quy tắc có thể bị bỏ qua | Điều cần bảo vệ |
+| Variant | How rules can be bypassed | What to protect |
 | --- | --- | --- |
-| Đổi mã đối tượng | Dùng chức năng hợp lệ trên đề nghị ngoài phạm vi | Hành động và quan hệ với từng đối tượng |
-| Gán thuộc tính ngoài quyền | Chức năng sửa ghi chú nhận thêm `state` hoặc `approvedBy` | Danh sách trường/lệnh được phép và thao tác miền |
-| Tài khoản thứ hai | Cùng một người đóng cả vai lập và duyệt | Danh tính con người theo mục tiêu kiểm soát |
-| Tự cấp vai trò | Quyền quản trị bị dùng để tạo quyền duyệt cho chính mình ngoài chính sách | Ai được cấp gì, cho ai và điều kiện áp dụng |
-| Mượn chế độ đại diện | Hệ thống ghi khách là người lập thay vì nhân viên thực sự | Chuỗi actor, người được đại diện và người quyết định |
-| Batch bỏ kiểm tra từng dòng | Một số dòng trái quyền đi cùng những dòng hợp lệ | Phạm vi và tách biệt trách nhiệm cho từng đối tượng |
-| Service có quyền rộng | Service làm theo lệnh chưa được cấp phép của caller | Danh tính service và nguồn thẩm quyền của từng ý định |
-| Ngoại lệ tùy ý | `force=true` hoặc `skipApproval` được tin trực tiếp | Năng lực ngoại lệ riêng, phạm vi và điều kiện rõ ràng |
+| Swapping object IDs | Using a valid feature on an out-of-scope request | Action and relationship per object |
+| Assigning out-of-scope attributes | Note-editing endpoint accepts `state` or `approvedBy` | Allowlisted fields/commands and domain operations |
+| Second account | Same human plays both creator and approver | Human identity per control objective |
+| Self-granting roles | Admin privilege used to grant oneself approval rights against policy | Who may grant what, to whom, and under what conditions |
+| Abusing impersonation mode | System records customer as creator instead of actual employee | Actor chain, impersonated subject, and decision maker |
+| Batch skips per-item checks | Some unauthorized lines ride along with valid lines | Scope and separation of duties for every individual object |
+| Overly privileged service | Service executes unauthorized caller commands | Service identity and authority source of each intent |
+| Arbitrary bypass flags | `force=true` or `skipApproval` trusted directly | Dedicated exception capability with explicit scope and conditions |
 
-### 7.1. Không gộp vai trò của caller với quyền kỹ thuật của service
+### 7.1. Do not conflate caller roles with service technical privileges
 
-Một worker có thể có quyền ghi nhiều đề nghị vì nó phục vụ nhiều người. Điều đó không cho phép mọi caller yêu cầu worker duyệt thay mình.
+A worker may hold write access across many requests because it serves many users. That does not allow every caller to ask the worker to approve on their behalf.
 
-Worker cần nhận một ý định đã được tiếp nhận qua kiểm soát đúng, giữ định danh người khởi tạo và quyết định áp dụng, đồng thời xác thực nguồn thông điệp. Một trường `approved=true` hoặc `actorId` trong message không tự chứng minh thẩm quyền.
+Workers should receive intents already admitted through proper controls, preserve the initiator's identity and applicable decision, and authenticate message sources. A field like `approved=true` or `actorId` inside a message does not prove authority on its own.
 
-Khi hành động là thực thi một quyết định đã duyệt, worker phải kiểm tra quyết định đúng đối tượng, nội dung và bước quy trình. Không dùng quyết định của đề nghị A để mở lệnh cho đề nghị B.
+When executing an approved decision, the worker must verify that the decision matches the exact object, content, and workflow step. Do not use a decision for request A to unlock commands for request B.
 
-### 7.2. Không đồng nhất quản trị hệ thống với miễn trừ nghiệp vụ
+### 7.2. Do not equate system administration with business exemptions
 
-Một vai trò quản trị có thể được phép cấp quyền hoặc hỗ trợ vận hành, nhưng chính sách không tự duyệt vẫn có thể áp dụng cho mọi con người. Nếu có ngoại lệ hợp lệ, cần mô hình hành động ngoại lệ, căn cứ, hạn mức và kiểm tra sau đó.
+An administrative role may be allowed to grant permissions or support operations, yet the no-self-approval policy can still apply to every human. Where valid exceptions exist, model the exception action, basis, limit, and subsequent review.
 
-Một nhánh “nếu admin thì cho phép tất cả” làm mất ý nghĩa những điều kiện đã viết bên dưới và khiến kiểm thử phạm vi thường không bao phủ được đường mạnh nhất.
+A branch saying "if admin then allow everything" nullifies the conditions written beneath it and leaves scope testing unable to cover the most powerful path.
 
-## 8. Vòng đời quyền và gửi lại yêu cầu
+## 8. Permission lifecycle and request retries
 
-### 8.1. Quyền tại thời điểm gọi phải đáp ứng chính sách hiện hành
+### 8.1. Permissions at call time must satisfy current policy
 
-Chữ ký token đúng không tự chứng minh mọi grant vẫn còn hiệu lực. Thay đơn vị, hết hạn quyền tạm thời, đình chỉ nhân viên hoặc giảm hạn mức cần được phản ánh theo độ trễ thu hồi đã cam kết.
+A valid token signature does not prove every grant remains active. Unit transfers, expired temporary permissions, employee suspensions, or lowered limits must take effect within the committed revocation latency.
 
-Nếu thiếu dữ liệu để chứng minh được phép, từ chối hoặc trì hoãn theo hợp đồng; không biến lỗi tải quyền thành mặc định cho phép. Cache quyền cần phạm vi và thời hạn thích hợp, không dùng chung theo tên role rồi trộn tenant hoặc đơn vị.
+If data needed to prove authorization is missing, deny or defer per contract; do not turn permission-loading errors into allow-by-default. Permission caches need proper scoping and TTLs, never keyed solely by role name and mixing tenants or units.
 
-### 8.2. Idempotency không phải một quyền truy cập
+### 8.2. Idempotency is not an access permission
 
-Gửi lại cùng lệnh duyệt cần không tạo thêm quyết định hoặc tác vụ. Khóa API phải gắn chủ thể, thao tác và nội dung; khóa nghiệp vụ và chuyển trạng thái bảo vệ cả khi caller dùng khóa khác.
+Resending the same approve command must not create duplicate decisions or tasks. API keys must bind to subject, action, and content; business locks and state transitions protect even when the caller rotates keys.
 
-Đọc lại kết quả đã lưu vẫn cần kiểm tra quyền xem đối tượng theo chính sách. Biết khóa idempotency hoặc mã quyết định không cho phép người khác xem hoặc tái sử dụng quyết định đó cho hành động mới.
+Reading back a stored result still requires checking object-view permissions per policy. Knowing an idempotency key or decision ID must not allow someone else to view or reuse that decision for a new action.
 
-### 8.3. Quyết định bền vững khác với phiên cá nhân
+### 8.3. Durable decisions differ from personal sessions
 
-Một quyết định đã commit có thể được dịch vụ thực thi sau khi người duyệt hết phiên. Cần định nghĩa liệu quyền bị thu hồi về sau có vô hiệu hóa quyết định chưa thực thi hay không, thay vì để worker tự suy đoán.
+A committed decision may be executed by a service after the approver's session expires. Define whether later permission revocation invalidates unexecuted decisions rather than leaving workers to guess.
 
-Worker dùng danh tính dịch vụ và chính sách hiệu lực quyết định; không mượn token cũ của người dùng. Dù chọn chính sách nào, việc thu hồi không được cho actor tạo thêm lệnh mới bằng bằng chứng cũ ngoài phạm vi.
+Workers use service identities and decision-validity policies; do not borrow stale user tokens. Regardless of the policy chosen, revocation must prevent the actor from creating new commands using stale out-of-scope evidence.
 
-## 9. Bằng chứng để giải thích ai được phép làm gì
+## 9. Evidence to explain who was permitted to do what
 
-Một quyết định duyệt nên truy được:
+An approval decision should trace:
 
 ```text
 actorAccountId, actorPersonId
-người được đại diện và người khởi tạo thực tế nếu có
+impersonated subject and actual initiator if any
 tenantId, unitId, requestId
 action, outcome, reasonCode
-grantId, grantVersion hoặc phiên bản chính sách
+grantId, grantVersion or policy version
 contentVersion, amountVnd
 stateBefore, stateAfter
 operationId, correlationId, decidedAt
 ```
 
-Những dữ liệu này giúp phân biệt “có vai trò duyệt” với “đã dùng grant nào để duyệt đề nghị này”. Chỉ ghi `user=E-12, action=approve` không giải thích được vì sao phạm vi được chấp nhận.
+These fields distinguish "has an approver role" from "used which grant to approve this request." Logging only `user=E-12, action=approve` cannot explain why scope was accepted.
 
-Bằng chứng thành công cần nhất quán với thay đổi đã commit. Dấu vết từ chối cần ghi đúng kết quả và tồn tại theo cơ chế phù hợp khi transaction nghiệp vụ rollback.
+Success evidence must stay consistent with committed changes. Rejection trails must record accurate outcomes and survive via an appropriate mechanism when business transactions roll back.
 
-Không ghi token phiên, bí mật hoặc dữ liệu nhạy cảm không cần thiết. Quyền sửa/xóa lịch sử cần được kiểm soát riêng; người có quyền duyệt không mặc nhiên được sửa bằng chứng của chính mình.
+Do not log session tokens, secrets, or unnecessary sensitive data. History modification/deletion permissions must be separately controlled; someone with approval rights must not automatically edit their own evidence.
 
-Tín hiệu điều tra có thể gồm nhiều lần vượt đơn vị, tự duyệt bằng nhiều tài khoản, chuyển phân công ngay trước duyệt, cặp người lập–duyệt tập trung bất thường hoặc gia tăng sử dụng ngoại lệ. Các tín hiệu đó cần ngữ cảnh; chúng không tự chứng minh mọi hoạt động liên quan là sai.
+Investigative signals can include repeated cross-unit attempts, multi-account self-approvals, reassignments right before approval, unusually concentrated creator–approver pairs, or spikes in exception usage. Those signals require context; they do not automatically prove all related activity is malicious.
 
-## 10. Kiểm thử scenario bằng ma trận quyền và chuỗi thao tác
+## 10. Testing scenarios with an authorization matrix and action sequences
 
-### 10.1. Ma trận tối thiểu cho kịch bản chính
+### 10.1. Minimum matrix for the primary scenario
 
-| Actor và đối tượng | Kết quả mong đợi |
+| Actor and target object | Expected outcome |
 | --- | --- |
-| `E-12` chỉ được duyệt Y, duyệt đề nghị X của người khác | Từ chối do sai phạm vi |
-| `E-12` chỉ được duyệt Y, duyệt đề nghị X do mình lập | Từ chối; không có bằng chứng/tác vụ thành công |
-| `E-12` được cấp thêm quyền duyệt X, duyệt đề nghị X của mình | Vẫn từ chối do tự duyệt |
-| Tài khoản khác của `PERSON-12` duyệt đề nghị của cùng người | Vẫn chặn theo chính sách hai con người độc lập |
-| Người khác có grant X đúng hành động, còn hiệu lực và đủ hạn mức | Cho phép nếu trạng thái và phiên bản cũng đạt |
-| Actor có quyền tạo X và grant duyệt Y hạn mức cao | Không ghép thành quyền duyệt X |
-| Actor có grant duyệt X hạn mức thấp và grant Y hạn mức cao | Không mượn hạn mức Y để duyệt X vượt hạn mức X |
-| Actor tenant khác có cùng tên role và mã đơn vị | Không tác động được đề nghị của `T-01` |
-| Người duyệt hợp lệ gửi phiên bản nội dung cũ | Không chấp nhận nội dung chưa được xem |
-| Đề nghị đã hủy hoặc chưa gửi | Không chuyển thẳng sang `APPROVED` |
-| API sửa bản nháp nhận thêm `approvedBy`, `state`, `createdByPersonId` | Không sửa được trường ngoài quyền để vượt quy tắc |
-| Batch có cả dòng hợp lệ và dòng tự duyệt | Xử lý đúng hợp đồng từng phần/toàn bộ, không bỏ kiểm tra từng dòng |
-| Grant hết hạn hoặc bị vô hiệu hóa | Lệnh mới không dùng được quyền theo hợp đồng hiệu lực |
-| Nguồn quyền lỗi hoặc thiếu thuộc tính quan trọng | Không cho phép mặc định |
-| Retry, hai endpoint hoặc hai worker cùng duyệt một đề nghị | Không tạo hai quyết định mới hoặc tác dụng trùng |
-| Caller gửi message tự nhận đã được duyệt | Không được service có quyền rộng thực hiện khi thiếu nguồn thẩm quyền hợp lệ |
+| `E-12` authorized only for Y, approves someone else's request in X | Rejected due to wrong scope |
+| `E-12` authorized only for Y, approves own request in X | Rejected; no successful evidence/tasks |
+| `E-12` also granted X approval permission, approves own request in X | Still rejected due to self-approval |
+| Another account of `PERSON-12` approves same person's request | Still blocked per two-independent-humans policy |
+| Another user with valid active X grant, matching action and sufficient limit | Permitted if state and version also pass |
+| Actor with X creation permission and high-limit Y approval grant | Cannot combine into X approval permission |
+| Actor with low-limit X approval grant and high-limit Y grant | Cannot borrow Y's limit to approve X beyond X's limit |
+| Actor from another tenant with identical role name and unit code | Cannot affect requests in `T-01` |
+| Valid approver submits stale content version | Unreviewed content not accepted |
+| Cancelled or unsubmitted request | Cannot jump directly to `APPROVED` |
+| Draft-edit API receives extra `approvedBy`, `state`, `createdByPersonId` | Cannot modify out-of-scope fields to bypass rules |
+| Batch containing both valid lines and self-approval lines | Follows partial/all-or-nothing contract without skipping per-line checks |
+| Expired or disabled grant | New commands cannot use permission per validity contract |
+| Permission source fails or misses critical attributes | Not permitted by default |
+| Retries, two endpoints, or two workers approve the same request | Does not create two new decisions or duplicate effects |
+| Caller sends message self-claiming approval | Broad-privilege service does not execute without valid authority source |
 
-Với mọi kết quả từ chối trước thay đổi, kiểm tra cả trạng thái, người duyệt, lịch sử, outbox và tác dụng xuống hệ thống sau. Không chỉ assert mã phản hồi.
+For every pre-mutation rejection, inspect state, approver, history, outbox, and downstream effects. Do not assert only response status codes.
 
-### 10.2. Kiểm thử các thay đổi đơn lẻ trong cùng ngữ cảnh
+### 10.2. Test single-factor variations within the same context
 
-Bắt đầu từ một trường hợp được phép, rồi lần lượt đổi đúng một yếu tố: tenant, đơn vị, chủ thể, quan hệ người lập, hạn mức, trạng thái hoặc phiên bản. Mỗi biến thể cần một kết quả dự kiến rõ.
+Start from an allowed case, then vary exactly one factor at a time: tenant, unit, subject, creator relationship, limit, state, or version. Each variant needs a clear expected outcome.
 
-Cũng cần trường hợp nhiều grant để phát hiện phép ghép quyền sai. Chỉ kiểm thử mỗi tài khoản có đúng một role thường không bộc lộ lỗi của tài khoản đa nhiệm.
+Include multi-grant cases as well to uncover flawed permission merging. Testing only accounts with a single role often misses bugs affecting multi-assignment accounts.
 
-### 10.3. Chọn tầng kiểm thử phù hợp
+### 10.3. Choose appropriate test layers
 
-Kiểm thử đơn vị xác minh hàm policy bằng dữ liệu actor/grant/đối tượng rõ ràng và thời gian cố định. Kiểm tra ngay trước, đúng thời điểm và sau hạn quyền theo quy ước đã chọn.
+Unit tests verify policy functions with explicit actor/grant/object inputs and fixed timestamps. Test immediately before, at, and after permission expiration per chosen boundary conventions.
 
-Kiểm thử API xác minh danh tính không lấy từ JSON, tenant được kiểm tra, trường hệ thống không bị gán và mọi đường gọi đều thực thi chính sách.
+API tests verify identity is not read from JSON, tenant is checked, system fields cannot be bound, and all call paths enforce policy.
 
-Kiểm thử tích hợp cơ sở dữ liệu xác minh khóa, phiên bản, rollback và ghi bằng chứng nguyên tử. Khi kiểm tra duyệt cạnh tranh hoặc sửa nội dung cạnh tranh, cần transaction độc lập và điểm đồng bộ có chủ đích.
+Database integration tests verify locking, versioning, rollbacks, and atomic evidence persistence. When testing concurrent approval or concurrent content modification, use independent transactions and deliberate synchronization points.
 
-Kiểm thử worker/batch và phục hồi xác minh việc truyền nguồn thẩm quyền, hiệu lực quyết định, retry và trạng thái sau lỗi. Các tình huống trong bài là đặc tả kiểm thử, chưa phải kết quả thực thi của một hệ thống cụ thể.
+Worker/batch and recovery tests verify propagation of authority sources, decision validity, retries, and post-failure states. Scenarios in this lesson are test specifications, not execution results from a specific system.
 
-## 11. Ưu tiên và xử lý khi phát hiện lạm dụng quyền
+## 11. Prioritizing and responding when privilege abuse is found
 
-Mức ảnh hưởng phụ thuộc quyền sai mở được điều gì: chỉ đọc thêm một dữ liệu, thay đổi quyết định, cấp thêm năng lực hay phát tác dụng khó đảo ngược. Cần xem cả tác động trực tiếp và những bước phía sau tin vào quyết định sai đó.
+Severity depends on what the wrong permission unlocks: reading extra data, altering a decision, granting further capabilities, or emitting hard-to-reverse side effects. Examine both direct impact and downstream steps trusting that erroneous decision.
 
-Khi xác định một đường lách, giới hạn hoặc sửa đường thực thi bị ảnh hưởng, rồi rà những đường gây cùng hành động. Vá một nút UI hoặc một URL không đủ nếu endpoint batch hay công cụ nội bộ vẫn ghi trực tiếp.
+When a bypass path is identified, restrict or fix the affected execution path, then audit other paths causing the same action. Patching a UI button or single URL is insufficient if batch endpoints or internal tools still write directly.
 
-Đối soát những quyết định liên quan theo grant, phạm vi, người lập–duyệt và phiên bản tại thời điểm đó. Đừng kết luận mọi quyết định của tài khoản nhiều vai trò đều sai; cũng đừng chỉ sửa trạng thái rồi xóa bằng chứng về tác dụng đã phát.
+Reconcile related decisions by grant, scope, creator–approver pair, and version at that time. Do not assume every decision from a multi-role account is invalid; nor simply flip statuses back while erasing evidence of emitted side effects.
 
-Nếu cần thu hồi quyền hoặc đình chỉ actor, xử lý phiên, cache và công việc đang chờ theo chính sách. Các tác dụng đã ra ngoài có thể cần quy trình khắc phục riêng; thay role không tự đảo ngược một lệnh mua hay thanh toán.
+If permissions must be revoked or an actor suspended, handle sessions, caches, and pending jobs per policy. External side effects may require separate remediation workflows; changing a role does not automatically reverse a purchase order or payment.
 
-Quyền quản trị trực tiếp database hoặc lịch sử có thể nằm ngoài ranh giới service layer. Cần xác định và quản lý các năng lực đó thay vì cho rằng một hàm policy đủ chống người có thể sửa tùy ý dữ liệu và bằng chứng.
+Direct database or history admin privileges may sit outside the service-layer boundary. Identify and govern those capabilities rather than assuming a policy function defends against users who can arbitrarily mutate records and evidence.
 
-Sau khắc phục, giữ kiểm thử hồi quy gắn với điều kiện cụ thể đã bị bỏ qua: phạm vi grant, không tự duyệt hoặc nguồn thẩm quyền. Số request bị chặn không phải tiêu chí duy nhất; người duyệt hợp lệ vẫn phải hoàn thành được công việc đúng.
+After remediation, retain regression tests tied to the exact bypassed condition: grant scope, no self-approval, or authority source. Blocked request count is not the sole metric; valid approvers must still complete legitimate work properly.
 
-## 12. Mẫu viết privilege abuse scenario
+## 12. Template for writing a privilege abuse scenario
 
 ```text
-Actor và quyền hợp lệ ban đầu:
-  Tài khoản, con người, role/grant và phạm vi nào thực sự được cấp?
+Actor and initial legitimate permissions:
+  Which account, human identity, role/grant, and scope are actually granted?
 
-Tài sản/đối tượng:
-  Dữ liệu, quyết định, tiền hoặc quyền nào sẽ bị ảnh hưởng?
+Asset/object:
+  Which data, decision, money, or permission will be affected?
 
-Kết quả bị cấm:
-  Hành động nào trên đối tượng nào là ngoài thẩm quyền?
+Prohibited outcome:
+  Which action on which object exceeds authority?
 
-Tiền điều kiện và chuỗi hành động:
-  Actor tận dụng chức năng, grant, chế độ đại diện hoặc đường gọi nào?
+Preconditions and action sequence:
+  Which feature, grant, impersonation mode, or call path does the actor use?
 
-Giả định sai:
-  Hệ thống nhầm đăng nhập với được phép, gom quyền sai phạm vi,
-  bỏ quan hệ đối tượng hay bỏ điều kiện nghiệp vụ ở đâu?
+Flawed assumption:
+  Where does the system confuse authentication with authorization, merge wrong-scope grants,
+  omit object relationships, or skip business conditions?
 
-Quyết định đúng:
-  Căn cứ grant, tenant, đối tượng, hạn mức, trạng thái,
-  phiên bản và tách biệt trách nhiệm phải đồng thời thỏa gì?
+Correct decision:
+  Which grant basis, tenant, object, limit, state,
+  version, and separation of duties must hold simultaneously?
 
-Điểm thực thi và tính nhất quán:
-  UI, API, batch, service và worker được bảo vệ như thế nào?
-  Điều kiện được giữ tới lúc commit và tạo tác dụng ra sao?
+Enforcement points and consistency:
+  How are UI, API, batch, service, and worker protected?
+  How are conditions preserved until commit and side-effect emission?
 
-Bằng chứng và kiểm thử:
-  Grant nào giải thích được quyết định?
-  Trường hợp được phép và bị cấm được chứng minh bằng dữ liệu nào?
+Evidence and testing:
+  Which grant explains the decision?
+  Which data proves both permitted and prohibited cases?
 ```
 
-Một kịch bản lạm dụng quyền được mô tả tốt làm rõ **quyền được cấp, ngữ cảnh áp dụng và điều kiện cấm vượt qua**. Khi những yếu tố đó được thực thi cùng nhau ở thao tác nghiệp vụ, một vai trò hợp lệ không còn dễ bị dùng làm căn cứ cho hành động sai đối tượng hoặc sai trách nhiệm.
+A well-described privilege abuse scenario clarifies **granted permissions, applicable context, and conditions prohibited from bypass**. When those factors are enforced together at business operations, a legitimate role can no longer easily be used as grounds for acting on the wrong object or outside proper duties.

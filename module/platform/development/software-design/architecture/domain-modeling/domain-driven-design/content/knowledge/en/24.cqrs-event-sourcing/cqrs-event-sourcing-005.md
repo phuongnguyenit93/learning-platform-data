@@ -1,28 +1,28 @@
-# Phân biệt Event Sourcing với Domain Event và nhật ký kiểm toán
+# Distinguishing Event Sourcing from Domain Events and Audit Logs
 
-Trong Domain-Driven Design (DDD), **Domain Event**, **Event Sourcing** và **Audit Log** đều có thể ghi lại điều đã xảy ra, nhưng chúng giải quyết những bài toán khác nhau. Domain Event mô tả một sự thật có ý nghĩa nghiệp vụ; Event Sourcing là cách lưu trạng thái của một đối tượng bằng chuỗi sự kiện bất biến; Audit Log ghi dấu vết hoạt động để trả lời ai đã làm gì, khi nào, từ đâu và kết quả ra sao.
+In Domain-Driven Design (DDD), **Domain Event**, **Event Sourcing**, and **Audit Log** can all record what happened, yet they solve different problems. A Domain Event describes a business-meaningful fact; Event Sourcing is a way to persist an object's state as a sequence of immutable events; an Audit Log records an activity trail to answer who did what, when, from where, and with what outcome.
 
-Một ứng dụng có thể phát Domain Event mà vẫn lưu trạng thái hiện tại bằng các bản ghi CRUD thông thường. Một ứng dụng dùng Event Sourcing có thể dùng các sự kiện nghiệp vụ để dựng lại Aggregate, nhưng vẫn cần Audit Log riêng cho truy cập, thao tác quản trị và các lần bị từ chối. Không nên coi ba khái niệm là ba tên gọi cho cùng một cơ chế.
+An application can emit Domain Events while still persisting current state in regular CRUD records. An application using Event Sourcing can use business events to rebuild Aggregates, yet still need a separate Audit Log for accesses, administrative actions, and rejected attempts. Do not treat these three concepts as three names for the same mechanism.
 
-## 1. Ba khái niệm trả lời ba câu hỏi khác nhau
+## 1. Three Concepts Answer Three Different Questions
 
-| Khái niệm | Câu hỏi chính | Vai trò |
+| Concept | Primary Question | Role |
 | --- | --- | --- |
-| Domain Event | Sự việc nghiệp vụ nào đã xảy ra? | Diễn đạt sự thật trong ngôn ngữ miền và có thể kích hoạt xử lý tiếp theo |
-| Event Sourcing | Trạng thái hiện tại được hình thành từ những sự kiện nào? | Lưu chuỗi sự kiện làm nguồn dữ liệu chính để dựng lại trạng thái |
-| Audit Log | Ai đã thực hiện hoặc cố thực hiện hành động gì, khi nào và với kết quả nào? | Truy vết, điều tra, kiểm soát và đáp ứng yêu cầu kiểm toán |
+| Domain Event | What business fact occurred? | Expresses a fact in the domain language and may trigger downstream processing |
+| Event Sourcing | Which events formed the current state? | Stores a sequence of events as the primary data source to rebuild state |
+| Audit Log | Who performed or attempted what action, when, and with what result? | Traceability, investigation, control, and meeting audit requirements |
 
-Ví dụ trong hệ thống đơn hàng:
+Example in an order system:
 
-- Domain Event: đơn hàng đã được xác nhận, một dòng hàng đã được thêm hoặc đơn đã bị hủy.
-- Event Sourcing: lưu lần lượt các sự kiện làm thay đổi Aggregate Order để có thể dựng lại trạng thái của đơn tại một thời điểm.
-- Audit Log: ghi người dùng nào đã yêu cầu hủy đơn, thao tác được thực hiện từ kênh nào, quyền nào được kiểm tra và yêu cầu được chấp nhận hay từ chối.
+- Domain Event: the order was confirmed, an order line was added, or the order was cancelled.
+- Event Sourcing: sequentially storing the events that mutate the Order Aggregate so the order's state can be reconstructed at a point in time.
+- Audit Log: recording which user requested order cancellation, which channel the operation came from, which permissions were checked, and whether the request was accepted or denied.
 
-Một sự kiện nghiệp vụ có thể là đầu vào của Event Sourcing, nhưng không phải mọi Domain Event đều phải được lưu trong event store. Một Audit Log cũng có thể ghi một hành động liên quan đến Domain Event, nhưng nó có mục tiêu và cấu trúc khác.
+A business event can be an input to Event Sourcing, yet not every Domain Event has to be stored in an event store. An Audit Log can also record an action related to a Domain Event, though it has a different purpose and structure.
 
-## 2. Domain Event là sự thật nghiệp vụ đã xảy ra
+## 2. Domain Events Are Business Facts That Occurred
 
-Domain Event biểu diễn một sự việc có ý nghĩa trong một Bounded Context. Tên sự kiện thường diễn đạt điều đã xảy ra, chẳng hạn:
+A Domain Event represents a meaningful occurrence within a Bounded Context. Event names usually express what happened, such as:
 
 - OrderSubmitted
 - OrderConfirmed
@@ -31,15 +31,15 @@ Domain Event biểu diễn một sự việc có ý nghĩa trong một Bounded C
 - ShipmentDispatched
 - CustomerCreditLimitChanged
 
-Event thường mang định danh đối tượng, dữ kiện nghiệp vụ cần thiết và thời điểm xảy ra. Nó có thể được phát ra trong hệ thống CRUD thông thường sau khi một thay đổi được commit thành công.
+Events typically carry the target identifier, necessary business facts, and occurrence timestamp. They can be emitted in a regular CRUD system after a change commits successfully.
 
-Ví dụ, một ứng dụng dùng JPA lưu Order vào bảng orders. Sau khi cập nhật thành công, ứng dụng có thể công bố OrderConfirmed để Fulfillment tạo yêu cầu chuẩn bị hàng. Ứng dụng đó đang dùng Domain Event và có thể dùng transactional outbox, nhưng chưa phải Event Sourcing nếu trạng thái Order vẫn được lưu trực tiếp như một bản ghi hiện tại và không được dựng lại từ event stream.
+For example, an application uses JPA to save Order into an orders table. After a successful update, the application can publish OrderConfirmed so Fulfillment creates a preparation request. That application is using Domain Events and possibly a transactional outbox, yet it is not Event Sourcing if Order state is still stored directly as a current record and is not rebuilt from an event stream.
 
-Domain Event giúp các phần của hệ thống phản ứng với sự thật nghiệp vụ mà không cần gọi trực tiếp lẫn nhau. Tuy nhiên, sự kiện được công bố không tự động trở thành nguồn dữ liệu chính thức để khôi phục toàn bộ Aggregate.
+Domain Events allow parts of a system to react to business facts without directly calling each other. However, published events do not automatically become the authoritative data source to restore the entire Aggregate.
 
-## 3. Event Sourcing là cách lưu trạng thái
+## 3. Event Sourcing Is a Way to Store State
 
-Với cách lưu CRUD, ứng dụng thường ghi trạng thái mới vào bản ghi:
+With CRUD storage, an application typically writes the new state into a record:
 
 ~~~text
 orders
@@ -48,9 +48,9 @@ order_id | status     | total_amount | version
 O-1001   | CONFIRMED  | 1250000      | 4
 ~~~
 
-Sau khi cập nhật, giá trị cũ của status hoặc total_amount có thể bị ghi đè, trừ khi hệ thống lưu thêm lịch sử riêng.
+After an update, old values of status or total_amount may be overwritten unless the system stores separate history.
 
-Với Event Sourcing, hệ thống lưu các sự kiện làm thay đổi Aggregate theo thứ tự:
+With Event Sourcing, the system stores the events that changed the Aggregate in order:
 
 ~~~text
 Order stream: O-1001
@@ -61,57 +61,57 @@ Order stream: O-1001
 4  OrderConfirmed
 ~~~
 
-Trạng thái hiện tại được dựng bằng cách áp dụng lần lượt các sự kiện. Event stream là nguồn dữ liệu chính; bảng trạng thái hiện tại hoặc read model nếu có chỉ là projection có thể được tạo lại từ stream.
+Current state is constructed by applying events sequentially. The event stream is the primary data source; current-state tables or read models, if any, are merely projections that can be recreated from the stream.
 
-Điểm cốt lõi của Event Sourcing không phải là “có lưu event”, mà là **lưu các thay đổi trạng thái dưới dạng sự kiện và dùng chúng để tái dựng trạng thái**.
+The essence of Event Sourcing is not "saving events", but **persisting state changes as events and using them to reconstruct state**.
 
-## 4. Event Sourcing không đồng nghĩa với việc phát Domain Event
+## 4. Event Sourcing Does Not Mean Emitting Domain Events
 
-Hai cách triển khai sau khác nhau:
+The following two implementations differ:
 
-**Ứng dụng CRUD có Domain Event**
+**CRUD Application with Domain Events**
 
-1. Nạp Order từ bảng.
-2. Gọi hành vi confirm.
-3. Cập nhật bản ghi Order.
-4. Lưu OrderConfirmed vào outbox hoặc công bố sau commit.
-5. Consumer nhận event để xử lý tiếp.
+1. Load Order from the table.
+2. Invoke confirm behavior.
+3. Update the Order record.
+4. Save OrderConfirmed in an outbox or publish after commit.
+5. Consumers receive the event for follow-up processing.
 
-**Ứng dụng Event Sourcing**
+**Event Sourcing Application**
 
-1. Nạp các sự kiện của stream Order.
-2. Dựng Aggregate hiện tại bằng cách replay.
-3. Gọi hành vi confirm.
-4. Aggregate tạo sự kiện OrderConfirmed nếu hành động hợp lệ.
-5. Append sự kiện vào stream với expected version.
-6. Cập nhật projection hoặc công bố sự kiện cho consumer.
+1. Load events from the Order stream.
+2. Reconstruct the current Aggregate by replaying them.
+3. Invoke confirm behavior.
+4. The Aggregate produces OrderConfirmed if the action is valid.
+5. Append the event to the stream with expected version.
+6. Update projections or publish the event to consumers.
 
-Ở ứng dụng CRUD, trạng thái bản ghi là nguồn dữ liệu chính. Ở ứng dụng Event Sourcing, event stream là nguồn dữ liệu chính và trạng thái hiện tại được suy ra từ stream.
+In a CRUD application, the record's state is the primary data source. In an Event Sourcing application, the event stream is the primary data source and current state is derived from the stream.
 
-Do đó:
+Therefore:
 
-- Có Domain Event không chứng minh hệ thống dùng Event Sourcing.
-- Dùng Event Sourcing thường cần event có đủ thông tin để dựng lại trạng thái.
-- Integration Event công bố ra ngoài có thể khác event nội bộ được lưu trong stream.
-- Một hệ thống Event Sourcing vẫn có thể tạo read model, audit log và message tích hợp riêng.
+- Having Domain Events does not prove a system uses Event Sourcing.
+- Using Event Sourcing usually requires events to carry enough information to rebuild state.
+- Integration Events published externally can differ from internal events stored in the stream.
+- An Event Sourcing system can still produce read models, audit logs, and integration messages separately.
 
-## 5. Event Store lưu gì?
+## 5. What Does an Event Store Persist?
 
-Event Store lưu các sự kiện thuộc stream của Aggregate hoặc một thực thể được quản lý theo lịch sử. Một event record thường cần:
+An Event Store persists events belonging to an Aggregate's stream or an entity managed by history. An event record typically needs:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| stream_id / aggregate_id | Định danh stream hoặc Aggregate |
-| stream_version | Vị trí hoặc version của event trong stream |
-| event_id | Định danh duy nhất của event |
-| event_type | Loại sự kiện |
-| event_version | Phiên bản schema của loại event |
-| payload | Dữ kiện cần để áp dụng sự kiện |
-| occurred_at | Thời điểm nghiệp vụ xảy ra |
-| recorded_at | Thời điểm event được ghi vào store |
-| metadata | Correlation, causation, actor hoặc thông tin truy vết phù hợp |
+| stream_id / aggregate_id | Identifier of the stream or Aggregate |
+| stream_version | Position or version of the event in the stream |
+| event_id | Unique identifier of the event |
+| event_type | Event type |
+| event_version | Schema version of the event type |
+| payload | Facts needed to apply the event |
+| occurred_at | Business timestamp when it occurred |
+| recorded_at | Timestamp when the event was written to the store |
+| metadata | Correlation, causation, actor, or appropriate tracing information |
 
-Ví dụ cấu trúc logic:
+Logical structure example:
 
 ~~~json
 {
@@ -134,13 +134,13 @@ Ví dụ cấu trúc logic:
 }
 ~~~
 
-Đây là dạng minh họa; event store cụ thể có thể tổ chức payload, metadata và index khác nhau. Không nên đưa mọi thông tin cá nhân hoặc dữ liệu nhạy cảm vào event chỉ vì thuận tiện cho replay.
+This is an illustrative format; concrete event stores may organize payloads, metadata, and indexes differently. Do not put all personal information or sensitive data into events just to make replay convenient.
 
-## 6. Dựng lại Aggregate bằng event replay
+## 6. Rebuilding an Aggregate via Event Replay
 
-Khi cần tải Order, ứng dụng lấy các event trong stream theo đúng thứ tự rồi áp dụng vào một Aggregate mới. Các hàm áp dụng sự kiện phải có kết quả xác định dựa trên event và trạng thái trước đó.
+When Order needs to be loaded, the application fetches events in the stream in exact order and applies them to a new Aggregate. Event-application functions must produce deterministic results based on the event and prior state.
 
-Ví dụ các event:
+Event examples:
 
 ~~~java
 public sealed interface OrderEvent
@@ -164,7 +164,7 @@ public record OrderConfirmed(
 ) implements OrderEvent {}
 ~~~
 
-Aggregate có thể áp dụng chúng như sau:
+The Aggregate can apply them as follows:
 
 ~~~java
 public final class Order {
@@ -199,76 +199,76 @@ public final class Order {
 }
 ~~~
 
-Ví dụ dùng pattern matching trong switch, cần Java 21 trở lên. Đây là minh họa rút gọn: mã thật cần kiểm tra thứ tự, dữ liệu thiếu, event không được hỗ trợ và các bất biến khi dựng lại. Phương thức apply dùng cho replay thường chỉ áp dụng sự kiện đã được chấp nhận; nó không thay thế phương thức nghiệp vụ như confirm() vốn kiểm tra điều kiện và quyết định có tạo event hay không.
+This example uses pattern matching in switch, requiring Java 21 or later. This is a simplified illustration: real code must verify ordering, missing data, unsupported events, and invariants during reconstruction. The apply method used for replay typically only applies already-accepted events; it does not replace business methods such as confirm(), which validate conditions and decide whether to create an event.
 
-Quy trình ra quyết định thường có hai phần:
+The decision process usually has two parts:
 
-1. Hành vi nghiệp vụ kiểm tra trạng thái hiện tại và tạo các event mới nếu hợp lệ.
-2. Hàm apply áp dụng event đã được tạo hoặc đã đọc từ store để cập nhật trạng thái trong bộ nhớ.
+1. Business behavior inspects current state and creates new events if valid.
+2. The apply function applies created events or events read from the store to update in-memory state.
 
-Tách hai trách nhiệm này giúp replay không vô tình chạy lại side effect như gửi email, gọi thanh toán hoặc đọc thời gian hệ thống.
+Separating these two responsibilities prevents replay from accidentally re-running side effects such as sending emails, calling payments, or reading system time.
 
-## 7. Event stream có thứ tự và concurrency control
+## 7. Event Streams Have Order and Concurrency Control
 
-Các event trong cùng một stream cần một thứ tự xác định. Version tăng dần giúp xác định trạng thái nào đã được ghi và phát hiện hai command cùng sửa một Aggregate từ cùng một version.
+Events within the same stream need a deterministic order. Increasing versions identify which state has been recorded and detect two commands concurrently modifying an Aggregate from the same version.
 
-Ví dụ:
+Example:
 
-| Transaction | Version đã đọc | Thao tác append | Kết quả |
+| Transaction | Version Read | Append Operation | Result |
 | --- | ---: | --- | --- |
-| A | 7 | Append OrderConfirmed với expected version 7 | Thành công, version mới 8 |
-| B | 7 | Append OrderLineAdded với expected version 7 | Conflict vì stream đã ở version 8 |
+| A | 7 | Append OrderConfirmed with expected version 7 | Succeeds, new version 8 |
+| B | 7 | Append OrderLineAdded with expected version 7 | Conflict because stream is already at version 8 |
 
-Transaction B cần tải lại stream, dựng lại Aggregate và đánh giá command trên trạng thái mới. Không được append event dựa trên snapshot cũ chỉ để tránh conflict.
+Transaction B must reload the stream, reconstruct the Aggregate, and evaluate the command against the new state. Do not append events based on an old snapshot just to avoid conflicts.
 
-Expected version bảo vệ thứ tự trong một stream. Nó không tự tạo ra thứ tự toàn cục giữa các Aggregate khác nhau. Nếu quy trình phụ thuộc nhiều stream, cần correlation/causation metadata và cơ chế điều phối riêng.
+Expected version protects order within one stream. It does not automatically establish a global order across different Aggregates. If a workflow depends on multiple streams, correlation/causation metadata and dedicated coordination mechanisms are required.
 
-## 8. Snapshot giúp tăng tốc, không thay thế event stream
+## 8. Snapshots Speed Up Loading Without Replacing the Event Stream
 
-Một Aggregate có hàng trăm nghìn event sẽ tốn thời gian replay nếu mỗi lần nạp đều đọc từ đầu. Snapshot lưu trạng thái đã dựng tại một version nhất định để giảm số event cần áp dụng.
+An Aggregate with hundreds of thousands of events will take time to replay if every load reads from the beginning. A snapshot stores the built state at a given version to reduce the number of events that must be applied.
 
-Ví dụ:
+Example:
 
 ~~~text
 Stream version 1 ... 5000
           |
           v
-Snapshot tại version 5000
+Snapshot at version 5000
           |
           v
-Khi nạp lại: đọc snapshot + replay event 5001 ... version hiện tại
+On reload: read snapshot + replay events 5001 ... current version
 ~~~
 
-Snapshot là dữ liệu dẫn xuất. Event stream vẫn là nguồn lịch sử chính. Nếu snapshot bị hỏng hoặc không còn tương thích, hệ thống có thể tạo lại từ event stream, miễn là còn giữ được các event và logic chuyển đổi cần thiết.
+A snapshot is derived data. The event stream remains the primary historical source. If a snapshot is corrupted or incompatible, the system can recreate it from the event stream, provided the events and conversion logic remain available.
 
-Snapshot cần lưu version tương ứng và phiên bản cấu trúc. Không được áp dụng lại các event đã nằm trong snapshot vì sẽ làm trạng thái bị nhân đôi.
+Snapshots must record their corresponding version and structural schema version. Do not re-apply events already included in the snapshot, as doing so will double-apply state changes.
 
-## 9. Domain Event, Event Sourced Event và Integration Event
+## 9. Domain Events, Event-Sourced Events, and Integration Events
 
-Các thuật ngữ này có thể gần nhau nhưng nên phân biệt theo mục đích:
+These terms can appear similar yet should be distinguished by purpose:
 
-| Loại | Mục tiêu | Đặc điểm |
+| Type | Goal | Characteristics |
 | --- | --- | --- |
-| Domain Event | Diễn đạt sự thật có ý nghĩa trong mô hình miền | Dùng ngôn ngữ bounded context, có thể tồn tại trong hệ CRUD |
-| Event Sourced Event | Lưu thay đổi cần thiết để tái dựng Aggregate | Là dữ liệu lịch sử chính của stream, cần replay được |
-| Integration Event | Công bố thông tin cho context hoặc hệ thống khác | Là hợp đồng bên ngoài, cần ổn định và tương thích |
+| Domain Event | Express a meaningful fact in the domain model | Uses bounded context language; can exist in CRUD systems |
+| Event-Sourced Event | Persist changes needed to reconstruct an Aggregate | Primary historical data of a stream; must be replayable |
+| Integration Event | Publish information to other contexts or systems | External contract; must be stable and compatible |
 
-Một event như OrderConfirmed có thể vừa là Domain Event vừa là Event Sourced Event. Tuy nhiên, event store có thể cần dữ kiện nội bộ phục vụ replay mà consumer bên ngoài không nên biết. Adapter có thể chuyển nó thành Integration Event với payload nhỏ và ổn định hơn.
+An event like OrderConfirmed can be both a Domain Event and an Event-Sourced Event. However, an event store may require internal facts for replay that external consumers should not know. An adapter can translate it into an Integration Event with a smaller, more stable payload.
 
-Không nên cho consumer truy cập trực tiếp event store nội bộ chỉ vì nó muốn nhận thông báo. Hãy công bố hợp đồng tích hợp qua broker/API và quản lý version riêng.
+Do not let consumers access the internal event store directly simply because they want notifications. Publish integration contracts via a broker/API and manage their versions separately.
 
-## 10. Audit Log ghi dấu vết ai, làm gì và kết quả ra sao
+## 10. Audit Logs Trace Who, Did What, and What Resulted
 
-Audit Log tập trung vào khả năng truy vết và kiểm soát. Nó thường trả lời:
+An Audit Log focuses on traceability and control. It typically answers:
 
-- Ai thực hiện hành động hoặc gửi yêu cầu?
-- Hành động nào được yêu cầu?
-- Đối tượng hoặc tài nguyên nào bị tác động?
-- Hành động xảy ra lúc nào và từ kênh nào?
-- Kết quả là thành công, bị từ chối hay thất bại?
-- Quyền nào hoặc lý do nào liên quan đến quyết định?
+- Who performed the action or submitted the request?
+- Which action was requested?
+- Which object or resource was affected?
+- When and from which channel did the action occur?
+- Was the result success, denied, or failed?
+- Which permissions or reasons were involved in the decision?
 
-Ví dụ một audit record:
+Example audit record:
 
 ~~~json
 {
@@ -285,251 +285,251 @@ Ví dụ một audit record:
 }
 ~~~
 
-Audit Log có thể ghi cả hành động bị từ chối hoặc hành động chỉ đọc, trong khi Domain Event thường ghi nhận sự thật nghiệp vụ đã xảy ra. Ví dụ, người dùng cố truy cập hồ sơ khách hàng nhưng bị từ chối là một sự kiện audit quan trọng; nó không nhất thiết là Domain Event của Customer Management.
+Audit Logs can record denied actions or read-only actions, whereas Domain Events normally record business facts that occurred. For instance, a user attempting to access a customer profile and being denied is an important audit event; it is not necessarily a Domain Event of Customer Management.
 
-Audit Log cũng có thể ghi ai đã phê duyệt một thay đổi. Domain Event PriceAdjustmentApproved mô tả sự thật nghiệp vụ; audit record có thể ghi danh tính người phê duyệt, vai trò, phiên đăng nhập và kết quả kiểm tra quyền.
+Audit Logs can also record who approved a change. The Domain Event PriceAdjustmentApproved describes the business fact; the audit record can capture the approver's identity, role, login session, and authorization check result.
 
-## 11. Event Store không tự động thay thế Audit Log
+## 11. Event Stores Do Not Automatically Replace Audit Logs
 
-Event stream có thể chứa actorId hoặc correlationId, nhưng thường không ghi đầy đủ mọi hoạt động cần kiểm toán. Ví dụ:
+An event stream might contain actorId or correlationId, yet usually does not record every activity requiring auditing. For example:
 
-- Một người dùng mở màn hình xem đơn hàng nhưng không làm thay đổi Aggregate.
-- Một yêu cầu cập nhật bị từ chối trước khi tạo event.
-- Một quản trị viên thay đổi quyền truy cập.
-- Một truy vấn dữ liệu nhạy cảm được thực hiện.
-- Một tiến trình hệ thống chạy thao tác bảo trì hoặc replay.
+- A user opens an order view screen without changing the Aggregate.
+- An update request is rejected before creating an event.
+- An administrator modifies access permissions.
+- A sensitive data query is executed.
+- A system process runs maintenance or replay operations.
 
-Những hoạt động này có thể cần audit record, dù không làm thay đổi trạng thái Aggregate.
+These activities may require audit records even though they do not alter Aggregate state.
 
-Ngược lại, Event Sourcing cần lưu mọi thay đổi trạng thái có ý nghĩa đối với Aggregate, kể cả thay đổi do hệ thống tự động hoặc quy trình nền tạo ra. Audit Log có thể không đủ dữ kiện hoặc không có cấu trúc phù hợp để replay trạng thái.
+Conversely, Event Sourcing must record every meaningful state change to the Aggregate, including changes generated by automated systems or background processes. An Audit Log may lack sufficient facts or an appropriate structure for state replay.
 
-Không nên lấy event store làm audit log duy nhất nếu yêu cầu kiểm toán cần theo dõi truy cập, hành động bị từ chối, danh tính actor hoặc thay đổi quyền. Cũng không nên dùng audit log như nguồn để dựng lại Aggregate nếu nó không được thiết kế cho mục tiêu đó.
+Do not rely on an event store as the sole audit log if auditing requirements call for tracking reads, denied actions, actor identities, or permission changes. Equally, do not use an audit log as the source to rebuild Aggregates if it was not designed for that purpose.
 
-## 12. So sánh Event Store và Audit Log
+## 12. Comparing Event Stores and Audit Logs
 
-| Tiêu chí | Event Store | Audit Log |
+| Criterion | Event Store | Audit Log |
 | --- | --- | --- |
-| Mục tiêu chính | Dựng lại trạng thái nghiệp vụ | Truy vết và kiểm toán hoạt động |
-| Nội dung | Event biểu diễn thay đổi trạng thái | Actor, action, resource, outcome, reason và metadata |
-| Đơn vị tổ chức | Stream theo Aggregate hoặc entity | Nhật ký theo actor, resource, thời gian hoặc phạm vi hệ thống |
-| Thứ tự | Thứ tự trong stream là quan trọng | Thời điểm và chuỗi truy vết quan trọng; không nhất thiết tạo state stream |
-| Replay | Có thể dựng lại Aggregate từ đầu | Thường không dùng để dựng Aggregate |
-| Hành động bị từ chối | Không nhất thiết có event state change | Thường cần được ghi nếu thuộc phạm vi audit |
-| Đọc dữ liệu | Tái dựng state, projection và lịch sử miền | Điều tra, truy vấn và báo cáo kiểm toán |
-| Bảo vệ | Append-only, version và kiểm soát stream | Kiểm soát truy cập, chống sửa đổi và lưu giữ theo chính sách |
+| Primary goal | Reconstruct business state | Trace and audit activities |
+| Content | Events representing state changes | Actor, action, resource, outcome, reason, and metadata |
+| Unit of organization | Streams per Aggregate or entity | Logs by actor, resource, time, or system scope |
+| Ordering | Order within a stream is critical | Timestamps and trace chains matter; does not necessarily form a state stream |
+| Replay | Can rebuild Aggregates from scratch | Usually not used to rebuild Aggregates |
+| Denied actions | Do not necessarily produce state-change events | Usually must be recorded if in audit scope |
+| Reading data | Reconstruct state, projections, and domain history | Investigation, queries, and audit reports |
+| Protection | Append-only, versioning, and stream controls | Access control, tamper resistance, and policy-based retention |
 
-Hai kho có thể liên kết bằng correlationId hoặc resourceId, nhưng nên giữ mục đích và quyền truy cập riêng.
+Both stores can be linked via correlationId or resourceId, yet should keep separate purposes and access permissions.
 
-## 13. Event Sourcing thường kết hợp CQRS, nhưng không đồng nghĩa CQRS
+## 13. Event Sourcing Often Pairs with CQRS, Yet Is Not CQRS
 
-CQRS tách mô hình ghi (command model) khỏi mô hình đọc (query model). Event Sourcing lưu trạng thái bằng event stream. Hai kiến trúc có thể kết hợp, nhưng mỗi khái niệm độc lập:
+CQRS separates the write model (command model) from the read model (query model). Event Sourcing stores state via event streams. The two architectures can be combined, yet each concept is independent:
 
-- Có thể dùng CQRS với database CRUD thông thường.
-- Có thể dùng Event Sourcing và tạo projection để đọc.
-- Có thể dùng Event Sourcing mà không triển khai đầy đủ hai service riêng cho command và query.
-- Có thể dùng Domain Event trong ứng dụng không có CQRS lẫn Event Sourcing.
+- You can use CQRS with a normal CRUD database.
+- You can use Event Sourcing and create projections for reading.
+- You can use Event Sourcing without deploying two separate services for commands and queries.
+- You can use Domain Events in an application with neither CQRS nor Event Sourcing.
 
-Khi kết hợp CQRS và Event Sourcing, command xử lý hành vi trên Aggregate được dựng từ stream. Sau khi append event, projection cập nhật read model. Read model có thể trễ so với write model, nên API cần thể hiện eventual consistency nếu người dùng vừa ghi xong và đọc lại ngay.
+When combining CQRS and Event Sourcing, commands execute behaviors on Aggregates built from streams. After appending events, projections update read models. Read models can lag behind the write model, so APIs must reflect eventual consistency if users write and immediately read back.
 
-Không nên chọn CQRS hoặc Event Sourcing chỉ vì chúng thường xuất hiện cùng nhau. Hãy bắt đầu từ nhu cầu lịch sử, truy vấn, audit và khả năng thay đổi của miền.
+Do not adopt CQRS or Event Sourcing just because they frequently appear together. Start from the domain's history, query, audit, and changeability needs.
 
-## 14. Projection và read model được dựng từ event
+## 14. Projections and Read Models Built from Events
 
-Một projection là mô hình dẫn xuất từ event stream hoặc integration event. Ví dụ, OrderSummary có thể lưu mã đơn, tên khách hàng, tổng tiền và trạng thái để hiển thị danh sách nhanh.
+A projection is a model derived from event streams or integration events. For example, OrderSummary can store order code, customer name, total amount, and status for fast list rendering.
 
-Projection có thể:
+Projections can:
 
-- Được xây dựng từ đầu bằng cách replay event.
-- Được cập nhật tăng dần khi event mới đến.
-- Được tạo lại khi thay đổi cách đọc hoặc cấu trúc dữ liệu.
-- Có version riêng để theo dõi tiến độ xử lý.
+- Be built from scratch by replaying events.
+- Be updated incrementally as new events arrive.
+- Be recreated when read needs or data structures change.
+- Have their own version to track processing progress.
 
-Projection không phải nguồn dữ liệu chính nếu event stream là source of truth. Khi projection lỗi, cần có khả năng rebuild và đối soát. Consumer phải xử lý event lặp an toàn vì việc publish/consume thường có thể theo cơ chế at-least-once.
+Projections are not the primary data source if the event stream is the source of truth. When a projection fails, there must be a way to rebuild and reconcile it. Consumers must handle duplicate events safely because publish/consume mechanisms often deliver at-least-once.
 
-Không phải mọi projection đều cần được dựng từ event sourcing. Một hệ CRUD cũng có thể dùng Domain Event hoặc outbox để cập nhật read model.
+Not every projection has to be built from event sourcing. A CRUD system can also use Domain Events or an outbox to update read models.
 
-## 15. Event Sourcing và tính bất biến của lịch sử
+## 15. Event Sourcing and History Immutability
 
-Event đã được ghi vào stream không nên bị sửa hoặc xóa chỉ để làm lịch sử trông giống trạng thái hiện tại. Nếu phát hiện một giao dịch sai, hãy ghi nhận một event mới có ý nghĩa nghiệp vụ để sửa hoặc bù trừ.
+Events written to a stream should not be edited or deleted simply to make history look like current state. If a transaction is discovered to be wrong, record a new business-meaningful event to correct or compensate.
 
-Ví dụ:
+Example:
 
-- PaymentCaptured ghi nhận đã thu tiền.
-- PaymentRefunded ghi nhận đã hoàn tiền.
-- InvoiceIssued ghi nhận hóa đơn đã phát hành.
-- InvoiceCorrected ghi nhận một điều chỉnh hóa đơn.
+- PaymentCaptured records collected payment.
+- PaymentRefunded records refunded payment.
+- InvoiceIssued records an issued invoice.
+- InvoiceCorrected records an invoice adjustment.
 
-Không xóa PaymentCaptured rồi thay payload thành PaymentRefunded. Lịch sử cần phản ánh cả việc thu tiền và việc hoàn tiền sau đó.
+Do not delete PaymentCaptured and replace its payload with PaymentRefunded. History must reflect both the collection and the subsequent refund.
 
-Append-only không có nghĩa dữ liệu được phép lưu vô thời hạn bất kể yêu cầu bảo mật hoặc lưu giữ. Event có thể chứa thông tin cá nhân; cần thiết kế giảm thiểu dữ liệu, mã hóa, phân quyền, chính sách retention và cách xử lý yêu cầu xóa/ẩn danh phù hợp với quy định áp dụng. Một số hệ thống dùng tham chiếu hoặc token thay cho dữ liệu cá nhân trực tiếp để có thể quản lý vòng đời thông tin nhạy cảm độc lập hơn.
+Append-only does not mean data may be kept indefinitely regardless of security or retention requirements. Events may contain personal data; design data minimization, encryption, access control, retention policies, and deletion/anonymization handling aligned with applicable regulations. Some systems use references or tokens instead of direct personal data so sensitive information lifecycles can be managed more independently.
 
-## 16. Event Schema Evolution và Upcasting
+## 16. Event Schema Evolution and Upcasting
 
-Event có thể tồn tại nhiều năm, trong khi mô hình miền và code thay đổi. Một event cũ có thể thiếu trường mới hoặc dùng tên/định dạng khác với kiểu hiện tại.
+Events can survive for many years while the domain model and code change. An old event may lack new fields or use different names/formats than current types.
 
-Các cách xử lý phổ biến:
+Common handling approaches:
 
-- Gắn eventVersion hoặc schemaVersion vào record.
-- Giữ parser cho các phiên bản event cũ.
-- Dùng upcaster để chuyển payload cũ sang hình dạng hiện tại khi đọc.
-- Không thay đổi ý nghĩa của event cũ chỉ để khớp code mới.
-- Tạo event mới khi ý nghĩa nghiệp vụ thực sự thay đổi.
-- Kiểm thử replay trên dữ liệu lịch sử đại diện trước khi triển khai.
+- Attach eventVersion or schemaVersion to records.
+- Keep parsers for older event versions.
+- Use upcasters to convert old payloads into current shapes on read.
+- Do not change the meaning of old events just to match new code.
+- Create new events when business semantics genuinely change.
+- Test replay against representative historical data before deployment.
 
-Ví dụ, OrderAddressChanged phiên bản 1 chỉ có street và city; phiên bản 2 có thêm postalCode và countryCode. Upcaster có thể cung cấp giá trị mặc định hoặc biểu diễn trường thiếu theo quy tắc đã xác định. Không nên tự suy ra dữ kiện lịch sử không có trong event nếu việc đó làm thay đổi ý nghĩa.
+For example, OrderAddressChanged version 1 only has street and city; version 2 adds postalCode and countryCode. An upcaster can supply default values or represent missing fields according to defined rules. Do not invent historical facts absent from the event if doing so alters meaning.
 
-Thay đổi schema không tương thích cần được triển khai có kiểm soát. Nếu replay thất bại trên một event cũ, Aggregate có thể không được khôi phục; vì vậy event contract và code xử lý lịch sử là một phần quan trọng của vận hành Event Sourcing.
+Incompatible schema changes must be rolled out in a controlled manner. If replay fails on an old event, the Aggregate may become unrecoverable; therefore, event contracts and history-handling code are an essential part of operating Event Sourcing.
 
-## 17. Side Effect không được chạy lại khi replay
+## 17. Side Effects Must Not Re-Run During Replay
 
-Replay có thể chạy hàng nghìn hoặc hàng triệu event để dựng lại state hoặc rebuild projection. Nếu hàm apply gửi email, thu tiền, gọi API hoặc ghi sang hệ thống ngoài, việc replay có thể lặp side effect và gây hậu quả nghiêm trọng.
+Replay can run across thousands or millions of events to rebuild state or regenerate projections. If the apply function sends emails, charges money, calls APIs, or writes to external systems, replay can repeat side effects and cause severe consequences.
 
-Hãy giữ hàm áp dụng event có tính xác định và không có side effect bên ngoài. Các hành động tích hợp nên được xử lý qua subscription, outbox hoặc projection handler có idempotency.
+Keep event-application functions deterministic and free of external side effects. Integration actions should be handled via idempotent subscriptions, outboxes, or projection handlers.
 
-Ví dụ:
+Example:
 
-- apply(OrderConfirmed) chỉ đổi trạng thái Aggregate trong bộ nhớ.
-- Một integration handler nhận OrderConfirmed và tạo lệnh chuẩn bị hàng.
-- Handler lưu eventId đã xử lý hoặc dùng khóa idempotency để không tạo lệnh trùng.
+- apply(OrderConfirmed) only mutates Aggregate state in memory.
+- An integration handler receives OrderConfirmed and creates a fulfillment preparation command.
+- The handler stores processed eventIds or uses an idempotency key so duplicate commands are not created.
 
-Nếu cần rebuild projection, tạo một projection mới hoặc dùng checkpoint riêng; không phát lại các side effect nghiệp vụ như thể event vừa xảy ra lần đầu.
+If a projection needs rebuilding, build a new projection or use a separate checkpoint; do not re-trigger business side effects as if events were occurring for the first time.
 
-## 18. Event Sourcing và Audit Log: yêu cầu bảo mật khác nhau
+## 18. Event Sourcing and Audit Logs: Different Security Requirements
 
-Event store thường là dữ liệu vận hành cốt lõi của domain. Nếu bị sửa hoặc mất, trạng thái Aggregate có thể không dựng lại được. Audit Log có thể là bằng chứng điều tra và kiểm toán, nên thường cần kiểm soát truy cập, tính toàn vẹn và lưu giữ riêng.
+An event store is typically core operational domain data. If modified or lost, Aggregate state may not be reconstructible. An Audit Log can serve as investigative and audit evidence, so it generally requires separate access controls, integrity protections, and retention.
 
-Một số biện pháp có thể áp dụng:
+Measures that can be applied:
 
-- Chỉ cấp quyền append/read theo vai trò; hạn chế quyền sửa/xóa trực tiếp.
-- Ghi lại truy cập quản trị và thao tác thay đổi cấu hình.
-- Mã hóa dữ liệu khi truyền và khi lưu.
-- Tách dữ liệu nhạy cảm khỏi event payload nếu có thể.
-- Dùng hash chain, chữ ký hoặc cơ chế tamper-evident nếu yêu cầu toàn vẹn đòi hỏi.
-- Giới hạn truy vấn và export audit log; ghi nhận việc truy cập log.
-- Xác định retention, backup, restore và quy trình xử lý dữ liệu theo chính sách.
+- Grant only role-based append/read access; restrict direct edit/delete permissions.
+- Log administrative access and configuration changes.
+- Encrypt data in transit and at rest.
+- Separate sensitive data from event payloads where possible.
+- Use hash chains, signatures, or tamper-evident mechanisms if integrity requirements demand them.
+- Restrict audit log queries and exports; log accesses to the audit log.
+- Define retention, backup, restore, and data-handling workflows per policy.
 
-Không phải hệ thống nào cũng cần hash chain hoặc chữ ký cho mọi event. Chọn biện pháp theo yêu cầu kiểm soát và mức độ rủi ro. Cần phân biệt append-only ở tầng ứng dụng với bảo đảm chống sửa đổi ở tầng hạ tầng.
+Not every system needs hash chains or signatures for every event. Select controls based on compliance requirements and risk level. Distinguish application-level append-only rules from infrastructure-level immutability guarantees.
 
-## 19. Khi nào nên dùng Event Sourcing?
+## 19. When Should Event Sourcing Be Used?
 
-Event Sourcing có thể phù hợp khi:
+Event Sourcing can be suitable when:
 
-- Lịch sử thay đổi là dữ liệu nghiệp vụ quan trọng, cần biết trạng thái hình thành ra sao.
-- Cần tái dựng trạng thái tại một thời điểm hoặc giải thích quyết định lịch sử.
-- Nhiều projection khác nhau cần được dựng từ cùng một lịch sử sự kiện.
-- Quy trình nghiệp vụ có các sự kiện có ý nghĩa rõ ràng và có thể mô hình hóa ổn định.
-- Tổ chức sẵn sàng đầu tư vào versioning, replay, concurrency, vận hành và giám sát event store.
+- Change history is critical business data and it is necessary to know how state formed.
+- Reconstructing state at a point in time or explaining historical decisions is needed.
+- Multiple different projections must be built from the same event history.
+- Business workflows have clear, meaningfully modeled, and stable events.
+- The organization is ready to invest in versioning, replay, concurrency, operations, and event store monitoring.
 
-Ví dụ phù hợp có thể là tài khoản tài chính, sổ cái, đơn hàng cần lịch sử trạng thái chi tiết hoặc hệ thống quản lý hợp đồng cần giải thích các thay đổi theo thời gian. Mức độ phù hợp vẫn phụ thuộc yêu cầu nghiệp vụ và quy định cụ thể.
+Suitable examples may include financial accounts, ledgers, orders requiring detailed status history, or contract management systems needing to explain changes over time. Suitability still depends on specific business requirements and regulations.
 
-## 20. Khi nào chưa nên dùng Event Sourcing?
+## 20. When Is Event Sourcing Not Yet Needed?
 
-CRUD thường đơn giản và phù hợp hơn khi:
+CRUD is usually simpler and more appropriate when:
 
-- Ứng dụng chủ yếu lưu dữ liệu hiện tại và không cần replay.
-- Lịch sử có thể được đáp ứng bằng audit table hoặc change history đơn giản.
-- Domain chưa có ngôn ngữ sự kiện ổn định.
-- Các thay đổi schema và nghiệp vụ diễn ra nhanh, chưa có năng lực quản lý event version.
-- Đội ngũ chưa sẵn sàng vận hành event store, projection, replay và xử lý lỗi.
-- Chi phí đọc/ghi và độ phức tạp vượt lợi ích của việc lưu event stream.
+- The application mainly stores current state and does not need replay.
+- History needs can be satisfied with an audit table or simple change history.
+- The domain lacks a stable event language.
+- Schema and business rules change rapidly without event-version management capability.
+- The team is not yet ready to operate an event store, projections, replay, and error handling.
+- Read/write costs and complexity exceed the benefits of storing event streams.
 
-Không nên dùng Event Sourcing chỉ để “có lịch sử”. Nếu yêu cầu chỉ là ghi người sửa, thời điểm và giá trị trước/sau, Audit Log hoặc temporal table có thể đáp ứng đơn giản hơn.
+Do not use Event Sourcing merely to "have history". If the requirement is only recording who edited, when, and before/after values, an Audit Log or temporal table can meet it more simply.
 
-## 21. Ví dụ phân biệt trong một luồng nghiệp vụ
+## 21. Example Distinguishing Both in One Business Flow
 
-Giả sử nhân viên hủy đơn đã được xác nhận:
+Suppose an employee cancels a confirmed order:
 
-1. Nhân viên gửi command CancelOrder.
-2. Order Aggregate kiểm tra đơn có được phép hủy không.
-3. Nếu hợp lệ, hệ thống ghi OrderCancelled.
-4. Fulfillment nhận Integration Event và yêu cầu dừng xử lý.
-5. Audit Log ghi actor, vai trò, thời điểm, kênh admin và kết quả.
+1. The employee sends command CancelOrder.
+2. The Order Aggregate checks whether the order is allowed to be cancelled.
+3. If valid, the system records OrderCancelled.
+4. Fulfillment receives an Integration Event and requests halting processing.
+5. Audit Log records actor, role, timestamp, admin channel, and outcome.
 
-Nếu hệ thống dùng CRUD:
+If the system uses CRUD:
 
-- Bản ghi orders được cập nhật status thành CANCELLED.
-- OrderCancelled được lưu trong outbox để công bố.
-- Audit record ghi người thực hiện và kết quả.
+- The orders record updates status to CANCELLED.
+- OrderCancelled is saved in the outbox for publishing.
+- An audit record logs the actor and outcome.
 
-Nếu hệ thống dùng Event Sourcing:
+If the system uses Event Sourcing:
 
-- OrderCancelled được append vào stream Order với version mới.
-- Trạng thái Order được dựng lại từ event stream.
-- Projection cập nhật danh sách đơn.
-- Integration Event có thể được tạo từ event nội bộ.
-- Audit record vẫn ghi actor và hành động quản trị.
+- OrderCancelled is appended to the Order stream with a new version.
+- Order state is rebuilt from the event stream.
+- Projections update the order list.
+- Integration Events may be produced from internal events.
+- Audit records still capture the actor and administrative action.
 
-Hai kiến trúc có thể tạo ra thông tin tương tự cho consumer, nhưng nguồn dữ liệu chính và cách khôi phục trạng thái khác nhau.
+Both architectures can produce similar information for consumers, yet the primary data source and state-restoration mechanism differ.
 
-## 22. Kiểm thử và vận hành
+## 22. Testing and Operations
 
-Với Event Sourcing, cần kiểm thử nhiều hơn việc một command tạo đúng một event:
+With Event Sourcing, testing needs to cover more than checking that a command creates the right event:
 
-- Replay toàn bộ stream tạo ra đúng trạng thái Aggregate mong đợi.
-- Thứ tự event được giữ trong từng stream.
-- Expected version phát hiện append cạnh tranh.
-- Event cũ được đọc qua upcaster hoặc handler tương thích.
-- Snapshot khớp với replay từ đầu tại cùng version.
-- Projection có thể rebuild và xử lý event trùng.
-- Replay không phát sinh side effect bên ngoài.
-- Event sửa sai được biểu diễn bằng event bù trừ thay vì sửa lịch sử.
-- Audit Log ghi được cả hành động bị từ chối theo phạm vi kiểm soát.
-- Quyền truy cập event store và audit log được kiểm tra riêng.
+- Replaying the full stream produces the expected Aggregate state.
+- Event ordering is preserved within each stream.
+- Expected version detects concurrent appends.
+- Old events are read via upcasters or compatible handlers.
+- Snapshots match full replay from the beginning at the same version.
+- Projections can rebuild and handle duplicate events.
+- Replay produces no external side effects.
+- Correction of errors is expressed via compensating events rather than editing history.
+- Audit Logs capture denied actions within control scope.
+- Event store and audit log access permissions are tested separately.
 
-Vận hành cần theo dõi độ dài stream, tốc độ append, lỗi replay, projection lag, consumer lag, event không thể đọc, dead-letter và thời gian rebuild. Cần có backup/restore đã được diễn tập vì event store là nguồn dữ liệu chính.
+Operations must monitor stream length, append rate, replay errors, projection lag, consumer lag, unreadable events, dead-letters, and rebuild time. Rehearsed backup/restore procedures are necessary because the event store is the primary data source.
 
-## 23. Những lỗi thường gặp
+## 23. Common Mistakes
 
-**Gọi ứng dụng có Domain Event là Event Sourcing.** Domain Event có thể được phát trong CRUD; Event Sourcing yêu cầu event stream là nguồn trạng thái chính và replay được.
+**Calling any application with Domain Events "Event Sourcing".** Domain Events can be emitted in CRUD; Event Sourcing requires the event stream to be the primary state source and replayable.
 
-**Dùng Audit Log để dựng Aggregate.** Audit record có thể thiếu dữ kiện và không theo đúng thứ tự thay đổi miền. Chỉ dùng event được thiết kế cho replay để khôi phục state.
+**Using an Audit Log to rebuild Aggregates.** Audit records may lack facts and domain change ordering. Only use events designed for replay to restore state.
 
-**Dùng Event Store làm Audit Log duy nhất.** Event store thường không ghi mọi lần đọc, hành động bị từ chối hoặc thay đổi quyền. Duy trì audit concern riêng.
+**Using an Event Store as the sole Audit Log.** Event stores usually do not log all reads, denied actions, or permission changes. Maintain auditing as a separate concern.
 
-**Cho consumer đọc trực tiếp event store nội bộ.** Điều này làm lộ cấu trúc và schema lịch sử. Hãy công bố Integration Event hoặc read API.
+**Letting consumers read the internal event store directly.** This exposes internal structure and historical schemas. Publish Integration Events or read APIs.
 
-**Chạy side effect trong replay.** Có thể gửi email, thu tiền hoặc tạo lệnh trùng. Hàm apply phải tập trung cập nhật state; side effect xử lý riêng và idempotent.
+**Running side effects during replay.** This can resend emails, charge money, or create duplicate orders. Apply functions should focus on state updates; handle side effects separately and idempotently.
 
-**Sửa event cũ để sửa trạng thái hiện tại.** Làm sai lịch sử. Hãy append event correction hoặc compensation có ý nghĩa.
+**Editing old events to fix current state.** This corrupts history. Append meaningful correction or compensation events.
 
-**Không quản lý event version.** Code mới có thể không đọc được stream cũ. Hãy version schema, upcast và kiểm thử replay.
+**Not managing event versions.** New code may fail to read old streams. Version schemas, upcast, and test replay.
 
-**Coi snapshot là nguồn dữ liệu chính.** Snapshot là tối ưu hóa; event stream vẫn là lịch sử có thể dựng lại.
+**Treating snapshots as the primary data source.** Snapshots are optimizations; the event stream remains the reconstructible history.
 
-**Bỏ qua dữ liệu nhạy cảm trong event.** Event bất biến có thể khiến việc xóa dữ liệu khó hơn. Hãy giảm thiểu dữ liệu, dùng tham chiếu/token và thiết kế retention ngay từ đầu.
+**Ignoring sensitive data in events.** Immutable events can make data deletion harder. Minimize data, use references/tokens, and design retention early.
 
-## 24. Quy trình lựa chọn và triển khai
+## 24. Selection and Implementation Process
 
-1. **Xác định nhu cầu lịch sử:** cần replay trạng thái hay chỉ cần biết ai đã thay đổi dữ liệu?
-2. **Phân biệt yêu cầu:** Domain Event, Event Sourcing, Audit Log và Integration Event đang giải quyết vấn đề nào?
-3. **Chọn Aggregate/stream boundary:** xác định stream nào đại diện cho vòng đời và bất biến nào.
-4. **Thiết kế event schema:** tên, payload, version, metadata và thứ tự.
-5. **Thiết kế command handling:** dựng Aggregate, kiểm tra hành vi, tạo event và append với expected version.
-6. **Thiết kế replay:** hàm apply xác định, không có side effect và xử lý event lịch sử.
-7. **Thiết kế snapshot/projection:** chỉ thêm khi cần hiệu năng hoặc truy vấn; bảo đảm rebuild được.
-8. **Thiết kế Integration Event:** chuyển đổi event nội bộ thành hợp đồng công bố phù hợp.
-9. **Thiết kế Audit Log riêng:** ghi actor, action, resource, outcome và metadata kiểm soát.
-10. **Quản lý bảo mật và vòng đời:** retention, mã hóa, quyền truy cập, schema evolution, backup và restore.
-11. **Kiểm thử và vận hành:** replay, concurrency, projection lag, duplicate, correction và khôi phục sự cố.
+1. **Identify history needs:** do you need to replay state or only know who changed data?
+2. **Distinguish requirements:** which problem are Domain Events, Event Sourcing, Audit Logs, and Integration Events each solving?
+3. **Choose Aggregate/stream boundaries:** determine which streams represent which lifecycles and invariants.
+4. **Design event schemas:** names, payloads, versions, metadata, and ordering.
+5. **Design command handling:** reconstruct Aggregate, check behavior, produce events, and append with expected version.
+6. **Design replay:** deterministic apply functions, no side effects, and historical event handling.
+7. **Design snapshots/projections:** add only when performance or queries require them; ensure rebuildability.
+8. **Design Integration Events:** map internal events into suitable published contracts.
+9. **Design a separate Audit Log:** record actor, action, resource, outcome, and control metadata.
+10. **Manage security and lifecycle:** retention, encryption, access control, schema evolution, backup, and restore.
+11. **Test and operate:** replay, concurrency, projection lag, duplicates, corrections, and incident recovery.
 
-## 25. Checklist rà soát
+## 25. Review Checklist
 
-- Hệ thống có thực sự cần dựng lại trạng thái từ lịch sử không?
-- Event stream có là nguồn dữ liệu chính hay chỉ là bản ghi phụ?
-- Domain Event có được phân biệt với command và state không?
-- Event có đủ dữ kiện để replay Aggregate không?
-- Event store có stream version và expected version không?
-- Replay có xác định và không tạo side effect không?
-- Snapshot có lưu version và có thể tái tạo không?
-- Event schema cũ có thể đọc bằng version/upcaster không?
-- Integration Event có được tách khỏi event nội bộ khi cần không?
-- Audit Log có ghi actor, action, outcome và các lần bị từ chối theo yêu cầu không?
-- Event store và audit log có quyền truy cập/retention phù hợp không?
-- Dữ liệu nhạy cảm có được giảm thiểu trong event payload không?
-- Có thể rebuild projection và khôi phục event store sau sự cố không?
+- Does the system truly need to reconstruct state from history?
+- Is the event stream the primary data source or only a secondary log?
+- Are Domain Events distinguished from commands and state?
+- Do events carry enough facts to replay the Aggregate?
+- Does the event store support stream version and expected version?
+- Is replay deterministic and free of side effects?
+- Do snapshots store versions and can they be regenerated?
+- Can old event schemas be read via versions/upcasters?
+- Are Integration Events separated from internal events when needed?
+- Does the Audit Log record actor, action, outcome, and denied attempts as required?
+- Do the event store and audit log have appropriate access permissions and retention?
+- Is sensitive data minimized in event payloads?
+- Can projections be rebuilt and the event store restored after incidents?
 
-## 26. Nguyên tắc cần ghi nhớ
+## 26. Principles to Remember
 
-Domain Event là sự thật có ý nghĩa nghiệp vụ đã xảy ra. Event Sourcing là cách lưu các sự kiện thay đổi trạng thái làm nguồn dữ liệu chính để dựng lại Aggregate. Audit Log là dấu vết về actor, hành động, tài nguyên, thời điểm và kết quả phục vụ truy vết hoặc kiểm toán.
+A Domain Event is a business-meaningful fact that occurred. Event Sourcing is a way of storing state-change events as the primary data source to reconstruct Aggregates. An Audit Log is a trail of actor, action, resource, timestamp, and outcome for traceability or auditing.
 
-Một hệ thống có thể dùng Domain Event mà không dùng Event Sourcing; một hệ thống Event Sourcing vẫn cần Audit Log riêng cho những hoạt động không làm thay đổi trạng thái nghiệp vụ. Hãy chọn Event Sourcing khi lịch sử và khả năng replay mang lại giá trị đủ lớn để bù chi phí versioning, projection, concurrency và vận hành. Giữ ranh giới rõ giữa event stream, event tích hợp và audit trail để lịch sử nghiệp vụ có thể tin cậy, trạng thái có thể khôi phục và hoạt động hệ thống có thể được kiểm soát.
+A system can use Domain Events without Event Sourcing; an Event Sourcing system still needs a separate Audit Log for activities that do not change business state. Choose Event Sourcing when history and replayability provide enough value to offset the costs of versioning, projections, concurrency, and operations. Keep clear boundaries between event streams, integration events, and audit trails so business history remains trustworthy, state remains recoverable, and system operations remain controlled.

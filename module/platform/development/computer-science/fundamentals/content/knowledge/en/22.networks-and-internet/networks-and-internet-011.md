@@ -1,185 +1,185 @@
-# Proxy, cân bằng tải, cache và các thành phần trung gian
+# Proxies, Load Balancing, Caching, and Intermediaries
 
-> **Chương:** Mạng và Internet  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối các khái niệm với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Networks and the Internet  
+> **Module:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting concepts to how programs operate across operating systems, networks, databases, and real-world problems.
 
-Khi bạn mở `https://shop.example/products/42`, một máy chủ ứng dụng có thể không trực tiếp nhận kết nối từ trình duyệt. Yêu cầu có thể đi qua **mạng phân phối nội dung (CDN)**, **proxy ngược**, **bộ cân bằng tải**, **API gateway** và một hoặc nhiều lớp **cache**, trước khi đến tiến trình thực thi mã nghiệp vụ. Trên đường về, một thành phần trung gian có thể nén nội dung, thêm header, ghi metric, hoặc trả luôn nội dung đã được cache mà **không cần gọi máy chủ gốc**.
+When you open `https://shop.example/products/42`, an application server may not receive the connection directly from the browser. A request may pass through a **content delivery network (CDN)**, a **reverse proxy**, a **load balancer**, an **API gateway**, and one or more **cache** layers before reaching the process that executes business code. On the return path, an intermediary may compress the content, add headers, record metrics, or immediately return cached content **without calling the origin server**.
 
-Sơ đồ minh họa (không phải mọi hệ thống đều có đủ các khối):
+Illustrative diagram (not every system has all of these blocks):
 
 ~~~text
-Người dùng / trình duyệt
+User / browser
           |
           | HTTPS request
           v
     [CDN / edge]
      |        |
-     | cache  +-- hit: phản hồi ngay
+     | cache  +-- hit: respond immediately
      v
  [Reverse proxy / WAF / API gateway]
           |
     [Load balancer]
        /       \
       v         v
- [App A]      [App B]      <-- nhiều backend
+ [App A]      [App B]      <-- multiple backends
       \         /
        v       v
-      [Cache dữ liệu]
+      [Data cache]
              |
              v
        [Database / storage]
 ~~~
 
-Không nên xem proxy, load balancer và cache là **cùng một khái niệm**: mỗi thứ giải quyết một nhóm vấn đề. Một sản phẩm hoặc phần mềm thực tế có thể kết hợp nhiều chức năng trong **cùng một tiến trình hoặc dịch vụ**, nhưng ta vẫn cần phân biệt vai trò để đánh giá đúng tính năng và giới hạn.
+Proxies, load balancers, and caches should not be treated as **the same concept**: each solves a distinct group of problems. A real-world product or piece of software may combine multiple functions within **the same process or service**, yet we still need to distinguish their roles to evaluate capabilities and limitations accurately.
 
-**Mục tiêu bài học**
+**Lesson Objectives**
 
-1. Phân biệt **forward proxy** và **reverse proxy**, cùng vai trò của các thành phần trung gian HTTP/TCP.
-2. Giải thích đường đi **client → edge → backend → response**, bao gồm DNS, kết nối, TLS và header.
-3. Phân biệt cân bằng tải **tầng 4 (L4)** và **tầng 7 (L7)** theo khả năng quan sát, định tuyến và những đánh đổi.
-4. Mô tả round-robin, weighted round-robin, least-connections, hashing và những điều kiện ảnh hưởng phân phối tải.
-5. Hiểu **health check, failover, connection draining, timeout, retry** và cách tránh khuếch đại sự cố.
-6. Phân biệt **browser cache, shared HTTP cache, CDN cache và application/data cache**.
-7. Phân tích `Cache-Control`, `ETag`, `Last-Modified`, `Vary`, TTL, cache key và cơ chế revalidation.
-8. Nhận ra rủi ro **cache poisoning, lộ dữ liệu cá nhân, tin nhầm proxy headers, SSRF, TLS termination**.
-9. Thiết kế sơ bộ một hệ web/API có quan sát, chịu lỗi và chính sách cache phù hợp.
-10. Truy vết kết quả qua ví dụ mã, tính toán độ trễ/hit ratio và giải bài tập vận dụng.
+1. Distinguish **forward proxies** and **reverse proxies**, along with the roles of HTTP/TCP intermediaries.
+2. Explain the **client → edge → backend → response** path, including DNS, connections, TLS, and headers.
+3. Distinguish **Layer 4 (L4)** and **Layer 7 (L7)** load balancing by observability, routing capability, and trade-offs.
+4. Describe round-robin, weighted round-robin, least-connections, hashing, and the conditions affecting load distribution.
+5. Understand **health checks, failover, connection draining, timeouts, retries**, and how to avoid incident amplification.
+6. Distinguish **browser cache, shared HTTP cache, CDN cache, and application/data cache**.
+7. Analyze `Cache-Control`, `ETag`, `Last-Modified`, `Vary`, TTL, cache keys, and revalidation mechanisms.
+8. Recognize risks such as **cache poisoning, personal data exposure, blindly trusting proxy headers, SSRF, and TLS termination**.
+9. Design a preliminary web/API system with appropriate observability, fault tolerance, and caching policies.
+10. Trace outcomes through code examples, compute latency/hit ratio, and solve applied exercises.
 
-## 1. Trước tiên: một HTTP request thật sự đi qua những gì?
+## 1. First: What Does an HTTP Request Actually Pass Through?
 
-Giả sử người dùng mở URL:
+Suppose a user opens the URL:
 
 ~~~text
 https://shop.example/products/42?currency=VND
 ~~~
 
-Trong một mô hình phổ biến:
+In a common model:
 
-1. Trình duyệt xác định **scheme** `https`, tên host `shop.example`, đường dẫn và query.
-2. Cơ chế phân giải tên cung cấp **địa chỉ hoặc thông tin định tuyến** cho endpoint phù hợp; DNS **không nhất thiết trả một địa chỉ duy nhất hoặc chỉ về origin**.
-3. Client thiết lập đường truyền tới endpoint; với HTTPS cần có **TLS** (trên TCP đối với HTTP/1.1, HTTP/2 phổ biến; HTTP/3 dùng QUIC trên UDP).
-4. Client gửi HTTP request theo phiên bản giao thức đã thương lượng.
-5. Một edge/proxy quyết định **trả cache, từ chối, chuyển hướng, định tuyến hoặc chuyển tiếp**.
-6. Nếu phải tới origin, một bộ cân bằng tải chọn backend phù hợp; backend thực hiện logic, có thể truy vấn cache dữ liệu hoặc database.
-7. Response đi ngược hoặc theo một đường phù hợp với kết nối/giao thức; các thành phần có thể thêm thông tin hợp lệ, lưu cache hoặc biến đổi được cho phép.
+1. The browser identifies the **scheme** `https`, hostname `shop.example`, path, and query.
+2. Name resolution provides an **address or routing information** for an appropriate endpoint; DNS **does not necessarily return a single address or point directly to the origin**.
+3. The client establishes a transport path to the endpoint; with HTTPS, **TLS** is required (over TCP for HTTP/1.1 and commonly HTTP/2; HTTP/3 uses QUIC over UDP).
+4. The client sends an HTTP request according to the negotiated protocol version.
+5. An edge/proxy decides whether to **serve from cache, reject, redirect, route, or forward**.
+6. If the request must reach the origin, a load balancer selects an appropriate backend; the backend runs business logic and may query a data cache or database.
+7. The response travels back or along a path consistent with the connection/protocol; components may add valid metadata, cache the response, or perform permitted transformations.
 
-### 1.1. Các lớp địa chỉ và định danh
+### 1.1. Layers of Addressing and Identity
 
-| Thứ người dùng thấy hoặc phần mềm dùng | Ý nghĩa | Ví dụ |
+| What the user sees or software uses | Meaning | Example |
 |---|---|---|
-| **URL** | Địa chỉ tài nguyên ở cấp ứng dụng | `https://shop.example/products/42` |
-| **Hostname** | Tên được phân giải/định tuyến | `shop.example` |
-| **IP address** | Địa chỉ mạng của endpoint hoặc hạ tầng | `192.0.2.10` (địa chỉ ví dụ) |
-| **Port** | Định danh điểm giao tiếp tầng truyền tải | `443` |
-| **TCP connection/QUIC connection** | Ngữ cảnh kết nối truyền thông | Kết nối client–edge |
-| **HTTP request** | Thao tác ứng dụng với method/path/headers/body | `GET /products/42` |
-| **Backend instance** | Một tiến trình/đơn vị phục vụ có thể được chọn | `app-A`, `app-B` |
+| **URL** | Application-level resource address | `https://shop.example/products/42` |
+| **Hostname** | Name being resolved/routed | `shop.example` |
+| **IP address** | Network address of an endpoint or infrastructure | `192.0.2.10` (example address) |
+| **Port** | Transport-layer communication endpoint identifier | `443` |
+| **TCP connection/QUIC connection** | Transport connection context | Client–edge connection |
+| **HTTP request** | Application operation with method/path/headers/body | `GET /products/42` |
+| **Backend instance** | A serving process/unit that can be selected | `app-A`, `app-B` |
 
-**Một kết nối không đồng nghĩa một request.** HTTP/1.1 có thể tái sử dụng kết nối theo mô hình keep-alive; HTTP/2 và HTTP/3 cho phép nhiều stream đồng thời trên một kết nối phù hợp. Vì vậy, thuật toán cân bằng tải **theo kết nối** và **theo request** có thể cho kết quả rất khác nhau.
+**One connection does not mean one request.** HTTP/1.1 can reuse connections under keep-alive; HTTP/2 and HTTP/3 allow multiple concurrent streams over a single suitable connection. Consequently, load-balancing algorithms **per connection** and **per request** can produce very different results.
 
-### 1.2. “Origin” là gì?
+### 1.2. What Is an “Origin”?
 
-Trong bối cảnh web, *origin server* thường chỉ **máy chủ cuối có thẩm quyền tạo nội dung ứng dụng**, trái với cache/proxy trung gian. Còn **web origin** trong mô hình bảo mật trình duyệt được xác định bởi bộ `(scheme, host, port)`. Hai cách dùng từ “origin” có liên quan nhưng không đồng nhất; cần nêu rõ khi bàn về **cache** hay **same-origin policy**.
+In web contexts, *origin server* usually refers to the **final authoritative server that generates application content**, in contrast to intermediate caches/proxies. Meanwhile, a **web origin** in the browser security model is defined by the tuple `(scheme, host, port)`. These two uses of “origin” are related but not identical; be explicit about whether you are discussing **caching** or the **same-origin policy**.
 
-### 1.3. Nhiều vai trò có thể trùng chỗ
+### 1.3. Multiple Roles Can Co-locate
 
-Một reverse proxy có thể đồng thời:
+A reverse proxy can simultaneously:
 
-- Chấm dứt TLS.
-- Chọn backend.
-- Thêm chính sách rate limit.
-- Lưu cache một số response.
-- Ghi log/tracing.
-- Chuyển header theo chính sách.
+- Terminate TLS.
+- Select a backend.
+- Apply rate-limiting policies.
+- Cache certain responses.
+- Record logs/tracing.
+- Forward headers according to policy.
 
-Việc tích hợp tính năng **không xóa sự khác nhau về trách nhiệm**. Khi debug, hãy hỏi: **thành phần nào tạo response, thành phần nào giữ cache, thành phần nào chọn backend?**
+Co-locating features **does not erase the differences in responsibility**. When debugging, ask: **which component generated the response, which component holds the cache, and which component selected the backend?**
 
-## 2. Proxy là gì?
+## 2. What Is a Proxy?
 
-**Proxy** là thành phần đứng giữa hai phía, nhận yêu cầu hoặc luồng truyền thông từ một phía, rồi phục vụ trực tiếp hoặc chuyển tiếp tới phía còn lại theo một chính sách.
+A **proxy** is a component positioned between two parties that receives requests or communication streams from one side and either serves them directly or forwards them to the other side according to policy.
 
 ~~~text
 Client  ---->  Proxy  ---->  Server
-             (trung gian)
+             (intermediary)
 ~~~
 
-Proxy có thể tồn tại ở nhiều lớp:
+Proxies can exist at multiple layers:
 
-- **HTTP proxy** hiểu request/response HTTP theo phạm vi chức năng.
-- **TCP proxy** chuyển tiếp kết nối/luồng byte; không nhất thiết biết path HTTP.
-- **SOCKS proxy** chuyển tiếp kết nối theo một giao thức proxy riêng.
-- **Transparent/intercepting proxy** can thiệp vào đường truyền theo môi trường mạng; có những yêu cầu bảo mật/quyền riêng tư đáng lưu ý.
+- **HTTP proxy**: understands HTTP requests/responses within its functional scope.
+- **TCP proxy**: forwards connections/byte streams; does not necessarily know the HTTP path.
+- **SOCKS proxy**: forwards connections using a separate proxy protocol.
+- **Transparent/intercepting proxy**: intercepts traffic along the network path; carries notable security/privacy requirements.
 
-Một proxy **không mặc định ẩn danh** cho người dùng. Mức độ ẩn danh phụ thuộc proxy, mạng, DNS, thông tin ứng dụng, header, chính sách log và đối tượng quan sát.
+A proxy **does not automatically make a user anonymous**. The degree of anonymity depends on the proxy, network, DNS, application data, headers, logging policy, and who is observing.
 
-### 2.1. Câu hỏi “Proxy đại diện cho ai?”
+### 2.1. The Question: “Who Does the Proxy Represent?”
 
-Điểm khác biệt nổi bật giữa hai vai trò thường gặp:
+The prominent distinction between the two common roles:
 
-| Tiêu chí | Forward proxy | Reverse proxy |
+| Criterion | Forward proxy | Reverse proxy |
 |---|---|---|
-| Đại diện chủ yếu cho | **Client/nhóm client** | **Server/dịch vụ phía sau** |
-| Thường nằm ở đâu | Phía mạng người dùng/doanh nghiệp | Phía hạ tầng của website/API |
-| Bên nào thường cấu hình | Client hoặc quản trị mạng client | Người vận hành dịch vụ |
-| Đích cuối | Có thể là nhiều website ngoài | Tập backend thuộc dịch vụ |
-| Ứng dụng | Egress policy, lọc truy cập, cache truy cập web | TLS, routing, bảo vệ origin, load balancing, cache |
+| Primarily represents | **Client / client group** | **Server / backend services** |
+| Typically located | On the user/enterprise network side | On the website/API infrastructure side |
+| Usually configured by | Client or client network admin | Service operator |
+| Final destination | Potentially many external websites | Set of backends belonging to the service |
+| Uses | Egress policy, access filtering, web access caching | TLS, routing, origin protection, load balancing, caching |
 
-Đây là sự phân loại **theo vai trò và vị trí logic**, không chỉ dựa vào sản phẩm hoặc tên tiến trình. Cùng một phần mềm có thể triển khai ở cả hai vai trò.
+This classification is **by role and logical position**, not solely by product or process name. The same software can be deployed in either role.
 
-## 3. Forward proxy: thành phần trung gian ở phía client
+## 3. Forward Proxy: An Intermediary on the Client Side
 
-Một tổ chức có thể yêu cầu thiết bị nội bộ truy cập Internet thông qua một **forward proxy**:
+An organization may require internal devices to access the Internet through a **forward proxy**:
 
 ~~~text
 Laptop A ─┐
-Laptop B ─┼──> Forward proxy ──> Internet / nhiều website
+Laptop B ─┼──> Forward proxy ──> Internet / many websites
 Laptop C ─┘
 ~~~
 
-Forward proxy có thể áp dụng chính sách truy cập, giới hạn điểm thoát mạng, ghi log theo quy định, kiểm tra nội dung được phép và cache những phản hồi có thể chia sẻ.
+A forward proxy can enforce access policies, restrict network egress points, log traffic for compliance, inspect permitted content, and cache shareable responses.
 
-### 3.1. Ví dụ request HTTP tới forward proxy
+### 3.1. Example HTTP Request to a Forward Proxy
 
-Trong HTTP proxy cổ điển, client có thể gửi **absolute-form request target** để proxy biết đích:
+In a classic HTTP proxy, a client may send an **absolute-form request target** so the proxy knows the destination:
 
 ~~~http
 GET http://example.test/articles/1 HTTP/1.1
 Host: example.test
 ~~~
 
-Với kết nối trực tiếp origin, request target thường là dạng đường dẫn:
+With a direct origin connection, the request target is typically in origin-form path syntax:
 
 ~~~http
 GET /articles/1 HTTP/1.1
 Host: example.test
 ~~~
 
-Ví dụ mang tính minh họa HTTP/1.1, không áp đặt cú pháp y hệt cho HTTP/2/3 vốn dùng các trường pseudo-header và định dạng khung riêng.
+This example illustrates HTTP/1.1 and does not dictate identical syntax for HTTP/2/3, which use pseudo-header fields and their own framing formats.
 
-### 3.2. HTTPS và phương thức CONNECT
+### 3.2. HTTPS and the CONNECT Method
 
-Một forward proxy hỗ trợ HTTPS có thể nhận yêu cầu `CONNECT` để thiết lập một **tunnel**:
+A forward proxy supporting HTTPS can receive a `CONNECT` request to establish a **tunnel**:
 
 ~~~http
 CONNECT api.example.test:443 HTTP/1.1
 Host: api.example.test:443
 ~~~
 
-Sau khi tunnel được chấp nhận và thiết lập, client thường thực hiện TLS **bên trong tunnel** với đích. Trong mô hình **tunnel không giải mã**, proxy không tự xem được nội dung HTTP đã mã hóa bên trong chỉ vì nó chuyển tiếp byte, nhưng vẫn có thể quan sát thông tin kết nối/mục tiêu, thời điểm, lưu lượng và metadata tùy triển khai.
+Once the tunnel is accepted and established, the client typically performs TLS **inside the tunnel** with the destination. In a **non-decrypting tunnel** model, the proxy cannot automatically read the encrypted HTTP content inside merely because it forwards bytes, though it can still observe connection/target metadata, timing, traffic volume, and other details depending on implementation.
 
-**Lưu ý:** môi trường doanh nghiệp có thể triển khai **TLS inspection/interception** với chứng chỉ được thiết bị tin cậy; đó là một trường hợp khác, có tác động tới quyền riêng tư và mô hình tin cậy. Không đồng nhất mọi CONNECT tunnel với giải mã nội dung HTTPS.
+**Note:** enterprise environments may deploy **TLS inspection/interception** using certificates trusted by managed devices; that is a separate case with privacy and trust-model implications. Do not equate every CONNECT tunnel with HTTPS content decryption.
 
-### 3.3. Forward proxy so với VPN
+### 3.3. Forward Proxy vs. VPN
 
-Forward proxy thường phục vụ **một tập giao thức/ứng dụng được cấu hình**. VPN định tuyến hoặc bao bọc lưu lượng theo cơ chế đường hầm mạng riêng và chính sách định tuyến, có phạm vi khác. Cả hai đều có thể trở thành điểm trung gian tin cậy; không nên gọi hai thứ là “y hệt nhau chỉ khác tên”.
+A forward proxy typically serves **a configured set of protocols/applications**. A VPN routes or encapsulates traffic via virtual private network tunneling mechanisms and routing policies, with a different scope. Both can become trusted intermediaries; they should not be called “the exact same thing under different names.”
 
-### 3.4. Forward proxy so với NAT
+### 3.4. Forward Proxy vs. NAT
 
-**NAT** thay đổi thông tin địa chỉ/cổng trong gói mạng theo quy tắc thiết bị. **Application proxy** có thể hiểu protocol và tạo kết nối thay mặt ứng dụng. NAT có thể tồn tại mà không đọc nội dung HTTP, và proxy có thể tồn tại mà không cần là thiết bị NAT. Hai cơ chế đôi khi cùng xuất hiện trong một gateway nhưng khác trách nhiệm.
+**NAT** alters address/port information in network packets according to device rules. An **application proxy** can understand the protocol and establish connections on behalf of an application. NAT can exist without reading HTTP content, and a proxy can exist without acting as a NAT device. Both mechanisms sometimes appear together in a gateway, but they have distinct responsibilities.
 
-## 4. Reverse proxy: cổng phía trước dịch vụ
+## 4. Reverse Proxy: The Front Door of a Service
 
-**Reverse proxy** nhận kết nối/request từ client và làm việc với các server phía sau:
+A **reverse proxy** accepts connections/requests from clients and interacts with servers behind it:
 
 ~~~text
              Internet
@@ -192,27 +192,27 @@ Forward proxy thường phục vụ **một tập giao thức/ứng dụng đư�
       App A  App B  App C
 ~~~
 
-Client có thể chỉ biết một tên public `api.example.test`, không biết địa chỉ riêng của các app instance. Proxy quyết định backend theo các quy tắc **host, path, method, header, trạng thái backend, khả năng chịu tải** hoặc cấu hình khác.
+Clients may know only a single public name `api.example.test` without knowing the private addresses of individual app instances. The proxy chooses a backend based on **host, path, method, headers, backend health, load capacity**, or other configuration rules.
 
-### 4.1. Reverse proxy làm được những gì?
+### 4.1. What Can a Reverse Proxy Do?
 
-- **TLS termination**: nhận HTTPS, giải mã trong một ranh giới tin cậy để xử lý HTTP.
-- **Routing**: chuyển `/api/*` tới API service, `/assets/*` tới nơi phục vụ tài nguyên tĩnh.
-- **Load balancing**: phân phối request hoặc connection tới nhiều instance.
-- **Caching**: lưu một phần response có thể tái sử dụng.
-- **Authentication gateway**: xác thực hoặc chuyển thông tin danh tính theo hợp đồng.
-- **Rate limiting**: giới hạn yêu cầu theo key/chính sách.
-- **Observability**: metrics, request ID, tracing, log.
+- **TLS termination**: accepts HTTPS and decrypts within a trust boundary to process HTTP.
+- **Routing**: forwards `/api/*` to the API service and `/assets/*` to static asset serving.
+- **Load balancing**: distributes requests or connections across multiple instances.
+- **Caching**: stores eligible reusable responses.
+- **Authentication gateway**: authenticates or passes identity information according to contract.
+- **Rate limiting**: caps requests by key/policy.
+- **Observability**: metrics, request IDs, tracing, and logs.
 
-Mỗi tính năng đều cần **cấu hình đúng**; chỉ thêm reverse proxy không có nghĩa hệ thống tự an toàn hoặc chịu lỗi.
+Every feature requires **proper configuration**; merely placing a reverse proxy in front does not make a system automatically secure or fault-tolerant.
 
-### 4.2. Một request qua reverse proxy
+### 4.2. A Request Through a Reverse Proxy
 
 ~~~text
 Client              Proxy                  App A
    | GET /products/42 |                       |
    |----------------->|                       |
-   |                  | chọn backend App A     |
+   |                  | select backend App A  |
    |                  |---------------------->|
    |                  |          200 JSON     |
    |                  |<----------------------|
@@ -220,14 +220,14 @@ Client              Proxy                  App A
    |<-----------------|                       |
 ~~~
 
-Nếu proxy có cache phù hợp và response còn dùng được, nó có thể trả từ cache **không gửi request tới App A**. Nếu proxy không giải mã HTTP (ví dụ pass-through TLS tầng 4), nó không thể dùng path HTTP cho routing nếu không có một nguồn thông tin khác.
+If the proxy holds a valid cache entry and the response is still usable, it can return it from cache **without sending a request to App A**. If the proxy does not decrypt HTTP (such as Layer 4 TLS pass-through), it cannot route on the HTTP path unless another information source is available.
 
-### 4.3. Ví dụ quy tắc routing
+### 4.3. Example Routing Rules
 
 ~~~text
 Host: shop.example.test
 Path: /assets/logo.svg
-  → static asset origin hoặc CDN cache
+  → static asset origin or CDN cache
 
 Host: shop.example.test
 Path: /api/orders
@@ -235,59 +235,59 @@ Path: /api/orders
 
 Host: admin.example.test
 Path: /dashboard
-  → admin-service, với chính sách xác thực riêng
+  → admin-service, with a separate authentication policy
 ~~~
 
-Đây là quy tắc **logic**, không phải cấu hình chạy được trên một sản phẩm cụ thể. Nếu triển khai thực, phải chọn cú pháp, thứ tự match, bảo mật và xử lý path normalization theo tài liệu sản phẩm.
+These are **logical** rules, not runnable configuration for a specific product. In a real deployment, you must choose exact syntax, match precedence, security rules, and path normalization behavior per product documentation.
 
-### 4.4. Reverse proxy không mặc nhiên bảo vệ origin
+### 4.4. A Reverse Proxy Does Not Automatically Protect the Origin
 
-Nếu origin còn có IP public và cho kết nối trực tiếp, client có thể **bỏ qua proxy** trừ khi firewall, security group hoặc kiểm soát mạng buộc lưu lượng hợp lệ đi qua edge. Vì vậy chính sách bảo mật ở proxy chỉ là một phần; **origin phải biết mình tin những nguồn lưu lượng nào**.
+If the origin still has a public IP and accepts direct connections, a client can **bypass the proxy** unless firewalls, security groups, or network controls enforce that valid traffic enters through the edge. Thus security policy at the proxy is only one part; **the origin must know which traffic sources it trusts**.
 
-## 5. Proxy, gateway, API gateway và service mesh
+## 5. Proxy, Gateway, API Gateway, and Service Mesh
 
-Một số tên thường bị sử dụng lẫn nhau.
+Several terms are often used interchangeably.
 
-| Khái niệm | Vai trò chính | Ví dụ trách nhiệm |
+| Concept | Primary role | Example responsibilities |
 |---|---|---|
-| **Reverse proxy** | Đầu vào phía server | TLS, routing, cache, LB |
-| **API gateway** | Cổng quản lý API, thường ở ingress | Authn/authz policy, quota, API routing, transformation |
-| **Ingress controller/gateway** | Điều phối inbound traffic vào cụm dịch vụ | Quản lý routes/tls/backend theo tài nguyên điều khiển |
-| **Service mesh data plane** | Trung gian giữa các service, thường east–west | Identity, mTLS, routing, retries, telemetry |
-| **WAF** | Lọc một số kiểu request ứng dụng web theo chính sách | Chặn một số lớp tấn công web, phát hiện bất thường |
-| **CDN edge** | Đưa nội dung/chức năng gần client | Cache, TLS, routing, edge compute |
+| **Reverse proxy** | Server-side entry point | TLS, routing, caching, load balancing |
+| **API gateway** | API management gateway, typically at ingress | Authn/authz policy, quota, API routing, transformation |
+| **Ingress controller/gateway** | Coordinates inbound traffic into a service cluster | Manages routes/TLS/backends from control resources |
+| **Service mesh data plane** | Intermediary between services, typically east–west | Identity, mTLS, routing, retries, telemetry |
+| **WAF** | Filters certain web request patterns per policy | Blocks certain classes of web attacks, detects anomalies |
+| **CDN edge** | Brings content/compute closer to clients | Caching, TLS, routing, edge compute |
 
-Một sản phẩm có thể có **tất cả hoặc một phần** các chức năng trên. API gateway không đồng nghĩa WAF; service mesh không đồng nghĩa một giải pháp mạng duy nhất; CDN không bảo đảm mọi trang động đều được cache.
+A single product may provide **all or some** of these capabilities. An API gateway is not automatically a WAF; a service mesh is not a single network solution; a CDN does not guarantee every dynamic page is cached.
 
-### 5.1. North–south và east–west
+### 5.1. North–South vs. East–West
 
-Trong kiến trúc microservices:
+In microservices architectures:
 
-- **North–south traffic** thường là lưu lượng đi **vào/ra** hạ tầng từ client hoặc hệ thống ngoài.
-- **East–west traffic** thường là lưu lượng **giữa các dịch vụ nội bộ**.
+- **North–south traffic** typically refers to traffic entering or leaving infrastructure from external clients or external systems.
+- **East–west traffic** typically refers to traffic **between internal services**.
 
-Một ingress reverse proxy thường ở đường north–south; service mesh có thể kiểm soát nhiều luồng east–west. Nhưng cách đặt tên chỉ là **quy ước kiến trúc**, không phải một ranh giới mạng luôn giống nhau.
+An ingress reverse proxy usually sits on the north–south path; a service mesh often governs east–west flows. However, this naming is an **architectural convention**, not an immutable network boundary.
 
-### 5.2. Sidecar proxy và gateway tập trung
+### 5.2. Sidecar Proxies vs. Centralized Gateways
 
 ~~~text
-Service A ── Sidecar A ── mạng ── Sidecar B ── Service B
+Service A ── Sidecar A ── network ── Sidecar B ── Service B
 ~~~
 
-Một số service mesh dùng sidecar; một số dùng mô hình node proxy hoặc ambient/không sidecar. Mục tiêu có thể là đưa **mTLS, policy, telemetry và routing** ra khỏi code nghiệp vụ. Đổi lại, hệ thống có thêm **data plane, control plane và độ phức tạp vận hành**.
+Some service meshes use sidecars; others use node proxies or ambient/sidecarless models. The goal can be moving **mTLS, policy, telemetry, and routing** out of business code. In return, the system gains a **data plane, control plane, and operational complexity**.
 
-### 5.3. Cơ chế trung gian không thay thế logic ứng dụng
+### 5.3. Intermediary Mechanisms Do Not Replace Application Logic
 
-Một gateway có thể kiểm tra token theo một chính sách, nhưng **quyền truy cập từng đơn hàng cụ thể** vẫn có thể phụ thuộc dữ liệu nghiệp vụ của ứng dụng. Một proxy lọc request không tự xác nhận các bất biến của giao dịch CSDL. **Kiểm tra bảo mật và đúng đắn phải đặt ở ranh giới có đủ thông tin và thẩm quyền.**
+A gateway can validate a token against a policy, yet **access permission to a specific order** may still depend on application business data. A proxy filtering requests does not automatically validate database transaction invariants. **Security and correctness checks must live at the boundary that has sufficient information and authority.**
 
-## 6. Cân bằng tải là gì?
+## 6. What Is Load Balancing?
 
-**Load balancing** là việc phân phối một tập kết nối/yêu cầu/công việc tới nhiều backend theo mục tiêu:
+**Load balancing** is the distribution of a set of connections, requests, or jobs across multiple backends in order to:
 
-- Giảm quá tải một instance.
-- Tăng thông lượng.
-- Cải thiện khả năng tiếp tục phục vụ khi một instance gặp lỗi.
-- Duy trì độ trễ hợp lý và khai thác tài nguyên hiệu quả.
+- Reduce overload on a single instance.
+- Increase throughput.
+- Improve continuity of service when an instance fails.
+- Maintain reasonable latency and use resources effectively.
 
 ~~~text
               [Load balancer]
@@ -296,86 +296,86 @@ Một gateway có thể kiểm tra token theo một chính sách, nhưng **quy�
             App 1  App 2  App 3
 ~~~
 
-**Cân bằng tải không tự tạo năng lực vô hạn.** Nếu cả ba backend cùng phụ thuộc một database chậm, tăng số app instance có thể chỉ chuyển nút cổ chai xuống database. Nếu phiên đăng nhập gắn trong RAM của từng app, việc chuyển request sang instance khác có thể gây lỗi dù thuật toán chia tải hoạt động đúng.
+**Load balancing does not create infinite capacity.** If all three backends share one slow database, adding more app instances may simply shift the bottleneck down to the database. If login sessions are stored in each app’s RAM, routing a request to another instance can cause errors even though the balancing algorithm works as designed.
 
-### 6.1. Các đơn vị để cân bằng
+### 6.1. Units Being Balanced
 
-Load balancer có thể chọn backend theo:
+A load balancer can select a backend per:
 
-- **Kết nối TCP/QUIC**: một kết nối có thể chứa nhiều request.
-- **Request HTTP**: có thể chọn backend riêng cho mỗi request ở tầng ứng dụng.
-- **Stream**: một số proxy xử lý riêng các stream trong kết nối multiplexed.
-- **Tác vụ**: đưa một job từ queue tới worker.
+- **TCP/QUIC connection**: one connection may carry many requests.
+- **HTTP request**: a separate backend can be selected per application-layer request.
+- **Stream**: some proxies handle multiplexed connection streams individually.
+- **Task/job**: dispatching a job from a queue to a worker.
 
-Khi nói “chia đều”, phải nêu **chia đều cái gì**: số request, số connection, tổng byte, thời gian CPU hay mức tải? Mỗi đại lượng cho kết luận khác.
+When saying “evenly distributed,” specify **what is evenly distributed**: number of requests, number of connections, total bytes, CPU time, or load level? Each metric yields a different conclusion.
 
-### 6.2. Không phải mọi request tốn chi phí bằng nhau
+### 6.2. Not Every Request Costs the Same
 
 ~~~text
 GET /health       → 1 ms CPU
-GET /report       → 900 ms CPU + nhiều I/O
+GET /report       → 900 ms CPU + heavy I/O
 ~~~
 
-Chia 50–50 **số lượng request** có thể không chia 50–50 **thời gian xử lý**. Vì vậy còn có thuật toán dựa trên kết nối đang hoạt động, thời gian đáp ứng, tải backend hoặc trọng số năng lực.
+Splitting **request counts** 50–50 may not split **processing time** 50–50. That is why algorithms also consider active connections, response time, backend load, or capacity weights.
 
-### 6.3. Hai chiều quản lý
+### 6.3. Two Management Planes
 
-- **Data plane**: nhận và chuyển tiếp lưu lượng thật, thực thi thuật toán chọn backend.
-- **Control plane**: cấu hình upstream, service discovery, trọng số, health policy, chứng chỉ và routes.
+- **Data plane**: receives and forwards live traffic, executing the backend selection algorithm.
+- **Control plane**: configures upstreams, service discovery, weights, health policies, certificates, and routes.
 
-Việc phân chia này giúp hiểu sự khác nhau giữa “backend đang sống nhưng chưa có trong cấu hình” và “backend đã được đăng ký nhưng health check chưa cho nhận lưu lượng”.
+Separating these clarifies the difference between “a backend is alive but not yet in configuration” and “a backend is registered but health checks have not yet allowed it to receive traffic.”
 
-## 7. Load balancing tầng 4 và tầng 7
+## 7. Layer 4 vs. Layer 7 Load Balancing
 
-Trong mô hình khái quát:
+In a conceptual model:
 
-| Tiêu chí | L4 (transport-aware) | L7 (application-aware) |
+| Criterion | L4 (transport-aware) | L7 (application-aware) |
 |---|---|---|
-| Dữ liệu dùng để chọn đường | Địa chỉ IP, cổng, giao thức, trạng thái kết nối | Host/path/method/header, nội dung ứng dụng theo phạm vi đọc được |
-| Hiểu HTTP path `/api` | Không nhất thiết | Có thể, nếu quan sát được HTTP |
-| TLS | Có thể chuyển pass-through; hoặc kết hợp cơ chế khác | Thường cần termination/giải mã nếu định tuyến theo HTTP |
-| Mục tiêu thường gặp | Chuyển tiếp kết nối hiệu quả | Routing tinh, auth/rate limit/cache HTTP |
-| Chi phí | Có thể ít xử lý ứng dụng hơn | Có thêm chi phí phân tích giao thức, buffer/policy |
-| Ví dụ logic | Kết nối tới `IP:443` chọn server | `/api/*` → API, `/images/*` → images |
+| Data used for routing decisions | IP address, port, protocol, connection state | Host/path/method/headers, application payload within readable scope |
+| Understands HTTP path `/api` | Not necessarily | Yes, when HTTP is observable |
+| TLS | Can forward pass-through; or combine with other mechanisms | Typically requires termination/decryption to route by HTTP |
+| Common goal | Efficient connection forwarding | Fine-grained routing, HTTP auth/rate-limiting/caching |
+| Cost | Often less application-level parsing | Added protocol parsing, buffering/policy overhead |
+| Logic example | Connections to `IP:443` pick a server | `/api/*` → API, `/images/*` → images |
 
-“L4 nhanh hơn L7” là **một trực giác có điều kiện**, không phải định luật. Hiệu năng phụ thuộc triển khai, phần cứng, TLS, keep-alive, buffering, thuật toán và workload thực tế.
+“L4 is faster than L7” is **a conditional intuition**, not a law. Performance depends on implementation, hardware, TLS, keep-alive, buffering, algorithms, and actual workload.
 
-### 7.1. TLS termination và routing
+### 7.1. TLS Termination and Routing
 
-Nếu một thiết bị chỉ chuyển **byte TLS mã hóa** mà không giải mã, nó thường không nhìn thấy path HTTP nằm bên trong dữ liệu mã hóa. Một số thông tin bắt tay như **SNI** có thể hỗ trợ routing theo tên trong những cấu hình phù hợp, nhưng mức độ hiển thị phụ thuộc phiên bản TLS và các cơ chế như **Encrypted ClientHello (ECH)**.
+If a device only forwards **encrypted TLS bytes** without decrypting them, it generally cannot see the HTTP path inside the encrypted data. Certain handshake metadata such as **SNI** can assist name-based routing in appropriate configurations, though visibility depends on TLS version and mechanisms like **Encrypted ClientHello (ECH)**.
 
-Không suy rằng thiết bị L4 có thể đọc mọi header ứng dụng chỉ vì lưu lượng chạy trên cổng 443.
+Do not assume an L4 device can inspect all application headers merely because traffic runs on port 443.
 
-### 7.2. L4 thường gắn backend theo kết nối
+### 7.2. L4 Usually Pins Backends per Connection
 
-Giả sử 10 kết nối:
+Suppose there are 10 connections:
 
-- 9 kết nối ngắn, mỗi kết nối 1 request.
-- 1 kết nối dài, chứa 1.000 request.
+- 9 short connections, 1 request each.
+- 1 long-lived connection carrying 1,000 requests.
 
-Nếu một L4 balancer chia **5 kết nối cho mỗi backend**, tải request có thể lệch lớn vì một kết nối chứa phần lớn công việc. L7 có khả năng ra quyết định theo request trong những trường hợp phù hợp, nhưng vẫn cần xét session affinity, HTTP/2 multiplexing và giới hạn về cách proxy tổ chức upstream connection.
+If an L4 balancer assigns **5 connections to each backend**, request load can become heavily skewed because one connection carries most of the work. An L7 proxy can make per-request decisions in appropriate cases, though you still must consider session affinity, HTTP/2 multiplexing, and how the proxy manages upstream connections.
 
-### 7.3. TLS end-to-end theo nghĩa nào?
+### 7.3. What Does “End-to-End TLS” Mean?
 
-Có nhiều kiến trúc:
+Several architectures exist:
 
 ~~~text
-Client ==TLS==> Edge  ----HTTP nội bộ----> App
+Client ==TLS==> Edge  ----internal HTTP----> App
 
 Client ==TLS==> Edge ==TLS/mTLS==> App
 
 Client ==TLS pass-through==> App
 ~~~
 
-**TLS termination tại edge** nghĩa là edge có quyền đọc nội dung HTTP. Mã hóa lại từ edge tới app giúp bảo vệ đoạn sau theo cấu hình, nhưng vẫn có một điểm trung gian được tin cậy. Không nên gọi đoạn đầu tiên là **TLS trực tiếp client tới app** khi edge đã giải mã.
+**TLS termination at the edge** means the edge has access to read the HTTP content. Re-encrypting from edge to app protects the second leg per configuration, but there is still a trusted intermediary in the middle. You should not call the first architecture **direct client-to-app TLS** when the edge decrypts the traffic.
 
-## 8. Các thuật toán chọn backend
+## 8. Backend Selection Algorithms
 
-Thuật toán cân bằng tải trả lời câu hỏi: **Với request/kết nối mới và tập backend đủ điều kiện, chọn backend nào?** Không nên xét thuật toán riêng lẻ mà quên health check, năng lực khác nhau và những tác vụ dài/ngắn không đồng đều.
+A load-balancing algorithm answers: **Given a new request/connection and a set of eligible backends, which backend should be chosen?** Algorithms should not be evaluated in isolation from health checks, heterogeneous capacity, and uneven short/long workloads.
 
-### 8.1. Round-robin
+### 8.1. Round-Robin
 
-**Round-robin** đi lần lượt qua các backend đủ điều kiện:
+**Round-robin** cycles sequentially through eligible backends:
 
 ~~~text
 Backends: A, B, C
@@ -387,109 +387,109 @@ Request 5 → B
 Request 6 → C
 ~~~
 
-Ưu điểm: dễ hiểu, ít trạng thái. Giới hạn: không xét một request mất **1 ms** hay **5 s**; nếu A yếu hơn B nhưng chia số request bằng nhau, A có thể quá tải.
+Strengths: simple to understand, minimal state. Limitations: ignores whether a request takes **1 ms** or **5 s**; if A is weaker than B yet receives the same request count, A can overload.
 
-### 8.2. Weighted round-robin
+### 8.2. Weighted Round-Robin
 
-Khi backend có năng lực khác nhau, có thể gán **trọng số**:
+When backends have different capacities, **weights** can be assigned:
 
 ~~~text
 A: weight = 3
 B: weight = 1
 
-Trong một chu kỳ lý tưởng gồm 4 lượt:
+In an ideal 4-turn cycle:
 A, A, A, B
 ~~~
 
-Đây là **một lịch minh họa**, không phải lịch bắt buộc của mọi triển khai weighted round-robin. Một số thuật toán dùng **smooth weighted round-robin** hoặc những cách khác để trải đều lượt chọn. Trọng số cần phản ánh **năng lực và tải quan sát**, không tự chọn vì tên server.
+This is **an illustrative schedule**, not a mandatory schedule across all weighted round-robin implementations. Some implementations use **smooth weighted round-robin** or other techniques to spread selections evenly. Weights should reflect **observed capacity and load**, not arbitrary guesses based on server names.
 
-### 8.3. Least connections
+### 8.3. Least Connections
 
-**Least connections** chọn backend có **ít kết nối đang hoạt động hơn** (theo metric mà bộ cân bằng tải quản lý). Ý tưởng hợp lý khi thời gian sống kết nối liên hệ đáng kể với tải:
+**Least connections** picks the backend with the **fewest active connections** (as tracked by the load balancer's metrics). This works reasonably well when connection lifetime correlates meaningfully with load:
 
 ~~~text
 A: 12 active connections
 B:  4 active connections
 C:  9 active connections
 
-Kết nối mới → B, nếu tất cả backend đều khỏe và điều kiện khác ngang nhau.
+New connection → B, assuming all backends are healthy and other conditions are equal.
 ~~~
 
-Nhưng trong HTTP/2, một kết nối có thể chứa **nhiều stream/request**, và với keep-alive một kết nối có thể rảnh trong phần lớn thời gian. **Số connection không nhất thiết là số công việc đang thực thi**.
+In HTTP/2, however, one connection can carry **many streams/requests**, and with keep-alive a connection may sit idle most of the time. **Connection count is not necessarily active work.**
 
-### 8.4. Least requests / least outstanding
+### 8.4. Least Requests / Least Outstanding
 
-Một số hệ thống cân bằng dựa trên **số yêu cầu còn đang xử lý** thay vì số kết nối. Phương án này có thể hợp hơn khi độ dài kết nối khác nhau, nhưng cần proxy quan sát được request ở tầng ứng dụng.
+Some systems balance based on the **number of in-flight requests** rather than connection count. This can fit better when connection lifetimes vary, but it requires a proxy that observes application-layer requests.
 
-### 8.5. Weighted least connections
+### 8.5. Weighted Least Connections
 
-Nếu A có năng lực mạnh gấp đôi B, cân nhắc **số kết nối đã chuẩn hóa theo trọng số** thay vì số tuyệt đối:
+If A has twice the capacity of B, consider **connection count normalized by weight** rather than raw count:
 
 \[
 score_i=\frac{activeConnections_i}{weight_i}.
 \]
 
-Ví dụ:
+Example:
 
-| Backend | Connections | Weight | Điểm số |
+| Backend | Connections | Weight | Score |
 |---|---:|---:|---:|
 | A | 10 | 5 | 2 |
 | B | 6 | 2 | 3 |
 | C | 4 | 1 | 4 |
 
-Theo mô hình điểm số đơn giản, A là lựa chọn có tỷ lệ tải trên trọng số thấp nhất. Đây là **cách minh họa**, không phải công thức chuẩn bắt buộc của từng sản phẩm.
+Under this simple scoring model, A has the lowest load-to-weight ratio. This is an **illustrative formula**, not a mandatory standard across every product.
 
-### 8.6. Random và “power of two choices”
+### 8.6. Random and “Power of Two Choices”
 
-Chọn ngẫu nhiên giúp phân tán tải trong những điều kiện nhất định. **Power of two choices** lấy ngẫu nhiên hai backend đủ điều kiện, rồi chọn nơi có metric tải thấp hơn. Phương pháp này thường giảm tình trạng lựa chọn quá nhiều về một backend so với chọn ngẫu nhiên đơn thuần trong các mô hình tải phù hợp, mà không cần so toàn bộ backend mỗi lần.
+Random selection helps spread load under certain conditions. **Power of two choices** picks two eligible backends at random and chooses the one with the lower load metric. This often avoids excessive pileups on one backend compared to pure random selection in suitable workload models, without scanning every backend on each decision.
 
-Tuy nhiên, hiệu quả phụ thuộc **metric, phân phối workload, số backend và độ mới của thông tin tải**.
+Effectiveness still depends on **metrics, workload distribution, backend count, and load information freshness**.
 
-### 8.7. Hash-based / consistent hashing
+### 8.7. Hash-Based / Consistent Hashing
 
-Khi muốn một khóa (ví dụ user ID, session ID, cache key) thường hướng tới **cùng một backend**, có thể dùng hashing:
-
-~~~text
-hash(customer_id) → vị trí/partition/backend
-~~~
-
-**Hash modulo N** đơn giản nhưng khi đổi N, rất nhiều khóa có thể chuyển nơi. **Consistent hashing** và các biến thể như rendezvous hashing có thể giảm số khóa phải di chuyển khi thêm/bớt backend, theo giả định thuật toán và cấu hình.
-
-Không suy rằng consistent hashing bảo đảm “không có khóa nào di chuyển” hoặc tự cung cấp replication/failover. Khi một node hỏng, cần quyết định khóa chuyển tới đâu và **trạng thái tương ứng có sẵn không**.
-
-### 8.8. Session affinity (sticky sessions)
-
-Một dịch vụ lưu session trong RAM từng backend có thể yêu cầu một user thường đi đến cùng backend:
+When a key (such as user ID, session ID, or cache key) should generally map to **the same backend**, hashing can be used:
 
 ~~~text
-User U → Backend B (theo cookie hoặc khóa gắn phiên)
+hash(customer_id) → slot/partition/backend
 ~~~
 
-Nhược điểm:
+**Hash modulo N** is simple, but changing N can reassign many keys. **Consistent hashing** and variants like rendezvous hashing can reduce how many keys move when adding or removing backends, subject to algorithm assumptions and configuration.
 
-- Backend B hỏng → session trong RAM có thể mất.
-- Một nhóm user nặng khiến tải lệch.
-- Scale up/down thay đổi ánh xạ.
-- Cookie/khóa dùng để điều hướng có rủi ro spoofing hoặc cần ký xác thực theo thiết kế.
+Do not assume consistent hashing guarantees “zero keys ever move” or automatically provides replication/failover. When a node fails, you must decide where its keys go and whether **the corresponding state is available there**.
 
-Thiết kế **stateless app** với session trong kho chung hoặc token có hợp đồng rõ thường giúp tự do định tuyến hơn, nhưng kho session chung cũng là một phụ thuộc cần bảo vệ.
+### 8.8. Session Affinity (Sticky Sessions)
 
-### 8.9. Khi nào chọn thuật toán nào?
+A service storing sessions in each backend's RAM may require a user to stay on the same backend:
 
-| Tình huống | Thuật toán đáng cân nhắc | Cần kiểm tra |
+~~~text
+User U → Backend B (via cookie or affinity key)
+~~~
+
+Drawbacks:
+
+- Backend B fails → in-RAM sessions can be lost.
+- A group of heavy users skews load.
+- Scaling up/down alters mappings.
+- Cookies/keys used for routing carry spoofing risks or require signed validation per design.
+
+A **stateless app** design with shared session storage or well-defined tokens generally gives more routing freedom, though the shared store itself becomes a dependency to protect.
+
+### 8.9. Choosing an Algorithm
+
+| Situation | Algorithm to consider | What to verify |
 |---|---|---|
-| Request tương đối đều | Round-robin | Backend có sức tương đương không? |
-| Backend khác cấu hình | Weighted algorithm | Weight có phản ánh năng lực thực không? |
-| Connection có độ dài khác nhau | Least connections | Connection có phản ánh workload không? |
-| Request đa dạng, proxy hiểu HTTP | Least outstanding requests | Đo được request đang hoạt động không? |
-| Cần locality theo key | Hash/consistent hashing | Handoff khi scale, trạng thái và hotspot |
-| Cần gắn phiên | Sticky sessions | Năng lực failover và lệch tải |
+| Relatively uniform requests | Round-robin | Do backends have comparable capacity? |
+| Heterogeneous backend specs | Weighted algorithm | Do weights reflect real capacity? |
+| Varying connection durations | Least connections | Do connections reflect actual workload? |
+| Diverse requests, HTTP-aware proxy | Least outstanding requests | Can active requests be tracked accurately? |
+| Key locality needed | Hash/consistent hashing | Handoff on scale, statefulness, and hotspots |
+| Session pinning needed | Sticky sessions | Failover behavior and load skew |
 
-## 9. Mô phỏng cân bằng tải bằng Python
+## 9. Simulating Load Balancing in Python
 
-Để thấy hành vi định tuyến mà không phụ thuộc sản phẩm cụ thể, ta xây một mô phỏng **định tuyến logic**, không mở socket và không phát HTTP thật.
+To inspect routing logic independently of any specific product, let us build a **logical routing** simulation without opening sockets or sending real HTTP traffic.
 
-### 9.1. Round-robin có lọc backend khỏe
+### 9.1. Round-Robin with Health Filtering
 
 ~~~python
 from dataclasses import dataclass
@@ -515,9 +515,9 @@ backends = [
 assert round_robin(backends, 6) == ["A", "C", "A", "C", "A", "C"]
 ~~~
 
-Mô phỏng coi `healthy` là **trạng thái đã được health subsystem cung cấp**. Trong hệ thống thật, trạng thái có thể thay đổi trong khi chọn; phải có đồng bộ/cập nhật thành viên và chính sách cho request đã gửi tới backend cũ.
+The simulation treats `healthy` as **state already supplied by a health subsystem**. In a real system, status can change mid-selection; you need synchronization/membership updates and policies for requests already sent to an old backend.
 
-### 9.2. Weighted selection tuần tự đơn giản
+### 9.2. Simple Sequential Weighted Selection
 
 ~~~python
 def weighted_cycle(backends: list[Backend]) -> list[str]:
@@ -533,9 +533,9 @@ cycle = weighted_cycle([Backend("A", weight=3), Backend("B", weight=1)])
 assert cycle == ["A", "A", "A", "B"]
 ~~~
 
-Thuật toán mẫu này mở rộng danh sách theo weight và có thể dùng nhiều RAM nếu weight rất lớn; chỉ dùng để minh họa **tỷ lệ lựa chọn**, không phải triển khai production.
+This sample expands a list by weight and can consume excessive RAM if weights are large; it only demonstrates **selection proportions**, not production implementation.
 
-### 9.3. Least connections theo ảnh chụp
+### 9.3. Snapshot-Based Least Connections
 
 ~~~python
 def least_connections(active: dict[str, int]) -> str:
@@ -546,280 +546,280 @@ def least_connections(active: dict[str, int]) -> str:
 assert least_connections({"A": 12, "B": 4, "C": 9}) == "B"
 ~~~
 
-Một snapshot của số kết nối có thể **đã cũ** ngay khi hàm trả về, vì request khác cũng đang chọn. Bộ cân bằng tải thật cần xử lý cập nhật đồng thời và có thể chấp nhận một độ xấp xỉ, thay vì bắt toàn bộ hệ thống dừng để lấy một con số tuyệt đối nhất quán.
+A connection-count snapshot can already be **stale** the moment the function returns because other requests are choosing concurrently. A real load balancer must handle concurrent updates and may accept some approximation rather than halting the whole system for a globally exact count.
 
-### 9.4. Phân phối request khác phân phối byte
+### 9.4. Request Distribution vs. Byte Distribution
 
-Giả sử A nhận 5 request, mỗi request 1 KiB; B nhận 5 request, mỗi request 20 MiB. **Số request bằng nhau**, nhưng lượng dữ liệu khác hàng nghìn lần. Vì vậy metric nên bao gồm **request rate, active requests, latency, bytes, CPU và lỗi** theo workload.
+Suppose A handles 5 requests of 1 KiB each; B handles 5 requests of 20 MiB each. **Request counts are equal**, yet data volume differs by thousands of times. Metrics should therefore include **request rate, active requests, latency, bytes, CPU, and errors** matching the workload.
 
-## 10. Health checks: biết backend có nên nhận lưu lượng không
+## 10. Health Checks: Knowing Whether a Backend Should Receive Traffic
 
-Load balancer thường duy trì tập backend **eligible**. Một cách xác định là **health check**, bao gồm:
+Load balancers typically maintain a set of **eligible** backends. One way to determine eligibility is **health checks**, which include:
 
-- **Active checks**: bộ cân bằng tải chủ động gọi endpoint hoặc kết nối kiểm tra định kỳ.
-- **Passive checks**: quan sát lỗi/timeout của lưu lượng thực để đánh giá backend.
+- **Active checks**: the load balancer periodically calls a check endpoint or opens a probe connection.
+- **Passive checks**: observing errors/timeouts from live traffic to evaluate backend health.
 
-### 10.1. Liveness, readiness và startup
+### 10.1. Liveness, Readiness, and Startup
 
-Những mục tiêu khác nhau:
+Different questions and goals:
 
-| Loại kiểm tra | Câu hỏi | Ví dụ |
+| Check type | Question | Example |
 |---|---|---|
-| **Liveness** | Tiến trình còn hoạt động hợp lý không? | Event loop không bị chết |
-| **Readiness** | Instance có thể **nhận request mới** không? | Đã nạp cấu hình, kết nối tới phụ thuộc cần thiết |
-| **Startup** | Ứng dụng đã hoàn tất khởi động chưa? | Nạp model hoặc migrate state ban đầu |
+| **Liveness** | Is the process still functioning reasonably? | Event loop is not deadlocked |
+| **Readiness** | Can this instance **accept new requests**? | Config loaded, required dependencies reachable |
+| **Startup** | Has the application finished initializing? | Loaded model or completed initial state setup |
 
-Không phải mọi load balancer hay nền tảng đều dùng ba tên gọi này, nhưng **phân biệt mục đích** rất quan trọng. Nếu endpoint readiness chỉ trả `200` vì tiến trình vẫn sống dù DB bắt buộc đã hỏng, bộ cân bằng tải có thể gửi lưu lượng tới nơi không phục vụ được.
+Not every load balancer or platform uses these exact three names, but **distinguishing their purposes** is vital. If a readiness endpoint always returns `200` just because the process is alive while a mandatory database is down, the load balancer may send traffic to an instance unable to serve it.
 
-### 10.2. Quá nghiêm khắc cũng nguy hiểm
+### 10.2. Overly Strict Checks Are Also Dangerous
 
-Nếu **mọi backend cùng phụ thuộc database** và tất cả readiness check đánh dấu unhealthy khi DB chậm trong vài giây, balancer có thể loại **toàn bộ** backend cùng lúc. Điều này không khắc phục lỗi DB; có thể tạo thêm sự cố dịch vụ.
+If **all backends share the same database** and every readiness check marks itself unhealthy during a few seconds of DB slowness, the load balancer could remove **every** backend simultaneously. That does not fix the DB issue; it can turn a slowdown into a total outage.
 
-Chính sách readiness phải phản ánh **khả năng phục vụ thực** và hành vi khi **không còn backend nào khỏe**. Một số hệ thống cho phép fail-open hoặc degraded mode theo điều kiện, nhưng đó phải là quyết định rõ về **độ an toàn và tính khả dụng**, không phải giá trị mặc định tùy ý.
+Readiness policy must reflect **actual serving capability** and define what happens when **no healthy backends remain**. Some systems allow conditional fail-open or degraded modes, which must be deliberate decisions about **safety and availability**, not arbitrary defaults.
 
-### 10.3. Ngưỡng để tránh flapping
+### 10.3. Thresholds to Prevent Flapping
 
-Một kết nối kiểm tra lỗi một lần có thể do jitter. Có thể dùng:
+A single failed probe can be caused by transient jitter. Thresholds can be used:
 
 ~~~text
-3 lần kiểm tra lỗi liên tục → đánh dấu unhealthy
-2 lần kiểm tra thành công → đánh dấu healthy trở lại
+3 consecutive failed checks → mark unhealthy
+2 consecutive successful checks → mark healthy again
 ~~~
 
-Số lần và khoảng cách kiểm tra phụ thuộc **thời gian phát hiện mong muốn** và độ ổn định backend. Nếu check mỗi 10 giây và cần 3 lỗi liên tục, thời gian phát hiện không đơn giản “ngay lập tức sau request đầu lỗi”.
+Counts and intervals depend on **desired detection time** and backend stability. If checks run every 10 seconds and require 3 consecutive failures, detection is not “instantaneous after the first failed request.”
 
-### 10.4. Failover và in-flight request
+### 10.4. Failover and In-Flight Requests
 
-Khi một backend hỏng:
+When a backend fails:
 
-1. Load balancer ngừng chọn nó cho **lưu lượng mới** sau khi phát hiện/chính sách có hiệu lực.
-2. Những request đang thực hiện có thể hoàn tất, lỗi hoặc timeout.
-3. Một số request có thể được **retry** tới backend khác nếu an toàn theo method/nghiệp vụ và chính sách.
+1. The load balancer stops selecting it for **new traffic** once detection/policy takes effect.
+2. Requests already in progress may complete, fail, or time out.
+3. Some requests may be **retried** on another backend if safe by method/business logic and policy.
 
-**Cân bằng tải không bảo đảm zero downtime trong mọi sự cố.** Đặc biệt với in-flight write, không thể biết đã commit hay chưa chỉ từ một connection reset.
+**Load balancing does not guarantee zero downtime across every failure.** Especially with in-flight writes, you cannot tell whether a commit happened purely from a connection reset.
 
-## 11. Connection draining, rolling deploy và gỡ backend
+## 11. Connection Draining, Rolling Deploys, and Removing Backends
 
-Khi cập nhật ứng dụng, cần tránh cắt những request đang chạy.
+When updating an application, avoid severing in-flight requests abruptly.
 
 ~~~text
-Backend A đang phục vụ
+Backend A is serving
     |
     v
-Đặt A ở trạng thái draining
+Place A into draining state
     |
-    +-- Không nhận request/kết nối mới theo policy
-    +-- Cho phép request đang xử lý hoàn tất
-    |
-    v
-Hết thời hạn hoặc hết in-flight
+    +-- Stop accepting new requests/connections per policy
+    +-- Allow in-flight requests to finish
     |
     v
-Đóng/thu hồi A an toàn
+Timeout expires or in-flight hits zero
+    |
+    v
+Shut down / reclaim A safely
 ~~~
 
-### 11.1. Draining khác health check thất bại
+### 11.1. Draining Differs from Failed Health Checks
 
-- **Unhealthy**: hệ thống phát hiện instance không đáng tin để phục vụ.
-- **Draining**: instance có thể vẫn khỏe, nhưng **chủ động ngừng nhận công việc mới** để bảo trì hoặc triển khai.
+- **Unhealthy**: the system detects that an instance is unreliable for serving.
+- **Draining**: the instance may still be healthy, but it **deliberately stops taking new work** for maintenance or deployment.
 
-Đây là hai lý do riêng để loại khỏi lựa chọn backend mới.
+These are two separate reasons to exclude an instance from new backend selection.
 
-### 11.2. Kết nối dài làm draining khó hơn
+### 11.2. Long-Lived Connections Complicate Draining
 
-WebSocket, streaming response, HTTP/2 gRPC stream hoặc long polling có thể kéo dài rất lâu. Nếu muốn deploy không chờ vô hạn, cần chính sách **graceful shutdown và deadline**, như:
+WebSockets, streaming responses, HTTP/2 gRPC streams, or long polling can stay open for a long time. To avoid deployments waiting indefinitely, you need **graceful shutdown and deadline** policies, such as:
 
-- Dừng chấp nhận kết nối mới.
-- Thông báo đóng stream hoặc dùng giao thức cho client reconnect.
-- Đợi một khoảng hợp lý.
-- Hủy cưỡng bức sau deadline có kiểm soát.
+- Stop accepting new connections.
+- Signal stream closure or use protocol cues so clients reconnect.
+- Wait a reasonable grace period.
+- Force-close after a controlled deadline.
 
-Không thể đảm bảo mọi kết nối kéo dài vô hạn đều tiếp tục không gián đoạn qua việc dừng một tiến trình.
+You cannot guarantee every unbounded long-lived connection survives a process restart without any interruption.
 
-### 11.3. Rolling update
+### 11.3. Rolling Updates
 
-Một chu trình rollout:
+A rollout cycle:
 
 ~~~text
-N backend cũ đang ready
-  → đưa một backend mới vào
-  → đợi startup/readiness thực
-  → chuyển một phần lưu lượng
-  → drain một backend cũ
-  → lặp lại
+N old backends are ready
+  → introduce a new backend
+  → wait for genuine startup/readiness
+  → shift a portion of traffic
+  → drain one old backend
+  → repeat
 ~~~
 
-Cần xem **số replica tối thiểu, giới hạn surge/unavailable, thời gian khởi động và khả năng tương thích dữ liệu** giữa phiên bản. Rolling deploy không tự giải quyết lỗi schema DB hoặc lỗi API client/server.
+Consider **minimum replicas, surge/unavailable limits, startup time, and data/API compatibility** between versions. Rolling deploys do not automatically solve database schema incompatibilities or breaking client/server API changes.
 
-## 12. Timeout, retry và retry storm
+## 12. Timeouts, Retries, and Retry Storms
 
-Một reverse proxy có thể có nhiều loại timeout:
+A reverse proxy can enforce several kinds of timeouts:
 
-- **Connect timeout**: thời gian tối đa chờ thiết lập kết nối tới upstream.
-- **Read/response timeout**: thời gian chờ dữ liệu phản hồi hoặc điều kiện nhận dữ liệu theo định nghĩa sản phẩm.
-- **Idle timeout**: thời gian kết nối/stream không có hoạt động theo chính sách.
-- **Overall deadline**: ngân sách thời gian tổng cho request end-to-end.
+- **Connect timeout**: maximum wait time to establish an upstream connection.
+- **Read/response timeout**: wait time for response data or read condition as defined by the product.
+- **Idle timeout**: duration a connection/stream may remain inactive per policy.
+- **Overall deadline**: total end-to-end time budget for the request.
 
-**Không nhầm:** một `read timeout=5 s` có thể là “5 giây không nhận byte nào” chứ không phải toàn bộ request bắt buộc xong trong 5 giây; phải kiểm tra hợp đồng của thư viện/proxy.
+**Avoid confusion:** `read timeout=5 s` might mean “5 seconds with zero bytes received,” not “the entire request must finish within 5 seconds”; always check the library/proxy contract.
 
-### 12.1. Tại sao retry giúp trong một số lỗi?
+### 12.1. Why Retries Help on Some Errors
 
-Nếu backend A ngắt kết nối **trước khi nhận request** hoặc một request `GET` an toàn thất bại do lỗi tạm thời, retry có thể giúp phục hồi. Nhưng với `POST /charge-card`, nếu backend đã ghi nhận khoản thu trước khi response mất, retry **mà không có idempotency** có thể thu phí hai lần.
+If backend A drops the connection **before receiving the request** or a safe `GET` fails transiently, retrying can recover. But for `POST /charge-card`, if the backend already charged the card before the response was lost, retrying **without idempotency** can double-charge.
 
-### 12.2. Idempotent vs safe method
+### 12.2. Idempotent vs. Safe Methods
 
-Trong ngữ nghĩa HTTP:
+In HTTP semantics:
 
-- **Safe method** như `GET` nhằm **không yêu cầu thay đổi trạng thái theo ý nghĩa nghiệp vụ**; điều này không cấm server ghi log, metric.
-- **Idempotent method** có ý nghĩa rằng **lặp cùng một request nhiều lần có cùng hiệu ứng dự định lên server** như một lần theo ngữ nghĩa method. `GET`, `PUT`, `DELETE` được định nghĩa idempotent ở mức phương thức HTTP; `POST` **không được mặc định idempotent**.
+- A **safe method** like `GET` is intended **not to request any business state change**; this does not forbid server logging or metrics.
+- An **idempotent method** means **repeating the same request multiple times has the same intended server effect** as a single request under method semantics. `GET`, `PUT`, and `DELETE` are defined as idempotent at the HTTP method level; `POST` **is not idempotent by default**.
 
-Tuy nhiên, một `GET` gửi tới API viết sai có thể vẫn gây side effect; ngữ nghĩa giao thức và **thực thi ứng dụng** phải tương thích. Một `POST` có **idempotency key** và giao thức transaction đúng có thể hỗ trợ retry an toàn trong một phạm vi được công bố.
+However, a poorly implemented `GET` can still trigger side effects; protocol semantics and **application implementation** must match. Conversely, a `POST` with an **idempotency key** and proper transaction protocol can support safe retries within a documented scope.
 
-### 12.3. Retry storm
+### 12.3. Retry Storms
 
-Giả sử 100 request/giây tới backend đang quá tải. Nếu mỗi layer retry tối đa **3 lần**, số thử có thể tăng mạnh, đặc biệt khi client, gateway và service client **đều retry**.
+Suppose 100 requests/second hit an overloaded backend. If every layer retries up to **3 times**, attempts can multiply rapidly—especially when client, gateway, and service clients **all retry**.
 
 ~~~text
-Client retry 3 lượt
-   × gateway retry 3 lượt
-       × service client retry 3 lượt
-   → trong giới hạn xấu có thể thành 27 upstream attempts
-      cho một công việc logic, nếu mọi tầng cùng thử đủ.
+Client retries 3 times
+   × gateway retries 3 times
+       × service client retries 3 times
+   → in the worst case, up to 27 upstream attempts
+      for one logical task if every layer exhausts retries.
 ~~~
 
-Đây là **ví dụ nhân ngân sách**, không phải hứa rằng mọi request luôn tạo đúng 27 lượt. Khi backend lỗi, lưu lượng retry tăng có thể làm backend **khó hồi phục hơn**.
+This is a **budget-multiplication illustration**, not a claim that every request always produces 27 attempts. When a backend is failing, amplified retry traffic can make it **even harder to recover**.
 
-### 12.4. Chính sách retry có kiểm soát
+### 12.4. Controlled Retry Policies
 
-- Có **deadline tổng** và **retry budget**.
-- Chỉ retry những lỗi có ý nghĩa tạm thời và **request an toàn để lặp**.
-- Dùng **exponential backoff + jitter** để tránh đồng bộ làn sóng retry.
-- Giới hạn **số tầng được phép retry**; có thể đặt một tầng làm chủ quyết định retry.
-- Kết hợp **circuit breaker** hoặc cơ chế shed load khi backend quá tải.
-- Phân biệt **lỗi trước khi gửi** và **trạng thái commit không rõ**.
+- Enforce an **overall deadline** and **retry budget**.
+- Retry only transient-class errors and **requests safe to repeat**.
+- Use **exponential backoff + jitter** to prevent synchronized retry waves.
+- Limit **which layers are allowed to retry**; often designate one authoritative retry layer.
+- Combine with a **circuit breaker** or load shedding when backends overload.
+- Distinguish **failure before sending** from **ambiguous commit state**.
 
-### 12.5. Ví dụ deadline
+### 12.5. Deadline Example
 
-Client có deadline tổng **2 giây**; proxy tiêu tốn 1,4 giây với lần thử đầu. Lần thử tiếp theo **không nên có lại toàn bộ ngân sách 2 giây** nếu mục tiêu end-to-end là 2 giây. Phải truyền/khấu trừ ngân sách còn lại hoặc chấm dứt đúng hạn.
+A client has a total deadline of **2 seconds**; the proxy spends 1.4 seconds on the first attempt. The next attempt **must not receive another fresh 2-second budget** if the end-to-end target is 2 seconds. You must propagate/subtract the remaining budget or terminate on schedule.
 
-## 13. Circuit breaker, bulkhead và rate limiting
+## 13. Circuit Breakers, Bulkheads, and Rate Limiting
 
-Các kỹ thuật này thường xuất hiện cùng proxy và hệ thống phân tán nhưng không phải một thuật toán cân bằng tải.
+These techniques often appear alongside proxies and distributed systems, though they are not backend load-balancing algorithms.
 
-### 13.1. Circuit breaker
+### 13.1. Circuit Breaker
 
-Ý tưởng **cầu dao lỗi**: khi liên tục thấy thất bại theo policy, hệ thống tạm **ngừng gửi thêm** tới phụ thuộc có vẻ lỗi; sau thời gian hoặc điều kiện nhất định, nó cho một lượng request thử nghiệm để đánh giá phục hồi.
+The **circuit breaker** idea: after repeated failures crossing a policy threshold, temporarily **stop sending traffic** to the troubled dependency; after a cooldown or condition, allow limited probe requests to test recovery.
 
 ~~~text
-CLOSED (cho request)
-  | quá nhiều lỗi
+CLOSED (allow requests)
+  | too many errors
   v
-OPEN (từ chối nhanh / fallback)
-  | tới thời điểm thử lại
+OPEN (fail fast / fallback)
+  | retry window elapsed
   v
-HALF-OPEN (thử giới hạn)
-  +-- thành công → CLOSED
-  +-- thất bại → OPEN
+HALF-OPEN (limited probes)
+  +-- success → CLOSED
+  +-- failure → OPEN
 ~~~
 
-Không dùng circuit breaker để “nuốt lỗi”: client vẫn cần nhận thông tin thất bại hoặc fallback có nghĩa. Một fallback trả dữ liệu cũ/không đầy đủ phải tuân theo **độ tươi, bảo mật và yêu cầu nghiệp vụ**.
+Do not use a circuit breaker to “swallow errors”: callers still need failure visibility or meaningful fallback. Any fallback returning stale/partial data must satisfy **freshness, security, and business requirements**.
 
 ### 13.2. Bulkhead
 
-**Bulkhead** chia tài nguyên (queue, thread pool, semaphore, connection pool) để **một loại công việc lỗi hoặc quá tải không chiếm toàn bộ hệ thống**.
+A **bulkhead** partitions resources (queues, thread pools, semaphores, connection pools) so **one failing or overloaded workload cannot consume the entire system**.
 
 ~~~text
-User API      → pool A (giới hạn riêng)
-Batch export  → pool B (giới hạn riêng)
-Admin API     → pool C (giới hạn riêng)
+User API      → pool A (separate limit)
+Batch export  → pool B (separate limit)
+Admin API     → pool C (separate limit)
 ~~~
 
-Giới hạn công việc nguy hiểm không phải để chậm toàn bộ hệ thống mà để có **khả năng cách ly lỗi**.
+Isolating risky workloads is not about slowing down the system; it provides **fault isolation**.
 
-### 13.3. Rate limiting
+### 13.3. Rate Limiting
 
-**Rate limiter** quyết định số request được phép tới theo một cửa sổ, tốc độ hoặc trạng thái token. Ví dụ quy tắc **100 request/phút per API key** có thể bảo vệ backend khỏi một client gửi quá nhiều.
+A **rate limiter** governs allowed requests over a window, rate, or token budget. For example, **100 requests/minute per API key** can protect a backend from one overly chatty client.
 
-Một số thuật toán:
+Common algorithms:
 
-- **Fixed window**: đếm trong từng cửa sổ; có thể có burst tại ranh giới cửa sổ.
-- **Sliding window**: tính số request trong cửa sổ trượt hoặc xấp xỉ.
-- **Token bucket**: token được bổ sung theo tốc độ, có dung lượng cho burst.
-- **Leaky bucket**: điều tiết đầu ra/tốc độ theo một mô hình đệm.
+- **Fixed window**: counts per window; can allow boundary bursts.
+- **Sliding window**: tracks requests over a sliding window or approximation.
+- **Token bucket**: refills tokens at a rate with capacity for bursts.
+- **Leaky bucket**: smooths output/rate via a queuing model.
 
-Việc dùng nhiều edge proxy đòi hỏi quyết định **rate limit per-instance hay toàn hệ**, có chia sẻ bộ đếm không và độ chính xác cần thiết đến đâu.
+Running multiple edge proxies requires deciding between **per-instance vs. global rate limits**, whether counters are shared, and what accuracy is required.
 
-### 13.4. Rate limiting khác load shedding
+### 13.4. Rate Limiting vs. Load Shedding
 
-- **Rate limiting** thường áp chính sách **lượng request được phép** trên client/key.
-- **Load shedding** từ chối bớt công việc khi hệ thống thực tế **không đủ năng lực**, dù client chưa vượt quota.
+- **Rate limiting** generally enforces a **permitted quota** per client/key.
+- **Load shedding** rejects excess work when the system genuinely **lacks capacity**, even if clients are within quota.
 
-Hai cơ chế có thể cùng trả `429 Too Many Requests`, `503 Service Unavailable` hoặc phản hồi khác tùy giao thức/chính sách; cần hiểu ý nghĩa status và header, không đoán từ số lỗi duy nhất.
+Both may return `429 Too Many Requests`, `503 Service Unavailable`, or other responses depending on protocol/policy; inspect status semantics and headers rather than guessing from a single error code.
 
-## 14. Cache: giữ kết quả để tránh làm lại công việc
+## 14. Caching: Keeping Results to Avoid Redoing Work
 
-**Cache** là một nơi lưu **bản sao hoặc kết quả tính toán có thể tái sử dụng** nhằm giảm độ trễ, tải nguồn hoặc chi phí.
+A **cache** stores **reusable copies or computed results** to reduce latency, origin load, or cost.
 
 ~~~text
-Client yêu cầu tài nguyên K
+Client requests resource K
         |
         v
     Cache lookup
       /      \
      / hit    \ miss
     v          v
- Trả bản     Origin tạo kết quả
- sao có         |
- hợp đồng        v
-              Có thể ghi cache
+ Return       Origin computes result
+ permitted       |
+ copy            v
+              May populate cache
                   |
                   v
-              Trả response
+              Return response
 ~~~
 
-Không phải mọi dữ liệu đều nên cache. Một kết quả có thể chứa **dữ liệu cá nhân, số dư thay đổi liên tục hoặc thông tin chịu quyền truy cập**. Muốn cache đúng phải trả lời ba câu hỏi:
+Not all data should be cached. Responses may hold **personal data, rapidly changing balances, or access-controlled information**. Correct caching must answer three questions:
 
-1. **Khóa cache (*cache key*) là gì?**
-2. **Dữ liệu này còn hợp lệ trong điều kiện nào?**
-3. **Những ai được phép nhận bản sao ấy?**
+1. **What is the *cache key*?**
+2. **Under what conditions does this entry remain valid?**
+3. **Who is permitted to receive that copy?**
 
-### 14.1. Cache là bản sao, không phải nguồn sự thật mặc định
+### 14.1. A Cache Is a Copy, Not the Default Source of Truth
 
-Nếu cache lưu `stock=10` nhưng database đã cập nhật `stock=4`, phục vụ `stock=10` cho thao tác quyết định mua hàng có thể gây lỗi. Phân biệt:
+If cache holds `stock=10` while the database was updated to `stock=4`, serving `stock=10` for purchase decisions causes bugs. Distinguish:
 
-- **Cache cho hiển thị:** có thể chấp nhận cũ vài giây theo giao diện.
-- **Nguồn quyết định nghiệp vụ:** nơi xác nhận tồn kho và commit giao dịch phải có dữ liệu/điều kiện nhất quán theo yêu cầu.
+- **Display cache:** may tolerate a few seconds of staleness in UI views.
+- **Business decision source:** inventory confirmation and transaction commit must consult authoritative data/conditions as required.
 
-**Một cache hit nhanh không tự có nghĩa response đúng**. Nó chỉ đúng khi đáp ứng **quy tắc freshness, authorization và biến thể nội dung**.
+**A fast cache hit does not automatically mean a correct response.** It is correct only if it satisfies **freshness, authorization, and content-variant rules**.
 
-### 14.2. Những loại cache thường gặp
+### 14.2. Common Types of Caches
 
-| Loại | Thường ở đâu | Khóa thường dùng | Mục tiêu |
+| Type | Typical location | Typical key | Purpose |
 |---|---|---|---|
-| **Browser/private HTTP cache** | Thiết bị client | URL + metadata biến thể | Giảm tải mạng, load nhanh |
-| **Shared HTTP cache** | Proxy doanh nghiệp hoặc edge | Request target + `Vary`/policy | Dùng lại response cho nhiều client được phép |
-| **CDN edge cache** | Điểm phân phối nội dung gần người dùng | URL/host/headers cấu hình | Giảm độ trễ và tải origin |
-| **Reverse proxy cache** | Trước web backend | HTTP cache key | Giảm lần gọi app |
-| **Application cache** | Trong process hoặc cache server | ID nghiệp vụ, query key | Giảm DB/compute |
-| **Database buffer/page cache** | DB/OS | Page/khối dữ liệu | Giảm I/O lưu trữ |
+| **Browser/private HTTP cache** | Client device | URL + variant metadata | Reduce network traffic, load faster |
+| **Shared HTTP cache** | Enterprise proxy or edge | Request target + `Vary`/policy | Reuse responses across authorized clients |
+| **CDN edge cache** | Content delivery edge near users | Configured URL/host/headers | Lower latency and origin load |
+| **Reverse proxy cache** | In front of web backend | HTTP cache key | Reduce calls to app servers |
+| **Application cache** | In-process or cache server | Business ID, query key | Reduce DB/compute load |
+| **Database buffer/page cache** | DB/OS | Page/data block | Reduce storage I/O |
 
-Các loại này có **giao thức vô hiệu hóa và mô hình bảo mật khác nhau**. Một TTL trong Redis không tự là header `Cache-Control` của HTTP.
+These types have **different invalidation protocols and security models**. A TTL in Redis is not an HTTP `Cache-Control` header.
 
-### 14.3. Cache hit, miss và stale
+### 14.3. Cache Hit, Miss, and Stale
 
-- **Hit:** tìm thấy entry phù hợp có thể sử dụng theo policy.
-- **Miss:** không có entry phù hợp hoặc buộc đi lấy lại từ nguồn.
-- **Fresh:** entry có thể dùng trực tiếp theo quy tắc tuổi/TTL.
-- **Stale:** entry đã hết độ tươi; có thể cần revalidate, làm mới hoặc chỉ được phục vụ trong một ngoại lệ được phép.
-- **Eviction:** loại entry do dung lượng hoặc chính sách thay thế, **không nhất thiết vì TTL hết**.
+- **Hit:** a matching entry exists and can be used per policy.
+- **Miss:** no usable entry exists, or policy forces re-fetching from origin.
+- **Fresh:** entry can be served directly under age/TTL rules.
+- **Stale:** freshness lifetime expired; may need revalidation, refresh, or only be served under an allowed exception.
+- **Eviction:** removal of an entry due to capacity or replacement policy, **not necessarily because TTL expired**.
 
-**Entry còn tồn tại trong RAM** không tự đồng nghĩa **được phép trả cho request hiện tại**.
+**An entry still sitting in RAM** does not automatically mean **it is permitted to be served for the current request**.
 
-## 15. Caching HTTP và các chỉ dẫn Cache-Control
+## 15. HTTP Caching and Cache-Control Directives
 
-HTTP định nghĩa những header điều khiển **khả năng lưu trữ, thời gian dùng lại và xác thực lại** của response. Cách triển khai cụ thể của proxy/CDN còn có chính sách riêng, nhưng cần nắm ngữ nghĩa cốt lõi.
+HTTP defines headers that control **storability, reuse lifetime, and revalidation** of responses. Specific proxy/CDN implementations add their own policies, so core HTTP semantics matter first.
 
-### 15.1. Ví dụ tài nguyên công khai
+### 15.1. Public Resource Example
 
 ~~~http
 HTTP/1.1 200 OK
@@ -830,63 +830,63 @@ ETag: "asset-v3"
 <svg>...</svg>
 ~~~
 
-`public` cho biết response **được phép lưu bởi shared cache theo quy tắc HTTP** (nhưng không bắt buộc cache phải lưu); `max-age=3600` nêu thời gian độ tươi **3600 giây** từ mốc tuổi của response theo giao thức, không đơn giản là “3600 giây từ lúc một proxy bất kỳ nhìn thấy nó” nếu response đã có tuổi.
+`public` indicates the response **may be stored by a shared cache under HTTP rules** (though it does not force caching); `max-age=3600` states a freshness lifetime of **3600 seconds** relative to response age under the protocol, not simply “3600 seconds from whenever any given proxy happens to see it” if the response already has age.
 
-### 15.2. Bảng các chỉ dẫn quan trọng
+### 15.2. Important Directives Table
 
-| Chỉ dẫn | Ý nghĩa khái quát | Cảnh báo |
+| Directive | General meaning | Caveat |
 |---|---|---|
-| `max-age=N` | Độ tươi tối đa N giây theo HTTP | Không buộc cache phải lưu |
-| `s-maxage=N` | Độ tươi cho **shared caches** theo quy tắc ưu tiên | Thường khác chính sách browser |
-| `public` | Cho phép shared cache lưu trong phạm vi quy tắc HTTP | Không biến dữ liệu riêng tư thành an toàn để chia sẻ |
-| `private` | Không được shared cache lưu response như tài nguyên chia sẻ theo semantics | Private/browser cache vẫn có thể lưu nếu không có ràng buộc khác |
-| `no-store` | Cache tuân thủ không lưu response/request theo phạm vi chỉ dẫn | Không thể hoàn tác bản sao đã bị ghi bởi hệ không tuân thủ |
-| `no-cache` | Có thể lưu nhưng **phải xác thực lại trước khi dùng** theo giao thức | **Không có nghĩa tuyệt đối không lưu** |
-| `must-revalidate` | Khi stale, không được dùng lại mà không xác thực thành công trong những điều kiện được chuẩn định nghĩa | Không đồng nghĩa response luôn phải revalidate khi fresh |
-| `stale-while-revalidate=N` | Có thể phục vụ stale trong khoảng được phép khi đồng thời làm mới | Phụ thuộc hỗ trợ và tính đúng ngữ nghĩa |
-| `stale-if-error=N` | Cho phép dùng stale trong điều kiện lỗi theo giới hạn | Không thích hợp cho mọi dữ liệu nghiệp vụ |
-| `immutable` | Tín hiệu tài nguyên khó thay đổi trong thời gian fresh | Phải phối hợp URL fingerprint/versioning |
+| `max-age=N` | Maximum freshness of N seconds under HTTP | Does not force cache storage |
+| `s-maxage=N` | Freshness for **shared caches** per precedence rules | Often differs from browser policy |
+| `public` | Allows shared caches to store per HTTP rules | Does not make private data safe to share |
+| `private` | Must not be stored by shared caches as a shared resource per semantics | Private/browser caches may still store unless restricted |
+| `no-store` | Compliant caches must not store response/request per scope | Cannot undo copies written by non-compliant systems |
+| `no-cache` | May be stored, but **must revalidate before reuse** per protocol | **Does not strictly mean “never store”** |
+| `must-revalidate` | Once stale, must not be reused without successful validation under spec conditions | Does not mean revalidation is required while still fresh |
+| `stale-while-revalidate=N` | May serve stale for an allowed window while refreshing asynchronously | Depends on support and semantic correctness |
+| `stale-if-error=N` | Allows serving stale on origin errors within limit | Unsuitable for all business data |
+| `immutable` | Signals resource is unlikely to change during freshness lifetime | Must pair with URL fingerprinting/versioning |
 
-**Đặc biệt quan trọng:** `no-cache` và `no-store` **khác nhau**. Nếu muốn hạn chế lưu dữ liệu nhạy cảm, thường cần xem `private`, `no-store`, chính sách browser và tính chất tài nguyên. Đừng chỉ viết `no-cache` rồi nghĩ nội dung không bao giờ hiện diện trong cache.
+**Crucial distinction:** `no-cache` and `no-store` **are different**. To prevent storing sensitive data, review `private`, `no-store`, browser behavior, and resource properties. Never write `no-cache` assuming content can never enter a cache.
 
-### 15.3. Public, private và Authorization
+### 15.3. Public, Private, and Authorization
 
-Ví dụ endpoint:
+Example endpoint:
 
 ~~~text
 GET /me/profile
 Authorization: Bearer <token>
 ~~~
 
-Response chứa thông tin riêng của user A. Nếu proxy cache nó dưới key chỉ là `/me/profile`, rồi trả cho user B, đó là **lộ dữ liệu**.
+The response contains private information for user A. If a proxy caches it under the key `/me/profile` and returns it to user B, that is a **data leak**.
 
-Theo semantics HTTP, shared caches có **những hạn chế đặc biệt** với response cho request có `Authorization`, trừ khi response chứa chỉ dẫn phù hợp cho phép tái sử dụng theo chuẩn. Nhưng **không nên dựa riêng vào một mặc định bất kỳ** nếu cấu hình CDN/proxy tùy chỉnh có thể override. Tài nguyên riêng nên có chính sách rõ như `Cache-Control: private` hoặc `no-store` tùy yêu cầu, cùng kiểm tra quyền ở nơi thích hợp.
+Under HTTP semantics, shared caches face **special restrictions** on responses to requests containing `Authorization` unless specific cache-control directives allow reuse. Yet you should **never rely solely on a generic default** if custom CDN/proxy rules might override it. Private resources need explicit policy like `Cache-Control: private` or `no-store` as appropriate, alongside proper authorization checks.
 
-### 15.4. Cookie và khả năng cache
+### 15.4. Cookies and Cacheability
 
-Có `Cookie` không phải luôn có nghĩa mọi response HTTP **tuyệt đối không thể cache**, cũng như không có cookie không có nghĩa response chắc chắn public. Điều quyết định gồm **header, policy, authorization, cache key và nội dung thực**.
+Presence of a `Cookie` header does not universally mean HTTP responses are **never cached**, nor does absence of cookies guarantee a response is public. Behavior depends on **headers, policy, authorization, cache keys, and actual content**.
 
-Một trang trả giá theo **hạng thành viên** nhưng key không gồm yếu tố hạng có thể bị phục vụ sai phiên bản. Với nội dung riêng hoặc phức tạp, an toàn hơn thường là **không dùng shared cache** trừ khi chứng minh đầy đủ biến thể và bảo vệ.
+A page returning prices by **membership tier** without including the tier in the cache key can serve the wrong variant. For private or personalized content, safer practice is usually **disabling shared caching** unless every variant and protection is proven.
 
-### 15.5. `s-maxage` khác `max-age`
+### 15.5. `s-maxage` vs. `max-age`
 
 ~~~http
 Cache-Control: public, max-age=60, s-maxage=300
 ~~~
 
-Theo semantics HTTP, private cache dùng `max-age=60` làm chỉ dẫn độ tươi liên quan; shared cache có thể ưu tiên `s-maxage=300`. Như vậy edge có thể giữ response fresh lâu hơn browser trong ví dụ, **nếu cache lưu và không có điều kiện khác**.
+Under HTTP semantics, a private cache uses `max-age=60` for freshness; a shared cache may prioritize `s-maxage=300`. Thus the edge can keep the response fresh longer than the browser in this example, **if cached and no other constraints override it**.
 
-### 15.6. Cache directive không phải lời hứa origin không đổi
+### 15.6. Cache Directives Do Not Freeze the Origin
 
-`max-age=3600` không làm dữ liệu origin **không thể thay đổi** trong 1 giờ. Nó là **chính sách cho phép cache tiếp tục dùng một bản trong thời gian đó**. Nếu origin đổi giá sau 10 phút, cache có thể vẫn phục vụ bản cũ trong thời gian fresh theo hợp đồng. Đây là **đánh đổi freshness–hiệu năng** cần được sản phẩm chấp nhận.
+`max-age=3600` does not make origin data **immutable for 1 hour**. It is a **policy permitting caches to reuse a stored copy for that duration**. If the origin changes price after 10 minutes, caches may continue serving the old copy while fresh under contract. This is a **freshness–performance trade-off** the product must accept.
 
-## 16. Validator: ETag và Last-Modified
+## 16. Validators: ETag and Last-Modified
 
-Khi cache entry stale, client hoặc cache có thể gửi một **conditional request** để hỏi origin: “Bản tôi giữ còn dùng được không?”
+When a cache entry becomes stale, a client or cache can send a **conditional request** asking the origin: “Is the copy I hold still valid?”
 
-### 16.1. ETag và If-None-Match
+### 16.1. ETag and If-None-Match
 
-Lượt đầu:
+First round-trip:
 
 ~~~http
 GET /articles/42 HTTP/1.1
@@ -900,7 +900,7 @@ Content-Type: application/json
 {"id":42,"title":"Networks"}
 ~~~
 
-Sau khi entry cần revalidation:
+After the entry needs revalidation:
 
 ~~~http
 GET /articles/42 HTTP/1.1
@@ -908,7 +908,7 @@ Host: content.example.test
 If-None-Match: "article-42-v7"
 ~~~
 
-Nếu representation chưa thay đổi theo điều kiện, server có thể trả:
+If the representation has not changed per the condition, the server may respond:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -916,38 +916,38 @@ ETag: "article-42-v7"
 Cache-Control: public, max-age=60
 ~~~
 
-Cache kết hợp metadata được cập nhật theo quy tắc HTTP với **body đã lưu**, thay vì tải lại toàn bộ body từ origin.
+The cache combines updated metadata per HTTP rules with the **already-stored body**, avoiding re-downloading the full payload from the origin.
 
-### 16.2. `304` không phải response “không có tài nguyên”
+### 16.2. `304` Does Not Mean “Resource Missing”
 
-`304 Not Modified` là câu trả lời cho **conditional retrieval**: biểu diễn cache đang có vẫn phù hợp theo điều kiện; nó **không phải 404** và không chứa body representation như response `200` thông thường.
+`304 Not Modified` answers a **conditional retrieval**: the cached representation still matches the condition; it is **not 404** and omits the message body of a standard `200` response.
 
-### 16.3. ETag mạnh và yếu
+### 16.3. Strong vs. Weak ETags
 
-- **Strong ETag** như `"v7"` được dùng cho những so sánh cần đồng nhất mạnh về representation theo chuẩn.
-- **Weak ETag** có tiền tố `W/`, ví dụ `W/"v7"`, có thể biểu thị tương đương **về ngữ nghĩa** dù byte representation khác ở những chỗ được phép.
+- **Strong ETag** such as `"v7"` is used where byte-for-byte representation equivalence is required by standard comparison.
+- **Weak ETag** prefixed with `W/`, e.g., `W/"v7"`, can indicate **semantic equivalence** even when byte representations differ in permitted ways.
 
-Không tự giả định `ETag` luôn là **hash mật mã của file**; đó là một validator do server tạo theo chính sách và yêu cầu giao thức.
+Do not assume an `ETag` is always a **cryptographic hash of a file**; it is a server-generated validator conforming to policy and protocol rules.
 
-### 16.4. Last-Modified và If-Modified-Since
+### 16.4. Last-Modified and If-Modified-Since
 
-Một cặp khác:
+Another pair:
 
 ~~~http
 Last-Modified: Wed, 21 Oct 2015 07:28:00 GMT
 ~~~
 
-Sau đó client gửi:
+Later, the client sends:
 
 ~~~http
 If-Modified-Since: Wed, 21 Oct 2015 07:28:00 GMT
 ~~~
 
-Server đánh giá điều kiện và có thể trả `304`. Nhưng thời điểm sửa có **độ phân giải và độ chính xác** hữu hạn; nếu một tài nguyên đổi nhiều lần quá nhanh, `Last-Modified` không phải lúc nào phân biệt được mọi phiên bản. ETag thích hợp có thể mạnh hơn cho revalidation trong nhiều trường hợp.
+The server evaluates the condition and may return `304`. However, modification timestamps have **finite resolution and precision**; if a resource changes multiple times per second, `Last-Modified` cannot always distinguish every version. Suitable ETags are often stronger for revalidation.
 
-### 16.5. Conditional request và lost update
+### 16.5. Conditional Requests and Lost Updates
 
-`If-Match` có thể được dùng trong **cập nhật có điều kiện**:
+`If-Match` can be used for **conditional updates**:
 
 ~~~http
 PUT /documents/7 HTTP/1.1
@@ -958,28 +958,28 @@ Content-Type: application/json
 {"title":"Revised"}
 ~~~
 
-Theo semantics HTTP, server có thể chỉ chấp nhận thay đổi nếu representation hiện tại phù hợp validator và từ chối với `412 Precondition Failed` khi không phù hợp. Đây là mô hình **optimistic concurrency control**, khác `If-None-Match` dùng cho việc revalidate GET.
+Under HTTP semantics, the server may accept the update only if the current representation matches the validator and reject mismatches with `412 Precondition Failed`. This is **optimistic concurrency control**, distinct from `If-None-Match` used to revalidate GETs.
 
-## 17. Cache key và header Vary
+## 17. Cache Keys and the Vary Header
 
-Cache key trả lời: **Hai request nào được coi là yêu cầu cùng một representation để dùng lại?**
+A cache key answers: **Which two requests are considered to ask for the same reusable representation?**
 
-Trong một shared HTTP cache, URI/method cùng các yếu tố từ `Vary` và chính sách cache có thể quyết định lựa chọn entry. Một CDN cụ thể có thể thêm custom key, bỏ query parameter hoặc chuẩn hóa path — những lựa chọn đó phải được xác minh theo dữ liệu ứng dụng.
+In a shared HTTP cache, URI/method along with `Vary` fields and cache policy determine entry selection. A specific CDN may configure custom keys, ignore query parameters, or normalize paths—these choices must be verified against application data.
 
-### 17.1. Cache key sai có thể trả nhầm dữ liệu
+### 17.1. Wrong Cache Keys Serve the Wrong Data
 
-Giả sử:
+Suppose:
 
 ~~~text
 GET /products/42?currency=VND → 200 "100.000 ₫"
 GET /products/42?currency=USD → 200 "$4"
 ~~~
 
-Nếu custom cache key bỏ qua query `currency`, cả hai request có thể dùng chung một entry → **nội dung sai loại tiền**. Tương tự với `lang`, region, A/B variant hoặc phiên bản API.
+If a custom cache key omits the `currency` query parameter, both requests collide on one entry → **wrong currency shown**. The same applies to `lang`, region, A/B variant, or API version.
 
-### 17.2. Vary: yêu cầu phản hồi phụ thuộc header
+### 17.2. Vary: Declaring Header Dependencies
 
-Ví dụ origin nén gzip khi client hỗ trợ:
+For example, when the origin gzips responses if the client supports it:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -988,117 +988,117 @@ Vary: Accept-Encoding
 Cache-Control: public, max-age=600
 ~~~
 
-`Vary: Accept-Encoding` báo rằng representation được chọn phụ thuộc request header `Accept-Encoding`. Cache tuân thủ cần đối chiếu trường request này khi chọn bản sao phù hợp, tránh trả một representation nén mà client không hỗ trợ.
+`Vary: Accept-Encoding` tells caches that the selected representation depends on the `Accept-Encoding` request header. Compliant caches match this request header when selecting a stored copy, avoiding returning a gzipped payload to a client that does not support it.
 
-### 17.3. Vary và ngôn ngữ
+### 17.3. Vary and Language
 
 ~~~http
 Vary: Accept-Language
 ~~~
 
-Có thể dùng khi origin chọn bản tiếng Việt/Anh theo header. Tuy vậy, **phân mảnh cache key** theo nhiều giá trị `Accept-Language` có thể làm hit ratio giảm mạnh; nếu sản phẩm có URL riêng `/vi/` và `/en/`, biến thể theo path có thể dễ quản lý hơn trong một số hệ thống.
+Useful when the origin picks English/Vietnamese by header. However, **key fragmentation** across many `Accept-Language` header strings can sharply lower hit ratio; if the product uses distinct URLs `/vi/` and `/en/`, path-based variants can be easier to manage in some systems.
 
-### 17.4. Vary không phải giải pháp tự động cho dữ liệu user
+### 17.4. Vary Is Not an Automatic Cure for User Data
 
-Đưa `Vary: Cookie` hoặc `Vary: Authorization` vào response có thể làm cache phân biệt request theo những trường đó, nhưng không đủ để bảo đảm **quyền truy cập, bí mật token, bộ nhớ cache chứa dữ liệu cá nhân và logic dùng lại được an toàn**. Với nội dung riêng tư, thường cần **cấm shared caching** hoặc một thiết kế được kiểm chứng chặt chẽ.
+Adding `Vary: Cookie` or `Vary: Authorization` tells caches to distinguish requests by those header values, but it does not by itself guarantee **access control, token secrecy, exclusion of personal data from shared cache storage, or safe reuse logic**. Private content generally requires **forbidding shared caching** or a strictly verified design.
 
-### 17.5. Cache key fragmentation
+### 17.5. Cache Key Fragmentation
 
-Hai URL:
+Two URLs:
 
 ~~~text
 /assets/app.js?utm_source=a
 /assets/app.js?utm_source=b
 ~~~
 
-có thể trả cùng nội dung, nhưng tạo hai key nếu query được giữ nguyên. Một CDN có thể cấu hình loại bỏ **tham số tracking chắc chắn không ảnh hưởng representation** để tăng hit ratio. Tuy nhiên **không bỏ các tham số ảnh hưởng dữ liệu, quyền truy cập hoặc bảo mật**, nếu không tạo lỗi cache key collision.
+may return identical content yet produce two separate cache keys if query strings are kept intact. A CDN can be configured to strip **tracking parameters proven not to alter the representation** to raise hit ratio. However, **never strip parameters that affect content, authorization, or security**, or you introduce cache key collisions.
 
-## 18. Tuổi response, Age và TTL
+## 18. Response Age, Age Header, and TTL
 
-Giả sử edge giữ response được phép fresh trong 120 giây. Một request tới sau 20 giây có thể dùng entry fresh; request tới sau 150 giây có thể phải revalidate hoặc lấy lại.
+Suppose an edge caches a response allowed to stay fresh for 120 seconds. A request arriving after 20 seconds can use the fresh entry; a request after 150 seconds must revalidate or re-fetch.
 
-### 18.1. Mô hình tuổi đơn giản
+### 18.1. Simple Age Model
 
 \[
 remainingFreshness\approx\max(0,\ TTL-age).
 \]
 
-Nếu `TTL=120` và entry tuổi 45 giây, còn khoảng **75 giây fresh** trong mô hình đơn giản. Tuy nhiên HTTP có cách tính **current_age** với `Date`, `Age`, thời gian truyền và các yếu tố khác; không suy rằng mọi cache chỉ cần `time.now()-received_at` là đã tuân chuẩn.
+If `TTL=120` and entry age is 45 seconds, roughly **75 seconds of freshness** remain under the simple model. HTTP actually defines **current_age** using `Date`, `Age`, transmission delays, and clock calculations; do not assume `time.now()-received_at` alone is fully spec-compliant.
 
-### 18.2. Header Age
+### 18.2. The Age Header
 
-Shared cache có thể thêm:
+A shared cache can add:
 
 ~~~http
 Age: 45
 ~~~
 
-để cho biết tuổi ước lượng của response theo giao thức tại thời điểm gửi. `Age` không phải con số “số giây từ lúc object được origin tạo” theo mọi nghĩa nghiệp vụ; nó phục vụ **tính toán tuổi của response trong hệ cache HTTP**.
+to convey the protocol-estimated age of the response at send time. `Age` is not “seconds since the business object was originally created at the origin” in every domain sense; it exists for **HTTP cache age calculation**.
 
-### 18.3. Heuristic caching
+### 18.3. Heuristic Caching
 
-Một số cache có thể sử dụng **heuristic freshness** cho response được phép cache mà không có explicit freshness, theo quy tắc chuẩn và chính sách. Nhưng với API có dữ liệu thay đổi nhanh hoặc nhạy cảm, **không dựa vào heuristic**; hãy cấp chỉ dẫn Cache-Control rõ ràng.
+Some caches apply **heuristic freshness** to cacheable responses lacking explicit freshness lifetimes, subject to spec rules and policy. For fast-changing or sensitive APIs, **do not rely on heuristics**; send explicit `Cache-Control` directives.
 
-### 18.4. Cache evicted trước TTL
+### 18.4. Eviction Before TTL
 
-Một entry với `max-age=3600` có thể bị đẩy khỏi cache sau 20 giây vì thiếu dung lượng hoặc chính sách eviction. `max-age` là **giới hạn độ tươi**, không phải cam kết giữ entry trong bộ nhớ tối thiểu 3600 giây.
+An entry with `max-age=3600` can still be evicted after 20 seconds due to memory limits or eviction policy. `max-age` is a **freshness ceiling**, not a retention guarantee that an entry stays in RAM for 3600 seconds.
 
-### 18.5. Stale-while-revalidate
+### 18.5. Stale-While-Revalidate
 
-Một response:
+A response:
 
 ~~~http
 Cache-Control: public, max-age=60, stale-while-revalidate=30
 ~~~
 
-có thể cho phép cache hỗ trợ phục vụ bản stale trong khoảng **30 giây sau khi hết fresh** đồng thời kiểm tra/cập nhật bản mới theo semantics áp dụng. Đây là cách giảm độ trễ lúc hết TTL nhưng người dùng có thể thấy **dữ liệu cũ ngắn hạn**.
+allows supporting caches to serve a stale copy for **30 seconds past freshness expiration** while validating/updating asynchronously per semantics. This lowers tail latency at TTL expiration at the trade-off of **short-lived stale data**.
 
-**Không áp dụng máy móc** cho giá thanh toán, quyết định quyền, số dư hoặc trạng thái đặt hàng nếu stale data có thể tạo quyết định sai.
+**Never apply blindly** to checkout prices, authorization decisions, account balances, or order status if stale reads could cause bad decisions.
 
-## 19. CDN: đưa nội dung gần người dùng
+## 19. CDNs: Bringing Content Closer to Users
 
-**Content Delivery Network (CDN)** là mạng hạ tầng phân phối nội dung hoặc xử lý yêu cầu qua các điểm **edge**, nhằm giảm độ trễ, tải origin và có thể cải thiện khả năng chịu tải.
+A **Content Delivery Network (CDN)** is distributed infrastructure that serves content or processes requests through **edge** nodes to reduce latency, cut origin load, and potentially improve resilience.
 
 ~~~text
-User Hà Nội ──> Edge gần Hà Nội ────┐
-                                   |
-User Singapore ──> Edge Singapore ─┼──> Origin / central service
-                                   |
-User Paris ──> Edge Paris ─────────┘
+Hanoi user      ──> Edge near Hanoi  ────┐
+                                         |
+Singapore user  ──> Singapore Edge  ─────┼──> Origin / central service
+                                         |
+Paris user      ──> Paris Edge  ─────────┘
 ~~~
 
-Hình trên chỉ thể hiện **vị trí logic**, không bảo đảm một yêu cầu luôn tới edge gần nhất về khoảng cách địa lý. Đường đi còn phụ thuộc DNS, anycast, định tuyến BGP, mạng ISP, tải POP và chính sách CDN.
+The diagram depicts **logical placement** and does not guarantee requests always hit the geographically closest edge. Actual routing depends on DNS, anycast, BGP routing, ISP peering, POP load, and CDN policies.
 
-### 19.1. Những nội dung dễ cache tại CDN
+### 19.1. Content That Caches Well at a CDN
 
-- Hình ảnh và biểu tượng có **URL phiên bản**.
-- CSS, JavaScript đã bundle/fingerprint.
-- Font/tài nguyên tĩnh công khai.
-- Tài liệu công khai được cập nhật có kiểm soát.
-- Những GET API công khai có policy freshness rõ ràng.
+- Images and icons with **versioned URLs**.
+- Bundled/fingerprinted CSS and JavaScript.
+- Public fonts and static assets.
+- Public documents updated in a controlled manner.
+- Public GET APIs with well-defined freshness policies.
 
-Những nội dung đòi tính đúng theo user/session hoặc thay đổi tức thì cần thiết kế thận trọng; **có CDN không có nghĩa mọi response tự được cache**.
+User/session-specific or immediately consistent content requires careful design; **having a CDN does not mean every response is automatically cached**.
 
-### 19.2. URL fingerprinting
+### 19.2. URL Fingerprinting
 
-Ví dụ:
+Example:
 
 ~~~text
 /assets/app.7ac491.js
 /assets/app.e8102f.js
 ~~~
 
-Nếu mỗi lần nội dung đổi, URL mới được sinh và tên cũ **không bị tái sử dụng cho nội dung khác**, ta có thể dùng cache dài hơn:
+If every content change produces a new URL and old names are **never overwritten with different bytes**, long caching is safe:
 
 ~~~http
 Cache-Control: public, max-age=31536000, immutable
 ~~~
 
-Nhưng phải giữ quy tắc **nội dung của URL đã công bố không đổi**; nếu vẫn ghi đè byte tại cùng URL, client có thể giữ bản cũ lâu theo policy. Một số tài nguyên HTML trỏ tới asset mới có thể cần TTL ngắn hơn hoặc revalidation.
+Maintain the rule that **bytes at a published URL never change**; overwriting bytes at the same URL traps clients on stale assets. Entry HTML referencing the new hashed assets often needs shorter TTLs or revalidation.
 
-### 19.3. Edge và origin shield
+### 19.3. Edge and Origin Shield
 
-Một số CDN có tầng **origin shield/tiered cache**: nhiều edge miss có thể hỏi một cache trung gian thay vì tất cả đánh thẳng origin:
+Some CDNs offer an **origin shield / tiered cache**: multiple edge misses query an intermediate shield cache rather than all hitting the origin:
 
 ~~~text
 Edge A ─┐
@@ -1106,17 +1106,17 @@ Edge B ─┼──> Shield cache ──> Origin
 Edge C ─┘
 ~~~
 
-Điều này có thể giảm số truy cập origin, nhưng cũng thêm một điểm trung gian và những chính sách **TTL, cache key, revalidation và failover** cần hiểu.
+This reduces origin hits, while adding another intermediary whose **TTL, cache key, revalidation, and failover** policies must be understood.
 
-### 19.4. CDN không mặc định giải quyết dữ liệu phân tán
+### 19.4. A CDN Does Not Automatically Solve Distributed Data
 
-CDN edge cache thường không phải nơi quyết định **transaction CSDL**. Một trang thương mại có thể cache ảnh sản phẩm ở edge trong khi vẫn hỏi backend/database để xác nhận **tồn kho thật** và giá áp dụng khi thanh toán.
+A CDN edge cache is typically not the place to execute **database transactions**. An e-commerce site may cache product images at the edge while calling backend/database systems to confirm **actual inventory** and checkout pricing.
 
-Không được lấy một snapshot hiển thị cũ ở edge làm cơ sở duy nhất để cam kết giao dịch vượt ràng buộc nghiệp vụ.
+Never commit transactions violating business invariants based solely on a stale edge display snapshot.
 
-## 20. Cache dữ liệu ứng dụng: khác HTTP cache như thế nào?
+## 20. Application Data Caching: How It Differs from HTTP Caching
 
-Một service có thể đọc dữ liệu từ cache như Redis hoặc một in-memory map:
+A service may read data from a cache such as Redis or an in-memory map:
 
 ~~~text
 GET /products/42
@@ -1125,16 +1125,16 @@ GET /products/42
 App backend
   | lookup key product:42
   v
-Data cache ── hit ──> object sản phẩm
+Data cache ── hit ──> product object
   |
-  +-- miss --> Database --> set cache --> trả object
+  +-- miss --> Database --> set cache --> return object
 ~~~
 
-**HTTP cache** lưu representation và metadata HTTP theo semantics HTTP; **data cache** có thể lưu object, record, kết quả query hoặc phép tính nghiệp vụ theo giao thức do ứng dụng quyết định. Data cache không tự hiểu `Cache-Control` và `Vary` trừ khi người lập trình xây dựng sự tương thích.
+**HTTP caches** store HTTP representations and metadata per HTTP semantics; **data caches** store objects, records, query results, or computations under application-defined protocols. A data cache does not automatically interpret `Cache-Control` or `Vary` unless application code implements compatible logic.
 
-### 20.1. Cache-aside (*lazy loading*)
+### 20.1. Cache-Aside (*Lazy Loading*)
 
-Một chiến lược phổ biến:
+A common pattern:
 
 ~~~python
 def get_product(product_id):
@@ -1149,117 +1149,117 @@ def get_product(product_id):
     return product
 ~~~
 
-`cache` và `database` ở đây là **các giao diện giả định**, không phải một API thư viện cụ thể. Chưa xử lý đồng thời, serialization, lỗi backend cache, negative caching hay consistency. `None` được dùng như **miss marker** trong mô hình; với dữ liệu có thể thực sự là `None`, cần sentinel riêng.
+Here `cache` and `database` are **hypothetical interfaces**, not a specific library API. Concurrency, serialization, cache backend failures, negative caching, and consistency are omitted. `None` acts as a **miss marker** in this sketch; if legitimate values can be `None`, use a distinct sentinel.
 
-### 20.2. Cache-aside và cập nhật
+### 20.2. Cache-Aside and Updates
 
-Giả sử ghi sản phẩm mới:
+Suppose updating a product:
 
-1. Transaction cập nhật database thành công.
-2. Ứng dụng **xóa/invalidate** cache key liên quan.
-3. Request sau đọc DB và tái tạo cache.
+1. Database update transaction commits.
+2. Application **deletes/invalidates** the related cache key.
+3. Subsequent requests read DB and repopulate the cache.
 
-Nhưng giữa các bước có thể có race:
+Yet races can happen between steps:
 
 ~~~text
 Reader A: cache miss
-Reader A: đọc DB phiên bản cũ
-Writer B: cập nhật DB phiên bản mới
-Writer B: invalidate cache
-Reader A: set lại cache bằng phiên bản cũ
+Reader A: reads old DB version
+Writer B: updates DB to new version
+Writer B: invalidates cache
+Reader A: writes old version back into cache
 ~~~
 
-Kết quả là **giá trị cũ bị tái đưa vào cache** dù writer đã invalidate. Cần chọn giao thức phù hợp với mức nhất quán: versioned keys, atomic compare/version check, invalidation event theo thứ tự, TTL ngắn hoặc đọc authoritative khi ra quyết định.
+The result is **stale data re-inserted into cache** even though the writer invalidated it. Choose protocols matching consistency needs: versioned keys, atomic compare/version checks, ordered invalidation events, short TTLs, or authoritative reads on critical decisions.
 
-### 20.3. Write-through và write-behind
+### 20.3. Write-Through and Write-Behind
 
-| Chiến lược | Ý tưởng | Điểm cần cẩn trọng |
+| Strategy | Idea | Caveats |
 |---|---|---|
-| **Cache-aside** | App tự đọc và điền cache khi miss | Stale/race invalidate |
-| **Read-through** | Cache layer tải từ source khi miss | Phụ thuộc availability/failure của layer |
-| **Write-through** | Ghi được phối hợp qua cache và tầng nguồn | Cần xác định commit, tính nhất quán khi một bước lỗi |
-| **Write-behind/write-back** | Ghi cache rồi đẩy xuống nguồn muộn hơn | Có thể mất dữ liệu nếu cache lỗi trước khi flush bền vững |
+| **Cache-aside** | App loads and populates cache on miss | Stale values / invalidation races |
+| **Read-through** | Cache layer loads from source on miss | Depends on layer availability/failure handling |
+| **Write-through** | Writes coordinate across cache and source | Commit semantics and consistency if one step fails |
+| **Write-behind/write-back** | Writes to cache and flushes asynchronously to source | Risk of data loss if cache fails before durable flush |
 
-Không đồng nhất write-through/write-back của **CPU cache** với cơ chế cache ứng dụng trên mạng; tên gần nhau nhưng phạm vi và yêu cầu khác.
+Do not confuse **CPU cache** write-through/write-back with networked application caching; the terms sound similar, but scopes and guarantees differ.
 
-### 20.4. Negative caching
+### 20.4. Negative Caching
 
-Nếu một ID không tồn tại và origin nhận lượng lớn yêu cầu lặp lại, có thể cache ngắn hạn một kết quả **not found** theo policy. Trong HTTP, một số response như `404` có thể cache khi điều kiện chuẩn cho phép; trong application cache, cần quy ước riêng.
+If a nonexistent ID receives heavy repeated traffic, caching a **not found** result briefly per policy can protect the DB. In HTTP, statuses like `404` can be cacheable when spec rules permit; in application caches, explicit rules are required.
 
-**Rủi ro:** tài nguyên vừa được tạo có thể tiếp tục bị báo 404 nếu negative cache chưa invalidated; do đó TTL/thời điểm công bố phải được cân nhắc.
+**Risk:** a newly created resource continues returning 404 until negative cache invalidates; choose TTLs and invalidation points carefully.
 
-### 20.5. Cache nội bộ và nhiều app instances
+### 20.5. Local In-Memory Caches Across Instances
 
-Nếu App A giữ một map cache trong RAM và App B giữ map khác, sau khi A cập nhật:
+If App A holds an in-memory cache map and App B holds its own, after A updates:
 
 ~~~text
 App A cache: product 42 v2
 App B cache: product 42 v1
 ~~~
 
-Hai request tới hai backend có thể trả **khác nhau**. Một distributed cache giúp chia sẻ một nơi lưu trữ dữ liệu nhưng vẫn cần **invalidation, replication, fault handling và serialization**, không phải cứ “cùng dùng Redis” là mọi update tức thì nhất quán theo mọi yêu cầu.
+Two requests hitting two backends can return **different values**. A shared distributed cache unifies storage but still requires **invalidation, replication, fault handling, and serialization**; “using Redis” does not make updates instantaneously consistent under every failure mode.
 
-## 21. Cache invalidation: khi dữ liệu thay đổi
+## 21. Cache Invalidation: When Data Changes
 
-Tính hữu ích của cache phụ thuộc vào quy tắc **khi nào bản sao phải mất hiệu lực**.
+Cache correctness depends on rules for **when a cached copy stops being valid**.
 
-### 21.1. TTL-based invalidation
+### 21.1. TTL-Based Invalidation
 
-Entry có thời hạn:
+An entry gets an expiration lifetime:
 
 ~~~text
 set(key="product:42", value=..., TTL=60s)
 ~~~
 
-Sau 60 giây, hệ thống có thể coi entry đã hết hạn và cần tải lại. Điều này dễ triển khai, nhưng trong 60 giây **có thể vẫn có stale data** nếu source thay đổi ngay sau khi cache được tạo.
+After 60 seconds, the entry is considered expired and reloaded. Simple to operate, though for up to 60 seconds **stale data can be served** if the source changes right after caching.
 
-### 21.2. Event-driven invalidation
+### 21.2. Event-Driven Invalidation
 
-Khi sản phẩm thay đổi, một event:
+When a product changes, an event:
 
 ~~~text
 ProductUpdated(id=42, version=19)
 ~~~
 
-có thể khiến các cache liên quan xóa key hoặc thay phiên bản. Cần xử lý **trễ, mất event, event lặp và đảo thứ tự**; nếu nhận `version=19` rồi sau đó nhận event cũ `version=18`, không được vô tình đưa dữ liệu lùi về v18.
+triggers caches to drop or update the key. You must handle **delays, dropped events, duplicate events, and out-of-order delivery**; if `version=19` arrives before stale `version=18`, do not regress state back to v18.
 
-### 21.3. Versioned keys
+### 21.3. Versioned Keys
 
-Thay vì giữ key cố định `product:42`, có thể dùng:
+Instead of mutating a fixed key `product:42`, encode versions:
 
 ~~~text
 product:42:v18
 product:42:v19
 ~~~
 
-Nếu pointer/current-version được công bố an toàn, reader có thể dùng key v19 mà không sửa nội dung v18. Cách này giảm ghi đè bản cũ nhưng cần **cơ chế biết version mới và dọn entry cũ**; không tự giải quyết consistency ở điểm chỉ định phiên bản hiện tại.
+If the current-version pointer is published safely, readers fetch v19 without overwriting v18. This avoids stale overwrites but still requires **discovering the latest version and cleaning up old entries**; it does not solve consistency of the version pointer itself automatically.
 
-### 21.4. Purge và cache busting
+### 21.4. Purging and Cache Busting
 
-CDN có thể hỗ trợ **purge theo URL, tag, prefix hoặc API** tùy nhà cung cấp. Một cách khác là đổi URL khi asset đổi, ví dụ `app.abcd.js` sang `app.efgh.js`.
+CDNs often provide **purge by URL, tag, prefix, or API**. Another approach is changing the URL when an asset updates, e.g., `app.abcd.js` to `app.efgh.js`.
 
-Purge có thể mất thời gian lan truyền tới nhiều POP; **không giả định hiệu lực toàn thế giới đồng thời tuyệt đối** nếu dịch vụ không có bảo đảm như vậy.
+Purge propagation across global POPs takes time; **do not assume instantaneous global consistency** unless the provider explicitly guarantees it.
 
-### 21.5. TTL theo tính chất dữ liệu
+### 21.5. Choosing TTL by Data Characteristics
 
-| Dữ liệu | Mức stale thường có thể chấp nhận | Thiết kế gợi ý |
+| Data | Typical tolerable staleness | Suggested design |
 |---|---|---|
-| Logo có URL hash | Lâu | Cache dài với URL bất biến |
-| Bài viết công khai | Vài phút tùy chính sách biên tập | TTL + revalidate/ETag |
-| Danh sách sản phẩm | Vài giây/phút tùy sản phẩm | Cache có kiểm soát |
-| Giá thanh toán cuối | Thường cần xác minh hiện hành | Validate ở giao dịch/nguồn có thẩm quyền |
-| Tồn kho khi đặt mua | Không được dùng stale để commit vượt kho | Conditional transaction |
-| Thông tin tài khoản cá nhân | Phụ thuộc bảo mật và yêu cầu | Không shared-cache nếu không chứng minh an toàn |
-| Quyết định phân quyền | Thường cần freshness/chính sách đặc biệt | Authz ở boundary tin cậy, invalidation đúng |
+| Hashed asset logo | Long | Long cache with immutable URL |
+| Public article | Minutes depending on editorial policy | TTL + revalidate/ETag |
+| Product catalog | Seconds/minutes per product | Controlled caching |
+| Final checkout price | Often needs live verification | Validate in transaction/authoritative source |
+| Stock at order commit | Must not commit oversells from stale cache | Conditional transaction |
+| Personal account info | Depends on security/requirements | Avoid shared caches unless proven safe |
+| Authorization decisions | Usually strict freshness/special policy | Authz at trusted boundary, careful invalidation |
 
-Đây là **hướng suy nghĩ**, không phải quy định TTL áp dụng cho mọi doanh nghiệp.
+These are **design guidelines**, not universal TTL rules for every business.
 
-## 22. Cache stampede và thundering herd
+## 22. Cache Stampedes and Thundering Herds
 
-Khi nhiều request cùng gặp cache miss hoặc cùng hết hạn một key phổ biến, chúng có thể **đồng loạt truy cập origin/database**:
+When many requests encounter a miss or simultaneous expiration on a popular key, they can **flood the origin/database together**:
 
 ~~~text
-Cache key "homepage" hết hạn
+Cache key "homepage" expires
   ├── Request 1 ──> DB
   ├── Request 2 ──> DB
   ├── Request 3 ──> DB
@@ -1267,95 +1267,95 @@ Cache key "homepage" hết hạn
   └── Request 1000 ──> DB
 ~~~
 
-Đây là **cache stampede** hoặc một dạng thundering herd. Cache bình thường giảm tải, nhưng lúc miss đồng loạt có thể **khuếch đại tải đột ngột**.
+This is a **cache stampede** (a form of thundering herd). Caches normally reduce load, yet simultaneous misses can **cause sharp load spikes**.
 
-### 22.1. Request coalescing / single-flight
+### 22.1. Request Coalescing / Single-Flight
 
-Một cơ chế **single-flight** cho phép chỉ một tác vụ tải giá trị cho một key tại một thời điểm, những tác vụ khác **đợi cùng kết quả**:
+A **single-flight** mechanism allows only one in-flight fetch per key at a time while concurrent misses **await that shared result**:
 
 ~~~text
-100 requests cùng miss key K
+100 concurrent misses for key K
         |
-        +--> 1 loader tới origin
+        +--> 1 loader to origin
         |
-        +--> 99 waiter chờ kết quả
+        +--> 99 waiters sharing the result
 ~~~
 
-Tình huống thành công có thể giảm 100 lượt origin thành 1 trong phạm vi phối hợp. Nhưng khi loader bị lỗi, cần quy định **timeout, hủy, retry và trả lỗi cho waiter** để tránh tất cả cùng bị giữ vô hạn.
+On success, 100 origin hits collapse into 1 within the coordination scope. However, if the loader fails or hangs, you must define **timeouts, cancellation, retries, and error propagation to waiters** so none hang indefinitely.
 
-### 22.2. TTL jitter
+### 22.2. TTL Jitter
 
-Nếu 10.000 key được cache cùng thời điểm, có cùng TTL chính xác 300 giây, chúng có thể cùng hết hạn. Thêm một độ lệch nhỏ **ngẫu nhiên có kiểm soát** vào TTL có thể giảm hiện tượng đồng bộ thời điểm hết hạn.
+If 10,000 keys are populated together with identical 300-second TTLs, they may expire together. Adding a small **controlled random offset** to TTL spreads out expirations.
 
-Tuy nhiên, jitter không bảo đảm giảm stampede cho **một hot key duy nhất**; với hot key vẫn cần single-flight, stale serving, prefetch hoặc giải pháp tương đương.
+Note that jitter does not cure stampedes on **a single hot key**; hot keys still need single-flight, stale serving, prefetching, or similar controls.
 
-### 22.3. Stale-while-revalidate và stale-if-error
+### 22.3. Stale-While-Revalidate and Stale-If-Error
 
-Một cache có thể phục vụ **bản cũ còn được phép** trong lúc làm mới hoặc khi origin lỗi, theo header/chính sách và phạm vi áp dụng. Lợi ích là tránh tất cả request phải chờ origin; đánh đổi là **độ tươi**.
+A cache may serve an **allowed stale copy** while refreshing or when origin fails, per headers/policies and scope. This avoids stalling all callers on origin fetches at the trade-off of **freshness**.
 
-Không chọn phục vụ stale cho **phản hồi chứa dữ liệu user khác** hoặc một quyết định thanh toán/ủy quyền chỉ vì nó giúp giảm latency.
+Do not serve stale copies for **user-specific private data** or payment/authorization checks solely to lower latency.
 
-### 22.4. Hot key và sharding
+### 22.4. Hot Keys and Sharding
 
-Một key được đọc quá nhiều có thể tạo hotspot ngay cả khi cache hit. Có thể dùng replication, local caches hoặc phân vùng/read scaling, nhưng phải xét **invalidation fan-out** và tính nhất quán. Dữ liệu rất nóng không tự biến thành dễ scale nếu mọi reader phải chờ một điểm đồng bộ chung.
+An extremely popular key can saturate a single cache shard even with 100% cache hits. Replication, local in-process caches, or key splitting/read scaling can help, balanced against **invalidation fan-out** and consistency costs. Very hot data does not scale effortlessly if every reader serializes on one sync point.
 
-### 22.5. Cache penetration
+### 22.5. Cache Penetration
 
-Kẻ gửi nhiều key không tồn tại có thể khiến cache liên tục miss và chọc vào DB. Negative caching, validation đầu vào, rate limiting và cơ chế chống abuse có thể giảm tải. Không nên lưu **phản hồi nhạy cảm/không hợp lệ** vô hạn chỉ để tăng hit ratio.
+Requests for many nonexistent keys can miss cache continuously and hit the DB. Negative caching, input validation, rate limiting, and abuse protection help shield storage. Never cache **sensitive/invalid payloads** forever just to inflate hit ratios.
 
-## 23. Đo lợi ích cache bằng hit ratio và độ trễ
+## 23. Measuring Cache Benefit via Hit Ratio and Latency
 
-**Hit ratio** theo request:
+Request **hit ratio**:
 
 \[
 H=\frac{N_{hit}}{N_{hit}+N_{miss}}.
 \]
 
-Ví dụ 8.000 hit và 2.000 miss trong một cửa sổ:
+For example, 8,000 hits and 2,000 misses in a window:
 
 \[
-H=\frac{8000}{10000}=0{,}8=80\%.
+H=\frac{8000}{10000}=0.8=80\%.
 \]
 
-### 23.1. Thời gian trung bình trong mô hình đơn giản
+### 23.1. Average Latency in a Simple Model
 
-Nếu cache hit mất \(t_h\) và miss mất \(t_m\), bỏ qua overlap và tải thay đổi:
+If a cache hit takes \(t_h\) and a miss takes \(t_m\), ignoring overlap and load variation:
 
 \[
 E[T]\approx H\,t_h+(1-H)\,t_m.
 \]
 
-Với \(H=0{,}8\), \(t_h=10\,ms\), \(t_m=200\,ms\):
+With \(H=0.8\), \(t_h=10\,ms\), \(t_m=200\,ms\):
 
 \[
-E[T]\approx0{,}8\cdot10+0{,}2\cdot200=48\,ms.
+E[T]\approx0.8\cdot10+0.2\cdot200=48\,ms.
 \]
 
-Nếu không có cache và mọi request đều mất 200 ms trong mô hình so sánh, mức giảm thời gian trung bình là đáng kể. Nhưng trong thực tế, miss có thể chậm hơn khi **1000 request cùng tới DB**, và cache có thể tăng overhead khi không hữu ích.
+Compared to 200 ms without caching in the baseline model, average time drops markedly. In reality, misses can be far slower when **1,000 requests hit the DB at once**, and unhelpful caches add lookup overhead.
 
-### 23.2. Hit ratio theo byte
+### 23.2. Byte Hit Ratio
 
-Nếu 90% request hit nhưng 10% miss là **video lớn**, lưu lượng origin vẫn có thể cao. Hãy phân biệt:
+If 90% of requests hit cache, but the 10% misses are **large videos**, origin bandwidth can still stay high. Distinguish:
 
-- **Request hit ratio**: tỷ lệ số request được cache xử lý.
-- **Byte hit ratio**: tỷ lệ byte giao cho client được phục vụ từ cache theo định nghĩa metric.
-- **Origin fetch rate**: số lần/byte đi tới nguồn.
+- **Request hit ratio**: share of requests served by cache.
+- **Byte hit ratio**: share of client-delivered bytes served from cache per metric definition.
+- **Origin fetch rate**: requests/bytes reaching the origin.
 
-Không dùng một tỷ lệ hit “90%” không có định nghĩa để kết luận tiết kiệm 90% chi phí origin.
+Never infer “90% origin cost savings” from an unqualified “90% hit rate.”
 
-### 23.3. P95/p99 và tail latency
+### 23.3. P95/P99 and Tail Latency
 
-Mean latency có thể giảm trong khi **1% request chậm nhất** vẫn gặp miss, revalidation hoặc timeout dài. Cần đo **median, p95, p99**, phân loại hit/miss/stale, và xem retry đang làm tăng tail latency hay không.
+Mean latency may fall while the **slowest 1% of requests** still suffer cache misses, revalidations, or long timeouts. Track **median, p95, p99**, break down hit/miss/stale, and verify whether retries are inflating tail latency.
 
-### 23.4. Cache hit rate không phải tỷ lệ đúng
+### 23.4. Hit Rate Is Not Correctness Rate
 
-Một hệ thống cache sai key có thể đạt **99,9% hit** nhưng liên tục phục vụ dữ liệu **sai user hoặc sai currency**. Do đó cần đánh giá đồng thời **correctness, freshness, error rate và bảo mật**, không chỉ tối ưu một metric hiệu năng.
+A cache with a broken key can post **99.9% hits** while serving **wrong users or wrong currencies**. Always evaluate **correctness, freshness, error rate, and security** alongside performance metrics.
 
-## 24. Mô phỏng TTL cache bằng Python
+## 24. Simulating a TTL Cache in Python
 
-Ta dùng một cache đơn giản theo thời gian **được truyền vào**, giúp tái hiện kết quả mà không chờ đồng hồ hệ thống và không tạo kết nối mạng.
+Let us use a cache keyed by **explicitly passed time**, making behavior deterministic without waiting on the system clock or opening sockets.
 
-### 24.1. Cache tối giản
+### 24.1. Minimal Cache
 
 ~~~python
 from dataclasses import dataclass
@@ -1390,7 +1390,7 @@ class TtlCache(Generic[T]):
         self._items.pop(key, None)
 ~~~
 
-### 24.2. Truy vết TTL
+### 24.2. Tracing TTL
 
 ~~~python
 cache = TtlCache[str]()
@@ -1405,27 +1405,27 @@ cache.invalidate("product:42")
 assert cache.get("product:42", now=162.0) is None
 ~~~
 
-Các `assert` là **kết quả kỳ vọng của ví dụ**, không phải báo cáo đã chạy mã. Mô hình này không phải HTTP cache chuẩn và chưa xử lý:
+These `assert` statements represent **expected outcomes of the example**, not a claim of external execution. This toy cache is not a compliant HTTP cache and omits:
 
-- Đồng bộ giữa nhiều thread.
-- Negative cache và trường hợp giá trị thực là `None`.
-- LRU/eviction vì giới hạn bộ nhớ.
-- TTL tính từ wall-clock hay monotonic clock.
-- Cache stampede.
-- `ETag`, `Age`, `Vary` hoặc `Cache-Control`.
-- Các yêu cầu bảo mật, tenant isolation và cache key canonicalization.
+- Thread safety across concurrent callers.
+- Negative caching and storing genuine `None` values.
+- LRU/eviction under memory bounds.
+- Wall-clock vs. monotonic-clock TTL semantics.
+- Cache stampede mitigation.
+- `ETag`, `Age`, `Vary`, or `Cache-Control`.
+- Security, tenant isolation, and key canonicalization requirements.
 
-### 24.3. Từ khóa string tới typed key
+### 24.3. From Raw String Keys to Structured Keys
 
-Một thiết kế có thể dùng key dạng:
+A structured design might format keys like:
 
 ~~~text
 product:<tenant>:<product_id>:<locale>:<currency>:<version>
 ~~~
 
-Nhưng phải kiểm chứng **mỗi yếu tố ảnh hưởng nội dung hoặc quyền** đều được phản ánh trong key hoặc ràng buộc kiểm tra khác. Ngược lại, thêm quá nhiều yếu tố ngẫu nhiên khiến cache bị **phân mảnh**, giảm hit ratio và gây tăng bộ nhớ.
+Verify that **every factor affecting content or authorization** appears in the key or separate checks. Conversely, including unnecessary high-cardinality parameters **fragments** the cache, reducing hit ratio and inflating memory.
 
-### 24.4. Thử nghiệm cache key bug
+### 24.4. Demonstrating a Cache Key Bug
 
 ~~~python
 def bad_key(product_id: str) -> str:
@@ -1434,7 +1434,7 @@ def bad_key(product_id: str) -> str:
 assert bad_key("42") == bad_key("42")
 ~~~
 
-Đoạn trên không cố mô phỏng một request có currency; nó chỉ cho thấy key chỉ phụ thuộc ID nên **không thể phân biệt** hai phiên bản VND/USD nếu cùng ID. Muốn key đúng, cần thiết kế:
+The snippet does not attempt to model full request objects; it simply illustrates how an ID-only key **cannot distinguish** VND vs. USD representations for the same ID. To fix the key structure:
 
 ~~~python
 def price_key(product_id: str, currency: str) -> str:
@@ -1443,21 +1443,21 @@ def price_key(product_id: str, currency: str) -> str:
 assert price_key("42", "VND") != price_key("42", "USD")
 ~~~
 
-Trong hệ thống thật, có thể còn các yếu tố **store, region, pricing tier, authorization** và phiên bản giá; hai dòng code không tự xác nhận đầy đủ yêu cầu nghiệp vụ.
+Production pricing may also depend on **store, region, pricing tier, authorization**, and price version; two lines of code do not capture all business rules.
 
-## 25. Bảo mật tại proxy và cache: ranh giới tin cậy
+## 25. Security at Proxies and Caches: Trust Boundaries
 
-Proxy đứng trước ứng dụng thường là **điểm đầu vào dữ liệu không tin cậy**. Nó có thể giảm bề mặt tấn công bằng chính sách phù hợp, nhưng cũng tạo thêm **nơi xử lý URL, header, TLS và trạng thái cache**. Các rủi ro thường gặp:
+A proxy in front of an application is often the **entry point for untrusted input**. Properly configured, it shrinks attack surface; misconfigured, it adds **extra places handling URLs, headers, TLS, and cached state**. Common risks:
 
-### 25.1. Tin nhầm địa chỉ IP client
+### 25.1. Trusting Forged Client IP Headers
 
-Khi client đi qua proxy:
+When traffic flows through a proxy:
 
 ~~~text
 Client (IP C) → Reverse proxy (IP P) → App
 ~~~
 
-App nhìn thấy TCP peer là **proxy P**, không nhất thiết là IP C. Để chuyển thông tin client ban đầu, proxy có thể dùng header như:
+The app sees the TCP peer as **proxy P**, not necessarily IP C. Proxies commonly forward original client metadata using headers like:
 
 ~~~http
 X-Forwarded-For: 198.51.100.10
@@ -1465,87 +1465,87 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: shop.example.test
 ~~~
 
-Đây là những tên header phổ biến, nhưng **giá trị chỉ đáng tin nếu được thiết lập/kiểm soát bởi proxy đáng tin cậy và áp chính sách đúng**. Một client trực tiếp có thể tự gửi header cùng tên. Nếu app đọc `X-Forwarded-For` do user tự cung cấp làm căn cứ **cho phép admin, rate limit hoặc chặn địa lý**, ứng dụng có thể bị spoofing.
+These are common conventions, yet **their values are trustworthy only when set/controlled by trusted proxies under sound policy**. A direct client can spoof the same headers. If an app trusts user-supplied `X-Forwarded-For` for **admin allowlisting, rate limits, or geo-blocking**, attackers can bypass controls.
 
-### 25.2. Trust chain của `X-Forwarded-For`
+### 25.2. The `X-Forwarded-For` Trust Chain
 
-Trong môi trường nhiều proxy, trường `X-Forwarded-For` có thể có **danh sách địa chỉ** được các proxy nối thêm. Cần cấu hình **known trusted proxies** và thuật toán lấy client IP theo chuỗi tin cậy, không đơn giản “lấy phần tử đầu” trong mọi kiến trúc.
+Across multiple proxies, `X-Forwarded-For` can carry a **list of addresses** appended hop by hop. Configure **known trusted proxies** and extract client IP by walking the trusted chain properly rather than blindly grabbing “the first element.”
 
 ~~~text
 Untrusted client → Trusted edge → Trusted internal proxy → App
 ~~~
 
-Tại ranh giới Internet, edge thường nên **xóa/chuẩn hóa các forwarded headers không đáng tin** trước khi thêm dữ liệu do nó xác minh. Ở downstream, chỉ tin các header từ đúng mạng/proxy đã được thỏa thuận.
+At the Internet boundary, the edge should typically **strip/sanitize untrusted forwarded headers** before appending verified information. Downstream services should trust such headers only from authorized network peers/proxies.
 
-### 25.3. `Forwarded` và `Via`
+### 25.3. `Forwarded` and `Via`
 
-HTTP còn có trường chuẩn `Forwarded` nhằm truyền metadata liên quan hop, và `Via` để mô tả một số proxy/gateway trung gian theo semantics giao thức. Không nên tự gộp chúng thành một giá trị “IP thật đã được xác minh”; mỗi header có mục đích và quy tắc xử lý riêng.
+HTTP defines the standard `Forwarded` header for hop metadata and `Via` to record intermediate proxies/gateways under protocol semantics. Do not mash them together as “guaranteed verified real IP”; each has its own syntax and purpose.
 
-### 25.4. Host header và URL dùng để sinh link
+### 25.4. Host Headers and Generated URLs
 
-Nếu ứng dụng lấy `Host` hoặc `X-Forwarded-Host` không tin cậy để tạo **link đặt lại mật khẩu, redirect hoặc URL callback**, có thể sinh ra địa chỉ do kẻ tấn công kiểm soát. Cần:
+If an application blindly uses untrusted `Host` or `X-Forwarded-Host` values to build **password-reset links, redirects, or callback URLs**, it may generate attacker-controlled links. Controls:
 
-- Kiểm tra **hostname hợp lệ** theo danh sách/domain đã cấu hình.
-- Tin forwarded host chỉ từ proxy đáng tin.
-- Không xây URL nhạy cảm dựa trên input chưa kiểm tra.
+- Validate **allowed hostnames** against configured domains.
+- Trust forwarded host headers only from trusted proxies.
+- Never construct sensitive URLs from unvalidated input.
 
-Đây là ví dụ cho thấy việc **thêm header ở proxy** có thể ảnh hưởng **bảo mật ở tầng ứng dụng**.
+This shows how **proxy header handling** directly affects **application-layer security**.
 
-### 25.5. Cache poisoning
+### 25.5. Cache Poisoning
 
-**Cache poisoning** xảy ra khi attacker làm cache lưu một response hoặc một biến thể **không nên được dùng cho những request khác**, rồi phục vụ nó cho nhiều người.
+**Cache poisoning** occurs when an attacker tricks a cache into storing a response or variant **that should not be served to other requests**, causing subsequent users to receive it.
 
-Một nguyên nhân khái niệm: origin tạo nội dung dựa vào header `X-Theme`, nhưng CDN cache key **không phân biệt header ấy**. Nếu nội dung được đưa vào cache từ request do attacker điều khiển, người dùng khác có thể thấy bản không mong muốn.
+Conceptual cause: the origin renders output based on header `X-Theme`, yet the CDN cache key **ignores that header**. Once an attacker primes the cache with a manipulated response, normal visitors receive the unintended output.
 
-Giảm thiểu:
+Mitigations:
 
-- Chỉ cache response phù hợp **policy và phạm vi chia sẻ**.
-- Khai báo/cache key hóa đúng mọi yếu tố ảnh hưởng representation.
-- Chuẩn hóa/kiểm tra header, host, query và request target.
-- Không cache response có nội dung phụ thuộc dữ liệu user mà thiếu phân tách/quyền.
-- Quan sát cache HIT/MISS và thử nghiệm **request khác nhau nhưng cùng key**.
+- Cache only responses matching **sharing scope and policy**.
+- Include every representation-affecting input in the cache key / `Vary`.
+- Normalize/validate headers, hosts, queries, and request targets.
+- Never cache user-specific content without strict isolation/authorization.
+- Monitor HIT/MISS behavior and test **differing requests hitting the same key**.
 
-### 25.6. Web cache deception
+### 25.6. Web Cache Deception
 
-Một tình huống rủi ro là URL trông giống static asset nhưng ứng dụng thực sự trả **nội dung riêng của user**, trong khi một cache trung gian quyết định cache dựa trên pattern URL/extension không khớp với semantics tài nguyên.
+A classic risk arises when a URL looks like a static asset, causing an intermediate cache to store it based on path/extension matching, while the application actually returns **private user data**.
 
-Không được chỉ dựa vào “đường dẫn có đuôi `.css` hoặc `.jpg`” để kết luận response công khai. **Quyền, loại dữ liệu, header và cache policy** phải thống nhất qua các tầng.
+Never infer public cacheability solely from “the URL ends in `.css` or `.jpg`.” **Authorization, data classification, headers, and cache policy** must align across all layers.
 
-### 25.7. Request smuggling và parsing khác nhau
+### 25.7. Request Smuggling and Parsing Discrepancies
 
-Khi các HTTP intermediary **diễn giải ranh giới request khác nhau**, dữ liệu có thể bị gán nhầm giữa request/connection, tạo lỗi bảo mật nghiêm trọng. Nguyên tắc phòng ngừa là:
+When consecutive HTTP intermediaries **parse request boundaries differently**, bytes from one request can bleed into another connection/request, creating severe vulnerabilities. Prevention principles:
 
-- Dùng implementation HTTP đã được cập nhật.
-- Tuân thủ quy tắc framing, không chuyển tiếp request mơ hồ.
-- Chuẩn hóa hoặc từ chối request không hợp lệ.
-- Kiểm thử sự tương thích giữa các proxy/backend.
-- Giới hạn độ tin cậy của mọi header từ client.
+- Keep HTTP implementations patched and up to date.
+- Strictly enforce framing rules and reject ambiguous requests.
+- Normalize or reject malformed requests.
+- Test parser compatibility across proxy/backend pairs.
+- Restrict trust in client-supplied headers.
 
-Không cần nắm các chuỗi tấn công cụ thể để hiểu nguyên lý: **hai thành phần liên tiếp phải thống nhất cách xác định ranh giới dữ liệu**.
+You do not need memorized exploit chains to grasp the core invariant: **adjacent components must agree unambiguously on message framing boundaries**.
 
-### 25.8. SSRF qua proxy và gateway
+### 25.8. SSRF via Proxies and Gateways
 
-Nếu ứng dụng hoặc proxy được phép lấy URL do người dùng cung cấp, nó có thể bị lợi dụng để yêu cầu tới **địa chỉ nội bộ, metadata service hoặc tài nguyên không dành cho client**. Đây là rủi ro *server-side request forgery* (**SSRF**).
+If an application or proxy fetches user-supplied URLs freely, attackers may abuse it to reach **internal IP addresses, cloud metadata services, or non-public endpoints**. This is *server-side request forgery* (**SSRF**).
 
-Biện pháp theo thiết kế:
+Design defenses:
 
-- Tránh mở tùy ý URL người dùng cung cấp; dùng allowlist đích thực sự cần.
-- Phân giải DNS và kiểm tra đích kết nối theo chính sách, xét **DNS rebinding/redirect**.
-- Chặn truy cập mạng nội bộ nhạy cảm tại **network boundary**.
-- Giới hạn scheme, port, protocol và kích thước response.
-- Không coi một regex URL đơn giản là sandbox mạng hoàn chỉnh.
+- Avoid fetching arbitrary user URLs; enforce allowlists of genuinely needed destinations.
+- Resolve DNS and verify destination IPs per policy, accounting for **DNS rebinding and HTTP redirects**.
+- Block access to sensitive internal networks at the **network boundary**.
+- Restrict schemes, ports, protocols, and response sizes.
+- Never rely on a naive URL regex as a complete network sandbox.
 
-### 25.9. TLS termination và bí mật
+### 25.9. TLS Termination and Plaintext Secrets
 
-Tại nơi giải mã TLS, request body/token có thể xuất hiện **dưới dạng plaintext trong bộ nhớ tiến trình**. Log/access tracing phải tránh ghi **Authorization, cookie phiên, số thẻ hoặc dữ liệu riêng** theo mặc định. TLS trên đường truyền không tự bảo đảm **log, bộ nhớ, cache hoặc backend** được bảo vệ đúng.
+Where TLS terminates, request bodies and tokens exist in **plaintext inside process memory**. Access logs and traces must redact **Authorization headers, session cookies, card numbers, and private data** by default. Transport encryption on the wire does not automatically protect **logs, memory, caches, or backends**.
 
-### 25.10. WAF và giới hạn
+### 25.10. WAFs and Their Limits
 
-WAF có thể nhận diện một số dạng request nguy hiểm, nhưng **không thể biết toàn bộ quyền của từng đối tượng nghiệp vụ** trong mọi ứng dụng. Một `GET /orders/100` có cú pháp hợp lệ vẫn có thể là truy cập trái phép nếu chủ user không sở hữu order 100. **Authorization ở backend vẫn bắt buộc**.
+A WAF can spot certain malicious request shapes, yet **cannot know per-object business authorization** across every app. A syntactically valid `GET /orders/100` is still unauthorized if the caller does not own order 100. **Backend authorization remains mandatory.**
 
-## 26. Quan sát hệ thống nhiều lớp: log, metrics và distributed tracing
+## 26. Multi-Layer Observability: Logs, Metrics, and Distributed Tracing
 
-Khi request trả lỗi, có thể **rất khó biết lỗi xảy ra ở đâu**:
+When a request fails, pinning down **which layer broke** can be hard:
 
 ~~~text
 Browser → CDN → Gateway → LB → Service → Data cache → DB
@@ -1553,11 +1553,11 @@ Browser → CDN → Gateway → LB → Service → Data cache → DB
                    timeout?   backend?        DB slow?
 ~~~
 
-Các lớp quan sát bổ trợ nhau:
+Observability layers complement each other:
 
-### 26.1. Access log
+### 26.1. Access Logs
 
-Một request log có thể ghi:
+A structured request log might capture:
 
 ~~~text
 request_id=7f31
@@ -1570,32 +1570,32 @@ upstream_duration_ms=1000
 cache_status=MISS
 ~~~
 
-Đây là **ví dụ cấu trúc**, không phải log lấy từ sản phẩm cụ thể. Khi ghi log cần tránh chứa token, cookie, query nhạy cảm hoặc dữ liệu khách hàng ngoài nhu cầu và quyền cho phép.
+This is an **illustrative format**, not logs from a specific product. Avoid logging tokens, cookies, sensitive query parameters, or customer data beyond permitted operational need.
 
-### 26.2. Metrics quan trọng
+### 26.2. Key Metrics
 
-| Metric | Giúp trả lời |
+| Metric | Helps answer |
 |---|---|
-| Request rate (RPS) | Có bao nhiêu request tới? |
-| Error rate theo status | Lỗi đang tăng ở đâu? |
-| Latency p50/p95/p99 | Độ trễ thường và tail latency? |
-| Active connections/requests | Backend nào đang gánh tải? |
-| Queue depth | Có backlog do quá tải? |
-| Health check state | Backend nào bị loại khỏi pool? |
-| Retry count | Sự cố có bị retry khuếch đại? |
-| Cache hit/miss/stale/revalidate | Cache có giúp hay sai policy? |
-| Origin fetch rate/bytes | Có thực sự giảm tải origin? |
-| TLS handshake failures | Có lỗi chứng chỉ/giao thức/đường truyền? |
+| Request rate (RPS) | How much traffic is arriving? |
+| Error rate by status | Where are failures rising? |
+| Latency p50/p95/p99 | Typical vs. tail latency? |
+| Active connections/requests | Which backends carry load? |
+| Queue depth | Is backlog building from overload? |
+| Health check state | Which backends left the pool? |
+| Retry count | Are retries amplifying an incident? |
+| Cache hit/miss/stale/revalidate | Is caching helping or misconfigured? |
+| Origin fetch rate/bytes | Is origin load actually reduced? |
+| TLS handshake failures | Are certs, protocols, or paths failing? |
 
-**Một metric không đủ để kết luận nguyên nhân.** RPS giảm có thể do CDN hit nhiều hơn, client ngừng gửi hoặc gateway từ chối request; cần kết hợp nhiều lớp.
+**No single metric tells the whole story.** Falling RPS might mean higher CDN hit rates, client drop-offs, or gateway rejections; correlate across layers.
 
-### 26.3. Request ID
+### 26.3. Request IDs
 
-Một **request ID** giúp tìm dấu vết của một yêu cầu qua các service. Gateway có thể tạo một ID mới và chuyển tiếp theo chính sách; backend ghi ID vào log. Phải bảo vệ khỏi việc client giả mạo ID có thể gây nhầm log hoặc làm hỏng định dạng; có thể cần tạo/chuẩn hóa tại ranh giới đáng tin.
+A **request ID** traces one request across logs and services. The gateway can mint or validate an ID and forward it per policy while backends include it in logs. Guard against spoofed client IDs corrupting logs or metrics by generating/sanitizing at trusted boundaries.
 
-### 26.4. Distributed tracing
+### 26.4. Distributed Tracing
 
-Tracing liên kết **span** của các hoạt động theo một trace:
+Tracing connects operation **spans** into a trace:
 
 ~~~text
 Trace T
@@ -1607,114 +1607,114 @@ Trace T
   └─ Send response:            5 ms
 ~~~
 
-Sơ đồ minh họa **các khoảng thời gian**; không được cộng tùy tiện các span lồng nhau thành tổng vì thời gian có thể **chồng lấp**. Tracing giúp định vị độ trễ nhưng chịu **sampling, clock, instrumentation overhead và mất span**.
+This diagram illustrates **time intervals**; never naively sum nested spans since work may **overlap**. Tracing pinpoints latency, subject to **sampling, clock skew, instrumentation overhead, and dropped spans**.
 
-### 26.5. Trace context qua proxy
+### 26.5. Trace Context Through Proxies
 
-Có những định dạng header để lan truyền trace context qua HTTP, ví dụ `traceparent` theo W3C Trace Context trong hệ tương thích. Một reverse proxy có thể giữ hoặc thiết lập trace context theo chính sách tin cậy.
+Standard header formats propagate trace context over HTTP, such as W3C Trace Context `traceparent` in compatible stacks. A reverse proxy can preserve or inject trace context per trust policy.
 
-Không được xem mọi trace ID từ client là dữ liệu **đã xác thực**; cần giới hạn cách nó ảnh hưởng log, sampling và tương quan dữ liệu.
+Do not treat client-supplied trace IDs as **authenticated data**; limit how they influence logging, sampling, and data correlation.
 
-### 26.6. Khi cache hit không có backend span
+### 26.6. When Cache Hits Have No Backend Spans
 
-Một request được CDN trả từ cache có thể **không xuất hiện trong access log của origin**, vì origin **không nhận request ấy**. Khi phân tích lưu lượng toàn hệ, cần lấy metrics ở **client/edge và origin** theo đúng phạm vi thay vì chỉ nhìn backend.
+A request served from CDN cache may **never appear in origin access logs**, because the origin **never received the request**. When analyzing total system traffic, combine **client/edge and origin** metrics within scope rather than looking solely at backend logs.
 
-## 27. Các mã trạng thái liên quan proxy và upstream
+## 27. Status Codes Related to Proxies and Upstreams
 
-Một số HTTP status thường gặp:
+Common HTTP status codes:
 
-| Mã | Ý nghĩa khái quát | Gợi ý điều tra |
+| Code | General meaning | Investigation hint |
 |---:|---|---|
-| **200** | Phản hồi thành công với representation | Có từ cache hay origin? |
-| **301/302/307/308** | Chuyển hướng theo semantics mã | Ai tạo redirect, URL có đúng scheme/host? |
-| **304** | Representation chưa đổi theo điều kiện | Có body cache để dùng và validator hợp lệ? |
-| **401** | Chưa xác thực phù hợp | Chính sách auth và header truyền đi đúng? |
-| **403** | Từ chối truy cập | Proxy/WAF hay backend quyết định? |
-| **404** | Không tìm thấy tài nguyên | Route sai, origin trả 404 hay negative cache? |
-| **408** | Request timeout theo semantics server | Phân biệt timeout client/proxy |
-| **429** | Quá nhiều yêu cầu | Rate limiting ở tầng nào? |
-| **500** | Server error chung | Origin exception hay intermediary? |
-| **502** | Bad Gateway | Proxy/gateway nhận phản hồi không hợp lệ từ upstream hoặc lỗi tương đương theo triển khai |
-| **503** | Service Unavailable | Hết backend khỏe, quá tải, bảo trì hoặc lý do khác |
-| **504** | Gateway Timeout | Gateway/proxy không nhận phản hồi upstream kịp thời |
+| **200** | Success with representation | Served from cache or origin? |
+| **301/302/307/308** | Redirect per code semantics | Who emitted redirect; are scheme/host right? |
+| **304** | Representation unchanged per condition | Valid cached body and validator present? |
+| **401** | Authentication missing/invalid | Auth policy and forwarded headers intact? |
+| **403** | Access forbidden | Rejected by proxy/WAF or backend? |
+| **404** | Resource not found | Wrong route, origin 404, or negative cache? |
+| **408** | Server request timeout per HTTP semantics | Distinguish client vs. proxy timeout |
+| **429** | Too many requests | Which layer enforced rate limit? |
+| **500** | Generic server error | Origin exception or intermediary failure? |
+| **502** | Bad Gateway | Proxy/gateway got invalid upstream response or equivalent error per implementation |
+| **503** | Service Unavailable | Zero healthy backends, overload, maintenance, etc. |
+| **504** | Gateway Timeout | Gateway/proxy timed out waiting on upstream |
 
-Các mã HTTP có **semantics chuẩn**, còn cách một proxy **chọn mã cho lỗi nội bộ cụ thể** phụ thuộc cấu hình/triển khai. **Không thể chỉ từ 502 kết luận “backend đã chết”** — có thể sai giao thức, TLS mismatch, lỗi kết nối hoặc phần mềm trung gian khác.
+HTTP codes have **standard semantics**, while how a specific proxy **maps internal faults to codes** depends on configuration and implementation. **You cannot diagnose “the backend crashed” from `502` alone**—it might be protocol mismatch, TLS failure, connection refusal, or another intermediary issue.
 
-### 27.1. Các timeout khác nhau có thể tạo mã khác
+### 27.1. Different Timeouts Produce Different Signals
 
-Client timeout có thể hiện ra ở client mà **không hề có response HTTP status**. Trong khi proxy chủ động trả 504 là **một response HTTP** nó tạo. Vì vậy cần phân biệt:
+A client timeout can surface on the client with **no HTTP status response at all**, whereas a proxy returning `504` generates **an explicit HTTP response**. Distinguish carefully:
 
 ~~~text
-Client tự bỏ cuộc: không nhất thiết có HTTP 504.
-Proxy chờ upstream quá hạn: có thể trả HTTP 504.
-Backend trả 503: proxy có thể chuyển tiếp nguyên 503.
+Client gives up on its own: no HTTP 504 necessarily exists.
+Proxy times out waiting on upstream: proxy may return HTTP 504.
+Backend returns 503: proxy may forward that 503 directly.
 ~~~
 
 ### 27.2. `Retry-After`
 
-Một response như 429 hoặc 503 có thể đi kèm `Retry-After` để chỉ ra thời gian chờ gợi ý theo semantics HTTP. Client nên tôn trọng **ngân sách retry, deadline, idempotency và jitter**, không coi header ấy là đảm bảo chắc chắn request tiếp theo sẽ thành công.
+Responses such as `429` or `503` may carry `Retry-After` indicating a suggested wait duration per HTTP semantics. Clients must still respect **retry budgets, deadlines, idempotency, and jitter**, without treating the header as a guarantee that the next try will succeed.
 
-### 27.3. Redirect loop
+### 27.3. Redirect Loops
 
-Nếu proxy không truyền đúng `X-Forwarded-Proto`/Forwarded theo chain tin cậy, backend có thể tưởng request đến bằng HTTP và liên tục redirect sang HTTPS, trong khi edge đã dùng HTTPS với client:
+If a proxy fails to pass `X-Forwarded-Proto`/`Forwarded` accurately along a trusted chain, the backend may assume the client arrived over plain HTTP and endlessly redirect to HTTPS while the edge already uses HTTPS:
 
 ~~~text
 Client HTTPS → Proxy TLS termination → Backend HTTP
-Backend nhầm scheme → 301 HTTPS
-Client HTTPS → Proxy ... lặp lại
+Backend misreads scheme → 301 HTTPS
+Client HTTPS → Proxy ... repeats
 ~~~
 
-Đây là lỗi cấu hình **nhận biết scheme ở ranh giới proxy**, không tự có nghĩa DNS sai. Sửa bằng chính sách forwarded headers từ proxy đáng tin, cấu hình external URL/canonical scheme ở ứng dụng và kiểm tra luồng redirect.
+This is a **proxy-boundary scheme-awareness misconfiguration**, not a DNS failure. Fix it by setting trusted forwarded headers, configuring canonical external scheme/URLs in the app, and checking redirect rules.
 
-## 28. HTTP/1.1, HTTP/2, HTTP/3 và proxy
+## 28. HTTP/1.1, HTTP/2, HTTP/3, and Proxies
 
-Mô hình HTTP ở tầng ứng dụng có nhiều phiên bản truyền tải khác nhau:
+Application-layer HTTP runs over different transport foundations:
 
-| Đặc tính | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Characteristic | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Truyền tải phổ biến | TCP | TCP | QUIC trên UDP |
-| Multiplexing stream trong một kết nối | Không theo mô hình tiêu chuẩn tương đương H2 | Có | Có |
-| Biểu diễn header | Dòng văn bản | Framing nhị phân, nén header | Framing trên QUIC, nén header theo H3 |
-| TLS trong triển khai web phổ biến | HTTPS qua TLS | HTTPS qua TLS | QUIC tích hợp TLS 1.3 |
-| Head-of-line blocking ở transport khi mất gói | TCP stream bị ảnh hưởng | TCP ảnh hưởng các stream cùng kết nối | Các stream QUIC có thể tránh ảnh hưởng HOL liên stream ở tầng transport trong các trường hợp |
+| Common transport | TCP | TCP | QUIC over UDP |
+| Multiplexed streams per connection | No equivalent standard H2 stream model | Yes | Yes |
+| Header representation | Text lines | Binary framing, header compression | QUIC framing, H3 header compression |
+| TLS in typical web setups | HTTPS over TLS | HTTPS over TLS | QUIC integrates TLS 1.3 |
+| Transport head-of-line blocking on packet loss | TCP stream affected | TCP stalls all streams on that connection | QUIC streams avoid cross-stream transport HOL blocking in applicable cases |
 
-**Không nên suy rằng HTTP/3 luôn nhanh hơn HTTP/2 trong mọi mạng**. Hiệu quả phụ thuộc RTT, loss, kết nối tái sử dụng, middlebox, hỗ trợ hạ tầng và workload.
+**Do not assume HTTP/3 always outperforms HTTP/2 on every network.** Real gains depend on RTT, packet loss, connection reuse, middleboxes, stack maturity, and workload.
 
-### 28.1. Proxy chuyển đổi phiên bản được không?
+### 28.1. Can Proxies Translate Versions?
 
-Một proxy có thể nhận client qua HTTP/2 hoặc HTTP/3, rồi kết nối tới upstream bằng HTTP/1.1 hoặc HTTP/2 tùy sản phẩm và cấu hình. Client và backend **không nhất thiết dùng cùng một phiên bản HTTP**, vì có **hai đoạn kết nối riêng**.
+A proxy can speak HTTP/2 or HTTP/3 to clients while talking HTTP/1.1 or HTTP/2 to upstreams depending on product and settings. Client and backend **do not have to share the same HTTP version** because they communicate across **two separate connection legs**.
 
-### 28.2. Multiplexing ảnh hưởng load balancing thế nào?
+### 28.2. How Multiplexing Affects Load Balancing
 
-HTTP/2 có thể có nhiều request đồng thời trên **một kết nối client–proxy**. Một L4 balancer quyết định theo kết nối có thể giữ toàn bộ các stream ở cùng endpoint, trong khi L7 proxy có thể phân bổ request/stream tới các backend theo mô hình riêng.
+HTTP/2 carries many concurrent requests over **one client–proxy connection**. A connection-level L4 balancer pins all those streams to the same endpoint, while an L7 proxy can distribute individual requests/streams across backends per its pooling model.
 
-Đánh giá “số kết nối cân bằng” vì thế đặc biệt dễ sai khi có **HTTP/2, gRPC hoặc WebSocket**.
+Checking whether “connection counts look balanced” is therefore especially misleading under **HTTP/2, gRPC, or WebSockets**.
 
-### 28.3. Hop-by-hop và end-to-end headers
+### 28.3. Hop-by-Hop vs. End-to-End Headers
 
-Một số HTTP headers áp dụng cho **một kết nối/hop**, không được chuyển tiếp bừa bãi giữa các proxy; những trường khác biểu diễn thông tin đầu cuối theo semantics HTTP. Intermediary phải tuân thủ quy tắc xử lý, đặc biệt khi chuyển đổi HTTP versions.
+Certain HTTP headers govern a **single connection/hop** and must not be blindly forwarded across proxies; others represent end-to-end semantics. Intermediaries must enforce header-handling rules, especially when translating HTTP versions.
 
-Nếu proxy giữ nguyên những header **chỉ dành cho một hop** và gửi sang hop khác, giao thức có thể lỗi, gây nhầm connection handling hoặc rủi ro bảo mật. Không dùng “copy mọi header” như một chiến lược proxy chung an toàn.
+Forwarding **hop-by-hop** headers onto another hop can break framing, corrupt connection state, or open security holes. “Copy every header” is never a safe generic proxy strategy.
 
-### 28.4. WebSocket và gRPC
+### 28.4. WebSockets and gRPC
 
-- **WebSocket** thường cần xử lý đúng quá trình nâng cấp giao thức hoặc cơ chế hỗ trợ tương ứng, connection lifetime và idle timeout.
-- **gRPC** phổ biến qua HTTP/2, có stream và các metadata/trailers đặc thù.
+- **WebSockets** typically require proper protocol upgrade handling (or equivalent support), connection lifetime tuning, and idle timeouts.
+- **gRPC** typically runs over HTTP/2 with long-lived streams and specific metadata/trailers.
 
-Một reverse proxy chỉ được kiểm tra bằng các GET ngắn có thể **không hoạt động tốt** cho stream dài nếu timeout, buffering, h2 support và draining không được cấu hình thích hợp.
+A reverse proxy tested only with short `GET` requests often **misbehaves on long streams** if timeouts, buffering, HTTP/2 support, and draining are neglected.
 
-## 29. Case study: trang thương mại điện tử nhiều người truy cập
+## 29. Case Study: High-Traffic E-Commerce Site
 
-Một hệ thống bán hàng cần:
+An online store must:
 
-- Trả hình ảnh và CSS/JS nhanh cho người dùng ở nhiều vùng địa lý.
-- Hiển thị danh sách sản phẩm công khai, cập nhật theo đợt.
-- Cho khách xem giỏ hàng cá nhân.
-- Xác nhận tồn kho và thanh toán an toàn.
-- Tiếp tục phục vụ phần lớn request khi một app instance gặp lỗi.
-- Không để database quá tải khi có đợt khuyến mại.
+- Deliver images and CSS/JS quickly across regions.
+- Display a public product catalog updated periodically.
+- Show each shopper their personal cart.
+- Verify inventory and process payments safely.
+- Continue serving most requests if one app instance fails.
+- Prevent database overload during flash sales.
 
-### 29.1. Kiến trúc logic đề xuất
+### 29.1. Proposed Logical Architecture
 
 ~~~text
                            +---------------+
@@ -1749,71 +1749,71 @@ Browser ------------------>| CDN / Edge    |
                Catalog DB
 ~~~
 
-Đây là **kiến trúc minh họa**, không phải yêu cầu phải dùng từng công nghệ hoặc số tầng proxy như sơ đồ. Trong hệ thống nhỏ, một reverse proxy có thể gộp routing/LB và ứng dụng có thể chỉ có một DB; trong hệ thống lớn, có thể có nhiều cụm và vùng dự phòng.
+This is an **illustrative architecture**, not a rigid blueprint forcing specific products or proxy tiers. Smaller systems can collapse routing/LB into one proxy with a single DB; larger ones span multiple clusters and regions.
 
-### 29.2. Policy cho từng loại endpoint
+### 29.2. Policy per Endpoint Class
 
-| Endpoint | Dữ liệu | Chính sách gợi ý | Tại sao |
+| Endpoint | Data | Suggested policy | Why |
 |---|---|---|---|
-| `/assets/app.<hash>.js` | File phiên bản công khai | Shared cache dài, URL bất biến | Giảm truy cập origin |
-| `/images/product-42.webp` | Ảnh công khai có version | CDN cache theo URL/version | Gần người dùng |
-| `/api/products/42` | Thông tin công khai | TTL ngắn/ETag nếu phù hợp | Cân bằng tươi và tốc độ |
-| `/api/me/cart` | Giỏ hàng cá nhân | Không lưu ở shared cache; authz chặt | Ngăn lộ dữ liệu |
-| `/api/orders` (POST) | Tạo đơn hàng | Không dùng response cache chia sẻ; idempotency | Tránh tạo trùng |
-| `/api/checkout` | Thanh toán | Transaction/validation nguồn dữ liệu thật | Bất biến nghiệp vụ |
-| `/health/ready` | Trạng thái phục vụ | Không cache theo cách che lỗi | LB phải thấy trạng thái hiện hành |
+| `/assets/app.<hash>.js` | Public versioned file | Long shared cache, immutable URL | Cut origin traffic |
+| `/images/product-42.webp` | Public versioned image | CDN cache by URL/version | Closer to users |
+| `/api/products/42` | Public catalog info | Short TTL / ETag if suitable | Balance freshness & speed |
+| `/api/me/cart` | Personal cart | Never shared-cache; strict authz | Prevent data leaks |
+| `/api/orders` (POST) | Order creation | No shared response cache; idempotency | Avoid duplicates |
+| `/api/checkout` | Payment | Authoritative transaction/validation | Business invariants |
+| `/health/ready` | Serving readiness | Never cache to mask outages | LB needs live status |
 
-Đây là **ví dụ policy**, không phải một cấu hình sẵn có trên CDN. Header, cache key, route và quyền phải được thiết kế theo dữ liệu thật.
+These are **policy examples**, not prebuilt CDN defaults. Headers, cache keys, routes, and permissions must match actual data contracts.
 
-### 29.3. Đợt khuyến mại gây tăng tải
+### 29.3. Flash-Sale Traffic Spike
 
-Giả sử request tới endpoint catalog tăng từ 300 lên 3.000 request/giây. Nếu cache có hit ratio 90% trong điều kiện đơn giản, chỉ khoảng 300 request/giây cần tới origin (không tính revalidation, coalescing và các yếu tố khác).
+Suppose catalog requests surge from 300 to 3,000 req/s. With a 90% hit ratio under simple assumptions, roughly 300 req/s reach the origin (ignoring revalidation, coalescing, and other factors).
 
 \[
 R_{origin}\approx R_{total}(1-H)
-=3000(1-0{,}9)=300.
+=3000(1-0.9)=300.
 \]
 
-**Nhưng nếu key catalog đồng loạt hết TTL**, 3.000 request có thể cùng miss trong một khoảng ngắn và vẫn tạo đột biến origin. Cần kết hợp TTL jitter, revalidation có kiểm soát, single-flight hoặc stale policy thích hợp.
+**However, if catalog keys expire simultaneously**, 3,000 requests can miss together in a tight window and still spike the origin. Combine TTL jitter, controlled revalidation, single-flight, or appropriate stale policies.
 
-### 29.4. Giá trên trang và giá tại checkout
+### 29.4. Display Price vs. Checkout Price
 
-Giá hiển thị có thể chịu TTL ngắn. Nhưng khi **đặt hàng**, backend phải xác định **giá thực tế được áp dụng theo hợp đồng nghiệp vụ** và có thể yêu cầu người dùng xác nhận nếu giá thay đổi. Không dùng giá từ cache của browser như dữ liệu authoritative.
+Displayed prices can tolerate a short TTL. At **order placement**, the backend must determine the **actual price under business rules** and prompt confirmation if prices changed. Never treat a browser-cached price as authoritative.
 
-### 29.5. Một app catalog mất kết nối
+### 29.5. One Catalog Instance Loses Connectivity
 
-Khi Catalog A không còn healthy:
+When Catalog A becomes unhealthy:
 
-1. Health subsystem phát hiện tình trạng.
-2. LB loại A khỏi lựa chọn backend mới theo policy.
-3. Các request đang thực thi ở A có thể fail hoặc hoàn thành.
-4. B nhận phần lớn tải mới nếu đủ năng lực.
-5. Nếu B quá tải, hệ thống phải dùng backpressure/rate limit hoặc mở rộng thêm instance, không chỉ retry vô hạn.
+1. Health subsystem detects the failure.
+2. LB removes A from new backend selection per policy.
+3. In-flight requests on A may finish or fail.
+4. B absorbs traffic if capacity suffices.
+5. If B overloads, apply backpressure/rate limiting or scale out rather than retrying endlessly.
 
-### 29.6. Database gián đoạn
+### 29.6. Database Disruption
 
-Catalog cache có thể tiếp tục phục vụ một số **nội dung công khai stale được phép**. Tuy nhiên Order service không được báo **đặt hàng thành công** nếu transaction chưa commit hoặc trạng thái commit không được xác minh.
+The catalog cache can keep serving **permitted stale public catalog data**. Meanwhile, Order service must never report **order succeeded** unless the transaction actually committed and commit status is verified.
 
-Đây là một minh họa của **degraded mode có giới hạn**: giữ hoạt động đọc ít rủi ro, nhưng không đánh đổi bất biến đặt hàng để lấy response 200 nhanh.
+This illustrates **bounded degraded mode**: keep low-risk reads available without sacrificing order correctness for fast 200 responses.
 
-## 30. Điều tra sự cố: lần theo một request từ ngoài vào trong
+## 30. Incident Investigation: Tracing a Request Outside-In
 
-Giả sử user báo:
+Suppose users report:
 
-> “Mở danh sách sản phẩm lúc nhanh lúc chậm; thỉnh thoảng nhận lỗi 504.”
+> “Opening the product list is sometimes fast, sometimes slow, and occasionally throws a 504 error.”
 
-Không đoán ngay “database chậm” chỉ vì thấy 504. Quy trình:
+Do not jump straight to “the database is slow” just because `504` appeared. Systematic workflow:
 
-### 30.1. Phân biệt lỗi từ client và edge
+### 30.1. Separate Client Issues from Edge Responses
 
-Xác định:
+Identify:
 
-- URL, method, thời gian, vùng mạng.
-- Có **HTTP response 504** thực sự không, hay client tự timeout?
+- URL, method, timestamp, network region.
+- Was an actual **HTTP 504 response** returned, or did the client time out itself?
 - Cache status: HIT, MISS, BYPASS, STALE, REVALIDATED?
-- Request ID/trace ID, endpoint/edge được chọn.
+- Request ID/trace ID and which edge/endpoint handled it.
 
-### 30.2. Tìm đoạn chậm
+### 30.2. Locate the Slow Segment
 
 ~~~text
 Client → Edge           20 ms
@@ -1823,335 +1823,335 @@ App → DB              1120 ms
 Response                 ... 
 ~~~
 
-Nếu trace đáng tin cho thấy DB mất 1120 ms, tập trung vào truy vấn và connection pool. Nếu request **HIT ở edge** mà vẫn chậm, xem **edge/client network, TLS, compression hoặc queue ở edge**, không mặc định DB được gọi.
+If trusted tracing shows 1,120 ms in the DB, inspect queries and connection pools. If a request **HIT at the edge** yet was still slow, inspect **edge/client network, TLS, compression, or edge queuing** instead of blaming the DB.
 
-### 30.3. Kiểm tra LB và health
+### 30.3. Inspect LB and Health
 
-- Có backend nào **unhealthy/flapping**?
-- Trọng số có hợp với năng lực không?
-- Có **hot backend** vì sticky session/long connection?
-- Có retry storm làm RPS upstream tăng vượt RPS client?
-- Pool kết nối tới DB hoặc upstream đã đầy?
+- Are any backends **unhealthy/flapping**?
+- Do weights match real capacity?
+- Is there a **hot backend** caused by sticky sessions or long-lived connections?
+- Is a retry storm pushing upstream RPS above client RPS?
+- Are upstream or DB connection pools exhausted?
 
-### 30.4. Kiểm tra cache
+### 30.4. Inspect Caches
 
-- Hit ratio giảm khi deploy không?
-- Có thay đổi cache key hoặc `Vary` khiến cache phân mảnh?
-- Có đồng loạt purge/TTL hết?
-- Có request `Authorization` đang bị bypass cache đúng policy không?
-- Có negative cache gây 404 lâu sau khi nội dung được tạo?
+- Did hit ratio drop around a deploy?
+- Did a cache key or `Vary` change fragment the cache?
+- Did a bulk purge or simultaneous TTL expiration occur?
+- Are `Authorization` requests intentionally bypassing cache per policy?
+- Is negative caching holding stale 404s after creation?
 
-### 30.5. Kiểm tra nguồn dữ liệu và quyền
+### 30.5. Inspect Data Sources and Permissions
 
-- DB có chậm, deadlock, connection exhaustion hoặc disk I/O cao?
-- Có request lớn do query thiếu index?
-- Có thay đổi security group/firewall khiến upstream không thể kết nối?
-- TLS giữa proxy và backend có lỗi chứng chỉ/hết hạn?
+- Is the DB suffering slow queries, deadlocks, connection exhaustion, or high disk I/O?
+- Are large queries missing indexes?
+- Did security groups/firewalls break upstream reachability?
+- Did proxy-to-backend TLS fail due to expired/invalid certificates?
 
-### 30.6. Kiểm tra hiệu lực sau sửa
+### 30.6. Verify After Remediation
 
-Đừng chỉ thấy một request thành công. Xem:
+Do not declare victory after one successful test request. Verify:
 
-1. Error rate trở về mức chấp nhận.
-2. P95/p99 latency giảm.
-3. Retry/queue depth không tăng.
-4. Origin traffic không vượt năng lực.
-5. Cache correctness và bảo mật không bị làm yếu.
+1. Error rate returns to acceptable levels.
+2. P95/p99 latency improves.
+3. Retries and queue depths stabilize.
+4. Origin traffic stays within capacity.
+5. Cache correctness and security invariants remain intact.
 
-Nếu tạm thời mở cache cho dữ liệu cá nhân để “cải thiện latency”, hệ thống có thể nhanh hơn nhưng **sai nghiêm trọng**. Khắc phục hiệu năng phải giữ bất biến bảo mật và nghiệp vụ.
+Enabling caching on private user data to “improve latency” might speed responses up while **breaking security catastrophically**. Performance fixes must preserve security and business invariants.
 
-## 31. Một kế hoạch thiết kế proxy/cache/LB theo từng bước
+## 31. Step-by-Step Proxy, Cache, and LB Design Plan
 
-**Bước 1 — Xác định người dùng và SLA/SLO.** Đặt mục tiêu latency, availability, throughput và freshness theo từng endpoint. Không thiết kế một policy chung cho mọi request.
+**Step 1 — Identify users and SLA/SLOs.** Set latency, availability, throughput, and freshness targets per endpoint. Avoid one-size-fits-all policies.
 
-**Bước 2 — Phân loại dữ liệu.** Public static, public dynamic, private authenticated, transactional writes, stream dài. Ghi rõ **dữ liệu nào có thể stale bao lâu**.
+**Step 2 — Classify data.** Public static, public dynamic, private authenticated, transactional writes, long-lived streams. Document **how stale each data class may be**.
 
-**Bước 3 — Xác định ranh giới TLS/tin cậy.** TLS termination ở đâu? Có re-encryption/mTLS? Backend chỉ nhận lưu lượng từ proxy tin cậy không?
+**Step 3 — Define TLS and trust boundaries.** Where does TLS terminate? Is re-encryption/mTLS used? Do backends accept traffic only from trusted proxies?
 
-**Bước 4 — Xác định điểm routing.** Host/path nào tới backend nào, và cách canonicalize URL. Cần kiểm soát `Host` và forwarded headers.
+**Step 4 — Define routing rules.** Which hosts/paths route where, and how are URLs canonicalized? Control `Host` and forwarded headers.
 
-**Bước 5 — Chọn L4 hay L7 theo yêu cầu.** Có cần định tuyến HTTP path, auth/rate limit, cache hay chỉ cần chuyển tiếp kết nối?
+**Step 5 — Choose L4 vs. L7 by requirements.** Do you need HTTP path routing, auth/rate-limiting, and caching, or plain transport forwarding?
 
-**Bước 6 — Chọn thuật toán cân bằng.** RPS/connection/CPU khác nhau thế nào? Các backend có khác sức không? Có state cục bộ cần affinity không?
+**Step 6 — Choose balancing algorithms.** How do RPS/connections/CPU compare? Are backends asymmetric? Is local state requiring affinity present?
 
-**Bước 7 — Thiết kế health và draining.** Readiness phản ánh khả năng phục vụ; có ngưỡng chống flapping; graceful shutdown xử lý request/stream đang chạy.
+**Step 7 — Design health checks and draining.** Ensure readiness reflects real capability; add anti-flapping thresholds; handle in-flight work during graceful shutdown.
 
-**Bước 8 — Phân biệt timeout và retry.** Có deadline end-to-end; retry hạn chế theo request semantics; backoff+jitter; tránh retry đồng thời ở mọi tầng.
+**Step 8 — Separate timeouts and retries.** Enforce end-to-end deadlines; restrict retries to safe request semantics; add backoff + jitter; avoid multi-layer retry amplification.
 
-**Bước 9 — Thiết kế cache key và freshness.** Key gồm yếu tố ảnh hưởng representation/quyền; `Cache-Control`, `ETag`, `Vary`, TTL được đặt theo loại dữ liệu.
+**Step 9 — Design cache keys and freshness.** Include every variant/auth factor; configure `Cache-Control`, `ETag`, `Vary`, and TTL per data class.
 
-**Bước 10 — Quy định invalidation.** TTL, purge, versioned URL, event-driven updates; kiểm tra cache stampede và bản cũ bị ghi lại sau invalidate.
+**Step 10 — Plan invalidation.** Use TTLs, purges, versioned URLs, or event-driven invalidation; protect against stampedes and stale re-population races.
 
-**Bước 11 — Bảo vệ dữ liệu riêng.** Shared cache không được làm lộ response của user khác; origin vẫn thực thi authorization; chỉ tin header từ proxy đúng chain.
+**Step 11 — Protect private data.** Never leak another user’s response via shared cache; keep origin authorization; trust forwarded headers only from verified chains.
 
-**Bước 12 — Quan sát ở mọi hop.** Metrics, request ID, tracing, cache status, backend health, upstream latency, error codes; không ghi secret vào log.
+**Step 12 — Observe every hop.** Track metrics, request IDs, tracing, cache status, health, upstream latency, and error codes; keep secrets out of logs.
 
-**Bước 13 — Kiểm thử tình huống lỗi.** Một backend mất, DB chậm, cache lạnh, edge purge hàng loạt, rolling deploy, TLS lỗi, client timeout và retry trùng.
+**Step 13 — Test failure modes.** Single backend loss, slow DB, cold cache, mass purge, rolling deploy, TLS failures, client timeouts, duplicate retries.
 
-**Bước 14 — Đo lường rồi tinh chỉnh.** Benchmark RPS/latency theo hit/miss và payload; theo dõi chi phí và quyền truy cập, không tối ưu một metric mà bỏ qua các bất biến.
+**Step 14 — Measure then tune.** Benchmark RPS/latency across hit/miss and payload sizes; monitor cost and access controls without trading away invariants for one metric.
 
-### 31.1. Bảng quyết định nhanh
+### 31.1. Quick Decision Table
 
-| Nhu cầu | Giải pháp có thể phù hợp | Hạn chế cần kiểm chứng |
+| Need | Suitable approach | Caveats to verify |
 |---|---|---|
-| Dùng một hostname cho nhiều backend | Reverse proxy/LB | Health, routing, TLS, retry |
-| Chia theo path HTTP | L7 proxy/gateway | Cần xem được HTTP |
-| Chuyển tiếp TCP không đọc app protocol | L4 load balancer | Không thể route theo path HTTP thông thường |
-| Ảnh/CSS/JS công khai toàn cầu | CDN + immutable URL | TTL/purge và content version |
-| API GET công khai thay đổi chậm | HTTP cache + ETag/TTL | Vary, dữ liệu stale |
-| Dữ liệu phiên cá nhân | Tránh shared cache hoặc thiết kế cô lập được chứng minh | Authentication, key, policy |
-| Bảo vệ backend khỏi burst | Bounded queues/rate limit/load shed | Từ chối có ý nghĩa, bảo vệ user |
-| Một backend hay lỗi | Health/failover/circuit breaker | In-flight requests, retry safety |
-| Client cần ít request duplicate | Idempotency key/transaction | Phạm vi commit và dedup |
-| Thêm service mới trong cụm | Service discovery + routing | Config/control plane consistency |
+| One hostname serving multiple backends | Reverse proxy/LB | Health, routing, TLS, retries |
+| Routing by HTTP path | L7 proxy/gateway | Needs readable HTTP |
+| Forwarding TCP without reading app protocol | L4 load balancer | Cannot inspect encrypted HTTP paths |
+| Global public images/CSS/JS | CDN + immutable URLs | TTL/purge and versioning |
+| Slowly changing public GET APIs | HTTP cache + ETag/TTL | Vary, stale tolerance |
+| Private session data | Avoid shared cache or prove strict isolation | Auth, keys, policy |
+| Protecting backends from bursts | Bounded queues/rate limits/load shedding | Graceful rejection, user impact |
+| Unstable backend | Health/failover/circuit breaker | In-flight requests, retry safety |
+| Deduplicating client writes | Idempotency keys/transactions | Commit scope and deduplication window |
+| Adding services dynamically | Service discovery + routing | Config/control plane consistency |
 
-## 32. Những ngộ nhận thường gặp
+## 32. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai | Cách nghĩ đúng |
+| Misconception | Why it is wrong | Correct mental model |
 |---|---|---|
-| “Proxy và load balancer là một.” | Proxy có thể chỉ chuyển tiếp; LB là chức năng phân tải | Phân biệt vai trò và chức năng |
-| “Forward proxy là reverse proxy đặt ngược mũi tên.” | Chúng đại diện các phía khác nhau | Hỏi proxy phục vụ client hay server |
-| “Có proxy là client ẩn danh.” | Proxy/log/header/DNS còn có thể lộ danh tính | Phải xác định mô hình riêng tư |
-| “CONNECT luôn giải mã HTTPS.” | CONNECT có thể chỉ tạo tunnel | Xem TLS endpoint |
-| “NAT là HTTP proxy.” | NAT làm việc ở gói/địa chỉ, proxy có thể hiểu giao thức | Phân biệt tầng xử lý |
-| “L4 có thể route theo path HTTP đã mã hóa.” | Path nằm trong HTTP được TLS bảo vệ | L7 cần xem HTTP hoặc cơ chế khác |
-| “TLS tới edge là TLS tới app.” | Edge có thể giải mã, rồi dùng HTTP nội bộ | Xác định hop và trust boundary |
-| “Round-robin chia đều CPU.” | Request tốn chi phí khác nhau | Đo RPS/CPU/latency và chọn thuật toán |
-| “Least connections luôn công bằng với HTTP/2.” | Một connection có nhiều stream | Xét active requests |
-| “Hashing giữ mọi user cố định khi scale.” | Thêm/bớt node có thể remap | Có plan handoff/sticky state |
-| “Health check `200` nghĩa dịch vụ chắc chắn đúng.” | Endpoint kiểm tra có thể quá nông | Readiness phản ánh khả năng phục vụ |
-| “Unhealthy backend không thể còn in-flight request.” | Detection và draining có trễ | Xét request đang chạy |
-| “Retry mọi POST là an toàn.” | Có thể tạo side effect trùng | Idempotency/transaction |
-| “Nhiều tầng retry làm hệ luôn khỏe hơn.” | Retry storm làm tăng tải | Retry budget và deadline |
-| “Cache hit tức là dữ liệu chính xác.” | Key/TTL/authorization có thể sai | Correctness trước hit ratio |
-| “`no-cache` nghĩa là không lưu.” | Nó thường yêu cầu revalidate | `no-store` mới chỉ việc không lưu |
-| “`max-age` buộc cache phải giữ entry.” | Cache có thể evict sớm | TTL là freshness, không phải retention |
-| “Mọi API GET đều nên shared-cache.” | GET có thể chứa dữ liệu riêng | Phân loại dữ liệu trước |
-| “`Vary` làm authorization tự an toàn.” | Vary chỉ là một phần key/selection | Bảo vệ quyền và policy riêng |
-| “Dùng cookie là cache chắc chắn tắt.” | Cache policy/provider có thể khác | Xem header và cấu hình thực |
-| “CDN lưu mọi response giống nhau.” | Cấu hình, key, status, headers khác nhau | Kiểm tra cache status |
-| “304 là lỗi không tìm thấy file.” | 304 là revalidation thành công theo điều kiện | Phân biệt 304 và 404 |
-| “ETag luôn là hash SHA-256.” | Server tự tạo validator theo ngữ nghĩa | Dựa vào protocol, không suy implementation |
-| “TTL dài làm origin không thể đổi dữ liệu.” | Origin vẫn có thể đổi | Chấp nhận stale theo policy |
-| “Purge CDN chắc chắn có hiệu lực mọi nơi tức thì.” | Propagation và POP có thể khác | Kiểm chứng ràng buộc provider |
-| “Cache-aside invalidate là không còn race.” | Reader cũ có thể set lại giá trị stale | Version/fencing hoặc protocol đúng |
-| “Cache stampede chỉ xảy ra khi cache bị lỗi.” | Hot key hết TTL cũng đủ | Single-flight/jitter/stale policy |
-| “Có CDN thì database không bao giờ quá tải.” | Cache miss/ghi động vẫn gọi DB | Đo origin traffic |
-| “Chỉ cần đọc XFF đầu tiên là biết IP thật.” | Client có thể giả mạo header | Cấu hình trusted proxies |
-| “WAF thay được kiểm tra quyền nghiệp vụ.” | WAF không biết toàn bộ ownership của dữ liệu | Authorization tại backend |
-| “502 luôn là backend chết.” | Có thể lỗi giao thức/TLS/upstream response | Phân tích hop và log |
-| “504 nghĩa client đã timeout.” | Proxy có thể tự tạo 504 | Tách client deadline và upstream timeout |
-| “HTTP/3 nhanh hơn mọi kết nối HTTP/2.” | Tùy mạng và triển khai | Đo theo workload |
-| “Một TCP connection luôn có một HTTP request.” | Keep-alive/H2 multiplexing | Đếm request riêng |
-| “Log origin ghi được mọi request của website.” | Cache HIT có thể không tới origin | Quan sát edge và origin |
-| “Proxy copy mọi header là an toàn.” | Có hop-by-hop fields và header không tin cậy | Tuân thủ HTTP framing/trust |
-| “Cấu hình LB tốt đồng nghĩa hết lỗi giao dịch.” | DB/queue/authorization còn là nút thắt | Kiểm chứng xuyên tầng |
+| “Proxy and load balancer are the same.” | A proxy may simply forward; LB distributes load | Distinguish role and function |
+| “A forward proxy is just a reverse proxy with flipped arrows.” | They represent opposite parties | Ask whether it serves clients or servers |
+| “Using any proxy guarantees anonymity.” | Proxies/logs/headers/DNS can still leak identity | Define the actual privacy model |
+| “CONNECT always decrypts HTTPS.” | CONNECT can simply tunnel encrypted bytes | Identify where TLS terminates |
+| “NAT is an HTTP proxy.” | NAT rewrites packet addresses/ports; proxies can speak app protocols | Separate operating layers |
+| “L4 can route by encrypted HTTP paths.” | Paths sit inside TLS-encrypted HTTP | L7 reads HTTP or needs another signal |
+| “TLS to the edge means TLS to the app.” | The edge can decrypt and forward plain internal HTTP | Check each hop and trust boundary |
+| “Round-robin balances CPU evenly.” | Requests vary hugely in cost | Track RPS/CPU/latency and pick accordingly |
+| “Least connections is always fair on HTTP/2.” | One connection carries many streams | Account for active requests |
+| “Hashing keeps every user pinned during scaling.” | Adding/removing nodes remaps keys | Plan handoff or stateless design |
+| “Health check `200` proves the app works.” | Shallow checks miss broken dependencies | Readiness must reflect serving ability |
+| “Unhealthy backends have zero in-flight requests.” | Detection and draining take time | Account for running work |
+| “Retrying any POST is safe.” | Retries can duplicate side effects | Require idempotency/transactions |
+| “Retries at every layer improve reliability.” | Retry storms amplify overload | Use budgets and deadlines |
+| “A cache hit means the data is right.” | Keys/TTLs/authz may be broken | Correctness before hit ratio |
+| “`no-cache` means do not store.” | It typically mandates revalidation | `no-store` forbids storage |
+| “`max-age` forces caches to keep entries.” | Caches can evict early | TTL caps freshness, not retention |
+| “All GET APIs should be shared-cached.” | GET responses can be private | Classify data first |
+| “`Vary` automatically secures authorization.” | Vary only selects cache variants | Enforce authz and privacy policy |
+| “Presence of cookies disables caching.” | Proxy/CDN config may override or ignore | Inspect headers and actual config |
+| “CDNs cache every response equally.” | Rules vary by status, key, headers, config | Check cache status metadata |
+| “304 means file not found.” | 304 confirms conditional cache validity | Distinguish 304 from 404 |
+| “ETag is always a SHA-256 hash.” | Servers choose validator formats | Rely on protocol semantics, not assumptions |
+| “Long TTL stops the origin from changing.” | Origin still updates independently | Accept bounded staleness per policy |
+| “CDN purges take effect instantly worldwide.” | Propagation across POPs takes time | Verify provider guarantees |
+| “Cache-aside invalidation prevents races.” | Stale readers can write back old data | Use versioning/fencing or proper protocol |
+| “Cache stampedes only happen when cache crashes.” | Hot-key TTL expiry triggers them too | Use single-flight/jitter/stale policies |
+| “A CDN prevents database overload.” | Misses and writes still hit DB | Monitor origin traffic |
+| “Reading the first XFF entry gives real client IP.” | Clients can spoof headers | Configure trusted proxies |
+| “A WAF replaces backend authorization checks.” | WAFs lack object-ownership context | Enforce authorization in backend |
+| “502 always means the backend died.” | Can be protocol/TLS/upstream errors | Inspect hops and logs |
+| “504 means the client timed out.” | Proxies actively generate 504s | Separate client deadlines from proxy timeouts |
+| “HTTP/3 beats HTTP/2 on every link.” | Depends on network and stack | Benchmark your workload |
+| “One TCP connection equals one HTTP request.” | Keep-alive and H2 multiplexing reuse connections | Count requests separately |
+| “Origin logs capture all website requests.” | Cache HITs bypass the origin | Observe edge and origin together |
+| “Copying all headers in a proxy is safe.” | Breaks hop-by-hop framing and leaks trust | Enforce HTTP framing/trust rules |
+| “Good LB setup eliminates transaction bugs.” | DBs/queues/authz remain critical | Verify end-to-end invariants |
 
-## 33. Bài tập vận dụng
+## 33. Applied Exercises
 
-Hãy giải trước khi đọc đáp án. Các tình huống và con số được xem là **giả định của bài**, không phải số đo của hệ thống thật. Khi hỏi về RFC/HTTP, trả lời theo **ngữ nghĩa giao thức tổng quát** và chú ý các ngoại lệ/chính sách đã được nêu.
+Solve each problem before checking the answers. Scenarios and numbers are **exercise assumptions**, not measurements from a live system. For RFC/HTTP questions, answer using **general protocol semantics** while noting stated caveats/policies.
 
-**Bài 1 — Phân biệt proxy.** Công ty cấu hình laptop nhân viên truy cập nhiều website thông qua một điểm thoát chung. Đó thường là forward hay reverse proxy? Nếu một website đặt proxy trước ba ứng dụng của mình thì đó là loại gì?
+**Exercise 1 — Identifying proxies.** A company configures employee laptops to reach external websites through a single egress server. Is that typically a forward or reverse proxy? If a website places a proxy in front of its three apps, what kind is that?
 
-**Bài 2 — Các lớp trung gian.** Kể tên bốn thành phần có thể xuất hiện trên đường từ browser tới database và nêu nhiệm vụ chính của từng thành phần.
+**Exercise 2 — Intermediate layers.** Name four components that may sit on the path from browser to database and state the main responsibility of each.
 
-**Bài 3 — CONNECT.** Một client yêu cầu `CONNECT api.example.test:443` qua forward proxy. Proxy có mặc định giải mã toàn bộ HTTP bên trong HTTPS tunnel không?
+**Exercise 3 — CONNECT.** A client sends `CONNECT api.example.test:443` through a forward proxy. Does the proxy automatically decrypt all HTTP inside the HTTPS tunnel by default?
 
-**Bài 4 — Proxy hay NAT.** NAT và HTTP proxy khác nhau chủ yếu ở tầng thông tin nào mà chúng xử lý? Chúng có thể cùng xuất hiện không?
+**Exercise 4 — Proxy vs. NAT.** At what layers do NAT and an HTTP proxy primarily differ? Can both appear together?
 
-**Bài 5 — Reverse proxy và origin.** Client chỉ biết `api.example.test`. Nếu proxy chọn App B, client có cần biết IP riêng của App B không? Vì sao?
+**Exercise 5 — Reverse proxy and origin.** Clients only know `api.example.test`. If the proxy selects App B, must the client know App B's private IP? Why or why not?
 
-**Bài 6 — L4/L7.** Dịch vụ muốn định tuyến `/images/*` tới image service và `/api/*` tới API service theo path HTTP. Nên dùng loại cân bằng tải hiểu lớp nào, trong giả định request được xem dưới dạng HTTP đã giải mã?
+**Exercise 6 — L4 vs. L7.** A service wants to route `/images/*` to the image service and `/api/*` to the API service based on HTTP path. Which layer must the load balancer understand, assuming decrypted HTTP is inspected?
 
-**Bài 7 — TLS.** Edge nhận TLS từ client rồi chuyển HTTP thuần tới app trong mạng riêng. Có thể khẳng định dữ liệu vẫn được mã hóa bằng TLS ở đoạn edge–app không? Nêu một thay đổi nếu bắt buộc mã hóa đoạn này.
+**Exercise 7 — TLS.** An edge terminates TLS from clients and sends plain HTTP to apps inside a private network. Can you claim traffic remains TLS-encrypted on the edge–app leg? Name one change needed if encryption on that leg is mandatory.
 
-**Bài 8 — Kết nối và request.** Một client dùng HTTP/2 có một connection chứa 800 request, trong khi 9 client khác mỗi client có một connection chứa 1 request. L4 chia đều **5 connection** cho hai backend có chứng minh chia đều số request không?
+**Exercise 8 — Connections vs. requests.** One HTTP/2 client uses a single connection carrying 800 requests, while 9 other clients each open one connection with 1 request. If L4 splits **5 connections** per backend, does that prove requests are balanced evenly?
 
-**Bài 9 — Round-robin.** Backend A, B, C đều healthy, mỗi request chọn backend tiếp theo. Với 8 request bắt đầu từ A, thứ tự backend nào được chọn?
+**Exercise 9 — Round-robin.** Backends A, B, and C are all healthy; each request picks the next backend. Starting from A, which backends serve the first 8 requests?
 
-**Bài 10 — Weighted round-robin.** A có weight 3 và B weight 1. Trong mô hình tỷ lệ lý tưởng gồm 40 request, A và B dự kiến nhận bao nhiêu request?
+**Exercise 10 — Weighted round-robin.** A has weight 3 and B has weight 1. In an ideal proportional model over 40 requests, how many requests are A and B expected to receive?
 
-**Bài 11 — Least connections.** A có 8 active connections, B có 3, C có 5; đều healthy. Least-connections đơn giản chọn ai? Vì sao cách này có thể chưa tối ưu với stream dài?
+**Exercise 11 — Least connections.** A has 8 active connections, B has 3, and C has 5; all are healthy. Whom does simple least-connections select? Why might this fall short with long-lived streams?
 
-**Bài 12 — Weighted least connections.** A: 12 connections, weight 4; B: 8, weight 2; C: 5, weight 1. Nếu điểm số là `connections / weight`, ai có điểm thấp nhất?
+**Exercise 12 — Weighted least connections.** A: 12 connections, weight 4; B: 8, weight 2; C: 5, weight 1. Using score `connections / weight`, which backend has the lowest score?
 
-**Bài 13 — Hashing.** Vì sao `hash(key) % N` có thể làm nhiều khóa đổi backend khi tăng N? Consistent hashing cải thiện điều gì và không tự cung cấp điều gì?
+**Exercise 13 — Hashing.** Why can `hash(key) % N` force many keys to switch backends when N increases? What does consistent hashing improve, and what does it not automatically provide?
 
-**Bài 14 — Sticky session.** User U luôn được gửi đến App B vì session trong RAM ở B. Khi B hỏng, chuyện gì có thể xảy ra? Nêu một thiết kế giảm phụ thuộc vào sticky session.
+**Exercise 14 — Sticky sessions.** User U always goes to App B because sessions live in B's RAM. What can happen if B crashes? Suggest a design that reduces dependence on sticky sessions.
 
-**Bài 15 — Health check.** Một endpoint `/health` luôn trả 200 dù kết nối DB bắt buộc đã hỏng. Load balancer có đủ thông tin để kết luận instance ready xử lý đặt hàng không?
+**Exercise 15 — Health checks.** A `/health` endpoint always returns 200 even when a mandatory DB connection is broken. Does the load balancer have enough signal to conclude the instance is ready for order traffic?
 
-**Bài 16 — Draining.** Khi deploy phiên bản mới, vì sao cần ngừng nhận request mới trên instance cũ nhưng cho request đang chạy một khoảng thời gian hoàn tất? WebSocket làm việc này phức tạp ra sao?
+**Exercise 16 — Draining.** During a deployment, why stop sending new requests to an old instance while giving active requests time to complete? How do WebSockets complicate this?
 
-**Bài 17 — Retry an toàn.** `POST /charge` đã trừ tiền thành công nhưng response bị mất. Gateway retry tự động request đó mà không có idempotency key có thể gây hậu quả gì?
+**Exercise 17 — Safe retries.** `POST /charge` successfully charged a card, but the response got lost. What consequence can arise if a gateway retries automatically without an idempotency key?
 
-**Bài 18 — Retry khuếch đại.** Client, gateway và service client mỗi tầng có thể thử tối đa 3 lần. Trong tình huống xấu mỗi lượt kích hoạt đủ lượt ở tầng dưới, số upstream attempts tối đa theo phép nhân là bao nhiêu?
+**Exercise 18 — Retry amplification.** Client, gateway, and service client each allow up to 3 attempts. In the worst case where every attempt at each layer exhausts retries below, what is the maximum multiplicative upstream attempt count?
 
-**Bài 19 — Deadline.** Tổng ngân sách của caller là 2 giây. Sau lần thử đầu đã dùng 1,6 giây, có nên cho retry tiếp theo một timeout độc lập 2 giây mà vẫn coi là giữ deadline tổng không?
+**Exercise 19 — Deadlines.** The caller's total budget is 2 seconds. After the first attempt takes 1.6 seconds, should the retry receive an independent 2-second timeout while still claiming to meet the total deadline?
 
-**Bài 20 — Circuit breaker.** Khi upstream liên tục lỗi, circuit breaker chuyển sang OPEN. Hệ thống có phải vẫn gửi mọi request tới upstream rồi chờ timeout không? State HALF-OPEN nhằm làm gì?
+**Exercise 20 — Circuit breaker.** After repeated upstream failures, a circuit breaker trips OPEN. Must the system keep forwarding every request upstream and waiting for timeouts? What is HALF-OPEN for?
 
-**Bài 21 — Rate limit.** Một key được phép 100 request/phút. Đó là biện pháp chia backend hay giới hạn tốc độ client? Tại sao đặt giới hạn riêng tại 10 proxy có thể khác giới hạn toàn hệ?
+**Exercise 21 — Rate limiting.** One key is allowed 100 requests/minute. Is this backend load distribution or client rate control? Why might local limits on 10 separate proxies differ from a global limit?
 
-**Bài 22 — Phân loại cache.** Hãy phân biệt browser cache, CDN/shared HTTP cache và data cache ứng dụng theo vị trí, dạng dữ liệu lưu và rủi ro chính.
+**Exercise 22 — Cache types.** Distinguish browser cache, CDN/shared HTTP cache, and application data cache by location, stored data form, and main risk.
 
-**Bài 23 — no-cache/no-store.** `Cache-Control: no-cache` có nghĩa response không được lưu ở cache trong mọi trường hợp không? Nếu muốn chỉ thị không lưu thì dùng chỉ dẫn nào?
+**Exercise 23 — no-cache vs. no-store.** Does `Cache-Control: no-cache` forbid caches from storing a response in all cases? Which directive explicitly instructs caches not to store?
 
-**Bài 24 — max-age/s-maxage.** Với `Cache-Control: public, max-age=60, s-maxage=300`, shared HTTP cache được chỉ dẫn độ tươi khác private cache như thế nào?
+**Exercise 24 — max-age vs. s-maxage.** Given `Cache-Control: public, max-age=60, s-maxage=300`, how do shared HTTP caches treat freshness compared to private caches?
 
-**Bài 25 — ETag.** Browser có bản `ETag: "v5"`. Sau khi hết fresh, browser gửi header điều kiện nào để hỏi origin có thay đổi không? Nếu không đổi, server có thể trả mã gì?
+**Exercise 25 — ETag.** A browser holds a copy with `ETag: "v5"`. Once stale, which conditional request header does the browser send to check if the origin copy changed? If unchanged, which status code may the server return?
 
-**Bài 26 — 304.** Vì sao `304 Not Modified` không phải kết quả tương đương `404 Not Found`? Cache có thể dùng gì khi nhận 304 hợp lệ?
+**Exercise 26 — 304.** Why is `304 Not Modified` not equivalent to `404 Not Found`? What can a cache use upon receiving a valid 304?
 
-**Bài 27 — Vary.** Origin trả bản gzip nếu client hỗ trợ, bản chưa nén nếu không. Vì sao cần `Vary: Accept-Encoding` trong hệ cache HTTP?
+**Exercise 27 — Vary.** The origin returns gzip when supported by the client and uncompressed otherwise. Why is `Vary: Accept-Encoding` needed in HTTP caching?
 
-**Bài 28 — Cache key sai.** `/prices/42?currency=VND` và `/prices/42?currency=USD` trả nội dung khác nhưng CDN bỏ `currency` khỏi cache key. Lỗi gì có thể xảy ra?
+**Exercise 28 — Broken cache key.** `/prices/42?currency=VND` and `/prices/42?currency=USD` return different payloads, yet the CDN omits `currency` from the cache key. What bug can occur?
 
-**Bài 29 — Dữ liệu riêng.** `GET /me/profile` trả profile của người đã đăng nhập. Một shared cache dùng key chỉ là `/me/profile`. Mối nguy chính là gì và nên thiết kế policy ra sao?
+**Exercise 29 — Private data.** `GET /me/profile` returns the signed-in user's profile. A shared cache keys only on `/me/profile`. What is the main danger and how should policy be designed?
 
-**Bài 30 — TTL.** TTL là 120 giây, tuổi entry 45 giây trong mô hình đơn giản. Còn bao nhiêu giây được xem fresh? Nếu entry bị evict sau 20 giây, TTL có ngăn việc evict không?
+**Exercise 30 — TTL.** TTL is 120 seconds and entry age is 45 seconds in the simple model. How many fresh seconds remain? If memory pressure evicts the entry after 20 seconds, does TTL prevent eviction?
 
-**Bài 31 — Cache hit ratio.** Trong 12.000 request, có 9.000 hit và 3.000 miss. Hit ratio theo request là bao nhiêu?
+**Exercise 31 — Cache hit ratio.** Out of 12,000 requests, 9,000 hit and 3,000 miss. What is the request hit ratio?
 
-**Bài 32 — Cache latency.** Hit ratio 75%, hit mất 8 ms, miss mất 168 ms. Theo mô hình trung bình đơn giản, latency kỳ vọng bằng bao nhiêu?
+**Exercise 32 — Cache latency.** Hit ratio is 75%, hits take 8 ms, and misses take 168 ms. Under the simple average latency model, what is the expected latency?
 
-**Bài 33 — Origin RPS.** Tổng request tới CDN 5.000 RPS, hit ratio theo request 92%, mọi miss sinh đúng một origin request trong giả định bài. Origin nhận bao nhiêu RPS?
+**Exercise 33 — Origin RPS.** Total CDN traffic is 5,000 RPS with a 92% request hit ratio, assuming every miss generates exactly one origin request. How many RPS reach the origin?
 
-**Bài 34 — Cache stampede.** Một hot key hết TTL và 500 request cùng miss. Nêu ba kỹ thuật để giảm lượt truy cập origin đồng loạt, cùng một giới hạn của mỗi kỹ thuật.
+**Exercise 34 — Cache stampede.** A hot key expires and 500 concurrent requests miss. Name three techniques to reduce synchronized origin hits, along with one limitation of each.
 
-**Bài 35 — Cache-aside race.** Reader miss và đọc DB giá trị cũ; writer cập nhật DB và xóa cache; reader set lại cache giá trị cũ. Tại sao invalidate đơn lẻ không đủ? Nêu một hướng giảm lỗi.
+**Exercise 35 — Cache-aside race.** A reader misses and reads an old DB value; a writer updates the DB and deletes the cache; the reader writes the old value back into cache. Why is single invalidation insufficient? Name one mitigation.
 
-**Bài 36 — Versioned assets.** Vì sao URL `app.7ac491.js` với nội dung không thay đổi thích hợp với cache dài hơn URL `app.js` bị ghi đè sau mỗi lần deploy?
+**Exercise 36 — Versioned assets.** Why does an immutable URL `app.7ac491.js` suit long-lived caching better than `app.js` overwritten on every deploy?
 
-**Bài 37 — Cache poisoning.** Nếu response thay đổi theo header `X-Variant` nhưng cache key không phân biệt biến thể, tại sao một client có thể ảnh hưởng nội dung phục vụ client khác?
+**Exercise 37 — Cache poisoning.** If responses vary by header `X-Variant` while the cache key ignores that header, why can one client corrupt what other clients receive?
 
-**Bài 38 — Trusted proxy.** Một client trực tiếp có thể gửi `X-Forwarded-For`. Tại sao backend không được mặc định giá trị đầu tiên trong header là IP đã được xác minh của client?
+**Exercise 38 — Trusted proxies.** A direct client can forge `X-Forwarded-For`. Why must a backend not blindly trust the first value in that header as the verified client IP?
 
-**Bài 39 — Proxy có WAF.** Một request có cú pháp đúng nhưng user A cố đọc order chỉ thuộc user B. WAF có chắc chắn thay backend kiểm tra authorization được không?
+**Exercise 39 — Proxy with WAF.** A well-formed request lets user A try reading an order owned solely by user B. Can a WAF reliably replace backend authorization checks?
 
-**Bài 40 — Các mã lỗi.** Phân biệt khái quát `502`, `503`, `504`; vì sao chỉ nhìn status chưa đủ để biết lỗi phát sinh ở backend hay intermediary nào?
+**Exercise 40 — Status codes.** Briefly distinguish `502`, `503`, and `504`; why isn't the status code alone enough to identify which hop or backend failed?
 
-**Bài 41 — Redirect loop.** Edge nhận HTTPS và dùng HTTP nội bộ tới app; app không biết scheme bên ngoài nên liên tục redirect sang HTTPS. Có thể sửa bằng cách làm rõ thông tin gì giữa proxy và app?
+**Exercise 41 — Redirect loops.** The edge serves HTTPS and speaks internal HTTP to the app; unaware of the external scheme, the app keeps redirecting to HTTPS. What information between proxy and app fixes this?
 
-**Bài 42 — CDN cache HIT.** Một request được edge trả từ cache và origin không thấy request. Điều này có nghĩa origin log đang thiếu yêu cầu do lỗi ghi log không? Nên quan sát tại đâu?
+**Exercise 42 — CDN cache HIT.** A request is served from edge cache and never appears in origin logs. Does that mean origin logging dropped the request? Where should you observe?
 
-**Bài 43 — HTTP/2.** HTTP/2 có thể phục vụ nhiều stream trên một TCP connection. Vì sao nhìn số connection không còn phản ánh chính xác số HTTP request đang xử lý?
+**Exercise 43 — HTTP/2.** HTTP/2 multiplexes many streams over one TCP connection. Why do raw connection counts fail to reflect active HTTP requests?
 
-**Bài 44 — Cache dữ liệu thiếu key.** Application cache lưu giá sản phẩm theo `product_id` nhưng giá phụ thuộc thêm `region` và `customer_tier`. Cần thay đổi thiết kế key/policy như thế nào?
+**Exercise 44 — Incomplete data cache key.** An application cache keys product prices only by `product_id`, though price also depends on `region` and `customer_tier`. How must key/policy change?
 
-**Bài 45 — Thiết kế tổng hợp.** Một API bán hàng có nhiều backend, catalog công khai, giỏ hàng cá nhân, API thanh toán và đợt sale 10 lần tải bình thường. Hãy đề xuất kiến trúc dùng **reverse proxy, load balancing, cache/CDN, health/draining, retry, backpressure và tracing**. Nêu ít nhất ba rủi ro vẫn phải xử lý ở ứng dụng/DB.
+**Exercise 45 — End-to-end design.** A retail API has multiple backends, a public catalog, personal carts, checkout APIs, and 10× traffic flash sales. Propose an architecture using **reverse proxy, load balancing, cache/CDN, health/draining, retries, backpressure, and tracing**. Name at least three risks the application/DB must still protect against.
 
-## 34. Đáp án và giải thích
+## 34. Answers and Explanations
 
-### 34.1. Proxy và cân bằng tải (Bài 1–21)
+### 34.1. Proxies and Load Balancing (Exercises 1–21)
 
-1. Công ty đứng về phía nhiều **client**, dùng **forward proxy** để kiểm soát truy cập ra ngoài. Website đứng trước ba app của mình dùng **reverse proxy**; nó có thể kiêm cân bằng tải nhưng proxy không mặc định là LB.
-2. Ví dụ **CDN** lưu nội dung công khai gần client; **reverse proxy** nhận HTTPS và route; **load balancer** chọn app instance; **application server** xử lý nghiệp vụ; **data cache** giảm DB reads; **database** lưu/cập nhật dữ liệu có thẩm quyền. Chỉ cần nêu bốn nhưng phải phân biệt trách nhiệm.
-3. **Không.** `CONNECT` có thể tạo tunnel để client thiết lập TLS với đích và proxy chuyển byte mã hóa. Proxy chỉ đọc plaintext bên trong nếu kiến trúc thực sự cho phép/chủ động giải mã theo mô hình tin cậy khác; nó vẫn có thể thấy metadata về tunnel.
-4. **NAT** chủ yếu biến đổi thông tin địa chỉ/cổng ở các lớp mạng/truyền tải theo chính sách, trong khi **HTTP proxy** có thể hiểu và xử lý request/response ở tầng ứng dụng. Một gateway có thể vừa NAT vừa chạy proxy; chúng không đồng nghĩa.
-5. **Không cần.** Reverse proxy là endpoint public nhận request, biết nhóm backend và tạo/duy trì kết nối tới App B. Client vẫn giao tiếp qua endpoint công khai; backend IP có thể riêng tư, thay đổi khi scale.
-6. Cần **L7/application-aware routing**, vì phải kiểm tra **path HTTP**. Với HTTPS, proxy cần xem HTTP đã giải mã hoặc được cung cấp thông tin tương đương một cách đáng tin; L4 forwarding thuần không biết path.
-7. **Không.** TLS client–edge đã kết thúc tại edge; đoạn edge–app là HTTP thuần trong giả định. Có thể dùng **TLS/mTLS ở hop edge–app** để bảo vệ đoạn sau, với chứng chỉ, trust boundary và cấu hình phù hợp.
-8. **Không.** Một kết nối chứa **800 request**; nếu backend A được gán kết nối đó, A có thể nhận lượng request vượt xa backend B dù cả hai có **5 kết nối**. Phải xét active requests/streams và chi phí thực tế.
-9. Thứ tự là **A, B, C, A, B, C, A, B**. Đây là round-robin theo mỗi request, giả định cả ba healthy và không có yếu tố trọng số.
-10. Tỷ lệ weight \(3:1\). Với 40 lượt trong mô hình tỷ lệ lý tưởng, A nhận **30 request**, B nhận **10 request**. Lịch cụ thể có thể khác theo thuật toán weighted RR.
-11. Chọn **B** vì có **3 active connections**, nhỏ nhất. Connection dài hoặc HTTP/2 có thể chứa nhiều request/stream, nên số connection không nhất thiết phản ánh CPU hoặc request load.
-12. Điểm A \(12/4=3\), B \(8/2=4\), C \(5/1=5\). **A** có điểm thấp nhất trong mô hình weighted least-connections đã quy định.
-13. Khi đổi \(N\), phép modulo làm **nhiều giá trị hash đổi phần dư**, nên nhiều khóa được định tuyến sang backend khác. Consistent hashing có thể **giảm số khóa remap** khi thay đổi thành viên; nó không tự copy state, bảo đảm affinity tuyệt đối hoặc phục hồi dữ liệu node hỏng.
-14. Session trong RAM tại **B** có thể không truy cập được sau failover, dẫn tới mất trạng thái hoặc buộc đăng nhập lại. Có thể dùng **session store dùng chung** hoặc một thiết kế stateless thích hợp (vẫn phải bảo vệ token và trạng thái cần thu hồi), để request có thể đến nhiều backend.
-15. **Không.** Endpoint chỉ kiểm tra “process còn chạy” có thể là **liveness** chứ chưa phải readiness. Nếu DB bắt buộc cho đặt hàng đã lỗi, phải xét liệu instance **thực sự có thể phục vụ** loại request ấy, thiết kế health/độ suy giảm theo policy.
-16. **Draining** ngừng nhận công việc mới nhưng cho in-flight requests có thời gian hoàn tất, giảm lỗi khi rolling update. WebSocket/stream dài có thể không kết thúc sớm nên cần **deadline, thông báo đóng/reconnect và graceful shutdown** phù hợp.
-17. Có thể **thu tiền hai lần**, vì request đầu đã commit nhưng response bị mất; retry được xem là lệnh mới nếu không có idempotency/transaction. Cần **idempotency key, kết quả được lưu và xử lý retry theo trạng thái commit**.
-18. Trong mô hình khuếch đại xấu: \(3\times3\times3=\boxed{27}\) upstream attempts cho một yêu cầu logic. Chính sách thực có thể giới hạn số attempts, deadline và điều kiện retry nên không phải mọi request tạo 27 lần.
-19. **Không.** Ngân sách tổng còn khoảng **0,4 giây** nếu đã dùng 1,6 giây từ deadline 2 giây, chưa kể overhead. Retry phải nhận **deadline còn lại** hoặc bị từ chối nếu không đủ thời gian; cấp lại 2 giây sẽ phá mục tiêu end-to-end.
-20. Khi OPEN, breaker có thể **từ chối nhanh hoặc dùng fallback được cho phép**, không tiếp tục chờ mọi upstream timeout. **HALF-OPEN** cho một số request thử nghiệm để xác định upstream đã phục hồi đủ để đóng breaker chưa.
-21. Đây là **rate limiting theo client/key**, khác phân phối request tới backend. Nếu 10 proxy mỗi nơi áp 100/phút mà không chia sẻ counter, một key có thể được phép **nhiều hơn 100/phút trên toàn hệ**, tùy cách định tuyến; cần thống nhất phạm vi/quy tắc đếm.
+1. The company acts on behalf of multiple **clients**, using a **forward proxy** to govern outbound access. A website fronting three apps uses a **reverse proxy**; it may also balance load, though proxies are not LBs by definition.
+2. For example: **CDN** caches public content near clients; **reverse proxy** terminates HTTPS and routes; **load balancer** picks an app instance; **application server** runs business logic; **data cache** reduces DB reads; **database** stores/commits authoritative state. Naming any four while distinguishing roles suffices.
+3. **No.** `CONNECT` can open an encrypted tunnel where the client completes TLS directly with the target and the proxy merely forwards encrypted bytes. The proxy reads inner plaintext only if architecture explicitly performs trusted TLS interception; it still observes tunnel metadata.
+4. **NAT** mainly rewrites address/port fields at network/transport layers per device policy, whereas an **HTTP proxy** parses and acts on application-layer requests/responses. One gateway can run both; they are not synonymous.
+5. **No.** The reverse proxy is the public endpoint accepting client requests, knows backend membership, and connects to App B. Clients talk only to the public endpoint; backend IPs can stay private and change during scaling.
+6. **L7/application-aware routing** is needed to inspect the **HTTP path**. Over HTTPS, the proxy needs readable decrypted HTTP or equivalent trusted metadata; pure L4 forwarding cannot see encrypted paths.
+7. **No.** Client–edge TLS terminates at the edge; edge–app is plain HTTP under the scenario. Use **TLS/mTLS on the edge–app hop** with appropriate certificates, trust boundaries, and configuration to protect the internal leg.
+8. **No.** One connection carries **800 requests**; whichever backend receives that connection handles vastly more requests than the other despite both having **5 connections**. Active requests/streams and real cost must be tracked.
+9. Sequence: **A, B, C, A, B, C, A, B**. Simple per-request round-robin assumes all three are healthy with equal weights.
+10. Weight ratio \(3:1\). Over 40 requests in an ideal proportional model, A receives **30 requests** and B receives **10 requests**. Exact per-request ordering varies by weighted RR algorithm.
+11. Picks **B**, which has the fewest (**3 active connections**). Long-lived or HTTP/2 connections can carry many streams/requests, so connection count does not necessarily reflect CPU or request load.
+12. Scores: A \(12/4=3\), B \(8/2=4\), C \(5/1=5\). **A** has the lowest score in this weighted least-connections model.
+13. Changing \(N\) alters **modulo remainders across many hash values**, shifting keys to different backends. Consistent hashing **reduces remapped keys** during membership changes; it does not automatically replicate state, guarantee absolute affinity, or recover lost node data.
+14. In-RAM sessions on **B** become inaccessible after failover, losing state or forcing re-login. Use a **shared session store** or an appropriate stateless design (while still securing tokens and revocation) so requests can land on any backend.
+15. **No.** Checking only whether the process is alive is **liveness**, not readiness. If a DB mandatory for checkout is down, readiness/degraded-mode policy must reflect whether the instance **can genuinely serve** that traffic.
+16. **Draining** stops sending new work while letting in-flight requests finish, cutting errors during rolling updates. Long-lived WebSockets/streams may not end quickly and require **deadlines, closure/reconnect signals, and graceful shutdown** rules.
+17. It may **double-charge**, because the first request committed before the response vanished; without idempotency/transactions, the retry looks like a brand-new charge. Use **idempotency keys, stored receipts, and commit-state reconciliation**.
+18. Under worst-case amplification: \(3\times3\times3=\boxed{27}\) upstream attempts for one logical operation. Real policies cap attempts, budgets, and retry conditions so not every call hits 27.
+19. **No.** Only about **0.4 seconds** remain out of the 2-second deadline after spending 1.6 seconds, before overhead. Retries must receive the **remaining budget** or abort if insufficient; granting another full 2 seconds violates the end-to-end deadline.
+20. While OPEN, the breaker can **fail fast or run an approved fallback** rather than waiting for upstream timeouts. **HALF-OPEN** admits limited probe requests to test whether the upstream has recovered enough to close the breaker.
+21. This is **client/key rate limiting**, distinct from distributing load across backends. If 10 independent proxies each enforce 100/min without shared state, a key may get **more than 100/min globally** depending on routing; global vs. local scope must match requirements.
 
-### 34.2. HTTP cache, CDN và độ tươi (Bài 22–37)
+### 34.2. HTTP Caching, CDNs, and Freshness (Exercises 22–37)
 
-22. **Browser cache** lưu bản HTTP cho client theo policy; **CDN/shared HTTP cache** có thể phục vụ nhiều client nên phải rất chú ý chia sẻ dữ liệu và `Vary`; **data cache ứng dụng** giữ object/query result theo khóa nghiệp vụ và logic invalidation riêng, không tự hiểu HTTP cache semantics.
-23. **Không.** `no-cache` thường cho phép lưu nhưng yêu cầu **revalidate trước khi dùng** theo semantics HTTP. Chỉ dẫn **`no-store`** yêu cầu cache tuân thủ **không lưu** theo phạm vi quy định.
-24. Private cache có thể dùng `max-age=60`; shared cache được chỉ dẫn **`s-maxage=300`** cho độ tươi và semantics ưu tiên phù hợp. Các chính sách và điều kiện khác vẫn có thể hạn chế lưu hoặc dùng response.
-25. Browser gửi **`If-None-Match: "v5"`**. Nếu validator vẫn phù hợp, origin có thể trả **`304 Not Modified`**, cho phép tái sử dụng body đã lưu cùng metadata được cập nhật.
-26. `304` là kết quả **xác thực lại representation chưa thay đổi** khi có conditional request; `404` nghĩa là không tìm thấy tài nguyên theo semantics. Với 304 hợp lệ, cache có thể dùng **body đã lưu** và cập nhật thông tin đáp ứng theo quy tắc HTTP.
-27. `Vary: Accept-Encoding` yêu cầu cache phân biệt representation theo **request header Accept-Encoding** để không trả bản gzip cho client không hỗ trợ cách mã hóa ấy hoặc trả nhầm variant.
-28. CDN có thể trả **giá VND cho người hỏi USD** hoặc ngược lại vì **hai representation khác nhau va chạm trong cache key**. Key cần giữ thành phần currency hoặc một chính sách khác được chứng minh tương đương.
-29. Nguy cơ là **user B nhận profile của user A**, vi phạm bí mật và quyền. Nên **không lưu response riêng vào shared cache** (ví dụ `Cache-Control: private` hoặc `no-store` tùy nhu cầu), bảo vệ Authorization/Cookie và luôn kiểm tra quyền ở backend. Không chỉ thêm Vary rồi coi là xong.
-30. Còn \(120-45=\boxed{75}\) giây trong mô hình đơn giản. **Không**, entry có thể bị evict trước TTL vì memory pressure hoặc chính sách; TTL giới hạn độ tươi, không bắt buộc cache giữ entry.
-31. \(\frac{9000}{12000}=0{,}75=\boxed{75\%}\) hit ratio theo số request.
-32. \(0{,}75\times8+0{,}25\times168=6+42=\boxed{48\text{ ms}}\) theo mô hình trung bình đơn giản, bỏ qua thay đổi tải và cache overhead khác.
-33. Miss ratio \(1-0{,}92=0{,}08\); origin nhận \(5000\times0{,}08=\boxed{400\text{ RPS}}\) theo giả định **mỗi miss tạo đúng một origin request**.
-34. Có thể dùng **single-flight/coalescing** (giới hạn: loader lỗi khiến nhiều waiter cùng chờ/lỗi), **stale-while-revalidate** (giới hạn: response stale, không hợp cho dữ liệu cần tươi tuyệt đối), **TTL jitter** (giới hạn: không giải quyết stampede trên một hot key đơn lẻ). Có thể thêm prewarming nhưng nó cũng phải kiểm soát tải.
-35. Reader có thể **đọc phiên bản cũ trước khi writer cập nhật**, rồi set lại sau khi writer invalidate, làm cache chứa dữ liệu cũ. Hướng xử lý: **versioned cache keys**, CAS theo version, invalidation có thứ tự hoặc một giao thức update/read được bảo vệ tại điểm commit; TTL chỉ giới hạn một phần thời gian stale.
-36. URL chứa fingerprint có thể dùng chính sách **URL bất biến**: mỗi lần nội dung đổi tạo URL mới, nên bản cache cũ vẫn đúng với tên cũ. URL `app.js` bị ghi đè làm cùng key có hai nội dung theo thời gian; cần TTL/revalidation/invalidation thận trọng.
-37. Nếu response phụ thuộc `X-Variant` nhưng cache key không phản ánh biến thể, một client có thể làm cache lưu **response dành cho variant của mình**, rồi client khác nhận nhầm variant đó. Cần kiểm soát input, **key/`Vary` phù hợp** và policy chỉ cache nội dung được phép chia sẻ.
+22. **Browser cache** stores HTTP copies per-client; **CDN/shared HTTP cache** serves multiple clients so data isolation and `Vary` are critical; **application data cache** stores objects/query results under business keys and explicit invalidation without automatically implementing HTTP caching semantics.
+23. **No.** `no-cache` generally permits storage while requiring **revalidation before reuse** under HTTP semantics. The **`no-store`** directive instructs compliant caches **not to store** per scope.
+24. Private caches may use `max-age=60`; shared caches are given **`s-maxage=300`** with appropriate precedence. Other directives and conditions can still restrict storage or reuse.
+25. The browser sends **`If-None-Match: "v5"`**. If the validator matches, the origin may return **`304 Not Modified`**, letting the cache reuse the stored body with updated metadata.
+26. `304` confirms **unchanged representation on a conditional request**; `404` means resource not found. With a valid 304, the cache reuses the **stored body** and refreshes response metadata per HTTP rules.
+27. `Vary: Accept-Encoding` tells caches to key representations by the **Accept-Encoding request header** so compressed payloads are not mistakenly sent to non-supporting clients.
+28. The CDN may return **VND prices to USD users** or vice versa due to **cache key collision across distinct representations**. Include currency in the cache key or enforce an equivalent verified policy.
+29. **User B could receive User A's profile**, breaking confidentiality and authorization. **Prevent shared caching of private responses** (e.g., `Cache-Control: private` or `no-store` as appropriate), guard Authorization/Cookies, and enforce backend authorization. Relying on `Vary` alone is insufficient.
+30. \(120-45=\boxed{75}\) seconds remain under the simple model. **No**, entries can be evicted before TTL due to memory pressure or eviction policy; TTL limits freshness, not retention.
+31. \(\frac{9000}{12000}=0.75=\boxed{75\%}\) request hit ratio.
+32. \(0.75\times8+0.25\times168=6+42=\boxed{48\text{ ms}}\) under the simple average model, ignoring load changes and cache overhead.
+33. Miss ratio \(1-0.92=0.08\); origin sees \(5000\times0.08=\boxed{400\text{ RPS}}\) assuming **one origin request per miss**.
+34. Examples: **single-flight/coalescing** (limit: loader failure affects all waiting callers), **stale-while-revalidate** (limit: serves stale data briefly, unsuitable where strict freshness is required), **TTL jitter** (limit: does not prevent stampedes on a single hot key). Prewarming helps too, provided refresh load is bounded.
+35. Readers can **read stale state before the writer updates**, then overwrite cache after the writer invalidates. Mitigations: **versioned cache keys**, version-checked CAS updates, ordered invalidation, or serialized commit/update protocols; short TTLs only bound exposure duration.
+36. Fingerprinted URLs support **immutable caching**: every content change yields a fresh URL while old cached URLs remain accurate. Overwriting `app.js` attaches different contents to one key over time, requiring careful TTL/revalidation/purging.
+37. If output depends on `X-Variant` while the cache key omits it, one client can populate the cache with **their own variant's response**, which later clients receive erroneously. Sanitize inputs, include variants in **key/`Vary`**, and cache only shareable responses.
 
-### 34.3. Bảo mật, chẩn đoán và kiến trúc (Bài 38–45)
+### 34.3. Security, Diagnostics, and Architecture (Exercises 38–45)
 
-38. Header đó có thể được **client tự cung cấp**, nên không phải chứng cứ IP thật. Backend chỉ nên tin metadata được **proxy đáng tin cậy** chuẩn hóa qua một trust chain được cấu hình, chứ không đơn giản lấy địa chỉ đầu.
-39. **Không.** WAF có thể lọc dạng request, nhưng một request đúng cú pháp vẫn có thể vi phạm **quyền sở hữu tài nguyên**. Backend cần kiểm tra user A có quyền với order được yêu cầu không.
-40. **502 Bad Gateway** thường liên quan proxy/gateway nhận phản hồi upstream không hợp lệ hoặc lỗi tương đương; **503 Service Unavailable** thường báo dịch vụ tạm không sẵn sàng/quá tải; **504 Gateway Timeout** thường báo gateway không nhận phản hồi upstream kịp hạn. **Một status không xác định duy nhất hop gây lỗi**; cần log, trace và health metrics.
-41. Cần đưa **scheme bên ngoài** tới ứng dụng một cách đáng tin, ví dụ thông qua `Forwarded` hoặc `X-Forwarded-Proto` do proxy tin cậy thiết lập, và cấu hình canonical external URL. Backend không được tin header scheme do bất kỳ client tự gửi.
-42. **Không nhất thiết là lỗi log.** Cache HIT có thể **không gửi request tới origin**, nên origin log không thấy là đúng. Muốn quan sát tổng request cần **edge/CDN metrics và logs**, kết hợp origin logs theo phạm vi.
-43. Một TCP connection HTTP/2 có thể chứa **nhiều stream**, mỗi stream có request riêng và lịch xử lý độc lập. Do đó “một connection” không nghĩa “một request đang hoạt động”; thuật toán LB/metric phải xét active stream/request hoặc workload thích hợp.
-44. Key chỉ `product_id` sẽ va chạm giữa các region và tier. Cần phân biệt các yếu tố như **`product_id + region + customer_tier`**, cùng version/authorization nếu ảnh hưởng nội dung; hoặc **bypass shared caching** với dữ liệu không thể phân loại an toàn. Cân nhắc tránh lộ quyền/tier giữa user.
-45. Một phương án:
+38. Direct clients can **forge that header**, so it is untrusted evidence. Backends must accept client IP metadata only from **trusted proxies** configured in a known trust chain, rather than grabbing the first address blindly.
+39. **No.** A WAF inspects request shapes, whereas a well-formed request can still violate **resource ownership**. The backend must verify user A is authorized to read that specific order.
+40. **502 Bad Gateway** generally relates to an invalid upstream response or equivalent proxy/upstream fault; **503 Service Unavailable** signals temporary unavailability/overload; **504 Gateway Timeout** means the gateway received no timely upstream response. **Status alone does not pinpoint which hop failed**; inspect logs, traces, and health metrics.
+41. Forward the **external scheme** reliably—such as `Forwarded` or `X-Forwarded-Proto` set by trusted proxies—and configure the app's canonical external URL. Backends must reject untrusted scheme headers sent by arbitrary clients.
+42. **Not necessarily a logging bug.** Edge cache HITs **do not hit the origin**, so origin logs rightly omit them. Combine **edge/CDN metrics and logs** with origin logs per scope.
+43. One HTTP/2 TCP connection multiplexes **many independent streams**, each carrying its own request and lifecycle. Thus “one connection” no longer means “one active request”; balancing and metrics should track active streams/requests or workload cost.
+44. Keying only on `product_id` collides across regions and tiers. Expand the key to distinguish **`product_id + region + customer_tier`** (plus version/authorization if applicable), or **bypass shared caching** where safe keying cannot be guaranteed. Guard against leaking tier/privilege differences across users.
+45. One architecture:
 
-    - **CDN** phục vụ asset có URL fingerprint và catalog công khai có TTL/ETag thích hợp, phân biệt biến thể bằng cache key/`Vary`.
-    - **Reverse proxy L7** chấm dứt TLS, kiểm soát host/header tin cậy, route theo path và áp WAF/rate limit phù hợp.
-    - **Load balancer** phân request tới nhiều stateless backend bằng thuật toán theo năng lực, dùng readiness, draining khi rolling deploy.
-    - **Giỏ hàng cá nhân và thanh toán** không dùng shared cache sai quyền; authn/authz được thực thi ở backend, transaction xác nhận giá/tồn kho hiện hành.
-    - **Retry** chỉ cho request được phép/idempotent, có deadline, budget, backoff và idempotency key cho tạo đơn/thanh toán.
-    - **Backpressure** bằng bounded queues, pool limits và load shedding khi hết năng lực, tránh retry storm.
-    - **Observability** từ edge tới origin: request ID, trace, p95/p99, cache HIT/MISS, retries, health và DB latency.
-    - **Rủi ro còn lại** gồm: lost update/overselling nếu DB transaction sai; thanh toán trùng khi ack mất; cache key sai làm lộ dữ liệu; ứng dụng tin nhầm forwarded headers; DB là single point of failure; race cache invalidation; tính nhất quán khi nhiều region.
+    - **CDN** caches fingerprinted static assets and public catalog views with appropriate TTL/ETags and variant cache keys/`Vary`.
+    - **L7 reverse proxy** terminates TLS, validates trusted hosts/headers, routes by path, and applies WAF/rate limits.
+    - **Load balancer** distributes traffic across stateless backends by capacity-aware algorithms, using readiness probes and draining during rolling deploys.
+    - **Personal carts and checkout** bypass shared response caches; enforce backend authn/authz and execute authoritative DB transactions verifying live price and stock.
+    - **Retries** apply only to safe/idempotent calls with deadlines, budgets, backoff, and idempotency keys on order creation/payment.
+    - **Backpressure** enforces bounded queues, pool caps, and load shedding under saturation to prevent retry storms.
+    - **Observability** spans edge to origin: request IDs, traces, p95/p99 latency, cache HIT/MISS, retries, health, and DB latency.
+    - **Remaining app/DB risks**: lost updates/overselling from flawed DB transactions; duplicate charges when acks are lost; data leaks from flawed cache keys; blindly trusting forwarded headers; DB single point of failure; cache invalidation races; multi-region consistency gaps.
 
-## 35. Checklist tự đánh giá
+## 35. Self-Assessment Checklist
 
-- [ ] Tôi mô tả được đường đi client → DNS/edge/proxy → backend → response.
-- [ ] Tôi biết một kết nối có thể chứa nhiều HTTP request/stream.
-- [ ] Tôi phân biệt **forward proxy** và **reverse proxy** theo phía mà chúng đại diện.
-- [ ] Tôi giải thích được `CONNECT` là gì và khi nào HTTPS tunnel không bị proxy giải mã.
-- [ ] Tôi không đồng nhất **proxy, VPN và NAT**.
-- [ ] Tôi biết reverse proxy có thể route, terminate TLS, cache và phân tải.
-- [ ] Tôi phân biệt **API gateway, WAF, CDN, ingress và service mesh** theo trách nhiệm.
-- [ ] Tôi phân biệt **L4** với **L7**, đặc biệt khi cần route theo HTTP path.
-- [ ] Tôi giải thích được **TLS termination, re-encryption, TLS pass-through**.
-- [ ] Tôi biết round-robin, weighted round-robin và least-connections chọn backend thế nào.
-- [ ] Tôi hiểu giới hạn của thuật toán chọn theo số connection khi dùng HTTP/2.
-- [ ] Tôi biết consistent hashing giảm remapping chứ không tự chuyển state.
-- [ ] Tôi hiểu **session affinity** và rủi ro lưu session trong RAM backend.
-- [ ] Tôi phân biệt **liveness/readiness/startup checks** về mục tiêu.
-- [ ] Tôi biết **health checks** có thể gây flapping hoặc loại toàn bộ backend nếu thiết kế sai.
-- [ ] Tôi giải thích được **draining/graceful shutdown** khi rolling deploy.
-- [ ] Tôi phân biệt **connect/read/idle timeout** với deadline end-to-end.
-- [ ] Tôi hiểu vì sao **retry một POST có side effect** cần idempotency hoặc giao thức riêng.
-- [ ] Tôi tính được sự khuếch đại retry từ nhiều tầng.
-- [ ] Tôi hiểu **circuit breaker, bulkhead, rate limiting và load shedding**.
-- [ ] Tôi biết cache là **bản sao** và phải xác định key/freshness/quyền.
-- [ ] Tôi phân biệt **browser cache, shared HTTP cache, CDN và application cache**.
-- [ ] Tôi hiểu **hit/miss/fresh/stale/eviction**.
-- [ ] Tôi phân biệt `Cache-Control: no-cache` với `no-store`.
-- [ ] Tôi hiểu `public`, `private`, `max-age`, `s-maxage` và `must-revalidate`.
-- [ ] Tôi nắm ý nghĩa `stale-while-revalidate` và những hạn chế của dữ liệu stale.
-- [ ] Tôi giải thích được **ETag/If-None-Match** và `304 Not Modified`.
-- [ ] Tôi hiểu `If-Match` có thể hỗ trợ cập nhật có điều kiện.
-- [ ] Tôi biết `Vary` và cache key ảnh hưởng chọn biến thể của response.
-- [ ] Tôi nhận ra nguy cơ **lộ profile cá nhân qua shared cache**.
-- [ ] Tôi biết TTL không phải bảo đảm entry được giữ đủ lâu hoặc origin không đổi.
-- [ ] Tôi tính được **hit ratio, origin RPS và latency trung bình** theo mô hình đơn giản.
-- [ ] Tôi phân biệt **request hit ratio** với **byte hit ratio**.
-- [ ] Tôi biết CDN giảm tải origin nhưng không tự giải quyết mọi transaction.
-- [ ] Tôi giải thích được **cache-aside, invalidation, versioned key và race set lại dữ liệu cũ**.
-- [ ] Tôi nhận diện **cache stampede** và các hướng single-flight/jitter/stale policy.
-- [ ] Tôi hiểu vì sao **X-Forwarded-For/Host/Proto** chỉ đáng tin từ proxy được cấu hình.
-- [ ] Tôi biết các rủi ro **cache poisoning, web cache deception và SSRF** ở mức nguyên lý.
-- [ ] Tôi không xem WAF là thay thế kiểm tra phân quyền trong ứng dụng.
-- [ ] Tôi phân biệt khái quát `502`, `503`, `504`, `429` và `304`.
-- [ ] Tôi biết cache HIT không nhất thiết tạo log ở origin.
-- [ ] Tôi hiểu vai trò metrics, request ID và distributed tracing qua nhiều hop.
-- [ ] Tôi biết HTTP/2 multiplexing và HTTP/3 QUIC ảnh hưởng kết nối và proxy.
-- [ ] Tôi có thể thiết kế một đường request có **LB, CDN, policy cache, TLS, bảo mật và quan sát** phù hợp.
-- [ ] Tôi hiểu lớp trung gian **không tự chứng minh** bất biến nghiệp vụ, transaction hay authorization đã đúng.
+- [ ] I can trace the path client → DNS/edge/proxy → backend → response.
+- [ ] I know one connection can carry multiple HTTP requests/streams.
+- [ ] I can distinguish **forward proxies** from **reverse proxies** by whom they represent.
+- [ ] I can explain `CONNECT` and when an HTTPS tunnel is not decrypted by the proxy.
+- [ ] I do not confuse **proxies, VPNs, and NAT**.
+- [ ] I know reverse proxies can route, terminate TLS, cache, and balance load.
+- [ ] I can distinguish **API gateways, WAFs, CDNs, ingress, and service meshes** by responsibility.
+- [ ] I can distinguish **L4** from **L7**, especially when routing by HTTP path.
+- [ ] I can explain **TLS termination, re-encryption, and TLS pass-through**.
+- [ ] I know how round-robin, weighted round-robin, and least-connections pick backends.
+- [ ] I understand the limits of connection-count balancing under HTTP/2.
+- [ ] I know consistent hashing reduces remapping without automatically migrating state.
+- [ ] I understand **session affinity** and the risks of keeping sessions in backend RAM.
+- [ ] I can distinguish **liveness, readiness, and startup checks** by goal.
+- [ ] I know poorly tuned **health checks** can cause flapping or drop all backends at once.
+- [ ] I can explain **draining/graceful shutdown** during rolling deploys.
+- [ ] I distinguish **connect/read/idle timeouts** from end-to-end deadlines.
+- [ ] I understand why **retrying side-effecting POSTs** requires idempotency or explicit protocols.
+- [ ] I can calculate multi-layer retry amplification.
+- [ ] I understand **circuit breakers, bulkheads, rate limiting, and load shedding**.
+- [ ] I know caches hold **copies** requiring explicit keys, freshness rules, and authorization boundaries.
+- [ ] I can distinguish **browser cache, shared HTTP cache, CDN cache, and application cache**.
+- [ ] I understand **hit, miss, fresh, stale, and eviction**.
+- [ ] I distinguish `Cache-Control: no-cache` from `no-store`.
+- [ ] I understand `public`, `private`, `max-age`, `s-maxage`, and `must-revalidate`.
+- [ ] I grasp `stale-while-revalidate` and the limits of serving stale data.
+- [ ] I can explain **ETag/If-None-Match** and `304 Not Modified`.
+- [ ] I understand how `If-Match` supports conditional updates.
+- [ ] I know how `Vary` and cache keys control variant selection.
+- [ ] I recognize the risk of **exposing private profiles via shared caches**.
+- [ ] I know TTL neither guarantees retention duration nor prevents origin changes.
+- [ ] I can compute **hit ratio, origin RPS, and average latency** in simple models.
+- [ ] I distinguish **request hit ratio** from **byte hit ratio**.
+- [ ] I know CDNs cut origin load without automatically solving transactional state.
+- [ ] I can explain **cache-aside, invalidation, versioned keys, and stale write-back races**.
+- [ ] I recognize **cache stampedes** and approaches like single-flight, jitter, and stale serving.
+- [ ] I understand why **X-Forwarded-For/Host/Proto** are trustworthy only from configured proxies.
+- [ ] I understand the principles behind **cache poisoning, web cache deception, and SSRF**.
+- [ ] I never treat a WAF as a substitute for application authorization checks.
+- [ ] I broadly distinguish `502`, `503`, `504`, `429`, and `304`.
+- [ ] I know edge cache HITs do not automatically appear in origin logs.
+- [ ] I understand the role of metrics, request IDs, and distributed tracing across hops.
+- [ ] I know HTTP/2 multiplexing and HTTP/3 QUIC affect connections and proxies.
+- [ ] I can design a request path with appropriate **LB, CDN, cache policy, TLS, security, and observability**.
+- [ ] I understand intermediate layers **do not automatically prove** business invariants, transactions, or authorization correctness.
 
-**Điểm cốt lõi:** **Proxy** là thành phần đại diện/chuyển tiếp và có thể thực thi chính sách theo ranh giới tin cậy; **cân bằng tải** quyết định phân phối kết nối hoặc yêu cầu tới các backend; **cache** giữ kết quả được phép dùng lại để giảm độ trễ và tải nguồn. Ba cơ chế thường kết hợp trong reverse proxy, CDN, gateway và service mesh, nhưng phải được thiết kế với **phạm vi rõ, health đúng, timeout/retry có giới hạn, cache key và freshness chính xác, authorization đầy đủ, và khả năng quan sát qua mọi hop**. Một hệ thống nhanh nhưng trả **dữ liệu sai người**, gửi **giao dịch hai lần** hoặc đưa **hàng nghìn cache miss đồng loạt tới database** vẫn là một hệ thống thiết kế sai. Hiểu rõ trách nhiệm của mỗi tầng là bước nền tảng để xây dịch vụ mạng đáng tin cậy.
+**Key Takeaway:** A **proxy** acts on a party's behalf to forward traffic and enforce policy at trust boundaries; **load balancing** distributes connections or requests across backends; **caching** keeps permitted reusable copies to cut latency and origin load. These three mechanisms often work together inside reverse proxies, CDNs, gateways, and service meshes, yet they must be engineered with **clear scope, accurate health checks, bounded timeouts/retries, exact cache keys and freshness rules, full authorization, and end-to-end observability**. A fast system that returns **another user’s data**, executes **duplicate transactions**, or sends **thousands of simultaneous misses straight to the database** is still broken. Understanding each layer’s exact responsibility is foundational to building reliable networked services.

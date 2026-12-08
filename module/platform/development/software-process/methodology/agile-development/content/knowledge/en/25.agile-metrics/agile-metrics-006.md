@@ -1,505 +1,505 @@
-# Theo dõi tuổi công việc, thời gian bị chặn và mức độ làm lại
+# Tracking Work Item Age, Blocked Time, and Rework
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **work item age** (tuổi công việc), **blocked time** (thời gian bị chặn) và **rework** (làm lại) phản ánh những khía cạnh khác nhau của dòng công việc Agile.
-2. Định nghĩa chính xác **đơn vị công việc, điểm bắt đầu, điểm hoàn tất, đồng hồ đo và chính sách blocked/rework** trước khi thu thập dữ liệu.
-3. Tính và diễn giải tuổi công việc đang mở, thời gian bị chặn, tỷ lệ thời gian chặn và các tín hiệu làm lại mà **không đếm trùng khoảng thời gian hoặc làm sai mẫu số**.
-4. Nhận diện công việc già đi bất thường, điểm nghẽn, phụ thuộc lặp lại và nguyên nhân làm lại bằng **bằng chứng cụ thể**, không chỉ suy luận từ dashboard.
-5. Thiết kế buổi quản lý dòng công việc, bảng trực quan và **thử nghiệm cải tiến có guardrail** để đưa hạng mục tới trạng thái Done nhanh hơn, an toàn hơn.
-6. Kết hợp số liệu với Scrum, Kanban, XP, chất lượng sản phẩm và phản hồi người dùng, đồng thời tránh biến chỉ số thành **thước đo năng suất hay công cụ quy trách nhiệm cá nhân**.
+1. Explain how **work item age**, **blocked time**, and **rework** reflect distinct aspects of an Agile workflow.
+2. Precisely define **work unit, start point, finish point, measurement clock, and blocked/rework policies** before collecting data.
+3. Compute and interpret open work item age, blocked duration, blocked-time ratio, and rework signals without **double-counting overlapping intervals or distorting denominators**.
+4. Identify abnormally aging work, bottlenecks, recurring dependencies, and rework causes using **concrete evidence**, not dashboard guesses alone.
+5. Design workflow review sessions, visual boards, and **improvement experiments with guardrails** to move items to Done faster and more safely.
+6. Combine these metrics with Scrum, Kanban, XP, product quality, and user feedback while avoiding turning metrics into **productivity scores or individual blame tools**.
 
-## 1. Ba tín hiệu cần nhìn cùng nhau
+## 1. Three Signals That Should Be Read Together
 
-Trong Agile, đội có thể bận rộn cả tuần mà người dùng vẫn không nhận được tính năng mới. Hạng mục đã bắt đầu nhưng **đứng chờ review**, lỗi tích hợp khiến code phải **sửa rồi kiểm tra lại**, hoặc một yêu cầu bị chặn bởi quyết định chưa có người trả lời. Những điều này làm kéo dài thời gian giao giá trị, dù số giờ lập trình của mỗi người rất cao.
+In Agile, a team can stay busy all week while users still receive no new capability. Started items **sit waiting for review**, integration bugs force code to be **fixed and re-tested**, or a request stalls waiting on an unanswered decision. These slow down value delivery even when everyone's coding hours are high.
 
-Ba tín hiệu bổ sung cho nhau:
+Three complementary signals:
 
-| Tín hiệu | Câu hỏi chính | Thời điểm có ích | Ngộ nhận cần tránh |
+| Signal | Core question | When useful | Misconception to avoid |
 | --- | --- | --- | --- |
-| **Tuổi công việc – work item age** | Việc **chưa hoàn tất** đã đi trong workflow bao lâu? | Hằng ngày, ngay khi còn có thể cứu một hạng mục khỏi chậm trễ | Age cao nghĩa là người thực hiện chậm |
-| **Thời gian bị chặn – blocked time** | Trong thời gian đó, việc **không thể tiến** do trở ngại được định nghĩa đã kéo dài bao lâu? | Khi gỡ blocker, điều phối phụ thuộc và cải tiến chính sách | Mọi thời gian chờ đều tự động được đánh dấu blocked |
-| **Mức độ làm lại – rework** | Bao nhiêu công sức hoặc vòng xử lý đã phải lặp lại vì lỗi, hiểu sai hoặc thay đổi ngoài dự tính? | Khi tìm nguồn lãng phí chất lượng, review và tích hợp | Mọi thay đổi sau phản hồi đều là làm lại xấu |
+| **Work item age** | How long has an **unfinished** item been in the workflow? | Daily, while an item can still be rescued from delay | High age means the assignee is slow |
+| **Blocked time** | During that time, how long could the item **not progress** due to defined impediments? | When clearing blockers, coordinating dependencies, and tuning policies | Every wait is automatically marked blocked |
+| **Rework** | How much effort or processing loops had to be repeated due to defects, misunderstandings, or unexpected changes? | When locating waste in quality, review, and integration | Every post-feedback change is bad rework |
 
-Ví dụ một user story “Tiếp tục học” bắt đầu chín ngày trước, trong đó bị chặn bốn ngày vì API chưa thống nhất; khi đến kiểm thử lại phải sửa điều kiện phân quyền. **Age** cho biết việc đã lâu; **blocked time** cho biết một phần thời gian không thể tiến; **rework** cho biết một phần kết quả đã làm phải sửa. Ba tín hiệu giúp hỏi đúng **nguyên nhân hệ thống**, không kết luận chỉ bằng số ticket Done.
+For example, a "Continue Learning" user story started nine days ago, spent four days blocked waiting on an unfinalized API, and during testing needed its permission check rewritten. **Age** shows the item has lingered; **blocked time** shows part of that span could not move forward; **rework** shows part of prior work had to be redone. Together, they prompt **system-level root questions**, rather than judging solely by Done ticket count.
 
-Các chỉ số này **không thay thế** WIP, throughput, cycle time, chất lượng, mục tiêu sản phẩm và outcome người dùng. Chúng giúp giải thích **vì sao** một số hạng mục kéo dài hoặc giao không ổn định.
+These metrics **do not replace** WIP, throughput, cycle time, quality, product goals, and user outcomes. They explain **why** certain items drag on or arrive unpredictably.
 
-### Một tình huống mở đầu
+### Opening Scenario
 
-Nhóm phát triển nền tảng học trực tuyến có sáu hạng mục trong Sprint. Ba hạng mục đang code, hai hạng mục chờ review và một hạng mục chờ môi trường test. Một developer định kéo thêm user story vì code của mình đã viết xong.
+An online learning platform team has six items in a Sprint. Three are being coded, two await review, and one awaits the test environment. One developer is about to pull a new user story because their code is written.
 
-Nếu quan sát flow, câu hỏi nên là:
+Looking at flow, the question should be:
 
-> “Việc nào đang già nhất? Nó chờ ở đâu? Có thể giúp hoàn tất review/test hay gỡ phụ thuộc trước khi bắt đầu thêm không? Lần sửa gần nhất xảy ra do phát hiện điều gì quá muộn?”
+> "Which item is oldest? Where is it waiting? Can we help finish review/testing or clear dependencies before starting more? What did the latest revision catch too late?"
 
-Những câu hỏi này hướng đội tới **hoàn tất công việc có giá trị**, thay vì chỉ tối đa hóa mức bận rộn cục bộ.
+These questions steer the team toward **finishing valuable work**, rather than maximizing local busyness.
 
-## 2. Thiết lập ranh giới đo trước khi tính chỉ số
+## 2. Set Measurement Boundaries Before Computing Metrics
 
-Mọi công thức đều có thể cho số đúng toán học nhưng **sai ý nghĩa nghiệp vụ** nếu các đội hiểu khác nhau về điểm bắt đầu, điểm kết thúc hoặc hạng mục được đếm.
+Any formula can be mathematically right yet **wrong in business meaning** if teams disagree on start points, end points, or counted items.
 
-### 2.1. Đơn vị công việc là gì?
+### 2.1. What Is a Work Unit?
 
-Một hạng mục có thể là:
+An item might be:
 
-- **User story/Product Backlog Item**: lát cắt hành vi có giá trị, có điều kiện Done.
-- **Bug**: một lỗi có thể kiểm tra và xử lý độc lập.
-- **Spike/việc khám phá**: hoạt động giảm bất định có đầu ra kiến thức, không tự coi là Increment dùng được.
-- **Yêu cầu hỗ trợ/sự cố**: công việc có chính sách ưu tiên, phản hồi và hoàn tất riêng.
+- **User story/Product Backlog Item:** a valuable behavioral slice with Done criteria.
+- **Bug:** an independently verifiable and resolvable defect.
+- **Spike/discovery task:** uncertainty-reducing work outputting knowledge, not treated as a usable Increment on its own.
+- **Support request/incident:** work with its own priority, response, and completion policies.
 
-Không nên trộn tất cả loại việc vào một thống kê rồi so sánh nhóm “đóng nhiều ticket hơn”. Một story có thể lớn hơn mười lỗi nhỏ; việc chia một ticket thành ba phần cũng có thể làm throughput tăng mà giá trị không đổi.
+Never lump all work types into one statistic and compare teams on "closing more tickets." One story may outweigh ten tiny bugs; splitting one ticket into three pieces can inflate throughput without adding value.
 
-### 2.2. Chọn start point và finish point
+### 2.2. Choosing Start Point and Finish Point
 
-Ví dụ workflow:
+Example workflow:
 
 ~~~text
-Backlog -> Sẵn sàng -> Đang làm -> Review -> Kiểm thử/tích hợp -> Done
-                          ^                                   ^
-                          |                                   |
-                 START cho cycle time/age          FINISH khi đạt chính sách Done
+Backlog -> Ready -> In Progress -> Review -> Test/Integration -> Done
+                        ^                                      ^
+                        |                                      |
+               START for cycle time/age             FINISH when Done policy met
 ~~~
 
-| Khái niệm | Quy ước minh họa | Rủi ro khi không rõ |
+| Concept | Illustrative rule | Risk when unclear |
 | --- | --- | --- |
-| **Start point** | Item được kéo từ “Sẵn sàng” sang “Đang làm” | Age bị làm trẻ giả khi chuyển cột hoặc đổi người |
-| **Finish point** | Item đã đáp ứng điều kiện hoàn tất và tích hợp cần thiết | “Code xong” bị tính là Done dù còn chờ test |
-| **Đồng hồ** | Ngày lịch với mốc giờ và múi giờ xác định | So sánh sai vì bên dùng ngày làm việc, bên dùng ngày lịch |
-| **Blocked policy** | Điều kiện không thể tiến, thời điểm bắt đầu và kết thúc blocker | Số bị chặn không nhất quán giữa người ghi |
-| **Rework policy** | Loại việc làm lại được đếm, đơn vị và lý do | Chỉ số phản ánh cách ghi ticket hơn là chất lượng thật |
-| **Lịch sử trạng thái** | Lưu thời điểm chuyển trạng thái và lần mở lại | Không phân biệt công việc mới, chờ hoặc tái xử lý |
+| **Start point** | Item pulled from "Ready" to "In Progress" | Age gets artificially reset when shifting columns or owners |
+| **Finish point** | Item meets completion criteria and needed integration | "Code done" counted as Done while tests remain |
+| **Clock** | Calendar days with defined time-of-day and timezone | Bad comparisons when one side uses working days and another calendar days |
+| **Blocked policy** | Criteria for inability to proceed, blocker start/end times | Blocked counts vary inconsistently across loggers |
+| **Rework policy** | Which rework types are counted, units, and reasons | Metric reflects ticketing habits more than real quality |
+| **Status history** | Store timestamps of transitions and reopenings | Cannot distinguish new work, waiting, or reprocessing |
 
-### 2.3. Phân biệt tuổi công việc với lead time
+### 2.3. Distinguishing Work Item Age from Lead Time
 
-**Work item age** thường tính từ lúc item đã được **bắt đầu** theo workflow đến hiện tại khi item **chưa Done**. Nếu người dùng chờ hai tuần trước khi đội kéo item vào làm, khoảng chờ trước đó **không nằm trong tuổi này** nếu start point là “Đang làm”.
+**Work item age** typically runs from when an item **started** in the workflow to now while the item is **not Done**. If a user waited two weeks before the team pulled the item into work, that earlier wait **is not in this age** when the start point is "In Progress."
 
-Để trả lời “Khách hàng yêu cầu từ ngày nào tới ngày nào được giao?”, đội có thể cần **lead time** tính từ mốc nhận yêu cầu khác với cycle time/age. Luôn công khai mốc đo, không đưa dự báo cycle time để hứa về toàn bộ thời gian chờ của khách hàng.
+To answer "From what date of customer request until what date of delivery?", the team may need **lead time** starting at request receipt, distinct from cycle time/age. Always disclose the measurement milestone; never offer a cycle time forecast as a promise for total customer wait time.
 
-## 3. Work item age: nhận diện rủi ro khi việc còn đang mở
+## 3. Work Item Age: Spotting Risk While Work Is Still Open
 
-**Work item age** là thời gian đã trôi qua kể từ khi hạng mục đi qua start point đến **thời điểm đo**, với điều kiện hạng mục **chưa hoàn tất**.
+**Work item age** is elapsed time since an item crossed the start point up to the **measurement timestamp**, provided the item is **unfinished**.
 
 \[
-\text{Work item age}(t) = t - t_{\text{start}}, \quad \text{với item chưa Done}
+\text{Work item age}(t) = t - t_{\text{start}}, \quad \text{for items not yet Done}
 \]
 
-Ví dụ nếu một story bắt đầu lúc **09:00 ngày 14/11/2026**, thời điểm kiểm tra là **09:00 ngày 23/11/2026**, tuổi của story là **9 ngày lịch**. Trong khoảng này có thể có làm việc, chờ, blocked, review và làm lại.
+For instance, if a story started at **09:00 on 14/11/2026** and inspection is at **09:00 on 23/11/2026**, the story's age is **9 calendar days**. That span may include active work, waiting, blocked periods, review, and rework.
 
-**Tuổi item không phải số ngày công của developer.** Một item có thể bị chặn toàn bộ hai ngày cuối tuần; nếu đội dùng ngày lịch thì hai ngày đó vẫn nằm trong tuổi. Có thể theo dõi ngày làm việc cho một mục tiêu cụ thể, nhưng phải giữ định nghĩa và lịch làm việc nhất quán.
+**Item age is not developer work-days.** An item may sit blocked over a full two-day weekend; if using calendar days, those two days remain in age. Working days may be used for specific goals, provided definitions and calendars stay consistent.
 
-### 3.1. Work item age khác cycle time
+### 3.1. Work Item Age Differs from Cycle Time
 
-| Thuộc tính | Work item age | Cycle time |
+| Attribute | Work item age | Cycle time |
 | --- | --- | --- |
-| Đối tượng | Item **đang mở** sau start point | Item **đã hoàn tất** |
-| Kết thúc phép đo | Thời điểm kiểm tra hiện tại | Thời điểm Done |
-| Giá trị có tiếp tục tăng? | Có, khi item vẫn chưa Done | Không, sau khi Done |
-| Mục đích mạnh | Phát hiện nguy cơ và can thiệp **trước khi quá muộn** | Hiểu phân bố thời gian giao thực tế, dự báo với điều kiện |
-| Có nên reset khi item từ review quay về code? | **Không** | Không; chỉ kết thúc ở Done thật |
+| Subject | Items **still open** after start point | **Completed** items |
+| Measurement endpoint | Current inspection time | Done timestamp |
+| Does the value keep growing? | Yes, while item stays unfinished | No, fixed once Done |
+| Core strength | Spot risk and intervene **before it is too late** | Understand actual delivery distribution, forecast conditionally |
+| Should it reset if returned from review to coding? | **No** | No; stops only at genuine Done |
 
-Một story đã bắt đầu bảy ngày, bị trả lại từ Review về Đang làm, vẫn có **age bảy ngày**, không phải “mới một ngày” kể từ khi quay lại. Nếu reset age mỗi lần đổi cột, dashboard sẽ che mất thời gian thực tế mà khách hàng phải chờ.
+A story started seven days ago and returned from Review to In Progress still has an **age of seven days**, not "just one day" since moving back. Resetting age on column moves hides actual waiting endured by customers.
 
-### 3.2. Age là tín hiệu hành động, không phải án phạt
+### 3.2. Age Is an Action Signal, Not a Penalty
 
-Một item 12 ngày có thể do:
+A 12-day-old item might stem from:
 
-- Phụ thuộc bên ngoài chưa phản hồi.
-- Yêu cầu có nhiều trường hợp chưa được làm rõ.
-- PR lớn, review chậm hoặc test flaky.
-- Sự cố khẩn làm đội đổi ưu tiên.
-- Item quá lớn nên khó đưa qua Done.
+- Unanswered external dependency.
+- Unclarified edge cases in requirements.
+- Large PR, slow review, or flaky tests.
+- Urgent incident forcing reprioritization.
+- Oversized item hard to push through Done.
 
-Không thể kết luận “người phụ trách kém năng suất” chỉ từ tuổi. **Câu hỏi đúng** là đội có thể giúp item tiến lên hoặc giảm rủi ro theo cách nào.
+You cannot conclude "the assignee is low-performing" from age alone. **The right question** is how the team can help the item advance or reduce risk.
 
-## 4. Dùng phân bố cycle time và SLE để đọc age
+## 4. Using Cycle Time Distribution and SLE to Read Age
 
-Nhìn tuổi 10 ngày có lớn không cần **một mốc tham chiếu**. Một cách hữu ích là xem phân bố cycle time của **các item tương đồng đã hoàn tất**.
+Judging whether a 10-day age is high requires a **reference benchmark**. A helpful approach is inspecting the cycle time distribution of **comparable completed items**.
 
-### Ví dụ phân bố minh họa
+### Illustrative Distribution Example
 
-Giả sử 12 story tiêu chuẩn đã Done có cycle time, theo ngày lịch và cùng ranh giới đo:
+Suppose 12 standard Done stories have cycle times, in calendar days under identical boundaries:
 
 ~~~text
 2, 3, 4, 4, 5, 6, 6, 7, 8, 9, 12, 15
 ~~~
 
-- **Median:** Hai phần tử giữa là 6 và 6, trung vị **6 ngày**.
-- **Min–max:** **2–15 ngày**.
-- **P85 theo nearest-rank:** Vị trí \(\lceil 0,85 \times 12\rceil = 11\), phần tử thứ 11 là **12 ngày**.
+- **Median:** The two middle values are 6 and 6, so median is **6 days**.
+- **Min–max:** **2–15 days**.
+- **P85 by nearest-rank:** Position \(\lceil 0{,}85 \times 12\rceil = 11\), 11th element is **12 days**.
 
-Có thể phát biểu lịch sử:
+Historical statement:
 
-> “Theo quy tắc tính P85 nearest-rank, trong mẫu 12 story đã hoàn thành, ít nhất 85% hoàn thành trong 12 ngày lịch hoặc ít hơn.”
+> "Under the nearest-rank P85 rule, in our sample of 12 completed stories, at least 85% finished in 12 calendar days or less."
 
-**Không nên** tự suy ra xác suất rằng một story đang ở tuổi ngày thứ 10 sẽ có 85% khả năng xong trong hai ngày nữa. Đó là một câu hỏi có điều kiện về **thời gian còn lại của item chưa xong**, không được trả lời trực tiếp bằng phân vị tổng thể của các item đã Done.
+**Do not** infer that a story currently aged 10 days has an 85% probability of finishing within two more days. That is a conditional question about **remaining time of an unfinished item**, which cannot be answered directly by the overall percentile of finished items.
 
 ### 4.1. Service Level Expectation
 
-**Service Level Expectation (SLE)** là một kỳ vọng về thời gian đi qua workflow, có thể dựa trên phân bố lịch sử cùng loại và thường diễn đạt bằng **khoảng thời gian + mức kỳ vọng**.
+A **Service Level Expectation (SLE)** is an expectation of workflow traversal time, often grounded in comparable historical distributions and expressed as **duration + expectation level**.
 
-Ví dụ tham khảo:
+Reference example:
 
-> “Đối với story tiêu chuẩn qua workflow này, chúng ta kỳ vọng khoảng 85% hạng mục hoàn thành trong tối đa 12 ngày lịch.”
+> "For standard stories through this workflow, we expect roughly 85% of items to finish in at most 12 calendar days."
 
-Cần nêu nguồn, kỳ dữ liệu, số quan sát, điểm start/finish, phương pháp phân vị và điều kiện thay đổi. Đây **không phải SLA** và càng không phải cam kết chắc chắn cho từng item.
+Disclose source, data window, sample size, start/finish points, percentile rule, and change conditions. This **is not an SLA** and certainly not a firm guarantee for any single item.
 
-### 4.2. Một bảng ưu tiên hỗ trợ theo age
+### 4.2. An Age-Based Support Priority Table
 
-| Item đang mở | Tuổi | So với mốc SLE tham khảo 12 ngày | Việc đội nên hỏi |
+| Open item | Age | Relative to 12-day reference SLE | What the team should ask |
 | --- | ---: | --- | --- |
-| A | 9 ngày | Đang tiến gần mốc | Có blocker hoặc review nào có thể xử lý ngay? |
-| B | 3 ngày | Còn mới | Tiến triển có bình thường theo loại công việc không? |
-| C | 12 ngày | Đã chạm mốc | Vì sao vẫn chưa Done, ai hỗ trợ được? |
-| D | 5 ngày | Chưa gần mốc | Có rủi ro cao nào dù tuổi chưa lớn? |
+| A | 9 days | Approaching threshold | Is there a blocker or review we can tackle right away? |
+| B | 3 days | Still fresh | Is progress normal for this work type? |
+| C | 12 days | Reached threshold | Why is it still unfinished, and who can help? |
+| D | 5 days | Far from threshold | Are there high risks despite low age? |
 
-**SLE là tín hiệu cho cuộc trao đổi**, không phải quy định “đến ngày thứ 12 phải đóng ticket bất kể chất lượng”.
+**SLE is a conversation trigger**, not a rule saying "by day 12 close the ticket regardless of quality."
 
-## 5. Aging WIP: xem item đang già ở bước nào
+## 5. Aging WIP: Seeing Which Step Items Are Aging In
 
-**Aging WIP chart** thường đặt các item chưa Done theo **trạng thái trong workflow** và tuổi kể từ start point. Mục tiêu là nhận ra:
+An **Aging WIP chart** plots unfinished items by **workflow state** and age since the start point. Its aim is spotting:
 
-- Item nào **lâu nhất** mà vẫn đang mở.
-- Những item có tuổi cao tập trung ở **Review, Test, Chờ đối tác** hay nơi khác.
-- Item thuộc loại dịch vụ nào, có rủi ro đặc biệt không.
-- Nhóm có đang mở thêm việc mới dù item cũ chưa hoàn tất không.
+- Which item has stayed open **longest**.
+- Whether high-age items cluster in **Review, Test, Waiting on partner**, or elsewhere.
+- Which class of service an item belongs to and whether special risk applies.
+- Whether the team keeps opening new work while old items remain stuck.
 
-### Bảng aging WIP minh họa
+### Illustrative Aging WIP Table
 
 ~~~text
 Snapshot: 23/11/2026 09:00 (UTC+07)
 
-Item   Age (ngày)   Trạng thái          Tín hiệu
+Item   Age (days)   State               Signal
 --------------------------------------------------------------
-C           12      Chờ đối tác         Blocked, cần leo thang
-A            9      Kiểm thử            Có hai blocker chồng nhau
-D            5      Review              Cần hỗ trợ reviewer
-B            3      Đang làm            Theo dõi bình thường
+C           12      Waiting on partner  Blocked, needs escalation
+A            9      Testing             Two overlapping blockers
+D            5      Review              Needs reviewer support
+B            3      In Progress         Normal monitoring
 ~~~
 
-Một biểu đồ trực quan có thể tô mốc phần trăm SLE, nhưng không nên dùng **màu đỏ như kết luận người phụ trách sai**. Age chỉ báo **sự cấp thiết để kiểm tra**, và một bug bảo mật mới chỉ một ngày tuổi có thể cần ưu tiên hơn story thường đã mười ngày.
+Visual charts may shade SLE percentile bands, yet **red coloring must not imply assignee failure**. Age only signals **urgency to inspect**, and a one-day-old security bug may outrank a ten-day-old routine story.
 
-### 5.1. Work item age không dừng khi bị chặn
+### 5.1. Work Item Age Does Not Pause When Blocked
 
-Nếu item chưa Done thì đồng hồ age **vẫn chạy**. Blocked time là **một thành phần thời gian cần phân tích**, không phải lý do loại bỏ tự động khỏi age hoặc giữ “age hữu hiệu” riêng rồi thay cho số gốc.
+As long as an item is not Done, the age clock **keeps running**. Blocked time is **a time component to analyze**, not a reason to automatically strip it from age or keep a separate "effective age" replacing the raw figure.
 
-### 5.2. Không tự suy đoán tình trạng từ một chấm dữ liệu
+### 5.2. Do Not Guess Status from One Data Dot
 
-Một item ở Review lâu có thể:
+An item sitting long in Review might:
 
-- Chưa sẵn sàng để review thật nhưng được chuyển cột sớm.
-- Đang chờ một chuyên gia duy nhất.
-- Có nhiều vòng trả lời comment.
-- Bị thiếu test hoặc môi trường tích hợp.
-- Được ưu tiên thấp sau sự cố khác.
+- Not be truly review-ready yet moved early.
+- Be waiting on a single specialist.
+- Have multiple comment rounds.
+- Lack tests or an integration environment.
+- Have been deprioritized after another incident.
 
-Hãy xem **lịch sử chuyển trạng thái, blocker, PR, test và người tham gia**, thay vì chỉ suy từ vị trí của chấm trên biểu đồ.
+Inspect **transition history, blockers, PRs, tests, and participants**, rather than guessing solely from a dot's chart position.
 
-## 6. Blocked là trạng thái gì?
+## 6. What Is a Blocked State?
 
-Một hạng mục **blocked** khi có **trở ngại cụ thể khiến nó không thể tiến theo workflow như dự định** và đã đáp ứng chính sách đánh dấu blocked của đội.
+An item is **blocked** when a **concrete impediment prevents it from progressing through the workflow as intended** and meets the team's blocked-marking policy.
 
-Ví dụ:
+Examples:
 
-- Chờ API hoặc quyết định nghiệp vụ mà không thể hoàn tất phần đang làm.
-- Thiếu quyền truy cập cần thiết hoặc môi trường test không chạy được.
-- Chờ dữ liệu/đối tác bắt buộc mà không có phương án tiếp tục an toàn.
-- Phụ thuộc kỹ thuật chưa được tích hợp và không thể kiểm chứng.
+- Waiting on an API or business decision without which current work cannot finish.
+- Missing required access permissions or a broken test environment.
+- Mandatory partner/data dependency with no safe way to proceed.
+- Unintegrated technical dependency blocking verification.
 
-### Blocked khác waiting?
+### Blocked vs. Waiting?
 
-**Không phải mọi thời gian chờ đều được gọi blocked**. Một PR chờ đến lượt review có thể là **hàng chờ bình thường trong workflow**; nếu chính sách đội đánh dấu blocked khi vượt một điều kiện cụ thể, lúc đó nó mới được ghi blocker.
+**Not every waiting period is called blocked**. A PR waiting its turn for review may be a **normal workflow queue**; if team policy marks blocked only once a specific condition is crossed, it is logged as a blocker then.
 
-Đội có thể theo dõi riêng:
+Teams can distinguish:
 
-| Tình huống | Cách ghi có thể hợp lý |
+| Situation | Reasonable logging approach |
 | --- | --- |
-| PR nằm trong cột “Chờ review” bình thường | Thời gian ở trạng thái chờ, không tự blocked |
-| PR cần người có thẩm quyền giải thích rủi ro mà không thể tiếp tục | Blocked do quyết định/kiến thức nếu thỏa chính sách |
-| Chờ CI chạy một lượt bình thường | Thời gian pipeline, chưa chắc là blocker |
-| CI lỗi nhiều giờ do môi trường hỏng, item không thể kiểm chứng | Blocked do môi trường |
-| Đội tạm chuyển sang xử lý sự cố khẩn | Ghi rõ **interruption** hoặc blocked theo quy ước nhất quán, không che thời gian thực |
+| PR sits normally in "Awaiting Review" | Queue state time, not automatically blocked |
+| PR needs an authority to clarify risk before proceeding | Blocked by decision/knowledge if policy satisfied |
+| Waiting for a normal CI run | Pipeline duration, not necessarily a blocker |
+| CI broken for hours due to environment outage, blocking verification | Blocked by environment |
+| Team temporarily diverted to an urgent incident | Log clearly as **interruption** or blocked per consistent rule, without hiding real time |
 
-Điều quan trọng không phải dùng đúng một nhãn cho mọi nhóm, mà là **tách loại chờ và nguyên nhân**, để dữ liệu dẫn đến giải pháp phù hợp.
+What matters is not forcing identical labels across every team, but **separating wait types and causes** so data points toward the right fix.
 
-### Chính sách đánh dấu cần minh bạch
+### Marking Policy Must Be Transparent
 
-Nhóm cần xác định:
+The team should define:
 
-1. **Điều kiện bắt đầu**: khi nào item thực sự không tiến được?
-2. **Mốc thời gian**: ghi từ lúc phát hiện trở ngại hay lúc nó bắt đầu có tác động? Nếu dùng mốc hồi tố, phải có bằng chứng.
-3. **Người ghi và hỗ trợ**: ai có thể đánh dấu, ai phối hợp gỡ blocker?
-4. **Nguyên nhân**: API, product decision, test environment, review, dữ liệu, quyền, sự cố?
-5. **Cách đánh dấu kết thúc**: khi nào item đã có khả năng tiếp tục?
-6. **Nhiều blocker đồng thời**: ghi nguyên nhân riêng nhưng tránh cộng trùng thời gian.
+1. **Start condition:** when is an item genuinely unable to progress?
+2. **Timestamp:** logged when the impediment is spotted or when impact began? Retroactive timestamps need evidence.
+3. **Logger and support:** who can flag it, and who coordinates unblocking?
+4. **Cause:** API, product decision, test environment, review, data, access, incident?
+5. **End condition:** when is the item able to resume?
+6. **Concurrent blockers:** log distinct causes without double-counting overlapping time.
 
-Nếu mọi item đều bị đánh dấu blocked ngay khi người thực hiện đi họp, chỉ số sẽ nhiều nhiễu. Nếu chỉ chờ quá ba ngày mới được ghi blocked, dữ liệu lại mất phần thời gian quan trọng. Chính sách nên phản ánh **quyết định mà đội muốn hỗ trợ**.
+If every item is flagged blocked whenever an engineer steps into a meeting, metrics fill with noise. If blockers are logged only after three days of waiting, vital duration gets lost. Policy should serve **the decisions the team wants to support**.
 
-## 7. Tính blocked time bằng các khoảng thời gian
+## 7. Computing Blocked Time Using Time Intervals
 
-**Blocked time** là tổng thời gian trôi qua trong những khoảng item được đánh dấu **không thể tiến** theo chính sách, trong ranh giới đo đã chọn.
+**Blocked time** is the total elapsed time across intervals when an item is flagged **unable to progress** per policy, within the chosen measurement boundary.
 
 \[
-\text{Blocked time} = \text{Độ dài hợp của các khoảng blocked hợp lệ}
+\text{Blocked time} = \text{Length of the union of valid blocked intervals}
 \]
 
-Từ **hợp (union)** quan trọng khi một item có **nhiều lý do chặn chồng lấp**.
+The word **union** is critical when one item has **multiple overlapping blocker causes**.
 
-### 7.1. Ví dụ một item có nhiều blocker
+### 7.1. Example: One Item with Multiple Blockers
 
-Item A bắt đầu lúc **09:00 ngày 14/11/2026**; thời điểm đo **09:00 ngày 23/11/2026**, age = **9 ngày**.
+Item A started at **09:00 on 14/11/2026**; measurement snapshot is **09:00 on 23/11/2026**, age = **9 days**.
 
-| Blocker | Bắt đầu | Kết thúc | Độ dài nếu xét riêng |
+| Blocker | Start | End | Standalone length |
 | --- | --- | --- | ---: |
-| API chưa chốt quy tắc | 16/11 09:00 | 19/11 09:00 | 3 ngày |
-| Thiếu môi trường tích hợp | 17/11 09:00 | 20/11 09:00 | 3 ngày |
+| API rules unfinalized | 16/11 09:00 | 19/11 09:00 | 3 days |
+| Missing integration environment | 17/11 09:00 | 20/11 09:00 | 3 days |
 
-Hai khoảng **chồng nhau từ 17/11 đến 19/11**. Không được cộng 3 + 3 = 6 ngày để nói item bị chặn sáu ngày thời gian thực.
+The two intervals **overlap from 17/11 to 19/11**. Never add 3 + 3 = 6 days to say the item was blocked for six wall-clock days.
 
 ~~~text
-Ngày:      14  15  16  17  18  19  20  21  22  23
-Age:       |------------------------------------>| 9 ngày
-API:               |-----------|                    3 ngày
-Môi trường:            |-----------|                 3 ngày
-Hợp blocked:       16  |---------------| 20          4 ngày
+Day:          14  15  16  17  18  19  20  21  22  23
+Age:          |------------------------------------>| 9 days
+API:                  |-----------|                    3 days
+Environment:              |-----------|                3 days
+Union blocked:        16  |---------------| 20         4 days
 ~~~
 
-**Blocked time theo thời gian thực** là từ **16/11 09:00 đến 20/11 09:00 = 4 ngày**, tức **96 giờ**. Có thể ghi **6 blocker-days theo lý do** để thấy tổng tải các nguyên nhân (3 + 3), nhưng phải đặt tên khác: đó **không phải 6 ngày item không tiến**.
+**Wall-clock blocked time** runs from **16/11 09:00 to 20/11 09:00 = 4 days**, i.e., **96 hours**. You may record **6 blocker-days by cause** to see total load across causes (3 + 3), provided it carries a distinct name: it is **not 6 days that the item could not move**.
 
-### 7.2. Trường hợp nhiều blocker không chồng lấp
+### 7.2. Non-Overlapping Multiple Blockers
 
-Item C từ **11/11 09:00 đến 23/11 09:00**, age = **12 ngày**:
+Item C runs from **11/11 09:00 to 23/11 09:00**, age = **12 days**:
 
-- Chờ xác nhận API từ 12/11 đến 15/11: **3 ngày**.
-- Chờ môi trường từ 18/11 đến 22/11: **4 ngày**.
+- Waiting on API confirmation 12/11 to 15/11: **3 days**.
+- Waiting on environment 18/11 to 22/11: **4 days**.
 
-Vì các khoảng không chồng lấp, blocked time = **3 + 4 = 7 ngày**.
+Because intervals do not overlap, blocked time = **3 + 4 = 7 days**.
 
-### 7.3. Blocker chưa được gỡ
+### 7.3. Unresolved Blockers
 
-Nếu một blocker bắt đầu ngày 21/11 và đến lúc chụp snapshot 23/11 vẫn chưa gỡ, khoảng đo chỉ được tính **đến mốc snapshot**; không giả định ngày kết thúc trong tương lai.
+If a blocker began 21/11 and remains unresolved at the 23/11 snapshot, count duration **only up to the snapshot**; never assume a future resolution date.
 
-Một record blocker có thể được lưu với **end_time rỗng**, rồi khi tính:
+A blocker record can keep **`end_time` empty**, then compute:
 
 \[
-\text{end thực dùng} = \min(\text{end nếu đã có, thời điểm snapshot})
+\text{effective end} = \min(\text{end if present, snapshot time})
 \]
 
-Chỉ tính phần giao với **[start point, finish point hoặc snapshot]**, tránh đếm thời gian trước khi item bắt đầu hoặc sau khi Done.
+Include only the intersection with **[start point, finish point or snapshot]**, avoiding counting time before work started or after Done.
 
-### 7.4. Nguyên tắc nhất quán
+### 7.4. Consistency Rules
 
-- Dùng cùng **múi giờ và định dạng timestamp** khi lưu; có thể lưu UTC và hiển thị theo múi giờ đội.
-- Tính bằng **thời gian thực** hoặc **thời gian làm việc** theo chính sách, không trộn.
-- Không cộng hai khoảng **trùng thời điểm** như hai ngày khác nhau.
-- Không reset blocker history khi item đổi người phụ trách hay quay lại code.
-- Phân biệt **duration của nguyên nhân** với **duration item thực sự bị chặn**.
+- Use consistent **timezone and timestamp format** in storage; store UTC and display in team timezone if helpful.
+- Measure in **wall-clock time** or **working time** per policy, never mixing both.
+- Never sum **overlapping** intervals as separate calendar days.
+- Never reset blocker history when an item changes assignee or returns to coding.
+- Distinguish **duration by cause** from **actual duration the item was blocked**.
 
-## 8. Các chỉ số blocked nên theo dõi
+## 8. Blocked Metrics Worth Tracking
 
-Chỉ một con số “tổng blocked time” chưa đủ cho cải tiến. Có thể kết hợp:
+A lone "total blocked time" number is insufficient for improvement. Combine:
 
-| Chỉ số | Cách hiểu hoặc công thức | Quyết định có ích |
+| Metric | Interpretation or formula | Useful decision |
 | --- | --- | --- |
-| **Blocked duration/item** | Độ dài hợp của các khoảng blocked của từng item | Item nào đang bị chặn nghiêm trọng? |
-| **Blocked age hiện tại** | Với blocker đang mở, thời gian từ lúc nó bắt đầu đến snapshot | Phụ thuộc nào cần leo thang ngay? |
-| **Blocker count/item** | Số sự kiện blocker theo chính sách | Một item bị ngắt quãng nhiều lần không? |
-| **% item từng bị chặn** | Số item có ít nhất một blocker / tổng item trong cùng tập quan sát | Chặn có phổ biến không? |
-| **Blocked-time ratio/item** | Blocked duration / age hoặc cycle time cùng item | Bao nhiêu phần thời gian thực của item nằm trong blocked? |
-| **Thời gian theo nguyên nhân** | Phân bố duration API, review, test, quyết định... | Nguồn chặn nào đáng điều tra? |
-| **Hàng chờ blocker đang mở** | Số blocker/item chưa được giải quyết tại snapshot | Có cần điều phối hoặc bổ sung quyền quyết định? |
+| **Blocked duration/item** | Union length of an item's blocked intervals | Which item is severely blocked? |
+| **Current blocked age** | For open blockers, time from blocker start to snapshot | Which dependency needs immediate escalation? |
+| **Blocker count/item** | Number of blocker events per policy | Is one item repeatedly interrupted? |
+| **% items ever blocked** | Items with ≥ 1 blocker / total items in same observation set | Is blocking widespread? |
+| **Blocked-time ratio/item** | Blocked duration / age or cycle time of same item | What share of the item's life was spent blocked? |
+| **Duration by cause** | Breakdown across API, review, test, decision... | Which blocker source warrants investigation? |
+| **Open blocker queue** | Unresolved blockers/items at snapshot | Need coordination or decision authority? |
 
-### 8.1. Tỷ lệ thời gian bị chặn
+### 8.1. Blocked-Time Ratio
 
-Với item A age **9 ngày**, blocked time **4 ngày**:
-
-\[
-\text{Blocked ratio}_A = \frac{4}{9}\times100\% \approx 44,4\%
-\]
-
-Với item C age **12 ngày**, blocked time **7 ngày**:
+For item A with age **9 days**, blocked time **4 days**:
 
 \[
-\text{Blocked ratio}_C = \frac{7}{12}\times100\% \approx 58,3\%
+\text{Blocked ratio}_A = \frac{4}{9}\times100\% \approx 44.4\%
 \]
 
-Phần thời gian **không bị đánh dấu blocked** không đồng nghĩa toàn bộ là thời gian lập trình chủ động; nó còn bao gồm chờ bình thường, review, test, phối hợp và những blocker chưa được ghi.
+For item C with age **12 days**, blocked time **7 days**:
 
-### 8.2. Mẫu số khác nhau cho mục đích khác nhau
+\[
+\text{Blocked ratio}_C = \frac{7}{12}\times100\% \approx 58.3\%
+\]
 
-| Câu hỏi | Mẫu số hợp lý |
+Time **not marked blocked** does not automatically mean active coding time; it still includes normal queues, review, testing, coordination, and unlogged blockers.
+
+### 8.2. Different Denominators for Different Questions
+
+| Question | Reasonable denominator |
 | --- | --- |
-| Trong số item đang mở, bao nhiêu item **hiện đang blocked**? | Tổng item đang mở tại cùng snapshot |
-| Trong số item hoàn thành tháng này, bao nhiêu item **từng blocked**? | Tổng item hoàn thành tháng đó với cùng quy tắc đo |
-| Với item đã Done, phần thời gian blocked là bao nhiêu? | Cycle time của **chính item đó** |
-| Với item đang mở, blocked chiếm bao nhiêu phần tuổi? | Age của **chính item đó** |
+| Among open items, how many are **currently blocked**? | Total open items at the same snapshot |
+| Among items finished this month, how many were **ever blocked**? | Total items finished that month under identical rules |
+| For a Done item, what share of time was blocked? | Cycle time of **that same item** |
+| For an open item, how much of its age is blocked? | Age of **that same item** |
 
-Không lấy blocked time của **nhóm item đang mở** chia cycle time của **nhóm đã Done** rồi gọi một “tỷ lệ blocked chuẩn”. Tập quan sát và đơn vị không tương thích.
+Never divide blocked time of **open items** by cycle time of **Done items** and call it a "standard blocked ratio." Observation sets and units do not match.
 
-### 8.3. Tổng hợp có thể gây lệch
+### 8.3. Aggregation Can Skew Meaning
 
-Giả sử item A blocked 4/9 ngày, item C blocked 7/12 ngày. Có thể:
+Suppose item A was blocked 4/9 days and item C blocked 7/12 days. One could compute:
 
-- Lấy **trung bình tỷ lệ từng item**: \((44,4\% + 58,3\%)/2 \approx 51,4\%\).
-- Lấy **tỷ lệ tổng thời gian**: \((4+7)/(9+12) \approx 52,4\%\).
+- **Average of item ratios:** \((44.4\% + 58.3\%)/2 \approx 51.4\%\).
+- **Ratio of total times:** \((4+7)/(9+12) \approx 52.4\%\).
 
-Hai cách **khác ý nghĩa** và đều chịu ảnh hưởng của cách chọn mẫu. Tỷ lệ theo tổng thời gian cho item dài trọng số lớn hơn. Khi công bố phải nêu cách tính, không chọn cách nào cho kết quả đẹp hơn.
+The two carry **different meanings** and both depend on sample selection. Total-time ratio gives longer items heavier weight. Disclose the formula used; never pick whichever looks prettier.
 
-## 9. Các lý do blocked và hướng hành động
+## 9. Blocker Causes and Action Directions
 
-Một taxonomy nguyên nhân có ích khi đủ **ngắn, rõ và dẫn đến hành động**:
+A cause taxonomy helps when it is **short, clear, and actionable**:
 
-| Nhóm nguyên nhân | Ví dụ | Câu hỏi nguyên nhân | Thử nghiệm có thể cân nhắc |
+| Cause group | Example | Root questions | Experiment to consider |
 | --- | --- | --- | --- |
-| **Product/decision** | Quy tắc “bài gần nhất” chưa chốt | Có ai có quyền quyết định, có ví dụ đủ rõ không? | Refinement, Example Mapping, quyết định theo timebox |
-| **External dependency** | API đối tác chưa cung cấp hợp đồng | Có thể làm contract test/stub, giảm phụ thuộc hoặc thương lượng thứ tự? | Làm rõ hợp đồng sớm, tích hợp tăng dần |
-| **Review/approval** | Chờ người duyệt PR hoặc phê duyệt quyền | Có một điểm sở hữu duy nhất hoặc PR quá lớn không? | PR nhỏ, pair/swarm, reviewer dự phòng phù hợp |
-| **Test environment/CI** | Pipeline flaky, môi trường lỗi | Có vấn đề độ ổn định và quyền sửa môi trường không? | Cải tiến CI, dữ liệu test ổn định, contract test |
-| **Technical integration** | Schema/API không tương thích | Lỗi được phát hiện quá muộn hay thiếu test tích hợp? | CI, contract test, integration test sớm |
-| **Knowledge gap** | Chỉ một người hiểu module tiến độ | Có thể luân phiên và pairing để giảm phụ thuộc? | Pairing, runbook, review chéo |
-| **Security/compliance** | Chờ xác nhận phân quyền bắt buộc | Điều kiện nào cần được giải thích và bằng chứng nào thiếu? | Threat review sớm, mô tả ranh giới và test |
-| **Operational interruption** | Sự cố production chiếm năng lực của đội | Cách dành năng lực và đặt expedite có rõ không? | Chính sách khẩn, minh bạch tác động và WIP |
+| **Product/decision** | "Latest lesson" rule undecided | Who holds decision power, and are examples clear? | Refinement, Example Mapping, timeboxed decisions |
+| **External dependency** | Partner API contract missing | Can we use contract tests/stubs, decouple, or reorder? | Clarify contracts early, incremental integration |
+| **Review/approval** | Waiting for PR or permission approval | Single owner bottleneck or oversized PRs? | Small PRs, pair/swarm, suitable backup reviewers |
+| **Test environment/CI** | Flaky pipeline, broken environment | Stability or permission issues fixing environments? | Improve CI, stable test data, contract tests |
+| **Technical integration** | Schema/API mismatch | Found too late or missing integration tests? | CI, contract tests, early integration testing |
+| **Knowledge gap** | Only one person knows progress module | Can pairing/rotation cut single-person dependency? | Pairing, runbooks, cross-review |
+| **Security/compliance** | Waiting mandatory authorization sign-off | Which condition needs clarification and what proof is missing? | Early threat review, explicit boundary specs and tests |
+| **Operational interruption** | Production incident takes team capacity | Are reserve capacity and expedite policies clear? | Urgent policy, transparent impact and WIP |
 
-**Nguyên nhân phải có bằng chứng**, không chỉ là lựa chọn trong dropdown. Nếu một item luôn chọn “Other”, có thể taxonomy thiếu hoặc đội không muốn nói thật vì cảm thấy bị đánh giá.
+**Causes need evidence**, not just a dropdown selection. If items constantly pick "Other," the taxonomy may lack options or the team avoids candor out of fear of judgment.
 
-## 10. Rework: “làm lại” có nghĩa gì trong Agile?
+## 10. Rework: What Does "Doing Work Over" Mean in Agile?
 
-**Rework** là việc phải làm lại, sửa hoặc lặp một phần công việc **đã được thực hiện trước đó** vì kết quả không đạt điều cần đạt, có lỗi, hiểu sai hoặc một thay đổi ngoài dự kiến làm phần trước không còn dùng được.
+**Rework** is having to redo, fix, or repeat part of work **already performed earlier** because the result failed criteria, contained defects, stemmed from misunderstanding, or an unexpected shift rendered prior work unusable.
 
-Ví dụ:
+Examples:
 
-- Test phát hiện code chọn bài gần nhất nhưng **không kiểm tra quyền học**, phải sửa logic và kiểm thử lại.
-- Pull request bị trả về nhiều lần do **hợp đồng API chưa thống nhất**.
-- Migration dữ liệu phải làm lại vì quy tắc chuyển đổi cũ bị hiểu sai.
-- Một lỗi đã được đánh dấu Done nhưng xuất hiện lại vì thay đổi chưa sửa nguyên nhân gốc.
+- Testing reveals code picks the latest lesson yet **omits course access checks**, forcing logic fixes and re-testing.
+- Pull requests bounce repeatedly due to **unaligned API contracts**.
+- Data migration must be redone because old conversion rules were misunderstood.
+- A bug marked Done reappears because the fix missed the root cause.
 
-### Đừng gọi mọi vòng lặp là lãng phí
+### Do Not Label Every Loop as Waste
 
-Agile chủ động học qua feedback. Các thay đổi sau khi người dùng thử một Increment **có thể là phát triển yêu cầu mới có giá trị**, không phải lỗi chất lượng của phần trước.
+Agile actively learns through feedback. Changes after users try an Increment **may represent valuable new requirements**, not quality defects in earlier work.
 
-| Tình huống | Phân loại thường phù hợp | Vì sao |
+| Situation | Usually suitable classification | Why |
 | --- | --- | --- |
-| Sửa bug khiến tính năng không đáp ứng acceptance criteria đã xác nhận | **Rework do lỗi/thiếu kiểm chứng** | Kết quả ban đầu chưa đạt yêu cầu đã biết |
-| Sửa logic vì Product Owner mới làm rõ một quy tắc cần biết từ trước | **Rework do hiểu sai/thiếu rõ** nếu đã phải bỏ kết quả cũ | Cần xem nguồn và thời điểm thông tin |
-| Khách hàng dùng bản đầu rồi đề nghị chức năng video mới | **Nhu cầu mới** / phát triển tiếp, chưa chắc rework | Tính năng mới không tự biến Increment trước thành sai |
-| Refactor khi vẫn giữ hành vi và giảm trùng lặp tri thức | **Cải tiến kỹ thuật có chủ đích**, không tự động rework xấu | Tạo khả năng thay đổi, cần xem lý do |
-| Sửa test flaky do chính test viết thiếu ổn định | Có thể là **rework của test/CI** | Tốn công và làm giảm độ tin cậy phản hồi |
-| Sửa do tiêu chuẩn pháp lý đã có nhưng bị bỏ qua | **Rework do thiếu tuân thủ** | Điều kiện bắt buộc đã tồn tại |
-| Phát hiện rủi ro mới trong khám phá chủ động trước cam kết | **Học hỏi/khám phá** có thể là đầu ra mong muốn | Không nên trừng phạt vì đã phát hiện bất định sớm |
+| Fixing bug where feature fails confirmed acceptance criteria | **Defect/missing-verification rework** | Initial result failed known requirements |
+| Fixing logic because Product Owner just clarified a rule needed earlier | **Misunderstanding/ambiguity rework** if old output had to be discarded | Check source and timing of information |
+| Customer uses v1 and requests a new video feature | **New demand** / continuation, not necessarily rework | New features do not retroactively make prior Increment wrong |
+| Refactoring preserving behavior to remove duplication | **Intentional technical improvement**, not automatically bad rework | Enables future change; examine context |
+| Fixing flaky tests caused by unstable test code itself | Can be **test/CI rework** | Consumes effort and erodes feedback trust |
+| Fixing missed existing legal standard | **Compliance-gap rework** | Mandatory constraint already existed |
+| Discovering new risk during proactive pre-commitment discovery | **Learning/discovery**, often a desired output | Never penalize surfacing uncertainty early |
 
-Chính sách phân loại phải giúp đội **học nguyên nhân**, không khiến mọi thay đổi trong Scrum/Kanban/XP bị dán nhãn “kém hiệu quả”.
+Classification policies must help teams **learn causes**, not brand every change in Scrum/Kanban/XP as "inefficient."
 
-## 11. Phân loại nguyên nhân rework
+## 11. Classifying Rework Causes
 
-Nếu muốn đo rework có ý nghĩa, đội có thể nhóm theo **nguyên nhân có thể cải tiến**:
+To make rework measurement meaningful, group by **actionable cause**:
 
-1. **Yêu cầu/tiêu chí chưa rõ:** Các bên có cách hiểu khác, thiếu ví dụ ngoại lệ.
-2. **Lỗi logic/kiểm thử:** Implement sai hành vi đã biết hoặc thiếu test rủi ro quan trọng.
-3. **Lỗi tích hợp/hợp đồng:** API, schema, phiên bản, dữ liệu và môi trường khác giả định.
-4. **Vấn đề review/thiết kế:** Quyết định cấu trúc gây hiểu nhầm hoặc thay đổi ngoài phạm vi cần tách.
-5. **Vấn đề kiểm thử tự động:** Test flaky, dữ liệu môi trường không ổn định.
-6. **Thay đổi bối cảnh hợp lệ:** Thay đổi ưu tiên/luật/đối tác sau khi đã làm; cần phân biệt với lỗi hiểu sai.
-7. **Khác/chưa phân loại:** Chưa đủ bằng chứng, cần điều tra thay vì buộc phải chọn một nguyên nhân.
+1. **Unclear requirements/criteria:** stakeholders held differing interpretations, lacked edge-case examples.
+2. **Logic/testing defects:** wrong implementation of known behavior or missing risk-critical tests.
+3. **Integration/contract errors:** API, schema, versioning, data, and environment differed from assumptions.
+4. **Review/design issues:** structural decisions caused confusion or out-of-scope edits needed splitting.
+5. **Test automation issues:** flaky tests, unstable environment data.
+6. **Valid context changes:** priority, regulatory, or partner shifts after implementation; distinguish from misunderstanding.
+7. **Other/unclassified:** insufficient evidence yet; investigate rather than forcing a guess.
 
-### Đặt câu hỏi sau một vòng làm lại
+### Questions to Ask After a Rework Loop
 
-- Điều gì cho biết kết quả cũ **không thể dùng**?
-- Tiêu chí đó đã được biết vào thời điểm bắt đầu chưa?
-- Có test, review hay ví dụ nào đáng lẽ phát hiện sớm không?
-- Sự cố xảy ra vì lỗi kỹ thuật, đổi yêu cầu hay thay đổi bên ngoài?
-- Chi phí làm lại là **sửa code**, **làm lại test**, **chờ review**, hay cả ba?
-- Thay đổi quy trình nhỏ nào có thể giảm tần suất lặp lại?
+- What showed the old result **could not be used**?
+- Were those criteria known when work started?
+- Could any test, review, or example have caught this sooner?
+- Did it come from a technical bug, requirement change, or external shift?
+- Was the rework cost **code edits**, **re-testing**, **review waiting**, or all three?
+- What small process tweak could lower recurrence?
 
-Một nguyên nhân có thể thuộc nhiều nhóm. Nếu muốn tổng hợp tỷ trọng, đội cần chính sách chọn **nguyên nhân chính** hoặc chấp nhận nhãn đa nguyên nhân nhưng **không cộng tỷ lệ như các nhóm loại trừ nhau**.
+One event can span multiple causes. To summarize shares, define a policy for picking a **primary cause** or allow multi-tags while **never summing percentages as mutually exclusive groups**.
 
-## 12. Đo mức độ làm lại bằng những tín hiệu nào?
+## 12. What Signals Measure Rework?
 
-Không có một thước đo rework phổ quát của Agile. Tùy quyết định cần hỗ trợ, đội có thể dùng:
+There is no universal Agile rework metric. Depending on the decision, teams may use:
 
-| Chỉ số | Định nghĩa ví dụ | Lợi ích | Giới hạn |
+| Metric | Example definition | Benefit | Limitation |
 | --- | --- | --- | --- |
-| **Rework occurrence/item** | Item có ít nhất một vòng quay lại do nguyên nhân được định nghĩa | Thấy loại việc dễ phải sửa | Có thể bỏ qua quy mô và số giờ sửa |
-| **Rework count/item** | Số vòng làm lại thực sự theo chính sách | Tìm item bị lặp nhiều lần | Một vòng nhỏ và một vòng lớn bị đếm như nhau |
-| **Rework effort** | Tổng giờ công thực tế dành cho các bước làm lại, khi có dữ liệu đủ đáng tin | Thấy chi phí năng lực | Ghi giờ có sai số và có thể khuyến khích báo cáo đối phó |
-| **Rework effort ratio** | Giờ công làm lại / tổng giờ công cùng phạm vi, cùng kỳ | Theo dõi tỷ trọng năng lực | Phải định nghĩa mẫu số, không suy ra nguyên nhân tự động |
-| **Reopened rate** | Item đã được tính Done rồi bị mở lại / item Done cùng tập quan sát | Tín hiệu lỗi thoát qua cổng Done | Không phát hiện vòng sửa trước khi Done; dễ bị thay đổi chính sách reopen |
-| **Review return rate** | PR/item phải sửa sau review / PR/item review trong cùng kỳ | Xem chất lượng chuẩn bị và phản hồi | Reviewer kỹ hơn có thể làm số tăng mà chất lượng phát hiện tốt hơn |
-| **Defect escape rate** | Lỗi tìm sau một mốc kiểm soát / tập hợp lỗi theo định nghĩa | Xem khuyết tật phát hiện muộn | Phụ thuộc độ phủ quan sát và cách đếm lỗi |
-| **Time in rework state** | Thời gian item ở vòng làm lại | Xem độ trễ dòng việc do vòng lặp | Gồm chờ, chưa phải giờ công chủ động |
+| **Rework occurrence/item** | Items with ≥ 1 bounce-back due to defined cause | Shows which work types tend to need fixes | Ignores scale and repair hours |
+| **Rework count/item** | Count of genuine rework loops per policy | Finds items looping repeatedly | Counts small and huge loops equally |
+| **Rework effort** | Actual hours spent on rework steps when reliable data exists | Shows capacity cost | Time-tracking is noisy and encourages gaming |
+| **Rework effort ratio** | Rework hours / total hours in same scope & period | Tracks share of capacity | Must define denominator; does not auto-explain cause |
+| **Reopened rate** | Items marked Done then reopened / Done items in same cohort | Signals defects escaping Done gate | Misses pre-Done loops; sensitive to reopen policy |
+| **Review return rate** | PRs/items needing revision after review / reviewed in same period | Inspects prep and feedback quality | Thorough reviewers can raise count while improving quality |
+| **Defect escape rate** | Bugs found after a control gate / defined bug set | Sees late-found defects | Depends on observability coverage and bug counting |
+| **Time in rework state** | Time item spent in rework loops | Shows flow delay caused by loops | Includes waiting, not purely active hours |
 
-### 12.1. Ví dụ rework effort ratio
+### 12.1. Rework Effort Ratio Example
 
-Giả sử một đội **có dữ liệu giờ công đủ nhất quán** trong một giai đoạn:
+Suppose a team **has sufficiently consistent hour logs** in a period:
 
-- Tổng 60 giờ công liên quan các item đã chọn.
-- Trong đó 12 giờ là sửa lại kết quả chưa đáp ứng điều đã xác nhận.
+- 60 total hours across selected items.
+- Of which 12 hours fixed results failing confirmed criteria.
 
 \[
 \text{Rework effort ratio}=\frac{12}{60}\times100\%=20\%
 \]
 
-**20%** không tự chứng minh đội kém năng lực. Cần xem phần làm lại vì lỗi khó tránh, yêu cầu mơ hồ, bug phát hiện sớm hoặc thay đổi ngoài dự tính; cũng cần biết giờ công có bị báo thiếu hay không.
+**20%** does not prove incompetence. Examine whether rework stemmed from hard unavoidable bugs, vague requirements, early-caught issues, or external shifts; also check whether hours are underreported.
 
-### 12.2. Ví dụ reopened rate
+### 12.2. Reopened Rate Example
 
-Trong một kỳ có **20 item Done** theo chính sách và **4 item trong cùng tập bị mở lại** do không đạt tiêu chuẩn Done:
+In a period with **20 Done items** per policy, **4 items in that cohort were reopened** for failing Done criteria:
 
 \[
 \text{Reopened rate}=\frac{4}{20}\times100\%=20\%
 \]
 
-Đây chỉ là chỉ số theo cách đo đã chọn. Nếu item được mở lại sau nhiều kỳ, phải nêu **cohort Done và cửa sổ theo dõi**. Không được đếm một item Done hai lần rồi chia không nhất quán.
+This reflects only the chosen definition. If items reopen periods later, specify **Done cohort and follow-up window**. Never count one Done item twice or mix denominators inconsistently.
 
-### 12.3. Không dùng dòng code bị sửa làm chỉ số rework duy nhất
+### 12.3. Never Use Changed Lines of Code as the Sole Rework Metric
 
-Số dòng thay đổi có thể phản ánh **format, refactor có ích, code generation hoặc thay đổi tên**, không tương đương số giờ mất hay mức tác động. Trong một bug nhỏ, một dòng code có thể gây hậu quả dữ liệu lớn; trong refactor chủ động, hàng trăm dòng sửa có thể giảm chi phí duy trì.
+Changed lines can reflect **formatting, helpful refactoring, code generation, or renaming**, bearing no direct link to lost hours or impact. In a subtle bug, one line can corrupt massive data; in proactive refactoring, hundreds of edited lines can lower future maintenance cost.
 
-## 13. Theo dõi các vòng lặp của một item
+## 13. Tracking an Item's Loops
 
-Khi cần đo rework, workflow nên ghi được **sự kiện quay lại** và **lý do**, nhưng không nhất thiết cần tạo thêm một cột cố định “Rework” cho mọi trường hợp.
+When measuring rework, workflows should log **backward transitions** and **reasons**, though a permanent "Rework" board column is not always required.
 
 ~~~mermaid
 flowchart LR
-    A["Đang làm"] --> B["Review"]
-    B --> C["Kiểm thử / tích hợp"]
-    C --> D["Done theo chính sách"]
-    B -- "Cần sửa" --> E["Làm lại: lý do + bằng chứng"]
-    C -- "Test thất bại" --> E
+    A["In Progress"] --> B["Review"]
+    B --> C["Testing / Integration"]
+    C --> D["Done per policy"]
+    B -- "Needs fixes" --> E["Rework: reason + evidence"]
+    C -- "Tests failed" --> E
     E --> A
-    D -- "Phát hiện chưa đạt Done" --> F["Reopened có lưu lịch sử"]
+    D -- "Found not meeting Done" --> F["Reopened with logged history"]
     F --> A
 ~~~
 
-### Một quy tắc phân biệt quan trọng
+### An Important Distinction Rule
 
-- **Review trả về trước khi Done:** Đây là **vòng sửa trong cùng item**, không phải “reopened từ Done”.
-- **Item đã Done, rồi phát hiện chưa đáp ứng điều kiện Done:** Có thể ghi **reopened**, theo chính sách.
-- **Increment đã đúng với yêu cầu cũ, sau đó có yêu cầu mới:** Thường tạo **item mới**, không mở lại ticket cũ chỉ để giữ dòng lịch sử.
+- **Review bounce-back before Done:** a **revision loop inside the same item**, not "reopened from Done."
+- **Item marked Done, then found failing Done criteria:** can be logged as **reopened**, per policy.
+- **Increment satisfied old requirements, followed by new demand:** usually create a **new item**, rather than reopening old tickets just to preserve thread history.
 
-Nếu board chỉ lưu cột cuối cùng mà không có lịch sử chuyển trạng thái, số vòng làm lại **không thể tái dựng chính xác**. Không nên tự ước lượng từ số comment PR rồi báo như số đo chắc chắn.
+If a board stores only the current column without transition history, rework loops **cannot be reconstructed accurately**. Never guess rework from PR comment counts and report it as hard measurement.
 
-## 14. Thiết kế dữ liệu sự kiện để đo chính xác
+## 14. Designing Event Data for Accurate Measurement
 
-Một hệ thống quản lý công việc có thể lưu lịch sử chuyển trạng thái và các sự kiện blocker/rework. Dữ liệu tối thiểu nên phục vụ **câu hỏi cải tiến**, không thu thập quá nhiều thông tin cá nhân.
+A work-tracking system can store state transitions and blocker/rework events. Minimal data should serve **improvement questions**, avoiding collecting excessive personal info.
 
-### 14.1. Sự kiện trạng thái
+### 14.1. State Events
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| item_id | ID item ổn định, không thay đổi khi chuyển cột |
-| event_id | ID sự kiện để loại bản ghi trùng |
-| event_time | Thời điểm sự kiện trong UTC hoặc chuẩn nhất quán |
-| event_type | STARTED, STATE_CHANGED, BLOCKED, UNBLOCKED, REWORK_STARTED, REWORK_ENDED, DONE, REOPENED... |
-| from_state / to_state | Trạng thái trước/sau nếu áp dụng |
-| reason_code | Nhóm nguyên nhân theo chính sách; có thể để rỗng nếu không áp dụng |
-| workflow_version | Phiên bản chính sách cột/start/finish nếu workflow đã thay đổi |
-| note_ref | Liên kết tới bằng chứng/thảo luận cần thiết, hạn chế sao chép dữ liệu nhạy cảm |
+| `item_id` | Stable item ID, unchanged across column moves |
+| `event_id` | Event ID to deduplicate retries |
+| `event_time` | Event timestamp in UTC or consistent standard |
+| `event_type` | `STARTED`, `STATE_CHANGED`, `BLOCKED`, `UNBLOCKED`, `REWORK_STARTED`, `REWORK_ENDED`, `DONE`, `REOPENED`... |
+| `from_state` / `to_state` | Prior/next state if applicable |
+| `reason_code` | Cause group per policy; empty if inapplicable |
+| `workflow_version` | Column/start/finish policy version if workflow evolved |
+| `note_ref` | Link to needed evidence/discussion; avoid copying sensitive data |
 
-Các tên sự kiện chỉ là **đề xuất minh họa**. Không có event schema bắt buộc chung cho Scrum hay Kanban.
+Event names are **illustrative suggestions only**. Neither Scrum nor Kanban mandates a universal event schema.
 
-### 14.2. Ví dụ một bản ghi blocker
+### 14.2. Example Blocker Record
 
 ~~~json
 {
@@ -512,128 +512,128 @@ Các tên sự kiện chỉ là **đề xuất minh họa**. Không có event sc
 }
 ~~~
 
-Ở Việt Nam (UTC+07), **02:00 UTC tương ứng 09:00 giờ địa phương** cùng ngày. Ví dụ trên chỉ minh họa kỹ thuật timestamp, không chứa dữ liệu thật.
+In Vietnam (UTC+07), **02:00 UTC equals 09:00 local time** the same day. The example illustrates timestamp handling only, containing no real data.
 
-### 14.3. Cách đo chồng lấp
+### 14.3. Handling Overlaps
 
-Một thuật toán khái niệm tính blocked time:
+A conceptual algorithm to compute blocked time:
 
 ~~~text
 Input:
   work_start, work_end_or_snapshot
-  danh sách blocker interval [start, end)
+  list of blocker intervals [start, end)
 
-1. Với mỗi khoảng:
-   - Nếu end rỗng: dùng snapshot hiện tại.
-   - Giới hạn start/end trong [work_start, work_end_or_snapshot).
-   - Bỏ khoảng không có độ dài dương.
-2. Sắp xếp các khoảng theo start tăng dần.
-3. Hợp nhất các khoảng giao nhau hoặc tiếp giáp.
-4. Cộng độ dài của các khoảng sau hợp nhất.
+1. For each interval:
+   - If end is empty: use current snapshot.
+   - Clamp start/end to [work_start, work_end_or_snapshot).
+   - Discard intervals without positive duration.
+2. Sort intervals by ascending start.
+3. Merge overlapping or adjacent intervals.
+4. Sum durations of merged intervals.
 
 Output:
-  blocked_duration thực tế (không cộng trùng thời gian)
+  actual blocked_duration (no double-counted time)
 ~~~
 
-Các khoảng **nửa mở [start, end)** giúp tránh vấn đề đếm một mốc chung hai lần. Nếu muốn phân tích **tổng duration theo lý do**, phải tính báo cáo riêng; tổng theo lý do có thể lớn hơn blocked duration item khi hai lý do trùng thời gian.
+**Half-open intervals [start, end)** avoid counting boundary points twice. To analyze **total duration by cause**, generate a separate breakdown; sums by cause can exceed item blocked duration when two causes overlap.
 
-### 14.4. Kiểm tra dữ liệu đầu vào
+### 14.4. Input Data Validation
 
-- Không có blocker kết thúc trước thời điểm bắt đầu.
-- Không có DONE trước START theo cùng workflow.
-- Một item có ID ổn định và các event không bị nhân đôi do retry.
-- Khi quay lại từ Done, có lưu lý do và cửa sổ theo dõi.
-- Khi đổi tên trạng thái, mapping lịch sử còn giải thích được.
-- Khi item bị hủy/loại khỏi phạm vi, chính sách thống kê được ghi rõ.
+- No blocker ending before its start time.
+- No DONE before START under the same workflow.
+- Stable `item_id` with events deduplicated across retries.
+- When reopened from Done, reason and observation window recorded.
+- When renaming states, historical mappings remain interpretable.
+- When items are canceled/excluded, statistical policies documented.
 
-Đừng cố tạo dashboard chính xác đến từng phút khi đội chỉ cập nhật thủ công cuối ngày; cần **phù hợp độ chính xác của dữ liệu**.
+Do not build minute-by-minute dashboards when the team updates tickets manually at day-end; **match precision to data accuracy**.
 
-## 15. Bộ dữ liệu xuyên suốt: đọc age, blocked và rework
+## 15. End-to-End Dataset: Reading Age, Blocked, and Rework
 
-Giả sử snapshot lúc **09:00 ngày 23/11/2026, UTC+07**. Đội dùng **ngày lịch**, item bắt đầu từ “Đang làm” và hoàn thành khi đạt chính sách Done.
+Assume a snapshot at **09:00 on 23/11/2026, UTC+07**. The team uses **calendar days**, items start at "In Progress," and finish upon meeting Done policy.
 
-### 15.1. Item đang mở
+### 15.1. Open Items
 
-| Item | Bắt đầu (09:00) | Trạng thái hiện tại | Age | Blocked time theo hợp khoảng | Vòng rework trước Done |
+| Item | Started (09:00) | Current state | Age | Union blocked time | Pre-Done rework loops |
 | --- | --- | --- | ---: | ---: | ---: |
-| **A – Tiếp tục học** | 14/11 | Kiểm thử | **9 ngày** | **4 ngày** | 1 |
-| **B – Sửa nhãn giao diện** | 20/11 | Đang làm | **3 ngày** | **0 ngày** | 0 |
-| **C – Tích hợp API tiến độ** | 11/11 | Chờ đối tác | **12 ngày** | **7 ngày** | 2 |
-| **D – Đối soát tiến độ** | 18/11 | Review | **5 ngày** | **1 ngày** | 0 |
+| **A – Resume Learning** | 14/11 | Testing | **9 days** | **4 days** | 1 |
+| **B – Fix UI Label** | 20/11 | In Progress | **3 days** | **0 days** | 0 |
+| **C – Progress API Integration** | 11/11 | Waiting on partner | **12 days** | **7 days** | 2 |
+| **D – Progress Reconciliation** | 18/11 | Review | **5 days** | **1 day** | 0 |
 
-Tổng WIP trong phạm vi đang mở là **4 item**. Các item này **chưa có cycle time hoàn thành**, vì chưa Done.
+Total open WIP in scope is **4 items**. These items **do not yet have completed cycle times**, because they are not Done.
 
-Blocked ratio lần lượt:
+Blocked ratios:
 
-- A: **4/9 ≈ 44,4%**.
+- A: **4/9 ≈ 44.4%**.
 - B: **0/3 = 0%**.
-- C: **7/12 ≈ 58,3%**.
+- C: **7/12 ≈ 58.3%**.
 - D: **1/5 = 20%**.
 
-**Lưu ý:** Ngay cả B có blocked ratio 0% vẫn có thể chờ review bình thường hoặc gặp rủi ro chưa được đánh dấu. Tỷ lệ 0% chỉ nói **không có khoảng blocked được ghi theo chính sách**, không chứng minh không có chờ.
+**Note:** Even B with a 0% blocked ratio could still sit in normal review wait or hold unflagged risk. 0% merely states **no blocked interval was logged under policy**, not zero waiting.
 
-### 15.2. Item đã hoàn thành
+### 15.2. Completed Items
 
-| Item | Bắt đầu | Done | Cycle time | Blocked time | Rework |
+| Item | Started | Done | Cycle time | Blocked time | Rework |
 | --- | --- | --- | ---: | ---: | --- |
-| **E – Sửa lỗi tiến độ** | 10/11 09:00 | 17/11 09:00 | **7 ngày** | **2 ngày** | 1 vòng trước Done |
-| **F – Cải thiện trạng thái rỗng** | 12/11 09:00 | 16/11 09:00 | **4 ngày** | **0 ngày** | 0 vòng |
+| **E – Fix progress bug** | 10/11 09:00 | 17/11 09:00 | **7 days** | **2 days** | 1 pre-Done loop |
+| **F – Improve empty state** | 12/11 09:00 | 16/11 09:00 | **4 days** | **0 days** | 0 loops |
 
-Tỷ lệ blocked trong cycle time: E **2/7 ≈ 28,6%**, F **0/4 = 0%**. Mẫu chỉ hai item Done **không đủ** để kết luận tốc độ giao điển hình hay dự báo tin cậy cho tương lai.
+Blocked share of cycle time: E **2/7 ≈ 28.6%**, F **0/4 = 0%**. A sample of only two Done items **is insufficient** to establish typical delivery speed or forecast reliably.
 
-### 15.3. Phân tích chung
+### 15.3. Joint Analysis
 
-Nhìn bảng, có thể thấy:
+From the tables:
 
-1. **C** là item già nhất và blocked nhiều nhất; cần xem **ai đang có quyền giải quyết phụ thuộc API**, mức ảnh hưởng và cách giảm phạm vi.
-2. **A** có hai blocker chồng lấp; cần đánh giá **khi một blocker được gỡ, blocker còn lại có ngăn item tiến hay không**.
-3. **C** có hai vòng rework; cần hỏi nguyên nhân cùng nhau: hợp đồng API thiếu rõ hay test tích hợp phát hiện muộn?
-4. **D** đang Review; blocker một ngày không giải thích toàn bộ age năm ngày. Có thể có chờ thông thường hoặc công việc khác.
-5. Không thể kết luận rằng “WIP 4 là đúng”, “age 12 là thất bại” hoặc “C do người phụ trách làm chậm” chỉ từ bảng.
+1. **C** is oldest and most blocked; ask **who holds authority to resolve the API dependency**, its impact, and how to narrow scope.
+2. **A** has two overlapping blockers; assess **whether clearing one blocker still leaves the other blocking progress**.
+3. **C** had two rework loops; examine causes together: vague API contract or late-caught integration tests?
+4. **D** sits in Review; a one-day blocker does not explain five days of age. Normal queue wait or other work may exist.
+5. One cannot conclude "WIP 4 is right," "age 12 is failure," or "C is slow due to assignee" from the table alone.
 
-## 16. Đọc mối quan hệ giữa age, blocked và rework
+## 16. Reading Relationships Among Age, Blocked, and Rework
 
-Ba tín hiệu thường xuất hiện cùng nhau nhưng **không phải quan hệ nhân quả tự động**.
+These three signals frequently co-occur, yet **have no automatic causal link**.
 
-### Kịch bản 1 — Age cao, blocked cao, rework thấp
+### Scenario 1 — High Age, High Blocked, Low Rework
 
-Ví dụ story chờ hợp đồng API sáu ngày nhưng code chưa phải sửa nhiều.
+Example: a story waits six days for an API contract while code required few edits.
 
-**Giả thuyết:** Phụ thuộc và quyền quyết định đang làm chậm flow.
+**Hypothesis:** Dependencies and decision bottlenecks are slowing flow.
 
-**Cần xem:** Timeline blocker, phản hồi đối tác, khả năng sử dụng contract test/mock có giới hạn, có việc nào khác có thể hoàn tất an toàn.
+**What to check:** Blocker timeline, partner responsiveness, bounded contract tests/mocks, and whether other items can finish safely.
 
-### Kịch bản 2 — Age cao, blocked thấp, rework cao
+### Scenario 2 — High Age, Low Blocked, High Rework
 
-Ví dụ story nhiều lần bị trả lại từ Review/Test nhưng không đánh dấu blocked.
+Example: a story bounces repeatedly from Review/Test without being flagged blocked.
 
-**Giả thuyết:** Tiêu chí chấp nhận chưa rõ, thiếu test, PR lớn hoặc chất lượng tích hợp.
+**Hypothesis:** Unclear acceptance criteria, missing tests, huge PRs, or integration quality issues.
 
-**Cần xem:** Lý do rework, vòng trả lại, lỗi kỹ thuật, chính sách Done và những câu hỏi nghiệp vụ chưa chốt.
+**What to check:** Rework reasons, bounce loops, technical bugs, Done rules, and unsettled business questions.
 
-### Kịch bản 3 — Age cao, blocked thấp, rework thấp
+### Scenario 3 — High Age, Low Blocked, Low Rework
 
-Có thể item quá lớn, được triển khai theo một batch dài, hoặc đang ở hàng chờ không bị đánh dấu blocked. Cần kiểm tra **kích thước, thời gian từng trạng thái và khả năng chia lát cắt**.
+The item may be too big, implemented in a long batch, or sitting in unflagged queues. Check **size, time per state, and slicing options**.
 
-### Kịch bản 4 — Age thấp nhưng rủi ro rất cao
+### Scenario 4 — Low Age, Very High Risk
 
-Một bug lộ dữ liệu mới được phát hiện hôm nay có age thấp. Tuy nhiên mức nghiêm trọng khiến nó cần được xử lý **trước nhiều story già hơn**. Quyết định phải kết hợp **giá trị, mức rủi ro và chính sách dịch vụ**.
+A data-leak bug discovered today has low age. Still, its severity demands handling **ahead of older routine stories**. Decisions must combine **value, risk, and service policies**.
 
-### Kịch bản 5 — Blocked giảm nhưng rework tăng
+### Scenario 5 — Blocked Drops While Rework Rises
 
-Đội bỏ bước làm rõ và review để item “không bị chặn”, rồi phải sửa sau test hoặc production. Dashboard blocked time đẹp hơn nhưng **chất lượng và tổng chi phí thay đổi có thể xấu đi**. Phải xem cả hai chỉ số và guardrail.
+The team skips clarification and review so items stay "unblocked," then fixes defects after testing or in production. The blocked-time dashboard looks prettier while **quality and total cost of change worsen**. Watch both metrics and guardrails.
 
-## 17. Trực quan hóa ba tín hiệu
+## 17. Visualizing the Three Signals
 
-### 17.1. Aging WIP chart
+### 17.1. Aging WIP Chart
 
-Trục ngang là trạng thái công việc; trục dọc là tuổi từ start point. Mỗi chấm là một item đang mở. Có thể đặt các đường tham chiếu từ phân bố cycle time lịch sử cho **cùng loại item**.
+Horizontal axis is workflow state; vertical axis is age since start point. Each dot is one open item. Reference lines from historical cycle time distributions for **the same item type** can be overlaid.
 
-**Ứng dụng:** Phát hiện item ở Review hoặc Test đã lâu, không chỉ các item “Đang làm” gần đây.
+**Use:** Spot items lingering in Review or Testing, not just recent "In Progress" items.
 
-### 17.2. Blocker timeline
+### 17.2. Blocker Timeline
 
-Hiển thị các dải thời gian blocker theo từng item, có màu hoặc nhãn theo nguyên nhân.
+Displays blocker spans per item, colored or labeled by cause.
 
 ~~~text
 Item A:  START |-- work --|======= blocked =======|-- test --| SNAPSHOT
@@ -643,483 +643,483 @@ Item A:  START |-- work --|======= blocked =======|-- test --| SNAPSHOT
 Item C:  START |-- block API --|-- work --|-- block ENV --| SNAPSHOT
 ~~~
 
-Khi hai nguyên nhân chồng nhau, timeline giúp đội biết **gỡ một nguyên nhân chưa đủ**. Cần hiển thị timestamp thật nếu tính blocked duration; sơ đồ trên chỉ mô tả ý tưởng.
+When two causes overlap, a timeline shows **clearing one cause is not enough**. Use real timestamps when computing blocked duration; the sketch illustrates the concept only.
 
-### 17.3. Rework loop / chuyển trạng thái
+### 17.3. Rework Loop / State Transitions
 
-Theo dõi các lần:
+Track sequences like:
 
-> Đang làm → Review → Đang làm → Review → Test → Đang làm → Test → Done.
+> In Progress → Review → In Progress → Review → Test → In Progress → Test → Done.
 
-Hãy ghi **vì sao vòng quay lại xảy ra**, không chỉ số mũi tên. Một vòng sửa nhỏ do review đúng lúc có thể ngăn lỗi production lớn, vì vậy **số vòng review tăng không tự đồng nghĩa chất lượng xấu**.
+Record **why backward loops happened**, not just arrow counts. One small fix caught by a timely review can prevent a major production bug, so **more review rounds do not automatically mean worse quality**.
 
-### 17.4. Biểu đồ xu hướng theo tuần
+### 17.4. Weekly Trend Charts
 
-Có thể xem:
+Helpful views include:
 
-- Phân bố cycle time của item **đã Done** theo ngày hoàn tất.
-- WIP và age của item **đang mở** theo snapshot.
-- Tổng và phân bố blocked duration theo **nhóm nguyên nhân**.
-- Tỷ lệ item có rework hoặc reopened theo **cohort và chính sách nhất quán**.
+- Cycle time distribution of **Done** items by completion date.
+- WIP and age of **open** items by snapshot.
+- Total and distribution of blocked duration by **cause group**.
+- Share of items with rework or reopenings by **cohort and consistent policy**.
 
-Không nên đặt các đường có **mẫu số và đơn vị khác nhau** trên cùng trục rồi so trực tiếp như một con số đo cùng hiện tượng.
+Do not plot series with **different denominators and units** on one axis to compare directly as the same phenomenon.
 
-## 18. Đưa số liệu vào Daily Scrum hoặc buổi quản lý flow
+## 18. Bringing Metrics Into Daily Scrum or Flow Reviews
 
-Một cuộc họp theo luồng nên đi từ **việc cần hành động**, không phải lượt báo cáo cá nhân:
+A flow-focused meeting should run on **actionable items**, not individual status reports:
 
-1. Item nào đang ở **tuổi cao hoặc vượt kỳ vọng**?
-2. Item nào **hiện blocked**, vì sao và cần ai phối hợp?
-3. Có bao nhiêu việc đang Review/Test cần giúp để **hoàn tất**?
-4. Những vòng rework gần đây có chỉ ra **điều kiện chất lượng hoặc yêu cầu bị hiểu sai**?
-5. Có nguy cơ đối với **Sprint Goal, Product Goal hoặc dịch vụ khách hàng** không?
-6. Hành động rõ nhất trước buổi kiểm tra tiếp theo là gì?
+1. Which items have **high age or exceed expectations**?
+2. Which items are **currently blocked**, why, and who needs to coordinate?
+3. How many items in Review/Test need help to **finish**?
+4. Do recent rework loops indicate **misunderstood quality or requirement criteria**?
+5. Are there risks to the **Sprint Goal, Product Goal, or customer service**?
+6. What is the clearest action before the next check-in?
 
-### Ví dụ cuộc trao đổi ngắn
+### Example Brief Conversation
 
-> **Developer:** “Item C đã 12 ngày, trong đó bảy ngày blocked. Đối tác chưa trả lời quy tắc ghi tiến độ khi request đến trễ.”
+> **Developer:** "Item C is at 12 days, seven of them blocked. The partner hasn't confirmed the progress-write rule for late requests."
 >
-> **Product Owner/đầu mối sản phẩm:** “Tôi sẽ phối hợp đầu mối đối tác chốt ví dụ nghiệp vụ trong hôm nay. Nếu không có câu trả lời, mình xem lại lát cắt nào có thể giao độc lập.”
+> **Product Owner / Product lead:** "I'll sync with the partner lead to lock the business example today. If there's no answer, let's check which slice can ship independently."
 >
-> **Tester:** “Hai vòng rework trước đều vì xử lý request trùng. Tôi đề xuất viết contract test cho trường hợp đó sau khi quy tắc được chốt.”
+> **Tester:** "Both earlier rework loops came from duplicate requests. I suggest writing a contract test for that case once the rule is locked."
 >
-> **Developer khác:** “Tôi sẽ giúp kiểm tra hợp đồng và review PR hiện có thay vì kéo một story mới.”
+> **Another Developer:** "I'll help verify the contract and review open PRs instead of pulling a new story."
 
-Cuộc họp có **quyết định, người phối hợp và điểm xem lại**. Điều này có giá trị hơn việc từng người đọc “hôm qua làm gì, hôm nay làm gì” mà không thay đổi flow.
+The meeting yields **decisions, collaborators, and a follow-up point**. That delivers far more value than reciting "what I did yesterday, what I'll do today" without changing flow.
 
-### Không áp đặt Daily Scrum lên mọi đội
+### Do Not Force Daily Scrum on Non-Scrum Teams
 
-Trong Scrum, **Daily Scrum là sự kiện 15 phút cho Developers** để kiểm tra tiến triển tới Sprint Goal và điều chỉnh Sprint Backlog. Dữ liệu age/blocked/rework có thể giúp hoạt động này, nhưng không biến nó thành cuộc họp chỉ báo cáo KPI.
+In Scrum, the **Daily Scrum is a 15-minute event for Developers** to inspect progress toward the Sprint Goal and adapt the Sprint Backlog. Age/blocked/rework data can assist this event without turning it into a KPI readout meeting.
 
-Đội flow-first theo Kanban có thể tổ chức buổi điều phối hằng ngày theo nhu cầu, không cần gọi đó là Daily Scrum nếu không thực hành Scrum đầy đủ.
+Flow-first Kanban teams can hold daily coordination syncs as needed without calling them Daily Scrums if not practicing full Scrum.
 
-## 19. Chẩn đoán nguyên nhân hệ thống thay vì quy lỗi
+## 19. Diagnosing System Causes Instead of Assigning Blame
 
-### 19.1. Dùng câu hỏi “vì sao” có kiểm chứng
+### 19.1. Asking Verifiable "Why" Questions
 
-Ví dụ:
+Example:
 
-> “Vì sao item bị trả lại ba lần?”
+> "Why did the item bounce back three times?"
 
-Không nên dừng ở câu “developer viết sai”. Hỏi tiếp:
+Do not stop at "developer coded it wrong." Ask further:
 
-- Tiêu chí chấp nhận có ví dụ về quyền truy cập không?
-- Có test tích hợp thực hiện trên session đổi tài khoản không?
-- Reviewer có đủ ngữ cảnh và năng lực không?
-- PR có quá lớn, lỗi được phát hiện chỉ ở cuối?
-- API đối tác có hợp đồng phù hợp không?
-- Có cần đổi Definition of Done/chính sách kiểm chứng hay không?
+- Did acceptance criteria include authorization examples?
+- Were integration tests run for account-switching sessions?
+- Did the reviewer have sufficient context and capacity?
+- Was the PR so huge that bugs were caught only at the end?
+- Did the partner API have an adequate contract?
+- Should Definition of Done or verification policies change?
 
-**5 Whys** có thể giúp tìm hiểu chuỗi nguyên nhân, nhưng không bảo đảm luôn có một “nguyên nhân gốc” duy nhất. Nhiều vấn đề Agile do **nhiều yếu tố tương tác**.
+**5 Whys** can uncover causal chains, though there is rarely one lone "root cause." Many Agile problems arise from **multiple interacting factors**.
 
-### 19.2. Bảng từ tín hiệu tới thử nghiệm
+### 19.2. From Signals to Experiments Table
 
-| Quan sát | Giả thuyết | Thử nghiệm nhỏ | Bằng chứng cần xem |
+| Observation | Hypothesis | Small experiment | Evidence to watch |
 | --- | --- | --- | --- |
-| Item già và blocked do review | Reviewer quá tải hoặc PR lớn | Pair/swarm review, chia PR nhỏ hợp lý | Age ở Review, blocked duration, lỗi bỏ sót |
-| Blocked vì API đối tác lặp lại | Hợp đồng được làm rõ quá muộn | Ví dụ trước khi kéo việc, contract test | Số blocker API, rework tích hợp, cycle time |
-| Rework do phân quyền cao | Test trường hợp âm tính được viết muộn | Example Mapping + test auth sớm | Lỗi review/test, lỗi thoát ra production |
-| Reopened tăng sau Done | DoD hoặc kiểm tra tích hợp chưa đủ | Kiểm tra DoD, tích hợp thường xuyên, review độc lập | Reopened theo cohort và chất lượng |
-| Age cao nhưng không có blocked | Item quá lớn hoặc hàng chờ không hiển thị | Chia lát cắt, minh bạch trạng thái chờ | Phân bố age, throughput, thời gian trạng thái |
-| Blocked giảm nhưng lỗi tăng | Đội bỏ bước an toàn để nhanh hơn | Khôi phục guardrail, đo nguyên nhân | Lỗi nghiêm trọng, rework, outcome |
+| Aging and blocked in review | Reviewer overloaded or oversized PRs | Pair/swarm review, sensibly smaller PRs | Age in Review, blocked duration, escaped bugs |
+| Repeatedly blocked by partner API | Contracts clarified too late | Examples before pulling work, contract tests | API blocker count, integration rework, cycle time |
+| High authorization rework | Negative cases tested too late | Example Mapping + early auth tests | Review/test bugs, production escapes |
+| Rising reopenings after Done | DoD or integration checks insufficient | Audit DoD, integrate often, independent review | Reopened by cohort and quality |
+| High age without blocked flags | Item too big or hidden queues | Slice smaller, expose wait states | Age distribution, throughput, time per state |
+| Blocked drops while bugs rise | Team skipping safety checks for speed | Restore guardrails, diagnose cause | Severe bugs, rework, outcomes |
 
-**Cải tiến là giả thuyết phải kiểm chứng**, không phải tự động chọn giải pháp “thuê thêm người” hoặc “họp nhiều hơn”.
+**Improvement is a testable hypothesis**, not defaulting to "hire more people" or "hold more meetings."
 
-## 20. Thử nghiệm 1: ưu tiên hoàn tất và giảm WIP
+## 20. Experiment 1: Prioritize Finishing and Reduce WIP
 
-### 20.1. Bối cảnh
+### 20.1. Context
 
-Đội có nhiều story đang làm song song, review và test bị nghẽn. Tuổi hạng mục cao, nhưng developers tiếp tục kéo việc mới khi vừa viết xong code.
+The team has many parallel stories, congested review and testing. Item age is high, yet developers keep pulling new work as soon as coding finishes.
 
-### 20.2. Giả thuyết
+### 20.2. Hypothesis
 
-> “Nếu giảm việc bắt đầu mới và hỗ trợ hoàn tất item già ở Review/Test trước, chúng ta có thể giảm cycle time và age của hạng mục đang mở mà không tăng rework hay lỗi production.”
+> "If we curb new starts and help finish aging items in Review/Test first, we can lower cycle time and open item age without increasing rework or production bugs."
 
-### 20.3. Chính sách thử
+### 20.3. Trial Policy
 
-- Minh bạch điểm start/finish và WIP.
-- Đặt giới hạn WIP thử nghiệm ở “Đang làm”/“Review” dựa trên năng lực thật, không sao chép mức của đội khác.
-- Khi cột đạt giới hạn, ưu tiên review, test, gỡ blocker hoặc chia việc cho dễ hoàn tất.
-- Với item già, xác định rủi ro và hành động cụ thể trước khi kéo thêm item.
-- Giữ cơ chế xử lý sự cố khẩn và chất lượng bắt buộc, không bỏ DoD.
+- Make start/finish points and WIP transparent.
+- Trial WIP limits on "In Progress"/"Review" grounded in real capacity, not copied from another team.
+- When a column hits its cap, prioritize review, testing, unblocking, or splitting to finish.
+- For aging items, specify risks and concrete actions before pulling more.
+- Keep urgent-incident mechanisms and mandatory quality; never drop DoD.
 
-### 20.4. Đo kết quả
+### 20.4. Measuring Results
 
-- **Work item age:** Các item tồn lâu có được xử lý?
-- **Cycle time:** Phân bố của item mới Done có thay đổi sau đủ kỳ?
-- **Blocked:** Có giảm số lần chờ và duration ở Review/Test?
-- **Rework:** Có phát sinh nhiều vòng sửa vì đẩy nhanh review không?
-- **Guardrail:** Lỗi sản xuất, overtime, chất lượng test và khả năng phục vụ việc khẩn.
+- **Work item age:** did long-lingering items get resolved?
+- **Cycle time:** did the distribution of newly Done items shift after sufficient periods?
+- **Blocked:** did wait counts and duration in Review/Test drop?
+- **Rework:** did rushing reviews trigger extra revision loops?
+- **Guardrails:** production bugs, overtime, test quality, and urgent-service responsiveness.
 
-**Một tuần throughput giảm chưa chắc là thất bại** nếu đội đang giải quyết item già bị tồn. Ngược lại, throughput tăng đột biến do đóng nhiều bug nhỏ không chứng minh chính sách WIP là nguyên nhân.
+**One week of lower throughput is not automatically failure** if the team is clearing old backlog items. Conversely, a throughput spike from closing tiny bugs does not prove the WIP policy caused it.
 
-## 21. Thử nghiệm 2: giảm blocker và rework do hợp đồng API
+## 21. Experiment 2: Cutting Blockers and Rework from API Contracts
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Một phần lớn các item tích hợp tiến độ chờ bên đối tác xác nhận contract. Khi bắt đầu code lại phát hiện quy tắc “request nào thắng” chưa rõ, phải sửa nhiều lần.
+Many progress-integration items wait for a partner team to confirm contracts. Once coding starts, rules on "which request wins" turn out unclear, forcing repeated rewrites.
 
-### 21.2. Cách thử
+### 21.2. How to Experiment
 
-1. Trong refinement, Product Owner/người có quyền quyết định cùng developer và tester làm rõ vài ví dụ nghiệp vụ.
-2. Định nghĩa **các tình huống về idempotency, request đến muộn, quyền truy cập và lỗi API**.
-3. Viết **contract test** và một ví dụ tích hợp trước khi triển khai một phần lớn.
-4. Kéo user story vào “Đang làm” khi **đủ điều kiện bắt đầu** theo chính sách; nếu cần khám phá, tạo spike giới hạn rõ đầu ra.
-5. Pair ở phần bất định, tích hợp qua CI sớm và giữ DoD.
+1. During refinement, Product Owner/decision-maker joins developer and tester to clarify concrete business examples.
+2. Define **scenarios for idempotency, late requests, access permissions, and API errors**.
+3. Write **contract tests** and one integration example before broad implementation.
+4. Pull user stories into "In Progress" when **ready to start** per policy; if discovery is needed, create a timeboxed spike with explicit output.
+5. Pair on uncertain parts, integrate early via CI, and honor DoD.
 
-### 21.3. Dữ liệu cần xem
+### 21.3. Data to Inspect
 
-| Tín hiệu | Điều muốn biết |
+| Signal | What to learn |
 | --- | --- |
-| Blocker loại API | Số lần và thời gian chờ theo loại công việc có giảm? |
-| Rework do contract | Có bớt vòng sửa vì hiểu sai/hợp đồng đổi sau khi code? |
-| Age item tích hợp | Item có tiến đến Done ổn định hơn không? |
-| Integration test / CI | Lỗi được phát hiện sớm hơn và có giảm flaky? |
-| Chất lượng người dùng | Có sai tiến độ hoặc lộ quyền không? |
-| Phản hồi đối tác | Hợp đồng và quyền quyết định đã rõ hơn chưa? |
+| API-type blockers | Did count and wait time drop for this work type? |
+| Contract rework | Fewer revision loops from post-code contract changes/misunderstandings? |
+| Integration item age | Do items advance toward Done more steadily? |
+| Integration tests / CI | Are defects caught sooner with less flakiness? |
+| User quality | Any progress corruption or permission leaks? |
+| Partner responsiveness | Are contracts and decision rights clearer? |
 
-### 21.4. Một kết luận có trách nhiệm
+### 21.4. A Responsible Conclusion
 
-Nếu blocked duration giảm nhưng rework vẫn cao, có thể hợp đồng đã được phản hồi nhanh hơn nhưng **yêu cầu nghiệp vụ và test chưa đủ rõ**. Đội cần điều tra điều mới học được, không đơn giản kết luận thử nghiệm “thành công 100%”.
+If blocked duration falls while rework remains high, contracts may be answered faster yet **business criteria and tests remain under-specified**. Investigate the new finding rather than declaring the trial "100% successful."
 
-## 22. Tình huống xuyên suốt: cải tiến luồng “Tiếp tục học”
+## 22. End-to-End Case Study: Improving the "Continue Learning" Flow
 
-### 22.1. Bối cảnh
+### 22.1. Context
 
-Một Scrum Team phát triển nền tảng học tập, có **Product Goal** là giúp học viên tiếp tục học đáng tin cậy trên thiết bị thường dùng. Sprint Goal đang hướng tới:
+A Scrum Team builds a learning platform with a **Product Goal** to help learners reliably continue studying on common devices. The Sprint Goal aims toward:
 
-> “Học viên đã đăng nhập mở được đúng bài gần nhất còn quyền, với trạng thái lỗi và lưu tiến độ rõ.”
+> "Signed-in learners open the exact latest permitted lesson, with clear error and progress-saving states."
 
-Đội bắt đầu thấy nhiều story ở trạng thái Review/Test nhưng rất ít phần mềm được tích hợp đủ điều kiện Done.
+The team starts seeing many stories piling up in Review/Test with very little software integrated to meet Done.
 
-### 22.2. Dữ liệu bốn tuần đầu (giả định)
+### 22.2. First Four Weeks Data (Hypothetical)
 
-| Tuần | Throughput Done | WIP trung bình | Item từng blocked | Tín hiệu rework |
+| Week | Done throughput | Average WIP | Items ever blocked | Rework signals |
 | --- | ---: | ---: | ---: | --- |
-| 1 | 4 | 10 | 3 | Hai vòng sửa API |
-| 2 | 3 | 12 | 4 | Một PR bị trả vì thiếu phân quyền |
-| 3 | 5 | 11 | 3 | Test tích hợp không ổn định |
-| 4 | 4 | 11 | 4 | Hai item sửa lại sau review |
-| **Tổng/trung bình** | **16 Done / 4 mỗi tuần** | **11** | Các kỳ không tự được cộng thành số item duy nhất | Cần phân loại có chính sách |
+| 1 | 4 | 10 | 3 | Two API revision rounds |
+| 2 | 3 | 12 | 4 | One PR bounced for missing auth check |
+| 3 | 5 | 11 | 3 | Flaky integration tests |
+| 4 | 4 | 11 | 4 | Two items revised after review |
+| **Total/average** | **16 Done / 4 per week** | **11** | Periods cannot simply sum into unique items | Needs policy-based classification |
 
-Với các con số này, chưa có cơ sở kết luận Scrum đang sai hoặc team thiếu một developer. Cần xem tuổi item đang mở, blocker cụ thể, loại rework và khác biệt giữa item.
+From these numbers alone, there is no basis to conclude Scrum is broken or the team needs another developer. Inspect open item ages, concrete blockers, rework types, and item differences.
 
-### 22.3. Phân tích sâu một snapshot
+### 22.3. Deep Dive on a Snapshot
 
-Ngày 23/11, item C tích hợp API đã **12 ngày**, blocked **7 ngày**, có **hai vòng làm lại** trước Done. Nhóm tìm thấy:
+On 23/11, API integration item C is **12 days old**, blocked **7 days**, with **two pre-Done rework loops**. The team discovers:
 
-- Quy tắc “cập nhật muộn từ thiết bị offline” chưa có ví dụ được xác nhận.
-- Contract test giữa ứng dụng và API đối tác thiếu trường hợp xung đột.
-- Người review duy nhất cho module này phải xử lý sự cố production.
+- The rule for "late updates from offline devices" lacked confirmed examples.
+- Contract tests between the app and partner API missed conflict scenarios.
+- The lone reviewer for this module was pulled onto a production incident.
 
-Đây là **ba giả thuyết có liên hệ**, chưa chứng minh một nguyên nhân duy nhất. Nhóm trao đổi với người liên quan và kiểm tra các sự kiện thực tế.
+These are **three linked hypotheses**, not proof of a single cause. The team talks with stakeholders and audits actual events.
 
-### 22.4. Quyết định thử nghiệm
+### 22.4. Trial Decision
 
-Trong bốn tuần tiếp theo:
+Over the next four weeks:
 
-1. Chia story tích hợp API thành lát cắt có thể kiểm chứng độc lập.
-2. Chốt ví dụ nghiệp vụ/contract trước khi kéo phần phụ thuộc lớn vào “Đang làm”.
-3. Pair developer hiểu API và người hiểu test/định danh để chia sẻ tri thức.
-4. Giới hạn WIP trong Review và xử lý item già trước khi bắt đầu thêm.
-5. Ghi blocker theo nguyên nhân, lưu sự kiện rework với dấu thời gian.
-6. Giữ DoD, test phân quyền và chính sách xử lý dữ liệu an toàn.
+1. Split API integration stories into independently verifiable slices.
+2. Lock business/contract examples before pulling heavy dependencies into "In Progress."
+3. Pair the API-savvy developer with testing/auth specialists to share knowledge.
+4. Cap WIP in Review and finish aging items before starting new ones.
+5. Log blockers by cause and store rework events with timestamps.
+6. Preserve DoD, permission tests, and safe data-handling policies.
 
-### 22.5. Kết quả giả định
+### 22.5. Hypothetical Results
 
-| Chỉ số | Bốn tuần trước | Bốn tuần thử | Cách diễn giải |
+| Metric | Prior four weeks | Trial four weeks | Interpretation |
 | --- | ---: | ---: | --- |
-| Throughput | 16 item | 19 item | Có tín hiệu tăng, cần kiểm tra loại item |
-| WIP trung bình | 11 | 8 | Lượng việc đồng thời giảm |
-| Cycle time trung vị | 10 ngày | 8 ngày | Phân bố có thể dịch chuyển, cần xem đuôi dài |
-| Median blocked duration của item từng blocked | 4 ngày | 2 ngày | Cần xem số item và chính sách ghi blocker |
-| Item có rework / item Done | 8/16 = 50% | 6/19 ≈ 31,6% | Mẫu ngắn, định nghĩa phải nhất quán |
-| Lỗi nghiêm trọng thoát ra production | 1 | 1 | Không đủ dữ liệu để kết luận rủi ro giảm |
+| Throughput | 16 items | 19 items | Upward signal; check item types |
+| Average WIP | 11 | 8 | Concurrent work dropped |
+| Median cycle time | 10 days | 8 days | Distribution may have shifted; inspect long tail |
+| Median blocked duration of blocked items | 4 days | 2 days | Check item count and blocker logging policy |
+| Items with rework / Done items | 8/16 = 50% | 6/19 ≈ 31.6% | Short sample; definitions must match |
+| Severe defects escaping to production | 1 | 1 | Insufficient data to claim risk dropped |
 
-Các số đều **giả định**. Không thể kết luận giảm WIP hoặc pairing **chắc chắn** là nguyên nhân khiến cycle time và rework giảm, vì cùng thời kỳ có thể đối tác cập nhật API hoặc tỷ lệ bug nhỏ tăng.
+All figures are **hypothetical**. You cannot conclude WIP limits or pairing **definitely** caused cycle time and rework to fall, since the partner might also have stabilized their API or small-bug share might have risen.
 
-### 22.6. Đánh giá sau thử nghiệm
+### 22.6. Post-Trial Assessment
 
-Một kết luận phù hợp:
+A measured conclusion:
 
-> “Dữ liệu bốn tuần cho thấy tín hiệu luồng tích cực: WIP và trung vị cycle time giảm, blocker được giải quyết nhanh hơn trong những item đã được ghi nhận. Tuy nhiên, chúng ta cần kiểm tra tuổi của item còn mở, cách đếm rework và lỗi dữ liệu nghiêm trọng trước khi mở rộng chính sách. Chu kỳ sau sẽ tập trung riêng vào contract test và năng lực reviewer dự phòng.”
+> "Four-week data shows positive flow signals: WIP and median cycle time fell, and logged blockers resolved faster. However, we must inspect open item ages, rework counting rules, and severe data defects before scaling the policy. Next cycle will focus specifically on contract tests and backup reviewer capacity."
 
-Đội giữ được **quyền được học từ bằng chứng**, không buộc phải tuyên bố đã tìm ra “quy trình tối ưu”.
+The team preserves its **right to learn from evidence**, without feeling forced to declare it found the "optimal process."
 
-## 23. Kết hợp với Scrum, Kanban và XP
+## 23. Combining with Scrum, Kanban, and XP
 
-### 23.1. Scrum: hướng về Sprint Goal và Increment
+### 23.1. Scrum: Focus on Sprint Goal and Increment
 
-Trong Scrum:
+In Scrum:
 
-- **Sprint Planning** giúp Scrum Team làm rõ Sprint Goal và chọn phần việc có thể hoàn tất theo DoD.
-- **Daily Scrum** giúp Developers kiểm tra tiến triển hướng Sprint Goal; age, blocked và rework có thể làm rõ rủi ro, giúp điều chỉnh Sprint Backlog.
-- **Sprint Review** kiểm tra Increment thực tế, phản hồi và hướng sản phẩm, không chỉ báo cáo số story Done.
-- **Sprint Retrospective** giúp xem những vòng làm lại và blocker có thể giảm bằng cải tiến chất lượng, cộng tác hoặc kỹ thuật.
+- **Sprint Planning** helps the Scrum Team clarify the Sprint Goal and select work completable to DoD.
+- **Daily Scrum** helps Developers inspect progress toward the Sprint Goal; age, blocked, and rework clarify risks and help adapt the Sprint Backlog.
+- **Sprint Review** inspects the actual Increment, feedback, and product direction, not merely Done story count.
+- **Sprint Retrospective** inspects how rework loops and blockers can be cut via quality, collaboration, or engineering improvements.
 
-Một Product Backlog Item chưa đáp ứng **Definition of Done** không được xem là một phần của Increment hoàn thành. Không chuyển item chưa test hoặc đang lỗi sang Done chỉ để age nhỏ lại.
+A Product Backlog Item not meeting the **Definition of Done** is not part of a completed Increment. Never move untested or defective items to Done just to shrink age.
 
-### 23.2. Kanban: quản lý dòng chảy, không chỉ chuyển cột
+### 23.2. Kanban: Managing Flow, Not Just Moving Columns
 
-Kanban hỗ trợ:
+Kanban supports:
 
-- **Minh bạch workflow**, điểm start/finish và chính sách công việc.
-- **Kiểm soát WIP**, kéo việc theo năng lực thay vì bắt đầu tất cả.
-- **Quản lý flow** bằng age, cycle time, throughput, blocked và những tín hiệu phù hợp.
-- **Vòng phản hồi** để xem trở ngại và quyết định thay đổi.
-- **Cải tiến tiến hóa** bằng thử nghiệm có kiểm chứng.
+- **Explicit workflow**, start/finish points, and work policies.
+- **Controlling WIP**, pulling work to capacity rather than starting everything.
+- **Managing flow** via age, cycle time, throughput, blocked, and suitable signals.
+- **Feedback loops** to inspect impediments and decide changes.
+- **Evolutionary improvement** through validated experiments.
 
-Kanban không bắt buộc Sprint hoặc số WIP limit cố định. Scrum Team cũng có thể sử dụng thực hành Kanban mà không bỏ các yếu tố chính thức của Scrum.
+Kanban does not require Sprints or fixed WIP numbers. Scrum Teams can also use Kanban practices without dropping formal Scrum elements.
 
-### 23.3. XP: giảm rework nhờ kỹ thuật phản hồi nhanh
+### 23.3. XP: Cutting Rework Through Fast Technical Feedback
 
-Một số thực hành XP hữu ích:
+Useful XP practices:
 
-| Thực hành | Vấn đề có thể giảm | Bằng chứng cần xem |
+| Practice | Issues it can reduce | Evidence to watch |
 | --- | --- | --- |
-| **TDD / kiểm thử tự động** | Lỗi logic được phát hiện muộn, vòng làm lại lớn | Lỗi review/test, chất lượng test, rework do logic |
-| **Continuous Integration** | Lỗi tích hợp kéo dài và blocker pipeline | Thời gian pipeline, lỗi tích hợp, cycle time |
-| **Pair programming** | Thiếu hiểu biết ở phần code khó, chỉ một người sửa được | Khả năng review/tiếp tục việc, thời gian chờ, chất lượng |
-| **Refactoring** | Thiết kế khó thay đổi, trùng quy tắc gây sửa nhiều nơi | Rework và lỗi hồi quy, chi phí thay đổi về sau |
-| **Simple Design / YAGNI** | Quá nhiều tầng/khả năng chưa cần gây review/test nặng | Kích thước lát cắt, lead time, kết quả người dùng |
-| **Small releases** | Lỗi chỉ được phát hiện khi tích hợp lô lớn | Feedback sớm, số lỗi tích hợp, khả năng rollback |
+| **TDD / automated tests** | Late-found logic bugs, large rework loops | Review/test bugs, test quality, logic rework |
+| **Continuous Integration** | Prolonged integration errors and pipeline blockers | Pipeline time, integration bugs, cycle time |
+| **Pair programming** | Knowledge silos in complex code, single-person wait | Review/handoff capacity, waiting time, quality |
+| **Refactoring** | Rigid design, duplicated rules causing multi-place edits | Rework and regression bugs, future change cost |
+| **Simple Design / YAGNI** | Unneeded layers creating heavy review/testing | Slice size, lead time, user results |
+| **Small releases** | Bugs found only in huge batch integrations | Early feedback, integration defects, rollback ease |
 
-**Không có kỹ thuật nào tự động loại bỏ mọi rework.** Một số làm lại là phản hồi có ích; mục tiêu là giảm những vòng sửa **đáng lẽ có thể phát hiện sớm**, đồng thời tăng khả năng thay đổi an toàn.
+**No technique eliminates all rework automatically.** Some rework is useful feedback; the goal is reducing loops that **could have been caught earlier**, while making safe change easier.
 
-## 24. Dự báo và SLE: đừng “sửa” age để làm đẹp dữ liệu
+## 24. Forecasting and SLE: Never "Edit" Age to Beautify Data
 
-Nếu đội dùng phân bố cycle time để dự báo, dữ liệu chỉ hữu ích khi cách đo ổn định và item được đưa tới Done thật.
+If a team uses cycle time distributions to forecast, data is helpful only when definitions hold steady and items reach genuine Done.
 
-### Những thủ thuật làm sai dự báo
+### Tricks That Corrupt Forecasts
 
-- Chuyển item từ “Đang làm” về “Sẵn sàng” mỗi lần blocked để **reset start date**.
-- Đóng item rồi mở ticket mới cho cùng vấn đề để age trông trẻ.
-- Đánh dấu “Done” sau code merge dù test/DoD chưa đạt.
-- Tách một item già thành nhiều ticket nhỏ nhưng **không lưu lịch sử và quan hệ**.
-- Bỏ item quá lâu khỏi báo cáo vì “không đại diện”, nhưng vẫn xem mẫu còn lại như toàn bộ dòng công việc.
+- Moving an item from "In Progress" back to "Ready" whenever blocked to **reset start date**.
+- Closing an item and opening a new ticket for the same issue so age looks young.
+- Marking "Done" upon code merge before tests/DoD pass.
+- Splitting an old item into tiny tickets **without keeping links and history**.
+- Excluding very old items as "unrepresentative," while treating the remaining sample as the whole flow.
 
-Những thao tác thay đổi tập quan sát và làm **cycle time/SLE lạc quan giả**.
+Such maneuvers alter the observation set and create **falsely optimistic cycle times and SLEs**.
 
-### Nếu thật sự đổi phạm vi
+### When Scope Genuinely Changes
 
-Trong phát triển phần mềm, chia một story lớn thành lát cắt nhỏ có thể **đúng và có ích**. Khi đó:
+In software development, splitting a large story into smaller slices can be **right and helpful**. When doing so:
 
-1. Ghi rõ phần nào bị loại, phần nào được giữ và vì sao.
-2. Lưu liên kết đến item gốc, thời gian đã tiêu tốn và phụ thuộc.
-3. Định nghĩa cách tính thống kê trước/sau khi chia, không tự chọn cách cho số tốt.
-4. Không coi một ticket mới là bằng chứng khách hàng **chưa từng chờ**.
-5. Giao từng lát cắt chỉ khi đạt điều kiện Done, không cắt phạm vi bằng cách bỏ bảo mật hoặc dữ liệu cần thiết.
+1. Document what was cut, what was kept, and why.
+2. Link back to the parent item, elapsed time already spent, and dependencies.
+3. Define pre/post-split statistics rules upfront rather than picking whichever gives nicer numbers.
+4. Never treat a new ticket as proof the customer **had not already waited**.
+5. Ship each slice only upon meeting Done criteria, never cutting scope by dropping needed security or data integrity.
 
-### Về dự báo thời gian còn lại
+### On Forecasting Remaining Time
 
-Khi item đã ở tuổi 10 ngày và SLE lịch sử là P85 trong 12 ngày, **không thể kết luận “còn hai ngày chắc chắn xong”**. Nếu muốn dự báo có điều kiện cho những item chưa hoàn tất, cần phương pháp xử lý **item đang mở/censored**, loại công việc và độ bất định phù hợp, không áp dụng nguyên xi phân vị các item đã Done.
+When an item is already 10 days old and historical SLE is P85 in 12 days, **never conclude "definitely two days left."** Conditional remaining-time forecasts for unfinished work require proper methods for **open/censored items**, work types, and uncertainty—never copying completed-item percentiles verbatim.
 
-## 25. Guardrail, đạo đức đo lường và tác dụng phụ
+## 25. Guardrails, Measurement Ethics, and Side Effects
 
-Các chỉ số flow rất dễ bị tối ưu sai nếu dùng để **so sánh cá nhân, áp đặt thưởng phạt hoặc làm đẹp KPI**.
+Flow metrics are easily gamed if used to **compare individuals, enforce rewards/penalties, or polish KPIs**.
 
-### Guardrail nên giữ
+### Guardrails to Preserve
 
-- **Definition of Done/chính sách chất lượng** không được hạ vì muốn age/cycle time ngắn.
-- **Lỗi dữ liệu, phân quyền, bảo mật và an toàn** được ưu tiên theo mức rủi ro, không chỉ theo số ngày.
-- **Không ép overtime** để giảm blocked/rework trong tuần rồi tăng lỗi và kiệt sức về sau.
-- **Không che blocker** bằng cách đổi nhãn hoặc né ghi nguyên nhân.
-- **Không dùng rework rate để chê người đặt câu hỏi/viết thêm test**: phát hiện và sửa sớm có thể bảo vệ người dùng.
-- **Không ghi nhận nội dung nhạy cảm vào blocker note** hoặc hồ sơ lỗi khi không cần thiết.
-- **Không công khai bảng xếp hạng “ai có item già nhất”**; tập trung vào khả năng hợp tác và gỡ chặn của hệ thống.
+- **Definition of Done/quality policies** must never drop to shorten age or cycle time.
+- **Data, permission, security, and safety defects** take priority by risk, not merely day counts.
+- **Never force overtime** to shrink blocked/rework this week only to trigger bugs and burnout later.
+- **Never hide blockers** by relabeling or skipping cause logs.
+- **Never use rework rate to shame people for asking questions or adding tests:** early detection and fixes protect users.
+- **Never put sensitive content in blocker notes** or defect logs unnecessarily.
+- **Never publish leaderboards of "who has the oldest item"**; focus on system collaboration and unblocking.
 
-### Những số khác cần xem cùng
+### Other Numbers to Watch Alongside
 
-| Tín hiệu bổ trợ | Vì sao cần? |
+| Complementary signal | Why needed? |
 | --- | --- |
-| **Throughput và WIP** | Biết hệ thống có hoàn tất việc ổn định không |
-| **Cycle time đã Done** | So với tuổi item mở và xem phân bố giao |
-| **Lỗi nghiêm trọng thoát ra production** | Phát hiện “nhanh hơn” nhưng bỏ test |
-| **Sự cố, thời gian khôi phục, tính toàn vẹn dữ liệu** | Xem hệ quả thực tế của chất lượng |
-| **Phản hồi người dùng và outcome** | Biết Increment giao được có giải quyết nhu cầu không |
-| **Khả năng duy trì nhịp làm việc** | Tránh đạt số đẹp bằng làm thêm giờ |
+| **Throughput and WIP** | Shows whether the system finishes work steadily |
+| **Done cycle time** | Compare against open item age and view delivery distribution |
+| **Severe bugs escaping to production** | Detects getting "faster" by skipping tests |
+| **Incidents, recovery time, data integrity** | Shows real-world quality consequences |
+| **User feedback and outcomes** | Confirms delivered Increments solve real needs |
+| **Sustainable work pace** | Prevents pretty numbers bought via overtime |
 
-Nhóm chỉ cần đo những thứ **thực sự hỗ trợ quyết định**. Bảng điều khiển nhiều chỉ số nhưng không ai biết hành động gì có thể tốn chi phí hơn giá trị nó mang lại.
+Teams only need to measure what **genuinely aids decisions**. A dashboard packed with metrics nobody acts on can cost more than it returns.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Mistakes
 
-| Sai lầm | Vì sao không ổn | Cách sửa |
+| Mistake | Why problematic | Fix |
 | --- | --- | --- |
-| **Gọi age là cycle time của item chưa Done** | Cycle time chỉ xác định tại mốc hoàn tất | Gọi đúng **work item age** cho item mở |
-| **Reset age khi item đổi cột hoặc đổi người** | Che thời gian thực tế đang chờ | Giữ mốc start ổn định, lưu lịch sử |
-| **Lấy P85 đã Done làm xác suất còn lại** | Nhầm phân bố tổng thể với phân bố có điều kiện | Dùng SLE như tín hiệu hành động, dự báo còn lại đúng phương pháp |
-| **Cộng các blocker chồng lấp** | Tính blocked time vượt thời gian thực | Hợp nhất interval trước khi cộng |
-| **Gọi mọi trạng thái chờ là blocked** | Mất phân biệt hàng chờ thông thường và trở ngại | Định nghĩa blocked policy và thời gian trạng thái |
-| **Chỉ đo blocker đã gỡ** | Bỏ qua những blocker hiện tồn lâu nhất | Theo dõi blocker còn mở với snapshot |
-| **Không ghi thời gian/múi giờ** | Duration sai, đặc biệt khi nhiều đội phối hợp | Chuẩn hóa timestamp và đơn vị |
-| **Blocked = 0 tức không có chờ** | Có thể không ghi blocker hoặc ở hàng chờ bình thường | Xem cả thời gian từng trạng thái và lịch sử |
-| **Mọi phản hồi làm đổi code là rework xấu** | Trừng phạt học hỏi và tiến hóa sản phẩm | Phân loại sửa lỗi/hiểu sai/nhu cầu mới/refactor |
-| **Chỉ đếm reopened từ Done** | Bỏ sót vòng sửa trước khi hoàn tất | Theo dõi rework loop và lý do riêng |
-| **Dùng số comment PR làm rework** | Comment có thể là hỏi, góp ý nhỏ hoặc học hỏi | Xác định hành vi làm lại có bằng chứng |
-| **Cộng nhãn nguyên nhân như nhóm loại trừ nhau** | Một vòng có thể có nhiều nguyên nhân | Có nguyên nhân chính hoặc báo phân nhóm không độc quyền |
-| **Tỷ lệ rework không ghi mẫu số** | Không biết tính theo giờ, item hay vòng | Ghi công thức, tập quan sát và kỳ |
-| **So sánh nhóm có loại item khác nhau** | Khác biệt có thể do độ lớn/độ rủi ro | Phân loại phù hợp và giải thích bối cảnh |
-| **Chỉ xem trung bình** | Item đuôi dài bị che | Xem phân bố, tuổi item già nhất, phân vị |
-| **Hạ DoD để giảm cycle time** | Số đẹp nhưng chất lượng xấu | Bảo vệ DoD và guardrail |
-| **Coi item già nhất là lỗi của một người** | Sai bản chất hệ thống, khuyến khích che lỗi | Hỏi phụ thuộc, phối hợp và cơ hội hỗ trợ |
-| **Thử thay đổi nhiều thứ rồi khẳng định nhân quả** | Không biết biến nào tạo tác động | Ghi thay đổi đồng thời, quan sát nhiều kỳ |
-| **Chỉ thu thập số liệu, không thay đổi cách làm** | Dashboard không tạo giá trị | Chọn giả thuyết, hành động, người phụ trách và điểm xem lại |
+| **Calling age of an open item cycle time** | Cycle time is defined only at completion | Call open items **work item age** |
+| **Resetting age on column or owner changes** | Hides real waiting time | Keep start timestamp stable, log history |
+| **Using Done P85 as remaining-time probability** | Confuses overall vs. conditional distribution | Use SLE as an action cue; forecast remaining time properly |
+| **Adding overlapping blockers** | Inflates blocked time beyond real elapsed time | Merge intervals before summing |
+| **Calling every wait state blocked** | Blurs normal queues and true impediments | Define blocked policy and state durations |
+| **Measuring only resolved blockers** | Ignores longest-running open blockers | Track open blockers up to snapshot |
+| **Omitting timestamps/timezones** | Wrong durations, especially across teams | Standardize timestamps and units |
+| **Blocked = 0 means zero waiting** | May be unlogged blockers or normal queues | Inspect per-state times and history |
+| **Treating all feedback edits as bad rework** | Punishes learning and product evolution | Classify bugs/misunderstanding vs. new demand/refactoring |
+| **Counting only reopenings from Done** | Misses pre-completion revision loops | Track rework loops and causes separately |
+| **Using PR comment count as rework** | Comments can be questions, nits, or learning | Identify evidenced rework events |
+| **Summing cause tags as mutually exclusive** | One loop can have multiple causes | Pick a primary cause or report non-exclusive tags |
+| **Reporting rework rate without denominator** | Unclear if by hours, items, or loops | State formula, observation set, and period |
+| **Comparing groups with different item types** | Gaps may reflect size or risk differences | Categorize properly and explain context |
+| **Looking only at averages** | Long-tail items stay hidden | Inspect distributions, oldest item age, percentiles |
+| **Lowering DoD to cut cycle time** | Pretty numbers with poor quality | Protect DoD and guardrails |
+| **Blaming oldest item on one person** | Misreads system nature, encourages hiding issues | Ask about dependencies, collaboration, and help options |
+| **Changing multiple things and claiming causality** | Cannot tell which variable caused impact | Log concurrent changes, observe multiple periods |
+| **Collecting metrics without changing ways of working** | Dashboard creates zero value | Pick hypotheses, actions, owners, and review points |
 
-## 27. Bài tập thực hành
+## 27. Practice Exercises
 
-### Bài tập 1 — Phân biệt work item age và cycle time
+### Exercise 1 — Distinguishing Work Item Age and Cycle Time
 
-Ngày 23/11/2026 lúc 09:00, story A đã bắt đầu từ 14/11/2026 lúc 09:00 nhưng chưa Done. Story B bắt đầu 10/11/2026 và Done 17/11/2026 cùng giờ.
+On 23/11/2026 at 09:00, story A started on 14/11/2026 at 09:00 and is not yet Done. Story B started 10/11/2026 and reached Done 17/11/2026 at the same hour.
 
-**Yêu cầu:** Tính tuổi của A và cycle time của B. Giải thích vì sao không thể tính “cycle time cuối cùng” của A ở thời điểm này.
+**Task:** Compute A's age and B's cycle time. Explain why A's "final cycle time" cannot be computed yet.
 
-**Gợi ý đáp án:** A **age 9 ngày**, B **cycle time 7 ngày**. A đang mở nên thời gian cuối cùng chưa xác định.
+**Suggested answer:** A **age 9 days**, B **cycle time 7 days**. A is still open, so final duration is undetermined.
 
-### Bài tập 2 — Hai blocker chồng lấp
+### Exercise 2 — Two Overlapping Blockers
 
-Item có hai blocker:
+An item has two blockers:
 
-- B1: 16/11 09:00 tới 19/11 09:00.
-- B2: 17/11 09:00 tới 20/11 09:00.
+- B1: 16/11 09:00 to 19/11 09:00.
+- B2: 17/11 09:00 to 20/11 09:00.
 
-**Yêu cầu:** Tính tổng thời gian theo lý do và blocked time thực của item. Vì sao hai con số khác nhau?
+**Task:** Compute total duration by cause and actual item blocked time. Why do the two numbers differ?
 
-**Gợi ý đáp án:** Mỗi blocker **3 ngày**, tổng duration theo lý do **6 blocker-days**, nhưng khoảng hợp thực **4 ngày** do chồng lấp.
+**Suggested answer:** Each blocker is **3 days**, total cause duration is **6 blocker-days**, yet actual merged interval is **4 days** due to overlap.
 
-### Bài tập 3 — Tính blocked ratio
+### Exercise 3 — Computing Blocked Ratio
 
-Item A age 9 ngày, blocked 4 ngày; item C age 12 ngày, blocked 7 ngày.
+Item A age 9 days, blocked 4 days; item C age 12 days, blocked 7 days.
 
-**Yêu cầu:** Tính ratio của từng item, trung bình tỷ lệ và tỷ lệ theo tổng thời gian. Giải thích ý nghĩa khác nhau.
+**Task:** Compute each item's ratio, average of ratios, and ratio of total times. Explain their differing meanings.
 
-**Gợi ý:** A **44,4%**, C **58,3%**; trung bình tỷ lệ khoảng **51,4%**, tỷ lệ tổng thời gian khoảng **52,4%**. Không nói phần còn lại đều là “thời gian code”.
+**Hint:** A **44.4%**, C **58.3%**; average ratio ~**51.4%**, total-time ratio ~**52.4%**. Do not claim the remaining share was all "coding time."
 
-### Bài tập 4 — Xây chính sách blocked
+### Exercise 4 — Writing a Blocked Policy
 
-Một đội có PR chờ review một ngày, môi trường CI lỗi nhiều giờ, đối tác chưa trả lời API và sự cố production chen vào Sprint.
+A team has PRs waiting a day for review, CI environments breaking for hours, partners slow on API answers, and production incidents interrupting Sprints.
 
-**Yêu cầu:** Viết một chính sách blocked ngắn:
+**Task:** Write a short blocked policy covering:
 
-- Điều kiện bắt đầu và kết thúc.
-- Thời điểm ghi và ai có quyền hỗ trợ.
-- Nhóm nguyên nhân phù hợp.
-- Cách phân biệt blocked, hàng chờ bình thường và gián đoạn khẩn.
-- Dữ liệu tối thiểu để xác minh.
+- Start and end criteria.
+- Logging timing and support roles.
+- Suitable cause categories.
+- Distinguishing blocked, normal queues, and urgent interruptions.
+- Minimum data needed for verification.
 
-### Bài tập 5 — Phân loại rework
+### Exercise 5 — Classifying Rework
 
-Cho sáu trường hợp:
+Given six cases:
 
-1. Sửa bug không đúng acceptance criteria đã được xác nhận.
-2. Bổ sung tính năng mới sau khi người dùng dùng Increment cũ.
-3. Test thất bại do contract API hiểu sai.
-4. Refactor chủ động để giảm trùng lặp nhưng không đổi hành vi.
-5. Mở lại ticket đã Done vì tính năng vẫn đọc sai tài khoản.
-6. Chạy một spike có mục tiêu để học về công nghệ mới, rồi bỏ prototype.
+1. Fixing a bug violating confirmed acceptance criteria.
+2. Adding a new feature after users tried the earlier Increment.
+3. Tests failing due to misunderstood API contract.
+4. Proactive refactoring reducing duplication without changing behavior.
+5. Reopening a Done ticket because it still reads the wrong account.
+6. Running a focused spike to learn new tech, then discarding the prototype.
 
-**Yêu cầu:** Phân loại rework do lỗi, phát triển mới, refactor và khám phá; nêu trường hợp nào có thể phụ thuộc chính sách đo.
+**Task:** Classify as defect rework, new development, refactoring, and discovery; note which cases may depend on measurement policy.
 
-**Gợi ý:** Không biến mọi thay đổi/khám phá thành rework xấu.
+**Hint:** Do not lump every change or discovery into bad rework.
 
-### Bài tập 6 — Tính effort ratio và reopened rate
+### Exercise 6 — Computing Effort Ratio and Reopened Rate
 
-Một đội ghi 60 giờ công trong một phạm vi thống nhất, trong đó 12 giờ là sửa lại lỗi đã có yêu cầu rõ. Trong kỳ có 20 item Done, bốn item trong chính cohort đó bị mở lại vì chưa đạt Done.
+A team logs 60 effort hours within a consistent scope, of which 12 hours fixed bugs against clear requirements. In that period, 20 items reached Done, and four items in that exact cohort reopened for failing Done criteria.
 
-**Yêu cầu:** Tính hai tỷ lệ và chỉ ra ba giới hạn khi dùng để so sánh giữa các đội.
+**Task:** Compute both rates and list three limitations when using them to compare teams.
 
-**Gợi ý đáp án:** Rework effort ratio **20%**, reopened rate **20%**. Cần xét cách ghi giờ, kỳ theo dõi, chính sách Done/reopen và loại item.
+**Suggested answer:** Rework effort ratio **20%**, reopened rate **20%**. Consider time-logging practices, observation windows, Done/reopen policies, and item types.
 
-### Bài tập 7 — Đọc bảng aging WIP
+### Exercise 7 — Reading an Aging WIP Table
 
-Snapshot có:
+Snapshot shows:
 
-| Item | Age | Blocked | Rework | Trạng thái |
+| Item | Age | Blocked | Rework | State |
 | --- | ---: | ---: | ---: | --- |
-| A | 9 ngày | 4 ngày | 1 | Test |
-| B | 3 ngày | 0 ngày | 0 | Đang làm |
-| C | 12 ngày | 7 ngày | 2 | Chờ API |
-| D | 5 ngày | 1 ngày | 0 | Review |
+| A | 9 days | 4 days | 1 | Test |
+| B | 3 days | 0 days | 0 | In Progress |
+| C | 12 days | 7 days | 2 | Waiting API |
+| D | 5 days | 1 day | 0 | Review |
 
-**Yêu cầu:** Đề xuất thứ tự **điều tra/hỗ trợ**, không đơn giản thứ tự phải hoàn tất; nêu dữ liệu còn thiếu để quyết định, nhất là nguy cơ và Sprint Goal.
+**Task:** Propose an order for **investigation/support**, not simply completion order; note missing data needed to decide, especially risk and Sprint Goal.
 
-**Gợi ý:** C có tín hiệu rõ cần gỡ phụ thuộc; A cần xem hai blocker; một bug nghiêm trọng mới có thể vượt cả hai.
+**Hint:** C clearly signals dependency unblocking; A needs checking its two blockers; a fresh critical bug could still outrank both.
 
-### Bài tập 8 — Phân tích nguyên nhân rework
+### Exercise 8 — Analyzing Rework Causes
 
-Một PR bị trả về ba lần:
+A PR bounced three times:
 
-- Lần 1 thiếu trường hợp phân quyền.
-- Lần 2 lỗi khi retry request.
-- Lần 3 test tích hợp lỗi do schema API khác.
+- Round 1 missed authorization cases.
+- Round 2 failed on request retries.
+- Round 3 integration tests failed due to API schema mismatch.
 
-**Yêu cầu:** Vẽ chuỗi nguyên nhân có thể có, đề xuất ba thực hành **Example Mapping, contract test, TDD/CI hoặc pairing**, giải thích tác dụng của từng thực hành và cách đo sau thử.
+**Task:** Map possible cause chains, propose three practices among **Example Mapping, contract tests, TDD/CI, or pairing**, explain each practice's effect, and state how to measure afterward.
 
-### Bài tập 9 — Thiết kế thí nghiệm WIP
+### Exercise 9 — Designing a WIP Experiment
 
-Đội đang có nhiều story ở Review/Test, item già nhưng ít người giúp review.
+The team has many stories in Review/Test, aging items, yet few people helping review.
 
-**Yêu cầu:** Viết giả thuyết, chính sách giảm WIP và hỗ trợ hoàn tất trong bốn tuần; chỉ số age/blocked/rework cần xem; guardrail chất lượng và điều kiện dừng thử nghiệm.
+**Task:** Write hypothesis, four-week WIP-reduction and finish-focused policy, age/blocked/rework metrics to watch, quality guardrails, and stop criteria.
 
-**Gợi ý:** Đừng chọn việc đóng ticket nhanh bằng cách bỏ kiểm thử. Đừng vội xem tuần đầu throughput giảm là thất bại.
+**Hint:** Never speed up ticket closure by skipping tests. Do not immediately judge week-one lower throughput as failure.
 
-### Bài tập 10 — Bảo vệ cách đo khỏi tối ưu giả
+### Exercise 10 — Protecting Measurement from Gaming
 
-Một quản lý yêu cầu: “Mọi item quá 10 ngày phải đóng và tạo ticket mới để dashboard sạch; mọi blocked time bị trừ khỏi age.”
+A manager demands: "Any item over 10 days must be closed and recreated as a new ticket to keep dashboards clean; subtract all blocked time from age."
 
-**Yêu cầu:** Giải thích tác hại đối với cycle time, SLE, sự minh bạch và người dùng. Đề xuất cách trình bày cả **age gốc, blocked duration, trạng thái hiện tại và rủi ro**.
+**Task:** Explain the harm to cycle time, SLE, transparency, and users. Propose presenting **raw age, blocked duration, current status, and risk** together.
 
-### Bài tập 11 — Dữ liệu không đủ
+### Exercise 11 — Insufficient Data
 
-Bạn chỉ có cột trạng thái hiện tại và ngày tạo ticket; không có thời điểm START, các mốc blocker hoặc lịch sử reopen.
+You only have current status columns and ticket creation dates; there are no START timestamps, blocker timestamps, or reopen history.
 
-**Yêu cầu:** Nêu chỉ số nào có thể và **không thể** tính đáng tin từ dữ liệu đó. Đề xuất sự kiện tối thiểu cần bổ sung, không tự bịa giờ bắt đầu.
+**Task:** State which metrics can and **cannot** be computed reliably. Propose minimum events to add without fabricating start times.
 
-### Bài tập 12 — Tổng hợp số liệu thành một quyết định
+### Exercise 12 — Synthesizing Data into a Decision
 
-Trong bốn tuần thử nghiệm, WIP giảm từ 11 xuống 8; median cycle time giảm 10 xuống 8 ngày; median blocked time của item từng blocked giảm 4 xuống 2 ngày; tỷ lệ item có rework giảm từ 8/16 xuống 6/19. Cùng kỳ đối tác cũng sửa API.
+In a four-week trial, WIP fell from 11 to 8; median cycle time fell from 10 to 8 days; median blocked time of blocked items fell from 4 to 2 days; share of items with rework fell from 8/16 to 6/19. Over the same period, the partner also fixed their API.
 
-**Yêu cầu:** Viết nhận định 150–200 từ gồm **quan sát**, **điều chưa thể kết luận**, **nguồn gây nhiễu**, **chất lượng cần bảo vệ** và **thử nghiệm tiếp**.
+**Task:** Write a 150–200 word assessment covering **observations**, **what cannot yet be concluded**, **confounding sources**, **quality to protect**, and **next experiment**.
 
-**Gợi ý:** Không quy toàn bộ cải thiện cho một thay đổi; kiểm tra item chưa Done, cỡ mẫu, chính sách ghi và lỗi nghiêm trọng.
+**Hint:** Do not credit all gains to one change; inspect unfinished items, sample size, logging policies, and severe defects.
 
-## 28. Checklist sử dụng ba tín hiệu một cách có trách nhiệm
+## 28. Checklist for Responsible Use of the Three Signals
 
-- [ ] Đã xác định **item được đếm, start point, finish point và đơn vị thời gian**?
-- [ ] Work item age chỉ áp dụng cho item **chưa Done**, không gọi nhầm cycle time?
-- [ ] Start time được giữ nguyên khi item chuyển cột, bị chặn hoặc quay lại code?
-- [ ] Dữ liệu cycle time tham chiếu thuộc **loại việc và workflow tương đồng**?
-- [ ] SLE có cách tính, cỡ mẫu, khoảng thời gian và giới hạn diễn giải?
-- [ ] Không dùng P85 để tuyên bố chắc chắn “còn bao nhiêu ngày” với item già?
-- [ ] Chính sách blocked phân biệt trở ngại cụ thể với chờ bình thường?
-- [ ] Blocker đang mở có người phối hợp, nguyên nhân và hành động xem lại?
-- [ ] Các khoảng blocked **chồng lấp đã được hợp nhất** khi tính blocked time thực?
-- [ ] Đã phân biệt duration theo nguyên nhân với thời gian thực item bị chặn?
-- [ ] Đồng hồ, múi giờ, ngày lịch/ngày làm việc và mốc snapshot nhất quán?
-- [ ] Tỷ lệ blocked có **tử số, mẫu số và tập quan sát** rõ?
-- [ ] Đã ghi các vòng làm lại trước Done, không chỉ số ticket reopened?
-- [ ] Có phân biệt rework do lỗi/hiểu sai với cải tiến/refactor hoặc nhu cầu mới?
-- [ ] Cách đo rework nêu rõ dùng số vòng, giờ công hay tỷ lệ item?
-- [ ] Bằng chứng về **nguyên nhân** đã được kiểm tra, không chỉ chọn nhãn trên board?
-- [ ] Có xem cả các item già chưa Done, không chỉ các item hoàn thành nhanh?
-- [ ] Đã kết hợp age, blocked, rework với WIP, throughput, cycle time và chất lượng?
-- [ ] Quyết định ưu tiên có xét Product Goal, Sprint Goal, tác động và mức khẩn?
-- [ ] Đã chọn thử nghiệm nhỏ có giả thuyết, khoảng quan sát và guardrail?
-- [ ] Không hạ Definition of Done, bỏ test hoặc reset ticket để số liệu đẹp?
-- [ ] Không dùng chỉ số để xếp hạng, trừng phạt hoặc giám sát từng cá nhân?
-- [ ] Có hành động, người phối hợp và thời điểm xem lại sau khi đọc dashboard?
-- [ ] Khi đánh giá trước/sau đã xét thay đổi workflow, loại item, nhân sự và phụ thuộc?
+- [ ] Defined **counted items, start point, finish point, and time unit**?
+- [ ] Work item age applied only to **unfinished** items, not mislabeled cycle time?
+- [ ] Start time preserved when items switch columns, get blocked, or return to coding?
+- [ ] Reference cycle time data drawn from **comparable work types and workflows**?
+- [ ] SLE includes calculation method, sample size, timeframe, and interpretation limits?
+- [ ] Avoided using P85 to assert "how many days remain" with certainty for aging items?
+- [ ] Blocked policy separates concrete impediments from normal queues?
+- [ ] Open blockers have coordinators, causes, and follow-up actions?
+- [ ] **Overlapping** blocked intervals merged when computing actual blocked time?
+- [ ] Cause-based duration distinguished from actual time an item sat blocked?
+- [ ] Clocks, timezones, calendar/working days, and snapshot times consistent?
+- [ ] Blocked ratios include clear **numerator, denominator, and observation set**?
+- [ ] Pre-Done rework loops recorded, not only reopened-ticket counts?
+- [ ] Defect/misunderstanding rework distinguished from refactoring/improvements or new demand?
+- [ ] Rework measurements specify whether using loop counts, effort hours, or item shares?
+- [ ] **Cause** evidence verified rather than relying solely on board tags?
+- [ ] Open aging items inspected alongside fast-finishing items?
+- [ ] Age, blocked, and rework read together with WIP, throughput, cycle time, and quality?
+- [ ] Prioritization decisions weigh Product Goal, Sprint Goal, impact, and urgency?
+- [ ] Small experiment chosen with hypothesis, observation window, and guardrails?
+- [ ] Never lowered Definition of Done, skipped tests, or reset tickets to pretty up metrics?
+- [ ] Never used metrics to rank, punish, or surveil individuals?
+- [ ] Actions, collaborators, and review timing follow dashboard inspection?
+- [ ] Before/after comparisons account for workflow, work-type, staffing, and dependency shifts?
 
-Checklist là công cụ cho **đối thoại và cải tiến dòng công việc**, không phải thủ tục bắt buộc giống nhau cho mọi tổ chức. Đội nên bắt đầu bằng những tín hiệu giúp giải quyết trở ngại thực, tránh tăng chi phí đo lường không phục vụ quyết định.
+Checklists are tools for **dialogue and workflow improvement**, not identical mandatory bureaucracy across every organization. Teams should start with signals solving real impediments and avoid measurement overhead that serves no decision.
 
-## 29. Tổng kết
+## 29. Summary
 
-- **Work item age** đo thời gian trôi qua của **việc đang mở**, tính từ start point đến snapshot. Nó giúp phát hiện sớm nguy cơ và hỗ trợ hoàn tất trước khi item trở thành một trường hợp cycle time kéo dài.
-- **Blocked time** đo thời gian thực một item không thể tiến theo **chính sách blocked**. Khi nhiều blocker đồng thời, phải **hợp các khoảng thời gian**; không cộng trùng.
-- **Rework** đo những vòng sửa/làm lại cần thiết, nhưng **không phải mọi thay đổi do phản hồi đều xấu**. Cần phân biệt lỗi, hiểu sai, thay đổi hợp lệ, refactoring và hoạt động học hỏi.
-- **Định nghĩa phép đo quan trọng hơn độ đẹp của biểu đồ:** Điểm start/finish, loại item, timestamp, mẫu số, chính sách reopen và blocker phải nhất quán.
-- **Đọc ba tín hiệu cùng nhau và cùng chất lượng:** Age cao có thể do chờ; blocked giảm không có ích nếu rework và lỗi production tăng; throughput tăng không chứng minh giá trị người dùng tốt hơn.
-- **SLE và phân bố lịch sử hỗ trợ cuộc trao đổi**, không phải lời hứa chắc chắn về thời gian còn lại của một item đang già.
-- **Scrum, Kanban và XP bổ sung nhau**: Scrum cung cấp mục tiêu và cơ chế thực nghiệm; Kanban giúp minh bạch flow và quản lý WIP; XP hỗ trợ phản hồi kỹ thuật sớm, giảm lỗi tích hợp và rework có thể tránh.
-- **Mục đích đo lường Agile là giúp đội học và hành động:** Gỡ phụ thuộc, làm rõ yêu cầu, kiểm thử sớm, chia lát cắt phù hợp, bảo vệ DoD và giao giá trị ổn định, thay vì đổ lỗi cho cá nhân.
+- **Work item age** measures elapsed time of **open work**, from start point to snapshot. It surfaces risks early to help finish items before they become prolonged cycle times.
+- **Blocked time** measures actual time an item cannot progress per **blocked policy**. With concurrent blockers, **merge intervals**; never double-count.
+- **Rework** tracks necessary revision/reprocessing loops, though **not every feedback-driven change is bad**. Separate defects, misunderstandings, valid requirement changes, refactoring, and learning.
+- **Measurement definitions matter more than pretty charts:** start/finish points, item types, timestamps, denominators, reopen rules, and blocker policies must stay consistent.
+- **Read the three signals alongside quality:** high age may reflect queues; lower blocked time helps little if rework and production bugs rise; higher throughput does not prove higher user value.
+- **SLE and historical distributions inform conversations**, never promising exact remaining days for an aging item.
+- **Scrum, Kanban, and XP complement each other**: Scrum provides goals and empiricism; Kanban makes flow explicit and manages WIP; XP accelerates technical feedback to cut integration bugs and avoidable rework.
+- **The goal of Agile measurement is helping teams learn and act:** clear dependencies, clarify requirements, test early, slice sensibly, protect DoD, and deliver steady value instead of blaming individuals.
 
-Khi thấy một user story đã mở lâu và phải sửa nhiều lần, hãy hỏi: **“Nó đã già bao lâu, thực sự bị chặn ở khoảng nào, vì sao phải làm lại, có thể thay đổi hệ thống làm việc thế nào để những item tiếp theo hoàn tất sớm và an toàn hơn?”**
+When a user story stays open long and requires repeated fixes, ask: **"How long has it aged, when was it genuinely blocked, why did rework occur, and how can we improve our work system so subsequent items finish sooner and more safely?"**

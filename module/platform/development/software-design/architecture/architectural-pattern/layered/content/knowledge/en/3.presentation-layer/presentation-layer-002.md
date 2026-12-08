@@ -1,20 +1,20 @@
-# Chuyển dữ liệu giao thức thành yêu cầu đầu vào của ca sử dụng
+# Converting Protocol Data into Use Case Input Requests
 
-Trong chương **Tầng trình bày**, bài học này giải thích cách tiếp nhận dữ liệu từ một giao thức bên ngoài và chuyển nó thành đầu vào mà ứng dụng có thể hiểu. Với module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, mục tiêu là tổ chức phần mềm theo kiến trúc phân tầng: tầng trình bày tiếp xúc với người dùng hoặc hệ thống bên ngoài, tầng ứng dụng điều phối ca sử dụng, các thành phần nghiệp vụ thực hiện quy tắc và tầng dữ liệu xử lý việc lưu trữ.
+In the **Presentation Layer** chapter, this lesson explains how to receive data from an external protocol and transform it into input that the application can understand. For the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, the goal is to organize software according to layered architecture: the presentation layer interacts with users or external systems, the application layer orchestrates use cases, business components enforce rules, and the data layer handles persistence.
 
-Một yêu cầu HTTP thường chứa nhiều loại thông tin: đường dẫn, query parameter, header, nội dung JSON, danh tính đã xác thực và ngữ cảnh giao thức. Các thông tin này có cấu trúc phù hợp với HTTP, nhưng không nhất thiết phù hợp với ca sử dụng. Công việc của tầng trình bày là đọc và kiểm tra hình thức của dữ liệu giao thức, chuyển đổi nó thành một yêu cầu có ý nghĩa đối với ứng dụng, gọi ca sử dụng và chuyển kết quả thành phản hồi của giao thức.
+An HTTP request typically contains many kinds of information: path, query parameters, headers, JSON payload, authenticated identity, and protocol context. This information is structured to suit HTTP, not necessarily the use case. The job of the presentation layer is to read and validate the shape of protocol data, convert it into a request meaningful to the application, invoke the use case, and turn the result into a protocol response.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt dữ liệu giao thức với dữ liệu đầu vào của ca sử dụng.
-- Xác định trách nhiệm tiếp nhận, chuyển đổi, kiểm tra dữ liệu và gọi dịch vụ ứng dụng trong tầng trình bày.
-- Thiết kế DTO và command phù hợp cho một endpoint Java/Spring.
-- Phân biệt lỗi định dạng đầu vào với lỗi quy tắc nghiệp vụ và ánh xạ chúng thành phản hồi thích hợp.
-- Kiểm thử việc chuyển đổi ở ranh giới mà không buộc tầng ứng dụng phụ thuộc vào HTTP hoặc Spring MVC.
+- Distinguish protocol data from use case input data.
+- Identify the responsibilities of receiving, converting, validating data, and invoking application services within the presentation layer.
+- Design appropriate DTOs and commands for a Java/Spring endpoint.
+- Distinguish input format errors from business rule errors and map them to appropriate responses.
+- Test boundary conversion without forcing the application layer to depend on HTTP or Spring MVC.
 
-## 1. Vì sao cần chuyển đổi ở ranh giới trình bày?
+## 1. Why Convert at the Presentation Boundary?
 
-Giao thức mô tả cách hai bên trao đổi thông tin. Với HTTP, client có thể gửi một request như sau:
+A protocol describes how two parties exchange information. With HTTP, a client might send a request like this:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -31,52 +31,52 @@ Idempotency-Key: 5a2f9c
 }
 ~~~
 
-Thông tin trên có nhiều phần mang tính giao thức:
+This information contains several protocol-specific parts:
 
-- `POST /orders` xác định phương thức và tài nguyên HTTP.
-- `Content-Type` cho biết cách diễn giải phần thân request.
-- `Accept` mô tả định dạng phản hồi client có thể nhận.
-- `Authorization` mang thông tin xác thực để lớp bảo mật xác định người gọi.
-- `Idempotency-Key` là header mà API có thể quy định để nhận diện yêu cầu lặp.
-- JSON mô tả cấu trúc dữ liệu theo hợp đồng của endpoint.
+- `POST /orders` specifies the HTTP method and resource.
+- `Content-Type` indicates how to interpret the request body.
+- `Accept` describes the response format the client can accept.
+- `Authorization` carries authentication credentials for the security layer to identify the caller.
+- `Idempotency-Key` is a header the API may specify to detect duplicate requests.
+- JSON describes the data structure according to the endpoint's contract.
 
-Ca sử dụng đặt hàng không nên phải biết `HttpServletRequest`, cách đọc header hay cách giải mã JSON. Nó cần một yêu cầu có ý nghĩa trong ngôn ngữ của ứng dụng, ví dụ: khách hàng đã xác thực muốn đặt những mặt hàng và số lượng cụ thể, kèm khóa chống xử lý lặp nếu nghiệp vụ hỗ trợ cơ chế đó.
+The place-order use case should not have to know `HttpServletRequest`, how to read headers, or how to deserialize JSON. It needs a request that is meaningful in the language of the application—for example, an authenticated customer wants to order specific items and quantities, along with an idempotency key if the business logic supports that mechanism.
 
-Nếu chuyển nguyên request HTTP vào dịch vụ ứng dụng, tầng ứng dụng sẽ bị gắn với Spring MVC và HTTP. Điều đó khiến cùng ca sử dụng khó được gọi từ giao diện dòng lệnh, tác vụ nền, message consumer hoặc một API khác. Nếu controller tự thực hiện cả kiểm tra tồn kho, tính tổng tiền và lưu đơn, quy tắc nghiệp vụ lại bị đặt sai tầng. Ranh giới trình bày giúp giải quyết hai vấn đề này bằng một bước chuyển đổi rõ ràng.
+If the raw HTTP request is passed directly into the application service, the application layer becomes coupled to Spring MVC and HTTP. That makes the same use case difficult to invoke from a command-line interface, background job, message consumer, or another API. If the controller performs inventory checks, calculates the total amount, and saves the order itself, business rules end up in the wrong layer. The presentation boundary solves both issues with a clear conversion step.
 
-## 2. Phân biệt dữ liệu giao thức, DTO và command
+## 2. Distinguishing Protocol Data, DTOs, and Commands
 
-Ba khái niệm này có liên quan nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Dữ liệu giao thức | Thông tin được truyền theo cơ chế của giao thức | HTTP method, path, query, header, JSON body, thông tin xác thực. |
-| DTO trình bày (request/response DTO) | Cấu trúc dữ liệu công bố cho client hoặc adapter giao tiếp | `CreateOrderRequest` có danh sách dòng hàng theo JSON của endpoint. |
-| Command/query của ứng dụng | Yêu cầu diễn đạt một ca sử dụng hoặc nhu cầu đọc dữ liệu | `PlaceOrderCommand` yêu cầu ứng dụng thực hiện việc đặt hàng. |
+| Protocol data | Information transmitted via protocol mechanisms | HTTP method, path, query, header, JSON body, authentication info. |
+| Presentation DTO (request/response DTO) | Data structure published to the client or communicating adapter | `CreateOrderRequest` containing a list of order lines matching the endpoint's JSON. |
+| Application command/query | Request expressing a use case or data-reading need | `PlaceOrderCommand` asking the application to perform order placement. |
 
-DTO trình bày phản ánh hợp đồng của giao thức. Nó có thể mang tên trường, kiểu dữ liệu, cấu trúc lồng nhau và quy tắc tương thích mà API công bố. Command phản ánh ý định mà ứng dụng cần thực hiện. Hai kiểu có thể giống nhau trong một ứng dụng nhỏ, nhưng tách riêng khi nhu cầu của API và nhu cầu của ca sử dụng khác nhau.
+A presentation DTO reflects the protocol contract. It can carry field names, data types, nested structures, and compatibility rules published by the API. A command reflects the intent the application needs to fulfill. The two types may look similar in a small application, but are separated when the API's needs and the use case's needs diverge.
 
-Ví dụ, API có thể nhận `productCode` dưới dạng chuỗi vì đó là cách client nhận diện sản phẩm. Tầng trình bày có thể chuẩn hóa chuỗi hoặc chuyển nó thành kiểu định danh mà ứng dụng sử dụng. Command không cần chứa `@RequestBody`, `HttpHeaders` hay annotation của Spring. Nó chỉ chứa dữ liệu cần thiết để thực hiện ca sử dụng.
+For example, the API may accept `productCode` as a string because that is how clients identify products. The presentation layer can normalize the string or convert it into an identifier type used by the application. A command does not need `@RequestBody`, `HttpHeaders`, or Spring annotations. It only holds the data required to execute the use case.
 
-Không phải endpoint nào cũng cần một command riêng. Nếu DTO đã phù hợp với ý nghĩa và vòng đời của ca sử dụng, có thể dùng trực tiếp. Quyết định tách kiểu nên dựa trên sự khác biệt giữa hai hợp đồng và nhu cầu thay đổi độc lập, không phải một quy tắc máy móc rằng mỗi request luôn phải có hai lớp dữ liệu.
+Not every endpoint needs a separate command. If the DTO already matches the semantics and lifecycle of the use case, it can be used directly. The decision to separate types should be based on differences between the two contracts and the need for independent change, not a mechanical rule that every request must always have two data classes.
 
-## 3. Các bước chuyển request thành đầu vào ca sử dụng
+## 3. Steps to Convert a Request into Use Case Input
 
-Một luồng xử lý thông thường ở tầng trình bày gồm các bước sau:
+A typical processing flow in the presentation layer includes the following steps:
 
-1. **Tiếp nhận request:** framework hoặc adapter đọc phương thức, đường dẫn, query, header và body theo giao thức.
-2. **Giải mã và chuyển kiểu:** JSON được chuyển thành DTO; giá trị trên path hoặc query được chuyển thành kiểu dữ liệu tương ứng.
-3. **Kiểm tra hình thức:** xác nhận trường bắt buộc, định dạng, giới hạn kích thước và kiểu dữ liệu có hợp lệ theo hợp đồng giao tiếp hay không.
-4. **Lấy ngữ cảnh đáng tin cậy:** sử dụng danh tính đã xác thực hoặc thông tin được hệ thống bảo mật xác minh; không mặc nhiên tin một định danh do client tự khai báo.
-5. **Ánh xạ sang đầu vào ca sử dụng:** tạo command/query bằng các kiểu và ý nghĩa mà ứng dụng hiểu.
-6. **Gọi ca sử dụng:** chuyển quyền điều phối cho tầng ứng dụng.
-7. **Chuyển kết quả thành phản hồi:** ánh xạ kết quả hoặc lỗi đã được phân loại thành status code, header và response body theo hợp đồng giao thức.
+1. **Receive the request:** The framework or adapter reads the method, path, query, headers, and body according to the protocol.
+2. **Decode and convert types:** JSON is converted into a DTO; values in the path or query are converted to their corresponding data types.
+3. **Validate form:** Verify whether required fields, formats, size limits, and data types are valid according to the communication contract.
+4. **Obtain trusted context:** Use the authenticated identity or information verified by the security system; do not implicitly trust an identifier self-declared by the client.
+5. **Map to use case input:** Create a command/query using types and semantics the application understands.
+6. **Invoke the use case:** Hand orchestration control to the application layer.
+7. **Convert the result into a response:** Map the result or categorized errors into status codes, headers, and response body according to the protocol contract.
 
-Các bước này là trách nhiệm logic, không bắt buộc mỗi bước phải nằm trong một lớp riêng. Spring MVC có thể tự thực hiện một phần giải mã và chuyển kiểu thông qua argument resolver và message converter. Controller hoặc mapper đảm nhận phần chuyển đổi còn lại.
+These steps are logical responsibilities; each step does not have to reside in a separate class. Spring MVC can automatically handle part of decoding and type conversion through argument resolvers and message converters. The controller or mapper handles the remaining conversion.
 
-## 4. Ví dụ với Java và Spring MVC
+## 4. Example with Java and Spring MVC
 
-Giả sử API cung cấp endpoint tạo đơn hàng. Client gửi danh sách sản phẩm và số lượng. Danh tính khách hàng được lấy từ principal đã xác thực, không lấy từ một trường `customerId` tùy ý trong JSON.
+Suppose the API provides an endpoint to create an order. The client sends a list of products and quantities. Customer identity is obtained from the authenticated principal, not from an arbitrary `customerId` field in the JSON.
 
 ### Request DTO
 
@@ -97,9 +97,9 @@ public record CreateOrderRequest(
 }
 ~~~
 
-`CreateOrderRequest` mô tả cấu trúc mà endpoint nhận. Annotation Bean Validation kiểm tra các điều kiện đầu vào cơ bản: danh sách phải có ít nhất một phần tử, mã sản phẩm không được để trống và số lượng phải lớn hơn không. Những quy tắc này phù hợp để từ chối request sai hình thức trước khi gọi ca sử dụng.
+`CreateOrderRequest` describes the structure the endpoint accepts. Bean Validation annotations check basic input conditions: the list must have at least one element, product code must not be blank, and quantity must be greater than zero. These rules are appropriate for rejecting malformed requests before calling the use case.
 
-### Command thuộc ứng dụng
+### Application Command
 
 ~~~java
 import java.util.List;
@@ -114,9 +114,9 @@ public record PlaceOrderCommand(
 }
 ~~~
 
-Command không chứa kiểu của Spring hoặc HTTP. Nó biểu đạt khách hàng nào đang đặt hàng, các dòng hàng cần đặt và khóa chống lặp nếu ứng dụng hỗ trợ hành vi đó. `UUID` và kiểu dữ liệu của command có thể khác với DTO công khai mà client gửi.
+The command contains no Spring or HTTP types. It expresses which customer is placing the order, the order lines to place, and an idempotency key if the application supports that behavior. `UUID` and the command's data types may differ from the public DTO sent by the client.
 
-### Hợp đồng ca sử dụng và kết quả
+### Use Case Contract and Result
 
 ~~~java
 public interface PlaceOrder {
@@ -128,9 +128,9 @@ public record OrderReceipt(String orderId, String status) {}
 public record OrderResponse(String orderId, String status) {}
 ~~~
 
-Interface `PlaceOrder` thuộc ranh giới ứng dụng. Tầng trình bày biết cách gọi ca sử dụng qua hợp đồng này, nhưng không biết dịch vụ ứng dụng kiểm tra điều kiện đặt hàng hoặc lưu dữ liệu bằng công nghệ nào.
+The `PlaceOrder` interface belongs to the application boundary. The presentation layer knows how to invoke the use case through this contract, without knowing how the application service validates ordering conditions or what technology it uses to store data.
 
-### Controller chuyển đổi request
+### Controller Converting the Request
 
 ~~~java
 import jakarta.validation.Valid;
@@ -175,15 +175,15 @@ class OrderController {
 }
 ~~~
 
-`AppPrincipal` là kiểu principal do ứng dụng định nghĩa và được Spring Security cung cấp sau khi xác thực. Tên lớp và cách cấu hình principal tùy dự án. Ví dụ này thể hiện một nguyên tắc quan trọng: nếu khách hàng được xác định từ phiên đăng nhập, controller lấy định danh từ ngữ cảnh xác thực đã được kiểm chứng thay vì tin một `customerId` do client gửi trong body.
+`AppPrincipal` is a principal type defined by the application and provided by Spring Security after authentication. The class name and principal configuration depend on the project. This example demonstrates an important principle: if the customer is identified from a login session, the controller obtains the identifier from the verified authentication context instead of trusting a `customerId` sent by the client in the body.
 
-Controller chuyển từng dòng request sang kiểu dòng hàng của command, kết hợp với ngữ cảnh xác thực và header có ý nghĩa đối với ca sử dụng, rồi gọi `PlaceOrder`. Nó không tính tổng tiền, kiểm tra tồn kho, quyết định khách hàng có được đặt hàng hay ghi trực tiếp vào repository. Những việc đó thuộc ứng dụng hoặc nghiệp vụ theo trách nhiệm cụ thể.
+The controller converts each request line to the command's line type, combines it with the authentication context and headers meaningful to the use case, and invokes `PlaceOrder`. It does not calculate the total amount, check inventory, decide whether the customer is allowed to place an order, or write directly to a repository. Those tasks belong to the application or domain according to their specific responsibilities.
 
-Ví dụ rút gọn trên giả định endpoint được bảo vệ để `principal` luôn tồn tại và command được ứng dụng hỗ trợ idempotency. Trong hệ thống thực tế, cần xác định rõ chính sách khi header bị thiếu, principal không hợp lệ hoặc client gửi khóa lặp; các chính sách đó phải được phản ánh trong hợp đồng API và ca sử dụng.
+The simplified example above assumes the endpoint is secured so `principal` always exists and the command supports idempotency in the application. In a real system, policies must be clearly defined for missing headers, invalid principals, or duplicate keys sent by the client; those policies must be reflected in the API and use case contracts.
 
-## 5. Chuyển đổi path, query và header
+## 5. Converting Path, Query, and Headers
 
-Không phải mọi dữ liệu đầu vào đều nằm trong JSON body. Ví dụ endpoint đọc đơn hàng có thể nhận mã đơn trên path và tùy chọn phân trang trên query:
+Not all input data resides in the JSON body. For example, an endpoint for reading an order might receive the order ID on the path and a paging/detail option on the query:
 
 ~~~java
 @GetMapping("/orders/{orderId}")
@@ -197,38 +197,38 @@ OrderResponse getOrder(
 }
 ~~~
 
-Spring chuyển chuỗi trong path thành `UUID`. Nếu giá trị không đúng định dạng, request có thể bị từ chối ngay ở bước chuyển kiểu. `includeLines` là tùy chọn của hợp đồng HTTP và được chuyển thành boolean để query của ứng dụng không phải tự đọc query string.
+Spring converts the string in the path into a `UUID`. If the value is malformed, the request can be rejected right at the type-conversion step. `includeLines` is an option of the HTTP contract and is converted into a boolean so the application query does not have to read the query string itself.
 
-Header cũng cần được chọn lọc. Một số header chỉ phục vụ giao thức, chẳng hạn `Accept` hoặc `Content-Type`, và thường do framework xử lý. Header khác có thể mang ý nghĩa đối với ca sử dụng, ví dụ khóa chống lặp hoặc mã tương quan. Chỉ chuyển thông tin thực sự cần thiết sang command hoặc context của ứng dụng; tránh chuyển nguyên `HttpHeaders` hay `HttpServletRequest` xuống tầng nghiệp vụ.
+Headers also need to be selected carefully. Some headers only serve the protocol, such as `Accept` or `Content-Type`, and are usually handled by the framework. Other headers may carry meaning for the use case, such as an idempotency key or correlation ID. Pass only the information actually needed into the application command or context; avoid passing raw `HttpHeaders` or `HttpServletRequest` down to the business layer.
 
-## 6. Kiểm tra đầu vào ở đúng tầng
+## 6. Validating Input at the Right Layer
 
-Không phải mọi kiểm tra đều thuộc tầng trình bày. Có thể phân biệt ba nhóm:
+Not all validation belongs in the presentation layer. Three groups can be distinguished:
 
-| Nhóm kiểm tra | Câu hỏi | Nơi thường xử lý | Ví dụ |
+| Validation Group | Question | Where Typically Handled | Example |
 |---|---|---|---|
-| Giao thức và cú pháp | Request có đúng định dạng và cấu trúc API không? | Framework/adapter trình bày | JSON hỏng, UUID sai định dạng, thiếu body, Content-Type không hỗ trợ. |
-| Ràng buộc dữ liệu đầu vào | Giá trị có đáp ứng điều kiện hình thức của hợp đồng không? | Tầng trình bày, thường dùng Bean Validation | Tên không rỗng, số lượng dương, giới hạn độ dài chuỗi. |
-| Quy tắc nghiệp vụ | Yêu cầu có hợp lệ trong trạng thái và ngữ cảnh hiện tại của hệ thống không? | Tầng ứng dụng/nghiệp vụ | Khách hàng bị khóa, sản phẩm ngừng bán, số lượng vượt tồn kho. |
+| Protocol and syntax | Does the request match the API format and structure? | Presentation framework/adapter | Malformed JSON, invalid UUID format, missing body, unsupported Content-Type. |
+| Input data constraints | Do values satisfy the formal conditions of the contract? | Presentation layer, typically using Bean Validation | Non-empty name, positive quantity, string length limits. |
+| Business rules | Is the request valid in the system's current state and context? | Application/business layer | Suspended customer, discontinued product, quantity exceeds inventory. |
 
-Ví dụ, `quantity` phải là số nguyên dương là điều kiện đầu vào đơn giản. Nhưng số lượng đó có được phép đặt hay không có thể phụ thuộc tồn kho, giới hạn của khách hàng, thời điểm khuyến mãi hoặc trạng thái sản phẩm. Controller không nên truy vấn repository để tự kiểm tra các điều kiện này rồi lặp lại trong dịch vụ ứng dụng. Ca sử dụng hoặc mô hình nghiệp vụ cần kiểm tra chúng tại nơi có đủ dữ liệu và quyền quyết định.
+For example, `quantity` being a positive integer is a simple input condition. However, whether that quantity is allowed to be ordered can depend on inventory, customer limits, promotion timing, or product status. The controller should not query repositories to check these conditions itself and then repeat them in the application service. The use case or business model needs to check them where sufficient data and decision authority exist.
 
-Một kiểm tra có thể xuất hiện ở nhiều tầng vì lý do khác nhau. Tầng trình bày có thể kiểm tra sớm để trả lỗi rõ ràng cho client; tầng ứng dụng vẫn phải bảo vệ quy tắc của mình vì ca sử dụng có thể được gọi từ nhiều adapter khác nhau. Không được xem kiểm tra ở giao diện hoặc API là cơ chế bảo vệ duy nhất cho nghiệp vụ.
+A check may appear in multiple layers for different reasons. The presentation layer can check early to return clear errors to the client; the application layer must still protect its rules because a use case can be invoked from many different adapters. Validation in the UI or API must never be treated as the sole protective mechanism for business logic.
 
-## 7. Ánh xạ lỗi thành phản hồi giao thức
+## 7. Mapping Errors to Protocol Responses
 
-Lỗi ở ranh giới trình bày cần được diễn đạt theo hợp đồng mà client hiểu. Một cách phân loại thường gặp:
+Errors at the presentation boundary need to be expressed according to a contract the client understands. A common categorization is:
 
-- Request sai cú pháp hoặc sai kiểu dữ liệu: phản hồi `400 Bad Request`.
-- Người gọi chưa xác thực: phản hồi `401 Unauthorized` theo cơ chế xác thực của API.
-- Người gọi đã xác thực nhưng không có quyền: phản hồi `403 Forbidden`.
-- Tài nguyên được yêu cầu không tồn tại: phản hồi `404 Not Found`.
-- Xung đột trạng thái hoặc vi phạm điều kiện nghiệp vụ được mô hình hóa là xung đột: có thể phản hồi `409 Conflict`.
-- Lỗi hệ thống ngoài dự kiến: phản hồi `500 Internal Server Error` với thông tin an toàn cho client.
+- Malformed syntax or invalid data types in the request: respond `400 Bad Request`.
+- Unauthenticated caller: respond `401 Unauthorized` according to the API's authentication scheme.
+- Authenticated caller lacking permission: respond `403 Forbidden`.
+- Requested resource does not exist: respond `404 Not Found`.
+- State conflict or business condition violation modeled as a conflict: can respond `409 Conflict`.
+- Unexpected system error: respond `500 Internal Server Error` with safe information for the client.
 
-Mã trạng thái cụ thể phụ thuộc hợp đồng API và bản chất lỗi. Không nên ánh xạ mọi exception thành `400`, cũng không nên gửi stack trace, câu SQL hoặc thông tin nội bộ của hệ thống ra response.
+Specific status codes depend on the API contract and the nature of the error. Do not map every exception to `400`, and do not send stack traces, SQL statements, or internal system details in the response.
 
-Trong Spring, `@RestControllerAdvice` có thể tập trung chuyển lỗi thành response. Ví dụ minh họa:
+In Spring, `@RestControllerAdvice` can centralize mapping errors to responses. Illustrative example:
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -244,7 +244,7 @@ class ApiExceptionHandler {
     ResponseEntity<ApiError> handleInvalidInput(
             MethodArgumentNotValidException exception) {
         var error = new ApiError(
-                "INVALID_REQUEST", "Dữ liệu gửi lên không hợp lệ");
+                "INVALID_REQUEST", "Invalid request data");
         return ResponseEntity.badRequest().body(error);
     }
 
@@ -260,64 +260,64 @@ class ApiExceptionHandler {
 record ApiError(String code, String message) {}
 ~~~
 
-Trong hệ thống thực tế, nội dung lỗi nghiệp vụ cần được kiểm soát để không tiết lộ dữ liệu nhạy cảm hoặc chi tiết triển khai. Có thể dùng `ProblemDetail` của Spring Framework hoặc một cấu trúc lỗi thống nhất của API. Bộ xử lý lỗi cũng cần xử lý các trường hợp chuyển kiểu và giải mã JSON thất bại, vì những lỗi đó có thể xảy ra trước khi phương thức controller được gọi.
+In a real system, business error messages must be controlled so they do not disclose sensitive data or implementation details. You can use Spring Framework's `ProblemDetail` or a consistent API error structure. The error handler also needs to handle failed type conversions and JSON deserialization failures, as those errors can occur before the controller method is invoked.
 
-## 8. Những cách làm khiến ranh giới bị phá vỡ
+## 8. Practices That Break the Boundary
 
-| Cách làm | Vấn đề | Cách cải thiện |
+| Practice | Problem | How to Improve |
 |---|---|---|
-| Truyền `HttpServletRequest` vào dịch vụ ứng dụng. | Ca sử dụng bị gắn với servlet và HTTP. | Trích xuất các giá trị cần thiết thành command hoặc context độc lập giao thức. |
-| Trả JPA entity trực tiếp cho client và dùng entity làm request DTO. | Hợp đồng API bị gắn với mô hình lưu trữ, mapping ORM và trường nội bộ. | Dùng DTO trình bày phù hợp với API và ánh xạ ở ranh giới. |
-| Controller tự kiểm tra tồn kho rồi tính giá và lưu đơn. | Quy tắc nghiệp vụ và điều phối bị đặt trong tầng trình bày. | Controller tạo command và giao việc cho ca sử dụng. |
-| Dùng dữ liệu `customerId` trong body để xác định người đang đăng nhập. | Client có thể khai báo định danh không thuộc quyền của mình. | Lấy danh tính từ principal hoặc context đã được xác thực, rồi áp dụng kiểm tra quyền ở tầng phù hợp. |
-| Đưa toàn bộ header và query string vào command. | Hợp đồng ứng dụng bị nhiễm chi tiết giao thức không cần thiết. | Chỉ ánh xạ những giá trị có ý nghĩa đối với ca sử dụng. |
-| Dùng một DTO khổng lồ cho nhiều endpoint không liên quan. | Hợp đồng khó hiểu và thay đổi một endpoint có thể ảnh hưởng endpoint khác. | Tạo kiểu đầu vào theo nhu cầu thực tế của từng hợp đồng; chia sẻ kiểu nhỏ khi ngữ nghĩa thực sự giống nhau. |
+| Passing `HttpServletRequest` into the application service. | The use case becomes coupled to servlets and HTTP. | Extract needed values into a protocol-independent command or context. |
+| Returning JPA entities directly to the client and using entities as request DTOs. | The API contract becomes coupled to the storage model, ORM mappings, and internal fields. | Use presentation DTOs suited to the API and map at the boundary. |
+| Controller checks inventory, calculates price, and saves the order itself. | Business rules and orchestration are placed in the presentation layer. | Have the controller build a command and delegate work to the use case. |
+| Using `customerId` from the body to identify the logged-in user. | The client can claim an identifier that does not belong to it. | Obtain identity from an authenticated principal or context, then apply authorization checks in the appropriate layer. |
+| Putting all headers and the query string into the command. | The application contract is polluted with unnecessary protocol details. | Map only values that are meaningful to the use case. |
+| Using one giant DTO for multiple unrelated endpoints. | The contract is hard to understand and changing one endpoint can affect others. | Create input types tailored to each contract's actual needs; share small types only when semantics truly match. |
 
-Một controller mỏng không có nghĩa là controller không được chuyển đổi dữ liệu. Việc ánh xạ request thành command và kết quả thành response chính là một phần trách nhiệm của tầng trình bày. Controller trở nên quá tải khi nó chứa quy tắc nghiệp vụ, truy cập trực tiếp dữ liệu hoặc tự điều phối nhiều tầng thay cho ca sử dụng.
+A thin controller does not mean the controller is not allowed to convert data. Mapping requests to commands and results to responses is part of the presentation layer's responsibility. A controller becomes overloaded when it contains business rules, accesses data directly, or orchestrates multiple layers itself instead of the use case.
 
-## 9. Tầng trình bày không chỉ có HTTP
+## 9. Presentation Is Not Only HTTP
 
-HTTP và Spring MVC là ví dụ phổ biến, nhưng tầng trình bày có thể tiếp nhận dữ liệu từ nhiều giao thức hoặc hình thức tương tác:
+HTTP and Spring MVC are common examples, but the presentation layer can receive data from many protocols or interaction styles:
 
-- Giao diện dòng lệnh chuyển đối số và tùy chọn thành command.
-- Message consumer giải mã message, kiểm tra metadata và chuyển payload thành yêu cầu ứng dụng.
-- WebSocket adapter chuyển message thành thao tác của ca sử dụng.
-- Một API gRPC chuyển protobuf request thành kiểu đầu vào của ứng dụng.
+- A command-line interface converts arguments and options into a command.
+- A message consumer decodes a message, validates metadata, and converts the payload into an application request.
+- A WebSocket adapter translates messages into use case operations.
+- A gRPC API converts protobuf requests into application input types.
 
-Các adapter này có thể có DTO, cách xác thực, cách kiểm tra và cách ánh xạ lỗi khác nhau. Chúng vẫn có thể gọi cùng một hợp đồng ứng dụng nếu cùng biểu đạt một ca sử dụng. Điều này giúp nghiệp vụ không cần biết yêu cầu đến từ trình duyệt, message broker hay dòng lệnh.
+These adapters may have different DTOs, authentication mechanisms, validations, and error mappings. They can still invoke the same application contract if they express the same use case. This keeps business logic unaware of whether a request came from a browser, a message broker, or the command line.
 
-Các tầng logic cũng không bắt buộc phải chạy ở các tiến trình hoặc máy chủ riêng. Controller, dịch vụ ứng dụng, nghiệp vụ và adapter dữ liệu có thể nằm trong cùng một ứng dụng Spring. Tách tầng là cách phân chia trách nhiệm và phụ thuộc trong thiết kế; quyết định triển khai thành các tier riêng là một lựa chọn kiến trúc khác.
+Logical layers do not have to run in separate processes or servers either. Controllers, application services, business logic, and data adapters can live inside the same Spring application. Layer separation is a way of dividing responsibilities and dependencies in design; deciding to deploy into separate tiers is a different architectural choice.
 
-## 10. Kiểm thử việc chuyển đổi ở ranh giới
+## 10. Testing Boundary Conversion
 
-Kiểm thử tầng trình bày nên xác nhận hợp đồng giao thức và cách ánh xạ sang ứng dụng:
+Presentation-layer tests should verify the protocol contract and how it maps to the application:
 
-| Loại kiểm thử | Nội dung cần xác nhận | Ví dụ |
+| Test Type | What to Verify | Example |
 |---|---|---|
-| Kiểm thử controller | Request hợp lệ tạo đúng command và phản hồi đúng | Gửi JSON có hai dòng hàng, xác nhận ca sử dụng nhận đúng mã sản phẩm và số lượng; response có status và body theo hợp đồng. |
-| Kiểm thử validation | Dữ liệu sai bị từ chối trước khi gọi ca sử dụng | Số lượng bằng 0 hoặc danh sách rỗng trả lỗi 400; dịch vụ ứng dụng không được gọi. |
-| Kiểm thử bảo mật ở endpoint | Ngữ cảnh người gọi được lấy đúng | Request của principal A tạo command với customer ID của A; người chưa xác thực bị từ chối theo cấu hình. |
-| Kiểm thử ánh xạ lỗi | Lỗi ứng dụng được chuyển thành lỗi giao thức phù hợp | Lỗi xung đột của ca sử dụng trở thành HTTP 409 và response không chứa chi tiết nội bộ. |
-| Kiểm thử tích hợp | Bộ giải mã và cấu hình Spring phối hợp đúng | JSON, header, validation và bộ xử lý lỗi hoạt động như khi chạy ứng dụng. |
+| Controller test | Valid requests build the right command and respond properly | Send JSON with two order lines, verify the use case receives the right product codes and quantities; response has status and body per contract. |
+| Validation test | Invalid data is rejected before calling the use case | Zero quantity or empty list returns 400; the application service is not called. |
+| Endpoint security test | Caller context is extracted properly | Request from principal A creates a command with A's customer ID; unauthenticated caller is rejected per configuration. |
+| Error mapping test | Application errors become appropriate protocol errors | Use case conflict error becomes HTTP 409 and response contains no internal details. |
+| Integration test | Deserializers and Spring configuration work together properly | JSON, headers, validation, and error handlers behave as when running the application. |
 
-Có thể dùng `MockMvc` để kiểm tra controller qua HTTP giả lập và thay hợp đồng ca sử dụng bằng mock hoặc fake. Những kiểm thử này giúp phát hiện việc đổi tên trường JSON, thay đổi quy tắc validation hoặc ánh xạ nhầm header. Tầng ứng dụng cần có unit test riêng cho quy tắc ca sử dụng; không nên dựa vào test controller để chứng minh nghiệp vụ đúng.
+You can use `MockMvc` to test controllers over simulated HTTP and replace the use case contract with a mock or fake. These tests help catch renamed JSON fields, changed validation rules, or mismapped headers. The application layer needs its own unit tests for use case rules; do not rely on controller tests to prove business logic works.
 
-Một kiểm tra hữu ích là gọi cùng một ca sử dụng từ một adapter khác, chẳng hạn một message consumer hoặc test trực tiếp dịch vụ ứng dụng. Nếu phải dựng `HttpServletRequest` chỉ để gọi nghiệp vụ, có thể hợp đồng ứng dụng đang chứa dữ liệu giao thức không cần thiết.
+A useful check is to invoke the same use case from another adapter, such as a message consumer or a direct application service test. If you have to construct an `HttpServletRequest` just to invoke business logic, the application contract may contain unnecessary protocol data.
 
-## 11. Tự rà soát thiết kế
+## 11. Design Self-Review
 
-Khi xây dựng một endpoint hoặc adapter trình bày, hãy tự hỏi:
+When building an endpoint or presentation adapter, ask yourself:
 
-1. Dữ liệu nào đến từ path, query, header, body và ngữ cảnh xác thực?
-2. Phần nào chỉ phục vụ giao thức, phần nào thuộc hợp đồng DTO, và phần nào thật sự cần cho ca sử dụng?
-3. Kiểu đầu vào của ứng dụng có phụ thuộc vào HTTP, Spring MVC hoặc cấu trúc JSON không?
-4. Các kiểm tra ở controller có giới hạn ở cú pháp và ràng buộc đầu vào, hay đã bắt đầu lặp lại quy tắc nghiệp vụ?
-5. Định danh và quyền của người gọi có đến từ nguồn đã xác thực không?
-6. Lỗi được ánh xạ theo hợp đồng API mà không làm lộ chi tiết nội bộ không?
-7. Có thể kiểm thử việc chuyển đổi mà không khởi động toàn bộ hệ thống lưu trữ không?
+1. Which data comes from path, query, headers, body, and authentication context?
+2. Which parts only serve the protocol, which belong to the DTO contract, and which are genuinely needed by the use case?
+3. Do the application input types depend on HTTP, Spring MVC, or JSON structure?
+4. Are checks in the controller limited to syntax and input constraints, or have they started duplicating business rules?
+5. Do the caller's identity and permissions come from an authenticated source?
+6. Are errors mapped according to the API contract without leaking internal details?
+7. Can conversion be tested without starting the entire persistence system?
 
-Nếu tầng ứng dụng phải đọc header, giải mã JSON hoặc biết status code HTTP, hãy xem lại nơi chuyển đổi. Nếu controller tự truy cập dữ liệu hoặc quyết định quy tắc miền, hãy chuyển trách nhiệm về ca sử dụng hoặc thành phần nghiệp vụ tương ứng. Mục tiêu là để mỗi tầng sử dụng ngôn ngữ và kiểu dữ liệu phù hợp với vai trò của nó.
+If the application layer has to read headers, parse JSON, or know HTTP status codes, review where conversion takes place. If the controller accesses data directly or decides domain rules, move that responsibility back to the use case or corresponding business component. The goal is for each layer to use the language and data types suited to its role.
 
-## Kết luận
+## Conclusion
 
-Tầng trình bày là ranh giới chuyển dữ liệu giao thức thành ý định mà ứng dụng có thể xử lý. Nó tiếp nhận và giải mã request, kiểm tra hình thức, lấy ngữ cảnh đã xác thực, ánh xạ thành command/query, gọi ca sử dụng và chuyển kết quả hoặc lỗi thành phản hồi giao thức. Giữ bước chuyển đổi này rõ ràng giúp tầng ứng dụng độc lập với HTTP và Spring, đồng thời giúp API thay đổi có kiểm soát mà không làm rò rỉ chi tiết trình bày vào nghiệp vụ.
+The presentation layer is the boundary that transforms protocol data into intents the application can process. It receives and decodes requests, validates form, obtains authenticated context, maps to commands/queries, invokes use cases, and translates results or errors into protocol responses. Keeping this conversion step clear keeps the application layer independent of HTTP and Spring, while allowing the API to evolve in a controlled way without leaking presentation details into business logic.

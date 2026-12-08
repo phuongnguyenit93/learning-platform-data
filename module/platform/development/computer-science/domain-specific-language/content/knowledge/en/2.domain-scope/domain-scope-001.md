@@ -1,234 +1,234 @@
-# Xác định miền nghiệp vụ
+# Defining the Business Domain
 
-## 1. Miền nghiệp vụ là gì?
+## 1. What Is a Business Domain?
 
-Miền nghiệp vụ (business domain) là phạm vi kiến thức, hoạt động, mục tiêu và quy tắc mà một tổ chức hoặc một nhóm người cần hiểu và vận hành để tạo ra một kết quả kinh doanh cụ thể. Miền nghiệp vụ mô tả **vấn đề mà tổ chức đang giải quyết**, cách tổ chức đưa ra quyết định và những khái niệm mà người trong lĩnh vực sử dụng để trao đổi với nhau.
+A business domain is the scope of knowledge, activities, goals, and rules that an organization or group of people needs to understand and operate in order to produce a specific business outcome. The business domain describes **the problem the organization is solving**, how the organization makes decisions, and the concepts that people in the field use to communicate with one another.
 
-Ví dụ, trong một doanh nghiệp bán lẻ có thể nhận diện các miền như bán hàng, quản lý khuyến mãi, quản lý tồn kho, thanh toán, giao nhận và chăm sóc khách hàng. Mỗi miền có mục tiêu, thuật ngữ, quy trình và quy tắc riêng. Các miền có thể phối hợp với nhau nhưng không nhất thiết dùng chung toàn bộ cách hiểu về dữ liệu hoặc trạng thái.
+For example, in a retail business, one might identify domains such as sales, promotion management, inventory management, payments, shipping, and customer care. Each domain has its own goals, terminology, processes, and rules. Domains can coordinate with one another, but they do not necessarily share the entire understanding of data or state.
 
-Một miền nghiệp vụ không chỉ là một danh sách chức năng của phần mềm. Chẳng hạn, “thêm sản phẩm vào giỏ hàng” là một chức năng; “bán hàng trực tuyến” là một hoạt động hoặc quy trình; còn “quản lý đơn hàng” có thể là một miền nghiệp vụ với các khái niệm, vòng đời và quy tắc riêng. Khi xác định miền, cần tìm hiểu lý do nghiệp vụ khiến các chức năng tồn tại và mối quan hệ giữa chúng.
+A business domain is not merely a list of software features. For instance, "add product to cart" is a feature; "online sales" is an activity or process; whereas "order management" can be a business domain with its own concepts, lifecycle, and rules. When defining a domain, it is necessary to understand the business reasons why features exist and the relationships among them.
 
-Có thể mô tả một miền bằng các thành phần sau:
+A domain can be described using the following components:
 
-- **Mục tiêu:** kết quả hoặc giá trị mà miền cần tạo ra.
-- **Tác nhân:** người, nhóm hoặc hệ thống tham gia và chịu trách nhiệm.
-- **Hoạt động:** công việc được thực hiện để đạt mục tiêu.
-- **Khái niệm và thuật ngữ:** các đối tượng, trạng thái, sự kiện và hành động có ý nghĩa trong lĩnh vực.
-- **Quy tắc và ràng buộc:** điều kiện quyết định một hoạt động có hợp lệ hay không.
-- **Sự kiện:** điều đã xảy ra và có thể làm thay đổi trạng thái hoặc kích hoạt công việc tiếp theo.
-- **Ranh giới:** phần trách nhiệm thuộc miền và phần được giao cho miền khác.
+- **Goals:** the outcomes or value that the domain needs to produce.
+- **Actors:** people, groups, or systems that participate and hold responsibility.
+- **Activities:** work performed to achieve the goals.
+- **Concepts and terminology:** objects, states, events, and actions that carry meaning in the field.
+- **Rules and constraints:** conditions that determine whether an activity is valid or not.
+- **Events:** things that have happened and can change state or trigger subsequent work.
+- **Boundaries:** the portion of responsibility belonging to the domain and the portion delegated to other domains.
 
-Những thành phần này giúp chuyển hiểu biết rời rạc thành một mô hình có thể thảo luận, kiểm chứng và sau đó biểu diễn bằng phần mềm hoặc ngôn ngữ chuyên biệt.
+These components help turn fragmented knowledge into a model that can be discussed, verified, and subsequently represented in software or a specialized language.
 
-## 2. Vì sao phải xác định miền trước khi thiết kế DSL?
+## 2. Why Define the Domain Before Designing a DSL?
 
-Ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL) được thiết kế để diễn đạt một nhóm vấn đề thuộc một miền xác định. DSL có thể cung cấp cú pháp gần với cách chuyên gia nghiệp vụ suy nghĩ, đồng thời áp đặt quy tắc để các mô tả được kiểm tra và thực thi nhất quán.
+A Domain-Specific Language (DSL) is designed to express a set of problems belonging to a defined domain. A DSL can provide syntax close to how domain experts think, while also enforcing rules so that descriptions are validated and executed consistently.
 
-Nếu chưa xác định miền, nhóm phát triển dễ bắt đầu từ các cấu trúc kỹ thuật như bảng dữ liệu, lớp, API hoặc câu lệnh. Kết quả có thể là một ngôn ngữ mang hình thức riêng nhưng không phản ánh đúng cách người dùng làm việc. Ngược lại, khi hiểu miền, nhóm có thể xác định:
+If the domain has not yet been defined, the development team easily starts from technical structures such as database tables, classes, APIs, or statements. The result may be a language with its own distinct form that does not accurately reflect how users work. Conversely, when the domain is understood, the team can determine:
 
-1. **Ai sẽ viết hoặc đọc DSL:** chuyên gia nghiệp vụ, chuyên viên vận hành, nhà phân tích hay lập trình viên.
-2. **Vấn đề nào cần diễn đạt:** quy tắc, chính sách, quy trình, cấu hình hay mô tả một loại tài nguyên.
-3. **Thuật ngữ nào cần xuất hiện trong cú pháp:** từ ngữ có nghĩa ổn định với người sử dụng.
-4. **Quy tắc nào cần được kiểm tra:** điều kiện hợp lệ, giới hạn, thứ tự ưu tiên và các trường hợp xung đột.
-5. **Mô tả DSL có tác động gì:** tạo cấu hình, đánh giá điều kiện, sinh kế hoạch hoặc điều khiển một quy trình.
+1. **Who will write or read the DSL:** domain experts, operations specialists, analysts, or programmers.
+2. **What problems need to be expressed:** rules, policies, processes, configurations, or descriptions of a type of resource.
+3. **Which terms need to appear in the syntax:** words that have stable meaning to users.
+4. **Which rules need to be checked:** validity conditions, limits, precedence order, and conflict cases.
+5. **What effect a DSL description has:** generating configurations, evaluating conditions, producing a plan, or driving a process.
 
-Xác định miền cũng giúp giữ DSL đủ tập trung. Một DSL cố gắng diễn tả mọi hoạt động của cả doanh nghiệp thường trở nên khó học, khó kiểm tra và khó thay đổi. Một DSL quá hẹp có thể chỉ thay thế một vài dòng cấu hình mà không đem lại lợi ích đáng kể.
+Defining the domain also helps keep the DSL sufficiently focused. A DSL that tries to express every activity of an entire enterprise often becomes difficult to learn, difficult to validate, and difficult to change. A DSL that is too narrow may only replace a few lines of configuration without delivering significant benefit.
 
-Không phải miền nghiệp vụ nào cũng cần DSL. DSL phù hợp hơn khi một nhóm người thường xuyên phải mô tả các quy tắc hoặc cấu trúc lặp lại, các khái niệm tương đối ổn định, và việc diễn đạt bằng ngôn ngữ tổng quát hoặc cấu hình thuần túy gây khó khăn. Nếu công việc chỉ xảy ra một lần, quy tắc thay đổi liên tục hoặc người dùng cần khả năng lập trình tùy ý, một công cụ thông thường có thể phù hợp hơn.
+Not every business domain needs a DSL. A DSL is more suitable when a group of people frequently has to describe recurring rules or structures, the concepts are relatively stable, and expressing them in a general-purpose language or plain configuration causes difficulties. If the work happens only once, rules change constantly, or users need arbitrary programming capabilities, a conventional tool may be more appropriate.
 
-## 3. Phân biệt các khái niệm liên quan
+## 3. Distinguishing Related Concepts
 
-Các thuật ngữ dưới đây có liên hệ với nhau nhưng không đồng nghĩa:
+The terms below are related to one another, but they are not synonymous:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Lĩnh vực kinh doanh | Phạm vi hoạt động rộng của tổ chức hoặc ngành | Bán lẻ |
-| Miền nghiệp vụ | Nhóm kiến thức và trách nhiệm xoay quanh một mục tiêu nghiệp vụ | Quản lý khuyến mãi |
-| Miền con (subdomain) | Một phần có mục tiêu hoặc chuyên môn riêng trong một miền lớn hơn | Tính điều kiện áp dụng ưu đãi |
-| Ngữ cảnh được giới hạn (bounded context) | Ranh giới trong đó mô hình và thuật ngữ có một cách hiểu nhất quán | Ngữ cảnh quản lý khuyến mãi |
-| Quy trình nghiệp vụ | Chuỗi hoạt động để tạo ra một kết quả | Tiếp nhận, xét duyệt và kích hoạt chiến dịch |
-| Module hoặc dịch vụ phần mềm | Cách tổ chức giải pháp kỹ thuật | Dịch vụ khuyến mãi |
-| DSL | Ngôn ngữ dùng để mô tả vấn đề hoặc quy tắc trong một phạm vi cụ thể | Ngôn ngữ khai báo điều kiện và quyền lợi khuyến mãi |
+| Business area / Industry | Broad scope of an organization's or industry's operations | Retail |
+| Business domain | Group of knowledge and responsibilities centered around a business goal | Promotion management |
+| Subdomain | A part with a distinct goal or specialty within a larger domain | Computing eligibility for applying offers |
+| Bounded context | Boundary within which a model and terminology have a consistent meaning | Promotion management context |
+| Business process | Sequence of activities to produce an outcome | Receiving, reviewing, and activating a campaign |
+| Software module or service | Way of organizing a technical solution | Promotion service |
+| DSL | Language used to describe problems or rules within a specific scope | Language for declaring promotion conditions and benefits |
 
-Một miền nghiệp vụ có thể được triển khai bằng nhiều module hoặc dịch vụ. Ngược lại, một module kỹ thuật đôi khi hỗ trợ nhiều miền. Vì vậy, không nên lấy tên package, bảng cơ sở dữ liệu, microservice hoặc phòng ban làm ranh giới miền một cách máy móc.
+A business domain can be implemented by multiple modules or services. Conversely, a technical module sometimes supports multiple domains. Therefore, one should not mechanically use package names, database tables, microservices, or organizational departments as domain boundaries.
 
-Trong tư duy Domain-Driven Design (DDD), cần đặc biệt chú ý đến hai khái niệm:
+In Domain-Driven Design (DDD) thinking, special attention should be paid to two concepts:
 
-- **Subdomain:** cách chia lĩnh vực nghiệp vụ thành những phần nhỏ hơn để hiểu mục tiêu và mức độ quan trọng của từng phần. DDD thường phân biệt miền cốt lõi (core), miền hỗ trợ (supporting) và miền tổng quát (generic).
-- **Bounded context:** ranh giới mà trong đó một mô hình miền, thuật ngữ và quy tắc có ý nghĩa thống nhất. Cùng một từ có thể mang nghĩa khác nhau ở hai ngữ cảnh.
+- **Subdomain:** a way of dividing a business area into smaller parts to understand the goal and importance of each part. DDD typically distinguishes core domains, supporting domains, and generic domains.
+- **Bounded context:** a boundary within which a domain model, terminology, and rules have a unified meaning. The same word may carry different meanings in two contexts.
 
-Phân loại subdomain giúp quyết định nên đầu tư chuyên môn và năng lực phát triển vào đâu. Xác định bounded context giúp tránh việc một thuật ngữ hoặc mô hình bị dùng với nhiều nghĩa không tương thích. Hai cách nhìn này hỗ trợ xác định miền, nhưng không thay thế việc tìm hiểu hoạt động thực tế.
+Classifying subdomains helps decide where to invest expertise and development capacity. Identifying bounded contexts helps prevent a term or model from being used with multiple incompatible meanings. These two perspectives support domain definition, but they do not replace understanding actual operations.
 
-## 4. Quy trình xác định miền nghiệp vụ
+## 4. Process for Defining a Business Domain
 
-### Bước 1: Bắt đầu từ mục tiêu và vấn đề
+### Step 1: Start from Goals and Problems
 
-Viết một câu ngắn mô tả kết quả mà tổ chức muốn đạt được. Câu mô tả nên nói về giá trị nghiệp vụ, không phải tên công nghệ hoặc chức năng giao diện.
+Write a short sentence describing the outcome the organization wants to achieve. The statement should speak about business value, not technology names or UI features.
 
-Ví dụ:
+Examples:
 
-- Chưa rõ: “Xây dựng màn hình nhập mã giảm giá.”
-- Rõ hơn: “Cho phép doanh nghiệp định nghĩa và áp dụng chính sách khuyến mãi đúng đối tượng, đúng thời hạn và theo các điều kiện đã công bố.”
+- Unclear: "Build a discount code entry screen."
+- Clearer: "Enable the business to define and apply promotion policies to the right audience, within the right timeframe, and according to published conditions."
 
-Tiếp theo, xác định vấn đề hiện tại: công việc nào đang tốn thời gian, quyết định nào thường gây nhầm lẫn, quy tắc nào đang được xử lý thủ công hoặc có nhiều cách hiểu. Điều này giúp phân biệt nhu cầu thực tế với một giải pháp đã được đề xuất sẵn.
+Next, identify current problems: which tasks are time-consuming, which decisions frequently cause confusion, and which rules are currently handled manually or have multiple interpretations. This helps distinguish real needs from a pre-proposed solution.
 
-### Bước 2: Xác định các bên liên quan và người có kiến thức
+### Step 2: Identify Stakeholders and Knowledge Holders
 
-Liệt kê những người tham gia, người ra quyết định, người nhận kết quả và hệ thống có trao đổi dữ liệu với miền. Có thể bao gồm:
+List the people who participate, decision makers, outcome recipients, and systems that exchange data with the domain. This may include:
 
-- Người trực tiếp thực hiện công việc.
-- Người sở hữu chính sách hoặc chịu trách nhiệm phê duyệt.
-- Bộ phận hỗ trợ, kiểm soát hoặc kiểm toán.
-- Khách hàng hoặc đối tác chịu ảnh hưởng.
-- Hệ thống bên ngoài cung cấp dữ liệu hoặc nhận kết quả.
+- People who directly perform the work.
+- Policy owners or those responsible for approval.
+- Support, control, or audit departments.
+- Affected customers or partners.
+- External systems that provide data or receive results.
 
-Không nên chỉ phỏng vấn quản lý hoặc chỉ hỏi nhóm kỹ thuật. Người thực hiện công việc thường biết các ngoại lệ và thao tác thực tế; người quản lý hiểu mục tiêu, quyền hạn và chính sách; nhóm kỹ thuật hiểu các ràng buộc tích hợp. Cần đối chiếu các góc nhìn này.
+One should not interview only managers or ask only the technical team. People performing the work often know exceptions and practical operations; managers understand goals, authority, and policies; the technical team understands integration constraints. These perspectives must be cross-checked.
 
-### Bước 3: Quan sát công việc và mô tả các kịch bản
+### Step 3: Observe Work and Describe Scenarios
 
-Chọn một số tình huống điển hình, sau đó mô tả từ lúc công việc bắt đầu đến khi có kết quả. Với mỗi tình huống, ghi lại:
+Select a number of typical scenarios, then describe them from when work begins until an outcome is produced. For each scenario, record:
 
-1. Điều gì kích hoạt công việc?
-2. Ai hoặc hệ thống nào thực hiện từng hành động?
-3. Thông tin nào được sử dụng?
-4. Quyết định được đưa ra theo điều kiện nào?
-5. Trạng thái hoặc dữ liệu nào thay đổi?
-6. Kết quả được chuyển cho ai?
-7. Điều gì xảy ra khi dữ liệu thiếu, điều kiện không đạt hoặc có ngoại lệ?
+1. What triggers the work?
+2. Who or which system performs each action?
+3. What information is used?
+4. Under what conditions are decisions made?
+5. What state or data changes?
+6. Who receives the outcome?
+7. What happens when data is missing, conditions are not met, or an exception occurs?
 
-Nên xem cả trường hợp thành công, bị từ chối, bị hủy, được sửa đổi và phải xử lý lại. Các trường hợp ngoại lệ thường bộc lộ ranh giới trách nhiệm rõ hơn kịch bản lý tưởng.
+It is important to examine success cases as well as rejected, canceled, modified, and reprocessed cases. Exception cases often reveal responsibility boundaries more clearly than ideal scenarios.
 
-Một kỹ thuật hữu ích là Event Storming: tập hợp người hiểu nghiệp vụ và người phát triển để cùng ghi nhận sự kiện đã xảy ra, lệnh hoặc yêu cầu dẫn đến sự kiện, quy tắc, tác nhân và hệ thống liên quan. Hoạt động này giúp phát hiện những cách hiểu khác nhau và những điểm bàn giao giữa các nhóm.
+A useful technique is Event Storming: bringing together people who understand the business and developers to jointly record events that have occurred, commands or requests leading to events, rules, actors, and related systems. This activity helps uncover differing interpretations and handoff points between groups.
 
-### Bước 4: Thu thập ngôn ngữ của miền
+### Step 4: Collect the Language of the Domain
 
-Ghi lại các danh từ, động từ, trạng thái và cụm từ mà người trong lĩnh vực thực sự sử dụng. Không vội thay chúng bằng tên lớp hoặc tên cột trong cơ sở dữ liệu.
+Record the nouns, verbs, states, and phrases that people in the field actually use. Do not rush to replace them with class names or database column names.
 
-Với mỗi thuật ngữ, làm rõ:
+For each term, clarify:
 
-- Định nghĩa được các bên liên quan thống nhất.
-- Ví dụ cụ thể và trường hợp không được xem là ví dụ.
-- Thuộc tính hoặc thông tin làm cho khái niệm có ý nghĩa.
-- Các trạng thái và chuyển đổi hợp lệ.
-- Những thuật ngữ gần nghĩa hoặc dễ bị nhầm lẫn.
-- Ngữ cảnh mà thuật ngữ được sử dụng.
+- A definition agreed upon by stakeholders.
+- Concrete examples and cases that do not count as examples.
+- Attributes or information that give the concept meaning.
+- Valid states and transitions.
+- Near-synonyms or easily confused terms.
+- Contexts in which the term is used.
 
-Ví dụ, “chiến dịch”, “mã ưu đãi”, “điều kiện áp dụng” và “quyền lợi” có thể là các khái niệm khác nhau. Không nên dùng từ “khuyến mãi” cho tất cả nếu người dùng cần phân biệt chúng khi tạo hoặc kiểm tra chính sách.
+For example, "campaign", "promo code", "eligibility condition", and "benefit" may be distinct concepts. One should not use the word "promotion" for all of them if users need to distinguish them when creating or checking policies.
 
-Kết quả của bước này là một bảng thuật ngữ nghiệp vụ (glossary). Bảng thuật ngữ nên được các chuyên gia nghiệp vụ xác nhận và cập nhật khi mô hình thay đổi.
+The output of this step is a business glossary. The glossary should be confirmed by domain experts and updated as the model changes.
 
-### Bước 5: Tìm quy tắc, bất biến và quyết định
+### Step 5: Identify Rules, Invariants, and Decisions
 
-Quy tắc nghiệp vụ mô tả điều kiện hoặc chính sách chi phối hoạt động. Hãy chuyển các câu nói chung chung thành phát biểu có thể kiểm chứng.
+Business rules describe conditions or policies governing operations. Turn general statements into verifiable assertions.
 
-Ví dụ:
+Examples:
 
-- Mơ hồ: “Khuyến mãi dành cho khách hàng thân thiết.”
-- Cụ thể: “Chỉ khách hàng có hạng thành viên từ Vàng trở lên mới đủ điều kiện.”
+- Vague: "Promotions are for loyal customers."
+- Specific: "Only customers with Gold membership tier or higher are eligible."
 
-Với từng quy tắc, xác định chủ sở hữu, dữ liệu đầu vào, thời điểm áp dụng, ngoại lệ và cách xử lý khi nhiều quy tắc cùng có hiệu lực.
+For each rule, identify the owner, input data, timing of application, exceptions, and how to handle cases where multiple rules take effect simultaneously.
 
-Phân biệt:
+Distinguish between:
 
-- **Quy tắc nghiệp vụ:** chính sách do tổ chức đặt ra, có thể thay đổi theo quyết định kinh doanh.
-- **Bất biến (invariant):** điều kiện phải luôn đúng để mô hình không rơi vào trạng thái không hợp lệ.
-- **Ràng buộc kỹ thuật:** giới hạn do nền tảng, giao thức hoặc cách triển khai tạo ra.
+- **Business rule:** a policy established by the organization that can change according to business decisions.
+- **Invariant:** a condition that must always hold true so the model does not enter an invalid state.
+- **Technical constraint:** a limitation created by the platform, protocol, or implementation approach.
 
-Ví dụ, “mỗi mã ưu đãi chỉ được đổi một lần trên một đơn hàng” có thể là quy tắc nghiệp vụ. “Tổng tiền sau giảm giá không được âm” có thể là bất biến của phép tính. “Tên mã tối đa 64 ký tự” có thể là ràng buộc của hệ thống. Cần biết nguồn gốc của từng điều kiện để xác định ai có quyền thay đổi nó.
+For example, "each promo code can only be redeemed once per order" can be a business rule. "Total amount after discount cannot be negative" can be a calculation invariant. "Code name is at most 64 characters" can be a system constraint. It is necessary to know the origin of each condition to determine who has the authority to change it.
 
-### Bước 6: Xác định ranh giới trong và ngoài miền
+### Step 6: Define In-Domain and Out-of-Domain Boundaries
 
-Ranh giới miền cho biết miền chịu trách nhiệm đến đâu. Hãy lập hai danh sách:
+Domain boundaries indicate how far the domain's responsibility extends. Create two lists:
 
-- **Trong phạm vi:** quyết định, dữ liệu, quy trình và quy tắc mà miền sở hữu.
-- **Ngoài phạm vi:** hoạt động thuộc miền khác, dù có trao đổi dữ liệu hoặc ảnh hưởng đến kết quả.
+- **In scope:** decisions, data, processes, and rules owned by the domain.
+- **Out of scope:** activities belonging to other domains, even if they exchange data or affect the outcome.
 
-Có thể dùng các câu hỏi sau:
+The following questions can be used:
 
-- Miền nhận đầu vào nào và tạo ra kết quả nào?
-- Ai chịu trách nhiệm cuối cùng khi kết quả sai?
-- Miền có quyền quyết định trạng thái nào?
-- Dữ liệu nào là nguồn có thẩm quyền?
-- Khi một quy tắc thay đổi, nhóm nào phải phê duyệt?
-- Điểm bàn giao với miền khác nằm ở đâu?
+- What inputs does the domain receive and what outputs does it produce?
+- Who bears final responsibility when the result is wrong?
+- Which states does the domain have authority to decide?
+- Which data serves as the authoritative source?
+- When a rule changes, which team must approve it?
+- Where are the handoff points with other domains?
 
-Một ranh giới tốt giữ các quy tắc có liên quan gần nhau, đồng thời làm rõ các phần phụ thuộc vào miền khác. Không cần tách mọi chức năng thành một miền riêng; chỉ nên tách khi có khác biệt đáng kể về mục tiêu, thuật ngữ, quy tắc, quyền sở hữu hoặc nhịp độ thay đổi.
+A good boundary keeps related rules close together while clarifying dependencies on other domains. There is no need to split every function into a separate domain; splitting should only happen when there are significant differences in goals, terminology, rules, ownership, or pace of change.
 
-### Bước 7: Chia miền con và nhận diện ngữ cảnh
+### Step 7: Partition Subdomains and Identify Contexts
 
-Nếu phạm vi quá rộng, chia thành các miền con theo năng lực hoặc mục tiêu nghiệp vụ. Trong DDD, có thể xem xét:
+If the scope is too broad, divide it into subdomains based on capabilities or business goals. In DDD, one can consider:
 
-- **Miền cốt lõi:** năng lực tạo lợi thế hoặc giá trị khác biệt quan trọng đối với tổ chức.
-- **Miền hỗ trợ:** năng lực cần thiết để vận hành nhưng không phải lợi thế cạnh tranh chính.
-- **Miền tổng quát:** vấn đề phổ biến có thể giải quyết bằng giải pháp tiêu chuẩn hoặc dịch vụ có sẵn.
+- **Core domain:** capabilities that create competitive advantage or critical differentiating value for the organization.
+- **Supporting domain:** capabilities necessary to operate, though not a primary competitive advantage.
+- **Generic domain:** common problems that can be solved using standard solutions or off-the-shelf services.
 
-Sau đó, xác định các bounded context. Hãy chú ý nơi thuật ngữ đổi nghĩa, quy tắc khác nhau hoặc quyền sở hữu dữ liệu chuyển sang nhóm khác. Nếu hai nhóm dùng cùng một từ nhưng có định nghĩa và vòng đời khác nhau, cần ghi nhận hai cách hiểu thay vì ép chúng vào một mô hình chung.
+Next, identify bounded contexts. Pay attention to where terms change meaning, rules differ, or data ownership shifts to another team. If two teams use the same word with different definitions and lifecycles, record both interpretations rather than forcing them into a single shared model.
 
-Các ngữ cảnh có thể giao tiếp qua hợp đồng rõ ràng, chẳng hạn sự kiện, API hoặc thông điệp. Hợp đồng cần chỉ rõ ý nghĩa dữ liệu và trách nhiệm của bên gửi, bên nhận.
+Contexts can communicate through explicit contracts, such as events, APIs, or messages. Contracts must clearly specify the meaning of data and the responsibilities of sender and receiver.
 
-### Bước 8: Kiểm chứng ranh giới bằng tình huống thực tế
+### Step 8: Validate Boundaries with Real-World Scenarios
 
-Đưa mô hình miền trở lại cho người hiểu nghiệp vụ xem xét. Chọn các tình huống bình thường, ngoại lệ và thay đổi chính sách. Hỏi xem mô hình có diễn tả được quyết định thực tế hay không, có thuật ngữ nào bị dùng sai hay trách nhiệm nào chưa có chủ sở hữu.
+Bring the domain model back to people who understand the business for review. Select normal cases, exceptions, and policy changes. Ask whether the model expresses actual decisions, whether any term is misused, or whether any responsibility lacks an owner.
 
-Nếu một quy tắc phải được giải thích bằng nhiều ngoại lệ không liên quan, miền có thể đang gộp các ngữ cảnh khác nhau. Nếu một kịch bản đơn giản phải đi qua quá nhiều miền mà không có lý do nghiệp vụ rõ ràng, ranh giới có thể bị chia quá nhỏ.
+If a rule must be explained with many unrelated exceptions, the domain may be merging different contexts. If a simple scenario has to cross too many domains without a clear business reason, boundaries may be sliced too finely.
 
-## 5. Ví dụ: xác định miền quản lý khuyến mãi
+## 5. Example: Defining the Promotion Management Domain
 
-Giả sử một doanh nghiệp bán lẻ muốn chuẩn hóa cách tạo và áp dụng khuyến mãi. Ban đầu, yêu cầu được mô tả là “làm màn hình tạo mã giảm giá”. Sau khi trao đổi với bộ phận tiếp thị, bán hàng và vận hành, nhóm phát triển nhận ra vấn đề rộng hơn: chính sách được lưu ở nhiều nơi, điều kiện áp dụng không nhất quán, và nhân viên khó giải thích vì sao một đơn hàng được hoặc không được hưởng ưu đãi.
+Suppose a retail enterprise wants to standardize how promotions are created and applied. Initially, the request was described as "build a screen to create discount codes." After talking with marketing, sales, and operations, the development team realizes the problem is broader: policies are stored in multiple places, eligibility conditions are inconsistent, and staff find it difficult to explain why an order did or did not receive an offer.
 
-### 5.1 Mục tiêu và tác nhân
+### 5.1 Goals and Actors
 
-**Mục tiêu:** cho phép doanh nghiệp định nghĩa, kiểm tra và áp dụng chính sách khuyến mãi theo các điều kiện có thể giải thích được.
+**Goal:** enable the business to define, validate, and apply promotion policies according to explainable conditions.
 
-Các tác nhân chính:
+Main actors:
 
-- Nhân viên tiếp thị tạo chiến dịch và xác định đối tượng.
-- Người quản lý phê duyệt chính sách.
-- Hệ thống bán hàng yêu cầu đánh giá điều kiện cho giỏ hàng hoặc đơn hàng.
-- Nhân viên hỗ trợ tra cứu lý do một ưu đãi được áp dụng hoặc bị từ chối.
+- Marketing staff who create campaigns and define target audiences.
+- Managers who approve policies.
+- Sales systems that request condition evaluation for a cart or order.
+- Support staff who look up why an offer was applied or rejected.
 
-### 5.2 Thuật ngữ ban đầu
+### 5.2 Initial Terminology
 
-| Thuật ngữ | Cách hiểu trong miền |
+| Term | Interpretation in the domain |
 |---|---|
-| Chiến dịch | Hoạt động khuyến mãi có mục tiêu và thời gian xác định |
-| Điều kiện áp dụng | Tiêu chí phải thỏa mãn để được hưởng ưu đãi |
-| Quyền lợi | Giá trị ưu đãi mà khách hàng nhận được |
-| Mã ưu đãi | Mã khách hàng cung cấp để yêu cầu áp dụng một chính sách |
-| Thứ tự ưu tiên | Cách lựa chọn khi nhiều chính sách cùng phù hợp |
-| Kết hợp ưu đãi | Quy định một ưu đãi có được áp dụng cùng ưu đãi khác hay không |
+| Campaign | Promotional activity with a defined goal and timeframe |
+| Eligibility condition | Criteria that must be satisfied to receive an offer |
+| Benefit | Promotional value that the customer receives |
+| Promo code | Code provided by the customer to request application of a policy |
+| Precedence order | Way of choosing when multiple policies match simultaneously |
+| Offer stacking | Rule specifying whether an offer can be applied together with other offers |
 
-Các định nghĩa này là bản đầu tiên. Nhóm cần xác nhận chúng với người sở hữu chính sách và bổ sung các trường hợp cụ thể trước khi dùng làm từ vựng chính thức của DSL.
+These definitions are an initial draft. The team must confirm them with policy owners and add concrete examples before using them as the official vocabulary of the DSL.
 
-### 5.3 Phạm vi trách nhiệm
+### 5.3 Scope of Responsibilities
 
-| Thuộc miền quản lý khuyến mãi | Thuộc miền phối hợp khác |
+| Belongs to promotion management domain | Belongs to other collaborating domains |
 |---|---|
-| Định nghĩa chiến dịch và thời hạn | Quản lý hồ sơ khách hàng |
-| Khai báo điều kiện áp dụng | Quản lý danh mục sản phẩm |
-| Khai báo quyền lợi và giới hạn ưu đãi | Quản lý đơn hàng |
-| Xác định thứ tự ưu tiên và khả năng kết hợp | Thanh toán và quyết toán |
-| Đánh giá chính sách và trả về lý do | Quản lý tồn kho và giao nhận |
+| Defining campaigns and validity periods | Customer profile management |
+| Declaring eligibility conditions | Product catalog management |
+| Declaring benefits and offer limits | Order management |
+| Determining precedence order and stackability | Payment and settlement |
+| Evaluating policies and returning reasons | Inventory management and shipping |
 
-Miền khuyến mãi có thể cần thông tin hạng thành viên, sản phẩm và giá trị giỏ hàng, nhưng không vì thế mà sở hữu toàn bộ hồ sơ khách hàng, danh mục sản phẩm hoặc vòng đời đơn hàng. Các miền phối hợp cung cấp dữ liệu qua giao diện hoặc hợp đồng đã thống nhất.
+The promotion domain may need membership tier, product, and cart value information, but that does not mean it owns the entire customer profile, product catalog, or order lifecycle. Collaborating domains supply data through agreed interfaces or contracts.
 
-### 5.4 Quy tắc cần làm rõ
+### 5.4 Rules Needing Clarification
 
-Trước khi thiết kế cú pháp, nhóm cần trả lời những câu hỏi như:
+Before designing syntax, the team needs to answer questions such as:
 
-- Thời điểm bắt đầu và kết thúc được tính theo múi giờ nào?
-- Điều kiện giá trị đơn hàng được tính trước hay sau khi áp dụng ưu đãi?
-- Một khách hàng có thể sử dụng cùng mã nhiều lần không?
-- Hai ưu đãi cùng hợp lệ thì ưu tiên theo thứ tự nào?
-- Ưu đãi phần trăm có giới hạn số tiền giảm tối đa không?
-- Nếu dữ liệu hạng thành viên không có, hệ thống từ chối hay yêu cầu tra cứu lại?
-- Người dùng có thể xem lý do không đủ điều kiện hay không?
+- In which time zone are start and end times calculated?
+- Is the order value condition evaluated before or after applying offers?
+- Can one customer use the same code multiple times?
+- If two offers are both valid, in what order are they prioritized?
+- Does a percentage discount have a maximum discount cap?
+- If membership tier data is unavailable, does the system reject or request a retry lookup?
+- Can users view the reason for ineligibility?
 
-Những câu hỏi này quyết định mô hình và ngữ nghĩa của DSL. Nếu chưa có câu trả lời, cần ghi nhận đó là quyết định nghiệp vụ đang chờ xác nhận, không tự đặt ra quy tắc trong mã nguồn.
+These questions determine the model and semantics of the DSL. If answers are not yet available, record them as pending business decisions rather than inventing rules in source code.
 
-### 5.5 Từ mô hình miền đến một DSL minh họa
+### 5.5 From Domain Model to an Illustrative DSL
 
-Sau khi thuật ngữ và quy tắc đã được xác nhận, nhóm có thể thử một cú pháp khai báo:
+Once terminology and rules have been confirmed, the team can try a declarative syntax:
 
 ~~~text
 khuyen_mai "Thanh vien Vang"
@@ -243,91 +243,91 @@ khuyen_mai "Thanh vien Vang"
   khong_ket_hop_voi "Giam gia don hang"
 ~~~
 
-Đây chỉ là ví dụ để minh họa cách dùng từ vựng nghiệp vụ trong DSL, chưa phải cú pháp hoàn chỉnh. Một thiết kế thực tế còn phải định nghĩa kiểu dữ liệu, đơn vị tiền tệ, cách so sánh hạng thành viên, múi giờ, cách xử lý ngày biên, quy tắc kết hợp và thông báo lỗi.
+This is only an example to illustrate using business vocabulary in a DSL, not a complete syntax. A real design must also define data types, currency units, how membership tiers are compared, time zones, boundary date handling, stacking rules, and error messages.
 
-Điều quan trọng là mỗi thành phần cú pháp phải có ý nghĩa nghiệp vụ rõ ràng:
+What matters is that every syntactic element has a clear business meaning:
 
-- Tên khuyến mãi xác định chính sách được khai báo.
-- Khoảng hiệu lực giới hạn thời gian có thể áp dụng.
-- Các điều kiện xác định đối tượng hoặc giao dịch đủ tiêu chuẩn.
-- Quyền lợi mô tả kết quả khi điều kiện thỏa mãn.
-- Thứ tự ưu tiên và quy tắc kết hợp giải quyết xung đột giữa nhiều chính sách.
+- The promotion name identifies the declared policy.
+- The validity period limits the timeframe during which it can apply.
+- The conditions determine eligible customers or transactions.
+- The benefit describes the outcome when conditions are satisfied.
+- Precedence order and stacking rules resolve conflicts among multiple policies.
 
-Ví dụ cho thấy việc xác định miền giúp lựa chọn đúng khái niệm cho DSL. Nếu nhóm chưa thống nhất “giá trị giỏ hàng” được tính thế nào, việc đưa tên trường đó vào cú pháp chỉ che giấu một quyết định nghiệp vụ chưa được giải quyết.
+The example shows that defining the domain helps select the right concepts for the DSL. If the team has not agreed on how "cart value" is computed, putting that field name into the syntax merely hides an unresolved business decision.
 
-## 6. Dấu hiệu cho thấy ranh giới miền chưa hợp lý
+## 6. Signs of Unreasonable Domain Boundaries
 
-### Phạm vi quá rộng
+### Scope Too Broad
 
-- Một miền chứa nhiều mục tiêu ít liên quan.
-- Thuật ngữ giống nhau nhưng mỗi nhóm giải thích khác nhau.
-- Thay đổi ở một chính sách kéo theo sửa nhiều phần không liên quan.
-- Một DSL phải có rất nhiều từ khóa hoặc ngoại lệ để bao quát mọi công việc.
+- One domain contains multiple loosely related goals.
+- The same terms are explained differently by different groups.
+- Changing one policy forces edits to many unrelated parts.
+- A DSL needs too many keywords or exceptions to cover every task.
 
-Hướng xử lý: tách theo mục tiêu, quyền quyết định, vòng đời hoặc mô hình ngôn ngữ; sau đó xác định hợp đồng giữa các phần.
+Remedy: split by goals, decision-making authority, lifecycle, or language model; then define contracts between parts.
 
-### Phạm vi quá hẹp
+### Scope Too Narrow
 
-- Một miền chỉ chứa một thao tác đơn lẻ nhưng không có quy tắc hoặc trách nhiệm độc lập.
-- Các miền nhỏ phải gọi lẫn nhau liên tục để hoàn thành một quyết định nghiệp vụ.
-- Ranh giới được tạo chỉ vì cấu trúc package hoặc nhóm triển khai.
+- A domain contains only a single operation without independent rules or responsibilities.
+- Small domains must call one another constantly to complete a single business decision.
+- Boundaries were created solely due to package structure or deployment teams.
 
-Hướng xử lý: xem xét gộp những phần có cùng mục tiêu, cùng ngôn ngữ và cùng chủ sở hữu quy tắc. Không nên tạo ranh giới chỉ để đạt một con số module hoặc dịch vụ mong muốn.
+Remedy: consider merging parts that share the same goal, the same language, and the same rule owner. Do not create boundaries just to hit a desired number of modules or services.
 
-### Mô hình chỉ phản ánh hệ thống hiện tại
+### Model Reflects Only the Current System
 
-- Tên trường dữ liệu được dùng làm thuật ngữ nghiệp vụ dù người dùng không hiểu chúng.
-- Quy trình được mô tả theo màn hình hoặc API thay vì công việc thực tế.
-- Các quy tắc đang nằm trong mã nguồn được xem là chính sách đúng mà không hỏi người sở hữu.
+- Database field names are used as business terms even though users do not understand them.
+- Processes are described in terms of screens or APIs instead of actual work.
+- Rules sitting in source code are assumed to be the right policy without asking the owner.
 
-Hướng xử lý: quay lại kịch bản thực tế, tài liệu chính sách và người chịu trách nhiệm. Hệ thống hiện tại là một nguồn tham khảo, không phải định nghĩa cuối cùng của miền.
+Remedy: return to real scenarios, policy documents, and responsible people. The current system is one reference source, not the final definition of the domain.
 
-## 7. Khi nào một miền phù hợp để xây dựng DSL?
+## 7. When Is a Domain Suitable for Building a DSL?
 
-Sau khi xác định miền và ranh giới, đánh giá nhu cầu DSL theo các tiêu chí:
+After defining the domain and boundaries, evaluate the need for a DSL against these criteria:
 
-| Tiêu chí | Dấu hiệu phù hợp |
+| Criterion | Indicator of suitability |
 |---|---|
-| Công việc lặp lại | Nhiều quy tắc hoặc mô tả cùng dạng được tạo và cập nhật thường xuyên |
-| Từ vựng ổn định | Chuyên gia có thể thống nhất các khái niệm và cách gọi |
-| Có người dùng rõ ràng | Xác định được ai tạo, xem, phê duyệt hoặc vận hành mô tả |
-| Quy tắc kiểm chứng được | Có thể phát hiện cấu trúc sai, điều kiện mâu thuẫn hoặc giá trị không hợp lệ |
-| Có lợi ích khi diễn đạt khai báo | Người dùng mô tả điều muốn đạt được thay vì tự viết toàn bộ thuật toán |
-| Có cách thực thi xác định | Mỗi mô tả hợp lệ có thể được diễn giải hoặc thực thi theo ngữ nghĩa rõ ràng |
+| Repetitive work | Many rules or descriptions of the same form are created and updated frequently |
+| Stable vocabulary | Experts can agree on concepts and naming |
+| Clear users | It is clear who creates, reviews, approves, or operates the descriptions |
+| Verifiable rules | Invalid structure, contradictory conditions, or invalid values can be detected |
+| Benefit of declarative expression | Users describe what they want to achieve instead of writing the entire algorithm themselves |
+| Deterministic execution | Each valid description can be interpreted or executed with clear semantics |
 
-Nếu các tiêu chí này chưa được đáp ứng, nên tiếp tục làm rõ mô hình và quy tắc trước khi đầu tư vào parser hoặc cú pháp. Có thể bắt đầu bằng biểu mẫu, bảng quy tắc hoặc một bản mô tả có cấu trúc để kiểm chứng nhu cầu.
+If these criteria are not yet met, continue clarifying the model and rules before investing in a parser or syntax. One can start with forms, rule tables, or a structured description to validate the need.
 
-## 8. Đầu ra cần có sau khi xác định miền
+## 8. Expected Outputs After Defining the Domain
 
-Một kết quả xác định miền hữu ích nên đủ rõ để người nghiệp vụ và người phát triển cùng sử dụng. Có thể lập một hồ sơ miền với các mục sau:
+A useful domain-definition result should be clear enough for both business people and developers to use together. One can compile a domain profile with the following sections:
 
-| Thành phần | Nội dung cần ghi |
+| Component | Content to record |
 |---|---|
-| Tên miền | Tên ngắn, phản ánh mục tiêu nghiệp vụ |
-| Mục tiêu | Giá trị hoặc kết quả miền chịu trách nhiệm tạo ra |
-| Phạm vi | Những hoạt động và quyết định thuộc miền |
-| Ngoài phạm vi | Những trách nhiệm thuộc miền hoặc hệ thống khác |
-| Tác nhân | Người dùng, nhóm, hệ thống và chủ sở hữu chính sách |
-| Kịch bản chính | Các luồng công việc điển hình và ngoại lệ |
-| Thuật ngữ | Từ vựng, định nghĩa, ví dụ và cách dùng |
-| Quy tắc | Điều kiện, bất biến, giới hạn và ngoại lệ |
-| Sự kiện | Những điều đã xảy ra và ảnh hưởng đến miền |
-| Ranh giới ngữ cảnh | Các cách hiểu khác nhau và điểm bàn giao |
-| Dữ liệu và hợp đồng | Đầu vào, đầu ra, nguồn có thẩm quyền và giao diện tích hợp |
-| Nhu cầu DSL | Người dùng DSL, loại mô tả, lợi ích và phạm vi biểu đạt |
-| Vấn đề còn mở | Những quyết định cần chuyên gia nghiệp vụ xác nhận |
+| Domain name | Short name reflecting the business goal |
+| Goal | Value or outcome the domain is responsible for producing |
+| In scope | Activities and decisions belonging to the domain |
+| Out of scope | Responsibilities belonging to other domains or systems |
+| Actors | Users, groups, systems, and policy owners |
+| Main scenarios | Typical workflows and exception flows |
+| Terminology | Vocabulary, definitions, examples, and usage |
+| Rules | Conditions, invariants, limits, and exceptions |
+| Events | Things that have happened and affect the domain |
+| Context boundaries | Differing interpretations and handoff points |
+| Data and contracts | Inputs, outputs, authoritative sources, and integration interfaces |
+| DSL needs | DSL users, description types, benefits, and expressive scope |
+| Open issues | Decisions awaiting confirmation from domain experts |
 
-Hồ sơ này không phải tài liệu cố định. Khi quy trình, chính sách hoặc cách tổ chức thay đổi, cần cập nhật mô hình và xem xét lại ranh giới. Một miền được xác định tốt là nền tảng để xây dựng từ vựng, cú pháp, ngữ nghĩa, bộ kiểm tra và cơ chế thực thi của DSL.
+This profile is not a static document. When processes, policies, or organizational structure change, update the model and revisit boundaries. A well-defined domain is the foundation for building the vocabulary, syntax, semantics, validators, and execution mechanism of a DSL.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-1. Vì sao “màn hình tạo mã giảm giá” chưa đủ để xác định miền nghiệp vụ?
-2. Phân biệt miền nghiệp vụ, miền con và bounded context.
-3. Vì sao không nên dùng cấu trúc microservice hoặc phòng ban làm ranh giới miền một cách tự động?
-4. Nêu ba loại thông tin cần thu thập khi quan sát một kịch bản nghiệp vụ.
-5. Phân biệt quy tắc nghiệp vụ, bất biến và ràng buộc kỹ thuật.
-6. Với miền quản lý khuyến mãi, dữ liệu khách hàng và đơn hàng có nhất thiết thuộc quyền sở hữu của miền này không? Giải thích.
-7. Nêu những dấu hiệu cho thấy một miền đang có phạm vi quá rộng hoặc quá hẹp.
-8. Những điều kiện nào khiến một miền trở thành ứng viên phù hợp để xây dựng DSL?
+1. Why is "a screen for creating discount codes" not sufficient to define a business domain?
+2. Distinguish between a business domain, a subdomain, and a bounded context.
+3. Why should microservice structure or organizational departments not automatically be used as domain boundaries?
+4. List three types of information that should be collected when observing a business scenario.
+5. Distinguish between business rules, invariants, and technical constraints.
+6. For the promotion management domain, do customer and order data necessarily belong under this domain's ownership? Explain.
+7. Give signs that indicate a domain's scope is too broad or too narrow.
+8. What conditions make a domain a suitable candidate for building a DSL?
 
-Khi trả lời, hãy dùng ví dụ và chỉ rõ ai là người sở hữu quy tắc. Nếu không thể xác định chủ sở hữu, thuật ngữ hoặc cách xử lý ngoại lệ, mô hình miền vẫn cần được làm rõ trước khi chuyển thành thiết kế kỹ thuật.
+When answering, use examples and clearly indicate who owns the rules. If the owner, terminology, or exception handling cannot be identified, the domain model still needs clarification before moving to technical design.

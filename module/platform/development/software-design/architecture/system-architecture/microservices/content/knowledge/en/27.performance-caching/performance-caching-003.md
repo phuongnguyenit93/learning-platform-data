@@ -1,16 +1,16 @@
-# Giảm số lần trao đổi mạng và tránh API quá vụn
+# Reducing Network Round-Trips and Avoiding Chatty APIs
 
-**Nhóm kiến thức:** Hiệu năng và bộ nhớ đệm trong thiết kế hệ thống, kiến trúc microservices và ứng dụng phân tán.
+**Knowledge area:** Performance and caching in system design, microservices architecture, and distributed applications.
 
-Một microservice có thể phản hồi trong vài mili giây khi được thử riêng nhưng toàn bộ trang ứng dụng vẫn tải trong nhiều giây. Nguyên nhân đôi khi không phải CPU hoặc thuật toán mà là **quá nhiều lời gọi mạng nhỏ, phụ thuộc nối tiếp và trao đổi dữ liệu không theo nhu cầu sử dụng**. Một trang đơn hàng gọi API lấy danh sách, sau đó gọi thêm API lấy tên sản phẩm, giá, kho hàng và trạng thái thanh toán cho từng đơn có thể tạo hàng chục hoặc hàng trăm request. Mỗi request đều có chi phí mạng, xếp hàng, xác thực, xử lý, serialization và ghi log.
+A microservice may respond in a few milliseconds when tested in isolation while the whole application page still takes several seconds to load. Sometimes the culprit is not CPU or algorithms, but **too many small network calls, sequential dependencies, and data exchanges unaligned with actual usage**. An orders page that calls an API to fetch a list, then calls more APIs for product names, prices, inventory, and payment status per order can trigger dozens or hundreds of requests. Every request carries network, queueing, authentication, processing, serialization, and logging overhead.
 
-Thiết kế API quá vụn (chatty API) là tình trạng một thao tác nghiệp vụ cần nhiều cuộc trao đổi mạng hơn mức hợp lý. Giải pháp không phải đơn giản gộp mọi dữ liệu thành một API khổng lồ, mà là **đặt ranh giới gọi mạng theo nhu cầu nghiệp vụ, giữ phạm vi dữ liệu vừa đủ, đo đường đi tới hạn và kiểm soát tải lên các dịch vụ phía sau**.
+A chatty API design occurs when a business operation requires more network round-trips than reasonable. The solution is not simply lumping everything into one giant API, but **setting network boundaries around business needs, keeping data scope right-sized, measuring the critical path, and bounding load on backend services**.
 
-Bài học này hướng dẫn nhận diện N+1 call, lựa chọn batch/bulk API, API composition, backend-for-frontend, đọc theo nhu cầu, caching, truyền đồng bộ hoặc bất đồng bộ, tối ưu giao thức, thiết kế lỗi một phần, kiểm thử hiệu năng và cách chuyển đổi API mà vẫn giữ hợp đồng hệ thống.
+This lesson guides you through identifying N+1 calls, choosing batch/bulk APIs, API composition, backend-for-frontend (BFF), on-demand reads, caching, synchronous vs. asynchronous delivery, transport optimizations, partial failure design, performance testing, and migrating APIs while preserving system contracts.
 
-## 1. Vấn đề cốt lõi: một thao tác nghiệp vụ có bao nhiêu lần vượt qua mạng?
+## 1. The core question: how many network crossings does one business operation take?
 
-Giả sử ứng dụng hiển thị 30 đơn hàng. API danh sách chỉ trả về orderId. Client sau đó gọi thêm 30 request lấy người mua, 30 request lấy tình trạng thanh toán và 30 request lấy tồn kho. Từ một thao tác hiển thị có thể phát sinh:
+Suppose an application displays 30 orders. The list API returns only `orderId`. The client then makes 30 requests for customer details, 30 requests for payment status, and 30 requests for inventory. A single display action can generate:
 
 ~~~text
 GET /orders?limit=30                      1 request
@@ -19,138 +19,138 @@ GET /orders?limit=30                      1 request
 30 × GET /payments/by-order/{orderId}     30 requests
 30 × GET /inventory/for-order/{orderId}   30 requests
 
-Tổng cộng: 91 request ở phía client
-(chưa tính các lời gọi phát sinh bên trong từng service)
+Total: 91 client-side requests
+(excluding internal calls spawned inside each service)
 ~~~
 
-Nếu BFF/API Gateway cũng tiếp tục fan-out từng phần tử qua nhiều tầng, số cuộc trao đổi thực tế còn lớn hơn. Những lời gọi lặp lại dễ bị che khuất trong SDK, ORM, resolver GraphQL hoặc mapper đối tượng.
+If a BFF or API Gateway also fans out item-by-item across multiple layers, the actual exchange count grows even larger. Repeated calls are easily hidden inside SDKs, ORMs, GraphQL resolvers, or object mappers.
 
-Một cách tiếp cận có chủ đích hơn:
+A more deliberate approach:
 
 ~~~text
 Client
   |
-  | 1 request theo màn hình / nghiệp vụ
+  | 1 screen- / business-oriented request
   v
 Orders View API / BFF
   |
-  +--> Orders Service: lấy 30 đơn
-  +--> Customer Service: batch theo danh sách customerId
-  +--> Payment Service: batch theo danh sách orderId
-  +--> Inventory Service: batch theo danh sách SKU nếu thật sự cần
+  +--> Orders Service: fetch 30 orders
+  +--> Customer Service: batch by customerId list
+  +--> Payment Service: batch by orderId list
+  +--> Inventory Service: batch by SKU list if truly needed
   |
   v
-Trả một response đã tổng hợp, được phân trang và chọn trường
+Return one aggregated, paginated, field-selected response
 ~~~
 
-Số round trip phía client giảm đáng kể; phía server vẫn phải gọi các nguồn dữ liệu cần thiết, nhưng có thể **batch, thực thi có giới hạn và cache** thay vì lặp theo từng phần tử.
+Client round-trips drop sharply; the server still queries required data sources, but it can **batch, bound execution concurrency, and cache** instead of looping element by element.
 
-Cần phân biệt ba đại lượng:
+Distinguish three quantities:
 
-- **Số request từ client đến hệ thống:** ảnh hưởng trải nghiệm thiết bị, kết nối và tiêu thụ tài nguyên edge.
-- **Số RPC/HTTP giữa các dịch vụ:** ảnh hưởng latency tổng, tải mạng nội bộ, downstream và độ phức tạp chuỗi phụ thuộc.
-- **Số truy vấn DB/cache/broker ở phía sau:** ảnh hưởng hiệu năng dữ liệu và tính ổn định khi scale.
+- **Client-to-system requests:** affect device experience, connectivity, and edge resource usage.
+- **Service-to-service RPC/HTTP calls:** affect overall latency, internal network load, downstreams, and dependency chain complexity.
+- **Backend DB/cache/broker queries:** affect data performance and scalability stability.
 
-Tối ưu một tầng mà tăng mạnh chi phí ở tầng khác chưa chắc đem lại lợi ích.
+Optimizing one layer while sharply increasing cost at another does not necessarily yield a net win.
 
-## 2. Chattiness, N+1 và fan-out: các khái niệm cần phân biệt
+## 2. Chattiness, N+1, and fan-out: concepts to distinguish
 
-| Hiện tượng | Bản chất | Dấu hiệu |
+| Phenomenon | Nature | Symptoms |
 |---|---|---|
-| **Chatty API** | Một thao tác cần nhiều tương tác nhỏ qua mạng | Timeline có nhiều span cùng kiểu, payload nhỏ, nhiều RTT |
-| **N+1 HTTP/RPC** | Sau một lời gọi lấy N phần tử, phát sinh thêm một lời gọi cho mỗi phần tử | GET list rồi N × GET detail |
-| **N+1 database query** | Sau một truy vấn lấy N record, ORM hoặc code gọi thêm N truy vấn | ORM lazy loading từng quan hệ |
-| **Fan-out** | Một request đầu vào gọi đồng thời/nối tiếp nhiều dependency | Một API gateway gọi hàng chục service |
-| **Under-fetching** | Response chưa chứa dữ liệu cần thiết, client phải gọi bổ sung | Client tải danh sách rồi tải từng thuộc tính |
-| **Over-fetching** | Response chứa nhiều dữ liệu không cần | Một endpoint trả cả cây đối tượng rất lớn |
-| **Waterfall** | Các lời gọi tuần tự, mỗi lời gọi chờ kết quả của lời trước | A → B → C → D trên critical path |
-| **Request amplification** | Một request đầu vào tạo rất nhiều việc hoặc retry phía sau | 100 RPS ngoài tạo 3.000 RPC/s trong |
+| **Chatty API** | One operation requires many small network interactions | Timeline shows many same-type spans, small payloads, many RTTs |
+| **N+1 HTTP/RPC** | After one call fetching N items, spawns one call per item | `GET` list followed by N × `GET` detail |
+| **N+1 database query** | After one query fetching N records, ORM/code issues N more queries | ORM lazy-loading per relation |
+| **Fan-out** | One incoming request calls many dependencies in parallel/sequence | An API gateway calling dozens of services |
+| **Under-fetching** | Response lacks needed data, forcing extra client calls | Client fetches a list then fetches individual attributes |
+| **Over-fetching** | Response includes lots of unneeded data | An endpoint returns a massive object graph |
+| **Waterfall** | Sequential calls where each waits for the previous result | A → B → C → D on the critical path |
+| **Request amplification** | One inbound request creates disproportionate downstream work or retries | 100 external RPS generating 3,000 internal RPC/s |
 
-**N+1 database query và N+1 HTTP** có nguyên nhân bề ngoài tương tự nhưng cần giải ở vị trí khác. Với ORM, có thể sử dụng projection, join hoặc batch loading. Với RPC, cần cân nhắc hợp đồng bulk, composition hoặc cache. Đưa toàn bộ dữ liệu vào một microservice để tránh network call không phải lúc nào cũng chấp nhận được: điều đó có thể phá ranh giới sở hữu dữ liệu.
+**N+1 database queries and N+1 HTTP calls** look similar on the surface but are fixed in different places. For ORMs, use projections, joins, or batch loading. For RPCs, consider bulk contracts, composition, or caching. Putting all data into one microservice just to avoid network calls is not always acceptable: it can break data ownership boundaries.
 
-Nhiều request chưa chắc là sai nếu chúng độc lập, cần streaming hoặc phục vụ các tác vụ khác nhau. Vấn đề là **số lần trao đổi không tương xứng với giá trị và làm xấu SLO hoặc năng lực chịu tải**.
+Making multiple requests is not inherently wrong if they are independent, streaming, or serve distinct tasks. The problem arises when **exchange count is disproportionate to value and degrades SLOs or capacity**.
 
-## 3. Vì sao mỗi request có chi phí?
+## 3. Why does every request have a cost?
 
-Một lời gọi dịch vụ có thể đi qua:
+A service call can traverse:
 
 ~~~text
 Caller
-  -> DNS / chọn kết nối từ pool
-  -> TCP/TLS hoặc kênh truyền đang có
+  -> DNS / pick connection from pool
+  -> TCP/TLS or existing channel
   -> network routing / proxy / service mesh
-  -> xếp hàng ở server
-  -> xác thực/ủy quyền
+  -> server-side queueing
+  -> authentication/authorization
   -> deserialize request
   -> business logic + DB/downstream
   -> serialize response
-  -> network về caller
-  -> parse kết quả và cập nhật state
+  -> network back to caller
+  -> parse result and update state
 ~~~
 
-Không phải lúc nào request cũng tạo kết nối mới: connection pooling, HTTP keep-alive, HTTP/2 multiplex và HTTP/3 có thể tiết kiệm đáng kể chi phí thiết lập kết nối. Nhưng ngay cả trên một kết nối đã được tái sử dụng, request vẫn có **overhead xử lý, header, scheduling, latency lan truyền và khả năng thất bại**.
+Requests do not always open new connections: connection pooling, HTTP keep-alive, HTTP/2 multiplexing, and HTTP/3 save significant connection setup cost. Yet even over a reused connection, every request still incurs **processing overhead, headers, scheduling, latency propagation, and failure risk**.
 
-Vì vậy, đổi từ HTTP/1.1 sang HTTP/2 không tự giải quyết một hệ thống gọi 100 lần để dựng một màn hình. Transport tối ưu có thể làm chi phí từng request nhỏ hơn nhưng **không sửa ranh giới API bị phân mảnh**.
+Thus, switching from HTTP/1.1 to HTTP/2 will not fix a system making 100 calls to render one screen. Transport optimization shrinks per-request overhead, **not fragmented API boundaries**.
 
-### 3.1. Độ trễ nối tiếp cộng dồn
+### 3.1. Cumulative sequential latency
 
-Giả sử một lời gọi phụ thuộc trung bình mất 30 ms và một trang phải chờ 20 lời gọi **nối tiếp**. Phần độ trễ do chuỗi đó có thể gần:
+Suppose a dependent call averages 30 ms and a page waits on 20 **sequential** calls. That chain alone adds roughly:
 
 ~~~text
 20 × 30 ms = 600 ms
 ~~~
 
-Thời gian còn cộng thêm thao tác ban đầu, render, DB và client. Đây là ví dụ minh họa, không phải ước tính cố định cho mọi mạng.
+Total time also includes initial work, rendering, DB, and client processing. This is an illustrative example, not a fixed estimate for all networks.
 
-Với lời gọi độc lập chạy **song song**, thời gian lý tưởng của nhóm gần với lời gọi chậm nhất, nhưng thực tế còn có queue, pool, CPU, giới hạn concurrency và phần phụ thuộc chung. Công thức tư duy:
-
-~~~text
-T_sequential ≈ tổng các thời gian trên đường nối tiếp
-
-T_parallel ≈ max(thời gian các nhánh độc lập)
-             + overhead điều phối
-             + thời gian chờ tài nguyên
-
-T_request ≈ thời gian trên critical path
-            + các đoạn xử lý trước/sau
-~~~
-
-Đưa 20 cuộc gọi sang chạy song song có thể giảm latency nhưng **không giảm tổng số request**. Khi nhiều người dùng cùng thực hiện, lượng kết nối và công việc downstream có thể tăng đột biến. Nên giải bài toán ở hai lớp: giảm các lời gọi không cần, rồi tối ưu lịch thực thi những lời gọi còn lại.
-
-### 3.2. Kích thước dữ liệu cũng quan trọng
-
-Một batch quá lớn có thể giảm RTT nhưng tạo payload vài chục MB, tốn CPU serialize, RAM, băng thông, GC và thời gian chờ. Tối ưu hiệu năng là cân bằng giữa:
+For independent calls running **in parallel**, ideal group duration approaches the slowest call, though real execution still incurs queues, pools, CPU, concurrency caps, and shared dependencies. Mental model:
 
 ~~~text
-Chi phí tổng ≈ số round trip × overhead mỗi request
-               + số byte truyền × chi phí truyền/xử lý
-               + chi phí phía server
-               + chi phí hàng đợi và lỗi
+T_sequential ≈ sum of durations along the sequential path
+
+T_parallel ≈ max(durations of independent branches)
+             + coordination overhead
+             + resource wait time
+
+T_request ≈ critical path duration
+            + pre/post processing segments
 ~~~
 
-Công thức là mô hình tư duy, không phải phương trình dự đoán latency chính xác. Không thể chọn batch size chỉ bằng số RTT nếu không đo kích thước message và tài nguyên.
+Moving 20 calls to parallel execution lowers latency but **does not reduce total request count**. Under high user concurrency, downstream connections and load can spike. Solve the problem in two steps: eliminate unnecessary calls first, then optimize scheduling for the remaining ones.
 
-## 4. Bước đầu tiên: đo trước khi đổi API
+### 3.2. Payload size matters too
 
-Tối ưu mà không đo có thể vô tình chuyển tải sang DB, tăng response size hoặc làm cache kém hiệu quả hơn.
+An oversized batch reduces RTTs yet can create tens of megabytes of payload, consuming serialization CPU, RAM, bandwidth, GC, and wait time. Performance optimization balances:
 
-Các chỉ số tối thiểu:
+~~~text
+Total cost ≈ round-trips × per-request overhead
+           + bytes transferred × transfer/processing cost
+           + server-side processing cost
+           + queueing and failure cost
+~~~
 
-| Chỉ số | Mục đích | Câu hỏi |
+This is a mental model, not an exact latency predictor. You cannot pick batch sizes solely by RTT without measuring message size and resource impact.
+
+## 4. Step one: measure before changing the API
+
+Optimizing blind can accidentally shift load onto the DB, bloat response sizes, or hurt cache efficiency.
+
+Minimum metrics:
+
+| Metric | Purpose | Question |
 |---|---|---|
-| Client requests per user action | Số lần trao đổi ngoài | Một thao tác tạo bao nhiêu request? |
-| Internal RPC calls per inbound request | Fan-out thực tế | Một API call tạo bao nhiêu call downstream? |
-| Span count / trace depth | Độ sâu chuỗi gọi | Có N+1 hoặc waterfall không? |
-| p50/p95/p99 latency | Độ trễ cảm nhận và đuôi | Người dùng chậm nhất chịu tác động gì? |
-| Payload bytes in/out | Khối lượng truyền | Batch có làm dữ liệu quá lớn không? |
-| DB query count per request | N+1 phía dữ liệu | Mỗi đơn hàng có thêm truy vấn riêng không? |
-| Connections active / wait | Áp lực pool | Tăng parallelism có nghẽn pool không? |
-| Timeout/retry rate | Hiệu ứng lỗi dây chuyền | Có retry amplification không? |
-| CPU, heap, GC, network | Chi phí xử lý | Giảm RPC có tăng CPU/heap không? |
-| Cache hit/miss và dữ liệu stale | Hiệu quả cache | Có giảm truy vấn thật không? |
-| Downstream saturation | Điểm nghẽn chung | API nhanh hơn nhưng DB yếu đi? |
+| Client requests per user action | External round-trip count | How many requests does one user action trigger? |
+| Internal RPC calls per inbound request | Actual fan-out | How many downstream calls does one API call make? |
+| Span count / trace depth | Call chain depth | Is there N+1 or a waterfall? |
+| p50/p95/p99 latency | Perceived and tail latency | What do the slowest users experience? |
+| Payload bytes in/out | Transfer volume | Does batching bloat data excessively? |
+| DB query count per request | Data-layer N+1 | Does each order trigger separate queries? |
+| Connections active / wait | Pool pressure | Does higher parallelism saturate pools? |
+| Timeout/retry rate | Cascading failure effects | Is retry amplification happening? |
+| CPU, heap, GC, network | Processing cost | Did fewer RPCs increase CPU/heap? |
+| Cache hit/miss and stale reads | Cache effectiveness | Are queries genuinely reduced? |
+| Downstream saturation | Shared bottlenecks | Is the API faster while the DB weakens? |
 
-Dùng distributed tracing để xem cả cây lời gọi. Một trace giả định:
+Use distributed tracing to inspect the full call tree. A hypothetical trace:
 
 ~~~text
 GET /order-summary                     820 ms
@@ -165,13 +165,13 @@ GET /order-summary                     820 ms
   └─ GET /inventory/c                   40 ms
 ~~~
 
-Nếu timeline thể hiện các span lặp nối tiếp, ứng viên tối ưu là bulk lookup hoặc projection. Nếu các span có thời gian rất dài do database chậm, chỉ gộp request không giải quyết được nút cổ chai.
+When timelines show repeated sequential spans, bulk lookups or projections are strong candidates. If spans are long due to a slow database, merging requests alone will not clear the bottleneck.
 
-**Lưu ý khi quan sát:** span nên có service, operation và trạng thái; không đưa orderId/customerId hoặc nội dung nhạy cảm vào nhãn metric có cardinality cao. Trace sampling có thể bỏ lỡ các trường hợp hiếm; kết hợp với metric đếm và log có kiểm soát.
+**Observability note:** spans should record service, operation, and status; avoid putting `orderId`/`customerId` or sensitive content into high-cardinality metric labels. Trace sampling can miss rare cases; pair traces with counters and controlled logs.
 
-## 5. Nguyên tắc chính: thiết kế API theo công việc của người gọi
+## 5. Core principle: design APIs around the caller's job
 
-API quá vụn thường xuất hiện khi endpoint phản ánh máy móc từng bảng hoặc từng field:
+Chatty APIs often arise when endpoints mechanically mirror individual tables or fields:
 
 ~~~text
 GET /orders/{id}
@@ -184,13 +184,13 @@ GET /items/{sku}/price
 GET /items/{sku}/image
 ~~~
 
-Với màn hình danh sách đơn, người dùng cần **một tác vụ đọc có ngữ nghĩa rõ ràng**: lấy thông tin vừa đủ để hiển thị 20 đơn. Endpoint nên phản ánh use case như:
+For an order list screen, the user needs **one semantically clear read operation**: fetching just enough information to render 20 orders. The endpoint should reflect the use case, such as:
 
 ~~~http
 GET /orders?view=summary&limit=20&cursor=...
 ~~~
 
-Response có thể là:
+The response might look like:
 
 ~~~json
 {
@@ -199,7 +199,7 @@ Response có thể là:
       "orderId": "ord-101",
       "createdAt": "2026-11-12T02:00:00Z",
       "status": "PAID",
-      "customerDisplayName": "Khách hàng A",
+      "customerDisplayName": "Customer A",
       "amountMinor": 125000,
       "currency": "VND",
       "lineItemCount": 3
@@ -209,23 +209,23 @@ Response có thể là:
 }
 ~~~
 
-Tuy nhiên, trường **customerDisplayName** có thể thuộc Customer Service, còn status thanh toán thuộc Payment Service. Việc trả response tổng hợp không đồng nghĩa Orders Service được trực tiếp truy cập bảng DB của các service khác. Cần chọn **composition, projection hoặc read model** phù hợp quyền sở hữu dữ liệu và nhu cầu nhất quán.
+However, `customerDisplayName` may belong to Customer Service, while payment status belongs to Payment Service. Returning an aggregated response does not mean Orders Service may directly query other services' database tables. Choose **composition, projections, or read models** aligned with data ownership and consistency needs.
 
-### 5.1. Ranh giới API đủ thô nhưng không quá thô
+### 5.1. Coarse enough API boundaries, not overly coarse
 
-**Quá vụn:** một lời gọi lấy một thuộc tính hoặc một record, client tự ghép hàng chục lượt.
+**Too chatty:** one call per attribute or record, forcing the client to stitch together dozens of calls.
 
-**Vừa đủ:** một API phản ánh một thao tác có ý nghĩa, cho phép chọn phạm vi và trả số lượng mục được giới hạn.
+**Just right:** one API reflects a meaningful operation, allows scoped selection, and returns a bounded number of items.
 
-**Quá thô:** endpoint trả tất cả lịch sử đơn, hồ sơ khách hàng, chi tiết giao vận, hóa đơn, trạng thái thanh toán và hàng nghìn item dù màn hình chỉ cần tiêu đề.
+**Too coarse:** an endpoint returns full order history, customer profile, shipping details, invoices, payment statuses, and thousands of line items when the screen only needs titles.
 
-Điểm cân bằng phụ thuộc use case, network, UI, thiết bị, độ nhạy dữ liệu và khả năng mở rộng. Không nên biến mọi API thành một endpoint “getEverything” không có giới hạn vì sợ nhiều round trip.
+The balance depends on the use case, network, UI, device, data sensitivity, and scalability. Do not turn every API into an unbounded `getEverything` endpoint out of fear of round-trips.
 
-## 6. Batch read: gộp nhiều tra cứu cùng loại
+## 6. Batch read: combining multiple lookups of the same kind
 
-Đây là một biện pháp đơn giản và hiệu quả khi có N lời gọi **cùng resource, cùng logic và không phụ thuộc nối tiếp**.
+This is a simple and effective remedy when there are N calls for the **same resource, same logic, and no sequential dependency**.
 
-Trước tối ưu:
+Before optimization:
 
 ~~~http
 GET /inventory/availability/SKU-001
@@ -235,7 +235,7 @@ GET /inventory/availability/SKU-004
 ...
 ~~~
 
-Sau tối ưu, một endpoint batch:
+After optimization, a batch endpoint:
 
 ~~~http
 POST /internal/inventory/availability:batchGet
@@ -259,40 +259,40 @@ Response:
 }
 ~~~
 
-**Điểm quan trọng trong hợp đồng:**
+**Key contract points:**
 
-1. Giới hạn **maxItems** theo request, ví dụ 100 hoặc mức đo được.
-2. Dedupe key nếu caller có nhiều line item cùng SKU; ghi rõ kết quả có giữ thứ tự input không.
-3. Thiết kế lỗi từng phần tử: SKU không tồn tại không làm cả batch thất bại nếu use case chấp nhận.
-4. Phân biệt lỗi từng record với lỗi toàn request như chưa xác thực, body quá lớn hoặc service lỗi hạ tầng.
-5. Có deadline và limit concurrent batch; một batch không được giữ worker vô hạn.
-6. Trả dữ liệu tối thiểu; không trả toàn bộ record inventory khi chỉ cần số lượng sẵn có.
-7. Áp phân quyền **theo từng đối tượng** nếu dữ liệu phân vùng theo tenant hoặc quyền riêng.
-8. Hỗ trợ metrics theo số mục và bytes; kiểm tra batch có thực sự giảm số truy vấn DB/RPC phía sau hay chỉ chuyển vòng lặp vào server.
-9. Định nghĩa consistency: các phần tử được đọc trong cùng snapshot hay có thể khác thời điểm?
-10. Nếu có cache, cân nhắc cache theo key và chiến lược invalidate.
+1. Enforce a per-request **maxItems** limit, such as 100 or a measured cap.
+2. Deduplicate keys if a caller has multiple line items with the same SKU; document whether results preserve input order.
+3. Support per-item errors: a missing SKU should not fail the entire batch if the use case allows partial results.
+4. Distinguish per-record errors from whole-request errors like unauthenticated callers, oversized bodies, or infrastructure failures.
+5. Enforce deadlines and concurrent batch limits; one batch must not tie up workers indefinitely.
+6. Return minimal data; do not dump full inventory records when only available quantity is needed.
+7. Enforce **per-object authorization** if data is partitioned by tenant or private permissions.
+8. Emit metrics by item count and bytes; verify batching actually cuts backend DB/RPC queries instead of merely moving the loop server-side.
+9. Define consistency: are items read from the same snapshot or potentially different points in time?
+10. When caching applies, design per-key caching and invalidation strategies.
 
-**POST cho batch read** có thể hợp lý khi danh sách khóa dài, tránh trần URL và cho request body có cấu trúc. Đây là thao tác đọc về ngữ nghĩa nhưng POST mặc định không có khả năng cache tự động giống GET ở nhiều client/proxy. Nếu cần HTTP cache, có thể dùng GET với tham số giới hạn hoặc cấu hình rõ cơ chế cache ở ứng dụng.
+**Using POST for batch reads** makes sense for long key lists to avoid URL length limits and support structured request bodies. Although semantically a read, `POST` is not automatically HTTP-cacheable by default in many clients/proxies. If HTTP caching is needed, use bounded `GET` parameters or explicit application-level caching.
 
-### 6.1. Phân biệt batch và bulk
+### 6.1. Distinguishing batch and bulk
 
-Trong tài liệu/API của nhiều hệ thống, **batch** chỉ gộp nhiều thao tác, **bulk** có thể nhấn mạnh xử lý lượng lớn; tên không có nghĩa chuẩn duy nhất. Điều cốt lõi là hợp đồng: giới hạn kích thước, tính nguyên tử, thứ tự, lỗi từng phần, idempotency và khả năng retry.
+Across system docs and APIs, **batch** usually means grouping multiple operations while **bulk** may emphasize high-volume processing; there is no single universal definition. What matters is the contract: size limits, atomicity, ordering, per-item errors, idempotency, and retry behavior.
 
-Một API cho 50 key không nhất thiết phù hợp với 1 triệu key. Với dữ liệu cực lớn, dùng pagination, export job, streaming hoặc batch worker thay vì cho phép một HTTP request không giới hạn.
+An API designed for 50 keys is not necessarily right for 1 million keys. For massive datasets, use pagination, export jobs, streaming, or batch workers rather than allowing an unbounded HTTP request.
 
-## 7. Batch write: cần quyết định atomicity và idempotency
+## 7. Batch write: deciding atomicity and idempotency
 
-Batch đọc thường dễ hơn batch ghi. Với lệnh cập nhật 100 sản phẩm, phải trả lời:
+Batch reads are usually simpler than batch writes. For updating 100 products, you must answer:
 
-- **All-or-nothing:** toàn batch commit hoặc rollback khi bất kỳ mục nào lỗi?
-- **Partial success:** mục hợp lệ được xử lý, mục lỗi được báo riêng?
-- **Ordering:** thứ tự thao tác trong batch có ảnh hưởng kết quả không?
-- **Duplicate:** caller retry cả batch khi một vài mục đã thành công, có ghi trùng không?
-- **Transaction boundary:** các mục có cùng database hay phải gọi nhiều service?
-- **Authorization:** caller được sửa mọi item trong batch hay chỉ một phần?
-- **Size/deadline:** nếu batch quá lớn, có cần async job thay vì giữ HTTP kết nối?
+- **All-or-nothing:** does the whole batch commit or roll back if any single item fails?
+- **Partial success:** are valid items processed while failing items are reported individually?
+- **Ordering:** does operation order within the batch affect outcomes?
+- **Duplicates:** if the caller retries the entire batch after some items succeeded, will duplicates be written?
+- **Transaction boundary:** do items live in one database or span multiple services?
+- **Authorization:** is the caller allowed to modify every item in the batch or only a subset?
+- **Size/deadline:** if the batch is large, should an async job replace holding an HTTP connection?
 
-Một response cho partial success nên mang kết quả đủ để client quyết định retry chính xác phần thất bại:
+A partial-success response should carry enough detail for the client to retry precisely the failed items:
 
 ~~~json
 {
@@ -305,15 +305,15 @@ Một response cho partial success nên mang kết quả đủ để client quy�
 }
 ~~~
 
-HTTP status của toàn request phải được thiết kế theo hợp đồng API; có thể có 200 với danh sách kết quả từng mục hoặc một mã tổng hợp phù hợp, nhưng đừng chỉ dựa vào status 200 để tuyên bố mọi mục đã hoàn thành. Mã **207 Multi-Status** thuộc WebDAV và không bắt buộc cho mọi batch API.
+The overall request HTTP status must follow the API contract; it may be `200` with per-item results or an appropriate summary code, but never rely on HTTP `200` alone to claim every item succeeded. Status **207 Multi-Status** comes from WebDAV and is not mandatory for every batch API.
 
-**Idempotency key:** với thao tác có tác dụng phụ, dùng idempotency key theo request hoặc từng item, lưu trạng thái xử lý với phạm vi và thời hạn rõ. Nếu có partial success và caller retry, server cần tránh làm lại những thao tác đã commit. Gửi một batch nhiều lần không được tự nhiên hiểu là an toàn.
+**Idempotency keys:** for operations with side effects, use request-level or item-level idempotency keys and store processing state with clear scope and retention. If partial success occurred and the caller retries, the server must avoid re-applying already-committed changes. Resending a batch is never automatically safe.
 
-Nếu cần giao dịch phân tán giữa nhiều service, không nên hứa “atomic batch” chỉ nhờ một endpoint tổng hợp. Cân nhắc saga/compensation, transactional outbox, workflow bền vững hoặc thay đổi cách phân chia trách nhiệm nghiệp vụ.
+If distributed transactions span multiple services, do not promise an "atomic batch" solely through one aggregator endpoint. Consider sagas/compensation, transactional outbox, durable workflows, or rethinking business responsibility boundaries.
 
-## 8. API composition và Backend-for-Frontend (BFF)
+## 8. API composition and Backend-for-Frontend (BFF)
 
-**API composition** là tổng hợp dữ liệu từ nhiều nguồn để đáp ứng một yêu cầu đọc. **BFF** là backend được thiết kế theo nhu cầu của từng loại client, ví dụ web và mobile, để tránh client tự orchestrate nhiều service.
+**API composition** aggregates data from multiple sources to fulfill a read request. A **BFF** is a backend tailored to the needs of a specific client type—such as web or mobile—so the client does not orchestrate multiple services directly.
 
 ~~~mermaid
 flowchart LR
@@ -328,101 +328,101 @@ flowchart LR
     I --> IDB[("Inventory DB")]
 ~~~
 
-BFF có thể giảm round trip của client và đưa logic tổng hợp về phía server gần các service. Tuy vậy, BFF trở thành một **điểm fan-out và phụ thuộc** cần thiết kế vận hành cẩn thận.
+A BFF reduces client round-trips and moves aggregation closer to backend services. However, the BFF becomes a **fan-out and dependency hub** requiring careful operational design.
 
-### 8.1. BFF nên chịu trách nhiệm gì?
+### 8.1. What should a BFF be responsible for?
 
-Phù hợp:
-- Lấy dữ liệu cần thiết cho màn hình cụ thể.
-- Gộp nhiều lookup cùng loại.
-- Chuẩn hóa response DTO, chọn fields và phân trang.
-- Áp deadline, giới hạn concurrency, cache và fallback cho phần tùy chọn.
-- Chuyển lỗi dependency thành thông tin đủ cho client hiển thị.
-- Thực thi phân quyền ở biên và truyền danh tính/ủy quyền đúng cách đến service sở hữu dữ liệu.
+Appropriate:
+- Fetching the data required for a specific screen.
+- Merging multiple lookups of the same type.
+- Shaping response DTOs, selecting fields, and paginating.
+- Applying deadlines, concurrency limits, caching, and fallbacks for optional parts.
+- Translating dependency errors into displayable client information.
+- Enforcing edge authorization and propagating identity/delegation properly to data-owning services.
 
-Không phù hợp:
-- BFF thay thế mọi nghiệp vụ của Orders, Payment hoặc Inventory.
-- Ghi trực tiếp sang DB của service khác để “giảm một RPC”.
-- Giữ bản sao dữ liệu nhạy cảm không có owner, retention và quyền phù hợp.
-- Tạo endpoint tổng hợp không giới hạn độ sâu, số record hoặc số service.
-- Cố che mọi lỗi bằng response 200 nhưng trả dữ liệu giả như thể chính xác.
+Inappropriate:
+- Replacing core domain logic of Orders, Payment, or Inventory.
+- Reading/writing directly to another service's DB to "save one RPC."
+- Retaining copies of sensitive data without proper owner, retention, and access controls.
+- Exposing aggregation endpoints with unbounded depth, record count, or service count.
+- Masking failures behind `200` responses with fabricated data presented as accurate.
 
-Nếu cùng một read model được nhiều client cần, có thể đặt ở **query service** hay một projection chuyên dụng thay vì nhân bản logic cho từng BFF.
+If multiple clients need the same read model, place it in a **query service** or dedicated projection rather than duplicating logic across BFFs.
 
-### 8.2. Khi nào không nên dùng BFF?
+### 8.2. When should you avoid a BFF?
 
-Nếu ứng dụng rất nhỏ, chỉ có hai endpoint và không có N+1 rõ ràng, thêm BFF có thể tạo thêm một network hop, một deployment và điểm lỗi. Chỉ thêm tầng composition khi dữ liệu đo được hoặc hợp đồng client cho thấy lợi ích vượt chi phí.
+If the application is very small, has only two endpoints, and shows no clear N+1 problem, adding a BFF introduces an extra network hop, another deployment, and another failure point. Add a composition layer only when measurements or client contracts show benefits outweighing costs.
 
-## 9. Gọi song song có kiểm soát thay vì waterfall
+## 9. Controlled parallel calls instead of waterfalls
 
-Sau khi giảm N+1, vẫn có thể còn ba dependency độc lập: Orders, Payment và Customer. Nếu không phụ thuộc dữ liệu của nhau, có thể gọi song song để rút ngắn critical path.
+Even after eliminating N+1 calls, three independent dependencies may remain: Orders, Payment, and Customer. If they have no data dependencies on each other, call them in parallel to shorten the critical path.
 
 ~~~text
-TUẦN TỰ
+SEQUENTIAL
 Order 40ms -> Payment 60ms -> Customer 50ms
-Tổng phụ thuộc ~150ms + overhead
+Total dependency wait ~150ms + overhead
 
-SONG SONG
+PARALLEL
 Order 40ms ----+
-Payment 60ms --+-> tổng hợp
+Payment 60ms --+-> aggregate
 Customer 50ms -+
-Đường nhánh chậm nhất ~60ms + overhead
+Slowest branch ~60ms + overhead
 ~~~
 
-Các số chỉ minh họa. Trường hợp Payment cần orderId từ Orders, phần đó không thể bắt đầu trước khi có orderId, trừ khi dữ liệu đã được cung cấp theo cách khác. Đừng ép song song các thao tác phụ thuộc rồi tạo tính không nhất quán.
+Numbers are illustrative. If Payment requires `orderId` from Orders, that branch cannot start before `orderId` is obtained unless supplied another way. Never force parallel execution of dependent operations and introduce inconsistency.
 
-### 9.1. Giới hạn fan-out và concurrency
+### 9.1. Limiting fan-out and concurrency
 
-Nếu một request tạo 10 RPC đồng thời, ở 100 request đang xử lý có thể có tới khoảng 1.000 RPC đang chờ downstream. Nếu không giới hạn connection pool và concurrency, quá trình “tăng tốc” từng request có thể làm hệ thống chung chậm hơn.
+If one request fires 10 concurrent RPCs, 100 active requests can leave roughly 1,000 RPCs queued or in flight downstream. Without connection pool and concurrency caps, "speeding up" individual requests can slow down the entire system.
 
-Các biện pháp:
-- Giới hạn số nhánh đồng thời theo request.
-- Giới hạn concurrency **toàn instance** cho từng dependency bằng semaphore/bulkhead.
-- Dùng deadline theo request và chia ngân sách thời gian cho từng nhánh.
-- Hủy hoặc dừng chờ các tác vụ không còn cần khi request hết deadline.
-- Có rate limit hoặc admission control để chặn tải trước khi làm nghẽn backend.
-- Tránh retry đồng thời trên mọi nhánh gây khuếch đại.
-- Điều chỉnh pool và số replica dựa trên năng lực thực của downstream.
+Controls:
+- Cap concurrent branches per request.
+- Cap **instance-wide** concurrency per dependency using semaphores/bulkheads.
+- Enforce per-request deadlines and budget time across branches.
+- Cancel or stop awaiting tasks no longer needed once the request deadline expires.
+- Apply rate limiting or admission control to shed load before overwhelming backends.
+- Avoid simultaneous retries across every branch that amplify traffic.
+- Size pools and replicas based on actual downstream capacity.
 
-**Không nhầm concurrency với throughput.** Tăng concurrency khi service đang queue dài không bảo đảm tăng số request hoàn thành mỗi giây.
+**Do not confuse concurrency with throughput.** Raising concurrency when a service already has deep queues does not guarantee more completed requests per second.
 
-### 9.2. Độ trễ đuôi khi fan-out
+### 9.2. Tail latency under fan-out
 
-Nếu một màn hình cần kết quả từ 12 dependency và phải chờ **tất cả**, xác suất ít nhất một nhánh chậm tăng theo số nhánh, ngay cả khi mỗi service thường khá nhanh. Kết quả tổng hợp có thể bị chi phối bởi nhánh chậm nhất.
+If a screen needs data from 12 dependencies and must wait for **all**, the probability that at least one branch is slow rises with branch count, even when each service is usually fast. Aggregated response latency gets dragged down by the slowest branch.
 
-Do vậy, giảm số dependency trên đường tới hạn đôi khi quan trọng hơn tối ưu vài mili giây ở từng service. Với thông tin tùy chọn, trả kết quả một phần có đánh dấu có thể giúp đạt SLO mà không báo sai nghiệp vụ.
+Accordingly, reducing dependencies on the critical path often matters more than shaving a few milliseconds off individual services. For optional data, returning flagged partial results helps meet SLOs without misrepresenting business state.
 
-## 10. Deadline, timeout và retry budget
+## 10. Deadlines, timeouts, and retry budgets
 
-Một API tổng hợp nên nhận **deadline tổng**, rồi phân phối ngân sách cho các bước thay vì cho mỗi service timeout rất dài.
+An aggregation API should receive an **overall deadline** and allocate time across steps rather than giving every service huge timeouts.
 
-Ví dụ:
+Example:
 
 ~~~text
-Tổng ngân sách request: 900 ms
+Total request budget: 900 ms
 
-Phân tích đầu vào và auth:        tối đa 80 ms
-Gọi Orders:                       tối đa 200 ms
-Batch Payment + Customer:         tối đa 350 ms
-Tổng hợp và gửi response:         ngân sách còn lại
-Dự phòng queue/network:           phần còn lại
+Input parsing and auth:         up to 80 ms
+Call Orders:                    up to 200 ms
+Batch Payment + Customer:       up to 350 ms
+Aggregate and send response:    remaining budget
+Queue/network reserve:          remainder
 ~~~
 
-Đây là mô hình minh họa; ngân sách thực cần dựa trên latency distribution và SLO. Nếu hai nhánh chạy song song, không nhất thiết cộng timeout như các bước nối tiếp. Tuy nhiên, mỗi nhánh vẫn phải nhận thời hạn không vượt deadline cha.
+This is an illustrative model; real budgets come from latency distributions and SLOs. Parallel branches do not require summing timeouts like sequential steps, yet each branch must still receive a cap that does not exceed the parent deadline.
 
-**Retry không miễn phí.** Nếu 100 request ban đầu gặp lỗi tạm thời và mỗi tầng tự retry ba lần, số call phía sau có thể nhân lên rất lớn khi nhiều tầng retry. Nên:
-- Retry ở một lớp có trách nhiệm rõ.
-- Chỉ retry lỗi thực sự có khả năng phục hồi, với backoff và jitter.
-- Bảo đảm idempotency cho thao tác ghi.
-- Không retry sau khi deadline tổng đã hết.
-- Dùng retry budget và circuit breaker phù hợp.
-- Đo retry attempts/initial requests và saturation, không chỉ success cuối.
+**Retries are not free.** If 100 initial requests hit a transient fault and each layer retries three times, downstream calls multiply dramatically across layers. Instead:
+- Retry at one clearly owned layer.
+- Retry only genuinely recoverable faults, with backoff and jitter.
+- Guarantee idempotency on write operations.
+- Never retry after the overall deadline has expired.
+- Use retry budgets and circuit breakers appropriately.
+- Measure `retry_attempts / initial_requests` and saturation, not only final success.
 
-Khi dependency optional không đáp ứng, có thể dùng fallback/cache và đánh dấu dữ liệu bị thiếu. Khi dependency quyết định an toàn thanh toán, không được trả “thanh toán thành công” chỉ vì muốn tối ưu latency.
+When an optional dependency fails, fall back or serve cache and mark the data missing. When a dependency governs payment safety, never return "payment succeeded" just to preserve latency.
 
-## 11. CQRS và materialized read model: giảm fan-out lặp lại
+## 11. CQRS and materialized read models: eliminating repeated fan-out
 
-Với màn hình đọc thường xuyên tổng hợp 5–10 service, mỗi lần gọi BFF vẫn tạo nhiều RPC. Một phương án khác là xây **read model** được cập nhật từ sự kiện, tối ưu theo truy vấn.
+For read screens frequently aggregating 5–10 services, each BFF call still triggers multiple RPCs. An alternative is building a query-optimized **read model** updated from events.
 
 ~~~mermaid
 flowchart TB
@@ -437,35 +437,35 @@ flowchart TB
     API --> READ
 ~~~
 
-Ưu điểm:
-- Một truy vấn đọc có thể lấy các trường màn hình cần mà không phải fan-out nhiều RPC tại request time.
-- Dễ tạo index, pagination, filter và sort theo nhu cầu hiển thị.
-- Phù hợp tải đọc cao, dashboard và danh sách tổng hợp.
+Advantages:
+- A single read query retrieves screen fields without runtime RPC fan-out.
+- Easy to index, paginate, filter, and sort for display needs.
+- Fits high read volume, dashboards, and summary lists.
 
-Đánh đổi:
-- **Eventual consistency:** dữ liệu projection có thể trễ so với nguồn.
-- Cần xử lý event trùng, lệch thứ tự, phiên bản schema và replay.
-- Phải kiểm soát quyền xem dữ liệu gộp, retention, xóa dữ liệu và tính riêng tư.
-- Projection có thể sai hoặc bị lag; cần khả năng rebuild và kiểm tra reconciliation.
-- Không thích hợp để thay dữ liệu giao dịch có yêu cầu consistency nghiêm ngặt nếu chưa thiết kế bù.
+Trade-offs:
+- **Eventual consistency:** projection data can lag behind the source.
+- Must handle duplicate events, out-of-order delivery, schema versions, and replays.
+- Must enforce access control, retention, deletion, and privacy over combined data.
+- Projections can drift or lag; rebuild and reconciliation capabilities are required.
+- Unsuitable for replacing strict-consistency transactional reads without compensating controls.
 
-**Chọn BFF composition hay read model?** Nếu màn hình ít truy cập, yêu cầu dữ liệu rất mới và chỉ có vài dependency, composition có thể đủ. Nếu truy vấn đọc nhiều, phức tạp, cùng fan-out lặp đi lặp lại và chấp nhận trễ cập nhật, read model thường đáng đánh giá.
+**BFF composition or read model?** If a screen has modest traffic, needs very fresh data, and touches only a few dependencies, composition can suffice. If reads are frequent, complex, repeat the same fan-out, and tolerate brief update lag, a read model is worth evaluating.
 
-Không phá quyền sở hữu dữ liệu bằng cách để BFF đọc thẳng database của các service. Nếu cần dữ liệu cục bộ, dùng read model với hợp đồng đồng bộ riêng và owner rõ ràng.
+Never violate data ownership by letting a BFF read directly from service databases. If local data is needed, build a read model with explicit sync contracts and clear ownership.
 
-## 12. DataLoader và GraphQL: giải quyết N+1 ở resolver
+## 12. DataLoader and GraphQL: solving N+1 in resolvers
 
-GraphQL cho client chọn field, nhưng tự nó **không giải quyết N+1**. Một query lấy 50 orders và trường customer có thể khiến resolver gọi Customer Service 50 lần.
+GraphQL lets clients select fields, but **does not solve N+1 on its own**. A query fetching 50 orders plus each order's `customer` field can trigger 50 calls from the resolver to Customer Service.
 
 ~~~text
-orders resolver -> lấy 50 orders
+orders resolver -> fetch 50 orders
 customer resolver(order 1) -> RPC
 customer resolver(order 2) -> RPC
 ...
 customer resolver(order 50) -> RPC
 ~~~
 
-**DataLoader** là mẫu gom các key phát sinh trong cùng một khoảng điều phối rồi gọi batch endpoint. Nó có thể cache kết quả theo key trong phạm vi request để tránh cùng một customerId được tải nhiều lần.
+**DataLoader** batches keys collected within an execution tick and invokes a batch endpoint. It can also cache results per key for the request's lifetime to avoid loading the same `customerId` repeatedly.
 
 ~~~text
 50 order resolvers
@@ -477,36 +477,36 @@ Customer DataLoader
 customers.batchGet([id1, id2, ..., idN])
     |
     v
-Map kết quả trở lại từng resolver
+Map results back to each resolver
 ~~~
 
-Điểm phải kiểm tra:
-- Batch function xử lý key trùng và giữ mapping đúng; không nhầm thứ tự khi backend trả theo thứ tự khác.
-- Cache per-request không trở thành cache xuyên tenant vô tình rò dữ liệu.
-- Có max batch size, giới hạn độ sâu và độ phức tạp query.
-- Resolver vẫn xác minh quyền trên từng order/customer.
-- Không biến một GraphQL query tùy ý thành fan-out vô hạn tới nhiều service.
-- Test query depth, số database query/RPC và latency theo fixture lớn.
+Checkpoints:
+- Batch functions handle duplicate keys and map results accurately; never assume backend response order matches input order.
+- Per-request caches never leak into cross-tenant caches.
+- Enforce max batch size, query depth, and query complexity limits.
+- Resolvers still verify authorization on each order/customer.
+- Prevent arbitrary GraphQL queries from triggering unbounded multi-service fan-out.
+- Test query depth, DB/RPC query counts, and latency against large fixtures.
 
-GraphQL có thể giảm over-fetching/under-fetching nếu triển khai tốt, nhưng cũng có thể che fan-out đắt đỏ bên trong. Điều quyết định là **cách resolver và backend tải dữ liệu**.
+GraphQL can cut over-fetching and under-fetching when implemented well, or conceal expensive internal fan-out. What determines performance is **how resolvers and backends load data**.
 
-## 13. Chọn trường và projection: tránh gửi dữ liệu không cần
+## 13. Field selection and projections: avoiding unnecessary data transfer
 
-Một API list thường chỉ cần một tập trường nhỏ. Nếu trả đối tượng đầy đủ chứa mô tả dài, danh sách line item, lịch sử thanh toán và metadata, tổng bytes lớn dù chỉ có một request.
+List APIs typically need only a small subset of fields. Returning full objects with long descriptions, line-item arrays, payment history, and metadata inflates byte counts even in a single request.
 
-Các lựa chọn:
-- **DTO theo use case:** OrderSummary, OrderDetail, PaymentStatus.
-- **Field selection:** tham số fields được định nghĩa chặt, ví dụ fields=id,status,total.
-- **Projection DB:** chỉ select cột cần cho response, tránh load cả entity graph.
-- **GraphQL selection set:** client chọn trường; server đặt giới hạn complexity/depth.
-- **Pagination:** giới hạn số record của mỗi lần lấy.
-- **Conditional request/ETag:** nếu dữ liệu không đổi, không chuyển body lớn nhiều lần.
+Options:
+- **Use-case DTOs:** `OrderSummary`, `OrderDetail`, `PaymentStatus`.
+- **Field selection:** strictly defined `fields` parameter, e.g., `fields=id,status,total`.
+- **DB projection:** select only columns needed for the response instead of loading full entity graphs.
+- **GraphQL selection sets:** clients select fields; the server bounds complexity and depth.
+- **Pagination:** cap records returned per fetch.
+- **Conditional requests/ETags:** avoid re-sending large unchanged bodies.
 
-Không cung cấp field selection vô hạn nếu nó làm cache key bùng nổ hoặc tạo quá nhiều nhánh backend. DTO cố định theo các use case có lưu lượng cao thường đơn giản hơn.
+Do not expose unbounded arbitrary field selection if it causes cache key explosion or too many backend code paths. Fixed DTOs for high-traffic use cases are often simpler.
 
-### 13.1. N+1 ở ORM vẫn quan trọng
+### 13.1. ORM-level N+1 still matters
 
-Một endpoint duy nhất ở tầng HTTP có thể tạo 500 câu SQL vì quan hệ lazy:
+A single HTTP endpoint can emit 500 SQL statements due to lazy relationships:
 
 ~~~text
 GET /orders/summary
@@ -516,15 +516,15 @@ GET /orders/summary
   -> ...
 ~~~
 
-Khi đó, giảm HTTP request đã xong nhưng DB N+1 vẫn còn. Có thể sử dụng batch fetching, joins, projection hoặc truy vấn bulk tùy mô hình dữ liệu. Không dùng một giant join thiếu kiểm soát khiến row duplication và bộ nhớ tăng theo tích Descartes.
+Here HTTP requests were reduced while DB N+1 remained. Use batch fetching, targeted joins, projections, or bulk queries depending on the data model. Avoid uncontrolled giant joins that multiply rows and memory via Cartesian products.
 
-Phải đo cả **SQL query count** và **data volume** trước/sau; không kết luận một endpoint = một truy vấn.
+Measure both **SQL query count** and **data volume** before and after; never assume one endpoint equals one query.
 
-## 14. Pagination và giới hạn kích thước batch
+## 14. Pagination and bounding batch sizes
 
-Một endpoint trả tất cả 200.000 records trong một lần có ít round trip nhưng tiêu tốn RAM, network và thời gian serialize, dễ timeout.
+An endpoint returning all 200,000 records at once has few round-trips but spikes RAM, network, and serialization time, risking timeouts.
 
-Cách tiếp cận an toàn:
+Safer approach:
 
 ~~~http
 GET /orders?limit=50&cursor=eyJ...
@@ -543,108 +543,108 @@ Response:
 }
 ~~~
 
-**Cursor pagination** hữu ích khi danh sách thay đổi nhanh và cần duyệt tuần tự, miễn là key sắp xếp ổn định và cursor được thiết kế đúng. Offset pagination đơn giản nhưng có thể chậm hoặc bỏ/trùng record dưới thay đổi dữ liệu tùy query và cơ sở dữ liệu.
+**Cursor pagination** excels when lists change frequently and sequential traversal is needed, provided the sort key is stable and the cursor is properly constructed. Offset pagination is simpler but can slow down or skip/duplicate rows under mutations depending on the query and database.
 
-Giới hạn cần xác định:
-- maxPageSize và giá trị mặc định.
-- maxBatchItems, maxRequestBytes, maxResponseBytes.
-- Timeout và tổng ngân sách tải.
-- Filter/sort được phép và index tương ứng.
-- Điều kiện trả cursor hết hạn hoặc không hợp lệ.
-- Quy tắc nhất quán khi dữ liệu bị sửa trong lúc phân trang.
-- Quyền theo tenant và người dùng trên mỗi trang.
-- Hành vi khi caller muốn export toàn bộ dữ liệu.
+Limits to define:
+- `maxPageSize` and default size.
+- `maxBatchItems`, `maxRequestBytes`, `maxResponseBytes`.
+- Timeouts and overall load budgets.
+- Allowed filters/sorts and matching indexes.
+- Behavior for expired or invalid cursors.
+- Consistency rules when data changes during pagination.
+- Per-tenant and per-user authorization on every page.
+- Behavior when callers want to export entire datasets.
 
-Với export rất lớn, tạo **asynchronous export job** và đưa kết quả vào object storage có quyền, thời hạn lưu và link hết hạn có thể phù hợp hơn giữ một kết nối HTTP lâu. Cần kiểm soát dữ liệu nhạy cảm và tránh phát link tải công khai.
+For massive exports, **asynchronous export jobs** writing results to access-controlled object storage with retention limits and expiring links are usually better than holding open long HTTP connections. Protect sensitive data and avoid issuing public download links.
 
-## 15. Caching: giảm cả lời gọi và công việc phía sau
+## 15. Caching: reducing both calls and backend work
 
-Cache là cách tránh gọi lại nguồn dữ liệu nếu dữ liệu đã có và phù hợp yêu cầu về độ mới.
+Caching avoids calling the data source again when stored data meets freshness requirements.
 
-Các vị trí cache thường gặp:
+Common cache layers:
 
-| Vị trí | Ví dụ | Lợi ích | Rủi ro |
+| Layer | Examples | Benefits | Risks |
 |---|---|---|---|
-| Trình duyệt/mobile | HTTP cache, local store | Tránh request ra mạng | Dữ liệu stale, quyền thay đổi, thiết bị chia sẻ |
-| CDN/edge | Ảnh, dữ liệu public | Giảm latency và tải origin | Cache key và invalidation sai |
-| BFF | Cache response tổng hợp | Giảm nhiều RPC phía sau | Dữ liệu từ nhiều nguồn có TTL khác nhau |
-| Service | Cache Customer/Profile theo ID | Tránh lookup lặp | Cross-tenant leak, memory pressure |
-| Redis/distributed cache | Read-through key-value | Dùng lại giữa replica | Cache stampede và stale |
-| DB query/materialized view | Read model/index | Giảm truy vấn phức tạp | Chi phí cập nhật, eventual consistency |
+| Browser/mobile | HTTP cache, local store | Eliminates network requests | Stale data, changed permissions, shared devices |
+| CDN/edge | Images, public data | Cuts latency and origin load | Wrong cache keys and invalidation |
+| BFF | Aggregated response cache | Reduces downstream RPCs | Combining sources with differing TTLs |
+| Service | Customer/Profile cache by ID | Avoids repeated lookups | Cross-tenant leaks, memory pressure |
+| Redis/distributed cache | Read-through key-value | Shared across replicas | Cache stampedes and staleness |
+| DB query/materialized view | Read models/indexes | Avoids heavy queries | Update overhead, eventual consistency |
 
-Một chiến lược cache phải có:
-- **Key:** gắn đủ tenant, danh tính/phạm vi quyền, schema/version và tham số filter cần thiết.
-- **TTL/staleness:** dữ liệu được phép cũ bao lâu.
-- **Invalidation:** khi dữ liệu thay đổi thì xóa hay cập nhật thế nào.
-- **Fallthrough:** cache miss làm gì; có giới hạn tải lên nguồn không.
-- **Failure behavior:** cache lỗi thì dùng DB trực tiếp, stale hoặc fail theo mức độ nhạy cảm.
-- **Observability:** hit rate, miss rate, eviction, stale reads, error và stampede.
+Every caching strategy needs:
+- **Key:** includes tenant, identity/permission scope, schema/version, and necessary filter parameters.
+- **TTL/staleness:** how old data may be.
+- **Invalidation:** how entries are deleted or refreshed when source data changes.
+- **Fallthrough:** what happens on miss; load caps toward the source.
+- **Failure behavior:** on cache failure, fall back to DB, serve stale, or fail based on sensitivity.
+- **Observability:** hit rate, miss rate, evictions, stale reads, errors, and stampedes.
 
-### 15.1. Cache kết quả tổng hợp cần thận trọng
+### 15.1. Cache aggregated results with care
 
-Ví dụ OrderSummary có thông tin đơn hàng ít đổi, tên khách hàng có thể đổi và PaymentStatus cần cập nhật nhanh. Cache tất cả trong 10 phút có thể tạo trạng thái sai với màn hình xử lý thanh toán.
+For example, `OrderSummary` has relatively static order details, mutable customer names, and rapidly changing `PaymentStatus`. Caching the whole object for 10 minutes can show wrong statuses on payment screens.
 
-Có thể:
-- Tách phần ổn định khỏi trường trạng thái thay đổi nhanh.
-- Dùng TTL khác nhau cho những thành phần cụ thể.
-- Cập nhật/invalidate theo sự kiện; chấp nhận eventual consistency có ghi rõ.
-- Với yêu cầu xác thực trạng thái cuối cùng, đọc lại nguồn có thẩm quyền tại bước quyết định.
+Options:
+- Separate stable fields from fast-changing status fields.
+- Use different TTLs per component.
+- Update/invalidate on events; document eventual consistency explicitly.
+- Re-read the authoritative source at decision time when final status verification is required.
 
-**Cache không phải nguồn sự thật cho hành động quan trọng nếu hợp đồng yêu cầu xác minh mới nhất.** Ví dụ hiển thị “Còn hàng” từ cache không bảo đảm checkout được phép trừ kho; bước giữ hàng cần kiểm tra/ghi tại Inventory Service.
+**Cache is not the source of truth for critical actions when the contract requires live verification.** Showing "In Stock" from cache does not guarantee checkout can deduct stock; reservation must check and write at Inventory Service.
 
-### 15.2. Chống cache stampede
+### 15.2. Preventing cache stampedes
 
-Khi một key phổ biến hết hạn, hàng nghìn request cùng miss có thể gây bão request đến DB. Các biện pháp:
-- Single-flight: chỉ một tác vụ tải lại cho cùng key ở mỗi phạm vi phù hợp.
-- TTL jitter để các key không hết hạn đồng loạt.
-- Stale-while-revalidate khi độ mới cho phép.
-- Giới hạn concurrency đi tới nguồn.
-- Cache warm-up có kiểm soát cho dữ liệu phổ biến.
-- Negative caching rất ngắn khi phù hợp, nhưng phải xét quyền và dữ liệu có thể mới được tạo.
+When a popular key expires, thousands of simultaneous misses can flood the DB. Mitigations:
+- Single-flight: only one loader runs per key within the appropriate scope.
+- TTL jitter so keys do not expire simultaneously.
+- Stale-while-revalidate when freshness permits.
+- Concurrency limits toward the origin.
+- Controlled warm-up for popular data.
+- Very short negative caching where suitable, accounting for permissions and newly created records.
 
-Mục tiêu là giảm số lần trao đổi thật, không chỉ thay hình thức N+1 thành một đợt miss đồng loạt.
+The goal is reducing real work, not trading N+1 for a synchronized miss storm.
 
-## 16. HTTP keep-alive, HTTP/2, HTTP/3 và connection pooling
+## 16. HTTP keep-alive, HTTP/2, HTTP/3, and connection pooling
 
-Sau khi thiết kế API đúng ranh giới, tối ưu transport có thể giảm thêm chi phí.
+Once API boundaries are sound, transport tuning cuts residual overhead.
 
-**HTTP/1.1 keep-alive:** tái sử dụng kết nối TCP/TLS cho nhiều request khi client/server/proxy hỗ trợ. Không tạo kết nối mới cho từng request nếu không cần.
+**HTTP/1.1 keep-alive:** reuses TCP/TLS connections across requests when client/server/proxy support it. Avoid opening a fresh connection per request unnecessarily.
 
-**HTTP/2:** hỗ trợ multiplex nhiều stream trên cùng một kết nối, header compression và cơ chế flow control; có thể làm giảm chi phí khi cần nhiều request. Tuy nhiên, một kết nối TCP có thể chịu tác động từ mất gói ở tầng transport, và HTTP/2 không xóa chi phí logic của fan-out.
+**HTTP/2:** multiplexes multiple streams over one connection with header compression and flow control, lowering costs when multiple requests are needed. Still, a single TCP connection can suffer transport-level packet-loss head-of-line blocking, and HTTP/2 does not eliminate logical fan-out work.
 
-**HTTP/3:** dùng QUIC và có đặc tính xử lý stream ở tầng transport khác TCP; lợi ích tùy mạng/client/server/proxy. Không giả định HTTP/3 luôn nhanh hơn trong mạng nội bộ latency thấp.
+**HTTP/3:** uses QUIC with stream handling different from TCP; benefits depend on network, client, server, and proxies. Never assume HTTP/3 is always faster on low-latency internal networks.
 
-**gRPC:** thường dùng HTTP/2 với Protocol Buffers, hỗ trợ unary và streaming; phù hợp một số kết nối nội bộ có hợp đồng chặt. gRPC không tự ngăn service gọi N lần unary RPC; vẫn cần batch hoặc streaming khi hợp lý.
+**gRPC:** typically uses HTTP/2 with Protocol Buffers, supporting unary and streaming RPCs; well suited to internal connections with strict contracts. gRPC does not stop a service from making N unary RPCs; batching or streaming is still needed when appropriate.
 
-**Connection pooling:** giới hạn max connections, idle lifetime, TLS verification, timeout và cơ chế circuit breaker. Một pool quá lớn có thể đè DB/downstream; một pool quá nhỏ làm request chờ connection.
+**Connection pooling:** bound max connections, idle lifetime, TLS verification, timeouts, and circuit breaking. Oversized pools overwhelm DBs/downstreams; undersized pools queue requests waiting for connections.
 
-### 16.1. Khi nào streaming tốt hơn batch response?
+### 16.1. When is streaming better than a batch response?
 
-Streaming phù hợp khi:
-- Dữ liệu có thể trả dần, không cần giữ toàn bộ trong RAM.
-- Client có thể tiêu thụ từng phần và chịu được partial progress.
-- Tác vụ kéo dài, có flow control, hủy và backpressure.
-- Kết quả có thứ tự hoặc subscription cần thiết.
+Streaming works well when:
+- Data can be returned incrementally without buffering everything in RAM.
+- Clients can consume chunks and handle partial progress.
+- Long-running streams support flow control, cancellation, and backpressure.
+- Ordered delivery or subscriptions are required.
 
-Một stream dài không tự tốt hơn batch: cần thiết kế reconnect, resume token, duplicate handling, phân quyền và thời hạn kết nối. Trong mạng di động hoặc qua proxy có idle timeout, streaming có thể phức tạp hơn phân trang thông thường.
+Long streams are not automatically superior to batches: they require reconnect logic, resume tokens, duplicate handling, authorization, and connection lifetime management. Over mobile networks or proxies with idle timeouts, streaming can be more complex than simple pagination.
 
-## 17. Compression và serialization: tối ưu bytes có điều kiện
+## 17. Compression and serialization: conditional byte optimization
 
-Một response JSON lặp nhiều field name có thể nén khá tốt. Khi payload lớn, compression như gzip hoặc Brotli ở môi trường hỗ trợ có thể giảm network bytes, nhưng tốn CPU và tăng latency encode/decode ở payload nhỏ.
+JSON responses with repeated field names compress well. For large payloads, compression such as gzip or Brotli where supported reduces network bytes, though it costs CPU and adds encode/decode latency on tiny payloads.
 
-Các điểm cần đo:
-- Kích thước payload trước và sau nén.
-- CPU và memory của server/client khi nén/giải nén.
-- Ngưỡng tối thiểu áp compression.
-- Trường hợp đã nén sẵn (ảnh, video, dữ liệu nhị phân) có thể không được lợi.
-- Khả năng serialization format (JSON, Protobuf, Avro...) của các client.
-- Rủi ro lộ dữ liệu khi nén trộn dữ liệu bí mật với dữ liệu attacker-controlled trong cùng ngữ cảnh phản hồi nếu threat model liên quan.
+Measure:
+- Payload size before and after compression.
+- Server/client CPU and memory during compression/decompression.
+- Minimum payload threshold before compressing.
+- Pre-compressed payloads (images, video, binary formats) that gain nothing.
+- Client support for serialization formats (JSON, Protobuf, Avro, etc.).
+- Information leakage risks when mixing secrets with attacker-controlled input inside the same compressed response context if relevant to the threat model.
 
-**Serialization nhỏ hơn không đồng nghĩa hệ thống tốt hơn.** Nếu format chặt khiến tiến hóa schema khó, chi phí phát hành có thể tăng. Chọn format theo hợp đồng, năng lực đội, hiệu năng và compatibility.
+**Smaller serialization does not automatically mean a better system.** Rigid binary formats that complicate schema evolution can raise release overhead. Choose formats based on contracts, team skills, performance, and compatibility.
 
-## 18. Java/Spring Boot: tránh N+1 giữa các service
+## 18. Java/Spring Boot: avoiding cross-service N+1
 
-Giả sử Order Service trả danh sách order items, mỗi item có SKU. Checkout cần kiểm tra tồn kho để dựng response. Cách chưa tốt:
+Suppose Order Service returns order items, each with a SKU. Checkout needs inventory checks to build a response. Suboptimal approach:
 
 ~~~java
 for (OrderItem item : order.items()) {
@@ -655,9 +655,9 @@ for (OrderItem item : order.items()) {
 }
 ~~~
 
-Với 50 items, đoạn này có thể tạo 50 HTTP calls, kể cả khi chỉ có 20 SKU khác nhau.
+With 50 items, this makes 50 HTTP calls even if there are only 20 distinct SKUs.
 
-Một cách hợp lý hơn:
+A better approach:
 
 ~~~java
 List<String> skus = order.items().stream()
@@ -666,7 +666,7 @@ List<String> skus = order.items().stream()
     .toList();
 
 Map<String, Availability> availabilityBySku =
-    inventoryClient.getBatch(skus); // 1 batch request, trong giới hạn maxItems
+    inventoryClient.getBatch(skus); // 1 batch request, within maxItems
 
 List<OrderItemView> views = order.items().stream()
     .map(item -> toView(
@@ -675,13 +675,13 @@ List<OrderItemView> views = order.items().stream()
     .toList();
 ~~~
 
-Dedupe key giúp giảm khối lượng thêm. Tuy nhiên, **getBatch** phải thật sự thực hiện batch ở server; nếu nó bí mật lặp gọi getOne cho mỗi SKU, mới chỉ chuyển N+1 từ caller sang thư viện.
+Key deduplication trims volume further. However, `getBatch` must truly batch server-side; if it secretly loops over `getOne` per SKU, N+1 has merely moved from caller to library.
 
-Nếu danh sách vượt giới hạn batch, chia thành các chunk có kích thước được duyệt. Chunk có thể chạy tuần tự hoặc song song **có giới hạn**, chứ không tạo hàng nghìn request cùng lúc.
+If the list exceeds the batch limit, split it into approved chunk sizes. Chunks can execute sequentially or with **bounded** parallelism, never spawning thousands of simultaneous requests.
 
-### 18.1. API DTO cho batch availability
+### 18.1. API DTOs for batch availability
 
-Một ví dụ Spring Boot đơn giản với Java record:
+A simple Spring Boot example with Java records:
 
 ~~~java
 import java.util.List;
@@ -702,8 +702,8 @@ record AvailabilityItem(
 record AvailabilityBatchResponse(List<AvailabilityItem> results) {}
 
 interface InventoryQueryService {
-    // Truy vấn bulk theo tập SKU đã xác thực,
-    // không gọi tiếp một RPC/SQL query cho mỗi SKU.
+    // Bulk query over the validated SKU set;
+    // do not issue another RPC/SQL query per SKU.
     Map<String, Integer> findAvailableQuantities(List<String> skus);
 }
 
@@ -753,28 +753,28 @@ final class InventoryQueryController {
 }
 ~~~
 
-Đây là ví dụ cấu trúc API, không phải một dịch vụ hoàn chỉnh. Production còn cần xác thực, phân quyền theo tenant/SKU, validation kích thước body, quan sát, timeout, giới hạn concurrency, mapping lỗi DB và không để lộ thông tin hàng hóa ngoài phạm vi được phép. Hàm **findAvailableQuantities** có hợp đồng bulk; cách hiện thực phải được test để tránh N+1 SQL.
+This illustrates API structure, not a complete production service. Production still needs authentication, tenant/SKU authorization, body-size validation, observability, timeouts, concurrency limits, DB error mapping, and preventing disclosure of unauthorized items. `findAvailableQuantities` carries a bulk contract; its implementation must be tested against N+1 SQL.
 
-### 18.2. Cẩn thận với thứ tự và dữ liệu thiếu
+### 18.2. Watch out for ordering and missing data
 
-Batch response không bắt buộc có thứ tự giống request. Caller nên map theo key. Nếu key xuất hiện nhiều lần trong input, dedupe khi gọi mạng nhưng vẫn tái dựng đúng số item của đơn. Nếu service trả thiếu key, không được mặc định available=0 nếu ý nghĩa nghiệp vụ phân biệt **không tồn tại**, **không được phép** và **lỗi tạm thời**.
+Batch responses need not match request order. Callers should map by key. If a key appears multiple times in the input, deduplicate for the network call while reconstructing the exact item list needed by the order. If a service omits a key, never assume `available=0` when business semantics distinguish **not found**, **forbidden**, and **temporarily unavailable**.
 
-Cân nhắc DTO trạng thái rõ:
+Consider explicit status values:
 
 ~~~text
-FOUND          -> có thông tin xác thực về tồn kho
-NOT_FOUND      -> SKU không tồn tại theo nguồn dữ liệu
-FORBIDDEN      -> caller không có quyền xem
-UNAVAILABLE    -> nguồn dữ liệu tạm chưa trả lời
+FOUND          -> authoritative inventory information present
+NOT_FOUND      -> SKU does not exist in the data source
+FORBIDDEN      -> caller is not authorized to view
+UNAVAILABLE    -> data source temporarily failed to respond
 ~~~
 
-Khi đáp ứng màn hình mua hàng, trạng thái **UNAVAILABLE** không được tự biến thành **FOUND với số lượng 0** nếu điều đó làm thay đổi hành vi nghiệp vụ.
+When serving a purchase screen, `UNAVAILABLE` must never silently become `FOUND` with quantity `0` if that alters business behavior.
 
-## 19. Ví dụ Java: xử lý batch theo chunk và concurrency hữu hạn
+## 19. Java example: chunked batching with bounded concurrency
 
-Nếu API Inventory cho tối đa 100 SKU nhưng đơn tổng hợp có 700 SKU, cần chia thành tối đa 7 batch. Không nên gửi 700 GET hoặc 700 RPC song song.
+If the Inventory API accepts at most 100 SKUs while an aggregated order has 700 SKUs, split into up to 7 batches rather than firing 700 GETs or 700 RPCs in parallel.
 
-Mẫu ý tưởng:
+Conceptual pattern:
 
 ~~~java
 int maxBatchSize = 100;
@@ -782,9 +782,9 @@ int maxConcurrentBatches = 3;
 
 List<List<String>> chunks = partition(distinctSkus, maxBatchSize);
 
-// Dùng executor bounded hoặc bulkhead của hệ thống.
-// Chỉ có tối đa maxConcurrentBatches batch thực thi đồng thời.
-// Các batch phải chịu deadline chung của request.
+// Use a bounded executor or system bulkhead.
+// At most maxConcurrentBatches execute concurrently.
+// All batches share the request's overall deadline.
 List<BatchResult> results =
     boundedBatchExecutor.execute(chunks, maxConcurrentBatches,
         chunk -> inventoryClient.getBatch(chunk, requestDeadline));
@@ -792,71 +792,71 @@ List<BatchResult> results =
 Map<String, Availability> merged = mergeBySku(results);
 ~~~
 
-Các hàm **partition**, **boundedBatchExecutor** và **mergeBySku** là pseudocode cho thành phần ứng dụng, không phải API Java chuẩn. Mục tiêu của ví dụ là **đặt giới hạn concurrency, deadline và xác định cách gộp lỗi một phần**.
+`partition`, `boundedBatchExecutor`, and `mergeBySku` are application-level pseudocode, not standard Java APIs. The goal is **bounding concurrency, enforcing deadlines, and defining partial-error merging**.
 
-Nếu 7 batch đều thất bại do Inventory đã quá tải, retry đồng loạt có thể làm tình hình xấu hơn. Nên có timeout, circuit breaker, retry budget và fallback phù hợp. Với giao dịch có yêu cầu nhất quán, việc chia batch có thể dẫn đến snapshot từ những thời điểm khác nhau; cần ghi rõ điều này trong hợp đồng.
+If all 7 batches fail because Inventory is overloaded, retrying them all simultaneously can worsen the outage. Use timeouts, circuit breakers, retry budgets, and proper fallbacks. For consistency-sensitive transactions, splitting batches may read snapshots from slightly different instants; document that in the contract.
 
-## 20. Khi nào dùng caching thay vì batch?
+## 20. When to use caching instead of batching?
 
-Batch và cache giải quyết hai vấn đề khác nhau:
+Batching and caching solve two distinct problems:
 
-- **Batch** giảm số request khi nhiều key cần tải **trong cùng một thao tác**.
-- **Cache** giảm số request khi **cùng key được dùng lặp lại theo thời gian**.
+- **Batching** reduces requests when many keys are needed **in the same operation**.
+- **Caching** reduces requests when **the same keys are read repeatedly over time**.
 
-Ví dụ trang 50 sản phẩm:
-- Dùng batch để lấy giá và tồn kho cho 50 SKU.
-- Cache những trường catalog ít đổi như tên/ảnh theo SKU.
-- Không cache tình trạng thanh toán cuối cùng như kết quả giao dịch đáng tin tuyệt đối khi nghiệp vụ yêu cầu xác nhận trực tiếp.
+Example 50-product page:
+- Batch-fetch prices and stock for the 50 SKUs.
+- Cache slowly changing catalog fields such as names and images by SKU.
+- Do not cache final payment status as a trusted transaction result when business rules require live verification.
 
-Có thể kết hợp:
-1. Lấy dữ liệu từ cache bằng multi-get.
-2. Xác định những key còn miss.
-3. Batch fetch các key miss từ service sở hữu.
-4. Điền cache theo TTL/permission policy.
-5. Tái dựng response theo thứ tự của client.
+Combine them cleanly:
+1. Read from cache via `multi-get`.
+2. Identify missing keys.
+3. Batch-fetch only the missed keys from the owning service.
+4. Populate cache according to TTL and permission policies.
+5. Reconstruct the response in the client's expected order.
 
-Quá trình này phải giới hạn số lượng key và áp **single-flight** nếu cùng lúc có nhiều request miss cùng key. Caching không thay quyền đọc dữ liệu và cũng không cho phép bỏ qua phân quyền theo tenant.
+Bound key counts and apply **single-flight** when many requests miss the same key together. Caching never bypasses data-read permissions or tenant authorization.
 
-## 21. Nhiều lời gọi mạng trong microservices: đừng tự ý dùng chung database
+## 21. Many network calls in microservices: do not share databases recklessly
 
-Một ý tưởng thường gặp là “bỏ Customer API, Orders đọc thẳng DB Customer sẽ nhanh hơn”. Điều này có thể giảm một RPC trước mắt nhưng tạo **tight coupling**:
+A common temptation is "skip Customer API; let Orders read Customer DB directly for speed." That cuts one RPC short-term but creates **tight coupling**:
 
-- Orders phụ thuộc trực tiếp schema DB thuộc Customer.
-- Customer không thể đổi bảng, migrate hoặc scale độc lập.
-- Quyền truy cập dữ liệu và dữ liệu nhạy cảm bị mở rộng.
-- Query từ Orders có thể làm quá tải DB Customer.
-- Đường transaction và ownership trở nên khó xác định.
+- Orders depends directly on Customer's DB schema.
+- Customer cannot alter tables, migrate, or scale independently.
+- Data access scope and sensitive data exposure widen.
+- Queries from Orders can overload Customer's DB.
+- Transaction and ownership boundaries blur.
 
-Các phương án phù hợp hơn:
-- Batch API có version của Customer.
-- Query service/BFF composition.
-- Event-driven replication/read model với hợp đồng eventual consistency.
-- Cache theo TTL hoặc sự kiện invalidate.
-- Đánh giá lại ranh giới service nếu chúng vốn tách quá vụn và thực chất cùng một nghiệp vụ, nhưng đó là quyết định thiết kế lớn cần bằng chứng.
+Better alternatives:
+- A versioned batch API on Customer.
+- A query service / BFF composition layer.
+- Event-driven replication / read model with an eventual consistency contract.
+- Caching with TTL or invalidation events.
+- Re-evaluating service boundaries if they were split too finely around the same business capability—though that is a major architectural decision requiring evidence.
 
-Nguyên tắc: **tối ưu network không được làm mất trách nhiệm sở hữu dữ liệu và ranh giới an ninh**.
+Rule: **network optimization must never erase data ownership and security boundaries.**
 
-## 22. Đồng bộ hay bất đồng bộ: chọn theo nhu cầu nhận kết quả
+## 22. Synchronous vs. asynchronous: choose by when the result is needed
 
-Không phải mọi công việc đều cần kết quả ngay trong một HTTP request.
+Not every task needs to finish inside one HTTP request.
 
-**Đồng bộ phù hợp** khi caller cần quyết định ngay, ví dụ kiểm tra quyền hoặc tính tổng tiền trước khi xác nhận checkout. Dù vậy, cần deadline, cache/batch và xử lý dependency lỗi.
+**Synchronous fits** when the caller needs an immediate decision—such as checking permissions or calculating totals before confirming checkout. Even then, apply deadlines, caching/batching, and dependency error handling.
 
-**Bất đồng bộ phù hợp** với công việc có thể hoàn tất sau:
-- Gửi email/xuất báo cáo.
-- Tạo thumbnail hoặc chuyển mã media.
-- Cập nhật search index hoặc projection.
-- Đồng bộ dữ liệu phân tích.
-- Xử lý batch lớn với checkpoint.
+**Asynchronous fits** work that can finish later:
+- Sending emails or exporting reports.
+- Generating thumbnails or transcoding media.
+- Updating search indexes or projections.
+- Syncing analytics data.
+- Processing large checkpointed batches.
 
-Ví dụ:
+Example:
 
 ~~~text
 Client
   |
   | POST /exports
   v
-Export API -> lưu Job (status=PENDING)
+Export API -> persist Job (status=PENDING)
   |
   +--> Queue -> Export Worker -> Object Storage
   |
@@ -866,22 +866,22 @@ Export API -> lưu Job (status=PENDING)
 Client
   |
   +--> GET /exports/{jobId}
-       hoặc nhận callback/notification
+       or receive callback/notification
 ~~~
 
-Chuyển một request dài sang job giúp không giữ HTTP connection quá lâu và xử lý tải theo queue. Nhưng nó làm xuất hiện vấn đề khác: **at-least-once delivery, idempotency, retry, DLQ, trạng thái job, quyền truy cập kết quả và kết thúc khi người dùng hủy**. Không dùng async chỉ để che một thao tác phải nhất quán ngay lập tức.
+Moving long tasks to background jobs avoids tying up HTTP connections and buffers load via queues. Yet it introduces new concerns: **at-least-once delivery, idempotency, retries, DLQs, job status tracking, result authorization, and handling user cancellations**. Never use async merely to disguise an operation that requires immediate consistency.
 
-## 23. Sự cố một phần trong API tổng hợp
+## 23. Partial failure in aggregated APIs
 
-Giả sử API OrderSummary cần ba nguồn:
+Suppose `OrderSummary` needs three sources:
 
-- Orders: thông tin bắt buộc.
-- Payment: trạng thái thanh toán bắt buộc để quyết định nghiệp vụ.
-- Recommendations: gợi ý sản phẩm tùy chọn.
+- Orders: required information.
+- Payment: required payment status for business decisions.
+- Recommendations: optional product suggestions.
 
-Nếu Recommendations lỗi, UI có thể hiển thị đơn hàng và bỏ phần gợi ý. Nếu Orders lỗi, không có dữ liệu gốc; phải trả lỗi phù hợp. Nếu Payment lỗi, không nên tự báo “PAID” hoặc “NOT_PAID” khi trạng thái thực là unknown.
+If Recommendations fails, the UI can render the order without suggestions. If Orders fails, there is no base record; return an appropriate error. If Payment fails, never guess `PAID` or `NOT_PAID` when actual status is unknown.
 
-Một response tổng hợp có thể biểu diễn trạng thái từng phần một cách rõ ràng:
+An aggregated response can represent partial status explicitly:
 
 ~~~json
 {
@@ -904,15 +904,15 @@ Một response tổng hợp có thể biểu diễn trạng thái từng phần 
 }
 ~~~
 
-Mã HTTP và response schema cần tuân theo hợp đồng ứng dụng. Không trả 200 “thành công toàn phần” trong khi client tưởng dữ liệu thanh toán đã được xác minh. Đồng thời không phải mọi lỗi ở phần tùy chọn đều buộc toàn bộ thao tác đọc thất bại; lựa chọn phải dựa trên mức quan trọng.
+HTTP codes and schemas must follow the application contract. Never return HTTP 200 claiming "full success" while leading the client to think payment was verified. Conversely, not every optional failure should fail the entire read; choose based on criticality.
 
-**Một batch có nhiều kết quả** và **một API composition có nhiều dependency** đều cần kế hoạch partial failure. Đừng giả định vì gộp request nên mọi thao tác trở thành giao dịch nguyên tử.
+**Both a multi-item batch and a multi-dependency composition** need a partial-failure plan. Never assume combining requests makes disparate operations an atomic transaction.
 
-## 24. Bảo mật khi gộp dữ liệu: nguy cơ BOLA và lộ dữ liệu chéo
+## 24. Security in data aggregation: BOLA risk and cross-tenant leaks
 
-Một endpoint batch có thể cho phép caller gửi 100 ID tùy ý. Nếu server chỉ kiểm tra quyền gọi endpoint một lần mà không kiểm tra quyền **trên từng object**, người dùng có thể đọc dữ liệu của khách hàng khác.
+A batch endpoint might let a caller submit 100 arbitrary IDs. If the server checks permission only once for the endpoint rather than **per object**, a user can read another customer's data.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~http
 POST /orders:batchGet
@@ -925,44 +925,44 @@ POST /orders:batchGet
 }
 ~~~
 
-Cần thực hiện:
-- Authentication và authorization theo người dùng/workload gọi.
-- Object-level/tenant-level authorization cho từng ID.
-- Cơ chế trả lỗi không tiết lộ quá nhiều thông tin về sự tồn tại của đối tượng nhạy cảm.
-- Giới hạn batch size, response size và rate limit theo caller.
-- Cache key có tenant và quyền thích hợp.
-- Kiểm soát PII/secret khi BFF tổng hợp nhiều nguồn.
-- Không log toàn bộ danh sách ID nếu có dữ liệu nhạy cảm; metrics dùng bucket batch size thay vì label cho từng ID.
-- Nếu response có các nguồn khác thời điểm, ghi rõ độ mới và quyền đối với từng trường.
+Required safeguards:
+- Authenticate and authorize the calling user/workload.
+- Enforce object-level / tenant-level authorization on every ID.
+- Avoid error details that leak the existence of sensitive records.
+- Cap batch size, response size, and caller rate limits.
+- Include tenant and appropriate permission scope in cache keys.
+- Control PII/secrets when a BFF aggregates multiple sources.
+- Never log full ID lists if sensitive; metrics should use batch-size buckets rather than per-ID labels.
+- If a response mixes sources from different points in time, state freshness and access rules per field.
 
-**Gộp API làm tăng mức dữ liệu trả trong một phản hồi**, nên đánh giá lại threat model: mỗi trường có thực sự cần tới client hay không? Tối ưu hiệu năng không thể lấy lý do để cấp quyền đọc rộng hơn.
+**API aggregation expands the data exposed per response**, so revisit the threat model: does the client truly need every field? Performance optimization is never an excuse to widen read permissions.
 
-## 25. Thiết kế giới hạn để chống lạm dụng bulk endpoint
+## 25. Designing multi-layer limits to prevent bulk endpoint abuse
 
-Một API bulk có thể trở thành phương tiện DoS nếu người dùng yêu cầu quá nhiều mục, quá nhiều trường hoặc liên tục gửi batch lớn.
+A bulk API becomes a DoS vector if callers request too many items, too many fields, or flood large batches.
 
-Thiết kế giới hạn nhiều tầng:
+Multi-layer limits:
 
-| Tầng | Biện pháp | Mục đích |
+| Layer | Control | Purpose |
 |---|---|---|
-| Request | maxItems, maxBytes, schema validation | Không nhận payload quá lớn |
-| Authentication | principal, tenant, scopes | Chỉ người hợp lệ được truy cập |
-| Authorization | kiểm tra từng object | Không lộ dữ liệu chéo |
-| Concurrency | semaphore/bulkhead | Giới hạn số batch đang chạy |
-| Rate | quota theo caller/tenant | Chặn request amplification |
-| DB | số tham số IN, query plan, index | Tránh truy vấn nặng |
-| Cache | TTL, single-flight, size limit | Giảm miss storm |
-| Output | maxResponseBytes, pagination/streaming | Tránh giữ response khổng lồ |
-| Timeout | deadline toàn request | Không giữ worker quá lâu |
-| Observability | batch size, p99, rejected count | Phát hiện lạm dụng và hỏng hiệu năng |
+| Request | `maxItems`, `maxBytes`, schema validation | Reject oversized payloads |
+| Authentication | Principal, tenant, scopes | Allow only valid callers |
+| Authorization | Per-object checks | Prevent cross-tenant data leaks |
+| Concurrency | Semaphore/bulkhead | Cap concurrent batches |
+| Rate | Per-caller/tenant quota | Prevent request amplification |
+| DB | `IN` parameter count, query plan, indexes | Prevent heavy queries |
+| Cache | TTL, single-flight, size limit | Curb miss storms |
+| Output | `maxResponseBytes`, pagination/streaming | Avoid huge buffered responses |
+| Timeout | Overall request deadline | Keep workers from blocking long |
+| Observability | Batch size, p99, rejected count | Spot abuse and performance decay |
 
-Nếu dữ liệu lấy từ nhiều tenant, không nên để một tenant chiếm toàn bộ pool của backend qua các batch kích thước lớn. Quota và công bằng tài nguyên quan trọng không kém việc giảm số request.
+In multi-tenant systems, never let one tenant monopolize backend pools with large batches. Quotas and resource fairness matter just as much as cutting request counts.
 
-## 26. Tình huống 1: danh sách sản phẩm của thương mại điện tử
+## 26. Scenario 1: e-commerce product listing
 
-**Bối cảnh:** Client hiển thị trang 40 sản phẩm, mỗi sản phẩm cần tên, ảnh, giá hiển thị và trạng thái còn hàng.
+**Context:** Client shows 40 products per page, each needing name, image, display price, and stock status.
 
-**Thiết kế chưa tốt:**
+**Poor design:**
 
 ~~~text
 GET /products?page=1       -> 1 request
@@ -970,292 +970,292 @@ GET /products?page=1       -> 1 request
 40 × GET /prices/{id}      -> 40 requests
 40 × GET /stocks/{id}      -> 40 requests
 
-Tổng: 121 request phía client
+Total: 121 client requests
 ~~~
 
-Một phương án:
-1. Product list endpoint trả **summary** có trường catalog cần cho danh sách.
-2. Price Service hỗ trợ **batchGet** theo product IDs, có giới hạn.
-3. Inventory Service hỗ trợ **batch availability** theo SKU.
-4. BFF gộp dữ liệu; cache ảnh/catalog theo TTL phù hợp.
-5. List có pagination/cursor, response không chứa lịch sử giá và metadata không dùng.
-6. Client thực hiện một request theo trang, không tự gọi thêm từng item.
-7. Phân quyền và chính sách giá theo khách hàng/tenant được áp ở đúng service.
-8. Đo số RPC nội bộ, bytes, p95, p99, CPU, cache hit và độ mới dữ liệu.
+Better approach:
+1. Product list endpoint returns a **summary** containing catalog fields needed for listing.
+2. Price Service provides a bounded **batchGet** by product IDs.
+3. Inventory Service provides **batch availability** by SKU.
+4. BFF merges data; caches images/catalog with suitable TTLs.
+5. List uses cursor/pagination and omits price history and unused metadata.
+6. Client makes one request per page instead of querying items one by one.
+7. Customer/tenant pricing policies and authorization run inside the owning services.
+8. Measure internal RPCs, bytes, p95, p99, CPU, cache hit rate, and data freshness.
 
-**Đánh đổi:** số round trip giảm, nhưng BFF phải chờ nhiều nguồn; Price có thể áp chính sách theo nhóm khách hàng, Stock biến động nhanh và có thể khác thời điểm. UI phải thể hiện thông tin chưa xác nhận nếu một nguồn lỗi.
+**Trade-offs:** fewer round-trips, yet the BFF awaits multiple sources; Price may depend on customer segment, and Stock fluctuates rapidly across timestamps. The UI must indicate unconfirmed info if a source fails.
 
-### 26.1. Tối ưu thêm với read model
+### 26.1. Further optimization with a read model
 
-Nếu trang sản phẩm có traffic rất cao và chấp nhận dữ liệu tồn kho chỉ mang tính gợi ý, có thể dựng ProductListingProjection từ sự kiện Catalog, Price và Inventory. Lúc checkout vẫn phải xác minh giá/quyền/tồn kho theo hợp đồng giao dịch.
+If product listing traffic is very high and indicative stock status is acceptable, build a `ProductListingProjection` from Catalog, Price, and Inventory events. Checkout must still verify live price, permissions, and inventory per transactional contracts.
 
-Không dùng thông tin projection đã stale để tự động trừ kho hay tính phí mà không có bước đảm bảo nghiệp vụ.
+Never use stale projection data to automatically deduct inventory or charge customers without authoritative checks.
 
-## 27. Tình huống 2: trang quản trị đơn hàng có fan-out nhiều tầng
+## 27. Scenario 2: admin orders page with multi-layer fan-out
 
-Một operator mở danh sách 100 đơn. Gateway gọi Orders; Orders gọi Customer cho từng đơn; BFF lại gọi Payment cho từng đơn. Với mỗi lời gọi ở tầng trên có thể có nhiều lời gọi tầng dưới, tạo amplification.
+An operator opens a list of 100 orders. Gateway calls Orders; Orders calls Customer per order; BFF calls Payment per order. Each upper-layer call triggers multiple lower-layer calls, causing amplification.
 
-**Giải pháp theo tầng:**
-- Orders trả OrderSummary hàng loạt với pagination và projection DB.
-- Customer có batch profile lookup theo các customerId distinct và phạm vi được phép.
-- Payment có batch status lookup hoặc projection thanh toán theo đơn.
-- BFF giới hạn concurrency giữa nhóm nguồn, không làm N+1.
-- Chỉ lấy order detail khi operator mở một đơn cụ thể.
-- Cache danh mục ít đổi, không cache mù trạng thái thanh toán quan trọng.
-- Theo dõi queue, DB connection và downstream timeout khi 100 operator cùng xem trang.
+**Layered solution:**
+- Orders returns paginated `OrderSummary` rows via a DB projection.
+- Customer exposes batch profile lookups over distinct authorized `customerId`s.
+- Payment exposes batch status lookups or an order-payment projection.
+- BFF bounds concurrency across sources and avoids N+1 loops.
+- Fetch full order details only when the operator opens a specific order.
+- Cache slowly changing catalog data, never blindly caching critical payment states.
+- Monitor queues, DB connections, and downstream timeouts when 100 operators view the page simultaneously.
 
-**Một cách đo:** đếm RPC nội bộ **trên mỗi lần mở trang**, không chỉ đếm request từ browser. Nếu trang từ 301 request client giảm xuống 1, nhưng BFF vẫn tạo 300 RPC, lợi ích network ngoài có thể có nhưng bottleneck phía server chưa được giải quyết.
+**What to measure:** count internal RPCs **per page load**, not just browser requests. Dropping from 301 client requests to 1 while the BFF still makes 300 RPCs may help external networking without fixing server bottlenecks.
 
-## 28. Tình huống 3: service mesh nhiều hop
+## 28. Scenario 3: multi-hop service mesh
 
-Giả sử mỗi lời gọi microservice đi qua sidecar proxy, áp mTLS và telemetry. Một truy vấn phải qua năm service nối tiếp, mỗi service gọi thêm hai nguồn khác.
+Suppose every microservice call traverses sidecar proxies with mTLS and telemetry. One query crosses five sequential services, each calling two other sources.
 
-Service mesh có ích cho identity, mTLS, routing và observability, nhưng **không làm mất các phụ thuộc nối tiếp**. Những lời gọi không cần thiết vẫn gây:
-- Thêm hop và queue ở proxy.
-- Thêm header/trace/telemetry.
-- Thêm điểm timeout, retry và circuit breaker.
-- Tăng fan-out theo số user cùng lúc.
+A service mesh helps with identity, mTLS, routing, and observability, yet **does not eliminate sequential dependencies**. Unnecessary calls still add:
+- Extra proxy hops and queueing.
+- Extra headers, traces, and telemetry.
+- Extra timeout, retry, and circuit-breaker points.
+- Multiplied fan-out under concurrent users.
 
-**Không đề xuất tắt mTLS hoặc xác thực để lấy vài mili giây.** Thay vào đó đo trace, gộp những lookup lặp, lựa chọn read model/batch, giữ deadline và tối ưu cấu hình transport trong ranh giới bảo mật đã được chấp nhận.
+**Never propose disabling mTLS or authentication to save a few milliseconds.** Instead inspect traces, merge repeated lookups, adopt read models/batches, enforce deadlines, and tune transport settings within accepted security boundaries.
 
-Nếu request routing qua nhiều gateway do thiết kế quá phân tầng, xem lại đường đi của request nhưng giữ nguyên các kiểm soát bắt buộc.
+If requests hop through multiple gateways due to overly layered routing, streamline the path while preserving required security controls.
 
-## 29. Tình huống 4: mobile network và API chậm
+## 29. Scenario 4: mobile networks and slow APIs
 
-Trên mạng di động, RTT có thể biến động lớn. Một màn hình phải gọi 30 lần nối tiếp thường nhạy với packet loss, chuyển mạng và sự kiện reconnect hơn một response tổng hợp có kích thước vừa phải.
+On cellular networks, RTT varies widely. A screen making 30 sequential calls suffers much more from packet loss, handoffs, and reconnects than a single moderately sized aggregated response.
 
-Các biện pháp:
-- BFF theo màn hình: một response đủ dữ liệu để render lần đầu.
-- Trả trước phần chính, tải phần ít quan trọng sau nếu UX cho phép.
-- Cache có ETag/TTL phù hợp; không tải lại data bất biến.
-- Hạn dữ liệu ảnh, dùng kích thước ảnh tương ứng thiết bị, lazy load.
-- Batch các ID cần thiết và tối ưu pagination.
-- Dùng connection reuse, HTTP/2/HTTP/3 khi client và server hỗ trợ.
-- Đo **time to useful content** và p95 trải nghiệm thực tế, không chỉ latency API nội bộ.
+Practices:
+- Screen-tailored BFF: one response with enough data for the initial render.
+- Return primary sections first and load secondary sections later if UX allows.
+- Cache with appropriate ETags/TTLs; avoid re-downloading immutable data.
+- Right-size images for the device and lazy-load them.
+- Batch required IDs and optimize pagination.
+- Use connection reuse and HTTP/2/HTTP/3 when supported end-to-end.
+- Measure **time to useful content** and real-world UX p95, not only internal API latency.
 
-Đừng gộp mọi màn hình vào một payload 20 MB; over-fetching có thể làm người dùng mobile chịu chi phí dữ liệu và chờ lâu hơn dù request count thấp.
+Do not pack every screen into a 20 MB payload; over-fetching costs mobile users data and wait time even when request count is 1.
 
-## 30. Kiểm thử hiệu năng: so trước và sau bằng cùng workload
+## 30. Performance testing: comparing before and after under identical workloads
 
-Một phép thử có ý nghĩa nên so:
+A meaningful benchmark compares:
 
-- Cùng số record hiển thị và cùng dữ liệu thực tế.
-- Cùng tỷ lệ cache warm/cold hoặc báo rõ từng kịch bản.
-- Cùng concurrency, network profile và cấu hình downstream.
-- Có cả tốc độ bình thường và đợt burst.
-- Có tính đến payload size và chi phí serialize.
-- Có cả lỗi dependency, timeout và retry.
-- Có đo query count, RPC count, DB pool wait và p95/p99.
-- Có baseline và ngưỡng chấp nhận đã thống nhất.
+- Same record counts and realistic data.
+- Same warm/cold cache ratio, or clearly reported separate scenarios.
+- Same concurrency, network profile, and downstream configuration.
+- Both steady rates and burst traffic.
+- Payload size and serialization overhead accounted for.
+- Dependency errors, timeouts, and retries included.
+- Measured query count, RPC count, DB pool waits, and p95/p99.
+- Agreed baseline and acceptance thresholds.
 
-Ví dụ bảng thí nghiệm giả định:
+Hypothetical experiment table:
 
-| Chỉ số | Trước cải tiến | Sau batch + BFF | Điều cần xem xét |
+| Metric | Before improvement | After batch + BFF | Notes |
 |---|---:|---:|---|
-| Request từ browser/trang | 91 | 1 | Giảm round trip phía client |
-| RPC nội bộ/trang | 90 | 3 | Giảm fan-out |
-| SQL query/trang | 95 | 8 | Batch DB hiệu quả hơn |
-| p95 trang | 1.600 ms | 380 ms | Cải thiện đáng kể |
-| Response size | 70 KB | 115 KB | Payload tăng nhưng còn hợp lý |
-| p99 DB latency | 120 ms | 140 ms | Phải kiểm tra áp lực thêm |
-| Lỗi partial/trang | Không rõ | Được đo riêng | Quan sát minh bạch hơn |
+| Browser requests/page | 91 | 1 | Fewer client round-trips |
+| Internal RPCs/page | 90 | 3 | Reduced fan-out |
+| SQL queries/page | 95 | 8 | More efficient bulk DB queries |
+| Page p95 | 1,600 ms | 380 ms | Substantial improvement |
+| Response size | 70 KB | 115 KB | Larger payload, still reasonable |
+| DB p99 latency | 120 ms | 140 ms | Watch added query pressure |
+| Partial errors/page | Unclear | Tracked separately | Clearer observability |
 
-Các con số minh họa; không được dùng làm cam kết thực tế. Nếu batch cải thiện p50 nhưng p99 DB xấu mạnh hoặc rate limit bắt đầu từ chối hàng loạt, thiết kế có thể cần giới hạn batch/concurrency khác.
+These numbers are illustrative, not real guarantees. If batching improves p50 while spiking DB p99 or triggering rate-limit rejections, tune batch size and concurrency caps.
 
-### 30.1. Phân biệt cold và warm cache
+### 30.1. Separate cold and warm cache tests
 
-Một phép thử sau tối ưu với cache 100% warm so với baseline cold không công bằng. Nên có ít nhất:
-- Cache cold, dữ liệu đa dạng.
-- Cache warm, nhiều key lặp.
-- Cache invalidation và stampede khi TTL hết.
-- Một dependency thất bại hoặc chậm.
-- Peak concurrency trong giới hạn production.
+Comparing a 100% warm post-optimization run against a cold baseline is unfair. Test at least:
+- Cold cache with diverse data.
+- Warm cache with repeated keys.
+- Cache invalidation and TTL-expiry stampedes.
+- Slow or failing dependencies.
+- Peak concurrency within production limits.
 
-Phải xem cả CPU/RAM/GC của BFF vì gộp response có thể tăng cấp phát bộ nhớ.
+Monitor BFF CPU/RAM/GC because aggregating responses can raise memory allocation.
 
-## 31. Unit, contract và integration tests cho batch API
+## 31. Unit, contract, and integration tests for batch APIs
 
-### 31.1. Unit test
+### 31.1. Unit tests
 
-- Input rỗng, null, trùng key, key không hợp lệ và vượt maxItems.
-- Dedupe đúng mà vẫn giữ số item UI cần.
-- Kết quả trả khác thứ tự input vẫn được map đúng.
-- Missing key không bị diễn giải sai thành số lượng 0.
-- Quy tắc tính giá/đơn vị tiền không đổi khi lấy bulk.
-- Timeout và fallback không tạo trạng thái “thành công” giả.
-- Lỗi từng phần tử được biểu diễn ổn định.
-- Mỗi object được kiểm tra quyền theo user/tenant.
+- Empty, null, duplicate, invalid keys, and exceeding `maxItems`.
+- Deduplication without losing item counts needed by the UI.
+- Out-of-order backend responses mapped back correctly.
+- Missing keys never interpreted as quantity `0`.
+- Pricing/currency rules remain identical in bulk mode.
+- Timeouts and fallbacks never fabricate fake "success" states.
+- Per-item errors represented consistently.
+- Per-object authorization enforced by user/tenant.
 
-### 31.2. Contract test
+### 31.2. Contract tests
 
-- API cũ và mới có semantics nhất quán đối với cùng fixture.
-- Field status, currency, amountMinor giữ cùng ý nghĩa.
-- Tên endpoint, JSON schema, mã lỗi, maxItems và ordering được công bố.
-- Old client còn đọc được format theo chính sách hỗ trợ.
-- Batch response không tiết lộ dữ liệu mà single-item API từng từ chối.
-- Nếu gộp nhiều nguồn, consistency/staleness được mô tả đúng.
+- Old and new APIs preserve semantics on the same fixtures.
+- `status`, `currency`, and `amountMinor` keep identical meanings.
+- Endpoint names, JSON schemas, error codes, `maxItems`, and ordering documented.
+- Legacy clients still parse formats per support policy.
+- Batch responses never expose data that single-item APIs denied.
+- Multi-source aggregations accurately describe consistency/staleness.
 
-### 31.3. Integration test
+### 31.3. Integration tests
 
-- Dùng serializer, HTTP client, auth, database và service mock/realistic.
-- Gửi batch 1, 10, 100 và 101 item để kiểm giới hạn.
-- Dùng fixture N items và assert số SQL query/RPC thực không tăng tuyến tính một cách bất ngờ.
-- Thử lỗi một item, lỗi toàn downstream, timeout, retry và circuit breaker.
-- Thử user tenant A yêu cầu ID tenant B phải bị chặn đúng.
-- Thử thay đổi dữ liệu khi request đang xử lý, đánh giá consistency.
-- Đo body size, memory, GC và thời gian serialize ở kích thước gần ngưỡng.
+- Exercise real serializers, HTTP clients, auth, databases, and realistic/mocked services.
+- Send batches of 1, 10, 100, and 101 items to verify bounds.
+- Use N-item fixtures and assert actual SQL/RPC counts do not scale linearly unexpectedly.
+- Test single-item failures, total downstream failures, timeouts, retries, and circuit breakers.
+- Verify tenant A requesting tenant B's IDs is properly blocked.
+- Mutate data mid-request to evaluate consistency behavior.
+- Measure body size, memory, GC, and serialization time near limits.
 
-Nếu endpoint mới trả đúng giá trị nhưng vẫn gọi N lần getOne nội bộ, test chỉ so kết quả JSON sẽ không phát hiện; cần **đếm calls và queries** như một thuộc tính phi chức năng.
+If a new endpoint returns correct JSON while still looping over `getOne` internally, JSON-only tests miss it; **count calls and queries** as a non-functional assertion.
 
-## 32. Kiểm thử độ tin cậy dưới tải
+## 32. Reliability testing under load
 
-Giảm lời gọi là một phần của thiết kế chịu lỗi. Cần thử:
-1. Một dependency chậm hơn bình thường 10 lần.
-2. Một dependency không phản hồi và timeout.
-3. Một dependency trả lỗi 429/503 theo đợt.
-4. BFF có nhiều request cùng lúc, tổng concurrency tiến sát max.
-5. Cache bị xóa hoặc cluster cache không truy cập được.
-6. DB chỉ cho số connection hữu hạn khi tăng replica.
-7. Payload vượt maxBatchItems hoặc maxResponseBytes.
-8. Client hủy request giữa lúc các nhánh đang chạy.
-9. Một endpoint gộp trả dữ liệu từ nhiều phiên bản schema.
-10. Rolling deployment trộn client và server phiên bản cũ/mới.
+Reducing calls is part of resilient design. Test:
+1. A dependency running 10× slower than normal.
+2. An unresponsive dependency hitting timeouts.
+3. A dependency returning bursts of 429/503 errors.
+4. High concurrent BFF requests pushing total concurrency near max.
+5. Flushed or unreachable cache clusters.
+6. Finite DB connection pools while scaling app replicas.
+7. Payloads exceeding `maxBatchItems` or `maxResponseBytes`.
+8. Clients canceling mid-flight across parallel branches.
+9. Aggregated endpoints combining multiple schema versions.
+10. Rolling deployments mixing old and new clients and servers.
 
-**Kỳ vọng:** hệ thống từ chối quá tải có kiểm soát, không chuyển một request thành hàng trăm retry, không giữ connection vô hạn và không báo sai kết quả nghiệp vụ.
+**Expectation:** controlled overload rejection, no turning one request into hundreds of retries, no indefinite connection holds, and no misreported business outcomes.
 
-Với đọc dữ liệu tùy chọn, graceful degradation có thể chấp nhận. Với lệnh ghi tài chính hoặc tồn kho, thất bại phải được thể hiện rõ và có cơ chế idempotency/đối soát.
+For optional reads, graceful degradation is acceptable. For financial or inventory writes, failures must be explicit with idempotency and reconciliation.
 
-## 33. Rollout: thay API vụn bằng batch mà không phá client cũ
+## 33. Rollout: replacing chatty APIs with batches without breaking old clients
 
-Một lộ trình chuyển đổi thường gồm:
+A typical migration path:
 
-### Giai đoạn 1 — Đo và chốt hợp đồng
+### Phase 1 — Measure and lock contracts
 
-- Đo request/RPC/query count, latency và tải.
-- Xác định trường nào cần trong mỗi use case.
-- Ghi contract của API cũ và API mới, maxItems, lỗi partial, auth và staleness.
-- Kiểm tra những client nào đang phụ thuộc endpoint đơn lẻ.
+- Measure request/RPC/query counts, latency, and load.
+- Identify exact fields needed per use case.
+- Document old and new API contracts, `maxItems`, partial errors, auth, and staleness.
+- Audit which clients still depend on single-item endpoints.
 
-### Giai đoạn 2 — Thêm batch API ở service sở hữu dữ liệu
+### Phase 2 — Add batch APIs to data-owning services
 
-- Giữ endpoint cũ trong thời gian chuyển đổi.
-- Triển khai bulk query thật sự ở DB/cache.
-- Thêm giới hạn request bytes/items và phân quyền mỗi item.
-- Test positive/negative cases và hiệu năng.
+- Keep legacy endpoints active during migration.
+- Implement genuine bulk queries in DB/cache.
+- Add item/byte caps and per-item authorization.
+- Test positive/negative cases and performance.
 
-### Giai đoạn 3 — Chuyển BFF hoặc client theo cohort
+### Phase 3 — Migrate BFF or clients by cohort
 
-- Chọn một trang/tenant nhỏ, đo kết quả so với baseline.
-- Phát phiên bản client/BFF dùng batch; giữ đường cũ nếu cần rollback.
-- Giới hạn concurrency và retry budget cho các dependency.
-- Theo dõi p95/p99, query count, payload bytes, DB pool và lỗi từng phần.
+- Pick a small page/tenant cohort and measure against baseline.
+- Release batch-enabled client/BFF while keeping rollback paths.
+- Bound concurrency and retry budgets for dependencies.
+- Monitor p95/p99, query counts, payload bytes, DB pools, and partial errors.
 
-### Giai đoạn 4 — Mở rộng và khôi phục khi cần
+### Phase 4 — Expand and roll back if needed
 
-- Tăng lưu lượng nếu guardrail đạt yêu cầu.
-- Nếu p99 DB xấu hoặc lỗi nghiệp vụ tăng, dừng rollout và chuyển traffic trở về đường ổn định.
-- Không xóa endpoint cũ khi còn client chưa nâng hoặc data flow chưa được kiểm chứng.
+- Ramp traffic while guardrails hold.
+- If DB p99 degrades or business errors rise, halt rollout and shift traffic back.
+- Never remove legacy endpoints while un-upgraded clients or unverified flows remain.
 
-### Giai đoạn 5 — Loại bỏ legacy có kế hoạch
+### Phase 5 — Planned legacy retirement
 
-- Công bố chính sách deprecation và thời điểm kết thúc hỗ trợ.
-- Đo traffic thực đến endpoint cũ.
-- Dọn client code và test không còn dùng endpoint vụn.
-- Giữ metric hiệu năng làm bằng chứng cải tiến dài hạn.
+- Publish deprecation policy and end-of-support dates.
+- Monitor real traffic still hitting legacy endpoints.
+- Clean up client code and tests off chatty endpoints.
+- Retain performance metrics as long-term proof of improvement.
 
-Không coi batch response là giao dịch nguyên tử nếu các phần tử vốn lấy từ nhiều hệ thống độc lập. Nếu contract thay đổi semantics, phải có version hoặc migration tương ứng.
+Never treat a batch response as an atomic transaction if its items come from independent systems. If contracts change semantics, provide versioning or a clear migration plan.
 
-## 34. Decision matrix: nên dùng giải pháp nào?
+## 34. Decision matrix: which solution to choose?
 
-| Triệu chứng | Hướng thử đầu tiên | Đánh đổi chính |
+| Symptom | First approach to try | Key trade-off |
 |---|---|---|
-| N × GET cùng resource | BatchGet/multi-get | Giới hạn kích thước và lỗi từng item |
-| 50 RPC để dựng một màn hình | BFF/API composition | Fan-out chuyển sang BFF |
-| N+1 SQL trong một API | Projection/batch DB query | Query plan, join explosion |
-| Nhiều màn hình cần cùng dữ liệu gộp | Materialized read model | Eventual consistency và rebuild |
-| Cùng key được đọc lặp lại | Cache có TTL/invalidation | Staleness và cache stampede |
-| Nhiều nhánh độc lập nối tiếp | Parallelism có giới hạn | Downstream concurrency, tail latency |
-| Nhiều request HTTP nhỏ | Keep-alive/HTTP2/gRPC phù hợp | Không chữa N+1 nghiệp vụ |
-| Danh sách quá lớn | Pagination/streaming | Nhiều lượt tải có kiểm soát |
-| Export hàng triệu record | Async job + object storage | Quản lý job, quyền và retry |
-| Payload lớn hơn cần thiết | Summary DTO/field selection | Nhiều view/schema cần quản lý |
-| Dependency optional hay chậm | Fallback, cache, deadline | Tính đầy đủ/độ mới response |
-| Mỗi trang gọi dữ liệu nhạy cảm chéo service | BFF + authz từng object | Tăng trách nhiệm bảo mật tầng tổng hợp |
+| N × `GET` on same resource | `BatchGet` / `multi-get` | Size limits and per-item errors |
+| 50 RPCs to render one screen | BFF / API composition | Fan-out shifts to the BFF |
+| N+1 SQL inside one API | Projection / batch DB query | Query plans, join explosion |
+| Many screens need the same joined data | Materialized read model | Eventual consistency and rebuilds |
+| Same key read repeatedly | Cache with TTL/invalidation | Staleness and cache stampede |
+| Many independent sequential branches | Bounded parallelism | Downstream concurrency, tail latency |
+| Many tiny HTTP requests | Keep-alive / HTTP/2 / gRPC | Does not fix logical N+1 |
+| Overly large lists | Pagination / streaming | Multiple controlled fetches |
+| Exporting millions of records | Async job + object storage | Job lifecycle, auth, retries |
+| Payload larger than needed | Summary DTO / field selection | More views/schemas to maintain |
+| Slow optional dependency | Fallback, cache, deadline | Completeness / freshness of response |
+| Screens aggregate sensitive cross-service data | BFF + per-object authz | Higher security burden at aggregator |
 
-Một hệ thống có thể cần nhiều biện pháp phối hợp; **không có một kỹ thuật tối ưu thay thế việc xác định critical path và ranh giới dữ liệu**.
+A system often combines multiple measures; **no optimization technique replaces mapping the critical path and data boundaries**.
 
-## 35. Phân tích sai lầm thường gặp
+## 35. Common mistakes analysis
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gộp mọi thứ vào một endpoint khổng lồ | Response lớn, khó cache, dữ liệu lộ quá phạm vi | DTO theo use case, chọn trường, pagination |
-| Chỉ giảm số request browser | BFF vẫn N+1 phía trong | Đếm cả internal RPC và SQL |
-| Đưa toàn bộ N call chạy song song | Downstream quá tải và p99 tăng | Batch và bounded concurrency |
-| HTTP/2 được xem là thuốc chữa N+1 | Logic fan-out vẫn còn | Đổi API granularity |
-| Batch endpoint tự lặp getOne | Không giảm workload phía sau | Bulk DB/cache query thực sự |
-| Không giới hạn batch size | DoS qua body và truy vấn khổng lồ | maxItems, bytes, deadline và quota |
-| Cache dữ liệu theo ID nhưng thiếu tenant | Rò dữ liệu chéo người dùng | Key và quyền truy cập theo phạm vi |
-| Gộp dữ liệu mà không đánh dấu lỗi partial | Client tưởng mọi phần đều đáng tin | Status theo thành phần hoặc item |
-| Tăng retry ở nhiều tầng | Request amplification | Retry budget, backoff, trách nhiệm rõ |
-| Bỏ qua serializer và response size | GC, CPU, mạng tăng | Đo bytes, RSS, p99 |
-| Bulk write không idempotent | Retry tạo thao tác lặp | Idempotency key, result per item |
-| Đọc trực tiếp DB service khác | Tight coupling và quyền mở rộng | Contract API/read model |
-| Materialized view dùng làm nguồn giao dịch tức thời | Sai do eventual consistency | Xác minh tại owner khi commit |
-| Không đo SQL N+1 | Một endpoint vẫn chậm | Query-count tests và tracing |
-| Không xử lý dữ liệu thiếu/không có quyền | Tính sai hoặc lộ object | Trạng thái kết quả phân biệt |
-| Chỉ benchmark cache warm | Đánh giá quá lạc quan | Cold/warm/failure scenarios |
-| Không có rollback cho API mới | Lỗi production khó phục hồi | Progressive rollout, giữ đường cũ có thời hạn |
+| Merging everything into one giant endpoint | Huge responses, hard to cache, over-exposed data | Use-case DTOs, field selection, pagination |
+| Only reducing browser requests | BFF still performs N+1 internally | Count internal RPCs and SQL queries |
+| Running all N calls concurrently | Downstream overload and higher p99 | Batching and bounded concurrency |
+| Treating HTTP/2 as a cure for N+1 | Logical fan-out remains | Redesign API granularity |
+| Batch endpoint looping `getOne` internally | Zero backend load reduction | True bulk DB/cache queries |
+| Unbounded batch sizes | DoS via giant bodies and queries | `maxItems`, bytes, deadlines, quotas |
+| Caching by ID without tenant scope | Cross-user data leaks | Scope keys and access checks |
+| Merging data without marking partial errors | Clients assume everything is reliable | Component- or item-level status |
+| Retrying at multiple layers | Request amplification | Retry budgets, backoff, clear ownership |
+| Ignoring serializers and response sizes | Higher GC, CPU, network cost | Measure bytes, RSS, p99 |
+| Non-idempotent bulk writes | Retries duplicate changes | Idempotency keys, per-item results |
+| Reading another service's DB directly | Tight coupling and over-broad access | API contracts / read models |
+| Using materialized views as live transactional sources | Errors from eventual consistency | Verify at owning service on commit |
+| Skipping SQL N+1 checks | Single endpoint stays slow | Query-count tests and tracing |
+| Mishandling missing/unauthorized items | Wrong calculations or object enumeration | Distinct result statuses |
+| Benchmarking only warm caches | Overly optimistic numbers | Cold/warm/failure scenarios |
+| No rollback plan for new APIs | Hard-to-recover prod regressions | Progressive rollout, keep old path temporarily |
 
-## 36. Bài tập thực hành
+## 36. Practice exercises
 
-**Bài A — nhận diện N+1:** Một trang hiển thị 60 đơn. Endpoint /orders trả danh sách; client gọi thêm /payments/order/{id} và /customers/{id} cho mỗi đơn. Hãy tính tổng request client, vẽ critical path nếu gọi tuần tự, và đề xuất batch API cũng như response summary hợp lý.
+**Exercise A — Spot N+1:** A page displays 60 orders. `/orders` returns the list; the client calls `/payments/order/{id}` and `/customers/{id}` per order. Compute total client requests, sketch the sequential critical path, and propose batch APIs plus a reasonable summary response.
 
-**Bài B — thiết kế batch:** Inventory API nhận tối đa 100 SKU. Hãy định nghĩa JSON request/response, semantics khi có SKU không tồn tại, SKU bị cấm xem, lỗi DB và input trùng. Nêu hành vi nếu caller gửi 101 SKU.
+**Exercise B — Batch design:** Inventory API accepts up to 100 SKUs. Define JSON request/response formats and semantics for missing SKUs, forbidden SKUs, DB errors, and duplicate inputs. State what happens if a caller sends 101 SKUs.
 
-**Bài C — idempotency:** Một endpoint bulk cập nhật 50 sản phẩm; 45 thành công, 5 timeout. Caller retry cả batch. Hãy thiết kế idempotency key, lưu trạng thái xử lý, response từng item và cách không cập nhật trùng.
+**Exercise C — Idempotency:** A bulk endpoint updates 50 products; 45 succeed, 5 time out. The caller retries the full batch. Design idempotency keys, state persistence, per-item responses, and duplicate prevention.
 
-**Bài D — fan-out:** BFF có 8 dependency, mỗi dependency p95 khoảng 80 ms. Hãy mô tả tại sao gọi song song có thể nhanh hơn nối tiếp nhưng khiến tail latency và concurrency downstream xấu hơn; chọn deadline và bulkhead.
+**Exercise D — Fan-out:** A BFF has 8 dependencies, each with ~80 ms p95. Explain why parallel calls can beat sequential calls yet worsen tail latency and downstream concurrency; choose deadlines and bulkheads.
 
-**Bài E — GraphQL:** Một query lấy 100 articles và author của mỗi article. Thiết kế DataLoader batch authors, cache per-request, mapping kết quả, auth theo tenant và giới hạn complexity.
+**Exercise E — GraphQL:** A query fetches 100 articles and each article's author. Design an author-batching DataLoader with per-request caching, result mapping, tenant authorization, and complexity limits.
 
-**Bài F — CQRS:** Một trang quản trị phải gộp Order, Payment và Delivery, đọc 10.000 lần/phút và chấp nhận dữ liệu trễ tối đa vài giây. Hãy thiết kế projection, event version, idempotency, replay và cách quan sát lag. Chỉ rõ bước nào vẫn phải đọc trực tiếp nguồn.
+**Exercise F — CQRS:** An admin page aggregates Order, Payment, and Delivery at 10,000 reads/min and tolerates a few seconds of lag. Design the projection, event versioning, idempotency, replay, and lag monitoring. Specify which actions must still query the source directly.
 
-**Bài G — caching:** Một cache ProductSummary vừa hết TTL, 2.000 người cùng mở trang. Xác định nguy cơ cache stampede và đề xuất single-flight, TTL jitter, giới hạn concurrency và stale-while-revalidate phù hợp.
+**Exercise G — Caching:** A `ProductSummary` cache entry just expired as 2,000 users open the page. Identify stampede risks and propose appropriate single-flight, TTL jitter, concurrency caps, and stale-while-revalidate.
 
-**Bài H — mạng mobile:** So sánh phương án 20 request nhỏ với một response tổng hợp 3 MB dưới mạng RTT cao. Phân tích over-fetching và đề xuất API theo màn hình, lazy loading và compression có điều kiện.
+**Exercise H — Mobile network:** Compare 20 small requests against one 3 MB aggregated response over high-RTT cellular networks. Analyze over-fetching and propose screen-tailored APIs, lazy loading, and conditional compression.
 
-**Bài I — đo lường:** Hãy định nghĩa trace, metric và benchmark trước/sau cho hành vi N+1. Chỉ số nào chứng minh nội bộ giảm RPC, chỉ số nào đảm bảo DB không bị nghẽn, chỉ số nào phản ánh trải nghiệm người dùng?
+**Exercise I — Measurement:** Define traces, metrics, and before/after benchmarks for an N+1 fix. Which metrics prove fewer internal RPCs, which verify the DB is unchoked, and which reflect user experience?
 
-**Bài J — rollout:** Thiết kế quá trình chuyển từ 30 × GET /inventory/{sku} sang POST /availability:batchGet. Ghi các bước feature flag, canary, guardrail, rollback, deprecation và contract test khi consumer/client cũ vẫn còn.
+**Exercise J — Rollout:** Design the migration from 30 × `GET /inventory/{sku}` to `POST /availability:batchGet`. Cover feature flags, canarying, guardrails, rollback, deprecation, and contract tests while legacy clients remain.
 
-## 37. Checklist áp dụng trong dự án
+## 37. Project implementation checklist
 
-Khi phát hiện một API có độ trễ cao hoặc mạng bị gọi quá nhiều, có thể đi theo trình tự:
+When an API exhibits high latency or excessive network chatter, follow this sequence:
 
-1. **Xác định use case thật:** màn hình/tác vụ cần dữ liệu nào, cần tươi bao lâu?
-2. **Đo request graph:** số request ngoài, số RPC trong, SQL query count, bytes và critical path.
-3. **Tìm N+1:** cùng một lời gọi lặp theo từng phần tử ở HTTP, RPC, resolver hoặc ORM.
-4. **Loại bỏ dữ liệu không cần:** summary DTO, field selection và pagination.
-5. **Batch những lookup độc lập:** xác định maxItems, error per item, auth và ordering.
-6. **Chọn composition/read model:** theo lưu lượng, nhu cầu nhất quán và trách nhiệm dữ liệu.
-7. **Giữ concurrency hữu hạn:** deadline, pool, semaphore, backpressure và retry budget.
-8. **Dùng cache có hợp đồng:** key, tenant, TTL, invalidation và fail behavior.
-9. **Kiểm thử lỗi/biên:** missing data, partial, duplicate, overload, cache miss, downstream timeout.
-10. **Rollout có quan sát:** so cùng workload ở p95/p99, error, DB saturation và chi phí.
-11. **Giữ đường phục hồi:** client/API cũ hoặc adapter còn hoạt động trong thời kỳ chuyển đổi.
-12. **Dọn thiết kế cũ:** deprecate sau khi chứng minh không còn người dùng và không giảm tính đúng.
+1. **Clarify the real use case:** what data does the screen/task need, and how fresh must it be?
+2. **Measure the request graph:** external requests, internal RPCs, SQL query count, bytes, and critical path.
+3. **Locate N+1:** repeated calls per element across HTTP, RPC, resolvers, or ORM.
+4. **Strip unneeded data:** summary DTOs, field selection, and pagination.
+5. **Batch independent lookups:** define `maxItems`, per-item errors, auth, and ordering.
+6. **Choose composition vs. read model:** based on traffic, consistency needs, and data ownership.
+7. **Bound concurrency:** deadlines, pools, semaphores, backpressure, and retry budgets.
+8. **Apply contract-driven caching:** keys, tenant scope, TTL, invalidation, and failure behavior.
+9. **Test edge/error cases:** missing data, partials, duplicates, overload, cache misses, downstream timeouts.
+10. **Roll out with observability:** compare under identical workloads across p95/p99, errors, DB saturation, and cost.
+11. **Preserve rollback paths:** keep legacy clients/APIs or adapters working during transition.
+12. **Retire old design:** deprecate only after proving zero active usage and unchanged correctness.
 
-## 38. Ghi nhớ
+## 38. Key takeaways
 
-- **Một request có chi phí**, ngay cả khi kết nối HTTP/TLS đã được tái sử dụng; nhiều lời gọi nối tiếp thường làm tăng latency trên critical path.
-- **N+1 tồn tại cả ở HTTP/RPC lẫn database/GraphQL resolver**. Cần đo request, RPC và query count thay vì chỉ nhìn endpoint ngoài.
-- **BatchGet và bulk query** giảm số round trip của các lookup cùng loại; phải có maxItems, validation, kết quả từng key, phân quyền và giới hạn tài nguyên.
-- **BFF/API composition** có thể giảm chattiness phía client nhưng phải tránh chuyển N+1 vào server hoặc làm tăng fan-out không kiểm soát.
-- **Materialized read model/CQRS** phù hợp luồng đọc gộp lặp lại với điều kiện chấp nhận eventual consistency và có cơ chế reconciliation.
-- **Parallelism giảm waterfall nhưng không giảm số lời gọi**; fan-out lớn có thể làm tăng p99 và quá tải downstream.
-- **Cache, field selection, pagination và compression** xử lý những nguyên nhân khác nhau; tối ưu số request không được đánh đổi thành payload quá lớn hoặc dữ liệu stale nguy hiểm.
-- **Timeout, retry budget, idempotency và partial failure** quyết định sự an toàn khi API gộp hoặc batch gặp lỗi.
-- **Giữ ranh giới sở hữu dữ liệu và object-level authorization** khi tổng hợp nhiều nguồn hoặc nhiều ID.
-- **Chỉ kết luận cải tiến sau khi benchmark có cùng workload** và quan sát latency, error, bytes, RPC/SQL count, saturation và trải nghiệm người dùng.
+- **Every request has a cost**, even over reused HTTP/TLS connections; sequential calls compound latency on the critical path.
+- **N+1 occurs in HTTP/RPC as well as databases and GraphQL resolvers.** Measure requests, RPCs, and query counts rather than inspecting only external endpoints.
+- **`BatchGet` and bulk queries** cut round-trips for same-type lookups; require `maxItems`, validation, per-key outcomes, authorization, and resource caps.
+- **BFF / API composition** reduces client chattiness, yet must avoid pushing N+1 server-side or creating uncontrolled fan-out.
+- **Materialized read models / CQRS** fit repetitive aggregated reads when eventual consistency and reconciliation are acceptable.
+- **Parallelism cuts waterfalls, not call counts;** wide fan-out can worsen p99 and overload downstreams.
+- **Caching, field selection, pagination, and compression** target different causes; cutting request counts must not inflate payloads or expose dangerous stale data.
+- **Timeouts, retry budgets, idempotency, and partial failures** govern safety when aggregated or batch APIs fail.
+- **Preserve data ownership and object-level authorization** when combining multiple sources or IDs.
+- **Claim improvement only after identical-workload benchmarks** tracking latency, errors, bytes, RPC/SQL counts, saturation, and user experience.
 
-Thiết kế API tốt không đồng nghĩa một endpoint cho tất cả, cũng không phải một endpoint cho mỗi trường dữ liệu. Đó là thiết kế **mỗi cuộc trao đổi mạng phục vụ một nhu cầu đủ rõ, chuyển đúng lượng dữ liệu, có giới hạn tải và giữ được hợp đồng khi hệ thống lớn lên**. Khi đo được fan-out và chọn được ranh giới hợp lý, hệ thống vừa phản hồi nhanh hơn vừa giảm áp lực và phạm vi lỗi cho những dịch vụ phía sau.
+Good API design is neither one endpoint for everything nor one endpoint per field. It is designing **each network exchange to serve a clear need, transfer the right amount of data, enforce load bounds, and uphold contracts as the system grows**. Once you measure fan-out and pick proper boundaries, the system both responds faster and reduces pressure and blast radius on downstream services.

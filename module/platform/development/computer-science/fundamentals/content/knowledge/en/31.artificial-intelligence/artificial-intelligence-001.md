@@ -1,111 +1,111 @@
-# Trí tuệ nhân tạo, học máy và khoa học dữ liệu liên hệ như thế nào?
+# How Are Artificial Intelligence, Machine Learning, and Data Science Related?
 
-Khi nghe nói một ứng dụng “dùng AI”, chúng ta có thể gặp nhiều công việc rất khác nhau: phân loại thư rác, gợi ý bài học, trả lời câu hỏi, phân tích doanh số hoặc dự báo nhu cầu. Một số công việc dùng mô hình học từ dữ liệu; một số dựa trên tri thức và quy tắc; một số chỉ cần thống kê và trực quan hóa. Vì vậy, **trí tuệ nhân tạo (AI)**, **học máy (ML)** và **khoa học dữ liệu (Data Science)** có liên hệ chặt chẽ, nhưng không đồng nghĩa.
+When we hear that an application "uses AI," we may encounter very different kinds of tasks: classifying spam emails, recommending lessons, answering questions, analyzing sales, or forecasting demand. Some tasks use models learned from data; some rely on knowledge and rules; and some only need statistics and visualization. Therefore, **artificial intelligence (AI)**, **machine learning (ML)**, and **data science (DS)** are closely related, yet not synonymous.
 
-Bài học này đặt ba lĩnh vực trong nền tảng khoa học máy tính: cách biểu diễn và xử lý thông tin, thiết kế thuật toán, tổ chức dữ liệu, kiểm tra chương trình và xây dựng hệ thống thực tế.
+This lesson places these three fields within computer science fundamentals: how information is represented and processed, algorithm design, data organization, program testing, and building real-world systems.
 
-## 1. Ba khái niệm cốt lõi
+## 1. Three Core Concepts
 
-### Trí tuệ nhân tạo (Artificial Intelligence — AI)
+### Artificial Intelligence (AI)
 
-**Trí tuệ nhân tạo** là lĩnh vực nghiên cứu và xây dựng các hệ thống có thể thực hiện những nhiệm vụ thường gắn với khả năng trí tuệ, chẳng hạn nhận biết thông tin, suy luận, tìm kế hoạch, ra quyết định, hiểu ngôn ngữ hoặc tương tác với môi trường.
+**Artificial intelligence** is the field of researching and building systems that can perform tasks commonly associated with intelligent capabilities, such as perceiving information, reasoning, planning, decision-making, understanding language, or interacting with an environment.
 
-AI là một **mục tiêu và phạm vi nghiên cứu rộng**. Có nhiều hướng tiếp cận để xây dựng hệ thống AI:
+AI is a **broad goal and research scope**. There are several approaches to building AI systems:
 
-- **Biểu diễn tri thức và suy luận:** mô tả sự kiện, quan hệ, quy tắc rồi suy ra kết luận.
-- **Tìm kiếm và lập kế hoạch:** xét các trạng thái và hành động để tìm đường đi hoặc chuỗi thao tác đáp ứng mục tiêu.
-- **Học máy:** học mẫu hoặc tham số từ dữ liệu để dự đoán, phân loại hoặc lựa chọn hành động.
-- **Kết hợp nhiều phương pháp:** dùng mô hình học máy để nhận biết, quy tắc nghiệp vụ để giới hạn hành động và thuật toán tìm kiếm để lập kế hoạch.
+- **Knowledge representation and reasoning:** describing facts, relationships, and rules, then deriving conclusions.
+- **Search and planning:** examining states and actions to find a path or sequence of operations that satisfies a goal.
+- **Machine learning:** learning patterns or parameters from data to predict, classify, or select actions.
+- **Combining multiple methods:** using machine learning models for perception, business rules to constrain actions, and search algorithms for planning.
 
-Ví dụ, một hệ thống lập lịch có thể dùng thuật toán tìm kiếm để sắp xếp các hoạt động theo những ràng buộc đã biết, mà không cần học từ hàng triệu lịch cũ. Ngược lại, một bộ nhận diện hình ảnh hiện đại thường dùng học máy.
+For example, a scheduling system can use a search algorithm to arrange activities according to known constraints without needing to learn from millions of past schedules. In contrast, a modern image recognizer typically uses machine learning.
 
-**Lưu ý:** không phải mọi câu lệnh `if`, mọi phép tính hay mọi chương trình tự động đều là AI. Thuật ngữ AI có nhiều cách định nghĩa trong nghiên cứu và thực tiễn; cần xem hệ thống thực sự giải quyết bài toán gì và dùng phương pháp nào.
+**Note:** not every `if` statement, calculation, or automated program is AI. The term AI has multiple definitions in research and practice; we need to examine what problem the system actually solves and what methods it uses.
 
-### Học máy (Machine Learning — ML)
+### Machine Learning (ML)
 
-**Học máy** là một nhánh của AI tập trung vào việc thiết kế thuật toán có thể **học một quy luật hoặc một mô hình từ dữ liệu và kinh nghiệm**, thay vì được lập trình tường minh mọi quy tắc xử lý trường hợp cụ thể.
+**Machine learning** is a branch of AI focused on designing algorithms that can **learn a pattern or model from data and experience**, rather than being explicitly programmed with every rule to handle specific cases.
 
-Xét bộ lọc thư rác:
+Consider a spam filter:
 
-- **Cách dựa trên quy tắc:** lập trình viên viết “nếu thư chứa cụm ‘nhận quà’ thì đánh dấu đáng ngờ”.
-- **Cách học máy:** cung cấp nhiều thư đã gắn nhãn “rác” hoặc “hợp lệ”; thuật toán học cách kết hợp các đặc trưng để dự đoán nhãn của thư mới.
+- **Rule-based approach:** a programmer writes "if the message contains the phrase 'claim prize', mark it as suspicious."
+- **Machine learning approach:** provide many messages already labeled "spam" or "legitimate"; the algorithm learns how to combine features to predict the label of a new message.
 
-Mô hình học máy không nhất thiết phải là mạng nơ-ron. Cây quyết định, hồi quy logistic, Naive Bayes, k-means và mạng nơ-ron đều là ví dụ về những phương pháp học máy khác nhau.
+A machine learning model does not have to be a neural network. Decision trees, logistic regression, Naive Bayes, k-means, and neural networks are all examples of different machine learning methods.
 
-### Khoa học dữ liệu (Data Science — DS)
+### Data Science (DS)
 
-**Khoa học dữ liệu** là lĩnh vực liên ngành sử dụng thống kê, toán học, lập trình, hiểu biết nghiệp vụ và quy trình làm việc với dữ liệu để **đặt câu hỏi, rút ra hiểu biết và hỗ trợ quyết định**.
+**Data science** is an interdisciplinary field that uses statistics, mathematics, programming, domain understanding, and data workflows to **ask questions, extract insights, and support decisions**.
 
-Một nhà khoa học dữ liệu có thể:
+A data scientist may:
 
-- Đo tỷ lệ đơn hàng bị hủy theo tuần và tìm xu hướng.
-- Kiểm tra chất lượng dữ liệu, phát hiện giá trị thiếu hoặc bản ghi trùng.
-- Thiết kế thử nghiệm A/B để đánh giá tác động của một thay đổi.
-- Xây dựng mô hình dự báo doanh số nếu dự báo là mục tiêu phù hợp.
-- Diễn giải độ bất định và giới hạn của kết quả để người ra quyết định hiểu đúng.
+- Measure the weekly order cancellation rate and identify trends.
+- Check data quality, detecting missing values or duplicate records.
+- Design an A/B test to evaluate the impact of a change.
+- Build a sales forecasting model if forecasting is an appropriate goal.
+- Interpret uncertainty and limitations of results so decision-makers understand them accurately.
 
-Khoa học dữ liệu **có thể dùng ML nhưng không bắt buộc**. Một phân tích mô tả tốt bằng thống kê và truy vấn SQL vẫn là công việc khoa học dữ liệu dù không có mô hình AI.
+Data science **can use ML, but does not require it**. A strong descriptive analysis using statistics and SQL queries is still data science work even without an AI model.
 
-## 2. Quan hệ giữa AI, ML, học sâu và khoa học dữ liệu
+## 2. Relationships Between AI, ML, Deep Learning, and Data Science
 
-Có thể biểu diễn mối quan hệ chính như sau:
+The main relationships can be represented as follows:
 
 ```mermaid
 flowchart TD
-    CS["Nền tảng khoa học máy tính"] --> AI["Trí tuệ nhân tạo (AI)"]
-    AI --> SYM["Suy luận, tìm kiếm, lập kế hoạch"]
-    AI --> ML["Học máy (ML)"]
-    ML --> DL["Học sâu (Deep Learning)"]
-    DS["Khoa học dữ liệu (DS)"] -. "dùng ML khi phù hợp" .-> ML
-    DS -. "dựa trên" .-> ST["Thống kê và toán học"]
-    DS -. "dựa trên" .-> DE["Xử lý và kỹ thuật dữ liệu"]
-    DS -. "cần" .-> DOMAIN["Hiểu biết về lĩnh vực ứng dụng"]
+    CS["Computer science fundamentals"] --> AI["Artificial Intelligence (AI)"]
+    AI --> SYM["Reasoning, search, planning"]
+    AI --> ML["Machine Learning (ML)"]
+    ML --> DL["Deep Learning"]
+    DS["Data Science (DS)"] -. "uses ML when appropriate" .-> ML
+    DS -. "based on" .-> ST["Statistics and mathematics"]
+    DS -. "based on" .-> DE["Data processing and engineering"]
+    DS -. "requires" .-> DOMAIN["Application domain understanding"]
 ```
 
-Sơ đồ thể hiện **ML nằm trong phạm vi AI**, **học sâu là một nhóm phương pháp ML**, còn khoa học dữ liệu **giao thoa với ML** và nhiều ngành khác. Các mũi tên của DS cho biết quan hệ sử dụng, không có nghĩa mọi hoạt động DS là một loại AI.
+The diagram shows that **ML lies within the scope of AI**, **deep learning is a subset of ML methods**, and data science **intersects with ML** as well as several other disciplines. The arrows from DS indicate a usage relationship; they do not mean every DS activity is a form of AI.
 
-| Câu hỏi | AI | ML | Khoa học dữ liệu |
+| Question | AI | ML | Data Science |
 | --- | --- | --- | --- |
-| Mục tiêu thường gặp | Hệ thống thực hiện nhiệm vụ cần nhận biết, suy luận, quyết định hoặc tạo nội dung | Học quy luật từ dữ liệu để suy đoán hoặc hành động | Hiểu dữ liệu, đánh giá giả thuyết, cung cấp bằng chứng cho quyết định |
-| Đầu vào | Tri thức, quy tắc, trạng thái, dữ liệu, mục tiêu | Tập dữ liệu, đặc trưng, nhãn hoặc tín hiệu phản hồi | Dữ liệu thô, câu hỏi nghiên cứu, bối cảnh nghiệp vụ |
-| Đầu ra | Quyết định, kế hoạch, câu trả lời, nội dung, hành động | Mô hình và dự đoán/đặc trưng được học | Phân tích, biểu đồ, ước lượng, thử nghiệm, đôi khi là mô hình |
-| Phương pháp tiêu biểu | Tìm kiếm, suy luận logic, ML, lập kế hoạch | Hồi quy, phân loại, gom cụm, học tăng cường, mạng nơ-ron | Thống kê, truy vấn, trực quan hóa, kiểm định, thử nghiệm, ML |
-| Thành công đo bằng gì? | Hoàn thành nhiệm vụ, an toàn, độ đúng, chi phí và tác động | Khả năng tổng quát hóa trên dữ liệu mới, lỗi dự đoán, chi phí | Chất lượng kết luận, độ tin cậy, tính hữu ích với quyết định |
+| Common goal | Systems that perform tasks requiring perception, reasoning, decision-making, or content generation | Learning patterns from data to infer or act | Understanding data, evaluating hypotheses, and providing evidence for decisions |
+| Inputs | Knowledge, rules, states, data, goals | Datasets, features, labels, or feedback signals | Raw data, research questions, business context |
+| Outputs | Decisions, plans, answers, content, actions | Learned models and predictions/representations | Analyses, charts, estimates, experiments, and sometimes models |
+| Typical methods | Search, logical reasoning, ML, planning | Regression, classification, clustering, reinforcement learning, neural networks | Statistics, querying, visualization, hypothesis testing, experimentation, ML |
+| How is success measured? | Task completion, safety, correctness, cost, and impact | Generalization on new data, prediction error, cost | Conclusion quality, reliability, and usefulness for decisions |
 
-### Bốn nhận định cần phân biệt
+### Four Statements to Distinguish
 
-1. **Có AI mà không cần ML:** bộ giải bài toán lập kế hoạch hoặc hệ chuyên gia dựa trên tri thức và cơ chế suy luận.
-2. **Có ML trong AI:** mô hình nhận dạng chữ viết tay học từ ảnh gắn nhãn.
-3. **Có khoa học dữ liệu mà không dùng ML:** ước lượng tỷ lệ lỗi, phân tích xu hướng hay kiểm định một giả thuyết.
-4. **Có ML phục vụ khoa học dữ liệu:** dự báo nhu cầu, phân nhóm khách hàng hoặc tìm các yếu tố liên quan đến tỷ lệ rời bỏ dịch vụ.
+1. **AI without ML:** a planning solver or an expert system based on knowledge and reasoning mechanisms.
+2. **ML within AI:** a handwriting recognition model learned from labeled images.
+3. **Data science without ML:** estimating error rates, analyzing trends, or testing a hypothesis.
+4. **ML serving data science:** forecasting demand, segmenting customers, or identifying factors associated with service churn.
 
-Trong thực tế một dự án có thể thuộc nhiều nhóm cùng lúc. Tên gọi chỉ hữu ích khi đi kèm câu hỏi: **đội ngũ đang cố hiểu dữ liệu, học quy luật hay tạo ra một hệ thống có khả năng xử lý nhiệm vụ?**
+In practice, a project can belong to multiple categories at once. Labels are only useful when paired with the question: **is the team trying to understand data, learn patterns, or create a system capable of handling a task?**
 
-## 3. Học máy khác việc lập trình quy tắc như thế nào?
+## 3. How Does Machine Learning Differ from Rule-Based Programming?
 
-Với lập trình truyền thống, người viết trực tiếp xác định quy tắc chuyển đầu vào thành đầu ra:
-
-```text
-DỮ LIỆU + QUY TẮC ĐƯỢC VIẾT SẴN
-                   |
-                   v
-                 KẾT QUẢ
-```
-
-Ở học máy có một giai đoạn huấn luyện để tìm tham số hoặc cấu trúc mô hình từ các ví dụ:
+In traditional programming, the author directly specifies the rules that transform inputs into outputs:
 
 ```text
-DỮ LIỆU HUẤN LUYỆN + THUẬT TOÁN HỌC
-                     |
-                     v
-              MÔ HÌNH ĐÃ HỌC
-                     |
-       DỮ LIỆU MỚI  |
-                \    v
-                 DỰ ĐOÁN
+DATA + PRE-WRITTEN RULES
+          |
+          v
+        RESULT
 ```
 
-Ví dụ quy tắc đơn giản:
+In machine learning, there is a training phase to find model parameters or structure from examples:
+
+```text
+TRAINING DATA + LEARNING ALGORITHM
+                |
+                v
+          LEARNED MODEL
+                |
+    NEW DATA    |
+           \    v
+          PREDICTION
+```
+
+A simple rule example:
 
 ```python
 def filter_by_rule(message: str) -> str:
@@ -115,84 +115,84 @@ def filter_by_rule(message: str) -> str:
     return "chưa phát hiện theo quy tắc"
 ```
 
-Quy tắc này không tự thay đổi khi gặp những mẫu thư mới. Nó cũng có thể gắn nhầm thư hợp lệ có câu “cảm ơn vì đã nhận quà”. Đây là **minh họa về tự động hóa dựa trên quy tắc**; một quy tắc `if` đơn lẻ chưa đủ để gọi là hệ thống AI dựa trên tri thức.
+This rule does not automatically change when encountering new message patterns. It can also misclassify legitimate messages containing the phrase "cảm ơn vì đã nhận quà" ("thank you for receiving the gift"). This is an **illustration of rule-based automation**; a single `if` rule is not enough to be called a knowledge-based AI system.
 
-Một thuật toán ML có thể học từ nhiều dấu hiệu đồng thời, nhưng không tự động tốt hơn quy tắc. Khi dữ liệu ít, câu trả lời có thể giải thích bằng quy tắc rõ ràng và chi phí thấp, cách dựa trên quy tắc đôi khi phù hợp hơn. Khi dữ liệu nhiều, mẫu phức tạp và thay đổi thường xuyên, ML có thể phát huy lợi thế.
+An ML algorithm can learn from many signals simultaneously, but it is not automatically better than rules. When data is scarce, answers can be explained by clear rules, and costs are low, a rule-based approach is sometimes more suitable. When data is abundant, patterns are complex, and conditions change frequently, ML can offer advantages.
 
-Cả hai cách đều phải dùng **thuật toán**, **cấu trúc dữ liệu** và **logic chương trình**. Điểm phân biệt chính là cách các quy luật xử lý được hình thành.
+Both approaches must use **algorithms**, **data structures**, and **program logic**. The primary distinction lies in how the processing rules are formed.
 
-## 4. Những kiểu bài toán thường gặp trong ML
+## 4. Common Problem Types in ML
 
-| Kiểu học | Thông tin dùng khi học | Câu hỏi ví dụ | Đầu ra điển hình |
+| Learning Type | Information Used During Learning | Example Question | Typical Output |
 | --- | --- | --- | --- |
-| **Có giám sát (supervised)** | Ví dụ có đầu vào và nhãn/giá trị đích | Thư này có phải thư rác? Ngày mai bán bao nhiêu sản phẩm? | Phân loại hoặc hồi quy |
-| **Không giám sát (unsupervised)** | Ví dụ không có nhãn đích cần dự đoán | Dữ liệu có những nhóm hành vi nào? | Cụm, cấu trúc, biểu diễn |
-| **Tự giám sát (self-supervised)** | Tín hiệu học được xây dựng từ chính dữ liệu | Học biểu diễn ngôn ngữ bằng dự đoán phần bị che hoặc token tiếp theo | Biểu diễn, mô hình nền tảng |
-| **Tăng cường (reinforcement)** | Tương tác trạng thái–hành động–phần thưởng | Tác nhân nên làm gì để đạt mục tiêu theo thời gian? | Chính sách chọn hành động |
+| **Supervised** | Examples with inputs and labels/target values | Is this email spam? How many products will sell tomorrow? | Classification or regression |
+| **Unsupervised** | Examples without target labels to predict | What behavioral groups exist in the data? | Clusters, structure, representations |
+| **Self-supervised** | Learning signals constructed from the data itself | Learning language representations by predicting masked parts or the next token | Representations, foundation models |
+| **Reinforcement** | State–action–reward interactions | What should an agent do to achieve a goal over time? | Action-selection policy |
 
-**Phân loại** dự đoán một nhãn rời rạc, chẳng hạn “rác/hợp lệ”. **Hồi quy** dự đoán một giá trị số, chẳng hạn số đơn hàng. **Gom cụm** cố gắng phát hiện cấu trúc tương đồng mà không có sẵn nhãn đích.
+**Classification** predicts a discrete label, such as "spam/legitimate." **Regression** predicts a numerical value, such as the number of orders. **Clustering** attempts to discover similarity structures without predefined target labels.
 
-**Học sâu (Deep Learning)** sử dụng mạng nơ-ron nhiều tầng để học những biểu diễn phức tạp. Các mô hình ngôn ngữ lớn thường dùng mạng Transformer và được huấn luyện trên lượng dữ liệu lớn. Chúng thuộc nhóm phương pháp ML, cụ thể là học sâu; việc tạo câu trả lời mạch lạc **không tự bảo đảm câu trả lời đúng sự thật**.
+**Deep Learning** uses multi-layer neural networks to learn complex representations. Large language models typically use Transformer networks and are trained on large amounts of data. They belong to the ML family, specifically deep learning; generating fluent answers **does not automatically guarantee factual correctness**.
 
-Cần phân biệt **kỹ thuật học** với **bài toán giải quyết**: mạng nơ-ron có thể được dùng trong học có giám sát lẫn tự giám sát, còn một bài toán phân loại có thể dùng nhiều thuật toán khác nhau.
+We should distinguish the **learning technique** from the **problem being solved**: neural networks can be used in both supervised and self-supervised learning, while a classification problem can use many different algorithms.
 
-## 5. Khoa học dữ liệu nhìn bài toán theo cách nào?
+## 5. How Does Data Science View a Problem?
 
-Giả sử một nền tảng học trực tuyến nhận thấy nhiều học viên ngừng sử dụng sau tuần đầu. Ba câu hỏi khác nhau dẫn đến ba hướng làm việc:
+Suppose an online learning platform notices that many learners stop using the platform after the first week. Three different questions lead to three different lines of work:
 
-| Câu hỏi | Công việc phù hợp | Kết quả mong đợi |
+| Question | Appropriate Work | Expected Outcome |
 | --- | --- | --- |
-| “Tỷ lệ rời bỏ theo từng nhóm học viên là bao nhiêu?” | Truy vấn, làm sạch dữ liệu, thống kê mô tả, biểu đồ | Hiểu hiện trạng và nhóm cần chú ý |
-| “Ai có khả năng ngừng học trong tuần tới?” | Mô hình ML được huấn luyện và đánh giá từ dữ liệu quá khứ | Xác suất hoặc điểm dự báo |
-| “Khi nào nên gợi ý bài học, gửi thông báo hoặc chuyển cho cố vấn?” | Thiết kế hệ thống ra quyết định với quy tắc/AI, điều kiện an toàn và giám sát | Hành động cụ thể được kiểm soát |
+| "What is the churn rate by learner segment?" | Querying, data cleaning, descriptive statistics, charts | Understanding the current state and segments needing attention |
+| "Who is likely to stop learning next week?" | An ML model trained and evaluated on historical data | Probability or forecast score |
+| "When should we recommend a lesson, send a notification, or escalate to an advisor?" | Designing a decision system with rules/AI, safety conditions, and monitoring | Controlled concrete actions |
 
-Những câu hỏi trên liên quan, nhưng không thay thế nhau. Dự báo chính xác ai sẽ rời bỏ **chưa chứng minh** việc gửi thông báo sẽ ngăn họ rời bỏ. Muốn biết một biện pháp có tác động hay không, thường cần thiết kế thử nghiệm hoặc một phương pháp suy luận nhân quả có giả định được kiểm tra.
+These questions are related, but they do not replace one another. Accurately predicting who will churn **does not prove** that sending a notification will prevent them from churning. To know whether an intervention has an effect, one usually needs an experimental design or a causal inference method with verified assumptions.
 
-Một quy trình khoa học dữ liệu có thể gồm:
+A data science workflow may include:
 
-1. **Xác định câu hỏi:** cần giảm tỷ lệ rời bỏ, hiểu nguyên nhân hay dự báo để phân bổ nguồn lực?
-2. **Xác định đơn vị quan sát:** mỗi hàng là học viên, phiên học hay bài tập? Định nghĩa “rời bỏ” trong khoảng thời gian nào?
-3. **Thu thập và kiểm tra dữ liệu:** dữ liệu từ cơ sở dữ liệu, nhật ký hệ thống, khảo sát; xét quyền sử dụng, trường thiếu và sai lệch mẫu.
-4. **Khám phá:** tính phân bố, xu hướng, độ lệch và phân nhóm; trực quan hóa số liệu.
-5. **Chọn phương pháp:** thống kê mô tả, thử nghiệm, ML hoặc phối hợp; có thể không cần học máy.
-6. **Đánh giá và diễn giải:** nêu độ bất định, giới hạn dữ liệu và khả năng áp dụng cho nhóm khác.
-7. **Truyền đạt và theo dõi:** đưa kết quả đến người ra quyết định, đo thay đổi sau triển khai và kiểm tra giả định còn đúng hay không.
+1. **Defining the question:** do we need to reduce the churn rate, understand its causes, or forecast to allocate resources?
+2. **Defining the unit of observation:** is each row a learner, a study session, or an exercise? Over what time window is "churn" defined?
+3. **Collecting and inspecting data:** data from databases, system logs, and surveys; considering usage permissions, missing fields, and sample bias.
+4. **Exploring:** computing distributions, trends, skewness, and groupings; visualizing figures.
+5. **Choosing methods:** descriptive statistics, experiments, ML, or a combination; ML may not be necessary.
+6. **Evaluating and interpreting:** stating uncertainty, data limitations, and applicability to other groups.
+7. **Communicating and monitoring:** delivering findings to decision-makers, measuring post-deployment changes, and checking whether assumptions still hold.
 
-**Kỹ thuật dữ liệu (data engineering)** hỗ trợ các bước này bằng việc thiết kế luồng thu thập, lưu trữ, làm sạch và cung cấp dữ liệu đáng tin cậy. Đây là mối liên hệ thực tế với cơ sở dữ liệu, hệ điều hành, mạng và xử lý dữ liệu ở quy mô lớn.
+**Data engineering** supports these steps by designing pipelines to collect, store, clean, and deliver reliable data. This is the practical link to databases, operating systems, networks, and large-scale data processing.
 
-## 6. Ví dụ xuyên suốt: một hệ thống xử lý thư rác
+## 6. End-to-End Example: An Email Spam Handling System
 
-Ta có một dịch vụ email muốn giảm thư quảng cáo không mong muốn. Nhìn cùng một vấn đề từ ba góc độ:
+Suppose an email service wants to reduce unwanted promotional emails. Looking at the same issue from three perspectives:
 
-### Góc nhìn khoa học dữ liệu
+### Data Science Perspective
 
-Người phân tích xác định câu hỏi: “Tỷ lệ thư rác trong tuần là bao nhiêu? Có thay đổi theo ngày hoặc nguồn gửi không?”. Họ thu thập dữ liệu theo chính sách quyền riêng tư, kiểm tra nhãn, loại bỏ dữ liệu lỗi, tính tỷ lệ và lập báo cáo.
+An analyst defines the question: "What is the weekly spam rate? Does it vary by day or sender source?" They collect data under privacy policies, verify labels, remove corrupted records, compute rates, and produce a report.
 
-Nếu có 1.000 thư được gắn nhãn và 120 thư là rác, tỷ lệ trong **tập thư đã gắn nhãn đó** là `120 / 1000 = 12%`. Chưa thể suy ra chính xác 12% của toàn bộ email nếu tập quan sát được chọn lệch hoặc nhãn thiếu chính xác.
+If there are 1,000 labeled emails and 120 are spam, the rate in **that labeled set** is `120 / 1000 = 12%`. One cannot automatically infer an exact 12% rate across all emails if the observed sample was biased or labels were inaccurate.
 
-### Góc nhìn học máy
+### Machine Learning Perspective
 
-Kỹ sư ML cần dự đoán nhãn cho thư mới. Họ chọn cách biểu diễn văn bản, thuật toán phân loại và dữ liệu huấn luyện có nhãn. Họ kiểm tra mô hình trên dữ liệu không dùng để học, xem mô hình bỏ sót thư rác hoặc chặn nhầm thư hợp lệ ở mức nào.
+An ML engineer needs to predict labels for new emails. They choose how to represent text, select a classification algorithm, and prepare labeled training data. They evaluate the model on held-out data not used for learning, checking how often it misses spam or mistakenly blocks legitimate mail.
 
-Mô hình chỉ đưa ra **dự đoán**. Quy tắc xử lý khi điểm rủi ro cao, cách người dùng khôi phục thư bị chặn và quản lý khiếu nại vẫn cần được thiết kế ở cấp hệ thống.
+The model only produces **predictions**. Rules for handling high risk scores, how users recover blocked emails, and appeal management still need to be designed at the system level.
 
-### Góc nhìn AI ứng dụng
+### Applied AI Perspective
 
-Một hệ thống AI có thể phối hợp bộ phân loại ML, luật an toàn và giao diện người dùng để đưa thư vào hộp thư đến, thư mục rác hoặc yêu cầu xác nhận. Nó còn phải xét độ trễ, quyền riêng tư, tính ổn định, cách giải thích quyết định và cơ chế sửa sai.
+An AI system can coordinate an ML classifier, safety rules, and user interface to route emails into the inbox, spam folder, or a confirmation prompt. It also has to consider latency, privacy, stability, decision explainability, and error-correction mechanisms.
 
-Toàn bộ dịch vụ cần đến **khoa học máy tính**: cấu trúc dữ liệu để lưu thư, thuật toán để tìm kiếm và xử lý, cơ sở dữ liệu quản lý trạng thái, mạng để gửi/nhận email, cơ chế xác thực và kiểm thử phần mềm.
+The entire service relies on **computer science**: data structures to store emails, algorithms to search and process them, databases to manage state, networks to send and receive email, authentication mechanisms, and software testing.
 
-## 7. Ví dụ Python: từ dữ liệu gắn nhãn đến một bộ phân loại nhỏ
+## 7. Python Example: From Labeled Data to a Small Classifier
 
-Ví dụ sau minh họa một phần của **học có giám sát**, sử dụng các câu tiếng Việt giả lập và thư viện `scikit-learn`. Nó không phải sản phẩm lọc thư rác thực tế và không nhằm đạt độ chính xác cao.
+The following example illustrates part of **supervised learning**, using simulated Vietnamese phrases and the `scikit-learn` library. It is not a production spam filter and is not intended to achieve high accuracy.
 
-Trước hết, trong môi trường Python riêng của dự án, có thể cài thư viện bằng:
+First, in the project's dedicated Python environment, the library can be installed with:
 
 ```bash
 python -m pip install scikit-learn
 ```
 
-Chương trình:
+Program:
 
 ```python
 from collections import Counter
@@ -203,7 +203,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
 
-# Mỗi mẫu gồm (nội dung, nhãn). Đây là dữ liệu giả lập, rất nhỏ.
+# Each sample consists of (content, label). This is simulated, very small data.
 examples = [
     ("trúng thưởng nhận quà ngay", "spam"),
     ("nhận tiền thưởng miễn phí", "spam"),
@@ -230,10 +230,10 @@ examples = [
 texts = [message for message, label in examples]
 labels = [label for message, label in examples]
 
-# Thống kê mô tả: một phần công việc khoa học dữ liệu.
-print("Số mẫu theo nhãn:", Counter(labels))
+# Descriptive statistics: part of data science work.
+print("Samples per label:", Counter(labels))
 
-# Tách dữ liệu trước khi học từ vựng và huấn luyện mô hình.
+# Split data before learning the vocabulary and training the model.
 X_train, X_test, y_train, y_test = train_test_split(
     texts,
     labels,
@@ -242,7 +242,7 @@ X_train, X_test, y_train, y_test = train_test_split(
     stratify=labels,
 )
 
-# Pipeline học từ vựng chỉ trên X_train rồi huấn luyện bộ phân loại.
+# The Pipeline learns the vocabulary only on X_train, then trains the classifier.
 model = Pipeline(
     [
         ("words", CountVectorizer()),
@@ -263,154 +263,154 @@ print(
 )
 
 new_message = ["nhận phần thưởng hôm nay"]
-print("Dự đoán cho thư mới:", model.predict(new_message)[0])
+print("Prediction for new message:", model.predict(new_message)[0])
 ```
 
-**Giải thích từng phần:**
+**Part-by-part explanation:**
 
-- `Counter` chỉ đếm số mẫu theo nhãn, nhằm mô tả tập dữ liệu. Đây là thao tác dữ liệu; bản thân nó không phải ML.
-- `train_test_split` tách dữ liệu dùng để học khỏi dữ liệu kiểm tra; `stratify` giữ gần tỷ lệ nhãn trong hai phần với tập mẫu này.
-- `CountVectorizer` biến văn bản thành các đặc trưng đếm từ; đây là bước **biểu diễn thông tin** để thuật toán làm việc với số.
-- `MultinomialNB` học xác suất có điều kiện từ đặc trưng và nhãn. Đó là phần ML.
-- `Pipeline` bảo đảm bước học từ vựng được thực hiện trên tập huấn luyện trong `fit`, tránh để thông tin của tập kiểm tra lọt vào bước này.
-- Các chỉ số sau cùng đánh giá dự đoán trên mẫu tách ra, không đo trực tiếp chất lượng của cả một hệ thống email thực tế.
+- `Counter` simply counts the number of samples per label to describe the dataset. This is a data operation; by itself, it is not ML.
+- `train_test_split` separates data used for learning from evaluation data; `stratify` keeps label proportions close between the two splits for this dataset.
+- `CountVectorizer` turns text into word-count features; this is the **information representation** step so the algorithm can work with numbers.
+- `MultinomialNB` learns conditional probabilities from features and labels. That is the ML part.
+- `Pipeline` ensures the vocabulary-learning step runs on the training set during `fit`, preventing test set information from leaking into this step.
+- The final metrics evaluate predictions on the held-out samples and do not directly measure the quality of an entire real-world email system.
 
-Chỉ có 20 câu giả lập, 6 câu nằm trong tập kiểm tra nên chỉ số có thể dao động rất mạnh. Câu tiếng Việt thường cần xử lý từ/ngữ nghĩa tốt hơn việc đếm các chuỗi tách bằng dấu cách. Một dự án thực tế cần dữ liệu đa dạng và hợp pháp, tập đánh giá đủ lớn, kiểm tra theo thời gian, điều kiện vận hành và phân tích lỗi trước khi đưa ra quyết định tự động.
+With only 20 simulated sentences and 6 in the test set, metrics can fluctuate wildly. Vietnamese sentences generally require better word/semantic processing than counting space-separated tokens. A real project requires diverse and legally obtained data, a sufficiently large evaluation set, temporal testing, operational conditions, and error analysis before making automated decisions.
 
-## 8. Phải đánh giá mô hình đúng câu hỏi
+## 8. Models Must Be Evaluated Against the Right Question
 
-Giả sử một tập kiểm tra có 990 thư hợp lệ và 10 thư rác. Mô hình dự đoán **mọi thư đều hợp lệ** sẽ có độ chính xác tổng thể:
+Suppose a test set has 990 legitimate emails and 10 spam emails. A model that predicts **every email is legitimate** will have an overall accuracy of:
 
 ```text
-Accuracy = số dự đoán đúng / tổng số mẫu
+Accuracy = number of correct predictions / total samples
          = 990 / 1000 = 99%
 ```
 
-Tuy vậy, mô hình ấy không phát hiện được **bất kỳ thư rác nào**. Vì thế chỉ nhìn `accuracy` là chưa đủ khi lớp dữ liệu mất cân bằng.
+However, that model fails to detect **any spam emails at all**. Therefore, looking at `accuracy` alone is insufficient when classes are imbalanced.
 
-Với lớp dương là “thư rác”, ta có:
+With "spam" as the positive class, we have:
 
-| Đại lượng | Ý nghĩa |
+| Quantity | Meaning |
 | --- | --- |
-| `TP` — true positive | Thư rác được nhận diện là rác |
-| `FP` — false positive | Thư hợp lệ bị nhận nhầm là rác |
-| `FN` — false negative | Thư rác bị bỏ sót |
-| `TN` — true negative | Thư hợp lệ được nhận diện đúng |
+| `TP` — true positive | Spam email identified as spam |
+| `FP` — false positive | Legitimate email mistakenly flagged as spam |
+| `FN` — false negative | Spam email missed |
+| `TN` — true negative | Legitimate email correctly identified |
 
-Các chỉ số thường dùng:
+Common metrics:
 
-- **Precision:** `TP / (TP + FP)`. Trong các thư bị đánh dấu rác, tỷ lệ thực sự là rác là bao nhiêu?
-- **Recall:** `TP / (TP + FN)`. Trong các thư rác thực sự, tìm thấy được bao nhiêu?
-- **Accuracy:** `(TP + TN) / (TP + FP + FN + TN)`. Tỷ lệ dự đoán đúng trên toàn tập.
+- **Precision:** `TP / (TP + FP)`. Among emails flagged as spam, what fraction are actually spam?
+- **Recall:** `TP / (TP + FN)`. Among actual spam emails, what fraction were found?
+- **Accuracy:** `(TP + TN) / (TP + FP + FN + TN)`. Overall proportion of correct predictions across the entire set.
 
-Khi mẫu số bằng 0, cần quy định cách xử lý thay vì tính phép chia không xác định. Trong ví dụ `scikit-learn`, tham số `zero_division=0` chọn trả về 0 cho trường hợp liên quan.
+When a denominator is 0, we must specify how to handle it rather than performing an undefined division. In the `scikit-learn` example, `zero_division=0` chooses to return 0 for that case.
 
-Tùy tác động của sai sót, hệ thống có thể ưu tiên precision hoặc recall khác nhau. Chặn nhầm email quan trọng có thể gây thiệt hại lớn; bỏ sót email rác cũng gây phiền toái hoặc rủi ro bảo mật. **Ngưỡng quyết định** nên được chọn theo mục tiêu và chi phí thực tế, không chỉ theo một con số duy nhất.
+Depending on the impact of errors, a system may prioritize precision or recall differently. Blocking an important email by mistake can cause major damage; missing a spam email also causes annoyance or security risks. The **decision threshold** should be chosen according to actual goals and costs, not just a single number.
 
-### Huấn luyện, xác thực và kiểm tra
+### Training, Validation, and Test Sets
 
-- **Training set:** dùng để mô hình học tham số.
-- **Validation set hoặc cross-validation:** dùng để lựa chọn thuật toán, đặc trưng, siêu tham số hoặc ngưỡng.
-- **Test set:** dành cho đánh giá cuối cùng với cấu hình đã chọn.
+- **Training set:** used by the model to learn parameters.
+- **Validation set or cross-validation:** used to choose algorithms, features, hyperparameters, or thresholds.
+- **Test set:** reserved for final evaluation of the chosen configuration.
 
-Nếu điều chỉnh mô hình hết lần này đến lần khác dựa trên điểm của test set thì tập đó dần mất vai trò là phép đo độc lập. Với dữ liệu có thứ tự thời gian, thường phải tách theo thời gian phù hợp bài toán thay vì xáo ngẫu nhiên tất cả các hàng.
+If we tune a model repeatedly based on test set scores, that set gradually loses its role as an independent measurement. For time-ordered data, splits usually must respect time order matching the problem rather than randomly shuffling all rows.
 
-**Rò rỉ dữ liệu (data leakage)** xảy ra khi quá trình huấn luyện hoặc chọn mô hình dùng thông tin sẽ không tồn tại tại thời điểm dự đoán thật, ví dụ một cột kết quả tương lai hoặc bước tiền xử lý “học” từ toàn bộ tập trước khi chia dữ liệu. Nó có thể tạo điểm đánh giá quá tốt nhưng thất bại khi triển khai.
+**Data leakage** occurs when training or model selection uses information that would not exist at real prediction time—for example, a future outcome column or a preprocessing step that "learns" from the entire dataset before splitting. It can yield overly optimistic evaluation scores yet fail upon deployment.
 
-## 9. Từ mô hình đến hệ thống vận hành
+## 9. From Model to Operating System
 
-Huấn luyện xong mô hình là một cột mốc, chưa phải toàn bộ sản phẩm. Một hệ thống áp dụng ML thường đi qua chu trình:
+Finishing model training is a milestone, not the entire product. A system applying ML typically goes through a cycle:
 
 ```mermaid
 flowchart LR
-    Q["Xác định bài toán"] --> D["Thu thập và kiểm tra dữ liệu"]
-    D --> T["Huấn luyện và lựa chọn mô hình"]
-    T --> E["Đánh giá độc lập"]
-    E --> P["Triển khai trong ứng dụng"]
-    P --> M["Theo dõi chất lượng và sai lệch"]
-    M -. "dữ liệu/nhu cầu thay đổi" .-> Q
+    Q["Define the problem"] --> D["Collect and inspect data"]
+    D --> T["Train and select model"]
+    T --> E["Independent evaluation"]
+    E --> P["Deploy in application"]
+    P --> M["Monitor quality and drift"]
+    M -. "data/needs change" .-> Q
 ```
 
-Một số khía cạnh kỹ thuật quan trọng:
+Several important technical aspects:
 
-**Nguồn dữ liệu và quyền riêng tư.** Dữ liệu có thể bị thiếu, sai nhãn, trùng lặp, chứa thông tin cá nhân hoặc chỉ đại diện cho một nhóm người. Thu thập dữ liệu cần đúng mục đích và cơ chế bảo vệ phù hợp.
+**Data sources and privacy.** Data may be missing, mislabeled, duplicated, contain personal information, or represent only one group of people. Data collection requires proper purpose limitation and appropriate safeguards.
 
-**Độ lệch và công bằng.** Nếu dữ liệu huấn luyện không đại diện cho người dùng thực, mô hình có thể hoạt động tốt trên một nhóm nhưng kém trên nhóm khác. Kiểm tra kết quả trên các nhóm liên quan khi thích hợp và được phép, có cách phản hồi/sửa sai.
+**Bias and fairness.** If training data does not represent real users, a model may perform well on one group but poorly on another. Check results across relevant groups when appropriate and permitted, with mechanisms for feedback and remediation.
 
-**Giải thích và trách nhiệm.** Khi hệ thống ảnh hưởng đến quyền lợi của con người, cần xác định ai chịu trách nhiệm, cách người dùng nhận biết và khiếu nại quyết định, và mức độ tham gia của con người.
+**Explainability and accountability.** When a system affects people's rights or opportunities, it is necessary to determine who is accountable, how users are informed and can appeal decisions, and the degree of human involvement.
 
-**Hiệu năng và tài nguyên.** Mô hình phải đáp ứng giới hạn bộ nhớ, thời gian xử lý, băng thông và chi phí. Mô hình lớn không phải lúc nào cũng là giải pháp tốt nhất.
+**Performance and resources.** A model must meet memory, processing time, bandwidth, and cost constraints. A larger model is not always the best solution.
 
-**Thay đổi sau triển khai.** Dữ liệu đầu vào hoặc quan hệ giữa dữ liệu và nhãn có thể đổi theo thời gian (data drift, concept drift). Cần theo dõi chất lượng với dữ liệu mới và đánh giá lại khi cần.
+**Post-deployment changes.** Input data or the relationship between data and labels can change over time (data drift, concept drift). Quality on new data should be monitored and re-evaluated when needed.
 
-**Tính tái lập.** Nên theo dõi phiên bản dữ liệu, cấu hình tiền xử lý, mã nguồn, mô hình và cách đánh giá. Khi phát hiện lỗi, nhóm có thể tái hiện kết quả để sửa.
+**Reproducibility.** Data versions, preprocessing configurations, source code, models, and evaluation protocols should be tracked. When a bug is found, the team can reproduce the result to fix it.
 
-Những vấn đề này kết nối AI/ML với kiến thức về kiểm thử, độ tin cậy, cơ sở dữ liệu, mạng, bảo mật và quản lý phiên bản trong phát triển phần mềm.
+These concerns connect AI/ML to software engineering knowledge in testing, reliability, databases, networking, security, and version control.
 
-## 10. Khoa học máy tính đóng vai trò gì trong ba lĩnh vực?
+## 10. What Role Does Computer Science Play Across the Three Fields?
 
-| Nền tảng khoa học máy tính | Liên hệ với AI, ML và DS |
+| Computer Science Foundation | Connection to AI, ML, and DS |
 | --- | --- |
-| **Biểu diễn thông tin** | Chuyển chữ, ảnh, âm thanh hoặc sự kiện thành số, đặc trưng, tensor và các cấu trúc phù hợp |
-| **Logic và thuật toán** | Suy luận dựa trên quy tắc; tìm kiếm; lựa chọn thuật toán học và thủ tục đánh giá |
-| **Cấu trúc dữ liệu** | Quản lý mẫu huấn luyện, chỉ mục, cây, đồ thị, ma trận thưa và cấu trúc mô hình |
-| **Độ phức tạp và tối ưu** | Phân tích chi phí huấn luyện, suy luận, lưu trữ và đánh đổi giữa tốc độ với chất lượng |
-| **Hệ điều hành và phần cứng** | Sử dụng bộ nhớ, CPU/GPU, tiến trình và tài nguyên tính toán |
-| **Mạng và hệ phân tán** | Thu thập dữ liệu, gọi dịch vụ suy luận, huấn luyện hoặc xử lý dữ liệu trên nhiều máy |
-| **Cơ sở dữ liệu** | Lưu trữ, truy vấn, kiểm soát chất lượng và lịch sử của dữ liệu |
-| **Kiểm thử, bảo mật, độ tin cậy** | Chống rò rỉ dữ liệu, kiểm tra lỗi, theo dõi drift và bảo vệ hệ thống khi hoạt động |
+| **Information representation** | Converting text, images, audio, or events into numbers, features, tensors, and suitable structures |
+| **Logic and algorithms** | Rule-based reasoning; search; selecting learning algorithms and evaluation procedures |
+| **Data structures** | Managing training samples, indexes, trees, graphs, sparse matrices, and model structures |
+| **Complexity and optimization** | Analyzing training, inference, and storage costs, and trade-offs between speed and quality |
+| **Operating systems and hardware** | Using memory, CPU/GPU, processes, and compute resources |
+| **Networks and distributed systems** | Collecting data, calling inference services, training or processing data across multiple machines |
+| **Databases** | Storing, querying, and controlling data quality and history |
+| **Testing, security, reliability** | Preventing data leakage, checking errors, monitoring drift, and protecting systems in production |
 
-Ví dụ, để huấn luyện mô hình văn bản, trước hết phải quyết định **biểu diễn câu chữ** như thế nào. Trong chương trình Python, `CountVectorizer` chuyển chuỗi thành vectơ số; thuật toán phân loại hoạt động trên các vectơ đó. Đây là ví dụ trực tiếp cho thấy biểu diễn thông tin quyết định cách thuật toán có thể xử lý dữ liệu.
+For example, to train a text model, we must first decide how to **represent words and sentences**. In the Python program, `CountVectorizer` converts strings into numeric vectors; the classification algorithm operates on those vectors. This is a direct example showing how information representation determines how an algorithm can process data.
 
-Khi số mẫu tăng từ vài chục lên hàng triệu, câu hỏi về **độ phức tạp thời gian và bộ nhớ** trở nên thiết thực. Cần chọn cấu trúc dữ liệu, phương pháp lấy mẫu, xử lý theo lô và hạ tầng phù hợp, đồng thời đánh giá xem phần tính toán tăng thêm có cải thiện kết quả đáng kể hay không.
+As sample counts grow from dozens to millions, questions of **time and memory complexity** become practical. One must select suitable data structures, sampling methods, batch processing, and infrastructure, while evaluating whether additional computation meaningfully improves results.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-**“AI luôn là học máy.”** Không đúng. AI bao gồm cả suy luận logic, tìm kiếm, lập kế hoạch và phương pháp kết hợp.
+**"AI is always machine learning."** False. AI also includes logical reasoning, search, planning, and hybrid approaches.
 
-**“Mọi bài toán khoa học dữ liệu cần mạng nơ-ron.”** Không đúng. Nhiều câu hỏi được giải quyết tốt bằng thống kê mô tả, kiểm định, truy vấn hoặc mô hình đơn giản.
+**"Every data science problem needs neural networks."** False. Many questions are well solved with descriptive statistics, hypothesis testing, queries, or simple models.
 
-**“Mô hình học máy càng phức tạp càng chính xác.”** Không có bảo đảm. Chất lượng dữ liệu, cách đánh giá, độ phù hợp với bài toán và nguy cơ học thuộc dữ liệu huấn luyện đều quan trọng.
+**"More complex machine learning models are always more accurate."** Not guaranteed. Data quality, evaluation design, problem fit, and the risk of memorizing training data all matter.
 
-**“Hệ thống dự báo tốt nghĩa là đã biết nguyên nhân.”** Không đúng. Mô hình dự báo thường học mối liên hệ; khẳng định quan hệ nhân quả cần thiết kế nghiên cứu và giả định bổ sung.
+**"A good predictive system means we know the cause."** False. Predictive models typically learn associations; establishing causality requires research design and additional assumptions.
 
-**“Chatbot sinh văn bản là toàn bộ AI.”** Không đúng. AI tạo sinh là một nhóm ứng dụng nổi bật của ML/học sâu, còn AI có nhiều nhánh khác.
+**"Text-generating chatbots are all of AI."** False. Generative AI is one prominent application group of ML/deep learning, whereas AI has many other branches.
 
-**“Một mô hình chạy được trên máy cá nhân là đã sẵn sàng triển khai.”** Không đúng. Cần kiểm thử, bảo vệ dữ liệu, đánh giá trên điều kiện thực, giám sát, xử lý lỗi và tính đến chi phí vận hành.
+**"A model that runs on a personal laptop is ready for deployment."** False. Testing, data protection, evaluation under real conditions, monitoring, error handling, and operational costs are all required.
 
-## 12. Chọn cách tiếp cận cho một bài toán thực tế
+## 12. Choosing an Approach for a Practical Problem
 
-Trước khi chọn AI hoặc ML, hãy trả lời lần lượt:
+Before choosing AI or ML, answer in order:
 
-1. **Cần biết điều gì hoặc cần hệ thống làm gì?** Mô tả hiện trạng, kiểm định giả thuyết, dự báo hay tự động quyết định?
-2. **Có dữ liệu phù hợp không?** Dữ liệu có đáng tin, đủ đại diện, được phép sử dụng và gắn với mục tiêu không?
-3. **Quy tắc đơn giản có giải quyết được không?** So sánh với cách làm thủ công hoặc mô hình nền (baseline) trước.
-4. **Tiêu chí thành công là gì?** Xác định sai sót nào gây thiệt hại, cách đo trên dữ liệu mới và chi phí xử lý.
-5. **Kết quả sẽ được dùng ra sao?** Báo cáo cho người xem, dự đoán hỗ trợ quyết định, hay hành động tự động có giới hạn?
-6. **Ai kiểm soát và theo dõi?** Xác định cơ chế cập nhật dữ liệu, giám sát và khả năng người dùng sửa sai.
+1. **What do we need to know or what should the system do?** Describe the current state, test a hypothesis, forecast, or automate a decision?
+2. **Is suitable data available?** Is the data reliable, sufficiently representative, permitted for use, and tied to the objective?
+3. **Can simple rules solve it?** Compare against manual workflows or a baseline first.
+4. **What are the success criteria?** Identify which errors cause harm, how to measure on new data, and processing costs.
+5. **How will results be used?** Reports for viewers, predictions supporting decisions, or bounded automated actions?
+6. **Who controls and monitors it?** Define data update mechanisms, monitoring, and user correction paths.
 
-Một bài toán có thể bắt đầu bằng phân tích dữ liệu đơn giản, sau đó thêm mô hình ML khi thật sự có giá trị, và cuối cùng tích hợp mô hình trong ứng dụng AI hoặc hệ thống tự động. Cũng có những bài toán kết thúc ở bước phân tích vì câu trả lời đã đủ tốt.
+A problem can start with simple data analysis, then add an ML model when it brings real value, and finally integrate the model into an AI application or automated system. Some problems also end at the analysis step because the answer is already good enough.
 
-## 13. Tự kiểm tra hiểu biết
+## 13. Self-Check Questions
 
-**Câu 1.** Một trang báo cáo dùng SQL và biểu đồ để tìm tháng có tỷ lệ lỗi cao nhất. Đây có phải ML không?
+**Question 1.** A reporting page uses SQL and charts to find the month with the highest error rate. Is this ML?
 
-*Gợi ý:* nếu chỉ tổng hợp và so sánh dữ liệu, đó là phân tích dữ liệu; chưa có bước học mô hình dự đoán.
+*Hint:* if it only aggregates and compares data, that is data analysis; there is no predictive model learning step.
 
-**Câu 2.** Một hệ thống dùng tri thức về luật đi quân để tìm nước cờ hợp lệ, không huấn luyện từ các ván trước. Vì sao vẫn có thể liên quan đến AI?
+**Question 2.** A system uses knowledge of piece movement rules to find legal chess moves without training on past games. Why can this still relate to AI?
 
-*Gợi ý:* AI bao gồm biểu diễn tri thức, tìm kiếm và lập kế hoạch, không chỉ học máy.
+*Hint:* AI includes knowledge representation, search, and planning, not only machine learning.
 
-**Câu 3.** Một mô hình được huấn luyện để dự đoán số người đăng ký học tuần tới. Vì sao cần một tập kiểm tra riêng?
+**Question 3.** A model is trained to predict next week's course sign-ups. Why is a separate test set needed?
 
-*Gợi ý:* điểm số trên dữ liệu đã học không chứng minh khả năng dự đoán cho dữ liệu chưa thấy.
+*Hint:* scores on data already learned from do not prove predictive ability on unseen data.
 
-**Câu 4.** Một mô hình dự đoán học viên rời bỏ đạt chỉ số tốt. Có thể khẳng định gửi thông báo sẽ làm họ tiếp tục học không?
+**Question 4.** A learner churn prediction model achieves good metrics. Can we conclude that sending notifications will keep them studying?
 
-*Gợi ý:* dự đoán và suy luận tác động nhân quả là hai câu hỏi khác nhau.
+*Hint:* prediction and causal impact inference are two different questions.
 
-**Bài thực hành.** Hãy chọn một ứng dụng gần gũi như thư viện, cửa hàng hoặc nền tảng học. Viết ra một câu hỏi khoa học dữ liệu, một nhiệm vụ ML có thể thử và một hành động mà hệ thống AI hoặc ứng dụng tự động có thể thực hiện. Nêu loại dữ liệu cần dùng, rủi ro nếu dự đoán sai và cách kiểm tra kết quả. Nếu dữ liệu quá ít, đề xuất một cách tiếp cận không cần ML để làm mốc so sánh.
+**Practice exercise.** Choose a familiar application such as a library, store, or learning platform. Write down one data science question, one ML task to try, and one action an AI system or automated application could perform. State the types of data needed, the risks if predictions are wrong, and how to verify results. If data is too scarce, propose a non-ML approach as a baseline comparison.
 
-## Kết luận
+## Conclusion
 
-**AI** là lĩnh vực rộng hướng đến các hệ thống xử lý nhiệm vụ cần nhận biết, suy luận hoặc quyết định; **ML** là nhánh của AI học quy luật từ dữ liệu; **khoa học dữ liệu** là lĩnh vực liên ngành biến dữ liệu thành hiểu biết và bằng chứng cho quyết định, đôi khi sử dụng ML. Ba lĩnh vực gặp nhau khi chúng ta xây dựng những sản phẩm có dữ liệu, mô hình và hành động, nhưng vẫn có mục tiêu và cách đánh giá riêng. Hiểu các ranh giới ấy giúp chọn công cụ phù hợp, tránh kỳ vọng quá mức vào AI và vận dụng đúng nền tảng khoa học máy tính trong những bài toán thực tế.
+**AI** is the broad field aimed at systems performing tasks requiring perception, reasoning, or decision-making; **ML** is the branch of AI that learns patterns from data; **data science** is the interdisciplinary field turning data into insights and evidence for decisions, sometimes using ML. The three fields meet when we build products involving data, models, and actions, yet each keeps distinct goals and evaluation criteria. Understanding those boundaries helps select the right tools, avoid over-expectations of AI, and apply computer science fundamentals properly in practical problems.

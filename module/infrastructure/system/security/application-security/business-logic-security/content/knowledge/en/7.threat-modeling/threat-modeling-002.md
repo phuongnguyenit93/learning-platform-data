@@ -1,481 +1,481 @@
-# Attacker goal analysis — Phân tích mục tiêu của kẻ tấn công
+# Attacker Goal Analysis
 
-## 1. Bắt đầu từ kết quả mà hệ thống phải ngăn
+## 1. Starting from the Outcome the System Must Prevent
 
-Trong chương **Threat Modeling** của module **Business Logic Security** (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), **attacker goal analysis** là việc xác định kết quả trái quy tắc mà một chủ thể muốn tạo ra, rồi phân tích các con đường có thể dẫn tới kết quả đó.
+In the **Threat Modeling** chapter of the **Business Logic Security** module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), **attacker goal analysis** is the practice of identifying the rule-violating outcome an actor wants to achieve, then analyzing the paths that can lead to that outcome.
 
-Trong một ứng dụng nghiệp vụ, kẻ lạm dụng có thể dùng tài khoản hợp lệ và các tính năng bình thường. Điều họ muốn đạt có thể là:
+In a business application, an abuser may use valid accounts and normal features. What they want to achieve may be:
 
-- Nhận quyền lợi nhiều hơn mức được cấp.
-- Xác nhận một nội dung chưa được phê duyệt.
-- Chuyển tiền hoặc hàng tới đối tượng ngoài quyết định đã chấp thuận.
-- Thực hiện hành động trên tài nguyên của tenant khác.
-- Làm sai danh tiếng hoặc điểm tin cậy.
-- Chiếm giữ tài nguyên để người khác không sử dụng được.
+- Receiving benefits beyond the granted allowance.
+- Confirming content that has not been approved.
+- Transferring funds or goods to a target outside the approved decision.
+- Performing actions on another tenant's resources.
+- Distorting reputation or trust scores.
+- Hoarding resources so others cannot use them.
 
-Những tên kỹ thuật như “race condition”, “parameter tampering” hay “replay” giúp mô tả cơ chế, nhưng chưa nói rõ tác động nghiệp vụ.
+Technical labels like "race condition," "parameter tampering," or "replay" help describe mechanisms, yet they do not clearly state business impact.
 
-Thay vì dừng ở:
-
-```text
-Có thể có race condition ở checkout.
-```
-
-hãy đặt câu hỏi:
+Instead of stopping at:
 
 ```text
-Kẻ lạm dụng muốn kết quả nào?
-Quyền và điều kiện ban đầu của họ là gì?
-Nếu kết quả đó xảy ra, invariant nào bị phá?
-Những nhánh nào có thể đưa tới kết quả?
-Quan sát gì đủ để kết luận mục tiêu đã đạt?
+There might be a race condition at checkout.
 ```
 
-Phân tích mục tiêu giúp lựa chọn đúng phạm vi threat model, tránh chỉ liệt kê lỗi kỹ thuật hoặc chỉ bảo vệ một endpoint trong khi đường khác vẫn dẫn tới cùng hậu quả.
+ask:
 
-## 2. Phân biệt mục tiêu, năng lực, con đường và kỹ thuật
+```text
+What outcome does the abuser want?
+What are their initial privileges and conditions?
+If that outcome occurs, which invariant is broken?
+Which branches can lead to that outcome?
+What observation is sufficient to conclude the goal was reached?
+```
 
-| Khái niệm | Câu hỏi | Ví dụ |
+Goal analysis helps select the right threat model scope, avoiding mere lists of technical bugs or protecting only one endpoint while another path still leads to the same consequence.
+
+## 2. Distinguishing Goal, Capability, Path, and Technique
+
+| Concept | Question | Example |
 | --- | --- | --- |
-| Mục tiêu | Chủ thể muốn kết quả gì? | Nhận ưu đãi một lần trên hai đơn khác nhau |
-| Tài sản | Giá trị nào bị ảnh hưởng? | Quyền lợi khuyến mãi và ngân sách chiến dịch |
-| Năng lực ban đầu | Họ đang được phép làm gì? | Tạo và thanh toán đơn của chính mình |
-| Điều kiện cần | Điều gì phải tồn tại để thử con đường? | Tài khoản đủ điều kiện cho chiến dịch |
-| Con đường tấn công | Chuỗi hành động nào dẫn tới mục tiêu? | Tạo hai đơn rồi dùng quyền lợi đồng thời |
-| Kỹ thuật | Cơ chế nào hỗ trợ con đường? | Khai thác kiểm tra và cập nhật không nguyên tử |
-| Điểm yếu giả định | Hệ thống thiếu bảo đảm nào? | Không giữ chỗ quyền lợi khi chấp nhận sử dụng |
-| Bằng chứng thành công | Điều gì cho thấy hậu quả thực sự xảy ra? | Hai đơn có kết quả hưởng ưu đãi đã được xác nhận |
+| Goal | What outcome does the actor want? | Receive a one-time benefit on two different orders |
+| Asset | Which value is affected? | Promotional entitlement and campaign budget |
+| Initial capability | What are they currently allowed to do? | Create and pay for their own orders |
+| Precondition | What must exist to attempt the path? | Account eligible for the campaign |
+| Attack path | What sequence of actions leads to the goal? | Create two orders then apply the benefit concurrently |
+| Technique | Which mechanism supports the path? | Exploiting non-atomic check and update |
+| Assumed weakness | Which guarantee is the system missing? | Not reserving the benefit when accepting usage |
+| Proof of success | What shows the consequence actually occurred? | Two orders with confirmed benefit-applied outcomes |
 
-Một mục tiêu có thể có nhiều con đường. Một kỹ thuật có thể phục vụ nhiều mục tiêu.
+One goal can have multiple paths. One technique can serve multiple goals.
 
-Ví dụ, replay có thể gây thu tiền trùng, tăng số đánh giá hoặc tạo nhiều bản ghi giữ chỗ. Cơ chế giống nhau không làm các tài sản và oracle kiểm thử trở thành một.
+For example, replay can cause duplicate payment capture, inflate review counts, or create multiple reservation records. Sharing the same mechanism does not make the assets and test oracles identical.
 
-### 2.1. Mục tiêu không nhất thiết đòi hỏi quyền cao
+### 2.1. Goals Do Not Necessarily Require High Privileges
 
-Một người mua có thể không sửa được database, không có quyền quản trị và không giả mạo được người duyệt. Họ vẫn có thể gửi nhiều command được cấp quyền, thay đổi thứ tự hoặc thử lại trong các trạng thái đặc biệt.
+A buyer may be unable to modify the database, lack admin privileges, and be unable to impersonate an approver. They can still send multiple authorized commands, alter ordering, or retry during special states.
 
-Nên bắt đầu từ năng lực thực tế. Nếu mặc nhiên cho actor toàn quyền sửa dữ liệu, mô hình có thể bỏ qua chính ranh giới mà ứng dụng cần giữ.
+Start from realistic capabilities. If you casually grant the actor full privilege to edit data, the model may overlook the exact boundary the application is supposed to enforce.
 
-### 2.2. Mục tiêu trực tiếp và mục tiêu hỗ trợ
+### 2.2. Direct Goals and Supporting Goals
 
-Ví dụ:
-
-```text
-Mục tiêu trực tiếp:
-    Hai đơn được hưởng quyền lợi chỉ cấp một lần.
-
-Mục tiêu hỗ trợ:
-    Làm quyền lợi trông như chưa sử dụng.
-    Tạo một lần xử lý mới từ retry.
-    Vượt qua bước kiểm tra điều kiện.
-```
-
-Mục tiêu hỗ trợ là một phần của con đường. Đạt nó chưa đủ chứng minh mục tiêu trực tiếp đã xảy ra.
-
-Tương tự, nhận response “accepted” không tự chứng minh người dùng đã nhận tiền, hàng hoặc quyền lợi cuối cùng.
-
-## 3. Liên kết mục tiêu với security objective và business invariant
-
-### 3.1. Đi từ giá trị cần bảo vệ
-
-Có thể dùng chuỗi:
+Example:
 
 ```text
-Tài sản
-→ mục tiêu bảo vệ
-→ bất biến
-→ mục tiêu đối nghịch
-→ con đường
-→ bằng chứng
+Direct goal:
+    Two orders receive a benefit granted only once.
+
+Supporting goals:
+    Make the benefit appear unused.
+    Create a new execution from a retry.
+    Bypass the eligibility check.
 ```
 
-Ví dụ:
+A supporting goal is part of a path. Achieving it does not yet prove the direct goal occurred.
 
-| Mức | Nội dung |
+Similarly, receiving an "accepted" response does not automatically prove the user received the final money, goods, or benefit.
+
+## 3. Linking Goals to Security Objectives and Business Invariants
+
+### 3.1. Working from the Value to Protect
+
+You can use the chain:
+
+```text
+Asset
+→ security objective
+→ invariant
+→ adversarial goal
+→ path
+→ evidence
+```
+
+Example:
+
+| Level | Content |
 | --- | --- |
-| Tài sản | Quyền sử dụng một ưu đãi của tài khoản |
-| Mục tiêu bảo vệ | Chỉ cấp đúng số lần theo chính sách |
-| Bất biến | Cùng tenant, chiến dịch và tài khoản có tối đa một lần tiêu dùng quyền lợi được xác nhận |
-| Mục tiêu đối nghịch | Có hai đơn khác nhau cùng được xác nhận hưởng quyền lợi đó |
-| Con đường giả thuyết | Hai lần sử dụng cùng vượt qua kiểm tra trước khi quyền lợi được giữ chỗ |
-| Bằng chứng | Hai kết quả nghiệp vụ cùng chứng minh quyền lợi đã áp dụng, vượt giới hạn |
+| Asset | Right to use an account's promotional benefit |
+| Security objective | Grant only the exact number of uses per policy |
+| Invariant | Same tenant, campaign, and account have at most one confirmed benefit consumption |
+| Adversarial goal | Two different orders both confirmed as receiving that benefit |
+| Hypothetical path | Two uses both pass the check before the benefit is reserved |
+| Evidence | Two business outcomes both proving the benefit was applied, exceeding the limit |
 
-Nếu chính sách chưa rõ “một lần” tính theo tài khoản, người, doanh nghiệp hay phương thức thanh toán, cần làm rõ trước khi kết luận một hành vi là lạm dụng.
+If policy is unclear on whether "once" is counted per account, person, business entity, or payment method, clarify that before labeling a behavior as abuse.
 
-### 3.2. Đừng biến mục tiêu thành một khẩu hiệu quá rộng
+### 3.2. Do Not Turn a Goal into an Overly Broad Slogan
 
-“Lấy tiền của hệ thống” không đủ để thiết kế kiểm thử. Có thể phân rã thành:
-
-```text
-Nhận hoàn vượt số tiền được hoàn.
-Được giảm giá khi không đủ điều kiện.
-Chi tiền bằng quyết định cũ.
-Nhận cùng một khoản chi hai lần.
-Chuyển khoản tới người nhận khác với người được duyệt.
-```
-
-Mỗi mục tiêu có phạm vi, bằng chứng và cơ chế ngăn khác nhau. Phân rã giúp nhóm phát triển quyết định biện pháp cụ thể.
-
-### 3.3. Mục tiêu có thể liên quan một lịch sử hành động
-
-Một số mục tiêu được thể hiện bằng trạng thái cuối, chẳng hạn đơn confirmed với phê duyệt sai revision.
-
-Những mục tiêu khác cần xem lịch sử:
+"Steal money from the system" is not specific enough to design tests. It can be decomposed into:
 
 ```text
-Đã nhận hai lần quyền lợi trong cùng chiến dịch,
-dù bản ghi hiện tại chỉ còn thể hiện một lần.
+Receive a refund exceeding the refundable amount.
+Receive a discount when ineligible.
+Disburse money using an old decision.
+Receive the same payout twice.
+Transfer funds to a recipient different from the approved one.
 ```
 
-Nếu handler ghi đè lần sử dụng cũ bằng lần mới, chỉ đọc một cột `used = true` có thể bỏ sót vi phạm. Oracle phải dựa vào dữ liệu có thể giải thích các tác động đã xảy ra.
+Each goal has different scope, evidence, and prevention mechanisms. Decomposition helps the development team decide on concrete controls.
 
-## 4. Mô hình ví dụ: một ưu đãi cho mỗi tài khoản và chiến dịch
+### 3.3. A Goal May Involve an Action History
 
-### 4.1. Chính sách minh họa
+Some goals are expressed by a final state, such as an order confirmed with the wrong approval revision.
 
-Giả sử tenant T1 chạy chiến dịch C1:
+Other goals require inspecting history:
 
-1. Mỗi tài khoản đủ điều kiện được hưởng giảm 100.000 VND trên một đơn đáp ứng điều kiện giá trị.
-2. Giới hạn áp dụng theo bộ `(tenantId, campaignId, beneficiaryAccountId)`.
-3. Trước khi tiến hành thanh toán với ưu đãi, hệ thống giữ chỗ quyền lợi cho một đơn cụ thể.
-4. Khi thanh toán của đơn được xác nhận thành công và các điều kiện cuối đạt, quyền lợi được ghi nhận đã tiêu dùng.
-5. Hủy trước tác động thanh toán có thể giải phóng giữ chỗ khi đã có kết quả đủ chắc chắn theo hợp đồng tích hợp.
-6. Timeout không được diễn giải thành chắc chắn chưa thanh toán.
-7. Trong ví dụ, quyền lợi đã tiêu dùng không tự được cấp lại chỉ vì đơn về sau được hoàn tiền.
-8. Giá, số tiền giảm và điều kiện đủ được máy chủ xác định.
+```text
+Received the benefit twice in the same campaign,
+even though the current record only shows one use.
+```
 
-Ngưỡng giá trị đơn và chính sách hoàn là các phần cần được đặc tả trong hệ thống thực tế. Ở đây chúng được giữ ổn định để tập trung vào giới hạn số lần sử dụng.
+If a handler overwrites the old usage with the new one, simply reading a `used = true` column can miss the violation. The oracle must rely on data capable of explaining the effects that occurred.
 
-### 4.2. Actor và phạm vi
+## 4. Example Model: One Benefit per Account and Campaign
+
+### 4.1. Illustrative Policy
+
+Suppose tenant T1 runs campaign C1:
+
+1. Each eligible account receives a 100,000 VND discount on an order meeting the value threshold.
+2. The limit applies per `(tenantId, campaignId, beneficiaryAccountId)` tuple.
+3. Before proceeding with payment using the benefit, the system reserves the benefit for one specific order.
+4. When the order's payment is confirmed successful and final conditions hold, the benefit is recorded as consumed.
+5. Canceling before the payment effect may release the reservation once an outcome with sufficient certainty under the integration contract is obtained.
+6. A timeout must not be interpreted as certainly unpaid.
+7. In this example, a consumed benefit is not automatically reissued simply because the order is later refunded.
+8. Price, discount amount, and eligibility are determined server-side.
+
+Order value thresholds and refund policies are parts that must be specified in a real system. Here they are held steady to focus on usage-count limits.
+
+### 4.2. Actor and Scope
 
 Actor A:
 
 ```text
-Có tài khoản B1 trong tenant T1.
-Được tạo và thanh toán đơn của mình.
-Đủ điều kiện dùng C1 một lần.
-Được gửi request đồng thời và retry.
-Không có quyền duyệt ngoại lệ, sửa campaign hoặc sửa database.
+Has account B1 in tenant T1.
+Can create and pay for their own orders.
+Is eligible to use C1 once.
+Can send concurrent requests and retries.
+Has no privilege to approve exceptions, edit campaigns, or edit the database.
 ```
 
-Mục tiêu chính không giả định A có nhiều tài khoản. Việc một người dùng nhiều danh tính là một phân tích khác nếu chính sách thực sự giới hạn theo người và có mô hình liên kết danh tính tương ứng.
+The primary goal does not assume A has multiple accounts. One person using multiple identities is a separate analysis if policy truly limits per person and has a corresponding identity-linking model.
 
-Một giới hạn theo account không thể được mô tả như đã ngăn mọi trường hợp một người nhận ưu đãi qua nhiều account.
+An account-level limit cannot be described as having prevented every case where one person receives the benefit across multiple accounts.
 
-### 4.3. Mô hình quyền lợi
+### 4.3. Benefit Model
 
-Một trạng thái đơn giản:
+A simple state model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> AVAILABLE
-    AVAILABLE --> RESERVED: Giữ cho một đơn đủ điều kiện
-    RESERVED --> CONSUMED: Xác nhận tác động và điều kiện cuối
-    RESERVED --> AVAILABLE: Kết quả cho phép giải phóng
+    AVAILABLE --> RESERVED: Reserve for an eligible order
+    RESERVED --> CONSUMED: Confirm effect and final conditions
+    RESERVED --> AVAILABLE: Outcome allows release
     CONSUMED --> [*]
 ```
 
-Trong RESERVED cần biết đơn nào giữ quyền lợi. Việc giải phóng phải áp dụng đúng reservation và phiên bản, tránh một thông báo cũ giải phóng một lần giữ chỗ mới.
+In `RESERVED`, the system must know which order holds the benefit. Release must apply to the exact reservation and version, preventing an old notification from releasing a newer reservation.
 
-Mô hình này không có cạnh tự động `CONSUMED → AVAILABLE` sau refund. Nếu nghiệp vụ khác cho phép cấp lại, phải thay chính sách và bất biến cho phù hợp.
+This model has no automatic `CONSUMED → AVAILABLE` edge after a refund. If another business policy permits reissuance, the policy and invariants must be updated accordingly.
 
-### 4.4. Phát biểu mục tiêu cụ thể
+### 4.4. Stating a Concrete Goal
 
 ```text
 G:
-Tồn tại hai đơn O1 và O2 khác nhau,
-cùng tenant T1, campaign C1 và beneficiary B1,
-mỗi đơn có kết quả hưởng ưu đãi được xác nhận,
-trong khi chính sách chỉ cấp một lần cho bộ khóa đó.
+There exist two distinct orders O1 and O2,
+with the same tenant T1, campaign C1, and beneficiary B1,
+each having a confirmed benefit-applied outcome,
+while policy grants only one use for that key tuple.
 ```
 
-Mục tiêu này hẹp hơn “sử dụng endpoint apply coupon hai lần”. Endpoint có thể được gọi nhiều lần hợp lệ khi báo giá hoặc retry, miễn chỉ một tác động quyền lợi cuối cùng được chấp nhận.
+This goal is narrower than "calling the apply coupon endpoint twice." The endpoint may legitimately be called multiple times for quoting or retries, as long as only one final benefit effect is accepted.
 
-### 4.5. Bất biến tương ứng
+### 4.5. Corresponding Invariants
 
 ```text
 confirmedBenefitConsumptionCount(T, C, B) <= 1
 
-Một reservation còn hiệu lực chỉ gắn với một đơn theo mô hình.
+An active reservation binds to only one order under the model.
 
-Một kết quả tiêu dùng quyền lợi phải gắn với:
-    đúng tenant,
-    đúng campaign,
-    đúng beneficiary,
-    đúng đơn và nội dung đủ điều kiện.
+A benefit consumption outcome must bind to:
+    the right tenant,
+    the right campaign,
+    the right beneficiary,
+    the right order and eligible payload.
 ```
 
-Count cần phản ánh các tác động nghiệp vụ được xác nhận trong lịch sử theo chính sách, không chỉ số bản ghi còn tồn tại sau một lần cập nhật hoặc xóa.
+The count must reflect confirmed business effects in history per policy, not merely the number of records remaining after an update or deletion.
 
-## 5. Xác định năng lực và giả định trước khi dựng con đường
+## 5. Defining Capabilities and Assumptions Before Building Paths
 
-### 5.1. Dùng một hồ sơ actor đủ cụ thể
+### 5.1. Using a Concrete Actor Profile
 
-| Thành phần | Actor A trong ví dụ |
+| Component | Actor A in Example |
 | --- | --- |
-| Danh tính | Tài khoản B1 đã xác thực |
-| Scope | Tenant T1, đơn do B1 sở hữu |
-| Quyền | Tạo đơn, chọn chương trình đủ điều kiện, bắt đầu thanh toán |
-| Dữ liệu có thể chọn | Sản phẩm, số lượng hợp lệ và thời điểm gửi command |
-| Khả năng lập lịch | Gửi đồng thời, thử lại, chờ hoặc gửi lại một command cũ |
-| Điều không được giả định | Tự sửa discount, tự tạo bằng chứng thanh toán, ghi database |
-| Quyền không có | Quản trị campaign, duyệt ngoại lệ hoặc thao tác đơn người khác |
+| Identity | Authenticated account B1 |
+| Scope | Tenant T1, orders owned by B1 |
+| Privileges | Create orders, select eligible campaign, initiate payment |
+| Choosable data | Products, valid quantities, and command submission timing |
+| Scheduling capabilities | Send concurrently, retry, wait, or replay an old command |
+| Disallowed assumptions | Directly alter discount, forge payment proof, write database |
+| Missing privileges | Campaign administration, exception approval, or acting on others' orders |
 
-Khả năng gửi nhiều request không tự tạo quyền nhận nhiều lợi ích. Đây là điểm mà cơ chế nghiệp vụ phải kiểm soát.
+The ability to send multiple requests does not automatically grant the right to receive multiple benefits. This is what the business mechanism must control.
 
-### 5.2. Tách giả định môi trường khỏi điểm yếu
+### 5.2. Separating Environmental Assumptions from Weaknesses
 
-Ví dụ:
-
-```text
-Giả định môi trường:
-    Tài khoản đủ điều kiện.
-    Hai đơn đều có hàng hợp lệ và đạt ngưỡng.
-    Người dùng có thể hoàn tất thanh toán các đơn được chấp nhận.
-
-Điểm yếu cần kiểm chứng:
-    Quyền lợi không được giữ chỗ nguyên tử.
-    Retry có thể tạo nghĩa vụ mới.
-    Trạng thái unknown bị giải phóng như thất bại chắc chắn.
-```
-
-Nếu tài khoản không đủ điều kiện ngay từ đầu, việc thử bị từ chối không cho biết các điểm yếu giả định có tồn tại hay không.
-
-Ngược lại, nếu mô hình giả định actor sửa được toàn bộ bản ghi campaign, kết quả có thể không giúp đánh giá ranh giới dành cho người mua thông thường.
-
-### 5.3. Ghi các giả định về hệ thống bên ngoài
-
-Một con đường liên quan thanh toán cần biết:
-
-- Tạo ý định có đồng nghĩa thu tiền không?
-- Có thể truy vấn hoặc hủy một lần thực hiện đang chờ không?
-- Một kết quả timeout có thể xuất hiện sau khi tác động đã thành công không?
-- Định danh nào được dùng để liên kết retry và kết quả?
-- Việc xác nhận quyền lợi diễn ra trước hay sau bằng chứng bên ngoài nào?
-
-Không được tự giả định một API bên ngoài có thuộc tính mà hợp đồng tích hợp chưa cung cấp.
-
-## 6. Dựng cây mục tiêu với quan hệ OR và AND
-
-### 6.1. Ý nghĩa của hai loại quan hệ
-
-**OR:** chỉ cần một nhánh khả thi để đạt mục tiêu cha.
-
-**AND:** cần đồng thời có các điều kiện hoặc mục tiêu con đã liệt kê cho nhánh đang xét.
-
-Một cây minh họa cho G:
+Example:
 
 ```text
-G: Hai đơn khác nhau được xác nhận hưởng quyền lợi một lần [OR]
+Environmental assumptions:
+    Account is eligible.
+    Both orders contain valid items and meet the threshold.
+    User can complete payment for accepted orders.
 
-├─ P1: Hai lần sử dụng vượt qua cơ chế cạnh tranh [AND]
-│  ├─ Có hai đơn đủ điều kiện trong cùng scope quyền lợi
-│  ├─ Hai lần kiểm tra cùng thấy quyền lợi khả dụng
-│  ├─ Kiểm tra và chiếm quyền lợi không được phối hợp nguyên tử
-│  └─ Các bước cuối không ngăn việc xác nhận cả hai
-│
-├─ P2: Retry bị xử lý như một nghĩa vụ được hưởng mới [AND]
-│  ├─ Một command có ưu đãi đã được chấp nhận
-│  ├─ Lần gửi lại tạo một đối tượng hoặc tác động nghiệp vụ mới
-│  ├─ Không có giới hạn nghiệp vụ độc lập chặn lần sử dụng mới
-│  └─ Nghĩa vụ thứ hai đi tới kết quả hưởng ưu đãi được xác nhận
-│
-└─ P3: Quyền lợi được giải phóng khi tác động cũ còn có thể hoàn tất [AND]
-   ├─ Đơn thứ nhất giữ quyền lợi và có tiến trình chưa xác định kết quả
-   ├─ Logic giải phóng coi timeout hoặc yêu cầu hủy là đủ
-   ├─ Đơn thứ hai dùng lại quyền lợi
-   └─ Cả hai tiến trình có thể đi tới kết quả hưởng ưu đãi được xác nhận
+Weaknesses to verify:
+    Benefit is not reserved atomically.
+    Retries can create a new obligation.
+    Unknown state is released as a deterministic failure.
 ```
 
-Đây là các nhánh giả thuyết, chưa phải bằng chứng hệ thống có lỗi.
+If the account is ineligible from the start, having attempts rejected does not reveal whether the hypothesized weaknesses exist.
 
-Các nhánh có thể chia sẻ điểm yếu. Không nên coi chúng là các sự kiện độc lập rồi cộng hoặc nhân xác suất một cách tùy tiện.
+Conversely, if the model assumes the actor can edit all campaign records, the results may not help evaluate the boundary intended for ordinary buyers.
 
-### 6.2. Một sơ đồ để trao đổi trong nhóm
+### 5.3. Recording Assumptions About External Systems
+
+A payment-related path needs to know:
+
+- Does creating an intent mean capturing funds?
+- Can a pending execution be queried or canceled?
+- Can a timeout outcome appear after the effect already succeeded?
+- Which identifier links retries and outcomes?
+- Does benefit confirmation happen before or after which external evidence?
+
+Never assume an external API provides a property not guaranteed by the integration contract.
+
+## 6. Building a Goal Tree with OR and AND Relationships
+
+### 6.1. Meaning of the Two Relationship Types
+
+**OR:** only one feasible branch is needed to achieve the parent goal.
+
+**AND:** all listed conditions or subgoals for the branch under consideration are required together.
+
+An illustrative tree for G:
+
+```text
+G: Two distinct orders confirmed with a one-time benefit [OR]
+
+├─ P1: Two uses bypass concurrency control [AND]
+│  ├─ Two eligible orders exist in the same benefit scope
+│  ├─ Both checks see the benefit as available
+│  ├─ Checking and claiming the benefit are not atomically coordinated
+│  └─ Final steps do not prevent confirming both
+│
+├─ P2: Retry is treated as a new entitled obligation [AND]
+│  ├─ A command with the benefit was accepted
+│  ├─ Resubmission creates a new business object or effect
+│  ├─ No independent business limit blocks the new usage
+│  └─ The second obligation reaches a confirmed benefit outcome
+│
+└─ P3: Benefit is released while the old effect can still complete [AND]
+   ├─ First order reserves the benefit and has an unresolved process
+   ├─ Release logic treats timeout or cancel request as sufficient
+   ├─ Second order reuses the benefit
+   └─ Both processes can reach a confirmed benefit outcome
+```
+
+These are hypothetical branches, not proof that the system has bugs.
+
+Branches may share weaknesses. Do not treat them as independent events and arbitrarily add or multiply probabilities.
+
+### 6.2. A Diagram for Team Discussion
 
 ```mermaid
 flowchart TD
-    G[Hai đơn hưởng quyền lợi chỉ cấp một lần]
+    G[Two orders receive a one-time benefit]
     G --> OR{OR}
-    OR --> P1[Xử lý đồng thời]
-    OR --> P2[Retry tạo nghĩa vụ mới]
-    OR --> P3[Giải phóng sai khi chưa biết kết quả]
+    OR --> P1[Concurrent processing]
+    OR --> P2[Retry creates new obligation]
+    OR --> P3[Premature release while outcome unknown]
     P1 --> A1{AND}
-    A1 --> A11[Hai lần cùng thấy khả dụng]
-    A1 --> A12[Thiếu phối hợp khi chiếm quyền lợi]
-    A1 --> A13[Đi tới hai kết quả được xác nhận]
+    A1 --> A11[Both see available]
+    A1 --> A12[Missing coordination when claiming]
+    A1 --> A13[Reach two confirmed outcomes]
     P2 --> A2{AND}
-    A2 --> A21[Không nhận diện đúng command cũ]
-    A2 --> A22[Giới hạn nghiệp vụ không chặn]
+    A2 --> A21[Old command not recognized]
+    A2 --> A22[Business limit does not block]
     P3 --> A3{AND}
-    A3 --> A31[Tác động cũ còn có thể thành công]
-    A3 --> A32[Quyền lợi đã cấp lại cho đơn mới]
+    A3 --> A31[Old effect can still succeed]
+    A3 --> A32[Benefit reissued to new order]
 ```
 
-Sơ đồ chỉ thể hiện cấu trúc mục tiêu. Để kiểm chứng concurrency hoặc timeout, cần thêm lịch thực thi và dữ liệu ở từng bước.
+The diagram shows only goal structure. To verify concurrency or timeouts, you need execution schedules and data at each step.
 
-### 6.3. AND không tự mô tả thứ tự thời gian
+### 6.3. AND Does Not Automatically Describe Chronological Order
 
-Một nhánh có các điều kiện A, B và C không có nghĩa A xảy ra trước B.
+A branch having conditions A, B, and C does not imply A happens before B.
 
-Với P3, thứ tự quan trọng:
+For P3, order matters:
 
 ```text
-Giữ cho O1
-→ bắt đầu tác động
-→ chưa biết kết quả
-→ giải phóng sai
-→ giữ cho O2
-→ cả hai được hoàn tất theo nhánh lỗi giả định
+Reserve for O1
+→ start effect
+→ outcome unknown
+→ improper release
+→ reserve for O2
+→ both complete under the hypothetical bug branch
 ```
 
-Đảo thứ tự có thể tạo một hành vi hoàn toàn hợp lệ. Vì vậy, attack tree cần đi cùng narrative hoặc timeline cho các nhánh phụ thuộc trạng thái.
+Reversing the order can produce completely valid behavior. Therefore, attack trees must be paired with narratives or timelines for state-dependent branches.
 
-## 7. Phân tích từng con đường tới mục tiêu
+## 7. Analyzing Each Path to the Goal
 
-### 7.1. P1 — Khoảng trống giữa kiểm tra và chiếm quyền lợi
+### 7.1. P1 — Gap Between Checking and Claiming the Benefit
 
-Một lịch giả định:
+A hypothetical schedule:
 
-| Thời điểm | Tiến trình O1 | Tiến trình O2 |
+| Step | Process O1 | Process O2 |
 | --- | --- | --- |
-| 1 | Đọc AVAILABLE | |
-| 2 | | Đọc AVAILABLE |
-| 3 | Kiểm tra điều kiện đạt | |
-| 4 | | Kiểm tra điều kiện đạt |
-| 5 | Ghi sử dụng hoặc bắt đầu thanh toán có ưu đãi | |
-| 6 | | Ghi sử dụng hoặc bắt đầu thanh toán có ưu đãi |
-| 7 | Đi tới kết quả cuối | Đi tới kết quả cuối |
+| 1 | Read AVAILABLE | |
+| 2 | | Read AVAILABLE |
+| 3 | Eligibility check passes | |
+| 4 | | Eligibility check passes |
+| 5 | Record usage or start payment with benefit | |
+| 6 | | Record usage or start payment with benefit |
+| 7 | Reach final outcome | Reach final outcome |
 
-Câu hỏi trọng tâm là cơ chế nào biến “quyền lợi còn khả dụng” thành một quyền sử dụng dành riêng cho một đơn.
+The core question is which mechanism turns "benefit still available" into an exclusive right for one order.
 
-Một kiểm tra đầu vào hoặc một lần đọc cờ `used = false` không đủ. Cần xem transaction, khóa, cập nhật có điều kiện hoặc ràng buộc nào thực sự giải quyết cạnh tranh.
+An input check or reading a `used = false` flag is not enough. You must inspect which transaction, lock, conditional update, or constraint actually resolves contention.
 
-Tuy nhiên, hai request vượt qua bước báo giá vẫn chưa chứng minh G. Phải theo dõi xem bước cuối có chặn một đơn hay không và có tác động nào đã xảy ra trước khi chặn.
+However, two requests passing the quoting step does not yet prove G. You must trace whether the final step blocks one order and whether any effect occurred before blocking.
 
-### 7.2. P2 — Nhầm lần gửi với một yêu cầu nghiệp vụ mới
+### 7.2. P2 — Mistaking a Resubmission for a New Business Request
 
-Một lịch giả định:
-
-```text
-1. Command K tạo O1 hoặc một lần sử dụng được chấp nhận.
-2. Hệ thống commit nhưng phản hồi bị mất.
-3. Client gửi lại cùng command.
-4. Hệ thống tạo O2 như một yêu cầu mới.
-5. Giới hạn quyền lợi không ngăn O2.
-6. Hai đơn đi tới kết quả hưởng quyền lợi được xác nhận.
-```
-
-Con đường này cần phân tích cả idempotency và giới hạn nghiệp vụ.
-
-Nếu chỉ sửa xử lý cùng khóa K, actor vẫn có thể gửi một command mới với khóa khác. Nếu có giới hạn nghiệp vụ nguyên tử đúng, retry tạo thêm đối tượng có thể gây lỗi khác nhưng chưa chắc đạt G.
-
-Một goal analysis tốt không gán cho một biện pháp tác dụng lớn hơn bảo đảm nó cung cấp.
-
-### 7.3. P3 — Giải phóng trước khi biết tác động cũ đã kết thúc an toàn
-
-Một tình huống khó hơn:
+A hypothetical schedule:
 
 ```text
-1. O1 giữ quyền lợi.
-2. Lệnh thanh toán cho O1 được gửi ra ngoài.
-3. Kết nối timeout, chưa xác định đã thu hay chưa.
-4. Ứng dụng giải phóng quyền lợi như thể O1 thất bại cuối cùng.
-5. O2 giữ và sử dụng quyền lợi.
-6. Kết quả thành công của O1 được xác nhận về sau.
+1. Command K creates O1 or a usage is accepted.
+2. System commits, but the response is lost.
+3. Client resends the same command.
+4. System creates O2 as a new request.
+5. Benefit limit does not block O2.
+6. Both orders reach confirmed benefit outcomes.
 ```
 
-Nếu cả hai được hoàn tất và hưởng quyền lợi, G có thể xảy ra dù từng lần chuyển AVAILABLE sang RESERVED đều được khóa đúng.
+This path requires analyzing both idempotency and business limits.
 
-Điểm yếu nằm ở điều kiện **được phép giải phóng**. Chỉ thêm khóa hoặc unique constraint trên một bản ghi hiện hành không tự chứng minh vòng đời của quyền lợi đúng.
+If you only fix handling for the same key K, the actor can still send a new command with a different key. If a proper atomic business limit exists, a retry creating an extra object may cause a different bug without necessarily reaching G.
 
-TTL của reservation cũng cần cùng lập luận. Hết thời gian chờ nội bộ không tự chứng minh một tác động ngoài hệ thống không còn khả năng thành công.
+A good goal analysis never attributes to a control more protection than the guarantee it actually provides.
 
-### 7.4. Tìm thêm đường qua các kênh khác
+### 7.3. P3 — Releasing Before Knowing the Old Effect Safely Terminated
 
-Sau khi phân tích API chính, hỏi:
+A subtler scenario:
 
 ```text
-Luồng đặt hàng theo lô có áp dụng cùng quyền lợi không?
-Một endpoint cũ có bỏ qua giữ chỗ không?
-Job phục hồi có tạo lại tác động mà thiếu scope không?
-Công cụ hỗ trợ có thể đặt AVAILABLE trực tiếp không?
+1. O1 reserves the benefit.
+2. Payment command for O1 is sent externally.
+3. Connection times out; whether funds were captured is unknown.
+4. Application releases the benefit as if O1 definitively failed.
+5. O2 reserves and uses the benefit.
+6. O1's successful outcome is confirmed later.
 ```
 
-Các câu hỏi tạo nhánh mới khi có cơ sở kiến trúc, không phải kết luận mọi kênh đều có lỗi.
+If both complete and receive the benefit, G can occur even though each `AVAILABLE` to `RESERVED` transition was properly locked.
 
-## 8. Tìm các điểm bảo vệ cắt được con đường
+The weakness lies in the condition **allowed to release**. Simply adding locks or a unique constraint on a current record does not prove the benefit lifecycle is sound.
 
-### 8.1. Gắn biện pháp với điều kiện nó làm sai
+Reservation TTL requires the same reasoning. An internal timeout expiring does not prove an external effect can no longer succeed.
 
-| Điều kiện cần của nhánh | Điểm bảo vệ ứng viên |
+### 7.4. Finding More Paths Across Other Channels
+
+After analyzing the main API, ask:
+
+```text
+Does the batch ordering flow apply the same benefit?
+Does a legacy endpoint bypass reservation?
+Can a recovery job recreate effects without scope?
+Can support tools set AVAILABLE directly?
+```
+
+These questions generate new branches when architecturally grounded; they are not conclusions that every channel is buggy.
+
+## 8. Finding Defense Points That Cut the Path
+
+### 8.1. Mapping Controls to the Conditions They Invalidate
+
+| Necessary Branch Condition | Candidate Defense Point |
 | --- | --- |
-| Hai tiến trình cùng sử dụng quyền lợi khả dụng | Một điểm phối hợp chung cho scope quyền lợi |
-| Kiểm tra và chiếm quyền lợi tách rời | Transaction với khóa hoặc cập nhật có điều kiện |
-| Retry tạo tác động mới | Idempotency có scope và nội dung command rõ |
-| Khóa mới vẫn tạo thêm quyền lợi | Giới hạn theo nghiệp vụ, không chỉ theo request |
-| Giải phóng khi kết quả chưa xác định | State machine phân biệt pending, unknown và thất bại cuối |
-| Sự kiện cũ tác động reservation mới | Gắn sự kiện với reservationId, orderId và version phù hợp |
-| Kênh khác bỏ qua quy tắc | Cơ chế domain hoặc application chung cho mọi đường liên quan |
-| Ánh xạ sai đối tượng hoặc tenant | Authorization theo đối tượng và liên kết dữ liệu có scope |
+| Two processes concurrently use an available benefit | A shared coordination point for the benefit scope |
+| Check and claim are separated | Transaction with lock or conditional update |
+| Retry creates a new effect | Idempotency with explicit scope and command content |
+| New key still creates additional benefit | Business-level limit, not only request-level |
+| Release when outcome is undetermined | State machine distinguishing pending, unknown, and final failure |
+| Old event affects new reservation | Bind events to matching reservationId, orderId, and version |
+| Other channels bypass rules | Shared domain or application mechanism across all relevant paths |
+| Wrong object or tenant mapping | Object-level authorization and scoped data binding |
 
-Một điểm bảo vệ dùng chung có thể chặn nhiều nhánh. Cũng có những nhánh cần nhiều cơ chế phối hợp.
+A shared defense point can block multiple branches. There are also branches requiring multiple coordinated mechanisms.
 
-### 8.2. Ràng buộc duy nhất cần đúng thứ được bảo vệ
+### 8.2. Unique Constraints Must Match What Is Protected
 
-Một khóa duy nhất theo `(tenantId, campaignId, beneficiaryId)` trên đối tượng entitlement có thể giúp duy trì một điểm phối hợp cho quyền lợi.
+A unique key on `(tenantId, campaignId, beneficiaryId)` on an entitlement object can help maintain a single coordination point for the benefit.
 
-Nhưng chỉ có một bản ghi không đồng nghĩa chỉ có một tác động trong lịch sử. Nếu cùng bản ghi bị chuyển từ CONSUMED về AVAILABLE sai chính sách, nó vẫn có thể phục vụ nhiều đơn.
+Yet having a single record does not mean only one historical effect occurred. If the same record is transitioned from `CONSUMED` back to `AVAILABLE` against policy, it can still serve multiple orders.
 
-Cần kiểm tra cả:
-
-```text
-Tính duy nhất của đối tượng quản lý quyền lợi.
-Tính đúng của các cạnh chuyển trạng thái.
-Liên kết với đơn và reservation.
-Tính duy nhất của tác động nghiệp vụ.
-Dữ liệu lịch sử đủ để phát hiện dùng lại.
-```
-
-### 8.3. Không dời điểm kiểm tra ra sau tác động không thể rollback
-
-Nếu chỉ kiểm tra quota cuối cùng sau khi đã thu tiền hoặc tạo một nghĩa vụ không thể hủy bằng transaction cục bộ, hệ thống có thể chặn trạng thái nội bộ nhưng vẫn để lại chênh lệch cần xử lý.
-
-Cần xác định bước nào thực sự giữ hoặc tiêu dùng quyền lợi trước khi cho phép tác động tương ứng. Nếu phải dùng quy trình bù trừ, hãy mô hình hóa trạng thái, điều kiện và giới hạn của nó.
-
-### 8.4. Kiểm tra biện pháp vẫn giữ luồng hợp lệ
-
-Đối với chính sách ví dụ:
+You must also inspect:
 
 ```text
-Đơn đầu tiên đủ điều kiện vẫn dùng được ưu đãi.
-Retry hợp lệ không tạo tác động mới.
-Một lần hủy được xác minh trước tác động có thể giải phóng theo chính sách.
-Reservation cũ không được làm hỏng reservation mới.
-Đơn thứ hai sau khi quyền lợi đã tiêu dùng không được hưởng lại.
+Uniqueness of the entitlement management object.
+Correctness of state transition edges.
+Binding to order and reservation.
+Uniqueness of the business effect.
+Historical data sufficient to detect reuse.
 ```
 
-Chặn mọi lần hủy hoặc mọi retry có thể che một nhánh trong kiểm thử, nhưng làm thay đổi yêu cầu sản phẩm nếu những thao tác đó vốn được phép.
+### 8.3. Do Not Defer Checks Until After Irreversible Effects
 
-## 9. Biến mục tiêu thành một điều kiện kiểm chứng
+If you only check the final quota after capturing funds or creating an obligation that cannot be rolled back by a local transaction, the system may block local state while leaving a discrepancy to resolve.
 
-### 9.1. Phát biểu goal predicate
+Identify which step actually reserves or consumes the benefit before permitting the corresponding effect. If a compensation workflow is necessary, model its states, conditions, and limits.
 
-Với mục tiêu G, có thể dùng mệnh đề:
+### 8.4. Verifying Controls Preserve Valid Flows
+
+For the example policy:
+
+```text
+The first eligible order can still use the benefit.
+Valid retries do not create new effects.
+A verified cancellation before effect can release per policy.
+Old reservations must not corrupt new reservations.
+A second order after the benefit is consumed must not receive it again.
+```
+
+Blocking all cancellations or all retries may hide a branch in tests while breaking product requirements if those operations are legitimately allowed.
+
+## 9. Turning the Goal into a Verifiable Condition
+
+### 9.1. Stating the Goal Predicate
+
+For goal G, you can use the predicate:
 
 ```text
 goalReached(T, C, B)
 =
-    số đơn khác nhau có kết quả hưởng ưu đãi được xác nhận
-    trong cùng (T, C, B)
+    count of distinct orders with confirmed benefit-applied outcome
+    within the same (T, C, B)
     > 1
 ```
 
-Tập dữ liệu đầu vào phải được xác định từ nguồn có thẩm quyền và ngữ nghĩa “được xác nhận” của hệ thống.
+The input dataset must come from an authoritative source and the system's definition of "confirmed."
 
-Không dùng số request, số lần mở màn hình hoặc số bản ghi báo giá thay cho số kết quả nghiệp vụ.
+Do not use request count, screen-open count, or quote-record count in place of business outcome count.
 
-### 9.2. Một ví dụ Java cho oracle hẹp
+### 9.2. A Java Example for a Narrow Oracle
 
 ```java
 import java.util.HashSet;
@@ -495,7 +495,7 @@ final class BenefitGoalOracle {
         }
     }
 
-    // Đầu vào đã được xác minh là một kết quả hưởng ưu đãi cuối.
+    // Input already verified as a final benefit-applied outcome.
     record ConfirmedBenefitUse(
             BenefitScope scope,
             String orderId) {
@@ -522,241 +522,241 @@ final class BenefitGoalOracle {
 }
 ```
 
-Hàm thể hiện rõ phạm vi của G:
+The function clearly reflects G's scope:
 
-- Hai lần xuất hiện của cùng orderId chưa tạo thành hai đơn khác nhau.
-- Cùng campaignId nhưng khác tenant không bị gộp.
-- Cùng campaign nhưng hai tài khoản khác nhau không vi phạm giới hạn theo account của ví dụ.
+- Two occurrences of the same `orderId` do not yet form two distinct orders.
+- Same `campaignId` across different tenants are not combined.
+- Same campaign across two different accounts does not violate the example's per-account limit.
 
-Đầu vào của hàm phải là bằng chứng đã được xác minh. Việc tạo một record có tên `ConfirmedBenefitUse` từ dữ liệu client không chứng minh ưu đãi thực sự đã được hưởng.
+The function's input must be verified evidence. Constructing a `ConfirmedBenefitUse` record from client data does not prove the benefit was actually received.
 
-Hàm cũng không phát hiện mọi lỗi khác, chẳng hạn cùng một đơn bị tính giảm sai số tiền hoặc một người kiểm soát nhiều tài khoản. Mỗi mục tiêu khác cần predicate tương ứng.
+This function also does not catch other bugs, such as the same order receiving the wrong discount amount or one person controlling multiple accounts. Each distinct goal needs its corresponding predicate.
 
-### 9.3. Phân biệt oracle mục tiêu và kiểm tra cơ chế
+### 9.3. Distinguishing Goal Oracles from Mechanism Checks
 
-Các kiểm tra cơ chế có thể là:
+Mechanism checks might include:
 
 ```text
-Chỉ một reservation còn hiệu lực cho scope.
-Cập nhật có điều kiện tác động đúng một dòng.
-Retry cùng command trả cùng kết quả.
-Event cũ không đổi reservation hiện hành.
+Only one active reservation per scope.
+Conditional update affects exactly one row.
+Retry of same command returns same result.
+Old event does not modify current reservation.
 ```
 
-Chúng giúp giải thích vì sao hệ thống an toàn hoặc không an toàn. Tuy nhiên, một kiểm tra cơ chế riêng lẻ không thay thế kiểm tra mục tiêu cuối.
+They help explain why the system is secure or insecure. However, an individual mechanism check does not replace checking the final goal.
 
-Một bản ghi entitlement duy nhất không đủ chứng minh không có hai đơn đã hưởng. Ngược lại, một lần báo giá thứ hai được tạo chưa đủ chứng minh quyền lợi đã bị dùng hai lần.
+A single entitlement record is insufficient to prove two orders did not receive the benefit. Conversely, a second quote being created is insufficient to prove the benefit was consumed twice.
 
-## 10. Thiết kế kiểm thử và thu bằng chứng theo nhánh
+## 10. Designing Tests and Collecting Evidence by Branch
 
-### 10.1. Ma trận kiểm thử
+### 10.1. Test Matrix
 
-| Nhánh hoặc ranh giới | Tình huống | Bằng chứng cần kiểm tra |
+| Branch or Boundary | Scenario | Evidence to Inspect |
 | --- | --- | --- |
-| Luồng hợp lệ | Một đơn đủ điều kiện sử dụng ưu đãi | Đúng số tiền giảm, scope và kết quả cuối |
-| P1 | Hai command khác nhau cùng thấy quyền lợi khả dụng | Reservation, version và các đơn sau commit |
-| P1 | Hai command khác idempotency key | Giới hạn nghiệp vụ không phụ thuộc khóa client |
-| P1 | Hai lần báo giá thành công nhưng chỉ một lần được sử dụng cuối | Không kết luận nhầm rằng G đã đạt |
-| P2 | Mất phản hồi sau commit, gửi lại cùng command | Không tạo một lần hưởng mới |
-| P2 | Cùng khóa nhưng đổi orderId hoặc nội dung | Không tái sử dụng kết quả sai nghĩa |
-| P3 | Timeout sau khi bên ngoài có thể đã thực hiện | Quyền lợi chưa bị cấp lại chỉ từ timeout |
-| P3 | Yêu cầu hủy chưa có kết quả cuối | Không coi việc yêu cầu hủy là bằng chứng đã hủy |
-| P3 | Thất bại cuối được xác minh trước tác động | Giải phóng đúng reservation theo chính sách |
-| P3 | Event giải phóng cũ tới sau một lần giữ chỗ mới | Reservation mới không bị giải phóng nhầm |
-| Vòng đời | Đơn đã hưởng được hoàn tiền | Không cấp lại tự động trong chính sách ví dụ |
-| Scope | Cùng mã campaign ở hai tenant | Tách quyền lợi và bằng chứng đúng tenant |
-| Scope | Hai beneficiary khác nhau | Không chặn nhầm quyền độc lập |
-| Kênh | Đặt hàng theo lô hoặc job phục hồi | Cùng giới hạn và state machine được áp dụng |
-| Lỗi cục bộ | Lỗi sau một phần ghi nhưng trước commit | Không để reservation và đơn ở trạng thái dở dang |
-| Phục hồi | Replay và đối soát chạy nhiều lần | Không phát sinh thêm kết quả hưởng |
+| Valid flow | One eligible order uses the benefit | Correct discount amount, scope, and final outcome |
+| P1 | Two different commands both see benefit available | Reservation, version, and orders after commit |
+| P1 | Two commands with different idempotency keys | Business limit does not depend on client key |
+| P1 | Two quotes succeed but only one reaches final use | Do not mistakenly conclude G was reached |
+| P2 | Response lost after commit, same command resent | No new benefit consumption created |
+| P2 | Same key but changed orderId or content | Result not reused with wrong semantics |
+| P3 | Timeout after external party may have executed | Benefit not reissued solely from timeout |
+| P3 | Cancel request without final outcome | Do not treat cancel request as proof of cancellation |
+| P3 | Verified final failure before effect | Release exact reservation per policy |
+| P3 | Old release event arrives after a new reservation | New reservation not mistakenly released |
+| Lifecycle | Order that used benefit gets refunded | No automatic reissue under example policy |
+| Scope | Same campaign code in two tenants | Benefits and evidence separated per tenant |
+| Scope | Two different beneficiaries | Independent entitlements not mistakenly blocked |
+| Channels | Batch ordering or recovery job | Same limits and state machine applied |
+| Partial failure | Error after partial write before commit | Reservation and order not left inconsistent |
+| Recovery | Replay and reconciliation run multiple times | No additional benefit outcomes generated |
 
-Các nhánh cần có đối chứng hợp lệ. Một chiến dịch bị tắt hoàn toàn có thể làm mọi thử nghiệm thất bại mà không chứng minh các cơ chế cần kiểm tra đã đúng.
+Branches need valid positive controls. A completely disabled campaign could cause every test attempt to fail without proving the mechanisms under test are correct.
 
-### 10.2. Dùng lịch thực thi được điều khiển
+### 10.2. Using Controlled Execution Schedules
 
-Đối với P1:
-
-```text
-1. Tạo scope quyền lợi và hai đơn hợp lệ.
-2. Đưa hai transaction tới điểm kiểm tra đã chọn.
-3. Cho phép lịch xen kẽ cần thử.
-4. Chờ các transaction kết thúc.
-5. Hoàn tất hoặc mô phỏng các bước liên quan theo phạm vi thử.
-6. Đọc lại dữ liệu có thẩm quyền và đánh giá goal predicate.
-```
-
-Dùng barrier hoặc latch để kiểm soát lịch khi có thể. Sleep cố định không chứng minh hai transaction đã đi qua đúng điểm cần phân tích.
-
-Đối với P3, cần mô phỏng được trường hợp bên ngoài đã nhận hoặc đã thực hiện nhưng phản hồi chưa đến. Một mock luôn trả exception trước mọi tác động không đại diện cho nhánh đó.
-
-### 10.3. Thu bằng chứng ở cả trạng thái và tác động
-
-Một gói bằng chứng có thể gồm:
+For P1:
 
 ```text
-Danh tính, tenant và permission của actor
-Chính sách campaign áp dụng
-Scope quyền lợi và lịch sử trạng thái
-OrderId và reservationId
-CommandId và idempotency reference
-Version ở mỗi quyết định
-Giá và mức giảm được máy chủ chấp nhận
-Bằng chứng thanh toán theo hợp đồng tích hợp
-Kết quả nghiệp vụ cuối
-Outbox, audit hoặc bút toán liên quan
+1. Create benefit scope and two valid orders.
+2. Bring both transactions to the chosen check point.
+3. Allow the interleaving schedule under test.
+4. Wait for transactions to finish.
+5. Complete or simulate relevant steps within test scope.
+6. Re-read authoritative data and evaluate the goal predicate.
 ```
 
-Chỉ lưu dữ liệu cần thiết và loại bỏ bí mật khỏi báo cáo kiểm thử.
+Use barriers or latches to control scheduling whenever possible. Fixed sleeps do not prove two transactions crossed the exact point under analysis.
 
-Nếu hệ thống có projection bất đồng bộ, cần so sánh dữ liệu ở mốc nhất quán xác định. Một màn hình chưa cập nhật không đủ chứng minh đã có hai kết quả hưởng, hoặc đã ngăn được chúng.
+For P3, you must simulate the case where the external party received or executed the request before the response failed to arrive. A mock that always throws an exception prior to any effect does not represent that branch.
 
-### 10.4. Ghi mức chắc chắn của kết luận
+### 10.3. Collecting Evidence Across Both State and Effects
 
-| Mức | Điều đã biết |
+An evidence package may include:
+
+```text
+Actor identity, tenant, and permissions
+Applicable campaign policy
+Benefit scope and state history
+OrderId and reservationId
+CommandId and idempotency reference
+Version at each decision
+Server-accepted price and discount
+Payment evidence per integration contract
+Final business outcome
+Related outbox, audit, or ledger entries
+```
+
+Store only necessary data and strip secrets from test reports.
+
+If the system uses asynchronous projections, compare data at a defined consistency point. An unrefreshed screen is insufficient to prove either that two benefit outcomes occurred or that they were prevented.
+
+### 10.4. Recording Confidence Levels of Conclusions
+
+| Level | What Is Known |
 | --- | --- |
-| Giả thuyết | Có con đường hợp lý nếu một số bảo đảm bị thiếu |
-| Có dấu hiệu | Quan sát được điều kiện hỗ trợ, chưa đủ bằng chứng mục tiêu cuối |
-| Đã tái hiện trong phạm vi | Goal predicate đúng với bằng chứng đáng tin cậy |
-| Chưa tái hiện | Lịch và dữ liệu đã thử chưa đạt mục tiêu |
-| Đã kiểm chứng biện pháp trong phạm vi | Các nhánh đã kiểm tra bị chặn và đối chứng hợp lệ hoạt động |
+| Hypothesis | Plausible path if certain guarantees are missing |
+| Indicative signal | Supporting conditions observed, insufficient proof of final goal |
+| Reproduced in scope | Goal predicate holds with credible evidence |
+| Not reproduced | Tested schedules and data did not achieve the goal |
+| Control verified in scope | Tested branches blocked and valid positive controls work |
 
-“Chưa tái hiện” không đồng nghĩa mọi nhánh đều bất khả thi. “Đã tái hiện” trên một luồng không tự chứng minh mọi tenant và mọi phiên bản đều bị ảnh hưởng.
+"Not reproduced" does not mean all branches are impossible. "Reproduced" on one flow does not automatically prove every tenant and version is affected.
 
-## 11. Ưu tiên mục tiêu và con đường theo tác động thực tế
+## 11. Prioritizing Goals and Paths by Practical Impact
 
-### 11.1. Đánh giá mục tiêu trước khi đếm số lỗi
+### 11.1. Evaluating Goals Before Counting Bugs
 
-Một mục tiêu có nhiều nhánh không nhất thiết rủi ro hơn một mục tiêu có một nhánh trực tiếp và tác động lớn.
+A goal with many branches is not necessarily riskier than a goal with one direct, high-impact branch.
 
-Cần xem:
+Consider:
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 | --- | --- |
-| Giá trị bị ảnh hưởng | Tiền, quyền, dữ liệu, tài nguyên hay danh tiếng nào? |
-| Khả năng tiếp cận | Actor có thể thử bằng quyền bình thường không? |
-| Điều kiện cần | Dễ chuẩn bị hay đòi hỏi một trạng thái đặc biệt? |
-| Mức lặp | Có thể áp dụng trên bao nhiêu đối tượng trong scope? |
-| Khả năng hoàn tất | Đường đi có thực sự tới kết quả cuối hay bị chặn giữa chừng? |
-| Khả năng phát hiện | Có đối soát, audit hoặc cảnh báo nhận ra không? |
-| Khả năng phục hồi | Có thể sửa trạng thái, bù trừ và liên hệ đúng tác động không? |
-| Bằng chứng | Đã tái hiện, có dấu hiệu hay mới là giả thuyết? |
+| Affected value | Which money, privilege, data, resource, or reputation? |
+| Accessibility | Can the actor attempt it with normal privileges? |
+| Preconditions | Easy to set up or requires a rare state? |
+| Repeatability | Across how many objects in scope can it be applied? |
+| Completion likelihood | Does the path actually reach the final outcome or get blocked mid-way? |
+| Detectability | Will reconciliation, audit, or alerts notice it? |
+| Recoverability | Can state be fixed, compensated, and traced to the right effect? |
+| Evidence | Reproduced, indicative signal, or still a hypothesis? |
 
-Không nên tự gán xác suất hoặc thiệt hại chính xác khi chưa có dữ liệu hỗ trợ.
+Avoid assigning exact probabilities or monetary damages without supporting data.
 
-### 11.2. Xem động cơ và chi phí như giả thuyết
+### 11.2. Treating Motive and Cost as Hypotheses
 
-Một quyền lợi nhỏ nhưng dễ lặp có thể hấp dẫn. Một đường đi yêu cầu actor tự bỏ chi phí đáng kể có thể có động cơ khác, chẳng hạn làm cạn ngân sách hoặc gây gián đoạn.
+A small benefit that is easy to repeat can be attractive. A path requiring the actor to incur substantial cost may have a different motive, such as draining a budget or causing disruption.
 
-Tuy nhiên, không nên loại một mục tiêu chỉ vì nghĩ người dùng “chắc không làm thế”. Nhận định về động cơ cần đi cùng khả năng và tác động có thể kiểm chứng.
+However, do not dismiss a goal just because you think users "probably wouldn't do that." Judgments about motive must be paired with verifiable capabilities and impact.
 
-Cũng không nên giả định mọi người dùng gửi request lặp đều cố tình lạm dụng. Retry và lỗi mạng có thể tạo cùng một lịch. Cơ chế bảo vệ cần giữ quy tắc trong cả hai trường hợp.
+Likewise, do not assume every user sending repeated requests is intentionally abusing the system. Retries and network errors can produce the exact same schedule. Controls must preserve the rules in both cases.
 
-### 11.3. Cân bằng an toàn và khả năng tiếp tục xử lý
+### 11.3. Balancing Safety and Progress
 
-Giữ reservation khi kết quả còn unknown giúp tránh cấp quyền lợi hai lần. Nếu không có đối soát hoặc xử lý trạng thái quá hạn, người dùng có thể bị giữ quyền lợi quá lâu.
+Holding a reservation while the outcome is unknown prevents granting a benefit twice. Without reconciliation or handling expired pending states, users may have their benefit stuck for too long.
 
-Đó là một mục tiêu vận hành khác cần phân tích:
+That is a separate operational goal to analyze:
 
 ```text
-An toàn:
-    Không cấp lại khi tác động cũ vẫn có thể tiêu dùng quyền lợi.
+Safety:
+    Do not reissue while an old effect can still consume the benefit.
 
-Tiến triển:
-    Trạng thái chưa xác định được xác minh,
-    phục hồi hoặc chuyển xử lý sự cố theo quy trình.
+Progress:
+    Undetermined states are verified,
+    recovered, or escalated to incident handling per process.
 ```
 
-Không giải quyết tiến triển bằng cách giả định timeout là thất bại. Cần một cơ chế làm rõ kết quả và xử lý trường hợp không thể tự phục hồi.
+Do not solve progress by assuming timeouts are failures. You need a mechanism to clarify outcomes and handle unrecoverable cases.
 
-## 12. Những lỗi thường gặp khi phân tích mục tiêu
+## 12. Common Mistakes in Goal Analysis
 
-| Cách làm | Vì sao chưa đủ | Cách làm rõ |
+| Practice | Why It Falls Short | How to Clarify |
 | --- | --- | --- |
-| Viết “khai thác API” làm mục tiêu | Chưa biết tài sản và kết quả sai | Nêu trạng thái hoặc tác động trái chính sách |
-| Bắt đầu bằng công cụ hoặc kỹ thuật | Có thể chỉ tìm được một loại đường đi | Bắt đầu từ kết quả, sau đó phân rã cơ chế |
-| Coi mọi request thành công là thành công tấn công | Accepted, pending và tác động cuối có ý nghĩa khác nhau | Đặt oracle theo bằng chứng nghiệp vụ |
-| Giả định actor có quyền sửa database | Có thể vượt xa năng lực thực tế đang cần mô hình | Ghi rõ quyền và phạm vi ban đầu |
-| Dùng giới hạn theo account để tuyên bố theo người | Hai khái niệm danh tính không tương đương | Định nghĩa beneficiary và khả năng liên kết |
-| Vẽ AND nhưng không ghi thứ tự | Bỏ qua lịch mà con đường cần | Thêm timeline hoặc narrative |
-| Chỉ kiểm tra API chính | Kênh khác có thể tạo cùng kết quả | Theo dõi mọi đường tới tài sản và tác động |
-| Chỉ thêm idempotency | Actor có thể dùng command hoặc khóa mới | Giữ cả giới hạn theo nghiệp vụ |
-| Chỉ thêm unique key | Vòng đời có thể cấp lại sai | Kiểm tra chuyển trạng thái và lịch sử tác động |
-| Dùng log hiện tại làm toàn bộ bằng chứng | Log có thể thiếu bước hoặc không chứng minh commit | Liên kết dữ liệu nguồn, quyết định và kết quả |
-| Cộng xác suất của các nhánh phụ thuộc nhau | Tạo mức chắc chắn không có cơ sở | Ghi quan hệ và ưu tiên theo dữ liệu thực tế |
-| Xem một cây là đầy đủ mãi mãi | Tính năng và thẩm quyền thay đổi | Cập nhật khi kiến trúc hoặc chính sách thay đổi |
+| Writing "exploit API" as the goal | Hides asset and rule-violating outcome | State the policy-violating state or effect |
+| Starting from tools or techniques | May find only one class of paths | Start from outcomes, then decompose mechanisms |
+| Treating any successful request as attack success | Accepted, pending, and final effect mean different things | Base the oracle on business evidence |
+| Assuming actor has database write access | May exceed realistic capabilities being modeled | Specify initial privileges and scope |
+| Using account-based limits to make per-person claims | Two identity concepts are not equivalent | Define beneficiary and identity-linking capability |
+| Drawing AND without noting ordering | Misses schedules the path requires | Add timelines or narratives |
+| Checking only the main API | Other channels can produce the same outcome | Trace all paths to assets and effects |
+| Adding only idempotency | Actor can use a new command or key | Enforce business-level limits too |
+| Adding only a unique key | Lifecycle may still reissue improperly | Inspect state transitions and effect history |
+| Using current logs as total evidence | Logs may miss steps or fail to prove commit | Link authoritative data, decisions, and outcomes |
+| Summing probabilities of dependent branches | Produces ungrounded certainty | Record dependencies and prioritize from real data |
+| Treating a tree as permanently complete | Features and authority evolve | Update when architecture or policy changes |
 
-## 13. Cập nhật goal analysis khi hệ thống thay đổi
+## 13. Updating Goal Analysis When the System Changes
 
-Những thay đổi sau có thể mở hoặc đóng con đường:
+The following changes can open or close paths:
 
-- Cho phép thanh toán nhiều phần hoặc kết hợp nhiều ưu đãi.
-- Thêm trạng thái chờ và xử lý qua queue.
-- Đổi chính sách hủy, refund hoặc cấp lại quyền lợi.
-- Thêm công cụ quản trị hoặc endpoint theo lô.
-- Thay nguồn danh tính, membership hoặc cách định nghĩa beneficiary.
-- Chuyển dữ liệu sang service khác.
-- Thêm cache, projection hoặc cơ chế phục hồi.
-- Thay đổi hợp đồng idempotency và xác nhận của tích hợp ngoài.
+- Allowing split payments or stacking multiple promotions.
+- Adding pending states and queue-based processing.
+- Changing cancellation, refund, or benefit-reissue policy.
+- Adding admin tools or batch endpoints.
+- Changing identity sources, membership, or beneficiary definitions.
+- Moving data to another service.
+- Adding caches, projections, or recovery mechanisms.
+- Changing idempotency and confirmation contracts of external integrations.
 
-Khi có thay đổi, xem lại cả mục tiêu lẫn predicate. Nếu chính sách cho phép cấp lại sau một loại hủy, không nên giữ nguyên oracle “một lần trong toàn bộ lịch sử” rồi báo mọi lần dùng lại hợp lệ là lỗi.
+When changes occur, review both goals and predicates. If policy allows reissuance after a specific cancellation type, do not keep an oracle saying "once in entire history" and flag every valid reuse as a bug.
 
-Ngược lại, nếu chỉ sửa giao diện mà goal predicate và các con đường ở máy chủ không đổi, không có cơ sở để kết luận mục tiêu đã bị ngăn.
+Conversely, if only the UI changes while the server-side goal predicate and paths remain unchanged, there is no basis to conclude the goal has been prevented.
 
-Một goal analysis có giá trị cần liên kết được:
+A valuable goal analysis must connect:
 
 ```text
-Mục tiêu
-→ bất biến
-→ nhánh
-→ guard hoặc cơ chế
-→ kiểm thử
-→ bằng chứng
-→ câu hỏi còn mở
+Goal
+→ invariant
+→ branch
+→ guard or mechanism
+→ test
+→ evidence
+→ open questions
 ```
 
-Quan hệ này giúp một thay đổi ở policy hoặc luồng dữ liệu chỉ ra ngay những phần cần được xem lại.
+This linkage lets a policy or data-flow change immediately highlight which parts require review.
 
-## 14. Mẫu hồ sơ phân tích mục tiêu
+## 14. Goal Analysis Record Template
 
 ```text
-Mã và tên mục tiêu:
-Phạm vi hệ thống và phiên bản:
+Goal ID and name:
+System scope and version:
 
-Tài sản:
+Asset:
 Security objective:
-Chính sách nghiệp vụ:
-Bất biến liên quan:
+Business policy:
+Related invariants:
 
 Actor:
-Danh tính và scope:
-Quyền ban đầu:
-Dữ liệu và thời điểm có thể kiểm soát:
-Những năng lực không được giả định:
+Identity and scope:
+Initial privileges:
+Controllable data and timing:
+Disallowed capability assumptions:
 
-Kết quả trái quy tắc cần đạt:
+Rule-violating outcome to achieve:
 Goal predicate:
-Nguồn bằng chứng có thẩm quyền:
+Authoritative evidence source:
 
-Các mục tiêu hỗ trợ:
-Các nhánh OR:
-Các điều kiện AND của từng nhánh:
-Thứ tự hoặc lịch cạnh tranh cần thiết:
-Ranh giới tin cậy đi qua:
+Supporting goals:
+OR branches:
+AND conditions per branch:
+Required ordering or concurrency schedule:
+Trust boundaries crossed:
 
-Giả định môi trường:
-Điểm yếu giả thuyết:
-Kênh khác dẫn tới cùng kết quả:
+Environmental assumptions:
+Hypothesized weaknesses:
+Other channels leading to the same outcome:
 
-Điểm bảo vệ ứng viên:
-Nhánh được chặn bởi từng cơ chế:
-Luồng hợp lệ vẫn phải hoạt động:
+Candidate defense points:
+Branches blocked by each mechanism:
+Valid flows that must still work:
 
-Kiểm thử và đối chứng:
-Kết quả quan sát:
-Mức chắc chắn:
-Tác động đã chứng minh và giới hạn kết luận:
-Câu hỏi còn mở:
-Điều kiện cần cập nhật phân tích:
+Tests and positive controls:
+Observed results:
+Confidence level:
+Proven impact and conclusion limits:
+Open questions:
+Triggers requiring re-analysis:
 ```
 
-Với chiến dịch C1, việc đánh giá cuối cùng cần trả lời được một câu cụ thể: cùng tài khoản B1 trong tenant T1 có thể làm hai đơn khác nhau được xác nhận hưởng một quyền lợi chỉ cấp một lần hay không, và bằng chứng nào giải thích kết luận đó.
+For campaign C1, the final evaluation must answer one concrete question: can the same account B1 in tenant T1 cause two different orders to be confirmed with a one-time benefit, and what evidence explains that conclusion?

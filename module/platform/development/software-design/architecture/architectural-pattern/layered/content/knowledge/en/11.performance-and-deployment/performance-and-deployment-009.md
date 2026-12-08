@@ -1,36 +1,36 @@
-# Mở rộng theo tải thực tế, trạng thái dùng chung và tài nguyên hạ tầng
+# Scaling Based on Real Load, Shared State, and Infrastructure Resources
 
-Một ứng dụng phân tầng có thể chạy tốt trên một máy chủ khi số người dùng còn ít, nhưng gặp vấn đề khi lưu lượng tăng, nhiều phiên làm việc đồng thời hoặc dữ liệu lớn dần. Mở rộng hệ thống không chỉ là tăng số bản sao ứng dụng. Cần xác định nút thắt đang giới hạn tốc độ, biết trạng thái nào được giữ ở đâu, và phân bổ tài nguyên cho ứng dụng, cơ sở dữ liệu cùng các dịch vụ phụ trợ.
+A layered application can run smoothly on a single server when user counts are low, yet run into trouble as traffic increases, concurrent sessions grow, or data expands. Scaling a system is not merely increasing the number of application replicas. You need to identify the bottleneck limiting throughput, know where each piece of state lives, and allocate resources for the application, database, and supporting services.
 
-Trong kiến trúc phân tầng, presentation, application, domain và data access là các ranh giới logic của mã nguồn. Khi triển khai, chúng có thể cùng nằm trong một tiến trình Spring Boot, trong khi ứng dụng được chạy thành nhiều bản sao phía sau load balancer và sử dụng cơ sở dữ liệu, cache hoặc object storage dùng chung. **Tầng logic không đồng nghĩa với máy chủ hoặc tier triển khai.** Việc nhân bản tiến trình ứng dụng cũng không tự động làm cho trạng thái trong bộ nhớ của từng tiến trình trở thành trạng thái dùng chung.
+In layered architecture, presentation, application, domain, and data access are logical boundaries in source code. At deployment time, they can run together inside a single Spring Boot process while the application scales out across multiple replicas behind a load balancer using a shared database, cache, or object storage. **A logical layer is not synonymous with a server or deployment tier.** Replicating application processes also does not automatically turn in-memory state inside each process into shared state.
 
-Bài học này trình bày cách mở rộng theo tải thực tế, tổ chức trạng thái dùng chung và quản lý tài nguyên hạ tầng trong một ứng dụng Java/Spring. Mục tiêu là chọn cách mở rộng phù hợp với bằng chứng đo đạc và đặc tính của use case, không áp dụng một cấu hình cố định cho mọi hệ thống.
+This lesson explains how to scale according to real load, organize shared state, and manage infrastructure resources in a Java/Spring application. The goal is to choose scaling approaches backed by measured evidence and use-case characteristics, rather than applying a fixed configuration to every system.
 
-## 1. Đo tải trước khi quyết định mở rộng
+## 1. Measure load before deciding to scale
 
-Một hệ thống có thể chậm vì nhiều nguyên nhân khác nhau: CPU xử lý nghiệp vụ quá tải, heap gây áp lực garbage collection, truy vấn cơ sở dữ liệu chậm, pool kết nối cạn, dịch vụ ngoài phản hồi lâu, hoặc một tác vụ đồng bộ giữ thread quá lâu. Tăng số instance chỉ có ích nếu tài nguyên được tăng thêm nằm trên đường xử lý đang bị giới hạn.
+A system can slow down for different reasons: saturated business-logic CPU, heap causing garbage collection pressure, slow database queries, exhausted connection pools, slow external services, or synchronous tasks holding threads too long. Adding instances helps only if the added resources sit on the constrained path.
 
-Trước khi thay đổi kiến trúc, hãy thu thập các chỉ số phản ánh trải nghiệm và tài nguyên:
+Before changing architecture, collect metrics reflecting user experience and resource consumption:
 
-| Nhóm đo lường | Chỉ số nên theo dõi | Câu hỏi cần trả lời |
+| Measurement group | Metrics to track | Questions to answer |
 |---|---|---|
-| Lưu lượng | Request/second, số kết nối đồng thời, tỷ lệ request theo endpoint | Hệ thống đang nhận loại tải nào và tải tăng vào thời điểm nào? |
-| Độ trễ | p50, p95, p99, thời gian theo từng dependency | Người dùng nào bị chậm và bước nào chiếm thời gian? |
-| Lỗi | HTTP 5xx, timeout, exception, retry, tỷ lệ lỗi theo dependency | Hệ thống đang quá tải hay một dịch vụ phụ thuộc đang lỗi? |
-| JVM | CPU, heap, allocation rate, GC pause, thread count | Tiến trình Java bị giới hạn bởi CPU, bộ nhớ hay thread? |
-| Database | Connection đang dùng/chờ, query latency, lock wait, CPU, I/O | Tầng dữ liệu có phải nút thắt không? |
-| Hạ tầng | CPU/memory theo container, network, disk, số replica | Tài nguyên cấp phát có phù hợp với mức sử dụng không? |
+| Traffic | Requests/second, concurrent connections, request mix by endpoint | What kind of load is the system receiving and when does it spike? |
+| Latency | p50, p95, p99, duration per dependency | Which users experience slowness and which step takes the time? |
+| Errors | HTTP 5xx, timeouts, exceptions, retries, error rate per dependency | Is the system overloaded or is a downstream dependency failing? |
+| JVM | CPU, heap, allocation rate, GC pauses, thread count | Is the Java process constrained by CPU, memory, or threads? |
+| Database | Active/pending connections, query latency, lock waits, CPU, I/O | Is the data layer the bottleneck? |
+| Infrastructure | CPU/memory per container, network, disk, replica count | Are allocated resources aligned with actual usage? |
 
-Không nên chỉ nhìn thời gian phản hồi trung bình. Trung bình có thể che khuất một nhóm request rất chậm; p95 và p99 giúp thấy phần đuôi phân phối mà người dùng dễ cảm nhận. Cũng cần phân tách độ trễ của ứng dụng với độ trễ của database hoặc dịch vụ ngoài, nếu không sẽ khó xác định nơi cần tối ưu.
+Do not look only at average response time. Averages can mask a subset of very slow requests; p95 and p99 reveal the distribution tail users notice. You must also separate application latency from database or external service latency; otherwise it is hard to tell what needs optimization.
 
-Một quy trình hữu ích là xác định mức tải mục tiêu, chạy tải đại diện, quan sát chỉ số, tìm giới hạn đầu tiên và thay đổi từng yếu tố. Sau mỗi thay đổi, đo lại cùng kịch bản. Kết quả đo trong môi trường thử nghiệm chỉ có ý nghĩa khi dữ liệu, cấu hình, loại request và giới hạn tài nguyên gần với môi trường triển khai dự kiến.
+A practical workflow is to define a target load level, run representative traffic, observe metrics, find the first limit hit, and change one factor at a time. After each change, re-measure using the exact same scenario. Test-environment measurements are meaningful only when data, configuration, request mix, and resource limits resemble the target deployment environment.
 
-## 2. Mở rộng dọc và mở rộng ngang
+## 2. Vertical scaling and horizontal scaling
 
-Có hai hướng cơ bản để tăng khả năng xử lý:
+There are two fundamental ways to increase processing capacity:
 
-- **Mở rộng dọc (vertical scaling):** tăng CPU, bộ nhớ, IOPS hoặc năng lực của một máy chủ/instance. Cách này thường dễ thực hiện và không đòi hỏi thay đổi nhiều về ứng dụng, nhưng bị giới hạn bởi cấu hình máy và có thể làm một điểm lỗi tập trung lớn hơn.
-- **Mở rộng ngang (horizontal scaling):** chạy nhiều instance ứng dụng và phân phối request qua load balancer. Cách này có thể tăng năng lực tổng thể và hỗ trợ thay instance khi triển khai, nhưng yêu cầu quản lý trạng thái dùng chung, kết nối dữ liệu, tính lặp an toàn và các dependency phía sau.
+- **Vertical scaling:** increasing CPU, memory, IOPS, or capacity of a single server/instance. This is usually easy to apply without major application changes, yet is bounded by machine limits and can enlarge a single point of failure.
+- **Horizontal scaling:** running multiple application instances and distributing requests via a load balancer. This increases aggregate capacity and supports rolling instance replacements, yet requires managing shared state, data connections, safe retries/idempotency, and downstream dependencies.
 
 ```mermaid
 flowchart TB
@@ -49,36 +49,36 @@ flowchart TB
     App3 --> Files
 ```
 
-Trong sơ đồ, mỗi instance có bộ nhớ và thread riêng, còn database, cache/session store và object storage là các dịch vụ được nhiều instance sử dụng. Các tầng logic vẫn tồn tại bên trong từng ứng dụng. Có thể bắt đầu bằng một instance lớn hơn, sau đó chuyển sang nhiều instance khi cần tính sẵn sàng hoặc năng lực xử lý lớn hơn. Không có yêu cầu mọi ứng dụng phải scale ngang ngay từ đầu.
+In this diagram, each instance has its own memory and threads, while the database, cache/session store, and object storage are services shared across instances. Logical layers still exist inside each application instance. You can start with a larger single instance, then move to multiple instances when higher availability or throughput is required. There is no requirement for every application to scale horizontally from day one.
 
-### Khi nào thêm instance có ích?
+### When does adding instances help?
 
-Scale ngang thường có ích khi CPU hoặc năng lực xử lý của ứng dụng là nút thắt, request có thể phân phối độc lập, và database cùng các dependency phía sau còn đủ khả năng đáp ứng. Nếu database đã ở mức bão hòa, tăng từ hai lên mười instance có thể làm số truy vấn đồng thời tăng mạnh và khiến hệ thống chậm hơn.
+Horizontal scaling usually helps when application CPU or processing capacity is the bottleneck, requests can be distributed independently, and the database plus downstream dependencies have headroom. If the database is already saturated, scaling from two to ten instances can surge concurrent queries and make the system slower.
 
-Scale dọc có thể phù hợp khi một tiến trình cần nhiều heap hoặc CPU hơn, hoặc khi việc vận hành nhiều instance chưa đem lại lợi ích tương xứng. Cần kiểm tra giới hạn của máy ảo/container và khả năng chịu lỗi: một máy lớn hơn không thay thế được tính sẵn sàng nếu toàn bộ dịch vụ vẫn phụ thuộc vào một điểm duy nhất.
+Vertical scaling can fit when a process needs more heap or CPU, or when operating multiple instances does not yet pay off. Check VM/container limits and fault tolerance: a larger machine does not replace high availability if the entire service still depends on a single point of failure.
 
-## 3. Thiết kế ứng dụng để chạy nhiều instance
+## 3. Designing applications to run across multiple instances
 
-Để nhiều instance cùng xử lý request, phần xử lý thông thường nên có thể chạy trên bất kỳ instance nào. Controller và service Spring mặc định thường là singleton trong application context. Điều đó không có nghĩa chúng được phép giữ trạng thái nghiệp vụ thay đổi theo từng người dùng trong field của bean.
+For multiple instances to serve requests interchangeably, normal processing should be able to run on any instance. Spring controllers and services are singletons in the application context by default. That does not mean they are allowed to hold mutable per-user business state in bean fields.
 
-Ví dụ không an toàn khi có nhiều request đồng thời:
+Unsafe example under concurrent requests:
 
 ```java
 @Service
 class CheckoutService {
-    private String currentCustomerId; // Trạng thái dùng chung giữa các request
+    private String currentCustomerId; // Shared state across requests
 
     public Receipt checkout(String customerId, Cart cart) {
         this.currentCustomerId = customerId;
-        // Một request khác có thể ghi đè field trước khi xử lý xong.
+        // Another request can overwrite this field before processing completes.
         return createReceipt(currentCustomerId, cart);
     }
 }
 ```
 
-Field `currentCustomerId` thuộc về bean dùng chung, vì vậy hai request có thể ghi đè dữ liệu của nhau ngay cả khi chỉ có một instance. Khi chạy nhiều instance, mỗi bản sao lại có một giá trị riêng, khiến trạng thái không nhất quán giữa các request.
+The `currentCustomerId` field belongs to a shared singleton bean, so two requests can overwrite each other's data even with a single instance. Across multiple instances, each replica holds a different value, making state inconsistent across requests.
 
-Hãy truyền dữ liệu theo tham số và giữ service stateless đối với trạng thái request:
+Pass data via parameters and keep services stateless with respect to request state:
 
 ```java
 @Service
@@ -89,30 +89,30 @@ class CheckoutService {
 }
 ```
 
-Các đối tượng thay đổi trong quá trình xử lý nên có phạm vi rõ ràng, không lưu vào field singleton. Dùng immutable object khi phù hợp, tránh chia sẻ mutable collection giữa request và để trạng thái lâu dài trong nơi lưu trữ được thiết kế cho mục đích đó.
+Objects mutated during processing should have explicit scope and never be stored in singleton fields. Use immutable objects when suitable, avoid sharing mutable collections across requests, and keep durable state in stores designed for that purpose.
 
-Không phải mọi trạng thái đều phải đưa ra ngoài tiến trình. Dữ liệu tạm thời chỉ dùng trong một lần gọi có thể ở biến cục bộ; cache cục bộ có thể phù hợp cho dữ liệu có thể tái tạo và chấp nhận độ trễ đồng bộ. Cần phân biệt rõ dữ liệu tạm, cache, trạng thái phiên và dữ liệu nghiệp vụ bền vững.
+Not all state must live outside the process. Temporary data used only within one call can stay in local variables; local caches can suit reproducible data that tolerates sync lag. Clearly distinguish transient data, cache, session state, and durable business data.
 
-## 4. Phân loại trạng thái và chọn nơi lưu
+## 4. Classifying state and choosing where to store it
 
-Trước khi nhân bản ứng dụng, hãy kiểm kê trạng thái đang được giữ ở đâu và ai cần truy cập nó:
+Before replicating an application, inventory where state currently resides and who needs access to it:
 
-| Loại trạng thái | Ví dụ | Nơi lưu thường phù hợp |
+| State category | Examples | Typically suitable storage |
 |---|---|---|
-| Trạng thái trong một request | Request DTO, kết quả tính toán tạm | Biến cục bộ hoặc đối tượng theo request |
-| Trạng thái phiên người dùng | Session đăng nhập, thông tin luồng nhiều bước | Shared session store hoặc token phù hợp với mô hình xác thực |
-| Dữ liệu nghiệp vụ bền vững | Đơn hàng, số dư, thông tin khách hàng | Database hoặc kho dữ liệu có tính bền vững |
-| Cache có thể tái tạo | Kết quả đọc thường xuyên, cấu hình ít thay đổi | Cache cục bộ hoặc distributed cache tùy yêu cầu nhất quán |
-| Tệp người dùng | Ảnh, tài liệu, bản xuất báo cáo | Object storage hoặc file service dùng chung |
-| Công việc nền | Email cần gửi, tác vụ cần retry, sự kiện tích hợp | Message broker, bảng outbox hoặc job store bền vững |
+| Per-request state | Request DTOs, intermediate calculation results | Local variables or request-scoped objects |
+| User session state | Login session, multi-step flow data | Shared session store or tokens matching the auth model |
+| Durable business data | Orders, balances, customer profiles | Database or durable data store |
+| Reproducible cache | Frequently read views, rarely changing config | Local cache or distributed cache depending on consistency needs |
+| User files | Images, documents, exported reports | Shared object storage or file service |
+| Background jobs | Emails to send, tasks needing retries, integration events | Message broker, outbox table, or durable job store |
 
-Một lựa chọn lưu trữ cần cân nhắc độ bền, phạm vi chia sẻ, độ trễ, tính nhất quán, chi phí và cách phục hồi. Không nên dùng cache làm nơi lưu duy nhất cho dữ liệu nghiệp vụ quan trọng nếu mất cache đồng nghĩa mất dữ liệu.
+Storage choices must weigh durability, sharing scope, latency, consistency, cost, and recovery. Never use a cache as the sole store for critical business data if losing the cache means losing data.
 
-### Session không nên chỉ tồn tại trong bộ nhớ của một instance
+### Sessions should not live solely in one instance's memory
 
-Nếu ứng dụng lưu session trong bộ nhớ tiến trình, request tiếp theo của cùng người dùng có thể được load balancer chuyển sang instance khác và không tìm thấy session. Có thể cấu hình sticky session để một người dùng thường xuyên quay lại cùng instance, nhưng đây là cách giảm triệu chứng và có giới hạn: instance hỏng thì session cục bộ mất, việc scale hoặc phân phối tải kém linh hoạt hơn.
+If an application stores sessions in process memory, the next request from the same user can be routed by the load balancer to another instance and lose the session. Sticky sessions can be configured to route a user back to the same instance, yet this is a symptom workaround with limits: if an instance crashes, local sessions are lost, and scaling or load distribution becomes less flexible.
 
-Với ứng dụng cần session chia sẻ, có thể dùng Spring Session kết hợp Redis hoặc JDBC. Ví dụ cấu hình phụ thuộc starter và phiên bản Spring tương ứng:
+For apps requiring shared sessions, use Spring Session backed by Redis or JDBC. Example configuration with the corresponding Spring Boot starter and version:
 
 ```yaml
 spring:
@@ -124,13 +124,13 @@ spring:
       port: 6379
 ```
 
-Các instance đọc/ghi session qua cùng một store. Cần thiết lập timeout, chính sách hết hạn, bảo mật kết nối, khả năng dự phòng và giới hạn kích thước session. Không nên lưu cả object đồ sộ hoặc dữ liệu nhạy cảm không cần thiết trong session. Với API stateless sử dụng access token, server có thể không cần lưu session cho mỗi client; tuy vậy, các nhu cầu thu hồi token, đăng xuất toàn cục hoặc lưu refresh token vẫn có thể cần trạng thái phía server.
+Instances read/write sessions through the same store. Configure timeouts, expiration policies, connection security, redundancy, and session size limits. Avoid storing bloated objects or unnecessary sensitive data in sessions. For stateless APIs using access tokens, the server may not need per-client session state; however, token revocation, global logout, or refresh token storage may still require server-side state.
 
-## 5. Cache dùng chung và tính nhất quán
+## 5. Shared cache and consistency
 
-Cache giúp giảm số lần đọc từ nguồn dữ liệu chậm hơn. Cache cục bộ trong một instance dễ triển khai, nhưng mỗi instance có bản sao riêng. Khi một instance cập nhật hoặc xóa cache, các instance khác có thể vẫn giữ giá trị cũ. Distributed cache như Redis cho phép nhiều instance cùng truy cập một vùng cache, nhưng bổ sung độ trễ mạng, vận hành và yêu cầu xử lý lỗi cache.
+Caching reduces reads against slower data sources. A local in-instance cache is simple to deploy, yet each instance holds its own copy. When one instance updates or evicts the cache, other instances may still hold stale values. A distributed cache such as Redis lets multiple instances share a cache space, though it adds network latency, operational overhead, and cache failure handling.
 
-Ví dụ với Spring Cache:
+Example with Spring Cache:
 
 ```java
 @Service
@@ -149,45 +149,45 @@ class ProductQueryService {
 
     @CacheEvict(cacheNames = "product", key = "#productId")
     public void evict(String productId) {
-        // Xóa cache sau khi dữ liệu nguồn được cập nhật thành công.
+        // Evict cache after source data updates successfully.
     }
 }
 ```
 
-Đoạn mã chỉ minh họa annotation; để cache được chia sẻ giữa các instance, cần cấu hình `CacheManager` dùng Redis hoặc một provider phân tán khác. Nếu không cấu hình provider đó, cache có thể là cache cục bộ trong từng tiến trình. Cũng cần thiết kế thứ tự cập nhật dữ liệu và xóa cache sao cho lỗi không làm cache giữ giá trị cũ quá lâu.
+This snippet illustrates annotations only; to share caches across instances, configure a `CacheManager` backed by Redis or another distributed provider. Without such a provider, caching may remain local per process. Also design the order of data updates and cache evictions so failures do not leave stale cache entries lingering too long.
 
-Các quyết định quan trọng khi dùng cache:
+Key decisions when caching:
 
-- **TTL:** dữ liệu tồn tại bao lâu trước khi tự hết hạn. TTL ngắn giảm thời gian giữ dữ liệu cũ nhưng tăng lượt đọc nguồn.
-- **Invalidation:** khi nào xóa hoặc cập nhật cache sau thay đổi nghiệp vụ. Invalidation khó hơn cache read-only vì có nhiều đường ghi dữ liệu.
-- **Cache key:** phải chứa mọi yếu tố làm thay đổi kết quả, như tenant, ngôn ngữ, quyền truy cập hoặc phiên bản dữ liệu nếu có liên quan.
-- **Cache stampede:** nhiều request cùng làm mới một key hết hạn có thể dồn tải lên database. Có thể dùng single-flight, khóa có thời hạn, làm mới trước khi hết hạn hoặc stale-while-revalidate tùy mức chấp nhận dữ liệu cũ.
-- **Cache failure:** xác định khi cache không khả dụng thì request sẽ fallback, trả lỗi hay từ chối có kiểm soát. Fallback đồng loạt vào database có thể tạo thêm tải đúng lúc hệ thống đang gặp sự cố.
+- **TTL:** how long entries live before expiring. Shorter TTLs limit stale windows while increasing origin reads.
+- **Invalidation:** when to evict or update cache entries after business changes. Invalidation is harder than read-only caching when multiple write paths exist.
+- **Cache key:** must include every factor affecting output, such as tenant, locale, access permissions, or data version if relevant.
+- **Cache stampede:** many requests refreshing an expired key simultaneously can hammer the database. Use single-flight, timed locks, proactive refresh before expiry, or stale-while-revalidate depending on staleness tolerance.
+- **Cache failure:** define whether requests fall back, fail, or reject cleanly when the cache is unavailable. Unchecked mass fallback to the database can overload it precisely during an incident.
 
-Cache không thay thế cơ chế bảo vệ dữ liệu. Với dữ liệu nhạy cảm hoặc phụ thuộc quyền, phải đảm bảo cache key và chính sách truy cập không làm lộ dữ liệu giữa người dùng hoặc tenant.
+Caching does not replace data protection. For sensitive or permission-scoped data, ensure cache keys and access checks never leak data across users or tenants.
 
-## 6. Tệp và công việc nền trong môi trường nhiều instance
+## 6. Files and background jobs in multi-instance environments
 
-Nếu một instance ghi tệp tải lên vào thư mục local, instance khác có thể không đọc được tệp đó. Tệp cũng có thể mất khi container bị thay thế hoặc máy chủ bị thu hồi. Với nhiều instance, thường nên lưu tệp vào object storage hoặc file service dùng chung, còn database lưu metadata và tham chiếu.
+If one instance writes uploaded files to a local directory, other instances cannot read them. Files are also lost when containers are replaced or hosts recycled. With multiple instances, store files in shared object storage or a file service, while storing metadata and references in the database.
 
-Một luồng tải tệp có thể gồm:
+A file upload flow might look like:
 
-1. Application service xác thực người dùng và kiểm tra quyền tải tệp.
-2. Adapter storage ghi nội dung vào object storage bằng khóa hoặc đường dẫn duy nhất.
-3. Application lưu metadata, chủ sở hữu, loại nội dung, kích thước và storage key vào database.
-4. Khi tải xuống, ứng dụng kiểm tra quyền rồi đọc qua adapter hoặc cấp URL có thời hạn theo chính sách.
+1. The application service authenticates the user and checks upload permissions.
+2. The storage adapter writes content to object storage under a unique key or path.
+3. The application persists metadata, owner, content type, size, and storage key in the database.
+4. On download, the application checks permissions and either streams through the adapter or issues a time-limited URL per policy.
 
-Nếu bước ghi storage thành công nhưng transaction database thất bại, có thể xuất hiện tệp mồ côi. Cần có quy trình bù trừ hoặc job dọn dẹp dựa trên metadata và tuổi tệp. Không nên giả định transaction database có thể rollback thao tác object storage.
+If the storage write succeeds while the database transaction fails, orphan files can appear. Plan a compensating step or cleanup job based on metadata and file age. Do not assume a database transaction can roll back an object storage write.
 
-Tác vụ nền cũng không nên dựa vào một scheduler cục bộ chạy trên tất cả instance mà không có cơ chế phối hợp. Khi có ba replica, một `@Scheduled` job có thể chạy ba lần. Nếu tác vụ phải chạy đúng một lần theo khóa nghiệp vụ, hãy dùng distributed lock có lease và xử lý an toàn khi lock hết hạn, hoặc thiết kế job có thể chạy lặp mà không gây tác dụng phụ trùng. Message broker, hàng đợi công việc hoặc transactional outbox có thể giúp phân phối và retry công việc giữa các instance.
+Background jobs also must not rely on a local scheduler running independently on every instance without coordination. With three replicas, a `@Scheduled` job may run three times. If a job must run once per business key, use a distributed lock with a lease and safe lease-expiry handling, or design the job to be idempotent without duplicate side effects. Message brokers, job queues, or transactional outboxes help distribute and retry work across instances.
 
-Với message broker, cần giả định message có thể được giao lại. Consumer nên idempotent: xử lý cùng một message nhiều lần không tạo nhiều khoản thanh toán, email hoặc bản ghi ngoài ý muốn. Có thể lưu message ID đã xử lý, dùng unique constraint hoặc dùng idempotency key của hệ thống đích. “Exactly once” xuyên nhiều hệ thống thường không được bảo đảm chỉ bằng cấu hình broker; thiết kế nghiệp vụ vẫn phải chịu được retry và lỗi giữa các bước.
+With message brokers, assume messages can be redelivered. Consumers should be idempotent: processing the same message multiple times must not produce duplicate charges, emails, or records. You can track processed message IDs, enforce unique constraints, or pass idempotency keys to downstream systems. "Exactly-once" across multiple systems is rarely guaranteed by broker settings alone; business design must still tolerate retries and mid-step failures.
 
-## 7. Quản lý connection pool và tài nguyên database
+## 7. Managing connection pools and database resources
 
-Mỗi instance ứng dụng thường có pool kết nối database riêng, ví dụ HikariCP trong Spring Boot. Nếu một instance được cấu hình tối đa 20 kết nối và triển khai 8 replica, tổng số kết nối tiềm năng từ ứng dụng có thể lên tới 160, chưa tính worker, tác vụ quản trị và các ứng dụng khác. Tăng replica mà không tính tổng pool có thể làm database hết kết nối trước khi CPU ứng dụng đạt giới hạn.
+Each application instance usually owns its own database connection pool, such as HikariCP in Spring Boot. If one instance is configured for up to 20 connections and 8 replicas run, potential connections from the application alone reach 160, excluding workers, admin tasks, and other apps. Scaling replicas without summing pool limits can exhaust database connections before application CPU saturates.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 spring:
@@ -200,102 +200,102 @@ spring:
       max-lifetime: 1800000
 ```
 
-Các con số chỉ là giá trị minh họa, không phải khuyến nghị dùng nguyên trạng. Cần chọn pool size dựa trên khả năng database, số replica tối đa, thời gian truy vấn, số luồng xử lý và các workload khác. Pool quá nhỏ gây hàng đợi ở ứng dụng; pool quá lớn làm database chịu quá nhiều truy vấn đồng thời, context switching và tranh chấp tài nguyên.
+These values are illustrative, not universal defaults. Size pools based on database capacity, maximum replica count, query duration, worker threads, and competing workloads. Too small a pool queues requests in the app; too large a pool subjects the database to excessive concurrent queries, context switching, and resource contention.
 
-Ước lượng ban đầu:
+Initial estimate:
 
 \[
-\text{Tổng kết nối tối đa} \approx
-\text{Số replica} \times \text{maximumPoolSize mỗi replica}
+\text{Max total connections} \approx
+\text{Replica count} \times \text{maximumPoolSize per replica}
 \]
 
-Đây là giới hạn cấu hình có thể đạt tới, không phải số kết nối luôn được mở. Khi autoscaling, hãy tính theo số replica tối đa chứ không chỉ số replica trung bình. Dành phần năng lực cho migration, báo cáo, tác vụ nền và công cụ vận hành. Theo dõi connection acquisition time, active/idle/pending connections và database load để điều chỉnh.
+This represents the configurable upper bound, not always-open connections. With autoscaling, calculate using maximum replica count rather than average replicas. Reserve headroom for migrations, reporting, background jobs, and operational tools. Monitor connection acquisition time, active/idle/pending connections, and database load to tune further.
 
-Ngoài database connection, mỗi replica còn tiêu thụ heap, direct memory, thread, file descriptor và network socket. Container memory limit cần đủ cho heap cùng native memory, metaspace, thread stack và buffer; đặt `-Xmx` bằng toàn bộ giới hạn container có thể khiến tiến trình bị OOM kill dù heap chưa đầy. CPU limit quá thấp có thể gây throttling và làm p95 tăng. Cần quan sát tài nguyên ở cả JVM và container.
+Beyond database connections, each replica consumes heap, direct memory, threads, file descriptors, and network sockets. Container memory limits must cover heap plus native memory, metaspace, thread stacks, and buffers; setting `-Xmx` equal to the full container limit can trigger OOM kills even before the heap fills. Overly tight CPU limits cause throttling and spike p95. Observe resources at both JVM and container layers.
 
-## 8. Giới hạn tài nguyên và bảo vệ hệ thống khi quá tải
+## 8. Resource limits and overload protection
 
-Khi tải vượt khả năng xử lý, hệ thống cần có cách từ chối hoặc làm chậm công việc có kiểm soát. Nếu mọi request đều chờ vô hạn ở database hoặc API ngoài, số thread và request đang chờ có thể tăng liên tục, cuối cùng làm toàn bộ ứng dụng không còn phản hồi.
+When load exceeds capacity, the system needs a controlled way to shed or slow work. If every request waits indefinitely on the database or an external API, waiting threads and queued requests pile up until the entire application becomes unresponsive.
 
-Một số cơ chế thường dùng:
+Common mechanisms:
 
-- Timeout hữu hạn cho truy vấn, HTTP client và thao tác chờ tài nguyên.
-- Giới hạn số request đồng thời hoặc kích thước hàng đợi để tránh tích tụ vô hạn.
-- Bulkhead để cô lập tài nguyên của dependency chậm, ví dụ giới hạn số request đồng thời tới cổng thanh toán.
-- Circuit breaker để tạm ngừng gọi dependency đang lỗi liên tục và cho hệ thống thời gian phục hồi.
-- Retry có giới hạn, backoff và jitter; chỉ retry lỗi tạm thời và thao tác an toàn khi lặp.
-- Rate limiting để bảo vệ API khỏi một client hoặc nhóm client tạo tải quá lớn.
-- Backpressure hoặc cơ chế queue có giới hạn cho công việc có thể xử lý bất đồng bộ.
+- Finite timeouts on queries, HTTP clients, and resource acquisitions.
+- Bounded concurrent requests or queue sizes to prevent unbounded buildup.
+- Bulkheads to isolate resources for slow dependencies, such as capping concurrent calls to a payment gateway.
+- Circuit breakers to pause calls to a continuously failing dependency and give it time to recover.
+- Bounded retries with backoff and jitter; retry only transient errors and retry-safe operations.
+- Rate limiting to protect APIs from a single client or client group generating excessive load.
+- Backpressure or bounded queues for work that can be processed asynchronously.
 
-Không nên retry mọi lỗi hoặc retry ngay lập tức ở mọi tầng. Nhiều lớp cùng retry có thể nhân số lần gọi lên rất lớn. Cần chọn một nơi chịu trách nhiệm retry cho từng loại thao tác, giới hạn tổng thời gian và bảo đảm idempotency khi thao tác có tác dụng phụ.
+Do not retry every error or retry immediately at every layer. Multiple layers retrying multiply call volume dramatically. Pick one layer responsible for retrying each operation type, bound total duration, and guarantee idempotency when operations have side effects.
 
-## 9. Autoscaling theo tín hiệu phù hợp
+## 9. Autoscaling on the right signals
 
-Autoscaling điều chỉnh số replica theo tải hoặc tín hiệu vận hành. CPU là tín hiệu phổ biến, nhưng không phải lúc nào cũng phản ánh đúng nhu cầu. Ứng dụng có thể chờ database hoặc API ngoài trong khi CPU thấp; khi đó scale theo CPU có thể không giải quyết được độ trễ. Ngược lại, tăng replica khi database đang quá tải có thể làm tình hình tệ hơn.
+Autoscaling adjusts replica count based on load or operational signals. CPU is a common signal, yet it does not always reflect actual demand. An application may be waiting on the database or external APIs while CPU stays low; scaling on CPU will not fix that latency. Conversely, adding replicas when the database is overloaded can worsen the outage.
 
-Có thể kết hợp nhiều tín hiệu:
+Combine multiple signals:
 
-| Tín hiệu | Khi nào hữu ích | Điều cần kiểm tra |
+| Signal | When useful | What to check |
 |---|---|---|
-| CPU utilization | Request tiêu tốn CPU và xử lý có thể phân phối | CPU throttling, giới hạn container, workload nền |
-| Request rate hoặc số request đang chạy | Tải web tăng rõ rệt | Mức độ phức tạp khác nhau giữa endpoint |
-| Queue depth và tuổi message lâu nhất | Tác vụ nền đang tích tụ | Tốc độ consumer, giới hạn broker và khả năng downstream |
-| Độ trễ p95/p99 | Trải nghiệm người dùng xấu đi | Độ trễ có do ứng dụng hay dependency phía sau |
-| Số connection chờ database | Pool bị nghẽn | Database có đủ năng lực nhận thêm connection hay không |
+| CPU utilization | Requests are CPU-bound and work is distributable | CPU throttling, container limits, background workloads |
+| Request rate or active requests | Web traffic spikes noticeably | Varying complexity across endpoints |
+| Queue depth and oldest message age | Background jobs are backing up | Consumer speed, broker limits, and downstream capacity |
+| p95/p99 latency | User experience degrades | Whether latency comes from the app or downstream dependencies |
+| Pending database connections | Pool is congested | Whether the database has capacity for additional connections |
 
-Đặt ngưỡng scale có hysteresis hoặc thời gian ổn định để tránh replica tăng giảm liên tục. Cần có thời gian khởi động, readiness probe và giới hạn replica tối đa. Scale down cũng phải cho request đang chạy hoàn tất hoặc đóng kết nối có kiểm soát. Với job consumer, scale theo queue depth nhưng vẫn phải tôn trọng giới hạn throughput của database và hệ thống đích.
+Configure scaling thresholds with hysteresis or stabilization windows to avoid flapping replicas up and down. Account for startup time, readiness probes, and maximum replica caps. Scale-down must also let in-flight requests finish or close connections gracefully. For job consumers, scale on queue depth while still respecting database and downstream throughput limits.
 
-## 10. Triển khai nhiều instance an toàn
+## 10. Safe multi-instance deployment
 
-Một ứng dụng chạy nhiều replica cần được triển khai theo cách hỗ trợ instance khởi động, sẵn sàng nhận tải và dừng mà không làm mất công việc đang xử lý. Một số thực hành thường gặp:
+An application running multiple replicas must deploy in a way that lets instances start, become ready for traffic, and shut down without dropping in-flight work. Common practices:
 
-- **Readiness check:** chỉ đưa instance vào load balancer sau khi ứng dụng đã khởi tạo và có thể phục vụ request theo điều kiện đã chọn.
-- **Liveness check:** phát hiện tiến trình bị kẹt hoặc không thể phục hồi; không nên biến lỗi tạm thời của một dependency thành việc khởi động lại liên tục mọi replica.
-- **Graceful shutdown:** ngừng nhận request mới, chờ request đang chạy trong giới hạn thời gian, đóng pool và tài nguyên đúng cách.
-- **Cấu hình bên ngoài:** endpoint, credential và giới hạn tài nguyên được truyền qua môi trường hoặc secret store; tránh đóng cứng vào image.
-- **Migration tương thích:** triển khai thay đổi schema theo hướng có thể cùng tồn tại với phiên bản ứng dụng cũ trong giai đoạn rolling deployment, thường dùng quy trình expand-and-contract.
-- **Log và trace có định danh instance:** giúp nối request qua nhiều replica và xác định nguồn phát sinh lỗi.
+- **Readiness checks:** add an instance to the load balancer only after startup completes and required serving conditions pass.
+- **Liveness checks:** detect wedged or unrecoverable processes; avoid turning a transient dependency outage into continuous restarts across every replica.
+- **Graceful shutdown:** stop accepting new requests, allow in-flight requests a bounded window to finish, and close pools and resources cleanly.
+- **Externalized configuration:** pass endpoints, credentials, and resource limits via environment or secret stores; avoid baking them into images.
+- **Compatible migrations:** roll out schema changes that coexist with the older application version during rolling deployments, commonly using expand-and-contract.
+- **Instance-tagged logs and traces:** correlate requests across replicas and locate which instance emitted an error.
 
-Không nên lưu tệp quan trọng hoặc trạng thái phiên duy nhất trên filesystem/container local nếu instance có thể bị thay thế. Cũng cần kiểm tra tác vụ khởi động như database migration: nếu mọi replica cùng chạy migration đồng thời, cần cơ chế khóa hoặc tách migration thành bước triển khai riêng.
+Never store critical files or sole session state on a local container/instance filesystem when instances can be replaced. Also inspect startup tasks such as database migrations: if every replica runs migrations simultaneously, use locking or extract migrations into a dedicated deployment step.
 
-## 11. Kiểm thử khả năng mở rộng
+## 11. Testing scalability
 
-Kiểm thử chức năng thông thường không cho biết ứng dụng chịu được bao nhiêu tải. Có thể dùng nhiều loại kiểm thử tải với mục tiêu khác nhau:
+Functional tests do not tell you how much load an application can sustain. Use different load-test types for distinct goals:
 
-| Loại kiểm thử | Mục đích | Ví dụ |
+| Test type | Purpose | Example |
 |---|---|---|
-| Load test | Đo hành vi ở mức tải dự kiến | 300 request/giây với phân bố endpoint gần thực tế |
-| Stress test | Tìm giới hạn và cách hệ thống suy giảm | Tăng tải từng bước cho đến khi độ trễ/lỗi vượt ngưỡng |
-| Spike test | Quan sát khi tải tăng đột ngột | Lưu lượng tăng gấp nhiều lần trong thời gian ngắn |
-| Soak test | Phát hiện vấn đề tích lũy theo thời gian | Chạy tải ổn định nhiều giờ để tìm memory leak hoặc cạn pool |
-| Failover test | Xác nhận khả năng phục hồi khi một thành phần mất | Dừng một replica hoặc làm cache tạm thời không khả dụng |
+| Load test | Measure behavior at expected load | 300 requests/second with realistic endpoint distribution |
+| Stress test | Find limits and degradation modes | Step up load until latency/errors breach thresholds |
+| Spike test | Observe sudden traffic bursts | Traffic jumps several-fold over a short window |
+| Soak test | Catch time-accumulating issues | Run steady load for hours to spot memory leaks or pool exhaustion |
+| Failover test | Verify resilience when a component drops | Terminate a replica or make cache temporarily unavailable |
 
-Kịch bản nên bao gồm cả request đọc và ghi, dữ liệu có kích thước thực tế, cache lạnh/nóng, phiên người dùng, tác vụ nền và lỗi dependency. Đo p95/p99, tỷ lệ lỗi, CPU, heap/GC, pool database, queue depth và throughput. Một bài test chỉ đo endpoint đơn giản trong khi bỏ qua database hoặc dịch vụ ngoài thường không phản ánh khả năng của hệ thống thật.
+Scenarios should cover both read and write requests, realistic data sizes, cold/warm caches, user sessions, background jobs, and dependency failures. Measure p95/p99, error rate, CPU, heap/GC, database pools, queue depth, and throughput. A test hitting one trivial endpoint while bypassing the database or external services rarely reflects real system capacity.
 
-Sau khi thêm replica, hãy xác nhận throughput tăng trong khi database, cache và dependency khác vẫn nằm trong giới hạn. Nếu throughput không tăng hoặc p99 xấu đi, hãy kiểm tra nút thắt tiếp theo thay vì tiếp tục tăng số instance.
+After adding replicas, verify throughput increases while the database, cache, and other dependencies stay within bounds. If throughput fails to scale or p99 worsens, look for the next bottleneck instead of adding more instances.
 
-## 12. Ví dụ chọn phương án theo tình huống
+## 12. Scenario-based selection examples
 
-| Tình huống quan sát được | Hướng xử lý có thể xem xét | Lý do và giới hạn |
+| Observed situation | Option to consider | Rationale and caveats |
 |---|---|---|
-| CPU ứng dụng cao, database còn dư năng lực | Tối ưu phần tính toán hoặc tăng replica | Công việc có thể phân phối; cần xác nhận không có state cục bộ phụ thuộc instance |
-| Heap tăng theo số request, GC pause dài | Tìm object giữ tham chiếu, giảm dữ liệu tải, xem lại cache và tăng memory nếu có cơ sở | Tăng heap có thể trì hoãn chứ không sửa memory leak |
-| Thread chờ database, pool pending tăng | Tối ưu query/transaction và điều chỉnh pool theo giới hạn database | Tăng replica có thể làm tổng connection vượt năng lực DB |
-| Request chậm do API đối tác | Timeout, bulkhead, circuit breaker, cache hoặc xử lý bất đồng bộ | Thêm instance không làm đối tác phản hồi nhanh hơn |
-| Người dùng mất session khi request sang replica khác | Dùng shared session store hoặc thiết kế xác thực stateless phù hợp | Sticky session có giới hạn về failover và phân phối tải |
-| Tệp upload không đọc được từ replica khác | Chuyển sang object storage hoặc file service dùng chung | Filesystem local không phải kho chia sẻ giữa các instance |
-| Scheduled job chạy lặp khi tăng replica | Dùng scheduler có phối hợp hoặc thiết kế job idempotent | Mỗi tiến trình có thể kích hoạt lịch riêng |
+| High app CPU, database has headroom | Optimize computation or add replicas | Work is distributable; verify no instance-local state dependencies |
+| Heap grows with requests, long GC pauses | Find retained object references, cut loaded data, review caches, add memory if justified | Larger heap can delay rather than fix memory leaks |
+| Threads waiting on DB, pool pending rises | Optimize queries/transactions and size pools to DB limits | Adding replicas can push total connections past DB capacity |
+| Slow requests due to partner API | Timeouts, bulkheads, circuit breakers, caching, or async processing | Adding instances does not make the partner respond faster |
+| Users lose sessions across replicas | Use a shared session store or suitable stateless auth | Sticky sessions have failover and load-balancing limits |
+| Uploaded files unreadable from other replicas | Move to shared object storage or file service | Local filesystems are not shared across instances |
+| Scheduled jobs run repeatedly when scaling out | Use coordinated scheduler or idempotent job design | Each process may trigger its own schedule |
 
-## 13. Nguyên tắc ra quyết định
+## 13. Decision-making principles
 
-Khi chuẩn bị mở rộng một ứng dụng phân tầng, hãy trả lời lần lượt các câu hỏi:
+When preparing to scale a layered application, answer these questions in order:
 
-1. Tải thực tế tăng ở endpoint, tác vụ hay dependency nào? Có số đo p95/p99, throughput và lỗi để chứng minh không?
-2. Nút thắt là CPU, memory, thread, database, network hay hệ thống ngoài?
-3. Trạng thái nào đang nằm trong bộ nhớ instance? Nó là trạng thái request, session, cache hay dữ liệu nghiệp vụ bền vững?
-4. Nếu thêm replica, những trạng thái nào phải được chia sẻ qua database, session store, cache, object storage hoặc message broker?
-5. Tổng connection pool, thread và memory ở mức replica tối đa có nằm trong năng lực hạ tầng không?
-6. Khi dependency chậm hoặc mất kết nối, ứng dụng có timeout, giới hạn hàng đợi, retry có kiểm soát và phục hồi an toàn không?
-7. Kịch bản kiểm thử tải nào chứng minh thay đổi thực sự cải thiện throughput, độ trễ và tỷ lệ lỗi?
+1. Where is real load rising—which endpoints, jobs, or dependencies? Do p95/p99, throughput, and error metrics confirm it?
+2. Is the bottleneck CPU, memory, threads, database, network, or external systems?
+3. What state currently lives in instance memory? Is it per-request state, session, cache, or durable business data?
+4. When adding replicas, which state must be shared via database, session store, cache, object storage, or message broker?
+5. Do aggregate connection pools, threads, and memory at maximum replica count fit infrastructure limits?
+6. When dependencies slow down or disconnect, does the app enforce timeouts, bounded queues, controlled retries, and safe recovery?
+7. Which load-test scenarios prove the change actually improves throughput, latency, and error rate?
 
-Mở rộng hiệu quả là kết quả của việc đo đúng, đặt trạng thái đúng nơi, giữ các instance có thể thay thế và không vượt quá năng lực của dependency phía sau. Một ứng dụng phân tầng có thể tiếp tục chạy như một monolith trong một tiến trình hoặc được nhân bản thành nhiều instance; các tầng logic vẫn giúp tổ chức trách nhiệm, còn lựa chọn triển khai phải dựa trên tải, độ sẵn sàng và giới hạn tài nguyên thực tế.
+Effective scaling results from measuring accurately, placing state in the right stores, keeping instances replaceable, and respecting downstream dependency limits. A layered application can continue running as a single-process monolith or scale across multiple replicas; logical layers still structure responsibilities, while deployment choices follow actual load, availability, and resource constraints.
